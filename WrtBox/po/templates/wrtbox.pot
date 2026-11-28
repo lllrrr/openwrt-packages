@@ -12,3 +12,18 @@ msgstr ""
 
 msgid "Processing..."
 msgstr ""
+
+msgid "Daily Update Time"
+msgstr ""
+
+msgid "Runs every day at the router local time."
+msgstr ""
+
+msgid "This schedule is not daily; saving will change it to daily."
+msgstr ""
+
+msgid "This schedule cannot be shown as a time. Choose a daily time before enabling auto-update."
+msgstr ""
+
+msgid "Please choose a valid daily update time."
+msgstr ""

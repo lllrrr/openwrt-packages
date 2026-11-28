@@ -199,13 +199,28 @@ msgid "Service did not reach the requested state. Check the system log."
 msgstr "服务未能达到预期状态，请检查系统日志。"
 
 msgid "Auto-Update Core"
-msgstr "定时更新"
+msgstr "自动更新内核"
 
 msgid "Cron Schedule"
 msgstr "Cron 表达式"
 
+msgid "Daily Update Time"
+msgstr "每日更新时间"
+
+msgid "Runs every day at the router local time."
+msgstr "按路由器本地时间每天执行。"
+
+msgid "This schedule is not daily; saving will change it to daily."
+msgstr "当前规则不是每天执行；保存后将改为每天执行。"
+
+msgid "This schedule cannot be shown as a time. Choose a daily time before enabling auto-update."
+msgstr "当前规则无法转换为时间，请选择每日执行时间后再开启自动更新。"
+
+msgid "Please choose a valid daily update time."
+msgstr "请选择有效的每日更新时间。"
+
 msgid "Auto-Update Subscriptions"
-msgstr "定时更新"
+msgstr "自动更新订阅"
 
 msgid "User-Agent"
 msgstr "User-Agent"

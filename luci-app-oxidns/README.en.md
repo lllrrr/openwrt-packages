@@ -74,7 +74,7 @@ Three things make prewarming effective:
 
 Prewarming always uses `dig` with an explicit `@IP -p PORT`. BusyBox `nslookup` is not used: its custom-port syntax differs across builds (`-port`, `-p`, or unsupported), which could send queries to port 53 and warm nothing.
 
-`Server IP` accepts `127.0.0.1` or `192.168.1.1`; port and protocol are free-form. `Run now` ignores the enable switch and always runs one pass. An interval of `0` runs once at service start.
+`Server IP` defaults to `127.0.0.1` (the local listener); the other choice is **this device's actual LAN address**, which the backend detects from `network.lan.ipaddr` (falling back to `ip -4 addr show br-lan`), so it does not assume a `192.168.1.0/24` network. Only loopback and RFC1918 private addresses are accepted. Port and protocol are free-form. `Run now` ignores the enable switch and always runs one pass. An interval of `0` runs once at service start.
 
 Verify it:
 
@@ -114,7 +114,7 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-Hard dependencies selected with the app: `oxidns-core`, `oxidns-rules-baseline`, `bind-dig` (provides `dig` for prewarming), plus the LuCI/rpcd base `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch` and `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`.
+Hard dependencies selected with the app: `oxidns-core`, `oxidns-rules-baseline`, `bind-dig` (provides `dig` for prewarming), `coreutils-stat` (provides `stat` for the API credential file mode check; stripped images still fall back to `ls -ld`), plus the LuCI/rpcd base `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch` and `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`.
 
 On OpenWrt 25.12 and newer, LuCI requires every JS module factory to return a `baseclass.extend()` / `view.extend()` class constructor; `tabs.js` has been updated accordingly. The app does **not** require `openssl` or `base64`: random credentials fall back through `openssl rand -base64` → `base64` → BusyBox `od`/`tr`/`cut`, so a minimal busybox-only image still generates a valid 32-character password.
 

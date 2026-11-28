@@ -25,9 +25,6 @@ msgstr "0 = 仅在服务启动时预热一次。"
 msgid "127.0.0.1 (local listener)"
 msgstr "127.0.0.1（本机监听）"
 
-msgid "192.168.1.1 (LAN address)"
-msgstr "192.168.1.1（局域网地址）"
-
 msgid "5353"
 msgstr "5353"
 
@@ -484,6 +481,9 @@ msgstr "保持热门域名处于已解析状态，让首次访问更快。A 和 
 msgid "Keyword (qname, domain, text...)"
 msgstr "关键词（qname、域名、文本...）"
 
+msgid "LAN address"
+msgstr "局域网地址"
+
 msgid "Latency"
 msgstr "耗时"
 
@@ -826,6 +826,9 @@ msgstr "正在保存预热设置..."
 msgid "Saving settings..."
 msgstr "正在保存设置..."
 
+msgid "Select a loopback or LAN address of this device."
+msgstr "请选择本机的回环地址或局域网地址。"
+
 msgid "Select release archive"
 msgstr "选择 release 压缩包"
 
@@ -970,11 +973,41 @@ msgstr "端口自动从 config.yaml 读取。"
 msgid "The port mode must be automatic or manual."
 msgstr "端口模式必须为自动或手动。"
 
+msgid "The prewarm interval must be 0 (once) or between 60 and 86400 seconds."
+msgstr "预热间隔必须为 0（仅一次）或 60 到 86400 秒之间。"
+
+msgid "The prewarm list cannot be written."
+msgstr "无法写入预热列表。"
+
+msgid "The prewarm list has too many lines."
+msgstr "预热列表行数过多。"
+
+msgid "The prewarm list is too large."
+msgstr "预热列表过大。"
+
 msgid "The prewarm operation failed."
 msgstr "预热操作失败。"
 
+msgid "The prewarm port must be between 1 and 65535."
+msgstr "预热端口必须在 1 到 65535 之间。"
+
 msgid "The prewarm port or interval is invalid."
 msgstr "预热端口或间隔无效。"
+
+msgid "The prewarm protocol must be UDP or TCP."
+msgstr "预热协议必须为 UDP 或 TCP。"
+
+msgid "The prewarm queries are sent to this listener. The LAN address could not be detected; check the LAN interface if you need it."
+msgstr "预热查询会发往该监听地址。未能检测到局域网地址；如需使用，请检查 LAN 接口。"
+
+msgid "The prewarm queries are sent to this listener. Use the LAN address to exercise the same path a client takes."
+msgstr "预热查询会发往该监听地址。使用局域网地址可走与客户端相同的路径。"
+
+msgid "The prewarm settings cannot be committed."
+msgstr "无法提交预热设置。"
+
+msgid "The prewarm working directory cannot be created."
+msgstr "无法创建预热工作目录。"
 
 msgid "The selected server must be an OxiDNS listener with cache enabled."
 msgstr "所选服务器必须是已启用缓存的 OxiDNS 监听入口。"
@@ -1171,8 +1204,8 @@ msgstr "GeoIP SHA-256 校验值"
 msgid "GeoSite SHA-256 pin"
 msgstr "GeoSite SHA-256 校验值"
 
-msgid "Optional 64-hex SHA-256 pins. When set, downloads are verified before they are published; a mismatch aborts the update and keeps the current data."
-msgstr "可选的 64 位十六进制 SHA-256 校验值。设置后，下载内容在发布前会被校验；校验失败会中止更新并保留现有数据。"
+msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
+msgstr "默认 release tag 地址由固件内置的 SHA-256 pin 保护并始终校验。自定义地址必须填写自己的 64 位十六进制 SHA-256 校验值；缺失或不匹配都会中止更新并保留现有数据。"
 
 msgid "The core upload setting is invalid."
 msgstr "内核上传设置无效。"

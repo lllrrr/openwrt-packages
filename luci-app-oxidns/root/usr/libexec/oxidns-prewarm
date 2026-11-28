@@ -54,6 +54,25 @@ cleanup() {
 	WORK_DIR=""
 }
 
+# True when $1 is a dotted-quad IPv4 that is loopback or RFC1918. Mirrors
+# is_private_ipv4() in rpcd/luci.oxidns; kept here so the helper behaves the
+# same when run directly from init.d without the RPC layer.
+private_ipv4() {
+	[ -n "$1" ] || return 1
+	[ -n "$(printf '%s' "$1" | awk -F. '
+		NF != 4 { exit 1 }
+		{
+			for (i = 1; i <= 4; i++)
+				if ($i !~ /^[0-9]+$/ || $i + 0 > 255) exit 1
+			a = $1 + 0; b = $2 + 0
+			if (a == 127 || a == 10) { print "ok"; exit 0 }
+			if (a == 192 && b == 168) { print "ok"; exit 0 }
+			if (a == 172 && b >= 16 && b <= 31) { print "ok"; exit 0 }
+			if (a == 169 && b == 254) { print "ok"; exit 0 }
+			exit 1
+		}')" ]
+}
+
 trap cleanup EXIT HUP INT TERM
 
 load_settings() {
@@ -79,8 +98,15 @@ load_settings() {
 		*) PROTOCOL=udp ;;
 	esac
 	case "$SERVER" in
-		127.0.0.1|192.168.1.1) ;;
-		*) SERVER=127.0.0.1 ;;
+		127.0.0.1) ;;
+		*)
+			# Accept any loopback/private IPv4: the LAN subnet is not always
+			# 192.168.1.0/24, so the old literal-only check silently rewrote
+			# a legitimate LAN address back to 127.0.0.1.
+			if ! private_ipv4 "$SERVER"; then
+				SERVER=127.0.0.1
+			fi
+			;;
 	esac
 	case "$PORT" in
 		''|*[!0-9]*) PORT=5333 ;;

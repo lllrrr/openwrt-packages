@@ -148,6 +148,101 @@ for CRED_STEP in 'openssl rand -base64' 'command -v base64' 'od -An -N24 -tx1 /d
 		exit 1
 	}
 done
+# String presence is not enough: an `if/elif/else` chain keeps all three
+# strings yet returns empty when the first tool exists but fails. Exercise the
+# real function in two hostile PATHs and require a non-empty secret each time.
+CRED_TMP="$(mktemp -d)"
+# Case 1: openssl is present but `rand -base64` fails -> must fall through.
+mkdir -p "$CRED_TMP/broken"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$CRED_TMP/broken/openssl"
+chmod 755 "$CRED_TMP/broken/openssl"
+CRED_OUT="$(PATH="$CRED_TMP/broken:$PATH" /bin/sh -c "$CRED_FN
+credentials_random_secret")" || CRED_OUT=''
+[ "${#CRED_OUT}" -ge 8 ] || {
+	echo "credentials_random_secret returned empty when openssl rand fails" >&2
+	rm -rf "$CRED_TMP"
+	exit 1
+}
+# Case 2: minimal firmware -- only od/tr/cut, no openssl or base64.
+mkdir -p "$CRED_TMP/minimal"
+for CRED_TOOL in od tr cut; do
+	CRED_ABS="$(command -v "$CRED_TOOL" 2>/dev/null || true)"
+	[ -n "$CRED_ABS" ] && ln -s "$CRED_ABS" "$CRED_TMP/minimal/$CRED_TOOL"
+done
+CRED_OUT="$(PATH="$CRED_TMP/minimal" /bin/sh -c "$CRED_FN
+credentials_random_secret")" || CRED_OUT=''
+[ "${#CRED_OUT}" -ge 8 ] || {
+	echo "credentials_random_secret returned empty in a minimal od-only environment" >&2
+	rm -rf "$CRED_TMP"
+	exit 1
+}
+rm -rf "$CRED_TMP"
+# [credential file mode] Stock OpenWrt busybox has no stat applet at all, so a
+# stat-only mode check returns empty -> file_safe:false -> generate/reveal fail.
+# The package depends on coreutils-stat so a real stat is present on a normal
+# build; auth_file_mode ALSO keeps an `ls -ld` fallback for stripped images and
+# must still fail closed on loose modes.
+grep -q '+coreutils-stat' Makefile || {
+	echo "LUCI_DEPENDS must include +coreutils-stat for the credential mode check" >&2
+	exit 1
+}
+AUTH_MODE_FN="$(awk '/^auth_file_mode\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/oxidns-auth)"
+MODE_TMP="$(mktemp -d)"
+mkdir -p "$MODE_TMP/bin"
+# A stat that exists but fails forces the ls -ld fallback (same branch as a
+# missing stat applet), while letting ls/grep come from the normal PATH.
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$MODE_TMP/bin/stat"
+chmod 755 "$MODE_TMP/bin/stat"
+printf 'credential\n' > "$MODE_TMP/auth.env"
+chmod 600 "$MODE_TMP/auth.env"
+MODE_OUT="$(PATH="$MODE_TMP/bin:$PATH" /bin/sh -c "$AUTH_MODE_FN
+auth_file_mode \"$MODE_TMP/auth.env\"")" || MODE_OUT=''
+[ "$MODE_OUT" = '600' ] || {
+	echo "auth_file_mode returned '$MODE_OUT' (expected 600) with no stat applet" >&2
+	rm -rf "$MODE_TMP"
+	exit 1
+}
+chmod 644 "$MODE_TMP/auth.env"
+MODE_OUT="$(PATH="$MODE_TMP/bin:$PATH" /bin/sh -c "$AUTH_MODE_FN
+auth_file_mode \"$MODE_TMP/auth.env\"")" || MODE_OUT=''
+[ -z "$MODE_OUT" ] || {
+	echo "auth_file_mode accepted a world-readable file without stat" >&2
+	rm -rf "$MODE_TMP"
+	exit 1
+}
+rm -rf "$MODE_TMP"
+# [var symlink] OpenWrt mounts /var -> /tmp, so readlink -f rewrites the
+# canonical /var/lib/oxidns into /tmp/lib/oxidns. resolved_path must fold that
+# back or settings/config saves fail with invalid_working_dir / invalid_config_path.
+RESOLVED_FN="$(awk '/^resolved_path\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns)"
+PARENT_FN="$(awk '/^path_has_parent_ref\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns)"
+printf '%s\n' "$RESOLVED_FN" | grep -qF '/tmp/lib/oxidns' || {
+	echo "resolved_path lost the /var -> /tmp symlink fold" >&2
+	exit 1
+}
+FOLD_TMP="$(mktemp -d)"
+mkdir -p "$FOLD_TMP/bin"
+# A readlink stub that reports the physical /tmp path; real grep etc. stay on
+# the normal PATH. resolved_path must fold /tmp/lib/oxidns back to /var.
+printf '%s\n' '#!/bin/sh' '[ "$1" = "-f" ] || exit 1' \
+	'case "$2" in' \
+	'  /var/lib/oxidns) printf "/tmp/lib/oxidns\\n" ;;' \
+	'  /var/lib/oxidns/*) printf "/tmp/lib/oxidns/%s\\n" "${2#/var/lib/oxidns/}" ;;' \
+	'  *) printf "%s\\n" "$2" ;;' \
+	'esac' > "$FOLD_TMP/bin/readlink"
+chmod 755 "$FOLD_TMP/bin/readlink"
+FOLD_OUT="$(PATH="$FOLD_TMP/bin:$PATH" /bin/sh -c "$PARENT_FN
+$RESOLVED_FN
+resolved_path /var/lib/oxidns/config.yaml")" || FOLD_OUT=''
+[ "$FOLD_OUT" = '/var/lib/oxidns/config.yaml' ] || {
+	echo "resolved_path returned '$FOLD_OUT' for /var/lib/oxidns/config.yaml" >&2
+	rm -rf "$FOLD_TMP"
+	exit 1
+}
+rm -rf "$FOLD_TMP"
 # [prewarm] Keep the LuCI panel, ACL endpoint, helper script and default list
 # wired together. The panel is now the third tab of the Configuration view.
 grep -q 'parts.prewarm' htdocs/luci-static/resources/view/oxidns/config.js
@@ -209,6 +304,33 @@ if grep -q 'nslookup' root/usr/libexec/rpcd/luci.oxidns; then
 	exit 1
 fi
 grep -q 'require_commands mktemp awk sort wc find logger dig' root/usr/libexec/rpcd/luci.oxidns
+# [regression guards] Three defects that only showed up on a real device.
+# 1) version_sort() compared in the wrong direction, so `version_sort | tail -n 1`
+#    picked the OLDEST rules tag whenever `sort -V` was unavailable (busybox).
+if ! awk '/^version_sort\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -Fq 'version_less(key, lines[j])'; then
+	echo "version_sort() must sort ascending: callers take tail -n 1" >&2
+	exit 1
+fi
+# 2) load_prewarm_settings()/emit_prewarm_save() only accepted the literals
+#    127.0.0.1 and 192.168.1.1, so on any other LAN subnet the "LAN address"
+#    choice pointed at nothing. The address must be detected, not assumed.
+if grep -hE '192\.168\.1\.1' \
+	root/usr/libexec/rpcd/luci.oxidns \
+	root/usr/libexec/oxidns-prewarm \
+	htdocs/luci-static/resources/view/oxidns/parts/prewarm.js \
+	| grep -vE '^[[:space:]]*(#|//|\*)' | grep -q .; then
+	echo "prewarm must not hardcode a LAN address; detect it (lan_ipv4_address)" >&2
+	exit 1
+fi
+# 3) stat is a hard dependency (coreutils-stat), but a stripped image must not
+#    turn every mtime into a bogus value: config_save's conflict detection and
+#    every cache-age check depend on it.
+if ! awk '/^stat_mtime\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -q 'date -r'; then
+	echo "stat_mtime() must keep a non-stat fallback" >&2
+	exit 1
+fi
 sh -n scripts/build-luci-package.sh
 sh -n scripts/integration-check.sh
 sh -n scripts/service-check.sh
@@ -631,7 +753,7 @@ node <<'NODE'
 const fs = require('fs');
 const pins = JSON.parse(fs.readFileSync('root/usr/share/oxidns/runtime-pins.json', 'utf8'));
 const sha = /^[0-9a-f]{64}$/;
-for (const key of ['core', 'rules']) {
+for (const key of ['core', 'rules', 'geoip', 'geosite']) {
   if (!pins[key] || !/^(?:rules-v)?v?[0-9][0-9A-Za-z.\-_]*$/.test(String(pins[key].tag)))
     throw new Error(`${key}.tag missing or invalid`);
   if (!sha.test(pins[key].sha256))
@@ -648,6 +770,20 @@ throw new Error('core.sha256 must match a PKG_HASH pinned in oxidns-core/Makefil
 NODE
 if ! grep -q 'release_pin_required' root/usr/libexec/rpcd/luci.oxidns; then
 	echo "runtime updates must fail closed when no pin is available" >&2
+	exit 1
+fi
+# G1: geo downloads must never fall back to a mutable release path and must
+# reject a missing digest instead of silently trusting the bytes.
+if grep -q '/releases/latest/download/' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "geo defaults must use a pinned release tag, not releases/latest" >&2
+	exit 1
+fi
+if ! grep -q 'has no valid SHA-256 pin' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "geo downloads must fail closed when the SHA-256 pin is missing" >&2
+	exit 1
+fi
+if ! grep -q 'custom GeoIP URL requires' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "custom geo URLs must require an explicit SHA-256 pin" >&2
 	exit 1
 fi
 if ! awk '/^default_api_listen\(\) \{/{f=1} f{print} f&&/^}/{exit}' \

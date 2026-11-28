@@ -20,11 +20,30 @@ API_USER=''
 API_PASS=''
 
 auth_file_mode() {
+	# Prefer stat(1) when the applet exists and understands -c/-f. Stock
+	# OpenWrt busybox ships NO stat applet ("stat: not found", rc=127), so a
+	# stat-only implementation always returns empty -> the root-only file is
+	# judged unsafe -> "generate/reveal credentials" both fail. Fall back to
+	# parsing the mode field of `ls -ld`, present in every busybox build.
+	afm_target="$1"
+	afm_mode=''
 	if command -v stat >/dev/null 2>&1; then
-		stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null || printf ''
-	else
-		printf ''
+		afm_mode="$(stat -c '%a' "$afm_target" 2>/dev/null || stat -f '%Lp' "$afm_target" 2>/dev/null || printf '')"
 	fi
+	if [ -n "$afm_mode" ]; then
+		printf '%s' "$afm_mode"
+		return 0
+	fi
+	# Busybox ls -ld prints "-rw-------    1 root  root ... <path>".
+	# Accept only the exact owner-only 600/400 modes; ACL '+' suffixes and
+	# any group/world bit stay empty so load_api_credentials fails closed.
+	afm_line="$(ls -ld "$afm_target" 2>/dev/null)" || afm_line=''
+	set -- $afm_line
+	case "${1:-}" in
+		-rw-------) printf '600' ;;
+		-r--------) printf '400' ;;
+		*) printf '' ;;
+	esac
 }
 
 load_api_credentials() {

@@ -23,9 +23,6 @@ msgstr ""
 msgid "127.0.0.1 (local listener)"
 msgstr ""
 
-msgid "192.168.1.1 (LAN address)"
-msgstr ""
-
 msgid "5353"
 msgstr ""
 
@@ -482,6 +479,9 @@ msgstr ""
 msgid "Keyword (qname, domain, text...)"
 msgstr ""
 
+msgid "LAN address"
+msgstr ""
+
 msgid "Latency"
 msgstr ""
 
@@ -824,6 +824,9 @@ msgstr ""
 msgid "Saving settings..."
 msgstr ""
 
+msgid "Select a loopback or LAN address of this device."
+msgstr ""
+
 msgid "Select release archive"
 msgstr ""
 
@@ -968,10 +971,40 @@ msgstr ""
 msgid "The port mode must be automatic or manual."
 msgstr ""
 
+msgid "The prewarm interval must be 0 (once) or between 60 and 86400 seconds."
+msgstr ""
+
+msgid "The prewarm list cannot be written."
+msgstr ""
+
+msgid "The prewarm list has too many lines."
+msgstr ""
+
+msgid "The prewarm list is too large."
+msgstr ""
+
 msgid "The prewarm operation failed."
 msgstr ""
 
+msgid "The prewarm port must be between 1 and 65535."
+msgstr ""
+
 msgid "The prewarm port or interval is invalid."
+msgstr ""
+
+msgid "The prewarm protocol must be UDP or TCP."
+msgstr ""
+
+msgid "The prewarm queries are sent to this listener. The LAN address could not be detected; check the LAN interface if you need it."
+msgstr ""
+
+msgid "The prewarm queries are sent to this listener. Use the LAN address to exercise the same path a client takes."
+msgstr ""
+
+msgid "The prewarm settings cannot be committed."
+msgstr ""
+
+msgid "The prewarm working directory cannot be created."
 msgstr ""
 
 msgid "The selected server must be an OxiDNS listener with cache enabled."
@@ -1169,7 +1202,7 @@ msgstr ""
 msgid "GeoSite SHA-256 pin"
 msgstr ""
 
-msgid "Optional 64-hex SHA-256 pins. When set, downloads are verified before they are published; a mismatch aborts the update and keeps the current data."
+msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
 msgstr ""
 
 msgid "The core upload setting is invalid."

@@ -50,11 +50,15 @@ PREWARM_MAX_LINES=1000
 # Geo data (geoip.dat / geosite.dat). Defaults point at the self-maintained
 # NetForgeCN/v2ray-rules-dat release assets: Loyalsoldier full set plus the
 # extra netforge-* ad tags used by the config's geosite_ads / cn_all providers.
-# The stable /releases/latest/download/ path always resolves to the newest
-# build, so no version pinning is needed here. Landing dir matches the config
-# providers (/usr/share/v2ray) and the v2ray-geodata package.
-DEFAULT_GEOIP_URL="${OXIDNS_GEOIP_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geoip.dat}"
-DEFAULT_GEOSITE_URL="${OXIDNS_GEOSITE_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geosite.dat}"
+# G1: unlike core/rules, geo data used to follow /releases/latest with an
+# optional hash. The firmware pin manifest is now authoritative: the default
+# URL is built from a fixed tag and the digest is mandatory. load_settings()
+# overrides the tag from runtime-pins.json when that manifest is present.
+# Landing dir matches the config providers (/usr/share/v2ray) and the
+# v2ray-geodata package.
+DEFAULT_GEO_TAG="${OXIDNS_GEO_TAG:-202611280340}"
+DEFAULT_GEOIP_URL="${OXIDNS_GEOIP_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$DEFAULT_GEO_TAG/geoip.dat}"
+DEFAULT_GEOSITE_URL="${OXIDNS_GEOSITE_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$DEFAULT_GEO_TAG/geosite.dat}"
 DEFAULT_GEO_DIR="${OXIDNS_GEO_DIR:-/usr/share/v2ray}"
 GEO_PROGRESS_LOG="$CORE_PROGRESS_DIR/geo-progress.log"
 GEO_RUNNING_FILE="$CORE_PROGRESS_DIR/geo.running"
@@ -543,13 +547,30 @@ load_settings() {
 		1|true|yes|on) ALLOW_UNPINNED_RELEASE=1 ;;
 		*) ALLOW_UNPINNED_RELEASE=0 ;;
 	esac
-	# Geo data: empty means use DEFAULT_GEOIP_URL / DEFAULT_GEOSITE_URL.
+	# Geo data: empty means use the firmware-pinned release tag URL.
 	GEOIP_URL="$(uci_get geoip_url '')"
 	GEOSITE_URL="$(uci_get geosite_url '')"
 	GEO_DIR="$(uci_get geo_dir '')"
-	# S4: optional SHA256 pins for downloaded geo data (empty = no pin).
+	# G1: runtime pins are supplier-controlled firmware content. They decide
+	# both the fixed tag used by the default URL and the mandatory digest.
+	# A custom URL is still allowed, but then the operator must supply their
+	# own 64-hex digest in UCI; missing/invalid digests always fail closed.
+	GEOIP_PIN_TAG="$(runtime_pin_get '@.geoip.tag' || true)"
+	GEOSITE_PIN_TAG="$(runtime_pin_get '@.geosite.tag' || true)"
+	GEOIP_PIN_SHA256="$(runtime_pin_get '@.geoip.sha256' || true)"
+	GEOSITE_PIN_SHA256="$(runtime_pin_get '@.geosite.sha256' || true)"
+	valid_sha256 "$GEOIP_PIN_SHA256" || GEOIP_PIN_SHA256=""
+	valid_sha256 "$GEOSITE_PIN_SHA256" || GEOSITE_PIN_SHA256=""
+	[ -z "$GEOIP_PIN_TAG" ] || DEFAULT_GEOIP_URL="https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$GEOIP_PIN_TAG/geoip.dat"
+	[ -z "$GEOSITE_PIN_TAG" ] || DEFAULT_GEOSITE_URL="https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$GEOSITE_PIN_TAG/geosite.dat"
 	GEOIP_SHA256="$(uci_get geoip_sha256 '')"
 	GEOSITE_SHA256="$(uci_get geosite_sha256 '')"
+	if [ -z "$GEOIP_URL" ] || [ "$GEOIP_URL" = "$DEFAULT_GEOIP_URL" ]; then
+		GEOIP_SHA256="$GEOIP_PIN_SHA256"
+	fi
+	if [ -z "$GEOSITE_URL" ] || [ "$GEOSITE_URL" = "$DEFAULT_GEOSITE_URL" ]; then
+		GEOSITE_SHA256="$GEOSITE_PIN_SHA256"
+	fi
 	# [API credentials] init.d injects these into the procd service. rpcd is a
 	# separate daemon, so its children (oxidns check, core install) need the
 	# same values. Precedence: root-only credential file, then already-exported
@@ -763,6 +784,60 @@ is_wildcard_host() {
 			;;
 	esac
 	return 1
+}
+
+# Strict dotted-quad check, then require the address to be loopback or RFC1918.
+# The prewarmer is a query client pointed at an OxiDNS listener on this box; it
+# has no reason to reach a public resolver, and allowing one would turn a saved
+# setting into an outbound query amplifier on a device with a public address.
+is_private_ipv4() {
+	case "$1" in
+		'') return 1 ;;
+	esac
+	# The trailing `|| :` matters: awk exits 1 for a rejected address, and the
+	# assignment would otherwise inherit that status and abort the caller under
+	# `set -e` (this script runs with set -eu).
+	PRIVATE_OCTETS="$(printf '%s' "$1" | awk -F. '
+		NF != 4 { exit 1 }
+		{
+			for (i = 1; i <= 4; i++) {
+				if ($i !~ /^[0-9]+$/ || $i + 0 > 255) exit 1
+			}
+			a = $1 + 0; b = $2 + 0
+			if (a == 127) { print "loopback"; exit 0 }
+			if (a == 10) { print "rfc1918"; exit 0 }
+			if (a == 192 && b == 168) { print "rfc1918"; exit 0 }
+			if (a == 172 && b >= 16 && b <= 31) { print "rfc1918"; exit 0 }
+			if (a == 169 && b == 254) { print "linklocal"; exit 0 }
+			exit 1
+		}')" || :
+	[ -n "$PRIVATE_OCTETS" ]
+}
+
+# The router's own LAN IPv4, so the prewarmer can offer "query myself through
+# the LAN interface" on any network. The old code hardcoded 192.168.1.1, which
+# silently pointed at nothing (or another device) whenever the LAN subnet was
+# not 192.168.1.0/24. Empty result means "unknown"; callers must degrade
+# gracefully rather than invent an address.
+lan_ipv4_address() {
+	LAN_ADDR=""
+	if command -v uci >/dev/null 2>&1; then
+		LAN_ADDR="$(uci -q get network.lan.ipaddr 2>/dev/null || true)"
+		LAN_ADDR="${LAN_ADDR%%/*}"
+	fi
+	if [ -z "$LAN_ADDR" ] && command -v ip >/dev/null 2>&1; then
+		for LAN_DEV in br-lan lan; do
+			LAN_ADDR="$(ip -4 addr show "$LAN_DEV" 2>/dev/null \
+				| sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1)"
+			if [ -n "$LAN_ADDR" ]; then
+				break
+			fi
+		done
+	fi
+	if [ -z "$LAN_ADDR" ] || ! is_private_ipv4 "$LAN_ADDR"; then
+		LAN_ADDR=""
+	fi
+	printf '%s' "$LAN_ADDR"
 }
 
 # P1: build-info is expensive; cache it briefly. The cache key includes the
@@ -1082,8 +1157,25 @@ run_service() {
 	fi
 }
 
+# Epoch seconds of a file's mtime; 0 when it cannot be determined.
+#
+# `stat` is a hard dependency (coreutils-stat), but a stripped image must not
+# silently turn every mtime into 0: cache-age comparisons would always look
+# stale, and config_save compares mtime to detect an edit made elsewhere --
+# with 0 on both sides that check can never fire. So keep a libc-only fallback
+# (busybox `date -r FILE`, which stats through libc, not the applet) and
+# validate that the winner is numeric: GNU `stat -f` means "filesystem status"
+# and would otherwise emit a bare `%m` into the JSON stream.
 stat_mtime() {
-	stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'
+	[ -e "$1" ] || { printf '0'; return 0; }
+	MTIME_VALUE="$(stat -c %Y "$1" 2>/dev/null \
+		|| stat -f %m "$1" 2>/dev/null \
+		|| date -r "$1" +%s 2>/dev/null \
+		|| printf '')"
+	case "$MTIME_VALUE" in
+		''|*[!0-9]*) printf '0' ;;
+		*) printf '%s' "$MTIME_VALUE" ;;
+	esac
 }
 
 emit_config_read() {
@@ -1439,6 +1531,16 @@ resolved_path() {
 	if command -v readlink >/dev/null 2>&1 && readlink -f "$RESOLVED_PATH_VALUE" >/dev/null 2>&1; then
 		RESOLVED_PATH_VALUE="$(readlink -f "$RESOLVED_PATH_VALUE")"
 	fi
+	# OpenWrt maps /var -> /tmp with a symlink, so readlink -f rewrites the
+	# canonical /var/lib/oxidns into /tmp/lib/oxidns. The allowlists below are
+	# written in /var terms, so fold that one known tree back to its /var
+	# spelling. Only the oxidns subtree is folded (never /etc, never a symlink
+	# that resolves elsewhere), and /tmp/oxidns-* is left untouched.
+	case "$RESOLVED_PATH_VALUE" in
+		/tmp/lib/oxidns|/tmp/lib/oxidns/*)
+			RESOLVED_PATH_VALUE="/var${RESOLVED_PATH_VALUE#/tmp}"
+			;;
+	esac
 	path_has_parent_ref "$RESOLVED_PATH_VALUE" && return 1
 	printf '%s' "$RESOLVED_PATH_VALUE"
 }
@@ -1723,7 +1825,65 @@ set_download_error_from_file() {
 	[ -n "$ERROR_DETAIL" ] || ERROR_DETAIL="$ERROR_TOOL exited with code $ERROR_RC"
 	DOWNLOAD_RC="$ERROR_RC"
 	DOWNLOAD_ERROR="$ERROR_TOOL exited with code $ERROR_RC: $ERROR_DETAIL"
+	ERROR_HINT="$(download_error_hint "$ERROR_DETAIL" "$ERROR_RC")"
+	if [ -n "$ERROR_HINT" ]; then
+		core_progress_log "hint" "$ERROR_HINT"
+		DOWNLOAD_ERROR="$DOWNLOAD_ERROR (hint: $ERROR_HINT)"
+	fi
 	rm -f "$ERROR_FILE"
+}
+
+# Turn a transport's stderr into the one sentence that actually helps. On a
+# router the resolver and the downloader are the same box, so the most common
+# failure is self-inflicted: curl prints bare "(6) Could not resolve host" and
+# nothing tells the operator that the fix is a working upstream resolver or a
+# download_proxy. Kept transport-agnostic on purpose -- the stderr patterns
+# below appear in curl, wget and uclient-fetch output.
+download_error_hint() {
+	HINT_DETAIL="$1"
+	HINT_RC="$2"
+	# Order matters. curl reports a failed proxy lookup as
+	# "(5) Could not resolve proxy: ...", which would fall into the generic
+	# "Could not resolve" branch, so the proxy cases must be tested first.
+	case "$HINT_DETAIL" in
+		*"(5)"*|*"Could not resolve proxy"*|*"Could not resolve the proxy"*)
+			printf '%s' "download_proxy could not be resolved. Check the proxy host in Settings."
+			return 0
+			;;
+	esac
+	case "$HINT_DETAIL" in
+		*"(6)"*|*"Could not resolve host"*|*"Could not resolve "*|*"Name or service not known"*|*"bad address"*|*"Temporary failure in name resolution"*)
+			printf '%s' "DNS resolution failed, so the download host was never reached. Check the WAN/DNS this router uses; if OxiDNS is the only resolver here, let it forward upstream names or set download_proxy in Settings and retry."
+			return 0
+			;;
+		*"(7)"*|*"Connection refused"*|*"Failed to connect"*|*"Connection timed out"*)
+			printf '%s' "TCP connection failed. Check download_proxy/host/port and that outbound HTTPS is allowed."
+			return 0
+			;;
+		*"(28)"*|*"Operation timed out"*|*"timed out"*)
+			printf '%s' "The download timed out. Retry, or set a download_proxy closer to the upstream."
+			return 0
+			;;
+		# curl -f turns any HTTP >= 400 into "(22) ... returned error: <code>",
+		# so match the code as it actually appears, not as a status line.
+		*"rate limit"*|*"error: 403"*|*"(403)"*|*"403 Forbidden"*|*"error: 429"*|*"(429)"*)
+			printf '%s' "The upstream API refused the request (HTTP 403/429, often a rate limit). Set github_token in Settings and retry."
+			return 0
+			;;
+		*"error: 404"*|*"(404)"*|*"404 Not Found"*)
+			printf '%s' "The upstream returned HTTP 404. Check the repository, tag and asset name in Settings."
+			return 0
+			;;
+		*"error: 5"*)
+			printf '%s' "The upstream returned a 5xx error. This is usually transient; retry later."
+			return 0
+			;;
+	esac
+	case "$HINT_RC" in
+		5) printf '%s' "download_proxy could not be resolved. Check the proxy host in Settings." ;;
+		6) printf '%s' "DNS resolution failed. Check the WAN/DNS of this router, or set download_proxy in Settings." ;;
+		*) printf '' ;;
+	esac
 }
 
 run_download_command() {
@@ -1936,10 +2096,13 @@ version_sort() {
 	else
 		awk '{ lines[NR] = $0 }
 		END {
-			# insertion sort using numeric version segments
+			# insertion sort, ascending by numeric version segments. Callers
+			# take `tail -n 1` to pick the highest version, so the order must
+			# be ascending -- the old `version_less(lines[j], key)` test sorted
+			# DESCENDING and made `tail -n 1` return the oldest tag.
 			for (i = 2; i <= NR; i++) {
 				key = lines[i]; j = i - 1;
-				while (j >= 1 && version_less(lines[j], key)) {
+				while (j >= 1 && version_less(key, lines[j])) {
 					lines[j + 1] = lines[j]; j--;
 				}
 				lines[j + 1] = key;
@@ -3931,8 +4094,15 @@ load_prewarm_settings() {
 		*) PREWARM_PROTOCOL=udp ;;
 	esac
 	case "$PREWARM_SERVER" in
-		127.0.0.1|192.168.1.1) ;;
-		*) PREWARM_SERVER=127.0.0.1 ;;
+		127.0.0.1) ;;
+		*)
+			# Any loopback/private IPv4 is accepted: the LAN subnet is not
+			# always 192.168.1.0/24, and pinning that literal made the
+			# "LAN address" choice point at the wrong host on most networks.
+			if ! is_private_ipv4 "$PREWARM_SERVER"; then
+				PREWARM_SERVER=127.0.0.1
+			fi
+			;;
 	esac
 	case "$PREWARM_PORT" in
 		''|*[!0-9]*) PREWARM_PORT=5333 ;;
@@ -3988,6 +4158,8 @@ emit_prewarm_read() {
 	json_string "$PREWARM_PROTOCOL"
 	printf ',"server":'
 	json_string "$PREWARM_SERVER"
+	printf ',"lan_address":'
+	json_string "$(lan_ipv4_address)"
 	printf ',"port":'
 	json_string "$PREWARM_PORT"
 	printf ',"interval":'
@@ -4056,13 +4228,10 @@ emit_prewarm_save() {
 			return 1
 			;;
 	esac
-	case "$SERVER_VALUE" in
-		127.0.0.1|192.168.1.1) ;;
-		*)
-			json_error "invalid_prewarm_server" "server must be 127.0.0.1 or 192.168.1.1"
-			return 1
-			;;
-	esac
+	if ! is_private_ipv4 "$SERVER_VALUE"; then
+		json_error "invalid_prewarm_server" "server must be 127.0.0.1 or a private LAN IPv4 address of this device"
+		return 1
+	fi
 	case "$PORT_VALUE" in
 		''|*[!0-9]*) PORT_VALUE="" ;;
 	esac
@@ -4606,6 +4775,16 @@ emit_geo_save() {
 		json_error "invalid_geo_settings" "configured geo url or directory is invalid"
 		return 1
 	fi
+	# G1: the default URL is covered by the firmware pin; a custom URL must
+	# carry its own digest or the settings change is rejected up front.
+	if [ "$IP_IN" != "$DEFAULT_GEOIP_URL" ] && ! valid_sha256 "$IP_SHA_IN"; then
+		json_error "invalid_geo_settings" "custom GeoIP URL requires a 64-hex SHA-256 pin"
+		return 1
+	fi
+	if [ "$SITE_IN" != "$DEFAULT_GEOSITE_URL" ] && ! valid_sha256 "$SITE_SHA_IN"; then
+		json_error "invalid_geo_settings" "custom GeoSite URL requires a 64-hex SHA-256 pin"
+		return 1
+	fi
 	if ! uci_transaction oxidns geo_save_apply; then
 		json_error "geo_save_failed" "cannot commit geo settings"
 		return 1
@@ -4784,15 +4963,20 @@ run_geo_download_job() {
 			fi
 			GEO_PIN=""
 			if [ "$GEO_KIND" = "geoip" ]; then GEO_PIN="$GEOIP_SHA256"; else GEO_PIN="$GEOSITE_SHA256"; fi
-			if [ -n "$GEO_PIN" ]; then
-				GEO_ACTUAL="$(sha256_file "$GEO_FILE")"
-				if [ "$GEO_ACTUAL" != "$GEO_PIN" ]; then
-					GEO_FAILED=1
-					core_progress_log "error" "$GEO_KIND.dat sha256 mismatch (expected $GEO_PIN, got $GEO_ACTUAL)"
-					break
-				fi
-				core_progress_log "info" "$GEO_KIND.dat sha256 verified"
+			# G1: a digest is no longer optional. Firmware pins are used for
+			# default URLs; custom URLs must carry an explicit UCI digest.
+			if ! valid_sha256 "$GEO_PIN"; then
+				GEO_FAILED=1
+				core_progress_log "error" "$GEO_KIND.dat has no valid SHA-256 pin (firmware pin missing or custom URL without pin)"
+				break
 			fi
+			GEO_ACTUAL="$(sha256_file "$GEO_FILE")"
+			if [ "$GEO_ACTUAL" != "$GEO_PIN" ]; then
+				GEO_FAILED=1
+				core_progress_log "error" "$GEO_KIND.dat sha256 mismatch (expected $GEO_PIN, got $GEO_ACTUAL)"
+				break
+			fi
+			core_progress_log "info" "$GEO_KIND.dat sha256 verified"
 		done
 	fi
 
@@ -4894,6 +5078,16 @@ emit_geo_download() {
 		json_error "invalid_geo_settings" "geosite_sha256 must be 64 hex digits"
 		return 1
 	fi
+	# G1: the default URL is covered by the firmware pin, but a custom URL
+	# must carry its own digest. Saving an unpinned custom URL is rejected.
+	if [ "$EFF_IP" != "$DEFAULT_GEOIP_URL" ] && ! valid_sha256 "$GEOIP_SHA256"; then
+		json_error "invalid_geo_settings" "custom GeoIP URL requires a 64-hex SHA-256 pin"
+		return 1
+	fi
+	if [ "$EFF_SITE" != "$DEFAULT_GEOSITE_URL" ] && ! valid_sha256 "$GEOSITE_SHA256"; then
+		json_error "invalid_geo_settings" "custom GeoSite URL requires a 64-hex SHA-256 pin"
+		return 1
+	fi
 	RESTART="$(input_bool restart "$INPUT")"
 	if ! require_commands mktemp readlink ln mv sha256sum; then
 		return 1
@@ -4989,13 +5183,25 @@ credentials_valid_pass() {
 }
 
 credentials_random_secret() {
+	# Fall back through every source instead of locking onto the first tool
+	# that merely exists. A minimal firmware may ship an openssl binary whose
+	# `rand -base64` is unavailable, or no openssl/base64 at all; in both cases
+	# we still need a non-empty secret. `set -eu` is active, so every command
+	# substitution must be guarded with `|| true` before its output is tested.
+	crs=''
 	if command -v openssl >/dev/null 2>&1; then
-		openssl rand -base64 24 2>/dev/null | tr -d '\n'
-	elif command -v base64 >/dev/null 2>&1; then
-		dd if=/dev/urandom bs=24 count=1 2>/dev/null | base64 2>/dev/null | tr -d '\n'
-	else
-		od -An -N24 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' | cut -c1-32
+		crs="$(openssl rand -base64 24 2>/dev/null | tr -d '\n')" || true
+		[ -n "$crs" ] || crs=''
 	fi
+	if [ -z "$crs" ] && command -v base64 >/dev/null 2>&1; then
+		crs="$(dd if=/dev/urandom bs=24 count=1 2>/dev/null | base64 2>/dev/null | tr -d '\n')" || true
+		[ -n "$crs" ] || crs=''
+	fi
+	if [ -z "$crs" ]; then
+		crs="$(od -An -N24 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' | cut -c1-32)" || true
+		[ -n "$crs" ] || crs=''
+	fi
+	printf '%s' "$crs"
 }
 
 credentials_random_user() {

@@ -513,7 +513,7 @@ return baseclass.extend({
 					row(_('GeoSite SHA-256 pin'), textInput('oxidns-geo-site-sha', state.geosite_sha256 || ''))
 				]),
 				E('div', { 'class': 'cbi-value-description' },
-					_('Optional 64-hex SHA-256 pins. When set, downloads are verified before they are published; a mismatch aborts the update and keeps the current data.')),
+					_('The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data.')),
 				E('label', { 'style': 'display: block; margin: .5em 0 1em 0;' }, [
 					E('input', {
 						'id': 'oxidns-geo-restart',

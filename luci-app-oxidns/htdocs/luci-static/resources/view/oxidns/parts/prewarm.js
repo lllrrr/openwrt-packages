@@ -21,6 +21,16 @@ var PREWARM_RUN_RPC = { object: 'luci.oxidns', method: 'prewarm_run' };
 
 var BACKEND_ERRORS = {
 	invalid_prewarm_settings: _('The prewarm port or interval is invalid.'),
+	invalid_prewarm_protocol: _('The prewarm protocol must be UDP or TCP.'),
+	invalid_prewarm_server: _('Select a loopback or LAN address of this device.'),
+	invalid_prewarm_port: _('The prewarm port must be between 1 and 65535.'),
+	invalid_prewarm_interval: _('The prewarm interval must be 0 (once) or between 60 and 86400 seconds.'),
+	prewarm_list_too_large: _('The prewarm list is too large.'),
+	prewarm_list_too_long: _('The prewarm list has too many lines.'),
+	prewarm_dir_unavailable: _('The prewarm working directory cannot be created.'),
+	prewarm_write_failed: _('The prewarm list cannot be written.'),
+	prewarm_save_failed: _('The prewarm settings cannot be committed.'),
+	uci_unavailable: _('The UCI command is not available.'),
 	prewarm_failed: _('The prewarm operation failed.'),
 	rpc_unavailable: _('The LuCI backend is unavailable.')
 };
@@ -172,6 +182,12 @@ function savePrewarm() {
 	var interval = numericField('oxidns-prewarm-interval', 3000, 0, 86400);
 	if (interval === null)
 		return Promise.resolve();
+	/* The backend accepts 0 (once) or 60..86400. Reject 1..59 here so the
+	 * user gets the real reason instead of a generic save failure. */
+	if (interval !== 0 && interval < 60) {
+		setStatus(_('The prewarm interval must be 0 (once) or between 60 and 86400 seconds.'), true);
+		return Promise.resolve();
+	}
 
 	ui.showModal(_('OxiDNS'), [ E('p', {}, _('Saving prewarm settings...')) ]);
 	focusModal();
@@ -224,6 +240,22 @@ return baseclass.extend({
 	render: function(settings) {
 		settings = settings || {};
 
+		// Build the server choices from what this device actually is. The old
+		// list hardcoded 192.168.1.1, which resolves to nothing (or to another
+		// machine) on any LAN that is not 192.168.1.0/24. The backend reports
+		// its own LAN address in `lan_address`; when it cannot determine one
+		// the option is simply absent. A value already stored in uci is kept
+		// in the list so an existing setting is never silently rewritten.
+		var currentServer = settings.server || '127.0.0.1';
+		var lanAddress = settings.lan_address || '';
+		var serverOptions = [
+			[ '127.0.0.1', _('127.0.0.1 (local listener)') ]
+		];
+		if (lanAddress && lanAddress !== '127.0.0.1')
+			serverOptions.push([ lanAddress, '%s (%s)'.format(lanAddress, _('LAN address')) ]);
+		if (currentServer !== '127.0.0.1' && currentServer !== lanAddress)
+			serverOptions.push([ currentServer, currentServer ]);
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Prewarm')),
 			E('div', { 'class': 'cbi-map-descr' },
@@ -246,10 +278,13 @@ return baseclass.extend({
 						[ 'udp', _('UDP') ],
 						[ 'tcp', _('TCP') ]
 					], settings.protocol || 'udp')),
-					row(_('Server IP'), select('oxidns-prewarm-server', [
-						[ '127.0.0.1', _('127.0.0.1 (local listener)') ],
-						[ '192.168.1.1', _('192.168.1.1 (LAN address)') ]
-					], settings.server || '127.0.0.1')),
+					row(_('Server IP'), E('div', {}, [
+						select('oxidns-prewarm-server', serverOptions, currentServer),
+						description('oxidns-prewarm-server-description',
+							lanAddress
+								? _('The prewarm queries are sent to this listener. Use the LAN address to exercise the same path a client takes.')
+								: _('The prewarm queries are sent to this listener. The LAN address could not be detected; check the LAN interface if you need it.'))
+					])),
 					row(_('Port'), E('div', {}, [
 						textInput('oxidns-prewarm-port', settings.port || '5333', 'oxidns-prewarm-port-description'),
 						description('oxidns-prewarm-port-description',
