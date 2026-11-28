@@ -34,6 +34,17 @@ function getCorePath(cursor) {
 	return getMainOpt(cursor, 'core_path', '/usr/libexec/wrtbox/sing-box');
 }
 
+function hasConfigSource(cursor) {
+	let activeConf = fs.stat(ACTIVE_CONF);
+	if (activeConf && activeConf.size > 0) return true;
+
+	let activeId = getMainOpt(cursor, 'active_profile', '');
+	if (!validId(activeId)) return false;
+
+	let profile = fs.stat(sprintf('%s/%s.json', PROFILES_DIR, activeId));
+	return !!(profile && profile.size > 0);
+}
+
 function inspectJsonFile(path) {
 	let res = runCmd('/usr/libexec/wrtbox/sub-manager.uc inspect ' + shellQuote(path) + ' 2>/dev/null');
 	if (res.rc == 0 && res.out) {
@@ -111,7 +122,8 @@ return {
 					free_kb: freeKb,
 					active_profile: activeId,
 					active_profile_name: activeName,
-					active_summary: activeSummary
+					active_summary: activeSummary,
+					config_available: hasConfigSource(cursor)
 				};
 			}
 		},
@@ -123,8 +135,18 @@ return {
 				if (index(['start', 'stop', 'restart', 'reload'], act) < 0) {
 					return { ok: false, error: 'Invalid service action' };
 				}
+				let cursor = null;
+				let previousEnabled = null;
 				if (act == 'start' || act == 'restart') {
-					let cursor = uci.cursor();
+					cursor = uci.cursor();
+					let corePath = getCorePath(cursor);
+					if (!fs.access(corePath, 'x') && index(corePath, '/tmp/') != 0) {
+						return { ok: false, error: 'core_missing' };
+					}
+					if (!hasConfigSource(cursor)) {
+						return { ok: false, error: 'config_missing' };
+					}
+					previousEnabled = getMainOpt(cursor, 'enabled', '0');
 					if (getMainOpt(cursor, 'enabled', '0') != '1') {
 						cursor.set('wrtbox', 'main', 'enabled', '1');
 						cursor.commit('wrtbox');
@@ -135,7 +157,12 @@ return {
 					cursor.commit('wrtbox');
 				}
 				let rc = system(['/etc/init.d/wrtbox', act]);
-				return { ok: rc == 0, rc: rc };
+				if (rc != 0 && cursor && previousEnabled !== null) {
+					cursor.set('wrtbox', 'main', 'enabled', previousEnabled);
+					cursor.commit('wrtbox');
+				}
+				let error = rc == 0 ? null : ((act == 'start' || act == 'restart') ? 'service_start_failed' : 'service_action_failed');
+				return { ok: rc == 0, rc: rc, error: error };
 			}
 		},
 

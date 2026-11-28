@@ -198,6 +198,10 @@ load_settings() {
 	WORKING_DIR="$SERVICE_TEST_DIR/work"
 	# Keep the persistence mode off: fixtures must never write to /etc/oxidns.
 	PERSIST_CORE=0
+	# Release-path tests use a synthetic fixture instead of a real pinned
+	# asset; opt in to unpinned here. The pin policy itself is covered by
+	# check.sh and the integration checks.
+	ALLOW_UNPINNED_RELEASE=1
 }
 validate_config_file() { printf 'configuration is valid\n'; }
 core_progress_command() { :; }
@@ -220,6 +224,10 @@ WEBUI_DIR="$SERVICE_TEST_DIR/webui"
 		cp "$OXIDNS_BIN" "$CORE_TMP_DIR/unpack/oxidns"
 		printf '# replacement\n' >> "$CORE_TMP_DIR/unpack/oxidns"
 		validate_uploaded_binary() { return 0; }
+		# The runtime-pin check is a supply-chain concern exercised by
+		# integration-check.sh. This test targets service-restart timing with
+		# a synthetic binary, so stub it the same way as the ELF check.
+		validate_uploaded_core_pin() { return 0; }
 		install_uploaded_core_from_unpack binary "$CORE_TMP_DIR/unpack"
 		;;
 	release)

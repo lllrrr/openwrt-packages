@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require poll';
+'require ui';
 
 var callGetStatus = rpc.declare({
 	object: 'luci.wrtbox',
@@ -59,7 +60,9 @@ return view.extend({
 	panelBtnEl: null,
 	currentPanelUrl: '',
 	serviceBusy: false,
+	serviceAction: null,
 	serviceBtns: null,
+	currentStatus: null,
 
 	load: function() {
 		return callGetStatus();
@@ -100,7 +103,15 @@ return view.extend({
 	handleServiceAction: function(action) {
 		var self = this;
 		if (this.serviceBusy) return;
+		if (action === 'start' || action === 'restart') {
+			var startError = this.getStartError();
+			if (startError) {
+				ui.addNotification(null, E('p', {}, startError), 'error');
+				return;
+			}
+		}
 		this.serviceBusy = true;
+		this.serviceAction = action;
 		this.setButtonsLoading(action);
 
 		// Instantly update UI status to busy state
@@ -112,22 +123,52 @@ return view.extend({
 			heroBar.classList.add('is-busy');
 			statusLine.innerHTML = '';
 			statusLine.appendChild(E('span', { 'class': 'ov-dot' }));
-			statusLine.appendChild(E('span', { 'class': 'ov-status-text', 'style': 'color:#f39c12;' }, busyLabels[action] || _('Processing...')));
+			statusLine.appendChild(E('span', { 'class': 'ov-status-text', 'style': 'color:var(--warning,#fb6340);' }, busyLabels[action] || _('Processing...')));
+		}
+
+		var attempts = 0;
+		function waitForServiceState() {
+			return self.refreshStatus().then(function() {
+				if (!self.serviceAction) return;
+				if (++attempts >= 30) {
+					self.serviceAction = null;
+					ui.addNotification(null, E('p', {}, _('Service did not reach the requested state. Check the system log.')), 'error');
+					return self.refreshStatus();
+				}
+				return new Promise(function(resolve) { setTimeout(resolve, 500); }).then(waitForServiceState);
+			});
 		}
 
 		return callServiceAction(action).then(function(res) {
-			return self.refreshStatus();
+			if (!res || !res.ok) {
+				var errors = {
+					core_missing: _('Core binary is missing or not executable. Install it first.'),
+					config_missing: _('No configuration is available. Select or add a profile first.'),
+					service_start_failed: _('The service failed to start. Check the system log.'),
+					service_action_failed: _('The service action failed. Check the system log.')
+				};
+				throw new Error((res && errors[res.error]) || (res && res.error) || _('Failed'));
+			}
+			return waitForServiceState();
 		}).catch(function(err) {
-			// ignore or refresh
+			self.serviceAction = null;
+			ui.addNotification(null, E('p', {}, _('Failed: %s').format(err.message || String(err))), 'error');
+			return self.refreshStatus().then(function() {
+				return null;
+			}).catch(function(refreshErr) {
+				console.error('Failed to refresh WRTBox service status:', refreshErr);
+			});
 		}).then(function() {
+			self.serviceAction = null;
 			self.serviceBusy = false;
 			self.setButtonsLoading(null);
 		});
 	},
 
-	renderOverviewContent: function(st) {
+	renderOverviewContent: function(st, pendingAction) {
 		var self = this;
 		if (!this.overviewContainerEl) return;
+		this.currentStatus = st;
 
 		var panelUrl = buildPanelUrl(st);
 		this.currentPanelUrl = panelUrl;
@@ -138,11 +179,13 @@ return view.extend({
 		var isRunning = !!st.running;
 		var pid = st.pid;
 		var mem = formatBytesKB(st.memory_kb);
+		var pendingLabels = { start: _('Starting...'), stop: _('Stopping...'), restart: _('Restarting...') };
+		var isBusy = !!pendingAction;
 
 		var statusDot = E('span', { 'class': 'ov-dot' });
-		var statusText = isRunning ? _('Running') : _('Stopped');
-		var statusTextColor = isRunning ? '#2ecc71' : '#e74c3c';
-		var statusChildren = [statusDot, E('span', { 'class': 'ov-status-text', 'style': 'color:' + statusTextColor + ';' }, statusText)];
+		var statusText = isBusy ? pendingLabels[pendingAction] : (isRunning ? _('Running') : _('Stopped'));
+		var statusTextColor = isRunning ? 'var(--success,#2dce89)' : 'var(--danger,#f5365c)';
+		var statusChildren = [statusDot, E('span', { 'class': 'ov-status-text', 'style': 'color:' + (isBusy ? 'var(--warning,#fb6340)' : statusTextColor) + ';' }, statusText)];
 		if (isRunning && pid) {
 			statusChildren.push(E('span', { 'class': 'ov-meta-pill' }, 'PID ' + pid));
 			statusChildren.push(E('span', { 'class': 'ov-meta-pill' }, _('RAM: %s').format(mem)));
@@ -150,7 +193,7 @@ return view.extend({
 
 		var heroBar = E('div', {
 			'id': 'ov-hero-bar',
-			'class': 'ov-hero' + (isRunning ? '' : ' is-stopped')
+			'class': 'ov-hero' + (isBusy ? ' is-busy' : (isRunning ? '' : ' is-stopped'))
 		}, [
 			E('div', { 'class': 'ov-hero-left' }, [
 				E('div', { 'id': 'ov-service-status-line', 'class': 'ov-status-line' }, statusChildren)
@@ -204,10 +247,24 @@ return view.extend({
 		this.overviewContainerEl.appendChild(gridEl);
 	},
 
+	getStartError: function() {
+		var st = this.currentStatus || {};
+		if (!st.core_exists && (st.core_path || '').indexOf('/tmp/') !== 0)
+			return _('Core binary is missing or not executable. Install it first.');
+		if (!st.config_available)
+			return _('No configuration is available. Select or add a profile first.');
+		return null;
+	},
+
 	refreshStatus: function() {
 		var self = this;
 		return callGetStatus().then(function(st) {
-			self.renderOverviewContent(st || {});
+			st = st || {};
+			var reachedState = self.serviceAction === 'stop' ? !st.running : !!st.running;
+			if (self.serviceAction && reachedState) {
+				self.serviceAction = null;
+			}
+			self.renderOverviewContent(st, self.serviceAction);
 		});
 	},
 
@@ -221,32 +278,35 @@ return view.extend({
 			'.wrtbox-btn:active:not(:disabled) { transform: scale(0.95); }',
 			'.wrtbox-btn.is-loading { opacity:0.88; cursor:wait; }',
 			'.wrtbox-spinner { width:12px; height:12px; border:2px solid currentColor; border-top-color:transparent; border-radius:50%; display:inline-block; animation:wrtbox-spin 0.7s linear infinite; }',
-			'.ov-hero { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--border, #33363f); background: linear-gradient(135deg, rgba(39, 174, 96, 0.08), rgba(94, 114, 228, 0.04)); }',
-			'.ov-hero.is-stopped { background: linear-gradient(135deg, rgba(217, 83, 79, 0.08), transparent); }',
-			'.ov-hero.is-busy { background: linear-gradient(135deg, rgba(230, 126, 34, 0.10), transparent); }',
+			'.wrtbox-overview { --wrtbox-card: var(--wb-surface); --wrtbox-muted: var(--wb-muted); --wrtbox-border: var(--wb-border); }',
+			'.wrtbox-overview .page-title-bar { margin: 0; padding: 0; font-size: 20px; font-weight: 700; color: var(--wb-foreground); }',
+			'.wrtbox-overview .cbi-section { margin: 0; overflow: hidden; border: 1px solid var(--wrtbox-border); border-radius: var(--wb-radius); background: var(--wrtbox-card); box-shadow: var(--wb-shadow); }',
+			'.ov-hero { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; min-height: 76px; padding: 18px 20px; border-bottom: 1px solid var(--wrtbox-border); background: var(--wb-surface-soft); }',
+			'.ov-hero.is-stopped { background: color-mix(in srgb, var(--danger, #f5365c) 6%, var(--wrtbox-card)); }',
+			'.ov-hero.is-busy { background: color-mix(in srgb, var(--warning, #fb6340) 8%, var(--wrtbox-card)); }',
 			'.ov-hero-left { display: flex; flex-direction: column; gap: 6px; }',
 			'.ov-status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }',
-			'.ov-dot { width: 10px; height: 10px; border-radius: 50%; background: #27ae60; box-shadow: 0 0 0 4px rgba(39, 174, 96, 0.2); flex-shrink: 0; }',
-			'.ov-hero.is-stopped .ov-dot { background: #d9534f; box-shadow: 0 0 0 4px rgba(217, 83, 79, 0.2); }',
-			'.ov-hero.is-busy .ov-dot { background: #e67e22; box-shadow: 0 0 0 4px rgba(230, 126, 34, 0.22); }',
-			'.ov-status-text { font-size: 18px; font-weight: 700; color: #2ecc71; }',
-			'.ov-hero.is-stopped .ov-status-text { color: #e74c3c; }',
-			'.ov-hero.is-busy .ov-status-text { color: #f39c12; }',
-			'.ov-meta-pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 12px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border, #33363f); color: #9aa0aa; }',
+			'.ov-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--success, #2dce89); box-shadow: 0 0 0 4px color-mix(in srgb, var(--success, #2dce89) 20%, transparent); flex-shrink: 0; }',
+			'.ov-hero.is-stopped .ov-dot { background: var(--danger, #f5365c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger, #f5365c) 20%, transparent); }',
+			'.ov-hero.is-busy .ov-dot { background: var(--warning, #fb6340); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning, #fb6340) 20%, transparent); }',
+			'.ov-status-text { font-size: 16px; font-weight: 700; color: var(--success, #2dce89); }',
+			'.ov-hero.is-stopped .ov-status-text { color: var(--danger, #f5365c); }',
+			'.ov-hero.is-busy .ov-status-text { color: var(--warning, #fb6340); }',
+			'.ov-meta-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: var(--radius-pill, 999px); font-size: 12px; background: var(--wb-surface-inset); border: 1px solid var(--wrtbox-border); color: var(--wrtbox-muted); }',
 			'.ov-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }',
 			'.ov-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }',
-			'.ov-cell { padding: 16px 20px; border-bottom: 1px solid var(--border, #33363f); border-right: 1px solid var(--border, #33363f); display: flex; flex-direction: column; gap: 8px; }',
+			'.ov-cell { min-height: 92px; padding: 16px 20px; border-bottom: 1px solid var(--wrtbox-border); border-right: 1px solid var(--wrtbox-border); display: flex; flex-direction: column; gap: 8px; }',
 			'.ov-cell:nth-child(2n) { border-right: none; }',
 			'.ov-cell:nth-last-child(-n+2) { border-bottom: none; }',
-			'.ov-cell-label { font-size: 12px; font-weight: 600; color: #9aa0aa; }',
-			'.ov-cell-value { font-size: 15px; font-weight: 600; color: #e4e6eb; word-break: break-word; }',
-			'.ov-cell-sub { font-size: 12px; color: #9aa0aa; line-height: 1.45; }',
+			'.ov-cell-label { font-size: 12px; font-weight: 600; color: var(--wrtbox-muted); }',
+			'.ov-cell-value { font-size: 15px; font-weight: 650; color: var(--wb-foreground); word-break: break-word; }',
+			'.ov-cell-sub { font-size: 12px; color: var(--wrtbox-muted); line-height: 1.45; }',
 			'.ov-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }',
-			'.ov-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 5px; font-size: 12px; font-weight: 500; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; background: rgba(94, 114, 228, 0.14); border: 1px solid rgba(94, 114, 228, 0.28); color: #c9d2ff; }',
+			'.ov-chip { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: var(--radius-control, 6px); font-size: 12px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wrtbox-card)); border: 1px solid color-mix(in srgb, var(--wb-primary) 36%, var(--wrtbox-border)); color: var(--wb-primary); }',
 			'.badge { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: 500; color: #fff; }',
-			'.badge-green { background: #27ae60; }',
-			'.badge-orange { background: #e67e22; }',
-			'@media (max-width: 720px) { .ov-grid { grid-template-columns: 1fr; } .ov-cell { border-right: none; border-bottom: 1px solid var(--border, #33363f) !important; } .ov-cell:last-child { border-bottom: none !important; } }'
+			'.badge-green { background: var(--success-bg, var(--success, #2dce89)); }',
+			'.badge-orange { background: var(--warning-bg, var(--warning, #fb6340)); }',
+			'@media (max-width: 720px) { .wrtbox-overview .page-title-bar { margin-bottom: 0.25rem; } .ov-hero { align-items: flex-start; padding: 16px; } .ov-actions { width: 100%; } .ov-actions .wrtbox-btn { flex: 1 1 auto; } .ov-grid { grid-template-columns: 1fr; } .ov-cell { min-height: 0; border-right: none; border-bottom: 1px solid var(--wrtbox-border) !important; } .ov-cell:last-child { border-bottom: none !important; } }'
 		].join('\n'));
 
 		this.serviceBtns = {
@@ -294,8 +354,9 @@ return view.extend({
 			return self.refreshStatus();
 		}, 5);
 
-		return E('div', { 'class': 'cbi-map' }, [
+		return E('div', { 'class': 'cbi-map wrtbox-overview' }, [
 			styleEl,
+			E('link', { 'rel': 'stylesheet', 'href': L.resource('view/wrtbox/common.css') }),
 			E('h2', { 'class': 'page-title-bar' }, _('Status')),
 			this.overviewContainerEl
 		]);

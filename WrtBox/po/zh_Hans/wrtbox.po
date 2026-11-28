@@ -183,6 +183,21 @@ msgstr "当前版本：%s (%s)"
 msgid "Core binary not installed yet (%s)."
 msgstr "尚未安装内核 (%s)。"
 
+msgid "Core binary is missing or not executable. Install it first."
+msgstr "内核不存在或不可执行，请先安装内核。"
+
+msgid "No configuration is available. Select or add a profile first."
+msgstr "未找到可用配置，请先选择或添加配置文件。"
+
+msgid "The service failed to start. Check the system log."
+msgstr "服务启动失败，请检查系统日志。"
+
+msgid "The service action failed. Check the system log."
+msgstr "服务操作失败，请检查系统日志。"
+
+msgid "Service did not reach the requested state. Check the system log."
+msgstr "服务未能达到预期状态，请检查系统日志。"
+
 msgid "Auto-Update Core"
 msgstr "定时更新"
 
@@ -380,3 +395,18 @@ msgstr "订阅链接必须以 http:// 或 https:// 开头"
 
 msgid "Please upload or enter sing-box JSON content."
 msgstr "请上传或输入 sing-box JSON 配置内容。"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "RAM: %s"
+msgstr "内存：%s"
+
+msgid "System Architecture"
+msgstr "系统架构"
+
+msgid "Free: %s"
+msgstr "可用：%s"
+
+msgid "Processing..."
+msgstr "处理中..."
