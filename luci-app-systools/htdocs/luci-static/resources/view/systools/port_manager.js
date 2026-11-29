@@ -1,0 +1,146 @@
+'use strict';
+'require view';
+'require systools.kit as kit';
+'require ui';
+
+var SH = '/usr/libexec/systools/port_manager.sh';
+
+function parse(txt) {
+	var ports = [], name = null, o = { ports: ports };
+
+	(txt || '').split(/\r?\n/).forEach(function (line) {
+		if (line.indexOf('===') === 0) return;
+		var i = line.indexOf('=');
+		if (i <= 0) return;
+		var k = line.slice(0, i), v = line.slice(i + 1);
+
+		var m = k.match(/^port_(.+)_(role|speed|carrier)$/);
+		if (m) {
+			if (name !== m[1]) {
+				name = m[1];
+				ports.push({ name: name, role: 'unused', speed: '', carrier: 'down' });
+			}
+			ports[ports.length - 1][m[2]] = v;
+			return;
+		}
+		o[k] = v;
+	});
+
+	return o;
+}
+
+var ROLE = { wan: [ 'WAN', 'info' ], lan: [ 'LAN', 'ok' ], unused: [ '未使用', 'muted' ] };
+
+return view.extend({
+	load: function () {
+		return kit.run(SH, [ 'status' ]).then(function (r) { return parse(r.out); });
+	},
+
+	render: function (st) {
+		var all = (st.all_ports || '').split(/\s+/).filter(Boolean);
+		var lan = (st.lan_ports || '').split(/\s+/).filter(Boolean);
+		var pending = st.pending_rollback === 'yes';
+
+		/* apply/default 会重启网络，刷新太早只会看到「无法访问」，
+		 * 所以这两个动作给 8 秒，其余动作 1.2 秒。 */
+		function act(args, okText, delay) {
+			return kit.exec(SH, args).then(function () {
+				kit.notify('ok', okText);
+				kit.reload(delay || 1200);
+			});
+		}
+
+		/* ---------- 端口表 ---------- */
+		var rows = st.ports.map(function (p) {
+			var r = ROLE[p.role] || ROLE.unused;
+			return E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, [ E('strong', {}, [ p.name ]) ]),
+				E('td', { 'class': 'td' }, [ kit.badge(r[0], r[1]) ]),
+				E('td', { 'class': 'td' }, [
+					kit.badge(p.carrier === 'up' ? '已连接' : '未连接', p.carrier === 'up' ? 'ok' : 'muted')
+				]),
+				E('td', { 'class': 'td' }, [ p.speed && p.speed !== 'unknown' ? p.speed + ' Mbps' : '—' ])
+			]);
+		});
+
+		/* ---------- 重分配 ---------- */
+		var wanSel = kit.selectInput({ value: st.wan_port },
+			all.map(function (p) { return [ p, p ]; }));
+
+		var lanBoxes = all.map(function (p) {
+			var cb = E('input', { 'type': 'checkbox', 'value': p });
+			if (lan.indexOf(p) >= 0) cb.checked = true;
+			return E('label', {
+				'style': 'display:inline-flex;align-items:center;gap:5px;margin:0 16px 8px 0;font-size:13px'
+			}, [ cb, p ]);
+		});
+
+		var body = [ E('h2', {}, [ '网口' ]) ];
+
+		if (pending) {
+			body.push(kit.card({
+				title: '有配置等待确认',
+				desc: '回滚时间 ' + kit.fmtTime(st.rollback_time) + '，到点前不确认会恢复原配置。'
+			}, [
+				kit.note('如果你已经能从新地址访问这台路由器，点「确认」保留；否则什么都不用做，等它自己回滚。', 'warn'),
+				E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap' }, [
+					kit.btn({
+						label: '确认保留新配置', tone: 'apply', busyText: '确认中…',
+						run: function () { return act([ 'confirm' ], '已确认，不再回滚'); }
+					}),
+					kit.btn({
+						label: '立即回滚', tone: 'reset', busyText: '回滚中…',
+						run: function () { return act([ 'rollback' ], '已回滚到原配置'); }
+					})
+				])
+			]));
+		}
+
+		body.push(kit.card({ title: '端口状态' }, [
+			rows.length ? E('table', { 'class': 'table', 'style': 'margin:0' }, [
+				E('tr', { 'class': 'tr table-titles' }, [
+					E('th', { 'class': 'th' }, [ '端口' ]),
+					E('th', { 'class': 'th' }, [ '角色' ]),
+					E('th', { 'class': 'th' }, [ '链路' ]),
+					E('th', { 'class': 'th' }, [ '速率' ])
+				])
+			].concat(rows)) : kit.empty('没有检测到物理端口')
+		]));
+
+		body.push(kit.card({
+			title: '重新分配',
+			desc: '应用后网络会重启，大约 3 分钟内没有确认就自动回滚。'
+		}, [
+			kit.field('WAN 口', wanSel, '拨号/上网走的那个口'),
+			kit.field('LAN 口', E('div', {}, lanBoxes), '除了 WAN 之外的都勾上'),
+			kit.btn({
+				label: '应用分配', tone: 'apply', busyText: '应用中…',
+				confirm: '网络会立刻重启，当前连接会断开。确定继续？',
+				run: function () {
+					var wan = wanSel.value;
+					var picked = [];
+					lanBoxes.forEach(function (lbl) {
+						var cb = lbl.querySelector('input');
+						if (cb && cb.checked) picked.push(cb.value);
+					});
+					if (!picked.length) throw new Error('至少选一个 LAN 口');
+					if (picked.indexOf(wan) >= 0) throw new Error('WAN 口不能再当 LAN 用');
+					return act([ 'apply', picked.join(' '), wan ], '已下发，网络重启完会自动刷新', 8000);
+				}
+			}),
+			' ',
+			kit.btn({
+				label: '恢复默认分配', tone: 'reset',
+				confirm: '恢复出厂端口分配？',
+				busyText: '恢复中…',
+				run: function () { return act([ 'default' ], '已恢复默认分配', 8000); }
+			})
+		]));
+
+		return E('div', { 'class': 'cbi-map' }, body);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

@@ -12,21 +12,25 @@ COMMON_PORTS="8123:Home Assistant:tcp 1883:MQTT:tcp 8883:MQTT SSL:tcp 8080:Zigbe
 check_port_open() {
     local port="$1"
     local proto="${2:-tcp}"
-    
-    # 检查防火墙规则
-    if iptables -C input_rule -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null; then
-        echo "open"
-        return 0
-    fi
-    
-    # 也检查 nftables
-    if command -v nft >/dev/null 2>&1; then
-        if nft list ruleset 2>/dev/null | grep -q "dport $proto.*$port.*accept"; then
-            echo "open"
-            return 0
+
+    # 规则是 open_port 自己写进 /etc/config/firewall 的，直接查配置最可靠。
+    # 原来查 `iptables -C input_rule` 是不成立的：OpenWrt 22.03+ 用 fw4/nftables，
+    # input_rule 也不是真实 chain，所以状态永远显示「未放行」。
+    local idx=0
+    while uci get "firewall.@rule[$idx].name" >/dev/null 2>&1; do
+        local rn rd rp
+        rn=$(uci get "firewall.@rule[$idx].name" 2>/dev/null)
+        if echo "$rn" | grep -q "^smarthome_"; then
+            rd=$(uci get "firewall.@rule[$idx].dest_port" 2>/dev/null)
+            rp=$(uci get "firewall.@rule[$idx].proto" 2>/dev/null)
+            if [ "$rd" = "$port" ] && [ "$rp" = "$proto" ]; then
+                echo "open"
+                return 0
+            fi
         fi
-    fi
-    
+        idx=$((idx + 1))
+    done
+
     echo "closed"
     return 1
 }

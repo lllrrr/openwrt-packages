@@ -1,141 +1,77 @@
-# luci-app-systools - OpenWrt 工具箱插件
+# luci-app-systools
 
-一个功能丰富的 OpenWrt LuCI 插件，集成网络配置向导和智能家居管理工具，提供直观的 Web 界面操作。
+OpenWrt 上的一组常用运维页面：上网设置、IPv6、旁路由、设备管理、LAN 地址、网口分配，
+以及一套 Home Assistant / Docker 的轻量管理。
 
-## ✨ 插件简介
+所有功能都有对应的 shell 脚本放在 `/usr/libexec/systools/`，界面只负责收参数、看结果。
 
-luci-app-systools 是专为 OpenWrt 设计的系统工具箱插件，涵盖网络配置和智能家居两大核心领域。通过图形化向导界面，让复杂的网络配置变得简单易用；同时提供完整的 Home Assistant 容器管理能力，支持镜像加速、存储迁移等高级功能。
+## 页面
 
-**主要特点：**
-- 🎯 向导式配置，降低使用门槛
-- 🏠 深度集成智能家居管理
-- 🎨 Argon 主题深度适配，支持暗色模式
-- 📦 纯脚本/Lua 实现，架构无关，全平台通用
-- 🔧 多版本兼容（24.12 / 25.12）
+### 网络
 
-## 📋 功能列表（8大功能）
+| 页面 | 做什么 |
+| --- | --- |
+| 上网设置 | PPPoE / DHCP / 静态 IP 三选一，写完立刻下发并重连 WAN |
+| IPv6 | 原生 DHCPv6、6to4、6in4 隧道、中继、关闭 |
+| 旁路由 | 一键关 DHCP、关 WAN NAT、把网关指向主路由 |
+| 设备管理 | 看在线设备、改备注名、把某个 IP 固定绑给某台设备 |
+| LAN 地址 | 改路由器自身地址，DHCP 池跟着调整 |
+| 网口 | DSA 下重新分配 WAN / LAN，改完 180 秒内不确认自动回滚 |
 
-### 🌐 网络向导类
+### 智能家居
 
-| 序号 | 功能 | 说明 |
-|------|------|------|
-| 1 | **上网设置向导** | 步骤式引导配置上网方式，支持 PPPoE / DHCP / 静态IP |
-| 2 | **IPv6 一键设置** | 一键切换 IPv6 模式，支持 Native / 6to4 / 6in4 / 中继 / 禁用 |
-| 3 | **旁路由模式** | 全自动检测网络环境，一键切换主路由 / 旁路由模式 |
-| 4 | **设备管理** | 查看已连接设备列表，修改设备备注名，绑定静态 IP 地址 |
+| 页面 | 做什么 |
+| --- | --- |
+| Home Assistant | 容器的启动/停止/重启、看日志、备份配置 |
+| 镜像 | 拉镜像（带国内加速源）、删镜像、清理悬空镜像 |
+| 存储 | 看 Docker 数据目录占用、迁到 U 盘 |
+| 网络 | 放行常用端口、开关 mDNS / UPnP |
 
-### 🏠 智能家居类
+### 其它
 
-| 序号 | 功能 | 说明 |
-|------|------|------|
-| 5 | **Home Assistant 管理** | HA 容器状态监控、启停控制、日志查看、配置备份 |
-| 6 | **HA 镜像管理** | Docker 镜像列表、拉取（含国内加速源）、删除、镜像源配置 |
-| 7 | **HA 存储设置** | Docker 数据目录迁移到 U 盘，存储挂载管理，空间查看 |
-| 8 | **HA 网络设置** | 常用端口快捷管理、mDNS 服务开关、UPnP 服务开关 |
+配置导出 / 导入、关于。
 
-## 📦 安装方法
-
-### OpenWrt 24.12（ipk 格式）
-
-```bash
-# 上传 ipk 文件到路由器后执行
-opkg update
-opkg install luci-app-systools_1.0.0-1_all.ipk
-```
-
-### OpenWrt 25.12（apk 格式）
-
-```bash
-# 上传 apk 文件到路由器后执行
-apk update
-apk add luci-app-systools-1.0.0-r0.apk --allow-untrusted
-```
-
-## 📍 菜单位置
-
-安装完成后，刷新 LuCI 页面，在菜单中找到：
-
-**顶级菜单 **工具箱****
-
-## ✅ 支持版本
-
-| OpenWrt 版本 | 包格式 | 架构 |
-|-------------|--------|------|
-| 24.12 | ipk | all（架构无关） |
-| 25.12 | apk | all（架构无关） |
-| SNAPSHOT | ipk/apk | all（架构无关） |
-
-## 🎨 主题兼容
-
-- ✅ **官方 Bootstrap 主题** - 完全兼容
-- ✅ **Argon 主题** - 深度适配，支持亮色/暗色模式
-- ✅ 移动端响应式布局
-
-## 🔧 开发
-
-### 目录结构
+## 目录结构
 
 ```
 luci-app-systools/
-├── Makefile                    # OpenWrt 包定义
-├── README.md                   # 项目说明
-├── CHANGES.md                  # 变更日志
-├── LICENSE                     # 许可证
-├── .gitignore
-├── .github/
-│   └── workflows/
-│       └── build.yml           # GitHub Actions 云编译
-├── luasrc/
-│   ├── controller/
-│   │   └── systools.lua        # 菜单注册和路由
-│   ├── model/cbi/systools/     # CBI 模型（页面）
-│   │   ├── network_wizard.lua
-│   │   ├── ipv6.lua
-│   │   ├── side_route.lua
-│   │   ├── device_manager.lua
-│   │   ├── homeassistant.lua
-│   │   ├── smarthome_images.lua
-│   │   ├── smarthome_storage.lua
-│   │   └── smarthome_network.lua
-│   ├── systools/               # 公共 Lua 模块
-│   └── view/systools/          # 自定义视图
-│       └── about.htm
+├── Makefile
+├── htdocs/luci-static/resources/
+│   ├── systools/kit.js                  # 卡片 / 徽章 / 带忙碌态的按钮
+│   └── view/systools/*.js               # 12 个页面
 ├── root/
-│   ├── etc/
-│   │   ├── config/systools     # 默认配置
-│   │   └── uci-defaults/       # 开机初始化脚本
-│   └── usr/
-│       └── libexec/systools/   # 后端 Shell 脚本
-│           ├── systools-common.sh
-│           ├── network_wizard.sh
-│           ├── ipv6.sh
-│           ├── side_route.sh
-│           ├── device_manager.sh
-│           ├── homeassistant.sh
-│           ├── smarthome_images.sh
-│           ├── smarthome_storage.sh
-│           └── smarthome_network.sh
-├── po/                         # 翻译文件
-│   ├── en/systools.po
-│   └── zh-cn/systools.po
-└── htdocs/
-    └── luci-static/resources/systools/
-        └── systools.css        # 自定义样式（Argon 适配）
+│   ├── usr/share/luci/menu.d/
+│   ├── usr/share/rpcd/acl.d/            # 只授 /usr/libexec/systools/* 的 exec
+│   ├── usr/libexec/systools/*.sh        # 后端
+│   └── etc/config/systools
 ```
 
-### 云编译
+## 后端
 
-项目配置了 GitHub Actions 自动构建：
+```
+/usr/libexec/systools/
+├── systools-common.sh      # 日志、锁、校验、set_json_field
+├── network_wizard.sh       # status | pppoe <账号> <密码> | dhcp | static <ip> <网关> [掩码] [dns]
+├── ipv6.sh                 # status | native | 6to4 | 6in4 <服务器> [本端] [前缀] [ID] [用户] [密码] | relay | disabled
+├── side_route.sh           # status | detect | enable | disable
+├── device_manager.sh       # list | set-nickname <mac> <名字> | set-static <mac> <ip> <0|1> | apply
+├── lan_ip.sh               # status | apply <ip> [掩码]
+├── port_manager.sh         # status | apply <lan 列表> <wan 口> | confirm | rollback | default
+├── homeassistant.sh        # status | start | stop | restart | logs [行数] | backup
+├── smarthome_images.sh     # list | stats | pull <镜像> <源> [自定义地址] | remove <id> | prune
+├── smarthome_storage.sh    # status | mounts | migrate <目录>
+├── smarthome_network.sh    # ports_list | port_open <端口> [协议] [名字] | port_close <端口> [协议] | mdns_* | upnp_*
+└── config.sh               # export | import <文件>
+```
 
-1. 推送 `v*` 标签自动触发编译并发布到 Release
-2. 也可在 Actions 页面手动运行 Build 工作流
-3. 支持选择编译版本（all / 24.12 / 25.12）
-4. 编译完成后自动发布到 Releases
+每个脚本都可以直接 SSH 上去跑，`xxx.sh status` 看当前状态。
 
-## 📝 版本历史
+## 依赖
 
-详见 [CHANGES.md](CHANGES.md)
+`luci-base`、`jq`（改 `daemon.json` 用）、`curl`（查容器状态、拉镜像）。
 
-## 📄 许可证
+## 注意
 
-MIT License
+- 改网口和 LAN 地址会断当前连接，改完要用新地址回来。
+- 网口分配有 180 秒确认窗口，到点不确认自动回滚。
+- 一键关闭 IPv6 / 切换旁路由这类操作前，先确认你还进得来。

@@ -1,11 +1,34 @@
 {
 	"luci-app-systools": {
-		"description": "Grant UCI access for luci-app-systools",
+		"description": "Grant access to System Tools (network wizards + smart home)",
 		"read": {
-			"uci": [ "systools" ]
+			"file": {
+				"/etc/config/systools": [ "read" ],
+				"/etc/systools/*": [ "read" ],
+				"/etc/docker/daemon.json": [ "read" ],
+				"/tmp/systools*": [ "read" ],
+				"/var/run/systools*": [ "read" ],
+				"/proc/net/arp": [ "read" ],
+				"/proc/net/route": [ "read" ],
+				"/proc/net/ipv6_route": [ "read" ],
+				"/etc/openwrt_release": [ "read" ]
+			},
+			"ubus": {
+				"service": [ "list" ],
+				"network.interface": [ "dump" ],
+				"network.interface.*": [ "status" ],
+				"luci": [ "getBoardJSON", "getNetworkDevices" ]
+			}
 		},
 		"write": {
-			"uci": [ "systools" ]
+			"file": {
+				"/usr/libexec/systools/*": [ "exec" ],
+				"/etc/config/systools": [ "write" ],
+				"/etc/systools/*": [ "write" ],
+				"/etc/docker/daemon.json": [ "write" ],
+				"/tmp/systools*": [ "write" ],
+				"/var/run/systools*": [ "write" ]
+			}
 		}
 	}
 }

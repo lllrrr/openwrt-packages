@@ -166,7 +166,8 @@ function M.agh_request(path, method, body, timeout)
 end
 
 -- 从 AdGuard Home 本地接口读取过滤统计，插件页面无需打开 AGH 面板。
--- 结果缓存 8 秒：页面 10 秒轮询时每次都能拿到新数据，又不会重复请求。
+-- 结果缓存 1 秒：页面 2 秒轮询时每次都能拿到新数据，又不会重复请求。
+-- 注意：这里只是短时快照，不做跨重启累计，AdGuard Home 重启后数值随之清零。
 function M.collect_stats()
     local cached = env.read_cache(env.STATS_CACHE, TTL.stats)
     if cached then

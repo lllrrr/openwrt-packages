@@ -120,63 +120,39 @@ set_json_field() {
     local file="$1"
     local field="$2"
     local value="$3"
-    
-    # 确保目录存在
+
+    if [ -z "$file" ] || [ -z "$field" ]; then
+        return 1
+    fi
+
     mkdir -p "$(dirname "$file")"
-    
-    # 先备份原文件
+
     if [ -f "$file" ]; then
         backup_file "$file" ".bak.json"
     fi
-    
-    # 优先使用 jq（如果存在）
-    if command_exists jq; then
-        if [ -f "$file" ]; then
-            # 文件存在，用 jq 修改
-            jq ".\"${field}\" = \"${value}\"" "$file" > "${file}.tmp" 2>/dev/null
-            if [ $? -eq 0 ]; then
-                mv "${file}.tmp" "$file"
-                return 0
-            fi
-            rm -f "${file}.tmp"
-        else
-            # 文件不存在，用 jq 创建
-            echo "{}" | jq ".\"${field}\" = \"${value}\"" > "$file" 2>/dev/null
-            if [ $? -eq 0 ]; then
-                return 0
-            fi
-        fi
+
+    # 必须用 jq。之前的 sed 兜底不可靠：busybox sed 不认替换串里的 \n，
+    # 值里带引号也会直接把 JSON 写坏。宁可不做，也不要做坏。
+    if ! command_exists jq; then
+        log_error "缺少 jq，无法安全修改 JSON 配置（opkg/apk 安装 jq 后重试）"
+        return 1
     fi
-    
-    # jq 不可用，使用 sed 兜底
+
     if [ -f "$file" ]; then
-        # 文件存在，检查字段是否已存在
-        if grep -q "\"${field}\"" "$file" 2>/dev/null; then
-            # 字段存在，替换值
-            sed -i "s|\"${field}\": *\"[^\"]*\"|\"${field}\": \"${value}\"|" "$file" 2>/dev/null
-        else
-            # 字段不存在，添加到第一个 { 后面
-            sed -i "s|{|{\n  \"${field}\": \"${value}\",|" "$file" 2>/dev/null
+        # --arg 保证 field/value 按字面值传入，不会被当成表达式或 JSON 片段
+        if jq --arg f "$field" --arg v "$value" '.[$f] = $v' "$file" > "${file}.tmp" 2>/dev/null; then
+            mv "${file}.tmp" "$file"
+            return 0
         fi
-    else
-        # 文件不存在，创建新的
-        cat > "$file" <<EOF
-{
-  "${field}": "${value}"
-}
-EOF
-    fi
-    
-    # 验证 JSON 格式有效性（简单验证）
-    if grep -q '^{' "$file" 2>/dev/null && grep -q '}$' "$file" 2>/dev/null; then
-        return 0
-    else
-        # 格式异常，恢复备份
+        rm -f "${file}.tmp"
         if [ -f "${file}.bak.json" ]; then
             mv "${file}.bak.json" "$file"
         fi
         return 1
     fi
+
+    jq -n --arg f "$field" --arg v "$value" '{($f): $v}' > "$file" 2>/dev/null
+    return $?
 }
 
 # 重启 Docker 服务
@@ -315,18 +291,21 @@ acquire_lock() {
         old_pid=$(cat "$lock_dir/pid" 2>/dev/null)
     fi
     
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-        # 进程还在运行，拒绝获取锁
-        return 1
-    else
-        # 进程已不存在，清理陈旧锁后重试一次
-        rm -rf "$lock_dir"
-        if mkdir "$lock_dir" 2>/dev/null; then
-            echo $$ > "$lock_dir/pid"
-            return 0
-        fi
+    # 判断持锁进程是否还活着。只用 kill -0 有两个坑：持有者是别的用户时
+    # 返回 EPERM 会被误判成已死；PID 被系统复用时又会误判成还活着。
+    # 用 /proc 存在性 + cmdline 关键字双重确认。
+    if [ -n "$old_pid" ] && [ -d "/proc/$old_pid" ] && \
+       grep -qa "systools" "/proc/$old_pid/cmdline" 2>/dev/null; then
         return 1
     fi
+
+    # 陈旧锁，清理后重试一次
+    rm -rf "$lock_dir"
+    if mkdir "$lock_dir" 2>/dev/null; then
+        echo $$ > "$lock_dir/pid"
+        return 0
+    fi
+    return 1
 }
 
 # 释放操作锁

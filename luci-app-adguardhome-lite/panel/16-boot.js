@@ -13,10 +13,15 @@
 		refreshStatus();
 		resumePluginUpdate();
 		loadLegacyScan();
+		// 2 秒刷新，接近 AGH 面板的实时效果；动作执行中也继续刷新统计，避免数字停住
 		setInterval(function () {
-			if (document.hidden || state.busy) return;
+			if (document.hidden) return;
 			refreshStatus(true);
-		}, 10000);
+		}, 2000);
+		// 切回页面时立刻补一次，不用等下一个周期
+		document.addEventListener('visibilitychange', function () {
+			if (!document.hidden) refreshStatus(true);
+		});
 	}
 
 	if (document.readyState === 'loading') {

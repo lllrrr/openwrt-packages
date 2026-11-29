@@ -9,6 +9,8 @@ BACKUP_DIR="/etc/systools/backup/port_manager"
 BACKUP_FILE="$BACKUP_DIR/network_$(date +%Y%m%d_%H%M%S).tar.gz"
 LATEST_BACKUP="$BACKUP_DIR/network_latest.tar.gz"
 ROLLBACK_MARKER="/var/run/systools_port_manager_rollback"
+# 应用新端口后留出的确认窗口，太短来不及重连确认，太长又会夹着错误配置跑很久
+ROLLBACK_SECONDS=180
 CONFIRM_MARKER="/var/run/systools_port_manager_confirmed"
 
 # 确保备份目录存在
@@ -285,20 +287,21 @@ apply_config() {
 
     log_info "Configuration applied, restarting network..."
 
-    # 设置回滚标记（30秒后自动回滚）
-    echo "$(date -d '+30 seconds' +%s 2>/dev/null || echo $(( $(date +%s) + 30 )))" > "$ROLLBACK_MARKER"
+    # 设置回滚标记（ROLLBACK_SECONDS 秒后自动回滚）
+    local rollback_at
+    rollback_at=$(( $(date +%s) + ROLLBACK_SECONDS ))
+    echo "$rollback_at" > "$ROLLBACK_MARKER"
     rm -f "$CONFIRM_MARKER"
 
-    # 后台启动回滚倒计时
-    (
-        sleep 30
-        if [ ! -f "$CONFIRM_MARKER" ] && [ -f "$ROLLBACK_MARKER" ]; then
-            log_warn "Rollback timeout, restoring previous configuration..."
-            restore_config
-            /etc/init.d/network restart >/dev/null 2>&1
-        fi
-        rm -f "$ROLLBACK_MARKER"
-    ) &
+    # 倒计时必须跑在独立会话里：
+    # 1) 普通 ( ... ) & 会继承 rpcd 的输出管道，父进程退出后调用方要等到 sleep 结束才拿回响应
+    # 2) 也不希望调用方进程退出时把倒计时一起带走
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh -c 'sleep '"$ROLLBACK_SECONDS"'; [ -f "$1" ] || "$2" rollback >/dev/null 2>&1' \
+            sh "$CONFIRM_MARKER" "$0" >/dev/null 2>&1 &
+    else
+        ( sleep "$ROLLBACK_SECONDS"; [ -f "$CONFIRM_MARKER" ] || "$0" rollback >/dev/null 2>&1 ) >/dev/null 2>&1 &
+    fi
 
     # 重启网络
     /etc/init.d/network restart >/dev/null 2>&1

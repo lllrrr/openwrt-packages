@@ -21,7 +21,7 @@ M.RELEASE_URL = "https://github.com/Ozero-top/luci-app-adguardhome-lite/releases
 
 -- 所有缓存与超时集中在此，避免散落的魔法数字难以核对
 M.TTL = {
-    stats = 8,               -- 统计缓存：页面 10 秒轮询，8 秒可拿到新数据
+    stats = 1,               -- 统计缓存：页面 2 秒轮询，1 秒保证每次轮询都取到新数据
     plugin_version = 3600,   -- 插件版本缓存
     update_ok = 86400,       -- 内核/插件查新成功缓存一天
     update_fail = 600,       -- 查新失败 10 分钟后再试

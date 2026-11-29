@@ -2,6 +2,13 @@
    if not _token then
        local _d = require "luci.dispatcher"
        _token = _d.context and _d.context.authtoken or ""
+   end
+   -- 静态资源的版本号取安装后的文件 mtime：面板升级时文件名不变，
+   -- 版本号也不变的话浏览器会一直用缓存里的旧 panel.js，新功能看不到。
+   local _asset_ver = function(name, fallback)
+       local ok, fs = pcall(require, "nixio.fs")
+       local m = ok and fs.stat("/www/luci-static/resources/adguardhome-lite/" .. name, "mtime")
+       return m and tostring(m) or fallback
    end %><!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -39,7 +46,7 @@
 			color-scheme: dark;
 		}
 	</style>
-	<link rel="stylesheet" href="<%=resource%>/adguardhome-lite/panel.css?v=20261126e">
+	<link rel="stylesheet" href="<%=resource%>/adguardhome-lite/panel.css?v=<%=_asset_ver("panel.css", "20261126e")%>">
 	<script>
 		window.AGH = {
 			token: "<%=_token%>",

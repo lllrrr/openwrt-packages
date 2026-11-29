@@ -174,8 +174,11 @@ migrate_data_root() {
     echo "修改 Docker 配置..."
     local daemon_json="/etc/docker/daemon.json"
 
-    # 使用公共函数修改 data-root 字段（自动备份、优先 jq、sed 兜底）
-    set_json_field "$daemon_json" "data-root" "$new_path"
+    # 修改 data-root 字段（自动备份；jq 缺失或写入失败要中止，不能假装成功）
+    if ! set_json_field "$daemon_json" "data-root" "$new_path"; then
+        log_error "写入 $daemon_json 失败，迁移中止（原数据仍在原位置，Docker 未受影响）"
+        return 1
+    fi
 
     echo "配置已更新"
     echo ""

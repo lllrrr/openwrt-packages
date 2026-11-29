@@ -1,5 +1,13 @@
-<script src="<%=resource%>/adguardhome-lite/twin-bcrypt.min.js?v=20261108b"></script>
-<script src="<%=resource%>/adguardhome-lite/panel.js?v=20261127a"></script>
+<%
+-- 版本号取安装后的文件 mtime，插件升级后 URL 自动变化，浏览器不会再沿用旧缓存
+local function _asset_ver(name, fallback)
+	local ok, fs = pcall(require, "nixio.fs")
+	local m = ok and fs.stat("/www/luci-static/resources/adguardhome-lite/" .. name, "mtime")
+	return m and tostring(m) or fallback
+end
+%>
+<script src="<%=resource%>/adguardhome-lite/twin-bcrypt.min.js?v=<%=_asset_ver("twin-bcrypt.min.js", "20261108b")%>"></script>
+<script src="<%=resource%>/adguardhome-lite/panel.js?v=<%=_asset_ver("panel.js", "20261127a")%>"></script>
 <script>
 	// 向内嵌它的 LuCI 页面上报真实高度，外层不再轮询 iframe DOM
 	(function () {

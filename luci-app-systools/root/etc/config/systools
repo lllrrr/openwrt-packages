@@ -1,7 +1,7 @@
 
 
 config systools 'global'
-	option version '1.0.0'
+	option version '2.0.0'
 	option enabled '1'
 	option first_run '1'
 
@@ -16,4 +16,7 @@ config wizard 'wizard'
 	option proto 'dhcp'
 
 config system 'system'
+	option enabled '1'
+
+config smarthome 'smarthome'
 	option enabled '1'

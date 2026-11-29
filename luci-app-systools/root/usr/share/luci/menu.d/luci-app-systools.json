@@ -1,0 +1,194 @@
+{
+	"admin/systools": {
+		"title": "工具箱",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/wizard": {
+		"title": "网络向导",
+		"order": 10,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/wizard/network_wizard": {
+		"title": "上网设置向导",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "systools/network_wizard"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/wizard/ipv6": {
+		"title": "IPv6 一键设置",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "systools/ipv6"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/wizard/side_route": {
+		"title": "旁路由模式",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "systools/side_route"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/wizard/device_manager": {
+		"title": "设备管理",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "systools/device_manager"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/wizard/lan_ip": {
+		"title": "LAN IP 设置",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "systools/lan_ip"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/wizard/port_manager": {
+		"title": "网口管理",
+		"order": 6,
+		"action": {
+			"type": "view",
+			"path": "systools/port_manager"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/smarthome": {
+		"title": "智能家居",
+		"order": 20,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/smarthome/homeassistant": {
+		"title": "Home Assistant",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "systools/homeassistant"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/smarthome/images": {
+		"title": "镜像管理",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "systools/smarthome_images"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/smarthome/storage": {
+		"title": "存储设置",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "systools/smarthome_storage"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/smarthome/network": {
+		"title": "网络设置",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "systools/smarthome_network"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/config": {
+		"title": "配置管理",
+		"order": 80,
+		"action": {
+			"type": "view",
+			"path": "systools/config"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
+	"admin/systools/about": {
+		"title": "关于",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "systools/about"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	}
+}
