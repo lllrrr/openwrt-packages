@@ -7,6 +7,7 @@ let uci = require('uci');
 const PROFILES_DIR = '/etc/wrtbox/profiles';
 const ACTIVE_CONF = '/etc/wrtbox/active.json';
 const BACKUP_CONF = '/etc/wrtbox/active.json.bak';
+const CORE_PATH = '/usr/libexec/wrtbox/sing-box';
 const TASK_LOG = '/tmp/log/wrtbox-tasks.log';
 
 function shellQuote(s) {
@@ -164,11 +165,11 @@ function inspectConfigObj(cfg) {
 			let ec = trim(ca.external_controller);
 			ec = replace(ec, /^https?:\/\//, '');
 			ec = replace(ec, /\/.*$/, '');
-			let m = match(ec, /^(.*):(\d+)$/);
+			let m = match(ec, /^(.*):([0-9]+)$/);
 			if (m) {
 				clashHost = trim(m[1]);
 				clashPort = int(m[2]);
-			} else if (match(ec, /^\d+$/)) {
+			} else if (match(ec, /^[0-9]+$/)) {
 				clashPort = int(ec);
 			}
 		}
@@ -228,7 +229,7 @@ function prepareProfile(id) {
 	}
 
 	let summary = inspectConfigObj(cfg);
-	let corePath = getMainOption(cursor, 'core_path', '/usr/libexec/wrtbox/sing-box');
+	let corePath = CORE_PATH;
 	let candidate = '/tmp/wrtbox_candidate.json';
 	let chk;
 
@@ -328,7 +329,7 @@ function fetchSubscription(id) {
 		return { ok: false, error: msg };
 	}
 
-	let corePath = getMainOption(cursor, 'core_path', '/usr/libexec/wrtbox/sing-box');
+	let corePath = CORE_PATH;
 	let tmpCheck = sprintf('/tmp/wrtbox_sub_chk_%s.json', id);
 	fs.writefile(tmpCheck, raw);
 	let chk = checkWithCore(corePath, tmpCheck);

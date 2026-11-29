@@ -1,5 +1,5 @@
 #!/bin/sh
-# Manage OpenWrt crontab tasks for WRTBox core & subscription auto-updates
+# Manage the OpenWrt crontab entry for WRTBox subscription auto-updates
 
 CRON_FILE="/etc/crontabs/root"
 
@@ -10,17 +10,9 @@ sync_cron() {
 	local tmp_cron="/tmp/wrtbox_cron_$$"
 	grep -v '# wrtbox-auto-' "$CRON_FILE" > "$tmp_cron" 2>/dev/null || true
 
-	local core_auto core_expr core_chan sub_auto sub_expr
-	core_auto="$(uci -q get wrtbox.main.core_auto_update)"
-	core_expr="$(uci -q get wrtbox.main.core_update_cron)"
-	core_chan="$(uci -q get wrtbox.main.core_channel)"
+	local sub_auto sub_expr
 	sub_auto="$(uci -q get wrtbox.main.sub_auto_update)"
 	sub_expr="$(uci -q get wrtbox.main.sub_update_cron)"
-
-	if [ "$core_auto" = "1" ] && [ -n "$core_expr" ]; then
-		printf '%s /usr/libexec/wrtbox/core-manager.sh install %s >/dev/null 2>&1 # wrtbox-auto-core\n' \
-			"$core_expr" "${core_chan:-stable}" >> "$tmp_cron"
-	fi
 
 	if [ "$sub_auto" = "1" ] && [ -n "$sub_expr" ]; then
 		printf '%s /usr/libexec/wrtbox/sub-manager.uc fetch_all >/dev/null 2>&1 # wrtbox-auto-sub\n' \

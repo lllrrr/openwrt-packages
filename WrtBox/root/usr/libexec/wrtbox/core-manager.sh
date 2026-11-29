@@ -1,13 +1,28 @@
 #!/bin/sh
-# WRTBox Core Manager for reF1nd/sing-box-releases
+# WRTBox core manager for reF1nd/sing-box-releases.
+#
+# The core binary always lives at CORE_PATH on flash. Downloads probe the
+# direct GitHub endpoint and the built-in mirrors in parallel, use the fastest
+# reachable source and fall back to the next one on failure, then swap the
+# binary atomically and roll back when the new core cannot be used.
 
 REPO="reF1nd/sing-box-releases"
+# Bump whenever the installer logic changes; printed by `diag` so the running
+# revision on a device can be identified without guessing.
+CORE_MANAGER_REV="4"
 API_URL="https://api.github.com/repos/${REPO}/releases?per_page=25"
 ATOM_URL="https://github.com/${REPO}/releases.atom"
+CORE_PATH="/usr/libexec/wrtbox/sing-box"
+CORE_BACKUP="/tmp/wrtbox-sing-box.bak"
+ACTIVE_CONF="/etc/wrtbox/active.json"
 DEFAULT_CDNS="https://ghfast.top/ https://gh-proxy.com/ https://gh-proxy.org/ https://ghproxy.net/ https://gh.llkk.cc/ https://ghproxy.cc/ https://mirror.ghproxy.com/ https://gh.ddlc.top/ https://v6.gh-proxy.com/ https://edgeone.gh-proxy.com/"
 TASK_STATE="/tmp/wrtbox_core_task.json"
 TASK_LOCK="/tmp/wrtbox_core_update.lock"
 TASK_LOG="/tmp/log/wrtbox-tasks.log"
+SOURCE_CACHE="/tmp/wrtbox_sources"
+SOURCE_TTL=3600
+RELEASE_CACHE_PREFIX="/tmp/wrtbox_release_"
+RELEASE_TTL=600
 
 log_task() {
 	mkdir -p /tmp/log
@@ -42,6 +57,15 @@ get_uci() {
 	else
 		printf '%s' "$def"
 	fi
+}
+
+json_get() {
+	printf '%s' "$1" | ucode -e '
+		let fs = require("fs");
+		let d = json(fs.stdin.read("all"));
+		let v = d[ARGV[0]];
+		print((v == null) ? "" : v);
+	' "$2" 2>/dev/null
 }
 
 detect_arch() {
@@ -90,208 +114,321 @@ detect_arch() {
 	esac
 }
 
-apply_cdn() {
-	local raw_url="$1"
-	local custom_cdn="$2"
-	local cdn_enabled cdn_url
-	if [ -n "$custom_cdn" ]; then
-		cdn_enabled="1"
-		cdn_url="$custom_cdn"
-	else
-		cdn_enabled="$(get_uci cdn_enabled 1)"
-		cdn_url="$(get_uci cdn_url 'https://ghfast.top/')"
+# Prefix the raw URL with a mirror. "direct" means no acceleration.
+prefix_url() {
+	if [ "$1" = "direct" ]; then
+		printf '%s' "$2"
+		return 0
 	fi
-
-	if [ "$cdn_enabled" != "1" ] || [ -z "$cdn_url" ]; then
-		printf '%s' "$raw_url"
-		return
-	fi
-
-	case "$cdn_url" in
+	case "$1" in
 		*%s*)
-			printf '%s' "$cdn_url" | sed "s|%s|$raw_url|g"
+			printf '%s' "$1" | sed "s|%s|$2|g"
 			;;
 		*/)
-			printf '%s%s' "$cdn_url" "$raw_url"
+			printf '%s%s' "$1" "$2"
 			;;
 		*)
-			printf '%s/%s' "$cdn_url" "$raw_url"
+			printf '%s/%s' "$1" "$2"
 			;;
 	esac
 }
 
-get_current_version() {
-	local core_path
-	core_path="$(get_uci core_path '/usr/libexec/wrtbox/sing-box')"
-	if [ -x "$core_path" ]; then
-		"$core_path" version 2>/dev/null | awk '/sing-box version/{print $3; exit}'
+# Probe the release feed through direct GitHub and every mirror in parallel.
+# Prints "<latency_ms>\t<source>" lines sorted by latency and caches the result.
+probe_sources() {
+	local now cached tmp i prefix url res code
+	now="$(date +%s)"
+
+	if [ -f "$SOURCE_CACHE" ]; then
+		cached="$(sed -n '1p' "$SOURCE_CACHE" 2>/dev/null)"
+		case "$cached" in
+			''|*[!0-9]*) cached=0 ;;
+		esac
+		if [ $((now - cached)) -lt "$SOURCE_TTL" ] && \
+		   [ "$(wc -l < "$SOURCE_CACHE" 2>/dev/null || echo 0)" -gt 1 ]; then
+			sed -n '2,$p' "$SOURCE_CACHE"
+			return 0
+		fi
 	fi
+
+	tmp="/tmp/wrtbox_probe_$$"
+	mkdir -p "$tmp"
+	i=0
+	for prefix in direct $DEFAULT_CDNS; do
+		i=$((i + 1))
+		(
+			url="$(prefix_url "$prefix" "$ATOM_URL")"
+			res="$(curl -fsSL -o /dev/null -w '%{http_code} %{time_total}' \
+				--connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" \
+				"$url" 2>/dev/null)"
+			code="$(printf '%s' "$res" | awk '{ print $1 }')"
+			case "$code" in
+				''|*[!0-9]*) code=0 ;;
+			esac
+			if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then
+				printf '%s\t%s\n' "$(printf '%s' "$res" | awk '{ printf "%d", $2 * 1000 }')" "$prefix" > "${tmp}/${i}"
+			fi
+		) &
+	done
+	wait
+
+	if [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
+		{
+			printf '%s\n' "$now"
+			cat "${tmp}"/* 2>/dev/null | sort -n
+		} > "$SOURCE_CACHE"
+		rm -rf "$tmp"
+		sed -n '2,$p' "$SOURCE_CACHE"
+		return 0
+	fi
+
+	# No source answered: never cache an empty result, otherwise the next
+	# call would be stuck on "direct only" for a whole TTL.
+	rm -rf "$tmp"
+	rm -f "$SOURCE_CACHE"
+	log_task "source probe: no mirror or direct GitHub endpoint reachable"
+	return 1
+}
+
+# Ordered download sources: optional custom prefix, mirrors by measured
+# latency and finally the direct GitHub endpoint.
+ordered_sources() {
+	local mode custom probed
+	mode="$(get_uci cdn_mode auto)"
+	custom="$(get_uci cdn_custom '')"
+	if [ "$mode" = "off" ]; then
+		printf 'direct\n'
+		return 0
+	fi
+	probed="$(probe_sources | awk '{ print $2 }')"
+	{
+		[ -n "$custom" ] && printf '%s\n' "$custom"
+		if [ -n "$probed" ]; then
+			printf '%s\n' "$probed"
+		else
+			# The probe uses strict timeouts; a mirror that answers slowly
+			# is still usable by the downloader. Never degrade to direct
+			# GitHub only, which is unreachable on many networks.
+			printf '%s\n' $DEFAULT_CDNS
+		fi
+		printf 'direct\n'
+	} | awk 'NF && !seen[$0]++'
+}
+
+top_sources() {
+	ordered_sources | awk 'NR <= 3'
+}
+
+get_current_version() {
+	if [ -x "$CORE_PATH" ]; then
+		"$CORE_PATH" version 2>/dev/null | awk '/sing-box version/{print $3; exit}'
+	fi
+}
+
+service_running() {
+	ubus -S call service list '{"name":"wrtbox"}' 2>/dev/null | grep -q '"running":true'
+}
+
+wait_running() {
+	local n=0
+	while [ "$n" -lt 8 ]; do
+		service_running && return 0
+		sleep 1
+		n=$((n + 1))
+	done
+	return 1
+}
+
+restore_backup_core() {
+	[ -f "$CORE_BACKUP" ] || return 1
+	cp -f "$CORE_BACKUP" "$CORE_PATH" || return 1
+	chmod 0755 "$CORE_PATH"
+	return 0
+}
+
+# Emit a resolved release as JSON: source tag channel arch asset_name url
+print_release_json() {
+	ucode -e '
+		let tag = ARGV[0];
+		let channel = ARGV[1];
+		let arch = ARGV[2];
+		let asset_name = ARGV[3];
+		let download_url = ARGV[4];
+		let source = ARGV[5];
+		printf("%J\n", {
+			ok: true,
+			source: source,
+			channel: channel,
+			tag: tag,
+			prerelease: match(tag, /-(alpha|beta|rc|dev|test)/i) != null,
+			published_at: "",
+			arch: arch,
+			asset_name: asset_name,
+			size: 0,
+			download_url: download_url
+		});
+	' "$2" "$3" "$4" "$5" "$6" "$1"
 }
 
 fetch_via_atom() {
 	local channel="$1"
 	local target_tag="$2"
 	local arch="$3"
-	local cdn_enabled="$4"
-	local cdn_url="$5"
-	local use_cdn_prefix="$6"
-	local atom_tmp="$7"
-	local assets_tmp="$8"
+	local prefix="$4"
+	local atom_tmp="$5"
+	local assets_tmp="$6"
+	local atom_url exp_raw exp_url resolved_tag
 
-	local atom_fetch_url="$ATOM_URL"
-	if [ -n "$use_cdn_prefix" ]; then
-		atom_fetch_url="$(apply_cdn "$ATOM_URL" "$use_cdn_prefix")"
-	fi
-
-	if ! curl -fsSL --connect-timeout 6 --max-time 12 -H "User-Agent: luci-app-wrtbox" "$atom_fetch_url" -o "$atom_tmp" 2>/dev/null; then
+	atom_url="$(prefix_url "$prefix" "$ATOM_URL")"
+	if ! curl -fsSL --connect-timeout 6 --max-time 12 -H "User-Agent: luci-app-wrtbox" "$atom_url" -o "$atom_tmp" 2>/dev/null; then
+		log_task "atom: cannot fetch ${atom_url}"
 		return 1
 	fi
-	if ! grep -qE '<feed|<entry' "$atom_tmp" 2>/dev/null; then
+	if ! grep -q '<entry>' "$atom_tmp" 2>/dev/null; then
+		log_task "atom: unexpected payload from ${prefix}"
 		return 1
 	fi
 
-	local resolved_tag
 	resolved_tag="$(ucode -e '
 		let fs = require("fs");
 		let xml = fs.readfile(ARGV[0]) || "";
 		let channel = ARGV[1];
 		let target = ARGV[2];
 		let entries = [];
-		let reEntry = /<entry>([\s\S]*?)<\/entry>/g;
-		let m;
-		while ((m = reEntry.exec(xml)) !== null) {
-			let body = m[1];
-			let tm = match(body, /<id>tag:github\.com,2008:Repository\/\d+\/([^<]+)<\/id>/);
-			if (!tm) tm = match(body, /releases\/tag\/([^"<\s]+)/);
-			if (!tm) continue;
-			let tag = tm[1];
-			let isPre = (match(tag, /-(alpha|beta|rc|dev|test)/i) != null)
-				|| (match(body, /&lt;code&gt;testing&lt;\/code&gt;|<code>testing<\/code>/i) != null);
-			push(entries, { tag: tag, pre: isPre });
+		let chunks = split(xml, "<entry>");
+
+		for (let i = 1; i < length(chunks); i++) {
+			let raw = chunks[i];
+			let e = index(raw, "</entry>");
+			let body = (e >= 0) ? substr(raw, 0, e) : raw;
+			let tag = "";
+
+			let p = index(body, "Repository/");
+			if (p >= 0) {
+				let rest = substr(body, p + 11);
+				let q = index(rest, "</id>");
+				let idpart = (q >= 0) ? substr(rest, 0, q) : rest;
+				let s = index(idpart, "/");
+				if (s >= 0 && s + 1 < length(idpart))
+					tag = substr(idpart, s + 1);
+			}
+
+			if (tag == "") continue;
+
+			let pre = (match(tag, /-(alpha|beta|rc|dev|test)/i) != null)
+				|| (index(body, "testing</code>") >= 0)
+				|| (index(body, "testing&lt;/code&gt;") >= 0);
+
+			push(entries, { tag: tag, pre: pre });
 		}
+
+		if (length(entries) == 0) exit(1);
+
 		if (target != "") {
-			for (let e in entries) {
-				if (e.tag == target) {
-					print(target);
-					exit(0);
-				}
-			}
+			for (let it in entries)
+				if (it.tag == target) { print(target); exit(0); }
+			exit(1);
 		}
-		for (let e in entries) {
-			if (channel == "stable" && !e.pre) {
-				print(e.tag);
-				exit(0);
-			}
-			if (channel == "prerelease") {
-				print(e.tag);
-				exit(0);
-			}
+
+		if (channel == "stable") {
+			for (let it in entries)
+				if (!it.pre) { print(it.tag); exit(0); }
+			exit(1);
 		}
-		if (length(entries) > 0) print(entries[0].tag);
+
+		print(entries[0].tag);
 	' "$atom_tmp" "$channel" "$target_tag")"
 
-	if [ -z "$resolved_tag" ]; then
-		return 1
+	[ -n "$resolved_tag" ] || return 1
+
+	exp_raw="https://github.com/${REPO}/releases/expanded_assets/${resolved_tag}"
+	exp_url="$(prefix_url "$prefix" "$exp_raw")"
+
+	if curl -fsSL --connect-timeout 6 --max-time 10 -H "User-Agent: luci-app-wrtbox" "$exp_url" -o "$assets_tmp" 2>/dev/null && \
+	   grep -q '/releases/download/' "$assets_tmp" 2>/dev/null; then
+		ucode -e '
+			let fs = require("fs");
+			let html = fs.readfile(ARGV[0]) || "";
+			let tag = ARGV[1];
+			let arch = ARGV[2];
+			let channel = ARGV[3];
+			let repo = ARGV[4];
+
+			let chunks = split(html, "/releases/download/");
+			let names = [];
+
+			for (let i = 1; i < length(chunks); i++) {
+				let raw = chunks[i];
+				let q = index(raw, "\"");
+				let seg = (q >= 0) ? substr(raw, 0, q) : raw;
+				let s = index(seg, "/");
+				if (s < 0) continue;
+				let name = substr(seg, s + 1);
+				if (name == "" || index(names, name) >= 0) continue;
+				push(names, name);
+			}
+
+			function scoreAsset(name, arch) {
+				let low = lc(name);
+				if (!match(low, /linux/)) return -1;
+				if (!match(low, /\.tar\.gz$/)) return -1;
+				if (match(low, /android|windows|darwin|macos|ios/)) return -1;
+
+				let s = 0;
+				if (arch == "amd64-v3") {
+					if (!match(low, /amd64|x86_64/)) return -1;
+					if (match(low, /amd64[-_]?v3/)) s += 100;
+					else if (match(low, /amd64[-_]?v1/)) s += 30;
+					else s += 60;
+				} else if (arch == "amd64-v1") {
+					if (!match(low, /amd64|x86_64/)) return -1;
+					if (match(low, /amd64[-_]?v3/)) return -1;
+					if (match(low, /amd64[-_]?v1/)) s += 100;
+					else s += 80;
+				} else if (arch == "arm64") {
+					if (!match(low, /arm64|aarch64/)) return -1;
+					s += 90;
+				} else if (arch == "armv7") {
+					if (!match(low, /armv7/)) return -1;
+					s += 90;
+				} else {
+					if (!match(low, arch)) return -1;
+					s += 80;
+				}
+				if (match(low, /musl/)) s += 20;
+				else if (match(low, /purego/)) s += 15;
+				else if (match(low, /glibc/)) s -= 20;
+				return s;
+			}
+
+			let best = "";
+			let bestScore = -1;
+			for (let n in names) {
+				let sc = scoreAsset(n, arch);
+				if (sc > bestScore) {
+					bestScore = sc;
+					best = n;
+				}
+			}
+
+			if (best == "") exit(1);
+
+			printf("%J\n", {
+				ok: true,
+				source: "atom",
+				channel: channel,
+				tag: tag,
+				prerelease: match(tag, /-(alpha|beta|rc|dev|test)/i) != null,
+				published_at: "",
+				arch: arch,
+				asset_name: best,
+				size: 0,
+				download_url: "https://github.com/" + repo + "/releases/download/" + tag + "/" + best
+			});
+		' "$assets_tmp" "$resolved_tag" "$arch" "$channel" "$REPO" && return 0
 	fi
 
-	local exp_raw="https://github.com/${REPO}/releases/expanded_assets/${resolved_tag}"
-	local exp_url="$exp_raw"
-	if [ -n "$use_cdn_prefix" ]; then
-		exp_url="$(apply_cdn "$exp_raw" "$use_cdn_prefix")"
-	fi
-
-	if curl -fsSL --connect-timeout 6 --max-time 10 -H "User-Agent: luci-app-wrtbox" "$exp_url" -o "$assets_tmp" 2>/dev/null; then
-		if grep -q '\.tar\.gz' "$assets_tmp" 2>/dev/null; then
-			ucode -e '
-				let fs = require("fs");
-				let html = fs.readfile(ARGV[0]) || "";
-				let tag = ARGV[1];
-				let arch = ARGV[2];
-				let channel = ARGV[3];
-				let cdn_enabled = ARGV[4];
-				let cdn_url = ARGV[5];
-				let current_ver = ARGV[6];
-
-				let links = [];
-				let re = /href="([^"]*\/releases\/download\/[^"]+\.tar\.gz)"/g;
-				let m;
-				while ((m = re.exec(html)) !== null) {
-					let href = m[1];
-					if (substr(href, 0, 1) == "/") href = "https://github.com" + href;
-					let parts = split(href, "/");
-					push(links, { name: parts[length(parts) - 1], url: href });
-				}
-
-				function scoreAsset(name, arch) {
-					let low = lc(name);
-					if (!match(low, /linux/) || !match(low, /\.tar\.gz$/)) return -1;
-					if (match(low, /android|windows|darwin|macos|ios|sha256|\.sig$/)) return -1;
-
-					let s = 0;
-					if (arch == "amd64-v3") {
-						if (!match(low, /amd64|x86_64/)) return -1;
-						if (match(low, /amd64[-_]?v3/)) s += 100;
-						else if (match(low, /amd64[-_]?v1/)) s += 30;
-						else s += 60;
-					} else if (arch == "amd64-v1") {
-						if (!match(low, /amd64|x86_64/)) return -1;
-						if (match(low, /amd64[-_]?v3/)) return -1;
-						if (match(low, /amd64[-_]?v1/)) s += 100;
-						else s += 80;
-					} else if (arch == "arm64") {
-						if (!match(low, /arm64|aarch64/)) return -1;
-						s += 90;
-					} else if (arch == "armv7") {
-						if (!match(low, /armv7/)) return -1;
-						s += 90;
-					} else {
-						if (!match(low, arch)) return -1;
-						s += 80;
-					}
-					if (match(low, /musl/)) s += 20;
-					else if (match(low, /purego/)) s += 15;
-					else if (match(low, /glibc/)) s -= 20;
-					return s;
-				}
-
-				let best = null;
-				let bestScore = -1;
-				for (let a in links) {
-					let sc = scoreAsset(a.name, arch);
-					if (sc > bestScore) {
-						bestScore = sc;
-						best = a;
-					}
-				}
-
-				if (!best) exit(1);
-
-				let accel = best.url;
-				if (cdn_enabled == "1" && cdn_url != "") {
-					if (index(cdn_url, "%s") >= 0) accel = replace(cdn_url, "%s", best.url);
-					else if (substr(cdn_url, -1) == "/") accel = cdn_url + best.url;
-					else accel = cdn_url + "/" + best.url;
-				}
-
-				let is_pre = match(tag, /-(alpha|beta|rc|dev|test)/i) != null;
-				printf("%J\n", {
-					ok: true,
-					source: "atom-cdn",
-					channel: channel,
-					tag: tag,
-					prerelease: is_pre,
-					published_at: "",
-					arch: arch,
-					asset_name: best.name,
-					download_url: best.url,
-					accelerated_url: accel,
-					current_version: current_ver
-				});
-			' "$assets_tmp" "$resolved_tag" "$arch" "$channel" "$cdn_enabled" "$cdn_url" "$(get_current_version)" && return 0
-		fi
-	fi
-
-	# Fallback when CDN blocks expanded_assets: probe deterministic reF1nd asset names
+	# Deterministic asset names when the mirror blocks expanded_assets.
 	local ver="${resolved_tag#v}"
 	local cands=""
 	case "$arch" in
@@ -309,215 +446,211 @@ fetch_via_atom() {
 			;;
 	esac
 
-	local cand raw_dl accel_dl
+	local cand raw_dl probe_dl
 	for cand in $cands; do
 		raw_dl="https://github.com/${REPO}/releases/download/${resolved_tag}/${cand}"
-		accel_dl="$raw_dl"
-		if [ -n "$use_cdn_prefix" ]; then
-			accel_dl="$(apply_cdn "$raw_dl" "$use_cdn_prefix")"
-		fi
-		if curl -fsIL --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" "$accel_dl" >/dev/null 2>&1 || \
-		   curl -fsSL -r 0-0 -o /dev/null --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" "$accel_dl" >/dev/null 2>&1; then
-			ucode -e '
-				let tag = ARGV[0];
-				let channel = ARGV[1];
-				let arch = ARGV[2];
-				let asset_name = ARGV[3];
-				let raw_dl = ARGV[4];
-				let accel_dl = ARGV[5];
-				let current_ver = ARGV[6];
-				let is_pre = match(tag, /-(alpha|beta|rc|dev|test)/i) != null;
-				printf("%J\n", {
-					ok: true,
-					source: "atom-probe",
-					channel: channel,
-					tag: tag,
-					prerelease: is_pre,
-					published_at: "",
-					arch: arch,
-					asset_name: asset_name,
-					download_url: raw_dl,
-					accelerated_url: accel_dl,
-					current_version: current_ver
-				});
-			' "$resolved_tag" "$channel" "$arch" "$cand" "$raw_dl" "$accel_dl" "$(get_current_version)"
+		probe_dl="$(prefix_url "$prefix" "$raw_dl")"
+		if curl -fsIL --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" "$probe_dl" >/dev/null 2>&1 || \
+		   curl -fsSL -r 0-0 -o /dev/null --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" "$probe_dl" >/dev/null 2>&1; then
+			print_release_json "atom-probe" "$resolved_tag" "$channel" "$arch" "$cand" "$raw_dl"
 			return 0
 		fi
 	done
 
-	return 1
+	# Mirrors frequently reject HEAD/range probes yet still serve the file, so
+	# hand the first candidate to the downloader instead of failing outright.
+	cand="$(printf '%s\n' $cands | head -n 1)"
+	raw_dl="https://github.com/${REPO}/releases/download/${resolved_tag}/${cand}"
+	log_task "atom: asset probe failed, trying ${cand} anyway"
+	print_release_json "atom-guess" "$resolved_tag" "$channel" "$arch" "$cand" "$raw_dl"
+	return 0
 }
 
+# Resolve channel (or explicit tag) to a release and asset. Prints JSON.
 fetch_release_info() {
 	local channel="$1"
 	local target_tag="$2"
-	local arch cdn_enabled cdn_url
+	local arch api_tmp atom_tmp assets_tmp prefix url rc tr_first
 	arch="$(detect_arch)"
-	cdn_enabled="$(get_uci cdn_enabled 1)"
-	cdn_url="$(get_uci cdn_url 'https://ghfast.top/')"
+	api_tmp="/tmp/wrtbox_api_$$.json"
+	atom_tmp="/tmp/wrtbox_atom_$$.xml"
+	assets_tmp="/tmp/wrtbox_assets_$$.html"
 
-	local api_tmp="/tmp/wrtbox_api_$$.json"
-	local atom_tmp="/tmp/wrtbox_atom_$$.xml"
-	local assets_tmp="/tmp/wrtbox_assets_$$.html"
-	local got_api=0
-
-	if [ "$cdn_enabled" = "1" ] && [ -n "$cdn_url" ]; then
-		local cdn_api_url
-		cdn_api_url="$(apply_cdn "$API_URL" "$cdn_url")"
-		if curl -fsSL --connect-timeout 6 --max-time 12 -H "Accept: application/vnd.github+json" -H "User-Agent: luci-app-wrtbox" "$cdn_api_url" -o "$api_tmp" 2>/dev/null; then
-			if [ -s "$api_tmp" ] && tr -d ' \t\r\n' < "$api_tmp" | head -c 1 | grep -q '\['; then
-				got_api=1
-			fi
-		fi
-
-		if [ "$got_api" -eq 0 ]; then
-			if fetch_via_atom "$channel" "$target_tag" "$arch" "$cdn_enabled" "$cdn_url" "$cdn_url" "$atom_tmp" "$assets_tmp"; then
-				rm -f "$api_tmp" "$atom_tmp" "$assets_tmp"
-				return 0
-			fi
-		fi
-	else
-		if curl -fsSL --connect-timeout 6 --max-time 15 -H "Accept: application/vnd.github+json" -H "User-Agent: luci-app-wrtbox" "$API_URL" -o "$api_tmp" 2>/dev/null; then
-			if [ -s "$api_tmp" ] && tr -d ' \t\r\n' < "$api_tmp" | head -c 1 | grep -q '\['; then
-				got_api=1
-			fi
-		fi
-
-		if [ "$got_api" -eq 0 ]; then
-			if fetch_via_atom "$channel" "$target_tag" "$arch" "0" "" "" "$atom_tmp" "$assets_tmp"; then
-				rm -f "$api_tmp" "$atom_tmp" "$assets_tmp"
-				return 0
-			fi
-		fi
-	fi
-
-	if [ "$got_api" -eq 0 ]; then
-		rm -f "$api_tmp" "$atom_tmp" "$assets_tmp"
-		ucode -e 'printf("%J\n", { ok: false, error: "Failed to fetch release metadata. Please test and select an available CDN or check network connectivity." });'
+	if ! command -v curl >/dev/null 2>&1; then
+		ucode -e 'printf("%J\n", { ok: false, error: "curl is not installed on this device" });'
 		return 1
 	fi
 
-	ucode -e '
-		let fs = require("fs");
-		let raw = fs.readfile(ARGV[0]) || "[]";
-		let channel = ARGV[1];
-		let target_tag = ARGV[2];
-		let arch = ARGV[3];
-		let cdn_enabled = ARGV[4];
-		let cdn_url = ARGV[5];
-		let current_ver = ARGV[6];
+	rc=1
+	# The atom feed is reachable through the mirrors while api.github.com is
+	# commonly blocked, so the feed is tried first.
+	for prefix in $(top_sources); do
+		if fetch_via_atom "$channel" "$target_tag" "$arch" "$prefix" "$atom_tmp" "$assets_tmp"; then
+			rc=0
+			log_task "release metadata resolved via ${prefix} (tag ${channel})"
+			break
+		fi
+	done
 
-		let releases;
-		try {
-			releases = json(raw);
-		} catch (e) {
-			printf("%J\n", { ok: false, error: "Invalid JSON from GitHub API" });
-			exit(1);
-		}
+	for prefix in $(top_sources); do
+		[ "$rc" -eq 0 ] && break
+		url="$(prefix_url "$prefix" "$API_URL")"
+		curl -fsSL --connect-timeout 6 --max-time 15 \
+			-H "Accept: application/vnd.github+json" -H "User-Agent: luci-app-wrtbox" \
+			"$url" -o "$api_tmp" 2>/dev/null || continue
+		[ -s "$api_tmp" ] || continue
+		tr_first="$(tr -d ' \t\r\n' < "$api_tmp" | head -c 1)"
+		[ "$tr_first" = "[" ] || continue
+		ucode -e '
+			let fs = require("fs");
+			let raw = fs.readfile(ARGV[0]) || "[]";
+			let channel = ARGV[1];
+			let target_tag = ARGV[2];
+			let arch = ARGV[3];
 
-		let chosen = null;
-		for (let r in releases) {
-			if (r.draft) continue;
-			if (target_tag != "") {
-				if (r.tag_name == target_tag) { chosen = r; break; }
-				continue;
+			let releases;
+			try {
+				releases = json(raw);
+			} catch (e) {
+				printf("%J\n", { ok: false, error: "Invalid JSON from GitHub API" });
+				exit(1);
 			}
-			let is_pre = r.prerelease || (match(r.tag_name, /-(alpha|beta|rc|dev|test)/i) != null);
-			if (channel == "stable" && !is_pre) {
-				chosen = r;
-				break;
+
+			let chosen = null;
+			for (let r in releases) {
+				if (r.draft) continue;
+				if (target_tag != "") {
+					if (r.tag_name == target_tag) { chosen = r; break; }
+					continue;
+				}
+				let is_pre = r.prerelease || (match(r.tag_name, /-(alpha|beta|rc|dev|test)/i) != null);
+				if (channel == "stable" && !is_pre) {
+					chosen = r;
+					break;
+				}
+				if (channel == "prerelease") {
+					if (is_pre || !chosen) chosen = r;
+					if (is_pre) break;
+				}
 			}
-			if (channel == "prerelease") {
-				if (is_pre || !chosen) chosen = r;
-				if (is_pre) break;
+
+			if (!chosen) {
+				printf("%J\n", { ok: false, error: "No release found for channel: " + channel });
+				exit(1);
 			}
-		}
 
-		if (!chosen) {
-			printf("%J\n", { ok: false, error: "No release found for channel: " + channel });
-			exit(1);
-		}
+			function scoreAsset(name, arch) {
+				let low = lc(name);
+				if (!match(low, /linux/) || !match(low, /\.tar\.gz$/)) return -1;
+				if (match(low, /android|windows|darwin|macos|ios|sha256|\.sig$/)) return -1;
 
-		function scoreAsset(name, arch) {
-			let low = lc(name);
-			if (!match(low, /linux/) || !match(low, /\.tar\.gz$/)) return -1;
-			if (match(low, /android|windows|darwin|macos|ios|sha256|\.sig$/)) return -1;
-
-			let s = 0;
-			if (arch == "amd64-v3") {
-				if (!match(low, /amd64|x86_64/)) return -1;
-				if (match(low, /amd64[-_]?v3/)) s += 100;
-				else if (match(low, /amd64[-_]?v1/)) s += 30;
-				else s += 60;
-			} else if (arch == "amd64-v1") {
-				if (!match(low, /amd64|x86_64/)) return -1;
-				if (match(low, /amd64[-_]?v3/)) return -1;
-				if (match(low, /amd64[-_]?v1/)) s += 100;
-				else s += 80;
-			} else if (arch == "arm64") {
-				if (!match(low, /arm64|aarch64/)) return -1;
-				s += 90;
-			} else if (arch == "armv7") {
-				if (!match(low, /armv7/)) return -1;
-				s += 90;
-			} else {
-				if (!match(low, arch)) return -1;
-				s += 80;
+				let s = 0;
+				if (arch == "amd64-v3") {
+					if (!match(low, /amd64|x86_64/)) return -1;
+					if (match(low, /amd64[-_]?v3/)) s += 100;
+					else if (match(low, /amd64[-_]?v1/)) s += 30;
+					else s += 60;
+				} else if (arch == "amd64-v1") {
+					if (!match(low, /amd64|x86_64/)) return -1;
+					if (match(low, /amd64[-_]?v3/)) return -1;
+					if (match(low, /amd64[-_]?v1/)) s += 100;
+					else s += 80;
+				} else if (arch == "arm64") {
+					if (!match(low, /arm64|aarch64/)) return -1;
+					s += 90;
+				} else if (arch == "armv7") {
+					if (!match(low, /armv7/)) return -1;
+					s += 90;
+				} else {
+					if (!match(low, arch)) return -1;
+					s += 80;
+				}
+				if (match(low, /musl/)) s += 20;
+				else if (match(low, /purego/)) s += 15;
+				else if (match(low, /glibc/)) s -= 20;
+				return s;
 			}
-			if (match(low, /musl/)) s += 20;
-			else if (match(low, /purego/)) s += 15;
-			else if (match(low, /glibc/)) s -= 20;
-			return s;
-		}
 
-		let best = null;
-		let bestScore = -1;
-		for (let a in (chosen.assets || [])) {
-			let sc = scoreAsset(a.name, arch);
-			if (sc > bestScore) {
-				bestScore = sc;
-				best = a;
+			let best = null;
+			let bestScore = -1;
+			for (let a in (chosen.assets || [])) {
+				let sc = scoreAsset(a.name, arch);
+				if (sc > bestScore) {
+					bestScore = sc;
+					best = a;
+				}
 			}
-		}
 
-		if (!best) {
-			printf("%J\n", { ok: false, error: "No matching linux .tar.gz asset found for arch " + arch + " in tag " + chosen.tag_name });
-			exit(1);
-		}
+			if (!best) {
+				printf("%J\n", { ok: false, error: "No matching linux .tar.gz asset found for arch " + arch + " in tag " + chosen.tag_name });
+				exit(1);
+			}
 
-		let accel = best.browser_download_url;
-		if (cdn_enabled == "1" && cdn_url != "") {
-			if (index(cdn_url, "%s") >= 0) accel = replace(cdn_url, "%s", best.browser_download_url);
-			else if (substr(cdn_url, -1) == "/") accel = cdn_url + best.browser_download_url;
-			else accel = cdn_url + "/" + best.browser_download_url;
-		}
+			printf("%J\n", {
+				ok: true,
+				source: "github-api",
+				channel: channel,
+				tag: chosen.tag_name,
+				prerelease: !!(chosen.prerelease || match(chosen.tag_name, /-(alpha|beta|rc|dev|test)/i)),
+				published_at: chosen.published_at || "",
+				arch: arch,
+				asset_name: best.name,
+				size: best.size || 0,
+				download_url: best.browser_download_url
+			});
+		' "$api_tmp" "$channel" "$target_tag" "$arch"
+		rc=$?
+		[ "$rc" -eq 0 ] && break
+	done
 
-		printf("%J\n", {
-			ok: true,
-			source: "github-api",
-			channel: channel,
-			tag: chosen.tag_name,
-			prerelease: !!(chosen.prerelease || match(chosen.tag_name, /-(alpha|beta|rc|dev|test)/i)),
-			published_at: chosen.published_at || "",
-			arch: arch,
-			asset_name: best.name,
-			size: best.size || 0,
-			download_url: best.browser_download_url,
-			accelerated_url: accel,
-			current_version: current_ver
-		});
-	' "$api_tmp" "$channel" "$target_tag" "$arch" "$cdn_enabled" "$cdn_url" "$(get_current_version)"
-	local rc=$?
 	rm -f "$api_tmp" "$atom_tmp" "$assets_tmp"
-	return $rc
+
+	if [ "$rc" -ne 0 ]; then
+		log_task "release metadata: every source failed (channel ${channel})"
+		ucode -e 'printf("%J\n", { ok: false, error: "Failed to fetch release metadata. Check network connectivity." });'
+		return 1
+	fi
+	return 0
+}
+
+# Download the asset, walking the ordered source list until one works.
+# Prints the URL that succeeded.
+download_asset() {
+	local raw_url="$1"
+	local dest="$2"
+	local prefix url
+
+	for prefix in $(ordered_sources); do
+		url="$(prefix_url "$prefix" "$raw_url")"
+		log_task "Download attempt: ${url}"
+		rm -f "$dest"
+		# --retry rides out transient mirror hiccups; the speed guard aborts a
+		# stalled transfer without imposing a hard cap on slow-but-working links.
+		if curl -fSL --retry 2 --retry-delay 1 \
+			--connect-timeout 10 --speed-time 60 --speed-limit 512 --max-time 900 \
+			-H "User-Agent: luci-app-wrtbox" \
+			"$url" -o "$dest" 2>/dev/null && [ -s "$dest" ] && tar -tzf "$dest" >/dev/null 2>&1; then
+			printf '%s' "$url"
+			return 0
+		fi
+		log_task "Download failed: ${url}"
+	done
+
+	rm -f "$dest"
+	return 1
+}
+
+fail_task() {
+	set_task_state "error" 0 "$1"
+	log_task "ERROR: $1"
+	printf '{"ok":false,"error":"%s"}\n' "$1"
 }
 
 install_core() {
-	local req_channel="${1:-$(get_uci core_channel stable)}"
+	local channel="${1:-$(get_uci core_channel stable)}"
 	local req_tag="$2"
-	local core_path core_dir
-	core_path="$(get_uci core_path '/usr/libexec/wrtbox/sing-box')"
-	core_dir="$(dirname "$core_path")"
+	local info tag asset_name raw_url source_url new_bin old_tag work_dir archive_file
+	local tmp_kb target_kb was_running config_ok archive_kb avail_kb need_kb
 
 	if [ -f "$TASK_LOCK" ]; then
 		local old_pid
@@ -530,84 +663,75 @@ install_core() {
 	echo "$$" > "$TASK_LOCK"
 	trap 'rm -f "$TASK_LOCK"' EXIT
 
-	set_task_state "running" 10 "Checking release metadata for ${req_channel} channel..."
-	log_task "Starting core install/update (channel=${req_channel}, tag=${req_tag:-latest})"
+	set_task_state "running" 8 "Resolving release (${channel})..."
+	log_task "Starting core install/update (channel=${channel}, tag=${req_tag:-latest})"
 
-	local info_json
-	info_json="$(fetch_release_info "$req_channel" "$req_tag")"
+	info="$(fetch_release_info "$channel" "$req_tag")"
 	if [ $? -ne 0 ]; then
-		local err_msg
-		err_msg="$(printf '%s' "$info_json" | ucode -e 'let fs=require("fs"); let d=json(fs.stdin.read("all")); print(d.error || "Metadata fetch failed");' 2>/dev/null)"
-		set_task_state "error" 0 "$err_msg"
-		log_task "ERROR: $err_msg"
-		printf '%s\n' "$info_json"
+		local msg
+		msg="$(json_get "$info" error)"
+		[ -n "$msg" ] || msg="Failed to resolve release metadata"
+		fail_task "$msg"
 		return 1
 	fi
 
-	local tag asset_name download_url accelerated_url
-	tag="$(printf '%s' "$info_json" | ucode -e 'let fs=require("fs"); print(json(fs.stdin.read("all")).tag)')"
-	asset_name="$(printf '%s' "$info_json" | ucode -e 'let fs=require("fs"); print(json(fs.stdin.read("all")).asset_name)')"
-	download_url="$(printf '%s' "$info_json" | ucode -e 'let fs=require("fs"); print(json(fs.stdin.read("all")).download_url)')"
-	accelerated_url="$(printf '%s' "$info_json" | ucode -e 'let fs=require("fs"); print(json(fs.stdin.read("all")).accelerated_url)')"
+	tag="$(json_get "$info" tag)"
+	asset_name="$(json_get "$info" asset_name)"
+	raw_url="$(json_get "$info" download_url)"
+	if [ -z "$tag" ] || [ -z "$asset_name" ] || [ -z "$raw_url" ]; then
+		fail_task "Release metadata is incomplete"
+		return 1
+	fi
 
-	mkdir -p "$core_dir"
-	local tmp_kb target_kb
+	mkdir -p /usr/libexec/wrtbox
 	tmp_kb="$(df -k /tmp | awk 'NR==2{print $4}')"
-	target_kb="$(df -k "$core_dir" | awk 'NR==2{print $4}')"
+	target_kb="$(df -k /usr/libexec/wrtbox | awk 'NR==2{print $4}')"
 	if [ "${tmp_kb:-0}" -lt 40960 ]; then
-		local msg="Insufficient /tmp free space (${tmp_kb}KB < 40MB)"
-		set_task_state "error" 0 "$msg"
-		log_task "ERROR: $msg"
-		echo "{\"ok\":false,\"error\":\"$msg\"}"
+		fail_task "Insufficient /tmp free space (${tmp_kb}KB < 40MB)"
 		return 1
 	fi
 	if [ "${target_kb:-0}" -lt 30720 ]; then
-		local msg="Insufficient target directory space at ${core_dir} (${target_kb}KB < 30MB)"
-		set_task_state "error" 0 "$msg"
-		log_task "ERROR: $msg"
-		echo "{\"ok\":false,\"error\":\"$msg\"}"
+		fail_task "Insufficient flash space at /usr/libexec/wrtbox (${target_kb}KB < 30MB)"
 		return 1
 	fi
 
-	local work_dir="/tmp/wrtbox_core_$$"
-	local archive_file="${work_dir}/${asset_name}"
+	work_dir="/tmp/wrtbox_core_$$"
+	archive_file="${work_dir}/${asset_name}"
 	mkdir -p "$work_dir"
 
-	set_task_state "running" 30 "Downloading ${asset_name} (${tag})..."
-	log_task "Downloading ${accelerated_url}"
-
-	local dl_ok=0
-	if curl -fSL --connect-timeout 15 --max-time 300 -H "User-Agent: luci-app-wrtbox" "$accelerated_url" -o "$archive_file" 2>/dev/null; then
-		dl_ok=1
-	fi
-
-	if [ "$dl_ok" -ne 1 ] || [ ! -s "$archive_file" ]; then
+	set_task_state "running" 30 "Downloading ${asset_name}..."
+	source_url="$(download_asset "$raw_url" "$archive_file")"
+	if [ -z "$source_url" ]; then
 		rm -rf "$work_dir"
-		local msg="Failed to download ${asset_name}"
-		set_task_state "error" 0 "$msg"
-		log_task "ERROR: $msg"
-		echo "{\"ok\":false,\"error\":\"$msg\"}"
+		fail_task "Failed to download ${asset_name} from all sources"
 		return 1
 	fi
+	log_task "Downloaded ${asset_name} from ${source_url}"
 
 	set_task_state "running" 70 "Extracting and verifying binary..."
-	if ! tar -xzf "$archive_file" -C "$work_dir" 2>/dev/null; then
+	archive_kb="$(du -k "$archive_file" 2>/dev/null | awk '{print $1}')"
+	avail_kb="$(df -k /tmp | awk 'NR==2{print $4}')"
+	need_kb=$(( ${archive_kb:-0} * 3 + 8192 ))
+	if [ "${avail_kb:-0}" -lt "$need_kb" ]; then
 		rm -rf "$work_dir"
-		local msg="Archive extraction failed (corrupted .tar.gz)"
-		set_task_state "error" 0 "$msg"
-		log_task "ERROR: $msg"
-		echo "{\"ok\":false,\"error\":\"$msg\"}"
+		fail_task "Insufficient /tmp space to extract (need about ${need_kb}KB, ${avail_kb}KB free)"
+		return 1
+	fi
+	if ! tar -xzf "$archive_file" -C "$work_dir" 2>/dev/null; then
+		avail_kb="$(df -k /tmp | awk 'NR==2{print $4}')"
+		rm -rf "$work_dir"
+		if [ "${avail_kb:-0}" -lt 4096 ]; then
+			fail_task "No space left on /tmp while extracting (${avail_kb}KB free)"
+		else
+			fail_task "Archive extraction failed (corrupted .tar.gz)"
+		fi
 		return 1
 	fi
 
-	local new_bin
 	new_bin="$(find "$work_dir" -type f -name 'sing-box' | head -n 1)"
 	if [ -z "$new_bin" ]; then
 		rm -rf "$work_dir"
-		local msg="sing-box executable not found inside archive"
-		set_task_state "error" 0 "$msg"
-		log_task "ERROR: $msg"
-		echo "{\"ok\":false,\"error\":\"$msg\"}"
+		fail_task "sing-box executable not found inside archive"
 		return 1
 	fi
 
@@ -616,58 +740,85 @@ install_core() {
 	ver_out="$("$new_bin" version 2>&1)"
 	if [ $? -ne 0 ]; then
 		rm -rf "$work_dir"
-		local msg="Binary verification failed (incompatible ABI/arch): ${ver_out}"
-		set_task_state "error" 0 "$msg"
-		log_task "ERROR: $msg"
-		echo "{\"ok\":false,\"error\":\"Binary verification failed\"}"
+		fail_task "Binary verification failed (incompatible ABI/arch)"
 		return 1
 	fi
 
-	set_task_state "running" 85 "Installing binary to ${core_path}..."
-	local was_running=0
-	if ubus -S call service list '{"name":"wrtbox"}' 2>/dev/null | grep -q '"running":true'; then
+	config_ok=1
+	if [ -s "$ACTIVE_CONF" ]; then
+		config_ok=0
+		if "$new_bin" check -c "$ACTIVE_CONF" >/dev/null 2>&1; then
+			config_ok=1
+		elif [ -x "$CORE_PATH" ] && ! "$CORE_PATH" check -c "$ACTIVE_CONF" >/dev/null 2>&1; then
+			# The active config is rejected by the old core as well: keep going.
+			config_ok=1
+			log_task "WARN: active config is invalid for the current core too, skipping compatibility check"
+		fi
+	fi
+	if [ "$config_ok" -ne 1 ]; then
+		rm -rf "$work_dir"
+		fail_task "New core rejected the active configuration; existing core kept"
+		return 1
+	fi
+
+	set_task_state "running" 85 "Installing ${tag}..."
+	was_running=0
+	if service_running; then
 		was_running=1
 		/etc/init.d/wrtbox stop >/dev/null 2>&1 || true
 	fi
 
-	if [ -f "$core_path" ]; then
-		cp -f "$core_path" "${core_path}.bak" 2>/dev/null || true
-	fi
+	old_tag="$(get_uci core_tag '')"
+	rm -f "$CORE_BACKUP"
+	[ -f "$CORE_PATH" ] && cp -f "$CORE_PATH" "$CORE_BACKUP" 2>/dev/null
 
-	if ! mv -f "$new_bin" "$core_path"; then
-		if [ -f "${core_path}.bak" ]; then
-			mv -f "${core_path}.bak" "$core_path" 2>/dev/null || true
-		fi
+	if ! cp -f "$new_bin" "${CORE_PATH}.new" 2>/dev/null || ! chmod 0755 "${CORE_PATH}.new"; then
+		rm -f "${CORE_PATH}.new"
 		rm -rf "$work_dir"
-		local msg="Failed to move binary to ${core_path}"
-		set_task_state "error" 0 "$msg"
-		log_task "ERROR: $msg"
-		echo "{\"ok\":false,\"error\":\"$msg\"}"
+		[ "$was_running" -eq 1 ] && /etc/init.d/wrtbox start >/dev/null 2>&1 || true
+		fail_task "Failed to stage the new core binary"
 		return 1
 	fi
 
-	chmod 0755 "$core_path"
-	rm -f "${core_path}.bak"
-	rm -rf "$work_dir"
-
-	uci set wrtbox.main.core_version="$tag"
-	uci commit wrtbox
-
-	if [ "$was_running" -eq 1 ]; then
-		set_task_state "running" 95 "Restarting wrtbox service..."
-		/etc/init.d/wrtbox start >/dev/null 2>&1 || true
+	if ! mv -f "${CORE_PATH}.new" "$CORE_PATH"; then
+		rm -f "${CORE_PATH}.new"
+		restore_backup_core || true
+		rm -rf "$work_dir"
+		[ "$was_running" -eq 1 ] && /etc/init.d/wrtbox start >/dev/null 2>&1 || true
+		fail_task "Failed to replace the core binary"
+		return 1
 	fi
 
+	chmod 0755 "$CORE_PATH"
+	rm -rf "$work_dir"
+
+	if [ "$was_running" -eq 1 ]; then
+		set_task_state "running" 95 "Restarting service..."
+		/etc/init.d/wrtbox start >/dev/null 2>&1 || true
+		if ! wait_running; then
+			log_task "ERROR: service did not start with ${tag}, rolling back"
+			/etc/init.d/wrtbox stop >/dev/null 2>&1 || true
+			if restore_backup_core; then
+				[ -n "$old_tag" ] && uci set "wrtbox.main.core_tag=$old_tag" && uci commit wrtbox
+				/etc/init.d/wrtbox start >/dev/null 2>&1 || true
+				fail_task "Service failed to start with ${tag}; previous core restored"
+			else
+				fail_task "Service failed to start with ${tag} and rollback failed"
+			fi
+			return 1
+		fi
+	fi
+
+	uci set "wrtbox.main.core_tag=$tag"
+	uci commit wrtbox
+
 	set_task_state "success" 100 "Installed ${tag} successfully"
-	log_task "Successfully installed ${tag} to ${core_path}"
-	printf '{"ok":true,"tag":"%s","core_path":"%s"}\n' "$tag" "$core_path"
+	log_task "Successfully installed ${tag} to ${CORE_PATH}"
+	printf '{"ok":true,"tag":"%s","core_path":"%s"}\n' "$tag" "$CORE_PATH"
 	return 0
 }
 
 uninstall_core() {
-	local core_path
-	core_path="$(get_uci core_path '/usr/libexec/wrtbox/sing-box')"
-
 	if [ -f "$TASK_LOCK" ]; then
 		local old_pid
 		old_pid="$(cat "$TASK_LOCK" 2>/dev/null)"
@@ -677,123 +828,112 @@ uninstall_core() {
 		fi
 	fi
 
-	if [ "$core_path" = "/usr/bin/sing-box" ] || [ -z "$core_path" ] || [ "$core_path" = "/" ]; then
-		echo '{"ok":false,"error":"Refusing to remove system or invalid path"}'
-		return 1
-	fi
-
-	if ubus -S call service list '{"name":"wrtbox"}' 2>/dev/null | grep -q '"running":true'; then
+	if service_running; then
 		/etc/init.d/wrtbox stop >/dev/null 2>&1 || true
 	fi
 
-	rm -f "$core_path" "${core_path}.bak"
-	uci -q delete wrtbox.main.core_version || true
+	rm -f "$CORE_PATH" "${CORE_PATH}.new" "$CORE_BACKUP"
+	uci -q delete wrtbox.main.core_tag || true
 	uci commit wrtbox
 	set_task_state "idle" 0 ""
-	log_task "Uninstalled core binary from ${core_path}"
+	log_task "Uninstalled core binary from ${CORE_PATH}"
 
-	printf '{"ok":true,"core_path":"%s"}\n' "$core_path"
+	printf '{"ok":true,"core_path":"%s"}\n' "$CORE_PATH"
 	return 0
 }
 
-test_cdn() {
-	local extra_url="$1"
-	local current_url
-	current_url="$(get_uci cdn_url '')"
-	local probe="$ATOM_URL"
-	local tmp_dir="/tmp/wrtbox_cdntest_$$"
-	mkdir -p "$tmp_dir"
+# Resolve the release for the check button. The result is cached per channel so
+# opening the overview page does not trigger a synchronous network round trip,
+# which would block the whole rpcd event loop for every other RPC.
+cmd_check() {
+	local channel="$1"
+	local tag="$2"
+	local force="$3"
+	local cache ts now out
 
-	local candidates="$DEFAULT_CDNS"
-	for u in "$extra_url" "$current_url"; do
-		[ -n "$u" ] || continue
-		case " $candidates " in
-			*" $u "*) ;;
-			*) candidates="$candidates $u" ;;
+	[ -n "$channel" ] || channel="$(get_uci core_channel stable)"
+	cache="${RELEASE_CACHE_PREFIX}${channel}.json"
+
+	if [ -z "$tag" ] && [ "$force" != "1" ] && [ -s "$cache" ]; then
+		ts="$(sed -n '1p' "$cache" 2>/dev/null)"
+		case "$ts" in
+			''|*[!0-9]*) ts=0 ;;
 		esac
-	done
-
-	local idx=0
-	for u in $candidates; do
-		idx=$((idx + 1))
-		(
-			local target body_file res code latency ok_flag
-			target="$(apply_cdn "$probe" "$u")"
-			body_file="${tmp_dir}/${idx}.body"
-			ok_flag=0
-			code=0
-			latency=99999
-			res="$(curl -fsSL -o "$body_file" -w '%{http_code} %{time_total}' --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" "$target" 2>/dev/null)"
-			if [ $? -eq 0 ] && [ -s "$body_file" ] && grep -qE '<feed|<entry' "$body_file" 2>/dev/null; then
-				code="$(echo "$res" | awk '{print $1}')"
-				latency="$(echo "$res" | awk '{printf "%.0f", $2 * 1000}')"
-				if [ "${code:-0}" -ge 200 ] && [ "${code:-0}" -lt 400 ]; then
-					ok_flag=1
-				fi
-			fi
-			rm -f "$body_file"
-			printf '%s\t%s\t%s\t%s\n' "$ok_flag" "$latency" "${code:-0}" "$u" > "${tmp_dir}/${idx}.res"
-		) &
-	done
-	wait
-
-	local json_out best_url
-	json_out="$(ucode -e '
-		let fs = require("fs");
-		let dir = ARGV[0];
-		let files = fs.lsdir(dir) || [];
-		let results = [];
-		for (let f in files) {
-			if (!match(f, /\.res$/)) continue;
-			let line = trim(fs.readfile(dir + "/" + f) || "");
-			if (line == "") continue;
-			let parts = split(line, "\t");
-			if (length(parts) < 4) continue;
-			push(results, {
-				ok: parts[0] == "1",
-				latency_ms: int(parts[1]),
-				http_code: int(parts[2]),
-				url: parts[3]
-			});
-		}
-		results = sort(results, (a, b) => {
-			if (a.ok != b.ok) return a.ok ? -1 : 1;
-			return a.latency_ms - b.latency_ms;
-		});
-		let avail = filter(results, (r) => r.ok);
-		let best = length(avail) > 0 ? avail[0] : null;
-		if (best) {
-			printf("%J\n", {
-				ok: true,
-				best_url: best.url,
-				best_latency_ms: best.latency_ms,
-				best_http_code: best.http_code,
-				tested: length(results),
-				available: length(avail),
-				results: results
-			});
-		} else {
-			printf("%J\n", {
-				ok: false,
-				error: "All CDN nodes failed or timed out",
-				tested: length(results),
-				available: 0,
-				results: results
-			});
-		}
-	' "$tmp_dir")"
-
-	rm -rf "$tmp_dir"
-
-	best_url="$(printf '%s' "$json_out" | ucode -e 'let fs=require("fs"); let d=json(fs.stdin.read("all")); print(d.best_url || "");' 2>/dev/null)"
-	if [ -n "$best_url" ]; then
-		uci set wrtbox.main.cdn_enabled='1'
-		uci set wrtbox.main.cdn_url="$best_url"
-		uci commit wrtbox
-		log_task "Auto-selected fastest CDN: ${best_url}"
+		now="$(date +%s)"
+		if [ $((now - ts)) -lt "$RELEASE_TTL" ]; then
+			sed -n '2,$p' "$cache"
+			return 0
+		fi
 	fi
 
-	printf '%s\n' "$json_out"
+	out="$(fetch_release_info "$channel" "$tag")"
+	printf '%s\n' "$out"
+
+	# Do not cache explicit tags and failures.
+	if [ -z "$tag" ]; then
+		case "$out" in
+			*'"ok":true'*)
+				{
+					date +%s
+					printf '%s\n' "$out"
+				} > "$cache"
+				;;
+			*)
+				rm -f "$cache"
+				;;
+		esac
+	fi
+
+	return 0
+}
+
+# Diagnostic helper: refresh the source probe cache and print the results.
+test_cdn() {
+	rm -f "$SOURCE_CACHE"
+	probe_sources >/dev/null
+	ucode -e '
+		let fs = require("fs");
+		let lines = split(fs.readfile(ARGV[0]) || "", "\n");
+		let results = [];
+		for (let i = 1; i < length(lines); i++) {
+			let line = trim(lines[i]);
+			if (line == "") continue;
+			let parts = split(line, "\t");
+			if (length(parts) < 2) continue;
+			push(results, { source: parts[1], latency_ms: int(parts[0]) });
+		}
+		printf("%J\n", { ok: length(results) > 0, results: results });
+	' "$SOURCE_CACHE"
+}
+
+# One-shot diagnostics covering everything that can block a core install.
+diag() {
+	printf 'core-manager revision: %s\n' "$CORE_MANAGER_REV"
+	printf 'curl: %s\n' "$(command -v curl 2>/dev/null || echo MISSING)"
+	if command -v curl >/dev/null 2>&1; then
+		curl --version 2>/dev/null | head -n 1
+	fi
+	printf 'repo: %s\n' "$REPO"
+	printf 'arch: %s\n' "$(detect_arch)"
+	printf 'core path: %s\n' "$CORE_PATH"
+	if [ -x "$CORE_PATH" ]; then
+		printf 'core version: %s\n' "$(get_current_version)"
+	fi
+	printf '/tmp free: %sKB\n' "$(df -k /tmp | awk 'NR==2{print $4}')"
+	printf 'flash free: %sKB\n' "$(df -k /usr/libexec/wrtbox 2>/dev/null | awk 'NR==2{print $4}')"
+
+	printf '\nsource probe (feed reachability):\n'
+	rm -f "$SOURCE_CACHE"
+	probe_sources >/dev/null 2>&1
+	if [ -s "$SOURCE_CACHE" ]; then
+		sed -n '2,$p' "$SOURCE_CACHE" | awk -F'\t' '{ printf "  %sms\t%s\n", $1, $2 }'
+	else
+		printf '  none reachable\n'
+	fi
+
+	printf '\nrelease resolution (stable):\n'
+	fetch_release_info stable '' | sed 's/^/  /' || true
+	printf '\n'
 }
 
 case "$1" in
@@ -804,7 +944,7 @@ case "$1" in
 		get_current_version
 		;;
 	check)
-		fetch_release_info "${2:-$(get_uci core_channel stable)}" "$3"
+		cmd_check "${2:-}" "${3:-}" "${4:-}"
 		;;
 	install)
 		install_core "$2" "$3"
@@ -813,10 +953,13 @@ case "$1" in
 		uninstall_core
 		;;
 	test_cdn)
-		test_cdn "$2"
+		test_cdn
+		;;
+	diag)
+		diag
 		;;
 	*)
-		echo "Usage: $0 {arch|version|check [channel] [tag]|install [channel] [tag]|uninstall|test_cdn [url]}" >&2
+		echo "Usage: $0 {arch|version|check [channel] [tag] [force]|install [channel] [tag]|uninstall|test_cdn|diag}" >&2
 		exit 1
 		;;
 esac

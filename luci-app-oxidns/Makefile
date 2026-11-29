@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-oxidns
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=23
+PKG_RELEASE:=27
 
 # CodeMirror (htdocs/luci-static/resources/oxidns-codemirror) is MIT licensed;
 # both license texts are shipped in the package metadata.
@@ -53,6 +53,17 @@ fi
 if [ -d /etc/oxidns/core/webui ] && [ ! -d /usr/share/oxidns/webui ]; then
 	mkdir -p /usr/share/oxidns
 	ln -sfn /etc/oxidns/core/webui /usr/share/oxidns/webui
+fi
+# Migrate the prewarm port: older builds pinned 5333 in uci while the shipped
+# config.yaml listens on 5335, so warming hit a closed port. Dropping the stale
+# value makes the port follow the listener again; any other explicit value is
+# left alone.
+if command -v uci >/dev/null 2>&1; then
+	if [ "$$(uci -q get oxidns.prewarm.port 2>/dev/null)" = "5333" ]; then
+		uci -q delete oxidns.prewarm.port 2>/dev/null || true
+		uci -q commit oxidns 2>/dev/null || true
+		logger -t oxidns "prewarm port no longer pinned to 5333; it follows the listener" 2>/dev/null || true
+	fi
 fi
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true

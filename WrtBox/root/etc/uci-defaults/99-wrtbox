@@ -3,6 +3,52 @@
 mkdir -p /etc/wrtbox/profiles /usr/libexec/wrtbox /tmp/log
 chmod 0755 /etc/init.d/wrtbox 2>/dev/null || true
 chmod 0755 /usr/libexec/wrtbox/* 2>/dev/null || true
+
+CORE_PATH="/usr/libexec/wrtbox/sing-box"
+
+# The core path is fixed now: carry a binary from a legacy location over once.
+old_path="$(uci -q get wrtbox.main.core_path)"
+if [ -n "$old_path" ] && [ "$old_path" != "$CORE_PATH" ]; then
+	if [ -x "$old_path" ] && [ ! -x "$CORE_PATH" ]; then
+		mkdir -p /usr/libexec/wrtbox
+		mv -f "$old_path" "$CORE_PATH" 2>/dev/null || cp -f "$old_path" "$CORE_PATH" 2>/dev/null || true
+	fi
+	uci -q delete wrtbox.main.core_path
+fi
+
+# The installed release tag moved to its own option.
+old_tag="$(uci -q get wrtbox.main.core_version)"
+if [ -n "$old_tag" ]; then
+	[ -z "$(uci -q get wrtbox.main.core_tag)" ] && uci -q set wrtbox.main.core_tag="$old_tag"
+	uci -q delete wrtbox.main.core_version
+fi
+
+# A custom CDN prefix from the previous UI becomes an optional extra source.
+old_cdn="$(uci -q get wrtbox.main.cdn_url)"
+if [ -n "$old_cdn" ]; then
+	case " https://ghfast.top/ https://gh-proxy.com/ https://gh-proxy.org/ https://ghproxy.net/ https://gh.llkk.cc/ https://ghproxy.cc/ https://mirror.ghproxy.com/ https://gh.ddlc.top/ https://v6.gh-proxy.com/ https://edgeone.gh-proxy.com/ " in
+		*" $old_cdn "*) ;;
+		*) [ -z "$(uci -q get wrtbox.main.cdn_custom)" ] && uci -q set wrtbox.main.cdn_custom="$old_cdn" ;;
+	esac
+	uci -q delete wrtbox.main.cdn_url
+fi
+uci -q delete wrtbox.main.cdn_enabled
+
+# Boot start has its own switch now; keep the previous intent once.
+old_enabled="$(uci -q get wrtbox.main.enabled)"
+if [ -n "$old_enabled" ]; then
+	[ -z "$(uci -q get wrtbox.main.autostart)" ] && uci -q set wrtbox.main.autostart="$old_enabled"
+	uci -q delete wrtbox.main.enabled
+fi
+
+uci -q commit wrtbox
+
+if [ "$(uci -q get wrtbox.main.autostart)" = "1" ]; then
+	/etc/init.d/wrtbox enable >/dev/null 2>&1 || true
+else
+	/etc/init.d/wrtbox disable >/dev/null 2>&1 || true
+fi
+
 /usr/libexec/wrtbox/cron-task.sh sync >/dev/null 2>&1 || true
 
 exit 0

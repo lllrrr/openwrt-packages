@@ -1022,6 +1022,9 @@ msgstr ""
 msgid "The username or password does not meet the requirements."
 msgstr ""
 
+msgid "This is not the port OxiDNS listens on (%s). Queries sent here reach nothing, so prewarming has no effect."
+msgstr ""
+
 msgid "The working directory is invalid."
 msgstr ""
 

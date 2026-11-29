@@ -11,6 +11,7 @@ PREWARM_CONCURRENCY="${PREWARM_CONCURRENCY:-4}"
 PREWARM_QUERY_TIMEOUT="${PREWARM_QUERY_TIMEOUT:-2}"
 PREWARM_RETRIES="${PREWARM_RETRIES:-1}"
 TMP_ROOT="${TMPDIR:-/tmp}"
+CONFIG_PATH="${OXIDNS_CONFIG:-/etc/oxidns/config.yaml}"
 
 case "$PREWARM_QUERY_TIMEOUT" in
 	''|*[!0-9]*) PREWARM_QUERY_TIMEOUT=2 ;;
@@ -38,6 +39,27 @@ WORK_DIR=""
 
 log() {
 	logger -t oxidns-prewarm "$*" 2>/dev/null || true
+}
+
+# The OxiDNS core's own config decides which port actually answers. The old
+# hardcoded default (5333) did not match the config.yaml shipped in the image
+# (listen ":5335"), so every warm pass hit a closed port while still exiting 0.
+detect_listener_port() {
+	[ -r "$CONFIG_PATH" ] || return 1
+	# Only a DNS listener counts: the api block has its own `listen:` (":9199").
+	awk '
+		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
+		/listen:[[:space:]]/ {
+			v = $NF
+			gsub(/"/, "", v)
+			n = split(v, parts, ":")
+			if (t ~ /_server$/ && parts[n] ~ /^[0-9]+$/ &&
+			    parts[n] + 0 > 0 && parts[n] + 0 < 65536) {
+				print parts[n] + 0
+				exit
+			}
+		}
+	' "$CONFIG_PATH"
 }
 
 fail() {
@@ -86,7 +108,10 @@ load_settings() {
 	ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
 	PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || printf 'udp')"
 	SERVER="$(uci -q get oxidns.prewarm.server 2>/dev/null || printf '127.0.0.1')"
-	PORT="$(uci -q get oxidns.prewarm.port 2>/dev/null || printf '5333')"
+	# Empty/unset means "follow the listener"; only an explicit value wins.
+	PORT="$(uci -q get oxidns.prewarm.port 2>/dev/null || true)"
+	[ -n "$PORT" ] || PORT="$(detect_listener_port 2>/dev/null || true)"
+	[ -n "$PORT" ] || PORT=5335
 	INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '3000')"
 
 	case "$ENABLED" in
@@ -109,13 +134,14 @@ load_settings() {
 			;;
 	esac
 	case "$PORT" in
-		''|*[!0-9]*) PORT=5333 ;;
+		''|*[!0-9]*) PORT="$(detect_listener_port 2>/dev/null || true)" ;;
 		*)
 			if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
-				PORT=5333
+				PORT="$(detect_listener_port 2>/dev/null || true)"
 			fi
 			;;
 	esac
+	[ -n "$PORT" ] || PORT=5335
 	case "$INTERVAL" in
 		''|*[!0-9]*) INTERVAL=3000 ;;
 		*)
@@ -266,6 +292,14 @@ run_pass() {
 	log "refreshed $OK_COUNT/$JOB_COUNT queries via $PROTOCOL $SERVER:$PORT (failed=$FAILED_COUNT, tool=$QUERY_TOOL)${ERROR_SAMPLE:+} errors=$ERROR_SAMPLE"
 	rm -rf "$WORK_DIR" 2>/dev/null || true
 	WORK_DIR=""
+	# A pass that answered nothing must not look like success: the UI showed
+	# "prewarm ok" while every query went to a closed port.
+	if [ "$OK_COUNT" -eq 0 ] && [ "$FAILED_COUNT" -gt 0 ]; then
+		printf 'prewarm_failed: 0/%s queries answered on %s %s:%s%s\n' \
+			"$JOB_COUNT" "$PROTOCOL" "$SERVER" "$PORT" \
+			"${ERROR_SAMPLE:+ (errors=$ERROR_SAMPLE)}" >&2
+		return 1
+	fi
 	return 0
 }
 

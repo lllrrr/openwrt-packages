@@ -1,14 +1,10 @@
 {
   "format": 1,
-  "description": "Firmware-supplied runtime trust root for OxiDNS core/rules/geo updates and uploads. Shipped read-only under /usr/share/oxidns. Regenerate alongside oxidns-core/Makefile, oxidns-rules-baseline/Makefile and pins/rules-dat.mk version/hash bumps. See README for the update procedure.",
+  "description": "Firmware-supplied runtime trust root for OxiDNS core and geo updates plus core uploads. Shipped read-only under /usr/share/oxidns. Regenerate alongside oxidns-core/Makefile and pins/rules-dat.mk version/hash bumps. Rule subscriptions are deliberately NOT pinned here: they follow the newest published rules-v* release so a device can pick up new domain lists without a reflash. See README for the update procedure.",
   "core": {
     "tag": "v1.7.1",
     "sha256": "6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c",
     "binary_sha256": "701939fc51d9d1c06bc90d8e660807f2248f039fabc243ff109d93b281f0fafb"
-  },
-  "rules": {
-    "tag": "rules-v2026.11.24.0419",
-    "sha256": "1084a9aa8a7986c6159fbeba78433ff64c26567bfe0f782822fc3898023b2a6a"
   },
   "geoip": {
     "tag": "202611280340",

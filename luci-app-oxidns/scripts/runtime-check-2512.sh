@@ -5,21 +5,57 @@
 # them with ONLY the busybox applets that image contains on PATH. This proves
 # the 25.12 code paths work without od / base64 / openssl.
 #
-# Usage: runtime-check-2512.sh <unpacked-rootfs-dir>
+# Usage: runtime-check-2512.sh [unpacked-rootfs-dir]
+#
+# With no argument the rootfs is located automatically from OPENWRT_DIR:
+#   1. an unpacked build tree root (staging_dir/target-*/root-*)
+#   2. an image tarball (bin/targets/*/*/rootfs.tar.gz), unpacked to a temp dir
+# Exit codes: 0 pass, 1 assertion failed, 2 no rootfs available to test.
 set -u
 
-ROOT="${1:?usage: runtime-check-2512.sh <unpacked-rootfs-dir>}"
+WORK="$(mktemp -d)"
+ROOT="${1:-${OPENWRT_ROOT:-}}"
+
+if [ -z "$ROOT" ] && [ -n "${OPENWRT_DIR:-}" ]; then
+	for d in "$OPENWRT_DIR"/staging_dir/target-*/root-*; do
+		if [ -d "$d" ]; then ROOT="$d"; break; fi
+	done
+fi
+if [ -z "$ROOT" ] && [ -n "${OPENWRT_DIR:-}" ]; then
+	# Prefer the container/targz rootfs, then any *rootfs.tar.gz: the packaged
+	# image is exactly what a user flashes, unlike a partially populated build
+	# tree root.
+	for pat in targz-rootfs.tar.gz rootfs.tar.gz; do
+		TGZ="$(ls "$OPENWRT_DIR"/bin/targets/*/*/*"$pat" 2>/dev/null | head -n 1)"
+		if [ -n "$TGZ" ]; then break; fi
+	done
+	if [ -n "$TGZ" ]; then
+		ROOT="$WORK/root"
+		mkdir -p "$ROOT"
+		if ! tar xzf "$TGZ" -C "$ROOT"; then
+			echo "FAIL: could not unpack $TGZ" >&2
+			exit 1
+		fi
+		echo "unpacked $TGZ"
+	fi
+fi
+if [ -z "$ROOT" ]; then
+	echo "SKIP: no OpenWrt rootfs available. Pass an unpacked rootfs directory," >&2
+	echo "      or set OPENWRT_DIR to a build tree containing" >&2
+	echo "      staging_dir/target-*/root-* or bin/targets/*/*/rootfs.tar.gz." >&2
+	exit 2
+fi
+
 SRC="$ROOT/usr/libexec/rpcd/luci.oxidns"
 BB="$ROOT/bin/busybox"
-LOADER="$ROOT/lib/ld-musl-x86_64.so.1"
-WORK="$(mktemp -d)"
+LOADER="$(ls "$ROOT"/lib/ld-musl-*.so.1 2>/dev/null | head -n 1)"
 WRAP="$WORK/bin"
 FNS="$WORK/fns.sh"
 FAIL=0
 
 [ -f "$SRC" ] || { echo "missing $SRC"; exit 1; }
 [ -x "$BB" ] || { echo "missing $BB"; exit 1; }
-[ -f "$LOADER" ] || { echo "missing $LOADER"; exit 1; }
+[ -n "$LOADER" ] && [ -f "$LOADER" ] || { echo "missing musl loader under $ROOT/lib"; exit 1; }
 
 mkdir -p "$WRAP"
 for applet in dd tr cut cmp mktemp sha256sum head tail cat wc test printf date sort rm uniq; do

@@ -2,6 +2,22 @@
 
 set -eu
 
+# Assertions below use paths relative to the package root, so anchor on this
+# file rather than on the caller's cwd (buddycompile runs it from the repo
+# root, and the vendored snapshot also gets checked from elsewhere).
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+
+# node carries the JS syntax, JSON, PO and pin assertions. A missing tool must
+# never look like a pass, but it must not stop the shell/grep guards either --
+# the snapshot builds are validated on hosts that only have a minimal sh.
+if command -v node >/dev/null 2>&1; then
+	HAVE_NODE=1
+else
+	HAVE_NODE=0
+	echo "SKIP: node not found, JS/JSON/PO assertions will not run" >&2
+fi
+
+if [ "$HAVE_NODE" = 1 ]; then
 node -e "const fs=require('fs'),d='htdocs/luci-static/resources/view/oxidns'; for (const f of fs.readdirSync(d).filter(x=>x.endsWith('.js')).map(x=>d+'/'+x).concat(fs.readdirSync(d+'/parts').filter(x=>x.endsWith('.js')).map(x=>d+'/parts/'+x))) new Function(fs.readFileSync(f,'utf8'));"
 node -e "for (const f of ['root/usr/share/luci/menu.d/luci-app-oxidns.json','root/usr/share/rpcd/acl.d/luci-app-oxidns.json','root/usr/share/oxidns/targets.json','root/usr/share/oxidns/runtime-pins.json']) JSON.parse(require('fs').readFileSync(f,'utf8'));"
 node <<'NODE'
@@ -95,6 +111,7 @@ done
 node scripts/po2lmo.mjs po/zh_Hans/oxidns.po "${TMPDIR:-/tmp}/oxidns.zh-cn.lmo"
 test -s "${TMPDIR:-/tmp}/oxidns.zh-cn.lmo"
 rm -f "${TMPDIR:-/tmp}/oxidns.zh-cn.lmo"
+fi
 if command -v msgfmt >/dev/null 2>&1; then
 	msgfmt --check po/zh_Hans/oxidns.po -o /dev/null
 fi
@@ -129,6 +146,14 @@ grep -q 'OXIDNS_API_USER=\$API_USER' root/etc/init.d/oxidns
 grep -q 'OXIDNS_API_PASS=\$API_PASS' root/etc/init.d/oxidns
 grep -q 'export OXIDNS_API_USER' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'export OXIDNS_API_PASS' root/usr/libexec/rpcd/luci.oxidns
+# Boot self-heal: missing/unsafe/incomplete credential files must be
+# regenerated before procd builds the env, otherwise a fresh firmware with an
+# unresolvable ${OXIDNS_API_USER}/${OXIDNS_API_PASS} leaves the API/WebUI dead.
+grep -q 'ensure_api_credentials()' root/usr/libexec/oxidns-auth
+grep -q 'auth_random_secret()' root/usr/libexec/oxidns-auth
+grep -q 'auth_random_user()' root/usr/libexec/oxidns-auth
+grep -q 'auth_write_file()' root/usr/libexec/oxidns-auth
+grep -q 'ensure_api_credentials' root/etc/init.d/oxidns
 grep -q 'uci -q delete "$UCI_PACKAGE.$UCI_SECTION.api_pass"' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'api-credentials' htdocs/luci-static/resources/view/oxidns/parts/settings.js
 grep -q '"credentials_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
@@ -197,6 +222,107 @@ credentials_random_secret")" || CRED_OUT=''
 	exit 1
 }
 rm -rf "$CRED_TMP"
+# [credential boot self-heal] Exercise the real boot path with the real shared
+# library: no file, partial file and unsafe mode must all end in a complete
+# 0600 pair; a complete safe pair must be left byte-for-byte untouched.
+AUTH_ENSURE_FN="$(awk '/^ensure_api_credentials\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/oxidns-auth)"
+for ENSURE_STEP in 'load_api_credentials' 'auth_random_user' 'auth_random_secret' \
+	'auth_valid_user' 'auth_valid_pass' 'auth_write_file'; do
+	printf '%s\n' "$AUTH_ENSURE_FN" | grep -qF "$ENSURE_STEP" || {
+		echo "ensure_api_credentials lost step: $ENSURE_STEP" >&2
+		exit 1
+	}
+done
+ENSURE_TMP="$(mktemp -d)"
+cat > "$ENSURE_TMP/harness.sh" <<'EOF'
+#!/bin/sh
+set -eu
+. "$AUTH_LIB"
+case "$1" in
+	write) ensure_api_credentials ;;
+	read) load_api_credentials ;;
+esac
+printf 'user=%s\npass=%s\npresent=%s\nsafe=%s\n' \
+	"$API_USER" "$API_PASS" "$AUTH_FILE_PRESENT" "$AUTH_FILE_SAFE"
+EOF
+chmod 755 "$ENSURE_TMP/harness.sh"
+ENSURE_LIB="$PWD/root/usr/libexec/oxidns-auth"
+ENSURE_FILE="$ENSURE_TMP/api-auth.env"
+export AUTH_LIB="$ENSURE_LIB" OXIDNS_AUTH_FILE="$ENSURE_FILE"
+ensured="$("$ENSURE_TMP/harness.sh" write)"
+printf '%s\n' "$ensured" | grep -q '^user=op_[A-Za-z0-9]\{8\}$' || {
+	echo "ensure_api_credentials produced bad username: $ensured" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+printf '%s\n' "$ensured" | grep -q '^pass=[A-Za-z0-9]\{32\}$' || {
+	echo "ensure_api_credentials produced bad password length: $ensured" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+printf '%s\n' "$ensured" | grep -q '^safe=1$' || {
+	echo "ensure_api_credentials did not create a safe credential file" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+perms="$(ls -l "$ENSURE_FILE" | cut -c1-10)"
+[ "$perms" = '-rw-------' ] || {
+	echo "ensure_api_credentials wrote mode $perms (want -rw-------)" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+first_content="$(cat "$ENSURE_FILE")"
+again="$("$ENSURE_TMP/harness.sh" write)"
+[ "$(cat "$ENSURE_FILE")" = "$first_content" ] || {
+	echo "ensure_api_credentials rewrote a valid credential pair" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+printf 'OXIDNS_API_USER=%s\n' "$(printf '%s\n' "$first_content" | sed -n "s/^OXIDNS_API_USER='//p" | tr -d "'")" > "$ENSURE_FILE"
+chmod 600 "$ENSURE_FILE"
+partial="$("$ENSURE_TMP/harness.sh" write)"
+printf '%s\n' "$partial" | grep -q '^pass=[A-Za-z0-9]\{32\}$' || {
+	echo "ensure_api_credentials did not repair a partial pair" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+chmod 644 "$ENSURE_FILE"
+loose="$("$ENSURE_TMP/harness.sh" write)"
+printf '%s\n' "$loose" | grep -q '^safe=1$' || {
+	echo "ensure_api_credentials did not repair unsafe file mode" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+[ "$(ls -l "$ENSURE_FILE" | cut -c1-10)" = '-rw-------' ] || {
+	echo "ensure_api_credentials left an unsafe file mode" >&2
+	rm -rf "$ENSURE_TMP"
+	exit 1
+}
+rm -rf "$ENSURE_TMP"
+# The boot helper's random generator must use the same busybox-only fallback
+# as the UI generator: stock 25.12 has no openssl/base64/od applet.
+AUTH_SECRET_FN="$(awk '/^auth_random_secret\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/oxidns-auth)"
+BOOT_SECRET_TMP="$(mktemp -d)"
+mkdir -p "$BOOT_SECRET_TMP/bin"
+printf '%s\n' '#!/bin/sh' \
+	'printf "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"' \
+	> "$BOOT_SECRET_TMP/bin/dd"
+chmod 755 "$BOOT_SECRET_TMP/bin/dd"
+for BOOT_TOOL in tr cut; do
+	BOOT_ABS="$(command -v "$BOOT_TOOL" 2>/dev/null || true)"
+	[ -n "$BOOT_ABS" ] && ln -s "$BOOT_ABS" "$BOOT_SECRET_TMP/bin/$BOOT_TOOL"
+done
+BOOT_SECRET_OUT="$(PATH="$BOOT_SECRET_TMP/bin" /bin/sh -c "$AUTH_SECRET_FN
+auth_random_secret")" || BOOT_SECRET_OUT=''
+[ "${#BOOT_SECRET_OUT}" -eq 32 ] || {
+	echo "auth_random_secret returned '${BOOT_SECRET_OUT}' (len ${#BOOT_SECRET_OUT}) with only dd/tr/cut" >&2
+	rm -rf "$BOOT_SECRET_TMP"
+	exit 1
+}
+rm -rf "$BOOT_SECRET_TMP"
+unset AUTH_LIB OXIDNS_AUTH_FILE
 # [credential file mode] Stock OpenWrt busybox has no stat applet at all, so a
 # stat-only mode check returns empty -> file_safe:false -> generate/reveal fail.
 # The package depends on coreutils-stat so a real stat is present on a normal
@@ -503,6 +629,11 @@ grep -q "rules-v\$(PKG_VERSION)" oxidns-rules-baseline/Makefile || {
 	echo "rules baseline PKG_SOURCE_URL must use rules-v\$(PKG_VERSION)" >&2
 	exit 1
 }
+# These two blocks assert properties of THIS repo's GitHub workflows. The
+# buddycompile snapshot vendors the package with .github/ deliberately stripped
+# (pin-sources.py ALWAYS_SKIP), so the files are absent there by design: skip
+# loudly instead of failing a check that cannot possibly read them.
+if [ -d .github/workflows ]; then
 # The workflow summary prints the values a maintainer must copy into the
 # Makefile; fail if those labels drift.
 grep -q 'PKG_VERSION:=\${VERSION}' .github/workflows/rules-release.yml || {
@@ -515,6 +646,13 @@ grep -q 'PKG_HASH:=' .github/workflows/rules-release.yml || {
 }
 grep -q 'rules-v\${VERSION}' .github/workflows/rules-release.yml || {
 	echo "rules-release.yml must publish rules-v\${VERSION} tags" >&2
+	exit 1
+}
+# Bumping oxidns-rules-baseline/Makefile by hand was the step that got skipped
+# for weeks, leaving the firmware on a stale baseline. The publish workflow has
+# to do it.
+grep -q 'chore(rules): pin bundled baseline' .github/workflows/rules-release.yml || {
+	echo "rules-release.yml must pin oxidns-rules-baseline/Makefile after publishing" >&2
 	exit 1
 }
 
@@ -537,6 +675,9 @@ for workflow in .github/workflows/*.yml; do
 		exit 1
 	}
 done
+else
+	echo "skip .github workflow assertions (workflows are not vendored here)"
+fi
 
 # [licenses] core carries the upstream license, rules use a valid SPDX
 # expression, and the vendored CodeMirror MIT license ships in metadata.
@@ -555,6 +696,7 @@ grep -q 'oxidns-codemirror/LICENSE' Makefile || {
 
 # [targets] Buildroot mapping and runtime targets.json must not drift; the
 # Makefile's TARGET MAP comment is the cross-check source.
+if [ "$HAVE_NODE" = 1 ]; then
 node <<'NODE'
 const fs = require('fs');
 const mk = fs.readFileSync('oxidns-core/Makefile', 'utf8');
@@ -579,11 +721,13 @@ if (!guard || !/PKG_SOURCE_URL:=/.test(guard[1]))
 if (/^PKG_SOURCE_URL:=/m.test(mk.replace(guard[0], '')))
 	throw new Error('PKG_SOURCE_URL must not be declared outside the OXIDNS_PKG_HASH guard');
 NODE
+fi
 
 # [poll] LuCI poll.start() runs step() immediately on add(). A refresh callback
 # that unregisters itself while detach-checking kills the loop before the view
 # is ever inserted; registration must also wait for the post-mount setTimeout.
 # Tabbed panels must additionally stop polling when their tab becomes inactive.
+if [ "$HAVE_NODE" = 1 ]; then
 node <<'NODE'
 const fs = require('fs');
 const base = 'htdocs/luci-static/resources/view/oxidns';
@@ -690,6 +834,7 @@ catch (e) {
 if (!rejected)
 	throw new Error('poll validator accepted add() outside post-mount setTimeout');
 NODE
+fi
 
 # [build-rules] Negative fixtures for the validators. These must fail on
 # malformed input; a validator that accepts everything is worse than none.
@@ -807,16 +952,23 @@ grep -q 'rollback' root/usr/libexec/rpcd/luci.oxidns || {
 
 # [runtime trust root] pin manifest must be well-formed and self-consistent
 # with the build-time hashes; rpcd must fail closed when no pin is present.
+if [ "$HAVE_NODE" = 1 ]; then
 node <<'NODE'
 const fs = require('fs');
 const pins = JSON.parse(fs.readFileSync('root/usr/share/oxidns/runtime-pins.json', 'utf8'));
 const sha = /^[0-9a-f]{64}$/;
-for (const key of ['core', 'rules', 'geoip', 'geosite']) {
+for (const key of ['core', 'geoip', 'geosite']) {
   if (!pins[key] || !/^(?:rules-v)?v?[0-9][0-9A-Za-z.\-_]*$/.test(String(pins[key].tag)))
     throw new Error(`${key}.tag missing or invalid`);
   if (!sha.test(pins[key].sha256))
     throw new Error(`${key}.sha256 must be 64 lowercase hex`);
 }
+// Rules are a data channel and must never be pinned to the firmware again: a
+// pinned rules tag makes the Rules page resolve the newest release to the
+// shipped baseline, see no difference and report "no update" until the whole
+// firmware is rebuilt.
+if (pins.rules)
+  throw new Error('runtime-pins.json must not pin rules; the channel follows the newest published release');
 if (!sha.test(pins.core.binary_sha256))
   throw new Error('core.binary_sha256 must be 64 lowercase hex');
 const coreMk = fs.readFileSync('oxidns-core/Makefile', 'utf8');
@@ -826,6 +978,19 @@ for (const [, hash] of coreMk.matchAll(/PKG_HASH:=([0-9a-f]{64})/g)) {
 }
 throw new Error('core.sha256 must match a PKG_HASH pinned in oxidns-core/Makefile');
 NODE
+fi
+# The rules resolver must not consult the pin policy at all. Awk rather than
+# grep so the assertion is scoped to that one function.
+if awk '/^rules_resolve_release\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -q 'runtime_pin_policy'; then
+	echo "rules_resolve_release must not be pinned to the firmware (see README)" >&2
+	exit 1
+fi
+if ! awk '/^rules_resolve_release\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -q 'releases?per_page=100'; then
+	echo "rules_resolve_release must resolve the newest published release" >&2
+	exit 1
+fi
 if ! grep -q 'release_pin_required' root/usr/libexec/rpcd/luci.oxidns; then
 	echo "runtime updates must fail closed when no pin is available" >&2
 	exit 1
@@ -848,4 +1013,12 @@ if ! awk '/^default_api_listen\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns | grep -q '127.0.0.1'; then
 	echo "API listen fallback must be loopback, not 0.0.0.0" >&2
 	exit 1
+fi
+
+# The shell guards above run unconditionally. If node was absent, report that
+# with a distinct exit code (2 = tooling missing, 1 = assertion failed) so a
+# skipped assertion can never be read as a pass.
+if [ "$HAVE_NODE" = 0 ]; then
+	echo "check.sh: node is required for the JS/JSON/PO/pin assertions; install nodejs and re-run" >&2
+	exit 2
 fi

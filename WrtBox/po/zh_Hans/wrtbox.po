@@ -81,9 +81,6 @@ msgstr "提示：当前 external_controller 为 127.0.0.1，局域网访问请�
 msgid "Action \"%s\" failed: %s"
 msgstr "操作“%s”失败：%s"
 
-msgid "Core Settings"
-msgstr "内核设置"
-
 msgid "Subscription Settings"
 msgstr "订阅设置"
 
@@ -112,7 +109,7 @@ msgid "External"
 msgstr "外置存储"
 
 msgid "Release Channel"
-msgstr "更新频道"
+msgstr "更新通道"
 
 msgid "Stable"
 msgstr "正式版"
@@ -125,12 +122,6 @@ msgstr "CDN 加速"
 
 msgid "Accelerate GitHub downloads for core binary installation and updates."
 msgstr "仅用于加速社区版内核下载与更新。"
-
-msgid "CDN URL"
-msgstr "CDN 地址"
-
-msgid "Core Management"
-msgstr "内核管理"
 
 msgid "Check"
 msgstr "检查更新"
@@ -149,12 +140,6 @@ msgstr "确认卸载"
 
 msgid "Core uninstalled."
 msgstr "内核已卸载。"
-
-msgid "Install (%s)"
-msgstr "安装 (%s)"
-
-msgid "Test CDN"
-msgstr "测试 CDN"
 
 msgid "Testing..."
 msgstr "测试中..."
@@ -197,12 +182,6 @@ msgstr "服务操作失败，请检查系统日志。"
 
 msgid "Service did not reach the requested state. Check the system log."
 msgstr "服务未能达到预期状态，请检查系统日志。"
-
-msgid "Auto-Update Core"
-msgstr "自动更新内核"
-
-msgid "Cron Schedule"
-msgstr "Cron 表达式"
 
 msgid "Daily Update Time"
 msgstr "每日更新时间"
@@ -369,15 +348,6 @@ msgstr "当前配置未写面板设置，默认启用内置面板（:9191）。"
 msgid "Please enter a valid http:// or https:// panel URL."
 msgstr "请输入有效的 http:// 或 https:// 面板地址。"
 
-msgid "Testing all CDNs..."
-msgstr "正在自动测试所有 CDN..."
-
-msgid "Fastest: %s (%d ms, %d/%d available)"
-msgstr "最快节点：%s (%d ms，共 %d/%d 个可用)"
-
-msgid "All CDN nodes failed or timed out"
-msgstr "所有 CDN 节点均连接失败或超时"
-
 msgid "Fetching \"%s\"..."
 msgstr "正在拉取“%s”..."
 
@@ -455,3 +425,39 @@ msgstr "删除失败：%s"
 
 msgid "Panel Port"
 msgstr "面板端口"
+
+msgid "Current Version"
+msgstr "当前版本"
+
+msgid "Latest Version"
+msgstr "最新版本"
+
+msgid "Not checked yet"
+msgstr "尚未检查"
+
+msgid "Update available"
+msgstr "可更新"
+
+msgid "Up to date"
+msgstr "已是最新"
+
+msgid "Core binary not installed yet"
+msgstr "尚未安装内核"
+
+msgid "Boot Start"
+msgstr "开机启动"
+
+msgid "Download Acceleration"
+msgstr "下载加速"
+
+msgid "Auto"
+msgstr "自动"
+
+msgid "Direct"
+msgstr "直连"
+
+msgid "Reinstall"
+msgstr "重新安装"
+
+msgid "Check for updates"
+msgstr "检查更新"

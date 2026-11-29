@@ -29,10 +29,10 @@ msgstr ""
 msgid "All"
 msgstr ""
 
-msgid "All CDN nodes failed or timed out"
+msgid "Arch"
 msgstr ""
 
-msgid "Arch"
+msgid "Auto"
 msgstr ""
 
 msgid "Auto-filled from API service config. You can also edit the URL manually."
@@ -41,25 +41,25 @@ msgstr ""
 msgid "Auto-filled from clash_api. You can also edit the URL manually."
 msgstr ""
 
-msgid "Auto-Update Core"
-msgstr ""
-
 msgid "Auto-Update Subscriptions"
 msgstr ""
 
-msgid "Cancel"
+msgid "Boot Start"
 msgstr ""
 
 msgid "CDN Acceleration"
 msgstr ""
 
-msgid "CDN URL"
+msgid "Cancel"
 msgstr ""
 
 msgid "Check"
 msgstr ""
 
 msgid "Check failed: %s"
+msgstr ""
+
+msgid "Check for updates"
 msgstr ""
 
 msgid "Checking..."
@@ -86,6 +86,9 @@ msgstr ""
 msgid "Core binary is missing or not executable. Install it first."
 msgstr ""
 
+msgid "Core binary not installed yet"
+msgstr ""
+
 msgid "Core binary not installed yet (%s)."
 msgstr ""
 
@@ -95,19 +98,13 @@ msgstr ""
 msgid "Core Log"
 msgstr ""
 
-msgid "Core Management"
-msgstr ""
-
-msgid "Core Settings"
-msgstr ""
-
 msgid "Core uninstalled."
 msgstr ""
 
 msgid "Core Version"
 msgstr ""
 
-msgid "Cron Schedule"
+msgid "Current Version"
 msgstr ""
 
 msgid "Current: %s (%s)"
@@ -122,7 +119,13 @@ msgstr ""
 msgid "Delete failed: %s"
 msgstr ""
 
+msgid "Direct"
+msgstr ""
+
 msgid "Done."
+msgstr ""
+
+msgid "Download Acceleration"
 msgstr ""
 
 msgid "Edit"
@@ -138,9 +141,6 @@ msgid "Failed"
 msgstr ""
 
 msgid "Failed: %s"
-msgstr ""
-
-msgid "Fastest: %s (%d ms, %d/%d available)"
 msgstr ""
 
 msgid "Fetch failed: %s"
@@ -173,9 +173,6 @@ msgstr ""
 msgid "Independent installation path for sing-box. Does not overwrite /usr/bin/sing-box."
 msgstr ""
 
-msgid "Install (%s)"
-msgstr ""
-
 msgid "Install Core"
 msgstr ""
 
@@ -189,6 +186,9 @@ msgid "Invalid JSON: %s"
 msgstr ""
 
 msgid "JSON Content"
+msgstr ""
+
+msgid "Latest Version"
 msgstr ""
 
 msgid "Latest: "
@@ -222,6 +222,9 @@ msgid "No profiles yet."
 msgstr ""
 
 msgid "None"
+msgstr ""
+
+msgid "Not checked yet"
 msgstr ""
 
 msgid "Not Installed"
@@ -285,6 +288,9 @@ msgid "RAM: %s"
 msgstr ""
 
 msgid "Refresh"
+msgstr ""
+
+msgid "Reinstall"
 msgstr ""
 
 msgid "Release Channel"
@@ -398,13 +404,7 @@ msgstr ""
 msgid "System Architecture"
 msgstr ""
 
-msgid "Test CDN"
-msgstr ""
-
 msgid "Testing"
-msgstr ""
-
-msgid "Testing all CDNs..."
 msgstr ""
 
 msgid "Testing..."
@@ -428,10 +428,16 @@ msgstr ""
 msgid "Uninstall Core"
 msgstr ""
 
+msgid "Up to date"
+msgstr ""
+
 msgid "Update"
 msgstr ""
 
 msgid "Update All"
+msgstr ""
+
+msgid "Update available"
 msgstr ""
 
 msgid "Update Core"

@@ -25,8 +25,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=oxidns-rules-baseline
-PKG_VERSION:=2026.11.24.0419
-PKG_RELEASE:=5
+PKG_VERSION:=2026.11.29.0042
+PKG_RELEASE:=1
 PKGARCH:=all
 
 # SPDX expression: the bundled lists are GPL-3.0-or-later (AdGuard), MIT
@@ -39,7 +39,7 @@ PKG_MAINTAINER:=NetForgeCN
 
 PKG_SOURCE:=oxidns-rules-baseline-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/NetForgeCN/luci-app-oxidns/releases/download/rules-v$(PKG_VERSION)/
-PKG_HASH:=1084a9aa8a7986c6159fbeba78433ff64c26567bfe0f782822fc3898023b2a6a
+PKG_HASH:=281e7bf9665f8807bfc349ecf60305aa5786c797fd27531bf771dfd239658f63
 
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 

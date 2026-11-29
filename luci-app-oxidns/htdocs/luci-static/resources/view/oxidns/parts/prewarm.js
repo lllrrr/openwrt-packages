@@ -175,7 +175,7 @@ function numericField(id, fallback, min, max) {
 function savePrewarm() {
 	/* RPC list 声明 enabled 为 boolean、port / interval 为 number，必须传对应类型 */
 	var enabled = checked('oxidns-prewarm-enabled');
-	var port = numericField('oxidns-prewarm-port', 5333, 1, 65535);
+	var port = numericField('oxidns-prewarm-port', 5335, 1, 65535);
 	if (port === null)
 		return Promise.resolve();
 
@@ -286,9 +286,12 @@ return baseclass.extend({
 								: _('The prewarm queries are sent to this listener. The LAN address could not be detected; check the LAN interface if you need it.'))
 					])),
 					row(_('Port'), E('div', {}, [
-						textInput('oxidns-prewarm-port', settings.port || '5333', 'oxidns-prewarm-port-description'),
+						textInput('oxidns-prewarm-port', settings.port || settings.listener_port || '5335', 'oxidns-prewarm-port-description'),
 						description('oxidns-prewarm-port-description',
-							_('The selected server must be an OxiDNS listener with cache enabled.'))
+							settings.port_mismatch
+								? _('This is not the port OxiDNS listens on (%s). Queries sent here reach nothing, so prewarming has no effect.')
+									.format(settings.listener_port)
+								: _('The selected server must be an OxiDNS listener with cache enabled.'))
 					])),
 					row(_('Interval (seconds)'), E('div', {}, [
 						textInput('oxidns-prewarm-interval', settings.interval || '3000', 'oxidns-prewarm-interval-description'),

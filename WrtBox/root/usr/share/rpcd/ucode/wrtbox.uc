@@ -6,9 +6,13 @@ let ubus = require('ubus').connect();
 
 const PROFILES_DIR = '/etc/wrtbox/profiles';
 const ACTIVE_CONF = '/etc/wrtbox/active.json';
+const CORE_PATH = '/usr/libexec/wrtbox/sing-box';
+const CORE_MANAGER = '/usr/libexec/wrtbox/core-manager.sh';
 const TASK_STATE = '/tmp/wrtbox_core_task.json';
 const TASK_LOCK = '/tmp/wrtbox_core_update.lock';
 const TASK_LOG = '/tmp/log/wrtbox-tasks.log';
+const CHECK_PREFIX = '/tmp/wrtbox_check_';
+const RELEASE_TTL = 600;
 
 function shellQuote(s) {
 	return "'" + replace(s || '', "'", "'\\''") + "'";
@@ -30,8 +34,12 @@ function getMainOpt(cursor, key, def) {
 	return (v !== null && v !== '') ? v : def;
 }
 
-function getCorePath(cursor) {
-	return getMainOpt(cursor, 'core_path', '/usr/libexec/wrtbox/sing-box');
+function isServiceEnabled() {
+	let files = fs.lsdir('/etc/rc.d') || [];
+	for (let f in files)
+		if (match(f, /^S[0-9]+wrtbox$/))
+			return true;
+	return false;
 }
 
 function hasConfigSource(cursor) {
@@ -45,15 +53,238 @@ function hasConfigSource(cursor) {
 	return !!(profile && profile.size > 0);
 }
 
+/*
+ * Parse a profile JSON in-process. The previous implementation spawned
+ * sub-manager.uc once per profile, so opening the profiles page forked one
+ * process (and stalled rpcd) for every subscription.
+ */
 function inspectJsonFile(path) {
-	let res = runCmd('/usr/libexec/wrtbox/sub-manager.uc inspect ' + shellQuote(path) + ' 2>/dev/null');
-	if (res.rc == 0 && res.out) {
-		try {
-			let d = json(res.out);
-			if (d && d.ok) return d.summary;
-		} catch (e) {}
+	let raw = fs.readfile(path);
+	if (raw == null) return null;
+
+	let cfg;
+	try {
+		cfg = json(raw);
+	} catch (e) {
+		return null;
 	}
-	return null;
+	if (type(cfg) != 'object') return null;
+
+	let modes = [];
+	let tunIfaces = [];
+	let clashHost = '';
+	let clashPort = null;
+	let clashSecret = '';
+	let clashUi = '';
+	let apiHost = '';
+	let apiPort = null;
+	let apiSecret = '';
+	let apiDashboard = false;
+	let ruleSets = 0;
+	let outbounds = 0;
+
+	if (type(cfg.inbounds) == 'array') {
+		for (let ib in cfg.inbounds) {
+			if (type(ib) != 'object') continue;
+			let t = ib.type || 'unknown';
+			let desc = t;
+			if (t == 'tun') {
+				let iface = ib.interface_name || 'tun0';
+				push(tunIfaces, iface);
+				desc = sprintf('tun (%s)', iface);
+			} else if (ib.listen_port) {
+				desc = sprintf('%s (:%d)', t, int(ib.listen_port));
+			}
+			if (index(modes, desc) < 0) push(modes, desc);
+		}
+	}
+
+	if (type(cfg.outbounds) == 'array') outbounds = length(cfg.outbounds);
+
+	if (type(cfg.route) == 'object' && type(cfg.route.rule_set) == 'array')
+		ruleSets = length(cfg.route.rule_set);
+
+	if (type(cfg.services) == 'array') {
+		for (let srv in cfg.services) {
+			if (type(srv) != 'object') continue;
+			if (srv.type == 'api') {
+				if (type(srv.listen) == 'string') apiHost = trim(srv.listen);
+				apiPort = srv.listen_port ? int(srv.listen_port) : 9191;
+				if (type(srv.secret) == 'string') apiSecret = srv.secret;
+				if (type(srv.dashboard) == 'object') apiDashboard = srv.dashboard.enabled !== false;
+				break;
+			}
+		}
+	}
+
+	if (type(cfg.experimental) == 'object' && type(cfg.experimental.clash_api) == 'object') {
+		let ca = cfg.experimental.clash_api;
+		if (type(ca.external_controller) == 'string' && ca.external_controller != '') {
+			let ec = trim(ca.external_controller);
+			ec = replace(ec, /^https?:\/\//, '');
+			ec = replace(ec, /\/.*$/, '');
+			let m = match(ec, /^(.*):([0-9]+)$/);
+			if (m) {
+				clashHost = trim(m[1]);
+				clashPort = int(m[2]);
+			} else if (match(ec, /^[0-9]+$/)) {
+				clashPort = int(ec);
+			}
+		}
+		if (type(ca.secret) == 'string') clashSecret = ca.secret;
+		if (type(ca.external_ui) == 'string') clashUi = ca.external_ui;
+	}
+
+	return {
+		modes: modes,
+		tun_interfaces: tunIfaces,
+		clash_host: clashHost,
+		clash_port: clashPort,
+		clash_secret: clashSecret,
+		clash_ui: clashUi,
+		api_host: apiHost,
+		api_port: apiPort,
+		api_secret: apiSecret,
+		api_dashboard: apiDashboard,
+		rule_sets: ruleSets,
+		outbounds: outbounds
+	};
+}
+
+/*
+ * get_status runs on every poll, so the expensive lookups are memoized on
+ * flash-cheap /tmp files. Without this every refresh forked four processes
+ * (sing-box, core-manager, ucode, df) and stalled rpcd for other requests.
+ */
+
+const ARCH_CACHE = '/tmp/wrtbox_arch.cache';
+const COREVER_CACHE = '/tmp/wrtbox_corever.cache';
+const SUMMARY_CACHE = '/tmp/wrtbox_summary.cache';
+
+function cachedArch() {
+	let raw = fs.readfile(ARCH_CACHE);
+	if (raw != null) {
+		raw = trim(raw);
+		if (raw != '') return raw;
+	}
+	let res = runCmd('/usr/libexec/wrtbox/core-manager.sh arch 2>/dev/null');
+	let arch = trim(res.out || '');
+	if (arch != '') {
+		try { fs.writefile(ARCH_CACHE, arch); } catch (e) {}
+	}
+	return arch;
+}
+
+/* Keyed by the binary mtime so a fresh install invalidates the entry. */
+function cachedCoreVersion() {
+	let st = fs.stat(CORE_PATH);
+	if (!st) return '';
+
+	let raw = fs.readfile(COREVER_CACHE);
+	if (raw) {
+		let nl = index(raw, '\n');
+		let head = (nl >= 0) ? substr(raw, 0, nl) : raw;
+		let fields = split(trim(head), ' ');
+		if (length(fields) >= 2 && int(fields[0]) == int(st.mtime))
+			return fields[1];
+	}
+
+	let res = runCmd(shellQuote(CORE_PATH) + ' version 2>/dev/null');
+	let m = match(res.out, /sing-box version[ \t]+([^ \t\r\n]+)/);
+	let ver = m ? m[1] : '';
+	if (ver != '') {
+		try { fs.writefile(COREVER_CACHE, sprintf('%d %s', st.mtime, ver)); } catch (e) {}
+	}
+	return ver;
+}
+
+/* Keyed by path + mtime + size; the summary only changes with the file. */
+function cachedSummary(path, tag) {
+	let st = fs.stat(path);
+	if (!st) return null;
+
+	let cacheFile = sprintf('%s_%s', SUMMARY_CACHE, tag || 'active');
+	let key = sprintf('%s|%d|%d', path, st.mtime, st.size);
+	let raw = fs.readfile(cacheFile);
+	if (raw) {
+		let nl = index(raw, '\n');
+		if (nl >= 0 && substr(raw, 0, nl) == key) {
+			try {
+				return json(substr(raw, nl + 1));
+			} catch (e) {}
+		}
+	}
+
+	let summary = inspectJsonFile(path);
+	try { fs.writefile(cacheFile, key + '\n' + sprintf('%J', summary)); } catch (e) {}
+	return summary;
+}
+
+/* ---------- background release checks ---------- */
+
+function readReleaseCache(ch) {
+	let raw = fs.readfile('/tmp/wrtbox_release_' + ch + '.json');
+	if (!raw) return null;
+
+	let nl = index(raw, '\n');
+	if (nl <= 0) return null;
+
+	let ts = int(substr(raw, 0, nl));
+	if (ts <= 0 || time() - ts > RELEASE_TTL) return null;
+
+	try {
+		return json(substr(raw, nl + 1));
+	} catch (e) {
+		return null;
+	}
+}
+
+function checkRunning(ch) {
+	let lock = CHECK_PREFIX + ch + '.lock';
+	if (!fs.stat(lock)) return false;
+
+	let pid = trim(fs.readfile(lock) || '');
+	return pid != '' && fs.stat('/proc/' + pid) != null;
+}
+
+/*
+ * A release check hits the network for up to a minute. Running it inline used
+ * to block the whole rpcd handler queue, which froze every other page of the
+ * UI (and made the browser XHR time out). It now runs detached and the front
+ * end polls get_core_check for the result.
+ */
+function startCheck(ch, force) {
+	let out = CHECK_PREFIX + ch + '.json';
+	let tmp = out + '.tmp';
+	let lock = CHECK_PREFIX + ch + '.lock';
+	/* The lock must carry the pid of the process that actually runs the check.
+	 * $$ inside a backgrounded subshell is the wrapper shell's pid, which exits
+	 * immediately, so checkRunning() would report false while the job is still
+	 * fetching and the first poll would see a tag-less result ("unknown").
+	 * The inner sh writes its own pid and execs the manager, keeping that pid.
+	 * The result is renamed into place so pollers never read a partial file. */
+	let inner = sprintf('rm -f %s %s %s; /bin/sh -c %s %s %s check %s "" %s > %s 2>/dev/null; mv -f %s %s; rm -f %s',
+		shellQuote(out), shellQuote(tmp), shellQuote(lock),
+		shellQuote('echo $$ > "$0"; exec "$@"'), shellQuote(lock), CORE_MANAGER, shellQuote(ch), force,
+		shellQuote(tmp), shellQuote(tmp), shellQuote(out), shellQuote(lock));
+
+	system(['/bin/sh', '-c', '(' + inner + ') >/dev/null 2>&1 &']);
+}
+
+/* df forks a process; 15s of staleness is harmless for a disk gauge. */
+function cachedFreeKb() {
+	let file = '/tmp/wrtbox_free.cache';
+	let raw = fs.readfile(file);
+	if (raw) {
+		let nl = index(raw, '\n');
+		if (nl > 0 && time() - int(substr(raw, 0, nl)) < 15)
+			return int(substr(raw, nl + 1));
+	}
+
+	let res = runCmd('df -k /usr/libexec/wrtbox 2>/dev/null | awk \'NR==2{print $4}\'');
+	let kb = int(trim(res.out || '0'));
+	try { fs.writefile(file, sprintf('%d\n%d', time(), kb)); } catch (e) {}
+	return kb;
 }
 
 return {
@@ -61,17 +292,10 @@ return {
 		get_status: {
 			call: function() {
 				let cursor = uci.cursor();
-				let corePath = getCorePath(cursor);
-				let coreExists = fs.access(corePath, 'x');
-				let coreVersion = '';
-				if (coreExists) {
-					let vr = runCmd(shellQuote(corePath) + ' version 2>/dev/null');
-					let m = match(vr.out, /sing-box version\s+([^\s\n]+)/);
-					if (m) coreVersion = m[1];
-				}
+				let coreExists = fs.access(CORE_PATH, 'x');
+				let coreVersion = coreExists ? cachedCoreVersion() : '';
 
-				let archRes = runCmd('/usr/libexec/wrtbox/core-manager.sh arch 2>/dev/null');
-				let arch = trim(archRes.out || '');
+				let arch = cachedArch();
 
 				let svc = ubus.call('service', 'list', { name: 'wrtbox' });
 				let running = false;
@@ -85,7 +309,7 @@ return {
 					if (running && pid) {
 						let statusTxt = fs.readfile(sprintf('/proc/%d/status', int(pid)));
 						if (statusTxt) {
-							let mm = match(statusTxt, /VmRSS:\s+(\d+)\s+kB/);
+							let mm = match(statusTxt, /VmRSS:[ \t]+([0-9]+)[ \t]+kB/);
 							if (mm) memoryKb = int(mm[1]);
 						}
 					}
@@ -95,29 +319,27 @@ return {
 				let activeName = activeId != '' ? (cursor.get('wrtbox', activeId, 'name') || activeId) : '';
 				let activeSummary = null;
 				if (fs.stat(ACTIVE_CONF)) {
-					activeSummary = inspectJsonFile(ACTIVE_CONF);
+					activeSummary = cachedSummary(ACTIVE_CONF, 'active');
 				} else if (activeId != '' && validId(activeId)) {
 					let pf = sprintf('%s/%s.json', PROFILES_DIR, activeId);
-					if (fs.stat(pf)) activeSummary = inspectJsonFile(pf);
+					if (fs.stat(pf)) activeSummary = cachedSummary(pf, 'active');
 				}
 
-				// Check free space on core parent dir
-				let dirCmd = 'df -k ' + shellQuote(replace(corePath, /\/[^\/]+$/, '') || '/') + ' 2>/dev/null | awk \'NR==2{print $4}\'';
-				let dfRes = runCmd(dirCmd);
-				let freeKb = int(trim(dfRes.out || '0'));
+				// Check free space on the fixed core directory
+				let freeKb = cachedFreeKb();
 
 				return {
-					enabled: getMainOpt(cursor, 'enabled', '0') == '1',
+					autostart: isServiceEnabled(),
 					running: running,
 					pid: pid,
 					memory_kb: memoryKb,
-					core_path: corePath,
+					core_path: CORE_PATH,
 					core_exists: coreExists,
 					core_version: coreVersion,
-					core_tag: getMainOpt(cursor, 'core_version', ''),
+					core_tag: getMainOpt(cursor, 'core_tag', ''),
 					core_channel: getMainOpt(cursor, 'core_channel', 'stable'),
-					cdn_enabled: getMainOpt(cursor, 'cdn_enabled', '1') == '1',
-					cdn_url: getMainOpt(cursor, 'cdn_url', 'https://ghfast.top/'),
+					cdn_mode: getMainOpt(cursor, 'cdn_mode', 'auto'),
+					cdn_custom: getMainOpt(cursor, 'cdn_custom', ''),
 					arch: arch,
 					free_kb: freeKb,
 					active_profile: activeId,
@@ -135,49 +357,62 @@ return {
 				if (index(['start', 'stop', 'restart', 'reload'], act) < 0) {
 					return { ok: false, error: 'Invalid service action' };
 				}
-				let cursor = null;
-				let previousEnabled = null;
 				if (act == 'start' || act == 'restart') {
-					cursor = uci.cursor();
-					let corePath = getCorePath(cursor);
-					if (!fs.access(corePath, 'x') && index(corePath, '/tmp/') != 0) {
+					let cursor = uci.cursor();
+					if (!fs.access(CORE_PATH, 'x')) {
 						return { ok: false, error: 'core_missing' };
 					}
 					if (!hasConfigSource(cursor)) {
 						return { ok: false, error: 'config_missing' };
 					}
-					previousEnabled = getMainOpt(cursor, 'enabled', '0');
-					if (getMainOpt(cursor, 'enabled', '0') != '1') {
-						cursor.set('wrtbox', 'main', 'enabled', '1');
-						cursor.commit('wrtbox');
-					}
-				} else if (act == 'stop') {
-					let cursor = uci.cursor();
-					cursor.set('wrtbox', 'main', 'enabled', '0');
-					cursor.commit('wrtbox');
 				}
 				let rc = system(['/etc/init.d/wrtbox', act]);
-				if (rc != 0 && cursor && previousEnabled !== null) {
-					cursor.set('wrtbox', 'main', 'enabled', previousEnabled);
-					cursor.commit('wrtbox');
-				}
 				let error = rc == 0 ? null : ((act == 'start' || act == 'restart') ? 'service_start_failed' : 'service_action_failed');
 				return { ok: rc == 0, rc: rc, error: error };
 			}
 		},
 
 		check_core_update: {
+			args: { channel: '', force: '' },
+			call: function(req) {
+				let cursor = uci.cursor();
+				let ch = req.args.channel || getMainOpt(cursor, 'core_channel', 'stable');
+				if (index(['stable', 'prerelease'], ch) < 0) ch = 'stable';
+				let force = (req.args.force == '1' || req.args.force === true) ? '1' : '0';
+
+				if (!checkRunning(ch)) {
+					if (force != '1') {
+						let cached = readReleaseCache(ch);
+						if (cached) {
+							cached.pending = false;
+							return cached;
+						}
+					}
+					startCheck(ch, force);
+				}
+
+				return { ok: true, pending: true, channel: ch };
+			}
+		},
+
+		get_core_check: {
 			args: { channel: '' },
 			call: function(req) {
 				let cursor = uci.cursor();
 				let ch = req.args.channel || getMainOpt(cursor, 'core_channel', 'stable');
 				if (index(['stable', 'prerelease'], ch) < 0) ch = 'stable';
-				let res = runCmd('/usr/libexec/wrtbox/core-manager.sh check ' + shellQuote(ch) + ' 2>/dev/null');
-				try {
-					return json(res.out);
-				} catch (e) {
-					return { ok: false, error: 'Failed to parse release check response' };
+
+				let running = checkRunning(ch);
+				let raw = fs.readfile(CHECK_PREFIX + ch + '.json');
+				if (raw) {
+					try {
+						let res = json(raw);
+						res.pending = running;
+						return res;
+					} catch (e) {}
 				}
+
+				return { ok: true, pending: running, channel: ch };
 			}
 		},
 
@@ -235,35 +470,39 @@ return {
 			}
 		},
 
-		test_cdn: {
-			args: { url: '' },
+		set_autostart: {
+			args: { enabled: '' },
 			call: function(req) {
-				let u = trim(req.args.url || '');
-				if (u != '' && !match(u, /^https?:\/\/[^\s'"]+$/)) {
-					u = '';
-				}
-				let res = runCmd('/usr/libexec/wrtbox/core-manager.sh test_cdn ' + shellQuote(u) + ' 2>/dev/null');
-				try {
-					return json(res.out);
-				} catch (e) {
-					return { ok: false, error: 'CDN test failed' };
-				}
+				let on = (req.args.enabled == '1' || req.args.enabled == 'true') ? '1' : '0';
+				let cursor = uci.cursor();
+				cursor.set('wrtbox', 'main', 'autostart', on);
+				cursor.commit('wrtbox');
+				let rc = system(['/etc/init.d/wrtbox', on == '1' ? 'enable' : 'disable']);
+				return { ok: rc == 0, autostart: on == '1' };
 			}
 		},
 
-		save_cdn: {
-			args: { enabled: '', url: '' },
+		save_core_settings: {
+			args: { channel: '', cdn_mode: '', cdn_custom: '' },
 			call: function(req) {
-				let enabled = (req.args.enabled == '1' || req.args.enabled == 'true') ? '1' : '0';
-				let url = trim(req.args.url || '');
-				if (enabled == '1' && url != '' && !match(url, /^https?:\/\/[^\s'"]+$/)) {
-					return { ok: false, error: 'Invalid CDN URL format' };
+				let channel = req.args.channel || '';
+				let mode = req.args.cdn_mode || '';
+				let custom = trim(req.args.cdn_custom || '');
+				if (channel != '' && index(['stable', 'prerelease'], channel) < 0) {
+					return { ok: false, error: 'Invalid release channel' };
+				}
+				if (mode != '' && index(['auto', 'off'], mode) < 0) {
+					return { ok: false, error: 'Invalid download mode' };
+				}
+				if (custom != '' && !match(custom, /^https?:\/\/[^ \t\n'"]+$/)) {
+					return { ok: false, error: 'Invalid CDN prefix' };
 				}
 				let cursor = uci.cursor();
-				cursor.set('wrtbox', 'main', 'cdn_enabled', enabled);
-				if (url != '') cursor.set('wrtbox', 'main', 'cdn_url', url);
+				if (channel != '') cursor.set('wrtbox', 'main', 'core_channel', channel);
+				if (mode != '') cursor.set('wrtbox', 'main', 'cdn_mode', mode);
+				cursor.set('wrtbox', 'main', 'cdn_custom', custom);
 				cursor.commit('wrtbox');
-				return { ok: true, enabled: enabled == '1', url: url };
+				return { ok: true, channel: channel, cdn_mode: mode, cdn_custom: custom };
 			}
 		},
 
@@ -276,7 +515,7 @@ return {
 					let id = s['.name'];
 					let filePath = sprintf('%s/%s.json', PROFILES_DIR, id);
 					let st = fs.stat(filePath);
-					let summary = st ? inspectJsonFile(filePath) : null;
+					let summary = st ? cachedSummary(filePath, id) : null;
 					push(list, {
 						id: id,
 						name: s.name || id,
@@ -421,17 +660,12 @@ return {
 				}
 				if (!parsed.ok) return parsed;
 
-				let cursor = uci.cursor();
-				let enabled = getMainOpt(cursor, 'enabled', '0') == '1';
 				let svc = ubus.call('service', 'list', { name: 'wrtbox' });
 				let running = !!(svc && svc.wrtbox && svc.wrtbox.instances && svc.wrtbox.instances.wrtbox && svc.wrtbox.instances.wrtbox.running);
 
 				if (running) {
 					system(['/etc/init.d/wrtbox', 'reload']);
 					parsed.reloaded = true;
-				} else if (enabled) {
-					system(['/etc/init.d/wrtbox', 'start']);
-					parsed.started = true;
 				}
 				return parsed;
 			}
@@ -458,7 +692,7 @@ return {
 				let cron = trim(req.args.cron || '0 5 * * *');
 				let ua = trim(req.args.user_agent || 'sing-box');
 				if (cron == '') cron = '0 5 * * *';
-				if (!match(cron, /^\S+(\s+\S+){4}$/)) {
+				if (!match(cron, /^[^ \t\n]+([ \t]+[^ \t\n]+){4}$/)) {
 					return { ok: false, error: 'Invalid cron expression (must have 5 fields)' };
 				}
 				if (ua == '') ua = 'sing-box';
@@ -508,13 +742,6 @@ return {
 					return { ok: true };
 				}
 				return { ok: false, error: 'System logread ring buffer cannot be selectively cleared' };
-			}
-		},
-
-		sync_cron: {
-			call: function() {
-				let rc = system(['/usr/libexec/wrtbox/cron-task.sh', 'sync']);
-				return { ok: rc == 0 };
 			}
 		}
 	}

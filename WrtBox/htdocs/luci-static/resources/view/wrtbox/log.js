@@ -51,7 +51,6 @@ return view.extend({
 		poll.add(function() { return self.refreshLogs(); }, 4);
 
 		return E('div', { 'class': 'cbi-map wrtbox-log-page' }, [
-			E('h2', {}, _('Logs')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'wrtbox-card-head' }, [
 					E('h3', {}, _('Log Viewer')),

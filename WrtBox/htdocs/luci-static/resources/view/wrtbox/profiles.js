@@ -84,25 +84,28 @@ return view.extend({
 		fileInput.id = 'wrtbox-profile-file';
 		var error = E('div', { 'class': 'alert-message', 'hidden': true });
 		function showError(msg) { error.hidden = false; error.textContent = msg; }
+		function makeField(label, control, labelFor) {
+			return E('div', { 'class': 'wrtbox-field' }, [
+				E('label', { 'class': 'wrtbox-field-label', 'for': labelFor || null }, label),
+				E('div', { 'class': 'wrtbox-field-control' }, control)
+			]);
+		}
 		var body = [
-			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title', 'for': nameInput.id }, _('Name')),
-				E('div', { 'class': 'cbi-value-field' }, nameInput)
-			]),
-			E('div', { 'class': 'cbi-value' }, [
-				E('label', { 'class': 'cbi-value-title', 'for': isSub ? urlInput.id : fileInput.id }, isSub ? _('Subscription URL') : _('Upload JSON')),
-				E('div', { 'class': 'cbi-value-field' }, isSub ? urlInput : fileInput)
-			])
+			makeField(_('Name'), nameInput, nameInput.id),
+			isSub
+				? makeField(_('Subscription URL'), urlInput, urlInput.id)
+				: makeField(_('Upload JSON'), fileInput, fileInput.id)
 		];
 		var hasJsonContent = !isSub || !!existing;
 		if (hasJsonContent) {
-			body.push(E('div', { 'class': 'cbi-value' }, [
-				E('div', { 'class': 'cbi-value-title' }, _('JSON Content')),
-				E('div', { 'class': 'cbi-value-field' }, [
-					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() {
-					try { textArea.value = JSON.stringify(JSON.parse(textArea.value), null, 2); error.hidden = true; }
-					catch (err) { showError(_('Invalid JSON: %s').format(err.message)); }
-					} }, _('Format JSON')),
+			var formatBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() {
+				try { textArea.value = JSON.stringify(JSON.parse(textArea.value), null, 2); error.hidden = true; }
+				catch (err) { showError(_('Invalid JSON: %s').format(err.message)); }
+			} }, _('Format JSON'));
+			body.push(E('div', { 'class': 'wrtbox-field' }, [
+				E('label', { 'class': 'wrtbox-field-label', 'for': textArea.id }, _('JSON Content')),
+				E('div', { 'class': 'wrtbox-field-control' }, [
+					E('div', { 'class': 'wrtbox-field-actions' }, [formatBtn]),
 					textArea
 				])
 			]));
@@ -129,12 +132,12 @@ return view.extend({
 				} else { self.setStatusMsg(''); self.reloadList(); }
 			}).catch(function(err) { saveBtn.disabled = false; showError(err.message || String(err)); });
 		} }, isSub && !existing ? _('Save & Fetch') : _('Save'));
-		body.push(E('div', { 'class': 'cbi-page-actions' }, [
+		body.push(E('div', { 'class': 'wrtbox-modal-actions' }, [
 			E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
 			saveBtn
 		]));
 		ui.showModal(existing ? _('Edit Profile: %s').format(existing.name) : (isSub ? _('Add Subscription') : _('Add Local JSON')), [
-			E('div', { 'class': 'cbi-map' }, body)
+			E('div', { 'class': 'cbi-map wrtbox-modal' }, body)
 		]);
 	},
 
@@ -251,7 +254,6 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-map wrtbox-profiles-page' }, [
 			E('div', { 'class': 'wrtbox-page-head' }, [
-				E('h2', {}, _('Subscriptions')),
 				E('div', { 'class': 'wrtbox-toolbar' }, [
 					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() { self.openProfileModal('local', null); } }, _('Upload JSON')),
 					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.openProfileModal('subscription', null); } }, _('Add Subscription')),

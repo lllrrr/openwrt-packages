@@ -32,5 +32,9 @@ config prewarm 'prewarm'
 	option enabled '1'
 	option protocol 'udp'
 	option server '127.0.0.1'
-	option port '5333'
+	# 留空 = 跟随 config.yaml 里 udp_server/tcp_server 的 listen 端口（安装时
+	# 随核心配置变化）。旧版本写死 5333，而镜像自带 config.yaml 监听 5335，
+	# 预热于是打到没人监听的端口，还照样报成功。仅当你确实想让预热打到别的
+	# 监听口时才在这里填数字。
+	option port ''
 	option interval '3000'

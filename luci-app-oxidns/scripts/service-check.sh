@@ -20,6 +20,9 @@ export REPO_DIR SERVICE_TEST_DIR
 # loader. Point the fixtures at the repository copy so the tests exercise the
 # same code path as a device instead of silently losing load_api_credentials.
 export OXIDNS_AUTH_LIB="$REPO_DIR/root/usr/libexec/oxidns-auth"
+# The init script now bootstraps a credential pair before procd starts; keep
+# the fixture entirely inside the test dir so no host /etc/oxidns is touched.
+export OXIDNS_AUTH_FILE="$SERVICE_TEST_DIR/api-auth.env"
 mkdir "$SERVICE_TEST_DIR/bin"
 # The init script seeds rule files from the baseline package before starting.
 # Keep that fixture local so the service tests do not need /usr/share writes.
@@ -127,11 +130,15 @@ EOF
 cat > "$SERVICE_TEST_DIR/bin/date" <<'EOF'
 #!/bin/sh
 set -eu
+# Only the epoch form is meaningful here: the tested code uses it to compute
+# timeouts. The ISO form is tolerated because host tooling that runs under this
+# PATH (container/sandbox wrappers around rm, for instance) asks for a
+# human-readable timestamp and would otherwise print noise into the results.
 case "$*" in
-	*+%s*) ;;
+	*+%s*) cat "$SERVICE_TEST_DIR/clock" ;;
+	*%Y-%m-%dT%H:%M:%S*) printf '1970-01-01T00:00:00\n' ;;
 	*) echo "unexpected date invocation: $*" >&2; exit 1 ;;
 esac
-cat "$SERVICE_TEST_DIR/clock"
 EOF
 cat > "$SERVICE_TEST_DIR/bin/logger" <<'EOF'
 #!/bin/sh
@@ -173,6 +180,11 @@ case "$1" in
 	*) exit 1 ;;
 esac
 EOF
+# Fixture for prewarm listener detection: the api block declares its own
+# listener (":9199") and the DNS plugin declares another, with a quoted type as
+# a real-world config may. prewarm must pick the plugin's port, and neither the
+# api block nor the quotes may fool it.
+printf 'api:\n  listen: ":9199"\nplugins:\n  - tag: udp\n    type: "udp_server"\n    args:\n      listen: "0.0.0.0:5335"\n' > "$SERVICE_TEST_DIR/listen.yaml"
 printf '#!/bin/sh\nexit 0\n' > "$SERVICE_TEST_DIR/oxidns"
 chmod 755 "$SERVICE_TEST_DIR/init" "$SERVICE_TEST_DIR/oxidns" "$SERVICE_TEST_DIR/bin/"*
 
@@ -188,7 +200,8 @@ RULES_BASELINE_DIR="$SERVICE_TEST_DIR/rules-baseline"
 PREWARM_DIR="$SERVICE_TEST_DIR/prewarm"
 PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 PREWARM_DEFAULT_FILE="$REPO_DIR/root/usr/share/oxidns/prewarm.default.txt"
-export RULES_DIR RULES_BASELINE_DIR PREWARM_DIR PREWARM_FILE PREWARM_DEFAULT_FILE
+OXIDNS_CONFIG="$SERVICE_TEST_DIR/listen.yaml"
+export RULES_DIR RULES_BASELINE_DIR PREWARM_DIR PREWARM_FILE PREWARM_DEFAULT_FILE OXIDNS_CONFIG
 . "$REPO_DIR/root/usr/libexec/rpcd/luci.oxidns" >/dev/null
 OXIDNS_BIN="$SERVICE_TEST_DIR/oxidns"
 TMP_ROOT="$SERVICE_TEST_DIR"
@@ -263,6 +276,7 @@ reset_service_case() {
 	: > "$SERVICE_TEST_DIR/events"
 	: > "$SERVICE_TEST_DIR/audit"
 	: > "$SERVICE_TEST_DIR/procd-args"
+	rm -f "$SERVICE_TEST_DIR/api-auth.env"
 	: > "$SERVICE_TEST_DIR/instance"
 	: > "$SERVICE_TEST_DIR/config.yaml"
 	printf '0\n' > "$SERVICE_TEST_DIR/query-count"
@@ -284,6 +298,11 @@ for log_setting in 0 1; do
 		test "$(cat "$SERVICE_TEST_DIR/events")" = "$(printf 'stop\nquery\nwait\nquery\nwait\nquery\nstart')"
 		grep -qx "stdout $log_setting" "$SERVICE_TEST_DIR/procd-args"
 		grep -qx "stderr $log_setting" "$SERVICE_TEST_DIR/procd-args"
+		# Boot self-heal must have created a safe pair before procd env was
+		# built, and both placeholders must be injectable to the core.
+		[ "$(ls -l "$SERVICE_TEST_DIR/api-auth.env" | cut -c1-10)" = '-rw-------' ]
+		grep -q 'env OXIDNS_API_USER=op_[A-Za-z0-9]\{8\} OXIDNS_API_PASS=[A-Za-z0-9]\{32\}$' \
+			"$SERVICE_TEST_DIR/procd-args"
 	done
 done
 
@@ -335,5 +354,7 @@ assert_result 'v.ok === true'
 test "$(cat "$SERVICE_TEST_DIR/events")" = "$(printf 'stop\nquery\nwait\nquery\nwait\nquery')"
 reset_service_case delayed 0
 printf '' | /bin/sh "$SERVICE_TEST_DIR/drive.sh" prewarm_read > "$SERVICE_TEST_DIR/result" 2> "$SERVICE_TEST_DIR/error"
-assert_result 'v.ok === true && v.protocol === "udp" && v.server === "127.0.0.1" && v.port === "5333" && v.content.includes("github.com") && v.content.includes("chatgpt.com")'
+# The prewarm target must be the port the core config declares (:5335), not the
+# old hardcoded 5333 that pointed at nothing on a stock image.
+assert_result 'v.ok === true && v.protocol === "udp" && v.server === "127.0.0.1" && v.port === "5335" && v.listener_port === "5335" && v.port_mismatch === false && v.content.includes("github.com") && v.content.includes("chatgpt.com")'
 printf 'Service restart and prewarm checks passed\n'

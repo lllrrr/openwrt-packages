@@ -1024,6 +1024,9 @@ msgstr "系统日志设置无效。"
 msgid "The username or password does not meet the requirements."
 msgstr "用户名或密码不符合要求。"
 
+msgid "This is not the port OxiDNS listens on (%s). Queries sent here reach nothing, so prewarming has no effect."
+msgstr "这不是 OxiDNS 的监听端口（%s）。查询发到这里不会到达任何服务，预热不会生效。"
+
 msgid "The working directory is invalid."
 msgstr "工作目录无效。"
 
