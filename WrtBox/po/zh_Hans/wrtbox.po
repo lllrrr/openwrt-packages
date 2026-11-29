@@ -425,3 +425,33 @@ msgstr "可用：%s"
 
 msgid "Processing..."
 msgstr "处理中..."
+
+msgid "Configuration"
+msgstr "配置"
+
+msgid "System"
+msgstr "系统"
+
+msgid "Runtime Metrics"
+msgstr "运行指标"
+
+msgid "Outbounds"
+msgstr "出站"
+
+msgid "Rule Sets"
+msgstr "规则集"
+
+msgid "Free Space"
+msgstr "可用空间"
+
+msgid "Memory Usage"
+msgstr "内存占用"
+
+msgid "Log Viewer"
+msgstr "日志查看器"
+
+msgid "Delete failed: %s"
+msgstr "删除失败：%s"
+
+msgid "Panel Port"
+msgstr "面板端口"

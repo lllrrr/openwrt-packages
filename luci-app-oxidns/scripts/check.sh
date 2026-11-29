@@ -119,8 +119,14 @@ test -s root/usr/libexec/oxidns-auth
 sh -n root/usr/libexec/oxidns-auth
 grep -q 'load_api_credentials' root/etc/init.d/oxidns
 grep -q 'load_api_credentials' root/usr/libexec/rpcd/luci.oxidns
-grep -q 'procd_set_param env OXIDNS_API_USER=' root/etc/init.d/oxidns
-grep -q 'procd_set_param env OXIDNS_API_PASS=' root/etc/init.d/oxidns
+# procd_set_param REPLACES the whole env table on each call, so the two
+# credentials must arrive in a single call. Two calls shipped once and made the
+# core start with OXIDNS_API_PASS only (empty OXIDNS_API_USER), which broke the
+# API for the LuCI page.
+test "$(grep -c 'procd_set_param env' root/etc/init.d/oxidns)" = 1
+grep -q 'procd_set_param env "\$@"' root/etc/init.d/oxidns
+grep -q 'OXIDNS_API_USER=\$API_USER' root/etc/init.d/oxidns
+grep -q 'OXIDNS_API_PASS=\$API_PASS' root/etc/init.d/oxidns
 grep -q 'export OXIDNS_API_USER' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'export OXIDNS_API_PASS' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'uci -q delete "$UCI_PACKAGE.$UCI_SECTION.api_pass"' root/usr/libexec/rpcd/luci.oxidns
@@ -138,11 +144,14 @@ if grep -q 'credentials_set.*api_pass' root/usr/libexec/rpcd/luci.oxidns; then
 	exit 1
 fi
 # Random credential generation must survive a minimal firmware without
-# openssl or coreutils base64. Keep the openssl/base64/od fallback chain
-# intact: on stock OpenWrt only the od + tr + cut branch is available.
+# openssl, coreutils base64 or coreutils od. OpenWrt 25.12's busybox builds
+# NONE of those three (no od applet, no base64 applet) and no openssl package
+# is installed, so the only branch that actually runs on a stock image is the
+# dd + tr loop. The first three steps are optional shortcuts for hosts that
+# happen to have them; the last one is mandatory.
 CRED_FN="$(awk '/^credentials_random_secret\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns)"
-for CRED_STEP in 'openssl rand -base64' 'command -v base64' 'od -An -N24 -tx1 /dev/urandom'; do
+for CRED_STEP in 'command -v openssl' 'command -v base64' 'command -v od' 'dd if=/dev/urandom'; do
 	printf '%s\n' "$CRED_FN" | grep -qF "$CRED_STEP" || {
 		echo "credentials_random_secret lost fallback step: $CRED_STEP" >&2
 		exit 1
@@ -163,16 +172,27 @@ credentials_random_secret")" || CRED_OUT=''
 	rm -rf "$CRED_TMP"
 	exit 1
 }
-# Case 2: minimal firmware -- only od/tr/cut, no openssl or base64.
+# Case 2: stock OpenWrt 25.12 -- busybox has NO od applet, NO base64 applet and
+# the image ships no openssl binary. Only dd, tr and cut remain, so this is the
+# configuration that actually runs on a real 25.12 device.
+#
+# dd is stubbed with a fixed byte stream instead of /dev/urandom: the point of
+# this check is that the busybox-only branch is reachable and yields a full
+# 32-character secret, and some CI/sandbox environments block /dev/urandom
+# reads. The real /dev/urandom path is covered by the device build.
 mkdir -p "$CRED_TMP/minimal"
-for CRED_TOOL in od tr cut; do
+printf '%s\n' '#!/bin/sh' \
+	'printf "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"' \
+	> "$CRED_TMP/minimal/dd"
+chmod 755 "$CRED_TMP/minimal/dd"
+for CRED_TOOL in tr cut; do
 	CRED_ABS="$(command -v "$CRED_TOOL" 2>/dev/null || true)"
 	[ -n "$CRED_ABS" ] && ln -s "$CRED_ABS" "$CRED_TMP/minimal/$CRED_TOOL"
 done
 CRED_OUT="$(PATH="$CRED_TMP/minimal" /bin/sh -c "$CRED_FN
 credentials_random_secret")" || CRED_OUT=''
-[ "${#CRED_OUT}" -ge 8 ] || {
-	echo "credentials_random_secret returned empty in a minimal od-only environment" >&2
+[ "${#CRED_OUT}" -eq 32 ] || {
+	echo "credentials_random_secret returned '${CRED_OUT}' (len ${#CRED_OUT}) with only dd/tr/cut (stock 25.12 busybox)" >&2
 	rm -rf "$CRED_TMP"
 	exit 1
 }
@@ -329,6 +349,44 @@ fi
 if ! awk '/^stat_mtime\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns | grep -q 'date -r'; then
 	echo "stat_mtime() must keep a non-stat fallback" >&2
+	exit 1
+fi
+# [OpenWrt 25.12 guards] The app was originally written against LuCI main.
+# 25.12 ships a busybox that builds neither the `od` nor the `base64` applet,
+# has no `openssl` binary by default, and this package pulls in no coreutils
+# helper for them. Anything that must work on a stock image therefore has to be
+# expressible with dd/tr/cut/cmp only.
+#
+# 4) validate_uploaded_binary() parsed `od -An -tx1` output. With od missing,
+#    MAGIC was always empty, so every uploaded core was rejected as "not ELF".
+if awk '/^validate_uploaded_binary\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -qE '(^|[^A-Za-z0-9_-])od[[:space:]]'; then
+	echo "validate_uploaded_binary() must not rely on od; use dd + cmp" >&2
+	exit 1
+fi
+if ! awk '/^validate_uploaded_binary\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -q 'cmp -s'; then
+	echo "validate_uploaded_binary() must compare the ELF magic with cmp" >&2
+	exit 1
+fi
+# 5) credentials_random_secret() only knew openssl -> base64 -> od, all absent
+#    on 25.12, so every "Generate credentials" click failed with random_failed.
+if ! awk '/^credentials_random_secret\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -q 'dd if=/dev/urandom'; then
+	echo "credentials_random_secret() needs a dd/tr fallback (no openssl/base64/od on 25.12)" >&2
+	exit 1
+fi
+# 6) core upload preflight must not demand od either.
+if grep -q 'require_commands .*\bod\b' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "core upload must not require od" >&2
+	exit 1
+fi
+# 7) apk (25.12+) does not export IPKG_INSTROOT. Keep the second guard that
+#    keeps the image builder from running the uci/firewall fixups. Both the
+#    postinst and the postrm need it, hence the count check.
+APK_GUARD_COUNT="$(grep -cF '[ -d /proc/1 ] || exit 0' Makefile || true)"
+if [ "${APK_GUARD_COUNT:-0}" -lt 2 ]; then
+	echo "postinst and postrm both need the apk guard ([ -d /proc/1 ] || exit 0); found ${APK_GUARD_COUNT:-0}" >&2
 	exit 1
 fi
 sh -n scripts/build-luci-package.sh

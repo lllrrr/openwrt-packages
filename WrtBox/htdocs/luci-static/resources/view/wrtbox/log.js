@@ -53,15 +53,15 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map wrtbox-log-page' }, [
 			E('h2', {}, _('Logs')),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Log Viewer')),
-				E('div', { 'class': 'cbi-section-node' }, [
+				E('div', { 'class': 'wrtbox-card-head' }, [
+					E('h3', {}, _('Log Viewer')),
 					E('div', { 'class': 'wrtbox-log-toolbar' }, [
 						typeSelect,
 						E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.refreshLogs(); } }, _('Refresh')),
 						clearBtn
-					]),
-					this.logBoxEl
-				])
+					])
+				]),
+				this.logBoxEl
 			])
 		]);
 	},

@@ -1,29 +1,456 @@
-msgid "Running"
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Accelerate GitHub downloads for core binary installation and updates."
 msgstr ""
 
-msgid "RAM: %s"
+msgid "Action \"%s\" failed: %s"
 msgstr ""
 
-msgid "System Architecture"
+msgid "Actions"
 msgstr ""
 
-msgid "Free: %s"
+msgid "Activate"
 msgstr ""
 
-msgid "Processing..."
+msgid "Activation failed: %s"
+msgstr ""
+
+msgid "Active"
+msgstr ""
+
+msgid "Add Local JSON"
+msgstr ""
+
+msgid "Add Subscription"
+msgstr ""
+
+msgid "All"
+msgstr ""
+
+msgid "All CDN nodes failed or timed out"
+msgstr ""
+
+msgid "Arch"
+msgstr ""
+
+msgid "Auto-filled from API service config. You can also edit the URL manually."
+msgstr ""
+
+msgid "Auto-filled from clash_api. You can also edit the URL manually."
+msgstr ""
+
+msgid "Auto-Update Core"
+msgstr ""
+
+msgid "Auto-Update Subscriptions"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "CDN Acceleration"
+msgstr ""
+
+msgid "CDN URL"
+msgstr ""
+
+msgid "Check"
+msgstr ""
+
+msgid "Check failed: %s"
+msgstr ""
+
+msgid "Checking..."
+msgstr ""
+
+msgid "clash_api is not configured in the active profile"
+msgstr ""
+
+msgid "Clear"
+msgstr ""
+
+msgid "Configuration"
+msgstr ""
+
+msgid "Confirm Delete"
+msgstr ""
+
+msgid "Confirm Uninstall"
+msgstr ""
+
+msgid "Core"
+msgstr ""
+
+msgid "Core binary is missing or not executable. Install it first."
+msgstr ""
+
+msgid "Core binary not installed yet (%s)."
+msgstr ""
+
+msgid "Core Binary Path"
+msgstr ""
+
+msgid "Core Log"
+msgstr ""
+
+msgid "Core Management"
+msgstr ""
+
+msgid "Core Settings"
+msgstr ""
+
+msgid "Core uninstalled."
+msgstr ""
+
+msgid "Core Version"
+msgstr ""
+
+msgid "Cron Schedule"
+msgstr ""
+
+msgid "Current: %s (%s)"
 msgstr ""
 
 msgid "Daily Update Time"
 msgstr ""
 
+msgid "Delete"
+msgstr ""
+
+msgid "Delete failed: %s"
+msgstr ""
+
+msgid "Done."
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "Edit Profile: %s"
+msgstr ""
+
+msgid "External"
+msgstr ""
+
+msgid "Failed"
+msgstr ""
+
+msgid "Failed: %s"
+msgstr ""
+
+msgid "Fastest: %s (%d ms, %d/%d available)"
+msgstr ""
+
+msgid "Fetch failed: %s"
+msgstr ""
+
+msgid "Fetching \"%s\"..."
+msgstr ""
+
+msgid "Flash"
+msgstr ""
+
+msgid "Format JSON"
+msgstr ""
+
+msgid "Free"
+msgstr ""
+
+msgid "Free Space"
+msgstr ""
+
+msgid "Free: %s"
+msgstr ""
+
+msgid "Inactive"
+msgstr ""
+
+msgid "Inbounds"
+msgstr ""
+
+msgid "Independent installation path for sing-box. Does not overwrite /usr/bin/sing-box."
+msgstr ""
+
+msgid "Install (%s)"
+msgstr ""
+
+msgid "Install Core"
+msgstr ""
+
+msgid "Installed"
+msgstr ""
+
+msgid "Invalid JSON syntax: %s"
+msgstr ""
+
+msgid "Invalid JSON: %s"
+msgstr ""
+
+msgid "JSON Content"
+msgstr ""
+
+msgid "Latest: "
+msgstr ""
+
+msgid "Local"
+msgstr ""
+
+msgid "Log Viewer"
+msgstr ""
+
+msgid "Logs"
+msgstr ""
+
+msgid "Memory Usage"
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "No configuration is available. Select or add a profile first."
+msgstr ""
+
+msgid "No log entries available."
+msgstr ""
+
+msgid "No panel config detected in profile; using official panel by default."
+msgstr ""
+
+msgid "No profiles yet."
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Not Installed"
+msgstr ""
+
+msgid "Note: API listen is 127.0.0.1; use 0.0.0.0 for LAN access"
+msgstr ""
+
+msgid "Note: external_controller is 127.0.0.1; use 0.0.0.0 for LAN access"
+msgstr ""
+
+msgid "OK (HTTP %d, %d ms)"
+msgstr ""
+
+msgid "Open Panel"
+msgstr ""
+
+msgid "Outbounds"
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+msgid "Panel"
+msgstr ""
+
+msgid "Panel Port"
+msgstr ""
+
+msgid "Panel URL"
+msgstr ""
+
+msgid "Please choose a valid daily update time."
+msgstr ""
+
+msgid "Please enter a profile name."
+msgstr ""
+
+msgid "Please enter a valid http:// or https:// panel URL."
+msgstr ""
+
+msgid "Please upload or enter sing-box JSON content."
+msgstr ""
+
+msgid "Plugin Log"
+msgstr ""
+
+msgid "Processing..."
+msgstr ""
+
+msgid "Profile"
+msgstr ""
+
+msgid "Profile Name"
+msgstr ""
+
+msgid "RAM"
+msgstr ""
+
+msgid "RAM: %s"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Release Channel"
+msgstr ""
+
+msgid "Restart"
+msgstr ""
+
+msgid "Restarting..."
+msgstr ""
+
+msgid "RPC error: %s"
+msgstr ""
+
+msgid "Rule Sets"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Running (PID: %s, RAM: %s)"
+msgstr ""
+
 msgid "Runs every day at the router local time."
 msgstr ""
 
-msgid "This schedule is not daily; saving will change it to daily."
+msgid "Runtime Metrics"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Save & Fetch"
+msgstr ""
+
+msgid "Save failed: %s"
+msgstr ""
+
+msgid "Save Settings"
+msgstr ""
+
+msgid "Service"
+msgstr ""
+
+msgid "Service did not reach the requested state. Check the system log."
+msgstr ""
+
+msgid "Service is not running"
+msgstr ""
+
+msgid "Service is stopped. Start the service before opening the panel."
+msgstr ""
+
+msgid "Service restarted."
+msgstr ""
+
+msgid "Service started."
+msgstr ""
+
+msgid "Service Status"
+msgstr ""
+
+msgid "Service stopped."
+msgstr ""
+
+msgid "Settings saved."
+msgstr ""
+
+msgid "Size"
+msgstr ""
+
+msgid "Stable"
+msgstr ""
+
+msgid "Start"
+msgstr ""
+
+msgid "Starting..."
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Stop"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Stopping..."
+msgstr ""
+
+msgid "Subscription"
+msgstr ""
+
+msgid "Subscription Settings"
+msgstr ""
+
+msgid "Subscription URL"
+msgstr ""
+
+msgid "Subscription URL must start with http:// or https://"
+msgstr ""
+
+msgid "Subscriptions"
+msgstr ""
+
+msgid "System"
+msgstr ""
+
+msgid "System Architecture"
+msgstr ""
+
+msgid "Test CDN"
+msgstr ""
+
+msgid "Testing"
+msgstr ""
+
+msgid "Testing all CDNs..."
+msgstr ""
+
+msgid "Testing..."
+msgstr ""
+
+msgid "The service action failed. Check the system log."
+msgstr ""
+
+msgid "The service failed to start. Check the system log."
 msgstr ""
 
 msgid "This schedule cannot be shown as a time. Choose a daily time before enabling auto-update."
 msgstr ""
 
-msgid "Please choose a valid daily update time."
+msgid "This schedule is not daily; saving will change it to daily."
+msgstr ""
+
+msgid "Type"
+msgstr ""
+
+msgid "Uninstall Core"
+msgstr ""
+
+msgid "Update"
+msgstr ""
+
+msgid "Update All"
+msgstr ""
+
+msgid "Update Core"
+msgstr ""
+
+msgid "Update failed: %s"
+msgstr ""
+
+msgid "Updated"
+msgstr ""
+
+msgid "Updating \"%s\"..."
+msgstr ""
+
+msgid "Upload JSON"
+msgstr ""
+
+msgid "User-Agent"
+msgstr ""
+
+msgid "WrtBox"
 msgstr ""

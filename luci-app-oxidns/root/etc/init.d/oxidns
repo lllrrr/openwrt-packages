@@ -18,6 +18,20 @@ PREWARM_DIR="${PREWARM_DIR:-/etc/oxidns}"
 PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 PREWARM_DEFAULT_FILE="${PREWARM_DEFAULT_FILE:-/usr/share/oxidns/prewarm.default.txt}"
 AUTH_LIB="${OXIDNS_AUTH_LIB:-/usr/libexec/oxidns-auth}"
+# Same fail-closed defaults as luci.oxidns: a missing loader must leave the
+# service without API credentials (procd then starts it credential-less and
+# system_log/warm paths keep working) rather than aborting start_service on
+# "load_api_credentials: command not found".
+AUTH_FILE="${OXIDNS_AUTH_FILE:-/etc/oxidns/api-auth.env}"
+AUTH_FILE_PRESENT=0
+AUTH_FILE_SAFE=0
+AUTH_FILE_MODE=''
+API_USER=''
+API_PASS=''
+load_api_credentials() {
+	API_USER=''
+	API_PASS=''
+}
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
 # All rule files come from the baseline package / Rules page subscription
 # archive; there are no hand-maintained local policy lists.
@@ -199,11 +213,18 @@ start_service() {
 	# procd only passes explicitly declared env vars. Values come from the
 	# root-only credential file, with UCI as a legacy fallback. Empty values
 	# stay unset on purpose so oxidns fails closed.
-	if [ -n "$API_USER" ]; then
-		procd_set_param env OXIDNS_API_USER="$API_USER"
-	fi
-	if [ -n "$API_PASS" ]; then
-		procd_set_param env OXIDNS_API_PASS="$API_PASS"
+	#
+	# ALL of them must go in ONE procd_set_param call: procd_set_param does not
+	# append, it re-creates the whole `env` table, so a second call silently
+	# drops everything the first one set. That made a real install start the
+	# core with OXIDNS_API_PASS only and an empty OXIDNS_API_USER -- the API
+	# then rejected every request from the LuCI page. `set --` keeps values
+	# that contain spaces intact (no word splitting).
+	if [ -n "$API_USER" ] || [ -n "$API_PASS" ]; then
+		set --
+		[ -n "$API_USER" ] && set -- "$@" "OXIDNS_API_USER=$API_USER"
+		[ -n "$API_PASS" ] && set -- "$@" "OXIDNS_API_PASS=$API_PASS"
+		procd_set_param env "$@"
 	fi
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout "$LOG_SYSLOG"

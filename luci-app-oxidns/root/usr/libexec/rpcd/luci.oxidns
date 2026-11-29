@@ -23,6 +23,20 @@ CORE_PROGRESS_LOG="$CORE_PROGRESS_DIR/core-progress.log"
 CORE_LOCK_DIR="$CORE_PROGRESS_DIR/core-operation.lock"
 CORE_LOCK_HELD=0
 AUTH_LIB="${OXIDNS_AUTH_LIB:-/usr/libexec/oxidns-auth}"
+# Fail closed if the shared loader is missing or unreadable: define the
+# variables and a no-op loader first so every credential path degrades to "no
+# credentials" instead of dying on an unbound variable (`set -u`) or on
+# "load_api_credentials: command not found". The library overrides both.
+AUTH_FILE="${OXIDNS_AUTH_FILE:-/etc/oxidns/api-auth.env}"
+AUTH_FILE_PRESENT=0
+AUTH_FILE_SAFE=0
+AUTH_FILE_MODE=''
+API_USER=''
+API_PASS=''
+load_api_credentials() {
+	API_USER=''
+	API_PASS=''
+}
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
 
 # Rule subscriptions. The baseline ships with the oxidns-rules-baseline
@@ -3004,12 +3018,27 @@ valid_upload_path() {
 
 # S2: static validation only. NEVER execute an uploaded binary as root during
 # validation or reporting; service restart is the only intended execution.
+#
+# The ELF magic is compared with `dd | cmp` against a 4-byte reference file
+# rather than parsed out of `od -An -tx1` output. OpenWrt 25.12 ships a busybox
+# that does not build the od or base64 applets and this package does not depend
+# on coreutils-od, so the previous implementation read an empty MAGIC string on
+# every stock image and rejected every upload with "not an ELF binary".
+# `dd` and `cmp` are part of the base image and always available.
 validate_uploaded_binary() {
 	BIN="$1"
 	[ -f "$BIN" ] && [ ! -L "$BIN" ] || return 1
-	MAGIC="$(dd if="$BIN" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-	[ "$MAGIC" = "7f454c46" ] || return 1
-	return 0
+	ELF_REF="$(mktemp "$TMP_ROOT/oxidns-elf-magic.XXXXXX" 2>/dev/null)" || return 1
+	if ! printf '\177ELF' > "$ELF_REF" 2>/dev/null; then
+		rm -f "$ELF_REF"
+		return 1
+	fi
+	if dd if="$BIN" bs=4 count=1 2>/dev/null | cmp -s - "$ELF_REF"; then
+		rm -f "$ELF_REF"
+		return 0
+	fi
+	rm -f "$ELF_REF"
+	return 1
 }
 
 # T2: an uploaded core is executed as root. When the firmware ships a runtime
@@ -3224,7 +3253,9 @@ emit_core_upload_install_locked() {
 		json_detailed_error "core_upload_disabled" "core uploads are disabled; set allow_core_upload=1 and grant the core-upload ACL group" "validate_uploaded_core" "allow_core_upload=$ALLOW_CORE_UPLOAD"
 		return 1
 	fi
-	if ! require_commands tar mktemp od sha256sum; then
+	# `od` is intentionally NOT required: OpenWrt 25.12's busybox has no od
+	# applet, and the ELF magic check no longer needs it (dd + cmp instead).
+	if ! require_commands tar mktemp sha256sum dd cmp; then
 		return 1
 	fi
 
@@ -5183,25 +5214,39 @@ credentials_valid_pass() {
 }
 
 credentials_random_secret() {
-	# Fall back through every source instead of locking onto the first tool
-	# that merely exists. A minimal firmware may ship an openssl binary whose
-	# `rand -base64` is unavailable, or no openssl/base64 at all; in both cases
-	# we still need a non-empty secret. `set -eu` is active, so every command
-	# substitution must be guarded with `|| true` before its output is tested.
+	# Ordered from an optional host tool down to the one path that is always
+	# available. A stock OpenWrt 25.12 image ships busybox WITHOUT the od and
+	# base64 applets and has no openssl binary, so the first three branches are
+	# all skipped there and the previous version returned an empty secret --
+	# every "Generate credentials" click failed with random_failed. The last
+	# branch needs only dd and tr, which are part of the base image.
 	crs=''
 	if command -v openssl >/dev/null 2>&1; then
-		crs="$(openssl rand -base64 24 2>/dev/null | tr -d '\n')" || true
+		crs="$(openssl rand -base64 32 2>/dev/null | tr -dc 'A-Za-z0-9')" || true
 		[ -n "$crs" ] || crs=''
 	fi
 	if [ -z "$crs" ] && command -v base64 >/dev/null 2>&1; then
-		crs="$(dd if=/dev/urandom bs=24 count=1 2>/dev/null | base64 2>/dev/null | tr -d '\n')" || true
+		crs="$(dd if=/dev/urandom bs=64 count=1 2>/dev/null | base64 2>/dev/null | tr -dc 'A-Za-z0-9')" || true
+		[ -n "$crs" ] || crs=''
+	fi
+	if [ -z "$crs" ] && command -v od >/dev/null 2>&1; then
+		crs="$(od -An -N32 -tx1 /dev/urandom 2>/dev/null | tr -dc '0-9a-f')" || true
 		[ -n "$crs" ] || crs=''
 	fi
 	if [ -z "$crs" ]; then
-		crs="$(od -An -N24 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' | cut -c1-32)" || true
-		[ -n "$crs" ] || crs=''
+		# Busybox-only path. 96 random bytes yield roughly 23 base62 characters
+		# because tr drops everything that is not [A-Za-z0-9]; loop until 32
+		# characters are collected, with a bounded number of rounds so a broken
+		# /dev/urandom cannot spin forever.
+		crs_rounds=0
+		while [ "${#crs}" -lt 32 ] && [ "$crs_rounds" -lt 8 ]; do
+			# LC_ALL=C keeps tr byte-oriented; without it a UTF-8 locale makes
+			# some tr implementations abort on random bytes.
+			crs="$crs$(LC_ALL=C dd if=/dev/urandom bs=96 count=1 2>/dev/null | LC_ALL=C tr -dc 'A-Za-z0-9')"
+			crs_rounds=$((crs_rounds + 1))
+		done
 	fi
-	printf '%s' "$crs"
+	printf '%s' "$crs" | cut -c1-32
 }
 
 credentials_random_user() {

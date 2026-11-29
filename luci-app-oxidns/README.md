@@ -164,7 +164,11 @@ make package/luci-app-oxidns/compile V=s
 
 硬依赖（选中插件会一起选中）：`oxidns-core`、`oxidns-rules-baseline`、`bind-dig`（预热用 `dig`）、`coreutils-stat`（凭据文件权限检测用 `stat`，精简镜像仍可回退到 `ls -ld`），以及 LuCI/rpcd 基础组件 `luci-base`、`rpcd`、`jsonfilter`、`uclient-fetch`、`ca-bundle`。产物在 `bin/packages/<架构>/`。
 
-OpenWrt 25.12 及更新版本的 LuCI 要求每个 JS 模块都返回 `baseclass.extend()` / `view.extend()` 生成的类构造器；本插件的 `tabs.js` 已按此修正。插件**不依赖** `openssl`、`base64` 等命令：生成随机凭据时依次尝试 `openssl rand -base64` → `base64` → BusyBox 自带的 `od`/`tr`/`cut`，最少只有 busybox 的固件也能生成合法的 32 位密码。
+OpenWrt 25.12 及更新版本的 LuCI 要求每个 JS 模块都返回 `baseclass.extend()` / `view.extend()` 生成的类构造器；本插件所有视图与 `parts/*` 模块都已按此实现（LuCI 的 `require` 会 `new` 这个类并把实例交给调用方）。
+
+**25.12 的 busybox 没有 `od` / `base64` applet，镜像里也没有 `openssl`**，所以插件不依赖其中任何一个：生成随机凭据时依次尝试 `openssl rand -base64` → `base64` → `od`，三者都不存在时用纯 busybox 的 `dd if=/dev/urandom | tr -dc` 循环取足 32 位。上传内核的 ELF 头校验用 `dd | cmp` 比对 4 字节参考文件，不再解析 `od` 输出。
+
+**apk 与 `IPKG_INSTROOT`**：25.12 用 apk 安装，apk 不会导出 `IPKG_INSTROOT`，而是在目标根里 chroot 执行脚本。`postinst` / `postrm` 因此额外用 `[ -d /proc/1 ]` 判断是否真的在运行中的系统上，避免镜像构建阶段去改 `uci` 配置。`scripts/build-luci-package.sh` 同时产出 `.ipk`（opkg）和 `.apk`（apk），按固件类型取用即可。
 
 支持 x86_64、aarch64、i386、ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 hard-float（eabihf）内核。MIPS 等未发布 musl 内核的架构**无法用 buildroot 打包内置内核**（`oxidns-core` 是硬依赖）；可以走下面的“快速打包”不嵌入内核，再从 `Core` 页上传适配的内核。
 

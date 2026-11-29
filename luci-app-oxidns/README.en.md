@@ -116,7 +116,11 @@ make package/luci-app-oxidns/compile V=s
 
 Hard dependencies selected with the app: `oxidns-core`, `oxidns-rules-baseline`, `bind-dig` (provides `dig` for prewarming), `coreutils-stat` (provides `stat` for the API credential file mode check; stripped images still fall back to `ls -ld`), plus the LuCI/rpcd base `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch` and `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`.
 
-On OpenWrt 25.12 and newer, LuCI requires every JS module factory to return a `baseclass.extend()` / `view.extend()` class constructor; `tabs.js` has been updated accordingly. The app does **not** require `openssl` or `base64`: random credentials fall back through `openssl rand -base64` → `base64` → BusyBox `od`/`tr`/`cut`, so a minimal busybox-only image still generates a valid 32-character password.
+On OpenWrt 25.12 and newer, LuCI requires every JS module factory to return a `baseclass.extend()` / `view.extend()` class constructor; every view and `parts/*` module does that (LuCI's `require` instantiates the class and hands the instance to the caller).
+
+**The 25.12 busybox has no `od` and no `base64` applet, and the image ships no `openssl` binary**, so the app depends on none of them: random credentials fall back through `openssl rand -base64` → `base64` → `od`, and when all three are absent a pure-busybox `dd if=/dev/urandom | tr -dc` loop collects 32 characters. The ELF header check for uploaded cores compares bytes with `dd | cmp` instead of parsing `od` output.
+
+**apk and `IPKG_INSTROOT`**: 25.12 installs with apk, which does not export `IPKG_INSTROOT` — it chroots into the target root and runs the script there. `postinst` / `postrm` therefore add a `[ -d /proc/1 ]` test so the image build does not rewrite `uci` config. `scripts/build-luci-package.sh` emits both `.ipk` (opkg) and `.apk` (apk); use whichever matches the firmware.
 
 Supported targets: x86_64, aarch64, i386 and ARM hard-float (cortex maps to armv7, others to armv6). Soft-float ARM cannot use the published hard-float (eabihf) core. Architectures without a published musl core (for example MIPS) cannot bake in a core through buildroot because `oxidns-core` is a hard dependency; use the quick-packaging path below without an embedded core and upload a suitable core from the `Core` page.
 

@@ -160,7 +160,6 @@ return view.extend({
 	},
 
 	renderOverviewContent: function(st, pendingAction) {
-		var self = this;
 		if (!this.overviewContainerEl) return;
 		this.currentStatus = st;
 		loadStylesheet();
@@ -171,60 +170,108 @@ return view.extend({
 			this.panelBtnEl.href = panelUrl || '#';
 		}
 
+		var sum = st.active_summary || {};
+		var modes = (sum.modes && sum.modes.length) ? sum.modes : [];
 		var isRunning = !!st.running;
-		var pid = st.pid;
-		var mem = formatBytesKB(st.memory_kb);
-		var pendingLabels = { start: _('Starting...'), stop: _('Stopping...'), restart: _('Restarting...') };
 		var isBusy = !!pendingAction;
-		var statusText = isBusy ? pendingLabels[pendingAction] : (isRunning ? _('Running') : _('Stopped'));
+		var pendingLabels = { start: _('Starting...'), stop: _('Stopping...'), restart: _('Restarting...') };
+		var statusText = isBusy ? (pendingLabels[pendingAction] || _('Processing...')) : (isRunning ? _('Running') : _('Stopped'));
 		var statusClass = isBusy ? 'wrtbox-status-busy'
 			: (isRunning ? 'wrtbox-status-running' : 'wrtbox-status-stopped');
 		var statusBadge = E('span', {
 			'id': 'ov-service-status-line',
 			'class': 'wrtbox-status-badge ' + statusClass
 		}, statusText);
-		var statusDetails = E('div', { 'class': 'wrtbox-status-details' });
-		statusDetails.appendChild(statusBadge);
-		if (isRunning) {
-			if (pid) statusDetails.appendChild(E('span', {}, 'PID ' + pid));
-			statusDetails.appendChild(E('span', {}, _('Memory: %s').format(mem)));
-		}
+
+		var statusChips = E('div', { 'class': 'wrtbox-chips' });
+		if (isRunning && st.pid) statusChips.appendChild(E('span', { 'class': 'wrtbox-chip' }, 'PID ' + st.pid));
+		statusChips.appendChild(E('span', { 'class': 'wrtbox-chip' }, _('RAM: %s').format(isRunning ? formatBytesKB(st.memory_kb) : '-')));
+
 		var coreVersionText = st.core_exists
-			? (st.core_version || st.core_tag || _('Installed')) + ' (' + (st.core_channel === 'prerelease' ? _('Testing') : _('Stable')) + ')'
+			? (st.core_version || st.core_tag || _('Installed'))
 			: _('Not Installed');
-		var modesText = st.active_summary && st.active_summary.modes && st.active_summary.modes.length
-			? st.active_summary.modes.join(', ')
-			: '-';
+		var channelPill = E('span', {
+			'class': 'wrtbox-pill ' + (st.core_channel === 'prerelease' ? 'is-warning' : 'is-active')
+		}, st.core_channel === 'prerelease' ? _('Testing') : _('Stable'));
+
+		var makeHead = function(title, extra) {
+			var head = E('div', { 'class': 'wrtbox-card-head' }, [E('h3', {}, title)]);
+			if (extra) head.appendChild(extra);
+			return head;
+		};
+		var makeCard = function(head, body, extraClass) {
+			return E('div', { 'class': 'wrtbox-card' + (extraClass ? ' ' + extraClass : '') }, [head].concat(body));
+		};
 		var makeRow = function(label, value) {
-			return E('div', { 'class': 'cbi-value' }, [
-				E('div', { 'class': 'cbi-value-title' }, label),
-				E('div', { 'class': 'cbi-value-field' }, value)
+			return E('div', { 'class': 'wrtbox-kv' }, [
+				E('span', { 'class': 'wrtbox-kv-label' }, label),
+				E('div', { 'class': 'wrtbox-kv-value' }, value)
 			]);
 		};
-		var serviceSection = E('div', { 'id': 'ov-hero-bar', 'class': 'cbi-section' }, [
-			E('h3', {}, _('Status')),
-			E('div', { 'class': 'cbi-section-node' }, [
-				makeRow(_('Status'), statusDetails),
-				makeRow(_('Actions'), E('div', { 'class': 'wrtbox-overview-actions' }, [
-					this.serviceBtns.start,
-					this.serviceBtns.stop,
-					this.serviceBtns.restart,
-					this.panelBtnEl
-				]))
-			])
-		]);
-		var systemSection = E('div', { 'class': 'cbi-section' }, [
-			E('div', { 'class': 'cbi-section-node wrtbox-system-grid' }, [
-				makeRow(_('Core Version'), coreVersionText),
-				makeRow(_('System Architecture'), (st.arch || '-') + ' · ' + _('Free: %s').format(formatBytesKB(st.free_kb))),
-				makeRow(_('Profile'), st.active_profile_name || _('None')),
-				makeRow(_('Inbounds'), modesText)
+		var makeTile = function(label, value, sub) {
+			var tile = E('div', { 'class': 'wrtbox-tile' }, [
+				E('div', { 'class': 'wrtbox-tile-label' }, label),
+				E('div', { 'class': 'wrtbox-tile-value' }, value)
+			]);
+			if (sub) tile.appendChild(E('div', { 'class': 'wrtbox-tile-sub' }, sub));
+			return tile;
+		};
+
+		var modeChips = E('div', { 'class': 'wrtbox-chips' });
+		if (modes.length) {
+			modes.forEach(function(mode) {
+				modeChips.appendChild(E('span', { 'class': 'wrtbox-chip is-mono' }, mode));
+			});
+		} else {
+			modeChips.appendChild(E('span', {}, _('None')));
+		}
+
+		var portParts = [];
+		if (sum.api_port) portParts.push('API ' + sum.api_port);
+		if (sum.clash_port) portParts.push('Clash ' + sum.clash_port);
+
+		var serviceCard = makeCard(makeHead(_('Service Status'), statusBadge), [
+			statusChips,
+			E('div', { 'class': 'wrtbox-actions' }, [
+				this.serviceBtns.start,
+				this.serviceBtns.stop,
+				this.serviceBtns.restart,
+				this.panelBtnEl
 			])
 		]);
 
+		var coreCard = makeCard(makeHead(_('Core')), [
+			makeRow(_('Core Version'), coreVersionText),
+			makeRow(_('Release Channel'), channelPill),
+			makeRow(_('Core Binary Path'), E('span', { 'class': 'wrtbox-mono' }, st.core_path || '-'))
+		]);
+
+		var profileCard = makeCard(makeHead(_('Configuration')), [
+			makeRow(_('Profile'), st.active_profile_name || _('None')),
+			makeRow(_('Inbounds'), modeChips),
+			makeRow(_('Panel Port'), portParts.length ? portParts.join(' · ') : '-')
+		]);
+
+		var systemCard = makeCard(makeHead(_('System')), [
+			makeRow(_('System Architecture'), st.arch || '-'),
+			makeRow(_('Free Space'), formatBytesKB(st.free_kb)),
+			makeRow(_('Memory Usage'), formatBytesKB(st.memory_kb))
+		]);
+
+		var metricsCard = makeCard(makeHead(_('Runtime Metrics')), [
+			E('div', { 'class': 'wrtbox-tiles' }, [
+				makeTile(_('Outbounds'), String(sum.outbounds || 0), 'sing-box'),
+				makeTile(_('Rule Sets'), String(sum.rule_sets || 0), 'route.rule_set'),
+				makeTile(_('Inbounds'), String(modes.length), modes.length ? modes.join(' · ') : _('None'))
+			])
+		], 'wrtbox-card-wide');
+
+		var grid = E('div', { 'class': 'wrtbox-dash' }, [
+			serviceCard, coreCard, profileCard, systemCard, metricsCard
+		]);
+
 		this.overviewContainerEl.innerHTML = '';
-		this.overviewContainerEl.appendChild(serviceSection);
-		this.overviewContainerEl.appendChild(systemSection);
+		this.overviewContainerEl.appendChild(grid);
 	},
 
 	getStartError: function() {

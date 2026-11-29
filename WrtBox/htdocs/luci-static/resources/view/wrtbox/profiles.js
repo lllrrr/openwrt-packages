@@ -187,7 +187,7 @@ return view.extend({
 			var delBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-negative', 'click': function() { self.handleDelete(p, delBtn); } }, _('Delete'));
 			actions.push(E('button', { 'type': 'button', 'class': 'cbi-button', 'click': function() { self.openProfileModal(p.type, p); } }, _('Edit')), delBtn);
 			self.tbodyEl.appendChild(E('tr', {}, [
-				E('td', {}, [E('strong', {}, p.name || '-'), p.url ? E('div', {}, p.url) : '']),
+				E('td', {}, [E('strong', {}, p.name || '-'), p.url ? E('div', { 'class': 'wrtbox-sub-url' }, p.url) : '']),
 				E('td', {}, p.type === 'subscription' ? _('Subscription') : _('Local')),
 				E('td', {}, formatSize(p.size)),
 				E('td', {}, formatUpdated(p.updated_at)),
@@ -250,20 +250,26 @@ return view.extend({
 		var userAgentRow = E('div', { 'class': 'cbi-value' }, [E('label', { 'class': 'cbi-value-title', 'for': 'wrtbox-sub-ua' }, _('User-Agent')), E('div', { 'class': 'cbi-value-field' }, [userAgent])]);
 
 		return E('div', { 'class': 'cbi-map wrtbox-profiles-page' }, [
-			E('h2', {}, _('Subscriptions')),
-			E('p', {}, [
-				E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() { self.openProfileModal('local', null); } }, _('Upload JSON')), ' ',
-				E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.openProfileModal('subscription', null); } }, _('Add Subscription')), ' ',
-				E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'click': function() { self.handleUpdateSub('__all__', _('All')); } }, _('Update All'))
+			E('div', { 'class': 'wrtbox-page-head' }, [
+				E('h2', {}, _('Subscriptions')),
+				E('div', { 'class': 'wrtbox-toolbar' }, [
+					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() { self.openProfileModal('local', null); } }, _('Upload JSON')),
+					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.openProfileModal('subscription', null); } }, _('Add Subscription')),
+					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'click': function() { self.handleUpdateSub('__all__', _('All')); } }, _('Update All'))
+				])
 			]),
 			this.statusMsgEl,
-			E('div', { 'class': 'cbi-section' }, [E('table', { 'class': 'table cbi-section-table' }, [
-				E('thead', {}, [E('tr', {}, [
-					E('th', {}, _('Name')), E('th', {}, _('Type')),
-					E('th', {}, _('Size')), E('th', {}, _('Updated')),
-					E('th', {}, _('Status')), E('th', {}, _('Actions'))
-				])]), this.tbodyEl
-			])]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('div', { 'class': 'wrtbox-table-scroll' }, [
+					E('table', { 'class': 'table cbi-section-table' }, [
+						E('thead', {}, [E('tr', {}, [
+							E('th', {}, _('Name')), E('th', {}, _('Type')),
+							E('th', {}, _('Size')), E('th', {}, _('Updated')),
+							E('th', {}, _('Status')), E('th', {}, _('Actions'))
+						])]), this.tbodyEl
+					])
+				])
+			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Subscription Settings')),
 				E('div', { 'class': 'cbi-section-node' }, [

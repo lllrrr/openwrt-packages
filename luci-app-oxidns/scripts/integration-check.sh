@@ -111,6 +111,17 @@ assert_unsafe_upload_rejected() {
 # the same code path as a device instead of losing load_api_credentials.
 export OXIDNS_AUTH_LIB="$PWD/root/usr/libexec/oxidns-auth"
 
+# Absolute-path validation resolves candidates with readlink -f and then matches
+# allowlists written in Linux terms (/etc, /var, /tmp). On macOS all three are
+# symlinks into /private, so EVERY such assertion fails for a reason that has
+# nothing to do with the code under test. Detect that up front and skip the
+# block with a loud note; CI runs on Linux, where the block is exercised.
+PATHS_CANONICAL=1
+case "$(readlink -f /etc 2>/dev/null):$(readlink -f /var 2>/dev/null)" in
+	/etc:/var) ;;
+	*) PATHS_CANONICAL=0 ;;
+esac
+
 INIT_STUB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-init-stub.XXXXXX")"
 printf '#!/bin/sh\nsleep 30\n' > "$INIT_STUB_DIR/oxidns"
 : > "$INIT_STUB_DIR/config.yaml"
@@ -221,6 +232,7 @@ fi
 printf '%s' '{"content":""}' | root/usr/libexec/rpcd/luci.oxidns call config_validate | json_ok "v.ok === false && v.code === 'missing_content'"
 root/usr/libexec/rpcd/luci.oxidns call config_read | json_ok "v.ok === false && v.code === 'config_not_found'"
 root/usr/libexec/rpcd/luci.oxidns call settings_read | json_ok "v.ok === true && v.log_syslog === true && v.core_repository === 'svenshi/oxidns' && v.core_bundle === 'full' && v.download_proxy === '' && v.github_token === '' && v.download_proxy_set === false && v.github_token_set === false && !('api_base_url' in v)"
+if [ "$PATHS_CANONICAL" = 1 ]; then
 FAKE_UCI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-fake-uci.XXXXXX")"
 FAKE_UCI_STATE="$FAKE_UCI_DIR/state"
 cat > "$FAKE_UCI_DIR/uci" <<'EOF'
@@ -318,6 +330,9 @@ EOF
 	! grep -q 'rm -rf /usr/share/oxidns/webui' "$REMOVE_PREFLIGHT_DIR/luci-oxidns/core-progress.log"
 	rm -rf "$REMOVE_PREFLIGHT_DIR"
 	rm -rf "$FAKE_UCI_DIR"
+else
+	echo "skipping settings/canonicalisation cases: /etc or /var is a symlink on this host"
+fi
 # logs_recent reads OpenWrt syslogs via `logread`. Provide a scoped stub so the
 # test runs on hosts (macOS) without that command.
 LOGREAD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-logread-test.XXXXXX")"
