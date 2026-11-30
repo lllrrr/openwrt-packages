@@ -2773,6 +2773,7 @@ function render_rules(state)
 			lines[#lines + 1] = "set blocked_ip4 {"
 			lines[#lines + 1] = "\ttype ipv4_addr"
 			lines[#lines + 1] = "\tflags interval"
+			lines[#lines + 1] = "\tcounter"
 			lines[#lines + 1] = "\telements = { " .. table.concat(v4, ", ") .. " }"
 			lines[#lines + 1] = "}"
 			lines[#lines + 1] = ""
@@ -2781,21 +2782,14 @@ function render_rules(state)
 			lines[#lines + 1] = "set blocked_ip6 {"
 			lines[#lines + 1] = "\ttype ipv6_addr"
 			lines[#lines + 1] = "\tflags interval"
+			lines[#lines + 1] = "\tcounter"
 			lines[#lines + 1] = "\telements = { " .. table.concat(v6, ", ") .. " }"
 			lines[#lines + 1] = "}"
 			lines[#lines + 1] = ""
 		end
+		-- 逐 IP 计数由集合原生 counter 提供(O(1) 查找),不再为每个地址生成线性规则。
 		lines[#lines + 1] = "chain user_ip_input {"
 		lines[#lines + 1] = "\ttype filter hook input priority -1; policy accept;"
-		-- 逐 IP 计数只给手工与自动封禁:订阅条目动辄上万,一条规则一个
-		-- 地址会让规则集体积失控。订阅行在界面上显示为空。
-		for ip, meta in pairs(ips) do
-			if meta.source ~= "feed" then
-				local fam = ip:find(":") and "ip6" or "ip"
-				lines[#lines + 1] = string.format(
-					"\t%s saddr %s counter drop comment \"languard-ip:%s\"", fam, ip, ip)
-			end
-		end
 		if #v4 > 0 then
 			lines[#lines + 1] = "\tip saddr @blocked_ip4 counter drop comment \"languard-ip-in\""
 		end
@@ -2813,15 +2807,6 @@ function render_rules(state)
 		if #v6 > 0 then
 			lines[#lines + 1] = "\tip6 daddr @blocked_ip6 counter drop comment \"languard-ip6-out\""
 			lines[#lines + 1] = "\tip6 saddr @blocked_ip6 counter drop comment \"languard-ip6-in\""
-		end
-		-- 逐 IP 计数也要在转发链上生成:被封设备的主要流量是上网(forward),
-		-- 只统计 input 会让每个计数器永远接近零,看起来像没生效。
-		for ip, meta in pairs(ips) do
-			if meta.source ~= "feed" then
-				local fam = ip:find(":") and "ip6" or "ip"
-				lines[#lines + 1] = string.format(
-					"\t%s saddr %s counter drop comment \"languard-ip:%s\"", fam, ip, ip)
-			end
 		end
 		lines[#lines + 1] = "}"
 	end
@@ -3038,7 +3023,7 @@ end
 
 local function ip_counters()
 	local map = {}
-	local out = sys.exec("nft -j list ruleset 2>/dev/null") or ""
+	local out = sys.exec("nft -j list table inet fw4 2>/dev/null") or ""
 	local ok_, data = pcall(jsonc.parse, out)
 	if not ok_ or type(data) ~= "table" or type(data.nftables) ~= "table" then return map end
 	for _, item in ipairs(data.nftables) do
@@ -3047,7 +3032,6 @@ local function ip_counters()
 			for _, e in ipairs(rule.expr) do
 				if e.counter then
 					local k = rule.comment
-					-- 注释形如 languard-ip:<addr> 时同时记到该地址名下
 					local addr = k:match("^languard%-ip6?:(.+)$")
 					local c = map[k] or { packets = 0, bytes = 0 }
 					c.packets = c.packets + (e.counter.packets or 0)
@@ -3057,6 +3041,26 @@ local function ip_counters()
 						local d = map[addr] or { packets = 0, bytes = 0 }
 						d.packets = d.packets + (e.counter.packets or 0)
 						d.bytes = d.bytes + (e.counter.bytes or 0)
+						map[addr] = d
+					end
+				end
+			end
+		end
+		local set = item.set
+		if set and (set.name == "blocked_ip4" or set.name == "blocked_ip6") and type(set.elem) == "table" then
+			for _, entry in ipairs(set.elem) do
+				local el = type(entry) == "table" and entry.elem or nil
+				if type(el) == "table" and type(el.counter) == "table" then
+					local addr
+					if type(el.val) == "string" then
+						addr = el.val
+					elseif type(el.val) == "table" and type(el.val.prefix) == "table" then
+						addr = tostring(el.val.prefix.addr) .. "/" .. tostring(el.val.prefix.len)
+					end
+					if addr then
+						local d = map[addr] or { packets = 0, bytes = 0 }
+						d.packets = d.packets + (el.counter.packets or 0)
+						d.bytes = d.bytes + (el.counter.bytes or 0)
 						map[addr] = d
 					end
 				end
