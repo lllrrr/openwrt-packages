@@ -1,0 +1,282 @@
+#!/bin/sh
+# =============================================================================
+#  menusort —— LuCI「服务」菜单一键排序（OpenWrt / ImmortalWrt / iStoreOS）
+#
+#  规则：
+#    1) 英文名应用在前，按英文名字母序（忽略大小写）；
+#    2) 中文名应用在后，按拼音首字母（内置 2 万+ 汉字首字母表），同首字母按标题排序；
+#    3) 只处理顶层 admin/services 节点；子菜单（homeproxy/* 等）不动。
+#
+#  用法：
+#    menusort              正向（英文 A-Z → 中文拼音）
+#    menusort reverse      反向（中文倒序 → 英文倒序）
+#    menusort --dry-run    只打印，不改文件
+#    menusort --list       只列出「运行时扫描到的服务菜单应用」，不改文件
+#    menusort --version    版本
+#
+#  说明：应用列表不是写死的 —— 每次运行都会重新扫描
+#        /usr/share/luci/menu.d/*.json 与 /usr/lib/lua/luci/controller/*.lua，
+#        因此新装/卸载应用后直接再点一次排序即可。
+#
+#  环境变量（测试用）：MENUSORT_MD / MENUSORT_LC / MENUSORT_PY / MENUSORT_LOG
+# =============================================================================
+
+MD="${MENUSORT_MD:-/usr/share/luci/menu.d}"
+LC="${MENUSORT_LC:-/usr/lib/lua/luci/controller}"
+PY="${MENUSORT_PY:-/usr/share/menusort/pinyin.tsv}"
+ALIAS="${MENUSORT_ALIAS:-/etc/menusort.aliases}"
+LOG="${MENUSORT_LOG:-/tmp/menusort.log}"
+
+MODE=forward
+DRY=0
+LIST_ONLY=0
+VERSION=$(cat /usr/share/menusort/version 2>/dev/null || echo dev)
+for a in "$@"; do
+	case "$a" in
+		reverse) MODE=reverse ;;
+		forward) MODE=forward ;;
+		--dry-run|-n) DRY=1 ;;
+		--list|-l) LIST_ONLY=1; DRY=1 ;;
+		--version|-V) echo "menusort $VERSION"; exit 0 ;;
+	esac
+done
+
+log() { echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null; }
+
+# 标题里的第一个汉字
+first_cjk() {
+	# 取字符串里第一个 CJK 字符（按 UTF-8 字节判断，避免 busybox/gawk 的 locale 问题）
+	printf '%s' "$1" | LC_ALL=C awk '
+		BEGIN { for (i = 32; i < 256; i++) B[sprintf("%c", i)] = i }
+		{
+			s = $0; n = length(s)
+			for (i = 1; i <= n; i++) {
+				v = B[substr(s, i, 1)]
+				if (v >= 228 && v <= 233) { print substr(s, i, 3); exit }
+			}
+		}'
+}
+
+# 标题是否以英文/数字开头（中英混排如 "Docker 管理器" 归英文组）
+is_english() {
+	printf '%s' "$1" | LC_ALL=C awk '{
+		s=$0; sub(/^[ \t]*/, "", s)
+		c=substr(s, 1, 1)
+		if (c ~ /[A-Za-z0-9]/) print 1; else print 0
+	}'
+}
+
+# 汉字 -> 拼音（无声调）
+pinyin_syllable() {
+	awk -F'\t' -v c="$1" '$1 == c { print $2; exit }' "$PY" 2>/dev/null
+}
+
+# 收集：app<TAB>title<TAB>srcfile
+collect() {
+	for f in "$MD"/*.json; do
+		[ -f "$f" ] || continue
+		awk -v F="$(basename "$f")" '
+			/"admin\/services\/[A-Za-z0-9_.-]+"[ \t]*:[ \t]*\{/ {
+				app=$0; sub(/.*"admin\/services\//, "", app); sub(/".*/, "", app)
+				# 单行写法：key 与 title 在同一行
+				if (index($0, "\"title\"")) {
+					t=$0; sub(/.*"title"[ \t]*:[ \t]*"/, "", t); sub(/".*/, "", t)
+					if (t == "") t = "-"; if (app != "") printf "%s\t%s\t%s\n", app, t, F
+					inblk=0; next
+				}
+				inblk=1; next
+			}
+			inblk && /"title"[ \t]*:/ {
+				t=$0; sub(/.*"title"[ \t]*:[ \t]*"/, "", t); sub(/".*/, "", t)
+				if (t == "") t = "-"; if (app != "") printf "%s\t%s\t%s\n", app, t, F; inblk=0
+			}
+		' "$f"
+	done
+	for f in "$LC"/*.lua; do
+		[ -f "$f" ] || continue
+		awk -v F="$(basename "$f")" '
+			/"admin",[ \t]*"services",[ \t]*"[A-Za-z0-9_.-]+"[ \t]*}/ {
+				line=$0
+				app=line; sub(/.*"services",[ \t]*"/, "", app); sub(/".*/, "", app)
+				t=""
+				if (match(line, /_[ \t]*\([ \t]*"[^"]*"/)) {
+					t=substr(line, RSTART, RLENGTH)
+					sub(/.*_[ \t]*\([ \t]*"/, "", t); sub(/"$/, "", t)
+				}
+				if (t == "") t = "-"; if (app != "") printf "%s\t%s\t%s\n", app, t, F
+			}
+			/"admin",[ \t]*"services",[ \t]*appname[ \t]*}/ {
+				# 控制器用变量 appname（如 passwall），按控制器文件名推断 app
+				line=$0
+				app=F; sub(/\.lua$/, "", app)
+				t=""
+				if (match(line, /_[ \t]*\([ \t]*"[^"]*"/)) {
+					t=substr(line, RSTART, RLENGTH)
+					sub(/.*_[ \t]*\([ \t]*"/, "", t); sub(/"$/, "", t)
+				}
+				if (t == "") t = "-"; if (app != "") printf "%s\t%s\t%s\n", app, t, F
+			}
+		' "$f"
+	done
+}
+
+# 只扫描一次并缓存，避免每个应用重复扫描全部菜单文件造成 XHR 超时
+CACHE="${TMPDIR:-/tmp}/menusort.collect.$$"
+I18N_CACHE="${TMPDIR:-/tmp}/menusort.i18n.$$"
+trap 'rm -f "$CACHE" "${CACHE}.tmp" "$I18N_CACHE"' EXIT HUP INT TERM
+collect > "$CACHE"
+
+# 界面语言：跟随 LuCI 设置；auto/空按中文固件默认 zh-cn，可用 MENUSORT_LANG 覆盖
+LANG_CODE="${MENUSORT_LANG:-$(uci -q get luci.core.lang 2>/dev/null)}"
+case "$LANG_CODE" in auto|""|zh) LANG_CODE=zh-cn ;; esac
+
+# 用 LuCI i18n 把 msgid 翻译成界面实际显示名，生成 原文<TAB>译文 映射。
+# 这样别人只需安装应用（自带 .lmo 翻译），无需维护别名表即可正确分组排序。
+build_i18n_map() {
+	: > "$I18N_CACHE"
+	command -v lua >/dev/null 2>&1 || return 0
+	awk -F'\t' '{print $2}' "$CACHE" | sort -u | LANG_CODE="$LANG_CODE" lua -e '
+		local ok, i18n = pcall(require, "luci.i18n")
+		if not ok then os.exit(0) end
+		i18n.setlanguage(os.getenv("LANG_CODE") or "zh-cn")
+		for line in io.lines() do
+			line = line:gsub("\r$", "")
+			if line ~= "" then
+				local tr = i18n.translate(line) or line
+				tr = tostring(tr):gsub("[\t\r\n]", " ")
+				if tr ~= line then io.write(line, "\t", tr, "\n") end
+			end
+		end
+	' >> "$I18N_CACHE" 2>/dev/null
+}
+
+# 过滤掉无标题的辅助节点，并按 app 去重（保留第一个有效标题）
+collect_apps() {
+	awk -F'\t' '$2 != "-" && $2 != "" && !seen[$1]++' "$CACHE"
+}
+
+# 排序键：英文(0,小写标题) 在前，中文(1,首字母+标题) 在后
+build_keys() {
+	collect_apps | while IFS="$(printf '\t')" read -r app title file; do
+		[ -n "$app" ] || continue
+		case "$app" in *_status) continue ;; esac
+		# 显示名优先级：手工别名表 > 界面 i18n 翻译 > msgid 原文
+		al=""
+		if [ -f "$ALIAS" ]; then
+			al=$(sed -n "s/^$app=//p" "$ALIAS" 2>/dev/null | head -1)
+		fi
+		if [ -n "$al" ]; then
+			title="$al"
+		else
+			tr=$(awk -F'\t' -v k="$title" '$1 == k { print $2; exit }' "$I18N_CACHE" 2>/dev/null)
+			[ -n "$tr" ] && title="$tr"
+		fi
+		if [ "$(is_english "$title")" = "1" ]; then
+			printf '0\t%s\t%s\t%s\t%s\n' "$(printf '%s' "$title" | tr 'A-Z' 'a-z')" "$title" "$app" "$file"
+		else
+			cjk=$(first_cjk "$title")
+			syl=$(pinyin_syllable "$cjk")
+			[ -n "$syl" ] || syl="zzzz"
+			printf '1\t%s\t%s\t%s\t%s\n' "$syl" "$title" "$app" "$file"
+		fi
+	done | sort -t"$(printf '\t')" -k1,1n -k2,2 -k3,3
+}
+
+apply_one() {   # $1=app  $2=order  $3=srcfile
+	app=$1; ord=$2; file=$3
+	[ "$DRY" = "1" ] && return 0
+
+	case "$file" in
+		*.json)
+			f="$MD/$file"
+			# 有 order 就替换；没有就插入（如 zz-samba4-label.json / luci-app-samba4.json）
+			awk -v k="\"admin/services/$app\"" -v n="$ord" '
+				BEGIN { inblk=0; cnt=0; found=0; depth=0 }
+				!inblk {
+					if (index($0, k)) {
+						inblk=1; cnt=0; found=0
+						buf[++cnt]=$0
+						s=$0; o=gsub(/[{]/, "", s); c=gsub(/[}]/, "", s); depth=o-c
+						if (depth <= 0) {
+							line=$0
+							if (index(line, "\"order\"")) sub(/"order"[ \t]*:[ \t]*-?[0-9]+/, "\"order\": " n, line)
+							print line; inblk=0; next
+						}
+						next
+					}
+					print; next
+				}
+				inblk {
+					buf[++cnt]=$0
+					if (index($0, "\"order\"")) found=1
+					s=$0; o=gsub(/[{]/, "", s); c=gsub(/[}]/, "", s); depth+=o-c
+					if (depth <= 0) {
+						if (!found) {
+							print buf[1]
+							print "\t\t\"order\": " n ","
+							for (i=2; i<=cnt; i++) print buf[i]
+						} else {
+							for (i=1; i<=cnt; i++) {
+								line=buf[i]
+								if (index(line, "\"order\"")) sub(/"order"[ \t]*:[ \t]*-?[0-9]+/, "\"order\": " n, line)
+								print line
+							}
+						}
+						inblk=0; cnt=0; found=0; depth=0
+					}
+				}
+				END { if (inblk) for (i=1; i<=cnt; i++) print buf[i] }
+			' "$f" > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"
+			;;
+		*.lua)
+			f="$LC/$file"
+			if [ "$app" = "passwall" ]; then
+				sed -i '/services", appname[[:space:]]*}/ s/,[[:space:]]*-\{0,1\}[0-9]\{1,\})/, '"$ord"')/' "$f" 2>/dev/null
+			else
+				sed -i '/"services", "'"$app"'"[[:space:]]*}/ s/,[[:space:]]*-\{0,1\}[0-9]\{1,\})/, '"$ord"')/' "$f" 2>/dev/null
+			fi
+			;;
+	esac
+}
+
+# 同一 app 可能在多个文件里重复定义（如 lucky / samba4），统一写入同一 order
+apply_all() {
+	app=$1; ord=$2
+	awk -F'\t' -v a="$app" '$1==a && $2!="-" {print $3}' "$CACHE" | sort -u | while IFS= read -r f; do
+		apply_one "$app" "$ord" "$f"
+	done
+}
+
+if [ "$LIST_ONLY" = "1" ]; then
+	echo "== 扫描到的服务菜单应用（运行时）=="
+	collect_apps | while IFS="$(printf '\t')" read -r app title file; do
+		printf '  %-24s %-24s %s\n' "$app" "$title" "$file"
+	done
+	exit 0
+fi
+
+build_i18n_map
+KEYS=$(build_keys)
+[ -n "$KEYS" ] || { echo "未发现 admin/services 菜单项"; exit 3; }
+
+[ "$MODE" = "reverse" ] && KEYS=$(printf '%s\n' "$KEYS" | awk '{a[NR]=$0} END{for(i=NR;i>0;i--) print a[i]}')
+
+echo "== menusort ($MODE) =="
+i=10
+printf '%s\n' "$KEYS" | while IFS="$(printf '\t')" read -r grp k1 title app file; do
+	[ -n "$app" ] || continue
+	printf '  %-4d %-24s %s\n' "$i" "$app" "$title"
+	i=$((i + 10))
+done
+
+i=10
+printf '%s\n' "$KEYS" | while IFS="$(printf '\t')" read -r grp k1 title app file; do
+	[ -n "$app" ] || continue
+	apply_all "$app" "$i"
+	i=$((i + 10))
+done
+
+[ "$DRY" = "0" ] && rm -f /tmp/luci-indexcache* 2>/dev/null
+log "mode=$MODE apps=$(printf '%s\n' "$KEYS" | grep -c .)"
+echo "完成：mode=$MODE"
+exit 0
