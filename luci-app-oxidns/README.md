@@ -232,6 +232,7 @@ apk add ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
 - 开机时自动补齐缺失的符号链接和规则文件；
 - 升级固件时勾选“保留配置”，刷完需要重新安装一次插件，才能恢复 `/usr` 下的页面、rpcd 与 init 脚本（持久的内核/配置无需再次下载）；
 - 内核升级用 `Core -> Check Update`，规则升级用 `Rules` 页，二者互不影响。
+- WebUI 升级路径：内核自带升级器固定写到工作目录下的 `webui`（`-d` 参数，默认 `/var/lib/oxidns`），而页面服务的是 `/usr/share/oxidns/webui`。服务启动时会把前者链接到后者（仅当配置里的 `api.http.webui.root` 就是这个受管路径），这样内核自升级更新的是真正在用的页面。以前升级完仍显示旧版，就是这个目录没被链接；已经卡住的设备先在 `Core` 页跑一次 `Repair Reinstall` 把页面拉回当前内核版本。此项来自上游 `f37dbbd`（2026-11-23）。
 
 ## 默认路径
 

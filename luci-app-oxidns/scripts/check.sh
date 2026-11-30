@@ -456,6 +456,17 @@ if ! awk '/^start_service\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	echo "start_service() must call heal_prewarm_section_id" >&2
 	exit 1
 fi
+# The core's own updater unpacks into ./webui under its working directory, but
+# the API serves /usr/share/oxidns/webui. start_service must link the two, or an
+# in-app upgrade writes a tree nothing serves and the page stays stale
+# (upstream f37dbbd). Removing the core must drop that link again.
+grep -q 'prepare_webui_upgrade_path' root/etc/init.d/oxidns
+if ! awk '/^start_service\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
+	root/etc/init.d/oxidns | grep -q 'prepare_webui_upgrade_path'; then
+	echo "start_service() must call prepare_webui_upgrade_path" >&2
+	exit 1
+fi
+grep -q 'UPGRADE_WEBUI_PATH' root/usr/libexec/rpcd/luci.oxidns
 # Regression guard: rpcd's prewarm reader must use the corrected section ID,
 # not the legacy 'main' one that shadowed the settings section.
 if ! awk '/^load_prewarm_settings\(\) \{/{f=1} f{print} f&&/^}/{exit}' \

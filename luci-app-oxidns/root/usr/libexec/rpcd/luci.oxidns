@@ -3372,6 +3372,14 @@ emit_core_remove_locked() {
 		json_detailed_error "core_remove_failed" "cannot remove the web UI" "remove_webui" "path=$WEBUI_DIR"
 		return 1
 	}
+	# The init script links $WORKING_DIR/webui at $WEBUI_DIR so the core's own
+	# updater writes into the served tree (upstream f37dbbd). Removing the core
+	# must not leave that link dangling behind.
+	UPGRADE_WEBUI_PATH="$WORKING_DIR/webui"
+	if [ -L "$UPGRADE_WEBUI_PATH" ] && [ "$(readlink "$UPGRADE_WEBUI_PATH")" = "$WEBUI_DIR" ]; then
+		core_progress_command "rm -f $UPGRADE_WEBUI_PATH"
+		rm -f "$UPGRADE_WEBUI_PATH"
+	fi
 	core_progress_command "rm -rf $PERSIST_DIR"
 	rm -rf "$PERSIST_DIR" || {
 		json_detailed_error "core_remove_failed" "cannot remove the persistent core directory" "remove_persist" "path=$PERSIST_DIR"

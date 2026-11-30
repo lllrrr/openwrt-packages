@@ -47,6 +47,7 @@ function M.status(ctx)
     local yaml_section_scalar, is_enabled, core_version, core_update_info = ctx.yaml_section_scalar, ctx.is_enabled, ctx.core_version, ctx.core_update_info
     local plugin_update_info, service_running, openclash_hijack_port, openclash_running = ctx.plugin_update_info, ctx.service_running, ctx.openclash_hijack_port, ctx.openclash_running
     local openclash_upstream_agh, passwall_enabled, passwall_dns_port, read_number = ctx.openclash_upstream_agh, ctx.passwall_enabled, ctx.passwall_dns_port, ctx.read_number
+    local dnsmasq_forward_clash = ctx.dnsmasq_forward_clash
     local update_running, action_running, state_value, agh_request = ctx.update_running, ctx.action_running, ctx.state_value, ctx.agh_request
     local binpath = cfg("binpath", "/usr/bin/AdGuardHome/AdGuardHome")
     local configpath = cfg("config", "/etc/AdGuardHome.yaml")
@@ -104,6 +105,8 @@ function M.status(ctx)
         openclash_custom_dns = uci:get("openclash", "config", "enable_custom_dns") or "",
         openclash_upstream_agh = openclash_upstream_agh(dnsport),
         clash_dns_port = uci:get("openclash", "config", "dns_port") or "",
+        -- DNSMasq 上游是否指向 Clash DNS（开了「DNS 转发」才有，未开启走 WAN/ISP DNS）
+        clash_dns_forward = dnsmasq_forward_clash(uci:get("openclash", "config", "dns_port") or "7874"),
         dnsmasq_port = uci:get("dhcp", "@dnsmasq[0]", "port") or "53",
         -- 只有「接管 53」和「PassWall 前置」需要检查收回规则，其它模式跳过 nft 调用
         dns_redirect = (dns_mode == "takeover" or dns_mode == "passwall")

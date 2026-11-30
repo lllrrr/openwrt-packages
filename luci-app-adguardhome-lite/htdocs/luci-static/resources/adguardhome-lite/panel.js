@@ -448,9 +448,11 @@
 	function modeChain(d) {
 		var cdp = d.clash_dns_port || '7874';
 		if (d.dns_mode === 'takeover') {
-			return d.openclash_running
-				? '客户端 → 53 AGH → 1745 DNSMasq → Clash / WAN DNS'
-				: '客户端 → 53 AGH → 1745 DNSMasq → WAN DNS';
+			// DNSMasq 上游是否交给 Clash DNS 取决于 Clash 的「DNS 转发」是否开启
+			var tail = d.clash_dns_forward
+				? (d.openclash_running ? cdp + ' Clash DNS（fake-IP、分流）' : cdp + ' Clash DNS（不可用）')
+				: 'WAN DNS';
+			return '客户端 → 53 AGH → 1745 DNSMasq → ' + tail;
 		}
 		if (d.dns_mode === 'passwall') {
 			return '客户端 → 53 AGH → ' + (d.passwall_dns_port || '11400') + ' PassWall DNS → 分流';

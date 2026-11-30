@@ -187,6 +187,7 @@ the `sha256sum -c` verification has succeeded.
 - At boot, missing symlinks and rule files are restored from persistent storage.
 - For a firmware upgrade, keep settings, flash, then reinstall the app once to restore the `/usr` views, rpcd backend and init script; the persistent core/config do not need to be downloaded again.
 - Upgrade the core with `Core -> Check Update` and the lists with `Rules`; they are independent.
+- WebUI upgrade path: the core's own updater always unpacks into `webui` inside its working directory (`-d`, `/var/lib/oxidns` by default), while the API serves `/usr/share/oxidns/webui`. On service start the former is linked to the latter (only when `api.http.webui.root` in the config is that managed path), so an in-app core upgrade updates the pages actually being served. Devices that already upgraded and still show the old UI should run `Repair Reinstall` on the `Core` page. Ported from upstream `f37dbbd` (2026-11-23).
 
 ## Default paths
 

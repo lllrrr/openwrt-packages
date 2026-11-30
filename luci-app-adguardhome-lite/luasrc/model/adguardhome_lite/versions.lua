@@ -139,9 +139,12 @@ function M.plugin_version()
         candidates[#candidates + 1] = out
     end
 
-    out = sys.exec("apk info -v luci-app-adguardhome-lite 2>/dev/null | head -n 1") or ""
-    local ver = out:match("%d+%.%d+%.%d+[%w%.%-]*")
-    if ver then
+    -- apk-tools 3（25.12+）的 `apk info -v <包名>` 输出描述而非版本号，
+    -- 改从完整已装列表里按「包名-版本」匹配，并把 1.3.13-r8 归一为 1.3.13-8
+    out = sys.exec("apk info -v 2>/dev/null | grep -E '^luci-app-adguardhome-lite-[0-9]' | head -n 1") or ""
+    local ver = out:match("^luci%-app%-adguardhome%-lite%-(%S+)") or ""
+    ver = ver:gsub("%-r(%d+)$", "-%1")
+    if ver ~= "" then
         candidates[#candidates + 1] = ver
     end
 

@@ -272,6 +272,7 @@ function M.build_ctx()
         openclash_hijack_port = proxy.openclash_hijack_port,
         openclash_running = proxy.openclash_running,
         openclash_upstream_agh = proxy.openclash_upstream_agh,
+        dnsmasq_forward_clash = proxy.dnsmasq_forward_clash,
         passwall_enabled = proxy.passwall_enabled,
         passwall_dns_port = proxy.passwall_dns_port,
         read_number = env.read_number,

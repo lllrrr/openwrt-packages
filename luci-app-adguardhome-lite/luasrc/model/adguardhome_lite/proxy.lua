@@ -38,6 +38,33 @@ function M.openclash_upstream_agh(port)
     return found
 end
 
+-- DNSMasq 的上游是否指向 Clash DNS（即 Clash 的「DNS 转发」是否生效）。
+-- 只有写入了 127.0.0.1#<clash 端口> 才算，未开启时查询走 WAN/ISP DNS。
+function M.dnsmasq_forward_clash(port)
+    port = tostring(port or "")
+    if port == "" then
+        return false
+    end
+    local section
+    pcall(function()
+        section = uci:get_all("dhcp", "@dnsmasq[0]")
+    end)
+    local list = section and section.server
+    if not list then
+        return false
+    end
+    if type(list) == "string" then
+        list = { list }
+    end
+    for _, v in ipairs(list) do
+        local s = tostring(v)
+        if s == "127.0.0.1#" .. port or s == "::1#" .. port then
+            return true
+        end
+    end
+    return false
+end
+
 function M.passwall_enabled()
     if (uci:get("passwall2", "@global[0]", "enabled") or "") == "1" then
         return true
