@@ -1,0 +1,153 @@
+<%+header%>
+
+<%
+local m  = require "luci.model.kiri"
+local cs = m.containers()
+local up = 0
+for _, c in ipairs(cs) do if c.running then up = up + 1 end end
+%>
+
+<h2 name="content"><%:Kiri 容器%></h2>
+
+<div class="cbi-section">
+	<p style="opacity:.75;font-size:13px">
+		<%:引擎%> <strong><%=m.version()%></strong> &nbsp;|&nbsp;
+		<%:运行中%> <strong><%=up%></strong> / <strong><%=#cs%></strong>
+	</p>
+</div>
+
+<div class="cbi-section">
+	<h3><%:容器列表%></h3>
+	<table class="cbi-section-table" id="kiri-containers">
+		<tr class="cbi-section-table-titles">
+			<th class="cbi-section-table-cell"><%:名称%></th>
+			<th class="cbi-section-table-cell"><%:镜像%></th>
+			<th class="cbi-section-table-cell"><%:状态%></th>
+			<th class="cbi-section-table-cell"><%:端口%></th>
+			<th class="cbi-section-table-cell"><%:操作%></th>
+		</tr>
+<% if #cs == 0 then %>
+		<tr class="cbi-section-table-row"><td class="cbi-section-table-cell" colspan="5" style="opacity:.6"><%:暂无容器%></td></tr>
+<% end
+for _, c in ipairs(cs) do %>
+		<tr class="cbi-section-table-row">
+			<td class="cbi-section-table-cell">
+				<strong><%=c.name%></strong><br>
+				<small style="opacity:.55;font-family:monospace"><%=c.id%></small>
+			</td>
+			<td class="cbi-section-table-cell" style="font-family:monospace;font-size:12px"><%=c.image%></td>
+			<td class="cbi-section-table-cell">
+				<span style="display:inline-block;padding:1px 8px;border-radius:9px;font-size:11px;color:#fff;background:<%= c.running and '#1f8a3b' or '#8a2b2b' %>">
+					<%= c.running and translate("运行中") or translate("已停止") %>
+				</span>
+				<br><small style="opacity:.6"><%=c.status%></small>
+			</td>
+			<td class="cbi-section-table-cell" style="font-family:monospace;font-size:12px"><%=c.ports%></td>
+			<td class="cbi-section-table-cell" style="white-space:nowrap">
+<% if c.running then %>
+				<button class="cbi-button" onclick="kiriAct('stop','<%=c.id%>')"><%:停止%></button>
+				<button class="cbi-button" onclick="kiriAct('restart','<%=c.id%>')"><%:重启%></button>
+<% else %>
+				<button class="cbi-button cbi-button-apply" onclick="kiriAct('start','<%=c.id%>')"><%:启动%></button>
+<% end %>
+				<a class="cbi-button" href="<%=luci.dispatcher.build_url('admin/kiri/logs')%>?name=<%=c.name%>"><%:日志%></a>
+				<button class="cbi-button cbi-button-remove" onclick="kiriAct('remove','<%=c.id%>')"><%:删除%></button>
+			</td>
+		</tr>
+<% end %>
+	</table>
+</div>
+
+<div class="cbi-section">
+	<h3><%:运行新容器%></h3>
+	<div class="cbi-section-node">
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:镜像%></label>
+			<div class="cbi-value-field">
+				<input type="text" id="kiri-image" placeholder="nginx:alpine" style="width:100%">
+			</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:容器名%></label>
+			<div class="cbi-value-field">
+				<input type="text" id="kiri-name" placeholder="<%:可选%>" style="width:100%">
+			</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:端口映射%></label>
+			<div class="cbi-value-field">
+				<input type="text" id="kiri-ports" placeholder="8080:80" style="width:100%">
+			</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:启动命令%></label>
+			<div class="cbi-value-field">
+				<input type="text" id="kiri-command" placeholder="<%:可选，例如 httpd -f -p 80%>" style="width:100%">
+			</div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title"><%:重启策略%></label>
+			<div class="cbi-value-field">
+				<select id="kiri-restart">
+					<option value="unless-stopped" selected>unless-stopped</option>
+					<option value="always">always</option>
+					<option value="no">no</option>
+				</select>
+			</div>
+		</div>
+		<div class="cbi-value">
+			<div class="cbi-value-field">
+				<button class="cbi-button cbi-button-apply" onclick="kiriRun()"><%:创建并启动%></button>
+				<span id="kiri-run-msg" style="margin-left:10px;font-size:12px"></span>
+			</div>
+		</div>
+	</div>
+</div>
+
+<script type="text/javascript">
+//<![CDATA[
+var KIRI_ACTION = '<%=luci.dispatcher.build_url('admin/kiri/action')%>';
+
+function kiriPost(fd, done) {
+	var xhr = new XMLHttpRequest();
+	xhr.open('POST', KIRI_ACTION, true);
+	xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+	xhr.onreadystatechange = function() {
+		if (xhr.readyState !== 4) return;
+		var j = {};
+		try { j = JSON.parse(xhr.responseText); } catch (e) {}
+		done(j);
+	};
+	xhr.send(new URLSearchParams(fd).toString());
+}
+
+function kiriAct(action, id) {
+	if (action === 'remove' && !confirm('<%:确认删除该容器？%>')) return;
+	kiriPost({ action: action, target: id }, function(j) {
+		if (!j.ok && j.msg) alert(j.msg);
+		location.reload();
+	});
+}
+
+function kiriRun() {
+	var msg = document.getElementById('kiri-run-msg');
+	var image = document.getElementById('kiri-image').value.trim();
+	if (!image) { msg.style.color = '#c33'; msg.innerHTML = '<%:请填写镜像名%>'; return; }
+	msg.style.color = '';
+	msg.innerHTML = '<%:创建中…%>';
+	kiriPost({
+		action: 'run',
+		image: image,
+		name: document.getElementById('kiri-name').value.trim(),
+		ports: document.getElementById('kiri-ports').value.trim(),
+		command: document.getElementById('kiri-command').value.trim(),
+		restart: document.getElementById('kiri-restart').value
+	}, function(j) {
+		if (j.ok) { msg.innerHTML = '<%:已创建%>'; setTimeout(function(){ location.reload(); }, 800); }
+		else { msg.style.color = '#c33'; msg.innerHTML = (j.msg || '<%:失败%>'); }
+	});
+}
+//]]>
+</script>
+
+<%+footer%>

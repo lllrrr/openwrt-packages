@@ -1,0 +1,73 @@
+<%+header%>
+
+<%
+local m    = require "luci.model.kiri"
+local imgs = m.images()
+%>
+
+<h2 name="content"><%:Kiri 镜像%></h2>
+
+<div class="cbi-section">
+	<h3><%:镜像列表%> (<%=#imgs%>)</h3>
+	<table class="cbi-section-table">
+		<tr class="cbi-section-table-titles">
+			<th class="cbi-section-table-cell"><%:镜像%></th>
+			<th class="cbi-section-table-cell"><%:ID%></th>
+			<th class="cbi-section-table-cell"><%:大小%></th>
+			<th class="cbi-section-table-cell"><%:操作%></th>
+		</tr>
+<% if #imgs == 0 then %>
+		<tr class="cbi-section-table-row"><td class="cbi-section-table-cell" colspan="4" style="opacity:.6"><%:暂无镜像%></td></tr>
+<% end
+for _, img in ipairs(imgs) do %>
+		<tr class="cbi-section-table-row">
+			<td class="cbi-section-table-cell" style="font-family:monospace;font-size:12px"><%=img.repo%>:<%=img.tag%></td>
+			<td class="cbi-section-table-cell" style="font-family:monospace;font-size:12px;opacity:.65"><%=img.id%></td>
+			<td class="cbi-section-table-cell"><%=img.size%></td>
+			<td class="cbi-section-table-cell">
+				<button class="cbi-button cbi-button-remove" onclick="kiriRmi('<%=img.id%>')"><%:删除%></button>
+			</td>
+		</tr>
+<% end %>
+	</table>
+	<p>
+		<button class="cbi-button" onclick="kiriPrune('prune-images')"><%:清理未使用镜像%></button>
+		<button class="cbi-button" onclick="kiriPrune('prune-stopped')"><%:清理已停止容器%></button>
+	</p>
+</div>
+
+<script type="text/javascript">
+//<![CDATA[
+var KIRI_ACTION = '<%=luci.dispatcher.build_url('admin/kiri/action')%>';
+
+function kiriPost(fd, done) {
+	var xhr = new XMLHttpRequest();
+	xhr.open('POST', KIRI_ACTION, true);
+	xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+	xhr.onreadystatechange = function() {
+		if (xhr.readyState !== 4) return;
+		var j = {};
+		try { j = JSON.parse(xhr.responseText); } catch (e) {}
+		done(j);
+	};
+	xhr.send(new URLSearchParams(fd).toString());
+}
+
+function kiriRmi(id) {
+	if (!confirm('<%:确认删除该镜像？%>')) return;
+	kiriPost({ action: 'rmi', target: id }, function(j) {
+		if (!j.ok && j.msg) alert(j.msg);
+		location.reload();
+	});
+}
+
+function kiriPrune(action) {
+	kiriPost({ action: action }, function(j) {
+		if (!j.ok && j.msg) alert(j.msg);
+		location.reload();
+	});
+}
+//]]>
+</script>
+
+<%+footer%>

@@ -1,0 +1,31 @@
+{
+	"luci-app-kiri": {
+		"description": "Kiri 容器管理",
+		"read": {
+			"file": {
+				"/usr/bin/docker": [
+					"exec"
+				],
+				"/usr/bin/kiri": [
+					"exec"
+				],
+				"/etc/init.d/kiri": [
+					"exec"
+				]
+			}
+		},
+		"write": {
+			"file": {
+				"/usr/bin/docker": [
+					"exec"
+				],
+				"/usr/bin/kiri": [
+					"exec"
+				],
+				"/etc/init.d/kiri": [
+					"exec"
+				]
+			}
+		}
+	}
+}

@@ -28,6 +28,27 @@ return view.extend({
 
 		var m, s, o;
 		var hostsEnabledInitial = uci.get('cf_ip', 'hosts', 'enabled') || '0';
+		var desiredHostsEnabled = null;
+
+		function commitHostsToggle() {
+			var value = desiredHostsEnabled;
+			desiredHostsEnabled = null;
+			if (value === null || value === hostsEnabledInitial)
+				return Promise.resolve();
+			return utils.callHostsEnable(value).then(function(result) {
+				if (!result || result.success !== true)
+					throw new Error('hosts_enable_failed');
+				hostsEnabledInitial = value;
+				return uci.load('cf_ip');
+			}).catch(function(error) {
+				// The configuration itself stays applied; only the Hosts
+				// reconciliation failed and can be retried from the Hosts page.
+				var failure = new Error(_('The Hosts mapping was not updated.'));
+				failure.cfipPostConfirm = true;
+				failure.cause = error;
+				throw failure;
+			});
+		}
 
 		m = new form.Map('cf_ip', _('Settings'));
 
@@ -100,12 +121,8 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = false;
 		o.write = function(section_id, value) {
-			if (value === hostsEnabledInitial) return Promise.resolve();
-			return utils.callHostsEnable(value).then(function(result) {
-				if (!result || result.success !== true)
-					throw new Error(_('Hosts synchronization failed'));
-				hostsEnabledInitial = value;
-			});
+			if (value !== hostsEnabledInitial) desiredHostsEnabled = value;
+			return Promise.resolve();
 		};
 
 		s = m.section(form.TypedSection, 'service', _('Speed Test'));
@@ -191,6 +208,10 @@ return view.extend({
 
 		utils.createHandleSave(m, this);
 		utils.createHandleSaveApply(m, this);
+
+		// Reconcile the Hosts toggle only after the whole configuration has been
+		// saved, validated, applied and confirmed; never from option.write().
+		this.handlePostConfirm = commitHostsToggle;
 
 		return utils.renderWithFooter(m.render().then(function(node) {
 			if (envError)

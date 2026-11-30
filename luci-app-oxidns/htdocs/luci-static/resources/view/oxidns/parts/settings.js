@@ -103,9 +103,12 @@ function row(label, input) {
 }
 
 function textInput(id, value, password, placeholder) {
+	/* 原生控件是二选一：密码框只挂 cbi-input-password，普通输入框只挂
+	 * cbi-input-text。两个类同时存在时主题按先后顺序取值，看着没事，但已经
+	 * 不是"和 LuCI 一样"的 DOM 了。 */
 	return E('input', {
 		'id': id,
-		'class': 'cbi-input-text',
+		'class': password ? 'cbi-input-password' : 'cbi-input-text',
 		'type': password ? 'password' : 'text',
 		'value': value || '',
 		'placeholder': placeholder || null
@@ -136,8 +139,13 @@ function revealPasswordButton(input) {
 
 function passwordField(input) {
 	input.type = 'password';
-	if (input.classList)
+
+	/* 调用方常常先按普通输入框建好节点（class 是 cbi-input-text），这里做一次
+	 * 归一化：换掉而不是叠加，保持和 ui.Textfield(password:true) 一致的单一类名。 */
+	if (input.classList) {
+		input.classList.remove('cbi-input-text');
 		input.classList.add('cbi-input-password');
+	}
 
 	return E('div', { 'class': 'control-group' }, [ input, revealPasswordButton(input) ]);
 }

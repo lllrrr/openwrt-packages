@@ -1,0 +1,165 @@
+<%+header%>
+
+<%
+local m    = require "luci.model.kiri"
+local run  = m.daemon_running()
+local cur  = m.version()
+local ust  = m.update_status()
+local eng  = m.engine_text()
+local sto  = m.storage_text()
+local doc  = m.doctor_text()
+%>
+
+<h2 name="content"><%:Kiri 引擎%></h2>
+
+<div class="cbi-section">
+	<h3><%:状态%></h3>
+	<p>
+		<%:守护进程%>：
+		<span style="display:inline-block;padding:1px 8px;border-radius:9px;font-size:11px;color:#fff;background:<%= run and '#1f8a3b' or '#8a2b2b' %>">
+			<%= run and translate("运行中") or translate("未运行") %>
+		</span>
+		&nbsp;&nbsp;<%:版本%> <strong><%=cur%></strong>
+	</p>
+	<p>
+		<button class="cbi-button cbi-button-apply" onclick="kiriEngine('engine-restart')"><%:重启引擎%></button>
+		<button class="cbi-button" onclick="kiriEngine('engine-stop')"><%:停止%></button>
+		<button class="cbi-button" onclick="kiriEngine('engine-start')"><%:启动%></button>
+		<span id="kiri-msg" style="margin-left:10px;font-size:12px"></span>
+	</p>
+</div>
+
+<div class="cbi-section">
+	<h3><%:版本更新%></h3>
+	<table class="cbi-section-table">
+		<tr class="cbi-section-table-row">
+			<td class="cbi-section-table-cell" style="width:120px"><%:当前版本%></td>
+			<td class="cbi-section-table-cell"><strong id="kiri-cur"><%=cur%></strong></td>
+		</tr>
+		<tr class="cbi-section-table-row">
+			<td class="cbi-section-table-cell"><%:最新版本%></td>
+			<td class="cbi-section-table-cell"><strong id="kiri-latest"><%=ust.latest or "—"%></strong></td>
+		</tr>
+		<tr class="cbi-section-table-row">
+			<td class="cbi-section-table-cell"><%:状态%></td>
+			<td class="cbi-section-table-cell"><span id="kiri-upd-state"><%=ust.message or translate("未检查")%></span></td>
+		</tr>
+	</table>
+	<p>
+		<button class="cbi-button" id="kiri-btn-check" onclick="kiriUpdate('update-check')"><%:检查更新%></button>
+		<button class="cbi-button cbi-button-apply" id="kiri-btn-apply" onclick="kiriUpdate('update-apply')"><%:立即更新%></button>
+		<span style="margin-left:10px;font-size:12px;opacity:.65"><%:从 download.runkiri.com 下载并校验 SHA-256，更新后自动重启引擎%></span>
+	</p>
+</div>
+
+<div class="cbi-section">
+	<h3><%:引擎信息%></h3>
+	<pre style="padding:10px;border-radius:6px;background:rgba(128,128,128,.12);overflow:auto;font-size:12px"><%=eng%></pre>
+</div>
+
+<div class="cbi-section">
+	<h3><%:存储%></h3>
+	<pre style="padding:10px;border-radius:6px;background:rgba(128,128,128,.12);overflow:auto;font-size:12px"><%=sto%></pre>
+</div>
+
+<div class="cbi-section">
+	<h3><%:自检%></h3>
+	<pre style="padding:10px;border-radius:6px;background:rgba(128,128,128,.12);overflow:auto;font-size:12px"><%=doc%></pre>
+</div>
+
+<script type="text/javascript">
+//<![CDATA[
+var KIRI_ACTION = '<%=luci.dispatcher.build_url('admin/kiri/action')%>';
+var KIRI_VER    = '<%=cur%>';
+var kiriPollTimer = null;
+var kiriReloading = false;
+
+function kiriPost(fd, done) {
+	var xhr = new XMLHttpRequest();
+	xhr.open('POST', KIRI_ACTION, true);
+	xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+	xhr.onreadystatechange = function() {
+		if (xhr.readyState !== 4) return;
+		var j = {};
+		try { j = JSON.parse(xhr.responseText); } catch (e) {}
+		done(j);
+	};
+	xhr.send(new URLSearchParams(fd).toString());
+}
+
+function kiriBusy(on) {
+	document.getElementById('kiri-btn-check').disabled = on;
+	document.getElementById('kiri-btn-apply').disabled = on;
+}
+
+function kiriSetState(text, color) {
+	var el = document.getElementById('kiri-upd-state');
+	el.style.color = color || '';
+	el.textContent = text;
+}
+
+function kiriPoll() {
+	if (kiriPollTimer) { clearTimeout(kiriPollTimer); kiriPollTimer = null; }
+
+	kiriPost({ action: 'update-status' }, function(j) {
+		var st = j.state || 'idle';
+		if (j.current) document.getElementById('kiri-cur').textContent = j.current;
+		if (j.latest)  document.getElementById('kiri-latest').textContent = j.latest;
+
+		// A stale status file from an interrupted run must not pin the page in a polling loop.
+		var age = Math.floor(Date.now() / 1000) - (j.ts || 0);
+		var active = (st === 'checking' || st === 'downloading' || st === 'installing');
+		if (active && age > 600) active = false;
+
+		var color = '';
+		if (st === 'error') color = '#c0392b';
+		else if (st === 'done') color = j.newer ? '#b8860b' : '#1f8a3b';
+		if (active) kiriSetState(j.message || st, '');
+		else kiriSetState(j.message || (st === 'idle' ? '<%:未检查%>' : st), color);
+
+		kiriBusy(active);
+		if (active) { kiriPollTimer = setTimeout(kiriPoll, 1500); return; }
+
+		// Reload at most once, and only when the running version really changed.
+		if (!kiriReloading && /^\d+\.\d+/.test(KIRI_VER) && j.current && j.current !== KIRI_VER) {
+			kiriReloading = true;
+			kiriSetState('<%:已更新到%> ' + j.current + '<%:，页面即将刷新…%>', '#1f8a3b');
+			setTimeout(function() { location.reload(); }, 1500);
+		}
+	});
+}
+
+function kiriUpdate(action) {
+	if (action === 'update-apply' && !confirm('<%:确认更新 Kiri？更新期间容器会短暂停止。%>')) return;
+	kiriBusy(true);
+	kiriSetState('<%:正在启动…%>', '');
+	kiriPost({ action: action }, function(j) {
+		if (!j.ok) {
+			kiriSetState(j.msg || '<%:启动失败%>', '#c0392b');
+			kiriBusy(false);
+			return;
+		}
+		kiriPoll();
+	});
+}
+
+function kiriEngine(action) {
+	var msg = document.getElementById('kiri-msg');
+	msg.innerHTML = '<%:执行中…%>';
+	var xhr = new XMLHttpRequest();
+	xhr.open('POST', KIRI_ACTION, true);
+	xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+	xhr.onreadystatechange = function() {
+		if (xhr.readyState !== 4) return;
+		if (action === 'engine-restart') setTimeout(function(){ location.reload(); }, 3000);
+		else location.reload();
+	};
+	xhr.send(new URLSearchParams({ action: action }).toString());
+}
+
+// Read the last known status once. It only keeps polling while a job is running.
+kiriPoll();
+//]]>
+</script>
+
+<%+footer%>

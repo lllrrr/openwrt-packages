@@ -165,6 +165,36 @@ grep -q 'cbi-input-password' "$SETTINGS"
 grep -q 'cbi-button cbi-button-neutral' "$SETTINGS"
 grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-generated-password'
 grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-revealed-password'
+# 上面这些只能证明函数名和类名还在：输入框可能仍是 type=text，显示按钮可能落在
+# .control-group 外面，保存后 proxy 可能被改回明文。用真实 LuCI 客户端渲染面板、
+# 打开两个凭据弹窗并真的点按钮，断言运行时 DOM。退出码 2 表示缺 jsdom/LUCI_RES，
+# 不能被当成通过。
+if [ -n "${LUCI_RES:-}" ] && command -v node >/dev/null 2>&1; then
+	rc=0
+	node scripts/luci-client-check.mjs || rc=$?
+	case "$rc" in
+		0) echo "ok   node scripts/luci-client-check.mjs" ;;
+		2) echo "SKIP luci-client-check: jsdom or LUCI_RES missing" >&2 ;;
+		*) echo "FAIL node scripts/luci-client-check.mjs" >&2; exit 1 ;;
+	esac
+else
+	echo "skip luci-client-check (export LUCI_RES=... to run it against a real LuCI tree)"
+fi
+# 上面这些只能证明函数名和类名还在：输入框可能仍是 type=text，显示按钮可能落在
+# .control-group 外面，保存后 proxy 可能被改回明文。用真实 LuCI 客户端渲染面板、
+# 打开两个凭据弹窗并真的点按钮，断言运行时 DOM。退出码 2 表示缺 jsdom/LUCI_RES，
+# 不能被当成通过。
+if [ -n "${LUCI_RES:-}" ] && command -v node >/dev/null 2>&1; then
+	rc=0
+	node scripts/luci-client-check.mjs || rc=$?
+	case "$rc" in
+		0) echo "ok   node scripts/luci-client-check.mjs" ;;
+		2) echo "SKIP luci-client-check: jsdom or LUCI_RES missing" >&2 ;;
+		*) echo "FAIL node scripts/luci-client-check.mjs" >&2; exit 1 ;;
+	esac
+else
+	echo "skip luci-client-check (export LUCI_RES=... to run it against a real LuCI tree)"
+fi
 grep -q '"credentials_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q '"credentials_set"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 # [Upstream probe] keep parser, RPC, ACL and both UI entry points wired.

@@ -1,0 +1,31 @@
+<%+header%>
+
+<%
+local m    = require "luci.model.kiri"
+local name = luci.http.formvalue("name")
+local cs   = m.containers()
+%>
+
+<h2 name="content"><%:Kiri 日志%></h2>
+
+<div class="cbi-section">
+	<form method="get" action="<%=luci.dispatcher.build_url('admin/kiri/logs')%>">
+		<select name="name" onchange="this.form.submit()" style="min-width:220px">
+<% for _, c in ipairs(cs) do %>
+			<option value="<%=c.name%>"<%= (name == c.name) and ' selected' or '' %>><%=c.name%></option>
+<% end %>
+		</select>
+		<button class="cbi-button cbi-button-apply" type="submit"><%:查看%></button>
+		<a class="cbi-button" href="<%=luci.dispatcher.build_url('admin/kiri/logs')%>?name=<%=name or ''%>"><%:刷新%></a>
+	</form>
+</div>
+
+<div class="cbi-section">
+<% if name and name ~= "" then %>
+	<pre style="padding:10px;border-radius:6px;background:rgba(128,128,128,.12);overflow:auto;font-size:12px;max-height:70vh"><%=m.logs(name, 400)%></pre>
+<% else %>
+	<p style="opacity:.6"><%:请从容器列表进入，或在上方选择容器。%></p>
+<% end %>
+</div>
+
+<%+footer%>
