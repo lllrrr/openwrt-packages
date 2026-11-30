@@ -178,6 +178,19 @@
 			]
 		}
 	},
+	"admin/systools/update": {
+		"title": "插件更新",
+		"order": 85,
+		"action": {
+			"type": "view",
+			"path": "systools/update"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-systools"
+			]
+		}
+	},
 	"admin/systools/about": {
 		"title": "关于",
 		"order": 90,

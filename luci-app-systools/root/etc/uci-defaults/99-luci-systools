@@ -7,7 +7,7 @@ if [ -f /usr/libexec/systools/systools-common.sh ]; then
     . /usr/libexec/systools/systools-common.sh
 fi
 
-TARGET_VERSION="2.0.0"
+TARGET_VERSION="2.1.0"
 
 log_info "System Tools - 初始化/升级配置"
 

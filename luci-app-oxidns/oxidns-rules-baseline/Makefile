@@ -25,7 +25,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=oxidns-rules-baseline
-PKG_VERSION:=2026.11.29.0042
+PKG_VERSION:=2026.11.30.0127
 PKG_RELEASE:=1
 PKGARCH:=all
 
@@ -39,7 +39,7 @@ PKG_MAINTAINER:=NetForgeCN
 
 PKG_SOURCE:=oxidns-rules-baseline-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/NetForgeCN/luci-app-oxidns/releases/download/rules-v$(PKG_VERSION)/
-PKG_HASH:=281e7bf9665f8807bfc349ecf60305aa5786c797fd27531bf771dfd239658f63
+PKG_HASH:=2e62989b90b009cab87f8609390bf9b48bf3ebbdb55628a1d46d8daee787c492
 
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 

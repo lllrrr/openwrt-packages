@@ -7,8 +7,8 @@ include $(TOPDIR)/rules.mk
 LUCI_NAME:=luci-app-systools
 
 # 2.0：从 Lua MVC（luasrc + luci-compat）重写为 LuCI JS 视图，不再依赖 luci-compat。
-PKG_VERSION:=2.0.0
-PKG_RELEASE:=1
+PKG_VERSION:=2.1.0
+PKG_RELEASE:=3
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
@@ -28,6 +28,12 @@ LUCI_DESCRIPTION:=Toolbox for OpenWrt: internet setup wizard, IPv6 quick setup, 
 LUCI_DEPENDS:=+luci-base +jq +curl
 
 include $(TOPDIR)/feeds/luci/luci.mk
+
+# 插件会在线更新自己：必须把 /etc/config/systools 声明成 conffiles，
+# 否则每次 opkg/apk 覆盖安装都会把用户的配置（IPv6 模式、设备昵称等）重置成默认值。
+define Package/luci-app-systools/conffiles
+/etc/config/systools
+endef
 
 # 末尾这句显式调用不能省：扫描包时只有它会写进 tmp/.packagedeps 的完整元数据
 # （包名 + 构建依赖）。少了它虽然多数情况也能按目录名凑合，但依赖是空的。

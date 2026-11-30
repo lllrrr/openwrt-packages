@@ -112,6 +112,36 @@ function textInput(id, value, password, placeholder) {
 	});
 }
 
+/* 与 LuCI 自带密码控件（ui.Textfield 传 password:true）一致的 DOM：
+ * 输入框是 cbi-input-password（星号显示），显示/隐藏按钮作为 .control-group
+ * 的第二个子节点紧随其后，主题的 `.control-group > input + :not(input)`
+ * 规则会把它贴到输入框右边缘。自己另造一套按钮会脱离主题的尺寸和边框规则，
+ * 出现在框外或换行。 */
+function revealPasswordButton(input) {
+	return E('button', {
+		'type': 'button',
+		'class': 'cbi-button cbi-button-neutral',
+		'title': _('Reveal/hide password'),
+		'aria-label': _('Reveal/hide password'),
+		'aria-pressed': 'false',
+		'click': function(ev) {
+			ev.preventDefault();
+			var masked = (input.type === 'password');
+			input.type = masked ? 'text' : 'password';
+			this.setAttribute('aria-pressed', masked ? 'true' : 'false');
+			input.focus();
+		}
+	}, '∗');
+}
+
+function passwordField(input) {
+	input.type = 'password';
+	if (input.classList)
+		input.classList.add('cbi-input-password');
+
+	return E('div', { 'class': 'control-group' }, [ input, revealPasswordButton(input) ]);
+}
+
 function option(value, label, selected) {
 	return E('option', {
 		'value': value,
@@ -169,7 +199,7 @@ function clearOption(id, label, enabled) {
 
 function secretSettingInput(input, descriptionId, description, clearId, clearLabel, clearEnabled) {
 	return E('div', {}, [
-		input,
+		passwordField(input),
 		E('div', {
 			'id': descriptionId,
 			'class': 'cbi-value-description'
@@ -201,9 +231,10 @@ function focusModal() {
 	}, 0);
 }
 
-/* 已配置的代理可能含用户名密码：用 password 输入框 + 占位提示，不回显明文 */
+/* 下载代理可以写成 http://user:pass@host:port，且保存后永不回显，所以输入框
+ * 一律按密码处理（星号），显示按钮由 passwordField 紧随其后提供。 */
 function proxyInput(configured) {
-	return textInput('oxidns-setting-download-proxy', '', configured,
+	return textInput('oxidns-setting-download-proxy', '', true,
 		configured
 			? _('A proxy is currently configured. Enter a new value to replace it.')
 			: _('Example: http://127.0.0.1:7890'));
@@ -214,7 +245,7 @@ function updateProxyInput(configured) {
 	if (!proxy)
 		return;
 
-	proxy.type = configured ? 'password' : 'text';
+	/* 只刷新占位与内容；掩码状态由 passwordField 决定，这里不要改回 text。 */
 	proxy.value = '';
 	proxy.placeholder = configured
 		? _('A proxy is currently configured. Enter a new value to replace it.')
@@ -371,11 +402,11 @@ function generateCredentials() {
 				'class': 'cbi-input-text',
 				'value': result.username || ''
 			})),
-			row(_('Password'), E('input', {
+			row(_('Password'), passwordField(E('input', {
 				'id': 'oxidns-generated-password',
 				'class': 'cbi-input-text',
 				'value': result.password || ''
-			})),
+			}))),
 			E('div', { 'class': 'cbi-button-row' }, [
 				E('button', {
 					'type': 'button',
@@ -422,11 +453,12 @@ function revealCredentials() {
 				'readonly': 'readonly',
 				'value': result.username || ''
 			})),
-			row(_('Password'), E('input', {
+			row(_('Password'), passwordField(E('input', {
+				'id': 'oxidns-revealed-password',
 				'class': 'cbi-input-text',
 				'readonly': 'readonly',
 				'value': result.password || ''
-			})),
+			}))),
 			E('div', { 'class': 'cbi-button-row' }, [
 				E('button', {
 					'type': 'button',

@@ -763,6 +763,9 @@ msgstr "正在从内置基线恢复规则..."
 msgid "Resume"
 msgstr "继续"
 
+msgid "Reveal/hide password"
+msgstr "显示/隐藏密码"
+
 msgid "Root-only file"
 msgstr "仅 root 可读文件"
 

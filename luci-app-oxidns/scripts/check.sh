@@ -156,6 +156,15 @@ grep -q 'auth_write_file()' root/usr/libexec/oxidns-auth
 grep -q 'ensure_api_credentials' root/etc/init.d/oxidns
 grep -q 'uci -q delete "$UCI_PACKAGE.$UCI_SECTION.api_pass"' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'api-credentials' htdocs/luci-static/resources/view/oxidns/parts/settings.js
+# [Credential UI] 密码框必须按 LuCI 自带控件渲染：cbi-input-password 星号 +
+# .control-group 里的显示按钮紧随输入框。之前生成/查看凭据用的是明文 input，
+# 一次性密码直接以光文出现在弹窗里。
+SETTINGS=htdocs/luci-static/resources/view/oxidns/parts/settings.js
+grep -q 'function passwordField(input)' "$SETTINGS"
+grep -q 'cbi-input-password' "$SETTINGS"
+grep -q 'cbi-button cbi-button-neutral' "$SETTINGS"
+grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-generated-password'
+grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-revealed-password'
 grep -q '"credentials_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q '"credentials_set"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 # [Upstream probe] keep parser, RPC, ACL and both UI entry points wired.
