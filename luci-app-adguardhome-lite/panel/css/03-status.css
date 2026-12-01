@@ -4,7 +4,7 @@
 	border:1px solid var(--agh-border);
 	border-radius:var(--agh-radius);
 	padding:14px 18px;
-	margin-bottom:14px;
+	margin-bottom:0;
 }
 #agh-status-grid{
 	display:grid;
@@ -19,7 +19,7 @@
 	border-bottom:1px solid var(--agh-border);
 	font-size:12.5px;
 }
-#agh-status-grid > .agh-status-item:last-child{border-bottom:0}
+/* 末行保留分隔线：两列成对排列时 last-child 只作用于右列，会让左右底边不齐 */
 /* 状态项按两列成对排列，避免右列出现大块空洞；仅“配置建议”独占整行 */
 .agh-status-wide{grid-column:auto}
 .agh-status-full{grid-column:1 / -1}
@@ -41,23 +41,29 @@
 .agh-core-update{cursor:pointer;color:var(--agh-warning);text-decoration:underline}
 
 /* ========== 过滤统计 ========== */
+/* 统计卡用浅草绿底，与其它白底卡片区分 */
+.agh-card.agh-card-stats{background:#f1f8e9;border-color:#dbe9c4}
+html.agh-dark .agh-card.agh-card-stats{background:#16211b;border-color:#2b3a2e}
 .agh-metrics{
 	display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
 	border:2px solid var(--agh-primary);
 	border-radius:var(--agh-radius-sm);
 	overflow:hidden;
 }
-.agh-metric{padding:11px 13px;border-right:2px solid var(--agh-primary);min-width:0}
+/* 统计格内边距压到 5px：卡片总高与右栏“服务控制”一致（约 121px） */
+.agh-metric{padding:5px 13px;border-right:2px solid var(--agh-primary);min-width:0;text-align:center}
 .agh-metric:last-child{border-right:0}
 .agh-metric-num{
-	font-size:22px;font-weight:700;line-height:1.25;
+	font-size:20px;font-weight:700;line-height:1.2;
 	color:var(--agh-strong);
 	font-variant-numeric:tabular-nums;
 }
-.agh-metric-label{margin-top:1px;font-size:11px;color:var(--agh-muted)}
+.agh-metric-label{margin-top:1px;font-size:10.5px;color:var(--agh-muted)}
+/* 过滤统计卡头部压缩，使卡片总高与右栏“服务控制”对齐 */
+.agh-card-stats .agh-card-head{margin-bottom:8px}
 
 /* ========== 初始化步骤 ========== */
-.agh-steps{border-top:1px solid var(--agh-border)}
+.agh-steps{border-top:1px solid var(--agh-border);flex:1 1 auto;display:flex;flex-direction:column;justify-content:space-between}
 .agh-step{
 	display:flex;align-items:flex-start;gap:11px;
 	padding:11px 0;border-bottom:1px solid var(--agh-border);
@@ -99,7 +105,7 @@
 	white-space:pre-wrap;word-break:break-word;
 	max-height:220px;overflow:auto;
 }
-.agh-log-tall{max-height:300px}
+.agh-log-tall{max-height:200px}
 .agh-log-sections{display:flex;flex-direction:column;gap:12px}
 .agh-log-section-title{
 	display:flex;align-items:center;gap:7px;

@@ -18,7 +18,10 @@
 		margin: 0 auto;
 		height: 600px;
 		min-height: 0;
-		border: 0;
+		/* 主题可能给 iframe 加 1px 白边/描边，这里强制清掉，暗色下不露白线 */
+		border: 0 !important;
+		outline: 0 !important;
+		box-shadow: none !important;
 		border-radius: 8px;
 		background: transparent;
 		overflow: hidden;

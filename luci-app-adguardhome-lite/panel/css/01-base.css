@@ -30,6 +30,8 @@
 	--agh-danger:#b42318;
 	--agh-danger-soft:#fdeceb;
 	--agh-ring:rgba(15,118,110,.22);
+	--agh-tab-active-bg:rgba(15,118,110,.10);
+	--agh-tab-active-border:rgba(15,118,110,.30);
 	--agh-radius:12px;
 	--agh-radius-sm:9px;
 	--agh-radius-xs:6px;
@@ -39,28 +41,32 @@
 	--agh-z-top:20;
 }
 
+/* 暗色：中性偏冷的灰阶做“高度”（越靠上层越亮），强调色降低饱和度避免刺眼，
+   文字用三级亮度而不是纯白，保证长时间看日志不累。 */
 html.agh-dark{
-	--agh-bg:#0e1116;
-	--agh-surface:#151a21;
-	--agh-surface-2:#1a2028;
-	--agh-surface-3:#222a34;
-	--agh-text:#e6e9ee;
-	--agh-strong:#f4f6f8;
-	--agh-muted:#98a2b3;
-	--agh-muted-2:#c3cad4;
-	--agh-border:#262d37;
-	--agh-border-strong:#39424f;
-	--agh-primary:#2dd4bf;
-	--agh-primary-2:#5eead4;
-	--agh-primary-soft:#12312e;
-	--agh-on-primary:#06201d;
-	--agh-success:#2dd4bf;
-	--agh-success-soft:#12312e;
-	--agh-warning:#f5b26b;
-	--agh-warning-soft:#332316;
-	--agh-danger:#f97066;
-	--agh-danger-soft:#331b1a;
-	--agh-ring:rgba(45,212,191,.22);
+	--agh-bg:#0f1013;
+	--agh-surface:#17181c;
+	--agh-surface-2:#1d1f24;
+	--agh-surface-3:#262932;
+	--agh-text:#e4e7ec;
+	--agh-strong:#f3f5f8;
+	--agh-muted:#9aa3b0;
+	--agh-muted-2:#c6ccd6;
+	--agh-border:#2a2d35;
+	--agh-border-strong:#3d424d;
+	--agh-primary:#2cae9e;
+	--agh-primary-2:#45bfb0;
+	--agh-primary-soft:#11302c;
+	--agh-on-primary:#06211d;
+	--agh-success:#2cae9e;
+	--agh-success-soft:#11302c;
+	--agh-warning:#e8b072;
+	--agh-warning-soft:#33261a;
+	--agh-danger:#f2726a;
+	--agh-danger-soft:#331c1b;
+	--agh-ring:rgba(44,174,158,.26);
+	--agh-tab-active-bg:rgba(44,174,158,.18);
+	--agh-tab-active-border:rgba(44,174,158,.45);
 }
 
 /* color-scheme 挂在面板容器上，不放 html：否则暗色下浏览器会把 iframe 画布涂成不透明黑，
@@ -70,7 +76,7 @@ html.agh-dark .agh-app{color-scheme:dark}
 
 *,*::before,*::after{box-sizing:border-box}
 
-html,body{margin:0;padding:0;min-height:0;background:transparent}
+html,body{margin:0;padding:0;min-height:0;background:var(--agh-bg)}
 
 body{
 	font-family:var(--agh-font);

@@ -2,7 +2,7 @@
 		<div class="agh-topbar-in">
 			<div class="agh-brand">
 				<span class="agh-brand-mark" aria-hidden="true">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-2.9 8.4-7 10-4.1-1.6-7-5.4-7-10V6z"/></svg>
+					<img src="<%=resource%>/adguardhome-lite/logo.png" alt="" width="34" height="34">
 				</span>
 				<span class="agh-brand-txt">
 					<span class="agh-brand-name">AdGuard Home</span>
@@ -11,6 +11,8 @@
 				<span id="agh-plugin-version" class="agh-version" role="button" tabindex="0" title="<%:Check for plugin updates%>">读取中</span>
 				<button type="button" id="agh-plugin-update" class="agh-update-tip" hidden><%:New version available%></button>
 			</div>
+
+			<p class="agh-brand-note">安装、接管、过滤、看护一体化；常用参数都在插件内配置，更细的高级项仍可在 AdGuard Home 面板完成。</p>
 
 			<nav class="agh-tabs" id="agh-tabs">
 				<div class="agh-tabs-scroll">
@@ -26,8 +28,11 @@
 
 			<div class="agh-topbar-actions">
 				<span id="agh-header-status" class="agh-pill agh-pill-muted">读取中</span>
-				<button type="button" id="agh-theme-toggle" class="agh-theme-btn" title="<%:Switch theme%>"><%:Switch to dark%></button>
 				<a href="#" id="agh-header-console" class="agh-badge agh-badge-link is-disabled" target="_blank" rel="noopener" aria-disabled="true">打开 AGH 面板</a>
+				<button type="button" id="agh-theme-toggle" class="agh-theme-btn" title="<%:Switch theme%>" aria-label="<%:Switch theme%>">
+					<svg class="agh-ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+					<svg class="agh-ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+				</button>
 			</div>
 		</div>
 	</header>

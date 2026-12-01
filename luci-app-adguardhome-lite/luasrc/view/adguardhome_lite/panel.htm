@@ -36,15 +36,11 @@
 	</script>
 	<style>
 		/* 首屏关键样式：CSS 文件加载前先用暗色兜底，避免白闪。
-		   面板两侧不铺任何底色（保持透明），由外层主题透出；
-		   color-scheme 不放 html，避免浏览器把画布涂成纯黑。 */
-		html.agh-dark, html.agh-dark body {
-			background: transparent;
-		}
-		html.agh-dark .agh-app {
-			background: #0e1116;
-			color-scheme: dark;
-		}
+		   画布直接铺面板底色：iframe 高度按内容取整时会多出不到 1px，
+		   画布同色才不会在底部露一条白线。 */
+		html, body { background: #ffffff; }
+		html.agh-dark, html.agh-dark body { background: #0f1013; }
+		html.agh-dark .agh-app { background: #0f1013; color-scheme: dark; }
 	</style>
 	<link rel="stylesheet" href="<%=resource%>/adguardhome-lite/panel.css?v=<%=_asset_ver("panel.css", "20261126e")%>">
 	<script>

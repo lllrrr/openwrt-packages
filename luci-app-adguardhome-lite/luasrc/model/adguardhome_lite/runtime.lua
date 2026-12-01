@@ -43,6 +43,10 @@ function M.action_running()
     })
 end
 
+function M.action_name()
+    return tasks.action_name(fs, env.RUN)
+end
+
 -- 所有写操作入口统一用这个判定，避免各处检查顺序不一致
 function M.busy_reason()
     return tasks.busy(fs, env.RUN, sys, ACTIONS, {
@@ -278,6 +282,7 @@ function M.build_ctx()
         read_number = env.read_number,
         update_running = M.update_running,
         action_running = M.action_running,
+        action_name = M.action_name,
         busy_reason = M.busy_reason,
         start_action = M.start_action,
         require_post = M.require_post,

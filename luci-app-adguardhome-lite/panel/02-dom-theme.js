@@ -36,7 +36,12 @@
 		// 类挂在 html 上，页面首屏前就能生效，避免刷新时闪一下浅色
 		document.documentElement.classList.toggle('agh-dark', dark);
 		var btn = $('agh-theme-toggle');
-		if (btn) btn.textContent = dark ? '切换为浅色' : '切换为暗色';
+		if (btn) {
+			// 图标按钮：不换文字，只同步提示语，避免把图标覆盖掉
+			var label = dark ? '切换为浅色' : '切换为暗色';
+			btn.title = label;
+			btn.setAttribute('aria-label', label);
+		}
 		reportSurface();
 	}
 

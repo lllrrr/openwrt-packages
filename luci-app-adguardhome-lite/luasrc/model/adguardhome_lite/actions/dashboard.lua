@@ -48,7 +48,7 @@ function M.status(ctx)
     local plugin_update_info, service_running, openclash_hijack_port, openclash_running = ctx.plugin_update_info, ctx.service_running, ctx.openclash_hijack_port, ctx.openclash_running
     local openclash_upstream_agh, passwall_enabled, passwall_dns_port, read_number = ctx.openclash_upstream_agh, ctx.passwall_enabled, ctx.passwall_dns_port, ctx.read_number
     local dnsmasq_forward_clash = ctx.dnsmasq_forward_clash
-    local update_running, action_running, state_value, agh_request = ctx.update_running, ctx.action_running, ctx.state_value, ctx.agh_request
+    local update_running, action_running, action_name, state_value, agh_request = ctx.update_running, ctx.action_running, ctx.action_name, ctx.state_value, ctx.agh_request
     local binpath = cfg("binpath", "/usr/bin/AdGuardHome/AdGuardHome")
     local configpath = cfg("config", "/etc/AdGuardHome.yaml")
     local workdir = cfg("workdir", "/etc/AdGuardHome")
@@ -123,6 +123,7 @@ function M.status(ctx)
         agh_bypassed = cfg("agh_bypassed", "0"),
         update_running = update_running(),
         action_running = action_running(),
+        action_name = action_name(),
         action_code = read_number(RUN .. "_action.code"),
         last_apply = state_value("last_apply"),
         last_update = state_value("last_update"),

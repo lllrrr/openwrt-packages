@@ -1,7 +1,7 @@
 		<section class="agh-tab-panel" id="agh-tab-filters">
 			<div class="agh-card">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Filter Rules%></h3><span class="agh-hint agh-head-note">直接管理过滤开关、订阅列表和自定义规则，修改后立即生效，不需要重启。</span></div>
+					<div class="agh-card-head-left"><h3><%:Filter Rules%></h3><span class="agh-hint agh-head-note">管理过滤开关与订阅列表，修改后立即生效，不需要重启。</span></div>
 					<span id="agh-filters-msg" class="agh-hint"></span>
 				</div>
 				
@@ -57,7 +57,6 @@
 					<select id="agh-preset-source" class="agh-preset-source" title="预置订阅从哪个源下载，切换后已有列表会自动改到新源">
 						<option value="jsdelivr">jsDelivr（默认）</option>
 						<option value="github">GitHub 直连</option>
-						<option value="custom">自建备用</option>
 					</select>
 				</div>
 				</div>
@@ -65,7 +64,7 @@
 
 				<div id="agh-filter-list" class="agh-rule-list"><div class="agh-empty">读取中...</div></div>
 
-				<h4 class="agh-subhead"><%:Add Subscription%></h4>
+				<h4 class="agh-subhead agh-subhead-divider"><%:Add Subscription%></h4>
 				<form id="agh-filter-add-form" class="agh-form" autocomplete="off">
 					<div class="agh-form-grid agh-form-grid-3">
 						<div class="agh-field">
@@ -88,24 +87,25 @@
 					<div class="agh-form-actions">
 						<button type="submit" class="agh-btn agh-btn-primary"><%:Add Subscription%></button>
 						<span class="agh-hint">保存后 AdGuard Home 会自动下载规则。</span>
+						<a class="agh-footer-link agh-ml-auto" href="https://github.com/Ozero-top/AdguardHome-Rrules" target="_blank" rel="noopener">规则订阅项目地址</a>
 					</div>
 				</form>
+			</div>
 
-				<h4 class="agh-subhead"><%:Custom Rules (Whitelist / Blacklist)%></h4>
+			<div class="agh-card">
+				<div class="agh-card-head">
+					<div class="agh-card-head-left"><h3><%:Custom Rules (Whitelist / Blacklist)%></h3><span class="agh-hint agh-head-note">规则内容一行一条，AdGuard 语法；<code>@@</code> 开头为白名单。</span></div>
+				</div>
 				<form id="agh-filter-rules-form" class="agh-form" autocomplete="off">
-					<div class="agh-label-row agh-rules-label">
-						<label for="agh-filter-rules">规则内容</label>
-						<span class="agh-hint">一行一条，AdGuard 语法；<code>@@</code> 开头为白名单。</span>
-					</div>
 					<div class="agh-rules-layout">
-						<textarea id="agh-filter-rules" class="agh-rules-textarea" rows="9" spellcheck="false" placeholder="@@||example.com^&#10;||ads.example.com^"></textarea>
-						<div class="agh-field agh-field-switch agh-field-switch-stack agh-rules-aside">
+						<textarea id="agh-filter-rules" class="agh-rules-textarea" rows="6" spellcheck="false" aria-label="规则内容" placeholder="@@||example.com^&#10;||ads.example.com^"></textarea>
+						<div class="agh-field agh-field-switch agh-rules-aside agh-doh-row">
 							<div class="agh-switch-head">
 								<label for="agh-filter-doh">拦截 DoH 服务器</label>
+								<p class="agh-hint">阻止浏览器和应用绕过 AdGuard Home 直连 dns.google、doh.pub 等加密 DNS。开启后这 9 条规则会同步写入左侧自定义规则，可随时手动调整。</p>
 								<span class="agh-switch-state" data-for="agh-filter-doh">已关闭</span>
 								<label class="agh-switch"><input type="checkbox" id="agh-filter-doh"><span></span></label>
 							</div>
-							<p class="agh-hint">阻止浏览器和应用绕过 AdGuard Home 直连 dns.google、doh.pub 等加密 DNS。开启后这 9 条规则会同步写入左侧自定义规则，可随时手动调整。</p>
 						</div>
 					</div>
 					<div class="agh-form-actions">

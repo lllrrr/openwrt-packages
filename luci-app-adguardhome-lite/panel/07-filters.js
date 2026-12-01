@@ -198,6 +198,8 @@
 			setFilterFlags(d);
 			renderFilters(d);
 			state.presetSource = d.preset_source || 'jsdelivr';
+			// 已下线的下载源回落到默认值，避免下拉框显示空白
+			if (state.presetSource !== 'jsdelivr' && state.presetSource !== 'github') state.presetSource = 'jsdelivr';
 			var srcSel = $('agh-preset-source');
 			if (srcSel) srcSel.value = state.presetSource;
 			setMsg(msg, '', '');

@@ -29,7 +29,7 @@ iStoreOS / ImmortalWrt 装了一堆应用后，「服务」菜单顺序完全由
 | 扫描来源 | 说明 |
 | --- | --- |
 | `/usr/share/luci/menu.d/*.json` | 所有以 `admin/services/<app>` 注册的 JS 菜单项（含 title / order） |
-| `/usr/lib/lua/luci/controller/*.lua` | 所有 `entry({"admin","services","<app>"}, …)` 的 Lua 菜单项（PassWall / OpenClash 等） |
+| `/usr/lib/lua/luci/controller/**/*.lua` | 所有 `entry({"admin","services","<app>"}, …)` 的 Lua 菜单项（PassWall / OpenClash 等），单行、跨行、table 跨行、变量、子目录均支持；抓不到标题时按应用名兜底 |
 
 因此：**新装应用 → 点一次排序就自动纳入**，卸载应用后也会自动消失；不需要改脚本、不需要等更新。
 
