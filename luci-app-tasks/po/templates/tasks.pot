@@ -227,10 +227,6 @@ msgstr ""
 msgid "Log cleared."
 msgstr ""
 
-#: htdocs/luci-static/resources/view/tasks/scheduled.js:230
-msgid "Master switch"
-msgstr ""
-
 #: htdocs/luci-static/resources/view/tasks/scheduled.js:116
 msgid "Minute"
 msgstr ""
@@ -382,6 +378,18 @@ msgstr ""
 msgid "Startup entries"
 msgstr ""
 
+#: htdocs/luci-static/resources/view/tasks/startup.js
+msgid "Enable startup entries"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/tasks/startup.js
+msgid "When disabled, no startup entry runs at boot, but the entries are kept."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/tasks/startup.js
+msgid "Startup entries are disabled, so no entry will run at boot."
+msgstr ""
+
 #: htdocs/luci-static/resources/view/tasks/startup.js:146
 msgid "Startup entries applied. They will run on the next boot."
 msgstr ""
@@ -413,7 +421,7 @@ msgid ""
 msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/scheduled.js:270
-msgid "The master switch is off, so no generated task will run."
+msgid "Timed tasks are disabled, so no generated task will run."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/scheduled.js:29
@@ -450,8 +458,8 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/scheduled.js:231
 msgid ""
-"When disabled, all scheduled tasks, startup entries and access "
-"control rules are skipped, but their settings are kept."
+"When disabled, no scheduled task runs, but every task keeps its "
+"settings."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/log.js:92
@@ -467,9 +475,10 @@ msgstr ""
 #: htdocs/luci-static/resources/view/tasks/access.js
 msgid ""
 "Block internet access for selected devices outside their allowed "
-"time window. A blocked device can still reach the router itself. "
-"The rule is checked every minute; no cron syntax or shell command "
-"is needed."
+"time window. Start and end are inclusive; if both are equal the "
+"whole day is allowed. A blocked device can still reach the router "
+"itself. The rule is checked every minute; no cron syntax or shell "
+"command is needed."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/access.js
@@ -478,9 +487,8 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/access.js
 msgid ""
-"When enabled, the devices below lose internet access outside their "
-"allowed window. Start and end are inclusive; if both are equal the "
-"whole day is allowed."
+"When disabled, the devices below are not restricted, but every "
+"rule is kept."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/access.js
@@ -601,7 +609,7 @@ msgid "No device is blocked right now."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/access.js
-msgid "The master switch is off, so access control will not run."
+msgid "Access control is disabled, so the devices are not restricted."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/tasks/access.js

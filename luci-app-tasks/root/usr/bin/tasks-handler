@@ -197,7 +197,6 @@ access_backend() {
 }
 
 access_enabled() {
-	[ "$(tasks_cfg global enabled 1)" = "1" ] || return 1
 	[ "$(tasks_cfg access enabled 0)" = "1" ] || return 1
 	return 0
 }

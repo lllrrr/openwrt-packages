@@ -58,7 +58,54 @@ return view.extend({
 
 		this.map = m;
 
-		var s = m.section(form.TypedSection, 'startup', _('Startup entries'));
+		/* Shown while the feature switch is off, so a disabled switch is
+		 * never mistaken for a misconfiguration. */
+		var switchWarn = E('div', { 'class': 'alert-message warning tasks-warning' },
+			_('Startup entries are disabled, so no entry will run at boot.'));
+
+		function updateSwitchWarn() {
+			switchWarn.hidden = uci.get('tasks', 'startup_switch', 'enabled') === '1';
+		}
+
+		this.updateSwitchWarn = updateSwitchWarn;
+
+		updateSwitchWarn();
+
+		/* Reduce the feature switch card to one compact row. Saving and
+		 * resetting redraw the map contents, so this runs again afterwards. */
+		function markSwitchCard(root) {
+			var node = root ? root.querySelector('#cbi-tasks-startup_switch') : null;
+			var card = node ? node.closest('.cbi-section') : null;
+			var input, title;
+
+			if (!card)
+				return;
+
+			card.classList.add('tasks-switch-card');
+
+			input = card.querySelector('input[type="checkbox"]');
+			title = card.querySelector('.cbi-value-title');
+
+			if (input && title && !input.hasAttribute('aria-label'))
+				input.setAttribute('aria-label', title.textContent.trim());
+		}
+
+		this.markSwitchCard = markSwitchCard;
+
+		var s, o;
+
+		/* --- Feature switch --------------------------------------------- */
+		/* A section type of its own, not 'startup', so the typed section
+		 * below does not list this card as a startup entry. */
+		s = m.section(form.NamedSection, 'startup_switch', 'startup_switch', _('Startup Services'),
+			_('When disabled, no startup entry runs at boot, but the entries are kept.'));
+
+		o = s.option(form.Flag, 'enabled', _('Enable startup entries'));
+		o.rmempty = false;
+		o.default = '1';
+
+		/* --- Startup entries -------------------------------------------- */
+		s = m.section(form.TypedSection, 'startup', _('Startup entries'));
 		s.anonymous = true;
 		s.addremove = true;
 		s.sectiontitle = function(section_id) {
@@ -83,8 +130,6 @@ return view.extend({
 				throw err;
 			});
 		};
-
-		var o;
 
 		o = s.option(form.Flag, 'enabled', _('Enable'));
 		o.rmempty = false;
@@ -142,12 +187,36 @@ return view.extend({
 
 			return m.render();
 		}).then(function(formNode) {
+			markSwitchCard(formNode);
+
 			return E('div', {}, [
-				E('div', { 'class': 'cbi-section' }, [
+				E('div', { 'class': 'tasks-note' }, [
+					E('span', { 'class': 'tasks-icon tasks-icon--info' }),
 					E('p', {}, _('Entries run as root a few seconds after boot. A service entry calls “/etc/init.d/<service> start”; it does not change whether that service starts on boot on its own.'))
 				]),
+				switchWarn,
 				formNode
 			]);
+		});
+	},
+
+	/* The warning sits outside the form, so refresh it from the just saved
+	 * value; Map.save() re-renders the form contents but not this node. */
+	handleSave: function(ev) {
+		var self = this;
+
+		return this.map.save().then(function() {
+			self.markSwitchCard(self.map.root);
+			self.updateSwitchWarn();
+		});
+	},
+
+	handleReset: function(ev) {
+		var self = this;
+
+		return this.map.reset().then(function() {
+			self.markSwitchCard(self.map.root);
+			self.updateSwitchWarn();
 		});
 	},
 
@@ -171,7 +240,7 @@ return view.extend({
 
 		document.addEventListener('uci-applied', applyNow);
 
-		return this.map.save().then(function() {
+		return this.handleSave(ev).then(function() {
 			ui.changes.apply(mode == '0');
 		}, function(err) {
 			/* Validation failed, no commit will happen: drop the listener so

@@ -194,11 +194,8 @@ msgstr "定时清理内存"
 msgid "Releases cached file data from RAM. Safe to run at any time, but running it very often can slow the device down."
 msgstr "将缓存的文件数据从内存中释放。随时可以安全执行，但执行过于频繁可能使设备变慢。"
 
-msgid "Master switch"
-msgstr "总开关"
-
-msgid "When disabled, all scheduled tasks, startup entries and access control rules are skipped, but their settings are kept."
-msgstr "关闭后，所有定时任务、开机启动项和上网控制规则都会跳过执行，但设置会保留。"
+msgid "When disabled, no scheduled task runs, but every task keeps its settings."
+msgstr "关闭后，所有定时任务都不会执行，但各项设置会保留。"
 
 msgid "Enable scheduled tasks"
 msgstr "启用定时任务"
@@ -206,8 +203,8 @@ msgstr "启用定时任务"
 msgid "Cron entries written by this application will appear here after saving."
 msgstr "保存后，本应用生成的 cron 条目会显示在这里。"
 
-msgid "The master switch is off, so no generated task will run."
-msgstr "总开关已关闭，所有生成的定时任务都不会执行。"
+msgid "Timed tasks are disabled, so no generated task will run."
+msgstr "定时任务已关闭，所有生成的任务都不会执行。"
 
 msgid "No scheduled jobs yet. Enable a task below and click “Save & Apply”."
 msgstr "暂无定时任务。请在下方启用一个任务，然后点击“保存并应用”。"
@@ -268,6 +265,18 @@ msgstr "选择每次开机后自动启动的内容。可以挑选系统服务，
 
 msgid "Startup entries"
 msgstr "启动项"
+
+msgid "Startup Services"
+msgstr "开机启动"
+
+msgid "Enable startup entries"
+msgstr "启用开机启动"
+
+msgid "When disabled, no startup entry runs at boot, but the entries are kept."
+msgstr "关闭后，开机启动项不会在开机时运行，但启动项配置会保留。"
+
+msgid "Startup entries are disabled, so no entry will run at boot."
+msgstr "开机启动已关闭，所有启动项都不会在开机时运行。"
 
 msgid "Custom startup entry"
 msgstr "自定义启动项"
@@ -335,17 +344,20 @@ msgstr "每 5 秒自动更新。"
 msgid "Internet Access Control"
 msgstr "上网控制"
 
-msgid "Block internet access for selected devices outside their allowed time window. A blocked device can still reach the router itself. The rule is checked every minute; no cron syntax or shell command is needed."
-msgstr "在允许的时间段之外，禁止指定设备上网。被禁止的设备仍然可以访问路由器本身。规则每分钟检查一次，无需编写 cron 表达式或命令。"
+msgid "Block internet access for selected devices outside their allowed time window. Start and end are inclusive; if both are equal the whole day is allowed. A blocked device can still reach the router itself. The rule is checked every minute; no cron syntax or shell command is needed."
+msgstr "在允许的时间段之外，禁止指定设备上网。开始与结束时间均包含在内，两者相同时表示全天允许上网。被禁止的设备仍然可以访问路由器本身。规则每分钟检查一次，无需编写 cron 表达式或命令。"
 
 msgid "Access control"
 msgstr "上网控制"
 
-msgid "When enabled, the devices below lose internet access outside their allowed window. Start and end are inclusive; if both are equal the whole day is allowed."
-msgstr "启用后，下方设备在允许的时间段之外将无法上网。开始与结束时间均包含在内；两者相同时表示全天允许上网。"
+msgid "When disabled, the devices below are not restricted, but every rule is kept."
+msgstr "关闭后，下方设备的上网访问不受限制，但设备规则会保留。"
 
 msgid "Enable access control"
 msgstr "启用上网控制"
+
+msgid "Access control is disabled, so the devices are not restricted."
+msgstr "上网控制已关闭，设备的上网访问不受限制。"
 
 msgid "Devices"
 msgstr "设备"
@@ -427,9 +439,6 @@ msgstr "未知主机"
 
 msgid "No device is blocked right now."
 msgstr "当前没有设备被禁止上网。"
-
-msgid "The master switch is off, so access control will not run."
-msgstr "总开关已关闭，上网控制不会运行。"
 
 msgid "Access control applied. The firewall rules are up to date."
 msgstr "上网控制已应用，防火墙规则已更新。"

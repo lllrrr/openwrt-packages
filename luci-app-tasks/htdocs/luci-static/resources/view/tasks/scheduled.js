@@ -51,12 +51,49 @@ var TASK_NAMES = [
 	'reboot', 'network', 'firewall', 'cleantmp', 'clearmem', 'wifion', 'wifioff'
 ];
 
-/* Set in render(), read by the task picker and by handleReset(). */
+var ACTION_ICONS = {
+	reboot:   'power',
+	network:  'refresh',
+	firewall: 'shield',
+	cleantmp: 'wind',
+	clearmem: 'cpu'
+};
+
+var ACTION_ORDER = [ 'reboot', 'network', 'firewall', 'cleantmp', 'clearmem' ];
+
+/* Set in render(), read by the task switcher and by handleReset(). */
 var selectedTask = TASK_NAMES[0];
 var mapRoot = null;
+var switcherEl = null;
+
+/* The switcher lives inside the map so that it sits directly below the
+ * feature switch card. Saving or resetting re-renders the map contents and
+ * drops the inserted node, so this runs again after both. */
+function placeSwitcher()
+{
+	var node = mapRoot ? mapRoot.querySelector('#cbi-tasks-global') : null;
+	var card = node ? node.closest('.cbi-section') : null;
+	var input, title;
+
+	if (!card)
+		return;
+
+	/* Reduce the feature switch to one compact row. Saving and resetting
+	 * redraw the map contents, so this also runs again afterwards. */
+	card.classList.add('tasks-switch-card');
+
+	input = card.querySelector('input[type="checkbox"]');
+	title = card.querySelector('.cbi-value-title');
+
+	if (input && title && !input.hasAttribute('aria-label'))
+		input.setAttribute('aria-label', title.textContent.trim());
+
+	if (card.parentNode)
+		card.parentNode.insertBefore(switcherEl, card.nextSibling);
+}
 
 /* All task cards stay in the form so that saving keeps every task's
- * settings; the picker only decides which card is visible. */
+ * settings; the switcher only decides which card is visible. */
 function showSelectedTask()
 {
 	var node;
@@ -73,6 +110,15 @@ function showSelectedTask()
 		 * including its title and description. */
 		node = node.closest('.cbi-section') || node;
 		node.style.display = (TASK_NAMES[i] === selectedTask) ? '' : 'none';
+	}
+
+	if (switcherEl) {
+		var items = switcherEl.querySelectorAll('.tasks-switcher-item');
+
+		for (var j = 0; j < items.length; j++) {
+			items[j].setAttribute('aria-pressed',
+				(items[j].getAttribute('data-task') === selectedTask) ? 'true' : 'false');
+		}
 	}
 }
 
@@ -185,7 +231,15 @@ return view.extend({
 
 		this.map = m;
 
-		var s;
+		var s, o;
+
+		/* --- Feature switch --------------------------------------------- */
+		s = m.section(form.NamedSection, 'global', 'global', _('Timed Tasks'),
+			_('When disabled, no scheduled task runs, but every task keeps its settings.'));
+
+		o = s.option(form.Flag, 'enabled', _('Enable scheduled tasks'));
+		o.rmempty = false;
+		o.default = '1';
 
 		/* --- Scheduled reboot ------------------------------------------- */
 		s = m.section(form.NamedSection, 'reboot', 'task', _('Scheduled reboot'),
@@ -207,7 +261,7 @@ return view.extend({
 			_('/tmp lives in memory. Removing old files there frees RAM without touching any settings.'));
 		addScheduleOptions(s, 'hourly');
 
-		var o = s.option(form.ListValue, 'clean_mode', _('What to remove'));
+		o = s.option(form.ListValue, 'clean_mode', _('What to remove'));
 		o.value('cache', _('Only known caches (safe)'));
 		o.value('age', _('Caches and files older than the age below'));
 		o.default = 'cache';
@@ -239,15 +293,7 @@ return view.extend({
 			_('Turn all wireless radios off at the scheduled time. Wired devices and the router itself keep working. The setting is kept across reboots.'));
 		addScheduleOptions(s, 'daily', '23');
 
-		/* --- Global switch ---------------------------------------------- */
-		s = m.section(form.NamedSection, 'global', 'global', _('Master switch'),
-			_('When disabled, all scheduled tasks, startup entries and access control rules are skipped, but their settings are kept.'));
-
-		o = s.option(form.Flag, 'enabled', _('Enable scheduled tasks'));
-		o.rmempty = false;
-		o.default = '1';
-
-		/* --- Task picker ------------------------------------------------- */
+		/* --- Task switcher ----------------------------------------------- */
 		/* Open on the first enabled task, otherwise on the first one. */
 		for (var i = 0; i < TASK_NAMES.length; i++) {
 			if (uci.get('tasks', TASK_NAMES[i], 'enabled') === '1') {
@@ -256,39 +302,42 @@ return view.extend({
 			}
 		}
 
-		var picker = E('div', { 'class': 'cbi-section tasks-picker' }, [
-			E('label', { 'for': 'tasks-task-select' }, _('Task')),
-			E('select', {
-				'class': 'cbi-input-select',
-				'id': 'tasks-task-select',
-				'change': function(ev) {
-					selectedTask = ev.target.value;
+		switcherEl = E('div', {
+			'class': 'tasks-switcher',
+			'role': 'group',
+			'aria-label': _('Task')
+		}, TASK_NAMES.map(function(name) {
+			return E('button', {
+				'class': 'tasks-switcher-item',
+				'type': 'button',
+				'data-task': name,
+				'aria-pressed': (name === selectedTask) ? 'true' : 'false',
+				'click': function() {
+					selectedTask = name;
 					showSelectedTask();
 				}
-			}, TASK_NAMES.map(function(name) {
-				return E('option', {
-					'value': name,
-					'selected': (name === selectedTask) ? '' : null
-				}, ACTION_LABELS[name]);
-			}))
-		]);
+			}, ACTION_LABELS[name]);
+		}));
 
 		/* --- Status strip and one-click actions ------------------------- */
 		var cronList = E('pre', { 'class': 'tasks-cron-list' },
 			_('Cron entries written by this application will appear here after saving.'));
 
-		var cronCount = E('strong', {}, '0');
-		var enabledCount = E('strong', {}, String(countEnabledTasks()));
+		var cronValue = E('span', {}, '0');
+		var enabledValue = E('span', {}, String(countEnabledTasks()));
 		var globalWarn = E('div', { 'class': 'alert-message warning tasks-warning' },
-			_('The master switch is off, so no generated task will run.'));
+			_('Timed tasks are disabled, so no generated task will run.'));
 
 		function refreshCron() {
+			enabledValue.textContent = String(countEnabledTasks());
+			globalWarn.hidden = uci.get('tasks', 'global', 'enabled') === '1';
+
 			return L.resolveDefault(fs.read(CRON), '').then(function(text) {
 				var lines = (text || '').split('\n').filter(function(line) {
 					return line.indexOf('# luci-app-tasks:') > -1;
 				});
 
-				cronCount.textContent = String(lines.length);
+				cronValue.textContent = String(lines.length);
 				cronList.textContent = lines.length
 					? lines.join('\n')
 					: _('No scheduled jobs yet. Enable a task below and click “Save & Apply”.');
@@ -347,33 +396,49 @@ return view.extend({
 
 		function actionButton(action) {
 			return E('button', {
-				'class': 'cbi-button cbi-button-action',
+				'class': 'tasks-action tasks-action--' + action,
+				'type': 'button',
 				'click': function() { confirmAction(action); }
-			}, ACTION_BUTTONS[action]);
+			}, [
+				E('span', {
+					'class': 'tasks-icon tasks-action-icon tasks-icon--' + ACTION_ICONS[action]
+				}),
+				E('span', { 'class': 'tasks-action-label' }, ACTION_BUTTONS[action])
+			]);
 		}
 
-		var toolbar = E('div', { 'class': 'cbi-section' }, [
+		var actions = E('div', { 'class': 'cbi-section tasks-actions-card' }, [
 			E('h3', {}, _('Run a task once, right now')),
-			E('div', { 'class': 'tasks-toolbar' }, [
-				actionButton('reboot'),
-				actionButton('network'),
-				actionButton('firewall'),
-				actionButton('cleantmp'),
-				actionButton('clearmem')
-			])
+			E('div', { 'class': 'tasks-actions' }, ACTION_ORDER.map(actionButton))
 		]);
 
-		var status = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Status')),
-			E('p', { 'class': 'tasks-status' }, [
-				E('span', {}, [ _('Enabled tasks'), ': ', enabledCount, ' / ' + TASK_NAMES.length ]),
-				E('span', {}, [ _('Generated cron entries'), ': ', cronCount ]),
+		this.refreshCron = refreshCron;
+
+		var status = E('div', { 'class': 'cbi-section tasks-panel' }, [
+			E('div', { 'class': 'tasks-panel-head' }, [
+				E('h3', {}, _('Status')),
 				E('button', {
-					'class': 'cbi-button cbi-button-neutral',
+					'class': 'tasks-icon-button',
+					'type': 'button',
+					'title': _('Refresh'),
+					'aria-label': _('Refresh'),
 					'click': function() { refreshCron(); }
-				}, _('Refresh'))
+				}, E('span', { 'class': 'tasks-icon tasks-icon--refresh' }))
 			]),
-			(uci.get('tasks', 'global', 'enabled') === '1') ? '' : globalWarn,
+			E('div', { 'class': 'tasks-panel-grid' }, [
+				E('div', { 'class': 'tasks-panel-cell' }, [
+					E('span', { 'class': 'tasks-panel-label' }, _('Enabled tasks')),
+					E('span', { 'class': 'tasks-panel-value' }, [
+						enabledValue,
+						E('span', { 'class': 'tasks-panel-unit' }, ' / ' + TASK_NAMES.length)
+					])
+				]),
+				E('div', { 'class': 'tasks-panel-cell' }, [
+					E('span', { 'class': 'tasks-panel-label' }, _('Generated cron entries')),
+					E('span', { 'class': 'tasks-panel-value' }, cronValue)
+				])
+			]),
+			globalWarn,
 			E('details', { 'class': 'tasks-details' }, [
 				E('summary', {}, _('Show generated cron entries')),
 				cronList
@@ -382,21 +447,30 @@ return view.extend({
 
 		return m.render().then(function(formNode) {
 			mapRoot = formNode;
+			placeSwitcher();
 			showSelectedTask();
 			L.Poll.add(refreshCron, 10);
 			refreshCron();
 
-			return E('div', {}, [ status, toolbar, picker, formNode ]);
+			return E('div', {}, [ status, actions, formNode ]);
 		});
 	},
 
 	/* Map.save() redraws the form contents, which replaces the task cards
 	 * with fresh nodes and drops the inline display styles applied by the
-	 * picker. Without this, all task cards spread out until the page is
+	 * switcher. Without this, all task cards spread out until the page is
 	 * rendered again. */
 	handleSave: function(ev) {
+		var self = this;
+
 		return this.map.save().then(function() {
+			placeSwitcher();
 			showSelectedTask();
+
+			/* The switch warning lives outside the form, so refresh it from
+			 * the just saved value instead of waiting for the next poll. */
+			if (self.refreshCron)
+				self.refreshCron();
 		});
 	},
 
@@ -433,11 +507,17 @@ return view.extend({
 		});
 	},
 
-	/* The picker sits outside the form, so apply the selection again after
+	/* The switcher sits outside the form, so apply the selection again after
 	 * the reset has redrawn the task cards. */
 	handleReset: function(ev) {
+		var self = this;
+
 		return this.map.reset().then(function() {
+			placeSwitcher();
 			showSelectedTask();
+
+			if (self.refreshCron)
+				self.refreshCron();
 		});
 	}
 });

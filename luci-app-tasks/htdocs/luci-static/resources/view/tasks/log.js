@@ -44,9 +44,33 @@ return view.extend({
 		var newestFirst = true;
 		var raw = data || '';
 
-		var logBox = E('pre', { 'class': 'tasks-log' });
+		var logBox = E('div', { 'class': 'tasks-log' });
 
-		var counter = E('em', {}, '');
+		var counter = E('span', {}, '');
+
+		function renderLine(line) {
+			var match = line.match(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(?:(\[[^\]]+\])\s+)?(.*)$/);
+			var row;
+
+			if (match) {
+				row = E('div', { 'class': 'tasks-log-line' }, [
+					E('span', { 'class': 'tasks-log-time' }, match[1]),
+					' ',
+					match[2] ? E('span', { 'class': 'tasks-log-tag' }, match[2]) : null,
+					' ',
+					E('span', { 'class': 'tasks-log-msg' }, match[3])
+				]);
+			}
+			else {
+				row = E('div', { 'class': 'tasks-log-line' },
+					E('span', { 'class': 'tasks-log-msg' }, line));
+			}
+
+			if (/\b(error|failed|failure|denied)\b/i.test(line))
+				row.classList.add('tasks-log-line--error');
+
+			return row;
+		}
 
 		function paint() {
 			var lines = splitLines(raw);
@@ -54,11 +78,19 @@ return view.extend({
 			if (newestFirst)
 				lines.reverse();
 
+			while (logBox.firstChild)
+				logBox.removeChild(logBox.firstChild);
+
 			if (!lines.length) {
-				logBox.textContent = _('The log is empty. Scheduled and manually started tasks are recorded here.');
+				logBox.appendChild(E('div', { 'class': 'tasks-log-empty' }, [
+					E('span', { 'class': 'tasks-icon tasks-icon--terminal' }),
+					E('span', {}, _('The log is empty. Scheduled and manually started tasks are recorded here.'))
+				]));
 			}
 			else {
-				logBox.textContent = lines.join('\n');
+				lines.forEach(function(line) {
+					logBox.appendChild(renderLine(line));
+				});
 			}
 
 			counter.textContent = _('%d line(s)').format(splitLines(raw).length);
@@ -115,21 +147,23 @@ return view.extend({
 
 		L.Poll.add(refresh, 5);
 
+		function toolbarButton(style, icon, label, handler) {
+			return E('button', {
+				'class': 'cbi-button cbi-button-' + style + ' tasks-btn',
+				'type': 'button',
+				'click': handler
+			}, [
+				E('span', { 'class': 'tasks-icon tasks-icon--' + icon }),
+				E('span', {}, label)
+			]);
+		}
+
 		return E('div', {}, [
 			E('div', { 'class': 'cbi-section tasks-log-section' }, [
 				E('div', { 'class': 'tasks-toolbar' }, [
-					E('button', {
-						'class': 'cbi-button cbi-button-neutral',
-						'click': function() { refresh(); }
-					}, _('Refresh')),
-					E('button', {
-						'class': 'cbi-button cbi-button-neutral',
-						'click': function() { downloadLog(); }
-					}, _('Download')),
-					E('button', {
-						'class': 'cbi-button cbi-button-negative',
-						'click': function() { clearLog(); }
-					}, _('Clear log')),
+					toolbarButton('neutral', 'refresh', _('Refresh'), function() { refresh(); }),
+					toolbarButton('neutral', 'download', _('Download'), function() { downloadLog(); }),
+					toolbarButton('negative', 'trash', _('Clear log'), function() { clearLog(); }),
 					E('label', {}, [
 						E('input', {
 							'type': 'checkbox',
@@ -142,10 +176,17 @@ return view.extend({
 						E('span', {}, _('Newest first'))
 					])
 				]),
-				E('p', {}, [
-					_('Updates automatically every 5 seconds.'), ' ', counter
+				E('p', { 'class': 'tasks-log-meta' }, [
+					E('span', { 'class': 'tasks-dot tasks-dot--ok' }),
+					E('span', {}, _('Updates automatically every 5 seconds.'))
 				]),
-				logBox
+				E('div', { 'class': 'tasks-terminal' }, [
+					E('div', { 'class': 'tasks-terminal-head' }, [
+						E('span', { 'class': 'tasks-terminal-title' }, 'tasks.log'),
+						E('span', { 'class': 'tasks-terminal-meta' }, counter)
+					]),
+					logBox
+				])
 			])
 		]);
 	},

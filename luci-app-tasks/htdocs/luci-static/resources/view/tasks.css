@@ -7,10 +7,13 @@
  * not share names.
  *
  *   Bootstrap 24.10 / 25.12 : --background-color-*, --text-color-*,
- *                             --border-color-*, --primary-color-high
- *                             (--font-mono only since 25.12)
- *   Argon 2.x / 3.x         : --background-color, --primary,
- *                             --dark-primary, --font-family-monospace
+ *                             --border-color-*, --primary-color-*,
+ *                             --success-color-high, --error-color-*,
+ *                             --font-mono (only since 25.12)
+ *   Argon 2.x / 3.x         : --primary, --primary-a5/a10/a20, --success,
+ *                             --warning, --danger, --surface-inset,
+ *                             --surface-panel, --card-shadow, --radius-*,
+ *                             --font-family-monospace (2.x)
  *                             (2.x); dark mode is a separate dark.css,
  *                             so it needs no media query here
  *
@@ -20,6 +23,94 @@
  * fixed scheme. That is why there is no `[data-darkmode]` or media query
  * below.
  */
+
+:root {
+	--tasks-accent: var(--primary, var(--primary-color-high, #5a6cc5));
+	--tasks-accent-weak: var(--primary-a5, rgba(90, 108, 197, .06));
+	--tasks-accent-soft: var(--primary-a10, rgba(90, 108, 197, .12));
+	--tasks-ok: var(--success, var(--success-color-high, #2dce89));
+	--tasks-warn: var(--warning, var(--warning-color-high, #b7791f));
+	--tasks-danger: var(--danger, var(--error-color-high, #d64545));
+	--tasks-muted: var(--muted-text, var(--text-color-low, rgba(98, 111, 128, .85)));
+	--tasks-border: var(--border-color, var(--border-color-low, rgba(127, 127, 127, .3)));
+	--tasks-surface: var(--surface-inset, var(--background-color-low, rgba(127, 127, 127, .07)));
+	--tasks-radius: var(--radius-control, .375rem);
+	--tasks-mono: var(--font-mono, var(--font-family-monospace, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace));
+}
+
+/* Theme rules such as `.alert-message` set `display`, which would otherwise
+ * beat the user-agent rule for the hidden attribute. */
+[hidden] {
+	display: none !important;
+}
+
+/* --- Icons -------------------------------------------------------------- */
+
+/* Stroke-only SVG masks. Masking keeps the glyph in currentColor, so it
+ * follows the theme in both light and dark mode without a second asset. */
+.tasks-icon {
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	flex: none;
+	background-color: currentColor;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+	-webkit-mask-position: center;
+	mask-position: center;
+	-webkit-mask-size: contain;
+	mask-size: contain;
+}
+
+.tasks-icon--power {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.36 6.64a9 9 0 1 1-12.73 0'/%3E%3Cline x1='12' y1='2' x2='12' y2='12'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.36 6.64a9 9 0 1 1-12.73 0'/%3E%3Cline x1='12' y1='2' x2='12' y2='12'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--refresh {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='23 4 23 10 17 10'/%3E%3Cpolyline points='1 20 1 14 7 14'/%3E%3Cpath d='M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='23 4 23 10 17 10'/%3E%3Cpolyline points='1 20 1 14 7 14'/%3E%3Cpath d='M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--shield {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--wind {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--cpu {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='16' rx='2' ry='2'/%3E%3Crect x='9' y='9' width='6' height='6'/%3E%3Cline x1='9' y1='1' x2='9' y2='4'/%3E%3Cline x1='15' y1='1' x2='15' y2='4'/%3E%3Cline x1='9' y1='20' x2='9' y2='23'/%3E%3Cline x1='15' y1='20' x2='15' y2='23'/%3E%3Cline x1='20' y1='9' x2='23' y2='9'/%3E%3Cline x1='20' y1='14' x2='23' y2='14'/%3E%3Cline x1='1' y1='9' x2='4' y2='9'/%3E%3Cline x1='1' y1='14' x2='4' y2='14'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='16' rx='2' ry='2'/%3E%3Crect x='9' y='9' width='6' height='6'/%3E%3Cline x1='9' y1='1' x2='9' y2='4'/%3E%3Cline x1='15' y1='1' x2='15' y2='4'/%3E%3Cline x1='9' y1='20' x2='9' y2='23'/%3E%3Cline x1='15' y1='20' x2='15' y2='23'/%3E%3Cline x1='20' y1='9' x2='23' y2='9'/%3E%3Cline x1='20' y1='14' x2='23' y2='14'/%3E%3Cline x1='1' y1='9' x2='4' y2='9'/%3E%3Cline x1='1' y1='14' x2='4' y2='14'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--download {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpolyline points='7 10 12 15 17 10'/%3E%3Cline x1='12' y1='15' x2='12' y2='3'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpolyline points='7 10 12 15 17 10'/%3E%3Cline x1='12' y1='15' x2='12' y2='3'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--trash {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3 6 5 6 21 6'/%3E%3Cpath d='M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3 6 5 6 21 6'/%3E%3Cpath d='M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--info {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='12' y1='16' x2='12' y2='12'/%3E%3Cline x1='12' y1='8' x2='12.01' y2='8'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='12' y1='16' x2='12' y2='12'/%3E%3Cline x1='12' y1='8' x2='12.01' y2='8'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--terminal {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E");
+}
+
+.tasks-icon--plus {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='5' x2='12' y2='19'/%3E%3Cline x1='5' y1='12' x2='19' y2='12'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='5' x2='12' y2='19'/%3E%3Cline x1='5' y1='12' x2='19' y2='12'/%3E%3C/svg%3E");
+}
 
 /* --- Form controls ------------------------------------------------------ */
 
@@ -50,58 +141,527 @@ body:has(.main-left) .cbi-value > .cbi-value-field > .cbi-checkbox > input[type=
 	margin-top: .75em;
 }
 
-/* --- Scroll boxes (log, generated cron entries) ------------------------- */
+/* form.TextValue: the command box is a multi-line editor, but it should not
+ * run all the way to the card edge. Half width keeps it in proportion with
+ * the single-line inputs next to it; phones keep the full width for typing.
+ * !important because form.js writes width:100% as an inline style. */
+@media screen and (min-width: 600px) {
+	.cbi-input-textarea {
+		width: 50% !important;
+		min-width: 16rem;
+	}
+}
 
-.tasks-log,
-.tasks-cron-list {
-	display: block;
-	max-height: 60vh;
-	overflow: auto;
-	margin: .5rem 0 0;
-	padding: .75rem;
+/* --- Feature switch card ------------------------------------------------ */
 
-	color: inherit;
-	font-family: var(--font-mono, var(--font-family-monospace, monospace));
+/* Each page has one form.Flag that switches the whole feature. In the stock
+ * row layout that flag is a checkbox lost at the start of a full-width card.
+ * The views add .tasks-switch-card to that section after rendering, which
+ * turns it into a compact card: the title keeps its own heading row, and the
+ * switch sits at the start of the explanation line below it. */
+.cbi-section.tasks-switch-card {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-areas:
+		'title title'
+		'toggle descr';
+	align-items: center;
+	column-gap: 1rem;
+	row-gap: .5rem;
+	padding: .8rem var(--section-inset, 1rem);
+}
+
+.cbi-section.tasks-switch-card > h3 {
+	grid-area: title;
+	width: auto;
+	margin: 0;
+	padding: 0;
+	font-size: 1.0625rem;
+	line-height: 1.35;
+}
+
+.cbi-section.tasks-switch-card > .cbi-section-descr {
+	grid-area: descr;
+	margin: .15rem 0 0;
+	padding: 0;
 	font-size: .8125rem;
 	line-height: 1.5;
-	white-space: pre-wrap;
-	overflow-wrap: break-word;
-	word-break: break-word;
-	tab-size: 4;
-
-	border: 1px solid var(--border-color, var(--border-color-low, rgba(127, 127, 127, .35)));
-	border-radius: var(--radius-control, .25rem);
-	background-color: var(--surface-inset, var(--background-color-low, rgba(127, 127, 127, .08)));
 }
 
-.tasks-cron-list {
-	max-height: 40vh;
+.cbi-section.tasks-switch-card > .cbi-section-node {
+	grid-area: toggle;
+	display: block;
+	width: auto;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
 }
 
-/* The log box sits directly on the card, not inside a .cbi-value, so it needs
- * the card inset on both sides (and a little room at the bottom). */
-.tasks-log {
-	margin: .5rem var(--section-inset, 1rem);
+.cbi-section.tasks-switch-card .cbi-value,
+.cbi-section.tasks-switch-card .cbi-value-field,
+.cbi-section.tasks-switch-card .cbi-checkbox {
+	display: block;
+	height: auto;
+	margin: 0;
+	padding: 0;
 }
 
-/* --- Button rows -------------------------------------------------------- */
+/* The option label repeats the card title ("Enable ..."). Keep it for
+ * assistive tech; the views copy its text into the input's aria-label. */
+.cbi-section.tasks-switch-card .cbi-value-title {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+/* Native checkbox redrawn as a switch. The form keeps its ordinary Flag
+ * semantics: same input, same change and save handlers. */
+.cbi-section.tasks-switch-card .cbi-checkbox > input[type="checkbox"] {
+	-webkit-appearance: none !important;
+	appearance: none !important;
+	position: relative;
+	display: block;
+	width: 2.6rem !important;
+	height: 1.5rem !important;
+	margin: 0 !important;
+	padding: 0;
+	border: 1px solid var(--tasks-border) !important;
+	border-radius: 999px;
+	background: var(--tasks-surface) !important;
+	background-image: none !important;
+	box-shadow: none !important;
+	cursor: pointer;
+	transition: background-color .18s ease, border-color .18s ease;
+}
+
+.cbi-section.tasks-switch-card .cbi-checkbox > input[type="checkbox"]::before {
+	content: '';
+	position: absolute;
+	top: 50%;
+	inset-inline-start: .16rem;
+	width: 1.12rem;
+	height: 1.12rem;
+	border-radius: 50%;
+	background: #fff;
+	box-shadow: 0 1px 2px rgba(12, 18, 28, .35);
+	transform: translateY(-50%);
+	transition: inset-inline-start .18s ease;
+}
+
+.cbi-section.tasks-switch-card .cbi-checkbox > input[type="checkbox"]:checked {
+	border-color: var(--tasks-accent) !important;
+	background: var(--tasks-accent) !important;
+}
+
+.cbi-section.tasks-switch-card .cbi-checkbox > input[type="checkbox"]:checked::before {
+	inset-inline-start: calc(100% - 1.12rem - .16rem);
+}
+
+.cbi-section.tasks-switch-card .cbi-checkbox > input[type="checkbox"]:hover {
+	border-color: var(--tasks-accent) !important;
+}
+
+.cbi-section.tasks-switch-card .cbi-checkbox > input[type="checkbox"]:focus-visible {
+	outline: 2px solid var(--tasks-accent);
+	outline-offset: 2px;
+}
+
+/* Accent tick on every card heading. It gives the pages one recurring mark
+ * without introducing a second colour or a themed image. */
+.cbi-section > h3::before {
+	content: '';
+	display: inline-block;
+	width: .22rem;
+	height: .85em;
+	margin-inline-end: .5rem;
+	border-radius: 999px;
+	background: var(--tasks-accent);
+	vertical-align: -.05em;
+}
+
+/* Add / delete buttons of typed sections carry their icon inline. */
+.cbi-section-create > .cbi-button-add,
+.cbi-section-remove > .cbi-button {
+	display: inline-flex;
+	align-items: center;
+	gap: .35rem;
+}
+
+.cbi-section-create > .cbi-button-add::before,
+.cbi-section-remove > .cbi-button::before {
+	content: '';
+	width: .95em;
+	height: .95em;
+	flex: none;
+	background: currentColor;
+	-webkit-mask: center / contain no-repeat;
+	mask: center / contain no-repeat;
+}
+
+.cbi-section-create > .cbi-button-add::before {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='5' x2='12' y2='19'/%3E%3Cline x1='5' y1='12' x2='19' y2='12'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='5' x2='12' y2='19'/%3E%3Cline x1='5' y1='12' x2='19' y2='12'/%3E%3C/svg%3E");
+}
+
+.cbi-section-remove > .cbi-button::before {
+	-webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3 6 5 6 21 6'/%3E%3Cpath d='M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'/%3E%3C/svg%3E");
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3 6 5 6 21 6'/%3E%3Cpath d='M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'/%3E%3C/svg%3E");
+}
+
+/* Empty typed section: a quiet dashed slot instead of a bare sentence. */
+.cbi-section > em {
+	display: block;
+	margin: .25rem var(--section-inset, 1rem) .75rem;
+	padding: 1rem;
+	border: 1px dashed var(--tasks-border);
+	border-radius: var(--tasks-radius);
+	color: var(--tasks-muted);
+	font-style: normal;
+	font-size: .875rem;
+	line-height: 1.5;
+	text-align: center;
+}
+
+/* --- Status panel ------------------------------------------------------- */
+
+.cbi-section.tasks-panel {
+	overflow: hidden;
+}
+
+.tasks-panel-head {
+	display: flex;
+	align-items: center;
+	gap: .5rem;
+	padding: var(--field-gap, 1rem) var(--section-inset, 1rem) 0;
+}
+
+/* Argon pads the first h3 of every card; the head row already does that. */
+.cbi-section.tasks-panel > .tasks-panel-head > h3 {
+	width: auto;
+	margin: 0;
+	padding: 0;
+	font-size: 1.1rem;
+	line-height: 1.4;
+	color: inherit;
+}
+
+/* The accent tick rule only matches direct children; the panel title sits
+ * inside the head row so that the refresh button can share the line. */
+.cbi-section.tasks-panel > .tasks-panel-head > h3::before {
+	content: '';
+	display: inline-block;
+	width: .22rem;
+	height: .85em;
+	margin-inline-end: .5rem;
+	border-radius: 999px;
+	background: var(--tasks-accent);
+	vertical-align: -.05em;
+}
+
+.tasks-panel-head > .tasks-icon-button {
+	margin-inline-start: auto;
+}
+
+.tasks-icon-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 2.1rem;
+	height: 2.1rem;
+	padding: 0;
+	border: 1px solid var(--tasks-border);
+	border-radius: var(--tasks-radius);
+	background: transparent;
+	color: var(--tasks-muted);
+	cursor: pointer;
+}
+
+.tasks-icon-button:hover {
+	color: var(--tasks-accent);
+	border-color: var(--tasks-accent);
+	background: var(--tasks-accent-weak);
+}
+
+.tasks-icon-button:focus-visible {
+	outline: 2px solid var(--tasks-accent);
+	outline-offset: 2px;
+}
+
+.tasks-icon-button .tasks-icon {
+	width: 1.05rem;
+	height: 1.05rem;
+}
+
+/* Hairline separated cells, like the readouts of a small instrument panel. */
+.tasks-panel-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+	padding: .75rem var(--section-inset, 1rem) .3rem;
+}
+
+.tasks-panel-cell {
+	min-width: 0;
+	padding: .15rem 1rem;
+	border-inline-start: 1px solid var(--tasks-border);
+}
+
+.tasks-panel-cell:first-child {
+	padding-inline-start: 0;
+	border-inline-start: 0;
+}
+
+.tasks-panel-label {
+	display: block;
+	margin-bottom: .15rem;
+	color: var(--tasks-muted);
+	font-size: .75rem;
+	line-height: 1.4;
+}
+
+.tasks-panel-value {
+	display: block;
+	color: inherit;
+	font-size: 1.5rem;
+	font-weight: 600;
+	line-height: 1.2;
+	font-variant-numeric: tabular-nums;
+}
+
+.tasks-panel-unit {
+	color: var(--tasks-muted);
+	font-size: .85rem;
+	font-weight: 400;
+}
+
+.tasks-panel-state {
+	display: flex;
+	align-items: flex-start;
+	gap: .55rem;
+	padding: .75rem var(--section-inset, 1rem) 0;
+	font-size: 1rem;
+	font-weight: 600;
+	line-height: 1.5;
+}
+
+.tasks-panel-state > .tasks-dot {
+	margin-top: .45em;
+}
+
+.tasks-panel-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .4rem;
+	padding: .65rem var(--section-inset, 1rem) 0;
+}
+
+.tasks-chip {
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+	padding: .2rem .6rem;
+	border: 1px solid var(--tasks-border);
+	border-radius: 999px;
+	background: var(--tasks-surface);
+	color: var(--tasks-muted);
+	font-size: .75rem;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.tasks-dot {
+	display: inline-block;
+	width: .55rem;
+	height: .55rem;
+	flex: none;
+	border-radius: 50%;
+	background: var(--tasks-muted);
+}
+
+.tasks-dot--ok {
+	background: var(--tasks-ok);
+}
+
+.tasks-dot--warn {
+	background: var(--tasks-warn);
+}
+
+.tasks-dot--danger {
+	background: var(--tasks-danger);
+}
+
+.tasks-dot--off {
+	background: var(--tasks-muted);
+}
+
+/* Shown when the switch of the current page is off. */
+.tasks-warning {
+	margin: .25rem var(--section-inset, 1rem) .75rem;
+}
+
+/* Access status card: its last row has no bottom padding of its own, so close
+ * the card with an inset; the device list inside must not add a second one. */
+.cbi-section.tasks-panel--status {
+	padding-bottom: 1rem;
+}
+
+.cbi-section.tasks-panel--status .tasks-access-devices,
+.cbi-section.tasks-panel--status .tasks-access-empty {
+	padding-bottom: 0;
+}
+
+/* --- One-click actions -------------------------------------------------- */
+
+.tasks-actions {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+	gap: .5rem;
+	margin: .25rem var(--section-inset, 1rem) 1rem;
+}
+
+.tasks-action {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: .4rem;
+	min-height: 5rem;
+	padding: .8rem .85rem;
+	border: 1px solid var(--tasks-border);
+	border-radius: var(--tasks-radius);
+	background: transparent;
+	color: inherit;
+	text-align: start;
+	cursor: pointer;
+	transition: border-color .15s ease, background-color .15s ease, transform .15s ease;
+}
+
+.tasks-action:hover {
+	border-color: var(--tasks-accent);
+	background: var(--tasks-accent-weak);
+}
+
+.tasks-action:active {
+	transform: translateY(1px);
+}
+
+.tasks-action:focus-visible {
+	outline: 2px solid var(--tasks-accent);
+	outline-offset: 2px;
+}
+
+.tasks-action-icon {
+	width: 1.4rem;
+	height: 1.4rem;
+	color: var(--tasks-accent);
+}
+
+.tasks-action--reboot .tasks-action-icon {
+	color: var(--tasks-danger);
+}
+
+.tasks-action--reboot:hover {
+	border-color: var(--tasks-danger);
+	background: var(--tasks-danger-weak, rgba(214, 69, 69, .07));
+}
+
+.tasks-action-label {
+	font-size: .875rem;
+	font-weight: 600;
+	line-height: 1.35;
+}
+
+/* --- Task switcher ------------------------------------------------------ */
+
+/* The form itself stays untouched — every task card remains in the DOM so
+ * saving keeps all settings — these pills only choose which card is shown. */
+.tasks-switcher {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .4rem;
+	margin: 0 0 .85rem;
+}
+
+.tasks-switcher-item {
+	padding: .42rem .85rem;
+	border: 1px solid var(--tasks-border);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--tasks-muted);
+	font-size: .85rem;
+	line-height: 1.4;
+	cursor: pointer;
+	transition: color .15s ease, border-color .15s ease, background-color .15s ease;
+}
+
+.tasks-switcher-item:hover {
+	color: var(--tasks-accent);
+	border-color: var(--tasks-accent);
+}
+
+.tasks-switcher-item:focus-visible {
+	outline: 2px solid var(--tasks-accent);
+	outline-offset: 2px;
+}
+
+.tasks-switcher-item[aria-pressed="true"] {
+	border-color: var(--tasks-accent);
+	background: var(--tasks-accent);
+	color: var(--on-primary-color, #fff);
+	font-weight: 600;
+}
+
+/* Argon 3 gives a .cbi-section no padding, so a form card that ends with a
+ * .cbi-value stops immediately under its last control. Add a small inset
+ * after every form node. Argon 3 is the only supported theme that both
+ * defines --field-gap and has this gap; Argon 2 puts its own inset on the
+ * rows and luci-theme-bootstrap uses a bottom margin, so the min() with a
+ * zero fallback leaves those themes alone. */
+body:has(.main-left) .cbi-map > .cbi-section > .cbi-section-node {
+	padding-bottom: min(var(--field-gap, 0rem), .5rem);
+}
+
+/* --- Info note ---------------------------------------------------------- */
+
+.tasks-note {
+	display: flex;
+	align-items: flex-start;
+	gap: .6rem;
+	margin: 0 0 .75rem;
+	padding: .8rem 1rem;
+	border: 1px solid var(--tasks-border);
+	border-inline-start: 3px solid var(--tasks-accent);
+	border-radius: var(--tasks-radius);
+	background: var(--tasks-accent-weak);
+}
+
+.tasks-note > .tasks-icon {
+	width: 1.05rem;
+	height: 1.05rem;
+	margin-top: .15rem;
+	color: var(--tasks-accent);
+}
+
+.tasks-note > p {
+	margin: 0;
+	padding: 0;
+	font-size: .85rem;
+	line-height: 1.6;
+}
+
+/* --- Log ---------------------------------------------------------------- */
 
 .tasks-toolbar {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: .5rem;
-	margin: .5rem 0 1rem;
-
-	/* Argon gives a .cbi-section no padding of its own; it indents the
-	 * elements it knows (h3 by 1.25rem, p, .cbi-value and the section
-	 * description by 1rem). The plain divs, lists and <details> this app
-	 * adds are not covered, so they carry the inset themselves.
-	 * --section-inset is an app-level hook (no stock theme defines it);
-	 * 1rem matches Argon's form rows and keeps the row off the page edge
-	 * in Bootstrap, which has no cards. */
-	padding-left: var(--section-inset, 1rem);
-	padding-right: var(--section-inset, 1rem);
+	padding: var(--field-gap, 1rem) var(--section-inset, 1rem) .25rem;
 }
 
 .tasks-toolbar > .cbi-button,
@@ -126,137 +686,272 @@ body:has(.main-left) .cbi-value > .cbi-value-field > .cbi-checkbox > input[type=
 	margin: 0;
 }
 
-/* --- Task picker -------------------------------------------------------- */
+.tasks-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: .4rem;
+}
 
-/* Every task card is rendered by the form, but only the selected one is
- * displayed. This row is plain DOM, not a form field. */
-.tasks-picker {
+.tasks-btn .tasks-icon {
+	width: 1rem;
+	height: 1rem;
+}
+
+.tasks-log-section .tasks-log-meta {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
 	gap: .5rem;
-	padding: .5rem var(--section-inset, 1rem);
-}
-
-.tasks-picker > label {
 	margin: 0;
-	font-weight: bold;
+	padding: .35rem var(--section-inset, 1rem) .25rem;
+	color: var(--tasks-muted);
+	font-size: .8rem;
 }
 
-.tasks-picker > select {
-	margin: 0;
-	min-width: 14em;
+.tasks-log-meta .tasks-dot {
+	animation: tasks-live-pulse 2.2s ease-in-out infinite;
 }
 
-/* Argon 3 gives a .cbi-section no padding, so a form card that ends with a
- * .cbi-value stops immediately under its last control. The task picker is a
- * card too, but it pays its own .5rem bottom padding, which makes the last
- * field of every task card look cramped next to it. The same lack of an
- * inset makes the separator row of the next startup entry or access device
- * start flush under the previous entry's last field. Add a small inset after
- * every form node to cover both. Argon 3 is the only supported theme that
- * both defines --field-gap and has this gap; Argon 2 puts its own inset on
- * the rows and luci-theme-bootstrap uses a bottom margin, so the min() with
- * a zero fallback leaves those themes alone. */
-body:has(.main-left) .cbi-map > .cbi-section > .cbi-section-node {
-	padding-bottom: min(var(--field-gap, 0rem), .5rem);
+@keyframes tasks-live-pulse {
+	0%, 100% { opacity: 1; }
+	50% { opacity: .45; }
 }
 
-/* --- Status strip ------------------------------------------------------- */
+.tasks-terminal {
+	margin: .5rem var(--section-inset, 1rem) 1rem;
+	border: 1px solid var(--tasks-border);
+	border-radius: var(--tasks-radius);
+	background: var(--tasks-surface);
+	overflow: hidden;
+}
 
-/* Argon's `.cbi-section p` rule (specificity 0,1,1) overrides this padding
- * with its own 1rem, which is the same inset. The rule is still needed for
- * Bootstrap, where the theme has no such rule and cards do not exist. */
-.tasks-status {
+.tasks-terminal-head {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	gap: .35rem .75rem;
-	margin: .25rem 0 .5rem;
-	padding-left: var(--section-inset, 1rem);
-	padding-right: var(--section-inset, 1rem);
+	gap: .5rem;
+	padding: .45rem .75rem;
+	border-bottom: 1px solid var(--tasks-border);
+	color: var(--tasks-muted);
+	font-size: .75rem;
 }
 
-.tasks-status .cbi-button {
-	margin: 0;
+.tasks-terminal-title {
+	font-family: var(--tasks-mono);
+	color: inherit;
 }
 
-.tasks-status strong {
+.tasks-terminal-meta {
+	margin-inline-start: auto;
 	font-variant-numeric: tabular-nums;
 }
 
+.tasks-log {
+	display: block;
+	max-height: 55vh;
+	overflow: auto;
+	margin: 0;
+	padding: .6rem .75rem;
+	color: inherit;
+	font-family: var(--tasks-mono);
+	font-size: .78125rem;
+	line-height: 1.65;
+}
+
+.tasks-log-line {
+	display: flex;
+	align-items: baseline;
+	gap: .55rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tasks-log-time {
+	flex: none;
+	color: var(--tasks-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.tasks-log-tag {
+	flex: none;
+	padding: 0 .35em;
+	border-radius: .25rem;
+	background: var(--tasks-accent-soft);
+	color: var(--tasks-accent);
+	font-size: .72rem;
+	line-height: 1.5;
+}
+
+.tasks-log-msg {
+	min-width: 0;
+}
+
+.tasks-log-line--error .tasks-log-msg {
+	color: var(--tasks-danger);
+}
+
+.tasks-log-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: .6rem;
+	padding: 2rem 1rem;
+	color: var(--tasks-muted);
+	text-align: center;
+}
+
+.tasks-log-empty .tasks-icon {
+	width: 1.7rem;
+	height: 1.7rem;
+	opacity: .55;
+}
+
+/* --- Generated cron entries --------------------------------------------- */
+
 .tasks-details {
-	padding-left: var(--section-inset, 1rem);
-	padding-right: var(--section-inset, 1rem);
-	margin-bottom: .5rem;
+	padding: 0 var(--section-inset, 1rem) .75rem;
 }
 
 .tasks-details > summary {
+	margin: .25rem 0 .5rem;
+	color: var(--tasks-muted);
+	font-size: .85rem;
 	cursor: pointer;
-	margin-top: .5rem;
 }
 
-/* LuCI renders an <em> placeholder ("This section contains no values yet")
- * inside an empty typed section. Neither Argon build pads it, so without
- * this the text would sit against the left edge of the card. */
-.cbi-section > em {
+.tasks-details > summary:hover {
+	color: var(--tasks-accent);
+}
+
+.tasks-cron-list {
 	display: block;
-	padding-left: var(--section-inset, 1rem);
-	padding-right: var(--section-inset, 1rem);
-}
-
-/* Shown inside the status card when the master switch is off. */
-.tasks-warning {
-	margin-left: var(--section-inset, 1rem);
-	margin-right: var(--section-inset, 1rem);
+	max-height: 40vh;
+	overflow: auto;
+	margin: .25rem 0 0;
+	padding: .75rem;
+	color: inherit;
+	font-family: var(--tasks-mono);
+	font-size: .78rem;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	word-break: break-word;
+	tab-size: 4;
+	border: 1px solid var(--tasks-border);
+	border-radius: var(--tasks-radius);
+	background: var(--tasks-surface);
 }
 
 /* --- Internet access control ------------------------------------------- */
 
-/* list of devices that are currently cut off from the internet */
+/* devices that are currently cut off from the internet */
 .tasks-access-devices {
-	margin: .25rem 0 .75rem;
-	padding-left: calc(var(--section-inset, 1rem) + 1.25rem);
-	padding-right: var(--section-inset, 1rem);
+	display: flex;
+	flex-wrap: wrap;
+	gap: .4rem;
+	margin: 0;
+	padding: .65rem var(--section-inset, 1rem) 1rem;
+	list-style: none;
 }
 
 .tasks-access-devices > li {
-	/* Argon hides every list marker (`li { list-style-type: none }`), and
-	 * Bootstrap pins a fixed 18px line-height on `li`. Restore the marker
-	 * and a normal line-height so the blocked-device list reads the same
-	 * in both themes. */
-	list-style: disc;
-	line-height: 1.4;
-	margin: .15rem 0;
+	display: inline-flex;
+	align-items: center;
+	gap: .4rem;
+	margin: 0;
+	padding: .25rem .65rem;
+	border: 1px solid var(--tasks-border);
+	border-radius: 999px;
+	background: var(--tasks-surface);
+	font-size: .78rem;
+	line-height: 1.5;
 	overflow-wrap: anywhere;
 }
 
-/* The log page has no heading, so its toolbar is the first thing on the card
- * and would otherwise touch the top edge. */
-.tasks-log-section {
-	padding-top: .75rem;
+.tasks-access-devices > li::before {
+	content: '';
+	width: .42rem;
+	height: .42rem;
+	flex: none;
+	border-radius: 50%;
+	background: var(--tasks-danger);
 }
 
-.tasks-log-section .tasks-toolbar {
-	margin-top: 0;
+.tasks-panel .tasks-access-empty {
+	margin: 0;
+	padding: .65rem var(--section-inset, 1rem) 1rem;
+	color: var(--tasks-muted);
+	font-size: .85rem;
 }
 
 /* --- Narrow screens ----------------------------------------------------- */
 
+@media screen and (max-width: 700px) {
+	/* Two readout columns keep the hairline between them; auto-fit would
+	 * collapse to one column at phone widths and leave a stray border. */
+	.tasks-panel-grid {
+		grid-template-columns: 1fr 1fr;
+	}
+
+	.tasks-panel-cell {
+		padding-inline: 0;
+		border-inline-start: 0;
+	}
+
+	.tasks-panel-cell:nth-child(even) {
+		padding-inline-start: .85rem;
+		border-inline-start: 1px solid var(--tasks-border);
+	}
+}
+
 @media screen and (max-width: 600px) {
-	.tasks-toolbar {
-		gap: .4rem;
+	.tasks-actions {
+		grid-template-columns: repeat(2, 1fr);
+		gap: .45rem;
 	}
 
-	.tasks-toolbar > .cbi-button {
-		flex: 1 1 46%;
-		margin: 0;
+	.tasks-action {
+		min-height: 4.5rem;
 	}
 
-	.tasks-log,
-	.tasks-cron-list {
-		font-size: .75rem;
-		padding: .5rem;
+	/* Five actions fold into two columns; let the last one take the full
+	 * row instead of leaving a lone tile behind. */
+	.tasks-action:last-child:nth-child(odd) {
+		grid-column: span 2;
+	}
+
+	.tasks-switcher {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		padding-bottom: .35rem;
+		scrollbar-width: thin;
+	}
+
+	.tasks-switcher-item {
+		flex: none;
+	}
+
+	.tasks-terminal {
+		margin-inline: .75rem;
+	}
+
+	.tasks-log {
 		max-height: 50vh;
+		font-size: .72rem;
+	}
+
+	.tasks-log-line {
+		flex-wrap: wrap;
+		gap: .1rem .5rem;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tasks-action,
+	.tasks-switcher-item,
+	.tasks-icon-button {
+		transition: none;
+	}
+
+	.tasks-log-meta .tasks-dot {
+		animation: none;
 	}
 }

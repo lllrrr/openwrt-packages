@@ -23,7 +23,15 @@ fi
 # Access control was added in 1.1.0; older configurations have no section.
 if ! uci -q get tasks.access >/dev/null 2>&1; then
 	uci set tasks.access=access
-	uci set tasks.access.enabled='0'
+	uci set tasks.access.enabled='1'
+fi
+
+# The startup entries got their own switch when the three features became
+# independent. Carry the old global state over so a deliberately disabled
+# setup stays disabled.
+if ! uci -q get tasks.startup_switch >/dev/null 2>&1; then
+	uci set tasks.startup_switch=startup_switch
+	uci set "tasks.startup_switch.enabled=$(uci -q get tasks.global.enabled || echo 1)"
 fi
 
 uci commit tasks

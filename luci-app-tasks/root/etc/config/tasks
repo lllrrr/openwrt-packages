@@ -3,7 +3,10 @@ config global 'global'
 	option enabled '1'
 
 config access 'access'
-	option enabled '0'
+	option enabled '1'
+
+config startup_switch 'startup_switch'
+	option enabled '1'
 
 config task 'reboot'
 	option enabled '0'
