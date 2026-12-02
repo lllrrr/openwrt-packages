@@ -676,8 +676,8 @@ msgstr "查询类型"
 msgid "RCode"
 msgstr "响应码"
 
-msgid "Read every forward upstream from config.yaml and query it directly. UDP and TCP show answers, TTL and latency; encrypted upstreams are listed with a reason when they cannot be probed locally."
-msgstr "从 config.yaml 读取所有转发上游并直接查询。UDP/TCP 显示应答、TTL 和耗时；加密上游无法在本机直接探测时会列出原因。"
+msgid "Read every forward upstream from config.yaml and query it directly. UDP, TCP, DoT and DoH show answers, TTL and latency; DoQ and DoH3 are probed by the OxiDNS core itself, which reports the verdict, answer count and latency."
+msgstr "从 config.yaml 读取所有转发上游并直接查询。UDP/TCP/DoT/DoH 显示应答、TTL 和耗时；DoQ/DoH3 由 OxiDNS 核心自身探测，返回结论、应答数量与耗时。"
 
 msgid "Read the port from config.yaml automatically"
 msgstr "自动从 config.yaml 读取端口"

@@ -55,12 +55,17 @@ var callSaveCoreSettings = rpc.declare({
 	params: ['channel', 'cdn_mode', 'cdn_custom']
 });
 
+/* Bump when the stylesheet changes: browsers keep an unchanged stylesheet URL
+ * in cache across plugin updates, and half-new markup with an old stylesheet
+ * looks broken in ways that are hard to explain. */
+var CSS_VERSION = '7';
+
 function loadStylesheet() {
 	if (document.getElementById('wrtbox-theme-style')) return;
 	var link = document.createElement('link');
 	link.id = 'wrtbox-theme-style';
 	link.rel = 'stylesheet';
-	link.href = '/luci-static/resources/wrtbox.css';
+	link.href = '/luci-static/resources/wrtbox.css?v=' + CSS_VERSION;
 	document.head.appendChild(link);
 }
 
@@ -114,6 +119,7 @@ return view.extend({
 	coreEls: null,
 	coreLatest: null,
 	coreChecking: false,
+	coreCheckFailed: false,
 	coreTimer: null,
 	statusPollFn: null,
 	coreSettingsPending: null,
@@ -128,24 +134,18 @@ return view.extend({
 		return Promise.all([callGetStatus(), callGetCoreTask()]);
 	},
 
+	/* Labels stay put while an action runs: swapping "Start" for "Starting..."
+	 * changed the button width and shoved the whole action row sideways. The
+	 * state is already announced by the badge, and the spinner marks which
+	 * button is busy. */
 	setButtonsLoading: function(activeAction) {
 		var self = this;
 		if (!this.serviceBtns) return;
-		var labels = {
-			start: { idle: _('Start'), busy: _('Starting...') },
-			stop: { idle: _('Stop'), busy: _('Stopping...') },
-			restart: { idle: _('Restart'), busy: _('Restarting...') }
-		};
 		['start', 'stop', 'restart'].forEach(function(act) {
 			var btn = self.serviceBtns[act];
 			if (!btn) return;
-			if (activeAction) {
-				btn.disabled = true;
-				btn.textContent = act === activeAction ? labels[act].busy : labels[act].idle;
-			} else {
-				btn.disabled = false;
-				btn.textContent = labels[act].idle;
-			}
+			btn.disabled = !!activeAction;
+			btn.classList.toggle('is-busy', activeAction === act);
 		});
 	},
 
@@ -210,11 +210,23 @@ return view.extend({
 		});
 	},
 
-	setCoreNote: function(text, isError) {
-		if (!this.coreEls) return;
-		this.coreEls.note.hidden = !text;
-		this.coreEls.note.classList.toggle('is-error', !!isError);
-		this.coreEls.note.textContent = text || '';
+	/* Progress and failures belong to the row they describe: the download runs
+	 * against the version that is installed, so it is drawn under "Current
+	 * Version" instead of in a separate strip that has to come and go. */
+	showCoreActivity: function(text, isError, withBar) {
+		var els = this.coreEls;
+		if (!els) return;
+		els.activity.hidden = !text;
+		els.currentSub.hidden = !!text;
+		els.activity.classList.toggle('is-error', !!isError);
+		els.progressBar.hidden = !withBar;
+		els.progressText.textContent = text || '';
+		els.progressText.title = text || '';
+	},
+
+	notify: function(text, isError) {
+		if (!text) return;
+		ui.addNotification(null, E('p', {}, text), isError ? 'error' : 'info');
 	},
 
 	coreTaskRunning: function() {
@@ -259,8 +271,15 @@ return view.extend({
 		var release = this.coreLatest;
 
 		if (!release) {
+			/* The check happens against this very row, so its sub line is where
+			 * "checking" and "check failed" belong. */
 			els.latestValue.textContent = '—';
-			els.latestSub.textContent = this.coreChecking ? _('Checking...') : _('Not checked yet');
+			if (this.coreChecking) {
+				els.latestSub.textContent = _('Checking...');
+			} else {
+				els.latestSub.textContent = this.coreCheckFailed ? _('Check failed') : _('Not checked yet');
+			}
+			els.latestSub.title = '';
 			this.setCoreBadge(null);
 			return;
 		}
@@ -271,6 +290,7 @@ return view.extend({
 		if (release.asset_name) meta.push(release.asset_name);
 		meta.push(release.prerelease ? _('Testing') : _('Stable'));
 		els.latestSub.textContent = meta.join(' · ');
+		els.latestSub.title = els.latestSub.textContent;
 
 		if (!st.core_exists) {
 			this.setCoreBadge(null);
@@ -289,12 +309,15 @@ return view.extend({
 		els.currentSub.textContent = st.core_exists
 			? ((st.arch || '-') + ' · ' + (st.core_channel === 'prerelease' ? _('Testing') : _('Stable')))
 			: _('Core binary not installed yet');
+		els.currentSub.title = els.currentSub.textContent;
 
 		var busy = this.coreTaskRunning();
-		els.checkBtn.textContent = this.coreChecking ? _('Checking...') : _('Check for updates');
+		els.checkBtn.textContent = _('Check for updates');
 		els.checkBtn.disabled = busy || this.coreChecking;
-		els.installBtn.textContent = busy ? _('Processing...') : this.coreInstallLabel(st);
+		els.checkBtn.classList.toggle('is-busy', this.coreChecking);
+		els.installBtn.textContent = this.coreInstallLabel(st);
 		els.installBtn.disabled = busy;
+		els.installBtn.classList.toggle('is-busy', busy);
 		els.uninstallBtn.hidden = !st.core_exists;
 		els.uninstallBtn.disabled = busy;
 
@@ -319,29 +342,41 @@ return view.extend({
 		if (!els) return;
 		var task = this.coreTask || {};
 		var busy = this.coreTaskRunning();
-		els.progressBox.hidden = !busy;
 		if (busy) {
+			els.activity.classList.remove('is-error');
+			els.activity.hidden = false;
+			els.currentSub.hidden = true;
+			els.progressBar.hidden = false;
 			els.progressBar.value = Math.max(0, Math.min(100, Number(task.progress) || 0));
-			els.progressMessage.textContent = task.message || '';
+			els.progressText.textContent = task.message || '';
+			els.progressText.title = task.message || '';
+		} else {
+			els.activity.hidden = true;
+			els.currentSub.hidden = false;
 		}
 		this.refreshCoreCard();
 	},
 
+	/* Same skeleton as the service card: header, key/value rows, footer bar.
+	 * Versions are rows rather than boxes so both cards read as one grid, and
+	 * the footer sits on the card's bottom edge like the service one does. */
 	buildCoreCard: function(st) {
 		var self = this;
 		var els = this.coreEls = {};
 
-		els.currentValue = E('div', { 'class': 'wrtbox-version-value' });
-		els.currentSub = E('div', { 'class': 'wrtbox-version-sub' });
-		els.latestValue = E('div', { 'class': 'wrtbox-version-value' }, '—');
-		els.latestSub = E('div', { 'class': 'wrtbox-version-sub' }, _('Not checked yet'));
+		els.currentValue = E('div', { 'class': 'wrtbox-version' });
+		els.currentSub = E('div', { 'class': 'wrtbox-kv-sub' });
+		els.latestValue = E('div', { 'class': 'wrtbox-version' }, '—');
+		els.latestSub = E('div', { 'class': 'wrtbox-kv-sub' }, _('Not checked yet'));
 		els.badge = E('span', { 'class': 'wrtbox-pill', 'hidden': true });
-		els.channelState = E('span', { 'class': 'wrtbox-option-state' }, _('Stable'));
-		els.cdnState = E('span', { 'class': 'wrtbox-option-state' }, _('CDN Acceleration'));
-		els.note = E('div', { 'class': 'wrtbox-core-note', 'hidden': true });
-		els.progressBar = E('progress', { 'max': '100', 'value': '0' });
-		els.progressMessage = E('span', {});
-		els.progressBox = E('div', { 'class': 'wrtbox-core-progress', 'hidden': true }, [els.progressBar, els.progressMessage]);
+		els.channelState = E('span', { 'class': 'wrtbox-kv-note' }, _('Stable'));
+		els.cdnState = E('span', { 'class': 'wrtbox-kv-note' }, _('CDN Acceleration'));
+
+		/* Drawn under the version it acts on, in place of the build line, so the
+		 * card keeps exactly the same height while a download runs. */
+		els.progressBar = E('progress', { 'max': '100', 'value': '0', 'hidden': true });
+		els.progressText = E('span', { 'class': 'wrtbox-row-activity-text' });
+		els.activity = E('div', { 'class': 'wrtbox-row-activity', 'hidden': true }, [els.progressBar, els.progressText]);
 
 		els.checkBtn = E('button', {
 			'type': 'button', 'class': 'cbi-button cbi-button-action wrtbox-btn-check',
@@ -384,60 +419,45 @@ return view.extend({
 			}
 		});
 
-		var card = E('div', { 'class': 'wrtbox-card wrtbox-core-card' }, [
+		var makeRow = function(label, value) {
+			return E('div', { 'class': 'wrtbox-kv' }, [
+				E('span', { 'class': 'wrtbox-kv-label' }, label),
+				E('div', { 'class': 'wrtbox-kv-value' }, value)
+			]);
+		};
+		/* The switch sits at the right edge of the value column, so its label
+		 * still lines up with every other value in the column. */
+		var makeToggleRow = function(label, stateEl, input, id) {
+			return E('label', { 'class': 'wrtbox-kv wrtbox-kv-toggle', 'for': id }, [
+				E('span', { 'class': 'wrtbox-kv-label' }, label),
+				E('div', { 'class': 'wrtbox-kv-value wrtbox-kv-inline' }, [stateEl, input])
+			]);
+		};
+
+		return E('div', { 'class': 'wrtbox-card wrtbox-core-card' }, [
 			E('div', { 'class': 'wrtbox-card-head' }, [
 				E('h3', {}, _('Core')),
 				E('div', { 'class': 'wrtbox-core-head-tools' }, [els.badge])
 			]),
-			E('div', { 'class': 'wrtbox-core-panel' }, [
-				E('div', { 'class': 'wrtbox-core-options' }, [
-					E('label', { 'class': 'wrtbox-option', 'for': 'wrtbox-channel-toggle' }, [
-						E('span', { 'class': 'wrtbox-option-text' }, [
-							E('span', { 'class': 'wrtbox-option-title' }, _('Release Channel')),
-							els.channelState
-						]),
-						els.channelToggle
-					]),
-					E('label', { 'class': 'wrtbox-option', 'for': 'wrtbox-cdn-toggle' }, [
-						E('span', { 'class': 'wrtbox-option-text' }, [
-							E('span', { 'class': 'wrtbox-option-title' }, _('Download Acceleration')),
-							els.cdnState
-						]),
-						els.cdnToggle
-					])
-				]),
-				E('div', { 'class': 'wrtbox-version-grid' }, [
-					E('div', { 'class': 'wrtbox-version-card' }, [
-						E('div', { 'class': 'wrtbox-version-label' }, _('Current Version')),
-						els.currentValue,
-						els.currentSub
-					]),
-					E('div', { 'class': 'wrtbox-version-card is-latest' }, [
-						E('div', { 'class': 'wrtbox-version-label' }, _('Latest Version')),
-						els.latestValue,
-						els.latestSub
-					])
-				]),
-				els.progressBox,
-				els.note,
-				E('div', { 'class': 'wrtbox-core-footer' }, [
-					E('span', { 'class': 'wrtbox-core-path' }, [
-						E('span', {}, _('Core Binary Path')),
-						E('code', {}, '/usr/libexec/wrtbox/sing-box')
-					]),
-					E('div', { 'class': 'wrtbox-actions' }, [els.checkBtn, els.installBtn, els.uninstallBtn])
-				])
+			/* Switches first, versions last: the footer buttons act on the
+			 * versions, so the two rows they belong to sit right above them. */
+			E('div', { 'class': 'wrtbox-kv-list' }, [
+				makeToggleRow(_('Release Channel'), els.channelState, els.channelToggle, 'wrtbox-channel-toggle'),
+				makeToggleRow(_('Download Acceleration'), els.cdnState, els.cdnToggle, 'wrtbox-cdn-toggle'),
+				makeRow(_('Current Version'), [els.currentValue, els.currentSub, els.activity]),
+				makeRow(_('Latest Version'), [els.latestValue, els.latestSub])
+			]),
+			E('div', { 'class': 'wrtbox-card-foot is-actions-only' }, [
+				E('div', { 'class': 'wrtbox-actions' }, [els.checkBtn, els.installBtn, els.uninstallBtn])
 			])
 		]);
-
-		return card;
 	},
 
 	checkCoreUpdate: function(silent, force) {
 		var self = this;
 		if (this.coreChecking) return;
 		this.coreChecking = true;
-		if (!silent) this.setCoreNote(_('Checking...'));
+		this.coreCheckFailed = false;
 		this.refreshCoreCard();
 
 		var channel = this.coreChannel || 'stable';
@@ -447,18 +467,19 @@ return view.extend({
 			self.coreChecking = false;
 			if (err) {
 				self.coreLatest = null;
-				self.setCoreNote(_('Check failed: %s').format(err), true);
+				self.coreCheckFailed = true;
+				self.notify(_('Check failed: %s').format(err), true);
 				self.refreshCoreCard();
 				return;
 			}
 			if (res && res.ok && res.tag) {
 				self.coreLatest = res;
-				self.setCoreNote('');
 				self.refreshCoreCard();
 				return;
 			}
 			self.coreLatest = null;
-			self.setCoreNote(_('Check failed: %s').format((res && res.error) || 'unknown'), true);
+			self.coreCheckFailed = true;
+			self.notify(_('Check failed: %s').format((res && res.error) || 'unknown'), true);
 			self.refreshCoreCard();
 		};
 
@@ -494,7 +515,7 @@ return view.extend({
 		callSaveCoreSettings(channel, mode, this.cdnCustom || '').then(function(res) {
 			self.setCoreSettingsBusy(false);
 			if (!res || !res.ok) {
-				self.setCoreNote(_('Failed: %s').format((res && res.error) || 'unknown'), true);
+				self.notify(_('Failed: %s').format((res && res.error) || 'unknown'), true);
 				self.refreshCoreCard();
 				return;
 			}
@@ -504,15 +525,17 @@ return view.extend({
 				self.currentStatus.core_channel = self.coreChannel;
 				self.currentStatus.cdn_mode = self.cdnMode;
 			}
-			self.setCoreNote(_('Settings saved.'));
-			setTimeout(function() { self.setCoreNote(''); }, 2500);
+			self.notify(_('Settings saved.'));
 			self.refreshCoreCard();
 			/* Channel switch invalidates the cached release; the user triggers
 			 * the next check manually with the check button. */
-			if (patch.channel) self.coreLatest = null;
+			if (patch.channel) {
+				self.coreLatest = null;
+				self.coreCheckFailed = false;
+			}
 		}).catch(function(err) {
 			self.setCoreSettingsBusy(false);
-			self.setCoreNote(_('Failed: %s').format(err.message || String(err)), true);
+			self.notify(_('Failed: %s').format(err.message || String(err)), true);
 			self.refreshCoreCard();
 		});
 	},
@@ -533,7 +556,7 @@ return view.extend({
 		var st = this.currentStatus || {};
 
 		if (this.coreTaskRunning()) {
-			this.setCoreNote(_('Another core operation is in progress.'), true);
+			this.notify(_('Another core operation is in progress.'), true);
 			return;
 		}
 
@@ -573,7 +596,6 @@ return view.extend({
 	installCore: function() {
 		var self = this;
 		if (this.coreTaskRunning()) return;
-		this.setCoreNote(_('Starting...'));
 		this.coreTask = { status: 'running', progress: 0, message: _('Starting...') };
 		this.updateCoreProgress();
 
@@ -582,14 +604,14 @@ return view.extend({
 			if (!res || !res.ok) {
 				self.coreTask = { status: 'idle', progress: 0, message: '' };
 				self.updateCoreProgress();
-				self.setCoreNote(_('Failed: %s').format((res && res.error) || 'unknown'), true);
+				self.notify(_('Failed: %s').format((res && res.error) || 'unknown'), true);
 				return;
 			}
 			self.startCorePolling();
 		}).catch(function(err) {
 			self.coreTask = { status: 'idle', progress: 0, message: '' };
 			self.updateCoreProgress();
-			self.setCoreNote(_('Failed: %s').format(err.message || String(err)), true);
+			self.notify(_('Failed: %s').format(err.message || String(err)), true);
 		});
 	},
 
@@ -600,7 +622,7 @@ return view.extend({
 		var self = this;
 
 		if (this.coreTaskRunning()) {
-			this.setCoreNote(_('Another core operation is in progress.'), true);
+			this.notify(_('Another core operation is in progress.'), true);
 			return;
 		}
 
@@ -639,17 +661,17 @@ return view.extend({
 		callUninstallCore().then(function(res) {
 			if (btn) btn.disabled = false;
 			if (!res || !res.ok) {
-				self.setCoreNote(_('Failed: %s').format((res && res.error) || 'unknown'), true);
+				self.notify(_('Failed: %s').format((res && res.error) || 'unknown'), true);
 				return;
 			}
 			self.coreLatest = null;
 			self.coreTask = { status: 'idle', progress: 0, message: '' };
 			self.updateCoreProgress();
-			self.setCoreNote(_('Core uninstalled.'));
+			self.notify(_('Core uninstalled.'));
 			self.refreshStatus();
 		}).catch(function(err) {
 			if (btn) btn.disabled = false;
-			self.setCoreNote(_('Failed: %s').format(err.message || String(err)), true);
+			self.notify(_('Failed: %s').format(err.message || String(err)), true);
 		});
 	},
 
@@ -676,7 +698,7 @@ return view.extend({
 						clearInterval(self.coreTimer);
 						self.coreTimer = null;
 						self.coreTask = { status: 'idle', progress: 0, message: '' };
-						self.setCoreNote('');
+						self.showCoreActivity('');
 						self.updateCoreProgress();
 						self.refreshStatus();
 						return;
@@ -691,12 +713,15 @@ return view.extend({
 				if (task.status === 'success' || task.status === 'error') {
 					clearInterval(self.coreTimer);
 					self.coreTimer = null;
+					self.coreTask = { status: 'idle', progress: 0, message: '' };
+					self.updateCoreProgress();
 					if (task.status === 'success') {
-						self.setCoreNote(task.message || _('Done.'));
+						self.notify(task.message || _('Done.'));
 						self.coreLatest = null;
 						self.refreshStatus();
 					} else {
-						self.setCoreNote(task.message || _('Failed'), true);
+						self.showCoreActivity(_('Install failed'), true);
+						self.notify(task.message || _('Failed'), true);
 						self.refreshStatus();
 					}
 				}
@@ -740,6 +765,7 @@ return view.extend({
 
 		var self = this;
 		var autostartOn = this.autostartPending != null ? this.autostartPending : !!st.autostart;
+		var autostartState = E('span', { 'class': 'wrtbox-kv-note' }, autostartOn ? _('Enabled') : _('Disabled'));
 		var autostartToggle = E('input', {
 			'id': 'wrtbox-autostart-toggle',
 			'type': 'checkbox',
@@ -747,6 +773,7 @@ return view.extend({
 			'disabled': this.autostartPending != null ? '' : null,
 			'change': function(ev) {
 				var on = ev.target.checked;
+				autostartState.textContent = on ? _('Enabled') : _('Disabled');
 				self.autostartPending = on;
 				self.statusSeq++;
 				callSetAutostart(on ? '1' : '0').then(function(res) {
@@ -762,10 +789,6 @@ return view.extend({
 				});
 			}
 		});
-		var autostart = E('label', { 'class': 'wrtbox-checkbox', 'for': 'wrtbox-autostart-toggle' }, [
-			autostartToggle,
-			E('span', {}, _('Boot Start'))
-		]);
 
 		var makeHead = function(title, extra) {
 			var head = E('div', { 'class': 'wrtbox-card-head' }, [E('h3', {}, title)]);
@@ -781,6 +804,24 @@ return view.extend({
 				E('div', { 'class': 'wrtbox-kv-value' }, value)
 			]);
 		};
+		/* Same row as the core card's switches: label on the left, current
+		 * state and the control at the right edge of the value column. */
+		var makeToggleRow = function(label, stateEl, input) {
+			return E('label', { 'class': 'wrtbox-kv wrtbox-kv-toggle', 'for': input.id }, [
+				E('span', { 'class': 'wrtbox-kv-label' }, label),
+				E('div', { 'class': 'wrtbox-kv-value wrtbox-kv-inline' }, [stateEl, input])
+			]);
+		};
+		/* Two short pairs share one row, so the service card keeps as many rows
+		 * as the core card and both footers stay on one line. */
+		var makeSplitRow = function(labelA, valueA, labelB, valueB) {
+			return E('div', { 'class': 'wrtbox-kv is-split' }, [
+				E('span', { 'class': 'wrtbox-kv-label' }, labelA),
+				E('div', { 'class': 'wrtbox-kv-value' }, valueA),
+				E('span', { 'class': 'wrtbox-kv-label is-second' }, labelB),
+				E('div', { 'class': 'wrtbox-kv-value' }, valueB)
+			]);
+		};
 		var modeChips = E('div', { 'class': 'wrtbox-chips' });
 		if (modes.length) {
 			modes.forEach(function(mode) {
@@ -790,6 +831,23 @@ return view.extend({
 			modeChips.appendChild(E('span', {}, _('None')));
 		}
 
+		/* sum.mode comes from the backend; the fallback keeps working with a
+		 * summary cached by an older build, where only the raw inbound list
+		 * exists. */
+		var modeKey = sum.mode || '';
+		if (!modeKey) {
+			var hasTun = false, hasEbpf = false;
+			modes.forEach(function(mode) {
+				if (/^tun\b/.test(mode)) hasTun = true;
+				else if (/^ebpf\b/.test(mode)) hasEbpf = true;
+			});
+			modeKey = (hasTun && hasEbpf) ? 'both' : (hasTun ? 'tun' : (hasEbpf ? 'ebpf' : ''));
+		}
+		var modeLabels = { tun: 'TUN', ebpf: 'eBPF', both: 'TUN + eBPF' };
+		var modeEl = modeLabels[modeKey]
+			? E('span', { 'class': 'wrtbox-mode' }, modeLabels[modeKey])
+			: '-';
+
 		var portParts = [];
 		if (sum.api_port) portParts.push('API ' + sum.api_port);
 		if (sum.clash_port) portParts.push('Clash ' + sum.clash_port);
@@ -798,14 +856,15 @@ return view.extend({
 		 * rows are what the buttons act on, so they share one card instead of
 		 * two half-empty ones. */
 		var serviceState = isBusy ? 'is-busy' : (isRunning ? 'is-running' : 'is-stopped');
-		var serviceCard = makeCard(makeHead(_('Service Status'), statusBadge), [
+		var serviceCard = makeCard(makeHead(_('Overview'), statusBadge), [
 			E('div', { 'class': 'wrtbox-kv-list' }, [
+				makeToggleRow(_('Boot Start'), autostartState, autostartToggle),
 				makeRow(_('Profile'), st.active_profile_name || _('None')),
-				makeRow(_('Inbounds'), modeChips),
-				makeRow(_('Panel Port'), portParts.length ? portParts.join(' · ') : '-')
+				makeSplitRow(_('Runtime Mode'), modeEl,
+					_('Panel Port'), portParts.length ? portParts.join(' · ') : '-'),
+				makeRow(_('Inbounds'), modeChips)
 			]),
-			E('div', { 'class': 'wrtbox-card-foot' }, [
-				autostart,
+			E('div', { 'class': 'wrtbox-card-foot is-actions-only' }, [
 				E('div', { 'class': 'wrtbox-actions' }, [
 					this.serviceBtns.start,
 					this.serviceBtns.stop,

@@ -613,27 +613,92 @@ fetch_release_info() {
 	return 0
 }
 
+# Print a byte count as "12.3" (megabytes, one decimal) without bc.
+fmt_mb() {
+	local b="${1:-0}"
+	case "$b" in ''|*[!0-9]*) b=0;; esac
+	printf '%d.%d' $(( b / 1048576 )) $(( (b % 1048576) * 10 / 1048576 ))
+}
+
 # Download the asset, walking the ordered source list until one works.
 # Prints the URL that succeeded.
+#
+# curl runs in the background while we watch the file grow, so the progress
+# bar follows the transfer instead of sitting on a single milestone until the
+# whole archive lands (a slow mirror used to look like a hung task).
 download_asset() {
 	local raw_url="$1"
 	local dest="$2"
-	local prefix url
+	local total="${3:-0}"
+	local label="$4"
+	local prefix url rc cpid cur last_cur last_pct idle pct msg
+
+	case "$total" in ''|*[!0-9]*) total=0;; esac
 
 	for prefix in $(ordered_sources); do
 		url="$(prefix_url "$prefix" "$raw_url")"
 		log_task "Download attempt: ${url}"
 		rm -f "$dest"
-		# --retry rides out transient mirror hiccups; the speed guard aborts a
-		# stalled transfer without imposing a hard cap on slow-but-working links.
-		if curl -fSL --retry 2 --retry-delay 1 \
-			--connect-timeout 10 --speed-time 60 --speed-limit 512 --max-time 900 \
+
+		# --retry rides out transient mirror hiccups; the stall watchdog below
+		# aborts a frozen transfer, so --max-time can stay generous enough for
+		# slow-but-working links to finish.
+		curl -fSL --retry 2 --retry-delay 1 \
+			--connect-timeout 10 --speed-time 60 --speed-limit 512 --max-time 1800 \
 			-H "User-Agent: luci-app-wrtbox" \
-			"$url" -o "$dest" 2>/dev/null && [ -s "$dest" ] && tar -tzf "$dest" >/dev/null 2>&1; then
+			"$url" -o "$dest" 2>/dev/null &
+		cpid=$!
+
+		last_cur=0
+		last_pct=-1
+		idle=0
+		while kill -0 "$cpid" 2>/dev/null; do
+			sleep 3
+			cur="$(stat -c %s "$dest" 2>/dev/null || echo 0)"
+			case "$cur" in ''|*[!0-9]*) cur=0;; esac
+
+			if [ "$total" -gt 0 ]; then
+				pct=$(( 30 + cur * 38 / total ))
+			else
+				# Unknown asset size: creep forward one point per half megabyte.
+				pct=$(( 30 + cur / 524288 ))
+			fi
+			[ "$pct" -gt 68 ] && pct=68
+			[ "$pct" -lt 30 ] && pct=30
+
+			if [ "$pct" -ne "$last_pct" ]; then
+				# Size first: the label is the long part, and the UI ellipsises
+				# the tail of this line, so the numbers stay visible.
+				if [ "$total" -gt 0 ]; then
+					msg="Downloading $(fmt_mb "$cur")/$(fmt_mb "$total") MB · ${label}"
+				else
+					msg="Downloading $(fmt_mb "$cur") MB · ${label}"
+				fi
+				set_task_state "running" "$pct" "$msg"
+				last_pct="$pct"
+			fi
+
+			if [ "$cur" -gt "$last_cur" ]; then
+				last_cur="$cur"
+				idle=0
+			else
+				idle=$(( idle + 3 ))
+				if [ "$idle" -ge 90 ]; then
+					log_task "Download stalled for ${idle}s at ${cur} bytes: ${url}"
+					kill "$cpid" 2>/dev/null
+					break
+				fi
+			fi
+		done
+
+		wait "$cpid" 2>/dev/null
+		rc=$?
+
+		if [ "$rc" -eq 0 ] && [ -s "$dest" ] && tar -tzf "$dest" >/dev/null 2>&1; then
 			printf '%s' "$url"
 			return 0
 		fi
-		log_task "Download failed: ${url}"
+		log_task "Download failed: ${url} (rc=${rc}, $(fmt_mb "$(stat -c %s "$dest" 2>/dev/null || echo 0)") MB)"
 	done
 
 	rm -f "$dest"
@@ -650,7 +715,7 @@ install_core() {
 	local channel="${1:-$(get_uci core_channel stable)}"
 	local req_tag="$2"
 	local info tag asset_name raw_url source_url new_bin old_tag work_dir archive_file
-	local tmp_kb target_kb was_running config_ok archive_kb avail_kb need_kb
+	local asset_size tmp_kb target_kb was_running config_ok archive_kb avail_kb need_kb
 
 	if [ -f "$TASK_LOCK" ]; then
 		local old_pid
@@ -700,7 +765,8 @@ install_core() {
 	mkdir -p "$work_dir"
 
 	set_task_state "running" 30 "Downloading ${asset_name}..."
-	source_url="$(download_asset "$raw_url" "$archive_file")"
+	asset_size="$(json_get "$info" size)"
+	source_url="$(download_asset "$raw_url" "$archive_file" "$asset_size" "$asset_name")"
 	if [ -z "$source_url" ]; then
 		rm -rf "$work_dir"
 		fail_task "Failed to download ${asset_name} from all sources"

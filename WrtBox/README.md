@@ -10,6 +10,10 @@ sing-box 图形面板 · OpenWrt 25+ · 全架构通用
 
 </div>
 
+## 界面
+
+![概览页](docs/images/overview.png)
+
 ## 安装
 
 下载 [Releases](https://github.com/OpenSourceVision/WrtBox/releases) 中的 `luci-app-wrtbox-*.apk`，上传至 `/tmp` 后安装：
@@ -58,6 +62,20 @@ wget -qO- https://raw.githubusercontent.com/OpenSourceVision/WrtBox/main/uninsta
 | `-y` | 跳过确认 |
 | `-k` | 保留配置与订阅 |
 | `-b` | 执行前备份到 `/root` |
+
+## 模板
+
+两份配置可直接套用，订阅地址为占位符，导入后替换 `providers[0].url` 即可。
+
+| 文件 | 入站 | 说明 |
+| :--- | :--- | :--- |
+| [openwrt-tun.json](templates/openwrt-tun.json) | `tun` | 兼容优先，需 `/dev/net/tun`、nftables |
+| [openwrt-ebpf.json](templates/openwrt-ebpf.json) | `ebpf` | 无设备无路由改动，需内核 BPF/TC 与 cgroup v2 |
+
+
+## 文档
+
+[运行模式：TUN 与 eBPF](docs/runtime-modes.md) — 区别和特点。
 
 ## 目录
 

@@ -36,7 +36,7 @@ There are only four top-level entries; the former nine pages are now in-page tab
 | `Data & Updates` | Core | Install, upload, upgrade, repair or remove the core |
 | `Data & Updates` | Rules | Baseline status, check for updates, apply updates |
 | `Data & Updates` | Geo data | geoip.dat / geosite.dat status, download URLs, directory, online update |
-| `Logs` | — | Filter and refresh logs, probe every upstream for answers, TTL and latency |
+| `Logs` | — | Filter and refresh logs, probe every upstream (including DoQ/DoH3) for answers, TTL and latency |
 
 Tabs are rendered lazily on first activation, so the YAML editor never measures a hidden pane. Pollers stop when you leave a tab and resume when you return.
 
@@ -58,7 +58,7 @@ Tabs are rendered lazily on first activation, so the YAML editor never measures 
    If the credential file is missing, has unsafe permissions, or contains only one half of the pair, `/etc/init.d/oxidns` generates a fresh pair before starting the core. Read it back with `Settings -> API credentials -> View credentials`. A complete, safely permissioned pair is never overwritten.
 4. Open `Overview`, start the service and enable it at boot. `Diagnostics` links to the upstream probe and credential manager.
 5. Open the `Prewarm` tab under `Configuration`, make sure the target matches the listener in `config.yaml`, then click `Run now`.
-6. Open `Logs -> Upstream probe` to read every forward upstream from `config.yaml` and query it directly, showing answers, TTL, latency and why an upstream cannot be probed.
+6. Open `Logs -> Upstream probe` to read every forward upstream from `config.yaml` and query it directly: UDP/TCP/DoT/DoH go through `dig` (answers, TTL, latency) while DoQ/DoH3 are handed to the core's own `oxidns probe upstream` (verdict, answer count, latency). When `dig` fails the core re-checks the endpoint, so a hostname the router cannot resolve is not mistaken for a dead upstream.
 
 > Basic Auth sends credentials as Base64, not encryption. Keep the management API on loopback; use TLS or a VPN before exposing it remotely.
 

@@ -113,6 +113,10 @@ function inspectJsonFile(path) {
 
 	let modes = [];
 	let tunIfaces = [];
+	/* Which interception the config actually uses. tun and ebpf are mutually
+	 * exclusive in practice, but report both when a hand-written config has
+	 * them side by side so the UI never claims a single mode. */
+	let coreMode = '';
 	let clashHost = '';
 	let clashPort = null;
 	let clashSecret = '';
@@ -134,6 +138,14 @@ function inspectJsonFile(path) {
 				let iface = ib.interface_name || 'tun0';
 				push(tunIfaces, iface);
 				desc = sprintf('tun (%s)', iface);
+				coreMode = (coreMode == 'ebpf') ? 'both' : 'tun';
+			} else if (t == 'ebpf') {
+				let iface = '';
+				if (type(ib.shared) == 'object' && type(ib.shared.interface) == 'array'
+					&& length(ib.shared.interface) > 0)
+					iface = ib.shared.interface[0];
+				if (iface != '') desc = sprintf('ebpf (%s)', iface);
+				coreMode = (coreMode == 'tun') ? 'both' : 'ebpf';
 			} else if (ib.listen_port) {
 				desc = sprintf('%s (:%d)', t, int(ib.listen_port));
 			}
@@ -187,6 +199,7 @@ function inspectJsonFile(path) {
 
 	return {
 		modes: modes,
+		mode: coreMode,
 		tun_interfaces: tunIfaces,
 		clash_host: clashHost,
 		clash_port: clashPort,

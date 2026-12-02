@@ -261,12 +261,19 @@
 
 /* ---------- Key/value rows ---------- */
 
+/* Every row is exactly one row-height tall, so the separator lines are evenly
+ * spaced no matter whether the row carries a switch, a single value or a value
+ * with a caption under it. The tallest content (version + caption) sets the
+ * floor; shorter rows centre themselves inside it. */
 .wrtbox-kv {
 	display: grid;
 	grid-template-columns: minmax(5.5rem, 7.5rem) minmax(0, 1fr);
 	gap: 0.3rem 0.9rem;
 	align-items: baseline;
-	padding: 0.85rem 0;
+	align-content: center;
+	box-sizing: border-box;
+	min-height: 3.9rem;
+	padding: 0.6rem 0;
 }
 
 /* Fills the height the neighbouring card dictates, spreading the rows instead
@@ -298,6 +305,15 @@
 .wrtbox-mono {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: 0.82rem;
+}
+
+/* Interception mode is the one value meant to be read at a glance, so it gets
+ * weight and a monospace face rather than another pale chip. */
+.wrtbox-mode {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.9rem;
+	font-weight: 600;
+	letter-spacing: 0.01em;
 }
 
 /* ---------- Buttons ---------- */
@@ -509,8 +525,15 @@
 
 .wrtbox-actions .cbi-button {
 	flex: 0 0 auto;
+	min-width: 5.6rem;
 	height: 2.2rem;
 	padding: 0 0.9rem;
+}
+
+/* Busy buttons keep their label and therefore their width; the inset ring is
+ * the only thing that changes. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button.is-busy {
+	box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.4);
 }
 
 /* ---------- Sections, tables and rows ---------- */
@@ -760,13 +783,7 @@
 	background: none;
 }
 
-/* ---------- Core version panel ---------- */
-
-.wrtbox-core-panel {
-	display: flex;
-	flex-direction: column;
-	gap: 0.85rem;
-}
+/* ---------- Core card: the same rows as the service card ---------- */
 
 .wrtbox-core-head-tools {
 	display: flex;
@@ -775,180 +792,113 @@
 	gap: 0.55rem;
 }
 
-.wrtbox-version-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.75rem;
-}
-
-.wrtbox-version-card {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-	padding: 0.75rem 0.9rem;
-	border: 1px solid var(--wrtbox-line-soft);
-	border-radius: var(--wrtbox-radius-sm);
-	background: var(--wrtbox-surface-strong);
-}
-
-.wrtbox-version-card.is-latest {
-	border-color: var(--wrtbox-line);
-	background: var(--wrtbox-accent-soft);
-}
-
-.wrtbox-version-label {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	color: var(--wrtbox-muted);
-	font-size: 0.78rem;
-}
-
-.wrtbox-version-value {
-	margin-top: 0.3rem;
-	font-size: 0.98rem;
+/* Versions are data, so they keep the value size of the left card and only
+ * take the monospace face; the build line under them stays quiet. */
+.wrtbox-version {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.88rem;
 	font-weight: 600;
-	line-height: 1.4;
-	word-break: break-all;
+	letter-spacing: 0.01em;
+	line-height: 1.45;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-.wrtbox-version-sub {
-	margin-top: 0.28rem;
+/* One line, ellipsis, never wraps: the row has to keep the same height whether
+ * it reads "not checked yet" or a 60-character asset name. */
+.wrtbox-kv-sub {
+	margin-top: 0.12rem;
 	color: var(--wrtbox-muted);
 	font-size: 0.76rem;
-	line-height: 1.5;
-	word-break: break-word;
+	line-height: 1.45;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-.wrtbox-core-note {
-	color: var(--wrtbox-muted);
-	font-size: 0.8rem;
-}
-
-.wrtbox-core-note.is-error {
-	color: var(--wrtbox-danger);
-}
-
-.wrtbox-core-progress {
-	display: flex;
-	flex-direction: column;
-	gap: 0.35rem;
-	color: var(--wrtbox-muted);
-	font-size: 0.78rem;
-}
-
-.wrtbox-core-progress progress {
-	width: 100%;
-	height: 0.4rem;
-	border-radius: 999px;
-	accent-color: var(--wrtbox-accent);
-}
-
-/* Two settings tiles of equal width: title + current value on the left,
- * the switch on the right. */
-.wrtbox-core-options {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.6rem;
-}
-
-.wrtbox-option {
+/* Switch rows keep the value text on the same left edge as every other row and
+ * push the control to the right edge of the column. */
+.wrtbox-kv-inline {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem;
-	min-width: 0;
-	padding: 0.55rem 0.75rem;
-	border: 1px solid var(--wrtbox-line-soft);
-	border-radius: var(--wrtbox-radius-sm);
-	background: var(--wrtbox-surface);
+}
+
+.wrtbox-kv-note {
+	color: var(--wrtbox-muted);
+	font-size: 0.88rem;
+	line-height: 1.5;
+}
+
+.wrtbox-kv-toggle {
+	align-items: center;
 	cursor: pointer;
 	user-select: none;
 }
 
-.wrtbox-option:hover {
-	border-color: var(--wrtbox-line);
+/* One row, two short key/value pairs side by side: the second label starts on
+ * the same column rhythm as the first, so the pair reads as two columns and
+ * the rows above and below still line up. */
+.wrtbox-kv.is-split {
+	grid-template-columns: minmax(5.5rem, 7.5rem) minmax(0, 1fr) minmax(5.5rem, 7.5rem) minmax(0, 1fr);
 }
 
-.wrtbox-option-text {
-	display: flex;
-	flex-direction: column;
-	gap: 0.12rem;
-	min-width: 0;
+.wrtbox-kv.is-split > .wrtbox-kv-label.is-second {
+	border-left: 1px solid var(--wrtbox-line-soft);
+	padding-left: 0.9rem;
 }
 
-.wrtbox-option-title {
-	font-size: 0.82rem;
-	line-height: 1.3;
-}
-
-.wrtbox-option-state {
-	color: var(--wrtbox-muted);
-	font-size: 0.75rem;
-	line-height: 1.3;
-}
-
-.wrtbox-option input[type='checkbox'] {
+.wrtbox-kv-toggle input[type='checkbox'] {
 	flex: 0 0 auto;
-	width: 1.05rem;
-	height: 1.05rem;
+	width: 1.02rem;
+	height: 1.02rem;
 	margin: 0;
 	accent-color: var(--wrtbox-accent-solid);
 	cursor: pointer;
 }
 
-.wrtbox-option input[type='checkbox']:disabled {
+.wrtbox-kv-toggle input[type='checkbox']:disabled {
 	cursor: not-allowed;
 	opacity: 0.55;
 }
 
-.wrtbox-field-inline {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.4rem;
-	color: var(--wrtbox-muted);
-	font-size: 0.8rem;
-	white-space: nowrap;
-}
-
-.wrtbox-field-label {
-	font-size: 0.8rem;
-	white-space: nowrap;
-}
-
-.wrtbox-field-inline select {
-	max-width: 9rem;
-	padding: 0.15rem 0.3rem;
-	font-size: 0.8rem;
-}
-
-.wrtbox-core-footer {
+/* Activity line under "Current Version": the download progress takes the place
+ * of the build line, in the same line box, so the row keeps its height. */
+.wrtbox-row-activity {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.6rem 1rem;
-	padding-top: 0.8rem;
-	border-top: 1px solid var(--wrtbox-line-soft);
-}
-
-.wrtbox-core-footer .wrtbox-actions {
-	margin-top: 0;
-}
-
-.wrtbox-core-path {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 0.35rem;
+	gap: 0.5rem;
+	margin-top: 0.12rem;
 	min-width: 0;
 	color: var(--wrtbox-muted);
-	font-size: 0.72rem;
+	font-size: 0.76rem;
+	line-height: 1.45;
 }
 
-.wrtbox-core-path code {
-	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	word-break: break-all;
+.wrtbox-row-activity.is-error {
+	color: var(--wrtbox-danger);
+}
+
+.wrtbox-row-activity progress {
+	flex: 0 1 7rem;
+	width: auto;
+	min-width: 2.5rem;
+	height: 0.3rem;
+}
+
+.wrtbox-row-activity-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Footer with nothing on its left: the actions still hug the right edge. */
+.wrtbox-card-foot.is-actions-only {
+	justify-content: flex-end;
 }
 
 /* ---------- Modal dialogs ---------- */
@@ -1127,14 +1077,20 @@
 		justify-content: flex-start;
 	}
 
-	.wrtbox-version-grid,
-	.wrtbox-core-options {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
 	.wrtbox-kv {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.15rem;
+	}
+
+	/* Stacked rows: the shared row becomes label/value/label/value again. */
+	.wrtbox-kv.is-split {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.wrtbox-kv.is-split > .wrtbox-kv-label.is-second {
+		border-left: 0;
+		padding-top: 0.35rem;
+		padding-left: 0;
 	}
 
 	.wrtbox-profile-actions {

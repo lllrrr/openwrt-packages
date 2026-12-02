@@ -639,7 +639,7 @@ return view.extend({
 				_('View recent OxiDNS entries from OpenWrt logread. Use the filters to narrow down entries by keyword, plugin, query type or response code.')),
 			E('h3', { 'id': 'upstream-probe' }, _('Upstream probe')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Read every forward upstream from config.yaml and query it directly. UDP and TCP show answers, TTL and latency; encrypted upstreams are listed with a reason when they cannot be probed locally.')),
+				_('Read every forward upstream from config.yaml and query it directly. UDP, TCP, DoT and DoH show answers, TTL and latency; DoQ and DoH3 are probed by the OxiDNS core itself, which reports the verdict, answer count and latency.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', {
 					'class': 'cbi-button-row',

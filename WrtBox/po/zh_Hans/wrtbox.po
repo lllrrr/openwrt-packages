@@ -21,9 +21,6 @@ msgstr "状态"
 msgid "Service"
 msgstr "服务"
 
-msgid "Service Status"
-msgstr "服务状态"
-
 msgid "Core"
 msgstr "内核"
 
@@ -32,6 +29,9 @@ msgstr "内核版本"
 
 msgid "Profile"
 msgstr "配置文件"
+
+msgid "Runtime Mode"
+msgstr "运行模式"
 
 msgid "Inbounds"
 msgstr "入站模式"

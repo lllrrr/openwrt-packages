@@ -5462,7 +5462,14 @@ emit_credentials_clear() {
 # ===== Upstream DNS probe =====
 config_upstreams() {
 	[ -r "$CONFIG_PATH" ] || return 1
+	# Each entry under `upstreams:` may open with any of its keys. The
+	# documented form for a named upstream is `- tag: ...` followed by
+	# `addr:`, and the earlier parser only recognised `- addr:` -- so every
+	# named upstream (the whole CN/abroad groups) was dropped and the probe
+	# listed just the untagged leftovers such as forward_internal, i.e. the
+	# LAN resolver. Track the dash indent instead of the first key.
 	awk '
+	function indent(s,   i) { i = 0; while (substr(s, i + 1, 1) == " ") i++; return i }
 	function clean(s) {
 		sub(/^[[:space:]]*(-[[:space:]]*)?(addr:|bootstrap:|tag:|type:)[[:space:]]*/, "", s)
 		sub(/[[:space:]]*(#.*)?$/, "", s)
@@ -5470,23 +5477,53 @@ config_upstreams() {
 		gsub(/^\047/, "", s); gsub(/\047$/, "", s)
 		return s
 	}
+	# Value of `key:` on one line, for `- key: v`, quoted values and flow
+	# style ("- { tag: x, addr: y }"). A bare index() would also match
+	# `dial_addr:`, hence the leading boundary.
+	function kv(s, key,   v) {
+		if (!match(s, "(^|[^A-Za-z0-9_-])" key ":")) return ""
+		v = substr(s, RSTART + RLENGTH)
+		sub(/[[:space:]]*[,}].*$/, "", v)
+		sub(/^[[:space:]]+/, "", v)
+		return clean(v)
+	}
 	/^[^[:space:]#][^:]*:/ {
-		top = $0; sub(/:.*/, "", top); second = "";
-		tag = ""; type = ""; in_args = 0; in_up = 0; cur = 0; next
+		top = $0; sub(/:.*/, "", top)
+		tag = ""; in_args = 0; in_up = 0; cur = 0; pin = -1; uin = -1
+		next
 	}
 	top != "plugins" { next }
-	/^[[:space:]]*-[[:space:]]+tag:/ { tag = clean($0); type = ""; in_args = 0; in_up = 0; cur = 0; next }
-	/^[[:space:]]+type:/ { type = clean($0); next }
-	/^[[:space:]]+args:/ { in_args = 1; next }
-	in_args && /^[[:space:]]+upstreams:/ { in_up = 1; next }
-	in_up && /^[[:space:]]*-[[:space:]]*addr:/ {
-		n++; tags[n] = tag; addrs[n] = clean($0); boots[n] = ""; cur = n; next
+	/^[[:space:]]*#/ { next }
+	/^[[:space:]]*-([[:space:]]|$)/ {
+		ind = indent($0)
+		if (in_up && (uin < 0 || ind >= uin)) {
+			if (uin < 0) uin = ind
+			n++; cur = n; ptag[n] = tag; utag[n] = ""
+			addrs[n] = ""; boots[n] = ""
+			utag[cur] = kv($0, "tag")
+			addrs[cur] = kv($0, "addr")
+			boots[cur] = kv($0, "bootstrap")
+			next
+		}
+		# Anything at the plugin indent starts a new plugin; deeper dashes
+		# belong to its args (sequence steps, file lists, ...).
+		tag = kv($0, "tag"); in_args = 0; in_up = 0; cur = 0
+		pin = ind; uin = -1
+		next
 	}
-	in_up && cur > 0 && /^[[:space:]]+bootstrap:/ { boots[cur] = clean($0) }
+	in_up && cur > 0 {
+		if (match($0, /^[[:space:]]*addr:/)) { addrs[cur] = kv($0, "addr"); next }
+		if (match($0, /^[[:space:]]*bootstrap:/)) { boots[cur] = kv($0, "bootstrap"); next }
+		if (match($0, /^[[:space:]]*tag:/)) { utag[cur] = kv($0, "tag"); next }
+		next
+	}
+	/^[[:space:]]*args:/ { in_args = 1; next }
+	in_args && /^[[:space:]]*upstreams:/ { in_up = 1; uin = -1; next }
 	END {
 		for (i = 1; i <= n; i++)
 			if (addrs[i] != "")
-				print tags[i] "\t" addrs[i] "\t" boots[i]
+				print ((utag[i] != "") ? ptag[i] "/" utag[i] : ptag[i]) \
+					"\t" addrs[i] "\t" boots[i]
 	}
 	' "$CONFIG_PATH"
 }
@@ -5499,6 +5536,8 @@ parse_upstream_addr() {
 		tls://*) pa_scheme="tls"; pa_rest="${pa_addr#tls://}" ;;
 		http://*) pa_scheme="http"; pa_rest="${pa_addr#http://}" ;;
 		https://*) pa_scheme="https"; pa_rest="${pa_addr#https://}" ;;
+		quic://*) pa_scheme="quic"; pa_rest="${pa_addr#quic://}" ;;
+		h3://*) pa_scheme="h3"; pa_rest="${pa_addr#h3://}" ;;
 		socks5://*) pa_scheme="socks5"; pa_rest="${pa_addr#socks5://}" ;;
 		socks5h://*) pa_scheme="socks5"; pa_rest="${pa_addr#socks5h://}" ;;
 		*) pa_scheme="udp"; pa_rest="$pa_addr" ;;
@@ -5527,6 +5566,203 @@ parse_upstream_addr() {
 	printf '%s\t%s\t%s\n' "$pa_scheme" "$pa_host" "$pa_port"
 }
 
+# The core speaks every transport that can appear in config.yaml and probes it
+# through the same stack that carries real traffic: same TLS/QUIC client, same
+# per-upstream `bootstrap`, same outbound profile. dig cannot: BIND has no QUIC
+# client at all and only learned DoH in 9.18 (needs --enable-doh). So DoQ/DoH3
+# are probed by the core, and a dig failure that may be a client limitation
+# rather than a dead upstream is re-checked by it as well.
+core_probe_bin() {
+	if [ -x "$OXIDNS_BIN" ]; then
+		printf '%s\n' "$OXIDNS_BIN"
+		return 0
+	fi
+	if [ -x "$PERSIST_BIN" ]; then
+		printf '%s\n' "$PERSIST_BIN"
+		return 0
+	fi
+	return 1
+}
+
+# One field out of the core's --json report. jsonfilter prints the raw value
+# with no quotes, so absent and null fields have to become "" here -- a literal
+# "null" would otherwise be rendered as a TTL or a latency.
+probe_json_field() {
+	[ -s "$1" ] || return 0
+	command -v jsonfilter >/dev/null 2>&1 || return 0
+	pj_value="$(jsonfilter -i "$1" -e "$2" 2>/dev/null | head -n 1)"
+	case "$pj_value" in
+		null|'') return 0 ;;
+	esac
+	printf '%s\n' "$pj_value"
+}
+
+# Probe one upstream with the core itself.
+# Sets cp_status (ok|error), cp_rcode, cp_count, cp_ms, cp_ip and cp_detail.
+# Returns 0 when the probe ran (whatever it concluded), 2 when no core binary is
+# installed, 3 when the installed core predates the `probe` subcommand
+# (OxiDNS 1.7.1) and 1 on a local failure such as a missing temporary file.
+core_probe_upstream() {
+	cp_addr="$1"
+	cp_boot="$2"
+	cp_qname="$3"
+	cp_qtype="$4"
+	cp_status="error"
+	cp_rcode=""
+	cp_count=""
+	cp_ms=""
+	cp_ip=""
+	cp_detail=""
+	cp_bin="$(core_probe_bin)" || return 2
+	if ! command -v jsonfilter >/dev/null 2>&1; then
+		cp_detail="jsonfilter is not installed"
+		return 1
+	fi
+	cp_tmp="$(mktemp "$TMP_ROOT/oxidns-core-probe.XXXXXX" 2>/dev/null)" || {
+		cp_detail="cannot create a temporary file"
+		return 1
+	}
+	# --bootstrap takes a literal ip[:port] and refuses anything else, while
+	# configs in the wild carry "223.5.5.5", "223.5.5.5:53" and, in older
+	# files, a full URL. Normalise what can be normalised and let the system
+	# resolver handle the rest instead of failing the whole probe.
+	case "$cp_boot" in
+		'') cp_bs="" ;;
+		*://*) cp_bs="" ;;
+		\[*\]:*) cp_bs="$cp_boot" ;;
+		*:*:*) cp_bs="" ;;
+		*:*) cp_bs="$cp_boot" ;;
+		*) cp_bs="$cp_boot:53" ;;
+	esac
+	set -- probe upstream "$cp_addr" \
+		--qname "$cp_qname" --qtype "$cp_qtype" \
+		--timeout 2s --serial-samples 1 \
+		--pipeline-concurrency 1 --pipeline-rounds 1 --json
+	if [ -n "$cp_bs" ]; then
+		set -- "$@" --bootstrap "$cp_bs"
+	fi
+	if "$cp_bin" "$@" >"$cp_tmp" 2>"$cp_tmp.err"; then
+		cp_rc=0
+	else
+		cp_rc=$?
+	fi
+	cp_verdict="$(probe_json_field "$cp_tmp" '@.serial.verdict')"
+	if [ "$cp_rc" -ne 0 ] && [ -z "$cp_verdict" ]; then
+		cp_msg="$(tr -d '\r' <"$cp_tmp.err" 2>/dev/null |
+			grep -m1 -v '^[[:space:]]*$' | cut -c1-200)"
+		case "$cp_msg" in
+			*'unrecognized subcommand'*|*'unexpected argument'*)
+				rm -f "$cp_tmp" "$cp_tmp.err" 2>/dev/null || true
+				return 3
+				;;
+			# 1.7.1 panics (divide by zero) when the upstream host cannot be
+			# resolved, so a crash must not be reported as a dead upstream.
+			*panicked*)
+				cp_detail="the core probe crashed while resolving the upstream host"
+				;;
+			*)
+				cp_detail="${cp_msg:-the core probe failed}"
+				;;
+		esac
+		rm -f "$cp_tmp" "$cp_tmp.err" 2>/dev/null || true
+		return 0
+	fi
+	cp_rcode="$(probe_json_field "$cp_tmp" '@.serial.results[0].rcode')"
+	cp_count="$(probe_json_field "$cp_tmp" '@.serial.results[0].answer_count')"
+	cp_ms="$(probe_json_field "$cp_tmp" '@.serial.average_latency_ms')"
+	cp_ip="$(probe_json_field "$cp_tmp" '@.target.resolved_ip')"
+	cp_msg="$(probe_json_field "$cp_tmp" '@.serial.results[0].error')"
+	cp_reserr="$(probe_json_field "$cp_tmp" '@.target.resolution_error')"
+	rm -f "$cp_tmp" "$cp_tmp.err" 2>/dev/null || true
+	case "$cp_ms" in ''|*[!0-9]*) cp_ms="" ;; esac
+	case "$cp_count" in ''|*[!0-9]*) cp_count="" ;; esac
+	if [ "$cp_verdict" = "reachable" ]; then
+		cp_status="ok"
+		cp_detail="core probe: ${cp_count:-?} answer(s)"
+		if [ -n "$cp_ip" ]; then
+			cp_detail="$cp_detail via $cp_ip"
+		fi
+		cp_detail="$cp_detail (counts only)"
+	else
+		cp_status="error"
+		if [ -n "$cp_msg" ]; then
+			cp_detail="$cp_msg"
+		elif [ -n "$cp_reserr" ]; then
+			cp_detail="cannot resolve the upstream host: $cp_reserr"
+		else
+			cp_detail="the core probe returned no parsable verdict"
+		fi
+	fi
+	return 0
+}
+
+# Probe an upstream with dig. Sets dp_status (ok|error|unsupported|missing) and
+# dp_out, the diagnostic output the answer/TTL/latency columns are read from.
+dig_probe() {
+	dp_scheme="$1"
+	dp_host="$2"
+	dp_port="$3"
+	dp_addr="$4"
+	dp_qname="$5"
+	dp_qtype="$6"
+	dp_status="ok"
+	dp_out=""
+	if ! command -v dig >/dev/null 2>&1; then
+		dp_status="missing"
+		return 0
+	fi
+	case "$dp_scheme" in
+		https)
+			# +https=<path> (BIND >= 9.18 built with --enable-doh). The path
+			# is part of the endpoint, so it comes from the configured URL;
+			# a query string only ever carries the GET-encoded message.
+			dp_path="/dns-query"
+			dp_rest="${dp_addr#https://}"
+			case "$dp_rest" in
+				*/*) dp_path="/${dp_rest#*/}" ;;
+			esac
+			dp_path="${dp_path%%\?*}"
+			[ -n "$dp_path" ] || dp_path="/dns-query"
+			if dp_out="$(dig +https="$dp_path" "@$dp_host" -p "$dp_port" \
+				"$dp_qname" "$dp_qtype" +time=2 +tries=1 \
+				+comments +answer +stats 2>&1)"; then
+				dp_status="ok"
+			else
+				dp_status="error"
+			fi
+			case "$dp_out" in
+				*'unrecognized option'*|*'Bad option'*|*'invalid option'*|*'unknown option'*)
+					dp_status="unsupported" ;;
+			esac
+			;;
+		tls|tcp)
+			dp_flag="+tls"
+			[ "$dp_scheme" = "tcp" ] && dp_flag="+tcp"
+			if dp_out="$(dig "@$dp_host" -p "$dp_port" "$dp_flag" \
+				"$dp_qname" "$dp_qtype" +time=2 +tries=1 \
+				+comments +answer +stats 2>&1)"; then
+				dp_status="ok"
+			else
+				dp_status="error"
+			fi
+			case "$dp_out" in
+				*'unrecognized option'*|*'illegal option'*|*'Bad option'*|*'unknown option'*)
+					dp_status="unsupported" ;;
+			esac
+			;;
+		*)
+			if dp_out="$(dig "@$dp_host" -p "$dp_port" \
+				"$dp_qname" "$dp_qtype" +time=2 +tries=1 \
+				+comments +answer +stats 2>&1)"; then
+				dp_status="ok"
+			else
+				dp_status="error"
+			fi
+			;;
+	esac
+	return 0
+}
+
 probe_upstream_one() {
 	pu_tag="$1"
 	pu_addr="$2"
@@ -5542,6 +5778,11 @@ probe_upstream_one() {
 	pu_scheme=""
 	pu_host=""
 	pu_port=""
+	pu_via=""
+	pu_dp_status=""
+	pu_dp_out=""
+	pu_core_rc=2
+	pu_use_core=0
 
 	pu_parsed="$(parse_upstream_addr "$pu_addr" || true)"
 	if [ -n "$pu_parsed" ]; then
@@ -5551,49 +5792,117 @@ probe_upstream_one() {
 	fi
 
 	case "$pu_scheme" in
-		udp|tcp)
-			if ! command -v dig >/dev/null 2>&1; then
-				pu_status="unsupported"
-				pu_detail="dig is not installed"
-			elif [ "$pu_scheme" = "tcp" ]; then
-				pu_out="$(dig "@$pu_host" -p "$pu_port" +tcp "$pu_qname" "$pu_qtype" +time=2 +tries=1 +comments +answer +stats 2>&1)" || pu_status="error"
-			else
-				pu_out="$(dig "@$pu_host" -p "$pu_port" "$pu_qname" "$pu_qtype" +time=2 +tries=1 +comments +answer +stats 2>&1)" || pu_status="error"
-			fi
+		udp|tcp|tls|https)
+			dig_probe "$pu_scheme" "$pu_host" "$pu_port" "$pu_addr" \
+				"$pu_qname" "$pu_qtype"
+			pu_dp_status="$dp_status"
+			pu_dp_out="$dp_out"
+			case "$pu_dp_status" in
+				ok) pu_via="dig" ;;
+				unsupported|missing)
+					pu_via=""
+					pu_use_core=1
+					;;
+				*)
+					pu_via="dig"
+					# A literal address that failed is a real failure: the
+					# core would only time out on the same socket. A hostname
+					# is different -- dig resolves it through the router's own
+					# resolver and cannot use the per-upstream bootstrap or the
+					# core's outbound profile, so its verdict is suspect.
+					pu_host_is_literal=0
+					case "$pu_host" in
+						*:*) pu_host_is_literal=1 ;;
+						*[!0-9.]*) pu_host_is_literal=0 ;;
+						*) pu_host_is_literal=1 ;;
+					esac
+					case "$pu_dp_out" in
+						*"couldn't get address"*) pu_via=""; pu_use_core=1 ;;
+					esac
+					case "$pu_scheme" in
+						tls|https)
+							if [ "$pu_host_is_literal" = "0" ]; then
+								pu_via=""
+								pu_use_core=1
+							fi
+							;;
+					esac
+					;;
+			esac
 			;;
-		tls)
-			if ! command -v dig >/dev/null 2>&1; then
-				pu_status="unsupported"
-				pu_detail="dig is not installed"
-			else
-				pu_out="$(dig "@$pu_host" -p "$pu_port" +tls "$pu_qname" "$pu_qtype" +time=2 +tries=1 +comments +answer +stats 2>&1)" || pu_status="error"
-				case "$pu_out" in
-					*unrecognized\ option*|*illegal\ option*) pu_status="unsupported" ;;
-				esac
-			fi
-			;;
-		'')
-			pu_status="unsupported"
-			pu_detail="upstream address could not be parsed"
-			;;
-		*)
-			pu_status="unsupported"
-			pu_detail="direct probing is not available for $pu_scheme upstreams"
+		quic|h3)
+			pu_use_core=1
 			;;
 	esac
 
-	if [ "$pu_status" = "ok" ] || [ "$pu_status" = "error" ]; then
-		pu_rcode="$(printf '%s\n' "${pu_out:-}" | awk '/status:/ { for (i = 1; i <= NF; i++) if ($i == "status:") { v = $(i+1); sub(/,$/, "", v); print v; exit } }')"
-		pu_ms="$(printf '%s\n' "${pu_out:-}" | awk '/Query time:/ { print $4; exit }')"
-		pu_answer="$(printf '%s\n' "${pu_out:-}" | awk -v qt="$pu_qtype" '$4 == qt { print $5; exit }')"
-		pu_ttl="$(printf '%s\n' "${pu_out:-}" | awk -v qt="$pu_qtype" '$4 == qt { print $2; exit }')"
+	if [ "$pu_use_core" = "1" ]; then
+		pu_core_rc=0
+		core_probe_upstream "$pu_addr" "$pu_boot" "$pu_qname" "$pu_qtype" || pu_core_rc=$?
+		if [ "$pu_core_rc" = "0" ]; then
+			pu_via="core"
+			pu_status="$cp_status"
+			pu_rcode="$cp_rcode"
+			pu_ms="$cp_ms"
+			pu_detail="$cp_detail"
+			if [ "$pu_status" = "ok" ] && [ "$pu_dp_status" = "error" ]; then
+				# Never hide the disagreement: the core reached an upstream
+				# that dig could not, so say why dig gave up.
+				pu_dig_reason="$(printf '%s\n' "$pu_dp_out" |
+					grep -m1 -v '^[[:space:]]*$' | cut -c1-120)"
+				pu_detail="$pu_detail; dig said: ${pu_dig_reason:-failed}"
+			fi
+		fi
+	fi
+
+	# The core could not run at all (not installed, too old, no temporary file).
+	# A verdict dig did reach is still worth more than "unsupported".
+	if [ -z "$pu_via" ]; then
+		case "$pu_dp_status" in
+			ok|error) pu_via="dig" ;;
+		esac
+	fi
+
+	if [ -z "$pu_via" ]; then
+		pu_status="unsupported"
+		case "$pu_scheme" in
+			'')
+				pu_detail="upstream address could not be parsed"
+				;;
+			socks5)
+				pu_detail="socks5:// entries are proxy settings, not DNS endpoints"
+				;;
+			http)
+				pu_detail="the core only accepts https:// for DoH, so http:// cannot be probed"
+				;;
+			*)
+				case "$pu_core_rc" in
+					2)
+						pu_detail="dig cannot probe $pu_scheme and the core is not installed"
+						;;
+					3)
+						pu_detail="dig cannot probe $pu_scheme and the installed core has no probe command (OxiDNS 1.7.1 or newer is required)"
+						;;
+					*)
+						pu_detail="${cp_detail:-dig cannot probe $pu_scheme upstreams}"
+						;;
+				esac
+				;;
+		esac
+	elif [ "$pu_via" = "dig" ]; then
+		if [ "$pu_dp_status" = "error" ]; then
+			pu_status="error"
+		fi
+		pu_rcode="$(printf '%s\n' "$pu_dp_out" | awk '/status:/ { for (i = 1; i <= NF; i++) if ($i == "status:") { v = $(i+1); sub(/,$/, "", v); print v; exit } }')"
+		pu_ms="$(printf '%s\n' "$pu_dp_out" | awk '/Query time:/ { print $4; exit }')"
+		pu_answer="$(printf '%s\n' "$pu_dp_out" | awk -v qt="$pu_qtype" '$4 == qt { print $5; exit }')"
+		pu_ttl="$(printf '%s\n' "$pu_dp_out" | awk -v qt="$pu_qtype" '$4 == qt { print $2; exit }')"
 		case "$pu_ms" in ''|*[!0-9]*) pu_ms="" ;; esac
 		case "$pu_ttl" in ''|*[!0-9]*) pu_ttl="" ;; esac
 		if [ "$pu_status" = "ok" ] && [ -z "$pu_rcode" ]; then
 			pu_status="error"
 		fi
 		if [ "$pu_status" = "error" ]; then
-			pu_detail="$(printf '%s\n' "${pu_out:-}" | tr '\n' ' ' | cut -c1-200)"
+			pu_detail="$(printf '%s\n' "$pu_dp_out" | tr '\n' ' ' | cut -c1-200)"
 		fi
 	fi
 

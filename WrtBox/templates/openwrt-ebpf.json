@@ -1,0 +1,254 @@
+{
+  "$schema": "https://cdn.jsdmirror.com/gh/reF1nd/sing-box@reF1nd-testing/docs/schema.json",
+  "providers": [
+    {
+      "type": "remote",
+      "tag": "sub",
+      "health_check": {
+        "enabled": true,
+        "url": "https://www.gstatic.com/generate_204",
+        "interval": "2m",
+        "timeout": "3s"
+      },
+      "url": "https://example.com/your-subscription.json",
+      "path": "/etc/sing-box/providers/sub.json",
+      "exclude": "官网|剩余|流量|套餐|免费|订阅|全球直连|到期时间|\\d+(?:\\.\\d+)?\\s*GB|Expire Date|Traffic|ExpireDate",
+      "http_client": "下载",
+      "update_interval": "1h"
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "默认",
+      "outbounds": [
+        "自动",
+        "手动"
+      ],
+      "interrupt_exist_connections": false
+    },
+    {
+      "type": "selector",
+      "tag": "手动",
+      "providers": [
+        "sub"
+      ],
+      "interrupt_exist_connections": false
+    },
+    {
+      "type": "urltest",
+      "tag": "自动",
+      "providers": [
+        "sub"
+      ],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "1m",
+      "tolerance": 0,
+      "idle_timeout": "5m",
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "direct",
+      "tag": "直连",
+      "domain_resolver": {
+        "server": "本地DNS"
+      }
+    }
+  ],
+  "http_clients": [
+    {
+      "tag": "下载",
+      "detour": "直连"
+    }
+  ],
+  "log": {
+    "disabled": false,
+    "level": "info",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "本地DNS",
+        "server": "223.5.5.5",
+        "detour": "直连"
+      },
+      {
+        "type": "https",
+        "tag": "远程DNS",
+        "server": "8.8.8.8",
+        "path": "/dns-query",
+        "detour": "默认"
+      }
+    ],
+    "rules": [
+      {
+        "rule_set": [
+          "私网域名"
+        ],
+        "action": "route",
+        "server": "本地DNS"
+      },
+      {
+        "rule_set": [
+          "国内域名"
+        ],
+        "action": "route",
+        "server": "本地DNS"
+      }
+    ],
+    "final": "远程DNS",
+    "strategy": "prefer_ipv4",
+    "cache_capacity": 8192,
+    "optimistic": {
+      "enabled": true
+    }
+  },
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "DNS 入站",
+      "listen": "127.0.0.1",
+      "listen_port": 1053,
+      "network": "udp"
+    },
+    {
+      "type": "mixed",
+      "tag": "混合入站",
+      "listen": "0.0.0.0",
+      "listen_port": 7890
+    },
+    {
+      "type": "ebpf",
+      "tag": "eBPF 入站",
+      "udp_timeout": "5m",
+      "local": {
+        "enabled": true,
+        "data_plane": "cgroup",
+        "dns_mode": "respect_policy",
+        "ipv6": true,
+        "bypass_private_address": true
+      },
+      "shared": {
+        "enabled": true,
+        "data_plane": "packet_rewrite",
+        "interface": [
+          "br-lan"
+        ],
+        "default_interface": true,
+        "dns_mode": "off",
+        "ipv6": true,
+        "bypass_private_address": true
+      }
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": [
+          "eBPF 入站"
+        ],
+        "action": "sniff"
+      },
+      {
+        "inbound": [
+          "DNS 入站"
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "type": "logical",
+        "mode": "or",
+        "rules": [
+          {
+            "port": 53
+          },
+          {
+            "protocol": "dns"
+          }
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "ip_is_private": true,
+        "action": "route",
+        "outbound": "直连"
+      },
+      {
+        "network": "icmp",
+        "action": "route",
+        "outbound": "直连"
+      },
+      {
+        "rule_set": [
+          "国内域名"
+        ],
+        "action": "route",
+        "outbound": "直连"
+      },
+      {
+        "rule_set": [
+          "国内 IP"
+        ],
+        "action": "route",
+        "outbound": "直连"
+      }
+    ],
+    "rule_set": [
+      {
+        "type": "remote",
+        "tag": "私网域名",
+        "format": "binary",
+        "url": "https://cdn.jsdmirror.com/gh/SagerNet/sing-geosite@rule-set/geosite-private.srs",
+        "http_client": "下载",
+        "update_interval": "1d"
+      },
+      {
+        "type": "remote",
+        "tag": "国内域名",
+        "format": "binary",
+        "url": "https://cdn.jsdmirror.com/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs",
+        "http_client": "下载",
+        "update_interval": "1d"
+      },
+      {
+        "type": "remote",
+        "tag": "国内 IP",
+        "format": "binary",
+        "url": "https://cdn.jsdmirror.com/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs",
+        "http_client": "下载",
+        "update_interval": "1d"
+      }
+    ],
+    "final": "默认",
+    "default_http_client": "下载",
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "本地DNS"
+    }
+  },
+  "services": [
+    {
+      "type": "api",
+      "tag": "API 服务",
+      "listen": "0.0.0.0",
+      "listen_port": 9191,
+      "dashboard": {
+        "enabled": true,
+        "path": "dashboard",
+        "download_url": "https://gh-proxy.com/https://github.com/SagerNet/sing-box-dashboard/archive/refs/heads/gh-pages.zip",
+        "http_client": "下载",
+        "update_interval": "1d"
+      }
+    }
+  ],
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "/etc/sing-box/cache.db",
+      "cache_id": "default",
+      "store_dns": true
+    }
+  }
+}

@@ -674,7 +674,7 @@ msgstr ""
 msgid "RCode"
 msgstr ""
 
-msgid "Read every forward upstream from config.yaml and query it directly. UDP and TCP show answers, TTL and latency; encrypted upstreams are listed with a reason when they cannot be probed locally."
+msgid "Read every forward upstream from config.yaml and query it directly. UDP, TCP, DoT and DoH show answers, TTL and latency; DoQ and DoH3 are probed by the OxiDNS core itself, which reports the verdict, answer count and latency."
 msgstr ""
 
 msgid "Read the port from config.yaml automatically"

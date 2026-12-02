@@ -36,7 +36,7 @@
 | `Data & Updates` | 内核 | 安装、上传、升级、修复或移除内核 |
 | `Data & Updates` | 规则基线 | 规则基线状态、检查更新、一键更新 |
 | `Data & Updates` | Geo 数据 | geoip.dat / geosite.dat 状态、下载地址、目录、在线更新 |
-| `Logs` | — | 过滤和刷新日志，探测全部上游的应答 / TTL / 耗时 |
+| `Logs` | — | 过滤和刷新日志，探测全部上游（含 DoQ/DoH3）的应答 / TTL / 耗时 |
 
 子标签采用懒渲染：只有首次切到该标签时才构建界面，避免编辑器在隐藏面板里量到零宽度；切走的标签会停止轮询，再次进入时恢复。
 
@@ -82,7 +82,7 @@
    启动时若凭据文件缺失、权限不安全或只剩账号/密码中的一项，`/etc/init.d/oxidns` 会自动生成一对新凭据再启动核心；随后到 `Settings -> API credentials -> View credentials` 查看。自动生成覆盖 “完全缺失” 和 “半套文件”，但不会覆盖任何完整且权限安全的凭据对。
 4. 打开 `Overview`，启动服务并启用开机自启；页面上的 `Diagnostics` 可直达上游探测和凭据管理。
 5. 打开 `Configuration -> 预热` 子标签，确认目标地址与 `config.yaml` 中的监听一致，点 `Run now` 立即预热。
-6. 打开 `Logs -> Upstream probe`，从 `config.yaml` 读取全部上游并直接查询，查看应答、TTL、耗时与不可探测原因。
+6. 打开 `Logs -> Upstream probe`，从 `config.yaml` 读取全部上游并直接查询：UDP/TCP/DoT/DoH 由 `dig` 取回应答、TTL 与耗时，DoQ/DoH3 交给核心自身的 `oxidns probe upstream`（返回结论、应答数量与耗时）。`dig` 失败时会再用核心复核一次，避免把“本机解析不到上游主机名”误报成上游故障。
 
 > Basic Auth 用 Base64 传输凭据，不是加密。管理 API 应只监听回环地址；如需远程访问，请启用 TLS 或通过 VPN 暴露。
 

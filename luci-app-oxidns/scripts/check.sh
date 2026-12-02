@@ -203,6 +203,349 @@ grep -q ',"ttl":' root/usr/libexec/rpcd/luci.oxidns
 grep -q '"upstream_probe"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q 'upstream-probe' htdocs/luci-static/resources/view/oxidns/logs.js
 grep -q 'upstream-probe' htdocs/luci-static/resources/view/oxidns/parts/overview.js
+# [Upstream probe parser] Every entry under `upstreams:` may open with any of
+# its keys. Real configs name their upstreams ("- tag: alidns_doh" then
+# "addr:"), so a parser that only looks for "- addr:" silently drops the whole
+# CN/abroad groups and the probe ends up listing just the untagged leftovers --
+# which is exactly how forward_internal (the LAN resolver) became the only row.
+UP_FN="$(awk '/^config_upstreams\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns)"
+PA_FN="$(awk '/^parse_upstream_addr\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns)"
+UP_CFG="$(mktemp)"
+cat > "$UP_CFG" <<'EOF'
+log:
+  level: warn
+plugins:
+  - tag: forward_cn
+    type: forward
+    args:
+      concurrent: 2
+      upstreams:
+        - tag: "alidns_doh"
+          addr: "https://dns.alidns.com/dns-query"
+          bootstrap: "223.5.5.5:53"
+        - tag: "dnspod_udp"
+          addr: "udp://119.29.29.29:53"
+        - addr: "tcp://223.6.6.6:53"
+          bootstrap: "223.5.5.5:53"
+        - { tag: "flow_style", addr: "udp://1.2.3.4:53" }
+  - tag: forward_internal
+    type: forward
+    args:
+      upstreams:
+        - addr: "udp://192.168.1.1:53"
+  - tag: cn_domains
+    type: domain_set
+    args:
+      files:
+        - /etc/oxidns/rules/cn-domains.txt
+EOF
+UP_OUT="$(CONFIG_PATH="$UP_CFG" /bin/sh -c "$UP_FN
+config_upstreams")"
+rm -f "$UP_CFG"
+TAB="$(printf '\t')"
+[ "$(printf '%s\n' "$UP_OUT" | wc -l | tr -d ' ')" = "5" ] || {
+	printf 'config_upstreams must find all five upstreams, got:\n%s\n' "$UP_OUT" >&2
+	exit 1
+}
+printf '%s\n' "$UP_OUT" |
+	grep -qx "forward_cn/alidns_doh${TAB}https://dns.alidns.com/dns-query${TAB}223.5.5.5:53" || {
+	echo "a tag-first upstream lost its name, address or bootstrap" >&2
+	printf '%s\n' "$UP_OUT" >&2
+	exit 1
+}
+printf '%s\n' "$UP_OUT" |
+	grep -qx "forward_cn${TAB}tcp://223.6.6.6:53${TAB}223.5.5.5:53" || {
+	echo "an addr-first upstream must use the plugin tag" >&2
+	printf '%s\n' "$UP_OUT" >&2
+	exit 1
+}
+printf '%s\n' "$UP_OUT" |
+	grep -qx "forward_cn/flow_style${TAB}udp://1.2.3.4:53${TAB}" || {
+	echo "flow-style upstream entries must be parsed too" >&2
+	printf '%s\n' "$UP_OUT" >&2
+	exit 1
+}
+printf '%s\n' "$UP_OUT" |
+	grep -qx "forward_internal${TAB}udp://192.168.1.1:53${TAB}" || {
+	echo "an untagged upstream must keep the plugin tag" >&2
+	printf '%s\n' "$UP_OUT" >&2
+	exit 1
+}
+if printf '%s\n' "$UP_OUT" | grep -q 'cn-domains.txt'; then
+	echo "a rule file must never be reported as an upstream" >&2
+	exit 1
+fi
+# DoQ/DoH3 must be recognised as their own scheme, so the probe can hand them
+# to the core instead of a parse failure or, worse, probing the encrypted
+# endpoint over plain UDP.
+[ "$(/bin/sh -c "$PA_FN
+parse_upstream_addr quic://dns.alidns.com:853" | cut -f1)" = "quic" ] || {
+	echo "parse_upstream_addr must recognise quic://" >&2
+	exit 1
+}
+# [r34] Encrypted upstreams must really be probed. `dig` has no QUIC client and
+# only learned DoH in BIND 9.18, so the rows that used to read "direct probing
+# is not available" -- three DoH endpoints and the DoQ one, i.e. every upstream
+# that actually carries traffic -- have to be answered now: DoH through
+# `dig +https=<path>`, DoQ/DoH3 through the core's own `oxidns probe upstream`,
+# with the core also re-checking a dig failure that is more likely a client
+# limitation than a dead upstream. The real functions are driven against stubbed
+# dig/oxidns/jsonfilter, so a wrong flag or a dropped fallback fails here instead
+# of on a router.
+if [ "$HAVE_NODE" = 1 ]; then
+	PR_TMP="$(mktemp -d)"
+	trap 'rm -rf "$PR_TMP"' EXIT
+	mkdir -p "$PR_TMP/bin"
+	STUB_LOG="$PR_TMP/calls"
+	DIG_STUB_OUT="$PR_TMP/dig-ok.txt"
+	CORE_STUB_OK="$PR_TMP/core-ok.json"
+	CORE_STUB_DOWN="$PR_TMP/core-down.json"
+	export STUB_LOG DIG_STUB_OUT CORE_STUB_OK CORE_STUB_DOWN
+
+	# jsonfilter stand-in: same -i/-e contract, evaluated for real, so a wrong
+	# expression cannot pass as a hit.
+	cat >"$PR_TMP/bin/jsonfilter" <<'EOF'
+#!/bin/sh
+file=''
+expr=''
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-i) file="$2"; shift 2 ;;
+		-e) expr="$2"; shift 2 ;;
+		*) shift ;;
+	esac
+done
+exec node -e '
+const fs = require("fs");
+const doc = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+let cur = doc;
+for (const step of process.argv[2].replace(/^@/, "").split(".").filter(Boolean)) {
+	const parts = step.match(/^([^\[\]]*)((?:\[\d+\])*)$/);
+	if (!parts) { cur = undefined; break; }
+	if (parts[1]) cur = cur == null ? undefined : cur[parts[1]];
+	for (const i of (parts[2].match(/\d+/g) || [])) cur = cur == null ? undefined : cur[Number(i)];
+}
+process.stdout.write((cur === undefined || cur == null ? "null" : String(cur)) + "\n");
+' "$file" "$expr"
+EOF
+	cat >"$PR_TMP/bin/dig" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$STUB_LOG.dig"
+case "${DIG_STUB:-ok}" in
+	ok) cat "$DIG_STUB_OUT" ;;
+	noaddr) echo "dig: couldn't get address for 'dns.google': not found" >&2; exit 9 ;;
+	timeout)
+		echo ';; connection timed out; no servers could be reached' >&2
+		exit 9
+		;;
+	nohttps) echo "dig: unrecognized option: +https=/dns-query" >&2; exit 1 ;;
+esac
+EOF
+	cat >"$PR_TMP/bin/oxidns" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$STUB_LOG.core"
+case "${CORE_STUB:-reachable}" in
+	reachable) cat "$CORE_STUB_OK" ;;
+	unreachable) cat "$CORE_STUB_DOWN" ;;
+	oldcore) echo "error: unrecognized subcommand 'probe'" >&2; exit 2 ;;
+	panic)
+		echo "thread 'main' panicked at src/infra/network/upstream/probe.rs:1110:27:" >&2
+		echo 'attempt to divide by zero' >&2
+		exit 101
+		;;
+esac
+EOF
+	chmod +x "$PR_TMP/bin/jsonfilter" "$PR_TMP/bin/dig" "$PR_TMP/bin/oxidns"
+
+	cat >"$DIG_STUB_OUT" <<'EOF'
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 43820
+;; ANSWER SECTION:
+baidu.com.		211	IN	A	124.237.177.164
+baidu.com.		211	IN	A	110.242.74.102
+
+;; Query time: 7 msec
+;; SERVER: 223.5.5.5#443(dns.alidns.com) (HTTPS)
+EOF
+	cat >"$CORE_STUB_OK" <<'EOF'
+{
+  "target": {
+    "address": "quic://dns.alidns.com:853",
+    "protocol": "doq",
+    "server_name": "dns.alidns.com",
+    "port": 853,
+    "resolved_ip": "223.5.5.5",
+    "resolution_source": "bootstrap",
+    "uses_bootstrap": true,
+    "resolution_error": null
+  },
+  "query": { "qname": "baidu.com.", "qtype": "A" },
+  "timeout_ms": 2000,
+  "serial": {
+    "verdict": "reachable",
+    "total_queries": 1,
+    "success_count": 1,
+    "failure_count": 0,
+    "average_latency_ms": 14,
+    "results": [
+      {
+        "index": 0, "query_name": "baidu.com.", "query_id": 16384, "ok": true,
+        "latency_ms": 14, "response_id": 16384, "rcode": "NoError",
+        "answer_count": 4, "authoritative": false, "truncated": false,
+        "recursion_available": true, "error_kind": null, "error": null
+      }
+    ],
+    "errors": []
+  },
+  "pipeline": { "verdict": "supported", "applicable": true }
+}
+EOF
+	cat >"$CORE_STUB_DOWN" <<'EOF'
+{
+  "target": {
+    "address": "quic://dns.alidns.com:853",
+    "protocol": "doq",
+    "server_name": "dns.alidns.com",
+    "port": 853,
+    "resolved_ip": "223.5.5.5",
+    "resolution_source": "bootstrap",
+    "uses_bootstrap": true,
+    "resolution_error": null
+  },
+  "query": { "qname": "baidu.com.", "qtype": "A" },
+  "timeout_ms": 2000,
+  "serial": {
+    "verdict": "unreachable",
+    "total_queries": 1,
+    "success_count": 0,
+    "failure_count": 1,
+    "average_latency_ms": 2001,
+    "results": [
+      {
+        "index": 0, "query_name": "baidu.com.", "query_id": 16384, "ok": false,
+        "latency_ms": null, "response_id": null, "rcode": null,
+        "answer_count": null, "authoritative": false, "truncated": false,
+        "recursion_available": false, "error_kind": "query",
+        "error": "DNS query timeout after 2s"
+      }
+    ],
+    "errors": []
+  },
+  "pipeline": { "verdict": "unsupported", "applicable": false }
+}
+EOF
+
+	HARNESS="$PR_TMP/harness"
+	{
+		echo '#!/bin/sh'
+		echo 'set -eu'
+		echo 'TMP_ROOT="$1"; OXIDNS_BIN="$2"; PERSIST_BIN="$TMP_ROOT/absent-core"; shift 2'
+		for fn in json_escape_stream json_string json_bool parse_upstream_addr \
+			core_probe_bin probe_json_field core_probe_upstream dig_probe \
+			probe_upstream_one; do
+			awk -v name="$fn" '
+				index($0, name "() {") == 1 { f = 1 }
+				f { print }
+				f && /^\}$/ { exit }
+			' root/usr/libexec/rpcd/luci.oxidns
+		done
+		echo 'probe_upstream_one "$1" "$2" "$3" "$4" "$5"'
+		echo 'echo'
+	} >"$HARNESS"
+
+	run_probe() {
+		rm -f "$STUB_LOG.dig" "$STUB_LOG.core" "$PR_TMP/out" "$PR_TMP/err"
+		PATH="$PR_TMP/bin:$PATH" DIG_STUB="$1" CORE_STUB="$2" sh "$HARNESS" \
+			"$PR_TMP" "${6:-$PR_TMP/bin/oxidns}" "$3" "$4" "$5" baidu.com A \
+			>"$PR_TMP/out" 2>"$PR_TMP/err" || {
+			echo "probe_upstream_one crashed for $4:" >&2
+			cat "$PR_TMP/err" >&2
+			exit 1
+		}
+	}
+	expect_out() {
+		grep -qF "$1" "$PR_TMP/out" || {
+			printf 'upstream probe: %s\n' "$2" >&2
+			cat "$PR_TMP/out" >&2
+			exit 1
+		}
+	}
+	expect_call() {
+		grep -qF -- "$2" "$STUB_LOG.$1" 2>/dev/null || {
+			printf 'upstream probe: %s (%s never saw %s)\n' "$3" "$1" "$2" >&2
+			cat "$STUB_LOG.$1" 2>/dev/null >&2 || true
+			exit 1
+		}
+	}
+	expect_no_call() {
+		[ ! -f "$STUB_LOG.$1" ] || {
+			printf 'upstream probe: %s\n' "$2" >&2
+			cat "$STUB_LOG.$1" >&2
+			exit 1
+		}
+	}
+
+	# DoH: the answer must come from dig's DoH mode, no core involvement.
+	run_probe ok reachable forward_cn/alidns_doh 'https://dns.alidns.com/dns-query' '223.5.5.5:53'
+	expect_out '"status":"ok"' 'a DoH upstream must be probed, not called unsupported'
+	expect_out '"answer":"124.237.177.164"' 'a DoH answer must come from dig'
+	expect_out '"ttl":"211"' 'a DoH TTL must come from dig'
+	expect_call dig '+https=/dns-query' 'DoH must be probed with the endpoint path'
+	expect_no_call core 'dig can speak DoH, the core must not be spawned'
+
+	# A self-hosted endpoint keeps its own path and port.
+	run_probe ok reachable forward_abroad/selfhosted 'https://dns.example.net:8443/resolve?ct=application/dns-message' ''
+	expect_call dig '+https=/resolve' 'a custom DoH path must be used, not /dns-query'
+	expect_call dig '-p 8443' 'a custom DoH port must be used'
+
+	# DoQ: nothing but the core can speak QUIC.
+	run_probe ok reachable forward_cn/alidns_doq 'quic://dns.alidns.com:853' '223.5.5.5'
+	expect_out '"status":"ok"' 'a DoQ upstream must be probed by the core'
+	expect_out '"latency_ms":"14"' 'the core probe latency must reach the table'
+	expect_out 'core probe: 4 answer(s) via 223.5.5.5' 'the core verdict must explain the empty answer'
+	expect_call core 'probe upstream quic://dns.alidns.com:853' 'DoQ must be handed to the core probe'
+	expect_call core '--bootstrap 223.5.5.5:53' 'a bare bootstrap address must gain :53'
+	expect_no_call dig 'DoQ must never be probed over UDP'
+
+	run_probe ok unreachable forward_cn/alidns_doq 'quic://dns.alidns.com:853' ''
+	expect_out '"status":"error"' 'an unreachable DoQ upstream must be reported as failed'
+	expect_out 'DNS query timeout after 2s' 'the core error must be shown, not a generic message'
+
+	# A core too old for `probe`, and a core that dies on an unresolvable host
+	# (1.7.1 divides by zero) must both stay explainable.
+	run_probe ok oldcore forward_cn/alidns_doq 'quic://dns.alidns.com:853' ''
+	expect_out '"status":"unsupported"' 'a core without `probe` must be reported as unsupported'
+	expect_out 'OxiDNS 1.7.1 or newer is required' 'the unsupported reason must name the requirement'
+	run_probe ok panic forward_abroad/x 'quic://no-such-host.invalid:853' ''
+	expect_out 'crashed while resolving the upstream host' 'a core panic must not be reported as a dead upstream'
+
+	# dig and DoT/DoH disagree: the core arbitrates instead of a false negative.
+	run_probe noaddr reachable forward_abroad/google_dot 'tls://dns.google:853' '223.5.5.5:53'
+	expect_out '"status":"ok"' 'a system-resolver failure must be re-checked by the core'
+	expect_out 'dig said:' 'the disagreement must be visible'
+	# A literal address that times out is a real failure: re-probing it with
+	# the core would only cost another timeout and report the same thing.
+	run_probe timeout reachable forward_abroad/literal 'tls://1.1.1.1:853' ''
+	expect_out '"status":"error"' 'a literal-IP timeout must stay a failure'
+	expect_out 'connection timed out' 'the dig message must be shown, not a generic one'
+	expect_no_call core 'a literal-IP timeout must not be re-probed'
+	# …and a dig without DoH support falls back to the core too.
+	run_probe nohttps reachable forward_cn/alidns_doh 'https://dns.alidns.com/dns-query' ''
+	expect_out '"status":"ok"' 'a dig without +https must fall back to the core'
+	expect_call core 'probe upstream https://dns.alidns.com/dns-query' 'the fallback must probe the real endpoint'
+
+	# Plain transports keep their dig path (answers, TTL, no core spawn), and a
+	# missing core only degrades what dig cannot speak.
+	run_probe ok reachable forward_internal 'udp://192.168.1.1:53' ''
+	expect_out '"answer":"124.237.177.164"' 'a UDP upstream keeps dig answers'
+	expect_no_call core 'a UDP upstream must not spawn the core'
+	run_probe ok reachable forward_cn/alidns_doq 'quic://dns.alidns.com:853' '' "$PR_TMP/absent-core"
+	expect_out 'the core is not installed' 'a missing core must be named as the reason'
+	run_probe ok reachable forward_internal 'socks5://127.0.0.1:1080' ''
+	expect_out 'proxy settings, not DNS endpoints' 'a socks5 entry is not a DNS endpoint'
+	echo "ok   upstream probe behaviour (r34)"
+fi
 if grep -q 'credentials_set.*api_pass' root/usr/libexec/rpcd/luci.oxidns; then
 	echo "credentials_set must never write the password back into UCI" >&2
 	exit 1
