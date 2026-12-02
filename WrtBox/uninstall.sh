@@ -27,8 +27,9 @@
 #    /tmp/wrtbox*                    下载缓冲、锁文件、任务状态
 #  另外中文翻译是独立包（luci-i18n-wrtbox-zh-cn），只删主包会把它留在系统里，
 #  脚本会把两个包一起卸掉。
-#  脚本按「查环境 → 停服务 → 清网络与计划任务 → 卸包 → 扫残留 → 刷新并自检」
-#  六步走，最后逐条复查，全部干净才算成功。
+#  脚本按「查环境 → 停服务 → 清网络与计划任务 → 卸包 → 按清单扫残留
+#  → 全盘兜底扫描 → 刷新并自检」七步走，最后逐条复查（含全盘复查），
+#  一个不剩才返回 0。依赖包（kmod-* / nftables）不动，安装包（*.apk）保留。
 #
 #  注意：/etc/sing-box 不属于本插件（只有配置里会引用它的 cache_path），不会被删除。
 # =============================================================================
@@ -157,7 +158,7 @@ while [ $# -gt 0 ]; do
 done
 
 # ---------------------------------------------------------------- [1/6] 环境
-step 1/6 "检查运行环境"
+step 1/7 "检查运行环境"
 
 if [ "$(id -u)" != 0 ]; then
 	printf '需要 root 权限运行。\n' >&2
@@ -209,7 +210,7 @@ fi
 confirm "确认彻底卸载 $PKG（含内核二进制与全部配置）？" || exit 1
 
 # ---------------------------------------------------------------- [2/6] 停服务
-step 2/6 "停止服务与内核进程"
+step 2/7 "停止服务与内核进程"
 
 if [ -x /etc/init.d/wrtbox ]; then
 	run /etc/init.d/wrtbox stop
@@ -265,7 +266,7 @@ fi
 ok "服务已停止"
 
 # ---------------------------------------------------------------- [3/6] 网络与计划任务
-step 3/6 "清理防火墙表与计划任务"
+step 3/7 "清理防火墙表与计划任务"
 
 if command -v nft >/dev/null 2>&1; then
 	if nft list table inet "$NFT_TABLE" >/dev/null 2>&1; then
@@ -295,7 +296,7 @@ else
 fi
 
 # ---------------------------------------------------------------- [4/6] 卸包
-step 4/6 "卸载软件包"
+step 4/7 "卸载软件包"
 
 # 顺序很关键：luci-i18n-wrtbox-* 依赖主包，apk 不允许先删被依赖者
 # （会报 "the following packages are not removed due to: ..." 然后整批作废），
@@ -341,7 +342,7 @@ else
 fi
 
 # ---------------------------------------------------------------- [5/6] 残留
-step 5/6 "清理残留文件"
+step 5/7 "清理残留文件"
 
 if [ "$KEEP" = 1 ]; then
 	ok "保留 $DATA_DIR 与 $UCI_FILE（--keep-config）"
@@ -388,15 +389,54 @@ for _f in /etc/rc.d/S*wrtbox /etc/rc.d/K*wrtbox \
 	del "$_f"
 done
 
-# 临时文件与日志
-for _f in /tmp/wrtbox* /tmp/.wrtbox* /tmp/log/wrtbox-*.log; do
+# 临时文件、日志、uci 暂存与 procd 锁
+# 注意别用 /tmp/.wrtbox* —— 那会连脚本自拷贝（正被 shell 读取）一起删掉
+for _f in /tmp/wrtbox* /tmp/.wrtbox-cron.* /tmp/log/wrtbox-*.log \
+	/tmp/.uci/wrtbox /tmp/lock/procd_wrtbox.lock; do
 	del "$_f"
 done
 
 ok "文件清理完成"
 
+# ---------------------------------------------------------------- [6/7] 兜底
+step 6/7 "全盘兜底扫描"
+
+# 上面是「已知路径」清单。这里再按名字全盘搜一遍，把版本升级后新增的文件、
+# 或用户手动放到别处的副本一并收掉；伪文件系统与外部挂载不进入。
+_hits=/tmp/.uninst-hits.$$
+find / \
+	\( -path /proc -o -path /sys -o -path /dev -o -path /overlay \
+	-o -path /mnt -o -path /media \) -prune \
+	-o -iname '*wrtbox*' -print >"$_hits" 2>/dev/null
+
+_swept=0
+while IFS= read -r _hit; do
+	[ -n "$_hit" ] || continue
+	case "$_hit" in
+	"$_hits") continue ;;
+	/tmp/.wrtbox-uninstall.*) continue ;;  # 脚本自拷贝（正被 shell 读取）
+	/root/wrtbox-backup-*) continue ;;     # -b 生成的备份，永远保留
+	*.apk|*.ipk)
+		# 这是安装包本身，不是插件产物；留着方便重装，别替用户删
+		printf '  · 保留安装包 %s（要彻底清空请手动删除）\n' "$_hit"
+		continue
+		;;
+	esac
+	[ -e "$_hit" ] || [ -L "$_hit" ] || continue
+	[ "$DRY" = 1 ] || printf '  - 清理 %s\n' "$_hit"
+	del "$_hit"
+	_swept=$((_swept + 1))
+done <"$_hits"
+rm -f "$_hits"
+
+if [ "$_swept" = 0 ]; then
+	ok "清单之外没有发现其他 wrtbox 文件"
+else
+	ok "兜底清理 $_swept 项"
+fi
+
 # ---------------------------------------------------------------- [6/6] 刷新
-step 6/6 "刷新 LuCI 并自检"
+step 7/7 "刷新 LuCI 并自检"
 
 if [ "$DRY" = 1 ]; then
 	printf '  - rm -rf /tmp/luci-indexcache /tmp/luci-modulecache\n'
@@ -450,6 +490,18 @@ fi
 
 if [ -f "$CRON_FILE" ] && grep -q '# wrtbox-auto-' "$CRON_FILE" 2>/dev/null; then
 	warn "crontab 仍有 wrtbox 条目"
+	_left=$((_left + 1))
+fi
+
+# 终极复查：全盘再搜一遍，连名字都不该剩
+_rest=$(find / \
+	\( -path /proc -o -path /sys -o -path /dev -o -path /overlay \
+	-o -path /mnt -o -path /media \) -prune \
+	-o -iname '*wrtbox*' -print 2>/dev/null |
+	grep -v -e '^/tmp/\.wrtbox-uninstall\.' -e '^/root/wrtbox-backup-' -e '\.apk$' -e '\.ipk$')
+if [ -n "$_rest" ]; then
+	warn "全盘仍有以下路径："
+	printf '%s\n' "$_rest" | sed 's/^/      /'
 	_left=$((_left + 1))
 fi
 

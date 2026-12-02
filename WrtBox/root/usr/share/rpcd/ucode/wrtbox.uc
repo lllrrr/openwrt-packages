@@ -11,6 +11,8 @@ const CORE_MANAGER = '/usr/libexec/wrtbox/core-manager.sh';
 const TASK_STATE = '/tmp/wrtbox_core_task.json';
 const TASK_LOCK = '/tmp/wrtbox_core_update.lock';
 const TASK_LOG = '/tmp/log/wrtbox-tasks.log';
+const CORE_LOG = '/tmp/log/sing-box.log';
+const CORE_LOG_MAX = 1048576;
 const CHECK_PREFIX = '/tmp/wrtbox_check_';
 const RELEASE_TTL = 600;
 
@@ -27,6 +29,45 @@ function runCmd(cmd) {
 	let out = p ? p.read('all') : '';
 	let rc = p ? p.close() : 1;
 	return { rc: rc, out: out };
+}
+
+/*
+ * The core writes to /tmp/log/sing-box.log (the activated config is redirected
+ * there). Keep the file bounded, show its tail, then append the service
+ * lifecycle lines that still go to syslog. Only when the file is empty - core
+ * too old to be redirected, unwritable /tmp - fall back to syslog entirely.
+ */
+function stripAnsi(s) {
+	return replace(s, /\x1b\[[0-9;]*[A-Za-z]/g, '');
+}
+
+/*
+ * Rewrite in place: the core holds the file open in append mode, so renaming a
+ * trimmed copy over it would leave the core writing into an unlinked inode.
+ */
+function trimCoreLog() {
+	let st = fs.stat(CORE_LOG);
+	if (!st || st.size <= CORE_LOG_MAX) return;
+	let tmp = '/tmp/.sing-box.log.tail';
+	runCmd('tail -c 524288 ' + shellQuote(CORE_LOG) + ' > ' + shellQuote(tmp) +
+		' && cat ' + shellQuote(tmp) + ' > ' + shellQuote(CORE_LOG) +
+		' && rm -f ' + shellQuote(tmp));
+}
+
+function readCoreLog() {
+	trimCoreLog();
+
+	let raw = fs.readfile(CORE_LOG) || '';
+	let lines = (raw == '') ? [] : split(raw, '\n');
+	if (length(lines) > 250) lines = slice(lines, length(lines) - 250);
+
+	let pattern = (length(lines) > 0) ? 'wrtbox' : 'wrtbox|sing-box';
+	let svc = trim(runCmd("logread 2>/dev/null | grep -E '" + pattern + "' | tail -n 40").out || '');
+
+	let out = [];
+	if (svc != '') push(out, stripAnsi(svc));
+	if (length(lines) > 0) push(out, join('\n', lines));
+	return join('\n\n', out);
 }
 
 function getMainOpt(cursor, key, def) {
@@ -704,8 +745,7 @@ return {
 					}
 					return { ok: true, content: join('\n', lines) };
 				}
-				let res = runCmd("logread -l 500 2>/dev/null | grep -E 'wrtbox|sing-box' | tail -n 250");
-				return { ok: true, content: res.out || '' };
+				return { ok: true, content: readCoreLog() };
 			}
 		},
 
@@ -717,7 +757,10 @@ return {
 					fs.writefile(TASK_LOG, '');
 					return { ok: true };
 				}
-				return { ok: false, error: 'System logread ring buffer cannot be selectively cleared' };
+				// sing-box keeps the file open in append mode, so truncating in
+				// place is safe: the next line lands at the new end.
+				fs.writefile(CORE_LOG, '');
+				return { ok: true };
 			}
 		}
 	}

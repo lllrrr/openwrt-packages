@@ -9,6 +9,7 @@ const ACTIVE_CONF = '/etc/wrtbox/active.json';
 const BACKUP_CONF = '/etc/wrtbox/active.json.bak';
 const CORE_PATH = '/usr/libexec/wrtbox/sing-box';
 const TASK_LOG = '/tmp/log/wrtbox-tasks.log';
+const CORE_LOG = '/tmp/log/sing-box.log';
 const WORK_DIR = '/etc/wrtbox';
 const CACHE_FILE = '/etc/wrtbox/cache.db';
 
@@ -233,13 +234,37 @@ function rewriteCachePath(holder, label, notes) {
 	holder.path = CACHE_FILE;
 }
 
+/*
+ * sing-box logs to stderr by default and procd forwards that to syslog at
+ * LOG_ERR priority. Subscription configs run at "level": "info", which means
+ * one line per DNS exchange: a few hundred lines per ten minutes, all tagged
+ * as errors, flushing the ring buffer before anything can be read. Point the
+ * core at a file this package owns instead; the log page reads it directly.
+ */
+function normalizeLog(cfg, notes) {
+	let lc = cfg.log;
+	if (type(lc) != 'object') {
+		cfg.log = { output: CORE_LOG };
+		push(notes, sprintf('log.output: (stderr) -> %s', CORE_LOG));
+		return;
+	}
+	if (lc.disabled == true) return;
+	if (lc.output == CORE_LOG) return;
+	if (type(lc.output) == 'string' && lc.output != '')
+		push(notes, sprintf('log.output: %s -> %s', lc.output, CORE_LOG));
+	else
+		push(notes, sprintf('log.output: (stderr) -> %s', CORE_LOG));
+	lc.output = CORE_LOG;
+}
+
 function normalizeRuntimePaths(cfg) {
 	let notes = [];
 	rewriteCachePath(cfg.cache_file, 'cache_file.path', notes);
 	if (type(cfg.experimental) == 'object') {
 		rewriteCachePath(cfg.experimental.cache_file, 'experimental.cache_file.path', notes);
 	}
-	system(['mkdir', '-p', WORK_DIR]);
+	normalizeLog(cfg, notes);
+	system(['mkdir', '-p', WORK_DIR, '/tmp/log']);
 	return notes;
 }
 

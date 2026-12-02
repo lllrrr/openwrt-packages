@@ -38,13 +38,12 @@ return view.extend({
 			(initial && initial.content) ? initial.content : _('No log entries available.'));
 
 		var clearBtn = E('button', {
-			'type': 'button', 'class': 'cbi-button cbi-button-negative', 'hidden': true,
-			'click': function() { callClearLogs('tasks').then(function() { self.refreshLogs(); }); }
+			'type': 'button', 'class': 'cbi-button cbi-button-negative',
+			'click': function() { callClearLogs(self.currentType).then(function() { self.refreshLogs(); }); }
 		}, _('Clear'));
 
 		var typeSelect = E('select', { 'class': 'cbi-input-select', 'change': function(ev) {
 			self.currentType = ev.target.value;
-			clearBtn.hidden = self.currentType !== 'tasks';
 			self.refreshLogs();
 		} }, [E('option', { 'value': 'service' }, _('Core Log')), E('option', { 'value': 'tasks' }, _('Plugin Log'))]);
 
