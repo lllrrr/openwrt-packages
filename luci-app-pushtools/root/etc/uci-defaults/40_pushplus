@@ -1,0 +1,4 @@
+#!/bin/sh
+# 安装后启用服务开机自启（插件内的 enable 开关仍控制是否真正运行）
+/etc/init.d/pushplus enable 2>/dev/null
+exit 0

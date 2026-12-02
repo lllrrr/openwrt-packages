@@ -11,7 +11,7 @@
 | 能力 | 这个版本 | 带来的好处 |
 |---|---|---|
 | 内核随包分发 | `oxidns-core` 子包在编译期内置官方核心、WebUI 和默认配置 | 刷完固件就有 DNS 能力，首次使用无需联网安装内核 |
-| 规则随包分发 | `oxidns-rules-baseline` 子包内置 5 份规则基线 | 首次启动完全离线完成，规则文件缺失时自动补齐 |
+| 规则随包分发 | `oxidns-rules-baseline` 子包内置 2 份规则基线（AdGuard 主机名表 + 国内域名） | 首次启动完全离线完成，规则文件缺失时自动补齐 |
 | 规则订阅管理 | `Data & Updates -> 规则基线` 检查 / 更新，带 SHA256 校验、暂存校验和回滚 | 一键完成规则升级，替换前先完成校验与暂存 |
 | 域名预热 | `Configuration -> 预热` 按 A / AAAA 提前查询并写入缓存 | 常用域名首次访问直接使用缓存，减少等待 |
 | 内核在线升级 | `Data & Updates -> 内核` 的 `Check Update` | 不用重新编译固件即可升级内核 |
@@ -120,15 +120,14 @@ dig @127.0.0.1 -p 5335 youtube.com A   # 验证监听口在应答（端口以 co
 
 ## 规则基线
 
-基线只包含 OxiDNS 实际加载的 5 份列表，构建时从上游拉取并校验，设备中不需要再做格式转换：
+基线只包含 OxiDNS 实际加载的 2 份列表，构建时从上游拉取并校验，设备中不需要再做格式转换：
 
 | 文件 | 用途 |
 |---|---|
 | `cn-domains.txt` | 国内域名长尾，配合 geosite 判定国内组 |
-| `anti-ad-domains.txt` | anti-AD 域名表 |
-| `adrules-domains.txt` | AdRules 域名表 |
-| `neodevhost-domains.txt` | neoDevHost 域名表 |
 | `adguard-hostlist.txt` | AdGuard HostlistsRegistry 规则 |
+
+广告拦截的域名部分由 `geosite.dat` 的 `category-ads-all` 承担。自建的 `NetForgeCN/v2ray-rules-dat` 已把 anti-AD、AdRules、neoDevHost、netforge-ads 四个标签合并进 `category-ads-all`，因此独立的 `anti-ad-domains.txt` / `adrules-domains.txt` / `neodevhost-domains.txt` 已从配置、基线与构建脚本中移除，避免每条查询重复查询数张几乎完全相同的 trie。放行误杀请写 `allowlist.txt`（它在广告层之前）；AdGuard 的 `@@` 只在自己的 provider 内生效，不能放行 geosite 命中的域名。
 
 `cn-domains.txt` 由 dnsmasq-china-list 在构建机上转换生成，原始 conf 不随包分发。规则更新由 `Rules` 页统一处理，先校验再替换；校验不通过时自动保留上一版。
 

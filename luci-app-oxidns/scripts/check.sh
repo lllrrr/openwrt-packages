@@ -611,13 +611,23 @@ if grep -rqi 'force-cn\|force-abroad\|force_cn\|force_abroad' \
 	exit 1
 fi
 
-# [r16] Only the five rule lists actually loaded by OxiDNS are shipped and
-# validated. The two redundant files must not reappear in the baseline or in
-# any seeding path (scripts/ is excluded: the build script still needs the
-# dnsmasq-china-list source to convert into cn-domains.txt).
+# [r16/r21] Only the two rule lists actually loaded by OxiDNS are shipped and
+# validated. The redundant files must not reappear in the baseline or in any
+# seeding path (scripts/ is excluded: the build script still needs the
+# dnsmasq-china-list source to convert into cn-domains.txt). The three ad
+# domain lists were dropped at r21 because geosite category-ads-all merges them.
 if grep -rqi 'adguard-antiad\.txt\|accelerated-domains\.china\.conf' \
 	oxidns-rules-baseline root htdocs 2>/dev/null; then
 	echo "redundant rule files must stay out of the baseline (r16)" >&2
+	exit 1
+fi
+
+# [r21] The three standalone ad domain lists must stay out of every runtime
+# path: the geosite category-ads-all dat already merges their sources.
+# scripts/ is checked too now that the baseline builder no longer fetches them.
+if grep -rqi 'anti-ad-domains\.txt\|adrules-domains\.txt\|neodevhost-domains\.txt' \
+	oxidns-rules-baseline root htdocs scripts 2>/dev/null; then
+	echo "ads_extra domain lists must stay removed (r21)" >&2
 	exit 1
 fi
 
@@ -627,6 +637,38 @@ if grep -q './files/rules' oxidns-rules-baseline/Makefile; then
 	echo "baseline Makefile still installs a local files/rules overlay" >&2
 	exit 1
 fi
+
+# [r22] Dropping the three lists changed what exists on disk, not just what is
+# seeded: the seeding logic must read the config, or a config that still names a
+# removed list dies as a bare "failed to open text source" with no hint.
+grep -q 'config_rule_files()' root/etc/init.d/oxidns || {
+	echo "init script must derive the referenced rule files from the config (r22)" >&2
+	exit 1
+}
+grep -q 'config references rule files that are not installed' root/etc/init.d/oxidns || {
+	echo "init script must name config-referenced rule files it cannot find (r22)" >&2
+	exit 1
+}
+
+# [r22] PKG_RELEASE must move when the installed file set changes, otherwise apk
+# keeps the copy that still installs the dropped lists.
+grep -q '^PKG_RELEASE:=2$' oxidns-rules-baseline/Makefile || {
+	echo "rules baseline must carry a release bump for the pruned file set (r22)" >&2
+	exit 1
+}
+
+# [r22] The docs must not advertise five lists that are no longer shipped.
+if grep -q '5 份规则基线' README.md || grep -qi 'ships five rule lists' README.en.md; then
+	echo "README still advertises five rule lists (r22)" >&2
+	exit 1
+fi
+
+# [r22] apk protects /etc/init.d/*: without taking over the .apk-new copy, every
+# fix in the init script (rule seeding included) stays invisible on upgrade.
+grep -q '/etc/init.d/oxidns.apk-new' Makefile || {
+	echo "postinst must take over the protected init script (r22)" >&2
+	exit 1
+}
 
 # [r17] DNS hijack, CodeMirror editor and Geo data must stay wired:
 # consolidated tabs + ACL methods + rpcd emitters + frontend panels. A missing
@@ -735,8 +777,8 @@ grep -q '^PKG_LICENSE_FILES:=LICENSE' oxidns-core/Makefile || {
 	echo "oxidns-core/Makefile must declare PKG_LICENSE_FILES for upstream LICENSE" >&2
 	exit 1
 }
-grep -q '^PKG_LICENSE:=GPL-3.0-or-later AND MIT AND 0BSD AND WTFPL$' oxidns-rules-baseline/Makefile || {
-	echo "rules baseline PKG_LICENSE must be the full SPDX expression" >&2
+grep -q '^PKG_LICENSE:=GPL-3.0-or-later AND WTFPL$' oxidns-rules-baseline/Makefile || {
+	echo "rules baseline PKG_LICENSE must match the two shipped lists" >&2
 	exit 1
 }
 grep -q 'oxidns-codemirror/LICENSE' Makefile || {
@@ -924,9 +966,6 @@ fi
 	trap 'rm -rf "$repro_dir"' EXIT
 	mkdir -p "$repro_dir/bin" "$repro_dir/fixtures"
 	awk 'BEGIN { for (i = 0; i < 50000; i++) print "||example.com^" }' > "$repro_dir/fixtures/filter_1.txt"
-	awk 'BEGIN { for (i = 0; i < 50000; i++) print "example.com" }' > "$repro_dir/fixtures/anti-ad-domains.txt"
-	awk 'BEGIN { for (i = 0; i < 100000; i++) print "example.com" }' > "$repro_dir/fixtures/mosdns_adrules.txt"
-	cp "$repro_dir/fixtures/mosdns_adrules.txt" "$repro_dir/fixtures/domain"
 	awk 'BEGIN { for (i = 0; i < 50000; i++) printf "server=/example%d.com/127.0.0.1#53\n", i }' > "$repro_dir/fixtures/accelerated-domains.china.conf"
 	cat > "$repro_dir/bin/curl" <<'EOF'
 #!/bin/sh
@@ -943,9 +982,6 @@ while [ "$#" -gt 0 ]; do
 done
 case "$url" in
 	*filter_1.txt) name=filter_1.txt ;;
-	*anti-ad-domains.txt) name=anti-ad-domains.txt ;;
-	*mosdns_adrules.txt) name=mosdns_adrules.txt ;;
-	*/domain) name=domain ;;
 	*accelerated-domains.china.conf) name=accelerated-domains.china.conf ;;
 	*) echo "unexpected URL: $url" >&2; exit 1 ;;
 esac

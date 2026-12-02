@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+# PushPlus 推送守护进程
+START=99
+STOP=15
+
+USE_PROCD=1
+
+start_service() {
+	config_load pushplus
+	config_get enable pushplus enable 0
+	[ "$enable" = "1" ] || return 0
+
+	procd_open_instance
+	procd_set_param command /etc/pushplus/pushplus.sh
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+reload_service() {
+	restart
+}

@@ -26,15 +26,21 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=oxidns-rules-baseline
 PKG_VERSION:=2026.12.01.0900
-PKG_RELEASE:=1
+# r2: the payload shrank from five lists to two. The archive is unchanged, so
+# without a release bump apk keeps the installed copy -- which still installs the
+# three dropped lists -- and fresh images and upgraded routers end up with
+# different file sets. The nightly rules job bumps PKG_VERSION as well; this bump
+# covers the case where it has not run yet.
+PKG_RELEASE:=2
 PKGARCH:=all
 
-# SPDX expression: the bundled lists are GPL-3.0-or-later (AdGuard), MIT
-# (anti-AD, neoDevHost), 0BSD (AdRules) and WTFPL (dnsmasq-china-list).
-PKG_LICENSE:=GPL-3.0-or-later AND MIT AND 0BSD AND WTFPL
-PKG_LICENSE_FILES:=LICENSES/AdGuardSDNSFilter.LICENSE LICENSES/anti-AD.LICENSE \
-	LICENSES/AdRules.LICENSE LICENSES/neodevhost.LICENSE \
-	LICENSES/dnsmasq-china-list.LICENSE
+# SPDX expression: the bundled lists are GPL-3.0-or-later (AdGuard) and
+# WTFPL (dnsmasq-china-list). The MIT/0BSD lists were removed with ads_extra.
+# The license texts are the ones the archive builder reads, kept at the repo
+# root in rules-baseline/LICENSES (this package directory has no copy of them).
+PKG_LICENSE:=GPL-3.0-or-later AND WTFPL
+PKG_LICENSE_FILES:=../rules-baseline/LICENSES/AdGuardSDNSFilter.LICENSE \
+	../rules-baseline/LICENSES/dnsmasq-china-list.LICENSE
 PKG_MAINTAINER:=NetForgeCN
 
 PKG_SOURCE:=oxidns-rules-baseline-$(PKG_VERSION).tar.gz
@@ -55,11 +61,12 @@ define Package/oxidns-rules-baseline
 endef
 
 define Package/oxidns-rules-baseline/description
-  Bundled baseline of the OxiDNS rule subscriptions (China domain list plus
-  four ad/privacy rule lists). Installed to /usr/share/oxidns/rules-baseline and
-  used to seed /etc/oxidns/rules when files are missing, so the DNS service
-  starts without downloading anything. Runtime updates are handled by the
-  LuCI "Rules" page, which pulls a newer release of the same archive.
+  Bundled baseline of the OxiDNS rule subscriptions (China domain list and
+  AdGuard hostlist). The three standalone ad domain lists were removed because
+  the geosite category-ads-all dat already merges those sources. Installed to
+  /usr/share/oxidns/rules-baseline and used to seed /etc/oxidns/rules when
+  files are missing, so the DNS service starts without downloading anything.
+  Runtime updates are handled by the LuCI "Rules" page.
 endef
 
 define Build/Compile
@@ -77,13 +84,10 @@ endef
 
 define Package/oxidns-rules-baseline/install
 	$(INSTALL_DIR) $(1)/usr/share/oxidns/rules-baseline
-	# Install only the files that are shipped and validated: the five lists
+	# Install only the files that are shipped and validated: the two lists
 	# OxiDNS loads, plus the manifest/checksum/version metadata and licenses.
 	$(INSTALL_DATA) \
 		$(PKG_BUILD_DIR)/src/adguard-hostlist.txt \
-		$(PKG_BUILD_DIR)/src/anti-ad-domains.txt \
-		$(PKG_BUILD_DIR)/src/adrules-domains.txt \
-		$(PKG_BUILD_DIR)/src/neodevhost-domains.txt \
 		$(PKG_BUILD_DIR)/src/cn-domains.txt \
 		$(PKG_BUILD_DIR)/src/VERSION \
 		$(PKG_BUILD_DIR)/src/MANIFEST.txt \
@@ -102,8 +106,7 @@ define Package/oxidns-rules-baseline/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT:-}" ] && exit 0
 mkdir -p /etc/oxidns/rules 2>/dev/null || exit 0
-for rule_file in adguard-hostlist.txt anti-ad-domains.txt \
-	adrules-domains.txt neodevhost-domains.txt cn-domains.txt; do
+for rule_file in adguard-hostlist.txt cn-domains.txt; do
 	if [ ! -s "/etc/oxidns/rules/$$rule_file" ] && \
 	   [ -s "/usr/share/oxidns/rules-baseline/$$rule_file" ]; then
 		cp "/usr/share/oxidns/rules-baseline/$$rule_file" "/etc/oxidns/rules/$$rule_file"

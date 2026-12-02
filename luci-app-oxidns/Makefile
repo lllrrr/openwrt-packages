@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-oxidns
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=30
+PKG_RELEASE:=32
 
 # CodeMirror (htdocs/luci-static/resources/oxidns-codemirror) is MIT licensed;
 # both license texts are shipped in the package metadata.
@@ -37,6 +37,16 @@ define Package/luci-app-oxidns/postinst
 # while assembling firmware. /proc is only mounted on a live system, so this
 # distinguishes a real install/upgrade from an offline one.
 [ -d /proc/1 ] || exit 0
+# apk treats /etc/init.d/* as protected: on upgrade the new script is written as
+# /etc/init.d/oxidns.apk-new while the old copy keeps running, so every fix in it
+# (the rule-seeding logic above all) would silently never reach an installed
+# system. This package owns the file -- there is nothing for the administrator to
+# merge -- so take the new copy and make sure it stays enabled.
+if [ -f /etc/init.d/oxidns.apk-new ]; then
+	mv -f /etc/init.d/oxidns.apk-new /etc/init.d/oxidns || exit 0
+	chmod 0755 /etc/init.d/oxidns
+	/etc/init.d/oxidns enable >/dev/null 2>&1 || true
+fi
 # Keep the core binary, webui and configuration across firmware upgrades.
 if [ -f /etc/sysupgrade.conf ]; then
 	for entry in /etc/oxidns /etc/config/oxidns; do

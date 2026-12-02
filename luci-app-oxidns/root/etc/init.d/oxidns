@@ -36,7 +36,7 @@ ensure_api_credentials() { return 0; }
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
 # All rule files come from the baseline package / Rules page subscription
 # archive; there are no hand-maintained local policy lists.
-RULE_FILES="adguard-hostlist.txt anti-ad-domains.txt adrules-domains.txt neodevhost-domains.txt cn-domains.txt"
+RULE_FILES="adguard-hostlist.txt cn-domains.txt"
 
 # S3: ONE locked, service-start-only migration for the shipped bad config
 # (fde42f8): `config prewarm 'main'` collided with `config settings 'main'`,
@@ -148,6 +148,23 @@ restore_core_links() {
 	fi
 }
 
+# The shipped pair is only a default: config.yaml is user-authored, and a config
+# restored from an older baseline can still ask for a list this release does not
+# ship (the three standalone ad lists were dropped in r21). Collect what the
+# config actually references so a missing source is named by the seeding check
+# below instead of surfacing as OxiDNS' bare "failed to open text source".
+config_rule_files() {
+	[ -r "$CONFIG_PATH" ] || return 0
+	awk -v pre="$RULES_DIR/" '
+		{
+			i = index($0, pre)
+			if (i == 0) next
+			s = substr($0, i + length(pre))
+			sub(/[^A-Za-z0-9._-].*$/, "", s)
+			if (s != "") print s
+		}' "$CONFIG_PATH" 2>/dev/null | sort -u
+}
+
 # Boot self-heal for rule subscriptions. File-backed providers (domain_set,
 # adguard_rule) abort the whole process when a rule file is missing, and every
 # download/convert path runs *after* plugin initialisation, so OxiDNS can never
@@ -181,6 +198,43 @@ seed_rule_files() {
 		logger -t oxidns -p daemon.err "missing rule files:$missing_rules"
 		echo "oxidns: missing rule files:$missing_rules (install oxidns-rules-baseline)" >&2
 	fi
+
+	# A reference the baseline no longer provides is a config problem, not a
+	# packaging one: say so, otherwise the only symptom is the core refusing to
+	# start with no clue which file it wanted.
+	unresolved_rules=""
+	referenced_rules="$(config_rule_files)"
+	for rule_file in $referenced_rules; do
+		[ -s "$RULES_DIR/$rule_file" ] && continue
+		case " $missing_rules " in
+			*" $rule_file "*) continue ;;
+		esac
+		unresolved_rules="$unresolved_rules $rule_file"
+	done
+	if [ -n "$unresolved_rules" ]; then
+		logger -t oxidns -p daemon.err "config references missing rule files:$unresolved_rules"
+		echo "oxidns: config references rule files that are not installed:$unresolved_rules" >&2
+		echo "oxidns: drop the domain_set/adguard_rule entry, or restore the file" >&2
+	fi
+
+	# The other direction: what the baseline used to ship stays behind in /etc
+	# (overlay and sysupgrade backups) after a config stops referencing it. Name
+	# it instead of deleting it -- a config under repair may reference it again.
+	for rule_path in "$RULES_DIR"/*; do
+		[ -f "$rule_path" ] || continue
+		rule_name="${rule_path##*/}"
+		case "$rule_name" in
+			.*) continue ;;
+		esac
+		case " $referenced_rules " in
+			*" $rule_name "*) continue ;;
+		esac
+		case " $RULE_FILES " in
+			*" $rule_name "*) continue ;;
+		esac
+		logger -t oxidns -p daemon.notice \
+			"rule file not referenced by the config: $rule_name (safe to remove)"
+	done
 	return 0
 }
 

@@ -135,8 +135,29 @@ msgstr "更新内核"
 msgid "Uninstall Core"
 msgstr "卸载内核"
 
-msgid "Confirm Uninstall"
+msgid "Uninstall Core?"
+msgstr "卸载内核？"
+
+msgid "Uninstall"
 msgstr "确认卸载"
+
+msgid "Uninstalling..."
+msgstr "正在卸载..."
+
+msgid "The core binary will be deleted and the service stopped immediately. Proxied traffic drops until the core is installed again."
+msgstr "将删除内核二进制文件并立即停止服务，代理流量会中断，直到重新安装内核。"
+
+msgid "Deleted: %s"
+msgstr "将删除：%s"
+
+msgid "Kept: profiles, subscriptions, cache and settings"
+msgstr "保留：配置、订阅、缓存与设置"
+
+msgid "The service cannot start until the core is reinstalled"
+msgstr "在重新安装内核之前，服务无法启动"
+
+msgid "Another core operation is in progress."
+msgstr "另一个内核操作正在进行中。"
 
 msgid "Core uninstalled."
 msgstr "内核已卸载。"
@@ -384,12 +405,6 @@ msgstr "请上传或输入 sing-box JSON 配置内容。"
 msgid "Running"
 msgstr "运行中"
 
-msgid "RAM: %s"
-msgstr "内存：%s"
-
-msgid "System Architecture"
-msgstr "系统架构"
-
 msgid "Free: %s"
 msgstr "可用：%s"
 
@@ -398,24 +413,6 @@ msgstr "处理中..."
 
 msgid "Configuration"
 msgstr "配置"
-
-msgid "System"
-msgstr "系统"
-
-msgid "Runtime Metrics"
-msgstr "运行指标"
-
-msgid "Outbounds"
-msgstr "出站"
-
-msgid "Rule Sets"
-msgstr "规则集"
-
-msgid "Free Space"
-msgstr "可用空间"
-
-msgid "Memory Usage"
-msgstr "内存占用"
 
 msgid "Log Viewer"
 msgstr "日志查看器"
@@ -461,3 +458,42 @@ msgstr "重新安装"
 
 msgid "Check for updates"
 msgstr "检查更新"
+
+msgid "Overwrite"
+msgstr "覆盖"
+
+msgid "Profile \"%s\" already exists. Overwrite it?"
+msgstr "配置“%s”已存在，是否覆盖？"
+
+msgid "Profile \"%s\" overwritten."
+msgstr "已覆盖配置“%s”。"
+
+msgid "A profile named \"%s\" already exists. Saving will ask whether to overwrite it."
+msgstr "已有同名配置“%s”，保存时会询问是否覆盖。"
+
+msgid "A profile named \"%s\" already exists with a different type. Please choose another name."
+msgstr "已有同名但类型不同的配置“%s”，请换一个名称。"
+
+msgid "Proxied traffic drops for a few seconds while the service restarts"
+msgstr "服务重启期间代理流量会中断几秒钟"
+
+msgid "Reinstall Core?"
+msgstr "重新安装内核？"
+
+msgid "Reinstalling..."
+msgstr "正在重新安装…"
+
+msgid "The active configuration does not enable a dashboard"
+msgstr "当前配置未启用面板"
+
+msgid "The previous core is restored automatically if the new one fails to start"
+msgstr "如果新内核启动失败，会自动恢复原来的内核"
+
+msgid "The same core version is downloaded again and swapped in place. The service stops while the binary is replaced and starts again afterwards."
+msgstr "会重新下载同一版本的内核并就地替换。替换期间服务停止，完成后自动启动。"
+
+msgid "Timed out"
+msgstr "超时"
+
+msgid "Version to reinstall: %s"
+msgstr "重装版本：%s"

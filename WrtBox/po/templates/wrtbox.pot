@@ -2,6 +2,13 @@ msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "A profile named \"%s\" already exists with a different type. Please choose another name."
+msgstr ""
+
+
+msgid "A profile named \"%s\" already exists. Saving will ask whether to overwrite it."
+msgstr ""
+
 msgid "Accelerate GitHub downloads for core binary installation and updates."
 msgstr ""
 
@@ -29,19 +36,22 @@ msgstr ""
 msgid "All"
 msgstr ""
 
+msgid "Another core operation is in progress."
+msgstr ""
+
 msgid "Arch"
 msgstr ""
 
 msgid "Auto"
 msgstr ""
 
+msgid "Auto-Update Subscriptions"
+msgstr ""
+
 msgid "Auto-filled from API service config. You can also edit the URL manually."
 msgstr ""
 
 msgid "Auto-filled from clash_api. You can also edit the URL manually."
-msgstr ""
-
-msgid "Auto-Update Subscriptions"
 msgstr ""
 
 msgid "Boot Start"
@@ -65,9 +75,6 @@ msgstr ""
 msgid "Checking..."
 msgstr ""
 
-msgid "clash_api is not configured in the active profile"
-msgstr ""
-
 msgid "Clear"
 msgstr ""
 
@@ -77,10 +84,16 @@ msgstr ""
 msgid "Confirm Delete"
 msgstr ""
 
-msgid "Confirm Uninstall"
+msgid "Core"
 msgstr ""
 
-msgid "Core"
+msgid "Core Binary Path"
+msgstr ""
+
+msgid "Core Log"
+msgstr ""
+
+msgid "Core Version"
 msgstr ""
 
 msgid "Core binary is missing or not executable. Install it first."
@@ -92,16 +105,7 @@ msgstr ""
 msgid "Core binary not installed yet (%s)."
 msgstr ""
 
-msgid "Core Binary Path"
-msgstr ""
-
-msgid "Core Log"
-msgstr ""
-
 msgid "Core uninstalled."
-msgstr ""
-
-msgid "Core Version"
 msgstr ""
 
 msgid "Current Version"
@@ -117,6 +121,9 @@ msgid "Delete"
 msgstr ""
 
 msgid "Delete failed: %s"
+msgstr ""
+
+msgid "Deleted: %s"
 msgstr ""
 
 msgid "Direct"
@@ -158,9 +165,6 @@ msgstr ""
 msgid "Free"
 msgstr ""
 
-msgid "Free Space"
-msgstr ""
-
 msgid "Free: %s"
 msgstr ""
 
@@ -188,6 +192,9 @@ msgstr ""
 msgid "JSON Content"
 msgstr ""
 
+msgid "Kept: profiles, subscriptions, cache and settings"
+msgstr ""
+
 msgid "Latest Version"
 msgstr ""
 
@@ -201,9 +208,6 @@ msgid "Log Viewer"
 msgstr ""
 
 msgid "Logs"
-msgstr ""
-
-msgid "Memory Usage"
 msgstr ""
 
 msgid "Name"
@@ -224,10 +228,10 @@ msgstr ""
 msgid "None"
 msgstr ""
 
-msgid "Not checked yet"
+msgid "Not Installed"
 msgstr ""
 
-msgid "Not Installed"
+msgid "Not checked yet"
 msgstr ""
 
 msgid "Note: API listen is 127.0.0.1; use 0.0.0.0 for LAN access"
@@ -242,10 +246,10 @@ msgstr ""
 msgid "Open Panel"
 msgstr ""
 
-msgid "Outbounds"
+msgid "Overview"
 msgstr ""
 
-msgid "Overview"
+msgid "Overwrite"
 msgstr ""
 
 msgid "Panel"
@@ -281,10 +285,16 @@ msgstr ""
 msgid "Profile Name"
 msgstr ""
 
+msgid "Profile \"%s\" already exists. Overwrite it?"
+msgstr ""
+
+msgid "Profile \"%s\" overwritten."
+msgstr ""
+
 msgid "RAM"
 msgstr ""
 
-msgid "RAM: %s"
+msgid "RPC error: %s"
 msgstr ""
 
 msgid "Refresh"
@@ -302,12 +312,6 @@ msgstr ""
 msgid "Restarting..."
 msgstr ""
 
-msgid "RPC error: %s"
-msgstr ""
-
-msgid "Rule Sets"
-msgstr ""
-
 msgid "Running"
 msgstr ""
 
@@ -317,22 +321,22 @@ msgstr ""
 msgid "Runs every day at the router local time."
 msgstr ""
 
-msgid "Runtime Metrics"
-msgstr ""
-
 msgid "Save"
 msgstr ""
 
 msgid "Save & Fetch"
 msgstr ""
 
-msgid "Save failed: %s"
-msgstr ""
-
 msgid "Save Settings"
 msgstr ""
 
+msgid "Save failed: %s"
+msgstr ""
+
 msgid "Service"
+msgstr ""
+
+msgid "Service Status"
 msgstr ""
 
 msgid "Service did not reach the requested state. Check the system log."
@@ -348,9 +352,6 @@ msgid "Service restarted."
 msgstr ""
 
 msgid "Service started."
-msgstr ""
-
-msgid "Service Status"
 msgstr ""
 
 msgid "Service stopped."
@@ -398,19 +399,19 @@ msgstr ""
 msgid "Subscriptions"
 msgstr ""
 
-msgid "System"
-msgstr ""
-
-msgid "System Architecture"
-msgstr ""
-
 msgid "Testing"
 msgstr ""
 
 msgid "Testing..."
 msgstr ""
 
+msgid "The core binary will be deleted and the service stopped immediately. Proxied traffic drops until the core is installed again."
+msgstr ""
+
 msgid "The service action failed. Check the system log."
+msgstr ""
+
+msgid "The service cannot start until the core is reinstalled"
 msgstr ""
 
 msgid "The service failed to start. Check the system log."
@@ -425,7 +426,16 @@ msgstr ""
 msgid "Type"
 msgstr ""
 
+msgid "Uninstall"
+msgstr ""
+
 msgid "Uninstall Core"
+msgstr ""
+
+msgid "Uninstall Core?"
+msgstr ""
+
+msgid "Uninstalling..."
 msgstr ""
 
 msgid "Up to date"
@@ -437,10 +447,10 @@ msgstr ""
 msgid "Update All"
 msgstr ""
 
-msgid "Update available"
+msgid "Update Core"
 msgstr ""
 
-msgid "Update Core"
+msgid "Update available"
 msgstr ""
 
 msgid "Update failed: %s"
@@ -459,4 +469,31 @@ msgid "User-Agent"
 msgstr ""
 
 msgid "WrtBox"
+msgstr ""
+
+msgid "clash_api is not configured in the active profile"
+msgstr ""
+
+msgid "Proxied traffic drops for a few seconds while the service restarts"
+msgstr ""
+
+msgid "Reinstall Core?"
+msgstr ""
+
+msgid "Reinstalling..."
+msgstr ""
+
+msgid "The active configuration does not enable a dashboard"
+msgstr ""
+
+msgid "The previous core is restored automatically if the new one fails to start"
+msgstr ""
+
+msgid "The same core version is downloaded again and swapped in place. The service stops while the binary is replaced and starts again afterwards."
+msgstr ""
+
+msgid "Timed out"
+msgstr ""
+
+msgid "Version to reinstall: %s"
 msgstr ""

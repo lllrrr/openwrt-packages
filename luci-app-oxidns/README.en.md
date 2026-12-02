@@ -11,7 +11,7 @@ Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidn
 | Capability | What you get | Why it matters |
 |---|---|---|
 | Bundled core | `oxidns-core` packages the official binary, WebUI and default config at build time | DNS works right after flashing; no first-run core download |
-| Bundled rule baseline | `oxidns-rules-baseline` ships five rule lists | First boot works offline; missing rule files are restored automatically |
+| Bundled rule baseline | `oxidns-rules-baseline` ships two rule lists (AdGuard hostlist, China domains) | First boot works offline; missing rule files are restored automatically |
 | Rule subscriptions | `Data & Updates -> Rules` checks and applies updates with SHA256 verification, staging and rollback | One-click rule updates, validated and staged before replacement |
 | DNS prewarming | `Configuration -> Prewarm` queries A / AAAA records ahead of time and fills the cache | First visit to common domains is served from cache |
 | Core upgrades | `Data & Updates -> Core` then `Check Update` | Upgrade the core without rebuilding firmware |
@@ -95,15 +95,14 @@ dig @127.0.0.1 -p 5335 youtube.com A   # confirm the listener responds (use the 
 
 ## Rule baseline
 
-The baseline ships only the five lists OxiDNS actually loads. Lists are fetched and validated at build time, so the device never converts formats:
+The baseline ships only the two lists OxiDNS actually loads. Lists are fetched and validated at build time, so the device never converts formats:
 
 | File | Purpose |
 |---|---|
 | `cn-domains.txt` | Long-tail China domains, used with geosite |
-| `anti-ad-domains.txt` | anti-AD domain list |
-| `adrules-domains.txt` | AdRules domain list |
-| `neodevhost-domains.txt` | neoDevHost domain list |
 | `adguard-hostlist.txt` | AdGuard HostlistsRegistry rules |
+
+Domain-based ad blocking comes from `geosite.dat`'s `category-ads-all`. The self-hosted `NetForgeCN/v2ray-rules-dat` already merges anti-AD, AdRules, neoDevHost and netforge-ads into that category, so the standalone `anti-ad-domains.txt` / `adrules-domains.txt` / `neodevhost-domains.txt` lists were removed from the config, baseline and build script to avoid querying several near-identical tries on every lookup. To unblock a false positive, use `allowlist.txt` (it runs before the ad layer); AdGuard `@@` exceptions only apply within their own provider and cannot unblock a domain matched by geosite.
 
 `cn-domains.txt` is converted from dnsmasq-china-list on the build machine; the original conf is not shipped. Updates go through the `Rules` page: staged, validated, then swapped in. If validation does not pass, the previous set is kept.
 

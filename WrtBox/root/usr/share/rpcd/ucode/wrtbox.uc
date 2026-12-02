@@ -80,6 +80,7 @@ function inspectJsonFile(path) {
 	let apiPort = null;
 	let apiSecret = '';
 	let apiDashboard = false;
+	let apiPath = '';
 	let ruleSets = 0;
 	let outbounds = 0;
 
@@ -111,7 +112,15 @@ function inspectJsonFile(path) {
 				if (type(srv.listen) == 'string') apiHost = trim(srv.listen);
 				apiPort = srv.listen_port ? int(srv.listen_port) : 9191;
 				if (type(srv.secret) == 'string') apiSecret = srv.secret;
-				if (type(srv.dashboard) == 'object') apiDashboard = srv.dashboard.enabled !== false;
+				if (type(srv.dashboard) == 'object') {
+					// sing-box keeps the dashboard disabled unless it is asked
+					// for explicitly; a bare "dashboard" object serves nothing.
+					apiDashboard = srv.dashboard.enabled === true;
+					if (apiDashboard) {
+						apiPath = (type(srv.dashboard.path) == 'string' && trim(srv.dashboard.path) != '')
+							? trim(srv.dashboard.path) : 'dashboard';
+					}
+				}
 				break;
 			}
 		}
@@ -146,6 +155,7 @@ function inspectJsonFile(path) {
 		api_port: apiPort,
 		api_secret: apiSecret,
 		api_dashboard: apiDashboard,
+		api_path: apiPath,
 		rule_sets: ruleSets,
 		outbounds: outbounds
 	};
@@ -271,22 +281,6 @@ function startCheck(ch, force) {
 	system(['/bin/sh', '-c', '(' + inner + ') >/dev/null 2>&1 &']);
 }
 
-/* df forks a process; 15s of staleness is harmless for a disk gauge. */
-function cachedFreeKb() {
-	let file = '/tmp/wrtbox_free.cache';
-	let raw = fs.readfile(file);
-	if (raw) {
-		let nl = index(raw, '\n');
-		if (nl > 0 && time() - int(substr(raw, 0, nl)) < 15)
-			return int(substr(raw, nl + 1));
-	}
-
-	let res = runCmd('df -k /usr/libexec/wrtbox 2>/dev/null | awk \'NR==2{print $4}\'');
-	let kb = int(trim(res.out || '0'));
-	try { fs.writefile(file, sprintf('%d\n%d', time(), kb)); } catch (e) {}
-	return kb;
-}
-
 return {
 	'luci.wrtbox': {
 		get_status: {
@@ -299,21 +293,9 @@ return {
 
 				let svc = ubus.call('service', 'list', { name: 'wrtbox' });
 				let running = false;
-				let pid = null;
-				let memoryKb = null;
 
-				if (svc && svc.wrtbox && svc.wrtbox.instances && svc.wrtbox.instances.wrtbox) {
-					let inst = svc.wrtbox.instances.wrtbox;
-					running = !!inst.running;
-					pid = inst.pid || null;
-					if (running && pid) {
-						let statusTxt = fs.readfile(sprintf('/proc/%d/status', int(pid)));
-						if (statusTxt) {
-							let mm = match(statusTxt, /VmRSS:[ \t]+([0-9]+)[ \t]+kB/);
-							if (mm) memoryKb = int(mm[1]);
-						}
-					}
-				}
+				if (svc && svc.wrtbox && svc.wrtbox.instances && svc.wrtbox.instances.wrtbox)
+					running = !!svc.wrtbox.instances.wrtbox.running;
 
 				let activeId = getMainOpt(cursor, 'active_profile', '');
 				let activeName = activeId != '' ? (cursor.get('wrtbox', activeId, 'name') || activeId) : '';
@@ -325,14 +307,9 @@ return {
 					if (fs.stat(pf)) activeSummary = cachedSummary(pf, 'active');
 				}
 
-				// Check free space on the fixed core directory
-				let freeKb = cachedFreeKb();
-
 				return {
 					autostart: isServiceEnabled(),
 					running: running,
-					pid: pid,
-					memory_kb: memoryKb,
 					core_path: CORE_PATH,
 					core_exists: coreExists,
 					core_version: coreVersion,
@@ -341,7 +318,6 @@ return {
 					cdn_mode: getMainOpt(cursor, 'cdn_mode', 'auto'),
 					cdn_custom: getMainOpt(cursor, 'cdn_custom', ''),
 					arch: arch,
-					free_kb: freeKb,
 					active_profile: activeId,
 					active_profile_name: activeName,
 					active_summary: activeSummary,

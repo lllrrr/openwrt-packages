@@ -1,0 +1,11 @@
+{
+	"luci-app-pushtools": {
+		"description": "Grant UCI access for luci-app-pushtools",
+		"read": {
+			"uci": [ "pushplus" ]
+		},
+		"write": {
+			"uci": [ "pushplus" ]
+		}
+	}
+}

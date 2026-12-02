@@ -65,7 +65,11 @@ return view.extend({
 
 	reloadList: function() {
 		var self = this;
-		return callListProfiles().then(function(res) { self.renderTable((res && res.profiles) || []); });
+		return callListProfiles().then(function(res) {
+			var list = (res && res.profiles) || [];
+			self.profileList = list;
+			self.renderTable(list);
+		});
 	},
 
 	openProfileModal: function(mode, existing) {
@@ -73,17 +77,45 @@ return view.extend({
 		var nameInput = E('input', { 'id': 'wrtbox-profile-name', 'type': 'text', 'class': 'cbi-input-text', 'placeholder': _('Profile Name'), 'value': existing ? existing.name : '' });
 		var urlInput = E('input', { 'id': 'wrtbox-profile-url', 'type': 'url', 'class': 'cbi-input-text', 'placeholder': 'https://example.com/sing-box.json', 'value': existing ? (existing.url || '') : '' });
 		var textArea = E('textarea', { 'id': 'wrtbox-profile-content', 'class': 'cbi-input-textarea', 'placeholder': '{\n  "inbounds": [...],\n  "outbounds": [...]\n}' });
+		/* Uploads are matched by profile name - the file picker takes it from the
+		 * uploaded file name - so re-uploading the same file must not quietly
+		 * create a second copy. */
+		var findConflict = function(name) {
+			var key = (name || '').trim().toLowerCase();
+			if (!key) return null;
+			var list = self.profileList || [];
+			for (var i = 0; i < list.length; i++) {
+				var p = list[i];
+				if (existing && p.id === existing.id) continue;
+				if ((p.name || '').trim().toLowerCase() === key) return p;
+			}
+			return null;
+		};
+
+		var dupNote = E('div', { 'class': 'cbi-value-description', 'hidden': true });
+		var updateDupNote = function() {
+			if (existing) { dupNote.hidden = true; return; }
+			var dup = findConflict(nameInput.value);
+			dupNote.hidden = !dup;
+			dupNote.textContent = dup
+				? _('A profile named "%s" already exists. Saving will ask whether to overwrite it.').format(dup.name)
+				: '';
+		};
+
 		var fileInput = E('input', { 'type': 'file', 'accept': '.json,application/json', 'change': function(ev) {
 			var file = ev.target.files && ev.target.files[0];
 			if (!file) return;
-			if (!nameInput.value) nameInput.value = file.name.replace(/\.json$/i, '');
+			nameInput.value = file.name.replace(/\.json$/i, '');
+			updateDupNote();
 			var reader = new FileReader();
 			reader.onload = function(e) { textArea.value = e.target.result || ''; };
 			reader.readAsText(file);
 		} });
 		fileInput.id = 'wrtbox-profile-file';
+		nameInput.addEventListener('input', updateDupNote);
 		var error = E('div', { 'class': 'alert-message', 'hidden': true });
 		function showError(msg) { error.hidden = false; error.textContent = msg; }
+		var conflict = E('div', { 'class': 'wrtbox-conflict', 'hidden': true });
 		function makeField(label, control, labelFor) {
 			return E('div', { 'class': 'wrtbox-field' }, [
 				E('label', { 'class': 'wrtbox-field-label', 'for': labelFor || null }, label),
@@ -91,7 +123,7 @@ return view.extend({
 			]);
 		}
 		var body = [
-			makeField(_('Name'), nameInput, nameInput.id),
+			makeField(_('Name'), [nameInput, dupNote], nameInput.id),
 			isSub
 				? makeField(_('Subscription URL'), urlInput, urlInput.id)
 				: makeField(_('Upload JSON'), fileInput, fileInput.id)
@@ -110,27 +142,68 @@ return view.extend({
 				])
 			]));
 		}
-		body.push(error);
+		body.push(error, conflict);
 		if (existing && existing.exists) callGetProfileContent(existing.id).then(function(res) { if (res && res.ok) textArea.value = res.content || ''; });
-		var saveBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() {
+
+		var collect = function() {
 			error.hidden = true;
 			var name = (nameInput.value || '').trim(), url = isSub ? (urlInput.value || '').trim() : '', content = textArea.value || '';
-			if (!name) return showError(_('Please enter a profile name.'));
-			if (isSub && !/^https?:\/\//.test(url)) return showError(_('Subscription URL must start with http:// or https://'));
-			if (!isSub && !content.trim()) return showError(_('Please upload or enter sing-box JSON content.'));
-			if (content.trim()) try { JSON.parse(content); } catch (err) { return showError(_('Invalid JSON syntax: %s').format(err.message)); }
+			if (!name) { showError(_('Please enter a profile name.')); return null; }
+			if (isSub && !/^https?:\/\//.test(url)) { showError(_('Subscription URL must start with http:// or https://')); return null; }
+			if (!isSub && !content.trim()) { showError(_('Please upload or enter sing-box JSON content.')); return null; }
+			if (content.trim()) { try { JSON.parse(content); } catch (err) { showError(_('Invalid JSON syntax: %s').format(err.message)); return null; } }
+			return { name: name, url: url, content: content };
+		};
+
+		var doSave = function(targetId, overwriting) {
+			conflict.hidden = true;
+			var data = collect();
+			if (!data) return;
 			saveBtn.disabled = true;
-			callSaveProfile(existing ? existing.id : '', name, mode, url, content).then(function(res) {
+			callSaveProfile(targetId || '', data.name, mode, data.url, data.content).then(function(res) {
 				if (!res || !res.ok) { saveBtn.disabled = false; showError(_('Save failed: %s').format((res && res.error) || 'unknown')); return; }
 				ui.hideModal();
+				/* A subscription is always (re)fetched: on overwrite the URL may
+				 * have changed, leaving stale content behind otherwise. */
 				if (isSub && !existing) {
-					self.setStatusMsg(_('Fetching "%s"...').format(name), false);
+					self.setStatusMsg(_('Fetching "%s"...').format(data.name), false);
 					callUpdateSubscription(res.id).then(function(result) {
 						self.setStatusMsg(result && result.ok ? '' : _('Fetch failed: %s').format((result && result.error) || 'unknown'), !(result && result.ok));
 						self.reloadList();
 					});
-				} else { self.setStatusMsg(''); self.reloadList(); }
+				} else {
+					self.setStatusMsg(overwriting ? _('Profile "%s" overwritten.').format(data.name) : '', false);
+					self.reloadList();
+				}
 			}).catch(function(err) { saveBtn.disabled = false; showError(err.message || String(err)); });
+		};
+
+		var askOverwrite = function(dup) {
+			conflict.innerHTML = '';
+			conflict.appendChild(E('div', { 'class': 'wrtbox-conflict-text' },
+				_('Profile "%s" already exists. Overwrite it?').format(dup.name)));
+			conflict.appendChild(E('div', { 'class': 'wrtbox-conflict-actions' }, [
+				E('button', { 'type': 'button', 'class': 'cbi-button wrtbox-btn-stop', 'click': function() { doSave(dup.id, true); } }, _('Overwrite')),
+				E('button', { 'type': 'button', 'class': 'cbi-button', 'click': function() { conflict.hidden = true; } }, _('Cancel'))
+			]));
+			conflict.hidden = false;
+		};
+
+		var saveBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() {
+			var data = collect();
+			if (!data) return;
+			if (!existing) {
+				var dup = findConflict(data.name);
+				if (dup) {
+					if (dup.type !== mode) {
+						showError(_('A profile named "%s" already exists with a different type. Please choose another name.').format(dup.name));
+						return;
+					}
+					askOverwrite(dup);
+					return;
+				}
+			}
+			doSave(existing ? existing.id : '', false);
 		} }, isSub && !existing ? _('Save & Fetch') : _('Save'));
 		body.push(E('div', { 'class': 'wrtbox-modal-actions' }, [
 			E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
@@ -207,6 +280,7 @@ return view.extend({
 		loadStylesheet();
 		var profiles = (data && data.profiles) || [];
 		var settings = (data && data.sub_settings) || { auto_update: false, cron: '0 5 * * *', user_agent: 'sing-box' };
+		this.profileList = profiles;
 		this.tbodyEl = E('tbody', { 'id': 'wrtbox-profiles-tbody' });
 		this.statusMsgEl = E('div', { 'class': 'alert-message', 'hidden': true });
 		this.renderTable(profiles);

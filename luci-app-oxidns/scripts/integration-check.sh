@@ -126,12 +126,11 @@ INIT_STUB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-init-stub.XXXXXX")"
 printf '#!/bin/sh\nsleep 30\n' > "$INIT_STUB_DIR/oxidns"
 : > "$INIT_STUB_DIR/config.yaml"
 chmod 755 "$INIT_STUB_DIR/oxidns"
-# The init script now refuses to start without the five baseline rule files.
+# The init script now refuses to start without the two baseline rule files.
 # Provide a local fixture tree so this test exercises log destination wiring
 # rather than the optional baseline package.
 mkdir -p "$INIT_STUB_DIR/rules-baseline"
-for RULE_FIXTURE in adguard-hostlist.txt anti-ad-domains.txt adrules-domains.txt \
-	neodevhost-domains.txt cn-domains.txt; do
+for RULE_FIXTURE in adguard-hostlist.txt cn-domains.txt; do
 	printf 'example.com\n' > "$INIT_STUB_DIR/rules-baseline/$RULE_FIXTURE"
 done
 printf 'fixture\n' > "$INIT_STUB_DIR/rules-baseline/VERSION"

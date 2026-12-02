@@ -64,32 +64,30 @@ function loadStylesheet() {
 	document.head.appendChild(link);
 }
 
-function formatBytesKB(kb) {
-	if (kb == null || isNaN(kb)) return '-';
-	if (kb >= 1024 * 1024) return (kb / (1024 * 1024)).toFixed(2) + ' GB';
-	if (kb >= 1024) return (kb / 1024).toFixed(1) + ' MB';
-	return kb + ' KB';
+function isWildcardHost(host) {
+	return !host || host === '0.0.0.0' || host === '::' || host === '[::]' || host === '127.0.0.1';
 }
 
+/*
+ * The panel link mirrors the active configuration and nothing else: if the
+ * profile does not enable a dashboard, there is no link to offer.
+ */
 function buildPanelUrl(st) {
 	var sum = (st && st.active_summary) || {};
-	if (sum.api_port) {
+
+	if (sum.api_port && sum.api_dashboard) {
 		var rawApiHost = (sum.api_host || '').trim();
-		var apiHost = (!rawApiHost || rawApiHost === '0.0.0.0' || rawApiHost === '::' || rawApiHost === '[::]' || rawApiHost === '127.0.0.1')
-			? window.location.hostname
-			: rawApiHost.replace(/^\[|\]$/g, '');
-		var apiPort = sum.api_port;
+		var apiHost = isWildcardHost(rawApiHost) ? window.location.hostname : rawApiHost.replace(/^\[|\]$/g, '');
+		var apiPath = String(sum.api_path || 'dashboard').replace(/^\/+|\/+$/g, '');
 		var apiSecret = sum.api_secret || '';
-		return 'http://' + apiHost + ':' + apiPort + '/dashboard/'
+		return 'http://' + apiHost + ':' + sum.api_port + '/' + (apiPath ? apiPath + '/' : '')
 			+ (apiSecret ? ('?secret=' + encodeURIComponent(apiSecret)) : '')
 			+ '#/groups';
 	}
 
-	if (sum.clash_port) {
+	if (sum.clash_port && sum.clash_ui) {
 		var rawHost = (sum.clash_host || '').trim();
-		var host = (!rawHost || rawHost === '0.0.0.0' || rawHost === '::' || rawHost === '[::]' || rawHost === '127.0.0.1')
-			? window.location.hostname
-			: rawHost.replace(/^\[|\]$/g, '');
+		var host = isWildcardHost(rawHost) ? window.location.hostname : rawHost.replace(/^\[|\]$/g, '');
 		var port = sum.clash_port;
 		var secret = sum.clash_secret || '';
 		var url = 'http://' + host + ':' + port + '/ui/';
@@ -101,7 +99,7 @@ function buildPanelUrl(st) {
 		return url;
 	}
 
-	return 'http://' + window.location.hostname + ':9191/dashboard/#/groups';
+	return '';
 }
 
 return view.extend({
@@ -223,11 +221,23 @@ return view.extend({
 		return !!(this.coreTask && this.coreTask.status === 'running');
 	},
 
-	coreInstallLabel: function(st) {
-		if (!st.core_exists) return _('Install Core');
+	/* What the button does depends on what is already on disk: nothing installed
+	 * means a plain download, a newer tag means an update, the same tag means
+	 * the binary is downloaded again and swapped for itself. */
+	coreInstallAction: function(st) {
+		if (!st.core_exists) return 'install';
 		if (st.core_tag && this.coreLatest && this.coreLatest.tag && st.core_tag !== this.coreLatest.tag)
-			return _('Update Core');
-		return _('Reinstall');
+			return 'update';
+		return 'reinstall';
+	},
+
+	coreInstallLabel: function(st) {
+		var labels = {
+			install: _('Install Core'),
+			update: _('Update Core'),
+			reinstall: _('Reinstall')
+		};
+		return labels[this.coreInstallAction(st)] || _('Install Core');
 	},
 
 	setCoreBadge: function(state) {
@@ -334,47 +344,22 @@ return view.extend({
 		els.progressBox = E('div', { 'class': 'wrtbox-core-progress', 'hidden': true }, [els.progressBar, els.progressMessage]);
 
 		els.checkBtn = E('button', {
-			'type': 'button', 'class': 'cbi-button cbi-button-action',
+			'type': 'button', 'class': 'cbi-button cbi-button-action wrtbox-btn-check',
 			'click': function() { self.checkCoreUpdate(false, true); }
 		}, _('Check for updates'));
 
 		els.installBtn = E('button', {
 			'type': 'button', 'class': 'cbi-button cbi-button-positive',
-			'click': function() { self.installCore(); }
+			'click': function() { self.confirmInstallCore(); }
 		}, _('Install Core'));
 
-		var pendingUninstall = false;
+		/* Deleting the binary also stops the service, so it always goes through
+		 * a dialog: an inline "click the same button twice" guard is too easy to
+		 * trigger by accident, and its timer made the outcome hard to predict. */
 		els.uninstallBtn = E('button', {
-			'type': 'button', 'class': 'cbi-button cbi-button-negative',
+			'type': 'button', 'class': 'cbi-button wrtbox-btn-caution',
 			'hidden': !st.core_exists,
-			'click': function() {
-				if (!pendingUninstall) {
-					pendingUninstall = true;
-					els.uninstallBtn.textContent = _('Confirm Uninstall');
-					setTimeout(function() {
-						if (pendingUninstall) {
-							pendingUninstall = false;
-							els.uninstallBtn.textContent = _('Uninstall Core');
-						}
-					}, 4000);
-					return;
-				}
-				pendingUninstall = false;
-				els.uninstallBtn.textContent = _('Uninstall Core');
-				els.uninstallBtn.disabled = true;
-				callUninstallCore().then(function(res) {
-					els.uninstallBtn.disabled = false;
-					if (!res || !res.ok) {
-						self.setCoreNote(_('Failed: %s').format((res && res.error) || 'unknown'), true);
-						return;
-					}
-					self.coreLatest = null;
-					self.coreTask = { status: 'idle', progress: 0, message: '' };
-					self.updateCoreProgress();
-					self.setCoreNote(_('Core uninstalled.'));
-					self.refreshStatus();
-				});
-			}
+			'click': function() { self.confirmUninstallCore(); }
 		}, _('Uninstall Core'));
 
 		els.channelToggle = E('input', {
@@ -399,7 +384,7 @@ return view.extend({
 			}
 		});
 
-		var card = E('div', { 'class': 'wrtbox-card wrtbox-core-card wrtbox-card-wide' }, [
+		var card = E('div', { 'class': 'wrtbox-card wrtbox-core-card' }, [
 			E('div', { 'class': 'wrtbox-card-head' }, [
 				E('h3', {}, _('Core')),
 				E('div', { 'class': 'wrtbox-core-head-tools' }, [els.badge])
@@ -539,6 +524,52 @@ return view.extend({
 		this.coreEls.cdnToggle.disabled = !!on;
 	},
 
+	/* A reinstall throws away a working binary to download the same version
+	 * again, so it asks first — same guard as uninstall, except the cost is a
+	 * short outage rather than a missing core. A plain first install has
+	 * nothing to overwrite and stays a single click. */
+	confirmInstallCore: function() {
+		var self = this;
+		var st = this.currentStatus || {};
+
+		if (this.coreTaskRunning()) {
+			this.setCoreNote(_('Another core operation is in progress.'), true);
+			return;
+		}
+
+		if (this.coreInstallAction(st) !== 'reinstall') {
+			this.installCore();
+			return;
+		}
+
+		var confirmBtn = E('button', {
+			'type': 'button', 'class': 'cbi-button wrtbox-btn-caution',
+			'click': function() {
+				confirmBtn.disabled = true;
+				confirmBtn.textContent = _('Reinstalling...');
+				ui.hideModal();
+				self.installCore();
+			}
+		}, _('Reinstall'));
+
+		ui.showModal(_('Reinstall Core?'), [
+			E('div', { 'class': 'cbi-map wrtbox-modal' }, [
+				E('p', { 'class': 'wrtbox-confirm-lead' },
+					_('The same core version is downloaded again and swapped in place. The service stops while the binary is replaced and starts again afterwards.')),
+				E('ul', { 'class': 'wrtbox-confirm-list' }, [
+					E('li', {}, _('Version to reinstall: %s').format(st.core_tag || st.core_version || '-')),
+					E('li', {}, _('Proxied traffic drops for a few seconds while the service restarts')),
+					E('li', {}, _('Kept: profiles, subscriptions, cache and settings')),
+					E('li', {}, _('The previous core is restored automatically if the new one fails to start'))
+				]),
+				E('div', { 'class': 'wrtbox-modal-actions' }, [
+					E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+					confirmBtn
+				])
+			])
+		]);
+	},
+
 	installCore: function() {
 		var self = this;
 		if (this.coreTaskRunning()) return;
@@ -558,6 +589,66 @@ return view.extend({
 		}).catch(function(err) {
 			self.coreTask = { status: 'idle', progress: 0, message: '' };
 			self.updateCoreProgress();
+			self.setCoreNote(_('Failed: %s').format(err.message || String(err)), true);
+		});
+	},
+
+	/* Deleting the binary stops the service, so it always asks first. The dialog
+	 * spells out what is removed and what survives, which an inline "click
+	 * twice" guard never made clear. */
+	confirmUninstallCore: function() {
+		var self = this;
+
+		if (this.coreTaskRunning()) {
+			this.setCoreNote(_('Another core operation is in progress.'), true);
+			return;
+		}
+
+		var confirmBtn = E('button', {
+			'type': 'button', 'class': 'cbi-button wrtbox-btn-stop',
+			'click': function() {
+				confirmBtn.disabled = true;
+				confirmBtn.textContent = _('Uninstalling...');
+				ui.hideModal();
+				self.uninstallCore();
+			}
+		}, _('Uninstall'));
+
+		ui.showModal(_('Uninstall Core?'), [
+			E('div', { 'class': 'cbi-map wrtbox-modal' }, [
+				E('p', { 'class': 'wrtbox-confirm-lead' },
+					_('The core binary will be deleted and the service stopped immediately. Proxied traffic drops until the core is installed again.')),
+				E('ul', { 'class': 'wrtbox-confirm-list' }, [
+					E('li', {}, _('Deleted: %s').format('/usr/libexec/wrtbox/sing-box')),
+					E('li', {}, _('Kept: profiles, subscriptions, cache and settings')),
+					E('li', {}, _('The service cannot start until the core is reinstalled'))
+				]),
+				E('div', { 'class': 'wrtbox-modal-actions' }, [
+					E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+					confirmBtn
+				])
+			])
+		]);
+	},
+
+	uninstallCore: function() {
+		var self = this;
+		var btn = this.coreEls && this.coreEls.uninstallBtn;
+
+		if (btn) btn.disabled = true;
+		callUninstallCore().then(function(res) {
+			if (btn) btn.disabled = false;
+			if (!res || !res.ok) {
+				self.setCoreNote(_('Failed: %s').format((res && res.error) || 'unknown'), true);
+				return;
+			}
+			self.coreLatest = null;
+			self.coreTask = { status: 'idle', progress: 0, message: '' };
+			self.updateCoreProgress();
+			self.setCoreNote(_('Core uninstalled.'));
+			self.refreshStatus();
+		}).catch(function(err) {
+			if (btn) btn.disabled = false;
 			self.setCoreNote(_('Failed: %s').format(err.message || String(err)), true);
 		});
 	},
@@ -625,6 +716,13 @@ return view.extend({
 		this.currentPanelUrl = panelUrl;
 		if (this.panelBtnEl) {
 			this.panelBtnEl.href = panelUrl || '#';
+			if (panelUrl) {
+				this.panelBtnEl.removeAttribute('disabled');
+				this.panelBtnEl.title = '';
+			} else {
+				this.panelBtnEl.setAttribute('disabled', 'disabled');
+				this.panelBtnEl.title = _('The active configuration does not enable a dashboard');
+			}
 		}
 
 		var sum = st.active_summary || {};
@@ -639,10 +737,6 @@ return view.extend({
 			'id': 'ov-service-status-line',
 			'class': 'wrtbox-status-badge ' + statusClass
 		}, statusText);
-
-		var statusChips = E('div', { 'class': 'wrtbox-chips' });
-		if (isRunning && st.pid) statusChips.appendChild(E('span', { 'class': 'wrtbox-chip' }, 'PID ' + st.pid));
-		statusChips.appendChild(E('span', { 'class': 'wrtbox-chip' }, _('RAM: %s').format(isRunning ? formatBytesKB(st.memory_kb) : '-')));
 
 		var self = this;
 		var autostartOn = this.autostartPending != null ? this.autostartPending : !!st.autostart;
@@ -687,15 +781,6 @@ return view.extend({
 				E('div', { 'class': 'wrtbox-kv-value' }, value)
 			]);
 		};
-		var makeTile = function(label, value, sub) {
-			var tile = E('div', { 'class': 'wrtbox-tile' }, [
-				E('div', { 'class': 'wrtbox-tile-label' }, label),
-				E('div', { 'class': 'wrtbox-tile-value' }, value)
-			]);
-			if (sub) tile.appendChild(E('div', { 'class': 'wrtbox-tile-sub' }, sub));
-			return tile;
-		};
-
 		var modeChips = E('div', { 'class': 'wrtbox-chips' });
 		if (modes.length) {
 			modes.forEach(function(mode) {
@@ -709,40 +794,31 @@ return view.extend({
 		if (sum.api_port) portParts.push('API ' + sum.api_port);
 		if (sum.clash_port) portParts.push('Clash ' + sum.clash_port);
 
+		/* The configuration rows and the service controls belong together: the
+		 * rows are what the buttons act on, so they share one card instead of
+		 * two half-empty ones. */
+		var serviceState = isBusy ? 'is-busy' : (isRunning ? 'is-running' : 'is-stopped');
 		var serviceCard = makeCard(makeHead(_('Service Status'), statusBadge), [
-			E('div', { 'class': 'wrtbox-service-meta' }, [statusChips, autostart]),
-			E('div', { 'class': 'wrtbox-actions' }, [
-				this.serviceBtns.start,
-				this.serviceBtns.stop,
-				this.serviceBtns.restart,
-				this.panelBtnEl
+			E('div', { 'class': 'wrtbox-kv-list' }, [
+				makeRow(_('Profile'), st.active_profile_name || _('None')),
+				makeRow(_('Inbounds'), modeChips),
+				makeRow(_('Panel Port'), portParts.length ? portParts.join(' · ') : '-')
+			]),
+			E('div', { 'class': 'wrtbox-card-foot' }, [
+				autostart,
+				E('div', { 'class': 'wrtbox-actions' }, [
+					this.serviceBtns.start,
+					this.serviceBtns.stop,
+					this.serviceBtns.restart,
+					this.panelBtnEl
+				])
 			])
-		]);
-
-		var profileCard = makeCard(makeHead(_('Configuration')), [
-			makeRow(_('Profile'), st.active_profile_name || _('None')),
-			makeRow(_('Inbounds'), modeChips),
-			makeRow(_('Panel Port'), portParts.length ? portParts.join(' · ') : '-')
-		]);
-
-		var systemCard = makeCard(makeHead(_('System')), [
-			makeRow(_('System Architecture'), st.arch || '-'),
-			makeRow(_('Free Space'), formatBytesKB(st.free_kb)),
-			makeRow(_('Memory Usage'), formatBytesKB(st.memory_kb))
-		]);
-
-		var metricsCard = makeCard(makeHead(_('Runtime Metrics')), [
-			E('div', { 'class': 'wrtbox-tiles' }, [
-				makeTile(_('Outbounds'), String(sum.outbounds || 0), 'sing-box'),
-				makeTile(_('Rule Sets'), String(sum.rule_sets || 0), 'route.rule_set'),
-				makeTile(_('Inbounds'), String(modes.length), modes.length ? modes.join(' · ') : _('None'))
-			])
-		]);
+		], 'wrtbox-card-service ' + serviceState);
 
 		this.updateCoreCard(st);
 
 		var grid = E('div', { 'class': 'wrtbox-dash' }, [
-			serviceCard, metricsCard, profileCard, systemCard, this.coreCardEl
+			serviceCard, this.coreCardEl
 		]);
 
 		this.overviewContainerEl.innerHTML = '';
@@ -786,24 +862,24 @@ return view.extend({
 		this.serviceBtns = {
 			start: E('button', {
 				'type': 'button',
-				'class': 'cbi-button cbi-button-positive',
+				'class': 'cbi-button cbi-button-positive wrtbox-btn-start',
 				'click': function() { self.handleServiceAction('start'); }
 			}, _('Start')),
 			stop: E('button', {
 				'type': 'button',
-				'class': 'cbi-button cbi-button-negative',
+				'class': 'cbi-button cbi-button-negative wrtbox-btn-stop',
 				'click': function() { self.handleServiceAction('stop'); }
 			}, _('Stop')),
 			restart: E('button', {
 				'type': 'button',
-				'class': 'cbi-button cbi-button-apply',
+				'class': 'cbi-button cbi-button-apply wrtbox-btn-restart',
 				'click': function() { self.handleServiceAction('restart'); }
 			}, _('Restart'))
 		};
 
 		this.panelBtnEl = E('a', {
 			'id': 'wrtbox-panel-btn',
-			'class': 'cbi-button cbi-button-action',
+			'class': 'cbi-button cbi-button-action wrtbox-btn-panel',
 			'href': '#',
 			'target': '_blank',
 			'rel': 'noopener noreferrer',

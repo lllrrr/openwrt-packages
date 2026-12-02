@@ -24,6 +24,14 @@ start_service() {
 		return 1
 	fi
 
+	# The install-time dependency check runs detached (the package manager holds
+	# its lock during postinst). Retry here if it has not settled yet, or if the
+	# kernel changed under us (a firmware upgrade invalidates every kmod). It
+	# runs in the background so a slow feed never delays the service.
+	if [ "$(cat /etc/wrtbox/.deps-ok 2>/dev/null)" != "$(uname -r)" ]; then
+		( /usr/libexec/wrtbox/dep-check.sh ensure >/dev/null 2>&1 & )
+	fi
+
 	active_profile="$(uci -q get wrtbox.main.active_profile)"
 	if [ -n "$active_profile" ] && [ -f "/etc/wrtbox/profiles/${active_profile}.json" ]; then
 		/usr/libexec/wrtbox/sub-manager.uc prepare "$active_profile" >/dev/null 2>&1 || true
@@ -33,6 +41,12 @@ start_service() {
 		log_msg "ERROR: No active configuration found at $ACTIVE_CONF"
 		return 1
 	fi
+
+	mkdir -p /etc/wrtbox
+	# sing-box never creates the cache file's directory; a config pointing it
+	# somewhere that does not exist dies in a procd crash loop. Normalize the
+	# active config (and create the directory) before every start.
+	/usr/libexec/wrtbox/sub-manager.uc sanitize "$ACTIVE_CONF" >/dev/null 2>&1 || true
 
 	if ! "$CORE_PATH" check -c "$ACTIVE_CONF" >/tmp/wrtbox-check.err 2>&1; then
 		log_msg "ERROR: Active config validation failed: $(tr '\n' ' ' < /tmp/wrtbox-check.err)"

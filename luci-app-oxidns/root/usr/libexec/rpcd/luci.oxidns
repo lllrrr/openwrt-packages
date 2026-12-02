@@ -3436,28 +3436,24 @@ emit_core_remove() {
 # ---------------------------------------------------------------------------
 # Rule subscriptions
 #
-# The five files below are read by file-backed providers during plugin
-# initialisation. domain_set/adguard_rule abort the whole process when a file
-# is missing or contains an unparsable line, so every update is staged and
-# validated before it replaces the live directory, and the previous set is
-# kept as a rollback target.
+# The two files below are read by file-backed providers during plugin
+# initialisation. The three standalone ad domain lists (anti-ad / AdRules /
+# neoDevHost) were removed: the geosite category-ads-all dat already merges
+# those sources, so loading them again only cost memory and trie lookups.
+# domain_set/adguard_rule abort the whole process when a file is missing or
+# contains an unparsable line, so every update is staged and validated before
+# it replaces the live directory, and the previous set is kept as rollback.
 # ---------------------------------------------------------------------------
 
 rules_files() {
 	printf '%s\n' \
 		adguard-hostlist.txt \
-		anti-ad-domains.txt \
-		adrules-domains.txt \
-		neodevhost-domains.txt \
 		cn-domains.txt
 }
 
 rules_min_lines() {
 	case "$1" in
 		adguard-hostlist.txt) printf '50000' ;;
-		anti-ad-domains.txt) printf '50000' ;;
-		adrules-domains.txt) printf '100000' ;;
-		neodevhost-domains.txt) printf '100000' ;;
 		cn-domains.txt) printf '50000' ;;
 		*) printf '1000' ;;
 	esac

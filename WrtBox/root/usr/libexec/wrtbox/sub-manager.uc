@@ -9,6 +9,8 @@ const ACTIVE_CONF = '/etc/wrtbox/active.json';
 const BACKUP_CONF = '/etc/wrtbox/active.json.bak';
 const CORE_PATH = '/usr/libexec/wrtbox/sing-box';
 const TASK_LOG = '/tmp/log/wrtbox-tasks.log';
+const WORK_DIR = '/etc/wrtbox';
+const CACHE_FILE = '/etc/wrtbox/cache.db';
 
 function shellQuote(s) {
 	return "'" + replace(s || '', "'", "'\\''") + "'";
@@ -152,7 +154,8 @@ function inspectConfigObj(cfg) {
 				apiPort = srv.listen_port ? int(srv.listen_port) : 9191;
 				if (type(srv.secret) == 'string') apiSecret = srv.secret;
 				if (type(srv.dashboard) == 'object') {
-					apiDashboard = srv.dashboard.enabled !== false;
+					// Disabled unless asked for explicitly, same rule the core applies.
+					apiDashboard = srv.dashboard.enabled === true;
 				}
 				break;
 			}
@@ -208,6 +211,38 @@ function checkWithCore(corePath, filePath) {
 	return { ok: false, error: out != '' ? out : 'sing-box check failed' };
 }
 
+/*
+ * sing-box opens cache_file on startup and does NOT create its parent
+ * directory. Subscription/bundled configs commonly carry a path like
+ * "/etc/sing-box/cache.db" which does not exist on OpenWrt, so the core dies
+ * with "initialize cache-file: ... no such file or directory" and procd
+ * respawns it until it gives up ("crash loop"). `sing-box check` never touches
+ * the cache file, so config validation cannot catch it.
+ *
+ * Every activated config therefore has its cache file rewritten into the
+ * directory this package owns and creates.
+ */
+function rewriteCachePath(holder, label, notes) {
+	if (type(holder) != 'object') return;
+	if (holder.path == CACHE_FILE) return;
+	if (type(holder.path) == 'string' && holder.path != '') {
+		push(notes, sprintf('%s: %s -> %s', label, holder.path, CACHE_FILE));
+	} else {
+		push(notes, sprintf('%s: (default) -> %s', label, CACHE_FILE));
+	}
+	holder.path = CACHE_FILE;
+}
+
+function normalizeRuntimePaths(cfg) {
+	let notes = [];
+	rewriteCachePath(cfg.cache_file, 'cache_file.path', notes);
+	if (type(cfg.experimental) == 'object') {
+		rewriteCachePath(cfg.experimental.cache_file, 'experimental.cache_file.path', notes);
+	}
+	system(['mkdir', '-p', WORK_DIR]);
+	return notes;
+}
+
 function prepareProfile(id) {
 	if (!validId(id)) return { ok: false, error: 'Invalid profile ID' };
 	let cursor = uci.cursor();
@@ -228,38 +263,17 @@ function prepareProfile(id) {
 		return { ok: false, error: 'Configuration root must be a JSON object' };
 	}
 
-	let summary = inspectConfigObj(cfg);
-	let corePath = CORE_PATH;
-	let candidate = '/tmp/wrtbox_candidate.json';
-	let chk;
+	// Keep sing-box from writing its cache outside a directory that exists.
+	let pathNotes = normalizeRuntimePaths(cfg);
+	for (let n in pathNotes) logTask('Config path normalized: ' + n);
 
-	if (!summary.api_port && !summary.clash_port) {
-		let origRaw = sprintf('%.2J\n', cfg);
-		if (type(cfg.services) != 'array') cfg.services = [];
-		push(cfg.services, {
-			type: 'api',
-			tag: 'api-service',
-			listen: '0.0.0.0',
-			listen_port: 9191,
-			dashboard: {
-				enabled: true,
-				path: 'ui',
-				update_interval: '1d'
-			}
-		});
-		fs.writefile(candidate, sprintf('%.2J\n', cfg));
-		chk = checkWithCore(corePath, candidate);
-		if (chk.ok) {
-			summary = inspectConfigObj(cfg);
-		} else {
-			cfg = parseJsonFlexible(origRaw);
-			fs.writefile(candidate, origRaw);
-			chk = checkWithCore(corePath, candidate);
-		}
-	} else {
-		fs.writefile(candidate, sprintf('%.2J\n', cfg));
-		chk = checkWithCore(corePath, candidate);
-	}
+	let summary = inspectConfigObj(cfg);
+	let candidate = '/tmp/wrtbox_candidate.json';
+
+	// The panel is whatever the configuration declares. A profile without a
+	// Clash API service or dashboard gets none - the app does not invent one.
+	fs.writefile(candidate, sprintf('%.2J\n', cfg));
+	let chk = checkWithCore(CORE_PATH, candidate);
 
 	if (!chk.ok) {
 		fs.unlink(candidate);
@@ -284,6 +298,30 @@ function prepareProfile(id) {
 		summary: summary,
 		skipped_core_check: chk.skipped_core_check
 	};
+}
+
+/*
+ * Rewrites runtime paths of an already materialized config (for example
+ * /etc/wrtbox/active.json written by hand or restored from a backup), so a
+ * config that predates the normalization above cannot put the service into a
+ * crash loop either.
+ */
+function sanitizeFile(filePath) {
+	let raw = fs.readfile(filePath);
+	if (raw === null) return { ok: false, error: 'File not found: ' + filePath };
+	let cfg;
+	try {
+		cfg = parseJsonFlexible(raw);
+	} catch (e) {
+		return { ok: false, error: 'Invalid JSON: ' + e };
+	}
+	if (type(cfg) != 'object') return { ok: false, error: 'Configuration root must be a JSON object' };
+	let notes = normalizeRuntimePaths(cfg);
+	if (length(notes) > 0) {
+		fs.writefile(filePath, sprintf('%.2J\n', cfg));
+		for (let n in notes) logTask(sprintf('Sanitized %s: %s', filePath, n));
+	}
+	return { ok: true, changed: length(notes) > 0, notes: notes };
 }
 
 function fetchSubscription(id) {
@@ -413,6 +451,10 @@ if (action == 'inspect') {
 	let res = prepareProfile(ARGV[1]);
 	printf('%J\n', res);
 	exit(res.ok ? 0 : 1);
+} else if (action == 'sanitize') {
+	let res = sanitizeFile(ARGV[1] || ACTIVE_CONF);
+	printf('%J\n', res);
+	exit(res.ok ? 0 : 1);
 } else if (action == 'fetch') {
 	let res = fetchSubscription(ARGV[1]);
 	printf('%J\n', res);
@@ -422,6 +464,6 @@ if (action == 'inspect') {
 	printf('%J\n', res);
 	exit(res.ok ? 0 : 1);
 } else {
-	printf('%J\n', { ok: false, error: 'Usage: sub-manager.uc {inspect|prepare|fetch|fetch_all} [arg]' });
+	printf('%J\n', { ok: false, error: 'Usage: sub-manager.uc {inspect|prepare|sanitize|fetch|fetch_all} [arg]' });
 	exit(1);
 }

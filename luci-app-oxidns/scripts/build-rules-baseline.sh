@@ -9,8 +9,10 @@
 #         dist/oxidns-rules-baseline/            (unpacked tree, for inspection)
 #
 # The archive root is oxidns-rules-baseline/ and it contains:
-#   4 upstream rule lists + cn-domains.txt (converted) + MANIFEST.txt
+#   adguard-hostlist.txt + cn-domains.txt (converted) + MANIFEST.txt
 #   + VERSION + SHA256SUMS + LICENSES/
+# The three standalone ad domain lists (anti-AD / AdRules / neoDevHost) are
+# no longer fetched: the geosite category-ads-all dat already merges them.
 #
 # Everything is validated before the tarball is written: OxiDNS aborts the
 # whole process when a domain_set file contains a single unparsable line, so a
@@ -50,12 +52,6 @@ trap 'rm -f "$CHINA_SRC"' EXIT HUP INT TERM
 # whenever a ref is pinned.
 ADGUARD_URL="${ADGUARD_URL:-https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt}"
 ADGUARD_SHA256="${ADGUARD_SHA256:-}"
-ANTI_AD_REF="${ANTI_AD_REF:-master}"
-ANTI_AD_SHA256="${ANTI_AD_SHA256:-}"
-ADRULES_REF="${ADRULES_REF:-main}"
-ADRULES_SHA256="${ADRULES_SHA256:-}"
-NEODEVHOST_REF="${NEODEVHOST_REF:-master}"
-NEODEVHOST_SHA256="${NEODEVHOST_SHA256:-}"
 CHINA_REF="${CHINA_REF:-master}"
 CHINA_SHA256="${CHINA_SHA256:-}"
 
@@ -214,15 +210,6 @@ mkdir -p "$BASE_DIR/LICENSES"
 
 printf '== downloading upstream lists ==\n'
 fetch "$BASE_DIR/adguard-hostlist.txt" "$ADGUARD_SHA256" "$ADGUARD_URL"
-fetch "$BASE_DIR/anti-ad-domains.txt" "$ANTI_AD_SHA256" \
-	"https://cdn.jsdelivr.net/gh/privacy-protection-tools/anti-AD@$ANTI_AD_REF/anti-ad-domains.txt" \
-	"https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/$ANTI_AD_REF/anti-ad-domains.txt"
-fetch "$BASE_DIR/adrules-domains.txt" "$ADRULES_SHA256" \
-	"https://cdn.jsdelivr.net/gh/Cats-Team/AdRules@$ADRULES_REF/mosdns_adrules.txt" \
-	"https://raw.githubusercontent.com/Cats-Team/AdRules/$ADRULES_REF/mosdns_adrules.txt"
-fetch "$BASE_DIR/neodevhost-domains.txt" "$NEODEVHOST_SHA256" \
-	"https://cdn.jsdelivr.net/gh/neodevpro/neodevhost@$NEODEVHOST_REF/domain" \
-	"https://raw.githubusercontent.com/neodevpro/neodevhost/$NEODEVHOST_REF/domain"
 fetch "$CHINA_SRC" "$CHINA_SHA256" \
 	"https://cdn.jsdelivr.net/gh/felixonmars/dnsmasq-china-list@$CHINA_REF/accelerated-domains.china.conf" \
 	"https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/$CHINA_REF/accelerated-domains.china.conf"
@@ -235,9 +222,6 @@ rm -f "$CHINA_SRC"
 
 printf '== validating ==\n'
 validate_adguard_list "$BASE_DIR/adguard-hostlist.txt" 50000
-validate_domain_set "$BASE_DIR/anti-ad-domains.txt" 50000
-validate_domain_set "$BASE_DIR/adrules-domains.txt" 100000
-validate_domain_set "$BASE_DIR/neodevhost-domains.txt" 100000
 validate_domain_set "$BASE_DIR/cn-domains.txt" 50000
 printf 'all rule files passed validation\n'
 
@@ -257,9 +241,6 @@ printf '%s\n' "$VERSION" > "$BASE_DIR/VERSION"
 	printf '%-34s %10s %8s  %s\n' FILE BYTES LINES LICENSE
 	for entry in \
 		"adguard-hostlist.txt:GPL-3.0-or-later" \
-		"anti-ad-domains.txt:MIT" \
-		"adrules-domains.txt:0BSD" \
-		"neodevhost-domains.txt:MIT" \
 		"cn-domains.txt:WTFPL"
 	do
 		name="${entry%%:*}"
@@ -272,13 +253,12 @@ printf '%s\n' "$VERSION" > "$BASE_DIR/VERSION"
 	printf '#\n'
 	printf '# sources:\n'
 	printf '#  adguard-hostlist.txt          %s\n' "$ADGUARD_URL"
-	printf '#  anti-ad-domains.txt           https://github.com/privacy-protection-tools/anti-AD@%s\n' "$ANTI_AD_REF"
-	printf '#  adrules-domains.txt           https://github.com/Cats-Team/AdRules@%s\n' "$ADRULES_REF"
-	printf '#  neodevhost-domains.txt        https://github.com/neodevpro/neodevhost@%s\n' "$NEODEVHOST_REF"
 	printf '#  cn-domains.txt                converted from dnsmasq-china-list@%s (source not shipped)\n' "$CHINA_REF"
 	printf '#\n'
-	printf '# License texts: LICENSES/ (GPL-3.0-or-later for the AdGuard filter, MIT for\n'
-	printf '# anti-AD and neodevhost, 0BSD for AdRules, WTFPL for dnsmasq-china-list).\n'
+	printf '# Ad blocking also uses the geosite category-ads-all dat, which already\n'
+	printf '# merges anti-AD / AdRules / neoDevHost / netforge-ads.\n'
+	printf '# License texts: LICENSES/ (GPL-3.0-or-later for the AdGuard filter,\n'
+	printf '# WTFPL for dnsmasq-china-list).\n'
 } > "$BASE_DIR/MANIFEST.txt"
 
 (
@@ -354,8 +334,7 @@ sha256_of "$ASSET" > "$ASSET.sha256"
 # Content hash: independent of tar metadata, so CI can tell whether the rule
 # data actually changed between two builds.
 {
-	for name in adguard-hostlist.txt anti-ad-domains.txt \
-		adrules-domains.txt neodevhost-domains.txt cn-domains.txt; do
+	for name in adguard-hostlist.txt cn-domains.txt; do
 		printf '%s  %s\n' "$(sha256_of "$BASE_DIR/$name")" "$name"
 	done
 } | LC_ALL=C sort | sha256_stdin > "$OUT_DIR/CONTENT-SHA256"

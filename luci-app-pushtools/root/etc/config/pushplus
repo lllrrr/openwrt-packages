@@ -1,0 +1,14 @@
+config pushplus
+	option enable '0'
+	option token ''
+	option topic ''
+	# 定时推送间隔：0 关闭，1/2/3/6/12 小时
+	option cron_interval '0'
+	option notify_online '1'
+	option notify_offline '1'
+	option notify_login '1'
+
+# 设备别名备注段，可重复添加多段；上下线 / 定时推送优先使用 alias 作为设备名
+# config macalias
+# 	option mac 'AA:BB:CC:DD:EE:01'
+# 	option alias '我的手机'

@@ -65,10 +65,11 @@ var ACTION_ORDER = [ 'reboot', 'network', 'firewall', 'cleantmp', 'clearmem' ];
 var selectedTask = TASK_NAMES[0];
 var mapRoot = null;
 var switcherEl = null;
+var switcherHintEl = null;
 
-/* The switcher lives inside the map so that it sits directly below the
- * feature switch card. Saving or resetting re-renders the map contents and
- * drops the inserted node, so this runs again after both. */
+/* The description and the switcher live inside the map so that they sit
+ * directly below the feature switch card. Saving or resetting re-renders the
+ * map contents and drops the inserted nodes, so this runs again after both. */
 function placeSwitcher()
 {
 	var node = mapRoot ? mapRoot.querySelector('#cbi-tasks-global') : null;
@@ -88,8 +89,10 @@ function placeSwitcher()
 	if (input && title && !input.hasAttribute('aria-label'))
 		input.setAttribute('aria-label', title.textContent.trim());
 
-	if (card.parentNode)
-		card.parentNode.insertBefore(switcherEl, card.nextSibling);
+	if (card.parentNode) {
+		card.parentNode.insertBefore(switcherHintEl, card.nextSibling);
+		card.parentNode.insertBefore(switcherEl, switcherHintEl.nextSibling);
+	}
 }
 
 /* All task cards stay in the form so that saving keeps every task's
@@ -226,8 +229,7 @@ return view.extend({
 	render: function() {
 		addStylesheet();
 
-		var m = new form.Map('tasks', '',
-			_('Choose what should happen and when. The application writes the needed cron entries for you, no command line or cron syntax required.'));
+		var m = new form.Map('tasks', '');
 
 		this.map = m;
 
@@ -318,6 +320,9 @@ return view.extend({
 				}
 			}, ACTION_LABELS[name]);
 		}));
+
+		switcherHintEl = E('div', { 'class': 'cbi-map-descr' },
+			_('Choose what should happen and when. The application writes the needed cron entries for you, no command line or cron syntax required.'));
 
 		/* --- Status strip and one-click actions ------------------------- */
 		var cronList = E('pre', { 'class': 'tasks-cron-list' },

@@ -28,8 +28,7 @@ mkdir "$SERVICE_TEST_DIR/bin"
 # Keep that fixture local so the service tests do not need /usr/share writes.
 mkdir -p "$SERVICE_TEST_DIR/rules-baseline" "$SERVICE_TEST_DIR/rules" \
 	"$SERVICE_TEST_DIR/prewarm" "$SERVICE_TEST_DIR/work" "$SERVICE_TEST_DIR/webui"
-for RULE_FIXTURE in adguard-hostlist.txt anti-ad-domains.txt adrules-domains.txt \
-	neodevhost-domains.txt cn-domains.txt; do
+for RULE_FIXTURE in adguard-hostlist.txt cn-domains.txt; do
 	printf 'example.com\n' > "$SERVICE_TEST_DIR/rules-baseline/$RULE_FIXTURE"
 done
 printf 'fixture\n' > "$SERVICE_TEST_DIR/rules-baseline/VERSION"

@@ -53,8 +53,7 @@ return view.extend({
 	render: function() {
 		addStylesheet();
 
-		var m = new form.Map('tasks', '',
-			_('Choose what should start automatically after every boot. Select an existing service or type a command; no script or cron syntax is needed.'));
+		var m = new form.Map('tasks', '');
 
 		this.map = m;
 
@@ -70,6 +69,12 @@ return view.extend({
 		this.updateSwitchWarn = updateSwitchWarn;
 
 		updateSwitchWarn();
+
+		/* The description belongs directly below the feature switch instead
+		 * of above every card. Saving and resetting redraw the map contents,
+		 * so markSwitchCard() puts it back there afterwards. */
+		var switchHint = E('div', { 'class': 'cbi-map-descr' },
+			_('Choose what should start automatically after every boot. Select an existing service or type a command; no script or cron syntax is needed.'));
 
 		/* Reduce the feature switch card to one compact row. Saving and
 		 * resetting redraw the map contents, so this runs again afterwards. */
@@ -88,6 +93,9 @@ return view.extend({
 
 			if (input && title && !input.hasAttribute('aria-label'))
 				input.setAttribute('aria-label', title.textContent.trim());
+
+			if (card.parentNode)
+				card.parentNode.insertBefore(switchHint, card.nextSibling);
 		}
 
 		this.markSwitchCard = markSwitchCard;
