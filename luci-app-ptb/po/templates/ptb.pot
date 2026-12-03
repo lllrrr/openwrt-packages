@@ -1,0 +1,146 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "-- Select a registered device --"
+msgstr ""
+
+msgid "Active Rules: %d"
+msgstr ""
+
+msgid "All PTB nftables rules have been removed."
+msgstr ""
+
+msgid "Auto-recovery notice: some configured table/chains were not found and skipped (%s)."
+msgstr ""
+
+msgid "Auto-recovery skipped: none of the configured table/chains (%s) currently exist in nftables, so no rules were inserted."
+msgstr ""
+
+msgctxt "ptb"
+msgid "Blacklist Mode"
+msgstr ""
+
+msgid "Blacklist Mode: Devices/hosts in the list do not use the proxy (direct connection)."
+msgstr ""
+
+msgid "Boot & Reload Behavior: Automatically checks current nftables tables and chains on startup/firewall reload and only re-inserts rules for matching targets."
+msgstr ""
+
+msgid "Chain name, e.g. test_redir"
+msgstr ""
+
+msgid "Comment Tag"
+msgstr ""
+
+msgid "Configuration saved without modifying nftables rules."
+msgstr ""
+
+msgctxt "ptb"
+msgid "Disable"
+msgstr ""
+
+msgctxt "ptb"
+msgid "Enable"
+msgstr ""
+
+msgid "Environment & Firewall Support"
+msgstr ""
+
+msgid "Executed Commands"
+msgstr ""
+
+msgid "Executed nftables commands will appear here..."
+msgstr ""
+
+msgid "Function: Inserts MAC-based return rules into specified nftables table/chains (such as inet fw4 or custom proxy tables) so selected LAN devices bypass or use the proxy."
+msgstr ""
+
+msgid "Invalid MAC address format. Expected aa:bb:cc:dd:ee:ff."
+msgstr ""
+
+msgid "Invalid chain name. Only letters, digits, \"_\", \".\", and \"-\" are allowed."
+msgstr ""
+
+msgid "Invalid table name. Use \"table\" or \"<family> <table>\" (e.g. inet fw4, ip openclash)."
+msgstr ""
+
+msgid "Invalid tag comment. Only letters, digits, \"_\", \".\", and \"-\" are allowed."
+msgstr ""
+
+msgctxt "ptb"
+msgid "MAC Addresses"
+msgstr ""
+
+msgid "Manage nftables rules (firewall4 / custom proxy tables) to bypass proxy for specific LAN MAC addresses."
+msgstr ""
+
+msgid "Manual MAC input, e.g. aa:bb:cc:dd:ee:ff"
+msgstr ""
+
+msgid "Mode (Blacklist / Whitelist)"
+msgstr ""
+
+msgid "Multiple tables named \"%s\" exist (%s). Please specify the address family."
+msgstr ""
+
+msgid "No MAC addresses selected"
+msgstr ""
+
+msgid "No nftables table/chains added"
+msgstr ""
+
+msgctxt "ptb"
+msgid "Operation failed."
+msgstr ""
+
+msgid "PTB Proxy Bypass"
+msgstr ""
+
+msgid "Please add at least one nftables table and chain."
+msgstr ""
+
+msgid "Please select or enter at least one MAC address."
+msgstr ""
+
+msgctxt "ptb"
+msgid "Remove"
+msgstr ""
+
+msgid "Rules enabled and applied to nftables."
+msgstr ""
+
+msgid "Rules updated in nftables."
+msgstr ""
+
+msgctxt "ptb"
+msgid "Save"
+msgstr ""
+
+msgid "Status: Disabled"
+msgstr ""
+
+msgid "Status: Enabled"
+msgstr ""
+
+msgid "Supported Platform: OpenWrt 25.12+ with firewall4 (fw4 / nftables) and apk package manager."
+msgstr ""
+
+msgid "Table name, e.g. inet fw4"
+msgstr ""
+
+msgctxt "ptb"
+msgid "Update"
+msgstr ""
+
+msgid "Warning: nftables was not detected or failed to list the ruleset. Ensure nftables is installed and running before enabling rules."
+msgstr ""
+
+msgctxt "ptb"
+msgid "Whitelist Mode"
+msgstr ""
+
+msgid "Whitelist Mode: Only devices/hosts in the list use the proxy."
+msgstr ""
+
+msgid "nftables Tables & Chains"
+msgstr ""

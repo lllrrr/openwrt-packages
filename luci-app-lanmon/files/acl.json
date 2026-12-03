@@ -1,0 +1,10 @@
+{
+	"luci-app-lanmon": {
+		"description": "Grant access to the LAN realtime traffic view",
+		"read": {
+			"ubus": {
+				"luci.lanmon": [ "getState" ]
+			}
+		}
+	}
+}

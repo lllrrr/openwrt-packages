@@ -1,0 +1,33 @@
+{
+	"luci-app-ptb": {
+		"description": "Grant access to PTB Proxy Bypass (nftables) management",
+		"read": {
+			"uci": [
+				"ptb",
+				"dhcp"
+			],
+			"ubus": {
+				"luci.ptb": [
+					"status",
+					"get_devices"
+				],
+				"luci-rpc": [
+					"getHostHints"
+				]
+			}
+		},
+		"write": {
+			"uci": [
+				"ptb"
+			],
+			"ubus": {
+				"luci.ptb": [
+					"save",
+					"enable",
+					"disable",
+					"update"
+				]
+			}
+		}
+	}
+}

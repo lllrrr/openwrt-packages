@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# lanmon - 局域网实时流量采样服务
+USE_PROCD=1
+START=99
+STOP=10
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/bin/lanmon-daemon.sh
+	procd_set_param respawn 3600 5 5
+	procd_set_param nice 5
+	procd_close_instance
+}
+
+stop_service() {
+	# 只清掉差分基线，保留 acc（开机累计，tmpfs，重启设备才消失）
+	rm -f /var/run/lanmon/prev /var/run/lanmon/last /var/run/lanmon/cur /var/run/lanmon/cur.tmp
+}

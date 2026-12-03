@@ -1,0 +1,13 @@
+{
+	"admin/status/lanmon": {
+		"title": "实时流量",
+		"order": 16,
+		"action": {
+			"type": "view",
+			"path": "lanmon/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-lanmon" ]
+		}
+	}
+}

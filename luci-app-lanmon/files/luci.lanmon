@@ -1,0 +1,19 @@
+#!/bin/sh
+# rpcd 后端：把 /var/run/lanmon/state.json 暴露给 LuCI
+
+case "$1" in
+	list)
+		echo '{ "getState": {} }'
+		;;
+	call)
+		case "$2" in
+			getState)
+				if [ -s /var/run/lanmon/state.json ]; then
+					cat /var/run/lanmon/state.json
+				else
+					echo '{"time":0,"total_up":0,"total_down":0,"hosts":[]}'
+				fi
+				;;
+		esac
+		;;
+esac

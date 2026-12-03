@@ -1,0 +1,10 @@
+{
+  "luci-app-terminal-manager": {
+    "description": "Grant access to the terminal manager",
+    "read": {
+      "ubus": {
+        "luci.terminal-manager": [ "devices", "history", "summary" ]
+      }
+    }
+  }
+}

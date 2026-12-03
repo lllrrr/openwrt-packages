@@ -1,0 +1,24 @@
+#!/bin/sh
+
+uci -q get ptb.main >/dev/null || {
+	uci set ptb.main=ptb
+	uci set ptb.main.enabled='0'
+	uci set ptb.main.mode='blacklist'
+	uci set ptb.main.comment='default'
+	uci commit ptb
+}
+
+uci -q batch <<-EOF >/dev/null
+	set firewall.ptb=include
+	set firewall.ptb.type='script'
+	set firewall.ptb.path='/usr/libexec/ptb/fw4-reload.sh'
+	set firewall.ptb.fw4_compatible='1'
+	set firewall.ptb.reload='1'
+	commit firewall
+EOF
+
+/etc/init.d/ptb enable >/dev/null 2>&1 || true
+rm -f /tmp/luci-indexcache.* >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+
+exit 0

@@ -1,0 +1,56 @@
+'use strict';
+
+import * as ptb from 'ptb.core';
+
+return {
+	'luci.ptb': {
+		status: {
+			call: function(req) {
+				return ptb.op_status();
+			}
+		},
+		get_devices: {
+			call: function(req) {
+				return ptb.op_get_devices();
+			}
+		},
+		save: {
+			args: {
+				mode: 'blacklist',
+				macs: [],
+				chains: [],
+				comment: ''
+			},
+			call: function(req) {
+				return ptb.op_save(req.args);
+			}
+		},
+		enable: {
+			args: {
+				mode: 'blacklist',
+				macs: [],
+				chains: [],
+				comment: ''
+			},
+			call: function(req) {
+				return ptb.op_enable(req.args);
+			}
+		},
+		disable: {
+			call: function(req) {
+				return ptb.op_disable(true);
+			}
+		},
+		update: {
+			args: {
+				mode: 'blacklist',
+				macs: [],
+				chains: [],
+				comment: ''
+			},
+			call: function(req) {
+				return ptb.op_update(req.args);
+			}
+		}
+	}
+};

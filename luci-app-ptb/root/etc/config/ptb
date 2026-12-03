@@ -1,0 +1,4 @@
+config ptb 'main'
+	option enabled '0'
+	option mode 'blacklist'
+	option comment 'default'

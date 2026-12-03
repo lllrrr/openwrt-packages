@@ -1,0 +1,13 @@
+{
+	"admin/services/ptb": {
+		"title": "PTB Proxy Bypass",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "ptb/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-ptb" ]
+		}
+	}
+}
