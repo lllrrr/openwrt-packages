@@ -51,7 +51,11 @@ return view.extend({
 			resultBox.appendChild(line('当前版本', state.installed));
 			resultBox.appendChild(line('包格式', state.pkgfmt));
 			resultBox.appendChild(line('更新源', state.base || '—'));
-			if (state.size) resultBox.appendChild(line('包大小', Math.round(parseInt(state.size, 10) / 1024) + ' KB'));
+			if (state.size) {
+				var bytes = parseInt(state.size, 10);
+				if (isFinite(bytes) && bytes > 0)
+					resultBox.appendChild(line('包大小', Math.round(bytes / 1024) + ' KB'));
+			}
 
 			if (state.update === 'yes') {
 				resultBox.appendChild(kit.note('发现新版本，点「立即更新」下载安装。装完页面会自动刷新。', 'info'));

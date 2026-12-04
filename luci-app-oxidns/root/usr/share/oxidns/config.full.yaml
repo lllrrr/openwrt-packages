@@ -1,0 +1,588 @@
+# OxiDNS general-purpose full configuration
+#
+# Copy this file to /etc/oxidns/config.yaml, then adjust the paths, domain
+# lists and upstreams for your network. See README.md / README.en.md for the
+# bundled template overview.
+# ==============================================================================
+
+runtime:
+  worker_threads: 4
+
+log:
+  level: info
+  file: "/tmp/oxidns.log"
+  rotation:
+    type: daily
+    max_files: 2
+
+# Keep the management API on loopback. Credentials are injected by
+# /etc/init.d/oxidns from /etc/oxidns/api-auth.env (generated in LuCI).
+api:
+  http:
+    listen: "127.0.0.1:9199"
+    auth:
+      type: basic
+      username: "${OXIDNS_API_USER}"
+      password: "${OXIDNS_API_PASS}"
+    webui:
+      root: "/usr/share/oxidns/webui"
+      index: "index.html"
+
+network:
+  outbound:
+    default: direct
+    profiles:
+      direct:
+        resolver: system
+        proxy: none
+      # Optional proxy profile; uncomment and edit if DNS must leave via SOCKS5:
+      # proxy:
+      #   resolver:
+      #     nameservers:
+      #       - addr: "223.5.5.5:53"
+      #     ip_version: 4
+      #     timeout: 3s
+      #     proxy: none
+      #   proxy:
+      #     socks5: "127.0.0.1:7890"
+
+plugins:
+  # Data-source snapshots. Each group reloads independently.
+  - tag: reload_geosite
+    type: reload_provider
+    args:
+      - "$geosite_cn"
+      - "$geosite_ads"
+      - "$privacy_geosite"
+
+  - tag: reload_geoip
+    type: reload_provider
+    args:
+      - "$geoip_cn"
+
+  - tag: reload_files
+    type: reload_provider
+    args:
+      - "$adguard_hostlist"
+      - "$cn_extra"
+
+  # Geo data is read-only; managed by Assets -> Geo data.
+  - tag: geosite_cn
+    type: geosite
+    args:
+      file: "/usr/share/v2ray/geosite.dat"
+      selectors: ["cn"]
+
+  - tag: geosite_ads
+    type: geosite
+    args:
+      file: "/usr/share/v2ray/geosite.dat"
+      selectors: ["category-ads-all"]
+
+  - tag: privacy_geosite
+    type: geosite
+    args:
+      file: "/usr/share/v2ray/geosite.dat"
+      selectors: ["category-porn"]
+
+  - tag: cn_extra
+    type: domain_set
+    args:
+      files:
+        - "/etc/oxidns/rules/cn-domains.txt"
+      sets:
+        - "learned_cn"
+
+  - tag: cn_all
+    type: domain_set
+    args:
+      sets:
+        - "geosite_cn"
+        - "cn_extra"
+
+  # Plugin-managed file. View/clear via the management API, never edit by hand.
+  - tag: learned_cn
+    type: dynamic_domain_set
+    args:
+      path: "/var/lib/oxidns/learned-cn.txt"
+      queue_size: 1024
+      batch_size: 256
+      flush_interval_ms: 200
+
+  - tag: adguard_hostlist
+    type: adguard_rule
+    args:
+      files:
+        - "/etc/oxidns/rules/adguard-hostlist.txt"
+
+  - tag: adguard_local
+    type: adguard_rule
+    args:
+      rules:
+        - "||ads.example.invalid^"
+        - "||tracker.example.invalid^$dnstype=A|AAAA"
+        # @@ rules only work inside their own provider; use allowlist.txt
+        # to unblock domains matched by geosite_ads.
+
+  - tag: local_domains
+    type: domain_set
+    args:
+      exps:
+        - "domain:lan"
+        - "domain:home.arpa"
+
+  # Add domains that must never be logged or audited.
+  - tag: privacy_domains
+    type: domain_set
+    args:
+      exps: []
+
+  - tag: allowlist
+    type: dynamic_domain_set
+    args:
+      path: "/etc/oxidns/rules/allowlist.txt"
+      queue_size: 1024
+      batch_size: 256
+      flush_interval_ms: 200
+
+  - tag: geoip_cn
+    type: geoip
+    args:
+      file: "/usr/share/v2ray/geoip.dat"
+      selectors: ["cn"]
+
+  # Independent from ad blocking; the allowlist cannot bypass this layer.
+  - tag: manual_block
+    type: domain_set
+    args:
+      exps: []
+
+  - tag: has_wanted_answer
+    type: has_wanted_ans
+
+  - tag: recorder_main
+    type: query_recorder
+    args:
+      path: "/etc/oxidns/query-recorder.sqlite"
+      queue_size: 2048
+      batch_size: 128
+      flush_interval_ms: 500
+      memory_tail: 128
+      retention_days: 2
+      cleanup_interval_hours: 6
+      reader_concurrency: 1
+
+  - tag: metrics_main
+    type: metrics_collector
+    args:
+      name: "main"
+
+  - tag: metrics_privacy
+    type: metrics_collector
+    args:
+      name: "privacy"
+
+  # Learns only successful CN re-queries, exact FQDN only.
+  - tag: learn_cn
+    type: learn_domain
+    args:
+      provider: learned_cn
+      phase: after
+      questions: first
+      qtypes: ["A", "AAAA"]
+      success_only: true
+      answer_required: true
+      rule_kind: full
+      async: true
+      error_mode: continue
+      timeout: 1s
+
+  - tag: log_local
+    type: query_summary
+    args:
+      msg: "local answer"
+
+  - tag: log_internal
+    type: query_summary
+    args:
+      msg: "internal"
+
+  - tag: log_security
+    type: query_summary
+    args:
+      msg: "security block"
+
+  - tag: log_abroad_req
+    type: query_summary
+    args:
+      msg: "abroad request"
+
+  - tag: log_outbound2cn
+    type: query_summary
+    args:
+      msg: "outbound to CN"
+
+  - tag: log_cn_geo_req
+    type: query_summary
+    args:
+      msg: "CN request (geosite)"
+
+  - tag: log_cn_list_req
+    type: query_summary
+    args:
+      msg: "CN request (domain list)"
+
+  - tag: log_cache_cn
+    type: query_summary
+    args:
+      msg: "CN cache"
+
+  - tag: log_cache_abroad
+    type: query_summary
+    args:
+      msg: "abroad cache"
+
+  - tag: log_cache_internal
+    type: query_summary
+    args:
+      msg: "internal cache"
+
+  - tag: log_blocked
+    type: query_summary
+    args:
+      msg: "blocked"
+
+  - tag: log_no_wanted
+    type: query_summary
+    args:
+      msg: "answer missing wanted type"
+
+  - tag: hosts_system
+    type: hosts
+    args:
+      format: standard
+      files:
+        - "/etc/hosts"
+      short_circuit: false
+
+  - tag: arbitrary_main
+    type: arbitrary
+    args:
+      rules:
+        - "$TTL 600"
+        - "example.test.        IN MX 10 mail.example.test."
+        - "mail.example.test.   IN A 192.0.2.10"
+        - "_sip._tcp.example.test. 300 IN SRV 10 60 5060 sip.example.test."
+        - "example.test.        IN TXT \"v=spf1 mx -all\""
+      short_circuit: false
+
+  - tag: reverse_lookup_main
+    type: reverse_lookup
+    args:
+      size: 65535
+      ttl: 7200
+      handle_ptr: true
+
+  - tag: cache_main
+    type: cache
+    args:
+      size: 16384
+      short_circuit: false
+      cache_negative: true
+      max_negative_ttl: 600
+      negative_ttl_without_soa: 60
+      max_positive_ttl: 3600
+      min_positive_ttl: 1
+      lazy_cache_ttl: 1800
+      ecs_in_key: false
+
+  - tag: edns_strip
+    type: edns_filter
+    args:
+      policy: strip_unknown
+      denylist: [8]
+      restore_request: true
+
+  # Consensus requires a complete positive answer or matching negative votes,
+  # so one NXDOMAIN / CNAME-only reply cannot win over healthy upstreams.
+  - tag: forward_cn
+    type: forward
+    args:
+      concurrent: 3
+      response_selection: consensus
+      upstreams:
+        - tag: "alidns_doh"
+          addr: "https://dns.alidns.com/dns-query"
+          dial_addr: "223.5.5.5"
+          timeout: 3s
+        - tag: "dnspod_doh"
+          addr: "https://doh.pub/dns-query"
+          dial_addr: "119.29.29.29"
+          timeout: 3s
+        - tag: "alidns_doq"
+          addr: "quic://dns.alidns.com:853"
+          dial_addr: "223.5.5.5"
+          timeout: 3s
+
+  - tag: forward_abroad
+    type: forward
+    args:
+      concurrent: 2
+      response_selection: consensus
+      upstreams:
+        - tag: "cloudflare_doh"
+          addr: "https://cloudflare-dns.com/dns-query"
+          dial_addr: "1.1.1.1"
+          timeout: 3s
+        - tag: "google_dot"
+          addr: "tls://dns.google:853"
+          dial_addr: "8.8.8.8"
+          timeout: 3s
+
+  - tag: forward_privacy
+    type: forward
+    args:
+      concurrent: 2
+      response_selection: balanced
+      upstreams:
+        - tag: "quad9_dot_1"
+          addr: "tls://dns.quad9.net:853"
+          dial_addr: "9.9.9.9"
+          timeout: 3s
+        - tag: "quad9_dot_2"
+          addr: "tls://dns.quad9.net:853"
+          dial_addr: "149.112.112.112"
+          timeout: 3s
+
+  # Optional: after Diagnostics -> Core probe (full) reports serial=reachable
+  # and pipeline=supported, add enable_http3 / h3:// or enable_pipeline /
+  # tls+pipeline:// to the relevant upstreams. DoQ/DoH3 ignore SOCKS5, and
+  # dial_addr takes precedence over bootstrap and outbound resolvers.
+
+  - tag: forward_internal
+    type: forward
+    args:
+      upstreams:
+        - addr: "udp://127.0.0.1:53"
+          timeout: 1s
+
+  - tag: ttl_clamp
+    type: ttl
+    args:
+      min: 10
+      max: 3600
+
+  - tag: maintenance_cron
+    type: cron
+    args:
+      timezone: "Asia/Shanghai"
+      jobs:
+        - name: reload_provider_snapshots
+          interval: 12h
+          executors:
+            - "$reload_geosite"
+            - "$reload_geoip"
+            - "$reload_files"
+
+  - tag: seq_log_local
+    type: sequence
+    args:
+      - exec: "$log_local"
+      - exec: accept
+
+  - tag: seq_log_cache_cn
+    type: sequence
+    args:
+      - exec: "$log_cache_cn"
+      - exec: accept
+
+  - tag: seq_log_cache_abroad
+    type: sequence
+    args:
+      - exec: "$log_cache_abroad"
+      - exec: accept
+
+  - tag: seq_log_cache_internal
+    type: sequence
+    args:
+      - exec: "$log_cache_internal"
+      - exec: accept
+
+  - tag: seq_log_no_wanted
+    type: sequence
+    args:
+      - exec: "$log_no_wanted"
+
+  - tag: seq_blocked
+    type: sequence
+    args:
+      - exec: "$log_blocked"
+      - exec: "black_hole null short_circuit=true"
+
+  - tag: seq_security_blocked
+    type: sequence
+    args:
+      - exec: "$log_security"
+      - exec: "black_hole null short_circuit=true"
+
+  - tag: seq_forward_internal
+    type: sequence
+    args:
+      - exec: "$log_internal"
+      - exec: "$edns_strip"
+      - matches: "!has_resp"
+        exec: "$forward_internal"
+
+  - tag: seq_forward_privacy
+    type: sequence
+    args:
+      - exec: "$metrics_privacy"
+      - exec: "$edns_strip"
+      - matches: "!has_resp"
+        exec: "$forward_privacy"
+      - exec: "accept"
+
+  - tag: seq_forward_cn_geo
+    type: sequence
+    args:
+      - exec: "$log_cn_geo_req"
+      - exec: "$edns_strip"
+      - matches: "!has_resp"
+        exec: "$forward_cn"
+      - matches:
+          - "has_resp"
+          - "!has_wanted_ans"
+        exec: "jump seq_log_no_wanted"
+
+  - tag: seq_forward_cn_list
+    type: sequence
+    args:
+      - exec: "$log_cn_list_req"
+      - exec: "$edns_strip"
+      - matches: "!has_resp"
+        exec: "$forward_cn"
+      - matches:
+          - "has_resp"
+          - "!has_wanted_ans"
+        exec: "jump seq_log_no_wanted"
+
+  - tag: seq_forward_abroad
+    type: sequence
+    args:
+      - exec: "$log_abroad_req"
+      - exec: "$edns_strip"
+      - matches: "!has_resp"
+        exec: "$forward_abroad"
+      - matches:
+          - "has_resp"
+          - "!has_wanted_ans"
+        exec: "jump seq_log_no_wanted"
+      - matches:
+          - "has_resp"
+          - "resp_ip $geoip_cn"
+        exec: "jump seq_abroad_to_cn"
+
+  # CN re-query failure falls back to abroad, then SERVFAIL.
+  - tag: seq_abroad_to_cn
+    type: sequence
+    args:
+      - exec: "$learn_cn"
+      - exec: "$log_outbound2cn"
+      - exec: "drop_resp"
+      - exec: "$edns_strip"
+      - matches: "!has_resp"
+        exec: "$forward_cn"
+      - matches: "!has_resp"
+        exec: "$forward_abroad"
+      - matches: "!has_resp"
+        exec: "reject SERVFAIL"
+      - matches: "has_resp"
+        exec: "$ttl_clamp"
+      - exec: "accept"
+
+  - tag: seq_resolve
+    type: sequence
+    args:
+      - matches: "qname $privacy_domains"
+        exec: goto seq_forward_privacy
+      - matches: "qname $privacy_geosite"
+        exec: goto seq_forward_privacy
+      - exec: "$cache_main"
+      - matches:
+          - "has_resp"
+          - "qname $local_domains"
+        exec: goto seq_log_cache_internal
+      - matches:
+          - "has_resp"
+          - "qname $cn_all"
+        exec: goto seq_log_cache_cn
+      - matches: "has_resp"
+        exec: goto seq_log_cache_abroad
+      - matches:
+          - "!has_resp"
+          - "qname $local_domains"
+        exec: jump seq_forward_internal
+      - matches:
+          - "!has_resp"
+          - "qname $geosite_cn"
+        exec: jump seq_forward_cn_geo
+      - matches:
+          - "!has_resp"
+          - "qname $cn_extra"
+        exec: jump seq_forward_cn_list
+      - matches: "!has_resp"
+        exec: jump seq_forward_abroad
+      - matches: "has_resp"
+        exec: "$ttl_clamp"
+
+  - tag: seq_main
+    type: sequence
+    args:
+      - matches: "qname $privacy_domains"
+        exec: goto seq_forward_privacy
+      - matches: "qname $privacy_geosite"
+        exec: goto seq_forward_privacy
+      - exec: "$recorder_main"
+      - exec: "$metrics_main"
+      - matches: "!has_resp"
+        exec: "$hosts_system"
+      - matches: "!has_resp"
+        exec: "$arbitrary_main"
+      - matches: "!has_resp"
+        exec: "$reverse_lookup_main"
+      - matches: "has_resp"
+        exec: goto seq_log_local
+      - matches:
+          - "!has_resp"
+          - "qname $manual_block"
+        exec: goto seq_security_blocked
+      - matches: "qname $allowlist"
+        exec: jump seq_resolve
+      - matches:
+          - "!has_resp"
+          - "question $adguard_hostlist"
+        exec: goto seq_blocked
+      - matches:
+          - "!has_resp"
+          - "question $adguard_local"
+        exec: goto seq_blocked
+      - matches:
+          - "!has_resp"
+          - "qname $geosite_ads"
+        exec: goto seq_blocked
+      - matches: "!has_resp"
+        exec: jump seq_resolve
+      - exec: accept
+
+  - tag: udp_in
+    type: udp_server
+    args:
+      entry: "seq_main"
+      listen: ":5333"
+
+  - tag: tcp_in
+    type: tcp_server
+    args:
+      entry: "seq_main"
+      listen: ":5333"
+      idle_timeout: 10

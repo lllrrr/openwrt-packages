@@ -17,6 +17,7 @@ do_export() {
     local out="${1:-$EXPORT_DIR/systools-export-$(date +%Y%m%d-%H%M%S).txt}"
 
     case "$out" in
+        *..*) log_error "导出路径不能包含 .."; return 1 ;;
         "$EXPORT_DIR"/*) ;;
         *) log_error "导出路径必须在 $EXPORT_DIR 下"; return 1 ;;
     esac

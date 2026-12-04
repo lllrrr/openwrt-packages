@@ -1,24 +1,17 @@
 'require view';
-'require view.oxidns.tabs as tabs';
-'require view.oxidns.parts.overview as overviewPanel';
-'require view.oxidns.parts.hijack as hijackPanel';
+'require view.oxidns.parts.overview as panel';
 
 /*
- * Consolidated landing page. The former standalone DNS Hijack view is now a
- * second in-page tab; the RPCs, UCI options and ACLs are unchanged.
+ * Runtime landing page. Status and service control belong together; DNS
+ * hijack moved to Configuration because it changes system behaviour rather
+ * than describing runtime state. The standalone URL is kept as a shim.
  */
 return view.extend({
 	load: function() {
-		return Promise.all([
-			overviewPanel.load(),
-			hijackPanel.load()
-		]);
+		return panel.load();
 	},
-	render: function(results) {
-		return tabs.build([
-			{ id: 'overview', title: _('Overview'), render: function() { return overviewPanel.render(results[0]); } },
-			{ id: 'hijack', title: _('DNS Hijack'), render: function() { return hijackPanel.render(results[1]); } }
-		]);
+	render: function(data) {
+		return panel.render(data);
 	},
 	handleSaveApply: null,
 	handleSave: null,

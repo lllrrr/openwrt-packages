@@ -43,6 +43,13 @@ rollback_config() {
     log "配置回滚完成"
 }
 
+# 遍历 DHCP host 段索引。不能假设 host 一定排在前面且每段都有 mac；
+# 手工编辑过 /etc/config/dhcp 时，中间任何一个无 mac 的段都会让
+# while uci get 提前退出，后面的静态绑定就被漏掉。
+dhcp_host_indices() {
+    uci show dhcp 2>/dev/null | sed -n 's/^dhcp\.@host\[\([0-9][0-9]*\)\]=host$/\1/p'
+}
+
 get_device_list() {
     # 从 ARP 表获取设备
     cat /proc/net/arp | grep -v "IP address" | while read line; do
@@ -73,8 +80,7 @@ get_device_list() {
         
         # 检查是否静态绑定（通过 MAC 地址匹配，更准确）
         static="否"
-        local check_idx=0
-        while uci get "dhcp.@host[$check_idx].mac" >/dev/null 2>&1; do
+        for check_idx in $(dhcp_host_indices); do
             local entry_mac
             entry_mac=$(uci get "dhcp.@host[$check_idx].mac" 2>/dev/null)
             entry_mac_lower=$(echo "$entry_mac" | tr '[:upper:]' '[:lower:]')
@@ -82,7 +88,6 @@ get_device_list() {
                 static="是"
                 break
             fi
-            check_idx=$((check_idx + 1))
         done
         
         echo "$ip|$mac|$display_name|$iface|$static"
@@ -93,8 +98,13 @@ set_nickname() {
     local mac="$1"
     local nickname="$2"
     
-    if [ -z "$mac" ] || [ -z "$nickname" ]; then
-        log "错误：MAC 地址和备注名不能为空"
+    if [ -z "$mac" ]; then
+        log "错误：MAC 地址不能为空"
+        return 1
+    fi
+
+    if ! echo "$mac" | grep -qE '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'; then
+        log "错误：MAC 地址格式不正确"
         return 1
     fi
     
@@ -105,6 +115,14 @@ set_nickname() {
     
     # 先备份配置
     backup_config
+
+    # 前端提示“留空则清除备注”，空值要删除对应段而不是报错
+    if [ -z "$nickname" ]; then
+        uci delete "systools.device_$mac_safe" 2>/dev/null || true
+        uci commit systools
+        log "设备 $mac 备注名已清除"
+        return 0
+    fi
     
     # 设置备注名
     uci set systools.device_$mac_safe=systools
@@ -126,8 +144,8 @@ set_static_ip() {
         return 1
     fi
     
-    # 检查 IP 格式
-    if ! echo "$ip" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    # 检查 IP 格式（含每段 0-255 范围）
+    if ! is_valid_ip "$ip"; then
         log "错误：IP 地址格式不正确"
         return 1
     fi
@@ -154,7 +172,7 @@ set_static_ip() {
     # 查找该 MAC 已有的 host 条目索引
     local idx=0
     local found=0
-    while uci get "dhcp.@host[$idx].mac" >/dev/null 2>&1; do
+    for idx in $(dhcp_host_indices); do
         local entry_mac
         entry_mac=$(uci get "dhcp.@host[$idx].mac" 2>/dev/null)
         # 统一转小写比较
@@ -163,7 +181,6 @@ set_static_ip() {
             found=1
             break
         fi
-        idx=$((idx + 1))
     done
     
     if [ "$enable" = "1" ] || [ "$enable" = "true" ]; then

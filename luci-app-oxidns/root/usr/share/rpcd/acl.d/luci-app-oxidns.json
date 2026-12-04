@@ -17,7 +17,8 @@
 					"geo_get",
 					"geo_progress",
 					"credentials_status",
-					"upstream_probe"
+					"upstream_probe",
+					"core_probe"
 				]
 			}
 		},
@@ -31,6 +32,7 @@
 					"service_start",
 					"service_stop",
 					"service_restart",
+					"service_reload",
 					"service_enable",
 					"service_disable",
 					"config_validate",

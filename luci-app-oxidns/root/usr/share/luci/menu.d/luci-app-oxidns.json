@@ -10,7 +10,7 @@
 		}
 	},
 	"admin/services/oxidns/overview": {
-		"title": "Overview",
+		"title": "Runtime",
 		"order": 10,
 		"action": {
 			"type": "view",
@@ -32,7 +32,7 @@
 		}
 	},
 	"admin/services/oxidns/data": {
-		"title": "Data & Updates",
+		"title": "Assets",
 		"order": 30,
 		"action": {
 			"type": "view",
@@ -43,7 +43,7 @@
 		}
 	},
 	"admin/services/oxidns/logs": {
-		"title": "Logs",
+		"title": "Diagnostics",
 		"order": 40,
 		"action": {
 			"type": "view",

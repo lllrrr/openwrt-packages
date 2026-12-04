@@ -1,4 +1,5 @@
 'use strict';
+'require baseclass';
 'require fs';
 'require ui';
 
@@ -225,7 +226,12 @@ function reload(delay) {
 	setTimeout(function () { location.reload(); }, delay || 900);
 }
 
-return {
+/*
+ * LuCI 26.x 的模块加载器会检查工厂返回值必须是 baseclass 子类
+ * （见 luci.js 的 "factory yields invalid constructor"），不能再返回普通对象。
+ * 返回 baseclass.extend(...) 后，require 会实例化，页面里的 kit.xxx 仍是实例方法。
+ */
+return baseclass.extend({
 	badge: badge,
 	card: card,
 	kv: kv,
@@ -243,4 +249,4 @@ return {
 	fmtTime: fmtTime,
 	showText: showText,
 	reload: reload
-};
+});

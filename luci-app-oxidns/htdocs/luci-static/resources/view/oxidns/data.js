@@ -5,10 +5,9 @@
 'require view.oxidns.parts.geo as geoPanel';
 
 /*
- * Consolidated data and update page. Core, rule baseline and Geo data all
- * follow the same download -> verify -> replace flow and used to duplicate
- * progress polling; keeping them as in-page tabs removes two top-level
- * entries without touching their RPCs.
+ * Assets page. The core binary, rule baseline and Geo data are replaceable
+ * files that follow the same download -> verify -> replace flow. Grouping
+ * them here keeps deployment out of Runtime and Configuration.
  */
 return view.extend({
 	load: function() {

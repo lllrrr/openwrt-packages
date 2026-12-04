@@ -239,9 +239,6 @@ msgstr ""
 msgid "Diagnostics"
 msgstr ""
 
-msgid "Data & Updates"
-msgstr ""
-
 msgid "DNS Hijack"
 msgstr ""
 
@@ -500,9 +497,6 @@ msgstr ""
 msgid "Local copy"
 msgstr ""
 
-msgid "Logs"
-msgstr ""
-
 msgid "LuCI backend"
 msgstr ""
 
@@ -594,9 +588,6 @@ msgid "OxiDNS Core"
 msgstr ""
 
 msgid "OxiDNS Core Update"
-msgstr ""
-
-msgid "OxiDNS Logs"
 msgstr ""
 
 msgid "OxiDNS Settings"
@@ -1130,9 +1121,6 @@ msgstr ""
 msgid "View credentials"
 msgstr ""
 
-msgid "View recent OxiDNS entries from OpenWrt logread. Use the filters to narrow down entries by keyword, plugin, query type or response code."
-msgstr ""
-
 msgid "Waiting for command output..."
 msgstr ""
 
@@ -1214,3 +1202,167 @@ msgstr ""
 msgid "The core upload setting is invalid."
 msgstr ""
 
+msgid "The OxiDNS core is not installed."
+msgstr ""
+
+msgid "The upstream, dial, bootstrap or outbound value is invalid."
+msgstr ""
+
+msgid "The configuration file could not be read."
+msgstr ""
+
+msgid "Reachable"
+msgstr ""
+
+msgid "Unreachable"
+msgstr ""
+
+msgid "Supported"
+msgstr ""
+
+msgid "Unsupported"
+msgstr ""
+
+msgid "Unstable"
+msgstr ""
+
+msgid "Inconclusive"
+msgstr ""
+
+msgid "Not applicable"
+msgstr ""
+
+msgid "Core probe failed"
+msgstr ""
+
+msgid "Probed %s upstreams with the core (%s / %s)."
+msgstr ""
+
+msgid "Only the first %s are shown."
+msgstr ""
+
+msgid "Serial"
+msgstr ""
+
+msgid "Pipeline"
+msgstr ""
+
+msgid "Rcode/Answers"
+msgstr ""
+
+msgid "Resolved IP"
+msgstr ""
+
+msgid "Recommendation"
+msgstr ""
+
+msgid "%s pipeline timeouts"
+msgstr ""
+
+msgid "%s pipeline mismatches"
+msgstr ""
+
+msgid "Probing with the core..."
+msgstr ""
+
+msgid "Core probe (full)"
+msgstr ""
+
+msgid "Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together."
+msgstr ""
+
+msgid "Upstream address"
+msgstr ""
+
+msgid "Empty: probe every upstream in config.yaml"
+msgstr ""
+
+msgid "Dial address (optional)"
+msgstr ""
+
+msgid "Bootstrap (optional)"
+msgstr ""
+
+msgid "Outbound profile (optional)"
+msgstr ""
+
+msgid "Max upstreams"
+msgstr ""
+
+msgid "Run core probe"
+msgstr ""
+
+msgid "Core probe details"
+msgstr ""
+
+msgid "Query timeout"
+msgstr ""
+
+msgid "Probe target"
+msgstr ""
+
+msgid "Connection"
+msgstr ""
+
+msgid "Run settings"
+msgstr ""
+
+msgid "Leave empty to probe every upstream in config.yaml."
+msgstr ""
+
+msgid "Overrides config.yaml for this run."
+msgstr ""
+
+msgid "Applies when probing config.yaml upstreams."
+msgstr ""
+
+msgid "Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the core recommendation."
+msgstr ""
+
+msgid "Answer IP"
+msgstr ""
+
+msgid "Core recommendation"
+msgstr ""
+
+msgid "Fallback"
+msgstr ""
+
+msgid "Timed out with dial_addr %s; retried without the pinned IP."
+msgstr ""
+
+msgid "Query"
+msgstr ""
+
+msgid "Serial baseline"
+msgstr ""
+
+msgid "Pipeline probe"
+msgstr ""
+
+msgid "Answer addresses"
+msgstr ""
+
+msgid "Raw report"
+msgstr ""
+
+msgid "Reload"
+msgstr ""
+
+msgid "Start OxiDNS before reloading it."
+msgstr ""
+
+msgid "Runtime"
+msgstr ""
+
+msgid "Assets"
+msgstr ""
+
+msgid "Config File"
+msgstr ""
+
+msgid "OxiDNS Diagnostics"
+msgstr ""
+
+msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
+msgstr ""

@@ -12,35 +12,35 @@
 |---|---|---|
 | 内核随包分发 | `oxidns-core` 子包在编译期内置官方核心、WebUI 和默认配置 | 刷完固件就有 DNS 能力，首次使用无需联网安装内核 |
 | 规则随包分发 | `oxidns-rules-baseline` 子包内置 2 份规则基线（AdGuard 主机名表 + 国内域名） | 首次启动完全离线完成，规则文件缺失时自动补齐 |
-| 规则订阅管理 | `Data & Updates -> 规则基线` 检查 / 更新，带 SHA256 校验、暂存校验和回滚 | 一键完成规则升级，替换前先完成校验与暂存 |
+| 规则订阅管理 | `Assets -> 规则基线` 检查 / 更新，带 SHA256 校验、暂存校验和回滚 | 一键完成规则升级，替换前先完成校验与暂存 |
 | 域名预热 | `Configuration -> 预热` 按 A / AAAA 提前查询并写入缓存 | 常用域名首次访问直接使用缓存，减少等待 |
-| 内核在线升级 | `Data & Updates -> 内核` 的 `Check Update` | 不用重新编译固件即可升级内核 |
+| 内核在线升级 | `Assets -> 内核` 的 `Check Update` | 不用重新编译固件即可升级内核 |
 | 日志筛选 | 关键词 + `plugin` / `qtype` / `rcode` 过滤，实时行数 | 快速定位某类查询，日志再多也能看 |
-| DNS 劫持 | `Overview -> DNS Hijack` 一键把 LAN 53 端口重定向到本机 OxiDNS，IPv4/IPv6 全覆盖 | 局域网设备无需改 DNS 即可走 OxiDNS，能看到真实客户端 IP |
+| DNS 劫持 | `Configuration -> DNS Hijack` 一键把 LAN 53 端口重定向到本机 OxiDNS，IPv4/IPv6 全覆盖 | 局域网设备无需改 DNS 即可走 OxiDNS，能看到真实客户端 IP |
 | CodeMirror 编辑器 | 配置页用 YAML 语法高亮编辑器，带行号、内部滚动 | 编辑长配置不跳屏，改配置更直观 |
-| Geo 数据管理 | `Data & Updates -> Geo 数据` 在线下载/更新 geoip.dat 与 geosite.dat，地址可改可还原 | 数据更新不用重新编译固件，默认走自建规则源 |
+| Geo 数据管理 | `Assets -> Geo 数据` 在线下载/更新 geoip.dat 与 geosite.dat，地址可改可还原 | 数据更新不用重新编译固件，默认走自建规则源 |
 | API 凭据托管 | 用户名与密码存 `0600` 凭据文件，脚本注入 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` | UCI 与 YAML 都不放明文，旧密码一键迁移 |
 | 升级自愈 | 内核、WebUI、配置和规则在 sysupgrade 后自动恢复 | 保留配置升级固件后，重装一次插件即可恢复服务 |
 
 ## 页面一览
 
-顶部只有 4 个一级入口，原来的 9 个页面收进页内子标签。RPC、UCI 配置和 ACL 都没有变化；旧地址以隐藏菜单节点保留，仍可直达对应面板，但不再显示在侧栏。
+顶部只有 4 个一级入口，按用户任务而非历史文件分组：**Runtime 看状态、Configuration 改行为、Assets 换资源、Diagnostics 查问题**。RPC、UCI 配置和 ACL 都没有变化；旧地址以隐藏菜单节点保留，仍可直达对应面板，但不再显示在侧栏。
 
 | 一级入口 | 子标签 | 用途 |
 |---|---|---|
-| `Overview` | 概览 | 内核 / 服务状态、WebUI 入口、配置路径、诊断快捷入口 |
-| `Overview` | DNS Hijack | LAN 53 端口重定向开关、目标端口来源、防火墙段状态 |
-| `Configuration` | YAML 配置 | CodeMirror 高亮编辑、校验、保存 `config.yaml` |
+| `Runtime` | — | 内核 / 服务状态、WebUI 入口、配置路径、诊断快捷入口，以及 `Reload` 原地重载按钮 |
+| `Configuration` | 配置文件 | CodeMirror 高亮编辑、校验、保存 `config.yaml` |
+| `Configuration` | DNS Hijack | LAN 53 端口重定向开关、目标端口来源、防火墙段状态 |
 | `Configuration` | Settings | 仓库、bundle、代理、路径、日志与 API 凭据管理 |
 | `Configuration` | 预热 | 预热开关、域名清单、目标地址与周期、手动执行 |
-| `Data & Updates` | 内核 | 安装、上传、升级、修复或移除内核 |
-| `Data & Updates` | 规则基线 | 规则基线状态、检查更新、一键更新 |
-| `Data & Updates` | Geo 数据 | geoip.dat / geosite.dat 状态、下载地址、目录、在线更新 |
-| `Logs` | — | 过滤和刷新日志，探测全部上游（含 DoQ/DoH3）的应答 / TTL / 耗时 |
+| `Assets` | 内核 | 安装、上传、升级、修复或移除内核 |
+| `Assets` | 规则基线 | 规则基线状态、检查更新、一键更新 |
+| `Assets` | Geo 数据 | geoip.dat / geosite.dat 状态、下载地址、目录、在线更新 |
+| `Diagnostics` | — | 内核完整探测（串行基线 + 管线、dial_addr / bootstrap / outbound）、dig 上游探测，以及日志过滤和刷新 |
 
 子标签采用懒渲染：只有首次切到该标签时才构建界面，避免编辑器在隐藏面板里量到零宽度；切走的标签会停止轮询，再次进入时恢复。
 
-> 安全提示：上传内核默认关闭。需要在 `Configuration -> Settings` 勾选“允许手动上传内核”，并且登录用户具备 `luci-app-oxidns-core-upload` ACL 组权限（默认 root 账号具备）；上传的二进制不会在校验阶段执行，仅作为服务内核运行。上传安装的二进制必须与固件内置的 `/usr/share/oxidns/runtime-pins.json` 中 `core.binary_sha256` 逐字节一致，否则拒绝安装并写 syslog；没有 pin 文件时同样拒绝。`Data & Updates -> Geo 数据` 可填写可选 SHA-256 校验值，下载内容校验失败会保留现有数据。
+> 安全提示：上传内核默认关闭。需要在 `Configuration -> Settings` 勾选“允许手动上传内核”，并且登录用户具备 `luci-app-oxidns-core-upload` ACL 组权限（默认 root 账号具备）；上传的二进制不会在校验阶段执行，仅作为服务内核运行。上传安装的二进制必须与固件内置的 `/usr/share/oxidns/runtime-pins.json` 中 `core.binary_sha256` 逐字节一致，否则拒绝安装并写 syslog；没有 pin 文件时同样拒绝。`Assets -> Geo 数据` 可填写可选 SHA-256 校验值，下载内容校验失败会保留现有数据。
 
 ### 运行时信任根（runtime-pins.json）
 
@@ -53,7 +53,7 @@
 | `geoip.tag` / `geoip.sha256` | GeoIP 默认下载地址固定到该 tag，digest 强制校验，缺失/失配即拒绝 |
 | `geosite.tag` / `geosite.sha256` | GeoSite 默认下载地址固定到该 tag，digest 强制校验，缺失/失配即拒绝 |
 
-**规则订阅刻意不做 pin。** 规则是数据，不是可执行文件：`Data & Updates -> 规则基线` 的检查与更新每次都解析**最新发布的** `rules-v*` release，只校验该 release 资产自带的 SHA-256，然后暂存、内容校验、原子替换并回滚保护。旧版曾把 `rules.tag` 写进固件，结果是页面把“最新”解析成打包时的基线、与已安装版本相同，于是永远显示“无更新”，换一份广告域名列表都得重刷整机——这条 pin 已移除。设备端只会向前更新：已安装版本比线上更新时会拒绝降级。
+**规则订阅刻意不做 pin。** 规则是数据，不是可执行文件：`Assets -> 规则基线` 的检查与更新每次都解析**最新发布的** `rules-v*` release，只校验该 release 资产自带的 SHA-256，然后暂存、内容校验、原子替换并回滚保护。旧版曾把 `rules.tag` 写进固件，结果是页面把“最新”解析成打包时的基线、与已安装版本相同，于是永远显示“无更新”，换一份广告域名列表都得重刷整机——这条 pin 已移除。设备端只会向前更新：已安装版本比线上更新时会拒绝降级。
 
 **默认 fail-closed（仅内核与 Geo）**：没有有效 core pin 时，`Core -> Check Update` 和内核上传会被拒绝，除非显式设置 `UCI oxidns.main.allow_unpinned_release=1` 选择信任可变的 `releases/latest`。**Geo 数据不适用该 opt-in**：默认 URL 始终要求固件 pin；自定义 URL 必须自带 64-hex digest，否则保存阶段即拒绝。显式 opt-in 时若 core pin 存在仍然强制校验。所有 pin 命中、失配与 opt-in 都写入 syslog（`luci-app-oxidns` tag）。
 
@@ -70,7 +70,7 @@
 
 1. 按下面的“构建与安装”把插件装进固件或路由器。
 2. 打开 `Services -> OxiDNS -> Configuration -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI。旧版 UCI 密码可用 `Migrate UCI password` 一键迁移并清除。
-3. 在 `Configuration -> YAML 配置` 子标签按需编辑 `config.yaml`，点 `Save & Restart`。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
+3. 在 `Configuration -> 配置文件` 子标签按需编辑 `config.yaml`，点 `Save & Restart`（实际会优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启）。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
    ```yaml
    api:
      http:
@@ -80,11 +80,37 @@
          password: "${OXIDNS_API_PASS}"
    ```
    启动时若凭据文件缺失、权限不安全或只剩账号/密码中的一项，`/etc/init.d/oxidns` 会自动生成一对新凭据再启动核心；随后到 `Settings -> API credentials -> View credentials` 查看。自动生成覆盖 “完全缺失” 和 “半套文件”，但不会覆盖任何完整且权限安全的凭据对。
-4. 打开 `Overview`，启动服务并启用开机自启；页面上的 `Diagnostics` 可直达上游探测和凭据管理。
+4. 打开 `Runtime`，启动服务并启用开机自启；页面上的诊断快捷入口可直达上游探测和凭据管理。
 5. 打开 `Configuration -> 预热` 子标签，确认目标地址与 `config.yaml` 中的监听一致，点 `Run now` 立即预热。
-6. 打开 `Logs -> Upstream probe`，从 `config.yaml` 读取全部上游并直接查询：UDP/TCP/DoT/DoH 由 `dig` 取回应答、TTL 与耗时，DoQ/DoH3 交给核心自身的 `oxidns probe upstream`（返回结论、应答数量与耗时）。`dig` 失败时会再用核心复核一次，避免把“本机解析不到上游主机名”误报成上游故障。
+6. 打开 `Diagnostics -> Core probe (full)`，用内核自身的 `oxidns probe upstream` 探测 `config.yaml` 中的全部上游（也可只填一个地址）：逐行给出串行基线 / 并发管线结论、上游解析 IP 与来源、**应答 IP**（多条自动折叠为 `+N`，点 `Details` 展开全部与 TTL）、RCODE、答案数、两阶段耗时和内核建议，并自动套用每个上游的 `dial_addr`、`bootstrap` 与填写的 `outbound` profile，DoQ / DoH3 同样覆盖。查询超时可选 2/5/10/20 秒，默认 5 秒（内核默认值）；`dial_addr` 钉住的 IP 超时后会自动去掉该 IP 重试一次，并在 `Details` 中明确标注回退，避免把失效的钉 IP 误报为上游故障。核心的完整 JSON 报告（target / query / serial / pipeline / results / errors / recommendation）原样透传，`Details` 分节展示全部计数、逐条查询记录和原始报告。下方原有的 `Upstream probe` 保留 dig 路线：UDP/TCP/DoT/DoH 取回应答、TTL 与耗时，DoQ/DoH3 与本机解析失败的域名再交给内核复核；它的 `Details` 展示完整 dig 输出与解析字段。
 
 > Basic Auth 用 Base64 传输凭据，不是加密。管理 API 应只监听回环地址；如需远程访问，请启用 TLS 或通过 VPN 暴露。
+
+### 完整配置模板（config.full.yaml）
+
+插件随包分发一份通用完整模板：`/usr/share/oxidns/config.full.yaml`。它不会覆盖你现有的 `/etc/oxidns/config.yaml`。新设备想直接使用，可先复制再用 LuCI 编辑：
+
+```sh
+cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
+/etc/init.d/oxidns reload
+```
+
+模板已包含完整分流链：隐私短路 → 缓存 → 内网 → `geosite:cn` + 国内域名列表 + 动态学习 → 国外兜底 → 出口转内销 → TTL 收敛。国内 / 国外上游使用 `consensus` 裁决，`has_wanted_ans` 只观测 CNAME-only / NODATA，不改应答；同时包含 `query_recorder`、`metrics_collector`、定时快照重载和双栈 `:5333` 监听。
+
+使用前按实际网络改这几处：
+
+| 项目 | 模板默认值 | 说明 |
+|---|---|---|
+| Geo 数据路径 | `/usr/share/v2ray/geosite.dat`、`geoip.dat` | 与 `Assets -> Geo 数据` 保持一致 |
+| 规则文件 | `/etc/oxidns/rules/` | 由规则基线自动补齐 |
+| 学习缓存 | `/var/lib/oxidns/learned-cn.txt` | 插件管理文件，不要手工编辑 |
+| 隐私 / 安全名单 | `privacy_domains`、`manual_block` 为空 | 按需填入自己的域名，隐私域名不写日志与审计 |
+| 内网与本地应答 | `domain:lan`、`domain:home.arpa`、`192.0.2.10` 示例 | 换成内网域名和保留地址规划 |
+| 上游地址与 `dial_addr` | 公共 DoH / DoT / DoQ | 按地区和网络修改；协议切换前先在 `Diagnostics -> Core probe (full)` 验证 |
+| API 监听 | `127.0.0.1:9199` | 凭据由 LuCI 生成并注入，不要在 YAML 写明文 |
+| 内网上游 | `udp://127.0.0.1:53` | 若 dnsmasq 在别的地址则修改，并开启预热端口跟随 |
+
+模板刻意不写个人域名、固定网关和修订历史；DoH3 / pipeline 只留启用步骤注释，只有在探测确认 `pipeline supported` 后才建议开启。
 
 ## 域名预热（Prewarm）
 
@@ -240,6 +266,7 @@ apk add ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
 | 内核（运行 / 持久） | `/usr/bin/oxidns` → `/etc/oxidns/core/oxidns` |
 | WebUI（运行 / 持久） | `/usr/share/oxidns/webui` → `/etc/oxidns/core/webui` |
 | 核心配置 | `/etc/oxidns/config.yaml` |
+| 完整配置模板（只读） | `/usr/share/oxidns/config.full.yaml` |
 | 工作目录 | `/var/lib/oxidns` |
 | UCI 配置 | `/etc/config/oxidns` |
 | 规则基线（只读） | `/usr/share/oxidns/rules-baseline` |

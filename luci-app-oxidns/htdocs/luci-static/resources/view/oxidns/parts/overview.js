@@ -15,6 +15,7 @@ var serviceCalls = {
 	start: rpc.declare({ object: 'luci.oxidns', method: 'service_start', expect: {} }),
 	stop: rpc.declare({ object: 'luci.oxidns', method: 'service_stop', expect: {} }),
 	restart: rpc.declare({ object: 'luci.oxidns', method: 'service_restart', expect: {} }),
+	reload: rpc.declare({ object: 'luci.oxidns', method: 'service_reload', expect: {} }),
 	enable: rpc.declare({ object: 'luci.oxidns', method: 'service_enable', expect: {} }),
 	disable: rpc.declare({ object: 'luci.oxidns', method: 'service_disable', expect: {} })
 };
@@ -23,6 +24,7 @@ var SERVICE_LABELS = {
 	start: _('Start'),
 	stop: _('Stop'),
 	restart: _('Restart'),
+	reload: _('Reload'),
 	enable: _('Enable'),
 	disable: _('Disable')
 };
@@ -375,6 +377,8 @@ function blockedActionMessage(action, status) {
 		return _('OxiDNS is already running.');
 	if (action === 'stop' && !serviceRunning(status))
 		return _('OxiDNS is already stopped.');
+	if (action === 'reload' && !serviceRunning(status))
+		return _('Start OxiDNS before reloading it.');
 	if (action === 'enable' && serviceEnabled(status))
 		return _('OxiDNS is already enabled on boot.');
 	if (action === 'disable' && !serviceEnabled(status))
@@ -447,7 +451,9 @@ function handleServiceAction(action) {
 			return;
 		}
 		return refreshStatus().then(function() {
-			ui.addNotification(null, E('p', {}, _('Service action completed.')), 'info');
+			var done = (action === 'reload' && result && result.message)
+				? result.message : _('Service action completed.');
+			ui.addNotification(null, E('p', {}, done), 'info');
 		});
 	}).catch(function(err) {
 		ui.hideModal();
@@ -503,6 +509,7 @@ function serviceActionButtons(status) {
 	if (serviceRunning(status)) {
 		actions.push(actionButton(_('Stop'), 'stop', 'negative', 'oxidns-service-stop'));
 		actions.push(actionButton(_('Restart'), 'restart', 'action', 'oxidns-service-restart'));
+		actions.push(actionButton(_('Reload'), 'reload', 'neutral', 'oxidns-service-reload'));
 	} else {
 		actions.push(actionButton(_('Start'), 'start', 'positive', 'oxidns-service-start'));
 	}

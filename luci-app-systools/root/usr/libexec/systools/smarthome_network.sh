@@ -5,8 +5,22 @@
 # 加载公共函数库
 . /usr/libexec/systools/systools-common.sh
 
-# 常用智能家居端口
-COMMON_PORTS="8123:Home Assistant:tcp 1883:MQTT:tcp 8883:MQTT SSL:tcp 8080:Zigbee2MQTT:tcp 1880:Node-RED:tcp 6052:ESPHome:tcp"
+# 常用智能家居端口。用 | 分隔，不能再用空格分隔：
+# “Home Assistant”“MQTT SSL”本身带空格，for entry in $COMMON_PORTS
+# 会把它们拆成两段，端口/协议全错位。
+COMMON_PORTS="8123|Home Assistant|tcp
+1883|MQTT|tcp
+8883|MQTT SSL|tcp
+8080|Zigbee2MQTT|tcp
+1880|Node-RED|tcp
+6052|ESPHome|tcp"
+
+# 遍历 firewall rule 段索引。不能假设每个 rule 都有 name：
+# 用户手工加的空规则/只写了 src 的规则会让 while uci get name 提前退出，
+# 后面的智能家居规则就查不到，端口状态会误报“未放行”。
+firewall_rule_indices() {
+    uci show firewall 2>/dev/null | sed -n 's/^firewall\.@rule\[\([0-9][0-9]*\)\]=rule$/\1/p'
+}
 
 # 检查端口是否开放（通过防火墙规则）
 check_port_open() {
@@ -16,8 +30,8 @@ check_port_open() {
     # 规则是 open_port 自己写进 /etc/config/firewall 的，直接查配置最可靠。
     # 原来查 `iptables -C input_rule` 是不成立的：OpenWrt 22.03+ 用 fw4/nftables，
     # input_rule 也不是真实 chain，所以状态永远显示「未放行」。
-    local idx=0
-    while uci get "firewall.@rule[$idx].name" >/dev/null 2>&1; do
+    local idx
+    for idx in $(firewall_rule_indices); do
         local rn rd rp
         rn=$(uci get "firewall.@rule[$idx].name" 2>/dev/null)
         if echo "$rn" | grep -q "^smarthome_"; then
@@ -28,7 +42,6 @@ check_port_open() {
                 return 0
             fi
         fi
-        idx=$((idx + 1))
     done
 
     echo "closed"
@@ -51,17 +64,16 @@ open_port() {
     # 使用 uci 添加防火墙规则
     local rule_name="smarthome_${name}_${port}_${proto}"
     
-    # 遍历所有规则检查是否已存在
-    local idx=0
+    # 遍历所有规则检查是否已存在（同样不能假设每段都有 name）
+    local idx
     local found=0
-    while uci get "firewall.@rule[$idx].name" >/dev/null 2>&1; do
+    for idx in $(firewall_rule_indices); do
         local existing_name
         existing_name=$(uci get "firewall.@rule[$idx].name" 2>/dev/null)
         if [ "$existing_name" = "$rule_name" ]; then
             found=1
             break
         fi
-        idx=$((idx + 1))
     done
     
     if [ "$found" -eq 1 ]; then
@@ -97,40 +109,30 @@ close_port() {
     fi
     echo "Closing port $port/$proto"
     
-    # 循环删除所有匹配的规则（每次删完重新遍历，避免索引偏移问题）
+    # 从后往前删除所有匹配规则。倒序删除时低索引不会变化，
+    # 比原来每次删完重新扫描整个 uci show 更简单，也不会被
+    # 没有 name 的规则卡住。
     local deleted=0
-    local keep_going=1
-    
-    while [ "$keep_going" -eq 1 ]; do
-        keep_going=0
-        local total=$(uci show firewall 2>/dev/null | grep -c "^firewall.@rule\[")
-        
-        # 从最后一个规则往前遍历
-        count=$((total - 1))
-        while [ "$count" -ge 0 ]; do
-            local rule_name
-            rule_name=$(uci get "firewall.@rule[$count].name" 2>/dev/null)
-            
-            # 只处理 smarthome_ 开头的规则
-            if echo "$rule_name" | grep -q "^smarthome_"; then
-                local rule_port
-                rule_port=$(uci get "firewall.@rule[$count].dest_port" 2>/dev/null)
-                local rule_proto
-                rule_proto=$(uci get "firewall.@rule[$count].proto" 2>/dev/null)
-                
-                if [ "$rule_port" = "$port" ] && [ "$rule_proto" = "$proto" ]; then
-                    uci delete "firewall.@rule[$count]"
-                    uci commit firewall
-                    deleted=$((deleted + 1))
-                    keep_going=1  # 删除了一个，继续找下一个
-                    break  # 索引变了，重新从后往前找
-                fi
+    local idx
+    for idx in $(firewall_rule_indices | sort -rn); do
+        local rule_name
+        rule_name=$(uci get "firewall.@rule[$idx].name" 2>/dev/null)
+
+        if echo "$rule_name" | grep -q "^smarthome_"; then
+            local rule_port
+            rule_port=$(uci get "firewall.@rule[$idx].dest_port" 2>/dev/null)
+            local rule_proto
+            rule_proto=$(uci get "firewall.@rule[$idx].proto" 2>/dev/null)
+
+            if [ "$rule_port" = "$port" ] && [ "$rule_proto" = "$proto" ]; then
+                uci delete "firewall.@rule[$idx]"
+                deleted=$((deleted + 1))
             fi
-            count=$((count - 1))
-        done
+        fi
     done
-    
+
     if [ "$deleted" -gt 0 ]; then
+        uci commit firewall
         /etc/init.d/firewall reload 2>/dev/null
         echo "Port $port closed ($deleted rules removed)"
         return 0
@@ -142,17 +144,16 @@ close_port() {
 
 # 列出所有端口状态
 list_ports() {
-    for entry in $COMMON_PORTS; do
-        local port name proto
-        port=$(echo "$entry" | cut -d: -f1)
-        name=$(echo "$entry" | cut -d: -f2)
-        proto=$(echo "$entry" | cut -d: -f3)
-        
+    while IFS='|' read -r port name proto; do
+        [ -n "$port" ] || continue
+
         local status
         status=$(check_port_open "$port" "$proto")
-        
+
         echo "$port|$name|$proto|$status"
-    done
+    done <<EOF
+$COMMON_PORTS
+EOF
 }
 
 # 检查 mDNS 服务状态
