@@ -603,18 +603,6 @@ function renderProbeResults(result) {
 			: item.status === 'error' ? '#a32d2d' : '#9a5b00';
 		var answer = item.answer || item.rcode || '';
 		var latency = item.latency_ms ? '%s ms'.format(item.latency_ms) : '';
-		var detailRow = E('div', { 'class': 'tr', 'style': 'display: none' }, [
-			E('div', { 'class': 'td left', 'colspan': '8' }, [
-				E('div', {
-					'style': 'font-family:monospace; font-size:90%; margin-bottom:.4em;'
-				}, 'via=%s scheme=%s host=%s port=%s bootstrap=%s dial_addr=%s'.format(
-					item.via || '', item.scheme || '', item.host || '',
-					item.port || '', item.bootstrap || '', item.dial_addr || '')),
-				E('pre', {
-					'style': 'max-height:20em; overflow:auto; white-space:pre-wrap; font-size:90%;'
-				}, item.raw || '—')
-			])
-		]);
 		rows.push(E('div', { 'class': 'tr' }, [
 			probeCell(item.tag || ''),
 			probeCell(item.addr || ''),
@@ -628,11 +616,11 @@ function renderProbeResults(result) {
 				'class': 'btn cbi-button',
 				'click': function(ev) {
 					ev.preventDefault();
-					detailRow.style.display = detailRow.style.display === 'none' ? '' : 'none';
+					openProbeDetail(_('Upstream probe details'), item.tag || item.addr || '',
+						digDetailContent(item), ev.currentTarget);
 				}
 			}, _('Details')))
 		]));
-		rows.push(detailRow);
 	});
 	host.appendChild(E('div', { 'class': 'table cbi-section-table' }, rows));
 }
@@ -657,15 +645,23 @@ function coreVerdict(value) {
 function coreDetailContent(item) {
 	var rep = item.report && typeof item.report === 'object' ? item.report : {};
 	var out = [];
+	var currentSection = null;
+	function append(node) {
+		if (currentSection)
+			currentSection.appendChild(node);
+		else
+			out.push(node);
+	}
 	function section(title) {
-		out.push(E('section', { 'class': 'oxidns-cp-modal__section' }, [
+		currentSection = E('section', { 'class': 'oxidns-cp-modal__section' }, [
 			E('h5', { 'class': 'oxidns-cp-modal__section-title' }, title)
-		]));
+		]);
+		out.push(currentSection);
 	}
 	function kv(label, value) {
 		if (value === null || value === undefined || value === '')
 			return;
-		out.push(E('div', { 'class': 'oxidns-cp-modal__kv' }, [
+		append(E('div', { 'class': 'oxidns-cp-modal__kv' }, [
 			E('span', { 'class': 'oxidns-cp-modal__key' }, label),
 			E('span', { 'class': 'oxidns-cp-modal__mono' }, String(value))
 		]));
@@ -676,8 +672,13 @@ function coreDetailContent(item) {
 	function flag(v) {
 		return (v === null || v === undefined) ? '' : (v ? 'true' : 'false');
 	}
+	function joinList(value) {
+		if (Array.isArray(value))
+			return value.join(', ');
+		return (value === null || value === undefined) ? '' : String(value);
+	}
 	function resultLines(stage) {
-		var list = (stage && stage.results) || [];
+		var list = (stage && Array.isArray(stage.results)) ? stage.results : [];
 		list.forEach(function(r, i) {
 			var parts = [
 				'index=' + str(r.index), 'qname=' + str(r.query_name),
@@ -689,19 +690,48 @@ function coreDetailContent(item) {
 					' RA=' + str(r.recursion_available),
 				'error_kind=' + str(r.error_kind), 'error=' + str(r.error)
 			];
-			out.push(E('div', {
+			append(E('div', {
 				'class': 'oxidns-cp-modal__mono oxidns-cp-modal__result'
 			}, '#%s %s'.format(i + 1, parts.join(' · '))));
 		});
-		kv('errors', (stage && stage.errors || []).join('; '));
+		kv('errors', joinList(stage && stage.errors));
 	}
+
+	/* The core JSON report is optional (a failed probe may only have the
+	 * summary). Show every top-level field even when the report is empty. */
+	section(_('Summary'));
+	kv('status', item.status);
+	kv('forwarder', item.tag);
+	kv('address', item.addr);
+	kv('protocol', item.protocol);
+	kv('server_name', item.server_name);
+	kv('port', item.port);
+	kv('resolved_ip', item.resolved_ip);
+	kv('resolution_source', item.resolution_source);
+	kv('serial_verdict', item.serial_verdict);
+	kv('pipeline_verdict', item.pipeline_verdict);
+	kv('rcode', item.rcode);
+	kv('answer_count', item.answer_count);
+	kv('answer_ips', joinList(item.answer_ips));
+	kv('answer_ttl', item.answer_ttl);
+	kv('latency_ms', item.latency_ms);
+	kv('pipeline_latency_ms', item.pipeline_latency_ms);
+	kv('detail', item.detail);
+
+	section(_('Connection'));
+	kv('dial_addr', item.dial_addr);
+	kv('bootstrap', item.bootstrap);
+	kv('outbound', item.outbound);
+	if (item.fallback_dial)
+		kv(_('Fallback'), _('Timed out with dial_addr %s; retried without the pinned IP.')
+			.format(item.fallback_dial));
 
 	var target = rep.target || {};
 	section(_('Target'));
 	kv('address', target.address || item.addr);
 	kv('protocol', target.protocol || item.protocol);
-	kv('server_name', target.server_name);
-	kv('port', target.port);
+	kv('server_name', target.server_name || item.server_name);
+	kv('port', target.port || item.port);
 	kv('resolved_ip', target.resolved_ip || item.resolved_ip);
 	kv('resolution_source', target.resolution_source || item.resolution_source);
 	kv('uses_bootstrap', flag(target.uses_bootstrap));
@@ -736,27 +766,16 @@ function coreDetailContent(item) {
 	kv('average_latency_ms', str(pipe.average_latency_ms));
 	resultLines(pipe);
 
-	section(_('Answer addresses'));
-	kv('answer_ips', (item.answer_ips || []).join(', '));
-	kv('answer_ttl', item.answer_ttl);
-	kv('dial_addr', item.dial_addr);
-	kv('bootstrap', item.bootstrap);
-	kv('outbound', item.outbound);
-	if (item.fallback_dial)
-		kv(_('Fallback'), _('Timed out with dial_addr %s; retried without the pinned IP.')
-			.format(item.fallback_dial));
-
 	section(_('Core recommendation'));
 	kv('recommendation', rep.recommendation || item.recommendation);
-	if (item.detail && item.detail !== item.recommendation)
-		kv('error', item.detail);
 
 	section(_('Raw report'));
-	out.push(E('pre', { 'class': 'oxidns-cp-modal__raw' }, JSON.stringify(rep, null, 2)));
+	append(E('pre', { 'class': 'oxidns-cp-modal__raw' }, JSON.stringify(rep, null, 2)));
 	return out;
 }
 
 var activeCoreDetail = null;
+var CORE_DETAIL_FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 function closeCoreDetail() {
 	if (!activeCoreDetail)
@@ -765,18 +784,21 @@ function closeCoreDetail() {
 	var modal = activeCoreDetail;
 	activeCoreDetail = null;
 	if (modal.keyHandler)
-		document.removeEventListener('keydown', modal.keyHandler);
-	if (modal.prevOverflow !== null)
+		document.removeEventListener('keydown', modal.keyHandler, true);
+	/* An empty inline style is the normal case; treating it as "unset" would
+	 * leave overflow:hidden behind and make the whole page unscrollable. */
+	if (typeof modal.prevOverflow === 'string')
 		document.body.style.overflow = modal.prevOverflow;
-	if (modal.prevFocus && modal.prevFocus.focus)
+	if (modal.prevFocus && modal.prevFocus.focus && document.body.contains(modal.prevFocus))
 		modal.prevFocus.focus();
 	if (modal.root.parentNode)
 		modal.root.parentNode.removeChild(modal.root);
 }
 
-function openCoreDetail(item, trigger) {
+function openProbeDetail(title, subtitle, content, trigger) {
 	closeCoreDetail();
 
+	var titleId = 'oxidns-probe-detail-title';
 	var closeButton = E('button', {
 		'type': 'button',
 		'class': 'btn cbi-button cbi-button-neutral',
@@ -787,16 +809,17 @@ function openCoreDetail(item, trigger) {
 		'class': 'oxidns-cp-modal',
 		'role': 'dialog',
 		'aria-modal': 'true',
-		'aria-label': _('Core probe details')
+		'aria-labelledby': titleId,
+		'tabindex': '-1'
 	}, [
 		E('div', { 'class': 'oxidns-cp-modal__head' }, [
 			E('div', { 'class': 'oxidns-cp-modal__title' }, [
-				_('Core probe details'),
-				E('span', { 'class': 'oxidns-cp-modal__sub' }, item.tag || item.addr || '')
+				E('span', { 'id': titleId }, title),
+				E('span', { 'class': 'oxidns-cp-modal__sub' }, subtitle || '')
 			]),
 			closeButton
 		]),
-		E('div', { 'class': 'oxidns-cp-modal__body' }, coreDetailContent(item))
+		E('div', { 'class': 'oxidns-cp-modal__body' }, content)
 	]);
 
 	var backdrop = E('div', {
@@ -808,20 +831,107 @@ function openCoreDetail(item, trigger) {
 	}, dialog);
 
 	var keyHandler = function(ev) {
-		if (ev.keyCode === 27)
+		if (!activeCoreDetail)
+			return;
+
+		if (ev.key === 'Escape' || ev.keyCode === 27) {
+			ev.preventDefault();
+			ev.stopPropagation();
 			closeCoreDetail();
+			return;
+		}
+
+		if (ev.key !== 'Tab')
+			return;
+
+		var nodes = Array.prototype.slice.call(dialog.querySelectorAll(CORE_DETAIL_FOCUSABLE)).filter(function(node) {
+			return node.offsetParent !== null || node === document.activeElement;
+		});
+
+		if (!nodes.length) {
+			ev.preventDefault();
+			dialog.focus();
+			return;
+		}
+
+		var first = nodes[0];
+		var last = nodes[nodes.length - 1];
+		if (!dialog.contains(document.activeElement)) {
+			ev.preventDefault();
+			(ev.shiftKey ? last : first).focus();
+		}
+		else if (ev.shiftKey && document.activeElement === first) {
+			ev.preventDefault();
+			last.focus();
+		}
+		else if (!ev.shiftKey && document.activeElement === last) {
+			ev.preventDefault();
+			first.focus();
+		}
 	};
 
 	activeCoreDetail = {
 		root: backdrop,
 		keyHandler: keyHandler,
 		prevFocus: trigger,
-		prevOverflow: document.body.style.overflow || null
+		prevOverflow: document.body.style.overflow
 	};
 	document.body.style.overflow = 'hidden';
-	document.addEventListener('keydown', keyHandler);
+	document.addEventListener('keydown', keyHandler, true);
 	document.body.appendChild(backdrop);
 	closeButton.focus();
+}
+
+function openCoreDetail(item, trigger) {
+	openProbeDetail(_('Core probe details'), item.tag || item.addr || '',
+		coreDetailContent(item), trigger);
+}
+
+function digDetailContent(item) {
+	var out = [];
+	var currentSection = null;
+	function append(node) {
+		if (currentSection)
+			currentSection.appendChild(node);
+		else
+			out.push(node);
+	}
+	function section(title) {
+		currentSection = E('section', { 'class': 'oxidns-cp-modal__section' }, [
+			E('h5', { 'class': 'oxidns-cp-modal__section-title' }, title)
+		]);
+		out.push(currentSection);
+	}
+	function kv(label, value) {
+		if (value === null || value === undefined || value === '')
+			return;
+		append(E('div', { 'class': 'oxidns-cp-modal__kv' }, [
+			E('span', { 'class': 'oxidns-cp-modal__key' }, label),
+			E('span', { 'class': 'oxidns-cp-modal__mono' }, String(value))
+		]));
+	}
+
+	section(_('Upstream'));
+	kv('forwarder', item.tag);
+	kv('address', item.addr);
+	kv('scheme', item.scheme);
+	kv('host', item.host);
+	kv('port', item.port);
+	kv('bootstrap', item.bootstrap);
+	kv('dial_addr', item.dial_addr);
+	kv('via', item.via);
+
+	section(_('Response'));
+	kv('state', PROBE_STATUS[item.status] || item.status);
+	kv('rcode', item.rcode);
+	kv('answer', item.answer);
+	kv('ttl', item.ttl);
+	kv('latency_ms', item.latency_ms);
+	kv('detail', item.detail);
+
+	section(_('Raw dig output'));
+	append(E('pre', { 'class': 'oxidns-cp-modal__raw' }, item.raw || '—'));
+	return out;
 }
 
 function renderCoreProbeResults(result) {
@@ -1039,6 +1149,7 @@ return view.extend({
 
 		addCleanup(unregisterPoll);
 		addCleanup(cancelRetry);
+		addCleanup(closeCoreDetail);
 
 		var map = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('OxiDNS Diagnostics')),
@@ -1104,28 +1215,29 @@ return view.extend({
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Read every forward upstream from config.yaml and query it directly. UDP, TCP, DoT and DoH show answers, TTL and latency; DoQ and DoH3 are probed by the OxiDNS core itself, which reports the verdict, answer count and latency.')),
 			E('div', { 'class': 'cbi-section' }, [
-				E('div', {
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em; margin-bottom: 1em;'
-				}, [
-					E('label', {}, _('Domain')),
-					E('input', {
-						'id': 'oxidns-upstream-qname',
-						'class': 'cbi-input-text',
-						'type': 'text',
-						'value': 'example.com'
-					}),
-					E('label', {}, _('Type')),
-					E('select', { 'id': 'oxidns-upstream-qtype', 'class': 'cbi-input-select' }, [
-						E('option', { 'value': 'A' }, 'A'),
-						E('option', { 'value': 'AAAA' }, 'AAAA')
-					]),
-					E('button', {
-						'id': 'oxidns-upstream-run',
-						'type': 'button',
-						'class': 'btn cbi-button cbi-button-action',
-						'click': function(ev) { ev.preventDefault(); return runUpstreamProbe(); }
-					}, _('Probe upstreams'))
+				E('div', { 'class': 'oxidns-cp' }, [
+					E('div', { 'class': 'oxidns-cp__grid' }, [
+						E('div', { 'class': 'oxidns-cp__panel' }, [
+							coreProbeGroup(_('Query'), [
+								coreProbeField('oxidns-upstream-qname', _('Domain'),
+									coreProbeInput('oxidns-upstream-qname', 'example.com')),
+								coreProbeField('oxidns-upstream-qtype', _('Type'),
+									coreProbeSelect('oxidns-upstream-qtype', [['A', 'A'], ['AAAA', 'AAAA']], 'A'))
+							])
+						]),
+						E('aside', { 'class': 'oxidns-cp__panel oxidns-cp__panel--side' }, [
+							coreProbeGroup(_('Run settings'), [
+								E('button', {
+									'id': 'oxidns-upstream-run',
+									'type': 'button',
+									'class': 'btn cbi-button cbi-button-action',
+									'click': function(ev) { ev.preventDefault(); return runUpstreamProbe(); }
+								}, _('Probe upstreams')),
+								E('p', { 'class': 'oxidns-cp__meta' },
+									_('Reads the forward upstreams from config.yaml and queries each one directly.'))
+							])
+						])
+					])
 				]),
 				E('div', {
 					'id': 'oxidns-upstream-status',

@@ -33,12 +33,35 @@ ok() { echo "ok   $*"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $*"; FAIL=$((FAIL + 1)); }
 has() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
 call() { printf '%s' "${2:-}" | "$RPC" call "$1"; }
-# JSON string body for a file (handles backslash, quote, tab and newlines).
+# JSON string body for a file. Escape one character at a time instead of using
+# gsub() replacement strings: OpenWrt 25.12's busybox awk interprets the
+# backslashes there differently from gawk/mawk, so the old version silently
+# left double quotes unescaped. jsonfilter then rejected the body with
+# "expected comment" and config_save answered missing_content -- four bogus
+# failures that looked like a broken backend.
 file_json() {
 	awk '
-		{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t")
-		  if (NR > 1) printf "\\n"
-		  printf "%s", $0 }
+		BEGIN { bs = sprintf("%c", 92) }
+		{
+			line = $0
+			out = ""
+			for (i = 1; i <= length(line); i++) {
+				c = substr(line, i, 1)
+				if (c == bs)
+					out = out bs bs
+				else if (c == "\"")
+					out = out bs "\""
+				else if (c == "\t")
+					out = out bs "t"
+				else if (c == "\r")
+					out = out bs "r"
+				else
+					out = out c
+			}
+			if (NR > 1)
+				printf "%sn", bs
+			printf "%s", out
+		}
 	' "$1"
 }
 field() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p"; }

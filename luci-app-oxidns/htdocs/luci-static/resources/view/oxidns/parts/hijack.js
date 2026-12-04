@@ -3,6 +3,7 @@
 'require rpc';
 'require view.oxidns.tabs as tabs';
 'require ui';
+'require view.oxidns.modal as modal';
 'require poll';
 
 /*
@@ -173,18 +174,6 @@ function scheduleRetry() {
 		if (tabs.isActive(viewRoot))
 			refreshAll();
 	}, Math.min(30000, 1000 * Math.pow(2, retryCount)));
-}
-
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
 }
 
 function valueOrDash(value) {
@@ -424,14 +413,11 @@ function saveHijack() {
 	}
 
 	showRefreshError('');
-	ui.showModal(_('OxiDNS'), [
-		E('p', {}, _('Applying DNS hijack...'))
-	]);
-	focusModal();
+	modal.busy(_('OxiDNS'), _('Applying DNS hijack...'));
 
 	/* RPC list 声明 port 为 number；auto 模式传 0，后端只在 manual 时使用它 */
 	return Promise.resolve(callHijackSave(enabled, mode, portNumber)).then(function(result) {
-		ui.hideModal();
+		modal.hide();
 		if (!result || result.ok === false) {
 			setHijackStatus(backendMessage(result, _('Failed to apply DNS hijack')), true);
 			return refreshHijack().catch(function() {});
@@ -449,7 +435,7 @@ function saveHijack() {
 			? _('DNS hijack enabled. LAN port 53 requests are redirected to OxiDNS.')
 			: _('DNS hijack disabled.'), false);
 	}).catch(function(err) {
-		ui.hideModal();
+		modal.hide();
 		setHijackStatus(backendMessage(err, _('Failed to apply DNS hijack')), true);
 		return refreshHijack().catch(function() {});
 	});
@@ -490,6 +476,7 @@ return baseclass.extend({
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener.')),
 			E('div', { 'class': 'cbi-section', 'id': 'oxidns-hijack-section' }, [
+				E('h3', {}, _('Status')),
 				E('div', {
 					'id': 'oxidns-hijack-core-hint',
 					'class': 'alert-message warning',
@@ -511,7 +498,10 @@ return baseclass.extend({
 					renderRow(_('Status'), hijackStatusBadge(hijack)),
 					renderRow(_('Target ports'), '-', 'oxidns-hijack-ports'),
 					renderRow(_('Active firewall sections'), '-', 'oxidns-hijack-sections')
-				]),
+				])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Configuration')),
 				E('div', { 'style': 'margin: .75em 0;' }, [
 					E('label', { 'style': 'display: block; margin-bottom: .35em;' }, [
 						E('input', {

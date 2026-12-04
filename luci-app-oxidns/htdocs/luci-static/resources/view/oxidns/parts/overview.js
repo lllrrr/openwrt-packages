@@ -3,6 +3,7 @@
 'require rpc';
 'require view.oxidns.tabs as tabs';
 'require ui';
+'require view.oxidns.modal as modal';
 'require poll';
 
 var callStatus = rpc.declare({
@@ -170,43 +171,11 @@ function scheduleRetry() {
 	}, Math.min(30000, 1000 * Math.pow(2, retryCount)));
 }
 
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
-}
-
-function confirmAction(title, message, onConfirm) {
-	ui.showModal(title, [
-		E('p', {}, message),
-		E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, [
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-neutral',
-				'click': function(ev) {
-					ev.preventDefault();
-					ui.hideModal();
-				}
-			}, _('Cancel')),
-			' ',
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-positive',
-				'click': function(ev) {
-					ev.preventDefault();
-					ui.hideModal();
-					return onConfirm();
-				}
-			}, _('Confirm'))
-		])
-	]);
-	focusModal();
+function confirmAction(title, message, onConfirm, options) {
+	return modal.confirm(title, message, options).then(function(ok) {
+		if (ok)
+			return onConfirm();
+	});
 }
 
 function valueOrDash(value) {
@@ -439,13 +408,10 @@ function handleServiceAction(action) {
 		return refreshStatus();
 	}
 
-	ui.showModal(_('OxiDNS'), [
-		E('p', {}, _('Applying service action...'))
-	]);
-	focusModal();
+	modal.busy(_('OxiDNS'), _('Applying service action...'));
 
 	return Promise.resolve(call()).then(function(result) {
-		ui.hideModal();
+		modal.hide();
 		if (!result || result.ok === false) {
 			ui.addNotification(null, E('p', {}, backendMessage(result, _('Service action failed'))), 'danger');
 			return;
@@ -456,7 +422,7 @@ function handleServiceAction(action) {
 			ui.addNotification(null, E('p', {}, done), 'info');
 		});
 	}).catch(function(err) {
-		ui.hideModal();
+		modal.hide();
 		ui.addNotification(null, E('p', {}, backendMessage(err, _('Service action failed'))), 'danger');
 	});
 }
@@ -469,9 +435,11 @@ function actionButton(label, action, style, id) {
 		'click': function(ev) {
 			ev.preventDefault();
 			var name = SERVICE_LABELS[action] || action;
+			var options = (action === 'stop' || action === 'restart')
+				? { 'destructive': true } : null;
 			return confirmAction(_('OxiDNS'), _('Apply the %s service action?').format(name), function() {
 				return handleServiceAction(action);
-			});
+			}, options);
 		}
 	};
 
@@ -586,7 +554,7 @@ return baseclass.extend({
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Manage the OxiDNS runtime, service, configuration, and logs from LuCI.')),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Overview')),
+				E('h3', {}, _('Runtime status')),
 				E('div', { 'class': 'table cbi-section-table' }, rows)
 			]),
 			E('div', { 'class': 'cbi-section' }, [

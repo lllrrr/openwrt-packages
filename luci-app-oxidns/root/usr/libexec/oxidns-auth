@@ -35,11 +35,19 @@ auth_file_mode() {
 		return 0
 	fi
 	# Busybox ls -ld prints "-rw-------    1 root  root ... <path>".
-	# Accept only the exact owner-only 600/400 modes; ACL '+' suffixes and
-	# any group/world bit stay empty so load_api_credentials fails closed.
+	# Accept only the exact owner-only 600/400 modes; any group/world bit and
+	# ACL '+' suffixes stay empty so load_api_credentials fails closed.
 	afm_line="$(ls -ld "$afm_target" 2>/dev/null)" || afm_line=''
 	set -- $afm_line
-	case "${1:-}" in
+	afm_perm="${1:-}"
+	# BSD/macOS ls marks extended attributes with '@' and SELinux-enabled
+	# GNU ls marks contexts with '.'. Neither changes the POSIX mode bits, so
+	# a 0600 credential file must not be judged unsafe just because it carries
+	# one. Do not strip '+': an ACL may grant extra access beyond the bits.
+	case "$afm_perm" in
+		*[@.]) afm_perm="${afm_perm%?}" ;;
+	esac
+	case "$afm_perm" in
 		-rw-------) printf '600' ;;
 		-r--------) printf '400' ;;
 		*) printf '' ;;

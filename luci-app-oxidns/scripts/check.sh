@@ -29,6 +29,7 @@ for (const file of [
 	'htdocs/luci-static/resources/view/oxidns/config.js',
 	'htdocs/luci-static/resources/view/oxidns/data.js',
 	'htdocs/luci-static/resources/view/oxidns/logs.js',
+	'htdocs/luci-static/resources/view/oxidns/modal.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/overview.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/core.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/config.js',
@@ -180,21 +181,6 @@ if [ -n "${LUCI_RES:-}" ] && command -v node >/dev/null 2>&1; then
 else
 	echo "skip luci-client-check (export LUCI_RES=... to run it against a real LuCI tree)"
 fi
-# 上面这些只能证明函数名和类名还在：输入框可能仍是 type=text，显示按钮可能落在
-# .control-group 外面，保存后 proxy 可能被改回明文。用真实 LuCI 客户端渲染面板、
-# 打开两个凭据弹窗并真的点按钮，断言运行时 DOM。退出码 2 表示缺 jsdom/LUCI_RES，
-# 不能被当成通过。
-if [ -n "${LUCI_RES:-}" ] && command -v node >/dev/null 2>&1; then
-	rc=0
-	node scripts/luci-client-check.mjs || rc=$?
-	case "$rc" in
-		0) echo "ok   node scripts/luci-client-check.mjs" ;;
-		2) echo "SKIP luci-client-check: jsdom or LUCI_RES missing" >&2 ;;
-		*) echo "FAIL node scripts/luci-client-check.mjs" >&2; exit 1 ;;
-	esac
-else
-	echo "skip luci-client-check (export LUCI_RES=... to run it against a real LuCI tree)"
-fi
 grep -q '"credentials_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q '"credentials_set"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 # [Upstream probe] keep parser, RPC, ACL and both UI entry points wired.
@@ -207,6 +193,35 @@ grep -q 'upstream-probe' htdocs/luci-static/resources/view/oxidns/parts/overview
 grep -q '"core_probe"' root/usr/libexec/rpcd/luci.oxidns
 grep -q '"core_probe"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q 'core-probe' htdocs/luci-static/resources/view/oxidns/logs.js
+# [Dialogs] every panel must go through the shared modal helper. Native confirm
+# and raw ui.showModal/hideModal calls bypass focus trapping and focus restore.
+# Check each file separately: `grep -q pattern *.js` only proves that ONE of
+# them matched, which is not enough for a package-wide invariant.
+MODAL=htdocs/luci-static/resources/view/oxidns/modal.js
+PANELS=htdocs/luci-static/resources/view/oxidns/parts
+LOGS=htdocs/luci-static/resources/view/oxidns/logs.js
+test -s "$MODAL"
+for panel in "$PANELS"/*.js; do
+	grep -q 'require view\.oxidns\.modal as modal' "$panel" || {
+		echo "$panel: must require the shared modal helper" >&2
+		exit 1
+	}
+done
+if grep -qE 'window\.confirm|ui\.showModal|ui\.hideModal|focusModal' "$PANELS"/*.js "$LOGS"; then
+	echo "panels must use view.oxidns.modal instead of raw or native dialogs" >&2
+	exit 1
+fi
+# LuCI keeps a persistent #modal_overlay and binds its own Escape handler:
+# without consuming the key, closing a dialog also clicks a stale .right button.
+# Promise-based dialogs must settle on every exit path, and the full-screen
+# probe detail must not leave body overflow locked after closing.
+grep -q 'stopPropagation' "$MODAL"
+grep -q 'onDismiss' "$MODAL"
+grep -q 'isOpen' "$MODAL"
+grep -q 'contains(document.activeElement)' "$MODAL"
+grep -q 'contains(document.activeElement)' "$LOGS"
+grep -q 'typeof modal.prevOverflow ===' "$LOGS"
+grep -q 'openProbeDetail' "$LOGS"
 # [Upstream probe parser] Every entry under `upstreams:` may open with any of
 # its keys. Real configs name their upstreams ("- tag: alidns_doh" then
 # "addr:"), so a parser that only looks for "- addr:" silently drops the whole
@@ -871,6 +886,33 @@ auth_file_mode \"$MODE_TMP/auth.env\"")" || MODE_OUT=''
 	exit 1
 }
 rm -rf "$MODE_TMP"
+# BSD/macOS ls appends '@' for xattrs and SELinux-enabled GNU ls appends '.';
+# both are harmless. An ACL '+' must still fail closed. Feed the fallback a
+# fake ls so this is testable on any host, including macOS.
+MARK_TMP="$(mktemp -d)"
+mkdir -p "$MARK_TMP/bin"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$MARK_TMP/bin/stat"
+cat > "$MARK_TMP/bin/ls" <<'EOF'
+#!/bin/sh
+printf '%s 1 root root 0 Jan 1 00:00 credential\n' "$FAKE_LS_MODE"
+EOF
+chmod 755 "$MARK_TMP/bin/stat" "$MARK_TMP/bin/ls"
+printf 'credential\n' > "$MARK_TMP/auth.env"
+for MARK_MODE in '-rw-------@' '-rw-------.' '-r--------@' '-rw-------+'; do
+	MODE_OUT="$(PATH="$MARK_TMP/bin:$PATH" FAKE_LS_MODE="$MARK_MODE" /bin/sh -c "$AUTH_MODE_FN
+auth_file_mode \"$MARK_TMP/auth.env\"")" || MODE_OUT=''
+	case "$MARK_MODE" in
+		-r--------@) MARK_WANT='400' ;;
+		-rw-------+) MARK_WANT='' ;;
+		*) MARK_WANT='600' ;;
+	esac
+	[ "$MODE_OUT" = "$MARK_WANT" ] || {
+		echo "auth_file_mode returned '$MODE_OUT' for '$MARK_MODE' (expected '$MARK_WANT')" >&2
+		rm -rf "$MARK_TMP"
+		exit 1
+	}
+done
+rm -rf "$MARK_TMP"
 # [var symlink] OpenWrt mounts /var -> /tmp, so readlink -f rewrites the
 # canonical /var/lib/oxidns into /tmp/lib/oxidns. resolved_path must fold that
 # back or settings/config saves fail with invalid_working_dir / invalid_config_path.
@@ -1163,6 +1205,9 @@ if grep -q 'parts.hijack' htdocs/luci-static/resources/view/oxidns/overview.js; 
 	exit 1
 fi
 grep -q 'parts.geo' htdocs/luci-static/resources/view/oxidns/data.js
+# Every render() of a consolidated view installs a hashchange listener. Without
+# removing the previous one, re-rendering leaks listeners bound to dead panes.
+grep -q "removeEventListener('hashchange'" htdocs/luci-static/resources/view/oxidns/tabs.js
 test -s htdocs/luci-static/resources/view/oxidns/parts/hijack.js
 test -s htdocs/luci-static/resources/view/oxidns/parts/geo.js
 for method in hijack_get hijack_save geo_get geo_save geo_reset geo_download geo_progress; do
@@ -1588,6 +1633,42 @@ if ! awk '/^default_api_listen\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	echo "API listen fallback must be loopback, not 0.0.0.0" >&2
 	exit 1
 fi
+
+# [OpenWrt 25.12.6] busybox awk interprets backslashes in gsub() replacement
+# strings differently from gawk/mawk. The flow-check JSON encoder escapes one
+# character at a time; going back to gsub silently produces invalid JSON and
+# four bogus config_save failures that look like a broken backend.
+if grep -qE 'gsub\(/' scripts/flow-check-2512.sh; then
+	echo "flow-check file_json must not rely on gsub() replacement escapes" >&2
+	exit 1
+fi
+if ! grep -q 'sprintf("%c", 92)' scripts/flow-check-2512.sh; then
+	echo "flow-check file_json must build escapes explicitly (25.12 busybox awk)" >&2
+	exit 1
+fi
+if ! grep -q 'oxidns check stub' scripts/run-flow-2512.sh; then
+	echo "run-flow must provide a check stub when the rootfs has no OxiDNS core" >&2
+	exit 1
+fi
+# A malformed request body must be reported as invalid_json, not as an empty
+# config. jsonfilter returns nothing for broken input, so this distinction has
+# to be made explicitly and translated in both catalogs.
+grep -q 'json_body_valid' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "config_save/validate must distinguish malformed JSON from missing content" >&2
+	exit 1
+}
+grep -q 'invalid_json' htdocs/luci-static/resources/view/oxidns/parts/config.js || {
+	echo "config panel must translate the invalid_json backend error" >&2
+	exit 1
+}
+grep -q 'The request could not be parsed' po/templates/oxidns.pot || {
+	echo "invalid_json message missing from the translation template" >&2
+	exit 1
+}
+grep -q '请求数据无法解析' po/zh_Hans/oxidns.po || {
+	echo "invalid_json message missing from the Chinese catalog" >&2
+	exit 1
+}
 
 # The shell guards above run unconditionally. If node was absent, report that
 # with a distinct exit code (2 = tooling missing, 1 = assertion failed) so a

@@ -3,6 +3,7 @@
 'require rpc';
 'require request';
 'require ui';
+'require view.oxidns.modal as modal';
 
 var callPrewarmRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -116,18 +117,6 @@ function backendMessage(err, fallback) {
 	return fallback || _('Operation failed');
 }
 
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
-}
-
 /* 每次调用自带 HTTP 超时，不修改 L.env.rpctimeout */
 function callLongRpc(desc, seconds) {
 	return new Promise(function(resolve, reject) {
@@ -189,8 +178,7 @@ function savePrewarm() {
 		return Promise.resolve();
 	}
 
-	ui.showModal(_('OxiDNS'), [ E('p', {}, _('Saving prewarm settings...')) ]);
-	focusModal();
+	modal.busy(_('OxiDNS'), _('Saving prewarm settings...'));
 
 	return Promise.resolve(callPrewarmSave(
 		enabled,
@@ -200,31 +188,30 @@ function savePrewarm() {
 		interval,
 		field('oxidns-prewarm-content')
 	)).then(function(result) {
-		ui.hideModal();
+		modal.hide();
 		if (!result || result.ok === false) {
 			setStatus(backendMessage(result, _('Failed to save prewarm settings')), true);
 			return;
 		}
 		setStatus(_('Prewarm settings saved.'), false);
 	}).catch(function(err) {
-		ui.hideModal();
+		modal.hide();
 		setStatus(backendMessage(err, _('Failed to save prewarm settings')), true);
 	});
 }
 
 function runPrewarm() {
-	ui.showModal(_('OxiDNS'), [ E('p', {}, _('Warming up...')) ]);
-	focusModal();
+	modal.busy(_('OxiDNS'), _('Warming up...'));
 
 	return callLongRpc(PREWARM_RUN_RPC, 180).then(function(result) {
-		ui.hideModal();
+		modal.hide();
 		if (!result || result.ok === false) {
 			setStatus(backendMessage(result, _('Prewarm failed')), true);
 			return;
 		}
 		setStatus(_('Prewarm completed.'), false);
 	}).catch(function(err) {
-		ui.hideModal();
+		modal.hide();
 		setStatus(backendMessage(err, _('Prewarm failed')), true);
 	});
 }

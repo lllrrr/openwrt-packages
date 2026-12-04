@@ -4,6 +4,7 @@
 'require view.oxidns.tabs as tabs';
 'require request';
 'require ui';
+'require view.oxidns.modal as modal';
 
 var callRulesStatus = rpc.declare({
 	object: 'luci.oxidns',
@@ -129,18 +130,6 @@ function showRefreshError(message) {
 		return;
 	node.textContent = message || '';
 	node.style.display = message ? 'block' : 'none';
-}
-
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
 }
 
 function callLongRpc(desc, seconds) {
@@ -273,11 +262,11 @@ function showProgressModal(label, onCancel) {
 		'disabled': 'disabled',
 		'click': function(ev) {
 			ev.preventDefault();
-			ui.hideModal();
+			modal.hide();
 		}
 	}, _('Close'));
 
-	ui.showModal(_('OxiDNS'), [
+	modal.show(_('OxiDNS Rule Progress'), [
 		statusNode,
 		E('div', { 'class': 'cbi-value-title', 'style': 'margin-bottom: .35em;' }, _('Command output')),
 		logNode,
@@ -285,8 +274,7 @@ function showProgressModal(label, onCancel) {
 		E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, [
 			cancelButton, ' ', closeButton
 		])
-	]);
-	focusModal();
+	], { 'dismissible': false });
 
 	return { status: statusNode, log: logNode, result: resultNode, cancelButton: cancelButton, closeButton: closeButton };
 }
@@ -563,7 +551,7 @@ function handleCheck() {
 				'class': 'btn cbi-button cbi-button-neutral',
 				'click': function(ev) {
 					ev.preventDefault();
-					ui.hideModal();
+					modal.hide();
 				}
 			}, _('Close'))
 		];
@@ -575,50 +563,29 @@ function handleCheck() {
 				'class': 'btn cbi-button cbi-button-positive',
 				'click': function(ev) {
 					ev.preventDefault();
-					ui.hideModal();
+					modal.hide();
 					return runRulesAction(_('Updating rule subscriptions...'), RULES_RPC.update, 600);
 				}
 			}, _('Update now')));
 		}
 
-		ui.showModal(_('Rule Subscriptions'), [
+		modal.show(_('Rule Subscriptions'), [
 			E('div', { 'class': 'table cbi-section-table' }, rows),
 			E('p', {}, result.update_available ? _('Rule update available.') : _('No rule update available.')),
 			E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, buttons)
 		]);
-		focusModal();
 	}).catch(function(err) {
 		ui.addNotification(null, renderRulesError(err || {}), 'danger');
 	});
 }
 
 function handleRestore() {
-	return new Promise(function(resolve) {
-		ui.showModal(_('Restore baseline'), [
-			E('p', {}, _('This overwrites every rule file in the working copy with the bundled baseline.')),
-			E('div', { 'class': 'right' }, [
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-neutral',
-					'click': function(ev) {
-						ev.preventDefault();
-						ui.hideModal();
-						resolve();
-					}
-				}, _('Cancel')),
-				' ',
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-negative',
-					'click': function(ev) {
-						ev.preventDefault();
-						ui.hideModal();
-						resolve(runRulesAction(_('Restoring rules from the bundled baseline...'), RULES_RPC.restore, 300));
-					}
-				}, _('Confirm'))
-			])
-		]);
-		focusModal();
+	return modal.confirm(_('Restore baseline'),
+		_('This overwrites every rule file in the working copy with the bundled baseline.'),
+		{ 'destructive': true }).then(function(ok) {
+		if (!ok)
+			return;
+		return runRulesAction(_('Restoring rules from the bundled baseline...'), RULES_RPC.restore, 300);
 	});
 }
 
@@ -643,32 +610,11 @@ function actionButton(label, handler, style) {
 }
 
 function updateNow() {
-	return new Promise(function(resolve) {
-		ui.showModal(_('Update rules now'), [
-			E('p', {}, _('Download and install the latest rule subscription now?')),
-			E('div', { 'class': 'right' }, [
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-neutral',
-					'click': function(ev) {
-						ev.preventDefault();
-						ui.hideModal();
-						resolve();
-					}
-				}, _('Cancel')),
-				' ',
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-positive',
-					'click': function(ev) {
-						ev.preventDefault();
-						ui.hideModal();
-						resolve(runRulesAction(_('Updating rule subscriptions...'), RULES_RPC.update, 600));
-					}
-				}, _('Confirm'))
-			])
-		]);
-		focusModal();
+	return modal.confirm(_('Update rules now'),
+		_('Download and install the latest rule subscription now?')).then(function(ok) {
+		if (!ok)
+			return;
+		return runRulesAction(_('Updating rule subscriptions...'), RULES_RPC.update, 600);
 	});
 }
 

@@ -14,6 +14,11 @@
  * hidden panes stay in the DOM only to preserve form state.
  */
 
+/* Only one tab container is visible at a time. Re-rendering a consolidated
+ * view used to add another hashchange listener every time, all of them keeping
+ * detached panes alive and dispatching activation events into old panels. */
+var activeHashHandler = null;
+
 function isAttached(node) {
 	return !!(node && document.body && typeof document.body.contains === 'function' && document.body.contains(node));
 }
@@ -153,7 +158,10 @@ return baseclass.extend({
 		});
 
 		/* 同页内改变 hash（例如点击指向 #api-credentials 的链接）时也要切换 */
-		window.addEventListener('hashchange', function() {
+		if (activeHashHandler)
+			window.removeEventListener('hashchange', activeHashHandler);
+
+		activeHashHandler = function() {
 			var hash = (window.location.hash || '').replace(/^#/, '');
 			for (var i = 0; i < panels.length; i++) {
 				var aliases = [ panels[i].id ].concat(panels[i].hashes || []);
@@ -162,7 +170,9 @@ return baseclass.extend({
 					return;
 				}
 			}
-		});
+		};
+
+		window.addEventListener('hashchange', activeHashHandler);
 
 		return E('div', {}, [ menu, group ]);
 	}

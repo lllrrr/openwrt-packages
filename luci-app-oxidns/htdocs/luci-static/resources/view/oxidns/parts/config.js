@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require ui';
+'require view.oxidns.modal as modal';
 'require view.oxidns.cmeditor as cmeditor';
 
 var callConfigRead = rpc.declare({
@@ -36,6 +37,7 @@ var BACKEND_ERRORS = {
 	config_conflict: _('The configuration file changed on the device since it was loaded.'),
 	config_invalid: _('The configuration is not valid.'),
 	config_write_failed: _('The configuration could not be written.'),
+	invalid_json: _('The request could not be parsed. Please retry the save.'),
 	rpc_unavailable: _('The LuCI backend is unavailable.')
 };
 
@@ -156,18 +158,6 @@ function setStatus(message, danger) {
 	node.className = danger ? 'alert-message error' : 'alert-message info';
 }
 
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
-}
-
 function configTextarea(content) {
 	var value = content || '';
 	var textarea = E('textarea', {
@@ -196,12 +186,11 @@ function configTextarea(content) {
 }
 
 function showBusy(label) {
-	ui.showModal(_('OxiDNS'), [ E('p', {}, label) ]);
-	focusModal();
+	modal.busy(_('OxiDNS'), label);
 }
 
 function hideBusy() {
-	ui.hideModal();
+	modal.hide();
 }
 
 function applyLoadedConfig(result) {
@@ -260,7 +249,7 @@ function showConflict() {
 			'class': 'btn cbi-button cbi-button-neutral',
 			'click': function(ev) {
 				ev.preventDefault();
-				ui.hideModal();
+				modal.hide();
 				reloadConfig().catch(function() {});
 			}
 		}, _('Reload from device')),
@@ -270,7 +259,7 @@ function showConflict() {
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': function(ev) {
 				ev.preventDefault();
-				ui.hideModal();
+				modal.hide();
 				var restart = checked('oxidns-config-restart');
 				refreshConfigMetadata().then(function() {
 					return saveYaml(restart, true);
@@ -283,7 +272,7 @@ function showConflict() {
 			'class': 'btn cbi-button cbi-button-neutral',
 			'click': function(ev) {
 				ev.preventDefault();
-				ui.hideModal();
+				modal.hide();
 			}
 		}, _('Close'))
 	];
@@ -298,8 +287,7 @@ function showConflict() {
 
 	content.push(E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, buttons));
 
-	ui.showModal(_('Configuration changed'), content);
-	focusModal();
+	modal.show(_('Configuration changed'), content);
 }
 
 function checked(id) {
@@ -412,7 +400,7 @@ return baseclass.extend({
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Edit, validate, and save the full OxiDNS YAML configuration file.')),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('YAML')),
+				E('h3', {}, _('YAML document')),
 				E('div', { 'class': 'table cbi-section-table' }, [
 					E('div', { 'class': 'tr' }, [
 						E('div', { 'class': 'td left', 'style': 'width: 240px' }, _('Path')),

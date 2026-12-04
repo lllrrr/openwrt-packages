@@ -96,6 +96,32 @@ if [ -n "${OXIDNS_SRC:-}" ] && [ -d "$OXIDNS_SRC/root" ]; then
 	echo "overlaid $OXIDNS_SRC/root onto the image"
 fi
 
+# A downloaded rootfs has no OxiDNS core, so validate_config_file() would stop
+# at "binary not found" and the config_save / backup / conflict assertions
+# would either fail or pass for the wrong reason. Install a minimal `check`
+# stub only when the real binary is absent; a booted device is left untouched.
+if [ ! -x "$ROOT/usr/bin/oxidns" ]; then
+	mkdir -p "$ROOT/usr/bin"
+	cat > "$ROOT/usr/bin/oxidns" <<'OXIDNS_STUB'
+#!/bin/sh
+# flow-check stub: accepts well-formed configs, rejects the malformed sample.
+[ "${1:-}" = "check" ] || exit 1
+FILE=""
+while [ "$#" -gt 0 ]; do
+	if [ "$1" = "-c" ]; then shift; FILE="${1:-}"; break; fi
+	shift
+done
+[ -n "$FILE" ] && [ -r "$FILE" ] || exit 1
+if grep -q '\[unclosed' "$FILE"; then
+	echo 'YAML parse error: unclosed flow sequence'
+	exit 1
+fi
+echo 'configuration is valid'
+OXIDNS_STUB
+	chmod +x "$ROOT/usr/bin/oxidns"
+	echo "installed oxidns check stub (no core binary in this rootfs)"
+fi
+
 # stat and uci are part of the shipped image; a partial build root may lack
 # them. Report that here instead of failing later with a vague message.
 for tool in stat uci; do

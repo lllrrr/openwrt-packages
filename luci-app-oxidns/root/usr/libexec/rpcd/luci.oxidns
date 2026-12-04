@@ -1474,6 +1474,16 @@ decode_json_escapes() {
 	'
 }
 
+# A malformed body makes jsonfilter emit nothing, so input_value() cannot tell
+# "field missing" from "request unparseable". Check the whole body only when a
+# required field came back empty: then config_save can report the real cause
+# instead of blaming the configuration content. Empty input stays valid here;
+# methods that require a field still return their own missing_* error.
+json_body_valid() {
+	command -v jsonfilter >/dev/null 2>&1 || return 0
+	printf '%s' "$1" | jsonfilter -e '@' >/dev/null 2>&1
+}
+
 input_value() {
 	KEY="$1"
 	INPUT="$2"
@@ -1616,8 +1626,10 @@ safe_remove_working_dir() {
 			return 1
 			;;
 	esac
+	# The first pattern already covers /etc/oxidns/...; a second, narrower
+	# pattern could never match (shellcheck SC2221/SC2222).
 	case "$PATH_VALUE:$RESOLVED" in
-		*'/etc/oxidns'*|*'/etc/oxidns/'*) return 1 ;;
+		*'/etc/oxidns'*) return 1 ;;
 	esac
 	return 0
 }
@@ -1664,6 +1676,10 @@ emit_config_validate() {
 	if input_has_key content "$INPUT"; then
 		if [ -z "$CONTENT" ]; then
 			rm -f "$TMP_FILE"
+			if ! json_body_valid "$INPUT"; then
+				json_error "invalid_json" "malformed JSON request body"
+				return 1
+			fi
 			json_error "missing_content" "configuration content is required"
 			return 1
 		fi
@@ -1831,6 +1847,10 @@ emit_config_save() {
 	[ -n "$RESTART" ] || RESTART="$(input_value reload "$INPUT")"
 
 	if [ -z "$CONTENT" ]; then
+		if ! json_body_valid "$INPUT"; then
+			json_error "invalid_json" "malformed JSON request body"
+			return 1
+		fi
 		json_error "missing_content" "configuration content is required"
 		return 1
 	fi
@@ -3721,7 +3741,7 @@ rules_latest_tag() {
 
 	# Accept only <prefix><digits/dots> and take the numerically highest one.
 	RULES_TAG="$(printf '%s\n' "$RULES_TAGS" \
-		| sed -n "s/^\($RULES_TAG_PREFIX[0-9][0-9.]*\)$/\1/p" \
+		| sed -n "s/^\(${RULES_TAG_PREFIX}[0-9][0-9.]*\)$/\1/p" \
 		| version_sort | tail -n 1)"
 	return 0
 }

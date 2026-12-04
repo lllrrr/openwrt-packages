@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require ui';
+'require view.oxidns.modal as modal';
 
 var callSettingsRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -227,18 +228,6 @@ function backendMessage(err, fallback) {
 	return fallback || _('Operation failed');
 }
 
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
-}
-
 /* 下载代理可以写成 http://user:pass@host:port，且保存后永不回显，所以输入框
  * 一律按密码处理（星号），显示按钮由 passwordField 紧随其后提供。 */
 function proxyInput(configured) {
@@ -275,10 +264,7 @@ function saveSettings() {
 		allow_core_upload: checked('oxidns-setting-allow-core-upload') ? '1' : '0'
 	};
 
-	ui.showModal(_('OxiDNS'), [
-		E('p', {}, _('Saving settings...'))
-	]);
-	focusModal();
+	modal.busy(_('OxiDNS'), _('Saving settings...'));
 
 	return Promise.resolve(callSettingsSave(
 		payload.core_repository,
@@ -293,7 +279,7 @@ function saveSettings() {
 		payload.persist_core,
 		payload.allow_core_upload
 	)).then(function(result) {
-		ui.hideModal();
+		modal.hide();
 		if (!result || result.ok === false) {
 			setStatus(backendMessage(result, _('Failed to save settings')), true);
 			return;
@@ -326,7 +312,7 @@ function saveSettings() {
 		setDescription('oxidns-setting-github-token-description',
 			result.github_token_set ? _('A token is currently configured. Enter a new value to replace it.') : _('Optional. The token is never shown after saving.'));
 	}).catch(function(err) {
-		ui.hideModal();
+		modal.hide();
 		setStatus(backendMessage(err, _('Failed to save settings')), true);
 	});
 }
@@ -393,8 +379,7 @@ function setCredentialStatus(message, danger) {
 }
 
 function showCredentialModal(title, content) {
-	ui.showModal(title, content);
-	focusModal();
+	modal.show(title, content);
 }
 
 function generateCredentials() {
@@ -425,7 +410,7 @@ function generateCredentials() {
 							field('oxidns-generated-user'),
 							field('oxidns-generated-password')
 						)).then(function(saved) {
-							ui.hideModal();
+							modal.hide();
 							if (!saved || saved.ok === false) {
 								setCredentialStatus(backendMessage(saved, _('Failed to write the credential file.')), true);
 								return;
@@ -433,14 +418,14 @@ function generateCredentials() {
 							setCredentialStatus(_('Credentials saved.'), false);
 							applyCredentialStatus(saved);
 						}).catch(function(err) {
-							ui.hideModal();
+							modal.hide();
 							setCredentialStatus(backendMessage(err, _('Failed to write the credential file.')), true);
 						});
 					}
 				}, _('Save credentials')),
 				E('button', {
 					'type': 'button',
-					'click': function(ev) { ev.preventDefault(); ui.hideModal(); }
+					'click': function(ev) { ev.preventDefault(); modal.hide(); }
 				}, _('Cancel'))
 			])
 		]);
@@ -470,7 +455,7 @@ function revealCredentials() {
 			E('div', { 'class': 'cbi-button-row' }, [
 				E('button', {
 					'type': 'button',
-					'click': function(ev) { ev.preventDefault(); ui.hideModal(); }
+					'click': function(ev) { ev.preventDefault(); modal.hide(); }
 				}, _('Close'))
 			])
 		]);
@@ -493,17 +478,22 @@ function migrateCredentials() {
 }
 
 function clearCredentials() {
-	if (!window.confirm(_('Remove the credential file? OxiDNS will fail closed until new credentials are set.')))
-		return;
-	return Promise.resolve(callCredentialsClear()).then(function(result) {
-		if (!result || result.ok === false) {
-			setCredentialStatus(backendMessage(result, _('Failed to remove the credential file.')), true);
+	return modal.confirm(_('OxiDNS'),
+		_('Remove the credential file? OxiDNS will fail closed until new credentials are set.'),
+		{ 'destructive': true }).then(function(ok) {
+		if (!ok)
 			return;
-		}
-		setCredentialStatus(_('Credential file removed.'), false);
-		applyCredentialStatus(result);
-	}).catch(function(err) {
-		setCredentialStatus(backendMessage(err, _('Failed to remove the credential file.')), true);
+
+		return Promise.resolve(callCredentialsClear()).then(function(result) {
+			if (!result || result.ok === false) {
+				setCredentialStatus(backendMessage(result, _('Failed to remove the credential file.')), true);
+				return;
+			}
+			setCredentialStatus(_('Credential file removed.'), false);
+			applyCredentialStatus(result);
+		}).catch(function(err) {
+			setCredentialStatus(backendMessage(err, _('Failed to remove the credential file.')), true);
+		});
 	});
 }
 

@@ -577,9 +577,6 @@ msgstr "操作失败"
 msgid "Optional. The token is never shown after saving."
 msgstr "可选。保存后不会再显示 Token。"
 
-msgid "Overview"
-msgstr "概览"
-
 msgid "OxiDNS"
 msgstr "OxiDNS"
 
@@ -1150,9 +1147,6 @@ msgstr "工作目录"
 msgid "Write to system log"
 msgstr "写入系统日志"
 
-msgid "YAML"
-msgstr "YAML"
-
 msgid "Yes"
 msgstr "是"
 
@@ -1342,8 +1336,8 @@ msgstr "串行基线"
 msgid "Pipeline probe"
 msgstr "并发管线探测"
 
-msgid "Answer addresses"
-msgstr "应答地址"
+msgid "Summary"
+msgstr "概要"
 
 msgid "Raw report"
 msgstr "原始报告"
@@ -1368,3 +1362,33 @@ msgstr "OxiDNS 诊断"
 
 msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
 msgstr "使用 OxiDNS 内核探测上游、检查解析路径，并读取 OpenWrt logread 中最近的 OxiDNS 日志。"
+
+msgid "Runtime status"
+msgstr "运行状态"
+
+msgid "YAML document"
+msgstr "YAML 文档"
+
+msgid "OxiDNS Core Progress"
+msgstr "OxiDNS 内核进度"
+
+msgid "OxiDNS Rule Progress"
+msgstr "OxiDNS 规则进度"
+
+msgid "Reads the forward upstreams from config.yaml and queries each one directly."
+msgstr "从 config.yaml 读取转发上游并逐个直接查询。"
+
+msgid "Geo data sources"
+msgstr "Geo 数据源"
+
+msgid "Installed files"
+msgstr "已安装文件"
+
+msgid "Upstream probe details"
+msgstr "上游探测详情"
+
+msgid "Raw dig output"
+msgstr "dig 原始输出"
+
+msgid "The request could not be parsed. Please retry the save."
+msgstr "请求数据无法解析，请重新保存。"

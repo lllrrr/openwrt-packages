@@ -3,6 +3,7 @@
 'require rpc';
 'require view.oxidns.tabs as tabs';
 'require ui';
+'require view.oxidns.modal as modal';
 
 var callGeoGet = rpc.declare({
 	object: 'luci.oxidns',
@@ -122,43 +123,11 @@ function backendMessage(result, fallback) {
 	return fallback || _('Operation failed');
 }
 
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
-}
-
-function confirmAction(title, message, onConfirm) {
-	ui.showModal(title, [
-		E('p', {}, message),
-		E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, [
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-neutral',
-				'click': function(ev) {
-					ev.preventDefault();
-					ui.hideModal();
-				}
-			}, _('Cancel')),
-			' ',
-			E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-positive',
-				'click': function(ev) {
-					ev.preventDefault();
-					ui.hideModal();
-					return onConfirm();
-				}
-			}, _('Confirm'))
-		])
-	]);
-	focusModal();
+function confirmAction(title, message, onConfirm, options) {
+	return modal.confirm(title, message, options).then(function(ok) {
+		if (ok)
+			return onConfirm();
+	});
 }
 
 function field(id) {
@@ -381,15 +350,13 @@ function saveGeoSettings(silent) {
 
 	showError('');
 
-	if (!silent) {
-		ui.showModal(_('Geo Data'), [ E('p', {}, _('Saving geo settings...')) ]);
-		focusModal();
-	}
+	if (!silent)
+		modal.busy(_('Geo Data'), _('Saving geo settings...'));
 
 	return Promise.resolve(callGeoSave(payload.geoip_url, payload.geosite_url, payload.geo_dir,
 		payload.geoip_sha256, payload.geosite_sha256)).then(function(result) {
 		if (!silent)
-			ui.hideModal();
+			modal.hide();
 		if (!result || result.ok === false) {
 			var message = backendMessage(result, _('Failed to save geo settings'));
 			setStatus(message, true);
@@ -403,7 +370,7 @@ function saveGeoSettings(silent) {
 		return true;
 	}).catch(function(err) {
 		if (!silent)
-			ui.hideModal();
+			modal.hide();
 		var message = _('Failed to save geo settings');
 		setStatus(message, true);
 		showError(message);
@@ -423,11 +390,10 @@ function downloadGeo() {
 
 		if (btn)
 			btn.disabled = true;
-		ui.showModal(_('Geo Data'), [ E('p', {}, _('Starting download...')) ]);
-		focusModal();
+		modal.busy(_('Geo Data'), _('Starting download...'));
 
 		return Promise.resolve(callGeoDownload(checked('oxidns-geo-restart'))).then(function(result) {
-			ui.hideModal();
+			modal.hide();
 			if (!result || result.ok === false) {
 				if (btn)
 					btn.disabled = false;
@@ -442,7 +408,7 @@ function downloadGeo() {
 			stopPoll();
 			schedulePoll(1500);
 		}).catch(function(err) {
-			ui.hideModal();
+			modal.hide();
 			if (btn)
 				btn.disabled = false;
 			setStatus(_('Failed to start the download'), true);
@@ -450,7 +416,7 @@ function downloadGeo() {
 			console.warn('oxidns geo download:', err);
 		});
 	}).catch(function(err) {
-		ui.hideModal();
+		modal.hide();
 		if (btn)
 			btn.disabled = false;
 		setStatus(_('Failed to save geo settings'), true);
@@ -460,11 +426,10 @@ function downloadGeo() {
 }
 
 function resetGeo() {
-	ui.showModal(_('Geo Data'), [ E('p', {}, _('Restoring defaults...')) ]);
-	focusModal();
+	modal.busy(_('Geo Data'), _('Restoring defaults...'));
 
 	return Promise.resolve(callGeoReset()).then(function(result) {
-		ui.hideModal();
+		modal.hide();
 		if (!result || result.ok === false) {
 			var message = backendMessage(result, _('Failed to restore defaults'));
 			setStatus(message, true);
@@ -475,7 +440,7 @@ function resetGeo() {
 		setStatus(_('Geo settings restored to defaults.'));
 		showError('');
 	}).catch(function(err) {
-		ui.hideModal();
+		modal.hide();
 		setStatus(_('Failed to restore defaults'), true);
 		showError(_('Failed to restore defaults'));
 		console.warn('oxidns geo reset:', err);
@@ -505,6 +470,7 @@ return baseclass.extend({
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Download and update the geoip.dat / geosite.dat used by OxiDNS. Defaults fetch the self-maintained NetForgeCN rules (Loyalsoldier full set plus extra ad tags); URLs and the storage directory can be customized and restored to defaults.')),
 			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Geo data sources')),
 				E('div', { 'class': 'table cbi-section-table' }, [
 					row(_('GeoIP download URL'), textInput('oxidns-geo-ip-url', state.geoip_url || '')),
 					row(_('GeoSite download URL'), textInput('oxidns-geo-site-url', state.geosite_url || '')),
@@ -522,7 +488,10 @@ return baseclass.extend({
 						'style': 'margin-right: .5em;'
 					}),
 					_('Restart OxiDNS after the download')
-				]),
+				])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Installed files')),
 				E('div', { 'class': 'table cbi-section-table' }, [
 					E('div', { 'class': 'tr table-titles' }, [
 						E('div', { 'class': 'td left' }, ''),
@@ -534,8 +503,11 @@ return baseclass.extend({
 						fileRows('geoip.dat', state.geoip),
 						fileRows('geosite.dat', state.geosite)
 					])
-				]),
-				E('div', { 'class': 'cbi-button-row', 'style': 'margin-top: 1em;' }, [
+				])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Actions')),
+				E('div', { 'class': 'cbi-button-row', 'style': 'display: flex; flex-wrap: wrap; gap: .5em;' }, [
 					E('button', {
 						'id': 'oxidns-geo-download-btn',
 						'type': 'button',
@@ -550,7 +522,6 @@ return baseclass.extend({
 					E('button', {
 						'type': 'button',
 						'class': 'btn cbi-button cbi-button-action',
-						'style': 'margin-left: .5em;',
 						'click': function(ev) {
 							ev.preventDefault();
 							return saveGeoSettings(false);
@@ -559,12 +530,11 @@ return baseclass.extend({
 					E('button', {
 						'type': 'button',
 						'class': 'btn cbi-button cbi-button-negative',
-						'style': 'margin-left: .5em;',
 						'click': function(ev) {
 							ev.preventDefault();
-							return confirmAction(_('Restore defaults'),
-								_('Restore the default GeoIP and GeoSite URLs and storage directory?'),
-								resetGeo);
+						return confirmAction(_('Restore defaults'),
+							_('Restore the default GeoIP and GeoSite URLs and storage directory?'),
+							resetGeo, { 'destructive': true });
 						}
 					}, _('Restore defaults'))
 				]),

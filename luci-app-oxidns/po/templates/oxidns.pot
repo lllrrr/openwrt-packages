@@ -575,9 +575,6 @@ msgstr ""
 msgid "Optional. The token is never shown after saving."
 msgstr ""
 
-msgid "Overview"
-msgstr ""
-
 msgid "OxiDNS"
 msgstr ""
 
@@ -1148,9 +1145,6 @@ msgstr ""
 msgid "Write to system log"
 msgstr ""
 
-msgid "YAML"
-msgstr ""
-
 msgid "Yes"
 msgstr ""
 
@@ -1340,7 +1334,7 @@ msgstr ""
 msgid "Pipeline probe"
 msgstr ""
 
-msgid "Answer addresses"
+msgid "Summary"
 msgstr ""
 
 msgid "Raw report"
@@ -1365,4 +1359,34 @@ msgid "OxiDNS Diagnostics"
 msgstr ""
 
 msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
+msgstr ""
+
+msgid "Runtime status"
+msgstr ""
+
+msgid "YAML document"
+msgstr ""
+
+msgid "OxiDNS Core Progress"
+msgstr ""
+
+msgid "OxiDNS Rule Progress"
+msgstr ""
+
+msgid "Reads the forward upstreams from config.yaml and queries each one directly."
+msgstr ""
+
+msgid "Geo data sources"
+msgstr ""
+
+msgid "Installed files"
+msgstr ""
+
+msgid "Upstream probe details"
+msgstr ""
+
+msgid "Raw dig output"
+msgstr ""
+
+msgid "The request could not be parsed. Please retry the save."
 msgstr ""

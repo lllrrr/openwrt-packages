@@ -207,6 +207,8 @@ OpenWrt 25.12 及更新版本的 LuCI 要求每个 JS 模块都返回 `baseclass
 
 **apk 与 `IPKG_INSTROOT`**：25.12 用 apk 安装，apk 不会导出 `IPKG_INSTROOT`，而是在目标根里 chroot 执行脚本。`postinst` / `postrm` 因此额外用 `[ -d /proc/1 ]` 判断是否真的在运行中的系统上，避免镜像构建阶段去改 `uci` 配置。`scripts/build-luci-package.sh` 同时产出 `.ipk`（opkg）和 `.apk`（apk），按固件类型取用即可。
 
+**25.12.6 验证**：已在 OpenWrt 25.12.6 的 x86/64 rootfs 与 LuCI `openwrt-25.12` 分支前端上跑通 `scripts/runtime-check-2512.sh`（仅 busybox 的凭据/ELF 校验路径）、`scripts/run-flow-2512.sh`（安装后的凭据生成、配置保存/备份/冲突、预热流程）和 `scripts/luci-client-check.mjs`（57/57）。纯 rootfs 没有 `oxidns` 内核时，`run-flow-2512.sh` 会临时放一个只用于测试的 `check` stub，真实设备始终使用内核本体。
+
 支持 x86_64、aarch64、i386、ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 hard-float（eabihf）内核。MIPS 等未发布 musl 内核的架构**无法用 buildroot 打包内置内核**（`oxidns-core` 是硬依赖）；可以走下面的“快速打包”不嵌入内核，再从 `Core` 页上传适配的内核。
 
 ### 方式二：快速打包

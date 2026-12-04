@@ -4,6 +4,7 @@
 'require view.oxidns.tabs as tabs';
 'require request';
 'require ui';
+'require view.oxidns.modal as modal';
 
 var callStatus = rpc.declare({
 	object: 'luci.oxidns',
@@ -142,18 +143,6 @@ function showRefreshError(message) {
 		return;
 	node.textContent = message || '';
 	node.style.display = message ? 'block' : 'none';
-}
-
-function focusModal() {
-	window.setTimeout(function() {
-		var modal = document.getElementById('modal') || document.querySelector('.modal');
-		if (!modal)
-			return;
-
-		var target = modal.querySelector('[autofocus], button:not([disabled]), input:not([disabled]), select, textarea');
-		if (target && typeof target.focus === 'function')
-			target.focus();
-	}, 0);
 }
 
 function callLongRpc(desc, args, seconds) {
@@ -404,11 +393,11 @@ function showCoreProgressModal(label, onCancel) {
 		'disabled': 'disabled',
 		'click': function(ev) {
 			ev.preventDefault();
-			ui.hideModal();
+			modal.hide();
 		}
 	}, _('Close'));
 
-	ui.showModal(_('OxiDNS'), [
+	modal.show(_('OxiDNS Core Progress'), [
 		statusNode,
 		E('div', { 'class': 'cbi-value-title', 'style': 'margin-bottom: .35em;' }, _('Command output')),
 		logNode,
@@ -416,8 +405,7 @@ function showCoreProgressModal(label, onCancel) {
 		E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, [
 			cancelButton, ' ', closeButton
 		])
-	]);
-	focusModal();
+	], { 'dismissible': false });
 
 	return {
 		status: statusNode,
@@ -615,7 +603,7 @@ function handleCheckUpdate() {
 				'class': 'btn cbi-button cbi-button-neutral',
 				'click': function(ev) {
 					ev.preventDefault();
-					ui.hideModal();
+					modal.hide();
 				}
 			}, _('Close'))
 		];
@@ -627,20 +615,19 @@ function handleCheckUpdate() {
 				'class': 'btn cbi-button cbi-button-positive',
 				'click': function(ev) {
 					ev.preventDefault();
-					ui.hideModal();
+					modal.hide();
 					return runCoreAction(_('Updating OxiDNS core...'), CORE_RPC.update, [], 300);
 				}
 			}, _('Update to %s').format(result.latest_version)));
 		}
 
-		ui.showModal(_('OxiDNS Core Update'), [
+		modal.show(_('OxiDNS Core Update'), [
 			E('p', {}, result.update_available
 				? _('A new OxiDNS core release is available.')
 				: _('The OxiDNS core is already up to date.')),
 			E('div', { 'class': 'table cbi-section-table' }, rows),
 			E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, buttons)
 		]);
-		focusModal();
 	}).catch(function(err) {
 		ui.addNotification(null, renderCoreError(err || {}), 'danger');
 	});
@@ -673,10 +660,18 @@ function checked(id) {
 
 function handleRemove() {
 	return new Promise(function(resolve) {
+		var settled = false;
+		function settle(value) {
+			if (settled)
+				return;
+			settled = true;
+			resolve(value);
+		}
+
 		var configPath = statusState.config_path || '-';
 		var workingDir = statusState.working_dir || '-';
 
-		ui.showModal(_('Remove OxiDNS Core'), [
+		modal.show(_('Remove OxiDNS Core'), [
 			E('p', {}, _('Remove the OxiDNS core binary and Web UI files.')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Configuration and working directory data are preserved unless selected below.')),
@@ -706,8 +701,7 @@ function handleRemove() {
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) {
 						ev.preventDefault();
-						ui.hideModal();
-						resolve();
+						modal.hide();
 					}
 				}, _('Cancel')),
 				' ',
@@ -718,14 +712,16 @@ function handleRemove() {
 						ev.preventDefault();
 						var removeConfig = checked('oxidns-remove-config');
 						var removeWorkdir = checked('oxidns-remove-workdir');
-						ui.hideModal();
+						/* This button owns the outcome: suppress onDismiss so the
+						 * promise resolves with the action, not with undefined. */
+						settled = true;
+						modal.hide();
 						resolve(runCoreAction(_('Removing OxiDNS core...'), CORE_RPC.remove,
 							[ removeConfig, removeWorkdir ], 300));
 					}
 				}, _('Confirm'))
 			])
-		]);
-		focusModal();
+		], { 'onDismiss': function() { settle(); } });
 	});
 }
 
@@ -814,16 +810,16 @@ return baseclass.extend({
 					'id': 'oxidns-core-actions',
 					'class': 'cbi-button-row',
 					'style': 'display: flex; flex-wrap: wrap; gap: .5em;'
-				}, actionButtons(statusState)),
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-neutral',
-					'style': 'margin-top: .5em;',
-					'click': function(ev) {
-						ev.preventDefault();
-						return refreshStatus();
-					}
-				}, _('Refresh'))
+				}, actionButtons(statusState).concat([
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-neutral',
+						'click': function(ev) {
+							ev.preventDefault();
+							return refreshStatus();
+						}
+					}, _('Refresh'))
+				]))
 			]),
 			E('div', {
 				'id': 'oxidns-core-error',

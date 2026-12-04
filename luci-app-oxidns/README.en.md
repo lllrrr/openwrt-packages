@@ -156,6 +156,8 @@ On OpenWrt 25.12 and newer, LuCI requires every JS module factory to return a `b
 
 **apk and `IPKG_INSTROOT`**: 25.12 installs with apk, which does not export `IPKG_INSTROOT` — it chroots into the target root and runs the script there. `postinst` / `postrm` therefore add a `[ -d /proc/1 ]` test so the image build does not rewrite `uci` config. `scripts/build-luci-package.sh` emits both `.ipk` (opkg) and `.apk` (apk); use whichever matches the firmware.
 
+**Verified on 25.12.6**: the OpenWrt 25.12.6 x86/64 rootfs and the LuCI `openwrt-25.12` client pass `scripts/runtime-check-2512.sh` (busybox-only credential/ELF paths), `scripts/run-flow-2512.sh` (post-install credentials, config save/backup/conflict and prewarm flow) and `scripts/luci-client-check.mjs` (57/57). A bare rootfs has no `oxidns` core, so `run-flow-2512.sh` installs a test-only `check` stub; a real device always uses the genuine binary.
+
 Supported targets: x86_64, aarch64, i386 and ARM hard-float (cortex maps to armv7, others to armv6). Soft-float ARM cannot use the published hard-float (eabihf) core. Architectures without a published musl core (for example MIPS) cannot bake in a core through buildroot because `oxidns-core` is a hard dependency; use the quick-packaging path below without an embedded core and upload a suitable core from the `Core` page.
 
 ### Option 2: Quick packaging
