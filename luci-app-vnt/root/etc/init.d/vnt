@@ -482,7 +482,7 @@ start_vnts() {
 		config_get webuser "$cfg" 'webuser'
 		config_get webpass "$cfg" 'webpass'
 		config_get_bool web "$cfg" 'web' '0'
-                config_get_bool web_wan "$web_wan" 'web_wan' '0'
+                config_get_bool web_wan "$cfg" 'web_wan' '0'
                 config_get_bool logs "$cfg" 'logs' '0'
                 config_get_bool sfinger "$cfg" 'sfinger' '0'
 
@@ -569,6 +569,8 @@ EOF
 		   uci set firewall.vntsweb.proto="tcp"
 		   uci set firewall.vntsweb.dest_port="$web_port"
 		   uci set firewall.vntsweb.enabled="1"
+		else
+		   uci -q delete firewall.vntsweb
 		fi
               [ -n "$(uci changes firewall)" ] && uci commit firewall && /etc/init.d/firewall reload >/dev/null 2>&1
 	        [ "$(uci -q get vnt.@vnts[0].logs)" = "0" ] && rm -rf /tmp/vnts*.log 
