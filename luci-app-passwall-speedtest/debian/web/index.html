@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CFPick 优选</title>
-<link rel="stylesheet" href="/style.css?v=1.0.36">
+<link rel="stylesheet" href="/style.css?v=1.0.38">
 </head>
 <body>
 <header class="topbar">
@@ -185,7 +185,7 @@
       <div class="table-wrap">
         <table class="data nodes-table">
           <thead>
-            <tr><th>启用</th><th>名称</th><th>分享链接</th><th>IP 列表</th><th>DDNS 域名</th><th>解析</th><th>操作</th></tr>
+            <tr><th>启用</th><th>名称</th><th>分享链接</th><th>IP 列表</th><th>DDNS 域名</th><th>探测 URL（留空=全局）</th><th>下载 URL（留空=全局）</th><th>解析</th><th>操作</th></tr>
           </thead>
           <tbody id="nodes-body"></tbody>
         </table>
@@ -276,6 +276,9 @@
           <label>单 IP 时限 (s) <input id="download_time" type="number" min="1" max="60" step="1"></label>
           <label class="span2">CF 回退下载大小（字节，16384–999999）
             <input id="download_size" type="number" min="16384" max="999999" step="1">
+          </label>
+          <label class="span2">下载 URL（留空 = Cloudflare 默认；可填自定义下载源）
+            <input id="download_url" type="text" spellcheck="false" placeholder="留空 = https://speed.cloudflare.com/__down?bytes=&lt;大小&gt;">
           </label>
         </div>
         <p class="muted">所有 worker 停止延迟探测后，逐节点串行下载：当前已发布的最优 IP 优先实测（即使本轮延迟抖动超标或未探测到），并保证每个机房（ASN）至少一个代表进入下载，实测数量会按需略超 N；其余名额按延迟从低到高补足。5 秒内不足 1 MB 的候选会被 curl 快速中止并判失败。下载失败的行会被剔除；全部失败时保留延迟排序。</p>
@@ -526,6 +529,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="/app.js?v=1.0.36"></script>
+<script src="/app.js?v=1.0.38"></script>
 </body>
 </html>

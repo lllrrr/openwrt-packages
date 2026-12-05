@@ -1031,6 +1031,26 @@
 			ddnsCell.appendChild(ddnsDomain);
 			tr.appendChild(ddnsCell);
 
+			const probeCell = document.createElement('td');
+			const probeUrl = document.createElement('input');
+			probeUrl.type = 'text';
+			probeUrl.value = node.probe_url || '';
+			probeUrl.placeholder = '留空 = 全局探测 URL';
+			probeUrl.spellcheck = false;
+			probeUrl.addEventListener('input', () => { node.probe_url = probeUrl.value; });
+			probeCell.appendChild(probeUrl);
+			tr.appendChild(probeCell);
+
+			const dlCell = document.createElement('td');
+			const dlInput = document.createElement('input');
+			dlInput.type = 'text';
+			dlInput.value = node.download_url || '';
+			dlInput.placeholder = '留空 = 全局下载 URL';
+			dlInput.spellcheck = false;
+			dlInput.addEventListener('input', () => { node.download_url = dlInput.value; });
+			dlCell.appendChild(dlInput);
+			tr.appendChild(dlCell);
+
 			const statusCell = document.createElement('td');
 			const info = state.nodeInfo[index];
 			const badge = document.createElement('span');
@@ -1127,6 +1147,8 @@
 				link: link,
 				ip_list: '',
 				ddns_domain: '',
+				probe_url: '',
+				download_url: '',
 				enabled: true,
 			});
 			added += 1;
@@ -1877,6 +1899,8 @@
 		check('download_enabled', cfg.download_enabled);
 		set('download_count', cfg.download_count);
 		set('download_size', cfg.download_size);
+		const dlUrl = cfg.download_url || '';
+		set('download_url', /^https:\/\/speed\.cloudflare\.com\/__down/.test(dlUrl) ? '' : dlUrl);
 		set('download_time', cfg.download_time);
 		check('iterate_enabled', cfg.iterate_enabled);
 		set('iterate_minutes', cfg.iterate_minutes);
@@ -1944,6 +1968,7 @@
 		cfg.download_enabled = check('download_enabled');
 		cfg.download_count = integer('download_count', 5, 1, 10);
 		cfg.download_size = integer('download_size', 999999, 16384, 999999);
+		cfg.download_url = text('download_url');
 		cfg.download_time = integer('download_time', 10, 1, 60);
 		cfg.iterate_enabled = check('iterate_enabled');
 		cfg.iterate_minutes = integer('iterate_minutes', 30, 1, 10080);
@@ -2808,7 +2833,7 @@
 
 		$('#btn-add-node').addEventListener('click', () => {
 			(state.config.nodes || (state.config.nodes = [])).push({
-				name: '', link: '', ip_list: '', ddns_domain: '', enabled: true,
+				name: '', link: '', ip_list: '', ddns_domain: '', probe_url: '', download_url: '', enabled: true,
 			});
 			renderNodes();
 		});

@@ -281,6 +281,9 @@ def _normalize_nodes(value):
             "link": link,
             "ip_list": _clean_text(item.get("ip_list")),
             "ddns_domain": _clean_domain(item.get("ddns_domain")),
+            # 每个节点可单独指定探测/下载 URL；留空则用全局同名设置。
+            "probe_url": _clean_text(item.get("probe_url")),
+            "download_url": _clean_text(item.get("download_url")),
             "enabled": _as_bool(item.get("enabled"), True),
         })
     # make names unique; duplicate names would merge two workers' results
@@ -390,14 +393,21 @@ def normalize(data):
     cfg["max_workers"] = _as_int(cfg.get("max_workers"), 5, 0, 128)
     cfg["download_enabled"] = _as_bool(cfg.get("download_enabled"), True)
     cfg["download_count"] = _as_int(cfg.get("download_count"), 5, 1, 10)
-    # 固定 Cloudflare 源：只接受 download_size（旧的 download_url 仅用于迁移大小）。
+    # 下载源：download_url 留空、或仍是内置 Cloudflare 地址时，按 download_size
+    # 生成默认 CF 地址；填了自定义 URL 则原样保留。旧的 download_url 仍用于迁移
+    # download_size。
     raw_size = cfg.get("download_size")
-    if raw_size is None and cfg.get("download_url"):
-        match = re.search(r"[?&]bytes=(\d+)", str(cfg.get("download_url")))
+    raw_url = _clean_text(cfg.get("download_url"))
+    if raw_size is None and raw_url:
+        match = re.search(r"[?&]bytes=(\d+)", raw_url)
         if match:
             raw_size = match.group(1)
     cfg["download_size"] = _as_int(raw_size, 999999, 16384, 999999)
-    cfg["download_url"] = "https://speed.cloudflare.com/__down?bytes=%d" % cfg["download_size"]
+    cf_default = "https://speed.cloudflare.com/__down?bytes=%d" % cfg["download_size"]
+    if not raw_url or raw_url.startswith("https://speed.cloudflare.com/__down"):
+        cfg["download_url"] = cf_default
+    else:
+        cfg["download_url"] = raw_url
     cfg["download_time"] = _as_int(cfg.get("download_time"), 10, 1, 60)
     cfg["iterate_enabled"] = _as_bool(cfg.get("iterate_enabled"), False)
     cfg["iterate_minutes"] = _as_int(cfg.get("iterate_minutes"), 30, 1, 10080)

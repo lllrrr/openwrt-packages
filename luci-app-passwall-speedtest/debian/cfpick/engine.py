@@ -180,6 +180,9 @@ class Engine:
                 "name": name,
                 "ip_list": (item.get("ip_list") or "").strip(),
                 "ddns_domain": (item.get("ddns_domain") or "").strip().lower().rstrip("."),
+                # Per-node probe/download target; blank inherits the global setting.
+                "probe_url": (item.get("probe_url") or "").strip(),
+                "download_url": (item.get("download_url") or "").strip(),
                 "parsed": parsed,
             })
         if not nodes:
@@ -590,6 +593,8 @@ class Engine:
 
             done = 0
             not_ready = 0
+            # Node-specific probe target wins; blank falls back to the global one.
+            probe_url = (node.get("probe_url") or "").strip() or self.cfg["probe_url"]
             while done < self.cfg["probes"]:
                 if process.proc.poll() is not None:
                     break
@@ -601,7 +606,7 @@ class Engine:
                     "--max-time", str(self.cfg["probe_timeout"]),
                     "-o", os.devnull,
                     "-w", "%{http_code}:%{time_pretransfer}",
-                    self.cfg["probe_url"],
+                    probe_url,
                 ]
                 rc, out = self._curl(args, self.cfg["probe_timeout"] + 5)
                 if rc == 7:
@@ -1049,22 +1054,32 @@ class Engine:
         kept = []
         details = []
         detail_by_ip = {}
-        # Ookla 优先，CF __down 备用；缓存缺失/节点配置变化时现探一次（失败不阻塞）。
+        # 下载源优先级：节点自定义 > 全局自定义 > Ookla > 内置 CF。
+        # 只有使用内置 CF 默认源时才走 Ookla 选点；自定义 URL 直接使用、不回退。
         cf_url = self.cfg["download_url"]
-        url = self._ookla_state_url(node) or self._probe_ookla(node) or cf_url
-        # 探测用的 2MB 文件只负责选点；正式测速固定用 4.47MB 文件（窗口更长）。
-        url = re.sub(r"/random\d+x\d+\.jpg$", "/random1500x1500.jpg", url)
+        effective_url = (node.get("download_url") or "").strip() or cf_url
+        # 内置 CF 默认源（含任意 bytes 参数）才走 Ookla 选点；其余视为自定义直用。
+        if effective_url.startswith("https://speed.cloudflare.com/__down"):
+            url = self._ookla_state_url(node) or self._probe_ookla(node) or cf_url
+            # 探测用的 2MB 文件只负责选点；正式测速固定用 4.47MB 文件（窗口更长）。
+            url = re.sub(r"/random\d+x\d+\.jpg$", "/random1500x1500.jpg", url)
+            fallback_url = cf_url
+        else:
+            url = effective_url
+            fallback_url = ""
+            self.log.log("下载测速 [%s] 使用自定义下载 URL: %s" % (node["name"], url))
         self.log.log("下载测速 [%s] 开始：对 %d 个 IP 实测下载（含当前最优 IP 与各机房代表；%s%s，单 IP 上限 %ds）" % (
             node["name"], len(tested), url,
-            "，失败回退 CF" if url != cf_url else "", self.cfg["download_time"]))
+            "，失败回退 CF" if fallback_url and url != fallback_url else "",
+            self.cfg["download_time"]))
         for index, row in enumerate(tested, start=1):
             if self.hard_stop:
                 self.log.log("收到终止信号，跳过剩余下载实测")
                 break
             tag = "d%d-%d" % (index, int(time.time() * 1000) % 100000)
             speed = self._download_one(node, row.ip, tag, url)
-            if speed <= 0 and url != cf_url:
-                speed = self._download_one(node, row.ip, tag + "-cf", cf_url)
+            if speed <= 0 and fallback_url and url != fallback_url:
+                speed = self._download_one(node, row.ip, tag + "-cf", fallback_url)
                 if speed > 0:
                     self.log.log("下载测速 [%s] %d/%d - %s Ookla 失败，已回退 CF" % (
                         node["name"], index, len(tested), row.ip))

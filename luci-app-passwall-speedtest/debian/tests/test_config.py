@@ -109,6 +109,32 @@ class NormalizeTests(unittest.TestCase):
         }})
         self.assertEqual(cfg["schedule"]["custom_cron"], "0 1,2 * * *")
 
+    def test_download_url_custom_and_default(self):
+        # 留空 / 仍是内置 CF 地址 → 按大小生成默认 CF 下载源
+        cfg = config.normalize({"download_size": 500000})
+        self.assertEqual(cfg["download_url"],
+                         "https://speed.cloudflare.com/__down?bytes=500000")
+        cfg = config.normalize({
+            "download_url": "https://speed.cloudflare.com/__down?bytes=123456"})
+        self.assertEqual(cfg["download_url"],
+                         "https://speed.cloudflare.com/__down?bytes=999999")
+        # 自定义下载 URL 原样保留（去除首尾空白）
+        cfg = config.normalize({"download_url": "  http://127.0.0.1:8222/x.js  "})
+        self.assertEqual(cfg["download_url"], "http://127.0.0.1:8222/x.js")
+
+    def test_node_probe_and_download_url(self):
+        cfg = config.normalize({"nodes": [{
+            "name": "rk", "link": "vless://u@h:443#rk",
+            "probe_url": "  http://127.0.0.1:8222/  ",
+            "download_url": " http://127.0.0.1:8222/app/main.js ",
+        }]})
+        node = cfg["nodes"][0]
+        self.assertEqual(node["probe_url"], "http://127.0.0.1:8222/")
+        self.assertEqual(node["download_url"], "http://127.0.0.1:8222/app/main.js")
+        cfg = config.normalize({"nodes": [{"name": "n", "link": "vless://u@h:443#n"}]})
+        self.assertEqual(cfg["nodes"][0]["probe_url"], "")
+        self.assertEqual(cfg["nodes"][0]["download_url"], "")
+
     def test_invalid_structured_cron_falls_back(self):
         cfg = config.normalize({"schedule": {
             "custom_enabled": True,

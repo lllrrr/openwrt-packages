@@ -1032,9 +1032,13 @@ function read_node_ip_map(){
         sed -n "s/^cfpick\.@node_ip\[\([0-9][0-9]*\)\]=node_ip$/\1/p"); do
         _node="$(uci -q get "cfpick.@node_ip[$idx].node" 2>/dev/null)"
         _list="$(uci -q get "cfpick.@node_ip[$idx].ip_list" 2>/dev/null)"
+        _probe="$(uci -q get "cfpick.@node_ip[$idx].probe_url" 2>/dev/null)"
+        _dl="$(uci -q get "cfpick.@node_ip[$idx].download_url" 2>/dev/null)"
         [ -n "$_node" ] || continue
         NODE_IP_WORKERS="$NODE_IP_WORKERS $_node"
         eval "node_ip_list_${_node}=\${_list:-}"
+        eval "node_ip_probe_${_node}=\${_probe:-}"
+        eval "node_ip_dl_${_node}=\${_dl:-}"
     done
     NODE_IP_WORKERS="${NODE_IP_WORKERS# }"
     NODE_IP_MAP_LOADED=1
@@ -2698,13 +2702,18 @@ nt_download_worker() {
     _Wn="$(uci -q get "passwall.${_W}.remarks" 2>/dev/null)"; _Wn="${_Wn:-${_W}}"
     # 下载源：Ookla 优先，CF __down 备用。缓存里没有（或节点配置已变）就现探一次；
     # 探测失败不阻塞，直接用 CF。
-    local _ook _oaddr _cf
-    _cf="${DL_TEST_URL:-https://speed.cloudflare.com/__down?bytes=999999}"
-    _ook="$(ookla_state_url "$_W")"
-    if [ -z "$_ook" ]; then
-        _oaddr="$(uci -q get "passwall.${_W}.address" 2>/dev/null)"
-        if [ -n "$_oaddr" ] && nt_probe_ookla_endpoint "$_W" "$_oaddr" "$_port" "${_flag}_probe" >/dev/null 2>&1; then
-            _ook="$(ookla_state_url "$_W")"
+    local _ook _oaddr _cf _npdl
+    eval "_npdl=\${node_ip_dl_${_W}:-}"
+    if [ -n "$_npdl" ]; then
+        _cf="$_npdl"; _ook=""
+    else
+        _cf="${DL_TEST_URL:-https://speed.cloudflare.com/__down?bytes=999999}"
+        _ook="$(ookla_state_url "$_W")"
+        if [ -z "$_ook" ]; then
+            _oaddr="$(uci -q get "passwall.${_W}.address" 2>/dev/null)"
+            if [ -n "$_oaddr" ] && nt_probe_ookla_endpoint "$_W" "$_oaddr" "$_port" "${_flag}_probe" >/dev/null 2>&1; then
+                _ook="$(ookla_state_url "$_W")"
+            fi
         fi
     fi
     # 探测用的 2MB 文件只负责选点；正式测速固定用 4.47MB 文件，窗口更长、更接近
@@ -2856,6 +2865,8 @@ nt_download_stage() {
 # 参数: $1=idx $2=node $3=origaddr $4=result_file $5=ip_list $6=probe_url $7=timeout $8=probes $9=socks_port $10=flag $11=列表延迟上限(0=全局)
 node_test_worker() {
     local _idx=$1 _W=$2 _orig=$3 _rfile=$4 _ips=$5 _purl=$6 _tmo=$7 _probes=$8 _port=$9 _flag=${10} _tcap=${11:-0}
+    local _npurl
+    eval "_npurl=\${node_ip_probe_${_W}:-}"; [ -n "$_npurl" ] && _purl="$_npurl"
     local _ip _idx2=0 _kept=0 _total _ookla_tried=0
     # 日志用节点备注名（无 remarks 则回退节点 id）；uci -q get 直读配置，子 shell 可用
     local _Wn
@@ -2965,6 +2976,8 @@ iterate_log_final_summary(){
 # 参数: $1=idx $2=node $3=result_file $4=ip_list $5=probe_url $6=timeout $7=probes $8=socks_port $9=flag $10=deadline(epoch) $11=列表延迟上限(0=全局)
 node_iterate_worker() {
     local _idx=$1 _W=$2 _rfile=$3 _ips=$4 _purl=$5 _tmo=$6 _probes=$7 _port=$8 _flag=$9 _deadline=${10} _tcap=${11:-0}
+    local _npurl
+    eval "_npurl=\${node_ip_probe_${_W}:-}"; [ -n "$_npurl" ] && _purl="$_npurl"
     local _cand="${RUN_DIR}/iterate_cand_${_W}"
     local _pass=0 _lastpass=0 _kept _ip _list _total _passfile
     # 日志用节点备注名（无 remarks 则回退节点 id）；uci -q get 直读配置，子 shell 可用
@@ -3165,7 +3178,11 @@ node_speed_test() {
     case "$DL_TEST_SIZE" in ''|*[!0-9]*) DL_TEST_SIZE=999999 ;; esac
     [ "$DL_TEST_SIZE" -ge 16384 ] 2>/dev/null || DL_TEST_SIZE=16384
     [ "$DL_TEST_SIZE" -le 999999 ] 2>/dev/null || DL_TEST_SIZE=999999
-    DL_TEST_URL="https://speed.cloudflare.com/__down?bytes=${DL_TEST_SIZE}"
+    case "${download_test_url:-}" in
+        ''|https://speed.cloudflare.com/__down*)
+            DL_TEST_URL="https://speed.cloudflare.com/__down?bytes=${DL_TEST_SIZE}" ;;
+        *) DL_TEST_URL="${download_test_url}" ;;
+    esac
     DL_TEST_TIME="${download_test_time:-10}"
     case "$DL_TEST_TIME" in ''|*[!0-9]*) DL_TEST_TIME=10 ;; esac
     [ "$DL_TEST_TIME" -ge 1 ] 2>/dev/null || DL_TEST_TIME=10

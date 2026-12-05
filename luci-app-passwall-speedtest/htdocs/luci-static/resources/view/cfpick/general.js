@@ -563,6 +563,12 @@ return view.extend({
 		o.depends('download_test_enabled', '1');
 		o.rmempty = false;
 
+		o = s.taboption('basic', form.Value, 'download_test_url', _('Download URL (blank = Cloudflare)'),
+			_('Custom download source. Leave blank to use the built-in Cloudflare endpoint sized by the setting above. When set, it is used directly and the Ookla auto-probe is skipped.'));
+		o.datatype = 'string';
+		o.depends('download_test_enabled', '1');
+		o.rmempty = true;
+
 		o = s.taboption('basic', form.Value, 'download_test_time', _('Download test time limit (s)'),
 			_('Per-IP curl <code>--max-time</code> for the download test. A partial transfer cut off by this limit still yields a valid average speed. Fast-death: if less than 1 MB is downloaded in the first 5 seconds, the candidate is aborted immediately and marked failed.'));
 		o.datatype = 'uinteger';
@@ -753,6 +759,14 @@ return view.extend({
 				let nm = uci.get('cfpick', 'list' + n, 'name') || '';
 				o.value('list' + n, nm ? (_('list') + n + ': ' + nm) : (_('list') + n));
 			}
+			o.rmempty = true;
+
+			o = ns.option(form.Value, 'probe_url', _('Probe URL'),
+				_('Per-node latency probe target. Blank = the global Probe URL above.'));
+			o.rmempty = true;
+
+			o = ns.option(form.Value, 'download_url', _('Download URL'),
+				_('Per-node download source. Blank = the global Download URL above.'));
 			o.rmempty = true;
 		}
 
