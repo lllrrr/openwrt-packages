@@ -70,7 +70,7 @@
 
 1. 按下面的“构建与安装”把插件装进固件或路由器。
 2. 打开 `Services -> OxiDNS -> Configuration -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI。旧版 UCI 密码可用 `Migrate UCI password` 一键迁移并清除。
-3. 在 `Configuration -> 配置文件` 子标签按需编辑 `config.yaml`，点 `Save & Restart`（实际会优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启）。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
+3. 在 `Configuration -> 配置文件` 子标签按需编辑 `config.yaml`：`Validate` 只校验编辑器内容，`Save` 只写盘（运行中的内核仍用旧配置），`Save & Restart` 写盘并应用（优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启），`Reload from device` 用设备当前文件覆盖编辑器（有本地修改时会先确认）。若文件在页面打开后被别处改动，冲突弹窗可用“从设备重新加载”放弃本地修改，或用“重新加载并重试”刷新基准后把编辑器内容覆盖写回。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
    ```yaml
    api:
      http:

@@ -78,8 +78,23 @@ else
 #!/usr/bin/env node
 const fs = require('fs');
 try {
-	const value = JSON.parse(fs.readFileSync(0, 'utf8'));
-	const expression = process.argv[3];
+	let expression = null;
+	let inputFile = null;
+	let typeQuery = false;
+	for (let i = 2; i < process.argv.length; i += 1) {
+		const arg = process.argv[i];
+		if (arg === '-e' || arg === '-t') {
+			expression = process.argv[i + 1];
+			if (arg === '-t') typeQuery = true;
+			i += 1;
+		}
+		else if (arg === '-i') {
+			inputFile = process.argv[i + 1];
+			i += 1;
+		}
+	}
+	if (!expression) throw new Error('jsonfilter stub: no expression');
+	const value = JSON.parse(fs.readFileSync(inputFile || 0, 'utf8'));
 	let matches;
 	switch (expression) {
 		case '@': matches = [value]; break;
@@ -105,7 +120,7 @@ try {
 	matches = matches.filter(v => v !== undefined);
 	if (!matches.length) process.exit(1);
 	for (const match of matches) {
-		if (process.argv[2] === '-t')
+		if (typeQuery)
 			console.log(match === null ? 'null' : Array.isArray(match) ? 'array' : typeof match);
 		else if (match !== null)
 			console.log(typeof match === 'string' ? match : JSON.stringify(match));
@@ -139,6 +154,49 @@ case "$*" in
 	*) echo "unexpected date invocation: $*" >&2; exit 1 ;;
 esac
 EOF
+# curl double for the in-process reload path. Unknown cases refuse the
+# connection, so the existing config_save tests keep exercising the
+# init-restart fallback rather than silently depending on a live core.
+cat > "$SERVICE_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+set -eu
+out=""
+post=0
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+	esac
+	case "$arg" in
+		POST) post=1 ;;
+	esac
+	prev="$arg"
+done
+url="$prev"
+case "$url" in
+	*/api/reload|*/api/reload/status) ;;
+	*) echo "unexpected curl URL: $url" >&2; exit 7 ;;
+esac
+case "${SERVICE_TEST_CASE:-}" in
+	reload_ok|reload_failed) ;;
+	*) exit 7 ;;
+esac
+if [ "$post" -eq 1 ]; then
+	[ -z "$out" ] || printf '{"ok":true,"action":"reload"}\n' > "$out"
+	printf '202\n'
+	: > "$SERVICE_TEST_DIR/reload-posted"
+	exit 0
+fi
+if [ ! -e "$SERVICE_TEST_DIR/reload-posted" ]; then
+	[ -z "$out" ] || printf '{"status":"idle","pending":false,"in_progress":false,"last_started_ms":100,"last_completed_ms":90,"last_success_ms":90,"last_error":null}\n' > "$out"
+elif [ "$SERVICE_TEST_CASE" = reload_failed ]; then
+	[ -z "$out" ] || printf '{"status":"failed","pending":false,"in_progress":false,"last_started_ms":200,"last_completed_ms":210,"last_success_ms":90,"last_error":"bad config"}\n' > "$out"
+else
+	[ -z "$out" ] || printf '{"status":"ok","pending":false,"in_progress":false,"last_started_ms":200,"last_completed_ms":210,"last_success_ms":210,"last_error":null}\n' > "$out"
+fi
+printf '200\n'
+EOF
+
 cat > "$SERVICE_TEST_DIR/bin/logger" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$SERVICE_TEST_DIR/audit"
@@ -222,6 +280,15 @@ service_running() { return 0; }
 WEBUI_DIR="$SERVICE_TEST_DIR/webui"
 	case "$test_mode" in
 		prewarm_read) emit_prewarm_read ;;
+		reload)
+			if core_api_reload; then
+				printf '{"ok":true,"status":"%s"}\n' "$AR_STATUS"
+			else
+				printf '{"ok":false,"status":"%s","detail":' "$AR_STATUS"
+				json_string "$AR_DETAIL"
+				printf '}\n'
+			fi
+			;;
 		restart|stop) run_service "$test_mode" ;;
 	config)
 		# Avoid the config backup's unrelated timestamp call in this test.
@@ -275,7 +342,7 @@ reset_service_case() {
 	: > "$SERVICE_TEST_DIR/events"
 	: > "$SERVICE_TEST_DIR/audit"
 	: > "$SERVICE_TEST_DIR/procd-args"
-	rm -f "$SERVICE_TEST_DIR/api-auth.env"
+	rm -f "$SERVICE_TEST_DIR/api-auth.env" "$SERVICE_TEST_DIR/reload-posted"
 	: > "$SERVICE_TEST_DIR/instance"
 	: > "$SERVICE_TEST_DIR/config.yaml"
 	printf '0\n' > "$SERVICE_TEST_DIR/query-count"
@@ -356,4 +423,27 @@ printf '' | /bin/sh "$SERVICE_TEST_DIR/drive.sh" prewarm_read > "$SERVICE_TEST_D
 # The prewarm target must be the port the core config declares (:5335), not the
 # old hardcoded 5333 that pointed at nothing on a stock image.
 assert_result 'v.ok === true && v.protocol === "udp" && v.server === "127.0.0.1" && v.port === "5335" && v.listener_port === "5335" && v.port_mismatch === false && v.content.includes("github.com") && v.content.includes("chatgpt.com")'
-printf 'Service restart and prewarm checks passed\n'
+
+# The core writes last_started_ms and last_completed_ms at different moments.
+# A successful in-place reload must be accepted by comparing the completion
+# timestamp with the pre-reload baseline, never with the start timestamp.
+reset_service_case reload_ok 0
+/bin/sh "$SERVICE_TEST_DIR/drive.sh" reload > "$SERVICE_TEST_DIR/result" 2> "$SERVICE_TEST_DIR/error"
+assert_result 'v.ok === true && v.status === "ok"'
+! grep -qx stop "$SERVICE_TEST_DIR/events"
+
+reset_service_case reload_failed 0
+/bin/sh "$SERVICE_TEST_DIR/drive.sh" reload > "$SERVICE_TEST_DIR/result" 2> "$SERVICE_TEST_DIR/error"
+assert_result 'v.ok === false && v.status === "error" && v.detail.includes("bad config")'
+! grep -qx stop "$SERVICE_TEST_DIR/events"
+
+# A saved file whose apply step failed must still report the new mtime so the
+# UI can refresh its baseline instead of raising a false device conflict.
+reset_service_case reload_failed 0
+if run_service_case config; then
+	printf 'reload_failed config_save unexpectedly succeeded\n' >&2
+	exit 1
+fi
+assert_result 'v.ok === false && v.code === "reload_failed" && v.saved === true && typeof v.mtime === "string"'
+
+printf 'Service restart, reload and prewarm checks passed\n'

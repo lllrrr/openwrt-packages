@@ -46,7 +46,7 @@ Tabs are rendered lazily on first activation, so the YAML editor never measures 
 
 1. Install the package as described in “Build and install”.
 2. Open the `Settings` tab under `Services -> OxiDNS -> Configuration`, click `Generate credentials` in `API credentials`, and copy them immediately. Credentials are written to `/etc/oxidns/api-auth.env` with mode `0600`, never to UCI. Use `Migrate UCI password` to move a legacy UCI password and clear it.
-3. In the `YAML config` tab of `Configuration`, adjust `config.yaml`, then click `Save & Restart` (it first tries the core's `/api/reload` for a no-drop, in-process reload and only falls back to a full restart when the API is unreachable). Reference the credentials with `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}`; use the same placeholder form for the username as for the password:
+3. In the `Config File` tab of `Configuration`, adjust `config.yaml`. `Validate` only checks the editor content, `Save` only writes the file (the running core keeps its current configuration), `Save & Restart` writes and applies it (it first tries the core's `/api/reload` for a no-drop, in-process reload and only falls back to a full restart when the API is unreachable), and `Reload from device` replaces the editor with the file on the device after confirming when you have local edits. If the file changed elsewhere while the page was open, the conflict dialog can either discard local edits with `Reload from device` or refresh the baseline and overwrite the device with `Reload and retry`. Reference the credentials with `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}`; use the same placeholder form for the username as for the password:
    ```yaml
    api:
      http:

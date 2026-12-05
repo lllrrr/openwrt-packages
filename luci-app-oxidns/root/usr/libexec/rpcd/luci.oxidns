@@ -237,6 +237,29 @@ json_detailed_error() {
 	printf '}\n'
 }
 
+# An apply failure after the file was already replaced must still tell the
+# caller that the save happened: otherwise the UI keeps the old mtime and the
+# next click is reported as a false "configuration changed" conflict.
+json_saved_error() {
+	CODE="$1"
+	MESSAGE="$2"
+	DETAIL="${3:-}"
+
+	printf '{'
+	printf '"ok":false,'
+	printf '"code":'
+	json_string "$CODE"
+	printf ',"message":'
+	json_string "$MESSAGE"
+	printf ',"saved":true,"mtime":'
+	json_string "$(stat_mtime "$CONFIG_PATH" 2>/dev/null || printf '0')"
+	if [ -n "$DETAIL" ]; then
+		printf ',"detail":'
+		json_string "$DETAIL"
+	fi
+	printf '}\n'
+}
+
 # S5: single redaction implementation used by progress logs, error details and
 # any other text that can originate from a tool invocation. The token is never
 # placed on a command line (see write_curl_auth_config).
@@ -1732,6 +1755,13 @@ core_api_reload() {
 	command -v curl >/dev/null 2>&1 || {
 		AR_DETAIL="curl is not installed on the router"; return 1;
 	}
+	# probe_json_field() reads the status JSON through jsonfilter. Without it
+	# every field would look empty and a successful reload would be reported
+	# as a failure, so treat it as "API unavailable" and let the caller fall
+	# back to a normal service restart instead.
+	command -v jsonfilter >/dev/null 2>&1 || {
+		AR_DETAIL="jsonfilter is not installed on the router"; return 1;
+	}
 	[ -x "$OXIDNS_BIN" ] || {
 		AR_DETAIL="the OxiDNS core is not installed"; return 1;
 	}
@@ -1765,10 +1795,14 @@ core_api_reload() {
 
 	# Snapshot the current reload generation so a stale success is not mistaken
 	# for this request (a busy core may still report the previous completion).
+	# last_started_ms and last_completed_ms are different timestamps in the
+	# core: the former is written when the reload begins, the latter when it
+	# finishes. Only the completion timestamp can prove this request settled.
 	curl -sS -K "$AR_AUTH" --connect-timeout 2 --max-time 5 -o "$AR_STATE" \
 		-w '%{http_code}' "http://$AR_HOST/api/reload/status" >"$AR_CODE" 2>/dev/null || true
 	AR_HTTP="$(cat "$AR_CODE" 2>/dev/null)"
-	AR_BEFORE="$(probe_json_field "$AR_STATE" '@.last_started_ms')"
+	AR_BEFORE_STARTED="$(probe_json_field "$AR_STATE" '@.last_started_ms')"
+	AR_BEFORE_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
 	if [ "$AR_HTTP" != "200" ]; then
 		rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
 		AR_STATUS="unavailable"
@@ -1792,8 +1826,9 @@ core_api_reload() {
 		return 1
 	fi
 
-	# Poll to completion: a new generation must be registered, then pending and
-	# in_progress must both clear. Bounded to ~20s so the RPC cannot hang.
+	# Poll to completion: a new generation must be registered, a new
+	# completion timestamp must appear, then pending and in_progress must both
+	# clear. Bounded to ~20s so the RPC cannot hang.
 	AR_TRY=0
 	while [ "$AR_TRY" -lt 20 ]; do
 		AR_TRY=$((AR_TRY + 1))
@@ -1803,7 +1838,9 @@ core_api_reload() {
 		AR_HTTP="$(cat "$AR_CODE" 2>/dev/null)"
 		[ "$AR_HTTP" = "200" ] || continue
 		AR_STARTED="$(probe_json_field "$AR_STATE" '@.last_started_ms')"
-		[ -n "$AR_STARTED" ] && [ "$AR_STARTED" != "$AR_BEFORE" ] || continue
+		[ -n "$AR_STARTED" ] && [ "$AR_STARTED" != "$AR_BEFORE_STARTED" ] || continue
+		AR_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
+		[ -n "$AR_COMPLETED" ] && [ "$AR_COMPLETED" != "$AR_BEFORE_COMPLETED" ] || continue
 		[ "$(probe_json_field "$AR_STATE" '@.pending')" = "true" ] && continue
 		[ "$(probe_json_field "$AR_STATE" '@.in_progress')" = "true" ] && continue
 		break
@@ -1811,8 +1848,14 @@ core_api_reload() {
 	AR_STATUS_TEXT="$(cat "$AR_STATE" 2>/dev/null)"
 	AR_ERROR="$(probe_json_field "$AR_STATE" '@.last_error')"
 	AR_SUCCESS="$(probe_json_field "$AR_STATE" '@.last_success_ms')"
+	AR_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
 	rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
-	if [ -n "$AR_ERROR" ] || [ -z "$AR_SUCCESS" ] || [ "$AR_SUCCESS" != "$AR_STARTED" ]; then
+	# The core records completion and success in the same millisecond on a
+	# successful reload; a failed reload updates completion but keeps the old
+	# success timestamp and fills last_error.
+	if [ -n "$AR_ERROR" ] || [ -z "$AR_COMPLETED" ] ||
+		[ "$AR_COMPLETED" = "$AR_BEFORE_COMPLETED" ] || [ -z "$AR_SUCCESS" ] ||
+		[ "$AR_SUCCESS" != "$AR_COMPLETED" ]; then
 		AR_STATUS="error"
 		AR_DETAIL="${AR_ERROR:-the core did not confirm a successful reload}"
 		return 1
@@ -1843,8 +1886,11 @@ emit_config_save() {
 	INPUT="$(cat)"
 	CONTENT="$(input_value content "$INPUT")"
 	BASE_MTIME="$(input_value base_mtime "$INPUT")"
-	RESTART="$(input_value restart "$INPUT")"
-	[ -n "$RESTART" ] || RESTART="$(input_value reload "$INPUT")"
+	# restart is a JSON boolean. input_value only decodes strings, so a
+	# plain-awk backend without jsonfilter would silently drop "true" and
+	# turn "save and restart" into a save-only operation.
+	RESTART="$(input_bool restart "$INPUT")"
+	[ "$RESTART" = "1" ] || RESTART="$(input_bool reload "$INPUT")"
 
 	if [ -z "$CONTENT" ]; then
 		if ! json_body_valid "$INPUT"; then
@@ -1904,12 +1950,12 @@ emit_config_save() {
 			RELOAD_DETAIL="$AR_DETAIL"
 			INIT="$(init_script)"
 			SERVICE_OUT="$(mktemp "$TMP_ROOT/oxidns-service.XXXXXX")" || {
-				json_error "mktemp_unavailable" "cannot create a temporary service output file"
+				json_saved_error "mktemp_unavailable" "configuration saved, but cannot create a temporary service output file"
 				return 1
 			}
 			if [ ! -x "$INIT" ]; then
 				rm -f "$SERVICE_OUT"
-				json_error "service_unavailable" "configuration saved, but init script was not found"
+				json_saved_error "service_unavailable" "configuration saved, but init script was not found"
 				return 1
 			fi
 			if run_init_action "$INIT" restart >"$SERVICE_OUT" 2>&1; then
@@ -1918,14 +1964,14 @@ emit_config_save() {
 			else
 				MSG="$(read_error_detail_file "$SERVICE_OUT" 2>/dev/null || true)"
 				rm -f "$SERVICE_OUT"
-				json_error "service_restart_failed" "configuration saved, but service restart failed: ${MSG:-service restart failed}"
+				json_saved_error "service_restart_failed" "configuration saved, but service restart failed: ${MSG:-service restart failed}" "$MSG"
 				return 1
 			fi
 			rm -f "$SERVICE_OUT"
 		else
 			# The API answered but the reload itself failed. Do not silently
 			# restart: the operator needs to know the new config was rejected.
-			json_detailed_error "reload_failed" "configuration saved, but the core rejected the reload: $AR_DETAIL" "config_save" "method=$AR_METHOD"
+			json_saved_error "reload_failed" "configuration saved, but the core rejected the reload: $AR_DETAIL" "$AR_DETAIL"
 			return 1
 		fi
 	fi

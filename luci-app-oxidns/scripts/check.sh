@@ -673,7 +673,8 @@ fi
 RL_FN="$(awk '/^core_api_reload\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns)"
 for RL_STEP in '-X POST' 'api/reload/status' '-K "$AR_AUTH"' \
-	'chmod 600 "$AR_AUTH"' 'last_started_ms' 'last_error' \
+	'chmod 600 "$AR_AUTH"' 'last_started_ms' 'last_completed_ms' \
+	'AR_BEFORE_COMPLETED' 'AR_SUCCESS" != "$AR_COMPLETED' 'last_error' \
 	'AR_HTTP" != "202' 'AR_HTTP" != "200'; do
 	printf '%s\n' "$RL_FN" | grep -qF -- "$RL_STEP" || {
 		echo "core_api_reload lost step: $RL_STEP" >&2
@@ -1667,6 +1668,26 @@ grep -q 'The request could not be parsed' po/templates/oxidns.pot || {
 }
 grep -q '请求数据无法解析' po/zh_Hans/oxidns.po || {
 	echo "invalid_json message missing from the Chinese catalog" >&2
+	exit 1
+}
+
+# The config file panel must have one action per button: no duplicate
+# "restart after saving" checkbox, a confirmed reload when the editor is
+# dirty, and a refreshed baseline when the file was saved but applying failed.
+CFG_PANEL='htdocs/luci-static/resources/view/oxidns/parts/config.js'
+if grep -q 'oxidns-config-restart' "$CFG_PANEL"; then
+	echo "config panel still has the duplicate restart checkbox" >&2
+	exit 1
+fi
+for CFG_STEP in 'requestReloadFromDevice' 'result.saved' 'markSaved(result)' \
+	'showConflict(!!restart)' 'saveYaml(false)' 'saveYaml(true)'; do
+	grep -qF "$CFG_STEP" "$CFG_PANEL" || {
+		echo "config panel lost step: $CFG_STEP" >&2
+		exit 1
+	}
+done
+grep -q 'json_saved_error' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "config_save must report saved:true when only the apply step failed" >&2
 	exit 1
 }
 

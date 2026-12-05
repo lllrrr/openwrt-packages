@@ -724,9 +724,6 @@ msgstr "应答"
 msgid "Restart"
 msgstr "重启"
 
-msgid "Restart OxiDNS after saving"
-msgstr "保存后重启 OxiDNS"
-
 msgid "Restart OxiDNS after the download"
 msgstr "下载完成后重启 OxiDNS"
 
@@ -1392,3 +1389,51 @@ msgstr "dig 原始输出"
 
 msgid "The request could not be parsed. Please retry the save."
 msgstr "请求数据无法解析，请重新保存。"
+
+msgid "A temporary file could not be created."
+msgstr "无法创建临时文件。"
+
+msgid "Configuration saved and the core reloaded in place."
+msgstr "配置已保存，内核已原地重载。"
+
+msgid "Configuration saved and the service restarted."
+msgstr "配置已保存，服务已重启。"
+
+msgid "Configuration saved, but the core rejected the reload."
+msgstr "配置已保存，但内核拒绝了重载。"
+
+msgid "Configuration saved, but the service restart failed."
+msgstr "配置已保存，但服务重启失败。"
+
+msgid "Configuration saved."
+msgstr "配置已保存。"
+
+msgid "Discard local changes?"
+msgstr "丢弃本地修改？"
+
+msgid "No configuration content or file is available."
+msgstr "没有可用的配置内容或文件。"
+
+msgid "Reload from device replaces the editor content with the file on the device."
+msgstr "从设备重新加载会用设备上的文件覆盖编辑器内容。"
+
+msgid "Save & Restart writes the file and applies it, reloading the core in place when possible."
+msgstr "保存并重启会写盘并应用配置，尽可能原地重载内核。"
+
+msgid "Save writes config.yaml only; the running core keeps its current configuration."
+msgstr "保存仅写入 config.yaml，运行中的内核仍使用当前配置。"
+
+msgid "The OxiDNS service is not available."
+msgstr "OxiDNS 服务不可用。"
+
+msgid "The configuration content is empty."
+msgstr "配置内容为空。"
+
+msgid "The configuration directory could not be created."
+msgstr "无法创建配置目录。"
+
+msgid "The previous configuration could not be backed up."
+msgstr "无法备份之前的配置。"
+
+msgid "Validate checks the editor content without writing to the device."
+msgstr "校验只检查编辑器内容，不会写入设备。"

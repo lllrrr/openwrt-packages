@@ -722,9 +722,6 @@ msgstr ""
 msgid "Restart"
 msgstr ""
 
-msgid "Restart OxiDNS after saving"
-msgstr ""
-
 msgid "Restart OxiDNS after the download"
 msgstr ""
 
@@ -1389,4 +1386,52 @@ msgid "Raw dig output"
 msgstr ""
 
 msgid "The request could not be parsed. Please retry the save."
+msgstr ""
+
+msgid "A temporary file could not be created."
+msgstr ""
+
+msgid "Configuration saved and the core reloaded in place."
+msgstr ""
+
+msgid "Configuration saved and the service restarted."
+msgstr ""
+
+msgid "Configuration saved, but the core rejected the reload."
+msgstr ""
+
+msgid "Configuration saved, but the service restart failed."
+msgstr ""
+
+msgid "Configuration saved."
+msgstr ""
+
+msgid "Discard local changes?"
+msgstr ""
+
+msgid "No configuration content or file is available."
+msgstr ""
+
+msgid "Reload from device replaces the editor content with the file on the device."
+msgstr ""
+
+msgid "Save & Restart writes the file and applies it, reloading the core in place when possible."
+msgstr ""
+
+msgid "Save writes config.yaml only; the running core keeps its current configuration."
+msgstr ""
+
+msgid "The OxiDNS service is not available."
+msgstr ""
+
+msgid "The configuration content is empty."
+msgstr ""
+
+msgid "The configuration directory could not be created."
+msgstr ""
+
+msgid "The previous configuration could not be backed up."
+msgstr ""
+
+msgid "Validate checks the editor content without writing to the device."
 msgstr ""

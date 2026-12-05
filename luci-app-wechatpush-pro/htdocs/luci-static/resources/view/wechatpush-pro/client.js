@@ -289,18 +289,34 @@ return view.extend({
 					opacity: 0.65;
 					text-align: center;
 				}
-				/* 横向滑动时把设备名固定在左侧，滚到右边也知道是哪台设备 */
+				/* 横向滑动时把设备名固定在左侧，滚到右边也知道是哪台设备。
+				   背景必须不透明才能遮住下方滚动内容，但绝不能写死浅色：
+				   定制 LuCI 主题（如 LibWrt）可能不定义 --background-color-* 变量，
+				   写死 #fff 会在暗黑模式下变成白底浅字、完全看不清。
+				   标准 LuCI 主题会定义这些变量、随明暗自动切换，直接用即可；
+				   定制主题没定义时用下面的浅色兜底，并由 data-darkmode 规则
+				   （LuCI 暗黑模式的标准开关）切换到深色兜底。 */
 				.device-table th:first-child,
 				.device-table td:first-child {
 					position: sticky;
 					left: 0;
 					z-index: 1;
 					background-color: var(--background-color-medium, #fff);
-					/* border-collapse 下粘性单元格的边框不跟随，用阴影补一条分界线 */
-					box-shadow: 1px 0 0 0 #ddd;
+					/* border-collapse 下粘性单元格的边框不跟随，用阴影补一条分界线；
+					   阴影色同样跟随 LuCI 边框变量，避免暗黑模式下一条亮线 */
+					box-shadow: 1px 0 0 0 var(--border-color, rgba(128, 128, 128, 0.4));
 				}
 				.device-table tbody tr:nth-child(even) td:first-child {
 					background-color: var(--background-color-low, #f2f2f2);
+				}
+				/* 定制主题未定义 --background-color-* 时的暗黑兜底：
+				   按 LuCI 标准的 data-darkmode 属性给深色，保证白字可读。 */
+				:root[data-darkmode="true"] .device-table th:first-child,
+				:root[data-darkmode="true"] .device-table td:first-child {
+					background-color: var(--background-color-medium, #222);
+				}
+				:root[data-darkmode="true"] .device-table tbody tr:nth-child(even) td:first-child {
+					background-color: var(--background-color-low, #2a2a2a);
 				}
 				.device-table {
 					width: 100%; /* 表格宽度占满父容器 */
