@@ -1157,6 +1157,12 @@ return view.extend({
 			});
 		}
 
+		// The tabs follow radio0, radio1, ... regardless of the order in which
+		// the wifi-device sections happen to be stored.
+		radios.sort(function(a, b) {
+			return a.name.localeCompare(b.name, undefined, { numeric: true });
+		});
+
 		return radios;
 	},
 

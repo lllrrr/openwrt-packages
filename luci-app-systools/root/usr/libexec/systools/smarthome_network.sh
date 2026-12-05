@@ -1,13 +1,13 @@
 #!/bin/sh
 # 智能家居网络设置脚本
 # 管理常用端口、mDNS、UPnP 等
+#
+# 安全默认：端口放行只针对 LAN（局域网）。要暴露到公网必须同时给出
+# 来源 IP 白名单，否则一律拒绝 —— 一键把 8123/1883/1880 挂到公网，
+# 等于把没认证的服务直接交出去。
 
-# 加载公共函数库
 . /usr/libexec/systools/systools-common.sh
 
-# 常用智能家居端口。用 | 分隔，不能再用空格分隔：
-# “Home Assistant”“MQTT SSL”本身带空格，for entry in $COMMON_PORTS
-# 会把它们拆成两段，端口/协议全错位。
 COMMON_PORTS="8123|Home Assistant|tcp
 1883|MQTT|tcp
 8883|MQTT SSL|tcp
@@ -15,32 +15,26 @@ COMMON_PORTS="8123|Home Assistant|tcp
 1880|Node-RED|tcp
 6052|ESPHome|tcp"
 
-# 遍历 firewall rule 段索引。不能假设每个 rule 都有 name：
-# 用户手工加的空规则/只写了 src 的规则会让 while uci get name 提前退出，
-# 后面的智能家居规则就查不到，端口状态会误报“未放行”。
 firewall_rule_indices() {
     uci show firewall 2>/dev/null | sed -n 's/^firewall\.@rule\[\([0-9][0-9]*\)\]=rule$/\1/p'
 }
 
-# 检查端口是否开放（通过防火墙规则）
 check_port_open() {
     local port="$1"
     local proto="${2:-tcp}"
 
-    # 规则是 open_port 自己写进 /etc/config/firewall 的，直接查配置最可靠。
-    # 原来查 `iptables -C input_rule` 是不成立的：OpenWrt 22.03+ 用 fw4/nftables，
-    # input_rule 也不是真实 chain，所以状态永远显示「未放行」。
-    local idx
+    local idx rn rd rp
     for idx in $(firewall_rule_indices); do
-        local rn rd rp
-        rn=$(uci get "firewall.@rule[$idx].name" 2>/dev/null)
-        if echo "$rn" | grep -q "^smarthome_"; then
-            rd=$(uci get "firewall.@rule[$idx].dest_port" 2>/dev/null)
-            rp=$(uci get "firewall.@rule[$idx].proto" 2>/dev/null)
-            if [ "$rd" = "$port" ] && [ "$rp" = "$proto" ]; then
-                echo "open"
-                return 0
-            fi
+        rn=$(uci -q get "firewall.@rule[$idx].name")
+        case "$rn" in
+            smarthome_*) ;;
+            *) continue ;;
+        esac
+        rd=$(uci -q get "firewall.@rule[$idx].dest_port")
+        rp=$(uci -q get "firewall.@rule[$idx].proto")
+        if [ "$rd" = "$port" ] && [ "$rp" = "$proto" ]; then
+            echo "open"
+            return 0
         fi
     done
 
@@ -48,260 +42,215 @@ check_port_open() {
     return 1
 }
 
-# 开放端口
+sanitize_name() {
+    echo "$1" | tr -c 'A-Za-z0-9_.-' '_'
+}
+
+# open_port <port> [proto] [name] [src] [src_ip]
 open_port() {
     local port="$1"
     local proto="${2:-tcp}"
-    # 参数校验
+    local name="${3:-port-$port}"
+    local src="${4:-lan}"
+    local src_ip="$5"
+
     if ! is_valid_port "$port"; then
         log_error "Invalid port number: $port"
         return 1
     fi
-    local name="${3:-port-$port}"
-    
-    echo "Opening port $port/$proto ($name)"
-    
-    # 使用 uci 添加防火墙规则
-    local rule_name="smarthome_${name}_${port}_${proto}"
-    
-    # 遍历所有规则检查是否已存在（同样不能假设每段都有 name）
-    local idx
-    local found=0
+    case "$proto" in
+        tcp|udp|tcpudp) ;;
+        *) log_error "Invalid proto: $proto"; return 1 ;;
+    esac
+    case "$src" in
+        lan|wan) ;;
+        *) log_error "Invalid src: $src (lan|wan)"; return 1 ;;
+    esac
+
+    if [ "$src" = "wan" ] && [ -z "$src_ip" ]; then
+        log_error "放行到 WAN 必须指定来源 IP 白名单（src_ip）"
+        return 1
+    fi
+    if [ -n "$src_ip" ] && ! is_valid_ip "$src_ip"; then
+        log_error "Invalid src_ip: $src_ip"
+        return 1
+    fi
+
+    local rule_name
+    rule_name="smarthome_$(sanitize_name "$name")_${port}_${proto}_${src}"
+
+    local idx existing
     for idx in $(firewall_rule_indices); do
-        local existing_name
-        existing_name=$(uci get "firewall.@rule[$idx].name" 2>/dev/null)
-        if [ "$existing_name" = "$rule_name" ]; then
-            found=1
-            break
+        existing=$(uci -q get "firewall.@rule[$idx].name")
+        if [ "$existing" = "$rule_name" ]; then
+            echo "Port already open"
+            return 0
         fi
     done
-    
-    if [ "$found" -eq 1 ]; then
-        echo "Port already open"
-        return 0
-    fi
-    
-    # 添加规则
+
     uci add firewall rule >/dev/null 2>&1
-    uci set firewall.@rule[-1].name="$rule_name"
-    uci set firewall.@rule[-1].src="wan"
-    uci set firewall.@rule[-1].proto="$proto"
-    uci set firewall.@rule[-1].dest_port="$port"
-    uci set firewall.@rule[-1].target="ACCEPT"
+    uci set "firewall.@rule[-1].name=$rule_name"
+    uci set "firewall.@rule[-1].src=$src"
+    uci set "firewall.@rule[-1].proto=$proto"
+    uci set "firewall.@rule[-1].dest_port=$port"
+    uci set "firewall.@rule[-1].target=ACCEPT"
+    if [ -n "$src_ip" ]; then
+        uci set "firewall.@rule[-1].src_ip=$src_ip"
+    fi
     uci commit firewall
-    
-    # 重启防火墙
-    /etc/init.d/firewall reload 2>/dev/null
-    
-    echo "Port $port opened"
+
+    service_reload firewall
+
+    echo "Port $port opened ($src)"
     return 0
 }
 
-# 关闭端口
 close_port() {
     local port="$1"
     local proto="${2:-tcp}"
-    
-    # 参数校验
+
     if ! is_valid_port "$port"; then
         log_error "Invalid port number: $port"
         return 1
     fi
-    echo "Closing port $port/$proto"
-    
-    # 从后往前删除所有匹配规则。倒序删除时低索引不会变化，
-    # 比原来每次删完重新扫描整个 uci show 更简单，也不会被
-    # 没有 name 的规则卡住。
-    local deleted=0
-    local idx
+
+    # 倒序删除，低索引不会因删除而位移
+    local deleted=0 idx rn rp rd
     for idx in $(firewall_rule_indices | sort -rn); do
-        local rule_name
-        rule_name=$(uci get "firewall.@rule[$idx].name" 2>/dev/null)
-
-        if echo "$rule_name" | grep -q "^smarthome_"; then
-            local rule_port
-            rule_port=$(uci get "firewall.@rule[$idx].dest_port" 2>/dev/null)
-            local rule_proto
-            rule_proto=$(uci get "firewall.@rule[$idx].proto" 2>/dev/null)
-
-            if [ "$rule_port" = "$port" ] && [ "$rule_proto" = "$proto" ]; then
-                uci delete "firewall.@rule[$idx]"
-                deleted=$((deleted + 1))
-            fi
+        rn=$(uci -q get "firewall.@rule[$idx].name")
+        case "$rn" in
+            smarthome_*) ;;
+            *) continue ;;
+        esac
+        rp=$(uci -q get "firewall.@rule[$idx].proto")
+        rd=$(uci -q get "firewall.@rule[$idx].dest_port")
+        if [ "$rd" = "$port" ] && [ "$rp" = "$proto" ]; then
+            uci delete "firewall.@rule[$idx]"
+            deleted=$((deleted + 1))
         fi
     done
 
     if [ "$deleted" -gt 0 ]; then
         uci commit firewall
-        /etc/init.d/firewall reload 2>/dev/null
+        service_reload firewall
         echo "Port $port closed ($deleted rules removed)"
         return 0
-    else
-        echo "Port rule not found"
-        return 1
     fi
+
+    echo "Port rule not found"
+    return 1
 }
 
-# 列出所有端口状态
 list_ports() {
     while IFS='|' read -r port name proto; do
         [ -n "$port" ] || continue
-
         local status
         status=$(check_port_open "$port" "$proto")
-
         echo "$port|$name|$proto|$status"
     done <<EOF
 $COMMON_PORTS
 EOF
 }
 
-# 检查 mDNS 服务状态
 check_mdns() {
-    # 检查 avahi 或 umdns
-    if command -v avahi-daemon >/dev/null 2>&1; then
-        if /etc/init.d/avahi-daemon running 2>/dev/null; then
-            echo "running"
-            echo "service=avahi-daemon"
-            return 0
-        fi
+    if service_exists umdns && /etc/init.d/umdns running 2>/dev/null; then
+        echo "running"
+        echo "service=umdns"
+        return 0
     fi
-    
-    if command -v umdns >/dev/null 2>&1; then
-        if pgrep -x umdns >/dev/null 2>&1; then
-            echo "running"
-            echo "service=umdns"
-            return 0
-        fi
+    if service_exists avahi-daemon && /etc/init.d/avahi-daemon running 2>/dev/null; then
+        echo "running"
+        echo "service=avahi-daemon"
+        return 0
     fi
-    
     echo "stopped"
     echo "service=none"
     return 1
 }
 
-# 启用 mDNS
 enable_mdns() {
-    echo "Enabling mDNS..."
-    
-    # 尝试启用 umdns（OpenWrt 自带的轻量 mDNS）
-    if command -v umdns >/dev/null 2>&1; then
+    if service_exists umdns; then
         /etc/init.d/umdns enable 2>/dev/null
         /etc/init.d/umdns start 2>/dev/null
         echo "mDNS enabled (umdns)"
         return 0
     fi
-    
-    # 尝试启用 avahi
-    if command -v avahi-daemon >/dev/null 2>&1; then
+    if service_exists avahi-daemon; then
         /etc/init.d/avahi-daemon enable 2>/dev/null
         /etc/init.d/avahi-daemon start 2>/dev/null
         echo "mDNS enabled (avahi-daemon)"
         return 0
     fi
-    
     log_error "No mDNS service found"
     return 1
 }
 
-# 禁用 mDNS
+# 禁用时不看当前是否 running：已经停掉但设了开机自启的，重启后还会起来
 disable_mdns() {
-    echo "Disabling mDNS..."
-    
-    if /etc/init.d/umdns running 2>/dev/null; then
+    local found=0
+    if service_exists umdns; then
         /etc/init.d/umdns stop 2>/dev/null
         /etc/init.d/umdns disable 2>/dev/null
-        echo "mDNS disabled (umdns)"
-        return 0
+        found=1
     fi
-    
-    if /etc/init.d/avahi-daemon running 2>/dev/null; then
+    if service_exists avahi-daemon; then
         /etc/init.d/avahi-daemon stop 2>/dev/null
         /etc/init.d/avahi-daemon disable 2>/dev/null
-        echo "mDNS disabled (avahi-daemon)"
-        return 0
+        found=1
     fi
-    
-    echo "mDNS already stopped"
+    if [ "$found" = "1" ]; then
+        echo "mDNS disabled"
+    else
+        echo "No mDNS service installed"
+    fi
     return 0
 }
 
-# 检查 UPnP 状态
 check_upnp() {
-    if command -v miniupnpd >/dev/null 2>&1; then
-        if /etc/init.d/miniupnpd running 2>/dev/null; then
-            echo "running"
-            echo "service=miniupnpd"
-            return 0
-        fi
+    if service_exists miniupnpd && /etc/init.d/miniupnpd running 2>/dev/null; then
+        echo "running"
+        echo "service=miniupnpd"
+        return 0
     fi
-    
     echo "stopped"
     echo "service=none"
     return 1
 }
 
-# 启用 UPnP
 enable_upnp() {
-    echo "Enabling UPnP..."
-    
-    if command -v miniupnpd >/dev/null 2>&1; then
-        /etc/init.d/miniupnpd enable 2>/dev/null
-        /etc/init.d/miniupnpd start 2>/dev/null
-        echo "UPnP enabled"
-        return 0
+    if ! service_exists miniupnpd; then
+        log_error "miniupnpd not found"
+        return 1
     fi
-    
-    log_error "miniupnpd not found"
-    return 1
-}
-
-# 禁用 UPnP
-disable_upnp() {
-    echo "Disabling UPnP..."
-    
-    if /etc/init.d/miniupnpd running 2>/dev/null; then
-        /etc/init.d/miniupnpd stop 2>/dev/null
-        /etc/init.d/miniupnpd disable 2>/dev/null
-        echo "UPnP disabled"
-        return 0
-    fi
-    
-    echo "UPnP already stopped"
+    /etc/init.d/miniupnpd enable 2>/dev/null
+    /etc/init.d/miniupnpd start 2>/dev/null
+    echo "UPnP enabled"
     return 0
 }
 
-# 主入口
+disable_upnp() {
+    if service_exists miniupnpd; then
+        /etc/init.d/miniupnpd stop 2>/dev/null
+        /etc/init.d/miniupnpd disable 2>/dev/null
+        echo "UPnP disabled"
+    else
+        echo "miniupnpd not installed"
+    fi
+    return 0
+}
+
 case "$1" in
-    ports_list)
-        list_ports
-        ;;
-    port_open)
-        open_port "$2" "$3" "$4"
-        ;;
-    port_close)
-        close_port "$2" "$3"
-        ;;
-    mdns_status)
-        check_mdns
-        ;;
-    mdns_enable)
-        enable_mdns
-        ;;
-    mdns_disable)
-        disable_mdns
-        ;;
-    upnp_status)
-        check_upnp
-        ;;
-    upnp_enable)
-        enable_upnp
-        ;;
-    upnp_disable)
-        disable_upnp
-        ;;
+    ports_list)   list_ports ;;
+    port_open)    open_port "$2" "$3" "$4" "$5" "$6" ;;
+    port_close)   close_port "$2" "$3" ;;
+    mdns_status)  check_mdns ;;
+    mdns_enable)  enable_mdns ;;
+    mdns_disable) disable_mdns ;;
+    upnp_status)  check_upnp ;;
+    upnp_enable)  enable_upnp ;;
+    upnp_disable) disable_upnp ;;
     *)
-        echo "Usage: $0 {ports_list|port_open <port> [proto] [name]|port_close <port> [proto]|mdns_status|mdns_enable|mdns_disable|upnp_status|upnp_enable|upnp_disable}"
+        echo "Usage: $0 {ports_list|port_open <port> [proto] [name] [lan|wan] [src_ip]|port_close <port> [proto]|mdns_status|mdns_enable|mdns_disable|upnp_status|upnp_enable|upnp_disable}"
         exit 1
         ;;
 esac

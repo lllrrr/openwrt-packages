@@ -23,14 +23,14 @@ return view.extend({
 		function apply(args, okText) {
 			return kit.exec(SH, args).then(function () {
 				kit.notify('ok', okText);
-				kit.reload(1500);
+				kit.waitAndReload();
 			});
 		}
 
 		/* 6in4 参数：脚本按位置取，空值也要占位 */
 		var peer   = kit.textInput({ placeholder: '隧道服务器 IPv4' });
-		var local6 = kit.textInput({ placeholder: '本端 IPv6' });
-		var prefix = kit.textInput({ placeholder: '路由前缀 /64' });
+		var local6 = kit.textInput({ placeholder: '本端 IPv6，要带前缀，如 2001:db8::1/64' });
+		var prefix = kit.textInput({ placeholder: '下发给 LAN 的前缀，如 2001:db8:1::/64' });
 		var tid    = kit.textInput({ placeholder: 'Tunnel ID' });
 		var user   = kit.textInput({ placeholder: '用户名' });
 		var pass   = kit.textInput({ password: true, placeholder: '密码 / 密钥' });

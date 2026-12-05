@@ -131,10 +131,18 @@ function btn(opts) {
 	opts = opts || {};
 	var label = opts.label || '确定';
 	var el;
+	/* blocked 与「忙碌」是两回事：忙碌是临时的，blocked 由页面按状态决定，
+	 * 忙碌结束后要还原成 blocked 的样式，不能一律解除禁用 */
+	var blocked = !!opts.disabled;
+
+	function paint() {
+		el.disabled = !!el.__busy || blocked;
+		el.style.opacity = (el.__busy || blocked) ? '.5' : '';
+	}
 
 	function setBusy(on, text) {
-		el.disabled = !!on;
-		el.style.opacity = on ? '.6' : '';
+		el.__busy = !!on;
+		paint();
 		el.textContent = on ? (text || '处理中…') : label;
 	}
 
@@ -163,6 +171,9 @@ function btn(opts) {
 		}
 	}, [ label ]);
 
+	el.setBlocked = function (v) { blocked = !!v; paint(); };
+
+	paint();
 	return el;
 }
 
@@ -175,26 +186,37 @@ function notify(tone, msg) {
 function exec(script, args) {
 	return fs.exec(script, args || []).then(function (res) {
 		if (res.code !== 0) {
-			var msg = ((res.stderr || '') + (res.stdout || '')).trim();
+			var msg = ((res.stderr || '') + '\n' + (res.stdout || '')).trim();
 			throw new Error(msg || ('命令执行失败，退出码 ' + res.code));
 		}
-		return ((res.stdout || '') + (res.stderr || '')).trim();
+		return (res.stdout || '').trim();
 	});
 }
 
-/* 只跑不判断（有些命令用退出码表达「没有」，比如 check_xxx） */
+/*
+ * 只跑不判断（有些命令用退出码表达「没有」，比如 check_xxx）。
+ * stdout / stderr 分开返回：后端日志一律走 stderr，不能再混进 key=value。
+ */
 function run(script, args) {
 	return fs.exec(script, args || []).then(function (res) {
-		return { code: res.code, out: ((res.stdout || '') + (res.stderr || '')).trim() };
+		return {
+			code: res.code,
+			out: (res.stdout || '').trim(),
+			err: (res.stderr || '').trim()
+		};
 	});
 }
 
-/* key=value 输出解析 */
+/*
+ * key=value 输出解析。
+ * 只认「以标识符开头、紧跟等号」的行；日志行、带空格的中文说明、
+ * 形如 "验证: x = y" 的输出都不再产生垃圾键。
+ */
 function parseKV(text) {
 	var o = {};
 	(text || '').split(/\r?\n/).forEach(function (l) {
-		var i = l.indexOf('=');
-		if (i > 0) o[l.slice(0, i)] = l.slice(i + 1);
+		var m = /^([A-Za-z0-9_.\-]+)=(.*)$/.exec(l);
+		if (m) o[m[1]] = m[2];
 	});
 	return o;
 }
@@ -227,6 +249,30 @@ function reload(delay) {
 }
 
 /*
+ * 网络重启后不要盲等固定秒数。后端已经改成 detach，
+ * 重启耗时不确定，固定 1.5s 刷新经常刷到 502/空页面。
+ * 这里轮询 LuCI 首页，能通了再刷新。
+ */
+function waitAndReload(opts) {
+	opts = opts || {};
+	var deadline = Date.now() + (opts.max || 90000);
+
+	function probe() {
+		if (Date.now() > deadline) { location.reload(); return; }
+
+		var xhr = new XMLHttpRequest();
+		xhr.open('HEAD', '/cgi-bin/luci/', true);
+		xhr.timeout = 6000;
+		xhr.onload = function () { setTimeout(function () { location.reload(); }, 1200); };
+		xhr.onerror = function () { setTimeout(probe, 2500); };
+		xhr.ontimeout = function () { setTimeout(probe, 2500); };
+		try { xhr.send(); } catch (e) { setTimeout(probe, 2500); }
+	}
+
+	setTimeout(probe, opts.first || 2500);
+}
+
+/*
  * LuCI 26.x 的模块加载器会检查工厂返回值必须是 baseclass 子类
  * （见 luci.js 的 "factory yields invalid constructor"），不能再返回普通对象。
  * 返回 baseclass.extend(...) 后，require 会实例化，页面里的 kit.xxx 仍是实例方法。
@@ -248,5 +294,6 @@ return baseclass.extend({
 	parseKV: parseKV,
 	fmtTime: fmtTime,
 	showText: showText,
-	reload: reload
+	reload: reload,
+	waitAndReload: waitAndReload
 });

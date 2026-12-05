@@ -16,7 +16,7 @@
 			"file": {
 				"/etc/config/tasks": [ "write" ],
 				"/etc/tasks/tasks.log": [ "write" ],
-				"/etc/init.d/tasks reload": [ "exec" ],
+				"/etc/init.d/luci-app-tasks reload": [ "exec" ],
 				"/usr/bin/tasks-handler exec reboot": [ "exec" ],
 				"/usr/bin/tasks-handler exec network": [ "exec" ],
 				"/usr/bin/tasks-handler exec firewall": [ "exec" ],

@@ -20,22 +20,39 @@ return view.extend({
 	render: function (data) {
 		var st = data.st || {};
 		var mounts = data.mounts || [];
+		var noDocker = st.docker === 'missing';
 		var low = st.low_space_warning === 'yes';
 		var pct = parseInt(st.use_pct || '0', 10) || 0;
 
 		var target = kit.textInput({ placeholder: '/mnt/sda1/docker' });
 
-		/* df -hT 的输出列宽跟着内容走，硬塞进表格会错位，直接原样显示 */
+		/* 后端按 src|挂载点|类型|容量 输出，这里直接排成表；
+		 * 不能拿 df 的原始列去对齐，列宽随内容变，写死在表格里必然错位 */
+		var mountRows = mounts.map(function (line) {
+			var p = line.split('|');
+			return E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, [ E('code', {}, [ p[1] || '' ]) ]),
+				E('td', { 'class': 'td' }, [ p[2] || '' ]),
+				E('td', { 'class': 'td', 'style': 'font-size:12px' }, [ p[0] || '' ]),
+				E('td', { 'class': 'td', 'style': 'font-size:12px' }, [ p[3] || '' ])
+			]);
+		});
+
 		var mountBlock = mounts.length
-			? E('pre', {
-				'style': 'margin:0;overflow:auto;font-size:12px;white-space:pre;background:rgba(0,0,0,.04);' +
-				         'padding:10px;border-radius:6px'
-			}, [ mounts.join('\n') ])
+			? E('table', { 'class': 'table', 'style': 'margin:0' }, [
+				E('tr', { 'class': 'tr table-titles' }, [
+					E('th', { 'class': 'th' }, [ '挂载点' ]),
+					E('th', { 'class': 'th' }, [ '类型' ]),
+					E('th', { 'class': 'th' }, [ '设备' ]),
+					E('th', { 'class': 'th' }, [ '容量/已用/可用/使用率' ])
+				])
+			].concat(mountRows))
 			: kit.empty('没有检测到外接存储，插上 U 盘后在「系统-挂载点」里挂载');
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, [ '存储' ]),
 
+			noDocker ? kit.note('这台设备上还没装 Docker。存储迁移只对 Docker 数据目录有意义，装好 Docker 再回来。', 'warn') : '',
 			low ? kit.note('磁盘剩余不到 10%，再拉镜像可能直接失败。', 'err') : '',
 
 			kit.card({ title: '数据目录' }, [
@@ -47,7 +64,7 @@ return view.extend({
 				E('div', { 'style': 'margin-top:10px' }, [ kit.bar(pct) ])
 			]),
 
-			kit.card({
+			noDocker ? '' : kit.card({
 				title: '迁移到 U 盘',
 				desc: '会先停 Docker，把现有数据整个复制过去，改 daemon.json 后再启动。数据多的时候慢，别断电。'
 			}, [

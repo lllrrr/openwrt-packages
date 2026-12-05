@@ -1,0 +1,11 @@
+#!/bin/sh
+# luci-app-samba-gui: U盘/移动硬盘挂载后自动生成共享
+# 仅当「自动共享外置存储」开关打开时生效；内置存储绝不自动共享
+[ "$ACTION" = add ] || exit 0
+
+# 等待挂载点稳定
+sleep 3
+
+[ "$(uci -q get samba4.@samba[0].auto_share)" = "1" ] || exit 0
+
+/usr/libexec/samba-gui.sh autoscan >/dev/null 2>&1

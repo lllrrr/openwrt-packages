@@ -1,0 +1,113 @@
+# luci-app-samba-gui
+
+图形化 Samba 配置插件（OpenWrt LuCI），参考 [bootli/luci-app-samba4](https://github.com/bootli/luci-app-samba4) 与对应论坛帖子<https://www.right.com.cn/forum/thread-8493061-1-1.html>思路使用AI工具重写，基于官方 luci-app-samba4 的 UCI 配置格式，两者数据完全兼容。特别感谢[tayunxianhe](https://www.right.com.cn/forum/space-uid-1022182.html)提供的思路。
+
+## 为什么做这个
+
+官方 luci-app-samba4 的配置界面对新手太不友好：共享目录要手敲路径，还要填掩码、分不清匿名和 guest。本插件把这一切变成点选卡片：
+
+1. **可视化目录选择器** — 点"浏览"弹出对话框逐层选目录，自动区分外置存储（U盘/移动硬盘，蓝色标记）和内置存储；没有合适的目录还可以直接在当前位置新建文件夹。
+2. **权限全点选** — 访问权限（读写/只读/只读+隐藏）、访问方式（匿名/账号密码/仅游客）都是单选卡片，不用懂掩码。
+3. **权限智能联动** — 选"只读"自动锁定写权限掩码（保存值强制为 0444/0555）；选"仅游客"自动锁定为只读；非"账号密码"方式自动锁定用户列表，杜绝无效配置（写进配置文件的值也是强制纠正过的）。
+4. **内置用户管理** — 页面上直接添加/删除 Samba 账号、改密码。输入框有规则提示（用户名以字母开头、2-24 位、仅字母数字点下划线，Linux 限制不能以数字开头；密码至少 5 位），失败会给出具体原因，添加成功提示「现在可以在共享中选择"需要账号密码"了」。添加账号时会自动创建对应的 Linux 系统用户（OpenWrt 没有 useradd，插件写 `/etc/passwd`/`/etc/group`），删除时一并清理。
+5. **自动共享增强** — 开启"自动共享外置存储"后，保存时立即扫描已挂载的 U 盘并生成共享（原版 hotplug 只在插拔瞬间触发，U盘一直插着的话永远生不出来）；且**只共享外置硬盘，内置存储绝不自动共享**，防止误删路由器文件。插拔 U 盘由 hotplug 脚本自动处理。
+6. **原版通用设置全保留** — 监听接口、额外调优、同步 I/O、macOS 兼容、SMBv1 老协议兼容（老电视救星）、Netbios/AD DC/Winbind 开关、smb.conf 模板在线编辑，一个不少。所有选项名与官方 luci-app-samba4 一致（`interface`/`workgroup`/`read_only`/`guest_ok`/`users`/`create_mask`…）。
+7. **界面全新** — 靛蓝色卡片式设计，窄屏/低分辨率自动横向滚动。
+
+菜单入口：**NAS → 网络共享 GUI**（与官方"网络共享"页并存，数据互通）。
+
+## 安装前提
+
+- OpenWrt 21.02 及以上（客户端渲染式 LuCI）
+- 已安装 `samba4-server`（含 `smbpasswd`；大部分 NAS 固件自带）
+
+## 安装方式一：ipk 安装包（推荐）
+
+到 [Releases](../../releases) 页面下载最新 ipk（Architecture: all，全架构通用）：
+
+```bash
+scp luci-app-samba-gui_*_all.ipk root@路由器IP:/tmp/
+ssh root@路由器IP "opkg install /tmp/luci-app-samba-gui_*_all.ipk"
+```
+
+安装时 postinst 自动重启 rpcd 并清理 LuCI 缓存；卸载 `opkg remove luci-app-samba-gui`（hotplug 配置文件列入 conffiles，升级保留）。
+
+## 安装方式二：源码一键安装（SSH）
+
+```bash
+git clone https://github.com/<你的用户名>/luci-app-samba-gui.git
+scp -r luci-app-samba-gui root@路由器IP:/tmp/
+ssh root@路由器IP "sh /tmp/luci-app-samba-gui/install.sh"
+```
+
+装完浏览器 `Ctrl+F5` 强制刷新，进「NAS → 网络共享 GUI」。
+
+## 安装方式三：OpenWrt SDK 编译 ipk
+
+本仓库本身就是标准 OpenWrt feed 包结构（含 `Makefile`）：
+
+```bash
+# 在 SDK 根目录
+cp -r luci-app-samba-gui package/luci-app-samba-gui
+make menuconfig   # 选中 LuCI -> Applications -> luci-app-samba-gui
+make package/luci-app-samba-gui/compile V=s
+# 生成 bin/packages/<arch>/luci-app-samba-gui_*_all.ipk
+opkg install luci-app-samba-gui_*_all.ipk
+```
+
+## 卸载
+
+```bash
+rm -f /www/luci-static/resources/view/samba-gui.js \
+      /usr/libexec/samba-gui.sh \
+      /usr/share/rpcd/acl.d/luci-app-samba-gui.json \
+      /usr/share/luci/menu.d/luci-app-samba-gui.json \
+      /etc/hotplug.d/block/60-samba-gui-autoscan
+rm -rf /tmp/luci-*cache*
+/etc/init.d/rpcd restart
+```
+
+（SDK 编译安装的用 `opkg remove luci-app-samba-gui`。）
+
+## 兼容性 / 安全须知
+
+- 本插件会**修改 rpcd ACL**：授权了 `mkdir`、用户管理脚本（`/usr/libexec/samba-gui.sh`）、`uci commit` 与 `samba4 reload`。介意的请先看 `root/usr/share/rpcd/acl.d/luci-app-samba-gui.json` 和 `root/usr/libexec/samba-gui.sh` 再装——脚本逻辑全在里面，可通读审计。
+- 密码随调用参数传递（rpcd 新版禁止会话携带 env 环境变量）。`fs.exec` 走 fork+exec、不经 shell，特殊字符安全；密码仅短暂出现在进程列表中，家用环境可接受。
+- **开"匿名访问"就是全局域可读写/只读，仅建议家用网络使用**；有陌生设备接入的场合请用"账号密码"方式。
+- `root` 默认被 samba 模板禁止访问共享（模板里有 `invalid users = root`），建议用普通账号登录验证。
+- 与官方 `luci-app-samba4` 可并存（菜单不冲突、UCI 数据互通），也可以把官方的卸掉只留本插件。
+
+## 文件结构
+
+```
+luci-app-samba-gui/
+├── Makefile                                            # SDK 编译用
+├── install.sh                                          # 路由器端一键安装脚本
+├── htdocs/luci-static/resources/view/samba-gui.js      # 主界面(客户端渲染)
+└── root/
+    ├── etc/hotplug.d/block/60-samba-gui-autoscan       # U盘插拔自动共享
+    └── usr/
+        ├── libexec/samba-gui.sh                        # 辅助脚本: 目录浏览/新建文件夹/
+        │                                               #   用户增删改密/自动共享扫描
+        └── share/
+            ├── luci/menu.d/luci-app-samba-gui.json     # 菜单注册
+            └── rpcd/acl.d/luci-app-samba-gui.json      # rpcd ACL 授权
+```
+
+## 辅助脚本方法一览（samba-gui.sh）
+
+| 方法         | 参数      | 说明                                         |
+| ---------- | ------- | ------------------------------------------ |
+| `mounts`   | -       | 列出外置存储挂载点（U盘/移动硬盘，内置存储被排除）                 |
+| `listdir`  | 路径      | 列目录（区分 D 目录 / F 文件），路径严格校验                 |
+| `mkdir`    | 路径      | 新建文件夹（拒绝 `;`、引号、`/../` 等危险输入）              |
+| `users`    | -       | 列出 Samba 用户（读 /etc/samba/smbpasswd，排除机器账号） |
+| `adduser`  | 用户名、密码  | 添加用户；自动补 Linux 系统用户；失败自动回滚                 |
+| `deluser`  | 用户名     | 删除 Samba 用户并清理系统用户                         |
+| `passwd`   | 用户名、新密码 | 修改密码                                       |
+| `autoscan` | -       | 扫描外置存储为每个未共享挂载点生成共享，仅当 `auto_share=1` 时执行  |
+
+## License
+
+MIT — 见 [LICENSE](LICENSE)。
+# luci-app-samba-gui

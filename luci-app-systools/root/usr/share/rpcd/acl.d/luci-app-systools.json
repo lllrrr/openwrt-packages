@@ -3,31 +3,67 @@
 		"description": "Grant access to System Tools (network wizards + smart home)",
 		"read": {
 			"file": {
-				"/etc/config/systools": [ "read" ],
-				"/etc/systools/*": [ "read" ],
-				"/etc/docker/daemon.json": [ "read" ],
-				"/tmp/systools*": [ "read" ],
-				"/var/run/systools*": [ "read" ],
-				"/proc/net/arp": [ "read" ],
-				"/proc/net/route": [ "read" ],
-				"/proc/net/ipv6_route": [ "read" ],
-				"/etc/openwrt_release": [ "read" ]
+				"/etc/config/systools": [
+					"read"
+				],
+				"/etc/docker/daemon.json": [
+					"read"
+				],
+				"/tmp/systools*": [
+					"read"
+				],
+				"/var/run/systools*": [
+					"read"
+				],
+				"/proc/net/arp": [
+					"read"
+				],
+				"/proc/net/route": [
+					"read"
+				],
+				"/proc/net/ipv6_route": [
+					"read"
+				],
+				"/etc/openwrt_release": [
+					"read"
+				],
+				"/etc/systools/export/*": [
+					"read"
+				],
+				"/etc/systools/side_route_mode": [
+					"read"
+				]
 			},
 			"ubus": {
-				"service": [ "list" ],
-				"network.interface": [ "dump" ],
-				"network.interface.*": [ "status" ],
-				"luci": [ "getBoardJSON", "getNetworkDevices" ]
+				"service": [
+					"list"
+				],
+				"network.interface": [
+					"dump"
+				],
+				"network.interface.*": [
+					"status"
+				],
+				"luci": [
+					"getBoardJSON",
+					"getNetworkDevices"
+				]
 			}
 		},
 		"write": {
 			"file": {
-				"/usr/libexec/systools/*": [ "exec" ],
-				"/etc/config/systools": [ "write" ],
-				"/etc/systools/*": [ "write" ],
-				"/etc/docker/daemon.json": [ "write" ],
-				"/tmp/systools*": [ "write" ],
-				"/var/run/systools*": [ "write" ]
+				"/usr/libexec/systools/*": [
+					"exec"
+				],
+				"/etc/config/systools": [
+					"write"
+				],
+				"/tmp/systools*": [
+					"write"
+				],
+				"/var/run/systools*": [
+					"write"
+				]
 			}
 		}
 	}

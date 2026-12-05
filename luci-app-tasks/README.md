@@ -77,7 +77,7 @@ make package/luci-app-tasks/compile V=s
 前端只把易读的 UCI 选项写入 `/etc/config/tasks`，例如
 `tasks.reboot.mode=daily`、`tasks.reboot.hour=03`，浏览器本身不执行任何命令。
 
-`/etc/init.d/tasks` 负责把这些选项翻译成系统真正使用的东西：
+`/etc/init.d/luci-app-tasks` 负责把这些选项翻译成系统真正使用的东西：
 
 - `/etc/crontabs/root` 中每个启用的任务对应一行，并带有 `# luci-app-tasks:<动作>` 标记；只会删除带该标记的行，不会碰你自己添加的 cron 任务。
 - `/etc/tasks/startup.sh` 每次保存后重新生成，由 init 脚本的 `boot()` 钩子执行。
@@ -116,7 +116,7 @@ make package/luci-app-tasks/compile V=s
 ├── po/zh_Hans/tasks.po
 └── root/
     ├── etc/config/tasks
-    ├── etc/init.d/tasks
+    ├── etc/init.d/luci-app-tasks
     ├── etc/uci-defaults/luci-tasks
     ├── usr/bin/tasks-handler
     ├── usr/lib/tasks/common.sh

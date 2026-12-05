@@ -6,7 +6,7 @@
 'require ui';
 'require network';
 
-var INITD = '/etc/init.d/tasks';
+var INITD = '/etc/init.d/luci-app-tasks';
 var STATE = '/etc/tasks/access.state';
 
 var WEEKDAYS = [

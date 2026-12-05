@@ -7,8 +7,8 @@ include $(TOPDIR)/rules.mk
 LUCI_NAME:=luci-app-systools
 
 # 2.0：从 Lua MVC（luasrc + luci-compat）重写为 LuCI JS 视图，不再依赖 luci-compat。
-PKG_VERSION:=2.1.0
-PKG_RELEASE:=4
+PKG_VERSION:=2.2.0
+PKG_RELEASE:=2
 
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE

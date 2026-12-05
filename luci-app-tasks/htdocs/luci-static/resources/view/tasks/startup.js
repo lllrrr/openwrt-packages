@@ -5,7 +5,7 @@
 'require uci';
 'require ui';
 
-var INITD = '/etc/init.d/tasks';
+var INITD = '/etc/init.d/luci-app-tasks';
 
 /* Load the shared stylesheet once. It only uses theme CSS variables, so it
  * follows the light / dark variant of Bootstrap and Argon by itself. */

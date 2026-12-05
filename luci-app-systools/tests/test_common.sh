@@ -37,6 +37,19 @@ assert_false() {
     fi
 }
 
+
+assert_eq() {
+    local desc="$1" want="$2" got="$3"
+    TOTAL=$((TOTAL + 1))
+    if [ "$want" = "$got" ]; then
+        echo "  ✓ PASS: $desc"
+        PASS=$((PASS + 1))
+    else
+        echo "  ✗ FAIL: $desc (期望 $want，实际 $got)"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 echo "========================================"
 echo "  systools-common.sh 单元测试"
 echo "========================================"
@@ -110,6 +123,68 @@ echo "--- log functions (仅验证不报错) ---"
 assert_true "log_info 正常执行" log_info "test info message"
 assert_true "log_warn 正常执行" log_warn "test warn message"
 assert_true "log_error 正常执行" log_error "test error message"
+
+
+# ========== IP 数学 ==========
+echo ""
+echo "--- ip_to_int / int_to_ip ---"
+
+assert_eq "192.168.1.1 转整数" "3232235777" "$(ip_to_int 192.168.1.1)"
+assert_eq "0.0.0.0 转整数" "0" "$(ip_to_int 0.0.0.0)"
+assert_eq "整数回 IP" "192.168.1.1" "$(int_to_ip 3232235777)"
+assert_false "非法 IP 转整数" ip_to_int "192.168.1"
+assert_false "字母 IP 转整数" ip_to_int "a.b.c.d"
+
+echo ""
+echo "--- calc_network / calc_broadcast ---"
+
+assert_eq "192.168.1.77/25 网络号" "192.168.1.0" "$(calc_network 192.168.1.77 255.255.255.128)"
+assert_eq "192.168.1.77/25 广播" "192.168.1.127" "$(calc_broadcast 192.168.1.77 255.255.255.128)"
+assert_eq "10.0.0.200/24 网络号" "10.0.0.0" "$(calc_network 10.0.0.200 255.255.255.0)"
+assert_eq "10.0.0.200/24 广播" "10.0.0.255" "$(calc_broadcast 10.0.0.200 255.255.255.0)"
+
+echo ""
+echo "--- calc_usable_hosts ---"
+
+assert_eq "/24 可用主机" "254" "$(calc_usable_hosts 255.255.255.0)"
+assert_eq "/25 可用主机" "126" "$(calc_usable_hosts 255.255.255.128)"
+assert_eq "/30 可用主机" "2" "$(calc_usable_hosts 255.255.255.252)"
+assert_eq "/31 可用主机" "0" "$(calc_usable_hosts 255.255.255.254)"
+
+# ========== IPv6 校验 ==========
+echo ""
+echo "--- is_valid_ipv6 ---"
+
+assert_true "完整写法" is_valid_ipv6 "2001:0db8:0000:0000:0000:0000:0000:0001"
+assert_true "压缩写法" is_valid_ipv6 "2001:db8::1"
+assert_true "回环 ::" is_valid_ipv6 "::"
+assert_true "回环 ::1" is_valid_ipv6 "::1"
+assert_true "链路本地" is_valid_ipv6 "fe80::1"
+assert_false "空字符串" is_valid_ipv6 ""
+assert_false "IPv4 不算" is_valid_ipv6 "192.168.1.1"
+assert_false "非十六进制" is_valid_ipv6 "gggg::1"
+assert_false "段过长" is_valid_ipv6 "12345::1"
+assert_false "双冒号两次" is_valid_ipv6 "2001::db8::1"
+
+echo ""
+echo "--- is_valid_ipv6_prefix ---"
+
+assert_true "/64 前缀" is_valid_ipv6_prefix "2001:db8::/64"
+assert_true "/128 前缀" is_valid_ipv6_prefix "::1/128"
+assert_false "前缀 129" is_valid_ipv6_prefix "2001:db8::/129"
+assert_false "缺长度" is_valid_ipv6_prefix "2001:db8::"
+assert_false "地址非法" is_valid_ipv6_prefix "gggg::/64"
+
+# ========== 环境探测 ==========
+echo ""
+echo "--- get_package_manager ---"
+
+pm="$(get_package_manager)"
+# 路由器上只会是 apk/opkg；在普通 Linux 上跑测试时没有 opkg，允许 unknown
+case "$pm" in
+    apk|opkg|unknown) assert_true "包管理器返回值合法（实际 $pm）" true ;;
+    *)                assert_true "包管理器返回值异常（实际 $pm）" false ;;
+esac
 
 # ========== 汇总 ==========
 echo ""

@@ -5,7 +5,7 @@
 'require uci';
 'require ui';
 
-var INITD   = '/etc/init.d/tasks';
+var INITD   = '/etc/init.d/luci-app-tasks';
 var HANDLER = '/usr/bin/tasks-handler';
 var CRON    = '/etc/crontabs/root';
 

@@ -1,32 +1,67 @@
 #!/bin/sh
 # Home Assistant 管理后端脚本
-# 支持 HA 容器状态查看、启停、日志查看、配置备份等
+# 支持 HA 容器部署、状态查看、启停、日志、配置备份
+#
+# 设计约束：
+# 1. 容器匹配不能拿 grep "homeassistant" 一把梭：会误匹配 homeassistant-db 之类。
+#    先精确匹配，再只接受唯一前缀候选。
+# 2. 备份默认落在 /etc（overlay）。HA 的 /config 动辄几百 MB，
+#    必须限制保留份数并检查剩余空间，否则写满 overlay 后 LuCI 连配置都存不了。
 
-# 加载公共函数库
 . /usr/libexec/systools/systools-common.sh
 
-BACKUP_DIR="/etc/systools/backup/homeassistant"
+BACKUP_DIR="$(uci -q get systools.global.ha_backup_dir)"
+[ -n "$BACKUP_DIR" ] || BACKUP_DIR="/etc/systools/backup/homeassistant"
+KEEP_BACKUPS=3
 HA_CONFIG_DIR="/root/homeassistant/config"
-HA_CONTAINER_NAME="homeassistant"
+HA_IMAGE="ghcr.io/home-assistant/home-assistant:stable"
 
-# 确保备份目录存在
 mkdir -p "$BACKUP_DIR"
 
-# 获取 HA 容器状态
-get_ha_status() {
+ha_container_id() {
+    local list id n cands
+
     check_docker || return 1
-    
-    local container_id
-    local status
-    local image
-    local created
-    local cpu_usage
-    local mem_usage
-    local version
-    
-    # 查找 HA 容器（支持多个可能的名字）
-    container_id=$(docker ps -a --format "{{.ID}} {{.Names}}" 2>/dev/null | grep -E "homeassistant|home-assistant" | head -1 | awk '{print $1}')
-    
+    list=$(docker ps -a --format '{{.ID}} {{.Names}}' 2>/dev/null)
+    [ -n "$list" ] || return 1
+
+    for n in homeassistant home-assistant; do
+        id=$(printf '%s\n' "$list" | awk -v n="$n" '$2 == n { print $1; exit }')
+        if [ -n "$id" ]; then
+            echo "$id"
+            return 0
+        fi
+    done
+
+    for n in homeassistant home-assistant; do
+        cands=$(printf '%s\n' "$list" | awk -v n="$n" '
+            index($2, n) == 1 && $2 !~ /(db|mysql|mariadb|postgres|esphome|zwave|zigbee)$/ { print $1 }')
+        if [ "$(printf '%s' "$cands" | grep -c .)" = "1" ] && [ -n "$cands" ]; then
+            echo "$cands"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+get_ha_status() {
+    # 三种情况必须分开报：没装 docker / 装了但没跑 / 跑着但没有容器。
+    # 原来只看二进制，daemon 没起来时页面提示「没有容器」，用户会去反复点部署。
+    if ! check_docker; then
+        echo "status=docker_missing"
+        echo "running=no"
+        return 0
+    fi
+    if ! docker info >/dev/null 2>&1; then
+        echo "status=docker_stopped"
+        echo "running=no"
+        return 0
+    fi
+
+    local container_id status image created stats cpu_usage mem_usage version
+    container_id=$(ha_container_id) || true
+
     if [ -z "$container_id" ]; then
         echo "status=not_found"
         echo "container_id="
@@ -38,20 +73,17 @@ get_ha_status() {
         echo "running=no"
         return 0
     fi
-    
+
     status=$(docker inspect -f "{{.State.Status}}" "$container_id" 2>/dev/null)
     image=$(docker inspect -f "{{.Config.Image}}" "$container_id" 2>/dev/null)
     created=$(docker inspect -f "{{.Created}}" "$container_id" 2>/dev/null)
-    
-    # 获取资源使用情况
-    local stats
+
     stats=$(docker stats --no-stream --format "{{.CPUPerc}}|{{.MemUsage}}" "$container_id" 2>/dev/null)
     cpu_usage=$(echo "$stats" | cut -d'|' -f1)
     mem_usage=$(echo "$stats" | cut -d'|' -f2)
-    
-    # 获取版本号
+
     version=$(docker exec "$container_id" python -m homeassistant --version 2>/dev/null | head -1)
-    
+
     echo "status=$status"
     echo "container_id=$container_id"
     echo "image=$image"
@@ -66,126 +98,122 @@ get_ha_status() {
     fi
 }
 
-# 启动 HA
-start_ha() {
-    check_docker || return 1
-    
-    local container_id
-    container_id=$(docker ps -a --format "{{.ID}} {{.Names}}" 2>/dev/null | grep -E "homeassistant|home-assistant" | head -1 | awk '{print $1}')
-    
-    if [ -z "$container_id" ]; then
-        log_error "Home Assistant container not found"
+# 部署一个新容器（仅在不存在时）
+deploy_ha() {
+    if ! check_docker; then
+        log_error "Docker 未安装或未运行"
         return 1
     fi
-    
-    docker start "$container_id" 2>/dev/null
+    if [ -n "$(ha_container_id)" ]; then
+        log_error "Home Assistant 容器已存在，无需部署"
+        return 1
+    fi
+
+    mkdir -p "$HA_CONFIG_DIR"
+
+    local tz
+    tz=$(cat /etc/timezone 2>/dev/null)
+    [ -n "$tz" ] || tz="UTC"
+
+    echo "正在创建容器（首次会拉取镜像，可能需要几分钟）..."
+    if docker run -d --name homeassistant \
+        --restart=unless-stopped \
+        --network=host \
+        -v "$HA_CONFIG_DIR:/config" \
+        -e "TZ=$tz" \
+        "$HA_IMAGE" 2>&1; then
+        echo "Home Assistant 容器已创建，配置目录: $HA_CONFIG_DIR"
+        return 0
+    fi
+
+    log_error "容器创建失败"
+    return 1
+}
+
+start_ha() {
+    check_docker || { log_error "Docker 未运行"; return 1; }
+    local id
+    id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
+    docker start "$id" 2>/dev/null
     echo "Home Assistant started"
     return 0
 }
 
-# 停止 HA
 stop_ha() {
-    check_docker || return 1
-    
-    local container_id
-    container_id=$(docker ps -a --format "{{.ID}} {{.Names}}" 2>/dev/null | grep -E "homeassistant|home-assistant" | head -1 | awk '{print $1}')
-    
-    if [ -z "$container_id" ]; then
-        log_error "Home Assistant container not found"
-        return 1
-    fi
-    
-    docker stop "$container_id" 2>/dev/null
+    check_docker || { log_error "Docker 未运行"; return 1; }
+    local id
+    id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
+    docker stop "$id" 2>/dev/null
     echo "Home Assistant stopped"
     return 0
 }
 
-# 重启 HA
 restart_ha() {
-    check_docker || return 1
-    
-    local container_id
-    container_id=$(docker ps -a --format "{{.ID}} {{.Names}}" 2>/dev/null | grep -E "homeassistant|home-assistant" | head -1 | awk '{print $1}')
-    
-    if [ -z "$container_id" ]; then
-        log_error "Home Assistant container not found"
-        return 1
-    fi
-    
-    docker restart "$container_id" 2>/dev/null
+    check_docker || { log_error "Docker 未运行"; return 1; }
+    local id
+    id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
+    docker restart "$id" 2>/dev/null
     echo "Home Assistant restarted"
     return 0
 }
 
-# 查看 HA 日志
 get_ha_logs() {
-    check_docker || return 1
-    
-    local lines="${1:-100}"
-    local container_id
-    container_id=$(docker ps -a --format "{{.ID}} {{.Names}}" 2>/dev/null | grep -E "homeassistant|home-assistant" | head -1 | awk '{print $1}')
-    
-    if [ -z "$container_id" ]; then
-        log_error "Home Assistant container not found"
-        return 1
-    fi
-    
-    docker logs --tail "$lines" "$container_id" 2>&1
+    check_docker || { log_error "Docker 未运行"; return 1; }
+    local lines="${1:-100}" id
+    id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
+    docker logs --tail "$lines" "$id" 2>&1
     return 0
 }
 
-# 备份 HA 配置
 backup_ha_config() {
-    check_docker || return 1
-    
-    local container_id
-    container_id=$(docker ps -a --format "{{.ID}} {{.Names}}" 2>/dev/null | grep -E "homeassistant|home-assistant" | head -1 | awk '{print $1}')
-    
-    if [ -z "$container_id" ]; then
-        log_error "Home Assistant container not found"
-        return 1
-    fi
-    
-    # 查找配置目录
-    local config_path
-    config_path=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' "$container_id" 2>/dev/null)
-    
-    if [ -z "$config_path" ]; then
-        # 尝试常见路径
-        config_path="$HA_CONFIG_DIR"
-    fi
-    
+    check_docker || { log_error "Docker 未运行"; return 1; }
+
+    local id config_path
+    id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
+
+    config_path=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' "$id" 2>/dev/null)
+    [ -n "$config_path" ] || config_path="$HA_CONFIG_DIR"
+
     if [ ! -d "$config_path" ]; then
         log_error "HA config directory not found: $config_path"
         return 1
     fi
-    
-    local backup_file
-    backup_file="$BACKUP_DIR/ha_config_$(date +%Y%m%d_%H%M%S).tar.gz"
-    
-    tar -czf "$backup_file" -C "$(dirname "$config_path")" "$(basename "$config_path")" 2>/dev/null
-    
-    if [ -f "$backup_file" ]; then
-        local size
-        size=$(du -h "$backup_file" | cut -f1)
-        echo "Backup created: $backup_file"
-        echo "Size: $size"
-        return 0
-    else
-        log_error "Backup failed"
+
+    # 剩余空间至少要是配置目录的两倍，tar 过程中还需要临时空间
+    local need_kb avail_kb
+    need_kb=$(du -sk "$config_path" 2>/dev/null | awk '{print $1}')
+    avail_kb=$(df -k "$BACKUP_DIR" 2>/dev/null | tail -1 | awk '{print $4}')
+    if [ -n "$need_kb" ] && [ -n "$avail_kb" ] && [ "$avail_kb" -lt $((need_kb * 2)) ]; then
+        log_error "剩余空间不足（需要约 $((need_kb * 2))KB，可用 ${avail_kb}KB），请清理或改 ha_backup_dir"
         return 1
     fi
+
+    local backup_file
+    backup_file="$BACKUP_DIR/ha_config_$(date +%Y%m%d_%H%M%S).tar.gz"
+
+    if ! tar -czf "$backup_file" -C "$(dirname "$config_path")" "$(basename "$config_path")" 2>/dev/null; then
+        rm -f "$backup_file"
+        log_error "打包失败"
+        return 1
+    fi
+
+    # 只保留最近 KEEP_BACKUPS 份
+    ls -1t "$BACKUP_DIR"/ha_config_*.tar.gz 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | while read -r f; do
+        rm -f "$f"
+    done
+
+    echo "Backup created: $backup_file"
+    echo "Size: $(du -h "$backup_file" | cut -f1)"
+    return 0
 }
 
-# 列出备份文件
 list_backups() {
     if [ ! -d "$BACKUP_DIR" ]; then
         echo "No backups found"
         return 0
     fi
-    
+
     ls -lh "$BACKUP_DIR"/*.tar.gz 2>/dev/null | sort -r | while read -r line; do
-        local size date time filename
         size=$(echo "$line" | awk '{print $5}')
         date=$(echo "$line" | awk '{print $6}')
         time=$(echo "$line" | awk '{print $7}')
@@ -194,22 +222,15 @@ list_backups() {
     done
 }
 
-# 获取存储占用统计
 get_storage_stats() {
     check_docker || return 1
-    
-    local container_id
-    container_id=$(docker ps -a --format "{{.ID}} {{.Names}}" 2>/dev/null | grep -E "homeassistant|home-assistant" | head -1 | awk '{print $1}')
-    
-    local config_size="0"
-    local db_size="0"
-    local backup_size="0"
-    local free_space="0"
-    
-    # 配置目录大小
-    if [ -n "$container_id" ]; then
+
+    local id config_size="0" db_size="0" backup_size="0" free_space="0"
+
+    id=$(ha_container_id) || true
+    if [ -n "$id" ]; then
         local config_path
-        config_path=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' "$container_id" 2>/dev/null)
+        config_path=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' "$id" 2>/dev/null)
         if [ -d "$config_path" ]; then
             config_size=$(du -sh "$config_path" 2>/dev/null | cut -f1)
             if [ -f "$config_path/home-assistant_v2.db" ]; then
@@ -217,49 +238,28 @@ get_storage_stats() {
             fi
         fi
     fi
-    
-    # 备份大小
-    if [ -d "$BACKUP_DIR" ]; then
-        backup_size=$(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)
-    fi
-    
-    # 剩余空间
+
+    [ -d "$BACKUP_DIR" ] && backup_size=$(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)
     free_space=$(df -h "$BACKUP_DIR" 2>/dev/null | tail -1 | awk '{print $4}')
-    
+
     echo "config_size=$config_size"
     echo "db_size=$db_size"
     echo "backup_size=$backup_size"
     echo "free_space=$free_space"
 }
 
-# 主入口
 case "$1" in
-    status)
-        get_ha_status
-        ;;
-    start)
-        start_ha
-        ;;
-    stop)
-        stop_ha
-        ;;
-    restart)
-        restart_ha
-        ;;
-    logs)
-        get_ha_logs "$2"
-        ;;
-    backup)
-        backup_ha_config
-        ;;
-    list_backups)
-        list_backups
-        ;;
-    storage)
-        get_storage_stats
-        ;;
+    status)       get_ha_status ;;
+    deploy)       deploy_ha ;;
+    start)        start_ha ;;
+    stop)         stop_ha ;;
+    restart)      restart_ha ;;
+    logs)         get_ha_logs "$2" ;;
+    backup)       backup_ha_config ;;
+    list_backups) list_backups ;;
+    storage)      get_storage_stats ;;
     *)
-        echo "Usage: $0 {status|start|stop|restart|logs [lines]|backup|list_backups|storage}"
+        echo "Usage: $0 {status|deploy|start|stop|restart|logs [lines]|backup|list_backups|storage}"
         exit 1
         ;;
 esac

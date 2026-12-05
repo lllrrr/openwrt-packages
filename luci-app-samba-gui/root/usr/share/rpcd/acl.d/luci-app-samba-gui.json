@@ -1,0 +1,26 @@
+{
+	"luci-app-samba-gui": {
+		"description": "Grant access to Samba GUI (图形化网络共享配置 + 用户管理)",
+		"read": {
+			"file": {
+				"/etc/samba/smb.conf.template": [ "read" ],
+				"/usr/libexec/samba-gui.sh*": [ "exec" ],
+				"/sbin/uci*": [ "exec" ],
+				"/etc/init.d/samba4*": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec", "list" ]
+			},
+			"uci": [ "samba4" ]
+		},
+		"write": {
+			"file": {
+				"/etc/samba/smb.conf.template": [ "write" ],
+				"/usr/libexec/samba-gui.sh*": [ "exec" ],
+				"/sbin/uci*": [ "exec" ],
+				"/etc/init.d/samba4*": [ "exec" ]
+			},
+			"uci": [ "samba4" ]
+		}
+	}
+}

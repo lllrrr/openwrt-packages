@@ -98,7 +98,7 @@ The frontend only writes friendly UCI options to `/etc/config/tasks`, e.g.
 `tasks.reboot.mode=daily`, `tasks.reboot.hour=03`. Nothing is executed by the
 browser.
 
-`/etc/init.d/tasks` translates those options into real system artifacts:
+`/etc/init.d/luci-app-tasks` translates those options into real system artifacts:
 
 - `/etc/crontabs/root` gets one line per enabled task, marked with
   `# luci-app-tasks:<action>`. Only those marked lines are ever removed, so
@@ -161,7 +161,7 @@ the browser cannot inject arbitrary text into the crontab.
 ├── po/zh_Hans/tasks.po
 └── root/
     ├── etc/config/tasks
-    ├── etc/init.d/tasks
+    ├── etc/init.d/luci-app-tasks
     ├── etc/uci-defaults/luci-tasks
     ├── usr/bin/tasks-handler
     ├── usr/lib/tasks/common.sh

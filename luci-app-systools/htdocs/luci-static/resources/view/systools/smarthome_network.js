@@ -62,7 +62,7 @@ return view.extend({
 
 			kit.card({
 				title: '常用端口',
-				desc: '放行后会在防火墙里建一条 smarthome_ 开头的规则，只对 WAN 侧生效。'
+				desc: '放行规则默认只对局域网（LAN）生效。把这类服务暴露到公网风险很高，需要时请用 VPN。'
 			}, [
 				rows.length ? E('table', { 'class': 'table', 'style': 'margin:0' }, [
 					E('tr', { 'class': 'tr table-titles' }, [

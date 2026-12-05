@@ -292,8 +292,11 @@ cmd_install() {
 	log "校验通过，开始安装"
 	case "$_fmt" in
 		apk)
-			apk add --allow-untrusted --force-reinstall --force-overwrite "$_pkg" 2>&1 || {
-				err "apk 安装失败"
+			# apk-tools 没有 --force-reinstall（那是 opkg 的选项），带上会直接
+			# "unrecognized option" 退出。升级到新版本用普通 add 即可；
+			# 同版本覆盖靠 --force-overwrite。
+			apk add --allow-untrusted --force-overwrite --clean-protected "$_pkg" 2>&1 || {
+				err "apk 安装失败（如提示已安装，可先 apk del luci-app-systools 再更新）"
 				exit 1
 			}
 			;;
@@ -307,6 +310,8 @@ cmd_install() {
 
 	# 装完清 LuCI 的索引/模块缓存，不然页面还会拿旧的 js
 	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
+	# ACL 有变化时只清缓存不够，rpcd 要重载才会重新读 acl.d
+	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1
 
 	echo "installed_now=$(local_version)"
 	echo "done=yes"

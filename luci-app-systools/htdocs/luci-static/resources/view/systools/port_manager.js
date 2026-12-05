@@ -46,7 +46,7 @@ return view.extend({
 		function act(args, okText, delay) {
 			return kit.exec(SH, args).then(function () {
 				kit.notify('ok', okText);
-				kit.reload(delay || 1200);
+				kit.waitAndReload();
 			});
 		}
 
@@ -59,13 +59,19 @@ return view.extend({
 				E('td', { 'class': 'td' }, [
 					kit.badge(p.carrier === 'up' ? '已连接' : '未连接', p.carrier === 'up' ? 'ok' : 'muted')
 				]),
-				E('td', { 'class': 'td' }, [ p.speed && p.speed !== 'unknown' ? p.speed + ' Mbps' : '—' ])
+				E('td', { 'class': 'td' }, [ /^[0-9]+$/.test(p.speed || '') && p.speed !== '0'
+					? p.speed + ' Mbps' : '—' ])
 			]);
 		});
 
 		/* ---------- 重分配 ---------- */
-		var wanSel = kit.selectInput({ value: st.wan_port },
-			all.map(function (p) { return [ p, p ]; }));
+		/* 当前 WAN 口不在探测到的端口列表里时（配置写的是别的名字），
+		 * 不能什么都不做——select 会默认选中第一项，一点「应用」就把 WAN 改掉了。
+		 * 这种情况补一个空选项，强制用户自己选。 */
+		var wanOpts = all.map(function (p) { return [ p, p ]; });
+		if (st.wan_port && all.indexOf(st.wan_port) < 0)
+			wanOpts = [ [ '', '— 当前配置的 ' + st.wan_port + ' 不在端口列表里，请选择 —' ] ].concat(wanOpts);
+		var wanSel = kit.selectInput({ value: st.wan_port || '' }, wanOpts);
 
 		var lanBoxes = all.map(function (p) {
 			var cb = E('input', { 'type': 'checkbox', 'value': p });
@@ -78,11 +84,31 @@ return view.extend({
 		var body = [ E('h2', {}, [ '网口' ]) ];
 
 		if (pending) {
+			var left = E('span', {}, [ '—' ]);
+			var deadline = parseInt(st.rollback_time || '0', 10) * 1000;
+			if (deadline > 0) {
+				var timer = null;
+				var tick = function () {
+					var s = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+					left.textContent = s > 0 ? (s + ' 秒' ) : '已到点，正在回滚…';
+					if (s <= 0) {
+						/* 到点后后端会自己回滚并重启网络，这里只需要等它回来 */
+						clearInterval(timer);
+						kit.waitAndReload({ first: 15000 });
+					}
+				};
+				tick();
+				if (deadline > Date.now()) timer = setInterval(tick, 1000);
+			}
+
 			body.push(kit.card({
 				title: '有配置等待确认',
-				desc: '回滚时间 ' + kit.fmtTime(st.rollback_time) + '，到点前不确认会恢复原配置。'
+				desc: '到点前不确认会自动恢复原配置。'
 			}, [
-				kit.note('如果你已经能从新地址访问这台路由器，点「确认」保留；否则什么都不用做，等它自己回滚。', 'warn'),
+				E('div', { 'style': 'margin:-4px 0 10px' }, [
+					kit.note('如果你已经能从新地址访问这台路由器，点「确认」保留；否则什么都不用做，等它自己回滚。', 'warn'),
+					E('div', { 'style': 'font-size:13px;margin-top:-4px' }, [ '剩余时间：', left ])
+				]),
 				E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap' }, [
 					kit.btn({
 						label: '确认保留新配置', tone: 'apply', busyText: '确认中…',
@@ -118,6 +144,7 @@ return view.extend({
 				confirm: '网络会立刻重启，当前连接会断开。确定继续？',
 				run: function () {
 					var wan = wanSel.value;
+					if (!wan) throw new Error('先选一个 WAN 口');
 					var picked = [];
 					lanBoxes.forEach(function (lbl) {
 						var cb = lbl.querySelector('input');

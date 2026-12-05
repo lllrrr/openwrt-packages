@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# 系统工具箱开机钩子
+#
+# 只做一件事：检查「改了网口但没确认」的落盘标记。
+# 倒计时进程在 /var/run 里，重启就没了；不靠开机这一道，
+# 用户改错端口后重启（或断电）会永久失联，只能进 failsafe 救。
+#
+# START 必须早于 network（默认 20），这样回滚的是还没应用的配置。
+
+START=19
+STOP=99
+
+# 不需要常驻进程，只借 rcS 在开机时跑一次 boot()。
+# 不能用 USE_PROCD：那种模式下 start() 必须提供 start_service，
+# 而这个脚本压根没有服务要起。
+
+boot() {
+	[ -x /usr/libexec/systools/port_manager.sh ] || return 0
+	/usr/libexec/systools/port_manager.sh boot-check >/dev/null 2>&1
+	return 0
+}

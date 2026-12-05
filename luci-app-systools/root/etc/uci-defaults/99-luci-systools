@@ -7,7 +7,29 @@ if [ -f /usr/libexec/systools/systools-common.sh ]; then
     . /usr/libexec/systools/systools-common.sh
 fi
 
-TARGET_VERSION="2.1.0"
+# 版本号必须取自包数据库，不能写死。
+# 写死过一次 2.1.0，包升到 2.2.0 之后这个脚本一跑又把 global.version 改回
+# 2.1.0，关于页显示的版本号跟着错。
+detect_pkg_version() {
+    _v=""
+    if [ -f /usr/lib/opkg/status ]; then
+        _v=$(awk -v p="luci-app-systools" '
+            $1 == "Package:" { cur = $2 }
+            cur == p && $1 == "Version:" { print $2; exit }
+        ' /usr/lib/opkg/status)
+    fi
+    if [ -z "$_v" ] && [ -f /lib/apk/db/installed ]; then
+        _v=$(awk '
+            /^P:/ { cur = substr($0, 3) }
+            cur == "luci-app-systools" && /^V:/ { print substr($0, 3); exit }
+        ' /lib/apk/db/installed)
+    fi
+    echo "$_v"
+}
+
+TARGET_VERSION=$(detect_pkg_version)
+# 包库读不到（手动解压安装等）时退回源码版本
+[ -n "$TARGET_VERSION" ] || TARGET_VERSION="2.2.0"
 
 log_info "System Tools - 初始化/升级配置"
 
@@ -47,6 +69,17 @@ if [ -z "$CURRENT_VERSION" ]; then
         set systools.smarthome.enabled='1'
 UCIEOF
     uci commit systools
+
+    # 目录与出厂快照：网口「恢复默认」靠它，避免写死某机型的端口名
+    mkdir -p /etc/systools/export /etc/systools/backup
+    [ -x /usr/libexec/systools/port_manager.sh ] && \
+        /usr/libexec/systools/port_manager.sh save-factory >/dev/null 2>&1
+
+    # 开机钩子：改端口没确认就重启时，下次开机撤回配置
+    if [ -x /etc/init.d/systools ]; then
+        /etc/init.d/systools enable >/dev/null 2>&1
+    fi
+
     log_info "默认配置创建完成"
     exit 0
 fi
@@ -96,6 +129,18 @@ if [ "$CURRENT_VERSION" != "$TARGET_VERSION" ]; then
 fi
 
 uci commit systools
+
+# 升级路径也要补齐目录和快照（老版本升上来时没有 factory 快照）
+mkdir -p /etc/systools/export /etc/systools/backup
+[ -x /usr/libexec/systools/port_manager.sh ] && \
+    /usr/libexec/systools/port_manager.sh save-factory >/dev/null 2>&1
+
+# 开机钩子：把「改端口未确认」的配置在下次开机时撤回。
+# 包安装不会自动建 rc.d 链接，必须在这里 enable，否则重启后没人管那条落盘标记。
+if [ -x /etc/init.d/systools ]; then
+    /etc/init.d/systools enable >/dev/null 2>&1
+    log_info "已启用开机回滚检查"
+fi
 
 log_info "System Tools 配置初始化/升级完成"
 exit 0

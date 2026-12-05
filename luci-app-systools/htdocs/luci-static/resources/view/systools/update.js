@@ -59,12 +59,10 @@ return view.extend({
 
 			if (state.update === 'yes') {
 				resultBox.appendChild(kit.note('发现新版本，点「立即更新」下载安装。装完页面会自动刷新。', 'info'));
-				installBtn.disabled = false;
-				installBtn.style.opacity = '';
+				installBtn.setBlocked(false);
 			} else {
 				resultBox.appendChild(kit.note('已经是最新版本。', 'ok'));
-				installBtn.disabled = true;
-				installBtn.style.opacity = '.5';
+				installBtn.setBlocked(true);
 			}
 		}
 
@@ -75,8 +73,7 @@ return view.extend({
 			run: function () {
 				/* 每次检查前先作废上一次的结果，避免拿着旧 sha 去装 */
 				state.file = ''; state.sha256 = ''; state.size = '';
-				installBtn.disabled = true;
-				installBtn.style.opacity = '.5';
+				installBtn.setBlocked(true);
 				resultBox.innerHTML = '';
 				resultBox.appendChild(kit.note('正在连接更新源…', 'muted'));
 				return kit.exec(SH, [ 'check' ]);
@@ -101,8 +98,7 @@ return view.extend({
 				kit.reload(1600);
 			}
 		});
-		installBtn.disabled = true;
-		installBtn.style.opacity = '.5';
+		installBtn.setBlocked(true);
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, [ '插件更新' ]),

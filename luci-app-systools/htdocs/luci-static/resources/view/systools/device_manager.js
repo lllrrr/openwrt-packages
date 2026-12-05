@@ -42,7 +42,6 @@ return view.extend({
 						label: '保存', tone: 'apply', busyText: '保存中…',
 						run: function () {
 							return kit.exec(SH, [ 'set-nickname', dev.mac, input.value.trim() ])
-								.then(function () { return kit.exec(SH, [ 'apply' ]); })
 								.then(function () {
 									ui.hideModal();
 									kit.notify('ok', '备注已保存');
@@ -56,8 +55,9 @@ return view.extend({
 
 		function toggleStatic(dev) {
 			var enable = dev.static ? '0' : '1';
+			if (enable === '1' && !/^(\d{1,3}\.){3}\d{1,3}$/.test(dev.ip))
+				throw new Error('这台设备没有可用 IP（离线或未分配），无法绑定');
 			return kit.exec(SH, [ 'set-static', dev.mac, dev.ip, enable ])
-				.then(function () { return kit.exec(SH, [ 'apply' ]); })
 				.then(function () {
 					kit.notify('ok', dev.static ? '已取消绑定' : ('已绑定 ' + dev.ip));
 					kit.reload();
@@ -97,12 +97,18 @@ return view.extend({
 			E('h2', {}, [ '设备' ]),
 
 			kit.card({
-				title: '在线设备',
-				desc: '来自 ARP 邻居表和 DHCP 租约。绑定静态 IP 会写一条 dhcp host，设备下次续租生效。',
+				title: '设备列表',
+				desc: '在线设备来自 ARP 邻居表和 DHCP 租约；已离线但仍有静态绑定的设备也会列出来，方便解绑。',
 				actions: [
 					kit.btn({
 						label: '刷新', tone: 'action', busyText: '刷新中…',
 						run: function () { return callList().then(function () { kit.reload(); }); }
+					}),
+					kit.btn({
+						label: '撤销上一次操作', tone: 'reset', busyText: '回滚中…',
+						confirm: '回滚会把 DHCP 配置恢复到上一次操作之前。继续？',
+						done: function () { kit.notify('ok', '已回滚'); kit.reload(); },
+						run: function () { return kit.exec(SH, [ 'rollback' ]); }
 					})
 				]
 			}, [

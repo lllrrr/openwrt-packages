@@ -103,7 +103,7 @@ return view.extend({
 					}),
 					kit.btn({
 						label: '清理无用镜像', tone: 'reset',
-						confirm: '清理所有没有被容器使用的镜像？',
+						confirm: '清理没有被任何镜像/容器引用的悬空镜像（<none>:<none>）？已被容器使用的镜像不会动。',
 						busyText: '清理中…',
 						run: function () {
 							return kit.exec(SH, [ 'prune' ]).then(function (out) {

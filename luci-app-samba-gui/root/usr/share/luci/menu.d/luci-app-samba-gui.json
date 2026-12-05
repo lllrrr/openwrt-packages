@@ -1,0 +1,13 @@
+{
+	"admin/nas/samba-gui": {
+		"title": "网络共享 GUI",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "samba-gui"
+		},
+		"depends": {
+			"acl": [ "luci-app-samba-gui" ]
+		}
+	}
+}

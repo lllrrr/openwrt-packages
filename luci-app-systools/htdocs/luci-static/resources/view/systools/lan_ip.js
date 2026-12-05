@@ -10,8 +10,13 @@ return view.extend({
 	},
 
 	render: function (st) {
-		var ip = kit.textInput({ placeholder: '192.168.1.1', value: st.ipaddr && st.ipaddr !== 'N/A' ? '' : '' });
-		var mask = kit.textInput({ placeholder: '255.255.255.0' });
+		var ip = kit.textInput({ placeholder: '192.168.1.1' });
+		var mask = kit.textInput({
+			placeholder: '255.255.255.0',
+			width: 200,
+			value: st.netmask && st.netmask !== 'N/A' ? st.netmask : ''
+		});
+		var doneBox = E('div', {});
 
 		var cur = st.ipaddr && st.ipaddr !== 'N/A' ? st.ipaddr : '未知';
 
@@ -45,7 +50,13 @@ return view.extend({
 						if (mk) args.push(mk);
 
 						return kit.exec(SH, args).then(function () {
-							kit.notify('warn', '已改为 ' + v + '，3 秒后请用新地址重新登录');
+							// 改地址后当前页面必然失效，不要自动 reload，直接给新地址入口
+							doneBox.appendChild(kit.note('已改为 ' + v + '。当前页面稍后会断开，请用新地址重新登录。', 'ok'));
+							doneBox.appendChild(E('p', {}, [
+								E('a', { 'href': 'http://' + v + '/', 'style': 'font-weight:600' },
+									[ '打开 http://' + v + '/' ])
+							]));
+							kit.notify('warn', 'LAN 地址已改，正在重启网络');
 						});
 					}
 				})

@@ -36,11 +36,20 @@ fi
 
 uci commit tasks
 
-chmod +x /usr/bin/tasks-handler /etc/init.d/tasks 2>/dev/null
+# Older releases installed /etc/init.d/tasks. The taskd package owns that
+# same path, so the init script now lives under a name of our own. Remove
+# the old copy on upgrade, but only while it is still ours.
+if [ -f /etc/init.d/tasks ] && grep -q '^# luci-app-tasks:' /etc/init.d/tasks; then
+	/etc/init.d/tasks disable >/dev/null 2>&1
+	rm -f /etc/init.d/tasks
+	rm -f /etc/rc.d/S99tasks /etc/rc.d/K10tasks
+fi
+
+chmod +x /usr/bin/tasks-handler /etc/init.d/luci-app-tasks 2>/dev/null
 chmod 644 /usr/lib/tasks/common.sh 2>/dev/null
 
-/etc/init.d/tasks enable >/dev/null 2>&1
-/etc/init.d/tasks reload >/dev/null 2>&1
+/etc/init.d/luci-app-tasks enable >/dev/null 2>&1
+/etc/init.d/luci-app-tasks reload >/dev/null 2>&1
 
 rm -rf /tmp/luci-modulecache /tmp/luci-indexcache*
 

@@ -1,182 +1,231 @@
 #!/bin/sh
 # 网口管理后端脚本
-# 支持网口WAN/LAN分配、配置备份、恢复默认、倒计时确认
+# 支持网口 WAN/LAN 分配、配置备份、恢复默认、倒计时确认
+#
+# 通用性要求（重要）：不允许出现任何机型特判。
+# 「恢复默认」的端口来源按顺序取：
+#   1) /etc/board.json（OpenWrt 首次启动由 config_generate 生成，是各机型的权威默认）
+#   2) 首次安装时保存的 network 出厂快照 network_factory.tar.gz
+#   3) 都拿不到就拒绝执行，绝不写死 lan1..lan4 / eth1 —— 那在别的机型上直接断网。
 
-# 加载公共函数库
 . /usr/libexec/systools/systools-common.sh
 
 BACKUP_DIR="/etc/systools/backup/port_manager"
 BACKUP_FILE="$BACKUP_DIR/network_$(date +%Y%m%d_%H%M%S).tar.gz"
 LATEST_BACKUP="$BACKUP_DIR/network_latest.tar.gz"
+FACTORY_BACKUP="$BACKUP_DIR/network_factory.tar.gz"
 ROLLBACK_MARKER="/var/run/systools_port_manager_rollback"
-# 应用新端口后留出的确认窗口，太短来不及重连确认，太长又会夹着错误配置跑很久
 ROLLBACK_SECONDS=180
 CONFIRM_MARKER="/var/run/systools_port_manager_confirmed"
+# /var/run 是 tmpfs，重启就没了。倒计时进程也活不过重启，
+# 所以「改了端口没确认就重启 → 永久失联」必须靠落盘的标记 + 开机钩子兜住。
+PERSIST_MARKER="/etc/systools/port_rollback_pending"
 
-# 确保备份目录存在
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR" /etc/systools
 
-# 备份网络配置
+# 导出的文件名必须是 network：uci -c <dir> 只认这个文件名，
+# 写成 network.uci 的话按目录读永远读不到，出厂快照分支等于失效。
+export_network() {
+    uci export network > "$1/network" 2>/dev/null && [ -s "$1/network" ]
+}
+
 backup_config() {
     local tmpdir
     tmpdir=$(mktemp -d)
+    export_network "$tmpdir" || {
+        rm -rf "$tmpdir"
+        log_error "Backup failed: uci export network 输出为空"
+        return 1
+    }
 
-    # 备份 network 配置
-    uci export network > "$tmpdir/network.uci" 2>/dev/null
-
-    # 打包
-    tar -czf "$BACKUP_FILE" -C "$tmpdir" . 2>/dev/null
-    cp "$BACKUP_FILE" "$LATEST_BACKUP"
+    if backup_tar "$BACKUP_FILE" "$tmpdir"; then
+        cp "$BACKUP_FILE" "$LATEST_BACKUP"
+        rm -rf "$tmpdir"
+        log_info "Backup saved: $BACKUP_FILE"
+        # 只留最近 10 份：每次改端口都存一份，久了会把 overlay 写满
+        ls -1t "$BACKUP_DIR"/network_2*.tar.gz 2>/dev/null | tail -n +11 | while read -r old; do
+            rm -f "$old"
+        done
+        return 0
+    fi
 
     rm -rf "$tmpdir"
-
-    if [ -f "$BACKUP_FILE" ]; then
-        log_info "Backup saved: $BACKUP_FILE"
-        return 0
-    else
-        log_error "Backup failed"
-        return 1
-    fi
+    log_error "Backup failed"
+    return 1
 }
 
-# 从备份恢复
 restore_config() {
     local backup_file="$1"
-
-    if [ -z "$backup_file" ]; then
-        backup_file="$LATEST_BACKUP"
-    fi
+    [ -n "$backup_file" ] || backup_file="$LATEST_BACKUP"
 
     if [ ! -f "$backup_file" ]; then
         log_error "No backup found"
         return 1
     fi
 
-    local tmpdir
+    local tmpdir src=""
     tmpdir=$(mktemp -d)
+    tar -xzf "$backup_file" -C "$tmpdir" 2>/dev/null || {
+        rm -rf "$tmpdir"
+        log_error "Backup file is broken"
+        return 1
+    }
 
-    tar -xzf "$backup_file" -C "$tmpdir" 2>/dev/null
+    # network 是当前格式，network.uci 兼容老版本存下来的快照
+    [ -f "$tmpdir/network" ] && src="$tmpdir/network"
+    [ -n "$src" ] || { [ -f "$tmpdir/network.uci" ] && src="$tmpdir/network.uci"; }
 
-    # 恢复配置
-    if [ -f "$tmpdir/network.uci" ]; then
-        uci import network < "$tmpdir/network.uci" 2>/dev/null
+    if [ -n "$src" ]; then
+        uci import network < "$src" 2>/dev/null || log_warn "uci import 报错，继续提交"
+    else
+        rm -rf "$tmpdir"
+        log_error "备份里没有 network 配置"
+        return 1
     fi
 
     uci commit network
-
     rm -rf "$tmpdir"
 
     log_info "Restored from: $backup_file"
     return 0
 }
 
-# 获取所有物理网口列表
+# 首次安装时调用，把出厂 network 配置存档（不覆盖已有快照）
+save_factory() {
+    [ -f "$FACTORY_BACKUP" ] && return 0
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    export_network "$tmpdir" || {
+        rm -rf "$tmpdir"
+        log_warn "Factory snapshot failed: uci export network 输出为空"
+        return 1
+    }
+    if backup_tar "$FACTORY_BACKUP" "$tmpdir"; then
+        rm -rf "$tmpdir"
+        log_info "Factory network snapshot saved: $FACTORY_BACKUP"
+        return 0
+    fi
+    rm -rf "$tmpdir"
+    log_warn "Factory snapshot failed"
+    return 1
+}
+
+# ---------------------------------------------------------------- 端口发现
+
+# 从 /etc/board.json 读出该机型的面板口（lan + wan），保持原顺序、去重
+board_ports() {
+    [ -r /etc/board.json ] || return 0
+    command_exists jq || return 0
+
+    jq -r '
+      [ (.network.lan.ports // [])[]
+      , (.network.wan.ports // [])[]
+      , ((.network.wan.device // "") | select(. != ""))
+      , ((.network.lan.ifname // "") | split(" ") | .[])
+      , ((.network.wan.ifname // "") | split(" ") | .[])
+      ] | .[] | select(. != "")' /etc/board.json 2>/dev/null | awk '!seen[$0]++'
+}
+
 get_physical_ports() {
-    local ports=""
-    # 遍历/sys/class/net下的接口，排除虚拟接口
+    local list p
+    list=$(board_ports)
+
+    if [ -n "$list" ]; then
+        for p in $list; do
+            [ -e "/sys/class/net/$p" ] && printf '%s ' "$p"
+        done
+        echo
+        return 0
+    fi
+
+    # 没有 board.json（很老的固件）才退回 sysfs 探测
     for iface in /sys/class/net/*; do
         local name
         name=$(basename "$iface")
-        # 排除lo、br-、veth、docker、wg、tun、tap等虚拟接口
         case "$name" in
-            lo|br-*|veth*|docker*|wg*|tun*|tap*|imq*|ifb*|teql*|gre*|ip6tnl*|sit*|ipip*|ppp*|eth0.*|*.1q|*.1ad)
+            lo|br-*|veth*|docker*|wg*|tun*|tap*|imq*|ifb*|teql*|gre*|ip6tnl*|sit*|ipip*|ppp*|*.1q|*.1ad)
                 continue
                 ;;
         esac
-        # 检查是否是物理接口（有device链接或phy端口）
-        if [ -e "$iface/device" ] || [ -d "/sys/class/net/$name/phyport" ] || echo "$name" | grep -qE "^(eth|lan|wan|port)[0-9]*$"; then
-            ports="$ports $name"
+        if [ -e "$iface/device" ] || echo "$name" | grep -qE '^(lan|wan|port)[0-9]*$'; then
+            printf '%s ' "$name"
         fi
     done
-    echo "$ports" | tr ' ' '\n' | sort | tr '\n' ' '
+    echo
 }
 
-# 获取LAN口列表（br-lan的ports）
-get_lan_ports() {
-    local ports=""
-    # 遍历所有device section，找到name='br-lan'的那个
-    local dev_idx=0
-    while [ $dev_idx -lt 10 ]; do
-        local dev_name
-        dev_name=$(uci get network.@device[$dev_idx].name 2>/dev/null)
-        if [ "$dev_name" = "br-lan" ]; then
-            local br_ports
-            br_ports=$(uci get network.@device[$dev_idx].ports 2>/dev/null)
-            if [ -n "$br_ports" ]; then
-                ports="$br_ports"
-            fi
-            break
+# br-lan 对应的 config device 段索引；没有则返回 1
+br_lan_device_index() {
+    local i=0 name
+    while [ "$i" -lt 32 ]; do
+        name=$(uci -q get "network.@device[$i].name") || return 1
+        if [ "$name" = "br-lan" ]; then
+            echo "$i"
+            return 0
         fi
-        dev_idx=$((dev_idx + 1))
+        i=$((i + 1))
     done
+    return 1
+}
 
-    # 如果没找到config device，尝试旧语法：直接在interface lan中设置ifname
+get_lan_ports() {
+    local idx ports
+    if idx=$(br_lan_device_index); then
+        ports=$(uci -q get "network.@device[$idx].ports")
+    fi
     if [ -z "$ports" ]; then
-        local ifname
-        ifname=$(uci get network.lan.ifname 2>/dev/null)
-        if [ -n "$ifname" ]; then
-            ports="$ifname"
-        fi
+        ports=$(uci -q get network.lan.ifname)
     fi
     echo "$ports"
 }
 
-# 获取WAN口
 get_wan_port() {
-    uci get network.wan.device 2>/dev/null || uci get network.wan.ifname 2>/dev/null
+    local p
+    p=$(uci -q get network.wan.device)
+    [ -n "$p" ] || p=$(uci -q get network.wan.ifname)
+    echo "$p"
 }
 
-# 获取当前状态（供CBI页面读取）
+# ---------------------------------------------------------------- 状态
+
 get_status() {
     echo "===PORT_MANAGER_STATUS==="
-    local all_ports
+    local all_ports lan_ports wan_port
+
     all_ports=$(get_physical_ports)
-    local lan_ports
     lan_ports=$(get_lan_ports)
-    local wan_port
     wan_port=$(get_wan_port)
+
+    # 去掉尾部/重复空白，避免 key=value 里多出空字段
+    all_ports=$(printf '%s' "$all_ports" | tr -s ' \t' ' ' | sed 's/^ //;s/ $//')
+    lan_ports=$(printf '%s' "$lan_ports" | tr '\n\t' '  ' | tr -s ' ' | sed 's/^ //;s/ $//')
+    wan_port=$(printf '%s' "$wan_port" | tr -d '\n\t' | sed 's/ //g')
 
     echo "all_ports=$all_ports"
     echo "lan_ports=$lan_ports"
     echo "wan_port=$wan_port"
 
-    # 逐个输出每个网口的角色
     for port in $all_ports; do
         local role="unused"
-        # 检查是否是WAN口
-        if [ "$port" = "$wan_port" ]; then
-            role="wan"
-        fi
-        # 检查是否在LAN列表中
+        [ "$port" = "$wan_port" ] && role="wan"
         for lp in $lan_ports; do
-            if [ "$port" = "$lp" ]; then
-                role="lan"
-                break
-            fi
+            [ "$port" = "$lp" ] && role="lan"
         done
-        # 获取网口速度信息
-        local speed="unknown"
-        if [ -f "/sys/class/net/$port/speed" ]; then
-            speed=$(cat "/sys/class/net/$port/speed" 2>/dev/null)
-        fi
-        # 获取链路状态
-        local carrier="down"
+
+        local speed="unknown" carrier="down"
+        [ -f "/sys/class/net/$port/speed" ] && speed=$(cat "/sys/class/net/$port/speed" 2>/dev/null)
         if [ -f "/sys/class/net/$port/carrier" ]; then
-            if [ "$(cat /sys/class/net/$port/carrier 2>/dev/null)" = "1" ]; then
-                carrier="up"
-            fi
+            [ "$(cat /sys/class/net/$port/carrier 2>/dev/null)" = "1" ] && carrier="up"
         fi
+
         echo "port_${port}_role=$role"
         echo "port_${port}_speed=$speed"
         echo "port_${port}_carrier=$carrier"
     done
 
-    # 检查是否有待确认的配置（倒计时中）
-    if [ -f "$ROLLBACK_MARKER" ]; then
+    if [ -f "$ROLLBACK_MARKER" ] || [ -f "$PERSIST_MARKER" ]; then
         echo "pending_rollback=yes"
-        local rollback_time
-        rollback_time=$(cat "$ROLLBACK_MARKER" 2>/dev/null)
-        echo "rollback_time=$rollback_time"
+        echo "rollback_time=$(cat "$ROLLBACK_MARKER" 2>/dev/null || cat "$PERSIST_MARKER" 2>/dev/null)"
     else
         echo "pending_rollback=no"
     fi
@@ -184,26 +233,23 @@ get_status() {
     echo "===END_STATUS==="
 }
 
-# 应用网口配置
-# 参数：lan_ports="lan2 lan3" wan_port="eth1"
+# ---------------------------------------------------------------- 应用
+
 apply_config() {
     local lan_ports="$1"
     local wan_port="$2"
+    local lp
 
     if [ -z "$lan_ports" ] || [ -z "$wan_port" ]; then
         log_error "Missing parameters: lan_ports and wan_port are required"
         return 1
     fi
 
-    # 验证：至少1个LAN口
-    local lan_count
-    lan_count=$(echo "$lan_ports" | wc -w)
-    if [ "$lan_count" -lt 1 ]; then
+    if [ "$(echo "$lan_ports" | wc -w)" -lt 1 ]; then
         log_error "At least one LAN port is required"
         return 1
     fi
 
-    # 验证：WAN口不能与LAN口重复
     for lp in $lan_ports; do
         if [ "$lp" = "$wan_port" ]; then
             log_error "WAN port cannot be the same as LAN port"
@@ -211,164 +257,226 @@ apply_config() {
         fi
     done
 
-    # 备份当前配置
-    backup_config
+    # 端口必须真实存在，写进不存在的网口等于把设备锁在门外
+    for lp in $lan_ports $wan_port; do
+        if [ ! -e "/sys/class/net/$lp" ]; then
+            log_error "网口不存在: $lp"
+            return 1
+        fi
+    done
 
-    # 应用新配置
+    if ! acquire_lock "network_config"; then
+        log_error "Another network configuration operation is in progress"
+        return 1
+    fi
+
+    if ! backup_config; then
+        release_lock "network_config"
+        return 1
+    fi
+
     log_info "Applying port configuration: LAN=$lan_ports WAN=$wan_port"
 
-    # 1. 更新LAN bridge的ports列表
-    # 先检查是否有config device类型的br-lan
-    local has_device=0
-    uci show network 2>/dev/null | grep -q "network\.@device\[" && has_device=1
-
-    if [ "$has_device" = "1" ]; then
-        # 新语法：更新config device的ports
-        # 找到br-lan对应的device section
-        local dev_idx=0
-        local found=0
-        while [ $dev_idx -lt 10 ]; do
-            local dev_name
-            dev_name=$(uci get network.@device[$dev_idx].name 2>/dev/null)
-            if [ "$dev_name" = "br-lan" ]; then
-                # 删除旧的ports列表
-                uci delete network.@device[$dev_idx].ports 2>/dev/null
-                # 添加新的ports
-                for lp in $lan_ports; do
-                    uci add_list network.@device[$dev_idx].ports="$lp"
-                done
-                found=1
-                break
-            fi
-            dev_idx=$((dev_idx + 1))
+    # 1. LAN 桥
+    local idx
+    if idx=$(br_lan_device_index); then
+        uci -q delete "network.@device[$idx].ports"
+        for lp in $lan_ports; do
+            uci add_list "network.@device[$idx].ports=$lp"
         done
-        # 如果没找到br-lan的device section，创建一个
-        if [ "$found" = "0" ]; then
-            uci add network device >/dev/null 2>&1
-            uci set network.@device[-1].name='br-lan'
-            uci set network.@device[-1].type='bridge'
-            for lp in $lan_ports; do
-                uci add_list network.@device[-1].ports="$lp"
-            done
-        fi
-        # 确保interface lan引用br-lan
+        # 已有 devices 段也补一次 type：有的固件里 br-lan 段没有显式 type，
+        # 少了它 DSA 机型上 bridge 不会被创建，LAN 直接不通
+        uci set "network.@device[$idx].type=bridge"
         uci set network.lan.device='br-lan'
-        uci delete network.lan.ifname 2>/dev/null
-    else
-        # 旧语法：直接设置interface lan的ifname
+        uci -q delete network.lan.ifname
+        uci -q delete network.lan.type
+    elif uci -q get network.lan.ifname >/dev/null 2>&1; then
+        # 旧语法：interface 自带 ifname + type bridge
         uci set network.lan.ifname="$lan_ports"
-        uci delete network.lan.device 2>/dev/null
+        uci set network.lan.type='bridge'
+        uci -q delete network.lan.device
+    else
+        # 既没有 br-lan device 也没有 ifname：新建 device 段
+        uci add network device >/dev/null 2>&1
+        uci set 'network.@device[-1].name=br-lan'
+        uci set 'network.@device[-1].type=bridge'
+        for lp in $lan_ports; do
+            uci add_list "network.@device[-1].ports=$lp"
+        done
+        uci set network.lan.device='br-lan'
+        uci -q delete network.lan.ifname
+        uci -q delete network.lan.type
     fi
 
-    # 2. 更新WAN口
+    # 2. WAN
     uci set network.wan.device="$wan_port"
-    uci delete network.wan.ifname 2>/dev/null
+    uci -q delete network.wan.ifname
 
-    # 3. 更新WAN6口（如果存在）
-    # 注意：wan6通常使用device='@wan'（别名引用wan接口），此时不需要修改
-    # 只有当wan6直接使用物理设备时才更新
-    if uci get network.wan6 >/dev/null 2>&1; then
+    # 3. WAN6：@wan 别名引用时不用改
+    if uci -q get network.wan6 >/dev/null 2>&1; then
         local wan6_device
-        wan6_device=$(uci get network.wan6.device 2>/dev/null)
+        wan6_device=$(uci -q get network.wan6.device)
         case "$wan6_device" in
-            @wan|'')
-                # 别名引用或未设置，保留不变（wan的device已更新）
-                ;;
-            *)
-                # 直接使用物理设备，更新为新的WAN口
-                uci set network.wan6.device="$wan_port"
-                ;;
+            @wan|'') ;;
+            *) uci set network.wan6.device="$wan_port" ;;
         esac
-        uci delete network.wan6.ifname 2>/dev/null
+        uci -q delete network.wan6.ifname
     fi
 
-    # 提交配置
     uci commit network
 
-    log_info "Configuration applied, restarting network..."
-
-    # 设置回滚标记（ROLLBACK_SECONDS 秒后自动回滚）
-    local rollback_at
-    rollback_at=$(( $(date +%s) + ROLLBACK_SECONDS ))
-    echo "$rollback_at" > "$ROLLBACK_MARKER"
+    # 回滚标记 + 倒计时。落盘一份：倒计时进程活不过重启，
+    # 要是改完端口没确认就重启，开机钩子靠它把配置撤回去。
+    echo "$(( $(date +%s) + ROLLBACK_SECONDS ))" > "$ROLLBACK_MARKER"
+    cp "$ROLLBACK_MARKER" "$PERSIST_MARKER" 2>/dev/null
     rm -f "$CONFIRM_MARKER"
 
-    # 倒计时必须跑在独立会话里：
-    # 1) 普通 ( ... ) & 会继承 rpcd 的输出管道，父进程退出后调用方要等到 sleep 结束才拿回响应
-    # 2) 也不希望调用方进程退出时把倒计时一起带走
-    if command -v setsid >/dev/null 2>&1; then
+    if command_exists setsid; then
         setsid sh -c 'sleep '"$ROLLBACK_SECONDS"'; [ -f "$1" ] || "$2" rollback >/dev/null 2>&1' \
             sh "$CONFIRM_MARKER" "$0" >/dev/null 2>&1 &
     else
         ( sleep "$ROLLBACK_SECONDS"; [ -f "$CONFIRM_MARKER" ] || "$0" rollback >/dev/null 2>&1 ) >/dev/null 2>&1 &
     fi
 
-    # 重启网络
-    /etc/init.d/network restart >/dev/null 2>&1
+    # 重启放独立会话，让调用方先拿到响应；锁交给子进程续持
+    detach_with_lock "network_config" sh -c '/etc/init.d/network restart >/dev/null 2>&1'
 
-    log_info "Network restarted, configuration applied successfully"
+    log_info "Port configuration applied, network restarting"
     return 0
 }
 
-# 确认配置（取消倒计时回滚）
 confirm_config() {
     touch "$CONFIRM_MARKER"
-    rm -f "$ROLLBACK_MARKER"
+    rm -f "$ROLLBACK_MARKER" "$PERSIST_MARKER"
     log_info "Configuration confirmed, rollback cancelled"
     return 0
 }
 
-# 立即回滚
 rollback_config() {
-    restore_config
-    /etc/init.d/network restart >/dev/null 2>&1
-    rm -f "$ROLLBACK_MARKER" "$CONFIRM_MARKER"
-    log_info "Configuration rolled back"
+    # 正好有人在应用新配置时不插手：那份配置有自己的标记和倒计时
+    if ! acquire_lock "network_config"; then
+        log_warn "Skip rollback: another network operation is running"
+        return 1
+    fi
+    if restore_config; then
+        /etc/init.d/network restart >/dev/null 2>&1
+        rm -f "$ROLLBACK_MARKER" "$CONFIRM_MARKER" "$PERSIST_MARKER"
+        log_info "Configuration rolled back"
+    fi
+    release_lock "network_config"
     return 0
 }
 
-# 恢复默认配置（lan2 lan3 lan4=LAN, eth1=WAN）
+# 开机钩子（由 /etc/init.d/systools 在 network 启动前调用）：
+# 只要还留着未确认的标记，就说明上次改端口后没来得及确认（含直接断电/重启），
+# 这时立即撤回到改动前的备份。此时网络还没起来，不需要再 restart。
+boot_check() {
+    [ -f "$PERSIST_MARKER" ] || return 0
+
+    # 标记里的时间戳已经过期（超过倒计时）或是脏数据，一律按未确认处理
+    log_warn "检测到未确认的端口变更，开机自动回滚"
+    if restore_config "$LATEST_BACKUP"; then
+        rm -f "$ROLLBACK_MARKER" "$CONFIRM_MARKER" "$PERSIST_MARKER"
+        log_info "端口配置已在开机阶段回滚"
+    else
+        # 备份坏了也不能一直卡着标记，否则每次开机都白跑一遍
+        rm -f "$ROLLBACK_MARKER" "$PERSIST_MARKER"
+        log_error "开机回滚失败：没有可用备份"
+    fi
+    return 0
+}
+
+# 从出厂快照里取端口分配
+default_ports_from_factory() {
+    [ -f "$FACTORY_BACKUP" ] || return 1
+
+    local tmpdir lan="" wan="" i=0 name
+    tmpdir=$(mktemp -d)
+    tar -xzf "$FACTORY_BACKUP" -C "$tmpdir" 2>/dev/null || { rm -rf "$tmpdir"; return 1; }
+
+    # 新快照文件名是 network，老快照是 network.uci；uci -c 只认前者
+    if [ ! -f "$tmpdir/network" ] && [ -f "$tmpdir/network.uci" ]; then
+        mv "$tmpdir/network.uci" "$tmpdir/network"
+    fi
+    [ -f "$tmpdir/network" ] || { rm -rf "$tmpdir"; return 1; }
+
+    while name=$(uci -q -c "$tmpdir" get "network.@device[$i].name"); do
+        if [ "$name" = "br-lan" ]; then
+            lan=$(uci -q -c "$tmpdir" get "network.@device[$i].ports")
+        fi
+        i=$((i + 1))
+        [ "$i" -lt 64 ] || break
+    done
+    [ -n "$lan" ] || lan=$(uci -q -c "$tmpdir" get network.lan.ifname)
+    wan=$(uci -q -c "$tmpdir" get network.wan.device)
+    [ -n "$wan" ] || wan=$(uci -q -c "$tmpdir" get network.wan.ifname)
+
+    rm -rf "$tmpdir"
+
+    [ -n "$lan" ] && [ -n "$wan" ] || return 1
+    echo "$lan|$wan"
+}
+
+default_ports_from_board() {
+    [ -r /etc/board.json ] || return 1
+    command_exists jq || return 1
+
+    local lan wan
+    lan=$(jq -r '[(.network.lan.ports // [])[]] | join(" ")' /etc/board.json 2>/dev/null)
+    wan=$(jq -r '(.network.wan.device // ((.network.wan.ports // [])[0] // ""))' /etc/board.json 2>/dev/null)
+
+    [ -n "$lan" ] || lan=$(jq -r '(.network.lan.ifname // "")' /etc/board.json 2>/dev/null)
+    [ -n "$wan" ] || wan=$(jq -r '(.network.wan.ifname // "")' /etc/board.json 2>/dev/null)
+
+    [ -n "$lan" ] && [ -n "$wan" ] || return 1
+    echo "$lan|$wan"
+}
+
+# 恢复默认端口：按 board.json -> 出厂快照 的顺序，都拿不到就拒绝
 restore_default() {
-    # 检测设备类型，设置默认配置
-    local board
-    board=$(cat /tmp/sysinfo/board_name 2>/dev/null)
+    local pair lan wan
 
-    local default_lan="lan1 lan2 lan3 lan4"
-    local default_wan="eth1"
-
-    # 针对XG-040G-MD设备
-    if echo "$board" | grep -q "xg-040g-md"; then
-        default_lan="lan2 lan3 lan4"
-        default_wan="eth1"
+    if pair=$(default_ports_from_board); then
+        :
+    elif pair=$(default_ports_from_factory); then
+        :
+    else
+        log_error "无法确定本机默认端口（缺 /etc/board.json 和出厂快照），请在界面手动分配"
+        echo "NO_DEFAULT"
+        return 1
     fi
 
-    log_info "Restoring default configuration: LAN=$default_lan WAN=$default_wan"
-    apply_config "$default_lan" "$default_wan"
+    lan=${pair%%|*}
+    wan=${pair#*|}
+
+    log_info "Restoring default ports from system config: LAN=$lan WAN=$wan"
+    apply_config "$lan" "$wan"
     return $?
 }
 
-# 主函数
 case "$1" in
-    status)
-        get_status
-        ;;
-    apply)
-        apply_config "$2" "$3"
-        ;;
+    status)       get_status ;;
+    apply)        apply_config "$2" "$3" ;;
     restore)
-        restore_config "$2"
+        if ! acquire_lock "network_config"; then
+            log_error "Another network configuration operation is in progress"
+            exit 1
+        fi
+        # 恢复完必须应用一次，否则 uci 是旧配置、内核还是新配置
+        if restore_config "$2"; then
+            detach_with_lock "network_config" sh -c '/etc/init.d/network restart >/dev/null 2>&1'
+        else
+            release_lock "network_config"
+            exit 1
+        fi
         ;;
-    default)
-        restore_default
-        ;;
-    confirm)
-        confirm_config
-        ;;
-    rollback)
-        rollback_config
-        ;;
+    default)      restore_default ;;
+    confirm)      confirm_config ;;
+    rollback)     rollback_config ;;
+    boot-check)   boot_check ;;
+    save-factory) save_factory ;;
     *)
-        echo "Usage: $0 {status|apply <lan_ports> <wan_port>|restore [backup_file]|default|confirm|rollback}"
+        echo "Usage: $0 {status|apply <lan_ports> <wan_port>|restore [backup_file]|default|confirm|rollback|boot-check|save-factory}"
         exit 1
         ;;
 esac
