@@ -257,7 +257,7 @@ function openStateDialog(port, disabling) {
 				: E('p', { 'class': 'sm-muted' }, _('The port will be administratively enabled again.')),
 			disabling && port.management === true
 				? E('p', { 'class': 'sm-dialog-warning' },
-					_('This port carries the management interface. Disabling it will disconnect this session, and the change will roll back automatically if it is not confirmed.'))
+					_('This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed.'))
 				: '',
 			errorNode
 		],

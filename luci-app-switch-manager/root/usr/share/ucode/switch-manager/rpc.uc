@@ -1,8 +1,9 @@
 'use strict';
 
-// RPC method table for the switch-manager ubus object. Phase 1 is read-only:
-// no method writes UCI, applies configuration, or executes a state-changing
-// command.
+// RPC method table for the switch-manager ubus object. Read methods only
+// inspect kernel and UCI state; the configuration methods go through
+// switch-manager.config, which validates, backs up and applies changes and
+// keeps a server-side rollback timer. No method executes arbitrary commands.
 
 import * as uci from 'uci';
 import * as util from 'switch-manager.util';

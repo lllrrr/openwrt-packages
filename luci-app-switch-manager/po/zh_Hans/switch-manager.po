@@ -494,5 +494,5 @@ msgstr "该端口将被管理性禁用，连接到此端口的设备将失去网
 msgid "The port will be administratively enabled again."
 msgstr "该端口将重新启用。"
 
-msgid "This port carries the management interface. Disabling it will disconnect this session, and the change will roll back automatically if it is not confirmed."
-msgstr "此端口承载管理接口。禁用它将断开当前会话；若未确认，更改将自动回滚。"
+msgid "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+msgstr "此端口承载管理接口或其他已配置的网络接口。禁用它可能断开当前会话或中断网络访问；若未确认，更改将自动回滚。"

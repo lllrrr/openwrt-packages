@@ -68,8 +68,8 @@ make package/luci-app-switch-manager/compile V=s
 
 ## 兼容性
 
-- OpenWrt 24.10.x（opkg / ipk）。已确认 24.10 的 ucode 需要导出函数以 `};` 结尾，后端已按两版兼容方式修正，并在 24.10.8 x86_64 rootfs 中完成页面与 RPC 运行验证；已在 OpenWrt 24.10-SNAPSHOT（ipq95xx）真机上完成 ipk 安装与中文语言包、全部 RPC 方法、五个页面、双语与两种主题的验证。该设备无 DSA 交换机，交换机专属功能需 DSA 硬件验证。
-- OpenWrt 25.12.x（apk）。
+- OpenWrt 24.10.x（opkg / ipk）。1.4.0 的 ipk 与中文语言包在 24.10.8 x86_64 rootfs 中连同依赖安装成功，页面与 RPC 正常运行。24.10 的 ucode 要求导出函数以 `};` 结尾，后端已按两版兼容方式修正。此前已在 OpenWrt 24.10-SNAPSHOT（ipq95xx）真机上完成 ipk 安装与中文语言包、全部 RPC 方法、五个页面、双语与两种主题的验证。该设备无 DSA 交换机，交换机专属功能需 DSA 硬件验证。
+- OpenWrt 25.12.x（apk）。1.4.0 的 apk 与中文语言包在 25.12.6 x86_64 rootfs 中连同依赖安装成功；并在 OpenWrt 25.12-SNAPSHOT（sbe1v1k，ipq95xx）真机上完成安装、1.3.5 → 1.4.0 升级、卸载、五个页面、双语、Bootstrap 与 Argon 3.x 的浅色/深色外观、320–1440 像素宽度、端口禁用/启用与确认流程的验证。未确认的更改在 60 秒后由服务端计时器自动回滚，`/etc/config/network` 逐字节恢复。该设备同样无 DSA 交换机。
 - 主题：`luci-theme-bootstrap` 与 `luci-theme-argon` 3.x 已在浅色/深色外观下逐页验证；`luci-theme-argon` 2.x 未在 OpenWrt 25.12 的软件源中提供，本版本未能在真机验证，仅沿用同一套 `sm-` 前缀主题变量与回退样式，不做兼容性承诺。无独立主题开关，自动跟随 LuCI 外观。
 - 语言：English / 简体中文，跟随 LuCI 语言设置；缺失翻译回退英文。
 - 与 `luci-app-sqm`、`firewall4`、netifd 及原生 LuCI 网络配置共存；不修改防火墙，不操作 SQM，不直接写交换机 ASIC。
