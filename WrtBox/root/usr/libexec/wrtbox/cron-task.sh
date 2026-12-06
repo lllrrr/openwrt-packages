@@ -14,10 +14,23 @@ sync_cron() {
 	sub_auto="$(uci -q get wrtbox.main.sub_auto_update)"
 	sub_expr="$(uci -q get wrtbox.main.sub_update_cron)"
 
-	if [ "$sub_auto" = "1" ] && [ -n "$sub_expr" ]; then
+	if [ "$sub_auto" = "1" ]; then
+		# UCI can be edited by hand or hold a value written by an older build.
+		# Never emit a line busybox cron would discard: fall back to the daily
+		# default so auto-update keeps working instead of silently dying.
+		[ -n "$sub_expr" ] || sub_expr='0 5 * * *'
+		if ! printf '%s' "$sub_expr" | grep -qE '^[0-5]?[0-9] ([01]?[0-9]|2[0-3]) \* \* \*$'; then
+			logger -t wrtbox "invalid sub_update_cron '${sub_expr}', using 0 5 * * *"
+			sub_expr='0 5 * * *'
+		fi
 		printf '%s /usr/libexec/wrtbox/sub-manager.uc fetch_all >/dev/null 2>&1 # wrtbox-auto-sub\n' \
 			"$sub_expr" >> "$tmp_cron"
 	fi
+
+	# Unconditional: a long-running instance would otherwise grow its log inside
+	# tmpfs (RAM) without bound, since start_service only rotates on restart.
+	printf '0 * * * * /usr/libexec/wrtbox/rotate-log.sh >/dev/null 2>&1 # wrtbox-auto-log\n' \
+		>> "$tmp_cron"
 
 	mv -f "$tmp_cron" "$CRON_FILE"
 	/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true

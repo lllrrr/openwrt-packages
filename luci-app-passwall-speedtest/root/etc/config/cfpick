@@ -60,6 +60,7 @@ config global 'global'
 	option web_bind '0.0.0.0'
 	option web_user 'admin'
 	option web_password ''
+	option web_auth_enabled '1'
 	option web_timeout '3600'
 
 config servers 'servers'

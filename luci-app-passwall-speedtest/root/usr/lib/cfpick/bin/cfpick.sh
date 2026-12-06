@@ -604,6 +604,9 @@ nt_monitor_probe() {
     NT_MON_LAT=0
     mkdir -p /tmp/etc/passwall 2>/dev/null
     local _fail=0 _sent=0 _recv=0 _lat="" _done=0 _notready=0 _res _code _tpre _rc
+    # 明文 http 目标经代理时 time_pretransfer 只到本地握手，改用 time_starttransfer。
+    local _tf
+    case "$_purl" in http://*) _tf=time_starttransfer ;; *) _tf=time_pretransfer ;; esac
     if ! nt_start_core_with_retry "$_W" "$_ip" "$_port" "$_flag"; then
         return 1
     fi
@@ -611,7 +614,7 @@ nt_monitor_probe() {
     while [ "$_fail" = "0" ] && [ "$_done" -lt "$_probes" ]; do
         _res=$(curl -x socks5h://127.0.0.1:${_port} -I -skL \
             --connect-timeout 3 --max-time ${_tmo} \
-            -o /dev/null -w "%{http_code}:%{time_pretransfer}" "${_purl}" 2>/dev/null)
+            -o /dev/null -w "%{http_code}:%{${_tf}}" "${_purl}" 2>/dev/null)
         _rc=$?
         if [ $_rc -eq 7 ]; then
             _notready=$((_notready + 1))
@@ -2233,11 +2236,14 @@ nt_probe_one_ip() {
     _port="${NT_STARTED_PORT:-$_port}"
     # 就绪轮询 + 多探测（任一次非成功即 fail=1 并跳出，该 IP 整体丢弃）
     local _sent=0 _recv=0 _lat="" _done=0 _notready=0 _fail=0
+    # 明文 http 目标经代理时 time_pretransfer 只到本地握手，改用 time_starttransfer。
+    local _tf
+    case "$_purl" in http://*) _tf=time_starttransfer ;; *) _tf=time_pretransfer ;; esac
     while [ $_done -lt $_probes ]; do
         local _res _code _tpre _rc
         _res=$(curl -x socks5h://127.0.0.1:${_port} -I -skL \
             --connect-timeout 3 --max-time ${_tmo} \
-            -o /dev/null -w "%{http_code}:%{time_pretransfer}" "${_purl}" 2>/dev/null)
+            -o /dev/null -w "%{http_code}:%{${_tf}}" "${_purl}" 2>/dev/null)
         _rc=$?
         if [ $_rc -eq 7 ]; then
             _notready=$((_notready + 1))

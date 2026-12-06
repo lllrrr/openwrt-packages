@@ -74,6 +74,7 @@ mkdir)
 	is_safe_path "$p" || err "路径包含非法字符"
 	[ -e "$p" ]       && err "路径已存在"
 	mkdir -p "$p" 2>/dev/null || err "创建失败（目录无写权限？）"
+	chmod 0777 "$p" 2>/dev/null   # 确保新建目录对共享可写
 	ok
 	;;
 
@@ -154,7 +155,9 @@ passwd)
 autoscan)
 	# 扫描外置存储，为每个未共享的挂载点生成只读开放前的基础共享
 	# 注意：绝不共享内置存储(/、/rom、/overlay、/tmp 等)，防止误删路由器文件
-	[ "$(uci -q get samba4.@samba[0].auto_share)" = "1" ] || err "自动共享未开启"
+	# 去重：同名共享跳过 + 同路径共享跳过（手动共享过的路径绝不重复生成）
+	# 开关：默认开启自动共享；仅当 disable_auto_share='1'（勾选"关闭自动共享外置硬盘"）时关闭
+	[ "$(uci -q get samba4.@samba[0].disable_auto_share)" = "1" ] && err "自动共享已关闭（勾选了「关闭自动共享外置硬盘」）"
 	command -v uci >/dev/null 2>&1 || err "未找到 uci"
 	tmpf=$(mktemp /tmp/samba-gui.XXXXXX) || err "内部错误"
 	ext_mounts > "$tmpf"
@@ -167,6 +170,12 @@ autoscan)
 		[ -n "$name" ] || name="usb"
 		case "$name" in [0-9]*) name="usb_$name" ;; esac
 		uci -q show samba4."$name" >/dev/null && continue
+		# 按路径去重: 任意已存在共享的 path 等于该挂载点则跳过
+		dup=0
+		for sec in $(uci -q show samba4 | sed -n 's/^samba4\.\([^.]*\)\.path=.*$/\1/p'); do
+			[ "$(uci -q get samba4."$sec".path)" = "$mp" ] && { dup=1; break; }
+		done
+		[ "$dup" = 1 ] && continue
 		tmpid=$(uci -q add samba4 sambashare) || continue
 		uci rename samba4."$tmpid"="$name" 2>/dev/null
 		uci set samba4."$name".name="$name"

@@ -1,6 +1,5 @@
 config main 'main'
 	option autostart '0'
-	option core_channel 'stable'
 	option core_tag ''
 	option cdn_mode 'auto'
 	option cdn_custom ''

@@ -11,13 +11,51 @@ var callActivateProfile = rpc.declare({ object: 'luci.wrtbox', method: 'activate
 var callUpdateSubscription = rpc.declare({ object: 'luci.wrtbox', method: 'update_subscription', params: ['id'] });
 var callSaveSubSettings = rpc.declare({ object: 'luci.wrtbox', method: 'save_sub_settings', params: ['auto_update', 'cron', 'user_agent'] });
 
+/* Same value as CSS_VERSION in overview.js: the three views share one
+ * stylesheet, and a stale cached copy is the usual cause of a half-styled page. */
+var CSS_VERSION = '18';
+
 function loadStylesheet() {
 	if (document.getElementById('wrtbox-theme-style')) return;
 	var link = document.createElement('link');
 	link.id = 'wrtbox-theme-style';
 	link.rel = 'stylesheet';
-	link.href = '/luci-static/resources/wrtbox.css';
+	link.href = '/luci-static/resources/wrtbox.css?v=' + CSS_VERSION;
 	document.head.appendChild(link);
+}
+
+/* Which mode the shell is actually in. Themes say "dark" in two different ways:
+ * Argon in auto mode is a prefers-color-scheme media query, Argon in dark mode
+ * swaps in dark.css outright and the media query never fires. The page behind
+ * the plugin is the ground truth, so sample its background and decide by
+ * luminance; only fall back to the media query when that colour is unusable
+ * (transparent body, background image only). */
+function themeScheme() {
+	var bg = '';
+
+	try {
+		bg = window.getComputedStyle(document.body || document.documentElement).backgroundColor || '';
+	} catch (e) {
+		bg = '';
+	}
+
+	var match = /rgba?\(([^)]+)\)/.exec(bg);
+
+	if (match) {
+		var parts = match[1].split(',').map(function(v) { return parseFloat(v); });
+
+		if (parts.length >= 3 && (parts.length < 4 || parts[3] > 0.5)) {
+			var linear = function(c) {
+				c = c / 255;
+				return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+			};
+			var lum = 0.2126 * linear(parts[0]) + 0.7152 * linear(parts[1]) + 0.0722 * linear(parts[2]);
+
+			return lum < 0.42 ? 'dark' : 'light';
+		}
+	}
+
+	return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
 }
 
 function formatSize(bytes) {
@@ -70,6 +108,18 @@ return view.extend({
 			self.profileList = list;
 			self.renderTable(list);
 		});
+	},
+
+	/* LuCI reuses one dialog element and wipes its class list on every open, so
+	 * the marker has to be re-applied each time; it switches the dialog frame,
+	 * title and backdrop over to wrtbox.css instead of the active theme. */
+	showDialog: function(title, children) {
+		var dlg = ui.showModal(title, children);
+		if (dlg && dlg.classList) {
+			dlg.classList.add('wrtbox-dialog');
+			dlg.setAttribute('data-wrtbox-scheme', themeScheme());
+		}
+		return dlg;
 	},
 
 	openProfileModal: function(mode, existing) {
@@ -209,7 +259,7 @@ return view.extend({
 			E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
 			saveBtn
 		]));
-		ui.showModal(existing ? _('Edit Profile: %s').format(existing.name) : (isSub ? _('Add Subscription') : _('Add Local JSON')), [
+		self.showDialog(existing ? _('Edit Profile: %s').format(existing.name) : (isSub ? _('Add Subscription') : _('Add Local JSON')), [
 			E('div', { 'class': 'cbi-map wrtbox-modal' }, body)
 		]);
 	},
@@ -234,6 +284,10 @@ return view.extend({
 
 	handleDelete: function(profile, button) {
 		var self = this;
+		if (profile.active) {
+			this.setStatusMsg(_('Activate another profile before deleting the active one.'), true);
+			return;
+		}
 		if (this.pendingDeleteId !== profile.id) {
 			this.pendingDeleteId = profile.id;
 			button.textContent = _('Confirm Delete');
@@ -260,7 +314,13 @@ return view.extend({
 			var status = p.active ? _('Active') : _('Inactive');
 			var actions = [E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'disabled': p.active ? '' : null, 'click': function() { self.handleActivate(p); } }, _('Activate'))];
 			if (p.type === 'subscription') actions.push(E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.handleUpdateSub(p.id, p.name); } }, _('Update')));
-			var delBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-negative', 'click': function() { self.handleDelete(p, delBtn); } }, _('Delete'));
+			var delBtn = E('button', {
+				'type': 'button',
+				'class': 'cbi-button cbi-button-negative',
+				'disabled': p.active ? '' : null,
+				'title': p.active ? _('Activate another profile before deleting the active one.') : null,
+				'click': function() { self.handleDelete(p, delBtn); }
+			}, _('Delete'));
 			actions.push(E('button', { 'type': 'button', 'class': 'cbi-button', 'click': function() { self.openProfileModal(p.type, p); } }, _('Edit')), delBtn);
 			self.tbodyEl.appendChild(E('tr', {}, [
 				E('td', {}, [E('strong', {}, p.name || '-'), p.url ? E('div', { 'class': 'wrtbox-sub-url' }, p.url) : '']),
@@ -326,7 +386,7 @@ return view.extend({
 		cronRow = E('div', { 'class': 'cbi-value', 'hidden': !settings.auto_update }, [E('label', { 'class': 'cbi-value-title', 'for': 'wrtbox-sub-time' }, _('Daily Update Time')), E('div', { 'class': 'cbi-value-field' }, [updateTime, cronHint])]);
 		var userAgentRow = E('div', { 'class': 'cbi-value' }, [E('label', { 'class': 'cbi-value-title', 'for': 'wrtbox-sub-ua' }, _('User-Agent')), E('div', { 'class': 'cbi-value-field' }, [userAgent])]);
 
-		return E('div', { 'class': 'cbi-map wrtbox-profiles-page' }, [
+		return E('div', { 'class': 'cbi-map wrtbox-profiles-page', 'data-wrtbox-scheme': themeScheme() }, [
 			E('div', { 'class': 'wrtbox-page-head' }, [
 				E('div', { 'class': 'wrtbox-toolbar' }, [
 					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() { self.openProfileModal('local', null); } }, _('Upload JSON')),

@@ -1,0 +1,468 @@
+# Simplified Chinese translation for Switch Manager.
+# Copyright (C) 2026 Switch Manager contributors
+# This file is distributed under the same license as the package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-switch-manager 1.3.6\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-06 00:00+0000\n"
+"PO-Revision-Date: 2026-12-06 00:00+0000\n"
+"Last-Translator: Switch Manager contributors\n"
+"Language-Team: Simplified Chinese\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Switch Manager"
+msgstr "交换机管理"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Grant access to Switch Manager status and configuration"
+msgstr "授予访问交换机管理状态和配置的权限"
+
+msgid "Switch overview"
+msgstr "交换机概览"
+
+msgid "Detected switches"
+msgstr "检测到的交换机"
+
+msgid "Detected"
+msgstr "已检测"
+
+msgid "Physical ports"
+msgstr "物理端口"
+
+msgid "Ports"
+msgstr "端口"
+
+msgid "Bridges"
+msgstr "网桥"
+
+msgid "VLANs"
+msgstr "VLAN"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Disconnected"
+msgstr "未连接"
+
+msgid "VLAN filtering"
+msgstr "VLAN 过滤"
+
+msgid "STP"
+msgstr "STP"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Bridge members"
+msgstr "网桥成员"
+
+msgid "No bridge members"
+msgstr "无网桥成员"
+
+msgid "No bridge detected"
+msgstr "未检测到网桥"
+
+msgid "Link status"
+msgstr "链路状态"
+
+msgid "Speed"
+msgstr "速率"
+
+msgid "Duplex"
+msgstr "双工模式"
+
+msgid "Bridge"
+msgstr "网桥"
+
+msgid "Full duplex"
+msgstr "全双工"
+
+msgid "Half duplex"
+msgstr "半双工"
+
+msgid "Not detected"
+msgstr "未检测到"
+
+msgid "No switch detected"
+msgstr "未检测到交换机"
+
+msgid ""
+"No switch management provider was detected. Ethernet interfaces and bridges "
+"can still be inspected, but switch-specific features are unavailable."
+msgstr ""
+"未检测到交换机管理提供者。仍可查看以太网接口和网桥，但交换机专属功能不可用。"
+
+msgid "Switch devices"
+msgstr "交换机设备"
+
+msgid "Backend unavailable"
+msgstr "后端不可用"
+
+msgid "Unable to load switch information."
+msgstr "无法加载交换机信息。"
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "%s ports"
+msgstr "%s 个端口"
+
+msgid "%s Gbit/s"
+msgstr "%s Gbit/s"
+
+msgid "%s Mbit/s"
+msgstr "%s Mbit/s"
+
+msgid "%s MB/s"
+msgstr "%s MB/s"
+
+msgid "%s KB/s"
+msgstr "%s KB/s"
+
+msgid "%s B/s"
+msgstr "%s B/s"
+
+msgid "PHY"
+msgstr "PHY"
+
+msgid "PHY address"
+msgstr "PHY 地址"
+
+msgid "PHY driver"
+msgstr "PHY 驱动"
+
+msgid "PHY ID"
+msgstr "PHY ID"
+
+msgid "Link modes"
+msgstr "链路模式"
+
+msgid "Supported link modes"
+msgstr "支持的链路模式"
+
+msgid "Advertised link modes"
+msgstr "通告的链路模式"
+
+msgid "Statistics"
+msgstr "统计信息"
+
+msgid "RX bytes"
+msgstr "接收字节数"
+
+msgid "TX bytes"
+msgstr "发送字节数"
+
+msgid "RX packets"
+msgstr "接收包数"
+
+msgid "TX packets"
+msgstr "发送包数"
+
+msgid "RX errors"
+msgstr "接收错误"
+
+msgid "TX errors"
+msgstr "发送错误"
+
+msgid "RX dropped"
+msgstr "接收丢包"
+
+msgid "TX dropped"
+msgstr "发送丢包"
+
+msgid "Details"
+msgstr "详情"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Loading"
+msgstr "加载中"
+
+msgid "No details available"
+msgstr "无可用详情"
+
+msgid "Auto-negotiation"
+msgstr "自动协商"
+
+msgid "MTU"
+msgstr "MTU"
+
+msgid "No physical ports detected"
+msgstr "未检测到物理端口"
+
+msgid "Add bridge"
+msgstr "添加网桥"
+
+msgid "Apply changes"
+msgstr "应用更改"
+
+msgid "Bridge Management"
+msgstr "网桥管理"
+
+msgid "Bridge name"
+msgstr "网桥名称"
+
+msgid "Bridge name is required."
+msgstr "网桥名称为必填项。"
+
+msgid "Configuration error"
+msgstr "配置错误"
+
+msgid "Confirm"
+msgstr "确认"
+
+msgid "Create a bridge to group ports and manage VLANs."
+msgstr "创建网桥以组合端口并管理 VLAN。"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete bridge %s?"
+msgstr "删除网桥 %s？"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Edit bridge"
+msgstr "编辑网桥"
+
+msgid "Management bridge"
+msgstr "管理网桥"
+
+msgid "No bridges configured"
+msgstr "未配置网桥"
+
+msgid "Rollback"
+msgstr "回滚"
+
+msgid "Select at least one port."
+msgstr "请至少选择一个端口。"
+
+msgid "The bridge will be removed and its ports released."
+msgstr "网桥将被删除，其端口将被释放。"
+
+msgid "The rollback timer has expired. Refresh to see the current state."
+msgstr "回滚计时器已到期。请刷新以查看当前状态。"
+
+msgid "This configuration change is pending confirmation. It will be rolled back automatically in %s seconds."
+msgstr "此配置更改正在等待确认。将在 %s 秒后自动回滚。"
+
+msgid "Unable to load bridge information."
+msgstr "无法加载网桥信息。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "VLAN Management"
+msgstr "VLAN 管理"
+
+msgid "VLAN"
+msgstr "VLAN"
+
+msgid "VLAN matrix"
+msgstr "VLAN 矩阵"
+
+msgid "Tagged"
+msgstr "带标签"
+
+msgid "Untagged"
+msgstr "不带标签"
+
+msgid "Excluded"
+msgstr "不参与"
+
+msgid "PVID"
+msgstr "PVID"
+
+msgid "Add VLAN"
+msgstr "添加 VLAN"
+
+msgid "No VLANs configured"
+msgstr "未配置 VLAN"
+
+msgid "Add a VLAN to define port membership."
+msgstr "添加 VLAN 以定义端口成员关系。"
+
+msgid "Unsaved changes"
+msgstr "有未保存的更改"
+
+msgid "Discard changes"
+msgstr "放弃更改"
+
+msgid "VLAN ID"
+msgstr "VLAN ID"
+
+msgid "VLAN ID must be between 1 and 4094."
+msgstr "VLAN ID 必须介于 1 和 4094 之间。"
+
+msgid "VLAN %s already exists."
+msgstr "VLAN %s 已存在。"
+
+msgid "Delete VLAN %s?"
+msgstr "删除 VLAN %s？"
+
+msgid "Delete VLAN %s"
+msgstr "删除 VLAN %s"
+
+msgid "The VLAN will be removed from this bridge."
+msgstr "该 VLAN 将从网桥中移除。"
+
+msgid "VLAN %s on port %s: %s"
+msgstr "VLAN %s 端口 %s：%s"
+
+
+msgid "Apply VLAN changes?"
+msgstr "应用 VLAN 更改？"
+
+msgid "The VLAN configuration of %s will be replaced."
+msgstr "将替换 %s 的 VLAN 配置。"
+
+msgid "This bridge carries the management interface. VLAN changes may disconnect this session; the change will roll back automatically if it is not confirmed."
+msgstr "此网桥承载管理接口。更改 VLAN 可能断开当前会话；如果未确认，更改将自动回滚。"
+
+msgid "This bridge carries the management interface. The change may disconnect this session and will roll back automatically if it is not confirmed."
+msgstr "此网桥承载管理接口。更改可能断开当前会话，如果未确认将自动回滚。"
+
+msgid "Unable to load VLAN information."
+msgstr "无法加载 VLAN 信息。"
+
+msgid "No bridge ports detected."
+msgstr "未检测到网桥端口。"
+
+msgid "Traffic Statistics"
+msgstr "流量统计"
+
+msgid "2 min ago"
+msgstr "2 分钟前"
+
+msgid "1 min ago"
+msgstr "1 分钟前"
+
+msgid "Now"
+msgstr "现在"
+
+msgid "RX rate"
+msgstr "RX 速率"
+
+msgid "TX rate"
+msgstr "TX 速率"
+
+msgid "RX traffic"
+msgstr "RX 流量"
+
+msgid "TX traffic"
+msgstr "TX 流量"
+
+msgid "Rates update every 2 seconds. Statistics are read-only."
+msgstr "速率每 2 秒更新。统计信息为只读。"
+
+msgid "Showing bridge member interfaces instead. Rates and counters come from the kernel."
+msgstr "改为显示网桥成员接口。速率和计数来自内核。"
+
+msgid "Unable to load traffic statistics."
+msgstr "无法加载流量统计。"
+
+msgid "Unable to refresh statistics."
+msgstr "无法刷新统计信息。"
+
+msgid "No interfaces to monitor"
+msgstr "没有可监控的接口"
+
+msgid "Create a bridge or connect a switch port."
+msgstr "创建网桥或连接交换机端口。"
+
+msgid "Wireless"
+msgstr "无线"
+
+msgid "Wireless interfaces"
+msgstr "无线接口"
+
+msgid "Read-only"
+msgstr "只读"
+
+msgid "Wireless interfaces are bridge members, not switch ports. Their counters come from the kernel and are not included in the switch port totals."
+msgstr "无线接口是网桥成员，而不是交换机端口。其计数来自内核，不计入交换机端口总量。"
+
+msgid "Port Isolation"
+msgstr "端口隔离"
+
+msgid "Port isolation"
+msgstr "端口隔离"
+
+msgid "Isolated"
+msgstr "已隔离"
+
+msgid "Not isolated"
+msgstr "未隔离"
+
+msgid "Linux bridge isolation"
+msgstr "Linux 网桥隔离"
+
+msgid "Isolated ports can reach the bridge uplink but cannot exchange traffic with each other. Isolation is applied by the Linux bridge; the switch driver may accelerate it, but this application does not claim a hardware offload."
+msgstr "已隔离的端口可以访问网桥上行链路，但彼此之间不能交换流量。隔离由 Linux 网桥实施；交换机驱动可能会进行加速，但本应用不声称提供硬件卸载。"
+
+msgid "Port isolation is not available"
+msgstr "端口隔离不可用"
+
+msgid "The Linux bridge did not report an isolation attribute for the ports of this bridge. No controls are offered."
+msgstr "Linux 网桥未报告该网桥端口的隔离属性，因此不提供控制项。"
+
+msgid "Apply isolation changes?"
+msgstr "应用端口隔离更改？"
+
+msgid "The port isolation settings of %s will be replaced."
+msgstr "将替换 %s 的端口隔离设置。"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Unable to load isolation information."
+msgstr "无法加载隔离信息。"
+
+msgid "Create a bridge to manage port isolation."
+msgstr "创建网桥以管理端口隔离。"
+
+msgid "IGMP snooping"
+msgstr "IGMP 监听"
+
+msgid "This bridge carries the management interface. Isolation changes may interrupt this session and will roll back automatically if they are not confirmed."
+msgstr "该网桥承载管理接口。端口隔离更改可能会中断当前会话；如果未确认，将自动回滚。"
+
+msgid "Energy-efficient Ethernet"
+msgstr "节能以太网"
+
+msgid "EEE"
+msgstr "EEE"
+
+msgid "Unsupported"
+msgstr "不支持"
+
+msgid "Read-only switch provider"
+msgstr "只读交换机提供程序"
+
+msgid "%s reports switch hardware, but the switch ASIC is not configured by this application. VLAN, PVID and isolation changes use Linux bridges and UCI."
+msgstr "%s 报告交换机硬件信息，但本应用不配置交换机 ASIC。VLAN、PVID 与端口隔离更改通过 Linux 网桥和 UCI 完成。"
+
+msgid "Switch"
+msgstr "交换机"
+
+msgid "Switch port"
+msgstr "交换机端口"
+
+msgid "Interface mode"
+msgstr "接口模式"

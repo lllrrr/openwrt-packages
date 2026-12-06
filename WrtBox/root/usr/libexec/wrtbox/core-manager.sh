@@ -1,15 +1,16 @@
 #!/bin/sh
 # WRTBox core manager for reF1nd/sing-box-releases.
 #
-# The core binary always lives at CORE_PATH on flash. Downloads probe the
-# direct GitHub endpoint and the built-in mirrors in parallel, use the fastest
-# reachable source and fall back to the next one on failure, then swap the
-# binary atomically and roll back when the new core cannot be used.
+# The core binary always lives at CORE_PATH on flash. One switch (UCI
+# cdn_mode) drives both the update check and the installer: with acceleration
+# on, every configured CDN is raced and the fastest one serves the metadata
+# and the archive; with it off, the direct GitHub endpoint is used on its own.
+# The binary is swapped atomically and rolled back when it cannot be used.
 
 REPO="reF1nd/sing-box-releases"
 # Bump whenever the installer logic changes; printed by `diag` so the running
 # revision on a device can be identified without guessing.
-CORE_MANAGER_REV="4"
+CORE_MANAGER_REV="9"
 API_URL="https://api.github.com/repos/${REPO}/releases?per_page=25"
 ATOM_URL="https://github.com/${REPO}/releases.atom"
 CORE_PATH="/usr/libexec/wrtbox/sing-box"
@@ -21,8 +22,14 @@ TASK_LOCK="/tmp/wrtbox_core_update.lock"
 TASK_LOG="/tmp/log/wrtbox-tasks.log"
 SOURCE_CACHE="/tmp/wrtbox_sources"
 SOURCE_TTL=3600
-RELEASE_CACHE_PREFIX="/tmp/wrtbox_release_"
+RELEASE_CACHE="/tmp/wrtbox_release.json"
 RELEASE_TTL=600
+# A core uninstall stops the service and deletes the binary. Remember that it
+# was running so the next install can resume it. This is a plain file rather
+# than UCI because committing UCI fires procd's reload trigger; the timestamp
+# keeps a stale flag from starting the service days later.
+RESUME_FLAG="/etc/wrtbox/.resume-after-install"
+RESUME_TTL=3600
 
 log_task() {
 	mkdir -p /tmp/log
@@ -133,18 +140,44 @@ prefix_url() {
 	esac
 }
 
-# Probe the release feed through direct GitHub and every mirror in parallel.
-# Prints "<latency_ms>\t<source>" lines sorted by latency and caches the result.
+# CDN acceleration is a two-state switch (uci cdn_mode): "auto" is on, "off"
+# is direct. Both the update check and the installer go through these helpers,
+# so the switch means exactly the same thing in both paths:
+#   on  -> race every configured CDN, use the fastest, never touch direct
+#   off -> use the direct GitHub endpoint alone, no probing at all
+cdn_enabled() {
+	[ "$(get_uci cdn_mode auto)" != "off" ]
+}
+
+# All configured mirrors, with the user-pinned prefix first.
+cdn_list() {
+	local custom
+	custom="$(get_uci cdn_custom '')"
+	printf '%s\n%s\n' "$custom" "$DEFAULT_CDNS" | tr ' ' '\n' | awk 'NF && !seen[$0]++'
+}
+
+# Race the release feed through every configured CDN in parallel and print
+# "<latency_ms>\t<source>" lines sorted by latency. The cache key carries the
+# mode and custom prefix, so changing the switch invalidates it. Pass 1 to
+# force a fresh full probe for diagnostics: that measures mirrors even when
+# acceleration is off and never writes the shared cache.
 probe_sources() {
-	local now cached tmp i prefix url res code
+	local force="${1:-0}" now cached cts ctag tag tmp i prefix url res code ranked best
+
+	if [ "$force" != 1 ] && ! cdn_enabled; then
+		return 0
+	fi
+
+	tag="on:$(get_uci cdn_custom '')"
+	[ "$force" = 1 ] && tag="probe"
 	now="$(date +%s)"
 
-	if [ -f "$SOURCE_CACHE" ]; then
+	if [ "$force" != 1 ] && [ -f "$SOURCE_CACHE" ]; then
 		cached="$(sed -n '1p' "$SOURCE_CACHE" 2>/dev/null)"
-		case "$cached" in
-			''|*[!0-9]*) cached=0 ;;
-		esac
-		if [ $((now - cached)) -lt "$SOURCE_TTL" ] && \
+		cts="${cached%% *}"
+		ctag="${cached##* }"
+		case "$cts" in ''|*[!0-9]*) cts=0 ;; esac
+		if [ "$ctag" = "$tag" ] && [ $((now - cts)) -lt "$SOURCE_TTL" ] && \
 		   [ "$(wc -l < "$SOURCE_CACHE" 2>/dev/null || echo 0)" -gt 1 ]; then
 			sed -n '2,$p' "$SOURCE_CACHE"
 			return 0
@@ -152,9 +185,10 @@ probe_sources() {
 	fi
 
 	tmp="/tmp/wrtbox_probe_$$"
+	rm -rf "$tmp"
 	mkdir -p "$tmp"
 	i=0
-	for prefix in direct $DEFAULT_CDNS; do
+	for prefix in $(cdn_list); do
 		i=$((i + 1))
 		(
 			url="$(prefix_url "$prefix" "$ATOM_URL")"
@@ -173,50 +207,150 @@ probe_sources() {
 	wait
 
 	if [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
-		{
-			printf '%s\n' "$now"
-			cat "${tmp}"/* 2>/dev/null | sort -n
-		} > "$SOURCE_CACHE"
+		ranked="$(cat "${tmp}"/* 2>/dev/null | sort -n)"
+		log_task "CDN latency probe: ${i} mirrors raced in parallel"
+		printf '%s\n' "$ranked" | awk -F'\t' '{ printf "  %s  %s ms\n", $2, $1 }' | \
+			while IFS= read -r line; do log_task "$line"; done
+		best="$(printf '%s\n' "$ranked" | head -n 1)"
+		log_task "CDN feed fastest: $(printf '%s' "$best" | cut -f2) ($(printf '%s' "$best" | cut -f1) ms)"
+		if [ "$force" = 1 ]; then
+			printf '%s\n' "$ranked"
+		else
+			{
+				printf '%s %s\n' "$now" "$tag"
+				printf '%s\n' "$ranked"
+			} > "$SOURCE_CACHE"
+			printf '%s\n' "$ranked"
+		fi
 		rm -rf "$tmp"
-		sed -n '2,$p' "$SOURCE_CACHE"
 		return 0
 	fi
 
-	# No source answered: never cache an empty result, otherwise the next
-	# call would be stuck on "direct only" for a whole TTL.
+	# No CDN answered: never cache an empty result, otherwise the next call
+	# would be stuck for a whole TTL.
 	rm -rf "$tmp"
 	rm -f "$SOURCE_CACHE"
-	log_task "source probe: no mirror or direct GitHub endpoint reachable"
+	log_task "source probe: no CDN mirror reachable"
 	return 1
 }
 
-# Ordered download sources: optional custom prefix, mirrors by measured
-# latency and finally the direct GitHub endpoint.
+# The single source list shared by the update check and the core installer.
+#   off -> "direct", nothing else, no probing
+#   on  -> every CDN ranked by the feed probe, fastest first
+# Direct GitHub is never appended when acceleration is on: mirrors only. When
+# no CDN could be measured, fail instead of handing the caller eleven mirrors
+# to try in turn - that serial fallback made a failed check take minutes.
 ordered_sources() {
-	local mode custom probed
-	mode="$(get_uci cdn_mode auto)"
-	custom="$(get_uci cdn_custom '')"
-	if [ "$mode" = "off" ]; then
+	local probed
+	if ! cdn_enabled; then
 		printf 'direct\n'
 		return 0
 	fi
 	probed="$(probe_sources | awk '{ print $2 }')"
-	{
-		[ -n "$custom" ] && printf '%s\n' "$custom"
-		if [ -n "$probed" ]; then
-			printf '%s\n' "$probed"
-		else
-			# The probe uses strict timeouts; a mirror that answers slowly
-			# is still usable by the downloader. Never degrade to direct
-			# GitHub only, which is unreachable on many networks.
-			printf '%s\n' $DEFAULT_CDNS
-		fi
-		printf 'direct\n'
-	} | awk 'NF && !seen[$0]++'
+	[ -n "$probed" ] || return 1
+	printf '%s\n' "$probed"
 }
 
 top_sources() {
 	ordered_sources | awk 'NR <= 3'
+}
+
+# Measure every CDN against the real asset, in two stages:
+#   1. handshake - a tiny parallel range request weeds out dead mirrors fast
+#   2. speed test - each surviving mirror is measured on its own, with the
+#      full WAN link, because the real download uses one source only.
+# A single fully-parallel race splits the link ten ways and under-reports every
+# mirror (measured: 114 KB/s parallel vs 367 KB/s alone for the same mirror),
+# which also scrambles the ranking below the winner. Serial-only is accurate
+# but wastes time waiting out dead mirrors (22s on the test device); the
+# handshake removes those first. Every mirror, excluded ones included, is
+# written to the task log with its status and measured speed.
+rank_asset_sources() {
+	local url="$1"
+	local dir="/tmp/wrtbox_speed_$$"
+	local i=0 count=0 alive=0 prefix code res u list ranked best best_kb
+	local speed tt kb
+
+	cdn_enabled || return 0
+	list="$(cdn_list)"
+
+	rm -rf "$dir"
+	mkdir -p "$dir" || return 1
+	for prefix in $list; do count=$((count + 1)); done
+	log_task "CDN handshake: ${count} mirrors, tiny range in parallel"
+
+	# Stage 1: parallel handshake. Only 2xx/3xx mirrors survive.
+	i=0
+	for prefix in $list; do
+		i=$((i + 1))
+		(
+			u="$(prefix_url "$prefix" "$url")"
+			res="$(curl -fsSL -r 0-1023 -o /dev/null -w '%{http_code} %{time_total}' \
+				--connect-timeout 3 --max-time 4 \
+				-H "User-Agent: luci-app-wrtbox" "$u" 2>/dev/null)"
+			code="$(printf '%s' "$res" | awk '{ print $1 }')"
+			case "$code" in ''|*[!0-9]*) code=0 ;; esac
+			if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then
+				printf '%s\t%s\n' "$(printf '%s' "$res" | awk '{ printf "%d", $2 * 1000 }')" "$prefix" > "$dir/ok.$i"
+			else
+				printf '%s\t%s\n' "$code" "$prefix" > "$dir/bad.$i"
+			fi
+		) &
+	done
+	wait
+
+	i=0
+	for prefix in $list; do
+		i=$((i + 1))
+		if [ -f "$dir/ok.$i" ]; then
+			alive=$((alive + 1))
+			log_task "  ${prefix}  OK  ($(cut -f1 "$dir/ok.$i") ms to first byte)"
+		else
+			code="$(cut -f1 "$dir/bad.$i" 2>/dev/null)"
+			if [ "${code:-0}" = "0" ]; then
+				log_task "  ${prefix}  0 KB/s  (excluded: unreachable / timeout)"
+			else
+				log_task "  ${prefix}  0 KB/s  (excluded: http ${code})"
+			fi
+		fi
+	done
+	log_task "CDN speed test: ${alive} alive mirrors, one at a time (full bandwidth)"
+
+	# Stage 2: serial bandwidth measurement on the surviving mirrors only.
+	i=0
+	for prefix in $list; do
+		i=$((i + 1))
+		[ -f "$dir/ok.$i" ] || continue
+		u="$(prefix_url "$prefix" "$url")"
+		res="$(curl -fsSL -r 0-524287 -o /dev/null \
+			-w '%{http_code} %{speed_download} %{time_total}' \
+			--connect-timeout 3 --max-time 5 \
+			-H "User-Agent: luci-app-wrtbox" "$u" 2>/dev/null)"
+		code="$(printf '%s' "$res" | awk '{ print $1 }')"
+		speed="$(printf '%s' "$res" | awk '{ printf "%d", $2 }')"
+		tt="$(printf '%s' "$res" | awk '{ print $3 }')"
+		case "$code" in ''|*[!0-9]*) code=0 ;; esac
+		case "$speed" in ''|*[!0-9]*) speed=0 ;; esac
+		[ -n "$tt" ] || tt=0
+		kb="$(awk -v s="$speed" 'BEGIN{ printf "%.0f", s/1024 }')"
+		if [ "$code" -ge 200 ] && [ "$code" -lt 400 ] && [ "$speed" -gt 0 ]; then
+			printf '%s\t%s\n' "$speed" "$prefix" > "$dir/speed.$i"
+			log_task "  ${prefix}  ${kb} KB/s  (${tt}s)"
+		else
+			log_task "  ${prefix}  0 KB/s  (speed test failed / http ${code}, ${tt}s)"
+		fi
+	done
+
+	ranked="$(cat "$dir"/speed.* 2>/dev/null | sort -rn)"
+	if [ -n "$ranked" ]; then
+		best="$(printf '%s\n' "$ranked" | head -n 1)"
+		best_kb="$(awk -v s="$(printf '%s' "$best" | cut -f1)" 'BEGIN{ printf "%.0f", s/1024 }')"
+		log_task "CDN fastest: $(printf '%s' "$best" | cut -f2) (${best_kb} KB/s)"
+		printf '%s\n' "$ranked" | cut -f2
+	else
+		log_task "CDN speed test: no mirror served the range, falling back to feed-probe order"
+	fi
+	rm -rf "$dir"
 }
 
 get_current_version() {
@@ -239,6 +373,21 @@ wait_running() {
 	return 1
 }
 
+resume_flag_valid() {
+	[ -f "$RESUME_FLAG" ] || return 1
+	local ts now
+	ts="$(cat "$RESUME_FLAG" 2>/dev/null)"
+	case "$ts" in
+		''|*[!0-9]*) rm -f "$RESUME_FLAG"; return 1 ;;
+	esac
+	now="$(date +%s)"
+	if [ $((now - ts)) -gt "$RESUME_TTL" ]; then
+		rm -f "$RESUME_FLAG"
+		return 1
+	fi
+	return 0
+}
+
 restore_backup_core() {
 	[ -f "$CORE_BACKUP" ] || return 1
 	cp -f "$CORE_BACKUP" "$CORE_PATH" || return 1
@@ -246,37 +395,33 @@ restore_backup_core() {
 	return 0
 }
 
-# Emit a resolved release as JSON: source tag channel arch asset_name url
+# Emit a resolved release as JSON: source tag arch asset_name url
 print_release_json() {
 	ucode -e '
 		let tag = ARGV[0];
-		let channel = ARGV[1];
-		let arch = ARGV[2];
-		let asset_name = ARGV[3];
-		let download_url = ARGV[4];
-		let source = ARGV[5];
+		let arch = ARGV[1];
+		let asset_name = ARGV[2];
+		let download_url = ARGV[3];
+		let source = ARGV[4];
 		printf("%J\n", {
 			ok: true,
 			source: source,
-			channel: channel,
 			tag: tag,
-			prerelease: match(tag, /-(alpha|beta|rc|dev|test)/i) != null,
 			published_at: "",
 			arch: arch,
 			asset_name: asset_name,
 			size: 0,
 			download_url: download_url
 		});
-	' "$2" "$3" "$4" "$5" "$6" "$1"
+	' "$2" "$3" "$4" "$5" "$1"
 }
 
 fetch_via_atom() {
-	local channel="$1"
-	local target_tag="$2"
-	local arch="$3"
-	local prefix="$4"
-	local atom_tmp="$5"
-	local assets_tmp="$6"
+	local target_tag="$1"
+	local arch="$2"
+	local prefix="$3"
+	local atom_tmp="$4"
+	local assets_tmp="$5"
 	local atom_url exp_raw exp_url resolved_tag
 
 	atom_url="$(prefix_url "$prefix" "$ATOM_URL")"
@@ -292,8 +437,7 @@ fetch_via_atom() {
 	resolved_tag="$(ucode -e '
 		let fs = require("fs");
 		let xml = fs.readfile(ARGV[0]) || "";
-		let channel = ARGV[1];
-		let target = ARGV[2];
+		let target = ARGV[1];
 		let entries = [];
 		let chunks = split(xml, "<entry>");
 
@@ -330,14 +474,10 @@ fetch_via_atom() {
 			exit(1);
 		}
 
-		if (channel == "stable") {
-			for (let it in entries)
-				if (!it.pre) { print(it.tag); exit(0); }
-			exit(1);
-		}
-
-		print(entries[0].tag);
-	' "$atom_tmp" "$channel" "$target_tag")"
+		for (let it in entries)
+			if (!it.pre) { print(it.tag); exit(0); }
+		exit(1);
+	' "$atom_tmp" "$target_tag")"
 
 	[ -n "$resolved_tag" ] || return 1
 
@@ -351,8 +491,7 @@ fetch_via_atom() {
 			let html = fs.readfile(ARGV[0]) || "";
 			let tag = ARGV[1];
 			let arch = ARGV[2];
-			let channel = ARGV[3];
-			let repo = ARGV[4];
+			let repo = ARGV[3];
 
 			let chunks = split(html, "/releases/download/");
 			let names = [];
@@ -416,16 +555,14 @@ fetch_via_atom() {
 			printf("%J\n", {
 				ok: true,
 				source: "atom",
-				channel: channel,
 				tag: tag,
-				prerelease: match(tag, /-(alpha|beta|rc|dev|test)/i) != null,
 				published_at: "",
 				arch: arch,
 				asset_name: best,
 				size: 0,
 				download_url: "https://github.com/" + repo + "/releases/download/" + tag + "/" + best
 			});
-		' "$assets_tmp" "$resolved_tag" "$arch" "$channel" "$REPO" && return 0
+		' "$assets_tmp" "$resolved_tag" "$arch" "$REPO" && return 0
 	fi
 
 	# Deterministic asset names when the mirror blocks expanded_assets.
@@ -452,7 +589,7 @@ fetch_via_atom() {
 		probe_dl="$(prefix_url "$prefix" "$raw_dl")"
 		if curl -fsIL --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" "$probe_dl" >/dev/null 2>&1 || \
 		   curl -fsSL -r 0-0 -o /dev/null --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtbox" "$probe_dl" >/dev/null 2>&1; then
-			print_release_json "atom-probe" "$resolved_tag" "$channel" "$arch" "$cand" "$raw_dl"
+			print_release_json "atom-probe" "$resolved_tag" "$arch" "$cand" "$raw_dl"
 			return 0
 		fi
 	done
@@ -462,14 +599,14 @@ fetch_via_atom() {
 	cand="$(printf '%s\n' $cands | head -n 1)"
 	raw_dl="https://github.com/${REPO}/releases/download/${resolved_tag}/${cand}"
 	log_task "atom: asset probe failed, trying ${cand} anyway"
-	print_release_json "atom-guess" "$resolved_tag" "$channel" "$arch" "$cand" "$raw_dl"
+	print_release_json "atom-guess" "$resolved_tag" "$arch" "$cand" "$raw_dl"
 	return 0
 }
 
-# Resolve channel (or explicit tag) to a release and asset. Prints JSON.
+# Resolve the newest stable release (or an explicit tag) to a release and
+# asset. Prints JSON.
 fetch_release_info() {
-	local channel="$1"
-	local target_tag="$2"
+	local target_tag="$1"
 	local arch api_tmp atom_tmp assets_tmp prefix url rc tr_first
 	arch="$(detect_arch)"
 	api_tmp="/tmp/wrtbox_api_$$.json"
@@ -485,9 +622,9 @@ fetch_release_info() {
 	# The atom feed is reachable through the mirrors while api.github.com is
 	# commonly blocked, so the feed is tried first.
 	for prefix in $(top_sources); do
-		if fetch_via_atom "$channel" "$target_tag" "$arch" "$prefix" "$atom_tmp" "$assets_tmp"; then
+		if fetch_via_atom "$target_tag" "$arch" "$prefix" "$atom_tmp" "$assets_tmp"; then
 			rc=0
-			log_task "release metadata resolved via ${prefix} (tag ${channel})"
+			log_task "release metadata resolved via ${prefix} (tag ${target_tag:-latest})"
 			break
 		fi
 	done
@@ -504,9 +641,8 @@ fetch_release_info() {
 		ucode -e '
 			let fs = require("fs");
 			let raw = fs.readfile(ARGV[0]) || "[]";
-			let channel = ARGV[1];
-			let target_tag = ARGV[2];
-			let arch = ARGV[3];
+			let target_tag = ARGV[1];
+			let arch = ARGV[2];
 
 			let releases;
 			try {
@@ -523,19 +659,14 @@ fetch_release_info() {
 					if (r.tag_name == target_tag) { chosen = r; break; }
 					continue;
 				}
-				let is_pre = r.prerelease || (match(r.tag_name, /-(alpha|beta|rc|dev|test)/i) != null);
-				if (channel == "stable" && !is_pre) {
-					chosen = r;
-					break;
-				}
-				if (channel == "prerelease") {
-					if (is_pre || !chosen) chosen = r;
-					if (is_pre) break;
-				}
+				if (r.prerelease || match(r.tag_name, /-(alpha|beta|rc|dev|test)/i) != null)
+					continue;
+				chosen = r;
+				break;
 			}
 
 			if (!chosen) {
-				printf("%J\n", { ok: false, error: "No release found for channel: " + channel });
+				printf("%J\n", { ok: false, error: "No stable release found" });
 				exit(1);
 			}
 
@@ -589,16 +720,14 @@ fetch_release_info() {
 			printf("%J\n", {
 				ok: true,
 				source: "github-api",
-				channel: channel,
 				tag: chosen.tag_name,
-				prerelease: !!(chosen.prerelease || match(chosen.tag_name, /-(alpha|beta|rc|dev|test)/i)),
 				published_at: chosen.published_at || "",
 				arch: arch,
 				asset_name: best.name,
 				size: best.size || 0,
 				download_url: best.browser_download_url
 			});
-		' "$api_tmp" "$channel" "$target_tag" "$arch"
+		' "$api_tmp" "$target_tag" "$arch"
 		rc=$?
 		[ "$rc" -eq 0 ] && break
 	done
@@ -606,8 +735,12 @@ fetch_release_info() {
 	rm -f "$api_tmp" "$atom_tmp" "$assets_tmp"
 
 	if [ "$rc" -ne 0 ]; then
-		log_task "release metadata: every source failed (channel ${channel})"
-		ucode -e 'printf("%J\n", { ok: false, error: "Failed to fetch release metadata. Check network connectivity." });'
+		log_task "release metadata: every source failed (tag ${target_tag:-latest})"
+		if cdn_enabled; then
+			ucode -e 'printf("%J\n", { ok: false, error: "No CDN mirror reachable. Check the network or turn off CDN acceleration." });'
+		else
+			ucode -e 'printf("%J\n", { ok: false, error: "Failed to fetch release metadata. Check network connectivity." });'
+		fi
 		return 1
 	fi
 	return 0
@@ -620,7 +753,7 @@ fmt_mb() {
 	printf '%d.%d' $(( b / 1048576 )) $(( (b % 1048576) * 10 / 1048576 ))
 }
 
-# Download the asset, walking the ordered source list until one works.
+# Download the asset, walking the switch-selected source list until one works.
 # Prints the URL that succeeded.
 #
 # curl runs in the background while we watch the file grow, so the progress
@@ -631,11 +764,31 @@ download_asset() {
 	local dest="$2"
 	local total="${3:-0}"
 	local label="$4"
-	local prefix url rc cpid cur last_cur last_pct idle pct msg
+	local prefix url rc cpid cur last_cur last_pct idle pct msg order measured fallback
 
 	case "$total" in ''|*[!0-9]*) total=0;; esac
 
-	for prefix in $(ordered_sources); do
+	# One switch selects the whole chain. With acceleration on, measure every
+	# CDN against the real asset and download from the fastest; the feed-probe
+	# order follows as a fallback for mirrors that refuse range requests. With
+	# it off, go straight to direct GitHub - no probing, no "measuring" message.
+	if cdn_enabled; then
+		set_task_state "running" 30 "Checking and measuring all CDN mirrors..."
+		measured="$(rank_asset_sources "$raw_url")"
+		fallback="$(ordered_sources 2>/dev/null)"
+		order="$( { printf '%s\n' "$measured"; printf '%s\n' "$fallback"; } | awk 'NF && !seen[$0]++' )"
+	else
+		order="direct"
+	fi
+
+	if [ -z "$order" ]; then
+		log_task "no CDN mirror available; cannot download"
+		return 1
+	fi
+
+	log_task "Download source order: $(printf '%s\n' "$order" | head -n 5 | tr '\n' ' ')"
+
+	for prefix in $order; do
 		url="$(prefix_url "$prefix" "$raw_url")"
 		log_task "Download attempt: ${url}"
 		rm -f "$dest"
@@ -712,8 +865,7 @@ fail_task() {
 }
 
 install_core() {
-	local channel="${1:-$(get_uci core_channel stable)}"
-	local req_tag="$2"
+	local req_tag="$1"
 	local info tag asset_name raw_url source_url new_bin old_tag work_dir archive_file
 	local asset_size tmp_kb target_kb was_running config_ok archive_kb avail_kb need_kb
 
@@ -728,10 +880,10 @@ install_core() {
 	echo "$$" > "$TASK_LOCK"
 	trap 'rm -f "$TASK_LOCK"' EXIT
 
-	set_task_state "running" 8 "Resolving release (${channel})..."
-	log_task "Starting core install/update (channel=${channel}, tag=${req_tag:-latest})"
+	set_task_state "running" 8 "Resolving release..."
+	log_task "Starting core install/update (tag=${req_tag:-latest})"
 
-	info="$(fetch_release_info "$channel" "$req_tag")"
+	info="$(fetch_release_info "$req_tag")"
 	if [ $? -ne 0 ]; then
 		local msg
 		msg="$(json_get "$info" error)"
@@ -878,6 +1030,27 @@ install_core() {
 	uci set "wrtbox.main.core_tag=$tag"
 	uci commit wrtbox
 
+	# A previous uninstall stopped the service to remove the binary. Now that
+	# a working core is installed again, resume it. Best-effort: the install
+	# already succeeded and there is no backup core to roll back to, so a
+	# service that cannot start (for example a bad config) must not turn the
+	# task into a failure. An upgrade that was already running is handled by
+	# the was_running branch above; here we only avoid starting it twice.
+	if resume_flag_valid; then
+		if service_running; then
+			log_task "Service already running after install; clearing resume flag"
+		else
+			set_task_state "running" 95 "Resuming service..."
+			/etc/init.d/wrtbox start >/dev/null 2>&1 || true
+			if wait_running; then
+				log_task "Service resumed after core reinstall"
+			else
+				log_task "WARN: service did not resume after core reinstall; start it manually"
+			fi
+		fi
+		rm -f "$RESUME_FLAG"
+	fi
+
 	set_task_state "success" 100 "Installed ${tag} successfully"
 	log_task "Successfully installed ${tag} to ${CORE_PATH}"
 	printf '{"ok":true,"tag":"%s","core_path":"%s"}\n' "$tag" "$CORE_PATH"
@@ -885,6 +1058,7 @@ install_core() {
 }
 
 uninstall_core() {
+	local was_running=0
 	if [ -f "$TASK_LOCK" ]; then
 		local old_pid
 		old_pid="$(cat "$TASK_LOCK" 2>/dev/null)"
@@ -895,12 +1069,23 @@ uninstall_core() {
 	fi
 
 	if service_running; then
+		was_running=1
 		/etc/init.d/wrtbox stop >/dev/null 2>&1 || true
 	fi
 
 	rm -f "$CORE_PATH" "${CORE_PATH}.new" "$CORE_BACKUP"
 	uci -q delete wrtbox.main.core_tag || true
 	uci commit wrtbox
+
+	# Only a running service creates a resume intent. A second uninstall with
+	# the service already stopped means the user does not want it brought back.
+	if [ "$was_running" -eq 1 ]; then
+		mkdir -p /etc/wrtbox
+		date +%s > "$RESUME_FLAG"
+		log_task "Service was running; will resume it after the next core install"
+	else
+		rm -f "$RESUME_FLAG"
+	fi
 	set_task_state "idle" 0 ""
 	log_task "Uninstalled core binary from ${CORE_PATH}"
 
@@ -908,17 +1093,15 @@ uninstall_core() {
 	return 0
 }
 
-# Resolve the release for the check button. The result is cached per channel so
+# Resolve the release for the check button. The result is cached so
 # opening the overview page does not trigger a synchronous network round trip,
 # which would block the whole rpcd event loop for every other RPC.
 cmd_check() {
-	local channel="$1"
-	local tag="$2"
-	local force="$3"
+	local tag="$1"
+	local force="$2"
 	local cache ts now out
 
-	[ -n "$channel" ] || channel="$(get_uci core_channel stable)"
-	cache="${RELEASE_CACHE_PREFIX}${channel}.json"
+	cache="$RELEASE_CACHE"
 
 	if [ -z "$tag" ] && [ "$force" != "1" ] && [ -s "$cache" ]; then
 		ts="$(sed -n '1p' "$cache" 2>/dev/null)"
@@ -932,13 +1115,16 @@ cmd_check() {
 		fi
 	fi
 
-	out="$(fetch_release_info "$channel" "$tag")"
+	out="$(fetch_release_info "$tag")"
 	printf '%s\n' "$out"
 
-	# Do not cache explicit tags and failures.
+	# Do not cache explicit tags and failures. ucode's %J prints the object
+	# with a space after each colon, so the success marker has to match that
+	# form as well; matching only the compact spelling silently disabled the
+	# cache and every check hit the network again.
 	if [ -z "$tag" ]; then
 		case "$out" in
-			*'"ok":true'*)
+			*'"ok":true'*|*'"ok": true'*)
 				{
 					date +%s
 					printf '%s\n' "$out"
@@ -953,15 +1139,16 @@ cmd_check() {
 	return 0
 }
 
-# Diagnostic helper: refresh the source probe cache and print the results.
+# Diagnostic helper: probe every CDN and report its feed latency. This runs
+# even with acceleration off, so mirrors can be compared before enabling it;
+# it never touches the download path or the shared probe cache.
 test_cdn() {
-	rm -f "$SOURCE_CACHE"
-	probe_sources >/dev/null
+	local results
+	results="$(probe_sources 1)"
 	ucode -e '
-		let fs = require("fs");
-		let lines = split(fs.readfile(ARGV[0]) || "", "\n");
+		let lines = split(ARGV[0] || "", "\n");
 		let results = [];
-		for (let i = 1; i < length(lines); i++) {
+		for (let i = 0; i < length(lines); i++) {
 			let line = trim(lines[i]);
 			if (line == "") continue;
 			let parts = split(line, "\t");
@@ -969,11 +1156,12 @@ test_cdn() {
 			push(results, { source: parts[1], latency_ms: int(parts[0]) });
 		}
 		printf("%J\n", { ok: length(results) > 0, results: results });
-	' "$SOURCE_CACHE"
+	' "$results"
 }
 
 # One-shot diagnostics covering everything that can block a core install.
 diag() {
+	local res
 	printf 'core-manager revision: %s\n' "$CORE_MANAGER_REV"
 	printf 'curl: %s\n' "$(command -v curl 2>/dev/null || echo MISSING)"
 	if command -v curl >/dev/null 2>&1; then
@@ -988,17 +1176,16 @@ diag() {
 	printf '/tmp free: %sKB\n' "$(df -k /tmp | awk 'NR==2{print $4}')"
 	printf 'flash free: %sKB\n' "$(df -k /usr/libexec/wrtbox 2>/dev/null | awk 'NR==2{print $4}')"
 
-	printf '\nsource probe (feed reachability):\n'
-	rm -f "$SOURCE_CACHE"
-	probe_sources >/dev/null 2>&1
-	if [ -s "$SOURCE_CACHE" ]; then
-		sed -n '2,$p' "$SOURCE_CACHE" | awk -F'\t' '{ printf "  %sms\t%s\n", $1, $2 }'
+	printf '\nCDN mirrors (feed latency):\n'
+	res="$(probe_sources 1)"
+	if [ -n "$res" ]; then
+		printf '%s\n' "$res" | awk -F'\t' '{ printf "  %sms\t%s\n", $1, $2 }'
 	else
 		printf '  none reachable\n'
 	fi
 
 	printf '\nrelease resolution (stable):\n'
-	fetch_release_info stable '' | sed 's/^/  /' || true
+	fetch_release_info '' | sed 's/^/  /' || true
 	printf '\n'
 }
 
@@ -1010,10 +1197,10 @@ case "$1" in
 		get_current_version
 		;;
 	check)
-		cmd_check "${2:-}" "${3:-}" "${4:-}"
+		cmd_check "${2:-}" "${3:-}"
 		;;
 	install)
-		install_core "$2" "$3"
+		install_core "$2"
 		;;
 	uninstall)
 		uninstall_core
@@ -1025,7 +1212,7 @@ case "$1" in
 		diag
 		;;
 	*)
-		echo "Usage: $0 {arch|version|check [channel] [tag] [force]|install [channel] [tag]|uninstall|test_cdn|diag}" >&2
+		echo "Usage: $0 {arch|version|check [tag] [force]|install [tag]|uninstall|test_cdn|diag}" >&2
 		exit 1
 		;;
 esac

@@ -29,7 +29,7 @@ const GLOBAL_KEYS = [
 	'ddns_enabled', 'ddns_ip_count', 'ddns_ttl', 'ddns_api_token',
 	'ddns_zone_id', 'ddns_zone_name', 'ddns_proxied',
 	'standalone_enabled', 'standalone_core',
-	'web_bind', 'web_port'
+	'web_bind', 'web_port', 'web_auth_enabled'
 ];
 
 const SERVER_BOOL_KEYS = [
@@ -172,13 +172,14 @@ function body_json() {
 
 function web_config() {
 	let cur = uci.cursor();
-	let cfg = { user: 'admin', password: '', timeout: DEFAULT_TIMEOUT };
+	let cfg = { user: 'admin', password: '', timeout: DEFAULT_TIMEOUT, auth: true };
 
 	try {
 		cur.load(CONFIG);
 		cfg.user = cur.get(CONFIG, 'global', 'web_user') || 'admin';
 		cfg.password = cur.get(CONFIG, 'global', 'web_password') || '';
 		cfg.timeout = int(cur.get(CONFIG, 'global', 'web_timeout')) || DEFAULT_TIMEOUT;
+		cfg.auth = cur.get(CONFIG, 'global', 'web_auth_enabled') != '0';
 	}
 	catch (e) {}
 
@@ -661,6 +662,8 @@ function save_workers(cur, workers) {
 		let ip_list = clean_text(item.ip_list, 16);
 		let ddns_domain = replace(
 			replace(clean_text(item.ddns_domain, 253), /。/, '.'), /\.+$/, '');
+		let probe_url = clean_text(item.probe_url, 512);
+		let download_url = clean_text(item.download_url, 512);
 
 		if (node == '')
 			continue;
@@ -674,6 +677,12 @@ function save_workers(cur, workers) {
 		if (ddns_domain != '' && !match(ddns_domain, /^[A-Za-z0-9][A-Za-z0-9.-]*$/))
 			return 'worker DDNS 域名无效';
 
+		if (probe_url != '' && !match(probe_url, /^https?:\/\//))
+			return 'worker 探测 URL 无效';
+
+		if (download_url != '' && !match(download_url, /^https?:\/\//))
+			return 'worker 下载 URL 无效';
+
 		let name;
 
 		if (used < length(existing))
@@ -684,6 +693,8 @@ function save_workers(cur, workers) {
 		cur.set(CONFIG, name, 'node', node);
 		cur.set(CONFIG, name, 'ip_list', ip_list);
 		cur.set(CONFIG, name, 'ddns_domain', ddns_domain);
+		cur.set(CONFIG, name, 'probe_url', probe_url);
+		cur.set(CONFIG, name, 'download_url', download_url);
 		used++;
 	}
 
@@ -737,7 +748,9 @@ function read_config() {
 			name: section['.name'] || '',
 			node: section.node || '',
 			ip_list: section.ip_list || '',
-			ddns_domain: section.ddns_domain || ''
+			ddns_domain: section.ddns_domain || '',
+			probe_url: section.probe_url || '',
+			download_url: section.download_url || ''
 		});
 	});
 
@@ -835,6 +848,9 @@ function save_config(req) {
 
 	if (input.web_port != null)
 		values.web_port = to_int(input.web_port, 17544, 1, 65535);
+
+	if (input.web_auth_enabled != null)
+		values.web_auth_enabled = to_bool(input.web_auth_enabled);
 
 	// Validate the Cloudflare credentials before touching UCI.  An invalid
 	// token used to surface only at the end of a multi-minute speed test.
@@ -970,12 +986,15 @@ function dispatch(req) {
 	let method = req.getenv('REQUEST_METHOD') || 'GET';
 	let cfg = web_config();
 	let session = require_auth(req);
+	if (!cfg.auth && !session)
+		session = { user: 'anonymous', csrf: '' };
 	let user = session ? session.user : null;
 
 	if (action == 'hello') {
 		send(req, ok({
 			setup: cfg.password == '',
-			authenticated: session != null,
+			auth_required: cfg.auth,
+			authenticated: cfg.auth ? session != null : true,
 			user: user || '',
 			csrf: session ? session.csrf : ''
 		}));
@@ -1043,7 +1062,7 @@ function dispatch(req) {
 		return;
 	}
 
-	if (method == 'POST' && !check_csrf(req, session)) {
+	if (method == 'POST' && cfg.auth && !check_csrf(req, session)) {
 		send(req, fail('请求校验失败，请刷新页面后重试'), '403 Forbidden');
 		return;
 	}

@@ -92,111 +92,6 @@ function parseJsonFlexible(raw) {
 	}
 }
 
-function inspectConfigObj(cfg) {
-	let modes = [];
-	let tunIfaces = [];
-	let clashHost = '';
-	let clashPort = null;
-	let clashSecret = '';
-	let clashUi = '';
-	let apiHost = '';
-	let apiPort = null;
-	let apiSecret = '';
-	let apiDashboard = false;
-	let ruleSets = 0;
-	let outboundsCount = 0;
-
-	if (type(cfg) != 'object') {
-		return {
-			modes: [],
-			tun_interfaces: [],
-			clash_host: '',
-			clash_port: null,
-			clash_secret: '',
-			clash_ui: '',
-			api_host: '',
-			api_port: null,
-			api_secret: '',
-			api_dashboard: false,
-			rule_sets: 0,
-			outbounds: 0
-		};
-	}
-
-	if (type(cfg.inbounds) == 'array') {
-		for (let ib in cfg.inbounds) {
-			if (type(ib) != 'object') continue;
-			let t = ib.type || 'unknown';
-			let desc = t;
-			if (t == 'tun') {
-				let iface = ib.interface_name || 'tun0';
-				push(tunIfaces, iface);
-				desc = sprintf('tun (%s)', iface);
-			} else if (ib.listen_port) {
-				desc = sprintf('%s (:%d)', t, int(ib.listen_port));
-			}
-			if (index(modes, desc) < 0) push(modes, desc);
-		}
-	}
-
-	if (type(cfg.outbounds) == 'array') {
-		outboundsCount = length(cfg.outbounds);
-	}
-
-	if (type(cfg.route) == 'object' && type(cfg.route.rule_set) == 'array') {
-		ruleSets = length(cfg.route.rule_set);
-	}
-
-	if (type(cfg.services) == 'array') {
-		for (let srv in cfg.services) {
-			if (type(srv) != 'object') continue;
-			if (srv.type == 'api') {
-				if (type(srv.listen) == 'string') apiHost = trim(srv.listen);
-				apiPort = srv.listen_port ? int(srv.listen_port) : 9191;
-				if (type(srv.secret) == 'string') apiSecret = srv.secret;
-				if (type(srv.dashboard) == 'object') {
-					// Disabled unless asked for explicitly, same rule the core applies.
-					apiDashboard = srv.dashboard.enabled === true;
-				}
-				break;
-			}
-		}
-	}
-
-	if (type(cfg.experimental) == 'object' && type(cfg.experimental.clash_api) == 'object') {
-		let ca = cfg.experimental.clash_api;
-		if (type(ca.external_controller) == 'string' && ca.external_controller != '') {
-			let ec = trim(ca.external_controller);
-			ec = replace(ec, /^https?:\/\//, '');
-			ec = replace(ec, /\/.*$/, '');
-			let m = match(ec, /^(.*):([0-9]+)$/);
-			if (m) {
-				clashHost = trim(m[1]);
-				clashPort = int(m[2]);
-			} else if (match(ec, /^[0-9]+$/)) {
-				clashPort = int(ec);
-			}
-		}
-		if (type(ca.secret) == 'string') clashSecret = ca.secret;
-		if (type(ca.external_ui) == 'string') clashUi = ca.external_ui;
-	}
-
-	return {
-		modes: modes,
-		tun_interfaces: tunIfaces,
-		clash_host: clashHost,
-		clash_port: clashPort,
-		clash_secret: clashSecret,
-		clash_ui: clashUi,
-		api_host: apiHost,
-		api_port: apiPort,
-		api_secret: apiSecret,
-		api_dashboard: apiDashboard,
-		rule_sets: ruleSets,
-		outbounds: outboundsCount
-	};
-}
-
 function checkWithCore(corePath, filePath) {
 	let st = fs.stat(corePath);
 	if (!st) {
@@ -257,14 +152,40 @@ function normalizeLog(cfg, notes) {
 	lc.output = CORE_LOG;
 }
 
+/*
+ * Remote providers cache the downloaded subscription under "path". Like the
+ * cache file, sing-box does not create its parent directory: templates and
+ * imported configs point at /etc/sing-box/providers/, which does not exist on
+ * OpenWrt. Move every provider cache into WORK_DIR so the directory this
+ * package owns is always there before the core opens it.
+ */
+function rewriteProviderPaths(cfg, notes) {
+	if (type(cfg.providers) != 'array') return;
+	let idx = 0;
+	for (let p in cfg.providers) {
+		if (type(p) == 'object' && type(p.path) == 'string' && p.path != '') {
+			let name = (type(p.tag) == 'string' && p.tag != '')
+				? replace(p.tag, /[^a-zA-Z0-9_-]/g, '_') + '.json'
+				: sprintf('provider-%d.json', idx);
+			let target = sprintf('%s/providers/%s', WORK_DIR, name);
+			if (p.path != target) {
+				push(notes, sprintf('providers[%d].path: %s -> %s', idx, p.path, target));
+				p.path = target;
+			}
+		}
+		idx = idx + 1;
+	}
+}
+
 function normalizeRuntimePaths(cfg) {
 	let notes = [];
 	rewriteCachePath(cfg.cache_file, 'cache_file.path', notes);
 	if (type(cfg.experimental) == 'object') {
 		rewriteCachePath(cfg.experimental.cache_file, 'experimental.cache_file.path', notes);
 	}
+	rewriteProviderPaths(cfg, notes);
 	normalizeLog(cfg, notes);
-	system(['mkdir', '-p', WORK_DIR, '/tmp/log']);
+	system(['mkdir', '-p', WORK_DIR, WORK_DIR + '/providers', '/tmp/log']);
 	return notes;
 }
 
@@ -292,7 +213,6 @@ function prepareProfile(id) {
 	let pathNotes = normalizeRuntimePaths(cfg);
 	for (let n in pathNotes) logTask('Config path normalized: ' + n);
 
-	let summary = inspectConfigObj(cfg);
 	let candidate = '/tmp/wrtbox_candidate.json';
 
 	// The panel is whatever the configuration declares. A profile without a
@@ -316,11 +236,10 @@ function prepareProfile(id) {
 	cursor.set('wrtbox', 'main', 'active_profile', id);
 	cursor.commit('wrtbox');
 
-	logTask(sprintf('Prepared active configuration from profile "%s" (modes: %s)', id, join(', ', summary.modes)));
+	logTask(sprintf('Prepared active configuration from profile "%s"', id));
 	return {
 		ok: true,
 		profile_id: id,
-		summary: summary,
 		skipped_core_check: chk.skipped_core_check
 	};
 }
@@ -429,9 +348,8 @@ function fetchSubscription(id) {
 		}
 	}
 
-	let summary = inspectConfigObj(parsed);
 	logTask(sprintf('Subscription "%s" updated successfully', name));
-	return { ok: true, profile_id: id, updated_at: now, reloaded: reloaded, summary: summary };
+	return { ok: true, profile_id: id, updated_at: now, reloaded: reloaded };
 }
 
 function fetchAllSubscriptions() {
@@ -458,21 +376,7 @@ function fetchAllSubscriptions() {
 
 let action = ARGV[0];
 
-if (action == 'inspect') {
-	let file = ARGV[1] || ACTIVE_CONF;
-	let raw = fs.readfile(file);
-	if (raw === null) {
-		printf('%J\n', { ok: false, error: 'File not found' });
-		exit(1);
-	}
-	try {
-		let cfg = parseJsonFlexible(raw);
-		printf('%J\n', { ok: true, summary: inspectConfigObj(cfg) });
-	} catch (e) {
-		printf('%J\n', { ok: false, error: 'Invalid JSON: ' + e });
-		exit(1);
-	}
-} else if (action == 'prepare') {
+if (action == 'prepare') {
 	let res = prepareProfile(ARGV[1]);
 	printf('%J\n', res);
 	exit(res.ok ? 0 : 1);
@@ -489,6 +393,6 @@ if (action == 'inspect') {
 	printf('%J\n', res);
 	exit(res.ok ? 0 : 1);
 } else {
-	printf('%J\n', { ok: false, error: 'Usage: sub-manager.uc {inspect|prepare|sanitize|fetch|fetch_all} [arg]' });
+	printf('%J\n', { ok: false, error: 'Usage: sub-manager.uc {prepare|sanitize|fetch|fetch_all} [arg]' });
 	exit(1);
 }

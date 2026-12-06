@@ -1,0 +1,105 @@
+/*
+ * Switch Manager — responsive layout
+ *
+ * Mobile-first. The common stylesheet defines the single-column baseline;
+ * this file only adds progressively wider layouts.
+ */
+
+/* 480px–767px: mobile with a two-column card grid where it fits */
+@media (min-width: 480px) {
+	.sm-grid:not(.sm-traffic-grid) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+/* 768px–1023px: tablet */
+@media (min-width: 768px) {
+	.sm-header {
+		align-items: center;
+		gap: 16px;
+	}
+
+	.sm-title {
+		font-size: 1.3rem;
+	}
+
+	.sm-stats {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+
+	.sm-grid {
+		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		gap: 14px;
+	}
+}
+
+/* 1024px–1279px: small desktop */
+@media (min-width: 1024px) {
+	.sm-app {
+		max-width: 1180px;
+	}
+
+	.sm-grid {
+		grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+	}
+}
+
+/* 1280px and above: desktop */
+@media (min-width: 1280px) {
+	.sm-grid {
+		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+	}
+}
+
+/* Small phones: tighten spacing without shrinking touch targets */
+@media (max-width: 359px) {
+	.sm-header {
+		margin-bottom: 10px;
+	}
+
+	.sm-stats {
+		gap: 8px;
+	}
+
+	.sm-stat {
+		padding: 10px;
+	}
+
+	.sm-title {
+		font-size: 1rem;
+	}
+
+	.sm-card {
+		padding: 12px;
+	}
+}
+
+/* Local scroll container helper for future wide tables (VLAN matrix) */
+.sm-scroll-x {
+	max-width: 100%;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+	overscroll-behavior-x: contain;
+}
+
+/* Bottom drawer / toast positioning foundation for later phases. */
+.sm-bottom-drawer {
+	padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.sm-toast-container {
+	bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Traffic statistics: keep dense counter cards readable at wider widths */
+@media (min-width: 768px) {
+	.sm-traffic-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (min-width: 1280px) {
+	.sm-traffic-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}

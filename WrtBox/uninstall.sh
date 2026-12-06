@@ -22,7 +22,7 @@
 #  apk/opkg 只回收自己登记的文件，下面这些运行时产物不会被它碰：
 #    /etc/wrtbox                     订阅 JSON、active.json、内核版本缓存
 #    /usr/libexec/wrtbox/sing-box    内核二进制（通常 20–60 MB）
-#    /etc/crontabs/root              订阅自动更新写入的 "# wrtbox-auto-sub" 行
+#    /etc/crontabs/root              订阅自动更新与日志轮转写入的 "# wrtbox-auto-*" 行
 #    nft inet wrtbox_tun             TUN 入站专用的独立防火墙表
 #    /tmp/wrtbox*                    下载缓冲、锁文件、任务状态
 #  另外中文翻译是独立包（luci-i18n-wrtbox-zh-cn），只删主包会把它留在系统里，
@@ -31,7 +31,8 @@
 #  → 全盘兜底扫描 → 刷新并自检」七步走，最后逐条复查（含全盘复查），
 #  一个不剩才返回 0。依赖包（kmod-* / nftables）不动，安装包（*.apk）保留。
 #
-#  注意：/etc/sing-box 不属于本插件（只有配置里会引用它的 cache_path），不会被删除。
+#  注意：/etc/sing-box 不属于本插件（配置模板里的 cache_file.path 与 providers.path
+#  会在激活时被重写到 /etc/wrtbox），不会被删除。
 # =============================================================================
 
 set -u
@@ -157,7 +158,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-# ---------------------------------------------------------------- [1/6] 环境
+# ---------------------------------------------------------------- [1/7] 环境
 step 1/7 "检查运行环境"
 
 if [ "$(id -u)" != 0 ]; then
@@ -209,7 +210,7 @@ fi
 [ "$DRY" = 1 ] && warn "演练模式：以下动作全部只打印，不会执行"
 confirm "确认彻底卸载 $PKG（含内核二进制与全部配置）？" || exit 1
 
-# ---------------------------------------------------------------- [2/6] 停服务
+# ---------------------------------------------------------------- [2/7] 停服务
 step 2/7 "停止服务与内核进程"
 
 if [ -x /etc/init.d/wrtbox ]; then
@@ -265,7 +266,7 @@ if [ "$DRY" != 1 ]; then
 fi
 ok "服务已停止"
 
-# ---------------------------------------------------------------- [3/6] 网络与计划任务
+# ---------------------------------------------------------------- [3/7] 网络与计划任务
 step 3/7 "清理防火墙表与计划任务"
 
 if command -v nft >/dev/null 2>&1; then
@@ -290,12 +291,12 @@ if [ -f "$CRON_FILE" ] && grep -q '# wrtbox-auto-' "$CRON_FILE" 2>/dev/null; the
 		rm -f "$_tmp_cron"
 	fi
 	[ -x /etc/init.d/cron ] && run /etc/init.d/cron reload
-	ok "已清除订阅自动更新计划任务"
+	ok "已清除订阅自动更新与日志轮转计划任务"
 else
 	ok "计划任务无 wrtbox 条目，跳过"
 fi
 
-# ---------------------------------------------------------------- [4/6] 卸包
+# ---------------------------------------------------------------- [4/7] 卸包
 step 4/7 "卸载软件包"
 
 # 顺序很关键：luci-i18n-wrtbox-* 依赖主包，apk 不允许先删被依赖者
@@ -341,7 +342,7 @@ else
 	ok "无需卸载（未登记）"
 fi
 
-# ---------------------------------------------------------------- [5/6] 残留
+# ---------------------------------------------------------------- [5/7] 残留
 step 5/7 "清理残留文件"
 
 if [ "$KEEP" = 1 ]; then
@@ -374,7 +375,6 @@ fi
 del /etc/init.d/wrtbox
 del /etc/uci-defaults/99-wrtbox
 del /etc/hotplug.d/firewall/99-wrtbox
-del /etc/hotplug.d/iface/99-wrtbox
 del /usr/share/luci/menu.d/luci-app-wrtbox.json
 del /usr/share/rpcd/acl.d/luci-app-wrtbox.json
 del /usr/share/rpcd/ucode/wrtbox.uc
@@ -435,7 +435,7 @@ else
 	ok "兜底清理 $_swept 项"
 fi
 
-# ---------------------------------------------------------------- [6/6] 刷新
+# ---------------------------------------------------------------- [7/7] 刷新
 step 7/7 "刷新 LuCI 并自检"
 
 if [ "$DRY" = 1 ]; then
@@ -469,7 +469,6 @@ check_gone "$CORE_DIR"
 check_gone /etc/init.d/wrtbox
 check_gone /etc/uci-defaults/99-wrtbox
 check_gone /etc/hotplug.d/firewall/99-wrtbox
-check_gone /etc/hotplug.d/iface/99-wrtbox
 check_gone /usr/share/rpcd/ucode/wrtbox.uc
 check_gone /usr/share/rpcd/acl.d/luci-app-wrtbox.json
 check_gone /usr/share/luci/menu.d/luci-app-wrtbox.json

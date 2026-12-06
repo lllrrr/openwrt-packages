@@ -1,0 +1,136 @@
+# 交换机管理 (luci-app-switch-manager)
+
+简体中文 | [English](README.en.md)
+
+面向 OpenWrt 的 Linux DSA 交换机管理界面，采用 LuCI JavaScript 前端与 ucode 后端，直接构建在 OpenWrt 原生的 DSA、Linux 网桥、netifd、UCI 和 ubus/rpcd 之上，不引入独立的网络配置体系。
+
+五个页面位于 **网络 → 交换机管理**，以标签页形式呈现：概览（`admin/network/switch-manager/overview`）、网桥管理（`admin/network/switch-manager/bridges`）、VLAN 管理（`admin/network/switch-manager/vlans`）、流量统计（`admin/network/switch-manager/statistics`）与端口隔离（`admin/network/switch-manager/isolation`）。父级菜单 `admin/network/switch-manager` 打开时进入概览。概览页包含完整的物理端口信息与端口详情。
+
+## 安装
+
+### 从 Releases 安装
+
+1. 打开 [Releases](https://github.com/Arthur97172/luci-app-switch-manager/releases) 页面，下载与固件版本对应的包。
+2. 上传到路由器（例如 `/tmp`）后安装：
+
+   **OpenWrt 24.10 及更早版本（opkg）**
+
+   ```sh
+   opkg install /tmp/luci-app-switch-manager_*.ipk
+
+   # 可选：简体中文语言包
+   opkg install /tmp/luci-i18n-switch-manager-zh-cn_*.ipk
+   ```
+
+   **OpenWrt 25.12 及更新版本（apk）**
+
+   ```sh
+   apk add --allow-untrusted /tmp/luci-app-switch-manager-*.apk
+
+   # 可选：简体中文语言包
+   apk add --allow-untrusted /tmp/luci-i18n-switch-manager-zh-cn-*.apk
+   ```
+
+3. 刷新 LuCI，菜单中会出现 **网络 → 交换机管理**。
+
+> 不安装语言包时界面为英文。包架构为 `all`，同一份产物可用于 ARM、ARM64、x86、MIPS 等平台。
+
+### 从源码编译
+
+```sh
+cd openwrt
+./scripts/feeds update -a
+./scripts/feeds install -a
+git clone https://github.com/Arthur97172/luci-app-switch-manager.git package/luci-app-switch-manager
+make menuconfig     # LuCI → Applications → luci-app-switch-manager
+make package/luci-app-switch-manager/compile V=s
+```
+
+产物位于 `bin/packages/<arch>/base/`。
+
+## 功能
+
+- **设备发现**：综合 `/sys/class/net`、DSA sysfs 属性、设备树、网桥、驱动与 PHY 信息识别物理端口，区分 DSA 用户端口、CPU/conduit 口、网桥、VLAN、无线与虚拟接口。
+- **能力检测**：报告全局特性（DSA、VLAN 过滤、STP、IGMP 监听、端口隔离）的支持状态，明确 RSTP 不受内核网桥支持，并列出运行环境依赖（`ip`、`ethtool`、`bridge`、rtnl、ubus）与各交换机提供者的检测状态；只有来自实际观测的项才标记为支持。界面按后端上报的状态渲染空态与不可用提示，缺失工具不会导致页面崩溃。
+- **提供者接口**：设备、端口、端口详情与统计的只读操作通过统一的交换机提供者接口汇总，当前提供者为 Linux DSA 与只读的 Qualcomm SSDK；RPC 与能力检测不直接依赖具体交换机实现，为后续后端预留接入点。
+- **概览**：集中显示交换机数量、已连接/总端口数、网桥数、VLAN 数、设备驱动与型号、端口链路/速率/双工/自动协商/MTU/所属网桥/VLAN 状态，以及网桥的 VLAN 过滤与 STP 状态及成员。物理端口以卡片列表呈现，展开卡片可查看提供者上报的交换机端口号与接口模式、PHY 地址/驱动/ID、支持及通告的链路模式、EEE 状态（只读；驱动不支持时显示为不支持），以及 64 位 RX/TX 字节、包、错误和丢包计数。
+- **网桥管理**：列出运行中的网桥及成员，创建、修改和删除网桥，配置端口成员、VLAN 过滤、STP 和 IGMP 监听；承载管理地址的网桥受保护，不能在此修改或删除。移动端使用底部抽屉表单。
+- **VLAN 管理**：以矩阵编辑各端口的 VLAN 成员关系，区分带标签、不带标签（PVID）和不参与；支持新增、修改、删除 VLAN，校验 VLAN ID 范围、端口归属和 PVID 唯一性。承载管理地址的网桥会显示断开风险提示，变更仍受服务端回滚保护。移动端矩阵支持横向滚动，并固定表头与 VLAN 列。
+- **端口隔离**：通过普通 `config device` 段的 `option isolate` 切换网桥端口的 `brport/isolated`，由 netifd 原生持久化。页面明确说明这是 Linux 网桥隔离，不声称硬件卸载；由于内核网桥只实现 STP，RSTP 报告为不可用。承载管理地址的网桥会显示断开风险提示。
+- **流量统计**：每 2 秒读取各接口的 64 位 RX/TX 字节、包、错误和丢包计数，按计数差与经过时间计算实时速率，并用趋势图显示最近两分钟的变化；页面不可见时暂停轮询，计数器重置或接口消失时不会产生错误速率。没有物理端口的设备会改为显示网桥成员接口，并明确说明。无线接口在交换机端口下方的独立只读区域中显示，标注为网桥成员且不计入交换机端口总量，不修改任何无线设置。
+- **配置安全**：应用前完整校验；写入前备份 `/etc/config/network`；变更通过 UCI 提交并由 netifd 生效；服务端独立计时器等待确认，浏览器断开或超时后自动恢复原配置；未确认期间拒绝再次应用。
+- **无交换机提供者时**：明确提示未检测到交换机管理提供者，并继续展示以太网接口与网桥信息，不把普通以太网口伪装成交换机端口。
+- **RPC**：只读方法 `getStatus`、`getDevices`、`getPorts`、`getPortDetails`、`getCapabilities`、`getBridges`、`getVlans`、`getIsolation`、`getStatistics`、`getLive`；配置方法 `validateConfig`、`backupConfig`、`applyConfig`、`confirmConfig`、`rollbackConfig`，读写权限在 rpcd ACL 中分离。
+- **界面**：五个页面以标签页呈现，自动跟随 LuCI 的浅色/深色主题与语言；移动优先布局，窄屏卡片自动单列，对话框在窄屏转为底部抽屉并适配安全区域。只读交换机提供者提示仅在概览页显示。
+
+尚未实现：EEE 写控制（当前仅只读检测）、RSTP（需要独立守护进程）以及驱动相关的扩展能力。
+
+## 兼容性
+
+- OpenWrt 24.10.x（opkg / ipk）。已确认 24.10 的 ucode 需要导出函数以 `};` 结尾，后端已按两版兼容方式修正，并在 24.10.8 x86_64 rootfs 中完成页面与 RPC 运行验证；已在 OpenWrt 24.10-SNAPSHOT（ipq95xx）真机上完成 ipk 安装与中文语言包、全部 RPC 方法、五个页面、双语与两种主题的验证。该设备无 DSA 交换机，交换机专属功能需 DSA 硬件验证。
+- OpenWrt 25.12.x（apk）。
+- 主题：`luci-theme-bootstrap` 与 `luci-theme-argon` 3.x 已在浅色/深色外观下逐页验证；`luci-theme-argon` 2.x 未在 OpenWrt 25.12 的软件源中提供，本版本未能在真机验证，仅沿用同一套 `sm-` 前缀主题变量与回退样式，不做兼容性承诺。无独立主题开关，自动跟随 LuCI 外观。
+- 语言：English / 简体中文，跟随 LuCI 语言设置；缺失翻译回退英文。
+- 与 `luci-app-sqm`、`firewall4`、netifd 及原生 LuCI 网络配置共存；不修改防火墙，不操作 SQM，不直接写交换机 ASIC。
+
+## 安全说明
+
+- 所有 RPC 调用都经过 LuCI 会话与 rpcd ACL 校验；只读方法与配置方法权限分离。
+- 后端不提供任意命令执行接口，不拼接用户输入到 shell 命令；网桥名、接口名和令牌都经过严格校验。
+- 配置方法只修改 `/etc/config/network` 中受管的网桥与伴随接口，不触碰 WAN、LAN 或防火墙；管理网桥受保护。
+
+## 工作原理
+
+- 前端：`htdocs/luci-static/resources/view/switch-manager/overview.js`，配合 `switch-manager/js/` 下的 API 与辅助模块，以及 `switch-manager/css/` 中的 `sm-` 前缀样式。
+- 后端：`root/usr/share/ucode/switch-manager/*.uc` 模块，由 `root/usr/share/rpcd/ucode/switch-manager.uc` 注册为 ubus 对象 `switch-manager`，运行在 LuCI 自带的 ucode 运行时上。
+- 网络信息来自 `/sys/class/net`、`ip`、`bridge`、`ethtool`（存在时）、UCI 与 ubus；不直接操作交换机 ASIC 寄存器。
+
+## 文件结构
+
+```
+luci-app-switch-manager/
+├── Makefile
+├── htdocs/luci-static/resources/
+│   ├── view/switch-manager/overview.js
+│   ├── view/switch-manager/bridges.js
+│   ├── view/switch-manager/vlans.js
+│   ├── view/switch-manager/statistics.js
+│   ├── view/switch-manager/isolation.js
+│   └── switch-manager/
+│       ├── js/api.js
+│       ├── js/capabilities.js
+│       ├── js/helpers.js
+│       ├── js/dialog.js
+│       ├── js/flow.js
+│       ├── js/pending.js
+│       └── css/{common,responsive}.css
+├── root/usr/share/
+│   ├── ucode/switch-manager/*.uc
+│   ├── rpcd/ucode/switch-manager.uc
+│   ├── rpcd/acl.d/luci-app-switch-manager.json
+│   └── luci/menu.d/luci-app-switch-manager.json
+├── po/
+│   ├── templates/switch-manager.pot
+│   ├── en/switch-manager.po
+│   └── zh_Hans/switch-manager.po
+├── .github/workflows/build.yml
+├── README.md / README.en.md
+└── LICENSE
+```
+
+## 依赖
+
+- `luci-base`
+- `rpcd-mod-ucode`
+- `ucode-mod-fs`、`ucode-mod-uci`、`ucode-mod-rtnl`
+- `ip-full`
+
+`ethtool` 为可选工具：缺失时相关字段显示为未检测到，其余功能正常。
+
+## 构建
+
+GitHub Actions 在每次推送到 `main` 时，使用 OpenWrt 24.10.8 SDK 编译 `.ipk`、使用 25.12.6 SDK 编译 `.apk`，同时生成 `luci-i18n-switch-manager-zh-cn`，并以包版本创建 Release。详见 `.github/workflows/build.yml`。
+
+## 许可证
+
+[GPL-3.0-only](LICENSE)

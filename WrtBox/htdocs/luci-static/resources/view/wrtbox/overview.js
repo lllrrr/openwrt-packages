@@ -18,19 +18,18 @@ var callServiceAction = rpc.declare({
 var callCheckCoreUpdate = rpc.declare({
 	object: 'luci.wrtbox',
 	method: 'check_core_update',
-	params: ['channel', 'force']
+	params: ['force']
 });
 
 var callGetCoreCheck = rpc.declare({
 	object: 'luci.wrtbox',
-	method: 'get_core_check',
-	params: ['channel']
+	method: 'get_core_check'
 });
 
 var callInstallCore = rpc.declare({
 	object: 'luci.wrtbox',
 	method: 'install_core',
-	params: ['channel', 'tag']
+	params: ['tag']
 });
 
 var callUninstallCore = rpc.declare({
@@ -52,13 +51,18 @@ var callSetAutostart = rpc.declare({
 var callSaveCoreSettings = rpc.declare({
 	object: 'luci.wrtbox',
 	method: 'save_core_settings',
-	params: ['channel', 'cdn_mode', 'cdn_custom']
+	params: ['cdn_mode', 'cdn_custom']
 });
 
 /* Bump when the stylesheet changes: browsers keep an unchanged stylesheet URL
  * in cache across plugin updates, and half-new markup with an old stylesheet
  * looks broken in ways that are hard to explain. */
-var CSS_VERSION = '7';
+var CSS_VERSION = '18';
+
+/* Status poll period in seconds. Uptime and memory are two small /proc reads,
+ * so this can afford to be short; five seconds makes a start or a restart show
+ * up while the user is still looking at the card. */
+var STATUS_POLL_INTERVAL = 5;
 
 function loadStylesheet() {
 	if (document.getElementById('wrtbox-theme-style')) return;
@@ -67,6 +71,40 @@ function loadStylesheet() {
 	link.rel = 'stylesheet';
 	link.href = '/luci-static/resources/wrtbox.css?v=' + CSS_VERSION;
 	document.head.appendChild(link);
+}
+
+/* Which mode the shell is actually in. Themes say "dark" in two different ways:
+ * Argon in auto mode is a prefers-color-scheme media query, Argon in dark mode
+ * swaps in dark.css outright and the media query never fires. The page behind
+ * the plugin is the ground truth, so sample its background and decide by
+ * luminance; only fall back to the media query when that colour is unusable
+ * (transparent body, background image only). */
+function themeScheme() {
+	var bg = '';
+
+	try {
+		bg = window.getComputedStyle(document.body || document.documentElement).backgroundColor || '';
+	} catch (e) {
+		bg = '';
+	}
+
+	var match = /rgba?\(([^)]+)\)/.exec(bg);
+
+	if (match) {
+		var parts = match[1].split(',').map(function(v) { return parseFloat(v); });
+
+		if (parts.length >= 3 && (parts.length < 4 || parts[3] > 0.5)) {
+			var linear = function(c) {
+				c = c / 255;
+				return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+			};
+			var lum = 0.2126 * linear(parts[0]) + 0.7152 * linear(parts[1]) + 0.0722 * linear(parts[2]);
+
+			return lum < 0.42 ? 'dark' : 'light';
+		}
+	}
+
+	return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
 }
 
 function isWildcardHost(host) {
@@ -122,16 +160,29 @@ return view.extend({
 	coreCheckFailed: false,
 	coreTimer: null,
 	statusPollFn: null,
+	statusPollTimer: null,
 	coreSettingsPending: null,
 	statusSeq: 0,
 	coreTask: { status: 'idle', progress: 0, message: '' },
-	coreChannel: 'stable',
 	cdnMode: 'auto',
 	cdnCustom: '',
 	autostartPending: null,
 
 	load: function() {
-		return Promise.all([callGetStatus(), callGetCoreTask()]);
+		var self = this;
+
+		/* The cached release is read here as well as after a manual check: it is
+		 * the result of the last check, so a page opened later can still show the
+		 * latest stable version without hitting the network. Reading the cache is
+		 * local and silent; only the button starts a real check. */
+		return Promise.all([callGetStatus(), callGetCoreTask(), callGetCoreCheck()]).then(function(res) {
+			var cached = res[2];
+
+			if (cached && cached.tag && !cached.pending && !cached.error)
+				self.coreLatest = cached;
+
+			return res;
+		});
 	},
 
 	/* Labels stay put while an action runs: swapping "Start" for "Starting..."
@@ -233,23 +284,80 @@ return view.extend({
 		return !!(this.coreTask && this.coreTask.status === 'running');
 	},
 
+	/* Release tags look like "v1.14.7-reF1nd" or "v1.15.0-alpha.16-reF1nd". Only
+	 * the dotted numbers order them; a pre-release suffix only breaks ties, so a
+	 * beta never outranks the stable build with the same number. */
+	parseCoreVersion: function(tag) {
+		if (!tag) return null;
+		var s = String(tag).replace(/^v/i, '').replace(/-re[Ff]1nd$/i, '');
+		var pre = null;
+		var dash = s.indexOf('-');
+		if (dash >= 0) {
+			pre = s.slice(dash + 1).toLowerCase();
+			s = s.slice(0, dash);
+		}
+		var parts = s.split('.');
+		var nums = [];
+		for (var i = 0; i < parts.length; i++) {
+			if (!/^\d+$/.test(parts[i])) return null;
+			nums.push(parseInt(parts[i], 10));
+		}
+		if (!nums.length) return null;
+		return { nums: nums, pre: pre };
+	},
+
+	/* -1 when a is older than b, 0 when they are the same build, 1 when newer,
+	 * null when either tag is not numeric (a custom build, for instance). */
+	compareCoreTags: function(a, b) {
+		var va = this.parseCoreVersion(a);
+		var vb = this.parseCoreVersion(b);
+		if (!va || !vb) return null;
+		var len = Math.max(va.nums.length, vb.nums.length);
+		for (var i = 0; i < len; i++) {
+			var na = va.nums[i] || 0;
+			var nb = vb.nums[i] || 0;
+			if (na !== nb) return na < nb ? -1 : 1;
+		}
+		if (va.pre === vb.pre) return 0;
+		if (!va.pre) return 1;
+		if (!vb.pre) return -1;
+		return va.pre < vb.pre ? -1 : 1;
+	},
+
+	/* The feed only carries stable releases, so the installed build can already
+	 * be ahead of it: an older build installed from the pre-release era is newer
+	 * than the current stable tag. Comparing numbers keeps that from being
+	 * advertised as an update, which would silently move the user backwards. */
+	coreRelation: function(st) {
+		if (!st || !st.core_exists || !this.coreLatest || !this.coreLatest.tag) return 'unknown';
+		var installed = st.core_tag || st.core_version || '';
+		var cmp = this.compareCoreTags(installed, this.coreLatest.tag);
+		if (cmp === null) return installed === this.coreLatest.tag ? 'same' : 'upgrade';
+		if (cmp < 0) return 'upgrade';
+		return cmp > 0 ? 'downgrade' : 'same';
+	},
+
 	/* What the button does depends on what is already on disk: nothing installed
-	 * means a plain download, a newer tag means an update, the same tag means
+	 * means a plain download, a newer release means an update, the same tag means
 	 * the binary is downloaded again and swapped for itself. */
 	coreInstallAction: function(st) {
 		if (!st.core_exists) return 'install';
-		if (st.core_tag && this.coreLatest && this.coreLatest.tag && st.core_tag !== this.coreLatest.tag)
-			return 'update';
+		var rel = this.coreRelation(st);
+		if (rel === 'upgrade') return 'update';
+		if (rel === 'downgrade') return 'replace';
 		return 'reinstall';
 	},
 
 	coreInstallLabel: function(st) {
+		var action = this.coreInstallAction(st);
+		if (action === 'replace')
+			return _('Install %s').format(this.coreTargetTag(st) || '');
 		var labels = {
 			install: _('Install Core'),
 			update: _('Update Core'),
 			reinstall: _('Reinstall')
 		};
-		return labels[this.coreInstallAction(st)] || _('Install Core');
+		return labels[action] || _('Install Core');
 	},
 
 	setCoreBadge: function(state) {
@@ -286,17 +394,17 @@ return view.extend({
 
 		var displayTag = (release.tag || '').replace(/^v/, '');
 		els.latestValue.textContent = displayTag || '-';
-		var meta = [];
-		if (release.asset_name) meta.push(release.asset_name);
-		meta.push(release.prerelease ? _('Testing') : _('Stable'));
-		els.latestSub.textContent = meta.join(' · ');
+		els.latestSub.textContent = release.asset_name || '';
 		els.latestSub.title = els.latestSub.textContent;
 
 		if (!st.core_exists) {
 			this.setCoreBadge(null);
 			return;
 		}
-		this.setCoreBadge(st.core_tag && st.core_tag === release.tag ? 'latest' : 'update');
+		/* The stable feed is the only source, so an installed build that is already
+		 * ahead of it is neither "update available" nor "up to date": no badge. */
+		var rel = this.coreRelation(st);
+		this.setCoreBadge(rel === 'upgrade' ? 'update' : (rel === 'downgrade' ? null : 'latest'));
 	},
 
 	updateCoreCard: function(st) {
@@ -307,7 +415,7 @@ return view.extend({
 			? (st.core_version || st.core_tag || _('Installed'))
 			: _('Not Installed');
 		els.currentSub.textContent = st.core_exists
-			? ((st.arch || '-') + ' · ' + (st.core_channel === 'prerelease' ? _('Testing') : _('Stable')))
+			? (st.arch || '-')
 			: _('Core binary not installed yet');
 		els.currentSub.title = els.currentSub.textContent;
 
@@ -322,13 +430,17 @@ return view.extend({
 		els.uninstallBtn.disabled = busy;
 
 		if (!this.coreSettingsPending) {
-			var useTesting = (st.core_channel || 'stable') === 'prerelease';
-			if (els.channelToggle.checked !== useTesting) els.channelToggle.checked = useTesting;
 			var useCdn = (st.cdn_mode || 'auto') !== 'off';
 			if (els.cdnToggle.checked !== useCdn) els.cdnToggle.checked = useCdn;
-			els.channelState.textContent = useTesting ? _('Testing') : _('Stable');
 			els.cdnState.textContent = useCdn ? _('CDN Acceleration') : _('Direct');
 		}
+
+		/* Boot start lives on this card now. autostartPending holds the value
+		 * while the RPC is in flight so the switch does not flick back. */
+		var autostartOn = this.autostartPending != null ? this.autostartPending : !!st.autostart;
+		if (els.autostartToggle.checked !== autostartOn) els.autostartToggle.checked = autostartOn;
+		els.autostartToggle.disabled = this.autostartPending != null;
+		els.autostartState.textContent = autostartOn ? _('Enabled') : _('Disabled');
 
 		this.renderLatestRelease(st);
 	},
@@ -369,7 +481,7 @@ return view.extend({
 		els.latestValue = E('div', { 'class': 'wrtbox-version' }, '—');
 		els.latestSub = E('div', { 'class': 'wrtbox-kv-sub' }, _('Not checked yet'));
 		els.badge = E('span', { 'class': 'wrtbox-pill', 'hidden': true });
-		els.channelState = E('span', { 'class': 'wrtbox-kv-note' }, _('Stable'));
+		els.autostartState = E('span', { 'class': 'wrtbox-kv-note' }, _('Disabled'));
 		els.cdnState = E('span', { 'class': 'wrtbox-kv-note' }, _('CDN Acceleration'));
 
 		/* Drawn under the version it acts on, in place of the build line, so the
@@ -380,7 +492,7 @@ return view.extend({
 
 		els.checkBtn = E('button', {
 			'type': 'button', 'class': 'cbi-button cbi-button-action wrtbox-btn-check',
-			'click': function() { self.checkCoreUpdate(false, true); }
+			'click': function() { self.checkCoreUpdate(true); }
 		}, _('Check for updates'));
 
 		els.installBtn = E('button', {
@@ -397,14 +509,28 @@ return view.extend({
 			'click': function() { self.confirmUninstallCore(); }
 		}, _('Uninstall Core'));
 
-		els.channelToggle = E('input', {
-			'id': 'wrtbox-channel-toggle',
+		els.autostartToggle = E('input', {
+			'id': 'wrtbox-autostart-toggle',
 			'type': 'checkbox',
-			'checked': st.core_channel === 'prerelease' ? 'checked' : null,
+			'checked': st.autostart ? 'checked' : null,
 			'change': function(ev) {
 				var on = ev.target.checked;
-				self.coreEls.channelState.textContent = on ? _('Testing') : _('Stable');
-				self.saveCoreSettings({ channel: on ? 'prerelease' : 'stable' });
+				self.coreEls.autostartState.textContent = on ? _('Enabled') : _('Disabled');
+				self.autostartPending = on;
+				self.statusSeq++;
+				callSetAutostart(on ? '1' : '0').then(function(res) {
+					self.autostartPending = null;
+					if (!res || !res.ok) {
+						self.notify(_('Failed: %s').format((res && res.error) || 'unknown'), true);
+					}
+					self.refreshCoreCard();
+					self.refreshStatus();
+				}).catch(function(err) {
+					self.autostartPending = null;
+					self.notify(_('Failed: %s').format(err.message || String(err)), true);
+					self.refreshCoreCard();
+					self.refreshStatus();
+				});
 			}
 		});
 
@@ -442,7 +568,7 @@ return view.extend({
 			/* Switches first, versions last: the footer buttons act on the
 			 * versions, so the two rows they belong to sit right above them. */
 			E('div', { 'class': 'wrtbox-kv-list' }, [
-				makeToggleRow(_('Release Channel'), els.channelState, els.channelToggle, 'wrtbox-channel-toggle'),
+				makeToggleRow(_('Boot Start'), els.autostartState, els.autostartToggle, 'wrtbox-autostart-toggle'),
 				makeToggleRow(_('Download Acceleration'), els.cdnState, els.cdnToggle, 'wrtbox-cdn-toggle'),
 				makeRow(_('Current Version'), [els.currentValue, els.currentSub, els.activity]),
 				makeRow(_('Latest Version'), [els.latestValue, els.latestSub])
@@ -453,14 +579,13 @@ return view.extend({
 		]);
 	},
 
-	checkCoreUpdate: function(silent, force) {
+	checkCoreUpdate: function(force) {
 		var self = this;
 		if (this.coreChecking) return;
 		this.coreChecking = true;
 		this.coreCheckFailed = false;
 		this.refreshCoreCard();
 
-		var channel = this.coreChannel || 'stable';
 		var tries = 0;
 
 		var apply = function(res, err) {
@@ -484,7 +609,7 @@ return view.extend({
 		};
 
 		var poll = function() {
-			return callGetCoreCheck(channel).then(function(res) {
+			return callGetCoreCheck().then(function(res) {
 				if (res && res.pending) {
 					if (++tries > 120) throw new Error(_('Timed out'));
 					return new Promise(function(resolve) { setTimeout(resolve, 800); }).then(poll);
@@ -493,7 +618,7 @@ return view.extend({
 			});
 		};
 
-		callCheckCoreUpdate(channel, force ? '1' : '0').then(function(res) {
+		callCheckCoreUpdate(force ? '1' : '0').then(function(res) {
 			/* A warm cache answers immediately; otherwise poll the background job. */
 			if (res && res.ok && !res.pending && res.tag) return res;
 			return new Promise(function(resolve) { setTimeout(resolve, 600); }).then(poll);
@@ -506,33 +631,24 @@ return view.extend({
 
 	saveCoreSettings: function(patch) {
 		var self = this;
-		var channel = patch.channel || this.coreChannel;
 		var mode = patch.cdn_mode || this.cdnMode;
 
 		this.setCoreSettingsBusy(true);
 		this.statusSeq++;
 
-		callSaveCoreSettings(channel, mode, this.cdnCustom || '').then(function(res) {
+		callSaveCoreSettings(mode, this.cdnCustom || '').then(function(res) {
 			self.setCoreSettingsBusy(false);
 			if (!res || !res.ok) {
 				self.notify(_('Failed: %s').format((res && res.error) || 'unknown'), true);
 				self.refreshCoreCard();
 				return;
 			}
-			self.coreChannel = res.channel || channel;
 			self.cdnMode = res.cdn_mode || mode;
 			if (self.currentStatus) {
-				self.currentStatus.core_channel = self.coreChannel;
 				self.currentStatus.cdn_mode = self.cdnMode;
 			}
 			self.notify(_('Settings saved.'));
 			self.refreshCoreCard();
-			/* Channel switch invalidates the cached release; the user triggers
-			 * the next check manually with the check button. */
-			if (patch.channel) {
-				self.coreLatest = null;
-				self.coreCheckFailed = false;
-			}
 		}).catch(function(err) {
 			self.setCoreSettingsBusy(false);
 			self.notify(_('Failed: %s').format(err.message || String(err)), true);
@@ -543,14 +659,27 @@ return view.extend({
 	setCoreSettingsBusy: function(on) {
 		this.coreSettingsPending = on ? true : null;
 		if (!this.coreEls) return;
-		this.coreEls.channelToggle.disabled = !!on;
 		this.coreEls.cdnToggle.disabled = !!on;
+	},
+
+	/* ui.showModal() owns one shared dialog element and resets its class list on
+	 * every open, so the marker has to be re-applied each time. It is what keeps
+	 * the frame, the title and the dim backdrop painted by wrtbox.css instead of
+	 * inheriting whatever theme is active. */
+	showDialog: function(title, children) {
+		var dlg = ui.showModal(title, children);
+		if (dlg && dlg.classList) {
+			dlg.classList.add('wrtbox-dialog');
+			dlg.setAttribute('data-wrtbox-scheme', themeScheme());
+		}
+		return dlg;
 	},
 
 	/* A reinstall throws away a working binary to download the same version
 	 * again, so it asks first — same guard as uninstall, except the cost is a
 	 * short outage rather than a missing core. A plain first install has
-	 * nothing to overwrite and stays a single click. */
+	 * nothing to overwrite and stays a single click. Going backwards is never
+	 * a one-click action either. */
 	confirmInstallCore: function() {
 		var self = this;
 		var st = this.currentStatus || {};
@@ -560,7 +689,12 @@ return view.extend({
 			return;
 		}
 
-		if (this.coreInstallAction(st) !== 'reinstall') {
+		var action = this.coreInstallAction(st);
+		if (action === 'replace') {
+			this.confirmReplaceCore(st);
+			return;
+		}
+		if (action !== 'reinstall') {
 			this.installCore();
 			return;
 		}
@@ -575,12 +709,52 @@ return view.extend({
 			}
 		}, _('Reinstall'));
 
-		ui.showModal(_('Reinstall Core?'), [
+		this.showDialog(_('Reinstall Core?'), [
 			E('div', { 'class': 'cbi-map wrtbox-modal' }, [
 				E('p', { 'class': 'wrtbox-confirm-lead' },
 					_('The same core version is downloaded again and swapped in place. The service stops while the binary is replaced and starts again afterwards.')),
 				E('ul', { 'class': 'wrtbox-confirm-list' }, [
-					E('li', {}, _('Version to reinstall: %s').format(st.core_tag || st.core_version || '-')),
+					E('li', {}, _('Version to reinstall: %s').format(this.coreTargetTag(st) || '-')),
+					E('li', {}, _('Proxied traffic drops for a few seconds while the service restarts')),
+					E('li', {}, _('Kept: profiles, subscriptions, cache and settings')),
+					E('li', {}, _('The previous core is restored automatically if the new one fails to start'))
+				]),
+				E('div', { 'class': 'wrtbox-modal-actions' }, [
+					E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
+					confirmBtn
+				])
+			])
+		]);
+	},
+
+	coreTargetTag: function(st) {
+		return ((this.coreLatest && this.coreLatest.tag) || (st && (st.core_tag || st.core_version)) || '').replace(/^v/, '');
+	},
+
+	/* The feed is stable-only, so a binary installed back when the pre-release
+	 * channel existed can sit ahead of it. Clicking "update" there would move the
+	 * user backwards, so that path spells out the direction first. */
+	confirmReplaceCore: function(st) {
+		var self = this;
+		var target = this.coreTargetTag(st);
+
+		var confirmBtn = E('button', {
+			'type': 'button', 'class': 'cbi-button wrtbox-btn-caution',
+			'click': function() {
+				confirmBtn.disabled = true;
+				confirmBtn.textContent = _('Replacing...');
+				ui.hideModal();
+				self.installCore();
+			}
+		}, _('Replace'));
+
+		this.showDialog(_('Replace Core?'), [
+			E('div', { 'class': 'cbi-map wrtbox-modal' }, [
+				E('p', { 'class': 'wrtbox-confirm-lead' },
+					_('The installed %s is newer than the latest stable release %s. Continuing replaces it with the stable build.')
+						.format(st.core_tag || st.core_version || '-', target || '-')),
+				E('ul', { 'class': 'wrtbox-confirm-list' }, [
+					E('li', {}, _('Version to install: %s').format(target || '-')),
 					E('li', {}, _('Proxied traffic drops for a few seconds while the service restarts')),
 					E('li', {}, _('Kept: profiles, subscriptions, cache and settings')),
 					E('li', {}, _('The previous core is restored automatically if the new one fails to start'))
@@ -600,7 +774,7 @@ return view.extend({
 		this.updateCoreProgress();
 
 		var tag = (this.coreLatest && this.coreLatest.tag) ? this.coreLatest.tag : '';
-		callInstallCore(this.coreChannel || 'stable', tag).then(function(res) {
+		callInstallCore(tag).then(function(res) {
 			if (!res || !res.ok) {
 				self.coreTask = { status: 'idle', progress: 0, message: '' };
 				self.updateCoreProgress();
@@ -636,7 +810,7 @@ return view.extend({
 			}
 		}, _('Uninstall'));
 
-		ui.showModal(_('Uninstall Core?'), [
+		this.showDialog(_('Uninstall Core?'), [
 			E('div', { 'class': 'cbi-map wrtbox-modal' }, [
 				E('p', { 'class': 'wrtbox-confirm-lead' },
 					_('The core binary will be deleted and the service stopped immediately. Proxied traffic drops until the core is installed again.')),
@@ -764,31 +938,6 @@ return view.extend({
 		}, statusText);
 
 		var self = this;
-		var autostartOn = this.autostartPending != null ? this.autostartPending : !!st.autostart;
-		var autostartState = E('span', { 'class': 'wrtbox-kv-note' }, autostartOn ? _('Enabled') : _('Disabled'));
-		var autostartToggle = E('input', {
-			'id': 'wrtbox-autostart-toggle',
-			'type': 'checkbox',
-			'checked': autostartOn ? 'checked' : null,
-			'disabled': this.autostartPending != null ? '' : null,
-			'change': function(ev) {
-				var on = ev.target.checked;
-				autostartState.textContent = on ? _('Enabled') : _('Disabled');
-				self.autostartPending = on;
-				self.statusSeq++;
-				callSetAutostart(on ? '1' : '0').then(function(res) {
-					self.autostartPending = null;
-					if (!res || !res.ok) {
-						ui.addNotification(null, E('p', {}, _('Failed: %s').format((res && res.error) || 'unknown')), 'error');
-					}
-					return self.refreshStatus();
-				}).catch(function(err) {
-					self.autostartPending = null;
-					ui.addNotification(null, E('p', {}, _('Failed: %s').format(err.message || String(err))), 'error');
-					return self.refreshStatus();
-				});
-			}
-		});
 
 		var makeHead = function(title, extra) {
 			var head = E('div', { 'class': 'wrtbox-card-head' }, [E('h3', {}, title)]);
@@ -804,14 +953,6 @@ return view.extend({
 				E('div', { 'class': 'wrtbox-kv-value' }, value)
 			]);
 		};
-		/* Same row as the core card's switches: label on the left, current
-		 * state and the control at the right edge of the value column. */
-		var makeToggleRow = function(label, stateEl, input) {
-			return E('label', { 'class': 'wrtbox-kv wrtbox-kv-toggle', 'for': input.id }, [
-				E('span', { 'class': 'wrtbox-kv-label' }, label),
-				E('div', { 'class': 'wrtbox-kv-value wrtbox-kv-inline' }, [stateEl, input])
-			]);
-		};
 		/* Two short pairs share one row, so the service card keeps as many rows
 		 * as the core card and both footers stay on one line. */
 		var makeSplitRow = function(labelA, valueA, labelB, valueB) {
@@ -822,15 +963,6 @@ return view.extend({
 				E('div', { 'class': 'wrtbox-kv-value' }, valueB)
 			]);
 		};
-		var modeChips = E('div', { 'class': 'wrtbox-chips' });
-		if (modes.length) {
-			modes.forEach(function(mode) {
-				modeChips.appendChild(E('span', { 'class': 'wrtbox-chip is-mono' }, mode));
-			});
-		} else {
-			modeChips.appendChild(E('span', {}, _('None')));
-		}
-
 		/* sum.mode comes from the backend; the fallback keeps working with a
 		 * summary cached by an older build, where only the raw inbound list
 		 * exists. */
@@ -852,18 +984,90 @@ return view.extend({
 		if (sum.api_port) portParts.push('API ' + sum.api_port);
 		if (sum.clash_port) portParts.push('Clash ' + sum.clash_port);
 
+		/* The inbounds that listen on a port are what a client connects to, so
+		 * each is its own entry, labelled by what it serves rather than by how
+		 * sing-box spells it: the mixed inbound is the proxy port, the direct
+		 * one is the DNS listener dnsmasq forwards to. The interception
+		 * inbounds stay out - the runtime mode row already names them. */
+		var listeners = (sum.listeners && sum.listeners.length) ? sum.listeners : [];
+		var listenerLabels = {
+			mixed: _('Proxy Port'),
+			direct: _('DNS Port'),
+			socks: _('SOCKS Port'),
+			http: _('HTTP Port')
+		};
+		/* The proxy port is the one people copy into a client, so it leads; the
+		 * DNS listener is plumbing and comes last. Config order is otherwise
+		 * kept. */
+		var listenerRank = { mixed: 0, socks: 1, http: 2 };
+		listeners = listeners.slice().sort(function(a, b) {
+			var ra = listenerRank[a.type] != null ? listenerRank[a.type] : (a.type === 'direct' ? 3 : 2.5);
+			var rb = listenerRank[b.type] != null ? listenerRank[b.type] : (b.type === 'direct' ? 3 : 2.5);
+			return ra - rb;
+		});
+		var listenerLabel = function(ib) {
+			return listenerLabels[ib.type] || _('%s Port').format(String(ib.type || '').toUpperCase());
+		};
+		/* What the port speaks, and the sing-box name for it, live in the tooltip:
+		 * printing them beside the number needs a second line on this narrow
+		 * column, which would make that row taller than every other row. */
+		var listenerTools = {
+			mixed: 'HTTP / SOCKS',
+			socks: 'SOCKS5',
+			http: 'HTTP',
+			direct: ''
+		};
+		var listenerValue = function(ib) {
+			var note = listenerTools[ib.type] || '';
+			if (ib.network) note += (note ? ' · ' : '') + String(ib.network).toUpperCase();
+			var hint = (ib.type || '') + (note ? ' (' + note + ')' : '');
+			return E('span', { 'title': hint }, String(ib.port));
+		};
+
+		var listenerRows = [];
+		for (var li = 0; li < listeners.length; li += 2) {
+			var leftIb = listeners[li], rightIb = listeners[li + 1];
+			if (rightIb)
+				listenerRows.push(makeSplitRow(listenerLabel(leftIb), listenerValue(leftIb),
+					listenerLabel(rightIb), listenerValue(rightIb)));
+			else
+				listenerRows.push(makeRow(listenerLabel(leftIb), listenerValue(leftIb)));
+		}
+
+		/* Uptime and memory describe the same process, so they share one row.
+		 * Both come from /proc on every poll, which is what makes a restart show
+		 * up as the uptime dropping back to seconds. A clock reads faster than
+		 * prose and always keeps the seconds: "3 h 12 min" leaves out the part
+		 * that proves the row is alive. Hours keep counting past 24 rather than
+		 * adding a day unit - this value cell is 80 px wide on the split row,
+		 * and "12 天 23:59:59" wraps to a second line, which would break the row
+		 * height the whole list is aligned to. */
+		var formatUptime = function(secs) {
+			secs = Math.max(0, Math.round(secs || 0));
+			var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+			return pad(Math.floor(secs / 3600)) + ':' + pad(Math.floor(secs % 3600 / 60)) + ':' + pad(secs % 60);
+		};
+		var formatMemory = function(kb) {
+			kb = Math.max(0, Math.round(kb || 0));
+			return kb < 1024 ? kb + ' KB' : Math.round(kb / 1024) + ' MB';
+		};
+
+		var runtime = st.runtime || null;
+		var runtimeRow = (isRunning && runtime && runtime.uptime != null)
+			? makeSplitRow(_('Running Time'), formatUptime(runtime.uptime),
+				_('Memory Usage'), formatMemory(runtime.rss))
+			: makeSplitRow(_('Running Time'), '-', _('Memory Usage'), '-');
+
 		/* The configuration rows and the service controls belong together: the
 		 * rows are what the buttons act on, so they share one card instead of
 		 * two half-empty ones. */
 		var serviceState = isBusy ? 'is-busy' : (isRunning ? 'is-running' : 'is-stopped');
 		var serviceCard = makeCard(makeHead(_('Overview'), statusBadge), [
 			E('div', { 'class': 'wrtbox-kv-list' }, [
-				makeToggleRow(_('Boot Start'), autostartState, autostartToggle),
 				makeRow(_('Profile'), st.active_profile_name || _('None')),
 				makeSplitRow(_('Runtime Mode'), modeEl,
-					_('Panel Port'), portParts.length ? portParts.join(' · ') : '-'),
-				makeRow(_('Inbounds'), modeChips)
-			]),
+					_('Panel Port'), portParts.length ? portParts.join(' · ') : '-')
+			].concat(listenerRows, [runtimeRow])),
 			E('div', { 'class': 'wrtbox-card-foot is-actions-only' }, [
 				E('div', { 'class': 'wrtbox-actions' }, [
 					this.serviceBtns.start,
@@ -893,13 +1097,41 @@ return view.extend({
 		return null;
 	},
 
+	/* poll.add() runs the callback synchronously, while the node render()
+	 * returns is only inserted into the document after render() has returned.
+	 * Registering from inside render() therefore handed the first callback a
+	 * detached card, which removed itself from the poll queue - the page then
+	 * kept showing "Stopped" and "-" until a reload fetched a fresh status in
+	 * load(). Registering one task later means every poll starts on a card
+	 * that is already in the page; a card that is momentarily detached now
+	 * only skips a round, and unload() is what stops the timer. */
+	startStatusPolling: function() {
+		var self = this;
+
+		if (this.statusPollFn) return;
+
+		this.statusPollFn = function() {
+			if (!self.overviewContainerEl || !document.body.contains(self.overviewContainerEl))
+				return;
+			if (document.hidden) return;
+			return self.refreshStatus().catch(function(err) {
+				console.error('Failed to poll WRTBox status:', err);
+			});
+		};
+
+		this.statusPollTimer = window.setTimeout(function() {
+			self.statusPollTimer = null;
+			if (self.statusPollFn) poll.add(self.statusPollFn, STATUS_POLL_INTERVAL);
+		}, 0);
+	},
+
 	refreshStatus: function() {
 		var self = this;
 		var seq = this.statusSeq;
 		return callGetStatus().then(function(st) {
 			/* Drop responses that were already in flight when a setting was
-			 * saved; they carry the pre-change channel and would flip the
-			 * toggle back to its old state. */
+			 * saved; they carry the pre-change value and would flip the
+			 * switch back to its old state. */
 			if (seq !== self.statusSeq) return;
 			st = st || {};
 			var reachedState = self.serviceAction === 'stop' ? !st.running : !!st.running;
@@ -921,17 +1153,17 @@ return view.extend({
 		this.serviceBtns = {
 			start: E('button', {
 				'type': 'button',
-				'class': 'cbi-button cbi-button-positive wrtbox-btn-start',
+				'class': 'cbi-button wrtbox-btn-start',
 				'click': function() { self.handleServiceAction('start'); }
 			}, _('Start')),
 			stop: E('button', {
 				'type': 'button',
-				'class': 'cbi-button cbi-button-negative wrtbox-btn-stop',
+				'class': 'cbi-button wrtbox-btn-stop',
 				'click': function() { self.handleServiceAction('stop'); }
 			}, _('Stop')),
 			restart: E('button', {
 				'type': 'button',
-				'class': 'cbi-button cbi-button-apply wrtbox-btn-restart',
+				'class': 'cbi-button wrtbox-btn-restart',
 				'click': function() { self.handleServiceAction('restart'); }
 			}, _('Restart'))
 		};
@@ -954,7 +1186,6 @@ return view.extend({
 			}
 		}, _('Open Panel'));
 
-		this.coreChannel = st.core_channel || 'stable';
 		this.cdnMode = st.cdn_mode || 'auto';
 		this.cdnCustom = st.cdn_custom || '';
 		this.coreTask = (task && task.status && task.status !== 'idle')
@@ -967,22 +1198,18 @@ return view.extend({
 
 		if (this.coreTaskRunning()) this.startCorePolling();
 
-		this.statusPollFn = function() {
-			if (!self.overviewContainerEl || !document.body.contains(self.overviewContainerEl)) {
-				poll.remove(self.statusPollFn);
-				return;
-			}
-			if (document.hidden) return;
-			return self.refreshStatus();
-		};
-		poll.add(this.statusPollFn, 10);
+		this.startStatusPolling();
 
-		return E('div', { 'class': 'cbi-map wrtbox-overview-page' }, [
+		return E('div', { 'class': 'cbi-map wrtbox-overview-page', 'data-wrtbox-scheme': themeScheme() }, [
 			this.overviewContainerEl
 		]);
 	},
 
 	unload: function() {
+		if (this.statusPollTimer) {
+			clearTimeout(this.statusPollTimer);
+			this.statusPollTimer = null;
+		}
 		if (this.coreTimer) {
 			clearInterval(this.coreTimer);
 			this.coreTimer = null;

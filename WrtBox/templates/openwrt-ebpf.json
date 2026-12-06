@@ -1,5 +1,5 @@
 {
-  "$schema": "https://cdn.jsdmirror.com/gh/reF1nd/sing-box@reF1nd-testing/docs/schema.json",
+  "$schema": "https://cdn.jsdmirror.com/gh/reF1nd/sing-box@reF1nd-stable/docs/schema.json",
   "providers": [
     {
       "type": "remote",
@@ -11,7 +11,7 @@
         "timeout": "3s"
       },
       "url": "https://example.com/your-subscription.json",
-      "path": "/etc/sing-box/providers/sub.json",
+      "path": "/etc/wrtbox/providers/sub.json",
       "exclude": "官网|剩余|流量|套餐|免费|订阅|全球直连|到期时间|\\d+(?:\\.\\d+)?\\s*GB|Expire Date|Traffic|ExpireDate",
       "http_client": "下载",
       "update_interval": "1h"

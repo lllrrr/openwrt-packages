@@ -12,7 +12,7 @@ sing-box 图形面板 · OpenWrt 25+ · 全架构通用
 
 ## 界面
 
-![概览页](docs/images/overview.png)
+![概览页](docs/images/overview-20261206.png)
 
 ## 安装
 
@@ -28,14 +28,14 @@ apk add --allow-untrusted /tmp/luci-app-wrtbox-*.apk
 
 | 场景 | 依赖包 |
 | :--- | :--- |
-| TUN | `kmod-tun` `nftables` `ip-full` |
+| TUN | `kmod-tun` `nftables` |
 | eBPF | `kmod-veth` `kmod-sched-core` `kmod-sched` |
 | TProxy | `kmod-nft-tproxy` `kmod-nft-socket` `kmod-nft-queue` |
 | 通用 | `kmod-inet-diag` `ca-bundle` |
 
 ```sh
 apk update && apk add kmod-tun kmod-inet-diag kmod-veth kmod-sched-core \
-  kmod-sched kmod-nft-tproxy kmod-nft-socket kmod-nft-queue ip-full
+  kmod-sched kmod-nft-tproxy kmod-nft-socket kmod-nft-queue nftables
 ```
 
 `kmod-*` 须与固件内核严格一致，请用本机包管理器安装，不要跨设备拷贝。

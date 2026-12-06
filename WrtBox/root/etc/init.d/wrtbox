@@ -20,16 +20,11 @@ log_msg() {
 # The core writes its own log file (the config is pointed at CORE_LOG on every
 # activation), because at "info" level procd would push one syslog line per DNS
 # exchange, tagged as an error, and flush the ring buffer within minutes.
-# Rotation must rewrite the file in place: the core holds it open in append
-# mode, so an mv would leave it writing into an unlinked inode.
+# The rotation itself lives in rotate-log.sh so the hourly crontab entry can
+# reuse it without sourcing this script.
 rotate_core_log() {
-	mkdir -p /tmp/log
-	[ -f "$CORE_LOG" ] || return 0
-	[ "$(wc -c < "$CORE_LOG" 2>/dev/null || echo 0)" -gt 1048576 ] || return 0
-	local tmp="/tmp/.sing-box.log.tail"
-	tail -c 524288 "$CORE_LOG" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
-	cat "$tmp" > "$CORE_LOG"
-	rm -f "$tmp"
+	[ -x /usr/libexec/wrtbox/rotate-log.sh ] && /usr/libexec/wrtbox/rotate-log.sh >/dev/null 2>&1
+	return 0
 }
 
 start_service() {
@@ -102,7 +97,26 @@ stop_service() {
 	log_msg "Service stopped"
 }
 
+# Package managers inject a default_postinst() that enables and starts every
+# init script on a fresh install, overriding the uci-defaults "disable" when
+# autostart=0. rcS invokes S-links with "boot", so guard that path: with the
+# switch off, drop the leftover link and do not start. A manual
+# "/etc/init.d/wrtbox start" still takes the ordinary start path.
+boot() {
+	if [ "$(uci -q get wrtbox.main.autostart)" != "1" ]; then
+		/etc/init.d/wrtbox disable >/dev/null 2>&1 || true
+		return 0
+	fi
+	start
+}
+
+# Every `uci commit wrtbox` fires this trigger, including changes that have
+# nothing to do with the service (a panel port, a subscription URL, the boot
+# switch itself). Cycling unconditionally would start a stopped service as a
+# side effect, which is exactly what the boot switch is meant to prevent, so
+# only an already running instance is restarted.
 reload_service() {
+	ubus -S call service list '{"name":"wrtbox"}' 2>/dev/null | grep -q '"running":true' || return 0
 	stop
 	start
 }

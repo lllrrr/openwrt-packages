@@ -595,6 +595,10 @@ class Engine:
             not_ready = 0
             # Node-specific probe target wins; blank falls back to the global one.
             probe_url = (node.get("probe_url") or "").strip() or self.cfg["probe_url"]
+            # Plain-HTTP targets via a proxy only reach the local handshake at
+            # time_pretransfer; first-byte time reflects the real round trip.
+            time_field = ("time_starttransfer" if probe_url.startswith("http://")
+                          else "time_pretransfer")
             while done < self.cfg["probes"]:
                 if process.proc.poll() is not None:
                     break
@@ -605,7 +609,7 @@ class Engine:
                     "--connect-timeout", "3",
                     "--max-time", str(self.cfg["probe_timeout"]),
                     "-o", os.devnull,
-                    "-w", "%{http_code}:%{time_pretransfer}",
+                    "-w", "%{http_code}:%{" + time_field + "}",
                     probe_url,
                 ]
                 rc, out = self._curl(args, self.cfg["probe_timeout"] + 5)

@@ -1256,6 +1256,8 @@
 				node: id,
 				ip_list: worker.ip_list || '',
 				ddns_domain: worker.ddns_domain || '',
+				probe_url: worker.probe_url || '',
+				download_url: worker.download_url || '',
 			});
 		});
 		return list;
@@ -1369,6 +1371,26 @@
 			ddnsCell.appendChild(ddnsInput);
 			tr.appendChild(ddnsCell);
 
+			const probeCell = document.createElement('td');
+			const probeInput = document.createElement('input');
+			probeInput.type = 'text';
+			probeInput.value = worker.probe_url || '';
+			probeInput.placeholder = '留空 = 全局探测 URL';
+			probeInput.spellcheck = false;
+			probeInput.addEventListener('input', () => { worker.probe_url = probeInput.value.trim(); });
+			probeCell.appendChild(probeInput);
+			tr.appendChild(probeCell);
+
+			const dlCell = document.createElement('td');
+			const dlInput = document.createElement('input');
+			dlInput.type = 'text';
+			dlInput.value = worker.download_url || '';
+			dlInput.placeholder = '留空 = 全局下载 URL';
+			dlInput.spellcheck = false;
+			dlInput.addEventListener('input', () => { worker.download_url = dlInput.value.trim(); });
+			dlCell.appendChild(dlInput);
+			tr.appendChild(dlCell);
+
 			const actionCell = document.createElement('td');
 			const actions = document.createElement('div');
 			actions.className = 'row-actions';
@@ -1407,7 +1429,7 @@
 
 	function addWorker() {
 		if (!state.config.workers) state.config.workers = [];
-		state.config.workers.push({ node: '', ip_list: '', ddns_domain: '' });
+		state.config.workers.push({ node: '', ip_list: '', ddns_domain: '', probe_url: '', download_url: '' });
 		renderNodes();
 	}
 
@@ -2214,6 +2236,106 @@
 	}
 
 	// ── settings form ───────────────────────────────────────────────────
+	const URL_PRESETS = {
+		probe_url: [
+			['https://www.google.com/generate_204', 'Google'],
+			['https://www.gstatic.com/generate_204', 'Gstatic'],
+			['https://speed.cloudflare.com/__down?bytes=1', 'Cloudflare'],
+			['https://connect.rom.miui.com/generate_204', 'MIUI (CN)'],
+			['https://connectivitycheck.platform.hicloud.com/generate_204', 'HiCloud (CN)'],
+			['http://127.0.0.1:18088/204', 'LOCAL'],
+		],
+		download_url: [
+			['', 'Cloudflare 默认（按下载大小）'],
+			['https://cachefly.cachefly.net/10mb.test', 'Cachefly 10MB'],
+			['https://proof.ovh.net/files/10Mb.dat', 'OVH 10MB'],
+			['https://speed.hetzner.de/10MB.bin', 'Hetzner 10MB'],
+			['http://127.0.0.1:18088/cfdown.bin', 'LOCAL'],
+		],
+	};
+	const URL_CUSTOM = '__custom_url__';
+
+	function urlOptsKey(id) { return 'cfpick_url_opts_' + id; }
+	function urlCustomList(id) {
+		try { const v = JSON.parse(localStorage.getItem(urlOptsKey(id)) || '[]'); return Array.isArray(v) ? v : []; }
+		catch (e) { return []; }
+	}
+	function urlCustomSave(id, list) {
+		try { localStorage.setItem(urlOptsKey(id), JSON.stringify(list)); } catch (e) {}
+	}
+	function urlLabel(url) {
+		if (!url) return 'Cloudflare 默认（按下载大小）';
+		for (const id in URL_PRESETS)
+			for (const pair of URL_PRESETS[id])
+				if (pair[0] === url) return pair[1];
+		try {
+			const u = new URL(url);
+			return u.host + (u.pathname && u.pathname !== '/' ? u.pathname : '');
+		} catch (e) { return url; }
+	}
+	function urlMakeOption(value, label) {
+		const o = document.createElement('option');
+		o.value = value; o.textContent = label || value || '（空）';
+		return o;
+	}
+	function urlSelectBuild(id) {
+		const sel = $('#' + id);
+		if (!sel) return;
+		sel.replaceChildren();
+		(URL_PRESETS[id] || []).forEach(([v, l]) => sel.appendChild(urlMakeOption(v, l)));
+		const presetVals = (URL_PRESETS[id] || []).map((x) => x[0]);
+		urlCustomList(id).forEach((v) => { if (presetVals.indexOf(v) < 0) sel.appendChild(urlMakeOption(v, urlLabel(v))); });
+		const c = document.createElement('option');
+		c.value = URL_CUSTOM; c.textContent = '自定义…';
+		sel.appendChild(c);
+		sel.addEventListener('change', () => urlSelectChanged(id));
+		const custom = $('#' + id + '_custom');
+		if (custom)
+			custom.addEventListener('keydown', (e) => {
+				if (e.key === 'Enter') { e.preventDefault(); urlSelectCommit(id); }
+			});
+	}
+	function urlSelectChanged(id) {
+		const sel = $('#' + id); const custom = $('#' + id + '_custom');
+		if (!sel || !custom) return;
+		const on = sel.value === URL_CUSTOM;
+		custom.classList.toggle('hidden', !on);
+		if (on) { custom.value = ''; custom.focus(); }
+	}
+	function urlSelectCommit(id) {
+		const sel = $('#' + id); const custom = $('#' + id + '_custom');
+		if (!sel || !custom) return;
+		const v = (custom.value || '').trim();
+		if (!v || v === URL_CUSTOM) return;
+		const list = urlCustomList(id);
+		if (list.indexOf(v) < 0) { list.push(v); urlCustomSave(id, list); }
+		let exists = false;
+		for (const o of sel.options) if (o.value === v) { exists = true; break; }
+		if (!exists) sel.insertBefore(urlMakeOption(v, urlLabel(v)), sel.lastElementChild);
+		sel.value = v;
+		custom.classList.add('hidden'); custom.value = '';
+		toast('已保存为复用项');
+	}
+	function urlSelectSet(id, value) {
+		const sel = $('#' + id);
+		if (!sel) return;
+		value = value || '';
+		if (id === 'download_url' && /^https:\/\/speed\.cloudflare\.com\/__down/.test(value))
+			value = '';
+		let exists = false;
+		for (const o of sel.options) if (o.value === value) { exists = true; break; }
+		if (!exists && value !== '' && value !== URL_CUSTOM)
+			sel.insertBefore(urlMakeOption(value, urlLabel(value)), sel.lastElementChild);
+		sel.value = value;
+		urlSelectChanged(id);
+	}
+	function urlSelectValue(id) {
+		const sel = $('#' + id); const custom = $('#' + id + '_custom');
+		if (!sel) return '';
+		if (sel.value === URL_CUSTOM) return custom ? (custom.value || '').trim() : '';
+		return sel.value || '';
+	}
+
 	function fillSettings(cfg) {
 		const g = (cfg && cfg.global) || {};
 		const set = (id, value) => { const node = $('#' + id); if (node) node.value = value == null ? '' : value; };
@@ -2231,10 +2353,11 @@
 		set('probe_timeout', g.node_test_timeout);
 		set('probes', g.node_test_probes);
 		set('max_workers', g.node_test_threads);
-		set('probe_url', g.node_test_url);
+		urlSelectSet('probe_url', g.node_test_url);
 		check('download_enabled', g.download_test_enabled);
 		set('download_count', g.download_test_count);
 		set('download_size', g.download_test_size);
+		urlSelectSet('download_url', g.download_test_url);
 		set('download_time', g.download_test_time);
 		check('iterate_enabled', g.iterate_enabled);
 		set('iterate_minutes', g.iterate_minutes);
@@ -2252,6 +2375,7 @@
 		check('ddns_proxied', g.ddns_proxied);
 		set('web_listen', g.web_bind || '0.0.0.0');
 		set('web_port', g.web_port || '17544');
+		check('web_auth_enabled', g.web_auth_enabled !== '0');
 		updateFieldVisibility();
 		// The add form starts with no selection (= all workers) after a reload.
 		mountNodePicker('cron-add-nodes', []);
@@ -2305,7 +2429,7 @@
 				tl: integer('latency_max', 0, 0, 60000),
 				tll: integer('latency_min', 40, 0, 60000),
 				tlr: number('loss_max', 0.2, 0, 1),
-				node_test_url: text('probe_url'),
+				node_test_url: urlSelectValue('probe_url'),
 				node_test_count: integer('test_count', 30, 1, 100000),
 				node_test_timeout: integer('probe_timeout', 5, 1, 120),
 				node_test_probes: integer('probes', 3, 1, 5),
@@ -2313,6 +2437,7 @@
 				download_test_enabled: check('download_enabled'),
 				download_test_count: integer('download_count', 5, 1, 10),
 				download_test_size: integer('download_size', 999999, 16384, 999999),
+				download_test_url: urlSelectValue('download_url'),
 				download_test_time: integer('download_time', 10, 1, 60),
 				iterate_enabled: check('iterate_enabled'),
 				iterate_minutes: integer('iterate_minutes', 30, 1, 10080),
@@ -2335,6 +2460,7 @@
 				node_test_node: text('cfg-test-node'),
 				web_bind: text('web_listen') || '0.0.0.0',
 				web_port: integer('web_port', 17544, 1, 65535),
+				web_auth_enabled: check('web_auth_enabled'),
 			},
 			ip_lists: ((state.config && state.config.ip_lists) || []).slice(0, 5).map((item) => ({
 				enabled: !!item.enabled,
@@ -2349,6 +2475,8 @@
 					node: String(item.node).trim(),
 					ip_list: item.ip_list || '',
 					ddns_domain: String(item.ddns_domain || '').trim(),
+					probe_url: String(item.probe_url || '').trim(),
+					download_url: String(item.download_url || '').trim(),
 				})),
 			servers: collectServers(),
 		};
@@ -3377,6 +3505,8 @@
 
 	async function init() {
 		bindEvents();
+		urlSelectBuild('probe_url');
+		urlSelectBuild('download_url');
 		try {
 			const hello = await request('hello');
 			if (hello && hello.authenticated) {

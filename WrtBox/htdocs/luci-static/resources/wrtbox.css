@@ -1,34 +1,334 @@
 /*
- * WrtBox UI theme — card dashboard layout inspired by Clashoo.
- * Azure accent, quiet hairline borders, 12px cards, pill/chip status marks.
- * Surfaces and borders are derived from the theme text color so the same
- * stylesheet works on dark and light LuCI themes.
+ * WrtBox UI theme — a self-contained dashboard in Argon's palette.
+ *
+ * Two things are separated here. The *look* is fixed: every colour is spelled
+ * out below, so a theme cannot repaint the cards, buttons or dialogs. The
+ * *mode* is not fixed: the page paints light or dark depending on what the
+ * shell around it actually is, because a light panel inside a dark LuCI is just
+ * as wrong as a dark one inside a light LuCI.
+ *
+ * Palette source is Argon, values copied rather than inherited:
+ *   light — page #f4f5f7 (--background-color), card #fff, ink #32325d
+ *           (--gray-dark), primary #5e72e4 (--primary, darkened one step to
+ *           #4f60d8 so 13px white labels on it clear AA), muted #8898aa
+ *           (--gray, darkened to #646f7c for the same reason).
+ *   dark  — page #1e1e1e, card/section #252526, ink #cccccc (all from Argon's
+ *           dark.css), accent #483d8b (--dark-primary), muted #9aa0a8.
+ *
+ * Sizes stay pixels rather than rem on purpose, because themes like to change
+ * the root font size and a rem-based layout would silently follow them.
  */
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) {
-	--wrtbox-accent: #3d9ce0;
-	--wrtbox-accent-solid: #2f8bd0;
-	--wrtbox-accent-soft: rgba(61, 156, 224, 0.13);
-	--wrtbox-success: #34b26b;
-	--wrtbox-warning: #dfa23f;
-	--wrtbox-danger: #e26262;
-	--wrtbox-muted: rgba(138, 146, 158, 0.95);
-	--wrtbox-line: rgba(127, 127, 127, 0.26);
-	--wrtbox-line-soft: rgba(127, 127, 127, 0.15);
-	--wrtbox-surface: rgba(127, 127, 127, 0.07);
-	--wrtbox-surface-strong: rgba(127, 127, 127, 0.12);
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) {
+	/* Light is the default: most LuCI themes are light, and it is also the right
+	 * answer when the OS is dark but the shell is not. The dialog is in this
+	 * selector, its .wrtbox-modal wrapper deliberately is not — the wrapper sits
+	 * inside the dialog, and re-declaring tokens there would reset a dark dialog
+	 * back to the light defaults. Inheritance does the right thing instead. */
+	--wrtbox-bg: #f4f5f7;
+	--wrtbox-surface: #ffffff;
+	--wrtbox-surface-strong: #eef1f6;
+	--wrtbox-text: #32325d;
+	--wrtbox-muted: #646f7c;
+	--wrtbox-line: #dee2e6;
+	--wrtbox-line-soft: #e9ecef;
+	--wrtbox-accent: #4f60d8;
+	--wrtbox-accent-solid: #4f60d8;
+	--wrtbox-accent-solid-hover: #4254c8;
+	--wrtbox-accent-soft: rgba(79, 96, 216, 0.10);
+	--wrtbox-focus: rgba(79, 96, 216, 0.30);
+	--wrtbox-success: #14764d;
+	--wrtbox-warning: #a26a12;
+	--wrtbox-danger: #d0243f;
+	--wrtbox-btn-neutral: #6b7684;
+	--wrtbox-btn-neutral-hover: #5b6672;
+	--wrtbox-btn-neutral-ink: #ffffff;
+	--wrtbox-btn-success: #157f52;
+	--wrtbox-btn-success-hover: #137349;
+	--wrtbox-btn-danger: #d0243f;
+	--wrtbox-btn-danger-hover: #b41c34;
+	--wrtbox-btn-warning: #e8b016;
+	--wrtbox-btn-warning-hover: #cf9c0f;
+	--wrtbox-btn-warning-ink: #241a05;
+	--wrtbox-btn-caution: #dfa23f;
+	--wrtbox-btn-muted: #98a5b2;
+	--wrtbox-on-solid: #ffffff;
+	--wrtbox-dialog-shadow: 0 18px 48px rgba(50, 50, 93, 0.18);
+	--wrtbox-ring: rgba(255, 255, 255, 0.55);
 	--wrtbox-radius: 12px;
 	--wrtbox-radius-sm: 8px;
+	--wrtbox-font: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+	--wrtbox-font-mono: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace;
+
+	box-sizing: border-box;
+	color: var(--wrtbox-text);
+	font-family: var(--wrtbox-font);
+	font-size: 14px;
+	font-style: normal;
+	font-weight: 400;
+	line-height: 1.5;
+	letter-spacing: normal;
+	text-align: left;
+	text-transform: none;
+	word-spacing: normal;
+	color-scheme: light;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
 }
 
-@supports (color: color-mix(in srgb, red 50%, blue)) {
-	:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) {
-		--wrtbox-muted: color-mix(in srgb, currentColor 58%, transparent);
-		--wrtbox-line: color-mix(in srgb, currentColor 16%, transparent);
-		--wrtbox-line-soft: color-mix(in srgb, currentColor 9%, transparent);
-		--wrtbox-surface: color-mix(in srgb, currentColor 4%, transparent);
-		--wrtbox-surface-strong: color-mix(in srgb, currentColor 7%, transparent);
+/* Dark, part one: the shell asks for it through the media query, which is
+ * exactly how Argon's own "auto" mode works. The :not() guard lets the explicit
+ * marker below win when a theme forces light while the OS prefers dark. */
+@media (prefers-color-scheme: dark) {
+	:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog):not([data-wrtbox-scheme='light']) {
+		--wrtbox-bg: #1e1e1e;
+		--wrtbox-surface: #252526;
+		--wrtbox-surface-strong: #2f2f31;
+		--wrtbox-text: #cccccc;
+		--wrtbox-muted: #9aa0a8;
+		--wrtbox-line: #3a3a3c;
+		--wrtbox-line-soft: #2f2f31;
+		--wrtbox-accent: #9c93e0;
+		--wrtbox-accent-solid: #483d8b;
+		--wrtbox-accent-solid-hover: #574ba6;
+		--wrtbox-accent-soft: rgba(123, 110, 205, 0.18);
+		--wrtbox-focus: rgba(123, 110, 205, 0.42);
+		--wrtbox-success: #2dce89;
+		--wrtbox-warning: #e0a54a;
+		--wrtbox-danger: #ff6b81;
+		--wrtbox-btn-neutral: #3a3a3c;
+		--wrtbox-btn-neutral-hover: #47474a;
+		--wrtbox-btn-neutral-ink: #e6e6e6;
+		--wrtbox-dialog-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+		--wrtbox-ring: rgba(255, 255, 255, 0.42);
+		color-scheme: dark;
 	}
+}
+
+/* Dark, part two: the views stamp the measured mode on the page root and on the
+ * dialog, so a theme that forces dark (Argon `mode=dark`, its own toggle) is
+ * matched even when the OS still reports light. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog)[data-wrtbox-scheme='dark'] {
+	--wrtbox-bg: #1e1e1e;
+	--wrtbox-surface: #252526;
+	--wrtbox-surface-strong: #2f2f31;
+	--wrtbox-text: #cccccc;
+	--wrtbox-muted: #9aa0a8;
+	--wrtbox-line: #3a3a3c;
+	--wrtbox-line-soft: #2f2f31;
+	--wrtbox-accent: #9c93e0;
+	--wrtbox-accent-solid: #483d8b;
+	--wrtbox-accent-solid-hover: #574ba6;
+	--wrtbox-accent-soft: rgba(123, 110, 205, 0.18);
+	--wrtbox-focus: rgba(123, 110, 205, 0.42);
+	--wrtbox-success: #2dce89;
+	--wrtbox-warning: #e0a54a;
+	--wrtbox-danger: #ff6b81;
+	--wrtbox-btn-neutral: #3a3a3c;
+	--wrtbox-btn-neutral-hover: #47474a;
+	--wrtbox-btn-neutral-ink: #e6e6e6;
+	--wrtbox-dialog-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+	--wrtbox-ring: rgba(255, 255, 255, 0.42);
+	color-scheme: dark;
+}
+
+/* Themes ship their own box model; keep ours authoritative inside the scope. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) *,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) *::before,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) *::after {
+	box-sizing: border-box;
+}
+
+/* The plugin sits on its own painted panel, so the theme never shows through
+ * the gaps between cards — in light mode that panel is Argon's #f4f5f7 rather
+ * than the theme's own page colour. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) {
+	margin: 0;
+	padding: 14px;
+	border-radius: var(--wrtbox-radius);
+	background: var(--wrtbox-bg);
+}
+
+/* ---------- Elements the themes are fond of restyling ---------- */
+
+/* Anything below that a theme also styles is answered here with the same
+ * element-plus-scope weight, so our values win without id-level specificity. */
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(h1, h2, h4, h5, h6) {
+	margin: 0 0 10px;
+	color: var(--wrtbox-text);
+	font-family: var(--wrtbox-font);
+	font-size: 15px;
+	font-style: normal;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(p, dl, ul, ol) {
+	margin: 0 0 8px;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(ul, ol) {
+	padding-left: 18px;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) li {
+	margin: 2px 0;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(strong, b) {
+	font-weight: 600;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) a {
+	color: var(--wrtbox-accent);
+	text-decoration: none;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) a:hover {
+	text-decoration: underline;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(code, kbd, samp, pre) {
+	font-family: var(--wrtbox-font-mono);
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) code {
+	padding: 1px 5px;
+	border: 1px solid var(--wrtbox-line-soft);
+	border-radius: 4px;
+	background: var(--wrtbox-surface-strong);
+	font-size: 12.5px;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) pre {
+	overflow: auto;
+	padding: 10px 12px;
+	border: 1px solid var(--wrtbox-line-soft);
+	border-radius: var(--wrtbox-radius-sm);
+	background: var(--wrtbox-surface-strong);
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) hr {
+	height: 0;
+	margin: 12px 0;
+	border: 0;
+	border-top: 1px solid var(--wrtbox-line-soft);
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) img {
+	max-width: 100%;
+	height: auto;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) label {
+	font-weight: 400;
+}
+
+/* Native controls: themes give text fields their own border, radius, inner
+ * shadow and focus glow, which is exactly what made the pages look different
+ * from one theme to the next. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input:not([type='checkbox']):not([type='range']):not([type='file']):not([type='color']),
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) textarea {
+	max-width: 100%;
+	padding: 7px 10px;
+	border: 1px solid var(--wrtbox-line);
+	border-radius: var(--wrtbox-radius-sm);
+	background: var(--wrtbox-surface-strong);
+	background-image: none;
+	color: var(--wrtbox-text);
+	-webkit-appearance: none;
+	appearance: none;
+	box-shadow: none;
+	font-family: var(--wrtbox-font);
+	font-size: 13.5px;
+	line-height: 1.4;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) select {
+	max-width: 100%;
+	padding: 7px 10px;
+	border: 1px solid var(--wrtbox-line);
+	border-radius: var(--wrtbox-radius-sm);
+	background: var(--wrtbox-surface-strong);
+	background-image: none;
+	color: var(--wrtbox-text);
+	box-shadow: none;
+	font-family: var(--wrtbox-font);
+	font-size: 13.5px;
+	line-height: 1.4;
+}
+
+/* Checkboxes: themes build them out of ::before/::after tiles, and once this
+ * page paints its own dark box those pseudo-elements show through as a white
+ * tile with a foreign grey tick. The box is drawn on the input itself and the
+ * tick is an inline SVG, so nothing is left for the theme to fill in. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox'] {
+	position: relative;
+	display: inline-block;
+	flex: 0 0 auto;
+	box-sizing: border-box;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--wrtbox-line);
+	border-radius: 4px;
+	background: var(--wrtbox-surface-strong);
+	background-repeat: no-repeat;
+	background-position: center;
+	background-size: 12px 12px;
+	-webkit-appearance: none;
+	appearance: none;
+	box-shadow: none;
+	cursor: pointer;
+	transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']::before,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']::after {
+	content: none;
+	background: none;
+	border: 0;
+	box-shadow: none;
+	-webkit-mask: none;
+	mask: none;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']:checked {
+	border-color: var(--wrtbox-accent-solid);
+	background-color: var(--wrtbox-accent-solid);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.2 8.6 6.3 11.7 12.8 4.6' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']:disabled {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) option {
+	background: var(--wrtbox-surface);
+	color: var(--wrtbox-text);
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) ::placeholder {
+	color: var(--wrtbox-muted);
+	opacity: 1;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(input, select, textarea):focus {
+	border-color: var(--wrtbox-accent);
+	outline: 2px solid var(--wrtbox-focus);
+	outline-offset: 0;
+	box-shadow: none;
+}
+
+/* The last column holds right-aligned actions, so its caption lines up with
+ * them instead of floating at the left edge of a wide empty cell. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table thead th:last-child {
+	text-align: right;
 }
 
 /* ---------- Page scaffolding ---------- */
@@ -36,16 +336,16 @@
 .wrtbox-page-head {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.75rem;
+	gap: 12px;
 	align-items: center;
 	justify-content: flex-end;
-	margin-bottom: 0.75rem;
+	margin-bottom: 12px;
 }
 
 .wrtbox-toolbar {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.5rem;
+	gap: 8px;
 	align-items: center;
 }
 
@@ -54,9 +354,9 @@
 .wrtbox-card {
 	display: flex;
 	flex-direction: column;
-	gap: 0.8rem;
+	gap: 13px;
 	min-width: 0;
-	padding: 1rem 1.1rem;
+	padding: 16px 17.5px;
 	border: 1px solid var(--wrtbox-line-soft);
 	border-radius: var(--wrtbox-radius);
 	background: var(--wrtbox-surface);
@@ -67,8 +367,8 @@
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 0.6rem;
-	min-height: 1.7rem;
+	gap: 9.5px;
+	min-height: 27px;
 }
 
 .wrtbox-card-head h3,
@@ -85,9 +385,14 @@
 	padding: 0;
 	border: 0;
 	background: none;
-	font-size: 0.93rem;
+	/* Themes also give headings their own ink, which disappears on a dark card. */
+	color: var(--wrtbox-text);
+	font-family: var(--wrtbox-font);
+	font-size: 15px;
 	font-weight: 600;
 	line-height: 1.4;
+	letter-spacing: normal;
+	text-transform: none;
 }
 
 .wrtbox-card-head h3::before,
@@ -97,22 +402,23 @@
 	flex: 0 0 auto;
 	width: 3px;
 	height: 0.9em;
-	margin-right: 0.55rem;
+	margin-right: 9px;
 	border-radius: 2px;
 	background: var(--wrtbox-accent);
 }
 
 /* Left: service status + configuration. Right: core. Equal columns and equal
- * heights, so the two cards read as one row rather than two loose boxes. */
+ * heights, so the two cards read as one row rather than two loose boxes.
+ *
+ * The column floor is what keeps the rows even: a card narrower than this
+ * cannot hold a split row's two label/value pairs on one line, the values
+ * wrap, and that row grows taller than its neighbours. auto-fit drops to a
+ * single column as soon as two cards no longer fit at that width. */
 .wrtbox-dash {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 1rem;
+	grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr));
+	gap: 16px;
 	align-items: stretch;
-}
-
-.wrtbox-dash .wrtbox-card-wide {
-	grid-column: 1 / -1;
 }
 
 /* ---------- Status marks, chips and pills ---------- */
@@ -121,18 +427,18 @@
 	display: inline-flex;
 	flex: 0 0 auto;
 	align-items: center;
-	gap: 0.4rem;
-	padding: 0.14rem 0.55rem 0.14rem 0.5rem;
+	gap: 6.5px;
+	padding: 2px 9px 2px 8px;
 	border: 1px solid var(--wrtbox-line-soft);
 	border-radius: 999px;
 	background: var(--wrtbox-surface-strong);
-	font-size: 0.78rem;
+	font-size: 12.5px;
 	font-weight: 600;
 	line-height: 1.5;
 	white-space: nowrap;
 }
 
-/* A tint of the state colour itself: green pill running, grey pill stopped,
+/* A tint of the state colour itself: green pill running, red pill stopped,
  * blue pill while switching. */
 @supports (color: color-mix(in srgb, red 50%, blue)) {
 	.wrtbox-status-badge {
@@ -144,8 +450,8 @@
 .wrtbox-status-badge::before {
 	content: '';
 	flex: 0 0 auto;
-	width: 0.45rem;
-	height: 0.45rem;
+	width: 7px;
+	height: 7px;
 	border-radius: 50%;
 	background: currentColor;
 	box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
@@ -156,8 +462,10 @@
 	color: color-mix(in srgb, var(--wrtbox-success) 82%, currentColor);
 }
 
+/* Stopped is a fault state, not a neutral one: proxying is down and traffic is
+ * leaking or dead. Red reads at a glance from across the page. */
 .wrtbox-status-stopped {
-	color: var(--wrtbox-muted);
+	color: var(--wrtbox-danger);
 }
 
 .wrtbox-status-busy {
@@ -168,94 +476,45 @@
 	background: currentColor;
 }
 
-.wrtbox-chips {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.4rem;
-	align-items: center;
-}
-
-.wrtbox-chip {
-	display: inline-flex;
-	align-items: center;
-	max-width: 100%;
-	padding: 0.16rem 0.6rem;
-	border: 1px solid var(--wrtbox-line-soft);
-	border-radius: 999px;
-	background: var(--wrtbox-surface-strong);
-	color: var(--wrtbox-muted);
-	font-size: 0.78rem;
-	line-height: 1.5;
-	word-break: break-word;
-}
-
-.wrtbox-chip.is-mono {
-	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.76rem;
-	color: inherit;
-}
-
 /* The service card borrows the colour of its own state as a wash along the top
- * edge, so the page is not a wall of identical grey rectangles. */
+ * edge, so the page is not a wall of identical grey rectangles. Tints are mixed
+ * from the state token, which is why they stay right in both modes. */
 .wrtbox-card-service.is-running {
-	border-color: rgba(52, 178, 107, 0.26);
-	background-image: linear-gradient(180deg, rgba(52, 178, 107, 0.05), rgba(52, 178, 107, 0) 34%);
+	border-color: color-mix(in srgb, var(--wrtbox-success) 38%, transparent);
+	background-image: linear-gradient(180deg, color-mix(in srgb, var(--wrtbox-success) 7%, transparent), transparent 34%);
 }
 
 .wrtbox-card-service.is-busy {
-	border-color: rgba(61, 156, 224, 0.28);
-	background-image: linear-gradient(180deg, rgba(61, 156, 224, 0.06), rgba(61, 156, 224, 0) 34%);
+	border-color: color-mix(in srgb, var(--wrtbox-accent) 40%, transparent);
+	background-image: linear-gradient(180deg, color-mix(in srgb, var(--wrtbox-accent) 8%, transparent), transparent 34%);
 }
 
 .wrtbox-card-service.is-stopped {
-	background-image: linear-gradient(180deg, rgba(127, 127, 127, 0.04), rgba(127, 127, 127, 0) 34%);
-}
-
-.wrtbox-checkbox {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.4rem;
-	color: var(--wrtbox-muted);
-	font-size: 0.8rem;
-	cursor: pointer;
-	user-select: none;
-}
-
-.wrtbox-checkbox input[type='checkbox'] {
-	flex: 0 0 auto;
-	width: 0.95rem;
-	height: 0.95rem;
-	margin: 0;
-	accent-color: var(--wrtbox-accent-solid);
-	cursor: pointer;
-}
-
-.wrtbox-checkbox input[type='checkbox']:disabled {
-	cursor: not-allowed;
-	opacity: 0.55;
+	border-color: color-mix(in srgb, var(--wrtbox-danger) 38%, transparent);
+	background-image: linear-gradient(180deg, color-mix(in srgb, var(--wrtbox-danger) 7%, transparent), transparent 34%);
 }
 
 .wrtbox-pill {
 	display: inline-flex;
 	align-items: center;
-	padding: 0.1rem 0.55rem;
+	padding: 1.5px 9px;
 	border: 1px solid var(--wrtbox-line);
 	border-radius: 999px;
 	color: var(--wrtbox-muted);
-	font-size: 0.75rem;
+	font-size: 12px;
 	font-weight: 600;
 	line-height: 1.6;
 }
 
 .wrtbox-pill.is-active {
-	border-color: rgba(61, 156, 224, 0.55);
+	border-color: color-mix(in srgb, var(--wrtbox-accent) 55%, transparent);
 	background: var(--wrtbox-accent-soft);
 	color: var(--wrtbox-accent);
 }
 
 .wrtbox-pill.is-warning {
-	border-color: rgba(223, 162, 63, 0.5);
-	background: rgba(223, 162, 63, 0.12);
+	border-color: color-mix(in srgb, var(--wrtbox-warning) 45%, transparent);
+	background: color-mix(in srgb, var(--wrtbox-warning) 12%, transparent);
 	color: var(--wrtbox-warning);
 }
 
@@ -267,23 +526,26 @@
  * floor; shorter rows centre themselves inside it. */
 .wrtbox-kv {
 	display: grid;
-	grid-template-columns: minmax(5.5rem, 7.5rem) minmax(0, 1fr);
-	gap: 0.3rem 0.9rem;
-	align-items: baseline;
+	grid-template-columns: 92px minmax(0, 1fr);
+	gap: 5px 14.5px;
+	align-items: center;
 	align-content: center;
 	box-sizing: border-box;
-	min-height: 3.9rem;
-	padding: 0.6rem 0;
+	flex: 0 0 auto;
+	min-height: 62.5px;
+	padding: 9.5px 0;
 }
 
-/* Fills the height the neighbouring card dictates, spreading the rows instead
- * of parking the slack in one band above the footer. */
+/* Rows keep their own height instead of being spread over the card, and the
+ * list does not grow: the card next door may be taller, and any slack the
+ * list swallowed would sit under the last row, where there is no hairline to
+ * end it. The footer takes that slack instead. */
 .wrtbox-kv-list {
 	display: flex;
-	flex: 1 1 auto;
+	flex: 0 0 auto;
 	flex-direction: column;
-	justify-content: space-between;
-	margin-top: -0.3rem;
+	justify-content: flex-start;
+	margin-top: -5px;
 }
 
 .wrtbox-kv + .wrtbox-kv {
@@ -292,26 +554,21 @@
 
 .wrtbox-kv-label {
 	color: var(--wrtbox-muted);
-	font-size: 0.8rem;
+	font-size: 13px;
 }
 
 .wrtbox-kv-value {
 	min-width: 0;
-	font-size: 0.9rem;
+	font-size: 14.5px;
 	line-height: 1.55;
 	word-break: break-word;
-}
-
-.wrtbox-mono {
-	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.82rem;
 }
 
 /* Interception mode is the one value meant to be read at a glance, so it gets
  * weight and a monospace face rather than another pale chip. */
 .wrtbox-mode {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.9rem;
+	font-size: 14.5px;
 	font-weight: 600;
 	letter-spacing: 0.01em;
 }
@@ -328,21 +585,21 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.35rem;
+	gap: 5.5px;
 	box-sizing: border-box;
-	min-height: 2.05rem;
+	min-height: 33px;
 	margin: 0;
-	padding: 0.42rem 0.9rem;
-	border: 1px solid #5a6c7f !important;
+	padding: 6.5px 14.5px;
+	border: 1px solid var(--wrtbox-btn-neutral) !important;
 	border-radius: var(--wrtbox-radius-sm);
-	background: #5a6c7f !important;
+	background: var(--wrtbox-btn-neutral) !important;
 	background-image: none;
-	color: #fff !important;
+	color: var(--wrtbox-btn-neutral-ink) !important;
 	-webkit-appearance: none;
 	appearance: none;
 	cursor: pointer;
 	font-family: inherit;
-	font-size: 0.85rem;
+	font-size: 13.5px;
 	font-weight: 500;
 	line-height: 1.35;
 	text-decoration: none !important;
@@ -353,57 +610,57 @@
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button:hover {
-	border-color: #4c5d6f !important;
-	background: #4c5d6f !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-neutral-hover) !important;
+	background: var(--wrtbox-btn-neutral-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-positive {
-	border-color: #2f8bd0 !important;
-	background: #2f8bd0 !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid) !important;
+	background: var(--wrtbox-accent-solid) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-positive:hover {
-	border-color: #2a7cba !important;
-	background: #2a7cba !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid-hover) !important;
+	background: var(--wrtbox-accent-solid-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-negative {
-	border-color: #d64b4b !important;
-	background: #d64b4b !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-danger) !important;
+	background: var(--wrtbox-btn-danger) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-negative:hover {
-	border-color: #bd3f3f !important;
-	background: #bd3f3f !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-danger-hover) !important;
+	background: var(--wrtbox-btn-danger-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-apply {
-	border-color: #2f8bd0 !important;
-	background: #2f8bd0 !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid) !important;
+	background: var(--wrtbox-accent-solid) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-apply:hover {
-	border-color: #2a7cba !important;
-	background: #2a7cba !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid-hover) !important;
+	background: var(--wrtbox-accent-solid-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-action {
-	border-color: #2f8bd0 !important;
-	background: #2f8bd0 !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid) !important;
+	background: var(--wrtbox-accent-solid) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-action:hover {
-	border-color: #2a7cba !important;
-	background: #2a7cba !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid-hover) !important;
+	background: var(--wrtbox-accent-solid-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 /* Fixed action colours. Themes hard-code their own palette for the cbi-button
@@ -411,64 +668,72 @@
  * semantic classes match that weight: green = start, red = stop / destructive,
  * amber = restart / caution, blue = open panel, slate = refresh/query. */
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel {
-	border-color: #2f8bd0 !important;
-	background: #2f8bd0 !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid) !important;
+	background: var(--wrtbox-accent-solid) !important;
+	color: var(--wrtbox-on-solid) !important;
 	text-decoration: none !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel:hover {
-	border-color: #2a7cba !important;
-	background: #2a7cba !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-accent-solid-hover) !important;
+	background: var(--wrtbox-accent-solid-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-check {
-	border-color: #5a6c7f !important;
-	background: #5a6c7f !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-neutral) !important;
+	background: var(--wrtbox-btn-neutral) !important;
+	color: var(--wrtbox-btn-neutral-ink) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-check:hover {
-	border-color: #4c5d6f !important;
-	background: #4c5d6f !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-neutral-hover) !important;
+	background: var(--wrtbox-btn-neutral-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-start {
-	border-color: #2f9e5f !important;
-	background: #2f9e5f !important;
-	color: #fff !important;
+/* Doubling the class raises specificity above the theme's own pinned
+ * cbi-button rules without depending on any of their modifiers. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-start.wrtbox-btn-start {
+	border-color: var(--wrtbox-btn-success) !important;
+	background: var(--wrtbox-btn-success) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-start:hover {
-	border-color: #288a51 !important;
-	background: #288a51 !important;
-	color: #fff !important;
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-start.wrtbox-btn-start:hover {
+	border-color: var(--wrtbox-btn-success-hover) !important;
+	background: var(--wrtbox-btn-success-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-stop {
-	border-color: #d64b4b !important;
-	background: #d64b4b !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-danger) !important;
+	background: var(--wrtbox-btn-danger) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-stop:hover {
-	border-color: #bd3f3f !important;
-	background: #bd3f3f !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-danger-hover) !important;
+	background: var(--wrtbox-btn-danger-hover) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(.wrtbox-btn-restart, .wrtbox-btn-caution) {
-	border-color: #dfa23f !important;
-	background: #dfa23f !important;
-	color: #241a05 !important;
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-restart.wrtbox-btn-restart {
+	border-color: var(--wrtbox-btn-warning) !important;
+	background: var(--wrtbox-btn-warning) !important;
+	color: var(--wrtbox-btn-warning-ink) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(.wrtbox-btn-restart, .wrtbox-btn-caution):hover {
-	border-color: #cf9130 !important;
-	background: #cf9130 !important;
-	color: #241a05 !important;
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-restart.wrtbox-btn-restart:hover {
+	border-color: var(--wrtbox-btn-warning-hover) !important;
+	background: var(--wrtbox-btn-warning-hover) !important;
+	color: var(--wrtbox-btn-warning-ink) !important;
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-caution {
+	border-color: var(--wrtbox-btn-caution) !important;
+	background: var(--wrtbox-btn-caution) !important;
+	color: var(--wrtbox-btn-warning-ink) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button:disabled,
@@ -481,22 +746,22 @@
  * fading the whole control into the page background. */
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel:disabled,
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel[disabled] {
-	border-color: #98a5b2 !important;
-	background: #98a5b2 !important;
-	color: #fff !important;
+	border-color: var(--wrtbox-btn-muted) !important;
+	background: var(--wrtbox-btn-muted) !important;
+	color: var(--wrtbox-on-solid) !important;
 	opacity: 0.8;
 	cursor: not-allowed;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button:focus-visible {
-	outline: 2px solid var(--wrtbox-accent-soft);
+	outline: 2px solid var(--wrtbox-focus);
 	outline-offset: 1px;
 }
 
 .wrtbox-actions {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.5rem;
+	gap: 8px;
 	align-items: center;
 	margin-top: auto;
 }
@@ -507,15 +772,23 @@
 }
 
 /* Full-bleed footer: the hairline runs the whole card width and pins the
- * secondary control (left) plus the actions (right) to the bottom edge. */
+ * secondary control (left) plus the actions (right) to the bottom edge.
+ *
+ * The footer, not the row list, is what absorbs the height the two cards are
+ * stretched to: when the card next door is taller, the extra space has to go
+ * somewhere, and inside the list it landed under the last row - no hairline
+ * there, so that row simply looked taller than the ones above it. Growing the
+ * footer keeps the hairline right under the last row, and pinning its content
+ * to the bottom keeps the buttons level with the other card's buttons. */
 .wrtbox-card-foot {
 	display: flex;
+	flex: 1 0 auto;
 	flex-wrap: wrap;
-	align-items: center;
+	align-items: flex-end;
 	justify-content: space-between;
-	gap: 0.55rem 0.9rem;
-	margin: auto -1.1rem -1rem;
-	padding: 0.72rem 1.1rem 0.85rem;
+	gap: 9px 14.5px;
+	margin: 0 -17.5px -16px;
+	padding: 11.5px 17.5px 13.5px;
 	border-top: 1px solid var(--wrtbox-line-soft);
 }
 
@@ -525,29 +798,29 @@
 
 .wrtbox-actions .cbi-button {
 	flex: 0 0 auto;
-	min-width: 5.6rem;
-	height: 2.2rem;
-	padding: 0 0.9rem;
+	min-width: 89.5px;
+	height: 35px;
+	padding: 0 14.5px;
 }
 
 /* Busy buttons keep their label and therefore their width; the inset ring is
  * the only thing that changes. */
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button.is-busy {
-	box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.4);
+	box-shadow: inset 0 0 0 2px var(--wrtbox-ring);
 }
 
 /* ---------- Sections, tables and rows ---------- */
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section {
-	margin: 0 0 1rem;
-	padding: 0.95rem 1.1rem 0.85rem;
+	margin: 0 0 16px;
+	padding: 15px 17.5px 13.5px;
 	border: 1px solid var(--wrtbox-line-soft);
 	border-radius: var(--wrtbox-radius);
 	background: var(--wrtbox-surface);
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section.cbi-section-table {
-	padding: 0.4rem 0.55rem;
+	padding: 6.5px 9px;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-node,
@@ -559,7 +832,7 @@
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value {
 	margin: 0;
-	padding: 0.6rem 0;
+	padding: 9.5px 0;
 	border: 0;
 	border-top: 1px solid var(--wrtbox-line-soft);
 }
@@ -570,7 +843,7 @@
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value-title {
 	color: var(--wrtbox-muted);
-	font-size: 0.83rem;
+	font-size: 13.5px;
 	font-weight: 500;
 	text-align: left;
 }
@@ -581,12 +854,8 @@
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value-description {
 	color: var(--wrtbox-muted);
-	font-size: 0.78rem;
-	margin-top: 0.3rem;
-}
-
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value-description.is-warning {
-	color: var(--wrtbox-warning);
+	font-size: 12.5px;
+	margin-top: 5px;
 }
 
 .wrtbox-table-scroll {
@@ -600,29 +869,29 @@
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table thead th {
-	padding: 0.55rem 0.7rem;
+	padding: 9px 11px;
 	border: 0;
 	border-bottom: 1px solid var(--wrtbox-line);
 	background: none;
 	color: var(--wrtbox-muted);
-	font-size: 0.76rem;
+	font-size: 12px;
 	font-weight: 500;
 	text-align: left;
 	white-space: nowrap;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table tbody td {
-	padding: 0.7rem;
+	padding: 11px;
 	border: 0;
 	border-bottom: 1px solid var(--wrtbox-line-soft);
 	background: none;
-	font-size: 0.86rem;
+	font-size: 14px;
 	vertical-align: middle;
 	white-space: nowrap;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table tbody td:first-child {
-	min-width: 11rem;
+	min-width: 176px;
 	white-space: normal;
 }
 
@@ -642,53 +911,52 @@
 .wrtbox-profile-status {
 	display: inline-flex;
 	align-items: center;
-	padding: 0.12rem 0.55rem;
+	padding: 2px 9px;
 	border: 1px solid var(--wrtbox-line);
 	border-radius: 999px;
 	color: var(--wrtbox-muted);
-	font-size: 0.75rem;
+	font-size: 12px;
 	font-weight: 600;
 	line-height: 1.6;
 	white-space: nowrap;
 }
 
 .wrtbox-profile-status-active {
-	border-color: rgba(61, 156, 224, 0.55);
+	border-color: color-mix(in srgb, var(--wrtbox-accent) 55%, transparent);
 	background: var(--wrtbox-accent-soft);
 	color: var(--wrtbox-accent);
 }
 
 .wrtbox-sub-url {
-	margin-top: 0.15rem;
+	margin-top: 2.5px;
 	color: var(--wrtbox-muted);
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.75rem;
+	font-size: 12px;
 	overflow-wrap: anywhere;
 }
 
 .wrtbox-profile-actions {
 	display: flex;
 	flex-wrap: nowrap;
-	gap: 0.35rem;
+	gap: 5.5px;
 	justify-content: flex-end;
 }
 
 .wrtbox-profile-actions .cbi-button {
-	min-height: 1.8rem;
-	padding: 0.26rem 0.6rem;
-	font-size: 0.78rem;
+	min-height: 29px;
+	padding: 4px 9.5px;
+	font-size: 12.5px;
 }
 
 /* ---------- Form controls ---------- */
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input.cbi-input-text,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input.cbi-input-password,
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='time'],
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='url'],
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) select.cbi-input-select,
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) textarea.cbi-input-textarea {
 	max-width: 100%;
-	padding: 0.42rem 0.6rem;
+	padding: 6.5px 9.5px;
 	border: 1px solid var(--wrtbox-line);
 	border-radius: var(--wrtbox-radius-sm);
 	background: var(--wrtbox-surface-strong);
@@ -697,21 +965,20 @@
 	box-shadow: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='checkbox'],
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='radio'] {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='checkbox'] {
 	accent-color: var(--wrtbox-accent);
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) :is(input, select, textarea):focus {
 	border-color: var(--wrtbox-accent);
-	outline: 2px solid var(--wrtbox-accent-soft);
+	outline: 2px solid var(--wrtbox-focus);
 	outline-offset: 0;
 	box-shadow: none;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) progress {
 	width: 100%;
-	height: 0.4rem;
+	height: 6.5px;
 	border: 0;
 	border-radius: 999px;
 	background: var(--wrtbox-surface-strong);
@@ -736,13 +1003,13 @@
 /* ---------- Notifications and log view ---------- */
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .alert-message {
-	margin: 0.2rem 0 0.85rem;
-	padding: 0.6rem 0.8rem;
+	margin: 3px 0 13.5px;
+	padding: 9.5px 13px;
 	border: 1px solid var(--wrtbox-line-soft);
 	border-left: 3px solid var(--wrtbox-accent);
 	border-radius: var(--wrtbox-radius-sm);
 	background: var(--wrtbox-surface);
-	font-size: 0.84rem;
+	font-size: 13.5px;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .alert-message.error {
@@ -753,26 +1020,26 @@
 .wrtbox-log-toolbar {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.5rem;
+	gap: 8px;
 	align-items: center;
 }
 
 .wrtbox-log-toolbar select {
 	width: auto;
-	min-width: 8rem;
+	min-width: 128px;
 }
 
 .wrtbox-log-page #wrtbox-log-viewer {
 	box-sizing: border-box;
 	width: 100%;
-	min-height: 20rem;
-	padding: 0.75rem 0.85rem;
+	min-height: 320px;
+	padding: 12px 13.5px;
 	border: 1px solid var(--wrtbox-line);
 	border-radius: var(--wrtbox-radius-sm);
 	background: var(--wrtbox-surface-strong);
 	color: inherit;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.8rem;
+	font-size: 13px;
 	line-height: 1.5;
 	resize: vertical;
 }
@@ -789,14 +1056,14 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.55rem;
+	gap: 9px;
 }
 
 /* Versions are data, so they keep the value size of the left card and only
  * take the monospace face; the build line under them stays quiet. */
 .wrtbox-version {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.88rem;
+	font-size: 14px;
 	font-weight: 600;
 	letter-spacing: 0.01em;
 	line-height: 1.45;
@@ -808,9 +1075,9 @@
 /* One line, ellipsis, never wraps: the row has to keep the same height whether
  * it reads "not checked yet" or a 60-character asset name. */
 .wrtbox-kv-sub {
-	margin-top: 0.12rem;
+	margin-top: 2px;
 	color: var(--wrtbox-muted);
-	font-size: 0.76rem;
+	font-size: 12px;
 	line-height: 1.45;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -823,12 +1090,12 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 0.75rem;
+	gap: 12px;
 }
 
 .wrtbox-kv-note {
 	color: var(--wrtbox-muted);
-	font-size: 0.88rem;
+	font-size: 14px;
 	line-height: 1.5;
 }
 
@@ -840,20 +1107,22 @@
 
 /* One row, two short key/value pairs side by side: the second label starts on
  * the same column rhythm as the first, so the pair reads as two columns and
- * the rows above and below still line up. */
+ * the rows above and below still line up. The label columns are fixed rather
+ * than elastic: an elastic one grows into the value column on a narrow card,
+ * and the value - a port, a clock - then wraps to a second line. */
 .wrtbox-kv.is-split {
-	grid-template-columns: minmax(5.5rem, 7.5rem) minmax(0, 1fr) minmax(5.5rem, 7.5rem) minmax(0, 1fr);
+	grid-template-columns: 92px minmax(0, 1fr) 92px minmax(0, 1fr);
 }
 
 .wrtbox-kv.is-split > .wrtbox-kv-label.is-second {
 	border-left: 1px solid var(--wrtbox-line-soft);
-	padding-left: 0.9rem;
+	padding-left: 14.5px;
 }
 
 .wrtbox-kv-toggle input[type='checkbox'] {
 	flex: 0 0 auto;
-	width: 1.02rem;
-	height: 1.02rem;
+	width: 16.5px;
+	height: 16.5px;
 	margin: 0;
 	accent-color: var(--wrtbox-accent-solid);
 	cursor: pointer;
@@ -869,11 +1138,11 @@
 .wrtbox-row-activity {
 	display: flex;
 	align-items: center;
-	gap: 0.5rem;
-	margin-top: 0.12rem;
+	gap: 8px;
+	margin-top: 2px;
 	min-width: 0;
 	color: var(--wrtbox-muted);
-	font-size: 0.76rem;
+	font-size: 12px;
 	line-height: 1.45;
 }
 
@@ -882,10 +1151,10 @@
 }
 
 .wrtbox-row-activity progress {
-	flex: 0 1 7rem;
+	flex: 0 1 112px;
 	width: auto;
-	min-width: 2.5rem;
-	height: 0.3rem;
+	min-width: 40px;
+	height: 5px;
 }
 
 .wrtbox-row-activity-text {
@@ -903,16 +1172,22 @@
 
 /* ---------- Modal dialogs ---------- */
 
+/* The dialog shell itself is painted by `.wrtbox-dialog` below; the content
+ * wrapper only carries the layout, so that the theme's own `.cbi-map` chrome
+ * cannot draw a second panel inside the dialog. */
 .wrtbox-modal {
-	padding: 0.25rem 0.15rem;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
 }
 
 .wrtbox-modal .wrtbox-field {
 	display: grid;
-	grid-template-columns: minmax(5.5rem, 7.5rem) minmax(0, 1fr);
-	gap: 0.4rem 1rem;
+	grid-template-columns: minmax(88px, 120px) minmax(0, 1fr);
+	gap: 6.5px 16px;
 	align-items: start;
-	padding: 0.65rem 0;
+	padding: 10.5px 0;
 	border-top: 1px solid var(--wrtbox-line-soft);
 }
 
@@ -922,9 +1197,9 @@
 }
 
 .wrtbox-modal .wrtbox-field-label {
-	padding-top: 0.5rem;
+	padding-top: 8px;
 	color: var(--wrtbox-muted);
-	font-size: 0.83rem;
+	font-size: 13.5px;
 }
 
 .wrtbox-modal .wrtbox-field-control {
@@ -932,8 +1207,7 @@
 }
 
 .wrtbox-modal input[type='text'],
-.wrtbox-modal input[type='url'],
-.wrtbox-modal input[type='password'] {
+.wrtbox-modal input[type='url'] {
 	box-sizing: border-box;
 	width: 100%;
 }
@@ -941,9 +1215,9 @@
 .wrtbox-modal textarea {
 	box-sizing: border-box;
 	width: 100%;
-	min-height: 16rem;
+	min-height: 256px;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.82rem;
+	font-size: 13px;
 	line-height: 1.5;
 	resize: vertical;
 }
@@ -951,68 +1225,68 @@
 .wrtbox-modal input[type='file'] {
 	max-width: 100%;
 	color: var(--wrtbox-muted);
-	font-size: 0.82rem;
+	font-size: 13px;
 }
 
 /* The native "choose file" control keeps the browser's grey pill otherwise,
  * which is the one button left without a fill. */
 .wrtbox-modal input[type='file']::file-selector-button {
-	margin-right: 0.6rem;
-	padding: 0.42rem 0.9rem;
-	border: 1px solid #5a6c7f;
+	margin-right: 9.5px;
+	padding: 6.5px 14.5px;
+	border: 1px solid var(--wrtbox-btn-neutral);
 	border-radius: var(--wrtbox-radius-sm);
-	background: #5a6c7f;
-	color: #fff;
+	background: var(--wrtbox-btn-neutral);
+	color: var(--wrtbox-btn-neutral-ink);
 	cursor: pointer;
 	font-family: inherit;
-	font-size: 0.83rem;
+	font-size: 13.5px;
 	transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .wrtbox-modal input[type='file']::file-selector-button:hover {
-	border-color: #4c5d6f;
-	background: #4c5d6f;
+	border-color: var(--wrtbox-btn-neutral-hover);
+	background: var(--wrtbox-btn-neutral-hover);
 }
 
 .wrtbox-modal input[type='file']::-webkit-file-upload-button {
-	margin-right: 0.6rem;
-	padding: 0.42rem 0.9rem;
-	border: 1px solid #5a6c7f;
+	margin-right: 9.5px;
+	padding: 6.5px 14.5px;
+	border: 1px solid var(--wrtbox-btn-neutral);
 	border-radius: var(--wrtbox-radius-sm);
-	background: #5a6c7f;
-	color: #fff;
+	background: var(--wrtbox-btn-neutral);
+	color: var(--wrtbox-btn-neutral-ink);
 	cursor: pointer;
 	font-family: inherit;
-	font-size: 0.83rem;
+	font-size: 13.5px;
 }
 
 .wrtbox-modal .wrtbox-field-actions {
 	display: flex;
 	justify-content: flex-end;
-	margin-bottom: 0.45rem;
+	margin-bottom: 7px;
 }
 
 .wrtbox-modal .wrtbox-modal-actions {
 	display: flex;
 	justify-content: flex-end;
-	gap: 0.5rem;
-	margin-top: 1.1rem;
-	padding-top: 0.9rem;
+	gap: 8px;
+	margin-top: 17.5px;
+	padding-top: 14.5px;
 	border-top: 1px solid var(--wrtbox-line-soft);
 }
 
 .wrtbox-modal .alert-message {
-	margin: 0.4rem 0 0;
+	margin: 6.5px 0 0;
 }
 
 /* Duplicate-profile prompt: amber, because nothing has been changed yet. */
 .wrtbox-modal .wrtbox-conflict {
-	margin: 0.55rem 0 0;
-	padding: 0.6rem 0.75rem;
-	border: 1px solid rgba(223, 162, 63, 0.5);
+	margin: 9px 0 0;
+	padding: 9.5px 12px;
+	border: 1px solid color-mix(in srgb, var(--wrtbox-warning) 45%, transparent);
 	border-radius: var(--wrtbox-radius-sm);
-	background: rgba(223, 162, 63, 0.12);
-	font-size: 0.85rem;
+	background: color-mix(in srgb, var(--wrtbox-warning) 12%, transparent);
+	font-size: 13.5px;
 	line-height: 1.45;
 }
 
@@ -1022,8 +1296,8 @@
 
 .wrtbox-modal .wrtbox-conflict-actions {
 	display: flex;
-	gap: 0.5rem;
-	margin-top: 0.6rem;
+	gap: 8px;
+	margin-top: 9.5px;
 }
 
 /* Destructive confirmation body: a red-tinted block so the consequence reads
@@ -1031,37 +1305,88 @@
  * warning must stay legible on both light and dark palettes. */
 .wrtbox-modal .wrtbox-confirm-lead {
 	margin: 0;
-	padding: 0.65rem 0.8rem;
-	border: 1px solid rgba(214, 75, 75, 0.45);
+	padding: 10.5px 13px;
+	border: 1px solid color-mix(in srgb, var(--wrtbox-danger) 45%, transparent);
 	border-radius: var(--wrtbox-radius-sm);
-	background: rgba(214, 75, 75, 0.12);
-	font-size: 0.86rem;
+	background: color-mix(in srgb, var(--wrtbox-danger) 12%, transparent);
+	font-size: 14px;
 	line-height: 1.5;
 	font-weight: 500;
 }
 
 .wrtbox-modal .wrtbox-confirm-list {
-	margin: 0.7rem 0 0;
-	padding-left: 1.1rem;
-	font-size: 0.82rem;
+	margin: 11px 0 0;
+	padding-left: 17.5px;
+	font-size: 13px;
 	line-height: 1.6;
 	color: var(--wrtbox-muted);
 }
 
 .wrtbox-modal .wrtbox-confirm-list li {
-	margin: 0.15rem 0;
+	margin: 2.5px 0;
 	word-break: break-word;
 }
 
 .wrtbox-modal .cbi-value-description {
-	margin-top: 0.3rem;
-	font-size: 0.8rem;
+	margin-top: 5px;
+	font-size: 13px;
 	line-height: 1.4;
 }
 
 /* `hidden` must win over the display rules above. */
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) [hidden] {
 	display: none !important;
+}
+
+/* ---------- Dialog shell ---------- */
+
+/* ui.showModal() hands back the shared `.modal` element, and the views tag it
+ * with this class right after opening. That is the only way to keep the frame,
+ * the title and the backdrop out of the theme's hands, since the shell sits
+ * outside the content we render. */
+.modal.wrtbox-dialog {
+	/* Width is ours; the margin stays the theme's, because that is what centres
+	 * the dialog on every one of them. */
+	width: min(94vw, 672px);
+	max-width: 94vw;
+	padding: 18px 20px 20px;
+	border: 1px solid var(--wrtbox-line);
+	border-radius: var(--wrtbox-radius);
+	background: var(--wrtbox-surface);
+	color: var(--wrtbox-text);
+	box-shadow: var(--wrtbox-dialog-shadow);
+	font-family: var(--wrtbox-font);
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.modal.wrtbox-dialog > h4 {
+	margin: 0 0 14px;
+	color: var(--wrtbox-text);
+	font-family: var(--wrtbox-font);
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+/* Dim layer: themes tint it, and a light tint over dark cards washes them out.
+ * `:has()` is the only hook that reaches the overlay; without it the theme's
+ * colour stays, which is cosmetic only. The overlay is the dialog's parent, so
+ * it inherits no tokens — the two modes are spelled out here instead. */
+#modal_overlay:has(.modal.wrtbox-dialog) {
+	background: rgba(23, 43, 77, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+	#modal_overlay:has(.modal.wrtbox-dialog:not([data-wrtbox-scheme='light'])) {
+		background: rgba(0, 0, 0, 0.62);
+	}
+}
+
+#modal_overlay:has(.modal.wrtbox-dialog[data-wrtbox-scheme='dark']) {
+	background: rgba(0, 0, 0, 0.62);
 }
 
 /* ---------- Responsive ---------- */
@@ -1079,7 +1404,7 @@
 
 	.wrtbox-kv {
 		grid-template-columns: minmax(0, 1fr);
-		gap: 0.15rem;
+		gap: 2.5px;
 	}
 
 	/* Stacked rows: the shared row becomes label/value/label/value again. */
@@ -1089,7 +1414,7 @@
 
 	.wrtbox-kv.is-split > .wrtbox-kv-label.is-second {
 		border-left: 0;
-		padding-top: 0.35rem;
+		padding-top: 5.5px;
 		padding-left: 0;
 	}
 
@@ -1099,7 +1424,7 @@
 
 	.wrtbox-modal .wrtbox-field {
 		grid-template-columns: minmax(0, 1fr);
-		gap: 0.2rem;
+		gap: 3px;
 	}
 
 	.wrtbox-modal .wrtbox-field-label {

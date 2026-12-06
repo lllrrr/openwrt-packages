@@ -1,0 +1,469 @@
+# Switch Manager translation template.
+# Copyright (C) 2026 Switch Manager contributors
+# This file is distributed under the same license as the package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-switch-manager 1.3.6\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-06 00:00+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Switch Manager"
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+#: root/usr/share/rpcd/acl.d/luci-app-switch-manager.json
+msgid "Grant access to Switch Manager status and configuration"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/switch-manager/overview.js
+msgid "Switch overview"
+msgstr ""
+
+msgid "Detected switches"
+msgstr ""
+
+msgid "Detected"
+msgstr ""
+
+msgid "Physical ports"
+msgstr ""
+
+msgid "Ports"
+msgstr ""
+
+msgid "Bridges"
+msgstr ""
+
+msgid "VLANs"
+msgstr ""
+
+msgid "Connected"
+msgstr ""
+
+msgid "Disconnected"
+msgstr ""
+
+msgid "VLAN filtering"
+msgstr ""
+
+msgid "STP"
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Bridge members"
+msgstr ""
+
+msgid "No bridge members"
+msgstr ""
+
+msgid "No bridge detected"
+msgstr ""
+
+msgid "Link status"
+msgstr ""
+
+msgid "Speed"
+msgstr ""
+
+msgid "Duplex"
+msgstr ""
+
+msgid "Bridge"
+msgstr ""
+
+msgid "Full duplex"
+msgstr ""
+
+msgid "Half duplex"
+msgstr ""
+
+msgid "Not detected"
+msgstr ""
+
+msgid "No switch detected"
+msgstr ""
+
+msgid ""
+"No switch management provider was detected. Ethernet interfaces and bridges "
+"can still be inspected, but switch-specific features are unavailable."
+msgstr ""
+
+msgid "Switch devices"
+msgstr ""
+
+msgid "Backend unavailable"
+msgstr ""
+
+msgid "Unable to load switch information."
+msgstr ""
+
+msgid "Retry"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+#. Format strings: the placeholder is a number, the unit is not translated.
+msgid "%s ports"
+msgstr ""
+
+msgid "%s Gbit/s"
+msgstr ""
+
+msgid "%s Mbit/s"
+msgstr ""
+
+msgid "%s MB/s"
+msgstr ""
+
+msgid "%s KB/s"
+msgstr ""
+
+msgid "%s B/s"
+msgstr ""
+
+msgid "PHY"
+msgstr ""
+
+msgid "PHY address"
+msgstr ""
+
+msgid "PHY driver"
+msgstr ""
+
+msgid "PHY ID"
+msgstr ""
+
+msgid "Link modes"
+msgstr ""
+
+msgid "Supported link modes"
+msgstr ""
+
+msgid "Advertised link modes"
+msgstr ""
+
+msgid "Statistics"
+msgstr ""
+
+msgid "RX bytes"
+msgstr ""
+
+msgid "TX bytes"
+msgstr ""
+
+msgid "RX packets"
+msgstr ""
+
+msgid "TX packets"
+msgstr ""
+
+msgid "RX errors"
+msgstr ""
+
+msgid "TX errors"
+msgstr ""
+
+msgid "RX dropped"
+msgstr ""
+
+msgid "TX dropped"
+msgstr ""
+
+msgid "Details"
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Loading"
+msgstr ""
+
+msgid "No details available"
+msgstr ""
+
+msgid "Auto-negotiation"
+msgstr ""
+
+msgid "MTU"
+msgstr ""
+
+msgid "No physical ports detected"
+msgstr ""
+
+msgid "Add bridge"
+msgstr "Add bridge"
+
+msgid "Apply changes"
+msgstr "Apply changes"
+
+msgid "Bridge Management"
+msgstr "Bridge Management"
+
+msgid "Bridge name"
+msgstr "Bridge name"
+
+msgid "Bridge name is required."
+msgstr "Bridge name is required."
+
+msgid "Configuration error"
+msgstr "Configuration error"
+
+msgid "Confirm"
+msgstr "Confirm"
+
+msgid "Create a bridge to group ports and manage VLANs."
+msgstr "Create a bridge to group ports and manage VLANs."
+
+msgid "Delete"
+msgstr "Delete"
+
+msgid "Delete bridge %s?"
+msgstr "Delete bridge %s?"
+
+msgid "Edit"
+msgstr "Edit"
+
+msgid "Edit bridge"
+msgstr "Edit bridge"
+
+msgid "Management bridge"
+msgstr "Management bridge"
+
+msgid "No bridges configured"
+msgstr "No bridges configured"
+
+msgid "Rollback"
+msgstr "Rollback"
+
+msgid "Select at least one port."
+msgstr "Select at least one port."
+
+msgid "The bridge will be removed and its ports released."
+msgstr "The bridge will be removed and its ports released."
+
+msgid "The rollback timer has expired. Refresh to see the current state."
+msgstr "The rollback timer has expired. Refresh to see the current state."
+
+msgid "This configuration change is pending confirmation. It will be rolled back automatically in %s seconds."
+msgstr "This configuration change is pending confirmation. It will be rolled back automatically in %s seconds."
+
+msgid "Unable to load bridge information."
+msgstr "Unable to load bridge information."
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "VLAN Management"
+msgstr ""
+
+msgid "VLAN"
+msgstr ""
+
+msgid "VLAN matrix"
+msgstr ""
+
+msgid "Tagged"
+msgstr ""
+
+msgid "Untagged"
+msgstr ""
+
+msgid "Excluded"
+msgstr ""
+
+msgid "PVID"
+msgstr ""
+
+msgid "Add VLAN"
+msgstr ""
+
+msgid "No VLANs configured"
+msgstr ""
+
+msgid "Add a VLAN to define port membership."
+msgstr ""
+
+msgid "Unsaved changes"
+msgstr ""
+
+msgid "Discard changes"
+msgstr ""
+
+msgid "VLAN ID"
+msgstr ""
+
+msgid "VLAN ID must be between 1 and 4094."
+msgstr ""
+
+msgid "VLAN %s already exists."
+msgstr ""
+
+msgid "Delete VLAN %s?"
+msgstr ""
+
+msgid "Delete VLAN %s"
+msgstr ""
+
+msgid "The VLAN will be removed from this bridge."
+msgstr ""
+
+msgid "VLAN %s on port %s: %s"
+msgstr ""
+
+
+msgid "Apply VLAN changes?"
+msgstr ""
+
+msgid "The VLAN configuration of %s will be replaced."
+msgstr ""
+
+msgid "This bridge carries the management interface. VLAN changes may disconnect this session; the change will roll back automatically if it is not confirmed."
+msgstr ""
+
+msgid "This bridge carries the management interface. The change may disconnect this session and will roll back automatically if it is not confirmed."
+msgstr ""
+
+msgid "Unable to load VLAN information."
+msgstr ""
+
+msgid "No bridge ports detected."
+msgstr ""
+
+msgid "Traffic Statistics"
+msgstr ""
+
+msgid "2 min ago"
+msgstr ""
+
+msgid "1 min ago"
+msgstr ""
+
+msgid "Now"
+msgstr ""
+
+msgid "RX rate"
+msgstr ""
+
+msgid "TX rate"
+msgstr ""
+
+msgid "RX traffic"
+msgstr ""
+
+msgid "TX traffic"
+msgstr ""
+
+msgid "Rates update every 2 seconds. Statistics are read-only."
+msgstr ""
+
+msgid "Showing bridge member interfaces instead. Rates and counters come from the kernel."
+msgstr ""
+
+msgid "Unable to load traffic statistics."
+msgstr ""
+
+msgid "Unable to refresh statistics."
+msgstr ""
+
+msgid "No interfaces to monitor"
+msgstr ""
+
+msgid "Create a bridge or connect a switch port."
+msgstr ""
+
+msgid "Wireless"
+msgstr ""
+
+msgid "Wireless interfaces"
+msgstr ""
+
+msgid "Read-only"
+msgstr ""
+
+msgid "Wireless interfaces are bridge members, not switch ports. Their counters come from the kernel and are not included in the switch port totals."
+msgstr ""
+
+msgid "Port Isolation"
+msgstr ""
+
+msgid "Port isolation"
+msgstr ""
+
+msgid "Isolated"
+msgstr ""
+
+msgid "Not isolated"
+msgstr ""
+
+msgid "Linux bridge isolation"
+msgstr ""
+
+msgid "Isolated ports can reach the bridge uplink but cannot exchange traffic with each other. Isolation is applied by the Linux bridge; the switch driver may accelerate it, but this application does not claim a hardware offload."
+msgstr ""
+
+msgid "Port isolation is not available"
+msgstr ""
+
+msgid "The Linux bridge did not report an isolation attribute for the ports of this bridge. No controls are offered."
+msgstr ""
+
+msgid "Apply isolation changes?"
+msgstr ""
+
+msgid "The port isolation settings of %s will be replaced."
+msgstr ""
+
+msgid "Unavailable"
+msgstr ""
+
+msgid "Unable to load isolation information."
+msgstr ""
+
+msgid "Create a bridge to manage port isolation."
+msgstr ""
+
+msgid "IGMP snooping"
+msgstr ""
+
+msgid "This bridge carries the management interface. Isolation changes may interrupt this session and will roll back automatically if they are not confirmed."
+msgstr ""
+
+msgid "Energy-efficient Ethernet"
+msgstr ""
+
+msgid "EEE"
+msgstr ""
+
+msgid "Unsupported"
+msgstr ""
+
+msgid "Read-only switch provider"
+msgstr ""
+
+msgid "%s reports switch hardware, but the switch ASIC is not configured by this application. VLAN, PVID and isolation changes use Linux bridges and UCI."
+msgstr ""
+
+msgid "Switch"
+msgstr ""
+
+msgid "Switch port"
+msgstr ""
+
+msgid "Interface mode"
+msgstr ""

@@ -6,6 +6,10 @@ let ubus = require('ubus').connect();
 
 const PROFILES_DIR = '/etc/wrtbox/profiles';
 const ACTIVE_CONF = '/etc/wrtbox/active.json';
+/* Shared with core-manager.sh: set when a running service is stopped by a
+ * core uninstall, consumed after the next successful install. A plain file,
+ * not UCI, because committing UCI fires procd's reload trigger. */
+const RESUME_FLAG = '/etc/wrtbox/.resume-after-install';
 const CORE_PATH = '/usr/libexec/wrtbox/sing-box';
 const CORE_MANAGER = '/usr/libexec/wrtbox/core-manager.sh';
 const TASK_STATE = '/tmp/wrtbox_core_task.json';
@@ -13,7 +17,8 @@ const TASK_LOCK = '/tmp/wrtbox_core_update.lock';
 const TASK_LOG = '/tmp/log/wrtbox-tasks.log';
 const CORE_LOG = '/tmp/log/sing-box.log';
 const CORE_LOG_MAX = 1048576;
-const CHECK_PREFIX = '/tmp/wrtbox_check_';
+const CHECK_FILE = '/tmp/wrtbox_check.json';
+const RELEASE_CACHE = '/tmp/wrtbox_release.json';
 const RELEASE_TTL = 600;
 
 function shellQuote(s) {
@@ -48,10 +53,9 @@ function stripAnsi(s) {
 function trimCoreLog() {
 	let st = fs.stat(CORE_LOG);
 	if (!st || st.size <= CORE_LOG_MAX) return;
-	let tmp = '/tmp/.sing-box.log.tail';
-	runCmd('tail -c 524288 ' + shellQuote(CORE_LOG) + ' > ' + shellQuote(tmp) +
-		' && cat ' + shellQuote(tmp) + ' > ' + shellQuote(CORE_LOG) +
-		' && rm -f ' + shellQuote(tmp));
+	/* rotate-log.sh owns the tail+cat rewrite (cron and start_service call it
+	 * too), so reuse it instead of keeping a second copy here. */
+	runCmd('/usr/libexec/wrtbox/rotate-log.sh');
 }
 
 function readCoreLog() {
@@ -73,14 +77,6 @@ function readCoreLog() {
 function getMainOpt(cursor, key, def) {
 	let v = cursor.get('wrtbox', 'main', key);
 	return (v !== null && v !== '') ? v : def;
-}
-
-function isServiceEnabled() {
-	let files = fs.lsdir('/etc/rc.d') || [];
-	for (let f in files)
-		if (match(f, /^S[0-9]+wrtbox$/))
-			return true;
-	return false;
 }
 
 function hasConfigSource(cursor) {
@@ -112,7 +108,6 @@ function inspectJsonFile(path) {
 	if (type(cfg) != 'object') return null;
 
 	let modes = [];
-	let tunIfaces = [];
 	/* Which interception the config actually uses. tun and ebpf are mutually
 	 * exclusive in practice, but report both when a hand-written config has
 	 * them side by side so the UI never claims a single mode. */
@@ -126,8 +121,11 @@ function inspectJsonFile(path) {
 	let apiSecret = '';
 	let apiDashboard = false;
 	let apiPath = '';
-	let ruleSets = 0;
-	let outbounds = 0;
+	/* Inbounds that listen on a port, as structured data: the UI labels them by
+	 * what they serve (proxy, DNS) instead of echoing "mixed (:7890)". The
+	 * interception inbounds (tun/ebpf) are not listeners of that kind - they are
+	 * already reported by the runtime mode - and are left out. */
+	let listeners = [];
 
 	if (type(cfg.inbounds) == 'array') {
 		for (let ib in cfg.inbounds) {
@@ -136,7 +134,6 @@ function inspectJsonFile(path) {
 			let desc = t;
 			if (t == 'tun') {
 				let iface = ib.interface_name || 'tun0';
-				push(tunIfaces, iface);
 				desc = sprintf('tun (%s)', iface);
 				coreMode = (coreMode == 'ebpf') ? 'both' : 'tun';
 			} else if (t == 'ebpf') {
@@ -148,15 +145,19 @@ function inspectJsonFile(path) {
 				coreMode = (coreMode == 'tun') ? 'both' : 'ebpf';
 			} else if (ib.listen_port) {
 				desc = sprintf('%s (:%d)', t, int(ib.listen_port));
+				let network = '';
+				if (type(ib.network) == 'string') network = trim(ib.network);
+				else if (type(ib.network) == 'array') network = join('+', ib.network);
+				push(listeners, {
+					type: t,
+					listen: trim(ib.listen || ''),
+					port: int(ib.listen_port),
+					network: network
+				});
 			}
 			if (index(modes, desc) < 0) push(modes, desc);
 		}
 	}
-
-	if (type(cfg.outbounds) == 'array') outbounds = length(cfg.outbounds);
-
-	if (type(cfg.route) == 'object' && type(cfg.route.rule_set) == 'array')
-		ruleSets = length(cfg.route.rule_set);
 
 	if (type(cfg.services) == 'array') {
 		for (let srv in cfg.services) {
@@ -200,7 +201,7 @@ function inspectJsonFile(path) {
 	return {
 		modes: modes,
 		mode: coreMode,
-		tun_interfaces: tunIfaces,
+		listeners: listeners,
 		clash_host: clashHost,
 		clash_port: clashPort,
 		clash_secret: clashSecret,
@@ -209,9 +210,7 @@ function inspectJsonFile(path) {
 		api_port: apiPort,
 		api_secret: apiSecret,
 		api_dashboard: apiDashboard,
-		api_path: apiPath,
-		rule_sets: ruleSets,
-		outbounds: outbounds
+		api_path: apiPath
 	};
 }
 
@@ -223,7 +222,10 @@ function inspectJsonFile(path) {
 
 const ARCH_CACHE = '/tmp/wrtbox_arch.cache';
 const COREVER_CACHE = '/tmp/wrtbox_corever.cache';
-const SUMMARY_CACHE = '/tmp/wrtbox_summary.cache';
+/* Bumped when the shape of a summary changes: the entry is keyed by the config
+ * file only, so an old entry would be served to the new UI without the fields
+ * it now reads. */
+const SUMMARY_CACHE = '/tmp/wrtbox_summary_v2.cache';
 
 function cachedArch() {
 	let raw = fs.readfile(ARCH_CACHE);
@@ -284,10 +286,76 @@ function cachedSummary(path, tag) {
 	return summary;
 }
 
+/* ---------- shared helpers ---------- */
+
+function serviceInstance() {
+	let svc = ubus.call('service', 'list', { name: 'wrtbox' });
+	let inst = svc && svc.wrtbox && svc.wrtbox.instances && svc.wrtbox.instances.wrtbox;
+
+	return (inst && inst.running && inst.pid) ? inst : null;
+}
+
+/* Clock ticks are reported in USER_HZ, which is 100 on every OpenWrt target. */
+const PROC_HZ = 100;
+
+/* How long the core has been up and how much memory it holds. procd knows the
+ * pid but not the start time, so uptime is the process start ticks against the
+ * boot clock. Both numbers come from /proc and cost two small reads, which is
+ * all this can afford on a 10s status poll. */
+function runtimeOf(pid) {
+	pid = int(pid || 0);
+	if (pid <= 0) return null;
+
+	let stat = fs.readfile(sprintf('/proc/%d/stat', pid));
+	if (!stat) return null;
+
+	/* The command name sits in parentheses and may contain spaces, so the
+	 * field list is counted from the last ')': the next field is #3 (state),
+	 * which puts starttime (#22) at index 19. */
+	let cutoff = rindex(stat, ')');
+	if (cutoff <= 0) return null;
+
+	let fields = split(trim(substr(stat, cutoff + 1)), ' ');
+	let startTicks = int(fields[19] || 0);
+
+	let bootSecs = 0;
+	let boot = fs.readfile('/proc/uptime');
+	if (boot) {
+		let m = match(boot, /^([0-9]+)/);
+		if (m) bootSecs = int(m[1]);
+	}
+
+	let uptime = 0;
+	if (bootSecs > 0 && startTicks > 0) uptime = bootSecs - int(startTicks / PROC_HZ);
+	if (uptime < 0) uptime = 0;
+
+	let rss = 0;
+	let status = fs.readfile(sprintf('/proc/%d/status', pid));
+	if (status) {
+		let m = match(status, /VmRSS:[ \t]*([0-9]+)/);
+		if (m) rss = int(m[1]);
+	}
+
+	return { uptime: uptime, rss: rss };
+}
+
+function activeSummaryOf(cursor) {
+	let activeId = getMainOpt(cursor, 'active_profile', '');
+
+	if (fs.stat(ACTIVE_CONF)) return cachedSummary(ACTIVE_CONF, 'active');
+
+	if (activeId != '' && validId(activeId)) {
+		let pf = sprintf('%s/%s.json', PROFILES_DIR, activeId);
+		if (fs.stat(pf)) return cachedSummary(pf, 'active');
+	}
+
+	return null;
+}
+
 /* ---------- background release checks ---------- */
 
-function readReleaseCache(ch) {
-	let raw = fs.readfile('/tmp/wrtbox_release_' + ch + '.json');
+function readReleaseCache() {
+	let raw = fs.readfile(RELEASE_CACHE);
 	if (!raw) return null;
 
 	let nl = index(raw, '\n');
@@ -303,8 +371,8 @@ function readReleaseCache(ch) {
 	}
 }
 
-function checkRunning(ch) {
-	let lock = CHECK_PREFIX + ch + '.lock';
+function checkRunning() {
+	let lock = CHECK_FILE + '.lock';
 	if (!fs.stat(lock)) return false;
 
 	let pid = trim(fs.readfile(lock) || '');
@@ -317,22 +385,25 @@ function checkRunning(ch) {
  * UI (and made the browser XHR time out). It now runs detached and the front
  * end polls get_core_check for the result.
  */
-function startCheck(ch, force) {
-	let out = CHECK_PREFIX + ch + '.json';
+function startCheck(force) {
+	let out = CHECK_FILE;
 	let tmp = out + '.tmp';
-	let lock = CHECK_PREFIX + ch + '.lock';
-	/* The lock must carry the pid of the process that actually runs the check.
-	 * $$ inside a backgrounded subshell is the wrapper shell's pid, which exits
-	 * immediately, so checkRunning() would report false while the job is still
-	 * fetching and the first poll would see a tag-less result ("unknown").
-	 * The inner sh writes its own pid and execs the manager, keeping that pid.
-	 * The result is renamed into place so pollers never read a partial file. */
-	let inner = sprintf('rm -f %s %s %s; /bin/sh -c %s %s %s check %s "" %s > %s 2>/dev/null; mv -f %s %s; rm -f %s',
-		shellQuote(out), shellQuote(tmp), shellQuote(lock),
-		shellQuote('echo $$ > "$0"; exec "$@"'), shellQuote(lock), CORE_MANAGER, shellQuote(ch), force,
-		shellQuote(tmp), shellQuote(tmp), shellQuote(out), shellQuote(lock));
+	let lock = CHECK_FILE + '.lock';
+	let runner = CHECK_FILE + '.run';
+	/* The lock must carry the pid of the shell that runs the check, so
+	 * checkRunning() keeps reporting true for as long as the job lives.
+	 * The runner is a written-out script rather than a nested `sh -c "..."`:
+	 * the quoting in that form is fragile and silently stopped launching the
+	 * job once the release-channel argument was dropped. The result is renamed
+	 * into place so pollers never read a partial file. */
+	let script = '#!/bin/sh\n'
+		+ 'echo $$ > ' + shellQuote(lock) + '\n'
+		+ shellQuote(CORE_MANAGER) + ' check "" ' + shellQuote(force) + ' > ' + shellQuote(tmp) + ' 2>/dev/null\n'
+		+ 'mv -f ' + shellQuote(tmp) + ' ' + shellQuote(out) + '\n'
+		+ 'rm -f ' + shellQuote(lock) + ' ' + shellQuote(runner) + '\n';
 
-	system(['/bin/sh', '-c', '(' + inner + ') >/dev/null 2>&1 &']);
+	fs.writefile(runner, script);
+	system(['/bin/sh', '-c', '/bin/sh ' + shellQuote(runner) + ' >/dev/null 2>&1 &']);
 }
 
 return {
@@ -345,36 +416,30 @@ return {
 
 				let arch = cachedArch();
 
-				let svc = ubus.call('service', 'list', { name: 'wrtbox' });
-				let running = false;
-
-				if (svc && svc.wrtbox && svc.wrtbox.instances && svc.wrtbox.instances.wrtbox)
-					running = !!svc.wrtbox.instances.wrtbox.running;
+				let inst = serviceInstance();
+				let running = inst != null;
 
 				let activeId = getMainOpt(cursor, 'active_profile', '');
 				let activeName = activeId != '' ? (cursor.get('wrtbox', activeId, 'name') || activeId) : '';
-				let activeSummary = null;
-				if (fs.stat(ACTIVE_CONF)) {
-					activeSummary = cachedSummary(ACTIVE_CONF, 'active');
-				} else if (activeId != '' && validId(activeId)) {
-					let pf = sprintf('%s/%s.json', PROFILES_DIR, activeId);
-					if (fs.stat(pf)) activeSummary = cachedSummary(pf, 'active');
-				}
+				let activeSummary = activeSummaryOf(cursor);
 
 				return {
-					autostart: isServiceEnabled(),
+					/* UCI is the source of truth: the package manager can
+					 * leave an rc.d link behind on a fresh install, and
+					 * init.d's boot() guard removes it at the next boot. */
+					autostart: getMainOpt(cursor, 'autostart', '0') == '1',
 					running: running,
-					core_path: CORE_PATH,
 					core_exists: coreExists,
 					core_version: coreVersion,
 					core_tag: getMainOpt(cursor, 'core_tag', ''),
-					core_channel: getMainOpt(cursor, 'core_channel', 'stable'),
 					cdn_mode: getMainOpt(cursor, 'cdn_mode', 'auto'),
 					cdn_custom: getMainOpt(cursor, 'cdn_custom', ''),
 					arch: arch,
-					active_profile: activeId,
 					active_profile_name: activeName,
 					active_summary: activeSummary,
+					/* Nothing runs, nothing to measure: the UI shows a dash
+					 * rather than the last numbers the process left behind. */
+					runtime: inst ? runtimeOf(inst.pid) : null,
 					config_available: hasConfigSource(cursor)
 				};
 			}
@@ -396,6 +461,9 @@ return {
 						return { ok: false, error: 'config_missing' };
 					}
 				}
+				/* A deliberate stop cancels a pending "resume after core
+				 * reinstall" intent: the user no longer wants it running. */
+				if (act == 'stop' && fs.stat(RESUME_FLAG)) fs.unlink(RESUME_FLAG);
 				let rc = system(['/etc/init.d/wrtbox', act]);
 				let error = rc == 0 ? null : ((act == 'start' || act == 'restart') ? 'service_start_failed' : 'service_action_failed');
 				return { ok: rc == 0, rc: rc, error: error };
@@ -403,37 +471,29 @@ return {
 		},
 
 		check_core_update: {
-			args: { channel: '', force: '' },
+			args: { force: '' },
 			call: function(req) {
-				let cursor = uci.cursor();
-				let ch = req.args.channel || getMainOpt(cursor, 'core_channel', 'stable');
-				if (index(['stable', 'prerelease'], ch) < 0) ch = 'stable';
 				let force = (req.args.force == '1' || req.args.force === true) ? '1' : '0';
 
-				if (!checkRunning(ch)) {
+				if (!checkRunning()) {
 					if (force != '1') {
-						let cached = readReleaseCache(ch);
+						let cached = readReleaseCache();
 						if (cached) {
 							cached.pending = false;
 							return cached;
 						}
 					}
-					startCheck(ch, force);
+					startCheck(force);
 				}
 
-				return { ok: true, pending: true, channel: ch };
+				return { ok: true, pending: true };
 			}
 		},
 
 		get_core_check: {
-			args: { channel: '' },
-			call: function(req) {
-				let cursor = uci.cursor();
-				let ch = req.args.channel || getMainOpt(cursor, 'core_channel', 'stable');
-				if (index(['stable', 'prerelease'], ch) < 0) ch = 'stable';
-
-				let running = checkRunning(ch);
-				let raw = fs.readfile(CHECK_PREFIX + ch + '.json');
+			call: function() {
+				let running = checkRunning();
+				let raw = fs.readfile(CHECK_FILE);
 				if (raw) {
 					try {
 						let res = json(raw);
@@ -442,16 +502,13 @@ return {
 					} catch (e) {}
 				}
 
-				return { ok: true, pending: running, channel: ch };
+				return { ok: true, pending: running };
 			}
 		},
 
 		install_core: {
-			args: { channel: '', tag: '' },
+			args: { tag: '' },
 			call: function(req) {
-				let cursor = uci.cursor();
-				let ch = req.args.channel || getMainOpt(cursor, 'core_channel', 'stable');
-				if (index(['stable', 'prerelease'], ch) < 0) ch = 'stable';
 				let tag = req.args.tag || '';
 				if (tag != '' && !match(tag, /^[a-zA-Z0-9._-]+$/)) {
 					return { ok: false, error: 'Invalid tag format' };
@@ -464,7 +521,7 @@ return {
 					}
 				}
 
-				let cmd = '/usr/libexec/wrtbox/core-manager.sh install ' + shellQuote(ch) + ' ' + shellQuote(tag) + ' >/dev/null 2>&1 &';
+				let cmd = '/usr/libexec/wrtbox/core-manager.sh install ' + shellQuote(tag) + ' >/dev/null 2>&1 &';
 				system(['/bin/sh', '-c', cmd]);
 				return { ok: true, started: true };
 			}
@@ -505,22 +562,31 @@ return {
 			call: function(req) {
 				let on = (req.args.enabled == '1' || req.args.enabled == 'true') ? '1' : '0';
 				let cursor = uci.cursor();
+				// Settle the boot link and stop a running instance before the
+				// commit, because the commit fires procd's reload trigger: the
+				// service must already be down when it runs, otherwise the
+				// trigger would cycle it back up. Turning the switch on only
+				// arms the boot link, it does not start anything now.
+				let rc = system(['/etc/init.d/wrtbox', on == '1' ? 'enable' : 'disable']);
+				if (rc != 0) {
+					/* Do not commit a value the boot link disagrees with. */
+					return { ok: false, error: 'Failed to update the boot link' };
+				}
+				if (on == '0') {
+					system(['/etc/init.d/wrtbox', 'stop']);
+					if (fs.stat(RESUME_FLAG)) fs.unlink(RESUME_FLAG);
+				}
 				cursor.set('wrtbox', 'main', 'autostart', on);
 				cursor.commit('wrtbox');
-				let rc = system(['/etc/init.d/wrtbox', on == '1' ? 'enable' : 'disable']);
-				return { ok: rc == 0, autostart: on == '1' };
+				return { ok: true, autostart: on == '1' };
 			}
 		},
 
 		save_core_settings: {
-			args: { channel: '', cdn_mode: '', cdn_custom: '' },
+			args: { cdn_mode: '', cdn_custom: '' },
 			call: function(req) {
-				let channel = req.args.channel || '';
 				let mode = req.args.cdn_mode || '';
 				let custom = trim(req.args.cdn_custom || '');
-				if (channel != '' && index(['stable', 'prerelease'], channel) < 0) {
-					return { ok: false, error: 'Invalid release channel' };
-				}
 				if (mode != '' && index(['auto', 'off'], mode) < 0) {
 					return { ok: false, error: 'Invalid download mode' };
 				}
@@ -528,11 +594,10 @@ return {
 					return { ok: false, error: 'Invalid CDN prefix' };
 				}
 				let cursor = uci.cursor();
-				if (channel != '') cursor.set('wrtbox', 'main', 'core_channel', channel);
 				if (mode != '') cursor.set('wrtbox', 'main', 'cdn_mode', mode);
 				cursor.set('wrtbox', 'main', 'cdn_custom', custom);
 				cursor.commit('wrtbox');
-				return { ok: true, channel: channel, cdn_mode: mode, cdn_custom: custom };
+				return { ok: true, cdn_mode: mode, cdn_custom: custom };
 			}
 		},
 
@@ -545,7 +610,6 @@ return {
 					let id = s['.name'];
 					let filePath = sprintf('%s/%s.json', PROFILES_DIR, id);
 					let st = fs.stat(filePath);
-					let summary = st ? cachedSummary(filePath, id) : null;
 					push(list, {
 						id: id,
 						name: s.name || id,
@@ -554,8 +618,7 @@ return {
 						updated_at: s.updated_at || '',
 						size: st ? st.size : 0,
 						exists: st != null,
-						active: id == activeId,
-						summary: summary
+						active: id == activeId
 					});
 				});
 				return {
@@ -666,8 +729,12 @@ return {
 				if (!validId(id)) return { ok: false, error: 'Invalid profile ID' };
 				let cursor = uci.cursor();
 				let activeId = getMainOpt(cursor, 'active_profile', '');
+				/* Deleting the running profile would only clear the pointer: the
+				 * service keeps using the already-prepared active.json, while the
+				 * UI claims no profile is active. Refuse instead of leaving that
+				 * invisible mismatch behind. */
 				if (activeId == id) {
-					cursor.set('wrtbox', 'main', 'active_profile', '');
+					return { ok: false, error: 'Cannot delete the active profile. Activate another profile first.' };
 				}
 				cursor.delete('wrtbox', id);
 				cursor.commit('wrtbox');
@@ -719,14 +786,21 @@ return {
 			args: { auto_update: '', cron: '', user_agent: '' },
 			call: function(req) {
 				let autoUpdate = (req.args.auto_update == '1' || req.args.auto_update == 'true') ? '1' : '0';
-				let cron = trim(req.args.cron || '0 5 * * *');
+				/* The UI only offers a daily time, so "M H * * *" is the sole
+				 * accepted shape. A five-field free-form check used to let
+				 * things like "99 99 * * *" through: busybox cron drops the
+				 * line and auto-update silently never runs. */
+				let cron = trim(replace(req.args.cron || '0 5 * * *', /[ \t]+/g, ' '));
 				let ua = trim(req.args.user_agent || 'sing-box');
 				if (cron == '') cron = '0 5 * * *';
-				if (!match(cron, /^[^ \t\n]+([ \t]+[^ \t\n]+){4}$/)) {
-					return { ok: false, error: 'Invalid cron expression (must have 5 fields)' };
+				if (!match(cron, /^[0-5]?[0-9] ([01]?[0-9]|2[0-3]) \* \* \*$/)) {
+					return { ok: false, error: 'Invalid cron expression (expected "M H * * *")' };
 				}
 				if (ua == '') ua = 'sing-box';
 				ua = replace(ua, /[\r\n\t]/g, '');
+				ua = replace(ua, '"', '');
+				ua = replace(ua, "'", '');
+				ua = replace(ua, '\\', '');
 
 				let cursor = uci.cursor();
 				cursor.set('wrtbox', 'main', 'sub_auto_update', autoUpdate);

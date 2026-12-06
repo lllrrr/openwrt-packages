@@ -2,13 +2,14 @@
 
 [ "$ACTION" = "reload" ] || [ "$ACTION" = "restart" ] || exit 0
 
-enabled="$(uci -q get wrtbox.main.enabled)"
 fw4_auto_tun="$(uci -q get wrtbox.main.fw4_auto_tun)"
+[ "${fw4_auto_tun:-1}" = "1" ] || exit 0
 
-if [ "$enabled" = "1" ] && [ "${fw4_auto_tun:-1}" = "1" ]; then
-	if ubus -S call service list '{"name":"wrtbox"}' 2>/dev/null | grep -q '"running":true'; then
-		/usr/libexec/wrtbox/fw4-tun.sh apply >/dev/null 2>&1
-	fi
+# fw4 flushes the whole ruleset on reload, so the tun table has to be rebuilt
+# for an instance that is already running. A stopped service has nothing to
+# rebuild, and starting one here would defeat the boot switch.
+if ubus -S call service list '{"name":"wrtbox"}' 2>/dev/null | grep -q '"running":true'; then
+	/usr/libexec/wrtbox/fw4-tun.sh apply >/dev/null 2>&1
 fi
 
 exit 0

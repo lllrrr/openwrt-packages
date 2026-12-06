@@ -1,0 +1,32 @@
+{
+	"luci-app-switch-manager": {
+		"description": "Grant access to Switch Manager status and configuration",
+		"read": {
+			"ubus": {
+				"switch-manager": [
+					"getStatus",
+					"getDevices",
+					"getPorts",
+					"getPortDetails",
+					"getCapabilities",
+					"getBridges",
+					"getVlans",
+					"getIsolation",
+					"getStatistics",
+					"getLive"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"switch-manager": [
+					"validateConfig",
+					"backupConfig",
+					"applyConfig",
+					"confirmConfig",
+					"rollbackConfig"
+				]
+			}
+		}
+	}
+}
