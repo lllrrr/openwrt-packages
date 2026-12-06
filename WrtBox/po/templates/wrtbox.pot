@@ -110,6 +110,18 @@ msgstr ""
 msgid "Done."
 msgstr ""
 
+msgid "eBPF attach status unknown"
+msgstr ""
+
+msgid "eBPF attached (%s paths)"
+msgstr ""
+
+msgid "eBPF failed to attach (state: %s)"
+msgstr ""
+
+msgid "eBPF waiting for interfaces/paths (%s)"
+msgstr ""
+
 msgid "Download Acceleration"
 msgstr ""
 

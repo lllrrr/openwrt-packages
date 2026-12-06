@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as util from 'switch-manager.util';
 import * as links from 'switch-manager.links';
 import * as discovery from 'switch-manager.discovery';
+import * as bridges from 'switch-manager.bridges';
 import * as vlans from 'switch-manager.vlans';
 import * as statistics from 'switch-manager.statistics';
 
@@ -138,6 +139,8 @@ function port_summary(entry, meta) {
 		deviceId: meta.deviceId ?? null,
 		kind: meta.kind ?? 'dsa_port',
 		link: link,
+		adminUp: util.has(entry.flags ?? [], 'UP'),
+		management: bridges.carries_management(name),
 		operstate: operstate != '' ? uc(operstate) : (link ? 'UP' : 'DOWN'),
 		speed: speed,
 		duplex: duplex,

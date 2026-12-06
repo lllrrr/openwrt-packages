@@ -89,11 +89,21 @@ start_service() {
 	procd_set_param file "$ACTIVE_CONF"
 	procd_close_instance
 
+	# Point dnsmasq at our direct DNS inbound. The script backs up the original
+	# UCI state once and restores it on stop; doing it here (after the config is
+	# validated) means a failed start never leaves dnsmasq aimed at a dead port.
+	[ -x /usr/libexec/wrtbox/dns-upstream.sh ] && \
+		/usr/libexec/wrtbox/dns-upstream.sh apply >/dev/null 2>&1
+
 	log_msg "Service started with $CORE_PATH"
 }
 
 stop_service() {
 	/usr/libexec/wrtbox/fw4-tun.sh clean >/dev/null 2>&1
+	# Restore dnsmasq before the core goes away, otherwise the upstream keeps
+	# pointing at a closed port and the whole LAN loses DNS.
+	[ -x /usr/libexec/wrtbox/dns-upstream.sh ] && \
+		/usr/libexec/wrtbox/dns-upstream.sh restore >/dev/null 2>&1
 	log_msg "Service stopped"
 }
 

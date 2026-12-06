@@ -131,7 +131,6 @@ export function per_port() {
 				id: `${dev.provider ?? 'dsa'}:port:${name}`,
 				provider: dev.provider ?? 'dsa',
 				deviceId: dev.id,
-				eee: feature('unknown', 'low', 'not probed', null),
 				adminState: feature(
 					util.stat_is_file(`${util.SYS_NET}/${name}/flags`) ? 'supported' : 'unknown',
 					'medium',

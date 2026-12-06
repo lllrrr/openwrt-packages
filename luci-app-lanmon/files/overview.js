@@ -203,6 +203,10 @@ return view.extend({
 		var down = Number(s.total_down) || 0;
 		var cumUp = Number(s.cum_up) || 0;
 		var cumDown = Number(s.cum_down) || 0;
+		/* 接口级总量（来自 /proc/net/dev，100% 准确，含路由器自身流量） */
+		var ifUp = Number(s.if_up) || 0;
+		var ifDown = Number(s.if_down) || 0;
+		var useIf = (s.if_up !== undefined || s.if_down !== undefined);
 
 		var sum = document.getElementById('lanmon-summary');
 		if (sum) {
@@ -210,19 +214,22 @@ return view.extend({
 				sum.innerHTML = '<div style="color:#c62828">' +
 					_('采集失败') + '：' + esc(s.error) + '</div>';
 			else
-				/* 一行显示：实时下行 / 实时上行 / 在线台数 / 累计 / 说明 */
+				/* 一行：总下行 / 总上行（接口级，准确）/ 在线台数 / 累计 / 数据源 */
 				sum.innerHTML = '<div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:18px;' +
 					'line-height:1.6">' +
-					'<span>↓ <strong style="font-size:1.15em;color:#2e7d32">' + fmtRate(down) + '</strong></span>' +
-					'<span>↑ <strong style="font-size:1.15em;color:#1565c0">' + fmtRate(up) + '</strong></span>' +
+					'<span>↓ <strong style="font-size:1.15em;color:#2e7d32">' +
+						fmtRate(useIf ? ifDown : down) + '</strong></span>' +
+					'<span>↑ <strong style="font-size:1.15em;color:#1565c0">' +
+						fmtRate(useIf ? ifUp : up) + '</strong></span>' +
 					'<span style="opacity:.85">' + hosts.length + ' ' + _('台在线') + '</span>' +
 					'<span style="color:#2e7d32">' + _('累计') + ' ↓ ' + fmtBytes(cumDown) + '</span>' +
 					'<span style="color:#1565c0">' + _('累计') + ' ↑ ' + fmtBytes(cumUp) + '</span>' +
 					'<span style="opacity:.45;font-size:.85em">' +
-					_('采样间隔 2 秒') + ' · ' +
-					(s.__src === 'file' ? _('数据源：静态文件') :
-					 (s.__src === 'ubus-empty' ? _('数据源：ubus（空）') :
-					  (s.__src === 'ubus-fail' ? _('数据源：ubus（失败）') : _('数据源：ubus')))) +
+					(useIf ? _('总量=WAN接口实测 · 每设备=netfilter统计') : _('每设备=netfilter统计')) +
+					' · ' + _('2 秒') + ' · ' +
+					(s.__src === 'file' ? _('静态文件') :
+					 (s.__src === 'ubus-empty' ? _('ubus（空）') :
+					  (s.__src === 'ubus-fail' ? _('ubus（失败）') : _('ubus')))) +
 					'</span></div>';
 		}
 

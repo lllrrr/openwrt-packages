@@ -12,8 +12,7 @@
 					"getBridges",
 					"getVlans",
 					"getIsolation",
-					"getStatistics",
-					"getLive"
+					"getStatistics"
 				]
 			}
 		},

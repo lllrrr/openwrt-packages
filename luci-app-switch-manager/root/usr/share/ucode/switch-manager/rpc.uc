@@ -15,7 +15,7 @@ import * as capabilities from 'switch-manager.capabilities';
 import * as config from 'switch-manager.config';
 
 const API_VERSION = 1;
-const BACKEND_VERSION = '1.3.6';
+const BACKEND_VERSION = '1.4.0';
 
 function ok(data) {
 	return { status: 'ok', api: API_VERSION, data: data };
@@ -228,7 +228,6 @@ const methods = {
 	},
 
 	getCapabilities: {
-		args: { port: '' },
 		call: function() {
 			return call(capabilities.all);
 		}
@@ -283,22 +282,9 @@ const methods = {
 		}
 	},
 
-	getLive: {
-		call: function() {
-			return call(function() {
-				return {
-					timestamp: util.clock_ms(),
-					ports: providers.listPorts(),
-					rates: {},
-					pending: null
-				};
-			});
-		}
-	},
-
 	validateConfig: {
 		args: { action: '', name: '', ports: [], vlan_filtering: false, stp: false,
-			igmp_snooping: false, device: '', members: '' },
+			igmp_snooping: false, device: '', members: '', enabled: false },
 		call: function(request) {
 			return call(function() {
 				return config_result(config.validate(request.args ?? {}));
@@ -316,7 +302,7 @@ const methods = {
 
 	applyConfig: {
 		args: { action: '', name: '', ports: [], vlan_filtering: false, stp: false,
-			igmp_snooping: false, device: '', members: '', timeout: 120 },
+			igmp_snooping: false, device: '', members: '', timeout: 120, enabled: false },
 		call: function(request) {
 			return call(function() {
 				return config_result(config.apply(request.args ?? {}, request.args?.timeout));

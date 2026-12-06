@@ -57,7 +57,7 @@ var callSaveCoreSettings = rpc.declare({
 /* Bump when the stylesheet changes: browsers keep an unchanged stylesheet URL
  * in cache across plugin updates, and half-new markup with an old stylesheet
  * looks broken in ways that are hard to explain. */
-var CSS_VERSION = '18';
+var CSS_VERSION = '20';
 
 /* Status poll period in seconds. Uptime and memory are two small /proc reads,
  * so this can afford to be short; five seconds makes a start or a restart show
@@ -963,22 +963,69 @@ return view.extend({
 				E('div', { 'class': 'wrtbox-kv-value' }, valueB)
 			]);
 		};
-		/* sum.mode comes from the backend; the fallback keeps working with a
-		 * summary cached by an older build, where only the raw inbound list
-		 * exists. */
+		/* sum.mode is a canonical key from the backend: "tun", "ebpf",
+		 * "both", "redirect", "tproxy", or a "+"-joined combination. The
+		 * fallback keeps working with a summary cached by an older build,
+		 * where only the raw inbound list exists. */
 		var modeKey = sum.mode || '';
 		if (!modeKey) {
-			var hasTun = false, hasEbpf = false;
+			var foundModes = [];
 			modes.forEach(function(mode) {
-				if (/^tun\b/.test(mode)) hasTun = true;
-				else if (/^ebpf\b/.test(mode)) hasEbpf = true;
+				if (/^tun\b/.test(mode)) foundModes.push('tun');
+				else if (/^ebpf\b/.test(mode)) foundModes.push('ebpf');
+				else if (/^redirect\b/.test(mode)) foundModes.push('redirect');
+				else if (/^tproxy\b/.test(mode)) foundModes.push('tproxy');
 			});
-			modeKey = (hasTun && hasEbpf) ? 'both' : (hasTun ? 'tun' : (hasEbpf ? 'ebpf' : ''));
+			var modeOrder = [ 'tun', 'ebpf', 'redirect', 'tproxy' ];
+			var modeKeys = [];
+			modeOrder.forEach(function(k) {
+				if (foundModes.indexOf(k) >= 0) modeKeys.push(k);
+			});
+			modeKey = (modeKeys.length === 2 && modeKeys[0] === 'tun' && modeKeys[1] === 'ebpf')
+				? 'both' : modeKeys.join('+');
 		}
-		var modeLabels = { tun: 'TUN', ebpf: 'eBPF', both: 'TUN + eBPF' };
-		var modeEl = modeLabels[modeKey]
-			? E('span', { 'class': 'wrtbox-mode' }, modeLabels[modeKey])
-			: '-';
+		var modeTokenLabels = { tun: 'TUN', ebpf: 'eBPF', redirect: 'REDIRECT', tproxy: 'TPROXY' };
+		var modeLabel = modeKey === 'both'
+			? modeTokenLabels.tun + ' + ' + modeTokenLabels.ebpf
+			: modeKey.split('+').map(function(k) {
+				return modeTokenLabels[k] || k.toUpperCase();
+			}).join(' + ');
+		var modeEl = '-';
+		if (modeLabel) {
+			/* The label names the configured interception; the mark beside an
+			 * eBPF label reports what the running core actually attached. A
+			 * stopped service has no mount to report, so no mark is shown. */
+			var mountMark = null;
+			if (isRunning && (modeKey === 'both' || modeKey.indexOf('ebpf') >= 0)) {
+				var attach = st.ebpf_attach;
+				var markText = '', markClass = '', markTitle = '';
+				if (attach && attach.state === 'active') {
+					markText = '\u25CF';
+					markClass = 'is-ok';
+					markTitle = _('eBPF attached (%s paths)').format(String(attach.attachments));
+				} else if (attach && attach.state === 'waiting') {
+					markText = '\u25CB';
+					markClass = 'is-warning';
+					markTitle = _('eBPF waiting for interfaces/paths (%s)').format(String(attach.waiting));
+				} else if (attach && attach.state === 'failed') {
+					markText = '\u2715';
+					markClass = 'is-error';
+					markTitle = _('eBPF failed to attach (state: %s)').format(String(attach.event || attach.state));
+				} else {
+					markText = '?';
+					markClass = 'is-warning';
+					markTitle = _('eBPF attach status unknown');
+				}
+				mountMark = E('span', { 'class': 'wrtbox-mode-mark ' + markClass, 'title': markTitle }, markText);
+			}
+			/* Only append children that actually exist: LuCI's E() turns a
+			 * null child into the literal text "null", which showed up as
+			 * "TUNnull" on configurations without an eBPF mount mark. */
+			var modeChildren = [ modeLabel ];
+			if (mountMark)
+				modeChildren.push(' ', mountMark);
+			modeEl = E('span', { 'class': 'wrtbox-mode' }, modeChildren);
+		}
 
 		var portParts = [];
 		if (sum.api_port) portParts.push('API ' + sum.api_port);

@@ -573,6 +573,19 @@
 	letter-spacing: 0.01em;
 }
 
+/* A small mark next to the eBPF label tells whether the running core really
+ * attached it, so a failed mount cannot hide behind a static "eBPF" tag. */
+.wrtbox-mode-mark {
+	margin-left: 0.25em;
+	font-size: 12px;
+	font-weight: 700;
+	vertical-align: 1px;
+	cursor: help;
+}
+.wrtbox-mode-mark.is-ok { color: #2ecc71; }
+.wrtbox-mode-mark.is-warning { color: #e0a800; }
+.wrtbox-mode-mark.is-error { color: #e74c3c; }
+
 /* ---------- Buttons ---------- */
 
 /* Every button is solid-filled: outlined buttons lost their border and text in
@@ -681,14 +694,14 @@
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-check {
-	border-color: var(--wrtbox-btn-neutral) !important;
-	background: var(--wrtbox-btn-neutral) !important;
-	color: var(--wrtbox-btn-neutral-ink) !important;
+	border-color: var(--wrtbox-btn-success) !important;
+	background: var(--wrtbox-btn-success) !important;
+	color: var(--wrtbox-on-solid) !important;
 }
 
 :is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-check:hover {
-	border-color: var(--wrtbox-btn-neutral-hover) !important;
-	background: var(--wrtbox-btn-neutral-hover) !important;
+	border-color: var(--wrtbox-btn-success-hover) !important;
+	background: var(--wrtbox-btn-success-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 

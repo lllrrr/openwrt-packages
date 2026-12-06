@@ -74,6 +74,61 @@ function readCoreLog() {
 	return join('\n\n', out);
 }
 
+/*
+ * The overview's runtime-mode row used to be a static reading of the config:
+ * it said "eBPF" whenever the profile declared an ebpf inbound, even if the
+ * core had failed to attach it. Report what the running core actually logged
+ * so the label can show a failed or still-waiting mount. sing-box emits a
+ * fresh "inbound/ebpf[..]: eBPF {...}" line on every start, so the last such
+ * line belongs to the current process.
+ *
+ * The caller only reads this while the service is running; with no instance
+ * there is nothing attached and the UI keeps the plain config label.
+ */
+function ebpfAttachState(inst) {
+	if (!inst) return null;
+
+	let raw = fs.readfile(CORE_LOG) || '';
+	if (raw == '') return null;
+
+	let lines = split(raw, '\n');
+	let last = null;
+	for (let ln in lines) {
+		if (index(ln, 'inbound/ebpf[') >= 0 && index(ln, ' eBPF {') >= 0)
+			last = ln;
+	}
+	if (last == null) return null;
+
+	let start = index(last, ' eBPF {');
+	let js = substr(last, start + 6);
+	let ev;
+	try {
+		ev = json(js);
+	} catch (e) {
+		return null;
+	}
+
+	let waitingIf = (type(ev.waiting_interfaces) == 'array') ? length(ev.waiting_interfaces) : 0;
+	let waitingPaths = (type(ev.waiting_paths) == 'array') ? length(ev.waiting_paths) : 0;
+	let attachments = (type(ev.active_attachments) == 'array') ? length(ev.active_attachments) : 0;
+	let state = ev.state || '';
+
+	let result = 'unknown';
+	if (state == 'normal' && waitingIf == 0 && waitingPaths == 0 && attachments > 0)
+		result = 'active';
+	else if (waitingIf > 0 || waitingPaths > 0)
+		result = 'waiting';
+	else if (state != '' && state != 'normal')
+		result = 'failed';
+
+	return {
+		state: result,
+		event: ev.event || '',
+		attachments: attachments,
+		waiting: waitingIf + waitingPaths
+	};
+}
+
 function getMainOpt(cursor, key, def) {
 	let v = cursor.get('wrtbox', 'main', key);
 	return (v !== null && v !== '') ? v : def;
@@ -108,10 +163,13 @@ function inspectJsonFile(path) {
 	if (type(cfg) != 'object') return null;
 
 	let modes = [];
-	/* Which interception the config actually uses. tun and ebpf are mutually
-	 * exclusive in practice, but report both when a hand-written config has
-	 * them side by side so the UI never claims a single mode. */
+	/* Four inbound types can act as a global transparent interception: tun,
+	 * ebpf, redirect and tproxy. Report every one present instead of picking
+	 * a single one; keep the historical "both" key for tun+ebpf so existing
+	 * labels stay stable, and use a fixed order for any other combination. */
 	let coreMode = '';
+	let intercept = {};
+	let interceptOrder = [ 'tun', 'ebpf', 'redirect', 'tproxy' ];
 	let clashHost = '';
 	let clashPort = null;
 	let clashSecret = '';
@@ -123,8 +181,9 @@ function inspectJsonFile(path) {
 	let apiPath = '';
 	/* Inbounds that listen on a port, as structured data: the UI labels them by
 	 * what they serve (proxy, DNS) instead of echoing "mixed (:7890)". The
-	 * interception inbounds (tun/ebpf) are not listeners of that kind - they are
-	 * already reported by the runtime mode - and are left out. */
+	 * interception inbounds (tun/ebpf/redirect/tproxy) are not listeners of
+	 * that kind - they are already reported by the runtime mode - and are
+	 * left out. */
 	let listeners = [];
 
 	if (type(cfg.inbounds) == 'array') {
@@ -135,14 +194,18 @@ function inspectJsonFile(path) {
 			if (t == 'tun') {
 				let iface = ib.interface_name || 'tun0';
 				desc = sprintf('tun (%s)', iface);
-				coreMode = (coreMode == 'ebpf') ? 'both' : 'tun';
+				intercept[t] = true;
 			} else if (t == 'ebpf') {
 				let iface = '';
 				if (type(ib.shared) == 'object' && type(ib.shared.interface) == 'array'
 					&& length(ib.shared.interface) > 0)
 					iface = ib.shared.interface[0];
 				if (iface != '') desc = sprintf('ebpf (%s)', iface);
-				coreMode = (coreMode == 'tun') ? 'both' : 'ebpf';
+				intercept[t] = true;
+			} else if (t == 'redirect' || t == 'tproxy') {
+				if (ib.listen_port)
+					desc = sprintf('%s (:%d)', t, int(ib.listen_port));
+				intercept[t] = true;
 			} else if (ib.listen_port) {
 				desc = sprintf('%s (:%d)', t, int(ib.listen_port));
 				let network = '';
@@ -158,6 +221,14 @@ function inspectJsonFile(path) {
 			if (index(modes, desc) < 0) push(modes, desc);
 		}
 	}
+
+	let modeKeys = [];
+	for (let k in interceptOrder)
+		if (intercept[k]) push(modeKeys, k);
+	if (length(modeKeys) == 2 && modeKeys[0] == 'tun' && modeKeys[1] == 'ebpf')
+		coreMode = 'both';
+	else
+		coreMode = join('+', modeKeys);
 
 	if (type(cfg.services) == 'array') {
 		for (let srv in cfg.services) {
@@ -440,6 +511,10 @@ return {
 					/* Nothing runs, nothing to measure: the UI shows a dash
 					 * rather than the last numbers the process left behind. */
 					runtime: inst ? runtimeOf(inst.pid) : null,
+					/* Runtime-mode label uses the real eBPF mount state when
+					 * the active config declares an eBPF inbound. */
+						ebpf_attach: (activeSummary && (activeSummary.mode == 'both' || index(activeSummary.mode, 'ebpf') >= 0))
+							? ebpfAttachState(inst) : null,
 					config_available: hasConfigSource(cursor)
 				};
 			}

@@ -434,3 +434,15 @@ msgstr "已禁用"
 
 msgid "Enabled"
 msgstr "已启用"
+
+msgid "eBPF attach status unknown"
+msgstr "eBPF 挂载状态未知"
+
+msgid "eBPF attached (%s paths)"
+msgstr "eBPF 已挂载（%s 个路径）"
+
+msgid "eBPF failed to attach (state: %s)"
+msgstr "eBPF 挂载失败（状态：%s）"
+
+msgid "eBPF waiting for interfaces/paths (%s)"
+msgstr "eBPF 等待接口/路径（%s）"

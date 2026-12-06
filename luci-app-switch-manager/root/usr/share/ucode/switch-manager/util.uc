@@ -145,6 +145,54 @@ export function command_exists(name) {
 	return found;
 };
 
+// Serialize configuration changes. mkdir() is atomic on the filesystem, so
+// two concurrent RPC calls cannot both enter apply/confirm/rollback. A lock
+// left behind by a killed process is ignored after LOCK_STALE seconds; the
+// stale directory is renamed first so only one process can reclaim it.
+const LOCK_DIR = '/tmp/switch-manager/lock';
+const LOCK_STALE = 120;
+
+function ensure_state_dir() {
+	let st = fs.lstat('/tmp/switch-manager');
+
+	if (st != null)
+		return st.type == 'directory';
+
+	return fs.mkdir('/tmp/switch-manager') != null;
+}
+
+export function lock_acquire() {
+	if (!ensure_state_dir())
+		return false;
+
+	if (fs.mkdir(LOCK_DIR) != null)
+		return true;
+
+	let st = fs.lstat(LOCK_DIR);
+
+	if (st == null)
+		return fs.mkdir(LOCK_DIR) != null;
+
+	if (st.type != 'directory')
+		return false;
+
+	if (int(clock()[0]) - int(st.mtime) < LOCK_STALE)
+		return false;
+
+	let stale = `${LOCK_DIR}.stale-${int(clock()[0])}-${int(clock()[1])}`;
+
+	if (fs.rename(LOCK_DIR, stale) == null)
+		return false;
+
+	fs.rmdir(stale);
+
+	return fs.mkdir(LOCK_DIR) != null;
+};
+
+export function lock_release() {
+	fs.rmdir(LOCK_DIR);
+};
+
 export function has(list, value) {
 	for (let item in list)
 		if (item == value)

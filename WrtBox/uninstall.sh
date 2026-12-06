@@ -24,6 +24,8 @@
 #    /usr/libexec/wrtbox/sing-box    内核二进制（通常 20–60 MB）
 #    /etc/crontabs/root              订阅自动更新与日志轮转写入的 "# wrtbox-auto-*" 行
 #    nft inet wrtbox_tun             TUN 入站专用的独立防火墙表
+#    dnsmasq 上游                    插件运行时临时指向 sing-box 的 DNS 入站，
+#                                    stop/卸载时按备份恢复原状（见 dns-upstream.sh）
 #    /tmp/wrtbox*                    下载缓冲、锁文件、任务状态
 #  另外中文翻译是独立包（luci-i18n-wrtbox-zh-cn），只删主包会把它留在系统里，
 #  脚本会把两个包一起卸掉。
@@ -266,6 +268,17 @@ if [ "$DRY" != 1 ]; then
 fi
 ok "服务已停止"
 
+# 插件接管过 dnsmasq 上游（指向 sing-box 的 DNS 入站）。卸包前必须恢复原状，
+# 否则 2020 端口随内核消失后，全 LAN DNS 会指向死端口。stop_service 已尝试
+# 恢复一次，这里再兜底一次（服务未在 procd 注册时 stop_service 不会执行）。
+if [ -x /usr/libexec/wrtbox/dns-upstream.sh ]; then
+	if [ "$DRY" = 1 ]; then
+		printf '  - /usr/libexec/wrtbox/dns-upstream.sh restore\n'
+	else
+		/usr/libexec/wrtbox/dns-upstream.sh restore >/dev/null 2>&1 || true
+	fi
+fi
+
 # ---------------------------------------------------------------- [3/7] 网络与计划任务
 step 3/7 "清理防火墙表与计划任务"
 
@@ -392,7 +405,8 @@ done
 # 临时文件、日志、uci 暂存与 procd 锁
 # 注意别用 /tmp/.wrtbox* —— 那会连脚本自拷贝（正被 shell 读取）一起删掉
 for _f in /tmp/wrtbox* /tmp/.wrtbox-cron.* /tmp/log/wrtbox-*.log \
-	/tmp/.uci/wrtbox /tmp/lock/procd_wrtbox.lock; do
+	/tmp/.uci/wrtbox /tmp/lock/procd_wrtbox.lock \
+	"$DATA_DIR/dns-upstream.backup"; do
 	del "$_f"
 done
 

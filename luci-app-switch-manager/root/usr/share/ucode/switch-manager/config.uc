@@ -17,6 +17,8 @@ import * as util from 'switch-manager.util';
 import * as links from 'switch-manager.links';
 import * as discovery from 'switch-manager.discovery';
 import * as bridges from 'switch-manager.bridges';
+import * as providers from 'switch-manager.providers';
+import * as sqm from 'switch-manager.sqm';
 
 const NETWORK_FILE = '/etc/config/network';
 const STATE_DIR = '/tmp/switch-manager';
@@ -222,7 +224,10 @@ function plan_bridge(request) {
 			return { error: [ 'bridge.in_use', 'Bridge is still used by a network interface',
 				{ bridge: name, interfaces: users } ] };
 
-		return { plan: { action: action, name: name, ports: [], vlan_filtering: false,
+		let members = runtime.ports ?? [];
+
+		return { plan: { action: action, name: name, ports: [], members: members,
+			remove_isolate: members, vlan_filtering: false,
 			stp: false, igmp_snooping: false } };
 	}
 
@@ -268,14 +273,60 @@ function plan_bridge(request) {
 		push(clean, port);
 	}
 
+	let removed = [];
+
+	if (action == 'bridge.update')
+		for (let port in runtime.ports ?? [])
+			if (seen[port] !== true)
+				push(removed, port);
+
 	return {
 		plan: {
 			action: action,
 			name: name,
 			ports: clean,
+			remove_isolate: removed,
 			vlan_filtering: request?.vlan_filtering === true,
 			stp: request?.stp === true,
 			igmp_snooping: request?.igmp_snooping === true
+		}
+	};
+}
+
+function admin_up(name) {
+	let entry = port_entry(name);
+
+	return entry != null ? util.has(entry.flags ?? [], 'UP') : null;
+}
+
+function plan_port(request) {
+	if (request?.action != 'port.state')
+		return { error: [ 'config.invalid_action', 'Unknown configuration action' ] };
+
+	let name = request?.device;
+
+	if (!util.ifname_valid(name))
+		return { error: [ 'port.invalid', 'Invalid interface name', { port: name } ] };
+
+	if (type(request?.enabled) != 'bool')
+		return { error: [ 'port.invalid_state', 'The port state must be a boolean' ] };
+
+	let listed = false;
+
+	for (let port in providers.listPorts())
+		if (port.name == name)
+			listed = true;
+
+	if (!listed)
+		return { error: [ 'port.not_found', 'Port not found', { port: name } ] };
+
+	return {
+		plan: {
+			action: 'port.state',
+			device: name,
+			enabled: request.enabled,
+			current: admin_up(name),
+			management: bridges.carries_management(name)
 		}
 	};
 }
@@ -469,6 +520,36 @@ function plan_isolation(request) {
 	};
 }
 
+// `isolate` lives on the plain device section of a bridge member. When a port
+// leaves a bridge, the leftover option would silently isolate it the next time
+// it joins another bridge, so clear it unless another bridge still owns it.
+function clear_isolate(cursor, names, except) {
+	let sections = {};
+
+	cursor.foreach('network', 'device', function(section) {
+		if (section.name == null || (section.type != null && section.type != ''))
+			return;
+
+		sections[section.name] = section['.name'];
+	});
+
+	for (let name in names ?? []) {
+		let sid = sections[name];
+
+		if (sid == null)
+			continue;
+
+		let owned_elsewhere = false;
+
+		for (let bridge in bridges.list())
+			if (bridge.name != except && util.has(bridge.ports, name))
+				owned_elsewhere = true;
+
+		if (!owned_elsewhere)
+			cursor.delete('network', sid, 'isolate');
+	}
+}
+
 function apply_plan(plan) {
 	let cursor = uci.cursor();
 
@@ -546,6 +627,47 @@ function apply_plan(plan) {
 		return cursor.commit('network');
 	}
 
+	if (plan.action == 'port.state') {
+		let sid = null;
+		let section = null;
+
+		cursor.foreach('network', 'device', function(s) {
+			if (s.name == plan.device && (s.type == null || s.type == '')) {
+				sid = s['.name'];
+				section = s;
+			}
+		});
+
+		if (sid == null) {
+			if (plan.enabled)
+				return true;
+
+			sid = cursor.add('network', 'device');
+			cursor.set('network', sid, 'name', plan.device);
+		}
+
+		if (plan.enabled) {
+			cursor.delete('network', sid, 'enabled');
+
+			// A section created only to disable the port must not stay behind as
+			// an empty `config device`. Keep it when it carries anything else.
+			let other = false;
+
+			for (let key in section ?? {})
+				if (key != '.name' && key != '.type' && key != '.anonymous' &&
+				    key != '.index' && key != 'name' && key != 'enabled')
+					other = true;
+
+			if (!other)
+				cursor.delete('network', sid);
+		}
+		else {
+			cursor.set('network', sid, 'enabled', '0');
+		}
+
+		return cursor.commit('network');
+	}
+
 	if (plan.action == 'bridge.delete') {
 		for (let sid in bridge_vlan_sections(plan.name))
 			cursor.delete('network', sid);
@@ -559,6 +681,7 @@ function apply_plan(plan) {
 			return false;
 
 		cursor.delete('network', section['.name']);
+		clear_isolate(cursor, plan.remove_isolate, plan.name);
 
 		return cursor.commit('network');
 	}
@@ -593,6 +716,7 @@ function apply_plan(plan) {
 		cursor.delete('network', sid, 'igmp_snooping');
 
 	ensure_managed_interface(cursor, plan.name);
+	clear_isolate(cursor, plan.remove_isolate, plan.name);
 
 	return cursor.commit('network');
 }
@@ -655,8 +779,10 @@ export function validate(request) {
 	let action = request?.action;
 	let is_vlan = type(action) == 'string' && match(action, /^vlan\./) != null;
 	let is_isolation = action == 'isolation.sync';
+	let is_port = action == 'port.state';
 	let result = is_vlan ? plan_vlan(request)
 		: is_isolation ? plan_isolation(request)
+		: is_port ? plan_port(request)
 		: plan_bridge(request);
 
 	if (result.error != null)
@@ -669,19 +795,35 @@ export function validate(request) {
 	// current session. They are allowed because the rollback timer protects
 	// them, but the caller is told before applying.
 	if (result.plan.management === true) {
-		push(warnings, 'management_bridge');
-		disruptive = true;
+		if (is_port) {
+			if (result.plan.enabled === false) {
+				push(warnings, 'management_interface');
+				disruptive = true;
+			}
+		}
+		else {
+			push(warnings, 'management_bridge');
+			disruptive = true;
+		}
 	}
+
+	// SQM is never modified, but changing a bridge or port it shapes can alter
+	// its traffic handling. The caller decides how to surface this warning.
+	let sqm_targets = sqm.affected(result.plan);
+
+	if (length(sqm_targets) > 0)
+		push(warnings, 'sqm_managed');
 
 	return {
 		ok: true,
 		plan: result.plan,
 		disruptive: disruptive,
-		warnings: warnings
+		warnings: warnings,
+		sqm: { affected: length(sqm_targets) > 0, interfaces: sqm_targets }
 	};
 };
 
-export function apply(request, timeout) {
+function apply_locked(request, timeout) {
 	let check = validate(request);
 
 	if (!check.ok)
@@ -758,7 +900,26 @@ export function apply(request, timeout) {
 	};
 };
 
-export function confirm(token) {
+export function apply(request, timeout) {
+	if (!util.lock_acquire())
+		return { ok: false, code: 'config.busy', message: 'Another configuration change is in progress' };
+
+	let result;
+
+	try {
+		result = apply_locked(request, timeout);
+	}
+	catch (e) {
+		util.lock_release();
+		die(e);
+	}
+
+	util.lock_release();
+
+	return result;
+};
+
+function confirm_locked(token) {
 	let state = read_state();
 
 	if (state == null || !token_valid(token) || state.token != token)
@@ -776,7 +937,26 @@ export function confirm(token) {
 	return { ok: true, token: token };
 };
 
-export function rollback(token) {
+export function confirm(token) {
+	if (!util.lock_acquire())
+		return { ok: false, code: 'config.busy', message: 'Another configuration change is in progress' };
+
+	let result;
+
+	try {
+		result = confirm_locked(token);
+	}
+	catch (e) {
+		util.lock_release();
+		die(e);
+	}
+
+	util.lock_release();
+
+	return result;
+};
+
+function rollback_locked(token) {
 	let state = read_state();
 
 	if (state == null || !token_valid(token) || state.token != token)
@@ -791,4 +971,23 @@ export function rollback(token) {
 	reload_network();
 
 	return { ok: true, token: token };
+};
+
+export function rollback(token) {
+	if (!util.lock_acquire())
+		return { ok: false, code: 'config.busy', message: 'Another configuration change is in progress' };
+
+	let result;
+
+	try {
+		result = rollback_locked(token);
+	}
+	catch (e) {
+		util.lock_release();
+		die(e);
+	}
+
+	util.lock_release();
+
+	return result;
 };

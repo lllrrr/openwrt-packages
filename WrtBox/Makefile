@@ -46,6 +46,7 @@ chmod 0755 /etc/init.d/wrtbox 2>/dev/null || true
 chmod 0755 /usr/libexec/wrtbox/core-manager.sh \
 	/usr/libexec/wrtbox/sub-manager.uc \
 	/usr/libexec/wrtbox/fw4-tun.sh \
+	/usr/libexec/wrtbox/dns-upstream.sh \
 	/usr/libexec/wrtbox/cron-task.sh \
 	/usr/libexec/wrtbox/rotate-log.sh \
 	/usr/libexec/wrtbox/dep-check.sh 2>/dev/null || true
@@ -70,6 +71,9 @@ define Package/$(PKG_NAME)/prerm
 /etc/init.d/wrtbox stop >/dev/null 2>&1 || true
 /etc/init.d/wrtbox disable >/dev/null 2>&1 || true
 /usr/libexec/wrtbox/cron-task.sh remove >/dev/null 2>&1 || true
+# Restore dnsmasq's original upstream in case stop_service did not run
+# (e.g. service not registered in procd). Never leave a dead DNS port behind.
+[ -x /usr/libexec/wrtbox/dns-upstream.sh ] && /usr/libexec/wrtbox/dns-upstream.sh restore >/dev/null 2>&1 || true
 exit 0
 endef
 

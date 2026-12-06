@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-lanmon
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.1.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 
@@ -12,14 +12,15 @@ define Package/luci-app-lanmon
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=LAN realtime per-host traffic monitor
-  DEPENDS:=+luci-base
+  DEPENDS:=+luci-base +nftables-json
   PKGARCH:=all
 endef
 
 define Package/luci-app-lanmon/description
- Real-time per-host LAN traffic monitor. Samples conntrack accounting every
- two seconds and shows per-device up/down rate, connection count and a
- two-minute sparkline. Pure busybox shell, no extra dependencies.
+ Real-time per-host LAN traffic monitor. Uses per-IP nftables counters
+ inserted before flow-offload, so statistics stay accurate even with
+ hardware acceleration enabled; plus a WAN interface total from
+ /proc/net/dev. Pure busybox shell, no Python.
 endef
 
 define Build/Compile
@@ -28,6 +29,7 @@ endef
 define Package/luci-app-lanmon/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) ./files/lanmon.sh $(1)/usr/bin/lanmon.sh
+	$(INSTALL_BIN) ./files/lanmon-counter.sh $(1)/usr/bin/lanmon-counter.sh
 	$(INSTALL_BIN) ./files/lanmon-daemon.sh $(1)/usr/bin/lanmon-daemon.sh
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/lanmon.init $(1)/etc/init.d/lanmon

@@ -7,6 +7,7 @@
 
 import * as fs from 'fs';
 import * as ubus from 'ubus';
+import * as util from 'switch-manager.util';
 
 const STATE_FILE = '/tmp/switch-manager/state.json';
 const NETWORK_FILE = '/etc/config/network';
@@ -49,7 +50,6 @@ function reload() {
 	}
 }
 
-let state = read_state();
 let expected = ARGV[0];
 
 if (type(expected) == 'string' && match(expected, /\.uc$/) != null)
@@ -60,14 +60,26 @@ if (type(expected) == 'string' && match(expected, /\.uc$/) != null)
 if (type(expected) != 'string' || !match(expected, /^[A-Fa-f0-9-]{16,64}$/))
 	exit(1);
 
-if (state == null || state.token != expected || state.confirmed || state.rolled_back)
+// Re-read the state under the same lock that guards confirm/apply, so a
+// confirmation that lands while this watchdog is waking cannot be overwritten.
+if (!util.lock_acquire())
 	exit(0);
+
+function finish(code) {
+	util.lock_release();
+	exit(code);
+}
+
+let state = read_state();
+
+if (state == null || state.token != expected || state.confirmed || state.rolled_back)
+	finish(0);
 
 if (type(state.backup) != 'string' || !match(state.backup, /^\/etc\/switch-manager\/[A-Za-z0-9_.-]+$/)) {
 	state.rolled_back = true;
 	state.error = 'backup_invalid';
 	write_state(state);
-	exit(1);
+	finish(1);
 }
 
 let text = fs.readfile(state.backup);
@@ -76,14 +88,14 @@ if (text == null) {
 	state.rolled_back = true;
 	state.error = 'backup_missing';
 	write_state(state);
-	exit(1);
+	finish(1);
 }
 
 if (fs.writefile(NETWORK_FILE, text) == null) {
 	state.rolled_back = true;
 	state.error = 'restore_failed';
 	write_state(state);
-	exit(1);
+	finish(1);
 }
 
 fs.chmod(NETWORK_FILE, 384);
@@ -94,4 +106,4 @@ state.rolled_back_at = int(clock()[0]);
 state.error = null;
 write_state(state);
 
-exit(0);
+finish(0);

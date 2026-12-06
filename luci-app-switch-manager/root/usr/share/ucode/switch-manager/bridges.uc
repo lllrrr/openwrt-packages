@@ -152,3 +152,30 @@ export function is_bridge_member(name) {
 
 	return null;
 };
+
+// True when the netdev carries a management address, either as a member of the
+// management bridge or as the device of an L3 interface.
+export function carries_management(name) {
+	for (let bridge in list())
+		if (bridge.management && util.has(bridge.ports, name))
+			return true;
+
+	let found = false;
+
+	uci.cursor().foreach('network', 'interface', function(section) {
+		if (found || section.sm_managed == '1')
+			return;
+
+		if (section.proto == null || section.proto == 'none')
+			return;
+
+		if (section.device == name)
+			found = true;
+
+		for (let part in split(section.ifname ?? '', ' '))
+			if (part == name)
+				found = true;
+	});
+
+	return found;
+};
