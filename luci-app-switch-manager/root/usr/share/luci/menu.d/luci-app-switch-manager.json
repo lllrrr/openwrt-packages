@@ -22,13 +22,12 @@
 		}
 	},
 
-
-	"admin/network/switch-manager/bridges": {
-		"title": "Bridge Management",
-		"order": 30,
+	"admin/network/switch-manager/ports": {
+		"title": "Port Management",
+		"order": 20,
 		"action": {
 			"type": "view",
-			"path": "switch-manager/bridges"
+			"path": "switch-manager/ports"
 		},
 		"depends": {
 			"acl": [ "luci-app-switch-manager" ]
@@ -37,7 +36,7 @@
 
 	"admin/network/switch-manager/vlans": {
 		"title": "VLAN Management",
-		"order": 40,
+		"order": 30,
 		"action": {
 			"type": "view",
 			"path": "switch-manager/vlans"
@@ -47,12 +46,12 @@
 		}
 	},
 
-	"admin/network/switch-manager/statistics": {
-		"title": "Traffic Statistics",
-		"order": 50,
+	"admin/network/switch-manager/bridges": {
+		"title": "Bridge Management",
+		"order": 40,
 		"action": {
 			"type": "view",
-			"path": "switch-manager/statistics"
+			"path": "switch-manager/bridges"
 		},
 		"depends": {
 			"acl": [ "luci-app-switch-manager" ]
@@ -61,10 +60,22 @@
 
 	"admin/network/switch-manager/isolation": {
 		"title": "Port Isolation",
-		"order": 60,
+		"order": 50,
 		"action": {
 			"type": "view",
 			"path": "switch-manager/isolation"
+		},
+		"depends": {
+			"acl": [ "luci-app-switch-manager" ]
+		}
+	},
+
+	"admin/network/switch-manager/statistics": {
+		"title": "Traffic Statistics",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "switch-manager/statistics"
 		},
 		"depends": {
 			"acl": [ "luci-app-switch-manager" ]

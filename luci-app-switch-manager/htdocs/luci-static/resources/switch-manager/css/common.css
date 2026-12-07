@@ -320,7 +320,18 @@
 /* Port details --------------------------------------------------------- */
 
 .sm-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
 	margin-top: 12px;
+}
+
+.sm-card-actions .btn {
+	min-height: 44px;
+}
+
+.sm-card-actions .sm-detail-toggle {
+	width: auto;
 }
 
 .sm-detail-toggle {

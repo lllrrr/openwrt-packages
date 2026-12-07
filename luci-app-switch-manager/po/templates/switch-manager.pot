@@ -109,6 +109,9 @@ msgstr ""
 msgid "Backend unavailable"
 msgstr ""
 
+msgid "Unable to load port information."
+msgstr ""
+
 msgid "Unable to load switch information."
 msgstr ""
 
@@ -204,6 +207,9 @@ msgid "MTU"
 msgstr ""
 
 msgid "No physical ports detected"
+msgstr ""
+
+msgid "No switch ports were found on this device."
 msgstr ""
 
 msgid "Add bridge"
@@ -397,6 +403,9 @@ msgid "Read-only"
 msgstr ""
 
 msgid "Wireless interfaces are bridge members, not switch ports. Their counters come from the kernel and are not included in the switch port totals."
+msgstr ""
+
+msgid "Port Management"
 msgstr ""
 
 msgid "Port Isolation"
