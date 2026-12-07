@@ -16,7 +16,7 @@
 				<div class="agh-col">
 					<div class="agh-card agh-card-stats">
 						<div class="agh-card-head">
-							<div class="agh-card-head-left"><h3><%:Filter Statistics%></h3><span class="agh-hint agh-head-note">如发现无拦截数据，重启路由器后再启动 AGH。</span></div>
+							<div class="agh-card-head-left"><h3><%:Filter Statistics%></h3><span class="agh-hint agh-head-note">最近 24 小时统计；如发现无拦截数据，重启路由器后再启动 AGH。</span></div>
 							<div class="agh-inline">
 								<span id="agh-stats-updated" class="agh-hint">读取中...</span>
 								<button type="button" id="agh-stats-clear" class="agh-ghost-btn agh-small-btn"><%:Clear Stats%></button>
@@ -29,7 +29,7 @@
 							</div>
 							<div class="agh-metric">
 								<div class="agh-metric-num" id="agh-stat-blocked">-</div>
-								<div class="agh-metric-label">已拦截（广告/跟踪）</div>
+								<div class="agh-metric-label">已拦截（广告/跟踪）<span id="agh-stat-blocked-pct" class="agh-metric-pct"></span></div>
 							</div>
 							<div class="agh-metric">
 								<div class="agh-metric-num" id="agh-stat-malware">-</div>

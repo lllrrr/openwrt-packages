@@ -192,6 +192,25 @@ export function listPorts() {
 	return out;
 };
 
+export function live() {
+	let out = [];
+
+	if (!available())
+		return out;
+
+	for (let port in switch_ports()) {
+		let status = port_api.live_for(port.name, port_meta(port.name));
+
+		if (status == null)
+			continue;
+
+		status.switchPort = port.port;
+		push(out, status);
+	}
+
+	return out;
+};
+
 export function portDetails(name) {
 	let port = qcom_id(name);
 

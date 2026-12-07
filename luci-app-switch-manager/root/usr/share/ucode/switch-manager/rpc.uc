@@ -155,6 +155,37 @@ function get_ports() {
 	};
 }
 
+// Lightweight polling response: link state for every switch port plus the
+// aggregate traffic totals. No bridge, VLAN or UCI reads happen here.
+function get_live() {
+	let port_list = providers.live();
+	let up = 0;
+	let names = [];
+
+	for (let port in port_list) {
+		if (port.link)
+			up++;
+
+		push(names, port.name);
+	}
+
+	let traffic = providers.summary(names);
+
+	return {
+		ports: port_list,
+		counts: { total: length(port_list), up: up, down: length(port_list) - up },
+		traffic: {
+			rx: traffic.rx,
+			tx: traffic.tx,
+			rx_bytes: traffic.rx_bytes,
+			tx_bytes: traffic.tx_bytes,
+			ports: traffic.ports,
+			elapsed: traffic.elapsed
+		},
+		timestamp: util.clock_ms()
+	};
+}
+
 function get_statistics(names) {
 	if (names != null) {
 		if (type(names) != 'array')
@@ -206,6 +237,12 @@ const methods = {
 	getPorts: {
 		call: function() {
 			return call(get_ports);
+		}
+	},
+
+	getLive: {
+		call: function() {
+			return call(get_live);
 		}
 	},
 

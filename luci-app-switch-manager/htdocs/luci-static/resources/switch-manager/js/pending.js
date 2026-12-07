@@ -6,6 +6,7 @@
 
 'require baseclass';
 'require switch-manager.js.api as api';
+'require switch-manager.js.flow as flow';
 
 return baseclass.extend({
 	banner: function(pending) {
@@ -26,17 +27,25 @@ return baseclass.extend({
 		update();
 
 		var timer = window.setInterval(update, 1000);
+		var errorNode = E('div', { 'class': 'sm-dialog-error', 'style': 'display: none' }, '');
 
 		function call(button, method) {
 			button.disabled = true;
+			errorNode.style.display = 'none';
 
 			method(pending.token).then(function(reply) {
-				if (reply && reply.status === 'ok')
+				if (reply && reply.status === 'ok') {
 					window.location.reload();
-				else
-					button.disabled = false;
+					return;
+				}
+
+				button.disabled = false;
+				errorNode.textContent = flow.errorText(reply);
+				errorNode.style.display = '';
 			}).catch(function() {
 				button.disabled = false;
+				errorNode.textContent = _('Unable to reach the backend.');
+				errorNode.style.display = '';
 			});
 		}
 
@@ -53,7 +62,8 @@ return baseclass.extend({
 
 		var node = E('div', { 'class': 'sm-pending' }, [
 			text,
-			E('div', { 'class': 'sm-pending-actions' }, [ confirmButton, rollbackButton ])
+			E('div', { 'class': 'sm-pending-actions' }, [ confirmButton, rollbackButton ]),
+			errorNode
 		]);
 
 		node.addEventListener('sm-destroy', function() {

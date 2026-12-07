@@ -1,7 +1,7 @@
 /* ========== 弹窗 ========== */
 .agh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center}
 .agh-modal[hidden]{display:none}
-.agh-modal-mask{position:absolute;inset:0;background:rgba(9,12,16,.5)}
+.agh-modal-mask{position:absolute;inset:0;background:rgba(8,18,12,.55)}
 .agh-modal-body{
 	position:relative;
 	width:min(560px,calc(100vw - 32px));

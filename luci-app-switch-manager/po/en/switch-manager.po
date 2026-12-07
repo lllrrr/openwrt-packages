@@ -506,3 +506,111 @@ msgstr "The port will be administratively enabled again."
 
 msgid "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
 msgstr "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+
+msgid "The bridge name is invalid."
+msgstr "The bridge name is invalid."
+
+msgid "A bridge with this name already exists."
+msgstr "A bridge with this name already exists."
+
+msgid "The bridge was not found."
+msgstr "The bridge was not found."
+
+msgid "The management bridge cannot be modified."
+msgstr "The management bridge cannot be modified."
+
+msgid "The bridge is still used by a network interface."
+msgstr "The bridge is still used by a network interface."
+
+msgid "The port list is invalid."
+msgstr "The port list is invalid."
+
+msgid "Too many ports were selected."
+msgstr "Too many ports were selected."
+
+msgid "The same port was selected more than once."
+msgstr "The same port was selected more than once."
+
+msgid "A selected port is already a bridge member."
+msgstr "A selected port is already a bridge member."
+
+msgid "The interface name is invalid."
+msgstr "The interface name is invalid."
+
+msgid "The port state must be either enabled or disabled."
+msgstr "The port state must be either enabled or disabled."
+
+msgid "The port was not found."
+msgstr "The port was not found."
+
+msgid "This interface cannot be used as a bridge port."
+msgstr "This interface cannot be used as a bridge port."
+
+msgid "This VLAN ID is already used on the bridge."
+msgstr "This VLAN ID is already used on the bridge."
+
+msgid "The VLAN membership data is invalid."
+msgstr "The VLAN membership data is invalid."
+
+msgid "VLAN filtering is not managed by this application on this bridge."
+msgstr "VLAN filtering is not managed by this application on this bridge."
+
+msgid "A port is not a member of this bridge."
+msgstr "A port is not a member of this bridge."
+
+msgid "A port appears more than once in the VLAN."
+msgstr "A port appears more than once in the VLAN."
+
+msgid "A PVID port cannot be tagged in the same VLAN."
+msgstr "A PVID port cannot be tagged in the same VLAN."
+
+msgid "A port can have only one untagged VLAN."
+msgstr "A port can have only one untagged VLAN."
+
+msgid "A VLAN needs at least one port."
+msgstr "A VLAN needs at least one port."
+
+msgid "Too many VLANs were requested."
+msgstr "Too many VLANs were requested."
+
+msgid "The isolation data is invalid."
+msgstr "The isolation data is invalid."
+
+msgid "The statistics request is invalid."
+msgstr "The statistics request is invalid."
+
+msgid "Another configuration change is already in progress."
+msgstr "Another configuration change is already in progress."
+
+msgid "The current configuration could not be backed up."
+msgstr "The current configuration could not be backed up."
+
+msgid "The configuration could not be applied."
+msgstr "The configuration could not be applied."
+
+msgid "The previous configuration could not be restored."
+msgstr "The previous configuration could not be restored."
+
+msgid "The rollback state could not be saved."
+msgstr "The rollback state could not be saved."
+
+msgid "The rollback timer could not be started."
+msgstr "The rollback timer could not be started."
+
+msgid "There is no pending configuration change."
+msgstr "There is no pending configuration change."
+
+msgid "The configuration has already been rolled back."
+msgstr "The configuration has already been rolled back."
+
+msgid "The requested configuration action is not valid."
+msgstr "The requested configuration action is not valid."
+
+msgid "The configuration could not be completed."
+msgstr "The configuration could not be completed."
+
+msgid "The backend returned an internal error."
+msgstr "The backend returned an internal error."
+
+msgid "Unable to reach the backend."
+msgstr "Unable to reach the backend."

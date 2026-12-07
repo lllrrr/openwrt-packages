@@ -35,6 +35,10 @@ export function listPorts() {
 	return port_api.list();
 };
 
+export function live() {
+	return port_api.live();
+};
+
 export function portDetails(name) {
 	return port_api.details(name);
 };

@@ -2,8 +2,8 @@
 
 // Shared validate -> apply flow for configuration pages. Every write goes
 // through validateConfig first, then applyConfig, which arms the server-side
-// rollback timer. A failed step re-enables the dialog buttons and shows the
-// error code in the supplied node.
+// rollback timer. A failed step re-enables the dialog buttons and shows a
+// localized message for the backend error code in the supplied node.
 //
 // When the backend reports that an enabled SQM instance uses one of the
 // affected devices, the primary button turns into "Apply anyway" and a second
@@ -12,9 +12,65 @@
 'require baseclass';
 'require switch-manager.js.api as api';
 
+var ERROR_MESSAGES = null;
+
+// One sentence per backend error code, so the user is not shown a bare code.
+// Unknown codes fall back to the generic message with the code appended.
+function errorMessages() {
+	if (ERROR_MESSAGES == null) {
+		ERROR_MESSAGES = {
+			'bridge.invalid': _('The bridge name is invalid.'),
+			'bridge.invalid_name': _('The bridge name is invalid.'),
+			'bridge.exists': _('A bridge with this name already exists.'),
+			'bridge.not_found': _('The bridge was not found.'),
+			'bridge.management_protected': _('The management bridge cannot be modified.'),
+			'bridge.in_use': _('The bridge is still used by a network interface.'),
+			'bridge.invalid_ports': _('The port list is invalid.'),
+			'bridge.no_ports': _('Select at least one port.'),
+			'bridge.too_many_ports': _('Too many ports were selected.'),
+			'bridge.duplicate_port': _('The same port was selected more than once.'),
+			'bridge.port_in_use': _('A selected port is already a bridge member.'),
+			'port.invalid': _('The interface name is invalid.'),
+			'port.invalid_state': _('The port state must be either enabled or disabled.'),
+			'port.not_found': _('The port was not found.'),
+			'port.not_bridgeable': _('This interface cannot be used as a bridge port.'),
+			'vlan.invalid_id': _('VLAN ID must be between 1 and 4094.'),
+			'vlan.duplicate': _('This VLAN ID is already used on the bridge.'),
+			'vlan.invalid_members': _('The VLAN membership data is invalid.'),
+			'vlan.device_unmanaged': _('VLAN filtering is not managed by this application on this bridge.'),
+			'vlan.port_not_member': _('A port is not a member of this bridge.'),
+			'vlan.duplicate_port': _('A port appears more than once in the VLAN.'),
+			'vlan.pvid_tagged': _('A PVID port cannot be tagged in the same VLAN.'),
+			'vlan.multiple_pvid': _('A port can have only one untagged VLAN.'),
+			'vlan.no_ports': _('A VLAN needs at least one port.'),
+			'vlan.too_many': _('Too many VLANs were requested.'),
+			'isolation.invalid_members': _('The isolation data is invalid.'),
+			'isolation.duplicate_port': _('The same port was selected more than once.'),
+			'stats.invalid': _('The statistics request is invalid.'),
+			'config.busy': _('Another configuration change is already in progress.'),
+			'config.backup_failed': _('The current configuration could not be backed up.'),
+			'config.apply_failed': _('The configuration could not be applied.'),
+			'config.restore_failed': _('The previous configuration could not be restored.'),
+			'config.state_failed': _('The rollback state could not be saved.'),
+			'config.timer_failed': _('The rollback timer could not be started.'),
+			'config.no_pending': _('There is no pending configuration change.'),
+			'config.rolled_back': _('The configuration has already been rolled back.'),
+			'config.invalid_action': _('The requested configuration action is not valid.'),
+			'config.error': _('The configuration could not be completed.'),
+			'internal.error': _('The backend returned an internal error.')
+		};
+	}
+
+	return ERROR_MESSAGES;
+}
+
 return baseclass.extend({
 	errorText: function(reply) {
 		var code = reply && reply.error && reply.error.code ? reply.error.code : null;
+		var messages = errorMessages();
+
+		if (code != null && messages[code])
+			return messages[code];
 
 		return _('Configuration error') + (code ? ' (' + code + ')' : '');
 	},

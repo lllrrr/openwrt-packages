@@ -184,7 +184,9 @@ function M.collect_stats()
         end
     end
 
-    local _, raw = M.agh_request("/control/stats", "GET")
+    -- 固定取最近 24 小时，与 AdGuard Home 仪表盘默认窗口一致；
+    -- 不带 recent 时返回的是整个统计保留期的累计值，两边数字会对不上。
+    local _, raw = M.agh_request("/control/stats?recent=86400000", "GET")
 
     if not raw or raw == "" then
         return { ok = false, error = "AdGuard Home 未运行或统计接口不可用。" }

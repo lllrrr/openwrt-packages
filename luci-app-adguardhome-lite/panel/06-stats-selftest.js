@@ -29,16 +29,26 @@
 				var el = $(keys[k]);
 				if (el) el.textContent = '-';
 			});
+			var pctEl = $('agh-stat-blocked-pct');
+			if (pctEl) pctEl.textContent = '';
 			setStatsAlert(status && status.running === false
 				? '服务未运行，暂无统计数据。'
 				: ((d && d.error) || '统计读取失败。'));
 			return;
 		}
 		Object.keys(keys).forEach(function (k) {
-			if (k === 'adult') return;
+			if (k === 'adult' || k === 'blocked') return;
 			var el = $(keys[k]);
 			if (el) el.textContent = fmtCount(d[k]);
 		});
+		var blockedEl = $('agh-stat-blocked');
+		if (blockedEl) blockedEl.textContent = fmtCount(d.blocked);
+		var blockedPctEl = $('agh-stat-blocked-pct');
+		if (blockedPctEl) {
+			var q = Number(d.queries) || 0;
+			var b = Number(d.blocked) || 0;
+			blockedPctEl.textContent = q > 0 ? Math.round(b * 100 / q) + '%' : '';
+		}
 		var adultEl = $('agh-stat-adult');
 		if (adultEl) {
 			adultEl.textContent = (d.adult_filter && !Number(d.adult)) ? '已启用' : fmtCount(d.adult);
@@ -93,7 +103,7 @@
 			// level 优先：warn 是「提示」，不影响整体结论，不能显示成异常
 			var lv = c.level || (c.ok ? 'ok' : 'fail');
 			var mark = lv === 'ok' ? '正常' : (lv === 'warn' ? '提示' : '异常');
-			var color = lv === 'ok' ? '' : (lv === 'warn' ? '#b8860b' : '#c0392b');
+			var color = lv === 'ok' ? '' : (lv === 'warn' ? 'var(--agh-warning)' : 'var(--agh-danger)');
 			var cls = color ? ' style="color:' + color + '"' : '';
 			return '<li><b' + cls + '>' + mark + ' · ' + esc(c.label) + '</b><br>'
 				+ '<span class="agh-hint">' + esc(c.detail || '') + '</span></li>';

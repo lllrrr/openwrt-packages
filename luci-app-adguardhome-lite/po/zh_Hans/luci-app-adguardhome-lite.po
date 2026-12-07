@@ -175,17 +175,17 @@ msgstr "二、DNS 接管方式怎么选"
 msgid "3. Commonly Used Features"
 msgstr "三、平时常用的功能"
 
-msgid "5 Filter Switches Explained"
-msgstr "过滤规则 5 个开关分别管什么"
+msgid "4. Filter Rules and Switches"
+msgstr "四、过滤规则与开关"
 
-msgid "4. Important Notes"
-msgstr "四、必须注意的事项"
+msgid "5. Important Notes"
+msgstr "五、必须注意的事项"
 
-msgid "5. Troubleshooting"
-msgstr "五、出问题怎么办"
+msgid "6. Troubleshooting"
+msgstr "六、出问题怎么办"
 
-msgid "6. Settings Still in the AGH Panel"
-msgstr "六、这些设置仍在 AdGuard Home 面板"
+msgid "7. Settings Still in the AGH Panel"
+msgstr "七、这些设置仍在 AdGuard Home 面板"
 
 msgid "Update Plugin Online"
 msgstr "在线更新插件"

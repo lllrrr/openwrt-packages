@@ -67,13 +67,24 @@ input[type="text"],input[type="number"],input[type="password"],input[type="searc
 }
 textarea{height:auto;min-height:78px;padding:8px 10px;line-height:1.65;resize:vertical}
 select{appearance:none;cursor:pointer;padding-right:30px;
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%235f6773' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236f776f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	background-repeat:no-repeat;background-position:right 10px center;
 }
+/* 暗色下把下拉箭头换成雾绿，避免深色底上看不清 */
+html.agh-dark select{
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2398a198' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+/* 原生下拉弹层的选项列表也用面板配色，否则浅色下是纯白弹层、焦点项是系统蓝，
+   与白绿主题割裂（Chrome/Edge 支持给 option 设背景色和文字色） */
+select{accent-color:var(--agh-primary)}
+select option{background-color:var(--agh-surface);color:var(--agh-text)}
+select option:checked{background-color:var(--agh-primary-soft);color:var(--agh-strong)}
 input:focus,select:focus,textarea:focus{
 	border-color:var(--agh-primary);
 	box-shadow:0 0 0 3px var(--agh-ring);
-	background:var(--agh-surface);
+	/* 只改背景色：用 background 简写会清掉 select 的箭头背景图与定位，
+	   导致聚焦时箭头以默认平铺铺满整个下拉框 */
+	background-color:var(--agh-surface);
 }
 input::placeholder,textarea::placeholder{color:var(--agh-muted)}
 input[type="checkbox"]{width:15px;height:15px;accent-color:var(--agh-primary);cursor:pointer}
@@ -124,6 +135,7 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 	display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;min-width:0;
 }
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > select,
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row > .agh-select,
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > input{width:260px;max-width:100%;flex:0 0 auto}
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > .agh-hint{margin:0;min-width:0}
 
@@ -189,7 +201,7 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 	content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;
 	border-radius:50%;background:#fff;transition:transform .16s;
 }
-html.agh-dark .agh-switch > span::after{background:#dbe2ea}
+html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 .agh-switch input:checked + span{background:var(--agh-primary)}
 .agh-switch input:checked + span::after{transform:translateX(18px)}
 .agh-switch input:focus-visible + span{box-shadow:0 0 0 3px var(--agh-ring)}
@@ -230,6 +242,26 @@ html.agh-dark .agh-switch > span::after{background:#dbe2ea}
 }
 .agh-select-menu .agh-option > span{overflow:hidden;text-overflow:ellipsis}
 .agh-select-menu .agh-option:hover{background:var(--agh-surface-2);color:var(--agh-text)}
+
+/* 原生 select 的弹层由系统绘制（选中项是系统蓝），这里用透明按钮接管点击，
+   弹出面板内的选项列表；原生控件仍负责显示当前值、尺寸和箭头 */
+.agh-select-auto > select{pointer-events:none}
+.agh-select-auto:focus-within > select{
+	border-color:var(--agh-primary);
+	box-shadow:0 0 0 3px var(--agh-ring);
+	background-color:var(--agh-surface);
+}
+.agh-select-hit{
+	position:absolute;inset:0;z-index:1;
+	display:block;padding:0;border:0;border-radius:8px;
+	background:transparent;cursor:pointer;
+}
+.agh-select-hit:focus-visible{outline:none;box-shadow:0 0 0 3px var(--agh-ring)}
+.agh-select-menu .agh-option.is-active{background:var(--agh-primary-soft);color:var(--agh-strong);font-weight:600}
+.agh-select-menu button.agh-option{
+	width:100%;border:0;background:transparent;text-align:left;font-family:inherit;
+}
+.agh-select-menu button.agh-option:disabled:hover{background:transparent;color:var(--agh-muted-2)}
 
 /* 分段按钮 */
 .agh-seg{display:inline-flex;align-items:center;padding:2px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);background:var(--agh-surface-2)}

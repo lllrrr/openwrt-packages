@@ -4,13 +4,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ptb
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.1.0
 
 PKG_LICENSE:=AGPL-3.0-or-later
 PKG_MAINTAINER:=wn2try
 
 LUCI_TITLE:=LuCI support for PTB Proxy Bypass (nftables)
-LUCI_DEPENDS:=+luci-base +firewall4 +nftables-json +ucode +ucode-mod-fs +ucode-mod-uci +rpcd-mod-ucode
+LUCI_DEPENDS:=+luci-base +firewall4 +nftables-json +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-uloop +rpcd-mod-ucode
 LUCI_PKGARCH:=all
 
 define Package/luci-app-ptb/conffiles

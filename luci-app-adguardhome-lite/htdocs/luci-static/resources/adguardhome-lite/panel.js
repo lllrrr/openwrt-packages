@@ -9,8 +9,9 @@
 	var U = CFG.urls || {};
 	var TOKEN = CFG.token || '';
 
-	// 本页在 LuCI 的 iframe 里打开：父页面的 L.env.token 是当前会话的实时令牌，
-	// 比模板里渲染的 token 更可靠（重新登录、LuCI 版本差异时都不会过期）。
+	// 本页在 LuCI 的 iframe 里打开时，父页面的 L.env.token 可以作为兜底。
+	// 注意它是页面加载时注入的静态值，重新登录后不会自动更新，
+	// 所以刷新令牌要优先向服务端要当前会话的 token。
 	function parentToken() {
 		try {
 			var p = window.parent;
@@ -28,12 +29,13 @@
 
 	var tokenPending = null;
 	function refreshToken() {
-		var live = parentToken();
-		if (live) {
-			TOKEN = live;
+		// 先向服务端要当前会话令牌：重新登录后令牌会轮换，
+		// 父页面 env.token 仍是旧值，先取它会导致重试继续失败、误报登录过期。
+		if (!U.session) {
+			var fallback = parentToken();
+			if (fallback) TOKEN = fallback;
 			return Promise.resolve(TOKEN);
 		}
-		if (!U.session) return Promise.resolve(TOKEN);
 		if (tokenPending) return tokenPending;
 		tokenPending = fetchWithTimeout(U.session, {
 			credentials: 'same-origin',
@@ -43,10 +45,17 @@
 			return r.json();
 		}).then(function (d) {
 			tokenPending = null;
-			if (d && d.ok && d.token) TOKEN = String(d.token);
+			if (d && d.ok && d.token) {
+				TOKEN = String(d.token);
+			} else {
+				var live = parentToken();
+				if (live) TOKEN = live;
+			}
 			return TOKEN;
 		}, function () {
 			tokenPending = null;
+			var live = parentToken();
+			if (live) TOKEN = live;
 			return TOKEN;
 		});
 		return tokenPending;
@@ -286,6 +295,82 @@
 		return new Promise(function (resolve) { resolveFn = resolve; });
 	}
 
+	// 原生 select 的选项弹层由系统绘制，选中项高亮改不了颜色。
+	// 这里保留原生控件的外观和尺寸（它继续负责显示当前值与箭头），
+	// 用透明按钮接管点击，弹出面板内的自定义选项列表。
+	function enhanceSelects() {
+		Array.prototype.forEach.call(document.querySelectorAll('.agh-app select'), function (sel) {
+			if (sel.aghEnhanced) return;
+			sel.aghEnhanced = true;
+			sel.tabIndex = -1;
+
+			var wrap = document.createElement('div');
+			wrap.className = 'agh-select agh-select-auto';
+			sel.parentNode.insertBefore(wrap, sel);
+			wrap.appendChild(sel);
+
+			var hit = document.createElement('button');
+			hit.type = 'button';
+			hit.className = 'agh-select-hit';
+			hit.setAttribute('aria-haspopup', 'listbox');
+			hit.setAttribute('aria-expanded', 'false');
+
+			var menu = document.createElement('div');
+			menu.className = 'agh-select-menu';
+			menu.hidden = true;
+			wrap.appendChild(hit);
+			wrap.appendChild(menu);
+
+			function close() {
+				menu.hidden = true;
+				hit.setAttribute('aria-expanded', 'false');
+			}
+
+			function open() {
+				if (sel.disabled) return;
+				Array.prototype.forEach.call(
+					document.querySelectorAll('.agh-select-auto .agh-select-menu'),
+					function (m) { if (m !== menu) m.hidden = true; }
+				);
+				menu.innerHTML = '';
+				Array.prototype.forEach.call(sel.options, function (opt, index) {
+					var item = document.createElement('button');
+					item.type = 'button';
+					item.className = 'agh-option' + (index === sel.selectedIndex ? ' is-active' : '');
+					item.disabled = !!opt.disabled;
+					var text = document.createElement('span');
+					text.textContent = opt.textContent;
+					item.appendChild(text);
+					item.onclick = function () {
+						if (sel.value !== opt.value) {
+							sel.value = opt.value;
+							sel.dispatchEvent(new Event('change', { bubbles: true }));
+						}
+						close();
+						hit.focus();
+					};
+					menu.appendChild(item);
+				});
+				menu.hidden = false;
+				hit.setAttribute('aria-expanded', 'true');
+			}
+
+			hit.onclick = function (e) {
+				e.stopPropagation();
+				if (menu.hidden) open(); else close();
+			};
+			hit.onkeydown = function (e) {
+				if (e.key === 'Escape') close();
+			};
+			menu.onkeydown = function (e) {
+				if (e.key === 'Escape') { close(); hit.focus(); }
+			};
+			document.addEventListener('click', function (e) {
+				if (!menu.hidden && !wrap.contains(e.target)) close();
+			});
+		});
+	}
+
 	function setMsg(el, text, kind) {
 		if (!el) return;
 		el.textContent = text || '';
@@ -428,11 +513,14 @@
 			headers: { 'Accept': 'text/plain', 'X-Requested-With': 'XMLHttpRequest' }
 		}, 20000);
 		var ct = r.headers.get('content-type') || '';
+		var text = await r.text();
+		// 与 JSON 接口保持一致：按响应内容区分登录过期和普通服务端错误，
+		// 避免 500 错误页、权限拒绝页也被误报成“登录已过期”。
 		if (ct.indexOf('text/html') >= 0) {
-			throw Object.assign(new Error('登录已过期'), { login: true });
+			htmlResponseError(r, text);
 		}
-		if (!r.ok) throw new Error('HTTP ' + r.status);
-		return await r.text();
+		if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+		return text;
 	}
 
 	function panelUrl(port) {
@@ -890,16 +978,26 @@
 				var el = $(keys[k]);
 				if (el) el.textContent = '-';
 			});
+			var pctEl = $('agh-stat-blocked-pct');
+			if (pctEl) pctEl.textContent = '';
 			setStatsAlert(status && status.running === false
 				? '服务未运行，暂无统计数据。'
 				: ((d && d.error) || '统计读取失败。'));
 			return;
 		}
 		Object.keys(keys).forEach(function (k) {
-			if (k === 'adult') return;
+			if (k === 'adult' || k === 'blocked') return;
 			var el = $(keys[k]);
 			if (el) el.textContent = fmtCount(d[k]);
 		});
+		var blockedEl = $('agh-stat-blocked');
+		if (blockedEl) blockedEl.textContent = fmtCount(d.blocked);
+		var blockedPctEl = $('agh-stat-blocked-pct');
+		if (blockedPctEl) {
+			var q = Number(d.queries) || 0;
+			var b = Number(d.blocked) || 0;
+			blockedPctEl.textContent = q > 0 ? Math.round(b * 100 / q) + '%' : '';
+		}
 		var adultEl = $('agh-stat-adult');
 		if (adultEl) {
 			adultEl.textContent = (d.adult_filter && !Number(d.adult)) ? '已启用' : fmtCount(d.adult);
@@ -954,7 +1052,7 @@
 			// level 优先：warn 是「提示」，不影响整体结论，不能显示成异常
 			var lv = c.level || (c.ok ? 'ok' : 'fail');
 			var mark = lv === 'ok' ? '正常' : (lv === 'warn' ? '提示' : '异常');
-			var color = lv === 'ok' ? '' : (lv === 'warn' ? '#b8860b' : '#c0392b');
+			var color = lv === 'ok' ? '' : (lv === 'warn' ? 'var(--agh-warning)' : 'var(--agh-danger)');
 			var cls = color ? ' style="color:' + color + '"' : '';
 			return '<li><b' + cls + '>' + mark + ' · ' + esc(c.label) + '</b><br>'
 				+ '<span class="agh-hint">' + esc(c.detail || '') + '</span></li>';
@@ -1531,6 +1629,12 @@
 				}
 			} catch (err) {
 				handleApiError(err);
+				// 会话失效时继续轮询只会反复弹出“登录已过期”，直接停止。
+				if (isLoginError(err)) {
+					state.busy = false;
+					updateSteps(state.status);
+					return;
+				}
 			}
 			if (ticks < 30) {
 				state.actionTimer = setTimeout(tick, 1500);
@@ -2862,6 +2966,7 @@
 	function init() {
 		initTheme();
 		initThemeSync();
+		enhanceSelects();
 		initEvents();
 		updateSwitchStates();
 		var hash = (window.location.hash || '').replace('#', '');

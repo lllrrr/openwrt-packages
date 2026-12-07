@@ -18,6 +18,7 @@ uci -q batch <<-EOF >/dev/null
 EOF
 
 /etc/init.d/ptb enable >/dev/null 2>&1 || true
+/etc/init.d/ptb reload >/dev/null 2>&1 || true
 rm -f /tmp/luci-indexcache.* >/dev/null 2>&1 || true
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 

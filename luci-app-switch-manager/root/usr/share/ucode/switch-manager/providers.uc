@@ -103,6 +103,28 @@ export function listPorts() {
 	return out;
 };
 
+// Dynamic link state for polling. Static fields (label, MTU, membership) are
+// intentionally omitted; the views keep those from the initial page load.
+export function live() {
+	let out = [];
+	let seen = {};
+
+	for (let provider in PROVIDERS) {
+		if (provider.live == null)
+			continue;
+
+		for (let port in provider.live()) {
+			if (seen[port.name] === true)
+				continue;
+
+			seen[port.name] = true;
+			push(out, port);
+		}
+	}
+
+	return out;
+};
+
 export function portDetails(name) {
 	for (let provider in PROVIDERS) {
 		let detail = provider.portDetails(name);

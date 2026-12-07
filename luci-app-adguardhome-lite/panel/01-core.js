@@ -9,8 +9,9 @@
 	var U = CFG.urls || {};
 	var TOKEN = CFG.token || '';
 
-	// 本页在 LuCI 的 iframe 里打开：父页面的 L.env.token 是当前会话的实时令牌，
-	// 比模板里渲染的 token 更可靠（重新登录、LuCI 版本差异时都不会过期）。
+	// 本页在 LuCI 的 iframe 里打开时，父页面的 L.env.token 可以作为兜底。
+	// 注意它是页面加载时注入的静态值，重新登录后不会自动更新，
+	// 所以刷新令牌要优先向服务端要当前会话的 token。
 	function parentToken() {
 		try {
 			var p = window.parent;
@@ -28,12 +29,13 @@
 
 	var tokenPending = null;
 	function refreshToken() {
-		var live = parentToken();
-		if (live) {
-			TOKEN = live;
+		// 先向服务端要当前会话令牌：重新登录后令牌会轮换，
+		// 父页面 env.token 仍是旧值，先取它会导致重试继续失败、误报登录过期。
+		if (!U.session) {
+			var fallback = parentToken();
+			if (fallback) TOKEN = fallback;
 			return Promise.resolve(TOKEN);
 		}
-		if (!U.session) return Promise.resolve(TOKEN);
 		if (tokenPending) return tokenPending;
 		tokenPending = fetchWithTimeout(U.session, {
 			credentials: 'same-origin',
@@ -43,10 +45,17 @@
 			return r.json();
 		}).then(function (d) {
 			tokenPending = null;
-			if (d && d.ok && d.token) TOKEN = String(d.token);
+			if (d && d.ok && d.token) {
+				TOKEN = String(d.token);
+			} else {
+				var live = parentToken();
+				if (live) TOKEN = live;
+			}
 			return TOKEN;
 		}, function () {
 			tokenPending = null;
+			var live = parentToken();
+			if (live) TOKEN = live;
 			return TOKEN;
 		});
 		return tokenPending;

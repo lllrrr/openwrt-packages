@@ -18,37 +18,106 @@ function feature(state, confidence, evidence, provider) {
 	};
 }
 
+function bridge_link_info(name) {
+	let link = links.by_name(name);
+
+	return link?.linkinfo?.info_data ?? null;
+}
+
+function info_feature(info, key, evidence, missing) {
+	if (info == null)
+		return feature('unknown', 'low', 'bridge not present', null);
+
+	return info[key] != null
+		? feature('supported', 'high', evidence, 'ip')
+		: feature('unknown', 'low', missing, 'ip');
+}
+
+function isolation_feature(bridge) {
+	for (let port in bridge.ports)
+		if (util.stat_is_file(`${util.SYS_NET}/${port}/brport/isolated`))
+			return feature('supported', 'high', 'sysfs:brport/isolated', 'bridge');
+
+	return feature('unknown', 'low', 'no bridge port isolation attribute', null);
+}
+
+// Capabilities of each configured bridge. A board can have several bridges with
+// different VLAN filtering or STP state, so the UI can no longer assume that
+// the first bridge speaks for all of them.
+export function by_bridge() {
+	let out = {};
+
+	for (let bridge in bridges.list()) {
+		let info = bridge_link_info(bridge.name);
+
+		out[bridge.name] = {
+			vlanFiltering: info_feature(info, 'vlan_filtering',
+				'ip:linkinfo.vlan_filtering', 'ip:linkinfo.vlan_filtering absent'),
+			stp: info_feature(info, 'stp_state',
+				'ip:linkinfo.stp_state', 'ip:linkinfo.stp_state absent'),
+			igmpSnooping: info_feature(info, 'mcast_snooping',
+				'ip:linkinfo.mcast_snooping', 'ip:linkinfo.mcast_snooping absent'),
+			portIsolation: isolation_feature(bridge)
+		};
+	}
+
+	return out;
+};
+
 export function global() {
 	let bridge_list = bridges.list();
-	let first = length(bridge_list) > 0 ? bridge_list[0] : null;
 	let dsa_devices = read_sources.devices_for('dsa');
-	let linkinfo = first != null ? links.by_name(first.name)?.linkinfo?.info_data : null;
+	let per_bridge = by_bridge();
+	let vlan_supported = false;
+	let stp_supported = false;
+	let igmp_supported = false;
 	let isolation_supported = false;
 
-	for (let bridge in bridge_list)
-		for (let port in bridge.ports)
-			if (util.stat_is_file(`${util.SYS_NET}/${port}/brport/isolated`))
-				isolation_supported = true;
+	for (let name in per_bridge) {
+		let caps = per_bridge[name];
+
+		if (caps.vlanFiltering.state == 'supported')
+			vlan_supported = true;
+
+		if (caps.stp.state == 'supported')
+			stp_supported = true;
+
+		if (caps.igmpSnooping.state == 'supported')
+			igmp_supported = true;
+
+		if (caps.portIsolation.state == 'supported')
+			isolation_supported = true;
+	}
+
+	let has_bridge = length(bridge_list) > 0;
 
 	let out = {
 		dsa: dsa_devices.length > 0
 			? feature('supported', 'high', 'sysfs:phys_switch_id', 'dsa')
 			: feature('unsupported', 'high', 'sysfs:phys_switch_id absent', 'dsa'),
-		vlanFiltering: first != null
+		vlanFiltering: vlan_supported
 			? feature('supported', 'high', 'ip:linkinfo.vlan_filtering', 'ip')
-			: feature('unknown', 'low', 'no bridge', null),
-		stp: (linkinfo?.stp_state != null)
+			: feature('unknown', 'low', has_bridge
+				? 'ip:linkinfo.vlan_filtering absent'
+				: 'no bridge', has_bridge ? 'ip' : null),
+		stp: stp_supported
 			? feature('supported', 'high', 'ip:linkinfo.stp_state', 'ip')
-			: feature('unknown', 'low', 'no bridge', null),
+			: feature('unknown', 'low', has_bridge
+				? 'ip:linkinfo.stp_state absent'
+				: 'no bridge', has_bridge ? 'ip' : null),
 		// The kernel bridge implements 802.1D STP, not RSTP; RSTP would need
 		// an external daemon, which this application does not manage.
 		rstp: feature('unsupported', 'high', 'kernel bridge: STP only', 'bridge'),
-		igmpSnooping: (linkinfo?.mcast_snooping != null)
+		igmpSnooping: igmp_supported
 			? feature('supported', 'high', 'ip:linkinfo.mcast_snooping', 'ip')
-			: feature('unknown', 'low', 'no bridge', null),
+			: feature('unknown', 'low', has_bridge
+				? 'ip:linkinfo.mcast_snooping absent'
+				: 'no bridge', has_bridge ? 'ip' : null),
 		portIsolation: isolation_supported
 			? feature('supported', 'high', 'sysfs:brport/isolated', 'bridge')
-			: feature('unknown', 'low', 'no bridge port', null)
+			: feature('unknown', 'low', has_bridge
+				? 'no bridge port isolation attribute'
+				: 'no bridge', has_bridge ? 'bridge' : null)
 	};
 
 	return out;
@@ -56,6 +125,12 @@ export function global() {
 
 export function providers() {
 	let dsa_devices = read_sources.devices_for('dsa');
+	let descriptors = read_sources.descriptors();
+	let vendor = [];
+
+	for (let descriptor in descriptors)
+		if (descriptor.id != 'dsa' && descriptor.available && descriptor.switchDetected)
+			push(vendor, descriptor.id);
 
 	return [
 		{
@@ -68,7 +143,7 @@ export function providers() {
 		{ name: 'ubus.network.device', available: true },
 		{ name: 'ethtool', available: util.command_exists('ethtool') },
 		{ name: 'bridge', available: util.command_exists('bridge') },
-		{ name: 'vendor', available: false }
+		{ name: 'vendor', available: length(vendor) > 0, providers: vendor }
 	];
 };
 
@@ -145,6 +220,7 @@ export function per_port() {
 export function all() {
 	return {
 		global: global(),
+		bridges: by_bridge(),
 		perPort: per_port(),
 		providers: providers(),
 		switching: switching(),

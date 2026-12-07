@@ -108,17 +108,16 @@ function speed_from(value) {
 	return n > 0 ? n : null;
 }
 
-function port_summary(entry, meta) {
-	meta = meta ?? {};
-
-	let name = entry.ifname;
-	let status = device_status(name) ?? {};
+// Dynamic link state taken from sysfs only. This is the part of a port that
+// changes while the page is open, so the live RPC avoids the heavier ubus and
+// bridge lookups used by the full summary.
+function link_state(name) {
 	let operstate = lc(util.sysfs(name, 'operstate') ?? '');
 	let carrier = util.sysfs(name, 'carrier');
 	let speed = util.sysfs_int(name, 'speed');
 
 	if (speed == null || speed <= 0 || speed == 4294967295)
-		speed = speed_from(status.speed);
+		speed = null;
 
 	let duplex = util.sysfs(name, 'duplex');
 
@@ -131,6 +130,25 @@ function port_summary(entry, meta) {
 	let link = carrier == '1' || operstate == 'up';
 
 	return {
+		link: link,
+		speed: speed,
+		duplex: duplex,
+		operstate: operstate != '' ? uc(operstate) : (link ? 'UP' : 'DOWN')
+	};
+}
+
+function port_summary(entry, meta) {
+	meta = meta ?? {};
+
+	let name = entry.ifname;
+	let status = device_status(name) ?? {};
+	let state = link_state(name);
+	let speed = state.speed;
+
+	if (speed == null)
+		speed = speed_from(status.speed);
+
+	return {
 		id: meta.id ?? `dsa:port:${name}`,
 		provider: meta.provider ?? 'dsa',
 		name: name,
@@ -138,12 +156,12 @@ function port_summary(entry, meta) {
 		ifindex: entry.ifindex ?? null,
 		deviceId: meta.deviceId ?? null,
 		kind: meta.kind ?? 'dsa_port',
-		link: link,
+		link: state.link,
 		adminUp: util.has(entry.flags ?? [], 'UP'),
 		management: bridges.carries_management(name),
-		operstate: operstate != '' ? uc(operstate) : (link ? 'UP' : 'DOWN'),
+		operstate: state.operstate,
 		speed: speed,
-		duplex: duplex,
+		duplex: state.duplex,
 		autoneg: status.autoneg ?? null,
 		mtu: entry.mtu ?? util.sysfs_int(name, 'mtu'),
 		bridge: entry.master ?? null,
@@ -194,6 +212,50 @@ export function summary_for(name, meta) {
 		return null;
 
 	return port_summary(entry, meta);
+};
+
+function live_summary(entry) {
+	let state = link_state(entry.ifname);
+
+	return {
+		name: entry.ifname,
+		link: state.link,
+		speed: state.speed,
+		duplex: state.duplex,
+		adminUp: util.has(entry.flags ?? [], 'UP'),
+		operstate: state.operstate
+	};
+}
+
+// Minimal link state for every DSA port. Only sysfs and the cached `ip link`
+// dump are read, so this can be polled every couple of seconds.
+export function live() {
+	let out = [];
+
+	for (let entry in links.all())
+		if (discovery.kind(entry) == 'dsa_port')
+			push(out, live_summary(entry));
+
+	return out;
+};
+
+export function live_for(name, meta) {
+	if (!util.ifname_valid(name))
+		return null;
+
+	let entry = links.by_name(name);
+
+	if (entry == null)
+		return null;
+
+	let status = live_summary(entry);
+
+	if (meta != null) {
+		status.provider = meta.provider ?? null;
+		status.deviceId = meta.deviceId ?? null;
+	}
+
+	return status;
 };
 
 export function details(name, meta) {

@@ -15,6 +15,7 @@ return baseclass.extend({
 	status: declare('getStatus'),
 	devices: declare('getDevices'),
 	ports: declare('getPorts'),
+	live: declare('getLive'),
 	portDetails: declare('getPortDetails', [ 'port' ]),
 	capabilities: declare('getCapabilities'),
 	bridges: declare('getBridges'),

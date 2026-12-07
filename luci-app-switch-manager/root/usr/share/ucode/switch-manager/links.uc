@@ -17,27 +17,41 @@ export function invalidate() {
 	cache_at = 0;
 };
 
+function dump() {
+	let p = fs.popen('ip -d -j link show', 'r');
+
+	if (p == null)
+		return null;
+
+	let data = null;
+
+	try {
+		data = json(p.read('all'));
+	}
+	catch (e) {
+		data = null;
+	}
+
+	p.close();
+
+	return type(data) == 'array' ? data : null;
+}
+
 export function all() {
 	let now = util.clock_ms();
 
 	if (cache != null && now >= cache_at && now - cache_at < CACHE_MS)
 		return cache;
 
-	let p = fs.popen('ip -d -j link show', 'r');
-	let data = null;
+	// A failed `ip` invocation is not the same as "no interfaces": retry once
+	// so a transient fork or read failure does not blank the port list for a
+	// whole second.
+	let data = dump();
 
-	if (p) {
-		try {
-			data = json(p.read('all'));
-		}
-		catch (e) {
-			data = null;
-		}
+	if (data == null)
+		data = dump();
 
-		p.close();
-	}
-
-	cache = type(data) == 'array' ? data : [];
+	cache = data ?? [];
 	cache_at = now;
 
 	return cache;

@@ -25,8 +25,8 @@ msgstr "黑名单模式"
 msgid "Blacklist Mode: Devices/hosts in the list do not use the proxy (direct connection)."
 msgstr "黑名单模式：列表中的设备/主机不走代理（直连）。"
 
-msgid "Boot & Reload Behavior: Automatically checks current nftables tables and chains on startup/firewall reload and only re-inserts rules for matching targets."
-msgstr "重启与重载机制：开机或防火墙重载时自动检索当前 nftables 表和规则链，仅对匹配的目标重新插入规则。"
+msgid "Boot & Reload Behavior: Automatically monitors nftables chain changes and checks targets on startup or firewall reload, re-inserting rules for matching table/chains."
+msgstr "自动恢复机制：开机、防火墙重载或监听到 nftables 规则链新建时，自动检索并仅对匹配的目标表和规则链重新插入规则。"
 
 msgid "Chain name, e.g. test_redir"
 msgstr "规则链名称，例如 test_redir"

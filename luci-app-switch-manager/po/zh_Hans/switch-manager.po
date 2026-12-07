@@ -505,3 +505,111 @@ msgstr "该端口将重新启用。"
 
 msgid "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
 msgstr "此端口承载管理接口或其他已配置的网络接口。禁用它可能断开当前会话或中断网络访问；若未确认，更改将自动回滚。"
+
+msgid "The bridge name is invalid."
+msgstr "网桥名称无效。"
+
+msgid "A bridge with this name already exists."
+msgstr "已存在同名网桥。"
+
+msgid "The bridge was not found."
+msgstr "未找到该网桥。"
+
+msgid "The management bridge cannot be modified."
+msgstr "无法修改管理网桥。"
+
+msgid "The bridge is still used by a network interface."
+msgstr "该网桥仍被网络接口使用。"
+
+msgid "The port list is invalid."
+msgstr "端口列表无效。"
+
+msgid "Too many ports were selected."
+msgstr "选择的端口过多。"
+
+msgid "The same port was selected more than once."
+msgstr "同一端口被重复选择。"
+
+msgid "A selected port is already a bridge member."
+msgstr "所选端口已属于某个网桥。"
+
+msgid "The interface name is invalid."
+msgstr "接口名称无效。"
+
+msgid "The port state must be either enabled or disabled."
+msgstr "端口状态必须为启用或禁用。"
+
+msgid "The port was not found."
+msgstr "未找到该端口。"
+
+msgid "This interface cannot be used as a bridge port."
+msgstr "此接口不能用作网桥端口。"
+
+msgid "This VLAN ID is already used on the bridge."
+msgstr "此 VLAN ID 已在网桥中使用。"
+
+msgid "The VLAN membership data is invalid."
+msgstr "VLAN 成员数据无效。"
+
+msgid "VLAN filtering is not managed by this application on this bridge."
+msgstr "此网桥的 VLAN 过滤不由本应用管理。"
+
+msgid "A port is not a member of this bridge."
+msgstr "某个端口不是此网桥的成员。"
+
+msgid "A port appears more than once in the VLAN."
+msgstr "某个端口在 VLAN 中重复出现。"
+
+msgid "A PVID port cannot be tagged in the same VLAN."
+msgstr "PVID 端口在同一 VLAN 中不能设为带标签。"
+
+msgid "A port can have only one untagged VLAN."
+msgstr "一个端口只能有一个不带标签的 VLAN。"
+
+msgid "A VLAN needs at least one port."
+msgstr "VLAN 至少需要一个端口。"
+
+msgid "Too many VLANs were requested."
+msgstr "请求的 VLAN 过多。"
+
+msgid "The isolation data is invalid."
+msgstr "隔离数据无效。"
+
+msgid "The statistics request is invalid."
+msgstr "统计请求无效。"
+
+msgid "Another configuration change is already in progress."
+msgstr "另一个配置更改正在进行中。"
+
+msgid "The current configuration could not be backed up."
+msgstr "无法备份当前配置。"
+
+msgid "The configuration could not be applied."
+msgstr "无法应用配置。"
+
+msgid "The previous configuration could not be restored."
+msgstr "无法恢复之前的配置。"
+
+msgid "The rollback state could not be saved."
+msgstr "无法保存回滚状态。"
+
+msgid "The rollback timer could not be started."
+msgstr "无法启动回滚计时器。"
+
+msgid "There is no pending configuration change."
+msgstr "没有待确认的配置更改。"
+
+msgid "The configuration has already been rolled back."
+msgstr "配置已经回滚。"
+
+msgid "The requested configuration action is not valid."
+msgstr "请求的配置操作无效。"
+
+msgid "The configuration could not be completed."
+msgstr "无法完成配置。"
+
+msgid "The backend returned an internal error."
+msgstr "后端返回了内部错误。"
+
+msgid "Unable to reach the backend."
+msgstr "无法连接后端。"

@@ -23,7 +23,7 @@ msgstr ""
 msgid "Blacklist Mode: Devices/hosts in the list do not use the proxy (direct connection)."
 msgstr ""
 
-msgid "Boot & Reload Behavior: Automatically checks current nftables tables and chains on startup/firewall reload and only re-inserts rules for matching targets."
+msgid "Boot & Reload Behavior: Automatically monitors nftables chain changes and checks targets on startup or firewall reload, re-inserting rules for matching table/chains."
 msgstr ""
 
 msgid "Chain name, e.g. test_redir"

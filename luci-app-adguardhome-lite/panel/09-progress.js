@@ -35,6 +35,12 @@
 				}
 			} catch (err) {
 				handleApiError(err);
+				// 会话失效时继续轮询只会反复弹出“登录已过期”，直接停止。
+				if (isLoginError(err)) {
+					state.busy = false;
+					updateSteps(state.status);
+					return;
+				}
 			}
 			if (ticks < 30) {
 				state.actionTimer = setTimeout(tick, 1500);

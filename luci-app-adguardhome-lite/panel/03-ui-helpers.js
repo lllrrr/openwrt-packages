@@ -60,6 +60,82 @@
 		return new Promise(function (resolve) { resolveFn = resolve; });
 	}
 
+	// 原生 select 的选项弹层由系统绘制，选中项高亮改不了颜色。
+	// 这里保留原生控件的外观和尺寸（它继续负责显示当前值与箭头），
+	// 用透明按钮接管点击，弹出面板内的自定义选项列表。
+	function enhanceSelects() {
+		Array.prototype.forEach.call(document.querySelectorAll('.agh-app select'), function (sel) {
+			if (sel.aghEnhanced) return;
+			sel.aghEnhanced = true;
+			sel.tabIndex = -1;
+
+			var wrap = document.createElement('div');
+			wrap.className = 'agh-select agh-select-auto';
+			sel.parentNode.insertBefore(wrap, sel);
+			wrap.appendChild(sel);
+
+			var hit = document.createElement('button');
+			hit.type = 'button';
+			hit.className = 'agh-select-hit';
+			hit.setAttribute('aria-haspopup', 'listbox');
+			hit.setAttribute('aria-expanded', 'false');
+
+			var menu = document.createElement('div');
+			menu.className = 'agh-select-menu';
+			menu.hidden = true;
+			wrap.appendChild(hit);
+			wrap.appendChild(menu);
+
+			function close() {
+				menu.hidden = true;
+				hit.setAttribute('aria-expanded', 'false');
+			}
+
+			function open() {
+				if (sel.disabled) return;
+				Array.prototype.forEach.call(
+					document.querySelectorAll('.agh-select-auto .agh-select-menu'),
+					function (m) { if (m !== menu) m.hidden = true; }
+				);
+				menu.innerHTML = '';
+				Array.prototype.forEach.call(sel.options, function (opt, index) {
+					var item = document.createElement('button');
+					item.type = 'button';
+					item.className = 'agh-option' + (index === sel.selectedIndex ? ' is-active' : '');
+					item.disabled = !!opt.disabled;
+					var text = document.createElement('span');
+					text.textContent = opt.textContent;
+					item.appendChild(text);
+					item.onclick = function () {
+						if (sel.value !== opt.value) {
+							sel.value = opt.value;
+							sel.dispatchEvent(new Event('change', { bubbles: true }));
+						}
+						close();
+						hit.focus();
+					};
+					menu.appendChild(item);
+				});
+				menu.hidden = false;
+				hit.setAttribute('aria-expanded', 'true');
+			}
+
+			hit.onclick = function (e) {
+				e.stopPropagation();
+				if (menu.hidden) open(); else close();
+			};
+			hit.onkeydown = function (e) {
+				if (e.key === 'Escape') close();
+			};
+			menu.onkeydown = function (e) {
+				if (e.key === 'Escape') { close(); hit.focus(); }
+			};
+			document.addEventListener('click', function (e) {
+				if (!menu.hidden && !wrap.contains(e.target)) close();
+			});
+		});
+	}
+
 	function setMsg(el, text, kind) {
 		if (!el) return;
 		el.textContent = text || '';
@@ -202,10 +278,13 @@
 			headers: { 'Accept': 'text/plain', 'X-Requested-With': 'XMLHttpRequest' }
 		}, 20000);
 		var ct = r.headers.get('content-type') || '';
+		var text = await r.text();
+		// 与 JSON 接口保持一致：按响应内容区分登录过期和普通服务端错误，
+		// 避免 500 错误页、权限拒绝页也被误报成“登录已过期”。
 		if (ct.indexOf('text/html') >= 0) {
-			throw Object.assign(new Error('登录已过期'), { login: true });
+			htmlResponseError(r, text);
 		}
-		if (!r.ok) throw new Error('HTTP ' + r.status);
-		return await r.text();
+		if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+		return text;
 	}
 

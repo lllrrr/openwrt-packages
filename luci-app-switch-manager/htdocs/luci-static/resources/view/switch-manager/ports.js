@@ -7,6 +7,7 @@
 'require switch-manager.js.dialog as dialog';
 'require switch-manager.js.flow as flow';
 'require switch-manager.js.pending as pending';
+'require switch-manager.js.live as live';
 
 function loadStyles() {
 	[ 'common.css', 'responsive.css' ].forEach(function(name) {
@@ -44,10 +45,15 @@ function modeList(list) {
 	return list.length ? list.join(', ') : null;
 }
 
-function kv(label, text) {
+function kv(label, text, refs, key) {
+	var node = E('span', {}, value(text));
+
+	if (refs && key)
+		refs[key] = node;
+
 	return [
 		E('span', {}, label),
-		E('span', {}, value(text))
+		node
 	];
 }
 
@@ -216,24 +222,30 @@ function openStateDialog(port, disabling) {
 	});
 }
 
-function portCard(port) {
+function portCard(port, cards) {
 	var vlans = port.vlans || [];
 	var detail = detailPanel(port);
 	var stateButton = portStateButton(port);
+	var refs = {};
+	var dotNode = dot(port.link);
+	var badgeNode = badge(port.link ? _('Connected') : _('Disconnected'), healthy(port));
 	var rows = [
 		E('div', { 'class': 'sm-port-head' }, [
-			dot(port.link),
+			dotNode,
 			E('strong', {}, port.label),
 			E('span', { 'class': 'sm-muted' }, port.name),
-			badge(port.link ? _('Connected') : _('Disconnected'), healthy(port))
+			badgeNode
 		])
 	];
 
+	refs.dot = dotNode;
+	refs.badge = badgeNode;
+
 	rows.push(E('div', { 'class': 'sm-kv' }, [
 		].concat(kv(_('Administrative state'), adminStateLabel(port)))
-		 .concat(kv(_('Link status'), port.link ? _('Connected') : _('Disconnected')))
-		 .concat(kv(_('Speed'), helpers.speedLabel(port.speed)))
-		 .concat(kv(_('Duplex'), helpers.duplexLabel(port.duplex)))
+		 .concat(kv(_('Link status'), port.link ? _('Connected') : _('Disconnected'), refs, 'link'))
+		 .concat(kv(_('Speed'), helpers.speedLabel(port.speed), refs, 'speed'))
+		 .concat(kv(_('Duplex'), helpers.duplexLabel(port.duplex), refs, 'duplex'))
 		 .concat(kv(_('Auto-negotiation'),
 			port.autoneg === true ? _('Enabled') : (port.autoneg === false ? _('Disabled') : null)))
 		 .concat(kv(_('MTU'), port.mtu))
@@ -244,7 +256,31 @@ function portCard(port) {
 		stateButton ? [ detail.button, stateButton ] : [ detail.button ]));
 	rows.push(detail.panel);
 
+	if (cards)
+		cards[port.name] = refs;
+
 	return E('div', { 'class': 'sm-card sm-port' }, rows);
+}
+
+// Update only the dynamic cells. Administrative state stays as last loaded so
+// it cannot disagree with the Disable/Enable button rendered beside it.
+function applyLive(cards, data) {
+	var ports = data.ports || [];
+
+	for (var i = 0; i < ports.length; i++) {
+		var state = ports[i];
+		var refs = cards[state.name];
+
+		if (!refs)
+			continue;
+
+		refs.dot.className = 'sm-dot ' + (state.link ? 'sm-dot-up' : 'sm-dot-down');
+		refs.badge.textContent = state.link ? _('Connected') : _('Disconnected');
+		refs.badge.className = 'sm-badge' + (state.link ? ' sm-badge-ok' : ' sm-badge-muted');
+		refs.link.textContent = state.link ? _('Connected') : _('Disconnected');
+		refs.speed.textContent = helpers.speedLabel(state.speed);
+		refs.duplex.textContent = helpers.duplexLabel(state.duplex) || _('Not detected');
+	}
 }
 
 function emptyState(title, text) {
@@ -293,6 +329,7 @@ return view.extend({
 
 		var ports = data.ports && data.ports.status === 'ok' ? data.ports.data.ports : [];
 		var capData = data.capabilities && data.capabilities.status === 'ok' ? data.capabilities.data : null;
+		var portCards = {};
 		var children = [];
 
 		children.push(E('div', { 'class': 'sm-header' }, [
@@ -316,11 +353,20 @@ return view.extend({
 		}
 
 		if (ports.length)
-			children.push(E('div', { 'class': 'sm-grid' }, ports.map(portCard)));
+			children.push(E('div', { 'class': 'sm-grid' }, ports.map(function(port) {
+				return portCard(port, portCards);
+			})));
 		else
 			children.push(emptyState(_('No physical ports detected'),
 				_('No switch ports were found on this device.')));
 
-		return E('div', { 'class': 'sm-app' }, children);
+		var root = E('div', { 'class': 'sm-app' }, children);
+
+		if (ports.length)
+			live.start(root, function(data) {
+				applyLive(portCards, data);
+			});
+
+		return root;
 	}
 });

@@ -10,6 +10,7 @@ var current = null;
 
 function overlay(title, body, actions, onClose) {
 	var titleId = 'sm-dialog-title';
+	var opener = document.activeElement;
 	var titleNode = E('h3', { 'class': 'sm-dialog-title', id: titleId }, title);
 	var bodyNode = E('div', { 'class': 'sm-dialog-body' }, body);
 	var footer = E('div', { 'class': 'sm-dialog-actions' });
@@ -34,12 +35,69 @@ function overlay(title, body, actions, onClose) {
 
 		if (onClose)
 			onClose();
+
+		// Return focus to the control that opened this dialog, unless the view
+		// has been replaced in the meantime.
+		if (opener != null && opener.isConnected && typeof opener.focus === 'function') {
+			try {
+				opener.focus();
+			}
+			catch (e) {
+				// The opener may no longer be focusable; nothing else to do.
+			}
+		}
+	}
+
+	function focusable() {
+		var selector = 'a[href], button, input, select, textarea, [tabindex]';
+		var nodes = panel.querySelectorAll(selector);
+		var out = [];
+
+		for (var i = 0; i < nodes.length; i++) {
+			var node = nodes[i];
+
+			if (node.disabled || node.getAttribute('tabindex') === '-1')
+				continue;
+
+			if (node.getClientRects().length === 0)
+				continue;
+
+			out.push(node);
+		}
+
+		return out;
 	}
 
 	function onKey(ev) {
 		if (ev.key === 'Escape' || ev.keyCode === 27) {
 			ev.preventDefault();
 			close();
+			return;
+		}
+
+		if (ev.key !== 'Tab' && ev.keyCode !== 9)
+			return;
+
+		var nodes = focusable();
+
+		if (nodes.length === 0) {
+			ev.preventDefault();
+			return;
+		}
+
+		var first = nodes[0];
+		var last = nodes[nodes.length - 1];
+		var active = document.activeElement;
+
+		if (ev.shiftKey) {
+			if (active === first || !panel.contains(active)) {
+				ev.preventDefault();
+				last.focus();
+			}
+		}
+		else if (active === last || !panel.contains(active)) {
+			ev.preventDefault();
+			first.focus();
 		}
 	}
 
@@ -72,10 +130,10 @@ function overlay(title, body, actions, onClose) {
 	document.addEventListener('keydown', onKey, true);
 	document.body.appendChild(root);
 
-	var focusable = panel.querySelector('input, select, textarea, button');
+	var focusables = focusable();
 
-	if (focusable)
-		focusable.focus();
+	if (focusables.length)
+		focusables[0].focus();
 
 	return { root: root, panel: panel, body: bodyNode, close: close };
 }

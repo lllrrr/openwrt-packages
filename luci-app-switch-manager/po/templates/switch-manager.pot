@@ -506,3 +506,111 @@ msgstr ""
 
 msgid "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
 msgstr ""
+
+msgid "The bridge name is invalid."
+msgstr ""
+
+msgid "A bridge with this name already exists."
+msgstr ""
+
+msgid "The bridge was not found."
+msgstr ""
+
+msgid "The management bridge cannot be modified."
+msgstr ""
+
+msgid "The bridge is still used by a network interface."
+msgstr ""
+
+msgid "The port list is invalid."
+msgstr ""
+
+msgid "Too many ports were selected."
+msgstr ""
+
+msgid "The same port was selected more than once."
+msgstr ""
+
+msgid "A selected port is already a bridge member."
+msgstr ""
+
+msgid "The interface name is invalid."
+msgstr ""
+
+msgid "The port state must be either enabled or disabled."
+msgstr ""
+
+msgid "The port was not found."
+msgstr ""
+
+msgid "This interface cannot be used as a bridge port."
+msgstr ""
+
+msgid "This VLAN ID is already used on the bridge."
+msgstr ""
+
+msgid "The VLAN membership data is invalid."
+msgstr ""
+
+msgid "VLAN filtering is not managed by this application on this bridge."
+msgstr ""
+
+msgid "A port is not a member of this bridge."
+msgstr ""
+
+msgid "A port appears more than once in the VLAN."
+msgstr ""
+
+msgid "A PVID port cannot be tagged in the same VLAN."
+msgstr ""
+
+msgid "A port can have only one untagged VLAN."
+msgstr ""
+
+msgid "A VLAN needs at least one port."
+msgstr ""
+
+msgid "Too many VLANs were requested."
+msgstr ""
+
+msgid "The isolation data is invalid."
+msgstr ""
+
+msgid "The statistics request is invalid."
+msgstr ""
+
+msgid "Another configuration change is already in progress."
+msgstr ""
+
+msgid "The current configuration could not be backed up."
+msgstr ""
+
+msgid "The configuration could not be applied."
+msgstr ""
+
+msgid "The previous configuration could not be restored."
+msgstr ""
+
+msgid "The rollback state could not be saved."
+msgstr ""
+
+msgid "The rollback timer could not be started."
+msgstr ""
+
+msgid "There is no pending configuration change."
+msgstr ""
+
+msgid "The configuration has already been rolled back."
+msgstr ""
+
+msgid "The requested configuration action is not valid."
+msgstr ""
+
+msgid "The configuration could not be completed."
+msgstr ""
+
+msgid "The backend returned an internal error."
+msgstr ""
+
+msgid "Unable to reach the backend."
+msgstr ""

@@ -604,7 +604,7 @@ return view.extend({
 			E('ul', { 'class': 'ptb-info-list' }, [
 				E('li', {}, _('Supported Platform: OpenWrt 25.12+ with firewall4 (fw4 / nftables) and apk package manager.')),
 				E('li', {}, _('Function: Inserts MAC-based return rules into specified nftables table/chains (such as inet fw4 or custom proxy tables) so selected LAN devices bypass or use the proxy.')),
-				E('li', {}, _('Boot & Reload Behavior: Automatically checks current nftables tables and chains on startup/firewall reload and only re-inserts rules for matching targets.'))
+				E('li', {}, _('Boot & Reload Behavior: Automatically monitors nftables chain changes and checks targets on startup or firewall reload, re-inserting rules for matching table/chains.'))
 			]),
 			noticeBoxEl
 		]);

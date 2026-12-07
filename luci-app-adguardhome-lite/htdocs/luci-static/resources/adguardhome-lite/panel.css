@@ -5,33 +5,34 @@
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/jetbrains-mono-400.woff2") format("woff2")}
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/jetbrains-mono-700.woff2") format("woff2")}
 
-/* AdGuard Home 管理中心 · 操作台配色（冷灰 + 单色青）
+/* AdGuard Home 管理中心 · 操作台配色（经典白绿 #67B279）
    仅作用于 iframe 内部，不加载任何 LuCI 主题样式。 */
 
 :root{
-	--agh-bg:#f4f5f7;
-	--agh-surface:#fff;
-	--agh-surface-2:#f7f8fa;
-	--agh-surface-3:#eceef2;
-	--agh-text:#1b1f24;
-	--agh-strong:#11151a;
-	--agh-muted:#5f6773;
-	--agh-muted-2:#3d444d;
-	--agh-border:#e2e5ea;
-	--agh-border-strong:#cbd1d9;
-	--agh-primary:#0f766e;
-	--agh-primary-2:#0d9488;
-	--agh-primary-soft:#e6f4f1;
+	--agh-bg:#f4f6f4;              /* 浅灰绿：页面画布 */
+	--agh-surface:#ffffff;
+	--agh-surface-2:#f2f5f2;
+	--agh-surface-3:#e9eeea;
+	--agh-text:#2b312b;
+	--agh-strong:#1d231d;
+	--agh-muted:#6f776f;
+	--agh-muted-2:#4a524a;
+	--agh-border:#e2e7e2;
+	--agh-border-strong:#cbd5cc;
+	--agh-primary:#2f7d4a;         /* 主操作 / 链接：可读深绿 */
+	--agh-primary-2:#67b279;       /* AGH 官方绿：悬停 / 焦点强调 */
+	--agh-primary-soft:#e8f2ea;
 	--agh-on-primary:#ffffff;
-	--agh-success:#0f766e;
-	--agh-success-soft:#e6f4f1;
-	--agh-warning:#b54708;
-	--agh-warning-soft:#fdf1e5;
-	--agh-danger:#b42318;
-	--agh-danger-soft:#fdeceb;
-	--agh-ring:rgba(15,118,110,.22);
-	--agh-tab-active-bg:rgba(15,118,110,.10);
-	--agh-tab-active-border:rgba(15,118,110,.30);
+	--agh-success:#2e7d4f;
+	--agh-success-soft:#e6f2ea;
+	--agh-warning:#9a6a12;
+	--agh-warning-soft:#faf1dc;
+	--agh-danger:#b3261e;
+	--agh-danger-soft:#fbeae8;
+	--agh-ring:rgba(103,178,121,.30);
+	--agh-tab-active-bg:rgba(103,178,121,.12);
+	--agh-tab-active-border:rgba(103,178,121,.40);
+	--agh-stats-line:#67b279;      /* 过滤统计指标的绿色分隔线 */
 	--agh-radius:12px;
 	--agh-radius-sm:9px;
 	--agh-radius-xs:6px;
@@ -41,32 +42,33 @@
 	--agh-z-top:20;
 }
 
-/* 暗色：中性偏冷的灰阶做“高度”（越靠上层越亮），强调色降低饱和度避免刺眼，
-   文字用三级亮度而不是纯白，保证长时间看日志不累。 */
+/* 暗色：中性深灰绿底、逐层提亮做“高度”，AGH 绿只作强调，
+   文字用浅灰到近白的三级亮度，保证长时间看日志不累。 */
 html.agh-dark{
-	--agh-bg:#0f1013;
-	--agh-surface:#17181c;
-	--agh-surface-2:#1d1f24;
-	--agh-surface-3:#262932;
-	--agh-text:#e4e7ec;
-	--agh-strong:#f3f5f8;
-	--agh-muted:#9aa3b0;
-	--agh-muted-2:#c6ccd6;
-	--agh-border:#2a2d35;
-	--agh-border-strong:#3d424d;
-	--agh-primary:#2cae9e;
-	--agh-primary-2:#45bfb0;
-	--agh-primary-soft:#11302c;
-	--agh-on-primary:#06211d;
-	--agh-success:#2cae9e;
-	--agh-success-soft:#11302c;
-	--agh-warning:#e8b072;
-	--agh-warning-soft:#33261a;
-	--agh-danger:#f2726a;
-	--agh-danger-soft:#331c1b;
-	--agh-ring:rgba(44,174,158,.26);
-	--agh-tab-active-bg:rgba(44,174,158,.18);
-	--agh-tab-active-border:rgba(44,174,158,.45);
+	--agh-bg:#191b19;
+	--agh-surface:#212421;
+	--agh-surface-2:#262a26;
+	--agh-surface-3:#2d322d;
+	--agh-text:#e5e9e5;
+	--agh-strong:#f3f6f3;
+	--agh-muted:#98a198;
+	--agh-muted-2:#c3cbc3;
+	--agh-border:#333833;
+	--agh-border-strong:#465046;
+	--agh-primary:#67b279;
+	--agh-primary-2:#8ad3a0;
+	--agh-primary-soft:#24352a;
+	--agh-on-primary:#0d2414;
+	--agh-success:#6fcf8b;
+	--agh-success-soft:#1d2f22;
+	--agh-warning:#e0b155;
+	--agh-warning-soft:#33281a;
+	--agh-danger:#ef8074;
+	--agh-danger-soft:#331d1b;
+	--agh-ring:rgba(103,178,121,.32);
+	--agh-tab-active-bg:rgba(103,178,121,.14);
+	--agh-tab-active-border:rgba(103,178,121,.40);
+	--agh-stats-line:#7cc98f;
 }
 
 /* color-scheme 挂在面板容器上，不放 html：否则暗色下浏览器会把 iframe 画布涂成不透明黑，
@@ -106,7 +108,7 @@ code{
 
 [hidden]{display:none !important}
 
-:focus-visible{outline:2px solid var(--agh-primary-2);outline-offset:2px}
+:focus-visible{outline:2px solid var(--agh-primary);outline-offset:2px}
 
 @media (prefers-reduced-motion:reduce){
 	*,*::before,*::after{
@@ -412,22 +414,26 @@ a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);tex
 .agh-core-update{cursor:pointer;color:var(--agh-warning);text-decoration:underline}
 
 /* ========== 过滤统计 ========== */
-/* 统计卡用浅草绿底，与其它白底卡片区分 */
-.agh-card.agh-card-stats{background:#f1f8e9;border-color:#dbe9c4}
-html.agh-dark .agh-card.agh-card-stats{background:#16211b;border-color:#2b3a2e}
+/* 统计卡用浅绿底 + 绿色描边，与其它白底卡片明显区分 */
+.agh-card.agh-card-stats{background:#e6f2ea;border-color:#a6cdb1}
+html.agh-dark .agh-card.agh-card-stats{background:#1e2c22;border-color:#3e6a49}
 .agh-metrics{
 	display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
-	border:2px solid var(--agh-primary);
+	border:2px solid var(--agh-stats-line);
 	border-radius:var(--agh-radius-sm);
 	overflow:hidden;
 }
 /* 统计格内边距压到 5px：卡片总高与右栏“服务控制”一致（约 121px） */
-.agh-metric{padding:5px 13px;border-right:2px solid var(--agh-primary);min-width:0;text-align:center}
+.agh-metric{padding:5px 13px;border-right:2px solid var(--agh-stats-line);min-width:0;text-align:center}
 .agh-metric:last-child{border-right:0}
 .agh-metric-num{
 	font-size:20px;font-weight:700;line-height:1.2;
 	color:var(--agh-strong);
 	font-variant-numeric:tabular-nums;
+}
+.agh-metric-pct{
+	font-size:10.5px;font-weight:600;color:var(--agh-muted);
+	margin-left:3px;white-space:nowrap;
 }
 .agh-metric-label{margin-top:1px;font-size:10.5px;color:var(--agh-muted)}
 /* 过滤统计卡头部压缩，使卡片总高与右栏“服务控制”对齐 */
@@ -573,13 +579,24 @@ input[type="text"],input[type="number"],input[type="password"],input[type="searc
 }
 textarea{height:auto;min-height:78px;padding:8px 10px;line-height:1.65;resize:vertical}
 select{appearance:none;cursor:pointer;padding-right:30px;
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%235f6773' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236f776f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	background-repeat:no-repeat;background-position:right 10px center;
 }
+/* 暗色下把下拉箭头换成雾绿，避免深色底上看不清 */
+html.agh-dark select{
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2398a198' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+/* 原生下拉弹层的选项列表也用面板配色，否则浅色下是纯白弹层、焦点项是系统蓝，
+   与白绿主题割裂（Chrome/Edge 支持给 option 设背景色和文字色） */
+select{accent-color:var(--agh-primary)}
+select option{background-color:var(--agh-surface);color:var(--agh-text)}
+select option:checked{background-color:var(--agh-primary-soft);color:var(--agh-strong)}
 input:focus,select:focus,textarea:focus{
 	border-color:var(--agh-primary);
 	box-shadow:0 0 0 3px var(--agh-ring);
-	background:var(--agh-surface);
+	/* 只改背景色：用 background 简写会清掉 select 的箭头背景图与定位，
+	   导致聚焦时箭头以默认平铺铺满整个下拉框 */
+	background-color:var(--agh-surface);
 }
 input::placeholder,textarea::placeholder{color:var(--agh-muted)}
 input[type="checkbox"]{width:15px;height:15px;accent-color:var(--agh-primary);cursor:pointer}
@@ -630,6 +647,7 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 	display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;min-width:0;
 }
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > select,
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row > .agh-select,
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > input{width:260px;max-width:100%;flex:0 0 auto}
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > .agh-hint{margin:0;min-width:0}
 
@@ -695,7 +713,7 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 	content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;
 	border-radius:50%;background:#fff;transition:transform .16s;
 }
-html.agh-dark .agh-switch > span::after{background:#dbe2ea}
+html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 .agh-switch input:checked + span{background:var(--agh-primary)}
 .agh-switch input:checked + span::after{transform:translateX(18px)}
 .agh-switch input:focus-visible + span{box-shadow:0 0 0 3px var(--agh-ring)}
@@ -736,6 +754,26 @@ html.agh-dark .agh-switch > span::after{background:#dbe2ea}
 }
 .agh-select-menu .agh-option > span{overflow:hidden;text-overflow:ellipsis}
 .agh-select-menu .agh-option:hover{background:var(--agh-surface-2);color:var(--agh-text)}
+
+/* 原生 select 的弹层由系统绘制（选中项是系统蓝），这里用透明按钮接管点击，
+   弹出面板内的选项列表；原生控件仍负责显示当前值、尺寸和箭头 */
+.agh-select-auto > select{pointer-events:none}
+.agh-select-auto:focus-within > select{
+	border-color:var(--agh-primary);
+	box-shadow:0 0 0 3px var(--agh-ring);
+	background-color:var(--agh-surface);
+}
+.agh-select-hit{
+	position:absolute;inset:0;z-index:1;
+	display:block;padding:0;border:0;border-radius:8px;
+	background:transparent;cursor:pointer;
+}
+.agh-select-hit:focus-visible{outline:none;box-shadow:0 0 0 3px var(--agh-ring)}
+.agh-select-menu .agh-option.is-active{background:var(--agh-primary-soft);color:var(--agh-strong);font-weight:600}
+.agh-select-menu button.agh-option{
+	width:100%;border:0;background:transparent;text-align:left;font-family:inherit;
+}
+.agh-select-menu button.agh-option:disabled:hover{background:transparent;color:var(--agh-muted-2)}
 
 /* 分段按钮 */
 .agh-seg{display:inline-flex;align-items:center;padding:2px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);background:var(--agh-surface-2)}
@@ -970,7 +1008,7 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 /* ========== 弹窗 ========== */
 .agh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center}
 .agh-modal[hidden]{display:none}
-.agh-modal-mask{position:absolute;inset:0;background:rgba(9,12,16,.5)}
+.agh-modal-mask{position:absolute;inset:0;background:rgba(8,18,12,.55)}
 .agh-modal-body{
 	position:relative;
 	width:min(560px,calc(100vw - 32px));

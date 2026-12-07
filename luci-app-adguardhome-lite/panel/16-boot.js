@@ -1,6 +1,7 @@
 	function init() {
 		initTheme();
 		initThemeSync();
+		enhanceSelects();
 		initEvents();
 		updateSwitchStates();
 		var hash = (window.location.hash || '').replace('#', '');

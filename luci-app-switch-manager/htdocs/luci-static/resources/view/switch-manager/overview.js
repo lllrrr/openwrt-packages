@@ -6,6 +6,7 @@
 'require switch-manager.js.capabilities as capabilities';
 'require switch-manager.js.notices as notices';
 'require switch-manager.js.pending as pending';
+'require switch-manager.js.live as live';
 
 function loadStyles() {
 	[ 'common.css', 'responsive.css' ].forEach(function(name) {
@@ -33,11 +34,18 @@ function dot(up) {
 }
 
 function statCard(label, value, hint) {
-	return E('div', { 'class': 'sm-stat' }, [
+	var valueNode = E('div', { 'class': 'sm-stat-value' }, String(value));
+	var hintNode = hint ? E('div', { 'class': 'sm-stat-hint' }, hint) : E('span');
+	var node = E('div', { 'class': 'sm-stat' }, [
 		E('div', { 'class': 'sm-stat-label' }, label),
-		E('div', { 'class': 'sm-stat-value' }, String(value)),
-		hint ? E('div', { 'class': 'sm-stat-hint' }, hint) : E('span')
+		valueNode,
+		hintNode
 	]);
+
+	node.smValue = valueNode;
+	node.smHint = hintNode;
+
+	return node;
 }
 
 function deviceCard(device) {
@@ -80,28 +88,80 @@ function bridgeCard(bridge) {
 	return E('div', { 'class': 'sm-card sm-bridge' }, children);
 }
 
-function portCard(port) {
+function portCard(port, cards) {
+	var dotNode = dot(port.link);
+	var linkNode = E('span', { 'class': port.link ? 'sm-ok' : 'sm-muted' },
+		port.link ? _('Connected') : _('Disconnected'));
+	var speedNode = E('span', {}, helpers.speedLabel(port.speed));
+	var duplexNode = E('span', {}, helpers.duplexLabel(port.duplex) || _('Not detected'));
 	var rows = [];
 
 	rows.push(E('div', { 'class': 'sm-port-head' }, [
-		dot(port.link),
+		dotNode,
 		E('strong', {}, port.label),
 		E('span', { 'class': 'sm-muted' }, port.name)
 	]));
 
 	rows.push(E('div', { 'class': 'sm-kv' }, [
 		E('span', {}, _('Link status')),
-		E('span', { 'class': port.link ? 'sm-ok' : 'sm-muted' },
-			port.link ? _('Connected') : _('Disconnected')),
+		linkNode,
 		E('span', {}, _('Speed')),
-		E('span', {}, helpers.speedLabel(port.speed)),
+		speedNode,
 		E('span', {}, _('Duplex')),
-		E('span', {}, helpers.duplexLabel(port.duplex) || _('Not detected')),
+		duplexNode,
 		E('span', {}, _('Bridge')),
 		E('span', {}, port.bridge || _('Not detected'))
 	]));
 
+	if (cards) {
+		cards[port.name] = {
+			dot: dotNode,
+			link: linkNode,
+			speed: speedNode,
+			duplex: duplexNode
+		};
+	}
+
 	return E('div', { 'class': 'sm-card sm-port' }, rows);
+}
+
+function applyLive(cards, portsStat, rxStat, txStat, data) {
+	var ports = data.ports || [];
+	var counts = data.counts;
+	var traffic = data.traffic;
+
+	for (var i = 0; i < ports.length; i++) {
+		var state = ports[i];
+		var card = cards[state.name];
+
+		if (!card)
+			continue;
+
+		card.dot.className = 'sm-dot ' + (state.link ? 'sm-dot-up' : 'sm-dot-down');
+		card.link.textContent = state.link ? _('Connected') : _('Disconnected');
+		card.link.className = state.link ? 'sm-ok' : 'sm-muted';
+		card.speed.textContent = helpers.speedLabel(state.speed);
+		card.duplex.textContent = helpers.duplexLabel(state.duplex) || _('Not detected');
+	}
+
+	if (counts && counts.total != null)
+		portsStat.smValue.textContent = counts.up + ' / ' + counts.total;
+
+	if (traffic) {
+		if (rxStat) {
+			rxStat.smValue.textContent = helpers.formatBytes(traffic.rx_bytes) || '—';
+			rxStat.smHint.textContent = traffic.ports
+				? helpers.rateLabel(traffic.rx) + ' · ' + _('%s ports').format(traffic.ports)
+				: _('Not detected');
+		}
+
+		if (txStat) {
+			txStat.smValue.textContent = helpers.formatBytes(traffic.tx_bytes) || '—';
+			txStat.smHint.textContent = traffic.ports
+				? helpers.rateLabel(traffic.tx) + ' · ' + _('%s ports').format(traffic.ports)
+				: _('Not detected');
+		}
+	}
 }
 
 function emptyState(title, text) {
@@ -189,21 +249,26 @@ return view.extend({
 		if (readOnlyNotice)
 			children.push(readOnlyNotice);
 
+		var portCards = {};
+		var portsStat = statCard(_('Ports'), status.ports.up + ' / ' + status.ports.total, _('Connected'));
+		var rxStat = statCard(_('RX traffic'),
+			status.traffic ? (helpers.formatBytes(status.traffic.rx_bytes) || '—') : '—',
+			status.traffic && status.traffic.ports
+				? helpers.rateLabel(status.traffic.rx) + ' · ' + _('%s ports').format(status.traffic.ports)
+				: _('Not detected'));
+		var txStat = statCard(_('TX traffic'),
+			status.traffic ? (helpers.formatBytes(status.traffic.tx_bytes) || '—') : '—',
+			status.traffic && status.traffic.ports
+				? helpers.rateLabel(status.traffic.tx) + ' · ' + _('%s ports').format(status.traffic.ports)
+				: _('Not detected'));
+
 		children.push(E('div', { 'class': 'sm-stats' }, [
 			statCard(_('Detected switches'), status.devices),
-			statCard(_('Ports'), status.ports.up + ' / ' + status.ports.total, _('Connected')),
+			portsStat,
 			statCard(_('Bridges'), status.bridges),
 			statCard(_('VLANs'), status.vlans),
-			statCard(_('RX traffic'),
-				status.traffic ? (helpers.formatBytes(status.traffic.rx_bytes) || '—') : '—',
-				status.traffic && status.traffic.ports
-					? helpers.rateLabel(status.traffic.rx) + ' · ' + _('%s ports').format(status.traffic.ports)
-					: _('Not detected')),
-			statCard(_('TX traffic'),
-				status.traffic ? (helpers.formatBytes(status.traffic.tx_bytes) || '—') : '—',
-				status.traffic && status.traffic.ports
-					? helpers.rateLabel(status.traffic.tx) + ' · ' + _('%s ports').format(status.traffic.ports)
-					: _('Not detected'))
+			rxStat,
+			txStat
 		]));
 
 		if (deviceList.length) {
@@ -213,7 +278,9 @@ return view.extend({
 
 		if (portList.length) {
 			children.push(E('h3', { 'class': 'sm-section-title' }, _('Physical ports')));
-			children.push(E('div', { 'class': 'sm-grid' }, portList.map(portCard)));
+			children.push(E('div', { 'class': 'sm-grid' }, portList.map(function(port) {
+				return portCard(port, portCards);
+			})));
 		}
 
 		children.push(E('h3', { 'class': 'sm-section-title' }, _('Bridges')));
@@ -223,6 +290,13 @@ return view.extend({
 		else
 			children.push(emptyState(_('No bridge detected'), null));
 
-		return E('div', { 'class': 'sm-app' }, children);
+		var root = E('div', { 'class': 'sm-app' }, children);
+
+		if (portList.length)
+			live.start(root, function(data) {
+				applyLive(portCards, portsStat, rxStat, txStat, data);
+			});
+
+		return root;
 	}
 });
