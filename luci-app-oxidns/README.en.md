@@ -90,13 +90,14 @@ The template intentionally omits personal domains, fixed gateways and revision h
 
 ## DNS prewarming
 
-Prewarming walks the domain list and sends A and AAAA queries to the selected OxiDNS listener. The queries pass through that listener's rule chain, fill the cache, and later client requests hit the cache directly.
+Prewarming walks the domain list and sends A and AAAA queries to the local OxiDNS listener. The queries pass through that listener's rule chain, fill the cache, and later client requests hit the cache directly. **Protocol, target IP and port are derived automatically from the `listen` value in `config.yaml`** — nothing to fill in by default.
 
 | Item | Default |
 |---|---|
 | Enabled | yes |
-| Target | `udp://127.0.0.1:5335` (follows `listen` in `config.yaml`) |
-| Interval | 3000 seconds (~50 minutes) |
+| Protocol | `auto`: UDP first, retry over TCP only if a whole UDP batch got no answer; UDP/TCP can also be pinned |
+| Target | derived from the `udp_server` / `tcp_server` `listen` in `config.yaml`: wildcard bind → `127.0.0.1:port`, concrete bind → that IP |
+| Interval | 1200 seconds (~20 minutes, must be below the cache `lazy_cache_ttl`) |
 | List | 75 bundled domains, editable in the page |
 | Concurrency | 4 |
 | Query timeout / retries | 2 seconds / 1 |
@@ -104,19 +105,23 @@ Prewarming walks the domain list and sends A and AAAA queries to the selected Ox
 Three things make prewarming effective:
 
 - `config.yaml` contains a `cache` plugin on the chain used by the target listener;
-- the IP, port and protocol in the page match the listener's `listen` value;
+- the "Current target" shown in the page matches the listener's `listen` value; override only in "Advanced: manual target" if you really must;
 - the router has `dig` (provided by `bind-dig`, installed automatically as a package dependency).
+
+**The interval must be shorter than the cache's `lazy_cache_ttl`** (1800s in the template): entries enter the stale window after their TTL, and a pass landing inside that window triggers a background refresh so the cache never goes cold. A longer interval (the old 3000s) lets entries expire before the next pass and leaves a cold gap. The page warns in real time based on the detected `lazy_cache_ttl`.
 
 Prewarming always uses `dig` with an explicit `@IP -p PORT`. BusyBox `nslookup` is not used: its custom-port syntax differs across builds (`-port`, `-p`, or unsupported), which could send queries to port 53 and warm nothing.
 
-`Server IP` defaults to `127.0.0.1` (the local listener); the other choice is **this device's actual LAN address**, which the backend detects from `network.lan.ipaddr` (falling back to `ip -4 addr show br-lan`), so it does not assume a `192.168.1.0/24` network. Only loopback and RFC1918 private addresses are accepted. Port and protocol are free-form. `Run now` ignores the enable switch and always runs one pass. An interval of `0` runs once at service start.
+The main panel shows the derived "Current target" read-only. Only expand "Advanced: manual target" to override: `Protocol` (auto/UDP/TCP), `Server IP` (loopback or a private address of this device; the LAN address is detected from `network.lan.ipaddr`), and `Port` (`0` = follow config.yaml). Leaving an advanced field empty / at 0 restores "follow config": the corresponding UCI option is deleted, so later changes to the `listen` port are picked up automatically. `Run now` ignores the enable switch and always runs one pass. An interval of `0` runs once at service start.
+
+The log line `answered N/M` means only that `dig` got a reply — it is not a count of cache refills. Queries hitting the fresh/stale window may be served from cache without going upstream.
 
 Verify it:
 
 ```sh
 logread -t oxidns-prewarm              # per-pass results
 /usr/libexec/oxidns-prewarm --once     # run one pass manually
-dig @127.0.0.1 -p 5335 youtube.com A   # confirm the listener responds (use the port from config.yaml)
+dig @127.0.0.1 -p 5333 youtube.com A   # confirm the listener responds (use the port from config.yaml)
 ```
 
 ## Rule baseline

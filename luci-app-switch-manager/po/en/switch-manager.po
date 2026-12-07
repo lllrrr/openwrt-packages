@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.4.0\n"
+"Project-Id-Version: luci-app-switch-manager 1.4.2\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-06 00:00+0000\n"
 "PO-Revision-Date: 2026-12-06 00:00+0000\n"
@@ -507,6 +507,30 @@ msgstr "The port will be administratively enabled again."
 msgid "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
 msgstr "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
 
+msgid "Enable EEE"
+msgstr "Enable EEE"
+
+msgid "Disable EEE"
+msgstr "Disable EEE"
+
+msgid "Enable EEE on %s?"
+msgstr "Enable EEE on %s?"
+
+msgid "Disable EEE on %s?"
+msgstr "Disable EEE on %s?"
+
+msgid "Energy-efficient Ethernet will be enabled on this port. The link may be renegotiated and briefly interrupt traffic."
+msgstr "Energy-efficient Ethernet will be enabled on this port. The link may be renegotiated and briefly interrupt traffic."
+
+msgid "Energy-efficient Ethernet will be disabled on this port. The link may be renegotiated and briefly interrupt traffic."
+msgstr "Energy-efficient Ethernet will be disabled on this port. The link may be renegotiated and briefly interrupt traffic."
+
+msgid "This port carries the management interface or another configured network interface. Changing its EEE state may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+msgstr "This port carries the management interface or another configured network interface. Changing its EEE state may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+
+msgid "Energy-efficient Ethernet is not supported on this port."
+msgstr "Energy-efficient Ethernet is not supported on this port."
+
 msgid "The bridge name is invalid."
 msgstr "The bridge name is invalid."
 
@@ -614,3 +638,123 @@ msgstr "The backend returned an internal error."
 
 msgid "Unable to reach the backend."
 msgstr "Unable to reach the backend."
+
+msgid "Capabilities"
+msgstr "Capabilities"
+
+msgid "Detected features and runtime dependencies"
+msgstr "Detected features and runtime dependencies"
+
+msgid "DSA switch"
+msgstr "DSA switch"
+
+msgid "Supported"
+msgstr "Supported"
+
+msgid "Unknown"
+msgstr "Unknown"
+
+msgid "RSTP"
+msgstr "RSTP"
+
+msgid "Per-bridge features"
+msgstr "Per-bridge features"
+
+msgid "Switching providers"
+msgstr "Switching providers"
+
+msgid "Runtime dependencies"
+msgstr "Runtime dependencies"
+
+msgid "Available"
+msgstr "Available"
+
+msgid "Missing"
+msgstr "Missing"
+
+msgid "Configuration backups"
+msgstr "Configuration backups"
+
+msgid "Network configuration snapshots"
+msgstr "Network configuration snapshots"
+
+msgid "Restoring a snapshot replaces the whole network configuration and is protected by the rollback timer."
+msgstr "Restoring a snapshot replaces the whole network configuration and is protected by the rollback timer."
+
+msgid "Create backup"
+msgstr "Create backup"
+
+msgid "No backup yet."
+msgstr "No backup yet."
+
+msgid "Rollback snapshot"
+msgstr "Rollback snapshot"
+
+msgid "Manual backup"
+msgstr "Manual backup"
+
+msgid "Restore"
+msgstr "Restore"
+
+msgid "Restore configuration backup?"
+msgstr "Restore configuration backup?"
+
+msgid "This backup replaces the whole network configuration, including WAN, LAN and other interfaces. If connectivity is lost, the change rolls back automatically unless it is confirmed."
+msgstr "This backup replaces the whole network configuration, including WAN, LAN and other interfaces. If connectivity is lost, the change rolls back automatically unless it is confirmed."
+
+msgid "Backup created."
+msgstr "Backup created."
+
+msgid "The selected backup no longer exists."
+msgstr "The selected backup no longer exists."
+
+msgid "The selected file is not a valid network configuration backup."
+msgstr "The selected file is not a valid network configuration backup."
+
+msgid "The backup name is invalid."
+msgstr "The backup name is invalid."
+
+msgid "Changes to apply"
+msgstr "Changes to apply"
+
+msgid "No configuration changes."
+msgstr "No configuration changes."
+
+msgid "none"
+msgstr "none"
+
+msgid "Confirm and apply"
+msgstr "Confirm and apply"
+
+msgid "An advanced bridge value is invalid."
+msgstr "An advanced bridge value is invalid."
+
+msgid "Invalid value for %s."
+msgstr "Invalid value for %s."
+
+msgid "Advanced"
+msgstr "Advanced"
+
+msgid "Bridge priority"
+msgstr "Bridge priority"
+
+msgid "Forward delay (s)"
+msgstr "Forward delay (s)"
+
+msgid "Hello time (s)"
+msgstr "Hello time (s)"
+
+msgid "Max age (s)"
+msgstr "Max age (s)"
+
+msgid "MAC ageing time (s)"
+msgstr "MAC ageing time (s)"
+
+msgid "IGMP robustness"
+msgstr "IGMP robustness"
+
+msgid "IGMP query interval (1/100 s)"
+msgstr "IGMP query interval (1/100 s)"
+
+msgid "STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten."
+msgstr "STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten."

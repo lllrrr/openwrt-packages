@@ -1,12 +1,15 @@
 'use strict';
 
-// Shared validate -> apply flow for configuration pages. Every write goes
-// through validateConfig first, then applyConfig, which arms the server-side
-// rollback timer. A failed step re-enables the dialog buttons and shows a
-// localized message for the backend error code in the supplied node.
+// Shared validate -> preview -> apply flow for configuration pages. Every
+// write goes through validateConfig first, then applyConfig, which arms the
+// server-side rollback timer. The first click shows the UCI options the change
+// will touch; the second click applies them.
+//
+// A failed step re-enables the dialog buttons and shows a localized message
+// for the backend error code in the supplied node.
 //
 // When the backend reports that an enabled SQM instance uses one of the
-// affected devices, the primary button turns into "Apply anyway" and a second
+// affected devices, the primary button turns into "Apply anyway" and another
 // click is required. SQM itself is only read, never configured here.
 
 'require baseclass';
@@ -26,6 +29,7 @@ function errorMessages() {
 			'bridge.management_protected': _('The management bridge cannot be modified.'),
 			'bridge.in_use': _('The bridge is still used by a network interface.'),
 			'bridge.invalid_ports': _('The port list is invalid.'),
+			'bridge.invalid_option': _('An advanced bridge value is invalid.'),
 			'bridge.no_ports': _('Select at least one port.'),
 			'bridge.too_many_ports': _('Too many ports were selected.'),
 			'bridge.duplicate_port': _('The same port was selected more than once.'),
@@ -34,6 +38,7 @@ function errorMessages() {
 			'port.invalid_state': _('The port state must be either enabled or disabled.'),
 			'port.not_found': _('The port was not found.'),
 			'port.not_bridgeable': _('This interface cannot be used as a bridge port.'),
+			'port.eee_unsupported': _('Energy-efficient Ethernet is not supported on this port.'),
 			'vlan.invalid_id': _('VLAN ID must be between 1 and 4094.'),
 			'vlan.duplicate': _('This VLAN ID is already used on the bridge.'),
 			'vlan.invalid_members': _('The VLAN membership data is invalid.'),
@@ -51,6 +56,9 @@ function errorMessages() {
 			'config.backup_failed': _('The current configuration could not be backed up.'),
 			'config.apply_failed': _('The configuration could not be applied.'),
 			'config.restore_failed': _('The previous configuration could not be restored.'),
+			'config.backup_missing': _('The selected backup no longer exists.'),
+			'config.backup_invalid': _('The selected file is not a valid network configuration backup.'),
+			'config.invalid_backup': _('The backup name is invalid.'),
 			'config.state_failed': _('The rollback state could not be saved.'),
 			'config.timer_failed': _('The rollback timer could not be started.'),
 			'config.no_pending': _('There is no pending configuration change.'),
@@ -85,6 +93,9 @@ return baseclass.extend({
 		var device = payload.device || '';
 		var members = payload.members || '';
 		var enabled = payload.enabled === true;
+		// rpcd validates the parameter types, so the advanced options are always
+		// sent as an object; an empty object means "leave them unchanged".
+		var advanced = payload.advanced || {};
 		var primary = null;
 
 		// Callers pass [primary, cancel]; pick the action button rather than
@@ -98,7 +109,56 @@ return baseclass.extend({
 		}
 
 		var acknowledged = primary != null && primary.getAttribute('data-sqm-ack') === '1';
+		var previewed = primary != null && primary.getAttribute('data-sm-preview') === '1';
 		var self = this;
+
+		// The preview sits immediately above the error node, inside the dialog
+		// body, so it shares the dialog's scrolling instead of adding a new
+		// overlay layer.
+		function previewNode() {
+			var parent = errorNode.parentNode;
+			var node = parent ? parent.querySelector('.sm-change-preview') : null;
+
+			if (node == null) {
+				node = E('div', { 'class': 'sm-change-preview', 'style': 'display: none' }, '');
+
+				if (parent)
+					parent.insertBefore(node, errorNode);
+			}
+
+			return node;
+		}
+
+		function hidePreview() {
+			var parent = errorNode.parentNode;
+			var node = parent ? parent.querySelector('.sm-change-preview') : null;
+
+			if (node != null) {
+				node.textContent = '';
+				node.style.display = 'none';
+			}
+		}
+
+		function showPreview(changes) {
+			var node = previewNode();
+			var list = E('div', { 'class': 'sm-preview-list' });
+
+			changes.forEach(function(change) {
+				var from = change.from == null ? _('none') : change.from;
+				var to = change.to == null ? _('none') : change.to;
+
+				list.appendChild(E('div', { 'class': 'sm-preview-row' }, [
+					E('span', { 'class': 'sm-preview-section' }, change.section),
+					E('span', { 'class': 'sm-preview-option' }, change.option),
+					E('span', { 'class': 'sm-preview-value' }, from + ' → ' + to)
+				]));
+			});
+
+			node.textContent = '';
+			node.appendChild(E('div', { 'class': 'sm-preview-title' }, _('Changes to apply')));
+			node.appendChild(list);
+			node.style.display = '';
+		}
 
 		function resetButtons() {
 			buttons.forEach(function(button) { button.disabled = false; });
@@ -111,9 +171,19 @@ return baseclass.extend({
 
 				primary.removeAttribute('data-sqm-ack');
 			}
+
+			if (primary != null && primary.getAttribute('data-sm-preview') === '1') {
+				var previewLabel = primary.getAttribute('data-sm-preview-label');
+
+				if (previewLabel)
+					primary.textContent = previewLabel;
+
+				primary.removeAttribute('data-sm-preview');
+			}
 		}
 
 		function fail(reply) {
+			hidePreview();
 			resetButtons();
 			errorNode.textContent = self.errorText(reply);
 			errorNode.style.display = '';
@@ -122,10 +192,46 @@ return baseclass.extend({
 		buttons.forEach(function(button) { button.disabled = true; });
 		errorNode.style.display = 'none';
 
-		return api.validateConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, enabled)
+		return api.validateConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, enabled, advanced)
 			.then(function(reply) {
 				if (!reply || reply.status !== 'ok' || !reply.data || reply.data.ok !== true) {
 					fail(reply);
+					return;
+				}
+
+				var changes = reply.data.changes || [];
+
+				// First click: show what will change and wait. Nothing is written
+				// until the user presses the same button again.
+				if (!previewed) {
+					if (changes.length === 0) {
+						buttons.forEach(function(button) { button.disabled = false; });
+						errorNode.textContent = _('No configuration changes.');
+						errorNode.style.display = '';
+						return;
+					}
+
+					showPreview(changes);
+
+					if (primary != null) {
+						primary.setAttribute('data-sm-preview-label', primary.textContent);
+						primary.setAttribute('data-sm-preview', '1');
+						primary.textContent = _('Confirm and apply');
+					}
+
+					buttons.forEach(function(button) { button.disabled = false; });
+					errorNode.style.display = 'none';
+					return;
+				}
+
+				// The configuration changed between the preview and this click
+				// (for example a section was removed elsewhere). Do not arm the
+				// rollback timer for a change that is now empty.
+				if (changes.length === 0) {
+					hidePreview();
+					resetButtons();
+					errorNode.textContent = _('No configuration changes.');
+					errorNode.style.display = '';
 					return;
 				}
 
@@ -148,7 +254,7 @@ return baseclass.extend({
 					return;
 				}
 
-				return api.applyConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, 120, enabled)
+				return api.applyConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, 120, enabled, advanced)
 					.then(function(applied) {
 						if (!applied || applied.status !== 'ok' || !applied.data || applied.data.ok !== true) {
 							fail(applied);

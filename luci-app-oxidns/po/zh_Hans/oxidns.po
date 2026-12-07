@@ -16,11 +16,20 @@ msgstr "%d 行"
 msgid "%d of %d lines"
 msgstr "%d / %d 行"
 
+msgid "%s pipeline mismatches"
+msgstr "%s 次管线响应错配"
+
+msgid "%s pipeline timeouts"
+msgstr "%s 次管线超时"
+
 msgid "%s, %s"
 msgstr "%s，%s"
 
-msgid "0 = run once at service start."
-msgstr "0 = 仅在服务启动时预热一次。"
+msgid "0 = follow the OxiDNS listener in config.yaml (currently %s)."
+msgstr "0 = 跟随 config.yaml 里的 OxiDNS 监听口（当前为 %s）。"
+
+msgid "0 = run once at service start; the cache will then decay with no further warming."
+msgstr "0 = 服务启动时执行一次；此后缓存自然衰减，不再预热。"
 
 msgid "127.0.0.1 (local listener)"
 msgstr "127.0.0.1（本机监听）"
@@ -43,8 +52,14 @@ msgstr "当前已配置代理。输入新值可替换现有代理。"
 msgid "A required probe command is missing."
 msgstr "缺少探测所需的命令。"
 
+msgid "A temporary file could not be created."
+msgstr "无法创建临时文件。"
+
 msgid "A token is currently configured. Enter a new value to replace it."
 msgstr "当前已配置 Token。输入新值可替换现有 Token。"
+
+msgid "API credentials"
+msgstr "API 凭据"
 
 msgid "Actions"
 msgstr "操作"
@@ -52,11 +67,20 @@ msgstr "操作"
 msgid "Active firewall sections"
 msgstr "生效的防火墙规则段"
 
+msgid "Advanced: manual target"
+msgstr "高级：手动指定目标"
+
 msgid "All"
 msgstr "全部"
 
-msgid "API credentials"
-msgstr "API 凭据"
+msgid "Allow manually uploaded cores"
+msgstr "允许手动上传内核"
+
+msgid "Answer IP"
+msgstr "应答 IP"
+
+msgid "Applies when probing config.yaml upstreams."
+msgstr "仅在探测 config.yaml 中的上游时生效。"
 
 msgid "Apply"
 msgstr "应用"
@@ -73,6 +97,15 @@ msgstr "正在执行服务操作..."
 msgid "Archive"
 msgstr "压缩包"
 
+msgid "Assets"
+msgstr "资源"
+
+msgid "Auto (UDP first, TCP if no answer)"
+msgstr "自动（先 UDP，无应答再 TCP）"
+
+msgid "Auto tries UDP first and repeats the batch over TCP only if UDP answered nothing."
+msgstr "自动模式先用 UDP；仅当整轮 UDP 都没有应答时才用 TCP 重试。"
+
 msgid "Available"
 msgstr "可用"
 
@@ -84,6 +117,9 @@ msgstr "Basic Auth 凭据保存在仅 root 可读的文件中，并在运行时�
 
 msgid "Binary path"
 msgstr "二进制路径"
+
+msgid "Bootstrap (optional)"
+msgstr "Bootstrap（可选）"
 
 msgid "Build"
 msgstr "构建信息"
@@ -97,14 +133,14 @@ msgstr "内置"
 msgid "Cancel"
 msgstr "取消"
 
-msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
-msgstr "检查 DNS 链路，或管理 OxiDNS API 使用的凭据。"
-
 msgid "Check Update"
 msgstr "检查更新"
 
 msgid "Check for updates"
 msgstr "检查更新"
+
+msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
+msgstr "检查 DNS 链路，或管理 OxiDNS API 使用的凭据。"
 
 msgid "Clear"
 msgstr "清空"
@@ -121,6 +157,9 @@ msgstr "关闭"
 msgid "Command output"
 msgstr "命令输出"
 
+msgid "Config File"
+msgstr "配置文件"
+
 msgid "Config path"
 msgstr "配置路径"
 
@@ -136,11 +175,29 @@ msgstr "配置已更改"
 msgid "Configuration reloaded from the device."
 msgstr "已从设备重新加载配置。"
 
+msgid "Configuration saved and the core reloaded in place."
+msgstr "配置已保存，内核已原地重载。"
+
+msgid "Configuration saved and the service restarted."
+msgstr "配置已保存，服务已重启。"
+
+msgid "Configuration saved, but the core rejected the reload."
+msgstr "配置已保存，但内核拒绝了重载。"
+
+msgid "Configuration saved, but the service restart failed."
+msgstr "配置已保存，但服务重启失败。"
+
+msgid "Configuration saved."
+msgstr "配置已保存。"
+
 msgid "Configure OxiDNS core download sources, runtime paths, and optional download credentials."
 msgstr "配置 OxiDNS 内核下载源、运行路径和可选下载凭据。"
 
 msgid "Confirm"
 msgstr "确认"
+
+msgid "Connection"
+msgstr "连接参数"
 
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr "控制 OxiDNS 的 OpenWrt init 服务。"
@@ -159,6 +216,18 @@ msgstr "内核操作已完成。"
 
 msgid "Core operation failed"
 msgstr "内核操作失败"
+
+msgid "Core probe (full)"
+msgstr "内核完整探测"
+
+msgid "Core probe details"
+msgstr "内核探测详情"
+
+msgid "Core probe failed"
+msgstr "内核探测失败"
+
+msgid "Core recommendation"
+msgstr "内核建议"
 
 msgid "Core repository"
 msgstr "内核仓库"
@@ -232,14 +301,11 @@ msgstr "凭据已写入，但 UCI 中仍保留旧密码。"
 msgid "Current credentials"
 msgstr "当前凭据"
 
+msgid "Current target"
+msgstr "当前目标"
+
 msgid "Current version"
 msgstr "当前版本"
-
-msgid "Detail"
-msgstr "详情"
-
-msgid "Diagnostics"
-msgstr "诊断"
 
 msgid "DNS Hijack"
 msgstr "DNS 劫持"
@@ -256,14 +322,32 @@ msgstr "删除配置文件"
 msgid "Delete working directory"
 msgstr "删除工作目录"
 
+msgid "Derived from config.yaml automatically. Override only in Advanced below."
+msgstr "自动从 config.yaml 推导。如需覆盖，仅在下方“高级”中修改。"
+
+msgid "Detail"
+msgstr "详情"
+
 msgid "Details"
 msgstr "详情"
+
+msgid "Diagnostics"
+msgstr "诊断"
+
+msgid "Dial address (optional)"
+msgstr "连接地址（可选）"
 
 msgid "Disable"
 msgstr "禁用"
 
 msgid "Disabled"
 msgstr "已禁用"
+
+msgid "Disabled by default. Enabling it permits installing an uploaded core archive; the upload permission is also controlled by the separate luci-app-oxidns-core-upload ACL group. Only enable it for trusted administrators."
+msgstr "默认关闭。开启后允许安装上传的内核归档；上传权限还受独立的 luci-app-oxidns-core-upload ACL 组控制。请仅为可信管理员开启。"
+
+msgid "Discard local changes?"
+msgstr "丢弃本地修改？"
 
 msgid "Domain"
 msgstr "域名"
@@ -297,6 +381,9 @@ msgstr "下载已开始。"
 
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr "编辑、校验并保存完整的 OxiDNS YAML 配置文件。"
+
+msgid "Empty: probe every upstream in config.yaml"
+msgstr "留空：探测 config.yaml 中的全部上游"
 
 msgid "Enable"
 msgstr "启用"
@@ -358,11 +445,11 @@ msgstr "迁移凭据失败"
 msgid "Failed to read credentials"
 msgstr "读取凭据失败"
 
-msgid "Failed to remove the credential file."
-msgstr "删除凭据文件失败。"
-
 msgid "Failed to remove the OxiDNS core."
 msgstr "删除 OxiDNS 内核失败。"
+
+msgid "Failed to remove the credential file."
+msgstr "删除凭据文件失败。"
 
 msgid "Failed to restore defaults"
 msgstr "恢复默认失败"
@@ -403,11 +490,17 @@ msgstr "写入凭据文件失败。"
 msgid "Failed to write the firewall redirect."
 msgstr "写入防火墙重定向规则失败。"
 
+msgid "Fallback"
+msgstr "回退"
+
 msgid "File"
 msgstr "文件"
 
 msgid "Fingerprint"
 msgstr "指纹"
+
+msgid "Follow config (%s)"
+msgstr "跟随配置（%s）"
 
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
 msgstr "格式：http://主机:端口、https://主机:端口、socks5://主机:端口 或 socks5h://主机:端口。需要认证时使用 http://用户:密码@主机:端口。"
@@ -421,6 +514,9 @@ msgstr "生成凭据"
 msgid "Geo Data"
 msgstr "Geo 数据"
 
+msgid "Geo data sources"
+msgstr "Geo 数据源"
+
 msgid "Geo download progress"
 msgstr "Geo 下载进度"
 
@@ -430,14 +526,23 @@ msgstr "Geo 设置已恢复默认。"
 msgid "Geo settings saved."
 msgstr "Geo 设置已保存。"
 
+msgid "GeoIP SHA-256 pin"
+msgstr "GeoIP SHA-256 校验值"
+
 msgid "GeoIP download URL"
 msgstr "GeoIP 下载地址"
+
+msgid "GeoSite SHA-256 pin"
+msgstr "GeoSite SHA-256 校验值"
 
 msgid "GeoSite download URL"
 msgstr "GeoSite 下载地址"
 
 msgid "GitHub token"
 msgstr "GitHub Token"
+
+msgid "Inconclusive"
+msgstr "无法判定"
 
 msgid "Install Core"
 msgstr "安装内核"
@@ -460,6 +565,9 @@ msgstr "安装、修复或更新 OxiDNS 内核二进制。启用持久化存储�
 msgid "Installed"
 msgstr "已安装"
 
+msgid "Installed files"
+msgstr "已安装文件"
+
 msgid "Installed version"
 msgstr "已安装版本"
 
@@ -472,8 +580,8 @@ msgstr "正在安装上传的 OxiDNS 内核..."
 msgid "Interval (seconds)"
 msgstr "间隔（秒）"
 
-msgid "Keep popular domains resolved so the first visit is fast. A and AAAA records are queried through the selected OxiDNS listener."
-msgstr "保持热门域名处于已解析状态，让首次访问更快。A 和 AAAA 记录都会通过所选 OxiDNS 监听入口查询。"
+msgid "Keep popular domains resolved so the first visit is fast. A and AAAA records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
+msgstr "提前解析常用域名，让首次访问更快。A / AAAA 查询经由 OxiDNS 监听口发出；UDP/TCP 协议与目标地址均从 config.yaml 推导。"
 
 msgid "Keyword (qname, domain, text...)"
 msgstr "关键词（qname、域名、文本...）"
@@ -487,6 +595,9 @@ msgstr "耗时"
 msgid "Latest version"
 msgstr "最新版本"
 
+msgid "Leave empty to probe every upstream in config.yaml."
+msgstr "留空则探测 config.yaml 中的全部上游。"
+
 msgid "Legacy UCI value"
 msgstr "旧版 UCI 值"
 
@@ -499,6 +610,9 @@ msgstr "实时日志"
 msgid "Local copy"
 msgstr "本地副本"
 
+msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
+msgstr "回环地址或本机的私有地址。除非监听口绑定到了特定地址，否则保持“跟随配置”。"
+
 msgid "LuCI backend"
 msgstr "LuCI 后端"
 
@@ -510,6 +624,9 @@ msgstr "管理 API 凭据"
 
 msgid "Manage the OxiDNS runtime, service, configuration, and logs from LuCI."
 msgstr "在 LuCI 中管理 OxiDNS 运行时、服务、配置和日志。"
+
+msgid "Max upstreams"
+msgstr "上游数量上限"
 
 msgid "Migrate UCI password"
 msgstr "迁移 UCI 密码"
@@ -525,6 +642,12 @@ msgstr "修改时间"
 
 msgid "No"
 msgstr "否"
+
+msgid "No cache stale window was detected in config.yaml; keep the interval short."
+msgstr "未在 config.yaml 中检测到缓存 stale 窗口；请保持较短的周期。"
+
+msgid "No configuration content or file is available."
+msgstr "没有可用的配置内容或文件。"
 
 msgid "No credential file is configured."
 msgstr "未配置凭据文件。"
@@ -547,6 +670,9 @@ msgstr "config.yaml 中未找到上游服务器。"
 msgid "No usable DNS listener port was found."
 msgstr "未找到可用的 DNS 监听端口。"
 
+msgid "Not applicable"
+msgstr "不适用"
+
 msgid "Not installed"
 msgstr "未安装"
 
@@ -558,6 +684,9 @@ msgstr "未设置"
 
 msgid "One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately."
 msgstr "每行一个域名；空行和以 # 开头的行会被忽略。修改后下一轮生效；点击“立即预热”可马上应用。"
+
+msgid "Only the first %s are shown."
+msgstr "仅显示前 %s 个。"
 
 msgid "Only the first 12 are shown."
 msgstr "仅显示前 12 个。"
@@ -577,6 +706,12 @@ msgstr "操作失败"
 msgid "Optional. The token is never shown after saving."
 msgstr "可选。保存后不会再显示 Token。"
 
+msgid "Outbound profile (optional)"
+msgstr "出站配置（可选）"
+
+msgid "Overrides config.yaml for this run."
+msgstr "本次运行覆盖 config.yaml 中的对应值。"
+
 msgid "OxiDNS"
 msgstr "OxiDNS"
 
@@ -586,8 +721,17 @@ msgstr "OxiDNS 配置"
 msgid "OxiDNS Core"
 msgstr "OxiDNS 内核"
 
+msgid "OxiDNS Core Progress"
+msgstr "OxiDNS 内核进度"
+
 msgid "OxiDNS Core Update"
 msgstr "OxiDNS 内核更新"
+
+msgid "OxiDNS Diagnostics"
+msgstr "OxiDNS 诊断"
+
+msgid "OxiDNS Rule Progress"
+msgstr "OxiDNS 规则进度"
 
 msgid "OxiDNS Settings"
 msgstr "OxiDNS 设置"
@@ -622,6 +766,12 @@ msgstr "固件升级时保留内核"
 msgid "Persistent storage"
 msgstr "持久化存储"
 
+msgid "Pipeline"
+msgstr "并发管线"
+
+msgid "Pipeline probe"
+msgstr "并发管线探测"
+
 msgid "Plugin"
 msgstr "插件"
 
@@ -646,14 +796,29 @@ msgstr "预热列表"
 msgid "Prewarm settings saved."
 msgstr "预热设置已保存。"
 
+msgid "Probe target"
+msgstr "探测目标"
+
 msgid "Probe upstreams"
 msgstr "探测上游"
+
+msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
+msgstr "使用 OxiDNS 内核探测上游、检查解析路径，并读取 OpenWrt logread 中最近的 OxiDNS 日志。"
+
+msgid "Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together."
+msgstr "使用 OxiDNS 内核探测上游，一次看清串行与管线结论、解析与应答 IP、响应码、延迟和内核建议。"
 
 msgid "Probed %s upstreams for %s %s"
 msgstr "已探测 %s 个上游：%s %s"
 
+msgid "Probed %s upstreams with the core (%s / %s)."
+msgstr "已使用内核探测 %s 个上游（%s / %s）。"
+
 msgid "Probing upstreams..."
 msgstr "正在探测上游..."
+
+msgid "Probing with the core..."
+msgstr "正在使用内核探测…"
 
 msgid "Protocol"
 msgstr "协议"
@@ -661,14 +826,38 @@ msgstr "协议"
 msgid "QType"
 msgstr "查询类型"
 
+msgid "Query"
+msgstr "查询"
+
+msgid "Query timeout"
+msgstr "查询超时"
+
 msgid "RCode"
 msgstr "响应码"
+
+msgid "Raw dig output"
+msgstr "dig 原始输出"
+
+msgid "Raw report"
+msgstr "原始报告"
+
+msgid "Rcode/Answers"
+msgstr "响应码/答案数"
+
+msgid "Reachable"
+msgstr "可达"
 
 msgid "Read every forward upstream from config.yaml and query it directly. UDP, TCP, DoT and DoH show answers, TTL and latency; DoQ and DoH3 are probed by the OxiDNS core itself, which reports the verdict, answer count and latency."
 msgstr "从 config.yaml 读取所有转发上游并直接查询。UDP/TCP/DoT/DoH 显示应答、TTL 和耗时；DoQ/DoH3 由 OxiDNS 核心自身探测，返回结论、应答数量与耗时。"
 
 msgid "Read the port from config.yaml automatically"
 msgstr "自动从 config.yaml 读取端口"
+
+msgid "Reads the forward upstreams from config.yaml and queries each one directly."
+msgstr "从 config.yaml 读取转发上游并逐个直接查询。"
+
+msgid "Recommendation"
+msgstr "建议"
 
 msgid "Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener."
 msgstr "将局域网 53 端口的 DNS 请求（TCP 和 UDP、IPv4 和 IPv6）重定向到本机 OxiDNS 监听地址。"
@@ -679,26 +868,32 @@ msgstr "刷新"
 msgid "Release asset"
 msgstr "发布资源"
 
+msgid "Reload"
+msgstr "重载"
+
 msgid "Reload and retry"
 msgstr "重新加载并重试"
 
 msgid "Reload from device"
 msgstr "从设备重新加载"
 
+msgid "Reload from device replaces the editor content with the file on the device."
+msgstr "从设备重新加载会用设备上的文件覆盖编辑器内容。"
+
 msgid "Remove Core"
 msgstr "删除内核"
-
-msgid "Remove credentials"
-msgstr "删除凭据"
 
 msgid "Remove OxiDNS Core"
 msgstr "删除 OxiDNS 内核"
 
-msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
-msgstr "删除凭据文件？在设置新凭据前 OxiDNS 将拒绝启动。"
+msgid "Remove credentials"
+msgstr "删除凭据"
 
 msgid "Remove the OxiDNS core binary and Web UI files."
 msgstr "删除 OxiDNS 内核二进制和 Web UI 文件。"
+
+msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
+msgstr "删除凭据文件？在设置新凭据前 OxiDNS 将拒绝启动。"
 
 msgid "Removing OxiDNS core..."
 msgstr "正在删除 OxiDNS 内核..."
@@ -709,11 +904,17 @@ msgstr "修复重装"
 msgid "Repair reinstalling OxiDNS core..."
 msgstr "正在修复重装 OxiDNS 内核..."
 
+msgid "Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the core recommendation."
+msgstr "同时给出串行与管线结论、应答 IP、响应码、延迟和内核建议。"
+
 msgid "Repository"
 msgstr "仓库"
 
 msgid "Reset"
 msgstr "重置"
+
+msgid "Resolved IP"
+msgstr "解析 IP"
 
 msgid "Responded"
 msgstr "有响应"
@@ -775,17 +976,23 @@ msgstr "规则"
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
 msgstr "规则已写入，但防火墙重载失败。规则会在下次重载防火墙或重启后生效。"
 
+msgid "Run core probe"
+msgstr "运行内核探测"
+
 msgid "Run now"
 msgstr "立即预热"
+
+msgid "Run settings"
+msgstr "运行设置"
 
 msgid "Running"
 msgstr "运行中"
 
-msgid "Save credentials"
-msgstr "保存凭据"
+msgid "Runtime"
+msgstr "运行状态"
 
-msgid "Save these credentials now"
-msgstr "立即保存这组凭据"
+msgid "Runtime status"
+msgstr "运行状态"
 
 msgid "SHA-256"
 msgstr "SHA-256"
@@ -796,8 +1003,20 @@ msgstr "保存"
 msgid "Save & Restart"
 msgstr "保存并重启"
 
+msgid "Save & Restart writes the file and applies it, reloading the core in place when possible."
+msgstr "保存并重启会写盘并应用配置，尽可能原地重载内核。"
+
 msgid "Save Settings"
 msgstr "保存设置"
+
+msgid "Save credentials"
+msgstr "保存凭据"
+
+msgid "Save these credentials now"
+msgstr "立即保存这组凭据"
+
+msgid "Save writes config.yaml only; the running core keeps its current configuration."
+msgstr "保存仅写入 config.yaml，运行中的内核仍使用当前配置。"
 
 msgid "Saving and restarting service..."
 msgstr "正在保存并重启服务..."
@@ -819,6 +1038,12 @@ msgstr "请选择本机的回环地址或局域网地址。"
 
 msgid "Select release archive"
 msgstr "选择 release 压缩包"
+
+msgid "Serial"
+msgstr "串行基线"
+
+msgid "Serial baseline"
+msgstr "串行基线"
 
 msgid "Server IP"
 msgstr "服务器 IP"
@@ -844,11 +1069,17 @@ msgstr "设置已保存。"
 msgid "Size"
 msgstr "大小"
 
+msgid "Some fields are pinned manually below; the rest follow config.yaml."
+msgstr "下方有手动指定的字段，其余跟随 config.yaml。"
+
 msgid "Stage"
 msgstr "阶段"
 
 msgid "Start"
 msgstr "启动"
+
+msgid "Start OxiDNS before reloading it."
+msgstr "请先启动 OxiDNS 再重载。"
 
 msgid "Start on boot"
 msgstr "开机自启"
@@ -883,8 +1114,17 @@ msgstr "存储目录"
 msgid "Store the core binary and webui under /etc/oxidns/core, which is kept during firmware upgrades. Requires enough free space on the overlay partition."
 msgstr "把内核二进制和 WebUI 存放到 /etc/oxidns/core，固件升级时会保留。需要 overlay 分区有足够剩余空间。"
 
+msgid "Summary"
+msgstr "概要"
+
+msgid "Supported"
+msgstr "支持"
+
 msgid "TCP"
 msgstr "TCP"
+
+msgid "TTL"
+msgstr "TTL"
 
 msgid "Target"
 msgstr "目标架构"
@@ -892,11 +1132,11 @@ msgstr "目标架构"
 msgid "Target ports"
 msgstr "目标端口"
 
+msgid "Target: %s → %s:%s"
+msgstr "目标：%s → %s:%s"
+
 msgid "The API listens outside loopback without TLS. Basic Auth sends credentials as Base64."
 msgstr "API 正在监听回环地址之外且未启用 TLS。Basic Auth 会以 Base64 传输凭据。"
-
-msgid "The credential file has unsafe permissions. It was ignored."
-msgstr "凭据文件权限不安全，已被忽略。"
 
 msgid "The LuCI backend is unavailable."
 msgstr "LuCI 后端不可用。"
@@ -904,20 +1144,32 @@ msgstr "LuCI 后端不可用。"
 msgid "The OxiDNS core is already up to date."
 msgstr "OxiDNS 内核已是最新版本。"
 
-msgid "The router could not create a temporary probe file."
-msgstr "路由器无法创建探测临时文件。"
+msgid "The OxiDNS core is not installed."
+msgstr "OxiDNS 内核未安装。"
+
+msgid "The OxiDNS service is not available."
+msgstr "OxiDNS 服务不可用。"
 
 msgid "The UCI command is not available."
 msgstr "UCI 命令不可用。"
 
+msgid "The configuration content is empty."
+msgstr "配置内容为空。"
+
 msgid "The configuration could not be written."
 msgstr "配置无法写入。"
+
+msgid "The configuration directory could not be created."
+msgstr "无法创建配置目录。"
 
 msgid "The configuration file changed on the device since it was loaded."
 msgstr "配置自加载后已在设备上发生更改。"
 
 msgid "The configuration file changed on the device since it was loaded. Reloading discards local edits; reloading and retrying refreshes the base version and then saves the current editor content, overwriting the device changes."
 msgstr "配置自加载后已在设备上发生更改。重新加载会丢弃本地修改；重新加载并重试会先刷新基准版本，再用编辑器中的内容保存，覆盖设备上的更改。"
+
+msgid "The configuration file could not be read."
+msgstr "配置文件无法读取。"
 
 msgid "The configuration file is too large to read."
 msgstr "配置文件过大，无法读取。"
@@ -940,6 +1192,15 @@ msgstr "内核类型必须为 full、standard 或 minimal。"
 msgid "The core repository must use the owner/repository format."
 msgstr "内核仓库必须使用“所有者/仓库名”格式。"
 
+msgid "The core upload setting is invalid."
+msgstr "内核上传设置无效。"
+
+msgid "The credential file has unsafe permissions. It was ignored."
+msgstr "凭据文件权限不安全，已被忽略。"
+
+msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
+msgstr "默认 release tag 地址由固件内置的 SHA-256 pin 保护并始终校验。自定义地址必须填写自己的 64 位十六进制 SHA-256 校验值；缺失或不匹配都会中止更新并保留现有数据。"
+
 msgid "The geo data directory could not be created."
 msgstr "无法创建 Geo 数据目录。"
 
@@ -948,6 +1209,12 @@ msgstr "劫持端口必须是 1 到 65535 之间的数字。"
 
 msgid "The init script is not available."
 msgstr "初始化脚本不可用。"
+
+msgid "The interval (%s s) is at least the cache stale window (%s s). Entries expire before the next pass, leaving a cold gap."
+msgstr "周期（%s 秒）不小于缓存 stale 窗口（%s 秒）。条目会在下一轮预热前过期，出现冷真空期。"
+
+msgid "The interval (%s s) is below the cache stale window (%s s), so each pass refreshes inside the window."
+msgstr "周期（%s 秒）小于缓存 stale 窗口（%s 秒），每轮预热都会在窗口内刷新。"
 
 msgid "The operation was cancelled in the browser. The device may still be working; check the status before retrying."
 msgstr "操作已在浏览器中取消，设备可能仍在执行；请先检查状态再重试。"
@@ -960,6 +1227,9 @@ msgstr "端口自动从 config.yaml 读取。"
 
 msgid "The port mode must be automatic or manual."
 msgstr "端口模式必须为自动或手动。"
+
+msgid "The previous configuration could not be backed up."
+msgstr "无法备份之前的配置。"
 
 msgid "The prewarm interval must be 0 (once) or between 60 and 86400 seconds."
 msgstr "预热间隔必须为 0（仅一次）或 60 到 86400 秒之间。"
@@ -976,20 +1246,14 @@ msgstr "预热列表过大。"
 msgid "The prewarm operation failed."
 msgstr "预热操作失败。"
 
-msgid "The prewarm port must be between 1 and 65535."
-msgstr "预热端口必须在 1 到 65535 之间。"
+msgid "The prewarm port must be 0 (follow config) or between 1 and 65535."
+msgstr "预热端口必须是 0（跟随配置）或 1 到 65535 之间。"
 
 msgid "The prewarm port or interval is invalid."
 msgstr "预热端口或间隔无效。"
 
-msgid "The prewarm protocol must be UDP or TCP."
-msgstr "预热协议必须为 UDP 或 TCP。"
-
-msgid "The prewarm queries are sent to this listener. The LAN address could not be detected; check the LAN interface if you need it."
-msgstr "预热查询会发往该监听地址。未能检测到局域网地址；如需使用，请检查 LAN 接口。"
-
-msgid "The prewarm queries are sent to this listener. Use the LAN address to exercise the same path a client takes."
-msgstr "预热查询会发往该监听地址。使用局域网地址可走与客户端相同的路径。"
+msgid "The prewarm protocol must be auto, UDP or TCP."
+msgstr "预热协议必须是 auto、UDP 或 TCP。"
 
 msgid "The prewarm settings cannot be committed."
 msgstr "无法提交预热设置。"
@@ -997,8 +1261,11 @@ msgstr "无法提交预热设置。"
 msgid "The prewarm working directory cannot be created."
 msgstr "无法创建预热工作目录。"
 
-msgid "The selected server must be an OxiDNS listener with cache enabled."
-msgstr "所选服务器必须是已启用缓存的 OxiDNS 监听入口。"
+msgid "The request could not be parsed. Please retry the save."
+msgstr "请求数据无法解析，请重新保存。"
+
+msgid "The router could not create a temporary probe file."
+msgstr "路由器无法创建探测临时文件。"
 
 msgid "The service action failed."
 msgstr "服务操作失败。"
@@ -1009,11 +1276,11 @@ msgstr "无法读取系统日志。"
 msgid "The system log setting is invalid."
 msgstr "系统日志设置无效。"
 
+msgid "The upstream, dial, bootstrap or outbound value is invalid."
+msgstr "上游地址、连接地址、Bootstrap 或出站配置无效。"
+
 msgid "The username or password does not meet the requirements."
 msgstr "用户名或密码不符合要求。"
-
-msgid "This is not the port OxiDNS listens on (%s). Queries sent here reach nothing, so prewarming has no effect."
-msgstr "这不是 OxiDNS 的监听端口（%s）。查询发到这里不会到达任何服务，预热不会生效。"
 
 msgid "The working directory is invalid."
 msgstr "工作目录无效。"
@@ -1024,8 +1291,11 @@ msgstr "仅显示一次。关闭窗口前请复制。"
 msgid "This overwrites every rule file in the working copy with the bundled baseline."
 msgstr "此操作会用内置基线覆盖工作副本中的全部规则文件。"
 
-msgid "TTL"
-msgstr "TTL"
+msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
+msgstr "该端口与 OxiDNS 监听口（%s）不一致。查询到这里不会被应答，预热无效。"
+
+msgid "Timed out with dial_addr %s; retried without the pinned IP."
+msgstr "使用 dial_addr %s 超时；已去掉钉住的 IP 重试。"
 
 msgid "Type"
 msgstr "类型"
@@ -1048,8 +1318,17 @@ msgstr "不可用"
 msgid "Unpack core archive"
 msgstr "解压内核压缩包"
 
+msgid "Unreachable"
+msgstr "不可达"
+
 msgid "Unsaved DNS hijack changes discarded."
 msgstr "已丢弃未保存的 DNS 劫持更改。"
+
+msgid "Unstable"
+msgstr "不稳定"
+
+msgid "Unsupported"
+msgstr "不支持"
 
 msgid "Update now"
 msgstr "立即更新"
@@ -1078,8 +1357,14 @@ msgstr "上传已取消"
 msgid "Upstream"
 msgstr "上游"
 
+msgid "Upstream address"
+msgstr "上游地址"
+
 msgid "Upstream probe"
 msgstr "上游探测"
+
+msgid "Upstream probe details"
+msgstr "上游探测详情"
 
 msgid "Upstream probe failed"
 msgstr "上游探测失败"
@@ -1092,6 +1377,9 @@ msgstr "用户名"
 
 msgid "Validate"
 msgstr "校验"
+
+msgid "Validate checks the editor content without writing to the device."
+msgstr "校验只检查编辑器内容，不会写入设备。"
 
 msgid "Validate core archive"
 msgstr "校验内核压缩包"
@@ -1144,6 +1432,9 @@ msgstr "工作目录"
 msgid "Write to system log"
 msgstr "写入系统日志"
 
+msgid "YAML document"
+msgstr "YAML 文档"
+
 msgid "Yes"
 msgstr "是"
 
@@ -1176,264 +1467,3 @@ msgstr "端口 %s（TCP/UDP）"
 
 msgid "standard"
 msgstr "标准"
-
-msgid "Allow manually uploaded cores"
-msgstr "允许手动上传内核"
-
-msgid "Disabled by default. Enabling it permits installing an uploaded core archive; the upload permission is also controlled by the separate luci-app-oxidns-core-upload ACL group. Only enable it for trusted administrators."
-msgstr "默认关闭。开启后允许安装上传的内核归档；上传权限还受独立的 luci-app-oxidns-core-upload ACL 组控制。请仅为可信管理员开启。"
-
-msgid "GeoIP SHA-256 pin"
-msgstr "GeoIP SHA-256 校验值"
-
-msgid "GeoSite SHA-256 pin"
-msgstr "GeoSite SHA-256 校验值"
-
-msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
-msgstr "默认 release tag 地址由固件内置的 SHA-256 pin 保护并始终校验。自定义地址必须填写自己的 64 位十六进制 SHA-256 校验值；缺失或不匹配都会中止更新并保留现有数据。"
-
-msgid "The core upload setting is invalid."
-msgstr "内核上传设置无效。"
-
-msgid "The OxiDNS core is not installed."
-msgstr "OxiDNS 内核未安装。"
-
-msgid "The upstream, dial, bootstrap or outbound value is invalid."
-msgstr "上游地址、连接地址、Bootstrap 或出站配置无效。"
-
-msgid "The configuration file could not be read."
-msgstr "配置文件无法读取。"
-
-msgid "Reachable"
-msgstr "可达"
-
-msgid "Unreachable"
-msgstr "不可达"
-
-msgid "Supported"
-msgstr "支持"
-
-msgid "Unsupported"
-msgstr "不支持"
-
-msgid "Unstable"
-msgstr "不稳定"
-
-msgid "Inconclusive"
-msgstr "无法判定"
-
-msgid "Not applicable"
-msgstr "不适用"
-
-msgid "Core probe failed"
-msgstr "内核探测失败"
-
-msgid "Probed %s upstreams with the core (%s / %s)."
-msgstr "已使用内核探测 %s 个上游（%s / %s）。"
-
-msgid "Only the first %s are shown."
-msgstr "仅显示前 %s 个。"
-
-msgid "Serial"
-msgstr "串行基线"
-
-msgid "Pipeline"
-msgstr "并发管线"
-
-msgid "Rcode/Answers"
-msgstr "响应码/答案数"
-
-msgid "Resolved IP"
-msgstr "解析 IP"
-
-msgid "Recommendation"
-msgstr "建议"
-
-msgid "%s pipeline timeouts"
-msgstr "%s 次管线超时"
-
-msgid "%s pipeline mismatches"
-msgstr "%s 次管线响应错配"
-
-msgid "Probing with the core..."
-msgstr "正在使用内核探测…"
-
-msgid "Core probe (full)"
-msgstr "内核完整探测"
-
-msgid "Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together."
-msgstr "使用 OxiDNS 内核探测上游，一次看清串行与管线结论、解析与应答 IP、响应码、延迟和内核建议。"
-
-msgid "Upstream address"
-msgstr "上游地址"
-
-msgid "Empty: probe every upstream in config.yaml"
-msgstr "留空：探测 config.yaml 中的全部上游"
-
-msgid "Dial address (optional)"
-msgstr "连接地址（可选）"
-
-msgid "Bootstrap (optional)"
-msgstr "Bootstrap（可选）"
-
-msgid "Outbound profile (optional)"
-msgstr "出站配置（可选）"
-
-msgid "Max upstreams"
-msgstr "上游数量上限"
-
-msgid "Run core probe"
-msgstr "运行内核探测"
-
-msgid "Core probe details"
-msgstr "内核探测详情"
-
-msgid "Query timeout"
-msgstr "查询超时"
-
-msgid "Probe target"
-msgstr "探测目标"
-
-msgid "Connection"
-msgstr "连接参数"
-
-msgid "Run settings"
-msgstr "运行设置"
-
-msgid "Leave empty to probe every upstream in config.yaml."
-msgstr "留空则探测 config.yaml 中的全部上游。"
-
-msgid "Overrides config.yaml for this run."
-msgstr "本次运行覆盖 config.yaml 中的对应值。"
-
-msgid "Applies when probing config.yaml upstreams."
-msgstr "仅在探测 config.yaml 中的上游时生效。"
-
-msgid "Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the core recommendation."
-msgstr "同时给出串行与管线结论、应答 IP、响应码、延迟和内核建议。"
-
-msgid "Answer IP"
-msgstr "应答 IP"
-
-msgid "Core recommendation"
-msgstr "内核建议"
-
-msgid "Fallback"
-msgstr "回退"
-
-msgid "Timed out with dial_addr %s; retried without the pinned IP."
-msgstr "使用 dial_addr %s 超时；已去掉钉住的 IP 重试。"
-
-msgid "Query"
-msgstr "查询"
-
-msgid "Serial baseline"
-msgstr "串行基线"
-
-msgid "Pipeline probe"
-msgstr "并发管线探测"
-
-msgid "Summary"
-msgstr "概要"
-
-msgid "Raw report"
-msgstr "原始报告"
-
-msgid "Reload"
-msgstr "重载"
-
-msgid "Start OxiDNS before reloading it."
-msgstr "请先启动 OxiDNS 再重载。"
-
-msgid "Runtime"
-msgstr "运行状态"
-
-msgid "Assets"
-msgstr "资源"
-
-msgid "Config File"
-msgstr "配置文件"
-
-msgid "OxiDNS Diagnostics"
-msgstr "OxiDNS 诊断"
-
-msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
-msgstr "使用 OxiDNS 内核探测上游、检查解析路径，并读取 OpenWrt logread 中最近的 OxiDNS 日志。"
-
-msgid "Runtime status"
-msgstr "运行状态"
-
-msgid "YAML document"
-msgstr "YAML 文档"
-
-msgid "OxiDNS Core Progress"
-msgstr "OxiDNS 内核进度"
-
-msgid "OxiDNS Rule Progress"
-msgstr "OxiDNS 规则进度"
-
-msgid "Reads the forward upstreams from config.yaml and queries each one directly."
-msgstr "从 config.yaml 读取转发上游并逐个直接查询。"
-
-msgid "Geo data sources"
-msgstr "Geo 数据源"
-
-msgid "Installed files"
-msgstr "已安装文件"
-
-msgid "Upstream probe details"
-msgstr "上游探测详情"
-
-msgid "Raw dig output"
-msgstr "dig 原始输出"
-
-msgid "The request could not be parsed. Please retry the save."
-msgstr "请求数据无法解析，请重新保存。"
-
-msgid "A temporary file could not be created."
-msgstr "无法创建临时文件。"
-
-msgid "Configuration saved and the core reloaded in place."
-msgstr "配置已保存，内核已原地重载。"
-
-msgid "Configuration saved and the service restarted."
-msgstr "配置已保存，服务已重启。"
-
-msgid "Configuration saved, but the core rejected the reload."
-msgstr "配置已保存，但内核拒绝了重载。"
-
-msgid "Configuration saved, but the service restart failed."
-msgstr "配置已保存，但服务重启失败。"
-
-msgid "Configuration saved."
-msgstr "配置已保存。"
-
-msgid "Discard local changes?"
-msgstr "丢弃本地修改？"
-
-msgid "No configuration content or file is available."
-msgstr "没有可用的配置内容或文件。"
-
-msgid "Reload from device replaces the editor content with the file on the device."
-msgstr "从设备重新加载会用设备上的文件覆盖编辑器内容。"
-
-msgid "Save & Restart writes the file and applies it, reloading the core in place when possible."
-msgstr "保存并重启会写盘并应用配置，尽可能原地重载内核。"
-
-msgid "Save writes config.yaml only; the running core keeps its current configuration."
-msgstr "保存仅写入 config.yaml，运行中的内核仍使用当前配置。"
-
-msgid "The OxiDNS service is not available."
-msgstr "OxiDNS 服务不可用。"
-
-msgid "The configuration content is empty."
-msgstr "配置内容为空。"
-
-msgid "The configuration directory could not be created."
-msgstr "无法创建配置目录。"
-
-msgid "The previous configuration could not be backed up."
-msgstr "无法备份之前的配置。"
-
-msgid "Validate checks the editor content without writing to the device."
-msgstr "校验只检查编辑器内容，不会写入设备。"

@@ -30,11 +30,13 @@ config settings 'main'
 # empty, which breaks ${OXIDNS_API_PASS} expansion in the UI check.
 config prewarm 'prewarm'
 	option enabled '1'
-	option protocol 'udp'
-	option server '127.0.0.1'
-	# 留空 = 跟随 config.yaml 里 udp_server/tcp_server 的 listen 端口（安装时
-	# 随核心配置变化）。旧版本写死 5333，而镜像自带 config.yaml 监听 5335，
-	# 预热于是打到没人监听的端口，还照样报成功。仅当你确实想让预热打到别的
-	# 监听口时才在这里填数字。
+	# protocol / server / port 留空 = 全部跟随 config.yaml 里 udp_server/tcp_server
+	# 的 listen；protocol 默认 auto（先 UDP，整轮无应答才改 TCP 重试）。
+	# 只有在需要覆盖核心监听时才显式填写。旧版本写死 udp/127.0.0.1/5333，
+	# 与镜像 config.yaml 的监听不一致时预热会打到空端口还报成功。
+	option protocol ''
+	option server ''
 	option port ''
-	option interval '3000'
+	# 预热周期需小于 cache 的 lazy_cache_ttl（模板为 1800 秒），否则条目在
+	# 下一轮预热前就过期，出现冷真空期。1200 秒落在 stale 窗口内可触发后台刷新。
+	option interval '1200'

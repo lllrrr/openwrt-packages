@@ -283,6 +283,10 @@ plugins:
       ttl: 7200
       handle_ptr: true
 
+  # Prewarm interval must stay below lazy_cache_ttl (1800s here): each pass
+  # then lands in the stale window and triggers a background refresh. A longer
+  # interval (e.g. the old 3000s) lets entries expire before the next pass and
+  # leaves a cold gap. The LuCI prewarm default is 1200s to match this block.
   - tag: cache_main
     type: cache
     args:

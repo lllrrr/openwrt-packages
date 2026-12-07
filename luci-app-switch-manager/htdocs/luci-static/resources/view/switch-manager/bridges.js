@@ -63,7 +63,7 @@ function bridgeCandidates(devicesReply, portsReply, bridge) {
 	return out;
 }
 
-function bridgeCard(bridge, portList, reload) {
+function bridgeCard(bridge, portList, reload, advancedDefaults) {
 	var children = [
 		E('div', { 'class': 'sm-card-head' }, [
 			E('strong', {}, bridge.name),
@@ -96,7 +96,7 @@ function bridgeCard(bridge, portList, reload) {
 			E('button', {
 				'class': 'btn cbi-button',
 				'type': 'button',
-				'click': function() { openEditor(bridge, portList, reload); }
+				'click': function() { openEditor(bridge, portList, reload, advancedDefaults); }
 			}, _('Edit')),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-negative',
@@ -109,9 +109,19 @@ function bridgeCard(bridge, portList, reload) {
 	return E('div', { 'class': 'sm-card sm-bridge' }, children);
 }
 
-function openEditor(bridge, portList, reload) {
+function openEditor(bridge, portList, reload, advancedDefaults) {
 	var isCreate = !bridge;
 	var selected = {};
+	var defaults = advancedDefaults || {
+		priority: 32768,
+		forward_delay: 8,
+		hello_time: 1,
+		max_age: 10,
+		ageing_time: 300,
+		robustness: 2,
+		query_interval: 12500
+	};
+	var currentAdvanced = (bridge && bridge.advanced) || defaults;
 
 	(bridge && bridge.ports ? bridge.ports : []).forEach(function(name) {
 		selected[name] = true;
@@ -154,6 +164,29 @@ function openEditor(bridge, portList, reload) {
 		'disabled': bridge && bridge.igmpSnooping === null ? '' : null
 	});
 
+	var advancedFields = [
+		{ key: 'priority', label: _('Bridge priority'), min: 0, max: 65535 },
+		{ key: 'forward_delay', label: _('Forward delay (s)'), min: 2, max: 30 },
+		{ key: 'hello_time', label: _('Hello time (s)'), min: 1, max: 10 },
+		{ key: 'max_age', label: _('Max age (s)'), min: 6, max: 40 },
+		{ key: 'ageing_time', label: _('MAC ageing time (s)'), min: 0, max: 86400 },
+		{ key: 'robustness', label: _('IGMP robustness'), min: 1, max: 10 },
+		{ key: 'query_interval', label: _('IGMP query interval (1/100 s)'), min: 100, max: 8640000 }
+	].map(function(field) {
+		var value = currentAdvanced[field.key];
+
+		field.input = E('input', {
+			'type': 'number',
+			'min': String(field.min),
+			'max': String(field.max),
+			'step': '1',
+			'inputmode': 'numeric',
+			'value': String(value != null ? value : defaults[field.key])
+		});
+
+		return field;
+	});
+
 	var errorNode = E('div', { 'class': 'sm-dialog-error', 'style': 'display: none' }, '');
 	var applyButton = E('button', {
 		'class': 'btn cbi-button cbi-button-action',
@@ -180,6 +213,16 @@ function openEditor(bridge, portList, reload) {
 			E('label', { 'class': 'sm-check' }, [ stpBox, E('span', {}, _('STP')) ]),
 			E('label', { 'class': 'sm-check' }, [ igmpBox, E('span', {}, _('IGMP snooping')) ])
 		]),
+		E('div', { 'class': 'sm-field' }, [
+			E('div', { 'class': 'sm-field-label' }, _('Advanced')),
+			E('div', { 'class': 'sm-adv-grid' }, advancedFields.map(function(field) {
+				return E('label', { 'class': 'sm-adv-field' }, [
+					E('span', {}, field.label),
+					field.input
+				]);
+			})),
+			E('div', { 'class': 'sm-muted' }, _('STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten.'))
+		]),
 		errorNode
 	];
 
@@ -204,13 +247,41 @@ function openEditor(bridge, portList, reload) {
 			return;
 		}
 
+		var advanced = {};
+		var invalid = null;
+
+		advancedFields.forEach(function(field) {
+			var text = String(field.input.value || '').trim();
+
+			if (!/^[0-9]+$/.test(text)) {
+				invalid = field.label;
+				return;
+			}
+
+			var value = parseInt(text, 10);
+
+			if (value < field.min || value > field.max) {
+				invalid = field.label;
+				return;
+			}
+
+			advanced[field.key] = value;
+		});
+
+		if (invalid) {
+			errorNode.textContent = _('Invalid value for %s.').format(invalid);
+			errorNode.style.display = '';
+			return;
+		}
+
 		flow.apply({
 			action: isCreate ? 'bridge.create' : 'bridge.update',
 			name: name,
 			ports: ports,
 			vlan_filtering: vlanBox.checked,
 			stp: stpBox.checked,
-			igmp_snooping: igmpBox.checked
+			igmp_snooping: igmpBox.checked,
+			advanced: advanced
 		}, function() { handle.close(); }, errorNode, [ applyButton, cancelButton ]);
 	}
 
@@ -304,7 +375,9 @@ return view.extend({
 		if (!status)
 			return errorView();
 
-		var bridgeList = data.bridges && data.bridges.status === 'ok' ? data.bridges.data.bridges : [];
+		var bridgeData = data.bridges && data.bridges.status === 'ok' ? data.bridges.data : null;
+		var bridgeList = bridgeData ? bridgeData.bridges : [];
+		var advancedDefaults = bridgeData ? bridgeData.advancedDefaults : null;
 		var capData = data.capabilities && data.capabilities.status === 'ok' ? data.capabilities.data : null;
 		var children = [];
 		var reload = function() { window.location.reload(); };
@@ -323,7 +396,7 @@ return view.extend({
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
 					'type': 'button',
-					'click': function() { openEditor(null, createPorts, reload); }
+					'click': function() { openEditor(null, createPorts, reload, advancedDefaults); }
 				}, _('Add bridge'))
 			])
 		]));
@@ -340,7 +413,7 @@ return view.extend({
 
 		if (bridgeList.length)
 			children.push(E('div', { 'class': 'sm-grid' }, bridgeList.map(function(bridge) {
-				return bridgeCard(bridge, bridgeCandidates(data.devices, data.ports, bridge), reload);
+				return bridgeCard(bridge, bridgeCandidates(data.devices, data.ports, bridge), reload, advancedDefaults);
 			})));
 		else
 			children.push(E('div', { 'class': 'sm-empty' }, [

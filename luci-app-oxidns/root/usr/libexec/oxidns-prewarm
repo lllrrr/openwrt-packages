@@ -31,10 +31,15 @@ case "$PREWARM_RETRIES" in
 esac
 
 ENABLED=1
-PROTOCOL=udp
-SERVER=127.0.0.1
-PORT=5333
-INTERVAL=3000
+# protocol: auto = UDP first then TCP on a fully failed pass; udp/tcp = fixed.
+# server/port: empty means "follow the core's own config.yaml listener".
+PROTOCOL=auto
+SERVER=
+PORT=
+# Keep the prewarm period below the cache's lazy_cache_ttl (1800s in the
+# bundled template) so each pass lands inside the stale window and triggers a
+# background refresh. 3000s left a 1200s cold gap.
+INTERVAL=1200
 WORK_DIR=""
 
 log() {
@@ -58,6 +63,29 @@ detect_listener_port() {
 				print parts[n] + 0
 				exit
 			}
+		}
+	' "$CONFIG_PATH"
+}
+
+# Server address derived from the same DNS listener's `listen:` value.
+# Wildcard binds (":5333", "0.0.0.0:5333", "[::]:5333") map to 127.0.0.1;
+# a bind to a concrete IP is used as-is. Keeping this in sync with
+# detect_listener_port() means one `listen:` line drives both target fields.
+detect_listener_server() {
+	[ -r "$CONFIG_PATH" ] || return 1
+	awk '
+		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
+		/listen:[[:space:]]/ {
+			v = $NF
+			gsub(/"/, "", v)
+			if (t !~ /_server$/) next
+			host = v
+			sub(/:[0-9]+$/, "", host)       # drop the trailing :port
+			gsub(/^\[|\]$/, "", host)        # strip IPv6 brackets
+			if (host == "" || host == "0.0.0.0" || host == "::" || host == "*")
+				host = "127.0.0.1"
+			print host
+			exit
 		}
 	' "$CONFIG_PATH"
 }
@@ -99,28 +127,40 @@ trap cleanup EXIT HUP INT TERM
 
 load_settings() {
 	ENABLED=1
-	PROTOCOL=udp
-	SERVER=127.0.0.1
-	PORT=5333
-	INTERVAL=3000
+	PROTOCOL=auto
+	SERVER=
+	PORT=
+	INTERVAL=1200
 
-	command -v uci >/dev/null 2>&1 || return 0
+	command -v uci >/dev/null 2>&1 || {
+		# Even without uci, follow the listener instead of hardcoded values.
+		[ -n "$SERVER" ] || SERVER="$(detect_listener_server 2>/dev/null || true)"
+		[ -n "$SERVER" ] || SERVER=127.0.0.1
+		[ -n "$PORT" ] || PORT="$(detect_listener_port 2>/dev/null || true)"
+		[ -n "$PORT" ] || PORT=5333
+		return 0
+	}
 	ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
-	PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || printf 'udp')"
-	SERVER="$(uci -q get oxidns.prewarm.server 2>/dev/null || printf '127.0.0.1')"
-	# Empty/unset means "follow the listener"; only an explicit value wins.
+	# Empty protocol/server/port means "follow the config"; only an explicit
+	# value overrides the listener derived from config.yaml.
+	PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || true)"
+	SERVER="$(uci -q get oxidns.prewarm.server 2>/dev/null || true)"
 	PORT="$(uci -q get oxidns.prewarm.port 2>/dev/null || true)"
+	INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '1200')"
+
+	[ -n "$PROTOCOL" ] || PROTOCOL=auto
+	[ -n "$SERVER" ] || SERVER="$(detect_listener_server 2>/dev/null || true)"
+	[ -n "$SERVER" ] || SERVER=127.0.0.1
 	[ -n "$PORT" ] || PORT="$(detect_listener_port 2>/dev/null || true)"
-	[ -n "$PORT" ] || PORT=5335
-	INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '3000')"
+	[ -n "$PORT" ] || PORT=5333
 
 	case "$ENABLED" in
 		0|1) ;;
 		*) ENABLED=1 ;;
 	esac
 	case "$PROTOCOL" in
-		udp|tcp) ;;
-		*) PROTOCOL=udp ;;
+		auto|udp|tcp) ;;
+		*) PROTOCOL=auto ;;
 	esac
 	case "$SERVER" in
 		127.0.0.1) ;;
@@ -141,13 +181,13 @@ load_settings() {
 			fi
 			;;
 	esac
-	[ -n "$PORT" ] || PORT=5335
+	[ -n "$PORT" ] || PORT=5333
 	case "$INTERVAL" in
-		''|*[!0-9]*) INTERVAL=3000 ;;
+		''|*[!0-9]*) INTERVAL=1200 ;;
 		*)
 			# Mirror rpcd prewarm_save: 0 = run once, otherwise 60..86400.
 			if [ "$INTERVAL" -ne 0 ] && [ "$INTERVAL" -lt 60 ]; then
-				INTERVAL=3000
+				INTERVAL=1200
 			elif [ "$INTERVAL" -gt 86400 ]; then
 				INTERVAL=86400
 			fi
@@ -197,7 +237,7 @@ run_query_job() {
 	name="$2"
 	err_file="$3"
 	tcp_flag=""
-	[ "$PROTOCOL" = "tcp" ] && tcp_flag="+tcp"
+	[ "$ACTIVE_PROTOCOL" = "tcp" ] && tcp_flag="+tcp"
 	dig +time="$PREWARM_QUERY_TIMEOUT" +tries="$PREWARM_RETRIES" \
 		@"$SERVER" -p "$PORT" $tcp_flag "$qtype" "$name" \
 		>/dev/null 2>"$err_file"
@@ -217,6 +257,24 @@ run_worker() {
 			: > "$WORK_DIR/results/failed.$job_id"
 		fi
 	done < "$queue_file"
+}
+
+# Run one full batch across all workers and tally the outcome into globals.
+# Split out so `protocol=auto` can retry the identical batch over TCP when UDP
+# answered nothing (some images block loopback UDP but allow TCP).
+run_batch() {
+	rm -f "$WORK_DIR/results/ok."* "$WORK_DIR/results/failed."* "$WORK_DIR"/err.* 2>/dev/null || true
+	worker_idx=1
+	while [ "$worker_idx" -le "$WORKERS" ]; do
+		run_worker "$WORK_DIR/queue.$worker_idx" &
+		worker_idx=$((worker_idx + 1))
+	done
+	wait
+
+	FAILED_COUNT="$(find "$WORK_DIR/results" -type f -name 'failed.*' 2>/dev/null | wc -l | tr -d ' ')"
+	OK_COUNT="$(find "$WORK_DIR/results" -type f -name 'ok.*' 2>/dev/null | wc -l | tr -d ' ')"
+	case "$FAILED_COUNT" in ''|*[!0-9]*) FAILED_COUNT=0 ;; esac
+	case "$OK_COUNT" in ''|*[!0-9]*) OK_COUNT=0 ;; esac
 }
 
 run_pass() {
@@ -241,7 +299,9 @@ run_pass() {
 	if ! build_jobs > "$JOBS_FILE"; then
 		fail "cannot build the prewarm job list" 1
 	fi
-	JOB_COUNT="$(wc -l < "$JOBS_FILE" 2>/dev/null || printf '0')"
+	# GNU/busybox wc may left-pad the count; strip blanks before the numeric
+	# check or a non-empty list is misread as 0 and prewarming silently quits.
+	JOB_COUNT="$(wc -l < "$JOBS_FILE" 2>/dev/null | tr -d '[:space:]')"
 	case "$JOB_COUNT" in
 		''|*[!0-9]*) JOB_COUNT=0 ;;
 	esac
@@ -272,31 +332,33 @@ run_pass() {
 		fail "cannot split the prewarm job list" 1
 	fi
 
-	worker_idx=1
-	while [ "$worker_idx" -le "$WORKERS" ]; do
-		run_worker "$WORK_DIR/queue.$worker_idx" &
-		worker_idx=$((worker_idx + 1))
-	done
-	wait
+	# auto: UDP first. Only when the entire UDP batch answered nothing do we
+	# repeat the identical batch over TCP; a partial success is left alone so
+	# we do not double-hit healthy upstreams.
+	ACTIVE_PROTOCOL="$PROTOCOL"
+	[ "$ACTIVE_PROTOCOL" = "auto" ] && ACTIVE_PROTOCOL=udp
+	run_batch
+	if [ "$PROTOCOL" = "auto" ] && [ "$OK_COUNT" -eq 0 ] && [ "$FAILED_COUNT" -gt 0 ]; then
+		log "UDP answered 0/$JOB_COUNT, retrying the batch over TCP"
+		ACTIVE_PROTOCOL=tcp
+		run_batch
+	fi
 
-	FAILED_COUNT="$(find "$WORK_DIR/results" -type f -name 'failed.*' 2>/dev/null | wc -l | tr -d ' ')"
-	OK_COUNT="$(find "$WORK_DIR/results" -type f -name 'ok.*' 2>/dev/null | wc -l | tr -d ' ')"
-	case "$FAILED_COUNT" in ''|*[!0-9]*) FAILED_COUNT=0 ;; esac
-	case "$OK_COUNT" in ''|*[!0-9]*) OK_COUNT=0 ;; esac
-
-	# Keep diagnostics bounded: at most three distinct first lines.
+	# "answered" is deliberate: dig getting a reply only proves the listener
+	# responded. A hit inside the fresh/stale window may be served from cache
+	# without going upstream, so this is not a count of cache refills.
 	ERROR_SAMPLE="$(for ERR_FILE in "$WORK_DIR"/err.*; do
 		[ -s "$ERR_FILE" ] || continue
 		sed -n '1,2p' "$ERR_FILE"
 	done 2>/dev/null | awk '{ print substr($0, 1, 160) }' | sort -u | sed -n '1,3p' | tr '\n' ';')"
-	log "refreshed $OK_COUNT/$JOB_COUNT queries via $PROTOCOL $SERVER:$PORT (failed=$FAILED_COUNT, tool=$QUERY_TOOL)${ERROR_SAMPLE:+} errors=$ERROR_SAMPLE"
+	log "answered $OK_COUNT/$JOB_COUNT queries via $ACTIVE_PROTOCOL $SERVER:$PORT (failed=$FAILED_COUNT, tool=$QUERY_TOOL)${ERROR_SAMPLE:+} errors=$ERROR_SAMPLE"
 	rm -rf "$WORK_DIR" 2>/dev/null || true
 	WORK_DIR=""
 	# A pass that answered nothing must not look like success: the UI showed
 	# "prewarm ok" while every query went to a closed port.
 	if [ "$OK_COUNT" -eq 0 ] && [ "$FAILED_COUNT" -gt 0 ]; then
 		printf 'prewarm_failed: 0/%s queries answered on %s %s:%s%s\n' \
-			"$JOB_COUNT" "$PROTOCOL" "$SERVER" "$PORT" \
+			"$JOB_COUNT" "$ACTIVE_PROTOCOL" "$SERVER" "$PORT" \
 			"${ERROR_SAMPLE:+ (errors=$ERROR_SAMPLE)}" >&2
 		return 1
 	fi

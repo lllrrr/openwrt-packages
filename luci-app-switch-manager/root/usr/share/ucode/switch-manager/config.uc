@@ -32,6 +32,29 @@ const MAX_VLANS = 128;
 const MAX_MEMBERS_LENGTH = 32768;
 const MAX_ISOLATION_PORTS = 32;
 
+// Bridge options handled by netifd for years, so they are available on every
+// supported OpenWrt release. Values are stored in the unit netifd expects:
+// seconds for the STP timers and the MAC ageing time, an integer count for the
+// IGMP robustness, and 1/100 s for the IGMP query interval. The bounds match
+// the kernel checks (bridge/br_stp.c and br_multicast.c).
+const ADVANCED_OPTIONS = [
+	{ key: 'priority', fallback: 32768, min: 0, max: 65535 },
+	{ key: 'forward_delay', fallback: 8, min: 2, max: 30 },
+	{ key: 'hello_time', fallback: 1, min: 1, max: 10 },
+	{ key: 'max_age', fallback: 10, min: 6, max: 40 },
+	{ key: 'ageing_time', fallback: 300, min: 0, max: 86400 },
+	{ key: 'robustness', fallback: 2, min: 1, max: 10 },
+	{ key: 'query_interval', fallback: 12500, min: 100, max: 8640000 }
+];
+
+// Backups live in one fixed directory and are named by this module only, so a
+// request can never name a path. The automatic snapshot is the rollback
+// source; manual snapshots are kept newest-first up to MAX_MANUAL_BACKUPS.
+const BACKUP_RE = /^network\.(backup|manual-[0-9]+)$/;
+const MANUAL_BACKUP_RE = /^network\.manual-[0-9]+$/;
+const MAX_MANUAL_BACKUPS = 10;
+const MAX_BACKUP_SIZE = 1048576;
+
 function write_file(path, text, mode) {
 	if (fs.writefile(path, text) == null)
 		return false;
@@ -193,6 +216,64 @@ function port_entry(port) {
 	return null;
 }
 
+function advanced_number(value) {
+	if (type(value) == 'int')
+		return value;
+
+	if (type(value) == 'double') {
+		let number = int(value);
+
+		if (number == value)
+			return number;
+	}
+
+	return null;
+}
+
+// Build the advanced option diff. A null entry means "leave the UCI option
+// alone", so an untouched edit form does not rewrite the bridge section.
+// Values equal to the effective current value are dropped for the same reason.
+// The current values come from bridges.find(), which reads the running bridge
+// and falls back to UCI for bridges that are not up. On create there is no
+// current value: every supplied value is written explicitly so the resulting
+// bridge matches the values the user saw in the form instead of a driver
+// default that may differ.
+function plan_advanced(request, current) {
+	let raw = request?.advanced;
+
+	if (raw == null)
+		return { values: null };
+
+	if (type(raw) != 'object')
+		return { error: [ 'bridge.invalid_option', 'Advanced bridge options must be an object' ] };
+
+	let values = {};
+
+	for (let item in ADVANCED_OPTIONS) {
+		let supplied = raw[item.key];
+
+		if (supplied == null) {
+			values[item.key] = null;
+			continue;
+		}
+
+		let value = advanced_number(supplied);
+
+		if (value == null || value < item.min || value > item.max)
+			return { error: [ 'bridge.invalid_option', 'Advanced bridge option is out of range',
+				{ option: item.key, min: item.min, max: item.max } ] };
+
+		let now = current != null ? advanced_number(current[item.key]) : null;
+
+		if (now == null)
+			now = item.fallback;
+
+		values[item.key] = (current != null && value == now) ? null : value;
+	}
+
+	return { values: values };
+}
+
 function plan_bridge(request) {
 	let action = request?.action;
 	let name = request?.name;
@@ -228,7 +309,7 @@ function plan_bridge(request) {
 
 		return { plan: { action: action, name: name, ports: [], members: members,
 			remove_isolate: members, vlan_filtering: false,
-			stp: false, igmp_snooping: false } };
+			stp: false, igmp_snooping: false, advanced: null } };
 	}
 
 	let ports = request?.ports;
@@ -280,6 +361,11 @@ function plan_bridge(request) {
 			if (seen[port] !== true)
 				push(removed, port);
 
+	let advanced = plan_advanced(request, action == 'bridge.update' ? runtime?.advanced : null);
+
+	if (advanced.error != null)
+		return { error: advanced.error };
+
 	return {
 		plan: {
 			action: action,
@@ -288,7 +374,8 @@ function plan_bridge(request) {
 			remove_isolate: removed,
 			vlan_filtering: request?.vlan_filtering === true,
 			stp: request?.stp === true,
-			igmp_snooping: request?.igmp_snooping === true
+			igmp_snooping: request?.igmp_snooping === true,
+			advanced: advanced.values
 		}
 	};
 }
@@ -326,6 +413,48 @@ function plan_port(request) {
 			device: name,
 			enabled: request.enabled,
 			current: admin_up(name),
+			management: bridges.carries_management(name)
+		}
+	};
+}
+
+// EEE is a netifd device option rather than a PHY register write: netifd asks
+// the driver to change the Energy-Efficient Ethernet state of the port. The
+// control is only offered when ethtool observed actual EEE support, so a port
+// whose driver has no EEE can never receive the option through the API.
+function plan_eee(request) {
+	if (request?.action != 'port.eee')
+		return { error: [ 'config.invalid_action', 'Unknown configuration action' ] };
+
+	let name = request?.device;
+
+	if (!util.ifname_valid(name))
+		return { error: [ 'port.invalid', 'Invalid interface name', { port: name } ] };
+
+	if (type(request?.enabled) != 'bool')
+		return { error: [ 'port.invalid_state', 'The port state must be a boolean' ] };
+
+	let listed = false;
+
+	for (let port in providers.listPorts())
+		if (port.name == name)
+			listed = true;
+
+	if (!listed)
+		return { error: [ 'port.not_found', 'Port not found', { port: name } ] };
+
+	let eee = providers.portDetails(name)?.eee;
+
+	if (eee?.supported !== true)
+		return { error: [ 'port.eee_unsupported', 'Energy-efficient Ethernet is not supported on this port',
+			{ port: name } ] };
+
+	return {
+		plan: {
+			action: 'port.eee',
+			device: name,
+			enabled: request.enabled,
+			current: eee.enabled,
 			management: bridges.carries_management(name)
 		}
 	};
@@ -668,6 +797,24 @@ function apply_plan(plan) {
 		return cursor.commit('network');
 	}
 
+	if (plan.action == 'port.eee') {
+		let sid = null;
+
+		cursor.foreach('network', 'device', function(s) {
+			if (s.name == plan.device && (s.type == null || s.type == ''))
+				sid = s['.name'];
+		});
+
+		if (sid == null) {
+			sid = cursor.add('network', 'device');
+			cursor.set('network', sid, 'name', plan.device);
+		}
+
+		cursor.set('network', sid, 'eee', plan.enabled ? '1' : '0');
+
+		return cursor.commit('network');
+	}
+
 	if (plan.action == 'bridge.delete') {
 		for (let sid in bridge_vlan_sections(plan.name))
 			cursor.delete('network', sid);
@@ -715,6 +862,14 @@ function apply_plan(plan) {
 	else
 		cursor.delete('network', sid, 'igmp_snooping');
 
+	if (plan.advanced != null)
+		for (let item in ADVANCED_OPTIONS) {
+			let value = plan.advanced[item.key];
+
+			if (value != null)
+				cursor.set('network', sid, item.key, sprintf('%d', value));
+		}
+
 	ensure_managed_interface(cursor, plan.name);
 	clear_isolate(cursor, plan.remove_isolate, plan.name);
 
@@ -758,6 +913,65 @@ function reload_network() {
 	}
 }
 
+function backup_entry(name) {
+	let st = fs.lstat(`${BACKUP_DIR}/${name}`);
+
+	if (st == null || st.type != 'file')
+		return null;
+
+	return {
+		name: name,
+		size: st.size,
+		timestamp: int(st.mtime),
+		automatic: name == 'network.backup'
+	};
+}
+
+export function list_backups() {
+	let out = [];
+	let names = fs.lsdir(BACKUP_DIR);
+
+	if (type(names) != 'array')
+		names = [];
+
+	for (let name in names) {
+		if (type(name) != 'string' || !match(name, BACKUP_RE))
+			continue;
+
+		let entry = backup_entry(name);
+
+		if (entry != null)
+			push(out, entry);
+	}
+
+	sort(out, function(a, b) { return b.timestamp - a.timestamp; });
+
+	return { backups: out, retention: MAX_MANUAL_BACKUPS };
+};
+
+// Keep the newest manual snapshots. The automatic rollback snapshot is never
+// pruned here: it is replaced only by the next configuration change.
+function prune_manual() {
+	let names = fs.lsdir(BACKUP_DIR);
+
+	if (type(names) != 'array')
+		return;
+
+	let manual = [];
+
+	for (let name in names)
+		if (type(name) == 'string' && match(name, MANUAL_BACKUP_RE))
+			push(manual, name);
+
+	if (length(manual) <= MAX_MANUAL_BACKUPS)
+		return;
+
+	sort(manual);
+
+	while (length(manual) > MAX_MANUAL_BACKUPS)
+		fs.unlink(`${BACKUP_DIR}/${shift(manual)}`);
+}
+
 export function backup_manual() {
 	if (!mkdir(BACKUP_DIR))
 		return { ok: false, code: 'config.backup_failed', message: 'Unable to create the backup directory' };
@@ -767,21 +981,321 @@ export function backup_manual() {
 	if (text == null)
 		return { ok: false, code: 'config.backup_failed', message: 'Unable to read the network configuration' };
 
-	let path = `${BACKUP_DIR}/network.manual-${int(clock()[0])}`;
+	let name = `network.manual-${int(clock()[0])}`;
 
-	if (!write_file(path, text, 384))
+	if (!write_file(`${BACKUP_DIR}/${name}`, text, 384))
 		return { ok: false, code: 'config.backup_failed', message: 'Unable to write the backup' };
 
-	return { ok: true, path: path, size: length(text), timestamp: int(clock()[0]) };
+	prune_manual();
+
+	return { ok: true, name: name, size: length(text), timestamp: int(clock()[0]) };
 };
+
+// ---------------------------------------------------------------------
+// Change preview. validate() returns a list of the UCI options the plan
+// would add, change or remove, so the dialog can show the diff before the
+// user applies anything. The list is descriptive only: apply_plan() remains
+// the single writer.
+
+function change(section, option, from, to) {
+	return { section: section, option: option, from: from, to: to };
+}
+
+function join_list(list) {
+	let out = '';
+
+	for (let item in list)
+		out += (out == '' ? '' : ' ') + item;
+
+	return out;
+}
+
+function ports_list(value) {
+	let out = [];
+
+	if (type(value) == 'array') {
+		for (let item in value)
+			if (type(item) == 'string' && length(item) > 0)
+				push(out, item);
+	}
+	else if (type(value) == 'string') {
+		for (let item in split(trim(value), ' '))
+			if (length(item) > 0)
+				push(out, item);
+	}
+
+	sort(out);
+
+	return out;
+}
+
+function ports_text(value) {
+	return join_list(ports_list(value));
+}
+
+function option_text(section, option) {
+	let value = section != null ? section[option] : null;
+
+	if (value == null)
+		return null;
+
+	if (type(value) == 'array')
+		return join_list(value);
+
+	return sprintf('%s', value);
+}
+
+function plain_device(name) {
+	let found = null;
+
+	uci.cursor().foreach('network', 'device', function(section) {
+		if (section['.type'] == 'device' && (section.type == null || section.type == '') &&
+		    section.name == name)
+			found = section;
+	});
+
+	return found;
+}
+
+function push_option(out, label, section, option, desired) {
+	let from = option_text(section, option);
+
+	if (from == desired)
+		return;
+
+	push(out, change(label, option, from, desired));
+}
+
+function flag_value(on) {
+	return on ? '1' : null;
+}
+
+function has_other_options(section) {
+	for (let key in section ?? {})
+		if (key != '.name' && key != '.type' && key != '.anonymous' &&
+		    key != '.index' && key != 'name' && key != 'enabled')
+			return true;
+
+	return false;
+}
+
+function changes_bridge(plan) {
+	let out = [];
+	let label = `config device '${plan.name}'`;
+	let section = find_device(plan.name);
+
+	if (plan.action == 'bridge.delete') {
+		push(out, change(label, 'delete', 'present', null));
+
+		for (let sid in bridge_vlan_sections(plan.name))
+			push(out, change(`config bridge-vlan '${sid}'`, 'delete', 'present', null));
+
+		for (let sid in managed_interfaces(plan.name))
+			push(out, change(`config interface '${sid}'`, 'delete', 'present', null));
+
+		for (let port in plan.members ?? []) {
+			let device = plain_device(port);
+			let owned_elsewhere = false;
+
+			for (let bridge in bridges.list())
+				if (bridge.name != plan.name && util.has(bridge.ports, port))
+					owned_elsewhere = true;
+
+			if (!owned_elsewhere && option_text(device, 'isolate') != null)
+				push(out, change(`config device '${port}'`, 'isolate',
+					option_text(device, 'isolate'), null));
+		}
+
+		return out;
+	}
+
+	if (plan.action == 'bridge.create') {
+		push(out, change(label, 'create', null, 'bridge'));
+		push(out, change(label, 'ports', null, join_list(plan.ports)));
+	}
+	else if (section != null) {
+		let from_ports = ports_text(section.ports);
+		let to_ports = ports_text(plan.ports);
+
+		if (from_ports != to_ports)
+			push(out, change(label, 'ports',
+				option_text(section, 'ports'), join_list(plan.ports)));
+	}
+
+	push_option(out, label, section, 'vlan_filtering', flag_value(plan.vlan_filtering));
+	push_option(out, label, section, 'stp', flag_value(plan.stp));
+	push_option(out, label, section, 'igmp_snooping', flag_value(plan.igmp_snooping));
+
+	// The effective value can come from the running bridge when the UCI option
+	// was never written, so show that value instead of "none" in the preview.
+	let current = plan.advanced != null ? bridges.find(plan.name) : null;
+	let effective = current?.advanced ?? {};
+
+	if (plan.advanced != null)
+		for (let item in ADVANCED_OPTIONS) {
+			let value = plan.advanced[item.key];
+
+			if (value == null)
+				continue;
+
+			let from = option_text(section, item.key);
+
+			if (from == null && effective[item.key] != null)
+				from = sprintf('%d', effective[item.key]);
+
+			push(out, change(label, item.key, from, sprintf('%d', value)));
+		}
+
+	if (length(managed_interfaces(plan.name)) == 0)
+		push(out, change(`config interface (auto for ${plan.name})`, 'create', null,
+			'proto=none, sm_managed=1'));
+
+	return out;
+}
+
+function current_vlans(device) {
+	let out = {};
+
+	uci.cursor().foreach('network', 'bridge-vlan', function(section) {
+		if (section.device != device)
+			return;
+
+		out[sprintf('%d', int(section.vlan))] = section.ports;
+	});
+
+	return out;
+}
+
+function planned_vlans(plan) {
+	let out = {};
+
+	for (let entry in plan.vlans) {
+		let ports = [];
+
+		for (let member in entry.ports) {
+			if (member.tagged)
+				push(ports, `${member.name}:t`);
+			else if (member.pvid)
+				push(ports, `${member.name}:u*`);
+			else
+				push(ports, `${member.name}:u`);
+		}
+
+		out[sprintf('%d', entry.vlan)] = ports;
+	}
+
+	return out;
+}
+
+function changes_vlan(plan) {
+	let out = [];
+	let current = current_vlans(plan.device);
+	let wanted = planned_vlans(plan);
+	let seen = {};
+
+	for (let id in current) {
+		seen[id] = true;
+
+		if (wanted[id] == null)
+			push(out, change(`config bridge-vlan '${plan.device}/${id}'`, 'delete',
+				ports_text(current[id]), null));
+		else if (ports_text(current[id]) != ports_text(wanted[id]))
+			push(out, change(`config bridge-vlan '${plan.device}/${id}'`, 'ports',
+				option_text({ ports: current[id] }, 'ports'),
+				join_list(wanted[id])));
+	}
+
+	for (let id in wanted)
+		if (seen[id] !== true && current[id] == null)
+			push(out, change(`config bridge-vlan '${plan.device}/${id}'`, 'create',
+				null, join_list(wanted[id])));
+
+	let section = find_device(plan.device);
+
+	push_option(out, `config device '${plan.device}'`, section, 'vlan_filtering',
+		flag_value(length(plan.vlans) > 0));
+
+	return out;
+}
+
+function changes_isolation(plan) {
+	let out = [];
+
+	for (let member in plan.ports) {
+		let section = plain_device(member.name);
+		let label = `config device '${member.name}'`;
+
+		if (section == null) {
+			if (!member.isolated)
+				continue;
+
+			push(out, change(label, 'create', null, 'device'));
+			push(out, change(label, 'isolate', null, '1'));
+			continue;
+		}
+
+		push_option(out, label, section, 'isolate', flag_value(member.isolated));
+	}
+
+	return out;
+}
+
+function changes_port(plan) {
+	let out = [];
+	let section = plain_device(plan.device);
+	let label = `config device '${plan.device}'`;
+
+	if (!plan.enabled) {
+		push_option(out, label, section, 'enabled', '0');
+		return out;
+	}
+
+	if (section == null || option_text(section, 'enabled') == null)
+		return out;
+
+	if (!has_other_options(section))
+		push(out, change(label, 'delete', 'present', null));
+	else
+		push(out, change(label, 'enabled', option_text(section, 'enabled'), null));
+
+	return out;
+}
+
+function changes_eee(plan) {
+	let out = [];
+	let section = plain_device(plan.device);
+	let label = `config device '${plan.device}'`;
+
+	push_option(out, label, section, 'eee', plan.enabled ? '1' : '0');
+
+	return out;
+}
+
+function preview_plan(plan) {
+	if (plan.action == 'vlan.sync')
+		return changes_vlan(plan);
+
+	if (plan.action == 'isolation.sync')
+		return changes_isolation(plan);
+
+	if (plan.action == 'port.state')
+		return changes_port(plan);
+
+	if (plan.action == 'port.eee')
+		return changes_eee(plan);
+
+	return changes_bridge(plan);
+}
 
 export function validate(request) {
 	let action = request?.action;
 	let is_vlan = type(action) == 'string' && match(action, /^vlan\./) != null;
 	let is_isolation = action == 'isolation.sync';
 	let is_port = action == 'port.state';
+	let is_eee = action == 'port.eee';
 	let result = is_vlan ? plan_vlan(request)
 		: is_isolation ? plan_isolation(request)
+		: is_eee ? plan_eee(request)
 		: is_port ? plan_port(request)
 		: plan_bridge(request);
 
@@ -793,10 +1307,11 @@ export function validate(request) {
 
 	// VLAN changes on the bridge that carries a management address can cut the
 	// current session. They are allowed because the rollback timer protects
-	// them, but the caller is told before applying.
+	// them, but the caller is told before applying. An EEE change also
+	// renegotiates the link, so it is treated the same way.
 	if (result.plan.management === true) {
-		if (is_port) {
-			if (result.plan.enabled === false) {
+		if (is_port || is_eee) {
+			if (is_eee || result.plan.enabled === false) {
 				push(warnings, 'management_interface');
 				disruptive = true;
 			}
@@ -817,11 +1332,34 @@ export function validate(request) {
 	return {
 		ok: true,
 		plan: result.plan,
+		changes: preview_plan(result.plan),
 		disruptive: disruptive,
 		warnings: warnings,
 		sqm: { affected: length(sqm_targets) > 0, interfaces: sqm_targets }
 	};
 };
+
+// ucode's sleep() is not a blocking wait on this platform, so the delay is
+// done by the shell: it sleeps for the full rollback window and only then
+// runs the watchdog, which restores the file unless the change was confirmed
+// in the meantime. The token ties the watchdog to this exact change so a
+// stale watchdog cannot roll back a newer one.
+function start_watchdog(token, seconds) {
+	let command = sprintf("setsid sh -c 'sleep %d; exec /usr/bin/ucode %s %s' >/dev/null 2>&1 &",
+		seconds, ROLLBACK_SCRIPT, token);
+
+	try {
+		let p = fs.popen(command, 'r');
+
+		if (p)
+			p.close();
+
+		return true;
+	}
+	catch (e) {
+		return false;
+	}
+}
 
 function apply_locked(request, timeout) {
 	let check = validate(request);
@@ -874,16 +1412,7 @@ function apply_locked(request, timeout) {
 	// runs the watchdog, which restores the file unless the change was
 	// confirmed in the meantime. The token ties the watchdog to this exact
 	// change so a stale watchdog cannot roll back a newer one.
-	let command = sprintf("setsid sh -c 'sleep %d; exec /usr/bin/ucode %s %s' >/dev/null 2>&1 &",
-		seconds, ROLLBACK_SCRIPT, token);
-
-	try {
-		let p = fs.popen(command, 'r');
-
-		if (p)
-			p.close();
-	}
-	catch (e) {
+	if (!start_watchdog(token, seconds)) {
 		restore_network();
 		reload_network();
 		return { ok: false, code: 'config.timer_failed', message: 'Unable to start the rollback timer' };
@@ -981,6 +1510,110 @@ export function rollback(token) {
 
 	try {
 		result = rollback_locked(token);
+	}
+	catch (e) {
+		util.lock_release();
+		die(e);
+	}
+
+	util.lock_release();
+
+	return result;
+};
+
+// Restore a snapshot listed by list_backups(). The snapshot replaces the whole
+// /etc/config/network file, so the pre-restore file is saved first and the
+// same server-side rollback timer protects the restore. The name is always a
+// bare filename that matched BACKUP_RE; no path is accepted.
+function restore_backup_locked(name, timeout) {
+	if (type(name) != 'string' || !match(name, BACKUP_RE))
+		return { ok: false, code: 'config.invalid_backup', message: 'Invalid backup name' };
+
+	let path = `${BACKUP_DIR}/${name}`;
+	let st = fs.lstat(path);
+
+	if (st == null || st.type != 'file' || st.size > MAX_BACKUP_SIZE)
+		return { ok: false, code: 'config.backup_missing', message: 'The backup was not found' };
+
+	let text = fs.readfile(path);
+
+	if (text == null || length(text) > MAX_BACKUP_SIZE)
+		return { ok: false, code: 'config.backup_invalid', message: 'The backup is not a UCI configuration' };
+
+	// A backup must parse as UCI. Checking for at least one section header
+	// rejects an empty or truncated file before it can replace the network
+	// configuration; the rollback timer still protects a bad section set.
+	let uci_like = false;
+
+	for (let line in split(text, '\n')) {
+		let clean = trim(line);
+
+		if (match(clean, /^(config|package)[ \t]/)) {
+			uci_like = true;
+			break;
+		}
+	}
+
+	if (!uci_like)
+		return { ok: false, code: 'config.backup_invalid', message: 'The backup is not a UCI configuration' };
+
+	if (pending() != null)
+		return { ok: false, code: 'config.busy', message: 'A configuration change is already pending' };
+
+	let token = new_token();
+
+	if (!backup_network())
+		return { ok: false, code: 'config.backup_failed', message: 'Unable to create a configuration backup' };
+
+	if (!write_file(NETWORK_FILE, text, 384)) {
+		restore_network();
+		return { ok: false, code: 'config.restore_failed', message: 'Unable to restore the backup' };
+	}
+
+	let seconds = type(timeout) == 'int' ? timeout : 120;
+
+	if (seconds < 30)
+		seconds = 30;
+
+	if (seconds > 300)
+		seconds = 300;
+
+	let state = {
+		token: token,
+		created: int(clock()[0]),
+		expires: int(clock()[0]) + seconds,
+		confirmed: false,
+		rolled_back: false,
+		backup: BACKUP_FILE,
+		action: 'config.restore',
+		name: name
+	};
+
+	if (!write_state(state)) {
+		restore_network();
+		reload_network();
+		return { ok: false, code: 'config.state_failed', message: 'Unable to write the rollback state' };
+	}
+
+	if (!start_watchdog(token, seconds)) {
+		restore_network();
+		reload_network();
+		return { ok: false, code: 'config.timer_failed', message: 'Unable to start the rollback timer' };
+	}
+
+	reload_network();
+
+	return { ok: true, token: token, expires: seconds, backup: BACKUP_FILE, name: name };
+};
+
+export function restore_backup(name, timeout) {
+	if (!util.lock_acquire())
+		return { ok: false, code: 'config.busy', message: 'Another configuration change is in progress' };
+
+	let result;
+
+	try {
+		result = restore_backup_locked(name, timeout);
 	}
 	catch (e) {
 		util.lock_release();

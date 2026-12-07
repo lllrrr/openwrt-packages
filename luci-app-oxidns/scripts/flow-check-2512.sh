@@ -215,6 +215,13 @@ has "$PS" '"ok":true' && ok "prewarm_save accepted the settings" || bad "prewarm
 [ "$(uci -q get oxidns.prewarm.port)" = "5334" ] && ok "prewarm settings landed in uci (port 5334)" || bad "prewarm port not persisted: $(uci -q get oxidns.prewarm.port)"
 PR2="$(call prewarm_read)"
 has "$PR2" '"port":"5334"' && ok "prewarm_read reflects the saved port" || bad "prewarm_read did not reflect the saved port"
+# port=0 means "follow the core config": the option is deleted and the read
+# resolves to the detected listener port instead of the old pinned 5334.
+PS2="$(printf '{"enabled":true,"protocol":"auto","server":"","port":0,"interval":"1200"}' | "$RPC" call prewarm_save)"
+PR3="$(call prewarm_read)"
+[ -z "$(uci -q get oxidns.prewarm.port)" ] && ok "port=0 clears the pinned port (follow config)" || bad "port=0 did not clear uci port: $(uci -q get oxidns.prewarm.port)"
+has "$PR3" '"protocol":"auto"' && ok "protocol auto persisted" || bad "protocol auto not reflected"
+has "$PR3" '"port_manual":false' && ok "port_manual false after auto" || bad "port_manual still true after auto"
 RUN="$(call prewarm_run)"
 echo "$RUN" | cut -c1-300
 if has "$RUN" '"ok":true'; then

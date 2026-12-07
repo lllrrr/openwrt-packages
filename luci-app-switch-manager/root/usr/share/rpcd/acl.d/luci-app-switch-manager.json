@@ -13,7 +13,8 @@
 					"getBridges",
 					"getVlans",
 					"getIsolation",
-					"getStatistics"
+					"getStatistics",
+					"getBackups"
 				]
 			}
 		},
@@ -22,6 +23,7 @@
 				"switch-manager": [
 					"validateConfig",
 					"backupConfig",
+					"restoreBackup",
 					"applyConfig",
 					"confirmConfig",
 					"rollbackConfig"

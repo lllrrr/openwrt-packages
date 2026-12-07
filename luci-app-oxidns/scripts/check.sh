@@ -1005,7 +1005,7 @@ test -x root/usr/libexec/oxidns-prewarm
 sh -n root/usr/libexec/oxidns-prewarm
 # BusyBox xargs has no -P; the prewarmer must use shell background jobs.
 # `xargs -P ... || true` used to fail silently on stock OpenWrt and warm zero
-# domains while still logging "refreshed N queries".
+# domains while still logging "answered N queries".
 if grep -q 'xargs .*-P' root/usr/libexec/oxidns-prewarm; then
 	echo "prewarmer must not use xargs -P (unavailable in BusyBox)" >&2
 	exit 1
@@ -1026,6 +1026,28 @@ if grep -q 'nslookup' root/usr/libexec/rpcd/luci.oxidns; then
 	exit 1
 fi
 grep -q 'require_commands mktemp awk sort wc find logger dig' root/usr/libexec/rpcd/luci.oxidns
+# [prewarm auto-target guards] protocol/server/port must follow config.yaml by
+# default, protocol=auto retries over TCP only after a fully failed UDP batch,
+# and the log says "answered" (a dig reply is not necessarily a cache refill).
+grep -q 'PROTOCOL=auto' root/usr/libexec/oxidns-prewarm
+grep -q 'ACTIVE_PROTOCOL=tcp' root/usr/libexec/oxidns-prewarm
+grep -q 'detect_listener_server' root/usr/libexec/oxidns-prewarm
+grep -q 'detect_listener_server' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'detect_lazy_cache_ttl' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'answered \$OK_COUNT/\$JOB_COUNT' root/usr/libexec/oxidns-prewarm
+if grep -q 'refreshed \$OK_COUNT' root/usr/libexec/oxidns-prewarm; then
+	echo "prewarm must not claim 'refreshed' — a dig reply may be a cache hit" >&2
+	exit 1
+fi
+# The default period must stay below the bundled cache lazy_cache_ttl (1800s),
+# otherwise entries expire before the next pass and leave a cold gap.
+grep -q "option interval '1200'" root/etc/config/oxidns
+grep -q 'INTERVAL=1200' root/usr/libexec/oxidns-prewarm
+grep -q 'PREWARM_INTERVAL=1200' root/usr/libexec/rpcd/luci.oxidns
+# An empty/0 protocol/server/port means "follow config": the backend deletes
+# the option so later config.yaml changes are picked up automatically.
+grep -q 'uci -q delete oxidns.prewarm.port' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'CLEAR_PORT=1' root/usr/libexec/rpcd/luci.oxidns
 # [regression guards] Three defects that only showed up on a real device.
 # 1) version_sort() compared in the wrong direction, so `version_sort | tail -n 1`
 #    picked the OLDEST rules tag whenever `sort -V` was unavailable (busybox).

@@ -22,9 +22,9 @@ var PREWARM_RUN_RPC = { object: 'luci.oxidns', method: 'prewarm_run' };
 
 var BACKEND_ERRORS = {
 	invalid_prewarm_settings: _('The prewarm port or interval is invalid.'),
-	invalid_prewarm_protocol: _('The prewarm protocol must be UDP or TCP.'),
+	invalid_prewarm_protocol: _('The prewarm protocol must be auto, UDP or TCP.'),
 	invalid_prewarm_server: _('Select a loopback or LAN address of this device.'),
-	invalid_prewarm_port: _('The prewarm port must be between 1 and 65535.'),
+	invalid_prewarm_port: _('The prewarm port must be 0 (follow config) or between 1 and 65535.'),
 	invalid_prewarm_interval: _('The prewarm interval must be 0 (once) or between 60 and 86400 seconds.'),
 	prewarm_list_too_large: _('The prewarm list is too large.'),
 	prewarm_list_too_long: _('The prewarm list has too many lines.'),
@@ -67,8 +67,8 @@ function select(id, options, value) {
 		}));
 }
 
-function textInput(id, value, describedBy) {
-	var attrs = {
+function textInput(id, value, describedBy, attrs) {
+	var a = {
 		'id': id,
 		'class': 'cbi-input-text',
 		'type': 'text',
@@ -76,9 +76,11 @@ function textInput(id, value, describedBy) {
 		'value': value || ''
 	};
 	if (describedBy)
-		attrs['aria-describedby'] = describedBy;
-
-	return E('input', attrs);
+		a['aria-describedby'] = describedBy;
+	if (attrs)
+		for (var k in attrs)
+			a[k] = attrs[k];
+	return E('input', a);
 }
 
 function listTextarea(content) {
@@ -162,13 +164,14 @@ function numericField(id, fallback, min, max) {
 }
 
 function savePrewarm() {
-	/* RPC list 声明 enabled 为 boolean、port / interval 为 number，必须传对应类型 */
+	/* RPC 声明 enabled 为 boolean、port / interval 为 number，必须传对应类型。
+	 * port=0 表示跟随 config.yaml；protocol=auto、server='' 同理。 */
 	var enabled = checked('oxidns-prewarm-enabled');
-	var port = numericField('oxidns-prewarm-port', 5335, 1, 65535);
+	var port = numericField('oxidns-prewarm-port', 0, 0, 65535);
 	if (port === null)
 		return Promise.resolve();
 
-	var interval = numericField('oxidns-prewarm-interval', 3000, 0, 86400);
+	var interval = numericField('oxidns-prewarm-interval', 1200, 0, 86400);
 	if (interval === null)
 		return Promise.resolve();
 	/* The backend accepts 0 (once) or 60..86400. Reject 1..59 here so the
@@ -182,8 +185,8 @@ function savePrewarm() {
 
 	return Promise.resolve(callPrewarmSave(
 		enabled,
-		field('oxidns-prewarm-protocol') || 'udp',
-		field('oxidns-prewarm-server') || '127.0.0.1',
+		field('oxidns-prewarm-protocol') || 'auto',
+		field('oxidns-prewarm-server') || '',
 		port,
 		interval,
 		field('oxidns-prewarm-content')
@@ -216,6 +219,25 @@ function runPrewarm() {
 	});
 }
 
+function protocolLabel(protocol) {
+	switch (protocol) {
+		case 'udp': return 'UDP';
+		case 'tcp': return 'TCP';
+		default: return _('Auto (UDP first, TCP if no answer)');
+	}
+}
+
+function intervalWarning(interval, lazyTtl) {
+	var ttl = parseInt(lazyTtl, 10);
+	if (isNaN(ttl) || ttl <= 0)
+		return _('No cache stale window was detected in config.yaml; keep the interval short.');
+	if (interval === 0)
+		return _('0 = run once at service start; the cache will then decay with no further warming.');
+	if (interval >= ttl)
+		return _('The interval (%s s) is at least the cache stale window (%s s). Entries expire before the next pass, leaving a cold gap.').format(interval, ttl);
+	return _('The interval (%s s) is below the cache stale window (%s s), so each pass refreshes inside the window.').format(interval, ttl);
+}
+
 return baseclass.extend({
 	load: function() {
 		return Promise.resolve(callPrewarmRead()).catch(function(err) {
@@ -227,26 +249,38 @@ return baseclass.extend({
 	render: function(settings) {
 		settings = settings || {};
 
-		// Build the server choices from what this device actually is. The old
-		// list hardcoded 192.168.1.1, which resolves to nothing (or to another
-		// machine) on any LAN that is not 192.168.1.0/24. The backend reports
-		// its own LAN address in `lan_address`; when it cannot determine one
-		// the option is simply absent. A value already stored in uci is kept
-		// in the list so an existing setting is never silently rewritten.
-		var currentServer = settings.server || '127.0.0.1';
+		var protocol = settings.protocol || 'auto';
+		var protocolManual = settings.protocol_manual === true;
+		var serverManual = settings.server_manual === true;
+		var portManual = settings.port_manual === true;
+		var resolvedServer = settings.server || settings.listener_server || '127.0.0.1';
+		var resolvedPort = settings.port || settings.listener_port || '5333';
 		var lanAddress = settings.lan_address || '';
-		var serverOptions = [
-			[ '127.0.0.1', _('127.0.0.1 (local listener)') ]
-		];
+		var lazyTtl = settings.lazy_cache_ttl || '';
+		var interval = parseInt(settings.interval, 10);
+		if (isNaN(interval))
+			interval = 1200;
+
+		// Advanced target fields: empty / auto means "follow config.yaml".
+		// Show the resolved value in the label so the operator knows what auto
+		// currently resolves to, without writing it into UCI.
+		var serverValue = serverManual ? resolvedServer : '';
+		var serverOptions = [ [ '', _('Follow config (%s)').format(resolvedServer) ] ];
+		serverOptions.push([ '127.0.0.1', _('127.0.0.1 (local listener)') ]);
 		if (lanAddress && lanAddress !== '127.0.0.1')
 			serverOptions.push([ lanAddress, '%s (%s)'.format(lanAddress, _('LAN address')) ]);
-		if (currentServer !== '127.0.0.1' && currentServer !== lanAddress)
-			serverOptions.push([ currentServer, currentServer ]);
+		if (serverManual && resolvedServer !== '127.0.0.1' && resolvedServer !== lanAddress)
+			serverOptions.push([ resolvedServer, resolvedServer ]);
+
+		var portValue = portManual ? resolvedPort : 0;
+		var portDescription = settings.port_mismatch
+			? _('This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect.').format(settings.listener_port)
+			: _('0 = follow the OxiDNS listener in config.yaml (currently %s).').format(settings.listener_port);
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Prewarm')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Keep popular domains resolved so the first visit is fast. A and AAAA records are queried through the selected OxiDNS listener.')),
+				_('Keep popular domains resolved so the first visit is fast. A and AAAA records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'table cbi-section-table' }, [
 					row(_('Enable prewarming'), E('div', {}, [
@@ -261,30 +295,49 @@ return baseclass.extend({
 						description('oxidns-prewarm-content-description',
 							_('One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately.'))
 					])),
-					row(_('Protocol'), select('oxidns-prewarm-protocol', [
-						[ 'udp', _('UDP') ],
-						[ 'tcp', _('TCP') ]
-					], settings.protocol || 'udp')),
-					row(_('Server IP'), E('div', {}, [
-						select('oxidns-prewarm-server', serverOptions, currentServer),
-						description('oxidns-prewarm-server-description',
-							lanAddress
-								? _('The prewarm queries are sent to this listener. Use the LAN address to exercise the same path a client takes.')
-								: _('The prewarm queries are sent to this listener. The LAN address could not be detected; check the LAN interface if you need it.'))
-					])),
-					row(_('Port'), E('div', {}, [
-						textInput('oxidns-prewarm-port', settings.port || settings.listener_port || '5335', 'oxidns-prewarm-port-description'),
-						description('oxidns-prewarm-port-description',
-							settings.port_mismatch
-								? _('This is not the port OxiDNS listens on (%s). Queries sent here reach nothing, so prewarming has no effect.')
-									.format(settings.listener_port)
-								: _('The selected server must be an OxiDNS listener with cache enabled.'))
+					row(_('Current target'), E('div', {}, [
+						E('strong', {}, _('Target: %s → %s:%s').format(
+							protocolLabel(protocol), resolvedServer, resolvedPort)),
+						description('oxidns-prewarm-target-description',
+							(protocolManual || serverManual || portManual)
+								? _('Some fields are pinned manually below; the rest follow config.yaml.')
+								: _('Derived from config.yaml automatically. Override only in Advanced below.'))
 					])),
 					row(_('Interval (seconds)'), E('div', {}, [
-						textInput('oxidns-prewarm-interval', settings.interval || '3000', 'oxidns-prewarm-interval-description'),
+						textInput('oxidns-prewarm-interval', String(interval), 'oxidns-prewarm-interval-description', {
+							'data-lazy-ttl': lazyTtl
+						}),
 						description('oxidns-prewarm-interval-description',
-							_('0 = run once at service start.'))
-					]))
+							intervalWarning(interval, lazyTtl))
+					])),
+					E('div', { 'class': 'tr' }, [
+						E('div', { 'class': 'td left' }, ''),
+						E('div', { 'class': 'td left' }, [
+							E('details', {}, [
+								E('summary', {}, _('Advanced: manual target')),
+								E('div', { 'style': 'margin-top: .5em;' }, [
+									row(_('Protocol'), E('div', {}, [
+										select('oxidns-prewarm-protocol', [
+											[ 'auto', _('Auto (UDP first, TCP if no answer)') ],
+											[ 'udp', _('UDP') ],
+											[ 'tcp', _('TCP') ]
+										], protocol),
+										description('oxidns-prewarm-protocol-description',
+											_('Auto tries UDP first and repeats the batch over TCP only if UDP answered nothing.'))
+									])),
+									row(_('Server IP'), E('div', {}, [
+										select('oxidns-prewarm-server', serverOptions, serverValue),
+										description('oxidns-prewarm-server-description',
+											_('Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address.'))
+									])),
+									row(_('Port'), E('div', {}, [
+										textInput('oxidns-prewarm-port', String(portValue), 'oxidns-prewarm-port-description'),
+										description('oxidns-prewarm-port-description', portDescription)
+									]))
+								])
+							])
+						])
+					])
 				]),
 				E('div', { 'class': 'cbi-button-row' }, [
 					E('button', {

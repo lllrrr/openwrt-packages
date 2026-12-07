@@ -14,10 +14,19 @@ msgstr ""
 msgid "%d of %d lines"
 msgstr ""
 
+msgid "%s pipeline mismatches"
+msgstr ""
+
+msgid "%s pipeline timeouts"
+msgstr ""
+
 msgid "%s, %s"
 msgstr ""
 
-msgid "0 = run once at service start."
+msgid "0 = follow the OxiDNS listener in config.yaml (currently %s)."
+msgstr ""
+
+msgid "0 = run once at service start; the cache will then decay with no further warming."
 msgstr ""
 
 msgid "127.0.0.1 (local listener)"
@@ -41,7 +50,13 @@ msgstr ""
 msgid "A required probe command is missing."
 msgstr ""
 
+msgid "A temporary file could not be created."
+msgstr ""
+
 msgid "A token is currently configured. Enter a new value to replace it."
+msgstr ""
+
+msgid "API credentials"
 msgstr ""
 
 msgid "Actions"
@@ -50,10 +65,19 @@ msgstr ""
 msgid "Active firewall sections"
 msgstr ""
 
+msgid "Advanced: manual target"
+msgstr ""
+
 msgid "All"
 msgstr ""
 
-msgid "API credentials"
+msgid "Allow manually uploaded cores"
+msgstr ""
+
+msgid "Answer IP"
+msgstr ""
+
+msgid "Applies when probing config.yaml upstreams."
 msgstr ""
 
 msgid "Apply"
@@ -71,6 +95,15 @@ msgstr ""
 msgid "Archive"
 msgstr ""
 
+msgid "Assets"
+msgstr ""
+
+msgid "Auto (UDP first, TCP if no answer)"
+msgstr ""
+
+msgid "Auto tries UDP first and repeats the batch over TCP only if UDP answered nothing."
+msgstr ""
+
 msgid "Available"
 msgstr ""
 
@@ -81,6 +114,9 @@ msgid "Basic Auth credentials are kept in a root-only file and injected into Oxi
 msgstr ""
 
 msgid "Binary path"
+msgstr ""
+
+msgid "Bootstrap (optional)"
 msgstr ""
 
 msgid "Build"
@@ -95,13 +131,13 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
-msgstr ""
-
 msgid "Check Update"
 msgstr ""
 
 msgid "Check for updates"
+msgstr ""
+
+msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
 msgstr ""
 
 msgid "Clear"
@@ -119,6 +155,9 @@ msgstr ""
 msgid "Command output"
 msgstr ""
 
+msgid "Config File"
+msgstr ""
+
 msgid "Config path"
 msgstr ""
 
@@ -134,10 +173,28 @@ msgstr ""
 msgid "Configuration reloaded from the device."
 msgstr ""
 
+msgid "Configuration saved and the core reloaded in place."
+msgstr ""
+
+msgid "Configuration saved and the service restarted."
+msgstr ""
+
+msgid "Configuration saved, but the core rejected the reload."
+msgstr ""
+
+msgid "Configuration saved, but the service restart failed."
+msgstr ""
+
+msgid "Configuration saved."
+msgstr ""
+
 msgid "Configure OxiDNS core download sources, runtime paths, and optional download credentials."
 msgstr ""
 
 msgid "Confirm"
+msgstr ""
+
+msgid "Connection"
 msgstr ""
 
 msgid "Control the OpenWrt init service for OxiDNS."
@@ -156,6 +213,18 @@ msgid "Core operation completed."
 msgstr ""
 
 msgid "Core operation failed"
+msgstr ""
+
+msgid "Core probe (full)"
+msgstr ""
+
+msgid "Core probe details"
+msgstr ""
+
+msgid "Core probe failed"
+msgstr ""
+
+msgid "Core recommendation"
 msgstr ""
 
 msgid "Core repository"
@@ -230,13 +299,10 @@ msgstr ""
 msgid "Current credentials"
 msgstr ""
 
+msgid "Current target"
+msgstr ""
+
 msgid "Current version"
-msgstr ""
-
-msgid "Detail"
-msgstr ""
-
-msgid "Diagnostics"
 msgstr ""
 
 msgid "DNS Hijack"
@@ -254,13 +320,31 @@ msgstr ""
 msgid "Delete working directory"
 msgstr ""
 
+msgid "Derived from config.yaml automatically. Override only in Advanced below."
+msgstr ""
+
+msgid "Detail"
+msgstr ""
+
 msgid "Details"
+msgstr ""
+
+msgid "Diagnostics"
+msgstr ""
+
+msgid "Dial address (optional)"
 msgstr ""
 
 msgid "Disable"
 msgstr ""
 
 msgid "Disabled"
+msgstr ""
+
+msgid "Disabled by default. Enabling it permits installing an uploaded core archive; the upload permission is also controlled by the separate luci-app-oxidns-core-upload ACL group. Only enable it for trusted administrators."
+msgstr ""
+
+msgid "Discard local changes?"
 msgstr ""
 
 msgid "Domain"
@@ -294,6 +378,9 @@ msgid "Download started."
 msgstr ""
 
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
+msgstr ""
+
+msgid "Empty: probe every upstream in config.yaml"
 msgstr ""
 
 msgid "Enable"
@@ -356,10 +443,10 @@ msgstr ""
 msgid "Failed to read credentials"
 msgstr ""
 
-msgid "Failed to remove the credential file."
+msgid "Failed to remove the OxiDNS core."
 msgstr ""
 
-msgid "Failed to remove the OxiDNS core."
+msgid "Failed to remove the credential file."
 msgstr ""
 
 msgid "Failed to restore defaults"
@@ -401,10 +488,16 @@ msgstr ""
 msgid "Failed to write the firewall redirect."
 msgstr ""
 
+msgid "Fallback"
+msgstr ""
+
 msgid "File"
 msgstr ""
 
 msgid "Fingerprint"
+msgstr ""
+
+msgid "Follow config (%s)"
 msgstr ""
 
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
@@ -419,6 +512,9 @@ msgstr ""
 msgid "Geo Data"
 msgstr ""
 
+msgid "Geo data sources"
+msgstr ""
+
 msgid "Geo download progress"
 msgstr ""
 
@@ -428,13 +524,22 @@ msgstr ""
 msgid "Geo settings saved."
 msgstr ""
 
+msgid "GeoIP SHA-256 pin"
+msgstr ""
+
 msgid "GeoIP download URL"
+msgstr ""
+
+msgid "GeoSite SHA-256 pin"
 msgstr ""
 
 msgid "GeoSite download URL"
 msgstr ""
 
 msgid "GitHub token"
+msgstr ""
+
+msgid "Inconclusive"
 msgstr ""
 
 msgid "Install Core"
@@ -458,6 +563,9 @@ msgstr ""
 msgid "Installed"
 msgstr ""
 
+msgid "Installed files"
+msgstr ""
+
 msgid "Installed version"
 msgstr ""
 
@@ -470,7 +578,7 @@ msgstr ""
 msgid "Interval (seconds)"
 msgstr ""
 
-msgid "Keep popular domains resolved so the first visit is fast. A and AAAA records are queried through the selected OxiDNS listener."
+msgid "Keep popular domains resolved so the first visit is fast. A and AAAA records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
 msgstr ""
 
 msgid "Keyword (qname, domain, text...)"
@@ -485,6 +593,9 @@ msgstr ""
 msgid "Latest version"
 msgstr ""
 
+msgid "Leave empty to probe every upstream in config.yaml."
+msgstr ""
+
 msgid "Legacy UCI value"
 msgstr ""
 
@@ -497,6 +608,9 @@ msgstr ""
 msgid "Local copy"
 msgstr ""
 
+msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
+msgstr ""
+
 msgid "LuCI backend"
 msgstr ""
 
@@ -507,6 +621,9 @@ msgid "Manage API credentials"
 msgstr ""
 
 msgid "Manage the OxiDNS runtime, service, configuration, and logs from LuCI."
+msgstr ""
+
+msgid "Max upstreams"
 msgstr ""
 
 msgid "Migrate UCI password"
@@ -522,6 +639,12 @@ msgid "Modified"
 msgstr ""
 
 msgid "No"
+msgstr ""
+
+msgid "No cache stale window was detected in config.yaml; keep the interval short."
+msgstr ""
+
+msgid "No configuration content or file is available."
 msgstr ""
 
 msgid "No credential file is configured."
@@ -545,6 +668,9 @@ msgstr ""
 msgid "No usable DNS listener port was found."
 msgstr ""
 
+msgid "Not applicable"
+msgstr ""
+
 msgid "Not installed"
 msgstr ""
 
@@ -555,6 +681,9 @@ msgid "Not set"
 msgstr ""
 
 msgid "One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately."
+msgstr ""
+
+msgid "Only the first %s are shown."
 msgstr ""
 
 msgid "Only the first 12 are shown."
@@ -575,6 +704,12 @@ msgstr ""
 msgid "Optional. The token is never shown after saving."
 msgstr ""
 
+msgid "Outbound profile (optional)"
+msgstr ""
+
+msgid "Overrides config.yaml for this run."
+msgstr ""
+
 msgid "OxiDNS"
 msgstr ""
 
@@ -584,7 +719,16 @@ msgstr ""
 msgid "OxiDNS Core"
 msgstr ""
 
+msgid "OxiDNS Core Progress"
+msgstr ""
+
 msgid "OxiDNS Core Update"
+msgstr ""
+
+msgid "OxiDNS Diagnostics"
+msgstr ""
+
+msgid "OxiDNS Rule Progress"
 msgstr ""
 
 msgid "OxiDNS Settings"
@@ -620,6 +764,12 @@ msgstr ""
 msgid "Persistent storage"
 msgstr ""
 
+msgid "Pipeline"
+msgstr ""
+
+msgid "Pipeline probe"
+msgstr ""
+
 msgid "Plugin"
 msgstr ""
 
@@ -644,13 +794,28 @@ msgstr ""
 msgid "Prewarm settings saved."
 msgstr ""
 
+msgid "Probe target"
+msgstr ""
+
 msgid "Probe upstreams"
+msgstr ""
+
+msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
+msgstr ""
+
+msgid "Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together."
 msgstr ""
 
 msgid "Probed %s upstreams for %s %s"
 msgstr ""
 
+msgid "Probed %s upstreams with the core (%s / %s)."
+msgstr ""
+
 msgid "Probing upstreams..."
+msgstr ""
+
+msgid "Probing with the core..."
 msgstr ""
 
 msgid "Protocol"
@@ -659,13 +824,37 @@ msgstr ""
 msgid "QType"
 msgstr ""
 
+msgid "Query"
+msgstr ""
+
+msgid "Query timeout"
+msgstr ""
+
 msgid "RCode"
+msgstr ""
+
+msgid "Raw dig output"
+msgstr ""
+
+msgid "Raw report"
+msgstr ""
+
+msgid "Rcode/Answers"
+msgstr ""
+
+msgid "Reachable"
 msgstr ""
 
 msgid "Read every forward upstream from config.yaml and query it directly. UDP, TCP, DoT and DoH show answers, TTL and latency; DoQ and DoH3 are probed by the OxiDNS core itself, which reports the verdict, answer count and latency."
 msgstr ""
 
 msgid "Read the port from config.yaml automatically"
+msgstr ""
+
+msgid "Reads the forward upstreams from config.yaml and queries each one directly."
+msgstr ""
+
+msgid "Recommendation"
 msgstr ""
 
 msgid "Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener."
@@ -677,25 +866,31 @@ msgstr ""
 msgid "Release asset"
 msgstr ""
 
+msgid "Reload"
+msgstr ""
+
 msgid "Reload and retry"
 msgstr ""
 
 msgid "Reload from device"
 msgstr ""
 
-msgid "Remove Core"
+msgid "Reload from device replaces the editor content with the file on the device."
 msgstr ""
 
-msgid "Remove credentials"
+msgid "Remove Core"
 msgstr ""
 
 msgid "Remove OxiDNS Core"
 msgstr ""
 
-msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
+msgid "Remove credentials"
 msgstr ""
 
 msgid "Remove the OxiDNS core binary and Web UI files."
+msgstr ""
+
+msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
 msgstr ""
 
 msgid "Removing OxiDNS core..."
@@ -707,10 +902,16 @@ msgstr ""
 msgid "Repair reinstalling OxiDNS core..."
 msgstr ""
 
+msgid "Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the core recommendation."
+msgstr ""
+
 msgid "Repository"
 msgstr ""
 
 msgid "Reset"
+msgstr ""
+
+msgid "Resolved IP"
 msgstr ""
 
 msgid "Responded"
@@ -773,16 +974,22 @@ msgstr ""
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
 msgstr ""
 
+msgid "Run core probe"
+msgstr ""
+
 msgid "Run now"
+msgstr ""
+
+msgid "Run settings"
 msgstr ""
 
 msgid "Running"
 msgstr ""
 
-msgid "Save credentials"
+msgid "Runtime"
 msgstr ""
 
-msgid "Save these credentials now"
+msgid "Runtime status"
 msgstr ""
 
 msgid "SHA-256"
@@ -794,7 +1001,19 @@ msgstr ""
 msgid "Save & Restart"
 msgstr ""
 
+msgid "Save & Restart writes the file and applies it, reloading the core in place when possible."
+msgstr ""
+
 msgid "Save Settings"
+msgstr ""
+
+msgid "Save credentials"
+msgstr ""
+
+msgid "Save these credentials now"
+msgstr ""
+
+msgid "Save writes config.yaml only; the running core keeps its current configuration."
 msgstr ""
 
 msgid "Saving and restarting service..."
@@ -816,6 +1035,12 @@ msgid "Select a loopback or LAN address of this device."
 msgstr ""
 
 msgid "Select release archive"
+msgstr ""
+
+msgid "Serial"
+msgstr ""
+
+msgid "Serial baseline"
 msgstr ""
 
 msgid "Server IP"
@@ -842,10 +1067,16 @@ msgstr ""
 msgid "Size"
 msgstr ""
 
+msgid "Some fields are pinned manually below; the rest follow config.yaml."
+msgstr ""
+
 msgid "Stage"
 msgstr ""
 
 msgid "Start"
+msgstr ""
+
+msgid "Start OxiDNS before reloading it."
 msgstr ""
 
 msgid "Start on boot"
@@ -881,7 +1112,16 @@ msgstr ""
 msgid "Store the core binary and webui under /etc/oxidns/core, which is kept during firmware upgrades. Requires enough free space on the overlay partition."
 msgstr ""
 
+msgid "Summary"
+msgstr ""
+
+msgid "Supported"
+msgstr ""
+
 msgid "TCP"
+msgstr ""
+
+msgid "TTL"
 msgstr ""
 
 msgid "Target"
@@ -890,10 +1130,10 @@ msgstr ""
 msgid "Target ports"
 msgstr ""
 
-msgid "The API listens outside loopback without TLS. Basic Auth sends credentials as Base64."
+msgid "Target: %s → %s:%s"
 msgstr ""
 
-msgid "The credential file has unsafe permissions. It was ignored."
+msgid "The API listens outside loopback without TLS. Basic Auth sends credentials as Base64."
 msgstr ""
 
 msgid "The LuCI backend is unavailable."
@@ -902,19 +1142,31 @@ msgstr ""
 msgid "The OxiDNS core is already up to date."
 msgstr ""
 
-msgid "The router could not create a temporary probe file."
+msgid "The OxiDNS core is not installed."
+msgstr ""
+
+msgid "The OxiDNS service is not available."
 msgstr ""
 
 msgid "The UCI command is not available."
 msgstr ""
 
+msgid "The configuration content is empty."
+msgstr ""
+
 msgid "The configuration could not be written."
+msgstr ""
+
+msgid "The configuration directory could not be created."
 msgstr ""
 
 msgid "The configuration file changed on the device since it was loaded."
 msgstr ""
 
 msgid "The configuration file changed on the device since it was loaded. Reloading discards local edits; reloading and retrying refreshes the base version and then saves the current editor content, overwriting the device changes."
+msgstr ""
+
+msgid "The configuration file could not be read."
 msgstr ""
 
 msgid "The configuration file is too large to read."
@@ -938,6 +1190,15 @@ msgstr ""
 msgid "The core repository must use the owner/repository format."
 msgstr ""
 
+msgid "The core upload setting is invalid."
+msgstr ""
+
+msgid "The credential file has unsafe permissions. It was ignored."
+msgstr ""
+
+msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
+msgstr ""
+
 msgid "The geo data directory could not be created."
 msgstr ""
 
@@ -945,6 +1206,12 @@ msgid "The hijack port must be a number between 1 and 65535."
 msgstr ""
 
 msgid "The init script is not available."
+msgstr ""
+
+msgid "The interval (%s s) is at least the cache stale window (%s s). Entries expire before the next pass, leaving a cold gap."
+msgstr ""
+
+msgid "The interval (%s s) is below the cache stale window (%s s), so each pass refreshes inside the window."
 msgstr ""
 
 msgid "The operation was cancelled in the browser. The device may still be working; check the status before retrying."
@@ -957,6 +1224,9 @@ msgid "The port is read from config.yaml automatically."
 msgstr ""
 
 msgid "The port mode must be automatic or manual."
+msgstr ""
+
+msgid "The previous configuration could not be backed up."
 msgstr ""
 
 msgid "The prewarm interval must be 0 (once) or between 60 and 86400 seconds."
@@ -974,19 +1244,13 @@ msgstr ""
 msgid "The prewarm operation failed."
 msgstr ""
 
-msgid "The prewarm port must be between 1 and 65535."
+msgid "The prewarm port must be 0 (follow config) or between 1 and 65535."
 msgstr ""
 
 msgid "The prewarm port or interval is invalid."
 msgstr ""
 
-msgid "The prewarm protocol must be UDP or TCP."
-msgstr ""
-
-msgid "The prewarm queries are sent to this listener. The LAN address could not be detected; check the LAN interface if you need it."
-msgstr ""
-
-msgid "The prewarm queries are sent to this listener. Use the LAN address to exercise the same path a client takes."
+msgid "The prewarm protocol must be auto, UDP or TCP."
 msgstr ""
 
 msgid "The prewarm settings cannot be committed."
@@ -995,7 +1259,10 @@ msgstr ""
 msgid "The prewarm working directory cannot be created."
 msgstr ""
 
-msgid "The selected server must be an OxiDNS listener with cache enabled."
+msgid "The request could not be parsed. Please retry the save."
+msgstr ""
+
+msgid "The router could not create a temporary probe file."
 msgstr ""
 
 msgid "The service action failed."
@@ -1007,10 +1274,10 @@ msgstr ""
 msgid "The system log setting is invalid."
 msgstr ""
 
-msgid "The username or password does not meet the requirements."
+msgid "The upstream, dial, bootstrap or outbound value is invalid."
 msgstr ""
 
-msgid "This is not the port OxiDNS listens on (%s). Queries sent here reach nothing, so prewarming has no effect."
+msgid "The username or password does not meet the requirements."
 msgstr ""
 
 msgid "The working directory is invalid."
@@ -1022,7 +1289,10 @@ msgstr ""
 msgid "This overwrites every rule file in the working copy with the bundled baseline."
 msgstr ""
 
-msgid "TTL"
+msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
+msgstr ""
+
+msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr ""
 
 msgid "Type"
@@ -1046,7 +1316,16 @@ msgstr ""
 msgid "Unpack core archive"
 msgstr ""
 
+msgid "Unreachable"
+msgstr ""
+
 msgid "Unsaved DNS hijack changes discarded."
+msgstr ""
+
+msgid "Unstable"
+msgstr ""
+
+msgid "Unsupported"
 msgstr ""
 
 msgid "Update now"
@@ -1076,7 +1355,13 @@ msgstr ""
 msgid "Upstream"
 msgstr ""
 
+msgid "Upstream address"
+msgstr ""
+
 msgid "Upstream probe"
+msgstr ""
+
+msgid "Upstream probe details"
 msgstr ""
 
 msgid "Upstream probe failed"
@@ -1089,6 +1374,9 @@ msgid "Username"
 msgstr ""
 
 msgid "Validate"
+msgstr ""
+
+msgid "Validate checks the editor content without writing to the device."
 msgstr ""
 
 msgid "Validate core archive"
@@ -1142,6 +1430,9 @@ msgstr ""
 msgid "Write to system log"
 msgstr ""
 
+msgid "YAML document"
+msgstr ""
+
 msgid "Yes"
 msgstr ""
 
@@ -1173,265 +1464,4 @@ msgid "port %s (TCP/UDP)"
 msgstr ""
 
 msgid "standard"
-msgstr ""
-
-msgid "Allow manually uploaded cores"
-msgstr ""
-
-msgid "Disabled by default. Enabling it permits installing an uploaded core archive; the upload permission is also controlled by the separate luci-app-oxidns-core-upload ACL group. Only enable it for trusted administrators."
-msgstr ""
-
-msgid "GeoIP SHA-256 pin"
-msgstr ""
-
-msgid "GeoSite SHA-256 pin"
-msgstr ""
-
-msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
-msgstr ""
-
-msgid "The core upload setting is invalid."
-msgstr ""
-
-msgid "The OxiDNS core is not installed."
-msgstr ""
-
-msgid "The upstream, dial, bootstrap or outbound value is invalid."
-msgstr ""
-
-msgid "The configuration file could not be read."
-msgstr ""
-
-msgid "Reachable"
-msgstr ""
-
-msgid "Unreachable"
-msgstr ""
-
-msgid "Supported"
-msgstr ""
-
-msgid "Unsupported"
-msgstr ""
-
-msgid "Unstable"
-msgstr ""
-
-msgid "Inconclusive"
-msgstr ""
-
-msgid "Not applicable"
-msgstr ""
-
-msgid "Core probe failed"
-msgstr ""
-
-msgid "Probed %s upstreams with the core (%s / %s)."
-msgstr ""
-
-msgid "Only the first %s are shown."
-msgstr ""
-
-msgid "Serial"
-msgstr ""
-
-msgid "Pipeline"
-msgstr ""
-
-msgid "Rcode/Answers"
-msgstr ""
-
-msgid "Resolved IP"
-msgstr ""
-
-msgid "Recommendation"
-msgstr ""
-
-msgid "%s pipeline timeouts"
-msgstr ""
-
-msgid "%s pipeline mismatches"
-msgstr ""
-
-msgid "Probing with the core..."
-msgstr ""
-
-msgid "Core probe (full)"
-msgstr ""
-
-msgid "Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together."
-msgstr ""
-
-msgid "Upstream address"
-msgstr ""
-
-msgid "Empty: probe every upstream in config.yaml"
-msgstr ""
-
-msgid "Dial address (optional)"
-msgstr ""
-
-msgid "Bootstrap (optional)"
-msgstr ""
-
-msgid "Outbound profile (optional)"
-msgstr ""
-
-msgid "Max upstreams"
-msgstr ""
-
-msgid "Run core probe"
-msgstr ""
-
-msgid "Core probe details"
-msgstr ""
-
-msgid "Query timeout"
-msgstr ""
-
-msgid "Probe target"
-msgstr ""
-
-msgid "Connection"
-msgstr ""
-
-msgid "Run settings"
-msgstr ""
-
-msgid "Leave empty to probe every upstream in config.yaml."
-msgstr ""
-
-msgid "Overrides config.yaml for this run."
-msgstr ""
-
-msgid "Applies when probing config.yaml upstreams."
-msgstr ""
-
-msgid "Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the core recommendation."
-msgstr ""
-
-msgid "Answer IP"
-msgstr ""
-
-msgid "Core recommendation"
-msgstr ""
-
-msgid "Fallback"
-msgstr ""
-
-msgid "Timed out with dial_addr %s; retried without the pinned IP."
-msgstr ""
-
-msgid "Query"
-msgstr ""
-
-msgid "Serial baseline"
-msgstr ""
-
-msgid "Pipeline probe"
-msgstr ""
-
-msgid "Summary"
-msgstr ""
-
-msgid "Raw report"
-msgstr ""
-
-msgid "Reload"
-msgstr ""
-
-msgid "Start OxiDNS before reloading it."
-msgstr ""
-
-msgid "Runtime"
-msgstr ""
-
-msgid "Assets"
-msgstr ""
-
-msgid "Config File"
-msgstr ""
-
-msgid "OxiDNS Diagnostics"
-msgstr ""
-
-msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
-msgstr ""
-
-msgid "Runtime status"
-msgstr ""
-
-msgid "YAML document"
-msgstr ""
-
-msgid "OxiDNS Core Progress"
-msgstr ""
-
-msgid "OxiDNS Rule Progress"
-msgstr ""
-
-msgid "Reads the forward upstreams from config.yaml and queries each one directly."
-msgstr ""
-
-msgid "Geo data sources"
-msgstr ""
-
-msgid "Installed files"
-msgstr ""
-
-msgid "Upstream probe details"
-msgstr ""
-
-msgid "Raw dig output"
-msgstr ""
-
-msgid "The request could not be parsed. Please retry the save."
-msgstr ""
-
-msgid "A temporary file could not be created."
-msgstr ""
-
-msgid "Configuration saved and the core reloaded in place."
-msgstr ""
-
-msgid "Configuration saved and the service restarted."
-msgstr ""
-
-msgid "Configuration saved, but the core rejected the reload."
-msgstr ""
-
-msgid "Configuration saved, but the service restart failed."
-msgstr ""
-
-msgid "Configuration saved."
-msgstr ""
-
-msgid "Discard local changes?"
-msgstr ""
-
-msgid "No configuration content or file is available."
-msgstr ""
-
-msgid "Reload from device replaces the editor content with the file on the device."
-msgstr ""
-
-msgid "Save & Restart writes the file and applies it, reloading the core in place when possible."
-msgstr ""
-
-msgid "Save writes config.yaml only; the running core keeps its current configuration."
-msgstr ""
-
-msgid "The OxiDNS service is not available."
-msgstr ""
-
-msgid "The configuration content is empty."
-msgstr ""
-
-msgid "The configuration directory could not be created."
-msgstr ""
-
-msgid "The previous configuration could not be backed up."
-msgstr ""
-
-msgid "Validate checks the editor content without writing to the device."
 msgstr ""

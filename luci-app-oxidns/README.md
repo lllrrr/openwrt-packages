@@ -114,13 +114,14 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 
 ## 域名预热（Prewarm）
 
-预热会遍历清单里的每个域名，向指定的 OxiDNS 监听地址发起 A 和 AAAA 查询。查询经过该监听入口的规则链并进入缓存后，客户端首次访问这些域名时就能直接命中。
+预热会遍历清单里的每个域名，向 OxiDNS 的本地监听口发起 A 和 AAAA 查询。查询经过该监听入口的规则链并进入缓存后，客户端首次访问这些域名时就能直接命中。**协议、目标 IP、端口默认全部从 `config.yaml` 的 `listen` 自动推导**，不用手填。
 
 | 项目 | 默认值 |
 |---|---|
 | 启用 | 开 |
-| 目标 | `udp://127.0.0.1:5335`（跟随 `config.yaml` 的 `listen`） |
-| 周期 | 3000 秒（约 50 分钟） |
+| 协议 | `auto`：先 UDP，整轮无应答才用 TCP 重试；也可固定 UDP / TCP |
+| 目标 | 从 `config.yaml` 的 `udp_server` / `tcp_server` `listen` 推导：通配绑定→`127.0.0.1:端口`，绑定具体 IP→该 IP |
+| 周期 | 1200 秒（约 20 分钟，须小于缓存 `lazy_cache_ttl`） |
 | 清单 | 包内默认 75 个域名，可在页面增删 |
 | 并发 | 4 |
 | 单次查询超时 / 重试 | 2 秒 / 1 次 |
@@ -128,20 +129,23 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 让预热生效只需要三件事：
 
 - `config.yaml` 里有 `cache` 插件，并且它在预热目标入口实际执行的链路上；
-- 预热端口留空时自动跟随 `config.yaml` 里 `udp_server` / `tcp_server` 的 `listen`；
-  只有手动填了别的端口，才会出现"预热目标不是监听口"的提示；
+- 页面"当前目标"显示的协议/地址/端口与 `config.yaml` 的 `listen` 一致；只有确实要覆盖时才在"高级：手动指定目标"里填；
 - 路由器上有 `dig`（由 `bind-dig` 提供，已作为本插件依赖自动安装）。
+
+**周期必须小于缓存的 `lazy_cache_ttl`**（模板为 1800 秒）：条目在 `TTL` 之后进入 stale 窗口，预热落在窗口内会触发后台刷新，缓存实际不断档。若周期大于 `lazy_cache_ttl`（旧的 3000 秒），条目会在下一轮预热前过期，出现冷真空期。页面会按检测到的 `lazy_cache_ttl` 实时提示当前周期是否合适。
 
 预热固定使用 `dig` 指定 `@IP -p 端口` 查询，不再使用 BusyBox `nslookup`：不同固件的 `nslookup` 自定义端口写法不一致（`-port` / `-p` / 不支持），可能导致查询落到 53 端口而预热无效。
 
-页面上的 `Server IP` 默认 `127.0.0.1`（本机监听）；另一个选项是**本机实际 LAN 地址**，由后端从 `network.lan.ipaddr`（回退到 `ip -4 addr show br-lan`）自动探测后提供，因此不依赖 `192.168.1.0/24` 这一特定网段。后端只接受回环或 RFC1918 私有地址。端口和协议可自由填写。`Run now` 不受总开关影响，可随时手动执行一轮。周期填 `0` 表示服务启动时执行一次。
+页面主区只读显示推导出的"当前目标"。需要覆盖时才展开"高级：手动指定目标"：`协议`（auto/UDP/TCP）、`Server IP`（回环或本机 RFC1918 私有地址，LAN 地址由后端从 `network.lan.ipaddr` 探测）、`端口`（`0` = 跟随 config.yaml）。高级项留空 / 为 0 即恢复"跟随配置"，UCI 中对应选项会被删除，后续改 `config.yaml` 监听口会自动跟上。`Run now` 不受总开关影响，可随时手动执行一轮。周期填 `0` 表示服务启动时执行一次。
+
+日志里的 `answered N/M` 只表示 dig 拿到了应答，不等同于"回源刷新了 N 条缓存"——落在 fresh/stale 窗口内的查询可能直接由缓存应答、并不回源。
 
 验证预热：
 
 ```sh
 logread -t oxidns-prewarm              # 查看每轮结果
 /usr/libexec/oxidns-prewarm --once     # 手动执行一轮
-dig @127.0.0.1 -p 5335 youtube.com A   # 验证监听口在应答（端口以 config.yaml 为准）
+dig @127.0.0.1 -p 5333 youtube.com A   # 验证监听口在应答（端口以 config.yaml 为准）
 ```
 
 ## 规则基线

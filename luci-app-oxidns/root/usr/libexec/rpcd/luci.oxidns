@@ -4352,71 +4352,128 @@ detect_listener_port() {
 	' "$LP_CFG"
 }
 
+# Server derived from the same DNS listener's `listen:` line. Wildcard binds
+# (":5333", "0.0.0.0:5333", "[::]:5333") map to 127.0.0.1; a bind to a
+# concrete IP is used as-is. Together with detect_listener_port() this lets
+# one config.yaml line drive every prewarm target field.
+detect_listener_server() {
+	LP_CFG="${OXIDNS_CONFIG:-}"
+	[ -n "$LP_CFG" ] || LP_CFG="$(uci -q get oxidns.main.config_path 2>/dev/null || true)"
+	[ -n "$LP_CFG" ] || LP_CFG=/etc/oxidns/config.yaml
+	[ -r "$LP_CFG" ] || return 1
+	awk '
+		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
+		/listen:[[:space:]]/ {
+			v = $NF
+			gsub(/"/, "", v)
+			if (t !~ /_server$/) next
+			host = v
+			sub(/:[0-9]+$/, "", host)
+			gsub(/^\[|\]$/, "", host)
+			if (host == "" || host == "0.0.0.0" || host == "::" || host == "*")
+				host = "127.0.0.1"
+			print host
+			exit
+		}
+	' "$LP_CFG"
+}
+
+# The cache's stale window. The prewarm period must stay below this value or
+# entries expire before the next pass and leave a cold gap.
+detect_lazy_cache_ttl() {
+	LP_CFG="${OXIDNS_CONFIG:-}"
+	[ -n "$LP_CFG" ] || LP_CFG="$(uci -q get oxidns.main.config_path 2>/dev/null || true)"
+	[ -n "$LP_CFG" ] || LP_CFG=/etc/oxidns/config.yaml
+	[ -r "$LP_CFG" ] || return 1
+	awk '
+		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
+		t == "cache" && /lazy_cache_ttl:[[:space:]]/ {
+			v = $NF
+			gsub(/"/, "", v)
+			if (v ~ /^[0-9]+$/) { print v + 0; exit }
+		}
+	' "$LP_CFG"
+}
+
 load_prewarm_settings() {
 	PREWARM_ENABLED=1
-	PREWARM_PROTOCOL=udp
-	PREWARM_SERVER=127.0.0.1
-	PREWARM_PORT=5335
+	PREWARM_PROTOCOL=auto
+	PREWARM_SERVER=
+	PREWARM_PORT=
+	PREWARM_PROTOCOL_MANUAL=0
+	PREWARM_SERVER_MANUAL=0
+	PREWARM_PORT_MANUAL=0
 	PREWARM_LISTENER_PORT=""
+	PREWARM_LISTENER_SERVER=""
+	PREWARM_LAZY_TTL=""
 	PREWARM_PORT_MISMATCH=0
-	PREWARM_INTERVAL=3000
+	PREWARM_INTERVAL=1200
 	# Listener detection does not need uci, and must run before the uci guard:
-	# it is the fallback value when the uci port is unset.
+	# these are the fallback values when the uci fields are left empty.
 	PREWARM_LISTENER_PORT="$(detect_listener_port 2>/dev/null || true)"
-	if ! command -v uci >/dev/null 2>&1; then
-		if [ -n "$PREWARM_LISTENER_PORT" ] && [ "$PREWARM_PORT" != "$PREWARM_LISTENER_PORT" ]; then
-			PREWARM_PORT_MISMATCH=1
-		fi
-		return 0
-	fi
+	PREWARM_LISTENER_SERVER="$(detect_listener_server 2>/dev/null || true)"
+	PREWARM_LAZY_TTL="$(detect_lazy_cache_ttl 2>/dev/null || true)"
+	[ -n "$PREWARM_LISTENER_PORT" ] || PREWARM_LISTENER_PORT=5333
+	[ -n "$PREWARM_LISTENER_SERVER" ] || PREWARM_LISTENER_SERVER=127.0.0.1
+
 	# No config_load here: that is a /lib/functions.sh helper, and an rpcd object
 	# script does not source it. Calling it aborted load_prewarm_settings with
 	# "config_load: not found" under `set -e`, so prewarm_read / prewarm_save
 	# returned an empty reply (HTTP 500 in LuCI) on every device. The uci reads
 	# below are the only consumers; the call added nothing.
-	PREWARM_ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
-	PREWARM_PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || printf 'udp')"
-	PREWARM_SERVER="$(uci -q get oxidns.prewarm.server 2>/dev/null || printf '127.0.0.1')"
-	# An unset port means "follow the listener" (the factory default is empty).
-	PREWARM_PORT="$(uci -q get oxidns.prewarm.port 2>/dev/null || true)"
-	[ -n "$PREWARM_PORT" ] || PREWARM_PORT="${PREWARM_LISTENER_PORT:-5335}"
-	PREWARM_INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '3000')"
+	if command -v uci >/dev/null 2>&1; then
+		PREWARM_ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
+		# Empty/unset protocol|server|port means "follow the core config".
+		PREWARM_PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || true)"
+		PREWARM_SERVER="$(uci -q get oxidns.prewarm.server 2>/dev/null || true)"
+		PREWARM_PORT="$(uci -q get oxidns.prewarm.port 2>/dev/null || true)"
+		PREWARM_INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '1200')"
+	fi
+
 	case "$PREWARM_ENABLED" in
 		0|1) ;;
 		*) PREWARM_ENABLED=1 ;;
 	esac
+	# A legacy install may still hold protocol=udp; keep it valid. Explicit
+	# empty falls back to auto (UDP first, TCP retry on a fully failed pass).
+	[ -n "$PREWARM_PROTOCOL" ] || PREWARM_PROTOCOL=auto
+	[ "$PREWARM_PROTOCOL" = "auto" ] || PREWARM_PROTOCOL_MANUAL=1
 	case "$PREWARM_PROTOCOL" in
-		udp|tcp) ;;
-		*) PREWARM_PROTOCOL=udp ;;
+		auto|udp|tcp) ;;
+		*) PREWARM_PROTOCOL=auto ;;
 	esac
-	case "$PREWARM_SERVER" in
-		127.0.0.1) ;;
-		*)
-			# Any loopback/private IPv4 is accepted: the LAN subnet is not
-			# always 192.168.1.0/24, and pinning that literal made the
-			# "LAN address" choice point at the wrong host on most networks.
-			if ! is_private_ipv4 "$PREWARM_SERVER"; then
-				PREWARM_SERVER=127.0.0.1
-			fi
-			;;
-	esac
+	if [ -n "$PREWARM_SERVER" ]; then
+		PREWARM_SERVER_MANUAL=1
+		# Any loopback/private IPv4 is accepted: the LAN subnet is not always
+		# 192.168.1.0/24, and pinning that literal made the "LAN address" choice
+		# point at the wrong host on most networks.
+		if ! is_private_ipv4 "$PREWARM_SERVER"; then
+			PREWARM_SERVER="$PREWARM_LISTENER_SERVER"
+		fi
+	else
+		PREWARM_SERVER="$PREWARM_LISTENER_SERVER"
+	fi
 	case "$PREWARM_PORT" in
-		''|*[!0-9]*) PREWARM_PORT="${PREWARM_LISTENER_PORT:-5335}" ;;
+		''|*[!0-9]*) PREWARM_PORT="$PREWARM_LISTENER_PORT" ;;
 		*)
 			if [ "$PREWARM_PORT" -lt 1 ] || [ "$PREWARM_PORT" -gt 65535 ]; then
-				PREWARM_PORT="${PREWARM_LISTENER_PORT:-5335}"
+				PREWARM_PORT="$PREWARM_LISTENER_PORT"
+			else
+				PREWARM_PORT_MANUAL=1
 			fi
 			;;
 	esac
-	[ -n "$PREWARM_PORT" ] || PREWARM_PORT=5335
-	if [ -n "$PREWARM_LISTENER_PORT" ] && [ "$PREWARM_PORT" != "$PREWARM_LISTENER_PORT" ]; then
+	[ -n "$PREWARM_PORT" ] || PREWARM_PORT=5333
+	# Only warn when the operator pinned a port that differs from the listener;
+	# an empty (auto) port always tracks the listener by definition.
+	if [ "$PREWARM_PORT_MANUAL" = "1" ] && [ "$PREWARM_PORT" != "$PREWARM_LISTENER_PORT" ]; then
 		PREWARM_PORT_MISMATCH=1
 	fi
 	case "$PREWARM_INTERVAL" in
-		''|*[!0-9]*) PREWARM_INTERVAL=3000 ;;
+		''|*[!0-9]*) PREWARM_INTERVAL=1200 ;;
 		*)
 			if [ "$PREWARM_INTERVAL" -ne 0 ] && [ "$PREWARM_INTERVAL" -lt 60 ]; then
-				PREWARM_INTERVAL=3000
+				PREWARM_INTERVAL=1200
 			elif [ "$PREWARM_INTERVAL" -gt 86400 ]; then
 				PREWARM_INTERVAL=86400
 			fi
@@ -4462,10 +4519,24 @@ emit_prewarm_read() {
 	json_string "$(lan_ipv4_address)"
 	printf ',"port":'
 	json_string "$PREWARM_PORT"
-	# The UI warns when the warm target is not the port the core listens on:
-	# that combination warms nothing and used to look successful.
+	# Manual flags tell the UI whether a field was pinned or auto-derived, so
+	# it can render a read-only "follow config" summary and keep overrides in
+	# an advanced section without losing the operator's explicit choice.
+	printf ',"protocol_manual":'
+	json_bool "$PREWARM_PROTOCOL_MANUAL"
+	printf ',"server_manual":'
+	json_bool "$PREWARM_SERVER_MANUAL"
+	printf ',"port_manual":'
+	json_bool "$PREWARM_PORT_MANUAL"
+	# The listener these values track, plus the cache stale window. The UI
+	# warns when interval >= lazy_cache_ttl (a cold gap) or port is pinned to
+	# a different port than the listener (warms nothing).
 	printf ',"listener_port":'
 	json_string "$PREWARM_LISTENER_PORT"
+	printf ',"listener_server":'
+	json_string "$PREWARM_LISTENER_SERVER"
+	printf ',"lazy_cache_ttl":'
+	json_string "$PREWARM_LAZY_TTL"
 	printf ',"port_mismatch":'
 	json_bool "$PREWARM_PORT_MISMATCH"
 	printf ',"interval":'
@@ -4481,15 +4552,29 @@ emit_prewarm_read() {
 }
 
 # R6/R12: no `|| true` on uci set; uci_transaction reverts on failure.
+# An empty protocol/server/port means "follow the core config", so those
+# options are deleted rather than written as an empty string.
 prewarm_save_apply() {
 	if ! uci -q get oxidns.prewarm >/dev/null 2>&1; then
 		NEW_SECTION="$(uci -q add oxidns prewarm)" || return 1
 		uci -q rename "oxidns.$NEW_SECTION=prewarm" || return 1
 	fi
 	uci -q set "oxidns.prewarm.enabled=$ENABLED_VALUE" || return 1
-	uci -q set "oxidns.prewarm.protocol=$PROTOCOL_VALUE" || return 1
-	uci -q set "oxidns.prewarm.server=$SERVER_VALUE" || return 1
-	uci -q set "oxidns.prewarm.port=$PORT_VALUE" || return 1
+	if [ "$CLEAR_PROTOCOL" = "1" ]; then
+		uci -q delete oxidns.prewarm.protocol || return 1
+	else
+		uci -q set "oxidns.prewarm.protocol=$PROTOCOL_VALUE" || return 1
+	fi
+	if [ "$CLEAR_SERVER" = "1" ]; then
+		uci -q delete oxidns.prewarm.server || return 1
+	else
+		uci -q set "oxidns.prewarm.server=$SERVER_VALUE" || return 1
+	fi
+	if [ "$CLEAR_PORT" = "1" ]; then
+		uci -q delete oxidns.prewarm.port || return 1
+	else
+		uci -q set "oxidns.prewarm.port=$PORT_VALUE" || return 1
+	fi
 	uci -q set "oxidns.prewarm.interval=$INTERVAL_VALUE" || return 1
 	return 0
 }
@@ -4502,14 +4587,35 @@ emit_prewarm_save() {
 	fi
 	load_prewarm_settings
 
+	CLEAR_PROTOCOL=0
+	CLEAR_SERVER=0
+	CLEAR_PORT=0
 	ENABLED_VALUE="$(input_value enabled "$INPUT")"
 	[ -n "$ENABLED_VALUE" ] || ENABLED_VALUE="$PREWARM_ENABLED"
-	PROTOCOL_VALUE="$(input_value protocol "$INPUT")"
-	[ -n "$PROTOCOL_VALUE" ] || PROTOCOL_VALUE="$PREWARM_PROTOCOL"
-	SERVER_VALUE="$(input_value server "$INPUT")"
-	[ -n "$SERVER_VALUE" ] || SERVER_VALUE="$PREWARM_SERVER"
-	PORT_VALUE="$(prewarm_input_number port "$INPUT")"
-	[ -n "$PORT_VALUE" ] || PORT_VALUE="$PREWARM_PORT"
+	# Only an explicit empty string means "follow config". An absent key keeps
+	# the current value, so partial RPC callers cannot silently reset fields.
+	if input_has_key protocol "$INPUT"; then
+		PROTOCOL_VALUE="$(input_value protocol "$INPUT")"
+		[ "$PROTOCOL_VALUE" = "auto" ] && CLEAR_PROTOCOL=1
+	else
+		PROTOCOL_VALUE="$PREWARM_PROTOCOL"
+	fi
+	if input_has_key server "$INPUT"; then
+		SERVER_VALUE="$(input_value server "$INPUT")"
+		[ -z "$SERVER_VALUE" ] && CLEAR_SERVER=1
+	else
+		SERVER_VALUE="$PREWARM_SERVER"
+	fi
+	# Port is declared as a number in the RPC schema, so "follow config" is
+	# signalled with 0 rather than an empty string. An absent key keeps current.
+	if input_has_key port "$INPUT"; then
+		PORT_VALUE="$(prewarm_input_number port "$INPUT")"
+		if [ -z "$PORT_VALUE" ] || [ "$PORT_VALUE" = "0" ]; then
+			CLEAR_PORT=1
+		fi
+	else
+		PORT_VALUE="$PREWARM_PORT"
+	fi
 	INTERVAL_VALUE="$(prewarm_input_number interval "$INPUT")"
 	[ -n "$INTERVAL_VALUE" ] || INTERVAL_VALUE="$PREWARM_INTERVAL"
 	CONTENT_VALUE="$(prewarm_input_content "$INPUT")"
@@ -4528,22 +4634,26 @@ emit_prewarm_save() {
 		esac
 	fi
 	case "$PROTOCOL_VALUE" in
-		udp|tcp) ;;
+		auto|udp|tcp) ;;
 		*)
-			json_error "invalid_prewarm_protocol" "protocol must be udp or tcp"
+			json_error "invalid_prewarm_protocol" "protocol must be auto, udp or tcp"
 			return 1
 			;;
 	esac
-	if ! is_private_ipv4 "$SERVER_VALUE"; then
+	# An empty server/port is an explicit "follow config" and is valid; only a
+	# pinned value must be a private IPv4 / a legal port.
+	if [ "$CLEAR_SERVER" != "1" ] && ! is_private_ipv4 "$SERVER_VALUE"; then
 		json_error "invalid_prewarm_server" "server must be 127.0.0.1 or a private LAN IPv4 address of this device"
 		return 1
 	fi
-	case "$PORT_VALUE" in
-		''|*[!0-9]*) PORT_VALUE="" ;;
-	esac
-	if [ -z "$PORT_VALUE" ] || [ "$PORT_VALUE" -lt 1 ] || [ "$PORT_VALUE" -gt 65535 ]; then
-		json_error "invalid_prewarm_port" "port must be between 1 and 65535"
-		return 1
+	if [ "$CLEAR_PORT" != "1" ]; then
+		case "$PORT_VALUE" in
+			''|*[!0-9]*) PORT_VALUE="" ;;
+		esac
+		if [ -z "$PORT_VALUE" ] || [ "$PORT_VALUE" -lt 1 ] || [ "$PORT_VALUE" -gt 65535 ]; then
+			json_error "invalid_prewarm_port" "port must be between 1 and 65535"
+			return 1
+		fi
 	fi
 	case "$INTERVAL_VALUE" in
 		''|*[!0-9]*) INTERVAL_VALUE="" ;;
@@ -4574,7 +4684,7 @@ emit_prewarm_save() {
 		json_error "prewarm_write_failed" "cannot write prewarm list"
 		return 1
 	fi
-	LINE_COUNT="$(wc -l < "$TMP_FILE" 2>/dev/null || printf '0')"
+	LINE_COUNT="$(wc -l < "$TMP_FILE" 2>/dev/null | awk '{ print $1 + 0 }')"
 	if [ "$LINE_COUNT" -gt "$PREWARM_MAX_LINES" ]; then
 		rm -f "$TMP_FILE"
 		json_error "prewarm_list_too_long" "prewarm list exceeds ${PREWARM_MAX_LINES} lines"
@@ -4592,6 +4702,11 @@ emit_prewarm_save() {
 		return 1
 	fi
 
+	# Reply with the effective target: a cleared field resolves to the listener
+	# derived from config.yaml, so the UI can show exactly what will be used.
+	[ "$CLEAR_PROTOCOL" = "1" ] && PROTOCOL_VALUE=auto
+	[ "$CLEAR_SERVER" = "1" ] && SERVER_VALUE="$PREWARM_LISTENER_SERVER"
+	[ "$CLEAR_PORT" = "1" ] && PORT_VALUE="$PREWARM_LISTENER_PORT"
 	printf '{'
 	printf '"ok":true,'
 	printf '"enabled":'

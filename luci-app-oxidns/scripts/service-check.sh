@@ -420,9 +420,11 @@ assert_result 'v.ok === true'
 test "$(cat "$SERVICE_TEST_DIR/events")" = "$(printf 'stop\nquery\nwait\nquery\nwait\nquery')"
 reset_service_case delayed 0
 printf '' | /bin/sh "$SERVICE_TEST_DIR/drive.sh" prewarm_read > "$SERVICE_TEST_DIR/result" 2> "$SERVICE_TEST_DIR/error"
-# The prewarm target must be the port the core config declares (:5335), not the
-# old hardcoded 5333 that pointed at nothing on a stock image.
-assert_result 'v.ok === true && v.protocol === "udp" && v.server === "127.0.0.1" && v.port === "5335" && v.listener_port === "5335" && v.port_mismatch === false && v.content.includes("github.com") && v.content.includes("chatgpt.com")'
+# The prewarm target must be derived from the core config's `listen:` line:
+# port 5335 (not the old hardcoded 5333), server 127.0.0.1 for a wildcard bind,
+# protocol auto (UDP first, TCP retry). No field is pinned, so all *_manual
+# flags are false and there is no mismatch warning.
+assert_result 'v.ok === true && v.protocol === "auto" && v.server === "127.0.0.1" && v.port === "5335" && v.listener_server === "127.0.0.1" && v.listener_port === "5335" && v.protocol_manual === false && v.server_manual === false && v.port_manual === false && v.port_mismatch === false && v.content.includes("github.com") && v.content.includes("chatgpt.com")'
 
 # The core writes last_started_ms and last_completed_ms at different moments.
 # A successful in-place reload must be accepted by comparing the completion

@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.4.0\n"
+"Project-Id-Version: luci-app-switch-manager 1.4.2\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-06 00:00+0000\n"
 "PO-Revision-Date: 2026-12-06 00:00+0000\n"
@@ -506,6 +506,30 @@ msgstr "该端口将重新启用。"
 msgid "This port carries the management interface or another configured network interface. Disabling it may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
 msgstr "此端口承载管理接口或其他已配置的网络接口。禁用它可能断开当前会话或中断网络访问；若未确认，更改将自动回滚。"
 
+msgid "Enable EEE"
+msgstr "启用 EEE"
+
+msgid "Disable EEE"
+msgstr "禁用 EEE"
+
+msgid "Enable EEE on %s?"
+msgstr "在 %s 上启用 EEE？"
+
+msgid "Disable EEE on %s?"
+msgstr "在 %s 上禁用 EEE？"
+
+msgid "Energy-efficient Ethernet will be enabled on this port. The link may be renegotiated and briefly interrupt traffic."
+msgstr "将在该端口启用节能以太网。链路可能重新协商并短暂中断流量。"
+
+msgid "Energy-efficient Ethernet will be disabled on this port. The link may be renegotiated and briefly interrupt traffic."
+msgstr "将在该端口禁用节能以太网。链路可能重新协商并短暂中断流量。"
+
+msgid "This port carries the management interface or another configured network interface. Changing its EEE state may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+msgstr "此端口承载管理接口或其他已配置的网络接口。更改其 EEE 状态可能断开当前会话或中断网络访问；若未确认，更改将自动回滚。"
+
+msgid "Energy-efficient Ethernet is not supported on this port."
+msgstr "该端口不支持节能以太网。"
+
 msgid "The bridge name is invalid."
 msgstr "网桥名称无效。"
 
@@ -613,3 +637,123 @@ msgstr "后端返回了内部错误。"
 
 msgid "Unable to reach the backend."
 msgstr "无法连接后端。"
+
+msgid "Capabilities"
+msgstr "能力"
+
+msgid "Detected features and runtime dependencies"
+msgstr "检测到的特性与运行依赖"
+
+msgid "DSA switch"
+msgstr "DSA 交换机"
+
+msgid "Supported"
+msgstr "支持"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "RSTP"
+msgstr "RSTP"
+
+msgid "Per-bridge features"
+msgstr "各网桥特性"
+
+msgid "Switching providers"
+msgstr "交换机提供者"
+
+msgid "Runtime dependencies"
+msgstr "运行依赖"
+
+msgid "Available"
+msgstr "可用"
+
+msgid "Missing"
+msgstr "缺失"
+
+msgid "Configuration backups"
+msgstr "配置备份"
+
+msgid "Network configuration snapshots"
+msgstr "网络配置快照"
+
+msgid "Restoring a snapshot replaces the whole network configuration and is protected by the rollback timer."
+msgstr "恢复快照会替换整个网络配置，并受服务端回滚计时器保护。"
+
+msgid "Create backup"
+msgstr "创建备份"
+
+msgid "No backup yet."
+msgstr "暂无备份。"
+
+msgid "Rollback snapshot"
+msgstr "回滚快照"
+
+msgid "Manual backup"
+msgstr "手动备份"
+
+msgid "Restore"
+msgstr "恢复"
+
+msgid "Restore configuration backup?"
+msgstr "恢复配置备份？"
+
+msgid "This backup replaces the whole network configuration, including WAN, LAN and other interfaces. If connectivity is lost, the change rolls back automatically unless it is confirmed."
+msgstr "该备份会替换整个网络配置，包括 WAN、LAN 及其他接口。如果因此失去连接，且未在计时器到期前确认，更改将自动回滚。"
+
+msgid "Backup created."
+msgstr "备份已创建。"
+
+msgid "The selected backup no longer exists."
+msgstr "所选备份已不存在。"
+
+msgid "The selected file is not a valid network configuration backup."
+msgstr "所选文件不是有效的网络配置备份。"
+
+msgid "The backup name is invalid."
+msgstr "备份名称无效。"
+
+msgid "Changes to apply"
+msgstr "将应用的更改"
+
+msgid "No configuration changes."
+msgstr "没有需要应用的配置更改。"
+
+msgid "none"
+msgstr "无"
+
+msgid "Confirm and apply"
+msgstr "确认并应用"
+
+msgid "An advanced bridge value is invalid."
+msgstr "高级网桥参数的取值无效。"
+
+msgid "Invalid value for %s."
+msgstr "%s的取值无效。"
+
+msgid "Advanced"
+msgstr "高级"
+
+msgid "Bridge priority"
+msgstr "网桥优先级"
+
+msgid "Forward delay (s)"
+msgstr "转发延迟（秒）"
+
+msgid "Hello time (s)"
+msgstr "Hello 时间（秒）"
+
+msgid "Max age (s)"
+msgstr "最大年龄（秒）"
+
+msgid "MAC ageing time (s)"
+msgstr "MAC 老化时间（秒）"
+
+msgid "IGMP robustness"
+msgstr "IGMP 健壮性"
+
+msgid "IGMP query interval (1/100 s)"
+msgstr "IGMP 查询间隔（1/100 秒）"
+
+msgid "STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten."
+msgstr "STP 定时器和 IGMP 参数由 netifd 与其他网桥选项一并生效；编辑时保持数值不变的选项不会被改写。"

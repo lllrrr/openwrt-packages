@@ -89,11 +89,27 @@ function detailView(details) {
 		 .concat(kv(_('Advertised link modes'), modeList(details.advertisedModes)))));
 
 	var eee = details.eee || {};
-
-	children.push(detailSection(_('Energy-efficient Ethernet'), [
+	var eeeSection = detailSection(_('Energy-efficient Ethernet'), [
 		].concat(kv(_('EEE'), eee.supported === true
 			? (eee.enabled ? _('Enabled') : _('Disabled'))
-			: (eee.supported === false ? _('Unsupported') : null)))));
+			: (eee.supported === false ? _('Unsupported') : null))));
+
+	// The control is offered only after ethtool reported actual support. The
+	// write is a netifd `option eee` on the port's device section, protected by
+	// the usual validate -> preview -> apply -> rollback flow.
+	if (eee.supported === true && (eee.enabled === true || eee.enabled === false)) {
+		var enabling = !eee.enabled;
+
+		eeeSection.appendChild(E('div', { 'class': 'sm-card-actions' }, [
+			E('button', {
+				'class': 'btn cbi-button ' + (enabling ? 'cbi-button-action' : 'cbi-button-negative'),
+				'type': 'button',
+				'click': function() { openEeeDialog(details, enabling); }
+			}, enabling ? _('Enable EEE') : _('Disable EEE'))
+		]));
+	}
+
+	children.push(eeeSection);
 
 	var counters = details.statistics || {};
 
@@ -181,6 +197,45 @@ function portStateButton(port) {
 		'type': 'button',
 		'click': function() { openStateDialog(port, disabling); }
 	}, disabling ? _('Disable') : _('Enable'));
+}
+
+function openEeeDialog(port, enabling) {
+	var errorNode = E('div', { 'class': 'sm-dialog-error', 'style': 'display: none' }, '');
+	var actionButton = E('button', {
+		'class': 'btn cbi-button ' + (enabling ? 'cbi-button-action' : 'cbi-button-negative'),
+		'type': 'button'
+	}, enabling ? _('Enable EEE') : _('Disable EEE'));
+	var cancelButton = E('button', {
+		'class': 'btn cbi-button cbi-button-reset',
+		'type': 'button',
+		'click': function() { handle.close(); }
+	}, _('Cancel'));
+	var handle;
+
+	function submit() {
+		flow.apply({
+			action: 'port.eee',
+			device: port.name,
+			enabled: enabling
+		}, function() { handle.close(); }, errorNode, [ actionButton, cancelButton ]);
+	}
+
+	actionButton.addEventListener('click', submit);
+
+	handle = dialog.open({
+		title: (enabling ? _('Enable EEE on %s?') : _('Disable EEE on %s?')).format(port.label || port.name),
+		body: [
+			E('p', { 'class': 'sm-muted' }, enabling
+				? _('Energy-efficient Ethernet will be enabled on this port. The link may be renegotiated and briefly interrupt traffic.')
+				: _('Energy-efficient Ethernet will be disabled on this port. The link may be renegotiated and briefly interrupt traffic.')),
+			port.management === true
+				? E('p', { 'class': 'sm-dialog-warning' },
+					_('This port carries the management interface or another configured network interface. Changing its EEE state may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed.'))
+				: '',
+			errorNode
+		],
+		actions: [ cancelButton, actionButton ]
+	});
 }
 
 function openStateDialog(port, disabling) {
