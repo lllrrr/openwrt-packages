@@ -1,0 +1,146 @@
+/* ========== 切角（chamfer） ==========
+   参考稿的控件不是圆角：按钮 / 胶囊 / 输入框只切「右上 + 左下」两个 45° 角，
+   顶部导航槽四个角都切。切角尺寸取自参考图实测（逐行内缩量线性递减 1px/行）：
+
+     126×38 主按钮 → 9px     84×32 描边按钮 → 6px    67×38 页签 → 6px
+      43×23 胶囊   → 6px     41×26 胶囊     → 7px    38px 搜索框 → 8px
+
+   切角≈控件高度的 20%~26%，按高度分三档：34~38px→7px、28~32px→6px、22~26px→5px。
+
+   用 corner-shape:bevel 而不是 clip-path：clip-path 会把描边一并裁掉，
+   而参考图的斜边上是有 1px 边框的；corner-shape 让 border、背景、阴影都
+   沿斜边绘制。整体包在 @supports 里，不支持的浏览器保留前面分片的小圆角，
+   不会退化成直角。
+
+   本分片排在最后（文件名 10-），同特异性下覆盖前面各分片的 border-radius。
+   四个值顺序：左上 / 右上 / 右下 / 左下。 */
+
+@supports (corner-shape: bevel) {
+	/* 34px 档：主/次按钮、输入框、下拉 */
+	.agh-btn,
+	.agh-select-toggle,
+	.agh-select-hit,
+	input[type="text"],
+	input[type="number"],
+	input[type="password"],
+	input[type="search"],
+	select,
+	textarea{
+		border-radius:0 var(--agh-chamfer) 0 var(--agh-chamfer);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 30px 档：顶部页签 */
+	.agh-tab{
+		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 28px 档：胶囊、徽标、小按钮、主题按钮 */
+	.agh-small-btn,
+	.agh-ghost-btn,
+	.agh-theme-btn,
+	.agh-update-tip,
+	.agh-pill,
+	.agh-badge,
+	.agh-core-badge{
+		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 22~24px 档：迷你按钮、版本号、分段器 */
+	.agh-mini-btn,
+	.agh-version,
+	.agh-seg,
+	.agh-seg button{
+		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 顶部导航槽：四个角都切 */
+	.agh-tabs-scroll{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 卡片外框：四个角都切，尺寸比控件再小一点（实测 6px） */
+	.agh-card{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 最外层画布与顶栏：参考稿外壳同样是四角切，约 6px */
+	.agh-app{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+	.agh-topbar{
+		border-radius:var(--agh-chamfer-sm) var(--agh-chamfer-sm) 0 0;
+		corner-shape:bevel bevel round round;
+	}
+
+	/* 二级页签：只切右上角，与底边绿线的页签语言一致 */
+	.agh-subtab{
+		border-radius:0 var(--agh-chamfer-xs) 0 0;
+		corner-shape:round bevel round round;
+	}
+
+	/* 内嵌面板：编辑器、日志块、进度框、说明块、空状态，与卡片同一套四角切 */
+	.agh-code,
+	.agh-log,
+	.agh-progress-wrap,
+	.agh-rules-aside,
+	.agh-notice-warn,
+	.agh-empty,
+	.agh-metrics,
+	.agh-form-grid-5,
+	.agh-update-notes{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 弹窗、提示条、下拉菜单：浮层同样是四角切 */
+	.agh-modal-body,
+	.agh-toast,
+	.agh-select-menu{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 页脚玻璃胶囊：参考稿的胶囊只切右上 + 左下 */
+	.agh-footer-link a.agh-glass-btn{
+		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 步骤序号方块：20px 小方块，切角与开关轨道同比例 */
+	.agh-step-no{
+		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 微标签（规则标签 / 来源 / Beta）：12~16px 高，切 3px 与开关滑块同比例 */
+	.agh-rule-tag,
+	.agh-rule-source,
+	.agh-beta-tag{
+		border-radius:0 3px 0 3px;
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 下拉菜单选项：选中块同样切角 */
+	.agh-select-menu .agh-option,
+	.agh-seg button{
+		border-radius:0 3px 0 3px;
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 开关：轨道 42×22 切 7px、滑块 16×16 切 3px，与参考图一致 */
+	.agh-switch > span{
+		border-radius:0 7px 0 7px;
+		corner-shape:round bevel round bevel;
+	}
+	.agh-switch > span::after{
+		border-radius:0 3px 0 3px;
+		corner-shape:round bevel round bevel;
+	}
+}

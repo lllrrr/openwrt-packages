@@ -11,6 +11,10 @@ PERSIST_DIR="/etc/oxidns/core"
 PERSIST_BIN="$PERSIST_DIR/oxidns"
 PERSIST_WEBUI="$PERSIST_DIR/webui"
 TARGETS_FILE="${OXIDNS_TARGETS_FILE:-/usr/share/oxidns/targets.json}"
+# T1: runtime trust root for the core binary. Geo data is a separate data
+# channel: it follows the newest published release and is deliberately not
+# pinned here.
+RUNTIME_PINS_FILE="${OXIDNS_RUNTIME_PINS_FILE:-/usr/share/oxidns/runtime-pins.json}"
 DEFAULT_CONFIG_PATH="/etc/oxidns/config.yaml"
 DEFAULT_WORKING_DIR="/var/lib/oxidns"
 DEFAULT_SERVICE_NAME="oxidns"
@@ -55,19 +59,23 @@ PREWARM_MAX_BYTES=65536
 PREWARM_MAX_LINES=1000
 
 # Geo data (geoip.dat / geosite.dat). Defaults point at the self-maintained
-# NetForgeCN/v2ray-rules-dat release assets: Loyalsoldier full set plus the
-# extra netforge-* ad tags used by the config's geosite_ads / cn_all providers.
-# G1: unlike core/rules, geo data used to follow /releases/latest with an
-# optional hash. The firmware pin manifest is now authoritative: the default
-# URL is built from a fixed tag and the digest is mandatory. load_settings()
-# overrides the tag from runtime-pins.json when that manifest is present.
+# NetForgeCN/v2ray-rules-dat "latest" release assets: Loyalsoldier full set
+# plus the extra netforge-* ad tags used by the config's geosite_ads / cn_all
+# providers. GitHub's /releases/latest/download/ pointer redirects to the
+# newest published release, so a device picks up new data without a reflash
+# and without a firmware-pinned tag. Geo data is a data channel, not an
+# executable: no SHA-256 pin is required or verified at download time.
+# Download integrity is still protected by a successful HTTP fetch, a
+# non-empty / minimum-size payload, staging and atomic replacement, with the
+# previous files kept on any failure.
 # Landing dir matches the config providers (/usr/share/v2ray) and the
 # v2ray-geodata package.
-GEO_REPOSITORY="${OXIDNS_GEO_REPOSITORY:-NetForgeCN/v2ray-rules-dat}"
-DEFAULT_GEO_TAG="${OXIDNS_GEO_TAG:-202611280340}"
-DEFAULT_GEOIP_URL="${OXIDNS_GEOIP_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$DEFAULT_GEO_TAG/geoip.dat}"
-DEFAULT_GEOSITE_URL="${OXIDNS_GEOSITE_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$DEFAULT_GEO_TAG/geosite.dat}"
+DEFAULT_GEOIP_URL="${OXIDNS_GEOIP_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geoip.dat}"
+DEFAULT_GEOSITE_URL="${OXIDNS_GEOSITE_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geosite.dat}"
 DEFAULT_GEO_DIR="${OXIDNS_GEO_DIR:-/usr/share/v2ray}"
+# A downloaded geo file smaller than this is treated as truncated or an error
+# page. Both real assets are several megabytes; 64 KiB is a safe floor.
+GEO_MIN_BYTES=65536
 GEO_PROGRESS_LOG="$CORE_PROGRESS_DIR/geo-progress.log"
 GEO_RUNNING_FILE="$CORE_PROGRESS_DIR/geo.running"
 
@@ -109,12 +117,12 @@ ALLOW_CORE_UPLOAD_DEFAULT=0		# S2: uploaded cores are opt-in (UCI allow_core_upl
 
 # T1: runtime trust root. A firmware ships a read-only pin manifest built from
 # the same fixed hashes used at build time (see pins/runtime-pins.json in the
-# downstream firmware kit). When present, core/rules updates resolve the fixed
-# tag and require the asset hash to match the pin; GitHub's own asset digest is
-# no longer the sole trust root. When absent, updates fail closed unless the
-# operator explicitly opts in to unpinned latest via UCI.
-RUNTIME_PINS_FILE="${OXIDNS_RUNTIME_PINS_FILE:-/usr/share/oxidns/runtime-pins.json}"
-ALLOW_UNPINNED_RELEASE_DEFAULT=0	# T1: latest/per_page=100 needs explicit opt-in
+# downstream firmware kit). When present, core updates resolve the fixed tag
+# and require the asset hash to match the pin; GitHub's own asset digest is no
+# longer the sole trust root. When absent, updates fail closed unless the
+# operator explicitly opts in to unpinned latest via UCI. Geo data does not
+# use this policy: it follows the releases/latest pointer without any pin.
+ALLOW_UNPINNED_RELEASE_DEFAULT=0	# T1: unpinned core updates need explicit opt-in
 
 # C3: fail with a structured JSON error instead of an empty ubus reply when a
 # required command is missing.
@@ -544,6 +552,23 @@ uci_delete_if_present() {
 # only at service start under a lock; calling it from a read path could rewrite
 # the config merely because the UI polled status.
 
+# Older firmwares wrote their pinned "/releases/download/<12-digit tag>/"
+# URL into UCI when the Geo page was saved. A sysupgrade keeps that value,
+# which would silently freeze the device on a dated tag. Treat such a URL as
+# "no custom URL" so the default releases/latest pointer wins. Pure shell:
+# busybox grep has no reliable {n} interval support here.
+geo_is_legacy_default() {
+	case "$1" in
+		https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/*) ;;
+		*) return 1 ;;
+	esac
+	LEGACY_TAG="${1##*/download/}"
+	LEGACY_TAG="${LEGACY_TAG%%/*}"
+	[ "${#LEGACY_TAG}" -eq 12 ] || return 1
+	case "$LEGACY_TAG" in *[!0-9]*) return 1 ;; esac
+	[ "${1##*/}" = "$2" ]
+}
+
 load_settings() {
 	SERVICE_NAME="$DEFAULT_SERVICE_NAME"
 	CONFIG_PATH="${OXIDNS_CONFIG_PATH:-$(uci_get config_path "$DEFAULT_CONFIG_PATH")}"
@@ -578,22 +603,16 @@ load_settings() {
 		1|true|yes|on) ALLOW_UNPINNED_RELEASE=1 ;;
 		*) ALLOW_UNPINNED_RELEASE=0 ;;
 	esac
-	# Geo data: empty means follow the newest published release of the geo
-	# repository (see geo_resolve_latest). The URL and the digest are both
-	# resolved at download time from the release metadata, so the daily
-	# update works without a firmware pin.
+	# Geo data: empty means use the /releases/latest/download/ default, which
+	# GitHub redirects to the newest published release at fetch time. A custom
+	# URL is still allowed; no SHA-256 pin is required for either side.
 	GEOIP_URL="$(uci_get geoip_url '')"
 	GEOSITE_URL="$(uci_get geosite_url '')"
+	# Migrate the dated defaults that older firmwares persisted into UCI.
+	if geo_is_legacy_default "$GEOIP_URL" geoip.dat; then GEOIP_URL=""; fi
+	if geo_is_legacy_default "$GEOSITE_URL" geosite.dat; then GEOSITE_URL=""; fi
 	GEO_DIR="$(uci_get geo_dir '')"
-	# A custom URL is still allowed, but then the operator must supply their
-	# own 64-hex digest in UCI; missing/invalid digests always fail closed.
-	# The default URLs are resolved from the release metadata, so the digest
-	# for them is filled in by geo_resolve_latest().
-	GEOIP_SHA256="$(uci_get geoip_sha256 '')"
-	GEOSITE_SHA256="$(uci_get geosite_sha256 '')"
-	# Remember whether the operator pinned a custom URL: only then does the
-	# UCI digest apply. For the default (latest) URLs the digest comes from
-	# the release metadata.
+	# Remember whether the operator set a custom URL (used by the status view).
 	GEOIP_CUSTOM_URL=0
 	GEOSITE_CUSTOM_URL=0
 	[ -z "$GEOIP_URL" ] || GEOIP_CUSTOM_URL=1
@@ -4222,95 +4241,6 @@ emit_hijack_save() {
 
 # ===== Geo data (geoip.dat / geosite.dat download + atomic replace) =====
 
-# G2: resolve the newest published release of the geo repository and the
-# download URLs plus digests of its geoip.dat / geosite.dat assets.
-#
-# The geo data is a data channel, exactly like the rule subscriptions were:
-# a firmware-pinned tag can never deliver the daily update. The trust anchor
-# is the release asset's own digest, taken from the GitHub release metadata
-# and verified against the downloaded bytes before anything is installed. A
-# release without a usable digest fails closed and the previous files stay.
-#
-# Sets: GEO_LATEST_TAG, GEO_LATEST_IP_URL, GEO_LATEST_IP_SHA256,
-#        GEO_LATEST_SITE_URL, GEO_LATEST_SITE_SHA256.
-# Returns 0 on success, 1 on failure (message in GEO_RESOLVE_ERROR).
-geo_resolve_latest() {
-	WORK_DIR="$1"
-	GEO_LATEST_TAG=""
-	GEO_LATEST_IP_URL=""
-	GEO_LATEST_IP_SHA256=""
-	GEO_LATEST_SITE_URL=""
-	GEO_LATEST_SITE_SHA256=""
-	GEO_RESOLVE_ERROR=""
-
-	RELEASES_FILE="$WORK_DIR/geo-releases.json"
-	if ! download_file "$GITHUB_API_BASE/repos/$GEO_REPOSITORY/releases?per_page=100" "$RELEASES_FILE"; then
-		GEO_RESOLVE_ERROR="cannot list releases: ${DOWNLOAD_ERROR:-unknown}"
-		core_progress_log "error" "$GEO_RESOLVE_ERROR"
-		return 1
-	fi
-
-	# The newest tag is the highest 12-digit one; the repository publishes
-	# exactly one release per UTC day with that name.
-	GEO_TAG_LIST="$(jsonfilter -i "$RELEASES_FILE" -e '@[*].tag_name' 2>/dev/null || true)"
-	if [ -z "$GEO_TAG_LIST" ]; then
-		GEO_TAG_LIST="$(tr ',' '\n' < "$RELEASES_FILE" 2>/dev/null \
-			| sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)"
-	fi
-	if [ -z "$GEO_TAG_LIST" ]; then
-		GEO_RESOLVE_ERROR="release listing has no tag_name field"
-		core_progress_log "error" "$GEO_RESOLVE_ERROR"
-		return 1
-	fi
-	GEO_LATEST_TAG="$(printf '%s\n' "$GEO_TAG_LIST" \
-		| sed -n 's/^\([0-9]\{12\}\)$/\1/p' \
-		| version_sort | tail -n 1)"
-	if [ -z "$GEO_LATEST_TAG" ]; then
-		GEO_RESOLVE_ERROR="no release tag matching a 12-digit timestamp"
-		core_progress_log "error" "$GEO_RESOLVE_ERROR"
-		return 1
-	fi
-	core_progress_log "info" "geo release resolved to newest published: $GEO_LATEST_TAG"
-
-	RELEASE_FILE="$WORK_DIR/geo-release.json"
-	if ! download_file "$GITHUB_API_BASE/repos/$GEO_REPOSITORY/releases/tags/$GEO_LATEST_TAG" "$RELEASE_FILE"; then
-		GEO_RESOLVE_ERROR="cannot fetch metadata for $GEO_LATEST_TAG: ${DOWNLOAD_ERROR:-unknown}"
-		core_progress_log "error" "$GEO_RESOLVE_ERROR"
-		return 1
-	fi
-
-	SELECT_RC=0
-	select_release_asset "$RELEASE_FILE" "geoip.dat" || SELECT_RC=$?
-	if [ "$SELECT_RC" -ne 0 ]; then
-		GEO_RESOLVE_ERROR="release $GEO_LATEST_TAG has no geoip.dat asset"
-		core_progress_log "error" "$GEO_RESOLVE_ERROR"
-		return 1
-	fi
-	GEO_LATEST_IP_URL="$SELECT_URL"
-	GEO_LATEST_IP_SHA256="$(printf '%s' "$SELECT_SHA256" | sed -n 's/^sha256://p')"
-	valid_sha256 "$GEO_LATEST_IP_SHA256" || GEO_LATEST_IP_SHA256=""
-
-	SELECT_RC=0
-	select_release_asset "$RELEASE_FILE" "geosite.dat" || SELECT_RC=$?
-	if [ "$SELECT_RC" -ne 0 ]; then
-		GEO_RESOLVE_ERROR="release $GEO_LATEST_TAG has no geosite.dat asset"
-		core_progress_log "error" "$GEO_RESOLVE_ERROR"
-		return 1
-	fi
-	GEO_LATEST_SITE_URL="$SELECT_URL"
-	GEO_LATEST_SITE_SHA256="$(printf '%s' "$SELECT_SHA256" | sed -n 's/^sha256://p')"
-	valid_sha256 "$GEO_LATEST_SITE_SHA256" || GEO_LATEST_SITE_SHA256=""
-
-	# A digest is not optional: without it the download could not be
-	# verified, and the previous bytes must stay in place.
-	if [ -z "$GEO_LATEST_IP_SHA256" ] || [ -z "$GEO_LATEST_SITE_SHA256" ]; then
-		GEO_RESOLVE_ERROR="release $GEO_LATEST_TAG does not publish a SHA-256 digest for its geo assets"
-		core_progress_log "error" "$GEO_RESOLVE_ERROR"
-		return 1
-	fi
-	return 0
-}
-
 # R3/R4: the running file is only trusted when its pid is alive. A stale pid
 # also allows the matching geo lock to be reclaimed by acquire_dir_lock().
 geo_running() {
@@ -4523,10 +4453,8 @@ emit_geo_get() {
 	printf ',"geoip_url_default":'; json_string "$DEFAULT_GEOIP_URL"
 	printf ',"geosite_url_default":'; json_string "$DEFAULT_GEOSITE_URL"
 	printf ',"geo_dir_default":'; json_string "$DEFAULT_GEO_DIR"
-	printf ',"geoip_sha256":'; json_string "$GEOIP_SHA256"
-	printf ',"geosite_sha256":'; json_string "$GEOSITE_SHA256"
-	# The defaults are no longer a pinned tag: the update follows the newest
-	# published release, so the URL is resolved at download time.
+	# Both defaults are /releases/latest/download/ pointers. The status field
+	# is true only when neither side was replaced by a custom URL.
 	printf ',"geo_follows_latest":'; if [ "$GEOIP_CUSTOM_URL" -eq 0 ] && [ "$GEOSITE_CUSTOM_URL" -eq 0 ]; then json_bool 1; else json_bool 0; fi
 	printf ',"geoip_url_custom":'; if [ -n "$GEOIP_URL" ]; then json_bool 1; else json_bool 0; fi
 	printf ',"geosite_url_custom":'; if [ -n "$GEOSITE_URL" ]; then json_bool 1; else json_bool 0; fi
@@ -4552,16 +4480,10 @@ geo_save_apply() {
 	if [ "$DIR_IN" != "$DEFAULT_GEO_DIR" ]; then
 		uci -q set "oxidns.main.geo_dir=$DIR_IN" || return 1
 	fi
-	if [ -n "$IP_SHA_IN" ]; then
-		uci -q set "oxidns.main.geoip_sha256=$IP_SHA_IN" || return 1
-	else
-		uci_delete_if_present oxidns.main.geoip_sha256 || return 1
-	fi
-	if [ -n "$SITE_SHA_IN" ]; then
-		uci -q set "oxidns.main.geosite_sha256=$SITE_SHA_IN" || return 1
-	else
-		uci_delete_if_present oxidns.main.geosite_sha256 || return 1
-	fi
+	# Geo SHA-256 pins are retired. Drop any legacy values left by an older
+	# package so a sysupgrade does not carry dead settings forward.
+	uci_delete_if_present oxidns.main.geoip_sha256 || return 1
+	uci_delete_if_present oxidns.main.geosite_sha256 || return 1
 	return 0
 }
 
@@ -4571,35 +4493,16 @@ emit_geo_save() {
 	IP_IN="$(input_value geoip_url "$INPUT")"
 	SITE_IN="$(input_value geosite_url "$INPUT")"
 	DIR_IN="$(input_value geo_dir "$INPUT")"
-	IP_SHA_IN="$(input_value geoip_sha256 "$INPUT")"
-	SITE_SHA_IN="$(input_value geosite_sha256 "$INPUT")"
 	IP_IN="${IP_IN:-$DEFAULT_GEOIP_URL}"
 	SITE_IN="${SITE_IN:-$DEFAULT_GEOSITE_URL}"
 	DIR_IN="${DIR_IN:-$DEFAULT_GEO_DIR}"
-	if [ -n "$IP_SHA_IN" ] && ! valid_sha256 "$IP_SHA_IN"; then
-		json_error "invalid_geo_settings" "geoip_sha256 must be 64 hex digits"
-		return 1
-	fi
-	if [ -n "$SITE_SHA_IN" ] && ! valid_sha256 "$SITE_SHA_IN"; then
-		json_error "invalid_geo_settings" "geosite_sha256 must be 64 hex digits"
-		return 1
-	fi
 	if ! valid_geo_url "$IP_IN" || ! valid_geo_url "$SITE_IN" || ! valid_geo_dir "$DIR_IN"; then
 		json_error "invalid_geo_settings" "configured geo url or directory is invalid"
 		return 1
 	fi
-	# G2: the default URLs follow the newest published release and take
-	# their digest from the release metadata, so no digest is required here.
-	# A custom URL must carry its own digest or the settings change is
-	# rejected up front.
-	if [ "$IP_IN" != "$DEFAULT_GEOIP_URL" ] && ! valid_sha256 "$IP_SHA_IN"; then
-		json_error "invalid_geo_settings" "custom GeoIP URL requires a 64-hex SHA-256 pin"
-		return 1
-	fi
-	if [ "$SITE_IN" != "$DEFAULT_GEOSITE_URL" ] && ! valid_sha256 "$SITE_SHA_IN"; then
-		json_error "invalid_geo_settings" "custom GeoSite URL requires a 64-hex SHA-256 pin"
-		return 1
-	fi
+	# Geo data has no SHA-256 pin: both the default /releases/latest/ pointer
+	# and a custom URL are accepted as-is. download_file() plus the staged
+	# install are the integrity guarantees.
 	if ! uci_transaction oxidns geo_save_apply; then
 		json_error "geo_save_failed" "cannot commit geo settings"
 		return 1
@@ -4776,22 +4679,15 @@ run_geo_download_job() {
 				core_progress_log "error" "downloaded $GEO_KIND.dat is empty"
 				break
 			fi
-			GEO_PIN=""
-			if [ "$GEO_KIND" = "geoip" ]; then GEO_PIN="$GEOIP_SHA256"; else GEO_PIN="$GEOSITE_SHA256"; fi
-			# G1: a digest is no longer optional. Firmware pins are used for
-			# default URLs; custom URLs must carry an explicit UCI digest.
-			if ! valid_sha256 "$GEO_PIN"; then
+			# Geo data is a data channel, not an executable: no SHA-256 pin
+			# is enforced. Guard against a truncated payload or an error page
+			# being installed as geodata instead.
+			if [ "$GEO_SIZE" -lt "$GEO_MIN_BYTES" ]; then
 				GEO_FAILED=1
-				core_progress_log "error" "$GEO_KIND.dat has no valid SHA-256 pin (firmware pin missing or custom URL without pin)"
+				core_progress_log "error" "downloaded $GEO_KIND.dat is too small ($GEO_SIZE bytes)"
 				break
 			fi
-			GEO_ACTUAL="$(sha256_file "$GEO_FILE")"
-			if [ "$GEO_ACTUAL" != "$GEO_PIN" ]; then
-				GEO_FAILED=1
-				core_progress_log "error" "$GEO_KIND.dat sha256 mismatch (expected $GEO_PIN, got $GEO_ACTUAL)"
-				break
-			fi
-			core_progress_log "info" "$GEO_KIND.dat sha256 verified"
+			core_progress_log "info" "$GEO_KIND.dat downloaded ($GEO_SIZE bytes)"
 		done
 	fi
 
@@ -4881,38 +4777,11 @@ emit_geo_download() {
 	EFF_IP="${GEOIP_URL:-$DEFAULT_GEOIP_URL}"
 	EFF_SITE="${GEOSITE_URL:-$DEFAULT_GEOSITE_URL}"
 	EFF_DIR="${GEO_DIR:-$DEFAULT_GEO_DIR}"
-	# G2: with the default URLs, resolve the newest published release and
-	# take both the download URLs and the expected digests from its metadata.
-	# A custom URL keeps using the operator-supplied UCI digest.
-	if [ "$GEOIP_CUSTOM_URL" -eq 0 ] && [ "$GEOSITE_CUSTOM_URL" -eq 0 ]; then
-		RESOLVE_WORK="$TMP_ROOT/oxidns-geo-resolve.$$"
-		mkdir -p "$RESOLVE_WORK" 2>/dev/null || {
-			json_error "geo_resolve_failed" "cannot create a temporary directory"
-			return 1
-		}
-		if ! geo_resolve_latest "$RESOLVE_WORK"; then
-			rm -rf "$RESOLVE_WORK" 2>/dev/null || true
-			json_error "geo_resolve_failed" "${GEO_RESOLVE_ERROR:-cannot resolve the newest geo release}"
-			return 1
-		fi
-		rm -rf "$RESOLVE_WORK" 2>/dev/null || true
-		EFF_IP="$GEO_LATEST_IP_URL"
-		EFF_SITE="$GEO_LATEST_SITE_URL"
-		GEOIP_SHA256="$GEO_LATEST_IP_SHA256"
-		GEOSITE_SHA256="$GEO_LATEST_SITE_SHA256"
-	fi
+	# Each side downloads its own URL: the default /releases/latest/download/
+	# pointer is resolved by GitHub at fetch time, while a custom URL is used
+	# as-is. No release metadata lookup and no SHA-256 pin are involved.
 	if ! valid_geo_url "$EFF_IP" || ! valid_geo_url "$EFF_SITE" || ! valid_geo_dir "$EFF_DIR"; then
 		json_error "invalid_geo_settings" "configured geo url or directory is invalid"
-		return 1
-	fi
-	# The digest is mandatory in every case: the default URLs get it from the
-	# release metadata, a custom URL from UCI.
-	if ! valid_sha256 "$GEOIP_SHA256"; then
-		json_error "invalid_geo_settings" "geoip data requires a 64-hex SHA-256 digest"
-		return 1
-	fi
-	if ! valid_sha256 "$GEOSITE_SHA256"; then
-		json_error "invalid_geo_settings" "geosite data requires a 64-hex SHA-256 digest"
 		return 1
 	fi
 	RESTART="$(input_bool restart "$INPUT")"
@@ -6097,7 +5966,7 @@ case "${1:-}" in
 		printf '"hijack_get":{},'
 		printf '"hijack_save":{"enabled":"boolean","port_mode":"string","port":"number"},'
 		printf '"geo_get":{},'
-		printf '"geo_save":{"geoip_url":"string","geosite_url":"string","geo_dir":"string","geoip_sha256":"string","geosite_sha256":"string"},'
+		printf '"geo_save":{"geoip_url":"string","geosite_url":"string","geo_dir":"string"},'
 		printf '"geo_reset":{},'
 		printf '"geo_download":{"restart":"boolean"},'
 		printf '"geo_progress":{},'

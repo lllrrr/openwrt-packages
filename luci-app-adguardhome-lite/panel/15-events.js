@@ -27,6 +27,10 @@
 		if ($('agh-refresh-status')) $('agh-refresh-status').onclick = function () { refreshStatus(); };
 		if ($('agh-stats-clear')) $('agh-stats-clear').onclick = clearStats;
 		if ($('agh-theme-toggle')) $('agh-theme-toggle').onclick = toggleTheme;
+		if ($('agh-layout-toggle')) $('agh-layout-toggle').onclick = toggleLayout;
+		if ($('agh-set-layout')) $('agh-set-layout').onchange = function () {
+			setLayout(this.value, true);
+		};
 		if ($('agh-legacy-clean')) $('agh-legacy-clean').onclick = cleanLegacy;
 		if ($('agh-selftest-btn')) $('agh-selftest-btn').onclick = runSelftest;
 		if ($('agh-selftest-close')) $('agh-selftest-close').onclick = closeSelftestModal;
@@ -65,8 +69,7 @@
 		if ($('agh-plugin-update-cancel')) $('agh-plugin-update-cancel').onclick = closePluginUpdateModal;
 		if ($('agh-plugin-update-mask')) $('agh-plugin-update-mask').onclick = closePluginUpdateModal;
 		if ($('agh-plugin-update-start')) $('agh-plugin-update-start').onclick = startPluginUpdate;
-		if ($('agh-plugin-force')) $('agh-plugin-force').onchange = togglePluginForce;
-		if ($('agh-plugin-version-input')) $('agh-plugin-version-input').oninput = syncPluginNotes;
+		if ($('agh-plugin-version-input')) $('agh-plugin-version-input').onchange = syncPluginNotes;
 		if ($('agh-plugin-update-dismiss')) $('agh-plugin-update-dismiss').onclick = hidePluginProgress;
 		document.addEventListener('keydown', function (e) {
 			if (e.key !== 'Escape') return;

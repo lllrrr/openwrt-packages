@@ -17,8 +17,8 @@
 #  说明：应用列表不是写死的 —— 每次运行都会重新扫描
 #        /usr/share/luci/menu.d/*.json 与 /usr/lib/lua/luci/controller/**/*.lua，
 #        因此新装/卸载应用后直接再点一次排序即可。
-#        Lua 控制器支持单行 / 跨行 / table 跨行 entry()、appname 变量、_(...) 与
-#        translate(...) 标题；抓不到标题时按 app 名兜底，保证顶层节点一定参与排序。
+#        Lua 控制器支持单行 / 跨行 / table 跨行 entry()、appname 变量、单/双引号路径与
+#        _(...)、translate(...) 标题；抓不到标题时按 app 名兜底，保证顶层节点一定参与排序。
 #
 #  环境变量（测试用）：MENUSORT_MD / MENUSORT_LC / MENUSORT_PY / MENUSORT_LOG
 # =============================================================================
@@ -105,13 +105,13 @@ collect() {
 					return o - c
 				}
 				function has_title(s) {
-					return (s ~ /_[ \t]*\([ \t]*"[^"]*"/ || s ~ /translate[ \t]*\([ \t]*"[^"]*"/)
+					return (s ~ /_[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/ || s ~ /translate[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/)
 				}
 				function grab_title(s,   m) {
 					if (title != "") return
-					if (match(s, /_[ \t]*\([ \t]*"[^"]*"/) || match(s, /translate[ \t]*\([ \t]*"[^"]*"/)) {
+					if (match(s, /_[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/) || match(s, /translate[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/)) {
 						m = substr(s, RSTART, RLENGTH)
-						sub(/^.*\([ \t]*"/, "", m); sub(/"$/, "", m)
+						sub(/^.*\([ \t]*[\047"]/, "", m); sub(/[\047"]$/, "", m)
 						title = m
 					}
 				}
@@ -131,10 +131,10 @@ collect() {
 						if (nl >= 24 || (d <= 0 && (title != "" || saw))) close_blk()
 						next
 					}
-					if (line ~ /"admin"[ \t]*,[ \t]*"services"[ \t]*,[ \t]*"[A-Za-z0-9_.-]+"[ \t]*(}|$)/) {
+					if (line ~ /[\047"]admin[\047"][ \t]*,[ \t]*[\047"]services[\047"][ \t]*,[ \t]*[\047"][A-Za-z0-9_.-]+[\047"][ \t]*(}|$)/) {
 						app = line
-						sub(/.*"services"[ \t]*,[ \t]*"/, "", app); sub(/".*/, "", app)
-					} else if (line ~ /"admin"[ \t]*,[ \t]*"services"[ \t]*,[ \t]*appname[ \t]*(}|$)/) {
+						sub(/.*[\047"]services[\047"][ \t]*,[ \t]*[\047"]/, "", app); sub(/[\047"].*/, "", app)
+					} else if (line ~ /[\047"]admin[\047"][ \t]*,[ \t]*[\047"]services[\047"][ \t]*,[ \t]*appname[ \t]*(}|$)/) {
 						app = BASE
 					} else {
 						next
@@ -269,12 +269,12 @@ apply_one() {   # $1=app  $2=order  $3=srcfile
 				}
 				function is_top(line,   a) {
 					if (line ~ /^[ \t]*--/) return 0
-					if (line ~ /"admin"[ \t]*,[ \t]*"services"[ \t]*,[ \t]*"[A-Za-z0-9_.-]+"[ \t]*(}|$)/) {
+					if (line ~ /[\047"]admin[\047"][ \t]*,[ \t]*[\047"]services[\047"][ \t]*,[ \t]*[\047"][A-Za-z0-9_.-]+[\047"][ \t]*(}|$)/) {
 						a = line
-						sub(/.*"services"[ \t]*,[ \t]*"/, "", a); sub(/".*/, "", a)
+						sub(/.*[\047"]services[\047"][ \t]*,[ \t]*[\047"]/, "", a); sub(/[\047"].*/, "", a)
 						return (a == app)
 					}
-					if (line ~ /"admin"[ \t]*,[ \t]*"services"[ \t]*,[ \t]*appname[ \t]*(}|$)/)
+					if (line ~ /[\047"]admin[\047"][ \t]*,[ \t]*[\047"]services[\047"][ \t]*,[ \t]*appname[ \t]*(}|$)/)
 						return (app == base)
 					return 0
 				}
@@ -295,7 +295,7 @@ apply_one() {   # $1=app  $2=order  $3=srcfile
 							print msg >> logf
 						} else {
 							for (i = 1; i <= cnt; i++)
-								if (buf[i] ~ /_[ \t]*\([ \t]*"[^"]*"/ || buf[i] ~ /translate[ \t]*\([ \t]*"[^"]*"/) last = i
+								if (buf[i] ~ /_[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/ || buf[i] ~ /translate[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/) last = i
 							if (last > 0) {
 								l = buf[last]; p = 0
 								for (k = 1; k <= length(l); k++)
@@ -313,7 +313,7 @@ apply_one() {   # $1=app  $2=order  $3=srcfile
 					if (inblk) {
 						buf[++cnt] = line
 						if (line !~ /^[ \t]*--/) {
-							if (line ~ /_[ \t]*\([ \t]*"[^"]*"/ || line ~ /translate[ \t]*\([ \t]*"[^"]*"/) got = 1
+							if (line ~ /_[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/ || line ~ /translate[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/) got = 1
 							d += delta(line)
 						}
 						nl++
@@ -325,7 +325,7 @@ apply_one() {   # $1=app  $2=order  $3=srcfile
 					if (is_top(line)) {
 						inblk = 1; cnt = 0; nl = 1; buf[++cnt] = line; d = delta(line)
 						saw = (index(line, "entry(") > 0)
-						got = (line ~ /_[ \t]*\([ \t]*"[^"]*"/ || line ~ /translate[ \t]*\([ \t]*"[^"]*"/)
+						got = (line ~ /_[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/ || line ~ /translate[ \t]*\([ \t]*[\047"][^"\047]*[\047"]/)
 						if (d <= 0 && (got || saw)) {
 							flush(); inblk = 0; d = 0; nl = 0; saw = 0; got = 0
 						}

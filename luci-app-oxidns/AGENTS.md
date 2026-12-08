@@ -13,7 +13,7 @@ Two supported build paths must keep working:
 
 ## Main Responsibilities
 
-- LuCI pages: overview, core management, DNS hijack, CodeMirror YAML configuration, logs, settings, rule subscriptions, Geo data and DNS prewarming.
+- LuCI pages: overview, core management, DNS hijack, CodeMirror YAML configuration, logs, settings, Geo data and DNS prewarming.
 - rpcd backend: status, service control, boot enablement, core install/reinstall/upload/remove, config read/write/validate, DNS hijack sections, Geo data download, prewarm and log access. Core uploads are default-deny (`allow_core_upload=1` plus the `luci-app-oxidns-core-upload` ACL group); uploaded binaries are never executed during validation. The Geo data follows the newest published release, verified against the release asset's own SHA-256, with atomic staging and rollback.
 - Target mapping contract (`root/usr/share/oxidns/targets.json`) aligned with the buildroot mapping in `oxidns-core/Makefile`.
 - Internationalization: Simplified Chinese translations are shipped as `luci-i18n-oxidns-zh-cn`.
@@ -21,7 +21,7 @@ Two supported build paths must keep working:
 ## Repository Relationships
 
 - `../oxidns`: OxiDNS Rust core repository. Owns the core program, generic releases and non-OpenWrt artifacts.
-- `../luci-app-oxidns`: this repository. Owns the LuCI app, rpcd backend, package releases, rule baseline and OpenWrt-facing runtime integration.
+- `../luci-app-oxidns`: this repository. Owns the LuCI app, rpcd backend, package releases, geo data integration and OpenWrt-facing runtime integration.
 
 ## Boundaries
 
@@ -50,7 +50,7 @@ Two supported build paths must keep working:
   or with no argument plus `OPENWRT_DIR=<build tree>` to locate the rootfs itself
   (`staging_dir/target-*/root-*`, else `bin/targets/*/*/rootfs.tar.gz`). Exit code 2
   means no rootfs was available, 1 means an assertion failed, 0 means it passed.
-- `.github/workflows/ci.yml`: pull-request/push checks; `.github/workflows/rules-release.yml`: baseline build and publish; `.github/workflows/release.yml`: version-tag packages.
+- `.github/workflows/ci.yml`: pull-request/push checks; `.github/workflows/release.yml`: version-tag packages.
 
 ## Common Validation
 

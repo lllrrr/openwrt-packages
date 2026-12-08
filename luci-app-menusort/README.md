@@ -84,9 +84,9 @@ KaiPlus → KSpeeder → Lucky → Navidrome → OpenClash → PassWall → UPnP
 到 [Releases](https://github.com/iiibeloved/luci-app-menusort/releases) 下载 `luci-app-menusort_*_all.ipk`，然后：
 
 ```sh
-opkg install /tmp/luci-app-menusort_1.0.8-1_all.ipk
+opkg install /tmp/luci-app-menusort_1.0.11-1_all.ipk
 # 若依赖检查报错：
-opkg install --force-depends /tmp/luci-app-menusort_1.0.8-1_all.ipk
+opkg install --force-depends /tmp/luci-app-menusort_1.0.11-1_all.ipk
 ```
 
 Architecture = `all`，**任何架构**（x86_64 / arm64 / mips…）都能装。
@@ -177,14 +177,14 @@ baidudrive=百度网盘
 无需 OpenWrt SDK：
 
 ```sh
-VERSION=1.0.8 RELEASE=1 sh scripts/build-ipk.sh
-# 产物：dist/luci-app-menusort_1.0.8-1_all.ipk（含 sha256）
+VERSION=1.0.11 RELEASE=1 sh scripts/build-ipk.sh
+# 产物：dist/luci-app-menusort_1.0.11-1_all.ipk（含 sha256）
 ```
 
 打 tag 会自动构建并发布到 Release：
 
 ```sh
-git tag v1.0.8 && git push origin v1.0.8
+git tag v1.0.11 && git push origin v1.0.11
 ```
 
 ## 十、架构与系统兼容性

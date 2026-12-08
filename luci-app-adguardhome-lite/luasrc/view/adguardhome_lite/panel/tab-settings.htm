@@ -21,7 +21,7 @@
 					</div>
 
 				<div class="agh-form-grid agh-grid-compact">
-						<div class="agh-field agh-field-wide">
+						<div class="agh-field">
 							<label for="agh-set-dns-mode">DNS 接管方式</label>
 							<select id="agh-set-dns-mode">
 								<option value="takeover">接管 53 端口（默认，DNSMasq 移到 1745）</option>
@@ -79,6 +79,14 @@
 							<select id="agh-set-workdir">
 								<option value="/etc/AdGuardHome">内置存储（推荐，数据保留）</option>
 								<option value="/tmp/AdGuardHome">内存临时（减少闪存写入）</option>
+							</select>
+						</div>
+
+						<div class="agh-field">
+							<label for="agh-set-layout">界面布局</label>
+							<select id="agh-set-layout">
+								<option value="fixed">固定宽度（默认居中）</option>
+								<option value="fluid">自动适应（铺满可用宽度）</option>
 							</select>
 						</div>
 

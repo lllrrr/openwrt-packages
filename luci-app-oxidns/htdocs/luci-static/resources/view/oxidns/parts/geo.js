@@ -14,7 +14,7 @@ var callGeoGet = rpc.declare({
 var callGeoSave = rpc.declare({
 	object: 'luci.oxidns',
 	method: 'geo_save',
-	params: [ 'geoip_url', 'geosite_url', 'geo_dir', 'geoip_sha256', 'geosite_sha256' ],
+	params: [ 'geoip_url', 'geosite_url', 'geo_dir' ],
 	expect: {}
 });
 
@@ -38,7 +38,7 @@ var callGeoProgress = rpc.declare({
 });
 
 var BACKEND_ERRORS = {
-	invalid_geo_settings: _('The configured GeoIP URL, GeoSite URL, directory or SHA-256 checksum is invalid.'),
+	invalid_geo_settings: _('The configured GeoIP URL, GeoSite URL or directory is invalid.'),
 	geo_save_failed: _('Failed to save the geo settings.'),
 	geo_reset_failed: _('Failed to restore the default geo settings.'),
 	geo_download_busy: _('A geo data download is already running.'),
@@ -133,10 +133,6 @@ function confirmAction(title, message, onConfirm, options) {
 function field(id) {
 	var node = document.getElementById(id);
 	return node ? node.value : '';
-}
-
-function normalizeSha(value) {
-	return String(value || '').trim().toLowerCase();
 }
 
 function checked(id) {
@@ -234,18 +230,12 @@ function applyState(state) {
 	var ip = document.getElementById('oxidns-geo-ip-url');
 	var site = document.getElementById('oxidns-geo-site-url');
 	var dir = document.getElementById('oxidns-geo-dir');
-	var ipSha = document.getElementById('oxidns-geo-ip-sha');
-	var siteSha = document.getElementById('oxidns-geo-site-sha');
 	if (ip)
 		ip.value = state.geoip_url || '';
 	if (site)
 		site.value = state.geosite_url || '';
 	if (dir)
 		dir.value = state.geo_dir || '';
-	if (ipSha)
-		ipSha.value = state.geoip_sha256 || '';
-	if (siteSha)
-		siteSha.value = state.geosite_sha256 || '';
 	refreshFileRows(state);
 }
 
@@ -343,9 +333,7 @@ function saveGeoSettings(silent) {
 	var payload = {
 		geoip_url: field('oxidns-geo-ip-url'),
 		geosite_url: field('oxidns-geo-site-url'),
-		geo_dir: field('oxidns-geo-dir'),
-		geoip_sha256: normalizeSha(field('oxidns-geo-ip-sha')),
-		geosite_sha256: normalizeSha(field('oxidns-geo-site-sha'))
+		geo_dir: field('oxidns-geo-dir')
 	};
 
 	showError('');
@@ -353,8 +341,7 @@ function saveGeoSettings(silent) {
 	if (!silent)
 		modal.busy(_('Geo Data'), _('Saving geo settings...'));
 
-	return Promise.resolve(callGeoSave(payload.geoip_url, payload.geosite_url, payload.geo_dir,
-		payload.geoip_sha256, payload.geosite_sha256)).then(function(result) {
+	return Promise.resolve(callGeoSave(payload.geoip_url, payload.geosite_url, payload.geo_dir)).then(function(result) {
 		if (!silent)
 			modal.hide();
 		if (!result || result.ok === false) {
@@ -474,12 +461,10 @@ return baseclass.extend({
 				E('div', { 'class': 'table cbi-section-table' }, [
 					row(_('GeoIP download URL'), textInput('oxidns-geo-ip-url', state.geoip_url || '')),
 					row(_('GeoSite download URL'), textInput('oxidns-geo-site-url', state.geosite_url || '')),
-					row(_('Storage directory'), textInput('oxidns-geo-dir', state.geo_dir || '')),
-					row(_('GeoIP SHA-256 pin'), textInput('oxidns-geo-ip-sha', state.geoip_sha256 || '')),
-					row(_('GeoSite SHA-256 pin'), textInput('oxidns-geo-site-sha', state.geosite_sha256 || ''))
+					row(_('Storage directory'), textInput('oxidns-geo-dir', state.geo_dir || ''))
 				]),
 				E('div', { 'class': 'cbi-value-description' },
-					_('The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data.')),
+					_('Default URLs are GitHub releases/latest pointers, so every download gets the newest published geo data. Custom URLs are allowed and need no checksum. A failed or truncated download is discarded and the installed files are kept.')),
 				E('label', { 'style': 'display: block; margin: .5em 0 1em 0;' }, [
 					E('input', {
 						'id': 'oxidns-geo-restart',

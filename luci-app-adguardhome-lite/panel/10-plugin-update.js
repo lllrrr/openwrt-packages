@@ -1,13 +1,11 @@
 	// ===== 插件在线更新 =====
-	// 更新说明：展示最新版内容；强制指定其它版本时隐藏，避免把最新版说明误当成目标版本
+	// 更新说明：仅当目标版本就是最新版时展示；选择旧版本（回退）时隐藏，避免把最新版说明误当成目标版本
 	function syncPluginNotes() {
 		var p = (state.status && state.status.plugin) || {};
 		var latest = p.latest || state.pluginLatest || '';
 		var notes = String(p.notes || '').trim();
-		var forceEl = $('agh-plugin-force');
-		var force = !!(forceEl && forceEl.checked);
-		var input = $('agh-plugin-version-input');
-		var target = force ? ((input && input.value) || '').replace(/\s+/g, '') : latest;
+		var select = $('agh-plugin-version-input');
+		var target = (select && select.value) || latest;
 		var otherVersion = !!(target && latest && target !== latest);
 
 		var link = $('agh-plugin-update-notes-link');
@@ -37,40 +35,44 @@
 		notesBody.textContent = notes || '该版本未在 Release 中提供更新说明。';
 	}
 
+	// 用 GitHub Releases 里的全部版本填充目标版本下拉框，标注当前版本与最新版本
+	function fillPluginVersions(p) {
+		var select = $('agh-plugin-version-input');
+		if (!select) return;
+		var list = String(p.versions || '').split(/\s+/).filter(Boolean);
+		if (!list.length && p.latest) list = [p.latest];
+		if (p.current && list.indexOf(p.current) < 0) list.push(p.current);
+
+		select.innerHTML = '';
+		list.forEach(function (v) {
+			var opt = document.createElement('option');
+			opt.value = v;
+			var tag = '';
+			if (v === p.latest) tag = '（最新）';
+			if (v === p.current) tag = (tag ? '（最新·当前）' : '（当前）');
+			opt.textContent = 'v' + v + tag;
+			select.appendChild(opt);
+		});
+		// 默认选中最新版；若当前版本比列表里任何版本都新（开发版），选当前版本
+		var def = p.latest || p.current || '';
+		if (def) select.value = def;
+	}
+
 	function openPluginUpdateModal() {
 		var p = (state.status && state.status.plugin) || {};
-		if (!p.update || !p.latest) return;
-		state.pluginLatest = p.latest;
+		if (!p.current && !p.latest) return;
+		state.pluginLatest = p.latest || '';
 		if (p.url) state.pluginUrl = p.url;
 		var summary = $('agh-plugin-update-summary');
-		if (summary) summary.textContent = '当前 v' + (p.current || '未知') + ' → 最新 v' + p.latest;
-		var force = $('agh-plugin-force');
-		if (force) force.checked = false;
-		var row = $('agh-plugin-version-row');
-		if (row) row.hidden = true;
-		var hint = $('agh-plugin-force-hint');
-		if (hint) hint.hidden = true;
-		var input = $('agh-plugin-version-input');
-		if (input) input.value = p.latest;
-		var start = $('agh-plugin-update-start');
-		if (start) start.textContent = '开始更新';
+		if (summary) {
+			summary.textContent = (p.update && p.latest)
+				? '当前 v' + (p.current || '未知') + ' → 最新 v' + p.latest + '；也可从下拉框选择其它版本回退'
+				: '当前 v' + (p.current || '未知') + '，已是最新版本；可从下拉框选择其它版本重装或回退';
+		}
+		fillPluginVersions(p);
 		syncPluginNotes();
 		var modal = $('agh-plugin-update-modal');
 		if (modal) modal.hidden = false;
-	}
-
-	function togglePluginForce() {
-		var force = $('agh-plugin-force');
-		var on = !!(force && force.checked);
-		var row = $('agh-plugin-version-row');
-		if (row) row.hidden = !on;
-		var hint = $('agh-plugin-force-hint');
-		if (hint) hint.hidden = !on;
-		var input = $('agh-plugin-version-input');
-		if (on && input && !input.value) input.value = state.pluginLatest;
-		var start = $('agh-plugin-update-start');
-		if (start) start.textContent = on ? '开始强制更新' : '开始更新';
-		syncPluginNotes();
 	}
 
 	function closePluginUpdateModal() {
@@ -84,13 +86,13 @@
 	}
 
 	function showPluginProgress() {
-		var card = $('agh-plugin-update-progress');
+		var card = $('agh-plugin-progress-modal');
 		if (card) card.hidden = false;
 		showPluginDismiss(false);
 	}
 
 	function hidePluginProgress() {
-		var card = $('agh-plugin-update-progress');
+		var card = $('agh-plugin-progress-modal');
 		if (card) card.hidden = true;
 	}
 
@@ -167,21 +169,23 @@
 	}
 
 	async function startPluginUpdate() {
-		if (!state.pluginLatest) return;
-		var forceEl = $('agh-plugin-force');
-		var force = !!(forceEl && forceEl.checked);
-		var versionInput = $('agh-plugin-version-input');
-		var target = force ? ((versionInput && versionInput.value) || '').replace(/\s+/g, '') : state.pluginLatest;
+		var p = (state.status && state.status.plugin) || {};
+		var select = $('agh-plugin-version-input');
+		var target = ((select && select.value) || '').replace(/\s+/g, '');
 		if (!target) {
-			showToast('请输入目标版本号', 'bad');
+			showToast('请选择目标版本', 'bad');
 			return;
 		}
-		if (force && !/^\d+\.\d+\.\d+[\w.-]*$/.test(target)) {
+		if (!/^\d+\.\d+\.\d+[\w.-]*$/.test(target)) {
 			showToast('版本号格式不正确，例如 1.3.5', 'bad');
 			return;
 		}
+		// 目标不是最新版（回退或重装当前版本）时，后端需要 force 才允许
+		var force = !state.pluginLatest || target !== state.pluginLatest;
+		var current = p.current || '';
 		if (force) {
-			if (!(await aghConfirm('强制更新到 v' + target + '？\n\n同版本为重装，低版本为降级；会先备份配置，降级可能遇到配置结构变化。'))) {
+			var tip = target === current ? '将重装 v' + target : '将回退到 v' + target + '（当前 v' + current + '）';
+			if (!(await aghConfirm(tip + '。\n\n回退会先备份配置，可能遇到配置结构变化。'))) {
 				return;
 			}
 		} else if (!(await aghConfirm('更新到 v' + target + '？\n\n更新过程中 AdGuard Home 会重启，DNS 可能短暂中断。'))) {

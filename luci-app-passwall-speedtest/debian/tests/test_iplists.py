@@ -142,6 +142,27 @@ class OnlineTests(unittest.TestCase):
         ]
         self.assertEqual(iplists.default_list(settings), "list2")
 
+    def test_v6_region_selects_ipv6(self):
+        entries = [
+            ("1.1.1.1", 443, "JP"),
+            ("2606:4700::1", 443, "US"),
+            ("2606:4700::2", 443, "V6"),
+            ("2a06:98c1::1", 8443, "V6"),
+        ]
+        settings = [{"enabled": True, "regions": ["V6"], "port": 443}]
+        lists = iplists.build_online_lists(entries, settings, None)
+        self.assertEqual(lists["list1"], ["2606:4700::1", "2606:4700::2"])
+
+    def test_v6_and_country_are_or(self):
+        entries = [
+            ("1.1.1.1", 443, "JP"),
+            ("1.1.1.2", 443, "SG"),
+            ("2606:4700::1", 443, "US"),
+        ]
+        settings = [{"enabled": True, "regions": ["JP", "V6"], "port": 443}]
+        lists = iplists.build_online_lists(entries, settings, None)
+        self.assertEqual(lists["list1"], ["1.1.1.1", "2606:4700::1"])
+
 
 class _Log:
     def __init__(self):

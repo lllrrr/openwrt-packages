@@ -30,7 +30,9 @@
 	.agh-form-grid-5 > .agh-field:last-child{border-bottom:0}
 	.agh-form-grid-5 > .agh-field:last-child:nth-child(odd){grid-column:1 / -1;border-right:0}
 	.agh-topbar-in{padding:8px 14px 0;gap:0 14px}
-	.agh-tabs{height:48px;margin:4px -14px 0;padding:0 12px}
+	/* 顶栏内边距收到 14px 后，说明行也要同步收边距，否则负边距会撑出横向滚动条 */
+	.agh-brand-note{margin:8px -14px 0;padding:0 14px 8px}
+	.agh-tabs{margin:0 -14px;padding:7px 14px 9px}
 	.agh-brand-txt .agh-brand-sub{display:none}
 }
 
@@ -38,12 +40,14 @@
 	.agh-main{padding:14px 14px 4px}
 	.agh-brand-name{font-size:16px}
 	.agh-topbar-actions{gap:10px}
-	.agh-theme-btn,.agh-badge{height:34px;padding:0 12px}
+	/* 主题按钮是纯图标方块：只放大宽高，不能加左右内边距，否则图标被挤成一条缝 */
+	.agh-theme-btn{width:34px;height:34px;padding:0;flex:0 0 34px}
+	.agh-badge{height:34px;padding:0 12px}
 	.agh-pill{height:24px;padding:0 9px;font-size:12px}
 	#agh-status-grid{grid-template-columns:1fr;column-gap:0}
 	.agh-status-wide,.agh-status-full{grid-column:auto}
 	.agh-metrics{grid-template-columns:1fr}
-	.agh-metric{border-right:0;border-bottom:2px solid var(--agh-primary)}
+	.agh-metric{border-right:0;border-bottom:1px solid var(--agh-border)}
 	.agh-metric:last-child{border-bottom:0}
 	.agh-form-grid,.agh-form-grid-3{grid-template-columns:1fr}
 	.agh-form-grid.agh-grid-compact{grid-template-columns:1fr;gap:10px}

@@ -217,6 +217,62 @@
 		});
 	}
 
+	// 界面布局：fixed=固定 1200 居中（默认，与旧版一致），fluid=铺满可用宽度。
+	// 外层 wrapper 里的 iframe 宽度也要跟着变，所以切换后通过 postMessage 下发。
+	var LAYOUT_PIN = 'agh-layout-pin';
+
+	function savedLayout() {
+		try {
+			var v = localStorage.getItem(LAYOUT_PIN) || '';
+			return (v === 'fixed' || v === 'fluid') ? v : '';
+		} catch (e) {
+			return '';
+		}
+	}
+
+	function applyLayout(mode) {
+		var fluid = mode === 'fluid';
+		document.documentElement.classList.toggle('agh-layout-fluid', fluid);
+		var btn = $('agh-layout-toggle');
+		if (btn) {
+			var label = fluid ? '切换为固定宽度' : '切换为自动适应宽度';
+			btn.title = label;
+			btn.setAttribute('aria-label', label);
+		}
+		var sel = $('agh-set-layout');
+		if (sel && sel.value !== mode) sel.value = mode;
+		try {
+			if (window.parent && window.parent !== window) {
+				window.parent.postMessage({ type: 'agh-layout', mode: mode }, window.location.origin);
+			}
+		} catch (e) { /* 忽略 */ }
+	}
+
+	function initLayout() {
+		// 首选本地记住的选择（点按钮立即生效、刷新不闪），
+		// 其次是面板首屏注入的服务端 uci 值，最后回退固定宽度
+		applyLayout(savedLayout() || CFG.layout || 'fixed');
+	}
+
+	function setLayout(mode, persist) {
+		if (mode !== 'fixed' && mode !== 'fluid') mode = 'fixed';
+		if (persist) {
+			try { localStorage.setItem(LAYOUT_PIN, mode); } catch (e) { /* 忽略 */ }
+		}
+		applyLayout(mode);
+	}
+
+	// 设置表单保存后以 uci 为准，清掉本浏览器的临时选择，避免两边打架
+	function clearLayoutPin() {
+		try { localStorage.removeItem(LAYOUT_PIN); } catch (e) { /* 忽略 */ }
+	}
+
+	function toggleLayout() {
+		var next = document.documentElement.classList.contains('agh-layout-fluid') ? 'fixed' : 'fluid';
+		// 只记在本浏览器；设置页下拉会同步显示该值，点「保存并应用」后写入 uci
+		setLayout(next, true);
+	}
+
 	// 开关旁边的状态文字，可按开关自定义开/关文案
 	function updateSwitchStates() {
 		var nodes = document.querySelectorAll('.agh-switch-state');
@@ -653,8 +709,11 @@
 				return;
 			}
 
-			refreshStatus(true);
+			await refreshStatus(true);
 			showToast(found.update ? ('发现新版本 v' + found.latest) : '已是最新版本', 'ok');
+			// 无论是否有新版本都打开更新弹窗：无更新时进入强制更新模式，可重装或指定版本
+			if (state.status) updatePluginVersion(state.status);
+			openPluginUpdateModal();
 		} catch (err) {
 			state.pluginChecking = false;
 			if (ver) {
@@ -1783,15 +1842,13 @@
 	}
 
 	// ===== 插件在线更新 =====
-	// 更新说明：展示最新版内容；强制指定其它版本时隐藏，避免把最新版说明误当成目标版本
+	// 更新说明：仅当目标版本就是最新版时展示；选择旧版本（回退）时隐藏，避免把最新版说明误当成目标版本
 	function syncPluginNotes() {
 		var p = (state.status && state.status.plugin) || {};
 		var latest = p.latest || state.pluginLatest || '';
 		var notes = String(p.notes || '').trim();
-		var forceEl = $('agh-plugin-force');
-		var force = !!(forceEl && forceEl.checked);
-		var input = $('agh-plugin-version-input');
-		var target = force ? ((input && input.value) || '').replace(/\s+/g, '') : latest;
+		var select = $('agh-plugin-version-input');
+		var target = (select && select.value) || latest;
 		var otherVersion = !!(target && latest && target !== latest);
 
 		var link = $('agh-plugin-update-notes-link');
@@ -1821,40 +1878,44 @@
 		notesBody.textContent = notes || '该版本未在 Release 中提供更新说明。';
 	}
 
+	// 用 GitHub Releases 里的全部版本填充目标版本下拉框，标注当前版本与最新版本
+	function fillPluginVersions(p) {
+		var select = $('agh-plugin-version-input');
+		if (!select) return;
+		var list = String(p.versions || '').split(/\s+/).filter(Boolean);
+		if (!list.length && p.latest) list = [p.latest];
+		if (p.current && list.indexOf(p.current) < 0) list.push(p.current);
+
+		select.innerHTML = '';
+		list.forEach(function (v) {
+			var opt = document.createElement('option');
+			opt.value = v;
+			var tag = '';
+			if (v === p.latest) tag = '（最新）';
+			if (v === p.current) tag = (tag ? '（最新·当前）' : '（当前）');
+			opt.textContent = 'v' + v + tag;
+			select.appendChild(opt);
+		});
+		// 默认选中最新版；若当前版本比列表里任何版本都新（开发版），选当前版本
+		var def = p.latest || p.current || '';
+		if (def) select.value = def;
+	}
+
 	function openPluginUpdateModal() {
 		var p = (state.status && state.status.plugin) || {};
-		if (!p.update || !p.latest) return;
-		state.pluginLatest = p.latest;
+		if (!p.current && !p.latest) return;
+		state.pluginLatest = p.latest || '';
 		if (p.url) state.pluginUrl = p.url;
 		var summary = $('agh-plugin-update-summary');
-		if (summary) summary.textContent = '当前 v' + (p.current || '未知') + ' → 最新 v' + p.latest;
-		var force = $('agh-plugin-force');
-		if (force) force.checked = false;
-		var row = $('agh-plugin-version-row');
-		if (row) row.hidden = true;
-		var hint = $('agh-plugin-force-hint');
-		if (hint) hint.hidden = true;
-		var input = $('agh-plugin-version-input');
-		if (input) input.value = p.latest;
-		var start = $('agh-plugin-update-start');
-		if (start) start.textContent = '开始更新';
+		if (summary) {
+			summary.textContent = (p.update && p.latest)
+				? '当前 v' + (p.current || '未知') + ' → 最新 v' + p.latest + '；也可从下拉框选择其它版本回退'
+				: '当前 v' + (p.current || '未知') + '，已是最新版本；可从下拉框选择其它版本重装或回退';
+		}
+		fillPluginVersions(p);
 		syncPluginNotes();
 		var modal = $('agh-plugin-update-modal');
 		if (modal) modal.hidden = false;
-	}
-
-	function togglePluginForce() {
-		var force = $('agh-plugin-force');
-		var on = !!(force && force.checked);
-		var row = $('agh-plugin-version-row');
-		if (row) row.hidden = !on;
-		var hint = $('agh-plugin-force-hint');
-		if (hint) hint.hidden = !on;
-		var input = $('agh-plugin-version-input');
-		if (on && input && !input.value) input.value = state.pluginLatest;
-		var start = $('agh-plugin-update-start');
-		if (start) start.textContent = on ? '开始强制更新' : '开始更新';
-		syncPluginNotes();
 	}
 
 	function closePluginUpdateModal() {
@@ -1868,13 +1929,13 @@
 	}
 
 	function showPluginProgress() {
-		var card = $('agh-plugin-update-progress');
+		var card = $('agh-plugin-progress-modal');
 		if (card) card.hidden = false;
 		showPluginDismiss(false);
 	}
 
 	function hidePluginProgress() {
-		var card = $('agh-plugin-update-progress');
+		var card = $('agh-plugin-progress-modal');
 		if (card) card.hidden = true;
 	}
 
@@ -1951,21 +2012,23 @@
 	}
 
 	async function startPluginUpdate() {
-		if (!state.pluginLatest) return;
-		var forceEl = $('agh-plugin-force');
-		var force = !!(forceEl && forceEl.checked);
-		var versionInput = $('agh-plugin-version-input');
-		var target = force ? ((versionInput && versionInput.value) || '').replace(/\s+/g, '') : state.pluginLatest;
+		var p = (state.status && state.status.plugin) || {};
+		var select = $('agh-plugin-version-input');
+		var target = ((select && select.value) || '').replace(/\s+/g, '');
 		if (!target) {
-			showToast('请输入目标版本号', 'bad');
+			showToast('请选择目标版本', 'bad');
 			return;
 		}
-		if (force && !/^\d+\.\d+\.\d+[\w.-]*$/.test(target)) {
+		if (!/^\d+\.\d+\.\d+[\w.-]*$/.test(target)) {
 			showToast('版本号格式不正确，例如 1.3.5', 'bad');
 			return;
 		}
+		// 目标不是最新版（回退或重装当前版本）时，后端需要 force 才允许
+		var force = !state.pluginLatest || target !== state.pluginLatest;
+		var current = p.current || '';
 		if (force) {
-			if (!(await aghConfirm('强制更新到 v' + target + '？\n\n同版本为重装，低版本为降级；会先备份配置，降级可能遇到配置结构变化。'))) {
+			var tip = target === current ? '将重装 v' + target : '将回退到 v' + target + '（当前 v' + current + '）';
+			if (!(await aghConfirm(tip + '。\n\n回退会先备份配置，可能遇到配置结构变化。'))) {
 				return;
 			}
 		} else if (!(await aghConfirm('更新到 v' + target + '？\n\n更新过程中 AdGuard Home 会重启，DNS 可能短暂中断。'))) {
@@ -2229,6 +2292,10 @@
 			setSelectValue('agh-set-webaddr', d.webaddr || '0.0.0.0');
 			setSelectValue('agh-set-binpath', d.binpath);
 			setSelectValue('agh-set-workdir', d.workdir);
+			// 顶部按钮的本地选择优先，没有本地值时用服务端配置
+			var effLayout = savedLayout() || (d.layout === 'fluid' ? 'fluid' : 'fixed');
+			setSelectValue('agh-set-layout', effLayout);
+			applyLayout(effLayout);
 			setSelectValue('agh-set-channel', d.channel);
 			setSelectValue('agh-set-github-proxy', d.github_proxy);
 			var cacheEnabled = $('agh-set-cache-enabled');
@@ -2380,6 +2447,7 @@
 			webaddr: $('agh-set-webaddr') ? $('agh-set-webaddr').value : '0.0.0.0',
 			binpath: $('agh-set-binpath').value,
 			workdir: $('agh-set-workdir').value,
+			layout: $('agh-set-layout') ? $('agh-set-layout').value : 'fixed',
 			channel: $('agh-set-channel').value,
 			github_proxy: $('agh-set-github-proxy').value,
 			cache_enabled: cacheEnabled ? '1' : '0',
@@ -2399,6 +2467,8 @@
 		setMsg(msgEl, '正在保存并应用设置...', '');
 		try {
 			await apiPost(U.settingsSave, data);
+			// 保存成功后以 uci 为准：清掉本地临时选择，避免刷新时旧值把新配置顶回去
+			clearLayoutPin();
 			setMsg(msgEl, '设置已保存，正在应用...', 'ok');
 			showToast('设置已保存，正在重启服务...', 'ok');
 			pollAction(function () {
@@ -2697,6 +2767,10 @@
 		if ($('agh-refresh-status')) $('agh-refresh-status').onclick = function () { refreshStatus(); };
 		if ($('agh-stats-clear')) $('agh-stats-clear').onclick = clearStats;
 		if ($('agh-theme-toggle')) $('agh-theme-toggle').onclick = toggleTheme;
+		if ($('agh-layout-toggle')) $('agh-layout-toggle').onclick = toggleLayout;
+		if ($('agh-set-layout')) $('agh-set-layout').onchange = function () {
+			setLayout(this.value, true);
+		};
 		if ($('agh-legacy-clean')) $('agh-legacy-clean').onclick = cleanLegacy;
 		if ($('agh-selftest-btn')) $('agh-selftest-btn').onclick = runSelftest;
 		if ($('agh-selftest-close')) $('agh-selftest-close').onclick = closeSelftestModal;
@@ -2735,8 +2809,7 @@
 		if ($('agh-plugin-update-cancel')) $('agh-plugin-update-cancel').onclick = closePluginUpdateModal;
 		if ($('agh-plugin-update-mask')) $('agh-plugin-update-mask').onclick = closePluginUpdateModal;
 		if ($('agh-plugin-update-start')) $('agh-plugin-update-start').onclick = startPluginUpdate;
-		if ($('agh-plugin-force')) $('agh-plugin-force').onchange = togglePluginForce;
-		if ($('agh-plugin-version-input')) $('agh-plugin-version-input').oninput = syncPluginNotes;
+		if ($('agh-plugin-version-input')) $('agh-plugin-version-input').onchange = syncPluginNotes;
 		if ($('agh-plugin-update-dismiss')) $('agh-plugin-update-dismiss').onclick = hidePluginProgress;
 		document.addEventListener('keydown', function (e) {
 			if (e.key !== 'Escape') return;
@@ -2966,6 +3039,7 @@
 	function init() {
 		initTheme();
 		initThemeSync();
+		initLayout();
 		enhanceSelects();
 		initEvents();
 		updateSwitchStates();

@@ -5,70 +5,84 @@
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/jetbrains-mono-400.woff2") format("woff2")}
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/jetbrains-mono-700.woff2") format("woff2")}
 
-/* AdGuard Home 管理中心 · 操作台配色（经典白绿 #67B279）
+/* AdGuard Home 管理中心 · 主题变量（亮 / 暗双主题）
+   风格参考 PAVISE：近黑底色 + 荧光绿强调、细描边卡片、斜向发丝线背景。
    仅作用于 iframe 内部，不加载任何 LuCI 主题样式。 */
 
 :root{
-	--agh-bg:#f4f6f4;              /* 浅灰绿：页面画布 */
+	--agh-bg:#f4f6f5;              /* 近白中性：页面画布 */
 	--agh-surface:#ffffff;
-	--agh-surface-2:#f2f5f2;
-	--agh-surface-3:#e9eeea;
-	--agh-text:#2b312b;
-	--agh-strong:#1d231d;
-	--agh-muted:#6f776f;
-	--agh-muted-2:#4a524a;
-	--agh-border:#e2e7e2;
-	--agh-border-strong:#cbd5cc;
-	--agh-primary:#2f7d4a;         /* 主操作 / 链接：可读深绿 */
-	--agh-primary-2:#67b279;       /* AGH 官方绿：悬停 / 焦点强调 */
-	--agh-primary-soft:#e8f2ea;
+	--agh-card-bg:#ffffff;         /* 参考稿卡片是纯白平面，不叠渐变 */
+	--agh-surface-2:#f4f7f5;
+	--agh-surface-3:#e8eeea;
+	--agh-text:#26332b;
+	--agh-strong:#0d1a12;
+	--agh-muted:#6b7a71;
+	--agh-muted-2:#42544a;
+	--agh-border:#e5e9e7;
+	--agh-border-strong:#d0d9d4;
+	--agh-primary:#0e9c56;         /* 主操作 / 链接：参考稿的翠绿 */
+	--agh-primary-2:#1aa35c;       /* 亮绿：悬停 / 焦点强调 */
+	--agh-primary-soft:#e8f5ee;
 	--agh-on-primary:#ffffff;
-	--agh-success:#2e7d4f;
-	--agh-success-soft:#e6f2ea;
-	--agh-warning:#9a6a12;
-	--agh-warning-soft:#faf1dc;
+	--agh-accent-grad:#12a35c;     /* 参考稿按钮是实心翠绿，无渐变 */
+	--agh-success:#0e9c56;
+	--agh-success-soft:#e8f5ee;
+	--agh-warning:#94600b;
+	--agh-warning-soft:#fdf4e2;
 	--agh-danger:#b3261e;
-	--agh-danger-soft:#fbeae8;
-	--agh-ring:rgba(103,178,121,.30);
-	--agh-tab-active-bg:rgba(103,178,121,.12);
-	--agh-tab-active-border:rgba(103,178,121,.40);
-	--agh-stats-line:#67b279;      /* 过滤统计指标的绿色分隔线 */
-	--agh-radius:12px;
-	--agh-radius-sm:9px;
+	--agh-danger-soft:#fdeceb;
+	--agh-ring:rgba(18,163,92,.16);
+	--agh-tab-active-bg:#e8f5ee;
+	--agh-tab-active-border:#b9e2cb;
+	--agh-glow:rgba(18,163,92,.05);         /* 画布顶部柔光 */
+	--agh-line:rgba(15,45,30,.04);          /* 斜向发丝线 */
+	--agh-card-shadow:none;
+	--agh-radius:10px;
+	--agh-radius-sm:8px;
 	--agh-radius-xs:6px;
-	--agh-gap:8px;
+	/* 参考稿的控件不是圆角，而是右上 + 左下两个 45° 切角；
+	   实测切角≈高度的 23%（38px 按钮→9px、23px 胶囊→6px） */
+	--agh-chamfer:8px;
+	--agh-chamfer-sm:6px;
+	--agh-chamfer-xs:5px;
+	--agh-section-bar:linear-gradient(180deg,var(--agh-primary-2),var(--agh-primary));
 	--agh-font:"Space Grotesk","Noto Sans SC",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
 	--agh-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 	--agh-z-top:20;
 }
 
-/* 暗色：中性深灰绿底、逐层提亮做“高度”，AGH 绿只作强调，
-   文字用浅灰到近白的三级亮度，保证长时间看日志不累。 */
+/* 暗色：近黑底、荧光绿描边做“高度”，文字用浅灰到近白的三级亮度，
+   长时间看日志不累；强调色只用在主操作、选中态与关键数值上。 */
 html.agh-dark{
-	--agh-bg:#191b19;
-	--agh-surface:#212421;
-	--agh-surface-2:#262a26;
-	--agh-surface-3:#2d322d;
-	--agh-text:#e5e9e5;
-	--agh-strong:#f3f6f3;
-	--agh-muted:#98a198;
-	--agh-muted-2:#c3cbc3;
-	--agh-border:#333833;
-	--agh-border-strong:#465046;
-	--agh-primary:#67b279;
-	--agh-primary-2:#8ad3a0;
-	--agh-primary-soft:#24352a;
-	--agh-on-primary:#0d2414;
-	--agh-success:#6fcf8b;
-	--agh-success-soft:#1d2f22;
-	--agh-warning:#e0b155;
-	--agh-warning-soft:#33281a;
-	--agh-danger:#ef8074;
-	--agh-danger-soft:#331d1b;
-	--agh-ring:rgba(103,178,121,.32);
-	--agh-tab-active-bg:rgba(103,178,121,.14);
-	--agh-tab-active-border:rgba(103,178,121,.40);
-	--agh-stats-line:#7cc98f;
+	--agh-bg:#080b0a;
+	--agh-surface:#0c100f;
+	--agh-card-bg:#0e1211;
+	--agh-surface-2:#121715;
+	--agh-surface-3:#182220;
+	--agh-text:#d3dfd9;
+	--agh-strong:#edf7f2;
+	--agh-muted:#7e918a;
+	--agh-muted-2:#a8bbb4;
+	--agh-border:#1c2724;
+	--agh-border-strong:#2b3b36;
+	--agh-primary:#2ee08b;
+	--agh-primary-2:#6cf5ae;
+	--agh-primary-soft:#0c2a1b;
+	--agh-on-primary:#04170c;
+	--agh-accent-grad:#22cf7c;
+	--agh-success:#3fe08a;
+	--agh-success-soft:#0f2a1c;
+	--agh-warning:#e5b75f;
+	--agh-warning-soft:#2f2514;
+	--agh-danger:#f4796d;
+	--agh-danger-soft:#301a18;
+	--agh-ring:rgba(63,224,138,.24);
+	--agh-tab-active-bg:rgba(43,224,138,.10);
+	--agh-tab-active-border:rgba(43,224,138,.45);
+	--agh-glow:rgba(63,224,138,.10);
+	--agh-line:rgba(63,224,138,.06);
+	--agh-card-shadow:none;
 }
 
 /* color-scheme 挂在面板容器上，不放 html：否则暗色下浏览器会把 iframe 画布涂成不透明黑，
@@ -106,6 +120,8 @@ code{
 	color:var(--agh-muted-2);
 }
 
+::selection{background:var(--agh-primary-soft);color:var(--agh-strong)}
+
 [hidden]{display:none !important}
 
 :focus-visible{outline:2px solid var(--agh-primary);outline-offset:2px}
@@ -117,4 +133,3 @@ code{
 		animation-iteration-count:1 !important;
 	}
 }
-

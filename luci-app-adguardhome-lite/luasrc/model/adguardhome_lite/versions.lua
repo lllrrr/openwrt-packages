@@ -170,6 +170,7 @@ end
 function M.plugin_update_info()
     local cache = fs.readfile(env.PLUGIN_UPDATE) or ""
     local latest = clean_tag(cache:match("latest=([^\n]*)"))
+    local versions = cache:match("versions=([^\n]*)") or ""
     local checked = tonumber(cache:match("time=(%d+)"))
     local notes = cache:match("notes<<EOF\n(.-)\nEOF") or ""
     local failed = cache:match("failed=1") ~= nil
@@ -185,6 +186,9 @@ function M.plugin_update_info()
     if need_notes or age > ttl then
         -- 先写占位时间，保留已有说明与失败标记，避免每次轮询都重复启动检查任务
         local placeholder = "latest=" .. latest .. "\ntime=" .. os.time() .. "\n"
+        if versions ~= "" then
+            placeholder = placeholder .. "versions=" .. versions .. "\n"
+        end
         if notes ~= "" then
             placeholder = placeholder .. "notes<<EOF\n" .. notes .. "\nEOF\n"
         end
@@ -207,6 +211,7 @@ function M.plugin_update_info()
     return {
         current = current,
         latest = latest,
+        versions = versions,
         update = newer,
         url = url,
         -- 仅在确实有新版本时返回；内容已由检查脚本限制在 12KB 内，可包含多个版本的说明

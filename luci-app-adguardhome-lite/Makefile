@@ -52,6 +52,18 @@ fi
 exit 0
 endef
 
+# 翻译直接打进主包，不生成 luci-i18n-* 子包：
+# 1) 置空 LUCI_LANGUAGES，阻止 luci.mk 生成子包（否则与主包重复安装同一 lmo）；
+# 2) install_lib 钩子里把 po/ 编译成 lmo 装进主包。
+# 两者都必须写在 include luci.mk 之前，因为 BuildPackage 在 include 解析期就展开。
+override LUCI_LANGUAGES :=
+
+define Package/luci-app-adguardhome-lite/install_lib
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
+	$(foreach po,$(wildcard ${CURDIR}/po/*/luci-app-adguardhome-lite.po), \
+		po2lmo $(po) $(1)/usr/lib/lua/luci/i18n/adguardhome_lite.$(notdir $(patsubst %/,%,$(dir $(po)))).lmo;)
+endef
+
 include $(TOPDIR)/feeds/luci/luci.mk
 
 # call BuildPackage - OpenWrt buildroot signature

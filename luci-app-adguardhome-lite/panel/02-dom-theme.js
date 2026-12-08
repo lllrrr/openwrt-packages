@@ -87,6 +87,62 @@
 		});
 	}
 
+	// 界面布局：fixed=固定 1200 居中（默认，与旧版一致），fluid=铺满可用宽度。
+	// 外层 wrapper 里的 iframe 宽度也要跟着变，所以切换后通过 postMessage 下发。
+	var LAYOUT_PIN = 'agh-layout-pin';
+
+	function savedLayout() {
+		try {
+			var v = localStorage.getItem(LAYOUT_PIN) || '';
+			return (v === 'fixed' || v === 'fluid') ? v : '';
+		} catch (e) {
+			return '';
+		}
+	}
+
+	function applyLayout(mode) {
+		var fluid = mode === 'fluid';
+		document.documentElement.classList.toggle('agh-layout-fluid', fluid);
+		var btn = $('agh-layout-toggle');
+		if (btn) {
+			var label = fluid ? '切换为固定宽度' : '切换为自动适应宽度';
+			btn.title = label;
+			btn.setAttribute('aria-label', label);
+		}
+		var sel = $('agh-set-layout');
+		if (sel && sel.value !== mode) sel.value = mode;
+		try {
+			if (window.parent && window.parent !== window) {
+				window.parent.postMessage({ type: 'agh-layout', mode: mode }, window.location.origin);
+			}
+		} catch (e) { /* 忽略 */ }
+	}
+
+	function initLayout() {
+		// 首选本地记住的选择（点按钮立即生效、刷新不闪），
+		// 其次是面板首屏注入的服务端 uci 值，最后回退固定宽度
+		applyLayout(savedLayout() || CFG.layout || 'fixed');
+	}
+
+	function setLayout(mode, persist) {
+		if (mode !== 'fixed' && mode !== 'fluid') mode = 'fixed';
+		if (persist) {
+			try { localStorage.setItem(LAYOUT_PIN, mode); } catch (e) { /* 忽略 */ }
+		}
+		applyLayout(mode);
+	}
+
+	// 设置表单保存后以 uci 为准，清掉本浏览器的临时选择，避免两边打架
+	function clearLayoutPin() {
+		try { localStorage.removeItem(LAYOUT_PIN); } catch (e) { /* 忽略 */ }
+	}
+
+	function toggleLayout() {
+		var next = document.documentElement.classList.contains('agh-layout-fluid') ? 'fixed' : 'fluid';
+		// 只记在本浏览器；设置页下拉会同步显示该值，点「保存并应用」后写入 uci
+		setLayout(next, true);
+	}
+
 	// 开关旁边的状态文字，可按开关自定义开/关文案
 	function updateSwitchStates() {
 		var nodes = document.querySelectorAll('.agh-switch-state');

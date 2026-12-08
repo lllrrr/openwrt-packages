@@ -122,9 +122,11 @@ done
 if [ -z "$latest" ]; then
     _old=$(cat "$CACHE" 2>/dev/null)
     _prev_latest=$(printf '%s\n' "$_old" | sed -n 's/^latest=//p' | head -n 1)
+    _prev_versions=$(printf '%s\n' "$_old" | sed -n 's/^versions=//p' | head -n 1)
     _prev_notes=$(printf '%s\n' "$_old" | sed -n '/^notes<<EOF$/,/^EOF$/p')
     {
         [ -n "$_prev_latest" ] && printf 'latest=%s\n' "$_prev_latest"
+        [ -n "$_prev_versions" ] && printf 'versions=%s\n' "$_prev_versions"
         printf 'time=%s\n' "$(date +%s)"
         [ -n "$_prev_notes" ] && printf '%s\n' "$_prev_notes"
         printf 'failed=1\n'
@@ -134,8 +136,13 @@ fi
 
 latest=${latest#v}
 
+# 全部可用版本（atom 本身按发布时间新到旧），供更新弹窗下拉选择升级或回退
+versions=$(printf '%s\n' "$tags" | awk '!seen[$0]++' | tr '\n' ' ')
+versions=${versions% }
+
 {
     printf 'latest=%s\n' "$latest"
+    printf 'versions=%s\n' "$versions"
     printf 'time=%s\n' "$(date +%s)"
     notes=$(collect_notes "$CURRENT" "$latest" | sed '/^EOF$/d')
     if [ -n "$notes" ]; then

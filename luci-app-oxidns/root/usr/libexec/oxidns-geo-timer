@@ -9,13 +9,20 @@
 # ----------------------
 # A plain "sleep until 03:00" loop drifts and dies when the clock jumps
 # (NTP, manual change), so the loop re-reads the wall clock every minute and
-# fires when the local time crosses the configured hour. The state file
+# fires when the local time reaches the configured hour. The state file
 # records the day the update already ran, so a restart in the middle of the
 # window does not trigger it twice.
 #
 # The download itself is delegated to rpcd (ubus object luci.oxidns, method
-# geo_download), which owns the lock, the staging directory, the digest check
-# and the atomic swap. This script only decides *when*.
+# geo_download), which owns the lock, the staging directory, the payload
+# sanity checks and the atomic swap. This script only decides *when*.
+#
+# Failures
+# --------
+# `ubus call` exits 0 as soon as the call reaches the method, even when the
+# method itself answers with an error. The response is therefore inspected:
+# rpcd reports success as {"ok":true,...} and failure as {"ok":false,...}.
+# A failed attempt leaves the day unmarked, so the next minute retries.
 set -u
 
 STATE_DIR="${OXIDNS_GEO_TIMER_DIR:-/var/lib/oxidns}"
@@ -30,20 +37,27 @@ log() {
 	logger -t "$LOG_TAG" "$*"
 }
 
-# The rpcd instance is the only component allowed to touch the geo
-# directory, so a failure here must not be retried in a tight loop.
+# rpcd owns the geo directory and the download itself. A refusal is retried
+# on the next minute (the loop sleeps 60s), never in a tight loop.
 fire_update() {
-	if [ ! -x /usr/bin/ubus ]; then
+	if ! command -v ubus >/dev/null 2>&1; then
 		log "ubus is not available; skipping the daily geo update"
 		return 1
 	fi
 	log "starting the daily geo data update"
-	if ubus -S call luci.oxidns geo_download '{"restart":true}' >/dev/null 2>&1; then
-		log "daily geo data update requested"
-		return 0
-	fi
-	log "the daily geo data update could not be started"
-	return 1
+	RESPONSE="$(ubus -S call luci.oxidns geo_download '{"restart":true}' 2>&1)"
+	# Match the leading field only: a failure payload may contain the text
+	# "ok":true inside a message and must not be mistaken for success.
+	case "$RESPONSE" in
+		'{"ok":true'*|'{"ok": true'*)
+			log "daily geo data update requested"
+			return 0
+			;;
+		*)
+			log "the daily geo data update was refused: $(printf '%s' "$RESPONSE" | tr -d '\n' | cut -c1-200)"
+			return 1
+			;;
+	esac
 }
 
 mkdir -p "$STATE_DIR" 2>/dev/null || exit 1
@@ -56,12 +70,13 @@ while :; do
 	if [ -n "$today" ] && [ -n "$hour" ] && [ -n "$minute" ]; then
 		if [ "$hour" -eq "$UPDATE_HOUR" ] 2>/dev/null && [ "$minute" -ge "$UPDATE_MINUTE" ] 2>/dev/null; then
 			# Fire once per day: the marker file holds the day of the last
-			# run, and it is written before the download starts so a failing
-			# update does not turn into a retry loop.
+			# successful run. It is written only after the request was
+			# accepted, so a refused update is retried on the next minute.
 			last="$(cat "$STATE_FILE" 2>/dev/null || echo '')"
 			if [ "$last" != "$today" ]; then
-				printf '%s\n' "$today" > "$STATE_FILE" 2>/dev/null || true
-				fire_update
+				if fire_update; then
+					printf '%s\n' "$today" > "$STATE_FILE" 2>/dev/null || true
+				fi
 			fi
 		fi
 	fi

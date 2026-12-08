@@ -488,13 +488,7 @@ msgstr ""
 msgid "Geo settings saved."
 msgstr ""
 
-msgid "GeoIP SHA-256 pin"
-msgstr ""
-
 msgid "GeoIP download URL"
-msgstr ""
-
-msgid "GeoSite SHA-256 pin"
 msgstr ""
 
 msgid "GeoSite download URL"
@@ -1100,9 +1094,6 @@ msgstr ""
 msgid "The configuration path is invalid."
 msgstr ""
 
-msgid "The configured GeoIP URL, GeoSite URL, directory or SHA-256 checksum is invalid."
-msgstr ""
-
 msgid "The core bundle must be full, standard or minimal."
 msgstr ""
 
@@ -1113,9 +1104,6 @@ msgid "The core upload setting is invalid."
 msgstr ""
 
 msgid "The credential file has unsafe permissions. It was ignored."
-msgstr ""
-
-msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
 msgstr ""
 
 msgid "The geo data directory could not be created."
@@ -1362,4 +1350,10 @@ msgid "port %s (TCP/UDP)"
 msgstr ""
 
 msgid "standard"
+msgstr ""
+
+msgid "The configured GeoIP URL, GeoSite URL or directory is invalid."
+msgstr ""
+
+msgid "Default URLs are GitHub releases/latest pointers, so every download gets the newest published geo data. Custom URLs are allowed and need no checksum. A failed or truncated download is discarded and the installed files are kept."
 msgstr ""

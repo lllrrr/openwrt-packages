@@ -293,10 +293,18 @@ def build_online_lists(entries, ip_lists, logger):
             continue
         port = int(settings.get("port", 443))
         regions = settings.get("regions") or []
-        wanted = set(regions)
+        # V6 是地址族条件（不是真实国家码）：勾 V6 时额外放行所有 IPv6 候选，
+        # 这样合并库里 V6 行标 V6 或真实国家码都能选中。
+        wanted = {str(item).strip().upper() for item in regions}
+        want_v6 = "V6" in wanted
+        wanted.discard("V6")
         ips = sorted({
             ip for ip, entry_port, region in entries
-            if entry_port == port and (not wanted or region.upper() in wanted)
+            if entry_port == port and (
+                (not wanted and not want_v6)
+                or region.upper() in wanted
+                or (want_v6 and ":" in str(ip))
+            )
         })
         lists[name] = ips
         if logger:

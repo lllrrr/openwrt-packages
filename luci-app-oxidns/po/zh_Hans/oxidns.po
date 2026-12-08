@@ -490,14 +490,8 @@ msgstr "Geo 设置已恢复默认。"
 msgid "Geo settings saved."
 msgstr "Geo 设置已保存。"
 
-msgid "GeoIP SHA-256 pin"
-msgstr "GeoIP SHA-256 校验值"
-
 msgid "GeoIP download URL"
 msgstr "GeoIP 下载地址"
-
-msgid "GeoSite SHA-256 pin"
-msgstr "GeoSite SHA-256 校验值"
 
 msgid "GeoSite download URL"
 msgstr "GeoSite 下载地址"
@@ -1102,9 +1096,6 @@ msgstr "配置内容无效。"
 msgid "The configuration path is invalid."
 msgstr "配置路径无效。"
 
-msgid "The configured GeoIP URL, GeoSite URL, directory or SHA-256 checksum is invalid."
-msgstr "配置的 GeoIP URL、GeoSite URL、目录或 SHA-256 校验值无效。"
-
 msgid "The core bundle must be full, standard or minimal."
 msgstr "内核类型必须为 full、standard 或 minimal。"
 
@@ -1116,9 +1107,6 @@ msgstr "内核上传设置无效。"
 
 msgid "The credential file has unsafe permissions. It was ignored."
 msgstr "凭据文件权限不安全，已被忽略。"
-
-msgid "The default release-tag URL is covered by the firmware SHA-256 pin and is always verified. A custom URL requires its own 64-hex SHA-256 pin; a missing or mismatched digest aborts the update and keeps the current data."
-msgstr "默认 release tag 地址由固件内置的 SHA-256 pin 保护并始终校验。自定义地址必须填写自己的 64 位十六进制 SHA-256 校验值；缺失或不匹配都会中止更新并保留现有数据。"
 
 msgid "The geo data directory could not be created."
 msgstr "无法创建 Geo 数据目录。"
@@ -1365,3 +1353,9 @@ msgstr "端口 %s（TCP/UDP）"
 
 msgid "standard"
 msgstr "标准"
+
+msgid "The configured GeoIP URL, GeoSite URL or directory is invalid."
+msgstr "配置的 GeoIP 地址、GeoSite 地址或存储目录无效。"
+
+msgid "Default URLs are GitHub releases/latest pointers, so every download gets the newest published geo data. Custom URLs are allowed and need no checksum. A failed or truncated download is discarded and the installed files are kept."
+msgstr "默认地址是 GitHub 的 releases/latest 指针，每次下载都会取得最新发布的 Geo 数据。允许自定义地址，且无需填写校验和。下载失败或文件不完整时会丢弃本次结果并保留已安装文件。"

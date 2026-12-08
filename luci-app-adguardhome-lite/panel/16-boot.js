@@ -1,6 +1,7 @@
 	function init() {
 		initTheme();
 		initThemeSync();
+		initLayout();
 		enhanceSelects();
 		initEvents();
 		updateSwitchStates();

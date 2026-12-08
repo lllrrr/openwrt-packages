@@ -1776,14 +1776,20 @@ function build_ip_list_file(){
     local full="${ONLINE_RAW_FULL:-}"
     [ -n "$full" ] && [ -f "$full" ] || { echolog "在线原始(带国家码)文件缺失，无法过滤 list${n}"; return 1; }
 
-    local re=""
+    local re="" want6=0 _regions_uc
     if [ -n "$regions" ]; then
-        re=$(printf '%s' "$regions" | sed 's/^[[:space:],]*//; s/[[:space:],]*$//; s/[[:space:],][[:space:],]*/|/g')
+        _regions_uc=$(printf '%s' "$regions" | tr '[:lower:]' '[:upper:]')
+        case " $(printf '%s' "$_regions_uc" | tr ',' ' ') " in
+            *" V6 "*) want6=1 ;;
+        esac
+        # V6 是地址族条件，不是国家码：从国家码正则里剔掉，单独按地址族放行，
+        # 这样合并库里 V6 行标 V6 或真实国家码都能被「勾 V6」选中。
+        re=$(printf '%s' "$_regions_uc" | sed 's/V6//g; s/^[[:space:],]*//; s/[[:space:],]*$//; s/[[:space:],][[:space:],]*/|/g')
     fi
     local rows
     rows=$(parse_online_line < "$full" | \
-        awk -F'|' -v p="$_port" -v re="$re" '
-            $2 == p && (re == "" || $3 ~ "^(" re ")$") { print $1 "\t" $3 }')
+        awk -F'|' -v p="$_port" -v re="$re" -v want6="$want6" '
+            $2 == p && ((re == "" && want6 == 0) || (re != "" && $3 ~ "^(" re ")$") || (want6 == 1 && $1 ~ /:/)) { print $1 "\t" $3 }')
     printf '%s\n' "$rows" | awk -F'\t' 'NF {print $1}' | sort -u > "$out"
     printf '%s\n' "$rows" | awk -F'\t' 'NF' >> "${RUN_DIR}/ip_cc_map.txt"
     local lines
@@ -2637,7 +2643,7 @@ nt_download_phase() {
                 nt_download_one_ip "$_W" "$_ip" "$_fb" "$_tmo" "$_port" "${_flag}_${_i}_fb"
                 _spd="$NT_DL_SPEED"
                 if [ "$(awk -v s="$_spd" 'BEGIN{print ((s+0)>0)?1:0}')" = "1" ]; then
-                    echolog "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} Ookla 失败，已回退 CF"
+                    echolog "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} Ookla 失败，已回退备用源"
                 fi
             fi
             log_size_guard
@@ -2723,27 +2729,39 @@ nt_download_worker() {
         [ -n "$(monitor_result_ip "$_W")" ] || return 0
     _Wn="$(uci -q get "passwall.${_W}.remarks" 2>/dev/null)"; _Wn="${_Wn:-${_W}}"
     # 下载源：Ookla 优先，CF __down 备用。缓存里没有（或节点配置已变）就现探一次；
-    # 探测失败不阻塞，直接用 CF。
-    local _ook _oaddr _cf _npdl
+    # 探测失败不阻塞，直接用 CF。自定义下载 URL（全局或节点级）直接用，不探 Ookla。
+    local _ook _oaddr _cf _npdl _fb
     eval "_npdl=\${node_ip_dl_${_W}:-}"
     if [ -n "$_npdl" ]; then
         _cf="$_npdl"; _ook=""
     else
         _cf="${DL_TEST_URL:-https://speed.cloudflare.com/__down?bytes=999999}"
-        _ook="$(ookla_state_url "$_W")"
-        if [ -z "$_ook" ]; then
-            _oaddr="$(uci -q get "passwall.${_W}.address" 2>/dev/null)"
-            if [ -n "$_oaddr" ] && nt_probe_ookla_endpoint "$_W" "$_oaddr" "$_port" "${_flag}_probe" >/dev/null 2>&1; then
+        case "$_cf" in
+            https://speed.cloudflare.com/__down*)
                 _ook="$(ookla_state_url "$_W")"
-            fi
-        fi
+                if [ -z "$_ook" ]; then
+                    _oaddr="$(uci -q get "passwall.${_W}.address" 2>/dev/null)"
+                    if [ -n "$_oaddr" ] && nt_probe_ookla_endpoint "$_W" "$_oaddr" "$_port" "${_flag}_probe" >/dev/null 2>&1; then
+                        _ook="$(ookla_state_url "$_W")"
+                    fi
+                fi
+                ;;
+            *)
+                # 自定义全局下载 URL：直接用，跳过 Ookla（与 Python 端一致）。
+                _ook=""
+                ;;
+        esac
     fi
     # 探测用的 2MB 文件只负责选点；正式测速固定用 4.47MB 文件，窗口更长、更接近
     # 持续吞吐（和 CF 5MB 基准同量级）。缓存里存的是探测 URL，这里统一换文件名。
     _ook=$(printf '%s' "$_ook" | sed 's#/random[0-9]*x[0-9]*\.jpg$#/random1500x1500.jpg#')
-    [ -n "$_ook" ] || _ook="$_cf"
+    if [ -n "$_ook" ]; then
+        _fb="$_cf"
+    else
+        _ook="$_cf"; _fb=""
+    fi
     nt_download_phase "$_W" "$_rfile" "$_Wn" "${DL_TEST_COUNT:-5}" \
-        "$_ook" "${DL_TEST_TIME:-10}" "$_port" "$_flag" "$_cf"
+        "$_ook" "${DL_TEST_TIME:-10}" "$_port" "$_flag" "$_fb"
 }
 
 # 某个 worker 一跑完自己的候选就提前做下载实测：抢全局 commit 锁，其他 worker

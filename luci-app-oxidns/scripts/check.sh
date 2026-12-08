@@ -860,6 +860,15 @@ grep -q '+coreutils-stat' Makefile || {
 	echo "LUCI_DEPENDS must include +coreutils-stat for the credential mode check" >&2
 	exit 1
 }
+# The shipped config reads /usr/share/v2ray/{geoip,geosite}.dat through
+# file-backed providers; a missing file aborts the whole resolver. A standalone
+# install must therefore pull both data packages, not just the firmware kit.
+for dep in v2ray-geoip v2ray-geosite; do
+	grep -q "+$dep" Makefile || {
+		echo "LUCI_DEPENDS must include +$dep for the shipped geo providers" >&2
+		exit 1
+	}
+done
 AUTH_MODE_FN="$(awk '/^auth_file_mode\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
 	root/usr/libexec/oxidns-auth)"
 MODE_TMP="$(mktemp -d)"
@@ -1116,6 +1125,23 @@ sh -n scripts/build-luci-package.sh
 sh -n scripts/integration-check.sh
 sh -n scripts/service-check.sh
 sh -n scripts/release-check.sh
+sh -n scripts/test-geo-timer.sh
+sh -n scripts/test-geo-latest.sh
+
+# Geo data follows the releases/latest pointers: no API lookup, no dated tag
+# and no SHA-256 pin. Drive the real download entry point with mocked helpers.
+sh scripts/test-geo-latest.sh || {
+	echo "the geo download must follow releases/latest and must not require a digest" >&2
+	exit 1
+}
+
+# The daily updater must not record a refused download as done: ubus exits 0
+# even when the rpcd method answers {"ok":false}, so only the response tells
+# the truth. These tests run the real timer against mocked commands.
+sh scripts/test-geo-timer.sh || {
+	echo "the daily geo updater must retry refused updates and mark accepted ones" >&2
+	exit 1
+}
 
 # [cache lookup removed] Keep the page and its RPC surface gone. A stale menu
 # entry or ACL method would leave a dead view in LuCI, so fail if any of them
@@ -1215,6 +1241,26 @@ for method in rules_status rules_check rules_update rules_restore; do
 		exit 1
 	fi
 done
+# The retired baseline also had a scheduled workflow that rebuilt it from the
+# two old upstream lists every morning. It referenced the deleted builder and
+# package Makefile, so it would fail on every run. The rule data now lives in
+# geosite.dat and is published by the geo repository instead.
+test ! -e .github/workflows/rules-release.yml || {
+	echo "the retired rules-baseline workflow must stay removed (r35)" >&2
+	exit 1
+}
+if grep -rq 'build-rules-baseline\|oxidns-rules-baseline\|rules-v' .github 2>/dev/null; then
+	echo "no workflow may rebuild the retired rules baseline (r35)" >&2
+	exit 1
+fi
+# Docs are read by operators and by the next agent; they must not point at the
+# removed Rules page or the retired baseline package. Keep this scoped to the
+# user-facing files so source comments can still explain the removal.
+if grep -nE 'oxidns-rules-baseline|Assets[[:space:]]*->[[:space:]]*Rules|`Rules`|[Rr]ule subscriptions?|规则订阅' \
+	README.md README.en.md AGENTS.md 2>/dev/null; then
+	echo "documentation must not reference the retired rules baseline or Rules page (r35)" >&2
+	exit 1
+fi
 
 # [r35] The daily Geo update must stay wired: the timer asks rpcd to fetch the
 # newest release once a day, and the init script starts it as its own procd
@@ -1235,9 +1281,9 @@ grep -q 'geo_download' root/usr/libexec/oxidns-geo-timer || {
 	echo "the daily geo updater must trigger the geo download (r35)" >&2
 	exit 1
 }
-# The download itself must resolve the newest release, not a pinned tag.
-grep -q 'geo_resolve_latest' root/usr/libexec/rpcd/luci.oxidns || {
-	echo "the geo download must resolve the newest published release (r35)" >&2
+# The download itself must follow the newest release, not a dated pin.
+grep -q 'releases/latest/download/' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "the geo download must follow the newest published release" >&2
 	exit 1
 }
 
@@ -1522,15 +1568,14 @@ const fs = require('fs');
 const pins = JSON.parse(fs.readFileSync('root/usr/share/oxidns/runtime-pins.json', 'utf8'));
 const sha = /^[0-9a-f]{64}$/;
 for (const key of ['core', 'geoip', 'geosite']) {
-  if (!pins[key] || !/^(?:rules-v)?v?[0-9][0-9A-Za-z.\-_]*$/.test(String(pins[key].tag)))
+  if (!pins[key] || !/^v?[0-9][0-9A-Za-z.\-_]*$/.test(String(pins[key].tag)))
     throw new Error(`${key}.tag missing or invalid`);
   if (!sha.test(pins[key].sha256))
     throw new Error(`${key}.sha256 must be 64 lowercase hex`);
 }
-// Rules are a data channel and must never be pinned to the firmware again: a
-// pinned rules tag makes the Rules page resolve the newest release to the
-// shipped baseline, see no difference and report "no update" until the whole
-// firmware is rebuilt.
+// Domain rules are a data channel and must never be pinned to the firmware:
+// they live in geosite.dat, which follows the newest published release. A
+// pinned rules tag would freeze the data until the whole firmware is rebuilt.
 if (pins.rules)
   throw new Error('runtime-pins.json must not pin rules; the channel follows the newest published release');
 if (!sha.test(pins.core.binary_sha256))
@@ -1543,51 +1588,53 @@ for (const [, hash] of coreMk.matchAll(/PKG_HASH:=([0-9a-f]{64})/g)) {
 throw new Error('core.sha256 must match a PKG_HASH pinned in oxidns-core/Makefile');
 NODE
 fi
-# [geo follows the newest release] The geo data is a data channel like the
-# rules: a firmware-pinned tag can never deliver the daily update. The
-# resolver must therefore pick the newest published release and take the
-# expected digest from the release metadata, and it must not consult the
-# pin policy at all.
-if awk '/^geo_resolve_latest\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
-	root/usr/libexec/rpcd/luci.oxidns | grep -q 'runtime_pin_policy'; then
-	echo "geo_resolve_latest must not be pinned to the firmware (see README)" >&2
+# [geo follows releases/latest] Geo data is a data channel, not an executable.
+# The defaults are GitHub's /releases/latest/download/ pointers: GitHub
+# redirects them to the newest published release at fetch time. There is no
+# release-API lookup and no SHA-256 pin. A failed or truncated download is
+# discarded and the installed files are kept.
+if ! grep -q 'releases/latest/download/geoip.dat' root/usr/libexec/rpcd/luci.oxidns ||
+   ! grep -q 'releases/latest/download/geosite.dat' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "geo defaults must use the releases/latest/download pointers" >&2
 	exit 1
 fi
-if ! awk '/^geo_resolve_latest\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
-	root/usr/libexec/rpcd/luci.oxidns | grep -q 'releases?per_page=100'; then
-	echo "geo_resolve_latest must resolve the newest published release" >&2
+if grep -Eq 'releases/download/\$DEFAULT_GEO_TAG|releases/download/20[0-9]{10}/' \
+	root/usr/libexec/rpcd/luci.oxidns; then
+	echo "geo defaults must not be pinned to a dated release tag" >&2
 	exit 1
 fi
-# The digest must come from the release asset metadata, not from a constant.
-if ! awk '/^geo_resolve_latest\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
-	root/usr/libexec/rpcd/luci.oxidns | grep -q 'select_release_asset'; then
-	echo "geo_resolve_latest must take the digest from the release asset metadata" >&2
+# The retired resolver / digest machinery must not come back.
+for dead in geo_resolve_latest geo_apply_latest GEO_LATEST_IP_SHA256 \
+	GEO_LATEST_SITE_SHA256 GEOIP_SHA256 GEOSITE_SHA256 \
+	'has no valid SHA-256 digest' 'custom GeoIP URL requires'; do
+	if grep -q "$dead" root/usr/libexec/rpcd/luci.oxidns; then
+		echo "the retired geo digest machinery must stay removed: $dead" >&2
+		exit 1
+	fi
+done
+if grep -Eq '"geo_save":\{[^}]*sha256' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "geo_save must not accept SHA-256 pins" >&2
 	exit 1
 fi
-# The download path must consume the resolved URLs and digests.
-if ! grep -q 'GEO_LATEST_IP_URL' root/usr/libexec/rpcd/luci.oxidns ||
-   ! grep -q 'GEO_LATEST_IP_SHA256' root/usr/libexec/rpcd/luci.oxidns ||
-   ! grep -q 'GEO_LATEST_SITE_URL' root/usr/libexec/rpcd/luci.oxidns ||
-   ! grep -q 'GEO_LATEST_SITE_SHA256' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "the geo download must use the resolved latest URLs and digests" >&2
+if grep -Eq 'oxidns-geo-(ip|site)-sha|geoip_sha256|geosite_sha256' \
+	htdocs/luci-static/resources/view/oxidns/parts/geo.js; then
+	echo "the LuCI geo page must not expose SHA-256 input fields" >&2
+	exit 1
+fi
+# Without a digest, the minimum-size guard is what keeps a truncated payload
+# or an HTML error page from being installed as geodata.
+if ! grep -q 'GEO_MIN_BYTES' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "geo downloads must reject truncated payloads" >&2
+	exit 1
+fi
+# A sysupgrade keeps /etc/config/oxidns: dated URLs written by older builds
+# must be normalized back to the default pointer.
+if ! grep -q 'geo_is_legacy_default' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "dated legacy geo URLs must be migrated to the latest default" >&2
 	exit 1
 fi
 if ! grep -q 'release_pin_required' root/usr/libexec/rpcd/luci.oxidns; then
 	echo "runtime updates must fail closed when no pin is available" >&2
-	exit 1
-fi
-# G1: geo downloads must never fall back to a mutable release path and must
-# reject a missing digest instead of silently trusting the bytes.
-if grep -q '/releases/latest/download/' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "geo defaults must use a pinned release tag, not releases/latest" >&2
-	exit 1
-fi
-if ! grep -q 'has no valid SHA-256 pin' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "geo downloads must fail closed when the SHA-256 pin is missing" >&2
-	exit 1
-fi
-if ! grep -q 'custom GeoIP URL requires' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "custom geo URLs must require an explicit SHA-256 pin" >&2
 	exit 1
 fi
 if ! awk '/^default_api_listen\(\) \{/{f=1} f{print} f&&/^}/{exit}' \

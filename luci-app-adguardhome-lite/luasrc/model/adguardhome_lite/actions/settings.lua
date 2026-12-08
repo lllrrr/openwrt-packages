@@ -88,6 +88,7 @@ function M.settings_get(ctx)
         webaddr = cfg("webaddr", "0.0.0.0"),
         binpath = binpath,
         workdir = cfg("workdir", "/etc/AdGuardHome"),
+        layout = cfg("layout", "fixed"),
         channel = cfg("channel", "stable"),
         github_proxy = cfg("github_proxy", "gh-proxy.org"),
         cache_enabled = cache_enabled == "1",
@@ -148,6 +149,11 @@ function M.settings_save(ctx)
     local webport = http.formvalue("webport") or "13800"
     local binpath = http.formvalue("binpath") or "/usr/bin/AdGuardHome/AdGuardHome"
     local workdir = http.formvalue("workdir") or "/etc/AdGuardHome"
+    -- 界面布局：旧客户端不传时保持原值（默认固定宽度）
+    local layout = http.formvalue("layout") or uci:get(CONF, "main", "layout") or "fixed"
+    if layout ~= "fixed" and layout ~= "fluid" then
+        layout = "fixed"
+    end
     local channel = http.formvalue("channel") or "stable"
     local proxy = http.formvalue("github_proxy") or "gh-proxy.org"
     -- 手机 App 等旧客户端不传 webaddr 时保持原值，避免被重置为对外监听
@@ -352,6 +358,7 @@ function M.settings_save(ctx)
     end
     uci:set(CONF, "main", "binpath", binpath)
     uci:set(CONF, "main", "workdir", workdir)
+    uci:set(CONF, "main", "layout", layout)
     uci:set(CONF, "main", "channel", channel)
     uci:set(CONF, "main", "github_proxy", proxy)
     uci:set(CONF, "main", "upstream_source", upstream_source)

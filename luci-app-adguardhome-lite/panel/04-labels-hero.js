@@ -128,8 +128,11 @@
 				return;
 			}
 
-			refreshStatus(true);
+			await refreshStatus(true);
 			showToast(found.update ? ('发现新版本 v' + found.latest) : '已是最新版本', 'ok');
+			// 无论是否有新版本都打开更新弹窗：无更新时进入强制更新模式，可重装或指定版本
+			if (state.status) updatePluginVersion(state.status);
+			openPluginUpdateModal();
 		} catch (err) {
 			state.pluginChecking = false;
 			if (ver) {

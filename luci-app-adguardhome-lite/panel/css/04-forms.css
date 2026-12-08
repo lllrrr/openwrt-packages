@@ -1,18 +1,30 @@
 /* ========== 按钮 ========== */
 .agh-btn{
 	display:inline-flex;align-items:center;justify-content:center;gap:6px;
-	height:34px;padding:0 13px;
+	height:34px;padding:0 14px;
 	border:1px solid var(--agh-border-strong);border-radius:var(--agh-radius-xs);
 	background:var(--agh-surface);
 	color:var(--agh-text);
 	font-size:12.5px;font-weight:600;
 	cursor:pointer;white-space:nowrap;
-	transition:transform .08s;
+	transition:transform .08s,background-color .16s ease,border-color .16s ease,box-shadow .16s ease;
 }
 .agh-btn:hover{background:var(--agh-surface-2);border-color:var(--agh-primary);text-decoration:none}
 .agh-btn:active{transform:translateY(1px)}
-.agh-btn-primary{background:var(--agh-primary);border-color:var(--agh-primary);color:var(--agh-on-primary)}
-.agh-btn-primary:hover{background:var(--agh-primary);border-color:var(--agh-primary-2);color:var(--agh-on-primary)}
+/* 主按钮：实心亮绿，参考稿里按钮没有外发光，只靠颜色区分主次 */
+.agh-btn-primary{
+	background:var(--agh-accent-grad);
+	border-color:transparent;
+	color:var(--agh-on-primary);
+	box-shadow:none;
+}
+.agh-btn-primary:hover{
+	background:var(--agh-accent-grad);
+	border-color:transparent;
+	color:var(--agh-on-primary);
+	box-shadow:none;
+	filter:brightness(1.06);
+}
 .agh-btn-secondary{background:var(--agh-surface);border-color:var(--agh-border-strong);color:var(--agh-text)}
 .agh-btn-danger{background:var(--agh-surface);border-color:var(--agh-border-strong);color:var(--agh-danger)}
 .agh-btn-danger:hover{background:var(--agh-danger-soft);border-color:var(--agh-danger)}
@@ -59,20 +71,21 @@ input[type="text"],input[type="number"],input[type="password"],input[type="searc
 	height:34px;
 	padding:0 10px;
 	border:1px solid var(--agh-border-strong);
-	border-radius:8px;
-	background:var(--agh-surface-2);
+	border-radius:var(--agh-radius-xs);
+	background:var(--agh-surface);
 	color:var(--agh-text);
 	font-size:12.5px;
 	outline:none;
+	transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease;
 }
 textarea{height:auto;min-height:78px;padding:8px 10px;line-height:1.65;resize:vertical}
 select{appearance:none;cursor:pointer;padding-right:30px;
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236f776f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236b7d72' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	background-repeat:no-repeat;background-position:right 10px center;
 }
 /* 暗色下把下拉箭头换成雾绿，避免深色底上看不清 */
 html.agh-dark select{
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2398a198' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2387998e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
 /* 原生下拉弹层的选项列表也用面板配色，否则浅色下是纯白弹层、焦点项是系统蓝，
    与白绿主题割裂（Chrome/Edge 支持给 option 设背景色和文字色） */
@@ -194,16 +207,29 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .agh-switch-state{font-size:11.5px;color:var(--agh-muted);white-space:nowrap}
 .agh-switch-state.is-on{color:var(--agh-success);font-weight:600}
 
-.agh-switch{position:relative;width:40px;height:22px;flex:0 0 40px;display:inline-block;cursor:pointer}
+/* 参考稿的开关：42×22 轨道 + 16×16 滑块，开启时整条填亮绿；
+   轨道与滑块都是右上 / 左下切角（实测轨道 7px、滑块 3px） */
+.agh-switch{position:relative;width:42px;height:22px;flex:0 0 42px;display:inline-block;cursor:pointer}
 .agh-switch input{position:absolute;opacity:0;width:0;height:0}
-.agh-switch > span{position:absolute;inset:0;border-radius:999px;background:var(--agh-border-strong);transition:background .16s}
-.agh-switch > span::after{
-	content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;
-	border-radius:50%;background:#fff;transition:transform .16s;
+.agh-switch > span{
+	position:absolute;inset:0;border-radius:0 7px 0 7px;
+	border:1px solid var(--agh-border-strong);
+	background:var(--agh-surface-3);
+	transition:background .16s,border-color .16s,box-shadow .16s;
 }
-html.agh-dark .agh-switch > span::after{background:#e5e9e5}
-.agh-switch input:checked + span{background:var(--agh-primary)}
-.agh-switch input:checked + span::after{transform:translateX(18px)}
+.agh-switch > span::after{
+	content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;
+	border-radius:0 3px 0 3px;background:#fff;
+	box-shadow:0 1px 3px rgba(0,0,0,.25);
+	transition:transform .16s;
+}
+html.agh-dark .agh-switch > span::after{background:#e8f3ec}
+.agh-switch input:checked + span{
+	border-color:transparent;
+	background:var(--agh-accent-grad);
+	box-shadow:none;
+}
+.agh-switch input:checked + span::after{transform:translateX(20px)}
 .agh-switch input:focus-visible + span{box-shadow:0 0 0 3px var(--agh-ring)}
 .agh-switch input:disabled + span{opacity:.5;cursor:not-allowed}
 
@@ -217,9 +243,10 @@ html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 .agh-select-toggle{
 	display:flex;align-items:center;justify-content:space-between;gap:8px;
 	width:100%;height:34px;padding:0 10px;
-	border:1px solid var(--agh-border-strong);border-radius:8px;
-	background:var(--agh-surface-2);color:var(--agh-text);
+	border:1px solid var(--agh-border-strong);border-radius:var(--agh-radius-xs);
+	background:var(--agh-surface);color:var(--agh-text);
 	font-size:12.5px;cursor:pointer;
+	transition:border-color .16s ease,background-color .16s ease;
 }
 .agh-select-toggle:hover{border-color:var(--agh-primary-2)}
 .agh-select-toggle > span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -253,7 +280,7 @@ html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 }
 .agh-select-hit{
 	position:absolute;inset:0;z-index:1;
-	display:block;padding:0;border:0;border-radius:8px;
+	display:block;padding:0;border:0;border-radius:var(--agh-radius-xs);
 	background:transparent;cursor:pointer;
 }
 .agh-select-hit:focus-visible{outline:none;box-shadow:0 0 0 3px var(--agh-ring)}
@@ -263,13 +290,18 @@ html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 }
 .agh-select-menu button.agh-option:disabled:hover{background:transparent;color:var(--agh-muted-2)}
 
-/* 分段按钮 */
-.agh-seg{display:inline-flex;align-items:center;padding:2px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);background:var(--agh-surface-2)}
+/* 分段按钮：参考稿的小筛选器，选中项为淡绿底 + 绿字 + 绿描边 */
+.agh-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);background:var(--agh-surface-2)}
 .agh-seg button{
-	height:24px;padding:0 9px;
-	border:0;border-radius:4px;background:transparent;
+	height:24px;padding:0 10px;
+	border:1px solid transparent;border-radius:4px;background:transparent;
 	font-size:11.5px;font-weight:600;color:var(--agh-muted);cursor:pointer;white-space:nowrap;
+	transition:background-color .16s ease,color .16s ease,border-color .16s ease;
 }
 .agh-seg button:hover{color:var(--agh-text)}
-.agh-seg button.is-active{background:var(--agh-surface);color:var(--agh-strong);border:1px solid var(--agh-border)}
+.agh-seg button.is-active{
+	background:var(--agh-tab-active-bg);
+	border-color:var(--agh-tab-active-border);
+	color:var(--agh-primary);
+}
 

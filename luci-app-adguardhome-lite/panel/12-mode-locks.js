@@ -63,6 +63,10 @@
 			setSelectValue('agh-set-webaddr', d.webaddr || '0.0.0.0');
 			setSelectValue('agh-set-binpath', d.binpath);
 			setSelectValue('agh-set-workdir', d.workdir);
+			// 顶部按钮的本地选择优先，没有本地值时用服务端配置
+			var effLayout = savedLayout() || (d.layout === 'fluid' ? 'fluid' : 'fixed');
+			setSelectValue('agh-set-layout', effLayout);
+			applyLayout(effLayout);
 			setSelectValue('agh-set-channel', d.channel);
 			setSelectValue('agh-set-github-proxy', d.github_proxy);
 			var cacheEnabled = $('agh-set-cache-enabled');
@@ -214,6 +218,7 @@
 			webaddr: $('agh-set-webaddr') ? $('agh-set-webaddr').value : '0.0.0.0',
 			binpath: $('agh-set-binpath').value,
 			workdir: $('agh-set-workdir').value,
+			layout: $('agh-set-layout') ? $('agh-set-layout').value : 'fixed',
 			channel: $('agh-set-channel').value,
 			github_proxy: $('agh-set-github-proxy').value,
 			cache_enabled: cacheEnabled ? '1' : '0',
@@ -233,6 +238,8 @@
 		setMsg(msgEl, '正在保存并应用设置...', '');
 		try {
 			await apiPost(U.settingsSave, data);
+			// 保存成功后以 uci 为准：清掉本地临时选择，避免刷新时旧值把新配置顶回去
+			clearLayoutPin();
 			setMsg(msgEl, '设置已保存，正在应用...', 'ok');
 			showToast('设置已保存，正在重启服务...', 'ok');
 			pollAction(function () {

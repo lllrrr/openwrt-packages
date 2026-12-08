@@ -5,70 +5,84 @@
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/jetbrains-mono-400.woff2") format("woff2")}
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/jetbrains-mono-700.woff2") format("woff2")}
 
-/* AdGuard Home 管理中心 · 操作台配色（经典白绿 #67B279）
+/* AdGuard Home 管理中心 · 主题变量（亮 / 暗双主题）
+   风格参考 PAVISE：近黑底色 + 荧光绿强调、细描边卡片、斜向发丝线背景。
    仅作用于 iframe 内部，不加载任何 LuCI 主题样式。 */
 
 :root{
-	--agh-bg:#f4f6f4;              /* 浅灰绿：页面画布 */
+	--agh-bg:#f4f6f5;              /* 近白中性：页面画布 */
 	--agh-surface:#ffffff;
-	--agh-surface-2:#f2f5f2;
-	--agh-surface-3:#e9eeea;
-	--agh-text:#2b312b;
-	--agh-strong:#1d231d;
-	--agh-muted:#6f776f;
-	--agh-muted-2:#4a524a;
-	--agh-border:#e2e7e2;
-	--agh-border-strong:#cbd5cc;
-	--agh-primary:#2f7d4a;         /* 主操作 / 链接：可读深绿 */
-	--agh-primary-2:#67b279;       /* AGH 官方绿：悬停 / 焦点强调 */
-	--agh-primary-soft:#e8f2ea;
+	--agh-card-bg:#ffffff;         /* 参考稿卡片是纯白平面，不叠渐变 */
+	--agh-surface-2:#f4f7f5;
+	--agh-surface-3:#e8eeea;
+	--agh-text:#26332b;
+	--agh-strong:#0d1a12;
+	--agh-muted:#6b7a71;
+	--agh-muted-2:#42544a;
+	--agh-border:#e5e9e7;
+	--agh-border-strong:#d0d9d4;
+	--agh-primary:#0e9c56;         /* 主操作 / 链接：参考稿的翠绿 */
+	--agh-primary-2:#1aa35c;       /* 亮绿：悬停 / 焦点强调 */
+	--agh-primary-soft:#e8f5ee;
 	--agh-on-primary:#ffffff;
-	--agh-success:#2e7d4f;
-	--agh-success-soft:#e6f2ea;
-	--agh-warning:#9a6a12;
-	--agh-warning-soft:#faf1dc;
+	--agh-accent-grad:#12a35c;     /* 参考稿按钮是实心翠绿，无渐变 */
+	--agh-success:#0e9c56;
+	--agh-success-soft:#e8f5ee;
+	--agh-warning:#94600b;
+	--agh-warning-soft:#fdf4e2;
 	--agh-danger:#b3261e;
-	--agh-danger-soft:#fbeae8;
-	--agh-ring:rgba(103,178,121,.30);
-	--agh-tab-active-bg:rgba(103,178,121,.12);
-	--agh-tab-active-border:rgba(103,178,121,.40);
-	--agh-stats-line:#67b279;      /* 过滤统计指标的绿色分隔线 */
-	--agh-radius:12px;
-	--agh-radius-sm:9px;
+	--agh-danger-soft:#fdeceb;
+	--agh-ring:rgba(18,163,92,.16);
+	--agh-tab-active-bg:#e8f5ee;
+	--agh-tab-active-border:#b9e2cb;
+	--agh-glow:rgba(18,163,92,.05);         /* 画布顶部柔光 */
+	--agh-line:rgba(15,45,30,.04);          /* 斜向发丝线 */
+	--agh-card-shadow:none;
+	--agh-radius:10px;
+	--agh-radius-sm:8px;
 	--agh-radius-xs:6px;
-	--agh-gap:8px;
+	/* 参考稿的控件不是圆角，而是右上 + 左下两个 45° 切角；
+	   实测切角≈高度的 23%（38px 按钮→9px、23px 胶囊→6px） */
+	--agh-chamfer:8px;
+	--agh-chamfer-sm:6px;
+	--agh-chamfer-xs:5px;
+	--agh-section-bar:linear-gradient(180deg,var(--agh-primary-2),var(--agh-primary));
 	--agh-font:"Space Grotesk","Noto Sans SC",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
 	--agh-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 	--agh-z-top:20;
 }
 
-/* 暗色：中性深灰绿底、逐层提亮做“高度”，AGH 绿只作强调，
-   文字用浅灰到近白的三级亮度，保证长时间看日志不累。 */
+/* 暗色：近黑底、荧光绿描边做“高度”，文字用浅灰到近白的三级亮度，
+   长时间看日志不累；强调色只用在主操作、选中态与关键数值上。 */
 html.agh-dark{
-	--agh-bg:#191b19;
-	--agh-surface:#212421;
-	--agh-surface-2:#262a26;
-	--agh-surface-3:#2d322d;
-	--agh-text:#e5e9e5;
-	--agh-strong:#f3f6f3;
-	--agh-muted:#98a198;
-	--agh-muted-2:#c3cbc3;
-	--agh-border:#333833;
-	--agh-border-strong:#465046;
-	--agh-primary:#67b279;
-	--agh-primary-2:#8ad3a0;
-	--agh-primary-soft:#24352a;
-	--agh-on-primary:#0d2414;
-	--agh-success:#6fcf8b;
-	--agh-success-soft:#1d2f22;
-	--agh-warning:#e0b155;
-	--agh-warning-soft:#33281a;
-	--agh-danger:#ef8074;
-	--agh-danger-soft:#331d1b;
-	--agh-ring:rgba(103,178,121,.32);
-	--agh-tab-active-bg:rgba(103,178,121,.14);
-	--agh-tab-active-border:rgba(103,178,121,.40);
-	--agh-stats-line:#7cc98f;
+	--agh-bg:#080b0a;
+	--agh-surface:#0c100f;
+	--agh-card-bg:#0e1211;
+	--agh-surface-2:#121715;
+	--agh-surface-3:#182220;
+	--agh-text:#d3dfd9;
+	--agh-strong:#edf7f2;
+	--agh-muted:#7e918a;
+	--agh-muted-2:#a8bbb4;
+	--agh-border:#1c2724;
+	--agh-border-strong:#2b3b36;
+	--agh-primary:#2ee08b;
+	--agh-primary-2:#6cf5ae;
+	--agh-primary-soft:#0c2a1b;
+	--agh-on-primary:#04170c;
+	--agh-accent-grad:#22cf7c;
+	--agh-success:#3fe08a;
+	--agh-success-soft:#0f2a1c;
+	--agh-warning:#e5b75f;
+	--agh-warning-soft:#2f2514;
+	--agh-danger:#f4796d;
+	--agh-danger-soft:#301a18;
+	--agh-ring:rgba(63,224,138,.24);
+	--agh-tab-active-bg:rgba(43,224,138,.10);
+	--agh-tab-active-border:rgba(43,224,138,.45);
+	--agh-glow:rgba(63,224,138,.10);
+	--agh-line:rgba(63,224,138,.06);
+	--agh-card-shadow:none;
 }
 
 /* color-scheme 挂在面板容器上，不放 html：否则暗色下浏览器会把 iframe 画布涂成不透明黑，
@@ -106,6 +120,8 @@ code{
 	color:var(--agh-muted-2);
 }
 
+::selection{background:var(--agh-primary-soft);color:var(--agh-strong)}
+
 [hidden]{display:none !important}
 
 :focus-visible{outline:2px solid var(--agh-primary);outline-offset:2px}
@@ -117,18 +133,27 @@ code{
 		animation-iteration-count:1 !important;
 	}
 }
-
 /* ========== 外壳 ========== */
+/* 画布：两束 45° 斜向发丝线，模拟参考稿里的浅灰科技底纹。
+   默认固定 1200 居中（与旧版观感一致）；html.agh-layout-fluid 时铺满可用宽度，
+   外层 LuCI 页面里的 iframe 宽度由 wrapper.htm 同步调整。 */
 .agh-app{
+	position:relative;
 	width:100%;
 	max-width:1200px;
 	margin:0 auto;
-	background:var(--agh-bg);
+	background:
+		repeating-linear-gradient(115deg,var(--agh-line) 0 1px,transparent 1px 96px),
+		repeating-linear-gradient(65deg,var(--agh-line) 0 1px,transparent 1px 148px),
+		var(--agh-bg);
 	border:1px solid var(--agh-border);
 	border-radius:var(--agh-radius);
+	box-shadow:none;
 }
+html.agh-layout-fluid .agh-app{max-width:none}
 
 /* ========== 顶栏 ========== */
+/* 顶栏与卡片同色，只用一条发丝线收口，和参考稿的“白色工具条”一致 */
 .agh-topbar{
 	background:var(--agh-surface);
 	border-radius:var(--agh-radius) var(--agh-radius) 0 0;
@@ -142,15 +167,17 @@ code{
 }
 .agh-brand{display:flex;align-items:center;gap:10px;flex:0 0 auto;white-space:nowrap;order:1}
 .agh-brand-mark{
+	position:relative;
 	width:34px;height:34px;
 	border-radius:9px;
 	display:grid;place-items:center;
 	overflow:hidden;
 	flex:0 0 auto;
+	box-shadow:0 0 0 1px var(--agh-border);
 }
 .agh-brand-mark img{width:34px;height:34px;display:block;border-radius:9px}
 .agh-brand-txt{display:flex;align-items:baseline;gap:7px;min-width:0}
-.agh-brand-name{font-size:17px;font-weight:700;color:var(--agh-strong)}
+.agh-brand-name{font-size:17px;font-weight:700;color:var(--agh-strong);letter-spacing:.01em}
 .agh-brand-sub{font-size:13px;color:var(--agh-muted)}
 /* 顶栏标题下的一句定位说明，单独占一行，与品牌左边缘对齐 */
 .agh-brand-note{
@@ -162,37 +189,47 @@ code{
 /* 导航栏单独占一行，位于标题行（品牌 / 状态 / 操作）下方，左对齐 */
 .agh-tabs{
 	order:4;display:flex;align-items:stretch;
-	flex:1 0 100%;min-width:0;height:46px;
-	margin:0 -18px;padding:0 18px;
-	background:var(--agh-bg);
+	flex:1 0 100%;min-width:0;
+	margin:0 -18px;padding:8px 18px 10px;
+	background:transparent;
 	border-top:1px solid var(--agh-border);
 }
+/* 参考稿的悬浮分段条：浅灰底槽 + 细描边，选中项浮起为白卡 */
 .agh-tabs-scroll{
-	display:flex;align-items:center;gap:4px;
-	margin:0;padding:8px 0;
+	display:flex;align-items:center;gap:2px;
+	margin:0;padding:4px;
+	background:var(--agh-surface-2);
+	border:1px solid var(--agh-border);
+	border-radius:var(--agh-radius-sm);
 	overflow-x:auto;
 	scrollbar-width:none;
 }
 .agh-tabs-scroll::-webkit-scrollbar{display:none}
-/* 分段控件质感：默认无底色，悬停浮起一层，选中用柔和主色胶囊 + 内描边 */
+/* 选中项为柔光绿底 + 亮绿描边，未选中只有文字，悬停浮起一层 */
 .agh-tab{
-	border:1px solid transparent;border-radius:9px;
+	position:relative;
+	border:1px solid transparent;border-radius:var(--agh-radius-xs);
 	background:transparent;
-	height:34px;padding:0 14px;
-	font-size:13.5px;font-weight:600;letter-spacing:.01em;
+	height:30px;padding:0 15px;
+	font-size:13px;font-weight:600;letter-spacing:.02em;
 	color:var(--agh-muted);
 	cursor:pointer;white-space:nowrap;
-	transition:background-color .16s ease,color .16s ease,border-color .16s ease;
+	transition:background-color .16s ease,color .16s ease,border-color .16s ease,box-shadow .16s ease;
 }
-.agh-tab:hover{background:var(--agh-surface-2);color:var(--agh-text)}
+.agh-tab:hover{background:var(--agh-surface);color:var(--agh-text)}
 .agh-tab:active{background:var(--agh-surface-3)}
 .agh-tab.is-active{
 	background:var(--agh-tab-active-bg);
 	border-color:var(--agh-tab-active-border);
 	color:var(--agh-primary);
 }
+/* 选中项底部一条短绿线，对齐参考稿的分段导航 */
+.agh-tab.is-active::after{
+	content:"";position:absolute;left:12px;right:12px;bottom:3px;height:2px;
+	border-radius:2px;background:var(--agh-primary);
+}
 
-.agh-topbar-actions{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:12px;flex:0 0 auto;order:2;margin-left:auto;min-width:0;max-width:100%}
+.agh-topbar-actions{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:0 0 auto;order:2;margin-left:auto;min-width:0;max-width:100%}
 
 .agh-version{
 	font-family:var(--agh-mono);font-size:10px;line-height:1.4;color:var(--agh-muted);
@@ -220,28 +257,33 @@ code{
 
 .agh-theme-btn{
 	display:inline-flex;align-items:center;justify-content:center;
-	width:28px;height:28px;padding:0;
-	border:1px solid var(--agh-border-strong);
+	width:24px;height:24px;padding:0;
+	flex:0 0 24px;
+	border:1px solid var(--agh-tab-active-border);
 	border-radius:var(--agh-radius-xs);
-	background:var(--agh-surface);
-	color:var(--agh-muted-2);
+	background:var(--agh-primary-soft);
+	color:var(--agh-primary);
 	cursor:pointer;
 }
-.agh-theme-btn svg{width:16px;height:16px}
+.agh-theme-btn svg{width:14px;height:14px}
 .agh-theme-btn:hover{color:var(--agh-primary);border-color:var(--agh-primary-2)}
 /* 浅色显示月亮（点击转暗），暗色显示太阳（点击转亮） */
 .agh-theme-btn .agh-ico-sun{display:none}
 html.agh-dark .agh-theme-btn .agh-ico-moon{display:none}
 html.agh-dark .agh-theme-btn .agh-ico-sun{display:block}
+/* 布局按钮：固定宽度时显示「展开」图标，铺满时显示「收窄」图标 */
+#agh-layout-toggle .agh-ico-compress{display:none}
+html.agh-layout-fluid #agh-layout-toggle .agh-ico-expand{display:none}
+html.agh-layout-fluid #agh-layout-toggle .agh-ico-compress{display:block}
 
 /* 顶栏里的状态胶囊与面板入口 */
 .agh-pill{
-	display:inline-flex;align-items:center;gap:6px;
-	height:28px;padding:0 11px;
+	display:inline-flex;align-items:center;gap:5px;
+	height:24px;padding:0 9px;
 	border:1px solid var(--agh-border);
 	border-radius:var(--agh-radius-xs);
 	background:var(--agh-surface-2);
-	font-size:13px;font-weight:600;color:var(--agh-muted);
+	font-size:12px;font-weight:600;color:var(--agh-muted);
 	white-space:nowrap;
 }
 .agh-pill-ok{background:var(--agh-success-soft);color:var(--agh-success);border-color:var(--agh-success)}
@@ -251,11 +293,11 @@ html.agh-dark .agh-theme-btn .agh-ico-sun{display:block}
 
 .agh-badge{
 	display:inline-flex;align-items:center;
-	height:28px;padding:0 11px;
-	border:1px solid var(--agh-border-strong);
+	height:24px;padding:0 9px;
+	border:1px solid var(--agh-tab-active-border);
 	border-radius:var(--agh-radius-xs);
 	background:var(--agh-surface);
-	font-size:13px;font-weight:600;color:var(--agh-text);
+	font-size:12px;font-weight:600;color:var(--agh-primary);
 	white-space:nowrap;
 }
 a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);text-decoration:none}
@@ -274,6 +316,10 @@ a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);tex
 .agh-cols-2 > .agh-card{margin-bottom:0}
 
 .agh-cols{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:0 6px;align-items:stretch}
+/* 自适应布局在超宽屏上把左栏再放宽一点，避免右栏被拉得过于空旷 */
+@media (min-width:1500px){
+	html.agh-layout-fluid .agh-cols{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+}
 .agh-col{min-width:0;display:flex;flex-direction:column;gap:10px}
 /* 栏内卡片间距统一由 .agh-col 的 gap 控制，卡片自身外边距归零 */
 .agh-col > .agh-card{margin-bottom:0}
@@ -307,23 +353,30 @@ a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);tex
 }
 
 .agh-card{
-	background:var(--agh-surface);
+	position:relative;
+	background:var(--agh-card-bg);
 	border:1px solid var(--agh-border);
 	border-radius:var(--agh-radius);
 	padding:14px 18px;
 	margin-bottom:14px;
+	box-shadow:var(--agh-card-shadow);
 }
 .agh-card:last-child{margin-bottom:0}
 .agh-col > .agh-card:last-child{margin-bottom:0}
 .agh-card[data-subpanel],.agh-card[data-logpanel]{display:none}
 .agh-card[data-subpanel].is-active,.agh-card[data-logpanel].is-active{display:block}
-.agh-progress-card{margin:12px 20px 0;padding:14px 18px}
-
 .agh-card-head{
 	display:flex;align-items:flex-start;justify-content:space-between;
 	gap:12px;flex-wrap:wrap;margin-bottom:10px;
 }
 .agh-card-head h3{font-size:13.5px;font-weight:700;color:var(--agh-strong)}
+/* 卡片标题前的绿色竖条：参考稿里每个区块标题都带这一笔 */
+.agh-card-head h3::before{
+	content:"";display:inline-block;
+	width:3px;height:11px;margin-right:7px;
+	border-radius:2px;background:var(--agh-section-bar);
+	vertical-align:-1px;
+}
 /* 标题与说明同行：说明跟在标题右侧，占满剩余宽度 */
 .agh-card-head-left{min-width:0;flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
 .agh-card-head-left h3{flex:0 0 auto}
@@ -340,6 +393,12 @@ a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);tex
 .agh-subhead{
 	font-size:12.5px;font-weight:700;color:var(--agh-strong);
 	margin:14px 0 8px;
+}
+.agh-subhead::before{
+	content:"";display:inline-block;
+	width:3px;height:10px;margin-right:7px;
+	border-radius:2px;background:var(--agh-section-bar);
+	vertical-align:-1px;
 }
 .agh-subhead-row{
 	display:flex;align-items:center;justify-content:space-between;
@@ -414,23 +473,25 @@ a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);tex
 .agh-core-update{cursor:pointer;color:var(--agh-warning);text-decoration:underline}
 
 /* ========== 过滤统计 ========== */
-/* 统计卡用浅绿底 + 绿色描边，与其它白底卡片明显区分 */
-.agh-card.agh-card-stats{background:#e6f2ea;border-color:#a6cdb1}
-html.agh-dark .agh-card.agh-card-stats{background:#1e2c22;border-color:#3e6a49}
+/* 统计卡用浅绿底，与其它白底卡片区分 */
+.agh-card.agh-card-stats{overflow:hidden;background:#f1f8e9;border-color:#dbe9c4}
+html.agh-dark .agh-card.agh-card-stats{background:#16211b;border-color:#2b3a2e}
 .agh-metrics{
 	display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
-	border:2px solid var(--agh-stats-line);
+	border:2px solid var(--agh-primary);
 	border-radius:var(--agh-radius-sm);
 	overflow:hidden;
 }
 /* 统计格内边距压到 5px：卡片总高与右栏“服务控制”一致（约 121px） */
-.agh-metric{padding:5px 13px;border-right:2px solid var(--agh-stats-line);min-width:0;text-align:center}
+.agh-metric{padding:5px 13px;border-right:2px solid var(--agh-primary);min-width:0;text-align:center}
 .agh-metric:last-child{border-right:0}
 .agh-metric-num{
-	font-size:20px;font-weight:700;line-height:1.2;
+	font-size:21px;font-weight:700;line-height:1.2;
 	color:var(--agh-strong);
 	font-variant-numeric:tabular-nums;
+	letter-spacing:-.01em;
 }
+html.agh-dark .agh-metric-num{color:var(--agh-strong)}
 .agh-metric-pct{
 	font-size:10.5px;font-weight:600;color:var(--agh-muted);
 	margin-left:3px;white-space:nowrap;
@@ -448,9 +509,11 @@ html.agh-dark .agh-card.agh-card-stats{background:#1e2c22;border-color:#3e6a49}
 .agh-step:last-child{border-bottom:0}
 .agh-step-no{
 	width:20px;height:20px;flex:0 0 20px;
-	border:1px solid var(--agh-border-strong);border-radius:50%;
+	border:1px solid var(--agh-tab-active-border);border-radius:5px;
 	display:grid;place-items:center;
-	font-size:10.5px;color:var(--agh-muted);margin-top:1px;
+	font-family:var(--agh-mono);font-size:10.5px;
+	color:var(--agh-primary);background:var(--agh-primary-soft);
+	margin-top:1px;
 }
 .agh-step-body{flex:1;min-width:0}
 .agh-step-title{font-size:12.5px;font-weight:600;color:var(--agh-strong)}
@@ -513,18 +576,30 @@ html.agh-dark .agh-card.agh-card-stats{background:#1e2c22;border-color:#3e6a49}
 /* ========== 按钮 ========== */
 .agh-btn{
 	display:inline-flex;align-items:center;justify-content:center;gap:6px;
-	height:34px;padding:0 13px;
+	height:34px;padding:0 14px;
 	border:1px solid var(--agh-border-strong);border-radius:var(--agh-radius-xs);
 	background:var(--agh-surface);
 	color:var(--agh-text);
 	font-size:12.5px;font-weight:600;
 	cursor:pointer;white-space:nowrap;
-	transition:transform .08s;
+	transition:transform .08s,background-color .16s ease,border-color .16s ease,box-shadow .16s ease;
 }
 .agh-btn:hover{background:var(--agh-surface-2);border-color:var(--agh-primary);text-decoration:none}
 .agh-btn:active{transform:translateY(1px)}
-.agh-btn-primary{background:var(--agh-primary);border-color:var(--agh-primary);color:var(--agh-on-primary)}
-.agh-btn-primary:hover{background:var(--agh-primary);border-color:var(--agh-primary-2);color:var(--agh-on-primary)}
+/* 主按钮：实心亮绿，参考稿里按钮没有外发光，只靠颜色区分主次 */
+.agh-btn-primary{
+	background:var(--agh-accent-grad);
+	border-color:transparent;
+	color:var(--agh-on-primary);
+	box-shadow:none;
+}
+.agh-btn-primary:hover{
+	background:var(--agh-accent-grad);
+	border-color:transparent;
+	color:var(--agh-on-primary);
+	box-shadow:none;
+	filter:brightness(1.06);
+}
 .agh-btn-secondary{background:var(--agh-surface);border-color:var(--agh-border-strong);color:var(--agh-text)}
 .agh-btn-danger{background:var(--agh-surface);border-color:var(--agh-border-strong);color:var(--agh-danger)}
 .agh-btn-danger:hover{background:var(--agh-danger-soft);border-color:var(--agh-danger)}
@@ -571,20 +646,21 @@ input[type="text"],input[type="number"],input[type="password"],input[type="searc
 	height:34px;
 	padding:0 10px;
 	border:1px solid var(--agh-border-strong);
-	border-radius:8px;
-	background:var(--agh-surface-2);
+	border-radius:var(--agh-radius-xs);
+	background:var(--agh-surface);
 	color:var(--agh-text);
 	font-size:12.5px;
 	outline:none;
+	transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease;
 }
 textarea{height:auto;min-height:78px;padding:8px 10px;line-height:1.65;resize:vertical}
 select{appearance:none;cursor:pointer;padding-right:30px;
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236f776f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236b7d72' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	background-repeat:no-repeat;background-position:right 10px center;
 }
 /* 暗色下把下拉箭头换成雾绿，避免深色底上看不清 */
 html.agh-dark select{
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2398a198' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2387998e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
 /* 原生下拉弹层的选项列表也用面板配色，否则浅色下是纯白弹层、焦点项是系统蓝，
    与白绿主题割裂（Chrome/Edge 支持给 option 设背景色和文字色） */
@@ -706,16 +782,29 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .agh-switch-state{font-size:11.5px;color:var(--agh-muted);white-space:nowrap}
 .agh-switch-state.is-on{color:var(--agh-success);font-weight:600}
 
-.agh-switch{position:relative;width:40px;height:22px;flex:0 0 40px;display:inline-block;cursor:pointer}
+/* 参考稿的开关：42×22 轨道 + 16×16 滑块，开启时整条填亮绿；
+   轨道与滑块都是右上 / 左下切角（实测轨道 7px、滑块 3px） */
+.agh-switch{position:relative;width:42px;height:22px;flex:0 0 42px;display:inline-block;cursor:pointer}
 .agh-switch input{position:absolute;opacity:0;width:0;height:0}
-.agh-switch > span{position:absolute;inset:0;border-radius:999px;background:var(--agh-border-strong);transition:background .16s}
-.agh-switch > span::after{
-	content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;
-	border-radius:50%;background:#fff;transition:transform .16s;
+.agh-switch > span{
+	position:absolute;inset:0;border-radius:0 7px 0 7px;
+	border:1px solid var(--agh-border-strong);
+	background:var(--agh-surface-3);
+	transition:background .16s,border-color .16s,box-shadow .16s;
 }
-html.agh-dark .agh-switch > span::after{background:#e5e9e5}
-.agh-switch input:checked + span{background:var(--agh-primary)}
-.agh-switch input:checked + span::after{transform:translateX(18px)}
+.agh-switch > span::after{
+	content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;
+	border-radius:0 3px 0 3px;background:#fff;
+	box-shadow:0 1px 3px rgba(0,0,0,.25);
+	transition:transform .16s;
+}
+html.agh-dark .agh-switch > span::after{background:#e8f3ec}
+.agh-switch input:checked + span{
+	border-color:transparent;
+	background:var(--agh-accent-grad);
+	box-shadow:none;
+}
+.agh-switch input:checked + span::after{transform:translateX(20px)}
 .agh-switch input:focus-visible + span{box-shadow:0 0 0 3px var(--agh-ring)}
 .agh-switch input:disabled + span{opacity:.5;cursor:not-allowed}
 
@@ -729,9 +818,10 @@ html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 .agh-select-toggle{
 	display:flex;align-items:center;justify-content:space-between;gap:8px;
 	width:100%;height:34px;padding:0 10px;
-	border:1px solid var(--agh-border-strong);border-radius:8px;
-	background:var(--agh-surface-2);color:var(--agh-text);
+	border:1px solid var(--agh-border-strong);border-radius:var(--agh-radius-xs);
+	background:var(--agh-surface);color:var(--agh-text);
 	font-size:12.5px;cursor:pointer;
+	transition:border-color .16s ease,background-color .16s ease;
 }
 .agh-select-toggle:hover{border-color:var(--agh-primary-2)}
 .agh-select-toggle > span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -765,7 +855,7 @@ html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 }
 .agh-select-hit{
 	position:absolute;inset:0;z-index:1;
-	display:block;padding:0;border:0;border-radius:8px;
+	display:block;padding:0;border:0;border-radius:var(--agh-radius-xs);
 	background:transparent;cursor:pointer;
 }
 .agh-select-hit:focus-visible{outline:none;box-shadow:0 0 0 3px var(--agh-ring)}
@@ -775,33 +865,53 @@ html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 }
 .agh-select-menu button.agh-option:disabled:hover{background:transparent;color:var(--agh-muted-2)}
 
-/* 分段按钮 */
-.agh-seg{display:inline-flex;align-items:center;padding:2px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);background:var(--agh-surface-2)}
+/* 分段按钮：参考稿的小筛选器，选中项为淡绿底 + 绿字 + 绿描边 */
+.agh-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);background:var(--agh-surface-2)}
 .agh-seg button{
-	height:24px;padding:0 9px;
-	border:0;border-radius:4px;background:transparent;
+	height:24px;padding:0 10px;
+	border:1px solid transparent;border-radius:4px;background:transparent;
 	font-size:11.5px;font-weight:600;color:var(--agh-muted);cursor:pointer;white-space:nowrap;
+	transition:background-color .16s ease,color .16s ease,border-color .16s ease;
 }
 .agh-seg button:hover{color:var(--agh-text)}
-.agh-seg button.is-active{background:var(--agh-surface);color:var(--agh-strong);border:1px solid var(--agh-border)}
+.agh-seg button.is-active{
+	background:var(--agh-tab-active-bg);
+	border-color:var(--agh-tab-active-border);
+	color:var(--agh-primary);
+}
 
 /* ========== 子页签 ========== */
+/* 参考稿的二级页签：选中项淡绿底块 + 绿字，底部一条绿线压在分隔线上 */
 .agh-subtabs{
-	display:flex;gap:16px;
+	display:flex;flex-wrap:wrap;gap:2px;
+	margin:0 0 4px;
+	padding:0;
+	border:0;
 	border-bottom:1px solid var(--agh-border);
-	margin-bottom:2px;
 	overflow-x:auto;scrollbar-width:thin;
 }
 /* 首个二级标签行与其它标签页第一张卡片顶部对齐，导航下方统一 12px */
-.agh-tab-panel > .agh-subtabs:first-child{margin-top:-8px}
+.agh-tab-panel > .agh-subtabs:first-child{margin-top:-6px}
 .agh-subtab{
-	border:0;border-bottom:2px solid transparent;background:transparent;
-	padding:8px 1px;
+	position:relative;
+	border:1px solid transparent;border-radius:var(--agh-radius-xs) var(--agh-radius-xs) 0 0;
+	background:transparent;
+	padding:6px 14px 9px;
 	font-size:12.5px;font-weight:600;color:var(--agh-muted);
 	cursor:pointer;white-space:nowrap;
+	transition:background-color .16s ease,color .16s ease,border-color .16s ease;
 }
-.agh-subtab:hover{color:var(--agh-text)}
-.agh-subtab.is-active{color:var(--agh-strong);border-bottom-color:var(--agh-primary)}
+.agh-subtab:hover{color:var(--agh-text);background:var(--agh-surface-2)}
+.agh-subtab.is-active{
+	background:var(--agh-tab-active-bg);
+	border-color:var(--agh-tab-active-border);
+	border-bottom-color:transparent;
+	color:var(--agh-primary);
+}
+.agh-subtab.is-active::after{
+	content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;
+	border-radius:2px;background:var(--agh-primary);
+}
 
 /* ========== 过滤开关网格（五个开关并列一排） ========== */
 .agh-form-grid-5{
@@ -880,10 +990,16 @@ html.agh-dark .agh-switch > span::after{background:#e5e9e5}
 
 /* ========== 查询日志表 ========== */
 .agh-query-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
+/* 表头压一层浅底，与正文区分；下沿用强描边收口 */
 .agh-query-table th{
-	padding:7px 8px;border-bottom:1px solid var(--agh-border-strong);
-	font-size:10.5px;font-weight:700;text-align:left;color:var(--agh-muted);white-space:nowrap;
+	padding:7px 8px;
+	background:var(--agh-surface-2);
+	border-bottom:1px solid var(--agh-border-strong);
+	font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+	text-align:left;color:var(--agh-muted);white-space:nowrap;
 }
+.agh-query-table th:first-child{border-top-left-radius:var(--agh-radius-xs)}
+.agh-query-table th:last-child{border-top-right-radius:var(--agh-radius-xs)}
 .agh-query-table td{
 	padding:6px 8px;border-bottom:1px solid var(--agh-border);
 	white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -1008,17 +1124,18 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 /* ========== 弹窗 ========== */
 .agh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center}
 .agh-modal[hidden]{display:none}
-.agh-modal-mask{position:absolute;inset:0;background:rgba(8,18,12,.55)}
+.agh-modal-mask{position:absolute;inset:0;background:rgba(4,12,8,.62);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
 .agh-modal-body{
 	position:relative;
 	width:min(560px,calc(100vw - 32px));
 	max-height:calc(100vh - 24px);
 	overflow:auto;
 	padding:18px 20px;
-	border:1px solid var(--agh-border);
+	border:1px solid var(--agh-border-strong);
 	border-radius:var(--agh-radius);
 	background:var(--agh-surface);
 	color:var(--agh-text);
+	box-shadow:0 24px 60px -24px rgba(0,0,0,.55),0 0 0 1px var(--agh-glow);
 }
 .agh-modal-body h3{font-size:15px;color:var(--agh-strong);margin-bottom:6px}
 .agh-confirm-body{width:min(440px,calc(100vw - 32px))}
@@ -1027,6 +1144,10 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 .agh-modal-row > span{min-width:72px;color:var(--agh-muted)}
 .agh-modal-row label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .agh-modal-row input[type="text"]{width:140px;height:30px}
+.agh-modal-row select{width:170px;height:30px}
+/* 更新进度弹窗：日志较长，单独加宽并限制日志高度 */
+#agh-plugin-progress-modal .agh-modal-body{width:min(720px,calc(100vw - 32px))}
+#agh-plugin-progress-modal .agh-log{max-height:46vh}
 .agh-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .agh-update-notes{margin:10px 0;padding:9px 11px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-sm);background:var(--agh-surface-2)}
 .agh-update-notes-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
@@ -1087,7 +1208,9 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 	.agh-form-grid-5 > .agh-field:last-child{border-bottom:0}
 	.agh-form-grid-5 > .agh-field:last-child:nth-child(odd){grid-column:1 / -1;border-right:0}
 	.agh-topbar-in{padding:8px 14px 0;gap:0 14px}
-	.agh-tabs{height:48px;margin:4px -14px 0;padding:0 12px}
+	/* 顶栏内边距收到 14px 后，说明行也要同步收边距，否则负边距会撑出横向滚动条 */
+	.agh-brand-note{margin:8px -14px 0;padding:0 14px 8px}
+	.agh-tabs{margin:0 -14px;padding:7px 14px 9px}
 	.agh-brand-txt .agh-brand-sub{display:none}
 }
 
@@ -1095,12 +1218,14 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 	.agh-main{padding:14px 14px 4px}
 	.agh-brand-name{font-size:16px}
 	.agh-topbar-actions{gap:10px}
-	.agh-theme-btn,.agh-badge{height:34px;padding:0 12px}
+	/* 主题按钮是纯图标方块：只放大宽高，不能加左右内边距，否则图标被挤成一条缝 */
+	.agh-theme-btn{width:34px;height:34px;padding:0;flex:0 0 34px}
+	.agh-badge{height:34px;padding:0 12px}
 	.agh-pill{height:24px;padding:0 9px;font-size:12px}
 	#agh-status-grid{grid-template-columns:1fr;column-gap:0}
 	.agh-status-wide,.agh-status-full{grid-column:auto}
 	.agh-metrics{grid-template-columns:1fr}
-	.agh-metric{border-right:0;border-bottom:2px solid var(--agh-primary)}
+	.agh-metric{border-right:0;border-bottom:1px solid var(--agh-border)}
 	.agh-metric:last-child{border-bottom:0}
 	.agh-form-grid,.agh-form-grid-3{grid-template-columns:1fr}
 	.agh-form-grid.agh-grid-compact{grid-template-columns:1fr;gap:10px}
@@ -1125,4 +1250,150 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 	.agh-rule-meta.agh-rule-count{display:none}
 	.agh-footer{padding:12px 14px}
 	.agh-subhead-row{gap:8px}
+}
+/* ========== 切角（chamfer） ==========
+   参考稿的控件不是圆角：按钮 / 胶囊 / 输入框只切「右上 + 左下」两个 45° 角，
+   顶部导航槽四个角都切。切角尺寸取自参考图实测（逐行内缩量线性递减 1px/行）：
+
+     126×38 主按钮 → 9px     84×32 描边按钮 → 6px    67×38 页签 → 6px
+      43×23 胶囊   → 6px     41×26 胶囊     → 7px    38px 搜索框 → 8px
+
+   切角≈控件高度的 20%~26%，按高度分三档：34~38px→7px、28~32px→6px、22~26px→5px。
+
+   用 corner-shape:bevel 而不是 clip-path：clip-path 会把描边一并裁掉，
+   而参考图的斜边上是有 1px 边框的；corner-shape 让 border、背景、阴影都
+   沿斜边绘制。整体包在 @supports 里，不支持的浏览器保留前面分片的小圆角，
+   不会退化成直角。
+
+   本分片排在最后（文件名 10-），同特异性下覆盖前面各分片的 border-radius。
+   四个值顺序：左上 / 右上 / 右下 / 左下。 */
+
+@supports (corner-shape: bevel) {
+	/* 34px 档：主/次按钮、输入框、下拉 */
+	.agh-btn,
+	.agh-select-toggle,
+	.agh-select-hit,
+	input[type="text"],
+	input[type="number"],
+	input[type="password"],
+	input[type="search"],
+	select,
+	textarea{
+		border-radius:0 var(--agh-chamfer) 0 var(--agh-chamfer);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 30px 档：顶部页签 */
+	.agh-tab{
+		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 28px 档：胶囊、徽标、小按钮、主题按钮 */
+	.agh-small-btn,
+	.agh-ghost-btn,
+	.agh-theme-btn,
+	.agh-update-tip,
+	.agh-pill,
+	.agh-badge,
+	.agh-core-badge{
+		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 22~24px 档：迷你按钮、版本号、分段器 */
+	.agh-mini-btn,
+	.agh-version,
+	.agh-seg,
+	.agh-seg button{
+		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 顶部导航槽：四个角都切 */
+	.agh-tabs-scroll{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 卡片外框：四个角都切，尺寸比控件再小一点（实测 6px） */
+	.agh-card{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 最外层画布与顶栏：参考稿外壳同样是四角切，约 6px */
+	.agh-app{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+	.agh-topbar{
+		border-radius:var(--agh-chamfer-sm) var(--agh-chamfer-sm) 0 0;
+		corner-shape:bevel bevel round round;
+	}
+
+	/* 二级页签：只切右上角，与底边绿线的页签语言一致 */
+	.agh-subtab{
+		border-radius:0 var(--agh-chamfer-xs) 0 0;
+		corner-shape:round bevel round round;
+	}
+
+	/* 内嵌面板：编辑器、日志块、进度框、说明块、空状态，与卡片同一套四角切 */
+	.agh-code,
+	.agh-log,
+	.agh-progress-wrap,
+	.agh-rules-aside,
+	.agh-notice-warn,
+	.agh-empty,
+	.agh-metrics,
+	.agh-form-grid-5,
+	.agh-update-notes{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 弹窗、提示条、下拉菜单：浮层同样是四角切 */
+	.agh-modal-body,
+	.agh-toast,
+	.agh-select-menu{
+		border-radius:var(--agh-chamfer-sm);
+		corner-shape:bevel;
+	}
+
+	/* 页脚玻璃胶囊：参考稿的胶囊只切右上 + 左下 */
+	.agh-footer-link a.agh-glass-btn{
+		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 步骤序号方块：20px 小方块，切角与开关轨道同比例 */
+	.agh-step-no{
+		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 微标签（规则标签 / 来源 / Beta）：12~16px 高，切 3px 与开关滑块同比例 */
+	.agh-rule-tag,
+	.agh-rule-source,
+	.agh-beta-tag{
+		border-radius:0 3px 0 3px;
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 下拉菜单选项：选中块同样切角 */
+	.agh-select-menu .agh-option,
+	.agh-seg button{
+		border-radius:0 3px 0 3px;
+		corner-shape:round bevel round bevel;
+	}
+
+	/* 开关：轨道 42×22 切 7px、滑块 16×16 切 3px，与参考图一致 */
+	.agh-switch > span{
+		border-radius:0 7px 0 7px;
+		corner-shape:round bevel round bevel;
+	}
+	.agh-switch > span::after{
+		border-radius:0 3px 0 3px;
+		corner-shape:round bevel round bevel;
+	}
 }

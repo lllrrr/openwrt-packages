@@ -2,6 +2,15 @@
 
 set -eu
 
+# rpcd keeps its core/geo operation locks under $TMPDIR. On hosts that refuse
+# rmdir (a sandboxed macOS builder, for instance) an interrupted run can leave
+# an empty lock directory behind, and every later run then reports
+# core_operation_busy before reaching any assertion. Give each run its own
+# private TMPDIR so the suite is repeatable.
+INTEGRATION_TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-integration.XXXXXX")"
+export TMPDIR="$INTEGRATION_TMP_ROOT"
+trap 'rm -rf "$INTEGRATION_TMP_ROOT" 2>/dev/null || true' EXIT
+
 json_ok() {
 	node -e "const v=JSON.parse(require('fs').readFileSync(0,'utf8')); if (!($1)) process.exit(1);"
 }

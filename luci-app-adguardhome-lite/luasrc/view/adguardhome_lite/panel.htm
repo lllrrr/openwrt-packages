@@ -1,8 +1,8 @@
 <% local _token = token
-   if not _token then
-       local _d = require "luci.dispatcher"
-       _token = _d.context and _d.context.authtoken or ""
-   end
+   if not _token then local _d = require "luci.dispatcher"; _token = _d.context and _d.context.authtoken or "" end
+   -- 界面布局偏好：fluid 铺满、fixed 固定 1200 居中；首屏写进 html class 避免跳动
+   local _layout = "fixed"
+   pcall(function() if require("luci.model.uci").cursor():get("adguardhome_lite","main","layout")=="fluid" then _layout="fluid" end end)
    -- 静态资源的版本号取安装后的文件 mtime：面板升级时文件名不变，
    -- 版本号也不变的话浏览器会一直用缓存里的旧 panel.js，新功能看不到。
    local _asset_ver = function(name, fallback)
@@ -10,15 +10,13 @@
        local m = ok and fs.stat("/www/luci-static/resources/adguardhome-lite/" .. name, "mtime")
        return m and tostring(m) or fallback
    end %><!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN"<% if _layout == "fluid" then %> class="agh-layout-fluid"<% end %>>
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title><%:AdGuard Home Admin Center%></title>
 	<script>
-		// 首屏前应用主题，避免暗色用户刷新时闪一下浅色背景。
-		// 主题优先跟随外层 LuCI / Argon 主题（wrapper 通过 agh_theme、agh_bg 传入），
-		// 其次是用户手动选择，最后才回退到系统偏好。
+		// 首屏前应用主题与布局，避免刷新时闪一下浅色/窄版
 		(function () {
 			try {
 				var search = window.location.search || '';
@@ -31,6 +29,10 @@
 					theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
 				}
 				if (theme === 'dark') document.documentElement.classList.add('agh-dark');
+				// 布局：本地记住的选择优先，其次是服务端 uci 配置
+				var pin = localStorage.getItem('agh-layout-pin');
+				var layout = (pin === 'fluid' || pin === 'fixed') ? pin : '<%=_layout%>';
+				document.documentElement.classList.toggle('agh-layout-fluid', layout === 'fluid');
 			} catch (e) { /* 忽略 */ }
 		})();
 	</script>
@@ -38,14 +40,17 @@
 		/* 首屏关键样式：CSS 文件加载前先用面板底色兜底，避免白闪。
 		   画布直接铺面板底色：iframe 高度按内容取整时会多出不到 1px，
 		   画布同色才不会在底部露一条白线。 */
-		html, body { background: #f4f6f4; }
-		html.agh-dark, html.agh-dark body { background: #191b19; }
-		html.agh-dark .agh-app { background: #191b19; color-scheme: dark; }
+		html, body { background: #f4f6f5; }
+		html.agh-dark, html.agh-dark body { background: #080b0a; }
+		/* 只给 color-scheme，不能在这里写 background：内联样式优先级高于 panel.css，
+		   会把画布的斜向发丝线纹理整段盖掉 */
+		html.agh-dark .agh-app { color-scheme: dark; }
 	</style>
-	<link rel="stylesheet" href="<%=resource%>/adguardhome-lite/panel.css?v=<%=_asset_ver("panel.css", "20261206b")%>">
+	<link rel="stylesheet" href="<%=resource%>/adguardhome-lite/panel.css?v=<%=_asset_ver("panel.css", "20261208b")%>">
 	<script>
 		window.AGH = {
 			token: "<%=_token%>",
+			layout: "<%=_layout%>",
 			urls: {
 				status:       "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[status]])%>",
 				session:      "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[session]])%>",

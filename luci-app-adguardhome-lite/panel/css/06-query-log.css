@@ -1,9 +1,15 @@
 /* ========== 查询日志表 ========== */
 .agh-query-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
+/* 表头压一层浅底，与正文区分；下沿用强描边收口 */
 .agh-query-table th{
-	padding:7px 8px;border-bottom:1px solid var(--agh-border-strong);
-	font-size:10.5px;font-weight:700;text-align:left;color:var(--agh-muted);white-space:nowrap;
+	padding:7px 8px;
+	background:var(--agh-surface-2);
+	border-bottom:1px solid var(--agh-border-strong);
+	font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+	text-align:left;color:var(--agh-muted);white-space:nowrap;
 }
+.agh-query-table th:first-child{border-top-left-radius:var(--agh-radius-xs)}
+.agh-query-table th:last-child{border-top-right-radius:var(--agh-radius-xs)}
 .agh-query-table td{
 	padding:6px 8px;border-bottom:1px solid var(--agh-border);
 	white-space:nowrap;overflow:hidden;text-overflow:ellipsis;

@@ -2,7 +2,7 @@
 
 [中文](./README.md)
 
-A LuCI management app for OxiDNS on OpenWrt. Once installed, `Services -> OxiDNS` gives you a complete UI for the core binary, configuration, service, logs, rule subscriptions and DNS prewarming.
+A LuCI management app for OxiDNS on OpenWrt. Once installed, `Services -> OxiDNS` gives you a complete UI for the core binary, configuration, service, logs, geo data and DNS prewarming.
 
 Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) framework, with one extra goal: **installed and ready, resilient across upgrades, and popular domains already resolved**. Licensed under GPL-3.0-or-later.
 
@@ -12,8 +12,7 @@ Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidn
 |---|---|---|
 | Bundled core | `oxidns-core` packages the official binary, WebUI and default config at build time | DNS works right after flashing; no first-run core download |
 | Rules travel with the geo data | The ad and China domain lists are tags inside `geosite.dat` (`category-ads-all` / `cn`) | No separate rule package; the data refreshes every day and is never a stale snapshot |
-| Daily geo data update | The newest published release is fetched at 03:00, verified by SHA-256 and swapped in atomically | New domain lists arrive without reflashing the firmware |
-| Rule subscriptions | `Assets -> Rules` checks and applies updates with SHA256 verification, staging and rollback | One-click rule updates, validated and staged before replacement |
+| Daily geo data update | The newest published release is fetched at 03:00 via the releases/latest pointer and swapped in atomically | New domain lists arrive without reflashing the firmware |
 | DNS prewarming | `Configuration -> Prewarm` queries A / AAAA records ahead of time and fills the cache | First visit to common domains is served from cache |
 | Core upgrades | `Assets -> Core` then `Check Update` | Upgrade the core without rebuilding firmware |
 | Log filtering | Keyword plus `plugin` / `qtype` / `rcode` filters and a live line count | Find the queries you care about, even in large logs |
@@ -35,13 +34,12 @@ There are four top-level entries grouped by task, not by historic files: **Runti
 | `Configuration` | Settings | Repository, bundle, proxy, paths, logging and API credential management |
 | `Configuration` | Prewarm | Enable switch, domain list, target endpoint, interval and manual run |
 | `Assets` | Core | Install, upload, upgrade, repair or remove the core |
-| `Assets` | Rules | Baseline status, check for updates, apply updates |
 | `Assets` | Geo data | geoip.dat / geosite.dat status, download URLs, directory, online update |
 | `Diagnostics` | — | Full core probe (serial + pipeline, dial_addr / bootstrap / outbound), dig-based upstream probe (answers, TTL, latency), and log filtering |
 
 Tabs are rendered lazily on first activation, so the YAML editor never measures a hidden pane. Pollers stop when you leave a tab and resume when you return.
 
-> Security note: core uploads are disabled by default. Enable "Allow manually uploaded cores" in `Configuration -> Settings` and make sure the logged-in user belongs to the `luci-app-oxidns-core-upload` ACL group (the default root account does). Uploaded binaries are never executed during validation; they are only run as the service core. Optional SHA-256 pins in `Assets -> Geo data` abort an update on mismatch and keep the current data.
+> Security note: core uploads are disabled by default. Enable "Allow manually uploaded cores" in `Configuration -> Settings` and make sure the logged-in user belongs to the `luci-app-oxidns-core-upload` ACL group (the default root account does). Uploaded binaries are never executed during validation; they are only run as the service core. Geo data is a data channel: the default URLs are GitHub releases/latest pointers and neither they nor custom URLs use a SHA-256 pin. A failed or truncated download is discarded and the installed files are kept.
 
 ## Quick start
 
@@ -125,18 +123,16 @@ logread -t oxidns-prewarm              # per-pass results
 dig @127.0.0.1 -p 5333 youtube.com A   # confirm the listener responds (use the port from config.yaml)
 ```
 
-## Rule baseline
+## Rule data
 
-The baseline ships only the two lists OxiDNS actually loads. Lists are fetched and validated at build time, so the device never converts formats:
+There is no separate rule package or rules page. The ad and China domain lists are tags inside `geosite.dat`:
 
-| File | Purpose |
+| Tag | Purpose |
 |---|---|
-| `cn-domains.txt` | Long-tail China domains, used with geosite |
-| `adguard-hostlist.txt` | AdGuard HostlistsRegistry rules |
+| `cn` | China domains used by the `geosite_cn` provider |
+| `category-ads-all` | Ad and tracking domains; the self-hosted `NetForgeCN/v2ray-rules-dat` merges anti-AD, AdRules, neoDevHost and netforge-ads into it |
 
-Domain-based ad blocking comes from `geosite.dat`'s `category-ads-all`. The self-hosted `NetForgeCN/v2ray-rules-dat` already merges anti-AD, AdRules, neoDevHost and netforge-ads into that category, so the standalone `anti-ad-domains.txt` / `adrules-domains.txt` / `neodevhost-domains.txt` lists were removed from the config, baseline and build script to avoid querying several near-identical tries on every lookup. To unblock a false positive, use `allowlist.txt` (it runs before the ad layer); AdGuard `@@` exceptions only apply within their own provider and cannot unblock a domain matched by geosite.
-
-`cn-domains.txt` is converted from dnsmasq-china-list on the build machine; the original conf is not shipped. Updates go through the `Rules` page: staged, validated, then swapped in. If validation does not pass, the previous set is kept.
+The data follows the newest published release and is refreshed daily from `Assets -> Geo data` (or the 03:00 timer). A dated default URL left in UCI by an older build is normalized back to the latest pointer after a config-preserving upgrade; genuinely custom URLs are left alone. To unblock a false positive, use `allowlist.txt` (it runs before the ad layer); AdGuard `@@` exceptions only apply within their own provider and cannot unblock a domain matched by geosite.
 
 ## Build and install
 
@@ -154,7 +150,7 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-Hard dependencies selected with the app: `oxidns-core`, `bind-dig` (provides `dig` for prewarming), `coreutils-stat` (provides `stat` for the API credential file mode check; stripped images still fall back to `ls -ld`), plus the LuCI/rpcd base `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch` and `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`.
+Hard dependencies selected with the app: `oxidns-core`, `v2ray-geoip` / `v2ray-geosite` (provide the `/usr/share/v2ray/{geoip,geosite}.dat` files the config reads), `bind-dig` (provides `dig` for prewarming), `coreutils-stat` (provides `stat` for the API credential file mode check; stripped images still fall back to `ls -ld`), plus the LuCI/rpcd base `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch` and `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`.
 
 On OpenWrt 25.12 and newer, LuCI requires every JS module factory to return a `baseclass.extend()` / `view.extend()` class constructor; every view and `parts/*` module does that (LuCI's `require` instantiates the class and hands the instance to the caller).
 
@@ -219,7 +215,7 @@ the `sha256sum -c` verification has succeeded.
 - `/etc/oxidns` and `/etc/config/oxidns` are added to `/etc/sysupgrade.conf`, so configuration survives a keep-settings upgrade.
 - At boot, missing symlinks and rule files are restored from persistent storage.
 - For a firmware upgrade, keep settings, flash, then reinstall the app once to restore the `/usr` views, rpcd backend and init script; the persistent core/config do not need to be downloaded again.
-- Upgrade the core with `Core -> Check Update` and the lists with `Rules`; they are independent.
+- Upgrade the core with `Core -> Check Update` and the domain/geo data with `Assets -> Geo data` (it also refreshes daily); they are independent.
 - WebUI upgrade path: the core's own updater always unpacks into `webui` inside its working directory (`-d`, `/var/lib/oxidns` by default), while the API serves `/usr/share/oxidns/webui`. On service start the former is linked to the latter (only when `api.http.webui.root` in the config is that managed path), so an in-app core upgrade updates the pages actually being served. Devices that already upgraded and still show the old UI should run `Repair Reinstall` on the `Core` page. Ported from upstream `f37dbbd` (2026-11-23).
 
 ## Default paths

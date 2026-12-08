@@ -20,7 +20,7 @@ const GLOBAL_KEYS = [
 	'enabled', 'ip_source', 'ip_online_url', 'ip_online_disabled', 'custom_ip_file', 'custom_allip',
 	'tl', 'tll', 'tlr', 'node_test_url', 'node_test_count', 'node_test_timeout',
 	'node_test_probes', 'node_test_threads', 'download_test_enabled',
-	'download_test_count', 'download_test_size', 'download_test_time',
+	'download_test_url', 'download_test_count', 'download_test_size', 'download_test_time',
 	'iterate_enabled', 'iterate_minutes', 'iterate_converge_count',
 	'monitor_enabled', 'monitor_interval', 'monitor_failures',
 	'netcheck_enabled', 'netcheck_target',
@@ -792,6 +792,10 @@ function save_config(req) {
 	if (netcheck_target != '' && !match(netcheck_target, /^[0-9A-Za-z.:-]+$/))
 		return send(req, fail('稳定参考 IP 无效'), '400 Bad Request');
 
+	let download_test_url = clean_text(input.download_test_url, 500);
+	if (download_test_url != '' && !match(download_test_url, /^https?:\/\//))
+		return send(req, fail('下载 URL 必须是 http(s) 地址'), '400 Bad Request');
+
 	let values = {
 		enabled: to_bool(input.enabled),
 		ip_source: ip_source || 'builtin_ipv4',
@@ -808,6 +812,7 @@ function save_config(req) {
 		node_test_probes: to_int(input.node_test_probes, 3, 1, 5),
 		node_test_threads: to_int(input.node_test_threads, 5, 0, 128),
 		download_test_enabled: to_bool(input.download_test_enabled),
+		download_test_url: download_test_url,
 		download_test_count: to_int(input.download_test_count, 5, 1, 10),
 		download_test_size: to_int(input.download_test_size, 999999, 16384, 999999),
 		download_test_time: to_int(input.download_test_time, 10, 1, 60),

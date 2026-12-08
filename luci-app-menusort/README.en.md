@@ -64,9 +64,9 @@ KaiPlus → KSpeeder → Lucky → Navidrome → OpenClash → PassWall → UPnP
 
 ```sh
 # download the ipk from Releases, then
-opkg install luci-app-menusort_1.0.8-1_all.ipk
+opkg install luci-app-menusort_1.0.11-1_all.ipk
 # if dependency check complains:
-opkg install --force-depends luci-app-menusort_1.0.8-1_all.ipk
+opkg install --force-depends luci-app-menusort_1.0.11-1_all.ipk
 ```
 
 Architecture is `all` — installable on **any** platform (x86_64 / arm64 / mips …).
@@ -124,8 +124,8 @@ Package upgrades may reset `order` — just click sort again.
 ## Build ipk without the SDK
 
 ```sh
-VERSION=1.0.8 RELEASE=1 sh scripts/build-ipk.sh
-# output: dist/luci-app-menusort_1.0.8-1_all.ipk (+ sha256)
+VERSION=1.0.11 RELEASE=1 sh scripts/build-ipk.sh
+# output: dist/luci-app-menusort_1.0.11-1_all.ipk (+ sha256)
 ```
 
 Pushing a `v*` tag builds and publishes automatically via GitHub Actions.

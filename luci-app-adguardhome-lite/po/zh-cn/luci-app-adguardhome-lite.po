@@ -43,6 +43,9 @@ msgstr "切换为暗色"
 msgid "Switch theme"
 msgstr "切换暗色 / 浅色主题"
 
+msgid "Toggle layout width"
+msgstr "切换界面宽度（固定 / 自适应）"
+
 msgid "Open AGH panel"
 msgstr "打开 AGH 面板"
 

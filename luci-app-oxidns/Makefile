@@ -6,7 +6,7 @@ PKG_VERSION:=0.2.0
 # is gone. The config no longer reads a rule file, the Rules page and its rpcd
 # methods were removed, the Geo data now follows the newest published release
 # and refreshes itself at 03:00.
-PKG_RELEASE:=35
+PKG_RELEASE:=36
 
 # CodeMirror (htdocs/luci-static/resources/oxidns-codemirror) is MIT licensed;
 # both license texts are shipped in the package metadata.
@@ -20,6 +20,11 @@ LUCI_TITLE:=LuCI support for OxiDNS
 # missing file aborts the whole resolver. The geo data now carries the same
 # domains (the category-ads-all and cn tags) and is refreshed by the daily
 # update, so no separate rule package is needed any more.
+# v2ray-geoip / v2ray-geosite supply the /usr/share/v2ray/geoip.dat and
+# geosite.dat files the shipped config's file-backed providers read. A missing
+# file aborts the whole resolver, so a standalone opkg/apk install of this app
+# must pull both packages; the firmware kit selects them too, but the
+# dependency belongs here rather than in one downstream image.
 # bind-dig supplies `dig`, the only DNS client used by the prewarmer. BusyBox
 # nslookup is not used because its custom-port flag varies across builds
 # (-port vs -p vs unsupported), which made prewarming silently warm nothing.
@@ -28,7 +33,7 @@ LUCI_TITLE:=LuCI support for OxiDNS
 # file_safe deterministically. oxidns-auth keeps an `ls -ld` fallback for
 # stripped images, but depending on stat keeps generate/reveal working on a
 # normal firmware build.
-LUCI_DEPENDS:=+luci-base +rpcd +jsonfilter +uclient-fetch +ca-bundle +oxidns-core +bind-dig +coreutils-stat
+LUCI_DEPENDS:=+luci-base +rpcd +jsonfilter +uclient-fetch +ca-bundle +oxidns-core +bind-dig +coreutils-stat +v2ray-geoip +v2ray-geosite
 LUCI_PKGARCH:=all
 
 define Package/luci-app-oxidns/postinst

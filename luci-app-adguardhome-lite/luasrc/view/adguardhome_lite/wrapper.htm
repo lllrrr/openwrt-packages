@@ -1,4 +1,15 @@
 <%+header%>
+<%
+	-- 界面布局偏好：fluid 时 iframe 铺满右侧内容区，fixed 时保持 1200 居中
+	local _layout = "fixed"
+	local _ok_uci, _uci_mod = pcall(require, "luci.model.uci")
+	if _ok_uci and _uci_mod then
+		local _cursor = _uci_mod.cursor()
+		if _cursor:get("adguardhome_lite", "main", "layout") == "fluid" then
+			_layout = "fluid"
+		end
+	end
+%>
 <div class="agh-frame-wrap">
 	<iframe id="agh-frame" title="AdGuard Home 管理中心" scrolling="no" loading="eager"></iframe>
 </div>
@@ -38,6 +49,25 @@
 		if (!frame) return;
 		var frameUrl = '<%=url([[admin]], [[services]], [[adguardhome_lite]], [[frame]])%>';
 		var lastHeight = 0;
+		var serverLayout = '<%=_layout%>';
+
+		// 布局偏好记在 localStorage 里（内页切换后立即下发），
+		// 没有本地值时用服务端 uci 配置，默认固定宽度
+		function readLayout() {
+			var mode = '';
+			try { mode = localStorage.getItem('agh-layout-pin') || ''; } catch (e) {}
+			if (mode !== 'fixed' && mode !== 'fluid') mode = serverLayout;
+			return mode === 'fluid' ? 'fluid' : 'fixed';
+		}
+
+		function applyLayout(mode) {
+			var fluid = mode === 'fluid';
+			// 直接改 iframe 行内样式：不动外层主题的 html class，避免干扰主题样式
+			frame.style.maxWidth = fluid ? 'none' : '1200px';
+			frame.style.margin = fluid ? '0' : '0 auto';
+			// iframe 宽度变了，内页高度会跟着变，重新量一次
+			setTimeout(fitFrame, 60);
+		}
 
 		// 读取外层 LuCI 主题的真实明暗：
 		// Argon 用 data-argon-mode，LuCI 自带主题用 data-darkmode，都没有则跟随系统
@@ -92,6 +122,7 @@
 
 		// 首次加载就把主题参数带上，内页首屏即与外层同色，避免白闪
 		var initialMode = readMode();
+		applyLayout(readLayout());
 		frame.src = frameUrl + (frameUrl.indexOf('?') >= 0 ? '&' : '?') + 'agh_theme=' + encodeURIComponent(initialMode);
 
 		window.addEventListener('message', function (e) {
@@ -99,6 +130,10 @@
 			var data = e.data || {};
 			// 内页通过 postMessage 上报高度，避免每秒轮询 iframe DOM
 			if (data.type === 'agh-height' && data.height) setHeight(data.height);
+			// 面板内切换布局（顶部按钮 / 基本设置下拉）后同步 iframe 宽度
+			if (data.type === 'agh-layout' && (data.mode === 'fixed' || data.mode === 'fluid')) {
+				applyLayout(data.mode);
+			}
 			// 面板卡片圆角处的底色由内页回传，iframe 底部同色，四角不露白
 			if (data.type === 'agh-surface') frame.style.background = data.color || 'transparent';
 		});

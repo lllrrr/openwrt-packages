@@ -32,6 +32,10 @@ config adguardhome_lite 'main'
 	# 工作目录：保存过滤器缓存、查询日志和统计数据
 	option workdir '/etc/AdGuardHome'
 
+	# 界面布局：fixed=固定宽度居中（默认，与旧版观感一致）；
+	# fluid=自动适应，铺满 LuCI 右侧内容区
+	option layout 'fixed'
+
 	# 内核更新通道：stable=正式版（推荐），beta=预发布版
 	option channel 'stable'
 
