@@ -9,6 +9,7 @@ import * as uci from 'uci';
 import * as util from 'switch-manager.util';
 import * as discovery from 'switch-manager.discovery';
 import * as providers from 'switch-manager.providers';
+import * as ports from 'switch-manager.ports';
 import * as bridges from 'switch-manager.bridges';
 import * as vlans from 'switch-manager.vlans';
 import * as isolation from 'switch-manager.isolation';
@@ -148,9 +149,32 @@ function get_status() {
 	};
 }
 
+// SoC Ethernet MACs that no switching provider owns. They are listed
+// separately from switch ports and are never counted as part of a switch.
+function other_ethernet() {
+	let out = [];
+
+	for (let iface in ports.ethernet())
+		if (!providers.owns(iface.name))
+			push(out, iface);
+
+	return out;
+}
+
+function other_ethernet_live() {
+	let out = [];
+
+	for (let iface in ports.ethernet_live())
+		if (!providers.owns(iface.name))
+			push(out, iface);
+
+	return out;
+}
+
 function get_ports() {
 	return {
 		ports: providers.listPorts(),
+		ethernet: other_ethernet(),
 		timestamp: util.clock_ms()
 	};
 }
@@ -173,6 +197,7 @@ function get_live() {
 
 	return {
 		ports: port_list,
+		ethernet: other_ethernet_live(),
 		counts: { total: length(port_list), up: up, down: length(port_list) - up },
 		traffic: {
 			rx: traffic.rx,
@@ -325,7 +350,7 @@ const methods = {
 
 	validateConfig: {
 		args: { action: '', name: '', ports: [], vlan_filtering: false, stp: false,
-			igmp_snooping: false, device: '', members: '', enabled: false, advanced: {} },
+			igmp_snooping: false, device: '', members: '', enabled: false, mtu: 0, advanced: {} },
 		call: function(request) {
 			return call(function() {
 				return config_result(config.validate(request.args ?? {}));
@@ -359,7 +384,7 @@ const methods = {
 	applyConfig: {
 		args: { action: '', name: '', ports: [], vlan_filtering: false, stp: false,
 			igmp_snooping: false, device: '', members: '', timeout: 120, enabled: false,
-			advanced: {} },
+			mtu: 0, advanced: {} },
 		call: function(request) {
 			return call(function() {
 				return config_result(config.apply(request.args ?? {}, request.args?.timeout));

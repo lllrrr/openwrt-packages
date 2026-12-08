@@ -34,8 +34,20 @@ msgstr "检测到的交换机"
 msgid "Detected"
 msgstr "已检测"
 
-msgid "Physical ports"
-msgstr "物理端口"
+msgid "Switch ports"
+msgstr "交换机端口"
+
+msgid "Other Ethernet interfaces"
+msgstr "其他以太网接口"
+
+msgid "Not switch ports"
+msgstr "非交换机端口"
+
+msgid "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. They are not counted in switch port totals. Enable, disable and MTU changes are available on Port Management."
+msgstr "这些接口由 SoC 以太网 MAC 提供，不属于 DSA 交换机，也不计入交换机端口总数。启用、禁用与 MTU 修改请前往端口管理。"
+
+msgid "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. Their administrative state and MTU can be changed here; VLAN and EEE controls are not offered."
+msgstr "这些接口由 SoC 以太网 MAC 提供，不属于 DSA 交换机。可在此修改管理状态与 MTU；不提供 VLAN 与 EEE 控制。"
 
 msgid "Ports"
 msgstr "端口"
@@ -769,3 +781,27 @@ msgstr "IGMP 查询间隔（1/100 秒）"
 
 msgid "STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten."
 msgstr "STP 定时器和 IGMP 参数由 netifd 与其他网桥选项一并生效；编辑时保持数值不变的选项不会被改写。"
+
+msgid "Modify"
+msgstr "修改"
+
+msgid "Change MTU on %s?"
+msgstr "修改 %s 的 MTU？"
+
+msgid "MTU (allowed range: %s–%s)"
+msgstr "MTU（允许范围：%s–%s）"
+
+msgid "The value is written to the network configuration and applied by netifd. Interfaces in the same bridge or on the same link should use a compatible MTU."
+msgstr "该值会写入网络配置并由 netifd 生效。同一网桥或同一链路上的接口应使用兼容的 MTU。"
+
+msgid "This interface carries the management interface or another configured network interface. Changing its MTU may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+msgstr "此接口承载管理接口或其他已配置的网络接口。修改 MTU 可能断开当前会话或中断网络访问；若未确认，更改会自动回滚。"
+
+msgid "The MTU must be a whole number."
+msgstr "MTU 必须为整数。"
+
+msgid "The MTU is outside the range supported by this interface."
+msgstr "MTU 超出此接口支持的范围。"
+
+msgid "Ethernet interfaces"
+msgstr "以太网接口"

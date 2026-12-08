@@ -5,6 +5,7 @@
 'require switch-manager.js.helpers as helpers';
 'require switch-manager.js.capabilities as capabilities';
 'require switch-manager.js.notices as notices';
+'require switch-manager.js.ethernet as ethernet';
 'require switch-manager.js.pending as pending';
 'require switch-manager.js.live as live';
 'require switch-manager.js.capability-panel as capabilityPanel';
@@ -126,7 +127,7 @@ function portCard(port, cards) {
 	return E('div', { 'class': 'sm-card sm-port' }, rows);
 }
 
-function applyLive(cards, portsStat, rxStat, txStat, data) {
+function applyLive(cards, ethCards, portsStat, rxStat, txStat, data) {
 	var ports = data.ports || [];
 	var counts = data.counts;
 	var traffic = data.traffic;
@@ -144,6 +145,8 @@ function applyLive(cards, portsStat, rxStat, txStat, data) {
 		card.speed.textContent = helpers.speedLabel(state.speed);
 		card.duplex.textContent = helpers.duplexLabel(state.duplex) || _('Not detected');
 	}
+
+	ethernet.applyLive(ethCards, data.ethernet);
 
 	if (counts && counts.total != null)
 		portsStat.smValue.textContent = counts.up + ' / ' + counts.total;
@@ -220,6 +223,7 @@ return view.extend({
 		var deviceList = data.devices && data.devices.status === 'ok' ? data.devices.data.devices : [];
 		var bridgeList = data.bridges && data.bridges.status === 'ok' ? data.bridges.data.bridges : [];
 		var portList = data.ports && data.ports.status === 'ok' ? data.ports.data.ports : [];
+		var ethernetList = data.ports && data.ports.status === 'ok' ? (data.ports.data.ethernet || []) : [];
 		var capData = data.capabilities && data.capabilities.status === 'ok' ? data.capabilities.data : null;
 		var children = [];
 
@@ -251,7 +255,8 @@ return view.extend({
 			children.push(readOnlyNotice);
 
 		var portCards = {};
-		var portsStat = statCard(_('Ports'), status.ports.up + ' / ' + status.ports.total, _('Connected'));
+		var ethernetCards = {};
+		var portsStat = statCard(_('Switch ports'), status.ports.up + ' / ' + status.ports.total, _('Connected'));
 		var rxStat = statCard(_('RX traffic'),
 			status.traffic ? (helpers.formatBytes(status.traffic.rx_bytes) || '—') : '—',
 			status.traffic && status.traffic.ports
@@ -283,9 +288,24 @@ return view.extend({
 		}
 
 		if (portList.length) {
-			children.push(E('h3', { 'class': 'sm-section-title' }, _('Physical ports')));
+			children.push(E('h3', { 'class': 'sm-section-title' }, _('Switch ports')));
 			children.push(E('div', { 'class': 'sm-grid' }, portList.map(function(port) {
 				return portCard(port, portCards);
+			})));
+		}
+
+		// Some boards have SoC Ethernet MACs beside the DSA switch. They are
+		// real physical ports but not switch ports, so they get their own
+		// summary section instead of being counted with the DSA ports. The
+		// overview stays a status page; their controls live on Port Management.
+		if (ethernetList.length) {
+			children.push(E('h3', { 'class': 'sm-section-title' }, _('Other Ethernet interfaces')));
+			children.push(E('div', { 'class': 'sm-notice sm-notice-info' }, [
+				E('strong', {}, _('Not switch ports')),
+				E('p', {}, _('These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. They are not counted in switch port totals. Enable, disable and MTU changes are available on Port Management.'))
+			]));
+			children.push(E('div', { 'class': 'sm-grid' }, ethernetList.map(function(iface) {
+				return ethernet.card(iface, ethernetCards, null, true);
 			})));
 		}
 
@@ -298,9 +318,9 @@ return view.extend({
 
 		var root = E('div', { 'class': 'sm-app' }, children);
 
-		if (portList.length)
+		if (portList.length || ethernetList.length)
 			live.start(root, function(data) {
-				applyLive(portCards, portsStat, rxStat, txStat, data);
+				applyLive(portCards, ethernetCards, portsStat, rxStat, txStat, data);
 			});
 
 		return root;

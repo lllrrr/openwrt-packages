@@ -1,8 +1,9 @@
 'use strict';
 
 // Physical DSA port summaries and details. Only netdevs with DSA sysfs evidence
-// are returned; plain Ethernet interfaces are reported separately by discovery
-// and by their bridge.
+// are returned by list(). Plain Ethernet MACs that are not part of the DSA
+// switch are reported separately by ethernet(), so the UI never presents an
+// SoC MAC as a switch port.
 
 import * as ubus from 'ubus';
 import * as fs from 'fs';
@@ -137,6 +138,104 @@ function link_state(name) {
 	};
 }
 
+const COUNTERS = [
+	'rx_bytes', 'tx_bytes', 'rx_packets', 'tx_packets',
+	'rx_errors', 'tx_errors', 'rx_dropped', 'tx_dropped'
+];
+
+function netdev_counters(name) {
+	let out = {};
+
+	for (let counter in COUNTERS) {
+		let value = util.sysfs_sub(name, `statistics/${counter}`);
+
+		out[counter] = value != null && match(value, /^[0-9]+$/) ? int(value) : null;
+	}
+
+	return out;
+}
+
+// DSA user ports name their CPU/conduit netdev in their linkinfo. That netdev
+// carries the switch traffic but is not an access port, so it must not appear
+// in the plain-Ethernet list either.
+function conduits() {
+	let out = {};
+
+	for (let entry in links.all()) {
+		let conduit = entry.linkinfo?.info_data?.conduit;
+
+		if (type(conduit) == 'string' && conduit != '')
+			out[conduit] = true;
+	}
+
+	return out;
+}
+
+// A physical Ethernet MAC owned by the SoC rather than by the DSA switch:
+// kernel-backed netdev, real driver, not wireless, not a bridge/VLAN/bond/tun
+// virtual device, not a DSA port and not the DSA conduit.
+function is_other_ethernet(entry, skip) {
+	let name = entry.ifname;
+	let info_kind = entry.linkinfo?.info_kind;
+
+	if (entry.link_type != null && entry.link_type != 'ether')
+		return false;
+
+	if (info_kind != null)
+		return false;
+
+	if (skip[name] === true)
+		return false;
+
+	if (util.sysfs(name, 'phys_switch_id') || util.sysfs(name, 'phys_port_name'))
+		return false;
+
+	// Conduit netdevs are detected two ways: the kernel `dsa` sysfs directory
+	// (present on current kernels) and the conduit named by DSA linkinfo.
+	if (util.is_dsa_conduit(name))
+		return false;
+
+	if (util.is_wireless(name))
+		return false;
+
+	return util.driver(name) != null;
+}
+
+function ethernet_summary(entry) {
+	let name = entry.ifname;
+	let state = link_state(name);
+
+	return {
+		id: `ethernet:${name}`,
+		provider: 'ethernet',
+		kind: 'ethernet',
+		name: name,
+		label: name,
+		ifindex: entry.ifindex ?? null,
+		driver: util.driver(name),
+		link: state.link,
+		adminUp: util.has(entry.flags ?? [], 'UP'),
+		operstate: state.operstate,
+		speed: state.speed,
+		duplex: state.duplex,
+		mtu: entry.mtu ?? util.sysfs_int(name, 'mtu'),
+		// `ip -d -j link` reports the ranges on kernels where the sysfs
+		// attributes are absent (for example airoha_eth), so prefer it.
+		min_mtu: entry.min_mtu ?? util.sysfs_int(name, 'min_mtu'),
+		max_mtu: entry.max_mtu ?? util.sysfs_int(name, 'max_mtu'),
+		bridge: entry.master ?? null,
+		management: bridges.carries_management(name),
+		// These are plain kernel netdevs, so the administrative state and MTU
+		// can be persisted by netifd on a `config device` section exactly as
+		// for a switch port.
+		capabilities: {
+			adminState: util.stat_is_file(`${util.SYS_NET}/${name}/flags`) ? 'supported' : 'unknown',
+			mtu: 'supported'
+		},
+		counters: netdev_counters(name)
+	};
+}
+
 function port_summary(entry, meta) {
 	meta = meta ?? {};
 
@@ -189,6 +288,55 @@ export function list() {
 
 		port.deviceId = owners[entry.ifname] ?? null;
 		push(out, port);
+	}
+
+	return out;
+};
+
+// Plain Ethernet MACs that are not switch ports. Link data and kernel counters
+// are read directly; administrative state and MTU are changed through the
+// configuration engine, not here, and no VLAN or EEE controls apply.
+export function ethernet() {
+	let out = [];
+	let entries = {};
+	let names = [];
+	let skip = conduits();
+
+	for (let entry in links.all()) {
+		if (!is_other_ethernet(entry, skip))
+			continue;
+
+		entries[entry.ifname] = entry;
+		push(names, entry.ifname);
+	}
+
+	// Stable order by interface name, independent of kernel link order.
+	for (let name in sort(names))
+		push(out, ethernet_summary(entries[name]));
+
+	return out;
+};
+
+// Dynamic subset of ethernet() for the 2-second poll.
+export function ethernet_live() {
+	let out = [];
+	let skip = conduits();
+
+	for (let entry in links.all()) {
+		if (!is_other_ethernet(entry, skip))
+			continue;
+
+		let state = link_state(entry.ifname);
+
+		push(out, {
+			name: entry.ifname,
+			link: state.link,
+			speed: state.speed,
+			duplex: state.duplex,
+			adminUp: util.has(entry.flags ?? [], 'UP'),
+			operstate: state.operstate,
+			counters: netdev_counters(entry.ifname)
+		});
 	}
 
 	return out;

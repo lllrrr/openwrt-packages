@@ -103,6 +103,15 @@ export function driver(ifname) {
 	return readlink_basename(`${SYS_NET}/${ifname}/device/driver`);
 };
 
+// The netdev that carries a DSA switch's traffic exposes a `dsa` directory.
+// It is a master interface, never an access port.
+export function is_dsa_conduit(ifname) {
+	if (!ifname_valid(ifname))
+		return false;
+
+	return stat_is_dir(`${SYS_NET}/${ifname}/dsa`);
+};
+
 export function is_wireless(ifname) {
 	if (!ifname_valid(ifname))
 		return false;

@@ -39,6 +39,8 @@ function errorMessages() {
 			'port.not_found': _('The port was not found.'),
 			'port.not_bridgeable': _('This interface cannot be used as a bridge port.'),
 			'port.eee_unsupported': _('Energy-efficient Ethernet is not supported on this port.'),
+			'port.invalid_mtu': _('The MTU must be a whole number.'),
+			'port.mtu_range': _('The MTU is outside the range supported by this interface.'),
 			'vlan.invalid_id': _('VLAN ID must be between 1 and 4094.'),
 			'vlan.duplicate': _('This VLAN ID is already used on the bridge.'),
 			'vlan.invalid_members': _('The VLAN membership data is invalid.'),
@@ -93,6 +95,9 @@ return baseclass.extend({
 		var device = payload.device || '';
 		var members = payload.members || '';
 		var enabled = payload.enabled === true;
+		// rpcd types the MTU as an integer. Zero is the "not used by this
+		// action" sentinel; port.mtu always supplies the real value.
+		var mtu = typeof payload.mtu === 'number' ? payload.mtu : 0;
 		// rpcd validates the parameter types, so the advanced options are always
 		// sent as an object; an empty object means "leave them unchanged".
 		var advanced = payload.advanced || {};
@@ -192,7 +197,7 @@ return baseclass.extend({
 		buttons.forEach(function(button) { button.disabled = true; });
 		errorNode.style.display = 'none';
 
-		return api.validateConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, enabled, advanced)
+		return api.validateConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, enabled, mtu, advanced)
 			.then(function(reply) {
 				if (!reply || reply.status !== 'ok' || !reply.data || reply.data.ok !== true) {
 					fail(reply);
@@ -254,7 +259,7 @@ return baseclass.extend({
 					return;
 				}
 
-				return api.applyConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, 120, enabled, advanced)
+				return api.applyConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, 120, enabled, mtu, advanced)
 					.then(function(applied) {
 						if (!applied || applied.status !== 'ok' || !applied.data || applied.data.ok !== true) {
 							fail(applied);

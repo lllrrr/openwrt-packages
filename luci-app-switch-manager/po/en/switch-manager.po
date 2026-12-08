@@ -34,8 +34,20 @@ msgstr "Detected switches"
 msgid "Detected"
 msgstr "Detected"
 
-msgid "Physical ports"
-msgstr "Physical ports"
+msgid "Switch ports"
+msgstr "Switch ports"
+
+msgid "Other Ethernet interfaces"
+msgstr "Other Ethernet interfaces"
+
+msgid "Not switch ports"
+msgstr "Not switch ports"
+
+msgid "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. They are not counted in switch port totals. Enable, disable and MTU changes are available on Port Management."
+msgstr "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. They are not counted in switch port totals. Enable, disable and MTU changes are available on Port Management."
+
+msgid "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. Their administrative state and MTU can be changed here; VLAN and EEE controls are not offered."
+msgstr "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. Their administrative state and MTU can be changed here; VLAN and EEE controls are not offered."
 
 msgid "Ports"
 msgstr "Ports"
@@ -770,3 +782,27 @@ msgstr "IGMP query interval (1/100 s)"
 
 msgid "STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten."
 msgstr "STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten."
+
+msgid "Modify"
+msgstr "Modify"
+
+msgid "Change MTU on %s?"
+msgstr "Change MTU on %s?"
+
+msgid "MTU (allowed range: %s–%s)"
+msgstr "MTU (allowed range: %s–%s)"
+
+msgid "The value is written to the network configuration and applied by netifd. Interfaces in the same bridge or on the same link should use a compatible MTU."
+msgstr "The value is written to the network configuration and applied by netifd. Interfaces in the same bridge or on the same link should use a compatible MTU."
+
+msgid "This interface carries the management interface or another configured network interface. Changing its MTU may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+msgstr "This interface carries the management interface or another configured network interface. Changing its MTU may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+
+msgid "The MTU must be a whole number."
+msgstr "The MTU must be a whole number."
+
+msgid "The MTU is outside the range supported by this interface."
+msgstr "The MTU is outside the range supported by this interface."
+
+msgid "Ethernet interfaces"
+msgstr "Ethernet interfaces"

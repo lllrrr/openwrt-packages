@@ -35,7 +35,19 @@ msgstr ""
 msgid "Detected"
 msgstr ""
 
-msgid "Physical ports"
+msgid "Switch ports"
+msgstr ""
+
+msgid "Other Ethernet interfaces"
+msgstr ""
+
+msgid "Not switch ports"
+msgstr ""
+
+msgid "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. They are not counted in switch port totals. Enable, disable and MTU changes are available on Port Management."
+msgstr ""
+
+msgid "These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. Their administrative state and MTU can be changed here; VLAN and EEE controls are not offered."
 msgstr ""
 
 msgid "Ports"
@@ -769,4 +781,28 @@ msgid "IGMP query interval (1/100 s)"
 msgstr ""
 
 msgid "STP timers and IGMP parameters are applied by netifd together with the other bridge options. When editing, a value left unchanged is not rewritten."
+msgstr ""
+
+msgid "Modify"
+msgstr ""
+
+msgid "Change MTU on %s?"
+msgstr ""
+
+msgid "MTU (allowed range: %s–%s)"
+msgstr ""
+
+msgid "The value is written to the network configuration and applied by netifd. Interfaces in the same bridge or on the same link should use a compatible MTU."
+msgstr ""
+
+msgid "This interface carries the management interface or another configured network interface. Changing its MTU may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed."
+msgstr ""
+
+msgid "The MTU must be a whole number."
+msgstr ""
+
+msgid "The MTU is outside the range supported by this interface."
+msgstr ""
+
+msgid "Ethernet interfaces"
 msgstr ""

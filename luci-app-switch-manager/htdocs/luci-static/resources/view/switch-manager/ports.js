@@ -8,6 +8,7 @@
 'require switch-manager.js.flow as flow';
 'require switch-manager.js.pending as pending';
 'require switch-manager.js.live as live';
+'require switch-manager.js.ethernet as ethernet';
 
 function loadStyles() {
 	[ 'common.css', 'responsive.css' ].forEach(function(name) {
@@ -277,6 +278,97 @@ function openStateDialog(port, disabling) {
 	});
 }
 
+// MTU is applied by netifd from the `mtu` option of the interface's plain
+// `config device` section. The range is the one the kernel reports for this
+// netdev, so an unsupported jumbo value is refused before it is written.
+function openMtuDialog(iface) {
+	var min = iface.min_mtu != null ? iface.min_mtu : 68;
+	var max = iface.max_mtu != null ? iface.max_mtu : 65535;
+	var input = E('input', {
+		'class': 'cbi-input-text',
+		'type': 'number',
+		'inputmode': 'numeric',
+		'min': String(min),
+		'max': String(max),
+		'step': '1',
+		'value': String(iface.mtu != null ? iface.mtu : 1500)
+	});
+	var errorNode = E('div', { 'class': 'sm-dialog-error', 'style': 'display: none' }, '');
+	var actionButton = E('button', {
+		'class': 'btn cbi-button cbi-button-action',
+		'type': 'button'
+	}, _('Apply changes'));
+	var cancelButton = E('button', {
+		'class': 'btn cbi-button cbi-button-reset',
+		'type': 'button',
+		'click': function() { handle.close(); }
+	}, _('Cancel'));
+	var handle;
+
+	function submit() {
+		var value = parseInt(input.value, 10);
+
+		if (!isFinite(value) || value < min || value > max) {
+			errorNode.textContent = _('The MTU is outside the range supported by this interface.');
+			errorNode.style.display = '';
+			return;
+		}
+
+		flow.apply({
+			action: 'port.mtu',
+			device: iface.name,
+			mtu: value
+		}, function() { handle.close(); }, errorNode, [ actionButton, cancelButton ]);
+	}
+
+	actionButton.addEventListener('click', submit);
+
+	handle = dialog.open({
+		title: _('Change MTU on %s?').format(iface.label || iface.name),
+		body: [
+			E('div', { 'class': 'sm-field' }, [
+				E('label', {}, _('MTU (allowed range: %s–%s)').format(min, max)),
+				input
+			]),
+			E('p', { 'class': 'sm-muted' },
+				_('The value is written to the network configuration and applied by netifd. Interfaces in the same bridge or on the same link should use a compatible MTU.')),
+			iface.management === true
+				? E('p', { 'class': 'sm-dialog-warning' },
+					_('This interface carries the management interface or another configured network interface. Changing its MTU may disconnect this session or interrupt network access; the change will roll back automatically if it is not confirmed.'))
+				: '',
+			errorNode
+		],
+		actions: [ cancelButton, actionButton ]
+	});
+}
+
+// Controls offered for a non-switch Ethernet MAC: the same administrative
+// state write as a switch port plus the MTU option. No EEE or VLAN control is
+// offered because the switching provider does not own the interface.
+function ethernetActions(iface) {
+	var actions = [];
+	var caps = iface.capabilities || {};
+
+	if (iface.mtu != null && caps.mtu === 'supported')
+		actions.push(E('button', {
+			'class': 'btn cbi-button',
+			'type': 'button',
+			'click': function() { openMtuDialog(iface); }
+		}, _('Modify')));
+
+	if ((iface.adminUp === true || iface.adminUp === false) && caps.adminState === 'supported') {
+		var disabling = iface.adminUp !== false;
+
+		actions.push(E('button', {
+			'class': 'btn cbi-button ' + (disabling ? 'cbi-button-negative' : 'cbi-button-action'),
+			'type': 'button',
+			'click': function() { openStateDialog(iface, disabling); }
+		}, disabling ? _('Disable') : _('Enable')));
+	}
+
+	return actions;
+}
+
 function portCard(port, cards) {
 	var vlans = port.vlans || [];
 	var detail = detailPanel(port);
@@ -319,8 +411,10 @@ function portCard(port, cards) {
 
 // Update only the dynamic cells. Administrative state stays as last loaded so
 // it cannot disagree with the Disable/Enable button rendered beside it.
-function applyLive(cards, data) {
+function applyLive(cards, ethCards, data) {
 	var ports = data.ports || [];
+
+	ethernet.applyLive(ethCards, data.ethernet);
 
 	for (var i = 0; i < ports.length; i++) {
 		var state = ports[i];
@@ -383,8 +477,10 @@ return view.extend({
 			return errorView();
 
 		var ports = data.ports && data.ports.status === 'ok' ? data.ports.data.ports : [];
+		var ethernetList = data.ports && data.ports.status === 'ok' ? (data.ports.data.ethernet || []) : [];
 		var capData = data.capabilities && data.capabilities.status === 'ok' ? data.capabilities.data : null;
 		var portCards = {};
+		var ethernetCards = {};
 		var children = [];
 
 		children.push(E('div', { 'class': 'sm-header' }, [
@@ -407,6 +503,8 @@ return view.extend({
 			]));
 		}
 
+		children.push(E('h3', { 'class': 'sm-section-title' }, _('Switch ports')));
+
 		if (ports.length)
 			children.push(E('div', { 'class': 'sm-grid' }, ports.map(function(port) {
 				return portCard(port, portCards);
@@ -415,11 +513,25 @@ return view.extend({
 			children.push(emptyState(_('No physical ports detected'),
 				_('No switch ports were found on this device.')));
 
+		// Non-switch Ethernet MACs offer the same administrative-state write as
+		// a switch port and an MTU change, both through the shared validate ->
+		// preview -> apply -> rollback flow. VLAN and EEE controls do not apply.
+		if (ethernetList.length) {
+			children.push(E('h3', { 'class': 'sm-section-title' }, _('Other Ethernet interfaces')));
+			children.push(E('div', { 'class': 'sm-notice sm-notice-info' }, [
+				E('strong', {}, _('Not switch ports')),
+				E('p', {}, _('These interfaces are provided by the SoC Ethernet MAC, not by the DSA switch. Their administrative state and MTU can be changed here; VLAN and EEE controls are not offered.'))
+			]));
+			children.push(E('div', { 'class': 'sm-grid' }, ethernetList.map(function(iface) {
+				return ethernet.card(iface, ethernetCards, ethernetActions(iface));
+			})));
+		}
+
 		var root = E('div', { 'class': 'sm-app' }, children);
 
-		if (ports.length)
+		if (ports.length || ethernetList.length)
 			live.start(root, function(data) {
-				applyLive(portCards, data);
+				applyLive(portCards, ethernetCards, data);
 			});
 
 		return root;

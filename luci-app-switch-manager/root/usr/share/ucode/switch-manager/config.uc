@@ -18,6 +18,7 @@ import * as links from 'switch-manager.links';
 import * as discovery from 'switch-manager.discovery';
 import * as bridges from 'switch-manager.bridges';
 import * as providers from 'switch-manager.providers';
+import * as ports from 'switch-manager.ports';
 import * as sqm from 'switch-manager.sqm';
 
 const NETWORK_FILE = '/etc/config/network';
@@ -386,6 +387,27 @@ function admin_up(name) {
 	return entry != null ? util.has(entry.flags ?? [], 'UP') : null;
 }
 
+// Non-switch Ethernet MACs published by ports.ethernet(). They are real
+// kernel netdevs owned by the SoC, not by a switching provider.
+function ethernet_entry(name) {
+	for (let iface in ports.ethernet())
+		if (iface.name == name)
+			return iface;
+
+	return null;
+}
+
+// Interfaces this module may administratively enable or disable: switch ports
+// from a provider plus non-switch Ethernet MACs. Bridges, VLANs, wireless and
+// other virtual devices are deliberately excluded.
+function controllable(name) {
+	for (let port in providers.listPorts())
+		if (port.name == name)
+			return true;
+
+	return ethernet_entry(name) != null;
+}
+
 function plan_port(request) {
 	if (request?.action != 'port.state')
 		return { error: [ 'config.invalid_action', 'Unknown configuration action' ] };
@@ -398,13 +420,7 @@ function plan_port(request) {
 	if (type(request?.enabled) != 'bool')
 		return { error: [ 'port.invalid_state', 'The port state must be a boolean' ] };
 
-	let listed = false;
-
-	for (let port in providers.listPorts())
-		if (port.name == name)
-			listed = true;
-
-	if (!listed)
+	if (!controllable(name))
 		return { error: [ 'port.not_found', 'Port not found', { port: name } ] };
 
 	return {
@@ -414,6 +430,48 @@ function plan_port(request) {
 			enabled: request.enabled,
 			current: admin_up(name),
 			management: bridges.carries_management(name)
+		}
+	};
+}
+
+// MTU is a netifd device option too: `option mtu` on the interface's plain
+// `config device` section. Only non-switch Ethernet MACs are handled here; the
+// switch providers report their own port data and do not expose MTU writes.
+function plan_mtu(request) {
+	if (request?.action != 'port.mtu')
+		return { error: [ 'config.invalid_action', 'Unknown configuration action' ] };
+
+	let name = request?.device;
+
+	if (!util.ifname_valid(name))
+		return { error: [ 'port.invalid', 'Invalid interface name', { port: name } ] };
+
+	if (type(request?.mtu) != 'int')
+		return { error: [ 'port.invalid_mtu', 'The MTU must be an integer' ] };
+
+	let entry = ethernet_entry(name);
+
+	if (entry == null)
+		return { error: [ 'port.not_found', 'Port not found', { port: name } ] };
+
+	// The kernel exposes the usable range of each netdev. Fall back to the
+	// generic IPv4 minimum and the Ethernet frame limit when it is absent.
+	let min = type(entry.min_mtu) == 'int' ? entry.min_mtu : 68;
+	let max = type(entry.max_mtu) == 'int' ? entry.max_mtu : 65535;
+
+	if (request.mtu < min || request.mtu > max)
+		return { error: [ 'port.mtu_range', 'The MTU is outside the range supported by this interface',
+			{ min: min, max: max } ] };
+
+	return {
+		plan: {
+			action: 'port.mtu',
+			device: name,
+			mtu: request.mtu,
+			current: entry.mtu,
+			min: min,
+			max: max,
+			management: entry.management === true
 		}
 	};
 }
@@ -793,6 +851,24 @@ function apply_plan(plan) {
 		else {
 			cursor.set('network', sid, 'enabled', '0');
 		}
+
+		return cursor.commit('network');
+	}
+
+	if (plan.action == 'port.mtu') {
+		let sid = null;
+
+		cursor.foreach('network', 'device', function(s) {
+			if (s.name == plan.device && (s.type == null || s.type == ''))
+				sid = s['.name'];
+		});
+
+		if (sid == null) {
+			sid = cursor.add('network', 'device');
+			cursor.set('network', sid, 'name', plan.device);
+		}
+
+		cursor.set('network', sid, 'mtu', sprintf('%d', plan.mtu));
 
 		return cursor.commit('network');
 	}
@@ -1271,6 +1347,16 @@ function changes_eee(plan) {
 	return out;
 }
 
+function changes_mtu(plan) {
+	let out = [];
+	let section = plain_device(plan.device);
+	let label = `config device '${plan.device}'`;
+
+	push_option(out, label, section, 'mtu', sprintf('%d', plan.mtu));
+
+	return out;
+}
+
 function preview_plan(plan) {
 	if (plan.action == 'vlan.sync')
 		return changes_vlan(plan);
@@ -1284,6 +1370,9 @@ function preview_plan(plan) {
 	if (plan.action == 'port.eee')
 		return changes_eee(plan);
 
+	if (plan.action == 'port.mtu')
+		return changes_mtu(plan);
+
 	return changes_bridge(plan);
 }
 
@@ -1293,9 +1382,11 @@ export function validate(request) {
 	let is_isolation = action == 'isolation.sync';
 	let is_port = action == 'port.state';
 	let is_eee = action == 'port.eee';
+	let is_mtu = action == 'port.mtu';
 	let result = is_vlan ? plan_vlan(request)
 		: is_isolation ? plan_isolation(request)
 		: is_eee ? plan_eee(request)
+		: is_mtu ? plan_mtu(request)
 		: is_port ? plan_port(request)
 		: plan_bridge(request);
 
@@ -1307,11 +1398,12 @@ export function validate(request) {
 
 	// VLAN changes on the bridge that carries a management address can cut the
 	// current session. They are allowed because the rollback timer protects
-	// them, but the caller is told before applying. An EEE change also
-	// renegotiates the link, so it is treated the same way.
+	// them, but the caller is told before applying. An EEE change renegotiates
+	// the link and an MTU change can break the current path, so both are
+	// treated the same way; re-enabling a port is not disruptive.
 	if (result.plan.management === true) {
-		if (is_port || is_eee) {
-			if (is_eee || result.plan.enabled === false) {
+		if (is_port || is_eee || is_mtu) {
+			if (is_eee || is_mtu || result.plan.enabled === false) {
 				push(warnings, 'management_interface');
 				disruptive = true;
 			}

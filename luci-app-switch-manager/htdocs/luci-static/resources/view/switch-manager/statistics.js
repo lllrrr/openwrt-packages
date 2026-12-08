@@ -295,10 +295,12 @@ return view.extend({
 			return errorView();
 
 		var portList = data.ports && data.ports.status === 'ok' ? data.ports.data.ports : [];
+		var ethernetList = data.ports && data.ports.status === 'ok' ? (data.ports.data.ethernet || []) : [];
 		var bridgeList = data.bridges && data.bridges.status === 'ok' ? data.bridges.data.bridges : [];
 		var deviceData = data.devices && data.devices.status === 'ok' ? data.devices.data : null;
 		var targets = [];
 		var wirelessTargets = [];
+		var targetNames = {};
 		var fallback = false;
 
 		// Wireless interfaces are bridge members, not switch ports. They get
@@ -323,11 +325,28 @@ return view.extend({
 		});
 
 		portList.forEach(function(port) {
+			targetNames[port.name] = true;
 			targets.push({
 				name: port.name,
 				label: port.label || port.name,
 				link: port.link === true,
 				speed: port.speed
+			});
+		});
+
+		// Non-switch Ethernet MACs are real interfaces too, so the statistics
+		// page monitors them alongside the switch ports. They keep their own
+		// kernel counters and are never merged into a switch port total.
+		ethernetList.forEach(function(iface) {
+			if (targetNames[iface.name])
+				return;
+
+			targetNames[iface.name] = true;
+			targets.push({
+				name: iface.name,
+				label: iface.name,
+				link: iface.link === true,
+				speed: iface.speed
 			});
 		});
 
@@ -396,8 +415,10 @@ return view.extend({
 
 		children.push(liveNote);
 
-		if (targets.length)
+		if (targets.length) {
+			children.push(E('h3', { 'class': 'sm-section-title' }, _('Ethernet interfaces')));
 			children.push(switchGrid);
+		}
 
 		if (wirelessTargets.length) {
 			children.push(E('h3', { 'class': 'sm-section-title' }, _('Wireless interfaces')));
