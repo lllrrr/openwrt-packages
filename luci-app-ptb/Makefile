@@ -28,6 +28,12 @@ define Package/luci-app-ptb/prerm
 exit 0
 endef
 
+define Build/Compile/ptb_version
+	mkdir -p $(PKG_BUILD_DIR)/root/usr/share/ucode/ptb
+	printf '%s\n' "$(PKG_VERSION)" > $(PKG_BUILD_DIR)/root/usr/share/ucode/ptb/version
+endef
+Hooks/Compile/Post += Build/Compile/ptb_version
+
 include $(TOPDIR)/feeds/luci/luci.mk
 
 # call BuildPackage - OpenWrt buildroot signature

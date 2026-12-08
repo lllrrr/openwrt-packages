@@ -11,7 +11,8 @@ Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidn
 | Capability | What you get | Why it matters |
 |---|---|---|
 | Bundled core | `oxidns-core` packages the official binary, WebUI and default config at build time | DNS works right after flashing; no first-run core download |
-| Bundled rule baseline | `oxidns-rules-baseline` ships two rule lists (AdGuard hostlist, China domains) | First boot works offline; missing rule files are restored automatically |
+| Rules travel with the geo data | The ad and China domain lists are tags inside `geosite.dat` (`category-ads-all` / `cn`) | No separate rule package; the data refreshes every day and is never a stale snapshot |
+| Daily geo data update | The newest published release is fetched at 03:00, verified by SHA-256 and swapped in atomically | New domain lists arrive without reflashing the firmware |
 | Rule subscriptions | `Assets -> Rules` checks and applies updates with SHA256 verification, staging and rollback | One-click rule updates, validated and staged before replacement |
 | DNS prewarming | `Configuration -> Prewarm` queries A / AAAA records ahead of time and fills the cache | First visit to common domains is served from cache |
 | Core upgrades | `Assets -> Core` then `Check Update` | Upgrade the core without rebuilding firmware |
@@ -78,7 +79,7 @@ Check these items before using it:
 | Item | Template default | What to change |
 |---|---|---|
 | Geo data paths | `/usr/share/v2ray/geosite.dat`, `geoip.dat` | Keep in sync with `Assets -> Geo data` |
-| Rule files | `/etc/oxidns/rules/` | Seeded by the rule baseline |
+| Allowlist | `/etc/oxidns/rules/allowlist.txt` | Managed from LuCI; a matching domain is let through |
 | Learned domains | `/var/lib/oxidns/learned-cn.txt` | Plugin-managed; do not edit by hand |
 | Privacy / security lists | empty `privacy_domains`, `manual_block` | Add your own domains; privacy queries skip logs and audit |
 | Internal and local answers | `domain:lan`, `domain:home.arpa`, `192.0.2.10` examples | Replace with your LAN domains and reserved address plan |
@@ -153,7 +154,7 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-Hard dependencies selected with the app: `oxidns-core`, `oxidns-rules-baseline`, `bind-dig` (provides `dig` for prewarming), `coreutils-stat` (provides `stat` for the API credential file mode check; stripped images still fall back to `ls -ld`), plus the LuCI/rpcd base `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch` and `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`.
+Hard dependencies selected with the app: `oxidns-core`, `bind-dig` (provides `dig` for prewarming), `coreutils-stat` (provides `stat` for the API credential file mode check; stripped images still fall back to `ls -ld`), plus the LuCI/rpcd base `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch` and `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`.
 
 On OpenWrt 25.12 and newer, LuCI requires every JS module factory to return a `baseclass.extend()` / `view.extend()` class constructor; every view and `parts/*` module does that (LuCI's `require` instantiates the class and hands the instance to the caller).
 
@@ -177,25 +178,25 @@ cd luci-app-oxidns
 # PKG_VERSION in the root Makefile.
 ./scripts/build-luci-package.sh 0.2.0 dist
 
-# App with embedded core and rule baseline (pick the asset for your CPU)
+# App with embedded core (pick the asset for your CPU)
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
-curl -fL -O https://github.com/NetForgeCN/luci-app-oxidns/releases/download/rules-v2026.11.24.0419/oxidns-rules-baseline-2026.11.24.0419.tar.gz
 cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
-1084a9aa8a7986c6159fbeba78433ff64c26567bfe0f782822fc3898023b2a6a  oxidns-rules-baseline-2026.11.24.0419.tar.gz
 EOF
 sha256sum -c sha256sums.txt
 ./scripts/build-luci-package.sh 0.2.0 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
-	oxidns-rules-baseline-2026.11.24.0419.tar.gz \
-	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c \
-	1084a9aa8a7986c6159fbeba78433ff64c26567bfe0f782822fc3898023b2a6a
+	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
 
 The script requires a SHA256 for each embedded archive and refuses archives
 containing absolute paths, `..`, links or device entries. When bumping the
-core or baseline version, update the hashes in `oxidns-core/Makefile` /
-`oxidns-rules-baseline/Makefile` and the checksums above together.
+core version, update the hash in `oxidns-core/Makefile` and the checksum above
+together.
+
+The rule data is no longer shipped as a package: the ad and China domain
+lists are tags inside `geosite.dat`, which `Assets -> Geo Data` or the daily
+03:00 update refreshes.
 
 Install (local packages are unsigned, so verify the generated
 `sha256sums.txt` first):
@@ -231,7 +232,7 @@ the `sha256sum -c` verification has succeeded.
 | Full config template (read-only) | `/usr/share/oxidns/config.full.yaml` |
 | Working directory | `/var/lib/oxidns` |
 | UCI config | `/etc/config/oxidns` |
-| Rule baseline (read-only) | `/usr/share/oxidns/rules-baseline` |
+| Geo data | `/usr/share/v2ray/` |
 | Rule working copy | `/etc/oxidns/rules` |
 | Prewarm list | `/etc/oxidns/prewarm.txt` |
 | Init script | `/etc/init.d/oxidns` |

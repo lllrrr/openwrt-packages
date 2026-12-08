@@ -4,7 +4,7 @@
 
 面向 OpenWrt 的 Linux DSA 交换机管理界面，采用 LuCI JavaScript 前端与 ucode 后端，直接构建在 OpenWrt 原生的 DSA、Linux 网桥、netifd、UCI 和 ubus/rpcd 之上，不引入独立的网络配置体系。
 
-六个页面位于 **网络 → 交换机管理**，以标签页形式呈现：概览（`admin/network/switch-manager/overview`）、端口管理（`admin/network/switch-manager/ports`）、VLAN 管理（`admin/network/switch-manager/vlans`）、网桥管理（`admin/network/switch-manager/bridges`）、端口隔离（`admin/network/switch-manager/isolation`）与流量统计（`admin/network/switch-manager/statistics`）。父级菜单 `admin/network/switch-manager` 打开时进入概览。
+七个页面位于 **网络 → 交换机管理**，以标签页形式呈现：概览（`admin/network/switch-manager/overview`）、端口管理（`admin/network/switch-manager/ports`）、VLAN 管理（`admin/network/switch-manager/vlans`）、网桥管理（`admin/network/switch-manager/bridges`）、端口隔离（`admin/network/switch-manager/isolation`）、流量统计（`admin/network/switch-manager/statistics`）与备份管理（`admin/network/switch-manager/backups`）。父级菜单 `admin/network/switch-manager` 打开时进入概览。
 
 ## 安装
 
@@ -60,10 +60,10 @@ make package/luci-app-switch-manager/compile V=s
 - **端口隔离**：通过普通 `config device` 段的 `option isolate` 切换网桥端口的 `brport/isolated`，由 netifd 原生持久化。页面明确说明这是 Linux 网桥隔离，不声称硬件卸载；由于内核网桥只实现 STP，RSTP 报告为不可用。承载管理地址的网桥会显示断开风险提示。
 - **流量统计**：每 2 秒读取各接口的 64 位 RX/TX 字节、包、错误和丢包计数，按计数差与经过时间计算实时速率，并用趋势图显示最近两分钟的变化；页面不可见时暂停轮询，计数器重置或接口消失时不会产生错误速率。没有物理端口的设备会改为显示网桥成员接口，并明确说明。无线接口在交换机端口下方的独立只读区域中显示，标注为网桥成员且不计入交换机端口总量，不修改任何无线设置。
 - **变更预览**：每次配置变更先完整校验，并在对话框中列出将要修改的 UCI 节与选项（旧值 → 新值）；再次点击确认后才写入。没有差异时只提示，不写配置、不启动回滚计时。
-- **配置安全**：应用前完整校验；写入前备份 `/etc/config/network`；变更通过 UCI 提交并由 netifd 生效；服务端独立计时器等待确认，浏览器断开或超时后自动恢复原配置；未确认期间拒绝再次应用；同一时间只允许一个配置操作，进程中断遗留的锁会按时间判定为过期并回收。概览页提供配置备份列表，可手动创建快照并恢复；恢复会替换整个网络配置（包括 WAN、LAN 等），同样经过校验、二次确认与服务端回滚保护，手动快照最多保留 10 份。当变更涉及已启用的 SQM 实例所管理的接口时，界面会先提示影响并要求二次确认；SQM 配置和流量控制只读，不会被修改。
+- **配置安全**：应用前完整校验；写入前备份 `/etc/config/network`；变更通过 UCI 提交并由 netifd 生效；服务端独立计时器等待确认，浏览器断开或超时后自动恢复原配置；未确认期间拒绝再次应用；同一时间只允许一个配置操作，进程中断遗留的锁会按时间判定为过期并回收。备份管理页提供配置备份列表，可手动创建快照并恢复；恢复会替换整个网络配置（包括 WAN、LAN 等），同样经过校验、二次确认与服务端回滚保护，手动快照最多保留 10 份。当变更涉及已启用的 SQM 实例所管理的接口时，界面会先提示影响并要求二次确认；SQM 配置和流量控制只读，不会被修改。
 - **无交换机提供者时**：明确提示未检测到交换机管理提供者，并继续展示以太网接口与网桥信息，不把普通以太网口伪装成交换机端口。
 - **RPC**：只读方法 `getStatus`、`getDevices`、`getPorts`、`getLive`、`getPortDetails`、`getCapabilities`、`getBridges`、`getVlans`、`getIsolation`、`getStatistics`、`getBackups`；配置方法 `validateConfig`、`backupConfig`、`restoreBackup`、`applyConfig`、`confirmConfig`、`rollbackConfig`，读写权限在 rpcd ACL 中分离。
-- **界面**：六个页面以标签页呈现，自动跟随 LuCI 的浅色/深色主题与语言；移动优先布局，窄屏卡片自动单列，对话框在窄屏转为底部抽屉并适配安全区域。只读交换机提供者提示仅在概览页显示。
+- **界面**：七个页面以标签页呈现，自动跟随 LuCI 的浅色/深色主题与语言；移动优先布局，窄屏卡片自动单列，对话框在窄屏转为底部抽屉并适配安全区域。只读交换机提供者提示仅在概览页显示。
 
 尚未实现：EEE 写控制（当前仅只读检测）、RSTP（需要独立守护进程）以及驱动相关的扩展能力。
 
@@ -96,6 +96,7 @@ luci-app-switch-manager/
 │   ├── view/switch-manager/
 │   │   ├── overview.js  ports.js  vlans.js
 │   │   ├── bridges.js  isolation.js  statistics.js
+│   │   ├── backups.js
 │   └── switch-manager/
 │       ├── js/
 │       │   ├── api.js  helpers.js  capabilities.js

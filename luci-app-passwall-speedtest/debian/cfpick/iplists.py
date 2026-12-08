@@ -3,7 +3,8 @@
 Sources mirror the OpenWrt version:
   * built-in IPv4 / IPv6 CIDR list (expanded: one random IP per /24, or every
     address in a /24 when ``custom_allip`` is on)
-  * online CM source (``IP:PORT#CC``), filtered per list by port + country
+  * online CM source (``IP:PORT#CC`` or ``[IPv6]:PORT#CC``), filtered per
+    list by port + country
   * custom file (same formats, CIDRs supported)
   * retest mode: reuse the current result.csv rows per node
 """
@@ -20,7 +21,11 @@ from typing import Dict, List
 
 from . import paths, result, tasklog
 
-ONLINE_LINE = re.compile(r"^([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+):([0-9]+)#([A-Za-z0-9]+)$")
+ONLINE_V4 = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)#([A-Za-z0-9]+)$")
+# IPv6 用方括号：`[2606:4700::1]:443#US`；端口可省略（默认 443）。
+ONLINE_V6 = re.compile(r"^\[([0-9A-Fa-f:.]+)\](?::(\d+))?#([A-Za-z0-9]+)$")
+ONLINE_V4_PORT_HEAD = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3}):\d+$")
+ONLINE_V6_HEAD = re.compile(r"^\[([0-9A-Fa-f:.]+)\](?::\d+)?$")
 MIN_ONLINE_LINES = 50
 USER_AGENT = "cfpick/1.0"
 
@@ -88,18 +93,60 @@ def _expand_network(network, all_ip, limit):
         yield str(_random_in(network))
 
 
+def parse_online_line(line):
+    """Parse one online entry into ``(ip, port, region)`` or None.
+
+    Accepts IPv4 ``1.2.3.4:443#JP`` and bracketed IPv6
+    ``[2606:4700::1]:443#JP`` / ``[2606:4700::1]#JP`` (port defaults to 443).
+    The address is normalised, so equivalent IPv6 spellings dedupe.
+    """
+    raw = str(line).strip().lstrip("﻿")
+    match = ONLINE_V4.match(raw)
+    if match:
+        address, port, region = match.group(1), int(match.group(2)), match.group(3)
+    else:
+        match = ONLINE_V6.match(raw)
+        if not match:
+            return None
+        address = match.group(1)
+        port = int(match.group(2) or 443)
+        region = match.group(3)
+    try:
+        address = str(ipaddress.ip_address(address))
+    except ValueError:
+        return None
+    if not 1 <= port <= 65535:
+        return None
+    return address, port, region
+
+
+def format_online_line(address, port, region):
+    """Canonical online line: IPv6 is bracketed, IPv4 stays as-is."""
+    host = "[%s]" % address if ":" in str(address) else str(address)
+    return "%s:%d#%s" % (host, int(port), region)
+
+
 def _tokens_from_line(line):
-    line = line.strip()
+    line = line.strip().lstrip("﻿")
     if not line or line.startswith("#"):
         return None
-    match = ONLINE_LINE.match(line)
+    parsed = parse_online_line(line)
+    if parsed:
+        return parsed[0]
+    # Tolerate "IP:PORT" / "[IPv6]:PORT" / "IP#CC" lines in custom files.
+    head = line.split("#", 1)[0]
+    match = ONLINE_V4_PORT_HEAD.match(head)
     if match:
         return match.group(1)
-    # Tolerate "IP:PORT" / "IP#CC" lines in custom files.
-    head = line.split("#", 1)[0]
-    if re.match(r"^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$", head):
-        return head.split(":", 1)[0]
-    return line
+    match = ONLINE_V6_HEAD.match(head)
+    if match:
+        return match.group(1)
+    try:
+        # 裸 v4 / 裸 v6（可能带 #CC）；CIDR 会落到下面的 return line。
+        ipaddress.ip_address(head)
+        return head
+    except ValueError:
+        return line
 
 
 def load_file(path, all_ip=False, limit=30, logger=None):
@@ -163,13 +210,10 @@ def split_urls(value):
 def _parse_online_text(text):
     entries, seen = [], set()
     for line in text.splitlines():
-        match = ONLINE_LINE.match(line.strip())
-        if not match:
-            continue
-        key = (match.group(1), int(match.group(2)), match.group(3))
-        if key not in seen:
-            seen.add(key)
-            entries.append(key)
+        parsed = parse_online_line(line)
+        if parsed and parsed not in seen:
+            seen.add(parsed)
+            entries.append(parsed)
     return entries
 
 
@@ -214,28 +258,29 @@ def fetch_online(value, logger, timeout=30, retries=3):
         logger.log("在线源就绪: %d 条（新增 %d） <- %s" % (len(parsed), added, url))
 
     if entries:
-        ipv4_443 = {ip for ip, port, _ in entries if port == 443}
-        if len(ipv4_443) < MIN_ONLINE_LINES:
-            logger.log("在线 IP 行数偏少 (%d < %d)，继续使用" % (len(ipv4_443), MIN_ONLINE_LINES))
+        entries_443 = {ip for ip, port, _ in entries if port == 443}
+        if len(entries_443) < MIN_ONLINE_LINES:
+            logger.log("在线 IP 行数偏少 (%d < %d)，继续使用" % (len(entries_443), MIN_ONLINE_LINES))
 
     if not entries:
         if paths.ONLINE_CACHE.exists():
             logger.log("回退到上次缓存的在线 IP 列表: %s" % paths.ONLINE_CACHE)
             cached = []
             for line in paths.ONLINE_CACHE.read_text(encoding="utf-8", errors="replace").splitlines():
-                match = ONLINE_LINE.match(line.strip())
-                if match:
-                    cached.append((match.group(1), int(match.group(2)), match.group(3)))
+                parsed = parse_online_line(line)
+                if parsed:
+                    cached.append(parsed)
             entries = cached
         if not entries:
             raise IpListError("在线 CM IP 列表下载失败且无可用缓存")
 
     paths.STATE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = Path(str(paths.ONLINE_CACHE) + ".tmp")
-    tmp.write_text("\n".join("%s:%d#%s" % item for item in entries) + "\n", encoding="utf-8")
+    tmp.write_text("\n".join(format_online_line(*item) for item in entries) + "\n",
+                   encoding="utf-8")
     os.replace(tmp, paths.ONLINE_CACHE)
 
-    logger.log("在线 CM 原始列表就绪: %d 条 IP:PORT#CC" % len(entries))
+    logger.log("在线 CM 原始列表就绪: %d 条 IP:PORT#CC（IPv6 用方括号）" % len(entries))
     return entries
 
 

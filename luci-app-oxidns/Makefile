@@ -2,7 +2,11 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-oxidns
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=34
+# r35: the rule subscriptions moved into the geo data, so the baseline package
+# is gone. The config no longer reads a rule file, the Rules page and its rpcd
+# methods were removed, the Geo data now follows the newest published release
+# and refreshes itself at 03:00.
+PKG_RELEASE:=35
 
 # CodeMirror (htdocs/luci-static/resources/oxidns-codemirror) is MIT licensed;
 # both license texts are shipped in the package metadata.
@@ -11,12 +15,11 @@ PKG_LICENSE_FILES:=LICENSE htdocs/luci-static/resources/oxidns-codemirror/LICENS
 PKG_MAINTAINER:=NetForgeCN
 
 LUCI_TITLE:=LuCI support for OxiDNS
-# oxidns-rules-baseline is a hard dependency, not "+PACKAGE_...:" (conditional):
-# the rule files are a load-time requirement of the OxiDNS provider, so a build
-# that selects this app must also bake the baseline into the image. A
-# conditional dependency silently produced firmware whose first boot died with
-# "failed to open text source '/etc/oxidns/rules/cn-domains.txt'" unless the
-# baseline happened to be selected by hand.
+# oxidns-rules-baseline used to be a hard dependency: the rule files were a
+# load-time requirement of the domain_set / adguard_rule providers, and a
+# missing file aborts the whole resolver. The geo data now carries the same
+# domains (the category-ads-all and cn tags) and is refreshed by the daily
+# update, so no separate rule package is needed any more.
 # bind-dig supplies `dig`, the only DNS client used by the prewarmer. BusyBox
 # nslookup is not used because its custom-port flag varies across builds
 # (-port vs -p vs unsupported), which made prewarming silently warm nothing.
@@ -25,7 +28,7 @@ LUCI_TITLE:=LuCI support for OxiDNS
 # file_safe deterministically. oxidns-auth keeps an `ls -ld` fallback for
 # stripped images, but depending on stat keeps generate/reveal working on a
 # normal firmware build.
-LUCI_DEPENDS:=+luci-base +rpcd +jsonfilter +uclient-fetch +ca-bundle +oxidns-core +oxidns-rules-baseline +bind-dig +coreutils-stat
+LUCI_DEPENDS:=+luci-base +rpcd +jsonfilter +uclient-fetch +ca-bundle +oxidns-core +bind-dig +coreutils-stat
 LUCI_PKGARCH:=all
 
 define Package/luci-app-oxidns/postinst

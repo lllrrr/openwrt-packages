@@ -11,16 +11,20 @@ function badge(text, tone) {
 }
 
 function stateLabel(feature) {
+	// LuCI merges every installed package's catalog into one global lookup and
+	// the first loaded archive wins, so a bare "Supported" key can resolve to
+	// another package's translation. The context makes these state labels
+	// resolve against this application's own msgctxt entries instead.
 	if (!feature)
-		return _('Unknown');
+		return _('Unknown', 'switch-manager');
 
 	if (feature.state === 'supported')
-		return _('Supported');
+		return _('Supported', 'switch-manager');
 
 	if (feature.state === 'unsupported')
-		return _('Unsupported');
+		return _('Unsupported', 'switch-manager');
 
-	return _('Unknown');
+	return _('Unknown', 'switch-manager');
 }
 
 function stateTone(feature) {

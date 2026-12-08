@@ -648,9 +648,15 @@ msgstr "Detected features and runtime dependencies"
 msgid "DSA switch"
 msgstr "DSA switch"
 
+msgctxt "switch-manager"
 msgid "Supported"
 msgstr "Supported"
 
+msgctxt "switch-manager"
+msgid "Unsupported"
+msgstr "Unsupported"
+
+msgctxt "switch-manager"
 msgid "Unknown"
 msgstr "Unknown"
 
@@ -671,6 +677,12 @@ msgstr "Available"
 
 msgid "Missing"
 msgstr "Missing"
+
+msgid "Backup Management"
+msgstr "Backup Management"
+
+msgid "Unable to load configuration backups."
+msgstr "Unable to load configuration backups."
 
 msgid "Configuration backups"
 msgstr "Configuration backups"

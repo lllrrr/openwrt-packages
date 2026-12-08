@@ -24,8 +24,8 @@ JS_ROOTS = [
 ]
 
 REQUIRED = {
-    "Switch Manager",
-    "Grant access to Switch Manager status and configuration",
+    ("", "Switch Manager"),
+    ("", "Grant access to Switch Manager status and configuration"),
 }
 
 
@@ -34,27 +34,42 @@ def parse_po(path):
     text = re.sub(r"(?m)^#.*\n", "", text)
     out = {}
     for block in re.split(r"\n\s*\n", text):
+        m = re.search(r'(?ms)^msgctxt\s+((?:"(?:[^"\\]|\\.)*"\s*)+)', block)
+        ctxt = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))) if m else ""
         m = re.search(r'(?ms)^msgid\s+((?:"(?:[^"\\]|\\.)*"\s*)+)', block)
         if not m:
             continue
         msgid = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)))
         m = re.search(r'(?ms)^msgstr\s+((?:"(?:[^"\\]|\\.)*"\s*)+)', block)
         msgstr = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))) if m else None
-        out[msgid] = msgstr
+        out[(ctxt, msgid)] = msgstr
     return out
 
 
+STRING = r"('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
+TRANSLATE_CALL = re.compile(r"_\(\s*" + STRING + r"(?:\s*,\s*" + STRING + r")?")
+
+
+def unquote(raw):
+    return raw[1:-1].replace("\\'", "'").replace('\\"', '"').replace("\\\\", "\\")
+
+
 def extract_source(paths):
-    msgids = set()
+    keys = set()
     # Both quote styles, no interpolation: switch-manager code uses literals.
+    # A second string literal is the gettext context (msgctxt).
     for root in paths:
         for path in sorted(root.rglob("*.js")):
             text = path.read_text(encoding="utf-8")
-            for m in re.finditer(r"_\(\s*('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")", text):
-                raw = m.group(1)[1:-1]
-                raw = raw.replace("\\'", "'").replace('\\"', '"').replace("\\\\", "\\")
-                msgids.add(raw)
-    return msgids
+            for m in TRANSLATE_CALL.finditer(text):
+                ctxt = unquote(m.group(2)) if m.group(2) else ""
+                keys.add((ctxt, unquote(m.group(1))))
+    return keys
+
+
+def key_label(key):
+    ctxt, msgid = key
+    return f"msgctxt {ctxt!r} msgid {msgid!r}" if ctxt else repr(msgid)
 
 
 def placeholders(text):
@@ -70,26 +85,26 @@ def main():
     }
     catalogs["templates"] = parse_po(PO / "templates" / "switch-manager.pot")
 
-    sets = {name: {k for k in c if k} for name, c in catalogs.items()}
+    sets = {name: {k for k in c if k[1]} for name, c in catalogs.items()}
     base = sets["templates"]
 
     for name, ids in sets.items():
         diff = base ^ ids
         if diff:
-            errors.append(f"{name}: msgid set differs: {sorted(diff)}")
+            errors.append(f"{name}: msgid set differs: {sorted(map(key_label, diff))}")
 
-    for msgid, msgstr in catalogs["zh_Hans"].items():
-        if not msgid:
+    for key, msgstr in catalogs["zh_Hans"].items():
+        if not key[1]:
             continue
         if not msgstr:
-            errors.append(f"zh_Hans: empty msgstr for {msgid!r}")
-        elif placeholders(msgid) != placeholders(msgstr):
-            errors.append(f"zh_Hans: placeholder mismatch for {msgid!r}")
+            errors.append(f"zh_Hans: empty msgstr for {key_label(key)}")
+        elif placeholders(key[1]) != placeholders(msgstr):
+            errors.append(f"zh_Hans: placeholder mismatch for {key_label(key)}")
 
     source = extract_source(JS_ROOTS) | REQUIRED
-    missing = sorted(source - sets["templates"])
+    missing = sorted((source - sets["templates"]), key=key_label)
     if missing:
-        errors.append(f"source strings missing from catalog: {missing}")
+        errors.append(f"source strings missing from catalog: {sorted(map(key_label, missing))}")
 
     if errors:
         for error in errors:

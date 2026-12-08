@@ -29,6 +29,10 @@ msgstr ""
 msgid "Chain name, e.g. test_redir"
 msgstr ""
 
+msgctxt "ptb"
+msgid "Clear"
+msgstr ""
+
 msgid "Comment Tag"
 msgstr ""
 
@@ -44,12 +48,6 @@ msgid "Enable"
 msgstr ""
 
 msgid "Environment & Firewall Support"
-msgstr ""
-
-msgid "Executed Commands"
-msgstr ""
-
-msgid "Executed nftables commands will appear here..."
 msgstr ""
 
 msgid "Function: Inserts MAC-based return rules into specified nftables table/chains (such as inet fw4 or custom proxy tables) so selected LAN devices bypass or use the proxy."
@@ -103,6 +101,10 @@ msgid "Please select or enter at least one MAC address."
 msgstr ""
 
 msgctxt "ptb"
+msgid "Refresh"
+msgstr ""
+
+msgctxt "ptb"
 msgid "Remove"
 msgstr ""
 
@@ -110,6 +112,15 @@ msgid "Rules enabled and applied to nftables."
 msgstr ""
 
 msgid "Rules updated in nftables."
+msgstr ""
+
+msgid "Runtime Log"
+msgstr ""
+
+msgid "Runtime logs cleared."
+msgstr ""
+
+msgid "Runtime logs will appear here..."
 msgstr ""
 
 msgctxt "ptb"

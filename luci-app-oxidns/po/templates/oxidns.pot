@@ -107,9 +107,6 @@ msgstr ""
 msgid "Available"
 msgstr ""
 
-msgid "Baseline version"
-msgstr ""
-
 msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
 msgstr ""
 
@@ -125,16 +122,10 @@ msgstr ""
 msgid "Bundle"
 msgstr ""
 
-msgid "Bundled"
-msgstr ""
-
 msgid "Cancel"
 msgstr ""
 
 msgid "Check Update"
-msgstr ""
-
-msgid "Check for updates"
 msgstr ""
 
 msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
@@ -275,15 +266,6 @@ msgstr ""
 msgid "Could not refresh logs. Use Refresh to try again."
 msgstr ""
 
-msgid "Could not refresh rule status."
-msgstr ""
-
-msgid "Could not refresh rule status. Retrying..."
-msgstr ""
-
-msgid "Could not refresh rule status. Use Refresh to try again."
-msgstr ""
-
 msgid "Credential file removed."
 msgstr ""
 
@@ -350,13 +332,7 @@ msgstr ""
 msgid "Domain"
 msgstr ""
 
-msgid "Domain lists used for China/ad split and ad blocking. The working copy is seeded from the bundled baseline at boot and can be updated from a published release."
-msgstr ""
-
 msgid "Download / Update"
-msgstr ""
-
-msgid "Download and install the latest rule subscription now?"
 msgstr ""
 
 msgid "Download and update the geoip.dat / geosite.dat used by OxiDNS. Defaults fetch the self-maintained NetForgeCN rules (Loyalsoldier full set plus extra ad tags); URLs and the storage directory can be customized and restored to defaults."
@@ -425,13 +401,7 @@ msgstr ""
 msgid "Failed to download the OxiDNS core archive."
 msgstr ""
 
-msgid "Failed to download the rules archive."
-msgstr ""
-
 msgid "Failed to install the OxiDNS core."
-msgstr ""
-
-msgid "Failed to install the downloaded rules."
 msgstr ""
 
 msgid "Failed to install the uploaded core file."
@@ -450,9 +420,6 @@ msgid "Failed to remove the credential file."
 msgstr ""
 
 msgid "Failed to restore defaults"
-msgstr ""
-
-msgid "Failed to restore the bundled rules."
 msgstr ""
 
 msgid "Failed to restore the default geo settings."
@@ -489,9 +456,6 @@ msgid "Failed to write the firewall redirect."
 msgstr ""
 
 msgid "Fallback"
-msgstr ""
-
-msgid "File"
 msgstr ""
 
 msgid "Fingerprint"
@@ -566,9 +530,6 @@ msgstr ""
 msgid "Installed files"
 msgstr ""
 
-msgid "Installed version"
-msgstr ""
-
 msgid "Installing OxiDNS core..."
 msgstr ""
 
@@ -599,13 +560,7 @@ msgstr ""
 msgid "Legacy UCI value"
 msgstr ""
 
-msgid "Lines"
-msgstr ""
-
 msgid "Live log"
-msgstr ""
-
-msgid "Local copy"
 msgstr ""
 
 msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
@@ -632,9 +587,6 @@ msgstr ""
 msgid "Migrated to the credential file."
 msgstr ""
 
-msgid "Missing"
-msgstr ""
-
 msgid "Modified"
 msgstr ""
 
@@ -654,9 +606,6 @@ msgid "No credentials configured"
 msgstr ""
 
 msgid "No legacy UCI password was found."
-msgstr ""
-
-msgid "No rule update available."
 msgstr ""
 
 msgid "No target port available (source: %s)."
@@ -726,9 +675,6 @@ msgid "OxiDNS Core Update"
 msgstr ""
 
 msgid "OxiDNS Diagnostics"
-msgstr ""
-
-msgid "OxiDNS Rule Progress"
 msgstr ""
 
 msgid "OxiDNS Settings"
@@ -863,9 +809,6 @@ msgstr ""
 msgid "Refresh"
 msgstr ""
 
-msgid "Release asset"
-msgstr ""
-
 msgid "Reload"
 msgstr ""
 
@@ -929,9 +872,6 @@ msgstr ""
 msgid "Restart service"
 msgstr ""
 
-msgid "Restore baseline"
-msgstr ""
-
 msgid "Restore defaults"
 msgstr ""
 
@@ -941,9 +881,6 @@ msgstr ""
 msgid "Restoring defaults..."
 msgstr ""
 
-msgid "Restoring rules from the bundled baseline..."
-msgstr ""
-
 msgid "Resume"
 msgstr ""
 
@@ -951,24 +888,6 @@ msgid "Reveal/hide password"
 msgstr ""
 
 msgid "Root-only file"
-msgstr ""
-
-msgid "Rule Subscriptions"
-msgstr ""
-
-msgid "Rule files"
-msgstr ""
-
-msgid "Rule operation completed."
-msgstr ""
-
-msgid "Rule operation failed"
-msgstr ""
-
-msgid "Rule update available."
-msgstr ""
-
-msgid "Rules"
 msgstr ""
 
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
@@ -1286,9 +1205,6 @@ msgstr ""
 msgid "They are shown once. Copy them before closing this dialog."
 msgstr ""
 
-msgid "This overwrites every rule file in the working copy with the bundled baseline."
-msgstr ""
-
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr ""
 
@@ -1328,22 +1244,10 @@ msgstr ""
 msgid "Unsupported"
 msgstr ""
 
-msgid "Update now"
-msgstr ""
-
-msgid "Update rules now"
-msgstr ""
-
 msgid "Update to %s"
 msgstr ""
 
-msgid "Updates are downloaded from the repository release, verified with SHA256 and validated with oxidns check before they replace the working copy. Restoring the baseline works offline."
-msgstr ""
-
 msgid "Updating OxiDNS core..."
-msgstr ""
-
-msgid "Updating rule subscriptions..."
 msgstr ""
 
 msgid "Upload Core"
@@ -1397,9 +1301,6 @@ msgstr ""
 msgid "Version"
 msgstr ""
 
-msgid "Versions"
-msgstr ""
-
 msgid "View credentials"
 msgstr ""
 
@@ -1419,9 +1320,6 @@ msgid "WebUI listens on loopback only. Configure the HTTP listen address to a LA
 msgstr ""
 
 msgid "When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting."
-msgstr ""
-
-msgid "Working copy"
 msgstr ""
 
 msgid "Working directory"

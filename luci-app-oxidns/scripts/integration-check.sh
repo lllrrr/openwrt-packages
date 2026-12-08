@@ -126,14 +126,6 @@ INIT_STUB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-init-stub.XXXXXX")"
 printf '#!/bin/sh\nsleep 30\n' > "$INIT_STUB_DIR/oxidns"
 : > "$INIT_STUB_DIR/config.yaml"
 chmod 755 "$INIT_STUB_DIR/oxidns"
-# The init script now refuses to start without the two baseline rule files.
-# Provide a local fixture tree so this test exercises log destination wiring
-# rather than the optional baseline package.
-mkdir -p "$INIT_STUB_DIR/rules-baseline"
-for RULE_FIXTURE in adguard-hostlist.txt cn-domains.txt; do
-	printf 'example.com\n' > "$INIT_STUB_DIR/rules-baseline/$RULE_FIXTURE"
-done
-printf 'fixture\n' > "$INIT_STUB_DIR/rules-baseline/VERSION"
 # Drive start_service from the real init script and record the procd params it sets.
 printf '%s\n' \
 	'set -eu' \
@@ -142,7 +134,6 @@ printf '%s\n' \
 	'config_get() { case "$1" in CONFIG_PATH) CONFIG_PATH="'"$INIT_STUB_DIR"'/config.yaml" ;; WORKING_DIR) WORKING_DIR="'"$INIT_STUB_DIR"'" ;; esac; }' \
 	'config_get_bool() { eval "$1=\$FAKE_UCI_VALUE"; }' \
 	'RULES_DIR="'"$INIT_STUB_DIR"'/rules"' \
-	'RULES_BASELINE_DIR="'"$INIT_STUB_DIR"'/rules-baseline"' \
 	'PREWARM_DIR="'"$INIT_STUB_DIR"'/prewarm"' \
 	'PREWARM_FILE="'"$INIT_STUB_DIR"'/prewarm/prewarm.txt"' \
 	'PREWARM_DEFAULT_FILE="'"$PWD"'/root/usr/share/oxidns/prewarm.default.txt"' \
@@ -445,45 +436,39 @@ tar_has_member "$DIST_DIR/${I18N_BASE}.apk" usr/lib/lua/luci/i18n/oxidns.zh-cn.l
 tar_has_member "$DIST_DIR/${I18N_BASE}.apk" .post-install
 tar_has_member "$DIST_DIR/${I18N_BASE}.apk" .post-upgrade
 
-# [F3] Embedded core/rule archives: checksums are mandatory, safe archives are
-# unpacked into the data tree, and malicious archives are refused.
+# [F3] Embedded core archive: the checksum is mandatory and a malicious
+# archive is refused.
 EMBED_DIR="$(mktemp -d "${TMPDIR:-/tmp}/luci-app-oxidns-embed.XXXXXX")"
-mkdir -p "$EMBED_DIR/core" "$EMBED_DIR/rules/oxidns-rules-baseline" \
-	"$EMBED_DIR/evil" "$EMBED_DIR/out"
+mkdir -p "$EMBED_DIR/core" "$EMBED_DIR/evil" "$EMBED_DIR/out"
 printf '#!/bin/sh\nexit 0\n' > "$EMBED_DIR/core/oxidns"
-printf 'example.com\n' > "$EMBED_DIR/rules/oxidns-rules-baseline/cn-domains.txt"
 tar -czf "$EMBED_DIR/core.tar.gz" -C "$EMBED_DIR/core" oxidns
-tar -czf "$EMBED_DIR/rules.tar.gz" -C "$EMBED_DIR/rules" oxidns-rules-baseline
 CORE_SHA="$(sha256_of "$EMBED_DIR/core.tar.gz")"
-RULES_SHA="$(sha256_of "$EMBED_DIR/rules.tar.gz")"
 scripts/build-luci-package.sh "$PKG_VERSION" "$EMBED_DIR/out" \
-	"$EMBED_DIR/core.tar.gz" "$EMBED_DIR/rules.tar.gz" "$CORE_SHA" "$RULES_SHA" >/dev/null
+	"$EMBED_DIR/core.tar.gz" "$CORE_SHA" >/dev/null
 ar_nested_has_member "$EMBED_DIR/out/${PKG_BASE}.ipk" data.tar.gz usr/share/oxidns/core-bundle.tar.gz
-ar_nested_has_member "$EMBED_DIR/out/${PKG_BASE}.ipk" data.tar.gz usr/share/oxidns/rules-baseline/cn-domains.txt
 tar_has_member "$EMBED_DIR/out/${PKG_BASE}.apk" usr/share/oxidns/core-bundle.tar.gz
-tar_has_member "$EMBED_DIR/out/${PKG_BASE}.apk" usr/share/oxidns/rules-baseline/cn-domains.txt
 
 if scripts/build-luci-package.sh "$PKG_VERSION" "$EMBED_DIR/out" \
-	"$EMBED_DIR/core.tar.gz" "$EMBED_DIR/rules.tar.gz" "$CORE_SHA" \
+	"$EMBED_DIR/core.tar.gz" \
 	deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef >/dev/null 2>&1; then
 	echo "build must reject a mismatched embedded archive SHA256" >&2
 	exit 1
 fi
 if scripts/build-luci-package.sh "$PKG_VERSION" "$EMBED_DIR/out" \
-	"$EMBED_DIR/core.tar.gz" "$EMBED_DIR/rules.tar.gz" >/dev/null 2>&1; then
+	"$EMBED_DIR/core.tar.gz" >/dev/null 2>&1; then
 	echo "build must require SHA256 for embedded archives" >&2
 	exit 1
 fi
 printf '/etc/passwd\n' > "$EMBED_DIR/evil/passwd"
 # tar records ../evil as a traversal entry; the build must reject it before
 # extraction even when the archive's checksum is correct.
-tar -czf "$EMBED_DIR/evil-rules.tar.gz" -C "$EMBED_DIR/rules" \
+tar -czf "$EMBED_DIR/evil-core.tar.gz" -C "$EMBED_DIR/core" \
 	../evil/passwd 2>/dev/null || true
-if tar -tzf "$EMBED_DIR/evil-rules.tar.gz" 2>/dev/null | grep -q '\.\./'; then
-	EVIL_SHA="$(sha256_of "$EMBED_DIR/evil-rules.tar.gz")"
-	if scripts/build-luci-package.sh "$PKG_VERSION" "$EMBED_DIR/out" "" \
-		"$EMBED_DIR/evil-rules.tar.gz" "" "$EVIL_SHA" >/dev/null 2>&1; then
-		echo "build accepted a path-traversal rules archive" >&2
+if tar -tzf "$EMBED_DIR/evil-core.tar.gz" 2>/dev/null | grep -q '\.\./'; then
+	EVIL_SHA="$(sha256_of "$EMBED_DIR/evil-core.tar.gz")"
+	if scripts/build-luci-package.sh "$PKG_VERSION" "$EMBED_DIR/out" \
+		"$EMBED_DIR/evil-core.tar.gz" "$EVIL_SHA" >/dev/null 2>&1; then
+		echo "build accepted a path-traversal core archive" >&2
 		exit 1
 	fi
 fi

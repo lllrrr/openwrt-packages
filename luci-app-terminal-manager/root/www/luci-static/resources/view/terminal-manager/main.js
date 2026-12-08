@@ -23,6 +23,27 @@ var callHistory = rpc.declare({
 
 var VIEW_MODE_KEY = 'terminal_manager_view_mode';
 
+var callMode = rpc.declare({
+	object: 'luci.terminal-manager',
+	method: 'get_mode'
+});
+
+var callSetMode = rpc.declare({
+	object: 'luci.terminal-manager',
+	method: 'set_mode',
+	params: [ 'mode' ]
+});
+
+var callProfiles = rpc.declare({ object: 'luci.terminal-manager', method: 'profiles' });
+var callSaveProfile = rpc.declare({
+	object: 'luci.terminal-manager', method: 'save_profile',
+	params: [ 'id', 'name', 'type', 'notes', 'room', 'macs', 'ipv4' ]
+});
+var callDeleteProfile = rpc.declare({
+	object: 'luci.terminal-manager', method: 'delete_profile', params: [ 'id' ]
+});
+
+
 function obj(v) {
 	return Array.isArray(v) ? (v[0] || {}) : (v || {});
 }
@@ -54,10 +75,11 @@ function compactTime(v) {
 
 function bandShort(device) {
 	var band = wifiBand(device);
+	var compact = String(band || '').replace(/\s+/g, '').toLowerCase();
 
-	if (band === '5 GHz' || band === '5G') return '5G';
-	if (band === '2.4 GHz' || band === '2.4G') return '2.4G';
-	if (band === '6 GHz' || band === '6G') return '6G';
+	if (compact === '5ghz' || compact === '5g') return '5G';
+	if (compact === '2.4ghz' || compact === '2.4g') return '2.4G';
+	if (compact === '6ghz' || compact === '6g') return '6G';
 
 	return band;
 }
@@ -147,7 +169,11 @@ function wifiBand(device) {
 	if (device.wifi_band)
 		return String(device.wifi_band);
 
-	var frequency = Number(device.wifi_frequency || device.frequency || 0);
+	/* Support both the legacy UI field names and the current ubus payload. */
+	if (device.band)
+		return String(device.band);
+
+	var frequency = Number(device.wifi_frequency || device.frequency || device.freq || 0);
 
 	if (frequency >= 2400 && frequency < 2500)
 		return '2.4 GHz';
@@ -175,6 +201,43 @@ function wifiChannel(device) {
 	return '—';
 }
 
+function wifiSignal(device) {
+	if (device.wifi_signal !== undefined && device.wifi_signal !== null)
+		return device.wifi_signal;
+	return device.signal;
+}
+
+function formatBitRate(value) {
+	var n = Number(value);
+	if (!Number.isFinite(n) || n < 0)
+		return '—';
+	var units = [ 'bit/s', 'Kbit/s', 'Mbit/s', 'Gbit/s', 'Tbit/s' ];
+	var i = 0;
+	while (n >= 1000 && i < units.length - 1) {
+		n /= 1000;
+		i++;
+	}
+	return (n >= 100 ? n.toFixed(0) : (n >= 10 ? n.toFixed(1) : n.toFixed(2))) + ' ' + units[i];
+}
+
+function downloadRateText(device) {
+	if (device.download_rate !== undefined && device.download_rate !== null)
+		return formatRate(device.download_rate);
+	/* hostapd tx is AP -> client (download); *_bps is bits per second. */
+	if (device.tx_rate_bps !== undefined && device.tx_rate_bps !== null)
+		return formatBitRate(device.tx_rate_bps);
+	return '—';
+}
+
+function uploadRateText(device) {
+	if (device.upload_rate !== undefined && device.upload_rate !== null)
+		return formatRate(device.upload_rate);
+	/* hostapd rx is client -> AP (upload); *_bps is bits per second. */
+	if (device.rx_rate_bps !== undefined && device.rx_rate_bps !== null)
+		return formatBitRate(device.rx_rate_bps);
+	return '—';
+}
+
 /* IPv4 / IPv6 地址处理 */
 
 function isIPv4(value) {
@@ -185,7 +248,12 @@ function isIPv4(value) {
 
 function ipAddresses(device) {
 	var ipv4 = device.ipv4 || device.ipv4_address || device.ip4 || '';
-	var ipv6 = device.ipv6 || device.ipv6_address || device.ip6 || '';
+	var ipv6Values = [];
+	var rawIPv6 = device.ipv6 || device.ipv6_address || device.ip6 || [];
+	if (Array.isArray(rawIPv6))
+		ipv6Values = ipv6Values.concat(rawIPv6);
+	else if (rawIPv6)
+		ipv6Values.push(rawIPv6);
 	var candidates = [];
 
 	if (Array.isArray(device.ips))
@@ -200,15 +268,21 @@ function ipAddresses(device) {
 		if (!value)
 			return;
 
-		if (value.indexOf(':') !== -1 && !ipv6)
-			ipv6 = value;
+		if (value.indexOf(':') !== -1)
+			ipv6Values.push(value);
 		else if (isIPv4(value) && !ipv4)
 			ipv4 = value;
 	});
 
+	ipv6Values = ipv6Values.map(function(value) {
+		return String(value || '').trim();
+	}).filter(function(value, index, values) {
+		return value && !/^fe[89ab][0-9a-f]:/i.test(value) &&
+			values.indexOf(value) === index;
+	});
 	return {
 		ipv4: String(ipv4 || ''),
-		ipv6: String(ipv6 || '')
+		ipv6: ipv6Values.join(', ')
 	};
 }
 
@@ -240,7 +314,9 @@ function isWifiDevice(device) {
 	return device.source === 'wifi' ||
 		device.wifi_signal !== undefined ||
 		device.wifi_band !== undefined ||
-		device.wifi_frequency !== undefined;
+		device.wifi_frequency !== undefined ||
+		device.signal !== undefined ||
+		device.band !== undefined;
 }
 
 function initial(name, mac) {
@@ -256,6 +332,64 @@ function colorIndex(mac) {
 		value = (value * 31 + str.charCodeAt(i)) >>> 0;
 
 	return value % 6;
+}
+
+function deviceBrand(device) {
+	/* Hostname matching is deliberate: randomized Android MAC addresses make
+	 * OUI-based manufacturer guesses unreliable. */
+	var name = String(device.hostname || '').toLowerCase();
+	if (name.indexOf('oppo') !== -1) return 'oppo';
+	if (name.indexOf('realme') !== -1) return 'realme';
+	if (name.indexOf('huawei') !== -1) return 'huawei';
+	if (name.indexOf('honor') !== -1) return 'honor';
+	if (name.indexOf('vivo') !== -1) return 'vivo';
+	if (name.indexOf('xiaomi') !== -1 || name.indexOf('mi-') === 0) return 'xiaomi';
+	if (name.indexOf('redmi') !== -1) return 'redmi';
+	if (name.indexOf('samsung') !== -1 || name.indexOf('galaxy') !== -1) return 'samsung';
+	if (name.indexOf('iphone') !== -1 || name.indexOf('ipad') !== -1 || name.indexOf('macbook') !== -1 || name.indexOf('imac') !== -1) return 'apple';
+	if (name.indexOf('oneplus') !== -1 || name.indexOf('one-plus') !== -1) return 'oneplus';
+	if (name.indexOf('pixel') !== -1 || name.indexOf('google') !== -1) return 'google';
+	return null;
+}
+
+function deviceLogo(device) {
+	var name = String(device.hostname || '').toLowerCase();
+	if (/iphone|ipad|android|phone|手机|pixel|huawei|xiaomi|redmi|oppo|vivo|realme|samsung/.test(name))
+		return '📱';
+	if (/windows|desktop|pc-|laptop|macbook|notebook|电脑/.test(name))
+		return '💻';
+	if (/tv|电视|smart.?tv|android.?tv|小米盒子|盒子/.test(name))
+		return '📺';
+	if (/tablet|平板/.test(name))
+		return '▣';
+	if (/printer|打印/.test(name))
+		return '🖨️';
+	if (/camera|cam-|摄像|ipc|nvr/.test(name))
+		return '📷';
+	if (/speaker|音箱|soundbar|airplay/.test(name))
+		return '🔊';
+	if (/game|xbox|playstation|switch|ps[45]/.test(name))
+		return '🎮';
+	if (/nas|synology|qnap|存储/.test(name))
+		return '🗄️';
+	if (/router|ap-|access.?point|路由/.test(name))
+		return '📡';
+	return '🔌';
+}
+
+function deviceAvatar(device, extraClass) {
+	var brand = deviceBrand(device);
+	var name = String(device.display_name || device.hostname || '未知设备');
+	var content = brand ? E('img', {
+		'class': 'tm-brand-logo',
+		'src': '/luci-static/resources/terminal-manager/logos/' + brand + '.svg',
+		'alt': brand.toUpperCase()
+	}) : deviceLogo(device);
+
+	return E('div', {
+		'class': (extraClass || 'tm-avatar') + ' tm-avatar-logo tm-c' + colorIndex(device.mac),
+		'title': name
+	}, [ content ]);
 }
 
 function sourceName(source) {
@@ -875,6 +1009,41 @@ function addStyle() {
 }
 `;
 
+	css += `
+.tm-mode-panel{margin:16px 0 18px;padding:15px 16px;border:1px solid var(--border-color-medium);border-radius:12px;background:linear-gradient(135deg,var(--background-color),var(--background-color-low))}
+.tm-mode-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.tm-mode-title{font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px}
+.tm-mode-state{font-size:11px;color:var(--color-text-secondary);padding:4px 9px;border-radius:20px;background:var(--background-color-low);border:1px solid var(--border-color-medium)}
+.tm-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.tm-mode-option{display:flex;align-items:flex-start;gap:10px;text-align:left;padding:11px 12px;border:1px solid var(--border-color-medium);border-radius:9px;background:var(--background-color);color:var(--color-text);cursor:pointer;min-width:0;transition:border-color .15s,background .15s,box-shadow .15s}
+.tm-mode-option:hover{border-color:var(--primary-color);box-shadow:0 2px 9px rgba(0,0,0,.06)}
+.tm-mode-option.active{border:2px solid var(--primary-color);padding:10px 11px;background:var(--background-color-hover);box-shadow:0 0 0 2px color-mix(in srgb,var(--primary-color) 12%,transparent)}
+.tm-mode-radio{width:17px;height:17px;flex:0 0 17px;border:2px solid var(--border-color-medium);border-radius:50%;margin-top:2px;position:relative}
+.tm-mode-option.active .tm-mode-radio{border-color:var(--primary-color)}
+.tm-mode-option.active .tm-mode-radio:after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--primary-color)}
+.tm-mode-option strong{display:block;font-size:13px;margin-bottom:3px}
+.tm-mode-option small{display:block;color:var(--color-text-secondary);font-size:11px;line-height:1.45}
+.tm-mode-hint,.tm-recent-desc{color:var(--color-text-secondary);font-size:12px}
+
+.tm-profile-panel{margin:18px 0;padding:15px 16px;border:1px solid var(--border-color-medium);border-radius:12px;background:var(--background-color)}
+.tm-profile-heading h3{margin:0 0 5px;font-size:15px}.tm-profile-heading p{margin:0 0 12px;color:var(--color-text-secondary);font-size:12px}
+.tm-profile-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.tm-profile-input{width:100%;min-width:0;box-sizing:border-box}.tm-profile-form button{justify-self:start}
+.tm-profile-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tm-profile-item{display:flex;justify-content:space-between;gap:12px;padding:11px;border:1px solid var(--border-color-medium);border-radius:9px;min-width:0}
+.tm-profile-item-main{display:flex;flex-direction:column;gap:4px;min-width:0}.tm-profile-item-main strong{font-size:13px}.tm-profile-item-main small{font-size:11px;color:var(--color-text-secondary);overflow-wrap:anywhere}.tm-profile-type{font-size:11px;color:var(--color-text-secondary)}
+.tm-profile-actions{display:flex;flex-direction:column;gap:5px;flex-shrink:0}.tm-profile-actions button{font-size:11px;padding:4px 8px}.tm-profile-empty{grid-column:1/-1;padding:15px;text-align:center;color:var(--color-text-secondary);font-size:12px;border:1px dashed var(--border-color-medium);border-radius:8px}
+@media(max-width:800px){.tm-profile-form{grid-template-columns:repeat(2,minmax(0,1fr))}.tm-profile-list{grid-template-columns:1fr}}
+@media(max-width:520px){.tm-profile-form{grid-template-columns:1fr}}
+@media(max-width:650px){.tm-mode-options{grid-template-columns:1fr}.tm-mode-option{padding:10px}}
+.tm-avatar-logo{display:flex;align-items:center;justify-content:center;font-size:23px;line-height:1;overflow:hidden}
+.tm-brand-logo{display:block;width:100%;height:100%;object-fit:contain;padding:5px;box-sizing:border-box;background:#fff;border-radius:inherit}
+.tm-recent-panel{margin-top:24px;padding:16px;border:1px solid var(--border-color-medium);border-radius:8px;background:var(--background-color);overflow:auto}
+.tm-recent-panel h3{margin:0 0 4px;font-size:16px}
+.tm-recent-table{width:100%;margin-top:10px}
+.tm-recent-table td,.tm-recent-table th{padding:8px 10px;white-space:nowrap}
+`;
+
 	document.head.appendChild(E('style', {
 		id: 'terminal-manager-style'
 	}, [ css ]));
@@ -884,7 +1053,9 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			callDevices(),
-			callSummary()
+			callSummary(),
+			callMode(),
+			callProfiles()
 		]);
 	},
 
@@ -893,7 +1064,10 @@ return view.extend({
 
 		var deviceResult = obj(data[0]);
 		var summary = obj(data[1]);
+		var modeInfo = obj(data[2]);
+		var currentMode = modeInfo.mode || 'full';
 		var devices = deviceResult.devices || [];
+		var profiles = obj(data[3]).profiles || [];
 		var viewMode = readViewMode();
 		var filterValue = 'all';
 
@@ -911,6 +1085,159 @@ return view.extend({
 			}, '累计流量来自 nlbwmon，按 MAC 地址汇总；实时速率、信号和频段由后端采集数据提供。无线设备显示 Wi-Fi 信号及频段，有线设备的 Wi-Fi 信息显示“不适用”。')
 		]);
 
+		var modeHint = E('span', { 'class': 'tm-mode-hint' }, '');
+		var modeState = E('span', { 'class': 'tm-mode-state' }, '当前：' + (currentMode === 'off' ? '关闭' : currentMode === 'basic' ? '基础模式' : '完整模式'));
+		var modeOptions = E('div', { 'class': 'tm-mode-options' });
+		var modeButtons = {};
+		var modeDescriptions = {
+			off: '停止后台采集，保留已有设备资料和历史记录',
+			basic: '每 20 秒采集设备状态和上下线记录，资源占用较低',
+			full: '每 5 秒采集设备状态，并采集 Wi-Fi 信号和实时速率'
+		};
+		function updateModePresentation() {
+			Object.keys(modeButtons).forEach(function(mode) {
+				modeButtons[mode].classList.toggle('active', mode === currentMode);
+				modeButtons[mode].setAttribute('aria-pressed', mode === currentMode ? 'true' : 'false');
+			});
+			modeState.textContent = '当前：' + (currentMode === 'off' ? '关闭模式' : currentMode === 'basic' ? '基础模式' : '完整模式');
+			modeHint.textContent = modeDescriptions[currentMode];
+		}
+		function chooseMode(mode) {
+			if (mode === currentMode) return;
+			Object.keys(modeButtons).forEach(function(key) { modeButtons[key].disabled = true; });
+			callSetMode(mode).then(function(result) {
+				result = obj(result);
+				if (!result.ok) throw new Error(result.error || '模式切换失败');
+				currentMode = result.mode;
+				configurePolling();
+				updateModePresentation();
+				ui.addNotification(null, E('p', {}, '后台采集模式已切换'));
+				return Promise.all([ callDevices(), callSummary(), callHistory('', 50) ]);
+			}).then(function(result) {
+				if (!result) return;
+				devices = obj(result[0]).devices || [];
+				summary = obj(result[1]);
+				updateStats();
+				drawDevices();
+				drawRecentEvents(obj(result[2]).events || []);
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', {}, '切换采集模式失败：' + err));
+			}).finally(function() {
+				Object.keys(modeButtons).forEach(function(key) { modeButtons[key].disabled = false; });
+			});
+		}
+		[
+			[ 'off', '关闭模式', '停止采集', '⏸' ],
+			[ 'basic', '基础模式', '每 20 秒', '◷' ],
+			[ 'full', '完整模式', '每 5 秒', '⌁' ]
+		].forEach(function(item) {
+			var button = E('button', { 'type': 'button', 'class': 'tm-mode-option', 'aria-pressed': 'false' }, [
+				E('span', { 'class': 'tm-mode-radio' }),
+				E('span', {}, [ E('strong', {}, item[1]), E('small', {}, item[2] + ' · ' + modeDescriptions[item[0]]) ])
+			]);
+			button.addEventListener('click', function() { chooseMode(item[0]); });
+			modeButtons[item[0]] = button;
+			modeOptions.appendChild(button);
+		});
+		updateModePresentation();
+		root.appendChild(E('section', { 'class': 'tm-mode-panel' }, [
+			E('div', { 'class': 'tm-mode-head' }, [
+				E('div', { 'class': 'tm-mode-title' }, [ E('span', {}, '⚙'), E('span', {}, '后台采集模式') ]),
+				modeState
+			]),
+			modeOptions,
+			E('div', { 'style': 'margin-top:9px' }, [ modeHint ])
+		]));
+
+		/* Persistent device identity and manual registration */
+		var profilePanel = E('section', { 'class': 'tm-profile-panel' });
+		var profileList = E('div', { 'class': 'tm-profile-list' });
+		var profileForm = E('div', { 'class': 'tm-profile-form' });
+		var profileEditingId = '';
+		var profileName = E('input', { 'type': 'text', 'placeholder': '设备名称，例如：客厅电视', 'class': 'tm-profile-input' });
+		var profileType = E('select', { 'class': 'tm-profile-input' }, [
+			[ 'other', '未分类' ], [ 'phone', '手机' ], [ 'computer', '电脑' ], [ 'tablet', '平板' ],
+			[ 'tv', '电视' ], [ 'game', '游戏机' ], [ 'monitor', '监控' ], [ 'camera', '摄像头' ],
+			[ 'aircon', '空调' ], [ 'plug', '插座' ], [ 'modem', '上级光猫' ], [ 'router', '主路由' ],
+			[ 'ap', '下级路由 / AP' ], [ 'switch', '交换机' ]
+		].map(function(item) { return E('option', { value: item[0] }, item[1]); }));
+		var profileRoom = E('input', { 'type': 'text', 'placeholder': '位置 / 房间（可选）', 'class': 'tm-profile-input' });
+		var profileMacs = E('input', { 'type': 'text', 'placeholder': '关联 MAC，多个用逗号分隔（可留空）', 'class': 'tm-profile-input' });
+		var profileIPv4 = E('input', { 'type': 'text', 'placeholder': '手动登记 IPv4（可选）', 'class': 'tm-profile-input' });
+		var profileNotes = E('input', { 'type': 'text', 'placeholder': '备注（可选）', 'class': 'tm-profile-input' });
+		var profileSave = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-positive' }, '保存设备');
+		var profileCancel = E('button', { 'type': 'button', 'class': 'btn' }, '取消编辑');
+		function resetProfileForm() {
+			profileEditingId = ''; profileName.value = ''; profileType.value = 'other';
+			profileRoom.value = ''; profileMacs.value = ''; profileIPv4.value = ''; profileNotes.value = '';
+			profileCancel.style.display = 'none'; profileSave.textContent = '保存设备';
+		}
+		function renderProfiles() {
+			while (profileList.firstChild) profileList.removeChild(profileList.firstChild);
+			if (!profiles.length) {
+				profileList.appendChild(E('div', { 'class': 'tm-profile-empty' }, '还没有登记设备。可以先添加设备资料，再关联一个或多个 MAC。'));
+				return;
+			}
+			profiles.forEach(function(profile) {
+				var linked = profile.macs || [];
+				var typeNames = { phone:'手机', computer:'电脑', tablet:'平板', tv:'电视', game:'游戏机', camera:'摄像头', monitor:'监控', aircon:'空调', plug:'插座', modem:'上级光猫', router:'主路由', ap:'下级路由 / AP', switch:'交换机', other:'未分类' };
+				var members = devices.filter(function(d) { return linked.indexOf(String(d.mac || '').toLowerCase()) !== -1; });
+				var online = members.filter(function(d) { return d.online; }).length;
+				var down = members.reduce(function(sum, d) { return sum + number(d.download_bytes); }, 0);
+				var up = members.reduce(function(sum, d) { return sum + number(d.upload_bytes); }, 0);
+				var card = E('div', { 'class': 'tm-profile-item' }, [
+					E('div', { 'class': 'tm-profile-item-main' }, [
+						E('strong', {}, profile.name || '未命名设备'),
+						E('span', { 'class': 'tm-profile-type' }, (typeNames[profile.type] || '未分类') + (profile.room ? ' · ' + profile.room : '')),
+						E('small', {}, linked.length ? ('关联 MAC：' + linked.join('、')) : '手动登记 · 未关联 MAC'),
+						E('small', {}, (members.length ? ('在线 ' + online + '/' + members.length + ' · ') : '状态未知 · ') + '下载 ' + formatBytes(down) + ' / 上传 ' + formatBytes(up) + (profile.ipv4 ? ' · IPv4 ' + profile.ipv4 : '')),
+						profile.notes ? E('small', {}, '备注：' + profile.notes) : E('span', {})
+					]),
+					E('div', { 'class': 'tm-profile-actions' }, [])
+				]);
+				var actions = card.lastChild;
+				var edit = E('button', { 'type': 'button', 'class': 'btn' }, '编辑');
+				edit.addEventListener('click', function() {
+					profileEditingId = profile.id; profileName.value = profile.name || ''; profileType.value = profile.type || 'other';
+					profileRoom.value = profile.room || ''; profileMacs.value = linked.join(', '); profileIPv4.value = profile.ipv4 || ''; profileNotes.value = profile.notes || '';
+					profileCancel.style.display = ''; profileSave.textContent = '更新设备'; profileName.focus();
+				});
+				var remove = E('button', { 'type': 'button', 'class': 'btn cbi-button-negative' }, '删除');
+				remove.addEventListener('click', function() {
+					if (!confirm('确定删除设备资料“' + (profile.name || '') + '”？不会删除原有 MAC 采集记录和历史。')) return;
+					callDeleteProfile(profile.id).then(function(result) {
+						result = obj(result); if (!result.ok) throw new Error('删除失败');
+						profiles = result.profiles || []; renderProfiles();
+						return callDevices();
+					}).then(function(result) { devices = obj(result).devices || []; drawDevices(); })
+					.catch(function(err) { ui.addNotification(null, E('p', {}, '删除设备失败：' + err)); });
+				});
+				actions.appendChild(edit); actions.appendChild(remove); profileList.appendChild(card);
+			});
+		}
+		profileSave.addEventListener('click', function() {
+			if (!profileName.value.trim()) { ui.addNotification(null, E('p', {}, '请填写设备名称')); return; }
+			profileSave.disabled = true;
+			callSaveProfile(profileEditingId, profileName.value.trim(), profileType.value, profileNotes.value,
+				profileRoom.value, profileMacs.value, profileIPv4.value).then(function(result) {
+				result = obj(result); if (!result.ok) throw new Error(result.error || '保存失败');
+				profiles = result.profiles || []; resetProfileForm(); renderProfiles();
+				return callDevices();
+			}).then(function(result) { devices = obj(result).devices || []; drawDevices(); ui.addNotification(null, E('p', {}, '设备资料已保存')); })
+			.catch(function(err) { ui.addNotification(null, E('p', {}, '保存设备资料失败：' + err)); })
+			.finally(function() { profileSave.disabled = false; });
+		});
+		profileCancel.addEventListener('click', resetProfileForm);
+		profileCancel.style.display = 'none';
+		profilePanel.appendChild(E('div', { 'class': 'tm-profile-heading' }, [
+			E('div', {}, [ E('h3', {}, '设备资料管理'), E('p', {}, '为设备设置固定名称和分类；一个设备可以关联多个随机 MAC。手动登记设备不会被自动标记为在线。') ])
+		]));
+		profileForm.appendChild(profileName); profileForm.appendChild(profileType); profileForm.appendChild(profileRoom);
+		profileForm.appendChild(profileMacs); profileForm.appendChild(profileIPv4); profileForm.appendChild(profileNotes);
+		profileForm.appendChild(profileSave); profileForm.appendChild(profileCancel);
+		profilePanel.appendChild(profileForm); profilePanel.appendChild(profileList); root.appendChild(profilePanel);
+		renderProfiles();
+
 		var statTotal = E('div', {
 			'class': 'tm-stat-value'
 		}, String(summary.total || 0));
@@ -922,6 +1249,12 @@ return view.extend({
 		var statOffline = E('div', {
 			'class': 'tm-stat-value'
 		}, String(summary.offline || 0));
+
+		function updateStats() {
+			statTotal.textContent = String(summary.total || 0);
+			statOnline.textContent = String(summary.online || 0);
+			statOffline.textContent = String(summary.offline || 0);
+		}
 
 		root.appendChild(E('div', {
 			'class': 'tm-stats'
@@ -1077,6 +1410,48 @@ return view.extend({
 		root.appendChild(tableWrap);
 		root.appendChild(cardsWrap);
 
+		var recentWrap = E('section', { 'class': 'tm-recent-panel' }, [
+			E('h3', {}, '最近 50 条设备上下线记录'),
+			E('p', { 'class': 'tm-recent-desc' }, '按时间倒序显示全网设备的最近上下线事件。')
+		]);
+		var recentTable = E('table', { 'class': 'table tm-recent-table' });
+		recentWrap.appendChild(recentTable);
+		root.appendChild(recentWrap);
+
+		function drawRecentEvents(events) {
+			while (recentTable.firstChild) recentTable.removeChild(recentTable.firstChild);
+			recentTable.appendChild(E('tr', {}, [
+				E('th', {}, '设备'), E('th', {}, 'IP 地址'), E('th', {}, '事件'),
+				E('th', {}, '时间'), E('th', {}, '在线时长')
+			]));
+			if (!events || !events.length) {
+				recentTable.appendChild(E('tr', {}, [
+					E('td', { colspan: '5', 'class': 'tm-empty' }, '暂无上下线记录')
+				]));
+				return;
+			}
+			events.slice(0, 50).forEach(function(event) {
+				var duration = event.type === 'offline' ?
+					Math.floor(number(event.duration) / 60) + ' 分钟' : '—';
+				recentTable.appendChild(E('tr', {}, [
+					E('td', {}, event.hostname || event.mac || '未知设备'),
+					E('td', {}, event.ip || '—'),
+					E('td', { 'class': event.type === 'online' ? 'tm-online' : 'tm-offline' },
+						event.type === 'online' ? '上线' : '下线'),
+					E('td', {}, event.time_str || time(event.timestamp)),
+					E('td', {}, duration)
+				]));
+			});
+		}
+		function refreshRecentEvents() {
+			return callHistory('', 50).then(function(result) {
+				drawRecentEvents(obj(result).events || []);
+			}).catch(function(err) {
+				console.warn('terminal-manager recent history failed:', err);
+			});
+		}
+		refreshRecentEvents();
+
 		function makeHistoryButton(device) {
 			var button = E('button', {
 				'class': 'btn cbi-button cbi-button-action tm-action',
@@ -1130,11 +1505,9 @@ return view.extend({
 		}
 
 		function deviceIdentity(device) {
-			var name = device.hostname || '未知设备';
+			var name = device.display_name || device.hostname || '未知设备';
 
-			var avatar = E('div', {
-				'class': 'tm-avatar tm-c' + colorIndex(device.mac)
-			}, initial(name, device.mac));
+			var avatar = deviceAvatar(device, 'tm-avatar');
 
 			return E('div', {
 				'class': 'tm-device' + (device.online ? '' : ' tm-device-offline')
@@ -1187,6 +1560,8 @@ return view.extend({
 					return false;
 
 				var haystack = [
+					device.display_name,
+					device.device_type,
 					device.hostname,
 					ipText(device),
 					device.mac
@@ -1219,10 +1594,11 @@ return view.extend({
 
 			visible.forEach(function(device) {
 				var wifi = isWifiDevice(device);
-				var signal = signalInfo(device.wifi_signal);
-				var band = wifi ? wifiBand(device) : '不适用';
-				var channel = wifi ? wifiChannel(device) : '不适用';
-				var signalText = wifi ? signal.text : '不适用';
+				var wifiMetricsEnabled = currentMode === 'full';
+				var signal = signalInfo(wifiSignal(device));
+				var band = !wifiMetricsEnabled ? '未采集' : (wifi ? wifiBand(device) : '不适用');
+				var channel = !wifiMetricsEnabled ? '未采集' : (wifi ? wifiChannel(device) : '不适用');
+				var signalText = !wifiMetricsEnabled ? '未采集' : (wifi ? signal.text : '不适用');
 
 				var status = E('span', {
 					'class': 'tm-status ' +
@@ -1230,7 +1606,7 @@ return view.extend({
 				}, device.online ? '● 在线' : '○ 离线');
 
 				var historyButton = makeHistoryButton(device);
-				var name = device.hostname || '未知设备';
+				var name = device.display_name || device.hostname || '未知设备';
 
 				/* 终端信息列 */
 
@@ -1238,9 +1614,7 @@ return view.extend({
 					'class': 'tm-device-compact' +
 						(device.online ? '' : ' tm-device-offline')
 				}, [
-					E('div', {
-						'class': 'tm-avatar tm-c' + colorIndex(device.mac)
-					}, initial(name, device.mac)),
+					deviceAvatar(device, 'tm-avatar'),
 
 					E('div', {
 						'class': 'tm-device-meta'
@@ -1259,7 +1633,11 @@ return view.extend({
 
 				/* Wi-Fi 信息列 */
 
-				var wifiCell = wifi ?
+				var wifiCell = !wifiMetricsEnabled ?
+					E('div', { 'class': 'tm-cell-stack' }, [
+						E('span', {}, 'Wi-Fi 指标未采集'),
+						E('span', { 'class': 'tm-signal-na' }, '—')
+					]) : (wifi ?
 					E('div', {
 						'class': 'tm-cell-stack'
 					}, [
@@ -1267,7 +1645,7 @@ return view.extend({
 
 						E('span', {
 							'class': signal.cls
-						}, signalQuality(device.wifi_signal))
+						}, signalQuality(wifiSignal(device)))
 					]) :
 					E('div', {
 						'class': 'tm-cell-stack'
@@ -1277,21 +1655,20 @@ return view.extend({
 						E('span', {
 							'class': 'tm-signal-na'
 						}, '—')
-					]);
+					]));
 
 				/* 实时速率 */
 
 				var realtimeCell = E('div', {
 					'class': 'tm-pair'
-				}, [
+				}, wifiMetricsEnabled ? [
 					E('span', {
 						'class': 'tm-pair-line tm-download'
-					}, '↓ ' + formatRate(device.download_rate)),
-
+					}, '↓ ' + downloadRateText(device)),
 					E('span', {
 						'class': 'tm-pair-line tm-upload'
-					}, '↑ ' + formatRate(device.upload_rate))
-				]);
+					}, '↑ ' + uploadRateText(device))
+				] : [ E('span', {}, '— 未采集') ]);
 
 				/* 累计流量 */
 
@@ -1398,10 +1775,10 @@ return view.extend({
 					E('div', {
 						'class': 'tm-card-grid'
 					}, [
-						cardItem('实时下载', formatRate(device.download_rate), 'tm-download'),
-						cardItem('实时上传', formatRate(device.upload_rate), 'tm-upload'),
+						cardItem('实时下载', wifiMetricsEnabled ? downloadRateText(device) : '未采集', 'tm-download'),
+						cardItem('实时上传', wifiMetricsEnabled ? uploadRateText(device) : '未采集', 'tm-upload'),
 						cardItem('Wi-Fi 信号', signalText, wifi ? signal.cls : ''),
-						cardItem('频段 / 信道', wifi ? (band + ' / ' + channel) : '不适用'),
+						cardItem('频段 / 信道', !wifiMetricsEnabled ? '未采集' : (wifi ? (band + ' / ' + channel) : '不适用')),
 						cardItem('本次在线时长', formatDuration(device.session_start, device.online)),
 						cardItem('设备来源', sourceName(device.source)),
 						cardItem('累计下载', trafficValue(device, 'download_bytes')),
@@ -1430,25 +1807,31 @@ return view.extend({
 		search.addEventListener('input', drawDevices);
 		drawDevices();
 
-		poll.add(function() {
-			return Promise.all([
-				callDevices(),
-				callSummary()
-			]).then(function(next) {
-				var nextDeviceResult = obj(next[0]);
+		function pollRefresh() {
+			if (currentMode === 'off')
+				return Promise.resolve();
 
-				devices = nextDeviceResult.devices || [];
+			return Promise.all([ callDevices(), callSummary() ]).then(function(next) {
+				devices = obj(next[0]).devices || [];
 				summary = obj(next[1]);
-
-				statTotal.textContent = String(summary.total || 0);
-				statOnline.textContent = String(summary.online || 0);
-				statOffline.textContent = String(summary.offline || 0);
-
+				updateStats();
 				drawDevices();
+				return refreshRecentEvents();
 			}).catch(function(err) {
 				console.warn('terminal-manager refresh failed:', err);
 			});
-		}, 3);
+		}
+
+		function configurePolling() {
+			if (typeof poll.remove === 'function')
+				poll.remove(pollRefresh);
+			if (currentMode === 'basic')
+				poll.add(pollRefresh, 20);
+			else if (currentMode === 'full')
+				poll.add(pollRefresh, 5);
+		}
+
+		configurePolling();
 
 		return root;
 	},

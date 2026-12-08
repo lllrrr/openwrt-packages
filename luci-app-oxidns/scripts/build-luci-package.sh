@@ -3,15 +3,17 @@
 # Quick (non-buildroot) packaging for luci-app-oxidns and its translation.
 #
 # Usage:
-#   scripts/build-luci-package.sh [VERSION [OUT_DIR [CORE_ARCHIVE [RULES_ARCHIVE \
-#       [CORE_SHA256 [RULES_SHA256]]]]]]
+#   scripts/build-luci-package.sh [VERSION [OUT_DIR [CORE_ARCHIVE [CORE_SHA256]]]]
 #
 # VERSION defaults to PKG_VERSION from the root Makefile; PKG_RELEASE,
 # MAINTAINER and LICENSE are also read from there so the local package agrees
-# with the OpenWrt buildroot build. CORE_ARCHIVE / RULES_ARCHIVE are optional
-# release tarballs to embed. A matching SHA256 is REQUIRED for each archive:
-# pass it as the 5th/6th argument, as <archive>=<sha256> in the 3rd/4th
-# argument, or via OXIDNS_CORE_SHA256 / OXIDNS_RULES_SHA256.
+# with the OpenWrt buildroot build. CORE_ARCHIVE is an optional release
+# tarball to embed. A matching SHA256 is REQUIRED: pass it as the 4th
+# argument, as <archive>=<sha256> in the 3rd argument, or via
+# OXIDNS_CORE_SHA256.
+#
+# The rule subscriptions are part of the geo data now, so there is no rule
+# archive to embed any more.
 #
 # SOURCE_DATE_EPOCH (or a fixed default) is used for all tar/gzip/control
 # timestamps so identical inputs produce identical package bytes.
@@ -38,14 +40,9 @@ done
 VERSION="${1:-$MAKE_PKG_VERSION}"
 OUT_DIR="${2:-dist}"
 CORE_ARCHIVE="${3:-}"
-RULES_ARCHIVE="${4:-}"
-CORE_SHA256="${5:-${OXIDNS_CORE_SHA256:-}}"
-RULES_SHA256="${6:-${OXIDNS_RULES_SHA256:-}}"
+CORE_SHA256="${4:-${OXIDNS_CORE_SHA256:-}}"
 case "$CORE_ARCHIVE" in
 	*=*) CORE_SHA256="${CORE_ARCHIVE#*=}"; CORE_ARCHIVE="${CORE_ARCHIVE%%=*}" ;;
-esac
-case "$RULES_ARCHIVE" in
-	*=*) RULES_SHA256="${RULES_ARCHIVE#*=}"; RULES_ARCHIVE="${RULES_ARCHIVE%%=*}" ;;
 esac
 PKG_VERSION="$(printf '%s' "$VERSION" | sed 's/^v//')"
 PKG_NAME="luci-app-oxidns"
@@ -144,19 +141,6 @@ validate_tar_archive() {
 		return 1
 	fi
 }
-
-if [ -n "$RULES_ARCHIVE" ]; then
-	if [ ! -f "$RULES_ARCHIVE" ]; then
-		printf 'rules archive not found: %s\n' "$RULES_ARCHIVE" >&2
-		exit 1
-	fi
-	verify_archive_checksum "$RULES_ARCHIVE" "$RULES_SHA256" "rules"
-	validate_tar_archive "$RULES_ARCHIVE" "rules"
-	if ! tar -tzf "$RULES_ARCHIVE" 2>/dev/null | grep -q '/cn-domains.txt$'; then
-		printf 'rules archive does not contain cn-domains.txt, refusing to embed it\n' >&2
-		exit 1
-	fi
-fi
 
 if [ -n "$CORE_ARCHIVE" ]; then
 	if [ ! -f "$CORE_ARCHIVE" ]; then
@@ -416,25 +400,17 @@ if [ -n "$CORE_ARCHIVE" ]; then
 	cp "$CORE_ARCHIVE" "$DATA_DIR/usr/share/oxidns/core-bundle.tar.gz"
 fi
 
-# Packaged without buildroot there is no oxidns-rules-baseline package, so the
-# rule files must travel inside this package: /etc/init.d/oxidns seeds
-# /etc/oxidns/rules from them on the first start, exactly like the buildroot
-# package does. Get the archive from the pinned release (see
-# oxidns-rules-baseline/Makefile) and pass its SHA256 as the sixth argument.
-if [ -n "$RULES_ARCHIVE" ]; then
-	mkdir -p "$DATA_DIR/usr/share/oxidns/rules-baseline"
-	tar -xzf "$RULES_ARCHIVE" -C "$DATA_DIR/usr/share/oxidns/rules-baseline" --strip-components=1
-	if [ ! -s "$DATA_DIR/usr/share/oxidns/rules-baseline/cn-domains.txt" ]; then
-		printf 'rules archive unpacked without cn-domains.txt\n' >&2
-		exit 1
-	fi
-fi
+# The rule subscriptions live in the geo data now, so there is no rule
+# archive to unpack here.
 
 if [ -f "$DATA_DIR/usr/libexec/rpcd/luci.oxidns" ]; then
 	chmod 755 "$DATA_DIR/usr/libexec/rpcd/luci.oxidns"
 fi
 if [ -f "$DATA_DIR/usr/libexec/oxidns-prewarm" ]; then
 	chmod 755 "$DATA_DIR/usr/libexec/oxidns-prewarm"
+fi
+if [ -f "$DATA_DIR/usr/libexec/oxidns-geo-timer" ]; then
+	chmod 755 "$DATA_DIR/usr/libexec/oxidns-geo-timer"
 fi
 if [ -f "$DATA_DIR/etc/init.d/oxidns" ]; then
 	chmod 755 "$DATA_DIR/etc/init.d/oxidns"

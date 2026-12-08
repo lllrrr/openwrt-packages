@@ -14,6 +14,16 @@ return {
 				return ptb.op_get_devices();
 			}
 		},
+		get_logs: {
+			call: function(req) {
+				return ptb.op_get_logs();
+			}
+		},
+		clear_logs: {
+			call: function(req) {
+				return ptb.op_clear_logs();
+			}
+		},
 		save: {
 			args: {
 				mode: 'blacklist',

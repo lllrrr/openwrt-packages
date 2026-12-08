@@ -267,6 +267,14 @@
 	gap: var(--sm-gap);
 }
 
+/* A bridge or switch-device card describes one whole device, so it spans the
+   full grid row. Without this a lone card sits in half of the two-column
+   desktop grid. */
+.sm-bridge,
+.sm-device {
+	grid-column: 1 / -1;
+}
+
 .sm-card {
 	min-width: 0;
 	padding: 14px;

@@ -8,7 +8,6 @@
 'require switch-manager.js.pending as pending';
 'require switch-manager.js.live as live';
 'require switch-manager.js.capability-panel as capabilityPanel';
-'require switch-manager.js.backups as backups';
 
 function loadStyles() {
 	[ 'common.css', 'responsive.css' ].forEach(function(name) {
@@ -200,16 +199,14 @@ return view.extend({
 			api.devices().catch(function() { return null; }),
 			api.bridges().catch(function() { return null; }),
 			api.ports().catch(function() { return null; }),
-			api.capabilities().catch(function() { return null; }),
-			api.backups().catch(function() { return null; })
+			api.capabilities().catch(function() { return null; })
 		]).then(function(results) {
 			return {
 				status: results[0],
 				devices: results[1],
 				bridges: results[2],
 				ports: results[3],
-				capabilities: results[4],
-				backups: results[5]
+				capabilities: results[4]
 			};
 		});
 	},
@@ -298,12 +295,6 @@ return view.extend({
 			children.push(E('div', { 'class': 'sm-grid' }, bridgeList.map(bridgeCard)));
 		else
 			children.push(emptyState(_('No bridge detected'), null));
-
-		var backupData = data.backups && data.backups.status === 'ok' ? data.backups.data : null;
-
-		children = children.concat(backups.build(backupData, function() {
-			window.location.reload();
-		}));
 
 		var root = E('div', { 'class': 'sm-app' }, children);
 

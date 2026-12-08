@@ -24,14 +24,11 @@ export OXIDNS_AUTH_LIB="$REPO_DIR/root/usr/libexec/oxidns-auth"
 # the fixture entirely inside the test dir so no host /etc/oxidns is touched.
 export OXIDNS_AUTH_FILE="$SERVICE_TEST_DIR/api-auth.env"
 mkdir "$SERVICE_TEST_DIR/bin"
-# The init script seeds rule files from the baseline package before starting.
-# Keep that fixture local so the service tests do not need /usr/share writes.
-mkdir -p "$SERVICE_TEST_DIR/rules-baseline" "$SERVICE_TEST_DIR/rules" \
+# The rule working copy holds only the operator's own allowlist; the
+# dynamic_domain_set provider manages that file itself. Keep the fixture
+# local so the service tests do not need /etc writes.
+mkdir -p "$SERVICE_TEST_DIR/rules" \
 	"$SERVICE_TEST_DIR/prewarm" "$SERVICE_TEST_DIR/work" "$SERVICE_TEST_DIR/webui"
-for RULE_FIXTURE in adguard-hostlist.txt cn-domains.txt; do
-	printf 'example.com\n' > "$SERVICE_TEST_DIR/rules-baseline/$RULE_FIXTURE"
-done
-printf 'fixture\n' > "$SERVICE_TEST_DIR/rules-baseline/VERSION"
 
 # Model procd retaining the old instance until several state queries have passed.
 # sleep advances a fake clock so timeout tests do not wait ten real seconds.
@@ -223,7 +220,6 @@ case "$1" in
 		}
 		config_get_bool() { LOG_SYSLOG="$SERVICE_TEST_LOG_SYSLOG"; }
 		RULES_DIR="$SERVICE_TEST_DIR/rules"
-		RULES_BASELINE_DIR="$SERVICE_TEST_DIR/rules-baseline"
 		PREWARM_DIR="$SERVICE_TEST_DIR/prewarm"
 		PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 		PREWARM_DEFAULT_FILE="$REPO_DIR/root/usr/share/oxidns/prewarm.default.txt"
@@ -253,12 +249,10 @@ set -eu
 test_mode="$1"
 set -- list
 RULES_DIR="$SERVICE_TEST_DIR/rules"
-RULES_BASELINE_DIR="$SERVICE_TEST_DIR/rules-baseline"
 PREWARM_DIR="$SERVICE_TEST_DIR/prewarm"
 PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 PREWARM_DEFAULT_FILE="$REPO_DIR/root/usr/share/oxidns/prewarm.default.txt"
 OXIDNS_CONFIG="$SERVICE_TEST_DIR/listen.yaml"
-export RULES_DIR RULES_BASELINE_DIR PREWARM_DIR PREWARM_FILE PREWARM_DEFAULT_FILE OXIDNS_CONFIG
 . "$REPO_DIR/root/usr/libexec/rpcd/luci.oxidns" >/dev/null
 OXIDNS_BIN="$SERVICE_TEST_DIR/oxidns"
 TMP_ROOT="$SERVICE_TEST_DIR"

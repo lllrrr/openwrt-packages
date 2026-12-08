@@ -92,7 +92,7 @@ export function global() {
 	let has_bridge = length(bridge_list) > 0;
 
 	let out = {
-		dsa: dsa_devices.length > 0
+		dsa: length(dsa_devices) > 0
 			? feature('supported', 'high', 'sysfs:phys_switch_id', 'dsa')
 			: feature('unsupported', 'high', 'sysfs:phys_switch_id absent', 'dsa'),
 		vlanFiltering: vlan_supported
@@ -135,8 +135,8 @@ export function providers() {
 	return [
 		{
 			name: 'dsa',
-			available: dsa_devices.length > 0,
-			reason: dsa_devices.length > 0 ? null : 'no DSA attributes'
+			available: length(dsa_devices) > 0,
+			reason: length(dsa_devices) > 0 ? null : 'no DSA attributes'
 		},
 		{ name: 'ip', available: util.command_exists('ip') },
 		{ name: 'rtnl', available: true },

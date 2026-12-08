@@ -1479,6 +1479,7 @@ clear_result_workers() {
 }
 
 # 从一个或多个在线源下载原始候选列表。源格式: IP:PORT#国家码 (如 1.2.3.4:443#JP)
+# 或 IPv6 方括号格式 [2606:4700::1]:443#JP（端口可省略，默认 443）。
 # ip_online_url 可用空格/换行分隔多个地址，逐个下载后合并去重；某个源失败或无
 # 有效行只跳过它，全部失败才报错。
 # 输出两份：
@@ -1492,6 +1493,15 @@ clear_result_workers() {
 # 路径不通过 echo 返回,避免被 command substitution 捕获日志行污染变量。
 ONLINE_RAW=""
 ONLINE_RAW_FULL=""
+
+# 解析一行 IP:PORT#CC / [IPv6]:PORT#CC，输出 address|port|region；认不出不输出。
+# IPv6 不带端口时按 443。用 sed 而不是 awk -F:，避免被地址里的冒号拆坏。
+parse_online_line(){
+    sed -n \
+        -e 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\):\([0-9][0-9]*\)#\([A-Za-z0-9][A-Za-z0-9]*\)$/\1|\2|\3/p' \
+        -e 's/^\[\([0-9A-Fa-f:.]*\)\]:\([0-9][0-9]*\)#\([A-Za-z0-9][A-Za-z0-9]*\)$/\1|\2|\3/p' \
+        -e 's/^\[\([0-9A-Fa-f:.]*\)\]#\([A-Za-z0-9][A-Za-z0-9]*\)$/\1|443|\2/p'
+}
 # 默认在线源：自己的合并库（CFIP 仓库 Actions 每小时生成，已包含 CM 源及其它
 # 优选库），GitHub 不可达时再退到 CM 源。两个地址空格分隔，逐个下载后合并。
 DEFAULT_ONLINE_URL="https://raw.githubusercontent.com/urbanescavenger/Cloudflare-IP/main/ip_libs.txt https://zip.cm.edu.kg/all.txt"
@@ -1502,6 +1512,7 @@ function fetch_online_raw(){
     local min_lines="${CF_MIN_LINES:-50}"
     local out_full="${RUN_DIR}/ip_online_full.txt"
     local out="${RUN_DIR}/ip_online_raw.txt"
+    local parsed="${RUN_DIR}/ip_online_parsed.txt"
     local all_tmp="${RUN_DIR}/ip_online_all.tmp"
     : > "$all_tmp" || { echolog "创建在线 IP 临时文件失败"; return 1; }
 
@@ -1522,13 +1533,13 @@ function fetch_online_raw(){
             echolog "下载失败(重试 3 次)，跳过该源: $src"
             rm -f "$tmp"; continue
         fi
-        n=$(grep -cE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+#' "$tmp" 2>/dev/null || true)
+        n=$(parse_online_line < "$tmp" | wc -l | tr -d ' ')
         case "$n" in ''|*[!0-9]*) n=0 ;; esac
         if [ "$n" -eq 0 ]; then
             echolog "源无有效 IP:PORT#CC 行，跳过: $src"
             rm -f "$tmp"; continue
         fi
-        grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+#' "$tmp" >> "$all_tmp"
+        parse_online_line < "$tmp" >> "$all_tmp"
         fetched=$((fetched + 1))
         echolog "源就绪: $n 行 <- $src"
         rm -f "$tmp"
@@ -1539,10 +1550,16 @@ function fetch_online_raw(){
         rm -f "$all_tmp"; return 1
     fi
 
-    # 全端口的 IP:PORT#CC 行（跨源去重）→ ONLINE_RAW_FULL，供各列表按端口 + 国家过滤
-    { sort -u "$all_tmp" || true; } > "${out_full}.tmp"
+    # 解析结果 address|port|region（跨源去重）
+    { sort -u "$all_tmp" || true; } > "${parsed}.tmp"
+    mv -f "${parsed}.tmp" "$parsed"
+    # 全端口的 IP:PORT#CC 行（IPv6 加方括号）→ ONLINE_RAW_FULL，供各列表按端口 + 国家过滤
+    { awk -F'|' '{
+          if ($1 ~ /:/) printf "[%s]:%s#%s\n", $1, $2, $3;
+          else printf "%s:%s#%s\n", $1, $2, $3
+      }' "$parsed" | sort -u || true; } > "${out_full}.tmp"
     # 仅 :443 去端口去重的纯 IP → 无启用列表时的兜底（与端口过滤引入前一致）
-    { grep ':443#' "${out_full}.tmp" | sed 's/:.*//' | sort -u || true; } > "${out}.tmp"
+    { awk -F'|' '$2 == 443 {print $1}' "$parsed" | sort -u || true; } > "${out}.tmp"
 
     local lines full_lines
     lines=$(wc -l < "${out}.tmp" | tr -d ' ')
@@ -1759,17 +1776,16 @@ function build_ip_list_file(){
     local full="${ONLINE_RAW_FULL:-}"
     [ -n "$full" ] && [ -f "$full" ] || { echolog "在线原始(带国家码)文件缺失，无法过滤 list${n}"; return 1; }
 
+    local re=""
     if [ -n "$regions" ]; then
-        local re
-        re=$(printf '%s' "$regions" | sed 's/[[:space:],]/|/g')
-        { grep -E ":${_port}#($re)$" "$full" | sed 's/:.*//' | sort -u || true; } > "$out"
-        { grep -E ":${_port}#($re)$" "$full" | \
-            awk -F'[:#]' -v OFS='\t' '{print $1,$3}' || true; } >> "${RUN_DIR}/ip_cc_map.txt"
-    else
-        { grep -E ":${_port}#" "$full" | sed 's/:.*//' | sort -u || true; } > "$out"
-        { grep -E ":${_port}#" "$full" | \
-            awk -F'[:#]' -v OFS='\t' '{print $1,$3}' || true; } >> "${RUN_DIR}/ip_cc_map.txt"
+        re=$(printf '%s' "$regions" | sed 's/^[[:space:],]*//; s/[[:space:],]*$//; s/[[:space:],][[:space:],]*/|/g')
     fi
+    local rows
+    rows=$(parse_online_line < "$full" | \
+        awk -F'|' -v p="$_port" -v re="$re" '
+            $2 == p && (re == "" || $3 ~ "^(" re ")$") { print $1 "\t" $3 }')
+    printf '%s\n' "$rows" | awk -F'\t' 'NF {print $1}' | sort -u > "$out"
+    printf '%s\n' "$rows" | awk -F'\t' 'NF' >> "${RUN_DIR}/ip_cc_map.txt"
     local lines
     lines=$(wc -l < "$out" | tr -d ' ')
     echolog "CM IP 列表 list${n} 就绪: ${lines} 行 (端口 ${_port}, regions: ${regions:-全部}) -> $out"

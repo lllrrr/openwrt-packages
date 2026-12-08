@@ -534,7 +534,7 @@ function valid_regions(value) {
 	let parts = split(replace(trim(value || ''), /[ ,]+/g, ' '), ' ');
 
 	for (let i = 0; i < length(parts); i++)
-		if (parts[i] != '' && !match(parts[i], /^[A-Za-z]{2}$/))
+		if (parts[i] != '' && !match(parts[i], /^([A-Za-z]{2}|[Vv]6)$/))
 			return false;
 
 	return true;
@@ -892,7 +892,7 @@ function save_config(req) {
 			let regions = clean_text(regions_raw, 128);
 
 			if (!valid_regions(regions))
-				return send(req, fail('IP 列表国家码只能是两位字母'), '400 Bad Request');
+				return send(req, fail('IP 列表国家码只能是两位字母或 V6'), '400 Bad Request');
 
 			let tokens = [];
 			let parts = split(replace(trim(regions), /[ ,]+/g, ' '), ' ');

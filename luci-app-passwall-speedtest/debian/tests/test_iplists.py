@@ -41,9 +41,54 @@ class FileListTests(unittest.TestCase):
         values = iplists.load_file(self.path)
         self.assertEqual(values, ["5.6.7.8"])
 
+    def test_bracketed_ipv6_lines(self):
+        self.write("[2606:4700::1]:443#JP\n[2a06:98c1:3108::1]#SG\n"
+                   "2606:4700::2\n")
+        values = iplists.load_file(self.path, limit=10)
+        self.assertIn("2606:4700::1", values)
+        self.assertIn("2a06:98c1:3108::1", values)
+        self.assertIn("2606:4700::2", values)
+
     def test_missing_file(self):
         with self.assertRaises(iplists.IpListError):
             iplists.load_file(Path(self.tmp.name) / "nope.txt")
+
+
+class OnlineParseTests(unittest.TestCase):
+    def test_ipv4(self):
+        self.assertEqual(iplists.parse_online_line("1.2.3.4:443#JP"),
+                         ("1.2.3.4", 443, "JP"))
+
+    def test_ipv6_with_port(self):
+        self.assertEqual(iplists.parse_online_line("[2606:4700::1]:8443#US"),
+                         ("2606:4700::1", 8443, "US"))
+
+    def test_ipv6_without_port_defaults_443(self):
+        self.assertEqual(iplists.parse_online_line("[2a06:98c1:3108::1]#SG"),
+                         ("2a06:98c1:3108::1", 443, "SG"))
+
+    def test_ipv6_is_normalised(self):
+        self.assertEqual(iplists.parse_online_line(
+            "[2606:4700:0:0:0:0:0:1]:443#US")[0], "2606:4700::1")
+
+    def test_invalid_lines(self):
+        for line in ("", "# comment", "1.2.3.4#JP", "[not-v6]:443#JP",
+                     "1.2.3.4:99999#JP", "2606:4700::1:443#US"):
+            self.assertIsNone(iplists.parse_online_line(line), line)
+
+    def test_parse_text_mixed_dedupes(self):
+        entries = iplists._parse_online_text(
+            "1.1.1.1:443#JP\n1.1.1.1:443#JP\n"
+            "[2606:4700::1]:443#US\n[2606:4700:0:0:0:0:0:1]:443#US\n")
+        self.assertEqual(entries, [("1.1.1.1", 443, "JP"),
+                                   ("2606:4700::1", 443, "US")])
+
+    def test_format_roundtrip(self):
+        for entry in (("1.1.1.1", 443, "JP"),
+                      ("2606:4700::1", 8443, "US")):
+            self.assertEqual(
+                iplists.parse_online_line(iplists.format_online_line(*entry)),
+                entry)
 
 
 class LatencyCapTests(unittest.TestCase):
@@ -155,6 +200,19 @@ class MultiSourceTests(unittest.TestCase):
                                                  encoding="utf-8")
         entries = self.fetch("https://bad", {})
         self.assertEqual(entries, [("9.9.9.9", 443, "SG")])
+
+    def test_ipv6_cache_roundtrip(self):
+        entries = self.fetch("https://a",
+                             {"https://a": "[2606:4700::1]:443#US\n"})
+        self.assertEqual(entries, [("2606:4700::1", 443, "US")])
+        cached = (self.dir / "online_raw.txt").read_text(encoding="utf-8").strip()
+        self.assertEqual(cached, "[2606:4700::1]:443#US")
+
+    def test_uses_ipv6_cache_when_all_sources_fail(self):
+        (self.dir / "online_raw.txt").write_text("[2606:4700::1]:8443#US\n",
+                                                 encoding="utf-8")
+        entries = self.fetch("https://bad", {})
+        self.assertEqual(entries, [("2606:4700::1", 8443, "US")])
 
 
 class RetestFallbackTests(unittest.TestCase):

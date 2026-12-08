@@ -31,6 +31,10 @@ msgstr "自动恢复机制：开机、防火墙重载或监听到 nftables 规�
 msgid "Chain name, e.g. test_redir"
 msgstr "规则链名称，例如 test_redir"
 
+msgctxt "ptb"
+msgid "Clear"
+msgstr "清空"
+
 msgid "Comment Tag"
 msgstr "标签"
 
@@ -47,12 +51,6 @@ msgstr "启用"
 
 msgid "Environment & Firewall Support"
 msgstr "环境与防火墙支持说明"
-
-msgid "Executed Commands"
-msgstr "已执行的命令"
-
-msgid "Executed nftables commands will appear here..."
-msgstr "已执行的 nftables 命令将显示在这里..."
 
 msgid "Function: Inserts MAC-based return rules into specified nftables table/chains (such as inet fw4 or custom proxy tables) so selected LAN devices bypass or use the proxy."
 msgstr "功能说明：向指定的 nftables 表和规则链（如 inet fw4 或自定义代理表）插入基于源 MAC 地址的 return 规则，使指定局域网设备绕过代理或仅允许指定设备走代理。"
@@ -105,6 +103,10 @@ msgid "Please select or enter at least one MAC address."
 msgstr "请至少选择或输入一个 MAC 地址。"
 
 msgctxt "ptb"
+msgid "Refresh"
+msgstr "刷新"
+
+msgctxt "ptb"
 msgid "Remove"
 msgstr "删除"
 
@@ -113,6 +115,15 @@ msgstr "规则已启用并成功写入 nftables。"
 
 msgid "Rules updated in nftables."
 msgstr "nftables 规则已更新。"
+
+msgid "Runtime Log"
+msgstr "运行日志"
+
+msgid "Runtime logs cleared."
+msgstr "运行日志已清空。"
+
+msgid "Runtime logs will appear here..."
+msgstr "运行日志将显示在此处..."
 
 msgctxt "ptb"
 msgid "Save"

@@ -39,30 +39,11 @@ load_api_credentials() {
 }
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
 
-# Rule subscriptions. The baseline ships with the oxidns-rules-baseline
-# package under /usr/share (read-only, replaced on package/firmware upgrade),
-# while the working copy lives in /etc so it survives sysupgrade. Missing
-# files are seeded from the baseline by /etc/init.d/oxidns at boot, which is
-# what keeps "a rule file disappeared" from turning into "the service refuses
-# to start".
-#
-# Rules are a DATA channel and are deliberately NOT part of the firmware trust
-# root: both rules_check and rules_update resolve the newest published
-# rules-v* release, and the release asset's own SHA-256 digest is what gets
-# verified. Pinning the channel to a tag baked into the firmware (which
-# runtime-pins.json used to do with a `rules` entry) froze every device at the
-# baseline it shipped with: the page resolved "newest" to the pinned tag, saw
-# it was byte-identical to the installed set and reported "no update" forever,
-# until the whole firmware was rebuilt. New ad domains and China-list changes
-# are exactly the kind of data that must not need a reflash. The pin still
-# covers `core` (an executable, where the firmware really is the only trust
-# anchor) and the geo data defaults.
+# The rule working copy. Only the operator's own allowlist lives here; the
+# dynamic_domain_set provider creates and manages that file itself. The rule
+# subscriptions themselves are part of the geo data (the category-ads-all and
+# cn tags), which is refreshed by the daily update.
 RULES_DIR="${OXIDNS_RULES_DIR:-/etc/oxidns/rules}"
-RULES_BASELINE_DIR="${OXIDNS_RULES_BASELINE_DIR:-/usr/share/oxidns/rules-baseline}"
-RULES_REPOSITORY="${OXIDNS_RULES_REPOSITORY:-NetForgeCN/luci-app-oxidns}"
-RULES_TAG_PREFIX="rules-v"
-RULES_ASSET_PREFIX="oxidns-rules-baseline-"
-RULES_VERSION_FILE=".installed-version"
 
 # Prewarm list. Stored in /etc (survives sysupgrade); the read-only template
 # ships with the package and is only used to seed a missing list.
@@ -82,6 +63,7 @@ PREWARM_MAX_LINES=1000
 # overrides the tag from runtime-pins.json when that manifest is present.
 # Landing dir matches the config providers (/usr/share/v2ray) and the
 # v2ray-geodata package.
+GEO_REPOSITORY="${OXIDNS_GEO_REPOSITORY:-NetForgeCN/v2ray-rules-dat}"
 DEFAULT_GEO_TAG="${OXIDNS_GEO_TAG:-202611280340}"
 DEFAULT_GEOIP_URL="${OXIDNS_GEOIP_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$DEFAULT_GEO_TAG/geoip.dat}"
 DEFAULT_GEOSITE_URL="${OXIDNS_GEOSITE_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$DEFAULT_GEO_TAG/geosite.dat}"
@@ -596,30 +578,26 @@ load_settings() {
 		1|true|yes|on) ALLOW_UNPINNED_RELEASE=1 ;;
 		*) ALLOW_UNPINNED_RELEASE=0 ;;
 	esac
-	# Geo data: empty means use the firmware-pinned release tag URL.
+	# Geo data: empty means follow the newest published release of the geo
+	# repository (see geo_resolve_latest). The URL and the digest are both
+	# resolved at download time from the release metadata, so the daily
+	# update works without a firmware pin.
 	GEOIP_URL="$(uci_get geoip_url '')"
 	GEOSITE_URL="$(uci_get geosite_url '')"
 	GEO_DIR="$(uci_get geo_dir '')"
-	# G1: runtime pins are supplier-controlled firmware content. They decide
-	# both the fixed tag used by the default URL and the mandatory digest.
 	# A custom URL is still allowed, but then the operator must supply their
 	# own 64-hex digest in UCI; missing/invalid digests always fail closed.
-	GEOIP_PIN_TAG="$(runtime_pin_get '@.geoip.tag' || true)"
-	GEOSITE_PIN_TAG="$(runtime_pin_get '@.geosite.tag' || true)"
-	GEOIP_PIN_SHA256="$(runtime_pin_get '@.geoip.sha256' || true)"
-	GEOSITE_PIN_SHA256="$(runtime_pin_get '@.geosite.sha256' || true)"
-	valid_sha256 "$GEOIP_PIN_SHA256" || GEOIP_PIN_SHA256=""
-	valid_sha256 "$GEOSITE_PIN_SHA256" || GEOSITE_PIN_SHA256=""
-	[ -z "$GEOIP_PIN_TAG" ] || DEFAULT_GEOIP_URL="https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$GEOIP_PIN_TAG/geoip.dat"
-	[ -z "$GEOSITE_PIN_TAG" ] || DEFAULT_GEOSITE_URL="https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/$GEOSITE_PIN_TAG/geosite.dat"
+	# The default URLs are resolved from the release metadata, so the digest
+	# for them is filled in by geo_resolve_latest().
 	GEOIP_SHA256="$(uci_get geoip_sha256 '')"
 	GEOSITE_SHA256="$(uci_get geosite_sha256 '')"
-	if [ -z "$GEOIP_URL" ] || [ "$GEOIP_URL" = "$DEFAULT_GEOIP_URL" ]; then
-		GEOIP_SHA256="$GEOIP_PIN_SHA256"
-	fi
-	if [ -z "$GEOSITE_URL" ] || [ "$GEOSITE_URL" = "$DEFAULT_GEOSITE_URL" ]; then
-		GEOSITE_SHA256="$GEOSITE_PIN_SHA256"
-	fi
+	# Remember whether the operator pinned a custom URL: only then does the
+	# UCI digest apply. For the default (latest) URLs the digest comes from
+	# the release metadata.
+	GEOIP_CUSTOM_URL=0
+	GEOSITE_CUSTOM_URL=0
+	[ -z "$GEOIP_URL" ] || GEOIP_CUSTOM_URL=1
+	[ -z "$GEOSITE_URL" ] || GEOSITE_CUSTOM_URL=1
 	# [API credentials] init.d injects these into the procd service. rpcd is a
 	# separate daemon, so its children (oxidns check, core install) need the
 	# same values. Precedence: root-only credential file, then already-exported
@@ -3648,684 +3626,6 @@ emit_core_remove() {
 	run_with_core_lock emit_core_remove_locked
 }
 
-# ---------------------------------------------------------------------------
-# Rule subscriptions
-#
-# The two files below are read by file-backed providers during plugin
-# initialisation. The three standalone ad domain lists (anti-ad / AdRules /
-# neoDevHost) were removed: the geosite category-ads-all dat already merges
-# those sources, so loading them again only cost memory and trie lookups.
-# domain_set/adguard_rule abort the whole process when a file is missing or
-# contains an unparsable line, so every update is staged and validated before
-# it replaces the live directory, and the previous set is kept as rollback.
-# ---------------------------------------------------------------------------
-
-rules_files() {
-	printf '%s\n' \
-		adguard-hostlist.txt \
-		cn-domains.txt
-}
-
-rules_min_lines() {
-	case "$1" in
-		adguard-hostlist.txt) printf '50000' ;;
-		cn-domains.txt) printf '50000' ;;
-		*) printf '1000' ;;
-	esac
-}
-
-rules_line_count() {
-	if [ -f "$1" ]; then
-		wc -l < "$1" 2>/dev/null | awk '{ print $1 + 0 }'
-	else
-		printf '0'
-	fi
-}
-
-rules_version_of() {
-	sed -n '1p' "$1" 2>/dev/null || true
-}
-
-rules_stage_check() {
-	RULES_STAGE="$1"
-	for FILE_NAME in $(rules_files); do
-		if [ ! -s "$RULES_STAGE/$FILE_NAME" ]; then
-			core_progress_log "error" "staged rule file missing: $FILE_NAME"
-			return 1
-		fi
-		FILE_LINES="$(rules_line_count "$RULES_STAGE/$FILE_NAME")"
-		FILE_MIN="$(rules_min_lines "$FILE_NAME")"
-		if [ "$FILE_LINES" -lt "$FILE_MIN" ]; then
-			core_progress_log "error" "staged $FILE_NAME has only $FILE_LINES lines (minimum $FILE_MIN)"
-			return 1
-		fi
-	done
-	return 0
-}
-
-# Validate the staged files with the real OxiDNS binary, without touching the
-# live directory: a copy of config.yaml has its rules path rewritten to point
-# at the staging directory.
-rules_validate_stage() {
-	RULES_STAGE="$1"
-	if [ ! -x "$OXIDNS_BIN" ]; then
-		core_progress_log "warn" "core binary not found ($OXIDNS_BIN), skipping pre-flight check"
-		return 0
-	fi
-	if [ ! -r "$CONFIG_PATH" ]; then
-		core_progress_log "warn" "config not readable ($CONFIG_PATH), skipping pre-flight check"
-		return 0
-	fi
-	if ! grep -qF "$RULES_DIR/" "$CONFIG_PATH" 2>/dev/null; then
-		core_progress_log "warn" "config does not reference $RULES_DIR, pre-flight check is not meaningful"
-	fi
-	require_commands mktemp || return 1
-	STAGE_CONFIG="$(mktemp "$TMP_ROOT/oxidns-rules-config.XXXXXX")" || return 1
-	sed "s|$RULES_DIR/|$RULES_STAGE/|g" "$CONFIG_PATH" > "$STAGE_CONFIG" || {
-		rm -f "$STAGE_CONFIG"
-		return 1
-	}
-	core_progress_command "$OXIDNS_BIN check (staged rules)"
-	STAGE_RC=0
-	STAGE_OUTPUT="$("$OXIDNS_BIN" check -c "$STAGE_CONFIG" -d "$WORKING_DIR" 2>&1)" || STAGE_RC=$?
-	rm -f "$STAGE_CONFIG"
-	if [ "$STAGE_RC" -ne 0 ]; then
-		RULES_VALIDATE_ERROR="$(printf '%.500s' "${STAGE_OUTPUT:-oxidns check failed}")"
-		core_progress_log "error" "oxidns check rejected the staged rules: $RULES_VALIDATE_ERROR"
-		return 1
-	fi
-	core_progress_log "success" "staged rules accepted by oxidns check"
-	return 0
-}
-
-rules_space_check() {
-	RULES_STAGE="$1"
-	NEED_KB="$(du -sk "$RULES_STAGE" 2>/dev/null | awk '{ print $1 + 0 }')"
-	FREE_KB="$(df -k "$RULES_DIR" 2>/dev/null | awk 'NR == 2 { print $4 + 0 }')"
-	if [ -z "$FREE_KB" ] || [ "$FREE_KB" -eq 0 ]; then
-		return 0
-	fi
-	if [ "$FREE_KB" -lt "$NEED_KB" ]; then
-		core_progress_log "error" "not enough free space: need ${NEED_KB}KiB, have ${FREE_KB}KiB"
-		RULES_SPACE_ERROR="need ${NEED_KB}KiB, have ${FREE_KB}KiB"
-		return 1
-	fi
-	core_progress_log "info" "free space ok: need ${NEED_KB}KiB, have ${FREE_KB}KiB"
-	return 0
-}
-
-# Sets RULES_TAG (empty when nothing matches) and RULES_TAG_LIST (what was
-# actually seen, for diagnostics). Deliberately prints nothing and is called
-# without a command substitution: a subshell would discard both variables and
-# leave the error detail reading "tags=none" no matter what the API returned.
-rules_latest_tag() {
-	LIST_FILE="$1"
-	RULES_TAG=""
-	RULES_TAGS=""
-
-	if command -v jsonfilter >/dev/null 2>&1; then
-		# Root-level array iteration. "@.[*]" (dot before the bracket) is a
-		# parse error in jsonfilter: non-zero exit, no output, indistinguishable
-		# from an empty result.
-		RULES_TAGS="$(jsonfilter -i "$LIST_FILE" -e '@[*].tag_name' 2>/dev/null || true)"
-	fi
-	if [ -z "$RULES_TAGS" ]; then
-		# Text fallback needing only tr/sed: the listing is a single line, so
-		# split it on commas (one object per line) and read each tag_name. A
-		# tag_name inside a release body is JSON-escaped (\"tag_name\"), so it
-		# never matches this pattern.
-		RULES_TAGS="$(tr ',' '\n' < "$LIST_FILE" 2>/dev/null \
-			| sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)"
-	fi
-	if [ -z "$RULES_TAGS" ]; then
-		RULES_RESOLVE_ERROR="release listing has no tag_name field"
-		core_progress_log "error" "$RULES_RESOLVE_ERROR"
-		return 1
-	fi
-	RULES_TAG_LIST="$(printf '%s' "$RULES_TAGS" | tr '\n' ' ' | cut -c1-200)"
-	core_progress_log "info" "release tags seen: $RULES_TAG_LIST"
-
-	# Accept only <prefix><digits/dots> and take the numerically highest one.
-	RULES_TAG="$(printf '%s\n' "$RULES_TAGS" \
-		| sed -n "s/^\(${RULES_TAG_PREFIX}[0-9][0-9.]*\)$/\1/p" \
-		| version_sort | tail -n 1)"
-	return 0
-}
-
-# Resolve the newest rules release (tag rules-vYYYY.MM.DD) in RULES_REPOSITORY
-# and its asset digest. Returns 2 when the repository has no rules release yet.
-rules_resolve_release() {
-	WORK_DIR="$1"
-	RULES_TAG=""
-	RULES_VERSION=""
-	RULES_ASSET=""
-	RULES_URL=""
-	RULES_SHA256=""
-	RULES_SIZE=""
-
-	# Always resolve the newest published release. Rules are data, not an
-	# executable: see the note at the top of the rules block for why the
-	# firmware pin must not apply here. Trust comes from the release asset's
-	# own digest, which is verified before anything is unpacked or swapped in.
-	RELEASES_FILE="$WORK_DIR/releases.json"
-	if ! download_file "$GITHUB_API_BASE/repos/$RULES_REPOSITORY/releases?per_page=100" "$RELEASES_FILE"; then
-		RULES_RESOLVE_ERROR="cannot list releases: ${DOWNLOAD_ERROR:-unknown}"
-		core_progress_log "error" "$RULES_RESOLVE_ERROR"
-		return 1
-	fi
-	TAG_RC=0
-	rules_latest_tag "$RELEASES_FILE" || TAG_RC=$?
-	if [ "$TAG_RC" -ne 0 ]; then
-		return 1
-	fi
-	if [ -z "$RULES_TAG" ]; then
-		core_progress_log "warn" "no $RULES_TAG_PREFIX* release in $RULES_REPOSITORY (tags: ${RULES_TAG_LIST:-none})"
-		return 2
-	fi
-	syslog_service_event "rules release resolved to newest published: $RULES_TAG"
-	RULES_VERSION="${RULES_TAG#"$RULES_TAG_PREFIX"}"
-	core_progress_log "info" "resolved rules release: $RULES_TAG"
-
-	RELEASE_FILE="$WORK_DIR/release.json"
-	if ! download_file "$GITHUB_API_BASE/repos/$RULES_REPOSITORY/releases/tags/$RULES_TAG" "$RELEASE_FILE"; then
-		RULES_RESOLVE_ERROR="cannot fetch metadata for $RULES_TAG: ${DOWNLOAD_ERROR:-unknown}"
-		core_progress_log "error" "$RULES_RESOLVE_ERROR"
-		return 1
-	fi
-	RULES_ASSET="${RULES_ASSET_PREFIX}${RULES_VERSION}.tar.gz"
-	SELECT_RC=0
-	select_release_asset "$RELEASE_FILE" "$RULES_ASSET" || SELECT_RC=$?
-	if [ "$SELECT_RC" -ne 0 ]; then
-		RULES_RESOLVE_ERROR="release $RULES_TAG has no asset $RULES_ASSET"
-		core_progress_log "error" "$RULES_RESOLVE_ERROR"
-		return 1
-	fi
-	RULES_URL="$SELECT_URL"
-	RULES_SHA256="$SELECT_SHA256"
-	RULES_SIZE="$SELECT_SIZE"
-	return 0
-}
-
-emit_rules_status() {
-	printf '{"ok":true,"rules_dir":'
-	json_string "$RULES_DIR"
-	printf ',"baseline_dir":'
-	json_string "$RULES_BASELINE_DIR"
-	printf ',"baseline_version":'
-	json_string "$(rules_version_of "$RULES_BASELINE_DIR/VERSION")"
-	printf ',"installed_version":'
-	json_string "$(rules_version_of "$RULES_DIR/$RULES_VERSION_FILE")"
-	printf ',"repository":'
-	json_string "$RULES_REPOSITORY"
-	if service_running; then
-		printf ',"service_running":true'
-	else
-		printf ',"service_running":false'
-	fi
-	printf ',"files":['
-	RULES_FIRST=1
-	for FILE_NAME in $(rules_files); do
-		if [ "$RULES_FIRST" = "1" ]; then
-			RULES_FIRST=0
-		else
-			printf ','
-		fi
-		printf '{"name":'
-		json_string "$FILE_NAME"
-		printf ',"bytes":'
-		json_string "$(file_size_bytes "$RULES_DIR/$FILE_NAME")"
-		printf ',"lines":'
-		json_string "$(rules_line_count "$RULES_DIR/$FILE_NAME")"
-		if [ -s "$RULES_DIR/$FILE_NAME" ]; then
-			printf ',"present":true'
-		else
-			printf ',"present":false'
-		fi
-		if [ -s "$RULES_DIR/$FILE_NAME" ] && cmp -s "$RULES_DIR/$FILE_NAME" "$RULES_BASELINE_DIR/$FILE_NAME" 2>/dev/null; then
-			printf ',"matches_baseline":true'
-		else
-			printf ',"matches_baseline":false'
-		fi
-		printf '}'
-	done
-	printf ']}\n'
-}
-
-# P2: cache rule-check results. The signature is the mtime+size of the local
-# installed rule files, so changing rules invalidates the cache immediately.
-RULES_CHECK_CACHE="$CORE_PROGRESS_DIR/rules-check.cache"
-rules_state_signature() {
-	printf 'version=%s:%s\n' \
-		"$(stat_mtime "$RULES_DIR/$RULES_VERSION_FILE" 2>/dev/null || printf '')" \
-		"$(file_size_bytes "$RULES_DIR/$RULES_VERSION_FILE" 2>/dev/null || printf '0')"
-	for FILE_NAME in $(rules_files); do
-		printf '%s=%s:%s\n' "$FILE_NAME" \
-			"$(stat_mtime "$RULES_DIR/$FILE_NAME" 2>/dev/null || printf '')" \
-			"$(file_size_bytes "$RULES_DIR/$FILE_NAME" 2>/dev/null || printf '0')"
-	done
-}
-
-rules_check_cache_emit() {
-	CACHE_SIGNATURE="$1"
-	[ -f "$RULES_CHECK_CACHE" ] && [ ! -L "$RULES_CHECK_CACHE" ] || return 1
-	CACHE_AGE="$(($(date +%s) - $(stat_mtime "$RULES_CHECK_CACHE" 2>/dev/null || printf '0')))"
-	[ "$CACHE_AGE" -ge 0 ] && [ "$CACHE_AGE" -lt "$BUILD_INFO_CACHE_TTL" ] || return 1
-	[ "$(sed -n '1p' "$RULES_CHECK_CACHE" 2>/dev/null)" = "$CACHE_SIGNATURE" ] || return 1
-	sed -n '2,$p' "$RULES_CHECK_CACHE" 2>/dev/null
-}
-
-rules_check_cache_store() {
-	CACHE_SIGNATURE="$1"
-	CACHE_RESULT="$2"
-	CACHE_TMP="$(mktemp "$CORE_PROGRESS_DIR/rules-check.XXXXXX" 2>/dev/null || true)"
-	[ -n "$CACHE_TMP" ] || return 0
-	{
-		printf '%s\n' "$CACHE_SIGNATURE"
-		cat "$CACHE_RESULT"
-	} > "$CACHE_TMP" 2>/dev/null || { rm -f "$CACHE_TMP"; return 0; }
-	mv -f "$CACHE_TMP" "$RULES_CHECK_CACHE" 2>/dev/null || rm -f "$CACHE_TMP"
-	return 0
-}
-
-emit_rules_check() {
-	load_settings
-	require_download_transport || return 1
-	require_commands mktemp || return 1
-	RULES_SIGNATURE="$(rules_state_signature)"
-	if rules_check_cache_emit "$RULES_SIGNATURE"; then
-		return 0
-	fi
-	# S9: check runs use their own log; installs/updates keep the shared log.
-	PROGRESS_LOG_FILE="$CORE_PROGRESS_DIR/rules-check.log"
-	core_progress_reset "check rule subscription updates"
-
-	CHECK_DIR="$(mktemp -d "$TMP_ROOT/oxidns-rules-check.XXXXXX")" || {
-		json_error "mktemp_unavailable" "cannot create a temporary rules check directory"
-		return 1
-	}
-	RESOLVE_RC=0
-	rules_resolve_release "$CHECK_DIR" || RESOLVE_RC=$?
-	if [ "$RESOLVE_RC" -eq 2 ]; then
-		rm -rf "$CHECK_DIR"
-		json_detailed_error "no_rules_release" "no rules release has been published for this repository yet" "resolve_release" "repository=$RULES_REPOSITORY; tags=${RULES_TAG_LIST:-none}"
-		return 1
-	fi
-	if [ "$RESOLVE_RC" -ne 0 ]; then
-		rm -rf "$CHECK_DIR"
-		json_detailed_error "rules_release_unavailable" "failed to resolve the rules release" "resolve_release" "${RULES_RESOLVE_ERROR:-${DOWNLOAD_ERROR:-unknown error}}"
-		return 1
-	fi
-	if ! valid_sha256 "$RULES_SHA256"; then
-		rm -rf "$CHECK_DIR"
-		json_detailed_error "release_digest_missing" "the rules release asset has no SHA256 digest" "verify_release_digest" "asset=$RULES_ASSET"
-		return 1
-	fi
-
-	CURRENT_VERSION="$(rules_version_of "$RULES_DIR/$RULES_VERSION_FILE")"
-	UPDATE_AVAILABLE=0
-	# Only a strictly newer release counts as an update. The listing can lag
-	# behind a working copy installed from a release that was later removed;
-	# re-installing the older set on every check would be a silent downgrade.
-	if [ -z "$CURRENT_VERSION" ] || [ "$(version_cmp "$RULES_VERSION" "$CURRENT_VERSION")" = "1" ]; then
-		UPDATE_AVAILABLE=1
-	fi
-	for FILE_NAME in $(rules_files); do
-		if [ ! -s "$RULES_DIR/$FILE_NAME" ]; then
-			UPDATE_AVAILABLE=1
-		fi
-	done
-
-	RESULT_FILE="$(mktemp "$TMP_ROOT/oxidns-rules-result.XXXXXX" 2>/dev/null || true)"
-	if [ -z "$RESULT_FILE" ]; then
-		rm -rf "$CHECK_DIR"
-		json_error "mktemp_unavailable" "cannot create a temporary result file"
-		return 1
-	fi
-	{
-		printf '{"ok":true,"repository":'
-		json_string "$RULES_REPOSITORY"
-		printf ',"current_version":'
-		json_string "$CURRENT_VERSION"
-		printf ',"baseline_version":'
-		json_string "$(rules_version_of "$RULES_BASELINE_DIR/VERSION")"
-		printf ',"latest_version":'
-		json_string "$RULES_VERSION"
-		printf ',"asset":'
-		json_string "$RULES_ASSET"
-		printf ',"size":'
-		json_string "$RULES_SIZE"
-		if [ "$UPDATE_AVAILABLE" = "1" ]; then
-			printf ',"update_available":true'
-		else
-			printf ',"update_available":false'
-		fi
-		printf '}\n'
-	} > "$RESULT_FILE"
-	cat "$RESULT_FILE"
-	rules_check_cache_store "$RULES_SIGNATURE" "$RESULT_FILE"
-	rm -f "$RESULT_FILE"
-	rm -rf "$CHECK_DIR"
-}
-
-emit_rules_update() {
-	run_with_core_lock emit_rules_update_locked
-}
-
-emit_rules_update_locked() {
-	load_settings
-	require_download_transport || return 1
-	require_commands mktemp || return 1
-	core_progress_reset "update rule subscriptions"
-
-	WORK_DIR="$(mktemp -d "$TMP_ROOT/oxidns-rules-update.XXXXXX")" || {
-		json_error "mktemp_unavailable" "cannot create a temporary rules work directory"
-		return 1
-	}
-	RESOLVE_RC=0
-	rules_resolve_release "$WORK_DIR" || RESOLVE_RC=$?
-	if [ "$RESOLVE_RC" -eq 2 ]; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "no_rules_release" "no rules release has been published for this repository yet" "resolve_release" "repository=$RULES_REPOSITORY; tags=${RULES_TAG_LIST:-none}"
-		return 1
-	fi
-	if [ "$RESOLVE_RC" -ne 0 ]; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_release_unavailable" "failed to resolve the rules release" "resolve_release" "${RULES_RESOLVE_ERROR:-${DOWNLOAD_ERROR:-unknown error}}"
-		return 1
-	fi
-	if ! valid_sha256 "$RULES_SHA256"; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "release_digest_missing" "the rules release asset has no SHA256 digest" "verify_release_digest" "asset=$RULES_ASSET"
-		return 1
-	fi
-
-	# The channel follows the newest published release, so a working copy can
-	# legitimately be newer than it (release withdrawn, or a device updated
-	# before a rebuild). Refuse to walk backwards.
-	INSTALLED_VERSION="$(rules_version_of "$RULES_DIR/$RULES_VERSION_FILE")"
-	if [ -n "$INSTALLED_VERSION" ] &&
-	   [ "$(version_cmp "$RULES_VERSION" "$INSTALLED_VERSION")" = "-1" ]; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_downgrade_refused" "the newest published rules are older than the installed set; refusing to downgrade" "resolve_release" "installed=$INSTALLED_VERSION latest=$RULES_VERSION"
-		return 1
-	fi
-
-	ARCHIVE="$WORK_DIR/$RULES_ASSET"
-	if ! download_file "$RULES_URL" "$ARCHIVE"; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_download_failed" "failed to download the rules archive" "download_archive" "asset=$RULES_ASSET; ${DOWNLOAD_ERROR:-unknown}"
-		return 1
-	fi
-	ACTUAL_SHA="$(sha256_file "$ARCHIVE" || true)"
-	if [ "$ACTUAL_SHA" != "$RULES_SHA256" ]; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_checksum_failed" "rules archive SHA256 does not match the release digest" "verify_checksum" "expected=$RULES_SHA256 actual=${ACTUAL_SHA:-missing}"
-		return 1
-	fi
-	core_progress_log "success" "checksum verified: $ACTUAL_SHA"
-
-	if ! validate_safe_archive "$ARCHIVE"; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_archive_unsafe" "rules archive contains unsafe paths or links" "validate_archive" "asset=$RULES_ASSET"
-		return 1
-	fi
-
-	mkdir -p "$WORK_DIR/unpack"
-	core_progress_command "tar -xzf $RULES_ASSET"
-	if ! tar -xzf "$ARCHIVE" -C "$WORK_DIR/unpack" >"$WORK_DIR/tar.log" 2>&1; then
-		TAR_DETAIL="$(read_error_detail_file "$WORK_DIR/tar.log" 2>/dev/null || true)"
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_unpack_failed" "failed to unpack the rules archive" "unpack_archive" "${TAR_DETAIL:-tar extraction failed}"
-		return 1
-	fi
-	STAGED="$WORK_DIR/unpack/oxidns-rules-baseline"
-	if [ ! -d "$STAGED" ]; then
-		FOUND_CN="$(find "$WORK_DIR/unpack" -name cn-domains.txt -print 2>/dev/null | head -n 1 || true)"
-		if [ -n "$FOUND_CN" ]; then
-			STAGED="$(dirname "$FOUND_CN")"
-		fi
-	fi
-	if [ ! -d "$STAGED" ]; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_archive_invalid" "rules archive does not contain the expected directory" "unpack_archive" "asset=$RULES_ASSET"
-		return 1
-	fi
-	if ! rules_stage_check "$STAGED"; then
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_content_invalid" "rules archive content failed the sanity checks" "validate_rules" "asset=$RULES_ASSET"
-		return 1
-	fi
-	core_progress_log "success" "all rule files are present and above the minimum line count"
-
-	# Stage inside /etc so the final swap is a same-filesystem rename.
-	STAGE_DIR="$RULES_DIR.stage.$$"
-	rm -rf "$STAGE_DIR" 2>/dev/null || true
-	mkdir -p "$STAGE_DIR" || {
-		rm -rf "$WORK_DIR"
-		json_detailed_error "rules_stage_failed" "cannot create the staging directory" "stage_rules" "$STAGE_DIR"
-		return 1
-	}
-	# Copy the rule files only: the archive also carries MANIFEST/SHA256SUMS/
-	# LICENSES, which have no business in the working copy that OxiDNS reads.
-	COPY_FAILED=""
-	for FILE_NAME in $(rules_files); do
-		if ! cp "$STAGED/$FILE_NAME" "$STAGE_DIR/$FILE_NAME" 2>/dev/null; then
-			COPY_FAILED="$FILE_NAME"
-			break
-		fi
-	done
-	if [ -n "$COPY_FAILED" ]; then
-		rm -rf "$STAGE_DIR" "$WORK_DIR"
-		json_detailed_error "rules_stage_failed" "cannot copy the staged rules into place" "stage_rules" "$COPY_FAILED"
-		return 1
-	fi
-	rm -rf "$WORK_DIR"
-
-	if ! rules_space_check "$STAGE_DIR"; then
-		rm -rf "$STAGE_DIR"
-		json_detailed_error "rules_no_space" "not enough free space on the rules filesystem" "check_space" "${RULES_SPACE_ERROR:-insufficient space}"
-		return 1
-	fi
-	if ! rules_validate_stage "$STAGE_DIR"; then
-		rm -rf "$STAGE_DIR"
-		json_detailed_error "rules_validation_failed" "staged rules were rejected by oxidns check" "validate_rules" "${RULES_VALIDATE_ERROR:-oxidns check failed}"
-		return 1
-	fi
-	printf '%s\n' "$RULES_VERSION" > "$STAGE_DIR/$RULES_VERSION_FILE"
-
-	WAS_RUNNING=0
-	if service_running; then
-		WAS_RUNNING=1
-	fi
-
-	BACKUP_DIR="$RULES_DIR.backup"
-	rm -rf "$BACKUP_DIR" 2>/dev/null || true
-	if [ -d "$RULES_DIR" ]; then
-		mv "$RULES_DIR" "$BACKUP_DIR" || {
-			rm -rf "$STAGE_DIR"
-			json_detailed_error "rules_swap_failed" "cannot move the current rules directory aside" "install_rules" "$RULES_DIR"
-			return 1
-		}
-	fi
-	if ! mv "$STAGE_DIR" "$RULES_DIR"; then
-		if [ -d "$BACKUP_DIR" ]; then
-			mv "$BACKUP_DIR" "$RULES_DIR" 2>/dev/null || true
-		fi
-		rm -rf "$STAGE_DIR"
-		json_detailed_error "rules_swap_failed" "cannot move the staged rules into place" "install_rules" "$RULES_DIR"
-		return 1
-	fi
-	core_progress_log "success" "rules installed: version $RULES_VERSION"
-
-	RESTART_STATUS="not_requested"
-	if [ "$WAS_RUNNING" = "1" ]; then
-		INIT="$(init_script)"
-		if [ -x "$INIT" ]; then
-			core_progress_command "$INIT restart"
-			run_init_action "$INIT" restart >/dev/null 2>&1 || true
-			RUNNING=0
-			for _try in 1 2 3 4 5 6 7 8 9 10; do
-				if service_running; then
-					RUNNING=1
-					break
-				fi
-				sleep 1
-			done
-			if [ "$RUNNING" = "1" ]; then
-				RESTART_STATUS="restarted"
-			else
-				RESTART_STATUS="failed"
-				core_progress_log "error" "service did not come back, rolling back to the previous rules"
-				rm -rf "$RULES_DIR" 2>/dev/null || true
-				if [ -d "$BACKUP_DIR" ]; then
-					mv "$BACKUP_DIR" "$RULES_DIR" 2>/dev/null || true
-				fi
-				run_init_action "$INIT" restart >/dev/null 2>&1 || true
-				json_detailed_error "rules_restart_failed" "the service failed to start with the new rules; the previous set was restored" "restart_service" "version=$RULES_VERSION"
-				return 1
-			fi
-		fi
-	else
-		RESTART_STATUS="service_stopped"
-	fi
-
-	printf '{"ok":true,"version":'
-	json_string "$RULES_VERSION"
-	printf ',"tag":'
-	json_string "$RULES_TAG"
-	printf ',"restart":'
-	json_string "$RESTART_STATUS"
-	printf '}\n'
-}
-
-emit_rules_restore() {
-	run_with_core_lock emit_rules_restore_locked
-}
-
-emit_rules_restore_locked() {
-	load_settings
-	core_progress_reset "restore rules from bundled baseline"
-	if ! require_commands mktemp; then
-		return 1
-	fi
-	if [ -L "$RULES_DIR" ]; then
-		json_detailed_error "rules_dir_symlink" "refusing to restore rules through a symlink" "restore_rules" "dir=$RULES_DIR"
-		return 1
-	fi
-	if [ ! -d "$RULES_BASELINE_DIR" ]; then
-		json_detailed_error "baseline_missing" "the rules baseline is not installed" "restore_rules" "hint: install the oxidns-rules-baseline package"
-		return 1
-	fi
-	if ! mkdir -p "$(dirname "$RULES_DIR")" 2>/dev/null; then
-		json_error "rules_dir_failed" "cannot create the parent of $RULES_DIR"
-		return 1
-	fi
-	STAGE_DIR="$(mktemp -d "$RULES_DIR.restore.XXXXXX" 2>/dev/null || true)"
-	if [ -z "$STAGE_DIR" ]; then
-		json_error "rules_stage_failed" "cannot create the restore staging directory"
-		return 1
-	fi
-
-	# R2: build a complete set in staging first. Files missing from the baseline
-	# are carried over from the live set so restore can never delete the only
-	# good copy.
-	RESTORED=0
-	for FILE_NAME in $(rules_files); do
-		if [ -s "$RULES_BASELINE_DIR/$FILE_NAME" ]; then
-			if ! cp "$RULES_BASELINE_DIR/$FILE_NAME" "$STAGE_DIR/$FILE_NAME" 2>/dev/null; then
-				rm -rf "$STAGE_DIR"
-				json_detailed_error "restore_failed" "failed to stage $FILE_NAME from the baseline" "restore_rules" "$FILE_NAME"
-				return 1
-			fi
-			RESTORED=$((RESTORED + 1))
-		elif [ -s "$RULES_DIR/$FILE_NAME" ]; then
-			if ! cp "$RULES_DIR/$FILE_NAME" "$STAGE_DIR/$FILE_NAME" 2>/dev/null; then
-				rm -rf "$STAGE_DIR"
-				json_detailed_error "restore_failed" "failed to preserve $FILE_NAME" "restore_rules" "$FILE_NAME"
-				return 1
-			fi
-		fi
-	done
-	BASELINE_VERSION="$(rules_version_of "$RULES_BASELINE_DIR/VERSION")"
-	if [ -n "$BASELINE_VERSION" ]; then
-		if ! printf '%s\n' "$BASELINE_VERSION" > "$STAGE_DIR/$RULES_VERSION_FILE"; then
-			rm -rf "$STAGE_DIR"
-			json_error "restore_failed" "cannot write the installed version file"
-			return 1
-		fi
-	fi
-	if ! rules_validate_stage "$STAGE_DIR"; then
-		rm -rf "$STAGE_DIR"
-		json_detailed_error "rules_validation_failed" "the restored rules failed validation" "restore_rules" "${RULES_VALIDATE_ERROR:-oxidns check failed}"
-		return 1
-	fi
-
-	WAS_RUNNING=0
-	if service_running; then
-		WAS_RUNNING=1
-	fi
-	BACKUP_DIR="$RULES_DIR.backup.$(date +%Y%m%d%H%M%S).$$"
-	rm -rf "$BACKUP_DIR" 2>/dev/null || true
-	if [ -d "$RULES_DIR" ]; then
-		if ! mv "$RULES_DIR" "$BACKUP_DIR" 2>/dev/null; then
-			rm -rf "$STAGE_DIR"
-			json_detailed_error "restore_swap_failed" "cannot move the current rules aside" "restore_rules" "$RULES_DIR"
-			return 1
-		fi
-	fi
-	if ! mv "$STAGE_DIR" "$RULES_DIR" 2>/dev/null; then
-		[ -d "$BACKUP_DIR" ] && mv "$BACKUP_DIR" "$RULES_DIR" 2>/dev/null || true
-		rm -rf "$STAGE_DIR"
-		json_detailed_error "restore_swap_failed" "cannot install the restored rules" "restore_rules" "$RULES_DIR"
-		return 1
-	fi
-	core_progress_log "success" "restored $RESTORED file(s) from baseline $BASELINE_VERSION"
-
-	RESTART_STATUS="not_requested"
-	if [ "$WAS_RUNNING" = "1" ]; then
-		INIT="$(init_script)"
-		if [ -x "$INIT" ]; then
-			core_progress_command "$INIT restart"
-			run_init_action "$INIT" restart >/dev/null 2>&1 || true
-			RUNNING=0
-			for _try in 1 2 3 4 5 6 7 8 9 10; do
-				if service_running; then
-					RUNNING=1
-					break
-				fi
-				sleep 1
-			done
-			if [ "$RUNNING" = "1" ]; then
-				RESTART_STATUS="restarted"
-			else
-				RESTART_STATUS="failed"
-				core_progress_log "error" "service did not come back after restore; rolling back"
-				rm -rf "$RULES_DIR" 2>/dev/null || true
-				if [ -d "$BACKUP_DIR" ]; then
-					mv "$BACKUP_DIR" "$RULES_DIR" 2>/dev/null || true
-				fi
-				run_init_action "$INIT" restart >/dev/null 2>&1 || true
-				json_detailed_error "rules_restart_failed" "the service failed with the restored rules; the previous set was restored" "restart_service" "version=$BASELINE_VERSION"
-				return 1
-			fi
-		fi
-	else
-		RESTART_STATUS="service_stopped"
-	fi
-
-	# Keep a small, timestamped rollback history instead of one fixed .backup.
-	for OLD_BACKUP in $(ls -1d "$RULES_DIR".backup.* 2>/dev/null | sort -r | awk 'NR > 3'); do
-		rm -rf "$OLD_BACKUP" 2>/dev/null || true
-	done
-
-	printf '{"ok":true,"restored":%s,"version":' "$RESTORED"
-	json_string "$BASELINE_VERSION"
-	printf ',"restart":'
-	json_string "$RESTART_STATUS"
-	printf ',"backup":'
-	json_string "$BACKUP_DIR"
-	printf '}\n'
-}
 
 # Port the OxiDNS core actually listens on, read from its own config. The
 # prewarm target must match it; the old fixed default (5333) did not match the
@@ -4922,6 +4222,95 @@ emit_hijack_save() {
 
 # ===== Geo data (geoip.dat / geosite.dat download + atomic replace) =====
 
+# G2: resolve the newest published release of the geo repository and the
+# download URLs plus digests of its geoip.dat / geosite.dat assets.
+#
+# The geo data is a data channel, exactly like the rule subscriptions were:
+# a firmware-pinned tag can never deliver the daily update. The trust anchor
+# is the release asset's own digest, taken from the GitHub release metadata
+# and verified against the downloaded bytes before anything is installed. A
+# release without a usable digest fails closed and the previous files stay.
+#
+# Sets: GEO_LATEST_TAG, GEO_LATEST_IP_URL, GEO_LATEST_IP_SHA256,
+#        GEO_LATEST_SITE_URL, GEO_LATEST_SITE_SHA256.
+# Returns 0 on success, 1 on failure (message in GEO_RESOLVE_ERROR).
+geo_resolve_latest() {
+	WORK_DIR="$1"
+	GEO_LATEST_TAG=""
+	GEO_LATEST_IP_URL=""
+	GEO_LATEST_IP_SHA256=""
+	GEO_LATEST_SITE_URL=""
+	GEO_LATEST_SITE_SHA256=""
+	GEO_RESOLVE_ERROR=""
+
+	RELEASES_FILE="$WORK_DIR/geo-releases.json"
+	if ! download_file "$GITHUB_API_BASE/repos/$GEO_REPOSITORY/releases?per_page=100" "$RELEASES_FILE"; then
+		GEO_RESOLVE_ERROR="cannot list releases: ${DOWNLOAD_ERROR:-unknown}"
+		core_progress_log "error" "$GEO_RESOLVE_ERROR"
+		return 1
+	fi
+
+	# The newest tag is the highest 12-digit one; the repository publishes
+	# exactly one release per UTC day with that name.
+	GEO_TAG_LIST="$(jsonfilter -i "$RELEASES_FILE" -e '@[*].tag_name' 2>/dev/null || true)"
+	if [ -z "$GEO_TAG_LIST" ]; then
+		GEO_TAG_LIST="$(tr ',' '\n' < "$RELEASES_FILE" 2>/dev/null \
+			| sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)"
+	fi
+	if [ -z "$GEO_TAG_LIST" ]; then
+		GEO_RESOLVE_ERROR="release listing has no tag_name field"
+		core_progress_log "error" "$GEO_RESOLVE_ERROR"
+		return 1
+	fi
+	GEO_LATEST_TAG="$(printf '%s\n' "$GEO_TAG_LIST" \
+		| sed -n 's/^\([0-9]\{12\}\)$/\1/p' \
+		| version_sort | tail -n 1)"
+	if [ -z "$GEO_LATEST_TAG" ]; then
+		GEO_RESOLVE_ERROR="no release tag matching a 12-digit timestamp"
+		core_progress_log "error" "$GEO_RESOLVE_ERROR"
+		return 1
+	fi
+	core_progress_log "info" "geo release resolved to newest published: $GEO_LATEST_TAG"
+
+	RELEASE_FILE="$WORK_DIR/geo-release.json"
+	if ! download_file "$GITHUB_API_BASE/repos/$GEO_REPOSITORY/releases/tags/$GEO_LATEST_TAG" "$RELEASE_FILE"; then
+		GEO_RESOLVE_ERROR="cannot fetch metadata for $GEO_LATEST_TAG: ${DOWNLOAD_ERROR:-unknown}"
+		core_progress_log "error" "$GEO_RESOLVE_ERROR"
+		return 1
+	fi
+
+	SELECT_RC=0
+	select_release_asset "$RELEASE_FILE" "geoip.dat" || SELECT_RC=$?
+	if [ "$SELECT_RC" -ne 0 ]; then
+		GEO_RESOLVE_ERROR="release $GEO_LATEST_TAG has no geoip.dat asset"
+		core_progress_log "error" "$GEO_RESOLVE_ERROR"
+		return 1
+	fi
+	GEO_LATEST_IP_URL="$SELECT_URL"
+	GEO_LATEST_IP_SHA256="$(printf '%s' "$SELECT_SHA256" | sed -n 's/^sha256://p')"
+	valid_sha256 "$GEO_LATEST_IP_SHA256" || GEO_LATEST_IP_SHA256=""
+
+	SELECT_RC=0
+	select_release_asset "$RELEASE_FILE" "geosite.dat" || SELECT_RC=$?
+	if [ "$SELECT_RC" -ne 0 ]; then
+		GEO_RESOLVE_ERROR="release $GEO_LATEST_TAG has no geosite.dat asset"
+		core_progress_log "error" "$GEO_RESOLVE_ERROR"
+		return 1
+	fi
+	GEO_LATEST_SITE_URL="$SELECT_URL"
+	GEO_LATEST_SITE_SHA256="$(printf '%s' "$SELECT_SHA256" | sed -n 's/^sha256://p')"
+	valid_sha256 "$GEO_LATEST_SITE_SHA256" || GEO_LATEST_SITE_SHA256=""
+
+	# A digest is not optional: without it the download could not be
+	# verified, and the previous bytes must stay in place.
+	if [ -z "$GEO_LATEST_IP_SHA256" ] || [ -z "$GEO_LATEST_SITE_SHA256" ]; then
+		GEO_RESOLVE_ERROR="release $GEO_LATEST_TAG does not publish a SHA-256 digest for its geo assets"
+		core_progress_log "error" "$GEO_RESOLVE_ERROR"
+		return 1
+	fi
+	return 0
+}
+
 # R3/R4: the running file is only trusted when its pid is alive. A stale pid
 # also allows the matching geo lock to be reclaimed by acquire_dir_lock().
 geo_running() {
@@ -5136,6 +4525,9 @@ emit_geo_get() {
 	printf ',"geo_dir_default":'; json_string "$DEFAULT_GEO_DIR"
 	printf ',"geoip_sha256":'; json_string "$GEOIP_SHA256"
 	printf ',"geosite_sha256":'; json_string "$GEOSITE_SHA256"
+	# The defaults are no longer a pinned tag: the update follows the newest
+	# published release, so the URL is resolved at download time.
+	printf ',"geo_follows_latest":'; if [ "$GEOIP_CUSTOM_URL" -eq 0 ] && [ "$GEOSITE_CUSTOM_URL" -eq 0 ]; then json_bool 1; else json_bool 0; fi
 	printf ',"geoip_url_custom":'; if [ -n "$GEOIP_URL" ]; then json_bool 1; else json_bool 0; fi
 	printf ',"geosite_url_custom":'; if [ -n "$GEOSITE_URL" ]; then json_bool 1; else json_bool 0; fi
 	printf ',"geo_dir_custom":'; if [ -n "$GEO_DIR" ]; then json_bool 1; else json_bool 0; fi
@@ -5196,8 +4588,10 @@ emit_geo_save() {
 		json_error "invalid_geo_settings" "configured geo url or directory is invalid"
 		return 1
 	fi
-	# G1: the default URL is covered by the firmware pin; a custom URL must
-	# carry its own digest or the settings change is rejected up front.
+	# G2: the default URLs follow the newest published release and take
+	# their digest from the release metadata, so no digest is required here.
+	# A custom URL must carry its own digest or the settings change is
+	# rejected up front.
 	if [ "$IP_IN" != "$DEFAULT_GEOIP_URL" ] && ! valid_sha256 "$IP_SHA_IN"; then
 		json_error "invalid_geo_settings" "custom GeoIP URL requires a 64-hex SHA-256 pin"
 		return 1
@@ -5487,26 +4881,38 @@ emit_geo_download() {
 	EFF_IP="${GEOIP_URL:-$DEFAULT_GEOIP_URL}"
 	EFF_SITE="${GEOSITE_URL:-$DEFAULT_GEOSITE_URL}"
 	EFF_DIR="${GEO_DIR:-$DEFAULT_GEO_DIR}"
+	# G2: with the default URLs, resolve the newest published release and
+	# take both the download URLs and the expected digests from its metadata.
+	# A custom URL keeps using the operator-supplied UCI digest.
+	if [ "$GEOIP_CUSTOM_URL" -eq 0 ] && [ "$GEOSITE_CUSTOM_URL" -eq 0 ]; then
+		RESOLVE_WORK="$TMP_ROOT/oxidns-geo-resolve.$$"
+		mkdir -p "$RESOLVE_WORK" 2>/dev/null || {
+			json_error "geo_resolve_failed" "cannot create a temporary directory"
+			return 1
+		}
+		if ! geo_resolve_latest "$RESOLVE_WORK"; then
+			rm -rf "$RESOLVE_WORK" 2>/dev/null || true
+			json_error "geo_resolve_failed" "${GEO_RESOLVE_ERROR:-cannot resolve the newest geo release}"
+			return 1
+		fi
+		rm -rf "$RESOLVE_WORK" 2>/dev/null || true
+		EFF_IP="$GEO_LATEST_IP_URL"
+		EFF_SITE="$GEO_LATEST_SITE_URL"
+		GEOIP_SHA256="$GEO_LATEST_IP_SHA256"
+		GEOSITE_SHA256="$GEO_LATEST_SITE_SHA256"
+	fi
 	if ! valid_geo_url "$EFF_IP" || ! valid_geo_url "$EFF_SITE" || ! valid_geo_dir "$EFF_DIR"; then
 		json_error "invalid_geo_settings" "configured geo url or directory is invalid"
 		return 1
 	fi
-	if [ -n "$GEOIP_SHA256" ] && ! valid_sha256 "$GEOIP_SHA256"; then
-		json_error "invalid_geo_settings" "geoip_sha256 must be 64 hex digits"
+	# The digest is mandatory in every case: the default URLs get it from the
+	# release metadata, a custom URL from UCI.
+	if ! valid_sha256 "$GEOIP_SHA256"; then
+		json_error "invalid_geo_settings" "geoip data requires a 64-hex SHA-256 digest"
 		return 1
 	fi
-	if [ -n "$GEOSITE_SHA256" ] && ! valid_sha256 "$GEOSITE_SHA256"; then
-		json_error "invalid_geo_settings" "geosite_sha256 must be 64 hex digits"
-		return 1
-	fi
-	# G1: the default URL is covered by the firmware pin, but a custom URL
-	# must carry its own digest. Saving an unpinned custom URL is rejected.
-	if [ "$EFF_IP" != "$DEFAULT_GEOIP_URL" ] && ! valid_sha256 "$GEOIP_SHA256"; then
-		json_error "invalid_geo_settings" "custom GeoIP URL requires a 64-hex SHA-256 pin"
-		return 1
-	fi
-	if [ "$EFF_SITE" != "$DEFAULT_GEOSITE_URL" ] && ! valid_sha256 "$GEOSITE_SHA256"; then
-		json_error "invalid_geo_settings" "custom GeoSite URL requires a 64-hex SHA-256 pin"
+	if ! valid_sha256 "$GEOSITE_SHA256"; then
+		json_error "invalid_geo_settings" "geosite data requires a 64-hex SHA-256 digest"
 		return 1
 	fi
 	RESTART="$(input_bool restart "$INPUT")"
@@ -6674,11 +6080,7 @@ case "${1:-}" in
 		printf '"core_upload_install":{"path":"string"},'
 		printf '"core_progress":{},'
 		printf '"core_remove":{"remove_config":"boolean","remove_workdir":"boolean"},'
-		printf '"rules_status":{},'
-		printf '"rules_check":{},'
-		printf '"rules_update":{},'
-			printf '"rules_restore":{},'
-			printf '"prewarm_read":{},'
+		printf '"prewarm_read":{},'
 			printf '"prewarm_save":{"enabled":"boolean","protocol":"string","server":"string","port":"number","interval":"number","content":"string"},'
 			printf '"prewarm_run":{},'
 			printf '"service_start":{},'
@@ -6735,18 +6137,6 @@ case "${1:-}" in
 				;;
 			core_remove)
 				emit_core_remove
-				;;
-			rules_status)
-				emit_rules_status
-				;;
-			rules_check)
-				emit_rules_check
-				;;
-			rules_update)
-				emit_rules_update
-				;;
-			rules_restore)
-				emit_rules_restore
 				;;
 			prewarm_read)
 				emit_prewarm_read

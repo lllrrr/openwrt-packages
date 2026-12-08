@@ -109,9 +109,6 @@ msgstr "自动模式先用 UDP；仅当整轮 UDP 都没有应答时才用 TCP �
 msgid "Available"
 msgstr "可用"
 
-msgid "Baseline version"
-msgstr "内置基线版本"
-
 msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
 msgstr "Basic Auth 凭据保存在仅 root 可读的文件中，并在运行时注入 OxiDNS，不会写入 UCI。"
 
@@ -127,16 +124,10 @@ msgstr "构建信息"
 msgid "Bundle"
 msgstr "Bundle"
 
-msgid "Bundled"
-msgstr "内置"
-
 msgid "Cancel"
 msgstr "取消"
 
 msgid "Check Update"
-msgstr "检查更新"
-
-msgid "Check for updates"
 msgstr "检查更新"
 
 msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
@@ -277,15 +268,6 @@ msgstr "无法刷新日志，正在重试..."
 msgid "Could not refresh logs. Use Refresh to try again."
 msgstr "无法刷新日志，请点击“刷新”重试。"
 
-msgid "Could not refresh rule status."
-msgstr "无法刷新规则状态。"
-
-msgid "Could not refresh rule status. Retrying..."
-msgstr "无法刷新规则状态，正在重试..."
-
-msgid "Could not refresh rule status. Use Refresh to try again."
-msgstr "无法刷新规则状态，请点击“刷新”重试。"
-
 msgid "Credential file removed."
 msgstr "凭据文件已删除。"
 
@@ -352,14 +334,8 @@ msgstr "丢弃本地修改？"
 msgid "Domain"
 msgstr "域名"
 
-msgid "Domain lists used for China/ad split and ad blocking. The working copy is seeded from the bundled baseline at boot and can be updated from a published release."
-msgstr "用于国内外分流与广告拦截的域名列表。工作副本在启动时由内置基线补齐，也可以通过已发布的版本更新。"
-
 msgid "Download / Update"
 msgstr "下载 / 更新"
-
-msgid "Download and install the latest rule subscription now?"
-msgstr "立即下载并安装最新的规则订阅？"
 
 msgid "Download and update the geoip.dat / geosite.dat used by OxiDNS. Defaults fetch the self-maintained NetForgeCN rules (Loyalsoldier full set plus extra ad tags); URLs and the storage directory can be customized and restored to defaults."
 msgstr "下载并更新 OxiDNS 使用的 geoip.dat / geosite.dat。默认使用自建的 NetForgeCN 规则（Loyalsoldier 全集加额外广告标签）；下载地址和存储目录可自定义并可恢复默认。"
@@ -427,14 +403,8 @@ msgstr "应用 DNS 劫持失败"
 msgid "Failed to download the OxiDNS core archive."
 msgstr "下载 OxiDNS 内核压缩包失败。"
 
-msgid "Failed to download the rules archive."
-msgstr "下载规则压缩包失败。"
-
 msgid "Failed to install the OxiDNS core."
 msgstr "安装 OxiDNS 内核失败。"
-
-msgid "Failed to install the downloaded rules."
-msgstr "安装下载的规则失败。"
 
 msgid "Failed to install the uploaded core file."
 msgstr "安装上传的内核文件失败。"
@@ -453,9 +423,6 @@ msgstr "删除凭据文件失败。"
 
 msgid "Failed to restore defaults"
 msgstr "恢复默认失败"
-
-msgid "Failed to restore the bundled rules."
-msgstr "恢复内置规则失败。"
 
 msgid "Failed to restore the default geo settings."
 msgstr "恢复 Geo 默认设置失败。"
@@ -492,9 +459,6 @@ msgstr "写入防火墙重定向规则失败。"
 
 msgid "Fallback"
 msgstr "回退"
-
-msgid "File"
-msgstr "文件"
 
 msgid "Fingerprint"
 msgstr "指纹"
@@ -568,9 +532,6 @@ msgstr "已安装"
 msgid "Installed files"
 msgstr "已安装文件"
 
-msgid "Installed version"
-msgstr "已安装版本"
-
 msgid "Installing OxiDNS core..."
 msgstr "正在安装 OxiDNS 内核..."
 
@@ -601,14 +562,8 @@ msgstr "留空则探测 config.yaml 中的全部上游。"
 msgid "Legacy UCI value"
 msgstr "旧版 UCI 值"
 
-msgid "Lines"
-msgstr "行数"
-
 msgid "Live log"
 msgstr "实时日志"
-
-msgid "Local copy"
-msgstr "本地副本"
 
 msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
 msgstr "回环地址或本机的私有地址。除非监听口绑定到了特定地址，否则保持“跟随配置”。"
@@ -634,9 +589,6 @@ msgstr "迁移 UCI 密码"
 msgid "Migrated to the credential file."
 msgstr "已迁移到凭据文件。"
 
-msgid "Missing"
-msgstr "缺失"
-
 msgid "Modified"
 msgstr "修改时间"
 
@@ -657,9 +609,6 @@ msgstr "未配置凭据"
 
 msgid "No legacy UCI password was found."
 msgstr "未找到旧版 UCI 密码。"
-
-msgid "No rule update available."
-msgstr "没有可用的规则更新。"
 
 msgid "No target port available (source: %s)."
 msgstr "没有可用的目标端口（来源：%s）。"
@@ -729,9 +678,6 @@ msgstr "OxiDNS 内核更新"
 
 msgid "OxiDNS Diagnostics"
 msgstr "OxiDNS 诊断"
-
-msgid "OxiDNS Rule Progress"
-msgstr "OxiDNS 规则进度"
 
 msgid "OxiDNS Settings"
 msgstr "OxiDNS 设置"
@@ -865,9 +811,6 @@ msgstr "将局域网 53 端口的 DNS 请求（TCP 和 UDP、IPv4 和 IPv6）重
 msgid "Refresh"
 msgstr "刷新"
 
-msgid "Release asset"
-msgstr "发布资源"
-
 msgid "Reload"
 msgstr "重载"
 
@@ -931,9 +874,6 @@ msgstr "下载完成后重启 OxiDNS"
 msgid "Restart service"
 msgstr "重启服务"
 
-msgid "Restore baseline"
-msgstr "恢复内置基线"
-
 msgid "Restore defaults"
 msgstr "恢复默认"
 
@@ -943,9 +883,6 @@ msgstr "恢复默认的 GeoIP / GeoSite 下载地址与存储目录？"
 msgid "Restoring defaults..."
 msgstr "正在恢复默认..."
 
-msgid "Restoring rules from the bundled baseline..."
-msgstr "正在从内置基线恢复规则..."
-
 msgid "Resume"
 msgstr "继续"
 
@@ -954,24 +891,6 @@ msgstr "显示/隐藏密码"
 
 msgid "Root-only file"
 msgstr "仅 root 可读文件"
-
-msgid "Rule Subscriptions"
-msgstr "规则订阅"
-
-msgid "Rule files"
-msgstr "规则文件"
-
-msgid "Rule operation completed."
-msgstr "规则操作完成。"
-
-msgid "Rule operation failed"
-msgstr "规则操作失败"
-
-msgid "Rule update available."
-msgstr "有可用的规则更新。"
-
-msgid "Rules"
-msgstr "规则"
 
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
 msgstr "规则已写入，但防火墙重载失败。规则会在下次重载防火墙或重启后生效。"
@@ -1288,9 +1207,6 @@ msgstr "工作目录无效。"
 msgid "They are shown once. Copy them before closing this dialog."
 msgstr "仅显示一次。关闭窗口前请复制。"
 
-msgid "This overwrites every rule file in the working copy with the bundled baseline."
-msgstr "此操作会用内置基线覆盖工作副本中的全部规则文件。"
-
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr "该端口与 OxiDNS 监听口（%s）不一致。查询到这里不会被应答，预热无效。"
 
@@ -1330,23 +1246,11 @@ msgstr "不稳定"
 msgid "Unsupported"
 msgstr "不支持"
 
-msgid "Update now"
-msgstr "立即更新"
-
-msgid "Update rules now"
-msgstr "立即更新规则"
-
 msgid "Update to %s"
 msgstr "更新到 %s"
 
-msgid "Updates are downloaded from the repository release, verified with SHA256 and validated with oxidns check before they replace the working copy. Restoring the baseline works offline."
-msgstr "更新从仓库的发布版本下载，经 SHA256 校验并用 oxidns check 预校验通过后才会替换工作副本。恢复内置基线不需要联网。"
-
 msgid "Updating OxiDNS core..."
 msgstr "正在更新 OxiDNS 内核..."
-
-msgid "Updating rule subscriptions..."
-msgstr "正在更新规则订阅..."
 
 msgid "Upload Core"
 msgstr "上传内核"
@@ -1399,9 +1303,6 @@ msgstr "校验 release 摘要"
 msgid "Version"
 msgstr "版本"
 
-msgid "Versions"
-msgstr "版本"
-
 msgid "View credentials"
 msgstr "查看凭据"
 
@@ -1422,9 +1323,6 @@ msgstr "WebUI 仅监听 loopback。请把 HTTP 监听地址配置为局域网可
 
 msgid "When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting."
 msgstr "关闭后，LuCI 日志页不再显示新的运行日志；修改后需重启 OxiDNS 服务。"
-
-msgid "Working copy"
-msgstr "工作副本"
 
 msgid "Working directory"
 msgstr "工作目录"

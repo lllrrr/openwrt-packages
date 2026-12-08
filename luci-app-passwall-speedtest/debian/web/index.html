@@ -213,7 +213,7 @@
       <div class="table-wrap">
         <table class="data">
           <thead>
-            <tr><th>启用</th><th>名称</th><th>国家码（不勾选 = 全部）</th><th>端口</th><th>延迟上限 (ms)</th></tr>
+            <tr><th>启用</th><th>名称</th><th>国家码 / V6（不勾选 = 全部）</th><th>端口</th><th>延迟上限 (ms)</th></tr>
           </thead>
           <tbody id="iplists-body"></tbody>
         </table>
@@ -248,7 +248,7 @@
             扫描每个 /24 内的全部 IP（较慢）
           </label>
         </div>
-        <p class="muted">内置文件为 CIDR 段：默认每个 /24 随机取一个地址；IPv6 每个 /64 取一个样本。在线源格式为 <code>IP:PORT#国家码</code>。</p>
+        <p class="muted">内置文件为 CIDR 段：默认每个 /24 随机取一个地址；IPv6 每个 /64 取一个样本。在线源格式为 <code>IP:PORT#国家码</code>，IPv6 用 <code>[IPv6]:PORT#国家码</code>（端口可省略，默认 443）。合并库 <code>ip_libs.txt</code> 里的 V6 行统一标 <code>#V6</code>，国家码筛选里勾 V6 即可只测 V6。</p>
       </div>
 
       <div class="card">

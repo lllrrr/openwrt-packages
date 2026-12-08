@@ -7,6 +7,11 @@ const COMMENT_PREFIX = 'ptb-bypass-mac-';
 const STATE_DIR = '/var/run/ptb';
 const STATE_FILE = '/var/run/ptb/state.json';
 const LOCK_FILE = '/var/run/ptb/ptb.lock';
+const DEFAULT_VERSION = '1.1.0';
+const VERSION_FILE = '/usr/share/ucode/ptb/version';
+const LOG_FILE = '/var/run/ptb/ptb.log';
+const LOG_LOCK_FILE = '/var/run/ptb/log.lock';
+const LOG_MAX_LINES = 100;
 const VALID_FAMILIES = {
 	inet: true,
 	ip: true,
@@ -64,6 +69,124 @@ function sync_monitor_service() {
 	if (fs.stat('/etc/init.d/ptb') !== null)
 		run_cmd('PTB_SKIP_RECOVER=1 /etc/init.d/ptb reload');
 }
+
+function get_app_version() {
+	let raw = fs.readfile(VERSION_FILE);
+	if (type(raw) == 'string') {
+		let v = trim(raw);
+		if (length(v) > 0)
+			return v;
+	}
+	return DEFAULT_VERSION;
+}
+
+function format_timestamp() {
+	let t = localtime();
+	if (type(t) != 'object')
+		return '' + time();
+	return sprintf('%04d-%02d-%02d %02d:%02d:%02d', t.year, t.mon, t.mday, t.hour, t.min, t.sec);
+}
+
+function with_log_lock(fn) {
+	ensure_state_dir();
+	let lock_fh = fs.open(LOG_LOCK_FILE, 'w');
+	if (lock_fh)
+		lock_fh.lock('x');
+	let err = null;
+	let res;
+	try {
+		res = fn();
+	} catch (e) {
+		err = e;
+	}
+	if (lock_fh) {
+		lock_fh.lock('u');
+		lock_fh.close();
+	}
+	if (err != null)
+		die(err);
+	return res;
+}
+
+function syslog_message(tag, msg, level) {
+	let prio = (level == 'err') ? 'daemon.err' : ((level == 'warn') ? 'daemon.warn' : 'daemon.info');
+	system([ 'logger', '-t', 'ptb', '-p', prio, sprintf('[%s] %s', tag, msg) ]);
+}
+
+export function append_log(tag, messages, level, skip_syslog) {
+	let items = (type(messages) == 'string') ? [ messages ] : messages;
+	if (type(items) != 'array')
+		return;
+
+	let clean = [];
+	for (let m in items) {
+		if (type(m) == 'string') {
+			let s = trim(m);
+			if (length(s) > 0)
+				push(clean, s);
+		}
+	}
+	if (length(clean) == 0)
+		return;
+
+	let ts = format_timestamp();
+	with_log_lock(() => {
+		let lines = [];
+		let existing = fs.readfile(LOG_FILE);
+		if (type(existing) == 'string' && length(existing) > 0) {
+			for (let line in split(existing, '\n')) {
+				if (length(line) > 0)
+					push(lines, line);
+			}
+		}
+		for (let m in clean)
+			push(lines, sprintf('%s [%s] %s', ts, tag, m));
+
+		if (length(lines) > LOG_MAX_LINES)
+			lines = slice(lines, length(lines) - LOG_MAX_LINES);
+
+		fs.writefile(LOG_FILE, join('\n', lines) + '\n');
+	});
+
+	if (!skip_syslog) {
+		for (let m in clean)
+			syslog_message(tag, m, level);
+	}
+};
+
+function read_log_lines() {
+	return with_log_lock(() => {
+		let raw = fs.readfile(LOG_FILE);
+		if (type(raw) != 'string' || length(raw) == 0)
+			return [];
+		let lines = [];
+		for (let line in split(raw, '\n')) {
+			if (length(line) > 0)
+				push(lines, line);
+		}
+		if (length(lines) > LOG_MAX_LINES)
+			lines = slice(lines, length(lines) - LOG_MAX_LINES);
+		return lines;
+	});
+}
+
+export function op_get_logs() {
+	return {
+		ok: true,
+		logs: read_log_lines()
+	};
+};
+
+export function op_clear_logs() {
+	with_log_lock(() => {
+		ensure_state_dir();
+		fs.writefile(LOG_FILE, '');
+	});
+	return {
+		ok: true,
+		logs: []
+	};
+};
 
 function run_cmd(cmd) {
 	let p = fs.popen(cmd + ' 2>&1', 'r');
@@ -442,6 +565,7 @@ export function op_save(input) {
 		return { ok: false, error: v.error };
 
 	save_uci_config(v.config, null);
+	append_log('save', 'configuration saved without modifying nftables rules', 'info');
 	return {
 		ok: true,
 		saved_config: v.config
@@ -456,14 +580,18 @@ export function op_enable(input) {
 	let cfg = v.config;
 	let res = with_lock(() => {
 		let nft = inspect_nft();
-		if (!nft.nft_available || !nft.ruleset_ok)
+		if (!nft.nft_available || !nft.ruleset_ok) {
+			append_log('enable', 'failed: nftables is not available or failed to list ruleset', 'err');
 			return { ok: false, error: 'nftables is not available or failed to list ruleset.' };
+		}
 
 		let cmp = find_missing_chains(cfg.chains, nft.existing_chains);
 		if (length(cmp.missing) > 0) {
+			let msg = sprintf('Target table/chain(s) not found in nftables: %s', join(', ', cmp.missing));
+			append_log('enable', 'failed: ' + msg, 'err');
 			return {
 				ok: false,
-				error: sprintf('Target table/chain(s) not found in nftables: %s', join(', ', cmp.missing)),
+				error: msg,
 				missing_chains: cmp.missing
 			};
 		}
@@ -475,10 +603,15 @@ export function op_enable(input) {
 		let all_cmds = [ ...del_res.commands, ...ins_res.commands ];
 		let all_errs = [ ...del_res.errors, ...ins_res.errors ];
 
+		if (length(all_cmds) > 0)
+			append_log('enable', all_cmds, 'info');
+
 		if (length(all_errs) > 0) {
+			let err_str = join('; ', all_errs);
+			append_log('enable', 'failed: ' + err_str, 'err');
 			return {
 				ok: false,
-				error: join('; ', all_errs),
+				error: err_str,
 				commands: all_cmds
 			};
 		}
@@ -492,6 +625,7 @@ export function op_enable(input) {
 			timestamp: time()
 		};
 		write_state(state);
+		append_log('enable', sprintf('enabled (%s mode), applied %d rule(s)', cfg.mode, length(cfg.chains)), 'info');
 
 		return {
 			ok: true,
@@ -515,14 +649,18 @@ export function op_update(input) {
 	let cfg = v.config;
 	let res = with_lock(() => {
 		let nft = inspect_nft();
-		if (!nft.nft_available || !nft.ruleset_ok)
+		if (!nft.nft_available || !nft.ruleset_ok) {
+			append_log('update', 'failed: nftables is not available or failed to list ruleset', 'err');
 			return { ok: false, error: 'nftables is not available or failed to list ruleset.' };
+		}
 
 		let cmp = find_missing_chains(cfg.chains, nft.existing_chains);
 		if (length(cmp.missing) > 0) {
+			let msg = sprintf('Target table/chain(s) not found in nftables: %s', join(', ', cmp.missing));
+			append_log('update', 'failed: ' + msg, 'err');
 			return {
 				ok: false,
-				error: sprintf('Target table/chain(s) not found in nftables: %s', join(', ', cmp.missing)),
+				error: msg,
 				missing_chains: cmp.missing
 			};
 		}
@@ -534,10 +672,15 @@ export function op_update(input) {
 		let all_cmds = [ ...del_res.commands, ...ins_res.commands ];
 		let all_errs = [ ...del_res.errors, ...ins_res.errors ];
 
+		if (length(all_cmds) > 0)
+			append_log('update', all_cmds, 'info');
+
 		if (length(all_errs) > 0) {
+			let err_str = join('; ', all_errs);
+			append_log('update', 'failed: ' + err_str, 'err');
 			return {
 				ok: false,
-				error: join('; ', all_errs),
+				error: err_str,
 				commands: all_cmds
 			};
 		}
@@ -551,6 +694,7 @@ export function op_update(input) {
 			timestamp: time()
 		};
 		write_state(state);
+		append_log('update', sprintf('updated (%s mode), applied %d rule(s)', cfg.mode, length(cfg.chains)), 'info');
 
 		return {
 			ok: true,
@@ -567,6 +711,7 @@ export function op_update(input) {
 };
 
 export function op_disable(persist_uci) {
+	let tag = persist_uci ? 'disable' : 'stop';
 	let res = with_lock(() => {
 		if (persist_uci)
 			set_uci_enabled(false);
@@ -577,19 +722,25 @@ export function op_disable(persist_uci) {
 			applied_config: null,
 			skipped_chains: [],
 			commands: del_res.commands,
-			last_action: persist_uci ? 'disable' : 'stop',
+			last_action: tag,
 			timestamp: time()
 		};
 		write_state(state);
 
+		if (length(del_res.commands) > 0)
+			append_log(tag, del_res.commands, 'info');
+
 		if (length(del_res.errors) > 0) {
+			let err_str = join('; ', del_res.errors);
+			append_log(tag, 'failed: ' + err_str, 'err');
 			return {
 				ok: false,
-				error: join('; ', del_res.errors),
+				error: err_str,
 				commands: del_res.commands
 			};
 		}
 
+		append_log(tag, sprintf('removed %d rule(s)', del_res.deleted_count), 'info');
 		return {
 			ok: true,
 			active: false,
@@ -620,6 +771,7 @@ export function op_recover() {
 				last_action: 'recover_empty',
 				timestamp: time()
 			});
+			append_log('recover', 'skipped: empty MAC or chain configuration', 'warn');
 			return { ok: true, active: false, skipped: true, reason: 'empty_config' };
 		}
 
@@ -636,6 +788,7 @@ export function op_recover() {
 				last_action: 'recover_no_nft',
 				timestamp: time()
 			});
+			append_log('recover', 'failed: nftables ruleset not available', 'err');
 			return { ok: false, active: false, error: 'nftables ruleset not available' };
 		}
 
@@ -649,6 +802,7 @@ export function op_recover() {
 				last_action: 'recover_no_match',
 				timestamp: time()
 			});
+			append_log('recover', sprintf('skipped: no matching table/chains found (%s)', join(', ', cmp.missing)), 'warn');
 			return {
 				ok: true,
 				active: false,
@@ -678,13 +832,35 @@ export function op_recover() {
 			timestamp: time()
 		});
 
+		if (length(all_cmds) > 0)
+			append_log('recover', all_cmds, 'info');
+
+		let all_errs = [ ...del_res.errors, ...ins_res.errors ];
+		if (!ok) {
+			let err_str = join('; ', all_errs);
+			append_log('recover', 'failed: ' + err_str, 'err');
+			return {
+				ok: false,
+				active: false,
+				matched_chains: cmp.matched,
+				skipped_chains: cmp.missing,
+				commands: all_cmds,
+				error: err_str
+			};
+		}
+
+		let summary = sprintf('applied %d rule(s)', length(cmp.matched));
+		if (length(cmp.missing) > 0)
+			summary += sprintf(', skipped: %s', join(', ', cmp.missing));
+		append_log('recover', summary, 'info');
+
 		return {
-			ok: ok,
-			active: ok,
+			ok: true,
+			active: true,
 			matched_chains: cmp.matched,
 			skipped_chains: cmp.missing,
 			commands: all_cmds,
-			error: ok ? null : join('; ', [ ...del_res.errors, ...ins_res.errors ])
+			error: null
 		};
 	});
 };
@@ -694,10 +870,11 @@ export function op_status() {
 	let state = read_state();
 	let nft = inspect_nft();
 
+	let is_enabled = uci_data.enabled;
 	let live_active = (length(nft.active_rules) > 0);
 	let applied_config = null;
 
-	if (live_active) {
+	if (is_enabled || live_active) {
 		if (state && state.applied_config) {
 			let norm_chains = [];
 			if (type(state.applied_config.chains) == 'array') {
@@ -713,7 +890,7 @@ export function op_status() {
 				chains: dedup_array(norm_chains),
 				comment: state.applied_config.comment
 			};
-		} else {
+		} else if (live_active) {
 			let chains = [];
 			let comment = 'default';
 			for (let r in nft.active_rules) {
@@ -727,6 +904,8 @@ export function op_status() {
 				chains: dedup_array(chains),
 				comment: comment
 			};
+		} else {
+			applied_config = uci_data.config;
 		}
 	}
 
@@ -740,8 +919,11 @@ export function op_status() {
 	}
 
 	return {
-		active: live_active,
-		uci_enabled: uci_data.enabled,
+		version: get_app_version(),
+		active: is_enabled,
+		enabled: is_enabled,
+		uci_enabled: is_enabled,
+		live_active: live_active,
 		saved_config: uci_data.config,
 		applied_config: applied_config,
 		active_rules_count: length(nft.active_rules),
@@ -753,6 +935,7 @@ export function op_status() {
 		nft_available: nft.nft_available,
 		ruleset_ok: nft.ruleset_ok,
 		nft_version: nft.nft_version,
+		logs: read_log_lines(),
 		commands: (state && type(state.commands) == 'array') ? state.commands : [],
 		last_action: state ? (state.last_action ?? '') : '',
 		last_timestamp: state ? (state.timestamp ?? 0) : 0,

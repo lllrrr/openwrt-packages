@@ -48,6 +48,18 @@ var callUpdate = rpc.declare({
 	expect: {}
 });
 
+var callGetLogs = rpc.declare({
+	object: 'luci.ptb',
+	method: 'get_logs',
+	expect: { logs: [] }
+});
+
+var callClearLogs = rpc.declare({
+	object: 'luci.ptb',
+	method: 'clear_logs',
+	expect: {}
+});
+
 var MAC_REGEX = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 var IDENT_REGEX = /^[a-zA-Z0-9_.-]+$/;
 var COMMENT_REGEX = /^[a-zA-Z0-9_.-]*$/;
@@ -133,14 +145,21 @@ function resolveTableInput(rawTable, existingTables) {
 	return { ok: false, error: 'invalid' };
 }
 
-function ensureStylesheet() {
+var PTB_CSS_REV = '20261208-3';
+
+function ensureStylesheet(version) {
 	var id = 'ptb-stylesheet';
-	if (!document.getElementById(id)) {
-		var link = document.createElement('link');
+	var ver = (version ? String(version).trim() + '-' : '') + PTB_CSS_REV;
+	var href = L.resource('ptb/ptb.css') + '?v=' + encodeURIComponent(ver);
+	var link = document.getElementById(id);
+	if (!link) {
+		link = document.createElement('link');
 		link.id = id;
 		link.rel = 'stylesheet';
-		link.href = L.resource('ptb/ptb.css');
+		link.href = href;
 		document.head.appendChild(link);
+	} else if (link.getAttribute('href') !== href) {
+		link.href = href;
 	}
 }
 
@@ -251,9 +270,8 @@ return view.extend({
 	},
 
 	render: function(data) {
-		ensureStylesheet();
-
 		var status = data[0] || {};
+		ensureStylesheet(status.version);
 		var devices = mergeDeviceCatalog(data[1], data[2]);
 		var deviceLabelMap = {};
 		devices.forEach(function(d) {
@@ -262,14 +280,15 @@ return view.extend({
 
 		var saved = status.saved_config || {};
 		var state = {
-			active: Boolean(status.active),
+			version: (typeof status.version === 'string') ? status.version.trim() : '',
+			active: Boolean(status.enabled !== undefined ? status.enabled : (status.uci_enabled !== undefined ? status.uci_enabled : status.active)),
 			appliedConfig: status.applied_config || null,
 			busy: false,
 			mode: (saved.mode === 'whitelist') ? 'whitelist' : 'blacklist',
 			macs: Array.isArray(saved.macs) ? saved.macs.map(normalizeMac).filter(Boolean) : [],
 			chains: Array.isArray(saved.chains) ? Array.from(new Set(saved.chains.map(normalizeChainTarget).filter(Boolean))) : [],
 			comment: (typeof saved.comment === 'string') ? saved.comment : 'default',
-			commands: Array.isArray(status.commands) ? status.commands : [],
+			logs: Array.isArray(status.logs) ? status.logs : [],
 			existingTables: Array.isArray(status.existing_tables) ? status.existing_tables : [],
 			tableChains: (status.table_chains && typeof status.table_chains === 'object') ? status.table_chains : {},
 			existingChains: Array.isArray(status.existing_chains) ? status.existing_chains : [],
@@ -305,10 +324,11 @@ return view.extend({
 		// UI Element references
 		var statusBadgeEl, ruleCountBadgeEl, noticeBoxEl;
 		var btnEnable, btnDisable, btnUpdate, btnSave;
+		var btnRefreshLogs, btnClearLogs;
 		var macSelectEl, macManualInput, macChipsEl;
 		var tableInputEl, tableDatalistEl;
 		var chainInputEl, chainDatalistEl, chainChipsEl;
-		var commentInputEl, commentPreviewEl, cmdTextareaEl;
+		var commentInputEl, commentPreviewEl, logTextareaEl;
 
 		var renderBadgesAndNotices = function() {
 			statusBadgeEl.className = 'ptb-badge ' + (state.active ? 'ptb-badge-active' : 'ptb-badge-inactive');
@@ -336,6 +356,10 @@ return view.extend({
 			btnDisable.disabled = state.busy || !state.active;
 			btnUpdate.disabled = state.busy || !state.active || !isDirtyFromApplied();
 			btnSave.disabled = state.busy;
+			if (btnRefreshLogs)
+				btnRefreshLogs.disabled = state.busy;
+			if (btnClearLogs)
+				btnClearLogs.disabled = state.busy;
 		};
 
 		var renderMacSelectOptions = function() {
@@ -457,8 +481,9 @@ return view.extend({
 			commentPreviewEl.textContent = 'ptb-bypass-mac-' + c;
 		};
 
-		var renderCommandBox = function() {
-			cmdTextareaEl.value = state.commands.length > 0 ? state.commands.join('\n') : '';
+		var renderLogBox = function() {
+			logTextareaEl.value = state.logs.length > 0 ? state.logs.join('\n') : '';
+			logTextareaEl.scrollTop = logTextareaEl.scrollHeight;
 		};
 
 		var addMacValue = function(rawMac) {
@@ -512,9 +537,10 @@ return view.extend({
 			return callStatus().then(function(st) {
 				if (!st)
 					return;
-				state.active = Boolean(st.active);
+				state.version = (typeof st.version === 'string') ? st.version.trim() : state.version;
+				state.active = Boolean(st.enabled !== undefined ? st.enabled : (st.uci_enabled !== undefined ? st.uci_enabled : st.active));
 				state.appliedConfig = st.applied_config || null;
-				state.commands = Array.isArray(st.commands) ? st.commands : [];
+				state.logs = Array.isArray(st.logs) ? st.logs : [];
 				state.existingTables = Array.isArray(st.existing_tables) ? st.existing_tables : [];
 				state.tableChains = (st.table_chains && typeof st.table_chains === 'object') ? st.table_chains : {};
 				state.existingChains = Array.isArray(st.existing_chains) ? st.existing_chains : [];
@@ -529,7 +555,7 @@ return view.extend({
 				renderBadgesAndNotices();
 				renderTableDatalist();
 				renderChainDatalist();
-				renderCommandBox();
+				renderLogBox();
 				refreshButtons();
 			});
 		};
@@ -550,7 +576,7 @@ return view.extend({
 			return true;
 		};
 
-		var runAction = function(actionFn, payload, successMsg, updateCommandsOnFail) {
+		var runAction = function(actionFn, payload, successMsg) {
 			state.busy = true;
 			refreshButtons();
 
@@ -560,16 +586,8 @@ return view.extend({
 
 			return callPromise.then(function(res) {
 				if (!res || res.ok === false) {
-					if (updateCommandsOnFail && res && Array.isArray(res.commands)) {
-						state.commands = res.commands;
-						renderCommandBox();
-					}
 					ui.addNotification(null, E('p', (res && res.error) ? res.error : _('Operation failed.', 'ptb')), 'danger');
 				} else {
-					if (Array.isArray(res.commands)) {
-						state.commands = res.commands;
-						renderCommandBox();
-					}
 					if (res.saved_config && typeof res.saved_config.comment === 'string') {
 						state.comment = res.saved_config.comment;
 						commentInputEl.value = state.comment;
@@ -623,7 +641,7 @@ return view.extend({
 					commentInputEl.value = 'default';
 					renderCommentPreview();
 				}
-				runAction(callEnable, draft, _('Rules enabled and applied to nftables.'), true);
+				runAction(callEnable, draft, _('Rules enabled and applied to nftables.'));
 			}
 		}, _('Enable', 'ptb'));
 
@@ -631,7 +649,7 @@ return view.extend({
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-reset',
 			'click': function() {
-				runAction(callDisable, null, _('All PTB nftables rules have been removed.'), true);
+				runAction(callDisable, null, _('All PTB nftables rules have been removed.'));
 			}
 		}, _('Disable', 'ptb'));
 
@@ -648,7 +666,7 @@ return view.extend({
 					commentInputEl.value = 'default';
 					renderCommentPreview();
 				}
-				runAction(callUpdate, draft, _('Rules updated in nftables.'), true);
+				runAction(callUpdate, draft, _('Rules updated in nftables.'));
 			}
 		}, _('Update', 'ptb'));
 
@@ -660,7 +678,7 @@ return view.extend({
 					ui.addNotification(null, E('p', _('Invalid tag comment. Only letters, digits, "_", ".", and "-" are allowed.')), 'warning');
 					return;
 				}
-				runAction(callSave, getCurrentDraft(), _('Configuration saved without modifying nftables rules.'), false);
+				runAction(callSave, getCurrentDraft(), _('Configuration saved without modifying nftables rules.'));
 			}
 		}, _('Save', 'ptb'));
 
@@ -868,17 +886,60 @@ return view.extend({
 			])
 		]);
 
-		// Build 2.10 Executed Commands Textarea
-		cmdTextareaEl = E('textarea', {
-			'class': 'ptb-cmd-textarea',
+		// Build 2.10 Runtime Log Textarea
+		btnRefreshLogs = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function() {
+				state.busy = true;
+				refreshButtons();
+				syncFromStatus().catch(function(err) {
+					ui.addNotification(null, E('p', err && err.message ? err.message : String(err)), 'danger');
+				}).finally(function() {
+					state.busy = false;
+					refreshButtons();
+				});
+			}
+		}, _('Refresh', 'ptb'));
+
+		btnClearLogs = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-reset',
+			'click': function() {
+				state.busy = true;
+				refreshButtons();
+				callClearLogs().then(function(res) {
+					if (!res || res.ok === false) {
+						ui.addNotification(null, E('p', (res && res.error) ? res.error : _('Operation failed.', 'ptb')), 'danger');
+					} else {
+						state.logs = [];
+						renderLogBox();
+						ui.addNotification(null, E('p', _('Runtime logs cleared.')), 'info');
+					}
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', err && err.message ? err.message : String(err)), 'danger');
+				}).finally(function() {
+					state.busy = false;
+					refreshButtons();
+				});
+			}
+		}, _('Clear', 'ptb'));
+
+		logTextareaEl = E('textarea', {
+			'class': 'ptb-log-textarea',
+			'rows': '20',
 			'readonly': 'readonly',
-			'placeholder': _('Executed nftables commands will appear here...')
+			'placeholder': _('Runtime logs will appear here...')
 		});
 
-		var cmdField = E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, _('Executed Commands')),
+		var logField = E('div', { 'class': 'cbi-value' }, [
+			E('label', { 'class': 'cbi-value-title' }, _('Runtime Log')),
 			E('div', { 'class': 'cbi-value-field' }, [
-				cmdTextareaEl
+				E('div', { 'class': 'ptb-log-actions' }, [
+					btnRefreshLogs,
+					btnClearLogs
+				]),
+				logTextareaEl
 			])
 		]);
 
@@ -890,11 +951,18 @@ return view.extend({
 		renderChainDatalist();
 		renderChainChips();
 		renderCommentPreview();
-		renderCommandBox();
+		renderLogBox();
 		refreshButtons();
 
+		var versionText = state.version
+			? '(' + (state.version.charAt(0) === 'v' ? state.version : ('v' + state.version)) + ')'
+			: '';
+
 		return E('div', { 'class': 'cbi-map ptb-container' }, [
-			E('h2', {}, _('PTB Proxy Bypass')),
+			E('h2', { 'class': 'ptb-title' }, versionText ? [
+				_('PTB Proxy Bypass') + ' ',
+				E('span', { 'class': 'ptb-version-badge' }, versionText)
+			] : _('PTB Proxy Bypass')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Manage nftables rules (firewall4 / custom proxy tables) to bypass proxy for specific LAN MAC addresses.')),
 			infoSection,
@@ -905,7 +973,7 @@ return view.extend({
 					macField,
 					chainField,
 					commentField,
-					cmdField
+					logField
 				])
 			])
 		]);

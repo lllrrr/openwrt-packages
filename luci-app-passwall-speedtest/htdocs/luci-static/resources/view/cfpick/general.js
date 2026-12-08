@@ -457,7 +457,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('basic', form.Value, 'ip_online_url', _('Online source URLs'),
-			_('One or more source lists in <code>IP:PORT#country</code> format, separated by spaces. All enabled sources are downloaded and merged; a source that fails is skipped. Shared by all 5 CM IP lists below; each list keeps only its own port.'));
+			_('One or more source lists in <code>IP:PORT#country</code> or <code>[IPv6]:PORT#country</code> format, separated by spaces. All enabled sources are downloaded and merged; a source that fails is skipped. Shared by all 5 CM IP lists below; each list keeps only its own port.'));
 		o.depends('ip_source', 'online');
 		o.default = 'https://raw.githubusercontent.com/urbanescavenger/Cloudflare-IP/main/ip_libs.txt https://zip.cm.edu.kg/all.txt';
 		o.rmempty = false;
@@ -690,7 +690,8 @@ return view.extend({
 		o.rmempty = true;
 
 		o = s.option(form.MultiValue, 'regions', _('Country filter'),
-			_('Only keep IPs tagged with the selected countries. Leave none selected to keep every country on this port.'));
+			_('Only keep IPs tagged with the selected countries. Leave none selected to keep every country on this port. The V6 entry selects IPv6 candidates (V6 rows in the merged library are tagged V6).'));
+		o.value('V6', _('IPv6'));
 		o.value('JP', _('Japan'));
 		o.value('SG', _('Singapore'));
 		o.value('KR', _('South Korea'));

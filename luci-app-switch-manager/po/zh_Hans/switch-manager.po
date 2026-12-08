@@ -647,9 +647,15 @@ msgstr "检测到的特性与运行依赖"
 msgid "DSA switch"
 msgstr "DSA 交换机"
 
+msgctxt "switch-manager"
 msgid "Supported"
 msgstr "支持"
 
+msgctxt "switch-manager"
+msgid "Unsupported"
+msgstr "不支持"
+
+msgctxt "switch-manager"
 msgid "Unknown"
 msgstr "未知"
 
@@ -670,6 +676,12 @@ msgstr "可用"
 
 msgid "Missing"
 msgstr "缺失"
+
+msgid "Backup Management"
+msgstr "备份管理"
+
+msgid "Unable to load configuration backups."
+msgstr "无法加载配置备份。"
 
 msgid "Configuration backups"
 msgstr "配置备份"

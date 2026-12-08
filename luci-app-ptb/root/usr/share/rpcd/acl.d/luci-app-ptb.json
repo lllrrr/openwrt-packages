@@ -9,7 +9,8 @@
 			"ubus": {
 				"luci.ptb": [
 					"status",
-					"get_devices"
+					"get_devices",
+					"get_logs"
 				],
 				"luci-rpc": [
 					"getHostHints"
@@ -25,7 +26,8 @@
 					"save",
 					"enable",
 					"disable",
-					"update"
+					"update",
+					"clear_logs"
 				]
 			}
 		}

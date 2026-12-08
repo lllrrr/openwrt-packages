@@ -12,8 +12,10 @@ PERSIST_BIN="$PERSIST_DIR/oxidns"
 PERSIST_WEBUI="$PERSIST_DIR/webui"
 WEBUI_DIR="/usr/share/oxidns/webui"
 RULES_DIR="${RULES_DIR:-/etc/oxidns/rules}"
-RULES_BASELINE_DIR="${RULES_BASELINE_DIR:-/usr/share/oxidns/rules-baseline}"
 PREWARM_BIN="${PREWARM_BIN:-/usr/libexec/oxidns-prewarm}"
+# Daily geo data updater: wakes up once a day and asks rpcd to download the
+# newest published geo release.
+GEO_TIMER_BIN="${GEO_TIMER_BIN:-/usr/libexec/oxidns-geo-timer}"
 PREWARM_DIR="${PREWARM_DIR:-/etc/oxidns}"
 PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 PREWARM_DEFAULT_FILE="${PREWARM_DEFAULT_FILE:-/usr/share/oxidns/prewarm.default.txt}"
@@ -34,9 +36,9 @@ load_api_credentials() {
 }
 ensure_api_credentials() { return 0; }
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
-# All rule files come from the baseline package / Rules page subscription
-# archive; there are no hand-maintained local policy lists.
-RULE_FILES="adguard-hostlist.txt cn-domains.txt"
+# The rule subscriptions live in the geo data (category-ads-all / cn). Only
+# the operator's own allowlist stays in /etc/oxidns/rules, and the
+# dynamic_domain_set provider manages that file itself.
 
 # S3: ONE locked, service-start-only migration for the shipped bad config
 # (fde42f8): `config prewarm 'main'` collided with `config settings 'main'`,
@@ -165,50 +167,27 @@ config_rule_files() {
 		}' "$CONFIG_PATH" 2>/dev/null | sort -u
 }
 
-# Boot self-heal for rule subscriptions. File-backed providers (domain_set,
-# adguard_rule) abort the whole process when a rule file is missing, and every
-# download/convert path runs *after* plugin initialisation, so OxiDNS can never
-# repair this itself. Seed missing files from the bundled baseline package
-# instead: local copy, no network, no boot delay.
-seed_rule_files() {
+# Boot check for the rule directory.
+#
+# The rule subscriptions are no longer shipped as a baseline package: the geo
+# data carries the same domains (and more) and is refreshed by the daily
+# update, so there is nothing to seed. The working copy of /etc/oxidns/rules
+# only holds the operator's own allowlist, which the dynamic_domain_set
+# provider creates itself.
+#
+# What is left to do here is report a config that still references a rule file
+# nobody ships: domain_set and adguard_rule abort the whole resolver when
+# their file is missing, and the core's error message does not name the file.
+check_rule_files() {
 	mkdir -p "$RULES_DIR" 2>/dev/null || true
-	if [ -d "$RULES_BASELINE_DIR" ]; then
-		for rule_file in $RULE_FILES; do
-			[ -s "$RULES_DIR/$rule_file" ] && continue
-			[ -s "$RULES_BASELINE_DIR/$rule_file" ] || continue
-			if cp "$RULES_BASELINE_DIR/$rule_file" "$RULES_DIR/$rule_file"; then
-				logger -t oxidns "seeded $rule_file from rules baseline"
-			fi
-		done
-		if [ ! -s "$RULES_DIR/.installed-version" ] && [ -s "$RULES_BASELINE_DIR/VERSION" ]; then
-			cp "$RULES_BASELINE_DIR/VERSION" "$RULES_DIR/.installed-version" 2>/dev/null
-		fi
-	else
-		logger -t oxidns -p daemon.warn \
-			"rules baseline not installed ($RULES_BASELINE_DIR); cannot seed rule files"
-	fi
 
-	# Report the files that are still missing instead of letting OxiDNS die with
-	# a bare "failed to open text source" line that says nothing about the cause.
-	missing_rules=""
-	for rule_file in $RULE_FILES; do
-		[ -s "$RULES_DIR/$rule_file" ] || missing_rules="$missing_rules $rule_file"
-	done
-	if [ -n "$missing_rules" ]; then
-		logger -t oxidns -p daemon.err "missing rule files:$missing_rules"
-		echo "oxidns: missing rule files:$missing_rules (install oxidns-rules-baseline)" >&2
-	fi
-
-	# A reference the baseline no longer provides is a config problem, not a
-	# packaging one: say so, otherwise the only symptom is the core refusing to
-	# start with no clue which file it wanted.
+	# A reference to a file that is not installed is a config problem, not a
+	# packaging one: say so, otherwise the only symptom is the core refusing
+	# to start with no clue which file it wanted.
 	unresolved_rules=""
 	referenced_rules="$(config_rule_files)"
 	for rule_file in $referenced_rules; do
 		[ -s "$RULES_DIR/$rule_file" ] && continue
-		case " $missing_rules " in
-			*" $rule_file "*) continue ;;
-		esac
 		unresolved_rules="$unresolved_rules $rule_file"
 	done
 	if [ -n "$unresolved_rules" ]; then
@@ -217,20 +196,17 @@ seed_rule_files() {
 		echo "oxidns: drop the domain_set/adguard_rule entry, or restore the file" >&2
 	fi
 
-	# The other direction: what the baseline used to ship stays behind in /etc
-	# (overlay and sysupgrade backups) after a config stops referencing it. Name
-	# it instead of deleting it -- a config under repair may reference it again.
+	# The other direction: a file that the config stopped referencing stays
+	# behind in /etc (overlay and sysupgrade backups). Name it instead of
+	# deleting it -- a config under repair may reference it again.
 	for rule_path in "$RULES_DIR"/*; do
 		[ -f "$rule_path" ] || continue
 		rule_name="${rule_path##*/}"
 		case "$rule_name" in
-			.*) continue ;;
+		.*) continue ;;
 		esac
 		case " $referenced_rules " in
-			*" $rule_name "*) continue ;;
-		esac
-		case " $RULE_FILES " in
-			*" $rule_name "*) continue ;;
+		*" $rule_name "*) continue ;;
 		esac
 		logger -t oxidns -p daemon.notice \
 			"rule file not referenced by the config: $rule_name (safe to remove)"
@@ -313,7 +289,7 @@ start_service() {
 	load_oxidns_settings
 	load_prewarm_settings
 	restore_core_links
-	seed_rule_files
+	check_rule_files
 	seed_prewarm_file
 
 	if [ ! -x "$PROG" ]; then
@@ -360,6 +336,21 @@ start_service() {
 	if [ "$PREWARM_ENABLED" = "1" ] && [ -x "$PREWARM_BIN" ]; then
 		procd_open_instance
 		procd_set_param command "$PREWARM_BIN"
+		procd_set_param respawn 3600 5 5
+		procd_set_param stdout "$LOG_SYSLOG"
+		procd_set_param stderr "$LOG_SYSLOG"
+		procd_close_instance
+	fi
+
+	# Daily geo data updater. The geo files follow the newest published
+	# release of the geo repository, so something has to ask for the update
+	# once a day. The timer only decides WHEN; rpcd owns the download, the
+	# digest check and the atomic swap. It is a separate instance so a
+	# failure in the timer never affects the DNS service, and stopping
+	# OxiDNS stops it as well.
+	if [ -x "$GEO_TIMER_BIN" ]; then
+		procd_open_instance oxidns-geo-timer
+		procd_set_param command "$GEO_TIMER_BIN"
 		procd_set_param respawn 3600 5 5
 		procd_set_param stdout "$LOG_SYSLOG"
 		procd_set_param stderr "$LOG_SYSLOG"

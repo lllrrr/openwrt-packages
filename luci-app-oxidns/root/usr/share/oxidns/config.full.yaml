@@ -63,8 +63,7 @@ plugins:
   - tag: reload_files
     type: reload_provider
     args:
-      - "$adguard_hostlist"
-      - "$cn_extra"
+      - "$learned_cn"
 
   # Geo data is read-only; managed by Assets -> Geo data.
   - tag: geosite_cn
@@ -85,20 +84,16 @@ plugins:
       file: "/usr/share/v2ray/geosite.dat"
       selectors: ["category-porn"]
 
-  - tag: cn_extra
-    type: domain_set
-    args:
-      files:
-        - "/etc/oxidns/rules/cn-domains.txt"
-      sets:
-        - "learned_cn"
-
+  # The CN set is the geosite CN tag plus the domains this resolver learned
+  # at runtime. The rule subscriptions that used to be merged in here are
+  # gone: the geo data carries the same domains (and more), and a missing
+  # file makes OxiDNS abort instead of falling back.
   - tag: cn_all
     type: domain_set
     args:
       sets:
         - "geosite_cn"
-        - "cn_extra"
+        - "learned_cn"
 
   # Plugin-managed file. View/clear via the management API, never edit by hand.
   - tag: learned_cn
@@ -108,12 +103,6 @@ plugins:
       queue_size: 1024
       batch_size: 256
       flush_interval_ms: 200
-
-  - tag: adguard_hostlist
-    type: adguard_rule
-    args:
-      files:
-        - "/etc/oxidns/rules/adguard-hostlist.txt"
 
   - tag: adguard_local
     type: adguard_rule
@@ -226,11 +215,6 @@ plugins:
     type: query_summary
     args:
       msg: "CN request (geosite)"
-
-  - tag: log_cn_list_req
-    type: query_summary
-    args:
-      msg: "CN request (domain list)"
 
   - tag: log_cache_cn
     type: query_summary
@@ -458,18 +442,6 @@ plugins:
           - "!has_wanted_ans"
         exec: "jump seq_log_no_wanted"
 
-  - tag: seq_forward_cn_list
-    type: sequence
-    args:
-      - exec: "$log_cn_list_req"
-      - exec: "$edns_strip"
-      - matches: "!has_resp"
-        exec: "$forward_cn"
-      - matches:
-          - "has_resp"
-          - "!has_wanted_ans"
-        exec: "jump seq_log_no_wanted"
-
   - tag: seq_forward_abroad
     type: sequence
     args:
@@ -530,10 +502,6 @@ plugins:
           - "!has_resp"
           - "qname $geosite_cn"
         exec: jump seq_forward_cn_geo
-      - matches:
-          - "!has_resp"
-          - "qname $cn_extra"
-        exec: jump seq_forward_cn_list
       - matches: "!has_resp"
         exec: jump seq_forward_abroad
       - matches: "has_resp"
@@ -564,12 +532,12 @@ plugins:
         exec: jump seq_resolve
       - matches:
           - "!has_resp"
-          - "question $adguard_hostlist"
-        exec: goto seq_blocked
-      - matches:
-          - "!has_resp"
           - "question $adguard_local"
         exec: goto seq_blocked
+      # The ad/tracker domains come from the geo data's category-ads-all tag,
+      # which already merges the upstream ad lists plus the netforge-* tags.
+      # A separate AdGuard rule file would only duplicate it, and a missing
+      # file aborts the whole resolver.
       - matches:
           - "!has_resp"
           - "qname $geosite_ads"

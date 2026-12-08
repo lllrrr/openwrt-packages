@@ -4,19 +4,18 @@
 
 `luci-app-oxidns` is the OpenWrt LuCI management application for OxiDNS. It provides the web UI and rpcd backend used to install and manage an `oxidns` runtime on OpenWrt.
 
-The OxiDNS Rust core source lives in a separate repository. This repository bundles a pinned official core release through the `oxidns-core` package and a validated rule baseline through `oxidns-rules-baseline`; both are **hard dependencies** of the LuCI app in the buildroot build, so selecting `luci-app-oxidns` also selects them. At runtime the core may still be replaced or upgraded from an uploaded archive or a verified release asset via the `Core` page. Package-managed core installation through `opkg` / `apk` is not the default runtime workflow here.
+The OxiDNS Rust core source lives in a separate repository. This repository bundles a pinned official core release through the `oxidns-core` package, which is a **hard dependency** of the LuCI app in the buildroot build, so selecting `luci-app-oxidns` also selects it. The rule data is not a package any more: the ad and China domain lists are tags inside `geosite.dat`, and the device refreshes them from the newest published release. At runtime the core may still be replaced or upgraded from an uploaded archive or a verified release asset via the `Core` page. Package-managed core installation through `opkg` / `apk` is not the default runtime workflow here.
 
 Two supported build paths must keep working:
 
-1. **OpenWrt buildroot** — a feed containing `Makefile`, `oxidns-core/` and `oxidns-rules-baseline/`; produces `ipk` / `apk` with the official toolchain.
-2. **Local quick packaging** — `scripts/build-luci-package.sh` produces architecture-independent `ipk` (ar archive) and `apk` packages; embedded core/rule archives require SHA256 arguments and are checked before extraction.
+1. **OpenWrt buildroot** — a feed containing `Makefile` and `oxidns-core/`; produces `ipk` / `apk` with the official toolchain.
+2. **Local quick packaging** — `scripts/build-luci-package.sh` produces architecture-independent `ipk` (ar archive) and `apk` packages; the embedded core archive requires a SHA256 argument and is checked before extraction.
 
 ## Main Responsibilities
 
 - LuCI pages: overview, core management, DNS hijack, CodeMirror YAML configuration, logs, settings, rule subscriptions, Geo data and DNS prewarming.
-- rpcd backend: status, service control, boot enablement, core install/reinstall/upload/remove, config read/write/validate, DNS hijack sections, rule updates, Geo data download, prewarm and log access. Core uploads are default-deny (`allow_core_upload=1` plus the `luci-app-oxidns-core-upload` ACL group); uploaded binaries are never executed during validation. Geo downloads support optional SHA-256 pins with atomic staging and rollback.
+- rpcd backend: status, service control, boot enablement, core install/reinstall/upload/remove, config read/write/validate, DNS hijack sections, Geo data download, prewarm and log access. Core uploads are default-deny (`allow_core_upload=1` plus the `luci-app-oxidns-core-upload` ACL group); uploaded binaries are never executed during validation. The Geo data follows the newest published release, verified against the release asset's own SHA-256, with atomic staging and rollback.
 - Target mapping contract (`root/usr/share/oxidns/targets.json`) aligned with the buildroot mapping in `oxidns-core/Makefile`.
-- Rule baseline build (`scripts/build-rules-baseline.sh`) with pinned upstream refs, SHA256 verification, syntax validation and reproducible tarballs.
 - Internationalization: Simplified Chinese translations are shipped as `luci-i18n-oxidns-zh-cn`.
 
 ## Repository Relationships
@@ -43,7 +42,7 @@ Two supported build paths must keep working:
 - `root/usr/share/rpcd/acl.d/luci-app-oxidns.json`: rpcd ACL.
 - `root/usr/share/oxidns/`: target mapping and default prewarm list.
 - `po/zh_Hans/oxidns.po`: Simplified Chinese translation.
-- `scripts/build-luci-package.sh`, `scripts/build-rules-baseline.sh`: packaging scripts.
+- `scripts/build-luci-package.sh`: packaging script.
 - `scripts/check.sh`, `scripts/integration-check.sh`, `scripts/release-check.sh`, `scripts/service-check.sh`: local validation entry points.
 - `scripts/runtime-check-2512.sh`: runs the shipped credential and core-upload code paths inside an
   unpacked OpenWrt 25.12 rootfs using only that image's busybox applets, proving the od/base64/openssl
@@ -61,7 +60,6 @@ Use Node.js 22 locally. The scripts derive the package version from the root `Ma
 scripts/check.sh
 scripts/integration-check.sh
 scripts/release-check.sh 0.2.0 /tmp/luci-app-oxidns-release-check
-scripts/build-rules-baseline.sh   # network access required
 ```
 
 CI runs `scripts/check.sh`, `scripts/integration-check.sh` and `scripts/release-check.sh`, and asserts that version strings in the Makefiles, README examples and workflows agree.
@@ -70,4 +68,4 @@ CI runs `scripts/check.sh`, `scripts/integration-check.sh` and `scripts/release-
 
 - Follow the existing Conventional Commit style for LuCI app changes.
 - Changes to package metadata, config writes, service control, rule/Geo write paths or log access should be checked against rpcd ACLs, frontend callers and all local validation scripts.
-- Never bump `PKG_VERSION` / `PKG_HASH` in `oxidns-rules-baseline/Makefile` without publishing the matching `rules-v<version>` release asset with the exact archive SHA256.
+- The Geo data must keep following the newest published release. Do not re-introduce a firmware-pinned geo tag: a pinned tag can never deliver the daily update, which is the whole point of the channel.

@@ -34,7 +34,6 @@ for (const file of [
 	'htdocs/luci-static/resources/view/oxidns/parts/core.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/config.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/settings.js',
-	'htdocs/luci-static/resources/view/oxidns/parts/rules.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/prewarm.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/hijack.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/geo.js',
@@ -58,7 +57,7 @@ const viewPaths = menuPaths.filter(k => menu[k].hidden !== true);
 if (viewPaths.length !== 4)
 	throw new Error(`expected 4 visible consolidated views, found ${viewPaths.length}: ${viewPaths.join(', ')}`);
 const compatPaths = [
-	'core', 'settings', 'rules', 'geo', 'hijack', 'prewarm'
+	'core', 'settings', 'geo', 'hijack', 'prewarm'
 ].map(name => `admin/services/oxidns/${name}`);
 for (const path of compatPaths) {
 	const entry = menu[path];
@@ -1117,8 +1116,6 @@ sh -n scripts/build-luci-package.sh
 sh -n scripts/integration-check.sh
 sh -n scripts/service-check.sh
 sh -n scripts/release-check.sh
-sh -n scripts/build-rules-baseline.sh
-sh -n oxidns-rules-baseline/files/90-oxidns-rules
 
 # [cache lookup removed] Keep the page and its RPC surface gone. A stale menu
 # entry or ACL method would leave a dead view in LuCI, so fail if any of them
@@ -1154,65 +1151,98 @@ fi
 # Guard against accidental reintroduction (scripts/ itself is excluded
 # because this assertion necessarily mentions the names).
 if grep -rqi 'force-cn\|force-abroad\|force_cn\|force_abroad' \
-	oxidns-rules-baseline root htdocs 2>/dev/null; then
+	root htdocs 2>/dev/null; then
 	echo "force split lists must stay removed (r13)" >&2
 	exit 1
 fi
 
-# [r16/r21] Only the two rule lists actually loaded by OxiDNS are shipped and
-# validated. The redundant files must not reappear in the baseline or in any
-# seeding path (scripts/ is excluded: the build script still needs the
-# dnsmasq-china-list source to convert into cn-domains.txt). The three ad
-# domain lists were dropped at r21 because geosite category-ads-all merges them.
-if grep -rqi 'adguard-antiad\.txt\|accelerated-domains\.china\.conf' \
-	oxidns-rules-baseline root htdocs 2>/dev/null; then
-	echo "redundant rule files must stay out of the baseline (r16)" >&2
+# [r35] The rule subscriptions are part of the geo data now, so the separate
+# baseline package is gone. Nothing may bring it back: the package directory,
+# the seeding paths, the rpcd methods, the LuCI page and the menu entry.
+# A baseline that reappears would ship a second copy of the rule data and
+# the config would have to read it again.
+# The Makefile may still mention the package in a comment that explains why it
+# is gone, so only a real dependency line counts.
+if grep -rq 'oxidns-rules-baseline\|rules_baseline\|RULES_BASELINE' \
+	root htdocs 2>/dev/null; then
+	echo "the rules baseline must stay removed (r35)" >&2
 	exit 1
 fi
-
-# [r21] The three standalone ad domain lists must stay out of every runtime
-# path: the geosite category-ads-all dat already merges their sources.
-# scripts/ is checked too now that the baseline builder no longer fetches them.
-if grep -rqi 'anti-ad-domains\.txt\|adrules-domains\.txt\|neodevhost-domains\.txt' \
-	oxidns-rules-baseline root htdocs scripts 2>/dev/null; then
-	echo "ads_extra domain lists must stay removed (r21)" >&2
+if grep -Eq '^[[:space:]]*\+?[^#]*oxidns-rules-baseline' Makefile 2>/dev/null; then
+	echo "the rules baseline must not be a dependency any more (r35)" >&2
 	exit 1
 fi
-
-# All rule files shipped by the baseline must come from the release archive
-# overlay; there is no longer a local files/rules overlay to install.
-if grep -q './files/rules' oxidns-rules-baseline/Makefile; then
-	echo "baseline Makefile still installs a local files/rules overlay" >&2
-	exit 1
-fi
-
-# [r22] Dropping the three lists changed what exists on disk, not just what is
-# seeded: the seeding logic must read the config, or a config that still names a
-# removed list dies as a bare "failed to open text source" with no hint.
-grep -q 'config_rule_files()' root/etc/init.d/oxidns || {
-	echo "init script must derive the referenced rule files from the config (r22)" >&2
+test ! -e oxidns-rules-baseline || {
+	echo "the rules baseline package directory must stay removed (r35)" >&2
 	exit 1
 }
-grep -q 'config references rule files that are not installed' root/etc/init.d/oxidns || {
-	echo "init script must name config-referenced rule files it cannot find (r22)" >&2
+test ! -e scripts/build-rules-baseline.sh || {
+	echo "the rules baseline builder must stay removed (r35)" >&2
 	exit 1
 }
-
-# [r22] PKG_RELEASE must move when the installed file set changes, otherwise apk
-# keeps the copy that still installs the dropped lists.
-grep -q '^PKG_RELEASE:=2$' oxidns-rules-baseline/Makefile || {
-	echo "rules baseline must carry a release bump for the pruned file set (r22)" >&2
-	exit 1
-}
-
-# [r22] The docs must not advertise five lists that are no longer shipped.
-if grep -q '5 份规则基线' README.md || grep -qi 'ships five rule lists' README.en.md; then
-	echo "README still advertises five rule lists (r22)" >&2
+# The config must not reference a rule file any more: a file-backed provider
+# aborts the whole resolver when its file is missing.
+if grep -q '/etc/oxidns/rules/cn-domains.txt\|/etc/oxidns/rules/adguard-hostlist.txt' \
+	root/usr/share/oxidns/config.full.yaml; then
+	echo "the config must not read rule files any more (r35)" >&2
 	exit 1
 fi
+# The CN set and the ad blocking come from the geo data.
+grep -q 'geosite_cn' root/usr/share/oxidns/config.full.yaml || {
+	echo "the config must use the geosite CN tag (r35)" >&2
+	exit 1
+}
+grep -q 'geosite_ads' root/usr/share/oxidns/config.full.yaml || {
+	echo "the config must use the geosite ads tag (r35)" >&2
+	exit 1
+}
+# The LuCI page, the menu entry and the rpcd methods are gone with it.
+test ! -e htdocs/luci-static/resources/view/oxidns/parts/rules.js || {
+	echo "the rules page must stay removed (r35)" >&2
+	exit 1
+}
+test ! -e htdocs/luci-static/resources/view/oxidns/rules.js || {
+	echo "the rules page shim must stay removed (r35)" >&2
+	exit 1
+}
+if grep -q 'oxidns/rules' root/usr/share/luci/menu.d/luci-app-oxidns.json; then
+	echo "the rules menu entry must stay removed (r35)" >&2
+	exit 1
+fi
+for method in rules_status rules_check rules_update rules_restore; do
+	if grep -q "\"$method\"" root/usr/share/rpcd/acl.d/luci-app-oxidns.json; then
+		echo "the $method ACL method must stay removed (r35)" >&2
+		exit 1
+	fi
+done
+
+# [r35] The daily Geo update must stay wired: the timer asks rpcd to fetch the
+# newest release once a day, and the init script starts it as its own procd
+# instance so a failure there cannot affect the DNS service.
+test -s root/usr/libexec/oxidns-geo-timer || {
+	echo "the daily geo updater must stay installed (r35)" >&2
+	exit 1
+}
+grep -q 'oxidns-geo-timer' root/etc/init.d/oxidns || {
+	echo "the init script must start the daily geo updater (r35)" >&2
+	exit 1
+}
+grep -q 'OXIDNS_GEO_UPDATE_HOUR' root/usr/libexec/oxidns-geo-timer || {
+	echo "the daily geo updater must keep its hour configurable (r35)" >&2
+	exit 1
+}
+grep -q 'geo_download' root/usr/libexec/oxidns-geo-timer || {
+	echo "the daily geo updater must trigger the geo download (r35)" >&2
+	exit 1
+}
+# The download itself must resolve the newest release, not a pinned tag.
+grep -q 'geo_resolve_latest' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "the geo download must resolve the newest published release (r35)" >&2
+	exit 1
+}
 
 # [r22] apk protects /etc/init.d/*: without taking over the .apk-new copy, every
-# fix in the init script (rule seeding included) stays invisible on upgrade.
+# fix in the init script stays invisible on upgrade.
 grep -q '/etc/init.d/oxidns.apk-new' Makefile || {
 	echo "postinst must take over the protected init script (r22)" >&2
 	exit 1
@@ -1237,7 +1267,7 @@ for method in hijack_get hijack_save geo_get geo_save geo_reset geo_download geo
 	grep -q "\"$method\"" root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 	grep -q "$method)" root/usr/libexec/rpcd/luci.oxidns
 done
-for view in hijack geo core rules; do
+for view in hijack geo core; do
 	test -s "htdocs/luci-static/resources/view/oxidns/parts/$view.js"
 done
 # Geo defaults must stay on the self-maintained rules source, not upstream's.
@@ -1252,14 +1282,8 @@ fi
 # match the Makefile metadata.
 ROOT_VERSION="$(sed -n 's/^PKG_VERSION:=//p' Makefile | head -n 1)"
 ROOT_RELEASE="$(sed -n 's/^PKG_RELEASE:=//p' Makefile | head -n 1)"
-RULES_VERSION="$(sed -n 's/^PKG_VERSION:=//p' oxidns-rules-baseline/Makefile | head -n 1)"
-RULES_HASH="$(sed -n 's/^PKG_HASH:=//p' oxidns-rules-baseline/Makefile | head -n 1)"
 [ -n "$ROOT_VERSION" ] && [ -n "$ROOT_RELEASE" ] || {
 	echo "cannot read PKG_VERSION/PKG_RELEASE from Makefile" >&2
-	exit 1
-}
-[ -n "$RULES_VERSION" ] && printf '%s\n' "$RULES_HASH" | grep -Eq '^[0-9a-f]{64}$' || {
-	echo "rules baseline PKG_VERSION/PKG_HASH missing or not a SHA256" >&2
 	exit 1
 }
 root_version_re="$(printf '%s' "$ROOT_VERSION" | sed 's/\./\\./g')"
@@ -1273,36 +1297,11 @@ for readme in README.md README.en.md; do
 		exit 1
 	}
 done
-grep -q "rules-v\$(PKG_VERSION)" oxidns-rules-baseline/Makefile || {
-	echo "rules baseline PKG_SOURCE_URL must use rules-v\$(PKG_VERSION)" >&2
-	exit 1
-}
 # These two blocks assert properties of THIS repo's GitHub workflows. The
 # buddycompile snapshot vendors the package with .github/ deliberately stripped
 # (pin-sources.py ALWAYS_SKIP), so the files are absent there by design: skip
 # loudly instead of failing a check that cannot possibly read them.
 if [ -d .github/workflows ]; then
-# The workflow summary prints the values a maintainer must copy into the
-# Makefile; fail if those labels drift.
-grep -q 'PKG_VERSION:=\${VERSION}' .github/workflows/rules-release.yml || {
-	echo "rules-release.yml summary must print PKG_VERSION:=\${VERSION}" >&2
-	exit 1
-}
-grep -q 'PKG_HASH:=' .github/workflows/rules-release.yml || {
-	echo "rules-release.yml summary must print PKG_HASH" >&2
-	exit 1
-}
-grep -q 'rules-v\${VERSION}' .github/workflows/rules-release.yml || {
-	echo "rules-release.yml must publish rules-v\${VERSION} tags" >&2
-	exit 1
-}
-# Bumping oxidns-rules-baseline/Makefile by hand was the step that got skipped
-# for weeks, leaving the firmware on a stale baseline. The publish workflow has
-# to do it.
-grep -q 'chore(rules): pin bundled baseline' .github/workflows/rules-release.yml || {
-	echo "rules-release.yml must pin oxidns-rules-baseline/Makefile after publishing" >&2
-	exit 1
-}
 
 # [workflow hardening] every action must be pinned to a full 40-hex SHA with a
 # trailing '# vX' comment, every job must declare a timeout, and the default
@@ -1331,10 +1330,6 @@ fi
 # expression, and the vendored CodeMirror MIT license ships in metadata.
 grep -q '^PKG_LICENSE_FILES:=LICENSE' oxidns-core/Makefile || {
 	echo "oxidns-core/Makefile must declare PKG_LICENSE_FILES for upstream LICENSE" >&2
-	exit 1
-}
-grep -q '^PKG_LICENSE:=GPL-3.0-or-later AND WTFPL$' oxidns-rules-baseline/Makefile || {
-	echo "rules baseline PKG_LICENSE must match the two shipped lists" >&2
 	exit 1
 }
 grep -q 'oxidns-codemirror/LICENSE' Makefile || {
@@ -1442,7 +1437,7 @@ assertPostMountPoll(fs.readFileSync(`${base}/logs.js`, 'utf8'), 'logs.js',
 for (const name of ['parts/hijack', 'parts/overview'])
 	assertTabbedPoll(fs.readFileSync(`${base}/${name}.js`, 'utf8'), `${name}.js`);
 
-for (const name of ['parts/core', 'parts/rules', 'parts/geo']) {
+for (const name of ['parts/core', 'parts/geo']) {
 	const src = fs.readFileSync(`${base}/${name}.js`, 'utf8');
 	if (!/watchActivation\(/.test(src))
 		throw new Error(`${name}.js: progress polling must pause on cbi-tab-inactive`);
@@ -1484,79 +1479,6 @@ if (!rejected)
 NODE
 fi
 
-# [build-rules] Negative fixtures for the validators. These must fail on
-# malformed input; a validator that accepts everything is worse than none.
-(
-	eval "$(sed -n '/^validate_domain_set() {/,/^}/p' scripts/build-rules-baseline.sh)"
-	eval "$(sed -n '/^validate_plain_list() {/,/^}/p' scripts/build-rules-baseline.sh)"
-	eval "$(sed -n '/^validate_adguard_list() {/,/^}/p' scripts/build-rules-baseline.sh)"
-	fixtures="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-validator-fixtures.XXXXXX")"
-	trap 'rm -rf "$fixtures"' EXIT
-	printf 'good.example.com\n' > "$fixtures/domain-ok.txt"
-	printf 'this is not a domain\n' > "$fixtures/domain-bad.txt"
-	printf '<html><body>error</body></html>\n' > "$fixtures/plain-bad.txt"
-	printf '||example.com^\n' > "$fixtures/adguard-ok.txt"
-	printf '<html><body>error</body></html>\n' > "$fixtures/adguard-bad.txt"
-	validate_domain_set "$fixtures/domain-ok.txt" 1
-	validate_plain_list "$fixtures/domain-ok.txt" 1
-	validate_adguard_list "$fixtures/adguard-ok.txt" 1
-	if validate_domain_set "$fixtures/domain-bad.txt" 1; then
-		echo "validate_domain_set accepted a malformed line" >&2
-		exit 1
-	fi
-	if validate_plain_list "$fixtures/plain-bad.txt" 1; then
-		echo "validate_plain_list accepted an HTML error page" >&2
-		exit 1
-	fi
-	if validate_adguard_list "$fixtures/adguard-bad.txt" 1; then
-		echo "validate_adguard_list accepted an HTML error page" >&2
-		exit 1
-	fi
-)
-
-# [reproducibility] Two offline builds from identical fixture data must
-# produce byte-identical tarballs. curl is stubbed from PATH so this needs no
-# network access and cannot be affected by upstream list churn.
-(
-	repro_dir="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-rules-repro.XXXXXX")"
-	trap 'rm -rf "$repro_dir"' EXIT
-	mkdir -p "$repro_dir/bin" "$repro_dir/fixtures"
-	awk 'BEGIN { for (i = 0; i < 50000; i++) print "||example.com^" }' > "$repro_dir/fixtures/filter_1.txt"
-	awk 'BEGIN { for (i = 0; i < 50000; i++) printf "server=/example%d.com/127.0.0.1#53\n", i }' > "$repro_dir/fixtures/accelerated-domains.china.conf"
-	cat > "$repro_dir/bin/curl" <<'EOF'
-#!/bin/sh
-set -eu
-out=""
-url=""
-while [ "$#" -gt 0 ]; do
-	case "$1" in
-		-o) out="$2"; shift 2 ;;
-		--proto|--proto-redir|--max-redirs|--retry|--max-time) shift 2 ;;
-		--*) shift ;;
-		*) url="$1"; shift ;;
-	esac
-done
-case "$url" in
-	*filter_1.txt) name=filter_1.txt ;;
-	*accelerated-domains.china.conf) name=accelerated-domains.china.conf ;;
-	*) echo "unexpected URL: $url" >&2; exit 1 ;;
-esac
-cp "${FIXTURE_DIR:?}/$name" "$out"
-EOF
-	chmod 755 "$repro_dir/bin/curl"
-	PATH="$repro_dir/bin:$PATH" FIXTURE_DIR="$repro_dir/fixtures" \
-		OUT_DIR="$repro_dir/out1" SOURCE_DATE_EPOCH=1767225600 \
-		scripts/build-rules-baseline.sh 2026.01.01 >/dev/null
-	PATH="$repro_dir/bin:$PATH" FIXTURE_DIR="$repro_dir/fixtures" \
-		OUT_DIR="$repro_dir/out2" SOURCE_DATE_EPOCH=1767225600 \
-		scripts/build-rules-baseline.sh 2026.01.01 >/dev/null
-	cmp "$repro_dir/out1/oxidns-rules-baseline-2026.01.01.tar.gz.sha256" \
-		"$repro_dir/out2/oxidns-rules-baseline-2026.01.01.tar.gz.sha256" || {
-		echo "rules baseline rebuild is not reproducible" >&2
-		exit 1
-	}
-	cmp "$repro_dir/out1/CONTENT-SHA256" "$repro_dir/out2/CONTENT-SHA256"
-)
 
 # [cross-agent contracts] Guards for fixes owned by other agents. Patterns
 # are deliberately tolerant of quoting/formatting changes.
@@ -1621,16 +1543,33 @@ for (const [, hash] of coreMk.matchAll(/PKG_HASH:=([0-9a-f]{64})/g)) {
 throw new Error('core.sha256 must match a PKG_HASH pinned in oxidns-core/Makefile');
 NODE
 fi
-# The rules resolver must not consult the pin policy at all. Awk rather than
-# grep so the assertion is scoped to that one function.
-if awk '/^rules_resolve_release\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+# [geo follows the newest release] The geo data is a data channel like the
+# rules: a firmware-pinned tag can never deliver the daily update. The
+# resolver must therefore pick the newest published release and take the
+# expected digest from the release metadata, and it must not consult the
+# pin policy at all.
+if awk '/^geo_resolve_latest\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns | grep -q 'runtime_pin_policy'; then
-	echo "rules_resolve_release must not be pinned to the firmware (see README)" >&2
+	echo "geo_resolve_latest must not be pinned to the firmware (see README)" >&2
 	exit 1
 fi
-if ! awk '/^rules_resolve_release\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+if ! awk '/^geo_resolve_latest\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns | grep -q 'releases?per_page=100'; then
-	echo "rules_resolve_release must resolve the newest published release" >&2
+	echo "geo_resolve_latest must resolve the newest published release" >&2
+	exit 1
+fi
+# The digest must come from the release asset metadata, not from a constant.
+if ! awk '/^geo_resolve_latest\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns | grep -q 'select_release_asset'; then
+	echo "geo_resolve_latest must take the digest from the release asset metadata" >&2
+	exit 1
+fi
+# The download path must consume the resolved URLs and digests.
+if ! grep -q 'GEO_LATEST_IP_URL' root/usr/libexec/rpcd/luci.oxidns ||
+   ! grep -q 'GEO_LATEST_IP_SHA256' root/usr/libexec/rpcd/luci.oxidns ||
+   ! grep -q 'GEO_LATEST_SITE_URL' root/usr/libexec/rpcd/luci.oxidns ||
+   ! grep -q 'GEO_LATEST_SITE_SHA256' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "the geo download must use the resolved latest URLs and digests" >&2
 	exit 1
 fi
 if ! grep -q 'release_pin_required' root/usr/libexec/rpcd/luci.oxidns; then

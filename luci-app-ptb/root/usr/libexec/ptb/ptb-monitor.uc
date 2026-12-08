@@ -41,21 +41,30 @@ function extract_added_chains(line) {
 	return out;
 }
 
-function matches_configured_chain(added_chains) {
+function log_monitor(msg, level) {
+	ptb.append_log('monitor', msg, level ?? 'info', true);
+	warn(sprintf('[monitor] %s\n', msg));
+}
+
+function find_matched_chains(added_chains) {
 	let uci_data = ptb.load_uci_config();
 	if (!uci_data.enabled || length(uci_data.config.chains) == 0)
-		return false;
+		return [];
 
 	let wanted = {};
 	for (let c in uci_data.config.chains)
 		wanted[c] = true;
 
+	let seen = {};
+	let matched = [];
 	for (let key in added_chains) {
-		if (exists(wanted, key))
-			return true;
+		if (exists(wanted, key) && !exists(seen, key)) {
+			seen[key] = true;
+			push(matched, key);
+		}
 	}
 
-	return false;
+	return matched;
 }
 
 let nft_pid = null;
@@ -87,7 +96,7 @@ function run_recover() {
 	});
 
 	if (!recover_proc)
-		warn('ptb-monitor: failed to spawn ptb.uc recover\n');
+		log_monitor('failed to spawn ptb.uc recover', 'err');
 }
 
 schedule_recover = function() {
@@ -115,6 +124,7 @@ function shutdown() {
 
 	shutting_down = true;
 	exit_code = 0;
+	log_monitor('stopped nftables chain monitor');
 
 	if (debounce_timer) {
 		debounce_timer.cancel();
@@ -126,17 +136,20 @@ function shutdown() {
 
 uloop.init();
 
-uloop.signal('SIGTERM', shutdown);
-uloop.signal('SIGINT', shutdown);
+let sig_term = uloop.signal('SIGTERM', shutdown);
+let sig_int = uloop.signal('SIGINT', shutdown);
 
 monitor_task = uloop.task((pipe) => {
-	let p = fs.popen([ 'sh', '-c', 'echo $$; exec nft -j monitor chains' ], 'r');
-	if (!p)
+	let p = fs.popen('echo $$; exec nft -j monitor chains', 'r');
+	if (!p) {
+		warn(sprintf('ptb-monitor: fs.popen failed: %s\n', fs.error() ?? 'unknown error'));
 		return { type: 'exit', reason: 'spawn_failed', code: -1 };
+	}
 
 	let first = p.read('line');
-	if (first == null) {
+	if (!first || length(first) == 0) {
 		let rc = p.close();
+		warn(sprintf('ptb-monitor: failed to read monitor pid (code=%s)\n', '' + (rc ?? -1)));
 		return { type: 'exit', reason: 'eof', code: rc };
 	}
 
@@ -145,7 +158,7 @@ monitor_task = uloop.task((pipe) => {
 		pipe.send({ type: 'pid', pid: pid });
 
 	let line;
-	while ((line = p.read('line')) != null) {
+	while ((line = p.read('line')) != null && length(line) > 0) {
 		let added = extract_added_chains(line);
 		if (length(added) > 0)
 			pipe.send({ type: 'chains_added', chains: added });
@@ -160,12 +173,19 @@ monitor_task = uloop.task((pipe) => {
 	if (msg.type == 'pid') {
 		nft_pid = msg.pid;
 	} else if (msg.type == 'chains_added') {
-		if (!shutting_down && matches_configured_chain(msg.chains))
-			schedule_recover();
+		if (!shutting_down) {
+			let matched = find_matched_chains(msg.chains);
+			if (length(matched) > 0) {
+				log_monitor(sprintf('chain added (%s), scheduling recover in %dms', join(', ', matched), DEBOUNCE_MS));
+				schedule_recover();
+			}
+		}
 	} else if (msg.type == 'exit') {
 		worker_exited = true;
 		if (!shutting_down) {
 			exit_code = 1;
+			log_monitor(sprintf('worker exited unexpectedly (reason=%s, code=%s)',
+				msg.reason ?? 'unknown', '' + (msg.code ?? -1)), 'err');
 			if (debounce_timer) {
 				debounce_timer.cancel();
 				debounce_timer = null;
@@ -176,10 +196,12 @@ monitor_task = uloop.task((pipe) => {
 });
 
 if (!monitor_task) {
-	warn('ptb-monitor: failed to start monitor task\n');
+	log_monitor('failed to start monitor task', 'err');
 	uloop.done();
 	exit(1);
 }
+
+log_monitor('started nftables chain monitor');
 
 uloop.run();
 
@@ -194,6 +216,6 @@ if (monitor_task && !worker_exited)
 uloop.done();
 
 if (!worker_exited && nft_pid != null && nft_pid > 0)
-	system([ 'kill', '-TERM', '' + nft_pid ]);
+	system(sprintf('kill -TERM %d 2>/dev/null', nft_pid));
 
 exit(exit_code);

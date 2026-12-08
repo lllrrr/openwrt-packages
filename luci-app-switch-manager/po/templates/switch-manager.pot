@@ -648,9 +648,15 @@ msgstr ""
 msgid "DSA switch"
 msgstr ""
 
+msgctxt "switch-manager"
 msgid "Supported"
 msgstr ""
 
+msgctxt "switch-manager"
+msgid "Unsupported"
+msgstr ""
+
+msgctxt "switch-manager"
 msgid "Unknown"
 msgstr ""
 
@@ -670,6 +676,12 @@ msgid "Available"
 msgstr ""
 
 msgid "Missing"
+msgstr ""
+
+msgid "Backup Management"
+msgstr ""
+
+msgid "Unable to load configuration backups."
 msgstr ""
 
 msgid "Configuration backups"
