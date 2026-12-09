@@ -4,6 +4,7 @@
 'require view.oxidns.tabs as tabs';
 'require ui';
 'require view.oxidns.modal as modal';
+'require view.oxidns.styles as styles';
 'require poll';
 
 /*
@@ -198,7 +199,7 @@ function renderRow(label, value, id) {
 		attrs.id = id;
 
 	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
+		E('div', { 'class': 'td left oxidns-field-label' }, label),
 		E('div', attrs, valueOrDash(value))
 	]);
 }
@@ -461,6 +462,7 @@ return baseclass.extend({
 	},
 
 	render: function(data) {
+		styles.inject();
 		beginRender();
 		var hijack = (data && data.hijack) || {};
 		var status = (data && data.status) || {};
@@ -479,20 +481,20 @@ return baseclass.extend({
 				E('h3', {}, _('Status')),
 				E('div', {
 					'id': 'oxidns-hijack-core-hint',
-					'class': 'alert-message warning',
-					'style': 'margin: 1em 0; display: none;'
+					'class': 'alert-message warning oxidns-section-gap',
+					'style': 'display: none;'
 				}),
 				E('div', {
 					'id': 'oxidns-hijack-error',
-					'class': 'alert-message error',
+					'class': 'alert-message error oxidns-section-gap',
 					'aria-live': 'polite',
-					'style': 'margin: 1em 0; display: none;'
+					'style': 'display: none;'
 				}),
 				E('div', {
 					'id': 'oxidns-hijack-dirty',
-					'class': 'alert-message warning',
+					'class': 'alert-message warning oxidns-section-gap',
 					'aria-live': 'polite',
-					'style': 'margin: 1em 0; display: none;'
+					'style': 'display: none;'
 				}, _('You have unsaved changes. Remote updates are paused until you Apply or Cancel.')),
 				E('div', { 'class': 'table cbi-section-table' }, [
 					renderRow(_('Status'), hijackStatusBadge(hijack)),
@@ -502,8 +504,8 @@ return baseclass.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Configuration')),
-				E('div', { 'style': 'margin: .75em 0;' }, [
-					E('label', { 'style': 'display: block; margin-bottom: .35em;' }, [
+				E('div', { 'class': 'oxidns-section-gap-sm' }, [
+					E('label', { 'class': 'oxidns-label-block' }, [
 						E('input', {
 							'id': 'oxidns-hijack-mode-auto',
 							'type': 'radio',

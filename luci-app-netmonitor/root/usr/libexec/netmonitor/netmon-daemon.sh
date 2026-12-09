@@ -13,7 +13,7 @@
 #   3. 严格校验用户输入，ping 目标始终以引号包裹且禁止以 '-' 开头，杜绝命令注入。
 #   4. 任何异常都被收敛为明确的错误码（超时 / DNS / 不可达 / 其它），不笼统报「网络异常」。
 #   5. 每个目标可独立选择探测方式：icmp（默认，ping 回显）或 tcp（TCP 连接握手）。
-#      TCP 探测优先使用 curl 的 %{time_connect} 作为握手 RTT；因为固件自带的 nc
+#      TCP 探测优先使用 curl 的 %{time_connect} - %{time_namelookup} 作为握手 RTT；因为固件自带的 nc
 #      常为精简版 busybox applet（usage 只有 `nc [IPADDR PORT]`，不支持 -w），
 #      既无法限制超时也不能「只建连不传数据」，直接用于探测会挂住整轮检测，
 #      所以只有当 nc 确实支持 -w 时才把它作为后备。两者都不可用时 TCP 目标
@@ -56,9 +56,11 @@ TAG=netmonitor
 
 # 每个统计段包含的采样点数（段满后固化为一行，便于裁剪与快速聚合）
 CHUNK=60
-# 直方图桶上界（毫秒），共 17 个桶，用于估算 P50/P95/P99
-BUCKETS="1 5 10 20 30 40 50 75 100 150 200 300 400 500 750 1000"
-NB=17
+# 直方图桶上界（毫秒），共 23 个桶（22 个有限桶 + 1 个溢出桶），用于估算 P50/P95/P99。
+# 有限上界覆盖到 30000ms，与 UCI timeout 的 30s 上限一致；超过上界的样本
+# 仍落入溢出桶，但 percentile() 不再用固定的 +1000ms 插值封顶。
+BUCKETS="1 5 10 20 30 40 50 75 100 150 200 300 400 500 750 1000 2000 3000 5000 10000 20000 30000"
+NB=23
 
 TAB=$(printf '\t')
 
@@ -389,8 +391,10 @@ lat_over_budget() {
 #
 # 因此 TCP 探测的首选实现是 curl：
 #   * --connect-timeout 限定握手超时，保证探测有上界；
-#   * -w '%{time_connect}' 直接输出 TCP 三次握手耗时（微秒精度），
-#     语义上正好等于「TCP ping」的 RTT。
+#   * -w '%{time_connect} %{time_namelookup}'  两个累计时间（秒，微秒精度）；
+#     curl 的 time_connect 是「从 start 到 TCP 连接完成」，包含 DNS 解析，
+#     纯握手耗时必须用 time_connect - time_namelookup，否则域名目标会把
+#     DNS 时间混进 RTT。
 # 而 busybox 的 date 不支持 %N（实测 `date +%s%N` 只返回秒），纯 shell 无法
 # 自行测量毫秒级耗时，这也是必须依赖 curl 的原因。
 #
@@ -474,7 +478,7 @@ run_check_tcp() {
 	local out="$TMP_DIR/$id.out"
 	local errf="$TMP_DIR/$id.err"
 	local lat='-' ok=0 eno=$E_OTHER sent=1 recv=0 cap
-	local dev= fam_opt= tc= url= rc= tcval= parsed= t0= t1= nc_host=
+	local dev= fam_opt= tc= url= rc= timing= parsed= t0= t1= nc_host=
 
 	if [ "$TCP_TOOL" = "none" ]; then
 		printf '%s\t%s\t%s\t%s\t%s\n' '-' '0' "$E_OTHER" "$sent" '0' > "$res"
@@ -507,10 +511,11 @@ run_check_tcp() {
 
 		# -q                  忽略 ~/.curlrc
 		# -m / --connect-timeout  限定整体与握手超时
-		# -w '%{time_connect}'    TCP 握手耗时（秒，微秒精度）
+		# -w 同时输出 time_connect 与 time_namelookup（秒）：
+		#   curl 的 time_connect 含 DNS，必须减去 time_namelookup 才是纯握手
 		set -- curl -q -s -o /dev/null \
 			-m "$timeout" --connect-timeout "$timeout" \
-			-w '%{time_connect}'
+			-w '%{time_connect} %{time_namelookup}'
 		[ -n "$fam_opt" ] && set -- "$@" "$fam_opt"
 		[ -n "$dev" ] && set -- "$@" --interface "$dev"
 		# --noproxy：避免被环境里的 http_proxy 改写探测目标。
@@ -529,15 +534,24 @@ run_check_tcp() {
 		rc=0
 		"$@" > "$out" 2> "$errf" || rc=$?
 
-		tcval=$(cat "$out" 2>/dev/null)
-		case "$tcval" in
-			''|*[!0-9.]*) tcval=0 ;;
+		timing=$(cat "$out" 2>/dev/null)
+		case "$timing" in
+			''|*[!0-9.\ ]*) timing='0 0' ;;
 		esac
 
 		# 连接成功 ⇔ time_connect > 0（握手失败时 curl 输出 0.000000）
-		parsed=$(awk -v v="$tcval" 'BEGIN {
-			if (v + 0 > 0) printf "%.3f\t1\n", v * 1000;
-			else           printf "-\t0\n";
+		# 握手 RTT = time_connect - time_namelookup，再换算成毫秒。
+		parsed=$(awk -v v="$timing" 'BEGIN {
+			n = split(v, A, " ");
+			tc = A[1] + 0;
+			nl = (n >= 2) ? (A[2] + 0) : 0;
+			if (tc > 0) {
+				hs = tc - nl;
+				if (hs < 0) hs = 0;
+				printf "%.3f\t1\n", hs * 1000;
+			} else {
+				printf "-\t0\n";
+			}
 		}')
 		lat=$(printf '%s' "$parsed" | cut -f1)
 		ok=$(printf '%s' "$parsed" | cut -f2)

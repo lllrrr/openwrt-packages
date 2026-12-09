@@ -46,6 +46,10 @@
 'require netmonitor.ui as nmui';
 
 var CSS_ID = 'nm-netmonitor-css';
+/* v2 设计系统三件套：注入顺序必须为 tokens → base → components（后者依赖前者的
+ * CSS 自定义属性与基类）。用独立的 id 前缀，避免与旧的 style.css 守卫冲突。 */
+var CSS_V2_FILES = ['tokens.css', 'base.css', 'components.css'];
+var CSS_V2_PREFIX = 'nm-netmonitor-css-v2-';
 var I18N_DOMAIN = 'luci-app-netmonitor';
 
 /* ---------------------------------------------------------------- 资源 */
@@ -71,6 +75,18 @@ function ensureCss() {
 	link.type = 'text/css';
 	link.href = resourceUrl('netmonitor/style.css');
 	document.head.appendChild(link);
+
+	/* v2 薄壳视图依赖这三份样式；重复调用由各自 id 守卫，天然幂等。 */
+	for (var i = 0; i < CSS_V2_FILES.length; i++) {
+		if (document.getElementById(CSS_V2_PREFIX + i))
+			continue;
+		var v2 = document.createElement('link');
+		v2.id = CSS_V2_PREFIX + i;
+		v2.rel = 'stylesheet';
+		v2.type = 'text/css';
+		v2.href = resourceUrl('netmonitor/' + CSS_V2_FILES[i]);
+		document.head.appendChild(v2);
+	}
 }
 
 /* 加载插件自己的 i18n domain。

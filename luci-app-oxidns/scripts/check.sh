@@ -29,6 +29,7 @@ for (const file of [
 	'htdocs/luci-static/resources/view/oxidns/config.js',
 	'htdocs/luci-static/resources/view/oxidns/data.js',
 	'htdocs/luci-static/resources/view/oxidns/logs.js',
+	'htdocs/luci-static/resources/view/oxidns/metrics.js',
 	'htdocs/luci-static/resources/view/oxidns/modal.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/overview.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/core.js',
@@ -36,7 +37,6 @@ for (const file of [
 	'htdocs/luci-static/resources/view/oxidns/parts/settings.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/prewarm.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/hijack.js',
-	'htdocs/luci-static/resources/view/oxidns/parts/geo.js',
 ]) {
 	const source = fs.readFileSync(file, 'utf8');
 	const re = /_\(\s*(['"])((?:\\.|[^\\])*?)\1\s*\)/g;
@@ -57,7 +57,7 @@ const viewPaths = menuPaths.filter(k => menu[k].hidden !== true);
 if (viewPaths.length !== 4)
 	throw new Error(`expected 4 visible consolidated views, found ${viewPaths.length}: ${viewPaths.join(', ')}`);
 const compatPaths = [
-	'core', 'settings', 'geo', 'hijack', 'prewarm'
+	'core', 'data', 'settings', 'hijack', 'prewarm'
 ].map(name => `admin/services/oxidns/${name}`);
 for (const path of compatPaths) {
 	const entry = menu[path];
@@ -66,7 +66,7 @@ for (const path of compatPaths) {
 }
 
 const panelDir = 'htdocs/luci-static/resources/view/oxidns/parts';
-const legacyRoute = /L\.url\(['"]admin\/services\/oxidns\/(core|settings|rules|geo|hijack|prewarm)['"]\)/;
+const legacyRoute = /L\.url\(['"]admin\/services\/oxidns\/(core|settings|rules|hijack|prewarm)['"]\)/;
 for (const name of fs.readdirSync(panelDir).filter(f => f.endsWith('.js'))) {
 	const source = fs.readFileSync(`${panelDir}/${name}`, 'utf8');
 	const match = source.match(legacyRoute);
@@ -146,6 +146,15 @@ grep -q 'OXIDNS_API_USER=\$API_USER' root/etc/init.d/oxidns
 grep -q 'OXIDNS_API_PASS=\$API_PASS' root/etc/init.d/oxidns
 grep -q 'export OXIDNS_API_USER' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'export OXIDNS_API_PASS' root/usr/libexec/rpcd/luci.oxidns
+# Every rpcd method that calls the core API must resolve credentials through
+# the shared helper. load_api_credentials() only fills API_USER/API_PASS, so a
+# method reading OXIDNS_API_* right after it sends an empty Basic Auth header;
+# the metrics proxy then returned api_auth on an authenticated core and every
+# panel silently rendered as zero.
+grep -q '^resolve_api_credentials()' root/usr/libexec/rpcd/luci.oxidns
+test "$(grep -c '^[[:space:]]*resolve_api_credentials$' root/usr/libexec/rpcd/luci.oxidns)" -ge 2
+awk '/^metrics_core_get\(\)/{f=1} f&&/resolve_api_credentials/{ok=1} f&&/^}/{exit ok?0:1}' root/usr/libexec/rpcd/luci.oxidns
+awk '/^metrics_core_get\(\)/{f=1} f&&/load_api_credentials/{bad=1} f&&/^}/{exit bad?1:0}' root/usr/libexec/rpcd/luci.oxidns
 # Boot self-heal: missing/unsafe/incomplete credential files must be
 # regenerated before procd builds the env, otherwise a fresh firmware with an
 # unresolvable ${OXIDNS_API_USER}/${OXIDNS_API_PASS} leaves the API/WebUI dead.
@@ -156,15 +165,17 @@ grep -q 'auth_write_file()' root/usr/libexec/oxidns-auth
 grep -q 'ensure_api_credentials' root/etc/init.d/oxidns
 grep -q 'uci -q delete "$UCI_PACKAGE.$UCI_SECTION.api_pass"' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'api-credentials' htdocs/luci-static/resources/view/oxidns/parts/settings.js
-# [Credential UI] 密码框必须按 LuCI 自带控件渲染：cbi-input-password 星号 +
-# .control-group 里的显示按钮紧随输入框。之前生成/查看凭据用的是明文 input，
-# 一次性密码直接以光文出现在弹窗里。
+# [Credential UI] 生成弹窗里的密码框按 LuCI 自带控件渲染：cbi-input-password
+# 星号 + .control-group 里的显隐按钮。查看弹窗则是纯文本只读值 + 复制按钮，
+# 不能出现伪装成可编辑的 readonly input。
 SETTINGS=htdocs/luci-static/resources/view/oxidns/parts/settings.js
 grep -q 'function passwordField(input)' "$SETTINGS"
 grep -q 'cbi-input-password' "$SETTINGS"
 grep -q 'cbi-button cbi-button-neutral' "$SETTINGS"
 grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-generated-password'
-grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-revealed-password'
+grep -q 'function readOnlyValue(' "$SETTINGS"
+grep -q 'oxidns-readonly-value' "$SETTINGS"
+grep -q 'copyValueButton(' "$SETTINGS"
 # 上面这些只能证明函数名和类名还在：输入框可能仍是 type=text，显示按钮可能落在
 # .control-group 外面，保存后 proxy 可能被改回明文。用真实 LuCI 客户端渲染面板、
 # 打开两个凭据弹窗并真的点按钮，断言运行时 DOM。退出码 2 表示缺 jsdom/LUCI_RES，
@@ -1001,12 +1012,29 @@ if ! awk '/^load_prewarm_settings\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 fi
 test -s root/usr/share/oxidns/prewarm.default.txt
 # The shipped general-purpose config must stay installable and generic.
+# A device's real config (LAN addresses, privacy/ad domain lists, blacklist)
+# must never be committed: config.full.yaml is the only tracked YAML.
 test -s root/usr/share/oxidns/config.full.yaml
+if find . -path ./.git -prune -o -name '*v12*.yaml' -print | grep -q .; then
+	echo "a device-specific v12 config must not be committed" >&2
+	exit 1
+fi
 grep -q 'response_selection: consensus' root/usr/share/oxidns/config.full.yaml
 grep -q 'type: learn_domain' root/usr/share/oxidns/config.full.yaml
 grep -q 'type: has_wanted_ans' root/usr/share/oxidns/config.full.yaml
-if grep -qE 'missav|jable|my-home|corp\.example|2026-12-04|NetForgeCN' root/usr/share/oxidns/config.full.yaml; then
+grep -q 'qname \$learned_cn' root/usr/share/oxidns/config.full.yaml || {
+	echo "the generic config must route learned domains to the CN upstream" >&2
+	exit 1
+}
+if grep -qE 'missav|jable|my-home|corp\.example|2026-12-04' root/usr/share/oxidns/config.full.yaml; then
 	echo "config.full.yaml must not contain personal or revision-only content" >&2
+	exit 1
+fi
+# The self-maintained geo source is the one vendor-specific URL the generic
+# template is allowed to carry; anything else NetForgeCN-specific stays out.
+if grep 'NetForgeCN' root/usr/share/oxidns/config.full.yaml |
+	grep -vq 'NetForgeCN/v2ray-rules-dat'; then
+	echo "config.full.yaml may only name NetForgeCN as the geo data source" >&2
 	exit 1
 fi
 test -x root/usr/libexec/oxidns-prewarm
@@ -1125,24 +1153,6 @@ sh -n scripts/build-luci-package.sh
 sh -n scripts/integration-check.sh
 sh -n scripts/service-check.sh
 sh -n scripts/release-check.sh
-sh -n scripts/test-geo-timer.sh
-sh -n scripts/test-geo-latest.sh
-
-# Geo data follows the releases/latest pointers: no API lookup, no dated tag
-# and no SHA-256 pin. Drive the real download entry point with mocked helpers.
-sh scripts/test-geo-latest.sh || {
-	echo "the geo download must follow releases/latest and must not require a digest" >&2
-	exit 1
-}
-
-# The daily updater must not record a refused download as done: ubus exits 0
-# even when the rpcd method answers {"ok":false}, so only the response tells
-# the truth. These tests run the real timer against mocked commands.
-sh scripts/test-geo-timer.sh || {
-	echo "the daily geo updater must retry refused updates and mark accepted ones" >&2
-	exit 1
-}
-
 # [cache lookup removed] Keep the page and its RPC surface gone. A stale menu
 # entry or ACL method would leave a dead view in LuCI, so fail if any of them
 # ever comes back.
@@ -1262,30 +1272,67 @@ if grep -nE 'oxidns-rules-baseline|Assets[[:space:]]*->[[:space:]]*Rules|`Rules`
 	exit 1
 fi
 
-# [r35] The daily Geo update must stay wired: the timer asks rpcd to fetch the
-# newest release once a day, and the init script starts it as its own procd
-# instance so a failure there cannot affect the DNS service.
-test -s root/usr/libexec/oxidns-geo-timer || {
-	echo "the daily geo updater must stay installed (r35)" >&2
+# [geo via core] Geo data is now downloaded by the core's `download` executor
+# and refreshed by a cron job. The LuCI page, rpcd endpoints and shell timer
+# must stay gone: leaving any of them behind gives two conflicting writers.
+test ! -e root/usr/libexec/oxidns-geo-timer || {
+	echo "the retired geo timer must stay removed" >&2
 	exit 1
 }
-grep -q 'oxidns-geo-timer' root/etc/init.d/oxidns || {
-	echo "the init script must start the daily geo updater (r35)" >&2
+test ! -e scripts/test-geo-timer.sh || {
+	echo "the retired geo timer test must stay removed" >&2
 	exit 1
 }
-grep -q 'OXIDNS_GEO_UPDATE_HOUR' root/usr/libexec/oxidns-geo-timer || {
-	echo "the daily geo updater must keep its hour configurable (r35)" >&2
+test ! -e scripts/test-geo-latest.sh || {
+	echo "the retired geo rpcd test must stay removed" >&2
 	exit 1
 }
-grep -q 'geo_download' root/usr/libexec/oxidns-geo-timer || {
-	echo "the daily geo updater must trigger the geo download (r35)" >&2
+if grep -q 'oxidns-geo-timer' root/etc/init.d/oxidns scripts/build-luci-package.sh; then
+	echo "no init/package hook may start the retired geo timer" >&2
+	exit 1
+fi
+if grep -q 'oxidns/geo' root/usr/share/luci/menu.d/luci-app-oxidns.json; then
+	echo "the Geo Data menu entry must stay removed" >&2
+	exit 1
+fi
+for method in geo_get geo_save geo_reset geo_download geo_progress; do
+	if grep -q "\"$method\"" root/usr/share/rpcd/acl.d/luci-app-oxidns.json ||
+	   grep -q "$method)" root/usr/libexec/rpcd/luci.oxidns; then
+		echo "the $method rpcd method must stay removed" >&2
+		exit 1
+	fi
+done
+
+# The shipped config owns the geo update: latest pointers, no digest, no
+# startup fetch (a cold boot may have no uplink), and a cron job that reloads
+# the providers after the download.
+CONFIG=root/usr/share/oxidns/config.full.yaml
+grep -q 'type: download' "$CONFIG" || {
+	echo "the shipped config must use the core download executor" >&2
 	exit 1
 }
-# The download itself must follow the newest release, not a dated pin.
-grep -q 'releases/latest/download/' root/usr/libexec/rpcd/luci.oxidns || {
-	echo "the geo download must follow the newest published release" >&2
+for url in releases/latest/download/geoip.dat releases/latest/download/geosite.dat; do
+	grep -q "$url" "$CONFIG" || {
+		echo "the download executor must follow $url" >&2
+		exit 1
+	}
+done
+grep -q 'startup_if_missing: false' "$CONFIG" || {
+	echo "startup download must stay off so a cold boot cannot abort the core" >&2
 	exit 1
 }
+grep -q 'schedule: "0 3 \* \* \*"' "$CONFIG" || {
+	echo "the geo cron job must run daily at 03:00 local time" >&2
+	exit 1
+}
+geo_job="$(awk '/name: geo_data_update/{f=1} f{print} f&&/reload_geoip/{exit}' "$CONFIG")"
+case "$geo_job" in
+	*'$geo_download'*'$reload_geosite'*'$reload_geoip'*) ;;
+	*)
+		echo "the geo cron job must download first, then reload geo providers" >&2
+		exit 1
+		;;
+esac
 
 # [r22] apk protects /etc/init.d/*: without taking over the .apk-new copy, every
 # fix in the init script stays invisible on upgrade.
@@ -1294,34 +1341,30 @@ grep -q '/etc/init.d/oxidns.apk-new' Makefile || {
 	exit 1
 }
 
-# [r17] DNS hijack, CodeMirror editor and Geo data must stay wired:
-# consolidated tabs + ACL methods + rpcd emitters + frontend panels. A missing
-# piece leaves a dead tab or a page whose buttons all fail.
-# DNS hijack belongs under Configuration now; Runtime stays read-only status.
+# [r17] DNS hijack and the CodeMirror editor must stay wired: consolidated
+# tabs + ACL methods + rpcd emitters + frontend panels. A missing piece leaves
+# a dead tab or a page whose buttons all fail. DNS hijack belongs under
+# Configuration now; Runtime stays read-only status.
 grep -q 'parts.hijack' htdocs/luci-static/resources/view/oxidns/config.js
 if grep -q 'parts.hijack' htdocs/luci-static/resources/view/oxidns/overview.js; then
 	echo "DNS hijack must not be nested under Runtime" >&2
 	exit 1
 fi
-grep -q 'parts.geo' htdocs/luci-static/resources/view/oxidns/data.js
+if grep -q 'parts.geo' htdocs/luci-static/resources/view/oxidns/data.js; then
+	echo "the Assets page must not load the retired geo panel" >&2
+	exit 1
+fi
 # Every render() of a consolidated view installs a hashchange listener. Without
 # removing the previous one, re-rendering leaks listeners bound to dead panes.
 grep -q "removeEventListener('hashchange'" htdocs/luci-static/resources/view/oxidns/tabs.js
 test -s htdocs/luci-static/resources/view/oxidns/parts/hijack.js
-test -s htdocs/luci-static/resources/view/oxidns/parts/geo.js
-for method in hijack_get hijack_save geo_get geo_save geo_reset geo_download geo_progress; do
+for method in hijack_get hijack_save; do
 	grep -q "\"$method\"" root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 	grep -q "$method)" root/usr/libexec/rpcd/luci.oxidns
 done
-for view in hijack geo core; do
+for view in hijack core; do
 	test -s "htdocs/luci-static/resources/view/oxidns/parts/$view.js"
 done
-# Geo defaults must stay on the self-maintained rules source, not upstream's.
-grep -q 'NetForgeCN/v2ray-rules-dat' root/usr/libexec/rpcd/luci.oxidns
-if grep -q 'Loyalsoldier/v2ray-rules-dat@release' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "geo default must not fall back to upstream Loyalsoldier release" >&2
-	exit 1
-fi
 
 # [versions] Makefile, README examples and release workflow must agree. A
 # stale example is how users end up building a package whose version does not
@@ -1483,7 +1526,7 @@ assertPostMountPoll(fs.readFileSync(`${base}/logs.js`, 'utf8'), 'logs.js',
 for (const name of ['parts/hijack', 'parts/overview'])
 	assertTabbedPoll(fs.readFileSync(`${base}/${name}.js`, 'utf8'), `${name}.js`);
 
-for (const name of ['parts/core', 'parts/geo']) {
+for (const name of ['parts/core']) {
 	const src = fs.readFileSync(`${base}/${name}.js`, 'utf8');
 	if (!/watchActivation\(/.test(src))
 		throw new Error(`${name}.js: progress polling must pause on cbi-tab-inactive`);
@@ -1542,17 +1585,8 @@ if ! grep -q 'mktemp' root/usr/libexec/oxidns-prewarm; then
 	echo "prewarmer must use mktemp for its temporary files" >&2
 	exit 1
 fi
-if ! awk '/^valid_geo_url\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
-	root/usr/libexec/rpcd/luci.oxidns | grep -Eq '127\.|10\.|192\.168|169\.254|localhost|private'; then
-	echo "geo URL validation must reject private/loopback addresses" >&2
-	exit 1
-fi
 grep -q 'run_with_core_lock' root/usr/libexec/rpcd/luci.oxidns || {
-	echo "core/rules write paths must hold the shared lock" >&2
-	exit 1
-}
-grep -q 'geo_running' root/usr/libexec/rpcd/luci.oxidns || {
-	echo "geo write path needs a busy marker" >&2
+	echo "core write paths must hold the shared lock" >&2
 	exit 1
 }
 grep -q 'rollback' root/usr/libexec/rpcd/luci.oxidns || {
@@ -1589,50 +1623,24 @@ throw new Error('core.sha256 must match a PKG_HASH pinned in oxidns-core/Makefil
 NODE
 fi
 # [geo follows releases/latest] Geo data is a data channel, not an executable.
-# The defaults are GitHub's /releases/latest/download/ pointers: GitHub
+# The shipped config uses GitHub's /releases/latest/download/ pointers: GitHub
 # redirects them to the newest published release at fetch time. There is no
-# release-API lookup and no SHA-256 pin. A failed or truncated download is
-# discarded and the installed files are kept.
-if ! grep -q 'releases/latest/download/geoip.dat' root/usr/libexec/rpcd/luci.oxidns ||
-   ! grep -q 'releases/latest/download/geosite.dat' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "geo defaults must use the releases/latest/download pointers" >&2
+# release-API lookup, no dated tag and no SHA-256 pin. The core executor
+# replaces the target only after a successful fetch, so a failed download
+# leaves the previous file in place.
+if grep -Eq 'releases/download/20[0-9]{10}/' "$CONFIG"; then
+	echo "geo downloads must not be pinned to a dated release tag" >&2
 	exit 1
 fi
-if grep -Eq 'releases/download/\$DEFAULT_GEO_TAG|releases/download/20[0-9]{10}/' \
-	root/usr/libexec/rpcd/luci.oxidns; then
-	echo "geo defaults must not be pinned to a dated release tag" >&2
-	exit 1
-fi
-# The retired resolver / digest machinery must not come back.
+# The retired resolver / digest machinery must not come back in either layer.
 for dead in geo_resolve_latest geo_apply_latest GEO_LATEST_IP_SHA256 \
-	GEO_LATEST_SITE_SHA256 GEOIP_SHA256 GEOSITE_SHA256 \
-	'has no valid SHA-256 digest' 'custom GeoIP URL requires'; do
-	if grep -q "$dead" root/usr/libexec/rpcd/luci.oxidns; then
-		echo "the retired geo digest machinery must stay removed: $dead" >&2
+	GEO_LATEST_SITE_SHA256 GEOIP_SHA256 GEOSITE_SHA256 geo_is_legacy_default \
+	GEO_MIN_BYTES 'has no valid SHA-256 digest' 'custom GeoIP URL requires'; do
+	if grep -q "$dead" root/usr/libexec/rpcd/luci.oxidns "$CONFIG"; then
+		echo "the retired geo machinery must stay removed: $dead" >&2
 		exit 1
 	fi
 done
-if grep -Eq '"geo_save":\{[^}]*sha256' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "geo_save must not accept SHA-256 pins" >&2
-	exit 1
-fi
-if grep -Eq 'oxidns-geo-(ip|site)-sha|geoip_sha256|geosite_sha256' \
-	htdocs/luci-static/resources/view/oxidns/parts/geo.js; then
-	echo "the LuCI geo page must not expose SHA-256 input fields" >&2
-	exit 1
-fi
-# Without a digest, the minimum-size guard is what keeps a truncated payload
-# or an HTML error page from being installed as geodata.
-if ! grep -q 'GEO_MIN_BYTES' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "geo downloads must reject truncated payloads" >&2
-	exit 1
-fi
-# A sysupgrade keeps /etc/config/oxidns: dated URLs written by older builds
-# must be normalized back to the default pointer.
-if ! grep -q 'geo_is_legacy_default' root/usr/libexec/rpcd/luci.oxidns; then
-	echo "dated legacy geo URLs must be migrated to the latest default" >&2
-	exit 1
-fi
 if ! grep -q 'release_pin_required' root/usr/libexec/rpcd/luci.oxidns; then
 	echo "runtime updates must fail closed when no pin is available" >&2
 	exit 1

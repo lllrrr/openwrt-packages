@@ -8,37 +8,16 @@ import * as ptb from 'ptb.core';
 
 const DEBOUNCE_MS = 1500;
 
-function collect_added(obj, out) {
-	if (type(obj) != 'object')
-		return;
-
-	if (type(obj.add) == 'object' && type(obj.add.chain) == 'object') {
-		let c = obj.add.chain;
-		if (type(c.family) == 'string' && type(c.table) == 'string' && type(c.name) == 'string')
-			push(out, sprintf('%s %s %s', lc(c.family), c.table, c.name));
-	}
-
-	if (type(obj.nftables) == 'array') {
-		for (let item in obj.nftables)
-			collect_added(item, out);
-	}
-}
-
 function extract_added_chains(line) {
 	let s = trim(line);
-	if (length(s) == 0 || substr(s, 0, 1) != '{')
+	if (length(s) == 0)
 		return [];
 
-	let parsed;
-	try {
-		parsed = json(s);
-	} catch (e) {
-		return [];
-	}
+	let m = match(s, /^add[ \t]+chain[ \t]+([a-zA-Z0-9_-]+)[ \t]+([^ \t{;]+)[ \t]+([^ \t{;]+)/);
+	if (m)
+		return [ sprintf('%s %s %s', lc(m[1]), m[2], m[3]) ];
 
-	let out = [];
-	collect_added(parsed, out);
-	return out;
+	return [];
 }
 
 function log_monitor(msg, level) {
@@ -140,7 +119,7 @@ let sig_term = uloop.signal('SIGTERM', shutdown);
 let sig_int = uloop.signal('SIGINT', shutdown);
 
 monitor_task = uloop.task((pipe) => {
-	let p = fs.popen('echo $$; exec nft -j monitor chains', 'r');
+	let p = fs.popen('echo $$; exec nft monitor chains', 'r');
 	if (!p) {
 		warn(sprintf('ptb-monitor: fs.popen failed: %s\n', fs.error() ?? 'unknown error'));
 		return { type: 'exit', reason: 'spawn_failed', code: -1 };

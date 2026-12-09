@@ -181,17 +181,77 @@ for (const [fn, a, b] of differing) {
 		icons.lossRing(0, 64).slice(0, 240));
 }
 
-/* ---- 4. 页面调用的图标名必须存在 ---- */
+/* ---- 4. 页面必须真实使用动态图标（v2 架构适配） ----
+ *
+ * v1：每个 view/*.js 直接调用 icons.xxx()，本节扫这些文件即可。
+ * v2：7 个视图变成薄壳，渲染逻辑集中到 netmonitor.nm-app（dist/nm-app.js）
+ *     里的 per-view 模块；动态图标也从「icons.xxx() 返回 SVG」演进为两类：
+ *       (a) 数据驱动的 SVG 图表：TimeSeries / QuantileBars / LossChart
+ *       (b) 数据驱动的符号与状态点：StatusChip / Dot / EstMark / miniProgress
+ *     它们与 icons.js 一样随数据变化（第 3 节已验证 icons 本体不退化）。
+ *
+ * 防护意图与 v1 完全相同，且保持逐视图 7 条断言：
+ *   - 每个页面都必须用「随数据变化的视觉编码」，不能退回纯文本占位——
+ *     故仍逐文件断言 uses-icons，只是改为检查薄壳 + 对应 nm-app 模块。
+ *   - 页面里出现的 icons.xxx() 必须真实存在（防运行时 undefined）——
+ *     薄壳与模块里若仍直接调用 icons.xxx()，照旧逐个核对导出。
+ *
+ * 这样既不删断言，也不会因「页面完全不用图标」而静默放行：
+ * 删掉任一视图的动态视觉组件，或让 nm-app 不再导出对应模块，本节即红。
+ */
+const APP = path.join(ROOT, 'htdocs', 'luci-static', 'resources', 'netmonitor', 'nm-app.js');
+const appSrc = fs.readFileSync(APP, 'utf8');
+
+/* v2 的动态视觉原语：与 nm-app.js 组件层同源；GRADE_SYMBOL 是符号通道，
+ * 由 format.js 的 gradeSymbol() 提供，此处列组件层里真实被调用的名字。 */
+const DYNAMIC_VISUALS = ['TimeSeries', 'QuantileBars', 'LossChart',
+	'StatusChip', 'Dot', 'EstMark', 'miniProgress'];
+
+/* 从 nm-app.js 的单文件模块注册表里截出某个视图模块源码。
+ * 模块以 __modules['views/<name>.js'] = (function(){ 开头，
+ * 到下一个 __modules[' 赋值（或末尾 __app）为止，故不会串到别的视图。 */
+function viewModule(viewName) {
+	const key = "__modules['views/" + viewName + ".js']";
+	const i = appSrc.indexOf(key);
+	if (i < 0) return '';
+	let j = appSrc.indexOf("__modules['", i + key.length);
+	if (j < 0) j = appSrc.indexOf('var __app', i);
+	return appSrc.slice(i, j < 0 ? appSrc.length : j);
+}
+
 const viewFiles = fs.readdirSync(VIEWDIR).filter((f) => f.endsWith('.js'));
 for (const vf of viewFiles) {
 	const src = fs.readFileSync(path.join(VIEWDIR, vf), 'utf8');
+	const viewName = vf.slice(0, -3);          // charts.js -> charts
+	const mod = viewModule(viewName);
+
+	/* 薄壳必须把本视图名交给统一渲染层，否则该页根本没接入 nm-app，
+	 * 动态图标自然也不会出现——这是「页面完全不用图标」的直接回归。 */
+	check('view:' + vf + ':delegates-to-app',
+		/app\.renderView\s*\(/.test(src) &&
+		new RegExp("var VIEW_NAME\\s*=\\s*'" + viewName + "'").test(src),
+		'shell 未把该视图委托给 nm-app.renderView');
+
+	check('view:' + vf + ':module-in-bundle', mod.length > 0,
+		'nm-app.js 缺少 views/' + viewName + '.js 模块');
+
+	/* 逐视图「uses-icons」：改为检测该视图模块是否真实调用了动态视觉原语。
+	 * 断言名沿用 v1，保持失败信息可读与回归可定位。 */
+	const usedVisuals = DYNAMIC_VISUALS.filter((n) =>
+		new RegExp('\\bh\\(' + n + '\\b').test(mod));
+	check('view:' + vf + ':uses-icons', usedVisuals.length > 0,
+		'page does not use any dynamic visual (' + viewName + ')');
+
+	/* icons.xxx() 若仍被直接调用，名字必须在 icons.js 中真实存在。
+	 * 扫描薄壳 + 对应模块，覆盖 v1 直调与 v2 混合调用两种形态。 */
 	const used = new Set();
 	const re = /\bicons\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
-	let m;
-	while ((m = re.exec(src)) !== null) used.add(m[1]);
+	for (const text of [src, mod]) {
+		let m;
+		while ((m = re.exec(text)) !== null) used.add(m[1]);
+	}
 	for (const name of used)
 		check('view:' + vf + ':icons.' + name, typeof icons[name] === 'function', 'not exported');
-	check('view:' + vf + ':uses-icons', used.size > 0, 'page does not use any dynamic icon');
 }
 
 /* ---- 输出 ---- */

@@ -409,9 +409,6 @@ fi
 if [ -f "$DATA_DIR/usr/libexec/oxidns-prewarm" ]; then
 	chmod 755 "$DATA_DIR/usr/libexec/oxidns-prewarm"
 fi
-if [ -f "$DATA_DIR/usr/libexec/oxidns-geo-timer" ]; then
-	chmod 755 "$DATA_DIR/usr/libexec/oxidns-geo-timer"
-fi
 if [ -f "$DATA_DIR/etc/init.d/oxidns" ]; then
 	chmod 755 "$DATA_DIR/etc/init.d/oxidns"
 fi

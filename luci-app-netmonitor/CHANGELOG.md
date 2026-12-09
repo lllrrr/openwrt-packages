@@ -15,6 +15,29 @@
 辅助小节另用 `验证`（该版的验证结论）/`文档`（纯文档同步）/`撤回`（推翻上一版的决定）。
 
 
+## [1.7.0] - 2026-12-09
+
+本版为一次重大版本：前端 v2 UI 全面重构（引入轻量现代框架），并修复代码审查中发现的 3 项 RTT 统计口径问题。RPC / UCI 契约完全不动，v2 只是消费方。
+
+### 新增
+
+- **v2 设计系统**：冷色仪表盘玻璃视觉体系——深蓝黑五级背景、青蓝 `#22D3EE` 唯一霓虹主色、离线红 `#FF5B5B`（中国习惯）；完整 CSS Token（`tokens.css` / `base.css` / `components.css`）；毛玻璃三态降级（`@supports` 渐进增强 + `data-nm-perf=low` 强制关闭），化解嵌入式「禁 blur」与毛玻璃诉求的张力；色板逐项经 WCAG 实算（正文最低 4.81:1、状态最低 4.89:1、图表最低 5.60:1）。
+- **v2 UI 引擎**：`netmonitor/nm-app.js`（预构建单文件 ESM，内置 micro runtime，gzip 约 36 KB），7 视图共享一次加载、设备端零构建零外部依赖；框架选型与接入见仓库内 `FRAMEWORK-DECISION.md`。7 个视图改为经典 LuCI 薄壳，复用同一份预构建产物。
+- 体验体系：IA 分组导航、跨页筛选回填、加载/空/错误/部分数据四态、tooltip 按时间切片一次给全部曲线、状态色配第二编码通道、768/1100/1280 三档响应式、触控目标≥44px、reduced-motion 支持。
+- 设计文档：Phase 1 视觉规范、Phase 2 体验规范随仓库归档（`ui-redesign/` 交付物）。
+
+### 修复
+
+- **RTT P0 — 直方图溢出桶封顶**：`BUCKETS` / `EDGES` 上界由 1000ms 扩至 30000ms，daemon 与 ucode 的 `NB` 同步为 23，`percentile()` 修正溢出桶插值。此前任何 ≥1000ms 的合法 RTT，P50/P95/P99 分别被压到最多 1500/1990/2000ms；修复后高分位数不再封顶。
+- **RTT P1 — 两接口分位数口径不一致**：`get_status` 与 `get_statistics` 统一为同一 EDGES 直方图 + 桶内插值；P95/P99 前端统一加「估算」标记，避免当成精确值。
+- **RTT P2 — TCP 握手 RTT 混入 DNS 时间**：curl 改用 `%{time_connect} %{time_namelookup}` 双值输出，awk 相减得到纯 TCP 握手耗时；测试断言同步更新。
+- CI 断言适配 v2 架构：图标断言改为检测薄壳委托 + bundle 内动态视觉（7 条逐视图断言保留）；前端防护测试桩补齐 `window.location`，旧 DOM 结构断言换成 nm-app 等价约束并保持 6 项变异防护；po 补齐 87 条中文。
+
+### 验证
+
+- 本地逐项跑通 build.yml 的 checks 全部步骤：语法检查 PASS；可执行位 0 异常；po `untranslated: 0`；daemon 139/0；icons 406/0；ucode ok；guards 298/0/0。
+- 高保真预览 `preview/index.html` 在 375/900/1440 三档与四态下渲染正常。
+
 ## [未发布] - 2026-11-12
 
 本版**无插件代码变更**，仅同步 CI 配置；`Makefile` 的 `PKG_VERSION` 与 git tag 保持不变。

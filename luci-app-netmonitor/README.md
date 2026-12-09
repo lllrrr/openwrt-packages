@@ -137,7 +137,7 @@ apk update
 apk add luci-app-netmonitor luci-i18n-netmonitor-zh-cn
 
 # 或通过 Releases 下载离线 .apk 安装：
-apk add --allow-untrusted /tmp/luci-app-netmonitor-1.6.1-r1.apk /tmp/luci-i18n-netmonitor-zh-cn-*.apk
+apk add --allow-untrusted /tmp/luci-app-netmonitor-1.7.0-r1.apk /tmp/luci-i18n-netmonitor-zh-cn-*.apk
 ```
 
 #### 方案 B：OpenWrt 23.05 / 24.10 (`opkg` 系统)
@@ -148,7 +148,7 @@ opkg update
 opkg install luci-app-netmonitor luci-i18n-netmonitor-zh-cn
 
 # 或通过 Releases 下载离线 .ipk 安装：
-opkg install --force-downgrade --force-depends /tmp/luci-app-netmonitor_1.6.1-r1_all.ipk /tmp/luci-i18n-netmonitor-zh-cn_*.ipk
+opkg install --force-downgrade --force-depends /tmp/luci-app-netmonitor_1.7.0-r1_all.ipk /tmp/luci-i18n-netmonitor-zh-cn_*.ipk
 ```
 
 ### 2. 服务启动与初始化

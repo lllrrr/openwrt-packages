@@ -13,9 +13,6 @@ PERSIST_WEBUI="$PERSIST_DIR/webui"
 WEBUI_DIR="/usr/share/oxidns/webui"
 RULES_DIR="${RULES_DIR:-/etc/oxidns/rules}"
 PREWARM_BIN="${PREWARM_BIN:-/usr/libexec/oxidns-prewarm}"
-# Daily geo data updater: wakes up once a day and asks rpcd to download the
-# newest published geo release.
-GEO_TIMER_BIN="${GEO_TIMER_BIN:-/usr/libexec/oxidns-geo-timer}"
 PREWARM_DIR="${PREWARM_DIR:-/etc/oxidns}"
 PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 PREWARM_DEFAULT_FILE="${PREWARM_DEFAULT_FILE:-/usr/share/oxidns/prewarm.default.txt}"
@@ -342,20 +339,6 @@ start_service() {
 		procd_close_instance
 	fi
 
-	# Daily geo data updater. The geo files follow the newest published
-	# release of the geo repository, so something has to ask for the update
-	# once a day. The timer only decides WHEN; rpcd owns the download, the
-	# digest check and the atomic swap. It is a separate instance so a
-	# failure in the timer never affects the DNS service, and stopping
-	# OxiDNS stops it as well.
-	if [ -x "$GEO_TIMER_BIN" ]; then
-		procd_open_instance oxidns-geo-timer
-		procd_set_param command "$GEO_TIMER_BIN"
-		procd_set_param respawn 3600 5 5
-		procd_set_param stdout "$LOG_SYSLOG"
-		procd_set_param stderr "$LOG_SYSLOG"
-		procd_close_instance
-	fi
 }
 
 # C5: procd_send_signal succeeds even when the daemon ignores SIGHUP. Detect

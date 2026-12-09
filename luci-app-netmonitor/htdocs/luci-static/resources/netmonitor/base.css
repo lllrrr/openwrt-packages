@@ -1,0 +1,293 @@
+/*
+ * luci-app-netmonitor v2 — Base（重置 / 字体 / 毛玻璃基类 / 焦点环 / 动效降级）
+ *
+ * 依赖：tokens.css（必须先加载）。
+ * 约束：所有选择器限定 .nm-* 命名空间，不改 body，不覆盖 LuCI 全局 class。
+ * 变量挂载点已在 tokens.css 全覆盖（含 body 下的浮层）。
+ */
+
+/* ================================================================= 盒模型重置 */
+.nm-root,
+.nm-root *,
+.nm-root *::before,
+.nm-root *::after {
+	box-sizing: border-box;
+}
+
+/* ================================================================= 页面根 / 画布 */
+.nm-root {
+	font-family: var(--nm-font-sans);
+	font-size: var(--nm-fs-base);
+	line-height: 1.5;
+	color: var(--nm-text-primary);
+	background-color: var(--nm-bg-base);
+
+	/* 静态网格纹理（CSS 渐变，不用图片）：作为「玻璃片」底下的刻度尺，
+	 * 只在增强态透出，降级态仍是不刺眼的底。 */
+	background-image:
+		linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+		linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+	background-size: 32px 32px;
+	background-position: -1px -1px;
+
+	min-height: 100%;
+	margin: 0;
+	padding: 0;
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+
+/* 页面容器：flex column，gap 16px，左右内边距 24px，最大宽 1600px 居中（§7 外壳） */
+.nm-page {
+	display: flex;
+	flex-direction: column;
+	gap: var(--nm-space-4);
+	width: 100%;
+	max-width: 1600px;
+	margin: 0 auto;
+	padding: var(--nm-space-6);
+}
+@media (max-width: 768px) {
+	.nm-page { padding: var(--nm-space-3); }
+}
+
+/* 每页顶部标题行：1px 分隔，标题(fs-lg)+副标题(fs-sm 弱色)+右侧操作区 */
+.nm-page-head {
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: var(--nm-space-4);
+	padding-bottom: var(--nm-space-3);
+	border-bottom: var(--nm-divider);
+	flex-wrap: wrap;
+}
+.nm-page-head-text { min-width: 0; }
+.nm-page-title {
+	margin: 0;
+	font-size: var(--nm-fs-lg);
+	font-weight: 700;
+	letter-spacing: -0.01em;
+	line-height: 1.3;
+	color: var(--nm-text-primary);
+}
+.nm-page-sub {
+	margin: var(--nm-space-1) 0 0;
+	font-size: var(--nm-fs-sm);
+	color: var(--nm-text-tertiary);
+}
+.nm-page-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--nm-space-2);
+	flex-wrap: wrap;
+}
+
+/* 通用栅格（§7）：KPI 3 列、宽卡 auto-fill 275px、三小图 1/3 */
+.nm-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--nm-space-4);
+}
+.nm-grid-2 {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--nm-space-4);
+}
+.nm-grid-wide {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
+	gap: var(--nm-space-4);
+}
+.nm-grid-3 {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--nm-space-4);
+}
+/* 1100px：3→2 列 */
+@media (max-width: 1100px) {
+	.nm-grid,
+	.nm-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* 768px：单列堆叠；KPI 保留 2 列 */
+@media (max-width: 768px) {
+	.nm-grid-3,
+	.nm-grid-2 { grid-template-columns: minmax(0, 1fr); }
+	.nm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ================================================================= 数字等宽（§3.3） */
+.nm-num,
+.nm-kpi-value,
+.nm-card-number,
+.nm-table td.nm-num,
+.nm-chart-axis text,
+.nm-clock {
+	font-variant-numeric: tabular-nums lining-nums;
+	font-feature-settings: "tnum" 1, "lnum" 1;
+	letter-spacing: 0;
+}
+/* 数值与单位：半角空格；单位弱一级 */
+.nm-unit {
+	font-size: var(--nm-fs-sm);
+	color: var(--nm-text-tertiary);
+	margin-left: 0.25em;
+}
+/* 长 IP/域名不撑破栅格 */
+.nm-wrap-anywhere {
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+
+/* ================================================================= 毛玻璃基类（§5.2，三态） */
+
+/* ① 基线态：所有浏览器可读，不依赖任何 blur */
+.nm-glass {
+	background: var(--nm-glass-bg);
+	border: var(--nm-border-hair) solid var(--nm-glass-border);
+	border-radius: var(--nm-radius-lg);
+	box-shadow: var(--nm-glass-shadow);  /* 静态，禁止动画化 */
+	position: relative;
+	isolation: isolate;                 /* 独立层叠上下文，隔离混合 */
+}
+/* 顶部内侧高光：伪元素 + 渐变，不用 box-shadow inset */
+.nm-glass::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 40%;
+	border-radius: inherit;
+	background: var(--nm-glass-sheen);
+	pointer-events: none;
+	z-index: -1;
+}
+
+/* ② 渐进增强：仅支持的浏览器叠加模糊；能力检测不依赖 JS */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+	.nm-glass {
+		-webkit-backdrop-filter: blur(var(--nm-glass-blur)) saturate(140%);
+		backdrop-filter: blur(var(--nm-glass-blur)) saturate(140%);
+		background: var(--nm-glass-bg-blur);
+	}
+}
+
+/* ③ 低端降级态：优先级高于 @supports，写在后面覆盖 */
+html[data-nm-perf="low"] .nm-glass {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	background: var(--nm-glass-bg);
+	box-shadow: none;
+}
+html[data-nm-perf="low"] .nm-glass::before { background: none; }
+html[data-nm-perf="low"] .nm-root { background-image: none; }
+
+/* ④ 用户偏好：减少透明 / 减少动效同样回基线 */
+@media (prefers-reduced-transparency: reduce) {
+	.nm-glass {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		background: var(--nm-glass-bg);
+	}
+	.nm-root { background-image: none; }
+}
+
+/* 容器隔离：可加在卡片上隔离重排范围，但不要 contain:size（会塌陷） */
+.nm-contain { contain: layout paint; }
+
+/* ================================================================= 焦点环（§9.1） */
+/* 只用 :focus-visible，不内嵌 :focus，避免鼠标点击出现焦点环 */
+:where(.nm-root, .nm-dlg-host, .nm-toast-host) :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+	outline: 2px solid var(--nm-brand);
+	outline-offset: 2px;
+	border-radius: inherit;
+}
+/* 危险操作专用焦点环 */
+:where(.nm-root, .nm-dlg-host) .nm-btn-danger:focus-visible,
+:where(.nm-root, .nm-dlg-host) .nm-chip-bad:focus-visible {
+	outline-color: var(--nm-state-down);
+}
+
+/* ================================================================= 动效清单（§8.3） */
+
+/* 呼吸圆点（仅 live 采集中）：只动 transform/opacity，禁止 box-shadow 发光 */
+@keyframes nm-breathe {
+	0%, 100% { transform: scale(1);    opacity: 1; }
+	50%      { transform: scale(1.35); opacity: .6; }
+}
+.nm-dot-live { animation: nm-breathe 2s ease-in-out infinite; }
+
+/* 雷达/仪表旋转：transform-box: fill-box */
+@keyframes nm-spin      { to { transform: rotate(360deg); } }
+@keyframes nm-spin-rev  { to { transform: rotate(-360deg); } }
+.nm-svg-rotate,
+.nm-svg-rotate-dash,
+.nm-svg-radar-1 { animation: nm-spin 10s linear infinite; transform-box: fill-box; transform-origin: center; }
+.nm-svg-rotate-dash-rev { animation: nm-spin-rev 8s linear infinite; transform-box: fill-box; transform-origin: center; }
+.nm-svg-radar-2 { animation: nm-spin 12s linear infinite reverse; transform-box: fill-box; transform-origin: center; }
+
+/* 实时声波柱：transform scaleY，不动 height */
+@keyframes nm-bar {
+	0%, 100% { transform: scaleY(1); }
+	50%      { transform: scaleY(.55); }
+}
+.nm-bar-dyn { transform-box: fill-box; transform-origin: bottom; animation: nm-bar 1.4s ease-in-out infinite; }
+
+/* indeterminate 进度：transform 平移 40% 宽条纹，禁止 width 动画 */
+@keyframes nm-indeterminate {
+	from { transform: translateX(-100%); }
+	to   { transform: translateX(250%); }
+}
+
+/* busy 呼吸：opacity */
+@keyframes nm-busy {
+	0%, 100% { opacity: 1; }
+	50%      { opacity: .6; }
+}
+.nm-busy { animation: nm-busy 1.2s ease-in-out infinite; }
+
+/* 页面级淡入（仅首次加载） */
+@keyframes nm-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.nm-page-enter { animation: nm-fade-in var(--nm-dur-slow) var(--nm-ease-out) both; }
+
+/* 折线首次绘制（可选）：stroke-dashoffset */
+@keyframes nm-draw { from { stroke-dashoffset: 1200; } to { stroke-dashoffset: 0; } }
+.nm-chart-draw { stroke-dasharray: 1200; animation: nm-draw var(--nm-dur-slow) var(--nm-ease-out) both; }
+
+/* ================================================================= reduced-motion（§9.3） */
+/* 保留状态变化但不位移；离线/劣化等状态由文案 + 符号表达，不依赖动画 */
+@media (prefers-reduced-motion: reduce) {
+	.nm-root *,
+	.nm-root *::before,
+	.nm-root *::after,
+	.nm-dlg-host *,
+	.nm-toast-host * {
+		animation-duration: .01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: .01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+
+/* ================================================================= 通用排版小工具 */
+.nm-muted     { color: var(--nm-text-tertiary); }
+.nm-secondary { color: var(--nm-text-secondary); }
+.nm-c-excellent { color: var(--nm-state-excellent); }
+.nm-c-good      { color: var(--nm-state-good); }
+.nm-c-fair      { color: var(--nm-state-fair); }
+.nm-c-poor      { color: var(--nm-state-poor); }
+.nm-c-severe    { color: var(--nm-state-severe); }
+.nm-c-down      { color: var(--nm-state-down); }
+.nm-c-unknown   { color: var(--nm-state-unknown); }
+
+/* 空值占位 —（em dash），不可被读成 0 */
+.nm-dash { color: var(--nm-text-tertiary); }
+
+/* 隐藏但读屏可读（无障碍 svg 说明、附加语义） */
+.nm-sr-only {
+	position: absolute !important;
+	width: 1px; height: 1px;
+	padding: 0; margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}

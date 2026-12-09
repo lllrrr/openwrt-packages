@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-terminal-manager
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=5
+PKG_RELEASE:=14
 PKGARCH:=all
 
 include $(INCLUDE_DIR)/package.mk
@@ -48,6 +48,7 @@ define Package/$(PKG_NAME)/install
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/terminal-manager/logos
 	$(INSTALL_DATA) ./root/www/luci-static/resources/terminal-manager/logos/*.svg $(1)/www/luci-static/resources/terminal-manager/logos/
+	$(INSTALL_DATA) ./root/www/luci-static/resources/terminal-manager/logos/*.png $(1)/www/luci-static/resources/terminal-manager/logos/
 endef
 
 $(eval $(call BuildPackage,$(PKG_NAME)))

@@ -391,6 +391,103 @@ ZH = {
     'Weighted loss': '加权丢包率',
     'Lost packets': '丢包数',
     'Unweighted': '未加权',
+
+    # --------------------------------------------------- v2 UI（Preact 单文件应用）
+    # v2 的文案入口是 t()（内部转调 _()），po/gen_po.py 的 PAT 已同时收集 t()
+    # 与 _()。这些 msgid 全部来自 dist/nm-app.js 的 7 个视图模块，
+    # 漏登任意一条都会在中文固件上以英文原样透出。
+    'Address family per target is configured on the Targets page (auto / ipv4 / ipv6 / both).':
+        '每个目标的地址族在「目标管理」页设置（自动 / IPv4 / IPv6 / 双栈）。',
+    'Address is required': '地址为必填项',
+    'All': '全部',
+    'Applied to': '已应用到',
+    'Applying changes…': '正在应用更改…',
+    'Avg RTT': '平均 RTT',
+    'Avg latency': '平均延迟',
+    'Both stacks': '双协议栈',
+    'Changes staged. Click Save & Apply at the bottom of the page to activate them.':
+        '更改已暂存，点击页面底部的「保存并应用」使其生效。',
+    'Charts': '图表分析',
+    'Clear': '清空',
+    'Clear all history? This cannot be undone.': '确定清空所有历史数据？此操作不可撤销。',
+    'Clear filters': '清除筛选',
+    'Compare link quality across regions': '对比各区域的链路质量',
+    'Compare targets on a shared timeline': '在同一时间轴上对比多个目标',
+    'Current RTT': '当前 RTT',
+    'Delete failed': '删除失败',
+    'Deleted': '已删除',
+    'Details': '详情',
+    'Discard': '放弃',
+    'Done': '完成',
+    'Dual-stack view': '双栈视图',
+    'Estimated': '估算',
+    'Estimated at the 95th/99th percentile from histogram samples':
+        'P95/P99 由直方图样本估算得出',
+    'Estimated percentile from histogram samples': '由直方图样本估算的分位数',
+    'Estimated percentiles': '估算分位数',
+    'Export': '导出',
+    'Gaps and red marks indicate failed probes': '断点和红色标记表示探测失败',
+    'Global configuration and service control': '全局配置与服务控制',
+    'History persistence is disabled, so ranges beyond the in-memory buffer have no data.':
+        '历史持久化未启用，超出内存缓存范围的时间段无数据。',
+    'Inherit': '继承',
+    'Interval / timeout = 0 inherits the global setting.': '间隔 / 超时填 0 表示继承全局设置。',
+    'Invalid value': '取值无效',
+    'Latest values and failures, as they happen': '实时展示最新数值与失败情况',
+    'Live': '实时',
+    'Live RTT': '实时 RTT',
+    'Long-term statistics and lookup': '长周期统计与查询',
+    'Manage probe targets': '管理探测目标',
+    'Manage targets': '管理目标',
+    'Memory ring': '内存环形缓存',
+    'Metric': '指标',
+    'Multi-target comparison chart': '多目标对比图表',
+    'N targets hidden — narrow your filter': '已隐藏 N 个目标，请缩小筛选范围',
+    'Name is required': '名称为必填项',
+    'Network health at a glance': '网络健康状况一览',
+    'Next': '下一页',
+    'No data (probe failed)': '无数据（探测失败）',
+    'Online rate': '在线率',
+    'Operation failed': '操作失败',
+    'P99': 'P99',
+    'Packet loss distribution': '丢包分布',
+    'Paused': '已暂停',
+    'Paused — data is frozen': '已暂停 — 数据已冻结',
+    'Per-target P95': '各目标 P95',
+    'Percentile distribution': '分位数分布',
+    'Please fix the highlighted fields': '请修正高亮的字段',
+    'Prev': '上一页',
+    'Probe interval': '探测间隔',
+    'Protocol': '协议',
+    'Query failed': '查询失败',
+    'Querying…': '查询中…',
+    'Refresh failed': '刷新失败',
+    'Regional average latency': '各区域平均延迟',
+    'Regions': '区域对比',
+    'Reserved — not active yet': '预留 — 尚未启用',
+    'Retry': '重试',
+    'Revert failed': '放弃修改失败',
+    'Save failed': '保存失败',
+    'Save only stages changes. Use the page-bottom Save & Apply bar to activate them.':
+        '保存仅暂存更改，请使用页面底部的「保存并应用」使其生效。',
+    'Select all': '全选',
+    'Service': '服务',
+    'Shorten the time range': '缩短时间范围',
+    'Show all': '显示全部',
+    'Show less': '收起',
+    'Sort by severity': '按严重程度排序',
+    'Source': '数据来源',
+    'Stopped': '已停止',
+    'Streak': '连续次数',
+    'TCP connect handshake or ICMP echo': 'TCP 连接握手或 ICMP 回显',
+    'TCP port': 'TCP 端口',
+    'TCP port is required': 'TCP 端口为必填项',
+    'Unable to load history': '无法加载历史数据',
+    'Unable to load status': '无法加载状态',
+    'Unable to read configuration from backend.': '无法从后端读取配置。',
+    'View history details': '查看历史详情',
+    'est.': '估算',
+    'targets': '目标',
 }
 
 # 手工补充（来自数组常量 / 动态拼接，正则无法直接提取）
@@ -402,7 +499,11 @@ EXTRA = [
     '1 hour', '6 hours', '12 hours', '24 hours', '3 days', '7 days', '30 days',
 ]
 
-PAT = re.compile(r"_\('((?:[^'\\]|\\.)*)'\)")
+# v2 UI 的文案入口是 format.js 的 t()（内部转调 LuCI 的 _()），v1 页面则是
+# 直接 _('...')。两者都必须在 po 里登记，否则 v2 界面在中文固件上会整片透英文。
+# 这里同时收集两种调用形式；注释里的示例字面量由各源码文件自行避免（见
+# views/settings.js 的头注释），不再在这里靠白名单打补丁。
+PAT = re.compile(r"\b(?:_|t)\('((?:[^'\\]|\\.)*)'\)")
 
 # 映射表取值模式：'key': 'value'（精确表） / msg: 'value'（带参表）
 PAIR = re.compile(r"'([^']+)':\s*'((?:[^'\\]|\\.)*)'")

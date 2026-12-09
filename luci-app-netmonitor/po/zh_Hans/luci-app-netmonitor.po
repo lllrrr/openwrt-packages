@@ -57,8 +57,8 @@ msgstr "检测失败"
 msgid "Icon"
 msgstr "图标"
 
-msgid "(current)"
-msgstr "（当前值）"
+msgid "Invalid value for %s"
+msgstr "%s 的值无效"
 
 msgid "Close"
 msgstr "关闭"
@@ -66,17 +66,89 @@ msgstr "关闭"
 msgid "Cancel"
 msgstr "取消"
 
-msgid "Confirm"
-msgstr "确认"
+msgid "Delete"
+msgstr "删除"
 
-msgid "OK"
-msgstr "确定"
+msgid "Loading…"
+msgstr "载入中…"
 
-msgid "Loss"
-msgstr "丢包"
+msgid "Estimated percentile from histogram samples"
+msgstr "由直方图样本估算的分位数"
 
-msgid "Availability"
-msgstr "在线率"
+msgid "est."
+msgstr "估算"
+
+msgid "Gaps and red marks indicate failed probes"
+msgstr "断点和红色标记表示探测失败"
+
+msgid "Percentile distribution"
+msgstr "分位数分布"
+
+msgid "Estimated percentiles"
+msgstr "估算分位数"
+
+msgid "Packet loss distribution"
+msgstr "丢包分布"
+
+msgid "Unable to load status"
+msgstr "无法加载状态"
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "Done"
+msgstr "完成"
+
+msgid "Operation failed"
+msgstr "操作失败"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Network health at a glance"
+msgstr "网络健康状况一览"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Current latency"
+msgstr "当前延迟"
+
+msgid "Packet loss"
+msgstr "丢包率"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "Abnormal"
+msgstr "异常"
+
+msgid "Targets"
+msgstr "目标管理"
+
+msgid "Background service is not running. Monitoring is stopped."
+msgstr "后台服务未运行，监控已停止。"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Background service did not update data recently. Check the service status."
+msgstr "后台服务近期未更新数据，请检查服务状态。"
+
+msgid "No targets configured"
+msgstr "尚未配置监控目标"
+
+msgid "Add target"
+msgstr "新增目标"
+
+msgid "Avg RTT"
+msgstr "平均 RTT"
+
+msgid "Current RTT"
+msgstr "当前 RTT"
+
+msgid "Online targets"
+msgstr "在线目标"
 
 msgid "Avg"
 msgstr "平均"
@@ -84,20 +156,128 @@ msgstr "平均"
 msgid "P95"
 msgstr "P95"
 
-msgid "Time range"
-msgstr "时间范围"
+msgid "Loss"
+msgstr "丢包"
 
-msgid "All targets"
-msgstr "所有目标"
+msgid "Availability"
+msgstr "在线率"
 
-msgid "Quick filter"
-msgstr "快速筛选"
+msgid "Show less"
+msgstr "收起"
 
-msgid "No target selected"
-msgstr "未选择目标"
+msgid "Show all"
+msgstr "显示全部"
+
+msgid "targets"
+msgstr "目标"
+
+msgid "Refreshing"
+msgstr "刷新中"
+
+msgid "Live"
+msgstr "实时"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Last check"
+msgstr "最后检测"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Live RTT"
+msgstr "实时 RTT"
+
+msgid "Sort by severity"
+msgstr "按严重程度排序"
+
+msgid "Target"
+msgstr "目标"
+
+msgid "Region"
+msgstr "区域"
 
 msgid "Current"
 msgstr "当前"
+
+msgid "Online rate"
+msgstr "在线率"
+
+msgid "Streak"
+msgstr "连续次数"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "No matching targets"
+msgstr "没有匹配的目标"
+
+msgid "Clear filters"
+msgstr "清除筛选"
+
+msgid "Realtime"
+msgstr "实时监控"
+
+msgid "Latest values and failures, as they happen"
+msgstr "实时展示最新数值与失败情况"
+
+msgid "Resume"
+msgstr "继续"
+
+msgid "Pause"
+msgstr "暂停"
+
+msgid "Manage targets"
+msgstr "管理目标"
+
+msgid "Paused"
+msgstr "已暂停"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Updated"
+msgstr "更新时间"
+
+msgid "Probe interval"
+msgstr "探测间隔"
+
+msgid "UI refresh"
+msgstr "界面刷新"
+
+msgid "Paused — data is frozen"
+msgstr "已暂停 — 数据已冻结"
+
+msgid "No data (probe failed)"
+msgstr "无数据（探测失败）"
+
+msgid "Unable to load history"
+msgstr "无法加载历史数据"
+
+msgid "Charts"
+msgstr "图表分析"
+
+msgid "Compare targets on a shared timeline"
+msgstr "在同一时间轴上对比多个目标"
+
+msgid "Metric"
+msgstr "指标"
+
+msgid "Time range"
+msgstr "时间范围"
 
 msgid "Max"
 msgstr "最大"
@@ -111,197 +291,119 @@ msgstr "范围"
 msgid "Live sampling"
 msgstr "实时采样"
 
-msgid "Data source: persistent history on flash"
-msgstr "数据来源：Flash 持久化历史"
-
-msgid "Data source: in-memory ring buffer"
-msgstr "数据来源：内存环形缓存"
-
-msgid "All regions"
-msgstr "所有区域"
-
-msgid "Region"
-msgstr "区域"
-
-msgid "Target"
-msgstr "目标"
-
-msgid "Query"
-msgstr "查询"
-
-msgid "History persistence is disabled. Ranges longer than the in-memory buffer may have no data."
-msgstr "历史持久化未启用，超出内存缓存范围的时间段可能没有数据。"
-
-msgid "Statistics"
-msgstr "统计"
-
-msgid "Samples"
-msgstr "样本数"
-
-msgid "Average"
-msgstr "平均"
-
-msgid "P50"
-msgstr "P50"
-
-msgid "Latency trend"
-msgstr "延迟趋势"
-
-msgid "Target count"
-msgstr "目标数"
-
-msgid "Average latency"
-msgstr "平均延迟"
-
-msgid "Packet loss"
-msgstr "丢包率"
-
-msgid "Weighted by samples"
-msgstr "按样本加权"
-
-msgid "Success rate"
-msgstr "成功率"
-
-msgid "No data in this range"
-msgstr "该时间范围内没有数据"
-
-msgid "No monitoring data"
-msgstr "暂无监控数据"
-
-msgid "Add and enable monitoring targets to start collecting data."
-msgstr "请添加并启用监控目标以开始采集数据。"
-
-msgid "Network is healthy"
-msgstr "网络正常"
-
-msgid "All monitored targets respond normally."
-msgstr "所有监控目标响应正常。"
-
-msgid "Network problems detected"
-msgstr "网络存在异常"
-
-msgid "Some targets are unreachable or unstable. Check detailed target cards below."
-msgstr "部分目标不可达或不稳定，详见下方目标卡片。"
-
-msgid "Serious network failure"
-msgstr "网络严重故障"
-
-msgid "One or more targets failed consecutively beyond the threshold limit."
-msgstr "一个或多个目标连续失败次数已超过阈值上限。"
-
-msgid "Current latency"
-msgstr "当前延迟"
-
-msgid "Online"
-msgstr "在线"
-
-msgid "Abnormal"
-msgstr "异常"
-
-msgid "Background service is not running. Monitoring is stopped."
-msgstr "后台服务未运行，监控已停止。"
-
-msgid "Background service did not update data recently. Check the service status."
-msgstr "后台服务近期未更新数据，请检查服务状态。"
-
-msgid "No enabled targets. Go to Targets to add one."
-msgstr "没有已启用的目标，请到「目标管理」添加。"
-
-msgid "Weighted loss"
-msgstr "加权丢包率"
-
-msgid "Lost packets"
-msgstr "丢包数"
-
-msgid "Across enabled targets"
-msgstr "所有已启用目标的平均值"
-
-msgid "Latest probe round"
-msgstr "最近一次检测结果"
-
-msgid "Unweighted"
-msgstr "未加权"
-
-msgid "China network"
-msgstr "国内网络"
-
-msgid "Overseas network"
-msgstr "国外网络"
-
-msgid "Online targets"
-msgstr "在线目标"
-
-msgid "Last check"
-msgstr "最后检测"
-
-msgid "Probe settings"
-msgstr "探测设置"
-
-msgid "Interval"
-msgstr "间隔"
-
-msgid "Data source"
-msgstr "数据来源"
-
 msgid "Persistent history"
 msgstr "历史持久化"
+
+msgid "Memory ring"
+msgstr "内存环形缓存"
+
+msgid "Multi-target comparison chart"
+msgstr "多目标对比图表"
+
+msgid "No target selected"
+msgstr "未选择目标"
+
+msgid "N targets hidden — narrow your filter"
+msgstr "已隐藏 N 个目标，请缩小筛选范围"
+
+msgid "Source"
+msgstr "数据来源"
 
 msgid "In-memory ring buffer"
 msgstr "内存环形缓存"
 
-msgid "Retention"
-msgstr "保留期"
+msgid "View history details"
+msgstr "查看历史详情"
 
-msgid "Dual stack"
-msgstr "双协议栈"
+msgid "Per-target P95"
+msgstr "各目标 P95"
 
-msgid "Address family"
-msgstr "地址族"
+msgid "Estimated"
+msgstr "估算"
 
-msgid "No targets configured"
-msgstr "尚未配置监控目标"
+msgid "Dual-stack view"
+msgstr "双栈视图"
 
-msgid "Service running"
-msgstr "服务运行中"
+msgid "Address family per target is configured on the Targets page (auto / ipv4 / ipv6 / both)."
+msgstr "每个目标的地址族在「目标管理」页设置（自动 / IPv4 / IPv6 / 双栈）。"
 
-msgid "Service stopped"
-msgstr "服务已停止"
+msgid "Details"
+msgstr "详情"
 
-msgid "Last update"
-msgstr "最后更新"
+msgid "Regions"
+msgstr "区域对比"
 
-msgid "Refreshing"
-msgstr "刷新中"
-
-msgid "Operation completed"
-msgstr "操作已完成"
-
-msgid "Start"
-msgstr "启动"
-
-msgid "Stop"
-msgstr "停止"
-
-msgid "Restart"
-msgstr "重启"
-
-msgid "Loading…"
-msgstr "载入中…"
-
-msgid "Region latency comparison"
-msgstr "区域延迟对比"
+msgid "Compare link quality across regions"
+msgstr "对比各区域的链路质量"
 
 msgid "Total"
 msgstr "总数"
 
-msgid "Name"
-msgstr "名称"
+msgid "Regional average latency"
+msgstr "各区域平均延迟"
 
-msgid "No targets"
-msgstr "暂无目标"
+msgid "History"
+msgstr "历史数据"
 
-msgid "Add target"
-msgstr "新增目标"
+msgid "Long-term statistics and lookup"
+msgstr "长周期统计与查询"
+
+msgid "Querying…"
+msgstr "查询中…"
+
+msgid "Query"
+msgstr "查询"
+
+msgid "Export"
+msgstr "导出"
+
+msgid "History persistence is disabled. Ranges longer than the in-memory buffer may have no data."
+msgstr "历史持久化未启用，超出内存缓存范围的时间段可能没有数据。"
+
+msgid "Query failed"
+msgstr "查询失败"
+
+msgid "No data in this range"
+msgstr "该时间范围内没有数据"
+
+msgid "History persistence is disabled, so ranges beyond the in-memory buffer have no data."
+msgstr "历史持久化未启用，超出内存缓存范围的时间段无数据。"
+
+msgid "Shorten the time range"
+msgstr "缩短时间范围"
+
+msgid "Avg latency"
+msgstr "平均延迟"
+
+msgid "P99"
+msgstr "P99"
+
+msgid "Samples"
+msgstr "样本数"
+
+msgid "Prev"
+msgstr "上一页"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "Estimated at the 95th/99th percentile from histogram samples"
+msgstr "P95/P99 由直方图样本估算得出"
+
+msgid "Refresh failed"
+msgstr "刷新失败"
+
+msgid "Applied to"
+msgstr "已应用到"
+
+msgid "Deleted"
+msgstr "已删除"
+
+msgid "Delete failed"
+msgstr "删除失败"
+
+msgid "Manage probe targets"
+msgstr "管理探测目标"
 
 msgid "Enable selected"
 msgstr "批量启用"
@@ -309,32 +411,29 @@ msgstr "批量启用"
 msgid "Disable selected"
 msgstr "批量禁用"
 
-msgid "Refresh"
-msgstr "刷新"
+msgid "Global settings"
+msgstr "全局设置"
 
-msgid "Default probe method"
-msgstr "默认探测方式"
+msgid "Select"
+msgstr "选择"
 
-msgid "Global interval"
-msgstr "全局间隔"
+msgid "Select all"
+msgstr "全选"
 
-msgid "Select all targets"
-msgstr "全选所有目标"
+msgid "Name"
+msgstr "名称"
 
 msgid "Address"
 msgstr "地址"
 
-msgid "Probe method"
-msgstr "探测方式"
+msgid "Protocol"
+msgstr "协议"
 
-msgid "Custom label"
-msgstr "自定义标签"
-
-msgid "Family"
+msgid "Address family"
 msgstr "地址族"
 
-msgid "Interface"
-msgstr "接口"
+msgid "Interval"
+msgstr "间隔"
 
 msgid "Enabled"
 msgstr "已启用"
@@ -342,23 +441,11 @@ msgstr "已启用"
 msgid "Actions"
 msgstr "操作"
 
-msgid "Interval and timeout set to 0 inherit the global settings."
-msgstr "间隔与超时填 0 表示继承全局设置。"
+msgid "Both stacks"
+msgstr "双协议栈"
 
-msgid "The table scrolls horizontally on small screens."
-msgstr "小屏幕下表格可横向滚动。"
-
-msgid "TCP connect"
-msgstr "TCP 连接"
-
-msgid "global default port"
-msgstr "跟随全局默认端口"
-
-msgid "ICMP (ping)"
-msgstr "ICMP（ping）"
-
-msgid "Select"
-msgstr "选择"
+msgid "Inherit"
+msgstr "继承"
 
 msgid "Edit"
 msgstr "编辑"
@@ -369,98 +456,110 @@ msgstr "上移"
 msgid "Move down"
 msgstr "下移"
 
-msgid "Copy"
-msgstr "复制"
-
-msgid "Delete"
-msgstr "删除"
-
-msgid "Delete target"
-msgstr "删除目标"
-
 msgid "Delete this target?"
 msgstr "确定删除该目标？"
 
-msgid "Auto"
-msgstr "自动"
+msgid "Interval / timeout = 0 inherits the global setting."
+msgstr "间隔 / 超时填 0 表示继承全局设置。"
 
-msgid "IPv4"
-msgstr "IPv4"
+msgid "Name is required"
+msgstr "名称为必填项"
 
-msgid "IPv6"
-msgstr "IPv6"
+msgid "Address is required"
+msgstr "地址为必填项"
 
-msgid "IPv4 + IPv6"
-msgstr "IPv4 + IPv6"
+msgid "TCP port is required"
+msgstr "TCP 端口为必填项"
 
-msgid "Global"
-msgstr "跟随全局"
+msgid "Saved"
+msgstr "已保存"
 
-msgid "Not used by ICMP"
-msgstr "ICMP 不使用端口"
+msgid "Save failed"
+msgstr "保存失败"
 
-msgid "TCP port (0 = global default)"
-msgstr "TCP 端口（0 = 跟随全局默认）"
-
-msgid "IPv4 only"
-msgstr "仅 IPv4"
-
-msgid "IPv6 only"
-msgstr "仅 IPv6"
-
-msgid "Check interval (s, 0 = global)"
-msgstr "检测间隔（秒，0 = 跟随全局）"
-
-msgid "Timeout (s, 0 = global)"
-msgstr "超时（秒，0 = 跟随全局）"
-
-msgid "Interface (optional)"
-msgstr "接口（可选）"
-
-msgid "Source address (optional)"
-msgstr "源地址（可选）"
-
-msgid "Remark"
-msgstr "备注"
-
-msgid "Name and address are required"
-msgstr "名称与地址为必填项"
-
-msgid "TCP targets need a port or a global default port"
-msgstr "TCP 目标需要填写端口，或先设置一个全局默认端口"
-
-msgid "No changes to save"
-msgstr "没有需要保存的改动"
-
-msgid "Edit target"
-msgstr "编辑目标"
+msgid "Applying changes…"
+msgstr "正在应用更改…"
 
 msgid "Save & Apply"
 msgstr "保存并应用"
 
+msgid "TCP connect handshake or ICMP echo"
+msgstr "TCP 连接握手或 ICMP 回显"
+
+msgid "TCP port"
+msgstr "TCP 端口"
+
+msgid "Not used by ICMP"
+msgstr "ICMP 不使用端口"
+
+msgid "Unable to read configuration from backend."
+msgstr "无法从后端读取配置。"
+
+msgid "Invalid value"
+msgstr "取值无效"
+
+msgid "Please fix the highlighted fields"
+msgstr "请修正高亮的字段"
+
+msgid "No changes to save"
+msgstr "没有需要保存的改动"
+
+msgid "Changes staged. Click Save & Apply at the bottom of the page to activate them."
+msgstr "更改已暂存，点击页面底部的「保存并应用」使其生效。"
+
+msgid "Revert failed"
+msgstr "放弃修改失败"
+
+msgid "History cleared"
+msgstr "历史数据已清空"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Global configuration and service control"
+msgstr "全局配置与服务控制"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Discard"
+msgstr "放弃"
+
+msgid "Service"
+msgstr "服务"
+
+msgid "Clear history"
+msgstr "清空历史"
+
+msgid "Reserved — not active yet"
+msgstr "预留 — 尚未启用"
+
+msgid "Save only stages changes. Use the page-bottom Save & Apply bar to activate them."
+msgstr "保存仅暂存更改，请使用页面底部的「保存并应用」使其生效。"
+
+msgid "Clear"
+msgstr "清空"
+
+msgid "Clear all history? This cannot be undone."
+msgstr "确定清空所有历史数据？此操作不可撤销。"
+
+msgid "(current)"
+msgstr "（当前值）"
+
+msgid "Confirm"
+msgstr "确认"
+
+msgid "OK"
+msgstr "确定"
+
 msgid "Network Monitor"
 msgstr "网络质量监控"
-
-msgid "Overview"
-msgstr "概览"
-
-msgid "Realtime"
-msgstr "实时监控"
 
 msgid "Latency Charts"
 msgstr "延迟曲线"
 
 msgid "CN / Global"
 msgstr "国内 / 国外"
-
-msgid "History"
-msgstr "历史数据"
-
-msgid "Targets"
-msgstr "目标管理"
-
-msgid "Settings"
-msgstr "设置"
 
 msgid "Excellent"
 msgstr "优秀"
@@ -566,6 +665,3 @@ msgstr "无法创建配置节"
 
 msgid "Already at the boundary"
 msgstr "已在边界位置"
-
-msgid "Invalid value for %s"
-msgstr "%s 的值无效"

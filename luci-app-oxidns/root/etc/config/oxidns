@@ -17,9 +17,9 @@ config settings 'main'
 	# luci-app-oxidns-core-upload. Restart remains the only intended execution
 	# path; uploaded binaries are never executed during validation/reporting.
 	option allow_core_upload '0'
-	# Geo data follows the newest published release and has no SHA-256 pin.
-	# URL / directory defaults come from the package, not from UCI, so leaving
-	# them out keeps the device on the latest channel across sysupgrades.
+	# Geo data is fetched by the core's download executor configured in
+	# config.yaml (releases/latest pointers, no SHA-256 pin) and refreshed
+	# by a cron job. There is no Geo UCI section or LuCI page any more.
 
 # Section ID must be 'prewarm', not 'main': rpcd/init.d read these via
 # `uci get oxidns.prewarm.*`. Reusing the 'main' ID collides with the

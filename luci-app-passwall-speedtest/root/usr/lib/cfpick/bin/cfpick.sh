@@ -1243,11 +1243,14 @@ HISTORY_MAX_LINES=5000
 function append_persistent_history(){
     local mfile="$1"
     [ -f "$mfile" ] || return 0
+    # 升级后的首次归档顺手补齐旧历史的 ASN 列；marker 存在后不再扫描。
+    history_backfill_asn
     if mkdir -p "$HISTORY_DIR" 2>/dev/null; then
         {
             grep -a '^# Speed test time:' "$mfile" | head -n1
             sed -n '2,$p' "$mfile" | grep -av '^#' | \
-                awk -F, 'NF>=8 && $1!="" && $8!="" { k=(NF>=9 && $9!="")?$9:$8; if (!seen[k]++) print }'
+                awk -F, 'NF>=8 && $1!="" && $8!="" { k=(NF>=9 && $9!="")?$9:$8; if (!seen[k]++) print }' | \
+                asn_annotate_history
         } >> "$HISTORY_DIR/history.csv"
         if [ "$(wc -l < "$HISTORY_DIR/history.csv")" -gt "$HISTORY_MAX_LINES" ]; then
             tail -n "$HISTORY_MAX_LINES" "$HISTORY_DIR/history.csv" \
@@ -1626,6 +1629,68 @@ asn_prefix_field() {
 asn_of_ip() { asn_prefix_field "${1:-}" 2; }
 
 country_of_ip() { asn_prefix_field "${1:-}" 3; }
+
+# 给 history.csv 的行追加 ,ASN,国家码（不改前 9 列的 result.csv 兼容格式）。
+# 归档时一次算好，控制台读历史就不用再逐行查网段；升级前的旧行由
+# history_backfill_asn 一次性补齐。一次 awk 读完网段表，避免每行 fork。
+asn_annotate_history() {
+    local _cache="${ASN_CACHE:-/etc/cfpick/asn-prefixes.tsv}"
+    [ -s "$_cache" ] || { cat; return 0; }
+    awk -F ',' -v cache="$_cache" '
+        function toint(s,a){split(s,a,".");return a[1]*16777216+a[2]*65536+a[3]*256+a[4]}
+        BEGIN {
+            while ((getline line < cache) > 0) {
+                if (line == "" || substr(line,1,1) == "#") continue
+                split(line, f, "\t")
+                if (f[1] == "" || f[2] == "") continue
+                n = split(f[1], p, "/")
+                nb++
+                if (n == 2) { nbv[nb]=toint(p[1]); nl[nb]=p[2]+0 }
+                else { nbv[nb]=toint(f[1]); nl[nb]=32 }
+                na[nb]=f[2]
+                nc[nb]=(f[3]=="" ? "" : f[3])
+            }
+            close(cache)
+        }
+        {
+            # 时间头等注释行原样保留；已带 ASN 列的行不再重复写。
+            if (substr($0,1,1) == "#" || NF >= 11) { print; next }
+            if (NF < 8) { print; next }
+            v = toint($1)
+            best = -1; bi = 0
+            for (i = 1; i <= nb; i++) {
+                div = 2^(32-nl[i])
+                if (int(v/div) == int(nbv[i]/div) && nl[i] > best) { best = nl[i]; bi = i }
+            }
+            if (bi > 0) { asn=na[bi]; cc=nc[bi] } else { asn=""; cc="" }
+            # 8 列旧行没有 node_id：先补一个空列，保证 ASN/国家码始终落在第 10、11 列。
+            if (NF == 8) print $0 ",," asn "," cc
+            else if (NF == 9) print $0 "," asn "," cc
+            else print $0
+        }
+    '
+}
+
+HISTORY_ASN_MARKER="$HISTORY_DIR/.history-asn-v1"
+
+# 升级迁移：把旧 history.csv 中缺 ASN/国家码的行一次性补齐。成功写 marker，
+# 之后归档时已经直接带 ASN，读侧不再查网段。marker 存在时是空操作。
+history_backfill_asn() {
+    local _file="$HISTORY_DIR/history.csv"
+    [ -s "$_file" ] || return 0
+    [ -e "$HISTORY_ASN_MARKER" ] && return 0
+    # 网段表还没学到东西时先不迁移，等首次测速补齐缓存后由归档路径再触发。
+    [ -s "$ASN_CACHE" ] || return 1
+    local _tmp="${_file}.asn.$$"
+    if asn_annotate_history < "$_file" > "$_tmp" 2>/dev/null && [ -s "$_tmp" ]; then
+        if mv -f "$_tmp" "$_file" 2>/dev/null; then
+            : > "$HISTORY_ASN_MARKER" 2>/dev/null
+            return 0
+        fi
+    fi
+    rm -f "$_tmp"
+    return 1
+}
 
 provider_name() {
     [ -n "${1:-}" ] || return 0
@@ -4048,7 +4113,7 @@ QUICK_RETEST=0
 REFRESH_CANDIDATES=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        start|test|replace|retest|monitor)
+        start|test|replace|retest|monitor|history-backfill)
             [ -n "$ACTION" ] || ACTION="$1"
             ;;
         --node=*)
@@ -4076,6 +4141,12 @@ case "${netcheck_enabled:-1}" in
     0|no|false|off|OFF|False|No) NETCHECK_HOST="" ;;
     *) NETCHECK_HOST="${netcheck_target:-223.5.5.5}" ;;
 esac
+
+# 一次性迁移：补齐旧 history.csv 缺失的 ASN 列（升级时由 uci-defaults 调用）。
+if [ "$ACTION" = "history-backfill" ]; then
+    history_backfill_asn
+    exit $?
+fi
 
 # 后台监测模式不参与任务锁/会话/写回：它只复测一个成功结果并在失败时触发复测。
 if [ "$ACTION" = "monitor" ]; then

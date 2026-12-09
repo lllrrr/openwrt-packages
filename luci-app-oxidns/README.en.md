@@ -2,7 +2,7 @@
 
 [中文](./README.md)
 
-A LuCI management app for OxiDNS on OpenWrt. Once installed, `Services -> OxiDNS` gives you a complete UI for the core binary, configuration, service, logs, geo data and DNS prewarming.
+A LuCI management app for OxiDNS on OpenWrt. Once installed, `Services -> OxiDNS` gives you a complete UI for the core binary, configuration, service, logs and DNS prewarming. Geo data is downloaded by the core itself and has no LuCI page.
 
 Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) framework, with one extra goal: **installed and ready, resilient across upgrades, and popular domains already resolved**. Licensed under GPL-3.0-or-later.
 
@@ -12,13 +12,13 @@ Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidn
 |---|---|---|
 | Bundled core | `oxidns-core` packages the official binary, WebUI and default config at build time | DNS works right after flashing; no first-run core download |
 | Rules travel with the geo data | The ad and China domain lists are tags inside `geosite.dat` (`category-ads-all` / `cn`) | No separate rule package; the data refreshes every day and is never a stale snapshot |
-| Daily geo data update | The newest published release is fetched at 03:00 via the releases/latest pointer and swapped in atomically | New domain lists arrive without reflashing the firmware |
+| Daily geo data update | The core `download` executor fetches the newest release at 03:00 and swaps it in atomically | New domain lists arrive without reflashing the firmware |
 | DNS prewarming | `Configuration -> Prewarm` queries A / AAAA records ahead of time and fills the cache | First visit to common domains is served from cache |
 | Core upgrades | `Assets -> Core` then `Check Update` | Upgrade the core without rebuilding firmware |
 | Log filtering | Keyword plus `plugin` / `qtype` / `rcode` filters and a live line count | Find the queries you care about, even in large logs |
 | DNS hijack | `Configuration -> DNS Hijack` redirects LAN port 53 to the local OxiDNS listener, IPv4 and IPv6 | LAN clients use OxiDNS without changing their DNS setting, with real client IPs visible |
 | CodeMirror editor | Configuration page uses a YAML syntax-highlighting editor with line numbers and an internal scroll viewport | Editing long configs no longer jumps the page |
-| Geo data management | `Assets -> Geo data` downloads/updates geoip.dat and geosite.dat; URLs are editable and restorable | Refresh geo data without rebuilding firmware; defaults use the self-maintained rule source |
+| Geo data owned by the core | `download` + `cron` in the config handle fetch and reload; there is no Geo LuCI page | One less manual entry point and one less writer of the same files |
 | API credential handling | Username and password live in a 0600 file and are injected as `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` | No plaintext in UCI or YAML; one-click migration from legacy UCI |
 | Upgrade self-healing | Core, WebUI, config and rules recover after sysupgrade | Keep settings, reinstall the app once, and the service is back |
 
@@ -34,12 +34,11 @@ There are four top-level entries grouped by task, not by historic files: **Runti
 | `Configuration` | Settings | Repository, bundle, proxy, paths, logging and API credential management |
 | `Configuration` | Prewarm | Enable switch, domain list, target endpoint, interval and manual run |
 | `Assets` | Core | Install, upload, upgrade, repair or remove the core |
-| `Assets` | Geo data | geoip.dat / geosite.dat status, download URLs, directory, online update |
 | `Diagnostics` | — | Full core probe (serial + pipeline, dial_addr / bootstrap / outbound), dig-based upstream probe (answers, TTL, latency), and log filtering |
 
 Tabs are rendered lazily on first activation, so the YAML editor never measures a hidden pane. Pollers stop when you leave a tab and resume when you return.
 
-> Security note: core uploads are disabled by default. Enable "Allow manually uploaded cores" in `Configuration -> Settings` and make sure the logged-in user belongs to the `luci-app-oxidns-core-upload` ACL group (the default root account does). Uploaded binaries are never executed during validation; they are only run as the service core. Geo data is a data channel: the default URLs are GitHub releases/latest pointers and neither they nor custom URLs use a SHA-256 pin. A failed or truncated download is discarded and the installed files are kept.
+> Security note: core uploads are disabled by default. Enable "Allow manually uploaded cores" in `Configuration -> Settings` and make sure the logged-in user belongs to the `luci-app-oxidns-core-upload` ACL group (the default root account does). Uploaded binaries are never executed during validation; they are only run as the service core. Geo data is a data channel: it uses GitHub releases/latest pointers and no SHA-256 pin. A failed download leaves the installed files untouched.
 
 ## Quick start
 
@@ -76,7 +75,7 @@ Check these items before using it:
 
 | Item | Template default | What to change |
 |---|---|---|
-| Geo data paths | `/usr/share/v2ray/geosite.dat`, `geoip.dat` | Keep in sync with `Assets -> Geo data` |
+| Geo data paths | `/usr/share/v2ray/geosite.dat`, `geoip.dat` | Keep in sync with `geo_download` in `config.full.yaml` |
 | Allowlist | `/etc/oxidns/rules/allowlist.txt` | Managed from LuCI; a matching domain is let through |
 | Learned domains | `/var/lib/oxidns/learned-cn.txt` | Plugin-managed; do not edit by hand |
 | Privacy / security lists | empty `privacy_domains`, `manual_block` | Add your own domains; privacy queries skip logs and audit |
@@ -132,7 +131,20 @@ There is no separate rule package or rules page. The ad and China domain lists a
 | `cn` | China domains used by the `geosite_cn` provider |
 | `category-ads-all` | Ad and tracking domains; the self-hosted `NetForgeCN/v2ray-rules-dat` merges anti-AD, AdRules, neoDevHost and netforge-ads into it |
 
-The data follows the newest published release and is refreshed daily from `Assets -> Geo data` (or the 03:00 timer). A dated default URL left in UCI by an older build is normalized back to the latest pointer after a config-preserving upgrade; genuinely custom URLs are left alone. To unblock a false positive, use `allowlist.txt` (it runs before the ad layer); AdGuard `@@` exceptions only apply within their own provider and cannot unblock a domain matched by geosite.
+The data follows the newest published release. The shipped config points the core `download` executor at `releases/latest/download/`; a `cron` job runs it at 03:00 daily and then reloads the geo providers, so no LuCI page or rpcd endpoint is involved. To unblock a false positive, use `allowlist.txt` (it runs before the ad layer); AdGuard `@@` exceptions only apply within their own provider and cannot unblock a domain matched by geosite.
+
+## Geo data
+
+Geo data is owned by the core, not by a LuCI page or an rpcd endpoint. The shipped `config.full.yaml` defines a `geo_download` executor pointing at `releases/latest/download/geoip.dat` and `geosite.dat`, plus a `geo_data_update` cron job at 03:00 (Asia/Shanghai) that downloads and then reloads the geo providers.
+
+| Item | Default |
+|---|---|
+| GeoIP URL | `https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geoip.dat` |
+| GeoSite URL | `https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geosite.dat` |
+| Directory | `/usr/share/v2ray` |
+| SHA-256 | not verified; data channel, no firmware pin |
+
+`startup_if_missing` is explicitly `false`: a router may boot before its uplink is ready, and a failed startup download would abort the core. The first copy comes from the firmware's `v2ray-geoip` / `v2ray-geosite` packages. To change URLs or the schedule, edit `geo_download` and `maintenance_cron` in `/etc/oxidns/config.yaml` and save via `Configuration -> Config File`.
 
 ## Build and install
 
@@ -191,8 +203,8 @@ core version, update the hash in `oxidns-core/Makefile` and the checksum above
 together.
 
 The rule data is no longer shipped as a package: the ad and China domain
-lists are tags inside `geosite.dat`, which `Assets -> Geo Data` or the daily
-03:00 update refreshes.
+lists are tags inside `geosite.dat`, refreshed daily at 03:00 by the core's
+`download` executor.
 
 Install (local packages are unsigned, so verify the generated
 `sha256sums.txt` first):
@@ -215,7 +227,7 @@ the `sha256sum -c` verification has succeeded.
 - `/etc/oxidns` and `/etc/config/oxidns` are added to `/etc/sysupgrade.conf`, so configuration survives a keep-settings upgrade.
 - At boot, missing symlinks and rule files are restored from persistent storage.
 - For a firmware upgrade, keep settings, flash, then reinstall the app once to restore the `/usr` views, rpcd backend and init script; the persistent core/config do not need to be downloaded again.
-- Upgrade the core with `Core -> Check Update` and the domain/geo data with `Assets -> Geo data` (it also refreshes daily); they are independent.
+- Upgrade the core with `Core -> Check Update`; geo data is refreshed daily by `download` + `cron` in the config and has no page entry. The two are independent.
 - WebUI upgrade path: the core's own updater always unpacks into `webui` inside its working directory (`-d`, `/var/lib/oxidns` by default), while the API serves `/usr/share/oxidns/webui`. On service start the former is linked to the latter (only when `api.http.webui.root` in the config is that managed path), so an in-app core upgrade updates the pages actually being served. Devices that already upgraded and still show the old UI should run `Repair Reinstall` on the `Core` page. Ported from upstream `f37dbbd` (2026-11-23).
 
 ## Default paths

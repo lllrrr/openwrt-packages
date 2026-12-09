@@ -29,9 +29,10 @@ const TICK_FILE = RUN_DIR + '/tick';
 const PID_FILE = '/var/run/netmonitor.pid';
 const INIT = '/etc/init.d/netmonitor';
 
-/* 直方图桶上界，必须与 netmon-daemon.sh 中的 BUCKETS 保持一致 */
-const EDGES = [1, 5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000];
-const NB = 17;
+/* 直方图桶上界，必须与 netmon-daemon.sh 中的 BUCKETS 保持一致。
+ * 22 个有限上界覆盖到 30000ms（UCI timeout 上限 30s），第 23 个桶为溢出桶。 */
+const EDGES = [1, 5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 2000, 3000, 5000, 10000, 20000, 30000];
+const NB = 23;
 
 const REGIONS = ['cn', 'overseas', 'other'];
 const FAMILIES = ['auto', 'ipv4', 'ipv6', 'both'];
@@ -343,45 +344,53 @@ function fxInt(v) {
 	return "" + ((v * 1 + 0.5) | 0);
 }
 
-/* 对**已排序**的原始样本取分位数，桶内线性插值。
- *
- * 与下面的 percentile() 保持同一算法形式（都是线性插值），只是数据源不同：
- *   percentile()        吃直方图，用于 get_status —— 它只有 O(1) 增量维护的
- *                       直方图，拿不到原始样本；
- *   quantileSorted()    吃原始样本，用于 get_statistics —— 它确实把采样点
- *                       读出来了，可以直接排序，精度高于直方图。
- *
- * 统一算法形式是必要的：此前 get_statistics 用的是「最近邻取值」
- * （lat[(n-1)*0.95|0]），与 get_status 的桶内插值口径不同，同一目标在
- * 概览页与统计页会显示两个不同的 P95。两者的差异现在只剩数据源精度
- * （原始样本 vs 直方图桶），这一点在 get_statistics 里另行注明。 */
-function quantileSorted(arr, p) {
-	let n = length(arr);
-	if (n == 0)
-		return null;
-	if (n == 1)
-		return arr[0];
-	let pos = (n - 1) * p / 100.0;
-	let lo = pos | 0;
-	if (lo >= n - 1)
-		return arr[n - 1];
-	let frac = pos - lo;
-	return arr[lo] + (arr[lo + 1] - arr[lo]) * frac;
+/* 用与 get_status 相同的 EDGES 建桶，让两处分位数走同一套口径。
+ * 原始样本仍用于 avg/min/max；分位数统一交给 percentile() 做桶内插值。
+ * 这样同一目标在概览页与统计页的差异只来自时间窗口（全量 vs 查询范围），
+ * 不再来自「原始样本最近邻 vs 直方图插值」两种算法。 */
+function histogramOf(values, cap) {
+	let h = newHist();
+	for (let i = 0; i < length(values); i++) {
+		let v = values[i];
+		if (v == null)
+			continue;
+		if (cap != null && v > cap)
+			continue;
+		let b = NB - 1;
+		for (let j = 0; j < length(EDGES); j++) {
+			if (v < EDGES[j]) { b = j; break; }
+		}
+		h[b]++;
+	}
+	return h;
 }
 
-function percentile(hist, total, p) {
+function percentile(hist, total, p, cap) {
 	if (!(total > 0))
 		return null;
 	/* p 是整数百分比（50/95/99），除以 int 的字面量 100 会走整除；
 	 * 写成 100.0 才是浮点除法，后续的 frac 插值也才不会被截成 0/1。 */
 	let target = total * p / 100.0;
 	let cum = 0;
+	let last = length(EDGES) - 1;
+	let lastWidth = EDGES[last] - EDGES[last - 1];
 	for (let i = 0; i < NB; i++) {
 		let c = hist[i];
 		if (c > 0) {
 			if (cum + c >= target) {
 				let lo = (i == 0) ? 0 : EDGES[i - 1];
-				let hi = (i < length(EDGES)) ? EDGES[i] : (lo + 1000);
+				let hi;
+				if (i < length(EDGES))
+					hi = EDGES[i];
+				else if (cap != null && cap > lo)
+					/* 溢出桶：用目标自身的探测预算作为上界。
+					 * cap 最大 30000，与 EDGES 最后一档一致；旧代码写死
+					 * lo+1000（即 2000）会把 2s 以上的真实 RTT 全部压扁。 */
+					hi = cap;
+				else
+					/* cap 缺失/小于 lo（历史脏数据）时，沿用最后一档桶宽，
+					 * 至少不再凭空造一个 2000ms 的硬上界。 */
+					hi = lo + lastWidth;
 				let frac = (target - cum) / c;
 				if (frac > 1) frac = 1;
 				if (frac < 0) frac = 0;
@@ -720,9 +729,9 @@ function statOf(id, cfg, cap) {
 	if (loss < 0) loss = 0;
 	if (loss > 100) loss = 100;
 	let avg = (st.ok > 0) ? (st.sum / st.ok) : null;
-	let p50 = percentile(st.hist, st.ok, 50);
-	let p95 = percentile(st.hist, st.ok, 95);
-	let p99 = percentile(st.hist, st.ok, 99);
+	let p50 = percentile(st.hist, st.ok, 50, cap);
+	let p95 = percentile(st.hist, st.ok, 95, cap);
+	let p99 = percentile(st.hist, st.ok, 99, cap);
 	let cur = s.last_latency;
 
 	/* 【本次修复】「还没有数据」不等于「离线」。
@@ -1219,13 +1228,13 @@ const methods = {
 				let lat = [];
 				for (let k = 0; k < n; k++)
 					if (pts[k].s) push(lat, pts[k].l);
-				lat = sort(lat);
 
-				/* 与 get_status 的 percentile() 同为线性插值口径，只是这里
-				 * 吃的是原始样本（精度更高），那边吃的是直方图桶。
-				 * 原先这里用「最近邻取值」，与概览页差一个插值步长。 */
-				let p95 = quantileSorted(lat, 95);
-				let p50 = quantileSorted(lat, 50);
+				/* 统一口径：get_status 与 get_statistics 都走 EDGES 直方图 +
+				 * percentile() 桶内插值。差异只来自时间窗口（全量 vs 查询范围），
+				 * 不再来自「原始样本 vs 直方图」两种算法；avg/min/max 仍用原始样本。 */
+				let hist = histogramOf(lat, cap);
+				let p95 = percentile(hist, okc, 95, cap);
+				let p50 = percentile(hist, okc, 50, cap);
 				let loss = (n > 0) ? ((n - okc) * 100.0 / n) : 0;
 
 				push(rows, {

@@ -1,0 +1,350 @@
+#!/bin/sh
+# 旁路由分流启动脚本（读取 /etc/config/sidebypass）
+#
+# 用法：
+#   sidebypass-start [start]   下载地址表(失败则用缓存)并应用规则
+#   sidebypass-start restore   不下载，用缓存重新应用（hotplug 自动调用）
+#
+# v1.0：关闭 send_redirects / 地址表缓存 / hotplug 自动恢复 / 失败安全回滚
+. /lib/functions.sh
+
+TEMP_IP_LIST="/tmp/sidebypass-v4.txt"
+TEMP_IP6_LIST="/tmp/sidebypass-v6.txt"
+TABLE_NAME="route_filter"
+SET_V4="allowed_ips_v4"
+SET_V6="allowed_ips_v6"
+WHITELIST_SET_V4="whitelist_clients_v4"
+WHITELIST_SET_V6="whitelist_clients_v6"
+CHAIN_NAME="forward_chain"
+ROUTE_TABLE="100"
+MARK_VALUE="1"
+LOG_FILE="/tmp/sidebypass.log"
+LOCK_FILE="/var/lock/sidebypass.lock"
+
+CACHE_DIR="/etc/sidebypass"
+CACHE_V4="$CACHE_DIR/chnroute-v4.txt"
+CACHE_V6="$CACHE_DIR/chnroute-v6.txt"
+STOPPED_FLAG="/tmp/sidebypass.stopped"      # 手动停止后 hotplug 不再自动拉起
+MIN_LINES_V4=100
+MIN_LINES_V6=10
+GATEWAY_WAIT_TRIES=15
+DEBOUNCE_SEC=20
+REDIR_STATE="/tmp/sidebypass.redirects"
+LAST_FILE="/tmp/sidebypass.last"
+
+MODE="${1:-start}"
+MODIFIED=0
+
+_add_wl4() { WHITELIST_IPS_V4="$WHITELIST_IPS_V4 $1"; }
+_add_wl6() { WHITELIST_IPS_V6="$WHITELIST_IPS_V6 $1"; }
+
+load_config() {
+	config_load sidebypass
+	config_get ENABLED main enabled 0
+	config_get GATEWAY_IP main gateway_ip ""
+	config_get LAN_IFACE main lan_iface "br-lan"
+	config_get URL_V4 main url_v4 ""
+	config_get URL_V6 main url_v6 ""
+	WHITELIST_IPS_V4=""; WHITELIST_IPS_V6=""
+	config_list_foreach main whitelist_v4 _add_wl4
+	config_list_foreach main whitelist_v6 _add_wl6
+	[ "$ENABLED" = "1" ] || { log "服务未启用，退出"; exit 0; }
+	[ -n "$GATEWAY_IP" ] || { log "错误：未配置旁路由 IP"; exit 1; }
+	[ -n "$URL_V4" ] && [ -n "$URL_V6" ] || { log "错误：未配置地址表源"; exit 1; }
+}
+
+# ==========================================
+# 基础函数
+# ==========================================
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
+}
+
+# 清理所有分流规则（失败安全：回到直连）
+safe_cleanup() {
+    nft delete table inet $TABLE_NAME 2>/dev/null
+    nft delete table ip $TABLE_NAME 2>/dev/null
+    clean_rules
+    ip route flush table $ROUTE_TABLE 2>/dev/null
+    ip -6 route flush table $ROUTE_TABLE 2>/dev/null
+    ip route flush cache 2>/dev/null
+    ip -6 route flush cache 2>/dev/null
+}
+
+error_exit() {
+    log "错误：$1"
+    if [ "$MODIFIED" = "1" ]; then
+        log "应用过程中出错，已自动清理分流规则，流量恢复直连"
+        safe_cleanup
+    fi
+    exit 1
+}
+
+# nft 包装：失败即报错并回滚
+nftx() {
+    nft "$@" || error_exit "nft 命令执行失败: $*"
+}
+
+cleanup() {
+    rm -f "$TEMP_IP_LIST" "$TEMP_IP6_LIST"
+    lock -u "$LOCK_FILE" 2>/dev/null
+}
+
+# 检查系统环境
+check_environment() {
+    log "检查系统环境..."
+    [ "$(id -u)" != "0" ] && error_exit "需要 root 权限"
+    for cmd in nft curl ip grep sed tr awk lock; do
+        command -v $cmd >/dev/null 2>&1 || error_exit "未安装 $cmd 工具"
+    done
+}
+
+# 去抖：hotplug 在开机时会连续触发多个 ifup，短时间内只应用一次
+debounce() {
+    [ "$MODE" = "restore" ] || return 0
+    [ -f "$LAST_FILE" ] || return 0
+    local now last
+    now=$(date +%s); last=$(cat "$LAST_FILE" 2>/dev/null)
+    case "$last" in ''|*[!0-9]*) return 0 ;; esac
+    if [ $((now - last)) -lt "$DEBOUNCE_SEC" ]; then
+        log "距上次应用不足 ${DEBOUNCE_SEC}s，跳过本次 restore"
+        exit 0
+    fi
+}
+
+# 自动解析旁路由的 MAC 地址
+# 失败安全：旁路由不可达 -> 清理已有规则（直连），而不是让流量送往一个不通的网关
+resolve_gateway() {
+    log "解析旁路由 MAC 地址 ($GATEWAY_IP)..."
+    local i=0
+    GATEWAY_MAC=""
+    while [ "$i" -lt "$GATEWAY_WAIT_TRIES" ]; do
+        ping -c 1 -W 2 "$GATEWAY_IP" >/dev/null 2>&1
+        GATEWAY_MAC=$(ip neigh show "$GATEWAY_IP" 2>/dev/null | awk '{print $5}' | grep -E '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' | head -n 1)
+        [ -n "$GATEWAY_MAC" ] && break
+        i=$((i + 1)); sleep 2
+    done
+    if [ -z "$GATEWAY_MAC" ]; then
+        log "错误：无法获取旁路由 MAC 地址，请确认 $GATEWAY_IP 在线且可达"
+        log "已清理分流规则，流量恢复直连（旁路由上线后请重新执行 start）"
+        safe_cleanup
+        exit 1
+    fi
+    log "旁路由 MAC 地址: $GATEWAY_MAC"
+}
+
+# ==========================================
+# 地址表：下载 + 缓存
+# ==========================================
+# 校验：有效 CIDR 行数 >= 下限
+valid_list() {
+    local file=$1 min=$2 n
+    [ -s "$file" ] || return 1
+    n=$(tr -d '\r' < "$file" | grep -Ec '^[0-9a-fA-F:.]+/[0-9]+$')
+    [ "${n:-0}" -ge "$min" ]
+}
+
+# 获取单个列表：优先下载，失败回退缓存；restore 模式优先缓存
+fetch_list() {
+    local url=$1 out=$2 cache=$3 min=$4 name=$5
+    local tmp="${out}.dl"
+
+    if [ "$MODE" = "restore" ] && valid_list "$cache" "$min"; then
+        cp "$cache" "$out"
+        log "$name：使用缓存（restore 模式，不下载）"
+        return 0
+    fi
+
+    log "正在下载 $name: $url"
+    if curl -s -k -f -m 60 -o "$tmp" "$url" && valid_list "$tmp" "$min"; then
+        mv "$tmp" "$out"
+        mkdir -p "$CACHE_DIR"
+        cmp -s "$out" "$cache" 2>/dev/null || cp "$out" "$cache"   # 内容有变化才写闪存
+        log "$name 下载完成并已更新缓存"
+        return 0
+    fi
+    rm -f "$tmp"
+
+    if valid_list "$cache" "$min"; then
+        cp "$cache" "$out"
+        log "警告：$name 下载失败或内容异常，使用上次缓存的列表"
+        return 0
+    fi
+    return 1
+}
+
+prepare_lists() {
+    log "准备双栈 IP 列表（模式: $MODE）..."
+    fetch_list "$URL_V4" "$TEMP_IP_LIST"  "$CACHE_V4" "$MIN_LINES_V4" "IPv4 列表" || error_exit "IPv4 列表下载失败且无可用缓存"
+    fetch_list "$URL_V6" "$TEMP_IP6_LIST" "$CACHE_V6" "$MIN_LINES_V6" "IPv6 列表" || error_exit "IPv6 列表下载失败且无可用缓存"
+}
+
+# ==========================================
+# send_redirects：主路由把包转给同网段的旁路由时，
+# 内核会向客户端发 ICMP 重定向，客户端可能从此绕开主路由，导致分流失效
+# ==========================================
+disable_redirects() {
+    if [ ! -f "$REDIR_STATE" ]; then
+        for p in /proc/sys/net/ipv4/conf/*/send_redirects; do
+            [ -f "$p" ] && echo "$p $(cat "$p")"
+        done > "$REDIR_STATE"
+    fi
+    for p in /proc/sys/net/ipv4/conf/*/send_redirects; do
+        [ -f "$p" ] && echo 0 > "$p" 2>/dev/null
+    done
+    log "已关闭 IPv4 send_redirects（停止分流时自动恢复）"
+}
+
+# ==========================================
+# nftables
+# ==========================================
+setup_nftables() {
+    log "初始化 nftables (inet 表)..."
+    nft delete table inet $TABLE_NAME 2>/dev/null
+    nftx add table inet $TABLE_NAME
+
+    nftx "add set inet $TABLE_NAME $SET_V4 { type ipv4_addr; flags interval; }"
+    nftx "add set inet $TABLE_NAME $SET_V6 { type ipv6_addr; flags interval; }"
+    nftx "add set inet $TABLE_NAME $WHITELIST_SET_V4 { type ipv4_addr; flags interval; }"
+    nftx "add set inet $TABLE_NAME $WHITELIST_SET_V6 { type ipv6_addr; flags interval; }"
+
+    nftx "add chain inet $TABLE_NAME $CHAIN_NAME { type filter hook prerouting priority mangle; policy accept; }"
+    nftx "add chain inet $TABLE_NAME output_chain { type route hook output priority mangle; policy accept; }"
+}
+
+# 辅助函数：批量填充；某批失败则逐条重试，跳过无效/冲突条目而不是整体失败
+batch_add_to_set() {
+    local set_name=$1 file=$2
+    [ ! -s "$file" ] && return
+    local batch_size=1000
+    local total=$(wc -l < "$file")
+    local current=1 skipped=0
+    while [ "$current" -le "$total" ]; do
+        local chunk=$(sed -n "${current},$((current + batch_size - 1))p" "$file" | tr -d '\r' | grep -v '^#' | grep -v '^$')
+        local elements=$(echo "$chunk" | tr '\n' ',' | sed 's/,$//')
+        if [ -n "$elements" ] && ! nft "add element inet $TABLE_NAME $set_name { $elements }" 2>/dev/null; then
+            for e in $chunk; do
+                nft "add element inet $TABLE_NAME $set_name { $e }" 2>/dev/null || skipped=$((skipped + 1))
+            done
+        fi
+        current=$((current + batch_size))
+    done
+    [ "$skipped" -gt 0 ] && log "警告：$set_name 有 $skipped 条无效或冲突条目被跳过"
+}
+
+# 填充数据
+populate_data() {
+    log "填充基础网络与白名单..."
+    nftx "add element inet $TABLE_NAME $SET_V4 { 0.0.0.0/8, 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4, 20.254.1.0/16, 20.253.1.0/16 }"
+    nftx "add element inet $TABLE_NAME $SET_V6 { ::1/128, fc00::/7, fe80::/10, ff00::/8 }"
+
+    for ip in $WHITELIST_IPS_V4; do nft "add element inet $TABLE_NAME $WHITELIST_SET_V4 { $ip }" || log "警告：白名单 IPv4 条目无效: $ip"; done
+    for ip in $WHITELIST_IPS_V6; do nft "add element inet $TABLE_NAME $WHITELIST_SET_V6 { $ip }" || log "警告：白名单 IPv6 条目无效: $ip"; done
+
+    log "填充国内 IP 集合 (V4 & V6)..."
+    batch_add_to_set "$SET_V4" "$TEMP_IP_LIST"
+    batch_add_to_set "$SET_V6" "$TEMP_IP6_LIST"
+}
+
+# 应用路由规则（规则本身与原脚本一致）
+setup_rules() {
+    log "应用 nftables 规则..."
+
+    # --- Prerouting 链 ---
+    # [防环路] 旁路由本机来源的包直接 return
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ip saddr $GATEWAY_IP return
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ether saddr $GATEWAY_MAC ip6 version 6 return
+
+    # [防环路] connmark 恢复
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ct mark != 0 meta mark set ct mark return
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ct state established,related return
+
+    # 白名单客户端：不走旁路由
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ip saddr @$WHITELIST_SET_V4 ct mark set 0 return
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ip6 saddr @$WHITELIST_SET_V6 ct mark set 0 return
+
+    # 目标为国内 IP：直连
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ip daddr @$SET_V4 ct mark set 0 return
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME ip6 daddr @$SET_V6 ct mark set 0 return
+
+    # 其余流量：打 mark 走旁路由
+    nftx add rule inet $TABLE_NAME $CHAIN_NAME meta mark set $MARK_VALUE ct mark set $MARK_VALUE
+
+    # --- Output 链（主路由自身发出的流量）---
+    nftx add rule inet $TABLE_NAME output_chain ct mark != 0 meta mark set ct mark return
+    nftx add rule inet $TABLE_NAME output_chain ct state established,related return
+    nftx add rule inet $TABLE_NAME output_chain ip daddr @$SET_V4 ct mark set 0 return
+    nftx add rule inet $TABLE_NAME output_chain ip6 daddr @$SET_V6 ct mark set 0 return
+    nftx add rule inet $TABLE_NAME output_chain meta mark set $MARK_VALUE ct mark set $MARK_VALUE
+}
+
+# 清除旧规则
+clean_rules() {
+    while ip rule show | grep -q "fwmark 0x$MARK_VALUE"; do
+        pref=$(ip rule show | grep "fwmark 0x$MARK_VALUE" | head -n 1 | awk '{print $1}' | tr -d ':')
+        ip rule del pref "$pref" 2>/dev/null || break
+    done
+    while ip -6 rule show | grep -q "fwmark 0x$MARK_VALUE"; do
+        pref=$(ip -6 rule show | grep "fwmark 0x$MARK_VALUE" | head -n 1 | awk '{print $1}' | tr -d ':')
+        ip -6 rule del pref "$pref" 2>/dev/null || break
+    done
+}
+
+# 设置策略路由
+setup_policy_routing() {
+    log "配置策略路由..."
+    grep -q "^$ROUTE_TABLE[[:space:]]" /etc/iproute2/rt_tables || echo "$ROUTE_TABLE bypass" >> /etc/iproute2/rt_tables
+
+    clean_rules
+
+    ip route flush table $ROUTE_TABLE 2>/dev/null
+    ip rule add fwmark $MARK_VALUE table $ROUTE_TABLE || error_exit "添加 IPv4 策略路由规则失败"
+    ip route add default via $GATEWAY_IP table $ROUTE_TABLE || error_exit "添加 IPv4 默认路由失败（旁路由 $GATEWAY_IP 不可达？）"
+
+    ip -6 route flush table $ROUTE_TABLE 2>/dev/null
+    ip -6 rule add fwmark $MARK_VALUE table $ROUTE_TABLE
+
+    # 触发 NDP，帮助学习旁路由 link-local 地址（失败可忽略）
+    ping -6 -c 1 -W 1 -I $LAN_IFACE ff02::1 >/dev/null 2>&1
+    GATEWAY_IP6=$(ip -6 neigh show dev $LAN_IFACE | awk -v mac="$GATEWAY_MAC" 'tolower($3)==tolower(mac) && $1 ~ /^fe80/ {print $1}' | head -n 1)
+    if [ -n "$GATEWAY_IP6" ]; then
+        log "IPv6 网关 link-local 地址: $GATEWAY_IP6"
+        ip -6 route add default via $GATEWAY_IP6 dev $LAN_IFACE table $ROUTE_TABLE
+    else
+        log "警告：未找到旁路由 IPv6 link-local 地址，IPv6 流量将不经旁路由"
+    fi
+
+    ip route flush cache
+    ip -6 route flush cache
+}
+
+main() {
+	if [ "$MODE" = "restore" ]; then
+		echo "=== 重新应用(restore) $(date '+%Y-%m-%d %H:%M:%S') ===" >> "$LOG_FILE"
+	else
+		echo "=== 启动双栈分流 $(date '+%Y-%m-%d %H:%M:%S') ===" > "$LOG_FILE"
+	fi
+
+	lock "$LOCK_FILE"
+	trap cleanup EXIT
+
+	load_config
+	[ "$MODE" = "restore" ] && [ -f "$STOPPED_FLAG" ] && { log "已手动停止，忽略 restore"; exit 0; }
+	rm -f "$STOPPED_FLAG"
+
+	debounce
+	check_environment
+	resolve_gateway          # 旁路由不可达 -> 清理规则并退出
+	prepare_lists            # 下载，失败回退缓存
+	MODIFIED=1               # 从此刻起，任何失败都会自动回滚到直连
+	disable_redirects
+	setup_nftables
+	populate_data
+	setup_rules
+	setup_policy_routing
+	date +%s > "$LAST_FILE"
+
+	log "全部配置顺利完成！"
+}
+
+main

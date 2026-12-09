@@ -1,0 +1,945 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-opengnb\n"
+"PO-Revision-Date: 2026-12-09 11:30+0800\n"
+"Last-Translator: Charles Chan <hollidgelongsun157@gmail.com>\n"
+"Language-Team: Chinese (Simplified)\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:775
+msgid "%d nodes | %s.1 .. %s.%d / %s"
+msgstr "共 %d 个节点 | %s.1 .. %s.%d / %s"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:663
+msgid "(None configured)"
+msgstr "（未配置）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:339
+msgid "0 — Off"
+msgstr "0 — 关闭"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:862
+msgid "0. Welcome & Topology"
+msgstr "0. 欢迎与拓扑演示"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:340
+msgid "1 — Basic"
+msgstr "1 — 基础"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:863
+msgid "1. Subnet (route.conf)"
+msgstr "1. 网段规划 (route.conf)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:341
+msgid "2 — Verbose"
+msgstr "2 — 详细"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:864
+msgid "2. Index (address.conf)"
+msgstr "2. 寻址服务 (address.conf)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:342
+msgid "3 — Debug"
+msgstr "3 — 调试"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:865
+msgid "3. Tuning (node.conf)"
+msgstr "3. 节点参数 (node.conf)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:866
+msgid "4. Generate & Deploy"
+msgstr "4. 生成与部署"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:317
+msgid "ARC4"
+msgstr "ARC4"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:727
+msgid "Actions"
+msgstr "操作"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:233
+msgid "Add Instance"
+msgstr "添加实例"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:352
+msgid "Additional raw command-line arguments appended to gnb."
+msgstr "附加到 gnb 进程的原始命令行参数。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:202
+msgid "Advanced Editor — staging/address.conf"
+msgstr "高级源码编辑 — staging/address.conf"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:203
+msgid "Advanced Editor — staging/node.conf Template"
+msgstr "高级源码编辑 — staging/node.conf 母版"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:652
+msgid "Advanced: Edit node.conf Template…"
+msgstr "高级：编辑 node.conf 母版…"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:547
+msgid "Advanced: Edit raw address.conf…"
+msgstr "高级：源码编辑 address.conf…"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:308
+msgid "Apply failed."
+msgstr "应用失败。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:749
+msgid "Apply to This Router"
+msgstr "应用到本机"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:578
+msgid "Base Listen Port"
+msgstr "起始监听端口"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:786
+msgid ""
+"Base Port: %d | MTU: %d | Multi-Socket: %s | Forward: %s | Crypto: %s | Zip: "
+"%s"
+msgstr "起始端口: %d | MTU: %d | 多套接字: %s | 联合转发: %s | 加密: %s | 压缩: %s"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:183
+msgid "Base listen port must keep all nodes within 1024..65535."
+msgstr "起始监听端口须确保所有节点端口均在 1024..65535 范围内。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:136
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:238
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:299
+msgid "Cancel"
+msgstr "取消"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:249
+msgid "Configuration Directory"
+msgstr "配置目录"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:89
+msgid "Configuration Files — %s"
+msgstr "配置文件与密钥 — %s"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:154
+msgid "Configuration files saved to %s."
+msgstr "配置文件已保存至 %s。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:338
+msgid "Console Log Level"
+msgstr "控制台日志级别"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:330
+msgid "Control Block Map File (-b)"
+msgstr "控制块共享内存文件 (-b)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:150
+msgid "Control Map:"
+msgstr "控制块文件："
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:116
+msgid ""
+"Control block (%s) is not yet available or instance is running in pure Index "
+"mode."
+msgstr "控制块文件 (%s) 尚未就绪，或当前实例运行于纯公网 Index 模式。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:634
+msgid "Crypto Algorithm"
+msgstr "数据加密算法"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:550
+msgid "Custom address.conf active"
+msgstr "已启用自定义 address.conf"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:655
+msgid "Custom node.conf template active"
+msgstr "已启用自定义 node.conf 母版"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:781
+msgid "Custom raw address.conf override"
+msgstr "使用自定义 address.conf 源码覆盖"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:218
+msgid ""
+"Customize master node.conf directives. Extra lines added here are preserved "
+"across all generated nodes."
+msgstr "自定义 node.conf 母版参数，额外添加的配置行将保留到所有生成的节点配置中。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:217
+msgid ""
+"Customize raw address.conf entries (supports multiple Index nodes, static "
+"peers, and IPv6 endpoints)."
+msgstr "自定义原始 address.conf 条目（支持多 Index 节点、静态对等节点及 IPv6 地址）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:315
+msgid "Default (from node.conf or xor)"
+msgstr "默认（遵循 node.conf 或 xor）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:317
+msgid "Deploy & Reload"
+msgstr "部署并重载服务"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:285
+msgid "Deploy Node %s to This Router"
+msgstr "将节点 %s 部署到本路由器"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:31
+msgid "Direct P2P"
+msgstr "P2P 直连"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:261
+msgid "Directory Files & Keys"
+msgstr "目录配置文件与密钥"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:250
+msgid ""
+"Directory containing node.conf, route.conf, address.conf, security/, and "
+"ed25519/."
+msgstr "包含 node.conf、route.conf、address.conf、security/ 与 ed25519/ 的配置目录。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:91
+msgid "Directory: %s"
+msgstr "目录路径：%s"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:62
+msgid "Disabled"
+msgstr "已禁用"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:763
+msgid "Download .tar.gz"
+msgstr "下载 .tar.gz"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:718
+msgid "Download All Nodes (.tar.gz)"
+msgstr "打包下载全部节点 (.tar.gz)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:726
+msgid "Ed25519 Public Key"
+msgstr "Ed25519 公钥"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:264
+msgid "Edit Config Files..."
+msgstr "编辑配置文件…"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:239
+msgid "Enable"
+msgstr "启用"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:295
+msgid "Enable instance and reload OpenGNB service"
+msgstr "立即启用该实例并重载 OpenGNB 服务"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:670
+msgid ""
+"Existing Ed25519 Keys Detected (%d node keypairs in /etc/opengnb/wizard)"
+msgstr "检测到已有历史密钥（/etc/opengnb/wizard 中共有 %d 组节点密钥）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:266
+msgid "Existing instances:"
+msgstr "现有实例："
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:712
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:757
+msgid "Export failed."
+msgstr "导出失败。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:351
+msgid "Extra CLI Arguments"
+msgstr "附加命令行参数"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:40
+msgid "Failed to load configuration files."
+msgstr "读取配置文件失败。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:282
+msgid "Format: IP/port (e.g. 203.0.113.10/9001)."
+msgstr "格式：IP/端口（例如 203.0.113.10/9001）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:287
+msgid "Format: attrib/nodeid/IP/port (e.g. i/0/203.0.113.10/9001)."
+msgstr "格式：属性/节点ID/IP/端口（例如 i/0/203.0.113.10/9001）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:292
+msgid "Format: nodeid/virtual_ip/netmask (e.g. 1001/10.1.0.1/255.255.255.0)."
+msgstr "格式：节点ID/虚拟IP/子网掩码（例如 1001/10.1.0.1/255.255.255.0）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:348
+msgid "Forward stderr to logd"
+msgstr "转发标准错误 (stderr) 至系统日志"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:345
+msgid "Forward stdout to logd"
+msgstr "转发标准输出 (stdout) 至系统日志"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:244
+msgid "Full (Configuration Directory + Ed25519 Keys)"
+msgstr "标准模式 Full（配置目录 + Ed25519 公私钥）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:235
+msgid "General Settings"
+msgstr "基本设置"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:834
+msgid "Generate All Node Configurations"
+msgstr "生成全网节点配置"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:102
+msgid "Generate new Ed25519 keypair on save"
+msgstr "保存时生成新 Ed25519 密钥对"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:829
+msgid "Generated %d node packages in %s."
+msgstr "已在 %2$s 中成功生成 %1$d 个节点配置包。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:704
+msgid "Generated Node Packages (/etc/opengnb/wizard/node_1001 .. node_%d)"
+msgstr "已生成的节点配置包 (/etc/opengnb/wizard/node_1001 .. node_%d)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:821
+msgid "Generation failed."
+msgstr "生成配置失败。"
+
+#: applications/luci-app-opengnb/root/usr/share/rpcd/acl.d/luci-app-opengnb.json:3
+msgid "Grant UCI and RPC access to LuCI app OpenGNB"
+msgstr "授予 LuCI 应用 OpenGNB 的 UCI 与 RPC 访问权限"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:324
+msgid "IPv4 Only (-4)"
+msgstr "仅使用 IPv4 (-4)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:327
+msgid "IPv6 Only (-6)"
+msgstr "仅使用 IPv6 (-6)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:174
+msgid "Index %d must use IP|port or IP/port format (e.g. 203.0.113.10|9001)."
+msgstr "Index 节点 %d 须使用 IP|端口 或 IP/端口 格式（如 203.0.113.10|9001）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:736
+msgid "Index (1001)"
+msgstr "信令节点 Index (1001)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:426
+msgid "Index / Beacon Node"
+msgstr "Index / 公网信令节点"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:526
+msgid "Index Node 1 (Primary)"
+msgstr "Index 节点 1（主）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:531
+msgid "Index Node 2 (Backup)"
+msgstr "Index 节点 2（备）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:536
+msgid "Index Node 3 (Backup)"
+msgstr "Index 节点 3（备）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:281
+msgid "Index Server Addresses"
+msgstr "Index 寻址服务器列表"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:779
+msgid "Index Servers (address.conf)"
+msgstr "寻址服务 (address.conf)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:345
+msgid ""
+"Index exchanges external endpoints; routers punch through symmetric/cone "
+"NATs using concurrent UDP sockets."
+msgstr "阶段 2：Index 交换外网映射端点，路由器通过多套接字并发打洞穿透复杂 NAT。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:35
+msgid "Indirect / Probing"
+msgstr "中继 / 探测中"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:262
+msgid ""
+"Inspect or edit node.conf, route.conf, address.conf, and Ed25519 keys for "
+"this instance."
+msgstr "查看或在线编辑该实例的 node.conf、route.conf、address.conf 及 Ed25519 密钥。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:132
+msgid "Instance: %s (%s mode)"
+msgstr "实例：%s（%s 模式）"
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:14
+msgid "Instances"
+msgstr "实例管理"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:948
+msgid ""
+"Interactive multi-node keypair, route, and NAT traversal configuration "
+"generator."
+msgstr "交互式多节点 Ed25519 密钥对、路由网段与 NAT 穿透参数批量生成向导。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:166
+msgid "Invalid subnet mask (e.g. 255.255.255.0 or 255.255.0.0)."
+msgstr "子网掩码不合法（例如 255.255.255.0 或 255.255.0.0）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:251
+msgid "Keep Custom Text"
+msgstr "保留自定义内容"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:681
+msgid "Keep existing Ed25519 keys (preserve peer trust, update configs only)"
+msgstr "保留已有 Ed25519 旧密钥（维持各节点互信公钥，仅更新配置）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:335
+msgid ""
+"Keep quiet by default to avoid flooding syslog on resource-constrained "
+"routers."
+msgstr "默认开启静默模式，避免在存储受限的路由器上刷屏系统日志。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:77
+msgid "Last Probe"
+msgstr "最近心跳"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:51
+msgid "Launch Mesh Wizard"
+msgstr "启动组网向导"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:72
+msgid "Link State"
+msgstr "链路状态"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:245
+msgid "Lite (Quick PSK Mode via UCI)"
+msgstr "轻量模式 Lite（纯 UCI 口令快速组网）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:177
+msgid ""
+"Live peer connectivity, NAT hole-punching state, and tunnel traffic "
+"inspected via gnb_ctl shared memory (refreshes every 5 seconds)."
+msgstr "通过 gnb_ctl 共享内存实时读取对等节点连接状态、NAT 打洞结果与隧道流量（每 5 秒自动刷新）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:26
+msgid "Local Node"
+msgstr "本机节点"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:94
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:270
+msgid "Local Node ID"
+msgstr "本机节点 ID"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:138
+msgid "Local Node ID:"
+msgstr "本机节点 ID："
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:108
+msgid "Local Public Key"
+msgstr "本机公钥"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:237
+msgid "Logging & Advanced"
+msgstr "日志与高级选项"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:188
+msgid "MTU must be an integer between 576 and 1500."
+msgstr "MTU 必须为 576 到 1500 之间的整数。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:646
+msgid "Master node.conf Template"
+msgstr "node.conf 母版模板"
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:30
+msgid "Mesh Wizard"
+msgstr "组网向导"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:320
+msgid "Multi-Socket Hole Punching"
+msgstr "多套接字并发打洞"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:622
+msgid "Multi-Socket Probing"
+msgstr "多套接字探测 (Multi-Socket)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:499
+msgid "Netmask"
+msgstr "子网掩码"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:236
+msgid "Network & Tunnel"
+msgstr "网络与隧道"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:603
+msgid "Network passcode written to node.conf (e.g. 0x1001)."
+msgstr "写入 node.conf 的网络校验口令（例如 0x1001）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:937
+msgid "Next →"
+msgstr "下一步 →"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:47
+msgid "No OpenGNB instances are configured yet."
+msgstr "当前尚未配置任何 OpenGNB 实例。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:87
+msgid "No peer public keys installed in ed25519/"
+msgstr "ed25519/ 目录中暂无对等节点公钥"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:312
+msgid "Node %s deployed to UCI instance \"%s\" (%s)."
+msgstr "已将节点 %s 部署至本机 UCI 实例 \"%s\" (%s)。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:71
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:496
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:722
+msgid "Node ID"
+msgstr "节点 ID"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:454
+msgid "Node IDs are assigned sequentially as 1001 (Index), 1002, 1003, …"
+msgstr "节点 ID 将按顺序自动规划为 1001（Index）、1002、1003…"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:784
+msgid "Node Parameters (node.conf)"
+msgstr "节点参数 (node.conf)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:158
+msgid "Node count must be an integer between 2 and 50."
+msgstr "节点数量必须为 2 到 50 之间的整数。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:318
+msgid "None (Plaintext)"
+msgstr "不加密 (none)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:54
+msgid "Not generated yet"
+msgstr "尚未生成"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:146
+msgid "Observed WAN Ports:"
+msgstr "探测外网端口："
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:225
+msgid "Open Mesh Wizard"
+msgstr "打开多节点组网向导"
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:3
+msgid "OpenGNB"
+msgstr "OpenGNB"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:230
+msgid "OpenGNB Instances"
+msgstr "OpenGNB 实例列表"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:946
+msgid "OpenGNB Mesh Configuration Wizard"
+msgstr "OpenGNB 多节点组网配置向导"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:175
+msgid "OpenGNB Runtime Status"
+msgstr "OpenGNB 运行状态"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:178
+msgid "OpenGNB Virtual Network"
+msgstr "OpenGNB 对等虚拟网络"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:41
+msgid "OpenGNB binary (/usr/sbin/gnb) was not found on this system."
+msgstr "未检测到 OpenGNB 主程序 (/usr/sbin/gnb)。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:179
+msgid ""
+"OpenGNB is a P2P decentralized virtual network with NAT hole-punching "
+"capability. Manage UCI instances below or use the Mesh Wizard to plan and "
+"deploy multi-node configurations."
+msgstr "OpenGNB 是具备极致内网穿透能力的去中心化 P2P 虚拟网络。可在下方管理 UCI 实例，或使用组网向导批量规划并一键部署多节点配置。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:243
+msgid "Operation Mode"
+msgstr "运行模式"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:533
+msgid "Optional secondary Index endpoint."
+msgstr "（选填）备用 Index 节点 2 的地址与端口。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:538
+msgid "Optional tertiary Index endpoint."
+msgstr "（选填）备用 Index 节点 3 的地址与端口。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:275
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:593
+msgid "Passcode"
+msgstr "网络口令 (Passcode)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:192
+msgid "Passcode must be 1..32 alphanumeric/hex characters (e.g. 0x1001)."
+msgstr "网络口令须为 1..32 位字母数字或十六进制字符（如 0x1001）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:257
+msgid "Path must reside inside /etc/opengnb/ without \"..\" segments."
+msgstr "路径必须位于 /etc/opengnb/ 目录下且不能包含 \"..\"。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:312
+msgid "Payload Encryption"
+msgstr "数据加密算法"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:637
+msgid "Payload encryption cipher across peer tunnels."
+msgstr "节点间虚拟隧道的数据流加密方式。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:736
+msgid "Peer"
+msgstr "对等节点"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:113
+msgid "Peer Public Keys"
+msgstr "对等节点公钥列表"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:426
+msgid "Peer Router Node"
+msgstr "对等路由节点 (Peer)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:326
+msgid ""
+"Peer nodes send lightweight UDP signaling probes to Public Index (1001) to "
+"discover external NAT mappings."
+msgstr "阶段 1：各节点向公网 Index (1001) 发送轻量 UDP 信令，探测各自的 NAT 外网映射。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:631
+msgid "Peer-assisted forwarding behavior before direct P2P completes."
+msgstr "建立 P2P 直连前或穿透受限时的节点协同中继策略。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:75
+msgid "Ping Latency"
+msgstr "探测延迟"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:493
+msgid "Planned Topology Preview (route.conf)"
+msgstr "网段拓扑分配预览 (route.conf)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:528
+msgid ""
+"Public IP|port or host/port of Index node 1001 (e.g. 203.0.113.10|9001, IPv4/"
+"IPv6 supported)."
+msgstr "填写主 Index (1001) 的公网 IP|端口 或 域名/端口（如 203.0.113.10|9001，支持 IPv4/IPv6）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:246
+msgid "Public Index Service (-P)"
+msgstr "纯公网信令服务 Index (-P)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:78
+msgid "Public Key"
+msgstr "公钥"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:692
+msgid "Purge & regenerate all Ed25519 keypairs"
+msgstr "重置覆盖并重新生成全部 Ed25519 密钥对"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:334
+msgid "Quiet Mode (-q)"
+msgstr "静默模式 (-q)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:541
+msgid "Raw address.conf Override"
+msgstr "address.conf 源码编辑"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:123
+msgid "Raw gnb_ctl Diagnostic Output (Session Keys Redacted)"
+msgstr "gnb_ctl 原始诊断信息（会话密钥已脱敏）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:306
+msgid "Recommended 1280..1450 for UDP tunnel encapsulation."
+msgstr "建议设为 1280..1450 以适配 UDP 隧道封装开销。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:101
+msgid "Regenerate Ed25519 keypair on save"
+msgstr "保存时重新生成 Ed25519 密钥对"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:232
+msgid "Reset to Form Values"
+msgstr "恢复表单默认生成"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:216
+msgid "Restart"
+msgstr "重启"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:497
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:723
+msgid "Role"
+msgstr "角色"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:59
+msgid "Running"
+msgstr "运行中"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:203
+msgid "Running (%d active)"
+msgstr "运行中（%d 个活动实例）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:59
+msgid "Running (PID %d)"
+msgstr "运行中 (PID %d)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:157
+msgid "Save Files"
+msgstr "保存文件"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:150
+msgid "Save failed."
+msgstr "保存失败。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:200
+msgid "Service Status:"
+msgstr "服务状态："
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:276
+msgid "Shared passcode for Lite mode peers (e.g. 00000000 or 0x1001)."
+msgstr "Lite 模式节点间共享口令（如 00000000 或 0x1001）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:331
+msgid ""
+"Shared-memory map path inspected by gnb_ctl (recommended under /tmp to avoid "
+"flash writes)."
+msgstr "供 gnb_ctl 查询的共享内存文件路径（建议放在 /tmp 下避免写入闪存）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:625
+msgid "Significantly improves hole-punching success rate across complex NATs."
+msgstr "并发使用多个 UDP 套接字探测，可显著提升复杂对称型 NAT 下的打洞成功率。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:402
+msgid "Stage %d"
+msgstr "阶段 %d"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:325
+msgid "Stage 1 / 3 — Signaling & NAT Discovery"
+msgstr "阶段 1 / 3 — 信令探测与 NAT 映射发现"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:344
+msgid "Stage 2 / 3 — Endpoint Exchange & Multi-Socket Hole Punching"
+msgstr "阶段 2 / 3 — 交换端点与多套接字并发打洞"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:362
+msgid "Stage 3 / 3 — Direct P2P Encrypted Tunnel Established"
+msgstr "阶段 3 / 3 — 建立零中继 P2P 加密直连"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:790
+msgid "Staging Archive"
+msgstr "暂存母版归档"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:490
+msgid "Standard netmask written into route.conf for all nodes."
+msgstr "写入各节点 route.conf 的标准子网掩码。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:211
+msgid "Start"
+msgstr "启动"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:293
+msgid "Start Immediately"
+msgstr "立即启动"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:937
+msgid "Start Wizard →"
+msgstr "开始组网向导 →"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:117
+msgid ""
+"Start this instance to inspect real-time peer status and NAT traversal "
+"metrics."
+msgstr "启动该实例后即可在此查看实时节点穿透状态与流量统计。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:589
+msgid ""
+"Starting UDP port for Node 1001; subsequent nodes increment sequentially "
+"(9001, 9002, …)."
+msgstr "节点 1001 的起始 UDP 监听端口，后续节点依次递增（9001, 9002…）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:286
+msgid "Static Peer Addresses"
+msgstr "静态节点地址列表"
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:22
+msgid "Status"
+msgstr "运行状态"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:221
+msgid "Stop"
+msgstr "停止"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:204
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:62
+msgid "Stopped"
+msgstr "已停止"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:475
+msgid "Subnet Mask"
+msgstr "子网掩码"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:140
+msgid "TUN Device:"
+msgstr "虚拟网卡："
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:296
+msgid "TUN Interface Name"
+msgstr "TUN 虚拟网卡名称"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:305
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:607
+msgid "TUN MTU"
+msgstr "虚拟网卡 MTU"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:289
+msgid "Target UCI Instance"
+msgstr "目标 UCI 实例名"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:413
+msgid ""
+"This 5-step wizard plans your virtual subnet, Index servers, node "
+"parameters, and Ed25519 keys for 2..50 nodes—ready to deploy locally or "
+"download as per-node .tar.gz bundles."
+msgstr "通过 5 步向导交互式规划 2～50 个节点的虚拟私网、Index 信令地址、节点参数与 Ed25519 互信密钥——支持一键部署到本路由器或按节点打包下载 .tar.gz。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:287
+msgid ""
+"This copies node_%s (node.conf, route.conf, address.conf, Ed25519 keys, and "
+"peer public keys) into /etc/opengnb/<instance> and configures UCI Full mode."
+msgstr "将 node_%s（含 node.conf、route.conf、address.conf、本机密钥及全网对等节点公钥）部署至 /etc/opengnb/<实例名> 并自动配置为 UCI Full 模式。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:471
+msgid ""
+"Three-octet private IPv4 prefix (e.g. 10.0.8 assigns .1, .2, .3 to each "
+"node)."
+msgstr "三段式私网 IPv4 前缀（例如填 10.0.8，各节点将自动分配 .1, .2, .3…）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:773
+msgid "Topology (route.conf)"
+msgstr "拓扑规划 (route.conf)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:440
+msgid "Total Nodes (2–50)"
+msgstr "规划节点数量 (2–50)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:76
+msgid "Traffic (RX / TX)"
+msgstr "累计流量 (接收 / 发送)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:301
+msgid "UDP Listen Port / Address"
+msgstr "UDP 监听端口 / 地址"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:725
+msgid "UDP Port"
+msgstr "UDP 端口"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:302
+msgid "UDP port (e.g. 9001) or address:port override."
+msgstr "覆盖监听的 UDP 端口（如 9001）或 地址:端口。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:628
+msgid "Unified Forwarding"
+msgstr "联合转发模式 (Unified Forward)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:321
+msgid ""
+"Use multiple concurrent UDP sockets to improve NAT traversal success rate."
+msgstr "启用多 UDP 套接字并发探测以提升 NAT 穿透成功率。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:941
+msgid "View Runtime Status →"
+msgstr "查看运行状态 →"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:73
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:724
+msgid "Virtual IP"
+msgstr "虚拟 IP"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:498
+msgid "Virtual IPv4"
+msgstr "虚拟 IPv4"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:458
+msgid "Virtual Subnet Prefix"
+msgstr "虚拟私网网段前缀"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:291
+msgid "Virtual Subnet Routes"
+msgstr "虚拟网段路由列表"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:618
+msgid "Virtual interface MTU (default 1400; recommended 1280..1450)."
+msgstr "虚拟网卡 MTU 大小（默认 1400，推荐 1280..1450）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:162
+msgid "Virtual subnet must be 3 octets (e.g. 10.0.8, each 0..255)."
+msgstr "虚拟网段必须为 3 段点分十进制（如 10.0.8，每段 0..255）。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:74
+msgid "WAN Endpoint"
+msgstr "外网端点"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:316
+msgid "XOR (Fast Lightweight)"
+msgstr "XOR（极速轻量）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:363
+msgid ""
+"Zero-relay direct P2P communication established at full wire speed with "
+"Ed25519 mutual authentication."
+msgstr "阶段 3：成功建立零中继直连 P2P 加密隧道！Ed25519 双向认证，业务流量全速直达。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:640
+msgid "Zip Compression"
+msgstr "流量压缩传输 (Zip)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:636
+msgid "arc4 — ARC4 cipher"
+msgstr "arc4 — ARC4 流加密"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:630
+msgid "auto — Automatic fallback relay"
+msgstr "auto — 自动协同中继"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:642
+msgid "auto — Compress compressible frames"
+msgstr "auto — 智能按需压缩"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:642
+msgid "force — Always compress"
+msgstr "force — 强制全程压缩"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:630
+msgid "force — Forced relay"
+msgstr "force — 强制中继转发"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:111
+msgid "gnb_ctl error: %s"
+msgstr "gnb_ctl 错误：%s"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:636
+msgid "none — Plaintext"
+msgstr "none — 无加密明文"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:630
+msgid "off — Disabled"
+msgstr "off — 关闭"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:642
+msgid "off — Disabled (saves router CPU)"
+msgstr "off — 禁用（节省路由器 CPU）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:624
+msgid "off — Single UDP socket"
+msgstr "off — 单套接字模式"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:624
+msgid "on — Concurrent UDP sockets (Recommended)"
+msgstr "on — 多套接字并发探测（推荐）"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:636
+msgid "xor — Fast lightweight stream XOR"
+msgstr "xor — 极速轻量流式异或"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:643
+msgid "zlib packet compression mode."
+msgstr "基于系统 zlib 的数据包压缩策略。"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:434
+msgid "… through Node %d (%s.%d)"
+msgstr "… 直至节点 %d (%s.%d)"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:921
+msgid "← Back"
+msgstr "← 上一步"

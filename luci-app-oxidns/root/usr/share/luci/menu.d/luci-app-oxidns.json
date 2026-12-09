@@ -20,23 +20,12 @@
 			"acl": [ "luci-app-oxidns" ]
 		}
 	},
-	"admin/services/oxidns/config": {
-		"title": "Configuration",
+	"admin/services/oxidns/metrics": {
+		"title": "Metrics",
 		"order": 20,
 		"action": {
 			"type": "view",
-			"path": "oxidns/config"
-		},
-		"depends": {
-			"acl": [ "luci-app-oxidns" ]
-		}
-	},
-	"admin/services/oxidns/data": {
-		"title": "Assets",
-		"order": 30,
-		"action": {
-			"type": "view",
-			"path": "oxidns/data"
+			"path": "oxidns/metrics"
 		},
 		"depends": {
 			"acl": [ "luci-app-oxidns" ]
@@ -44,10 +33,21 @@
 	},
 	"admin/services/oxidns/logs": {
 		"title": "Diagnostics",
-		"order": 40,
+		"order": 30,
 		"action": {
 			"type": "view",
 			"path": "oxidns/logs"
+		},
+		"depends": {
+			"acl": [ "luci-app-oxidns" ]
+		}
+	},
+	"admin/services/oxidns/config": {
+		"title": "Configuration",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "oxidns/config"
 		},
 		"depends": {
 			"acl": [ "luci-app-oxidns" ]
@@ -64,20 +64,20 @@
 			"acl": [ "luci-app-oxidns" ]
 		}
 	},
-	"admin/services/oxidns/settings": {
+	"admin/services/oxidns/data": {
 		"action": {
 			"type": "view",
-			"path": "oxidns/settings"
+			"path": "oxidns/data"
 		},
 		"hidden": true,
 		"depends": {
 			"acl": [ "luci-app-oxidns" ]
 		}
 	},
-	"admin/services/oxidns/geo": {
+	"admin/services/oxidns/settings": {
 		"action": {
 			"type": "view",
-			"path": "oxidns/geo"
+			"path": "oxidns/settings"
 		},
 		"hidden": true,
 		"depends": {

@@ -1,0 +1,11 @@
+#!/bin/sh
+# lan / wan / wan6 接口 ifup 时，用缓存重新应用分流规则（同时覆盖开机场景）
+[ "$ACTION" = "ifup" ] || exit 0
+case "$INTERFACE" in
+	lan|wan|wan6) ;;
+	*) exit 0 ;;
+esac
+[ "$(uci -q get sidebypass.main.enabled)" = "1" ] || exit 0
+[ -f /tmp/sidebypass.stopped ] && exit 0
+( sleep 5; /usr/bin/sidebypass-start restore >/dev/null 2>&1 ) &
+exit 0

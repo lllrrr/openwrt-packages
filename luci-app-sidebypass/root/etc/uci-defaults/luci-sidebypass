@@ -1,0 +1,5 @@
+#!/bin/sh
+chmod 755 /etc/init.d/sidebypass /etc/hotplug.d/iface/99-sidebypass /usr/bin/sidebypass-start /usr/bin/sidebypass-stop /usr/bin/sidebypass-status 2>/dev/null
+/etc/init.d/sidebypass enable
+rm -f /tmp/luci-indexcache* 2>/dev/null
+exit 0

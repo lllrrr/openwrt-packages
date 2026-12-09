@@ -4,6 +4,7 @@
 'require request';
 'require ui';
 'require view.oxidns.modal as modal';
+'require view.oxidns.styles as styles';
 
 var callPrewarmRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -48,7 +49,7 @@ function checked(id) {
 
 function row(label, input) {
 	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
+		E('div', { 'class': 'td left oxidns-field-label' }, label),
 		E('div', { 'class': 'td left' }, input)
 	]);
 }
@@ -87,9 +88,8 @@ function listTextarea(content) {
 	var value = content || '';
 	var textarea = E('textarea', {
 		'id': 'oxidns-prewarm-content',
-		'class': 'cbi-input-textarea',
+		'class': 'cbi-input-textarea oxidns-mono-input',
 		'rows': 20,
-		'style': 'width: 100%; box-sizing: border-box; font-family: monospace;',
 		'spellcheck': 'false'
 	});
 	textarea.defaultValue = value;
@@ -247,6 +247,7 @@ return baseclass.extend({
 	},
 
 	render: function(settings) {
+		styles.inject();
 		settings = settings || {};
 
 		var protocol = settings.protocol || 'auto';
@@ -315,7 +316,7 @@ return baseclass.extend({
 						E('div', { 'class': 'td left' }, [
 							E('details', {}, [
 								E('summary', {}, _('Advanced: manual target')),
-								E('div', { 'style': 'margin-top: .5em;' }, [
+								E('div', { 'class': 'oxidns-field-gap' }, [
 									row(_('Protocol'), E('div', {}, [
 										select('oxidns-prewarm-protocol', [
 											[ 'auto', _('Auto (UDP first, TCP if no answer)') ],
@@ -347,7 +348,7 @@ return baseclass.extend({
 							ev.preventDefault();
 							return savePrewarm();
 						}
-					}, _('Save Settings')),
+					}, _('Save prewarm settings')),
 					' ',
 					E('button', {
 						'type': 'button',
@@ -361,7 +362,7 @@ return baseclass.extend({
 				E('div', {
 					'id': 'oxidns-prewarm-status',
 					'aria-live': 'polite',
-					'style': 'margin-top: 1em;'
+					'class': 'oxidns-status'
 				})
 			])
 		]);

@@ -43,6 +43,21 @@ load_api_credentials() {
 }
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
 
+# load_api_credentials() (from oxidns-auth) only fills API_USER / API_PASS.
+# Every rpcd method that calls the core API must resolve these into
+# OXIDNS_API_USER / OXIDNS_API_PASS through this helper; reading the exported
+# variables directly sends an empty Basic Auth header to an authenticated
+# core, which answers 401 and leaves every metrics panel at zero.
+resolve_api_credentials() {
+	load_api_credentials
+	if [ -z "${OXIDNS_API_USER:-}" ] && [ -n "$API_USER" ]; then
+		OXIDNS_API_USER="$API_USER"
+	fi
+	if [ -z "${OXIDNS_API_PASS:-}" ]; then
+		OXIDNS_API_PASS="${API_PASS:-$(uci_get api_pass '')}"
+	fi
+}
+
 # The rule working copy. Only the operator's own allowlist lives here; the
 # dynamic_domain_set provider creates and manages that file itself. The rule
 # subscriptions themselves are part of the geo data (the category-ads-all and
@@ -57,27 +72,6 @@ PREWARM_DEFAULT_FILE="${PREWARM_DEFAULT_FILE:-/usr/share/oxidns/prewarm.default.
 PREWARM_BIN="${PREWARM_BIN:-/usr/libexec/oxidns-prewarm}"
 PREWARM_MAX_BYTES=65536
 PREWARM_MAX_LINES=1000
-
-# Geo data (geoip.dat / geosite.dat). Defaults point at the self-maintained
-# NetForgeCN/v2ray-rules-dat "latest" release assets: Loyalsoldier full set
-# plus the extra netforge-* ad tags used by the config's geosite_ads / cn_all
-# providers. GitHub's /releases/latest/download/ pointer redirects to the
-# newest published release, so a device picks up new data without a reflash
-# and without a firmware-pinned tag. Geo data is a data channel, not an
-# executable: no SHA-256 pin is required or verified at download time.
-# Download integrity is still protected by a successful HTTP fetch, a
-# non-empty / minimum-size payload, staging and atomic replacement, with the
-# previous files kept on any failure.
-# Landing dir matches the config providers (/usr/share/v2ray) and the
-# v2ray-geodata package.
-DEFAULT_GEOIP_URL="${OXIDNS_GEOIP_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geoip.dat}"
-DEFAULT_GEOSITE_URL="${OXIDNS_GEOSITE_URL:-https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geosite.dat}"
-DEFAULT_GEO_DIR="${OXIDNS_GEO_DIR:-/usr/share/v2ray}"
-# A downloaded geo file smaller than this is treated as truncated or an error
-# page. Both real assets are several megabytes; 64 KiB is a safe floor.
-GEO_MIN_BYTES=65536
-GEO_PROGRESS_LOG="$CORE_PROGRESS_DIR/geo-progress.log"
-GEO_RUNNING_FILE="$CORE_PROGRESS_DIR/geo.running"
 
 # DNS hijack: the source of truth is the oxidns_hijack* redirect sections in
 # /etc/config/firewall (present = enabled). fw4 renders a DNAT redirect with
@@ -111,8 +105,6 @@ DOWNLOAD_MAX_BYTES=268435456	# 256 MiB upper bound for downloaded artifacts
 DOWNLOAD_RETRIES=3				# attempts per download (with backoff)
 BUILD_INFO_CACHE_TTL=60			# seconds to reuse build-info output
 UCI_LOCK_DIR="$CORE_PROGRESS_DIR/uci-operation.lock"
-GEO_LOCK_DIR="$CORE_PROGRESS_DIR/geo-operation.lock"
-GEO_LOG_LOCK_DIR="$CORE_PROGRESS_DIR/geo-log.lock"
 ALLOW_CORE_UPLOAD_DEFAULT=0		# S2: uploaded cores are opt-in (UCI allow_core_upload)
 
 # T1: runtime trust root. A firmware ships a read-only pin manifest built from
@@ -120,8 +112,8 @@ ALLOW_CORE_UPLOAD_DEFAULT=0		# S2: uploaded cores are opt-in (UCI allow_core_upl
 # downstream firmware kit). When present, core updates resolve the fixed tag
 # and require the asset hash to match the pin; GitHub's own asset digest is no
 # longer the sole trust root. When absent, updates fail closed unless the
-# operator explicitly opts in to unpinned latest via UCI. Geo data does not
-# use this policy: it follows the releases/latest pointer without any pin.
+# operator explicitly opts in to unpinned latest via UCI. Geo data follows a
+# separate, unpinned data channel driven by the core's download executor.
 ALLOW_UNPINNED_RELEASE_DEFAULT=0	# T1: unpinned core updates need explicit opt-in
 
 # C3: fail with a structured JSON error instead of an empty ubus reply when a
@@ -182,6 +174,17 @@ json_file_string() {
 		if [ "$FILE_BYTES" -le "$MAX_JSON_FILE_BYTES" ]; then
 			json_escape_stream < "$1"
 		fi
+	fi
+	printf '"'
+}
+
+# Core API bodies (query records) can exceed MAX_JSON_FILE_BYTES: 500 records
+# measured ~787KB on a live core. json_file_string would silently return an
+# empty string for them, so stream the body directly with the same escaper.
+json_body_file_string() {
+	printf '"'
+	if [ -n "$1" ] && [ -f "$1" ] && [ ! -L "$1" ]; then
+		json_escape_stream < "$1"
 	fi
 	printf '"'
 }
@@ -313,8 +316,8 @@ prepare_core_progress_dir() {
 	return 0
 }
 
-# P2: geo and core operations use the same helpers but distinct log files.
-# PROGRESS_LOG_FILE is set by the geo methods; never follow a symlinked log.
+# P2: progress logs are operation-specific. The core check sets
+# PROGRESS_LOG_FILE; never follow a symlinked log.
 progress_log_path() {
 	printf '%s' "${PROGRESS_LOG_FILE:-$CORE_PROGRESS_LOG}"
 }
@@ -552,23 +555,6 @@ uci_delete_if_present() {
 # only at service start under a lock; calling it from a read path could rewrite
 # the config merely because the UI polled status.
 
-# Older firmwares wrote their pinned "/releases/download/<12-digit tag>/"
-# URL into UCI when the Geo page was saved. A sysupgrade keeps that value,
-# which would silently freeze the device on a dated tag. Treat such a URL as
-# "no custom URL" so the default releases/latest pointer wins. Pure shell:
-# busybox grep has no reliable {n} interval support here.
-geo_is_legacy_default() {
-	case "$1" in
-		https://github.com/NetForgeCN/v2ray-rules-dat/releases/download/*) ;;
-		*) return 1 ;;
-	esac
-	LEGACY_TAG="${1##*/download/}"
-	LEGACY_TAG="${LEGACY_TAG%%/*}"
-	[ "${#LEGACY_TAG}" -eq 12 ] || return 1
-	case "$LEGACY_TAG" in *[!0-9]*) return 1 ;; esac
-	[ "${1##*/}" = "$2" ]
-}
-
 load_settings() {
 	SERVICE_NAME="$DEFAULT_SERVICE_NAME"
 	CONFIG_PATH="${OXIDNS_CONFIG_PATH:-$(uci_get config_path "$DEFAULT_CONFIG_PATH")}"
@@ -603,32 +589,12 @@ load_settings() {
 		1|true|yes|on) ALLOW_UNPINNED_RELEASE=1 ;;
 		*) ALLOW_UNPINNED_RELEASE=0 ;;
 	esac
-	# Geo data: empty means use the /releases/latest/download/ default, which
-	# GitHub redirects to the newest published release at fetch time. A custom
-	# URL is still allowed; no SHA-256 pin is required for either side.
-	GEOIP_URL="$(uci_get geoip_url '')"
-	GEOSITE_URL="$(uci_get geosite_url '')"
-	# Migrate the dated defaults that older firmwares persisted into UCI.
-	if geo_is_legacy_default "$GEOIP_URL" geoip.dat; then GEOIP_URL=""; fi
-	if geo_is_legacy_default "$GEOSITE_URL" geosite.dat; then GEOSITE_URL=""; fi
-	GEO_DIR="$(uci_get geo_dir '')"
-	# Remember whether the operator set a custom URL (used by the status view).
-	GEOIP_CUSTOM_URL=0
-	GEOSITE_CUSTOM_URL=0
-	[ -z "$GEOIP_URL" ] || GEOIP_CUSTOM_URL=1
-	[ -z "$GEOSITE_URL" ] || GEOSITE_CUSTOM_URL=1
 	# [API credentials] init.d injects these into the procd service. rpcd is a
 	# separate daemon, so its children (oxidns check, core install) need the
 	# same values. Precedence: root-only credential file, then already-exported
 	# env, then legacy UCI password. Empty/absent stays unset on purpose:
 	# oxidns must fail closed instead of running with a weak password.
-	load_api_credentials
-	if [ -z "${OXIDNS_API_USER:-}" ] && [ -n "$API_USER" ]; then
-		OXIDNS_API_USER="$API_USER"
-	fi
-	if [ -z "${OXIDNS_API_PASS:-}" ]; then
-		OXIDNS_API_PASS="${API_PASS:-$(uci_get api_pass '')}"
-	fi
+	resolve_api_credentials
 	# Only export non-empty values: an exported-but-empty variable would be
 	# seen as "defined" by oxidns and yield an empty credential.
 	if [ -n "${OXIDNS_API_USER:-}" ]; then
@@ -1011,6 +977,41 @@ detect_rust_target() {
 	esac
 }
 
+# Process runtime for the status view. The core's /api/metrics exposes
+# forward/cache/server counters only, so uptime, CPU and RSS of the running
+# binary come from /proc. Linux accounts clock ticks in USER_HZ (100 on every
+# OpenWrt target); CPU is the average since process start. null when the core
+# is not running, so the view can tell "idle" from "down".
+process_json() {
+	PROC_PID="$(pgrep -x oxidns 2>/dev/null | head -n 1)"
+	case "$PROC_PID" in
+		''|*[!0-9]*) printf 'null'; return ;;
+	esac
+	# /proc/uptime is virtualised in containers and then disagrees with the
+	# boot-relative starttime; wall clock minus /proc/stat btime does not.
+	PROC_BTIME="$(awk '/^btime / { print $2; exit }' /proc/stat 2>/dev/null)"
+	PROC_NOW="$(date +%s 2>/dev/null)"
+	# Drop "pid (comm)" first: the comm field may contain spaces, which would
+	# shift every following field.
+	PROC_STAT="$(sed 's/^[^)]*) //' "/proc/$PROC_PID/stat" 2>/dev/null)"
+	PROC_RSS="$(awk '/^VmRSS:/ { print $2; exit }' "/proc/$PROC_PID/status" 2>/dev/null)"
+	[ -n "$PROC_BTIME" ] && [ -n "$PROC_NOW" ] && [ -n "$PROC_STAT" ] && [ -n "$PROC_RSS" ] || {
+		printf 'null'
+		return
+	}
+	# With "pid (comm)" removed, field 3 (state) is $1, so utime is $12,
+	# stime $13 and starttime $20.
+	set -- $PROC_STAT
+	awk -v now="$PROC_NOW" -v btime="$PROC_BTIME" -v ut="${12:-0}" -v st="${13:-0}" -v start="${20:-0}" \
+		-v rsskb="$PROC_RSS" -v pid="$PROC_PID" 'BEGIN {
+		hz = 100
+		alive = now - btime - start / hz
+		if (alive < 0) alive = 0
+		printf "{\"pid\":%d,\"uptime_ms\":%.0f,\"cpu_percent\":%.2f,\"memory_mb\":%.1f}", \
+			pid, alive * 1000, (ut + st) / hz / alive * 100, rsskb / 1024
+	}' 2>/dev/null || printf 'null'
+}
+
 emit_status() {
 	load_settings
 	# S9: status must be side-effect free. Broken runtime links are repaired
@@ -1103,6 +1104,8 @@ emit_status() {
 	else
 		printf 'null'
 	fi
+	printf ',"process":'
+	process_json
 	printf '}\n'
 }
 
@@ -1519,7 +1522,21 @@ input_value() {
 			if (pos == 0) next;
 			s = substr(s, pos + length(needle));
 			sub(/^[[:space:]]*:[[:space:]]*/, "", s);
-			if (substr(s, 1, 1) != "\"") next;
+			# Numeric / boolean literals are not quoted. Fallback parsing used
+			# to skip them, so on devices without jsonfilter every numeric RPC
+			# argument (since_ms, until_ms, limit, ...) arrived empty and the
+			# recorder stats endpoints answered HTTP 400.
+			if (substr(s, 1, 1) != "\"") {
+				sub(/[,}].*$/, "", s);
+				sub(/[[:space:]]+$/, "", s);
+				if (s ~ /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/ || \
+				    s == "true" || s == "false" || s == "null") {
+					if (s == "null") s = "";
+					print s;
+					exit;
+				}
+				next;
+			}
 			s = substr(s, 2);
 			out = "";
 			for (i = 1; i <= length(s); i++) {
@@ -4239,607 +4256,6 @@ emit_hijack_save() {
 	printf '\n'
 }
 
-# ===== Geo data (geoip.dat / geosite.dat download + atomic replace) =====
-
-# R3/R4: the running file is only trusted when its pid is alive. A stale pid
-# also allows the matching geo lock to be reclaimed by acquire_dir_lock().
-geo_running() {
-	[ -f "$GEO_RUNNING_FILE" ] && [ ! -L "$GEO_RUNNING_FILE" ] || return 1
-	GEO_PID="$(sed -n '1p' "$GEO_RUNNING_FILE" 2>/dev/null || true)"
-	if pid_is_running "$GEO_PID"; then
-		return 0
-	fi
-	rm -f "$GEO_RUNNING_FILE" 2>/dev/null || true
-	LOCK_PID="$(sed -n '1p' "$GEO_LOCK_DIR/pid" 2>/dev/null || true)"
-	if [ -n "$LOCK_PID" ] && [ "$LOCK_PID" = "$GEO_PID" ]; then
-		clear_stale_dir_lock "$GEO_LOCK_DIR" || true
-	fi
-	return 1
-}
-
-# S4: reject URL hosts that could reach the router itself or its private LAN.
-valid_geo_url() {
-	URL_VALUE="$1"
-	case "$URL_VALUE" in
-		http://* | https://*) ;;
-		*) return 1 ;;
-	esac
-	case "$URL_VALUE" in
-		*[[:space:]]* | *"'"* | *'"'* | *\\* | *'@'*) return 1 ;;
-	esac
-	HOST_PORT="$(printf '%s\n' "$URL_VALUE" | sed -n 's|^[A-Za-z][A-Za-z0-9+.-]*://||p' | sed -n '1p')"
-	HOST_PORT="${HOST_PORT%%/*}"
-	HOST_PORT="${HOST_PORT%%\?*}"
-	HOST_PORT="${HOST_PORT%%\#*}"
-	[ -n "$HOST_PORT" ] || return 1
-	case "$HOST_PORT" in
-		\[*\]) HOST="${HOST_PORT#[}"; HOST="${HOST%]}"; PORT="" ;;
-		*:*)
-			PORT="${HOST_PORT##*:}"
-			HOST="${HOST_PORT%:*}"
-			case "$PORT" in
-				''|*[!0-9]*) return 1 ;;
-			esac
-			if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
-				return 1
-			fi
-			;;
-		*) HOST="$HOST_PORT"; PORT="" ;;
-	esac
-	[ -n "$HOST" ] || return 1
-	case "$HOST" in
-		*[!A-Za-z0-9.:_-]*) return 1 ;;
-	esac
-	LOWER_HOST="$(printf '%s' "$HOST" | tr 'A-Z' 'a-z')"
-	case "$LOWER_HOST" in
-		localhost | localhost.* | *.localhost | '0.0.0.0' | '' ) return 1 ;;
-		127.* | 10.* | 192.168.* | 169.254.* | 100.6[4-9].* | 100.[7-9][0-9].* | \
-		100.1[0-2][0-9].* | 100.13[0-1].* | 172.1[6-9].* | 172.2[0-9].* | \
-		172.3[0-1].* | 192.0.0.* | 192.0.2.* | 192.88.99.* | 198.18.* | \
-		198.19.* | 198.51.100.* | 203.0.113.* | 224.* | 225.* | 226.* | \
-		227.* | 228.* | 229.* | 230.* | 231.* | 232.* | 233.* | 234.* | \
-		235.* | 236.* | 237.* | 238.* | 239.* | 240.* | 241.* | 242.* | \
-		243.* | 244.* | 245.* | 246.* | 247.* | 248.* | 249.* | 250.* | \
-		251.* | 252.* | 253.* | 254.* | 255.* ) return 1 ;;
-		::1 | :: | fc* | fd* | fe[89ab]* | ff* | 0:0:0:0:0:0:0:1 ) return 1 ;;
-	esac
-	# An IPv4 literal with a non-canonical/private prefix can resolve back to
-	# loopback in some resolvers; require all four octets for dotted hosts.
-	case "$LOWER_HOST" in
-		*[0-9]*.*[0-9]*.*[0-9]*.*[0-9]*)
-			if ! printf '%s' "$LOWER_HOST" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
-				return 1
-			fi
-			;;
-	esac
-	return 0
-}
-
-# S4: only known data directories, no symlinked parents, no traversal.
-valid_geo_dir() {
-	DIR_VALUE="$1"
-	case "$DIR_VALUE" in
-		/*) ;;
-		*) return 1 ;;
-	esac
-	case "$DIR_VALUE" in
-		*..* | *//* | *[[:cntrl:]]* | *'*'* | *'?'* | *'['* | *']'* ) return 1 ;;
-	esac
-	while [ "${DIR_VALUE%/}" != "$DIR_VALUE" ]; do
-		DIR_VALUE="${DIR_VALUE%/}"
-	done
-	[ -n "$DIR_VALUE" ] && [ "$DIR_VALUE" != "/" ] || return 1
-	case "$DIR_VALUE" in
-		/usr/share/* | /etc/oxidns/* | /var/lib/oxidns/* | /var/oxidns/* ) ;;
-		*) return 1 ;;
-	esac
-	CHECK_PATH="$DIR_VALUE"
-	CURRENT_PATH=""
-	OLD_IFS="$IFS"
-	IFS='/'
-	set -- $CHECK_PATH
-	IFS="$OLD_IFS"
-	for PART in "$@"; do
-		[ -n "$PART" ] || continue
-		CURRENT_PATH="$CURRENT_PATH/$PART"
-		[ ! -L "$CURRENT_PATH" ] || return 1
-		if [ -e "$CURRENT_PATH" ] && [ ! -d "$CURRENT_PATH" ]; then
-			return 1
-		fi
-	done
-	return 0
-}
-
-# S4: only follow the controlled .current -> .versions link we created.
-geo_current_dir() {
-	[ -n "${EFF_DIR:-}" ] || return 1
-	CURRENT_LINK="$EFF_DIR/.current"
-	[ -L "$CURRENT_LINK" ] || return 1
-	CURRENT_DEST="$(readlink "$CURRENT_LINK" 2>/dev/null || true)"
-	case "$CURRENT_DEST" in
-		.versions/.geo.* | "$EFF_DIR"/.versions/.geo.* ) ;;
-		*) return 1 ;;
-	esac
-	VERSION_PART="${CURRENT_DEST##*/}"
-	case "$VERSION_PART" in
-		'' | *..* | *[!A-Za-z0-9._-]* ) return 1 ;;
-	esac
-	[ -d "$EFF_DIR/.versions/$VERSION_PART" ] || return 1
-	printf '%s\n' "$EFF_DIR/.versions/$VERSION_PART"
-}
-
-# P2: poll-heavy geo pages ask for file hashes repeatedly. Cache by mtime+size
-# so an unchanged multi-megabyte dat file is hashed only once per TTL.
-geo_sha_cached() {
-	HASH_FILE="$1"
-	HASH_SIZE="$2"
-	HASH_MTIME="$3"
-	if ! command -v sha256sum >/dev/null 2>&1; then
-		sha256_file "$HASH_FILE"
-		return 0
-	fi
-	HASH_KEY="$(printf '%s|%s|%s' "$HASH_FILE" "$HASH_SIZE" "$HASH_MTIME" | sha256sum 2>/dev/null | awk '{ print $1 }')"
-	HASH_CACHE="$CORE_PROGRESS_DIR/geo-sha.$HASH_KEY"
-	if [ -f "$HASH_CACHE" ] && [ ! -L "$HASH_CACHE" ]; then
-		CACHED_AGE="$(($(date +%s) - $(stat_mtime "$HASH_CACHE" 2>/dev/null || printf '0')))"
-		if [ "$CACHED_AGE" -ge 0 ] && [ "$CACHED_AGE" -lt "$BUILD_INFO_CACHE_TTL" ]; then
-			sed -n '1p' "$HASH_CACHE" 2>/dev/null
-			return 0
-		fi
-	fi
-	HASH_VALUE="$(sha256_file "$HASH_FILE")"
-	if prepare_core_progress_dir; then
-		HASH_TMP="$(mktemp "$CORE_PROGRESS_DIR/geo-sha.XXXXXX" 2>/dev/null || true)"
-		if [ -n "$HASH_TMP" ]; then
-			if printf '%s\n' "$HASH_VALUE" > "$HASH_TMP" 2>/dev/null; then
-				mv -f "$HASH_TMP" "$HASH_CACHE" 2>/dev/null || rm -f "$HASH_TMP"
-			else
-				rm -f "$HASH_TMP"
-			fi
-		fi
-		# Bound cache growth when repeated downloads create new version paths.
-		for OLD_CACHE in "$CORE_PROGRESS_DIR"/geo-sha.*; do
-			[ -f "$OLD_CACHE" ] && [ ! -L "$OLD_CACHE" ] || continue
-			[ "$OLD_CACHE" = "$HASH_CACHE" ] && continue
-			OLD_CACHE_AGE="$(($(date +%s) - $(stat_mtime "$OLD_CACHE" 2>/dev/null || printf '0')))"
-			if [ "$OLD_CACHE_AGE" -ge "$((BUILD_INFO_CACHE_TTL * 10))" ]; then
-				rm -f "$OLD_CACHE" 2>/dev/null || true
-			fi
-		done
-	fi
-	printf '%s\n' "$HASH_VALUE"
-}
-
-geo_file_json() { # <logical name> <path>
-	GEO_JSON_NAME="$1"; GEO_JSON_PATH="$2"
-	GEO_EXISTS=0; GEO_SIZE=0; GEO_MTIME=""; GEO_SHA=""
-	GEO_TARGET="$GEO_JSON_PATH"
-	if [ -L "$GEO_JSON_PATH" ]; then
-		GEO_LINK_DEST="$(readlink "$GEO_JSON_PATH" 2>/dev/null || true)"
-		case "$GEO_LINK_DEST" in
-			".current/$GEO_JSON_NAME.dat" | "$EFF_DIR/.current/$GEO_JSON_NAME.dat" ) ;;
-			*) GEO_TARGET="" ;;
-		esac
-		GEO_CURRENT="$(geo_current_dir 2>/dev/null || true)"
-		[ -n "$GEO_CURRENT" ] || GEO_TARGET=""
-		[ -z "$GEO_TARGET" ] || GEO_TARGET="$GEO_CURRENT/$GEO_JSON_NAME.dat"
-	fi
-	if [ -n "$GEO_TARGET" ] && [ -f "$GEO_TARGET" ] && [ ! -L "$GEO_TARGET" ]; then
-		GEO_EXISTS=1
-		GEO_SIZE="$(file_size_bytes "$GEO_TARGET")"
-		GEO_MTIME="$(stat_mtime "$GEO_TARGET")"
-		GEO_SHA="$(geo_sha_cached "$GEO_TARGET" "$GEO_SIZE" "$GEO_MTIME")"
-	fi
-	printf '"%s":{"exists":' "$GEO_JSON_NAME"
-	json_bool "$GEO_EXISTS"
-	printf ',"size":%s,"mtime":' "$GEO_SIZE"
-	json_string "$GEO_MTIME"
-	printf ',"sha256":'
-	json_string "$GEO_SHA"
-	printf '}'
-}
-
-emit_geo_get() {
-	load_settings
-	EFF_IP="${GEOIP_URL:-$DEFAULT_GEOIP_URL}"
-	EFF_SITE="${GEOSITE_URL:-$DEFAULT_GEOSITE_URL}"
-	EFF_DIR="${GEO_DIR:-$DEFAULT_GEO_DIR}"
-	RUNNING=0
-	geo_running && RUNNING=1
-	printf '{"ok":true'
-	printf ',"geoip_url":'; json_string "$EFF_IP"
-	printf ',"geosite_url":'; json_string "$EFF_SITE"
-	printf ',"geo_dir":'; json_string "$EFF_DIR"
-	printf ',"geoip_url_default":'; json_string "$DEFAULT_GEOIP_URL"
-	printf ',"geosite_url_default":'; json_string "$DEFAULT_GEOSITE_URL"
-	printf ',"geo_dir_default":'; json_string "$DEFAULT_GEO_DIR"
-	# Both defaults are /releases/latest/download/ pointers. The status field
-	# is true only when neither side was replaced by a custom URL.
-	printf ',"geo_follows_latest":'; if [ "$GEOIP_CUSTOM_URL" -eq 0 ] && [ "$GEOSITE_CUSTOM_URL" -eq 0 ]; then json_bool 1; else json_bool 0; fi
-	printf ',"geoip_url_custom":'; if [ -n "$GEOIP_URL" ]; then json_bool 1; else json_bool 0; fi
-	printf ',"geosite_url_custom":'; if [ -n "$GEOSITE_URL" ]; then json_bool 1; else json_bool 0; fi
-	printf ',"geo_dir_custom":'; if [ -n "$GEO_DIR" ]; then json_bool 1; else json_bool 0; fi
-	# geo_file_json emits its own key ("geoip":{...}); only the comma is added here.
-	printf ','; geo_file_json geoip "$EFF_DIR/geoip.dat"
-	printf ','; geo_file_json geosite "$EFF_DIR/geosite.dat"
-	printf ',"running":'; json_bool "$RUNNING"
-	printf '}\n'
-}
-
-# R6/R12: geo settings are committed atomically with rollback on failure.
-geo_save_apply() {
-	uci_delete_if_present oxidns.main.geoip_url || return 1
-	uci_delete_if_present oxidns.main.geosite_url || return 1
-	uci_delete_if_present oxidns.main.geo_dir || return 1
-	if [ "$IP_IN" != "$DEFAULT_GEOIP_URL" ]; then
-		uci -q set "oxidns.main.geoip_url=$IP_IN" || return 1
-	fi
-	if [ "$SITE_IN" != "$DEFAULT_GEOSITE_URL" ]; then
-		uci -q set "oxidns.main.geosite_url=$SITE_IN" || return 1
-	fi
-	if [ "$DIR_IN" != "$DEFAULT_GEO_DIR" ]; then
-		uci -q set "oxidns.main.geo_dir=$DIR_IN" || return 1
-	fi
-	# Geo SHA-256 pins are retired. Drop any legacy values left by an older
-	# package so a sysupgrade does not carry dead settings forward.
-	uci_delete_if_present oxidns.main.geoip_sha256 || return 1
-	uci_delete_if_present oxidns.main.geosite_sha256 || return 1
-	return 0
-}
-
-emit_geo_save() {
-	INPUT="$(cat)"
-	load_settings
-	IP_IN="$(input_value geoip_url "$INPUT")"
-	SITE_IN="$(input_value geosite_url "$INPUT")"
-	DIR_IN="$(input_value geo_dir "$INPUT")"
-	IP_IN="${IP_IN:-$DEFAULT_GEOIP_URL}"
-	SITE_IN="${SITE_IN:-$DEFAULT_GEOSITE_URL}"
-	DIR_IN="${DIR_IN:-$DEFAULT_GEO_DIR}"
-	if ! valid_geo_url "$IP_IN" || ! valid_geo_url "$SITE_IN" || ! valid_geo_dir "$DIR_IN"; then
-		json_error "invalid_geo_settings" "configured geo url or directory is invalid"
-		return 1
-	fi
-	# Geo data has no SHA-256 pin: both the default /releases/latest/ pointer
-	# and a custom URL are accepted as-is. download_file() plus the staged
-	# install are the integrity guarantees.
-	if ! uci_transaction oxidns geo_save_apply; then
-		json_error "geo_save_failed" "cannot commit geo settings"
-		return 1
-	fi
-	emit_geo_get
-}
-
-geo_reset_apply() {
-	for GEO_KEY in geoip_url geosite_url geo_dir geoip_sha256 geosite_sha256; do
-		uci_delete_if_present "oxidns.main.$GEO_KEY" || return 1
-	done
-	return 0
-}
-
-emit_geo_reset() {
-	if ! uci_transaction oxidns geo_reset_apply; then
-		json_error "geo_reset_failed" "cannot reset geo settings"
-		return 1
-	fi
-	emit_geo_get
-}
-
-# S4: replace a symlink without unlinking the live name first. Any regular
-# file is moved into a backup directory outside the staged version, so a later
-# failure can restore the exact prior layout.
-geo_install_link() {
-	LINK_DIR="$1"; LINK_NAME="$2"; LINK_TARGET="$3"
-	LINK_PATH="$LINK_DIR/$LINK_NAME"
-	LINK_TMP="$LINK_DIR/.link.$$.$LINK_NAME"
-	if [ -L "$LINK_PATH" ]; then
-		# A controlled link automatically follows the .current swap. Never
-		# accept a pre-existing link that could point outside the data dir.
-		case "$(readlink "$LINK_PATH" 2>/dev/null || true)" in
-			".current/$LINK_NAME" | "$LINK_DIR/.current/$LINK_NAME") return 0 ;;
-			*)
-				core_progress_log "error" "refusing to replace the unexpected symlink $LINK_PATH"
-				return 1
-				;;
-		esac
-	fi
-	LINK_MOVED=0
-	if [ -e "$LINK_PATH" ]; then
-		if ! mv "$LINK_PATH" "$GEO_BACKUP_DIR/$LINK_NAME" 2>/dev/null; then
-			core_progress_log "error" "failed to preserve existing $LINK_NAME"
-			return 1
-		fi
-		LINK_MOVED=1
-	fi
-	[ ! -e "$LINK_TMP" ] && [ ! -L "$LINK_TMP" ] || return 1
-	if ! ln -s "$LINK_TARGET" "$LINK_TMP" 2>/dev/null; then
-		[ "$LINK_MOVED" = "1" ] && mv -f "$GEO_BACKUP_DIR/$LINK_NAME" "$LINK_PATH" 2>/dev/null || true
-		core_progress_log "error" "cannot create the $LINK_NAME symlink"
-		return 1
-	fi
-	if ! mv -f "$LINK_TMP" "$LINK_PATH" 2>/dev/null; then
-		rm -f "$LINK_TMP" 2>/dev/null || true
-		[ "$LINK_MOVED" = "1" ] && mv -f "$GEO_BACKUP_DIR/$LINK_NAME" "$LINK_PATH" 2>/dev/null || true
-		core_progress_log "error" "cannot install the $LINK_NAME symlink"
-		return 1
-	fi
-	GEO_LINK_INSTALLED="$GEO_LINK_INSTALLED $LINK_NAME"
-	return 0
-}
-
-# Roll back the single atomic publication point and any top-level links that
-# were replaced. The backup directory lives beside .versions, not inside the
-# staged version, so a failed swap cannot discard the previous live files.
-geo_restore_current_link() {
-	RESTORE_TMP="$GEO_JOB_DIR/.current.restore.$$"
-	rm -f "$RESTORE_TMP" 2>/dev/null || true
-	if [ -z "$GEO_PREVIOUS_CURRENT" ]; then
-		rm -f "$GEO_JOB_DIR/.current" 2>/dev/null || true
-		return 0
-	fi
-	if ! ln -s "$GEO_PREVIOUS_CURRENT" "$RESTORE_TMP" 2>/dev/null; then
-		return 1
-	fi
-	if ! mv -f "$RESTORE_TMP" "$GEO_JOB_DIR/.current" 2>/dev/null; then
-		rm -f "$RESTORE_TMP" 2>/dev/null || true
-		return 1
-	fi
-	return 0
-}
-
-geo_rollback_publication() {
-	for LINK_NAME in geoip.dat geosite.dat; do
-		LINK_PATH="$GEO_JOB_DIR/$LINK_NAME"
-		case " $GEO_LINK_INSTALLED " in
-			*" $LINK_NAME "*) rm -f "$LINK_PATH" 2>/dev/null || true ;;
-		esac
-		if [ -f "$GEO_BACKUP_DIR/$LINK_NAME" ]; then
-			if ! mv -f "$GEO_BACKUP_DIR/$LINK_NAME" "$LINK_PATH" 2>/dev/null; then
-				core_progress_log "error" "cannot restore the previous $LINK_NAME"
-			fi
-		fi
-	done
-	if [ "$GEO_CURRENT_SWAPPED" = "1" ]; then
-		geo_restore_current_link || core_progress_log "error" "cannot restore the previous .current link"
-	fi
-	return 0
-}
-
-# S4/R4/R7: download into a staged version directory, verify both files and
-# hashes, then swap a single .current symlink. The job cleans up its own lock
-# and running file only after verifying the pid it was given.
-run_geo_download_job() {
-	GEO_JOB_DIR="$1"; GEO_JOB_IP_URL="$2"; GEO_JOB_SITE_URL="$3"
-	GEO_JOB_RESTART="$4"
-	set +e
-	core_progress_log "info" "geo data update started (dir=$GEO_JOB_DIR)"
-
-	# The parent writes this pid just after forking; read it here instead of
-	# relying on variables changed after the subshell was created.
-	GEO_EXPECTED_PID=""
-	GEO_WAIT=0
-	while :; do
-		GEO_EXPECTED_PID="$(sed -n '1p' "$GEO_RUNNING_FILE" 2>/dev/null || true)"
-		pid_is_running "$GEO_EXPECTED_PID" && break
-		GEO_WAIT=$((GEO_WAIT + 1))
-		[ "$GEO_WAIT" -le 10 ] || break
-		sleep 1
-	done
-
-	if ! mkdir -p "$GEO_JOB_DIR/.versions" 2>/dev/null || [ -L "$GEO_JOB_DIR/.versions" ]; then
-		core_progress_log "error" "cannot prepare the geo version directory"
-		return 1
-	fi
-	VERSION_DIR="$(mktemp -d "$GEO_JOB_DIR/.versions/.geo.XXXXXX" 2>/dev/null || true)"
-	if [ -z "$VERSION_DIR" ]; then
-		core_progress_log "error" "cannot create the geo staging directory"
-		return 1
-	fi
-	chmod 755 "$VERSION_DIR" 2>/dev/null || true
-	GEO_BACKUP_DIR="$(mktemp -d "$GEO_JOB_DIR/.legacy.XXXXXX" 2>/dev/null || true)"
-	if [ -z "$GEO_BACKUP_DIR" ]; then
-		rm -rf "$VERSION_DIR" 2>/dev/null || true
-		core_progress_log "error" "cannot create the geo backup directory"
-		return 1
-	fi
-
-	GEO_PREVIOUS_CURRENT=""
-	GEO_CURRENT_SWAPPED=0
-	GEO_LINK_INSTALLED=""
-	if [ -L "$GEO_JOB_DIR/.current" ]; then
-		GEO_PREVIOUS_CURRENT="$(readlink "$GEO_JOB_DIR/.current" 2>/dev/null || true)"
-		case "$GEO_PREVIOUS_CURRENT" in
-			.versions/.geo.*) ;;
-			*)
-				core_progress_log "error" "refusing to replace an unexpected .current link"
-				rm -rf "$VERSION_DIR" "$GEO_BACKUP_DIR" 2>/dev/null || true
-				return 1
-				;;
-		esac
-	elif [ -e "$GEO_JOB_DIR/.current" ]; then
-		core_progress_log "error" "refusing to replace a non-symlink .current entry"
-		rm -rf "$VERSION_DIR" "$GEO_BACKUP_DIR" 2>/dev/null || true
-		return 1
-	fi
-
-	GEO_FAILED=0
-	core_progress_command "download geoip.dat <- $GEO_JOB_IP_URL"
-	download_file "$GEO_JOB_IP_URL" "$VERSION_DIR/.geoip.download" || GEO_FAILED=1
-	if [ "$GEO_FAILED" = "0" ]; then
-		core_progress_command "download geosite.dat <- $GEO_JOB_SITE_URL"
-		download_file "$GEO_JOB_SITE_URL" "$VERSION_DIR/.geosite.download" || GEO_FAILED=1
-	fi
-
-	if [ "$GEO_FAILED" = "0" ]; then
-		for GEO_KIND in geoip geosite; do
-			GEO_FILE="$VERSION_DIR/.$GEO_KIND.download"
-			GEO_SIZE="$(file_size_bytes "$GEO_FILE" 2>/dev/null || printf '0')"
-			if [ "$GEO_SIZE" -le 0 ]; then
-				GEO_FAILED=1
-				core_progress_log "error" "downloaded $GEO_KIND.dat is empty"
-				break
-			fi
-			# Geo data is a data channel, not an executable: no SHA-256 pin
-			# is enforced. Guard against a truncated payload or an error page
-			# being installed as geodata instead.
-			if [ "$GEO_SIZE" -lt "$GEO_MIN_BYTES" ]; then
-				GEO_FAILED=1
-				core_progress_log "error" "downloaded $GEO_KIND.dat is too small ($GEO_SIZE bytes)"
-				break
-			fi
-			core_progress_log "info" "$GEO_KIND.dat downloaded ($GEO_SIZE bytes)"
-		done
-	fi
-
-	if [ "$GEO_FAILED" = "0" ]; then
-		if ! mv "$VERSION_DIR/.geoip.download" "$VERSION_DIR/geoip.dat" ||
-			! mv "$VERSION_DIR/.geosite.download" "$VERSION_DIR/geosite.dat"; then
-			GEO_FAILED=1
-			core_progress_log "error" "cannot finalize the staged geo files"
-		fi
-	fi
-
-	if [ "$GEO_FAILED" = "0" ]; then
-		chmod 644 "$VERSION_DIR/geoip.dat" "$VERSION_DIR/geosite.dat" 2>/dev/null || true
-		NEW_LINK="$GEO_JOB_DIR/.current.new.$$"
-		rm -f "$NEW_LINK" 2>/dev/null || true
-		if ! ln -s ".versions/${VERSION_DIR##*/}" "$NEW_LINK" 2>/dev/null; then
-			GEO_FAILED=1
-			core_progress_log "error" "cannot create the .current symlink"
-		elif ! mv -f "$NEW_LINK" "$GEO_JOB_DIR/.current" 2>/dev/null; then
-			rm -f "$NEW_LINK" 2>/dev/null || true
-			GEO_FAILED=1
-			core_progress_log "error" "cannot activate the new geo version"
-		else
-			GEO_CURRENT_SWAPPED=1
-		fi
-	fi
-
-	if [ "$GEO_FAILED" = "0" ]; then
-		geo_install_link "$GEO_JOB_DIR" geoip.dat ".current/geoip.dat" || GEO_FAILED=1
-	fi
-	if [ "$GEO_FAILED" = "0" ]; then
-		geo_install_link "$GEO_JOB_DIR" geosite.dat ".current/geosite.dat" || GEO_FAILED=1
-	fi
-
-	if [ "$GEO_FAILED" != "0" ]; then
-		if [ "$GEO_CURRENT_SWAPPED" = "1" ] || [ -n "$GEO_LINK_INSTALLED" ]; then
-			geo_rollback_publication || true
-		fi
-		rm -rf "$VERSION_DIR" "$GEO_BACKUP_DIR" 2>/dev/null || true
-		core_progress_log "error" "geo data update failed (previous geo files were restored)"
-	else
-		rm -rf "$GEO_BACKUP_DIR" 2>/dev/null || true
-		GEO_IP_SIZE="$(file_size_bytes "$VERSION_DIR/geoip.dat")"
-		GEO_SITE_SIZE="$(file_size_bytes "$VERSION_DIR/geosite.dat")"
-		core_progress_log "success" "installed geoip.dat=$GEO_IP_SIZE bytes, geosite.dat=$GEO_SITE_SIZE bytes"
-		# Keep the three newest staged versions; never delete the active one.
-		ACTIVE_VERSION="$(geo_current_dir 2>/dev/null || true)"
-		for OLD_VERSION in $(ls -1d "$GEO_JOB_DIR"/.versions/.geo.* 2>/dev/null | sort -r | awk 'NR > 3'); do
-			[ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$ACTIVE_VERSION" ] || continue
-			rm -rf "$OLD_VERSION" 2>/dev/null || true
-		done
-		if [ "$GEO_JOB_RESTART" = "1" ] && service_running; then
-			GEO_INIT="$(init_script)"
-			if [ -x "$GEO_INIT" ]; then
-				core_progress_command "$GEO_INIT restart"
-				run_init_action "$GEO_INIT" restart >/dev/null 2>&1 || true
-				GEO_RUNNING=0
-				for _try in 1 2 3 4 5 6 7 8 9 10; do
-					if service_running; then GEO_RUNNING=1; break; fi
-					sleep 1
-				done
-				if [ "$GEO_RUNNING" = "1" ]; then
-					core_progress_log "info" "oxidns restarted to pick up the new geo data"
-				else
-					core_progress_log "error" "service did not come back after the geo data update"
-				fi
-			fi
-		fi
-		core_progress_log "success" "geo data update finished"
-	fi
-}
-
-geo_job_cleanup() {
-	if [ "$(sed -n '1p' "$GEO_RUNNING_FILE" 2>/dev/null || true)" = "$GEO_EXPECTED_PID" ]; then
-		rm -f "$GEO_RUNNING_FILE" 2>/dev/null || true
-	fi
-	release_dir_lock "$GEO_LOCK_DIR" "$GEO_EXPECTED_PID"
-}
-
-emit_geo_download() {
-	INPUT="$(cat)"
-	load_settings
-	if geo_running; then
-		json_error "geo_download_busy" "another geo download is already running"
-		return 1
-	fi
-	EFF_IP="${GEOIP_URL:-$DEFAULT_GEOIP_URL}"
-	EFF_SITE="${GEOSITE_URL:-$DEFAULT_GEOSITE_URL}"
-	EFF_DIR="${GEO_DIR:-$DEFAULT_GEO_DIR}"
-	# Each side downloads its own URL: the default /releases/latest/download/
-	# pointer is resolved by GitHub at fetch time, while a custom URL is used
-	# as-is. No release metadata lookup and no SHA-256 pin are involved.
-	if ! valid_geo_url "$EFF_IP" || ! valid_geo_url "$EFF_SITE" || ! valid_geo_dir "$EFF_DIR"; then
-		json_error "invalid_geo_settings" "configured geo url or directory is invalid"
-		return 1
-	fi
-	RESTART="$(input_bool restart "$INPUT")"
-	if ! require_commands mktemp readlink ln mv sha256sum; then
-		return 1
-	fi
-	if ! mkdir -p "$EFF_DIR/.versions" 2>/dev/null || [ -L "$EFF_DIR/.versions" ]; then
-		json_error "geo_dir_create_failed" "cannot create directory $EFF_DIR/.versions"
-		return 1
-	fi
-	if ! acquire_dir_lock "$GEO_LOCK_DIR"; then
-		json_error "geo_download_busy" "another geo download is already running"
-		return 1
-	fi
-	require_download_transport || {
-		release_dir_lock "$GEO_LOCK_DIR"
-		return 1
-	}
-	PROGRESS_LOG_FILE="$GEO_PROGRESS_LOG"
-	prepare_core_progress_file 1 || true
-	core_progress_log "info" "geo data update requested"
-	(
-		PROGRESS_LOG_FILE="$GEO_PROGRESS_LOG"
-		run_geo_download_job "$EFF_DIR" "$EFF_IP" "$EFF_SITE" "$RESTART"
-		geo_job_cleanup
-	) >/dev/null 2>&1 </dev/null &
-	GEO_CHILD_PID="$!"
-	GEO_EXPECTED_PID="$GEO_CHILD_PID"
-	if ! printf '%s\n' "$GEO_CHILD_PID" > "$GEO_RUNNING_FILE" 2>/dev/null ||
-		! printf '%s\n' "$GEO_CHILD_PID" > "$GEO_LOCK_DIR/pid" 2>/dev/null ||
-		[ "$(sed -n '1p' "$GEO_LOCK_DIR/pid" 2>/dev/null || true)" != "$GEO_CHILD_PID" ]; then
-		kill "$GEO_CHILD_PID" 2>/dev/null || true
-		# The lock may still hold the parent pid if the child-pid write failed.
-		release_dir_lock "$GEO_LOCK_DIR" "$$"
-		release_dir_lock "$GEO_LOCK_DIR" "$GEO_CHILD_PID"
-		rm -f "$GEO_RUNNING_FILE" 2>/dev/null || true
-		json_error "geo_start_failed" "cannot record the geo download process id"
-		return 1
-	fi
-	chmod 600 "$GEO_RUNNING_FILE" "$GEO_LOCK_DIR/pid" 2>/dev/null || true
-	printf '{"ok":true,"started":true,"running":true}\n'
-}
-
-emit_geo_progress() {
-	PROGRESS_LOG_FILE="$GEO_PROGRESS_LOG"
-	if ! prepare_core_progress_file 0; then
-		printf '{"ok":true,"text":""}\n'
-		return 0
-	fi
-	load_settings
-	EFF_DIR="${GEO_DIR:-$DEFAULT_GEO_DIR}"
-	printf '{"ok":true,"running":'
-	geo_running && json_bool 1 || json_bool 0
-	printf ',"text":'
-	json_file_string "$GEO_PROGRESS_LOG"
-	printf '}\n'
-}
-
 # ===== API credentials (root-only file, no plaintext in UCI) =====
 credentials_write_file() {
 	cw_user="$1"
@@ -5938,6 +5354,133 @@ emit_core_probe() {
 	rm -f "$CPF_TMP" 2>/dev/null || true
 }
 
+
+# ── Metrics dashboard core API proxy ──────────────────────────────────────
+# Read-only proxy to the OxiDNS core API. Credentials never leave rpcd: curl
+# reads them from a 0600 file (same pattern as core_api_reload), and the raw
+# response body is streamed back as a JSON string. No Prometheus parsing on
+# the router: the browser handles text/JSON from these methods.
+metrics_core_get() {
+	MCG_PATH="$1"
+	MCG_QUERY="${2:-}"
+	MCG_URL_PATH="$MCG_PATH"
+	[ -z "$MCG_QUERY" ] || MCG_URL_PATH="$MCG_PATH?$MCG_QUERY"
+	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
+
+	MCG_LISTEN="$(api_listen_addr)"
+	[ -n "$MCG_LISTEN" ] || MCG_LISTEN="127.0.0.1:9199"
+	MCG_LISTEN="${MCG_LISTEN#http://}"
+	MCG_LISTEN="${MCG_LISTEN#https://}"
+	MCG_HOST="${MCG_LISTEN%/}"
+	case "$MCG_HOST" in
+		:*|0.0.0.0:*|'::'*) MCG_HOST="127.0.0.1:${MCG_HOST##*:}" ;;
+	esac
+
+	resolve_api_credentials
+	MCG_AUTH="$(mktemp "$TMP_ROOT/oxidns-metrics-auth.XXXXXX")" || {
+		json_error "temp_unavailable" "cannot create auth file"; return 1;
+	}
+	chmod 600 "$MCG_AUTH" 2>/dev/null || true
+	MCG_U="$(printf '%s' "${OXIDNS_API_USER:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	MCG_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	printf 'user = "%s:%s"\n' "$MCG_U" "$MCG_P" > "$MCG_AUTH"
+
+	MCG_BODY="$(mktemp "$TMP_ROOT/oxidns-metrics-body.XXXXXX")" || {
+		rm -f "$MCG_AUTH"; json_error "temp_unavailable" "cannot create body file"; return 1;
+	}
+	MCG_CODE="$(curl -sS -K "$MCG_AUTH" --connect-timeout 2 --max-time 12 \
+		-o "$MCG_BODY" -w '%{http_code}' "http://$MCG_HOST$MCG_URL_PATH" 2>/dev/null || true)"
+	rm -f "$MCG_AUTH"
+	case "$MCG_CODE" in
+		200) ;;
+		401) rm -f "$MCG_BODY"; json_error "api_auth" "core API rejected credentials"; return 1 ;;
+		*)   rm -f "$MCG_BODY"; json_error "api_unavailable" "core API returned HTTP ${MCG_CODE:-none}"; return 1 ;;
+	esac
+	METRICS_BODY_FILE="$MCG_BODY"
+}
+
+metrics_body_cleanup() {
+	rm -f "$METRICS_BODY_FILE" 2>/dev/null || true
+	METRICS_BODY_FILE=""
+}
+
+# Safe query-string builder: whitelist keys, percent-encode values with a
+# strict charset. Prevents header/query injection through RPC parameters.
+metrics_query_build() {
+	MQ_OUT=""
+	MQ_FIRST=1
+	while [ "$#" -ge 2 ]; do
+		MQ_KEY="$1"; MQ_VAL="$2"; shift 2
+		[ -z "$MQ_VAL" ] && continue
+		MQ_ENC="$(printf '%s' "$MQ_VAL" | awk 'BEGIN{ORS=""} {
+			for (i=1; i<=length($0); i++) {
+				c=substr($0,i,1)
+				if (c ~ /[A-Za-z0-9._~:&-]/) printf "%s", c
+				else printf "%%%02X", c
+			}
+		}')"
+		if [ "$MQ_FIRST" = 1 ]; then MQ_OUT="$MQ_KEY=$MQ_ENC"; MQ_FIRST=0
+		else MQ_OUT="$MQ_OUT&$MQ_KEY=$MQ_ENC"; fi
+	done
+	printf '%s' "$MQ_OUT"
+}
+
+# metrics_snapshot: raw Prometheus text for the browser to parse.
+emit_metrics_snapshot() {
+	metrics_core_get "/api/metrics" "" || return 1
+	printf '{"ok":true,"text":'
+	json_body_file_string "$METRICS_BODY_FILE"
+	printf '}\n'
+	metrics_body_cleanup
+}
+
+# recorder_stats: proxy one stats endpoint with since/until bounds.
+# Enforced 24h window matches the core's own validation.
+emit_recorder_stats() {
+	INPUT="$(cat)"
+	RS_KIND="$(input_value kind "$INPUT")"
+	case "$RS_KIND" in
+		plugins|timeseries|latency|qtype|rcode|top_clients|top_qnames) ;;
+		*) json_error "invalid_query" "kind must be one of plugins, timeseries, latency, qtype, rcode, top_clients, top_qnames"; return 1 ;;
+	esac
+	RS_SINCE="$(input_value since_ms "$INPUT")"
+	RS_UNTIL="$(input_value until_ms "$INPUT")"
+	RS_QUERY="$(metrics_query_build since_ms "$RS_SINCE" until_ms "$RS_UNTIL" bucket "$(input_value bucket "$INPUT")" buckets "$(input_value buckets "$INPUT")" limit "$(input_value limit "$INPUT")")"
+	metrics_core_get "/api/plugins/recorder_main/stats/$RS_KIND" "$RS_QUERY" || return 1
+	printf '{"ok":true,"body":'
+	json_body_file_string "$METRICS_BODY_FILE"
+	printf '}\n'
+	metrics_body_cleanup
+}
+
+# recorder_records: list query records with optional filters (qname/qtype/
+# rcode/status). Returns raw JSON body string for the browser to parse.
+emit_recorder_records() {
+	INPUT="$(cat)"
+	RR_QUERY="$(metrics_query_build limit "$(input_value limit "$INPUT")" cursor "$(input_value cursor "$INPUT")" since_ms "$(input_value since_ms "$INPUT")" until_ms "$(input_value until_ms "$INPUT")" qname "$(input_value qname "$INPUT")" qname_exact "$(input_value qname_exact "$INPUT")" qtype "$(input_value qtype "$INPUT")" client_ip "$(input_value client_ip "$INPUT")" rcode "$(input_value rcode "$INPUT")" rcode_bucket "$(input_value rcode_bucket "$INPUT")" status "$(input_value status "$INPUT")")"
+	metrics_core_get "/api/plugins/recorder_main/records" "$RR_QUERY" || return 1
+	printf '{"ok":true,"body":'
+	json_body_file_string "$METRICS_BODY_FILE"
+	printf '}\n'
+	metrics_body_cleanup
+}
+
+# recorder_record_detail: single record including execution steps, used by
+# the domain list to classify each domain into its routing category.
+emit_recorder_record_detail() {
+	INPUT="$(cat)"
+	RD_ID="$(input_value id "$INPUT")"
+	case "$RD_ID" in
+		''|*[!0-9]*) json_error "invalid_query" "id must be a positive integer"; return 1 ;;
+	esac
+	metrics_core_get "/api/plugins/recorder_main/records/$RD_ID" "" || return 1
+	printf '{"ok":true,"body":'
+	json_body_file_string "$METRICS_BODY_FILE"
+	printf '}\n'
+	metrics_body_cleanup
+}
+
+
 case "${1:-}" in
 	list)
 		printf '{'
@@ -5965,11 +5508,6 @@ case "${1:-}" in
 		printf '"settings_save":{"core_repository":"string","core_bundle":"string","config_path":"string","working_dir":"string","download_proxy":"string","github_token":"string","clear_download_proxy":"boolean","clear_github_token":"boolean","log_syslog":"string","persist_core":"string","allow_core_upload":"string"},'
 		printf '"hijack_get":{},'
 		printf '"hijack_save":{"enabled":"boolean","port_mode":"string","port":"number"},'
-		printf '"geo_get":{},'
-		printf '"geo_save":{"geoip_url":"string","geosite_url":"string","geo_dir":"string"},'
-		printf '"geo_reset":{},'
-		printf '"geo_download":{"restart":"boolean"},'
-		printf '"geo_progress":{},'
 		printf '"logs_recent":{"limit":"number"},'
 		printf '"credentials_status":{},'
 		printf '"credentials_generate":{},'
@@ -5978,7 +5516,11 @@ case "${1:-}" in
 		printf '"credentials_migrate":{"username":"string"},'
 		printf '"credentials_clear":{},'
 		printf '"upstream_probe":{"qname":"string","qtype":"string"},'
-		printf '"core_probe":{"qname":"string","qtype":"string","addr":"string","dial_addr":"string","bootstrap":"string","outbound":"string","timeout":"string","limit":"number"}'
+		printf '"core_probe":{"qname":"string","qtype":"string","addr":"string","dial_addr":"string","bootstrap":"string","outbound":"string","timeout":"string","limit":"number"},'
+		printf '"metrics_snapshot":{},'
+		printf '"recorder_stats":{"kind":"string","since_ms":"number","until_ms":"number","bucket":"string","buckets":"number","limit":"number"},'
+		printf '"recorder_records":{"limit":"number","cursor":"string","since_ms":"number","until_ms":"number","qname":"string","qtype":"string","rcode":"string","status":"string"},'
+		printf '"recorder_record_detail":{"id":"number"}'
 		printf '}\n'
 		;;
 	call)
@@ -6055,21 +5597,6 @@ case "${1:-}" in
 			hijack_save)
 				emit_hijack_save
 				;;
-			geo_get)
-				emit_geo_get
-				;;
-			geo_save)
-				emit_geo_save
-				;;
-			geo_reset)
-				emit_geo_reset
-				;;
-			geo_download)
-				emit_geo_download
-				;;
-			geo_progress)
-				emit_geo_progress
-				;;
 			logs_recent)
 				emit_logs_recent
 				;;
@@ -6096,6 +5623,18 @@ case "${1:-}" in
 				;;
 			core_probe)
 				emit_core_probe
+				;;
+			metrics_snapshot)
+				emit_metrics_snapshot
+				;;
+			recorder_stats)
+				emit_recorder_stats
+				;;
+			recorder_records)
+				emit_recorder_records
+				;;
+			recorder_record_detail)
+				emit_recorder_record_detail
 				;;
 			*)
 				json_error "unknown_method" "unknown RPC method"

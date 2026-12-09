@@ -5,6 +5,7 @@
 'require request';
 'require ui';
 'require view.oxidns.modal as modal';
+'require view.oxidns.styles as styles';
 
 var callStatus = rpc.declare({
 	object: 'luci.oxidns',
@@ -209,7 +210,7 @@ function renderRow(label, value, id) {
 		attrs.id = id;
 
 	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
+		E('div', { 'class': 'td left oxidns-field-label' }, label),
 		E('div', attrs, valueOrDash(value))
 	]);
 }
@@ -399,10 +400,10 @@ function showCoreProgressModal(label, onCancel) {
 
 	modal.show(_('OxiDNS Core Progress'), [
 		statusNode,
-		E('div', { 'class': 'cbi-value-title', 'style': 'margin-bottom: .35em;' }, _('Command output')),
+		E('div', { 'class': 'cbi-value-title oxidns-title-gap' }, _('Command output')),
 		logNode,
 		resultNode,
-		E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, [
+		E('div', { 'class': 'right oxidns-status' }, [
 			cancelButton, ' ', closeButton
 		])
 	], { 'dismissible': false });
@@ -626,7 +627,7 @@ function handleCheckUpdate() {
 				? _('A new OxiDNS core release is available.')
 				: _('The OxiDNS core is already up to date.')),
 			E('div', { 'class': 'table cbi-section-table' }, rows),
-			E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, buttons)
+			E('div', { 'class': 'right oxidns-status' }, buttons)
 		]);
 	}).catch(function(err) {
 		ui.addNotification(null, renderCoreError(err || {}), 'danger');
@@ -680,7 +681,7 @@ function handleRemove() {
 					E('input', {
 						'id': 'oxidns-remove-config',
 						'type': 'checkbox',
-						'style': 'margin-right: .5em;'
+						'class': 'oxidns-inline-gap'
 					}),
 					_('Delete configuration file'),
 					E('div', { 'class': 'cbi-value-description' }, configPath)
@@ -689,7 +690,7 @@ function handleRemove() {
 					E('input', {
 						'id': 'oxidns-remove-workdir',
 						'type': 'checkbox',
-						'style': 'margin-right: .5em;'
+						'class': 'oxidns-inline-gap'
 					}),
 					_('Delete working directory'),
 					E('div', { 'class': 'cbi-value-description' }, workingDir)
@@ -742,7 +743,7 @@ function actionButtons(status) {
 	if (coreInstalled(status)) {
 		return [
 			actionButton(_('Check Update'), handleCheckUpdate, 'action'),
-			actionButton(_('Repair Reinstall'), handleReinstall, 'action'),
+			actionButton(_('Repair installation'), handleReinstall, 'action'),
 			actionButton(_('Upload Core'), handleUploadInstall, 'action'),
 			actionButton(_('Remove Core'), handleRemove, 'negative')
 		];
@@ -776,6 +777,7 @@ return baseclass.extend({
 	},
 
 	render: function(status) {
+		styles.inject();
 		beginRender();
 		statusState = status || {};
 		actionStateKey = coreInstalled(statusState) ? 'installed' : 'missing';
@@ -808,8 +810,7 @@ return baseclass.extend({
 					_('LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary, check for new releases and update the core in place.')),
 				E('div', {
 					'id': 'oxidns-core-actions',
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em;'
+					'class': 'cbi-button-row oxidns-button-row'
 				}, actionButtons(statusState).concat([
 					E('button', {
 						'type': 'button',
@@ -823,9 +824,9 @@ return baseclass.extend({
 			]),
 			E('div', {
 				'id': 'oxidns-core-error',
-				'class': 'alert-message error',
+				'class': 'alert-message error oxidns-status',
 				'aria-live': 'polite',
-				'style': 'margin-top: 1em; display: none;'
+				'style': 'display: none;'
 			})
 		]);
 

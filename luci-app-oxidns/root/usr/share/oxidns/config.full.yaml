@@ -47,6 +47,28 @@ network:
       #     socks5: "127.0.0.1:7890"
 
 plugins:
+  # Geo data is refreshed by the core itself, not by a LuCI button. The
+  # releases/latest pointer is redirected by GitHub to the newest published
+  # release, so no firmware-pinned tag and no SHA-256 pin are involved. The
+  # download executor writes the temp file first and replaces the target only
+  # after a successful fetch, keeping the previous file on any failure.
+  # startup_if_missing is deliberately false: a router may boot before its
+  # uplink is ready, and a startup download failure would abort the core.
+  # The firmware's v2ray-geoip / v2ray-geosite packages provide the first
+  # copy; the cron job below handles daily refresh.
+  - tag: geo_download
+    type: download
+    args:
+      timeout: 120s
+      startup_if_missing: false
+      downloads:
+        - url: "https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geoip.dat"
+          dir: "/usr/share/v2ray"
+          filename: "geoip.dat"
+        - url: "https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geosite.dat"
+          dir: "/usr/share/v2ray"
+          filename: "geosite.dat"
+
   # Data-source snapshots. Each group reloads independently.
   - tag: reload_geosite
     type: reload_provider
@@ -65,7 +87,7 @@ plugins:
     args:
       - "$learned_cn"
 
-  # Geo data is read-only; managed by Assets -> Geo data.
+  # Geo data files are written only by the geo_download executor above.
   - tag: geosite_cn
     type: geosite
     args:
@@ -215,6 +237,12 @@ plugins:
     type: query_summary
     args:
       msg: "CN request (geosite)"
+
+  # Domains remembered by learn_domain after an outbound->CN retry succeeded.
+  - tag: log_cn_learned_req
+    type: query_summary
+    args:
+      msg: "CN request (dynamic learned)"
 
   - tag: log_cache_cn
     type: query_summary
@@ -371,6 +399,15 @@ plugins:
             - "$reload_geosite"
             - "$reload_geoip"
             - "$reload_files"
+        # Daily geo refresh at 03:00 local time. Cron runs executors in order
+        # and a failed download does not stop the reloads, so the providers
+        # always re-read whatever is currently on disk.
+        - name: geo_data_update
+          schedule: "0 3 * * *"
+          executors:
+            - "$geo_download"
+            - "$reload_geosite"
+            - "$reload_geoip"
 
   - tag: seq_log_local
     type: sequence
@@ -442,6 +479,20 @@ plugins:
           - "!has_wanted_ans"
         exec: "jump seq_log_no_wanted"
 
+  # A learned domain goes straight to the CN upstream instead of waiting for
+  # an outbound lookup and a second chance to learn it.
+  - tag: seq_forward_cn_learned
+    type: sequence
+    args:
+      - exec: "$log_cn_learned_req"
+      - exec: "$edns_strip"
+      - matches: "!has_resp"
+        exec: "$forward_cn"
+      - matches:
+          - "has_resp"
+          - "!has_wanted_ans"
+        exec: "jump seq_log_no_wanted"
+
   - tag: seq_forward_abroad
     type: sequence
     args:
@@ -502,6 +553,10 @@ plugins:
           - "!has_resp"
           - "qname $geosite_cn"
         exec: jump seq_forward_cn_geo
+      - matches:
+          - "!has_resp"
+          - "qname $learned_cn"
+        exec: jump seq_forward_cn_learned
       - matches: "!has_resp"
         exec: jump seq_forward_abroad
       - matches: "has_resp"

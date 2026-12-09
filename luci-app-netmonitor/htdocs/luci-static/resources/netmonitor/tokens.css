@@ -1,0 +1,175 @@
+/*
+ * luci-app-netmonitor v2 — Design Tokens（全量）
+ *
+ * 来源：Phase 1 视觉规范 §10.1 命名清单 + §2/§3/§4/§8 精确数值。
+ * 单一事实源：组件内禁止裸数字，一切度量/颜色/动效只从本文件的变量取值。
+ *
+ * 【多挂载点策略 — 不可破坏】
+ * 变量同时注入 .nm-root / .nm-modal / .nm-dlg-host / .nm-toast-host /
+ * .nm-dlg / .nm-dlg-mask。原因：Toast 挂 body、Dialog 允许挂 body，
+ * 若变量只在 .nm-root 上，浮层里的 var(--nm-*) 解析为空 → 透明块。
+ * 这是现有代码踩过的坑（见旧 style.css 文件头）。
+ *
+ * 【color-mix 回退】
+ * 每个 .nm-chip-* / .nm-btn-* 状态同时给出硬编码 rgba() 回退变量，
+ * 写在 color-mix() 声明之前；老浏览器不认 color-mix 时自动用回退值。
+ */
+
+:root,
+.nm-root,
+.nm-modal,
+.nm-dlg-host,
+.nm-toast-host,
+.nm-dlg,
+.nm-dlg-mask {
+
+	/* ============================================================ 背景 / 表面（§2.1，5） */
+	/* 5 级亮度 L8→10→13→18→18，蓝相 H218–221 不漂移 */
+	--nm-bg-base:     #0B1220;  /* 页面底 / 画布 */
+	--nm-bg-input:    #0E1726;  /* 输入框底 / 代码槽 */
+	--nm-bg-surface:  #131C2E;  /* 卡片面 / 表格面 */
+	--nm-bg-raised:   #1B2740;  /* 抬升面 / 表头 / Hover 卡 */
+	--nm-bg-overlay:  #1C2840;  /* 弹窗 / 抽屉 / 浮层面（饱和度略降） */
+
+	/* ============================================================ 文字（§2.6，4） */
+	--nm-text-primary:   #E6EDF7;  /* 15.89:1 正文/KPI/标题 */
+	--nm-text-secondary: #A8B5CC;  /* 9.05:1  标签/表头/单位 */
+	--nm-text-tertiary:  #8493B0;  /* 6.05:1  图例/时间戳/占位 */
+	--nm-text-disabled:  #4C5B75;  /* 2.73:1  仅 disabled 控件 */
+
+	/* ============================================================ 品牌 / 强调（§2.2，3） */
+	--nm-brand:        #22D3EE;  /* 主按钮底/焦点环/健康态，对 base 10.36:1 */
+	--nm-accent:       #818CF8;  /* 次级强调/链接/图表第 5 色同源 */
+	--nm-brand-strong: #0E7490;  /* 主按钮 hover 底，仅作背景 */
+
+	/* ============================================================ 语义状态色（§2.3，7） */
+	/* 三通道编码：色 + 文案 + 符号（●●/●/▲/▲▲/!/✕?） */
+	--nm-state-excellent: #2DD4A7;  /* 极佳 ●● */
+	--nm-state-good:      #4ADE80;  /* 良好 ● */
+	--nm-state-fair:      #FBBF24;  /* 一般 ▲ */
+	--nm-state-poor:      #FB923C;  /* 较差 ▲▲ */
+	--nm-state-severe:    #F87171;  /* 严重 !  （橙红，与离线拉开） */
+	--nm-state-down:      #FF5B5B;  /* 离线 ✕  （正红，中国习惯） */
+	--nm-state-unknown:   #94A3B8;  /* 未知 ?  */
+
+	/* ============================================================ 图表 8 色（§2.5） */
+	/* 分散色相序列，第 4/6/7 强制虚线/点线作第二通道 */
+	--nm-chart-1: #4CC9F0;  /* 青蓝 · 实线 */
+	--nm-chart-2: #FFB703;  /* 金黄 · 实线 */
+	--nm-chart-3: #06D6A0;  /* 青绿 · 实线 */
+	--nm-chart-4: #F15BB5;  /* 品红 · 虚线 6 3 */
+	--nm-chart-5: #7B8CFF;  /* 靛蓝 · 实线 */
+	--nm-chart-6: #FF9F1C;  /* 橙   · 虚线 6 3 */
+	--nm-chart-7: #C77DFF;  /* 紫   · 点线 2 3 */
+	--nm-chart-8: #A0AEC0;  /* 灰蓝 · 实线 */
+
+	/* ============================================================ 毛玻璃（§2.4 / §5，6） */
+	--nm-glass-bg:        rgba(19, 28, 46, 0.82);  /* 基线：无 blur 也保证可读 */
+	--nm-glass-bg-blur:   rgba(19, 28, 46, 0.56);  /* 增强：blur 生效时透出网格 */
+	--nm-glass-border:    rgba(255, 255, 255, 0.10);
+	--nm-glass-sheen:     linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 40%);
+	--nm-glass-shadow:    0 8px 24px rgba(0, 0, 0, 0.28);  /* 全库唯一阴影，静态 */
+	--nm-glass-blur:      12px;
+
+	/* 遮罩（§5.3）：不加 blur，避免全局背景模糊开销 */
+	--nm-mask:            rgba(0, 0, 0, 0.42);
+
+	/* ============================================================ 间距（§4.1，9）— 8pt 网格 */
+	--nm-space-1:  4px;
+	--nm-space-2:  8px;
+	--nm-space-3:  12px;
+	--nm-space-4:  16px;   /* 卡片间距基准 */
+	--nm-space-5:  20px;
+	--nm-space-6:  24px;
+	--nm-space-8:  32px;
+	--nm-space-10: 40px;
+	--nm-space-12: 48px;
+
+	/* ============================================================ 圆角（§4.2，6） */
+	--nm-radius-xs:   4px;
+	--nm-radius-sm:   8px;   /* 按钮/输入框/徽章/分段控件 */
+	--nm-radius-md:   12px;  /* 卡片内嵌面板/图表容器 */
+	--nm-radius-lg:   16px;  /* 主卡片 */
+	--nm-radius-xl:   20px;  /* 弹窗/抽屉 */
+	--nm-radius-pill: 999px; /* 胶囊/状态徽章/开关轨道 */
+
+	/* ============================================================ 边框（§4.3） */
+	--nm-border-hair:   1px;
+	--nm-border-strong: 2px;
+	--nm-divider:       1px solid rgba(255, 255, 255, 0.07);
+
+	/* ============================================================ 字体（§3.1 / §3.2） */
+	--nm-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+		"Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB",
+		"Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+	--nm-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
+		"Liberation Mono", monospace;
+
+	--nm-fs-2xs: 0.625rem;   /* 10 坐标轴刻度/角标 */
+	--nm-fs-xs:  0.6875rem;  /* 11 表格单位/徽章/图例 */
+	--nm-fs-sm:  0.75rem;    /* 12 辅助文字/表头 */
+	--nm-fs-base:0.875rem;   /* 14 正文基准 */
+	--nm-fs-md:  1rem;       /* 16 区块/卡片标题 */
+	--nm-fs-lg:  1.25rem;    /* 20 页面分区标题 */
+	--nm-fs-xl:  1.75rem;    /* 28 KPI 主数值 */
+	--nm-fs-2xl: 2.25rem;    /* 36 Hero 总览数值 */
+
+	/* ============================================================ 动效（§8.1，6） */
+	--nm-dur-instant: 100ms;  /* Tooltip 出现 */
+	--nm-dur-fast:    140ms;  /* active 按压 / Toast 出场 */
+	--nm-dur:         180ms;  /* 标准过渡 */
+	--nm-dur-slow:    240ms;  /* 页面级淡入（仅首次） */
+	--nm-ease:        cubic-bezier(.2, .6, .2, 1);
+	--nm-ease-out:    cubic-bezier(.16, 1, .3, 1);
+
+	/* ============================================================ 层级 z-index（§5.3） */
+	--nm-z-sticky: 100;
+	--nm-z-pop:    2000;
+	--nm-z-dlg:    2100;
+	--nm-z-toast:  2200;
+
+	/* ============================================================ 控件尺寸（沿用现状） */
+	--nm-ctl-h:       40px;
+	--nm-ctl-h-touch: 44px;
+
+	/* ============================================================ 区域色（§7.4 / 旧组件兼容） */
+	--nm-region-cn:       var(--nm-brand);          /* 国内 青蓝 */
+	--nm-region-overseas: #B39DDB;                  /* 海外 提亮紫 */
+	--nm-region-other:    var(--nm-text-tertiary);  /* 其他 弱灰 */
+
+	/* ============================================================ 状态 chip 回退色（color-mix 前） */
+	/* 结构：--nm-chip-<state>-bg / -bd，取状态色 12% / 30% 混透明 */
+	--nm-chip-excellent-bg: rgba(45, 212, 167, 0.12);
+	--nm-chip-excellent-bd: rgba(45, 212, 167, 0.30);
+	--nm-chip-good-bg:      rgba(74, 222, 128, 0.12);
+	--nm-chip-good-bd:      rgba(74, 222, 128, 0.30);
+	--nm-chip-fair-bg:      rgba(251, 191, 36, 0.12);
+	--nm-chip-fair-bd:      rgba(251, 191, 36, 0.30);
+	--nm-chip-poor-bg:      rgba(251, 146, 60, 0.12);
+	--nm-chip-poor-bd:      rgba(251, 146, 60, 0.30);
+	--nm-chip-severe-bg:    rgba(248, 113, 113, 0.12);
+	--nm-chip-severe-bd:    rgba(248, 113, 113, 0.30);
+	--nm-chip-down-bg:      rgba(255, 91, 91, 0.12);
+	--nm-chip-down-bd:      rgba(255, 91, 91, 0.30);
+	--nm-chip-unknown-bg:   rgba(148, 163, 184, 0.12);
+	--nm-chip-unknown-bd:   rgba(148, 163, 184, 0.30);
+
+	/* danger 按钮：#DC2626 白字 4.83:1（不用 #EF4444，仅 3.76:1 不达标） */
+	--nm-danger:        #DC2626;
+	--nm-danger-hover:  #B91C1C;
+
+	/* ============================================================ 兼容别名（迁移期保留，§10.1） */
+	--nm-gap:          var(--nm-space-4);
+	--nm-ok:           var(--nm-state-excellent);
+	--nm-good:         var(--nm-state-good);
+	--nm-warn:         var(--nm-state-fair);
+	--nm-poor:         var(--nm-state-poor);
+	--nm-bad:          var(--nm-state-down);
+	--nm-idle:         var(--nm-state-unknown);
+	--nm-radius:       var(--nm-radius-lg);
+	--nm-radius-ctl:   var(--nm-radius-sm);
+
+	/* 旧组件里直接认的色值别名（chart palette 旧色，仅降级兜底用） */
+	--nm-cyan: var(--nm-brand);
+	--nm-blue: var(--nm-accent);
+}

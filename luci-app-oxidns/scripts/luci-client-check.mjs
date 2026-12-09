@@ -16,6 +16,7 @@
 // machine without the harness cannot fake a pass.
 
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,7 +80,43 @@ const credentials = {
 };
 const GENERATED = { ok: true, username: 'oxidns_abc12345', password: 'S3cret-Passw0rd!' };
 
-function ubusReply(obj, method) {
+// Recorder bodies are what rpcd returns as the `body` string; PROM is what the
+// core's /api/metrics endpoint emits.
+const PROM = [
+	'# HELP cache_lookup_total Total cache lookups with a cacheable request key.',
+	'cache_lookup_total{plugin_tag="cache"} 1000',
+	'cache_hit_total{plugin_tag="cache",kind="fresh"} 600',
+	'cache_hit_total{plugin_tag="cache",kind="stale"} 300',
+	'forward_query_total{plugin_tag="forward"} 4321',
+	'forward_upstream_query_total{plugin_tag="forward",upstream="223.5.5.5"} 3000',
+	'forward_upstream_success_total{plugin_tag="forward",upstream="223.5.5.5"} 2990',
+	'forward_upstream_latency_count{plugin_tag="forward",upstream="223.5.5.5"} 2990',
+	'forward_upstream_latency_sum_ms{plugin_tag="forward",upstream="223.5.5.5"} 29900',
+	'server_request_total{plugin_tag="udp_server",protocol="udp"} 4321'
+].join('\n');
+const RECORDER = {
+	plugins: { ok: true, query_total: 4321, stats: [
+		{ kind: 'log', tag: 'log_cn_geo_req', checked: 4321, matched: 1500, executed: 1500, query_total: 1500, query_share: 0.35 },
+		{ kind: 'log', tag: 'log_no_wanted', checked: 4321, matched: 20, executed: 20, query_total: 20, query_share: 0 }
+	] },
+	latency: { ok: true, sample_size: 4321, avg_ms: 12.5, p50_ms: 9, p95_ms: 40, p99_ms: 80, max_ms: 90, histogram: [], slow_top: [] },
+	timeseries: { ok: true, sample_size: 4321, bucket_ms: 1800000, points: [{ bucket_ms: 1760000000000, total: 4321, error_count: 0 }] },
+	top_clients: { ok: true, sample_size: 4321, rows: [{ key: '192.168.1.20', count: 4000, share: 0.93 }] },
+	records: { ok: true, next_cursor: '', records: [
+		{ id: 1, created_at_ms: 1760000000000, elapsed_ms: 8, client_ip: '192.168.1.20', rcode: 'No Error', answer_count: 1,
+		  questions_json: [{ name: 'baidu.com.', qtype: 'A', qclass: 'IN' }],
+		  answers_json: [{ name: 'baidu.com.', rr_type: 'A', payload_text: '1.2.3.4' }] }
+	] }
+};
+
+let RECORDER_FAIL = false;
+// The rpcd proxy answers API failures at the TOP level (no `body` field at
+// all): { ok:false, code:'api_auth', message:'core API rejected credentials' }.
+// LuCI's expect handling would turn that into '' if the view asked for a
+// `body` key, hiding the cause behind "empty or unparseable response".
+let RECORDER_TOP_FAIL = false;
+
+function ubusReply(obj, method, params) {
 	switch (`${obj}.${method}`) {
 	case 'session.access': return { access: true };
 	case 'session.login': return { ubus_rpc_session: 'x', timeout: 300, expires: 9999999999 };
@@ -89,6 +126,24 @@ function ubusReply(obj, method) {
 	case 'luci.oxidns.credentials_generate': return GENERATED;
 	case 'luci.oxidns.credentials_reveal': return GENERATED;
 	case 'luci.oxidns.settings_save': return Object.assign({}, settings, { download_proxy_set: true, github_token_set: true });
+	case 'luci.oxidns.recorder_stats':
+		if (RECORDER_TOP_FAIL && params && params.kind === 'plugins')
+			return { ok: false, code: 'api_auth', message: 'core API rejected credentials' };
+		if (RECORDER_FAIL && params && params.kind === 'plugins')
+			return { ok: true, body: JSON.stringify({ ok: false, code: 'invalid_query', message: 'kind must be one of plugins, timeseries, latency, qtype, rcode, top_clients, top_qnames' }) };
+		return { ok: true, body: JSON.stringify(RECORDER[params && params.kind] || { ok: false }) };
+	case 'luci.oxidns.recorder_records': {
+		// Page 1 carries a cursor, page 2 ends the walk.
+		const last = !params.cursor;
+		const records = last ? RECORDER.records.records : RECORDER.records.records.concat([
+			Object.assign({}, RECORDER.records.records[0], { id: 2, questions_json: [{ name: 'qq.com.', qtype: 'A', qclass: 'IN' }] })
+		]);
+		return { ok: true, body: JSON.stringify({ ok: true, next_cursor: last ? '1760000000000:1' : '', records }) };
+	}
+	case 'luci.oxidns.recorder_record_detail': return { ok: true, body: JSON.stringify(RECORDER.records.records[0]) };
+	case 'luci.oxidns.metrics_snapshot': return { ok: true, text: PROM };
+	case 'luci.oxidns.status': return { ok: true, core: { installed: true, version: '1.7.1' },
+		process: { pid: 42, uptime_ms: 3600000, cpu_percent: 1.5, memory_mb: 42.5 } };
 	default: return { ok: true };
 	}
 }
@@ -108,8 +163,17 @@ function route(url, body) {
 		const req = JSON.parse(body);
 		const one = r => {
 			const p = r.params || [];
-			calls.push([p[1], p[2]]);
-			return { jsonrpc: '2.0', id: r.id, result: [0, ubusReply(p[1], p[2])] };
+			calls.push([p[1], p[2], p[3] || {}]);
+			// OXIDNS_UBUS_HELPER=<path> bridges the metrics-related luci.oxidns
+			// calls to a real rpcd script: `helper <object> <method> <params-json>`
+			// prints the reply. Development aid for end-to-end runs against a
+			// running core; CI keeps the built-in fakes.
+			const bridged = new RegExp(process.env.OXIDNS_UBUS_METHODS || '^(metrics_|recorder_|status$)');
+			const reply = (process.env.OXIDNS_UBUS_HELPER && p[1] === 'luci.oxidns' && bridged.test(p[2] || ''))
+				? JSON.parse(execFileSync(process.env.OXIDNS_UBUS_HELPER, [p[1], p[2], JSON.stringify(p[3] || {})],
+					{ encoding: 'utf8', maxBuffer: 64 << 20 }))
+				: ubusReply(p[1], p[2], p[3] || {});
+			return { jsonrpc: '2.0', id: r.id, result: [0, reply] };
 		};
 		return { status: 200, text: JSON.stringify(Array.isArray(req) ? req.map(one) : one(req)) };
 	}
@@ -329,6 +393,10 @@ check('generate credentials button rendered', !!genBtn);
 if (genBtn) {
 	const m = await openDialog(genBtn, 'Save these credentials now');
 	check('generate dialog opened', !!m);
+	const genButtons = m ? Array.from(m.querySelectorAll('button')).map(b => b.textContent.trim()) : [];
+	check('generate dialog puts cancel before save',
+		genButtons.indexOf('Cancel') >= 0 && genButtons.indexOf('Cancel') < genButtons.indexOf('Save credentials'),
+		genButtons.join(' | '));
 	const genPw = m && m.querySelector('#oxidns-generated-password');
 	check('generated password input rendered', !!genPw);
 	if (genPw) {
@@ -347,24 +415,121 @@ check('view credentials button rendered', !!revealBtn);
 if (revealBtn) {
 	const m = await openDialog(revealBtn, 'Current credentials');
 	check('view credentials dialog opened', !!m);
-	const shownPw = m && m.querySelector('#oxidns-revealed-password');
-	check('revealed password input rendered', !!shownPw);
-	if (shownPw) {
-		assertMaskedRow('revealed password', shownPw, GENERATED.password);
-		check('revealed password stays readonly', !!shownPw.getAttribute('readonly'));
-		const group = shownPw.closest('.control-group');
-		const reveal = group && group.children[1];
-		if (reveal) {
-			reveal.click();
-			check('unmasking a revealed password keeps it readonly',
-				shownPw.type === 'text' && !!shownPw.getAttribute('readonly'),
-				`${shownPw.type} / readonly=${shownPw.getAttribute('readonly')}`);
-			reveal.click();
-		}
-	}
+	const values = m ? Array.from(m.querySelectorAll('.oxidns-readonly-value')).map(n => n.textContent.trim()) : [];
+	check('revealed username is read-only text', values.includes(GENERATED.username), values.join(' | '));
+	check('revealed password is read-only text', values.includes(GENERATED.password), values.join(' | '));
+	const inputs = m ? m.querySelectorAll('input').length : -1;
+	check('read-only dialog contains no input controls', inputs === 0, inputs);
+	const copyButtons = m ? m.querySelectorAll('.oxidns-copy-button').length : 0;
+	check('copy buttons rendered for both values', copyButtons >= 2, copyButtons);
+	check('view credentials button uses a theme class',
+		!!revealBtn && /cbi-button/.test(revealBtn.className), revealBtn && revealBtn.className);
 	ui.hideModal();
 	await sleep(100);
 }
+
+// ------------------------------------------------------------------ metrics
+// Three defects hid behind "every panel shows 0", none of them visible to a
+// grep or to a hand-fed JSON body:
+//   1. rpc.declare() with an array `params` binds arguments by position;
+//      passing an object nested it under the first key, so rpcd saw
+//      kind={...} and no time window and answered invalid_query.
+//   2. expect: { body: '' } unwraps the field, the promise resolves to the
+//      body string; reading res.body returned nothing.
+//   3. status never carried uptime/CPU/RSS, so those cards were always zero.
+// Drive the page through the real LuCI client and assert what the browser
+// sends and what it renders.
+calls.length = 0;
+const metricsView = await L.require('view.oxidns.metrics');
+check('metrics: view module loaded', !!metricsView && typeof metricsView.load === 'function');
+const viewReady = await waitFor(() => document.querySelector('#view .metric-card'), 8000);
+check('metrics: LuCI rendered the view', viewReady === true);
+
+const statsCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_stats');
+const wire = statsCalls.map(c => JSON.stringify(c[2])).join(' ');
+check('metrics: four recorder stats calls issued', statsCalls.length === 4, statsCalls.map(c => c[2] && c[2].kind).join(','));
+check('metrics: recorder kind is a flat string', statsCalls.length === 4 &&
+	statsCalls.every(c => typeof c[2].kind === 'string'), wire);
+check('metrics: recorder time window is sent as integers', statsCalls.length === 4 &&
+	statsCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) && c[2].since_ms < c[2].until_ms), wire);
+check('metrics: optional bucket/buckets/limit stay scalar', statsCalls.every(c =>
+	[ 'bucket', 'buckets', 'limit' ].every(k => c[2][k] === undefined || [ 'string', 'number' ].includes(typeof c[2][k]))), wire);
+
+// Tabs other than the first render lazily on activation (view.oxidns.tabs).
+async function openTab(label) {
+	const link = Array.from(document.querySelectorAll('#view li[data-tab] a'))
+		.find(a => a.textContent.trim() === label);
+	if (link) link.click();
+	await sleep(150);
+	return !!link;
+}
+
+const parsed = await metricsView.load();
+check('metrics: query total parsed from recorder', parsed.stats.query_total === 4321, String(parsed.stats.query_total));
+check('metrics: latency parsed from recorder', parsed.latency.avg_ms === 12.5, String(parsed.latency.avg_ms));
+check('metrics: clients parsed from recorder', (parsed.clients.rows || []).length === 1);
+check('metrics: prometheus counters parsed', (parsed.metrics.server_request_total || []).length === 1 &&
+	parsed.metrics.server_request_total[0].value === 4321, JSON.stringify(parsed.metrics.server_request_total));
+check('metrics: upstream label parsed', (parsed.metrics.forward_upstream_query_total || [])[0]?.labels.upstream === '223.5.5.5',
+	JSON.stringify(parsed.metrics.forward_upstream_query_total));
+check('metrics: process uptime from status', parsed.system.process && parsed.system.process.uptime_ms === 3600000,
+	JSON.stringify(parsed.system.process));
+check('metrics: no channel failed', (parsed.errors || []).length === 0, JSON.stringify(parsed.errors));
+
+const mNode = document.getElementById('view');
+check('metrics: no failure banner', !mNode.querySelector('.alert-message'),
+	mNode.querySelector('.alert-message') && mNode.querySelector('.alert-message').textContent);
+const mText = mNode.textContent;
+check('metrics: overview shows the query total', mText.includes('4,321'));
+check('metrics: overview shows the average latency', mText.includes('12.5 ms'));
+check('metrics: overview shows the cache hit rate', mText.includes('90.0%'));
+check('metrics: overview shows the core version', mText.includes('v1.7.1'));
+check('metrics: overview shows process memory', mText.includes('42.5 MB'));
+
+check('metrics: upstream tab opened', await openTab('Upstream'));
+check('metrics: upstream tab lists the configured upstream', mNode.textContent.includes('223.5.5.5'));
+check('metrics: cache tab opened', await openTab('Cache'));
+check('metrics: cache tab shows the hit rate table', mNode.textContent.includes('1,000 / 600 / 300'));
+
+check('metrics: domains tab opened', await openTab('Domains'));
+const recordsCall = calls.find(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_records');
+// The list follows the recorder cursor in pages of 200 (one ubus reply may
+// not exceed 1 MiB), so the range selector never asks for one huge reply.
+check('metrics: records are requested in pages', !!recordsCall && recordsCall[2].limit === 200, JSON.stringify(recordsCall && recordsCall[2]));
+const domainsReady = await waitFor(() => !/加载中/.test((document.querySelector('#view .domain-panel') || {}).textContent || ''), 60000);
+check('metrics: domains tab finished loading', domainsReady === true);
+const pageCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_records');
+check('metrics: cursor walk stops when the recorder has no next page', pageCalls.length === 2 && !pageCalls[0][2].cursor && !!pageCalls[1][2].cursor && pageCalls.every(c => c[2].limit === 200),
+	JSON.stringify(pageCalls.map(c => c[2])));
+check('metrics: domains tab lists a queried name', mNode.textContent.includes('baidu.com'));
+
+// An rpcd-side failure travels as { ok: false, code, message } inside the body.
+// It must become a banner, never a page of zeros that looks like "no traffic".
+RECORDER_FAIL = true;
+const failedData = await metricsView.load();
+RECORDER_FAIL = false;
+const failedNode = metricsView.render(failedData);
+const banner = failedNode.querySelector('.alert-message');
+check('metrics: rpcd ok:false raises the failure banner', !!banner && /invalid_query/.test(banner.textContent),
+	banner && banner.textContent);
+check('metrics: failed channel names its cause', (failedData.errors || []).some(e => /^plugins: /.test(e)),
+	JSON.stringify(failedData.errors));
+
+// The exact case reported after flashing firmware: authenticated core, proxy
+// returns top-level api_auth, page must say api_auth — not "empty response".
+RECORDER_TOP_FAIL = true;
+const authFailData = await metricsView.load();
+RECORDER_TOP_FAIL = false;
+const authFailNode = metricsView.render(authFailData);
+const authBanner = authFailNode.querySelector('.alert-message');
+check('metrics: top-level api_auth is shown verbatim', !!authBanner && /api_auth/.test(authBanner.textContent),
+	authBanner && authBanner.textContent);
+check('metrics: top-level failure is not mislabelled as empty',
+	!authBanner || !/empty or unparseable/.test(authBanner.textContent),
+	authBanner && authBanner.textContent);
+check('metrics: top-level failure names its channel',
+	(authFailData.errors || []).some(e => /^plugins: api_auth/.test(e)),
+	JSON.stringify(authFailData.errors));
 
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

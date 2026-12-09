@@ -1,0 +1,14 @@
+{
+	"admin/services/sidebypass": {
+		"title": "旁路由分流",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "sidebypass/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-sidebypass" ],
+			"uci": { "sidebypass": true }
+		}
+	}
+}

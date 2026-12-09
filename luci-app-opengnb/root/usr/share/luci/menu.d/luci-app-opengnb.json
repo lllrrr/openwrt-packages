@@ -1,0 +1,37 @@
+{
+	"admin/vpn/opengnb": {
+		"title": "OpenGNB",
+		"order": 80,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-opengnb" ],
+			"uci": { "opengnb": true }
+		}
+	},
+	"admin/vpn/opengnb/instances": {
+		"title": "Instances",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "opengnb/instances"
+		}
+	},
+	"admin/vpn/opengnb/status": {
+		"title": "Status",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "opengnb/status"
+		}
+	},
+	"admin/vpn/opengnb/wizard": {
+		"title": "Mesh Wizard",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "opengnb/wizard"
+		}
+	}
+}

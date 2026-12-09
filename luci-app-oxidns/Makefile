@@ -3,10 +3,10 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-oxidns
 PKG_VERSION:=0.2.0
 # r35: the rule subscriptions moved into the geo data, so the baseline package
-# is gone. The config no longer reads a rule file, the Rules page and its rpcd
-# methods were removed, the Geo data now follows the newest published release
-# and refreshes itself at 03:00.
-PKG_RELEASE:=36
+# and its Rules page are gone. Geo data is now fetched by the core's download
+# executor on a daily cron job; the LuCI Geo page, rpcd methods and shell timer
+# have been removed as well.
+PKG_RELEASE:=37
 
 # CodeMirror (htdocs/luci-static/resources/oxidns-codemirror) is MIT licensed;
 # both license texts are shipped in the package metadata.

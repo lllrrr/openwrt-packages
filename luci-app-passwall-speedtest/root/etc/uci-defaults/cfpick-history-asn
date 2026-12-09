@@ -1,0 +1,8 @@
+#!/bin/sh
+# One-time migration for upgraded installs: history.csv written before 1.0.44
+# has no ASN/country columns.  Fill them once so the console never has to scan
+# the ASN prefix table when rendering history.  No-op once the marker exists.
+
+[ -x /usr/lib/cfpick/bin/cfpick.sh ] || exit 0
+/usr/lib/cfpick/bin/cfpick.sh history-backfill >/dev/null 2>&1
+exit 0

@@ -42,6 +42,12 @@ var callSaveProfile = rpc.declare({
 var callDeleteProfile = rpc.declare({
 	object: 'luci.terminal-manager', method: 'delete_profile', params: [ 'id' ]
 });
+var callMergeProfiles = rpc.declare({
+	object: 'luci.terminal-manager', method: 'merge_profiles',
+	params: [ 'source_id', 'target_id' ]
+});
+var callSetLimits = rpc.declare({ object: 'luci.terminal-manager', method: 'set_limits', params: [ 'id', 'download', 'upload', 'enabled' ] });
+var callGetLimits = rpc.declare({ object: 'luci.terminal-manager', method: 'get_limits' });
 
 
 function obj(v) {
@@ -337,7 +343,9 @@ function colorIndex(mac) {
 function deviceBrand(device) {
 	/* Hostname matching is deliberate: randomized Android MAC addresses make
 	 * OUI-based manufacturer guesses unreliable. */
-	var name = String(device.hostname || '').toLowerCase();
+	/* Match both the user-facing profile name and the actual DHCP/Wi-Fi hostname.
+	 * A custom label such as "客厅手机" must not hide a HUAWEI/OnePlus hostname. */
+	var name = [ device.display_name || '', device.hostname || '' ].join(' ').toLowerCase();
 	if (name.indexOf('oppo') !== -1) return 'oppo';
 	if (name.indexOf('realme') !== -1) return 'realme';
 	if (name.indexOf('huawei') !== -1) return 'huawei';
@@ -353,7 +361,7 @@ function deviceBrand(device) {
 }
 
 function deviceLogo(device) {
-	var name = String(device.hostname || '').toLowerCase();
+	var name = String(device.display_name || device.hostname || '').toLowerCase();
 	if (/iphone|ipad|android|phone|手机|pixel|huawei|xiaomi|redmi|oppo|vivo|realme|samsung/.test(name))
 		return '📱';
 	if (/windows|desktop|pc-|laptop|macbook|notebook|电脑/.test(name))
@@ -374,22 +382,34 @@ function deviceLogo(device) {
 		return '🗄️';
 	if (/router|ap-|access.?point|路由/.test(name))
 		return '📡';
-	return '🔌';
+	return 'unknown';
 }
 
 function deviceAvatar(device, extraClass) {
 	var brand = deviceBrand(device);
+	var generic = deviceLogo(device);
+	var logo = brand || (generic === 'unknown' ? 'unknown' : null);
 	var name = String(device.display_name || device.hostname || '未知设备');
-	var content = brand ? E('img', {
-		'class': 'tm-brand-logo',
-		'src': '/luci-static/resources/terminal-manager/logos/' + brand + '.svg',
-		'alt': brand.toUpperCase()
-	}) : deviceLogo(device);
-
-	return E('div', {
+	var avatar = E('div', {
 		'class': (extraClass || 'tm-avatar') + ' tm-avatar-logo tm-c' + colorIndex(device.mac),
 		'title': name
-	}, [ content ]);
+	});
+	if (logo) {
+		var img = E('img', {
+			'class': 'tm-brand-logo',
+			'src': '/luci-static/resources/terminal-manager/logos/' + logo + (logo === 'huawei' ? '.png?v=14' : '.svg?v=14'),
+			'alt': logo.toUpperCase()
+		});
+		img.addEventListener('error', function() {
+			img.style.display = 'none';
+			avatar.textContent = logo === 'unknown' ? '▣' : (logo === 'huawei' ? 'H' : logo === 'oneplus' ? '1+' : logo.slice(0, 1).toUpperCase());
+		});
+		avatar.appendChild(img);
+	}
+	else {
+		avatar.textContent = generic;
+	}
+	return avatar;
 }
 
 function sourceName(source) {
@@ -1026,18 +1046,18 @@ function addStyle() {
 .tm-mode-hint,.tm-recent-desc{color:var(--color-text-secondary);font-size:12px}
 
 .tm-profile-panel{margin:18px 0;padding:15px 16px;border:1px solid var(--border-color-medium);border-radius:12px;background:var(--background-color)}
-.tm-profile-heading h3{margin:0 0 5px;font-size:15px}.tm-profile-heading p{margin:0 0 12px;color:var(--color-text-secondary);font-size:12px}
+.tm-profile-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.tm-profile-heading h3{margin:0 0 5px;font-size:15px}.tm-profile-heading p{margin:0 0 12px;color:var(--color-text-secondary);font-size:12px}
 .tm-profile-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
 .tm-profile-input{width:100%;min-width:0;box-sizing:border-box}.tm-profile-form button{justify-self:start}
 .tm-profile-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.tm-profile-item{display:flex;justify-content:space-between;gap:12px;padding:11px;border:1px solid var(--border-color-medium);border-radius:9px;min-width:0}
-.tm-profile-item-main{display:flex;flex-direction:column;gap:4px;min-width:0}.tm-profile-item-main strong{font-size:13px}.tm-profile-item-main small{font-size:11px;color:var(--color-text-secondary);overflow-wrap:anywhere}.tm-profile-type{font-size:11px;color:var(--color-text-secondary)}
-.tm-profile-actions{display:flex;flex-direction:column;gap:5px;flex-shrink:0}.tm-profile-actions button{font-size:11px;padding:4px 8px}.tm-profile-empty{grid-column:1/-1;padding:15px;text-align:center;color:var(--color-text-secondary);font-size:12px;border:1px dashed var(--border-color-medium);border-radius:8px}
+.tm-profile-item{display:block;padding:11px;border:1px solid var(--border-color-medium);border-radius:9px;min-width:0;background:var(--background-color)}
+.tm-profile-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}.tm-profile-summary-main{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.tm-profile-summary-text{display:flex;flex-direction:column;gap:3px;min-width:0}.tm-profile-avatar{width:38px;height:38px;min-width:38px;border-radius:10px;overflow:hidden;flex-shrink:0}.tm-profile-list-toggle{white-space:nowrap;font-size:12px}.tm-profile-summary-name{font-size:13px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tm-profile-summary-meta{font-size:11px;color:var(--color-text-secondary);white-space:nowrap}.tm-profile-toggle{flex-shrink:0;font-size:11px;padding:4px 9px!important}.tm-profile-details{display:flex;flex-direction:column;gap:5px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border-color-medium)}.tm-profile-details small{font-size:11px;color:var(--color-text-secondary);overflow-wrap:anywhere;line-height:1.5}.tm-profile-actions{display:flex;flex-direction:row;gap:6px;flex-shrink:0;margin-top:8px}.tm-profile-actions button{font-size:11px;padding:4px 8px}.tm-profile-empty{grid-column:1/-1;padding:15px;text-align:center;color:var(--color-text-secondary);font-size:12px;border:1px dashed var(--border-color-medium);border-radius:8px}
 @media(max-width:800px){.tm-profile-form{grid-template-columns:repeat(2,minmax(0,1fr))}.tm-profile-list{grid-template-columns:1fr}}
 @media(max-width:520px){.tm-profile-form{grid-template-columns:1fr}}
 @media(max-width:650px){.tm-mode-options{grid-template-columns:1fr}.tm-mode-option{padding:10px}}
-.tm-avatar-logo{display:flex;align-items:center;justify-content:center;font-size:23px;line-height:1;overflow:hidden}
-.tm-brand-logo{display:block;width:100%;height:100%;object-fit:contain;padding:5px;box-sizing:border-box;background:#fff;border-radius:inherit}
+.tm-avatar-logo{display:flex;align-items:center;justify-content:center;font-size:25px;line-height:1;overflow:hidden}
+.tm-brand-logo{display:block;width:100%;height:100%;min-width:100%;min-height:100%;object-fit:contain;padding:1px;box-sizing:border-box;background:#fff;border-radius:inherit}
+.tm-limit-runtime{font-size:11px;color:var(--color-text-secondary);margin:4px 0 0}.tm-limit-editor{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;padding:8px 0;border-bottom:1px solid var(--border-color-medium);margin-bottom:4px}.tm-limit-editor input[type=number]{width:105px;max-width:30%;min-width:75px}.tm-limit-editor label{display:flex;align-items:center;gap:5px;font-size:12px}.tm-profile-body-toggle{white-space:nowrap;font-size:12px}.tm-profile-panel>.tm-profile-heading{align-items:center}.tm-profile-body{margin-top:12px}
 .tm-recent-panel{margin-top:24px;padding:16px;border:1px solid var(--border-color-medium);border-radius:8px;background:var(--background-color);overflow:auto}
 .tm-recent-panel h3{margin:0 0 4px;font-size:16px}
 .tm-recent-table{width:100%;margin-top:10px}
@@ -1055,7 +1075,8 @@ return view.extend({
 			callDevices(),
 			callSummary(),
 			callMode(),
-			callProfiles()
+			callProfiles(),
+                        callGetLimits()
 		]);
 	},
 
@@ -1068,6 +1089,7 @@ return view.extend({
 		var currentMode = modeInfo.mode || 'full';
 		var devices = deviceResult.devices || [];
 		var profiles = obj(data[3]).profiles || [];
+                var limitRuntime = obj(data[4]).runtime || {};
 		var viewMode = readViewMode();
 		var filterValue = 'all';
 
@@ -1112,7 +1134,7 @@ return view.extend({
 				configurePolling();
 				updateModePresentation();
 				ui.addNotification(null, E('p', {}, '后台采集模式已切换'));
-				return Promise.all([ callDevices(), callSummary(), callHistory('', 50) ]);
+				return Promise.all([ callDevices(), callSummary(), callHistory('', 50), callProfiles() ]);
 			}).then(function(result) {
 				if (!result) return;
 				devices = obj(result[0]).devices || [];
@@ -1120,6 +1142,8 @@ return view.extend({
 				updateStats();
 				drawDevices();
 				drawRecentEvents(obj(result[2]).events || []);
+				profiles = obj(result[3]).profiles || profiles;
+				renderProfiles();
 			}).catch(function(err) {
 				ui.addNotification(null, E('p', {}, '切换采集模式失败：' + err));
 			}).finally(function() {
@@ -1151,9 +1175,19 @@ return view.extend({
 
 		/* Persistent device identity and manual registration */
 		var profilePanel = E('section', { 'class': 'tm-profile-panel' });
+                var limitRuntimeText = E('p', { 'class': 'tm-limit-runtime' }, '限速状态：' + (limitRuntime.message || '正在检查'));
+		var profileBodyExpanded = false;
+		var profileBody = E('div', { 'class': 'tm-profile-body', 'style': 'display:none' });
+		var profileBodyToggle = E('button', { 'type': 'button', 'class': 'btn cbi-button-action tm-profile-body-toggle', 'aria-expanded': 'false' }, '设备限速设置 ▾');
 		var profileList = E('div', { 'class': 'tm-profile-list' });
+		var profileListExpanded = false;
+		var profileListToggle = E('button', { 'type': 'button', 'class': 'btn tm-profile-list-toggle', 'aria-expanded': 'false' }, '展开设备资料');
+		var profileListWrap = E('div', { 'class': 'tm-profile-list-wrap', 'style': 'display:none' }, [ profileList ]);
+		var candidateList = E('div', { 'class': 'tm-profile-list', 'style': 'margin-top:12px' });
 		var profileForm = E('div', { 'class': 'tm-profile-form' });
 		var profileEditingId = '';
+		/* Keep each profile's fold state across automatic refreshes. */
+		var profileExpanded = Object.create(null);
 		var profileName = E('input', { 'type': 'text', 'placeholder': '设备名称，例如：客厅电视', 'class': 'tm-profile-input' });
 		var profileType = E('select', { 'class': 'tm-profile-input' }, [
 			[ 'other', '未分类' ], [ 'phone', '手机' ], [ 'computer', '电脑' ], [ 'tablet', '平板' ],
@@ -1172,10 +1206,79 @@ return view.extend({
 			profileRoom.value = ''; profileMacs.value = ''; profileIPv4.value = ''; profileNotes.value = '';
 			profileCancel.style.display = 'none'; profileSave.textContent = '保存设备';
 		}
+		function renderCandidates() {
+			while (candidateList.firstChild) candidateList.removeChild(candidateList.firstChild);
+			var pairs = [];
+			var byProfile = profiles.map(function(profile) {
+				var macs = profile.macs || [];
+				var member = devices.find(function(device) {
+					return macs.indexOf(String(device.mac || '').toLowerCase()) !== -1 &&
+						String(device.hostname || '').trim() !== '';
+				});
+				return { profile: profile, hostname: member ? String(member.hostname).trim().toLowerCase() : '' };
+			});
+			for (var i = 0; i < byProfile.length; i++) {
+				for (var j = i + 1; j < byProfile.length; j++) {
+					if (byProfile[i].hostname && byProfile[i].hostname === byProfile[j].hostname) {
+						var left = byProfile[i].profile;
+						var right = byProfile[j].profile;
+						/* Prefer retaining a manually curated profile over an auto-created one. */
+						if (left.auto_created && !right.auto_created) {
+							var swap = left; left = right; right = swap;
+						}
+					var key = [ left.id, right.id ].sort().join('|');
+					if (!pairs.some(function(pair) { return pair.key === key; }))
+							pairs.push({ key: key, target: left, source: right, hostname: byProfile[i].hostname });
+					}
+				}
+			}
+			if (!pairs.length) {
+				candidateList.appendChild(E('div', { 'class': 'tm-profile-empty' },
+					'暂时没有明显的同设备候选。新 MAC 出现后，系统会根据相同主机名提供人工确认建议。'));
+				return;
+			}
+			pairs.slice(0, 8).forEach(function(pair) {
+				var sourceMacs = pair.source.macs || [];
+				var row = E('div', { 'class': 'tm-profile-item' }, [
+					E('div', { 'class': 'tm-profile-item-main' }, [
+						E('strong', {}, (pair.target.name || '设备') + '  +  ' + (pair.source.name || '新设备')),
+						E('span', { 'class': 'tm-profile-type' }, '疑似同一设备 · 主机名相同'),
+						E('small', {}, '待关联 MAC：' + sourceMacs.join('、')),
+						E('small', {}, '合并后保留 ID：' + pair.target.id + '，原 ID ' + pair.source.id + ' 将不再使用')
+					]),
+					E('div', { 'class': 'tm-profile-actions' }, [])
+				]);
+				var merge = E('button', { 'type': 'button', 'class': 'btn cbi-button-action' }, '确认是同一设备');
+				merge.addEventListener('click', function() {
+					if (!confirm('确认将 ' + sourceMacs.join('、') + ' 关联到“' + pair.target.name + '”？这会合并设备资料，不会删除原始 MAC 上下线历史。')) return;
+					merge.disabled = true;
+					callMergeProfiles(pair.source.id, pair.target.id).then(function(result) {
+						result = obj(result);
+						if (!result.ok) throw new Error(result.error || '合并失败');
+						profiles = result.profiles || [];
+						return Promise.all([ callDevices(), callProfiles() ]);
+					}).then(function(result) {
+						devices = obj(result[0]).devices || [];
+						profiles = obj(result[1]).profiles || profiles;
+						renderProfiles();
+						drawDevices();
+						ui.addNotification(null, E('p', {}, '设备 MAC 已合并到 ' + pair.target.id));
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', {}, '合并设备失败：' + err));
+						merge.disabled = false;
+					});
+				});
+				row.lastChild.appendChild(merge);
+				candidateList.appendChild(row);
+			});
+		}
+
 		function renderProfiles() {
 			while (profileList.firstChild) profileList.removeChild(profileList.firstChild);
 			if (!profiles.length) {
 				profileList.appendChild(E('div', { 'class': 'tm-profile-empty' }, '还没有登记设备。可以先添加设备资料，再关联一个或多个 MAC。'));
+				profileListToggle.textContent = '展开设备资料（0）';
+				profileListWrap.style.display = profileListExpanded ? '' : 'none';
 				return;
 			}
 			profiles.forEach(function(profile) {
@@ -1185,19 +1288,74 @@ return view.extend({
 				var online = members.filter(function(d) { return d.online; }).length;
 				var down = members.reduce(function(sum, d) { return sum + number(d.download_bytes); }, 0);
 				var up = members.reduce(function(sum, d) { return sum + number(d.upload_bytes); }, 0);
-				var card = E('div', { 'class': 'tm-profile-item' }, [
-					E('div', { 'class': 'tm-profile-item-main' }, [
-						E('strong', {}, profile.name || '未命名设备'),
-						E('span', { 'class': 'tm-profile-type' }, (typeNames[profile.type] || '未分类') + (profile.room ? ' · ' + profile.room : '')),
-						E('small', {}, linked.length ? ('关联 MAC：' + linked.join('、')) : '手动登记 · 未关联 MAC'),
-						E('small', {}, (members.length ? ('在线 ' + online + '/' + members.length + ' · ') : '状态未知 · ') + '下载 ' + formatBytes(down) + ' / 上传 ' + formatBytes(up) + (profile.ipv4 ? ' · IPv4 ' + profile.ipv4 : '')),
-						profile.notes ? E('small', {}, '备注：' + profile.notes) : E('span', {})
-					]),
-					E('div', { 'class': 'tm-profile-actions' }, [])
+				var expanded = !!profileExpanded[profile.id];
+				var profileAvatar = deviceAvatar({ hostname: (members[0] && members[0].hostname) || '', display_name: profile.name || '', mac: linked[0] || '' }, 'tm-profile-avatar');
+				var details = E('div', { 'class': 'tm-profile-details', 'style': expanded ? '' : 'display:none' }, [
+					E('small', { 'class': 'tm-profile-id', 'style': 'font-family:monospace' }, '设备 ID：' + (profile.id || '—')),
+					E('small', {}, linked.length ? ('关联 MAC：' + linked.join('、')) : '手动登记 · 未关联 MAC'),
+					E('small', {}, (members.length ? ('在线 ' + online + '/' + members.length + ' · ') : '状态未知 · ') + '下载 ' + formatBytes(down) + ' / 上传 ' + formatBytes(up) + (profile.ipv4 ? ' · IPv4 ' + profile.ipv4 : '')),
+					E('small', {}, (profile.limits && profile.limits.enabled && (number(profile.limits.download) > 0 || number(profile.limits.upload) > 0)) ? ('限速：下载 ' + (number(profile.limits.download) || '不限速') + ' Mbps · 上传 ' + (number(profile.limits.upload) || '不限速') + ' Mbps') : '限速：未启用'),
+					profile.notes ? E('small', {}, '备注：' + profile.notes) : E('span', {})
 				]);
+				var toggle = E('button', { 'type': 'button', 'class': 'btn tm-profile-toggle', 'aria-expanded': expanded ? 'true' : 'false' }, expanded ? '收起详情 ▴' : '展开详情 ▾');
+				var card = E('div', { 'class': 'tm-profile-item' }, [
+					E('div', { 'class': 'tm-profile-summary' }, [
+						E('div', { 'class': 'tm-profile-summary-main' }, [
+							profileAvatar,
+							E('div', { 'class': 'tm-profile-summary-text' }, [
+							E('strong', { 'class': 'tm-profile-summary-name', 'title': profile.name || '未命名设备' }, profile.name || '未命名设备'),
+							E('span', { 'class': 'tm-profile-summary-meta' }, (typeNames[profile.type] || '未分类') + (profile.room ? ' · ' + profile.room : ''))
+						])
+						]),
+						toggle
+					]),
+					details,
+					E('div', { 'class': 'tm-profile-actions', 'style': expanded ? '' : 'display:none' }, [])
+				]);
+				toggle.addEventListener('click', function() {
+					profileExpanded[profile.id] = !profileExpanded[profile.id];
+					var open = !!profileExpanded[profile.id];
+					details.style.display = open ? '' : 'none';
+					card.lastChild.style.display = open ? '' : 'none';
+					toggle.textContent = open ? '收起详情 ▴' : '展开详情 ▾';
+					toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+				});
 				var actions = card.lastChild;
+                                var limitBox = E('span', { 'class': 'tm-limit-editor' });
+                                var limitEnabled = E('input', { type: 'checkbox' });
+                                var limitDown = E('input', { type: 'number', min: '0', max: '10000', step: '1', placeholder: '下载 Mbps' });
+                                var limitUp = E('input', { type: 'number', min: '0', max: '10000', step: '1', placeholder: '上传 Mbps' });
+                                var savedLimit = profile.limits || {};
+                                limitEnabled.checked = savedLimit.enabled === true;
+                                limitDown.value = number(savedLimit.download) || '';
+                                limitUp.value = number(savedLimit.upload) || '';
+                                limitBox.appendChild(E('label', {}, [ limitEnabled, '启用限速' ]));
+                                limitBox.appendChild(limitDown); limitBox.appendChild(limitUp);
+                                limitBox.appendChild(E('small', {}, '0 = 不限速'));
+                                var saveLimit = E('button', { type: 'button', 'class': 'btn cbi-button-action' }, '应用限速');
+                                saveLimit.addEventListener('click', function() {
+                                        var d = Number(limitDown.value || 0), u = Number(limitUp.value || 0);
+                                        if (!Number.isFinite(d) || !Number.isFinite(u) || d < 0 || u < 0 || d > 10000 || u > 10000) {
+                                                ui.addNotification(null, E('p', {}, '限速值需为 0–10000 Mbps')); return;
+                                        }
+                                        saveLimit.disabled = true;
+                                        callSetLimits(profile.id, Math.round(d), Math.round(u), limitEnabled.checked).then(function(result) {
+                                                result = obj(result); if (!result.ok) throw new Error(result.error || '保存限速失败');
+                                                profiles = result.profiles || profiles;
+                                                renderProfiles();
+                                                var rt = result.runtime || {};
+                                                limitRuntime = rt; limitRuntimeText.textContent = '限速状态：' + (rt.message || '状态未知');
+                                                ui.addNotification(null, E('p', {}, rt.message || '限速配置已保存'));
+                                        }).catch(function(err) { ui.addNotification(null, E('p', {}, '限速设置失败：' + err)); })
+                                        .finally(function() { saveLimit.disabled = false; });
+                                });
+                                limitBox.appendChild(saveLimit);
+                                card.insertBefore(limitBox, actions);
 				var edit = E('button', { 'type': 'button', 'class': 'btn' }, '编辑');
 				edit.addEventListener('click', function() {
+					profileBodyExpanded = true; profileBody.style.display = ''; profileBodyToggle.textContent = '收起设备资料管理'; profileBodyToggle.setAttribute('aria-expanded', 'true');
+					profileListExpanded = true; profileListWrap.style.display = ''; profileListToggle.textContent = '收起设备资料（' + profiles.length + '）'; profileListToggle.setAttribute('aria-expanded', 'true');
+					profileExpanded[profile.id] = true;
 					profileEditingId = profile.id; profileName.value = profile.name || ''; profileType.value = profile.type || 'other';
 					profileRoom.value = profile.room || ''; profileMacs.value = linked.join(', '); profileIPv4.value = profile.ipv4 || ''; profileNotes.value = profile.notes || '';
 					profileCancel.style.display = ''; profileSave.textContent = '更新设备'; profileName.focus();
@@ -1214,6 +1372,10 @@ return view.extend({
 				});
 				actions.appendChild(edit); actions.appendChild(remove); profileList.appendChild(card);
 			});
+			profileListToggle.textContent = (profileListExpanded ? '收起设备资料' : '展开设备资料') + '（' + profiles.length + '）';
+			profileListWrap.style.display = profileListExpanded ? '' : 'none';
+			profileListToggle.setAttribute('aria-expanded', profileListExpanded ? 'true' : 'false');
+			renderCandidates();
 		}
 		profileSave.addEventListener('click', function() {
 			if (!profileName.value.trim()) { ui.addNotification(null, E('p', {}, '请填写设备名称')); return; }
@@ -1230,12 +1392,38 @@ return view.extend({
 		profileCancel.addEventListener('click', resetProfileForm);
 		profileCancel.style.display = 'none';
 		profilePanel.appendChild(E('div', { 'class': 'tm-profile-heading' }, [
-			E('div', {}, [ E('h3', {}, '设备资料管理'), E('p', {}, '为设备设置固定名称和分类；一个设备可以关联多个随机 MAC。手动登记设备不会被自动标记为在线。') ])
+			E('div', {}, [ E('h3', {}, '设备资料管理'), E('p', {}, '设备资料主要供系统识别和关联；限速入口可直接从右侧按钮进入。'), limitRuntimeText ]),
+			profileBodyToggle
 		]));
+		profileBodyToggle.addEventListener('click', function() {
+			profileBodyExpanded = !profileBodyExpanded;
+			profileBody.style.display = profileBodyExpanded ? '' : 'none';
+			if (profileBodyExpanded) {
+				profileListExpanded = true;
+				profileListWrap.style.display = '';
+				profileListToggle.textContent = '收起设备资料（' + profiles.length + '）';
+				profileListToggle.setAttribute('aria-expanded', 'true');
+			}
+			profileBodyToggle.textContent = profileBodyExpanded ? '收起设备限速设置 ▴' : '设备限速设置 ▾';
+			profileBodyToggle.setAttribute('aria-expanded', profileBodyExpanded ? 'true' : 'false');
+		});
+		profileListToggle.addEventListener('click', function() {
+			profileListExpanded = !profileListExpanded;
+			profileListWrap.style.display = profileListExpanded ? '' : 'none';
+			profileListToggle.textContent = (profileListExpanded ? '收起设备资料' : '展开设备资料') + '（' + profiles.length + '）';
+			profileListToggle.setAttribute('aria-expanded', profileListExpanded ? 'true' : 'false');
+		});
 		profileForm.appendChild(profileName); profileForm.appendChild(profileType); profileForm.appendChild(profileRoom);
 		profileForm.appendChild(profileMacs); profileForm.appendChild(profileIPv4); profileForm.appendChild(profileNotes);
 		profileForm.appendChild(profileSave); profileForm.appendChild(profileCancel);
-		profilePanel.appendChild(profileForm); profilePanel.appendChild(profileList); root.appendChild(profilePanel);
+		profileBody.appendChild(profileForm);
+		profileBody.appendChild(profileListWrap);
+		profileBody.appendChild(E('div', { 'class': 'tm-profile-heading', 'style': 'margin-top:18px' }, [
+			E('div', {}, [ E('h3', {}, '疑似同一设备'), E('p', {}, '仅按相同主机名提出候选，不会自动合并；请确认后再关联 MAC。') ])
+		]));
+		profileBody.appendChild(candidateList);
+		profilePanel.appendChild(profileBody);
+		root.appendChild(profilePanel);
 		renderProfiles();
 
 		var statTotal = E('div', {
@@ -1521,6 +1709,11 @@ return view.extend({
 						'title': name
 					}, name),
 
+					(device.device_id ? E('div', {
+						'class': 'tm-device-id',
+						'style': 'font-size:10px;color:var(--color-text-secondary);font-family:monospace'
+					}, device.device_id) : E('span', {})),
+
 					E('div', {
 						'class': 'tm-mac',
 						'title': device.mac || ''
@@ -1562,6 +1755,7 @@ return view.extend({
 				var haystack = [
 					device.display_name,
 					device.device_type,
+					device.device_id,
 					device.hostname,
 					ipText(device),
 					device.mac
@@ -1811,8 +2005,10 @@ return view.extend({
 			if (currentMode === 'off')
 				return Promise.resolve();
 
-			return Promise.all([ callDevices(), callSummary() ]).then(function(next) {
+			return Promise.all([ callDevices(), callSummary(), callProfiles() ]).then(function(next) {
 				devices = obj(next[0]).devices || [];
+				profiles = obj(next[2]).profiles || profiles;
+				renderProfiles();
 				summary = obj(next[1]);
 				updateStats();
 				drawDevices();

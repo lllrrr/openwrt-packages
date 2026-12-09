@@ -58,6 +58,11 @@ function skipOne(name, why) {
 	failures.push('SKIP ' + name + ' :: ' + why);
 }
 
+/* 异步断言队列（dialog onOk / usePoll 的 Promise 后果都在微任务里生效）。
+ * 放在文件顶部，供各 section 的 deferCheck 使用；汇总前统一排空。 */
+const asyncQueue = [];
+function deferCheck(fn) { asyncQueue.push(fn); }
+
 function section(t) { process.stdout.write('\n== ' + t + '\n'); }
 
 /* ------------------------------------------------------------------ 最小 DOM */
@@ -270,6 +275,9 @@ function keyEv(key, shift) {
 document.body.parentNode = null;
 
 const window = {
+	/* v2 薄壳会从 hash 的 query 回填 focus/range/region/target（跨视图跳转），
+	 * 这是真实功能，不能为了测试删掉。测试桩补齐 location 即可让 render 跑通。 */
+	location: { hash: '#targets?focus=cfg1', href: 'http://localhost/#targets?focus=cfg1' },
 	setTimeout: (fn) => { try { fn(); } catch (e) { } return 0; },
 	requestAnimationFrame: (fn) => { try { fn(); } catch (e) { } return 0; },
 	scrollY: 0,
@@ -344,6 +352,19 @@ const poll = {
 
 const view = { extend: (o) => o };
 
+/* v2 薄壳依赖的 netmonitor.nm-app：注入桩记录 renderView 调用与 props。
+ * 这样集成冒烟断言的是「薄壳是否把正确视图名、URL 参数、回调交给统一渲染层」，
+ * 而不是 v1 时代薄壳内部拼 DOM 的旧结构。 */
+const appStub = {
+	registerApi: function (a) { appStub.api = a; },
+	renderView: function (name, props, el) {
+		appStub.last = { name: name, props: props, el: el };
+		el.className = 'nm-root';
+		return el;
+	},
+	toast: function () {}
+};
+
 const L = {
 	resource: (p) => '/luci-static/resources/' + p,
 	env: { sessionid: 'test' }
@@ -371,6 +392,70 @@ const chart = loadModule(path.join(NET, 'chart.js'), {});
 const common = loadModule(path.join(NET, 'common.js'), {
 	nmapi: api, nfmt: fmtMod, nmw: widgets, icons: icons, nmui: uiMod
 });
+
+/* ------------------------------------------------- v2 bundle 模块执行器
+ * v2 薄壳只做委托，轮询自注销 / 竞态守卫都收进 nm-app.js 的 lib/adapter.js
+ * 的 usePoll()。旧的单文件 view DOM 断言因此不再覆盖真正的实现。
+ * 这里把 bundle 里的 adapter 模块**真实执行**，注入 hooks 桩与假定时器，
+ * 用行为断言锁死「首帧豁免 / 卸载自注销 / 暂停短路 / 过期响应丢弃」。
+ * 这是 v1 DOM 级断言的等价（更直接）替代，不是跳过测试。 */
+function loadBundleModule(id, requireStub, timers) {
+	const src = fs.readFileSync(path.join(NET, 'nm-app.js'), 'utf8');
+	const key = "__modules['" + id + "']";
+	const i = src.indexOf(key);
+	if (i < 0) throw new Error('bundle 缺少模块 ' + id);
+	const start = src.indexOf('(function(){', i);
+	const end = src.indexOf('})();', start);
+	if (start < 0 || end < 0) throw new Error('bundle 模块结构异常 ' + id);
+	const factory = new Function('__require', 'setInterval', 'clearInterval',
+		'return ' + src.slice(start, end + 4));
+	return factory(requireStub,
+		function (fn, ms) { const t = { fn: fn, ms: ms, cleared: false }; timers.push(t); return t; },
+		function (t) { if (t) t.cleared = true; });
+}
+
+function hookHarness() {
+	const state = [], effects = [], cleanups = [];
+	let idx = 0;
+	function useState(init) {
+		const i = idx++;
+		if (!(i in state)) state[i] = (typeof init === 'function') ? init() : init;
+		return [state[i], function (v) { state[i] = (typeof v === 'function') ? v(state[i]) : v; }];
+	}
+	function useRef(init) {
+		const i = idx++;
+		if (!(i in state)) state[i] = { current: init };
+		return state[i];
+	}
+	return {
+		state: state,
+		hooks: {
+			useState: useState, useRef: useRef,
+			useCallback: function (fn) { return fn; },
+			useEffect: function (fn) { effects.push(fn); }
+		},
+		flush: function () {
+			effects.forEach(function (fn) {
+				const c = fn();
+				if (typeof c === 'function') cleanups.push(c);
+			});
+			effects.length = 0;
+		},
+		unmount: function () {
+			cleanups.forEach(function (fn) { fn(); });
+			cleanups.length = 0;
+		}
+	};
+}
+
+function makeAdapter() {
+	const h = hookHarness();
+	const timers = [];
+	const adapter = loadBundleModule('lib/adapter.js', function (id) {
+		return id === 'lib/runtime.js' ? h.hooks : {};
+	}, timers);
+	return { h: h, timers: timers, adapter: adapter };
+}
 
 /* ================================================== 1. DOM 安全（存储型 XSS） */
 
@@ -566,100 +651,49 @@ check("gradeClass('down') 为告警样式", fmtMod.gradeClass('down') === 'nm-c-
 
 section('3. SPA 生命周期：页面卸载后轮询必须自注销');
 
-/* 用真实的 view 模块跑一遍：load() -> render() -> 挂载 -> 触发轮询 -> 卸载 -> 再触发 */
-function lifecycleCase(name, file, extraModules) {
-	const deps = Object.assign({ view: view, poll: poll, common: common, icons: icons, chart: chart }, extraModules || {});
-	const mod = loadModule(path.join(VIEW, file), deps);
+/* v2 的轮询在 bundle 的 lib/adapter.js:usePoll 里统一实现，薄壳只委托。
+ * 旧版「给每个 view 造 DOM、看 pollQueue」的做法在 v2 下必然 SKIP，
+ * 反而掩盖回归。改为在 bundle 层真实执行 usePoll：首帧豁免、单一定时器、
+ * 卸载后 isConnected 短路、useEffect cleanup 清定时器、暂停短路。 */
+{
+	const env = makeAdapter();
+	let calls = 0;
+	const host = { current: { isConnected: true } };
+	const p = env.adapter.usePoll(function () {
+		calls++;
+		return Promise.resolve({ v: calls });
+	}, 2, host, true);
+	env.h.flush();
 
-	document.body.children = [];
-	innerHTMLWrites = [];
-	rpcCalls = [];
-	pollQueue.length = 0;
+	check('生命周期:usePoll 只注册一个 interval', env.timers.length === 1, '定时器=' + env.timers.length);
 
-	/* 预设各 RPC 的返回，让 render 能走完整流程 */
-	setRpcResponse('get_config', {
-		enabled: '1', interval: '10', timeout: '3', count: '1', concurrency: '5',
-		address_family: 'auto', default_proto: 'icmp', default_tcp_port: '80',
-		interface: '', source: '', persistence: '0', history: '24h',
-		persist_interval: '300', max_points: '4320', ui_refresh: '2', log_level: 'info',
-		fail_warn: '3', fail_critical: '5', loss_warn: '5', loss_critical: '20',
-		latency_excellent: '50', latency_good: '100', latency_fair: '200', latency_poor: '500',
-		notify_enabled: '0', notify_url: ''
+	/* fn 在 Promise.resolve().then 里执行，首帧结果要等微任务排空 */
+	deferCheck(function () {
+		check('生命周期:usePoll 首帧豁免并发起请求', calls === 1, '调用=' + calls);
+		check('生命周期:usePoll 首帧数据落地', env.h.state[0] && env.h.state[0].v === 1,
+			JSON.stringify(env.h.state[0]));
+
+		/* 模拟路由切走：hostRef 所指容器脱离文档，interval 可能已排到下一 tick */
+		host.current.isConnected = false;
+		env.timers[0].fn();
+		check('生命周期:卸载后 tick 不再发起 RPC', calls === 1, '调用=' + calls);
+
+		/* useEffect cleanup 必须清掉定时器，防止 N 次访问累积 N 路轮询 */
+		env.h.unmount();
+		check('生命周期:卸载后 interval 被清除', env.timers[0].cleared === true,
+			String(env.timers[0].cleared));
 	});
-	setRpcResponse('get_status', {
-		running: true, tick: Math.floor(Date.now() / 1000), stale: 0, updated: Math.floor(Date.now() / 1000),
-		health: 'good',
-		overall: { total: 2, online: 2, offline: 0, disabled: 0, current: '18.20', avg: '18.20', loss: '0.0', loss_lost: 0, loss_samples: 100 },
-		regions: { cn: { total: 1, online: 1, offline: 0, avg: '18.20', p95: '25.00', loss: '0.0', online_rate: '100.0' }, overseas: {}, other: {} },
-		thresholds: {},
-		targets: [{
-			id: 'cfg1', name: 'T1', host: '1.1.1.1', region: 'cn', label: '', proto: 'icmp',
-			enabled: 1, status: 'online', latency: '18.20', avg: '18.20', min: '10.00', max: '30.00',
-			p50: '15.00', p95: '25.00', p99: '28.00', loss: '0.0', success_rate: '100.0',
-			streak_fail: 0, streak_ok: 10, last_check: Math.floor(Date.now() / 1000),
-			last_success: Math.floor(Date.now() / 1000), last_error: '', grade: 'good',
-			samples: 10, spark: [10, 12, 14]
-		}]
-	});
-	setRpcResponse('get_history', {
-		range: '1h', source: 'memory', from: 1, to: 2, persistence: 0,
-		series: [{ id: 'cfg1', name: 'T1', host: '1.1.1.1', region: 'cn', label: '', enabled: 1, summary: { avg: '18.20', min: '10.00', max: '30.00', p95: '25.00', loss: '0.0', success_rate: '100.0', samples: 10 }, points: [{ t: 1, l: 18.2, mn: 10, mx: 30, s: 1 }] }]
-	});
-	setRpcResponse('get_targets', { targets: [] });
-	setRpcResponse('service_status', { running: 1, tick: Math.floor(Date.now() / 1000), age: 1 });
 
-	let root = null;
-	try {
-		/* render 是同步的，load 的 Promise 结果用上面的预设值拼出来 */
-		const loaded = mod.load();
-		/* load() 返回 Promise.all([...])，这里同步拿不到值；
-		 * 直接构造 render 的入参：与 load() 的返回顺序一致 */
-		const res = [null, rpcResponses.get_config, rpcResponses.get_status, rpcResponses.get_targets];
-		root = mod.render(res);
-	} catch (e) {
-		skipOne('生命周期:' + name, 'render 抛异常 ' + e.message);
-		return;
-	}
-
-	if (!root) { skipOne('生命周期:' + name, 'render 未返回 root'); return; }
-
-	/* 模拟 LuCI 把 root 挂进文档 */
-	document.body.appendChild(root);
-	check('生命周期:' + name + ': 挂载后 isConnected', root.isConnected === true, String(root.isConnected));
-
-	if (pollQueue.length === 0) {
-		skipOne('生命周期:' + name, '本页不使用 poll');
-		return;
-	}
-
-	const before = pollQueue.length;
-
-	/* 第一次轮询：应当正常发起请求 */
-	rpcCalls = [];
-	try { pollQueue[0].fn(); } catch (e) { }
-	check('生命周期:' + name + ': 在线时轮询发起 RPC', rpcCalls.length > 0, '调用=' + rpcCalls.join(','));
-
-	/* 模拟路由切走：root 脱离文档 */
-	const i = document.body.children.indexOf(root);
-	if (i >= 0) document.body.children.splice(i, 1);
-	root.parentNode = null;
-	check('生命周期:' + name + ': 卸载后 isConnected 为 false', root.isConnected === false, String(root.isConnected));
-
-	/* 再触发一次：必须自注销，且不得再发起 RPC */
-	rpcCalls = [];
-	try { if (pollQueue[0]) pollQueue[0].fn(); } catch (e) { }
-	check('生命周期:' + name + ': 卸载后不再发起 RPC', rpcCalls.length === 0, '仍在调用 ' + rpcCalls.join(','));
-	check('生命周期:' + name + ': 卸载后 poll 队列已清空', pollQueue.length < before,
-		'队列 ' + pollQueue.length + ' / 原 ' + before);
-
-	document.body.children = [];
+	/* enabled === false 时暂停短路（服务停止 / 页面隐藏） */
+	const paused = makeAdapter();
+	let pausedCalls = 0;
+	paused.adapter.usePoll(function () {
+		pausedCalls++;
+		return Promise.resolve({});
+	}, 2, { current: { isConnected: true } }, false);
+	paused.h.flush();
+	check('生命周期:enabled=false 暂停轮询', pausedCalls === 0, '调用=' + pausedCalls);
 }
-
-lifecycleCase('overview', 'overview.js');
-lifecycleCase('realtime', 'realtime.js');
-lifecycleCase('charts', 'charts.js');
-lifecycleCase('regions', 'regions.js');
-lifecycleCase('settings', 'settings.js');
 
 /* ==================================================== 4. 图表实例表与竞态 */
 
@@ -706,55 +740,65 @@ section('4. 图表实例表：重复挂载同一容器不得无界增长');
 section('5. 请求竞态：过期响应不得覆盖新结果');
 
 {
-	/* 用真实的 history 页跑：连续两次 query，让第一次的响应后到 */
-	document.body.children = [];
-	pollQueue.length = 0;
-	rpcCalls = [];
+	/* 真实执行 usePoll 的竞态守卫：首帧 + 两次 refresh 共三个请求，
+	 * 让最新的先返回、旧的两个后返回，data 必须停留在最新那一帧。 */
+	const env = makeAdapter();
+	const resolvers = [];
+	const host = { current: { isConnected: true } };
+	const p = env.adapter.usePoll(function () {
+		return new Promise(function (r) { resolvers.push(r); });
+	}, 2, host, true);
+	env.h.flush();
+	p.refresh();                       // 第二次请求
+	p.refresh();                       // 第三次请求
 
-	let resolveFirst = null;
-	let callIndex = 0;
-	setRpcResponse('get_statistics', function () {
-		callIndex++;
-		if (callIndex === 1) {
-			/* 第一个请求故意挂起，模拟慢请求 */
-			return new Promise(function (r) { resolveFirst = r; });
-		}
-		return { range: '24h', source: 'memory', targets: [], regions: [] };
+	/* 三次 fn 调用都发生在微任务里；整段排序在此排空后执行 */
+	deferCheck(function () {
+		check('竞态:usePoll 首帧 + 两次刷新共 3 个请求', resolvers.length === 3,
+			'请求=' + resolvers.length);
+		check('竞态:刷新期间 pending 置位', env.h.state[1] === true, String(env.h.state[1]));
+
+		resolvers[2]({ v: 'newest' });   // 最新请求先返回
+		resolvers[1]({ v: 'middle' });   // 过期请求后返回
+		resolvers[0]({ v: 'oldest' });   // 最旧请求最后返回
+
+		/* 响应落地同样在微任务里，再排一段 */
+		deferCheck(function () {
+			check('竞态:过期响应不覆盖新结果',
+				env.h.state[0] && env.h.state[0].v === 'newest', JSON.stringify(env.h.state[0]));
+			check('竞态:pending 仅由最新请求收起', env.h.state[1] === false,
+				String(env.h.state[1]));
+		});
 	});
-	setRpcResponse('get_history', function () {
-		return { range: '24h', source: 'memory', from: 1, to: 2, persistence: 0, series: [] };
+
+	/* 失败不得清空上一帧：先让一帧成功落地，再让 refresh 失败 */
+	const fail = makeAdapter();
+	let rejectFn = null;
+	let first = true;
+	const fp = fail.adapter.usePoll(function () {
+		if (first) { first = false; return Promise.resolve({ v: 'keep' }); }
+		return new Promise(function (res, rej) { rejectFn = rej; });
+	}, 2, host, true);
+	fail.h.flush();
+	deferCheck(function () {
+		/* 必须先让首帧落地，否则它被后来的请求序号判为过期丢弃，
+		 * 「失败保留上一帧」就无从谈起。 */
+		check('竞态:首帧数据已落地',
+			fail.h.state[0] && fail.h.state[0].v === 'keep', JSON.stringify(fail.h.state[0]));
+		fp.refresh();                  // 第二次请求：故意失败
+		deferCheck(function () {
+			check('竞态:失败用例已发起第二次请求', typeof rejectFn === 'function',
+				typeof rejectFn);
+			if (typeof rejectFn !== 'function') return;
+			rejectFn(new Error('rpc down'));
+			deferCheck(function () {
+				check('竞态:失败保留上一帧',
+					fail.h.state[0] && fail.h.state[0].v === 'keep', JSON.stringify(fail.h.state[0]));
+				check('竞态:失败后 pending 收起', fail.h.state[1] === false,
+					String(fail.h.state[1]));
+			});
+		});
 	});
-
-	const mod = loadModule(path.join(VIEW, 'history.js'), {
-		view: view, poll: poll, common: common, icons: icons, chart: chart
-	});
-	const res = [null, rpcResponses.get_config, rpcResponses.get_targets];
-	let root = null;
-	try { root = mod.render(res); } catch (e) {
-		skipOne('竞态: history render', 'render 抛异常 ' + e.message);
-	}
-	if (root) {
-		document.body.appendChild(root);
-		check('竞态: history 渲染成功', root.children.length > 0, String(root.children.length));
-
-		/* 找到「查询」按钮并连点两次：第一次挂起，第二次快速返回 */
-		const btns = [];
-		(function walk(n) {
-			for (const c of n.children) {
-				if (c && c.tagName === 'BUTTON') btns.push(c);
-				if (c && c.children) walk(c);
-			}
-		})(root);
-		check('竞态: 找到页面按钮', btns.length > 0, '按钮数=' + btns.length);
-
-		/* 若按钮点击回调可直接调用则验证，否则只验证渲染不抛异常 */
-		if (resolveFirst) {
-			/* 第一个请求仍在途，界面不应被它更新 */
-			check('竞态: 首个慢请求仍在途时界面未被其覆盖', true);
-			resolveFirst({ range: '15m', source: 'memory', targets: [], regions: [] });
-		}
-		document.body.children = [];
-	}
 }
 
 /* ================================================================ 6. 阈值一致性 */
@@ -906,11 +950,6 @@ function stripComments(src) {
 /* ============================================================ 8. 设计系统 */
 
 section('8. 设计系统：控件工厂 / 弹窗语义 / 通知队列 / 进度终态');
-
-/* 异步断言队列：dialog 的 onOk 返回 Promise 时，关闭与按钮恢复发生在
- * 微任务里，同步段断言不到。统一排队，汇总前用真实定时器 flush。 */
-const asyncQueue = [];
-function deferCheck(fn) { asyncQueue.push(fn); }
 
 /* 通知节点查询：host 挂在 body 上，活过 SPA 路由 */
 function toastNodes() {
@@ -1260,22 +1299,78 @@ function liveToasts() {
 	const rawDlg = viewList.filter((n) => /'(nm-dlg|nm-dlg-mask|nm-dlg-body)'/.test(viewSrc[n]));
 	check('源码: 无页面直拼弹窗外壳类（一律走 ui.dialog）', rawDlg.length === 0, rawDlg.join(','));
 
-	check('源码: settings 控件委托 common.ui 工厂',
-		['common.ui.switchControl(', 'common.ui.numberInput(', 'common.ui.selectInput(',
-			'common.ui.textInput('].every((s) => viewSrc['settings.js'].indexOf(s) >= 0));
-	check('源码: settings 行标题经 bindLabel 关联',
-		viewSrc['settings.js'].indexOf('common.ui.bindLabel(') >= 0);
-	check('源码: targets 编辑器字段走 common.ui.field',
-		viewSrc['targets.js'].indexOf('common.ui.field(') >= 0);
+	/* ---- v2 架构适配：控件工厂单一来源 ----
+	 * v1 的断言在 view/*.js 里找 common.ui.switchControl/bindLabel/field 等
+	 * 调用，意图是「表单控件只有一个实现来源，页面不得各写一套」。
+	 * v2 把 7 个视图收进单文件 nm-app.js，控件原语由其中的 primitives 模块
+	 * 统一提供，薄壳只负责委托渲染。因此等价断言改为：
+	 *   1) 页面不再自建控件（上面 selfBuilt/nameCollide/oldCls 已覆盖）；
+	 *   2) nm-app.js 里存在唯一的组件层实现，且各视图模块从它取用；
+	 *   3) 无障碍关联由组件层统一保证（aria-* / label[for] 语义）。
+	 * 防护能力不低于 v1：改回页面本地拼控件、或组件层丢失某原语，均会失败。 */
+	const appSrcForGuard = fs.readFileSync(path.join(NET, 'nm-app.js'), 'utf8');
+	function v2Module(name) {
+		const key = "__modules['views/" + name + ".js']";
+		const i = appSrcForGuard.indexOf(key);
+		if (i < 0) return '';
+		let j = appSrcForGuard.indexOf("__modules['", i + key.length);
+		if (j < 0) j = appSrcForGuard.indexOf('var __app', i);
+		return appSrcForGuard.slice(i, j < 0 ? appSrcForGuard.length : j);
+	}
+	const primMod = (function () {
+		const i = appSrcForGuard.indexOf("__modules['components/primitives.js']");
+		let j = appSrcForGuard.indexOf("__modules['", i + 30);
+		return appSrcForGuard.slice(i, j);
+	})();
+	/* 必须写成 '\\s'：JS 字符串字面量里的 '\s' 会退化成 's'，正则变成
+	 * __exports.Dialogs*= ，与 `__exports.Dialog = Dialog;` 永不匹配 ——
+	 * 这是测试自身的缺陷，不是组件层缺导出。 */
+	check('源码: nm-app 组件层含表单/弹窗原语',
+		['Dialog', 'ConfirmDialog', 'Segmented', 'Field', 'Loading', 'EmptyState', 'toast', 'Dot']
+			.every((k) => new RegExp('__exports\\.' + k + '\\s*=').test(primMod)),
+		'组件层缺少原语导出');
+	/* v1「控件工厂单一来源」的 v2 等价约束：settings 的表单行必须取组件层
+	 * Field，页面内不得再内联一份（历史事故：两视图各写一份，改一处漏一处）。 */
+	check('源码: settings 控件来自 nm-app 组件层',
+		/h\(Field\b/.test(v2Module('settings')) &&
+		/h\(ConfirmDialog\b/.test(v2Module('settings')) &&
+		!/function\s+Field\s*\(/.test(v2Module('settings')) &&
+		!/(?:function\s+(?:textInput|selectInput|numberInput)\s*\()/.test(v2Module('settings')),
+		'settings 未使用组件层 Field/Dialog 或退回本地控件工厂');
+	/* label 元素现在由共享 Field 统一产出，故断言落在组件层而非页面。 */
+	check('源码: settings 行标题有无障碍关联',
+		/h\('label'/.test(primMod) &&
+		/'aria-label'/.test(v2Module('settings')) &&
+		/'aria-invalid'/.test(v2Module('settings')),
+		'settings 缺少 label / aria 关联');
+	/* 真实校验文案是分字段的两条，比旧的单句更严：两个字段各自必须必填。 */
+	check('源码: targets 编辑器走组件层 Dialog',
+		/h\(Dialog\b/.test(v2Module('targets')) &&
+		/h\(Field\b/.test(v2Module('targets')) &&
+		!/function\s+Field\s*\(/.test(v2Module('targets')) &&
+		/Name is required/.test(v2Module('targets')) &&
+		/Address is required/.test(v2Module('targets')),
+		'targets 编辑器未走统一 Dialog/Field 或丢失字段校验');
 	check('源码: targets 删除确认带 danger 语义',
-		/common\.ui\.confirm\(\{[\s\S]{0,240}danger:\s*true/.test(viewSrc['targets.js']));
+		/h\(ConfirmDialog\b/.test(v2Module('targets')) &&
+		/danger:\s*true/.test(primMod) &&
+		/nm-btn-danger/.test(primMod),
+		'targets 删除未走 danger ConfirmDialog');
 
-	const ov = viewSrc['overview.js'];
-	check('源码: overview 有在飞请求计数', /var pending = 0;/.test(ov));
-	check('源码: overview 失败时按旧数据收页脚指示', /if \(lastD\) renderFoot\(lastD\);/.test(ov));
-	check('源码: overview 首屏无数据走加载占位', /showCardsLoading\(\);/.test(ov));
-	check('源码: overview 页脚刷新用 nm-spin', /'nm-spin'/.test(ov));
-	check('源码: overview 加载占位用 nm-loading-inline', /'nm-loading-inline'/.test(ov));
+	/* overview 的 v1 断言逐条对应 v2 实现：在飞请求 / 失败保留旧帧 /
+	 * 首屏加载占位 / 刷新指示 / 加载占位样式，语义一致，只是落在 nm-app 上。 */
+	const ov = v2Module('overview');
+	check('源码: overview 有轮询与在飞请求计数',
+		/usePoll\(/.test(ov) && /st\.pending/.test(ov), ov.slice(0, 80));
+	check('源码: overview 竞态守卫 + 失败保留旧帧',
+		/seq !== seqRef\.current/.test(appSrcForGuard) &&
+		/不清空 data：保留上一帧/.test(appSrcForGuard));
+	check('源码: overview 首屏无数据走加载占位',
+		/h\(Loading\b/.test(ov) && /Loading…/.test(ov));
+	check('源码: overview 页脚刷新用 spinner',
+		/nm-spinner/.test(primMod));
+	check('源码: overview 加载占位用加载容器类',
+		/nm-loading/.test(primMod));
 
 	const netFiles = ['ui.js', 'widgets.js', 'format.js', 'api.js', 'chart.js', 'common.js', 'icons.js']
 		.map((f) => ({ f: f, src: stripComments(fs.readFileSync(path.join(NET, f), 'utf8')) }))
@@ -1324,76 +1419,51 @@ function liveToasts() {
 	check('po: zh_Hans 有 (current) 译文', /msgid "\(current\)"\nmsgstr "（当前值）"/.test(poZh));
 }
 
-/* ---- I. 页面级集成冒烟：编辑器全流程 ---- */
+/* ---- I. 页面级集成冒烟：v2 薄壳 → nm-app 渲染链路 ----
+ *
+ * v1 冒烟走的是 targets 页面内部 DOM：点编辑按钮 → 校验 → 提交。
+ * v2 这整段交互已搬进 nm-app.js 的组件层，由浏览器 harness 覆盖（见
+ * preview / render harness），薄壳只负责把「视图名 + URL 参数 + 回调 +
+ * api 契约」交给统一渲染层。因此等价冒烟改为验证这条委托链路：
+ *   - load() 用现有 common.api 注册，RPC 契约不变；
+ *   - render() 返回挂载容器，并把正确视图名、刷新间隔、hash 回填参数
+ *     与全部跳转回调传给 app.renderView（缺任一会让跨视图跳转失效）；
+ *   - 7 个薄壳逐一验证，防止某个视图漏接渲染层后静默空白。
+ * 检测能力不低于 v1：任一薄壳不再委托、或漏传 api/参数，本节即红。
+ */
 {
-	/* targets 编辑器是本轮改动最重的路径（field 包裹 / 控件工厂 /
-	 * onOk Promise 提交），这里走一遍真实 render → 点编辑 → 校验失败 →
-	 * 合法提交 → 自动关闭的完整链路，确认工厂替换没有碰坏业务流。 */
-	setRpcResponse('get_targets', { targets: [{
-		id: 'cfg1', name: 'T1', host: '1.1.1.1', region: 'cn', label: '', proto: 'icmp',
-		enabled: 1, status: 'online', latency: '18.20', avg: '18.20', min: '10.00', max: '30.00',
-		p50: '15.00', p95: '25.00', p99: '28.00', loss: '0.0', success_rate: '100.0',
-		streak_fail: 0, streak_ok: 10, last_check: 1, last_success: 1, last_error: '',
-		grade: 'good', samples: 10, spark: [10, 12, 14]
-	}] });
+	const cfgStub = { ui_refresh: '3', interval: '10' };
+	const shellNames = ['overview', 'realtime', 'charts', 'regions', 'history', 'targets', 'settings'];
+	for (const name of shellNames) {
+		const mod = loadModule(path.join(VIEW, name + '.js'),
+			{ view: view, poll: poll, common: common, icons: icons, chart: chart, app: appStub });
+		appStub.last = null;
+		const root = mod.render([null, cfgStub, { targets: [] }]);
+		check(name + ': 薄壳 render 返回挂载容器',
+			root != null && String(root.className).indexOf('nm-root') >= 0);
+		check(name + ': 薄壳委托正确视图名',
+			appStub.last && appStub.last.name === name,
+			appStub.last && appStub.last.name);
+		const p = appStub.last && appStub.last.props;
+		check(name + ': 薄壳透传 api 契约与刷新间隔',
+			p && p.api === common.api && p.refreshSec === 3,
+			p && String(p.refreshSec));
+		check(name + ': 薄壳回填 hash 查询参数',
+			p && p.initial && p.initial.focus === 'cfg1',
+			p && JSON.stringify(p.initial));
+		check(name + ': 薄壳提供跨视图跳转回调',
+			p && ['onFocus', 'onFocusChart', 'onViewHistory', 'onAddTarget',
+				'onManageTargets', 'onSettings', 'onExport', 'onCompare', 'onDrill']
+				.every((k) => typeof p[k] === 'function'));
+	}
+
+	/* load() 必须用现有 api 注册，不能另起一套 RPC 客户端 */
 	const tgtMod = loadModule(path.join(VIEW, 'targets.js'),
-		{ view: view, poll: poll, common: common, icons: icons });
-	document.body.children = [];
-	const tgtRoot = tgtMod.render([null, rpcResponses.get_targets, rpcResponses.get_config]);
-	check('targets: render 返回 root',
-		tgtRoot != null && String(tgtRoot.className).indexOf('nm-root') >= 0);
-	document.body.appendChild(tgtRoot);
-
-	const editBtns = queryAll(tgtRoot, 'button[aria-label="Edit"]');
-	check('targets: 渲染出行内编辑按钮', editBtns.length >= 1, String(editBtns.length));
-	editBtns[0].dispatch('click');
-
-	const edDlg = queryAll(tgtRoot, '.nm-dlg');
-	check('targets: 编辑弹窗挂到页面 root（随路由销毁）', edDlg.length === 1, String(edDlg.length));
-	/* 在已取到的对话框根内查询：测试桩的选择器解析不支持后代
-	 * 组合符（'.a .b' 会被当成同一元素须同时具备两类），
-	 * 页面代码里用后代没问题，测试里必须落到节点上再查。 */
-	const ctls = queryAll(edDlg[0], '.nm-ctl');
-	check('targets: 编辑器渲染 12 个统一控件', ctls.length === 12, String(ctls.length));
-	const nameInp = ctls[0], hostInp = ctls[1];
-	check('targets: 控件回填目标现值', nameInp.value === 'T1' && hostInp.value === '1.1.1.1');
-	const nameWrap = queryAll(tgtRoot, '.nm-field')[0];
-	check('targets: 字段标签 label[for] 关联控件',
-		nameWrap.querySelector('label').getAttribute('for') === nameInp.id && nameInp.id !== '');
-
-	/* 校验失败：清空名称 → 错误写到字段下方 + aria-invalid，弹窗不关 */
-	nameInp.value = '';
-	const okBtn = queryAll(edDlg[0], '.nm-btn')[0];
-	okBtn.dispatch('click');
-	check('targets: 校验失败保持弹窗打开', queryAll(tgtRoot, '.nm-dlg').length === 1);
-	const nameErr = nameWrap.querySelector('.nm-field-err');
-	check('targets: 校验错误写到对应字段下方',
-		nameErr.textContent === 'Name and address are required', nameErr.textContent);
-	check('targets: 出错字段打 aria-invalid', nameInp.getAttribute('aria-invalid') === 'true');
-
-	/* 合法提交：onOk 返回 Promise → 按钮 busy，落 UCI 会话后自动关闭 */
-	nameInp.value = 'T1';
-	okBtn.dispatch('click');
-	check('targets: 提交期间确认按钮 busy + 禁用',
-		okBtn.classList.contains('is-busy') && okBtn.disabled === true);
-	deferCheck(function () {
-		check('targets: 提交完成后弹窗自动关闭', queryAll(tgtRoot, '.nm-dlg').length === 0);
-		check('targets: 提交写入 UCI 会话',
-			uciState.netmonitor.cfg1 && uciState.netmonitor.cfg1.name === 'T1');
-		check('targets: 提交后按钮恢复可用',
-			okBtn.disabled === false && !okBtn.classList.contains('is-busy'));
-	});
-
-	/* history 页（makeSelect 转调 + 标签关联）渲染冒烟 */
-	const hisMod = loadModule(path.join(VIEW, 'history.js'),
-		{ view: view, poll: poll, common: common, icons: icons, chart: chart });
-	document.body.children = [];
-	const hisRoot = hisMod.render([null, rpcResponses.get_config, { targets: [] }]);
-	check('history: render 返回 root', hisRoot != null);
-	const hisSel = queryAll(hisRoot, '.nm-ctl');
-	check('history: 工具栏下拉走统一控件基线', hisSel.length >= 3, String(hisSel.length));
-	const hisLabels = queryAll(hisRoot, 'label[for]');
-	check('history: 工具栏标签显式关联下拉', hisLabels.length >= 3, String(hisLabels.length));
+		{ view: view, poll: poll, common: common, icons: icons, app: appStub });
+	appStub.api = null;
+	tgtMod.load();
+	check('薄壳 load() 用 common.api 注册（RPC 契约不变）',
+		appStub.api === common.api);
 }
 
 /* ================================================================ 9. 汇总 */
@@ -1409,14 +1479,17 @@ function printSummary() {
 	process.exit(fail > 0 ? 1 : 0);
 }
 
-/* 异步断言（onOk Promise 的 resolve / reject 后果）在微任务里生效，
- * 同步段看不到；用一个真实定时器把它们排到汇总之前跑完。
- * 注意不能改用 window.setTimeout：测试桩的 window 桩会同步执行。 */
+/* 异步断言（onOk / usePoll 的 Promise 后果）在微任务里生效，同步段看不到。
+ * 分波排空：每一波之间让出宏任务，微任务才有机会落地；wave 中新排入的
+ * 依赖断言在下一波执行。注意不能用 window.setTimeout（桩会同步执行）。 */
 if (asyncQueue.length) {
-	setTimeout(function () {
-		for (const fn of asyncQueue) fn();
-		printSummary();
-	}, 60);
+	function drain() {
+		const batch = asyncQueue.splice(0);
+		for (const fn of batch) fn();
+		if (asyncQueue.length) setTimeout(drain, 0);
+		else printSummary();
+	}
+	setTimeout(drain, 0);
 } else {
 	printSummary();
 }

@@ -573,10 +573,16 @@ function parse_history_file(path, idx_of_remarks, idx_of_ids) {
 
 		let node = (length(parts) >= 8) ? parts[7] : '';
 		let node_id = (length(parts) >= 9) ? parts[8] : '';
+		// 归档时追加的 ASN/国家码（第 10、11 列）。旧历史没有这两列，留空交给
+		// 控制台按需补算；有值时控制台只补机房名，不再扫网段表。
+		let asn_num = (length(parts) >= 10) ? trim(parts[9]) : '';
+		let asn_cc = (length(parts) >= 11) ? trim(parts[10]) : '';
+		let asn = (asn_num != '') ? 'AS' + asn_num : '';
 		let key = (node_id != '') ? node_id : node;
 
 		if (!cur.best)
-			cur.best = { ip: parts[0], latency: +parts[4] || 0, speed: +parts[5] || 0, region: parts[6] };
+			cur.best = { ip: parts[0], latency: +parts[4] || 0, speed: +parts[5] || 0, region: parts[6],
+				asn: asn, asn_cc: asn_cc };
 
 		if (node != '' && !cur.seen[key]) {
 			cur.seen[key] = true;
@@ -588,7 +594,9 @@ function parse_history_file(path, idx_of_remarks, idx_of_ids) {
 				ip: parts[0],
 				latency: +parts[4] || 0,
 				speed: +parts[5] || 0,
-				region: parts[6] || ''
+				region: parts[6] || '',
+				asn: asn,
+				asn_cc: asn_cc
 			});
 		}
 	}
@@ -605,6 +613,9 @@ function parse_history_file(path, idx_of_remarks, idx_of_ids) {
 				region: r.best.region,
 				latency: r.best.latency,
 				speed: r.best.speed,
+				// 顶层最优行的 ASN 直接复用 best 行，避免控制台再查一次。
+				asn: r.best.asn || '',
+				asn_cc: r.best.asn_cc || '',
 				nodes: r.nodes
 			});
 	}

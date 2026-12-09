@@ -282,7 +282,9 @@
 
 	// ── best / overview cards ───────────────────────────────────────────
 	function bestRows() {
-		return ((state.best && state.best.payload && state.best.payload.rows) || []);
+		const payload = (state.best && state.best.payload) || {};
+		// 每节点最优行（payload.nodes）就够用，不必下载全部候选行。
+		return payload.nodes || payload.rows || [];
 	}
 
 	function consoleNodes() {
@@ -1880,6 +1882,108 @@
 			.replace(/　/g, ' ');
 	}
 
+	// 探测/下载 URL 下拉：预设常用站点，末项「自定义…」输入后回车存为复用项
+	// （localStorage，仅本浏览器）。与 OpenWrt 操作台保持同一套预设。
+	const URL_PRESETS = {
+		probe_url: [
+			['https://www.google.com/generate_204', 'Google'],
+			['https://www.gstatic.com/generate_204', 'Gstatic'],
+			['https://speed.cloudflare.com/__down?bytes=1', 'Cloudflare'],
+			['https://connect.rom.miui.com/generate_204', 'MIUI (CN)'],
+			['https://connectivitycheck.platform.hicloud.com/generate_204', 'HiCloud (CN)'],
+			['http://127.0.0.1:18088/204', 'LOCAL'],
+		],
+		download_url: [
+			['', 'Cloudflare 默认（按下载大小）'],
+			['https://cachefly.cachefly.net/10mb.test', 'Cachefly 10MB'],
+			['https://proof.ovh.net/files/10Mb.dat', 'OVH 10MB'],
+			['https://speed.hetzner.de/10MB.bin', 'Hetzner 10MB'],
+			['http://127.0.0.1:18088/cfdown.bin', 'LOCAL'],
+		],
+	};
+	const URL_CUSTOM = '__custom_url__';
+
+	function urlOptsKey(id) { return 'cfpick_url_opts_' + id; }
+	function urlCustomList(id) {
+		try { const v = JSON.parse(localStorage.getItem(urlOptsKey(id)) || '[]'); return Array.isArray(v) ? v : []; }
+		catch (e) { return []; }
+	}
+	function urlCustomSave(id, list) {
+		try { localStorage.setItem(urlOptsKey(id), JSON.stringify(list)); } catch (e) {}
+	}
+	function urlLabel(url) {
+		if (!url) return 'Cloudflare 默认（按下载大小）';
+		for (const id in URL_PRESETS)
+			for (const pair of URL_PRESETS[id])
+				if (pair[0] === url) return pair[1];
+		try {
+			const u = new URL(url);
+			return u.host + (u.pathname && u.pathname !== '/' ? u.pathname : '');
+		} catch (e) { return url; }
+	}
+	function urlMakeOption(value, label) {
+		const o = document.createElement('option');
+		o.value = value; o.textContent = label || value || '（空）';
+		return o;
+	}
+	function urlSelectBuild(id) {
+		const sel = $('#' + id);
+		if (!sel) return;
+		sel.replaceChildren();
+		(URL_PRESETS[id] || []).forEach(([v, l]) => sel.appendChild(urlMakeOption(v, l)));
+		const presetVals = (URL_PRESETS[id] || []).map((x) => x[0]);
+		urlCustomList(id).forEach((v) => { if (presetVals.indexOf(v) < 0) sel.appendChild(urlMakeOption(v, urlLabel(v))); });
+		const c = document.createElement('option');
+		c.value = URL_CUSTOM; c.textContent = '自定义…';
+		sel.appendChild(c);
+		sel.addEventListener('change', () => urlSelectChanged(id));
+		const custom = $('#' + id + '_custom');
+		if (custom)
+			custom.addEventListener('keydown', (e) => {
+				if (e.key === 'Enter') { e.preventDefault(); urlSelectCommit(id); }
+			});
+	}
+	function urlSelectChanged(id) {
+		const sel = $('#' + id); const custom = $('#' + id + '_custom');
+		if (!sel || !custom) return;
+		const on = sel.value === URL_CUSTOM;
+		custom.classList.toggle('hidden', !on);
+		if (on) { custom.value = ''; custom.focus(); }
+	}
+	function urlSelectCommit(id) {
+		const sel = $('#' + id); const custom = $('#' + id + '_custom');
+		if (!sel || !custom) return;
+		const v = (custom.value || '').trim();
+		if (!v || v === URL_CUSTOM) return;
+		const list = urlCustomList(id);
+		if (list.indexOf(v) < 0) { list.push(v); urlCustomSave(id, list); }
+		let exists = false;
+		for (const o of sel.options) if (o.value === v) { exists = true; break; }
+		if (!exists) sel.insertBefore(urlMakeOption(v, urlLabel(v)), sel.lastElementChild);
+		sel.value = v;
+		custom.classList.add('hidden'); custom.value = '';
+		toast('已保存为复用项');
+	}
+	function urlSelectSet(id, value) {
+		const sel = $('#' + id);
+		if (!sel) return;
+		value = value || '';
+		if (id === 'download_url' && /^https:\/\/speed\.cloudflare\.com\/__down/.test(value))
+			value = '';
+		let exists = false;
+		for (const o of sel.options) if (o.value === value) { exists = true; break; }
+		if (!exists && value !== '' && value !== URL_CUSTOM)
+			sel.insertBefore(urlMakeOption(value, urlLabel(value)), sel.lastElementChild);
+		sel.value = value;
+		urlSelectChanged(id);
+	}
+	function urlSelectValue(id) {
+		const sel = $('#' + id); const custom = $('#' + id + '_custom');
+		if (!sel) return '';
+		if (sel.value === URL_CUSTOM) return custom ? (custom.value || '').trim() : '';
+		return sel.value || '';
+	}
+
 	function fillSettings(cfg) {
 		const set = (id, value) => { const node = $('#' + id); if (node) node.value = value == null ? '' : value; };
 		const check = (id, value) => { const node = $('#' + id); if (node) node.checked = !!value; };
@@ -1896,12 +2000,11 @@
 		set('probe_timeout', cfg.probe_timeout);
 		set('probes', cfg.probes);
 		set('max_workers', cfg.max_workers);
-		set('probe_url', cfg.probe_url);
+		urlSelectSet('probe_url', cfg.probe_url);
 		check('download_enabled', cfg.download_enabled);
 		set('download_count', cfg.download_count);
 		set('download_size', cfg.download_size);
-		const dlUrl = cfg.download_url || '';
-		set('download_url', /^https:\/\/speed\.cloudflare\.com\/__down/.test(dlUrl) ? '' : dlUrl);
+		urlSelectSet('download_url', cfg.download_url);
 		set('download_time', cfg.download_time);
 		check('iterate_enabled', cfg.iterate_enabled);
 		set('iterate_minutes', cfg.iterate_minutes);
@@ -1965,11 +2068,11 @@
 		cfg.probe_timeout = integer('probe_timeout', 5, 1, 120);
 		cfg.probes = integer('probes', 3, 1, 5);
 		cfg.max_workers = integer('max_workers', 5, 0, 128);
-		cfg.probe_url = text('probe_url');
+		cfg.probe_url = urlSelectValue('probe_url');
 		cfg.download_enabled = check('download_enabled');
 		cfg.download_count = integer('download_count', 5, 1, 10);
 		cfg.download_size = integer('download_size', 999999, 16384, 999999);
-		cfg.download_url = text('download_url');
+		cfg.download_url = urlSelectValue('download_url');
 		cfg.download_time = integer('download_time', 10, 1, 60);
 		cfg.iterate_enabled = check('iterate_enabled');
 		cfg.iterate_minutes = integer('iterate_minutes', 30, 1, 10080);
@@ -2913,6 +3016,8 @@
 
 	async function init() {
 		bindEvents();
+		urlSelectBuild('probe_url');
+		urlSelectBuild('download_url');
 		try {
 			const pingResponse = await fetch('/api/ping');
 			const ping = await pingResponse.json();

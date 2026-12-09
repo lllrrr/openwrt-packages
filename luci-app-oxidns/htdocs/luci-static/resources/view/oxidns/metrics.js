@@ -1,0 +1,671 @@
+'require view';
+'require rpc';
+'require ui';
+'require view.oxidns.tabs as tabs';
+'require view.oxidns.styles as styles';
+
+/*
+ * OxiDNS metrics dashboard.
+ *
+ * All data comes from the LuCI rpcd proxy methods, which read the core API
+ * with a 0600 credential file. Nothing here talks to the core directly and
+ * no credentials reach the browser.
+ *
+ * Two data channels are used:
+ *   - recorder JSON stats  : query totals, latency, routing shares, domains
+ *   - Prometheus text      : only the upstream/cache/server counters that
+ *                            the recorder does not expose
+ */
+
+var callSnapshot = rpc.declare({
+	object: 'luci.oxidns', method: 'metrics_snapshot', params: [], expect: { '': {} }
+});
+var callStats = rpc.declare({
+	object: 'luci.oxidns', method: 'recorder_stats',
+	params: ['kind', 'since_ms', 'until_ms', 'bucket', 'buckets', 'limit'],
+	expect: { '': {} }
+});
+var callRecords = rpc.declare({
+	object: 'luci.oxidns', method: 'recorder_records',
+	params: ['limit', 'cursor', 'qname', 'qtype', 'rcode', 'status'],
+	expect: { '': {} }
+});
+var callDetail = rpc.declare({
+	object: 'luci.oxidns', method: 'recorder_record_detail', params: ['id'], expect: { '': {} }
+});
+var callStatus = rpc.declare({
+	object: 'luci.oxidns', method: 'status', params: [], expect: {}
+});
+
+
+/* All OxiDNS view CSS is injected once from view.oxidns.styles. */
+styles.inject();
+
+var DAY_MS = 86400000;
+var ROUTING = [
+	{ tag: 'log_cn_geo_req',     name: '国内请求·geosite命中', color: 1 },
+	{ tag: 'log_cache_cn',       name: '国内缓存',            color: 2 },
+	{ tag: 'log_cache_abroad',   name: '国外缓存',            color: 3 },
+	{ tag: 'log_abroad_req',     name: '国外请求',            color: 4 },
+	{ tag: 'log_cn_learned_req', name: '国内请求·动态学习',   color: 5 },
+	{ tag: 'log_local',          name: '本地应答',            color: 6 },
+	{ tag: 'log_internal',       name: '内网组',              color: 7 },
+	{ tag: 'log_cache_internal', name: '内网缓存',            color: 8 },
+	{ tag: 'log_blocked',        name: '拦截',                color: 9 },
+	{ tag: 'log_security',       name: '安全拦截',            color: 9 }
+];
+var EXTRA_TAGS = { 'log_outbound2cn': '出口转内销', 'log_no_wanted': '应答缺目标记录' };
+
+/* rpc.declare(..., expect: { body: '' }) already unwraps the field, so the
+ * promise resolves to the body string itself, not to { body: ... }. Reading
+ * res.body here returned nothing and every panel stayed at zero. Accept both
+ * shapes so the helper keeps working if the declaration changes. */
+function parseBody(res) {
+	if (res == null || res === '')
+		return null;
+	if (typeof res == 'object')
+		res = res.body;
+	if (!res)
+		return null;
+	try { return JSON.parse(res); } catch (e) { return null; }
+}
+
+/* Parse a recorder body and surface an rpcd-side failure. The proxy answers
+ * HTTP-level problems as { ok: false, code, message } inside the body; a
+ * rejected call only covers transport errors, so this is where a core that is
+ * unreachable, or a query the core rejects, becomes visible. */
+function parseChannel(res, name, errors) {
+	/* settled() has already reported a top-level { ok:false, code, message }
+	 * (e.g. api_auth when the proxy cannot reach an authenticated core). Do
+	 * not replace that precise cause with a generic "empty response". */
+	if (res == null)
+		return null;
+	if (typeof res == 'object' && res.ok === false) {
+		errors.push(name + ': ' + (res.code || res.message || _('request failed')));
+		return null;
+	}
+	var d = parseBody(res);
+	if (!d) {
+		errors.push(name + ': ' + _('empty or unparseable response'));
+		return null;
+	}
+	if (d.ok === false) {
+		errors.push(name + ': ' + (d.code || d.message || _('request failed')));
+		return null;
+	}
+	return d;
+}
+
+/* The metrics snapshot reply is an object with a `text` field. Accept the
+ * earlier string shape as well so cached pages keep working after an upgrade. */
+function parsePrometheusReply(res) {
+	if (res == null) return {};
+	if (typeof res == 'string') return parsePrometheus(res);
+	if (typeof res == 'object') return parsePrometheus(res.text);
+	return {};
+}
+
+/* Keep a failed channel visible instead of silently rendering zeros. A stats
+ * call that returns ok:false (e.g. the rpcd proxy could not reach the core)
+ * must not look like a core with no traffic. Each failure is collected and
+ * shown as a banner above the tabs. */
+function settled(promise, name, errors) {
+	return Promise.resolve(promise).then(function(res) {
+		if (res && res.ok === false) {
+			errors.push(name + ': ' + (res.code || res.message || 'request failed'));
+			return null;
+		}
+		return res;
+	}, function(err) {
+		errors.push(name + ': ' + (err && (err.message || err.code) || 'request failed'));
+		return null;
+	});
+}
+
+function errorBanner(errors) {
+	if (!errors.length)
+		return null;
+	return E('div', { 'class': 'alert-message error oxidns-status' }, [
+		E('strong', {}, _('Metrics data could not be loaded')),
+		E('div', {}, errors.join(' · ')),
+		E('div', { 'class': 'metric-note' },
+			_('The values below may be zero because of these failures, not because there is no traffic.'))
+	]);
+}
+
+function parsePrometheus(text) {
+	var out = {};
+	if (!text) return out;
+	text.split('\n').forEach(function(line) {
+		if (!line || line.charAt(0) === '#') return;
+		var m = line.match(/^([a-z0-9_]+)(?:\{([^}]*)\})?\s+([0-9.eE+-]+)$/);
+		if (!m) return;
+		var labels = {};
+		if (m[2]) {
+			m[2].split(',').forEach(function(pair) {
+				var kv = pair.match(/^\s*([a-z_]+)="([^"]*)"\s*$/);
+				if (kv) labels[kv[1]] = kv[2];
+			});
+		}
+		if (!out[m[1]]) out[m[1]] = [];
+		out[m[1]].push({ labels: labels, value: parseFloat(m[3]) });
+	});
+	return out;
+}
+
+function metricSum(metrics, name, labelKey, labelValue) {
+	var rows = metrics[name] || [];
+	var sum = 0;
+	rows.forEach(function(r) {
+		if (labelKey && r.labels[labelKey] !== labelValue) return;
+		sum += r.value;
+	});
+	return sum;
+}
+
+/* Collect the distinct values of a label from a metric family. Upstream names
+ * are configured by the user (an address such as 223.5.5.5, or a tag), so a
+ * hard-coded list silently hides every real upstream. */
+function metricLabelValues(metrics, name, labelKey) {
+	var seen = {};
+	(metrics[name] || []).forEach(function(r) {
+		var v = r.labels[labelKey];
+		if (v) seen[v] = true;
+	});
+	return Object.keys(seen);
+}
+
+function statTag(stats, tag) {
+	for (var i = 0; i < stats.length; i++)
+		if (stats[i].tag === tag) return stats[i].executed || 0;
+	return 0;
+}
+
+function fmt(n) { return (n || 0).toLocaleString('en-US'); }
+function pct(n) { return (n || 0).toFixed(1) + '%'; }
+function dur(ms) {
+	ms = ms || 0;
+	var h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000);
+	return h ? h + 'h ' + m + 'm' : m + 'm';
+}
+
+/* Card with the screenshot layout: label, big number, sub-line, badge. */
+function card(label, value, sub, badge, badgeClass) {
+	var kids = [
+		E('div', { 'class': 'metric-label' }, label),
+		E('div', { 'class': 'metric-value' }, value)
+	];
+	if (sub) kids.push(E('div', { 'class': 'metric-sub' }, sub));
+	if (badge) kids.push(E('span', { 'class': 'metric-badge ' + (badgeClass || 'badge-info') }, badge));
+	return E('div', { 'class': 'metric-card' }, kids);
+}
+
+function cardGrid(cards) {
+	return E('div', { 'class': 'metric-grid' }, cards);
+}
+
+function svgLine(points, opts) {
+	opts = opts || {};
+	var w = 640, h = 180, pad = 30;
+	var max = opts.max || Math.max.apply(null, points.map(function(p) { return p.v; })) || 1;
+	var n = points.length;
+	var ns = 'http://www.w3.org/2000/svg';
+	var svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+	svg.setAttribute('width', '100%');
+	svg.setAttribute('class', 'metric-chart');
+	function el(name, attrs, text) {
+		var e = document.createElementNS(ns, name);
+		Object.keys(attrs || {}).forEach(function(k) { e.setAttribute(k, attrs[k]); });
+		if (text !== undefined) e.textContent = text;
+		return e;
+	}
+	[0, 0.5, 1].forEach(function(f) {
+		var y = pad + (h - 2 * pad) * (1 - f);
+		svg.appendChild(el('line', { x1: pad, y1: y, x2: w - pad, y2: y, 'class': 'chart-grid' }));
+		svg.appendChild(el('text', { x: 2, y: y + 4, 'class': 'chart-axis' },
+			fmt(Math.round(max * f))));
+	});
+	var coords = points.map(function(p, i) {
+		var x = n === 1 ? pad : pad + (w - 2 * pad) * i / (n - 1);
+		var y = pad + (h - 2 * pad) * (1 - p.v / max);
+		return [x, y, p];
+	});
+	svg.appendChild(el('polyline', {
+		'points': coords.map(function(c) { return c[0] + ',' + c[1]; }).join(' '),
+		'class': 'chart-line'
+	}));
+	coords.forEach(function(c) {
+		svg.appendChild(el('circle', { cx: c[0], cy: c[1], r: 3, 'class': 'chart-dot' }));
+		if (c[2].label)
+			svg.appendChild(el('text', { x: c[0], y: h - 6, 'class': 'chart-axis', 'text-anchor': 'middle' }, c[2].label));
+	});
+	return svg;
+}
+
+function chartPanel(title, chart, note) {
+	var box = E('div', { 'class': 'metric-panel' }, [
+		E('div', { 'class': 'metric-panel-title' }, title),
+		chart
+	]);
+	if (note) box.appendChild(E('div', { 'class': 'metric-note' }, note));
+	return box;
+}
+
+function buildOverview(stats, metrics, system, latency, timeseries) {
+	// Uptime / CPU / RSS are not in /api/metrics; rpcd's status reports them
+	// from /proc of the running core. Absent when the core is not running.
+	var proc = system.process || null;
+	var total = stats.query_total || 0;
+	var noWanted = statTag(stats.stats, 'log_no_wanted');
+	var blockAds = statTag(stats.stats, 'log_blocked');
+	var blockSec = statTag(stats.stats, 'log_security');
+	var outbound = statTag(stats.stats, 'log_outbound2cn');
+	var lookup = metricSum(metrics, 'cache_lookup_total');
+	var hitFresh = metricSum(metrics, 'cache_hit_total', 'kind', 'fresh');
+	var hitStale = metricSum(metrics, 'cache_hit_total', 'kind', 'stale');
+	var hitRate = lookup ? (hitFresh + hitStale) / lookup * 100 : 0;
+	var avg = latency.avg_ms || 0;
+
+	var cards = [
+		card('查询数量', fmt(total), '累计 / 库存 ' + fmt(metricSum(metrics, 'server_request_total')), '双口径', 'badge-info'),
+		card('平均响应', avg.toFixed(1) + ' ms', 'P95 ' + fmt(latency.p95_ms || 0) + ' · max ' + fmt(latency.max_ms || 0), '实时', 'badge-info'),
+		card('缓存命中', pct(hitRate), fmt(hitFresh + hitStale) + ' / ' + fmt(lookup), 'fresh ' + fmt(hitFresh), 'badge-good'),
+		card('客户端数', fmt((stats.top_clients || []).length), '近 24h 去重', '观察', 'badge-info'),
+		card('运行时间', proc ? dur(proc.uptime_ms) : '-', 'v' + ((system.core && system.core.version) || '-') + (proc ? ' · PID ' + proc.pid : ''), proc ? '在线' : '未运行', proc ? 'badge-good' : 'badge-warn'),
+		card('CPU 占用', proc ? (proc.cpu_percent || 0).toFixed(2) + '%' : '-', '进程启动以来平均', '进程', proc ? 'badge-good' : 'badge-warn'),
+		card('内存占用', proc ? fmt(proc.memory_mb) + ' MB' : '-', 'RSS', '进程', proc ? 'badge-good' : 'badge-warn'),
+		card('拦截总计', fmt(blockAds + blockSec), '广告 ' + fmt(blockAds) + ' · 安全 ' + fmt(blockSec), '正常业务', 'badge-neutral')
+	];
+	var observation = [
+		card('应答缺目标记录', fmt(noWanted), (total ? pct(noWanted / total * 100) : '0%') + ' · CNAME-only / NODATA', '非故障', 'badge-warn'),
+		card('出口转内销', fmt(outbound), '国外响应 IP 落 geoip:cn 后重查', '附加观测', 'badge-neutral'),
+		card('查询量趋势', fmt(timeseries.points.length), '30 分钟桶 · 最近 6 桶', '趋势图见下', 'badge-info'),
+		card('拦截域名', fmt(blockAds + blockSec), '在域名列表中筛选「广告拦截 / 安全拦截」', '域名列表见下', 'badge-neutral')
+	];
+
+	var pts = (timeseries.points || []).map(function(p) {
+		var d = new Date(p.bucket_ms);
+		return { v: p.total || 0, label: ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) };
+	});
+	var routingRows = ROUTING.map(function(r) {
+		return { name: r.name, count: statTag(stats.stats, r.tag), color: r.color };
+	}).filter(function(r) { return r.count > 0; }).sort(function(a, b) { return b.count - a.count; });
+	var bar = E('div', { 'class': 'stack-bar' });
+	var legend = E('div', { 'class': 'stack-legend' });
+	routingRows.forEach(function(r) {
+		var share = total ? r.count / total * 100 : 0;
+		bar.appendChild(E('div', {
+			'class': 'stack-seg series-' + r.color,
+			'style': 'width:' + share.toFixed(2) + '%',
+			'title': r.name + ' ' + fmt(r.count) + ' (' + pct(share) + ')'
+		}));
+		legend.appendChild(E('span', { 'class': 'legend-item' }, [
+			E('i', { 'class': 'series-' + r.color }),
+			document.createTextNode(r.name + ' ' + pct(share))
+		]));
+	});
+
+	return E('div', {}, [
+		E('h3', { 'class': 'metric-section' }, '核心指标'), cardGrid(cards),
+		E('h3', { 'class': 'metric-section' }, '观测卡'), cardGrid(observation),
+		E('div', { 'class': 'metric-panels' }, [
+			chartPanel('分流占比（互斥）', E('div', {}, [bar, legend]),
+				'附加观测不进占比：应答缺目标记录 ' + fmt(noWanted) + ' / 出口转内销 ' + fmt(outbound)),
+			chartPanel('查询量趋势', svgLine(pts), '30 分钟聚合桶，末桶可能未完成')
+		])
+	]);
+}
+
+function buildUpstream(metrics) {
+	var names = metricLabelValues(metrics, 'forward_upstream_query_total', 'upstream');
+	var rows = names.map(function(u) {
+		var q = metricSum(metrics, 'forward_upstream_query_total', 'upstream', u);
+		var s = metricSum(metrics, 'forward_upstream_success_total', 'upstream', u);
+		var e = metricSum(metrics, 'forward_upstream_error_total', 'upstream', u);
+		var lc = metricSum(metrics, 'forward_upstream_latency_count', 'upstream', u);
+		var ls = metricSum(metrics, 'forward_upstream_latency_sum_ms', 'upstream', u);
+		return { name: u, q: q, s: s, rate: q ? s / q * 100 : 0, e: e, avg: lc ? ls / lc : 0 };
+	}).filter(function(r) { return r.q > 0; });
+
+	var table = E('table', { 'class': 'table metric-table' });
+	table.appendChild(E('tr', {}, [
+		E('th', {}, '上游'), E('th', {}, '请求数'), E('th', {}, '成功率'), E('th', {}, '平均延迟'), E('th', {}, '出错')
+	]));
+	rows.forEach(function(r) {
+		var bar = E('div', { 'class': 'rate-bar' }, E('div', {
+			'class': 'rate-fill ' + (r.rate >= 70 ? 'series-7' : (r.rate >= 40 ? 'series-6' : 'series-8')),
+			'style': 'width:' + r.rate.toFixed(1) + '%'
+		}));
+		table.appendChild(E('tr', {}, [
+			E('td', {}, r.name), E('td', {}, fmt(r.q)),
+			E('td', {}, E('div', { 'class': 'rate-cell' }, [bar, document.createTextNode(pct(r.rate))])),
+			E('td', {}, fmt(Math.round(r.avg)) + ' ms'), E('td', {}, fmt(r.e))
+		]));
+	});
+	var totalQ = metricSum(metrics, 'forward_query_total');
+	var incomplete = metricSum(metrics, 'forward_incomplete_alias_selected_total');
+	return E('div', {}, [
+		cardGrid([
+			card('转发请求', fmt(totalQ), '四实例合计', 'consensus', 'badge-info'),
+			card('CNAME 不完整选中', fmt(incomplete), 'consensus 裁决后仍不完整', '观测', 'badge-warn')
+		]),
+		E('div', { 'class': 'metric-panels' }, [
+			chartPanel('上游统计（Prometheus 驱动）', table,
+				'采纳率无严格对应：consensus 不记录"谁被选中"')
+		])
+	]);
+}
+
+function buildCache(metrics) {
+	var lookup = metricSum(metrics, 'cache_lookup_total');
+	var fresh = metricSum(metrics, 'cache_hit_total', 'kind', 'fresh');
+	var stale = metricSum(metrics, 'cache_hit_total', 'kind', 'stale');
+	var rows = [
+		['查找 / 命中 fresh / stale', fmt(lookup) + ' / ' + fmt(fresh) + ' / ' + fmt(stale)],
+		['过期 / 插入 / 条目数', fmt(metricSum(metrics, 'cache_expired_total')) + ' / ' +
+			fmt(metricSum(metrics, 'cache_insert_total')) + ' / ' + fmt(metricSum(metrics, 'cache_entry_count'))],
+		['懒刷新 started / success', fmt(metricSum(metrics, 'cache_lazy_refresh_total', 'result', 'started')) +
+			' / ' + fmt(metricSum(metrics, 'cache_lazy_refresh_total', 'result', 'success'))],
+		['hosts 命中 / 未命中', fmt(metricSum(metrics, 'hosts_hit_total')) + ' / ' + fmt(metricSum(metrics, 'hosts_miss_total'))],
+		['反向查找 cache_entries', fmt(metricSum(metrics, 'reverse_lookup_cache_entries'))]
+	];
+	var table = E('table', { 'class': 'table metric-table' });
+	rows.forEach(function(r) {
+		table.appendChild(E('tr', {}, [E('td', { 'class': 'metric-k' }, r[0]), E('td', {}, r[1])]));
+	});
+	return E('div', { 'class': 'metric-panels' }, [
+		chartPanel('缓存与本地解析', table, 'skip=1（incomplete_answer）：不完整应答不写入缓存')
+	]);
+}
+
+function buildHealth(metrics) {
+	function cell(label, value, neutral) {
+		return card(label, value, '', neutral ? '正常业务' : (parseFloat(value) === 0 ? '正常' : '非零'),
+			neutral ? 'badge-neutral' : (parseFloat(value) === 0 ? 'badge-good' : 'badge-warn'));
+	}
+	return E('div', {}, [
+		cardGrid([
+			cell('查询错误 / 无响应', fmt(metricSum(metrics, 'query_error_total')) + ' / ' +
+				fmt(metricSum(metrics, 'server_failed_total'))),
+			cell('上游 error / timeout', fmt(metricSum(metrics, 'forward_error_total')) + ' / ' +
+				fmt(metricSum(metrics, 'forward_timeout_total'))),
+			cell('拦截（正常业务）', fmt(metricSum(metrics, 'blackhole_block_total')), true),
+			cell('reload / cron 错误', fmt(metricSum(metrics, 'reload_provider_reload_error_total')) + ' / ' +
+				fmt(metricSum(metrics, 'cron_executor_error_total'))),
+			cell('在途请求', fmt(metricSum(metrics, 'query_inflight')))
+		]),
+		E('div', { 'class': 'metric-note' },
+			'拦截属于正常业务，不高亮；此区仅上游 error/timeout 与查询错误非零时提示。')
+	]);
+}
+
+/* ── Domain list: aggregate query records by qname, classify each domain ── */
+
+var DOMAIN_CATS = [
+	{ id: 'all', name: '全部' },
+	{ id: 'block', name: '广告拦截' },
+	{ id: 'security', name: '安全拦截' },
+	{ id: 'cn_geo', name: '国内 geosite' },
+	{ id: 'cn_learned', name: '动态学习' },
+	{ id: 'abroad', name: '国外请求' },
+	{ id: 'cache_cn', name: '国内缓存' },
+	{ id: 'cache_abroad', name: '国外缓存' },
+	{ id: 'cache_internal', name: '内网缓存' },
+	{ id: 'local', name: '本地应答' },
+	{ id: 'internal', name: '内网组' },
+	{ id: 'no_wanted', name: '应答缺目标记录' },
+	{ id: 'outbound2cn', name: '出口转内销' },
+	{ id: 'nxdomain', name: 'NXDOMAIN' }
+];
+
+var CAT_TAGS = {
+	block: 'log_blocked', security: 'log_security', cn_geo: 'log_cn_geo_req',
+	cn_learned: 'log_cn_learned_req', abroad: 'log_abroad_req', cache_cn: 'log_cache_cn',
+	cache_abroad: 'log_cache_abroad', cache_internal: 'log_cache_internal',
+	local: 'log_local', internal: 'log_internal', no_wanted: 'log_no_wanted',
+	outbound2cn: 'log_outbound2cn'
+};
+
+function domainCategory(record, steps) {
+	var q = record.questions_json && record.questions_json[0];
+	var answers = record.answers_json || [];
+	var addrs = answers.filter(function(a) { return a.rr_type === 'A' || a.rr_type === 'AAAA'; })
+		.map(function(a) { return String(a.payload_text || ''); });
+	var blocked = addrs.length > 0 && addrs.every(function(a) {
+		return a.indexOf('0.0.0.0') === 0 || a.indexOf('::') === 0;
+	});
+	if (blocked) {
+		var isSec = (steps || []).some(function(s) { return s.tag === 'log_security'; });
+		return isSec ? 'security' : 'block';
+	}
+	if ((steps || []).length) {
+		for (var cat in CAT_TAGS) {
+			if ((steps || []).some(function(s) { return s.tag === CAT_TAGS[cat]; }))
+				return cat;
+		}
+	}
+	if (record.rcode === 'Non-Existent Domain') return 'nxdomain';
+	if (q && answers.length > 0 &&
+		!answers.some(function(a) { return a.rr_type === q.qtype; }))
+		return 'no_wanted';
+	return 'other';
+}
+
+function catName(id) {
+	for (var i = 0; i < DOMAIN_CATS.length; i++)
+		if (DOMAIN_CATS[i].id === id) return DOMAIN_CATS[i].name;
+	return '其他';
+}
+
+
+function buildDomainPanel() {
+	var state = { rows: [], cat: 'all', q: '', qtype: '', loaded: false, busy: false };
+	var wrap = E('div', { 'class': 'domain-panel' });
+	var filterBar = E('div', { 'class': 'domain-filters' });
+	var catSel = E('select', { 'class': 'cbi-input-select' });
+	DOMAIN_CATS.forEach(function(c) {
+		catSel.appendChild(E('option', { 'value': c.id }, c.name));
+	});
+	var qtypeSel = E('select', { 'class': 'cbi-input-select' });
+	['', 'A', 'AAAA', 'HTTPS', 'SVCB', 'PTR'].forEach(function(t) {
+		qtypeSel.appendChild(E('option', { 'value': t }, t || '全部类型'));
+	});
+	var qInput = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'placeholder': '域名关键字' });
+	var limitSel = E('select', { 'class': 'cbi-input-select' });
+	[200, 500, 1000, 2000].forEach(function(n) {
+		limitSel.appendChild(E('option', { 'value': String(n) }, '最近 ' + fmt(n) + ' 条'));
+	});
+	limitSel.value = '500';
+	var refreshBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button cbi-button-neutral'
+	}, '刷新');
+
+	filterBar.appendChild(E('label', { 'class': 'domain-filter' }, [E('span', {}, '类别 '), catSel]));
+	filterBar.appendChild(E('label', { 'class': 'domain-filter' }, [E('span', {}, '类型 '), qtypeSel]));
+	filterBar.appendChild(E('label', { 'class': 'domain-filter' }, [E('span', {}, '域名 '), qInput]));
+	filterBar.appendChild(E('label', { 'class': 'domain-filter' }, [E('span', {}, '范围 '), limitSel]));
+	filterBar.appendChild(refreshBtn);
+
+	var summary = E('div', { 'class': 'metric-note' }, '加载中…');
+	var tableWrap = E('div', { 'class': 'domain-table-wrap' });
+
+	function render() {
+		var q = state.q.trim().toLowerCase();
+		var filtered = state.rows.filter(function(r) {
+			if (state.cat !== 'all' && r.cat !== state.cat) return false;
+			if (state.qtype && r.qtype !== state.qtype) return false;
+			if (q && r.name.toLowerCase().indexOf(q) < 0) return false;
+			return true;
+		});
+		filtered.sort(function(a, b) { return b.count - a.count; });
+		summary.textContent = '共 ' + fmt(filtered.length) + ' 个域名 · 合计 ' +
+			fmt(filtered.reduce(function(s, r) { return s + r.count; }, 0)) + ' 次查询';
+
+		var table = E('table', { 'class': 'table domain-table' });
+		table.appendChild(E('tr', {}, [
+			E('th', {}, '域名'), E('th', {}, '类别'), E('th', {}, '类型'),
+			E('th', {}, '次数'), E('th', {}, '占比'), E('th', {}, '平均延迟')
+		]));
+		filtered.forEach(function(r) {
+			table.appendChild(E('tr', {}, [
+				E('td', { 'class': 'domain-name' }, r.name),
+				E('td', {}, E('span', { 'class': 'domain-cat cat-' + r.cat }, catName(r.cat))),
+				E('td', {}, r.qtype), E('td', {}, fmt(r.count)),
+				E('td', {}, pct(state.total ? r.count / state.total * 100 : 0)),
+				E('td', {}, r.avg ? fmt(Math.round(r.avg)) + ' ms' : '-')
+			]));
+		});
+		DOM.content(tableWrap, table);
+	}
+
+	function classifyRecords(records, done) {
+		/* Single pass: aggregate by (qname|qtype) and remember one sample
+		 * record per key for category inference. */
+		var map = {};
+		records.forEach(function(r) {
+			var q = r.questions_json && r.questions_json[0];
+			if (!q) return;
+			var key = q.name + '|' + q.qtype;
+			if (!map[key]) map[key] = {
+				name: q.name, qtype: q.qtype, count: 0, totalMs: 0,
+				cat: null, sample: r
+			};
+			map[key].count++;
+			map[key].totalMs += (r.elapsed_ms || 0);
+		});
+		var keys = Object.keys(map);
+		keys.forEach(function(k) { map[k].cat = domainCategory(map[k].sample, null); });
+
+		/* Domains whose category is not inferable from the list response
+		 * need one detail call for their execution steps. Cache by key so
+		 * multiple records of the same domain only cost one RPC. */
+		var need = keys.filter(function(k) {
+			return map[k].cat === 'other' || map[k].cat === 'no_wanted';
+		});
+		var idx = 0, completed = 0, finished = false;
+		var LIMIT = 80;
+		function finishAll() {
+			if (finished) return;
+			finished = true;
+			keys.forEach(function(k) { delete map[k].sample; });
+			done(map);
+		}
+		function fetchNext() {
+			if (idx >= need.length || completed >= LIMIT) { finishAll(); return; }
+			var k = need[idx++];
+			callDetail(map[k].sample.id).then(function(res) {
+				var d = parseBody(res);
+				if (d && d.record && d.record.steps)
+					map[k].cat = domainCategory(d.record, d.record.steps);
+				completed++;
+				fetchNext();
+			}).catch(function() { completed++; fetchNext(); });
+		}
+		fetchNext();
+	}
+
+	/* One ubus reply may not exceed 1 MiB. A full record is roughly 1-2 KB of
+	 * JSON, so 500 records already approach that and 1,000 would be dropped
+	 * before the browser ever saw them. Follow the recorder cursor in pages of
+	 * 200 instead of asking for the whole range at once. */
+	var PAGE_SIZE = 200;
+	function fetchRecords(limit) {
+		var out = [];
+		function page(cursor) {
+			return callRecords(Math.min(PAGE_SIZE, limit - out.length), cursor).then(function(res) {
+				if (res && res.ok === false)
+					throw new Error(res.code || res.message || 'request failed');
+				var d = parseBody(res);
+				if (!d || !d.records) throw new Error('no records');
+				if (d.ok === false) throw new Error(d.code || d.message || 'request failed');
+				out = out.concat(d.records);
+				if (d.next_cursor && out.length < limit)
+					return page(d.next_cursor);
+				return out;
+			});
+		}
+		return page(undefined);
+	}
+
+	function load() {
+		if (state.busy) return;
+		state.busy = true;
+		summary.textContent = '加载中…';
+		var limit = parseInt(limitSel.value, 10) || 500;
+		fetchRecords(limit).then(function(records) {
+			state.total = records.length;
+			classifyRecords(records, function(map) {
+				state.rows = Object.keys(map).map(function(k) {
+					var r = map[k];
+					r.avg = r.count ? r.totalMs / r.count : 0;
+					return r;
+				});
+				state.loaded = true;
+				state.busy = false;
+				render();
+			});
+		}).catch(function(e) {
+			state.busy = false;
+			summary.textContent = '加载失败：' + (e && e.message ? e.message : '未知错误');
+		});
+	}
+
+	catSel.addEventListener('change', function() { state.cat = catSel.value; render(); });
+	qtypeSel.addEventListener('change', function() { state.qtype = qtypeSel.value; render(); });
+	qInput.addEventListener('input', function() { state.q = qInput.value; render(); });
+	refreshBtn.addEventListener('click', load);
+
+	wrap.appendChild(filterBar);
+	wrap.appendChild(summary);
+	wrap.appendChild(tableWrap);
+	load();
+	return wrap;
+}
+
+return view.extend({
+	load: function() {
+		var now = Date.now();
+		var since = now - DAY_MS;
+		var errors = [];
+		return Promise.all([
+			// rpc.declare() with an array `params` binds arguments by position.
+			// Passing an object here nests it under the first key, so rpcd sees
+			// kind={...} and no time window and answers invalid_query.
+			settled(callStats('plugins', since, now), 'plugins', errors),
+			settled(callStats('latency', since, now), 'latency', errors),
+			settled(callStats('timeseries', since, now, 'auto', 60), 'timeseries', errors),
+			settled(callStats('top_clients', since, now, undefined, undefined, 100), 'top_clients', errors),
+			settled(callSnapshot({}), 'metrics', errors),
+			settled(callStatus(), 'status', errors)
+		]).then(function(r) {
+			return {
+				stats: parseChannel(r[0], 'plugins', errors) || { stats: [], query_total: 0 },
+				latency: parseChannel(r[1], 'latency', errors) || {},
+				timeseries: parseChannel(r[2], 'timeseries', errors) || { points: [] },
+				clients: parseChannel(r[3], 'top_clients', errors) || { rows: [] },
+				metrics: parsePrometheusReply(r[4]),
+				system: (r[5] && typeof r[5] == 'object' ? r[5] : {}),
+				errors: errors
+			};
+		});
+	},
+	render: function(data) {
+		data.stats.top_clients = data.clients.rows || [];
+		var banner = errorBanner(data.errors || []);
+		var content = tabs.build([
+			{ id: 'overview', title: _('Overview'), render: function() {
+				return buildOverview(data.stats, data.metrics, data.system, data.latency, data.timeseries);
+			} },
+			{ id: 'upstream', title: _('Upstream'), render: function() { return buildUpstream(data.metrics); } },
+			{ id: 'cache', title: _('Cache'), render: function() { return buildCache(data.metrics); } },
+			{ id: 'health', title: _('Health'), render: function() { return buildHealth(data.metrics); } },
+			{ id: 'domains', title: _('Domains'), render: function() { return buildDomainPanel(); } }
+		]);
+		return banner ? E('div', {}, [ banner, content ]) : content;
+	},
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

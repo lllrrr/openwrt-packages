@@ -361,7 +361,10 @@ function ip_to_int(ip) {
 }
 
 function load_asn_table() {
-	let table = { prefixes: [], names: {}, divs: [] };
+	// 按 IP 首字节分桶：/8 及更长的网段必然与目标 IP 共享首字节，只需扫一个桶。
+	// 结果页的全局最优和每节点最优会指向同一批 IP，table.cache 负责请求内去重。
+	// 历史行不查表（归档时已存 ASN），这里只服务 result.csv 的实时结果。
+	let table = { buckets: {}, short: [], names: {}, divs: [], cache: {} };
 	let d = 4294967296;
 
 	for (let i = 0; i <= 32; i++) {
@@ -388,12 +391,23 @@ function load_asn_table() {
 		if (base == null)
 			continue;
 
-		push(table.prefixes, {
+		let prefix = {
 			base: base,
 			len: int(cidr[1]),
 			asn: parts[1],
 			cc: (length(parts) > 2) ? parts[2] : ''
-		});
+		};
+
+		if (prefix.len >= 8) {
+			let key = '' + int(base / 16777216);
+			if (table.buckets[key] == null)
+				table.buckets[key] = [];
+			push(table.buckets[key], prefix);
+		}
+		else {
+			// /0–/7 跨首字节，不能放进单个桶，单独保存并每次参与比较。
+			push(table.short, prefix);
+		}
 	}
 
 	lines = split(fs.readfile(ASN_PROVIDERS_FILE) || '', '\n');
@@ -410,31 +424,49 @@ function load_asn_table() {
 }
 
 function asn_lookup(ip, table) {
+	let cached = table.cache[ip];
+
+	if (cached != null)
+		return cached || null;
+
 	let value = ip_to_int(ip);
 	let best = null;
 	let best_len = -1;
 
-	if (value == null)
-		return null;
+	if (value != null) {
+		let pool = table.buckets['' + int(value / 16777216)];
 
-	for (let i = 0; i < length(table.prefixes); i++) {
-		let p = table.prefixes[i];
-		let div = table.divs[p.len];
+		for (let pass = 0; pass < 2; pass++) {
+			let rows = (pass == 0) ? table.short : pool;
 
-		if (div && int(value / div) == int(p.base / div) && p.len > best_len) {
-			best = p;
-			best_len = p.len;
+			if (!rows)
+				continue;
+
+			for (let i = 0; i < length(rows); i++) {
+				let p = rows[i];
+				let div = table.divs[p.len];
+
+				if (div && int(value / div) == int(p.base / div) && p.len > best_len) {
+					best = p;
+					best_len = p.len;
+				}
+			}
 		}
 	}
 
-	if (best == null)
-		return null;
+	let info = null;
 
-	return {
-		asn: 'AS' + best.asn,
-		asn_name: table.names[best.asn] || '',
-		asn_cc: best.cc || ''
-	};
+	if (best != null)
+		info = {
+			asn: 'AS' + best.asn,
+			asn_name: table.names[best.asn] || '',
+			asn_cc: best.cc || ''
+		};
+
+	// 存 false 表示“查过但没有归属”，下次不再重复扫描；读取时 != null 才命中。
+	table.cache[ip] = info || false;
+
+	return info;
 }
 
 function enrich_asn(rows, table) {
@@ -444,7 +476,24 @@ function enrich_asn(rows, table) {
 	for (let i = 0; i < length(rows); i++) {
 		let row = rows[i];
 
-		if (!row || !row.ip)
+		if (!row)
+			continue;
+
+		// 行里已带 ASN（例如以后 result.csv 也持久化）时只补机房名。
+		if (row.asn) {
+			if (!row.asn_name) {
+				let num = row.asn;
+
+				if (substr(num, 0, 2) == 'AS')
+					num = substr(num, 2);
+
+				row.asn_name = table.names[num] || '';
+			}
+
+			continue;
+		}
+
+		if (!row.ip)
 			continue;
 
 		let info = asn_lookup(row.ip, table);
@@ -454,6 +503,27 @@ function enrich_asn(rows, table) {
 			row.asn_name = info.asn_name;
 			row.asn_cc = info.asn_cc;
 		}
+	}
+}
+
+// 历史只认归档时存下的 ASN/国家码：没有就是没有，不按当前网段表回头重算，
+// 避免旧历史的机房归属随着网段表更新而变化。这里只从 providers.tsv 补名字。
+function fill_asn_names(rows, table) {
+	if (!rows)
+		return;
+
+	for (let i = 0; i < length(rows); i++) {
+		let row = rows[i];
+
+		if (!row || !row.asn || row.asn_name)
+			continue;
+
+		let num = row.asn;
+
+		if (substr(num, 0, 2) == 'AS')
+			num = substr(num, 2);
+
+		row.asn_name = table.names[num] || '';
 	}
 }
 
@@ -1086,14 +1156,14 @@ function dispatch(req) {
 
 		let asn_table = load_asn_table();
 
-		enrich_asn(data.history || [], asn_table);
+		fill_asn_names(data.history || [], asn_table);
 
-		// 概览历史按节点画走势/机房分布，节点明细也需要 ASN。
+		// 概览历史按节点画走势/机房分布，节点明细也用归档时的 ASN。
 		for (let i = 0; i < length(data.history || []); i++) {
 			let run = data.history[i];
 
 			if (run)
-				enrich_asn(run.nodes || [], asn_table);
+				fill_asn_names(run.nodes || [], asn_table);
 		}
 
 		send(req, envelope);
@@ -1160,7 +1230,8 @@ function dispatch(req) {
 		let text = {};
 		let table = load_asn_table();
 
-		enrich_asn(rows.rows || [], table);
+		// 前端只用全局最优和每节点最优；给全部 2900+ 行补 ASN 是白算。
+		enrich_asn(rows.nodes || [], table);
 		if (rows.best)
 			enrich_asn([ rows.best ], table);
 

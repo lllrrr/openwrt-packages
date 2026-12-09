@@ -1,0 +1,937 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8"
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:775
+msgid "%d nodes | %s.1 .. %s.%d / %s"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:663
+msgid "(None configured)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:339
+msgid "0 — Off"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:862
+msgid "0. Welcome & Topology"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:340
+msgid "1 — Basic"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:863
+msgid "1. Subnet (route.conf)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:341
+msgid "2 — Verbose"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:864
+msgid "2. Index (address.conf)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:342
+msgid "3 — Debug"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:865
+msgid "3. Tuning (node.conf)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:866
+msgid "4. Generate & Deploy"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:317
+msgid "ARC4"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:727
+msgid "Actions"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:233
+msgid "Add Instance"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:352
+msgid "Additional raw command-line arguments appended to gnb."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:202
+msgid "Advanced Editor — staging/address.conf"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:203
+msgid "Advanced Editor — staging/node.conf Template"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:652
+msgid "Advanced: Edit node.conf Template…"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:547
+msgid "Advanced: Edit raw address.conf…"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:308
+msgid "Apply failed."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:749
+msgid "Apply to This Router"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:578
+msgid "Base Listen Port"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:786
+msgid ""
+"Base Port: %d | MTU: %d | Multi-Socket: %s | Forward: %s | Crypto: %s | Zip: "
+"%s"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:183
+msgid "Base listen port must keep all nodes within 1024..65535."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:136
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:238
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:299
+msgid "Cancel"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:249
+msgid "Configuration Directory"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:89
+msgid "Configuration Files — %s"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:154
+msgid "Configuration files saved to %s."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:338
+msgid "Console Log Level"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:330
+msgid "Control Block Map File (-b)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:150
+msgid "Control Map:"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:116
+msgid ""
+"Control block (%s) is not yet available or instance is running in pure Index "
+"mode."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:634
+msgid "Crypto Algorithm"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:550
+msgid "Custom address.conf active"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:655
+msgid "Custom node.conf template active"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:781
+msgid "Custom raw address.conf override"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:218
+msgid ""
+"Customize master node.conf directives. Extra lines added here are preserved "
+"across all generated nodes."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:217
+msgid ""
+"Customize raw address.conf entries (supports multiple Index nodes, static "
+"peers, and IPv6 endpoints)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:315
+msgid "Default (from node.conf or xor)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:317
+msgid "Deploy & Reload"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:285
+msgid "Deploy Node %s to This Router"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:31
+msgid "Direct P2P"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:261
+msgid "Directory Files & Keys"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:250
+msgid ""
+"Directory containing node.conf, route.conf, address.conf, security/, and "
+"ed25519/."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:91
+msgid "Directory: %s"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:62
+msgid "Disabled"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:763
+msgid "Download .tar.gz"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:718
+msgid "Download All Nodes (.tar.gz)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:726
+msgid "Ed25519 Public Key"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:264
+msgid "Edit Config Files..."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:239
+msgid "Enable"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:295
+msgid "Enable instance and reload OpenGNB service"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:670
+msgid ""
+"Existing Ed25519 Keys Detected (%d node keypairs in /etc/opengnb/wizard)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:266
+msgid "Existing instances:"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:712
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:757
+msgid "Export failed."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:351
+msgid "Extra CLI Arguments"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:40
+msgid "Failed to load configuration files."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:282
+msgid "Format: IP/port (e.g. 203.0.113.10/9001)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:287
+msgid "Format: attrib/nodeid/IP/port (e.g. i/0/203.0.113.10/9001)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:292
+msgid "Format: nodeid/virtual_ip/netmask (e.g. 1001/10.1.0.1/255.255.255.0)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:348
+msgid "Forward stderr to logd"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:345
+msgid "Forward stdout to logd"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:244
+msgid "Full (Configuration Directory + Ed25519 Keys)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:235
+msgid "General Settings"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:834
+msgid "Generate All Node Configurations"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:102
+msgid "Generate new Ed25519 keypair on save"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:829
+msgid "Generated %d node packages in %s."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:704
+msgid "Generated Node Packages (/etc/opengnb/wizard/node_1001 .. node_%d)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:821
+msgid "Generation failed."
+msgstr ""
+
+#: applications/luci-app-opengnb/root/usr/share/rpcd/acl.d/luci-app-opengnb.json:3
+msgid "Grant UCI and RPC access to LuCI app OpenGNB"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:324
+msgid "IPv4 Only (-4)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:327
+msgid "IPv6 Only (-6)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:174
+msgid "Index %d must use IP|port or IP/port format (e.g. 203.0.113.10|9001)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:736
+msgid "Index (1001)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:426
+msgid "Index / Beacon Node"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:526
+msgid "Index Node 1 (Primary)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:531
+msgid "Index Node 2 (Backup)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:536
+msgid "Index Node 3 (Backup)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:281
+msgid "Index Server Addresses"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:779
+msgid "Index Servers (address.conf)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:345
+msgid ""
+"Index exchanges external endpoints; routers punch through symmetric/cone "
+"NATs using concurrent UDP sockets."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:35
+msgid "Indirect / Probing"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:262
+msgid ""
+"Inspect or edit node.conf, route.conf, address.conf, and Ed25519 keys for "
+"this instance."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:132
+msgid "Instance: %s (%s mode)"
+msgstr ""
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:14
+msgid "Instances"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:948
+msgid ""
+"Interactive multi-node keypair, route, and NAT traversal configuration "
+"generator."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:166
+msgid "Invalid subnet mask (e.g. 255.255.255.0 or 255.255.0.0)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:251
+msgid "Keep Custom Text"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:681
+msgid "Keep existing Ed25519 keys (preserve peer trust, update configs only)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:335
+msgid ""
+"Keep quiet by default to avoid flooding syslog on resource-constrained "
+"routers."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:77
+msgid "Last Probe"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:51
+msgid "Launch Mesh Wizard"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:72
+msgid "Link State"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:245
+msgid "Lite (Quick PSK Mode via UCI)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:177
+msgid ""
+"Live peer connectivity, NAT hole-punching state, and tunnel traffic "
+"inspected via gnb_ctl shared memory (refreshes every 5 seconds)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:26
+msgid "Local Node"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:94
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:270
+msgid "Local Node ID"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:138
+msgid "Local Node ID:"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:108
+msgid "Local Public Key"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:237
+msgid "Logging & Advanced"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:188
+msgid "MTU must be an integer between 576 and 1500."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:646
+msgid "Master node.conf Template"
+msgstr ""
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:30
+msgid "Mesh Wizard"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:320
+msgid "Multi-Socket Hole Punching"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:622
+msgid "Multi-Socket Probing"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:499
+msgid "Netmask"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:236
+msgid "Network & Tunnel"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:603
+msgid "Network passcode written to node.conf (e.g. 0x1001)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:937
+msgid "Next →"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:47
+msgid "No OpenGNB instances are configured yet."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:87
+msgid "No peer public keys installed in ed25519/"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:312
+msgid "Node %s deployed to UCI instance \"%s\" (%s)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:71
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:496
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:722
+msgid "Node ID"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:454
+msgid "Node IDs are assigned sequentially as 1001 (Index), 1002, 1003, …"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:784
+msgid "Node Parameters (node.conf)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:158
+msgid "Node count must be an integer between 2 and 50."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:318
+msgid "None (Plaintext)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:54
+msgid "Not generated yet"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:146
+msgid "Observed WAN Ports:"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:225
+msgid "Open Mesh Wizard"
+msgstr ""
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:3
+msgid "OpenGNB"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:230
+msgid "OpenGNB Instances"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:946
+msgid "OpenGNB Mesh Configuration Wizard"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:175
+msgid "OpenGNB Runtime Status"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:178
+msgid "OpenGNB Virtual Network"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:41
+msgid "OpenGNB binary (/usr/sbin/gnb) was not found on this system."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:179
+msgid ""
+"OpenGNB is a P2P decentralized virtual network with NAT hole-punching "
+"capability. Manage UCI instances below or use the Mesh Wizard to plan and "
+"deploy multi-node configurations."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:243
+msgid "Operation Mode"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:533
+msgid "Optional secondary Index endpoint."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:538
+msgid "Optional tertiary Index endpoint."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:275
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:593
+msgid "Passcode"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:192
+msgid "Passcode must be 1..32 alphanumeric/hex characters (e.g. 0x1001)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:257
+msgid "Path must reside inside /etc/opengnb/ without \"..\" segments."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:312
+msgid "Payload Encryption"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:637
+msgid "Payload encryption cipher across peer tunnels."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:736
+msgid "Peer"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:113
+msgid "Peer Public Keys"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:426
+msgid "Peer Router Node"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:326
+msgid ""
+"Peer nodes send lightweight UDP signaling probes to Public Index (1001) to "
+"discover external NAT mappings."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:631
+msgid "Peer-assisted forwarding behavior before direct P2P completes."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:75
+msgid "Ping Latency"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:493
+msgid "Planned Topology Preview (route.conf)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:528
+msgid ""
+"Public IP|port or host/port of Index node 1001 (e.g. 203.0.113.10|9001, IPv4/"
+"IPv6 supported)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:246
+msgid "Public Index Service (-P)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:78
+msgid "Public Key"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:692
+msgid "Purge & regenerate all Ed25519 keypairs"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:334
+msgid "Quiet Mode (-q)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:541
+msgid "Raw address.conf Override"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:123
+msgid "Raw gnb_ctl Diagnostic Output (Session Keys Redacted)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:306
+msgid "Recommended 1280..1450 for UDP tunnel encapsulation."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:101
+msgid "Regenerate Ed25519 keypair on save"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:232
+msgid "Reset to Form Values"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:216
+msgid "Restart"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:497
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:723
+msgid "Role"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:59
+msgid "Running"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:203
+msgid "Running (%d active)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:59
+msgid "Running (PID %d)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:157
+msgid "Save Files"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:150
+msgid "Save failed."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:200
+msgid "Service Status:"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:276
+msgid "Shared passcode for Lite mode peers (e.g. 00000000 or 0x1001)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:331
+msgid ""
+"Shared-memory map path inspected by gnb_ctl (recommended under /tmp to avoid "
+"flash writes)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:625
+msgid "Significantly improves hole-punching success rate across complex NATs."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:402
+msgid "Stage %d"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:325
+msgid "Stage 1 / 3 — Signaling & NAT Discovery"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:344
+msgid "Stage 2 / 3 — Endpoint Exchange & Multi-Socket Hole Punching"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:362
+msgid "Stage 3 / 3 — Direct P2P Encrypted Tunnel Established"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:790
+msgid "Staging Archive"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:490
+msgid "Standard netmask written into route.conf for all nodes."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:211
+msgid "Start"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:293
+msgid "Start Immediately"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:937
+msgid "Start Wizard →"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:117
+msgid ""
+"Start this instance to inspect real-time peer status and NAT traversal "
+"metrics."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:589
+msgid ""
+"Starting UDP port for Node 1001; subsequent nodes increment sequentially "
+"(9001, 9002, …)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:286
+msgid "Static Peer Addresses"
+msgstr ""
+
+#: applications/luci-app-opengnb/root/usr/share/luci/menu.d/luci-app-opengnb.json:22
+msgid "Status"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:221
+msgid "Stop"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:204
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:62
+msgid "Stopped"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:475
+msgid "Subnet Mask"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:140
+msgid "TUN Device:"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:296
+msgid "TUN Interface Name"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:305
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:607
+msgid "TUN MTU"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:289
+msgid "Target UCI Instance"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:413
+msgid ""
+"This 5-step wizard plans your virtual subnet, Index servers, node "
+"parameters, and Ed25519 keys for 2..50 nodes—ready to deploy locally or "
+"download as per-node .tar.gz bundles."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:287
+msgid ""
+"This copies node_%s (node.conf, route.conf, address.conf, Ed25519 keys, and "
+"peer public keys) into /etc/opengnb/<instance> and configures UCI Full mode."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:471
+msgid ""
+"Three-octet private IPv4 prefix (e.g. 10.0.8 assigns .1, .2, .3 to each "
+"node)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:773
+msgid "Topology (route.conf)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:440
+msgid "Total Nodes (2–50)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:76
+msgid "Traffic (RX / TX)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:301
+msgid "UDP Listen Port / Address"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:725
+msgid "UDP Port"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:302
+msgid "UDP port (e.g. 9001) or address:port override."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:628
+msgid "Unified Forwarding"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:321
+msgid ""
+"Use multiple concurrent UDP sockets to improve NAT traversal success rate."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:941
+msgid "View Runtime Status →"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:73
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:724
+msgid "Virtual IP"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:498
+msgid "Virtual IPv4"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:458
+msgid "Virtual Subnet Prefix"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:291
+msgid "Virtual Subnet Routes"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:618
+msgid "Virtual interface MTU (default 1400; recommended 1280..1450)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:162
+msgid "Virtual subnet must be 3 octets (e.g. 10.0.8, each 0..255)."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:74
+msgid "WAN Endpoint"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/instances.js:316
+msgid "XOR (Fast Lightweight)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:363
+msgid ""
+"Zero-relay direct P2P communication established at full wire speed with "
+"Ed25519 mutual authentication."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:640
+msgid "Zip Compression"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:636
+msgid "arc4 — ARC4 cipher"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:630
+msgid "auto — Automatic fallback relay"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:642
+msgid "auto — Compress compressible frames"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:642
+msgid "force — Always compress"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:630
+msgid "force — Forced relay"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/status.js:111
+msgid "gnb_ctl error: %s"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:636
+msgid "none — Plaintext"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:630
+msgid "off — Disabled"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:642
+msgid "off — Disabled (saves router CPU)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:624
+msgid "off — Single UDP socket"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:624
+msgid "on — Concurrent UDP sockets (Recommended)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:636
+msgid "xor — Fast lightweight stream XOR"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:643
+msgid "zlib packet compression mode."
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:434
+msgid "… through Node %d (%s.%d)"
+msgstr ""
+
+#: applications/luci-app-opengnb/htdocs/luci-static/resources/view/opengnb/wizard.js:921
+msgid "← Back"
+msgstr ""

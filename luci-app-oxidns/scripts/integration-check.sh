@@ -2,7 +2,7 @@
 
 set -eu
 
-# rpcd keeps its core/geo operation locks under $TMPDIR. On hosts that refuse
+# rpcd keeps its core operation locks under $TMPDIR. On hosts that refuse
 # rmdir (a sandboxed macOS builder, for instance) an interrupted run can leave
 # an empty lock directory behind, and every later run then reports
 # core_operation_busy before reaching any assertion. Give each run its own

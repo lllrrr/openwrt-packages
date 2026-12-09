@@ -496,7 +496,8 @@ class Handler(BaseHTTPRequestHandler):
             rows, when = result.read_result()
             rows = _filter_rows(rows, by_id, by_name)
             payload = result.build_payload(rows, when)
-            items = payload["rows"] + payload["nodes"]
+            # 前端只用全局最优和每节点最优；给全部候选行补 ASN 是白算。
+            items = list(payload["nodes"])
             if payload["best"]:
                 items.append(payload["best"])
             asn.enrich_rows(items, learn=True, max_lookups=24)

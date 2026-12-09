@@ -37,9 +37,6 @@ msgstr "127.0.0.1（本机监听）"
 msgid "5353"
 msgstr "5353"
 
-msgid "A geo data download is already running."
-msgstr "Geo 数据下载正在进行中。"
-
 msgid "A new OxiDNS core release is available."
 msgstr "有新的 OxiDNS 内核版本可用。"
 
@@ -97,9 +94,6 @@ msgstr "正在执行服务操作..."
 msgid "Archive"
 msgstr "压缩包"
 
-msgid "Assets"
-msgstr "资源"
-
 msgid "Auto (UDP first, TCP if no answer)"
 msgstr "自动（先 UDP，无应答再 TCP）"
 
@@ -124,14 +118,14 @@ msgstr "构建信息"
 msgid "Bundle"
 msgstr "Bundle"
 
+msgid "Cache"
+msgstr "缓存"
+
 msgid "Cancel"
 msgstr "取消"
 
 msgid "Check Update"
 msgstr "检查更新"
-
-msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
-msgstr "检查 DNS 链路，或管理 OxiDNS API 使用的凭据。"
 
 msgid "Clear"
 msgstr "清空"
@@ -193,6 +187,9 @@ msgstr "连接参数"
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr "控制 OxiDNS 的 OpenWrt init 服务。"
 
+msgid "Copy"
+msgstr "复制"
+
 msgid "Core"
 msgstr "内核"
 
@@ -252,12 +249,6 @@ msgstr "无法刷新内核状态，正在重试..."
 
 msgid "Could not refresh core status. Use Refresh to try again."
 msgstr "无法刷新内核状态，请点击“刷新”重试。"
-
-msgid "Could not refresh geo data status. Retrying..."
-msgstr "无法刷新 Geo 数据状态，正在重试..."
-
-msgid "Could not refresh geo data status. Use Refresh to try again."
-msgstr "无法刷新 Geo 数据状态，请点击“刷新”重试。"
 
 msgid "Could not refresh logs."
 msgstr "无法刷新日志。"
@@ -334,17 +325,11 @@ msgstr "丢弃本地修改？"
 msgid "Domain"
 msgstr "域名"
 
-msgid "Download / Update"
-msgstr "下载 / 更新"
-
-msgid "Download and update the geoip.dat / geosite.dat used by OxiDNS. Defaults fetch the self-maintained NetForgeCN rules (Loyalsoldier full set plus extra ad tags); URLs and the storage directory can be customized and restored to defaults."
-msgstr "下载并更新 OxiDNS 使用的 geoip.dat / geosite.dat。默认使用自建的 NetForgeCN 规则（Loyalsoldier 全集加额外广告标签）；下载地址和存储目录可自定义并可恢复默认。"
+msgid "Domains"
+msgstr "域名"
 
 msgid "Download core archive"
 msgstr "下载内核压缩包"
-
-msgid "Download finished."
-msgstr "下载完成。"
 
 msgid "Download proxy"
 msgstr "下载代理"
@@ -352,11 +337,11 @@ msgstr "下载代理"
 msgid "Download release metadata"
 msgstr "下载 release 元数据"
 
-msgid "Download started."
-msgstr "下载已开始。"
-
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr "编辑、校验并保存完整的 OxiDNS YAML 配置文件。"
+
+msgid "empty or unparseable response"
+msgstr "空响应或响应无法解析"
 
 msgid "Empty: probe every upstream in config.yaml"
 msgstr "留空：探测 config.yaml 中的全部上游"
@@ -421,15 +406,6 @@ msgstr "删除 OxiDNS 内核失败。"
 msgid "Failed to remove the credential file."
 msgstr "删除凭据文件失败。"
 
-msgid "Failed to restore defaults"
-msgstr "恢复默认失败"
-
-msgid "Failed to restore the default geo settings."
-msgstr "恢复 Geo 默认设置失败。"
-
-msgid "Failed to save geo settings"
-msgstr "保存 Geo 设置失败"
-
 msgid "Failed to save prewarm settings"
 msgstr "保存预热设置失败"
 
@@ -441,12 +417,6 @@ msgstr "保存设置失败。"
 
 msgid "Failed to save the DNS hijack settings."
 msgstr "保存 DNS 劫持设置失败。"
-
-msgid "Failed to save the geo settings."
-msgstr "保存 Geo 设置失败。"
-
-msgid "Failed to start the download"
-msgstr "启动下载失败"
 
 msgid "Failed to update the OxiDNS core."
 msgstr "更新 OxiDNS 内核失败。"
@@ -475,29 +445,11 @@ msgstr "转发器"
 msgid "Generate credentials"
 msgstr "生成凭据"
 
-msgid "Geo Data"
-msgstr "Geo 数据"
-
-msgid "Geo data sources"
-msgstr "Geo 数据源"
-
-msgid "Geo download progress"
-msgstr "Geo 下载进度"
-
-msgid "Geo settings restored to defaults."
-msgstr "Geo 设置已恢复默认。"
-
-msgid "Geo settings saved."
-msgstr "Geo 设置已保存。"
-
-msgid "GeoIP download URL"
-msgstr "GeoIP 下载地址"
-
-msgid "GeoSite download URL"
-msgstr "GeoSite 下载地址"
-
 msgid "GitHub token"
 msgstr "GitHub Token"
+
+msgid "Health"
+msgstr "健康"
 
 msgid "Inconclusive"
 msgstr "无法判定"
@@ -522,9 +474,6 @@ msgstr "安装、修复或更新 OxiDNS 内核二进制。启用持久化存储�
 
 msgid "Installed"
 msgstr "已安装"
-
-msgid "Installed files"
-msgstr "已安装文件"
 
 msgid "Installing OxiDNS core..."
 msgstr "正在安装 OxiDNS 内核..."
@@ -568,23 +517,23 @@ msgstr "LuCI 后端"
 msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary, check for new releases and update the core in place."
 msgstr "LuCI 可以下载官方 OxiDNS release archive、安装上传的 .tar.gz archive 或单个 oxidns 二进制，还可以检查新版本并就地更新内核。"
 
-msgid "Manage API credentials"
-msgstr "管理 API 凭据"
-
 msgid "Manage the OxiDNS runtime, service, configuration, and logs from LuCI."
 msgstr "在 LuCI 中管理 OxiDNS 运行时、服务、配置和日志。"
 
 msgid "Max upstreams"
 msgstr "上游数量上限"
 
+msgid "Metrics"
+msgstr "指标"
+
+msgid "Metrics data could not be loaded"
+msgstr "指标数据加载失败"
+
 msgid "Migrate UCI password"
 msgstr "迁移 UCI 密码"
 
 msgid "Migrated to the credential file."
 msgstr "已迁移到凭据文件。"
-
-msgid "Modified"
-msgstr "修改时间"
 
 msgid "No"
 msgstr "否"
@@ -654,6 +603,9 @@ msgstr "出站配置（可选）"
 
 msgid "Overrides config.yaml for this run."
 msgstr "本次运行覆盖 config.yaml 中的对应值。"
+
+msgid "Overview"
+msgstr "概览"
 
 msgid "OxiDNS"
 msgstr "OxiDNS"
@@ -835,8 +787,8 @@ msgstr "删除凭据文件？在设置新凭据前 OxiDNS 将拒绝启动。"
 msgid "Removing OxiDNS core..."
 msgstr "正在删除 OxiDNS 内核..."
 
-msgid "Repair Reinstall"
-msgstr "修复重装"
+msgid "Repair installation"
+msgstr "修复安装"
 
 msgid "Repair reinstalling OxiDNS core..."
 msgstr "正在修复重装 OxiDNS 内核..."
@@ -846,6 +798,9 @@ msgstr "同时给出串行与管线结论、应答 IP、响应码、延迟和内
 
 msgid "Repository"
 msgstr "仓库"
+
+msgid "request failed"
+msgstr "请求失败"
 
 msgid "Reset"
 msgstr "重置"
@@ -862,20 +817,8 @@ msgstr "应答"
 msgid "Restart"
 msgstr "重启"
 
-msgid "Restart OxiDNS after the download"
-msgstr "下载完成后重启 OxiDNS"
-
 msgid "Restart service"
 msgstr "重启服务"
-
-msgid "Restore defaults"
-msgstr "恢复默认"
-
-msgid "Restore the default GeoIP and GeoSite URLs and storage directory?"
-msgstr "恢复默认的 GeoIP / GeoSite 下载地址与存储目录？"
-
-msgid "Restoring defaults..."
-msgstr "正在恢复默认..."
 
 msgid "Resume"
 msgstr "继续"
@@ -907,9 +850,6 @@ msgstr "运行状态"
 msgid "Runtime status"
 msgstr "运行状态"
 
-msgid "SHA-256"
-msgstr "SHA-256"
-
 msgid "Save"
 msgstr "保存"
 
@@ -925,6 +865,9 @@ msgstr "保存设置"
 msgid "Save credentials"
 msgstr "保存凭据"
 
+msgid "Save prewarm settings"
+msgstr "保存预热设置"
+
 msgid "Save these credentials now"
 msgstr "立即保存这组凭据"
 
@@ -936,9 +879,6 @@ msgstr "正在保存并重启服务..."
 
 msgid "Saving configuration..."
 msgstr "正在保存配置..."
-
-msgid "Saving geo settings..."
-msgstr "正在保存 Geo 设置..."
 
 msgid "Saving prewarm settings..."
 msgstr "正在保存预热设置..."
@@ -979,9 +919,6 @@ msgstr "设置"
 msgid "Settings saved."
 msgstr "设置已保存。"
 
-msgid "Size"
-msgstr "大小"
-
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
 msgstr "下方有手动指定的字段，其余跟随 config.yaml。"
 
@@ -1000,12 +937,6 @@ msgstr "开机自启"
 msgid "Start the OxiDNS service before opening WebUI."
 msgstr "请先启动 OxiDNS 服务再打开 WebUI。"
 
-msgid "Start the geo data download now?"
-msgstr "立即开始下载 Geo 数据？"
-
-msgid "Starting download..."
-msgstr "正在开始下载..."
-
 msgid "State"
 msgstr "状态"
 
@@ -1020,9 +951,6 @@ msgstr "已停止"
 
 msgid "Storage"
 msgstr "存储位置"
-
-msgid "Storage directory"
-msgstr "存储目录"
 
 msgid "Store the core binary and webui under /etc/oxidns/core, which is kept during firmware upgrades. Requires enough free space on the overlay partition."
 msgstr "把内核二进制和 WebUI 存放到 /etc/oxidns/core，固件升级时会保留。需要 overlay 分区有足够剩余空间。"
@@ -1066,6 +994,9 @@ msgstr "OxiDNS 服务不可用。"
 msgid "The UCI command is not available."
 msgstr "UCI 命令不可用。"
 
+msgid "The values below may be zero because of these failures, not because there is no traffic."
+msgstr "下面的数值可能因为这些错误而显示为 0，并不代表实际没有流量。"
+
 msgid "The configuration content is empty."
 msgstr "配置内容为空。"
 
@@ -1107,9 +1038,6 @@ msgstr "内核上传设置无效。"
 
 msgid "The credential file has unsafe permissions. It was ignored."
 msgstr "凭据文件权限不安全，已被忽略。"
-
-msgid "The geo data directory could not be created."
-msgstr "无法创建 Geo 数据目录。"
 
 msgid "The hijack port must be a number between 1 and 65535."
 msgstr "劫持端口必须是 1 到 65535 之间的数字。"
@@ -1282,6 +1210,9 @@ msgstr "校验上传的内核"
 msgid "Validating configuration..."
 msgstr "正在校验配置..."
 
+msgid "Values below are read-only. Copy them before closing this dialog."
+msgstr "以下值仅供查看。请在关闭此对话框前复制。"
+
 msgid "Verify checksum"
 msgstr "校验 checksum"
 
@@ -1345,17 +1276,8 @@ msgstr "手动"
 msgid "minimal"
 msgstr "精简"
 
-msgid "not present"
-msgstr "不存在"
-
 msgid "port %s (TCP/UDP)"
 msgstr "端口 %s（TCP/UDP）"
 
 msgid "standard"
 msgstr "标准"
-
-msgid "The configured GeoIP URL, GeoSite URL or directory is invalid."
-msgstr "配置的 GeoIP 地址、GeoSite 地址或存储目录无效。"
-
-msgid "Default URLs are GitHub releases/latest pointers, so every download gets the newest published geo data. Custom URLs are allowed and need no checksum. A failed or truncated download is discarded and the installed files are kept."
-msgstr "默认地址是 GitHub 的 releases/latest 指针，每次下载都会取得最新发布的 Geo 数据。允许自定义地址，且无需填写校验和。下载失败或文件不完整时会丢弃本次结果并保留已安装文件。"

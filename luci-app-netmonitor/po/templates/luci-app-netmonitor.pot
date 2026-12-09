@@ -57,7 +57,7 @@ msgstr ""
 msgid "Icon"
 msgstr ""
 
-msgid "(current)"
+msgid "Invalid value for %s"
 msgstr ""
 
 msgid "Close"
@@ -66,16 +66,88 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-msgid "Confirm"
+msgid "Delete"
 msgstr ""
 
-msgid "OK"
+msgid "Loading…"
 msgstr ""
 
-msgid "Loss"
+msgid "Estimated percentile from histogram samples"
 msgstr ""
 
-msgid "Availability"
+msgid "est."
+msgstr ""
+
+msgid "Gaps and red marks indicate failed probes"
+msgstr ""
+
+msgid "Percentile distribution"
+msgstr ""
+
+msgid "Estimated percentiles"
+msgstr ""
+
+msgid "Packet loss distribution"
+msgstr ""
+
+msgid "Unable to load status"
+msgstr ""
+
+msgid "Retry"
+msgstr ""
+
+msgid "Done"
+msgstr ""
+
+msgid "Operation failed"
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+msgid "Network health at a glance"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Current latency"
+msgstr ""
+
+msgid "Packet loss"
+msgstr ""
+
+msgid "Online"
+msgstr ""
+
+msgid "Abnormal"
+msgstr ""
+
+msgid "Targets"
+msgstr ""
+
+msgid "Background service is not running. Monitoring is stopped."
+msgstr ""
+
+msgid "Start"
+msgstr ""
+
+msgid "Background service did not update data recently. Check the service status."
+msgstr ""
+
+msgid "No targets configured"
+msgstr ""
+
+msgid "Add target"
+msgstr ""
+
+msgid "Avg RTT"
+msgstr ""
+
+msgid "Current RTT"
+msgstr ""
+
+msgid "Online targets"
 msgstr ""
 
 msgid "Avg"
@@ -84,19 +156,127 @@ msgstr ""
 msgid "P95"
 msgstr ""
 
-msgid "Time range"
+msgid "Loss"
 msgstr ""
 
-msgid "All targets"
+msgid "Availability"
 msgstr ""
 
-msgid "Quick filter"
+msgid "Show less"
 msgstr ""
 
-msgid "No target selected"
+msgid "Show all"
+msgstr ""
+
+msgid "targets"
+msgstr ""
+
+msgid "Refreshing"
+msgstr ""
+
+msgid "Live"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Last check"
+msgstr ""
+
+msgid "Stop"
+msgstr ""
+
+msgid "Restart"
+msgstr ""
+
+msgid "Live RTT"
+msgstr ""
+
+msgid "Sort by severity"
+msgstr ""
+
+msgid "Target"
+msgstr ""
+
+msgid "Region"
 msgstr ""
 
 msgid "Current"
+msgstr ""
+
+msgid "Online rate"
+msgstr ""
+
+msgid "Streak"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "No matching targets"
+msgstr ""
+
+msgid "Clear filters"
+msgstr ""
+
+msgid "Realtime"
+msgstr ""
+
+msgid "Latest values and failures, as they happen"
+msgstr ""
+
+msgid "Resume"
+msgstr ""
+
+msgid "Pause"
+msgstr ""
+
+msgid "Manage targets"
+msgstr ""
+
+msgid "Paused"
+msgstr ""
+
+msgid "Search"
+msgstr ""
+
+msgid "All"
+msgstr ""
+
+msgid "Failed"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Updated"
+msgstr ""
+
+msgid "Probe interval"
+msgstr ""
+
+msgid "UI refresh"
+msgstr ""
+
+msgid "Paused — data is frozen"
+msgstr ""
+
+msgid "No data (probe failed)"
+msgstr ""
+
+msgid "Unable to load history"
+msgstr ""
+
+msgid "Charts"
+msgstr ""
+
+msgid "Compare targets on a shared timeline"
+msgstr ""
+
+msgid "Metric"
+msgstr ""
+
+msgid "Time range"
 msgstr ""
 
 msgid "Max"
@@ -111,196 +291,118 @@ msgstr ""
 msgid "Live sampling"
 msgstr ""
 
-msgid "Data source: persistent history on flash"
-msgstr ""
-
-msgid "Data source: in-memory ring buffer"
-msgstr ""
-
-msgid "All regions"
-msgstr ""
-
-msgid "Region"
-msgstr ""
-
-msgid "Target"
-msgstr ""
-
-msgid "Query"
-msgstr ""
-
-msgid "History persistence is disabled. Ranges longer than the in-memory buffer may have no data."
-msgstr ""
-
-msgid "Statistics"
-msgstr ""
-
-msgid "Samples"
-msgstr ""
-
-msgid "Average"
-msgstr ""
-
-msgid "P50"
-msgstr ""
-
-msgid "Latency trend"
-msgstr ""
-
-msgid "Target count"
-msgstr ""
-
-msgid "Average latency"
-msgstr ""
-
-msgid "Packet loss"
-msgstr ""
-
-msgid "Weighted by samples"
-msgstr ""
-
-msgid "Success rate"
-msgstr ""
-
-msgid "No data in this range"
-msgstr ""
-
-msgid "No monitoring data"
-msgstr ""
-
-msgid "Add and enable monitoring targets to start collecting data."
-msgstr ""
-
-msgid "Network is healthy"
-msgstr ""
-
-msgid "All monitored targets respond normally."
-msgstr ""
-
-msgid "Network problems detected"
-msgstr ""
-
-msgid "Some targets are unreachable or unstable. Check detailed target cards below."
-msgstr ""
-
-msgid "Serious network failure"
-msgstr ""
-
-msgid "One or more targets failed consecutively beyond the threshold limit."
-msgstr ""
-
-msgid "Current latency"
-msgstr ""
-
-msgid "Online"
-msgstr ""
-
-msgid "Abnormal"
-msgstr ""
-
-msgid "Background service is not running. Monitoring is stopped."
-msgstr ""
-
-msgid "Background service did not update data recently. Check the service status."
-msgstr ""
-
-msgid "No enabled targets. Go to Targets to add one."
-msgstr ""
-
-msgid "Weighted loss"
-msgstr ""
-
-msgid "Lost packets"
-msgstr ""
-
-msgid "Across enabled targets"
-msgstr ""
-
-msgid "Latest probe round"
-msgstr ""
-
-msgid "Unweighted"
-msgstr ""
-
-msgid "China network"
-msgstr ""
-
-msgid "Overseas network"
-msgstr ""
-
-msgid "Online targets"
-msgstr ""
-
-msgid "Last check"
-msgstr ""
-
-msgid "Probe settings"
-msgstr ""
-
-msgid "Interval"
-msgstr ""
-
-msgid "Data source"
-msgstr ""
-
 msgid "Persistent history"
+msgstr ""
+
+msgid "Memory ring"
+msgstr ""
+
+msgid "Multi-target comparison chart"
+msgstr ""
+
+msgid "No target selected"
+msgstr ""
+
+msgid "N targets hidden — narrow your filter"
+msgstr ""
+
+msgid "Source"
 msgstr ""
 
 msgid "In-memory ring buffer"
 msgstr ""
 
-msgid "Retention"
+msgid "View history details"
 msgstr ""
 
-msgid "Dual stack"
+msgid "Per-target P95"
 msgstr ""
 
-msgid "Address family"
+msgid "Estimated"
 msgstr ""
 
-msgid "No targets configured"
+msgid "Dual-stack view"
 msgstr ""
 
-msgid "Service running"
+msgid "Address family per target is configured on the Targets page (auto / ipv4 / ipv6 / both)."
 msgstr ""
 
-msgid "Service stopped"
+msgid "Details"
 msgstr ""
 
-msgid "Last update"
+msgid "Regions"
 msgstr ""
 
-msgid "Refreshing"
-msgstr ""
-
-msgid "Operation completed"
-msgstr ""
-
-msgid "Start"
-msgstr ""
-
-msgid "Stop"
-msgstr ""
-
-msgid "Restart"
-msgstr ""
-
-msgid "Loading…"
-msgstr ""
-
-msgid "Region latency comparison"
+msgid "Compare link quality across regions"
 msgstr ""
 
 msgid "Total"
 msgstr ""
 
-msgid "Name"
+msgid "Regional average latency"
 msgstr ""
 
-msgid "No targets"
+msgid "History"
 msgstr ""
 
-msgid "Add target"
+msgid "Long-term statistics and lookup"
+msgstr ""
+
+msgid "Querying…"
+msgstr ""
+
+msgid "Query"
+msgstr ""
+
+msgid "Export"
+msgstr ""
+
+msgid "History persistence is disabled. Ranges longer than the in-memory buffer may have no data."
+msgstr ""
+
+msgid "Query failed"
+msgstr ""
+
+msgid "No data in this range"
+msgstr ""
+
+msgid "History persistence is disabled, so ranges beyond the in-memory buffer have no data."
+msgstr ""
+
+msgid "Shorten the time range"
+msgstr ""
+
+msgid "Avg latency"
+msgstr ""
+
+msgid "P99"
+msgstr ""
+
+msgid "Samples"
+msgstr ""
+
+msgid "Prev"
+msgstr ""
+
+msgid "Next"
+msgstr ""
+
+msgid "Estimated at the 95th/99th percentile from histogram samples"
+msgstr ""
+
+msgid "Refresh failed"
+msgstr ""
+
+msgid "Applied to"
+msgstr ""
+
+msgid "Deleted"
+msgstr ""
+
+msgid "Delete failed"
+msgstr ""
+
+msgid "Manage probe targets"
 msgstr ""
 
 msgid "Enable selected"
@@ -309,31 +411,28 @@ msgstr ""
 msgid "Disable selected"
 msgstr ""
 
-msgid "Refresh"
+msgid "Global settings"
 msgstr ""
 
-msgid "Default probe method"
+msgid "Select"
 msgstr ""
 
-msgid "Global interval"
+msgid "Select all"
 msgstr ""
 
-msgid "Select all targets"
+msgid "Name"
 msgstr ""
 
 msgid "Address"
 msgstr ""
 
-msgid "Probe method"
+msgid "Protocol"
 msgstr ""
 
-msgid "Custom label"
+msgid "Address family"
 msgstr ""
 
-msgid "Family"
-msgstr ""
-
-msgid "Interface"
+msgid "Interval"
 msgstr ""
 
 msgid "Enabled"
@@ -342,22 +441,10 @@ msgstr ""
 msgid "Actions"
 msgstr ""
 
-msgid "Interval and timeout set to 0 inherit the global settings."
+msgid "Both stacks"
 msgstr ""
 
-msgid "The table scrolls horizontally on small screens."
-msgstr ""
-
-msgid "TCP connect"
-msgstr ""
-
-msgid "global default port"
-msgstr ""
-
-msgid "ICMP (ping)"
-msgstr ""
-
-msgid "Select"
+msgid "Inherit"
 msgstr ""
 
 msgid "Edit"
@@ -369,97 +456,109 @@ msgstr ""
 msgid "Move down"
 msgstr ""
 
-msgid "Copy"
-msgstr ""
-
-msgid "Delete"
-msgstr ""
-
-msgid "Delete target"
-msgstr ""
-
 msgid "Delete this target?"
 msgstr ""
 
-msgid "Auto"
+msgid "Interval / timeout = 0 inherits the global setting."
 msgstr ""
 
-msgid "IPv4"
+msgid "Name is required"
 msgstr ""
 
-msgid "IPv6"
+msgid "Address is required"
 msgstr ""
 
-msgid "IPv4 + IPv6"
+msgid "TCP port is required"
 msgstr ""
 
-msgid "Global"
+msgid "Saved"
 msgstr ""
 
-msgid "Not used by ICMP"
+msgid "Save failed"
 msgstr ""
 
-msgid "TCP port (0 = global default)"
-msgstr ""
-
-msgid "IPv4 only"
-msgstr ""
-
-msgid "IPv6 only"
-msgstr ""
-
-msgid "Check interval (s, 0 = global)"
-msgstr ""
-
-msgid "Timeout (s, 0 = global)"
-msgstr ""
-
-msgid "Interface (optional)"
-msgstr ""
-
-msgid "Source address (optional)"
-msgstr ""
-
-msgid "Remark"
-msgstr ""
-
-msgid "Name and address are required"
-msgstr ""
-
-msgid "TCP targets need a port or a global default port"
-msgstr ""
-
-msgid "No changes to save"
-msgstr ""
-
-msgid "Edit target"
+msgid "Applying changes…"
 msgstr ""
 
 msgid "Save & Apply"
 msgstr ""
 
+msgid "TCP connect handshake or ICMP echo"
+msgstr ""
+
+msgid "TCP port"
+msgstr ""
+
+msgid "Not used by ICMP"
+msgstr ""
+
+msgid "Unable to read configuration from backend."
+msgstr ""
+
+msgid "Invalid value"
+msgstr ""
+
+msgid "Please fix the highlighted fields"
+msgstr ""
+
+msgid "No changes to save"
+msgstr ""
+
+msgid "Changes staged. Click Save & Apply at the bottom of the page to activate them."
+msgstr ""
+
+msgid "Revert failed"
+msgstr ""
+
+msgid "History cleared"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Global configuration and service control"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Discard"
+msgstr ""
+
+msgid "Service"
+msgstr ""
+
+msgid "Clear history"
+msgstr ""
+
+msgid "Reserved — not active yet"
+msgstr ""
+
+msgid "Save only stages changes. Use the page-bottom Save & Apply bar to activate them."
+msgstr ""
+
+msgid "Clear"
+msgstr ""
+
+msgid "Clear all history? This cannot be undone."
+msgstr ""
+
+msgid "(current)"
+msgstr ""
+
+msgid "Confirm"
+msgstr ""
+
+msgid "OK"
+msgstr ""
+
 msgid "Network Monitor"
-msgstr ""
-
-msgid "Overview"
-msgstr ""
-
-msgid "Realtime"
 msgstr ""
 
 msgid "Latency Charts"
 msgstr ""
 
 msgid "CN / Global"
-msgstr ""
-
-msgid "History"
-msgstr ""
-
-msgid "Targets"
-msgstr ""
-
-msgid "Settings"
 msgstr ""
 
 msgid "Excellent"
@@ -565,7 +664,4 @@ msgid "Cannot create configuration section"
 msgstr ""
 
 msgid "Already at the boundary"
-msgstr ""
-
-msgid "Invalid value for %s"
 msgstr ""

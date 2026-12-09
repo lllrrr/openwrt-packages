@@ -35,9 +35,6 @@ msgstr ""
 msgid "5353"
 msgstr ""
 
-msgid "A geo data download is already running."
-msgstr ""
-
 msgid "A new OxiDNS core release is available."
 msgstr ""
 
@@ -95,9 +92,6 @@ msgstr ""
 msgid "Archive"
 msgstr ""
 
-msgid "Assets"
-msgstr ""
-
 msgid "Auto (UDP first, TCP if no answer)"
 msgstr ""
 
@@ -122,13 +116,13 @@ msgstr ""
 msgid "Bundle"
 msgstr ""
 
+msgid "Cache"
+msgstr ""
+
 msgid "Cancel"
 msgstr ""
 
 msgid "Check Update"
-msgstr ""
-
-msgid "Check the DNS path or manage the credentials used by the OxiDNS API."
 msgstr ""
 
 msgid "Clear"
@@ -191,6 +185,9 @@ msgstr ""
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr ""
 
+msgid "Copy"
+msgstr ""
+
 msgid "Core"
 msgstr ""
 
@@ -249,12 +246,6 @@ msgid "Could not refresh core status. Retrying..."
 msgstr ""
 
 msgid "Could not refresh core status. Use Refresh to try again."
-msgstr ""
-
-msgid "Could not refresh geo data status. Retrying..."
-msgstr ""
-
-msgid "Could not refresh geo data status. Use Refresh to try again."
 msgstr ""
 
 msgid "Could not refresh logs."
@@ -332,16 +323,10 @@ msgstr ""
 msgid "Domain"
 msgstr ""
 
-msgid "Download / Update"
-msgstr ""
-
-msgid "Download and update the geoip.dat / geosite.dat used by OxiDNS. Defaults fetch the self-maintained NetForgeCN rules (Loyalsoldier full set plus extra ad tags); URLs and the storage directory can be customized and restored to defaults."
+msgid "Domains"
 msgstr ""
 
 msgid "Download core archive"
-msgstr ""
-
-msgid "Download finished."
 msgstr ""
 
 msgid "Download proxy"
@@ -350,10 +335,10 @@ msgstr ""
 msgid "Download release metadata"
 msgstr ""
 
-msgid "Download started."
+msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr ""
 
-msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
+msgid "empty or unparseable response"
 msgstr ""
 
 msgid "Empty: probe every upstream in config.yaml"
@@ -419,15 +404,6 @@ msgstr ""
 msgid "Failed to remove the credential file."
 msgstr ""
 
-msgid "Failed to restore defaults"
-msgstr ""
-
-msgid "Failed to restore the default geo settings."
-msgstr ""
-
-msgid "Failed to save geo settings"
-msgstr ""
-
 msgid "Failed to save prewarm settings"
 msgstr ""
 
@@ -438,12 +414,6 @@ msgid "Failed to save settings."
 msgstr ""
 
 msgid "Failed to save the DNS hijack settings."
-msgstr ""
-
-msgid "Failed to save the geo settings."
-msgstr ""
-
-msgid "Failed to start the download"
 msgstr ""
 
 msgid "Failed to update the OxiDNS core."
@@ -473,28 +443,10 @@ msgstr ""
 msgid "Generate credentials"
 msgstr ""
 
-msgid "Geo Data"
-msgstr ""
-
-msgid "Geo data sources"
-msgstr ""
-
-msgid "Geo download progress"
-msgstr ""
-
-msgid "Geo settings restored to defaults."
-msgstr ""
-
-msgid "Geo settings saved."
-msgstr ""
-
-msgid "GeoIP download URL"
-msgstr ""
-
-msgid "GeoSite download URL"
-msgstr ""
-
 msgid "GitHub token"
+msgstr ""
+
+msgid "Health"
 msgstr ""
 
 msgid "Inconclusive"
@@ -519,9 +471,6 @@ msgid "Install, repair or update the OxiDNS core binary. With persistent storage
 msgstr ""
 
 msgid "Installed"
-msgstr ""
-
-msgid "Installed files"
 msgstr ""
 
 msgid "Installing OxiDNS core..."
@@ -566,22 +515,22 @@ msgstr ""
 msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary, check for new releases and update the core in place."
 msgstr ""
 
-msgid "Manage API credentials"
-msgstr ""
-
 msgid "Manage the OxiDNS runtime, service, configuration, and logs from LuCI."
 msgstr ""
 
 msgid "Max upstreams"
 msgstr ""
 
+msgid "Metrics"
+msgstr ""
+
+msgid "Metrics data could not be loaded"
+msgstr ""
+
 msgid "Migrate UCI password"
 msgstr ""
 
 msgid "Migrated to the credential file."
-msgstr ""
-
-msgid "Modified"
 msgstr ""
 
 msgid "No"
@@ -651,6 +600,9 @@ msgid "Outbound profile (optional)"
 msgstr ""
 
 msgid "Overrides config.yaml for this run."
+msgstr ""
+
+msgid "Overview"
 msgstr ""
 
 msgid "OxiDNS"
@@ -833,7 +785,7 @@ msgstr ""
 msgid "Removing OxiDNS core..."
 msgstr ""
 
-msgid "Repair Reinstall"
+msgid "Repair installation"
 msgstr ""
 
 msgid "Repair reinstalling OxiDNS core..."
@@ -843,6 +795,9 @@ msgid "Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the 
 msgstr ""
 
 msgid "Repository"
+msgstr ""
+
+msgid "request failed"
 msgstr ""
 
 msgid "Reset"
@@ -860,19 +815,7 @@ msgstr ""
 msgid "Restart"
 msgstr ""
 
-msgid "Restart OxiDNS after the download"
-msgstr ""
-
 msgid "Restart service"
-msgstr ""
-
-msgid "Restore defaults"
-msgstr ""
-
-msgid "Restore the default GeoIP and GeoSite URLs and storage directory?"
-msgstr ""
-
-msgid "Restoring defaults..."
 msgstr ""
 
 msgid "Resume"
@@ -905,9 +848,6 @@ msgstr ""
 msgid "Runtime status"
 msgstr ""
 
-msgid "SHA-256"
-msgstr ""
-
 msgid "Save"
 msgstr ""
 
@@ -923,6 +863,9 @@ msgstr ""
 msgid "Save credentials"
 msgstr ""
 
+msgid "Save prewarm settings"
+msgstr ""
+
 msgid "Save these credentials now"
 msgstr ""
 
@@ -933,9 +876,6 @@ msgid "Saving and restarting service..."
 msgstr ""
 
 msgid "Saving configuration..."
-msgstr ""
-
-msgid "Saving geo settings..."
 msgstr ""
 
 msgid "Saving prewarm settings..."
@@ -977,9 +917,6 @@ msgstr ""
 msgid "Settings saved."
 msgstr ""
 
-msgid "Size"
-msgstr ""
-
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
 msgstr ""
 
@@ -998,12 +935,6 @@ msgstr ""
 msgid "Start the OxiDNS service before opening WebUI."
 msgstr ""
 
-msgid "Start the geo data download now?"
-msgstr ""
-
-msgid "Starting download..."
-msgstr ""
-
 msgid "State"
 msgstr ""
 
@@ -1017,9 +948,6 @@ msgid "Stopped"
 msgstr ""
 
 msgid "Storage"
-msgstr ""
-
-msgid "Storage directory"
 msgstr ""
 
 msgid "Store the core binary and webui under /etc/oxidns/core, which is kept during firmware upgrades. Requires enough free space on the overlay partition."
@@ -1064,6 +992,9 @@ msgstr ""
 msgid "The UCI command is not available."
 msgstr ""
 
+msgid "The values below may be zero because of these failures, not because there is no traffic."
+msgstr ""
+
 msgid "The configuration content is empty."
 msgstr ""
 
@@ -1104,9 +1035,6 @@ msgid "The core upload setting is invalid."
 msgstr ""
 
 msgid "The credential file has unsafe permissions. It was ignored."
-msgstr ""
-
-msgid "The geo data directory could not be created."
 msgstr ""
 
 msgid "The hijack port must be a number between 1 and 65535."
@@ -1280,6 +1208,9 @@ msgstr ""
 msgid "Validating configuration..."
 msgstr ""
 
+msgid "Values below are read-only. Copy them before closing this dialog."
+msgstr ""
+
 msgid "Verify checksum"
 msgstr ""
 
@@ -1343,17 +1274,8 @@ msgstr ""
 msgid "minimal"
 msgstr ""
 
-msgid "not present"
-msgstr ""
-
 msgid "port %s (TCP/UDP)"
 msgstr ""
 
 msgid "standard"
-msgstr ""
-
-msgid "The configured GeoIP URL, GeoSite URL or directory is invalid."
-msgstr ""
-
-msgid "Default URLs are GitHub releases/latest pointers, so every download gets the newest published geo data. Custom URLs are allowed and need no checksum. A failed or truncated download is discarded and the installed files are kept."
 msgstr ""

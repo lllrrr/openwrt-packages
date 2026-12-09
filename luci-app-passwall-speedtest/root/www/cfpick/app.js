@@ -544,7 +544,9 @@
 
 	// ── best / result table / history ───────────────────────────────────
 	function bestRows() {
-		return ((state.best && state.best.payload && state.best.payload.rows) || []);
+		const payload = (state.best && state.best.payload) || {};
+		// 每节点最优行（payload.nodes）就够用，不必下载全部候选行。
+		return payload.nodes || payload.rows || [];
 	}
 
 	function renderBest() {

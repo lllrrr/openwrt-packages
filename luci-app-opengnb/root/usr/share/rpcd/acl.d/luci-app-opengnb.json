@@ -1,0 +1,34 @@
+{
+	"luci-app-opengnb": {
+		"description": "Grant UCI and RPC access to LuCI app OpenGNB",
+		"read": {
+			"ubus": {
+				"luci.opengnb": [
+					"get_status",
+					"get_instance_files",
+					"wizard_state"
+				],
+				"service": [
+					"list"
+				]
+			},
+			"uci": [
+				"opengnb"
+			]
+		},
+		"write": {
+			"ubus": {
+				"luci.opengnb": [
+					"save_instance_files",
+					"service_action",
+					"wizard_generate",
+					"wizard_apply",
+					"wizard_export"
+				]
+			},
+			"uci": [
+				"opengnb"
+			]
+		}
+	}
+}

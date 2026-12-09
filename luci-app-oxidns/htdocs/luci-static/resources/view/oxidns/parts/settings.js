@@ -3,6 +3,7 @@
 'require rpc';
 'require ui';
 'require view.oxidns.modal as modal';
+'require view.oxidns.styles as styles';
 
 var callSettingsRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -96,9 +97,60 @@ function checked(id) {
 	return !!(node && node.checked);
 }
 
+/* 查看类弹窗只展示值，不伪装成可编辑输入框。纯文本 + 复制按钮既保留了
+ * 选中复制的能力，也不会让人误以为修改后会写回后端。 */
+function readOnlyValue(value) {
+	return E('span', {
+		'class': 'oxidns-readonly-value',
+		'title': value || ''
+	}, value || '');
+}
+
+function copyText(value) {
+	if (navigator.clipboard && navigator.clipboard.writeText)
+		return navigator.clipboard.writeText(value || '');
+
+	/* 路由器管理页通常是 HTTP，Clipboard API 不可用，退回 execCommand。 */
+	var input = document.createElement('textarea');
+	input.value = value || '';
+	input.setAttribute('readonly', 'readonly');
+	input.style.position = 'fixed';
+	input.style.opacity = '0';
+	document.body.appendChild(input);
+	input.select();
+	try {
+		document.execCommand('copy');
+	}
+	catch (e) {
+		/* 浏览器禁用复制时静默失败：值本身仍可选中手抄。 */
+	}
+	document.body.removeChild(input);
+	return Promise.resolve();
+}
+
+function copyValueButton(value) {
+	return E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button cbi-button-neutral oxidns-copy-button',
+		'title': _('Copy'),
+		'aria-label': _('Copy'),
+		'click': function(ev) {
+			ev.preventDefault();
+			copyText(value);
+		}
+	}, _('Copy'));
+}
+
+function readOnlyRow(value) {
+	return E('div', { 'class': 'oxidns-readonly-row' }, [
+		readOnlyValue(value),
+		copyValueButton(value)
+	]);
+}
+
 function row(label, input) {
 	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
+		E('div', { 'class': 'td left oxidns-field-label' }, label),
 		E('div', { 'class': 'td left' }, input)
 	]);
 }
@@ -195,12 +247,13 @@ function setClearOptionVisible(id, visible) {
 function clearOption(id, label, enabled) {
 	return E('label', {
 		'id': '%s-row'.format(id),
-		'style': 'display: %s; margin-top: .35em;'.format(enabled ? 'block' : 'none')
+		'class': 'oxidns-field-hint',
+		'style': 'display: %s;'.format(enabled ? 'block' : 'none')
 	}, [
 		E('input', {
 			'id': id,
 			'type': 'checkbox',
-			'style': 'margin-right: .5em;'
+			'class': 'oxidns-inline-gap'
 		}),
 		label
 	]);
@@ -403,6 +456,11 @@ function generateCredentials() {
 			E('div', { 'class': 'cbi-button-row' }, [
 				E('button', {
 					'type': 'button',
+					'class': 'btn cbi-button cbi-button-neutral',
+					'click': function(ev) { ev.preventDefault(); modal.hide(); }
+				}, _('Cancel')),
+				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-positive',
 					'click': function(ev) {
 						ev.preventDefault();
@@ -422,11 +480,7 @@ function generateCredentials() {
 							setCredentialStatus(backendMessage(err, _('Failed to write the credential file.')), true);
 						});
 					}
-				}, _('Save credentials')),
-				E('button', {
-					'type': 'button',
-					'click': function(ev) { ev.preventDefault(); modal.hide(); }
-				}, _('Cancel'))
+				}, _('Save credentials'))
 			])
 		]);
 	}).catch(function(err) {
@@ -441,20 +495,13 @@ function revealCredentials() {
 			return;
 		}
 		showCredentialModal(_('Current credentials'), [
-			row(_('Username'), E('input', {
-				'class': 'cbi-input-text',
-				'readonly': 'readonly',
-				'value': result.username || ''
-			})),
-			row(_('Password'), passwordField(E('input', {
-				'id': 'oxidns-revealed-password',
-				'class': 'cbi-input-text',
-				'readonly': 'readonly',
-				'value': result.password || ''
-			}))),
+			E('p', {}, _('Values below are read-only. Copy them before closing this dialog.')),
+			row(_('Username'), readOnlyRow(result.username || '')),
+			row(_('Password'), readOnlyRow(result.password || '')),
 			E('div', { 'class': 'cbi-button-row' }, [
 				E('button', {
 					'type': 'button',
+					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) { ev.preventDefault(); modal.hide(); }
 				}, _('Close'))
 			])
@@ -514,6 +561,7 @@ return baseclass.extend({
 	},
 
 	render: function(data) {
+		styles.inject();
 		data = data || {};
 		var settings = data.settings || data;
 		var credentials = data.credentials || {};
@@ -522,6 +570,69 @@ return baseclass.extend({
 			E('h2', {}, _('OxiDNS Settings')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Configure OxiDNS core download sources, runtime paths, and optional download credentials.')),
+			E('h3', { 'id': 'api-credentials' }, _('API credentials')),
+			E('div', { 'class': 'cbi-map-descr' },
+				_('Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI.')),
+			E('div', { 'class': 'cbi-section' }, [
+				E('div', { 'class': 'table cbi-section-table' }, [
+					row(_('Status'), E('div', {
+						'id': 'oxidns-cred-configured',
+						'aria-live': 'polite'
+					}, credentials.configured ? _('Credentials are configured') : _('No credentials configured'))),
+					row(_('Storage'), E('div', {}, [
+						E('div', { 'id': 'oxidns-cred-source' },
+							credentials.source === 'file' ? _('Root-only file')
+								: credentials.source === 'legacy' ? _('Legacy UCI value') : _('Not set')),
+						E('div', { 'id': 'oxidns-cred-path', 'class': 'cbi-value-description' }, credentials.auth_file || '')
+					])),
+					row(_('Username'), E('div', {
+						'id': 'oxidns-cred-user',
+						'class': 'cbi-value-description'
+					}, credentials.user_masked || '')),
+					row(_('Fingerprint'), E('div', {
+						'id': 'oxidns-cred-fingerprint',
+						'class': 'cbi-value-description'
+					}, credentials.fingerprint || ''))
+				]),
+				E('div', {
+					'id': 'oxidns-cred-warning',
+					'class': 'alert-message warning oxidns-status',
+					'aria-live': 'polite',
+					'style': 'display: none;'
+				}),
+				E('div', { 'class': 'cbi-button-row' }, [
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-positive',
+						'click': function(ev) { ev.preventDefault(); return generateCredentials(); }
+					}, _('Generate credentials')),
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-neutral',
+						'click': function(ev) { ev.preventDefault(); return revealCredentials(); }
+					}, _('View credentials')),
+					E('button', {
+						'id': 'oxidns-cred-migrate',
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-neutral',
+						'disabled': credentials.legacy_plain ? null : 'disabled',
+						'click': function(ev) { ev.preventDefault(); return migrateCredentials(); }
+					}, _('Migrate UCI password')),
+					E('button', {
+						'id': 'oxidns-cred-clear',
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-negative',
+						'disabled': credentials.configured ? null : 'disabled',
+						'click': function(ev) { ev.preventDefault(); return clearCredentials(); }
+					}, _('Remove credentials'))
+				]),
+				E('div', {
+					'id': 'oxidns-credentials-status',
+					'aria-live': 'polite',
+					'class': 'oxidns-status'
+				})
+			]),
+			E('h3', {}, _('Settings')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'table cbi-section-table' }, [
 					row(_('Core repository'), textInput('oxidns-setting-core-repository', settings.core_repository || 'svenshi/oxidns')),
@@ -584,66 +695,7 @@ return baseclass.extend({
 				E('div', {
 					'id': 'oxidns-settings-status',
 					'aria-live': 'polite',
-					'style': 'margin-top: 1em;'
-				})
-			]),
-			E('h3', { 'id': 'api-credentials' }, _('API credentials')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI.')),
-			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'class': 'table cbi-section-table' }, [
-					row(_('Status'), E('div', {
-						'id': 'oxidns-cred-configured',
-						'aria-live': 'polite'
-					}, credentials.configured ? _('Credentials are configured') : _('No credentials configured'))),
-					row(_('Storage'), E('div', {}, [
-						E('div', { 'id': 'oxidns-cred-source' },
-							credentials.source === 'file' ? _('Root-only file')
-								: credentials.source === 'legacy' ? _('Legacy UCI value') : _('Not set')),
-						E('div', { 'id': 'oxidns-cred-path', 'class': 'cbi-value-description' }, credentials.auth_file || '')
-					])),
-					row(_('Username'), E('div', {
-						'id': 'oxidns-cred-user',
-						'class': 'cbi-value-description'
-					}, credentials.user_masked || '')),
-					row(_('Fingerprint'), E('div', {
-						'id': 'oxidns-cred-fingerprint',
-						'class': 'cbi-value-description'
-					}, credentials.fingerprint || ''))
-				]),
-				E('div', {
-					'id': 'oxidns-cred-warning',
-					'class': 'alert-message warning',
-					'aria-live': 'polite',
-					'style': 'display: none; margin-top: 1em;'
-				}),
-				E('div', { 'class': 'cbi-button-row' }, [
-					E('button', {
-						'type': 'button',
-						'class': 'btn cbi-button cbi-button-positive',
-						'click': function(ev) { ev.preventDefault(); return generateCredentials(); }
-					}, _('Generate credentials')),
-					E('button', {
-						'type': 'button',
-						'click': function(ev) { ev.preventDefault(); return revealCredentials(); }
-					}, _('View credentials')),
-					E('button', {
-						'id': 'oxidns-cred-migrate',
-						'type': 'button',
-						'disabled': credentials.legacy_plain ? null : 'disabled',
-						'click': function(ev) { ev.preventDefault(); return migrateCredentials(); }
-					}, _('Migrate UCI password')),
-					E('button', {
-						'id': 'oxidns-cred-clear',
-						'type': 'button',
-						'disabled': credentials.configured ? null : 'disabled',
-						'click': function(ev) { ev.preventDefault(); return clearCredentials(); }
-					}, _('Remove credentials'))
-				]),
-				E('div', {
-					'id': 'oxidns-credentials-status',
-					'aria-live': 'polite',
-					'style': 'margin-top: 1em;'
+					'class': 'oxidns-status'
 				})
 			])
 		]);

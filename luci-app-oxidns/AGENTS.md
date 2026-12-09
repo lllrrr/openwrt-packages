@@ -13,8 +13,8 @@ Two supported build paths must keep working:
 
 ## Main Responsibilities
 
-- LuCI pages: overview, core management, DNS hijack, CodeMirror YAML configuration, logs, settings, Geo data and DNS prewarming.
-- rpcd backend: status, service control, boot enablement, core install/reinstall/upload/remove, config read/write/validate, DNS hijack sections, Geo data download, prewarm and log access. Core uploads are default-deny (`allow_core_upload=1` plus the `luci-app-oxidns-core-upload` ACL group); uploaded binaries are never executed during validation. The Geo data follows the newest published release, verified against the release asset's own SHA-256, with atomic staging and rollback.
+- LuCI pages: overview, core management, DNS hijack, CodeMirror YAML configuration, logs, settings and DNS prewarming. There is no Geo data page.
+- rpcd backend: status, service control, boot enablement, core install/reinstall/upload/remove, config read/write/validate, DNS hijack sections, prewarm and log access. Core uploads are default-deny (`allow_core_upload=1` plus the `luci-app-oxidns-core-upload` ACL group); uploaded binaries are never executed during validation. Geo data is not an rpcd operation: the core `download` executor fetches `releases/latest/download/` pointers on a cron schedule and the `reload_provider` executor refreshes the providers.
 - Target mapping contract (`root/usr/share/oxidns/targets.json`) aligned with the buildroot mapping in `oxidns-core/Makefile`.
 - Internationalization: Simplified Chinese translations are shipped as `luci-i18n-oxidns-zh-cn`.
 
@@ -29,13 +29,13 @@ Two supported build paths must keep working:
 - Frontend pages must call system operations through the rpcd backend. Do not perform shell/system actions directly in LuCI JavaScript.
 - The configuration page is a CodeMirror YAML editor. It may edit any part of the OxiDNS config, but must validate through the rpcd backend before saving.
 - DNS hijack changes must only touch firewall sections tagged `oxidns-dns-hijack` and must set `family=any` so IPv6 :53 is covered.
-- Geo data URLs/directories are validated to reject private/loopback addresses; downloads are staged and replaced atomically with rollback on failure.
+- Geo data is written only by the core `download` executor in `config.full.yaml`: latest pointers, no SHA-256 pin, atomic replace and previous file kept on failure. `startup_if_missing` must stay off so a cold boot cannot abort the core.
 - GitHub tokens and other secrets must not be echoed to UI, logs, or RPC error messages.
 - Support both OpenWrt package systems: `opkg` / `ipk` and `apk`. Package install, upgrade, removal, validation and LuCI Software upload must stay compatible with both.
 
 ## Key Paths
 
-- `htdocs/luci-static/resources/view/oxidns/`: LuCI JavaScript pages (including `hijack.js`, `geo.js`, `cmeditor.js`).
+- `htdocs/luci-static/resources/view/oxidns/`: LuCI JavaScript pages (including `hijack.js`, `cmeditor.js`).
 - `htdocs/luci-static/resources/oxidns-codemirror/`: vendored MIT-licensed editor assets.
 - `root/usr/libexec/rpcd/luci.oxidns`: rpcd shell backend.
 - `root/usr/share/luci/menu.d/luci-app-oxidns.json`: LuCI menu entries.
@@ -67,5 +67,5 @@ CI runs `scripts/check.sh`, `scripts/integration-check.sh` and `scripts/release-
 ## Commit Notes
 
 - Follow the existing Conventional Commit style for LuCI app changes.
-- Changes to package metadata, config writes, service control, rule/Geo write paths or log access should be checked against rpcd ACLs, frontend callers and all local validation scripts.
-- The Geo data must keep following the newest published release. Do not re-introduce a firmware-pinned geo tag: a pinned tag can never deliver the daily update, which is the whole point of the channel.
+- Changes to package metadata, config writes, service control or log access should be checked against rpcd ACLs, frontend callers and all local validation scripts. Geo data changes belong in the shipped config, not in rpcd.
+- The Geo data must keep following the newest published release via the `geo_download` executor and the `geo_data_update` cron job. Do not re-introduce a firmware-pinned geo tag or a LuCI/rpcd download path: both would freeze or duplicate the daily update channel.

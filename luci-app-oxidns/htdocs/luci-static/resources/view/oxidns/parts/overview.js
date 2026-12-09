@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require view.oxidns.tabs as tabs';
+'require view.oxidns.styles as styles';
 'require ui';
 'require view.oxidns.modal as modal';
 'require poll';
@@ -289,7 +290,7 @@ function webuiEntry(status) {
 	var hint = webuiHint(status);
 
 	return E('div', {
-		'style': 'display: flex; flex-wrap: wrap; gap: .75em; align-items: center;'
+		'class': 'oxidns-button-row oxidns-service-links'
 	}, [
 		webuiButton(status),
 		hint ? E('span', { 'class': 'cbi-value-description' }, hint) : ''
@@ -302,7 +303,7 @@ function renderRow(label, value, id) {
 		attrs.id = id;
 
 	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
+		E('div', { 'class': 'td left oxidns-field-label' }, label),
 		E('div', attrs, valueOrDash(value))
 	]);
 }
@@ -527,6 +528,7 @@ return baseclass.extend({
 	},
 
 	render: function(status) {
+		styles.inject();
 		beginRender();
 		status = status || {};
 		statusState = status;
@@ -563,33 +565,23 @@ return baseclass.extend({
 					_('Control the OpenWrt init service for OxiDNS.')),
 				E('div', {
 					'id': 'oxidns-service-actions',
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em;'
+					'class': 'cbi-button-row oxidns-button-row'
 				}, serviceActionButtons(statusState))
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Diagnostics')),
-				E('div', { 'class': 'cbi-section-descr' },
-					_('Check the DNS path or manage the credentials used by the OxiDNS API.')),
-				E('div', {
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em;'
-				}, [
+				E('div', { 'class': 'cbi-button-row' }, [
 					E('a', {
 						'class': 'btn cbi-button cbi-button-action',
 						'href': L.url('admin/services/oxidns/logs') + '#upstream-probe'
-					}, _('Probe upstreams')),
-					E('a', {
-						'class': 'btn cbi-button',
-						'href': L.url('admin/services/oxidns/config') + '#api-credentials'
-					}, _('Manage API credentials'))
+					}, _('Probe upstreams'))
 				])
 			]),
 			E('div', {
 				'id': 'oxidns-overview-error',
-				'class': 'alert-message error',
+				'class': 'alert-message error oxidns-status',
 				'aria-live': 'polite',
-				'style': 'margin-top: 1em; display: none;'
+				'style': 'display: none;'
 			})
 		]);
 

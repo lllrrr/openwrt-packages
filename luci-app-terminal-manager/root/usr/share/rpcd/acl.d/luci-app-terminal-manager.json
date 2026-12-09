@@ -4,13 +4,25 @@
     "read": {
       "ubus": {
         "luci.terminal-manager": [
-          "devices", "history", "summary", "get_mode", "mode", "profiles"
+          "devices",
+          "history",
+          "summary",
+          "get_mode",
+          "mode",
+          "profiles",
+          "get_limits"
         ]
       }
     },
     "write": {
       "ubus": {
-        "luci.terminal-manager": [ "set_mode", "save_profile", "delete_profile" ]
+        "luci.terminal-manager": [
+          "set_mode",
+          "save_profile",
+          "delete_profile",
+          "merge_profiles",
+          "set_limits"
+        ]
       }
     }
   }

@@ -291,7 +291,7 @@ _id=hist
 update_stats "$_id" 1000 25 1 1 1
 _cur=$(cat "$HIST_DIR/$_id.cur")
 _hist_field=$(printf '%s' "$_cur" | cut -f9)
-assert_eq "分桶: lat=25 落在索引 4 的桶" "0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0" "$_hist_field"
+assert_eq "分桶: lat=25 落在索引 4 的桶" "0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" "$_hist_field"
 assert_eq "分桶: cnt"  "1" "$(printf '%s' "$_cur" | cut -f3)"
 assert_eq "分桶: min"  "25" "$(printf '%s' "$_cur" | cut -f5)"
 
@@ -312,11 +312,22 @@ assert_eq "失败样本: cnt 增加" "1" "$(printf '%s' "$_cur2" | cut -f3)"
 assert_eq "失败样本: ok 计数不增加" "0" "$(printf '%s' "$_cur2" | cut -f4)"
 assert_eq "失败样本: sent 计入" "1" "$(printf '%s' "$_cur2" | cut -f7)"
 
+# P0 回归：扩展桶必须能容纳 2500ms / 12000ms，而不是全部挤进溢出桶
+_id_hi=hist_hi
+: > "$HIST_DIR/$_id_hi.cur"
+update_stats "$_id_hi" 2000 2500 1 1 1
+_hist_hi=$(printf '%s' "$(cat "$HIST_DIR/$_id_hi.cur")" | cut -f9)
+assert_eq "扩展桶: lat=2500ms 落在索引 17" "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0" "$_hist_hi"
+
+: > "$HIST_DIR/$_id_hi.cur"
+update_stats "$_id_hi" 2001 12000 1 1 1
+_hist_hi2=$(printf '%s' "$(cat "$HIST_DIR/$_id_hi.cur")" | cut -f9)
+assert_eq "扩展桶: lat=12000ms 落在索引 20" "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0" "$_hist_hi2"
 
 echo
 echo "== 4. TCP 探测（proto=tcp）=="
 
-# curl 替身：stdout 取 curl.out（模拟 -w '%{time_connect}' 的输出），
+# curl 替身：stdout 取 curl.out（模拟 -w '%{time_connect} %{time_namelookup}' 的输出），
 # 返回码取 curl.rc，stderr 取 curl.err，参数记录到 curl.args。
 # 注意：shell 函数的优先级高于外部命令，"$@" 里的 curl 会被解析到这个替身。
 curl() {
@@ -350,23 +361,23 @@ tcp_case() {
 	assert_eq "$_name: sent"  "1"         "$(cut -f4 < "$_res")"
 }
 
-# time_connect 是「秒」，探测结果必须换算成毫秒
-tcp_case "TCP 握手成功"        "0.012345" 0 ""  "12.345" 1 0
-tcp_case "TCP 握手成功(慢)"    "0.500000" 0 ""  "500.000" 1 0
+# 两个值都是「秒」；握手 RTT = time_connect - time_namelookup，再换算成毫秒。
+tcp_case "TCP 握手成功"        "0.012345 0.002000" 0 ""  "10.345" 1 0
+tcp_case "TCP 握手成功(慢)"    "0.500000 0.100000" 0 ""  "400.000" 1 0
 
 # 握手耗时超过探测超时预算（timeout=3s）时同样按超时记账，与 ICMP 同一口径
-tcp_case "TCP 握手超预算"      "4.000000" 0 ""  "-"      0 1
+tcp_case "TCP 握手超预算"      "4.000000 0.100000" 0 ""  "-"      0 1
 
 # 连接被拒绝：curl 输出 0.000000，rc=7
-tcp_case "TCP 被拒绝"          "0.000000" 7 "curl: (7) Failed to connect to 1.1.1.1 port 443: Connection refused" "-" 0 3
+tcp_case "TCP 被拒绝"          "0.000000 0.000000" 7 "curl: (7) Failed to connect to 1.1.1.1 port 443: Connection refused" "-" 0 3
 # 连接超时：rc=7 但 stderr 明说是 timeout
-tcp_case "TCP 连接超时(rc=7)"  "0.000000" 7 "curl: (7) Failed to connect to 1.1.1.1 port 443: Connection timed out" "-" 0 1
+tcp_case "TCP 连接超时(rc=7)"  "0.000000 0.000000" 7 "curl: (7) Failed to connect to 1.1.1.1 port 443: Connection timed out" "-" 0 1
 # 整体超时：rc=28
-tcp_case "TCP 操作超时(rc=28)" "0.000000" 28 "" "-" 0 1
+tcp_case "TCP 操作超时(rc=28)" "0.000000 0.000000" 28 "" "-" 0 1
 # DNS 失败：rc=6
-tcp_case "TCP DNS 失败"        "0.000000" 6 "curl: (6) Could not resolve host: x.invalid" "-" 0 2
+tcp_case "TCP DNS 失败"        "0.000000 0.000000" 6 "curl: (6) Could not resolve host: x.invalid" "-" 0 2
 # 其它错误：rc=52（连接成功后响应异常，但 time_connect 已为 0 说明没连上）
-tcp_case "TCP 其它错误"        "0.000000" 52 "" "-" 0 4
+tcp_case "TCP 其它错误"        "0.000000 0.000000" 52 "" "-" 0 4
 
 # 兜底：TCP 工具缺失（既无 curl 也无可用 nc）
 TCP_TOOL=none
@@ -549,7 +560,7 @@ echo "== 8. TCP 探测参数形式（--noproxy 回归护栏）=="
 # 先把 rm 复位成 no-op：第 6 段为了审计清理范围把它改成了记录模式
 rm() { return 0; }
 
-printf '%s' "0.012345" > "$STUB_DIR/curl.out"
+printf '%s' "0.012345 0.002000" > "$STUB_DIR/curl.out"
 printf '%s\n' "0" > "$STUB_DIR/curl.rc"
 printf '%s' "" > "$STUB_DIR/curl.err"
 TCP_TOOL=curl
@@ -574,10 +585,18 @@ else
 	printf '  FAIL  --noproxy 的值是独立参数 *\n'
 	printf '        实际参数=[%s]\n' "$(printf '%s' "$_args" | tr '\n' ' ')"
 fi
+if printf '%s\n' "$_args" | grep -Fqx -- '%{time_connect} %{time_namelookup}'; then
+	PASS=$((PASS + 1))
+	printf '  ok    curl 同时输出 time_connect 与 time_namelookup\n'
+else
+	FAIL=$((FAIL + 1))
+	printf '  FAIL  curl 同时输出 time_connect 与 time_namelookup\n'
+	printf '        实际参数=[%s]\n' "$(printf '%s' "$_args" | tr '\n' ' ')"
+fi
 
 # 握手成功但 HTTP 响应被 -m 打断（rc=28）：探测对象是握手耗时，
 # 连接建起来了就该算成功，不能因为对方应用不响应就判成超时。
-tcp_case "TCP 握手成功但响应超时(rc=28)" "0.045000" 28 "" "45.000" 1 0
+tcp_case "TCP 握手成功但响应超时(rc=28)" "0.045000 0.005000" 28 "" "40.000" 1 0
 
 echo
 echo "== 9. family=both 双栈探测 =="
