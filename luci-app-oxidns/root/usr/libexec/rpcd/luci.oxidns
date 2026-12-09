@@ -633,9 +633,8 @@ service_running() {
 	if [ -x "$INIT" ] && "$INIT" status >/dev/null 2>&1; then
 		return 0
 	fi
-	if command -v pgrep >/dev/null 2>&1 && pgrep -x oxidns >/dev/null 2>&1; then
-		return 0
-	fi
+	# Same /proc source as the process cards; no pgrep applet needed.
+	[ -n "$(find_core_pid)" ] && return 0
 	return 1
 }
 
@@ -977,13 +976,31 @@ detect_rust_target() {
 	esac
 }
 
+# Find the core PID straight from /proc. The kernel sets /proc/<pid>/comm to
+# the executable name (oxidns -- six characters, well inside the 16-byte comm
+# limit), so matching comm is exact and needs no external applet. Walking
+# /proc is the single, universal path: pidof/pgrep are optional BusyBox applets
+# that are absent on some firmware builds, and cmdline adds nothing because a
+# process whose comm differs from oxidns is not the core we want to measure.
+find_core_pid() {
+	for FCP_DIR in /proc/[0-9]*; do
+		[ -r "$FCP_DIR/comm" ] || continue
+		IFS= read -r FCP_COMM < "$FCP_DIR/comm" 2>/dev/null || continue
+		[ "$FCP_COMM" = 'oxidns' ] || continue
+		printf '%s' "${FCP_DIR##*/}"
+		return
+	done
+	printf ''
+}
+
 # Process runtime for the status view. The core's /api/metrics exposes
 # forward/cache/server counters only, so uptime, CPU and RSS of the running
-# binary come from /proc. Linux accounts clock ticks in USER_HZ (100 on every
-# OpenWrt target); CPU is the average since process start. null when the core
-# is not running, so the view can tell "idle" from "down".
+# binary come from /proc. Linux accounts clock ticks in USER_HZ (100 on most
+# targets, but read it from getconf where available); CPU is the average
+# since process start. null when the core is not running, so the view can
+# tell "idle" from "down".
 process_json() {
-	PROC_PID="$(pgrep -x oxidns 2>/dev/null | head -n 1)"
+	PROC_PID="$(find_core_pid)"
 	case "$PROC_PID" in
 		''|*[!0-9]*) printf 'null'; return ;;
 	esac
@@ -999,14 +1016,18 @@ process_json() {
 		printf 'null'
 		return
 	}
+	PROC_HZ=100
+	if command -v getconf >/dev/null 2>&1; then
+		PROC_HZ="$(getconf CLK_TCK 2>/dev/null || printf '100')"
+	fi
+	case "$PROC_HZ" in ''|*[!0-9]*) PROC_HZ=100 ;; esac
 	# With "pid (comm)" removed, field 3 (state) is $1, so utime is $12,
 	# stime $13 and starttime $20.
 	set -- $PROC_STAT
 	awk -v now="$PROC_NOW" -v btime="$PROC_BTIME" -v ut="${12:-0}" -v st="${13:-0}" -v start="${20:-0}" \
-		-v rsskb="$PROC_RSS" -v pid="$PROC_PID" 'BEGIN {
-		hz = 100
+		-v rsskb="$PROC_RSS" -v pid="$PROC_PID" -v hz="$PROC_HZ" 'BEGIN {
 		alive = now - btime - start / hz
-		if (alive < 0) alive = 0
+		if (alive < 1) alive = 1
 		printf "{\"pid\":%d,\"uptime_ms\":%.0f,\"cpu_percent\":%.2f,\"memory_mb\":%.1f}", \
 			pid, alive * 1000, (ut + st) / hz / alive * 100, rsskb / 1024
 	}' 2>/dev/null || printf 'null'
@@ -2016,6 +2037,43 @@ emit_log_lines_json() {
 	printf ']}\n'
 }
 
+# The core writes one INFO line per query. Depending on the firmware it may
+# reach syslog only when `option log_syslog 1` is set, or only land in the
+# configured `log.file` (tmpfs on the router). Read the log path from the
+# active config so Diagnostics keeps working in both cases.
+core_log_file_path() {
+	CLF_CONFIG="${CONFIG_PATH:-$DEFAULT_CONFIG_PATH}"
+	[ -r "$CLF_CONFIG" ] || return 1
+	awk '
+		/^log:[[:space:]]*$/ { in_log = 1; next }
+		in_log && /^[^[:space:]#]/ { in_log = 0 }
+		in_log && /^[[:space:]]+file:[[:space:]]*/ {
+			v = $0
+			sub(/^[[:space:]]+file:[[:space:]]*/, "", v)
+			gsub(/["\047]/, "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			if (v != "") print v
+			exit
+		}
+	' "$CLF_CONFIG" 2>/dev/null
+}
+
+read_core_log_file() {
+	RCL_LIMIT="$1"
+	RCL_OUT="$2"
+	RCL_FILE="$(core_log_file_path 2>/dev/null || true)"
+	[ -n "$RCL_FILE" ] && [ -r "$RCL_FILE" ] || RCL_FILE="/tmp/oxidns.log"
+	[ -r "$RCL_FILE" ] || return 1
+	tail -n "$RCL_LIMIT" "$RCL_FILE" 2>/dev/null | awk '
+		BEGIN {
+			esc = sprintf("%c", 27);
+			csi = esc "\\[[0-9;?]*[ -/]*[@-~]";
+		}
+		{ gsub(csi, ""); gsub(/\r/, ""); print; }
+	' > "$RCL_OUT"
+	return 0
+}
+
 read_logread_logs() {
 	LIMIT="$1"
 	OUT_FILE="$2"
@@ -2051,17 +2109,50 @@ emit_logs_recent() {
 	case "$LIMIT" in
 		*[!0-9]*|'') LIMIT=200 ;;
 	esac
+	load_settings
 	TMP_FILE="$(mktemp "$TMP_ROOT/oxidns-logs.XXXXXX")" || {
 		json_error "mktemp_unavailable" "cannot create a temporary log file"
 		return 1
 	}
+	LOG_SOURCE="logread"
+	LOGREAD_OK=1
 	if ! read_logread_logs "$LIMIT" "$TMP_FILE"; then
-		rm -f "$TMP_FILE"
-		json_error "log_read_failed" "cannot read recent system logs"
-		return 1
+		LOGREAD_OK=0
 	fi
-	emit_log_lines_json "logread" "$TMP_FILE"
+	# With log_syslog=0 the core never reaches logread; every query still goes
+	# to log.file. Fall back to that file rather than showing an empty page.
+	if [ ! -s "$TMP_FILE" ]; then
+		if read_core_log_file "$LIMIT" "$TMP_FILE"; then
+			LOG_SOURCE="core-file"
+		elif [ "$LOGREAD_OK" -eq 0 ]; then
+			rm -f "$TMP_FILE"
+			json_error "log_read_failed" "cannot read recent system logs"
+			return 1
+		fi
+	fi
+	emit_log_lines_json "$LOG_SOURCE" "$TMP_FILE"
 	rm -f "$TMP_FILE"
+}
+
+# logs_core: read the core's own structured log ring through its authenticated
+# management API (/api/logs). On v1.7.x the core keeps one INFO line per query
+# in an in-memory ring and may not mirror it to syslog or log.file, so logread
+# and tail of log.file can both be empty while the core has full query logs.
+# Returns the raw JSON body as a string; the browser maps entries[].message to
+# the same text lines the Diagnostics view already parses.
+emit_logs_core() {
+	INPUT="$(cat)"
+	LC_LIMIT="$(input_value limit "$INPUT")"
+	case "$LC_LIMIT" in
+		''|*[!0-9]*) LC_LIMIT=200 ;;
+	esac
+	[ "$LC_LIMIT" -ge 1 ] 2>/dev/null || LC_LIMIT=200
+	[ "$LC_LIMIT" -le 2000 ] 2>/dev/null || LC_LIMIT=2000
+	metrics_core_get "/api/logs" "limit=$LC_LIMIT" || return 1
+	printf '{"ok":true,"body":'
+	json_body_file_string "$METRICS_BODY_FILE"
+	printf '}\n'
+	metrics_body_cleanup
 }
 
 read_error_detail_file() {
@@ -5509,6 +5600,7 @@ case "${1:-}" in
 		printf '"hijack_get":{},'
 		printf '"hijack_save":{"enabled":"boolean","port_mode":"string","port":"number"},'
 		printf '"logs_recent":{"limit":"number"},'
+		printf '"logs_core":{"limit":"number"},'
 		printf '"credentials_status":{},'
 		printf '"credentials_generate":{},'
 		printf '"credentials_set":{"username":"string","password":"string"},'
@@ -5599,6 +5691,9 @@ case "${1:-}" in
 				;;
 			logs_recent)
 				emit_logs_recent
+				;;
+			logs_core)
+				emit_logs_core
 				;;
 			credentials_status)
 				emit_credentials_status

@@ -181,6 +181,33 @@ function statTag(stats, tag) {
 	return 0;
 }
 
+/* Blocking is a normal business decision, but it must still be counted. The
+ * recorder's 24h sample can miss the log_security/log_blocked tags (for
+ * example on a core whose audit DB was just rotated), while the core's own
+ * blackhole counter keeps incrementing. Use the Prometheus counter to fill
+ * only what the recorder does not report, and split ads vs. security by the
+ * quick-setup tag, which embeds seq_blocked / seq_security_blocked. */
+function blockedCounts(metrics, stats) {
+	var promAds = 0, promSec = 0, promTotal = 0;
+	(metrics.blackhole_block_total || []).forEach(function(r) {
+		var v = Number(r.value) || 0;
+		promTotal += v;
+		var tag = String((r.labels && r.labels.plugin_tag) || '');
+		if (/security/i.test(tag)) promSec += v;
+		else if (/block/i.test(tag)) promAds += v;
+	});
+	var recAds = statTag(stats, 'log_blocked');
+	var recSec = statTag(stats, 'log_security');
+	var ads = recAds || promAds;
+	var sec = recSec || promSec;
+	if (!ads && !sec && promTotal > 0)
+		ads = promTotal;
+	return {
+		ads: ads, sec: sec, total: ads + sec,
+		recorded: recAds + recSec, prom: promTotal
+	};
+}
+
 function fmt(n) { return (n || 0).toLocaleString('en-US'); }
 function pct(n) { return (n || 0).toFixed(1) + '%'; }
 function dur(ms) {
@@ -258,8 +285,9 @@ function buildOverview(stats, metrics, system, latency, timeseries) {
 	var proc = system.process || null;
 	var total = stats.query_total || 0;
 	var noWanted = statTag(stats.stats, 'log_no_wanted');
-	var blockAds = statTag(stats.stats, 'log_blocked');
-	var blockSec = statTag(stats.stats, 'log_security');
+	var blocked = blockedCounts(metrics, stats.stats);
+	var blockAds = blocked.ads;
+	var blockSec = blocked.sec;
 	var outbound = statTag(stats.stats, 'log_outbound2cn');
 	var lookup = metricSum(metrics, 'cache_lookup_total');
 	var hitFresh = metricSum(metrics, 'cache_hit_total', 'kind', 'fresh');
@@ -290,7 +318,12 @@ function buildOverview(stats, metrics, system, latency, timeseries) {
 	});
 	var routingRows = ROUTING.map(function(r) {
 		return { name: r.name, count: statTag(stats.stats, r.tag), color: r.color };
-	}).filter(function(r) { return r.count > 0; }).sort(function(a, b) { return b.count - a.count; });
+	}).filter(function(r) { return r.count > 0; });
+	/* The counter may still see blocks the recorder sample missed. Show only
+	 * the difference so the bar never double counts the same query. */
+	if (blocked.total > blocked.recorded)
+		routingRows.push({ name: '拦截', count: blocked.total - blocked.recorded, color: 9 });
+	routingRows.sort(function(a, b) { return b.count - a.count; });
 	var bar = E('div', { 'class': 'stack-bar' });
 	var legend = E('div', { 'class': 'stack-legend' });
 	routingRows.forEach(function(r) {
@@ -419,32 +452,45 @@ var DOMAIN_CATS = [
 	{ id: 'nxdomain', name: 'NXDOMAIN' }
 ];
 
-var CAT_TAGS = {
-	block: 'log_blocked', security: 'log_security', cn_geo: 'log_cn_geo_req',
-	cn_learned: 'log_cn_learned_req', abroad: 'log_abroad_req', cache_cn: 'log_cache_cn',
-	cache_abroad: 'log_cache_abroad', cache_internal: 'log_cache_internal',
-	local: 'log_local', internal: 'log_internal', no_wanted: 'log_no_wanted',
-	outbound2cn: 'log_outbound2cn'
-};
+/* Execution steps are the only source of routing truth: one query can visit
+ * log_abroad_req first and then log_outbound2cn, so the more specific tag has
+ * to win. Order matters here — keep it explicit instead of relying on object
+ * key iteration. */
+var CAT_TAGS = [
+	[ 'security', 'log_security' ],
+	[ 'block', 'log_blocked' ],
+	[ 'outbound2cn', 'log_outbound2cn' ],
+	[ 'cn_learned', 'log_cn_learned_req' ],
+	[ 'cn_geo', 'log_cn_geo_req' ],
+	[ 'cache_internal', 'log_cache_internal' ],
+	[ 'cache_cn', 'log_cache_cn' ],
+	[ 'cache_abroad', 'log_cache_abroad' ],
+	[ 'internal', 'log_internal' ],
+	[ 'local', 'log_local' ],
+	[ 'abroad', 'log_abroad_req' ],
+	[ 'no_wanted', 'log_no_wanted' ]
+];
 
 function domainCategory(record, steps) {
+	steps = steps || [];
+	var has = function(tag) {
+		return steps.some(function(s) { return s.tag === tag; });
+	};
+	var i;
+	for (i = 0; i < CAT_TAGS.length; i++)
+		if (has(CAT_TAGS[i][1]))
+			return CAT_TAGS[i][0];
+
+	/* A list response has no steps; 0.0.0.0 still identifies a block, and
+	 * a missing requested qtype is worth a detail lookup, not a verdict. */
 	var q = record.questions_json && record.questions_json[0];
 	var answers = record.answers_json || [];
 	var addrs = answers.filter(function(a) { return a.rr_type === 'A' || a.rr_type === 'AAAA'; })
 		.map(function(a) { return String(a.payload_text || ''); });
-	var blocked = addrs.length > 0 && addrs.every(function(a) {
+	if (addrs.length > 0 && addrs.every(function(a) {
 		return a.indexOf('0.0.0.0') === 0 || a.indexOf('::') === 0;
-	});
-	if (blocked) {
-		var isSec = (steps || []).some(function(s) { return s.tag === 'log_security'; });
-		return isSec ? 'security' : 'block';
-	}
-	if ((steps || []).length) {
-		for (var cat in CAT_TAGS) {
-			if ((steps || []).some(function(s) { return s.tag === CAT_TAGS[cat]; }))
-				return cat;
-		}
-	}
+	}))
+		return 'block';
 	if (record.rcode === 'Non-Existent Domain') return 'nxdomain';
 	if (q && answers.length > 0 &&
 		!answers.some(function(a) { return a.rr_type === q.qtype; }))
@@ -538,32 +584,38 @@ function buildDomainPanel() {
 		var keys = Object.keys(map);
 		keys.forEach(function(k) { map[k].cat = domainCategory(map[k].sample, null); });
 
-		/* Domains whose category is not inferable from the list response
-		 * need one detail call for their execution steps. Cache by key so
-		 * multiple records of the same domain only cost one RPC. */
-		var need = keys.filter(function(k) {
-			return map[k].cat === 'other' || map[k].cat === 'no_wanted';
-		});
-		var idx = 0, completed = 0, finished = false;
-		var LIMIT = 80;
+		/* The list response has no execution steps. Every routing category —
+		 * including 出口转内销 and 动态学习命中 — exists only in a detail
+		 * record, so enrich every domain once, not just "other" records. */
+		var idx = 0, completed = 0, active = 0, finished = false;
+		var LIMIT = 400, CONCURRENCY = 6;
 		function finishAll() {
 			if (finished) return;
 			finished = true;
 			keys.forEach(function(k) { delete map[k].sample; });
 			done(map);
 		}
-		function fetchNext() {
-			if (idx >= need.length || completed >= LIMIT) { finishAll(); return; }
-			var k = need[idx++];
+		if (!keys.length) { finishAll(); return; }
+		function worker() {
+			if (idx >= keys.length || completed >= LIMIT) {
+				if (--active === 0) finishAll();
+				return;
+			}
+			var k = keys[idx++];
+			completed++;
+			function next() { worker(); }
 			callDetail(map[k].sample.id).then(function(res) {
 				var d = parseBody(res);
-				if (d && d.record && d.record.steps)
-					map[k].cat = domainCategory(d.record, d.record.steps);
-				completed++;
-				fetchNext();
-			}).catch(function() { completed++; fetchNext(); });
+				var rec = d && d.record ? d.record : (d && d.id ? d : null);
+				if (rec && rec.steps && rec.steps.length)
+					map[k].cat = domainCategory(rec, rec.steps);
+				next();
+			}, next);
 		}
-		fetchNext();
+		for (var w = 0; w < Math.min(CONCURRENCY, keys.length); w++) {
+			active++;
+			worker();
+		}
 	}
 
 	/* One ubus reply may not exceed 1 MiB. A full record is roughly 1-2 KB of

@@ -10,6 +10,7 @@
 					"config_read",
 					"settings_read",
 				"logs_recent",
+				"logs_core",
 				"prewarm_read",
 					"hijack_get",
 					"credentials_status",

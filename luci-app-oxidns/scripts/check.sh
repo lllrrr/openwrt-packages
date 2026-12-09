@@ -155,6 +155,36 @@ grep -q '^resolve_api_credentials()' root/usr/libexec/rpcd/luci.oxidns
 test "$(grep -c '^[[:space:]]*resolve_api_credentials$' root/usr/libexec/rpcd/luci.oxidns)" -ge 2
 awk '/^metrics_core_get\(\)/{f=1} f&&/resolve_api_credentials/{ok=1} f&&/^}/{exit ok?0:1}' root/usr/libexec/rpcd/luci.oxidns
 awk '/^metrics_core_get\(\)/{f=1} f&&/load_api_credentials/{bad=1} f&&/^}/{exit bad?1:0}' root/usr/libexec/rpcd/luci.oxidns
+# [Diagnostics] With log_syslog=0 the core writes only to log.file; logread
+# stays empty even though every query is logged. Keep the file fallback.
+grep -q '^core_log_file_path()' root/usr/libexec/rpcd/luci.oxidns
+grep -q '^read_core_log_file()' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'read_core_log_file "\$LIMIT" "\$TMP_FILE"' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'emit_log_lines_json "\$LOG_SOURCE"' root/usr/libexec/rpcd/luci.oxidns
+# [Diagnostics] v1.7.x keeps per-query INFO in an in-memory ring exposed at
+# /api/logs, which is the only reliable source when syslog/log.file are empty.
+grep -q '^emit_logs_core()' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'metrics_core_get "/api/logs"' root/usr/libexec/rpcd/luci.oxidns
+grep -q '"logs_core"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
+grep -q 'callLogsCore' htdocs/luci-static/resources/view/oxidns/logs.js
+grep -q 'parseCoreLogBody' htdocs/luci-static/resources/view/oxidns/logs.js
+# [Process cards] PID discovery is pure /proc: comm is the executable name,
+# so one walk of /proc/[0-9]*/comm is exact and needs no pidof/pgrep applet.
+grep -q '^find_core_pid()' root/usr/libexec/rpcd/luci.oxidns
+grep -q '/proc/\[0-9\]\*' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'FCP_DIR/comm' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'PROC_PID="\$(find_core_pid)"' root/usr/libexec/rpcd/luci.oxidns
+# service_running() must reuse the same /proc path, not a pgrep fallback.
+grep -q '\[ -n "\$(find_core_pid)" \]' root/usr/libexec/rpcd/luci.oxidns
+if grep -qE 'pidof oxidns|pgrep -x oxidns' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "error: process discovery must not use pidof/pgrep, only /proc" >&2
+	exit 1
+fi
+# [Metrics] blocked totals must survive a missing recorder row, and the
+# outbound2cn stage must outrank the earlier abroad log in domain filtering.
+grep -q 'blackhole_block_total' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q "\[ 'outbound2cn', 'log_outbound2cn' \]" htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'callDetail(map\[k\].sample.id)' htdocs/luci-static/resources/view/oxidns/metrics.js
 # Boot self-heal: missing/unsafe/incomplete credential files must be
 # regenerated before procd builds the env, otherwise a fresh firmware with an
 # unresolvable ${OXIDNS_API_USER}/${OXIDNS_API_PASS} leaves the API/WebUI dead.
@@ -198,6 +228,7 @@ grep -q 'config_upstreams' root/usr/libexec/rpcd/luci.oxidns
 grep -q ',"ttl":' root/usr/libexec/rpcd/luci.oxidns
 grep -q '"upstream_probe"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q 'upstream-probe' htdocs/luci-static/resources/view/oxidns/logs.js
+grep -q "id.*oxidns-log-limit" htdocs/luci-static/resources/view/oxidns/logs.js
 grep -q 'upstream-probe' htdocs/luci-static/resources/view/oxidns/parts/overview.js
 # [Full core probe] keep the RPC, ACL and the Logs panel wired together.
 grep -q '"core_probe"' root/usr/libexec/rpcd/luci.oxidns

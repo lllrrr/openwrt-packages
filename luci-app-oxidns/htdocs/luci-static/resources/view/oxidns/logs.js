@@ -11,6 +11,17 @@ var callLogsRecent = rpc.declare({
 	expect: {}
 });
 
+/* The core keeps its own structured query log ring and exposes it through
+ * /api/logs. On v1.7.x this is the only place a per-query INFO line is
+ * guaranteed to exist; syslog/log.file may stay empty. Prefer it, fall back
+ * to the logread/core-file reader on older cores. */
+var callLogsCore = rpc.declare({
+	object: 'luci.oxidns',
+	method: 'logs_core',
+	params: [ 'limit' ],
+	expect: {}
+});
+
 var callUpstreamProbe = rpc.declare({
 	object: 'luci.oxidns',
 	method: 'upstream_probe',
@@ -60,7 +71,7 @@ var state = {
 	renderedSig: '',
 	paused: false,
 	followTail: true,
-	limit: 100,
+	limit: 300,
 	clearBaseline: null,
 	clearCursor: 0,
 	inFlight: false,
@@ -179,6 +190,49 @@ function byId(id) {
 function normalizeLines(result) {
 	var lines = result && result.lines;
 	return Array.isArray(lines) ? lines : [];
+}
+
+/* Convert the core /api/logs JSON body into the plain text lines the view
+ * already parses. Each entry is {"timestamp":..,"message":"query_summary ..."};
+ * the message is the full INFO line, so keep it verbatim and prefix the time
+ * only when it is not already present. */
+function coreLogsToResult(body) {
+	var entries = body && body.entries;
+	if (!Array.isArray(entries))
+		return null;
+	var lines = [];
+	for (var i = 0; i < entries.length; i++) {
+		var msg = entries[i] && entries[i].message;
+		if (typeof msg != 'string' || !msg.length)
+			continue;
+		lines.push(msg);
+	}
+	return { ok: true, source: 'core', lines: lines };
+}
+
+function parseCoreLogBody(raw) {
+	if (raw == null) return null;
+	if (typeof raw == 'object') return coreLogsToResult(raw);
+	if (typeof raw != 'string') return null;
+	var body;
+	try { body = JSON.parse(raw); } catch (e) { return null; }
+	return coreLogsToResult(body);
+}
+
+/* Preferred log source: the core's own ring via /api/logs. If the core is
+ * older, unauthenticated here, or returns no entries, fall back to the
+ * existing logread / log.file reader so nothing regresses. */
+function fetchLogs() {
+	return Promise.resolve(callLogsCore(state.limit)).then(function(res) {
+		if (res && res.ok !== false) {
+			var converted = parseCoreLogBody(res.body);
+			if (converted && converted.lines.length)
+				return converted;
+		}
+		return callLogsRecent(state.limit);
+	}, function() {
+		return callLogsRecent(state.limit);
+	});
 }
 
 function extractField(line, field) {
@@ -408,7 +462,7 @@ function refreshLogs() {
 
 	state.inFlight = true;
 
-	return Promise.resolve(callLogsRecent(state.limit)).then(function(result) {
+	return fetchLogs().then(function(result) {
 		state.inFlight = false;
 
 		if (!result || result.ok === false)
@@ -549,6 +603,28 @@ function filterBar() {
 			}, E('option', { 'value': '' }, _('All'))));
 		})(FILTER_FIELDS[i]);
 	}
+
+	/* Keyword search only sees the loaded window. A busy resolver can push a
+	 * blocked query out of 100 lines within seconds, so let the operator
+	 * widen the window instead of concluding the query was not logged. */
+	var limitSel = E('select', {
+		'id': 'oxidns-log-limit',
+		'class': 'cbi-input-select',
+		'style': 'max-width: 110px;',
+		'change': function(ev) {
+			state.limit = parseInt(ev.target.value, 10) || 300;
+			state.rawLines = state.rawLines.slice(-state.limit);
+			renderLines();
+			refreshLogs();
+		}
+	}, [
+		E('option', { 'value': '100' }, '100'),
+		E('option', { 'value': '300' }, '300'),
+		E('option', { 'value': '1000' }, '1000')
+	]);
+	limitSel.value = String(state.limit);
+	bar.appendChild(filterLabel('行数'));
+	bar.appendChild(limitSel);
 
 	bar.appendChild(controlButton(_('Reset'), resetFilters, 'neutral'));
 

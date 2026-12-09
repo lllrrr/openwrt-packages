@@ -1,6 +1,0 @@
-#!/bin/sh
-if nft list table inet route_filter >/dev/null 2>&1; then
-	echo "running"
-else
-	echo "stopped"
-fi

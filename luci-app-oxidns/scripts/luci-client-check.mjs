@@ -92,7 +92,11 @@ const PROM = [
 	'forward_upstream_success_total{plugin_tag="forward",upstream="223.5.5.5"} 2990',
 	'forward_upstream_latency_count{plugin_tag="forward",upstream="223.5.5.5"} 2990',
 	'forward_upstream_latency_sum_ms{plugin_tag="forward",upstream="223.5.5.5"} 29900',
-	'server_request_total{plugin_tag="udp_server",protocol="udp"} 4321'
+	'server_request_total{plugin_tag="udp_server",protocol="udp"} 4321',
+	// Recorder stats below intentionally have no log_blocked/log_security
+	// row: the core's own counter must still fill the blocked card.
+	'blackhole_block_total{plugin_tag="qs.exec.seq_blocked.1.black_hole"} 2',
+	'blackhole_block_total{plugin_tag="qs.exec.seq_security_blocked.1.black_hole"} 3'
 ].join('\n');
 const RECORDER = {
 	plugins: { ok: true, query_total: 4321, stats: [
@@ -140,8 +144,21 @@ function ubusReply(obj, method, params) {
 		]);
 		return { ok: true, body: JSON.stringify({ ok: true, next_cursor: last ? '1760000000000:1' : '', records }) };
 	}
-	case 'luci.oxidns.recorder_record_detail': return { ok: true, body: JSON.stringify(RECORDER.records.records[0]) };
+	case 'luci.oxidns.recorder_record_detail': {
+		// One query can visit several log stages. The most specific routing
+		// tag wins, so the outbound2cn domain must not show up as "abroad".
+		const record = Object.assign({}, RECORDER.records.records[0]);
+		record.steps = [
+			{ kind: 'executor', tag: 'log_abroad_req', outcome: 'entered' },
+			{ kind: 'executor', tag: 'log_outbound2cn', outcome: 'entered' }
+		];
+		return { ok: true, body: JSON.stringify({ ok: true, record }) };
+	}
 	case 'luci.oxidns.metrics_snapshot': return { ok: true, text: PROM };
+	case 'luci.oxidns.logs_core': return { ok: true, body: JSON.stringify({ ok: true, entries: [
+		{ timestamp: '2026-01-01T00:00:00Z', message: 'query_summary plugin=log_security title=安全拦截 qname=api.miwifi.com qtype=A' }
+	] }) };
+	case 'luci.oxidns.logs_recent': return { ok: true, source: 'logread', lines: [] };
 	case 'luci.oxidns.status': return { ok: true, core: { installed: true, version: '1.7.1' },
 		process: { pid: 42, uptime_ms: 3600000, cpu_percent: 1.5, memory_mb: 42.5 } };
 	default: return { ok: true };
@@ -480,6 +497,14 @@ const mNode = document.getElementById('view');
 check('metrics: no failure banner', !mNode.querySelector('.alert-message'),
 	mNode.querySelector('.alert-message') && mNode.querySelector('.alert-message').textContent);
 const mText = mNode.textContent;
+function metricCard(label) {
+	return Array.from(mNode.querySelectorAll('.metric-card'))
+		.find(c => c.querySelector('.metric-label')?.textContent.trim() === label);
+}
+const blockedCard = metricCard('拦截总计');
+check('metrics: blocked total survives a missing recorder row',
+	!!blockedCard && /5/.test(blockedCard.textContent) && /广告\s*2/.test(blockedCard.textContent) &&
+	/安全\s*3/.test(blockedCard.textContent), blockedCard && blockedCard.textContent);
 check('metrics: overview shows the query total', mText.includes('4,321'));
 check('metrics: overview shows the average latency', mText.includes('12.5 ms'));
 check('metrics: overview shows the cache hit rate', mText.includes('90.0%'));
@@ -502,6 +527,11 @@ const pageCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder
 check('metrics: cursor walk stops when the recorder has no next page', pageCalls.length === 2 && !pageCalls[0][2].cursor && !!pageCalls[1][2].cursor && pageCalls.every(c => c[2].limit === 200),
 	JSON.stringify(pageCalls.map(c => c[2])));
 check('metrics: domains tab lists a queried name', mNode.textContent.includes('baidu.com'));
+const outboundRow = Array.from(mNode.querySelectorAll('.domain-table tr'))
+	.find(tr => /baidu\.com/.test(tr.textContent));
+check('metrics: outbound2cn wins over the earlier abroad log',
+	!!outboundRow && /出口转内销/.test(outboundRow.textContent) && !/国外请求/.test(outboundRow.textContent),
+	outboundRow && outboundRow.textContent);
 
 // An rpcd-side failure travels as { ok: false, code, message } inside the body.
 // It must become a banner, never a page of zeros that looks like "no traffic".
