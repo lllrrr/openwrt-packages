@@ -1,0 +1,48 @@
+{
+	"admin/services/mosdns": {
+		"title": "MosDNS",
+		"order": 45,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-mosdns-ui" ]
+		}
+	},
+
+	"admin/services/mosdns/overview": {
+		"title": "概览仪表盘",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "mosdns/overview"
+		}
+	},
+
+	"admin/services/mosdns/hosts": {
+		"title": "DNS 覆写 (Hosts)",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "mosdns/hosts"
+		}
+	},
+
+	"admin/services/mosdns/upstreams": {
+		"title": "上游候选管理",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "mosdns/upstreams"
+		}
+	},
+
+	"admin/services/mosdns/rules": {
+		"title": "自定义规则与日志",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "mosdns/rules"
+		}
+	}
+}

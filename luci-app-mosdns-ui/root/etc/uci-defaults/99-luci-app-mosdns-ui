@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+
+chmod 0755 \
+	/usr/share/mosdns-ui/mosdns_metrics_sample.sh \
+	/usr/share/mosdns-ui/patch_config.uc \
+	/usr/share/rpcd/ucode/luci.mosdns 2>/dev/null || true
+
+CRON_FILE="/etc/crontabs/root"
+SAMPLE_BIN="/usr/share/mosdns-ui/mosdns_metrics_sample.sh"
+
+touch "$CRON_FILE" 2>/dev/null || true
+if [ -f "$CRON_FILE" ] && ! grep -Fq 'mosdns_metrics_sample.sh' "$CRON_FILE"; then
+	printf '* * * * * %s\n' "$SAMPLE_BIN" >> "$CRON_FILE"
+	/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+fi
+
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache*
+/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+
+exit 0

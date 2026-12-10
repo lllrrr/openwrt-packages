@@ -1,0 +1,75 @@
+{
+  "luci-app-dashboard": {
+    "description": "Read dashboard metrics and control router power state",
+    "read": {
+      "ubus": {
+        "system": [
+          "info",
+          "board"
+        ],
+        "luci-rpc": [
+          "getNetworkDevices",
+          "getWirelessDevices"
+        ],
+        "network.interface": [
+          "dump"
+        ],
+        "file": [
+          "read",
+          "exec"
+        ],
+        "luci": [
+          "getMountPoints",
+          "getBuiltinEthernetPorts"
+        ],
+        "dashboard": [
+          "history"
+        ]
+      },
+      "file": {
+        "/proc/stat": [
+          "read"
+        ],
+        "/etc/resolv.conf": [
+          "read"
+        ],
+        "/bin/cat /proc/self/mountinfo": [
+          "exec"
+        ],
+        "/proc/sys/net/netfilter/nf_conntrack_count": [
+          "read"
+        ],
+        "/proc/sys/net/netfilter/nf_conntrack_max": [
+          "read"
+        ],
+        "/usr/libexec/dashboard-temperature": [
+          "exec"
+        ],
+        "/etc/board.json": [
+          "read"
+        ],
+        "/usr/libexec/dashboard-docker": [
+          "exec"
+        ]
+      },
+      "uci": [
+        "firewall"
+      ]
+    },
+    "write": {
+      "ubus": {
+        "file": [
+          "exec"
+        ],
+        "system": [
+          "reboot"
+        ]
+      },
+      "file": {
+        "/sbin/poweroff": [
+          "exec"
+        ]
+      }
+    }
+  }
+}

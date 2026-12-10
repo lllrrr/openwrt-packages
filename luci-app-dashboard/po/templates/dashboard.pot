@@ -1,0 +1,454 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "dashboard"
+msgid "1 hour"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "1 min"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "5 min"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "10 min"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "30 min"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "(%s-second peak)"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "(system resolver)"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s client"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s clients"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s container"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s containers"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s device"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s devices"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s, firewall zone %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s: %s used, %s of %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%s: capacity unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%sd %sh %sm"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%sh %sm"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Access point"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Ad-hoc"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Auto · %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Avg %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Avg —"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "CPU usage"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Capacity unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Client"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Close"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Collecting CPU statistics"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Collecting samples"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Connected"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Connections"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Copy IP address %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Copy failed. Select and copy the address manually."
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Created"
+msgstr ""
+
+msgid "Dashboard"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Device enabled"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Device temperature"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Device totals"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Device unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Disabled"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Disconnected"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Disk usage"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Docker service unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Docker status"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Down"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Error"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Free %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Free —"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "IP address copied"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Limit %s · Used %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Loading"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Loading disk capacity"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Loading ports"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Memory breakdown unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Memory usage"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Mesh"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Monitored network device"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Mount information unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Physical interfaces"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Network traffic"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No containers"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No device available"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No link"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No native port information found"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Not assigned"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Not running"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Open"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Now"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Paused"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Peak %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Peak —"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Power off"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Power off failed"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Power off failed with code %s."
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Power off router"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Power off the router? The device must be turned on manually afterwards."
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Public IPv4"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Reboot"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Reboot failed"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Reboot router"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Reboot the router? All network connections will be interrupted."
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Removing"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Restarting"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Root filesystem /"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Running"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Sampling"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Sampling started"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Selected device unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Starting"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Stopped"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "System status"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "System uptime"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Temperature"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Temperature %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "The reboot command failed with code %s."
+msgstr ""
+
+msgctxt "dashboard"
+msgid "The router is rebooting. The page will disconnect shortly."
+msgstr ""
+
+msgctxt "dashboard"
+msgid "The router is shutting down. The page will disconnect shortly."
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Total %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Total —"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Traffic time range"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Traffic rate scale"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Traffic sampling service unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Unavailable"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Unhealthy"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Unknown"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Unknown state"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Up"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Used %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Used %s; buffers %s; cache %s; free %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "User (including nice): %s; system (including interrupts): %s; steal: %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Wireless status"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Waiting for traffic samples…"
+msgstr ""

@@ -1,0 +1,1668 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: Apache-2.0
+'use strict';
+
+import { readfile, writefile, open, stat, rename, unlink, popen, access } from 'fs';
+import { sha256 } from 'digest';
+
+function resolve_mosdns_dir() {
+	if (stat('/mnt/data/mosdns/config.yaml'))
+		return '/mnt/data/mosdns';
+	if (stat('/etc/mosdns/config.yaml'))
+		return '/etc/mosdns';
+	return '/etc/mosdns';
+}
+
+function resolve_mosdns_bin(dir) {
+	let local_bin = `${dir}/mosdns`;
+	if (access(local_bin, 'x'))
+		return local_bin;
+	if (access('/usr/bin/mosdns', 'x'))
+		return '/usr/bin/mosdns';
+	return local_bin;
+}
+
+function resolve_update_script() {
+	const candidates = [
+		'/usr/share/mosdns-ui/update_mosdns_rules.sh',
+		'/etc/mosdns/update_rules.sh',
+		'/root/my_sh/update_mosdns_rules.sh'
+	];
+	for (let i = 0; i < length(candidates); i++) {
+		if (access(candidates[i], 'x'))
+			return candidates[i];
+	}
+	return candidates[0];
+}
+
+const MOSDNS_DIR       = resolve_mosdns_dir();
+const MOSDNS_BIN       = resolve_mosdns_bin(MOSDNS_DIR);
+const CONFIG_PATH      = `${MOSDNS_DIR}/config.yaml`;
+const CONFIG_BAK       = `${MOSDNS_DIR}/config.yaml.bak`;
+const UPSTREAMS_PATH   = `${MOSDNS_DIR}/upstreams.json`;
+const UPSTREAMS_BAK    = `${MOSDNS_DIR}/upstreams.json.bak`;
+const INIT_SCRIPT      = '/etc/init.d/mosdns';
+const UPDATE_SCRIPT    = resolve_update_script();
+const LOG_RUN          = '/tmp/mosdns.log';
+const LOG_UPDATE       = '/tmp/mosdns_update.log';
+const STATS_JSONL      = '/tmp/mosdns_stats.jsonl';
+const UPDATE_LOCK      = '/tmp/mosdns_update.lock';
+const EDIT_LOCK        = '/tmp/mosdns_edit.lock';
+const PROBE_LOCK       = '/tmp/mosdns_probe.lock';
+const API_BASE         = 'http://127.0.0.1:9099';
+const MAX_FILE_BYTES   = 524288; // 512 KiB
+const MAX_LOG_READ     = 524288; // 512 KiB tail window
+
+const FILE_WHITELIST = {
+	'hosts':         `${MOSDNS_DIR}/hosts.txt`,
+	'custom-allow':  `${MOSDNS_DIR}/rules/custom-allow.txt`,
+	'custom-block':  `${MOSDNS_DIR}/rules/custom-block.txt`,
+	'custom-direct': `${MOSDNS_DIR}/rules/custom-direct.txt`,
+	'custom-remote': `${MOSDNS_DIR}/rules/custom-remote.txt`
+};
+
+const GROUP_ORDER = [ 'forward_local', 'forward_native', 'forward_remote' ];
+const GROUP_META = {
+	forward_local: {
+		title: '国内加密主上游',
+		desc: '国内域名与 fallback 主路使用（并发竞速）'
+	},
+	forward_native: {
+		title: '原生直连组上游',
+		desc: '原生直连客户端分组使用，不经过分流与广告过滤'
+	},
+	forward_remote: {
+		title: '海外直连加密上游',
+		desc: '海外域名与 fallback 备路使用；部分运营商网络直连海外 UDP/853 DoQ 可能超时，建议先测速验证'
+	}
+};
+
+function shellquote(s) {
+	return "'" + replace('' + s, /'/g, "'\\''") + "'";
+}
+
+function has_ctrl_chars(s) {
+	if (type(s) != 'string')
+		return false;
+	for (let i = 0; i < length(s); i++) {
+		let c = ord(s, i);
+		if (c < 32 || c == 127)
+			return true;
+	}
+	return false;
+}
+
+function read_text(path) {
+	let s = readfile(path);
+	return (type(s) == 'string') ? s : null;
+}
+
+function run_cmd(cmd) {
+	let fd = popen(cmd, 'r');
+	if (!fd)
+		return { code: -1, stdout: '' };
+	let out = fd.read('all') || '';
+	let code = fd.close();
+	return { code: code, stdout: out };
+}
+
+function atomic_write(path, content) {
+	let ts = clock(true);
+	let tmp = `${path}.tmp.${ts[0]}_${ts[1]}`;
+	let n = writefile(tmp, content);
+	if (n == null || n < 0) {
+		unlink(tmp);
+		return false;
+	}
+	if (!rename(tmp, path)) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+function copy_file(src, dst) {
+	let data = read_text(src);
+	if (data == null)
+		return false;
+	return atomic_write(dst, data);
+}
+
+function count_active_lines(content) {
+	if (!content)
+		return 0;
+	let lines = split(content, '\n');
+	let cnt = 0;
+	for (let i = 0; i < length(lines); i++) {
+		let l = trim(lines[i]);
+		if (l != '' && substr(l, 0, 1) != '#')
+			cnt++;
+	}
+	return cnt;
+}
+
+// ---------------------------------------------------------------------------
+// 进程状态与 Prometheus 指标解析
+// ---------------------------------------------------------------------------
+
+function get_mosdns_pid() {
+	let r = run_cmd('pidof mosdns 2>/dev/null');
+	if (r.code != 0)
+		return 0;
+	let m = match(trim(r.stdout), /^([0-9]+)/);
+	return m ? +m[1] : 0;
+}
+
+function get_proc_info(pid) {
+	if (!pid || pid <= 0)
+		return { rss_kb: 0, uptime_s: 0 };
+
+	let rss_kb = 0;
+	let status_raw = read_text(`/proc/${pid}/status`);
+	if (status_raw) {
+		let m = match(status_raw, /VmRSS:[[:space:]]+([0-9]+)[[:space:]]+kB/);
+		if (m) rss_kb = +m[1];
+	}
+
+	let uptime_s = 0;
+	let up_raw = read_text('/proc/uptime');
+	let stat_raw = read_text(`/proc/${pid}/stat`);
+	if (up_raw && stat_raw) {
+		let mu = match(trim(up_raw), /^([0-9]+(\.[0-9]+)?)/);
+		let rp = rindex(stat_raw, ') ');
+		if (mu && rp >= 0) {
+			let rest = split(trim(substr(stat_raw, rp + 2)), /[[:space:]]+/);
+			// ')' 之后第 1 个为 state (字段3)，第 20 个为 starttime (字段22)
+			if (length(rest) >= 20) {
+				let start_ticks = +rest[19];
+				let diff = (+mu[1]) - (start_ticks / 100.0);
+				uptime_s = (diff > 0) ? int(diff) : 0;
+			}
+		}
+	}
+
+	return { rss_kb, uptime_s };
+}
+
+let cached_version = null;
+function get_mosdns_version() {
+	if (cached_version != null)
+		return cached_version;
+	let r = run_cmd(`${MOSDNS_BIN} version 2>/dev/null`);
+	let v = trim(r.stdout);
+	cached_version = (v != '') ? v : 'unknown';
+	return cached_version;
+}
+
+function get_cache_capacities() {
+	let caps = { main: 10000, native: 4096 };
+	let cfg = read_text(CONFIG_PATH);
+	if (!cfg)
+		return caps;
+	let lines = split(cfg, '\n');
+	let cur = null;
+	for (let i = 0; i < length(lines); i++) {
+		let l = lines[i];
+		if (match(l, /^  - tag:[[:space:]]+cache_main[[:space:]]*$/)) { cur = 'main'; continue; }
+		if (match(l, /^  - tag:[[:space:]]+cache_native[[:space:]]*$/)) { cur = 'native'; continue; }
+		if (match(l, /^  - tag:/)) { cur = null; continue; }
+		if (cur) {
+			let ms = match(l, /^[[:space:]]+size:[[:space:]]+([0-9]+)/);
+			if (ms) {
+				caps[cur] = +ms[1];
+				cur = null;
+			}
+		}
+	}
+	return caps;
+}
+
+function fetch_metrics_raw() {
+	let r = run_cmd(`curl -fsS --max-time 2 ${API_BASE}/metrics 2>/dev/null`);
+	if (r.code != 0 || length(r.stdout) == 0)
+		return null;
+	return r.stdout;
+}
+
+function extract_prom_label(line, key) {
+	let needle = `${key}="`;
+	let pos = index(line, needle);
+	if (pos < 0)
+		return '';
+	let rest = substr(line, pos + length(needle));
+	let end = index(rest, '"');
+	if (end < 0)
+		return '';
+	return substr(rest, 0, end);
+}
+
+function parse_metrics(raw) {
+	let caps = get_cache_capacities();
+	let res = {
+		total: 0,
+		err: 0,
+		threads: 0,
+		latency_avg_ms: 0,
+		hosts: 0,
+		blocked: 0,
+		cn: 0,
+		foreign: 0,
+		native: 0,
+		cache: {
+			main:   { query: 0, hit: 0, lazy_hit: 0, size: 0, max_size: caps.main },
+			native: { query: 0, hit: 0, lazy_hit: 0, size: 0, max_size: caps.native }
+		}
+	};
+
+	if (!raw)
+		return res;
+
+	let lat_sum = 0.0;
+	let lat_cnt = 0.0;
+	let local_q = 0;
+	let fb_local = 0;
+	let remote_q = 0;
+	let fb_remote = 0;
+
+	let lines = split(raw, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let l = trim(lines[i]);
+		if (l == '' || substr(l, 0, 1) == '#')
+			continue;
+
+		let sp = rindex(l, ' ');
+		if (sp < 0)
+			continue;
+		let val = +substr(l, sp + 1);
+		let metric_part = substr(l, 0, sp);
+
+		let tag = extract_prom_label(metric_part, 'tag');
+		if (tag == '')
+			tag = extract_prom_label(metric_part, 'name');
+
+		if (match(metric_part, /^(mosdns_)?metrics_collector_query_total(\{|$)/)) {
+			if (tag == 'total') res.total = int(val);
+			else if (tag == 'hosts') res.hosts = int(val);
+			else if (tag == 'ad_block') res.blocked = int(val);
+			else if (tag == 'local') local_q = int(val);
+			else if (tag == 'fallback_local') fb_local = int(val);
+			else if (tag == 'remote') remote_q = int(val);
+			else if (tag == 'fallback_remote') fb_remote = int(val);
+			else if (tag == 'native') res.native = int(val);
+		} else if (match(metric_part, /^(mosdns_)?metrics_collector_err_total(\{|$)/)) {
+			if (tag == 'total') res.err = int(val);
+		} else if (match(metric_part, /^(mosdns_)?metrics_collector_thread(\{|$)/)) {
+			if (tag == 'total') res.threads = int(val);
+		} else if (match(metric_part, /^(mosdns_)?metrics_collector_response_latency_millisecond_sum(\{|$)/)) {
+			if (tag == 'total') lat_sum = val;
+		} else if (match(metric_part, /^(mosdns_)?metrics_collector_response_latency_millisecond_count(\{|$)/)) {
+			if (tag == 'total') lat_cnt = val;
+		} else if (match(metric_part, /^(mosdns_)?cache_query_total(\{|$)/)) {
+			if (tag == 'cache_main') res.cache.main.query = int(val);
+			else if (tag == 'cache_native') res.cache.native.query = int(val);
+		} else if (match(metric_part, /^(mosdns_)?cache_hit_total(\{|$)/)) {
+			if (tag == 'cache_main') res.cache.main.hit = int(val);
+			else if (tag == 'cache_native') res.cache.native.hit = int(val);
+		} else if (match(metric_part, /^(mosdns_)?cache_lazy_hit_total(\{|$)/)) {
+			if (tag == 'cache_main') res.cache.main.lazy_hit = int(val);
+			else if (tag == 'cache_native') res.cache.native.lazy_hit = int(val);
+		} else if (match(metric_part, /^(mosdns_)?cache_size_current(\{|$)/)) {
+			if (tag == 'cache_main') res.cache.main.size = int(val);
+			else if (tag == 'cache_native') res.cache.native.size = int(val);
+		}
+	}
+
+	res.cn = local_q + fb_local;
+	res.foreign = remote_q + fb_remote;
+	res.latency_avg_ms = (lat_cnt > 0) ? (+sprintf('%.2f', (lat_sum * 1.0) / lat_cnt)) : 0;
+	return res;
+}
+
+function is_update_running() {
+	if (!stat(UPDATE_LOCK))
+		return false;
+	let r = run_cmd(`flock -n ${UPDATE_LOCK} true 2>/dev/null`);
+	return (r.code != 0);
+}
+
+function get_last_update_info() {
+	let st = stat(LOG_UPDATE);
+	if (st) {
+		let txt = read_text(LOG_UPDATE) || '';
+		let lines = split(txt, '\n');
+		let has_err = false;
+		// 检查最近一次更新段落是否有 ERROR
+		for (let i = length(lines) - 1; i >= 0; i--) {
+			let l = lines[i];
+			if (index(l, 'ERROR:') >= 0)
+				has_err = true;
+			if (index(l, '=== Start updating MosDNS rules ===') >= 0)
+				break;
+		}
+		return { ts: st.mtime, ok: !has_err };
+	}
+	// 日志在重启后可能不在 /tmp，回退到规则文件 mtime
+	let rs = stat(`${MOSDNS_DIR}/rules/direct-list.txt`);
+	if (rs)
+		return { ts: rs.mtime, ok: true };
+	return { ts: 0, ok: true };
+}
+
+function read_upstreams_doc() {
+	let raw = read_text(UPSTREAMS_PATH);
+	if (!raw)
+		return null;
+	try {
+		let doc = json(raw);
+		if (type(doc) == 'object' && type(doc.groups) == 'array')
+			return { raw, doc };
+	} catch (e) {}
+	return null;
+}
+
+function build_upstreams_summary() {
+	let summary = {
+		forward_local:  { active: 0, total: 0, concurrent: 2 },
+		forward_native: { active: 0, total: 0, concurrent: 2 },
+		forward_remote: { active: 0, total: 0, concurrent: 2 }
+	};
+	let u = read_upstreams_doc();
+	if (!u)
+		return summary;
+	for (let i = 0; i < length(u.doc.groups); i++) {
+		let g = u.doc.groups[i];
+		if (!summary[g.tag])
+			continue;
+		let cands = (type(g.candidates) == 'array') ? g.candidates : [];
+		let act = 0;
+		for (let j = 0; j < length(cands); j++) {
+			if (cands[j] && cands[j].enabled)
+				act++;
+		}
+		summary[g.tag] = {
+			active: act,
+			total: length(cands),
+			concurrent: +(g.concurrent || 2)
+		};
+	}
+	return summary;
+}
+
+// ---------------------------------------------------------------------------
+// 日志读取（高效尾部窗口，防止大文件阻塞 rpcd）
+// ---------------------------------------------------------------------------
+
+function read_log_tail(path, max_bytes) {
+	let st = stat(path);
+	if (!st)
+		return { exists: false, size: 0, mtime: 0, text: '' };
+	let fh = open(path, 'r');
+	if (!fh)
+		return { exists: false, size: st.size, mtime: st.mtime, text: '' };
+
+	let start_off = (st.size > max_bytes) ? (st.size - max_bytes) : 0;
+	if (start_off > 0)
+		fh.seek(start_off, 0);
+	let chunk = fh.read('all') || '';
+	fh.close();
+
+	// 若从文件中间开始读，丢弃第一条不完整行
+	if (start_off > 0) {
+		let nl = index(chunk, '\n');
+		if (nl >= 0)
+			chunk = substr(chunk, nl + 1);
+	}
+	return { exists: true, size: st.size, mtime: st.mtime, text: chunk };
+}
+
+function read_log_since(path, offset) {
+	let st = stat(path);
+	if (!st || st.size <= offset)
+		return [];
+	let fh = open(path, 'r');
+	if (!fh)
+		return [];
+	let start = (st.size - offset > 65536) ? (st.size - 65536) : offset;
+	if (start > 0)
+		fh.seek(start, 0);
+	let chunk = fh.read('all') || '';
+	fh.close();
+	let lines = split(replace(chunk, /\r\n/g, '\n'), '\n');
+	let out = [];
+	for (let i = 0; i < length(lines); i++) {
+		if (trim(lines[i]) != '')
+			push(out, lines[i]);
+	}
+	return out;
+}
+
+function tail_lines_array(path, limit) {
+	let r = read_log_tail(path, 65536);
+	if (!r.exists)
+		return [];
+	let raw_lines = split(replace(r.text, /\r\n/g, '\n'), '\n');
+	let clean = [];
+	for (let i = 0; i < length(raw_lines); i++) {
+		if (raw_lines[i] != '')
+			push(clean, raw_lines[i]);
+	}
+	if (length(clean) > limit)
+		return slice(clean, length(clean) - limit);
+	return clean;
+}
+
+// ---------------------------------------------------------------------------
+// 语法校验器（IPv4 / IPv6 / 域名 / Hosts / custom-* / Upstreams）
+// ---------------------------------------------------------------------------
+
+function is_valid_ipv4(s) {
+	let m = match(s, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);
+	if (!m)
+		return false;
+	for (let i = 1; i <= 4; i++) {
+		let seg = m[i];
+		if (length(seg) > 1 && substr(seg, 0, 1) == '0')
+			return false;
+		let n = +seg;
+		if (n < 0 || n > 255)
+			return false;
+	}
+	return true;
+}
+
+function is_valid_ipv6(s) {
+	if (type(s) != 'string' || length(s) < 2 || length(s) > 39)
+		return false;
+	if (index(s, ':') < 0 || index(s, '%') >= 0 || index(s, ':::') >= 0)
+		return false;
+	if (!match(s, /^[0-9a-fA-F:.]+$/))
+		return false;
+
+	let parts = split(s, '::');
+	if (length(parts) > 2)
+		return false;
+
+	function check_groups(part, allow_v4_tail) {
+		if (part == '')
+			return 0;
+		let gs = split(part, ':');
+		let cnt = 0;
+		for (let i = 0; i < length(gs); i++) {
+			let g = gs[i];
+			if (allow_v4_tail && i == length(gs) - 1 && index(g, '.') >= 0) {
+				if (!is_valid_ipv4(g))
+					return -1;
+				cnt += 2;
+			} else {
+				if (!match(g, /^[0-9a-fA-F]{1,4}$/))
+					return -1;
+				cnt += 1;
+			}
+		}
+		return cnt;
+	}
+
+	if (length(parts) == 1) {
+		return (check_groups(parts[0], true) == 8);
+	}
+	let left = check_groups(parts[0], false);
+	let right = check_groups(parts[1], true);
+	if (left < 0 || right < 0)
+		return false;
+	return (left + right < 8);
+}
+
+function is_valid_ip(s) {
+	return is_valid_ipv4(s) || is_valid_ipv6(s);
+}
+
+function is_valid_domain_name(d) {
+	if (type(d) != 'string' || length(d) == 0 || length(d) > 253)
+		return false;
+	if (index(d, '://') >= 0 || index(d, '/') >= 0 || index(d, ':') >= 0 || index(d, '..') >= 0)
+		return false;
+	let s = (substr(d, -1) == '.') ? substr(d, 0, length(d) - 1) : d;
+	if (s == '' || substr(s, 0, 1) == '.' || substr(s, -1) == '.')
+		return false;
+	let labels = split(s, '.');
+	for (let i = 0; i < length(labels); i++) {
+		let lb = labels[i];
+		if (length(lb) == 0 || length(lb) > 63)
+			return false;
+		if (!match(lb, /^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?$/))
+			return false;
+	}
+	return true;
+}
+
+function validate_domain_token(tok) {
+	if (type(tok) != 'string' || tok == '')
+		return '规则不能为空';
+	if (has_ctrl_chars(tok))
+		return '包含非法控制字符';
+
+	let m = match(tok, /^([a-zA-Z0-9_-]+):(.*)$/);
+	if (m) {
+		let prefix = m[1];
+		let body = m[2];
+		if (prefix == 'full' || prefix == 'domain') {
+			if (!is_valid_domain_name(body))
+				return `非法域名格式: ${body}`;
+			return null;
+		}
+		if (prefix == 'keyword' || prefix == 'regexp') {
+			if (trim(body) == '')
+				return `${prefix}: 后内容不能为空`;
+			return null;
+		}
+		return `不支持的规则前缀 "${prefix}:"（仅支持 full:/domain:/keyword:/regexp: 或裸域名）`;
+	}
+
+	if (!is_valid_domain_name(tok))
+		return `非法域名格式: ${tok}`;
+	return null;
+}
+
+function validate_hosts_content(content) {
+	let errors = [];
+	let lines = split(content, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let raw = lines[i];
+		let trimmed = trim(raw);
+		if (trimmed == '' || substr(trimmed, 0, 1) == '#')
+			continue;
+
+		// 剥离行尾 # 注释（MosDNS v5 scanner 支持行尾注释与否由部署实测校验）
+		let hash = index(trimmed, '#');
+		let body = (hash >= 0) ? trim(substr(trimmed, 0, hash)) : trimmed;
+		if (body == '')
+			continue;
+
+		let tokens = split(body, /[[:space:]]+/);
+		if (length(tokens) < 2) {
+			push(errors, { line: i + 1, text: raw, msg: 'Hosts 行至少需要“域名规则 + IP”两列' });
+			continue;
+		}
+
+		let derr = validate_domain_token(tokens[0]);
+		if (derr) {
+			push(errors, { line: i + 1, text: raw, msg: derr });
+			continue;
+		}
+
+		for (let j = 1; j < length(tokens); j++) {
+			if (!is_valid_ip(tokens[j])) {
+				push(errors, { line: i + 1, text: raw, msg: `非法 IP 地址: ${tokens[j]}` });
+				break;
+			}
+		}
+	}
+	return errors;
+}
+
+function validate_domain_set_content(content) {
+	let errors = [];
+	let lines = split(content, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let raw = lines[i];
+		let trimmed = trim(raw);
+		if (trimmed == '' || substr(trimmed, 0, 1) == '#')
+			continue;
+
+		let hash = index(trimmed, '#');
+		let body = (hash >= 0) ? trim(substr(trimmed, 0, hash)) : trimmed;
+		if (body == '')
+			continue;
+
+		let tokens = split(body, /[[:space:]]+/);
+		if (length(tokens) != 1) {
+			push(errors, { line: i + 1, text: raw, msg: '每行只能包含一条域名规则（多余空格请用 # 注释）' });
+			continue;
+		}
+
+		let derr = validate_domain_token(tokens[0]);
+		if (derr)
+			push(errors, { line: i + 1, text: raw, msg: derr });
+	}
+	return errors;
+}
+
+function is_valid_dial_addr(s) {
+	if (s == null || s == '')
+		return true;
+	if (type(s) != 'string')
+		return false;
+	// 支持 IPv4 / IPv6 / IPv4:port / [IPv6]:port
+	if (is_valid_ip(s))
+		return true;
+	let m4 = match(s, /^([0-9.]+):([0-9]{1,5})$/);
+	if (m4 && is_valid_ipv4(m4[1]) && (+m4[2]) >= 1 && (+m4[2]) <= 65535)
+		return true;
+	let m6 = match(s, /^\[([0-9a-fA-F:.]+)\]:([0-9]{1,5})$/);
+	if (m6 && is_valid_ipv6(m6[1]) && (+m6[2]) >= 1 && (+m6[2]) <= 65535)
+		return true;
+	return false;
+}
+
+function is_valid_upstream_addr(addr) {
+	if (type(addr) != 'string' || length(addr) < 6 || length(addr) > 256)
+		return false;
+	if (has_ctrl_chars(addr) || match(addr, /[[:space:]"'\\#]/))
+		return false;
+	return !!match(addr, /^(quic|https|tls|udp|tcp):\/\/.+$/);
+}
+
+function is_valid_socks5(s) {
+	if (s == null || s == '')
+		return true;
+	if (type(s) != 'string' || length(s) > 128)
+		return false;
+	if (has_ctrl_chars(s) || match(s, /[[:space:]"'\\#]/))
+		return false;
+	let m = match(s, /^([^:]+|\[[0-9a-fA-F:.]+\]):([0-9]{1,5})$/);
+	return !!(m && (+m[2]) >= 1 && (+m[2]) <= 65535);
+}
+
+function detect_protocol(addr) {
+	if (index(addr, 'quic://') == 0) return 'DoQ';
+	if (index(addr, 'https://') == 0) return 'DoH';
+	if (index(addr, 'tls://') == 0) return 'DoT';
+	if (index(addr, 'udp://') == 0) return 'UDP';
+	if (index(addr, 'tcp://') == 0) return 'TCP';
+	return 'UNKNOWN';
+}
+
+function validate_upstreams_groups(groups) {
+	let errors = [];
+	if (type(groups) != 'array')
+		return { errors: [{ line: 0, text: '', msg: 'groups 必须是数组' }], normalized: null };
+
+	let by_tag = {};
+	for (let i = 0; i < length(groups); i++) {
+		let g = groups[i];
+		if (type(g) != 'object' || !GROUP_META[g.tag]) {
+			push(errors, { line: i + 1, text: '' + (g ? g.tag : ''), msg: `非法上游分组 tag: ${g ? g.tag : ''}` });
+			continue;
+		}
+		if (by_tag[g.tag]) {
+			push(errors, { line: i + 1, text: g.tag, msg: `重复的上游分组: ${g.tag}` });
+			continue;
+		}
+
+		let conc = int(g.concurrent);
+		if (conc < 1 || conc > 5) {
+			push(errors, { line: i + 1, text: g.tag, msg: `${g.tag} 并发数 concurrent 必须在 1..5 之间` });
+		}
+
+		let cands = (type(g.candidates) == 'array') ? g.candidates : [];
+		if (length(cands) == 0) {
+			push(errors, { line: i + 1, text: g.tag, msg: `${g.tag} 候选列表不能为空` });
+			continue;
+		}
+
+		let enabled_cnt = 0;
+		let norm_cands = [];
+		for (let j = 0; j < length(cands); j++) {
+			let c = cands[j];
+			if (type(c) != 'object') {
+				push(errors, { line: j + 1, text: g.tag, msg: `${g.tag} 第 ${j + 1} 条候选格式非法` });
+				continue;
+			}
+			let addr = trim('' + (c.addr || ''));
+			let dial = trim('' + (c.dial_addr || ''));
+			let socks5 = trim('' + (c.socks5 || ''));
+			let name = trim('' + (c.name || ''));
+			let note = trim('' + (c.note || ''));
+			let idle = (c.idle_timeout != null && c.idle_timeout != '') ? int(c.idle_timeout) : 0;
+			let pipe = !!c.enable_pipeline;
+			let enabled = !!c.enabled;
+
+			if (!is_valid_upstream_addr(addr)) {
+				push(errors, { line: j + 1, text: addr, msg: `${g.tag} 第 ${j + 1} 条 addr 非法（须以 quic:///https:///tls:///udp:///tcp:// 开头且无空格/引号）` });
+			}
+			if (!is_valid_dial_addr(dial)) {
+				push(errors, { line: j + 1, text: dial, msg: `${g.tag} 第 ${j + 1} 条 dial_addr 必须为合法 IPv4/IPv6（可选端口）` });
+			}
+			if (idle < 0 || idle > 600) {
+				push(errors, { line: j + 1, text: '' + idle, msg: `${g.tag} 第 ${j + 1} 条 idle_timeout 必须在 0..600 之间` });
+			}
+			if (!is_valid_socks5(socks5)) {
+				push(errors, { line: j + 1, text: socks5, msg: `${g.tag} 第 ${j + 1} 条 socks5 格式须为 host:port` });
+			}
+			if (has_ctrl_chars(name) || has_ctrl_chars(note)) {
+				push(errors, { line: j + 1, text: name, msg: `${g.tag} 第 ${j + 1} 条名称或备注包含控制字符` });
+			}
+
+			if (enabled)
+				enabled_cnt++;
+
+			push(norm_cands, {
+				id: trim('' + (c.id || `${g.tag}_${j + 1}`)),
+				name: (name != '') ? name : addr,
+				enabled: enabled,
+				addr: addr,
+				dial_addr: dial,
+				idle_timeout: idle,
+				enable_pipeline: pipe,
+				socks5: socks5,
+				note: note
+			});
+		}
+
+		if (enabled_cnt < 1) {
+			push(errors, { line: i + 1, text: g.tag, msg: `${g.tag} 至少需要保留 1 条已启用的上游` });
+		}
+
+		by_tag[g.tag] = {
+			tag: g.tag,
+			title: GROUP_META[g.tag].title,
+			desc: GROUP_META[g.tag].desc,
+			concurrent: conc,
+			candidates: norm_cands
+		};
+	}
+
+	let ordered = [];
+	for (let i = 0; i < length(GROUP_ORDER); i++) {
+		let t = GROUP_ORDER[i];
+		if (!by_tag[t])
+			push(errors, { line: 0, text: t, msg: `缺少必填上游分组: ${t}` });
+		else
+			push(ordered, by_tag[t]);
+	}
+
+	return { errors, normalized: ordered };
+}
+
+function render_managed_upstreams_yaml(groups) {
+	let lines = [];
+	for (let i = 0; i < length(groups); i++) {
+		let g = groups[i];
+		if (i > 0)
+			push(lines, '');
+		push(lines, `  # 3.${i + 1} ${g.title}`);
+		push(lines, `  - tag: ${g.tag}`);
+		push(lines, `    type: forward`);
+		push(lines, `    args:`);
+		push(lines, `      concurrent: ${g.concurrent}`);
+		push(lines, `      upstreams:`);
+		for (let j = 0; j < length(g.candidates); j++) {
+			let c = g.candidates[j];
+			if (!c.enabled)
+				continue;
+			push(lines, `        - addr: "${c.addr}"`);
+			if (c.dial_addr != '')
+				push(lines, `          dial_addr: "${c.dial_addr}"`);
+			if (c.enable_pipeline)
+				push(lines, `          enable_pipeline: true`);
+			if (c.socks5 != '')
+				push(lines, `          socks5: "${c.socks5}"`);
+			if (c.idle_timeout > 0)
+				push(lines, `          idle_timeout: ${c.idle_timeout}`);
+		}
+	}
+	return join('\n', lines);
+}
+
+function replace_managed_upstreams_block(cfg_text, rendered) {
+	let begin_mark = '  # BEGIN MANAGED UPSTREAMS';
+	let end_mark   = '  # END MANAGED UPSTREAMS';
+	let b = index(cfg_text, begin_mark);
+	let e = index(cfg_text, end_mark);
+	if (b < 0 || e < 0 || e <= b)
+		return null;
+	let before = substr(cfg_text, 0, b + length(begin_mark));
+	let after  = substr(cfg_text, e);
+	return `${before}\n${rendered}\n${after}`;
+}
+
+// ---------------------------------------------------------------------------
+// 服务重启与健康探活（5 秒轮询 + 新增日志错误检测）
+// ---------------------------------------------------------------------------
+
+function restart_and_verify(max_wait_ms) {
+	let limit_ms = (max_wait_ms && max_wait_ms > 0) ? max_wait_ms : 10000;
+	let max_iter = int(limit_ms / 250);
+	if (max_iter < 8) max_iter = 8;
+
+	let log_st = stat(LOG_RUN);
+	let log_off = log_st ? log_st.size : 0;
+
+	let rc = run_cmd(`${INIT_SCRIPT} restart >/dev/null 2>&1`);
+	if (rc.code != 0) {
+		return {
+			restarted: false,
+			alive: false,
+			pid: 0,
+			error: `执行 ${INIT_SCRIPT} restart 失败 (exit=${rc.code})`,
+			log_tail: tail_lines_array(LOG_RUN, 20)
+		};
+	}
+
+	function find_startup_err(logs) {
+		for (let i = 0; i < length(logs); i++) {
+			let l = logs[i];
+			if (match(l, /\t(FATAL|DPANIC|PANIC)\t/) ||
+				(match(l, /\tERROR\t/) && match(l, /(failed to init|failed to load|failed to setup|invalid|cannot load|plugin)/))) {
+				return l;
+			}
+		}
+		return null;
+	}
+
+	// 轮询等待就绪（默认 10s = 40×250ms），若日志已出现致命启动错误且进程退出则快速失败，避免触发 LuCI 20s RPC 超时
+	let pid = 0;
+	let api_ok = false;
+	let startup_err = null;
+	let new_logs = [];
+	for (let i = 0; i < max_iter; i++) {
+		sleep(250);
+		pid = get_mosdns_pid();
+		if (pid > 0) {
+			let m = fetch_metrics_raw();
+			if (m != null) {
+				api_ok = true;
+				break;
+			}
+		}
+		if (i >= 6 && (i % 2 == 0)) {
+			new_logs = read_log_since(LOG_RUN, log_off);
+			startup_err = find_startup_err(new_logs);
+			if (startup_err != null && pid <= 0)
+				break;
+		}
+	}
+
+	new_logs = read_log_since(LOG_RUN, log_off);
+	if (startup_err == null)
+		startup_err = find_startup_err(new_logs);
+
+	let tail = (length(new_logs) > 0) ? slice(new_logs, (length(new_logs) > 20) ? (length(new_logs) - 20) : 0) : tail_lines_array(LOG_RUN, 20);
+
+	if (pid <= 0 || !api_ok || startup_err != null) {
+		let reason = startup_err ? `启动日志报错: ${startup_err}`
+			: (pid <= 0 ? '重启后 MosDNS 进程未存活' : '重启后 127.0.0.1:9099/metrics 不可达');
+		return {
+			restarted: true,
+			alive: false,
+			pid: pid,
+			error: reason,
+			log_tail: tail
+		};
+	}
+
+	return {
+		restarted: true,
+		alive: true,
+		pid: pid,
+		error: null,
+		log_tail: tail
+	};
+}
+
+// ---------------------------------------------------------------------------
+// RFC 1035 DNS A 查询二进制构造与解析（供 probe_upstream 精准测速）
+// ---------------------------------------------------------------------------
+
+function build_dns_a_query(domain) {
+	// 12-byte header: ID=0x4d44, Flags=0x0100 (RD=1), QDCOUNT=1, AN=0, NS=0, AR=0
+	let bytes = [ 0x4d, 0x44, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 ];
+	let labels = split(domain, '.');
+	for (let i = 0; i < length(labels); i++) {
+		let lb = labels[i];
+		if (lb == '')
+			continue;
+		push(bytes, length(lb));
+		for (let j = 0; j < length(lb); j++)
+			push(bytes, ord(lb, j));
+	}
+	// root label (0), QTYPE=A (0x0001), QCLASS=IN (0x0001)
+	push(bytes, 0x00, 0x00, 0x01, 0x00, 0x01);
+	let out = '';
+	for (let i = 0; i < length(bytes); i++)
+		out += chr(bytes[i]);
+	return out;
+}
+
+function parse_dns_response(bin) {
+	if (type(bin) != 'string' || length(bin) < 12)
+		return { ok: false, rcode: -1, answers: 0, detail: 'DNS 响应长度不足' };
+
+	let flags_lo = ord(bin, 3);
+	let rcode = flags_lo & 0x0f;
+	let ancount = (ord(bin, 6) << 8) | ord(bin, 7);
+	const rcode_names = [ 'NOERROR', 'FORMERR', 'SERVFAIL', 'NXDOMAIN', 'NOTIMP', 'REFUSED' ];
+	let rname = (rcode >= 0 && rcode < length(rcode_names)) ? rcode_names[rcode] : `RCODE_${rcode}`;
+
+	// 简单扫描 Answer 区提取首个 A 记录 IPv4（跳过 Header + Question）
+	let pos = 12;
+	let qdcount = (ord(bin, 4) << 8) | ord(bin, 5);
+	for (let q = 0; q < qdcount && pos < length(bin); q++) {
+		while (pos < length(bin)) {
+			let l = ord(bin, pos);
+			if (l == 0) { pos++; break; }
+			if ((l & 0xc0) == 0xc0) { pos += 2; break; }
+			pos += 1 + l;
+		}
+		pos += 4; // QTYPE + QCLASS
+	}
+
+	let ips = [];
+	for (let a = 0; a < ancount && pos + 12 <= length(bin); a++) {
+		// skip NAME
+		while (pos < length(bin)) {
+			let l = ord(bin, pos);
+			if (l == 0) { pos++; break; }
+			if ((l & 0xc0) == 0xc0) { pos += 2; break; }
+			pos += 1 + l;
+		}
+		if (pos + 10 > length(bin))
+			break;
+		let rtype = (ord(bin, pos) << 8) | ord(bin, pos + 1);
+		let rdlen = (ord(bin, pos + 8) << 8) | ord(bin, pos + 9);
+		pos += 10;
+		if (rtype == 1 && rdlen == 4 && pos + 4 <= length(bin)) {
+			push(ips, `${ord(bin, pos)}.${ord(bin, pos + 1)}.${ord(bin, pos + 2)}.${ord(bin, pos + 3)}`);
+		}
+		pos += rdlen;
+	}
+
+	let detail = (length(ips) > 0) ? `${rname} -> ${join(', ', slice(ips, 0, 2))}` : `${rname} (answers=${ancount})`;
+	return { ok: (rcode == 0 && ancount > 0), rcode, answers: ancount, detail };
+}
+
+// ---------------------------------------------------------------------------
+// ubus 方法定义（luci.mosdns）
+// ---------------------------------------------------------------------------
+
+const methods = {
+	status: {
+		call: function() {
+			let pid = get_mosdns_pid();
+			let running = (pid > 0);
+			let pinfo = running ? get_proc_info(pid) : { rss_kb: 0, uptime_s: 0 };
+			let m_raw = running ? fetch_metrics_raw() : null;
+			let api_ok = (m_raw != null);
+
+			return {
+				ok: true,
+				running: running,
+				pid: pid,
+				rss_kb: pinfo.rss_kb,
+				uptime_s: pinfo.uptime_s,
+				version: get_mosdns_version(),
+				api_ok: api_ok,
+				updating: is_update_running(),
+				last_update: get_last_update_info(),
+				run: parse_metrics(m_raw),
+				upstreams_summary: build_upstreams_summary()
+			};
+		}
+	},
+
+	trend: {
+		args: { range: '24h', bucket: 0 },
+		call: function(req) {
+			let now = time();
+			let range_arg = req.args.range;
+			let span_s = 86400;
+			if (range_arg == '1h') span_s = 3600;
+			else if (range_arg == '6h') span_s = 21600;
+			else if (range_arg == '24h' || !range_arg) span_s = 86400;
+			else if (+range_arg > 0) span_s = +range_arg;
+
+			let bucket_s = 0;
+			let b_arg = +(req.args.bucket || 0);
+			if (b_arg > 0) {
+				// 兼容传入秒（如 600）或分钟（如 5/15）
+				bucket_s = (b_arg >= 60) ? int(b_arg) : int(b_arg * 60);
+			} else {
+				if (span_s <= 3600) bucket_s = 60;
+				else if (span_s <= 21600) bucket_s = 300;
+				else bucket_s = 600;
+			}
+
+			let h24 = {
+				total: 0, blocked: 0, hosts: 0, cn: 0, foreign: 0, native: 0,
+				err: 0, latency_avg_ms: 0, cache_query: 0, cache_hit: 0, lazy_hit: 0
+			};
+			let h24_lat_wsum = 0.0;
+			let h24_lat_wcnt = 0;
+
+			let raw = read_text(STATS_JSONL);
+			let all_pts = [];
+			if (raw) {
+				let lines = split(raw, '\n');
+				let cutoff_24h = now - 86400;
+				for (let i = 0; i < length(lines); i++) {
+					let l = trim(lines[i]);
+					if (l == '') continue;
+					try {
+						let o = json(l);
+						if (type(o) != 'object' || !o.ts) continue;
+						if (o.ts >= cutoff_24h) {
+							let t = +(o.total || 0);
+							h24.total += t;
+							h24.blocked += +(o.blocked || 0);
+							h24.hosts += +(o.hosts || 0);
+							h24.cn += +(o.cn || 0);
+							h24.foreign += +(o.foreign || 0);
+							h24.native += +(o.native || 0);
+							h24.err += +(o.err || 0);
+							h24.cache_query += +(o.cache_q || 0);
+							h24.cache_hit += +(o.cache_hit || 0);
+							h24.lazy_hit += +(o.lazy_hit || 0);
+							if (t > 0 && o.avg_ms != null) {
+								h24_lat_wsum += (+o.avg_ms) * t;
+								h24_lat_wcnt += t;
+							}
+						}
+						push(all_pts, o);
+					} catch (e) {}
+				}
+			}
+			h24.latency_avg_ms = (h24_lat_wcnt > 0) ? (+sprintf('%.2f', (h24_lat_wsum * 1.0) / h24_lat_wcnt)) : 0;
+
+			let cutoff_range = now - span_s;
+			let buckets = {};
+			let bucket_keys = [];
+			for (let i = 0; i < length(all_pts); i++) {
+				let o = all_pts[i];
+				if (o.ts < cutoff_range) continue;
+				let bts = (bucket_s > 60) ? (int(o.ts / bucket_s) * bucket_s) : o.ts;
+				let k = '' + bts;
+				if (!buckets[k]) {
+					buckets[k] = {
+						ts: bts, total: 0, blocked: 0, hosts: 0, cn: 0, foreign: 0,
+						native: 0, cache_hit: 0, lazy_hit: 0, cache_q: 0,
+						_lwsum: 0.0, _lwcnt: 0
+					};
+					push(bucket_keys, k);
+				}
+				let b = buckets[k];
+				let t = +(o.total || 0);
+				b.total += t;
+				b.blocked += +(o.blocked || 0);
+				b.hosts += +(o.hosts || 0);
+				b.cn += +(o.cn || 0);
+				b.foreign += +(o.foreign || 0);
+				b.native += +(o.native || 0);
+				b.cache_hit += +(o.cache_hit || 0);
+				b.lazy_hit += +(o.lazy_hit || 0);
+				b.cache_q += +(o.cache_q || 0);
+				if (t > 0 && o.avg_ms != null) {
+					b._lwsum += (+o.avg_ms) * t;
+					b._lwcnt += t;
+				}
+			}
+
+			let points = [];
+			for (let i = 0; i < length(bucket_keys); i++) {
+				let b = buckets[bucket_keys[i]];
+				push(points, {
+					ts: b.ts,
+					total: b.total,
+					blocked: b.blocked,
+					hosts: b.hosts,
+					cn: b.cn,
+					foreign: b.foreign,
+					native: b.native,
+					cache_hit: b.cache_hit,
+					lazy_hit: b.lazy_hit,
+					cache_q: b.cache_q,
+					avg_ms: (b._lwcnt > 0) ? (+sprintf('%.2f', (b._lwsum * 1.0) / b._lwcnt)) : 0
+				});
+			}
+
+			return {
+				ok: true,
+				now: now,
+				sample_count: length(all_pts),
+				h24: h24,
+				points: points
+			};
+		}
+	},
+
+	get_file: {
+		args: { name: '' },
+		call: function(req) {
+			let name = req.args.name;
+			let path = FILE_WHITELIST[name];
+			if (!path)
+				return { ok: false, error: `非法文件名: ${name}` };
+
+			let st = stat(path);
+			let content = read_text(path);
+			if (!st || content == null)
+				return { ok: false, error: `无法读取文件: ${path}` };
+
+			return {
+				ok: true,
+				name: name,
+				content: content,
+				size: st.size,
+				mtime: st.mtime,
+				sha: sha256(content),
+				active_lines: count_active_lines(content),
+				has_backup: (stat(path + '.bak') != null)
+			};
+		}
+	},
+
+	save_file: {
+		args: { name: '', content: '', sha: '' },
+		call: function(req) {
+			let name = req.args.name;
+			let path = FILE_WHITELIST[name];
+			if (!path)
+				return { ok: false, stage: 'validate', error: `非法文件名: ${name}` };
+
+			let content = req.args.content;
+			if (type(content) != 'string')
+				return { ok: false, stage: 'validate', error: 'content 必须为字符串' };
+			if (length(content) > MAX_FILE_BYTES)
+				return { ok: false, stage: 'validate', error: `文件超过大小限制 (${MAX_FILE_BYTES} bytes)` };
+
+			// 乐观锁检查
+			let cur = read_text(path) || '';
+			let cur_sha = sha256(cur);
+			let req_sha = req.args.sha;
+			if (req_sha && req_sha != '' && req_sha != cur_sha) {
+				return {
+					ok: false,
+					stage: 'conflict',
+					error: '文件已被其他进程修改，请刷新后再保存'
+				};
+			}
+
+			// 规范化换行符
+			let norm = replace(content, /\r\n/g, '\n');
+			norm = replace(norm, /\r/g, '\n');
+			if (length(norm) > 0 && substr(norm, -1) != '\n')
+				norm += '\n';
+
+			// 语法校验
+			let errs = (name == 'hosts') ? validate_hosts_content(norm) : validate_domain_set_content(norm);
+			if (length(errs) > 0) {
+				return {
+					ok: false,
+					stage: 'validate',
+					error: `共发现 ${length(errs)} 处语法错误，已拒绝写入`,
+					errors: errs
+				};
+			}
+
+			// 备份
+			let bak = path + '.bak';
+			if (!atomic_write(bak, cur)) {
+				return { ok: false, stage: 'backup', error: `无法写入备份文件 ${bak}` };
+			}
+
+			// 原子写入
+			if (!atomic_write(path, norm)) {
+				return { ok: false, stage: 'write', error: `无法原子写入 ${path}` };
+			}
+
+			// 重启并探活（首次最多等 9s，故障快速失败 + 回滚最多等 8s，整体控制在 LuCI 20s RPC 超时内）
+			let ver = restart_and_verify(9000);
+			if (!ver.alive) {
+				// 自动回滚并重新拉起
+				copy_file(bak, path);
+				let rb = restart_and_verify(8000);
+				return {
+					ok: false,
+					stage: 'alive',
+					error: ver.error,
+					restarted: ver.restarted,
+					alive: rb.alive,
+					rolled_back: true,
+					pid: rb.pid,
+					log_tail: ver.log_tail
+				};
+			}
+
+			return {
+				ok: true,
+				stage: 'alive',
+				restarted: true,
+				alive: true,
+				rolled_back: false,
+				pid: ver.pid,
+				new_sha: sha256(norm),
+				log_tail: ver.log_tail
+			};
+		}
+	},
+
+	restore_file: {
+		args: { name: '' },
+		call: function(req) {
+			let name = req.args.name;
+			let path = FILE_WHITELIST[name];
+			if (!path)
+				return { ok: false, stage: 'validate', error: `非法文件名: ${name}` };
+
+			let bak = path + '.bak';
+			let bak_content = read_text(bak);
+			if (bak_content == null)
+				return { ok: false, stage: 'backup', error: '暂无可恢复的 .bak 备份文件' };
+
+			if (!atomic_write(path, bak_content))
+				return { ok: false, stage: 'write', error: `恢复 ${path} 失败` };
+
+			let ver = restart_and_verify();
+			return {
+				ok: ver.alive,
+				stage: 'alive',
+				error: ver.error,
+				restarted: ver.restarted,
+				alive: ver.alive,
+				rolled_back: false,
+				pid: ver.pid,
+				new_sha: sha256(bak_content),
+				log_tail: ver.log_tail
+			};
+		}
+	},
+
+	get_upstreams: {
+		call: function() {
+			let u = read_upstreams_doc();
+			if (!u)
+				return { ok: false, error: `无法读取 ${UPSTREAMS_PATH}` };
+
+			return {
+				ok: true,
+				sha: sha256(u.raw),
+				has_backup: (stat(UPSTREAMS_BAK) != null && stat(CONFIG_BAK) != null),
+				groups: u.doc.groups
+			};
+		}
+	},
+
+	save_upstreams: {
+		args: { groups: [], sha: '' },
+		call: function(req) {
+			let cur_u = read_text(UPSTREAMS_PATH);
+			let cur_cfg = read_text(CONFIG_PATH);
+			if (cur_u == null || cur_cfg == null)
+				return { ok: false, stage: 'validate', error: '无法读取现网 upstreams.json 或 config.yaml' };
+
+			let cur_sha = sha256(cur_u);
+			if (req.args.sha && req.args.sha != '' && req.args.sha != cur_sha) {
+				return {
+					ok: false,
+					stage: 'conflict',
+					error: '上游配置已被其他操作更新，请刷新后再保存'
+				};
+			}
+
+			let v = validate_upstreams_groups(req.args.groups);
+			if (length(v.errors) > 0) {
+				return {
+					ok: false,
+					stage: 'validate',
+					error: `共发现 ${length(v.errors)} 处配置错误，已拒绝写入`,
+					errors: v.errors
+				};
+			}
+
+			let rendered = render_managed_upstreams_yaml(v.normalized);
+			let new_cfg = replace_managed_upstreams_block(cur_cfg, rendered);
+			if (new_cfg == null) {
+				return {
+					ok: false,
+					stage: 'validate',
+					error: 'config.yaml 缺少 # BEGIN MANAGED UPSTREAMS / # END MANAGED UPSTREAMS 标记'
+				};
+			}
+
+			let new_json = sprintf('%.2J\n', { version: 1, groups: v.normalized });
+
+			// 双文件备份
+			if (!atomic_write(UPSTREAMS_BAK, cur_u) || !atomic_write(CONFIG_BAK, cur_cfg)) {
+				return { ok: false, stage: 'backup', error: '备份 upstreams.json / config.yaml 失败' };
+			}
+
+			// 双文件原子写入
+			if (!atomic_write(UPSTREAMS_PATH, new_json) || !atomic_write(CONFIG_PATH, new_cfg)) {
+				copy_file(UPSTREAMS_BAK, UPSTREAMS_PATH);
+				copy_file(CONFIG_BAK, CONFIG_PATH);
+				return { ok: false, stage: 'write', error: '写入新上游配置失败，已恢复原状' };
+			}
+
+			// 重启并探活（首次最多等 9s，故障快速失败 + 回滚最多等 8s，整体控制在 LuCI 20s RPC 超时内）
+			let ver = restart_and_verify(9000);
+			if (!ver.alive) {
+				copy_file(UPSTREAMS_BAK, UPSTREAMS_PATH);
+				copy_file(CONFIG_BAK, CONFIG_PATH);
+				let rb = restart_and_verify(8000);
+				return {
+					ok: false,
+					stage: 'alive',
+					error: ver.error,
+					restarted: ver.restarted,
+					alive: rb.alive,
+					rolled_back: true,
+					pid: rb.pid,
+					log_tail: ver.log_tail
+				};
+			}
+
+			return {
+				ok: true,
+				stage: 'alive',
+				restarted: true,
+				alive: true,
+				rolled_back: false,
+				pid: ver.pid,
+				new_sha: sha256(new_json),
+				log_tail: ver.log_tail
+			};
+		}
+	},
+
+	restore_upstreams: {
+		call: function() {
+			let bak_u = read_text(UPSTREAMS_BAK);
+			let bak_cfg = read_text(CONFIG_BAK);
+			if (bak_u == null || bak_cfg == null)
+				return { ok: false, stage: 'backup', error: '暂无可恢复的上游 .bak 备份' };
+
+			// 防御性校验：禁止还原不含 api.http 或托管标记的旧基线配置，避免抹掉监控 API
+			let target_cfg = bak_cfg;
+			if (index(bak_cfg, '127.0.0.1:9099') < 0 || index(bak_cfg, '# BEGIN MANAGED UPSTREAMS') < 0) {
+				let cur_cfg = read_text(CONFIG_PATH);
+				let bak_doc = null;
+				try { bak_doc = json(bak_u); } catch (e) {}
+				if (cur_cfg && bak_doc && type(bak_doc.groups) == 'array') {
+					let rendered = render_managed_upstreams_yaml(bak_doc.groups);
+					let merged = replace_managed_upstreams_block(cur_cfg, rendered);
+					if (merged != null)
+						target_cfg = merged;
+				}
+			}
+
+			if (!atomic_write(UPSTREAMS_PATH, bak_u) || !atomic_write(CONFIG_PATH, target_cfg))
+				return { ok: false, stage: 'write', error: '恢复备份文件失败' };
+
+			let ver = restart_and_verify(10000);
+			return {
+				ok: ver.alive,
+				stage: 'alive',
+				error: ver.error,
+				restarted: ver.restarted,
+				alive: ver.alive,
+				rolled_back: false,
+				pid: ver.pid,
+				new_sha: sha256(bak_u),
+				log_tail: ver.log_tail
+			};
+		}
+	},
+
+	probe_upstream: {
+		args: {
+			addr: '',
+			dial_addr: '',
+			idle_timeout: 10,
+			enable_pipeline: false,
+			socks5: '',
+			domain: ''
+		},
+		call: function(req) {
+			let addr = trim('' + (req.args.addr || ''));
+			let dial = trim('' + (req.args.dial_addr || ''));
+			let socks5 = trim('' + (req.args.socks5 || ''));
+			let idle = (req.args.idle_timeout != null && req.args.idle_timeout != '') ? int(req.args.idle_timeout) : 10;
+			let pipe = !!req.args.enable_pipeline;
+			let domain = trim('' + (req.args.domain || 'www.baidu.com'));
+
+			if (!is_valid_upstream_addr(addr))
+				return { ok: false, reachable: false, latency_ms: 0, protocol: 'UNKNOWN', detail: '', error: '上游 addr 格式非法' };
+			if (!is_valid_dial_addr(dial))
+				return { ok: false, reachable: false, latency_ms: 0, protocol: detect_protocol(addr), detail: '', error: 'dial_addr 格式非法' };
+			if (!is_valid_socks5(socks5))
+				return { ok: false, reachable: false, latency_ms: 0, protocol: detect_protocol(addr), detail: '', error: 'socks5 格式非法' };
+			if (!is_valid_domain_name(domain))
+				return { ok: false, reachable: false, latency_ms: 0, protocol: detect_protocol(addr), detail: '', error: '测试域名格式非法' };
+
+			let proto = detect_protocol(addr);
+			let ts = clock(true);
+			let tag_id = `${ts[0]}_${ts[1]}`;
+			let cfg_tmp  = `/tmp/mosdns_probe_${tag_id}.yaml`;
+			let q_tmp    = `/tmp/mosdns_probe_${tag_id}.q`;
+			let resp_tmp = `/tmp/mosdns_probe_${tag_id}.resp`;
+			let err_tmp  = `/tmp/mosdns_probe_${tag_id}.err`;
+
+			let y = [
+				'log:',
+				'  level: error',
+				'plugins:',
+				'  - tag: probe_fwd',
+				'    type: forward',
+				'    args:',
+				'      upstreams:',
+				`        - addr: "${addr}"`
+			];
+			if (dial != '') push(y, `          dial_addr: "${dial}"`);
+			if (pipe) push(y, '          enable_pipeline: true');
+			if (socks5 != '') push(y, `          socks5: "${socks5}"`);
+			if (idle > 0) push(y, `          idle_timeout: ${idle}`);
+			push(y,
+				'  - tag: probe_seq',
+				'    type: sequence',
+				'    args:',
+				'      - exec: $probe_fwd',
+				'  - tag: probe_http',
+				'    type: http_server',
+				'    args:',
+				'      entries:',
+				'        - path: /dns-query',
+				'          exec: probe_seq',
+				'      listen: "127.0.0.1:53999"',
+				'      idle_timeout: 5'
+			);
+
+			if (!writefile(cfg_tmp, join('\n', y) + '\n') || !writefile(q_tmp, build_dns_a_query(domain))) {
+				unlink(cfg_tmp); unlink(q_tmp);
+				return { ok: false, reachable: false, latency_ms: 0, protocol: proto, detail: '', error: '写入临时测速文件失败' };
+			}
+
+			// BusyBox flock 仅支持 [-sxun]，不带 -w；端口就绪用 ss -ltn + ucode sleep(100)
+			let sh = sprintf(
+				'flock %s sh -c %s 2>>%s',
+				shellquote(PROBE_LOCK),
+				shellquote(
+					`${MOSDNS_BIN} start -c ${cfg_tmp} >/dev/null 2>${err_tmp} & ` +
+					`PID=$!; ` +
+					`trap 'kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null' EXIT; ` +
+					`READY=0; i=0; while [ "$i" -lt 30 ]; do ` +
+					`if ! kill -0 "$PID" 2>/dev/null; then break; fi; ` +
+					`if ss -ltn | grep -q "127.0.0.1:53999"; then READY=1; break; fi; ` +
+					`ucode -e "sleep(100)"; i=$((i+1)); done; ` +
+					`if [ "$READY" -ne 1 ]; then echo "NOT_READY"; exit 2; fi; ` +
+					`curl -sS --max-time 3 -o ${resp_tmp} -w "OK %{http_code} %{time_total}" ` +
+					`-H "accept: application/dns-message" -H "content-type: application/dns-message" ` +
+					`--data-binary @${q_tmp} http://127.0.0.1:53999/dns-query 2>>${err_tmp}`
+				),
+				shellquote(err_tmp)
+			);
+
+			let r = run_cmd(sh);
+			let resp_bin = read_text(resp_tmp);
+			let err_txt = trim(read_text(err_tmp) || '');
+
+			unlink(cfg_tmp);
+			unlink(q_tmp);
+			unlink(resp_tmp);
+			unlink(err_tmp);
+
+			let out = trim(r.stdout);
+			let mo = match(out, /^OK[[:space:]]+([0-9]+)[[:space:]]+([0-9.]+)$/);
+			if (!mo) {
+				let msg = (out == 'NOT_READY') ? (err_txt != '' ? `临时探测进程启动失败: ${err_txt}` : '临时探测服务未就绪')
+					: (err_txt != '' ? err_txt : '上游连接超时或无响应');
+				return {
+					ok: true,
+					reachable: false,
+					latency_ms: 0,
+					protocol: proto,
+					detail: msg,
+					error: msg
+				};
+			}
+
+			let http_code = +mo[1];
+			let latency_ms = int((+mo[2]) * 1000 + 0.5);
+			if (http_code != 200 || !resp_bin) {
+				let msg = `上游返回 HTTP ${http_code}` + (err_txt != '' ? ` (${err_txt})` : '');
+				return {
+					ok: true,
+					reachable: false,
+					latency_ms: latency_ms,
+					protocol: proto,
+					detail: msg,
+					error: msg
+				};
+			}
+
+			let parsed = parse_dns_response(resp_bin);
+			return {
+				ok: true,
+				reachable: parsed.ok,
+				latency_ms: latency_ms,
+				protocol: proto,
+				detail: `${domain} ${parsed.detail}`,
+				error: parsed.ok ? null : parsed.detail
+			};
+		}
+	},
+
+	get_log: {
+		args: { source: 'mosdns', lines: 200, level: 'ALL', query: '' },
+		call: function(req) {
+			let src = req.args.source || 'mosdns';
+			let path = (src == 'update') ? LOG_UPDATE : ((src == 'mosdns') ? LOG_RUN : null);
+			if (!path)
+				return { ok: false, error: `非法日志源: ${src}` };
+
+			let limit = int(req.args.lines || 200);
+			if (limit < 10) limit = 10;
+			if (limit > 1000) limit = 1000;
+
+			let level = uc(trim('' + (req.args.level || 'ALL')));
+			let query = lc(trim('' + (req.args.query || '')));
+
+			let data = read_log_tail(path, MAX_LOG_READ);
+			if (!data.exists) {
+				return {
+					ok: true,
+					source: src,
+					exists: false,
+					size: 0,
+					mtime: 0,
+					lines: []
+				};
+			}
+
+			let raw_lines = split(replace(data.text, /\r\n/g, '\n'), '\n');
+			let matched = [];
+			for (let i = 0; i < length(raw_lines); i++) {
+				let l = raw_lines[i];
+				if (l == '') continue;
+
+				if (level != 'ALL') {
+					if (src == 'mosdns') {
+						if (level == 'ERROR') {
+							if (index(l, '\tERROR\t') < 0 && index(l, '\tFATAL\t') < 0) continue;
+						} else {
+							if (index(l, `\t${level}\t`) < 0) continue;
+						}
+					} else {
+						if (level == 'ERROR') {
+							if (index(l, 'ERROR:') < 0) continue;
+						} else if (level == 'WARN') {
+							if (index(l, 'WARN:') < 0) continue;
+						} else if (level == 'INFO') {
+							if (index(l, 'OK:') < 0 && index(l, 'INFO:') < 0 && index(l, '===') < 0) continue;
+						}
+					}
+				}
+
+				if (query != '' && index(lc(l), query) < 0)
+					continue;
+
+				push(matched, l);
+			}
+
+			if (length(matched) > limit)
+				matched = slice(matched, length(matched) - limit);
+
+			return {
+				ok: true,
+				source: src,
+				exists: true,
+				size: data.size,
+				mtime: data.mtime,
+				lines: matched
+			};
+		}
+	},
+
+	flush_cache: {
+		args: { tag: 'all' },
+		call: function(req) {
+			let tag = req.args.tag || 'all';
+			let targets = [];
+			if (tag == 'all') targets = [ 'cache_main', 'cache_native' ];
+			else if (tag == 'cache_main' || tag == 'cache_native') targets = [ tag ];
+			else return { ok: false, flushed: [], error: `非法缓存标签: ${tag}` };
+
+			let flushed = [];
+			let errs = [];
+			for (let i = 0; i < length(targets); i++) {
+				let t = targets[i];
+				let r = run_cmd(`curl -fsS --max-time 3 ${API_BASE}/plugins/${t}/flush 2>&1`);
+				if (r.code == 0)
+					push(flushed, t);
+				else
+					push(errs, `${t}: ${trim(r.stdout)}`);
+			}
+
+			if (length(errs) > 0)
+				return { ok: false, flushed: flushed, error: join('; ', errs) };
+			return { ok: true, flushed: flushed };
+		}
+	},
+
+	restart: {
+		call: function() {
+			let ver = restart_and_verify();
+			return {
+				ok: ver.alive,
+				pid: ver.pid,
+				alive: ver.alive,
+				log_tail: ver.log_tail,
+				error: ver.error
+			};
+		}
+	},
+
+	update_rules: {
+		call: function() {
+			if (!access(UPDATE_SCRIPT, 'x'))
+				return { ok: false, started: false, error: `更新脚本不存在或不可执行: ${UPDATE_SCRIPT}` };
+
+			if (is_update_running())
+				return { ok: true, started: false };
+
+			// 关闭全部继承 FD，防止阻塞 rpcd
+			run_cmd(`sh -c 'flock -n ${UPDATE_LOCK} ${UPDATE_SCRIPT} >/dev/null 2>&1 </dev/null &'`);
+			return { ok: true, started: true };
+		}
+	}
+};
+
+return { 'luci.mosdns': methods };

@@ -1,0 +1,30 @@
+{
+	"luci-app-mosdns-ui": {
+		"description": "Grant access to MosDNS v5 monitoring, hosts, upstreams, rules and logs management",
+		"read": {
+			"ubus": {
+				"luci.mosdns": [
+					"status",
+					"trend",
+					"get_file",
+					"get_upstreams",
+					"get_log"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.mosdns": [
+					"save_file",
+					"restore_file",
+					"save_upstreams",
+					"restore_upstreams",
+					"probe_upstream",
+					"flush_cache",
+					"restart",
+					"update_rules"
+				]
+			}
+		}
+	}
+}

@@ -1,0 +1,456 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgctxt "dashboard"
+msgid "1 hour"
+msgstr "1 小时"
+
+msgctxt "dashboard"
+msgid "1 min"
+msgstr "1 分钟"
+
+msgctxt "dashboard"
+msgid "5 min"
+msgstr "5 分钟"
+
+msgctxt "dashboard"
+msgid "10 min"
+msgstr "10 分钟"
+
+msgctxt "dashboard"
+msgid "30 min"
+msgstr "30 分钟"
+
+msgctxt "dashboard"
+msgid "(%s-second peak)"
+msgstr "（%s 秒区间峰值）"
+
+msgctxt "dashboard"
+msgid "(system resolver)"
+msgstr "（系统解析器）"
+
+msgctxt "dashboard"
+msgid "%s client"
+msgstr "%s 个客户端"
+
+msgctxt "dashboard"
+msgid "%s clients"
+msgstr "%s 个客户端"
+
+msgctxt "dashboard"
+msgid "%s container"
+msgstr "%s 个容器"
+
+msgctxt "dashboard"
+msgid "%s containers"
+msgstr "%s 个容器"
+
+msgctxt "dashboard"
+msgid "%s device"
+msgstr "%s 个设备"
+
+msgctxt "dashboard"
+msgid "%s devices"
+msgstr "%s 个设备"
+
+msgctxt "dashboard"
+msgid "%s, firewall zone %s"
+msgstr "%s，防火墙区域 %s"
+
+msgctxt "dashboard"
+msgid "%s: %s used, %s of %s"
+msgstr "%s：已使用 %s，已用 %s，总容量 %s"
+
+msgctxt "dashboard"
+msgid "%s: capacity unavailable"
+msgstr "%s 容量不可用"
+
+msgctxt "dashboard"
+msgid "%sd %sh %sm"
+msgstr "%s 天 %s 小时 %s 分"
+
+msgctxt "dashboard"
+msgid "%sh %sm"
+msgstr "%s 小时 %s 分"
+
+msgctxt "dashboard"
+msgid "Access point"
+msgstr "接入点"
+
+msgctxt "dashboard"
+msgid "Ad-hoc"
+msgstr "Ad-hoc"
+
+msgctxt "dashboard"
+msgid "Auto · %s"
+msgstr "自动 · %s"
+
+msgctxt "dashboard"
+msgid "Avg %s"
+msgstr "均值 %s"
+
+msgctxt "dashboard"
+msgid "Avg —"
+msgstr "窗口均值 —"
+
+msgctxt "dashboard"
+msgid "CPU usage"
+msgstr "CPU 使用率"
+
+msgctxt "dashboard"
+msgid "Cancel"
+msgstr "取消"
+
+msgctxt "dashboard"
+msgid "Capacity unavailable"
+msgstr "容量不可用"
+
+msgctxt "dashboard"
+msgid "Client"
+msgstr "客户端"
+
+msgctxt "dashboard"
+msgid "Close"
+msgstr "关闭"
+
+msgctxt "dashboard"
+msgid "Collecting CPU statistics"
+msgstr "CPU 分项正在采样"
+
+msgctxt "dashboard"
+msgid "Collecting samples"
+msgstr "正在采样"
+
+msgctxt "dashboard"
+msgid "Connected"
+msgstr "已连接"
+
+msgctxt "dashboard"
+msgid "Connections"
+msgstr "连接数"
+
+msgctxt "dashboard"
+msgid "Copy IP address %s"
+msgstr "复制 IP 地址 %s"
+
+msgctxt "dashboard"
+msgid "Copy failed. Select and copy the address manually."
+msgstr "复制失败，请手动选择地址复制"
+
+msgctxt "dashboard"
+msgid "Created"
+msgstr "未启动"
+
+msgid "Dashboard"
+msgstr "仪表盘"
+
+msgctxt "dashboard"
+msgid "Device enabled"
+msgstr "设备已启用"
+
+msgctxt "dashboard"
+msgid "Device temperature"
+msgstr "设备温度"
+
+msgctxt "dashboard"
+msgid "Device totals"
+msgstr "设备累计"
+
+msgctxt "dashboard"
+msgid "Device unavailable"
+msgstr "设备不可用"
+
+msgctxt "dashboard"
+msgid "Disabled"
+msgstr "已禁用"
+
+msgctxt "dashboard"
+msgid "Disconnected"
+msgstr "未连接"
+
+msgctxt "dashboard"
+msgid "Disk usage"
+msgstr "磁盘用量"
+
+msgctxt "dashboard"
+msgid "Docker service unavailable"
+msgstr "Docker 服务不可用"
+
+msgctxt "dashboard"
+msgid "Docker status"
+msgstr "Docker 状态"
+
+msgctxt "dashboard"
+msgid "Down"
+msgstr "下载"
+
+msgctxt "dashboard"
+msgid "Error"
+msgstr "异常"
+
+msgctxt "dashboard"
+msgid "Free %s"
+msgstr "空闲 %s"
+
+msgctxt "dashboard"
+msgid "Free —"
+msgstr "空闲 —"
+
+msgctxt "dashboard"
+msgid "IP address copied"
+msgstr "IP 地址已复制"
+
+msgctxt "dashboard"
+msgid "Limit %s · Used %s"
+msgstr "上限 %s · 占用 %s"
+
+msgctxt "dashboard"
+msgid "Loading"
+msgstr "正在读取"
+
+msgctxt "dashboard"
+msgid "Loading disk capacity"
+msgstr "磁盘容量正在读取"
+
+msgctxt "dashboard"
+msgid "Loading ports"
+msgstr "正在读取网口"
+
+msgctxt "dashboard"
+msgid "Memory breakdown unavailable"
+msgstr "内存分类暂不可用"
+
+msgctxt "dashboard"
+msgid "Memory usage"
+msgstr "内存使用率"
+
+msgctxt "dashboard"
+msgid "Mesh"
+msgstr "Mesh"
+
+msgctxt "dashboard"
+msgid "Monitored network device"
+msgstr "监控网络设备"
+
+msgctxt "dashboard"
+msgid "Mount information unavailable"
+msgstr "挂载信息不可用"
+
+msgctxt "dashboard"
+msgid "Physical interfaces"
+msgstr "物理接口"
+
+msgctxt "dashboard"
+msgid "Network traffic"
+msgstr "网络流量"
+
+msgctxt "dashboard"
+msgid "No containers"
+msgstr "暂无容器"
+
+msgctxt "dashboard"
+msgid "No device available"
+msgstr "无可用设备"
+
+msgctxt "dashboard"
+msgid "No link"
+msgstr "无链路"
+
+msgctxt "dashboard"
+msgid "No native port information found"
+msgstr "未发现原生端口信息"
+
+msgctxt "dashboard"
+msgid "Not assigned"
+msgstr "未分配"
+
+msgctxt "dashboard"
+msgid "Not running"
+msgstr "未运行"
+
+msgctxt "dashboard"
+msgid "Open"
+msgstr "开放"
+
+msgctxt "dashboard"
+msgid "Now"
+msgstr "现在"
+
+msgctxt "dashboard"
+msgid "Paused"
+msgstr "已暂停"
+
+msgctxt "dashboard"
+msgid "Peak %s"
+msgstr "峰值 %s"
+
+msgctxt "dashboard"
+msgid "Peak —"
+msgstr "峰值 —"
+
+msgctxt "dashboard"
+msgid "Power off"
+msgstr "关机"
+
+msgctxt "dashboard"
+msgid "Power off failed"
+msgstr "关机失败"
+
+msgctxt "dashboard"
+msgid "Power off failed with code %s."
+msgstr "关机命令失败，错误码 %s。"
+
+msgctxt "dashboard"
+msgid "Power off router"
+msgstr "关闭路由器"
+
+msgctxt "dashboard"
+msgid "Power off the router? The device must be turned on manually afterwards."
+msgstr "确定关闭路由器吗？关闭后需要手动重新开机。"
+
+msgctxt "dashboard"
+msgid "Public IPv4"
+msgstr "公网 IPv4"
+
+msgctxt "dashboard"
+msgid "Reboot"
+msgstr "重启"
+
+msgctxt "dashboard"
+msgid "Reboot failed"
+msgstr "重启失败"
+
+msgctxt "dashboard"
+msgid "Reboot router"
+msgstr "重启路由器"
+
+msgctxt "dashboard"
+msgid "Reboot the router? All network connections will be interrupted."
+msgstr "确定重启路由器吗？所有网络连接都将中断。"
+
+msgctxt "dashboard"
+msgid "Removing"
+msgstr "删除中"
+
+msgctxt "dashboard"
+msgid "Restarting"
+msgstr "重启中"
+
+msgctxt "dashboard"
+msgid "Root filesystem /"
+msgstr "根文件系统 /"
+
+msgctxt "dashboard"
+msgid "Running"
+msgstr "运行中"
+
+msgctxt "dashboard"
+msgid "Sampling"
+msgstr "采样中"
+
+msgctxt "dashboard"
+msgid "Sampling started"
+msgstr "开始采样"
+
+msgctxt "dashboard"
+msgid "Selected device unavailable"
+msgstr "所选设备当前不可用"
+
+msgctxt "dashboard"
+msgid "Starting"
+msgstr "启动检查中"
+
+msgctxt "dashboard"
+msgid "Stopped"
+msgstr "已停止"
+
+msgctxt "dashboard"
+msgid "System status"
+msgstr "系统状态"
+
+msgctxt "dashboard"
+msgid "System uptime"
+msgstr "系统运行时间"
+
+msgctxt "dashboard"
+msgid "Temperature"
+msgstr "温度"
+
+msgctxt "dashboard"
+msgid "Temperature %s"
+msgstr "温度 %s"
+
+msgctxt "dashboard"
+msgid "The reboot command failed with code %s."
+msgstr "重启命令失败，错误码 %s。"
+
+msgctxt "dashboard"
+msgid "The router is rebooting. The page will disconnect shortly."
+msgstr "路由器正在重启，页面即将断开连接。"
+
+msgctxt "dashboard"
+msgid "The router is shutting down. The page will disconnect shortly."
+msgstr "路由器正在关机，页面即将断开连接。"
+
+msgctxt "dashboard"
+msgid "Total %s"
+msgstr "总计 %s"
+
+msgctxt "dashboard"
+msgid "Total —"
+msgstr "总计 —"
+
+msgctxt "dashboard"
+msgid "Traffic time range"
+msgstr "流量时间范围"
+
+msgctxt "dashboard"
+msgid "Traffic rate scale"
+msgstr "流量速度刻度"
+
+msgctxt "dashboard"
+msgid "Traffic sampling service unavailable"
+msgstr "流量采样服务不可用"
+
+msgctxt "dashboard"
+msgid "Unavailable"
+msgstr "未获取"
+
+msgctxt "dashboard"
+msgid "Unhealthy"
+msgstr "健康异常"
+
+msgctxt "dashboard"
+msgid "Unknown"
+msgstr "未知"
+
+msgctxt "dashboard"
+msgid "Unknown state"
+msgstr "状态未知"
+
+msgctxt "dashboard"
+msgid "Up"
+msgstr "上传"
+
+msgctxt "dashboard"
+msgid "Used %s"
+msgstr "已用 %s"
+
+msgctxt "dashboard"
+msgid "Used %s; buffers %s; cache %s; free %s"
+msgstr "已用 %s，缓冲区 %s，缓存 %s，空闲 %s"
+
+msgctxt "dashboard"
+msgid "User (including nice): %s; system (including interrupts): %s; steal: %s"
+msgstr "用户态（含 nice）：%s；系统态（含中断）：%s；虚拟机等待宿主 CPU：%s"
+
+msgctxt "dashboard"
+msgid "Wireless status"
+msgstr "无线网络"
+
+msgctxt "dashboard"
+msgid "Waiting for traffic samples…"
+msgstr "正在等待流量采样…"
