@@ -49,6 +49,8 @@
 	opacity:.45;cursor:not-allowed;transform:none;
 }
 .agh-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* 服务控制：三个操作按钮水平居中 */
+#agh-service-control .agh-actions{justify-content:center}
 
 /* ========== 表单基础 ========== */
 /* min-width:0 必须显式声明：作为 grid 子项时默认 min-width:auto，
@@ -183,6 +185,22 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > input,
 .agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > .agh-select{max-width:none;width:100%}
 
+/* 插件配置：按行逻辑排布（1 / 1 / 4 / 4 / 1），4 列基准，整行项跨满 */
+.agh-form-grid.agh-grid-compact.agh-grid-svc{
+	grid-template-columns:repeat(4,minmax(0,1fr));
+	gap:14px 18px;
+	margin-top:4px;
+}
+.agh-grid-svc > .agh-span-full{grid-column:1 / -1}
+/* 开关格子：标签与说明同一行，开关组紧随说明文字固定在其右侧，不随行宽漂移 */
+.agh-grid-svc > .agh-field.agh-field-switch{
+	flex-direction:row;align-items:center;gap:10px;
+	padding:8px 14px;
+	border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);
+}
+.agh-grid-svc > .agh-field-switch > div:first-child{flex:0 0 auto;max-width:100%}
+.agh-grid-svc > .agh-field-switch .agh-switch-state{line-height:22px}
+
 /* 上游来源行：下拉与「当前生效」紧贴标签；选「自定义」后列表在同一行右侧横向并列 */
 .agh-form-grid.agh-rows > .agh-field.agh-upstream-row{grid-template-columns:auto minmax(0,1fr)}
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line{align-items:flex-start}
@@ -203,6 +221,18 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 }
 .agh-field-switch > div:first-child{flex:1;min-width:0}
 .agh-field-switch + .agh-form-grid{margin-top:4px}
+/* DNS 缓存：启用与乐观缓存两个开关横向并列一行，中间一条竖分隔线 */
+.agh-cache-switch-row{
+	display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+	gap:0;align-items:start;
+	margin-bottom:4px;
+	border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);
+}
+.agh-cache-switch-row > .agh-field-switch:first-child{
+	padding:10px 14px;
+	border-right:1px solid var(--agh-border);
+}
+.agh-cache-switch-row > .agh-field-switch:last-child{padding:10px 14px}
 
 .agh-switch-state{font-size:11.5px;color:var(--agh-muted);white-space:nowrap}
 .agh-switch-state.is-on{color:var(--agh-success);font-weight:600}
@@ -303,5 +333,20 @@ html.agh-dark .agh-switch > span::after{background:#e8f3ec}
 	background:var(--agh-tab-active-bg);
 	border-color:var(--agh-tab-active-border);
 	color:var(--agh-primary);
+}
+/* 规则档位：三个档位拆成有间隔的独立按钮；当前档位用主色高亮，未使用的保持浅色 */
+#agh-memory-trim{padding:0;border:0;gap:6px;background:transparent}
+#agh-memory-trim button{
+	height:26px;padding:0 12px;
+	border:1px solid var(--agh-border);
+	background:var(--agh-surface-2);
+	color:var(--agh-muted);
+}
+#agh-memory-trim button:hover{color:var(--agh-text);border-color:var(--agh-border-strong)}
+#agh-memory-trim button.is-active{
+	background:var(--agh-tab-active-bg);
+	border-color:var(--agh-primary);
+	color:var(--agh-primary);
+	font-weight:700;
 }
 

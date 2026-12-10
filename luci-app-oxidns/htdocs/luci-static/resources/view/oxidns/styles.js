@@ -35,6 +35,14 @@ var STYLES_CSS = [
 	'.metric-section{margin:18px 0 8px;font-size:14px;font-weight:500}',
 	'.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:8px}',
 	'.metric-card{background:var(--bg-secondary,rgba(0,0,0,.04));border-radius:10px;padding:14px 16px;min-height:112px}',
+	'.metric-card-repeat{border:1px solid #8b5cf6;background:rgba(139,92,246,.07)}',
+	'.badge-repeat{display:inline-block;font-size:11px;padding:2px 8px;border-radius:6px;margin-top:8px;background:rgba(139,92,246,.16);color:#6d28d9}',
+	'.all-metrics-search{width:100%;max-width:420px;padding:8px 12px;margin-bottom:6px;border:1px solid var(--border-color,#ddd);border-radius:8px;background:var(--bg-secondary,rgba(0,0,0,.04));color:inherit;font-size:13px}',
+	'.all-metrics-hint{font-size:12px;opacity:.7;margin-bottom:10px}',
+	'.metric-fold{border:1px solid var(--border-color,#ddd);border-radius:10px;padding:10px 16px;margin-top:10px}',
+	'.metric-fold summary{cursor:pointer;font-size:13px;font-weight:500}',
+	'.metric-fold .metric-grid{margin-top:12px}',
+	'.metric-series{font-size:11px;opacity:.65;margin-top:6px;line-height:1.5;word-break:break-all}',
 	'.metric-label{font-size:12px;opacity:.65;margin-bottom:6px}',
 	'.metric-value{font-size:26px;font-weight:500;line-height:1.2}',
 	'.metric-sub{font-size:12px;opacity:.7;margin-top:6px;line-height:1.5}',
@@ -117,7 +125,8 @@ var STYLES_CSS = [
 	/* Single phone breakpoint for every OxiDNS view. */
 	'@media (max-width:600px){' +
 		'.oxidns-field-label{width:auto;flex:0 0 auto}' +
-		'.metric-grid,.metric-panels{grid-template-columns:minmax(0,1fr)}' +
+		'.metric-grid,.metric-panels,.metric-fold .metric-grid{grid-template-columns:minmax(0,1fr)}' +
+		'.all-metrics-search{max-width:100%}' +
 		'.domain-filters{align-items:stretch}' +
 		'.domain-filter{flex:1 1 100%}' +
 		'.oxidns-cp-modal-backdrop{padding:0}' +

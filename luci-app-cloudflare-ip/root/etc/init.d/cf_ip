@@ -15,12 +15,12 @@ cf_ip_write_status_json() {
 	local enabled="$1" enabled_json=false phase="$2" result="$3" error="$4" dir="$CF_IP_STATUS_DIR" tmp base='{}'
 	[ "$enabled" -eq 1 ] && enabled_json=true
 	mkdir -p "$dir" || return 1
-	if [ -s "$dir/status.json" ] && jq -e 'type=="object"' "$dir/status.json" >/dev/null 2>&1; then
+	if [ -s "$dir/status.json" ] && jq -es 'length==1 and (.[0]|type)=="object"' "$dir/status.json" >/dev/null 2>&1; then
 		base="$(cat "$dir/status.json")" || return 1
 	fi
 	tmp="$(mktemp "$dir/status.json.tmp.XXXXXX")" || return 1
-	if ! jq -cn --argjson base "$base" --argjson enabled "$enabled_json" --arg phase "$phase" --arg result "$result" --arg error "$error" '
-		$base + {schemaVersion:2,running:false,enabled:$enabled,scheduled:false,disabled:($enabled|not),
+	if ! printf '%s\n' "$base" | jq -ce --argjson enabled "$enabled_json" --arg phase "$phase" --arg result "$result" --arg error "$error" '
+		. + {schemaVersion:2,running:false,enabled:$enabled,scheduled:false,disabled:($enabled|not),
 			active_run:false,jobRunning:false,phase:$phase,last_result:$result,
 			error:(if $error=="" then null else $error end),status_updated_at:(now|todateiso8601)}' >"$tmp"; then
 		rm -f "$tmp"
@@ -247,12 +247,12 @@ reload_service() {
 
 validate_cf_ip() {
 	uci_validate_section cf_ip service main \
-		'enabled:bool' 'mode:string' 'ip_count:uinteger' \
+		'enabled:bool' 'ip_count:uinteger' 'validation_domains:string' \
 		'ip_type:string' 'speedtest_protocol:string' \
 		'speedtest_cfcolo:string' 'speedtest_dn:uinteger' \
 		'speedtest_dt:uinteger' 'speedtest_threads:uinteger' \
 		'speedtest_ping_count:uinteger' \
-		'speedtest_tll:uinteger' 'speedtest_tl:uinteger' 'stop_service:bool' \
+		'speedtest_tll:uinteger' 'speedtest_tl:uinteger' \
 		'startup_delay:string' 'auto_update:bool' \
 		'self_update_url:string' 'download_retries:uinteger' \
 		'download_retry_delay:uinteger' 'github_mirror:string' \
@@ -264,14 +264,6 @@ validate_cf_ip() {
 		'reuse_enabled:bool' 'max_full_optimize_interval:uinteger' \
 		'reuse_validation_timeout:uinteger' 'reuse_loss_limit:string' \
 		'reuse_ttfb_limit:uinteger' 'reuse_total_limit:uinteger'
-
-	uci_validate_section cf_ip passwall passwall \
-		'target_domain:string' 'name_suffix:string'
-
-	uci_validate_section cf_ip openclash openclash \
-		'config:string' 'target_domain:string' \
-		'name_suffix:string' 'transport_filter:string' \
-		'backup_count:uinteger'
 
 	uci_validate_section cf_ip rill rill \
 		'enabled:bool' 'mode:string' 'runtime:string' \

@@ -68,7 +68,13 @@ msgstr ""
 msgid "All"
 msgstr ""
 
+msgid "All Metrics"
+msgstr ""
+
 msgid "Allow manually uploaded cores"
+msgstr ""
+
+msgid "Also on another tab"
 msgstr ""
 
 msgid "Answer IP"
@@ -336,6 +342,12 @@ msgid "Download release metadata"
 msgstr ""
 
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
+msgstr ""
+
+msgid "Search metric name or Chinese label"
+msgstr ""
+
+msgid "Violet outline = already shown on another tab. Values are process counters since core start."
 msgstr ""
 
 msgid "empty or unparseable response"

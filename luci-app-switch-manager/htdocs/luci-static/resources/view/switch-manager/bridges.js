@@ -30,6 +30,28 @@ function enabledLabel(value) {
 	return value ? _('Enabled') : _('Disabled');
 }
 
+function stpProtocolLabel(stp) {
+	if (!stp || !stp.enabled)
+		return _('Disabled');
+
+	return stp.protocol === 'rstp' ? _('RSTP (802.1w)') : _('STP (802.1D)');
+}
+
+// RSTP is only selectable when the backend positively reports the ustp
+// helper. A missing capability response is treated as "not supported" so an
+// unverified control is never presented as working.
+function rstpSupported(capData, bridge) {
+	if (!capData)
+		return false;
+
+	if (bridge && capData.bridges && capData.bridges[bridge.name] &&
+	    capData.bridges[bridge.name].rstp)
+		return capData.bridges[bridge.name].rstp.state === 'supported';
+
+	return !!(capData.global && capData.global.rstp &&
+		capData.global.rstp.state === 'supported');
+}
+
 function bridgeCandidates(devicesReply, portsReply, bridge) {
 	var out = [];
 	var seen = {};
@@ -63,7 +85,7 @@ function bridgeCandidates(devicesReply, portsReply, bridge) {
 	return out;
 }
 
-function bridgeCard(bridge, portList, reload, advancedDefaults) {
+function bridgeCard(bridge, portList, reload, advancedDefaults, rstpAvailable) {
 	var children = [
 		E('div', { 'class': 'sm-card-head' }, [
 			E('strong', {}, bridge.name),
@@ -74,7 +96,7 @@ function bridgeCard(bridge, portList, reload, advancedDefaults) {
 		E('div', { 'class': 'sm-badges' }, [
 			badge(_('VLAN filtering') + ': ' + enabledLabel(bridge.vlanFiltering),
 				bridge.vlanFiltering ? 'ok' : 'muted'),
-			badge(_('STP') + ': ' + enabledLabel(bridge.stp && bridge.stp.enabled),
+			badge(_('Spanning tree') + ': ' + stpProtocolLabel(bridge.stp),
 				bridge.stp && bridge.stp.enabled ? 'ok' : 'muted'),
 			badge(_('IGMP snooping') + ': ' + enabledLabel(bridge.igmpSnooping),
 				bridge.igmpSnooping ? 'ok' : 'muted')
@@ -96,7 +118,7 @@ function bridgeCard(bridge, portList, reload, advancedDefaults) {
 			E('button', {
 				'class': 'btn cbi-button',
 				'type': 'button',
-				'click': function() { openEditor(bridge, portList, reload, advancedDefaults); }
+				'click': function() { openEditor(bridge, portList, reload, advancedDefaults, rstpAvailable); }
 			}, _('Edit')),
 			E('button', {
 				'class': 'btn cbi-button cbi-button-negative',
@@ -109,7 +131,7 @@ function bridgeCard(bridge, portList, reload, advancedDefaults) {
 	return E('div', { 'class': 'sm-card sm-bridge' }, children);
 }
 
-function openEditor(bridge, portList, reload, advancedDefaults) {
+function openEditor(bridge, portList, reload, advancedDefaults, rstpAvailable) {
 	var isCreate = !bridge;
 	var selected = {};
 	var defaults = advancedDefaults || {
@@ -154,10 +176,33 @@ function openEditor(bridge, portList, reload, advancedDefaults) {
 		'type': 'checkbox',
 		'checked': bridge && bridge.vlanFiltering ? '' : null
 	});
-	var stpBox = E('input', {
-		'type': 'checkbox',
-		'checked': bridge && bridge.stp && bridge.stp.enabled ? '' : null
-	});
+
+	// One control for the whole spanning tree state: the kernel bridge runs
+	// STP on its own, while RSTP requires the ustp daemon. Keeping "Off" in
+	// the same selector avoids a checkbox plus a second protocol control.
+	var stpMode = 'off';
+
+	if (bridge && bridge.stp && bridge.stp.enabled)
+		stpMode = bridge.stp.protocol === 'rstp' ? 'rstp' : 'stp';
+
+	var stpSelect = E('select', { 'id': 'sm-stp-proto', 'class': 'sm-select sm-stp-proto' }, [
+		E('option', { 'value': 'off', 'selected': stpMode === 'off' ? '' : null }, _('Off')),
+		E('option', { 'value': 'stp', 'selected': stpMode === 'stp' ? '' : null }, _('STP (802.1D)')),
+		E('option', {
+			'value': 'rstp',
+			'selected': stpMode === 'rstp' ? '' : null,
+			// A bridge still running RSTP stays visible, but the option is
+			// disabled (and submit refuses it) once the helper is gone, so
+			// an unavailable protocol is never presented as selectable.
+			'disabled': rstpAvailable ? null : ''
+		}, _('RSTP (802.1w)'))
+	]);
+
+	var stpNote = E('div', { 'class': 'sm-muted' },
+		rstpAvailable
+			? _('RSTP runs in the ustp daemon and does not use the bridge priority.')
+			: _('RSTP is unavailable because the ustp package is not installed.'));
+
 	var igmpBox = E('input', {
 		'type': 'checkbox',
 		'checked': bridge && bridge.igmpSnooping ? '' : null,
@@ -187,6 +232,23 @@ function openEditor(bridge, portList, reload, advancedDefaults) {
 		return field;
 	});
 
+	var priorityField = null;
+
+	advancedFields.forEach(function(field) {
+		if (field.key === 'priority')
+			priorityField = field;
+	});
+
+	// ustp ignores the bridge priority (its stp_init handler does not apply
+	// it), so offering an editable value under RSTP would be misleading.
+	function syncPriority() {
+		if (priorityField)
+			priorityField.input.disabled = String(stpSelect.value) === 'rstp';
+	}
+
+	stpSelect.addEventListener('change', syncPriority);
+	syncPriority();
+
 	var errorNode = E('div', { 'class': 'sm-dialog-error', 'style': 'display: none' }, '');
 	var applyButton = E('button', {
 		'class': 'btn cbi-button cbi-button-action',
@@ -210,8 +272,12 @@ function openEditor(bridge, portList, reload, advancedDefaults) {
 		]),
 		E('div', { 'class': 'sm-field' }, [
 			E('label', { 'class': 'sm-check' }, [ vlanBox, E('span', {}, _('VLAN filtering')) ]),
-			E('label', { 'class': 'sm-check' }, [ stpBox, E('span', {}, _('STP')) ]),
 			E('label', { 'class': 'sm-check' }, [ igmpBox, E('span', {}, _('IGMP snooping')) ])
+		]),
+		E('div', { 'class': 'sm-field' }, [
+			E('label', { 'for': 'sm-stp-proto' }, _('Spanning tree')),
+			stpSelect,
+			stpNote
 		]),
 		E('div', { 'class': 'sm-field' }, [
 			E('div', { 'class': 'sm-field-label' }, _('Advanced')),
@@ -249,8 +315,14 @@ function openEditor(bridge, portList, reload, advancedDefaults) {
 
 		var advanced = {};
 		var invalid = null;
+		var mode = String(stpSelect.value || 'off');
 
 		advancedFields.forEach(function(field) {
+			// Priority has no effect under RSTP; leaving it out keeps the
+			// existing value untouched in UCI.
+			if (mode === 'rstp' && field.key === 'priority')
+				return;
+
 			var text = String(field.input.value || '').trim();
 
 			if (!/^[0-9]+$/.test(text)) {
@@ -274,12 +346,19 @@ function openEditor(bridge, portList, reload, advancedDefaults) {
 			return;
 		}
 
+		if (mode === 'rstp' && !rstpAvailable) {
+			errorNode.textContent = _('RSTP is unavailable because the ustp package is not installed.');
+			errorNode.style.display = '';
+			return;
+		}
+
 		flow.apply({
 			action: isCreate ? 'bridge.create' : 'bridge.update',
 			name: name,
 			ports: ports,
 			vlan_filtering: vlanBox.checked,
-			stp: stpBox.checked,
+			stp: mode !== 'off',
+			stp_proto: mode === 'off' ? '' : mode,
 			igmp_snooping: igmpBox.checked,
 			advanced: advanced
 		}, function() { handle.close(); }, errorNode, [ applyButton, cancelButton ]);
@@ -396,7 +475,7 @@ return view.extend({
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
 					'type': 'button',
-					'click': function() { openEditor(null, createPorts, reload, advancedDefaults); }
+					'click': function() { openEditor(null, createPorts, reload, advancedDefaults, rstpSupported(capData, null)); }
 				}, _('Add bridge'))
 			])
 		]));
@@ -413,7 +492,7 @@ return view.extend({
 
 		if (bridgeList.length)
 			children.push(E('div', { 'class': 'sm-grid' }, bridgeList.map(function(bridge) {
-				return bridgeCard(bridge, bridgeCandidates(data.devices, data.ports, bridge), reload, advancedDefaults);
+				return bridgeCard(bridge, bridgeCandidates(data.devices, data.ports, bridge), reload, advancedDefaults, rstpSupported(capData, bridge));
 			})));
 		else
 			children.push(E('div', { 'class': 'sm-empty' }, [

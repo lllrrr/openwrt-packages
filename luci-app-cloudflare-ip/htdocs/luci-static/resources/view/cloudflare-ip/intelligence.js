@@ -567,6 +567,7 @@ function decorateIntelligence(node, status, diagnostics, loadDiagnostics) {
 				diagnosticsStatus.appendChild(E('span', {}, _('Diagnostics unavailable')));
 				diagnosticsStatus.appendChild(E('button', {
 					'class': 'cbi-button',
+					'style': 'margin-inline-start: 0.75em;',
 					'type': 'button',
 					'click': loadAdvancedDiagnostics
 				}, _('Retry')));
@@ -652,7 +653,7 @@ return view.extend({
 			return value == null || !isFinite(Number(value)) ? _('unavailable') : Number(value).toFixed(digits || 2);
 		}
 		var m = new form.Map('cf_ip', _('Rill Intelligence'),
-			_('The generic Rill Runtime is supplied by OpenWrt packaging. Cloudflare IP owns candidate validation, ranking policy, reward and proxy transactions.'));
+			_('The generic Rill Runtime is supplied by OpenWrt packaging. Cloudflare IP owns candidate validation, ranking policy and reward evidence; it no longer writes any proxy configuration.'));
 		var s, o;
 
 		/* Reading order follows the UI design spec (L-4): what this is, whether

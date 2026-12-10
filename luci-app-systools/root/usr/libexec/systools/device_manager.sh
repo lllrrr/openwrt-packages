@@ -84,6 +84,11 @@ find_host_section() {
     return 1
 }
 
+# 备注名是用户随手填的，里面带 | 或换行会把前端按 | 切的表格整行错位
+kv_safe() {
+    printf '%s' "$1" | tr -d '\r\n' | tr '|' '/'
+}
+
 # 输出格式：ip|mac|名称|接口|是否静态
 get_device_list() {
     local seen
@@ -108,7 +113,7 @@ get_device_list() {
         find_host_section "$lower" >/dev/null && static="是"
 
         echo "$lower" >> "$seen"
-        echo "$ip|$mac|$display|$iface|$static"
+        echo "$ip|$mac|$(kv_safe "$display")|$iface|$static"
     done
 
     # 离线设备：只在 dhcp 里有静态绑定、但当前不在 ARP 表里的，
@@ -129,7 +134,7 @@ get_device_list() {
         fi
         [ -n "$name" ] || name="静态绑定"
 
-        echo "$ip|$m|$name|离线|是"
+        echo "$ip|$m|$(kv_safe "$name")|离线|是"
     done
 
     rm -f "$seen"

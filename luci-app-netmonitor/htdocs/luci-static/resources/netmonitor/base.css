@@ -25,8 +25,8 @@
 	/* 静态网格纹理（CSS 渐变，不用图片）：作为「玻璃片」底下的刻度尺，
 	 * 只在增强态透出，降级态仍是不刺眼的底。 */
 	background-image:
-		linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
-		linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+		linear-gradient(var(--nm-ov-2) 1px, transparent 1px),
+		linear-gradient(90deg, var(--nm-ov-2) 1px, transparent 1px);
 	background-size: 32px 32px;
 	background-position: -1px -1px;
 

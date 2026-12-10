@@ -58,6 +58,7 @@ function bridgeFeatures() {
 	return [
 		[ 'vlanFiltering', _('VLAN filtering') ],
 		[ 'stp', _('STP') ],
+		[ 'rstp', _('RSTP') ],
 		[ 'igmpSnooping', _('IGMP snooping') ],
 		[ 'portIsolation', _('Port isolation') ]
 	];
@@ -74,12 +75,14 @@ function bridgeTable(bridges) {
 
 	var rows = names.map(function(name) {
 		var caps = bridges[name] || {};
-		var cells = [ E('td', {}, name) ];
+		var cells = [ E('td', { 'class': 'sm-caps-bridge' }, name) ];
 
 		features.forEach(function(entry) {
 			var feature = caps[entry[0]];
 
-			cells.push(E('td', {},
+			// The label is reused by the stacked mobile layout, where the
+			// table header is not shown.
+			cells.push(E('td', { 'data-label': entry[1] },
 				badge(stateLabel(feature), stateTone(feature))));
 		});
 

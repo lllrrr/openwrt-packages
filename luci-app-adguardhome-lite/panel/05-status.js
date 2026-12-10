@@ -1,6 +1,5 @@
 	function renderStatus() {
 		var d = state.status;
-		updateHeaderStatus();
 		updatePluginVersion(d);
 		if (!d) {
 			var grid = $('agh-status-grid');
@@ -18,11 +17,43 @@
 			passHtml = '<span class="agh-warn">未设置</span>';
 		}
 
+		// 服务状态合并了原先顶栏胶囊的进行中提示，避免同一状态在两处重复
+		var serviceHtml;
+		if (d.update_running) {
+			serviceHtml = '<span class="agh-warn">内核安装中…</span>';
+		} else if (d.action_running) {
+			var actName = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
+			serviceHtml = '<span class="agh-warn">' + esc(actName) + '…</span>';
+		} else if (d.running) {
+			serviceHtml = '<span class="agh-ok">运行中</span>';
+		} else if (d.enabled) {
+			serviceHtml = '<span class="agh-warn">已启用（未运行）</span>';
+		} else {
+			serviceHtml = '<span class="agh-bad">已停止</span>';
+		}
+
+		var upList = typeof d.upstream_current === 'string'
+			? d.upstream_current.split(/\r?\n/)
+			: toList(d.upstream_current);
+		upList = upList.filter(function (x) { return String(x).trim() !== ''; });
+		var upHtml = upList.length
+			? '<span class="agh-path">' + esc(upList.join('，')) + '</span>'
+			: (d.upstream_source === 'custom'
+				? '<span class="agh-warn">未配置</span>'
+				: '<span class="agh-hint">自动选择（随链路变化）</span>');
+
+		var avgHtml = '<span class="agh-hint">暂无数据</span>';
+		if (d.stats && d.stats.ok && typeof d.stats.avg === 'number') {
+			avgHtml = '<span class="agh-ok">' + (d.stats.avg * 1000).toFixed(1) + ' ms</span> <span class="agh-hint">近 24 小时</span>';
+		}
+
+		// 逻辑顺序：服务状态 → DNS 链路 → 内核 → 访问入口 → 文件位置 → 性能
 		var rows = [
-			['服务状态', d.running ? '<span class="agh-ok">运行中</span>' : '<span class="agh-bad">已停止</span>'],
-			['内核版本', renderCoreVersion(d)],
+			['服务状态', serviceHtml],
 			['DNS 接管', esc(modeLabel(d.dns_mode, d.passwall_flavor)) + ((d.mode_applied && d.mode_applied !== d.dns_mode) ? ' <span class="agh-warn">（待应用）</span>' : '')],
 			['当前链路', '<span class="agh-path">' + esc(modeChain(d)) + '</span>'],
+			['上游 DNS', upHtml],
+			['内核版本', renderCoreVersion(d)],
 			['更新通道', esc(channelLabel(d.channel))]
 		];
 
@@ -30,8 +61,10 @@
 			['面板地址', '<a href="' + esc(panel) + '" target="_blank" rel="noopener">' + esc(panel.replace(/^http:\/\//, '')) + '</a>'],
 			['管理员', esc(d.admin_user || 'admin')],
 			['面板密码', passHtml],
-			['配置文件', d.config_exists ? '<span class="agh-ok">已生成</span>' : '<span class="agh-warn">未生成</span>'],
-			['工作目录', '<span class="agh-path">' + esc(d.workdir || '') + '</span>']
+			['配置文件', (d.config_exists ? '<span class="agh-ok">已生成</span>' : '<span class="agh-warn">未生成</span>') +
+				(d.config_path ? ' <span class="agh-path">' + esc(d.config_path) + '</span>' : '')],
+			['工作目录', '<span class="agh-path">' + esc(d.workdir || '') + '</span>'],
+			['平均处理耗时', avgHtml]
 		);
 
 		if (d.dns_mode === 'takeover' && d.openclash_hijack && !d.dns_redirect) {

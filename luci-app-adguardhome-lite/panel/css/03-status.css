@@ -6,11 +6,25 @@
 	padding:14px 18px;
 	margin-bottom:0;
 }
+/* 标题与状态列表之间加一条分隔线，上下留白收紧 */
+.agh-card.agh-band .agh-card-head{
+	padding-bottom:8px;
+	margin-bottom:0;
+	border-bottom:1px solid var(--agh-border);
+}
 #agh-status-grid{
 	display:grid;
 	grid-template-columns:repeat(2,minmax(0,1fr));
 	column-gap:28px;
+	padding-top:3px;
 }
+/* 手动刷新：按钮内转圈，配合「刷新中… / 已刷新」文案 */
+#agh-refresh-status.is-loading::before{
+	content:"";display:inline-block;width:9px;height:9px;margin-right:5px;
+	border:2px solid currentColor;border-right-color:transparent;border-radius:50%;
+	vertical-align:-1px;animation:agh-spin .7s linear infinite;
+}
+@keyframes agh-spin{to{transform:rotate(360deg)}}
 .agh-status-item{
 	display:grid;
 	grid-template-columns:92px minmax(0,1fr);
@@ -19,8 +33,7 @@
 	border-bottom:1px solid var(--agh-border);
 	font-size:12.5px;
 }
-/* 末行保留分隔线：两列成对排列时 last-child 只作用于右列，会让左右底边不齐 */
-/* 状态项按两列成对排列，避免右列出现大块空洞；仅“配置建议”独占整行 */
+/* 状态项按两列成对排列；仅「配置建议」独占整行 */
 .agh-status-wide{grid-column:auto}
 .agh-status-full{grid-column:1 / -1}
 .agh-status-full{grid-template-columns:92px minmax(0,1fr)}

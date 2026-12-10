@@ -1,5 +1,16 @@
 	function queryTimeParts(t) {
-		var s = String(t || '').replace('T', ' ').trim();
+		var raw = String(t || '').trim();
+		// AGH 返回的是 UTC 时间（结尾带 Z），转成浏览器本地时区再展示
+		var d = new Date(raw);
+		if (!isNaN(d.getTime())) {
+			var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+			return {
+				date: pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+				clock: pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())
+			};
+		}
+		// 解析失败时退回原字符串截取，避免整列空白
+		var s = raw.replace('T', ' ');
 		var parts = s.split(' ');
 		if (parts.length > 1) {
 			return { date: parts[0].slice(5), clock: parts[1].slice(0, 8) };

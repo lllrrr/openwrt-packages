@@ -178,32 +178,44 @@ export function list(filter) {
 	return out;
 };
 
-export function membership(port) {
-	let out = [];
-	let by_vlan = {};
-
-	if (!util.ifname_valid(port))
-		return out;
+// One RTNL dump for every interface, keyed by netdev name. Port listings use
+// this so a page with N ports performs one dump instead of N.
+export function membership_map() {
+	let out = {};
+	let seen = {};
 
 	for (let entry in dump()) {
-		if (entry.dev != port)
-			continue;
-
 		let info = entry.af_spec?.bridge?.bridge_vlan_info;
 
-		if (type(info) != 'array')
+		if (type(info) != 'array' || !util.ifname_valid(entry.dev))
 			continue;
 
 		for (let raw in info) {
 			for (let vlan in expand(raw)) {
-				if (by_vlan[vlan.vlan])
+				let key = `${entry.dev}:${vlan.vlan}`;
+
+				if (seen[key])
 					continue;
 
-				by_vlan[vlan.vlan] = true;
-				push(out, vlan);
+				seen[key] = true;
+
+				if (!out[entry.dev])
+					out[entry.dev] = [];
+
+				push(out[entry.dev], vlan);
 			}
 		}
 	}
 
-	return sort(out, function(a, b) { return a.vlan - b.vlan; });
+	for (let name in out)
+		out[name] = sort(out[name], function(a, b) { return a.vlan - b.vlan; });
+
+	return out;
+};
+
+export function membership(port) {
+	if (!util.ifname_valid(port))
+		return [];
+
+	return membership_map()[port] ?? [];
 };

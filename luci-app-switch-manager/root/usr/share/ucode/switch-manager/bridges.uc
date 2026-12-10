@@ -7,6 +7,7 @@
 import * as uci from 'uci';
 import * as util from 'switch-manager.util';
 import * as links from 'switch-manager.links';
+import * as ustp from 'switch-manager.ustp';
 
 function list_value(value) {
 	if (type(value) == 'array')
@@ -70,6 +71,42 @@ function timer_seconds(value) {
 	return n != null ? int(n / 100) : null;
 }
 
+// Linux bridge STP modes: 0 = off, 1 = kernel 802.1D STP, 2 = user-space
+// helper (ustp), which runs RSTP unless told otherwise.
+function stp_mode(state) {
+	if (state == null)
+		return null;
+
+	if (state == 0)
+		return 'off';
+
+	return state == 2 ? 'user' : 'kernel';
+}
+
+function stp_proto_value(value) {
+	return value == 'stp' || value == 'rstp' ? value : null;
+}
+
+// The protocol actually in effect. L2 `stp_proto` only has an effect when
+// ustp is installed: without the helper netifd still writes the option, but
+// the kernel keeps running 802.1D STP. A configured protocol is therefore
+// reported only when the helper is present; otherwise the bridge is "stp".
+function stp_protocol(enabled, state, configured, ustp_available) {
+	if (enabled !== true)
+		return null;
+
+	if (state == 2)
+		return configured ?? 'rstp';
+
+	if (state == 1)
+		return 'stp';
+
+	if (!ustp_available)
+		return 'stp';
+
+	return configured ?? 'rstp';
+}
+
 function advanced_uci(section) {
 	return {
 		priority: number(section?.priority),
@@ -121,6 +158,8 @@ export function list() {
 	let byname = {};
 	let order = [];
 	let infos = {};
+	let proto_cfg = {};
+	let ustp_available = ustp.available();
 
 	for (let entry in links.all()) {
 		if (entry.linkinfo?.info_kind != 'bridge')
@@ -140,7 +179,9 @@ export function list() {
 			vlanDefaultPvid: info.vlan_default_pvid ?? null,
 			stp: {
 				enabled: stp_state != null ? stp_state != 0 : null,
-				state: null,
+				state: stp_state,
+				mode: stp_mode(stp_state),
+				protocol: null,
 				priority: info.priority ?? null
 			},
 			igmpSnooping: info.mcast_snooping == 1,
@@ -175,7 +216,13 @@ export function list() {
 				up: false,
 				vlanFiltering: section.vlan_filtering == '1',
 				vlanDefaultPvid: null,
-				stp: { enabled: section.stp == '1', state: null, priority: null },
+				stp: {
+					enabled: section.stp == '1',
+					state: null,
+					mode: null,
+					protocol: null,
+					priority: null
+				},
 				igmpSnooping: section.igmp_snooping == null ? null : section.igmp_snooping == '1',
 				advanced: effective_advanced(null, section),
 				ports: [],
@@ -192,6 +239,8 @@ export function list() {
 			// still supplies options whose runtime value is unavailable.
 			b.advanced = effective_advanced(infos[section.name], section);
 		}
+
+		proto_cfg[section.name] = stp_proto_value(section.stp_proto);
 
 		b.interfaces = list_value(section.ports);
 
@@ -221,6 +270,11 @@ export function list() {
 
 		b.ports = sort(util.unique(b.ports));
 
+		// The configured protocol is resolved once the UCI merge has run for
+		// every bridge; the runtime state decides which value is in effect.
+		b.stp.protocol = stp_protocol(b.stp.enabled, b.stp.state,
+			proto_cfg[name] ?? null, ustp_available);
+
 		if (level3[name] === true)
 			b.management = true;
 
@@ -246,29 +300,40 @@ export function is_bridge_member(name) {
 	return null;
 };
 
-// True when the netdev carries a management address, either as a member of the
-// management bridge or as the device of an L3 interface.
-export function carries_management(name) {
-	for (let bridge in list())
-		if (bridge.management && util.has(bridge.ports, name))
-			return true;
+// Build the management set once for a page that inspects many ports. A netdev
+// is management-bearing when it is a member of the management bridge or the
+// device of a configured L3 interface.
+export function management_map() {
+	let out = {};
 
-	let found = false;
+	for (let bridge in list()) {
+		if (!bridge.management)
+			continue;
+
+		for (let port in bridge.ports)
+			out[port] = true;
+	}
 
 	uci.cursor().foreach('network', 'interface', function(section) {
-		if (found || section.sm_managed == '1')
+		if (section.sm_managed == '1')
 			return;
 
 		if (section.proto == null || section.proto == 'none')
 			return;
 
-		if (section.device == name)
-			found = true;
+		if (type(section.device) == 'string')
+			out[section.device] = true;
 
 		for (let part in split(section.ifname ?? '', ' '))
-			if (part == name)
-				found = true;
+			if (part != '')
+				out[part] = true;
 	});
 
-	return found;
+	return out;
+};
+
+// True when the netdev carries a management address, either as a member of the
+// management bridge or as the device of an L3 interface.
+export function carries_management(name) {
+	return management_map()[name] === true;
 };

@@ -176,21 +176,61 @@
 
 .sm-caps-scroll {
 	margin-top: 8px;
-	overflow-x: auto;
-	-webkit-overflow-scrolling: touch;
 }
 
+/* Mobile baseline: one block per bridge, with the feature name next to its
+ * badge. A five-column table cannot fit a phone without squeezing the state
+ * pills into one character per line. responsive.css restores the real table
+ * layout from 768px up. */
 .sm-caps-table {
 	width: 100%;
 	border-collapse: collapse;
 	font-size: 0.8rem;
 }
 
-.sm-caps-table th,
+.sm-caps-table thead {
+	display: none;
+}
+
+.sm-caps-table,
+.sm-caps-table tbody,
+.sm-caps-table tr,
 .sm-caps-table td {
-	padding: 7px 10px;
+	display: block;
+}
+
+.sm-caps-table tr {
+	padding: 7px 0;
 	border-bottom: 1px solid var(--sm-border);
+}
+
+.sm-caps-table tr:last-child {
+	border-bottom: 0;
+}
+
+.sm-caps-table td {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 3px 0;
 	text-align: left;
+}
+
+.sm-caps-table td.sm-caps-bridge {
+	padding-bottom: 4px;
+	font-weight: 600;
+}
+
+.sm-caps-table td[data-label]::before {
+	content: attr(data-label);
+	font-size: 0.72rem;
+	color: var(--sm-text-low);
+}
+
+/* The badge is a single short label; keeping it on one line prevents the
+ * state from being squeezed into unreadable pills. */
+.sm-caps-table .sm-badge {
 	white-space: nowrap;
 }
 
@@ -387,6 +427,74 @@
 .sm-port .sm-muted {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: 0.78rem;
+}
+
+/* Front-panel overview ------------------------------------------------ */
+
+.sm-frontpanel {
+	grid-column: 1 / -1;
+}
+
+.sm-fp-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+/* Wrap rather than scroll: a 24-port panel becomes four to six rows on a
+   phone, while two ports stay on one row. */
+.sm-fp-port {
+	display: flex;
+	flex: 1 1 72px;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	min-width: 68px;
+	max-width: 120px;
+	padding: 8px 6px;
+	border: 1px solid var(--sm-border);
+	border-radius: var(--sm-radius-sm);
+	background: var(--sm-surface-strong);
+	text-align: center;
+}
+
+.sm-fp-down {
+	opacity: 0.72;
+}
+
+.sm-fp-led {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--sm-text-low);
+}
+
+.sm-fp-led-up {
+	background: var(--sm-ok);
+}
+
+.sm-fp-label {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	font-size: 0.9rem;
+	font-weight: 600;
+	color: var(--sm-text);
+}
+
+.sm-fp-name,
+.sm-fp-speed,
+.sm-fp-bridge,
+.sm-fp-vlans {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	font-size: 0.7rem;
+	color: var(--sm-text-low);
+}
+
+.sm-fp-speed {
+	color: var(--sm-text);
+	font-variant-numeric: tabular-nums;
 }
 
 /* Key/value table ------------------------------------------------------ */

@@ -70,8 +70,14 @@ msgstr "高级：手动指定目标"
 msgid "All"
 msgstr "全部"
 
+msgid "All Metrics"
+msgstr "全部指标"
+
 msgid "Allow manually uploaded cores"
 msgstr "允许手动上传内核"
+
+msgid "Also on another tab"
+msgstr "其他页已展示"
 
 msgid "Answer IP"
 msgstr "应答 IP"
@@ -339,6 +345,12 @@ msgstr "下载 release 元数据"
 
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr "编辑、校验并保存完整的 OxiDNS YAML 配置文件。"
+
+msgid "Search metric name or Chinese label"
+msgstr "搜索指标原始名或中文标签"
+
+msgid "Violet outline = already shown on another tab. Values are process counters since core start."
+msgstr "紫色边框 = 该指标已在其他页展示；数值为核心启动以来的累计计数。"
 
 msgid "empty or unparseable response"
 msgstr "空响应或响应无法解析"

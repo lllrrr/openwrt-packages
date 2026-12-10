@@ -48,7 +48,7 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-tcard.is-clickable { cursor: pointer; }
 .nm-tcard.is-clickable:hover {
 	transform: translateY(-2px);
-	border-color: rgba(255, 255, 255, 0.18);
+	border-color: var(--nm-ov-18);
 }
 .nm-tcard.is-clickable:active { transform: translateY(0) scale(0.99); transition-duration: var(--nm-dur-fast); }
 .nm-tcard.is-disabled { opacity: .45; pointer-events: none; }
@@ -91,10 +91,13 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-icon-card-svg svg { width: 100%; height: 100%; }
 .nm-icon-card-body { min-width: 0; }
 
-/* Hero 健康度卡（§7.1）：雷达球 + 大字评级 */
+/* Hero 健康度卡（§7.1）：雷达球 + 大字评级
+ * 必须显式声明 flex-direction:row —— 本元素同时带 .nm-tcard，
+ * 后者定义了 flex-direction:column，若不覆盖会把雷达球堆到文字上方，
+ * 内容纵向拉伸到 260px 高且上方大片空白（2026-12 实机截图实测）。 */
 .nm-hero-showcase {
-	display: flex; align-items: center; gap: var(--nm-space-6);
-	min-height: 168px; padding: var(--nm-space-6);
+	display: flex; flex-direction: row; align-items: center; gap: var(--nm-space-6);
+	min-height: 0; padding: var(--nm-space-5) var(--nm-space-6);
 }
 .nm-hero-orb-wrap { flex: 0 0 auto; width: 104px; height: 104px; }
 .nm-hero-orb-wrap svg { width: 100%; height: 100%; display: block; }
@@ -256,11 +259,11 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-btn-primary { background: var(--nm-brand); color: var(--nm-bg-base); }       /* 深字亮底 10.36:1 */
 .nm-btn-primary:hover { background: var(--nm-brand-strong); color: #FFFFFF; }
 .nm-btn-secondary {
-	background: rgba(255, 255, 255, .06);
-	border-color: rgba(255, 255, 255, .14);
+	background: var(--nm-ov-6);
+	border-color: var(--nm-ov-14);
 	color: var(--nm-text-primary);
 }
-.nm-btn-secondary:hover { background: rgba(255, 255, 255, .10); }
+.nm-btn-secondary:hover { background: var(--nm-ov-10); }
 .nm-btn-danger { background: var(--nm-danger); color: #FFFFFF; }                  /* 4.83:1 */
 .nm-btn-danger:hover { background: var(--nm-danger-hover); }
 .nm-btn-text {
@@ -273,7 +276,7 @@ html[data-nm-perf="low"] .nm-tcard {
 	width: var(--nm-ctl-h); height: var(--nm-ctl-h); padding: 0;
 	background: transparent; color: var(--nm-text-secondary);
 }
-.nm-btn-icon:hover { background: rgba(255, 255, 255, .08); }
+.nm-btn-icon:hover { background: var(--nm-ov-8); }
 .nm-btn-icon:active { transform: scale(.94); }
 .nm-btn-icon svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; }
 /* 小图标按钮命中区 44px，不改视觉尺寸 */
@@ -281,10 +284,10 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-btn-icon { position: relative; }
 .nm-btn-mini {
 	height: 28px; padding: 0 10px; font-size: var(--nm-fs-sm);
-	background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .14);
+	background: var(--nm-ov-6); border-color: var(--nm-ov-14);
 	color: var(--nm-text-primary); font-weight: 500;
 }
-.nm-btn-mini:hover { background: rgba(255, 255, 255, .10); }
+.nm-btn-mini:hover { background: var(--nm-ov-10); }
 .nm-btn-row { display: flex; align-items: center; gap: var(--nm-space-2); flex-wrap: wrap; }
 
 /* ================================================================ 6.6 分段控件 .nm-seg */
@@ -302,10 +305,10 @@ html[data-nm-perf="low"] .nm-tcard {
 	font-family: inherit; font-size: 13px; cursor: pointer;
 	transition: background-color var(--nm-dur) var(--nm-ease), transform var(--nm-dur-fast) var(--nm-ease);
 }
-.nm-seg-item:hover:not(.is-on) { background: rgba(255, 255, 255, .05); }
+.nm-seg-item:hover:not(.is-on) { background: var(--nm-ov-5); }
 .nm-seg-item:active { transform: scale(.97); }
 .nm-seg-item.is-on {
-	background: rgba(255, 255, 255, .10);
+	background: var(--nm-ov-10);
 	color: var(--nm-text-primary); font-weight: 600;
 	box-shadow: inset 2px 0 0 var(--nm-brand);   /* 可选左侧指示条 */
 }
@@ -317,7 +320,7 @@ html[data-nm-perf="low"] .nm-tcard {
 	display: inline-flex; align-items: center; gap: 6px;
 	height: 30px; padding: 0 10px;
 	border-radius: 6px;
-	border: var(--nm-border-hair) solid rgba(255, 255, 255, .12);
+	border: var(--nm-border-hair) solid var(--nm-ov-12);
 	background: transparent; color: var(--nm-text-tertiary);
 	font-family: inherit; font-size: var(--nm-fs-sm); cursor: pointer;
 	transition: background-color var(--nm-dur) var(--nm-ease), transform var(--nm-dur-fast) var(--nm-ease);
@@ -338,7 +341,7 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-chip-tag:active { transform: scale(.97); }
 .nm-chip-tag[disabled] { opacity: .4; pointer-events: none; }
 @supports not (color: color-mix(in srgb, red 10%, transparent)) {
-	.nm-chip-tag.is-on { background: rgba(255, 255, 255, .06); }
+	.nm-chip-tag.is-on { background: var(--nm-ov-6); }
 }
 
 /* ================================================================ 6.8 表格 .nm-table */
@@ -360,14 +363,16 @@ html[data-nm-perf="low"] .nm-tcard {
 	font-size: var(--nm-fs-sm); font-weight: 600;
 	color: var(--nm-text-secondary);
 	white-space: nowrap;
-	border-bottom: var(--nm-border-hair) solid rgba(255, 255, 255, .08);
+	border-bottom: var(--nm-border-hair) solid var(--nm-ov-8);
 }
 .nm-table td {
 	padding: 10px var(--nm-space-3);
 	border-bottom: var(--nm-divider);
 	vertical-align: middle;
 }
-.nm-table tbody tr:hover { background: rgba(255, 255, 255, .04); }   /* 不用阴影 */
+/* 数值列：表头与数据必须同向，否则整列视觉错位约一个列宽 */
+.nm-table thead th.nm-num { text-align: right; }
+.nm-table tbody tr:hover { background: var(--nm-ov-4); }   /* 不用阴影 */
 .nm-table tbody tr:last-child td { border-bottom: 0; }
 .nm-table td.nm-num { text-align: right; }
 .nm-table .nm-row-disabled { opacity: .6; }
@@ -377,7 +382,7 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-status-cell { display: inline-flex; align-items: center; gap: var(--nm-space-2); }
 /* 横向滚动条 6px */
 .nm-table-box::-webkit-scrollbar { height: 6px; }
-.nm-table-box::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: var(--nm-radius-pill); }
+.nm-table-box::-webkit-scrollbar-thumb { background: var(--nm-ov-16); border-radius: var(--nm-radius-pill); }
 .nm-table-box::-webkit-scrollbar-track { background: transparent; }
 
 /* 表格转卡片流（手机档，§6.2）：桌面表与卡片共用数据，CSS 断点切换 */
@@ -408,11 +413,11 @@ html[data-nm-perf="low"] .nm-tcard {
 }
 .nm-spinner {
 	width: 18px; height: 18px; border-radius: 50%;
-	border: 2px solid rgba(255, 255, 255, .16);
+	border: 2px solid var(--nm-ov-16);
 	border-top-color: var(--nm-brand);
 	animation: nm-spin .8s linear infinite;
 }
-.nm-skeleton { background: linear-gradient(90deg, rgba(255,255,255,.03), rgba(255,255,255,.08), rgba(255,255,255,.03)); background-size: 200% 100%; animation: nm-shimmer 1.4s linear infinite; border-radius: var(--nm-radius-sm); }
+.nm-skeleton { background: linear-gradient(90deg, var(--nm-ov-3), var(--nm-ov-8), var(--nm-ov-3)); background-size: 200% 100%; animation: nm-shimmer 1.4s linear infinite; border-radius: var(--nm-radius-sm); }
 @keyframes nm-shimmer { to { background-position: -200% 0; } }
 
 /* 横幅 / 告警（overview §7.1，插在 Hero 与 KPI 之间） */
@@ -421,7 +426,7 @@ html[data-nm-perf="low"] .nm-tcard {
 	display: flex; align-items: center; gap: var(--nm-space-3);
 	padding: var(--nm-space-3) var(--nm-space-4);
 	border-radius: var(--nm-radius-md);
-	border: var(--nm-border-hair) solid rgba(255, 255, 255, .10);
+	border: var(--nm-border-hair) solid var(--nm-ov-10);
 	background: var(--nm-glass-bg);
 	font-size: var(--nm-fs-sm);
 }
@@ -459,9 +464,11 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-ring-text span { font-size: var(--nm-fs-2xs); color: var(--nm-text-tertiary); }
 .nm-spark { width: 100%; height: 46px; display: block; }
 
-/* 页脚状态栏（overview P4） */
+/* 页脚状态栏（overview P4）
+ * 与 .nm-hero-showcase 同理：本元素带 .nm-tcard，必须显式覆盖
+ * flex-direction:column，否则内容纵向堆叠、卡片被撑高且居中空白。 */
 .nm-footer-panel {
-	display: flex; align-items: center; gap: var(--nm-space-4);
+	display: flex; flex-direction: row; align-items: center; gap: var(--nm-space-4);
 	flex-wrap: wrap; min-height: auto; padding: var(--nm-space-3) var(--nm-space-4);
 	font-size: var(--nm-fs-sm);
 }
@@ -515,7 +522,7 @@ html[data-nm-perf="low"] .nm-tcard {
 	.nm-dlg::after {
 		content: ""; position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
 		width: 36px; height: 4px; border-radius: var(--nm-radius-pill);
-		background: rgba(255, 255, 255, .22);
+		background: var(--nm-ov-22);
 	}
 }
 
@@ -653,7 +660,7 @@ html[data-nm-perf="low"] .nm-tcard {
 	width: 100%; height: var(--nm-ctl-h);
 	padding: 0 var(--nm-space-3);
 	background: var(--nm-bg-input);
-	border: var(--nm-border-hair) solid rgba(255, 255, 255, .14);
+	border: var(--nm-border-hair) solid var(--nm-ov-14);
 	border-radius: var(--nm-radius-sm);
 	color: var(--nm-text-primary); font-family: inherit; font-size: var(--nm-fs-base);
 }

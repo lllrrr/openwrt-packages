@@ -166,6 +166,14 @@ function btn(opts) {
 				if (opts.done) opts.done(r);
 			}).catch(function (e) {
 				setBusy(false);
+				/* 页面自己有结果区时（比如插件更新、存储迁移），
+				 * 只弹顶部通知不够：结果区里那句「正在处理…」会一直留着，
+				 * 看起来像还在跑。给 fail 的就把失败原文写回结果区。 */
+				if (opts.fail) {
+					try { opts.fail(e); }
+					catch (x) { notify('err', (x && x.message) || String(x)); }
+					return;
+				}
 				notify('err', (e && e.message) || String(e));
 			});
 		}

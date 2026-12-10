@@ -4,9 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.4.2\n"
+"Project-Id-Version: luci-app-switch-manager 1.7.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06 00:00+0000\n"
+"POT-Creation-Date: 2026-12-09 00:00+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -805,4 +805,73 @@ msgid "The MTU is outside the range supported by this interface."
 msgstr ""
 
 msgid "Ethernet interfaces"
+msgstr ""
+
+msgid "Front panel"
+msgstr ""
+
+msgid "Transceiver"
+msgstr ""
+
+msgid "Identifier"
+msgstr ""
+
+msgid "Connector"
+msgstr ""
+
+msgid "Vendor"
+msgstr ""
+
+msgid "Part number"
+msgstr ""
+
+msgid "Serial number"
+msgstr ""
+
+msgid "Date code"
+msgstr ""
+
+msgid "Bit rate"
+msgstr ""
+
+msgid "Distance"
+msgstr ""
+
+msgid "Temperature"
+msgstr ""
+
+msgid "Voltage"
+msgstr ""
+
+msgid "Current"
+msgstr ""
+
+msgid "TX power"
+msgstr ""
+
+msgid "RX power"
+msgstr ""
+
+msgid "Spanning tree"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "STP (802.1D)"
+msgstr ""
+
+msgid "RSTP (802.1w)"
+msgstr ""
+
+msgid "RSTP runs in the ustp daemon and does not use the bridge priority."
+msgstr ""
+
+msgid "RSTP is unavailable because the ustp package is not installed."
+msgstr ""
+
+msgid "The selected spanning tree protocol is not valid."
+msgstr ""
+
+msgid "RSTP requires the ustp package, which is not installed."
 msgstr ""

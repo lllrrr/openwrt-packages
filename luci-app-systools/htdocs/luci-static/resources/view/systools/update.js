@@ -78,7 +78,11 @@ return view.extend({
 				resultBox.appendChild(kit.note('正在连接更新源…', 'muted'));
 				return kit.exec(SH, [ 'check' ]);
 			},
-			done: function (out) { showCheck(out); }
+			done: function (out) { showCheck(out); },
+			fail: function (e) {
+				resultBox.innerHTML = '';
+				resultBox.appendChild(kit.note('检查更新失败：' + ((e && e.message) || e), 'err'));
+			}
 		});
 
 		var installBtn = kit.btn({
@@ -94,8 +98,16 @@ return view.extend({
 			},
 			done: function (out) {
 				var kv = kit.parseKV(out);
-				kit.notify('ok', '更新完成：' + (kv.installed_now || '已安装'));
+				resultBox.innerHTML = '';
+				resultBox.appendChild(kit.note('更新完成，当前版本 ' + (kv.installed_now || '已安装'), 'ok'));
 				kit.reload(1600);
+			},
+			fail: function (e) {
+				/* 校验不通过、下载失败、包格式不对都会走到这里，
+				 * 把「正在下载并校验…」换成真正的错误，否则页面看着像还在装 */
+				resultBox.innerHTML = '';
+				resultBox.appendChild(kit.note('更新失败：' + ((e && e.message) || e), 'err'));
+				installBtn.setBlocked(false);
 			}
 		});
 		installBtn.setBlocked(true);

@@ -11,6 +11,10 @@ import * as util from 'switch-manager.util';
 
 const STATE_FILE = '/tmp/switch-manager/state.json';
 const NETWORK_FILE = '/etc/config/network';
+// Persistent boot-guard files written by config.uc. They are removed only
+// after the matching rollback, so a reboot cannot restore a newer change.
+const PENDING_FILE = '/etc/switch-manager/pending.json';
+const PENDING_COPY = '/etc/switch-manager/pending.network';
 
 function read_state() {
 	try {
@@ -62,7 +66,31 @@ if (type(expected) != 'string' || !match(expected, /^[A-Fa-f0-9-]{16,64}$/))
 
 // Re-read the state under the same lock that guards confirm/apply, so a
 // confirmation that lands while this watchdog is waking cannot be overwritten.
-if (!util.lock_acquire())
+// A lock left behind by a killed process is only reclaimed by lock_acquire()
+// after LOCK_STALE seconds, so a single failed attempt must not drop the
+// rollback: wait for the lock or for the stale one to age out. The command is
+// constant and contains no request-derived value.
+const LOCK_WAIT_ATTEMPTS = 75;
+const LOCK_WAIT_COMMAND = 'sleep 2';
+
+function wait_lock() {
+	for (let i = 0; i < LOCK_WAIT_ATTEMPTS; i++) {
+		if (util.lock_acquire())
+			return true;
+
+		let p = fs.popen(LOCK_WAIT_COMMAND, 'r');
+
+		if (p == null)
+			return false;
+
+		p.read('all');
+		p.close();
+	}
+
+	return false;
+}
+
+if (!wait_lock())
 	exit(0);
 
 function finish(code) {
@@ -99,6 +127,12 @@ if (fs.writefile(NETWORK_FILE, text) == null) {
 }
 
 fs.chmod(NETWORK_FILE, 384);
+
+// Marker first, then the copy: an interrupted cleanup leaves no marker that
+// points at a missing file.
+fs.unlink(PENDING_FILE);
+fs.unlink(PENDING_COPY);
+
 reload();
 
 state.rolled_back = true;

@@ -24,7 +24,7 @@
 			};
 		}
 
-		if ($('agh-refresh-status')) $('agh-refresh-status').onclick = function () { refreshStatus(); };
+		if ($('agh-refresh-status')) $('agh-refresh-status').onclick = manualRefreshStatus;
 		if ($('agh-stats-clear')) $('agh-stats-clear').onclick = clearStats;
 		if ($('agh-theme-toggle')) $('agh-theme-toggle').onclick = toggleTheme;
 		if ($('agh-layout-toggle')) $('agh-layout-toggle').onclick = toggleLayout;
@@ -83,6 +83,7 @@
 		bindFilterSwitch('agh-filter-safebrowsing', 'safebrowsing');
 		bindMemoryTrim();
 		bindPresetSource();
+		bindFilterRefresh();
 
 		// 成人内容拦截与家长控制功能重叠，开启其中一个时自动关闭另一个
 		if ($('agh-filter-adult')) {

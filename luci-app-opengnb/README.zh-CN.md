@@ -19,15 +19,16 @@
   - 直观展示各节点的链路状态徽标（**本机节点 / P2P 直连 / 中继探测中**）、虚拟 IP、外网映射端点、探测往返延迟（`ms`）与累计收发流量。
   - 后端自动对 `gnb_ctl` 输出中的动态对称会话密钥（`crypto_key`、`key512`、`shared_secret_sha512`）进行脱敏过滤，防止敏感密钥通过接口外泄。
 - **5 步交互式多节点组网向导（`VPN -> OpenGNB -> 组网向导`）**
-  - 完整移植并强化 `gnb_config` 终端向导的全部能力：
+  - 完整移植并强化 `gnb_config` 终端向导的最新能力：
     0. **欢迎与原理演示**：三阶段 NAT 打洞与零中继 P2P 直连动态拓扑演示。
-    1. **网段规划 (`route.conf`)**：规划 2～50 个节点（`1001` 信令节点 + `1002..100N` 对等路由节点），实时预览全网虚拟 IP 分配表。
+    1. **网段规划 (`route.conf`)**：规划 2～254 个节点（`1001` 信令节点 + `1002..1000+N` 对等路由节点，默认 `10.1.0.x`），实时预览全网虚拟 IP 分配表，并支持 `route.conf` 高级源码编辑（配置 `net-to-net` 子网互通与 `relay` 中继转发）。
     2. **寻址服务 (`address.conf`)**：配置主/备 Index 地址（支持 IPv4 / IPv6 / 域名），并提供 `address.conf` 高级源码编辑弹窗。
-    3. **节点参数 (`node.conf`)**：设置起始监听端口、口令、MTU、多套接字并发探测（`multi-socket`）、联合转发（`unified-forwarding`）、加密算法（`xor` / `arc4` / `none`）与 `zip` 压缩，支持 `node.conf` 母版源码自定义。
-    4. **批量生成、一键应用本机 & `.tar.gz` 打包下载**：
-       - **旧密钥保护**：检测到历史密钥时支持选择 **保留已有 Ed25519 旧密钥**（维持节点间互信，仅更新配置或扩容新节点）或 **重置重新生成**。
+    3. **节点参数 (`node.conf`)**：设置起始监听端口、MTU、多套接字并发探测（`multi-socket`）、联合转发（`unified-forwarding`）、加密算法（`xor` / `arc4` / `none`）、`zip` 压缩与口令，支持 `node.conf` 母版源码自定义。
+    4. **非破坏性密钥管理、部署指南生成 & 一键分发**：
+       - **安全密钥生命周期**：实时扫描 `/etc/opengnb/wizard/staging/keys/`，提供 **创建密钥**、**补齐缺失密钥**（扩容节点时保留旧密钥不动）与 **备份并重建密钥**（自动按时间戳归档至 `staging/keys_YYYYMMDD_HHMMSS/`，绝不覆盖丢失旧密钥），并常驻私钥安全离线保管提醒。
+       - **自动生成 `OpenGNB_DEPLOY.md` 部署指南**：输出包含网络总览、节点分配清单、防火墙与启动命令的定制化部署手册，支持网页在线预览与单文件下载。
        - **一键应用到本机**：任选一个生成好的节点（如 `node_1002`）一键部署至本机 `/etc/opengnb/<实例>`，自动将 `ctl_block` 指向内存盘 `/tmp/gnb.<实例>.map`（避免磨损路由器闪存）并重载启动服务。
-       - **一键下载配置包**：在浏览器中直接按单节点（如 `opengnb-node_1003.tar.gz`）或全网归档打包下载，直接分发给异地路由器或电脑使用。
+       - **一键下载配置包**：在浏览器中直接按单节点（如 `opengnb-node_1003.tar.gz`）或全网归档（含 `OpenGNB_DEPLOY.md`，自动排除 `staging/` 私钥母版与历史备份）打包下载。
 
 ---
 
@@ -42,7 +43,7 @@ cd /path/to/openwrt
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-git clone https://github.com/charleschan2006-alias/luci-app-opengnb.git package/luci-app-opengnb
+git clone https://github.com/opengnb/luci-app-opengnb.git package/luci-app-opengnb
 
 make defconfig
 make package/luci-app-opengnb/compile V=s

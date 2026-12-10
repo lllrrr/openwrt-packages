@@ -22,6 +22,9 @@
 	.agh-upstream-custom{flex-basis:100%;min-width:0}
 	.agh-upstream-custom > label{padding-top:0;white-space:normal}
 	.agh-rules-layout{grid-template-columns:1fr}
+	/* 插件配置在窄屏收为两列：整行项占满一行，四列项按两列排 */
+	.agh-form-grid.agh-grid-compact.agh-grid-svc{grid-template-columns:repeat(2,minmax(0,1fr))}
+	.agh-grid-svc > .agh-span-full{grid-column:1 / -1}
 	.agh-card-head.agh-head-inline{flex-wrap:wrap}
 	.agh-form-grid-5{grid-template-columns:1fr 1fr}
 	.agh-form-grid-5 > .agh-field{border-bottom:1px solid var(--agh-border)}
@@ -51,6 +54,14 @@
 	.agh-metric:last-child{border-bottom:0}
 	.agh-form-grid,.agh-form-grid-3{grid-template-columns:1fr}
 	.agh-form-grid.agh-grid-compact{grid-template-columns:1fr;gap:10px}
+	.agh-form-grid.agh-grid-compact.agh-grid-svc{grid-template-columns:minmax(0,1fr)}
+	.agh-grid-svc > .agh-span-full{grid-column:auto}
+	.agh-cache-switch-row{grid-template-columns:minmax(0,1fr);gap:0}
+	/* 单列后取消竖分隔线，避免中间出现一条悬空短线 */
+	.agh-cache-switch-row > .agh-field-switch:first-child{padding:10px 14px;border-right:0}
+	.agh-cache-switch-row > .agh-field-switch:last-child{padding:10px 14px}
+	/* 手机宽度放不下「说明 + 状态 + 开关」时让开关换行，避免撑破卡片 */
+	.agh-grid-svc > .agh-field.agh-field-switch{flex-wrap:wrap}
 	.agh-form-grid.agh-grid-compact > .agh-bypass-row{grid-template-columns:1fr;gap:10px}
 	.agh-form-grid-5{grid-template-columns:1fr}
 	.agh-form-grid-5 > .agh-field{border-right:0;border-bottom:1px solid var(--agh-border)}
@@ -67,6 +78,7 @@
 	.agh-col-client{width:110px}
 	/* 手机上时间只留时分秒，省出宽度给客户端与域名 */
 	.agh-query-date{display:none}
+	.agh-rule-row{grid-template-columns:minmax(0,1fr)}
 	.agh-rule{grid-template-columns:auto minmax(0,1fr) auto}
 	.agh-rule-source{display:none}
 	.agh-rule-meta.agh-rule-count{display:none}

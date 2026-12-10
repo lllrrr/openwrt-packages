@@ -54,6 +54,9 @@ msgstr "目标无效"
 msgid "Check failed"
 msgstr "检测失败"
 
+msgid "Unknown"
+msgstr "未知"
+
 msgid "Icon"
 msgstr "图标"
 
@@ -543,6 +546,144 @@ msgstr "清空"
 msgid "Clear all history? This cannot be undone."
 msgstr "确定清空所有历史数据？此操作不可撤销。"
 
+msgid "Network is healthy"
+msgstr "网络正常"
+
+msgid "Network problems detected"
+msgstr "网络存在异常"
+
+msgid "Serious network failure"
+msgstr "网络严重故障"
+
+msgid "No monitoring data"
+msgstr "暂无监控数据"
+
+msgid "RTT"
+msgstr "RTT"
+
+msgid "Probing"
+msgstr "探测设置"
+
+msgid "Enable monitoring"
+msgstr "启用监控"
+
+msgid "Probe interval (s)"
+msgstr "探测间隔（秒）"
+
+msgid "Timeout (s)"
+msgstr "超时（秒）"
+
+msgid "Packets per probe"
+msgstr "每次检测发包数"
+
+msgid "Default protocol"
+msgstr "默认协议"
+
+msgid "Default TCP port"
+msgstr "默认 TCP 端口"
+
+msgid "Data retention"
+msgstr "数据保留"
+
+msgid "Enable history persistence"
+msgstr "启用历史持久化"
+
+msgid "History retention"
+msgstr "历史保留时间"
+
+msgid "Persist interval (s)"
+msgstr "落盘间隔（秒）"
+
+msgid "Max in-memory points"
+msgstr "内存采样点上限"
+
+msgid "Thresholds"
+msgstr "阈值"
+
+msgid "Excellent latency below (ms)"
+msgstr "优秀延迟低于（毫秒）"
+
+msgid "Strictly less than → Excellent"
+msgstr "严格小于 → 优秀"
+
+msgid "Good latency below (ms)"
+msgstr "良好延迟低于（毫秒）"
+
+msgid "Strictly less than → Good"
+msgstr "严格小于 → 良好"
+
+msgid "Fair latency below (ms)"
+msgstr "一般延迟低于（毫秒）"
+
+msgid "Strictly less than → Fair"
+msgstr "严格小于 → 一般"
+
+msgid "Poor latency below (ms)"
+msgstr "较差延迟低于（毫秒）"
+
+msgid "At or above → Severe"
+msgstr "达到或超过 → 严重"
+
+msgid "Packet loss warning (%)"
+msgstr "丢包告警阈值（%）"
+
+msgid "At or above → Warning"
+msgstr "达到或超过 → 告警"
+
+msgid "Packet loss critical (%)"
+msgstr "丢包严重阈值（%）"
+
+msgid "At or above → Critical"
+msgstr "达到或超过 → 严重"
+
+msgid "Consecutive failures warning"
+msgstr "连续失败告警阈值"
+
+msgid "Consecutive failures critical"
+msgstr "连续失败严重阈值"
+
+msgid "Interface & logging"
+msgstr "界面与日志"
+
+msgid "UI refresh interval (s)"
+msgstr "界面刷新间隔（秒）"
+
+msgid "Log level"
+msgstr "日志级别"
+
+msgid "Default address family"
+msgstr "默认地址族"
+
+msgid "Notifications (reserved)"
+msgstr "通知（预留）"
+
+msgid "Enable notifications (reserved)"
+msgstr "启用通知（预留）"
+
+msgid "Notification URL (reserved)"
+msgstr "通知地址（预留）"
+
+msgid "All monitored targets respond normally."
+msgstr "所有监控目标响应正常。"
+
+msgid "Add and enable monitoring targets to start collecting data."
+msgstr "请添加并启用监控目标以开始采集数据。"
+
+msgid "Some targets are unreachable or unstable. Check detailed target cards below."
+msgstr "部分目标不可达或不稳定，详见下方目标卡片。"
+
+msgid "No changes"
+msgstr "无改动"
+
+msgid "Unsaved changes"
+msgstr "有未保存的修改"
+
+msgid "Changes staged"
+msgstr "有暂存的修改"
+
+msgid "Running"
+msgstr "运行中"
+
 msgid "(current)"
 msgstr "（当前值）"
 
@@ -578,9 +719,6 @@ msgstr "严重"
 
 msgid "Offline"
 msgstr "离线"
-
-msgid "Unknown"
-msgstr "未知"
 
 msgid "1 min"
 msgstr "最近 1 分钟"

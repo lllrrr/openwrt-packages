@@ -89,6 +89,28 @@ function detailView(details) {
 		].concat(kv(_('Supported link modes'), modeList(details.supportedModes)))
 		 .concat(kv(_('Advertised link modes'), modeList(details.advertisedModes)))));
 
+	// SFP and similar transceivers expose diagnostics through
+	// `ethtool --module-info`. The section exists only when a module was
+	// actually read; copper ports do not get an empty panel.
+	var trx = details.transceiver || {};
+
+	if (trx.present === true) {
+		children.push(detailSection(_('Transceiver'), [
+			].concat(kv(_('Identifier'), trx.identifier))
+			 .concat(kv(_('Connector'), trx.connector))
+			 .concat(kv(_('Vendor'), trx.vendor))
+			 .concat(kv(_('Part number'), trx.partNumber))
+			 .concat(kv(_('Serial number'), trx.serial))
+			 .concat(kv(_('Date code'), trx.dateCode))
+			 .concat(kv(_('Bit rate'), trx.bitRate))
+			 .concat(kv(_('Distance'), trx.distance))
+			 .concat(kv(_('Temperature'), trx.temperature))
+			 .concat(kv(_('Voltage'), trx.voltage))
+			 .concat(kv(_('Current'), trx.current))
+			 .concat(kv(_('TX power'), trx.txPower))
+			 .concat(kv(_('RX power'), trx.rxPower))));
+	}
+
 	var eee = details.eee || {};
 	var eeeSection = detailSection(_('Energy-efficient Ethernet'), [
 		].concat(kv(_('EEE'), eee.supported === true

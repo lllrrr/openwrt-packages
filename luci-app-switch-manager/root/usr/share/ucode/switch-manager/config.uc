@@ -20,18 +20,30 @@ import * as bridges from 'switch-manager.bridges';
 import * as providers from 'switch-manager.providers';
 import * as ports from 'switch-manager.ports';
 import * as sqm from 'switch-manager.sqm';
+import * as ustp from 'switch-manager.ustp';
 
 const NETWORK_FILE = '/etc/config/network';
 const STATE_DIR = '/tmp/switch-manager';
 const STATE_FILE = STATE_DIR + '/state.json';
 const BACKUP_DIR = '/etc/switch-manager';
 const BACKUP_FILE = BACKUP_DIR + '/network.backup';
+// A pending change is normally protected by the /tmp watchdog. `/tmp` does not
+// survive a reboot, so a copy of the applied file and a small marker are kept
+// on persistent storage; boot.uc restores the backup before netifd starts if
+// the change was never confirmed and the file was not modified afterwards.
+const PENDING_FILE = BACKUP_DIR + '/pending.json';
+const PENDING_COPY = BACKUP_DIR + '/pending.network';
 const ROLLBACK_SCRIPT = '/usr/share/ucode/switch-manager/rollback.uc';
 const BRIDGE_RE = /^br-[A-Za-z0-9_.-]{1,12}$/;
 const TOKEN_RE = /^[A-Fa-f0-9-]{16,64}$/;
 const MAX_VLANS = 128;
 const MAX_MEMBERS_LENGTH = 32768;
 const MAX_ISOLATION_PORTS = 32;
+
+// The watchdog normally restores an unconfirmed change at its deadline. A
+// short grace period keeps a late watchdog and a new apply from racing at the
+// exact second the deadline passes.
+const EXPIRY_GRACE = 10;
 
 // Bridge options handled by netifd for years, so they are available on every
 // supported OpenWrt release. Values are stored in the unit netifd expects:
@@ -71,10 +83,21 @@ function mkdir(path) {
 	// or backup directory to another location.
 	let st = fs.lstat(path);
 
-	if (st != null)
-		return st.type == 'directory';
+	if (st != null) {
+		if (st.type != 'directory')
+			return false;
 
-	return fs.mkdir(path) != null;
+		fs.chmod(path, 448);
+
+		return true;
+	}
+
+	if (fs.mkdir(path) == null)
+		return false;
+
+	fs.chmod(path, 448);
+
+	return true;
 }
 
 export function read_state() {
@@ -105,6 +128,55 @@ function write_state(state) {
 	return fs.rename(tmp, STATE_FILE) != null;
 }
 
+// Persist the boot guard. The applied copy is written first, then the marker
+// that references it. A crash between the two leaves only an unreferenced
+// copy, which boot.uc ignores; the reverse order could leave a marker whose
+// comparison file is missing and therefore cannot prove the file is unchanged.
+function write_pending(state) {
+	if (!mkdir(BACKUP_DIR))
+		return false;
+
+	let applied = fs.readfile(NETWORK_FILE);
+
+	if (applied == null || !write_file(PENDING_COPY, applied, 384))
+		return false;
+
+	let marker = {
+		token: state.token,
+		created: state.created,
+		expires: state.expires,
+		backup: BACKUP_FILE,
+		applied: PENDING_COPY,
+		action: state.action,
+		name: state.name
+	};
+	let tmp = PENDING_FILE + '.tmp';
+
+	if (!write_file(tmp, sprintf('%J', marker), 384)) {
+		fs.unlink(PENDING_COPY);
+		return false;
+	}
+
+	if (fs.rename(tmp, PENDING_FILE) == null) {
+		fs.unlink(tmp);
+		fs.unlink(PENDING_COPY);
+		return false;
+	}
+
+	return true;
+}
+
+// Remove the marker before the applied copy, so an interruption can never
+// leave a marker that points at a missing file. Returns false only when the
+// marker is still present after the attempt; the caller must then refuse to
+// confirm, because a reboot would restore an already-confirmed change.
+function clear_pending() {
+	fs.unlink(PENDING_FILE);
+	fs.unlink(PENDING_COPY);
+
+	return fs.lstat(PENDING_FILE) == null;
+}
+
 export function pending() {
 	let state = read_state();
 
@@ -112,6 +184,15 @@ export function pending() {
 		return null;
 
 	return state;
+};
+
+// True once the confirmation window plus the grace period has passed. The
+// state remains readable so the UI can still offer Confirm and Rollback.
+function expired(state) {
+	if (state == null || type(state.expires) != 'int')
+		return false;
+
+	return int(clock()[0]) > state.expires + EXPIRY_GRACE;
 };
 
 function token_valid(token) {
@@ -275,6 +356,23 @@ function plan_advanced(request, current) {
 	return { values: values };
 }
 
+function stp_proto_value(value) {
+	return value == 'stp' || value == 'rstp' ? value : null;
+}
+
+// The protocol to write when the user enables STP from the app. An explicit
+// selection wins, then an existing explicit stp_proto, then an explicit 'stp'
+// when ustp is installed so a plain STP toggle keeps its 802.1D meaning
+// instead of silently becoming RSTP (ustp defaults to RSTP). Without ustp no
+// protocol is written: the option would have no effect.
+function desired_stp_proto(enabled, section, requested) {
+	if (enabled !== true)
+		return null;
+
+	return stp_proto_value(requested) ?? stp_proto_value(section?.stp_proto) ??
+		(ustp.available() ? 'stp' : null);
+}
+
 function plan_bridge(request) {
 	let action = request?.action;
 	let name = request?.name;
@@ -299,6 +397,21 @@ function plan_bridge(request) {
 		return { error: [ 'bridge.management_protected',
 			'The management bridge cannot be changed here', { bridge: name } ] };
 
+	// "stp_proto" is the netifd option passed to the ustp daemon. Empty means
+	// "not specified". An unknown value is rejected instead of silently
+	// falling back, and RSTP is refused when the kernel has no helper to run
+	// it, so the UI cannot claim a protocol the bridge would not use.
+	let requested_proto = request?.stp_proto;
+
+	if (requested_proto != null && requested_proto != '' &&
+	    requested_proto != 'stp' && requested_proto != 'rstp')
+		return { error: [ 'bridge.invalid_protocol', 'Unknown STP protocol',
+			{ protocol: type(requested_proto) == 'string' ? requested_proto : null } ] };
+
+	if (requested_proto == 'rstp' && !ustp.available())
+		return { error: [ 'bridge.rstp_unavailable', 'RSTP requires the ustp package',
+			{ protocol: 'rstp' } ] };
+
 	if (action == 'bridge.delete') {
 		let users = interfaces_using(name);
 
@@ -310,7 +423,7 @@ function plan_bridge(request) {
 
 		return { plan: { action: action, name: name, ports: [], members: members,
 			remove_isolate: members, vlan_filtering: false,
-			stp: false, igmp_snooping: false, advanced: null } };
+			stp: false, stp_proto: null, igmp_snooping: false, advanced: null } };
 	}
 
 	let ports = request?.ports;
@@ -375,6 +488,7 @@ function plan_bridge(request) {
 			remove_isolate: removed,
 			vlan_filtering: request?.vlan_filtering === true,
 			stp: request?.stp === true,
+			stp_proto: desired_stp_proto(request?.stp === true, bridge, requested_proto),
 			igmp_snooping: request?.igmp_snooping === true,
 			advanced: advanced.values
 		}
@@ -928,10 +1042,19 @@ function apply_plan(plan) {
 	else
 		cursor.delete('network', sid, 'vlan_filtering');
 
-	if (plan.stp)
+	if (plan.stp) {
 		cursor.set('network', sid, 'stp', '1');
-	else
+
+		// Never write stp_kernel: netifd parses it into the same field as
+		// stp in the supported releases, so writing it would change STP
+		// semantics behind the user's back.
+		if (plan.stp_proto != null)
+			cursor.set('network', sid, 'stp_proto', plan.stp_proto);
+	}
+	else {
 		cursor.delete('network', sid, 'stp');
+		cursor.delete('network', sid, 'stp_proto');
+	}
 
 	if (plan.igmp_snooping)
 		cursor.set('network', sid, 'igmp_snooping', '1');
@@ -987,6 +1110,30 @@ function reload_network() {
 	catch (e) {
 		return false;
 	}
+}
+
+// Recover an unconfirmed change whose watchdog never restored it, for example
+// because the watchdog process was killed or could not take the lock. Called
+// under the configuration lock, so no confirm or apply can race with it.
+// Returns null when there is nothing to recover, an error object when the
+// restore failed, and an ok object after a successful recovery.
+function recover_expired(state) {
+	if (!expired(state))
+		return null;
+
+	if (!restore_network())
+		return { ok: false, code: 'config.restore_failed',
+			message: 'Unable to restore the expired configuration' };
+
+	clear_pending();
+
+	state.rolled_back = true;
+	state.rolled_back_at = int(clock()[0]);
+	state.error = 'expired_without_watchdog';
+	write_state(state);
+	reload_network();
+
+	return { ok: true };
 }
 
 function backup_entry(name) {
@@ -1200,6 +1347,17 @@ function changes_bridge(plan) {
 
 	push_option(out, label, section, 'vlan_filtering', flag_value(plan.vlan_filtering));
 	push_option(out, label, section, 'stp', flag_value(plan.stp));
+
+	if (plan.stp) {
+		if (plan.stp_proto != null)
+			push_option(out, label, section, 'stp_proto', plan.stp_proto);
+	}
+	else {
+		// Both options belong to the STP toggle: leaving stp_proto behind
+		// would apply a stale protocol the next time STP is enabled.
+		push_option(out, label, section, 'stp_proto', null);
+	}
+
 	push_option(out, label, section, 'igmp_snooping', flag_value(plan.igmp_snooping));
 
 	// The effective value can come from the running bridge when the UCI option
@@ -1454,15 +1612,25 @@ function start_watchdog(token, seconds) {
 }
 
 function apply_locked(request, timeout) {
+	// Recover before validating: an expired change still needs to be rolled
+	// back, and the validation must read the configuration that will actually
+	// be in effect when the new plan is applied.
+	let active = pending();
+
+	if (active != null) {
+		let recovered = recover_expired(active);
+
+		if (recovered != null && recovered.ok === false)
+			return recovered;
+
+		if (recovered == null)
+			return { ok: false, code: 'config.busy', message: 'A configuration change is already pending' };
+	}
+
 	let check = validate(request);
 
 	if (!check.ok)
 		return { ok: false, code: check.code, message: check.message, params: check.params };
-
-	let active = pending();
-
-	if (active != null)
-		return { ok: false, code: 'config.busy', message: 'A configuration change is already pending' };
 
 	let token = new_token();
 
@@ -1499,14 +1667,39 @@ function apply_locked(request, timeout) {
 		return { ok: false, code: 'config.state_failed', message: 'Unable to write the rollback state' };
 	}
 
+	// Unlike the watchdog, this survives a reboot. Failure is treated as a
+	// failed apply rather than leaving a change that could not be recovered.
+	if (!write_pending(state)) {
+		clear_pending();
+		restore_network();
+		reload_network();
+
+		state.rolled_back = true;
+		state.rolled_back_at = int(clock()[0]);
+		state.error = 'persist_failed';
+		write_state(state);
+
+		return { ok: false, code: 'config.state_failed', message: 'Unable to persist the rollback state' };
+	}
+
 	// ucode's sleep() is not a blocking wait on this platform, so the delay is
 	// done by the shell: it sleeps for the full rollback window and only then
 	// runs the watchdog, which restores the file unless the change was
 	// confirmed in the meantime. The token ties the watchdog to this exact
 	// change so a stale watchdog cannot roll back a newer one.
 	if (!start_watchdog(token, seconds)) {
+		clear_pending();
 		restore_network();
 		reload_network();
+
+		// The change is already restored, so it must not keep the pending
+		// slot occupied: without this a failed fork would block every later
+		// apply until the user found the Rollback button.
+		state.rolled_back = true;
+		state.rolled_back_at = int(clock()[0]);
+		state.error = 'timer_failed';
+		write_state(state);
+
 		return { ok: false, code: 'config.timer_failed', message: 'Unable to start the rollback timer' };
 	}
 
@@ -1549,6 +1742,11 @@ function confirm_locked(token) {
 	if (state.rolled_back)
 		return { ok: false, code: 'config.rolled_back', message: 'The configuration was already rolled back' };
 
+	// Remove the boot marker before recording the confirmation. If it stays,
+	// a reboot would restore a change the user has already accepted.
+	if (!clear_pending())
+		return { ok: false, code: 'config.state_failed', message: 'Unable to clear the rollback marker' };
+
 	state.confirmed = true;
 	state.confirmed_at = int(clock()[0]);
 
@@ -1585,6 +1783,10 @@ function rollback_locked(token) {
 
 	if (!restore_network())
 		return { ok: false, code: 'config.restore_failed', message: 'Unable to restore the backup' };
+
+	// The file no longer matches the applied copy, so the boot guard would
+	// also refuse to act; removing the marker keeps it from lingering.
+	clear_pending();
 
 	state.rolled_back = true;
 	state.rolled_back_at = int(clock()[0]);
@@ -1649,8 +1851,17 @@ function restore_backup_locked(name, timeout) {
 	if (!uci_like)
 		return { ok: false, code: 'config.backup_invalid', message: 'The backup is not a UCI configuration' };
 
-	if (pending() != null)
-		return { ok: false, code: 'config.busy', message: 'A configuration change is already pending' };
+	let active = pending();
+
+	if (active != null) {
+		let recovered = recover_expired(active);
+
+		if (recovered != null && recovered.ok === false)
+			return recovered;
+
+		if (recovered == null)
+			return { ok: false, code: 'config.busy', message: 'A configuration change is already pending' };
+	}
 
 	let token = new_token();
 
@@ -1687,9 +1898,32 @@ function restore_backup_locked(name, timeout) {
 		return { ok: false, code: 'config.state_failed', message: 'Unable to write the rollback state' };
 	}
 
-	if (!start_watchdog(token, seconds)) {
+	if (!write_pending(state)) {
+		clear_pending();
 		restore_network();
 		reload_network();
+
+		state.rolled_back = true;
+		state.rolled_back_at = int(clock()[0]);
+		state.error = 'persist_failed';
+		write_state(state);
+
+		return { ok: false, code: 'config.state_failed', message: 'Unable to persist the rollback state' };
+	}
+
+	if (!start_watchdog(token, seconds)) {
+		clear_pending();
+		restore_network();
+		reload_network();
+
+		// The change is already restored, so it must not keep the pending
+		// slot occupied: without this a failed fork would block every later
+		// apply until the user found the Rollback button.
+		state.rolled_back = true;
+		state.rolled_back_at = int(clock()[0]);
+		state.error = 'timer_failed';
+		write_state(state);
+
 		return { ok: false, code: 'config.timer_failed', message: 'Unable to start the rollback timer' };
 	}
 

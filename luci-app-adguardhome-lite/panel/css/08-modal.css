@@ -30,11 +30,17 @@
 .agh-update-notes-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .agh-update-notes-title{font-size:12px;font-weight:700;color:var(--agh-strong)}
 .agh-update-notes-link{font-size:11.5px}
-.agh-update-notes pre{
+/* 更新说明按「版本标题 + 要点列表」排版，安装命令不在这里展示 */
+.agh-update-notes-body{
 	margin:0;max-height:180px;overflow:auto;
-	font-family:var(--agh-mono);font-size:11px;line-height:1.6;
-	color:var(--agh-muted-2);white-space:pre-wrap;word-break:break-word;
+	font-size:11.5px;line-height:1.65;color:var(--agh-muted-2);
 }
+.agh-notes-ver{margin:7px 0 3px;font-size:11px;font-weight:700;color:var(--agh-primary)}
+.agh-notes-ver:first-child{margin-top:0}
+.agh-notes-list{margin:0;padding:0;list-style:none}
+.agh-notes-list li{position:relative;padding-left:12px;margin:3px 0}
+.agh-notes-list li::before{content:"•";position:absolute;left:1px;color:var(--agh-primary)}
+.agh-update-notes-body p{margin:3px 0}
 
 /* ========== 提示条 ========== */
 .agh-toast{

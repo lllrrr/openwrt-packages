@@ -2,7 +2,7 @@
 
 OpenWrt 路由器通知插件：把设备上下线、公网 IP 变化、运行状态、异常流量与安全事件推送到微信、企业微信、Telegram、邮件或自定义 API。
 
-本仓库是 [tty228/luci-app-wechatpush-pro](https://github.com/tty228/luci-app-wechatpush-pro) 的定制分支，包名、仓库名与 LuCI 菜单均已改为 **luci-app-wechatpush-pro**。默认流量来源为 **ctstat**，同时保留 wrtbwmon 与 OAF 两种来源。
+本仓库是 [tty228/luci-app-wechatpush-pro](https://github.com/tty228/luci-app-wechatpush-pro) 的定制分支，包名、仓库名与 LuCI 菜单均已改为 **luci-app-wechatpush-pro**。默认流量来源为 **ctstat**，同时保留 wrtbwmon 来源。
 
 ## 功能
 
@@ -29,22 +29,22 @@ Release 同时提供两种包格式：
 
 | 文件 | 适用系统 |
 | --- | --- |
-| `luci-app-wechatpush-pro_1.2.7-r1_all.ipk` | OpenWrt 19.07 – 24.10（opkg） |
-| `luci-app-wechatpush-pro-1.2.7-r1.apk` | OpenWrt 25.12+（apk） |
-| `luci-i18n-wechatpush-pro-zh-cn_1.2.7-r1_all.ipk` / `.apk` | 简体中文语言包 |
-| `luci-i18n-wechatpush-pro-zh-tw_1.2.7-r1_all.ipk` / `.apk` | 繁體中文語言包 |
+| `luci-app-wechatpush-pro_1.3.1-r1_all.ipk` | OpenWrt 19.07 – 24.10（opkg） |
+| `luci-app-wechatpush-pro-1.3.1-r1.apk` | OpenWrt 25.12+（apk） |
+| `luci-i18n-wechatpush-pro-zh-cn_1.3.1-r1_all.ipk` / `.apk` | 简体中文语言包 |
+| `luci-i18n-wechatpush-pro-zh-tw_1.3.1-r1_all.ipk` / `.apk` | 繁體中文語言包 |
 
 ```sh
 # opkg
 opkg update
-opkg install luci-app-wechatpush-pro_1.2.7-r1_all.ipk
-opkg install luci-i18n-wechatpush-pro-zh-cn_1.2.7-r1_all.ipk   # 简体（按需）
-opkg install luci-i18n-wechatpush-pro-zh-tw_1.2.7-r1_all.ipk   # 繁体（按需）
+opkg install luci-app-wechatpush-pro_1.3.1-r1_all.ipk
+opkg install luci-i18n-wechatpush-pro-zh-cn_1.3.1-r1_all.ipk   # 简体（按需）
+opkg install luci-i18n-wechatpush-pro-zh-tw_1.3.1-r1_all.ipk   # 繁体（按需）
 
 # apk
-apk add --allow-untrusted luci-app-wechatpush-pro-1.2.7-r1.apk
-apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-cn-1.2.7-r1.apk  # 简体（按需）
-apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-tw-1.2.7-r1.apk  # 繁体（按需）
+apk add --allow-untrusted luci-app-wechatpush-pro-1.3.1-r1.apk
+apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-cn-1.3.1-r1.apk  # 简体（按需）
+apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-tw-1.3.1-r1.apk  # 繁体（按需）
 ```
 
 基础依赖：`iputils-arping`、`curl`、`jq`、`bash`、`luci-lua-runtime`。
@@ -66,13 +66,7 @@ opkg remove luci-app-wechatpush luci-i18n-wechatpush-zh-cn luci-i18n-wechatpush-
 apk del luci-app-wechatpush luci-i18n-wechatpush-zh-cn luci-i18n-wechatpush-zh-tw
 ```
 
-若还装过更早的 `luci-app-wechatpush-oaf`，一并卸载：
-
-```sh
-opkg remove luci-app-wechatpush-oaf luci-i18n-wechatpush-oaf-zh-cn luci-i18n-wechatpush-oaf-zh-tw
-```
-
-> **旧配置不会自动带过来**。卸载旧包时 `/etc/config/wechatpush` 属 conffile 会被保留，仅作备份，新包不会读取它；旧的自定义文件（`diy.json`、`logo.jpg`、`ipv4.list`、`ipv6.list`、`device_aliases.list`、`ip_blacklist`、`usage_accum.db`）也不会自动复制。如需延续，请在新版页面里重新填写，或卸载前手工备份 `/usr/share/wechatpush/api/`。
+> **旧配置不会自动带过来**。卸载旧包时 `/etc/config/wechatpush` 属 conffile 会被保留，仅作备份，新包不会读取它；旧的自定义文件（`diy.json`、`logo.jpg`、`ipv4.list`、`ipv6.list`、`device_aliases.list`、`ip_blacklist`）也不会自动复制。如需延续，请在新版页面里重新填写，或卸载前手工备份 `/usr/share/wechatpush/api/`。
 >
 > 卸载后 `/etc/config/wechatpush`、`/usr/share/wechatpush/`、`/etc/init.d/wechatpush` 等残留可直接删除；不删也不影响新包运行（新包只使用 `*-pro` 命名，不会与旧文件冲突）。
 
@@ -87,7 +81,7 @@ opkg remove luci-app-wechatpush-oaf luci-i18n-wechatpush-oaf-zh-cn luci-i18n-wec
 - 需要安装并运行 `luci-app-ctstat`。
 - 工作在 conntrack / nftables 上，不创建 iptables 规则，可与 firewall4 共存。
 - 在线设备页表格按客户端显示“总下载”“总上传”和“总流量”（下载 + 上传）；定时推送的设备列表中“总流量”同样是两者之和。
-- 数据为 ctstat 启动以来的累计值；ctstat 重启或执行 reset 后会重新计数。
+- 数据直接取自 ctstat 的累计值，显示完全以 ctstat 为准；ctstat 重启或执行 reset 后会重新计数。
 - ctstat 将无 MAC 的客户端以 IP 作为键，插件同时按 MAC / IP 匹配，避免设备页丢失流量列。
 
 专属设置：**ctstat RPC 超时（秒）**（默认 5，范围 1–30）。路由器较慢时可增大；调用失败时保留上一份成功快照，不会把流量清零。
@@ -101,16 +95,6 @@ opkg remove luci-app-wechatpush-oaf luci-i18n-wechatpush-oaf-zh-cn luci-i18n-wec
 - 自动：按软件包版本选择命令格式
 - 新版：`wrtbwmon -f`（1.2.0+）
 - 旧版：`wrtbwmon update`（1.0.x）
-
-### OAF / OpenAppFilter
-
-通过 `ubus call fwx common` 读取每客户端流量，不创建 iptables 规则。需要已安装并启用 `open-app-filter` / `luci-app-oaf` 且开启其流量统计。
-
-专属设置：
-
-- **OAF ubus 接口**：自动 / `get_user_stat`（全部设备）/ `get_daily_top_users`（仅流量最高的 8 台）。
-- **跨天累计总流量**：OAF 每天零点归零，插件维护本地基线，把上一日流量并入累计值；开启时建议关闭“每天零点重置流量数据”。
-- 若开启软件 / 硬件流量卸载，OAF 的 netfilter 钩子可能被绕过，设备流量会明显偏少；此时建议改用 ctstat。
 
 ## 使用提示
 
@@ -131,7 +115,7 @@ opkg remove luci-app-wechatpush-oaf luci-i18n-wechatpush-oaf-zh-cn luci-i18n-wec
 常见检查：
 
 ```sh
-ubus list | grep -E 'luci\.ctstat|fwx'
+ubus list | grep 'luci\.ctstat'
 ubus call luci.ctstat get_stats '{}' | jq '.devices | length'
 cat /tmp/wechatpush-pro/usage.db
 /etc/init.d/wechatpush-pro restart

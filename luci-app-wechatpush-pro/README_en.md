@@ -2,7 +2,7 @@
 
 An OpenWrt notification package that pushes client online/offline events, WAN IP changes, router status, abnormal traffic and security events to WeChat, WeCom, Telegram, email or a custom API.
 
-This repository is a customized fork of [tty228/luci-app-wechatpush-pro](https://github.com/tty228/luci-app-wechatpush-pro). The package name, repository name and LuCI menu entry are now **luci-app-wechatpush-pro**. The default traffic source is **ctstat**, with wrtbwmon and OAF still available.
+This repository is a customized fork of [tty228/luci-app-wechatpush-pro](https://github.com/tty228/luci-app-wechatpush-pro). The package name, repository name and LuCI menu entry are now **luci-app-wechatpush-pro**. The default traffic source is **ctstat**, with wrtbwmon also available.
 
 ## Features
 
@@ -29,22 +29,22 @@ Releases ship both package formats:
 
 | File | Target |
 | --- | --- |
-| `luci-app-wechatpush-pro_1.2.7-r1_all.ipk` | OpenWrt 19.07 – 24.10 (opkg) |
-| `luci-app-wechatpush-pro-1.2.7-r1.apk` | OpenWrt 25.12+ (apk) |
-| `luci-i18n-wechatpush-pro-zh-cn_1.2.7-r1_all.ipk` / `.apk` | Simplified Chinese translations |
-| `luci-i18n-wechatpush-pro-zh-tw_1.2.7-r1_all.ipk` / `.apk` | Traditional Chinese translations |
+| `luci-app-wechatpush-pro_1.3.1-r1_all.ipk` | OpenWrt 19.07 – 24.10 (opkg) |
+| `luci-app-wechatpush-pro-1.3.1-r1.apk` | OpenWrt 25.12+ (apk) |
+| `luci-i18n-wechatpush-pro-zh-cn_1.3.1-r1_all.ipk` / `.apk` | Simplified Chinese translations |
+| `luci-i18n-wechatpush-pro-zh-tw_1.3.1-r1_all.ipk` / `.apk` | Traditional Chinese translations |
 
 ```sh
 # opkg
 opkg update
-opkg install luci-app-wechatpush-pro_1.2.7-r1_all.ipk
-opkg install luci-i18n-wechatpush-pro-zh-cn_1.2.7-r1_all.ipk   # simplified, if needed
-opkg install luci-i18n-wechatpush-pro-zh-tw_1.2.7-r1_all.ipk   # traditional, if needed
+opkg install luci-app-wechatpush-pro_1.3.1-r1_all.ipk
+opkg install luci-i18n-wechatpush-pro-zh-cn_1.3.1-r1_all.ipk   # simplified, if needed
+opkg install luci-i18n-wechatpush-pro-zh-tw_1.3.1-r1_all.ipk   # traditional, if needed
 
 # apk
-apk add --allow-untrusted luci-app-wechatpush-pro-1.2.7-r1.apk
-apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-cn-1.2.7-r1.apk  # simplified, if needed
-apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-tw-1.2.7-r1.apk  # traditional, if needed
+apk add --allow-untrusted luci-app-wechatpush-pro-1.3.1-r1.apk
+apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-cn-1.3.1-r1.apk  # simplified, if needed
+apk add --allow-untrusted luci-i18n-wechatpush-pro-zh-tw-1.3.1-r1.apk  # traditional, if needed
 ```
 
 Base dependencies: `iputils-arping`, `curl`, `jq`, `bash`, `luci-lua-runtime`.
@@ -66,13 +66,7 @@ opkg remove luci-app-wechatpush luci-i18n-wechatpush-zh-cn luci-i18n-wechatpush-
 apk del luci-app-wechatpush luci-i18n-wechatpush-zh-cn luci-i18n-wechatpush-zh-tw
 ```
 
-If you also had the older `luci-app-wechatpush-oaf`, remove it as well:
-
-```sh
-opkg remove luci-app-wechatpush-oaf luci-i18n-wechatpush-oaf-zh-cn luci-i18n-wechatpush-oaf-zh-tw
-```
-
-> **Old settings are not carried over.** `/etc/config/wechatpush` is a conffile and survives removal, but the new package never reads it; the old custom files (`diy.json`, `logo.jpg`, `ipv4.list`, `ipv6.list`, `device_aliases.list`, `ip_blacklist`, `usage_accum.db`) are not copied either. Re-enter what you need in the new UI, or back up `/usr/share/wechatpush/api/` before removing.
+> **Old settings are not carried over.** `/etc/config/wechatpush` is a conffile and survives removal, but the new package never reads it; the old custom files (`diy.json`, `logo.jpg`, `ipv4.list`, `ipv6.list`, `device_aliases.list`, `ip_blacklist`) are not copied either. Re-enter what you need in the new UI, or back up `/usr/share/wechatpush/api/` before removing.
 >
 > After removal you may delete the leftovers (`/etc/config/wechatpush`, `/usr/share/wechatpush/`, `/etc/init.d/wechatpush`). Leaving them is harmless — the new package only uses the `*-pro` names and never collides with them.
 
@@ -87,7 +81,7 @@ Calls `luci.ctstat.get_stats` over ubus and reads cumulative per-client download
 - Requires `luci-app-ctstat` to be installed and running.
 - Works on conntrack / nftables, creates no iptables rules and coexists with firewall4.
 - The online clients table shows **total download**, **total upload** and **total traffic** (download + upload) per client. In the scheduled client list, **Total Traffic** is likewise the sum of the two.
-- Counters are cumulative since the ctstat daemon started; they restart when ctstat is restarted or reset.
+- Counters come directly from ctstat cumulative values; what is shown follows ctstat exactly. A ctstat restart or reset starts counting over.
 - Clients without a known MAC are keyed by IP in ctstat. The plugin matches by both MAC and IP so the traffic columns are not lost.
 
 Source-specific setting: **ctstat RPC timeout (seconds)** (default 5, range 1–30). Increase it on slow routers. A failed call keeps the last successful snapshot instead of zeroing traffic.
@@ -101,16 +95,6 @@ Source-specific setting: **wrtbwmon compatibility mode**.
 - Auto: detect the command syntax from the package version
 - Modern: `wrtbwmon -f` (1.2.0+)
 - Legacy: `wrtbwmon update` (1.0.x)
-
-### OAF / OpenAppFilter
-
-Reads per-client traffic via `ubus call fwx common`. It creates no iptables rules. Requires `open-app-filter` / `luci-app-oaf` with traffic statistics enabled.
-
-Source-specific settings:
-
-- **OAF ubus API**: Auto / `get_user_stat` (all clients) / `get_daily_top_users` (top 8 only).
-- **Accumulate Total Traffic Across Days**: OAF resets daily. The plugin keeps a baseline and adds the completed day to the cumulative total. Disable "Reset Traffic Data Every Day at Midnight" when using this option.
-- If software/hardware flow offloading is enabled, OAF's netfilter hook may be bypassed and per-client traffic will be undercounted. Use ctstat in that case.
 
 ## Tips
 
@@ -131,7 +115,7 @@ Please include the following when reporting an issue:
 Useful checks:
 
 ```sh
-ubus list | grep -E 'luci\.ctstat|fwx'
+ubus list | grep 'luci\.ctstat'
 ubus call luci.ctstat get_stats '{}' | jq '.devices | length'
 cat /tmp/wechatpush-pro/usage.db
 /etc/init.d/wechatpush-pro restart

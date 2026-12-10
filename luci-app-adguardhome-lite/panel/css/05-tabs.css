@@ -55,18 +55,24 @@
 .agh-field-switch-stack > p{margin:6px 0 0}
 
 /* ========== 规则列表 ========== */
+/* 一行两条规则，列间留白、行间用分隔线 */
 .agh-rule-list{border-top:1px solid var(--agh-border)}
-/* 末行不画底边线，避免与下方区块的分隔线形成双线 */
-.agh-rule-list > .agh-rule:last-child{border-bottom:0}
+.agh-rule-row{
+	display:grid;
+	grid-template-columns:repeat(2,minmax(0,1fr));
+	column-gap:24px;
+}
 .agh-rule{
 	display:grid;
 	grid-template-columns:auto minmax(0,1fr) auto auto auto;
-	gap:10px;align-items:center;
+	gap:8px;align-items:center;
 	padding:8px 0;
 	border-bottom:1px solid var(--agh-border);
 	font-size:12.5px;
+	min-width:0;
 }
-.agh-rule:last-child{border-bottom:0}
+/* 最后一行整行不画底边线，避免与下方区块形成双线 */
+.agh-rule-row:last-child .agh-rule{border-bottom:0}
 .agh-rule-name{
 	font-weight:600;color:var(--agh-strong);
 	min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;

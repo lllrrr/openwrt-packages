@@ -47,7 +47,7 @@ read_config() {
 		"jsonpath" "sckey" "sc3key" "sc3uid" "sc3tags" "corpid" "userid" "agentid" "corpsecret" "mediapath" "wxpusher_apptoken" "wxpusher_uids" "wxpusher_topicIds" "pushplus_token" "wpush_apikey" "tg_api_server" "tg_token" "tg_chat_id" "tg_thread_id" "recipient_email" "smtp_host" "smtp_port" "smtp_tls" "smtp_starttls" "smtp_user" "smtp_passwordeval" "smtp_from" "smtp_from_full_name" \
 		"get_ipv4_mode" "ipv4_interface" "get_ipv6_mode" "ipv6_interface" \
 		"device_notification" "cpu_notification" "cpu_load_threshold" "temperature_threshold" \
-		"client_usage" "client_usage_max" "client_usage_disturb" "client_usage_whitelist" "traffic_source" "traffic_accumulate" "ctstat_timeout" "wrtbwmon_mode" "oaf_api" \
+		"client_usage" "client_usage_max" "client_usage_disturb" "client_usage_whitelist" "traffic_source" "ctstat_timeout" "wrtbwmon_mode" \
 		"login_notification" "login_max_num" "login_web_black" "login_ip_black_timeout" "block_blacklisted_forwarding" "login_ip_white_list" "port_knocking_enable" "login_ip_white_timeout" "login_port_white" "login_port_forward_list" \
 		"crontab_regular_time" "crontab_interval_time" \
 		"do_not_disturb_mode" "do_not_disturb_starttime" "do_not_disturb_endtime" "up_down_push_whitelist" "up_down_push_blacklist" "up_down_push_interface" "mac_online_list" "mac_offline_list" "cpu_threshold_duration" "cpu_notification_delay" "login_disturb" "login_notification_delay" "login_log_enable" \
@@ -69,25 +69,18 @@ read_config() {
 	(echo "$device_info_helper" | grep -q "openwrt_info") && openwrt_info_enable="true"
 	op_host_ips=$(echo "$op_host_ips" | sed 's/ /\n/g') 2>/dev/null
 
-	# ===== 流量数据源选择 (ctstat / wrtbwmon / oaf) =====
-	# 空值或历史值 auto 按兼容性映射：优先 ctstat，其次 wrtbwmon，最后 oaf。
+	# ===== 流量数据源选择 (ctstat / wrtbwmon) =====
+	# 空值或历史值 auto 统一按默认源 ctstat 处理。
 	[ -z "$traffic_source" ] && traffic_source="ctstat"
 	[ "$traffic_source" = "auto" ] && traffic_source="ctstat"
 
 	# 探测可用的 ubus 对象
 	ctstat_available="0"
-	oaf_available="0"
 	if command -v ubus >/dev/null 2>&1; then
 		ubus list 2>/dev/null | grep -qw "luci.ctstat" && ctstat_available="1"
-		ubus list 2>/dev/null | grep -qw "fwx" && oaf_available="1"
 	fi
 
 	case "$traffic_source" in
-		oaf)
-			# 显式指定：不做启动期降级，后端方法会自行重试，避免两套口径混用。
-			traffic_backend="oaf"
-			[ "$oaf_available" -eq 1 ] || oaf_startup_missing="1"
-			;;
 		wrtbwmon)
 			traffic_backend="wrtbwmon"
 			;;
@@ -106,16 +99,6 @@ read_config() {
 		modern|legacy) : ;;
 		*) wrtbwmon_mode="auto" ;;
 	esac
-	case "$oaf_api" in
-		user_stat|top_users) : ;;
-		*) oaf_api="auto" ;;
-	esac
-
-	# ===== 跨天累计总流量（仅 OAF 后端有意义；wrtbwmon/ctstat 自身即为累计值） =====
-	traffic_accumulate_enabled="0"
-	if [ "$traffic_backend" = "oaf" ] && [ "$traffic_accumulate" = "1" ]; then
-		traffic_accumulate_enabled="1"
-	fi
 
 	if [ -x "/usr/bin/apk" ]; then
 		for str_version in "wrtbwmon" "iputils-arping" "curl" "iw"; do
@@ -222,15 +205,10 @@ init() {
 	fi
 
 	# 配置检查
-	# 流量数据源健康检查：按实际后端提示，避免选 OAF/ctstat 时误报 wrtbwmon 缺失
+	# 流量数据源健康检查：按实际后端提示，避免选 ctstat 时误报 wrtbwmon 缺失
 	if [ "$traffic_backend" = "ctstat" ]; then
 		log_change "[INFO] $(translate "Traffic source"): ctstat (ubus luci.ctstat)"
 		[ "$ctstat_startup_missing" = "1" ] && log_change "[WARN] ctstat (ubus luci.ctstat) not ready yet, traffic update will retry every cycle"
-	elif [ "$traffic_backend" = "oaf" ]; then
-		log_change "[INFO] $(translate "Traffic source"): OAF (ubus fwx)"
-		[ "$oaf_startup_missing" = "1" ] && log_change "[WARN] OAF (ubus fwx) not ready yet, traffic update will retry every cycle"
-	else
-		[ ! -f "/usr/sbin/wrtbwmon" ] && log_change "[WARN] $(translate "wrtbwmon not installed, traffic statistics unavailable") ($(translate "Traffic source"): wrtbwmon)"
 	fi
 	[ -z "$ip_version" ] && log_change "[ERROR] $(translate "Cannot get iputils-arping version, please confirm if plugin is running properly")"
 	[ -z "$cu_version" ] && log_change "[ERROR] $(translate "Cannot get curl version, please confirm if plugin is running properly")"
@@ -1120,86 +1098,6 @@ soc_temp() {
 	printf "%.1f" "$temperature"
 }
 
-# 流量数据
-# 从 OAF (OpenAppFilter) 读取每客户端流量，生成与 wrtbwmon usage.db 兼容的 CSV。
-# 数据源：ubus call fwx common {"api":"get_user_stat"}
-#   - get_user_stat 遍历 client_list 返回【全部设备】，字段 m(mac)/uf(上传)/df(下载)/at(在线时长)。
-#   - 不用 get_daily_top_users：那个接口只返回流量最高的 8 台，设备多于 8 台会漏。
-#   - 口径为当天累计，OAF 每日零点自动归零（按 MAC 的历史明细 OAF 未通过 ubus 暴露）。
-# 该接口不含 ip，CSV 的 ip 列留空；wechatpush-pro 按 MAC 匹配，不影响解析。
-# 生成表头含 in/out/total 字段，列序对齐 wechatpush-pro 默认 total_n=6，向后兼容解析逻辑。
-usage_oaf_update() {
-	command -v ubus >/dev/null 2>&1 || return 1
-	command -v jq >/dev/null 2>&1 || return 1
-	local ubus_resp
-	local raw="${dir}/usage.db.raw.$$"
-	local tmp="${dir}/usage.db.oaf.$$"
-
-	# oaf_api=user_stat 只用 get_user_stat；top_users 只用 get_daily_top_users；
-	# auto 先试 get_user_stat，为空再退回 top_users（兼容老版本 OAF）。
-	if [ "$oaf_api" != "top_users" ]; then
-		ubus_resp=$(ubus call fwx common '{"api":"get_user_stat","data":{}}' 2>/dev/null) || ubus_resp=""
-		if [ -n "$ubus_resp" ] && echo "$ubus_resp" | grep -q '"code"[[:space:]]*:[[:space:]]*2000'; then
-			echo "$ubus_resp" | jq -r '.data.l[]? | [(.m // ""), (.df // 0), (.uf // 0), ((.df // 0)+(.uf // 0))] | @tsv' 2>/dev/null | \
-			awk -F'\t' 'NF>=4 && $1!="" { printf "%s,%s,%s,%s\n", $1, $2, $3, $4 }' > "$raw"
-		fi
-	fi
-	if [ ! -s "$raw" ] && [ "$oaf_api" != "user_stat" ]; then
-		ubus_resp=$(ubus call fwx common '{"api":"get_daily_top_users","data":{}}' 2>/dev/null) || { rm -f "$raw" "$tmp"; return 1; }
-		[ -n "$ubus_resp" ] || { rm -f "$raw" "$tmp"; return 1; }
-		echo "$ubus_resp" | jq -r '.data.users[]? | [(.mac // ""), (.down_bytes // 0), (.up_bytes // 0), (.total_bytes // 0)] | @tsv' 2>/dev/null | \
-		awk -F'\t' 'NF>=4 && $1!="" { printf "%s,%s,%s,%s\n", $1, $2, $3, $4 }' > "$raw"
-	fi
-	[ -s "$raw" ] || { rm -f "$raw" "$tmp"; return 1; }
-
-	# 表头：第4列 in、第5列 out、第6列 total（与 wrtbwmon 默认列号一致）
-	echo 'no,ip,mac,in,out,total,used' > "$tmp"
-	if [ "$traffic_accumulate_enabled" = "1" ]; then
-		# ===== 跨天累计：维护基线，抵消 OAF 每日归零 =====
-		# 基线文件每行: mac,base_in,base_out,base_total,last_in,last_out,last_total
-		# 首行表头确保 awk 的 FNR==NR 正确区分两个输入文件
-		local accum_db="/usr/share/wechatpush-pro/usage_accum.db"
-		[ -s "$accum_db" ] || echo 'mac,bi,bo,bt,li,lo,lt' > "$accum_db"
-		awk -F',' -v out="$tmp" -v acc="$accum_db" '
-			FNR==NR {
-				if ($1=="mac" || $0 ~ /^#/) next
-				k=tolower($1)
-				bi[k]=$2+0; bo[k]=$3+0; bt[k]=$4+0
-				li[k]=$5+0; lo[k]=$6+0; lt[k]=$7+0
-				next
-			}
-			{
-				k=tolower($1)
-				cin=$2+0; cout=$3+0; ctot=$4+0
-				# 当天值 < 上次快照 => 发生了归零(OAF 零点重置 / 固件重启)，把上次快照并入基线
-				if (lt[k] && ctot < lt[k]) {
-					bi[k]+=li[k]; bo[k]+=lo[k]; bt[k]+=lt[k]
-				}
-				li[k]=cin; lo[k]=cout; lt[k]=ctot
-				printf "%d,%s,%s,%s,%s,%s,0\n", ++n, "0", $1, bi[k]+cin, bo[k]+cout, bt[k]+ctot >> out
-			}
-			END {
-				for (k in lt) {
-					if (k=="") continue
-					# 本次未出现的设备保留其基线，快照不清零；本次出现的已更新，写回即可
-					# 注意：必须用 %.0f 而不是 %d —— busybox awk 的 %d 会按 32 位截断，
-					# 任何超过 2^31(2GiB) 的流量都会写成 -2147483648，导致累计基线永久损坏。
-					printf "%s,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n", k, bi[k], bo[k], bt[k], li[k], lo[k], lt[k] > acc
-				}
-			}
-		' "$accum_db" "$raw"
-	else
-		# 不累加：直接输出当天值
-		awk -F',' -v out="$tmp" '{ printf "%d,%s,%s,%s,%s,%s,0\n", NR, "0", $1, $2, $3, $4 >> out }' "$raw"
-	fi
-	rm -f "$raw"
-	# 至少要有一行数据（表头不算），否则保留原有 usage.db，避免用空表覆盖好数据
-	_oaf_tmp_lines=$(grep -c "" "$tmp" 2>/dev/null || true)
-	[ "${_oaf_tmp_lines:-0}" -gt 1 ] || { rm -f "$tmp"; return 1; }
-	mv -f "$tmp" "${dir}/usage.db" 2>/dev/null || { rm -f "$tmp"; return 1; }
-	return 0
-}
-
 # 从 ctstat (luci.ctstat.get_stats) 读取每客户端累计流量，生成与 wrtbwmon usage.db 兼容的 CSV。
 # ctstat 的 devices 是以 MAC（未知 MAC 时为 IP）为键的对象，字段 in_bytes=下载、out_bytes=上传，
 # 均为守护进程启动以来的累计值。这里按客户端写出 in/out，并令 total = in + out，
@@ -1248,20 +1146,11 @@ usage() {
 	[ -z "$1" ] && return
 	# 更新
 	if [ $1 == "update" ]; then
-		# ctstat 后端：从 ubus luci.ctstat 拉取累计流量
+		# ctstat 后端：从 ubus luci.ctstat 拉取累计流量（以 ctstat 显示为准）
 		if [ "$traffic_backend" = "ctstat" ]; then
 			usage_ctstat_update && return
 			# 显式选择 ctstat 时不回退到其它后端，避免两套口径混用
 			return
-		fi
-		# OAF 后端：从 ubus 拉取 OAF 流量数据
-		if [ "$traffic_backend" = "oaf" ]; then
-			usage_oaf_update && return
-			# 只有 auto 模式才允许回退到 wrtbwmon：
-			# 显式选择 oaf 时若临时回退，两种数据源口径不同，usage.db 会在两套数字之间跳变，
-			# 会误触发“设备异常流量”推送，因此这里直接放弃本次更新、保留上一份数据。
-			[ "$traffic_source" = "auto" ] || return
-			[ ! -f "/usr/sbin/wrtbwmon" ] && return
 		fi
 		[ ! -f "/usr/sbin/wrtbwmon" ] && return
 		version_le() { test "$(echo "$@" | tr " " "\n" | sort -n | head -n 1)" == "$1"; }
@@ -1310,7 +1199,7 @@ get_usage_stats() {
 	local mac="$1"
 	local has_direction="0"
 
-	# 只依赖 usage.db 文件（OAF 后端同样生成该文件），不再强制 wrtbwmon 二进制存在
+	# 只依赖 usage.db 文件（ctstat / wrtbwmon 后端均生成该文件），不再强制 wrtbwmon 二进制存在
 	if [ -z "$mac" ] || [ ! -f "${dir}/usage.db" ]; then
 		echo "0 0 0 0"
 		return
@@ -2149,8 +2038,24 @@ up() {
 			jq --arg ip "$ip" --arg mac "$mac" '.devices |= map(if .ip == $ip then .mac = $mac | .status = "online" else . end)' "$devices_json" >"$tmp_devices_json" && mv "$tmp_devices_json" "$devices_json"
 		# up
 		else
+			# 读取该设备的历史累计流量（usage.db 由当前流量源 ctstat / wrtbwmon 生成）
+			# wrtbwmon 模式下必须在下方 usage down 剔除该设备行之前读取，否则数据已被删除
+			# 通知里只展示总量，不再在括号内展开下载/上传明细
+			local hist_total
+			hist_total=$(get_usage_stats "$mac" 2>/dev/null | awk '{print $1}')
+			local hist_traffic_line=""
+			if [ -n "$hist_total" ] && [ "$hist_total" -gt 0 ] 2>/dev/null; then
+				local hist_total_h=$(bytes_for_humans "$hist_total")
+				hist_traffic_line="${str_linefeed}${str_tab} - $(translate "Total Traffic:")${str_space}${str_space}${str_space}${str_space}${hist_total_h}"
+			fi
+
 			# 剔除（重置）流量数据
-			usage down ${ip}
+			# ctstat 记录的是守护进程启动以来的累计历史值，删除该行会让同一推送周期内的
+			# 设备列表显示 0，且下一次 usage update 又会把历史值写回，故 ctstat 模式不剔除；
+			# wrtbwmon 模式保留原有重置语义，设备重连后重新计数。
+			if [ "$traffic_backend" != "ctstat" ]; then
+				usage down ${ip}
+			fi
 			# 删除当前 IP 对应的键值，重新写入，否则要启用 unique_by(.ip) 去重
 			jq --arg ip "$ip" 'del(.devices[] | select(.ip == $ip))' "$devices_json" >"$tmp_devices_json" && mv "$tmp_devices_json" "$devices_json"
 			local name=$(getname "$ip" "$mac")
@@ -2192,7 +2097,7 @@ ${str_splitline}\
 ${content_title}\
 ${str_linefeed}${str_tab} - $(translate "Client Name:")${str_space}${str_space}${str_space}${str_space}${str_space}${name}\
 ${str_linefeed}${str_tab} - $(translate "Client IP:")${str_space}${str_space}${str_space}${str_space}${ip}\
-${str_linefeed}${str_tab} - $(translate "Client MAC:")${str_space}${str_space}${str_space}${str_space}${mac}\
+${str_linefeed}${str_tab} - $(translate "Client MAC:")${str_space}${str_space}${str_space}${str_space}${mac}${hist_traffic_line}\
 ${str_linefeed}${str_tab} - $(translate "Network Interface:")${str_space}${str_space}${str_space}${str_space}${str_space}${interface}"
 
 			local up_dbm=$(get_signal_dbm "$mac")

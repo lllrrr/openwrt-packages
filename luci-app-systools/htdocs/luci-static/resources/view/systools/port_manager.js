@@ -41,9 +41,9 @@ return view.extend({
 		var lan = (st.lan_ports || '').split(/\s+/).filter(Boolean);
 		var pending = st.pending_rollback === 'yes';
 
-		/* apply/default 会重启网络，刷新太早只会看到「无法访问」，
-		 * 所以这两个动作给 8 秒，其余动作 1.2 秒。 */
-		function act(args, okText, delay) {
+		/* apply/default/rollback 都会重启网络：响应先回来，页面自己等
+		 * LuCI 重新能访问了再刷新（kit.waitAndReload 内部轮询，不靠固定秒数）。 */
+		function act(args, okText) {
 			return kit.exec(SH, args).then(function () {
 				kit.notify('ok', okText);
 				kit.waitAndReload();
@@ -152,7 +152,7 @@ return view.extend({
 					});
 					if (!picked.length) throw new Error('至少选一个 LAN 口');
 					if (picked.indexOf(wan) >= 0) throw new Error('WAN 口不能再当 LAN 用');
-					return act([ 'apply', picked.join(' '), wan ], '已下发，网络重启完会自动刷新', 8000);
+					return act([ 'apply', picked.join(' '), wan ], '已下发，网络重启完会自动刷新');
 				}
 			}),
 			' ',
@@ -160,7 +160,7 @@ return view.extend({
 				label: '恢复默认分配', tone: 'reset',
 				confirm: '恢复出厂端口分配？',
 				busyText: '恢复中…',
-				run: function () { return act([ 'default' ], '已恢复默认分配', 8000); }
+				run: function () { return act([ 'default' ], '已恢复默认分配'); }
 			})
 		]));
 

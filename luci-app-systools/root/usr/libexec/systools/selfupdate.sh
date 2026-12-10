@@ -26,6 +26,36 @@ RAW_PROXIES="https://gh-proxy.com https://ghproxy.net"
 log() { echo "$*"; }
 err() { echo "$*" >&2; }
 
+# ---------------------------------------------------------------- 并发锁
+#
+# 这个脚本故意不 source systools-common.sh：它要能在「库正被替换」的时候
+# 也能跑起来，所以锁自己实现一份，行为和 common.sh 里的一致。
+LOCK_DIR=/var/run/systools_selfupdate.lock
+
+lock_acquire() {
+	if mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo $$ > "$LOCK_DIR/pid"
+		return 0
+	fi
+	_old=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+	# 持锁进程还活着（且确实是本插件进程）就认输；PID 被复用、进程已死
+	# 或者锁目录是上次断电留下的，都按陈旧锁处理。
+	if [ -n "${_old:-}" ] && [ -d "/proc/$_old" ] && \
+	   grep -qa "systools" "/proc/$_old/cmdline" 2>/dev/null; then
+		return 1
+	fi
+	rm -rf "$LOCK_DIR"
+	if mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo $$ > "$LOCK_DIR/pid"
+		return 0
+	fi
+	return 1
+}
+
+lock_release() {
+	rm -rf "$LOCK_DIR"
+}
+
 # ---------------------------------------------------------------- 本地状态
 
 pkg_format() {
@@ -152,6 +182,13 @@ fetch_pkg() {
 	return 1
 }
 
+# 版本号归一：opkg/apk 里装的是 2.1.0-10，而发布清单惯用 2.1.0-r10。
+# 两者是同一个版本，比较前先抹平，否则更新页永远「无法比较」。
+norm_ver() {
+	# 统一成 X.Y.Z-rN 这种形式（opkg 装出来是 X.Y.Z-N，清单里是 -rN）
+	echo "$1" | sed 's/^\(.*[0-9.]\)-\([0-9][0-9]*\)$/\1-r\2/'
+}
+
 json_val() {
 	# json_val <键> <文件>
 	sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$2" | head -1
@@ -166,7 +203,7 @@ json_num() {
 # 只处理 OpenWrt 常见的 x.y.z-rN 形式；认不出来的版本号由调用方兜底处理。
 # 目的是别让本地自己编的高版本被「更新」成 CDN 上的低版本。
 ver_gt() {
-	awk -v a="$1" -v b="$2" 'BEGIN {
+	awk -v a="$(norm_ver "$1")" -v b="$(norm_ver "$2")" 'BEGIN {
 		if (a !~ /^[0-9]+(\.[0-9]+)*(-r[0-9]+)?$/ || b !~ /^[0-9]+(\.[0-9]+)*(-r[0-9]+)?$/)
 			exit 1
 		split(a, A, "-r"); split(b, B, "-r")
@@ -228,7 +265,7 @@ cmd_check() {
 	echo "base=$_base"
 	if [ -z "$_local" ]; then
 		echo "update=yes"
-	elif [ "$_ver" = "$_local" ]; then
+	elif [ "$(norm_ver "$_ver")" = "$(norm_ver "$_local")" ]; then
 		echo "update=no"
 	elif ver_gt "$_ver" "$_local"; then
 		echo "update=yes"
@@ -250,6 +287,14 @@ cmd_install() {
 	case "$_file" in
 		-*|*/*|*..*|*[!A-Za-z0-9._-]*) err "文件名不合法：$_file"; exit 1 ;;
 	esac
+
+	# 连点两下「立即更新」会同时下同一份包、同时 apk add，
+	# 后一个装的是前一个刚删/覆盖到一半的文件。用和网络配置同一套锁。
+	if ! lock_acquire; then
+		err "另一个更新进程正在进行中，请稍后再试"
+		exit 1
+	fi
+	trap 'lock_release' EXIT
 
 	_fmt=$(pkg_format)
 	_dir=${DIST_DIR}

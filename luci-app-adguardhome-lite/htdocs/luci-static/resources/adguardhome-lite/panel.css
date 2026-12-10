@@ -438,11 +438,25 @@ a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);tex
 	padding:14px 18px;
 	margin-bottom:0;
 }
+/* 标题与状态列表之间加一条分隔线，上下留白收紧 */
+.agh-card.agh-band .agh-card-head{
+	padding-bottom:8px;
+	margin-bottom:0;
+	border-bottom:1px solid var(--agh-border);
+}
 #agh-status-grid{
 	display:grid;
 	grid-template-columns:repeat(2,minmax(0,1fr));
 	column-gap:28px;
+	padding-top:3px;
 }
+/* 手动刷新：按钮内转圈，配合「刷新中… / 已刷新」文案 */
+#agh-refresh-status.is-loading::before{
+	content:"";display:inline-block;width:9px;height:9px;margin-right:5px;
+	border:2px solid currentColor;border-right-color:transparent;border-radius:50%;
+	vertical-align:-1px;animation:agh-spin .7s linear infinite;
+}
+@keyframes agh-spin{to{transform:rotate(360deg)}}
 .agh-status-item{
 	display:grid;
 	grid-template-columns:92px minmax(0,1fr);
@@ -451,8 +465,7 @@ a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);tex
 	border-bottom:1px solid var(--agh-border);
 	font-size:12.5px;
 }
-/* 末行保留分隔线：两列成对排列时 last-child 只作用于右列，会让左右底边不齐 */
-/* 状态项按两列成对排列，避免右列出现大块空洞；仅“配置建议”独占整行 */
+/* 状态项按两列成对排列；仅「配置建议」独占整行 */
 .agh-status-wide{grid-column:auto}
 .agh-status-full{grid-column:1 / -1}
 .agh-status-full{grid-template-columns:92px minmax(0,1fr)}
@@ -624,6 +637,8 @@ html.agh-dark .agh-metric-num{color:var(--agh-strong)}
 	opacity:.45;cursor:not-allowed;transform:none;
 }
 .agh-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* 服务控制：三个操作按钮水平居中 */
+#agh-service-control .agh-actions{justify-content:center}
 
 /* ========== 表单基础 ========== */
 /* min-width:0 必须显式声明：作为 grid 子项时默认 min-width:auto，
@@ -758,6 +773,22 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > input,
 .agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > .agh-select{max-width:none;width:100%}
 
+/* 插件配置：按行逻辑排布（1 / 1 / 4 / 4 / 1），4 列基准，整行项跨满 */
+.agh-form-grid.agh-grid-compact.agh-grid-svc{
+	grid-template-columns:repeat(4,minmax(0,1fr));
+	gap:14px 18px;
+	margin-top:4px;
+}
+.agh-grid-svc > .agh-span-full{grid-column:1 / -1}
+/* 开关格子：标签与说明同一行，开关组紧随说明文字固定在其右侧，不随行宽漂移 */
+.agh-grid-svc > .agh-field.agh-field-switch{
+	flex-direction:row;align-items:center;gap:10px;
+	padding:8px 14px;
+	border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);
+}
+.agh-grid-svc > .agh-field-switch > div:first-child{flex:0 0 auto;max-width:100%}
+.agh-grid-svc > .agh-field-switch .agh-switch-state{line-height:22px}
+
 /* 上游来源行：下拉与「当前生效」紧贴标签；选「自定义」后列表在同一行右侧横向并列 */
 .agh-form-grid.agh-rows > .agh-field.agh-upstream-row{grid-template-columns:auto minmax(0,1fr)}
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line{align-items:flex-start}
@@ -778,6 +809,18 @@ input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 }
 .agh-field-switch > div:first-child{flex:1;min-width:0}
 .agh-field-switch + .agh-form-grid{margin-top:4px}
+/* DNS 缓存：启用与乐观缓存两个开关横向并列一行，中间一条竖分隔线 */
+.agh-cache-switch-row{
+	display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+	gap:0;align-items:start;
+	margin-bottom:4px;
+	border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);
+}
+.agh-cache-switch-row > .agh-field-switch:first-child{
+	padding:10px 14px;
+	border-right:1px solid var(--agh-border);
+}
+.agh-cache-switch-row > .agh-field-switch:last-child{padding:10px 14px}
 
 .agh-switch-state{font-size:11.5px;color:var(--agh-muted);white-space:nowrap}
 .agh-switch-state.is-on{color:var(--agh-success);font-weight:600}
@@ -879,6 +922,21 @@ html.agh-dark .agh-switch > span::after{background:#e8f3ec}
 	border-color:var(--agh-tab-active-border);
 	color:var(--agh-primary);
 }
+/* 规则档位：三个档位拆成有间隔的独立按钮；当前档位用主色高亮，未使用的保持浅色 */
+#agh-memory-trim{padding:0;border:0;gap:6px;background:transparent}
+#agh-memory-trim button{
+	height:26px;padding:0 12px;
+	border:1px solid var(--agh-border);
+	background:var(--agh-surface-2);
+	color:var(--agh-muted);
+}
+#agh-memory-trim button:hover{color:var(--agh-text);border-color:var(--agh-border-strong)}
+#agh-memory-trim button.is-active{
+	background:var(--agh-tab-active-bg);
+	border-color:var(--agh-primary);
+	color:var(--agh-primary);
+	font-weight:700;
+}
 
 /* ========== 子页签 ========== */
 /* 参考稿的二级页签：选中项淡绿底块 + 绿字，底部一条绿线压在分隔线上 */
@@ -937,18 +995,24 @@ html.agh-dark .agh-switch > span::after{background:#e8f3ec}
 .agh-field-switch-stack > p{margin:6px 0 0}
 
 /* ========== 规则列表 ========== */
+/* 一行两条规则，列间留白、行间用分隔线 */
 .agh-rule-list{border-top:1px solid var(--agh-border)}
-/* 末行不画底边线，避免与下方区块的分隔线形成双线 */
-.agh-rule-list > .agh-rule:last-child{border-bottom:0}
+.agh-rule-row{
+	display:grid;
+	grid-template-columns:repeat(2,minmax(0,1fr));
+	column-gap:24px;
+}
 .agh-rule{
 	display:grid;
 	grid-template-columns:auto minmax(0,1fr) auto auto auto;
-	gap:10px;align-items:center;
+	gap:8px;align-items:center;
 	padding:8px 0;
 	border-bottom:1px solid var(--agh-border);
 	font-size:12.5px;
+	min-width:0;
 }
-.agh-rule:last-child{border-bottom:0}
+/* 最后一行整行不画底边线，避免与下方区块形成双线 */
+.agh-rule-row:last-child .agh-rule{border-bottom:0}
 .agh-rule-name{
 	font-weight:600;color:var(--agh-strong);
 	min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -1153,11 +1217,17 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 .agh-update-notes-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .agh-update-notes-title{font-size:12px;font-weight:700;color:var(--agh-strong)}
 .agh-update-notes-link{font-size:11.5px}
-.agh-update-notes pre{
+/* 更新说明按「版本标题 + 要点列表」排版，安装命令不在这里展示 */
+.agh-update-notes-body{
 	margin:0;max-height:180px;overflow:auto;
-	font-family:var(--agh-mono);font-size:11px;line-height:1.6;
-	color:var(--agh-muted-2);white-space:pre-wrap;word-break:break-word;
+	font-size:11.5px;line-height:1.65;color:var(--agh-muted-2);
 }
+.agh-notes-ver{margin:7px 0 3px;font-size:11px;font-weight:700;color:var(--agh-primary)}
+.agh-notes-ver:first-child{margin-top:0}
+.agh-notes-list{margin:0;padding:0;list-style:none}
+.agh-notes-list li{position:relative;padding-left:12px;margin:3px 0}
+.agh-notes-list li::before{content:"•";position:absolute;left:1px;color:var(--agh-primary)}
+.agh-update-notes-body p{margin:3px 0}
 
 /* ========== 提示条 ========== */
 .agh-toast{
@@ -1200,6 +1270,9 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 	.agh-upstream-custom{flex-basis:100%;min-width:0}
 	.agh-upstream-custom > label{padding-top:0;white-space:normal}
 	.agh-rules-layout{grid-template-columns:1fr}
+	/* 插件配置在窄屏收为两列：整行项占满一行，四列项按两列排 */
+	.agh-form-grid.agh-grid-compact.agh-grid-svc{grid-template-columns:repeat(2,minmax(0,1fr))}
+	.agh-grid-svc > .agh-span-full{grid-column:1 / -1}
 	.agh-card-head.agh-head-inline{flex-wrap:wrap}
 	.agh-form-grid-5{grid-template-columns:1fr 1fr}
 	.agh-form-grid-5 > .agh-field{border-bottom:1px solid var(--agh-border)}
@@ -1229,6 +1302,14 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 	.agh-metric:last-child{border-bottom:0}
 	.agh-form-grid,.agh-form-grid-3{grid-template-columns:1fr}
 	.agh-form-grid.agh-grid-compact{grid-template-columns:1fr;gap:10px}
+	.agh-form-grid.agh-grid-compact.agh-grid-svc{grid-template-columns:minmax(0,1fr)}
+	.agh-grid-svc > .agh-span-full{grid-column:auto}
+	.agh-cache-switch-row{grid-template-columns:minmax(0,1fr);gap:0}
+	/* 单列后取消竖分隔线，避免中间出现一条悬空短线 */
+	.agh-cache-switch-row > .agh-field-switch:first-child{padding:10px 14px;border-right:0}
+	.agh-cache-switch-row > .agh-field-switch:last-child{padding:10px 14px}
+	/* 手机宽度放不下「说明 + 状态 + 开关」时让开关换行，避免撑破卡片 */
+	.agh-grid-svc > .agh-field.agh-field-switch{flex-wrap:wrap}
 	.agh-form-grid.agh-grid-compact > .agh-bypass-row{grid-template-columns:1fr;gap:10px}
 	.agh-form-grid-5{grid-template-columns:1fr}
 	.agh-form-grid-5 > .agh-field{border-right:0;border-bottom:1px solid var(--agh-border)}
@@ -1245,6 +1326,7 @@ html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
 	.agh-col-client{width:110px}
 	/* 手机上时间只留时分秒，省出宽度给客户端与域名 */
 	.agh-query-date{display:none}
+	.agh-rule-row{grid-template-columns:minmax(0,1fr)}
 	.agh-rule{grid-template-columns:auto minmax(0,1fr) auto}
 	.agh-rule-source{display:none}
 	.agh-rule-meta.agh-rule-count{display:none}

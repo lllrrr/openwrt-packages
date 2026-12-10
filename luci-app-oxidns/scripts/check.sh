@@ -185,6 +185,15 @@ fi
 grep -q 'blackhole_block_total' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q "\[ 'outbound2cn', 'log_outbound2cn' \]" htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'callDetail(map\[k\].sample.id)' htdocs/luci-static/resources/view/oxidns/metrics.js
+# [Metrics catalogue] sixth tab must reuse the Prometheus snapshot only, mark
+# families already shown on earlier tabs, and keep system basics collapsed.
+grep -q 'function buildAllMetrics' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q "id: 'all-metrics'" htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'var SHOWN_METRICS' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'metric-card-repeat' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'collapsed: true' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'network_resolver_refresh_latency_ms_total' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'metric-card-repeat' htdocs/luci-static/resources/view/oxidns/styles.js
 # Boot self-heal: missing/unsafe/incomplete credential files must be
 # regenerated before procd builds the env, otherwise a fresh firmware with an
 # unresolvable ${OXIDNS_API_USER}/${OXIDNS_API_PASS} leaves the API/WebUI dead.

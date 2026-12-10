@@ -169,6 +169,12 @@ function applyProps(dom, props, prev) {
 			}
 		} else if (k === 'dangerouslySetInnerHTML') {
 			if (v && v.__html != null) dom.innerHTML = v.__html;
+		} else if (k === 'innerHTML') {
+			/* 源码里大量 SVG 宿主用 innerHTML: svgString 注入内置图形。
+			 * 若不当作特殊属性处理，会落到下方 setAttribute('innerHTML', ...)
+			 * 只设置一个同名 DOM 属性而不产生任何子节点，SVG 全部不可见。
+			 * 这些字符串均为内置常量，无用户输入，可安全注入。 */
+			if (v !== prev[k]) dom.innerHTML = v == null ? '' : String(v);
 		} else if (k === 'value' || k === 'checked') {
 			try { dom[k] = v == null ? '' : v; } catch (e) {}
 			if (v == null || v === false) dom.removeAttribute(k);
@@ -192,6 +198,31 @@ function applyProps(dom, props, prev) {
 	}
 }
 
+/* 表格结构守卫：micro runtime 对 <table> 子节点做 diff 时，浏览器会把
+ * 失配的 <tbody>/<tr> foster-parenting 到 table 外，导致数据行脱离列宽约束、
+ * 全部挤到左侧。给 .nm-table-box 挂此 ref，用 MutationObserver 持续把游离的
+ * THEAD/TBODY/TFOOT 移回 table，保证列布局正确。 */
+var __nmGuardTableBox = function guardTableBox(el) {
+	if (!el || el.__nmTableGuard) return;
+	el.__nmTableGuard = true;
+	function fix() {
+		var table = el.querySelector(':scope > table');
+		if (!table) return;
+		var kids = [].slice.call(el.childNodes);
+		for (var i = 0; i < kids.length; i++) {
+			var k = kids[i];
+			if (k.nodeType === 1 && /^(THEAD|TBODY|TFOOT|COLGROUP|CAPTION)$/.test(k.tagName)) {
+				table.appendChild(k);
+			}
+		}
+	}
+	fix();
+	if (typeof MutationObserver !== 'undefined') {
+		var mo = new MutationObserver(function() { fix(); });
+		mo.observe(el, { childList: true });
+	}
+};
+
 function createDom(vnode, parentIsSvg) {
 	if (vnode.tag === '#text') return document.createTextNode(vnode.children[0]);
 	/* SVG 命名空间要沿子树继承：path/circle/line 等子节点本身没有 __svg 标记，
@@ -201,6 +232,10 @@ function createDom(vnode, parentIsSvg) {
 		? document.createElementNS(SVG_NS, vnode.tag)
 		: document.createElement(vnode.tag);
 	applyProps(dom, vnode.props, null);
+	if (!isSvg && vnode.props && typeof vnode.props.class === 'string' &&
+	    /(^|\s)nm-table-box(\s|$)/.test(vnode.props.class) && typeof __nmGuardTableBox === 'function') {
+		Promise.resolve().then(function() { __nmGuardTableBox(dom); });
+	}
 	/* 只建当前节点外壳；children 交给 diffChildren 建立独立实例。
 	 * 这样函数组件不会被误当成 HTML 标签创建，hooks 也能落到实例上。 */
 	return dom;
@@ -231,6 +266,18 @@ function mountInstance(vnode, parentDom, parentIsSvg) {
 		ci.dom = createDom(vnode, parentIsSvg);
 		parentDom.appendChild(ci.dom);
 		if (vnode.tag !== '#text') diffChildren(ci.dom, ci, vnode.children);
+		/* 表格规范化：浏览器会对 <table> 的非法子节点做 foster-parenting，
+		 * 微运行时按顺序 append 时 tbody 可能被挂到 table 外，导致数据行脱离列宽
+		 * 约束、全部挤到左侧。挂载完成后把游离的 thead/tbody/tfoot 强制移回 table。 */
+		if (vnode.tag === 'table' && parentDom) {
+			var kids = [].slice.call(parentDom.childNodes);
+			for (var q = 0; q < kids.length; q++) {
+				var k = kids[q];
+				if (k.nodeType === 1 && /^(THEAD|TBODY|TFOOT|COLGROUP|CAPTION)$/.test(k.tagName) && k !== ci.dom) {
+					ci.dom.appendChild(k);
+				}
+			}
+		}
 	}
 	return ci;
 }
@@ -265,11 +312,19 @@ function diffChildren(parentDom, inst, newChildren) {
 		var oi2 = oldInsts[m];
 		if (oi2.dom && oi2.dom.parentNode) oi2.dom.parentNode.removeChild(oi2.dom);
 	}
-	/* 顺序纠正：从后往前把每个新实例 dom 放回对应位置，避免 insertBefore 改变索引 */
-	for (var n = newInsts.length - 1; n >= 0; n--) {
-		var want = newInsts[n].dom;
-		var cur = parentDom.childNodes[n];
-		if (cur !== want) parentDom.insertBefore(want, cur || null);
+	/* 顺序纠正：从后往前把每个新实例 dom 放回对应位置，避免 insertBefore 改变索引。
+	 * 表格上下文（table/thead/tbody/tr）必须跳过：浏览器会对这些元素的非法子节点
+	 * 做 foster-parenting，且 <table> 有隐式 <tbody>，导致 childNodes 索引与 vnode
+	 * 列表不再一一对应——顺序纠正会把真正的 tbody 用 insertBefore 挤到 table 外，
+	 * 数据行脱离列宽约束后全部挤到左侧（表头与数据对不上）。表格节点的 mountInstance
+	 * 已按 j 顺序 append，patch 又是原地更新，不需要额外的顺序纠正。 */
+	var inTable = parentDom && /^(TABLE|THEAD|TBODY|TFOOT|TR)$/.test(parentDom.tagName || '');
+	if (!inTable) {
+		for (var n = newInsts.length - 1; n >= 0; n--) {
+			var want = newInsts[n].dom;
+			var cur = parentDom.childNodes[n];
+			if (cur !== want) parentDom.insertBefore(want, cur || null);
+		}
 	}
 	inst.children = newInsts;
 }
@@ -820,10 +875,13 @@ function Segmented(props) {
  * 只有一个实现来源」的防护意图。上收到组件层统一导出：改 label / hint / error
  * 的呈现只需改一处，页面级再内联 Field 即视为回归。 */
 function Field(props) {
+	/* label/hint 来自 GROUPS 的数据字段（英文原文），必须经 t() 翻译，
+	   否则中文固件上设置页字段标签会以英文透出。调用方若已传译文，
+	   LuCI 的 _() 查不到 msgid 会原样返回，二次包裹安全。 */
 	return h('div', { class: 'nm-form-row' },
-		h('label', { class: 'nm-form-label' }, props.label),
+		h('label', { class: 'nm-form-label' }, t(props.label)),
 		h('div', null, props.children,
-			props.hint ? h('div', { class: 'nm-form-hint' }, props.hint) : null,
+			props.hint ? h('div', { class: 'nm-form-hint' }, t(props.hint)) : null,
 			props.error ? h('div', { class: 'nm-form-error', role: 'alert' }, props.error) : null));
 }
 
@@ -937,7 +995,7 @@ function ConfirmDialog(props) {
 	return h(Dialog, {
 		open: props.open, title: props.title, onClose: props.onCancel,
 		danger: true,
-		footer: h(Fragment, null,
+		footer: h('div', { style: { display: 'contents' } },
 			h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', onClick: props.onCancel }, t('Cancel')),
 			h('button', { type: 'button', class: 'nm-btn nm-btn-danger', onClick: props.onOk }, props.okText || t('Delete'))
 		)
@@ -1380,22 +1438,22 @@ function Overview(props) {
 			h('div', { class: 'nm-page-actions' },
 				h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', onClick: st.refresh },
 					st.pending ? h('span', { class: 'nm-spinner', style: { width: '14px', height: '14px' } }) : null,
-					t('Refresh'))),
+					t('Refresh')))),
 
 		/* P0 Hero 健康度（雷达球 + 大字评级） */
 		h('section', { class: 'nm-tcard nm-hero-showcase' },
 			h('div', { class: 'nm-hero-orb-wrap', innerHTML: heroSvg(hinfo.grade), 'aria-hidden': 'true' }),
 			h('div', { class: 'nm-hero-main' },
 				h('h3', { class: 'nm-hero-title nm-c-' + hinfo.grade }, hinfo.sym + ' ' + t(hinfo.text)),
-				h('div', { class: 'nm-hero-desc' }, t(hinfo.grade === 'good' ? 'All monitored targets respond normally.' :
+				h('div', { class: 'nm-hero-desc' }, t(hinfo.grade === 'excellent' ? 'All monitored targets respond normally.' :
 					hinfo.grade === 'unknown' ? 'Add and enable monitoring targets to start collecting data.' :
-					'Some targets are unreachable or unstable. See details below.')),
+					'Some targets are unreachable or unstable. Check detailed target cards below.')),
 				h('div', { class: 'nm-hero-stats-row' },
 					stat(latency(overall.current) + ' ms', t('Current latency')),
 					stat(percent(overall.loss), t('Packet loss')),
 					stat(String(overall.online || 0), t('Online')),
 					stat(String(overall.offline || 0), t('Abnormal')),
-					stat(String(overall.total || 0), t('Targets')))))),
+					stat(String(overall.total || 0), t('Targets'))))),
 
 		/* 异常通知条（Hero 与 KPI 之间，不可折叠到下方） */
 		d && !d.running ? h('div', { class: 'nm-banner nm-banner-warn', role: 'alert' },
@@ -1430,7 +1488,7 @@ function Overview(props) {
 		})) : null,
 
 		/* P3 目标卡网格 */
-		targets.length ? h(Fragment, null,
+		targets.length ? h('div', { style: { display: 'contents' } },
 			h('div', { class: 'nm-grid-wide' }, visibleTargets.map(function(tg) {
 				return h('section', {
 					key: tg.id, class: 'nm-tcard nm-target is-clickable',
@@ -1593,11 +1651,11 @@ function Realtime(props) {
 		);
 	});
 	var tableHead = h('tr', null,
-		th(t('Target')), th(t('Region')), th(t('Current')), th(t('Avg')),
-		th(t('P95') + '*'), th(t('Loss')), th(t('Online rate')),
-		th(t('Streak')), th(t('Last check')), th(t('Status'))
+		th(t('Target')), th(t('Region')), th(t('Current'), 'nm-num'), th(t('Avg'), 'nm-num'),
+		th(t('P95') + '*', 'nm-num'), th(t('Loss'), 'nm-num'), th(t('Online rate'), 'nm-num'),
+		th(t('Streak'), 'nm-num'), th(t('Last check'), 'nm-num'), th(t('Status'))
 	);
-	var tableBlock = filtered.length ? h(Fragment, null,
+	var tableBlock = filtered.length ? h('div', { style: { display: 'contents' } },
 		h('div', { class: 'nm-table-box' },
 			h('table', { class: 'nm-table' },
 				h('thead', null, tableHead),
@@ -1679,7 +1737,7 @@ function statusCell(tg) {
 		tg.last_error ? h('span', { class: 'nm-muted' }, errorText(tg.last_error)) : null
 	);
 }
-function th(label) { return h('th', { scope: 'col' }, label); }
+function th(label, cls) { return h('th', { scope: 'col', class: cls || null }, label); }
 function dash() { return h('span', { class: 'nm-dash', 'aria-label': t('No data (probe failed)') }, '—'); }
 function summary(label, value) {
 	return h('div', { class: 'nm-summary-cell' }, h('span', null, label), h('b', null, value));
@@ -1918,9 +1976,9 @@ function Regions(props) {
 			.sort(function(a, b) { return (Number(b.avg) || 0) - (Number(a.avg) || 0); });
 		if (!rows.length) return h(EmptyState, { size: 'sm', message: t('No targets configured') });
 		var head = h('tr', null,
-			h('th', { scope: 'col' }, t('Target')), h('th', { scope: 'col' }, t('Current')),
-			h('th', { scope: 'col' }, t('Avg')), h('th', { scope: 'col' }, t('P95') + '*'),
-			h('th', { scope: 'col' }, t('Loss')), h('th', { scope: 'col' }, t('Availability'))
+			h('th', { scope: 'col' }, t('Target')), h('th', { scope: 'col', class: 'nm-num' }, t('Current')),
+			h('th', { scope: 'col', class: 'nm-num' }, t('Avg')), h('th', { scope: 'col', class: 'nm-num' }, t('P95') + '*'),
+			h('th', { scope: 'col', class: 'nm-num' }, t('Loss')), h('th', { scope: 'col', class: 'nm-num' }, t('Availability'))
 		);
 		var body = rows.map(function(tg) {
 			return h('tr', { key: tg.id },
@@ -2137,7 +2195,7 @@ function History(props) {
 				h('button', { type: 'button', class: 'nm-btn nm-btn-primary', disabled: status === 'querying',
 					onClick: query }, status === 'querying' ? t('Querying…') : t('Query')),
 				h('button', { type: 'button', class: 'nm-btn nm-btn-secondary',
-					onClick: function() { props.onExport && props.onExport(result); } }, t('Export'))),
+					onClick: function() { props.onExport && props.onExport(result); } }, t('Export')))),
 
 		/* 持久化关闭告警常驻 */
 		persistenceOff ? h('div', { class: 'nm-banner nm-banner-warn', role: 'status' },
@@ -2162,7 +2220,7 @@ function History(props) {
 				h('select', { class: 'nm-select', value: target, 'aria-label': t('Target'),
 					onChange: function(e) { setTarget(e.target.value); } },
 					h('option', { value: 'all' }, t('All')),
-					targets.map(function(tg) { return h('option', { value: tg.id, key: tg.id }, tg.name || tg.id); }))))),
+					targets.map(function(tg) { return h('option', { value: tg.id, key: tg.id }, tg.name || tg.id); })))),
 
 		/* 结果区 */
 		status === 'querying' ? h(Loading, { text: t('Querying…') }) : null,
@@ -2173,7 +2231,7 @@ function History(props) {
 			cta: t('Shorten the time range'), onCta: function() { setRange('1h'); } }) : null,
 		status === 'ready' && !longNoData && !rows.length ? h(EmptyState, { message: t('No data in this range') }) : null,
 
-		status === 'ready' && !longNoData && rows.length ? h(Fragment, null,
+		status === 'ready' && !longNoData && rows.length ? h('div', { style: { display: 'contents' } },
 			/* P1 统计速览 6 格 */
 			h('div', { class: 'nm-grid' },
 				summary(t('Targets'), String(rows.length)),
@@ -2189,11 +2247,11 @@ function History(props) {
 					h('table', { class: 'nm-table' },
 						h('thead', null, h('tr', null,
 							h('th', { scope: 'col' }, t('Target')), h('th', { scope: 'col' }, t('Region')),
-							h('th', { scope: 'col' }, t('Samples')), h('th', { scope: 'col' }, t('Avg')),
-							h('th', { scope: 'col' }, t('Min')), h('th', { scope: 'col' }, t('Max')),
-							h('th', { scope: 'col' }, 'P50'), h('th', { scope: 'col' }, 'P95' + '*'),
-							h('th', { scope: 'col' }, 'P99' + '*'), h('th', { scope: 'col' }, t('Loss')),
-							h('th', { scope: 'col' }, t('Availability'))))),
+							h('th', { scope: 'col', class: 'nm-num' }, t('Samples')), h('th', { scope: 'col', class: 'nm-num' }, t('Avg')),
+							h('th', { scope: 'col', class: 'nm-num' }, t('Min')), h('th', { scope: 'col', class: 'nm-num' }, t('Max')),
+							h('th', { scope: 'col', class: 'nm-num' }, 'P50'), h('th', { scope: 'col', class: 'nm-num' }, 'P95' + '*'),
+							h('th', { scope: 'col', class: 'nm-num' }, 'P99' + '*'), h('th', { scope: 'col', class: 'nm-num' }, t('Loss')),
+							h('th', { scope: 'col', class: 'nm-num' }, t('Availability'))))),
 						h('tbody', null, pageRows.map(function(r) {
 							return h('tr', { key: r.id, class: 'nm-row-clickable',
 								onClick: function() { props.onCompare && props.onCompare(r.id, range); } },
@@ -2340,9 +2398,7 @@ function Targets(props) {
 					'aria-label': t('Search'), value: q, onInput: function(e) { setQ(e.target.value); } }),
 				h('button', { type: 'button', class: 'nm-btn nm-btn-text', onClick: props.onSettings }, t('Global settings')))),
 
-		loading ? h(Loading) : (!targets.length ? h(EmptyState, { message: t('No targets configured'),
-			cta: t('Add target'), onCta: function() { setEditing(null); setEditorOpen(true); } }) : h(Fragment, null,
-			h('section', { class: 'nm-tcard' },
+		h('section', { class: 'nm-tcard' },
 				h('div', { class: 'nm-table-box' },
 					h('table', { class: 'nm-table' },
 						h('thead', null, h('tr', null,
@@ -2353,10 +2409,14 @@ function Targets(props) {
 										onChange: toggleAll }))),
 							h('th', { scope: 'col' }, t('Name')), h('th', { scope: 'col' }, t('Address')),
 							h('th', { scope: 'col' }, t('Protocol')), h('th', { scope: 'col' }, t('Region')),
-							h('th', { scope: 'col' }, t('Address family')), h('th', { scope: 'col' }, t('Interval')),
-							h('th', { scope: 'col' }, t('Timeout')), h('th', { scope: 'col' }, t('Enabled')),
+							h('th', { scope: 'col' }, t('Address family')), h('th', { scope: 'col', class: 'nm-num' }, t('Interval')),
+							h('th', { scope: 'col', class: 'nm-num' }, t('Timeout')), h('th', { scope: 'col' }, t('Enabled')),
 							h('th', { scope: 'col' }, t('Actions'))))),
-						h('tbody', null, filtered.map(function(tg, i) {
+						h('tbody', null,
+							loading ? h('tr', null, h('td', { colspan: 10 }, h(Loading))) :
+							!targets.length ? h('tr', null, h('td', { colspan: 10 }, h(EmptyState, { size: 'sm', message: t('No targets configured'),
+								cta: t('Add target'), onCta: function() { setEditing(null); setEditorOpen(true); } }))) :
+							filtered.map(function(tg, i) {
 							return h('tr', { key: tg.id, class: tg.enabled ? '' : 'nm-row-disabled' },
 								h('td', null, h('span', { class: 'nm-check' },
 									h('input', { type: 'checkbox', 'aria-label': t('Select') + ' ' + (tg.name || tg.id),
@@ -2381,7 +2441,7 @@ function Targets(props) {
 										onClick: function() { setConfirmDel(tg); } }, trashSvg()))));
 						})))),
 				h('div', { class: 'nm-pager' },
-					h('span', { class: 'nm-pager-info' }, t('Total') + ' ' + targets.length + ' ' + t('targets'))))),
+					h('span', { class: 'nm-pager-info' }, t('Total') + ' ' + targets.length + ' ' + t('targets'))),
 
 		/* 新增/编辑弹窗（单例守卫 editorOpen） */
 		h(TargetEditor, { open: editorOpen, editing: editing, onClose: function() { setEditorOpen(false); },
@@ -2438,7 +2498,7 @@ function TargetEditor(props) {
 
 	return h(Dialog, { open: props.open, title: props.editing ? t('Edit') : t('Add target'),
 		onClose: props.onClose,
-		footer: h(Fragment, null,
+		footer: h('div', { style: { display: 'contents' } },
 			h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', onClick: props.onClose }, t('Cancel')),
 			h('button', { type: 'button', class: 'nm-btn nm-btn-primary', disabled: submitting, onClick: save },
 				submitting ? t('Applying changes…') : t('Save & Apply'))) },
@@ -2788,15 +2848,4 @@ __exports.toast = toast;
 return __exports;
 })();
 var __app = __modules['app.entry.js'];
-export var adoptPreact = __app.adoptPreact;
-export var registerApi = __app.registerApi;
-export var renderView = __app.renderView;
-export var renderToastHost = __app.renderToastHost;
-export var Overview = __app.Overview;
-export var Realtime = __app.Realtime;
-export var Charts = __app.Charts;
-export var Regions = __app.Regions;
-export var History = __app.History;
-export var Targets = __app.Targets;
-export var Settings = __app.Settings;
-export var toast = __app.toast;
+return Class.extend({__name__:'NetMonitor.nmApp',adoptPreact:__app.adoptPreact,registerApi:__app.registerApi,renderView:__app.renderView,renderToastHost:__app.renderToastHost,Overview:__app.Overview,Realtime:__app.Realtime,Charts:__app.Charts,Regions:__app.Regions,History:__app.History,Targets:__app.Targets,Settings:__app.Settings,toast:__app.toast});

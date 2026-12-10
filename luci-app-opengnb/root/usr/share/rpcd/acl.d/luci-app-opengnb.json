@@ -21,6 +21,7 @@
 				"luci.opengnb": [
 					"save_instance_files",
 					"service_action",
+					"wizard_keys",
 					"wizard_generate",
 					"wizard_apply",
 					"wizard_export"

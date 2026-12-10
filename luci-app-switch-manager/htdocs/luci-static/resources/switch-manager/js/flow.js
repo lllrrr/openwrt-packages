@@ -30,6 +30,8 @@ function errorMessages() {
 			'bridge.in_use': _('The bridge is still used by a network interface.'),
 			'bridge.invalid_ports': _('The port list is invalid.'),
 			'bridge.invalid_option': _('An advanced bridge value is invalid.'),
+			'bridge.invalid_protocol': _('The selected spanning tree protocol is not valid.'),
+			'bridge.rstp_unavailable': _('RSTP requires the ustp package, which is not installed.'),
 			'bridge.no_ports': _('Select at least one port.'),
 			'bridge.too_many_ports': _('Too many ports were selected.'),
 			'bridge.duplicate_port': _('The same port was selected more than once.'),
@@ -91,6 +93,7 @@ return baseclass.extend({
 		var ports = payload.ports || [];
 		var vlanFiltering = payload.vlan_filtering === true;
 		var stp = payload.stp === true;
+		var stpProto = typeof payload.stp_proto === 'string' ? payload.stp_proto : '';
 		var igmpSnooping = payload.igmp_snooping === true;
 		var device = payload.device || '';
 		var members = payload.members || '';
@@ -197,7 +200,7 @@ return baseclass.extend({
 		buttons.forEach(function(button) { button.disabled = true; });
 		errorNode.style.display = 'none';
 
-		return api.validateConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, enabled, mtu, advanced)
+		return api.validateConfig(action, name, ports, vlanFiltering, stp, stpProto, igmpSnooping, device, members, enabled, mtu, advanced)
 			.then(function(reply) {
 				if (!reply || reply.status !== 'ok' || !reply.data || reply.data.ok !== true) {
 					fail(reply);
@@ -259,7 +262,7 @@ return baseclass.extend({
 					return;
 				}
 
-				return api.applyConfig(action, name, ports, vlanFiltering, stp, igmpSnooping, device, members, 120, enabled, mtu, advanced)
+				return api.applyConfig(action, name, ports, vlanFiltering, stp, stpProto, igmpSnooping, device, members, 120, enabled, mtu, advanced)
 					.then(function(applied) {
 						if (!applied || applied.status !== 'ok' || !applied.data || applied.data.ok !== true) {
 							fail(applied);

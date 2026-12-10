@@ -8,6 +8,7 @@ import * as util from 'switch-manager.util';
 import * as read_sources from 'switch-manager.providers';
 import * as bridges from 'switch-manager.bridges';
 import * as links from 'switch-manager.links';
+import * as ustp from 'switch-manager.ustp';
 
 function feature(state, confidence, evidence, provider) {
 	return {
@@ -46,6 +47,14 @@ function isolation_feature(bridge) {
 // the first bridge speaks for all of them.
 export function by_bridge() {
 	let out = {};
+	let ustp_state = ustp.status();
+	let rstp = ustp_state.available
+		? feature('supported', 'high',
+			ustp_state.daemon
+				? 'ustp:/sbin/bridge-stp+running'
+				: 'ustp:/sbin/bridge-stp, daemon not running',
+			'ustp')
+		: feature('unsupported', 'high', 'kernel bridge: STP only', 'bridge');
 
 	for (let bridge in bridges.list()) {
 		let info = bridge_link_info(bridge.name);
@@ -55,6 +64,7 @@ export function by_bridge() {
 				'ip:linkinfo.vlan_filtering', 'ip:linkinfo.vlan_filtering absent'),
 			stp: info_feature(info, 'stp_state',
 				'ip:linkinfo.stp_state', 'ip:linkinfo.stp_state absent'),
+			rstp: rstp,
 			igmpSnooping: info_feature(info, 'mcast_snooping',
 				'ip:linkinfo.mcast_snooping', 'ip:linkinfo.mcast_snooping absent'),
 			portIsolation: isolation_feature(bridge)
@@ -70,6 +80,7 @@ export function global() {
 	let per_bridge = by_bridge();
 	let vlan_supported = false;
 	let stp_supported = false;
+	let rstp_supported = false;
 	let igmp_supported = false;
 	let isolation_supported = false;
 
@@ -81,6 +92,9 @@ export function global() {
 
 		if (caps.stp.state == 'supported')
 			stp_supported = true;
+
+		if (caps.rstp.state == 'supported')
+			rstp_supported = true;
 
 		if (caps.igmpSnooping.state == 'supported')
 			igmp_supported = true;
@@ -105,9 +119,15 @@ export function global() {
 			: feature('unknown', 'low', has_bridge
 				? 'ip:linkinfo.stp_state absent'
 				: 'no bridge', has_bridge ? 'ip' : null),
-		// The kernel bridge implements 802.1D STP, not RSTP; RSTP would need
-		// an external daemon, which this application does not manage.
-		rstp: feature('unsupported', 'high', 'kernel bridge: STP only', 'bridge'),
+		// The kernel bridge implements 802.1D STP only. RSTP needs the ustp
+		// helper; when it is installed the kernel hands STP to it. Claiming
+		// RSTP without that helper would be wrong.
+		rstp: rstp_supported
+			? feature('supported', 'high', 'ustp:/sbin/bridge-stp', 'ustp')
+			: feature(has_bridge ? 'unsupported' : 'unknown',
+				has_bridge ? 'high' : 'low',
+				has_bridge ? 'kernel bridge: STP only' : 'no bridge',
+				has_bridge ? 'bridge' : null),
 		igmpSnooping: igmp_supported
 			? feature('supported', 'high', 'ip:linkinfo.mcast_snooping', 'ip')
 			: feature('unknown', 'low', has_bridge
@@ -126,6 +146,7 @@ export function global() {
 export function providers() {
 	let dsa_devices = read_sources.devices_for('dsa');
 	let descriptors = read_sources.descriptors();
+	let ustp_state = ustp.status();
 	let vendor = [];
 
 	for (let descriptor in descriptors)
@@ -143,6 +164,7 @@ export function providers() {
 		{ name: 'ubus.network.device', available: true },
 		{ name: 'ethtool', available: util.command_exists('ethtool') },
 		{ name: 'bridge', available: util.command_exists('bridge') },
+		{ name: 'ustp', available: ustp_state.helper, daemon: ustp_state.daemon },
 		{ name: 'vendor', available: length(vendor) > 0, providers: vendor }
 	];
 };

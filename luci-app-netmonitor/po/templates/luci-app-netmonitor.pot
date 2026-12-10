@@ -54,6 +54,9 @@ msgstr ""
 msgid "Check failed"
 msgstr ""
 
+msgid "Unknown"
+msgstr ""
+
 msgid "Icon"
 msgstr ""
 
@@ -543,6 +546,144 @@ msgstr ""
 msgid "Clear all history? This cannot be undone."
 msgstr ""
 
+msgid "Network is healthy"
+msgstr ""
+
+msgid "Network problems detected"
+msgstr ""
+
+msgid "Serious network failure"
+msgstr ""
+
+msgid "No monitoring data"
+msgstr ""
+
+msgid "RTT"
+msgstr ""
+
+msgid "Probing"
+msgstr ""
+
+msgid "Enable monitoring"
+msgstr ""
+
+msgid "Probe interval (s)"
+msgstr ""
+
+msgid "Timeout (s)"
+msgstr ""
+
+msgid "Packets per probe"
+msgstr ""
+
+msgid "Default protocol"
+msgstr ""
+
+msgid "Default TCP port"
+msgstr ""
+
+msgid "Data retention"
+msgstr ""
+
+msgid "Enable history persistence"
+msgstr ""
+
+msgid "History retention"
+msgstr ""
+
+msgid "Persist interval (s)"
+msgstr ""
+
+msgid "Max in-memory points"
+msgstr ""
+
+msgid "Thresholds"
+msgstr ""
+
+msgid "Excellent latency below (ms)"
+msgstr ""
+
+msgid "Strictly less than → Excellent"
+msgstr ""
+
+msgid "Good latency below (ms)"
+msgstr ""
+
+msgid "Strictly less than → Good"
+msgstr ""
+
+msgid "Fair latency below (ms)"
+msgstr ""
+
+msgid "Strictly less than → Fair"
+msgstr ""
+
+msgid "Poor latency below (ms)"
+msgstr ""
+
+msgid "At or above → Severe"
+msgstr ""
+
+msgid "Packet loss warning (%)"
+msgstr ""
+
+msgid "At or above → Warning"
+msgstr ""
+
+msgid "Packet loss critical (%)"
+msgstr ""
+
+msgid "At or above → Critical"
+msgstr ""
+
+msgid "Consecutive failures warning"
+msgstr ""
+
+msgid "Consecutive failures critical"
+msgstr ""
+
+msgid "Interface & logging"
+msgstr ""
+
+msgid "UI refresh interval (s)"
+msgstr ""
+
+msgid "Log level"
+msgstr ""
+
+msgid "Default address family"
+msgstr ""
+
+msgid "Notifications (reserved)"
+msgstr ""
+
+msgid "Enable notifications (reserved)"
+msgstr ""
+
+msgid "Notification URL (reserved)"
+msgstr ""
+
+msgid "All monitored targets respond normally."
+msgstr ""
+
+msgid "Add and enable monitoring targets to start collecting data."
+msgstr ""
+
+msgid "Some targets are unreachable or unstable. Check detailed target cards below."
+msgstr ""
+
+msgid "No changes"
+msgstr ""
+
+msgid "Unsaved changes"
+msgstr ""
+
+msgid "Changes staged"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
 msgid "(current)"
 msgstr ""
 
@@ -577,9 +718,6 @@ msgid "Severe"
 msgstr ""
 
 msgid "Offline"
-msgstr ""
-
-msgid "Unknown"
 msgstr ""
 
 msgid "1 min"

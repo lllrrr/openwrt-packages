@@ -130,31 +130,42 @@ deploy_ha() {
     return 1
 }
 
+# 三个动作都要把 docker 的退出码带回去：原来只看 docker 命令有没有输出，
+# 容器起不来（镜像丢了、端口被占）界面照样弹「已启动」，刷新后又变回已停止。
 start_ha() {
     check_docker || { log_error "Docker 未运行"; return 1; }
-    local id
+    local id out
     id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
-    docker start "$id" 2>/dev/null
-    echo "Home Assistant started"
-    return 0
+    if out=$(docker start "$id" 2>&1); then
+        echo "Home Assistant started"
+        return 0
+    fi
+    log_error "启动失败: ${out:-docker start 返回非 0}"
+    return 1
 }
 
 stop_ha() {
     check_docker || { log_error "Docker 未运行"; return 1; }
-    local id
+    local id out
     id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
-    docker stop "$id" 2>/dev/null
-    echo "Home Assistant stopped"
-    return 0
+    if out=$(docker stop "$id" 2>&1); then
+        echo "Home Assistant stopped"
+        return 0
+    fi
+    log_error "停止失败: ${out:-docker stop 返回非 0}"
+    return 1
 }
 
 restart_ha() {
     check_docker || { log_error "Docker 未运行"; return 1; }
-    local id
+    local id out
     id=$(ha_container_id) || { log_error "Home Assistant container not found"; return 1; }
-    docker restart "$id" 2>/dev/null
-    echo "Home Assistant restarted"
-    return 0
+    if out=$(docker restart "$id" 2>&1); then
+        echo "Home Assistant restarted"
+        return 0
+    fi
+    log_error "重启失败: ${out:-docker restart 返回非 0}"
+    return 1
 }
 
 get_ha_logs() {

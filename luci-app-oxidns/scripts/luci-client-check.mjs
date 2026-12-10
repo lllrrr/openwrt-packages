@@ -533,6 +533,34 @@ check('metrics: outbound2cn wins over the earlier abroad log',
 	!!outboundRow && /出口转内销/.test(outboundRow.textContent) && !/国外请求/.test(outboundRow.textContent),
 	outboundRow && outboundRow.textContent);
 
+// Sixth tab: flat metric catalogue. Tabs render lazily on activation, so
+// inspect the live view after activating rather than a fresh render() (which
+// starts again at the first tab and would leave the catalogue unmounted).
+check('metrics: all-metrics tab opened', await openTab('All Metrics'));
+const catReady = await waitFor(() => !!document.querySelector('#view .all-metrics .metric-card'), 5000);
+check('metrics: all-metrics tab rendered its cards', catReady === true);
+const catNode = mNode;
+const catText = catNode.textContent;
+check('metrics: catalogue lists the grouped metric families',
+	/核心 KPI/.test(catText) && /转发与上游/.test(catText) && /缓存与本地应答/.test(catText) &&
+	/健康哨兵/.test(catText) && /系统基础/.test(catText), catText.slice(0, 200));
+check('metrics: catalogue shows a search box',
+	!!catNode.querySelector('.all-metrics-search'));
+const catalogueCards = Array.from(catNode.querySelectorAll('.all-metrics .metric-card'));
+check('metrics: catalogue renders one card per family', catalogueCards.length >= 30,
+	String(catalogueCards.length));
+const repeatCards = catalogueCards.filter(c => c.classList.contains('metric-card-repeat'));
+// The test host has no translation catalogues, so _() yields the msgid itself.
+check('metrics: catalogue highlights metrics already on other tabs', repeatCards.length > 0 &&
+	repeatCards.every(c => /Also on another tab/.test(c.textContent)),
+	repeatCards.slice(0, 2).map(c => c.textContent));
+const serverCard = catalogueCards.find(c => /服务请求总数/.test(c.textContent));
+check('metrics: server_request_total is flagged as shown elsewhere',
+	!!serverCard && serverCard.classList.contains('metric-card-repeat'),
+	serverCard && serverCard.textContent);
+const fold = catNode.querySelector('.metric-fold');
+check('metrics: system basics are collapsed by default', !!fold && !fold.open);
+
 // An rpcd-side failure travels as { ok: false, code, message } inside the body.
 // It must become a banner, never a page of zeros that looks like "no traffic".
 RECORDER_FAIL = true;

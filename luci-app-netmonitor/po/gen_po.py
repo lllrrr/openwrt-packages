@@ -354,6 +354,9 @@ ZH = {
     'Save & Apply': '保存并应用',
     'Discard changes': '放弃修改',
     'Unsaved changes': '有未保存的修改',
+    'No changes': '无改动',
+    'Changes staged': '有暂存的修改',
+    'Running': '运行中',
     'All changes applied': '所有修改已应用',
     'Changes discarded': '已放弃修改',
     'Please enter a whole number': '请填写整数',
@@ -488,6 +491,38 @@ ZH = {
     'View history details': '查看历史详情',
     'est.': '估算',
     'targets': '目标',
+
+    # ------------------------------------------- v2 数据字段型文案（label/hint/text）
+    # 这些字符串以对象字段形式写在 nm-app.js 的 GROUPS / HEALTH 表里，
+    # 运行时由渲染层包 t() 翻译，但不是 t('...') 直接调用，
+    # 靠 po/gen_po.py 的 DATA_FIELD_PAT 收集。漏登即以英文透出。
+    'Probing': '探测设置',
+    'Probe interval (s)': '探测间隔（秒）',
+    'Timeout (s)': '超时（秒）',
+    'Default protocol': '默认协议',
+    'Default address family': '默认地址族',
+    'Enable history persistence': '启用历史持久化',
+    'Persist interval (s)': '落盘间隔（秒）',
+    'Max in-memory points': '内存采样点上限',
+    'Excellent latency below (ms)': '优秀延迟低于（毫秒）',
+    'Good latency below (ms)': '良好延迟低于（毫秒）',
+    'Fair latency below (ms)': '一般延迟低于（毫秒）',
+    'Poor latency below (ms)': '较差延迟低于（毫秒）',
+    'Strictly less than → Excellent': '严格小于 → 优秀',
+    'Strictly less than → Good': '严格小于 → 良好',
+    'Strictly less than → Fair': '严格小于 → 一般',
+    'At or above → Severe': '达到或超过 → 严重',
+    'Packet loss warning (%)': '丢包告警阈值（%）',
+    'At or above → Warning': '达到或超过 → 告警',
+    'Packet loss critical (%)': '丢包严重阈值（%）',
+    'At or above → Critical': '达到或超过 → 严重',
+    'Consecutive failures warning': '连续失败告警阈值',
+    'Consecutive failures critical': '连续失败严重阈值',
+    'UI refresh interval (s)': '界面刷新间隔（秒）',
+    'Notifications (reserved)': '通知（预留）',
+    'Enable notifications (reserved)': '启用通知（预留）',
+    'Notification URL (reserved)': '通知地址（预留）',
+    'RTT': 'RTT',
 }
 
 # 手工补充（来自数组常量 / 动态拼接，正则无法直接提取）
@@ -504,6 +539,95 @@ EXTRA = [
 # 这里同时收集两种调用形式；注释里的示例字面量由各源码文件自行避免（见
 # views/settings.js 的头注释），不再在这里靠白名单打补丁。
 PAT = re.compile(r"\b(?:_|t)\('((?:[^'\\]|\\.)*)'\)")
+
+# v2 UI（nm-app.js）的部分文案以「数据字段」形式存在，例如
+#   { label: 'Enable monitoring', hint: '1–3600' }
+#   HEALTH = { good: { text: 'Network is healthy' } }
+# 这些字符串运行时由 Field/HEALTH 渲染层包 t() 翻译（见 nm-app.js），
+# 但上面只匹配 t('...') / _('...') 调用的 PAT 抓不到它们——结果是 ZH 字典
+# 明明已翻译、po/lmo 却没有该 msgid，中文固件上直接透出英文。
+# 这里补一条针对「文案型数据字段」的正则，把 label/title/hint/text 的值
+# 也纳入收集。filters 排除 CSS 类名、属性值、纯数字范围与 SVG 路径等
+# 非文案值（它们不含连续字母，或命中下面 SKIP_FIELD_VALUE 前缀特征）。
+DATA_FIELD_PAT = re.compile(
+    r"\b(?:label|title|hint|text)\s*:\s*'((?:[^'\\]|\\.)*)'")
+SKIP_FIELD_VALUE = re.compile(
+    r'^(?:nm-|var\(|<|M\d|[-\d.\s–]+$)')
+
+
+def collect_data_fields(src, add):
+    """收集 nm-app.js 里文案型数据字段的值（见 DATA_FIELD_PAT 注释）。"""
+    for m in DATA_FIELD_PAT.finditer(src):
+        v = m.group(1).replace("\\'", "'")
+        # 必须含至少两个连续字母，排除 '1–3600'、'●'、'—' 等非文案值
+        if not re.search(r'[A-Za-z]{2,}', v):
+            continue
+        if SKIP_FIELD_VALUE.match(v):
+            continue
+        add(v)
+
+
+# t()/_() 的实参不一定是字面量：hero 副标题用三元表达式在多个文案间选择，
+#   t(hinfo.grade === 'excellent' ? 'A.' : hinfo.grade === 'unknown' ? 'B.' : 'C.')
+# PAT 只认 t('字面量')，抓不到这种调用，导致 A/B/C 三个 msgid 从未进 po，
+# 即使 ZH 字典已翻译，中文固件上仍整句透英文（2026-12 实机截图发现）。
+# 这里按括号深度取出每个 t()/_() 调用的完整实参，再抓其中所有单引号字面量。
+# 用 class 字符过滤排除 CSS 类名、颜色/CSS 变量、SVG 路径等非文案值。
+T_CALL_HEAD = re.compile(r"\b(?:_|t)\(")
+T_STRING = re.compile(r"'((?:[^'\\]|\\.)*)'")
+T_SKIP = re.compile(r'^(?:nm-|var\(|<|M\d|#[0-9a-fA-F]|[-\d.\s–]+$)')
+
+
+def collect_t_call_args(src, add):
+    """收集 t()/_() 调用实参中的字符串字面量（含三元/嵌套表达式）。"""
+    for head in T_CALL_HEAD.finditer(src):
+        depth = 1
+        i = head.end()
+        n = len(src)
+        while i < n and depth:
+            c = src[i]
+            if c == "'":
+                # 跳过完整字符串字面量（含转义），其中的引号不计入括号深度
+                i += 1
+                while i < n:
+                    if src[i] == "\\":
+                        i += 2
+                        continue
+                    if src[i] == "'":
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if c == '"':
+                i += 1
+                while i < n:
+                    if src[i] == "\\":
+                        i += 2
+                        continue
+                    if src[i] == '"':
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            i += 1
+        args_start = head.end()
+        args = src[args_start:i - 1] if depth == 0 else ''
+        for m in T_STRING.finditer(args):
+            v = m.group(1).replace("\\'", "'")
+            if not re.search(r'[A-Za-z]{2,}', v):
+                continue
+            if T_SKIP.match(v):
+                continue
+            # 紧跟在 === / !== / == / != 后的是比较键（grade/state 枚举值），
+            # 不是显示文案：如 hinfo.grade === 'excellent' ? 'A.' : 'B.'。
+            before = args[:m.start()].rstrip()
+            if re.search(r'(?:===|!==|==|!=)$', before):
+                continue
+            add(v)
 
 # 映射表取值模式：'key': 'value'（精确表） / msg: 'value'（带参表）
 PAIR = re.compile(r"'([^']+)':\s*'((?:[^'\\]|\\.)*)'")
@@ -655,6 +779,10 @@ def collect():
                 src = fh.read()
             for m in PAT.finditer(src):
                 add(m.group(1).replace("\\'", "'"))
+            # 数据字段型文案（label/title/hint/text），见 DATA_FIELD_PAT 注释
+            collect_data_fields(src, add)
+            # t()/_() 实参里的字符串字面量（三元/嵌套表达式），见 collect_t_call_args 注释
+            collect_t_call_args(src, add)
 
     # 菜单 JSON 中的 title
     if os.path.isfile(MENU):

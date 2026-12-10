@@ -219,3 +219,6 @@ msgstr "已拦截"
 
 msgid "Allowed"
 msgstr "已放行"
+
+msgid "Update Rules"
+msgstr "更新规则"

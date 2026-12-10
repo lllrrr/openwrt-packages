@@ -4,10 +4,10 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.4.2\n"
+"Project-Id-Version: luci-app-switch-manager 1.7.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06 00:00+0000\n"
-"PO-Revision-Date: 2026-12-06 00:00+0000\n"
+"POT-Creation-Date: 2026-12-09 00:00+0000\n"
+"PO-Revision-Date: 2026-12-09 00:00+0000\n"
 "Last-Translator: Switch Manager contributors\n"
 "Language-Team: Simplified Chinese\n"
 "Language: zh_Hans\n"
@@ -805,3 +805,72 @@ msgstr "MTU 超出此接口支持的范围。"
 
 msgid "Ethernet interfaces"
 msgstr "以太网接口"
+
+msgid "Front panel"
+msgstr "前面板"
+
+msgid "Transceiver"
+msgstr "光模块"
+
+msgid "Identifier"
+msgstr "标识"
+
+msgid "Connector"
+msgstr "接口类型"
+
+msgid "Vendor"
+msgstr "厂商"
+
+msgid "Part number"
+msgstr "型号"
+
+msgid "Serial number"
+msgstr "序列号"
+
+msgid "Date code"
+msgstr "生产日期"
+
+msgid "Bit rate"
+msgstr "标称速率"
+
+msgid "Distance"
+msgstr "传输距离"
+
+msgid "Temperature"
+msgstr "温度"
+
+msgid "Voltage"
+msgstr "电压"
+
+msgid "Current"
+msgstr "电流"
+
+msgid "TX power"
+msgstr "发送光功率"
+
+msgid "RX power"
+msgstr "接收光功率"
+
+msgid "Spanning tree"
+msgstr "生成树"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "STP (802.1D)"
+msgstr "STP (802.1D)"
+
+msgid "RSTP (802.1w)"
+msgstr "RSTP (802.1w)"
+
+msgid "RSTP runs in the ustp daemon and does not use the bridge priority."
+msgstr "RSTP 由 ustp 守护进程运行，不使用网桥优先级。"
+
+msgid "RSTP is unavailable because the ustp package is not installed."
+msgstr "RSTP 不可用，因为未安装 ustp 软件包。"
+
+msgid "The selected spanning tree protocol is not valid."
+msgstr "所选生成树协议无效。"
+
+msgid "RSTP requires the ustp package, which is not installed."
+msgstr "RSTP 需要 ustp 软件包，但该软件包未安装。"

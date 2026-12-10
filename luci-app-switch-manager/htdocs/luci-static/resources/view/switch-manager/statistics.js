@@ -158,6 +158,20 @@ function makeCard(target) {
 	var txDropped = counter(_('TX dropped'));
 
 	var speed = helpers.speedLabel(target.speed);
+	var hasSpeed = target.speed != null && target.speed > 0;
+	var stateBadge;
+
+	// Keep a badge in the top-right corner even when there is no negotiated
+	// speed, so a disconnected port reads as disconnected instead of looking
+	// like an interface whose speed failed to render.
+	if (target.wireless)
+		stateBadge = badge(_('Wireless'), 'muted');
+	else if (hasSpeed)
+		stateBadge = badge(speed, 'muted');
+	else if (target.link === false)
+		stateBadge = badge(_('Disconnected'), 'muted');
+	else
+		stateBadge = badge(_('Not detected'), 'muted');
 
 	var head = E('div', { 'class': 'sm-card-head' }, [
 		E('div', { 'class': 'sm-traffic-name' }, [
@@ -165,8 +179,7 @@ function makeCard(target) {
 			E('strong', {}, target.label),
 			target.label !== target.name ? E('span', { 'class': 'sm-muted' }, target.name) : ''
 		]),
-		target.wireless ? badge(_('Wireless'), 'muted')
-			: (speed !== _('Not detected') ? badge(speed, 'muted') : '')
+		stateBadge
 	]);
 
 	var card = E('div', { 'class': 'sm-card sm-traffic-card' }, [

@@ -93,6 +93,8 @@ if (scene == 'dsa') {
 	eq('port count', dev.portCount, 4);
 	eq('ports', csv(dev.ports), 'lan1,lan2,lan3,lan4');
 	eq('port names', csv(dev.portNames), 'p1,p2,p3,p4');
+	eq('device tree model', dev.model, 'MT7530 Test Switch');
+	eq('device tree model source', dev.modelSource, 'device-tree:model');
 
 	let dev2 = devices[1] ?? {};
 
@@ -101,6 +103,8 @@ if (scene == 'dsa') {
 	eq('second port count', dev2.portCount, 2);
 	eq('second ports', csv(dev2.ports), 'lan5,lan6');
 	eq('second port names', csv(dev2.portNames), 'p5,p6');
+	eq('second compatible model', dev2.model, 'mediatek,mt7531');
+	eq('second model source', dev2.modelSource, 'device-tree:compatible');
 
 	// ---- classification --------------------------------------------------
 	eq('lan1 kind', ifaces.lan1?.kind, 'dsa_port');
@@ -161,7 +165,9 @@ else if (scene == 'portname') {
 	eq('fallback device id', dev.id, 'dsa:if:lan7');
 	eq('fallback switch id', dev.switchId, null);
 	eq('fallback confidence', dev.confidence, 'medium');
-	eq('fallback evidence', csv(dev.evidence), 'sysfs:phys_port_name,sysfs:device/driver');
+	eq('fallback evidence', csv(dev.evidence), 'sysfs:phys_port_name,sysfs:device/driver,sysfs:driver');
+	eq('fallback model from driver', dev.model, 'mt7530');
+	eq('fallback model source', dev.modelSource, 'driver');
 	eq('fallback port count', dev.portCount, 1);
 	eq('fallback ports', csv(dev.ports), 'lan7');
 	eq('fallback port names', csv(dev.portNames), 'p7');

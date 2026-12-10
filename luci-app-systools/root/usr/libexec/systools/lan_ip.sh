@@ -237,26 +237,21 @@ apply_lan_ip() {
 
     if ! acquire_lock "lan_ip"; then
         log_error "另一个网络配置操作正在进行中，请稍后再试"
-        echo "LOCKED"
         return 1
     fi
 
     trap 'release_lock "lan_ip"' EXIT
 
     if ! validate_lan_ip "$new_ip"; then
-        echo "INVALID_IP"
         return 1
     fi
     if ! validate_netmask "$new_mask"; then
-        echo "INVALID_MASK"
         return 1
     fi
     if is_network_or_broadcast "$new_ip" "$new_mask"; then
-        echo "INVALID_SPECIAL"
         return 1
     fi
     if ! check_wan_lan_conflict "$new_ip" "$new_mask"; then
-        echo "WAN_LAN_CONFLICT"
         return 1
     fi
 
@@ -269,13 +264,11 @@ apply_lan_ip() {
 
     if ! uci set network.lan.ipaddr="$new_ip"; then
         log_error "设置LAN IP失败"
-        echo "UCI_ERROR"
         return 1
     fi
     if ! uci set network.lan.netmask="$new_mask"; then
         log_error "设置子网掩码失败，回滚network配置"
         uci revert network
-        echo "UCI_ERROR"
         return 1
     fi
 
@@ -283,7 +276,6 @@ apply_lan_ip() {
         log_error "调整DHCP失败，回滚所有配置"
         uci revert network
         uci revert dhcp
-        echo "DHCP_ERROR"
         return 1
     fi
 
@@ -291,7 +283,6 @@ apply_lan_ip() {
         log_error "提交network配置失败，回滚所有配置"
         uci revert network
         uci revert dhcp
-        echo "COMMIT_ERROR"
         return 1
     fi
     if ! uci commit dhcp; then
@@ -332,4 +323,6 @@ case "$1" in
         ;;
 esac
 
-exit 0
+# 这里的退出码必须往上带：apply 失败时前端靠非 0 才能提示错误，
+# 写死 exit 0 会让「LAN IP 已改为 x」在失败时也照样弹出来。
+exit $?

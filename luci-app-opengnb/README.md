@@ -21,13 +21,14 @@ Built with **pure client-side LuCI JavaScript (`view.*`)** and an **`rpcd` `ucod
 - **5-Step Multi-Node Mesh Wizard (`VPN -> OpenGNB -> Mesh Wizard`)**
   - Web adaptation of the OpenGNB interactive TUI configuration wizard:
     0. **Welcome & Topology**: Interactive 3-stage NAT hole-punching visualization.
-    1. **Subnet Planning (`route.conf`)**: Plan 2–50 nodes (`1001` Index + `1002..100N` Peers) with live IP allocation preview.
+    1. **Subnet Planning (`route.conf`)**: Plan 2–254 nodes (`1001` Index + `1002..1000+N` Peers, default `10.1.0.x`) with live IP allocation preview and raw `route.conf` override (supporting `net-to-net` LAN routing and `relay` forwarding).
     2. **Index Addressing (`address.conf`)**: Configure primary/backup Index servers (IPv4/IPv6/hostname) or edit raw `address.conf`.
-    3. **Node Parameters (`node.conf`)**: Tune base UDP listen port, passcode, MTU, `multi-socket`, `unified-forwarding`, `crypto` (`xor`/`arc4`/`none`), and `zip` compression, with raw master template override.
-    4. **Generate, Deploy & Export**:
-       - Protects existing Ed25519 trust relationships (**Keep existing keys** vs. **Purge & regenerate**).
+    3. **Node Parameters (`node.conf`)**: Tune base UDP listen port, MTU, `multi-socket`, `unified-forwarding`, `crypto` (`xor`/`arc4`/`none`), `zip` compression, and passcode, with raw master template override.
+    4. **Key Management, Generate, Deploy & Export**:
+       - **Non-destructive Ed25519 Key Workflow**: Live inspection of `/etc/opengnb/wizard/staging/keys/` with **Create Keys**, **Add Missing Keys** (scale up nodes without breaking existing peer keys), and **Backup & Rebuild Keys** (archives previous keys to timestamped `staging/keys_YYYYMMDD_HHMMSS/` before recreating).
+       - **Companion Deployment Guide (`OpenGNB_DEPLOY.md`)**: Automatically generates a localized deployment manual with network summary, node allocation table, firewall/CLI instructions, and in-browser preview/download.
        - **One-click Apply to This Router**: Deploys any generated `node_<id>` directly into `/etc/opengnb/<instance>`, configures UCI `full` mode (with `/tmp/gnb.<instance>.map` in RAM to avoid flash wear), and reloads `procd`.
-       - **One-click `.tar.gz` Download**: Exports individual peer bundles (`opengnb-node_1002.tar.gz`) or the entire mesh archive directly from the browser for distribution to remote routers and PCs.
+       - **One-click `.tar.gz` Download**: Exports individual peer bundles (`opengnb-node_1002.tar.gz`) or the full mesh archive (`node_*` + `OpenGNB_DEPLOY.md`) directly from the browser.
 - **Internationalization**
   - Ships complete English templates (`po/templates/opengnb.pot`) and Simplified Chinese translations (`po/zh_Hans/opengnb.po`).
 
@@ -65,7 +66,7 @@ cd /path/to/openwrt
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-git clone https://github.com/charleschan2006-alias/luci-app-opengnb.git package/luci-app-opengnb
+git clone https://github.com/opengnb/luci-app-opengnb.git package/luci-app-opengnb
 
 make defconfig
 make package/luci-app-opengnb/compile V=s

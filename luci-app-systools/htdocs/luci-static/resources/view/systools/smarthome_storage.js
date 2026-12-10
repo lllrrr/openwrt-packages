@@ -77,6 +77,10 @@ return view.extend({
 						if (p.charAt(0) !== '/') throw new Error('请填绝对路径');
 						return kit.exec(SH, [ 'migrate', p ]).then(function (out) {
 							kit.showText('迁移结果', out);
+						}, function (e) {
+							/* 迁移失败时后端已经把 Docker 拉回来了，
+							 * 这里要给原文，不然用户只看到顶部一条通知 */
+							kit.showText('迁移失败', (e && e.message) || String(e));
 						});
 					}
 				})

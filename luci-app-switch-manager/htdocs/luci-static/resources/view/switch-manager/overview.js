@@ -9,6 +9,7 @@
 'require switch-manager.js.pending as pending';
 'require switch-manager.js.live as live';
 'require switch-manager.js.capability-panel as capabilityPanel';
+'require switch-manager.js.front-panel as frontPanel';
 
 function loadStyles() {
 	[ 'common.css', 'responsive.css' ].forEach(function(name) {
@@ -26,6 +27,13 @@ function loadStyles() {
 
 function badge(text, tone) {
 	return E('span', { 'class': 'sm-badge' + (tone ? ' sm-badge-' + tone : '') }, text);
+}
+
+function stpProtocolLabel(stp) {
+	if (!stp || !stp.enabled)
+		return _('Disabled');
+
+	return stp.protocol === 'rstp' ? _('RSTP (802.1w)') : _('STP (802.1D)');
 }
 
 function dot(up) {
@@ -72,7 +80,7 @@ function bridgeCard(bridge) {
 		E('div', { 'class': 'sm-badges' }, [
 			badge(_('VLAN filtering') + ': ' + (bridge.vlanFiltering ? _('Enabled') : _('Disabled')),
 				bridge.vlanFiltering ? 'ok' : 'muted'),
-			badge(_('STP') + ': ' + (bridge.stp && bridge.stp.enabled ? _('Enabled') : _('Disabled')),
+			badge(_('Spanning tree') + ': ' + stpProtocolLabel(bridge.stp),
 				bridge.stp && bridge.stp.enabled ? 'ok' : 'muted')
 		])
 	];
@@ -286,6 +294,11 @@ return view.extend({
 			children.push(E('h3', { 'class': 'sm-section-title' }, _('Switch devices')));
 			children.push(E('div', { 'class': 'sm-grid' }, deviceList.map(deviceCard)));
 		}
+
+		var panel = frontPanel.build(portList);
+
+		if (panel)
+			children.push(panel);
 
 		if (portList.length) {
 			children.push(E('h3', { 'class': 'sm-section-title' }, _('Switch ports')));

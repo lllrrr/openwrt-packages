@@ -248,7 +248,7 @@ config target 'baidu'
 <a id="best-practices"></a>
 ## 🛠️ 工业级避坑指南与最佳实践
 
-本项目沉淀了 14 项关于 OpenWrt、LuCI、ucode 及 Linux 守护进程运维的工程级避坑方案：
+本项目沉淀了 19 项关于 OpenWrt、LuCI、ucode 及 Linux 守护进程运维的工程级避坑方案：
 
 ### 一、LuCI 前端与设计系统规范
 1. **模块加载器类型约束**：LuCI 强制执行 `Class.isSubclass(_class)`，工具模块统一采用 `return Class.extend({...});`，严禁使用 `Class.singleton`，避免触发 `factory yields invalid constructor`。
@@ -266,6 +266,16 @@ config target 'baidu'
 9. **procd PIDFILE 所有权规范**：通过 `procd_set_param pidfile` 托管的文件严禁在 `stop_service()` 中手动 `rm`，否则 procd 将抛出 `Failed to remove pidfile: No such file or directory`。
 10. **环境重载变量残留**：`config_load` 仅导出当前配置，不会清理旧轮次已导出的环境变量。重载前必须通过 `for v in $(set | ...)` 强制清空 `CONFIG_*` 缓存，且不得使用管道 `| while`，防止 `unset` 仅在子 Shell 生效。
 11. **Windows Git 执行权限保护**：在 Windows 开发环境下，文件权限容易被固化为 `100644`。发布前必须通过 `git update-index --chmod=+x` 确保 init 与 daemon 脚本的可执行位。
+
+### 四、多语言完整性
+12. **v2 数据字段文案漏收录**：`nm-app.js` 的部分 UI 文案是对象字段（`{ label: 'Enable monitoring' }`、`HEALTH.good.text`），不是 `t('...')` 直接调用。`po/gen_po.py` 只收 `t()`/`_()` 字面量时会把它们整体漏掉——即使 `ZH` 字典已翻译，po/lmo 里也无该 msgid，中文固件上直接透英文。现由 `DATA_FIELD_PAT` 收集 `label`/`title`/`hint`/`text` 字段值（正则排除 CSS 类名、数字范围、SVG 路径），渲染层（Field 组件）对字段值再包一层 `t()`。新增此类文案时务必同步 `ZH`，否则 CI 的 `untranslated` 检查会拦截。
+13. **主题跟随系统**：v2 的 `tokens.css` 以浅色毛玻璃为默认（白色半透明卡片 + `backdrop-filter`），`@media (prefers-color-scheme: dark)` 下切回深色，与 LuCI Vantage 主题自身的跟随逻辑一致。硬编码的 `rgba(255,255,255,x)` 叠加层统一改为 `--nm-ov-*` 变量，避免浅色主题下白色叠加消失。**公共 token 不得写进主题媒体查询**：间距 / 圆角 / 字体 / 动效 / 层级 / 控件尺寸 / 兼容别名属于两套主题共享的度量，必须放在不受 `prefers-color-scheme` 影响的 `:root` 块；只有颜色变量允许在浅色块与深色块分别覆盖。若把公共 token 塞进深色块，浅色模式下 `var(--nm-space-*)` / `--nm-fs-*` 全部解析失败，KPI 数值与标签分家、元素重叠、所有页面排版塌陷。颜色类别名用 `var(--nm-brand)` 等引用主题 token，仍随系统自动切换。静态资源由 uhttpd 返回 `ETag` + `Last-Modified` 且无 `Cache-Control: max-age`，重新上传文件改变 mtime 后普通刷新即可生效，无需强刷（详见第 15 条）。
+14. **JSX 嵌套括号必须`(...)`配对验收**：`nm-app.js` 是 `h()` 手工嵌套的打包产物，`Overview` / `History` 曾因标题行 `nm-page-head` 少一个闭合 `)`，把后续 hero、KPI、筛选表单全部吞进标题行的 `display:flex; justify-content:space-between` 容器——PC 宽屏下 hero 被顶到右侧、标题沉到左下，手机端因 `flex-wrap` 才侥幸看着正常。`node --check` 只验证整体括号数量平衡，抓不到这种「闭合位置错位」：少一个 `)` 的同时函数末尾恰好多一个 `)`，语法照样通过。验收方法：用括号深度追踪（跳过字符串/模板字面量）确认每个视图 `nm-page-head` 的 `h(` 闭合点紧跟在 `nm-page-actions` 之后，且其作用域内不含 `nm-hero-showcase` / `nm-grid` / `nm-tcard` 等内容节点；修复须「标题行补一个 `)`、函数末尾减一个 `)`」成对进行，否则语法崩。
+15. **严禁修改 `header.ut` 做缓存清理**：`/usr/share/ucode/luci/template/header.ut` 是 ucode **编译后的二进制字节码**（1604B，含 739 个 NUL），内嵌的字符串常量带长度前缀。为刷新前端而改里面 `?v=` 的版本号——无论 `sed -i` 文本替换还是字节级改写——都会破坏字节码结构，LuCI 立刻抛 `Unable to compile source file header.ut: Program file contains no entry function`，整个 Web 管理页 500。设备上无源模板可重编译，只能从备份还原（原始 md5 `a4796cf73dc379c0e9ab83544e6e059f`）。**正确做法**：uhttpd 对静态资源返回 `ETag` + `Last-Modified` 且无 `max-age`，只要重新上传 CSS/JS 改变 mtime，浏览器普通刷新时旧 ETag 校验失败即返回 200 取新内容（实测新 ETag 返回 304、旧 ETag 返回 200），根本不需要碰模板版本号。验证 LuCI 是否健康用 `curl -sS -o /tmp/x.html -w '%{http_code}' http://127.0.0.1/cgi-bin/luci`：未登录返回 403 属正常，页面含 `password` 字段且无 `runtime error` 即可；BusyBox `wget` 遇 403 不落盘，不能用来抓取响应体。
+16. **虚拟 DOM 的 `innerHTML` 必须显式支持**：`nm-app.js` 的 `applyProps()` 若只处理 `dangerouslySetInnerHTML`，所有 `innerHTML: svgString`（雷达球、空状态图、组图标等 9 处）会落到 `setAttribute('innerHTML', ...)`——只创建同名属性、不生成任何子节点，SVG 全部不可见且不留报错。修法是在 `applyProps` 加 `innerHTML` 分支直接赋 `dom.innerHTML`。新增内置 SVG 宿主后务必在浏览器确认图形真的出现，而非仅 `node --check` 通过。
+17. **组合类组件要显式覆盖父类的 `flex-direction`**：`.nm-hero-showcase` 同时带 `.nm-tcard`，后者定义 `flex-direction:column`，v2 组件只写 `display:flex` 未重置方向，导致雷达球被纵向堆到文字上方、卡片被撑到 261px 且上半空白。凡「组件类 + `.nm-tcard`」组合且需要横向布局的，必须显式写 `flex-direction:row`（移动端媒体查询里的 `column` 仍可覆盖）。验收看实机截图的卡片高度与内容分布，不只看 CSS 声明。
+18. **`t(三元表达式)` 内的文案进不了 po**：`gen_po.py` 的 `PAT` 只匹配 `t('字面量')`，`t(cond ? 'A' : 'B')` 这种写法 A/B 都抓不到——ZH 字典即使翻译了，po/lmo 也无该 msgid，中文固件整句透英文（Hero 副标题、设置页 dirty pill、服务状态都中招）。`collect_t_call_args()` 按括号深度提取 `t()`/`_()` 实参内所有字符串字面量，并跳过紧跟 `===`/`!==` 的比较键（grade/state 枚举值非文案）。新增条件文案后跑 `python3 po/gen_po.py`，确认 `untranslated: 0` 且新 msgid 已进 po。另：状态判断别写 `grade === 'good'`，HEALTH 表 good 态的 grade 实为 `excellent`，写错会导致「网络正常」却显示「部分目标不可达」。
+19. **表格列对齐与 foster-parenting 双重陷阱**：`nm-app.js` 的自研 micro runtime 在 `<table>` 上下文里踩两个坑，均会让「表头与数据对不上」。① **表头数值列没右对齐**：`td.nm-num` 是 `text-align:right`，`th` 却默认左对齐，整列视觉错位约一个列宽。数值列 `<th>` 必须显式带 `nm-num` 类（`th(label, cls)` 第二参），并配套 `.nm-table thead th.nm-num { text-align:right }`。② **tbody 被 foster-parenting 到 table 外**：浏览器解析 `<table>` 时会自动把非法子节点外提，`diffChildren()` 的「从后往前按索引 `insertBefore` 顺序纠正」在表格上下文会把真正的 `<tbody>` 挤到 `<table>` 外，数据行脱离列宽约束全部挤到左侧，表现为「目标管理页无数据」（实际 `get_targets` 返回正常）。修法三管齐下：`diffChildren()` 对 `TABLE/THEAD/TBODY/TFOOT/TR` 父节点跳过顺序纠正（表格节点由 `mountInstance` 按序 append + 原地 patch 保证顺序）；`createDom()` 自动给 `.nm-table-box` 挂 `guardTableBox()`，`MutationObserver` 持续把游离的 `THEAD/TBODY/TFOOT/COLGROUP/CAPTION` 移回 `<table>`；`Fragment` 在异步重渲染中会丢子树，改用 `h('div', {style:{display:'contents'}}, ...)` 占位，Targets 表骨架常驻、loading/empty 放进 `<tbody>` 跨列行。注意 `guardTableBox` 必须定义在 runtime 模块作用域内由 `createDom` 统一调用，不可在视图模块里用 `ref: guardTableBox` 跨模块引用（`ReferenceError`）。验收以实机浏览器截图为准：目标管理 4 行、实时 4 行、国内/国外明细均需表头与数据逐列对齐。
 
 ---
 

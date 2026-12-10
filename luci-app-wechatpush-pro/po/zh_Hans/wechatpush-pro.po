@@ -384,29 +384,19 @@ msgstr "每天零点重置流量数据"
 msgid "Traffic source"
 msgstr "流量来源"
 
-#: traffic source option (OAF support)
 msgid "Traffic Data Source"
 msgstr "流量数据来源"
 
-#: traffic source option (OAF support)
 msgid "wrtbwmon (iptables)"
 msgstr "wrtbwmon（iptables 计数）"
-
-#: traffic source option (OAF support)
-msgid "OAF / OpenAppFilter (nftables, via ubus)"
-msgstr "OAF / OpenAppFilter（nftables，通过 ubus）"
 
 #: traffic source option (ctstat support)
 msgid "ctstat (nftables / conntrack, via ubus)"
 msgstr "ctstat（nftables / conntrack，通过 ubus）"
 
-#: traffic source option (OAF support)
-msgid "Auto (prefer wrtbwmon, then OAF)"
-msgstr "自动（优先 wrtbwmon，其次 OAF）"
-
 #: traffic source option (ctstat support)
-msgid "Choose where per-client traffic statistics come from. ctstat reads cumulative download/upload per client from luci.ctstat over ubus and coexists with firewall4/nftables; wrtbwmon counts via iptables; OAF uses the fwx ubus object."
-msgstr "选择每台客户端流量统计的数据来源。ctstat 通过 ubus 从 luci.ctstat 读取每台设备的累计下载/上传流量，可与 firewall4/nftables 共存；wrtbwmon 通过 iptables 计数；OAF 使用 fwx ubus 对象。"
+msgid "Choose where per-client traffic statistics come from. ctstat reads cumulative download/upload per client from luci.ctstat over ubus and coexists with firewall4/nftables; wrtbwmon counts via iptables. Traffic shown follows ctstat exactly."
+msgstr "选择每台客户端流量统计的数据来源。ctstat 通过 ubus 从 luci.ctstat 读取每台设备的累计下载/上传流量，可与 firewall4/nftables 共存；wrtbwmon 通过 iptables 计数。显示数据完全以 ctstat 为准。"
 
 #: ctstat timeout option
 msgid "ctstat RPC timeout (seconds)"
@@ -435,34 +425,6 @@ msgstr "旧版（wrtbwmon update，1.0.x）"
 #: wrtbwmon compatibility mode
 msgid "Override the wrtbwmon command form when automatic version detection selects the wrong syntax."
 msgstr "当自动版本检测选错命令格式时，可手动覆盖 wrtbwmon 的调用方式。"
-
-#: OAF ubus API option
-msgid "OAF ubus API"
-msgstr "OAF ubus 接口"
-
-#: OAF ubus API option
-msgid "Auto (get_user_stat, then top users)"
-msgstr "自动（先 get_user_stat，再 top users）"
-
-#: OAF ubus API option
-msgid "get_user_stat (all clients)"
-msgstr "get_user_stat（全部设备）"
-
-#: OAF ubus API option
-msgid "get_daily_top_users (top 8 only)"
-msgstr "get_daily_top_users（仅前 8 台）"
-
-#: OAF ubus API option
-msgid "Select which fwx ubus interface supplies per-client traffic. get_user_stat returns all clients; get_daily_top_users only returns the top 8."
-msgstr "选择由哪个 fwx ubus 接口提供每客户端流量。get_user_stat 返回全部设备；get_daily_top_users 只返回流量最高的 8 台。"
-
-#: traffic accumulate option (OAF support)
-msgid "Accumulate Total Traffic Across Days (OAF only)"
-msgstr "跨天累计总流量（仅 OAF 有效）"
-
-#: traffic accumulate option (OAF support)
-msgid "When using OAF, let wechatpush-pro keep a running total across days by detecting the midnight reset and adding each completed day to a baseline. Wrtbwmon and ctstat already accumulate by themselves, so this has no effect there. Turn OFF \"Reset Traffic Data Every Day at Midnight\" when enabling this."
-msgstr "使用 OAF 时，让 wechatpush-pro 自动检测零点归零、把每天流量累加到基线，从而得到跨天累计总流量。wrtbwmon 和 ctstat 自身已累计，此选项对其无效。开启本项时请关闭“每天零点重置流量数据”。"
 
 #: applications/luci-app-wechatpush-pro/htdocs/luci-static/resources/view/wechatpush-pro/config.js:287
 msgid "Enable Logging"
@@ -1271,7 +1233,6 @@ msgstr "详情"
 #: applications/luci-app-wechatpush-pro/htdocs/luci-static/resources/view/wechatpush-pro/client.js:126
 msgid "Swipe the table horizontally to see more columns"
 msgstr "左右滑动表格可查看更多列"
-
 
 #: applications/luci-app-wechatpush-pro/htdocs/luci-static/resources/view/wechatpush-pro/log.js:75
 msgid "Clear Logs..."

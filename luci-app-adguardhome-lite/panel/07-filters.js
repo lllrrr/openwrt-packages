@@ -147,18 +147,24 @@
 		}
 
 		var html = '';
+		var rowHtml = '';
 		for (var i = 0; i < filters.length; i++) {
 			var f = filters[i];
 			var wl = f.whitelist ? '1' : '0';
 			var tag = f.whitelist ? ' <span class="agh-rule-tag">白名单</span>' : '';
 			var src = filterSource(f.url);
-			html += '<div class="agh-rule" data-url="' + esc(f.url) + '" data-name="' + esc(f.name || f.url) + '" data-whitelist="' + wl + '" title="' + esc(f.url) + '">' +
+			rowHtml += '<div class="agh-rule" data-url="' + esc(f.url) + '" data-name="' + esc(f.name || f.url) + '" data-whitelist="' + wl + '" title="' + esc(f.url) + '">' +
 				'<input type="checkbox" class="agh-filter-toggle" ' + (f.enabled ? 'checked' : '') + '>' +
 				'<span class="agh-rule-name">' + esc(f.name || f.url) + tag + '</span>' +
 				(src ? '<span class="agh-rule-source">' + esc(src) + '</span>' : '') +
 				'<span class="agh-rule-meta agh-rule-count">' + (f.rules_count || 0) + ' 条</span>' +
-				'<button type="button" class="agh-ghost-btn agh-small-btn agh-filter-remove">删除</button>' +
+				'<button type="button" class="agh-btn agh-btn-danger agh-small-btn agh-filter-remove">删除</button>' +
 				'</div>';
+			// 每两条规则包成一行，保证同一行左右两侧的分隔线始终一致
+			if (i % 2 === 1 || i === filters.length - 1) {
+				html += '<div class="agh-rule-row">' + rowHtml + '</div>';
+				rowHtml = '';
+			}
 		}
 		list.innerHTML = html;
 
@@ -187,6 +193,25 @@
 		});
 	}
 
+	// 按已启用的预置列表（地址里的档位目录）标记当前档位，选中档位高亮、其余保持浅色
+	function markMemoryTier(filters) {
+		var wrap = $('agh-memory-trim');
+		if (!wrap) return;
+		var used = {};
+		toList(filters).forEach(function (f) {
+			if (!f || !f.enabled) return;
+			var m = String(f.url || '').match(/\/(512|1024|2048)\/[^/]+\.txt(?:\?|$)/);
+			if (m) used[m[1]] = (used[m[1]] || 0) + 1;
+		});
+		var best = '';
+		for (var t in used) {
+			if (used[t] > (used[best] || 0)) best = t;
+		}
+		Array.prototype.slice.call(wrap.querySelectorAll('button')).forEach(function (b) {
+			b.classList.toggle('is-active', b.getAttribute('data-tier') === best);
+		});
+	}
+
 	async function loadFilters(silent) {
 		var msg = $('agh-filters-msg');
 		var list = $('agh-filter-list');
@@ -196,6 +221,7 @@
 			if (!d.ok) throw new Error(d.error || '读取失败');
 			state.filters = toList(d.filters);
 			setFilterFlags(d);
+			markMemoryTier(d.filters);
 			renderFilters(d);
 			state.presetSource = d.preset_source || 'jsdelivr';
 			// 已下线的下载源回落到默认值，避免下拉框显示空白
@@ -265,6 +291,8 @@
 		}
 		var srcSel = $('agh-preset-source');
 		if (srcSel) srcSel.disabled = value;
+		var refreshBtn = $('agh-filter-refresh');
+		if (refreshBtn) refreshBtn.disabled = value;
 	}
 
 	// 按设备内存切换预置规则档位
@@ -330,6 +358,35 @@
 				handleApiError(err, msg);
 				await loadFilters(true);
 			} finally {
+				setFilterBusy(false);
+			}
+		};
+	}
+
+	// 手动更新订阅规则：让 AGH 立即重新下载所有已启用的列表
+	function bindFilterRefresh() {
+		var btn = $('agh-filter-refresh');
+		if (!btn) return;
+		btn.onclick = async function () {
+			if (state.filterBusy) return;
+			var msg = $('agh-filters-msg');
+			setFilterBusy(true);
+			btn.textContent = '更新中...';
+			if (msg) msg.textContent = '正在更新订阅规则...';
+			try {
+				var d = await apiPost(U.filtersSave, { action: 'refresh' });
+				var text = (typeof d.updated === 'number')
+					? ('规则已更新，刷新 ' + d.updated + ' 个列表')
+					: '规则已更新';
+				if (msg) msg.textContent = text;
+				showToast(text, 'ok');
+				await loadFilters(true);
+			} catch (err) {
+				if (msg) msg.textContent = '';
+				handleApiError(err, msg);
+				await loadFilters(true);
+			} finally {
+				btn.textContent = '更新规则';
 				setFilterBusy(false);
 			}
 		};

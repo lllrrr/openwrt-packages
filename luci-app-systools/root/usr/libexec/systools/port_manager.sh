@@ -359,9 +359,13 @@ rollback_config() {
         return 1
     fi
     if restore_config; then
-        /etc/init.d/network restart >/dev/null 2>&1
         rm -f "$ROLLBACK_MARKER" "$CONFIRM_MARKER" "$PERSIST_MARKER"
+        # 重启必须交给子进程：同步 restart 会把发起这次调用的那个 LuCI 请求一起
+        # 打断，界面只会显示「请求失败」，其实配置早就回滚好了。
+        # 锁也跟着交给子进程，这里不能再 release，否则重启期间别人能并发改端口。
+        detach_with_lock "network_config" sh -c '/etc/init.d/network restart >/dev/null 2>&1'
         log_info "Configuration rolled back"
+        return 0
     fi
     release_lock "network_config"
     return 0

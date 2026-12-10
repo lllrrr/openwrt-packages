@@ -143,59 +143,6 @@
 		}
 	}
 
-	function updateHeaderStatus() {
-		var el = $('agh-header-status');
-		if (!el) return;
-		var d = state.status;
-		if (!d) {
-			el.className = 'agh-pill agh-pill-muted';
-			el.textContent = '读取中';
-			return;
-		}
-
-		// 顶栏胶囊用精简接管方式名，完整链路仍在概览页「DNS 接管 / 当前链路」展示
-		var modeShort = {
-			takeover: '接管53',
-			passwall: 'PassWall前置',
-			clashfirst: 'Clash前置',
-			none: '仅面板'
-		}[d.dns_mode] || 'DNSMasq上游';
-
-		// 动作进行中优先：内核更新 > 配置动作（应用设置 / 重启 / 改密）
-		if (d.update_running) {
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = '内核安装中';
-			return;
-		}
-		if (d.action_running) {
-			var act = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = act;
-			return;
-		}
-
-		// 配置了接管方式但尚未应用
-		var pending = d.mode_applied && d.mode_applied !== 'none' && d.mode_applied !== d.dns_mode;
-		if (pending) {
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = '待应用 · ' + modeShort;
-			return;
-		}
-
-		if (d.running) {
-			el.className = 'agh-pill agh-pill-ok';
-			el.textContent = '运行中 · ' + modeShort;
-			return;
-		}
-		if (d.enabled) {
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = '已启用 · ' + modeShort + '（未运行）';
-			return;
-		}
-		el.className = 'agh-pill agh-pill-bad';
-		el.textContent = '已停止 · ' + modeShort;
-	}
-
 	function attachCoreUpdateAction() {
 		var links = document.querySelectorAll('.agh-core-update');
 		for (var i = 0; i < links.length; i++) {

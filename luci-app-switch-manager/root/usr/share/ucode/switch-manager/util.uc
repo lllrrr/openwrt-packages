@@ -164,10 +164,21 @@ const LOCK_STALE = 120;
 function ensure_state_dir() {
 	let st = fs.lstat('/tmp/switch-manager');
 
-	if (st != null)
-		return st.type == 'directory';
+	if (st != null) {
+		if (st.type != 'directory')
+			return false;
 
-	return fs.mkdir('/tmp/switch-manager') != null;
+		fs.chmod('/tmp/switch-manager', 448);
+
+		return true;
+	}
+
+	if (fs.mkdir('/tmp/switch-manager') == null)
+		return false;
+
+	fs.chmod('/tmp/switch-manager', 448);
+
+	return true;
 }
 
 export function lock_acquire() {

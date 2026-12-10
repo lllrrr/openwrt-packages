@@ -15,6 +15,29 @@
 辅助小节另用 `验证`（该版的验证结论）/`文档`（纯文档同步）/`撤回`（推翻上一版的决定）。
 
 
+## [Unreleased]
+
+### 修复
+
+- **v2 中文翻译补齐**：`po/gen_po.py` 原先只收集 `t('...')` / `_('...')` 字面量调用，`nm-app.js` 中以数据字段形式存在的 UI 文案（`{ label: 'Enable monitoring' }`、`HEALTH.good.text` 等 `label`/`title`/`hint`/`text` 字段）被整体漏收。结果是 ZH 字典虽已翻译，po/lmo 却无对应 msgid，中文固件上直接透出英文（如 "Network is healthy"、"Enable monitoring"）。新增 `DATA_FIELD_PAT` 收集这类字段值（正则排除 CSS 类名、数字范围、SVG 路径等非文案值），补齐 27 条此前未登记的中文译文，po 条目由 219 增至 257 条。
+- **设置页字段标签未翻译**：`Field` 组件的 `label` / `hint` 此前直接渲染数据字段的英文原文，不经 `t()`，即便 po 补齐仍透英文。渲染时统一包 `t()`；调用方已传译文时 LuCI 的 `_()` 查不到 msgid 会原样返回，二次包裹安全。
+- **v2 模块 ESM 导出不兼容 LuCI**：`nm-app.js` 末尾的 12 条 `export var xxx=__app.xxx;` 是 rollup 的 ESM 打包产物，而 LuCI 资源加载器用 `eval('(function(...){ 源码 })')` 执行模块，不认 ESM 语法，浏览器抛 `Unexpected token 'export'`、页面空白。改为等价的 `return Class.extend({__name__:'NetMonitor.nmApp', ...})`，与 `common.js` 等模块的导出契约一致。
+- **PC 宽屏 hero 卡片错位**：`Overview` 与 `History` 的 `nm-page-head` 少一个闭合 `)`，把 hero、KPI、筛选表单吞进标题行的 `justify-content:space-between` 容器——PC 下 hero 被顶到右侧、标题沉到左下，手机因 `flex-wrap` 才侥幸看着正常。用括号深度追踪定位错位的闭合点，标题行补 `)`、函数末尾减 `)` 成对修复。`node --check` 因整体括号数平衡而抓不到此类「闭合位置错位」，验收改为逐视图确认 `nm-page-head` 作用域不含内容节点。
+- **浅色主题全页面排版塌陷**：主题改造时把公共 token（间距 / 圆角 / 字体 / 动效 / 层级 / 控件尺寸 / 兼容别名）随整套深色变量一起塞进了 `@media (prefers-color-scheme: dark)`，浅色块只保留了颜色变量。系统为浅色时 `--nm-space-*` / `--nm-fs-*` / `--nm-gap` 等百分百引用失败，被吞进 `gap` / `padding` / `font-size`，所有视图的 KPI 数值与标签分家、元素重叠、卡片撑破。现把公共 token 抽到不受媒体查询影响的独立 `:root` 块，深色块只覆盖颜色；颜色类别名用 `var()` 引用主题 token，仍随系统自动切换。新增约定：公共度量 token 不得写进任一主题的媒体查询。
+- **Hero 雷达球不显示 + 卡片虚高**：`applyProps` 只识别 `dangerouslySetInnerHTML`，源码里 9 处 `innerHTML: svgString` 全部落到 `setAttribute('innerHTML', ...)`，只创建同名 DOM 属性而不产生 SVG 子节点，雷达球、空状态图、设置组图标全部不可见；`.nm-hero-showcase` 又同时继承 `.nm-tcard` 的 `flex-direction:column`，把本应左右排列的雷达球与文字纵向堆叠，卡片被撑到 261px 且上半部空白。修法：`applyProps` 增加 `innerHTML` 分支（均为内置常量 SVG，无 XSS 风险），hero 卡显式声明 `flex-direction:row` 并收紧 `min-height`/`padding`。
+- **Hero 副标题状态矛盾 + 整句透英文**：副标题判断写成 `hinfo.grade === 'good'`，但 HEALTH 表的 good 态 grade 实为 `excellent`，该分支永不成立——「网络正常」状态反而显示「部分目标不可达」。改为判断 `excellent`。同时这三条副标题和「无改动/有暂存的修改/运行中」是 `t(三元表达式)` 里的字面量，`gen_po.py` 的 `PAT` 只认 `t('字面量')`、抓不到，ZH 字典有译文却从未进 po/lmo，中文固件整句透英文。新增 `collect_t_call_args()` 按括号深度提取 `t()`/`_()` 实参内的字符串字面量（排除 `=== 'xxx'` 比较键），补齐译文，po 由 257 增至 264 条。
+- **表格表头与数据列错位 + 目标管理页无数据**：两个独立缺陷叠加。① `td.nm-num` 右对齐而 `<th>` 默认左对齐，整列错位约一个列宽——`th()` 增加 class 入参，Realtime / History / Targets / Regions 所有数值表头统一挂 `nm-num`，配套 `components.css` 的 `.nm-table thead th.nm-num { text-align:right }`。② 自研 micro runtime 的 `diffChildren()` 在 `<table>` 上下文按索引 `insertBefore` 做顺序纠正时，浏览器 foster-parenting 把真正 `<tbody>` 外提到 table 之外，数据行脱离列宽约束挤到左侧，表现为「目标管理页无数据」（RPC `get_targets` 实际返回 4 条）。三处修复：`diffChildren()` 对表格父节点跳过顺序纠正；`createDom()` 自动给 `.nm-table-box` 挂 `guardTableBox()`，`MutationObserver` 持续把游离表格结构节点归位；`Fragment` 异步重渲染丢子树改用 `display:contents` 普通 div，Targets 表格骨架常驻、loading/empty 收进 `<tbody>` 跨列行。
+
+### 变更
+
+- **主题跟随系统，默认白色毛玻璃**：`tokens.css` 以浅色变量为默认（背景 `#EEF2F8`、玻璃 `rgba(255,255,255,0.72)`、深色文字 `#0F172A`、青色品牌 `#0891B2`），`@media (prefers-color-scheme: dark)` 下回退深色，与 LuCI Vantage 主题自身的系统跟随逻辑一致。`base.css` / `components.css` 中 22 处硬编码 `rgba(255,255,255,x)` 叠加层改为 `--nm-ov-*` 主题变量，保证浅色主题下层次不消失；保留既有 `@supports (backdrop-filter)` 三态降级机制。
+
+### 验证
+
+- CI 静态检查全绿：`untranslated: 0`、后端错误文案无遗漏、ZH 无重复键、无核心词典冲突；守护进程 139 项、图标 406 项、前端护栏 298 项断言全部通过；全部 JS `node --check` 通过。
+- 实机（ImmortalWrt SNAPSHOT / aarch64_cortex-a53）浏览器强刷后页面完整渲染，7 标签齐全，概览健康态与目标数据正常，白色毛玻璃生效。
+- 表格修复实机验证：目标管理 4 行、实时监控 4 行、国内/国外明细页均表头与数据逐列对齐；历史数据页因未启用持久化、6h 范围无数据，属预期状态。表格守卫 `MutationObserver` 引入后无回归。
+
 ## [1.7.0] - 2026-12-09
 
 本版为一次重大版本：前端 v2 UI 全面重构（引入轻量现代框架），并修复代码审查中发现的 3 项 RTT 统计口径问题。RPC / UCI 契约完全不动，v2 只是消费方。

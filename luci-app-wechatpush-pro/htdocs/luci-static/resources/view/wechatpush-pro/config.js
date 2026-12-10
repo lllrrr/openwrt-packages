@@ -388,9 +388,8 @@ return view.extend({
 		o = s.taboption('basic', form.ListValue, 'traffic_source', _('Traffic Data Source'));
 		o.value('ctstat', _('ctstat (nftables / conntrack, via ubus)'));
 		o.value('wrtbwmon', _('wrtbwmon (iptables)'));
-		o.value('oaf', _('OAF / OpenAppFilter (nftables, via ubus)'));
 		o.default = 'ctstat';
-		o.description = _('Choose where per-client traffic statistics come from. ctstat reads cumulative download/upload per client from luci.ctstat over ubus and coexists with firewall4/nftables; wrtbwmon counts via iptables; OAF uses the fwx ubus object.');
+		o.description = _('Choose where per-client traffic statistics come from. ctstat reads cumulative download/upload per client from luci.ctstat over ubus and coexists with firewall4/nftables; wrtbwmon counts via iptables. Traffic shown follows ctstat exactly.');
 
 		o = s.taboption('basic', form.Value, 'ctstat_timeout', _('ctstat RPC timeout (seconds)'));
 		o.default = '5';
@@ -405,19 +404,6 @@ return view.extend({
 		o.default = 'auto';
 		o.depends('traffic_source', 'wrtbwmon');
 		o.description = _('Override the wrtbwmon command form when automatic version detection selects the wrong syntax.');
-
-		o = s.taboption('basic', form.ListValue, 'oaf_api', _('OAF ubus API'));
-		o.value('auto', _('Auto (get_user_stat, then top users)'));
-		o.value('user_stat', _('get_user_stat (all clients)'));
-		o.value('top_users', _('get_daily_top_users (top 8 only)'));
-		o.default = 'auto';
-		o.depends('traffic_source', 'oaf');
-		o.description = _('Select which fwx ubus interface supplies per-client traffic. get_user_stat returns all clients; get_daily_top_users only returns the top 8.');
-
-		o = s.taboption('basic', form.Flag, 'traffic_accumulate', _('Accumulate Total Traffic Across Days (OAF only)'));
-		o.default = '0';
-		o.depends('traffic_source', 'oaf');
-		o.description = _('When using OAF, let wechatpush-pro keep a running total across days by detecting the midnight reset and adding each completed day to a baseline. Wrtbwmon and ctstat already accumulate by themselves, so this has no effect there. Turn OFF "Reset Traffic Data Every Day at Midnight" when enabling this.');
 
 		o = s.taboption('basic', form.Flag, 'reset_regularly', _('Reset Traffic Data Every Day at Midnight'));
 

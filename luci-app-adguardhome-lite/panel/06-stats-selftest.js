@@ -71,9 +71,28 @@
 				state.busy = true;
 				pollAction(null);
 			}
+			return true;
 		} catch (err) {
 			if (!silent) handleApiError(err);
+			return false;
 		}
+	}
+
+	// 手动刷新按钮：转圈 + 文案变化，给出明确的进行中/完成反馈
+	async function manualRefreshStatus() {
+		var btn = $('agh-refresh-status');
+		if (!btn || btn.disabled) return;
+		var label = btn.textContent;
+		btn.disabled = true;
+		btn.classList.add('is-loading');
+		btn.textContent = '刷新中…';
+		var ok = await refreshStatus();
+		btn.classList.remove('is-loading');
+		btn.textContent = ok ? '已刷新' : '刷新失败';
+		setTimeout(function () {
+			btn.textContent = label;
+			btn.disabled = false;
+		}, 1200);
 	}
 
 	async function clearStats() {

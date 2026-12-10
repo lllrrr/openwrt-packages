@@ -73,6 +73,26 @@ local function matches_any(url, patterns)
     return false
 end
 
+-- 订阅更新日志：切换下载源与手动更新共用，只保留最近 100 条
+local function append_filter_log(fs, RUN, line)
+    local logfile = RUN .. "_filter.log"
+    local hist = fs.readfile(logfile) or ""
+    local kept = {}
+    for item in (hist .. "\n"):gmatch("([^\n]*)\n") do
+        if item ~= "" then
+            kept[#kept + 1] = item
+        end
+    end
+    if #kept >= 100 then
+        local trimmed = {}
+        for i = #kept - 99, #kept do
+            trimmed[#trimmed + 1] = kept[i]
+        end
+        kept = trimmed
+    end
+    fs.writefile(logfile, table.concat(kept, "\n") .. "\n" .. line)
+end
+
 function M.filters_get(ctx)
     local http, cfg, yaml_safe_search_enabled, yaml_section_scalar = ctx.http, ctx.cfg, ctx.yaml_safe_search_enabled, ctx.yaml_section_scalar
     local agh_api = ctx.agh_api
@@ -240,26 +260,10 @@ function M.filters_save(ctx)
         repoint(st.whitelist_filters, true)
 
         -- 切换源会立即重新下载列表，记入订阅更新日志
-        local logfile = RUN .. "_filter.log"
-        local hist = fs.readfile(logfile) or ""
-        local stamp = os.date("%Y-%m-%d %H:%M:%S")
         local labels = { jsdelivr = "jsDelivr", github = "GitHub 直连", custom = "自建备用" }
-        local line = string.format("%s 切换下载源为 %s：迁移 %d 个列表%s\n", stamp, labels[src], migrated,
-            #failed > 0 and ("，失败 " .. #failed .. " 个") or "")
-        local kept = {}
-        for item in (hist .. "\n"):gmatch("([^\n]*)\n") do
-            if item ~= "" then
-                kept[#kept + 1] = item
-            end
-        end
-        if #kept >= 100 then
-            local trimmed = {}
-            for i = #kept - 99, #kept do
-                trimmed[#trimmed + 1] = kept[i]
-            end
-            kept = trimmed
-        end
-        fs.writefile(logfile, table.concat(kept, "\n") .. "\n" .. line)
+        append_filter_log(fs, RUN, string.format("%s 切换下载源为 %s：迁移 %d 个列表%s",
+            os.date("%Y-%m-%d %H:%M:%S"), labels[src], migrated,
+            #failed > 0 and ("，失败 " .. #failed .. " 个") or ""))
 
         http.write_json({ ok = true, source = src, migrated = migrated, failed = failed })
         return
@@ -428,6 +432,56 @@ function M.filters_save(ctx)
         http.header("Cache-Control", "no-store")
         http.prepare_content("application/json")
         http.write_json({ ok = true, tier = tier, changed = changed, kept = kept })
+        return
+    elseif act == "refresh" then
+        -- 手动更新：让 AdGuard Home 立即重新下载已启用的订阅列表（黑名单、白名单各刷一次）
+        for _, whitelist in ipairs({ false, true }) do
+            -- 刷新会真实下载上游列表，默认 8 秒不够，单独放宽超时
+            local code, resp = agh_api("/control/filtering/refresh", "POST",
+                jsonc.stringify({ whitelist = whitelist }), 120)
+            if code ~= "200" then
+                local detail = tostring(resp or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+                if #detail > 120 then
+                    detail = detail:sub(1, 120) .. "..."
+                end
+                if detail == "" then
+                    if code == nil or code == "" or code == "000" then
+                        json_error("更新超时，请稍后重试。", nil, "rule_action_failed")
+                    else
+                        json_error("更新失败（HTTP " .. tostring(code) .. "），请稍后重试。", nil,
+                            "rule_action_failed")
+                    end
+                else
+                    json_error("更新失败：" .. detail, nil, "rule_action_failed")
+                end
+                return
+            end
+        end
+
+        -- refresh 接口的 updated 恒为 0，改用已启用的列表数作为提示数量
+        local updated
+        local scode, sbody = agh_api("/control/filtering/status", "GET")
+        if scode == "200" then
+            local okp, st = pcall(jsonc.parse, sbody or "")
+            if okp and type(st) == "table" then
+                local n = 0
+                for _, list in ipairs({ st.filters, st.whitelist_filters }) do
+                    for _, f in ipairs(list or {}) do
+                        if f.enabled == true then
+                            n = n + 1
+                        end
+                    end
+                end
+                updated = n
+            end
+        end
+
+        append_filter_log(fs, RUN, string.format("%s 手动更新规则：刷新 %s 个列表",
+            os.date("%Y-%m-%d %H:%M:%S"), updated and tostring(updated) or "全部"))
+
+        http.header("Cache-Control", "no-store")
+        http.prepare_content("application/json")
+        http.write_json({ ok = true, updated = updated })
         return
     elseif act == "feature" then
         local feature = http.formvalue("feature") or ""

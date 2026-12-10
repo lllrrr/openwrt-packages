@@ -50,6 +50,82 @@ function eee_info(name) {
 	return { supported: null, enabled: null, evidence: 'ethtool:no EEE data' };
 }
 
+// Field value from `ethtool --module-info` output. Each line has the form
+// `Label : value`; labels may contain spaces and parentheses, so the exact
+// label is matched rather than a prefix.
+function module_field(out, label) {
+	for (let line in split(out, '\n')) {
+		// ucode's regex engine treats the label capture greedily, so padding
+		// around the colon stays in the group; trim both sides before
+		// comparing and returning.
+		let m = match(line, /^[ \t]*([^:]+)[ \t]*:[ \t]*(.*)$/);
+
+		if (m != null && trim(m[1]) == label && trim(m[2]) != '')
+			return trim(m[2]);
+	}
+
+	return null;
+}
+
+// Parse the text form of `ethtool --module-info`. Kept separate from the
+// command so the field mapping can be tested against captured output without
+// hardware. Returns { present: false, reason } when no module is reported.
+export function parse_module_info(out) {
+	if (type(out) != 'string' || out == '')
+		return { present: false, reason: 'no module information' };
+
+	if (match(out, /Cannot get module info|not supported|No module|EOPNOTSUPP/i) != null)
+		return { present: false, reason: 'module information unavailable' };
+
+	let identifier = module_field(out, 'Identifier');
+
+	if (identifier == null)
+		return { present: false, reason: 'no module information' };
+
+	return {
+		present: true,
+		identifier: identifier,
+		connector: module_field(out, 'Connector'),
+		vendor: module_field(out, 'Vendor name'),
+		partNumber: module_field(out, 'Vendor PN'),
+		serial: module_field(out, 'Vendor SN'),
+		dateCode: module_field(out, 'Date code'),
+		bitRate: module_field(out, 'BR, Nominal'),
+		distance: module_field(out, 'Length (SMF)') ??
+			module_field(out, 'Length (SMF,km)') ??
+			module_field(out, 'Length (50um)') ??
+			module_field(out, 'Length (50um,OM3)'),
+		temperature: module_field(out, 'Temperature'),
+		voltage: module_field(out, 'Voltage'),
+		current: module_field(out, 'Current'),
+		txPower: module_field(out, 'TX power'),
+		rxPower: module_field(out, 'RX power')
+	};
+};
+
+// Read-only SFP/transceiver diagnostics. Only ethtool's module information is
+// used; the interface name is validated and never interpolated from request
+// input beyond the fixed command. Absence of a module is reported, not shown
+// as an error.
+function transceiver_info(name) {
+	if (!util.ifname_valid(name))
+		return { present: false, reason: 'invalid interface name' };
+
+	if (!has_ethtool())
+		return { present: false, reason: 'ethtool unavailable' };
+
+	let p = fs.popen(sprintf('ethtool --module-info %s 2>/dev/null', name), 'r');
+
+	if (p == null)
+		return { present: false, reason: 'ethtool failed' };
+
+	let out = p.read('all') ?? '';
+
+	p.close();
+
+	return parse_module_info(out);
+}
+
 function connect() {
 	if (bus == null) {
 		try {
@@ -111,8 +187,10 @@ function speed_from(value) {
 
 // Dynamic link state taken from sysfs only. This is the part of a port that
 // changes while the page is open, so the live RPC avoids the heavier ubus and
-// bridge lookups used by the full summary.
-function link_state(name) {
+// bridge lookups used by the full summary. Some drivers (for example airoha_eth)
+// do not expose the negotiated speed in sysfs; for an up interface the caller
+// can ask for the netifd value instead of showing no speed at all.
+function link_state(name, resolve_speed) {
 	let operstate = lc(util.sysfs(name, 'operstate') ?? '');
 	let carrier = util.sysfs(name, 'carrier');
 	let speed = util.sysfs_int(name, 'speed');
@@ -129,6 +207,13 @@ function link_state(name) {
 		duplex = null;
 
 	let link = carrier == '1' || operstate == 'up';
+
+	if (speed == null && link && resolve_speed) {
+		let status = device_status(name);
+
+		if (status != null)
+			speed = speed_from(status.speed);
+	}
 
 	return {
 		link: link,
@@ -201,9 +286,11 @@ function is_other_ethernet(entry, skip) {
 	return util.driver(name) != null;
 }
 
-function ethernet_summary(entry) {
+function ethernet_summary(entry, context) {
+	context = context ?? {};
+
 	let name = entry.ifname;
-	let state = link_state(name);
+	let state = link_state(name, true);
 
 	return {
 		id: `ethernet:${name}`,
@@ -224,7 +311,9 @@ function ethernet_summary(entry) {
 		min_mtu: entry.min_mtu ?? util.sysfs_int(name, 'min_mtu'),
 		max_mtu: entry.max_mtu ?? util.sysfs_int(name, 'max_mtu'),
 		bridge: entry.master ?? null,
-		management: bridges.carries_management(name),
+		management: context.management != null
+			? context.management[name] === true
+			: bridges.carries_management(name),
 		// These are plain kernel netdevs, so the administrative state and MTU
 		// can be persisted by netifd on a `config device` section exactly as
 		// for a switch port.
@@ -236,16 +325,13 @@ function ethernet_summary(entry) {
 	};
 }
 
-function port_summary(entry, meta) {
+function port_summary(entry, meta, context) {
 	meta = meta ?? {};
+	context = context ?? {};
 
 	let name = entry.ifname;
 	let status = device_status(name) ?? {};
-	let state = link_state(name);
-	let speed = state.speed;
-
-	if (speed == null)
-		speed = speed_from(status.speed);
+	let state = link_state(name, true);
 
 	return {
 		id: meta.id ?? `dsa:port:${name}`,
@@ -257,14 +343,16 @@ function port_summary(entry, meta) {
 		kind: meta.kind ?? 'dsa_port',
 		link: state.link,
 		adminUp: util.has(entry.flags ?? [], 'UP'),
-		management: bridges.carries_management(name),
+		management: context.management != null
+			? context.management[name] === true
+			: bridges.carries_management(name),
 		operstate: state.operstate,
-		speed: speed,
+		speed: state.speed,
 		duplex: state.duplex,
 		autoneg: status.autoneg ?? null,
 		mtu: entry.mtu ?? util.sysfs_int(name, 'mtu'),
 		bridge: entry.master ?? null,
-		vlans: vlans.membership(name),
+		vlans: context.vlans != null ? (context.vlans[name] ?? []) : vlans.membership(name),
 		capabilities: {
 			adminState: util.stat_is_file(`${util.SYS_NET}/${name}/flags`) ? 'supported' : 'unknown',
 			eee: 'unknown'
@@ -275,6 +363,12 @@ function port_summary(entry, meta) {
 export function list() {
 	let out = [];
 	let owners = {};
+	// One management lookup and one RTNL VLAN dump for the whole list, rather
+	// than two subprocess/UCI scans and a dump per port.
+	let context = {
+		management: bridges.management_map(),
+		vlans: vlans.membership_map()
+	};
 
 	for (let dev in discovery.devices())
 		for (let port in dev.ports)
@@ -284,7 +378,7 @@ export function list() {
 		if (discovery.kind(entry) != 'dsa_port')
 			continue;
 
-		let port = port_summary(entry);
+		let port = port_summary(entry, null, context);
 
 		port.deviceId = owners[entry.ifname] ?? null;
 		push(out, port);
@@ -301,6 +395,7 @@ export function ethernet() {
 	let entries = {};
 	let names = [];
 	let skip = conduits();
+	let context = { management: bridges.management_map() };
 
 	for (let entry in links.all()) {
 		if (!is_other_ethernet(entry, skip))
@@ -312,7 +407,7 @@ export function ethernet() {
 
 	// Stable order by interface name, independent of kernel link order.
 	for (let name in sort(names))
-		push(out, ethernet_summary(entries[name]));
+		push(out, ethernet_summary(entries[name], context));
 
 	return out;
 };
@@ -326,7 +421,7 @@ export function ethernet_live() {
 		if (!is_other_ethernet(entry, skip))
 			continue;
 
-		let state = link_state(entry.ifname);
+		let state = link_state(entry.ifname, true);
 
 		push(out, {
 			name: entry.ifname,
@@ -363,7 +458,7 @@ export function summary_for(name, meta) {
 };
 
 function live_summary(entry) {
-	let state = link_state(entry.ifname);
+	let state = link_state(entry.ifname, true);
 
 	return {
 		name: entry.ifname,
@@ -375,8 +470,9 @@ function live_summary(entry) {
 	};
 }
 
-// Minimal link state for every DSA port. Only sysfs and the cached `ip link`
-// dump are read, so this can be polled every couple of seconds.
+// Minimal link state for every DSA port. Sysfs and the cached `ip link` dump
+// are enough on normal drivers; an up port whose driver does not publish
+// `speed` in sysfs additionally asks netifd once per poll.
 export function live() {
 	let out = [];
 
@@ -428,6 +524,7 @@ export function details(name, meta) {
 	port.supportedModes = status['link-supported'] ?? null;
 	port.advertisedModes = status['link-advertising'] ?? null;
 	port.eee = eee_info(name);
+	port.transceiver = transceiver_info(name);
 	port.features = null;
 	port.statistics = counters;
 

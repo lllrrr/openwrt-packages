@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require systools.kit as kit';
+'require fs';
 
 var SH = '/usr/libexec/systools/ipv6.sh';
 
@@ -44,7 +45,7 @@ return view.extend({
 					[ 'IPv6 连通', kit.badge(st.connected === 'yes' ? '已连通' : '未连通',
 					                        st.connected === 'yes' ? 'ok' : 'err') ],
 					[ 'WAN IPv6', st.wan_ip || '—' ],
-					[ 'LAN 前缀', st.lan_prefix || '—' ]
+					[ 'ULA 前缀', st.lan_prefix || '—' ]
 				])
 			]),
 
@@ -84,8 +85,19 @@ return view.extend({
 					run: function () {
 						var p = peer.value.trim();
 						if (!p) throw new Error('隧道服务器地址必填');
-						return apply([ '6in4', p, local6.value.trim(), prefix.value.trim(),
-						               tid.value.trim(), user.value.trim(), pass.value ], '6in4 已应用');
+
+						var base = [ '6in4', p, local6.value.trim(), prefix.value.trim(),
+						             tid.value.trim(), user.value.trim() ];
+
+						/* 隧道密码同样不能明文进命令行：ps 是全局可见的，
+						 * 后面接个 /proc 就能捞到。写临时文件传给后端，脚本读完即删。
+						 * 写不进去才退回命令行传参。 */
+						if (!pass.value) return apply(base.concat([ '' ]), '6in4 已应用');
+						return fs.write('/tmp/systools-ipv6-pass', pass.value).then(function () {
+							return apply(base.concat([ '@/tmp/systools-ipv6-pass' ]), '6in4 已应用');
+						}, function () {
+							return apply(base.concat([ pass.value ]), '6in4 已应用');
+						});
 					}
 				})
 			]),

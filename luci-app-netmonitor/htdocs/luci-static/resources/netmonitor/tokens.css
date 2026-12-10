@@ -10,11 +10,18 @@
  * 若变量只在 .nm-root 上，浮层里的 var(--nm-*) 解析为空 → 透明块。
  * 这是现有代码踩过的坑（见旧 style.css 文件头）。
  *
+ * 【公共 token 与主题 token 分离 — 不可破坏】
+ * 间距/圆角/字体/动效/层级/控件尺寸/兼容别名属于公共 token，必须写在
+ * 浅色与深色 media query 之外。若只写在深色块内，浅色模式下这些变量
+ * 全部解析为空，gap/padding/font-size 塌陷，所有页面都会错位重叠。
+ * 颜色相关变量才允许在浅色块与深色块中分别覆盖。
+ *
  * 【color-mix 回退】
  * 每个 .nm-chip-* / .nm-btn-* 状态同时给出硬编码 rgba() 回退变量，
  * 写在 color-mix() 声明之前；老浏览器不认 color-mix 时自动用回退值。
  */
 
+/* 公共 token：两种主题共享，不受 prefers-color-scheme 影响 */
 :root,
 .nm-root,
 .nm-modal,
@@ -22,58 +29,6 @@
 .nm-toast-host,
 .nm-dlg,
 .nm-dlg-mask {
-
-	/* ============================================================ 背景 / 表面（§2.1，5） */
-	/* 5 级亮度 L8→10→13→18→18，蓝相 H218–221 不漂移 */
-	--nm-bg-base:     #0B1220;  /* 页面底 / 画布 */
-	--nm-bg-input:    #0E1726;  /* 输入框底 / 代码槽 */
-	--nm-bg-surface:  #131C2E;  /* 卡片面 / 表格面 */
-	--nm-bg-raised:   #1B2740;  /* 抬升面 / 表头 / Hover 卡 */
-	--nm-bg-overlay:  #1C2840;  /* 弹窗 / 抽屉 / 浮层面（饱和度略降） */
-
-	/* ============================================================ 文字（§2.6，4） */
-	--nm-text-primary:   #E6EDF7;  /* 15.89:1 正文/KPI/标题 */
-	--nm-text-secondary: #A8B5CC;  /* 9.05:1  标签/表头/单位 */
-	--nm-text-tertiary:  #8493B0;  /* 6.05:1  图例/时间戳/占位 */
-	--nm-text-disabled:  #4C5B75;  /* 2.73:1  仅 disabled 控件 */
-
-	/* ============================================================ 品牌 / 强调（§2.2，3） */
-	--nm-brand:        #22D3EE;  /* 主按钮底/焦点环/健康态，对 base 10.36:1 */
-	--nm-accent:       #818CF8;  /* 次级强调/链接/图表第 5 色同源 */
-	--nm-brand-strong: #0E7490;  /* 主按钮 hover 底，仅作背景 */
-
-	/* ============================================================ 语义状态色（§2.3，7） */
-	/* 三通道编码：色 + 文案 + 符号（●●/●/▲/▲▲/!/✕?） */
-	--nm-state-excellent: #2DD4A7;  /* 极佳 ●● */
-	--nm-state-good:      #4ADE80;  /* 良好 ● */
-	--nm-state-fair:      #FBBF24;  /* 一般 ▲ */
-	--nm-state-poor:      #FB923C;  /* 较差 ▲▲ */
-	--nm-state-severe:    #F87171;  /* 严重 !  （橙红，与离线拉开） */
-	--nm-state-down:      #FF5B5B;  /* 离线 ✕  （正红，中国习惯） */
-	--nm-state-unknown:   #94A3B8;  /* 未知 ?  */
-
-	/* ============================================================ 图表 8 色（§2.5） */
-	/* 分散色相序列，第 4/6/7 强制虚线/点线作第二通道 */
-	--nm-chart-1: #4CC9F0;  /* 青蓝 · 实线 */
-	--nm-chart-2: #FFB703;  /* 金黄 · 实线 */
-	--nm-chart-3: #06D6A0;  /* 青绿 · 实线 */
-	--nm-chart-4: #F15BB5;  /* 品红 · 虚线 6 3 */
-	--nm-chart-5: #7B8CFF;  /* 靛蓝 · 实线 */
-	--nm-chart-6: #FF9F1C;  /* 橙   · 虚线 6 3 */
-	--nm-chart-7: #C77DFF;  /* 紫   · 点线 2 3 */
-	--nm-chart-8: #A0AEC0;  /* 灰蓝 · 实线 */
-
-	/* ============================================================ 毛玻璃（§2.4 / §5，6） */
-	--nm-glass-bg:        rgba(19, 28, 46, 0.82);  /* 基线：无 blur 也保证可读 */
-	--nm-glass-bg-blur:   rgba(19, 28, 46, 0.56);  /* 增强：blur 生效时透出网格 */
-	--nm-glass-border:    rgba(255, 255, 255, 0.10);
-	--nm-glass-sheen:     linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 40%);
-	--nm-glass-shadow:    0 8px 24px rgba(0, 0, 0, 0.28);  /* 全库唯一阴影，静态 */
-	--nm-glass-blur:      12px;
-
-	/* 遮罩（§5.3）：不加 blur，避免全局背景模糊开销 */
-	--nm-mask:            rgba(0, 0, 0, 0.42);
-
 	/* ============================================================ 间距（§4.1，9）— 8pt 网格 */
 	--nm-space-1:  4px;
 	--nm-space-2:  8px;
@@ -96,7 +51,6 @@
 	/* ============================================================ 边框（§4.3） */
 	--nm-border-hair:   1px;
 	--nm-border-strong: 2px;
-	--nm-divider:       1px solid rgba(255, 255, 255, 0.07);
 
 	/* ============================================================ 字体（§3.1 / §3.2） */
 	--nm-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
@@ -105,14 +59,14 @@
 	--nm-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
 		"Liberation Mono", monospace;
 
-	--nm-fs-2xs: 0.625rem;   /* 10 坐标轴刻度/角标 */
-	--nm-fs-xs:  0.6875rem;  /* 11 表格单位/徽章/图例 */
-	--nm-fs-sm:  0.75rem;    /* 12 辅助文字/表头 */
-	--nm-fs-base:0.875rem;   /* 14 正文基准 */
-	--nm-fs-md:  1rem;       /* 16 区块/卡片标题 */
-	--nm-fs-lg:  1.25rem;    /* 20 页面分区标题 */
-	--nm-fs-xl:  1.75rem;    /* 28 KPI 主数值 */
-	--nm-fs-2xl: 2.25rem;    /* 36 Hero 总览数值 */
+	--nm-fs-2xs:  0.625rem;  /* 10 坐标轴刻度/角标 */
+	--nm-fs-xs:   0.6875rem; /* 11 表格单位/徽章/图例 */
+	--nm-fs-sm:   0.75rem;   /* 12 辅助文字/表头 */
+	--nm-fs-base: 0.875rem;  /* 14 正文基准 */
+	--nm-fs-md:   1rem;      /* 16 区块/卡片标题 */
+	--nm-fs-lg:   1.25rem;   /* 20 页面分区标题 */
+	--nm-fs-xl:   1.75rem;   /* 28 KPI 主数值 */
+	--nm-fs-2xl:  2.25rem;   /* 36 Hero 总览数值 */
 
 	/* ============================================================ 动效（§8.1，6） */
 	--nm-dur-instant: 100ms;  /* Tooltip 出现 */
@@ -132,13 +86,161 @@
 	--nm-ctl-h:       40px;
 	--nm-ctl-h-touch: 44px;
 
-	/* ============================================================ 区域色（§7.4 / 旧组件兼容） */
-	--nm-region-cn:       var(--nm-brand);          /* 国内 青蓝 */
-	--nm-region-overseas: #B39DDB;                  /* 海外 提亮紫 */
-	--nm-region-other:    var(--nm-text-tertiary);  /* 其他 弱灰 */
+	/* ============================================================ 兼容别名（迁移期保留，§10.1） */
+	/* 颜色类别名用 var() 引用主题 token，会随浅色/深色自动切换 */
+	--nm-gap:          var(--nm-space-4);
+	--nm-ok:           var(--nm-state-excellent);
+	--nm-good:         var(--nm-state-good);
+	--nm-warn:         var(--nm-state-fair);
+	--nm-poor:         var(--nm-state-poor);
+	--nm-bad:          var(--nm-state-down);
+	--nm-idle:         var(--nm-state-unknown);
+	--nm-radius:       var(--nm-radius-lg);
+	--nm-radius-ctl:   var(--nm-radius-sm);
+	--nm-cyan:         var(--nm-brand);
+	--nm-blue:         var(--nm-accent);
+	--nm-region-cn:    var(--nm-brand);
+	--nm-region-other: var(--nm-text-tertiary);
+}
 
-	/* ============================================================ 状态 chip 回退色（color-mix 前） */
-	/* 结构：--nm-chip-<state>-bg / -bd，取状态色 12% / 30% 混透明 */
+/* 浅色毛玻璃主题（默认）：跟随系统，系统深色时由下方 media query 覆盖颜色 */
+:root,
+.nm-root,
+.nm-modal,
+.nm-dlg-host,
+.nm-toast-host,
+.nm-dlg,
+.nm-dlg-mask {
+	--nm-bg-base: #EEF2F8;
+	--nm-bg-input: #FFFFFF;
+	--nm-bg-surface: #FFFFFF;
+	--nm-bg-raised: #F8FAFC;
+	--nm-bg-overlay: #FFFFFF;
+	--nm-text-primary: #0F172A;
+	--nm-text-secondary: #475569;
+	--nm-text-tertiary: #64748B;
+	--nm-text-disabled: #94A3B8;
+	--nm-brand: #0891B2;
+	--nm-accent: #4F46E5;
+	--nm-brand-strong: #155E75;
+	--nm-state-excellent: #059669;
+	--nm-state-good: #16A34A;
+	--nm-state-fair: #D97706;
+	--nm-state-poor: #EA580C;
+	--nm-state-severe: #DC2626;
+	--nm-state-down: #DC2626;
+	--nm-state-unknown: #64748B;
+	--nm-chart-1: #0891B2;
+	--nm-chart-2: #D97706;
+	--nm-chart-3: #059669;
+	--nm-chart-4: #DB2777;
+	--nm-chart-5: #4F46E5;
+	--nm-chart-6: #EA580C;
+	--nm-chart-7: #9333EA;
+	--nm-chart-8: #64748B;
+	--nm-glass-bg: rgba(255, 255, 255, 0.72);
+	--nm-glass-bg-blur: rgba(255, 255, 255, 0.52);
+	--nm-glass-border: rgba(255, 255, 255, 0.85);
+	--nm-glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0) 40%);
+	--nm-glass-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+	--nm-glass-blur: 14px;
+	--nm-mask: rgba(15, 23, 42, 0.32);
+	--nm-divider: 1px solid rgba(15, 23, 42, 0.08);
+	--nm-region-overseas: #7C3AED;
+	--nm-chip-excellent-bg: rgba(5, 150, 105, 0.12);
+	--nm-chip-excellent-bd: rgba(5, 150, 105, 0.30);
+	--nm-chip-good-bg: rgba(22, 163, 74, 0.12);
+	--nm-chip-good-bd: rgba(22, 163, 74, 0.30);
+	--nm-chip-fair-bg: rgba(217, 119, 6, 0.12);
+	--nm-chip-fair-bd: rgba(217, 119, 6, 0.30);
+	--nm-chip-poor-bg: rgba(234, 88, 12, 0.12);
+	--nm-chip-poor-bd: rgba(234, 88, 12, 0.30);
+	--nm-chip-severe-bg: rgba(220, 38, 38, 0.12);
+	--nm-chip-severe-bd: rgba(220, 38, 38, 0.30);
+	--nm-chip-down-bg: rgba(220, 38, 38, 0.12);
+	--nm-chip-down-bd: rgba(220, 38, 38, 0.30);
+	--nm-chip-unknown-bg: rgba(100, 116, 139, 0.12);
+	--nm-chip-unknown-bd: rgba(100, 116, 139, 0.30);
+	--nm-danger: #DC2626;
+	--nm-danger-hover: #B91C1C;
+	--nm-ov-0: rgba(15, 23, 42, 0);
+	--nm-ov-2: rgba(15, 23, 42, 0.022);
+	--nm-ov-3: rgba(15, 23, 42, 0.03);
+	--nm-ov-4: rgba(15, 23, 42, 0.04);
+	--nm-ov-5: rgba(15, 23, 42, 0.05);
+	--nm-ov-6: rgba(15, 23, 42, 0.06);
+	--nm-ov-7: rgba(15, 23, 42, 0.07);
+	--nm-ov-8: rgba(15, 23, 42, 0.08);
+	--nm-ov-10: rgba(15, 23, 42, 0.10);
+	--nm-ov-12: rgba(15, 23, 42, 0.12);
+	--nm-ov-14: rgba(15, 23, 42, 0.14);
+	--nm-ov-16: rgba(15, 23, 42, 0.16);
+	--nm-ov-18: rgba(15, 23, 42, 0.18);
+	--nm-ov-22: rgba(15, 23, 42, 0.22);
+}
+
+/* 深色主题：系统偏好为深色时覆盖颜色（公共 token 不重复定义） */
+@media (prefers-color-scheme: dark) {
+:root,
+.nm-root,
+.nm-modal,
+.nm-dlg-host,
+.nm-toast-host,
+.nm-dlg,
+.nm-dlg-mask {
+	/* 背景 / 表面 */
+	--nm-bg-base:     #0B1220;  /* 页面底 / 画布 */
+	--nm-bg-input:    #0E1726;  /* 输入框底 / 代码槽 */
+	--nm-bg-surface:  #131C2E;  /* 卡片面 / 表格面 */
+	--nm-bg-raised:   #1B2740;  /* 抬升面 / 表头 / Hover 卡 */
+	--nm-bg-overlay:  #1C2840;  /* 弹窗 / 抽屉 / 浮层面（饱和度略降） */
+
+	/* 文字 */
+	--nm-text-primary:   #E6EDF7;
+	--nm-text-secondary: #A8B5CC;
+	--nm-text-tertiary:  #8493B0;
+	--nm-text-disabled:  #4C5B75;
+
+	/* 品牌 / 强调 */
+	--nm-brand:        #22D3EE;
+	--nm-accent:       #818CF8;
+	--nm-brand-strong: #0E7490;
+
+	/* 语义状态色 */
+	--nm-state-excellent: #2DD4A7;
+	--nm-state-good:      #4ADE80;
+	--nm-state-fair:      #FBBF24;
+	--nm-state-poor:      #FB923C;
+	--nm-state-severe:    #F87171;
+	--nm-state-down:      #FF5B5B;
+	--nm-state-unknown:   #94A3B8;
+
+	/* 图表 8 色（第 4/6/7 强制虚线/点线作第二通道） */
+	--nm-chart-1: #4CC9F0;
+	--nm-chart-2: #FFB703;
+	--nm-chart-3: #06D6A0;
+	--nm-chart-4: #F15BB5;
+	--nm-chart-5: #7B8CFF;
+	--nm-chart-6: #FF9F1C;
+	--nm-chart-7: #C77DFF;
+	--nm-chart-8: #A0AEC0;
+
+	/* 毛玻璃 */
+	--nm-glass-bg:        rgba(19, 28, 46, 0.82);
+	--nm-glass-bg-blur:   rgba(19, 28, 46, 0.56);
+	--nm-glass-border:    rgba(255, 255, 255, 0.10);
+	--nm-glass-sheen:     linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 40%);
+	--nm-glass-shadow:    0 8px 24px rgba(0, 0, 0, 0.28);
+	--nm-glass-blur:      12px;
+
+	/* 遮罩 */
+	--nm-mask:            rgba(0, 0, 0, 0.42);
+	--nm-divider:         1px solid rgba(255, 255, 255, 0.07);
+
+	/* 区域色 */
+	--nm-region-overseas: #B39DDB;
+
+	/* 状态 chip 回退色 */
 	--nm-chip-excellent-bg: rgba(45, 212, 167, 0.12);
 	--nm-chip-excellent-bd: rgba(45, 212, 167, 0.30);
 	--nm-chip-good-bg:      rgba(74, 222, 128, 0.12);
@@ -154,22 +256,24 @@
 	--nm-chip-unknown-bg:   rgba(148, 163, 184, 0.12);
 	--nm-chip-unknown-bd:   rgba(148, 163, 184, 0.30);
 
-	/* danger 按钮：#DC2626 白字 4.83:1（不用 #EF4444，仅 3.76:1 不达标） */
+	/* danger 按钮 */
 	--nm-danger:        #DC2626;
 	--nm-danger-hover:  #B91C1C;
 
-	/* ============================================================ 兼容别名（迁移期保留，§10.1） */
-	--nm-gap:          var(--nm-space-4);
-	--nm-ok:           var(--nm-state-excellent);
-	--nm-good:         var(--nm-state-good);
-	--nm-warn:         var(--nm-state-fair);
-	--nm-poor:         var(--nm-state-poor);
-	--nm-bad:          var(--nm-state-down);
-	--nm-idle:         var(--nm-state-unknown);
-	--nm-radius:       var(--nm-radius-lg);
-	--nm-radius-ctl:   var(--nm-radius-sm);
-
-	/* 旧组件里直接认的色值别名（chart palette 旧色，仅降级兜底用） */
-	--nm-cyan: var(--nm-brand);
-	--nm-blue: var(--nm-accent);
+	/* 半透明叠加层：深色主题下用白色叠加 */
+	--nm-ov-0: rgba(255, 255, 255, 0);
+	--nm-ov-2: rgba(255, 255, 255, 0.022);
+	--nm-ov-3: rgba(255, 255, 255, 0.03);
+	--nm-ov-4: rgba(255, 255, 255, 0.04);
+	--nm-ov-5: rgba(255, 255, 255, 0.05);
+	--nm-ov-6: rgba(255, 255, 255, 0.06);
+	--nm-ov-7: rgba(255, 255, 255, 0.07);
+	--nm-ov-8: rgba(255, 255, 255, 0.08);
+	--nm-ov-10: rgba(255, 255, 255, 0.10);
+	--nm-ov-12: rgba(255, 255, 255, 0.12);
+	--nm-ov-14: rgba(255, 255, 255, 0.14);
+	--nm-ov-16: rgba(255, 255, 255, 0.16);
+	--nm-ov-18: rgba(255, 255, 255, 0.18);
+	--nm-ov-22: rgba(255, 255, 255, 0.22);
+}
 }

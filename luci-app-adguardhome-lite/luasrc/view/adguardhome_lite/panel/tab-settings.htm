@@ -9,19 +9,19 @@
 					<div class="agh-card-head-left"><h3><%:Service & DNS%></h3><span class="agh-hint agh-head-note">默认配置：接管 53 端口，管理面板端口 13800，默认账号 admin / 密码 admin123。保存后自动应用，约 5-10 秒恢复。</span></div>
 				</div>
 				<form id="agh-settings-form" class="agh-form" autocomplete="off">
-					<div class="agh-field agh-field-switch">
-						<div>
+					<div class="agh-form-grid agh-grid-compact agh-grid-svc">
+						<div class="agh-field agh-field-switch agh-span-full">
+							<div>
 							<div class="agh-label-row"><label for="agh-set-enabled">启用 AdGuard Home</label><span class="agh-hint">开启后启动服务；关闭后停止服务并恢复 DNSMasq 原始设置。</span></div>
+							</div>
+							<span class="agh-switch-state" data-for="agh-set-enabled">已关闭</span>
+							<label class="agh-switch">
+								<input type="checkbox" id="agh-set-enabled">
+								<span></span>
+							</label>
 						</div>
-						<span class="agh-switch-state" data-for="agh-set-enabled">已关闭</span>
-						<label class="agh-switch">
-							<input type="checkbox" id="agh-set-enabled">
-							<span></span>
-						</label>
-					</div>
 
-				<div class="agh-form-grid agh-grid-compact">
-						<div class="agh-field">
+						<div class="agh-field agh-span-full">
 							<label for="agh-set-dns-mode">DNS 接管方式</label>
 							<select id="agh-set-dns-mode">
 								<option value="takeover">接管 53 端口（默认，DNSMasq 移到 1745）</option>
@@ -47,14 +47,6 @@
 						</div>
 
 						<div class="agh-field">
-							<label for="agh-set-binpath">内核安装位置</label>
-							<select id="agh-set-binpath">
-								<option value="/usr/bin/AdGuardHome/AdGuardHome">内置存储（推荐，重启保留）</option>
-								<option value="/tmp/AdGuardHome/AdGuardHome">内存临时（重启后需重新安装）</option>
-							</select>
-						</div>
-
-						<div class="agh-field">
 							<label for="agh-set-channel">内核更新通道</label>
 							<select id="agh-set-channel">
 								<option value="stable">正式版（推荐）</option>
@@ -74,6 +66,25 @@
 							</select>
 						</div>
 
+						<div class="agh-field" id="agh-bypass-group">
+							<label>不参与接管的接口</label>
+							<div class="agh-select" id="agh-bypass-iface-dd">
+								<button type="button" class="agh-select-toggle" id="agh-bypass-iface-toggle">
+									<span id="agh-bypass-iface-label">全部接管</span>
+									<span class="agh-select-arrow">▾</span>
+								</button>
+								<div class="agh-select-menu" id="agh-bypass-iface-menu" hidden></div>
+							</div>
+						</div>
+
+						<div class="agh-field">
+							<label for="agh-set-binpath">内核安装位置</label>
+							<select id="agh-set-binpath">
+								<option value="/usr/bin/AdGuardHome/AdGuardHome">内置存储（推荐，重启保留）</option>
+								<option value="/tmp/AdGuardHome/AdGuardHome">内存临时（重启后需重新安装）</option>
+							</select>
+						</div>
+
 						<div class="agh-field">
 							<label for="agh-set-workdir">数据工作目录</label>
 							<select id="agh-set-workdir">
@@ -90,21 +101,9 @@
 							</select>
 						</div>
 
-						<div class="agh-bypass-row" id="agh-bypass-group">
-							<div class="agh-field">
-								<label>不参与接管的接口</label>
-								<div class="agh-select" id="agh-bypass-iface-dd">
-									<button type="button" class="agh-select-toggle" id="agh-bypass-iface-toggle">
-										<span id="agh-bypass-iface-label">全部接管</span>
-										<span class="agh-select-arrow">▾</span>
-									</button>
-									<div class="agh-select-menu" id="agh-bypass-iface-menu" hidden></div>
-								</div>
-							</div>
-							<div class="agh-field">
-								<label for="agh-set-bypass-clients">不参与接管的客户端 IP / CIDR</label>
-								<input type="text" id="agh-set-bypass-clients" placeholder="192.168.1.50 192.168.2.0/24 fd00::5">
-							</div>
+						<div class="agh-field agh-span-full">
+							<label for="agh-set-bypass-clients">不参与接管的客户端 IP / CIDR</label>
+							<input type="text" id="agh-set-bypass-clients" placeholder="192.168.1.50 192.168.2.0/24 fd00::5">
 						</div>
 						<p class="agh-hint agh-field-wide" id="agh-bypass-note" style="display:none">「不参与接管」只在「接管 53 端口」模式下生效：该模式由插件自建 nft 规则接管查询，其它模式不经过这些规则。</p>
 					</div>
@@ -161,15 +160,26 @@
 					<span id="agh-cache-msg" class="agh-hint"></span>
 				</div>
 				<form id="agh-cache-form" class="agh-form" autocomplete="off">
-					<div class="agh-field agh-field-switch">
-						<div>
-							<div class="agh-label-row"><label for="agh-set-cache-enabled">启用 DNS 缓存</label><span class="agh-hint">老版本升级会保留当前设置。</span></div>
+					<div class="agh-cache-switch-row">
+						<div class="agh-field agh-field-switch">
+							<div>
+								<div class="agh-label-row"><label for="agh-set-cache-enabled">启用 DNS 缓存</label><span class="agh-hint">老版本升级会保留当前设置。</span></div>
+							</div>
+							<span class="agh-switch-state" data-for="agh-set-cache-enabled">已关闭</span>
+							<label class="agh-switch">
+								<input type="checkbox" id="agh-set-cache-enabled" checked>
+								<span></span>
+							</label>
 						</div>
-						<span class="agh-switch-state" data-for="agh-set-cache-enabled">已关闭</span>
-						<label class="agh-switch">
-							<input type="checkbox" id="agh-set-cache-enabled" checked>
-							<span></span>
-						</label>
+						<div class="agh-field agh-field-switch">
+							<div>
+								<div class="agh-label-row"><label for="agh-set-cache-optimistic">乐观缓存</label><span class="agh-hint">过期先返回旧记录再后台刷新；Clash fake-IP 不建议开启。</span></div>
+							</div>
+							<label class="agh-switch">
+								<input type="checkbox" id="agh-set-cache-optimistic">
+								<span></span>
+							</label>
+						</div>
 					</div>
 					<div class="agh-form-grid agh-form-grid-3" id="agh-cache-fields">
 						<div class="agh-field">
@@ -193,15 +203,6 @@
 							<label for="agh-set-cache-ttl-max">最大 TTL（秒，0=不限制）</label>
 							<input type="number" id="agh-set-cache-ttl-max" min="0" max="604800" step="1" value="0">
 						</div>
-					</div>
-					<div class="agh-field agh-field-switch">
-						<div>
-							<div class="agh-label-row"><label for="agh-set-cache-optimistic">乐观缓存</label><span class="agh-hint">过期先返回旧记录再后台刷新；Clash fake-IP 不建议开启。</span></div>
-						</div>
-						<label class="agh-switch">
-							<input type="checkbox" id="agh-set-cache-optimistic">
-							<span></span>
-						</label>
 					</div>
 					<div class="agh-form-actions">
 						<button type="submit" id="agh-save-cache-btn" class="agh-btn agh-btn-primary"><%:Save & Apply%></button>
@@ -255,14 +256,14 @@
 						<h3><%:Change Panel Password%></h3>
 					</div>
 					<form id="agh-password-form" class="agh-form" autocomplete="off">
-						<div class="agh-form-grid agh-rows">
+						<div class="agh-form-grid agh-grid-compact">
 							<div class="agh-field">
 								<label for="agh-newpass" title="新密码（至少 8 个字符）">新密码（≥8 位）</label>
-								<input type="password" id="agh-newpass" autocomplete="new-password">
+								<input type="password" id="agh-newpass" autocomplete="new-password" placeholder="客官！来呀！点我！">
 							</div>
 							<div class="agh-field">
 								<label for="agh-newpass2">再次输入新密码</label>
-								<input type="password" id="agh-newpass2" autocomplete="new-password">
+								<input type="password" id="agh-newpass2" autocomplete="new-password" placeholder="客官！来呀！点我！">
 							</div>
 						</div>
 						<div class="agh-form-actions">
@@ -278,7 +279,7 @@
 						<span id="agh-retention-msg" class="agh-hint"></span>
 					</div>
 					<form id="agh-retention-form" class="agh-form" autocomplete="off">
-						<div class="agh-form-grid agh-rows">
+						<div class="agh-form-grid agh-grid-compact">
 							<div class="agh-field">
 								<label for="agh-set-stats-days">统计保留</label>
 								<select id="agh-set-stats-days">

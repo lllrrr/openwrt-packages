@@ -433,6 +433,172 @@ function buildHealth(metrics) {
 	]);
 }
 
+/* ── All metrics catalogue ────────────────────────────────────────────────
+ * A flat view of every Prometheus family the core exports, grouped with the
+ * Chinese labels used in the dashboard proposal. One family = one card; the
+ * per-series breakdown is folded into small text so a family with eight
+ * upstream series does not flood the grid. Data comes only from metrics_snapshot
+ * (Prometheus), never from recorder stats, so it cannot show a false all-zero
+ * when the recorder sample is empty.
+ *
+ * Cards whose metric is already shown on one of the five tabs above get a
+ * distinct violet outline plus a "also on another tab" badge. Violet is used
+ * because warning amber is reserved for health sentinels and red is avoided
+ * by request. */
+
+/* Families rendered on the Overview / Upstream / Cache / Health tabs. */
+var SHOWN_METRICS = {
+	'server_request_total': true, 'cache_lookup_total': true,
+	'cache_hit_total': true, 'cache_lazy_refresh_total': true,
+	'blackhole_block_total': true, 'forward_query_total': true,
+	'forward_upstream_query_total': true, 'forward_upstream_success_total': true,
+	'forward_upstream_error_total': true,
+	'forward_upstream_latency_count': true, 'forward_upstream_latency_sum_ms': true,
+	'forward_incomplete_alias_selected_total': true,
+	'cache_expired_total': true, 'cache_insert_total': true, 'cache_entry_count': true,
+	'hosts_hit_total': true, 'hosts_miss_total': true,
+	'reverse_lookup_cache_entries': true, 'reverse_lookup_ptr_hit_total': true,
+	'query_error_total': true, 'server_failed_total': true,
+	'forward_error_total': true, 'forward_timeout_total': true,
+	'reload_provider_reload_error_total': true, 'cron_executor_error_total': true,
+	'query_inflight': true
+};
+
+/* label, metric family, optional secondary metric for a "a / b" card. */
+var METRIC_CATALOGUE = [
+	{ title: '核心 KPI', metrics: [
+		[ '查询总量', 'query_total' ],
+		[ '查询延迟累计 / 计数', 'query_latency_sum_ms', 'query_latency_count' ],
+		[ '服务请求总数', 'server_request_total' ],
+		[ '受控响应总数', 'server_controlled_total' ],
+		[ '完成响应总数', 'server_completed_total' ],
+		[ '服务延迟累计 / 计数', 'server_latency_sum_ms', 'server_latency_count' ],
+		[ '在途请求', 'query_inflight' ],
+		[ '服务在途', 'server_inflight' ]
+	] },
+	{ title: '转发与上游', metrics: [
+		[ '转发请求 / 成功', 'forward_query_total', 'forward_success_total' ],
+		[ '转发延迟累计 / 计数', 'forward_latency_sum_ms', 'forward_latency_count' ],
+		[ '上游请求 / 成功', 'forward_upstream_query_total', 'forward_upstream_success_total' ],
+		[ '上游延迟累计 / 计数', 'forward_upstream_latency_sum_ms', 'forward_upstream_latency_count' ],
+		[ '上游错误 / 超时', 'forward_upstream_error_total', 'forward_upstream_timeout_total' ]
+	] },
+	{ title: '缓存与本地应答', metrics: [
+		[ '缓存查找 / 命中 / 未命中', 'cache_lookup_total', 'cache_miss_total' ],
+		[ '缓存命中明细', 'cache_hit_total' ],
+		[ '缓存过期 / 插入 / 条目', 'cache_expired_total', 'cache_insert_total' ],
+		[ '缓存条目数', 'cache_entry_count' ],
+		[ '缓存跳过（reason）', 'cache_skip_total' ],
+		[ '缓存懒刷新', 'cache_lazy_refresh_total' ],
+		[ 'hosts 未命中 / 命中', 'hosts_miss_total', 'hosts_hit_total' ],
+		[ '反向查找插入 / 条目', 'reverse_lookup_cache_insert_total', 'reverse_lookup_cache_entries' ],
+		[ '反向查找 PTR 命中 / 未命中', 'reverse_lookup_ptr_hit_total', 'reverse_lookup_ptr_miss_total' ]
+	] },
+	{ title: '健康哨兵 · 非零即提示', metrics: [
+		[ '查询错误', 'query_error_total' ],
+		[ '服务失败', 'server_failed_total' ],
+		[ '上游 error / timeout', 'forward_error_total', 'forward_timeout_total' ],
+		[ 'CNAME 不完整选中', 'forward_incomplete_alias_selected_total' ],
+		[ '拦截（正常业务）', 'blackhole_block_total' ],
+		[ 'provider reload 错误', 'reload_provider_reload_error_total' ],
+		[ 'cron 执行错误', 'cron_executor_error_total' ]
+	] },
+	{ title: '系统基础（恒 0 / 基础设施层）', collapsed: true, metrics: [
+		[ 'provider reload 次数', 'reload_provider_reload_total' ],
+		[ 'cron 任务运行 / 跳过', 'cron_job_run_total', 'cron_job_skipped_total' ],
+		[ 'DNS 解析器缓存命中 / 未命中', 'network_resolver_cache_hit_total', 'network_resolver_cache_miss_total' ],
+		[ 'DNS 解析器错误 / 刷新', 'network_resolver_error_total', 'network_resolver_refresh_total' ],
+		[ 'DNS 解析器刷新延迟', 'network_resolver_refresh_latency_ms_total' ],
+		[ '上游池刷新 / 刷新延迟', 'network_upstream_pool_refresh_total', 'network_upstream_pool_refresh_latency_ms_total' ]
+	] }
+];
+
+/* Human-readable series line: "upstream=cloudflare_doh 146, ..." (max 4). */
+function seriesText(metrics, family) {
+	var rows = metrics[family] || [];
+	var parts = [];
+	for (var i = 0; i < rows.length && i < 4; i++) {
+		var labels = [];
+		for (var k in rows[i].labels)
+			labels.push(k + '=' + rows[i].labels[k]);
+		parts.push((labels.join(',') || 'total') + ' ' + fmt(rows[i].value));
+	}
+	if (rows.length > 4) parts.push('+' + (rows.length - 4));
+	return parts.join(' · ');
+}
+
+function catalogueCard(metrics, spec) {
+	var label = spec[0], family = spec[1], second = spec[2];
+	var a = metrics[family] || [];
+	var b = second ? (metrics[second] || []) : [];
+	var has = a.length > 0 || b.length > 0;
+	var shown = SHOWN_METRICS[family] || (second && SHOWN_METRICS[second]);
+	var value = has ? fmt(metricSum(metrics, family)) +
+		(second ? ' / ' + fmt(metricSum(metrics, second)) : '') : '—';
+	var sub = has ? seriesText(metrics, family) + (second ? ' | ' + seriesText(metrics, second) : '') : '指标未导出';
+	var node = card(label, value, sub,
+		shown ? _('Also on another tab') : null, 'badge-repeat');
+	if (shown) node.classList.add('metric-card-repeat');
+	if (!shown) {
+		var badge = node.querySelector('.metric-badge');
+		if (badge) badge.parentNode.removeChild(badge);
+	}
+	return node;
+}
+
+function buildAllMetrics(metrics, sectionState) {
+	var search = E('input', {
+		'type': 'text', 'class': 'all-metrics-search',
+		'placeholder': _('Search metric name or Chinese label')
+	});
+	var hint = E('div', { 'class': 'all-metrics-hint' },
+		_('Violet outline = already shown on another tab. Values are process counters since core start.'));
+	var sections = [];
+
+	METRIC_CATALOGUE.forEach(function(group, gi) {
+		var grid = E('div', { 'class': 'metric-grid' });
+		group.metrics.forEach(function(spec) {
+			grid.appendChild(catalogueCard(metrics, spec));
+		});
+		var box;
+		if (group.collapsed) {
+			var fold = E('details', { 'class': 'metric-fold' });
+			fold.appendChild(E('summary', {}, group.title));
+			fold.appendChild(grid);
+			if (sectionState.expanded) fold.open = true;
+			fold.addEventListener('toggle', function() {
+				sectionState.expanded = fold.open;
+			});
+			box = fold;
+		}
+		else {
+			box = E('div', {}, [
+				E('h3', { 'class': 'metric-section' }, group.title),
+				grid
+			]);
+		}
+		if (gi === 0) box.classList.add('all-metrics-first');
+		sections.push(box);
+	});
+
+	search.addEventListener('input', function() {
+		var q = (search.value || '').trim().toLowerCase();
+		sections.forEach(function(box) {
+			var cards = box.querySelectorAll('.metric-card');
+			var visible = 0;
+			for (var i = 0; i < cards.length; i++) {
+				var hit = !q || cards[i].textContent.toLowerCase().indexOf(q) >= 0;
+				cards[i].style.display = hit ? '' : 'none';
+				if (hit) visible++;
+			}
+			box.style.display = (!q || visible > 0) ? '' : 'none';
+			if (q && box.tagName === 'DETAILS') box.open = true;
+		});
+	});
+
+	return E('div', { 'class': 'all-metrics' }, [ search, hint ].concat(sections));
+}
+
 /* ── Domain list: aggregate query records by qname, classify each domain ── */
 
 var DOMAIN_CATS = [
@@ -706,6 +872,7 @@ return view.extend({
 	render: function(data) {
 		data.stats.top_clients = data.clients.rows || [];
 		var banner = errorBanner(data.errors || []);
+		var catalogueState = { expanded: false };
 		var content = tabs.build([
 			{ id: 'overview', title: _('Overview'), render: function() {
 				return buildOverview(data.stats, data.metrics, data.system, data.latency, data.timeseries);
@@ -713,7 +880,10 @@ return view.extend({
 			{ id: 'upstream', title: _('Upstream'), render: function() { return buildUpstream(data.metrics); } },
 			{ id: 'cache', title: _('Cache'), render: function() { return buildCache(data.metrics); } },
 			{ id: 'health', title: _('Health'), render: function() { return buildHealth(data.metrics); } },
-			{ id: 'domains', title: _('Domains'), render: function() { return buildDomainPanel(); } }
+			{ id: 'domains', title: _('Domains'), render: function() { return buildDomainPanel(); } },
+			{ id: 'all-metrics', title: _('All Metrics'), render: function() {
+				return buildAllMetrics(data.metrics, catalogueState);
+			} }
 		]);
 		return banner ? E('div', {}, [ banner, content ]) : content;
 	},

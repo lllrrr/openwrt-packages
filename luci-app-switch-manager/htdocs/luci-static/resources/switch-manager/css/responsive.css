@@ -31,6 +31,48 @@
 		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
 		gap: 14px;
 	}
+
+	/* Wide enough for the per-bridge capability matrix. Below this the
+	 * stacked layout from common.css is used. */
+	.sm-caps-scroll {
+		overflow-x: auto;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	.sm-caps-table {
+		display: table;
+	}
+
+	.sm-caps-table thead {
+		display: table-header-group;
+	}
+
+	.sm-caps-table tbody {
+		display: table-row-group;
+	}
+
+	.sm-caps-table tr {
+		display: table-row;
+		padding: 0;
+		border-bottom: 0;
+	}
+
+	.sm-caps-table th,
+	.sm-caps-table td {
+		display: table-cell;
+		padding: 7px 10px;
+		border-bottom: 1px solid var(--sm-border);
+		text-align: left;
+		white-space: nowrap;
+	}
+
+	.sm-caps-table td.sm-caps-bridge {
+		padding-bottom: 7px;
+	}
+
+	.sm-caps-table td[data-label]::before {
+		content: none;
+	}
 }
 
 /* 1024px–1279px: small desktop */

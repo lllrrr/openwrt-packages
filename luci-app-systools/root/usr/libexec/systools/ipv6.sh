@@ -246,6 +246,24 @@ apply_6in4() {
     local username="$5"
     local password="$6"
 
+    # 密码可以写成 @/path/to/file，读完即删，避免明文出现在 ps 命令行里。
+    # 必须放在所有校验之前：任何一条校验失败都会 return，
+    # 文件留在 /tmp 里就等于把明文密码留在了路由器上。
+    case "$password" in
+        @/*)
+            local pwfile="${password#@}"
+            if [ -r "$pwfile" ]; then
+                password=$(cat "$pwfile")
+                # 必须先记住路径再读：读完 password 就被内容覆盖了，
+                # 直接写 ${password#@} 会去删一个叫密码内容的文件。
+                rm -f "$pwfile"
+            else
+                log_error "读取密码文件失败: $pwfile"
+                return 1
+            fi
+            ;;
+    esac
+
     if [ -z "$peeraddr" ]; then
         log_error "peer address required"
         return 1
@@ -266,19 +284,6 @@ apply_6in4() {
         log_error "Invalid tunnel id: $tunnelid"
         return 1
     fi
-
-    # 密码可以写成 @/path/to/file，读完即删，避免明文出现在 ps 命令行里
-    case "$password" in
-        @/*)
-            if [ -r "${password#@}" ]; then
-                password=$(cat "${password#@}")
-                rm -f "${password#@}"
-            else
-                log_error "读取密码文件失败: ${password#@}"
-                return 1
-            fi
-            ;;
-    esac
 
     if ! acquire_lock "network_config"; then
         log_error "Another network configuration operation is in progress"

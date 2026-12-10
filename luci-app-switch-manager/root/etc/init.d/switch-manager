@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+
+# START=19 runs this before /etc/init.d/network (START=20). The guard must act
+# while the unconfirmed configuration is still on disk and before netifd
+# applies it, so a reboot during the confirmation window never brings the
+# network up with a change the user did not accept.
+START=19
+
+boot() {
+	[ -r /etc/switch-manager/pending.json ] || return 0
+
+	/usr/bin/ucode /usr/share/ucode/switch-manager/boot.uc
+}

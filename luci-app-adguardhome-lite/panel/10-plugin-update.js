@@ -1,3 +1,50 @@
+	// 更新说明是 Release 正文的纯文本：只保留「更新内容」要点，安装命令等段落不在这里展示，
+	// 需要时点「查看完整更新日志」即可，避免弹窗里出现一大段杂乱的脚本
+	function renderPluginNotes(el, text) {
+		var lines = String(text || '').replace(/\r/g, '').split('\n');
+		var list = null;
+		var skipping = false;
+		var stopped = false;
+		el.innerHTML = '';
+		for (var i = 0; i < lines.length; i += 1) {
+			var line = lines[i].trim();
+			if (!line) { list = null; continue; }
+			var ver = line.match(/^【(v[^】]+)】$/);
+			if (ver) {
+				skipping = false;
+				list = null;
+				var head = document.createElement('div');
+				head.className = 'agh-notes-ver';
+				head.textContent = ver[1];
+				el.appendChild(head);
+				continue;
+			}
+			if (/^更新内容$/.test(line)) { skipping = false; list = null; continue; }
+			// 安装说明段落整段跳过（旧缓存里可能还带着），下一个版本标题会自动恢复
+			if (/^安装/.test(line)) { skipping = true; stopped = true; list = null; continue; }
+			if (skipping) continue;
+			var item = line.match(/^[•·]\s*(.*)$/);
+			if (item) {
+				if (!list) {
+					list = document.createElement('ul');
+					list.className = 'agh-notes-list';
+					el.appendChild(list);
+				}
+				var li = document.createElement('li');
+				li.textContent = item[1];
+				list.appendChild(li);
+				continue;
+			}
+			list = null;
+			var p = document.createElement('p');
+			p.textContent = line;
+			el.appendChild(p);
+		}
+		if (!el.childNodes.length) {
+			el.textContent = stopped ? '该版本未提供单独的更新要点，请查看完整更新日志。' : '该版本未在 Release 中提供更新说明。';
+		}
+	}
+
 	// ===== 插件在线更新 =====
 	// 更新说明：仅当目标版本就是最新版时展示；选择旧版本（回退）时隐藏，避免把最新版说明误当成目标版本
 	function syncPluginNotes() {
@@ -32,7 +79,7 @@
 				? ('升级到 v' + latest + ' 的更新内容')
 				: (latest ? ('v' + latest + ' 更新内容') : '新版更新内容');
 		}
-		notesBody.textContent = notes || '该版本未在 Release 中提供更新说明。';
+		renderPluginNotes(notesBody, notes);
 	}
 
 	// 用 GitHub Releases 里的全部版本填充目标版本下拉框，标注当前版本与最新版本

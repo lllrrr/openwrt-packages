@@ -724,59 +724,6 @@
 		}
 	}
 
-	function updateHeaderStatus() {
-		var el = $('agh-header-status');
-		if (!el) return;
-		var d = state.status;
-		if (!d) {
-			el.className = 'agh-pill agh-pill-muted';
-			el.textContent = '读取中';
-			return;
-		}
-
-		// 顶栏胶囊用精简接管方式名，完整链路仍在概览页「DNS 接管 / 当前链路」展示
-		var modeShort = {
-			takeover: '接管53',
-			passwall: 'PassWall前置',
-			clashfirst: 'Clash前置',
-			none: '仅面板'
-		}[d.dns_mode] || 'DNSMasq上游';
-
-		// 动作进行中优先：内核更新 > 配置动作（应用设置 / 重启 / 改密）
-		if (d.update_running) {
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = '内核安装中';
-			return;
-		}
-		if (d.action_running) {
-			var act = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = act;
-			return;
-		}
-
-		// 配置了接管方式但尚未应用
-		var pending = d.mode_applied && d.mode_applied !== 'none' && d.mode_applied !== d.dns_mode;
-		if (pending) {
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = '待应用 · ' + modeShort;
-			return;
-		}
-
-		if (d.running) {
-			el.className = 'agh-pill agh-pill-ok';
-			el.textContent = '运行中 · ' + modeShort;
-			return;
-		}
-		if (d.enabled) {
-			el.className = 'agh-pill agh-pill-warn';
-			el.textContent = '已启用 · ' + modeShort + '（未运行）';
-			return;
-		}
-		el.className = 'agh-pill agh-pill-bad';
-		el.textContent = '已停止 · ' + modeShort;
-	}
-
 	function attachCoreUpdateAction() {
 		var links = document.querySelectorAll('.agh-core-update');
 		for (var i = 0; i < links.length; i++) {
@@ -790,7 +737,6 @@
 
 	function renderStatus() {
 		var d = state.status;
-		updateHeaderStatus();
 		updatePluginVersion(d);
 		if (!d) {
 			var grid = $('agh-status-grid');
@@ -808,11 +754,43 @@
 			passHtml = '<span class="agh-warn">未设置</span>';
 		}
 
+		// 服务状态合并了原先顶栏胶囊的进行中提示，避免同一状态在两处重复
+		var serviceHtml;
+		if (d.update_running) {
+			serviceHtml = '<span class="agh-warn">内核安装中…</span>';
+		} else if (d.action_running) {
+			var actName = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
+			serviceHtml = '<span class="agh-warn">' + esc(actName) + '…</span>';
+		} else if (d.running) {
+			serviceHtml = '<span class="agh-ok">运行中</span>';
+		} else if (d.enabled) {
+			serviceHtml = '<span class="agh-warn">已启用（未运行）</span>';
+		} else {
+			serviceHtml = '<span class="agh-bad">已停止</span>';
+		}
+
+		var upList = typeof d.upstream_current === 'string'
+			? d.upstream_current.split(/\r?\n/)
+			: toList(d.upstream_current);
+		upList = upList.filter(function (x) { return String(x).trim() !== ''; });
+		var upHtml = upList.length
+			? '<span class="agh-path">' + esc(upList.join('，')) + '</span>'
+			: (d.upstream_source === 'custom'
+				? '<span class="agh-warn">未配置</span>'
+				: '<span class="agh-hint">自动选择（随链路变化）</span>');
+
+		var avgHtml = '<span class="agh-hint">暂无数据</span>';
+		if (d.stats && d.stats.ok && typeof d.stats.avg === 'number') {
+			avgHtml = '<span class="agh-ok">' + (d.stats.avg * 1000).toFixed(1) + ' ms</span> <span class="agh-hint">近 24 小时</span>';
+		}
+
+		// 逻辑顺序：服务状态 → DNS 链路 → 内核 → 访问入口 → 文件位置 → 性能
 		var rows = [
-			['服务状态', d.running ? '<span class="agh-ok">运行中</span>' : '<span class="agh-bad">已停止</span>'],
-			['内核版本', renderCoreVersion(d)],
+			['服务状态', serviceHtml],
 			['DNS 接管', esc(modeLabel(d.dns_mode, d.passwall_flavor)) + ((d.mode_applied && d.mode_applied !== d.dns_mode) ? ' <span class="agh-warn">（待应用）</span>' : '')],
 			['当前链路', '<span class="agh-path">' + esc(modeChain(d)) + '</span>'],
+			['上游 DNS', upHtml],
+			['内核版本', renderCoreVersion(d)],
 			['更新通道', esc(channelLabel(d.channel))]
 		];
 
@@ -820,8 +798,10 @@
 			['面板地址', '<a href="' + esc(panel) + '" target="_blank" rel="noopener">' + esc(panel.replace(/^http:\/\//, '')) + '</a>'],
 			['管理员', esc(d.admin_user || 'admin')],
 			['面板密码', passHtml],
-			['配置文件', d.config_exists ? '<span class="agh-ok">已生成</span>' : '<span class="agh-warn">未生成</span>'],
-			['工作目录', '<span class="agh-path">' + esc(d.workdir || '') + '</span>']
+			['配置文件', (d.config_exists ? '<span class="agh-ok">已生成</span>' : '<span class="agh-warn">未生成</span>') +
+				(d.config_path ? ' <span class="agh-path">' + esc(d.config_path) + '</span>' : '')],
+			['工作目录', '<span class="agh-path">' + esc(d.workdir || '') + '</span>'],
+			['平均处理耗时', avgHtml]
 		);
 
 		if (d.dns_mode === 'takeover' && d.openclash_hijack && !d.dns_redirect) {
@@ -1079,9 +1059,28 @@
 				state.busy = true;
 				pollAction(null);
 			}
+			return true;
 		} catch (err) {
 			if (!silent) handleApiError(err);
+			return false;
 		}
+	}
+
+	// 手动刷新按钮：转圈 + 文案变化，给出明确的进行中/完成反馈
+	async function manualRefreshStatus() {
+		var btn = $('agh-refresh-status');
+		if (!btn || btn.disabled) return;
+		var label = btn.textContent;
+		btn.disabled = true;
+		btn.classList.add('is-loading');
+		btn.textContent = '刷新中…';
+		var ok = await refreshStatus();
+		btn.classList.remove('is-loading');
+		btn.textContent = ok ? '已刷新' : '刷新失败';
+		setTimeout(function () {
+			btn.textContent = label;
+			btn.disabled = false;
+		}, 1200);
 	}
 
 	async function clearStats() {
@@ -1362,18 +1361,24 @@
 		}
 
 		var html = '';
+		var rowHtml = '';
 		for (var i = 0; i < filters.length; i++) {
 			var f = filters[i];
 			var wl = f.whitelist ? '1' : '0';
 			var tag = f.whitelist ? ' <span class="agh-rule-tag">白名单</span>' : '';
 			var src = filterSource(f.url);
-			html += '<div class="agh-rule" data-url="' + esc(f.url) + '" data-name="' + esc(f.name || f.url) + '" data-whitelist="' + wl + '" title="' + esc(f.url) + '">' +
+			rowHtml += '<div class="agh-rule" data-url="' + esc(f.url) + '" data-name="' + esc(f.name || f.url) + '" data-whitelist="' + wl + '" title="' + esc(f.url) + '">' +
 				'<input type="checkbox" class="agh-filter-toggle" ' + (f.enabled ? 'checked' : '') + '>' +
 				'<span class="agh-rule-name">' + esc(f.name || f.url) + tag + '</span>' +
 				(src ? '<span class="agh-rule-source">' + esc(src) + '</span>' : '') +
 				'<span class="agh-rule-meta agh-rule-count">' + (f.rules_count || 0) + ' 条</span>' +
-				'<button type="button" class="agh-ghost-btn agh-small-btn agh-filter-remove">删除</button>' +
+				'<button type="button" class="agh-btn agh-btn-danger agh-small-btn agh-filter-remove">删除</button>' +
 				'</div>';
+			// 每两条规则包成一行，保证同一行左右两侧的分隔线始终一致
+			if (i % 2 === 1 || i === filters.length - 1) {
+				html += '<div class="agh-rule-row">' + rowHtml + '</div>';
+				rowHtml = '';
+			}
 		}
 		list.innerHTML = html;
 
@@ -1402,6 +1407,25 @@
 		});
 	}
 
+	// 按已启用的预置列表（地址里的档位目录）标记当前档位，选中档位高亮、其余保持浅色
+	function markMemoryTier(filters) {
+		var wrap = $('agh-memory-trim');
+		if (!wrap) return;
+		var used = {};
+		toList(filters).forEach(function (f) {
+			if (!f || !f.enabled) return;
+			var m = String(f.url || '').match(/\/(512|1024|2048)\/[^/]+\.txt(?:\?|$)/);
+			if (m) used[m[1]] = (used[m[1]] || 0) + 1;
+		});
+		var best = '';
+		for (var t in used) {
+			if (used[t] > (used[best] || 0)) best = t;
+		}
+		Array.prototype.slice.call(wrap.querySelectorAll('button')).forEach(function (b) {
+			b.classList.toggle('is-active', b.getAttribute('data-tier') === best);
+		});
+	}
+
 	async function loadFilters(silent) {
 		var msg = $('agh-filters-msg');
 		var list = $('agh-filter-list');
@@ -1411,6 +1435,7 @@
 			if (!d.ok) throw new Error(d.error || '读取失败');
 			state.filters = toList(d.filters);
 			setFilterFlags(d);
+			markMemoryTier(d.filters);
 			renderFilters(d);
 			state.presetSource = d.preset_source || 'jsdelivr';
 			// 已下线的下载源回落到默认值，避免下拉框显示空白
@@ -1480,6 +1505,8 @@
 		}
 		var srcSel = $('agh-preset-source');
 		if (srcSel) srcSel.disabled = value;
+		var refreshBtn = $('agh-filter-refresh');
+		if (refreshBtn) refreshBtn.disabled = value;
 	}
 
 	// 按设备内存切换预置规则档位
@@ -1550,8 +1577,48 @@
 		};
 	}
 
+	// 手动更新订阅规则：让 AGH 立即重新下载所有已启用的列表
+	function bindFilterRefresh() {
+		var btn = $('agh-filter-refresh');
+		if (!btn) return;
+		btn.onclick = async function () {
+			if (state.filterBusy) return;
+			var msg = $('agh-filters-msg');
+			setFilterBusy(true);
+			btn.textContent = '更新中...';
+			if (msg) msg.textContent = '正在更新订阅规则...';
+			try {
+				var d = await apiPost(U.filtersSave, { action: 'refresh' });
+				var text = (typeof d.updated === 'number')
+					? ('规则已更新，刷新 ' + d.updated + ' 个列表')
+					: '规则已更新';
+				if (msg) msg.textContent = text;
+				showToast(text, 'ok');
+				await loadFilters(true);
+			} catch (err) {
+				if (msg) msg.textContent = '';
+				handleApiError(err, msg);
+				await loadFilters(true);
+			} finally {
+				btn.textContent = '更新规则';
+				setFilterBusy(false);
+			}
+		};
+	}
+
 	function queryTimeParts(t) {
-		var s = String(t || '').replace('T', ' ').trim();
+		var raw = String(t || '').trim();
+		// AGH 返回的是 UTC 时间（结尾带 Z），转成浏览器本地时区再展示
+		var d = new Date(raw);
+		if (!isNaN(d.getTime())) {
+			var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+			return {
+				date: pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+				clock: pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())
+			};
+		}
+		// 解析失败时退回原字符串截取，避免整列空白
+		var s = raw.replace('T', ' ');
 		var parts = s.split(' ');
 		if (parts.length > 1) {
 			return { date: parts[0].slice(5), clock: parts[1].slice(0, 8) };
@@ -1841,6 +1908,53 @@
 		});
 	}
 
+	// 更新说明是 Release 正文的纯文本：只保留「更新内容」要点，安装命令等段落不在这里展示，
+	// 需要时点「查看完整更新日志」即可，避免弹窗里出现一大段杂乱的脚本
+	function renderPluginNotes(el, text) {
+		var lines = String(text || '').replace(/\r/g, '').split('\n');
+		var list = null;
+		var skipping = false;
+		var stopped = false;
+		el.innerHTML = '';
+		for (var i = 0; i < lines.length; i += 1) {
+			var line = lines[i].trim();
+			if (!line) { list = null; continue; }
+			var ver = line.match(/^【(v[^】]+)】$/);
+			if (ver) {
+				skipping = false;
+				list = null;
+				var head = document.createElement('div');
+				head.className = 'agh-notes-ver';
+				head.textContent = ver[1];
+				el.appendChild(head);
+				continue;
+			}
+			if (/^更新内容$/.test(line)) { skipping = false; list = null; continue; }
+			// 安装说明段落整段跳过（旧缓存里可能还带着），下一个版本标题会自动恢复
+			if (/^安装/.test(line)) { skipping = true; stopped = true; list = null; continue; }
+			if (skipping) continue;
+			var item = line.match(/^[•·]\s*(.*)$/);
+			if (item) {
+				if (!list) {
+					list = document.createElement('ul');
+					list.className = 'agh-notes-list';
+					el.appendChild(list);
+				}
+				var li = document.createElement('li');
+				li.textContent = item[1];
+				list.appendChild(li);
+				continue;
+			}
+			list = null;
+			var p = document.createElement('p');
+			p.textContent = line;
+			el.appendChild(p);
+		}
+		if (!el.childNodes.length) {
+			el.textContent = stopped ? '该版本未提供单独的更新要点，请查看完整更新日志。' : '该版本未在 Release 中提供更新说明。';
+		}
+	}
+
 	// ===== 插件在线更新 =====
 	// 更新说明：仅当目标版本就是最新版时展示；选择旧版本（回退）时隐藏，避免把最新版说明误当成目标版本
 	function syncPluginNotes() {
@@ -1875,7 +1989,7 @@
 				? ('升级到 v' + latest + ' 的更新内容')
 				: (latest ? ('v' + latest + ' 更新内容') : '新版更新内容');
 		}
-		notesBody.textContent = notes || '该版本未在 Release 中提供更新说明。';
+		renderPluginNotes(notesBody, notes);
 	}
 
 	// 用 GitHub Releases 里的全部版本填充目标版本下拉框，标注当前版本与最新版本
@@ -2764,7 +2878,7 @@
 			};
 		}
 
-		if ($('agh-refresh-status')) $('agh-refresh-status').onclick = function () { refreshStatus(); };
+		if ($('agh-refresh-status')) $('agh-refresh-status').onclick = manualRefreshStatus;
 		if ($('agh-stats-clear')) $('agh-stats-clear').onclick = clearStats;
 		if ($('agh-theme-toggle')) $('agh-theme-toggle').onclick = toggleTheme;
 		if ($('agh-layout-toggle')) $('agh-layout-toggle').onclick = toggleLayout;
@@ -2823,6 +2937,7 @@
 		bindFilterSwitch('agh-filter-safebrowsing', 'safebrowsing');
 		bindMemoryTrim();
 		bindPresetSource();
+		bindFilterRefresh();
 
 		// 成人内容拦截与家长控制功能重叠，开启其中一个时自动关闭另一个
 		if ($('agh-filter-adult')) {

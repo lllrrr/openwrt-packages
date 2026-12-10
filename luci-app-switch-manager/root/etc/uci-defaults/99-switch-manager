@@ -1,0 +1,9 @@
+#!/bin/sh
+
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+
+# Enable the boot-time rollback guard for future boots. Enable is idempotent,
+# so running this again after an upgrade is harmless.
+/etc/init.d/switch-manager enable
+
+exit 0

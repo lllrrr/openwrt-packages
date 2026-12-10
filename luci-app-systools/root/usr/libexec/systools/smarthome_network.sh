@@ -42,8 +42,10 @@ check_port_open() {
     return 1
 }
 
+# 用 printf 而不是 echo：echo 的换行会被 tr -c 变成下划线，
+# 规则名变成 smarthome_Home_Assistant__8123_tcp_lan 这种带双下划线的怪样子。
 sanitize_name() {
-    echo "$1" | tr -c 'A-Za-z0-9_.-' '_'
+    printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '_'
 }
 
 # open_port <port> [proto] [name] [src] [src_ip]
