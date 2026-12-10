@@ -2,10 +2,11 @@
 
 cfip_sync_github() {
 	local file_path="$1"
+	local force="${2:-0}"
 	local enabled repo branch remote_path token proxy commit_msg skip_unchanged
 
 	enabled="$(cfip_uci_get github_enabled '0')"
-	if [ "$enabled" != "1" ]; then
+	if [ "$enabled" != "1" ] && [ "$force" != "1" ]; then
 		cfip_log INFO "GitHub sync is disabled; skipping upload"
 		return 0
 	fi
@@ -33,7 +34,15 @@ cfip_sync_github() {
 	remote_path="${remote_path#/}"
 	local api_base="https://api.github.com"
 	if [ -n "$proxy" ]; then
-		api_base="${proxy%/}"
+		case "$proxy" in
+			https://*)
+				api_base="${proxy%/}"
+				;;
+			*)
+				cfip_log ERROR "Refusing insecure github_upload_proxy (must use https://): $proxy"
+				return 1
+				;;
+		esac
 	fi
 
 	local api_url="${api_base}/repos/${repo}/contents/${remote_path}"

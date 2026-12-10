@@ -15,6 +15,7 @@
 			"ubus": {
 				"luci.cfip": [
 					"run_now",
+					"stop_now",
 					"sync_github",
 					"download_cfst",
 					"clear_log"

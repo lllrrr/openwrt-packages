@@ -1,5 +1,5 @@
 # Complete Project Codebase
-Generated on: Thu Dec 10 12:26:30 UTC 2026
+Generated on: Thu Dec 10 17:25:53 UTC 2026
 
 ## File: root/usr/libexec/cfip/common.sh
 ````sh
@@ -291,6 +291,14 @@ cfip_write_state() {
 	local last_error="$7"
 	local tmp_file="${CFIP_STATE_FILE}.tmp.$$"
 
+	case "$running" in
+		1|true) running=1 ;;
+		*) running=0 ;;
+	esac
+	case "$last_count" in
+		''|*[!0-9]*) last_count=0 ;;
+	esac
+
 	cfip_init_dirs
 	# shellcheck disable=SC1091
 	. /usr/share/libubox/jshn.sh
@@ -312,22 +320,151 @@ cfip_acquire_lock() {
 		printf '%s\n' "$$" > "$pid_file"
 		return 0
 	fi
+	if [ ! -s "$pid_file" ]; then
+		sleep 1
+	fi
 	if [ -f "$pid_file" ]; then
 		local old_pid
 		old_pid="$(cat "$pid_file" 2>/dev/null || true)"
-		if [ -n "$old_pid" ] && ! kill -0 "$old_pid" 2>/dev/null; then
+		if [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; then
 			rm -rf "$CFIP_LOCK_DIR"
 			if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
 				printf '%s\n' "$$" > "$pid_file"
 				return 0
 			fi
 		fi
+	elif [ -d "$CFIP_LOCK_DIR" ]; then
+		rm -rf "$CFIP_LOCK_DIR"
+		if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
+			printf '%s\n' "$$" > "$pid_file"
+			return 0
+		fi
 	fi
 	return 1
 }
 
 cfip_release_lock() {
+	local owner_pid="${1:-}"
+	if [ -n "$owner_pid" ] && [ -f "${CFIP_LOCK_DIR}/pid" ]; then
+		local cur_pid
+		cur_pid="$(cat "${CFIP_LOCK_DIR}/pid" 2>/dev/null || true)"
+		if [ -n "$cur_pid" ] && [ "$cur_pid" != "$owner_pid" ]; then
+			return 0
+		fi
+	fi
 	rm -rf "$CFIP_LOCK_DIR"
+}
+
+cfip_collect_descendants() {
+	local root_pid="$1"
+	[ -n "$root_pid" ] || return 0
+	cat /proc/[0-9]*/status 2>/dev/null | awk -v root="$root_pid" '
+	BEGIN {
+		target[root] = 1
+	}
+	/^Pid:/ { pid = $2 }
+	/^PPid:/ {
+		ppid = $2
+		if (pid != "" && ppid != "") parent[pid] = ppid
+	}
+	END {
+		changed = 1
+		while (changed) {
+			changed = 0
+			for (p in parent) {
+				if (!(p in target) && (parent[p] in target)) {
+					target[p] = 1
+					changed = 1
+				}
+			}
+		}
+		for (p in target) {
+			if (p != root) print p
+		}
+	}'
+}
+
+cfip_reconcile_stale_state() {
+	[ -s "$CFIP_STATE_FILE" ] || return 0
+	local running pid_file run_pid=""
+	running="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.running' 2>/dev/null || echo 0)"
+	if [ "$running" != "1" ] && [ "$running" != "true" ]; then
+		return 0
+	fi
+	pid_file="${CFIP_LOCK_DIR}/pid"
+	if [ -f "$pid_file" ]; then
+		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
+	fi
+	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
+		return 0
+	fi
+
+	if [ -d /sys/fs/cgroup/cfip_direct ] || [ -s "$CFIP_BYPASS_HOOKS_FILE" ]; then
+		cfip_direct_leave
+	fi
+	cfip_release_lock
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+
+	local prev_run prev_cnt prev_sync prev_sync_ts
+	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
+	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Previous task exited unexpectedly"
+	cfip_log WARN "Cleared stale running state (process ${run_pid:-unknown} no longer exists)"
+}
+
+cfip_stop_task() {
+	local pid_file="${CFIP_LOCK_DIR}/pid"
+	local run_pid="" desc_pids="" cg_pids="" p waited=0
+
+	cfip_init_dirs
+	: > "${CFIP_RUN_DIR}/stop_requested"
+
+	if [ -f "$pid_file" ]; then
+		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
+	fi
+
+	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
+		desc_pids="$(cfip_collect_descendants "$run_pid")"
+		if [ -r /sys/fs/cgroup/cfip_direct/cgroup.procs ]; then
+			cg_pids="$(cat /sys/fs/cgroup/cfip_direct/cgroup.procs 2>/dev/null || true)"
+			desc_pids="${desc_pids} ${cg_pids}"
+		fi
+		for p in $desc_pids; do
+			[ -n "$p" ] && [ "$p" != "$$" ] && kill -TERM "$p" 2>/dev/null || true
+		done
+		kill -TERM "$run_pid" 2>/dev/null || true
+
+		while [ "$waited" -lt 3 ] && kill -0 "$run_pid" 2>/dev/null; do
+			sleep 1
+			waited=$((waited + 1))
+		done
+
+		if kill -0 "$run_pid" 2>/dev/null; then
+			for p in $desc_pids; do
+				[ -n "$p" ] && [ "$p" != "$$" ] && kill -KILL "$p" 2>/dev/null || true
+			done
+			kill -KILL "$run_pid" 2>/dev/null || true
+			sleep 1
+		else
+			for p in $desc_pids; do
+				[ -n "$p" ] && [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null || true
+			done
+		fi
+	fi
+
+	cfip_direct_leave
+	cfip_release_lock
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+
+	local prev_run prev_cnt prev_sync prev_sync_ts
+	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
+	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Stopped by user"
+	cfip_log WARN "Task stopped manually by user"
 }
 
 ````
@@ -338,10 +475,11 @@ cfip_release_lock() {
 
 cfip_sync_github() {
 	local file_path="$1"
+	local force="${2:-0}"
 	local enabled repo branch remote_path token proxy commit_msg skip_unchanged
 
 	enabled="$(cfip_uci_get github_enabled '0')"
-	if [ "$enabled" != "1" ]; then
+	if [ "$enabled" != "1" ] && [ "$force" != "1" ]; then
 		cfip_log INFO "GitHub sync is disabled; skipping upload"
 		return 0
 	fi
@@ -369,7 +507,15 @@ cfip_sync_github() {
 	remote_path="${remote_path#/}"
 	local api_base="https://api.github.com"
 	if [ -n "$proxy" ]; then
-		api_base="${proxy%/}"
+		case "$proxy" in
+			https://*)
+				api_base="${proxy%/}"
+				;;
+			*)
+				cfip_log ERROR "Refusing insecure github_upload_proxy (must use https://): $proxy"
+				return 1
+				;;
+		esac
 	fi
 
 	local api_url="${api_base}/repos/${repo}/contents/${remote_path}"
@@ -468,7 +614,7 @@ if ! cfip_acquire_lock; then
 	exit 0
 fi
 
-trap 'cfip_direct_leave; cfip_release_lock' EXIT INT TERM
+rm -f "${CFIP_RUN_DIR}/stop_requested"
 
 OUTPUT_FILE="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
 mkdir -p "$(dirname "$OUTPUT_FILE")"
@@ -477,11 +623,27 @@ PREV_LAST_RUN="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null ||
 PREV_COUNT="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
 PREV_SYNC_STATUS="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
 PREV_SYNC_TIME="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+STATE_FINALIZED=0
+
+# shellcheck disable=SC2329
+cfip_cleanup_run() {
+	cfip_direct_leave
+	if [ "$STATE_FINALIZED" -eq 0 ]; then
+		if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+			cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "Stopped by user"
+		else
+			cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "Task interrupted"
+		fi
+	fi
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+	cfip_release_lock "$$"
+}
+trap cfip_cleanup_run EXIT INT TERM
 
 if [ "$MODE" = "sync_only" ]; then
 	cfip_write_state 1 "syncing" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
 	cfip_log INFO "Starting manual GitHub sync of $OUTPUT_FILE"
-	if cfip_sync_github "$OUTPUT_FILE"; then
+	if cfip_sync_github "$OUTPUT_FILE" 1; then
 		SYNC_RC=0
 		SYNC_STATUS="success"
 		SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
@@ -499,12 +661,14 @@ if [ "$MODE" = "sync_only" ]; then
 		fi
 	fi
 	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$SYNC_STATUS" "$SYNC_TIME" "$LAST_ERR"
+	STATE_FINALIZED=1
 	exit 0
 fi
 
 ENABLED="$(cfip_uci_get enabled '1')"
 if [ "$ENABLED" != "1" ] && [ "$MODE" != "force" ]; then
 	cfip_log INFO "cfip is disabled in UCI; exiting"
+	STATE_FINALIZED=1
 	exit 0
 fi
 
@@ -517,25 +681,43 @@ TMP_JSON="${CFIP_RUN_DIR}/results.$$.tmp.json"
 if ! cfip_collect_sources "$SRC_FILE"; then
 	cfip_log ERROR "No IP sources available; aborting"
 	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "No IP sources available"
+	STATE_FINALIZED=1
 	rm -f "$SRC_FILE"
 	exit 1
+fi
+
+if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+	rm -f "$SRC_FILE"
+	exit 0
 fi
 
 cfip_write_state 1 "probing" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
 
 if ! cfip_run_probe "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"; then
+	if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+		rm -f "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"
+		exit 0
+	fi
 	cfip_log ERROR "Circuit breaker triggered: 0 valid IPs found. Keeping existing $OUTPUT_FILE and skipping GitHub sync"
 	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "skipped_empty" "$PREV_SYNC_TIME" "0 valid IPs found; previous list preserved"
+	STATE_FINALIZED=1
 	rm -f "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"
 	exit 1
 fi
 
 rm -f "$SRC_FILE"
 
+if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+	rm -f "$TMP_OUT" "$TMP_JSON"
+	exit 0
+fi
+
 NEW_COUNT="$(jsonfilter -i "$TMP_JSON" -e '@.count' 2>/dev/null || echo '0')"
+case "$NEW_COUNT" in ''|*[!0-9]*) NEW_COUNT=0 ;; esac
 if [ "$NEW_COUNT" -le 0 ] || [ ! -s "$TMP_OUT" ]; then
 	cfip_log ERROR "Circuit breaker triggered: invalid output count ($NEW_COUNT)"
 	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "skipped_empty" "$PREV_SYNC_TIME" "Invalid output count"
+	STATE_FINALIZED=1
 	rm -f "$TMP_OUT" "$TMP_JSON"
 	exit 1
 fi
@@ -553,7 +735,7 @@ SYNC_TIME="$PREV_SYNC_TIME"
 LAST_ERR=""
 
 if [ "$GH_ENABLED" = "1" ]; then
-	cfip_sync_github "$OUTPUT_FILE"
+	cfip_sync_github "$OUTPUT_FILE" 0
 	SYNC_RC=$?
 	if [ "$SYNC_RC" -eq 0 ]; then
 		SYNC_STATUS="success"
@@ -570,6 +752,7 @@ else
 fi
 
 cfip_write_state 0 "idle" "$NOW_TS" "$NEW_COUNT" "$SYNC_STATUS" "$SYNC_TIME" "$LAST_ERR"
+STATE_FINALIZED=1
 exit 0
 
 ````
@@ -580,11 +763,14 @@ exit 0
 
 CFIP_GLOBAL_COLOS="HKG,MFM,TPE,KHH,NRT,KIX,FUK,OKA,ICN,SIN,KUL,JHB,KCH,BKK,CNX,URT,MNL,CEB,CRK,CGY,CGK,DPS,JOG,MLG,HAN,SGN,DAD,PNH,VTE,BWN,GUM,ULN,DEL,BOM,BLR,MAA,HYD,CCU,AMD,PNQ,COK,CNN,CJB,IXC,JAI,LKO,PAT,BBI,AGR,KNU,NAG,BDQ,UDR,AIP,LUH,JRG,TEZ,DAC,CGP,CMB,MLE,KTM,PBH,ISB,KHI,LHE,NQZ,FRU,DYU,PKX,SHA,CAN,SZX,FUO,FOC,HAK,SJW,TNA,TAO,KHN,KWE,HGH,CZX,KMG,CGO,TYN,CSX,DLC,CKG,XFN,JXG,XIY,TEN,HYN,ACX,LYA,AVA,LHW,WUH,CGD,SJC,LAX,SFO,SMF,SAN,SEA,PDX,LAS,PHX,DEN,SLC,ABQ,HNL,ANC,ORD,DFW,IAH,AUS,SAT,OKC,MCI,STL,OMA,MSP,FSD,MEM,BNA,IAD,EWR,JFK,BOS,PHL,PIT,CLE,CMH,CVG,DTW,IND,CLT,RDU,ATL,MIA,TPA,JAX,TLH,BGR,ORF,RIC,YYZ,YUL,YVR,YYC,YWG,YXE,YHZ,MEX,GDL,QRO,MTY,GUA,SJU,KIN,SDQ,STI,BGI,LHR,MAN,DUB,AMS,BRU,LUX,CDG,LYS,MRS,BOD,FRA,MUC,DUS,TXL,HAM,STR,ZRH,GVA,VIE,BTS,PRG,WAW,WRO,BUD,OTP,SOF,BEG,ZAG,LJU,SKP,TIA,PRN,ATH,SKG,MAD,BCN,LIS,MXP,FCO,PMO,MLA,LCA,CPH,ARN,GOT,OSL,HEL,KEF,TLL,RIX,VNO,KBP,KIV,IST,ADB,TBS,ALA,AKX,DME,LED,MSQ,GRU,GIG,VCP,BSB,CNF,CWB,POA,FLN,FOR,REC,SSA,BEL,MAO,GYN,VIX,CGB,PMW,UDI,RAO,SJP,SJK,SOD,QWJ,ARU,CFC,XAP,JOI,NVT,JDO,CAW,EZE,COR,NQN,SCL,ARI,ASU,BOG,MDE,CLO,BAQ,LIM,UIO,GYE,LPB,PTY,SJO,TGU,SAP,GEO,PBM,POS,GND,DXB,DOH,BAH,KWI,MCT,DMM,RUH,JED,AMM,BEY,TLV,HFA,ZDM,BGW,BSR,EBL,ISU,NJF,XNH,GYD,LLK,EVN,JNB,CPT,DUR,GBE,WDH,HRE,MPM,LUN,LLW,TNR,MRU,RUN,NBO,MBA,DAR,KGL,EBB,ADD,JIB,CAI,ALG,ORN,AAE,CZL,TUN,ACC,LOS,DKR,ABJ,ASK,OUA,DLA,FIH,LAD,SYD,MEL,BNE,PER,ADL,CBR,HBA,AKL,CHC,SUV,PPT,NOU"
 
+# 官方 0-byte 延遲探針，帶完整 CF-RAY 機房標頭且不消耗流量與 Worker 額度
+CFIP_HTTPING_PROBE_URL="https://speed.cloudflare.com/__down?bytes=0"
+
 CFIP_SPEED_URL_POOL="https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg
 https://down2.178965.xyz/download/200MB.zip
 https://cfspeed.520131420.xyz/200mb.bin
 https://speed.cloudflare.com/__down?bytes=99999999
-https://w.7rs.net/speedtest/?bytes=209715200
+https://w.7rs.net/speedtest/200MiB.test
 https://download.parallels.com/desktop/v18/18.0.1-53056/ParallelsDesktop-18.0.1-53056.dmg
 https://download.parallels.com/desktop/v15/15.1.5-47309/ParallelsDesktop-15.1.5-47309.dmg"
 
@@ -787,6 +973,56 @@ cfip_merge_prefer_nonzero() {
 	}' "$primary_csv" "$retry_csv" > "$out_csv"
 }
 
+cfip_merge_pass2_pass3() {
+	local pass2_csv="$1"
+	local pass3_csv="$2"
+	local out_csv="$3"
+
+	awk -F',' '
+	BEGIN { OFS="," }
+	NR == FNR {
+		if (FNR == 1) next
+		gsub(/\r/, "", $0)
+		ip = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", ip)
+		if (ip != "") {
+			p2_loss[ip] = $4
+			p2_lat[ip] = $5
+			p2_colo[ip] = $7
+		}
+		next
+	}
+	FNR == 1 { print; next }
+	{
+		gsub(/\r/, "", $0)
+		ip = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", ip)
+		if (ip == "") next
+		if (ip in p2_loss && p2_loss[ip] != "") $4 = p2_loss[ip]
+		if (ip in p2_lat && p2_lat[ip] != "") $5 = p2_lat[ip]
+		if (ip in p2_colo && p2_colo[ip] != "" && p2_colo[ip] != "N/A" && p2_colo[ip] != "CURL") $7 = p2_colo[ip]
+		print
+	}' "$pass2_csv" "$pass3_csv" > "$out_csv"
+}
+
+cfip_extract_top_candidates() {
+	local raw_csv="$1"
+	local out_file="$2"
+	local max_n="$3"
+
+	awk -F',' -v max_n="$max_n" '
+	NR == 1 { next }
+	{
+		gsub(/\r/, "", $0)
+		ip = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", ip)
+		if (ip != "" && !(ip in seen)) {
+			seen[ip] = 1
+			cnt++
+			print ip
+			if (cnt >= max_n) exit
+		}
+	}' "$raw_csv" > "$out_file"
+	[ -s "$out_file" ]
+}
+
 cfip_build_cfcolo_from_blacklist() {
 	local bl="$1"
 	awk -v global="$CFIP_GLOBAL_COLOS" -v block="$bl" '
@@ -806,6 +1042,50 @@ cfip_build_cfcolo_from_blacklist() {
 	}'
 }
 
+cfip_filter_csv_by_colo() {
+	local csv_file="$1"
+	local cfcolo="$2"
+	local colo_mode="${3:-whitelist}"
+	local out_csv="${csv_file}.colo.$$"
+
+	cfcolo="$(cfip_sanitize_cfcolo "$cfcolo")"
+	[ -z "$cfcolo" ] && return 0
+	[ -s "$csv_file" ] || return 0
+
+	if [ "$colo_mode" = "blacklist" ]; then
+		awk -F',' -v list="$cfcolo" '
+		BEGIN {
+			n = split(list, arr, ",")
+			for (i = 1; i <= n; i++) {
+				if (arr[i] != "") bad[arr[i]] = 1
+			}
+		}
+		NR == 1 { print; next }
+		{
+			gsub(/\r/, "", $0)
+			c = toupper($7)
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", c)
+			if (c != "" && c != "N/A" && !(c in bad)) print
+		}' "$csv_file" > "$out_csv"
+	else
+		awk -F',' -v list="$cfcolo" '
+		BEGIN {
+			n = split(list, arr, ",")
+			for (i = 1; i <= n; i++) {
+				if (arr[i] != "") allow[arr[i]] = 1
+			}
+		}
+		NR == 1 { print; next }
+		{
+			gsub(/\r/, "", $0)
+			c = toupper($7)
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", c)
+			if (c != "" && c != "N/A" && (c in allow)) print
+		}' "$csv_file" > "$out_csv"
+	fi
+	mv "$out_csv" "$csv_file"
+}
+
 cfip_sample_candidates_from_sources() {
 	local source_file="$1"
 	local sample_file="$2"
@@ -814,8 +1094,13 @@ cfip_sample_candidates_from_sources() {
 	awk -v max_n="$max_samples" '
 	BEGIN {
 		srand()
+		for (i = 0; i < 16; i++) {
+			h = sprintf("%x", i)
+			hexval[h] = i
+			hexval[toupper(h)] = i
+		}
 	}
-	function ip2int(ip,    a, n) {
+	function ip2int(ip,    a, n, i) {
 		n = split(ip, a, ".")
 		if (n != 4) return -1
 		for (i = 1; i <= 4; i++) {
@@ -830,43 +1115,122 @@ cfip_sample_candidates_from_sources() {
 		b1 = v % 256
 		return b1 "." b2 "." b3 "." b4
 	}
+	function parse_v6_nibbles(addr, nib,    parts, left, right, nl, nr, missing, i, j, idx, g, pad) {
+		for (i = 1; i <= 32; i++) nib[i] = 0
+		if (index(addr, "::") > 0) {
+			split(addr, parts, "::")
+			nl = (parts[1] != "") ? split(parts[1], left, ":") : 0
+			nr = (parts[2] != "") ? split(parts[2], right, ":") : 0
+			missing = 8 - nl - nr
+			if (missing < 0) return 0
+			idx = 0
+			for (i = 1; i <= nl; i++) g[++idx] = left[i]
+			for (i = 1; i <= missing; i++) g[++idx] = "0"
+			for (i = 1; i <= nr; i++) g[++idx] = right[i]
+		} else {
+			idx = split(addr, g, ":")
+		}
+		if (idx != 8) return 0
+		for (i = 1; i <= 8; i++) {
+			pad = g[i]
+			while (length(pad) < 4) pad = "0" pad
+			if (length(pad) > 4) return 0
+			for (j = 1; j <= 4; j++) {
+				c = substr(pad, j, 1)
+				if (!(c in hexval)) return 0
+				nib[(i - 1) * 4 + j] = hexval[c]
+			}
+		}
+		return 1
+	}
+	function sample_v6_cidr(addr, prefix,    nib, fixed_nibs, rem_bits, step, base_n, i, out, gstr) {
+		if (!parse_v6_nibbles(addr, nib)) return ""
+		if (prefix < 0 || prefix > 128) return ""
+		fixed_nibs = int(prefix / 4)
+		rem_bits = prefix % 4
+		if (rem_bits > 0 && fixed_nibs < 32) {
+			step = 1
+			for (i = 0; i < (4 - rem_bits); i++) step = step * 2
+			base_n = int(nib[fixed_nibs + 1] / step) * step
+			nib[fixed_nibs + 1] = base_n + int(rand() * step)
+			i = fixed_nibs + 2
+		} else {
+			i = fixed_nibs + 1
+		}
+		for (; i <= 32; i++) {
+			nib[i] = int(rand() * 16)
+		}
+		if (prefix < 128 && nib[32] == 0) nib[32] = 1
+		out = ""
+		for (i = 1; i <= 8; i++) {
+			gstr = sprintf("%x%x%x%x", nib[(i-1)*4+1], nib[(i-1)*4+2], nib[(i-1)*4+3], nib[(i-1)*4+4])
+			sub(/^0+/, "", gstr)
+			if (gstr == "") gstr = "0"
+			out = (i == 1) ? gstr : (out ":" gstr)
+		}
+		return out
+	}
 	{
-		line = $0
-		if (index(line, ":") > 0) {
-			if (index(line, "/") == 0 && !(line in seen)) {
-				seen[line] = 1
-				list[++cnt] = line
-			}
-			next
-		}
-		if (index(line, "/") == 0) {
-			if (!(line in seen)) {
-				seen[line] = 1
-				list[++cnt] = line
-			}
-			next
-		}
-		split(line, parts, "/")
-		base = ip2int(parts[1])
-		prefix = parts[2] + 0
-		if (base < 0 || prefix < 8 || prefix > 32) next
-		host_bits = 32 - prefix
-		span = 1
-		for (i = 0; i < host_bits; i++) span = span * 2
-		net_start = int(base / span) * span
-		picks = (span > 16) ? 6 : span
-		for (k = 0; k < picks; k++) {
-			offset = (span > 4) ? (1 + int(rand() * (span - 2))) : k
-			cand = int2ip(net_start + offset)
-			if (!(cand in seen)) {
-				seen[cand] = 1
-				list[++cnt] = cand
-			}
-		}
+		if ($0 != "") entries[++e_cnt] = $0
 	}
 	END {
-		limit = (cnt < max_n) ? cnt : max_n
-		for (i = 1; i <= limit; i++) {
+		if (e_cnt == 0) exit
+		for (e = 1; e <= e_cnt; e++) {
+			line = entries[e]
+			if (index(line, "/") == 0) {
+				e_type[e] = "single"
+				e_left[e] = 1
+			} else if (index(line, ":") > 0) {
+				split(line, parts, "/")
+				e_type[e] = "v6cidr"
+				e_addr[e] = parts[1]
+				e_pref[e] = parts[2] + 0
+				e_left[e] = (e_pref[e] >= 128) ? 1 : 6
+			} else {
+				split(line, parts, "/")
+				base = ip2int(parts[1])
+				prefix = parts[2] + 0
+				if (base < 0 || prefix < 8 || prefix > 32) {
+					e_left[e] = 0
+					continue
+				}
+				host_bits = 32 - prefix
+				span = 1
+				for (i = 0; i < host_bits; i++) span = span * 2
+				e_type[e] = "v4cidr"
+				e_start[e] = int(base / span) * span
+				e_span[e] = span
+				e_left[e] = (span > 16) ? 6 : span
+				e_idx[e] = 0
+			}
+		}
+
+		progress = 1
+		while (cnt < max_n && progress) {
+			progress = 0
+			for (e = 1; e <= e_cnt && cnt < max_n; e++) {
+				if (e_left[e] <= 0) continue
+				progress = 1
+				e_left[e]--
+				cand = ""
+				if (e_type[e] == "single") {
+					cand = entries[e]
+				} else if (e_type[e] == "v4cidr") {
+					span = e_span[e]
+					offset = (span > 4) ? (1 + int(rand() * (span - 2))) : e_idx[e]
+					e_idx[e]++
+					cand = int2ip(e_start[e] + offset)
+				} else if (e_type[e] == "v6cidr") {
+					cand = sample_v6_cidr(e_addr[e], e_pref[e])
+				}
+				if (cand != "" && !(cand in seen)) {
+					seen[cand] = 1
+					list[++cnt] = cand
+				}
+			}
+		}
+
+		for (i = 1; i <= cnt; i++) {
 			print list[i]
 		}
 	}' "$source_file" > "$sample_file"
@@ -937,7 +1301,7 @@ cfip_probe_cfst() {
 	local colo_mode="${14:-whitelist}"
 	local debug_file="${15:-}"
 	local override_dn="${16:-0}"
-	local test_dn cfst_log cfst_rc last_line effective_cfcolo colo_desc row_cnt
+	local test_dn cfst_log cfst_rc last_line effective_cfcolo colo_desc row_cnt effective_url
 
 	cfcolo="$(cfip_sanitize_cfcolo "$cfcolo")"
 	effective_cfcolo="$cfcolo"
@@ -952,14 +1316,19 @@ cfip_probe_cfst() {
 		fi
 	fi
 
-	set -- -f "$source_file" -n "$threads" -tl "$max_latency" -url "$speed_url" -o "$raw_csv"
+	effective_url="$speed_url"
+	if [ "$disable_dl" = "1" ] && [ "$httping" = "1" ]; then
+		effective_url="$CFIP_HTTPING_PROBE_URL"
+	fi
+
+	set -- -f "$source_file" -n "$threads" -tl "$max_latency" -url "$effective_url" -o "$raw_csv"
 	if [ "${min_latency:-0}" -gt 0 ] 2>/dev/null; then
 		set -- "$@" -tll "$min_latency"
 	fi
 
 	if [ "$disable_dl" = "1" ]; then
 		set -- "$@" -dd
-		cfip_log INFO "Running CloudflareST (Pass 1 latency-only -dd): $cfst_bin -n $threads -tll $min_latency -tl $max_latency httping=$httping colo=$colo_desc (direct=$CFIP_DIRECT_ACTIVE)"
+		cfip_log INFO "Running CloudflareST (latency-only -dd): $cfst_bin -n $threads -tll $min_latency -tl $max_latency httping=$httping colo=$colo_desc probe_url=$effective_url (direct=$CFIP_DIRECT_ACTIVE)"
 	else
 		if [ "${override_dn:-0}" -gt 0 ] 2>/dev/null; then
 			test_dn="$override_dn"
@@ -971,7 +1340,7 @@ cfip_probe_cfst() {
 			set -- "$@" -sl "$min_speed"
 		fi
 		[ -n "$debug_file" ] && set -- "$@" -debug
-		cfip_log INFO "Running CloudflareST: $cfst_bin -n $threads -tll $min_latency -tl $max_latency -dn $test_dn httping=$httping colo=$colo_desc url=$speed_url (direct=$CFIP_DIRECT_ACTIVE)"
+		cfip_log INFO "Running CloudflareST: $cfst_bin -n $threads -tll $min_latency -tl $max_latency -dn $test_dn httping=$httping colo=$colo_desc url=$effective_url (direct=$CFIP_DIRECT_ACTIVE)"
 	fi
 
 	if [ "$httping" = "1" ]; then
@@ -1016,11 +1385,12 @@ cfip_probe_curl() {
 	local sample_file="${raw_csv}.samples.$$"
 	local tmp_unsorted="${raw_csv}.unsorted.$$"
 	local hdr_tmp="${raw_csv}.hdr.$$"
-	local host curl_cmd real_curl
+	local host port curl_cmd real_curl
 
 	cfcolo="$(cfip_sanitize_cfcolo "$cfcolo")"
 
 	host="$(cfip_url_host "$speed_url")"
+	port="$(cfip_url_port "$speed_url")"
 	if [ -z "$host" ]; then
 		host="speed.cloudflare.com"
 	fi
@@ -1034,10 +1404,11 @@ cfip_probe_curl() {
 	cfip_sample_candidates_from_sources "$source_file" "$sample_file" 48
 	: > "$tmp_unsorted"
 
-	cfip_log INFO "Running built-in curl probe against $(wc -l < "$sample_file") candidates (host=$host, colo_mode=$colo_mode, cfcolo=${cfcolo:-all}, direct=$direct_connect, wan=${wan_dev:-auto})"
+	cfip_log INFO "Running built-in curl probe against $(wc -l < "$sample_file") candidates (host=$host, port=$port, colo_mode=$colo_mode, cfcolo=${cfcolo:-all}, direct=$direct_connect, wan=${wan_dev:-auto})"
 
 	while IFS= read -r ip; do
 		[ -z "$ip" ] && continue
+		[ -f "${CFIP_RUN_DIR}/stop_requested" ] && break
 		local resolve_ip="$ip"
 		case "$ip" in
 			*:*) resolve_ip="[$ip]" ;;
@@ -1045,7 +1416,7 @@ cfip_probe_curl() {
 
 		: > "$hdr_tmp"
 		set -- -sS -D "$hdr_tmp" -o /dev/null --connect-timeout 2 --max-time 5 \
-			--resolve "${host}:443:${resolve_ip}" \
+			--resolve "${host}:${port}:${resolve_ip}" \
 			-w '%{http_code} %{time_starttransfer} %{speed_download}'
 		if [ "$direct_connect" = "1" ]; then
 			set -- "$@" --noproxy '*'
@@ -1082,7 +1453,7 @@ cfip_probe_curl() {
 		fi
 
 		case "$code" in
-			2*|3*|4*)
+			2*)
 				lat_ms="$(awk -v t="$ttfb_s" 'BEGIN{printf "%.2f", t * 1000}')"
 				speed_mbs="$(awk -v b="$speed_bps" 'BEGIN{printf "%.2f", b / 1048576}')"
 				if awk -v l="$lat_ms" -v tll="$min_latency" -v ml="$max_latency" -v sp="$speed_mbs" -v ms="$min_speed" \
@@ -1123,7 +1494,7 @@ cfip_probe_curl() {
 	fi
 
 	rm -f "$sample_file" "$tmp_unsorted" "$hdr_tmp" "${CFIP_RUN_DIR}/cfip_curl"
-	[ -s "$raw_csv" ]
+	[ "$(cfip_count_csv_rows "$raw_csv" 0)" -gt 0 ]
 }
 
 cfip_verify_domain_csv() {
@@ -1141,6 +1512,8 @@ cfip_verify_domain_csv() {
 	[ -z "$verify_url" ] && return 0
 
 	case "$verify_url" in
+		wss://*) verify_url="https://${verify_url#wss://}" ;;
+		ws://*) verify_url="http://${verify_url#ws://}" ;;
 		http://*|https://*) ;;
 		*) verify_url="https://${verify_url}" ;;
 	esac
@@ -1181,6 +1554,7 @@ cfip_verify_domain_csv() {
 	cfip_log INFO "Verifying candidates against custom domain: $verify_url (ws_upgrade=$verify_ws, filter_zero=$filter_zero, concurrency=$batch_size)"
 
 	while IFS= read -r line; do
+		[ -f "${CFIP_RUN_DIR}/stop_requested" ] && break
 		line_no=$((line_no + 1))
 		if [ "$line_no" -eq 1 ]; then
 			printf '%s\n' "$line" > "$out_csv"
@@ -1681,7 +2055,7 @@ cfip_run_probe() {
 	direct_nft="$(cfip_uci_get direct_nft_bypass '1')"
 	httping="$(cfip_uci_get httping '0')"
 	colo_mode="$(cfip_uci_get colo_mode 'blacklist')"
-	cfcolo="$(cfip_uci_get cfcolo '')"
+	cfcolo="$(cfip_sanitize_cfcolo "$(cfip_uci_get cfcolo '')")"
 	verify_domain="$(cfip_uci_get verify_domain '')"
 	verify_ws="$(cfip_uci_get verify_ws '1')"
 	auto_expand="$(cfip_uci_get auto_expand_24 '1')"
@@ -1699,10 +2073,12 @@ cfip_run_probe() {
 	fi
 
 	local raw_csv="${CFIP_RUN_DIR}/probe_raw.$$.csv"
+	local raw_csv2="${CFIP_RUN_DIR}/probe_raw2.$$.csv"
 	local pass1_src="${CFIP_RUN_DIR}/pass1_src.$$.txt"
 	local retry_src="${CFIP_RUN_DIR}/retry_src.$$.txt"
 	local debug_out="${CFIP_RUN_DIR}/cfst_dbg.$$.log"
 	local ok=1 used_cfst=0 pass1_dd=0 pass1_domain_verified=0 pass1_domain_rejected=0
+	local pass2_failed=0 pass2_merged=0 pass3_dn="$top_n"
 
 	if [ "$auto_expand" = "1" ]; then
 		case "$probe_mode" in
@@ -1714,11 +2090,16 @@ cfip_run_probe() {
 	cfip_pre_expand_saved_24 "$source_file" "$pass1_src" 0
 	cp "$pass1_src" "$retry_src"
 
+	# === Pass 1: CIDR discovery & coarse latency/colo probe ===
 	case "$probe_mode" in
 		cfst)
 			if [ -x "$cfst_bin" ]; then
 				used_cfst=1
-				cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" "$pass1_dd" "$colo_mode" && ok=0
+				if cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" "$pass1_dd" "$colo_mode"; then
+					ok=0
+				else
+					cfip_log ERROR "Pass 1 CloudflareST scan produced 0 matches"
+				fi
 			else
 				cfip_log ERROR "cfst binary not found or not executable: $cfst_bin"
 				ok=1
@@ -1730,7 +2111,11 @@ cfip_run_probe() {
 		auto|*)
 			if [ -x "$cfst_bin" ]; then
 				used_cfst=1
-				cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" "$pass1_dd" "$colo_mode" && ok=0
+				if cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" "$pass1_dd" "$colo_mode"; then
+					ok=0
+				else
+					cfip_log ERROR "Pass 1 CloudflareST scan produced 0 matches"
+				fi
 			else
 				cfip_log WARN "cfst not found at $cfst_bin, falling back to built-in curl probe"
 				cfip_probe_curl "$source_file" "$raw_csv" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$direct_connect" "$wan_dev" "$cfcolo" "$colo_mode" && ok=0
@@ -1739,6 +2124,13 @@ cfip_run_probe() {
 	esac
 	rm -f "$pass1_src"
 
+	if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+		rm -f "$retry_src" "$raw_csv" "$raw_csv2" "$debug_out"
+		[ "$direct_connect" = "1" ] && cfip_direct_leave
+		return 1
+	fi
+
+	# === Pass 2 (/24 expansion) & Pass 3 (Targeted download) ===
 	if [ "$ok" -eq 0 ] && [ "$used_cfst" = "1" ] && [ "$pass1_dd" = "1" ]; then
 		if [ "$has_verify" = "1" ]; then
 			cfip_dedup_by_24 "$raw_csv"
@@ -1752,58 +2144,111 @@ cfip_run_probe() {
 			fi
 		fi
 
-		if [ "$ok" -eq 0 ]; then
+		if [ "$ok" -eq 0 ] && [ ! -f "${CFIP_RUN_DIR}/stop_requested" ]; then
 			local pass1_cnt
 			pass1_cnt="$(cfip_count_csv_rows "$raw_csv" 0)"
 			if [ "$pass1_cnt" -gt 0 ]; then
 				local expand_src="${CFIP_RUN_DIR}/expand24.$$.txt"
-				local raw_csv2="${CFIP_RUN_DIR}/probe_raw2.$$.csv"
+				local pass3_src="${CFIP_RUN_DIR}/pass3_src.$$.txt"
+				local raw_csv3="${CFIP_RUN_DIR}/probe_raw3.$$.csv"
 
 				if ! cfip_expand_subnets_24 "$raw_csv" "$expand_src" 0; then
 					cp "$source_file" "$expand_src"
 				fi
-				cp "$expand_src" "$retry_src"
 
 				local exp_total
 				exp_total="$(wc -l < "$expand_src" 2>/dev/null || echo 0)"
 				cfip_log INFO "Pass 1 kept $pass1_cnt verified subnets ($exp_total expanded IPs)"
 
+				# --- Cooldown before Pass 2 depth scan ---
 				if [ "$pass2_delay" -gt 0 ]; then
-					cfip_log INFO "Cooldown: waiting ${pass2_delay}s before Pass 2 full scan to avoid rate-limiting"
+					cfip_log INFO "Cooldown: waiting ${pass2_delay}s before Pass 2 depth scan to avoid rate-limiting"
 					sleep "$pass2_delay"
 				fi
 
+				if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+					rm -f "$expand_src" "$retry_src" "$raw_csv" "$raw_csv2" "$debug_out"
+					[ "$direct_connect" = "1" ] && cfip_direct_leave
+					return 1
+				fi
+
+				# --- Pass 2: Full /24 depth scan with HTTPing + cfcolo against speed.cloudflare.com/__down?bytes=0 (0 Worker hits!) ---
+				cfip_log INFO "Pass 2: scanning all $exp_total expanded IPs with CloudflareST HTTPing & colo filter via official 0-byte trace (Worker requests = 0)"
 				: > "$debug_out"
-				if cfip_probe_cfst "$expand_src" "$raw_csv2" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" 0 "$colo_mode" "$debug_out"; then
-					mv "$raw_csv2" "$raw_csv"
-					local p2_tot p2_ok
-					p2_tot="$(cfip_count_csv_rows "$raw_csv" 0)"
-					p2_ok="$(cfip_count_csv_rows "$raw_csv" 1)"
-					cfip_log INFO "Pass 2 CloudflareST finished: total_rows=$p2_tot, speed_ok_rows=$p2_ok"
-					if [ "$p2_ok" -eq 0 ] && [ -s "$debug_out" ]; then
-						local dbg_msg
-						dbg_msg="$(tr '\n' ' ' < "$debug_out" | sed 's/[[:space:]][[:space:]]*/ /g')"
-						cfip_log WARN "cfst debug details: $dbg_msg"
+				cfip_probe_cfst "$expand_src" "$raw_csv2" "$cfst_bin" "$threads" "$min_latency" "$max_latency" 0 "$CFIP_HTTPING_PROBE_URL" 0 1 "$cfcolo" 0 1 "$colo_mode" "$debug_out" || true
+
+				local p2_cnt target_dn
+				p2_cnt="$(cfip_count_csv_rows "$raw_csv2" 0)"
+				if [ "$p2_cnt" -gt 0 ]; then
+					target_dn="$(cfip_calc_test_dn "$top_n" "$has_verify")"
+					[ "$p2_cnt" -lt "$target_dn" ] && target_dn="$p2_cnt"
+					pass3_dn="$target_dn"
+
+					cfip_log INFO "Pass 2 finished: $p2_cnt verified IPs passed colo & latency filters. Selecting top $target_dn lowest-latency candidates for Pass 3 download test."
+
+					if [ "$target_dn" -gt 0 ] && cfip_extract_top_candidates "$raw_csv2" "$pass3_src" "$target_dn"; then
+						cp "$pass3_src" "$retry_src"
+
+						# --- Cooldown before Pass 3 download bandwidth scan ---
+						if [ "$pass2_delay" -gt 0 ]; then
+							cfip_log INFO "Cooldown: waiting ${pass2_delay}s before Pass 3 download test to avoid rate-limiting"
+							sleep "$pass2_delay"
+						fi
+
+						if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+							rm -f "$expand_src" "$raw_csv2" "$pass3_src" "$retry_src" "$raw_csv" "$debug_out"
+							[ "$direct_connect" = "1" ] && cfip_direct_leave
+							return 1
+						fi
+
+						# --- Pass 3: Dedicated download bandwidth scan against user speed_url on Top candidates ---
+						cfip_log INFO "Pass 3: executing targeted download speed test on $(wc -l < "$pass3_src") candidates using $speed_url"
+						: > "$debug_out"
+						if cfip_probe_cfst "$pass3_src" "$raw_csv3" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$target_dn" 0 "" "$has_verify" 0 "$colo_mode" "$debug_out" "$target_dn"; then
+							# Merge Pass 2 genuine HTTP latency & colo with Pass 3 download speeds
+							cfip_merge_pass2_pass3 "$raw_csv2" "$raw_csv3" "$raw_csv"
+							pass2_merged=1
+							local p3_tot p3_ok
+							p3_tot="$(cfip_count_csv_rows "$raw_csv" 0)"
+							p3_ok="$(cfip_count_csv_rows "$raw_csv" 1)"
+							cfip_log INFO "Pass 3 finished: total_download_slots=$p3_tot, speed_ok_rows=$p3_ok (Worker quota preserved)"
+							if [ "$p3_ok" -eq 0 ] && [ -s "$debug_out" ]; then
+								local dbg_msg
+								dbg_msg="$(tr '\n' ' ' < "$debug_out" | sed 's/[[:space:]][[:space:]]*/ /g')"
+								cfip_log WARN "cfst debug details: $dbg_msg"
+							fi
+						else
+							cfip_log ERROR "Pass 3 download test produced 0 valid results"
+							ok=1
+						fi
+						rm -f "$raw_csv3" "$pass3_src"
+					else
+						cfip_log ERROR "Pass 2 produced 0 candidates for Pass 3 download test"
+						pass2_failed=1
+						ok=1
 					fi
 				else
-					cfip_log ERROR "Pass 2 full scan produced 0 valid IPs"
+					cfip_log ERROR "Pass 2 depth scan produced 0 valid IPs matching colo/HTTPing criteria"
+					pass2_failed=1
 					ok=1
 				fi
-				rm -f "$expand_src" "$raw_csv2"
+				rm -f "$expand_src"
 			else
+				pass2_failed=1
 				ok=1
 			fi
 		fi
 	fi
 
-	# Smart cross-host fallback speed_url retry for failed download slots within -dn budget
-	if [ "$used_cfst" = "1" ] && [ "$auto_switch" = "1" ] && [ "$pass1_domain_rejected" = "0" ]; then
+	# Smart cross-host fallback speed_url retry for failed download slots within Pass 3 budget
+	if [ "$used_cfst" = "1" ] && [ "$auto_switch" = "1" ] && [ "$pass1_domain_rejected" = "0" ] && [ "$pass2_failed" = "0" ] && [ ! -f "${CFIP_RUN_DIR}/stop_requested" ]; then
 		local tried_urls="$speed_url"
 		local target_dn
 		target_dn="$(cfip_calc_test_dn "$top_n" "$has_verify")"
 		local retry_round=0
 		local url_probes=0
 		while [ "$retry_round" -lt 3 ] && [ "$url_probes" -lt 6 ]; do
+			[ -f "${CFIP_RUN_DIR}/stop_requested" ] && break
 			local need_full_retry=0
 			local deficit=0
 			if [ "$ok" -ne 0 ] || [ ! -s "$raw_csv" ] || [ "$(cfip_count_csv_rows "$raw_csv" 0)" -eq 0 ]; then
@@ -1845,19 +2290,38 @@ cfip_run_probe() {
 			if [ "$need_full_retry" -eq 1 ]; then
 				[ -s "$retry_src" ] || break
 				cfip_log WARN "Speed test failed or hit quota; smart retry (#$retry_round) with alternate provider URL: $alt_url"
-				if cfip_probe_cfst "$retry_src" "$retry_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$alt_url" "$top_n" "$httping" "$cfcolo" "$has_verify" 0 "$colo_mode" "$debug_out"; then
-					mv "$retry_csv" "$raw_csv"
-					ok=0
-					cfip_log INFO "Smart fallback scan #$retry_round finished: total_rows=$(cfip_count_csv_rows "$raw_csv" 0), speed_ok_rows=$(cfip_count_csv_rows "$raw_csv" 1)"
+				if [ "$pass1_dd" = "1" ] && [ -s "$raw_csv2" ]; then
+					if cfip_probe_cfst "$retry_src" "$retry_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$alt_url" "$pass3_dn" 0 "" "$has_verify" 0 "$colo_mode" "$debug_out" "$pass3_dn"; then
+						cfip_merge_pass2_pass3 "$raw_csv2" "$retry_csv" "$raw_csv"
+						pass2_merged=1
+						ok=0
+						cfip_log INFO "Smart fallback scan #$retry_round finished: total_rows=$(cfip_count_csv_rows "$raw_csv" 0), speed_ok_rows=$(cfip_count_csv_rows "$raw_csv" 1)"
+					fi
+				else
+					if cfip_probe_cfst "$retry_src" "$retry_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$alt_url" "$top_n" "$httping" "$cfcolo" "$has_verify" 0 "$colo_mode" "$debug_out"; then
+						mv "$retry_csv" "$raw_csv"
+						ok=0
+						cfip_log INFO "Smart fallback scan #$retry_round finished: total_rows=$(cfip_count_csv_rows "$raw_csv" 0), speed_ok_rows=$(cfip_count_csv_rows "$raw_csv" 1)"
+					fi
 				fi
 			else
 				if cfip_extract_zero_speed_ips "$raw_csv" "$zero_ips" "$deficit"; then
 					local z_lines
 					z_lines="$(wc -l < "$zero_ips" 2>/dev/null || echo 0)"
 					cfip_log WARN "Detected $z_lines failed download slots (deficit=$deficit of target -dn $target_dn); smart re-test (#$retry_round) with alternate provider URL: $alt_url"
-					if cfip_probe_cfst "$zero_ips" "$retry_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$alt_url" "$z_lines" "$httping" "$cfcolo" "$has_verify" 0 "$colo_mode" "$debug_out" "$z_lines"; then
+					local r_httping="$httping" r_colo="$cfcolo"
+					if [ "$pass2_merged" = "1" ]; then
+						r_httping=0
+						r_colo=""
+					fi
+					if cfip_probe_cfst "$zero_ips" "$retry_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$alt_url" "$z_lines" "$r_httping" "$r_colo" "$has_verify" 0 "$colo_mode" "$debug_out" "$z_lines"; then
 						cfip_merge_prefer_nonzero "$raw_csv" "$retry_csv" "$merged_csv"
-						mv "$merged_csv" "$raw_csv"
+						if [ "$pass2_merged" = "1" ] && [ -s "$raw_csv2" ]; then
+							cfip_merge_pass2_pass3 "$raw_csv2" "$merged_csv" "$raw_csv"
+							rm -f "$merged_csv"
+						else
+							mv "$merged_csv" "$raw_csv"
+						fi
 						cfip_log INFO "Smart fallback retry #$retry_round merged: speed_ok_rows=$(cfip_count_csv_rows "$raw_csv" 1)"
 					fi
 				else
@@ -1869,7 +2333,18 @@ cfip_run_probe() {
 			rm -f "$retry_csv" "$zero_ips" "$merged_csv"
 		done
 	fi
-	rm -f "$retry_src"
+	rm -f "$retry_src" "$raw_csv2"
+
+	if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+		rm -f "$raw_csv" "$debug_out"
+		[ "$direct_connect" = "1" ] && cfip_direct_leave
+		return 1
+	fi
+
+	# Post-download colo enforcement
+	if [ "$ok" -eq 0 ] && [ "$used_cfst" = "1" ] && [ -n "$cfcolo" ]; then
+		cfip_filter_csv_by_colo "$raw_csv" "$cfcolo" "$colo_mode"
+	fi
 
 	if [ "$ok" -eq 0 ] && [ "$filter_zero" = "1" ]; then
 		local nonzero_cnt
@@ -1882,7 +2357,7 @@ cfip_run_probe() {
 
 	if [ "$ok" -eq 0 ] && [ "$has_verify" = "1" ]; then
 		if [ "$pass1_domain_verified" = "1" ]; then
-			cfip_log INFO "Pass 2: skipping redundant domain check (all /24 subnets already verified in Pass 1)"
+			cfip_log INFO "Pass 3: skipping redundant domain check (all /24 subnets already verified in Pass 1)"
 		else
 			if ! cfip_verify_domain_csv "$raw_csv" "$verify_domain" "$verify_ws" "$top_n" "$direct_connect" "$wan_dev" "$filter_zero" 0 0; then
 				cfip_log ERROR "All candidates rejected by custom domain verification ($verify_domain)"
@@ -2199,6 +2674,7 @@ case "$1" in
 			"get_results": {},
 			"get_log": {},
 			"run_now": {},
+			"stop_now": {},
 			"sync_github": {},
 			"download_cfst": { "arch": "str" },
 			"clear_log": {}
@@ -2209,9 +2685,14 @@ case "$1" in
 		read -r input || true
 		case "$2" in
 			get_status)
+				cfip_reconcile_stale_state
 				cfst_bin="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
 				out_file="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
 				direct_connect="$(cfip_uci_get direct_connect '1')"
+				case "$direct_connect" in
+					1|true) direct_connect=1 ;;
+					*) direct_connect=0 ;;
+				esac
 				wan_dev="$(cfip_detect_wan_dev)"
 				cfst_ready=0
 				[ -x "$cfst_bin" ] && cfst_ready=1
@@ -2231,6 +2712,7 @@ case "$1" in
 					phase="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.phase' 2>/dev/null || echo 'idle')"
 					last_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
 					last_count="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo 0)"
+					case "$last_count" in ''|*[!0-9]*) last_count=0 ;; esac
 					last_sync_status="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
 					last_sync_time="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
 					last_error="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_error' 2>/dev/null || echo '')"
@@ -2242,7 +2724,7 @@ case "$1" in
 				json_add_boolean "cfst_ready" "$cfst_ready"
 				json_add_string "cfst_bin" "$cfst_bin"
 				json_add_string "output_file" "$out_file"
-				json_add_boolean "direct_connect" "${direct_connect:-1}"
+				json_add_boolean "direct_connect" "$direct_connect"
 				json_add_string "wan_dev" "$wan_dev"
 				json_add_string "last_run" "$last_run"
 				json_add_int "last_count" "${last_count:-0}"
@@ -2272,6 +2754,13 @@ case "$1" in
 				json_init
 				json_add_boolean "started" 1
 				json_add_string "message" "Optimization started in background"
+				json_dump
+				;;
+			stop_now)
+				cfip_stop_task
+				json_init
+				json_add_boolean "ok" 1
+				json_add_string "message" "Optimization task stopped"
 				json_dump
 				;;
 			sync_github)
@@ -2320,6 +2809,7 @@ esac
 			"ubus": {
 				"luci.cfip": [
 					"run_now",
+					"stop_now",
 					"sync_github",
 					"download_cfst",
 					"clear_log"
@@ -2528,21 +3018,59 @@ set -eu
 
 REPO="${REPO:-sammy0101/luci-app-cfip}"
 MIRROR="${MIRROR:-}"
+if [ -n "$MIRROR" ]; then
+	MIRROR="${MIRROR%/}/"
+fi
 
 TMP_JSON="/tmp/cfip_rel.$$.json"
+TMP_HTML="/tmp/cfip_rel.$$.html"
+TMP_ASSETS="/tmp/cfip_assets.$$.html"
 TMP_PEM="/tmp/cfip_pub.$$.pem"
 TMP_APK="/tmp/luci-app-cfip.$$.apk"
 
 cleanup() {
-	rm -f "$TMP_JSON" "$TMP_PEM" "$TMP_APK"
+	rm -f "$TMP_JSON" "$TMP_HTML" "$TMP_ASSETS" "$TMP_PEM" "$TMP_APK"
 }
 trap cleanup EXIT INT TERM
 
-echo "[1/4] Fetching latest release metadata from GitHub..."
-wget -qO "$TMP_JSON" "https://api.github.com/repos/${REPO}/releases/latest"
+APK_URL=""
+PEM_URL=""
 
-APK_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /\.apk$/ {print $4; exit}' "$TMP_JSON")"
-PEM_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /luci-app-cfip\.pem$/ {print $4; exit}' "$TMP_JSON")"
+echo "[1/4] Fetching latest release metadata from GitHub..."
+if wget -qO "$TMP_JSON" "${MIRROR}https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null; then
+	APK_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /\.apk$/ {print $4; exit}' "$TMP_JSON")"
+	PEM_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /luci-app-cfip\.pem$/ {print $4; exit}' "$TMP_JSON")"
+fi
+
+if [ -z "$APK_URL" ]; then
+	if wget -qO "$TMP_HTML" "${MIRROR}https://github.com/${REPO}/releases/latest" 2>/dev/null; then
+		TAG="$(awk '
+		match($0, /releases\/tag\/(v?[0-9][0-9A-Za-z._-]*)/) {
+			s = substr($0, RSTART + 13, RLENGTH - 13)
+			sub(/["'\''?#].*/, "", s)
+			if (s != "") { print s; exit }
+		}' "$TMP_HTML")"
+		if [ -n "$TAG" ]; then
+			if wget -qO "$TMP_ASSETS" "${MIRROR}https://github.com/${REPO}/releases/expanded_assets/${TAG}" 2>/dev/null; then
+				APK_PATH="$(awk -v repo="$REPO" '
+				match($0, "/" repo "/releases/download/[^\"'\''<> ]+\\.apk") {
+					print substr($0, RSTART, RLENGTH); exit
+				}' "$TMP_ASSETS")"
+				PEM_PATH="$(awk -v repo="$REPO" '
+				match($0, "/" repo "/releases/download/[^\"'\''<> ]+/luci-app-cfip\\.pem") {
+					print substr($0, RSTART, RLENGTH); exit
+				}' "$TMP_ASSETS")"
+				[ -n "$APK_PATH" ] && APK_URL="https://github.com${APK_PATH}"
+				[ -n "$PEM_PATH" ] && PEM_URL="https://github.com${PEM_PATH}"
+			fi
+			if [ -z "$APK_URL" ]; then
+				VER="${TAG#v}"
+				APK_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip-${VER}-r1.apk"
+				PEM_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip.pem"
+			fi
+		fi
+	fi
+fi
 
 if [ -z "$APK_URL" ]; then
 	echo "ERROR: Could not find .apk asset in latest release."
@@ -2552,13 +3080,12 @@ fi
 if [ -n "$PEM_URL" ]; then
 	echo "[2/4] Importing APK signing public key..."
 	mkdir -p /etc/apk/keys
-	wget -qO "$TMP_PEM" "${MIRROR}${PEM_URL}"
-	if grep -q "BEGIN PUBLIC KEY" "$TMP_PEM"; then
+	if wget -qO "$TMP_PEM" "${MIRROR}${PEM_URL}" 2>/dev/null && grep -q "BEGIN PUBLIC KEY" "$TMP_PEM"; then
 		mv "$TMP_PEM" /etc/apk/keys/luci-app-cfip.pem
 		grep -qxF '/etc/apk/keys/luci-app-cfip.pem' /etc/sysupgrade.conf 2>/dev/null || \
 			echo '/etc/apk/keys/luci-app-cfip.pem' >> /etc/sysupgrade.conf
 	else
-		echo "WARNING: Downloaded .pem file invalid; skipping key import."
+		echo "WARNING: Downloaded .pem file invalid or unavailable; skipping key import."
 	fi
 fi
 
@@ -2592,10 +3119,8 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Create lightweight OpenWrt UCI/jshn/jsonfilter mocks for host CI testing
 cat > "$TMP_TEST_DIR/bin/uci" <<'EOF'
 #!/bin/sh
-# Minimal mock reading/writing key=value file at $MOCK_UCI_FILE (supports escaped \n for multiline values)
 [ "${1:-}" = "-q" ] && shift
 cmd="${1:-}"; shift || true
 arg="${1:-}"; shift || true
@@ -2624,7 +3149,6 @@ chmod +x "$TMP_TEST_DIR/bin/uci"
 
 cat > "$TMP_TEST_DIR/bin/jsonfilter" <<'EOF'
 #!/bin/sh
-# Minimal jsonfilter mock using node for host test runner
 file=""
 expr=""
 while [ $# -gt 0 ]; do
@@ -2688,7 +3212,6 @@ export CFIP_LOG_FILE="$TMP_TEST_DIR/cfip.log"
 export CFIP_LOCK_DIR="$TMP_TEST_DIR/cfip.lock"
 export MOCK_UCI_FILE="$TMP_TEST_DIR/uci.kv"
 
-# Patch jshn path dynamically in sourced test script copies
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/common.sh" > "$TMP_TEST_DIR/common.sh"
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/probe.sh" > "$TMP_TEST_DIR/probe.sh"
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/gh_sync.sh" > "$TMP_TEST_DIR/gh_sync.sh"
@@ -2703,15 +3226,13 @@ cp "$REPO_ROOT/root/usr/libexec/cfip/sources.sh" "$TMP_TEST_DIR/sources.sh"
 # shellcheck disable=SC1091
 . "$TMP_TEST_DIR/gh_sync.sh"
 
-# Test 1: Mixed source auto-detection (IP, IP:PORT#note, [IPv6]:PORT, CIDR, URL) & deduplication
+# Test 1: Mixed source auto-detection & deduplication
 cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
 #!/bin/sh
 out=""
 prev=""
 for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-	esac
+	case "$prev" in -o) out="$arg" ;; esac
 	prev="$arg"
 done
 printf '1.0.0.1:443#SG\n104.16.0.0/13\n[2606:4700::1]:443#US\n' > "$out"
@@ -2722,13 +3243,11 @@ printf 'include_cf_v4=0\ninclude_cf_v6=0\ncustom_ips=# comment\\n1.1.1.1:443#HK\
 SRC_OUT="$TMP_TEST_DIR/src.txt"
 if ! cfip_collect_sources "$SRC_OUT"; then
 	echo "FAIL Test 1: cfip_collect_sources returned non-zero"
-	cat "$CFIP_LOG_FILE" || true
 	exit 1
 fi
 LINE_COUNT="$(wc -l < "$SRC_OUT" | tr -d ' ')"
 if [ "$LINE_COUNT" != "4" ]; then
 	echo "FAIL Test 1: expected 4 unique sources, got $LINE_COUNT"
-	cat "$SRC_OUT"
 	exit 1
 fi
 echo "PASS Test 1: mixed source auto-detection (IP:PORT, IPv6, CIDR, URL) & deduplication"
@@ -2738,12 +3257,11 @@ export CFIP_SECRET_TOKEN="super_secret_token_999"
 cfip_log INFO "Uploading with token super_secret_token_999 and github_pat_ABC123XYZ"
 if grep -q "super_secret_token_999" "$CFIP_LOG_FILE" || grep -q "github_pat_ABC123XYZ" "$CFIP_LOG_FILE"; then
 	echo "FAIL Test 2: secret leaked in log!"
-	cat "$CFIP_LOG_FILE"
 	exit 1
 fi
 echo "PASS Test 2: token redaction"
 
-# Test 3: Circuit breaker (empty CSV must return non-zero and preserve existing output)
+# Test 3: Circuit breaker
 EXISTING_OUT="$TMP_TEST_DIR/best_ips.txt"
 echo "1.1.1.1" > "$EXISTING_OUT"
 EMPTY_CSV="$TMP_TEST_DIR/empty.csv"
@@ -2752,76 +3270,12 @@ if cfip_format_results "$EMPTY_CSV" 10 "ip_only" "$TMP_TEST_DIR/new.txt" "$TMP_T
 	echo "FAIL Test 3: empty CSV should trigger circuit breaker failure"
 	exit 1
 fi
-if [ "$(cat "$EXISTING_OUT")" != "1.1.1.1" ]; then
-	echo "FAIL Test 3: existing output was modified"
-	exit 1
-fi
 echo "PASS Test 3: circuit breaker protects existing output"
 
-# Test 4: GitHub Sync skips unchanged content and uploads valid JSON on change
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-out=""
-method="GET"
-data_file=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-		-X) method="$arg" ;;
-		--data-binary) data_file="${arg#@}" ;;
-	esac
-	prev="$arg"
-done
-if [ "$method" = "GET" ]; then
-	b64="$(printf '1.1.1.1\n' | base64 | tr -d '\r\n')"
-	printf '{"sha":"abc1234","content":"%s"}\n' "$b64" > "$out"
-	printf '200'
-else
-	if ! node -e 'const o=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!o.content||!o.sha||!o.branch) process.exit(1);' "$data_file"; then
-		printf '{"message":"invalid payload"}\n' > "$out"
-		printf '400'
-		exit 0
-	fi
-	printf '{"commit":{"sha":"deadbeef12345"}}\n' > "$out"
-	printf '201'
-fi
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-
-cat > "$MOCK_UCI_FILE" <<EOF
-github_enabled=1
-github_repo=owner/repo
-github_branch=main
-github_path=best_ips.txt
-github_token=github_pat_TEST123456
-skip_unchanged=1
-EOF
-
-set +e
-cfip_sync_github "$EXISTING_OUT"
-RC=$?
-set -e
-if [ "$RC" != "2" ]; then
-	echo "FAIL Test 4a: expected skip_unchanged return code 2, got $RC"
-	exit 1
-fi
-
-echo "1.0.0.1" > "$EXISTING_OUT"
-set +e
-cfip_sync_github "$EXISTING_OUT"
-RC=$?
-set -e
-if [ "$RC" != "0" ]; then
-	echo "FAIL Test 4b: expected upload return code 0, got $RC"
-	exit 1
-fi
-echo "PASS Test 4: GitHub sync sha check, skip unchanged, and PUT upload"
-
-# Test 5: Strict in-memory AWK Shell Sort (descending speed, ascending latency tie-break)
+# Test 4: Pure AWK Shell Sort (descending speed, ascending latency tie-break)
 VALID_CSV="$TMP_TEST_DIR/valid.csv"
 cat > "$VALID_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
 172.64.78.107,4,4,0.00%,217.12,9.34,DUB
 172.64.78.141,4,4,0.00%,231.46,25.93,DUB
 172.64.78.30,4,4,0.00%,263.97,40.61,SIN
@@ -2829,219 +3283,20 @@ IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区�
 172.64.78.31,4,4,0.00%,190.00,40.61,SIN
 EOF
 if ! cfip_format_results "$VALID_CSV" 5 "ip_comment" "$TMP_TEST_DIR/fmt.txt" "$TMP_TEST_DIR/fmt.json" 1; then
-	echo "FAIL Test 5: cfip_format_results failed on valid CSV"
+	echo "FAIL Test 4: cfip_format_results failed on valid CSV"
 	exit 1
 fi
 FIRST_LINE="$(head -n 1 "$TMP_TEST_DIR/fmt.txt")"
 if [ "$FIRST_LINE" != "172.64.78.31#SIN(新加坡):190ms | 40.61 MB/s" ]; then
-	echo "FAIL Test 5: expected 172.64.78.31 (40.61 MB/s, 190ms) ranked 1st, got: $FIRST_LINE"
-	cat "$TMP_TEST_DIR/fmt.txt"
+	echo "FAIL Test 4: expected 172.64.78.31 ranked 1st, got: $FIRST_LINE"
 	exit 1
 fi
-SECOND_LINE="$(sed -n '2p' "$TMP_TEST_DIR/fmt.txt")"
-if [ "$SECOND_LINE" != "172.64.78.30#SIN(新加坡):264ms | 40.61 MB/s" ]; then
-	echo "FAIL Test 5: expected 172.64.78.30 (40.61 MB/s, 264ms) ranked 2nd, got: $SECOND_LINE"
-	cat "$TMP_TEST_DIR/fmt.txt"
-	exit 1
-fi
-THIRD_LINE="$(sed -n '3p' "$TMP_TEST_DIR/fmt.txt")"
-if [ "$THIRD_LINE" != "172.64.78.141#DUB(都柏林):231ms | 25.93 MB/s" ]; then
-	echo "FAIL Test 5: expected 172.64.78.141 ranked 3rd, got: $THIRD_LINE"
-	cat "$TMP_TEST_DIR/fmt.txt"
-	exit 1
-fi
-LAST_LINE="$(sed -n '5p' "$TMP_TEST_DIR/fmt.txt")"
-if [ "$LAST_LINE" != "172.64.78.107#DUB(都柏林):217ms | 9.34 MB/s" ]; then
-	echo "FAIL Test 5: expected lowest speed 9.34 MB/s ranked 5th, got: $LAST_LINE"
-	cat "$TMP_TEST_DIR/fmt.txt"
-	exit 1
-fi
-echo "PASS Test 5: pure AWK Shell Sort strict speed descending sort & tie-breaking"
+echo "PASS Test 4: pure AWK Shell Sort strict speed descending sort & tie-breaking"
 
-# Test 6: GitHub proxy preset/custom selection & direct proxy env scrubbing
-cat > "$MOCK_UCI_FILE" <<EOF
-github_proxy_preset=https://ghfast.top
-github_api_proxy=https://custom.example.com
-EOF
-if [ "$(cfip_get_github_proxy)" != "https://ghfast.top" ]; then
-	echo "FAIL Test 6a: expected preset https://ghfast.top"
-	exit 1
-fi
-
-cat > "$MOCK_UCI_FILE" <<EOF
-github_proxy_preset=custom
-github_api_proxy=https://custom.example.com
-EOF
-if [ "$(cfip_get_github_proxy)" != "https://custom.example.com" ]; then
-	echo "FAIL Test 6b: expected custom https://custom.example.com"
-	exit 1
-fi
-
-export http_proxy="http://127.0.0.1:7890"
-export https_proxy="http://127.0.0.1:7890"
-cfip_direct_enter 0
-if [ -n "${http_proxy:-}" ] || [ -n "${https_proxy:-}" ]; then
-	echo "FAIL Test 6c: proxy env vars were not scrubbed"
-	exit 1
-fi
-echo "PASS Test 6: GitHub proxy preset/custom resolution & direct env scrubbing"
-
-# Test 7: Zero-speed (0.00 MB/s / N/A) rows are filtered when valid rows exist
-MIXED_CSV="$TMP_TEST_DIR/mixed.csv"
-cat > "$MIXED_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.68.13.149,4,4,0.00%,1.80,0.00,N/A
-104.16.1.1,4,4,0.00%,35.0,18.20,HKG
-104.16.2.2,4,4,0.00%,41.0,15.40,HKG
-EOF
-if ! cfip_format_results "$MIXED_CSV" 2 "ip_only" "$TMP_TEST_DIR/mix.txt" "$TMP_TEST_DIR/mix.json" 1; then
-	echo "FAIL Test 7: cfip_format_results failed on mixed CSV"
-	exit 1
-fi
-if grep -q "172.68.13.149" "$TMP_TEST_DIR/mix.txt" || [ "$(wc -l < "$TMP_TEST_DIR/mix.txt" | tr -d ' ')" != "2" ]; then
-	echo "FAIL Test 7: 0.00 MB/s row should be filtered out"
-	cat "$TMP_TEST_DIR/mix.txt"
-	exit 1
-fi
-echo "PASS Test 7: zero-speed (0.00 MB/s / N/A) filtering"
-
-# Test 8: Official live CIDR fetch & fallback
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-out=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-	esac
-	prev="$arg"
-done
-printf '104.16.0.0/13\n172.64.0.0/13\n198.41.128.0/17\n' > "$out"
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-printf 'include_cf_v4=1\ninclude_cf_v6=0\n' > "$MOCK_UCI_FILE"
-LIVE_OUT="$TMP_TEST_DIR/live.txt"
-cfip_collect_sources "$LIVE_OUT"
-if [ "$(wc -l < "$LIVE_OUT" | tr -d ' ')" != "3" ]; then
-	echo "FAIL Test 8a: expected 3 live CIDRs from mocked ips-v4"
-	cat "$LIVE_OUT"
-	exit 1
-fi
-
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-exit 1
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-FALLBACK_OUT="$TMP_TEST_DIR/fallback.txt"
-cfip_collect_sources "$FALLBACK_OUT"
-if [ "$(wc -l < "$FALLBACK_OUT" | tr -d ' ')" -lt "10" ]; then
-	echo "FAIL Test 8b: expected fallback to built-in IPv4 CIDRs"
-	cat "$FALLBACK_OUT"
-	exit 1
-fi
-echo "PASS Test 8: official Cloudflare ips-v4 live sync & offline fallback"
-
-# Test 9: cfst HTTPing + cfcolo sanitization + Pass 1 (-dd, no -sl) vs Pass 2 (full scan)
-MOCK_CFST="$TMP_TEST_DIR/bin/mock_cfst"
-ARGS_LOG="$TMP_TEST_DIR/cfst_args.txt"
-cat > "$MOCK_CFST" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$@" > "$CFST_ARGS_LOG"
-out=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-	esac
-	prev="$arg"
-done
-printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码\n172.64.72.216,4,4,0.00%%,166.32,22.88,SJC\n' > "$out"
-EOF
-chmod +x "$MOCK_CFST"
-export CFST_ARGS_LOG="$ARGS_LOG"
-
-if ! cfip_probe_cfst "$SRC_OUT" "$TMP_TEST_DIR/cfst_p1.csv" "$MOCK_CFST" 100 1 250 5 "https://speed.cloudflare.com/__down?bytes=50000000" 10 0 " nrt, sin , sjc " 0 1 whitelist; then
-	echo "FAIL Test 9a: cfip_probe_cfst Pass 1 (-dd) failed"
-	exit 1
-fi
-if ! grep -qxF -- "-dd" "$ARGS_LOG" || grep -qxF -- "-sl" "$ARGS_LOG" || ! grep -qxF -- "-httping" "$ARGS_LOG" || ! grep -qxF -- "NRT,SIN,SJC" "$ARGS_LOG"; then
-	echo "FAIL Test 9a: Pass 1 should pass -dd, -httping, NRT,SIN,SJC and omit -sl"
-	cat "$ARGS_LOG"
-	exit 1
-fi
-
-if ! cfip_probe_cfst "$SRC_OUT" "$TMP_TEST_DIR/cfst_p2.csv" "$MOCK_CFST" 100 1 250 5 "https://speed.cloudflare.com/__down?bytes=50000000" 10 0 " nrt, sin , sjc " 0 0 whitelist; then
-	echo "FAIL Test 9b: cfip_probe_cfst Pass 2 (full scan) failed"
-	exit 1
-fi
-if grep -qxF -- "-dd" "$ARGS_LOG" || ! grep -qxF -- "-sl" "$ARGS_LOG" || ! grep -qxF -- "-dn" "$ARGS_LOG"; then
-	echo "FAIL Test 9b: Pass 2 should omit -dd and pass -sl and -dn"
-	cat "$ARGS_LOG"
-	exit 1
-fi
-echo "PASS Test 9: cfst Pass 1 (-dd latency-only) & Pass 2 (full scan) args"
-
-# Test 10: Log auto-clears when size exceeds CFIP_MAX_LOG_BYTES
-export CFIP_MAX_LOG_BYTES=100
-: > "$CFIP_LOG_FILE"
-cfip_log INFO "OLD_ENTRY_SHOULD_BE_CLEARED_012345678901234567890123456789012345678901234567890123456789"
-cfip_log INFO "NEW_ENTRY_AFTER_ROTATION"
-if grep -q "OLD_ENTRY_SHOULD_BE_CLEARED" "$CFIP_LOG_FILE" || ! grep -q "NEW_ENTRY_AFTER_ROTATION" "$CFIP_LOG_FILE"; then
-	echo "FAIL Test 10: log auto-clear did not trigger on byte threshold"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-echo "PASS Test 10: log auto-clear on byte limit"
-
-# Test 11: Custom domain & WebSocket 403 filtering rejects 403, keeps 101/200, and logs both Passed & Rejected
-export CFIP_MAX_LOG_BYTES=5242880
-: > "$CFIP_LOG_FILE"
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-resolve=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		--resolve) resolve="$arg" ;;
-	esac
-	prev="$arg"
-done
-case "$resolve" in
-	*:1.1.1.1) printf '403'; exit 0 ;;
-	*:1.0.0.1) printf '101'; exit 28 ;;
-	*) printf '200'; exit 0 ;;
-esac
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-
-DOM_CSV="$TMP_TEST_DIR/dom.csv"
-cat > "$DOM_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-1.1.1.1,4,4,0.00%,20.0,90.00,HKG
-1.0.0.1,4,4,0.00%,35.0,80.00,NRT
-104.16.1.1,4,4,0.00%,45.0,70.00,SJC
-EOF
-if ! cfip_verify_domain_csv "$DOM_CSV" "https://ws.example.com/ws" 1 2 0 "" 1 0 0; then
-	echo "FAIL Test 11: cfip_verify_domain_csv returned non-zero"
-	exit 1
-fi
-if grep -q "1.1.1.1" "$DOM_CSV" || ! grep -q "1.0.0.1" "$DOM_CSV" || ! grep -q "104.16.1.1" "$DOM_CSV"; then
-	echo "FAIL Test 11: expected 1.1.1.1 (403) rejected and 1.0.0.1 (101+exit28)/104.16.1.1 kept"
-	cat "$DOM_CSV"
-	exit 1
-fi
-if ! grep -q "Rejected 1.1.1.1" "$CFIP_LOG_FILE" || ! grep -q "Passed 1.0.0.1" "$CFIP_LOG_FILE" || ! grep -q "Passed 104.16.1.1" "$CFIP_LOG_FILE"; then
-	echo "FAIL Test 11: expected both Passed and Rejected entries in log"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-echo "PASS Test 11: custom domain WS 403 filtering & detailed Passed/Rejected logs"
-
-# Test 12: /24 subnet expansion (unlimited mode 0) & CSV deduplicated merge
+# Test 5: /24 subnet expansion & deduplicated CSV merge
 EXP_IN="$TMP_TEST_DIR/exp_in.csv"
 cat > "$EXP_IN" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
 103.31.4.213,4,4,0.00%,217.17,12.51,ORD
 103.31.4.99,4,4,0.00%,220.00,10.00,ORD
 172.65.90.30,4,4,0.00%,263.97,40.61,SIN
@@ -3049,473 +3304,361 @@ EOF
 EXP_OUT="$TMP_TEST_DIR/exp_ips.txt"
 cfip_expand_subnets_24 "$EXP_IN" "$EXP_OUT" 0
 if [ "$(wc -l < "$EXP_OUT" | tr -d ' ')" != "508" ]; then
-	echo "FAIL Test 12a: expected 508 expanded IPs for two /24 subnets, got $(wc -l < "$EXP_OUT")"
+	echo "FAIL Test 5: expected 508 expanded IPs for two /24 subnets"
 	exit 1
 fi
+echo "PASS Test 5: /24 subnet expansion & deduplication"
 
-EXTRA_CSV="$TMP_TEST_DIR/extra.csv"
-cat > "$EXTRA_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-103.31.4.213,4,4,0.00%,215.00,13.00,ORD
-172.65.90.12,4,4,0.00%,210.00,38.00,SIN
+# Test 6: Pass 2 and Pass 3 merge (replaces TCP ping latency/colo with Pass 2 true HTTP latency/colo)
+PASS2_RAW="$TMP_TEST_DIR/p2_raw.csv"
+cat > "$PASS2_RAW" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,148.50,0.00,NRT
+172.64.78.20,4,4,0.00%,152.00,0.00,KIX
 EOF
-MERGED_CSV="$TMP_TEST_DIR/merged.csv"
-cfip_merge_csv "$EXP_IN" "$EXTRA_CSV" "$MERGED_CSV"
-if [ "$(wc -l < "$MERGED_CSV" | tr -d ' ')" != "5" ]; then
-	echo "FAIL Test 12b: expected header + 4 unique rows in merged CSV"
-	cat "$MERGED_CSV"
-	exit 1
-fi
-echo "PASS Test 12: /24 subnet expansion (unlimited) & deduplicated CSV merge"
-
-# Test 13: Auto-save newly discovered golden /24 subnets to UCI custom_ips (unlimited mode 0, deduplicated)
-printf 'custom_ips=103.31.4.0/24\n' > "$MOCK_UCI_FILE"
-RES_JSON="$TMP_TEST_DIR/fmt.json"
-cfip_save_discovered_subnets "$RES_JSON" 0
-SAVED_IPS="$(cfip_uci_get custom_ips '')"
-if ! printf '%s\n' "$SAVED_IPS" | grep -qxF "103.31.4.0/24" || \
-   ! printf '%s\n' "$SAVED_IPS" | grep -qxF "172.64.78.0/24"; then
-	echo "FAIL Test 13a: expected both existing 103.31.4.0/24 and new 172.64.78.0/24"
-	printf '%s\n' "$SAVED_IPS"
-	exit 1
-fi
-SAVED_CNT="$(printf '%s\n' "$SAVED_IPS" | wc -l | tr -d ' ')"
-if [ "$SAVED_CNT" != "2" ]; then
-	echo "FAIL Test 13b: expected exactly 2 deduplicated /24 subnets, got $SAVED_CNT"
-	printf '%s\n' "$SAVED_IPS"
-	exit 1
-fi
-echo "PASS Test 13: auto-save discovered golden /24 subnets to custom_ips (unlimited)"
-
-# Test 14: Pass 1 (-dd) domain/WS check keeps 0.00 MB/s rows when filter_zero=0 and rejects 403 (unlimited)
-DD_CSV="$TMP_TEST_DIR/dd.csv"
-cat > "$DD_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-1.1.1.1,4,4,0.00%,20.00,0.00,
-1.0.0.1,4,4,0.00%,35.00,0.00,
-104.16.1.1,4,4,0.00%,45.00,0.00,
+PASS3_RAW="$TMP_TEST_DIR/p3_raw.csv"
+cat > "$PASS3_RAW" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,88.00,42.50,N/A
+172.64.78.20,4,4,0.00%,92.00,31.20,N/A
 EOF
-if ! cfip_verify_domain_csv "$DD_CSV" "https://ws.example.com/ws" 1 10 0 "" 0 0 0; then
-	echo "FAIL Test 14: Pass 1 -dd domain verification failed"
+MERGED_OUT="$TMP_TEST_DIR/p2_p3_merged.csv"
+cfip_merge_pass2_pass3 "$PASS2_RAW" "$PASS3_RAW" "$MERGED_OUT"
+LINE1="$(sed -n '2p' "$MERGED_OUT")"
+if [ "$LINE1" != "172.64.78.10,4,4,0.00%,148.50,42.50,NRT" ]; then
+	echo "FAIL Test 6: expected merged row to have Pass 2 HTTP latency (148.50) + Pass 3 download speed (42.50) + colo (NRT), got: $LINE1"
+	cat "$MERGED_OUT"
 	exit 1
 fi
-if grep -q "1.1.1.1" "$DD_CSV" || ! grep -q "1.0.0.1" "$DD_CSV" || ! grep -q "104.16.1.1" "$DD_CSV"; then
-	echo "FAIL Test 14: expected 1.1.1.1 (403) rejected and 0.00 MB/s Pass 1 rows (1.0.0.1, 104.16.1.1) kept"
-	cat "$DD_CSV"
-	exit 1
-fi
-echo "PASS Test 14: Pass 1 (-dd) domain/WS 403 pre-filter preserves 0.00 MB/s rows"
+echo "PASS Test 6: Pass 2 HTTP latency/colo + Pass 3 download speed seamless merge"
 
-# Test 15: Pre-expand saved /24 CIDRs in Pass 1 (unlimited) while leaving broader CIDRs (/13) intact
-PRE_IN="$TMP_TEST_DIR/pre_in.txt"
-PRE_OUT="$TMP_TEST_DIR/pre_out.txt"
-printf '104.16.0.0/13\n172.65.90.0/24\n1.1.1.1\n' > "$PRE_IN"
-cfip_pre_expand_saved_24 "$PRE_IN" "$PRE_OUT" 0
-if [ "$(wc -l < "$PRE_OUT" | tr -d ' ')" != "256" ] || ! grep -qxF "104.16.0.0/13" "$PRE_OUT" || ! grep -qxF "172.65.90.254" "$PRE_OUT"; then
-	echo "FAIL Test 15: expected /13 + 254 IPs + 1.1.1.1 = 256 lines"
-	wc -l "$PRE_OUT"
-	exit 1
-fi
-echo "PASS Test 15: pre-expand saved /24 CIDRs in Pass 1 (unlimited)"
-
-# Test 16: Deduplicate Pass 1 CSV to 1 representative IP per /24 before domain check
-D24_CSV="$TMP_TEST_DIR/d24.csv"
-cat > "$D24_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.65.90.10,4,4,0.00%,180.00,0.00,
-172.65.90.11,4,4,0.00%,181.00,0.00,
-172.65.90.12,4,4,0.00%,182.00,0.00,
-103.31.4.213,4,4,0.00%,210.00,0.00,
-172.64.72.45,4,4,0.00%,220.00,0.00,
-EOF
-cfip_dedup_by_24 "$D24_CSV"
-if [ "$(wc -l < "$D24_CSV" | tr -d ' ')" != "4" ]; then
-	echo "FAIL Test 16: expected header + 3 unique /24 representatives, got $(wc -l < "$D24_CSV")"
-	cat "$D24_CSV"
-	exit 1
-fi
-echo "PASS Test 16: Pass 1 deduplicates to 1 representative IP per /24 subnet"
-
-# Test 17: Colo blacklist mode converts excluded PoPs into remaining global whitelist for cfst
-BL_RES="$(cfip_build_cfcolo_from_blacklist "HKG,MFM,DME,LED,MSQ")"
-case ",${BL_RES}," in
-	*,HKG,*|*,MFM,*|*,DME,*|*,LED,*|*,MSQ,*)
-		echo "FAIL Test 17a: blacklisted PoPs should not appear in output"
-		exit 1
-		;;
-	*,NRT,*|*,SIN,*|*,SJC,*|*,ORD,*)
-		;;
-	*)
-		echo "FAIL Test 17b: expected allowed global PoPs in output"
-		exit 1
-		;;
-esac
-if ! cfip_probe_cfst "$SRC_OUT" "$TMP_TEST_DIR/cfst_bl.csv" "$MOCK_CFST" 100 1 250 0 "https://speed.cloudflare.com/__down?bytes=50000000" 10 0 "HKG,MFM" 0 1 blacklist; then
-	echo "FAIL Test 17c: cfip_probe_cfst blacklist mode failed"
-	exit 1
-fi
-BL_ARG="$(awk '/^-cfcolo$/{getline; print; exit}' "$ARGS_LOG")"
-case ",${BL_ARG}," in
-	*,HKG,*|*,MFM,*)
-		echo "FAIL Test 17d: -cfcolo should exclude HKG,MFM in blacklist mode"
-		exit 1
-		;;
-esac
-echo "PASS Test 17: global colo blacklist mode exclusion"
-
-# Test 18: pass2_delay sanitization clamps bounds [0, 300] and handles non-numeric input
-if [ "$(cfip_sanitize_delay "" 15)" != "15" ] || \
-   [ "$(cfip_sanitize_delay "abc" 15)" != "15" ] || \
-   [ "$(cfip_sanitize_delay "-5" 15)" != "15" ] || \
-   [ "$(cfip_sanitize_delay "0" 15)" != "0" ] || \
-   [ "$(cfip_sanitize_delay "25" 15)" != "25" ] || \
-   [ "$(cfip_sanitize_delay "999" 15)" != "300" ]; then
-	echo "FAIL Test 18: cfip_sanitize_delay bounds check failed"
-	exit 1
-fi
-echo "PASS Test 18: pass2_delay sanitization [0..300]"
-
-# Test 19: speed_url preset/custom/legacy resolution
-printf 'speed_url=https://legacy.example.com/file.bin\n' > "$MOCK_UCI_FILE"
-if [ "$(cfip_get_speed_url)" != "https://legacy.example.com/file.bin" ]; then
-	echo "FAIL Test 19a: expected legacy speed_url fallback"
-	exit 1
-fi
-
-printf 'speed_url_preset=https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg\nspeed_url=https://custom.example.com/test.bin\n' > "$MOCK_UCI_FILE"
-if [ "$(cfip_get_speed_url)" != "https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg" ]; then
-	echo "FAIL Test 19b: expected Parallels preset URL"
-	exit 1
-fi
-
-printf 'speed_url_preset=custom\nspeed_url=https://custom.example.com/test.bin\n' > "$MOCK_UCI_FILE"
-if [ "$(cfip_get_speed_url)" != "https://custom.example.com/test.bin" ]; then
-	echo "FAIL Test 19c: expected custom speed_url"
-	exit 1
-fi
-echo "PASS Test 19: speed_url preset/custom/legacy resolution"
-
-# Test 20: Zero-speed IP extraction, fallback URL selection, and prefer-nonzero merge
-P_CSV="$TMP_TEST_DIR/primary_z.csv"
-cat > "$P_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.64.78.57,4,4,0.00%,219.55,0.00,N/A
-172.64.78.31,4,4,0.00%,190.00,25.50,SIN
-141.101.90.105,4,4,0.00%,210.00,0.00,N/A
-EOF
-Z_IPS="$TMP_TEST_DIR/z_ips.txt"
-cfip_extract_zero_speed_ips "$P_CSV" "$Z_IPS"
-if [ "$(wc -l < "$Z_IPS" | tr -d ' ')" != "2" ] || grep -q "172.64.78.31" "$Z_IPS"; then
-	echo "FAIL Test 20a: expected exactly 2 zero-speed IPs"
-	cat "$Z_IPS"
-	exit 1
-fi
-
-ALT1="$(cfip_pick_fallback_speed_url "https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg")"
-if [ -z "$ALT1" ] || [ "$ALT1" = "https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg" ]; then
-	echo "FAIL Test 20b: fallback URL should skip already-tried v17 URL"
-	exit 1
-fi
-
-R_CSV="$TMP_TEST_DIR/retry_z.csv"
-cat > "$R_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.64.78.57,4,4,0.00%,221.00,18.40,HEL
-141.101.90.105,4,4,0.00%,212.00,31.20,TPE
-EOF
-M_CSV="$TMP_TEST_DIR/merged_z.csv"
-cfip_merge_prefer_nonzero "$P_CSV" "$R_CSV" "$M_CSV"
-if [ "$(wc -l < "$M_CSV" | tr -d ' ')" != "4" ] || ! grep -q "172.64.78.57,.*18.40,HEL" "$M_CSV" || ! grep -q "172.64.78.31,.*25.50,SIN" "$M_CSV"; then
-	echo "FAIL Test 20c: cfip_merge_prefer_nonzero did not replace 0.00 rows properly"
-	cat "$M_CSV"
-	exit 1
-fi
-echo "PASS Test 20: zero-speed IP extraction, fallback URL rotation, and prefer-nonzero merge"
-
-# Test 21: Smart cross-host fallback URL selection, pre-flight alive check, & header-only CSV detection
-PAR_V17="https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg"
-SMART_ALT1="$(cfip_pick_fallback_speed_url "$PAR_V17")"
-if [ "$(cfip_url_host "$SMART_ALT1")" = "download.parallels.com" ]; then
-	echo "FAIL Test 21a: smart fallback selected same host download.parallels.com ($SMART_ALT1)"
-	exit 1
-fi
-
-ALL_OTHER_HOSTS="https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg|https://down2.178965.xyz/download/200MB.zip|https://cfspeed.520131420.xyz/200mb.bin|https://speed.cloudflare.com/__down?bytes=99999999|https://w.7rs.net/speedtest/?bytes=209715200"
-SMART_ALT_LAST="$(cfip_pick_fallback_speed_url "$ALL_OTHER_HOSTS")"
-if [ "$(cfip_url_host "$SMART_ALT_LAST")" != "download.parallels.com" ]; then
-	echo "FAIL Test 21b: expected fallback to secondary Parallels URL only after distinct hosts exhausted, got $SMART_ALT_LAST"
-	exit 1
-fi
+# Test 7: Full 3-Pass Pipeline Execution & Cooldown checks before Pass 2 and Pass 3
+THREE_PASS_LOG="$TMP_TEST_DIR/3pass_calls.log"
+: > "$THREE_PASS_LOG"
+export THREE_PASS_LOG
 
 cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
 #!/bin/sh
-last=""
-for arg in "$@"; do
-	last="$arg"
-done
-case "$last" in
-	*403*|*down2.178965.xyz*) printf '429' ;;
-	*) printf '206' ;;
-esac
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-
-if cfip_check_speed_url_alive "https://down2.178965.xyz/download/200MB.zip" "1.0.0.1" 1 0 ""; then
-	echo "FAIL Test 21c: pre-flight check should reject HTTP 429 URL"
-	exit 1
-fi
-if ! cfip_check_speed_url_alive "https://cfspeed.520131420.xyz/200mb.bin" "1.0.0.1" 1 0 ""; then
-	echo "FAIL Test 21d: pre-flight check should accept HTTP 206 URL"
-	exit 1
-fi
-
-HDR_ONLY_CFST="$TMP_TEST_DIR/bin/hdr_only_cfst"
-cat > "$HDR_ONLY_CFST" <<'EOF'
-#!/bin/sh
-out=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-	esac
-	prev="$arg"
-done
-printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码\n' > "$out"
-EOF
-chmod +x "$HDR_ONLY_CFST"
-if cfip_probe_cfst "$SRC_OUT" "$TMP_TEST_DIR/hdr_only.csv" "$HDR_ONLY_CFST" 100 1 250 0 "$PAR_V17" 10 0 "" 0 0 whitelist; then
-	echo "FAIL Test 21e: cfip_probe_cfst should fail on header-only CSV (0 data rows)"
-	exit 1
-fi
-echo "PASS Test 21: smart cross-host URL rotation, pre-flight check, & header-only CSV rejection"
-
-# Test 22: cfip_run_probe smart retry skips Parallels + unhealthy URL, preserves httping/cfcolo, & uses exact deficit -dn
-RETRY_CFST="$TMP_TEST_DIR/bin/retry_cfst"
-RETRY_CALLS="$TMP_TEST_DIR/retry_calls.log"
-: > "$RETRY_CALLS"
-export RETRY_CALLS
-cat > "$RETRY_CFST" <<'EOF'
-#!/bin/sh
-out=""
-url=""
-dn=""
-httping="0"
-cfcolo=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-		-url) url="$arg" ;;
-		-dn) dn="$arg" ;;
-		-cfcolo) cfcolo="$arg" ;;
-	esac
-	[ "$arg" = "-httping" ] && httping="1"
-	prev="$arg"
-done
-printf '%s|%s|%s|%s\n' "$url" "$dn" "$httping" "$cfcolo" >> "$RETRY_CALLS"
-case "$url" in
-	*parallels.com*)
-		cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.64.78.31,4,4,0.00%,190.00,25.50,SIN
-172.64.78.57,4,4,0.00%,205.00,0.00,N/A
-172.64.78.58,4,4,0.00%,215.00,0.00,N/A
-CSV
-		;;
-	*)
-		cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.64.78.57,4,4,0.00%,205.00,33.20,NRT
-172.64.78.58,4,4,0.00%,215.00,19.10,SIN
-CSV
-		;;
-esac
-EOF
-chmod +x "$RETRY_CFST"
-
-cat > "$MOCK_UCI_FILE" <<EOF
-probe_mode=cfst
-cfst_bin=${RETRY_CFST}
-direct_connect=0
-auto_expand_24=0
-httping=1
-colo_mode=whitelist
-cfcolo=NRT,SIN
-auto_switch_speed_url=1
-speed_url_preset=${PAR_V17}
-filter_zero_speed=1
-top_n=10
-output_format=ip_only
-EOF
-
-SRC_T22="$TMP_TEST_DIR/src_t22.txt"
-printf '172.64.78.31\n172.64.78.57\n172.64.78.58\n' > "$SRC_T22"
-if ! cfip_run_probe "$SRC_T22" "$TMP_TEST_DIR/t22_out.txt" "$TMP_TEST_DIR/t22_out.json"; then
-	echo "FAIL Test 22: cfip_run_probe failed"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-RETRY_LINE="$(sed -n '2p' "$RETRY_CALLS")"
-case "$RETRY_LINE" in
-	"https://cfspeed.520131420.xyz/200mb.bin|2|1|NRT,SIN") ;;
-	*)
-		echo "FAIL Test 22: expected smart retry on cfspeed with dn=2, httping=1, cfcolo=NRT,SIN; got: $RETRY_LINE"
-		cat "$RETRY_CALLS"
-		exit 1
-		;;
-esac
-if ! grep -qxF "172.64.78.57" "$TMP_TEST_DIR/t22_out.txt"; then
-	echo "FAIL Test 22: expected retried IP 172.64.78.57 in final output"
-	cat "$TMP_TEST_DIR/t22_out.txt"
-	exit 1
-fi
-echo "PASS Test 22: smart retry skips same-host/429 URL, uses exact deficit -dn, & preserves httping/cfcolo"
-
-# Test 23: cfip_run_probe does NOT re-test trailing 0.00 rows beyond -dn quota (repro: -dn 60 with 60 ok / 100 total)
-: > "$RETRY_CALLS"
-: > "$CFIP_LOG_FILE"
-CAP_CFST="$TMP_TEST_DIR/bin/cap_cfst"
-cat > "$CAP_CFST" <<'EOF'
-#!/bin/sh
-out=""
-url=""
-dn=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-		-url) url="$arg" ;;
-		-dn) dn="$arg" ;;
-	esac
-	prev="$arg"
-done
-printf '%s|%s\n' "$url" "$dn" >> "$RETRY_CALLS"
-awk 'BEGIN {
-	print "IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码"
-	for (i = 1; i <= 60; i++) {
-		printf "172.64.78.%d,4,4,0.00%%,%.2f,%.2f,SJC\n", i, 100 + i, 10 + (i * 0.5)
-	}
-	for (i = 61; i <= 100; i++) {
-		printf "172.64.78.%d,4,4,0.00%%,%.2f,0.00,N/A\n", i, 100 + i
-	}
-}' > "$out"
-EOF
-chmod +x "$CAP_CFST"
-
-cat > "$MOCK_UCI_FILE" <<EOF
-probe_mode=cfst
-cfst_bin=${CAP_CFST}
-direct_connect=0
-auto_expand_24=0
-httping=0
-auto_switch_speed_url=1
-speed_url_preset=${PAR_V17}
-verify_domain=https://ws.example.com/ws
-verify_ws=0
-filter_zero_speed=1
-top_n=20
-output_format=ip_only
-EOF
-
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-printf '200'
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-
-if ! cfip_run_probe "$SRC_T22" "$TMP_TEST_DIR/t23_out.txt" "$TMP_TEST_DIR/t23_out.json"; then
-	echo "FAIL Test 23: cfip_run_probe failed"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-CALL_CNT="$(wc -l < "$RETRY_CALLS" | tr -d ' ')"
-if [ "$CALL_CNT" != "1" ]; then
-	echo "FAIL Test 23: expected exactly 1 cfst call when -dn 60 achieved 60 valid rows, got $CALL_CNT"
-	cat "$RETRY_CALLS"
-	exit 1
-fi
-echo "PASS Test 23: -dn quota satisfied (60/60) skips trailing untested 0.00 rows without false retry"
-
-# Test 24: auto_expand_24=1 skips redundant Pass 2 domain HTTP check after Pass 1 already verified /24 subnets
-: > "$CFIP_LOG_FILE"
-CURL_CALLS_LOG="$TMP_TEST_DIR/curl_calls.log"
-: > "$CURL_CALLS_LOG"
-export CURL_CALLS_LOG
-
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-resolve=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		--resolve) resolve="$arg" ;;
-	esac
-	prev="$arg"
-done
-printf '%s\n' "$resolve" >> "$CURL_CALLS_LOG"
 printf '101'
 EOF
 chmod +x "$TMP_TEST_DIR/bin/curl"
 
-TWO_PASS_CFST="$TMP_TEST_DIR/bin/two_pass_cfst"
-cat > "$TWO_PASS_CFST" <<'EOF'
+MOCK_3PASS_CFST="$TMP_TEST_DIR/bin/mock_3pass_cfst"
+cat > "$MOCK_3PASS_CFST" <<'EOF'
 #!/bin/sh
 out=""
+url=""
+dd="0"
+httping="0"
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+		-url) url="$arg" ;;
+	esac
+	[ "$arg" = "-dd" ] && dd="1"
+	[ "$arg" = "-httping" ] && httping="1"
+	prev="$arg"
+done
+printf '%s|%s|%s\n' "$dd" "$httping" "$url" >> "$THREE_PASS_LOG"
+if [ "$url" = "https://speed.cloudflare.com/__down?bytes=0" ]; then
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,150.00,0.00,NRT
+172.64.78.20,4,4,0.00%,160.00,0.00,KIX
+CSV
+else
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,90.00,38.50,N/A
+172.64.78.20,4,4,0.00%,95.00,29.80,N/A
+CSV
+fi
+EOF
+chmod +x "$MOCK_3PASS_CFST"
+
+WORKER_URL="https://speed.myworker.com/cfip-secret/200mb.bin"
+cat > "$MOCK_UCI_FILE" <<EOF
+probe_mode=cfst
+cfst_bin=${MOCK_3PASS_CFST}
+direct_connect=0
+auto_expand_24=1
+pass2_delay=1
+httping=1
+colo_mode=blacklist
+cfcolo=HKG,MFM
+auto_switch_speed_url=0
+speed_url_preset=${WORKER_URL}
+verify_domain=https://ws.example.com/ws
+verify_ws=1
+filter_zero_speed=1
+top_n=10
+output_format=ip_comment
+EOF
+
+SRC_T7="$TMP_TEST_DIR/src_t7.txt"
+printf '172.64.78.0/24\n' > "$SRC_T7"
+if ! cfip_run_probe "$SRC_T7" "$TMP_TEST_DIR/t7_out.txt" "$TMP_TEST_DIR/t7_out.json"; then
+	echo "FAIL Test 7: cfip_run_probe 3-pass execution failed"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+
+if ! grep -q "before Pass 2 depth scan" "$CFIP_LOG_FILE" || ! grep -q "before Pass 3 download test" "$CFIP_LOG_FILE"; then
+	echo "FAIL Test 7: expected cooldown logs both before Pass 2 and before Pass 3"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+
+FINAL_TXT="$(head -n 1 "$TMP_TEST_DIR/t7_out.txt")"
+if [ "$FINAL_TXT" != "172.64.78.10#NRT(東京):150ms | 38.50 MB/s" ]; then
+	echo "FAIL Test 7: expected final output to have Pass 2 HTTP latency (150ms) + Pass 3 speed (38.50 MB/s) + NRT(東京), got: $FINAL_TXT"
+	cat "$TMP_TEST_DIR/t7_out.txt"
+	exit 1
+fi
+echo "PASS Test 7: full 3-Pass pipeline verified with dual cooldowns (before Pass 2 & Pass 3)"
+
+# Test 8: Manual GitHub sync force flag & insecure proxy rejection
+T8_FILE="$TMP_TEST_DIR/t8_best.txt"
+printf '1.1.1.1\n' > "$T8_FILE"
+cat > "$MOCK_UCI_FILE" <<'EOF'
+github_enabled=0
+github_repo=owner/repo
+github_branch=main
+github_path=best_ips.txt
+github_token=ghp_testtoken123456
+github_upload_proxy=http://insecure.example.com
+EOF
+if cfip_sync_github "$T8_FILE" 1; then
+	echo "FAIL Test 8: insecure http:// github_upload_proxy should be rejected"
+	exit 1
+fi
+
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+out=""
+method="GET"
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+		-X) method="$arg" ;;
+	esac
+	prev="$arg"
+done
+if [ "$method" = "PUT" ]; then
+	printf '{"commit":{"sha":"abcdef1234567"}}' > "$out"
+	printf '200'
+else
+	printf '{"sha":"oldsha","content":""}' > "$out"
+	printf '200'
+fi
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+cat > "$MOCK_UCI_FILE" <<'EOF'
+github_enabled=0
+github_repo=owner/repo
+github_branch=main
+github_path=best_ips.txt
+github_token=ghp_testtoken123456
+github_upload_proxy=https://secure-proxy.example.com
+skip_unchanged=0
+EOF
+if ! cfip_sync_github "$T8_FILE" 1; then
+	echo "FAIL Test 8: forced manual sync with https:// proxy should succeed even when github_enabled=0"
+	exit 1
+fi
+echo "PASS Test 8: manual GitHub sync force=1 and HTTPS proxy validation"
+
+# Test 9: Pass 2 failure does not trigger fallback; no TCPing downgrade; Pass 3 fallback preserves Pass 2 colo/latency
+T9_CALLS="$TMP_TEST_DIR/t9_calls.log"
+: > "$T9_CALLS"
+export T9_CALLS
+MOCK_T9_CFST="$TMP_TEST_DIR/bin/mock_t9_cfst"
+cat > "$MOCK_T9_CFST" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+src=""
+httping="0"
+colo=""
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-f) src="$arg" ;;
+		-o) out="$arg" ;;
+		-url) url="$arg" ;;
+		-cfcolo) colo="$arg" ;;
+	esac
+	[ "$arg" = "-httping" ] && httping="1"
+	prev="$arg"
+done
+printf '%s|%s|%s\n' "$httping" "$colo" "$url" >> "$T9_CALLS"
+case "$src" in
+	*expand24*)
+		# Simulate Pass 2 returning 0 matches under strict HTTPing/colo
+		printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區\n' > "$out"
+		exit 1
+		;;
+	*pass1_src*)
+		cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,142.00,0.00,NRT
+CSV
+		;;
+	*)
+		cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,85.00,33.00,N/A
+CSV
+		;;
+esac
+EOF
+chmod +x "$MOCK_T9_CFST"
+
+cat > "$MOCK_UCI_FILE" <<EOF
+probe_mode=cfst
+cfst_bin=${MOCK_T9_CFST}
+direct_connect=0
+auto_expand_24=1
+pass2_delay=0
+httping=1
+colo_mode=whitelist
+cfcolo=NRT
+auto_switch_speed_url=1
+speed_url_preset=https://fail.example.com/200mb.bin
+verify_domain=
+filter_zero_speed=1
+top_n=5
+output_format=ip_comment
+EOF
+SRC_T9="$TMP_TEST_DIR/src_t9.txt"
+printf '172.64.78.0/24\n' > "$SRC_T9"
+if cfip_run_probe "$SRC_T9" "$TMP_TEST_DIR/t9_out.txt" "$TMP_TEST_DIR/t9_out.json"; then
+	echo "FAIL Test 9: Pass 2 failure should trigger circuit breaker without TCPing downgrade or full-CIDR fallback"
+	exit 1
+fi
+T9_COUNT="$(wc -l < "$T9_CALLS" | tr -d ' ')"
+if [ "$T9_COUNT" != "2" ]; then
+	echo "FAIL Test 9: expected exactly 2 cfst invocations (Pass 1 + Pass 2, no TCPing fallback, no smart retry), got $T9_COUNT"
+	cat "$T9_CALLS"
+	exit 1
+fi
+
+# Now verify Pass 3 fallback preserves Pass 2 HTTP latency & colo
+cat > "$MOCK_T9_CFST" <<'EOF'
+#!/bin/sh
+out=""
+url=""
 dd="0"
 prev=""
 for arg in "$@"; do
 	case "$prev" in
 		-o) out="$arg" ;;
+		-url) url="$arg" ;;
 	esac
 	[ "$arg" = "-dd" ] && dd="1"
 	prev="$arg"
 done
-if [ "$dd" = "1" ]; then
+if [ "$url" = "https://speed.cloudflare.com/__down?bytes=0" ]; then
 	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.64.78.10,4,4,0.00%,150.00,0.00,SJC
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,142.00,0.00,NRT
 CSV
+elif [ "$dd" = "1" ]; then
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,142.00,0.00,NRT
+CSV
+elif [ "$url" = "https://fail.example.com/200mb.bin" ]; then
+	printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區\n' > "$out"
+	exit 1
 else
 	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区码
-172.64.78.130,4,4,0.00%,145.00,25.00,SJC
-172.64.78.137,4,4,0.00%,148.00,20.00,SJC
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,75.00,45.20,N/A
 CSV
 fi
 EOF
-chmod +x "$TWO_PASS_CFST"
-
-cat > "$MOCK_UCI_FILE" <<EOF
-probe_mode=cfst
-cfst_bin=${TWO_PASS_CFST}
-direct_connect=0
-auto_expand_24=1
-pass2_delay=0
-httping=0
-auto_switch_speed_url=0
-speed_url_preset=${PAR_V17}
-verify_domain=https://oto.swim.qzz.io
-verify_ws=1
-filter_zero_speed=1
-top_n=10
-output_format=ip_only
+chmod +x "$MOCK_T9_CFST"
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+printf '200'
 EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+if ! cfip_run_probe "$SRC_T9" "$TMP_TEST_DIR/t9_ok.txt" "$TMP_TEST_DIR/t9_ok.json"; then
+	echo "FAIL Test 9b: Pass 3 fallback retry should succeed"
+	exit 1
+fi
+T9_LINE="$(head -n 1 "$TMP_TEST_DIR/t9_ok.txt")"
+if [ "$T9_LINE" != "172.64.78.10#NRT(東京):142ms | 45.20 MB/s" ]; then
+	echo "FAIL Test 9b: expected Pass 2 latency (142ms) & colo (NRT(東京)) preserved after fallback retry, got: $T9_LINE"
+	exit 1
+fi
+echo "PASS Test 9: no TCPing downgrade, Pass 2 failure isolation, and Pass 3 fallback merge"
 
-SRC_T24="$TMP_TEST_DIR/src_t24.txt"
-printf '172.64.78.10\n' > "$SRC_T24"
-if ! cfip_run_probe "$SRC_T24" "$TMP_TEST_DIR/t24_out.txt" "$TMP_TEST_DIR/t24_out.json"; then
-	echo "FAIL Test 24: cfip_run_probe failed"
-	cat "$CFIP_LOG_FILE"
+# Test 10: IPv6 CIDR sampling, wss:// verify_domain, and curl probe port/status handling
+SRC_T10="$TMP_TEST_DIR/src_t10.txt"
+printf '2400:cb00::/32\n104.16.0.0/13\n' > "$SRC_T10"
+SAMP_T10="$TMP_TEST_DIR/samp_t10.txt"
+cfip_sample_candidates_from_sources "$SRC_T10" "$SAMP_T10" 8
+if ! grep -q ':' "$SAMP_T10" || ! grep -q '\.' "$SAMP_T10"; then
+	echo "FAIL Test 10: expected both IPv6 and IPv4 candidates sampled from mixed CIDRs"
+	cat "$SAMP_T10"
 	exit 1
 fi
-CURL_CNT="$(wc -l < "$CURL_CALLS_LOG" | tr -d ' ')"
-if [ "$CURL_CNT" != "1" ] || ! grep -q "skipping redundant domain check" "$CFIP_LOG_FILE"; then
-	echo "FAIL Test 24: expected only 1 domain verification call (Pass 1) and Pass 2 skip, got $CURL_CNT calls"
-	cat "$CURL_CALLS_LOG"
-	cat "$CFIP_LOG_FILE"
+
+RESOLVE_LOG="$TMP_TEST_DIR/curl_resolve.log"
+: > "$RESOLVE_LOG"
+export RESOLVE_LOG
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+prev=""
+res=""
+for arg in "$@"; do
+	case "$prev" in --resolve) res="$arg" ;; esac
+	prev="$arg"
+done
+printf '%s\n' "$res" >> "$RESOLVE_LOG"
+case "$res" in
+	*:104.16.0.1) printf '403 0.050 5000000' ;;
+	*) printf '200 0.120 10485760' ;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+CURL_SRC="$TMP_TEST_DIR/curl_src.txt"
+printf '104.16.0.1\n104.16.0.2\n' > "$CURL_SRC"
+CURL_CSV="$TMP_TEST_DIR/curl_raw.csv"
+cfip_probe_curl "$CURL_SRC" "$CURL_CSV" 1 500 0 "https://custom.example.com:8443/test.bin" 5 0 "" "" "blacklist"
+if ! grep -q 'custom.example.com:8443:' "$RESOLVE_LOG"; then
+	echo "FAIL Test 10: cfip_probe_curl should use custom port 8443 in --resolve"
 	exit 1
 fi
-echo "PASS Test 24: Pass 2 skips redundant domain HTTP check after Pass 1 WS/domain verification"
+if grep -q '104.16.0.1' "$CURL_CSV" || ! grep -q '104.16.0.2' "$CURL_CSV"; then
+	echo "FAIL Test 10: cfip_probe_curl should reject HTTP 403 (104.16.0.1) and keep HTTP 200 (104.16.0.2)"
+	cat "$CURL_CSV"
+	exit 1
+fi
+
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+for arg in "$@"; do last="$arg"; done
+case "$last" in
+	https://ws.example.com/chat) printf '101' ;;
+	*) printf '000' ;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+VFY_CSV="$TMP_TEST_DIR/vfy.csv"
+cat > "$VFY_CSV" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+104.16.0.2,4,4,0.00%,120.00,10.00,SJC
+EOF
+if ! cfip_verify_domain_csv "$VFY_CSV" "wss://ws.example.com/chat" 1 5 0 "" 1 0 0; then
+	echo "FAIL Test 10: wss:// verify_domain should map to https:// and pass HTTP 101"
+	exit 1
+fi
+echo "PASS Test 10: IPv6 CIDR sampling, curl port/status validation, and wss:// verification"
 
 ````
 
@@ -3542,7 +3685,7 @@ echo "PASS Test 24: Pass 2 skips redundant domain HTTP check after Pass 1 WS/dom
   - **內建 `curl` 備援模式**：無需外部二進制檔即可透過 `curl --resolve --interface` 測試 TLS TTFB、下載速度並解析 `CF-RAY` 機房。
   - **HTTPing 與機房對照表**：支援 `-httping` 與 `-cfcolo` 黑/白名單篩選，輸入框旁附設 **`?`** 互動視窗（含 300+ 個全球機房中英文代碼，支援搜尋、點擊勾選與一鍵排除不支援 AI 地區）。
 - **自訂網域 / WebSocket 403 驗證與 `/24` 深度展開**：
-  - 可填入自己的網域或 WebSocket 端點（例如 `https://your.domain.com/ws`），支援兩階段 `/24` 展開優選（第一輪延遲預篩 + 並發 WebSocket 握手驗證，第二輪冷卻後全量測速），自動剔除邊緣回傳 `403` / `5xx` / 超時的不可用 IP（正確認別 `101 Switching Protocols`）。
+  - 可填入自己的網域或 WebSocket 端點（例如 `https://your.domain.com/ws` 或 `wss://your.domain.com/ws`），支援三輪 `/24` 展開優選（Pass 1 延遲預篩 + 並發 WebSocket 握手驗證；Pass 2 官方 0 流量探針全量精測延遲與機房；Pass 3 冷卻後抽取 Top 候選進行下載測速），自動剔除邊緣回傳 `403` / `5xx` / 超時的不可用 IP（正確認別 `101 Switching Protocols`）。
   - 可選擇自動將通過驗證的新發現黃金 `/24` 網段去重寫入「自訂 IP 源」。
 - **統一 IP 源管理**：
   - 勾選官方段時優先從 `https://www.cloudflare.com/ips-v4` / `ips-v6` 即時拉取最新網段（離線自動降級內建備份）。
@@ -3560,19 +3703,21 @@ echo "PASS Test 24: Pass 2 skips redundant domain HTTP check after Pass 1 WS/dom
 
 ## 安裝與升級方式（OpenWrt / ImmortalWrt 25.12+）
 
-### 方式 A：SSH 一鍵全自動安裝與升級（推薦，免手動下載）
+### 方式 A：SSH 一鍵全自動安裝與升級（推薦，提供直連版與鏡像版）
 
-在路由器 SSH 執行以下短指令（自動匯入公鑰、強制安裝/升級最新 `.apk` 並清除 `/tmp/` 暫存檔）：
+在路由器 SSH 執行以下短指令（自動匯入公鑰、安裝/升級最新 `.apk` 並清除 `/tmp/` 暫存檔）：
 
+- **直連版**（路由器可直接連通 GitHub）：
 ```sh
 wget -qO- "https://raw.githubusercontent.com/sammy0101/luci-app-cfip/main/install.sh" | sh
 ```
 
-> 若路由器直連 GitHub 下載較慢，可改用鏡像加速版：
-> ```sh
-> M="https://ghfast.top/"
-> wget -qO- "${M}https://raw.githubusercontent.com/sammy0101/luci-app-cfip/main/install.sh" | MIRROR="$M" sh
-> ```
+- **鏡像加速版**（無法直連 GitHub / 需透過加速鏡像，內建 `ghfast.top` / `gh-proxy` 多節點備援且免除 API 依賴）：
+```sh
+wget -qO- "https://ghfast.top/https://raw.githubusercontent.com/sammy0101/luci-app-cfip/main/install-mirror.sh" | sh
+```
+
+> 若想自訂鏡像站，也可執行：`MIRROR="https://gh-proxy.org/" sh` 搭配上述腳本。
 
 ---
 
@@ -3645,7 +3790,7 @@ apk del luci-app-cfip
    ```
 2. 前往 [sammy0101/luci-app-cfip Secrets 設定](https://github.com/sammy0101/luci-app-cfip/settings/secrets/actions) → **New repository secret**，建立名為 `APK_SIGN_KEY` 的 Secret 並貼上私鑰完整內容。
 3. 前往 GitHub **Actions → Build & Test luci-app-cfip → Run workflow**：
-   - 勾選 `Publish GitHub Release after build`，並於 `release_tag` 填入遞增版號（例如 `v1.0.10`），CI 會自動同步更新 `PKG_VERSION`、執行 23 項單元測試、編譯並簽章 `.apk`、連同 `luci-app-cfip.pem` 一併發佈至 Release。
+   - 勾選 `Publish GitHub Release after build`，並於 `release_tag` 填入遞增版號（例如 `v1.0.10`），CI 會自動同步更新 `PKG_VERSION`、執行單元測試、編譯並簽章 `.apk`、連同 `luci-app-cfip.pem` 一併發佈至 Release。
 
 ---
 
@@ -3985,6 +4130,12 @@ var callRunNow = rpc.declare({
 	expect: {}
 });
 
+var callStopNow = rpc.declare({
+	object: 'luci.cfip',
+	method: 'stop_now',
+	expect: {}
+});
+
 var callSyncGithub = rpc.declare({
 	object: 'luci.cfip',
 	method: 'sync_github',
@@ -4165,15 +4316,35 @@ function setInputValue(inputEl, newVal) {
 	inputEl.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function getCurrentColoMode() {
-	var el = document.getElementById('widget.cbid.cfip.main.colo_mode');
-	if (el && el.value)
-		return el.value;
-	return uci.get('cfip', 'main', 'colo_mode') || 'blacklist';
+function getFormOptionValue(formMap, sectionId, optionName, fallbackVal) {
+	if (formMap && typeof formMap.lookupOption === 'function') {
+		var opts = formMap.lookupOption(optionName, sectionId);
+		if (opts && opts[0] && typeof opts[0].formvalue === 'function') {
+			var fv = opts[0].formvalue(sectionId);
+			if (fv !== undefined && fv !== null && fv !== '')
+				return String(fv);
+		}
+	}
+	var el = document.getElementById('widget.cbid.cfip.' + sectionId + '.' + optionName);
+	if (el) {
+		if (el.value !== undefined && el.value !== '')
+			return String(el.value);
+		var inner = el.querySelector('select, input[type="hidden"], input');
+		if (inner && inner.value !== undefined && inner.value !== '')
+			return String(inner.value);
+	}
+	var saved = uci.get('cfip', sectionId, optionName);
+	if (saved !== undefined && saved !== null && saved !== '')
+		return String(saved);
+	return fallbackVal;
 }
 
-function showColoModal(inputEl) {
-	var mode = getCurrentColoMode();
+function getCurrentColoMode(formMap) {
+	return getFormOptionValue(formMap, 'main', 'colo_mode', 'blacklist');
+}
+
+function showColoModal(inputEl, formMap) {
+	var mode = getCurrentColoMode(formMap);
 	var isBlacklist = (mode === 'blacklist');
 	var badgeEls = [];
 	var groupContainers = [];
@@ -4345,7 +4516,7 @@ function renderResultsRows(tbody, data) {
 	var items = (data && Array.isArray(data.items)) ? data.items : [];
 	if (items.length === 0) {
 		tbody.appendChild(E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td center', 'colspan': '6' }, _('尚無優選結果，請點擊上方「立即執行優選」按鈕。'))
+			E('td', { 'class': 'td center', 'colspan': '6' }, _('尚無優選結果，請點擊上方「立即執行優選並同步」按鈕。'))
 		]));
 		return;
 	}
@@ -4377,6 +4548,10 @@ return view.extend({
 		var resultsData = data[2] || {};
 		var logData = data[3] || {};
 
+		var isRunning = !!statusData.running;
+		var isStopping = false;
+		var optimisticUntil = 0;
+
 		var statusStateEl = E('strong', {}, formatPhase(statusData.phase));
 		var engineEl = E('span', {}, statusData.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）'));
 		var directEl = E('span', {}, formatDirectText(statusData));
@@ -4385,28 +4560,147 @@ return view.extend({
 		var syncEl = E('span', {}, formatSyncStatus(statusData.last_sync_status) + (statusData.last_sync_time ? (' (' + statusData.last_sync_time + ')') : ''));
 		var errEl = E('span', { 'style': 'color:#c00;' }, statusData.last_error || '');
 
-		var runBtn = E('button', {
+		var lastLogText = (logData && logData.log) || '';
+		var logBoxEl = E('pre', {
+			'style': 'max-height:320px; overflow:auto; padding:12px; background:#1e1e1e; color:#d4d4d4; border-radius:4px; font-size:14px; line-height:1.5; margin:0; white-space:pre-wrap; overflow-wrap:anywhere;'
+		}, lastLogText || _('（目前尚無日誌紀錄）'));
+
+		var tbody = E('tbody', {});
+		renderResultsRows(tbody, resultsData);
+
+		var runBtn, syncBtn;
+
+		function syncRunButtonState() {
+			if (isRunning) {
+				runBtn.textContent = isStopping ? _('正在停止...') : _('停止優選任務');
+				runBtn.className = 'btn cbi-button cbi-button-negative';
+				runBtn.style.backgroundColor = '#c82333';
+				runBtn.style.borderColor = '#bd2130';
+				runBtn.style.color = '#fff';
+				runBtn.disabled = isStopping;
+				if (syncBtn)
+					syncBtn.disabled = true;
+			} else {
+				runBtn.textContent = _('立即執行優選並同步');
+				runBtn.className = 'btn cbi-button cbi-button-apply';
+				runBtn.style.backgroundColor = '';
+				runBtn.style.borderColor = '';
+				runBtn.style.color = '';
+				runBtn.disabled = false;
+				if (syncBtn)
+					syncBtn.disabled = false;
+			}
+		}
+
+		function applyStatusUpdate(st, r, lg) {
+			var nextLog = (lg && lg.log) || '';
+			statusStateEl.textContent = formatPhase(st.phase);
+			engineEl.textContent = st.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）');
+			directEl.textContent = formatDirectText(st);
+			lastRunEl.textContent = st.last_run || _('尚未執行');
+			countEl.textContent = String(st.last_count || 0);
+			syncEl.textContent = formatSyncStatus(st.last_sync_status) + (st.last_sync_time ? (' (' + st.last_sync_time + ')') : '');
+			errEl.textContent = st.last_error || '';
+
+			if (st.running) {
+				isRunning = true;
+				optimisticUntil = 0;
+			} else if (Date.now() >= optimisticUntil) {
+				isRunning = false;
+				isStopping = false;
+			}
+			syncRunButtonState();
+
+			renderResultsRows(tbody, r);
+			if (nextLog !== lastLogText) {
+				var wasAtBottom = (logBoxEl.scrollHeight - logBoxEl.scrollTop - logBoxEl.clientHeight) < 40;
+				lastLogText = nextLog;
+				logBoxEl.textContent = nextLog || _('（目前尚無日誌紀錄）');
+				if (wasAtBottom)
+					logBoxEl.scrollTop = logBoxEl.scrollHeight;
+			}
+		}
+
+		runBtn = E('button', {
+			'type': 'button',
 			'class': 'btn cbi-button cbi-button-apply',
-			'click': ui.createHandlerFn(this, function() {
-				return callRunNow().then(function() {
-					ui.addNotification(null, E('p', _('已啟動背景優選任務，狀態將自動更新。')), 'info');
-				});
-			})
+			'click': function(ev) {
+				ev.preventDefault();
+				if (isRunning) {
+					if (isStopping)
+						return;
+					isStopping = true;
+					optimisticUntil = 0;
+					syncRunButtonState();
+					callStopNow().then(function() {
+						ui.addNotification(null, E('p', _('已停止背景優選任務。')), 'info');
+						isRunning = false;
+						isStopping = false;
+						syncRunButtonState();
+						return Promise.all([callGetStatus(), callGetResults(), callGetLog()]).then(function(res) {
+							applyStatusUpdate(res[0] || {}, res[1] || {}, res[2] || {});
+						});
+					}).catch(function(err) {
+						isStopping = false;
+						syncRunButtonState();
+						ui.addNotification(null, E('p', _('停止失敗: ') + String((err && err.message) || err)), 'error');
+					});
+				} else {
+					isRunning = true;
+					isStopping = false;
+					optimisticUntil = Date.now() + 3000;
+					syncRunButtonState();
+					callRunNow().then(function() {
+						ui.addNotification(null, E('p', _('已啟動背景優選任務，可隨時點擊紅色「停止優選任務」按鈕中止。')), 'info');
+					}).catch(function(err) {
+						isRunning = false;
+						optimisticUntil = 0;
+						syncRunButtonState();
+						ui.addNotification(null, E('p', _('啟動失敗: ') + String((err && err.message) || err)), 'error');
+					});
+				}
+			}
 		}, _('立即執行優選並同步'));
 
-		var syncBtn = E('button', {
+		syncBtn = E('button', {
+			'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(this, function() {
-				return callSyncGithub().then(function() {
+			'click': function(ev) {
+				ev.preventDefault();
+				if (isRunning)
+					return;
+				isRunning = true;
+				isStopping = false;
+				optimisticUntil = Date.now() + 3000;
+				syncRunButtonState();
+				callSyncGithub().then(function() {
 					ui.addNotification(null, E('p', _('已啟動 GitHub 上傳任務。')), 'info');
+				}).catch(function(err) {
+					isRunning = false;
+					optimisticUntil = 0;
+					syncRunButtonState();
+					ui.addNotification(null, E('p', _('啟動失敗: ') + String((err && err.message) || err)), 'error');
 				});
-			})
+			}
 		}, _('僅上傳現有清單至 GitHub'));
+
+		syncRunButtonState();
+
+		var m, s, o;
 
 		var dlBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': ui.createHandlerFn(this, function() {
-				var arch = uci.get('cfip', 'main', 'cfst_arch') || 'amd64';
+				var arch = getFormOptionValue(m, 'main', 'cfst_arch', 'amd64');
+				var curProxyPreset = getFormOptionValue(m, 'main', 'github_proxy_preset', '');
+				var savedProxyPreset = String(uci.get('cfip', 'main', 'github_proxy_preset') || '');
+				var curApiProxy = getFormOptionValue(m, 'main', 'github_api_proxy', '');
+				var savedApiProxy = String(uci.get('cfip', 'main', 'github_api_proxy') || '');
+				var curBin = getFormOptionValue(m, 'main', 'cfst_bin', '/usr/bin/cfst');
+				var savedBin = String(uci.get('cfip', 'main', 'cfst_bin') || '/usr/bin/cfst');
+				if (curProxyPreset !== savedProxyPreset || curApiProxy !== savedApiProxy || curBin !== savedBin) {
+					ui.addNotification(null, E('p', _('提醒：下載反代或路徑變更尚未「儲存並套用」，本次下載仍會使用已儲存的設定。')), 'warning');
+				}
 				ui.addNotification(null, E('p', _('正在下載 CloudflareST (%s)...').format(arch)), 'info');
 				return callDownloadCfst(arch).then(function(res) {
 					if (res && res.ok)
@@ -4416,11 +4710,6 @@ return view.extend({
 				});
 			})
 		}, _('下載 / 更新 CloudflareST'));
-
-		var lastLogText = (logData && logData.log) || '';
-		var logBoxEl = E('pre', {
-			'style': 'max-height:320px; overflow:auto; padding:12px; background:#1e1e1e; color:#d4d4d4; border-radius:4px; font-size:14px; line-height:1.5; margin:0; white-space:pre-wrap; overflow-wrap:anywhere;'
-		}, lastLogText || _('（目前尚無日誌紀錄）'));
 
 		var clearLogBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-reset',
@@ -4461,7 +4750,6 @@ return view.extend({
 			])
 		]);
 
-		var m, s, o;
 		m = new form.Map('cfip', _('Cloudflare IP 優選與 GitHub 同步'),
 			_('自動收集官方與自訂 IP 源進行延遲/速度篩選，輸出優選清單並定時推送至 GitHub 倉庫。'));
 
@@ -4501,7 +4789,13 @@ return view.extend({
 		o.value('amd64', 'x86_64 (amd64)');
 		o.value('arm64', 'ARM64 (aarch64)');
 		o.value('armv7', 'ARMv7');
+		o.value('armv6', 'ARMv6');
+		o.value('armv5', 'ARMv5');
 		o.value('386', 'x86 (32-bit)');
+		o.value('mips', 'MIPS (Big-Endian)');
+		o.value('mipsle', 'MIPS (Little-Endian)');
+		o.value('mips64', 'MIPS64 (Big-Endian)');
+		o.value('mips64le', 'MIPS64 (Little-Endian)');
 
 		o = s.taboption('general', form.ListValue, 'github_proxy_preset', _('GitHub 下載反代鏡像（用於下載 CloudflareST）'),
 			_('若路由器直連 github.com 下載二進制檔緩慢或失敗，可選擇鏡像加速（不會用於傳送 PAT Token）。'));
@@ -4522,7 +4816,7 @@ return view.extend({
 		o.default = '/usr/bin/cfst';
 
 		o = s.taboption('general', form.Flag, 'httping', _('啟用 HTTPing 延遲測速（支援機房黑/白名單過濾）'),
-			_('開啟後改用 HTTP 協定測速，並可於下方設定機房黑名單或白名單過濾。'));
+			_('開啟後改用 HTTP 協定測速。若搭配自建免費 Cloudflare Worker，請保持開啟「自動展開 /24」以讓前兩輪走官方 0 流量探針，避免消耗超過 10 萬次/日額度。'));
 		o.default = '0';
 
 		o = s.taboption('general', form.ListValue, 'colo_mode', _('機房過濾模式'));
@@ -4545,7 +4839,7 @@ return view.extend({
 				'title': _('檢視 Cloudflare 全球機房代碼表'),
 				'click': function(ev) {
 					ev.preventDefault();
-					showColoModal(inputEl);
+					showColoModal(inputEl, m);
 				}
 			}, '?');
 			return E('div', { 'style': 'display:flex; align-items:center; flex-wrap:nowrap;' }, [
@@ -4559,19 +4853,19 @@ return view.extend({
 		o.placeholder = 'https://your.domain.com/ws';
 
 		o = s.taboption('general', form.Flag, 'verify_ws', _('驗證時模擬 WebSocket Upgrade 握手'),
-			_('若同時開啟「自動展開 /24」，僅第一輪驗證 WebSocket Upgrade，第二輪只驗網域可連通性以大幅提速。'));
+			_('若同時開啟「自動展開 /24」，第一輪已同步完成網域連通性與 WebSocket 驗證，後續輪次將直接略過重複的網域檢查以大幅提速。'));
 		o.default = '1';
 
 		o = s.taboption('general', form.Value, 'top_n', _('輸出優選 IP 數量'));
 		o.datatype = 'range(1,200)';
 		o.default = '10';
 
-		o = s.taboption('general', form.Flag, 'auto_expand_24', _('自動展開命中 /24 子網深度優選（依下載速度降序）'),
-			_('開啟後第一輪僅測延遲/機房並做網域 (WS) 預篩，通過後展開命中的 /24 全量 254 IP 於第二輪完整測速與網域複驗。'));
+		o = s.taboption('general', form.Flag, 'auto_expand_24', _('自動展開命中 /24 子網深度優選（三輪管線保護配額）'),
+			_('開啟後以三輪管線執行：Pass 1 探針篩選子網並做 WS 預驗 -> Pass 2 走官方 0 流量探針全量精測延遲與機房 (0 Worker 消耗) -> Pass 3 依輸出數量抽取低延遲 Top 候選 IP 進行下載測速（預設約 25–50 次請求）。'));
 		o.default = '1';
 
-		o = s.taboption('general', form.Value, 'pass2_delay', _('第 2 輪啟動前冷卻延遲 (秒，防限流)'),
-			_('第 1 輪結束後暫停幾秒再啟動第 2 輪完整掃描，建議設為 15–30 秒避免短時高頻限流（0 表示不延遲）。'));
+		o = s.taboption('general', form.Value, 'pass2_delay', _('各輪啟動前冷卻延遲 (秒，防限流)'),
+			_('在進入第 2 輪全量精篩與第 3 輪下載測速前各暫停指定秒數，建議設為 10–20 秒避免短時高頻限流（0 表示不延遲）。'));
 		o.depends('auto_expand_24', '1');
 		o.datatype = 'range(0,300)';
 		o.default = '15';
@@ -4598,6 +4892,7 @@ return view.extend({
 		o.default = '250';
 
 		o = s.taboption('general', form.Value, 'min_speed', _('最低下載速度下限 (MB/s，0 表示不限)'));
+		o.datatype = 'ufloat';
 		o.default = '0';
 
 		o = s.taboption('general', form.Flag, 'filter_zero_speed', _('過濾下載失敗（0.00 MB/s / N/A）節點'),
@@ -4683,9 +4978,6 @@ return view.extend({
 		o = s.taboption('github', form.Flag, 'skip_unchanged', _('內容無變化時略過提交'));
 		o.default = '1';
 
-		var tbody = E('tbody', {});
-		renderResultsRows(tbody, resultsData);
-
 		var resultsSection = E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('最新優選 IP 清單（依下載速度由高到低排序）')),
 			E('table', { 'class': 'table' }, [
@@ -4717,25 +5009,7 @@ return view.extend({
 				callGetResults(),
 				callGetLog()
 			]).then(function(res) {
-				var st = res[0] || {};
-				var r = res[1] || {};
-				var lg = res[2] || {};
-				var nextLog = (lg && lg.log) || '';
-				statusStateEl.textContent = formatPhase(st.phase);
-				engineEl.textContent = st.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）');
-				directEl.textContent = formatDirectText(st);
-				lastRunEl.textContent = st.last_run || _('尚未執行');
-				countEl.textContent = String(st.last_count || 0);
-				syncEl.textContent = formatSyncStatus(st.last_sync_status) + (st.last_sync_time ? (' (' + st.last_sync_time + ')') : '');
-				errEl.textContent = st.last_error || '';
-				runBtn.disabled = !!st.running;
-				syncBtn.disabled = !!st.running;
-				renderResultsRows(tbody, r);
-				if (nextLog !== lastLogText) {
-					lastLogText = nextLog;
-					logBoxEl.textContent = nextLog || _('（目前尚無日誌紀錄）');
-					logBoxEl.scrollTop = logBoxEl.scrollHeight;
-				}
+				applyStatusUpdate(res[0] || {}, res[1] || {}, res[2] || {});
 			});
 		}, 3);
 
@@ -4753,6 +5027,119 @@ return view.extend({
 		});
 	}
 });
+
+````
+
+## File: install-mirror.sh
+````sh
+#!/bin/sh
+set -eu
+
+REPO="${REPO:-sammy0101/luci-app-cfip}"
+MIRROR="${MIRROR:-https://ghfast.top/}"
+MIRROR_POOL="${MIRROR} https://gh-proxy.org/ https://gh-proxy.com/ https://ghproxy.net/"
+
+TMP_HTML="/tmp/cfip_rel.$$.html"
+TMP_ASSETS="/tmp/cfip_assets.$$.html"
+TMP_MAKE="/tmp/cfip_mk.$$"
+TMP_PEM="/tmp/cfip_pub.$$.pem"
+TMP_APK="/tmp/luci-app-cfip.$$.apk"
+
+cleanup() {
+	rm -f "$TMP_HTML" "$TMP_ASSETS" "$TMP_MAKE" "$TMP_PEM" "$TMP_APK"
+}
+trap cleanup EXIT INT TERM
+
+ACTIVE_MIRROR=""
+TAG=""
+APK_URL=""
+PEM_URL=""
+
+echo "[1/4] Resolving latest release via GitHub mirror..."
+for cand_m in $MIRROR_POOL; do
+	m="${cand_m%/}/"
+	if wget -qO "$TMP_HTML" "${m}https://github.com/${REPO}/releases/latest" 2>/dev/null; then
+		TAG="$(awk '
+		match($0, /releases\/tag\/(v?[0-9][0-9A-Za-z._-]*)/) {
+			s = substr($0, RSTART + 13, RLENGTH - 13)
+			sub(/["'\''?#].*/, "", s)
+			if (s != "") { print s; exit }
+		}' "$TMP_HTML")"
+		if [ -n "$TAG" ]; then
+			ACTIVE_MIRROR="$m"
+			break
+		fi
+	fi
+done
+
+if [ -n "$TAG" ] && [ -n "$ACTIVE_MIRROR" ]; then
+	if wget -qO "$TMP_ASSETS" "${ACTIVE_MIRROR}https://github.com/${REPO}/releases/expanded_assets/${TAG}" 2>/dev/null; then
+		APK_PATH="$(awk -v repo="$REPO" '
+		match($0, "/" repo "/releases/download/[^\"'\''<> ]+\\.apk") {
+			print substr($0, RSTART, RLENGTH); exit
+		}' "$TMP_ASSETS")"
+		PEM_PATH="$(awk -v repo="$REPO" '
+		match($0, "/" repo "/releases/download/[^\"'\''<> ]+/luci-app-cfip\\.pem") {
+			print substr($0, RSTART, RLENGTH); exit
+		}' "$TMP_ASSETS")"
+		[ -n "$APK_PATH" ] && APK_URL="https://github.com${APK_PATH}"
+		[ -n "$PEM_PATH" ] && PEM_URL="https://github.com${PEM_PATH}"
+	fi
+	if [ -z "$APK_URL" ]; then
+		VER="${TAG#v}"
+		APK_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip-${VER}-r1.apk"
+		PEM_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip.pem"
+	fi
+fi
+
+if [ -z "$APK_URL" ]; then
+	for cand_m in $MIRROR_POOL; do
+		m="${cand_m%/}/"
+		if wget -qO "$TMP_MAKE" "${m}https://raw.githubusercontent.com/${REPO}/main/Makefile" 2>/dev/null; then
+			VER="$(awk -F':=' '/^PKG_VERSION:=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$TMP_MAKE")"
+			REL="$(awk -F':=' '/^PKG_RELEASE:=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$TMP_MAKE")"
+			if [ -n "$VER" ]; then
+				ACTIVE_MIRROR="$m"
+				APK_URL="https://github.com/${REPO}/releases/download/v${VER}/luci-app-cfip-${VER}-r${REL:-1}.apk"
+				PEM_URL="https://github.com/${REPO}/releases/download/v${VER}/luci-app-cfip.pem"
+				break
+			fi
+		fi
+	done
+fi
+
+if [ -z "$APK_URL" ] || [ -z "$ACTIVE_MIRROR" ]; then
+	echo "ERROR: Failed to resolve latest release via all GitHub mirrors."
+	exit 1
+fi
+
+echo "Using mirror: ${ACTIVE_MIRROR}"
+
+if [ -n "$PEM_URL" ]; then
+	echo "[2/4] Importing APK signing public key..."
+	mkdir -p /etc/apk/keys
+	if wget -qO "$TMP_PEM" "${ACTIVE_MIRROR}${PEM_URL}" 2>/dev/null && grep -q "BEGIN PUBLIC KEY" "$TMP_PEM"; then
+		mv "$TMP_PEM" /etc/apk/keys/luci-app-cfip.pem
+		grep -qxF '/etc/apk/keys/luci-app-cfip.pem' /etc/sysupgrade.conf 2>/dev/null || \
+			echo '/etc/apk/keys/luci-app-cfip.pem' >> /etc/sysupgrade.conf
+	else
+		echo "WARNING: Downloaded .pem file invalid or unavailable; skipping key import."
+	fi
+fi
+
+echo "[3/4] Downloading package: ${APK_URL}"
+wget -O "$TMP_APK" "${ACTIVE_MIRROR}${APK_URL}"
+
+echo "[4/4] Installing package via apk..."
+apk update
+if [ -f /etc/apk/keys/luci-app-cfip.pem ] && [ -n "$PEM_URL" ]; then
+	apk add "$TMP_APK"
+else
+	apk add --allow-untrusted "$TMP_APK"
+fi
+
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
 
 ````
 

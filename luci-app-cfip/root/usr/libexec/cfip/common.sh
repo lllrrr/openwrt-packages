@@ -286,6 +286,14 @@ cfip_write_state() {
 	local last_error="$7"
 	local tmp_file="${CFIP_STATE_FILE}.tmp.$$"
 
+	case "$running" in
+		1|true) running=1 ;;
+		*) running=0 ;;
+	esac
+	case "$last_count" in
+		''|*[!0-9]*) last_count=0 ;;
+	esac
+
 	cfip_init_dirs
 	# shellcheck disable=SC1091
 	. /usr/share/libubox/jshn.sh
@@ -307,20 +315,149 @@ cfip_acquire_lock() {
 		printf '%s\n' "$$" > "$pid_file"
 		return 0
 	fi
+	if [ ! -s "$pid_file" ]; then
+		sleep 1
+	fi
 	if [ -f "$pid_file" ]; then
 		local old_pid
 		old_pid="$(cat "$pid_file" 2>/dev/null || true)"
-		if [ -n "$old_pid" ] && ! kill -0 "$old_pid" 2>/dev/null; then
+		if [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; then
 			rm -rf "$CFIP_LOCK_DIR"
 			if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
 				printf '%s\n' "$$" > "$pid_file"
 				return 0
 			fi
 		fi
+	elif [ -d "$CFIP_LOCK_DIR" ]; then
+		rm -rf "$CFIP_LOCK_DIR"
+		if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
+			printf '%s\n' "$$" > "$pid_file"
+			return 0
+		fi
 	fi
 	return 1
 }
 
 cfip_release_lock() {
+	local owner_pid="${1:-}"
+	if [ -n "$owner_pid" ] && [ -f "${CFIP_LOCK_DIR}/pid" ]; then
+		local cur_pid
+		cur_pid="$(cat "${CFIP_LOCK_DIR}/pid" 2>/dev/null || true)"
+		if [ -n "$cur_pid" ] && [ "$cur_pid" != "$owner_pid" ]; then
+			return 0
+		fi
+	fi
 	rm -rf "$CFIP_LOCK_DIR"
+}
+
+cfip_collect_descendants() {
+	local root_pid="$1"
+	[ -n "$root_pid" ] || return 0
+	cat /proc/[0-9]*/status 2>/dev/null | awk -v root="$root_pid" '
+	BEGIN {
+		target[root] = 1
+	}
+	/^Pid:/ { pid = $2 }
+	/^PPid:/ {
+		ppid = $2
+		if (pid != "" && ppid != "") parent[pid] = ppid
+	}
+	END {
+		changed = 1
+		while (changed) {
+			changed = 0
+			for (p in parent) {
+				if (!(p in target) && (parent[p] in target)) {
+					target[p] = 1
+					changed = 1
+				}
+			}
+		}
+		for (p in target) {
+			if (p != root) print p
+		}
+	}'
+}
+
+cfip_reconcile_stale_state() {
+	[ -s "$CFIP_STATE_FILE" ] || return 0
+	local running pid_file run_pid=""
+	running="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.running' 2>/dev/null || echo 0)"
+	if [ "$running" != "1" ] && [ "$running" != "true" ]; then
+		return 0
+	fi
+	pid_file="${CFIP_LOCK_DIR}/pid"
+	if [ -f "$pid_file" ]; then
+		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
+	fi
+	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
+		return 0
+	fi
+
+	if [ -d /sys/fs/cgroup/cfip_direct ] || [ -s "$CFIP_BYPASS_HOOKS_FILE" ]; then
+		cfip_direct_leave
+	fi
+	cfip_release_lock
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+
+	local prev_run prev_cnt prev_sync prev_sync_ts
+	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
+	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Previous task exited unexpectedly"
+	cfip_log WARN "Cleared stale running state (process ${run_pid:-unknown} no longer exists)"
+}
+
+cfip_stop_task() {
+	local pid_file="${CFIP_LOCK_DIR}/pid"
+	local run_pid="" desc_pids="" cg_pids="" p waited=0
+
+	cfip_init_dirs
+	: > "${CFIP_RUN_DIR}/stop_requested"
+
+	if [ -f "$pid_file" ]; then
+		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
+	fi
+
+	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
+		desc_pids="$(cfip_collect_descendants "$run_pid")"
+		if [ -r /sys/fs/cgroup/cfip_direct/cgroup.procs ]; then
+			cg_pids="$(cat /sys/fs/cgroup/cfip_direct/cgroup.procs 2>/dev/null || true)"
+			desc_pids="${desc_pids} ${cg_pids}"
+		fi
+		for p in $desc_pids; do
+			[ -n "$p" ] && [ "$p" != "$$" ] && kill -TERM "$p" 2>/dev/null || true
+		done
+		kill -TERM "$run_pid" 2>/dev/null || true
+
+		while [ "$waited" -lt 3 ] && kill -0 "$run_pid" 2>/dev/null; do
+			sleep 1
+			waited=$((waited + 1))
+		done
+
+		if kill -0 "$run_pid" 2>/dev/null; then
+			for p in $desc_pids; do
+				[ -n "$p" ] && [ "$p" != "$$" ] && kill -KILL "$p" 2>/dev/null || true
+			done
+			kill -KILL "$run_pid" 2>/dev/null || true
+			sleep 1
+		else
+			for p in $desc_pids; do
+				[ -n "$p" ] && [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null || true
+			done
+		fi
+	fi
+
+	cfip_direct_leave
+	cfip_release_lock
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+
+	local prev_run prev_cnt prev_sync prev_sync_ts
+	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
+	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Stopped by user"
+	cfip_log WARN "Task stopped manually by user"
 }

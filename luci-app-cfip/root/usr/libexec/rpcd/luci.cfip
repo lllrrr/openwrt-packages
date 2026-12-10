@@ -87,6 +87,7 @@ case "$1" in
 			"get_results": {},
 			"get_log": {},
 			"run_now": {},
+			"stop_now": {},
 			"sync_github": {},
 			"download_cfst": { "arch": "str" },
 			"clear_log": {}
@@ -97,9 +98,14 @@ case "$1" in
 		read -r input || true
 		case "$2" in
 			get_status)
+				cfip_reconcile_stale_state
 				cfst_bin="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
 				out_file="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
 				direct_connect="$(cfip_uci_get direct_connect '1')"
+				case "$direct_connect" in
+					1|true) direct_connect=1 ;;
+					*) direct_connect=0 ;;
+				esac
 				wan_dev="$(cfip_detect_wan_dev)"
 				cfst_ready=0
 				[ -x "$cfst_bin" ] && cfst_ready=1
@@ -119,6 +125,7 @@ case "$1" in
 					phase="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.phase' 2>/dev/null || echo 'idle')"
 					last_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
 					last_count="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo 0)"
+					case "$last_count" in ''|*[!0-9]*) last_count=0 ;; esac
 					last_sync_status="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
 					last_sync_time="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
 					last_error="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_error' 2>/dev/null || echo '')"
@@ -130,7 +137,7 @@ case "$1" in
 				json_add_boolean "cfst_ready" "$cfst_ready"
 				json_add_string "cfst_bin" "$cfst_bin"
 				json_add_string "output_file" "$out_file"
-				json_add_boolean "direct_connect" "${direct_connect:-1}"
+				json_add_boolean "direct_connect" "$direct_connect"
 				json_add_string "wan_dev" "$wan_dev"
 				json_add_string "last_run" "$last_run"
 				json_add_int "last_count" "${last_count:-0}"
@@ -160,6 +167,13 @@ case "$1" in
 				json_init
 				json_add_boolean "started" 1
 				json_add_string "message" "Optimization started in background"
+				json_dump
+				;;
+			stop_now)
+				cfip_stop_task
+				json_init
+				json_add_boolean "ok" 1
+				json_add_string "message" "Optimization task stopped"
 				json_dump
 				;;
 			sync_github)

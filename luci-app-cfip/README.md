@@ -19,7 +19,7 @@
   - **內建 `curl` 備援模式**：無需外部二進制檔即可透過 `curl --resolve --interface` 測試 TLS TTFB、下載速度並解析 `CF-RAY` 機房。
   - **HTTPing 與機房對照表**：支援 `-httping` 與 `-cfcolo` 黑/白名單篩選，輸入框旁附設 **`?`** 互動視窗（含 300+ 個全球機房中英文代碼，支援搜尋、點擊勾選與一鍵排除不支援 AI 地區）。
 - **自訂網域 / WebSocket 403 驗證與 `/24` 深度展開**：
-  - 可填入自己的網域或 WebSocket 端點（例如 `https://your.domain.com/ws`），支援兩階段 `/24` 展開優選（第一輪延遲預篩 + 並發 WebSocket 握手驗證，第二輪冷卻後全量測速），自動剔除邊緣回傳 `403` / `5xx` / 超時的不可用 IP（正確認別 `101 Switching Protocols`）。
+  - 可填入自己的網域或 WebSocket 端點（例如 `https://your.domain.com/ws` 或 `wss://your.domain.com/ws`），支援三輪 `/24` 展開優選（Pass 1 延遲預篩 + 並發 WebSocket 握手驗證；Pass 2 官方 0 流量探針全量精測延遲與機房；Pass 3 冷卻後抽取 Top 候選進行下載測速），自動剔除邊緣回傳 `403` / `5xx` / 超時的不可用 IP（正確認別 `101 Switching Protocols`）。
   - 可選擇自動將通過驗證的新發現黃金 `/24` 網段去重寫入「自訂 IP 源」。
 - **統一 IP 源管理**：
   - 勾選官方段時優先從 `https://www.cloudflare.com/ips-v4` / `ips-v6` 即時拉取最新網段（離線自動降級內建備份）。
@@ -37,19 +37,21 @@
 
 ## 安裝與升級方式（OpenWrt / ImmortalWrt 25.12+）
 
-### 方式 A：SSH 一鍵全自動安裝與升級（推薦，免手動下載）
+### 方式 A：SSH 一鍵全自動安裝與升級（推薦，提供直連版與鏡像版）
 
-在路由器 SSH 執行以下短指令（自動匯入公鑰、強制安裝/升級最新 `.apk` 並清除 `/tmp/` 暫存檔）：
+在路由器 SSH 執行以下短指令（自動匯入公鑰、安裝/升級最新 `.apk` 並清除 `/tmp/` 暫存檔）：
 
+- **直連版**（路由器可直接連通 GitHub）：
 ```sh
 wget -qO- "https://raw.githubusercontent.com/sammy0101/luci-app-cfip/main/install.sh" | sh
 ```
 
-> 若路由器直連 GitHub 下載較慢，可改用鏡像加速版：
-> ```sh
-> M="https://ghfast.top/"
-> wget -qO- "${M}https://raw.githubusercontent.com/sammy0101/luci-app-cfip/main/install.sh" | MIRROR="$M" sh
-> ```
+- **鏡像加速版**（無法直連 GitHub / 需透過加速鏡像，內建 `ghfast.top` / `gh-proxy` 多節點備援且免除 API 依賴）：
+```sh
+wget -qO- "https://ghfast.top/https://raw.githubusercontent.com/sammy0101/luci-app-cfip/main/install-mirror.sh" | sh
+```
+
+> 若想自訂鏡像站，也可執行：`MIRROR="https://gh-proxy.org/" sh` 搭配上述腳本。
 
 ---
 
@@ -122,7 +124,7 @@ apk del luci-app-cfip
    ```
 2. 前往 [sammy0101/luci-app-cfip Secrets 設定](https://github.com/sammy0101/luci-app-cfip/settings/secrets/actions) → **New repository secret**，建立名為 `APK_SIGN_KEY` 的 Secret 並貼上私鑰完整內容。
 3. 前往 GitHub **Actions → Build & Test luci-app-cfip → Run workflow**：
-   - 勾選 `Publish GitHub Release after build`，並於 `release_tag` 填入遞增版號（例如 `v1.0.10`），CI 會自動同步更新 `PKG_VERSION`、執行 23 項單元測試、編譯並簽章 `.apk`、連同 `luci-app-cfip.pem` 一併發佈至 Release。
+   - 勾選 `Publish GitHub Release after build`，並於 `release_tag` 填入遞增版號（例如 `v1.0.10`），CI 會自動同步更新 `PKG_VERSION`、執行單元測試、編譯並簽章 `.apk`、連同 `luci-app-cfip.pem` 一併發佈至 Release。
 
 ---
 

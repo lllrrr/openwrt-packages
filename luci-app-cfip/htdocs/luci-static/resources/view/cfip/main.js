@@ -30,6 +30,12 @@ var callRunNow = rpc.declare({
 	expect: {}
 });
 
+var callStopNow = rpc.declare({
+	object: 'luci.cfip',
+	method: 'stop_now',
+	expect: {}
+});
+
 var callSyncGithub = rpc.declare({
 	object: 'luci.cfip',
 	method: 'sync_github',
@@ -210,15 +216,35 @@ function setInputValue(inputEl, newVal) {
 	inputEl.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function getCurrentColoMode() {
-	var el = document.getElementById('widget.cbid.cfip.main.colo_mode');
-	if (el && el.value)
-		return el.value;
-	return uci.get('cfip', 'main', 'colo_mode') || 'blacklist';
+function getFormOptionValue(formMap, sectionId, optionName, fallbackVal) {
+	if (formMap && typeof formMap.lookupOption === 'function') {
+		var opts = formMap.lookupOption(optionName, sectionId);
+		if (opts && opts[0] && typeof opts[0].formvalue === 'function') {
+			var fv = opts[0].formvalue(sectionId);
+			if (fv !== undefined && fv !== null && fv !== '')
+				return String(fv);
+		}
+	}
+	var el = document.getElementById('widget.cbid.cfip.' + sectionId + '.' + optionName);
+	if (el) {
+		if (el.value !== undefined && el.value !== '')
+			return String(el.value);
+		var inner = el.querySelector('select, input[type="hidden"], input');
+		if (inner && inner.value !== undefined && inner.value !== '')
+			return String(inner.value);
+	}
+	var saved = uci.get('cfip', sectionId, optionName);
+	if (saved !== undefined && saved !== null && saved !== '')
+		return String(saved);
+	return fallbackVal;
 }
 
-function showColoModal(inputEl) {
-	var mode = getCurrentColoMode();
+function getCurrentColoMode(formMap) {
+	return getFormOptionValue(formMap, 'main', 'colo_mode', 'blacklist');
+}
+
+function showColoModal(inputEl, formMap) {
+	var mode = getCurrentColoMode(formMap);
 	var isBlacklist = (mode === 'blacklist');
 	var badgeEls = [];
 	var groupContainers = [];
@@ -390,7 +416,7 @@ function renderResultsRows(tbody, data) {
 	var items = (data && Array.isArray(data.items)) ? data.items : [];
 	if (items.length === 0) {
 		tbody.appendChild(E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td center', 'colspan': '6' }, _('尚無優選結果，請點擊上方「立即執行優選」按鈕。'))
+			E('td', { 'class': 'td center', 'colspan': '6' }, _('尚無優選結果，請點擊上方「立即執行優選並同步」按鈕。'))
 		]));
 		return;
 	}
@@ -422,6 +448,10 @@ return view.extend({
 		var resultsData = data[2] || {};
 		var logData = data[3] || {};
 
+		var isRunning = !!statusData.running;
+		var isStopping = false;
+		var optimisticUntil = 0;
+
 		var statusStateEl = E('strong', {}, formatPhase(statusData.phase));
 		var engineEl = E('span', {}, statusData.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）'));
 		var directEl = E('span', {}, formatDirectText(statusData));
@@ -430,28 +460,147 @@ return view.extend({
 		var syncEl = E('span', {}, formatSyncStatus(statusData.last_sync_status) + (statusData.last_sync_time ? (' (' + statusData.last_sync_time + ')') : ''));
 		var errEl = E('span', { 'style': 'color:#c00;' }, statusData.last_error || '');
 
-		var runBtn = E('button', {
+		var lastLogText = (logData && logData.log) || '';
+		var logBoxEl = E('pre', {
+			'style': 'max-height:320px; overflow:auto; padding:12px; background:#1e1e1e; color:#d4d4d4; border-radius:4px; font-size:14px; line-height:1.5; margin:0; white-space:pre-wrap; overflow-wrap:anywhere;'
+		}, lastLogText || _('（目前尚無日誌紀錄）'));
+
+		var tbody = E('tbody', {});
+		renderResultsRows(tbody, resultsData);
+
+		var runBtn, syncBtn;
+
+		function syncRunButtonState() {
+			if (isRunning) {
+				runBtn.textContent = isStopping ? _('正在停止...') : _('停止優選任務');
+				runBtn.className = 'btn cbi-button cbi-button-negative';
+				runBtn.style.backgroundColor = '#c82333';
+				runBtn.style.borderColor = '#bd2130';
+				runBtn.style.color = '#fff';
+				runBtn.disabled = isStopping;
+				if (syncBtn)
+					syncBtn.disabled = true;
+			} else {
+				runBtn.textContent = _('立即執行優選並同步');
+				runBtn.className = 'btn cbi-button cbi-button-apply';
+				runBtn.style.backgroundColor = '';
+				runBtn.style.borderColor = '';
+				runBtn.style.color = '';
+				runBtn.disabled = false;
+				if (syncBtn)
+					syncBtn.disabled = false;
+			}
+		}
+
+		function applyStatusUpdate(st, r, lg) {
+			var nextLog = (lg && lg.log) || '';
+			statusStateEl.textContent = formatPhase(st.phase);
+			engineEl.textContent = st.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）');
+			directEl.textContent = formatDirectText(st);
+			lastRunEl.textContent = st.last_run || _('尚未執行');
+			countEl.textContent = String(st.last_count || 0);
+			syncEl.textContent = formatSyncStatus(st.last_sync_status) + (st.last_sync_time ? (' (' + st.last_sync_time + ')') : '');
+			errEl.textContent = st.last_error || '';
+
+			if (st.running) {
+				isRunning = true;
+				optimisticUntil = 0;
+			} else if (Date.now() >= optimisticUntil) {
+				isRunning = false;
+				isStopping = false;
+			}
+			syncRunButtonState();
+
+			renderResultsRows(tbody, r);
+			if (nextLog !== lastLogText) {
+				var wasAtBottom = (logBoxEl.scrollHeight - logBoxEl.scrollTop - logBoxEl.clientHeight) < 40;
+				lastLogText = nextLog;
+				logBoxEl.textContent = nextLog || _('（目前尚無日誌紀錄）');
+				if (wasAtBottom)
+					logBoxEl.scrollTop = logBoxEl.scrollHeight;
+			}
+		}
+
+		runBtn = E('button', {
+			'type': 'button',
 			'class': 'btn cbi-button cbi-button-apply',
-			'click': ui.createHandlerFn(this, function() {
-				return callRunNow().then(function() {
-					ui.addNotification(null, E('p', _('已啟動背景優選任務，狀態將自動更新。')), 'info');
-				});
-			})
+			'click': function(ev) {
+				ev.preventDefault();
+				if (isRunning) {
+					if (isStopping)
+						return;
+					isStopping = true;
+					optimisticUntil = 0;
+					syncRunButtonState();
+					callStopNow().then(function() {
+						ui.addNotification(null, E('p', _('已停止背景優選任務。')), 'info');
+						isRunning = false;
+						isStopping = false;
+						syncRunButtonState();
+						return Promise.all([callGetStatus(), callGetResults(), callGetLog()]).then(function(res) {
+							applyStatusUpdate(res[0] || {}, res[1] || {}, res[2] || {});
+						});
+					}).catch(function(err) {
+						isStopping = false;
+						syncRunButtonState();
+						ui.addNotification(null, E('p', _('停止失敗: ') + String((err && err.message) || err)), 'error');
+					});
+				} else {
+					isRunning = true;
+					isStopping = false;
+					optimisticUntil = Date.now() + 3000;
+					syncRunButtonState();
+					callRunNow().then(function() {
+						ui.addNotification(null, E('p', _('已啟動背景優選任務，可隨時點擊紅色「停止優選任務」按鈕中止。')), 'info');
+					}).catch(function(err) {
+						isRunning = false;
+						optimisticUntil = 0;
+						syncRunButtonState();
+						ui.addNotification(null, E('p', _('啟動失敗: ') + String((err && err.message) || err)), 'error');
+					});
+				}
+			}
 		}, _('立即執行優選並同步'));
 
-		var syncBtn = E('button', {
+		syncBtn = E('button', {
+			'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(this, function() {
-				return callSyncGithub().then(function() {
+			'click': function(ev) {
+				ev.preventDefault();
+				if (isRunning)
+					return;
+				isRunning = true;
+				isStopping = false;
+				optimisticUntil = Date.now() + 3000;
+				syncRunButtonState();
+				callSyncGithub().then(function() {
 					ui.addNotification(null, E('p', _('已啟動 GitHub 上傳任務。')), 'info');
+				}).catch(function(err) {
+					isRunning = false;
+					optimisticUntil = 0;
+					syncRunButtonState();
+					ui.addNotification(null, E('p', _('啟動失敗: ') + String((err && err.message) || err)), 'error');
 				});
-			})
+			}
 		}, _('僅上傳現有清單至 GitHub'));
+
+		syncRunButtonState();
+
+		var m, s, o;
 
 		var dlBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': ui.createHandlerFn(this, function() {
-				var arch = uci.get('cfip', 'main', 'cfst_arch') || 'amd64';
+				var arch = getFormOptionValue(m, 'main', 'cfst_arch', 'amd64');
+				var curProxyPreset = getFormOptionValue(m, 'main', 'github_proxy_preset', '');
+				var savedProxyPreset = String(uci.get('cfip', 'main', 'github_proxy_preset') || '');
+				var curApiProxy = getFormOptionValue(m, 'main', 'github_api_proxy', '');
+				var savedApiProxy = String(uci.get('cfip', 'main', 'github_api_proxy') || '');
+				var curBin = getFormOptionValue(m, 'main', 'cfst_bin', '/usr/bin/cfst');
+				var savedBin = String(uci.get('cfip', 'main', 'cfst_bin') || '/usr/bin/cfst');
+				if (curProxyPreset !== savedProxyPreset || curApiProxy !== savedApiProxy || curBin !== savedBin) {
+					ui.addNotification(null, E('p', _('提醒：下載反代或路徑變更尚未「儲存並套用」，本次下載仍會使用已儲存的設定。')), 'warning');
+				}
 				ui.addNotification(null, E('p', _('正在下載 CloudflareST (%s)...').format(arch)), 'info');
 				return callDownloadCfst(arch).then(function(res) {
 					if (res && res.ok)
@@ -461,11 +610,6 @@ return view.extend({
 				});
 			})
 		}, _('下載 / 更新 CloudflareST'));
-
-		var lastLogText = (logData && logData.log) || '';
-		var logBoxEl = E('pre', {
-			'style': 'max-height:320px; overflow:auto; padding:12px; background:#1e1e1e; color:#d4d4d4; border-radius:4px; font-size:14px; line-height:1.5; margin:0; white-space:pre-wrap; overflow-wrap:anywhere;'
-		}, lastLogText || _('（目前尚無日誌紀錄）'));
 
 		var clearLogBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-reset',
@@ -506,7 +650,6 @@ return view.extend({
 			])
 		]);
 
-		var m, s, o;
 		m = new form.Map('cfip', _('Cloudflare IP 優選與 GitHub 同步'),
 			_('自動收集官方與自訂 IP 源進行延遲/速度篩選，輸出優選清單並定時推送至 GitHub 倉庫。'));
 
@@ -546,7 +689,13 @@ return view.extend({
 		o.value('amd64', 'x86_64 (amd64)');
 		o.value('arm64', 'ARM64 (aarch64)');
 		o.value('armv7', 'ARMv7');
+		o.value('armv6', 'ARMv6');
+		o.value('armv5', 'ARMv5');
 		o.value('386', 'x86 (32-bit)');
+		o.value('mips', 'MIPS (Big-Endian)');
+		o.value('mipsle', 'MIPS (Little-Endian)');
+		o.value('mips64', 'MIPS64 (Big-Endian)');
+		o.value('mips64le', 'MIPS64 (Little-Endian)');
 
 		o = s.taboption('general', form.ListValue, 'github_proxy_preset', _('GitHub 下載反代鏡像（用於下載 CloudflareST）'),
 			_('若路由器直連 github.com 下載二進制檔緩慢或失敗，可選擇鏡像加速（不會用於傳送 PAT Token）。'));
@@ -567,7 +716,7 @@ return view.extend({
 		o.default = '/usr/bin/cfst';
 
 		o = s.taboption('general', form.Flag, 'httping', _('啟用 HTTPing 延遲測速（支援機房黑/白名單過濾）'),
-			_('開啟後改用 HTTP 協定測速，並可於下方設定機房黑名單或白名單過濾。'));
+			_('開啟後改用 HTTP 協定測速。若搭配自建免費 Cloudflare Worker，請保持開啟「自動展開 /24」以讓前兩輪走官方 0 流量探針，避免消耗超過 10 萬次/日額度。'));
 		o.default = '0';
 
 		o = s.taboption('general', form.ListValue, 'colo_mode', _('機房過濾模式'));
@@ -590,7 +739,7 @@ return view.extend({
 				'title': _('檢視 Cloudflare 全球機房代碼表'),
 				'click': function(ev) {
 					ev.preventDefault();
-					showColoModal(inputEl);
+					showColoModal(inputEl, m);
 				}
 			}, '?');
 			return E('div', { 'style': 'display:flex; align-items:center; flex-wrap:nowrap;' }, [
@@ -604,19 +753,19 @@ return view.extend({
 		o.placeholder = 'https://your.domain.com/ws';
 
 		o = s.taboption('general', form.Flag, 'verify_ws', _('驗證時模擬 WebSocket Upgrade 握手'),
-			_('若同時開啟「自動展開 /24」，僅第一輪驗證 WebSocket Upgrade，第二輪只驗網域可連通性以大幅提速。'));
+			_('若同時開啟「自動展開 /24」，第一輪已同步完成網域連通性與 WebSocket 驗證，後續輪次將直接略過重複的網域檢查以大幅提速。'));
 		o.default = '1';
 
 		o = s.taboption('general', form.Value, 'top_n', _('輸出優選 IP 數量'));
 		o.datatype = 'range(1,200)';
 		o.default = '10';
 
-		o = s.taboption('general', form.Flag, 'auto_expand_24', _('自動展開命中 /24 子網深度優選（依下載速度降序）'),
-			_('開啟後第一輪僅測延遲/機房並做網域 (WS) 預篩，通過後展開命中的 /24 全量 254 IP 於第二輪完整測速與網域複驗。'));
+		o = s.taboption('general', form.Flag, 'auto_expand_24', _('自動展開命中 /24 子網深度優選（三輪管線保護配額）'),
+			_('開啟後以三輪管線執行：Pass 1 探針篩選子網並做 WS 預驗 -> Pass 2 走官方 0 流量探針全量精測延遲與機房 (0 Worker 消耗) -> Pass 3 依輸出數量抽取低延遲 Top 候選 IP 進行下載測速（預設約 25–50 次請求）。'));
 		o.default = '1';
 
-		o = s.taboption('general', form.Value, 'pass2_delay', _('第 2 輪啟動前冷卻延遲 (秒，防限流)'),
-			_('第 1 輪結束後暫停幾秒再啟動第 2 輪完整掃描，建議設為 15–30 秒避免短時高頻限流（0 表示不延遲）。'));
+		o = s.taboption('general', form.Value, 'pass2_delay', _('各輪啟動前冷卻延遲 (秒，防限流)'),
+			_('在進入第 2 輪全量精篩與第 3 輪下載測速前各暫停指定秒數，建議設為 10–20 秒避免短時高頻限流（0 表示不延遲）。'));
 		o.depends('auto_expand_24', '1');
 		o.datatype = 'range(0,300)';
 		o.default = '15';
@@ -643,6 +792,7 @@ return view.extend({
 		o.default = '250';
 
 		o = s.taboption('general', form.Value, 'min_speed', _('最低下載速度下限 (MB/s，0 表示不限)'));
+		o.datatype = 'ufloat';
 		o.default = '0';
 
 		o = s.taboption('general', form.Flag, 'filter_zero_speed', _('過濾下載失敗（0.00 MB/s / N/A）節點'),
@@ -728,9 +878,6 @@ return view.extend({
 		o = s.taboption('github', form.Flag, 'skip_unchanged', _('內容無變化時略過提交'));
 		o.default = '1';
 
-		var tbody = E('tbody', {});
-		renderResultsRows(tbody, resultsData);
-
 		var resultsSection = E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('最新優選 IP 清單（依下載速度由高到低排序）')),
 			E('table', { 'class': 'table' }, [
@@ -762,25 +909,7 @@ return view.extend({
 				callGetResults(),
 				callGetLog()
 			]).then(function(res) {
-				var st = res[0] || {};
-				var r = res[1] || {};
-				var lg = res[2] || {};
-				var nextLog = (lg && lg.log) || '';
-				statusStateEl.textContent = formatPhase(st.phase);
-				engineEl.textContent = st.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）');
-				directEl.textContent = formatDirectText(st);
-				lastRunEl.textContent = st.last_run || _('尚未執行');
-				countEl.textContent = String(st.last_count || 0);
-				syncEl.textContent = formatSyncStatus(st.last_sync_status) + (st.last_sync_time ? (' (' + st.last_sync_time + ')') : '');
-				errEl.textContent = st.last_error || '';
-				runBtn.disabled = !!st.running;
-				syncBtn.disabled = !!st.running;
-				renderResultsRows(tbody, r);
-				if (nextLog !== lastLogText) {
-					lastLogText = nextLog;
-					logBoxEl.textContent = nextLog || _('（目前尚無日誌紀錄）');
-					logBoxEl.scrollTop = logBoxEl.scrollHeight;
-				}
+				applyStatusUpdate(res[0] || {}, res[1] || {}, res[2] || {});
 			});
 		}, 3);
 
