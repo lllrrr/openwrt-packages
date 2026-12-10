@@ -1,0 +1,14 @@
+{
+	"admin/services/cfip": {
+		"title": "CF IP 優選",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "cfip/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-cfip" ],
+			"uci": { "cfip": true }
+		}
+	}
+}

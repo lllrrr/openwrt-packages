@@ -1,0 +1,18 @@
+#!/bin/sh
+
+chmod 0600 /etc/config/cfip 2>/dev/null || true
+mkdir -p /etc/cfip /var/run/cfip
+
+if ! uci -q get ucitrack.@cfip[0] >/dev/null 2>&1; then
+	uci -q batch <<-EOF
+		add ucitrack cfip
+		set ucitrack.@cfip[-1].init='cfip'
+		commit ucitrack
+	EOF
+fi
+
+/etc/init.d/cfip enable >/dev/null 2>&1 || true
+/etc/init.d/cfip start >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+
+exit 0

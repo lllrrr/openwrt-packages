@@ -1,0 +1,26 @@
+{
+	"luci-app-cfip": {
+		"description": "Grant access to Cloudflare IP Optimizer LuCI control and status",
+		"read": {
+			"ubus": {
+				"luci.cfip": [
+					"get_status",
+					"get_results",
+					"get_log"
+				]
+			},
+			"uci": [ "cfip" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.cfip": [
+					"run_now",
+					"sync_github",
+					"download_cfst",
+					"clear_log"
+				]
+			},
+			"uci": [ "cfip" ]
+		}
+	}
+}

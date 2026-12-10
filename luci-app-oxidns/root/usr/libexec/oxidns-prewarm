@@ -40,10 +40,138 @@ PORT=
 # bundled template) so each pass lands inside the stale window and triggers a
 # background refresh. 3000s left a 1200s cold gap.
 INTERVAL=1200
+# Two one-shot startup passes shortly after process start (boot reliability).
+# WAN / proxy may not be ready at t=0; these give a late network two more
+# chances. On a machine that was ready immediately they land inside the
+# fresh/stale TTL and only read cache. Independent of INTERVAL / NEXT_RUN.
+EXTRA_EARLY_1="${EXTRA_EARLY_1:-20}"
+EXTRA_EARLY_2="${EXTRA_EARLY_2:-40}"
+case "$EXTRA_EARLY_1" in ''|*[!0-9]*) EXTRA_EARLY_1=20 ;; esac
+case "$EXTRA_EARLY_2" in ''|*[!0-9]*) EXTRA_EARLY_2=40 ;; esac
+if [ "$EXTRA_EARLY_2" -le "$EXTRA_EARLY_1" ]; then
+	EXTRA_EARLY_2=$((EXTRA_EARLY_1 + 20))
+fi
+
+# Startup readiness gate. The prewarmed list is almost entirely abroad
+# domains that need dae's proxy; firing the first pass before dae is up burns
+# 150 queries on 2s timeouts and warms nothing. Gate is a two-stage check:
+#   stage 1: dae process present (coarse, /proc comm exact match)
+#   stage 2: an HTTPS HEAD probe through the proxy actually answers (fine)
+# Only the very first pass of a process is gated. Periodic INTERVAL passes and
+# --once are never gated, so a restart with dae already up pays no wait.
+PREWARM_GATE="${PREWARM_GATE:-1}"            # 0 = disable the gate entirely
+GATE_URL="${GATE_URL:-https://cp.cloudflare.com/generate_204}"
+GATE_DAE_PROC="${GATE_DAE_PROC:-dae}"         # exact /proc/<pid>/comm name
+GATE_TIMEOUT="${GATE_TIMEOUT:-180}"          # total wait budget across retries, seconds
+GATE_POLL="${GATE_POLL:-5}"                  # coarse poll granularity, seconds
+GATE_RETRY_DELAY="${GATE_RETRY_DELAY:-30}"   # delay between retries, seconds
+GATE_RETRY_MAX="${GATE_RETRY_MAX:-3}"        # give up after this many attempts
+case "$PREWARM_GATE" in 0|1) ;; *) PREWARM_GATE=1 ;; esac
+for GATE_NUM in GATE_TIMEOUT GATE_POLL GATE_RETRY_DELAY GATE_RETRY_MAX; do
+	eval "GATE_NUM_VAL=\${$GATE_NUM}"
+	case "$GATE_NUM_VAL" in
+		''|*[!0-9]*) eval "$GATE_NUM=0" ;;
+	esac
+done
+[ "$GATE_TIMEOUT" -ge 1 ] || GATE_TIMEOUT=180
+[ "$GATE_POLL" -ge 1 ] || GATE_POLL=5
+[ "$GATE_RETRY_DELAY" -ge 0 ] || GATE_RETRY_DELAY=30
+[ "$GATE_RETRY_MAX" -ge 1 ] || GATE_RETRY_MAX=3
 WORK_DIR=""
 
 log() {
 	logger -t oxidns-prewarm "$*" 2>/dev/null || true
+}
+
+# --- startup readiness gate -------------------------------------------------
+# Exact /proc/<pid>/comm match, NOT `ps | grep dae`: the latter also matches
+# an unrelated process whose arguments merely contain "dae" (e.g. vnstatd's
+# --nodaemon). Copied from find_core_pid() in rpcd/luci.oxidns.
+gate_dae_running() {
+	for GATE_PROC_DIR in /proc/[0-9]*; do
+		[ -r "$GATE_PROC_DIR/comm" ] || continue
+		IFS= read -r GATE_COMM < "$GATE_PROC_DIR/comm" 2>/dev/null || continue
+		[ "$GATE_COMM" = "$GATE_DAE_PROC" ] && return 0
+	done
+	return 1
+}
+
+# One HTTP probe. 2xx/3xx/4xx all mean the proxy path answered: generate_204
+# returns 204 normally, but any HTTP response proves the dae export is alive.
+# Returns 0 = ready, 1 = not ready, 2 = curl missing (gate unusable).
+gate_probe() {
+	command -v curl >/dev/null 2>&1 || return 2
+	GATE_CODE="$(curl -sS -I -o /dev/null -w '%{http_code}' \
+		--connect-timeout 3 --max-time 6 "$GATE_URL" 2>/dev/null || printf '000')"
+	case "$GATE_CODE" in
+		2??|3??|4??) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+# Wait until dae is running AND the HEAD probe answers, within GATE_TIMEOUT
+# total seconds across up to GATE_RETRY_MAX attempts spaced GATE_RETRY_DELAY.
+# Returns 0 = ready, 1 = timeout / not ready, 2 = gate disabled or unusable.
+wait_for_network() {
+	[ "$PREWARM_GATE" = "1" ] || return 2
+	command -v curl >/dev/null 2>&1 || {
+		log "gate: curl missing, cannot probe; run first pass ungated"
+		return 2
+	}
+
+	GATE_START_TS="$(date +%s 2>/dev/null || printf '0')"
+	GATE_ATTEMPT=1
+	while [ "$GATE_ATTEMPT" -le "$GATE_RETRY_MAX" ]; do
+		GATE_NOW="$(date +%s 2>/dev/null || printf '0')"
+		if [ $((GATE_NOW - GATE_START_TS)) -ge "$GATE_TIMEOUT" ]; then
+			break
+		fi
+
+		# stage 1: coarse dae process check, poll every GATE_POLL seconds
+		GATE_PROC_OK=0
+		while :; do
+			if gate_dae_running; then
+				GATE_PROC_OK=1
+				break
+			fi
+			GATE_NOW="$(date +%s 2>/dev/null || printf '0')"
+			if [ $((GATE_NOW - GATE_START_TS)) -ge "$GATE_TIMEOUT" ]; then
+				break
+			fi
+			sleep "$GATE_POLL"
+		done
+
+		if [ "$GATE_PROC_OK" = "1" ]; then
+			# stage 2: fine probe; retry a few times inside this attempt so a
+			# dae that is up but still connecting its node gets a moment.
+			GATE_PROBE_TRY=0
+			while [ "$GATE_PROBE_TRY" -lt 3 ]; do
+				gate_probe
+				GATE_RC=$?
+				[ "$GATE_RC" -eq 0 ] && {
+					log "gate: ready on attempt $GATE_ATTEMPT (dae up, HTTP $GATE_CODE)"
+					return 0
+				}
+				[ "$GATE_RC" -eq 2 ] && return 2
+				GATE_PROBE_TRY=$((GATE_PROBE_TRY + 1))
+				GATE_NOW="$(date +%s 2>/dev/null || printf '0')"
+				[ $((GATE_NOW - GATE_START_TS)) -ge "$GATE_TIMEOUT" ] && break
+				sleep "$GATE_POLL"
+			done
+			log "gate attempt $GATE_ATTEMPT: dae up but probe not ready (HTTP ${GATE_CODE:-none})"
+		else
+			log "gate attempt $GATE_ATTEMPT: dae process '$GATE_DAE_PROC' not found"
+		fi
+
+		GATE_ATTEMPT=$((GATE_ATTEMPT + 1))
+		[ "$GATE_ATTEMPT" -gt "$GATE_RETRY_MAX" ] && break
+		GATE_NOW="$(date +%s 2>/dev/null || printf '0')"
+		[ $((GATE_NOW - GATE_START_TS)) -ge "$GATE_TIMEOUT" ] && break
+		sleep "$GATE_RETRY_DELAY"
+	done
+
+	log "gate: not ready after $((GATE_ATTEMPT - 1)) attempt(s) within ${GATE_TIMEOUT}s; skip first pass"
+	return 1
 }
 
 # The OxiDNS core's own config decides which port actually answers. The old
@@ -373,6 +501,16 @@ fi
 
 LAST_INTERVAL=""
 NEXT_RUN=0
+# Startup anchors are measured from process start, not from the first pass,
+# so they stay at +20s/+40s even if the first pass is slow. Reset on every
+# process start, i.e. on service restart (reload/SIGHUP does not restart us).
+# After a gated first pass, START_TS is reset to the moment the gate opened,
+# so the two extra passes still land inside a fresh TTL.
+START_TS="$(date +%s 2>/dev/null || printf '0')"
+EXTRA_1_DONE=0
+EXTRA_2_DONE=0
+GATE_DONE=0            # gate has been evaluated for this process
+GATE_SUPPRESS_DUE=0    # one-shot: skip the DUE pass in the gate-failure turn
 while :; do
 	load_settings
 	NOW="$(date +%s 2>/dev/null || printf '0')"
@@ -381,8 +519,52 @@ while :; do
 		DUE=1
 		LAST_INTERVAL="$INTERVAL"
 	fi
+
+	# --- readiness gate: evaluated once, only for the first pass -----------
+	# `DUE=1` on process start (LAST_INTERVAL empty) and on any interval
+	# change. Gate is meaningful only for the very first pass; a later
+	# interval change is a config edit while dae is already up, so we do not
+	# re-gate it.
+	if [ "$ENABLED" = "1" ] && [ "$DUE" = "1" ] && [ "$GATE_DONE" = "0" ]; then
+		GATE_DONE=1
+		wait_for_network
+		GATE_RC=$?
+		case "$GATE_RC" in
+			0)
+				# gate open: re-anchor +20/+40 from the actual gate-open
+				# moment, not the loop's pre-gate NOW (the wait can take up
+				# to GATE_TIMEOUT seconds, which would shift both extras
+				# earlier than intended).
+				START_TS="$(date +%s 2>/dev/null || printf '0')"
+				log "startup gate passed; running first pass"
+				;;
+			1)
+				# gate timed out: skip only THIS DUE pass and suppress the two
+				# extra passes (they would just repeat 150 timeouts). Periodic
+				# INTERVAL scheduling stays intact as a safety net. SUPPRESS is
+				# one-shot: a later interval change still fires normally.
+				GATE_SUPPRESS_DUE=1
+				EXTRA_1_DONE=1
+				EXTRA_2_DONE=1
+				log "startup gate failed; first pass and +20/+40 skipped, waiting for INTERVAL"
+				;;
+			2)
+				# gate disabled or unusable (no curl): preserve the original
+				# behaviour exactly, run the first pass ungated.
+				;;
+		esac
+	fi
+
+	# --- original scheduling: DUE / NEXT_RUN logic untouched ---
 	if [ "$ENABLED" = "1" ] && { [ "$DUE" = "1" ] || [ "$NOW" -ge "$NEXT_RUN" ]; }; then
-		run_pass || true
+		# One-shot suppression set by a failed gate: skip only this turn's
+		# DUE pass, then clear it. Periodic INTERVAL passes and later interval
+		# changes are never suppressed.
+		if [ "$GATE_SUPPRESS_DUE" = "1" ]; then
+			GATE_SUPPRESS_DUE=0
+		else
+			run_pass || true
+		fi
 		if [ "$INTERVAL" -gt 0 ]; then
 			NEXT_RUN=$((NOW + INTERVAL))
 		else
@@ -390,6 +572,26 @@ while :; do
 			# "0 = run once at service start". No periodic re-run; a future
 			# interval change still fires immediately via the DUE=1 path.
 			NEXT_RUN=$((NOW + 31536000))
+		fi
+	fi
+
+	# --- two one-shot startup passes, do not touch NEXT_RUN ---
+	# At most one extra pass per loop turn (elif), so a slow first pass cannot
+	# collapse both into the same instant. Both complete before the first
+	# INTERVAL tick when the first pass is fast.
+	if [ "$ENABLED" = "1" ]; then
+		EXTRA_TRIGGERED=0
+		if [ "$EXTRA_1_DONE" = "0" ] && [ "$NOW" -ge "$((START_TS + EXTRA_EARLY_1))" ]; then
+			EXTRA_1_DONE=1
+			EXTRA_TRIGGERED=1
+			log "startup extra prewarm #1 at +${EXTRA_EARLY_1}s"
+		elif [ "$EXTRA_2_DONE" = "0" ] && [ "$NOW" -ge "$((START_TS + EXTRA_EARLY_2))" ]; then
+			EXTRA_2_DONE=1
+			EXTRA_TRIGGERED=1
+			log "startup extra prewarm #2 at +${EXTRA_EARLY_2}s"
+		fi
+		if [ "$EXTRA_TRIGGERED" = "1" ]; then
+			run_pass || true
 		fi
 	fi
 	sleep 5

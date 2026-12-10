@@ -1,0 +1,188 @@
+#!/bin/sh
+
+# shellcheck disable=SC1091
+. /usr/share/libubox/jshn.sh
+# shellcheck disable=SC1091
+. /usr/libexec/cfip/common.sh
+
+cfip_download_cfst() {
+	local arch="$1"
+	local bin_path proxy dl_url tmp_tgz tmp_dir extracted found_files
+
+	case "$arch" in
+		amd64|arm64|armv7|armv6|armv5|386|mips|mipsle|mips64|mips64le) ;;
+		*)
+			json_init
+			json_add_boolean "ok" 0
+			json_add_string "message" "Unsupported architecture"
+			json_dump
+			return 0
+			;;
+	esac
+
+	bin_path="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
+	proxy="$(cfip_get_github_proxy)"
+
+	dl_url="https://github.com/XIU2/CloudflareSpeedTest/releases/latest/download/cfst_linux_${arch}.tar.gz"
+	if [ -n "$proxy" ]; then
+		dl_url="${proxy%/}/${dl_url}"
+	fi
+
+	tmp_tgz="/tmp/cfst_dl.$$.tar.gz"
+	tmp_dir="/tmp/cfst_ext.$$"
+	mkdir -p "$tmp_dir" "$(dirname "$bin_path")"
+
+	if ! curl -fsSL --connect-timeout 15 --max-time 120 "$dl_url" -o "$tmp_tgz" >/dev/null 2>&1; then
+		rm -rf "$tmp_tgz" "$tmp_dir"
+		cfip_log ERROR "Failed to download cfst ($arch) from $dl_url"
+		json_init
+		json_add_boolean "ok" 0
+		json_add_string "message" "Download failed; check network or proxy"
+		json_dump
+		return 0
+	fi
+
+	if ! tar -xzf "$tmp_tgz" -C "$tmp_dir" >/dev/null 2>&1; then
+		rm -rf "$tmp_tgz" "$tmp_dir"
+		cfip_log ERROR "Failed to extract cfst archive"
+		json_init
+		json_add_boolean "ok" 0
+		json_add_string "message" "Archive extraction failed"
+		json_dump
+		return 0
+	fi
+
+	extracted="$(find "$tmp_dir" -type f \( -name "cfst" -o -name "CloudflareST" \) | head -n 1)"
+	if [ -z "$extracted" ]; then
+		extracted="$(find "$tmp_dir" -type f -name "cfst_*" ! -name "*.sh" ! -name "*.txt" ! -name "*.md" ! -name "*.csv" ! -name "*.tar.gz" | head -n 1)"
+	fi
+
+	if [ -z "$extracted" ]; then
+		found_files="$(find "$tmp_dir" -type f | tr '\n' ' ')"
+		cfip_log ERROR "cfst binary not found in archive; files: ${found_files:-none}"
+		rm -rf "$tmp_tgz" "$tmp_dir"
+		json_init
+		json_add_boolean "ok" 0
+		json_add_string "message" "cfst binary not found in archive (${found_files:-empty})"
+		json_dump
+		return 0
+	fi
+
+	chmod 0755 "$extracted"
+	mv "$extracted" "$bin_path"
+	rm -rf "$tmp_tgz" "$tmp_dir"
+	cfip_log INFO "Installed cfst ($arch) to $bin_path via ${proxy:-direct}"
+
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "message" "Installed cfst ($arch) to $bin_path"
+	json_dump
+}
+
+case "$1" in
+	list)
+		cat <<-EOF
+		{
+			"get_status": {},
+			"get_results": {},
+			"get_log": {},
+			"run_now": {},
+			"sync_github": {},
+			"download_cfst": { "arch": "str" },
+			"clear_log": {}
+		}
+		EOF
+		;;
+	call)
+		read -r input || true
+		case "$2" in
+			get_status)
+				cfst_bin="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
+				out_file="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
+				direct_connect="$(cfip_uci_get direct_connect '1')"
+				wan_dev="$(cfip_detect_wan_dev)"
+				cfst_ready=0
+				[ -x "$cfst_bin" ] && cfst_ready=1
+
+				running=0
+				phase="idle"
+				last_run=""
+				last_count=0
+				last_sync_status="never"
+				last_sync_time=""
+				last_error=""
+
+				if [ -s "$CFIP_STATE_FILE" ]; then
+					running="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.running' 2>/dev/null || echo 0)"
+					[ "$running" = "true" ] && running=1
+					[ "$running" = "false" ] && running=0
+					phase="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.phase' 2>/dev/null || echo 'idle')"
+					last_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+					last_count="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo 0)"
+					last_sync_status="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+					last_sync_time="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+					last_error="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_error' 2>/dev/null || echo '')"
+				fi
+
+				json_init
+				json_add_boolean "running" "$running"
+				json_add_string "phase" "$phase"
+				json_add_boolean "cfst_ready" "$cfst_ready"
+				json_add_string "cfst_bin" "$cfst_bin"
+				json_add_string "output_file" "$out_file"
+				json_add_boolean "direct_connect" "${direct_connect:-1}"
+				json_add_string "wan_dev" "$wan_dev"
+				json_add_string "last_run" "$last_run"
+				json_add_int "last_count" "${last_count:-0}"
+				json_add_string "last_sync_status" "$last_sync_status"
+				json_add_string "last_sync_time" "$last_sync_time"
+				json_add_string "last_error" "$last_error"
+				json_dump
+				;;
+			get_results)
+				if [ -s "$CFIP_RESULTS_FILE" ]; then
+					cat "$CFIP_RESULTS_FILE"
+				else
+					echo '{"updated_at":"","count":0,"items":[]}'
+				fi
+				;;
+			get_log)
+				content=""
+				if [ -f "$CFIP_LOG_FILE" ]; then
+					content="$(tail -n 250 "$CFIP_LOG_FILE" 2>/dev/null || true)"
+				fi
+				json_init
+				json_add_string "log" "$content"
+				json_dump
+				;;
+			run_now)
+				/usr/libexec/cfip/run.sh force </dev/null >/dev/null 2>&1 &
+				json_init
+				json_add_boolean "started" 1
+				json_add_string "message" "Optimization started in background"
+				json_dump
+				;;
+			sync_github)
+				/usr/libexec/cfip/run.sh sync_only </dev/null >/dev/null 2>&1 &
+				json_init
+				json_add_boolean "started" 1
+				json_add_string "message" "GitHub sync started in background"
+				json_dump
+				;;
+			download_cfst)
+				req_arch="$(printf '%s' "$input" | jsonfilter -e '@.arch' 2>/dev/null || true)"
+				[ -z "$req_arch" ] && req_arch="$(cfip_uci_get cfst_arch 'amd64')"
+				cfip_download_cfst "$req_arch"
+				;;
+			clear_log)
+				: > "$CFIP_LOG_FILE" 2>/dev/null || true
+				json_init
+				json_add_boolean "ok" 1
+				json_dump
+				;;
+			*)
+				echo '{"error":"Method not found"}'
+				;;
+		esac
+		;;
+esac

@@ -1,0 +1,74 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+STOP=10
+USE_PROCD=1
+
+CRON_FILE="/etc/crontabs/root"
+CRON_TAG="# luci-app-cfip"
+
+_ensure_permissions() {
+	if [ -f /etc/config/cfip ]; then
+		chmod 0600 /etc/config/cfip
+	fi
+	mkdir -p /etc/cfip /var/run/cfip /var/log
+}
+
+_sync_cron() {
+	local enabled cron_enabled cron_preset cron_expr expr tmp_cron
+	config_load cfip
+	config_get enabled main enabled '1'
+	config_get cron_enabled main cron_enabled '0'
+	config_get cron_preset main cron_preset '0 */6 * * *'
+	config_get cron_expr main cron_expr ''
+
+	if [ "$cron_preset" = "custom" ]; then
+		expr="$cron_expr"
+	else
+		expr="$cron_preset"
+	fi
+
+	mkdir -p /etc/crontabs
+	touch "$CRON_FILE"
+	tmp_cron="/tmp/cfip_cron.$$"
+	grep -vF "$CRON_TAG" "$CRON_FILE" > "$tmp_cron" 2>/dev/null || true
+
+	if [ "$enabled" = "1" ] && [ "$cron_enabled" = "1" ] && [ -n "$expr" ]; then
+		printf '%s /usr/libexec/cfip/run.sh >/dev/null 2>&1 %s\n' "$expr" "$CRON_TAG" >> "$tmp_cron"
+	fi
+
+	if ! cmp -s "$tmp_cron" "$CRON_FILE" 2>/dev/null; then
+		mv "$tmp_cron" "$CRON_FILE"
+		/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+	else
+		rm -f "$tmp_cron"
+	fi
+}
+
+start_service() {
+	_ensure_permissions
+	_sync_cron
+}
+
+stop_service() {
+	local tmp_cron
+	if [ -f "$CRON_FILE" ]; then
+		tmp_cron="/tmp/cfip_cron.$$"
+		grep -vF "$CRON_TAG" "$CRON_FILE" > "$tmp_cron" 2>/dev/null || true
+		if ! cmp -s "$tmp_cron" "$CRON_FILE" 2>/dev/null; then
+			mv "$tmp_cron" "$CRON_FILE"
+			/etc/init.d/cron reload >/dev/null 2>&1 || true
+		else
+			rm -f "$tmp_cron"
+		fi
+	fi
+}
+
+reload_service() {
+	_ensure_permissions
+	_sync_cron
+}
+
+service_triggers() {
+	procd_add_reload_trigger "cfip"
+}

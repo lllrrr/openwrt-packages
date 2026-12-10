@@ -6,7 +6,7 @@ PKG_VERSION:=0.2.0
 # and its Rules page are gone. Geo data is now fetched by the core's download
 # executor on a daily cron job; the LuCI Geo page, rpcd methods and shell timer
 # have been removed as well.
-PKG_RELEASE:=37
+PKG_RELEASE:=38
 
 # CodeMirror (htdocs/luci-static/resources/oxidns-codemirror) is MIT licensed;
 # both license texts are shipped in the package metadata.
@@ -28,12 +28,18 @@ LUCI_TITLE:=LuCI support for OxiDNS
 # bind-dig supplies `dig`, the only DNS client used by the prewarmer. BusyBox
 # nslookup is not used because its custom-port flag varies across builds
 # (-port vs -p vs unsupported), which made prewarming silently warm nothing.
+# curl supplies the HTTPS HEAD probe (cp.cloudflare.com/generate_204) used by
+# the prewarmer's startup readiness gate: the first pass waits for dae's proxy
+# to come up instead of burning 150 queries on 2s timeouts. Without curl the
+# gate degrades to an ungated first pass; depending on it keeps the gate active
+# on a normal firmware build. ca-bundle (already listed) provides the CA roots
+# the HTTPS probe needs.
 # coreutils-stat supplies a real stat(1): stock OpenWrt busybox has NO stat
 # applet, and the root-only API credential file mode check needs it to report
 # file_safe deterministically. oxidns-auth keeps an `ls -ld` fallback for
 # stripped images, but depending on stat keeps generate/reveal working on a
 # normal firmware build.
-LUCI_DEPENDS:=+luci-base +rpcd +jsonfilter +uclient-fetch +ca-bundle +oxidns-core +bind-dig +coreutils-stat +v2ray-geoip +v2ray-geosite
+LUCI_DEPENDS:=+luci-base +rpcd +jsonfilter +uclient-fetch +ca-bundle +oxidns-core +bind-dig +curl +coreutils-stat +v2ray-geoip +v2ray-geosite
 LUCI_PKGARCH:=all
 
 define Package/luci-app-oxidns/postinst
