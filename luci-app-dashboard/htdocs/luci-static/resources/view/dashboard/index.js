@@ -118,7 +118,7 @@ function loadTraffic(data,choice,window){
  return Promise.all([L.resolveDefault(trafficRPC(device,typeof window==='number'?window:TRAFFIC_WINDOW_MS),null),loadDocker(),loadZones(),loadWireless()]).then(function(results){return data.slice(0,10).concat(results);});
 }
 // Generated from Makefile; generate-version.sh refreshes this on build/deploy.
-var VERSION='1.3.3'; // @dashboard-version
+var VERSION='1.3.4'; // @dashboard-version
 var NS='http://www.w3.org/2000/svg', WINDOW_MS=5*60*1000, TRAFFIC_WINDOW_MS=1*60*1000;
 var TRAFFIC_WINDOWS=[[60000,_('1 min','dashboard')],[300000,_('5 min','dashboard')],[600000,_('10 min','dashboard')],[1800000,_('30 min','dashboard')],[3600000,_('1 hour','dashboard')]];
 function savedWindow(){try{var v=parseInt(localStorage.getItem('dashboard.window'),10);if(v===0)v=3600000;return TRAFFIC_WINDOWS.some(function(w){return w[0]===v;})?v:TRAFFIC_WINDOW_MS;}catch(e){return TRAFFIC_WINDOW_MS;}}
@@ -356,7 +356,7 @@ return view.extend({
  function updateTemperatureMeter(value){
   var valid=Number.isFinite(value);
   var percent=valid?Math.max(0,Math.min(100,value)):0;
-  var color=value>=75?'var(--hd-heat-5)':value>=60?'var(--hd-heat-3)':'var(--hd-heat-1)';
+  var color=value>=85?'var(--hd-heat-6)':value>=75?'var(--hd-heat-5)':value>=60?'var(--hd-heat-4)':value>=45?'var(--hd-heat-2)':'var(--hd-heat-1)';
   refs.temperatureSegments.forEach(function(segment,i){
    var fill=Math.max(0,Math.min(100,(percent-i*5)*20));
    segment.style.background='linear-gradient(to right,'+color+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
