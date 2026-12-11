@@ -55,6 +55,167 @@ var callClearLog = rpc.declare({
 	expect: {}
 });
 
+var WORKER_CODE = [
+	"// Cloudflare Workers 測速端點（免改代碼版：所有設定皆透過 Worker 環境變數注入）",
+	"// 必填環境變數 (Settings -> Variables and Secrets):",
+	"//   SECRET_PATH  : 專屬私密路徑（例如 /cfip-speed-9a7c2e1b）",
+	"// 選填環境變數:",
+	"//   DEFAULT_MB   : 預設測速檔案大小 MiB（預設 200）",
+	"//   MAX_MB       : ?bytes= 參數允許上限 MiB（預設 1024）",
+	"",
+	"const CHUNK_SIZE = 1024 * 1024; // 1 MiB 靜態分塊",
+	"",
+	"// Isolate 冷啟動時一次性生成 1 MiB 不可壓縮偽隨機資料（避免全 0 資料被壓縮導致測速失真）",
+	"const STATIC_CHUNK = new Uint8Array(CHUNK_SIZE);",
+	"(() => {",
+	"  const view = new Uint32Array(STATIC_CHUNK.buffer);",
+	"  let x = 0x9e3779b9;",
+	"  for (let i = 0; i < view.length; i++) {",
+	"    x ^= x << 13;",
+	"    x ^= x >>> 17;",
+	"    x ^= x << 5;",
+	"    view[i] = x;",
+	"  }",
+	"})();",
+	"",
+	"function normalizeSecretPath(raw) {",
+	"  const trimmed = String(raw || '').trim();",
+	"  if (!trimmed) return null;",
+	"  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;",
+	"}",
+	"",
+	"function parsePositiveInt(raw, fallback) {",
+	"  const n = Number(raw);",
+	"  if (!Number.isFinite(n) || n <= 0) return fallback;",
+	"  return Math.floor(n);",
+	"}",
+	"",
+	"function parseTotalBytes(url, defaultBytes, maxBytes) {",
+	"  const raw = url.searchParams.get('bytes');",
+	"  if (!raw) return defaultBytes;",
+	"  const n = Number(raw);",
+	"  if (!Number.isFinite(n) || n <= 0) return defaultBytes;",
+	"  return Math.min(Math.max(Math.floor(n), 1024), maxBytes);",
+	"}",
+	"",
+	"function parseRange(rangeHeader, totalBytes) {",
+	"  if (!rangeHeader) return null;",
+	"  const match = /^bytes=(\\d*)-(\\d*)$/i.exec(rangeHeader.trim());",
+	"  if (!match) return null;",
+	"",
+	"  const startStr = match[1];",
+	"  const endStr = match[2];",
+	"  if (startStr === '' && endStr === '') return null;",
+	"",
+	"  let start;",
+	"  let end;",
+	"  if (startStr === '') {",
+	"    const suffixLen = Number(endStr);",
+	"    if (!Number.isFinite(suffixLen) || suffixLen <= 0) return { invalid: true };",
+	"    start = Math.max(0, totalBytes - suffixLen);",
+	"    end = totalBytes - 1;",
+	"  } else {",
+	"    start = Number(startStr);",
+	"    end = endStr === '' ? totalBytes - 1 : Math.min(Number(endStr), totalBytes - 1);",
+	"  }",
+	"",
+	"  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalBytes || start > end) {",
+	"    return { invalid: true };",
+	"  }",
+	"  return { invalid: false, start, end };",
+	"}",
+	"",
+	"function createSliceStream(startByte, lengthBytes) {",
+	"  let pos = startByte;",
+	"  let remaining = lengthBytes;",
+	"  let cancelled = false;",
+	"",
+	"  return new ReadableStream({",
+	"    pull(controller) {",
+	"      if (cancelled || remaining <= 0) {",
+	"        controller.close();",
+	"        return;",
+	"      }",
+	"      const offsetInChunk = pos % CHUNK_SIZE;",
+	"      const take = Math.min(remaining, CHUNK_SIZE - offsetInChunk);",
+	"      const slice = (offsetInChunk === 0 && take === CHUNK_SIZE)",
+	"        ? STATIC_CHUNK",
+	"        : STATIC_CHUNK.subarray(offsetInChunk, offsetInChunk + take);",
+	"",
+	"      controller.enqueue(slice);",
+	"      pos += take;",
+	"      remaining -= take;",
+	"",
+	"      if (remaining <= 0) {",
+	"        controller.close();",
+	"      }",
+	"    },",
+	"    cancel() {",
+	"      cancelled = true;",
+	"    }",
+	"  });",
+	"}",
+	"",
+	"export default {",
+	"  async fetch(request, env) {",
+	"    if (request.method !== 'GET' && request.method !== 'HEAD') {",
+	"      return new Response('Method Not Allowed', { status: 405 });",
+	"    }",
+	"",
+	"    const secretPath = normalizeSecretPath(env && env.SECRET_PATH);",
+	"    if (!secretPath) {",
+	"      return new Response('Missing SECRET_PATH environment variable', { status: 503 });",
+	"    }",
+	"",
+	"    const url = new URL(request.url);",
+	"    if (url.pathname !== secretPath) {",
+	"      return new Response('Not Found', { status: 404 });",
+	"    }",
+	"",
+	"    const maxMb = parsePositiveInt(env && env.MAX_MB, 1024);",
+	"    const defaultMb = Math.min(parsePositiveInt(env && env.DEFAULT_MB, 200), maxMb);",
+	"    const maxBytes = maxMb * 1024 * 1024;",
+	"    const defaultBytes = defaultMb * 1024 * 1024;",
+	"",
+	"    const totalBytes = parseTotalBytes(url, defaultBytes, maxBytes);",
+	"    const range = parseRange(request.headers.get('Range'), totalBytes);",
+	"",
+	"    if (range && range.invalid) {",
+	"      return new Response('Range Not Satisfiable', {",
+	"        status: 416,",
+	"        headers: {",
+	"          'Content-Range': `bytes */${totalBytes}`,",
+	"          'Cache-Control': 'no-store, no-transform'",
+	"        }",
+	"      });",
+	"    }",
+	"",
+	"    const start = range ? range.start : 0;",
+	"    const end = range ? range.end : totalBytes - 1;",
+	"    const contentLength = end - start + 1;",
+	"    const status = range ? 206 : 200;",
+	"",
+	"    const headers = {",
+	"      'Content-Type': 'application/octet-stream',",
+	"      'Content-Length': String(contentLength),",
+	"      'Accept-Ranges': 'bytes',",
+	"      'Cache-Control': 'no-store, no-transform',",
+	"      'X-Content-Type-Options': 'nosniff'",
+	"    };",
+	"    if (range) {",
+	"      headers['Content-Range'] = `bytes ${start}-${end}/${totalBytes}`;",
+	"    }",
+	"",
+	"    if (request.method === 'HEAD') {",
+	"      return new Response(null, { status, headers });",
+	"    }",
+	"",
+	"    const body = createSliceStream(start, contentLength);",
+	"    return new Response(body, { status, headers });",
+	"  }",
+	"};"
+].join('\n');
+
 var AI_UNSUPPORTED_COLOS = [
 	'HKG', 'MFM', 'DME', 'LED', 'MSQ',
 	'PKX', 'SHA', 'CAN', 'SZX', 'FUO', 'FOC', 'HAK', 'SJW', 'TNA', 'TAO',
@@ -188,6 +349,161 @@ var COLO_GROUPS = [
 		]
 	}
 ];
+
+function generateRandomSecretPath() {
+	var chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+	var out = '/cfip-speed-';
+	var i;
+	if (window.crypto && window.crypto.getRandomValues) {
+		var buf = new Uint8Array(12);
+		window.crypto.getRandomValues(buf);
+		for (i = 0; i < buf.length; i++)
+			out += chars.charAt(buf[i] % chars.length);
+		return out;
+	}
+	for (i = 0; i < 12; i++)
+		out += chars.charAt(Math.floor(Math.random() * chars.length));
+	return out;
+}
+
+function copyTextWithFeedback(text, targetEl, btnEl, origLabel) {
+	function onSuccess() {
+		if (btnEl) {
+			btnEl.textContent = _('已複製！');
+			window.setTimeout(function() {
+				btnEl.textContent = origLabel;
+			}, 2000);
+		}
+	}
+	function fallbackCopy() {
+		if (!targetEl)
+			return false;
+		targetEl.focus();
+		targetEl.select();
+		if (typeof targetEl.setSelectionRange === 'function')
+			targetEl.setSelectionRange(0, text.length);
+		try {
+			if (document.execCommand('copy')) {
+				onSuccess();
+				return true;
+			}
+		} catch (e) {}
+		ui.addNotification(null, E('p', _('自動複製受限，已全選文字，請按 Ctrl+C 手動複製。')), 'info');
+		return false;
+	}
+	if (navigator.clipboard && window.isSecureContext) {
+		navigator.clipboard.writeText(text).then(onSuccess).catch(fallbackCopy);
+	} else {
+		fallbackCopy();
+	}
+}
+
+function showWorkerModal() {
+	var secretPathInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'readonly': 'readonly',
+		'style': 'flex:1 1 auto; min-width:180px; font-family:monospace;',
+		'value': generateRandomSecretPath()
+	});
+
+	var testCmdPre = E('pre', {
+		'style': 'margin:6px 0 0 0; padding:8px 10px; background:#1e1e1e; color:#d4d4d4; border-radius:4px; font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere;'
+	}, '');
+
+	function updateTestCmd() {
+		var p = secretPathInput.value;
+		testCmdPre.textContent =
+			'curl -sS -D - -o /dev/null -r 0-65535 "https://speed.yourdomain.com' + p + '"\n' +
+			'# 預期應回傳 HTTP 206 及 content-range: bytes 0-65535/209715200';
+	}
+	updateTestCmd();
+
+	var copyPathBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button cbi-button-action',
+		'click': function(ev) {
+			ev.preventDefault();
+			copyTextWithFeedback(secretPathInput.value, secretPathInput, copyPathBtn, _('複製路徑'));
+		}
+	}, _('複製路徑'));
+
+	var regenPathBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button cbi-button-neutral',
+		'click': function(ev) {
+			ev.preventDefault();
+			secretPathInput.value = generateRandomSecretPath();
+			updateTestCmd();
+		}
+	}, _('換一組'));
+
+	var codeArea = E('textarea', {
+		'readonly': 'readonly',
+		'rows': '15',
+		'style': 'width:100%; box-sizing:border-box; font-family:monospace; font-size:12px; line-height:1.45; padding:10px; background:#1e1e1e; color:#d4d4d4; border:1px solid #444; border-radius:4px; resize:vertical; white-space:pre;'
+	}, WORKER_CODE);
+
+	var copyCodeBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button cbi-button-positive',
+		'click': function(ev) {
+			ev.preventDefault();
+			copyTextWithFeedback(WORKER_CODE, codeArea, copyCodeBtn, _('一鍵複製 Worker 代碼'));
+		}
+	}, _('一鍵複製 Worker 代碼'));
+
+	ui.showModal(_('自建 Cloudflare Workers 測速端點（免改代碼版・免費額度教學）'), [
+		E('div', { 'style': 'max-height:70vh; overflow-y:auto; padding-right:4px; overscroll-behavior:contain;' }, [
+			E('p', { 'style': 'margin-top:0; margin-bottom:8px;' },
+				_('此 Worker 腳本所有設定皆改為讀取 Cloudflare 環境變數，貼上部署一次後代碼永遠不用修改。搭配本插件的三輪管線，每次優選僅消耗約 25–60 次 Worker 請求（免費額度每日 10 萬次完全夠用）。')),
+			E('h4', { 'style': 'margin:10px 0 6px 0;' }, _('部署步驟（4 步完成）')),
+			E('ol', { 'style': 'margin:0 0 10px 18px; padding:0; line-height:1.6;' }, [
+				E('li', {}, _('登入 Cloudflare Dashboard → Workers & Pages → Create → Start with Hello World! → Deploy → 點擊 Edit code，清空並貼上下方 worker.js 代碼後點擊 Deploy。')),
+				E('li', {}, [
+					_('進入該 Worker 的 '),
+					E('strong', {}, 'Settings → Variables and Secrets → Add'),
+					_('，新增變數 '),
+					E('code', {}, 'SECRET_PATH'),
+					_('（建議類型選 Secret），貼入隨機私密路徑（可選另加 '),
+					E('code', {}, 'DEFAULT_MB'),
+					_(' 預設 200、'),
+					E('code', {}, 'MAX_MB'),
+					_(' 預設 1024）：')
+				]),
+				E('div', { 'style': 'display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:6px 0 8px 0;' }, [
+					secretPathInput, copyPathBtn, regenPathBtn
+				]),
+				E('li', {}, [
+					_('進入 '),
+					E('strong', {}, 'Settings → Domains & Routes → Add → Custom Domain'),
+					_('，綁定你自己的子網域（例如 '),
+					E('code', {}, 'speed.yourdomain.com'),
+					_('，切勿使用會被污染的 *.workers.dev）。')
+				]),
+				E('li', {}, [
+					_('回到本插件：將「下載測速 URL 來源」設為「自定義測速 URL」，填入 '),
+					E('code', {}, 'https://speed.yourdomain.com' + _('（加上你的 SECRET_PATH）')),
+					_('，並保持開啟「自動展開命中 /24 子網（三輪管線保護配額）」。')
+				])
+			]),
+			E('div', { 'style': 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0 6px 0;' }, [
+				E('strong', {}, _('Worker 完整代碼（worker.js，直接貼上即可）')),
+				copyCodeBtn
+			]),
+			codeArea,
+			E('h4', { 'style': 'margin:12px 0 4px 0;' }, _('SSH 快速驗證指令（部署後執行）')),
+			testCmdPre
+		]),
+		E('div', { 'class': 'right', 'style': 'margin-top:12px;' }, [
+			E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-apply',
+				'click': ui.hideModal
+			}, _('關閉視窗'))
+		])
+	]);
+}
 
 function getAllSupportedAiColos() {
 	var all = [];
@@ -735,7 +1051,7 @@ return view.extend({
 			var helpBtn = E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-neutral',
-				'style': 'margin-left:6px; min-width:30px; font-weight:bold;',
+				'style': 'margin-left:6px; min-width:30px; font-weight:bold; flex:0 0 auto;',
 				'title': _('檢視 Cloudflare 全球機房代碼表'),
 				'click': function(ev) {
 					ev.preventDefault();
@@ -804,7 +1120,7 @@ return view.extend({
 		o.default = '200';
 
 		o = s.taboption('general', form.ListValue, 'speed_url_preset', _('下載測速 URL 來源（須為 Cloudflare CDN）'),
-			_('僅可使用套用 Cloudflare CDN 的網址（Steam / Microsoft / Apple 不走 Cloudflare CDN 會回 403）。推薦 Parallels 或社群 200MB 源。'));
+			_('僅可使用套用 Cloudflare CDN 的網址（Steam / Microsoft / Apple 不走 Cloudflare CDN 會回 403）。推薦 Parallels 或自建 Worker（點擊右側「?」查看教學與免改代碼腳本）。'));
 		o.value('https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg', _('Parallels v17 官方 DMG (Cloudflare CDN 300MB・推薦)'));
 		o.value('https://download.parallels.com/desktop/v18/18.0.1-53056/ParallelsDesktop-18.0.1-53056.dmg', _('Parallels v18 官方 DMG (Cloudflare CDN ~300MB+)'));
 		o.value('https://download.parallels.com/desktop/v15/15.1.5-47309/ParallelsDesktop-15.1.5-47309.dmg', _('Parallels v15 官方 DMG (Cloudflare CDN 200MB)'));
@@ -814,6 +1130,23 @@ return view.extend({
 		o.value('https://speed.cloudflare.com/__down?bytes=99999999', _('Cloudflare 官方測速 (95MB，有每日總流量配額限制)'));
 		o.value('custom', _('自定義測速 URL'));
 		o.default = 'https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg';
+		o.renderWidget = function(section_id, option_index, cfgvalue) {
+			var widget = form.ListValue.prototype.renderWidget.apply(this, [section_id, option_index, cfgvalue]);
+			var helpBtn = E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-neutral',
+				'style': 'margin-left:6px; min-width:30px; font-weight:bold; flex:0 0 auto;',
+				'title': _('檢視自建 Cloudflare Workers 測速端點代碼與教學'),
+				'click': function(ev) {
+					ev.preventDefault();
+					showWorkerModal();
+				}
+			}, '?');
+			return E('div', { 'style': 'display:flex; align-items:center; flex-wrap:nowrap;' }, [
+				widget,
+				helpBtn
+			]);
+		};
 
 		o = s.taboption('general', form.Value, 'speed_url', _('自定義下載測速 URL'));
 		o.depends('speed_url_preset', 'custom');
