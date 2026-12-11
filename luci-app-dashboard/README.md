@@ -4,7 +4,7 @@
 
 一个轻量的 OpenWrt / LuCI 系统状态仪表盘：实时显示运行时间、连接状态、IPv4 / IPv6 / DNS、CPU、内存、温度、连接数、磁盘占用、网络端口、Docker 容器和上下行流量曲线。前端使用 LuCI JavaScript 编写，后端是一个 ucode 采样服务，只读取内核已经暴露的 `/proc`、`/sys` 和 ubus 数据，不安装额外依赖，也不修改系统配置。
 
-插件入口位于 **状态 → 仪表盘**（`admin/dashboard`），也可以从 `admin/status/dashboard` 访问。
+插件入口位于 **状态 → 首页**（`admin/dashboard`）。
 
 ![仪表盘截图](screenshot.png)
 
@@ -33,7 +33,7 @@
    apk add --allow-untrusted /tmp/luci-i18n-dashboard-zh-cn-*.apk
    ```
 
-3. 刷新 LuCI，入口出现在「状态 → 仪表盘」。
+3. 刷新 LuCI，入口出现在「状态 → 首页」。
 
 > 未安装语言包时界面显示英文。界面语言跟随 LuCI 的当前语言：LuCI 为简体中文时显示中文，为英文时显示英文。安装包架构为 `all`，ARM / x86 / MIPS 等平台通用。
 

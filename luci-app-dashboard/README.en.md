@@ -4,7 +4,7 @@
 
 A lightweight system status dashboard for OpenWrt / LuCI: live uptime, link state, IPv4 / IPv6 / DNS, CPU, memory, temperature, connection count, disk usage, Ethernet ports, Docker containers and upload / download traffic graphs. The frontend is written in LuCI JavaScript; the backend is a small ucode sampler that only reads data already exposed by the kernel through `/proc`, `/sys` and ubus. It installs no extra dependencies and changes no system configuration.
 
-The page lives under **Status → Dashboard** (`admin/dashboard`) and is also reachable at `admin/status/dashboard`.
+The page lives under **Status → Dashboard** (`admin/dashboard`).
 
 ![Dashboard screenshot](screenshot.png)
 

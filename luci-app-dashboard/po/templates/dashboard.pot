@@ -452,3 +452,51 @@ msgstr ""
 msgctxt "dashboard"
 msgid "Waiting for traffic samples…"
 msgstr ""
+
+msgctxt "dashboard"
+msgid "%sm %ss"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "%ss"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Back"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Connected for %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No connected clients"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No connected devices"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No IP address"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Show connected clients"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Show connected devices"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Unknown device"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Device model"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Show or hide"
+msgstr ""

@@ -387,7 +387,6 @@ done
 printf '%s|%s|%s\n' "$httping" "$colo" "$url" >> "$T9_CALLS"
 case "$src" in
 	*expand24*)
-		# Simulate Pass 2 returning 0 matches under strict HTTPing/colo
 		printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區\n' > "$out"
 		exit 1
 		;;
@@ -436,7 +435,6 @@ if [ "$T9_COUNT" != "2" ]; then
 	exit 1
 fi
 
-# Now verify Pass 3 fallback preserves Pass 2 HTTP latency & colo
 cat > "$MOCK_T9_CFST" <<'EOF'
 #!/bin/sh
 out=""
@@ -550,3 +548,107 @@ if ! cfip_verify_domain_csv "$VFY_CSV" "wss://ws.example.com/chat" 1 5 0 "" 1 0 
 	exit 1
 fi
 echo "PASS Test 10: IPv6 CIDR sampling, curl port/status validation, and wss:// verification"
+
+# Test 11: auto_expand_24=0 STILL separates probe (CF trace + WS) from download (Worker URL only gets lowest-latency candidates)
+: > "$THREE_PASS_LOG"
+: > "$CFIP_LOG_FILE"
+CURL_T11_LOG="$TMP_TEST_DIR/curl_t11.log"
+: > "$CURL_T11_LOG"
+export CURL_T11_LOG
+
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+res=""
+prev=""
+for arg in "$@"; do
+	case "$prev" in --resolve) res="$arg" ;; esac
+	prev="$arg"
+done
+printf '%s\n' "$res" >> "$CURL_T11_LOG"
+case "$res" in
+	*:172.64.78.10) printf '403' ;;
+	*) printf '101' ;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+
+cat > "$MOCK_3PASS_CFST" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+dd="0"
+httping="0"
+dn="0"
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+		-url) url="$arg" ;;
+		-dn) dn="$arg" ;;
+	esac
+	[ "$arg" = "-dd" ] && dd="1"
+	[ "$arg" = "-httping" ] && httping="1"
+	prev="$arg"
+done
+printf '%s|%s|%s|%s\n' "$dd" "$httping" "$dn" "$url" >> "$THREE_PASS_LOG"
+if [ "$dd" = "1" ]; then
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,140.00,0.00,NRT
+172.64.78.20,4,4,0.00%,155.00,0.00,KIX
+CSV
+else
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.20,4,4,0.00%,92.00,44.80,N/A
+CSV
+fi
+EOF
+chmod +x "$MOCK_3PASS_CFST"
+
+cat > "$MOCK_UCI_FILE" <<EOF
+probe_mode=cfst
+cfst_bin=${MOCK_3PASS_CFST}
+direct_connect=0
+auto_expand_24=0
+pass2_delay=1
+httping=1
+colo_mode=blacklist
+cfcolo=HKG,MFM
+auto_switch_speed_url=0
+speed_url_preset=${WORKER_URL}
+verify_domain=https://ws.example.com/ws
+verify_ws=1
+filter_zero_speed=1
+top_n=2
+output_format=ip_comment
+EOF
+
+SRC_T11="$TMP_TEST_DIR/src_t11.txt"
+printf '172.64.78.10\n172.64.78.20\n' > "$SRC_T11"
+if ! cfip_run_probe "$SRC_T11" "$TMP_TEST_DIR/t11_out.txt" "$TMP_TEST_DIR/t11_out.json"; then
+	echo "FAIL Test 11: cfip_run_probe (auto_expand_24=0 separated mode) failed"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+
+T11_C1="$(sed -n '1p' "$THREE_PASS_LOG")"
+T11_C2="$(sed -n '2p' "$THREE_PASS_LOG")"
+T11_CNT="$(wc -l < "$THREE_PASS_LOG" | tr -d ' ')"
+if [ "$T11_CNT" != "2" ] || [ "$T11_C1" != "1|1|0|https://speed.cloudflare.com/__down?bytes=0" ] || [ "$T11_C2" != "0|0|1|${WORKER_URL}" ]; then
+	echo "FAIL Test 11: expected Pass 1 (-dd -httping on CF 0-byte) then Pass 2 (download-only -dn 1 on Worker); got count=$T11_CNT, c1=$T11_C1, c2=$T11_C2"
+	cat "$THREE_PASS_LOG"
+	exit 1
+fi
+if ! grep -q "before Pass 2 download test" "$CFIP_LOG_FILE" || ! grep -q "Skipping redundant post-download domain check" "$CFIP_LOG_FILE"; then
+	echo "FAIL Test 11: expected cooldown before Pass 2 download test and skip of redundant post-download domain check"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+T11_LINE="$(head -n 1 "$TMP_TEST_DIR/t11_out.txt")"
+if [ "$T11_LINE" != "172.64.78.20#KIX(大阪):155ms | 44.80 MB/s" ]; then
+	echo "FAIL Test 11: expected 172.64.78.20 (403-rejected 172.64.78.10 excluded) with Pass 1 HTTP latency 155ms, got: $T11_LINE"
+	cat "$TMP_TEST_DIR/t11_out.txt"
+	exit 1
+fi
+echo "PASS Test 11: auto_expand_24=0 separated 2-Pass pipeline protects Worker quota and preserves HTTPing/WS verification"

@@ -1,6 +1,6 @@
 #!/usr/bin/ucode
 'use strict';
-import { readfile, glob } from 'fs';
+import { readfile, glob, popen, basename, dirname, writefile } from 'fs';
 import { connect } from 'ubus';
 import { init, timer, run } from 'uloop';
 import { ceil, floor } from 'math';
@@ -11,7 +11,12 @@ const VITAL_WINDOW = 300000;
 const TRAFFIC_WINDOW = 7200000;
 const TRAFFIC_CAP = 7400;
 const MAX_POINTS = 600;
+const CLIENT_PERIOD = 10000;
+const CLIENT_TTL = 360;
+const CLIENT_STATE = '/tmp/dashboard-traffic-clients.json';
+const CLIENT_SAVE = 30;
 let histories = {}, previous = {}, last_clock = null;
+let clients = {}, neighbors = {}, bridge_ports = {}, client_scan = null, client_loaded = false, client_saved = 0;
 function monotime() { return +split(readfile('/proc/uptime') || '0', ' ')[0] * 1000; }
 let vitals = [], cpu_previous = null, sensor = null, sensor_scan = null;
 function numberfile(path) {
@@ -79,6 +84,72 @@ function collectVitals(mono, stamp) {
  vitals = filter(vitals, s => mono-s.mono<=VITAL_WINDOW);
  while (length(vitals)>151) shift(vitals);
 }
+// Bridge forwarding tables have no notion of when a client appeared, so track
+// the first time the daemon sees each MAC. The first-seen stamp is what the
+// dashboard shows as the wired client's connection time.
+function loadClients(now) {
+ client_loaded = true;
+ let raw = readfile(CLIENT_STATE);
+ if (!raw) return;
+ let state;
+ try { state = json(raw); } catch (e) { return; }
+ if (!state || !state.stamp || now - state.stamp > CLIENT_TTL) return;
+ if (state.clients != null && type(state.clients) == 'object') clients = state.clients;
+ if (state.neighbors != null && type(state.neighbors) == 'object') neighbors = state.neighbors;
+}
+function scanClients(mono) {
+ if (client_scan != null && mono - client_scan < CLIENT_PERIOD) return;
+ client_scan = mono;
+ let now = time(), seen = {}, ports = {};
+ if (!client_loaded) loadClients(now);
+ bridge_ports = {};
+ for (let marker in glob('/sys/class/net/*/bridge')) {
+  let bridge = basename(dirname(marker));
+  if (!match(bridge, /^[A-Za-z0-9_.:-]{1,15}$/)) continue;
+  for (let path in glob('/sys/class/net/' + bridge + '/brif/*/port_no')) {
+   let port = basename(dirname(path));
+   let value = match(trim(readfile(path) || ''), /^0x([0-9a-f]+)$/i);
+   if (!value) continue;
+   let number = hex(value[1]);
+   ports[number] = port;
+   bridge_ports[port] = { bridge: bridge, port: number };
+  }
+  let handle = popen('/usr/sbin/brctl showmacs ' + bridge + ' 2>/dev/null', 'r');
+  if (!handle) continue;
+  let output = '';
+  try { output = handle.read('all') || ''; } catch (e) {}
+  handle.close();
+  for (let line in split(output, '\n')) {
+   let item = match(line, /^\s*(\d+)\s+([0-9a-fA-F:]{17})\s+no\s/);
+   if (!item) continue;
+   let port = ports[+item[1]];
+   if (!port) continue;
+   let mac = lc(item[2]);
+   seen[mac] = true;
+   let entry = clients[mac];
+   if (!entry) entry = clients[mac] = { first: now };
+   entry.last = now; entry.port = port; entry.bridge = bridge;
+  }
+ }
+ for (let line in split(readfile('/proc/net/arp') || '', '\n')) {
+  let item = match(line, /^\s*(\d+\.\d+\.\d+\.\d+)\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+([0-9a-fA-F:]{17})\s+\S+\s+(\S+)\s*$/);
+  if (!item || item[2] == '00:00:00:00:00:00') continue;
+  let mac = lc(item[2]), device = item[3];
+  if (device == 'lo') continue;
+  let key = device + '/' + mac;
+  let entry = neighbors[key];
+  if (!entry) entry = neighbors[key] = { first: now, mac: mac, device: device };
+  entry.last = now; entry.ip = item[1];
+ }
+ for (let mac in keys(clients))
+  if (!seen[mac] && now - clients[mac].last > CLIENT_TTL) delete clients[mac];
+ for (let key in keys(neighbors))
+  if (now - neighbors[key].last > CLIENT_TTL) delete neighbors[key];
+ if (now - client_saved >= CLIENT_SAVE) {
+  client_saved = now;
+  try { writefile(CLIENT_STATE, sprintf('%J\n', { stamp: now, clients: clients, neighbors: neighbors })); } catch (e) {}
+ }
+}
 function collect() {
  let mono = monotime(), stamp = time() * 1000;
  let raw = readfile('/proc/net/dev');
@@ -89,6 +160,7 @@ function collect() {
   histories = {}; previous = {}; vitals = []; cpu_previous = null;
  }
  last_clock = stamp - mono;
+ scanClients(mono);
  if (!length(vitals) || mono-vitals[-1].mono>=VITAL_PERIOD) collectVitals(mono, stamp);
  vitals = filter(vitals, s => mono-s.mono<=VITAL_WINDOW);
  if (raw == null) return;
@@ -151,6 +223,13 @@ let object = bus.publish('dashboard', {
    request.reply({ device: name, now: time() * 1000, interval: PERIOD,
     vitals: map(vitals, s => ({ t:s.t, cpu:s.cpu, cpuParts:s.cpuParts, mem:s.mem, connections:s.connections, connectionMax:s.connectionMax, temperature:s.temperature, temperatureSource:s.temperatureSource, memoryTotal:s.memoryTotal, memoryParts:s.memoryParts })),
     samples: map(reduced, s => ({ t:s.t, up:s.up, down:s.down, interval:s.interval })) });
+  }
+ },
+ clients: {
+  args: { bridge: '', ubus_rpc_session: '' },
+  call: function(request) {
+   request.reply({ now: time(), clients: clients, ports: bridge_ports,
+    neighbors: map(keys(neighbors), function(key) { return neighbors[key]; }) });
   }
  }
 });

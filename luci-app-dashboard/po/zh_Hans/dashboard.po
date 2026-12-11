@@ -145,7 +145,7 @@ msgid "Created"
 msgstr "未启动"
 
 msgid "Dashboard"
-msgstr "仪表盘"
+msgstr "首页"
 
 msgctxt "dashboard"
 msgid "Device enabled"
@@ -454,3 +454,51 @@ msgstr "无线网络"
 msgctxt "dashboard"
 msgid "Waiting for traffic samples…"
 msgstr "正在等待流量采样…"
+
+msgctxt "dashboard"
+msgid "%sm %ss"
+msgstr "%s 分 %s 秒"
+
+msgctxt "dashboard"
+msgid "%ss"
+msgstr "%s 秒"
+
+msgctxt "dashboard"
+msgid "Back"
+msgstr "返回"
+
+msgctxt "dashboard"
+msgid "Connected for %s"
+msgstr "已连接 %s"
+
+msgctxt "dashboard"
+msgid "No connected clients"
+msgstr "无已连接客户端"
+
+msgctxt "dashboard"
+msgid "No connected devices"
+msgstr "无已连接设备"
+
+msgctxt "dashboard"
+msgid "No IP address"
+msgstr "无 IP 地址"
+
+msgctxt "dashboard"
+msgid "Show connected clients"
+msgstr "查看已连接客户端"
+
+msgctxt "dashboard"
+msgid "Show connected devices"
+msgstr "查看已连接设备"
+
+msgctxt "dashboard"
+msgid "Unknown device"
+msgstr "未知设备"
+
+msgctxt "dashboard"
+msgid "Device model"
+msgstr "设备型号"
+
+msgctxt "dashboard"
+msgid "Show or hide"
+msgstr "显示或隐藏"

@@ -456,7 +456,7 @@ function showWorkerModal() {
 	ui.showModal(_('自建 Cloudflare Workers 測速端點（免改代碼版・免費額度教學）'), [
 		E('div', { 'style': 'max-height:70vh; overflow-y:auto; padding-right:4px; overscroll-behavior:contain;' }, [
 			E('p', { 'style': 'margin-top:0; margin-bottom:8px;' },
-				_('此 Worker 腳本所有設定皆改為讀取 Cloudflare 環境變數，貼上部署一次後代碼永遠不用修改。搭配本插件的三輪管線，每次優選僅消耗約 25–60 次 Worker 請求（免費額度每日 10 萬次完全夠用）。')),
+				_('此 Worker 腳本所有設定皆改為讀取 Cloudflare 環境變數，貼上部署一次後代碼永遠不用修改。本插件已將「延遲 / HTTPing / 網域 WS 探測」與「大檔下載測速」完全分離：前段探測一律走 Cloudflare 官方端點，最後僅抽取延遲最低的少量候選 IP 呼叫你的 Worker 下載（無論是否開啟「自動展開 /24」，每次都只消耗約 25–60 次請求，免費額度每日 10 萬次完全夠用）。')),
 			E('h4', { 'style': 'margin:10px 0 6px 0;' }, _('部署步驟（4 步完成）')),
 			E('ol', { 'style': 'margin:0 0 10px 18px; padding:0; line-height:1.6;' }, [
 				E('li', {}, _('登入 Cloudflare Dashboard → Workers & Pages → Create → Start with Hello World! → Deploy → 點擊 Edit code，清空並貼上下方 worker.js 代碼後點擊 Deploy。')),
@@ -484,7 +484,7 @@ function showWorkerModal() {
 				E('li', {}, [
 					_('回到本插件：將「下載測速 URL 來源」設為「自定義測速 URL」，填入 '),
 					E('code', {}, 'https://speed.yourdomain.com' + _('（加上你的 SECRET_PATH）')),
-					_('，並保持開啟「自動展開命中 /24 子網（三輪管線保護配額）」。')
+					_(' 即可（已內建分離測速保護，無論是否展開 /24 皆不會消耗多餘額度）。')
 				])
 			]),
 			E('div', { 'style': 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0 6px 0;' }, [
@@ -1032,7 +1032,7 @@ return view.extend({
 		o.default = '/usr/bin/cfst';
 
 		o = s.taboption('general', form.Flag, 'httping', _('啟用 HTTPing 延遲測速（支援機房黑/白名單過濾）'),
-			_('開啟後改用 HTTP 協定測速。若搭配自建免費 Cloudflare Worker，請保持開啟「自動展開 /24」以讓前兩輪走官方 0 流量探針，避免消耗超過 10 萬次/日額度。'));
+			_('開啟後改用 HTTP 協定測速。HTTPing 與機房過濾一律走 Cloudflare 官方 0 流量端點（speed.cloudflare.com/__down?bytes=0），不會消耗自建 Worker 或下載測速源的請求額度。'));
 		o.default = '0';
 
 		o = s.taboption('general', form.ListValue, 'colo_mode', _('機房過濾模式'));
@@ -1065,24 +1065,23 @@ return view.extend({
 		};
 
 		o = s.taboption('general', form.Value, 'verify_domain', _('自訂驗證網域 / URL（過濾 403 不可用 IP）'),
-			_('填入你自己的網域或 WebSocket 端點（如 https://your.domain.com/ws）。測速後會以真實 TLS SNI 實測，自動剔除回傳 403 的 IP。'));
+			_('填入你自己的網域或 WebSocket 端點（如 https://your.domain.com/ws）。會在進入下載測速前先以真實 TLS SNI 實測，自動剔除回傳 403 的 IP。'));
 		o.placeholder = 'https://your.domain.com/ws';
 
 		o = s.taboption('general', form.Flag, 'verify_ws', _('驗證時模擬 WebSocket Upgrade 握手'),
-			_('若同時開啟「自動展開 /24」，第一輪已同步完成網域連通性與 WebSocket 驗證，後續輪次將直接略過重複的網域檢查以大幅提速。'));
+			_('所有候選 IP 皆會在延遲篩選階段優先完成網域連通性與 WebSocket 驗證，通過後才抽取最低延遲節點進行下載測速，不需在下載後重複驗證以大幅提速。'));
 		o.default = '1';
 
 		o = s.taboption('general', form.Value, 'top_n', _('輸出優選 IP 數量'));
 		o.datatype = 'range(1,200)';
 		o.default = '10';
 
-		o = s.taboption('general', form.Flag, 'auto_expand_24', _('自動展開命中 /24 子網深度優選（三輪管線保護配額）'),
-			_('開啟後以三輪管線執行：Pass 1 探針篩選子網並做 WS 預驗 -> Pass 2 走官方 0 流量探針全量精測延遲與機房 (0 Worker 消耗) -> Pass 3 依輸出數量抽取低延遲 Top 候選 IP 進行下載測速（預設約 25–50 次請求）。'));
+		o = s.taboption('general', form.Flag, 'auto_expand_24', _('自動展開命中 /24 子網深度優選（3 輪精篩）'),
+			_('開啟後執行三輪分離管線（Pass 1 初篩 /24 子網並做 WS 預驗 → Pass 2 展開 /24 全量 254 IP 走官方端點精測 HTTPing 與機房 → Pass 3 抽取最低延遲 Top 候選下載測速）；關閉時則執行兩輪分離管線（Pass 1 直接走官方端點測延遲與 WS 驗證 → Pass 2 抽取最低延遲 Top 候選下載測速）。兩種模式皆只對最終候選 IP 發起下載請求，全面保護測速源與 Worker 額度。'));
 		o.default = '1';
 
 		o = s.taboption('general', form.Value, 'pass2_delay', _('各輪啟動前冷卻延遲 (秒，防限流)'),
-			_('在進入第 2 輪全量精篩與第 3 輪下載測速前各暫停指定秒數，建議設為 10–20 秒避免短時高頻限流（0 表示不延遲）。'));
-		o.depends('auto_expand_24', '1');
+			_('在進入第 2 輪全量精篩或下載測速輪次前各暫停指定秒數，建議設為 10–20 秒避免短時高頻限流（0 表示不延遲）。'));
 		o.datatype = 'range(0,300)';
 		o.default = '15';
 

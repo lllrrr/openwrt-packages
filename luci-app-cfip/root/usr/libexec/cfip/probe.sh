@@ -213,8 +213,8 @@ cfip_merge_prefer_nonzero() {
 }
 
 cfip_merge_pass2_pass3() {
-	local pass2_csv="$1"
-	local pass3_csv="$2"
+	local probe_csv="$1"
+	local dl_csv="$2"
 	local out_csv="$3"
 
 	awk -F',' '
@@ -239,7 +239,7 @@ cfip_merge_pass2_pass3() {
 		if (ip in p2_lat && p2_lat[ip] != "") $5 = p2_lat[ip]
 		if (ip in p2_colo && p2_colo[ip] != "" && p2_colo[ip] != "N/A" && p2_colo[ip] != "CURL") $7 = p2_colo[ip]
 		print
-	}' "$pass2_csv" "$pass3_csv" > "$out_csv"
+	}' "$probe_csv" "$dl_csv" > "$out_csv"
 }
 
 cfip_extract_top_candidates() {
@@ -781,7 +781,7 @@ cfip_verify_domain_csv() {
 	local line ip spd resolve_ip code check_label
 	local i c_ip c_line c_code p stop_early=0
 
-	if [ "${max_keep:-0}" -gt 0 ] 2>/dev/null || [ "${max_checked:-0}" -gt 0 ] 2>/dev/null; then
+	if [ "${max_checked:-0}" -gt 0 ] 2>/dev/null; then
 		batch_size=1
 	fi
 
@@ -896,12 +896,18 @@ cfip_verify_domain_csv() {
 		fi
 	done < "$raw_csv"
 
-	if [ "$in_flight" -gt 0 ]; then
+	if [ "$in_flight" -gt 0 ] && [ "$stop_early" -eq 0 ]; then
 		for p in $pids; do
 			wait "$p" 2>/dev/null || true
 		done
 		i="$batch_start"
 		while [ "$i" -le "$cand_idx" ]; do
+			if [ "$max_keep" -gt 0 ] 2>/dev/null && [ "$kept" -ge "$max_keep" ]; then
+				break
+			fi
+			if [ "$max_checked" -gt 0 ] 2>/dev/null && [ "$checked" -ge "$max_checked" ]; then
+				break
+			fi
 			c_ip="$(cat "${vdir}/ip.${i}" 2>/dev/null || true)"
 			c_line="$(cat "${vdir}/line.${i}" 2>/dev/null || true)"
 			c_code="$(cat "${vdir}/code.${i}" 2>/dev/null || echo '000')"
@@ -1319,22 +1325,16 @@ cfip_run_probe() {
 	local ok=1 used_cfst=0 pass1_dd=0 pass1_domain_verified=0 pass1_domain_rejected=0
 	local pass2_failed=0 pass2_merged=0 pass3_dn="$top_n"
 
-	if [ "$auto_expand" = "1" ]; then
-		case "$probe_mode" in
-			cfst) [ -x "$cfst_bin" ] && pass1_dd=1 ;;
-			auto|*) [ -x "$cfst_bin" ] && pass1_dd=1 ;;
-		esac
-	fi
-
 	cfip_pre_expand_saved_24 "$source_file" "$pass1_src" 0
 	cp "$pass1_src" "$retry_src"
 
-	# === Pass 1: CIDR discovery & coarse latency/colo probe ===
+	# === Pass 1: Latency / HTTPing / Colo probe via official CF endpoint (0 speed_url hits) ===
 	case "$probe_mode" in
 		cfst)
 			if [ -x "$cfst_bin" ]; then
 				used_cfst=1
-				if cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" "$pass1_dd" "$colo_mode"; then
+				pass1_dd=1
+				if cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" 1 "$colo_mode"; then
 					ok=0
 				else
 					cfip_log ERROR "Pass 1 CloudflareST scan produced 0 matches"
@@ -1350,7 +1350,8 @@ cfip_run_probe() {
 		auto|*)
 			if [ -x "$cfst_bin" ]; then
 				used_cfst=1
-				if cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" "$pass1_dd" "$colo_mode"; then
+				pass1_dd=1
+				if cfip_probe_cfst "$pass1_src" "$raw_csv" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$top_n" "$httping" "$cfcolo" "$has_verify" 1 "$colo_mode"; then
 					ok=0
 				else
 					cfip_log ERROR "Pass 1 CloudflareST scan produced 0 matches"
@@ -1369,117 +1370,147 @@ cfip_run_probe() {
 		return 1
 	fi
 
-	# === Pass 2 (/24 expansion) & Pass 3 (Targeted download) ===
+	# === Separated Probe (optional /24 expansion) -> Targeted Download on lowest-latency candidates ===
 	if [ "$ok" -eq 0 ] && [ "$used_cfst" = "1" ] && [ "$pass1_dd" = "1" ]; then
-		if [ "$has_verify" = "1" ]; then
-			cfip_dedup_by_24 "$raw_csv"
-			cfip_log INFO "Pass 1: running domain/WS pre-filter across $(cfip_count_csv_rows "$raw_csv" 0) unique /24 subnets (ws_upgrade=$verify_ws)"
-			if cfip_verify_domain_csv "$raw_csv" "$verify_domain" "$verify_ws" "$top_n" "$direct_connect" "$wan_dev" 0 0 0; then
-				pass1_domain_verified=1
-			else
-				cfip_log ERROR "All Pass 1 candidates rejected by custom domain verification ($verify_domain)"
-				pass1_domain_rejected=1
-				ok=1
+		local target_dn dl_ready=0
+		target_dn="$(cfip_calc_test_dn "$top_n" "$has_verify")"
+
+		if [ "$auto_expand" = "1" ]; then
+			if [ "$has_verify" = "1" ]; then
+				cfip_dedup_by_24 "$raw_csv"
+				cfip_log INFO "Pass 1: running domain/WS pre-filter across $(cfip_count_csv_rows "$raw_csv" 0) unique /24 subnets (ws_upgrade=$verify_ws)"
+				if cfip_verify_domain_csv "$raw_csv" "$verify_domain" "$verify_ws" "$top_n" "$direct_connect" "$wan_dev" 0 0 0; then
+					pass1_domain_verified=1
+				else
+					cfip_log ERROR "All Pass 1 candidates rejected by custom domain verification ($verify_domain)"
+					pass1_domain_rejected=1
+					ok=1
+				fi
+			fi
+
+			if [ "$ok" -eq 0 ] && [ ! -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+				local pass1_cnt
+				pass1_cnt="$(cfip_count_csv_rows "$raw_csv" 0)"
+				if [ "$pass1_cnt" -gt 0 ]; then
+					local expand_src="${CFIP_RUN_DIR}/expand24.$$.txt"
+					if ! cfip_expand_subnets_24 "$raw_csv" "$expand_src" 0; then
+						cp "$source_file" "$expand_src"
+					fi
+
+					local exp_total
+					exp_total="$(wc -l < "$expand_src" 2>/dev/null || echo 0)"
+					cfip_log INFO "Pass 1 kept $pass1_cnt verified subnets ($exp_total expanded IPs)"
+
+					if [ "$pass2_delay" -gt 0 ]; then
+						cfip_log INFO "Cooldown: waiting ${pass2_delay}s before Pass 2 depth scan to avoid rate-limiting"
+						sleep "$pass2_delay"
+					fi
+
+					if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+						rm -f "$expand_src" "$retry_src" "$raw_csv" "$raw_csv2" "$debug_out"
+						[ "$direct_connect" = "1" ] && cfip_direct_leave
+						return 1
+					fi
+
+					cfip_log INFO "Pass 2: scanning all $exp_total expanded IPs with CloudflareST HTTPing & colo filter via official 0-byte trace (speed_url requests = 0)"
+					: > "$debug_out"
+					cfip_probe_cfst "$expand_src" "$raw_csv2" "$cfst_bin" "$threads" "$min_latency" "$max_latency" 0 "$CFIP_HTTPING_PROBE_URL" 0 1 "$cfcolo" 0 1 "$colo_mode" "$debug_out" || true
+
+					local p2_cnt
+					p2_cnt="$(cfip_count_csv_rows "$raw_csv2" 0)"
+					if [ "$p2_cnt" -gt 0 ]; then
+						[ "$p2_cnt" -lt "$target_dn" ] && target_dn="$p2_cnt"
+						pass3_dn="$target_dn"
+						cfip_log INFO "Pass 2 finished: $p2_cnt verified IPs passed colo & latency filters. Selecting top $target_dn lowest-latency candidates for Pass 3 download test."
+						dl_ready=1
+					else
+						cfip_log ERROR "Pass 2 depth scan produced 0 valid IPs matching colo/HTTPing criteria"
+						pass2_failed=1
+						ok=1
+					fi
+					rm -f "$expand_src"
+				else
+					pass2_failed=1
+					ok=1
+				fi
+			fi
+		else
+			# auto_expand_24=0: separated 2-Pass mode (Pass 1 latency/colo/WS on CF endpoints -> Pass 2 targeted download on lowest-latency Top candidates)
+			if [ "$has_verify" = "1" ]; then
+				cfip_log INFO "Pass 1: running domain/WS pre-filter (target_keep=$target_dn, ws_upgrade=$verify_ws) before download test"
+				if cfip_verify_domain_csv "$raw_csv" "$verify_domain" "$verify_ws" "$top_n" "$direct_connect" "$wan_dev" 0 "$target_dn" 0; then
+					pass1_domain_verified=1
+				else
+					cfip_log ERROR "All Pass 1 candidates rejected by custom domain verification ($verify_domain)"
+					pass1_domain_rejected=1
+					ok=1
+				fi
+			fi
+
+			if [ "$ok" -eq 0 ] && [ ! -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+				local p1_ready_cnt
+				p1_ready_cnt="$(cfip_count_csv_rows "$raw_csv" 0)"
+				if [ "$p1_ready_cnt" -gt 0 ]; then
+					cp "$raw_csv" "$raw_csv2"
+					[ "$p1_ready_cnt" -lt "$target_dn" ] && target_dn="$p1_ready_cnt"
+					pass3_dn="$target_dn"
+					cfip_log INFO "Pass 1 finished (/24 expansion disabled): $p1_ready_cnt verified IPs ready. Selecting top $target_dn lowest-latency candidates for Pass 2 download test."
+					dl_ready=1
+				else
+					pass2_failed=1
+					ok=1
+				fi
 			fi
 		fi
 
-		if [ "$ok" -eq 0 ] && [ ! -f "${CFIP_RUN_DIR}/stop_requested" ]; then
-			local pass1_cnt
-			pass1_cnt="$(cfip_count_csv_rows "$raw_csv" 0)"
-			if [ "$pass1_cnt" -gt 0 ]; then
-				local expand_src="${CFIP_RUN_DIR}/expand24.$$.txt"
-				local pass3_src="${CFIP_RUN_DIR}/pass3_src.$$.txt"
-				local raw_csv3="${CFIP_RUN_DIR}/probe_raw3.$$.csv"
+		if [ "$dl_ready" -eq 1 ] && [ "$ok" -eq 0 ] && [ ! -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+			local pass3_src="${CFIP_RUN_DIR}/pass3_src.$$.txt"
+			local raw_csv3="${CFIP_RUN_DIR}/probe_raw3.$$.csv"
+			local dl_pass_label="Pass 3"
+			[ "$auto_expand" != "1" ] && dl_pass_label="Pass 2"
 
-				if ! cfip_expand_subnets_24 "$raw_csv" "$expand_src" 0; then
-					cp "$source_file" "$expand_src"
-				fi
+			if [ "$target_dn" -gt 0 ] && cfip_extract_top_candidates "$raw_csv2" "$pass3_src" "$target_dn"; then
+				cp "$pass3_src" "$retry_src"
 
-				local exp_total
-				exp_total="$(wc -l < "$expand_src" 2>/dev/null || echo 0)"
-				cfip_log INFO "Pass 1 kept $pass1_cnt verified subnets ($exp_total expanded IPs)"
-
-				# --- Cooldown before Pass 2 depth scan ---
 				if [ "$pass2_delay" -gt 0 ]; then
-					cfip_log INFO "Cooldown: waiting ${pass2_delay}s before Pass 2 depth scan to avoid rate-limiting"
+					cfip_log INFO "Cooldown: waiting ${pass2_delay}s before ${dl_pass_label} download test to avoid rate-limiting"
 					sleep "$pass2_delay"
 				fi
 
 				if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
-					rm -f "$expand_src" "$retry_src" "$raw_csv" "$raw_csv2" "$debug_out"
+					rm -f "$raw_csv2" "$pass3_src" "$retry_src" "$raw_csv" "$debug_out"
 					[ "$direct_connect" = "1" ] && cfip_direct_leave
 					return 1
 				fi
 
-				# --- Pass 2: Full /24 depth scan with HTTPing + cfcolo against speed.cloudflare.com/__down?bytes=0 (0 Worker hits!) ---
-				cfip_log INFO "Pass 2: scanning all $exp_total expanded IPs with CloudflareST HTTPing & colo filter via official 0-byte trace (Worker requests = 0)"
+				cfip_log INFO "${dl_pass_label}: executing targeted download speed test on $(wc -l < "$pass3_src") candidates using $speed_url"
 				: > "$debug_out"
-				cfip_probe_cfst "$expand_src" "$raw_csv2" "$cfst_bin" "$threads" "$min_latency" "$max_latency" 0 "$CFIP_HTTPING_PROBE_URL" 0 1 "$cfcolo" 0 1 "$colo_mode" "$debug_out" || true
-
-				local p2_cnt target_dn
-				p2_cnt="$(cfip_count_csv_rows "$raw_csv2" 0)"
-				if [ "$p2_cnt" -gt 0 ]; then
-					target_dn="$(cfip_calc_test_dn "$top_n" "$has_verify")"
-					[ "$p2_cnt" -lt "$target_dn" ] && target_dn="$p2_cnt"
-					pass3_dn="$target_dn"
-
-					cfip_log INFO "Pass 2 finished: $p2_cnt verified IPs passed colo & latency filters. Selecting top $target_dn lowest-latency candidates for Pass 3 download test."
-
-					if [ "$target_dn" -gt 0 ] && cfip_extract_top_candidates "$raw_csv2" "$pass3_src" "$target_dn"; then
-						cp "$pass3_src" "$retry_src"
-
-						# --- Cooldown before Pass 3 download bandwidth scan ---
-						if [ "$pass2_delay" -gt 0 ]; then
-							cfip_log INFO "Cooldown: waiting ${pass2_delay}s before Pass 3 download test to avoid rate-limiting"
-							sleep "$pass2_delay"
-						fi
-
-						if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
-							rm -f "$expand_src" "$raw_csv2" "$pass3_src" "$retry_src" "$raw_csv" "$debug_out"
-							[ "$direct_connect" = "1" ] && cfip_direct_leave
-							return 1
-						fi
-
-						# --- Pass 3: Dedicated download bandwidth scan against user speed_url on Top candidates ---
-						cfip_log INFO "Pass 3: executing targeted download speed test on $(wc -l < "$pass3_src") candidates using $speed_url"
-						: > "$debug_out"
-						if cfip_probe_cfst "$pass3_src" "$raw_csv3" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$target_dn" 0 "" "$has_verify" 0 "$colo_mode" "$debug_out" "$target_dn"; then
-							# Merge Pass 2 genuine HTTP latency & colo with Pass 3 download speeds
-							cfip_merge_pass2_pass3 "$raw_csv2" "$raw_csv3" "$raw_csv"
-							pass2_merged=1
-							local p3_tot p3_ok
-							p3_tot="$(cfip_count_csv_rows "$raw_csv" 0)"
-							p3_ok="$(cfip_count_csv_rows "$raw_csv" 1)"
-							cfip_log INFO "Pass 3 finished: total_download_slots=$p3_tot, speed_ok_rows=$p3_ok (Worker quota preserved)"
-							if [ "$p3_ok" -eq 0 ] && [ -s "$debug_out" ]; then
-								local dbg_msg
-								dbg_msg="$(tr '\n' ' ' < "$debug_out" | sed 's/[[:space:]][[:space:]]*/ /g')"
-								cfip_log WARN "cfst debug details: $dbg_msg"
-							fi
-						else
-							cfip_log ERROR "Pass 3 download test produced 0 valid results"
-							ok=1
-						fi
-						rm -f "$raw_csv3" "$pass3_src"
-					else
-						cfip_log ERROR "Pass 2 produced 0 candidates for Pass 3 download test"
-						pass2_failed=1
-						ok=1
+				if cfip_probe_cfst "$pass3_src" "$raw_csv3" "$cfst_bin" "$threads" "$min_latency" "$max_latency" "$min_speed" "$speed_url" "$target_dn" 0 "" "$has_verify" 0 "$colo_mode" "$debug_out" "$target_dn"; then
+					cfip_merge_pass2_pass3 "$raw_csv2" "$raw_csv3" "$raw_csv"
+					pass2_merged=1
+					local p3_tot p3_ok
+					p3_tot="$(cfip_count_csv_rows "$raw_csv" 0)"
+					p3_ok="$(cfip_count_csv_rows "$raw_csv" 1)"
+					cfip_log INFO "${dl_pass_label} finished: total_download_slots=$p3_tot, speed_ok_rows=$p3_ok (speed_url quota preserved)"
+					if [ "$p3_ok" -eq 0 ] && [ -s "$debug_out" ]; then
+						local dbg_msg
+						dbg_msg="$(tr '\n' ' ' < "$debug_out" | sed 's/[[:space:]][[:space:]]*/ /g')"
+						cfip_log WARN "cfst debug details: $dbg_msg"
 					fi
 				else
-					cfip_log ERROR "Pass 2 depth scan produced 0 valid IPs matching colo/HTTPing criteria"
-					pass2_failed=1
+					cfip_log ERROR "${dl_pass_label} download test produced 0 valid results"
 					ok=1
 				fi
-				rm -f "$expand_src"
+				rm -f "$raw_csv3" "$pass3_src"
 			else
+				cfip_log ERROR "Probe phase produced 0 candidates for download test"
 				pass2_failed=1
 				ok=1
 			fi
 		fi
 	fi
 
-	# Smart cross-host fallback speed_url retry for failed download slots within Pass 3 budget
+	# Smart cross-host fallback speed_url retry for failed download slots within targeted budget
 	if [ "$used_cfst" = "1" ] && [ "$auto_switch" = "1" ] && [ "$pass1_domain_rejected" = "0" ] && [ "$pass2_failed" = "0" ] && [ ! -f "${CFIP_RUN_DIR}/stop_requested" ]; then
 		local tried_urls="$speed_url"
 		local target_dn
@@ -1596,7 +1627,7 @@ cfip_run_probe() {
 
 	if [ "$ok" -eq 0 ] && [ "$has_verify" = "1" ]; then
 		if [ "$pass1_domain_verified" = "1" ]; then
-			cfip_log INFO "Pass 3: skipping redundant domain check (all /24 subnets already verified in Pass 1)"
+			cfip_log INFO "Skipping redundant post-download domain check (candidates already verified during probe stage)"
 		else
 			if ! cfip_verify_domain_csv "$raw_csv" "$verify_domain" "$verify_ws" "$top_n" "$direct_connect" "$wan_dev" "$filter_zero" 0 0; then
 				cfip_log ERROR "All candidates rejected by custom domain verification ($verify_domain)"
