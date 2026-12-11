@@ -64,6 +64,9 @@ function loadDocker(){
 // interface. Calling network.wireless directly fails because rpcd injects the
 // session argument, which that ubus object rejects.
 var wirelessRPC=rpc.declare({object:'luci-rpc',method:'getWirelessDevices',expect:{'':{}}});
+// The stations array returned by luci-rpc is empty on some mac80211 drivers
+// (including MT7996), so ask iwinfo directly for each AP's associated clients.
+var assoclistRPC=rpc.declare({object:'iwinfo',method:'assoclist',params:['device','mac'],expect:{results:[]}});
 var wirelessCache=null,wirelessFetched=0,wirelessPending=null;
 function loadWireless(){
  if(wirelessPending)return wirelessPending;
@@ -77,7 +80,14 @@ function loadWireless(){
     interfaces.push({radio:name,section:iface.section||'',ifname:iface.ifname||'',ssid:(info&&info.ssid)||cfg.ssid||cfg.mesh_id||'',mode:cfg.mode||'ap',encryption:cfg.encryption||'',network:Array.isArray(cfg.network)?cfg.network:[],band:radioCfg.band||'',channel:(info&&info.channel)||radioCfg.channel||'',htmode:radioCfg.htmode||'',stations:stations,up:!radioDown&&!cfg.disabled,info:info,clients:stations});
    });
   });
-  return {state:'ok','interfaces':interfaces};
+  return Promise.all(interfaces.map(function(entry){
+   if(!entry.up||entry.mode!=='ap'||!entry.ifname)return Promise.resolve(entry);
+   return L.resolveDefault(assoclistRPC(entry.ifname),null).then(function(result){
+    if(Array.isArray(result)){entry.stations=result.length;entry.clients=result.length;}
+    else entry.clients=null;
+    return entry;
+   });
+  })).then(function(list){return {state:'ok','interfaces':list};});
  }).catch(function(){return {state:'unavailable','interfaces':[]};}).then(function(result){wirelessCache=result;wirelessFetched=Date.now();wirelessPending=null;return result;});
  return wirelessPending;
 }
@@ -105,7 +115,7 @@ function loadTraffic(data,choice,window){
  return Promise.all([L.resolveDefault(trafficRPC(device,typeof window==='number'?window:TRAFFIC_WINDOW_MS),null),loadDocker(),loadZones(),loadWireless()]).then(function(results){return data.slice(0,10).concat(results);});
 }
 // Generated from Makefile; generate-version.sh refreshes this on build/deploy.
-var VERSION='1.2.3'; // @dashboard-version
+var VERSION='1.2.5'; // @dashboard-version
 var NS='http://www.w3.org/2000/svg', WINDOW_MS=5*60*1000, TRAFFIC_WINDOW_MS=1*60*1000;
 var TRAFFIC_WINDOWS=[[60000,_('1 min','dashboard')],[300000,_('5 min','dashboard')],[600000,_('10 min','dashboard')],[1800000,_('30 min','dashboard')],[3600000,_('1 hour','dashboard')]];
 function savedWindow(){try{var v=parseInt(localStorage.getItem('dashboard.window'),10);if(v===0)v=3600000;return TRAFFIC_WINDOWS.some(function(w){return w[0]===v;})?v:TRAFFIC_WINDOW_MS;}catch(e){return TRAFFIC_WINDOW_MS;}}

@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 17.6a8.6 8.6 0 0 1 17.2 0h-3a5.6 5.6 0 0 0-11.2 0Z"/><path d="M11.1 17.6 16.4 10l1.7 1.2-4.6 6.4Z"/><circle cx="12" cy="17.6" r="2.1"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <mask id="dashboard-cut">
+    <rect width="24" height="24" fill="#fff"/>
+    <path d="M12 22.4V10.4" fill="none" stroke="#000" stroke-width="2.2"/>
+    <circle cx="12" cy="8.8" r="2.4" fill="#000"/>
+    <path d="M12 14.2 15.8 12.6" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round"/>
+    <circle cx="16.5" cy="12.3" r="2.1" fill="#000"/>
+    <path d="M12 18.4 8.8 16.9" fill="none" stroke="#000" stroke-width="2.1" stroke-linecap="round"/>
+    <circle cx="7.9" cy="16.6" r="2.1" fill="#000"/>
+  </mask>
+  <path d="M12 1.6 2 11.7V20.2A2.2 2.2 0 0 0 4.2 22.4H19.8A2.2 2.2 0 0 0 22 20.2V11.7Z" fill="currentColor" mask="url(#dashboard-cut)"/>
+</svg>

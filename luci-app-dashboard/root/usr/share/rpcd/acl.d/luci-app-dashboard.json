@@ -11,6 +11,9 @@
           "getNetworkDevices",
           "getWirelessDevices"
         ],
+        "iwinfo": [
+          "assoclist"
+        ],
         "network.interface": [
           "dump"
         ],
