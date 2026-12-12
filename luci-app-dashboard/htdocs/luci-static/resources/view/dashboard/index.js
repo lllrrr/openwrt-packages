@@ -118,7 +118,7 @@ function loadTraffic(data,choice,window){
  return Promise.all([L.resolveDefault(trafficRPC(device,typeof window==='number'?window:TRAFFIC_WINDOW_MS),null),loadDocker(),loadZones(),loadWireless()]).then(function(results){return data.slice(0,10).concat(results);});
 }
 // Generated from Makefile; generate-version.sh refreshes this on build/deploy.
-var VERSION='1.3.4'; // @dashboard-version
+var VERSION='1.3.6'; // @dashboard-version
 var NS='http://www.w3.org/2000/svg', WINDOW_MS=5*60*1000, TRAFFIC_WINDOW_MS=1*60*1000;
 var TRAFFIC_WINDOWS=[[60000,_('1 min','dashboard')],[300000,_('5 min','dashboard')],[600000,_('10 min','dashboard')],[1800000,_('30 min','dashboard')],[3600000,_('1 hour','dashboard')]];
 function savedWindow(){try{var v=parseInt(localStorage.getItem('dashboard.window'),10);if(v===0)v=3600000;return TRAFFIC_WINDOWS.some(function(w){return w[0]===v;})?v:TRAFFIC_WINDOW_MS;}catch(e){return TRAFFIC_WINDOW_MS;}}
@@ -363,6 +363,22 @@ return view.extend({
   });
   refs.temperatureMeter.setAttribute('aria-label',valid?_('Temperature %s','dashboard').format(value.toFixed(1)+' °C'):_('Collecting samples','dashboard'));
  }
+ function updateMemoryMeter(sample){
+  var percent=Number.isFinite(sample.mem)?Math.max(0,Math.min(100,sample.mem)):0;
+  refs.memSegments.forEach(function(segment,i){
+   var fill=Math.max(0,Math.min(100,(percent-i*5)*20));
+   segment.style.background='linear-gradient(to right,'+heatColor(i*5)+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
+  });
+  refs.memMeter.setAttribute('aria-label',Number.isFinite(sample.mem)?_('Memory usage','dashboard')+' '+sample.mem.toFixed(1)+' %':_('Collecting samples','dashboard'));
+ }
+ function updateConnectionsMeter(count,limit){
+  var ratio=Number.isFinite(count)&&Number.isFinite(limit)&&limit>0?Math.max(0,Math.min(100,count/limit*100)):0;
+  refs.connectionsSegments.forEach(function(segment,i){
+   var fill=Math.max(0,Math.min(100,(ratio-i*5)*20));
+   segment.style.background='linear-gradient(to right,'+heatColor(i*5)+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
+  });
+  refs.connectionsMeter.setAttribute('aria-label',Number.isFinite(count)&&limit>0?_('Limit %s · Used %s','dashboard').format(num(limit),ratio.toFixed(1)+' %'):_('Collecting samples','dashboard'));
+ }
  function metricIcon(kind){
   var icon=svg('svg',{viewBox:'0 0 24 24',width:19,height:19,style:'display:block;width:19px;height:19px',fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
   if(kind==='temperature'){
@@ -403,7 +419,7 @@ return view.extend({
   return E('section',{class:'hd-card hd-metric-card'+(key==='mem'?' hd-memory-card':key==='cpu'?' hd-cpu-card':'')},[
    E('div',{class:'hd-tile-head'},[metricIcon(icon),E('span',{class:'hd-tile-title'},label)]),
    E('div',{class:'hd-value'},[field(key,'','—'),key==='mem'?field('memDetail','hd-memory-capacity',_('Loading','dashboard')):'',unit?E('span',{class:'hd-unit'},unit):'']),
-   key==='cpu'||key==='mem'||key==='temperature'?meter(key):field(key+'Detail','hd-detail',_('Loading','dashboard')),
+   key==='cpu'||key==='mem'||key==='temperature'||key==='connections'?meter(key):'',
    E('div',{class:'hd-tile-foot'},[field(key+'Mean','',_('Avg —','dashboard')),field(key+'Peak','',_('Peak —','dashboard'))])]);
  }
 
@@ -933,13 +949,7 @@ function updatePorts(names,devices,ifs,zones){
  var sample=history.length&&flowNow-history[history.length-1].t<=10000?history[history.length-1]:{};
  var mem={total:sample.memoryTotal},sensor=Number.isFinite(sample.temperature)?{value:sample.temperature}:null;
  updateCpuMeter(sample);
- var parts=sample.memoryParts,valid=parts&&sample.memoryTotal>0;
- var ends=valid?[parts.used,parts.used+parts.buffers,parts.used+parts.buffers+parts.cache].map(function(n){return 100*n/sample.memoryTotal;}):[0,0,0];
- refs.memSegments.forEach(function(segment,i){
-  var stops=ends.map(function(end){return Math.max(0,Math.min(100,(end-i*5)*20));});
-  segment.style.background='linear-gradient(to right,var(--hd-memory-used) 0 '+stops[0]+'%,var(--hd-memory-buffer) '+stops[0]+'% '+stops[1]+'%,var(--hd-memory-cache) '+stops[1]+'% '+stops[2]+'%,var(--hd-meter-empty) '+stops[2]+'% 100%)';
- });
- refs.memMeter.setAttribute('aria-label',valid?_('Used %s; buffers %s; cache %s; free %s','dashboard').format(bytes(parts.used),bytes(parts.buffers),bytes(parts.cache),bytes(parts.free)):_('Memory breakdown unavailable','dashboard'));
+ updateMemoryMeter(sample);
 
  var vitals=root.querySelector('.hd-vitals');
  if(sensor){
@@ -956,7 +966,7 @@ function updatePorts(names,devices,ifs,zones){
  }
  var count=sample.connections,limit=sample.connectionMax;
  text(refs.connections,num(count));
- text(refs.connectionsDetail,_('Limit %s · Used %s','dashboard').format(limit>0?num(limit):'—',count!=null&&limit>0?(count/limit*100).toFixed(1)+' %':'—'));
+ updateConnectionsMeter(count,limit);
  var knownConnections=history.some(function(s){return s.connections!=null;});
  text(refs.connectionsMean,_('Avg %s','dashboard').format(knownConnections?num(Math.round(mean(history,'connections'))):'—'));
  text(refs.connectionsPeak,_('Peak %s','dashboard').format(knownConnections?num(max(history,'connections')):'—'));

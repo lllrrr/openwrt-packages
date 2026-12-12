@@ -3,7 +3,6 @@
 'require fs';
 'require uci';
 'require ui';
-'require rpc';
 
 /*
  * luci-app-samba-gui —— 图形化 Samba 配置
@@ -14,7 +13,10 @@
  *     访问方式（登录访问/需要账号密码/仅游客可访问）、高级选项默认折叠
  *   - 权限智能联动（只读锁定写掩码；账号方式才可选用户；落盘值强制纠正）
  *   - 内置用户管理（共享用户: 添加/删除/修改密码，成功提示可直接选用"需要账号密码"）
- *   - 自动共享外置硬盘（默认开启；「关闭自动共享外置硬盘」勾选才关闭。保存时立即扫描；热插拔由 hotplug 自动生成；内置存储绝不自动共享；已分享路径绝不重复生成）
+ *   - 自动共享外置硬盘（默认开启；「关闭自动共享外置硬盘」勾选才关闭。插入时 hotplug 自动生成；
+ *     已挂载未共享的盘可点「扫描U盘」立即生成；内置存储绝不自动共享；已分享路径绝不重复生成）
+ *   - 配置生效模型: 本页所有编辑（通用设置/共享/模板除外）只暂存到 UCI 会话，
+ *     由 LuCI 页面底部全局「保存并应用 / 强制应用 / 保存 / 重置」总开关统一生效
  *   - 共享目录列表为表格（序号/名称+U盘自动共享徽章/目录/权限/方式/掩码/允许用户/操作）
  *   - 通用设置保留原版全部选项（接口/调优/同步I/O/macOS/SMBv1/Netbios/AD DC/Winbind/模板编辑）
  *
@@ -30,8 +32,6 @@ var SHARES = [];       /* 本地共享编辑模型 */
 var GEN = {};          /* 通用设置 */
 var TEMPLATE_TEXT = '';
 var TEMPLATE_ORIG = '';   /* 页面加载时的模板基准，未变化则跳过写入（减少 Flash 磨损） */
-var DIRTY = false;
-var AUTO_SHARE_WAS_ON = false;
 var HELPER_OK = true;
 
 var GEN_KEYS_TEXT = [ 'workgroup', 'description', 'interface' ];
@@ -92,11 +92,6 @@ function isMount(path) {
 	return MOUNTS.some(function(m) { return m.path === path; });
 }
 
-function markDirty() {
-	DIRTY = true;
-	updateDirtyBar();
-}
-
 /* 部分主题(如 Argon)未给 .alert-message 定义 CSS transition，LuCI 关闭按钮
    依赖 transitionend 事件才移除节点——结果点了没反应。这里给关闭按钮
    补绑一个「直接移除」兜底逻辑 */
@@ -135,10 +130,10 @@ function maskLabel(m) {
 /* ---------------- 样式 ---------------- */
 
 var CSS = [
-	'.sg-wrap { max-width: 1000px; overflow-x: auto; }',
+	'.sg-wrap { max-width: 1000px; margin: 0 auto; }',
 	'.sg-card { background: rgba(63,81,181,0.04); border: 1px solid rgba(63,81,181,0.25);',
 	'  border-left: 4px solid #3f51b5; border-radius: 10px; padding: 14px 16px; margin: 0 0 16px 0;',
-	'  box-shadow: 0 1px 3px rgba(0,0,0,0.08); min-width: 640px; }',
+	'  box-shadow: 0 1px 3px rgba(0,0,0,0.08); }',
 	'.sg-card > h3, .sg-card > summary > h3 { margin: 0; color: #283593; display: inline; }',
 	'.sg-card > summary { cursor: pointer; list-style: none; outline: none; }',
 	'.sg-card > summary::-webkit-details-marker { display: none; }',
@@ -152,7 +147,7 @@ var CSS = [
 	'.sg-row { display: flex; align-items: center; padding: 6px 0; border-bottom: 1px dashed rgba(0,0,0,0.1); gap: 10px; flex-wrap: wrap; }',
 	'.sg-row:last-child { border-bottom: none; }',
 	'.sg-row .grow { flex: 1 1 auto; }',
-	'.sg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 18px; }',
+	'.sg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px,100%), 1fr)); gap: 8px 18px; }',
 	'.sg-field label { display: block; font-weight: bold; margin-bottom: 2px; }',
 	'.sg-field input[type="text"], .sg-field input[type="password"] { width: 100%; box-sizing: border-box; }',
 	'.sg-flag { display: flex; align-items: flex-start; gap: 6px; }',
@@ -164,9 +159,9 @@ var CSS = [
 	'.sg-pill:hover { border-color: #3f51b5; }',
 	'.sg-pill.sel { border-color: #3f51b5; background: rgba(63,81,181,0.15); color: #283593; font-weight: bold; }',
 	'.sg-pathrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }',
-	'.sg-pathrow input { flex: 1 1 260px; box-sizing: border-box; }',
+	'.sg-pathrow input { flex: 1 1 200px; box-sizing: border-box; min-width: 0; }',
 	'.sg-dirlist { max-height: 320px; overflow-y: auto; border: 1px solid rgba(0,0,0,0.15);',
-	'  border-radius: 6px; margin: 8px 0; min-width: 480px; }',
+	'  border-radius: 6px; margin: 8px 0; width: 100%; box-sizing: border-box; }',
 	'.sg-group-h { padding: 5px 10px; background: rgba(63,81,181,0.12); color: #283593;',
 	'  font-weight: bold; font-size: 92%; position: sticky; top: 0; }',
 	'.sg-dir { padding: 6px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; }',
@@ -175,42 +170,65 @@ var CSS = [
 	'.sg-file { padding: 6px 12px; opacity: 0.55; }',
 	'.sg-crumb { font-weight: bold; padding: 6px 10px; background: rgba(0,0,0,0.05);',
 	'  border-radius: 6px; word-break: break-all; }',
-	'.sg-applybar { position: sticky; bottom: 0; background: inherit; padding: 10px 4px;',
-	'  border-top: 2px solid rgba(63,81,181,0.4); display: flex; gap: 14px; align-items: center; min-width: 640px; }',
 	'.sg-users-pick { border: 1px dashed rgba(0,0,0,0.2); border-radius: 6px; padding: 8px 10px; }',
 	'.sg-users-pick label { display: inline-block; margin-right: 16px; }',
 	'.sg-users-pick input[type="checkbox"] { width: 16px; height: 16px; margin: 0 4px 0 0;',
 	'  vertical-align: -3px; accent-color: #3f51b5; cursor: pointer; }',
 	'.sg-modal-body { min-width: 520px; max-width: 680px; }',
 	'.sg-divider { border: none; border-top: 1px dashed rgba(0,0,0,0.15); margin: 12px 0; }',
+	'.sg-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }',
 	'.sg-table { width: 100%; border-collapse: collapse; min-width: 760px; }',
 	'.sg-table th, .sg-table td { padding: 7px 9px; border: 1px solid rgba(0,0,0,0.12); text-align: left; font-size: 95%; }',
 	'.sg-table th { background: rgba(63,81,181,0.10); color: #283593; white-space: nowrap; }',
 	'.sg-empty { text-align: center; padding: 14px; border: 1px dashed rgba(0,0,0,0.2);',
-	'  border-radius: 6px; opacity: 0.7; margin: 8px 0; }'
+	'  border-radius: 6px; opacity: 0.7; margin: 8px 0; }',
+	'/* 手机/窄屏适配 */',
+	'@media (max-width: 768px) {',
+	'  .sg-card { padding: 10px 12px; border-radius: 8px; }',
+	'  .sg-grid { grid-template-columns: 1fr; gap: 8px; }',
+	'  .sg-modal-body { min-width: 0; max-width: 100%; }',
+	'  .sg-table { min-width: 620px; font-size: 88%; }',
+	'  .sg-table th, .sg-table td { padding: 5px 6px; }',
+	'  .sg-pill { padding: 4px 12px; }',
+	'  .sg-dirlist { max-height: 45vh; }',
+	'  .sg-users-pick label { display: block; margin: 2px 0; }',
+	'}'
 ].join('\n');
 
 /* ---------------- 药丸单选 ---------------- */
 
 function pillSelect(opts, current, cb) {
 	var wrap = E('div', { 'class': 'sg-pills' });
-	var pills = {};
-	function select(v) {
-		Object.keys(pills).forEach(function(k) {
-			pills[k].classList.toggle('sel', k === v);
-		});
-	}
 	opts.forEach(function(o) {
 		var c = E('span', { 'class': 'sg-pill' + (o.v === current ? ' sel' : ''), 'tabindex': '0' }, o.t);
 		c.addEventListener('click', function() {
-			select(o.v);
+			wrap.querySelectorAll('.sg-pill.sel').forEach(function(p) { p.classList.remove('sel'); });
+			c.classList.add('sel');
 			cb(o.v);
 		});
-		pills[o.v] = c;
 		wrap.appendChild(c);
 	});
-	wrap._select = select;
 	return wrap;
+}
+
+/* 在容器中渲染共享用户勾选列表（用户面板/只读可写账号共用） */
+function renderUserChecks(box, arr) {
+	box.innerHTML = '';
+	if (!USERS.length) {
+		box.appendChild(E('div', { 'class': 'sg-hint' },
+			'还没有共享用户，请先在上方「共享用户」里添加账号'));
+		return;
+	}
+	USERS.forEach(function(u) {
+		var cbx = E('input', { 'type': 'checkbox' });
+		cbx.checked = arr.indexOf(u) >= 0;
+		cbx.addEventListener('change', function() {
+			var k = arr.indexOf(u);
+			if (this.checked && k < 0) arr.push(u);
+			else if (!this.checked && k >= 0) arr.splice(k, 1);
+		});
+		box.appendChild(E('label', {}, [ cbx, u ]));
+	});
 }
 
 /* ---------------- 目录选择器 ---------------- */
@@ -395,26 +413,8 @@ function showShareDialog(idx) {
 	var usersBox = E('div', { 'class': 'sg-users-pick', 'style': 'margin-top:6px' });
 
 	function refreshUsersBox() {
-		usersBox.innerHTML = '';
 		usersBox.style.display = (model.auth === 'users') ? '' : 'none';
-		if (model.auth !== 'users') return;
-		if (!USERS.length) {
-			usersBox.appendChild(E('div', { 'class': 'sg-hint' },
-				'还没有共享用户，请先在上方「共享用户」里添加账号'));
-			return;
-		}
-		USERS.forEach(function(u) {
-			var cbx = E('input', { 'type': 'checkbox' });
-			cbx.checked = model.users.indexOf(u) >= 0;
-			cbx.addEventListener('change', function() {
-				if (this.checked) {
-					if (model.users.indexOf(u) < 0) model.users.push(u);
-				} else {
-					model.users = model.users.filter(function(x) { return x !== u; });
-				}
-			});
-			usersBox.appendChild(E('label', {}, [ cbx, u ]));
-		});
+		if (model.auth === 'users') renderUserChecks(usersBox, model.users);
 	}
 	refreshUsersBox();
 
@@ -444,26 +444,8 @@ function showShareDialog(idx) {
 	/* 只读共享的可写账号 (write_list) */
 	var writeBox = E('div', { 'class': 'sg-users-pick', 'style': 'margin-top:6px' });
 	function refreshWriteBox() {
-		writeBox.innerHTML = '';
 		writeBox.style.display = (model.perm !== 'rw') ? '' : 'none';
-		if (model.perm === 'rw') return;
-		if (!USERS.length) {
-			writeBox.appendChild(E('div', { 'class': 'sg-hint' },
-				'还没有共享用户，请先在上方「共享用户」里添加账号'));
-			return;
-		}
-		USERS.forEach(function(u) {
-			var cbx = E('input', { 'type': 'checkbox' });
-			cbx.checked = model.write_users.indexOf(u) >= 0;
-			cbx.addEventListener('change', function() {
-				if (this.checked) {
-					if (model.write_users.indexOf(u) < 0) model.write_users.push(u);
-				} else {
-					model.write_users = model.write_users.filter(function(x) { return x !== u; });
-				}
-			});
-			writeBox.appendChild(E('label', {}, [ cbx, u ]));
-		});
+		if (model.perm !== 'rw') renderUserChecks(writeBox, model.write_users);
 	}
 	refreshWriteBox();
 
@@ -475,7 +457,7 @@ function showShareDialog(idx) {
 	cbxInheritOwner.checked = model.inherit_owner;
 	cbxInheritOwner.addEventListener('change', function() { model.inherit_owner = this.checked; });
 
-	var saveBtn = btn('保存并生效', 'cbi-button cbi-button-apply important', function() {
+	var saveBtn = btn('保存', 'cbi-button cbi-button-apply important', function() {
 		var name = dName.value.trim();
 		var path = dPath.value.trim();
 		if (!validPath(path)) { notifyError('目录路径不合法'); return; }
@@ -504,9 +486,12 @@ function showShareDialog(idx) {
 		model.name = name;
 		model.path = path;
 		if (isNew) SHARES.push(model); else SHARES[idx] = model;
-		markDirty();
+		shareToUci(model);
+		loadSharesFromUci();
 		renderSharesArea();
 		ui.hideModal();
+		saveUci();
+		notifyInfo('共享已暂存: 点击页面底部「保存并应用」后才会生效');
 	});
 
 	ui.showModal(isNew ? '＋ 添加共享' : '编辑共享: ' + model.name,
@@ -640,9 +625,12 @@ function renderSharesArea() {
 								E('div', { 'class': 'sg-pathrow' }, [
 									btn('删除', 'cbi-button cbi-button-negative important', function() {
 										SHARES.splice(i, 1);
-										markDirty();
+										if (s.sid) uci.remove('samba4', s.sid);
+										loadSharesFromUci();
 										renderSharesArea();
 										ui.hideModal();
+										saveUci();
+										notifyInfo('删除已暂存: 点击页面底部「保存并应用」后才会生效');
 									}),
 									btn('取消', 'cbi-button', function() { ui.hideModal(); })
 								])
@@ -651,11 +639,23 @@ function renderSharesArea() {
 				])
 			]));
 		});
-		sharesArea.appendChild(E('table', { 'class': 'sg-table' }, [ E('thead', {}, thead), tbody ]));
+		sharesArea.appendChild(E('div', { 'class': 'sg-table-wrap' },
+			E('table', { 'class': 'sg-table' }, [ E('thead', {}, thead), tbody ])));
 	}
 
-	sharesArea.appendChild(E('div', { 'style': 'margin-top:10px' },
-		btn('＋ 添加共享', 'cbi-button cbi-button-add important', function() { showShareDialog(-1); })));
+	sharesArea.appendChild(E('div', { 'style': 'margin-top:10px; display:flex; gap:8px; flex-wrap:wrap' }, [
+		btn('＋ 添加共享', 'cbi-button cbi-button-add important', function() { showShareDialog(-1); }),
+		btn('🔄 扫描U盘', 'cbi-button', function() {
+			callGui('autoscan').then(function() {
+				if (typeof uci.unload === 'function') uci.unload('samba4');
+				return uci.load('samba4');
+			}).then(function() {
+				loadSharesFromUci();
+				renderSharesArea();
+				notifyInfo('扫描完成: 已挂载未共享的外置存储已生成共享（直接生效）');
+			}).catch(function(e) { notifyError(e.message || e); });
+		})
+	]));
 }
 
 /* ---------------- 共享用户（账号密码） ---------------- */
@@ -766,7 +766,7 @@ function addUserForm() {
 function fieldText(key, label, hint, placeholder) {
 	var inp = E('input', { 'type': 'text', 'class': 'cbi-input-text',
 		'value': GEN[key] || '', 'placeholder': placeholder || '' });
-	inp.addEventListener('input', function() { GEN[key] = this.value; markDirty(); });
+	inp.addEventListener('input', function() { GEN[key] = this.value; genToUci(); saveUciDebounced(); });
 	return E('div', { 'class': 'sg-field' }, [
 		E('label', {}, label), inp,
 		hint ? E('div', { 'class': 'sg-hint' }, hint) : E([])
@@ -778,9 +778,10 @@ function fieldFlag(key, label, hint) {
 	cb.checked = (GEN[key] === '1');
 	cb.addEventListener('change', function() {
 		GEN[key] = this.checked ? '1' : '0';
-		markDirty();
-		if (key === 'disable_auto_share' && !this.checked && !AUTO_SHARE_WAS_ON)
-			notifyInfo('已开启自动共享: 点击「保存并应用」后会立即扫描已挂载的U盘并生成共享；以后插入U盘也会自动生成（在共享目录列表中带蓝色「U盘自动共享」标记）。内置存储绝不自动共享。');
+		genToUci();
+		saveUci();
+		if (key === 'disable_auto_share' && !this.checked)
+			notifyInfo('已开启自动共享: 插入U盘/移动硬盘时会自动生成共享；已挂载但尚未共享的U盘，可点击共享目录列表中的「扫描U盘」按钮立即生成。内置存储绝不自动共享。');
 	});
 	return E('div', { 'class': 'sg-flag' }, [
 		cb,
@@ -791,7 +792,27 @@ function fieldFlag(key, label, hint) {
 	]);
 }
 
-/* ---------------- 应用 / 保存 ---------------- */
+/* ---------------- 配置暂存（写入 UCI 会话，由页面底部总开关统一生效） ---------------- */
+
+/* 把前端暂存批量推送到 rpcd 会话（uci.save），并刷新底部「未保存的更改」指示器。
+ * ⚠ 只调 uci.set() 不够: LuCI 底部总开关看的是服务端会话增量(uci changes ubus)，
+ *   缺了 uci.save() 会出现「没有待应用的更改」 */
+var saveTimer = null;
+function saveUci() {
+	if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+	return uci.save().then(function() {
+		if (ui.changes && typeof ui.changes.init === 'function')
+			return ui.changes.init();
+	}).catch(function(e) {
+		notifyError('暂存配置失败: ' + (e.message || e));
+	});
+}
+
+/* 文本框连续输入时防抖，停止输入 600ms 后才推送 */
+function saveUciDebounced() {
+	if (saveTimer) clearTimeout(saveTimer);
+	saveTimer = setTimeout(saveUci, 600);
+}
 
 /* 幂等补齐模板中的实用功能全局参数（已有则跳过，不覆盖用户修改）。
  * 回收站参数写在 [global]，对加载了 recycle 模块的共享生效（share 未定义时回退全局）。 */
@@ -809,181 +830,80 @@ function ensureTemplateFeatures(text) {
 	return t.replace(/\s*$/, '\n\n' + add.join('\n') + '\n');
 }
 
-/* TEMP DIAG */
-function sgDiag(t) {
-	var d = document.getElementById('sg-diagbox');
-	if (!d) {
-		d = document.createElement('div');
-		d.id = 'sg-diagbox';
-		d.style.cssText = 'position:fixed;bottom:0;left:0;background:#000;color:#0f0;font-size:11px;z-index:99999;padding:2px;max-width:100%;overflow:hidden';
-		document.body.appendChild(d);
-	}
-	d.textContent = t;
+function sambaSid() {
+	var sec = uci.sections('samba4', 'samba')[0];
+	if (!sec)
+		sec = { '.name': uci.add('samba4', 'samba') };
+	return sec['.name'];
 }
 
-function applyAll() {
-	sgDiag('DIAG: applyAll entered');
-	/* 校验 */
-	var names = {};
-	for (var i = 0; i < SHARES.length; i++) {
-		if (!validShareName(SHARES[i].name)) { notifyError('共享 ' + (i + 1) + ' 名称不合法'); return; }
-		if (names[SHARES[i].name]) { notifyError('共享名称 "%s" 重复'.format(SHARES[i].name)); return; }
-		names[SHARES[i].name] = 1;
-		if (!validPath(SHARES[i].path)) { notifyError('共享 "%s" 的路径不合法'.format(SHARES[i].name)); return; }
-	}
-
-	var applyBtn = document.getElementById('sg-apply');
-	if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = '正在应用…'; }
-	var gBtn = document.getElementById('sg-apply-general');
-	if (gBtn) { gBtn.disabled = true; gBtn.textContent = '正在应用…'; }
-
-	var chain = Promise.resolve();
-
-	chain = chain.then(function() {
-		/* 写通用设置 */
-		var sec = uci.sections('samba4', 'samba')[0];
-		if (!sec)
-			sec = { '.name': uci.add('samba4', 'samba') };
-
-		GEN_KEYS_TEXT.forEach(function(k) {
-			var v = (GEN[k] || '').trim();
-			if (v === '') uci.unset('samba4', sec['.name'], k);
-			else uci.set('samba4', sec['.name'], k, v);
-		});
-		GEN_KEYS_FLAG.forEach(function(k) {
-			uci.set('samba4', sec['.name'], k, GEN[k] === '1' ? '1' : '0');
-		});
-
-		/* 更新共享: 已存在的 section 就地更新（保留 force_root/unishare/write_list
-		 * 等本界面不管的选项），只删除用户明确删除的共享 */
-		var exist = {};
-		uci.sections('samba4', 'sambashare').forEach(function(s) {
-			exist[s['.name']] = s;
-		});
-		var keepSids = {};
-		SHARES.forEach(function(s) {
-			var sid = s.sid;
-			if (!sid || !exist[sid]) {
-				sid = uci.add('samba4', 'sambashare');
-				s.sid = sid;
-			}
-			keepSids[sid] = 1;
-			var ro = (s.perm !== 'rw') ? 'yes' : 'no';
-			uci.set('samba4', sid, 'name', s.name);
-			uci.set('samba4', sid, 'path', s.path);
-			uci.set('samba4', sid, 'read_only', ro);
-			uci.set('samba4', sid, 'browseable', s.perm === 'ro_hidden' ? 'no' : 'yes');
-			/* 联动落盘: 只读 → 写掩码锁定（高级选项里手填的合法掩码优先） */
-			uci.set('samba4', sid, 'create_mask',
-				validMask(s.mask_c) ? s.mask_c : (ro === 'yes' ? '0444' : '0666'));
-			uci.set('samba4', sid, 'dir_mask',
-				validMask(s.mask_d) ? s.mask_d : (ro === 'yes' ? '0555' : '0777'));
-			if (s.auth === 'users') {
-				uci.set('samba4', sid, 'guest_ok', 'no');
-				uci.set('samba4', sid, 'users', s.users.join(','));
-			} else {
-				uci.set('samba4', sid, 'guest_ok', 'yes');
-				uci.set('samba4', sid, 'guest_only', s.auth === 'guest_ro' ? 'yes' : 'no');
-			}
-			/* 实用功能 */
-			var vfsArr = (s.vfs_others || []).slice();
-			if (s.recycle && vfsArr.indexOf('recycle') < 0) vfsArr.push('recycle');
-			if (vfsArr.length) uci.set('samba4', sid, 'vfs_objects', vfsArr.join(' '));
-			else uci.unset('samba4', sid, 'vfs_objects');
-			if (s.tm) {
-				uci.set('samba4', sid, 'timemachine', '1');
-				if (/^\d+$/.test(s.tm_max || ''))
-					uci.set('samba4', sid, 'timemachine_maxsize', s.tm_max);
-				else
-					uci.unset('samba4', sid, 'timemachine_maxsize');
-				/* Time Machine 依赖全局 macOS 兼容(fruit) */
-				uci.set('samba4', sec['.name'], 'macos', '1');
-			} else {
-				uci.unset('samba4', sid, 'timemachine');
-				uci.unset('samba4', sid, 'timemachine_maxsize');
-			}
-			if ((s.write_users || []).length)
-				uci.set('samba4', sid, 'write_list', s.write_users.join(','));
-			else
-				uci.unset('samba4', sid, 'write_list');
-			if (s.force_root) uci.set('samba4', sid, 'force_root', '1');
-			else uci.unset('samba4', sid, 'force_root');
-			if (s.inherit_owner) uci.set('samba4', sid, 'inherit_owner', 'yes');
-			else uci.unset('samba4', sid, 'inherit_owner');
-		});
-		Object.keys(exist).forEach(function(sid) {
-			/* 删除整个共享 section 用 remove(2参数)；删除选项用 unset(3参数) */
-			if (!keepSids[sid]) uci.remove('samba4', sid);
-		});
-		return uci.save().then(function() { sgDiag('DIAG: save done'); });
+/* 通用设置写入 UCI 会话（仅暂存，底部「保存并应用」后才提交生效） */
+function genToUci() {
+	var sid = sambaSid();
+	GEN_KEYS_TEXT.forEach(function(k) {
+		var v = (GEN[k] || '').trim();
+		if (v === '') uci.unset('samba4', sid, k);
+		else uci.set('samba4', sid, k, v);
 	});
-
-	chain = chain.then(function() {
-		/* 模板与基准一致（含幂等补齐后的结果）时跳过写入；必须在 reload 前落盘 */
-		var tNew = ensureTemplateFeatures(TEMPLATE_TEXT);
-		if (tNew === TEMPLATE_ORIG.replace(/\r\n/g, '\n')) return;
-		TEMPLATE_ORIG = tNew;
-		return fs.write(TEMPLATE, tNew);
-	});
-
-	chain = chain.then(function() {
-		/* rpcd 端 commit + 服务 reload。
-		 * ⚠ 不能用 CLI「uci commit」：Kwrt 24.10 的 rpcd 把会话级未提交变更
-		 * 存在 /var/run/rpcd/uci-<session>/，CLI uci 只看 /tmp/.uci，提交是空操作。
-		 * ⚠ 不用 LuCI 默认的 rollback 模式 uci.apply(15)：实测本机 rollback 模式
-		 * 会因 confirm 校验失败而 15 秒后自动回滚（config 还原、delta 复活）。
-		 * 改用 rollback:false 直接提交（uci apply 标准行为：commit + 触发服务 reload），
-		 * 无待应用变更时 rpcd 返回 NOT_FOUND(5)，视为正常跳过。 */
-		var callApplyPlain = rpc.declare({
-			object: 'uci',
-			method: 'apply',
-			params: [ 'rollback', 'timeout' ],
-			expect: { '': 0 }
-		});
-		/* TEMP DIAG */
-		sgDiag('DIAG: before-apply');
-		return callApplyPlain(false, 15).then(function(rv) {
-			sgDiag('DIAG: apply-rv=' + JSON.stringify(rv));
-			return uci.changes().then(function(ch) {
-				sgDiag('DIAG: after-changes=' + JSON.stringify(ch).slice(0, 160));
-			});
-		}).catch(function(err) {
-			sgDiag('DIAG: apply-err=' + String(err));
-			/* 5=NOT_FOUND：会话无待应用变更（纯浏览后点保存等），不算错误 */
-			if (String(err) === '5') return;
-			throw err;
-		});
-	});
-
-	chain = chain.then(function() {
-		/* uci.apply 已触发 samba reload；再显式 reload 一次确保模板变更也被加载 */
-		return fs.exec('/etc/init.d/samba4', [ 'reload' ]);
-	});
-
-	chain = chain.then(function() {
-		if (GEN.disable_auto_share !== '1')
-			return callGui('autoscan').then(function() {
-				return loadSharesFromUci();
-			});
-	});
-
-	chain = chain.then(function() {
-		DIRTY = false;
-		AUTO_SHARE_WAS_ON = (GEN.disable_auto_share !== '1');
-		updateDirtyBar();
-		renderSharesArea();
-		notifyInfo('✓ 配置已保存并生效（samba 已重新加载）');
-	}).catch(function(e) {
-		notifyError('应用失败: ' + (e.message || e));
-	}).finally(function() {
-		if (applyBtn) { applyBtn.disabled = false; applyBtn.textContent = '💾 保存并应用'; }
-		if (gBtn) { gBtn.disabled = false; gBtn.textContent = '保存通用设置'; }
+	GEN_KEYS_FLAG.forEach(function(k) {
+		uci.set('samba4', sid, k, GEN[k] === '1' ? '1' : '0');
 	});
 }
 
-function updateDirtyBar() {
-	var el = document.getElementById('sg-dirty');
-	if (el) el.textContent = DIRTY ? '⚠ 有未保存的更改' : '✓ 配置已保存';
+/* 单个共享写入 UCI 会话（仅暂存）。
+ * 已存在的 section 就地更新（保留 force_root/unishare/write_list
+ * 等本界面不管的选项） */
+function shareToUci(s) {
+	var sid = s.sid;
+	var exist = uci.sections('samba4', 'sambashare').some(function(x) {
+		return x['.name'] === sid;
+	});
+	if (!sid || !exist) {
+		sid = uci.add('samba4', 'sambashare');
+		s.sid = sid;
+	}
+	var ro = (s.perm !== 'rw') ? 'yes' : 'no';
+	uci.set('samba4', sid, 'name', s.name);
+	uci.set('samba4', sid, 'path', s.path);
+	uci.set('samba4', sid, 'read_only', ro);
+	uci.set('samba4', sid, 'browseable', s.perm === 'ro_hidden' ? 'no' : 'yes');
+	/* 联动落盘: 只读 → 写掩码锁定（高级选项里手填的合法掩码优先） */
+	uci.set('samba4', sid, 'create_mask',
+		validMask(s.mask_c) ? s.mask_c : (ro === 'yes' ? '0444' : '0666'));
+	uci.set('samba4', sid, 'dir_mask',
+		validMask(s.mask_d) ? s.mask_d : (ro === 'yes' ? '0555' : '0777'));
+	if (s.auth === 'users') {
+		uci.set('samba4', sid, 'guest_ok', 'no');
+		uci.set('samba4', sid, 'users', s.users.join(','));
+	} else {
+		uci.set('samba4', sid, 'guest_ok', 'yes');
+		uci.set('samba4', sid, 'guest_only', s.auth === 'guest_ro' ? 'yes' : 'no');
+	}
+	/* 实用功能 */
+	var vfsArr = (s.vfs_others || []).slice();
+	if (s.recycle && vfsArr.indexOf('recycle') < 0) vfsArr.push('recycle');
+	if (vfsArr.length) uci.set('samba4', sid, 'vfs_objects', vfsArr.join(' '));
+	else uci.unset('samba4', sid, 'vfs_objects');
+	if (s.tm) {
+		uci.set('samba4', sid, 'timemachine', '1');
+		if (/^\d+$/.test(s.tm_max || ''))
+			uci.set('samba4', sid, 'timemachine_maxsize', s.tm_max);
+		else
+			uci.unset('samba4', sid, 'timemachine_maxsize');
+		/* Time Machine 依赖全局 macOS 兼容(fruit) */
+		uci.set('samba4', sambaSid(), 'macos', '1');
+	} else {
+		uci.unset('samba4', sid, 'timemachine');
+		uci.unset('samba4', sid, 'timemachine_maxsize');
+	}
+	if ((s.write_users || []).length)
+		uci.set('samba4', sid, 'write_list', s.write_users.join(','));
+	else
+		uci.unset('samba4', sid, 'write_list');
+	if (s.force_root) uci.set('samba4', sid, 'force_root', '1');
+	else uci.unset('samba4', sid, 'force_root');
+	if (s.inherit_owner) uci.set('samba4', sid, 'inherit_owner', 'yes');
+	else uci.unset('samba4', sid, 'inherit_owner');
 }
 
 /* ---------------- 数据加载 ---------------- */
@@ -1057,7 +977,6 @@ function loadGenFromUci() {
 			TEMPLATE_ORIG = TEMPLATE_TEXT;
 			loadGenFromUci();
 			loadSharesFromUci();
-			AUTO_SHARE_WAS_ON = (GEN.disable_auto_share !== '1');
 		});
 	},
 
@@ -1078,11 +997,8 @@ function loadGenFromUci() {
 				fieldFlag('disable_ad_dc', '禁用 AD 域控制器', null),
 				fieldFlag('disable_winbind', '禁用 Winbind', null)
 			]),
-			E('div', { 'style': 'margin-top:10px' }, (function() {
-				var b = btn('保存通用设置', 'cbi-button cbi-button-apply important', function() { applyAll(); });
-				b.id = 'sg-apply-general';
-				return b;
-			})())
+			E('div', { 'class': 'sg-hint', 'style': 'margin-top:10px' },
+				'以上修改仅暂存，点击页面底部「保存并应用」后统一生效；「重置」可放弃未应用的修改。')
 		]);
 		var generalCard = E('details', { 'class': 'sg-card' }, [
 			E('summary', {}, E('h3', {}, '通用设置（不常用）')),
@@ -1114,34 +1030,43 @@ function loadGenFromUci() {
 		var shareCard = E('div', { 'class': 'sg-card' }, [
 			E('h3', {}, '共享目录列表'),
 			E('div', { 'class': 'sg-hint' },
-				'每个共享可点选「访问权限（读写/只读/隐藏）」与「访问方式（登录访问/需要账号密码/仅游客）」，权限会自动联动；带蓝色「U盘自动共享」标记的是外置存储共享。'),
+				'每个共享可点选「访问权限（读写/只读/隐藏）」与「访问方式（登录访问/需要账号密码/仅游客）」，权限会自动联动；带蓝色「U盘自动共享」标记的是外置存储共享。编辑/添加/删除共享仅暂存，需点击页面底部「保存并应用」才会生效。'),
 			sharesArea
 		]);
 
 		/* --- 模板编辑卡片 --- */
 		var tmplArea = E('textarea', {
-			'class': 'cbi-input-textarea', 'rows': 18, 'spellcheck': 'false'
+			'class': 'cbi-input-textarea', 'rows': 18, 'spellcheck': 'false',
+			'style': 'width:100%; max-width:100%; box-sizing:border-box; resize:vertical'
 		});
 		tmplArea.value = TEMPLATE_TEXT;
 		tmplArea.addEventListener('input', function() {
 			TEMPLATE_TEXT = this.value;
-			markDirty();
 		});
 		var tmplCard = E('details', { 'class': 'sg-card' }, [
 			E('summary', {}, E('h3', {}, '编辑模板（不常用）')),
 			E('div', { 'style': 'margin-top:10px' }, [
 				E('div', { 'class': 'sg-hint' },
-					'这是生成 /etc/samba/smb.conf 所用的模板文件。竖线包裹的值（如 |workgroup|）不要修改，它们由「通用设置」自动填充。'),
-				tmplArea
+					'这是生成 /etc/samba/smb.conf 所用的模板文件。竖线包裹的值（如 |workgroup|）不要修改，它们由「通用设置」自动填充。模板是独立文件、不走 UCI 暂存，修改后点「保存模板」单独写入并重载 samba。'),
+				tmplArea,
+				E('div', { 'style': 'margin-top:8px' },
+					btn('保存模板', 'cbi-button cbi-button-apply important', function() {
+						var tNew = ensureTemplateFeatures(TEMPLATE_TEXT);
+						if (tNew === TEMPLATE_ORIG.replace(/\r\n/g, '\n')) {
+							notifyInfo('模板无变化，跳过写入（减少 Flash 磨损）');
+							return;
+						}
+						fs.write(TEMPLATE, tNew).then(function() {
+							TEMPLATE_TEXT = tNew;
+							TEMPLATE_ORIG = tNew;
+							return fs.exec('/etc/init.d/samba4', [ 'reload' ]);
+						}).then(function() {
+							notifyInfo('✓ 模板已保存，samba 已重载');
+						}).catch(function(e) {
+							notifyError('模板保存失败: ' + (e.message || e));
+						});
+					}))
 			])
-		]);
-
-		/* --- 底部保存条 --- */
-		var applyBtn = btn('💾 保存并应用', 'cbi-button cbi-button-apply important', function() { applyAll(); });
-		applyBtn.id = 'sg-apply';
-		var applyBar = E('div', { 'class': 'sg-applybar' }, [
-			E('span', { 'id': 'sg-dirty', 'class': 'sg-hint' }, '✓ 配置已保存'),
-			applyBtn
 		]);
 
 		var banner = !HELPER_OK
@@ -1159,8 +1084,7 @@ function loadGenFromUci() {
 				generalCard,
 				userCard,
 				shareCard,
-				tmplCard,
-				applyBar
+				tmplCard
 			])
 		]);
 	}

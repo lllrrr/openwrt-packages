@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 LUCI_TITLE:=Network Shares GUI - 图形化 Samba 配置（含用户管理/自动共享）
 LUCI_DEPENDS:=+samba4-server
 LUCI_PKGARCH:=all
-PKG_VERSION:=1.2.3
+PKG_VERSION:=1.2.4
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=luci-app-samba-gui

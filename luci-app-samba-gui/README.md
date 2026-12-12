@@ -25,7 +25,29 @@
 - OpenWrt 21.02 及以上（客户端渲染式 LuCI）
 - 已安装 `samba4-server`（含 `smbpasswd`；大部分 NAS 固件自带）
 
-## 安装方式一：ipk 安装包（推荐）
+## 安装方式一：通用一键安装包（推荐，opkg/apk/无包管理器固件通吃）
+
+到 [Releases](../../releases) 页面下载 `luci-app-samba-gui-<版本>-install.tar.gz`：
+
+```bash
+scp luci-app-samba-gui-*-install.tar.gz root@路由器IP:/tmp/
+ssh root@路由器IP "cd /tmp && tar xzf luci-app-samba-gui-*-install.tar.gz && sh /tmp/luci-app-samba-gui-*/install.sh"
+```
+
+安装脚本自带环境自检（缺 LuCI / samba4-server / rpcd file 扩展会中文提示），纯 busybox 实现，不依赖任何包管理器；卸载 `sh /tmp/luci-app-samba-gui-*/install.sh remove`。适用于 opkg 老固件、apk 新固件（OpenWrt SNAPSHOT/PonWrt 等）。
+
+## 安装方式二：apk 安装包（apk-tools 3 固件：OpenWrt SNAPSHOT / PonWrt / ImmortalWrt snapshot 等）
+
+到 [Releases](../../releases) 页面下载最新 apk（arch: noarch，全架构通用）：
+
+```bash
+scp luci-app-samba-gui_*-r1.apk root@路由器IP:/tmp/
+ssh root@路由器IP "apk add --allow-untrusted /tmp/luci-app-samba-gui_*-r1.apk"
+```
+
+> 未签名包需 `--allow-untrusted`；安装后由 apk 包管理器接管（`apk del luci-app-samba-gui` 卸载）。post-install 自动重启 rpcd 并清理 LuCI 缓存；hotplug 脚本列入 conffiles，卸载/升级时保留自定义改动。
+
+## 安装方式三：ipk 安装包（opkg 固件）
 
 到 [Releases](../../releases) 页面下载最新 ipk（Architecture: all，全架构通用）：
 
@@ -36,7 +58,7 @@ ssh root@路由器IP "opkg install /tmp/luci-app-samba-gui_*_all.ipk"
 
 安装时 postinst 自动重启 rpcd 并清理 LuCI 缓存；卸载 `opkg remove luci-app-samba-gui`（hotplug 配置文件列入 conffiles，升级保留）。
 
-## 安装方式二：源码一键安装（SSH）
+## 安装方式四：源码一键安装（SSH）
 
 ```bash
 git clone https://github.com/<你的用户名>/luci-app-samba-gui.git
@@ -46,7 +68,7 @@ ssh root@路由器IP "sh /tmp/luci-app-samba-gui/install.sh"
 
 装完浏览器 `Ctrl+F5` 强制刷新，进「NAS → 网络共享 GUI」。
 
-## 安装方式三：OpenWrt SDK 编译 ipk
+## 安装方式五：OpenWrt SDK 编译 ipk
 
 本仓库本身就是标准 OpenWrt feed 包结构（含 `Makefile`）：
 
