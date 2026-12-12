@@ -1,114 +1,215 @@
 /* ========== 子页签 ========== */
 /* 参考稿的二级页签：选中项淡绿底块 + 绿字，底部一条绿线压在分隔线上 */
-.agh-subtabs{
-	display:flex;flex-wrap:wrap;gap:2px;
-	margin:0 0 4px;
-	padding:0;
-	border:0;
-	border-bottom:1px solid var(--agh-border);
-	overflow-x:auto;scrollbar-width:thin;
+.agh-subtabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin: 0 0 4px;
+	padding: 0;
+	border: 0;
+	border-bottom: 1px solid var(--agh-border);
+	overflow-x: auto;
+	scrollbar-width: thin;
 }
 /* 首个二级标签行与其它标签页第一张卡片顶部对齐，导航下方统一 12px */
-.agh-tab-panel > .agh-subtabs:first-child{margin-top:-6px}
-.agh-subtab{
-	position:relative;
-	border:1px solid transparent;border-radius:var(--agh-radius-xs) var(--agh-radius-xs) 0 0;
-	background:transparent;
-	padding:6px 14px 9px;
-	font-size:12.5px;font-weight:600;color:var(--agh-muted);
-	cursor:pointer;white-space:nowrap;
-	transition:background-color .16s ease,color .16s ease,border-color .16s ease;
+.agh-tab-panel > .agh-subtabs:first-child {
+	margin-top: -6px;
 }
-.agh-subtab:hover{color:var(--agh-text);background:var(--agh-surface-2)}
-.agh-subtab.is-active{
-	background:var(--agh-tab-active-bg);
-	border-color:var(--agh-tab-active-border);
-	border-bottom-color:transparent;
-	color:var(--agh-primary);
+.agh-subtab {
+	position: relative;
+	border: 1px solid transparent;
+	border-radius: var(--agh-radius-xs) var(--agh-radius-xs) 0 0;
+	background: transparent;
+	padding: 6px 14px 9px;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--agh-muted);
+	cursor: pointer;
+	white-space: nowrap;
+	transition:
+		background-color 0.16s ease,
+		color 0.16s ease,
+		border-color 0.16s ease;
 }
-.agh-subtab.is-active::after{
-	content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;
-	border-radius:2px;background:var(--agh-primary);
+.agh-subtab:hover {
+	color: var(--agh-text);
+	background: var(--agh-surface-2);
+}
+.agh-subtab.is-active {
+	background: var(--agh-tab-active-bg);
+	border-color: var(--agh-tab-active-border);
+	border-bottom-color: transparent;
+	color: var(--agh-primary);
+}
+.agh-subtab.is-active::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	height: 2px;
+	border-radius: 2px;
+	background: var(--agh-primary);
 }
 
 /* ========== 过滤开关网格（五个开关并列一排） ========== */
-.agh-form-grid-5{
-	display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-sm);
-	overflow:hidden;
+.agh-form-grid-5 {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	border: 1px solid var(--agh-border);
+	border-radius: var(--agh-radius-sm);
+	overflow: hidden;
 }
-.agh-form-grid-5 > .agh-field{
-	display:block;
-	padding:10px 12px;
-	border-right:1px solid var(--agh-border);
+.agh-form-grid-5 > .agh-field {
+	display: block;
+	padding: 10px 12px;
+	border-right: 1px solid var(--agh-border);
 }
-.agh-form-grid-5 > .agh-field:last-child{border-right:0}
-.agh-form-grid-5 .agh-switch-head{gap:8px}
-.agh-form-grid-5 .agh-switch-head > label:first-child{font-size:12px}
-.agh-switch-head{display:flex;align-items:center;gap:10px}
-.agh-switch-head > label:first-child{flex:1;min-width:0;font-size:12.5px;font-weight:600;color:var(--agh-strong);cursor:pointer}
+.agh-form-grid-5 > .agh-field:last-child {
+	border-right: 0;
+}
+.agh-form-grid-5 .agh-switch-head {
+	gap: 8px;
+}
+.agh-form-grid-5 .agh-switch-head > label:first-child {
+	font-size: 12px;
+}
+.agh-switch-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.agh-switch-head > label:first-child {
+	flex: 1;
+	min-width: 0;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--agh-strong);
+	cursor: pointer;
+}
 
 /* 开关带说明时整行竖排，避免说明被 flex 挤成竖排单字 */
-.agh-field-switch.agh-field-switch-stack{display:block}
+.agh-field-switch.agh-field-switch-stack {
+	display: block;
+}
 .agh-field-switch-stack > .agh-hint,
-.agh-field-switch-stack > p{margin:6px 0 0}
+.agh-field-switch-stack > p {
+	margin: 6px 0 0;
+}
 
 /* ========== 规则列表 ========== */
 /* 一行两条规则，列间留白、行间用分隔线 */
-.agh-rule-list{border-top:1px solid var(--agh-border)}
-.agh-rule-row{
-	display:grid;
-	grid-template-columns:repeat(2,minmax(0,1fr));
-	column-gap:24px;
+.agh-rule-list {
+	border-top: 1px solid var(--agh-border);
 }
-.agh-rule{
-	display:grid;
-	grid-template-columns:auto minmax(0,1fr) auto auto auto;
-	gap:8px;align-items:center;
-	padding:8px 0;
-	border-bottom:1px solid var(--agh-border);
-	font-size:12.5px;
-	min-width:0;
+.agh-rule-row {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	column-gap: 24px;
+}
+.agh-rule {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+	gap: 8px;
+	align-items: center;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--agh-border);
+	font-size: 12.5px;
+	min-width: 0;
 }
 /* 最后一行整行不画底边线，避免与下方区块形成双线 */
-.agh-rule-row:last-child .agh-rule{border-bottom:0}
-.agh-rule-name{
-	font-weight:600;color:var(--agh-strong);
-	min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+.agh-rule-row:last-child .agh-rule {
+	border-bottom: 0;
 }
-.agh-rule-tag{
-	margin-left:4px;padding:0 5px;
-	border:1px solid var(--agh-primary-2);border-radius:4px;
-	background:var(--agh-primary-soft);color:var(--agh-primary);
-	font-size:10px;font-weight:600;
+.agh-rule-name {
+	font-weight: 600;
+	color: var(--agh-strong);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.agh-rule-source{
-	font-size:10.5px;color:var(--agh-muted);
-	border:1px solid var(--agh-border);border-radius:4px;
-	padding:0 5px;white-space:nowrap;
+.agh-rule-tag {
+	margin-left: 4px;
+	padding: 0 5px;
+	border: 1px solid var(--agh-primary-2);
+	border-radius: 4px;
+	background: var(--agh-primary-soft);
+	color: var(--agh-primary);
+	font-size: 10px;
+	font-weight: 600;
 }
-.agh-rule-meta{font-size:11px;color:var(--agh-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.agh-rule-count{text-align:right;min-width:64px}
+.agh-rule-source {
+	font-size: 10.5px;
+	color: var(--agh-muted);
+	border: 1px solid var(--agh-border);
+	border-radius: 4px;
+	padding: 0 5px;
+	white-space: nowrap;
+}
+.agh-rule-meta {
+	font-size: 11px;
+	color: var(--agh-muted);
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.agh-rule-count {
+	text-align: right;
+	min-width: 64px;
+}
+/* 超过 48 小时没更新过的订阅标黄，提示可能拉取失败 */
+.agh-rule-updated {
+	text-align: right;
+	min-width: 58px;
+}
+.agh-rule-updated.is-stale {
+	color: var(--agh-warning);
+}
 
 /* 上下排列：规则输入框在上，DoH 开关条在下，均占满整行 */
-.agh-rules-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.agh-rules-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+}
 /* 自定义规则是多行文本，用等宽字体并给足高度，方便逐条核对 */
-.agh-rules-textarea{
-	height:146px;min-height:146px;
-	font-family:var(--agh-mono);font-size:12px;line-height:1.6;
-	padding:8px 10px;
+.agh-rules-textarea {
+	height: 146px;
+	min-height: 146px;
+	font-family: var(--agh-mono);
+	font-size: 12px;
+	line-height: 1.6;
+	padding: 8px 10px;
 }
-.agh-rules-aside{
-	background:var(--agh-surface-3);
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-sm);
-	padding:11px 14px;
+.agh-rules-aside {
+	background: var(--agh-surface-3);
+	border: 1px solid var(--agh-border);
+	border-radius: var(--agh-radius-sm);
+	padding: 11px 14px;
 }
-.agh-rules-aside > .agh-hint{margin:8px 0 0;line-height:1.7}
+.agh-rules-aside > .agh-hint {
+	margin: 8px 0 0;
+	line-height: 1.7;
+}
 /* DoH 行：说明紧跟标题横向排开，开关靠右，省掉单独一行说明的高度 */
-.agh-doh-row .agh-switch-head > label:first-child{flex:0 0 auto}
-.agh-doh-row .agh-switch-head > .agh-hint{flex:1 1 auto;min-width:0;margin:0}
-.agh-memory-trim{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.agh-preset-source{width:auto;min-width:132px;height:28px;font-size:11.5px;padding:0 26px 0 8px}
-
+.agh-doh-row .agh-switch-head > label:first-child {
+	flex: 0 0 auto;
+}
+.agh-doh-row .agh-switch-head > .agh-hint {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+}
+.agh-memory-trim {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.agh-preset-source {
+	width: auto;
+	min-width: 132px;
+	height: 28px;
+	font-size: 11.5px;
+	padding: 0 26px 0 8px;
+}

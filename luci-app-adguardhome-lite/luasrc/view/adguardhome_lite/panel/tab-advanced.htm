@@ -12,7 +12,20 @@
 					<span id="agh-yaml-msg" class="agh-hint"></span>
 					<span id="agh-yaml-count" class="agh-hint agh-ml-auto"></span>
 				</div>
-				<p class="agh-hint agh-mt-8">这里改 AGH 官方配置文件 <code id="agh-yaml-path">/etc/AdGuardHome.yaml</code>。保存前自动校验，不通过不覆盖原文件；每次保存 <code>.bak</code> 备份。过滤规则、上游 DNS 等设置建议在插件或 AGH 面板修改，不建议手动修改！</p>
+				<p class="agh-hint agh-mt-8">这里改 AGH 官方配置文件 <code id="agh-yaml-path">/etc/AdGuardHome.yaml</code>。保存前自动校验，不通过不覆盖原文件；每次保存生成 <code>.bak-时间戳</code> 备份，保留最近 5 份。过滤规则、上游 DNS 等设置建议在插件或 AGH 面板修改，不建议手动修改！</p>
+			</div>
+
+			<div class="agh-card">
+				<div class="agh-card-head">
+					<div class="agh-card-head-left"><h3><%:Backup & Restore%></h3><span class="agh-hint agh-head-note">换设备或重装前先导出一份，导入时会自动校验配置。</span></div>
+					<span id="agh-backup-msg" class="agh-hint"></span>
+				</div>
+				<div class="agh-inline agh-backup-actions">
+					<button type="button" id="agh-backup-export" class="agh-btn agh-btn-secondary agh-small-btn"><%:Export Config%></button>
+					<button type="button" id="agh-backup-import" class="agh-btn agh-btn-primary agh-small-btn"><%:Import Config%></button>
+					<input type="file" id="agh-backup-file" accept=".json,application/json" hidden>
+				</div>
+				<p class="agh-hint agh-mt-8">导出内容包含 <code>AdGuardHome.yaml</code>、订阅列表、自定义规则与插件侧的上游 / 缓存 / 规则档位选项；不含内核、日志与查询记录。导入会覆盖当前配置并重启服务，原配置自动留一份 <code>.bak-时间戳</code> 备份。</p>
 			</div>
 		</section>
 

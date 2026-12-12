@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-A lightweight system status dashboard for OpenWrt / LuCI: live uptime, link state, IPv4 / IPv6 / DNS, CPU, memory, temperature, connection count, disk usage, Ethernet ports, Docker containers and upload / download traffic graphs. The frontend is written in LuCI JavaScript; the backend is a small ucode sampler that only reads data already exposed by the kernel through `/proc`, `/sys` and ubus. It installs no extra dependencies and changes no system configuration.
+A lightweight system status dashboard for OpenWrt / LuCI: live uptime, link state, IPv4 / IPv6 / DNS, CPU, memory, temperature, connection count, disk usage, Ethernet ports, Docker containers, upload / download traffic graphs and one-click shortcuts to installed LuCI pages. The frontend is written in LuCI JavaScript; the backend is a small ucode sampler that only reads data already exposed by the kernel through `/proc`, `/sys` and ubus. It installs no extra dependencies and makes no system configuration changes, apart from the shortcut list it stores in `/etc/dashboard-shortcuts.json`.
 
 The page lives under **Status → Dashboard** (`admin/dashboard`).
 
@@ -59,16 +59,18 @@ apk del luci-app-dashboard        # OpenWrt 25.12+
 
 Uninstalling stops and disables the sampler, deletes every configuration file and runtime cache the plugin may have created, then signs out all LuCI sessions (the browser returns to the login page). Upgrades and reinstalls keep the configuration and stay signed in.
 
-> The plugin stores no settings on the router; the selected device lives in the current browser's `localStorage`. To clear that after uninstalling, clear the site data before removing the package, or simply ignore it — it has no effect on the system.
+> The shortcut list lives in `/etc/dashboard-shortcuts.json` and is not removed on uninstall; delete that file manually if you want a clean slate.
+
+> The selected device and the shortcut area's collapsed state live in the current browser's `localStorage`; the shortcut list is stored in `/etc/dashboard-shortcuts.json` on the router. To clear the browser data after uninstalling, clear the site data before removing the package, or simply ignore it — it has no effect on the system.
 
 ## Features
 
 ### Status overview
 
 - Uptime, plus the selected device's link state and transferred totals.
-- The control area at the bottom offers **Reboot router** and **Power off router** buttons, each behind a confirmation dialog; the same area shows the Dashboard version.
+- The control area at the bottom offers **Reboot router** and **Power off router** buttons, each behind a confirmation dialog; the Dashboard version is shown below the dashboard panel and right-aligned on desktop.
 - Device picker: picks the WAN automatically, or choose any network device. The choice is remembered in the browser.
-- IPv4 and IPv6 addresses and DNS servers; click an address to copy it.
+- IPv4 and IPv6 addresses and DNS servers; click an address to copy it. On wide screens, when a protocol has several addresses, the first is shown directly and the rest fold into a **+N** chip that opens a menu for copying.
 - Public IPv4: the public IPv4 address seen on the internet; shows N/A when it cannot be obtained. Click the address to copy it.
 - CPU usage (with user / system / steal breakdown), memory usage (used / buffers / cache), temperature and connection count.
 - Disk usage: the root filesystem and extra mounts each get their own capacity ring.
@@ -86,6 +88,14 @@ Uninstalling stops and disables the sampler, deletes every configuration file an
 - Every Ethernet physical port with link state, speed and firewall zone.
 - Wireless status: each WiFi interface's SSID, band, channel, protocol, encryption and connected client count; disabled radios are shown as disabled.
 - Docker containers with name and state when Docker is present; the card hides itself when it is not.
+
+### Plugin shortcuts
+
+- Keep up to 16 one-click shortcuts to installed LuCI pages on the dashboard.
+- **Add shortcut** lists installed pages and supports search; existing shortcuts can be replaced or deleted.
+- The shortcut area collapses, and left / right scroll buttons appear when the tiles overflow the available width.
+- The lock button freezes the shortcuts so they cannot be added, replaced or deleted; the lock state is saved with them.
+- Shortcuts and the lock state live in `/etc/dashboard-shortcuts.json`, shared by every browser and LuCI session; the collapsed state is kept in the current browser.
 
 ### Refresh
 
@@ -108,7 +118,8 @@ Uninstalling stops and disables the sampler, deletes every configuration file an
 
 ## Security notes
 
-- The plugin treats the system as read-only: apart from the two user-confirmed **Reboot router** and **Power off router** actions, every backend call reads `/proc`, `/sys`, `/etc/resolv.conf` and ubus data. It writes no system configuration, loads no kernel modules and executes no user-supplied command.
+- The plugin is otherwise read-only: apart from the two user-confirmed **Reboot router** and **Power off router** actions and shortcut editing, every backend call reads `/proc`, `/sys`, `/etc/resolv.conf` and ubus data. Adding, replacing, deleting and locking shortcuts writes `/etc/dashboard-shortcuts.json` through rpcd, and the ACL grants only that file. Nothing else is written, no kernel module is loaded and no user-supplied command is executed.
+- Shortcut requests carry only the page label and URL, never other device or user data.
 - The Docker helper accepts no arguments and only lists containers through the local socket.
 - All page output is built with LuCI DOM helpers or text nodes, so device and container names are never executed as HTML.
 - The browser queries `ipv4.icanhazip.com` (falling back to `api.ipify.org`) for the public IPv4 address shown in the status strip. This is the only outbound request the plugin makes; it sends no device or user data.
@@ -121,6 +132,7 @@ Uninstalling stops and disables the sampler, deletes every configuration file an
 - The sampler reads `/proc/net/dev`, `/proc/stat`, `/proc/meminfo`, conntrack counters and thermal / hwmon temperatures every second, produces vitals every 2 seconds, keeps 5 minutes of metric history and 2 hours of traffic history. Long ranges are coalesced on the router into at most 600 points, keeping each bucket's peak.
 - Ports, addresses and firewall zones come from LuCI's `luci-rpc`, `network.interface` and `firewall` APIs; disks come from `/proc/self/mountinfo` and `luci.getMountPoints`.
 - Docker containers are listed read-only by `root/usr/libexec/dashboard-docker`; temperatures can also be read by `root/usr/libexec/dashboard-temperature`.
+- Shortcuts and the lock state live in `/etc/dashboard-shortcuts.json`, read and written through rpcd's `file` interface; the available pages come from the links LuCI has registered in its menu.
 
 ## Files
 
@@ -142,7 +154,7 @@ luci-app-dashboard/
 │   ├── usr/libexec/dashboard-temperature       # read-only temperature query
 │   ├── usr/libexec/dashboard-traffic   # ucode sampler and ubus publisher
 │   ├── usr/share/luci/menu.d/luci-app-dashboard.json
-│   └── usr/share/rpcd/acl.d/luci-app-dashboard.json
+│   └── usr/share/rpcd/acl.d/luci-app-dashboard.json  # read-only sampler plus shortcut file access
 ├── po/
 │   ├── templates/dashboard.pot         # translation template
 │   └── zh_Hans/dashboard.po            # Simplified Chinese translation

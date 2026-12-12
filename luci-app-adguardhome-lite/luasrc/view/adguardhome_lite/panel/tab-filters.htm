@@ -58,10 +58,20 @@
 						<option value="jsdelivr">jsDelivr（默认）</option>
 						<option value="github">GitHub 直连</option>
 					</select>
+					<label for="agh-filter-interval" class="agh-hint">自动更新</label>
+					<select id="agh-filter-interval" class="agh-preset-source" title="订阅列表多久自动重新下载一次，默认 24 小时">
+						<option value="6">6 小时</option>
+						<option value="12">12 小时</option>
+						<option value="24">24 小时（默认）</option>
+						<option value="48">48 小时</option>
+						<option value="72">72 小时</option>
+					</select>
+					<span id="agh-filter-interval-msg" class="agh-hint"></span>
 					<button type="button" id="agh-filter-refresh" class="agh-btn agh-btn-secondary agh-small-btn" title="立即重新下载所有已启用的订阅规则"><%:Update Rules%></button>
 				</div>
 				</div>
-					<p class="agh-hint">预置三档自建过滤规则，按设备内存档位分别 3 / 4 / 6 个列表。切换自动移除其它档位列表，白名单和自定义订阅不受影响；内置白名单默认不启用，手动开启。切换下载源自动改源并重新下载，失败自动换源重试。</p>
+				<div id="agh-memory-low" class="agh-notice-warn" hidden></div>
+				<div id="agh-memory-drift" class="agh-notice-warn" hidden></div>
 
 				<div id="agh-filter-list" class="agh-rule-list"><div class="agh-empty">读取中...</div></div>
 

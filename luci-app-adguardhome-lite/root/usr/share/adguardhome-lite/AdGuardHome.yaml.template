@@ -110,7 +110,8 @@ statistics:
   interval: 30d
   enabled: true
   ignored_enabled: false
-# 预置订阅由 bootstrap.sh 按设备内存写入（512MB / 1GB / 2GB 及以上三档），
+# 预置订阅由 bootstrap.sh 按设备内存写入（512MB / 1GB / 2GB 及以上三档，
+# 内存不足 384MB 时只写安全防护与跟踪统计两个精简列表），
 # 内容来自自建规则仓库，已按分类去重，无需再用第三方整包列表。
 filters:
   # AGH_PRESET_FILTERS

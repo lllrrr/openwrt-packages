@@ -85,6 +85,14 @@ msgid "Ad-hoc"
 msgstr "Ad-hoc"
 
 msgctxt "dashboard"
+msgid "Add shortcut"
+msgstr "添加快捷方式"
+
+msgctxt "dashboard"
+msgid "Added"
+msgstr "已添加"
+
+msgctxt "dashboard"
 msgid "Auto · %s"
 msgstr "自动 · %s"
 
@@ -144,6 +152,10 @@ msgctxt "dashboard"
 msgid "Created"
 msgstr "未启动"
 
+msgctxt "dashboard"
+msgid "Delete %s"
+msgstr "删除 %s"
+
 msgid "Dashboard"
 msgstr "首页"
 
@@ -192,6 +204,10 @@ msgid "Error"
 msgstr "异常"
 
 msgctxt "dashboard"
+msgid "Failed to save shortcuts."
+msgstr "快捷方式保存失败。"
+
+msgctxt "dashboard"
 msgid "Free %s"
 msgstr "空闲 %s"
 
@@ -202,6 +218,10 @@ msgstr "空闲 —"
 msgctxt "dashboard"
 msgid "IP address copied"
 msgstr "IP 地址已复制"
+
+msgctxt "dashboard"
+msgid "Kernel version"
+msgstr "内核版本"
 
 msgctxt "dashboard"
 msgid "Limit %s · Used %s"
@@ -218,6 +238,10 @@ msgstr "磁盘容量正在读取"
 msgctxt "dashboard"
 msgid "Loading ports"
 msgstr "正在读取网口"
+
+msgctxt "dashboard"
+msgid "Lock shortcuts"
+msgstr "锁定快捷方式"
 
 msgctxt "dashboard"
 msgid "Memory breakdown unavailable"
@@ -244,6 +268,10 @@ msgid "Physical interfaces"
 msgstr "物理接口"
 
 msgctxt "dashboard"
+msgid "Plugin shortcuts"
+msgstr "插件快捷方式"
+
+msgctxt "dashboard"
 msgid "Network traffic"
 msgstr "网络流量"
 
@@ -260,8 +288,16 @@ msgid "No link"
 msgstr "无链路"
 
 msgctxt "dashboard"
+msgid "No matching plugins"
+msgstr "未找到匹配的插件"
+
+msgctxt "dashboard"
 msgid "No native port information found"
 msgstr "未发现原生端口信息"
+
+msgctxt "dashboard"
+msgid "No shortcuts yet. Add an installed LuCI plugin for one-click access."
+msgstr "还没有快捷方式，添加已安装的 LuCI 插件即可一键直达。"
 
 msgctxt "dashboard"
 msgid "Not assigned"
@@ -274,6 +310,10 @@ msgstr "未运行"
 msgctxt "dashboard"
 msgid "Open"
 msgstr "开放"
+
+msgctxt "dashboard"
+msgid "Open %s"
+msgstr "打开 %s"
 
 msgctxt "dashboard"
 msgid "Now"
@@ -336,6 +376,14 @@ msgid "Removing"
 msgstr "删除中"
 
 msgctxt "dashboard"
+msgid "Replace %s"
+msgstr "替换 %s"
+
+msgctxt "dashboard"
+msgid "Replace shortcut"
+msgstr "替换快捷方式"
+
+msgctxt "dashboard"
 msgid "Restarting"
 msgstr "重启中"
 
@@ -356,6 +404,18 @@ msgid "Sampling started"
 msgstr "开始采样"
 
 msgctxt "dashboard"
+msgid "Scroll left"
+msgstr "向左滚动"
+
+msgctxt "dashboard"
+msgid "Scroll right"
+msgstr "向右滚动"
+
+msgctxt "dashboard"
+msgid "Search plugins"
+msgstr "搜索插件"
+
+msgctxt "dashboard"
 msgid "Selected device unavailable"
 msgstr "所选设备当前不可用"
 
@@ -373,7 +433,7 @@ msgstr "系统状态"
 
 msgctxt "dashboard"
 msgid "System uptime"
-msgstr "系统运行时间"
+msgstr "运行时间"
 
 msgctxt "dashboard"
 msgid "Temperature"
@@ -430,6 +490,10 @@ msgstr "未知"
 msgctxt "dashboard"
 msgid "Unknown state"
 msgstr "状态未知"
+
+msgctxt "dashboard"
+msgid "Unlock shortcuts"
+msgstr "解锁快捷方式"
 
 msgctxt "dashboard"
 msgid "Up"
@@ -502,3 +566,7 @@ msgstr "设备型号"
 msgctxt "dashboard"
 msgid "Show or hide"
 msgstr "显示或隐藏"
+
+msgctxt "dashboard"
+msgid "More addresses"
+msgstr "更多地址"

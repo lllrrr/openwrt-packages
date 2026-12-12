@@ -83,6 +83,14 @@ msgid "Ad-hoc"
 msgstr ""
 
 msgctxt "dashboard"
+msgid "Add shortcut"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Added"
+msgstr ""
+
+msgctxt "dashboard"
 msgid "Auto · %s"
 msgstr ""
 
@@ -142,6 +150,10 @@ msgctxt "dashboard"
 msgid "Created"
 msgstr ""
 
+msgctxt "dashboard"
+msgid "Delete %s"
+msgstr ""
+
 msgid "Dashboard"
 msgstr ""
 
@@ -190,6 +202,10 @@ msgid "Error"
 msgstr ""
 
 msgctxt "dashboard"
+msgid "Failed to save shortcuts."
+msgstr ""
+
+msgctxt "dashboard"
 msgid "Free %s"
 msgstr ""
 
@@ -199,6 +215,10 @@ msgstr ""
 
 msgctxt "dashboard"
 msgid "IP address copied"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Kernel version"
 msgstr ""
 
 msgctxt "dashboard"
@@ -215,6 +235,10 @@ msgstr ""
 
 msgctxt "dashboard"
 msgid "Loading ports"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Lock shortcuts"
 msgstr ""
 
 msgctxt "dashboard"
@@ -246,6 +270,10 @@ msgid "Network traffic"
 msgstr ""
 
 msgctxt "dashboard"
+msgid "Plugin shortcuts"
+msgstr ""
+
+msgctxt "dashboard"
 msgid "No containers"
 msgstr ""
 
@@ -258,7 +286,15 @@ msgid "No link"
 msgstr ""
 
 msgctxt "dashboard"
+msgid "No matching plugins"
+msgstr ""
+
+msgctxt "dashboard"
 msgid "No native port information found"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "No shortcuts yet. Add an installed LuCI plugin for one-click access."
 msgstr ""
 
 msgctxt "dashboard"
@@ -271,6 +307,10 @@ msgstr ""
 
 msgctxt "dashboard"
 msgid "Open"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Open %s"
 msgstr ""
 
 msgctxt "dashboard"
@@ -334,6 +374,14 @@ msgid "Removing"
 msgstr ""
 
 msgctxt "dashboard"
+msgid "Replace %s"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Replace shortcut"
+msgstr ""
+
+msgctxt "dashboard"
 msgid "Restarting"
 msgstr ""
 
@@ -351,6 +399,18 @@ msgstr ""
 
 msgctxt "dashboard"
 msgid "Sampling started"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Scroll left"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Scroll right"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "Search plugins"
 msgstr ""
 
 msgctxt "dashboard"
@@ -430,6 +490,10 @@ msgid "Unknown state"
 msgstr ""
 
 msgctxt "dashboard"
+msgid "Unlock shortcuts"
+msgstr ""
+
+msgctxt "dashboard"
 msgid "Up"
 msgstr ""
 
@@ -499,4 +563,8 @@ msgstr ""
 
 msgctxt "dashboard"
 msgid "Show or hide"
+msgstr ""
+
+msgctxt "dashboard"
+msgid "More addresses"
 msgstr ""

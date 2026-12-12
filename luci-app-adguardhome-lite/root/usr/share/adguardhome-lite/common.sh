@@ -453,6 +453,32 @@ check_agh_config() {
     "$binpath" --check-config -c "$configpath" >/var/run/adguardhome_lite_check.log 2>&1
 }
 
+# 覆盖配置文件前的滚动备份：同步刷新 .bak（供脚本回滚）并留一份
+# .bak-YYYYmmddHHMMSS，只保留最近 AGH_BAK_KEEP 份。
+# 时间戳前缀与 update_core.sh、dashboard.lua 的 legacy 配置探测保持一致。
+AGH_BAK_KEEP=5
+
+backup_config() {
+    _bc_file="$1"
+    [ -s "$_bc_file" ] || return 1
+
+    cp -f "$_bc_file" "$_bc_file.bak" 2>/dev/null
+    cp -f "$_bc_file" "$_bc_file.bak-$(date +%Y%m%d%H%M%S)" 2>/dev/null
+    # 配置里有面板密码哈希，备份同样只给 root 读
+    chmod 600 "$_bc_file.bak" "$_bc_file".bak-* 2>/dev/null
+
+    _bc_dir="${_bc_file%/*}"
+    _bc_base="${_bc_file##*/}"
+    [ "$_bc_dir" = "$_bc_file" ] && _bc_dir="."
+    # 文件名即时间戳，倒序排列后删掉超出保留份数的旧备份
+    ls -1 "$_bc_dir" 2>/dev/null | awk -v p="$_bc_base.bak-" 'index($0, p) == 1' | sort -r \
+        | tail -n +$(( AGH_BAK_KEEP + 1 )) \
+        | while read -r _bc_old; do
+            rm -f "$_bc_dir/$_bc_old" 2>/dev/null
+        done
+    return 0
+}
+
 is_agh_running() {
     [ -n "$binpath" ] || return 1
 

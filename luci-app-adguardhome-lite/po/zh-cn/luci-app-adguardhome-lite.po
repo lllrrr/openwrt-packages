@@ -220,5 +220,33 @@ msgstr "已拦截"
 msgid "Allowed"
 msgstr "已放行"
 
+msgid "Backup & Restore"
+msgstr "配置备份与恢复"
+
+msgid "Export Config"
+msgstr "导出配置"
+
+msgid "Import Config"
+msgstr "导入配置"
+
+
 msgid "Update Rules"
 msgstr "更新规则"
+
+msgid "Theme"
+msgstr "界面主题"
+
+msgid "Follow System"
+msgstr "跟随系统"
+
+msgid "Follow LuCI Theme"
+msgstr "跟随 LuCI 主题"
+
+msgid "Dark"
+msgstr "暗色"
+
+msgid "Light"
+msgstr "浅色"
+
+msgid "Theme is remembered in this browser only."
+msgstr "主题只记在当前浏览器，不影响其他设备。"

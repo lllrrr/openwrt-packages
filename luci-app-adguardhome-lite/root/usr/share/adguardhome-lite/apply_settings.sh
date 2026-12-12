@@ -55,7 +55,7 @@ force_stop_agh
 
 # 已生成配置文件时，同步面板端口和 DNS 端口
 if [ -s "$configpath" ]; then
-    cp -f "$configpath" "$configpath.bak" 2>/dev/null
+    backup_config "$configpath"
     yaml_set_scalar "$configpath" "address" "$webaddr:$webport"
     yaml_set_scalar "$configpath" "port" "$dnsport"
 

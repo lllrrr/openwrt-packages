@@ -1,1481 +1,2779 @@
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/space-grotesk-400.woff2") format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:500;font-display:swap;src:url("fonts/space-grotesk-500.woff2") format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:600;font-display:swap;src:url("fonts/space-grotesk-600.woff2") format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/space-grotesk-700.woff2") format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/jetbrains-mono-400.woff2") format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/jetbrains-mono-700.woff2") format("woff2")}
-
-/* AdGuard Home 管理中心 · 主题变量（亮 / 暗双主题）
-   风格参考 PAVISE：近黑底色 + 荧光绿强调、细描边卡片、斜向发丝线背景。
-   仅作用于 iframe 内部，不加载任何 LuCI 主题样式。 */
-
-:root{
-	--agh-bg:#f4f6f5;              /* 近白中性：页面画布 */
-	--agh-surface:#ffffff;
-	--agh-card-bg:#ffffff;         /* 参考稿卡片是纯白平面，不叠渐变 */
-	--agh-surface-2:#f4f7f5;
-	--agh-surface-3:#e8eeea;
-	--agh-text:#26332b;
-	--agh-strong:#0d1a12;
-	--agh-muted:#6b7a71;
-	--agh-muted-2:#42544a;
-	--agh-border:#e5e9e7;
-	--agh-border-strong:#d0d9d4;
-	--agh-primary:#0e9c56;         /* 主操作 / 链接：参考稿的翠绿 */
-	--agh-primary-2:#1aa35c;       /* 亮绿：悬停 / 焦点强调 */
-	--agh-primary-soft:#e8f5ee;
-	--agh-on-primary:#ffffff;
-	--agh-accent-grad:#12a35c;     /* 参考稿按钮是实心翠绿，无渐变 */
-	--agh-success:#0e9c56;
-	--agh-success-soft:#e8f5ee;
-	--agh-warning:#94600b;
-	--agh-warning-soft:#fdf4e2;
-	--agh-danger:#b3261e;
-	--agh-danger-soft:#fdeceb;
-	--agh-ring:rgba(18,163,92,.16);
-	--agh-tab-active-bg:#e8f5ee;
-	--agh-tab-active-border:#b9e2cb;
-	--agh-glow:rgba(18,163,92,.05);         /* 画布顶部柔光 */
-	--agh-line:rgba(15,45,30,.04);          /* 斜向发丝线 */
-	--agh-card-shadow:none;
-	--agh-radius:10px;
-	--agh-radius-sm:8px;
-	--agh-radius-xs:6px;
-	/* 参考稿的控件不是圆角，而是右上 + 左下两个 45° 切角；
-	   实测切角≈高度的 23%（38px 按钮→9px、23px 胶囊→6px） */
-	--agh-chamfer:8px;
-	--agh-chamfer-sm:6px;
-	--agh-chamfer-xs:5px;
-	--agh-section-bar:linear-gradient(180deg,var(--agh-primary-2),var(--agh-primary));
-	--agh-font:"Space Grotesk","Noto Sans SC",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-	--agh-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-	--agh-z-top:20;
+@font-face {
+font-family: 'Space Grotesk';
+font-style: normal;
+font-weight: 400;
+font-display: swap;
+src: url('fonts/space-grotesk-400.woff2') format('woff2');
 }
-
-/* 暗色：近黑底、荧光绿描边做“高度”，文字用浅灰到近白的三级亮度，
-   长时间看日志不累；强调色只用在主操作、选中态与关键数值上。 */
-html.agh-dark{
-	--agh-bg:#080b0a;
-	--agh-surface:#0c100f;
-	--agh-card-bg:#0e1211;
-	--agh-surface-2:#121715;
-	--agh-surface-3:#182220;
-	--agh-text:#d3dfd9;
-	--agh-strong:#edf7f2;
-	--agh-muted:#7e918a;
-	--agh-muted-2:#a8bbb4;
-	--agh-border:#1c2724;
-	--agh-border-strong:#2b3b36;
-	--agh-primary:#2ee08b;
-	--agh-primary-2:#6cf5ae;
-	--agh-primary-soft:#0c2a1b;
-	--agh-on-primary:#04170c;
-	--agh-accent-grad:#22cf7c;
-	--agh-success:#3fe08a;
-	--agh-success-soft:#0f2a1c;
-	--agh-warning:#e5b75f;
-	--agh-warning-soft:#2f2514;
-	--agh-danger:#f4796d;
-	--agh-danger-soft:#301a18;
-	--agh-ring:rgba(63,224,138,.24);
-	--agh-tab-active-bg:rgba(43,224,138,.10);
-	--agh-tab-active-border:rgba(43,224,138,.45);
-	--agh-glow:rgba(63,224,138,.10);
-	--agh-line:rgba(63,224,138,.06);
-	--agh-card-shadow:none;
+@font-face {
+font-family: 'Space Grotesk';
+font-style: normal;
+font-weight: 500;
+font-display: swap;
+src: url('fonts/space-grotesk-500.woff2') format('woff2');
 }
-
-/* color-scheme 挂在面板容器上，不放 html：否则暗色下浏览器会把 iframe 画布涂成不透明黑，
-   居中留白处就会露出两块黑边（浅色模式不会） */
-.agh-app{color-scheme:light}
-html.agh-dark .agh-app{color-scheme:dark}
-
-*,*::before,*::after{box-sizing:border-box}
-
-html,body{margin:0;padding:0;min-height:0;background:var(--agh-bg)}
-
-body{
-	font-family:var(--agh-font);
-	font-size:13.5px;
-	line-height:1.6;
-	color:var(--agh-text);
-	background:transparent;
-	-webkit-font-smoothing:antialiased;
+@font-face {
+font-family: 'Space Grotesk';
+font-style: normal;
+font-weight: 600;
+font-display: swap;
+src: url('fonts/space-grotesk-600.woff2') format('woff2');
 }
-
-button,input,select,textarea{font:inherit;color:inherit}
-
-h1,h2,h3,h4{margin:0;text-wrap:balance}
-p{text-wrap:pretty}
-
-a{color:var(--agh-primary);text-decoration:none}
-a:hover{text-decoration:underline}
-
-code{
-	font-family:var(--agh-mono);
-	font-size:11.5px;
-	padding:1px 4px;
-	border-radius:4px;
-	background:var(--agh-surface-3);
-	color:var(--agh-muted-2);
+@font-face {
+font-family: 'Space Grotesk';
+font-style: normal;
+font-weight: 700;
+font-display: swap;
+src: url('fonts/space-grotesk-700.woff2') format('woff2');
 }
-
-::selection{background:var(--agh-primary-soft);color:var(--agh-strong)}
-
-[hidden]{display:none !important}
-
-:focus-visible{outline:2px solid var(--agh-primary);outline-offset:2px}
-
-@media (prefers-reduced-motion:reduce){
-	*,*::before,*::after{
-		transition-duration:.001ms !important;
-		animation-duration:.001ms !important;
-		animation-iteration-count:1 !important;
-	}
+@font-face {
+font-family: 'JetBrains Mono';
+font-style: normal;
+font-weight: 400;
+font-display: swap;
+src: url('fonts/jetbrains-mono-400.woff2') format('woff2');
 }
-/* ========== 外壳 ========== */
-/* 画布：两束 45° 斜向发丝线，模拟参考稿里的浅灰科技底纹。
-   默认固定 1200 居中（与旧版观感一致）；html.agh-layout-fluid 时铺满可用宽度，
-   外层 LuCI 页面里的 iframe 宽度由 wrapper.htm 同步调整。 */
-.agh-app{
-	position:relative;
-	width:100%;
-	max-width:1200px;
-	margin:0 auto;
-	background:
-		repeating-linear-gradient(115deg,var(--agh-line) 0 1px,transparent 1px 96px),
-		repeating-linear-gradient(65deg,var(--agh-line) 0 1px,transparent 1px 148px),
-		var(--agh-bg);
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius);
-	box-shadow:none;
+@font-face {
+font-family: 'JetBrains Mono';
+font-style: normal;
+font-weight: 700;
+font-display: swap;
+src: url('fonts/jetbrains-mono-700.woff2') format('woff2');
 }
-html.agh-layout-fluid .agh-app{max-width:none}
-
-/* ========== 顶栏 ========== */
-/* 顶栏与卡片同色，只用一条发丝线收口，和参考稿的“白色工具条”一致 */
-.agh-topbar{
-	background:var(--agh-surface);
-	border-radius:var(--agh-radius) var(--agh-radius) 0 0;
+:root {
+--agh-bg: #f4f6f5; /* 近白中性：页面画布 */
+--agh-surface: #ffffff;
+--agh-card-bg: #ffffff; /* 参考稿卡片是纯白平面，不叠渐变 */
+--agh-surface-2: #f4f7f5;
+--agh-surface-3: #e8eeea;
+--agh-text: #26332b;
+--agh-strong: #0d1a12;
+--agh-muted: #6b7a71;
+--agh-muted-2: #42544a;
+--agh-border: #e5e9e7;
+--agh-border-strong: #d0d9d4;
+--agh-primary: #0e9c56; /* 主操作 / 链接：参考稿的翠绿 */
+--agh-primary-2: #1aa35c; /* 亮绿：悬停 / 焦点强调 */
+--agh-primary-soft: #e8f5ee;
+--agh-on-primary: #ffffff;
+--agh-accent-grad: #12a35c; /* 参考稿按钮是实心翠绿，无渐变 */
+--agh-success: #0e9c56;
+--agh-success-soft: #e8f5ee;
+--agh-warning: #94600b;
+--agh-warning-soft: #fdf4e2;
+--agh-danger: #b3261e;
+--agh-danger-soft: #fdeceb;
+--agh-ring: rgba(18, 163, 92, 0.16);
+--agh-tab-active-bg: #e8f5ee;
+--agh-tab-active-border: #b9e2cb;
+--agh-glow: rgba(18, 163, 92, 0.05); /* 画布顶部柔光 */
+--agh-line: rgba(15, 45, 30, 0.04); /* 斜向发丝线 */
+--agh-card-shadow: none;
+--agh-radius: 10px;
+--agh-radius-sm: 8px;
+--agh-radius-xs: 6px;
+--agh-chamfer: 8px;
+--agh-chamfer-sm: 6px;
+--agh-chamfer-xs: 5px;
+--agh-section-bar: linear-gradient(180deg, var(--agh-primary-2), var(--agh-primary));
+--agh-font: 'Space Grotesk', 'Noto Sans SC', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+--agh-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+--agh-z-top: 20;
 }
-.agh-topbar-in{
-	display:flex;
-	flex-wrap:wrap;
-	align-items:center;
-	gap:0 18px;
-	padding:8px 18px 0;
+html.agh-dark {
+--agh-bg: #080b0a;
+--agh-surface: #0c100f;
+--agh-card-bg: #0e1211;
+--agh-surface-2: #121715;
+--agh-surface-3: #182220;
+--agh-text: #d3dfd9;
+--agh-strong: #edf7f2;
+--agh-muted: #7e918a;
+--agh-muted-2: #a8bbb4;
+--agh-border: #1c2724;
+--agh-border-strong: #2b3b36;
+--agh-primary: #2ee08b;
+--agh-primary-2: #6cf5ae;
+--agh-primary-soft: #0c2a1b;
+--agh-on-primary: #04170c;
+--agh-accent-grad: #22cf7c;
+--agh-success: #3fe08a;
+--agh-success-soft: #0f2a1c;
+--agh-warning: #e5b75f;
+--agh-warning-soft: #2f2514;
+--agh-danger: #f4796d;
+--agh-danger-soft: #301a18;
+--agh-ring: rgba(63, 224, 138, 0.24);
+--agh-tab-active-bg: rgba(43, 224, 138, 0.1);
+--agh-tab-active-border: rgba(43, 224, 138, 0.45);
+--agh-glow: rgba(63, 224, 138, 0.1);
+--agh-line: rgba(63, 224, 138, 0.06);
+--agh-card-shadow: none;
 }
-.agh-brand{display:flex;align-items:center;gap:10px;flex:0 0 auto;white-space:nowrap;order:1}
-.agh-brand-mark{
-	position:relative;
-	width:34px;height:34px;
-	border-radius:9px;
-	display:grid;place-items:center;
-	overflow:hidden;
-	flex:0 0 auto;
-	box-shadow:0 0 0 1px var(--agh-border);
+.agh-app {
+color-scheme: light;
 }
-.agh-brand-mark img{width:34px;height:34px;display:block;border-radius:9px}
-.agh-brand-txt{display:flex;align-items:baseline;gap:7px;min-width:0}
-.agh-brand-name{font-size:17px;font-weight:700;color:var(--agh-strong);letter-spacing:.01em}
-.agh-brand-sub{font-size:13px;color:var(--agh-muted)}
-/* 顶栏标题下的一句定位说明，单独占一行，与品牌左边缘对齐 */
-.agh-brand-note{
-	order:3;flex:1 0 100%;
-	margin:8px -18px 0;padding:0 18px 8px;
-	font-size:11.5px;line-height:1.5;color:var(--agh-muted);
+html.agh-dark .agh-app {
+color-scheme: dark;
 }
-
-/* 导航栏单独占一行，位于标题行（品牌 / 状态 / 操作）下方，左对齐 */
-.agh-tabs{
-	order:4;display:flex;align-items:stretch;
-	flex:1 0 100%;min-width:0;
-	margin:0 -18px;padding:8px 18px 10px;
-	background:transparent;
-	border-top:1px solid var(--agh-border);
+*,
+*::before,
+*::after {
+box-sizing: border-box;
 }
-/* 参考稿的悬浮分段条：浅灰底槽 + 细描边，选中项浮起为白卡 */
-.agh-tabs-scroll{
-	display:flex;align-items:center;gap:2px;
-	margin:0;padding:4px;
-	background:var(--agh-surface-2);
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-sm);
-	overflow-x:auto;
-	scrollbar-width:none;
+html,
+body {
+margin: 0;
+padding: 0;
+min-height: 0;
+background: var(--agh-bg);
 }
-.agh-tabs-scroll::-webkit-scrollbar{display:none}
-/* 选中项为柔光绿底 + 亮绿描边，未选中只有文字，悬停浮起一层 */
-.agh-tab{
-	position:relative;
-	border:1px solid transparent;border-radius:var(--agh-radius-xs);
-	background:transparent;
-	height:30px;padding:0 15px;
-	font-size:13px;font-weight:600;letter-spacing:.02em;
-	color:var(--agh-muted);
-	cursor:pointer;white-space:nowrap;
-	transition:background-color .16s ease,color .16s ease,border-color .16s ease,box-shadow .16s ease;
+body {
+font-family: var(--agh-font);
+font-size: 13.5px;
+line-height: 1.6;
+color: var(--agh-text);
+background: transparent;
+-webkit-font-smoothing: antialiased;
 }
-.agh-tab:hover{background:var(--agh-surface);color:var(--agh-text)}
-.agh-tab:active{background:var(--agh-surface-3)}
-.agh-tab.is-active{
-	background:var(--agh-tab-active-bg);
-	border-color:var(--agh-tab-active-border);
-	color:var(--agh-primary);
+button,
+input,
+select,
+textarea {
+font: inherit;
+color: inherit;
 }
-/* 选中项底部一条短绿线，对齐参考稿的分段导航 */
-.agh-tab.is-active::after{
-	content:"";position:absolute;left:12px;right:12px;bottom:3px;height:2px;
-	border-radius:2px;background:var(--agh-primary);
+h1,
+h2,
+h3,
+h4 {
+margin: 0;
+text-wrap: balance;
 }
-
-.agh-topbar-actions{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:0 0 auto;order:2;margin-left:auto;min-width:0;max-width:100%}
-
-.agh-version{
-	font-family:var(--agh-mono);font-size:10px;line-height:1.4;color:var(--agh-muted);
-	border:1px solid var(--agh-border);border-radius:3px;
-	padding:1px 6px;white-space:nowrap;cursor:pointer;
+p {
+text-wrap: pretty;
 }
-.agh-version:hover{color:var(--agh-primary);border-color:var(--agh-primary-2)}
-.agh-version.is-checking{color:var(--agh-muted);cursor:progress}
-
-.agh-core-badge{
-	display:inline-flex;align-items:center;height:24px;padding:0 9px;
-	border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);
-	background:var(--agh-surface-2);
-	font-family:var(--agh-mono);font-size:12px;color:var(--agh-muted);
-	white-space:nowrap;
+a {
+color: var(--agh-primary);
+text-decoration: none;
 }
-
-.agh-update-tip{
-	height:26px;padding:0 11px;
-	border:1px solid var(--agh-warning);
-	border-radius:var(--agh-radius-xs);
-	background:var(--agh-warning-soft);color:var(--agh-warning);
-	font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;
+a:hover {
+text-decoration: underline;
 }
-
-.agh-theme-btn{
-	display:inline-flex;align-items:center;justify-content:center;
-	width:24px;height:24px;padding:0;
-	flex:0 0 24px;
-	border:1px solid var(--agh-tab-active-border);
-	border-radius:var(--agh-radius-xs);
-	background:var(--agh-primary-soft);
-	color:var(--agh-primary);
-	cursor:pointer;
+code {
+font-family: var(--agh-mono);
+font-size: 11.5px;
+padding: 1px 4px;
+border-radius: 4px;
+background: var(--agh-surface-3);
+color: var(--agh-muted-2);
 }
-.agh-theme-btn svg{width:14px;height:14px}
-.agh-theme-btn:hover{color:var(--agh-primary);border-color:var(--agh-primary-2)}
-/* 浅色显示月亮（点击转暗），暗色显示太阳（点击转亮） */
-.agh-theme-btn .agh-ico-sun{display:none}
-html.agh-dark .agh-theme-btn .agh-ico-moon{display:none}
-html.agh-dark .agh-theme-btn .agh-ico-sun{display:block}
-/* 布局按钮：固定宽度时显示「展开」图标，铺满时显示「收窄」图标 */
-#agh-layout-toggle .agh-ico-compress{display:none}
-html.agh-layout-fluid #agh-layout-toggle .agh-ico-expand{display:none}
-html.agh-layout-fluid #agh-layout-toggle .agh-ico-compress{display:block}
-
-/* 顶栏里的状态胶囊与面板入口 */
-.agh-pill{
-	display:inline-flex;align-items:center;gap:5px;
-	height:24px;padding:0 9px;
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-xs);
-	background:var(--agh-surface-2);
-	font-size:12px;font-weight:600;color:var(--agh-muted);
-	white-space:nowrap;
+::selection {
+background: var(--agh-primary-soft);
+color: var(--agh-strong);
 }
-.agh-pill-ok{background:var(--agh-success-soft);color:var(--agh-success);border-color:var(--agh-success)}
-.agh-pill-warn{background:var(--agh-warning-soft);color:var(--agh-warning);border-color:var(--agh-warning)}
-.agh-pill-bad{background:var(--agh-danger-soft);color:var(--agh-danger);border-color:var(--agh-danger)}
-.agh-pill-muted{background:var(--agh-surface-2);color:var(--agh-muted)}
-
-.agh-badge{
-	display:inline-flex;align-items:center;
-	height:24px;padding:0 9px;
-	border:1px solid var(--agh-tab-active-border);
-	border-radius:var(--agh-radius-xs);
-	background:var(--agh-surface);
-	font-size:12px;font-weight:600;color:var(--agh-primary);
-	white-space:nowrap;
+[hidden] {
+display: none !important;
 }
-a.agh-badge:hover{border-color:var(--agh-primary-2);color:var(--agh-primary);text-decoration:none}
-.agh-badge-link{cursor:pointer}
-.agh-badge.is-disabled,.agh-btn.is-disabled{
-	opacity:.5;cursor:not-allowed;pointer-events:none;
+:focus-visible {
+outline: 2px solid var(--agh-primary);
+outline-offset: 2px;
 }
-
-/* ========== 页面容器 ========== */
-.agh-main{padding:6px 20px 10px}
-/* 标签页用 flex 列布局 + gap 控制卡片间距：最后一张卡片不会残留外边距，
-   各标签页与页脚之间的留白因此保持一致 */
-.agh-tab-panel{display:none;flex-direction:column;gap:10px}
-.agh-tab-panel.is-active{display:flex}
-.agh-tab-panel > .agh-card{margin-bottom:0}
-.agh-cols-2 > .agh-card{margin-bottom:0}
-
-.agh-cols{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:0 6px;align-items:stretch}
-/* 自适应布局在超宽屏上把左栏再放宽一点，避免右栏被拉得过于空旷 */
-@media (min-width:1500px){
-	html.agh-layout-fluid .agh-cols{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+@media (prefers-reduced-motion: reduce) {
+*,
+*::before,
+*::after {
+transition-duration: 0.001ms !important;
+animation-duration: 0.001ms !important;
+animation-iteration-count: 1 !important;
 }
-.agh-col{min-width:0;display:flex;flex-direction:column;gap:10px}
-/* 栏内卡片间距统一由 .agh-col 的 gap 控制，卡片自身外边距归零 */
-.agh-col > .agh-card{margin-bottom:0}
-/* 两栏末张卡片吸收各自剩余高度，保证左右底边严格齐平；左栏卡内步骤行均分高度 */
-.agh-col > .agh-card:last-child{margin-bottom:0;flex:1 1 auto}
-.agh-col:first-child > .agh-card:last-child{display:flex;flex-direction:column}
-.agh-col + .agh-col{padding-left:6px}
-/* 等宽两栏：两张同类卡片横向并排。
-   两张卡共用同一套行轨道（subgrid），卡头高度不同也不会让下面的字段行错位。 */
-.agh-cols-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto;gap:0 12px;align-items:start}
-.agh-cols-2 > .agh-card{
-	display:grid;grid-template-rows:subgrid;grid-row:span 2;
-	min-width:0;padding:14px 18px;
 }
-/* 两栏卡片共用同一个标签列宽，两张卡的控件左边缘严格对齐；
-   标签单行不换行，超长用省略号，避免把控件列挤窄 */
-.agh-cols-2 .agh-form-grid{min-width:0}
-.agh-cols-2 .agh-form-grid.agh-rows > .agh-field{
-	grid-template-columns:112px minmax(0,1fr);
-	gap:0 14px;align-items:center;
+.agh-app {
+position: relative;
+width: 100%;
+max-width: 1200px;
+margin: 0 auto;
+background:
+repeating-linear-gradient(115deg, var(--agh-line) 0 1px, transparent 1px 96px),
+repeating-linear-gradient(65deg, var(--agh-line) 0 1px, transparent 1px 148px), var(--agh-bg);
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius);
+box-shadow: none;
 }
-.agh-cols-2 .agh-form-grid.agh-rows > .agh-field > label{
-	grid-column:1;grid-row:1;
-	white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+html.agh-layout-fluid .agh-app {
+max-width: none;
+}
+.agh-topbar {
+background: var(--agh-surface);
+border-radius: var(--agh-radius) var(--agh-radius) 0 0;
+}
+.agh-topbar-in {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: 0 18px;
+padding: 8px 18px 0;
+}
+.agh-brand {
+display: flex;
+align-items: center;
+gap: 10px;
+flex: 0 0 auto;
+white-space: nowrap;
+order: 1;
+}
+.agh-brand-mark {
+position: relative;
+width: 34px;
+height: 34px;
+border-radius: 9px;
+display: grid;
+place-items: center;
+overflow: hidden;
+flex: 0 0 auto;
+box-shadow: 0 0 0 1px var(--agh-border);
+}
+.agh-brand-mark img {
+width: 34px;
+height: 34px;
+display: block;
+border-radius: 9px;
+}
+.agh-brand-txt {
+display: flex;
+align-items: baseline;
+gap: 7px;
+min-width: 0;
+}
+.agh-brand-name {
+font-size: 17px;
+font-weight: 700;
+color: var(--agh-strong);
+letter-spacing: 0.01em;
+}
+.agh-brand-sub {
+font-size: 13px;
+color: var(--agh-muted);
+}
+.agh-brand-note {
+order: 3;
+flex: 1 0 100%;
+margin: 8px -18px 0;
+padding: 0 18px 8px;
+font-size: 11.5px;
+line-height: 1.5;
+color: var(--agh-muted);
+}
+.agh-tabs {
+order: 4;
+display: flex;
+align-items: stretch;
+flex: 1 0 100%;
+min-width: 0;
+margin: 0 -18px;
+padding: 8px 18px 10px;
+background: transparent;
+border-top: 1px solid var(--agh-border);
+}
+.agh-tabs-scroll {
+display: flex;
+align-items: center;
+gap: 2px;
+margin: 0;
+padding: 4px;
+background: var(--agh-surface-2);
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+overflow-x: auto;
+scrollbar-width: none;
+}
+.agh-tabs-scroll::-webkit-scrollbar {
+display: none;
+}
+.agh-tab {
+position: relative;
+border: 1px solid transparent;
+border-radius: var(--agh-radius-xs);
+background: transparent;
+height: 30px;
+padding: 0 15px;
+font-size: 13px;
+font-weight: 600;
+letter-spacing: 0.02em;
+color: var(--agh-muted);
+cursor: pointer;
+white-space: nowrap;
+transition:
+background-color 0.16s ease,
+color 0.16s ease,
+border-color 0.16s ease,
+box-shadow 0.16s ease;
+}
+.agh-tab:hover {
+background: var(--agh-surface);
+color: var(--agh-text);
+}
+.agh-tab:active {
+background: var(--agh-surface-3);
+}
+.agh-tab.is-active {
+background: var(--agh-tab-active-bg);
+border-color: var(--agh-tab-active-border);
+color: var(--agh-primary);
+}
+.agh-tab.is-active::after {
+content: '';
+position: absolute;
+left: 12px;
+right: 12px;
+bottom: 3px;
+height: 2px;
+border-radius: 2px;
+background: var(--agh-primary);
+}
+.agh-topbar-actions {
+display: flex;
+align-items: center;
+flex-wrap: wrap;
+justify-content: flex-end;
+gap: 8px;
+flex: 0 0 auto;
+order: 2;
+margin-left: auto;
+min-width: 0;
+max-width: 100%;
+}
+.agh-version {
+font-family: var(--agh-mono);
+font-size: 10px;
+line-height: 1.4;
+color: var(--agh-muted);
+border: 1px solid var(--agh-border);
+border-radius: 3px;
+padding: 1px 6px;
+white-space: nowrap;
+cursor: pointer;
+}
+.agh-version:hover {
+color: var(--agh-primary);
+border-color: var(--agh-primary-2);
+}
+.agh-version.is-checking {
+color: var(--agh-muted);
+cursor: progress;
+}
+.agh-core-badge {
+display: inline-flex;
+align-items: center;
+height: 24px;
+padding: 0 9px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-surface-2);
+font-family: var(--agh-mono);
+font-size: 12px;
+color: var(--agh-muted);
+white-space: nowrap;
+}
+.agh-update-tip {
+height: 26px;
+padding: 0 11px;
+border: 1px solid var(--agh-warning);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-warning-soft);
+color: var(--agh-warning);
+font-size: 12.5px;
+font-weight: 600;
+cursor: pointer;
+white-space: nowrap;
+}
+.agh-theme-btn {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+width: 24px;
+height: 24px;
+padding: 0;
+flex: 0 0 24px;
+border: 1px solid var(--agh-tab-active-border);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-primary-soft);
+color: var(--agh-primary);
+cursor: pointer;
+}
+.agh-theme-btn svg {
+width: 14px;
+height: 14px;
+}
+.agh-theme-btn:hover {
+color: var(--agh-primary);
+border-color: var(--agh-primary-2);
+}
+.agh-theme-btn .agh-ico-sun {
+display: none;
+}
+html.agh-dark .agh-theme-btn .agh-ico-moon {
+display: none;
+}
+html.agh-dark .agh-theme-btn .agh-ico-sun {
+display: block;
+}
+#agh-layout-toggle .agh-ico-compress {
+display: none;
+}
+html.agh-layout-fluid #agh-layout-toggle .agh-ico-expand {
+display: none;
+}
+html.agh-layout-fluid #agh-layout-toggle .agh-ico-compress {
+display: block;
+}
+.agh-pill {
+display: inline-flex;
+align-items: center;
+gap: 5px;
+height: 24px;
+padding: 0 9px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-surface-2);
+font-size: 12px;
+font-weight: 600;
+color: var(--agh-muted);
+white-space: nowrap;
+}
+.agh-pill-ok {
+background: var(--agh-success-soft);
+color: var(--agh-success);
+border-color: var(--agh-success);
+}
+.agh-pill-warn {
+background: var(--agh-warning-soft);
+color: var(--agh-warning);
+border-color: var(--agh-warning);
+}
+.agh-pill-bad {
+background: var(--agh-danger-soft);
+color: var(--agh-danger);
+border-color: var(--agh-danger);
+}
+.agh-pill-muted {
+background: var(--agh-surface-2);
+color: var(--agh-muted);
+}
+.agh-badge {
+display: inline-flex;
+align-items: center;
+height: 24px;
+padding: 0 9px;
+border: 1px solid var(--agh-tab-active-border);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-surface);
+font-size: 12px;
+font-weight: 600;
+color: var(--agh-primary);
+white-space: nowrap;
+}
+a.agh-badge:hover {
+border-color: var(--agh-primary-2);
+color: var(--agh-primary);
+text-decoration: none;
+}
+.agh-badge-link {
+cursor: pointer;
+}
+.agh-badge.is-disabled,
+.agh-btn.is-disabled {
+opacity: 0.5;
+cursor: not-allowed;
+pointer-events: none;
+}
+.agh-main {
+padding: 6px 20px 10px;
+}
+.agh-tab-panel {
+display: none;
+flex-direction: column;
+gap: 10px;
+}
+.agh-tab-panel.is-active {
+display: flex;
+}
+.agh-tab-panel > .agh-card {
+margin-bottom: 0;
+}
+.agh-cols-2 > .agh-card {
+margin-bottom: 0;
+}
+.agh-cols {
+display: grid;
+grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+gap: 0 6px;
+align-items: stretch;
+}
+@media (min-width: 1500px) {
+html.agh-layout-fluid .agh-cols {
+grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+}
+}
+.agh-col {
+min-width: 0;
+display: flex;
+flex-direction: column;
+gap: 10px;
+}
+.agh-col > .agh-card {
+margin-bottom: 0;
+}
+.agh-col > .agh-card:last-child {
+margin-bottom: 0;
+flex: 1 1 auto;
+}
+.agh-col:first-child > .agh-card:last-child {
+display: flex;
+flex-direction: column;
+}
+.agh-col + .agh-col {
+padding-left: 6px;
+}
+.agh-cols-2 {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+grid-template-rows: auto auto;
+gap: 0 12px;
+align-items: start;
+}
+.agh-cols-2 > .agh-card {
+display: grid;
+grid-template-rows: subgrid;
+grid-row: span 2;
+min-width: 0;
+padding: 14px 18px;
+}
+.agh-cols-2 .agh-form-grid {
+min-width: 0;
+}
+.agh-cols-2 .agh-form-grid.agh-rows > .agh-field {
+grid-template-columns: 112px minmax(0, 1fr);
+gap: 0 14px;
+align-items: center;
+}
+.agh-cols-2 .agh-form-grid.agh-rows > .agh-field > label {
+grid-column: 1;
+grid-row: 1;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
 }
 .agh-cols-2 .agh-form-grid.agh-rows > .agh-field > input,
 .agh-cols-2 .agh-form-grid.agh-rows > .agh-field > select,
 .agh-cols-2 .agh-form-grid.agh-rows > .agh-field > textarea,
-.agh-cols-2 .agh-form-grid.agh-rows > .agh-field > .agh-select{
-	grid-column:2;grid-row:1;width:100%;max-width:none;
+.agh-cols-2 .agh-form-grid.agh-rows > .agh-field > .agh-select {
+grid-column: 2;
+grid-row: 1;
+width: 100%;
+max-width: none;
 }
-
-.agh-card{
-	position:relative;
-	background:var(--agh-card-bg);
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius);
-	padding:14px 18px;
-	margin-bottom:14px;
-	box-shadow:var(--agh-card-shadow);
+.agh-card {
+position: relative;
+background: var(--agh-card-bg);
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius);
+padding: 14px 18px;
+margin-bottom: 14px;
+box-shadow: var(--agh-card-shadow);
 }
-.agh-card:last-child{margin-bottom:0}
-.agh-col > .agh-card:last-child{margin-bottom:0}
-.agh-card[data-subpanel],.agh-card[data-logpanel]{display:none}
-.agh-card[data-subpanel].is-active,.agh-card[data-logpanel].is-active{display:block}
-.agh-card-head{
-	display:flex;align-items:flex-start;justify-content:space-between;
-	gap:12px;flex-wrap:wrap;margin-bottom:10px;
+.agh-card:last-child {
+margin-bottom: 0;
 }
-.agh-card-head h3{font-size:13.5px;font-weight:700;color:var(--agh-strong)}
-/* 卡片标题前的绿色竖条：参考稿里每个区块标题都带这一笔 */
-.agh-card-head h3::before{
-	content:"";display:inline-block;
-	width:3px;height:11px;margin-right:7px;
-	border-radius:2px;background:var(--agh-section-bar);
-	vertical-align:-1px;
+.agh-col > .agh-card:last-child {
+margin-bottom: 0;
 }
-/* 标题与说明同行：说明跟在标题右侧，占满剩余宽度 */
-.agh-card-head-left{min-width:0;flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
-.agh-card-head-left h3{flex:0 0 auto}
-.agh-card-head-left .agh-head-note{flex:1 1 320px}
-.agh-head-note{font-weight:400}
-/* 卡片头部的筛选/操作控件并排一行，下拉框不占满宽度 */
-.agh-card-head .agh-inline{flex:0 0 auto}
-.agh-card-head .agh-inline select{width:auto;min-width:130px}
-/* 卡片头右侧的独立按钮不能被说明文字挤压 */
-.agh-card-head > .agh-btn,.agh-card-head > .agh-ghost-btn,.agh-card-head > .agh-mini-btn{flex:0 0 auto;align-self:center}
-/* 标题、说明与操作控件压在同一行，说明在自己的宽度内折行 */
-.agh-card-head.agh-head-inline{align-items:center;flex-wrap:nowrap}
-.agh-card-head.agh-head-inline .agh-card-head-left{flex:1 1 auto}
-.agh-subhead{
-	font-size:12.5px;font-weight:700;color:var(--agh-strong);
-	margin:14px 0 8px;
+.agh-card[data-subpanel],
+.agh-card[data-logpanel] {
+display: none;
 }
-.agh-subhead::before{
-	content:"";display:inline-block;
-	width:3px;height:10px;margin-right:7px;
-	border-radius:2px;background:var(--agh-section-bar);
-	vertical-align:-1px;
+.agh-card[data-subpanel].is-active,
+.agh-card[data-logpanel].is-active {
+display: block;
 }
-.agh-subhead-row{
-	display:flex;align-items:center;justify-content:space-between;
-	gap:10px;flex-wrap:wrap;margin:14px 0 8px;
+.agh-card-head {
+display: flex;
+align-items: flex-start;
+justify-content: space-between;
+gap: 12px;
+flex-wrap: wrap;
+margin-bottom: 10px;
 }
-.agh-subhead-row .agh-subhead{margin:0}
-/* 同一张卡内划分功能区块：小标题上方加一条分隔线，间距比普通小标题更紧 */
-.agh-subhead-divider{
-	margin-top:2px;
-	padding-top:4px;
-	border-top:1px solid var(--agh-border-strong);
+.agh-card-head h3 {
+font-size: 13.5px;
+font-weight: 700;
+color: var(--agh-strong);
 }
-
-.agh-hint{margin:0;font-size:11.5px;line-height:1.55;color:var(--agh-muted)}
-.agh-hint-warn{color:var(--agh-warning)}
-/* 需要提醒的说明做成浅底提示条，比一整行橙色文字更清楚 */
-.agh-notice-warn{
-	margin:0 0 12px;
-	padding:9px 12px;
-	border:1px solid var(--agh-warning);
-	border-radius:var(--agh-radius-sm);
-	background:var(--agh-warning-soft);
-	color:var(--agh-warning);
-	line-height:1.65;
+.agh-card-head h3::before {
+content: '';
+display: inline-block;
+width: 3px;
+height: 11px;
+margin-right: 7px;
+border-radius: 2px;
+background: var(--agh-section-bar);
+vertical-align: -1px;
 }
-.agh-stats-notice{color:var(--agh-muted)}
-.agh-stats-alert{margin-top:8px}
-.agh-mt-8{margin-top:8px}
-.agh-ml-auto{margin-left:auto}
-.agh-inline{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
-
-/* ========== 运行状态（状态带） ========== */
-.agh-card.agh-band{
-	background:var(--agh-surface);
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius);
-	padding:14px 18px;
-	margin-bottom:0;
+.agh-card-head-left {
+min-width: 0;
+flex: 1 1 auto;
+display: flex;
+flex-wrap: wrap;
+align-items: baseline;
+gap: 2px 12px;
 }
-/* 标题与状态列表之间加一条分隔线，上下留白收紧 */
-.agh-card.agh-band .agh-card-head{
-	padding-bottom:8px;
-	margin-bottom:0;
-	border-bottom:1px solid var(--agh-border);
+.agh-card-head-left h3 {
+flex: 0 0 auto;
 }
-#agh-status-grid{
-	display:grid;
-	grid-template-columns:repeat(2,minmax(0,1fr));
-	column-gap:28px;
-	padding-top:3px;
+.agh-card-head-left .agh-head-note {
+flex: 1 1 320px;
 }
-/* 手动刷新：按钮内转圈，配合「刷新中… / 已刷新」文案 */
-#agh-refresh-status.is-loading::before{
-	content:"";display:inline-block;width:9px;height:9px;margin-right:5px;
-	border:2px solid currentColor;border-right-color:transparent;border-radius:50%;
-	vertical-align:-1px;animation:agh-spin .7s linear infinite;
+.agh-head-note {
+font-weight: 400;
 }
-@keyframes agh-spin{to{transform:rotate(360deg)}}
-.agh-status-item{
-	display:grid;
-	grid-template-columns:92px minmax(0,1fr);
-	gap:10px;align-items:start;
-	padding:7px 0;
-	border-bottom:1px solid var(--agh-border);
-	font-size:12.5px;
+.agh-card-head .agh-inline {
+flex: 0 0 auto;
 }
-/* 状态项按两列成对排列；仅「配置建议」独占整行 */
-.agh-status-wide{grid-column:auto}
-.agh-status-full{grid-column:1 / -1}
-.agh-status-full{grid-template-columns:92px minmax(0,1fr)}
-.agh-status-nowrap .agh-v{white-space:nowrap}
-.agh-k{color:var(--agh-muted)}
-.agh-v{color:var(--agh-strong);min-width:0;overflow-wrap:anywhere}
-.agh-ok{color:var(--agh-success);font-weight:600}
-.agh-bad{color:var(--agh-danger);font-weight:600}
-.agh-warn{color:var(--agh-warning)}
-.agh-path{font-family:var(--agh-mono);font-size:11.5px;color:var(--agh-muted-2);overflow-wrap:anywhere}
-.agh-pass-wrap{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
-.agh-beta-tag{
-	margin-left:4px;padding:0 5px;
-	border:1px solid var(--agh-warning);border-radius:4px;
-	background:var(--agh-warning-soft);color:var(--agh-warning);
-	font-size:10px;font-weight:600;
+.agh-card-head .agh-inline select {
+width: auto;
+min-width: 130px;
 }
-.agh-core-update{cursor:pointer;color:var(--agh-warning);text-decoration:underline}
-
-/* ========== 过滤统计 ========== */
-/* 统计卡用浅绿底，与其它白底卡片区分 */
-.agh-card.agh-card-stats{overflow:hidden;background:#f1f8e9;border-color:#dbe9c4}
-html.agh-dark .agh-card.agh-card-stats{background:#16211b;border-color:#2b3a2e}
-.agh-metrics{
-	display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
-	border:2px solid var(--agh-primary);
-	border-radius:var(--agh-radius-sm);
-	overflow:hidden;
+.agh-card-head > .agh-btn,
+.agh-card-head > .agh-ghost-btn,
+.agh-card-head > .agh-mini-btn {
+flex: 0 0 auto;
+align-self: center;
 }
-/* 统计格内边距压到 5px：卡片总高与右栏“服务控制”一致（约 121px） */
-.agh-metric{padding:5px 13px;border-right:2px solid var(--agh-primary);min-width:0;text-align:center}
-.agh-metric:last-child{border-right:0}
-.agh-metric-num{
-	font-size:21px;font-weight:700;line-height:1.2;
-	color:var(--agh-strong);
-	font-variant-numeric:tabular-nums;
-	letter-spacing:-.01em;
+.agh-card-head.agh-head-inline {
+align-items: center;
+flex-wrap: nowrap;
 }
-html.agh-dark .agh-metric-num{color:var(--agh-strong)}
-.agh-metric-pct{
-	font-size:10.5px;font-weight:600;color:var(--agh-muted);
-	margin-left:3px;white-space:nowrap;
+.agh-card-head.agh-head-inline .agh-card-head-left {
+flex: 1 1 auto;
 }
-.agh-metric-label{margin-top:1px;font-size:10.5px;color:var(--agh-muted)}
-/* 过滤统计卡头部压缩，使卡片总高与右栏“服务控制”对齐 */
-.agh-card-stats .agh-card-head{margin-bottom:8px}
-
-/* ========== 初始化步骤 ========== */
-.agh-steps{border-top:1px solid var(--agh-border);flex:1 1 auto;display:flex;flex-direction:column;justify-content:space-between}
-.agh-step{
-	display:flex;align-items:flex-start;gap:11px;
-	padding:11px 0;border-bottom:1px solid var(--agh-border);
+.agh-subhead {
+font-size: 12.5px;
+font-weight: 700;
+color: var(--agh-strong);
+margin: 14px 0 8px;
 }
-.agh-step:last-child{border-bottom:0}
-.agh-step-no{
-	width:20px;height:20px;flex:0 0 20px;
-	border:1px solid var(--agh-tab-active-border);border-radius:5px;
-	display:grid;place-items:center;
-	font-family:var(--agh-mono);font-size:10.5px;
-	color:var(--agh-primary);background:var(--agh-primary-soft);
-	margin-top:1px;
+.agh-subhead::before {
+content: '';
+display: inline-block;
+width: 3px;
+height: 10px;
+margin-right: 7px;
+border-radius: 2px;
+background: var(--agh-section-bar);
+vertical-align: -1px;
 }
-.agh-step-body{flex:1;min-width:0}
-.agh-step-title{font-size:12.5px;font-weight:600;color:var(--agh-strong)}
-/* 步骤标题与说明同一行，说明在剩余宽度内折行 */
-.agh-step-title-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin-bottom:7px}
-.agh-step-title-row > .agh-step-title{flex:0 0 auto}
-.agh-step-title-row > .agh-hint{flex:1 1 260px}
-
-/* ========== 进度 ========== */
-.agh-progress-wrap{margin-top:12px;padding:11px 13px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-sm);background:var(--agh-surface-2)}
-.agh-progress-head{display:flex;justify-content:space-between;gap:10px;margin-bottom:7px;font-size:12px;font-weight:600;color:var(--agh-strong)}
-.agh-progress-bar{position:relative;height:6px;border-radius:999px;background:var(--agh-surface-3);overflow:hidden}
-.agh-progress-bar i{position:absolute;inset:0 auto 0 0;width:100%;background:var(--agh-primary);border-radius:999px;transition:width .2s}
-.agh-progress-bar.is-indeterminate i{width:35%;animation:agh-slide 1.2s ease-in-out infinite}
-@keyframes agh-slide{
-	0%{transform:translateX(-110%)}
-	100%{transform:translateX(310%)}
+.agh-subhead-row {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+flex-wrap: wrap;
+margin: 14px 0 8px;
 }
-
-/* ========== 日志块 / 空状态 ========== */
-.agh-log{
-	margin:0;padding:9px 11px;
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-sm);
-	background:var(--agh-surface-2);
-	font-family:var(--agh-mono);
-	font-size:11px;line-height:1.7;
-	color:var(--agh-text);
-	white-space:pre-wrap;word-break:break-word;
-	max-height:220px;overflow:auto;
+.agh-subhead-row .agh-subhead {
+margin: 0;
 }
-.agh-log-tall{max-height:200px}
-.agh-log-sections{display:flex;flex-direction:column;gap:12px}
-.agh-log-section-title{
-	display:flex;align-items:center;gap:7px;
-	margin:0 0 5px;
-	font-size:11px;font-weight:700;color:var(--agh-muted);
+.agh-subhead-divider {
+margin-top: 2px;
+padding-top: 4px;
+border-top: 1px solid var(--agh-border-strong);
 }
-.agh-log-section-title::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--agh-primary)}
-.agh-empty{
-	padding:16px;border:1px dashed var(--agh-border);border-radius:var(--agh-radius-sm);
-	text-align:center;font-size:12px;color:var(--agh-muted);
+.agh-hint {
+margin: 0;
+font-size: 11.5px;
+line-height: 1.55;
+color: var(--agh-muted);
 }
-
-/* ========== 提示列表 ========== */
-.agh-tips{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
-.agh-tips li{
-	position:relative;
-	padding-left:14px;
-	font-size:12px;line-height:1.6;color:var(--agh-muted-2);
+.agh-hint-warn {
+color: var(--agh-warning);
 }
-.agh-tips li::before{
-	content:"";position:absolute;left:3px;top:8px;
-	width:4px;height:4px;border-radius:50%;background:var(--agh-border-strong);
+.agh-notice-warn {
+margin: 0 0 12px;
+padding: 9px 12px;
+border: 1px solid var(--agh-warning);
+border-radius: var(--agh-radius-sm);
+background: var(--agh-warning-soft);
+color: var(--agh-warning);
+line-height: 1.65;
 }
-.agh-tips li b{color:var(--agh-strong);font-weight:600}
-.agh-guide-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--agh-muted-2)}
-.agh-guide-list b{color:var(--agh-strong)}
-
-/* ========== 按钮 ========== */
-.agh-btn{
-	display:inline-flex;align-items:center;justify-content:center;gap:6px;
-	height:34px;padding:0 14px;
-	border:1px solid var(--agh-border-strong);border-radius:var(--agh-radius-xs);
-	background:var(--agh-surface);
-	color:var(--agh-text);
-	font-size:12.5px;font-weight:600;
-	cursor:pointer;white-space:nowrap;
-	transition:transform .08s,background-color .16s ease,border-color .16s ease,box-shadow .16s ease;
+.agh-stats-notice {
+color: var(--agh-muted);
 }
-.agh-btn:hover{background:var(--agh-surface-2);border-color:var(--agh-primary);text-decoration:none}
-.agh-btn:active{transform:translateY(1px)}
-/* 主按钮：实心亮绿，参考稿里按钮没有外发光，只靠颜色区分主次 */
-.agh-btn-primary{
-	background:var(--agh-accent-grad);
-	border-color:transparent;
-	color:var(--agh-on-primary);
-	box-shadow:none;
+.agh-stats-alert {
+margin-top: 8px;
 }
-.agh-btn-primary:hover{
-	background:var(--agh-accent-grad);
-	border-color:transparent;
-	color:var(--agh-on-primary);
-	box-shadow:none;
-	filter:brightness(1.06);
+#agh-memory-drift {
+display: flex;
+align-items: center;
+gap: 10px;
+flex-wrap: wrap;
 }
-.agh-btn-secondary{background:var(--agh-surface);border-color:var(--agh-border-strong);color:var(--agh-text)}
-.agh-btn-danger{background:var(--agh-surface);border-color:var(--agh-border-strong);color:var(--agh-danger)}
-.agh-btn-danger:hover{background:var(--agh-danger-soft);border-color:var(--agh-danger)}
-.agh-ghost-btn{
-	display:inline-flex;align-items:center;justify-content:center;
-	height:28px;padding:0 8px;
-	border:1px solid transparent;border-radius:var(--agh-radius-xs);
-	background:transparent;color:var(--agh-muted);
-	font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;
+#agh-memory-drift[hidden] {
+display: none;
 }
-.agh-ghost-btn:hover{background:var(--agh-surface-2);color:var(--agh-text)}
-.agh-small-btn{height:28px;padding:0 9px;font-size:11.5px;border-radius:var(--agh-radius-xs)}
-.agh-btn.agh-small-btn{height:28px;padding:0 9px;font-size:11.5px}
-.agh-mini-btn{
-	height:22px;padding:0 7px;
-	border:1px solid var(--agh-border);border-radius:4px;
-	background:var(--agh-surface);color:var(--agh-muted);
-	font-size:10.5px;font-weight:600;cursor:pointer;
+.agh-mt-8 {
+margin-top: 8px;
 }
-.agh-mini-btn:hover{color:var(--agh-primary);border-color:var(--agh-primary-2)}
-.agh-btn:disabled,.agh-ghost-btn:disabled,.agh-mini-btn:disabled,.agh-theme-btn:disabled{
-	opacity:.45;cursor:not-allowed;transform:none;
+.agh-ml-auto {
+margin-left: auto;
 }
-.agh-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-/* 服务控制：三个操作按钮水平居中 */
-#agh-service-control .agh-actions{justify-content:center}
-
-/* ========== 表单基础 ========== */
-/* min-width:0 必须显式声明：作为 grid 子项时默认 min-width:auto，
-   会被输入框固有宽度撑破列宽，导致两栏卡片互相挤压 */
-.agh-form{display:block;min-width:0}
-/* 字段内：标签与说明同一行，控件另起一行 */
-.agh-field{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 8px;min-width:0;align-items:start}
-.agh-field > label{grid-row:1;grid-column:1}
-.agh-field > .agh-label-row{grid-row:1;grid-column:1 / -1}
-.agh-field > .agh-hint{grid-row:1;grid-column:2;align-self:baseline;min-width:0}
-.agh-field > .agh-hint-warn{grid-row:3;grid-column:1 / -1}
-.agh-field > *:not(label):not(.agh-hint):not(.agh-label-row){grid-row:2;grid-column:1 / -1}
-.agh-field > label{font-size:12.5px;font-weight:600;color:var(--agh-strong)}
-.agh-label-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 8px}
-.agh-label-row .agh-hint{flex:1 1 auto;min-width:0}
-.agh-label-row label{font-size:12.5px;font-weight:600;color:var(--agh-strong)}
-
-input[type="text"],input[type="number"],input[type="password"],input[type="search"],select,textarea{
-	width:100%;
-	height:34px;
-	padding:0 10px;
-	border:1px solid var(--agh-border-strong);
-	border-radius:var(--agh-radius-xs);
-	background:var(--agh-surface);
-	color:var(--agh-text);
-	font-size:12.5px;
-	outline:none;
-	transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease;
+.agh-inline {
+display: inline-flex;
+align-items: center;
+gap: 8px;
+flex-wrap: wrap;
 }
-textarea{height:auto;min-height:78px;padding:8px 10px;line-height:1.65;resize:vertical}
-select{appearance:none;cursor:pointer;padding-right:30px;
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236b7d72' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-	background-repeat:no-repeat;background-position:right 10px center;
+.agh-card.agh-band {
+background: var(--agh-surface);
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius);
+padding: 14px 18px;
+margin-bottom: 0;
 }
-/* 暗色下把下拉箭头换成雾绿，避免深色底上看不清 */
-html.agh-dark select{
-	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2387998e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+.agh-card.agh-band .agh-card-head {
+padding-bottom: 8px;
+margin-bottom: 0;
+border-bottom: 1px solid var(--agh-border);
 }
-/* 原生下拉弹层的选项列表也用面板配色，否则浅色下是纯白弹层、焦点项是系统蓝，
-   与白绿主题割裂（Chrome/Edge 支持给 option 设背景色和文字色） */
-select{accent-color:var(--agh-primary)}
-select option{background-color:var(--agh-surface);color:var(--agh-text)}
-select option:checked{background-color:var(--agh-primary-soft);color:var(--agh-strong)}
-input:focus,select:focus,textarea:focus{
-	border-color:var(--agh-primary);
-	box-shadow:0 0 0 3px var(--agh-ring);
-	/* 只改背景色：用 background 简写会清掉 select 的箭头背景图与定位，
-	   导致聚焦时箭头以默认平铺铺满整个下拉框 */
-	background-color:var(--agh-surface);
+#agh-status-grid {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+column-gap: 28px;
+padding-top: 3px;
 }
-input::placeholder,textarea::placeholder{color:var(--agh-muted)}
-input[type="checkbox"]{width:15px;height:15px;accent-color:var(--agh-primary);cursor:pointer}
-input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
-
-.agh-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px}
-.agh-form-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px}
-/* 加密上游右列：与左列「加密方式」并排，内部纵向堆叠提示与自定义地址 */
-.agh-form-grid > .agh-field.agh-crypto-side{display:block}
-.agh-form-grid > .agh-field.agh-crypto-side > .agh-hint{margin:0 0 6px}
-.agh-field.agh-crypto-side #agh-crypto-custom-wrap > label{
-	display:block;margin-bottom:5px;
-	font-size:12.5px;font-weight:600;color:var(--agh-strong);
+#agh-refresh-status.is-loading::before {
+content: '';
+display: inline-block;
+width: 9px;
+height: 9px;
+margin-right: 5px;
+border: 2px solid currentColor;
+border-right-color: transparent;
+border-radius: 50%;
+vertical-align: -1px;
+animation: agh-spin 0.7s linear infinite;
 }
-.agh-form-grid-tight{gap:10px 16px}
-.agh-form-actions{
-	display:flex;align-items:center;gap:10px;flex-wrap:wrap;
-	margin-top:12px;padding-top:11px;border-top:1px solid var(--agh-border);
+@keyframes agh-spin {
+to {
+transform: rotate(360deg);
 }
-
-/* 行式设置：标签在左列；有说明时说明占标签右侧一行，控件紧接其下，列位固定不错位 */
-.agh-form-grid.agh-rows{display:block}
-.agh-form-grid.agh-rows > .agh-field{
-	display:grid;
-	grid-template-columns:270px minmax(0,1fr);
-	gap:3px 14px;
-	align-items:start;
-	padding:12px 0;
-	border-bottom:1px solid var(--agh-border);
 }
-.agh-form-grid.agh-rows > .agh-field:last-child{border-bottom:0;padding-bottom:0}
-.agh-form-grid.agh-rows > .agh-field > label{grid-column:1;grid-row:1}
+.agh-status-item {
+display: grid;
+grid-template-columns: 92px minmax(0, 1fr);
+gap: 10px;
+align-items: start;
+padding: 7px 0;
+border-bottom: 1px solid var(--agh-border);
+font-size: 12.5px;
+}
+.agh-status-wide {
+grid-column: auto;
+}
+.agh-status-full {
+grid-column: 1 / -1;
+}
+.agh-status-full {
+grid-template-columns: 92px minmax(0, 1fr);
+}
+.agh-status-nowrap .agh-v {
+white-space: nowrap;
+}
+.agh-k {
+color: var(--agh-muted);
+}
+.agh-v {
+color: var(--agh-strong);
+min-width: 0;
+overflow-wrap: anywhere;
+}
+.agh-ok {
+color: var(--agh-success);
+font-weight: 600;
+}
+.agh-bad {
+color: var(--agh-danger);
+font-weight: 600;
+}
+.agh-warn {
+color: var(--agh-warning);
+}
+.agh-path {
+font-family: var(--agh-mono);
+font-size: 11.5px;
+color: var(--agh-muted-2);
+overflow-wrap: anywhere;
+}
+.agh-pass-wrap {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+flex-wrap: wrap;
+}
+.agh-beta-tag {
+margin-left: 4px;
+padding: 0 5px;
+border: 1px solid var(--agh-warning);
+border-radius: 4px;
+background: var(--agh-warning-soft);
+color: var(--agh-warning);
+font-size: 10px;
+font-weight: 600;
+}
+.agh-core-update {
+cursor: pointer;
+color: var(--agh-warning);
+text-decoration: underline;
+}
+.agh-card.agh-card-stats {
+overflow: hidden;
+background: #f1f8e9;
+border-color: #dbe9c4;
+}
+html.agh-dark .agh-card.agh-card-stats {
+background: #16211b;
+border-color: #2b3a2e;
+}
+.agh-metrics {
+display: grid;
+grid-template-columns: repeat(4, minmax(0, 1fr));
+border: 2px solid var(--agh-primary);
+border-radius: var(--agh-radius-sm);
+overflow: hidden;
+}
+.agh-metric {
+padding: 5px 13px;
+border-right: 2px solid var(--agh-primary);
+min-width: 0;
+text-align: center;
+}
+.agh-metric:last-child {
+border-right: 0;
+}
+.agh-metric-num {
+font-size: 21px;
+font-weight: 700;
+line-height: 1.2;
+color: var(--agh-strong);
+font-variant-numeric: tabular-nums;
+letter-spacing: -0.01em;
+}
+html.agh-dark .agh-metric-num {
+color: var(--agh-strong);
+}
+.agh-metric-pct {
+font-size: 10.5px;
+font-weight: 600;
+color: var(--agh-muted);
+margin-left: 3px;
+white-space: nowrap;
+}
+.agh-metric-label {
+margin-top: 1px;
+font-size: 10.5px;
+color: var(--agh-muted);
+}
+.agh-card-stats .agh-card-head {
+margin-bottom: 8px;
+}
+.agh-steps {
+border-top: 1px solid var(--agh-border);
+flex: 1 1 auto;
+display: flex;
+flex-direction: column;
+justify-content: space-between;
+}
+.agh-step {
+display: flex;
+align-items: flex-start;
+gap: 11px;
+padding: 11px 0;
+border-bottom: 1px solid var(--agh-border);
+}
+.agh-step:last-child {
+border-bottom: 0;
+}
+.agh-step-no {
+width: 20px;
+height: 20px;
+flex: 0 0 20px;
+border: 1px solid var(--agh-tab-active-border);
+border-radius: 5px;
+display: grid;
+place-items: center;
+font-family: var(--agh-mono);
+font-size: 10.5px;
+color: var(--agh-primary);
+background: var(--agh-primary-soft);
+margin-top: 1px;
+}
+.agh-step-body {
+flex: 1;
+min-width: 0;
+}
+.agh-step-title {
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-strong);
+}
+.agh-step-title-row {
+display: flex;
+flex-wrap: wrap;
+align-items: baseline;
+gap: 2px 12px;
+margin-bottom: 7px;
+}
+.agh-step-title-row > .agh-step-title {
+flex: 0 0 auto;
+}
+.agh-step-title-row > .agh-hint {
+flex: 1 1 260px;
+}
+.agh-progress-wrap {
+margin-top: 12px;
+padding: 11px 13px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+background: var(--agh-surface-2);
+}
+.agh-progress-head {
+display: flex;
+justify-content: space-between;
+gap: 10px;
+margin-bottom: 7px;
+font-size: 12px;
+font-weight: 600;
+color: var(--agh-strong);
+}
+.agh-progress-bar {
+position: relative;
+height: 6px;
+border-radius: 999px;
+background: var(--agh-surface-3);
+overflow: hidden;
+}
+.agh-progress-bar i {
+position: absolute;
+inset: 0 auto 0 0;
+width: 100%;
+background: var(--agh-primary);
+border-radius: 999px;
+transition: width 0.2s;
+}
+.agh-progress-bar.is-indeterminate i {
+width: 35%;
+animation: agh-slide 1.2s ease-in-out infinite;
+}
+@keyframes agh-slide {
+0% {
+transform: translateX(-110%);
+}
+100% {
+transform: translateX(310%);
+}
+}
+.agh-log {
+margin: 0;
+padding: 9px 11px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+background: var(--agh-surface-2);
+font-family: var(--agh-mono);
+font-size: 11px;
+line-height: 1.7;
+color: var(--agh-text);
+white-space: pre-wrap;
+word-break: break-word;
+max-height: 220px;
+overflow: auto;
+}
+.agh-log-tall {
+max-height: 200px;
+}
+.agh-log-sections {
+display: flex;
+flex-direction: column;
+gap: 12px;
+}
+.agh-log-section-title {
+display: flex;
+align-items: center;
+gap: 7px;
+margin: 0 0 5px;
+font-size: 11px;
+font-weight: 700;
+color: var(--agh-muted);
+}
+.agh-log-section-title::before {
+content: '';
+width: 5px;
+height: 5px;
+border-radius: 50%;
+background: var(--agh-primary);
+}
+.agh-empty {
+padding: 16px;
+border: 1px dashed var(--agh-border);
+border-radius: var(--agh-radius-sm);
+text-align: center;
+font-size: 12px;
+color: var(--agh-muted);
+}
+.agh-tips {
+margin: 0;
+padding: 0;
+list-style: none;
+display: flex;
+flex-direction: column;
+gap: 7px;
+}
+.agh-tips li {
+position: relative;
+padding-left: 14px;
+font-size: 12px;
+line-height: 1.6;
+color: var(--agh-muted-2);
+}
+.agh-tips li::before {
+content: '';
+position: absolute;
+left: 3px;
+top: 8px;
+width: 4px;
+height: 4px;
+border-radius: 50%;
+background: var(--agh-border-strong);
+}
+.agh-tips li b {
+color: var(--agh-strong);
+font-weight: 600;
+}
+.agh-guide-list {
+margin: 0;
+padding-left: 18px;
+display: flex;
+flex-direction: column;
+gap: 8px;
+font-size: 12.5px;
+color: var(--agh-muted-2);
+}
+.agh-guide-list b {
+color: var(--agh-strong);
+}
+.agh-btn {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: 6px;
+height: 34px;
+padding: 0 14px;
+border: 1px solid var(--agh-border-strong);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-surface);
+color: var(--agh-text);
+font-size: 12.5px;
+font-weight: 600;
+cursor: pointer;
+white-space: nowrap;
+transition:
+transform 0.08s,
+background-color 0.16s ease,
+border-color 0.16s ease,
+box-shadow 0.16s ease;
+}
+.agh-btn:hover {
+background: var(--agh-surface-2);
+border-color: var(--agh-primary);
+text-decoration: none;
+}
+.agh-btn:active {
+transform: translateY(1px);
+}
+.agh-btn-primary {
+background: var(--agh-accent-grad);
+border-color: transparent;
+color: var(--agh-on-primary);
+box-shadow: none;
+}
+.agh-btn-primary:hover {
+background: var(--agh-accent-grad);
+border-color: transparent;
+color: var(--agh-on-primary);
+box-shadow: none;
+filter: brightness(1.06);
+}
+.agh-btn-secondary {
+background: var(--agh-surface);
+border-color: var(--agh-border-strong);
+color: var(--agh-text);
+}
+.agh-btn-danger {
+background: var(--agh-surface);
+border-color: var(--agh-border-strong);
+color: var(--agh-danger);
+}
+.agh-btn-danger:hover {
+background: var(--agh-danger-soft);
+border-color: var(--agh-danger);
+}
+.agh-ghost-btn {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+height: 28px;
+padding: 0 8px;
+border: 1px solid transparent;
+border-radius: var(--agh-radius-xs);
+background: transparent;
+color: var(--agh-muted);
+font-size: 11.5px;
+font-weight: 600;
+cursor: pointer;
+white-space: nowrap;
+}
+.agh-ghost-btn:hover {
+background: var(--agh-surface-2);
+color: var(--agh-text);
+}
+.agh-small-btn {
+height: 28px;
+padding: 0 9px;
+font-size: 11.5px;
+border-radius: var(--agh-radius-xs);
+}
+.agh-btn.agh-small-btn {
+height: 28px;
+padding: 0 9px;
+font-size: 11.5px;
+}
+.agh-mini-btn {
+height: 22px;
+padding: 0 7px;
+border: 1px solid var(--agh-border);
+border-radius: 4px;
+background: var(--agh-surface);
+color: var(--agh-muted);
+font-size: 10.5px;
+font-weight: 600;
+cursor: pointer;
+}
+.agh-mini-btn:hover {
+color: var(--agh-primary);
+border-color: var(--agh-primary-2);
+}
+.agh-btn:disabled,
+.agh-ghost-btn:disabled,
+.agh-mini-btn:disabled,
+.agh-theme-btn:disabled {
+opacity: 0.45;
+cursor: not-allowed;
+transform: none;
+}
+.agh-actions {
+display: flex;
+align-items: center;
+gap: 8px;
+flex-wrap: wrap;
+}
+#agh-service-control .agh-actions {
+justify-content: center;
+}
+.agh-form {
+display: block;
+min-width: 0;
+}
+.agh-field {
+display: grid;
+grid-template-columns: auto minmax(0, 1fr);
+gap: 5px 8px;
+min-width: 0;
+align-items: start;
+}
+.agh-field > label {
+grid-row: 1;
+grid-column: 1;
+}
+.agh-field > .agh-label-row {
+grid-row: 1;
+grid-column: 1 / -1;
+}
+.agh-field > .agh-hint {
+grid-row: 1;
+grid-column: 2;
+align-self: baseline;
+min-width: 0;
+}
+.agh-field > .agh-hint-warn {
+grid-row: 3;
+grid-column: 1 / -1;
+}
+.agh-field > *:not(label):not(.agh-hint):not(.agh-label-row) {
+grid-row: 2;
+grid-column: 1 / -1;
+}
+.agh-field > label {
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-strong);
+}
+.agh-label-row {
+display: flex;
+flex-wrap: wrap;
+align-items: baseline;
+gap: 1px 8px;
+}
+.agh-label-row .agh-hint {
+flex: 1 1 auto;
+min-width: 0;
+}
+.agh-label-row label {
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-strong);
+}
+input[type='text'],
+input[type='number'],
+input[type='password'],
+input[type='search'],
+select,
+textarea {
+width: 100%;
+height: 34px;
+padding: 0 10px;
+border: 1px solid var(--agh-border-strong);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-surface);
+color: var(--agh-text);
+font-size: 12.5px;
+outline: none;
+transition:
+border-color 0.16s ease,
+box-shadow 0.16s ease,
+background-color 0.16s ease;
+}
+textarea {
+height: auto;
+min-height: 78px;
+padding: 8px 10px;
+line-height: 1.65;
+resize: vertical;
+}
+select {
+appearance: none;
+cursor: pointer;
+padding-right: 30px;
+background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236b7d72' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+background-repeat: no-repeat;
+background-position: right 10px center;
+}
+html.agh-dark select {
+background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2387998e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+select {
+accent-color: var(--agh-primary);
+}
+select option {
+background-color: var(--agh-surface);
+color: var(--agh-text);
+}
+select option:checked {
+background-color: var(--agh-primary-soft);
+color: var(--agh-strong);
+}
+input:focus,
+select:focus,
+textarea:focus {
+border-color: var(--agh-primary);
+box-shadow: 0 0 0 3px var(--agh-ring);
+background-color: var(--agh-surface);
+}
+input::placeholder,
+textarea::placeholder {
+color: var(--agh-muted);
+}
+input[type='checkbox'] {
+width: 15px;
+height: 15px;
+accent-color: var(--agh-primary);
+cursor: pointer;
+}
+input:disabled,
+select:disabled,
+textarea:disabled {
+opacity: 0.55;
+cursor: not-allowed;
+}
+.agh-form-grid {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 14px 20px;
+}
+.agh-form-grid-3 {
+display: grid;
+grid-template-columns: repeat(3, minmax(0, 1fr));
+gap: 12px 16px;
+}
+.agh-form-grid > .agh-field.agh-crypto-side {
+display: block;
+}
+.agh-form-grid > .agh-field.agh-crypto-side > .agh-hint {
+margin: 0 0 6px;
+}
+.agh-field.agh-crypto-side #agh-crypto-custom-wrap > label {
+display: block;
+margin-bottom: 5px;
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-strong);
+}
+.agh-form-grid-tight {
+gap: 10px 16px;
+}
+.agh-form-actions {
+display: flex;
+align-items: center;
+gap: 10px;
+flex-wrap: wrap;
+margin-top: 12px;
+padding-top: 11px;
+border-top: 1px solid var(--agh-border);
+}
+.agh-form-grid.agh-rows {
+display: block;
+}
+.agh-form-grid.agh-rows > .agh-field {
+display: grid;
+grid-template-columns: 270px minmax(0, 1fr);
+gap: 3px 14px;
+align-items: start;
+padding: 12px 0;
+border-bottom: 1px solid var(--agh-border);
+}
+.agh-form-grid.agh-rows > .agh-field:last-child {
+border-bottom: 0;
+padding-bottom: 0;
+}
+.agh-form-grid.agh-rows > .agh-field > label {
+grid-column: 1;
+grid-row: 1;
+}
 .agh-form-grid.agh-rows > .agh-field > input,
 .agh-form-grid.agh-rows > .agh-field > select,
 .agh-form-grid.agh-rows > .agh-field > textarea,
-.agh-form-grid.agh-rows > .agh-field > .agh-select{grid-column:2;grid-row:1;width:100%;max-width:560px;min-width:0}
-.agh-form-grid.agh-rows > .agh-field > .agh-hint{grid-column:2;grid-row:1;margin:0}
-/* 有说明行的字段：说明在上、控件在下，避免说明与控件抢同一行 */
+.agh-form-grid.agh-rows > .agh-field > .agh-select {
+grid-column: 2;
+grid-row: 1;
+width: 100%;
+max-width: 560px;
+min-width: 0;
+}
+.agh-form-grid.agh-rows > .agh-field > .agh-hint {
+grid-column: 2;
+grid-row: 1;
+margin: 0;
+}
 .agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > input,
 .agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > select,
 .agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > textarea,
-.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > .agh-select{grid-row:2}
+.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > .agh-select {
+grid-row: 2;
+}
 .agh-form-grid.agh-rows > .agh-field > .agh-hint.agh-hint-warn,
-.agh-form-grid.agh-rows > .agh-field > p{grid-column:2;grid-row:3;margin:0}
-/* 控件与状态值同一行：下拉框定宽，右侧跟「当前生效」之类的值，不再上下分离 */
-.agh-form-grid.agh-rows > .agh-field > .agh-field-row{
-	grid-column:2;grid-row:1;
-	display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;min-width:0;
+.agh-form-grid.agh-rows > .agh-field > p {
+grid-column: 2;
+grid-row: 3;
+margin: 0;
+}
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row {
+grid-column: 2;
+grid-row: 1;
+display: flex;
+align-items: center;
+gap: 10px 12px;
+flex-wrap: wrap;
+min-width: 0;
 }
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > select,
 .agh-form-grid.agh-rows > .agh-field > .agh-field-row > .agh-select,
-.agh-form-grid.agh-rows > .agh-field > .agh-field-row > input{width:260px;max-width:100%;flex:0 0 auto}
-.agh-form-grid.agh-rows > .agh-field > .agh-field-row > .agh-hint{margin:0;min-width:0}
-
-/* 紧凑两列设置：标签在上、控件在下，横向并排以减少纵向占用 */
-.agh-form-grid.agh-grid-compact{
-	display:grid;
-	grid-template-columns:repeat(2,minmax(0,1fr));
-	gap:12px 18px;
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row > input {
+width: 260px;
+max-width: 100%;
+flex: 0 0 auto;
 }
-.agh-form-grid.agh-grid-compact > .agh-field{
-	display:flex;flex-direction:column;gap:4px;
-	align-items:stretch;
-	padding:0;border-bottom:0;
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row > .agh-hint {
+margin: 0;
+min-width: 0;
 }
-.agh-form-grid.agh-grid-compact > .agh-field > label{font-size:12px}
-.agh-form-grid.agh-grid-compact > .agh-field > .agh-hint{margin:0;font-size:11.5px}
+.agh-form-grid.agh-grid-compact {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 12px 18px;
+}
+.agh-form-grid.agh-grid-compact > .agh-field {
+display: flex;
+flex-direction: column;
+gap: 4px;
+align-items: stretch;
+padding: 0;
+border-bottom: 0;
+}
+.agh-form-grid.agh-grid-compact > .agh-field > label {
+font-size: 12px;
+}
+.agh-form-grid.agh-grid-compact > .agh-field > .agh-hint {
+margin: 0;
+font-size: 11.5px;
+}
 .agh-form-grid.agh-grid-compact > .agh-field > input,
 .agh-form-grid.agh-grid-compact > .agh-field > select,
-.agh-form-grid.agh-grid-compact > .agh-field > .agh-select{max-width:none;width:100%}
-.agh-form-grid.agh-grid-compact > .agh-field-wide{grid-column:1 / -1}
-/* 「不参与接管」两字段并进主网格：整行占满，内部再分两列 */
-.agh-form-grid.agh-grid-compact > .agh-bypass-row{
-	grid-column:1 / -1;
-	display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-	gap:12px 18px;
+.agh-form-grid.agh-grid-compact > .agh-field > .agh-select {
+max-width: none;
+width: 100%;
 }
-.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field{
-	display:flex;flex-direction:column;gap:4px;
-	align-items:stretch;padding:0;border-bottom:0;min-width:0;
+.agh-form-grid.agh-grid-compact > .agh-field-wide {
+grid-column: 1 / -1;
 }
-.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > label{font-size:12px}
+.agh-form-grid.agh-grid-compact > .agh-bypass-row {
+grid-column: 1 / -1;
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 12px 18px;
+}
+.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field {
+display: flex;
+flex-direction: column;
+gap: 4px;
+align-items: stretch;
+padding: 0;
+border-bottom: 0;
+min-width: 0;
+}
+.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > label {
+font-size: 12px;
+}
 .agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > input,
-.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > .agh-select{max-width:none;width:100%}
-
-/* 插件配置：按行逻辑排布（1 / 1 / 4 / 4 / 1），4 列基准，整行项跨满 */
-.agh-form-grid.agh-grid-compact.agh-grid-svc{
-	grid-template-columns:repeat(4,minmax(0,1fr));
-	gap:14px 18px;
-	margin-top:4px;
+.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > .agh-select {
+max-width: none;
+width: 100%;
 }
-.agh-grid-svc > .agh-span-full{grid-column:1 / -1}
-/* 开关格子：标签与说明同一行，开关组紧随说明文字固定在其右侧，不随行宽漂移 */
-.agh-grid-svc > .agh-field.agh-field-switch{
-	flex-direction:row;align-items:center;gap:10px;
-	padding:8px 14px;
-	border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);
+.agh-form-grid.agh-grid-compact.agh-grid-svc {
+grid-template-columns: repeat(4, minmax(0, 1fr));
+gap: 14px 18px;
+margin-top: 4px;
 }
-.agh-grid-svc > .agh-field-switch > div:first-child{flex:0 0 auto;max-width:100%}
-.agh-grid-svc > .agh-field-switch .agh-switch-state{line-height:22px}
-
-/* 上游来源行：下拉与「当前生效」紧贴标签；选「自定义」后列表在同一行右侧横向并列 */
-.agh-form-grid.agh-rows > .agh-field.agh-upstream-row{grid-template-columns:auto minmax(0,1fr)}
-.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line{align-items:flex-start}
-.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line > .agh-hint{padding-top:8px}
-.agh-upstream-custom{display:flex;align-items:flex-start;gap:6px 10px;flex:1 1 340px;min-width:240px}
-.agh-upstream-custom > label{
-	font-size:12.5px;font-weight:600;color:var(--agh-strong);
-	white-space:nowrap;padding-top:8px;
+.agh-grid-svc > .agh-span-full {
+grid-column: 1 / -1;
 }
-.agh-upstream-custom-body{flex:1 1 auto;min-width:0}
-.agh-upstream-custom-body > textarea{width:100%;max-width:none;min-height:86px}
-.agh-upstream-custom-body > .agh-hint{margin:4px 0 0}
-
-/* 开关行 */
-.agh-field-switch{
-	display:flex;align-items:center;gap:12px;
-	padding:10px 0;
+.agh-grid-svc > .agh-field.agh-field-switch {
+flex-direction: row;
+align-items: center;
+gap: 10px;
+padding: 8px 14px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-xs);
 }
-.agh-field-switch > div:first-child{flex:1;min-width:0}
-.agh-field-switch + .agh-form-grid{margin-top:4px}
-/* DNS 缓存：启用与乐观缓存两个开关横向并列一行，中间一条竖分隔线 */
-.agh-cache-switch-row{
-	display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-	gap:0;align-items:start;
-	margin-bottom:4px;
-	border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);
+.agh-grid-svc > .agh-field-switch > div:first-child {
+flex: 0 0 auto;
+max-width: 100%;
 }
-.agh-cache-switch-row > .agh-field-switch:first-child{
-	padding:10px 14px;
-	border-right:1px solid var(--agh-border);
+.agh-grid-svc > .agh-field-switch .agh-switch-state {
+line-height: 22px;
 }
-.agh-cache-switch-row > .agh-field-switch:last-child{padding:10px 14px}
-
-.agh-switch-state{font-size:11.5px;color:var(--agh-muted);white-space:nowrap}
-.agh-switch-state.is-on{color:var(--agh-success);font-weight:600}
-
-/* 参考稿的开关：42×22 轨道 + 16×16 滑块，开启时整条填亮绿；
-   轨道与滑块都是右上 / 左下切角（实测轨道 7px、滑块 3px） */
-.agh-switch{position:relative;width:42px;height:22px;flex:0 0 42px;display:inline-block;cursor:pointer}
-.agh-switch input{position:absolute;opacity:0;width:0;height:0}
-.agh-switch > span{
-	position:absolute;inset:0;border-radius:0 7px 0 7px;
-	border:1px solid var(--agh-border-strong);
-	background:var(--agh-surface-3);
-	transition:background .16s,border-color .16s,box-shadow .16s;
+.agh-form-grid.agh-rows > .agh-field.agh-upstream-row {
+grid-template-columns: auto minmax(0, 1fr);
 }
-.agh-switch > span::after{
-	content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;
-	border-radius:0 3px 0 3px;background:#fff;
-	box-shadow:0 1px 3px rgba(0,0,0,.25);
-	transition:transform .16s;
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line {
+align-items: flex-start;
 }
-html.agh-dark .agh-switch > span::after{background:#e8f3ec}
-.agh-switch input:checked + span{
-	border-color:transparent;
-	background:var(--agh-accent-grad);
-	box-shadow:none;
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line > .agh-hint {
+padding-top: 8px;
 }
-.agh-switch input:checked + span::after{transform:translateX(20px)}
-.agh-switch input:focus-visible + span{box-shadow:0 0 0 3px var(--agh-ring)}
-.agh-switch input:disabled + span{opacity:.5;cursor:not-allowed}
-
-.agh-check-label{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--agh-muted-2);cursor:pointer}
-
-.agh-field.is-locked,.agh-form-grid.is-locked,.agh-bypass-row.is-locked{opacity:.5}
-.agh-field.is-locked > label,.agh-form-grid.is-locked label,.agh-bypass-row.is-locked label{color:var(--agh-muted)}
-
-/* 自定义下拉（不参与接管的接口） */
-.agh-select{position:relative}
-.agh-select-toggle{
-	display:flex;align-items:center;justify-content:space-between;gap:8px;
-	width:100%;height:34px;padding:0 10px;
-	border:1px solid var(--agh-border-strong);border-radius:var(--agh-radius-xs);
-	background:var(--agh-surface);color:var(--agh-text);
-	font-size:12.5px;cursor:pointer;
-	transition:border-color .16s ease,background-color .16s ease;
+.agh-upstream-custom {
+display: flex;
+align-items: flex-start;
+gap: 6px 10px;
+flex: 1 1 340px;
+min-width: 240px;
 }
-.agh-select-toggle:hover{border-color:var(--agh-primary-2)}
-.agh-select-toggle > span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agh-select-arrow{color:var(--agh-muted);font-size:11px;flex:0 0 auto}
-.agh-select-menu{
-	position:absolute;z-index:var(--agh-z-top);top:calc(100% + 4px);left:0;
-	/* 宽度跟随最长选项，避免接口名被截断；再用 max-width 兜住窄屏不越界 */
-	min-width:100%;width:max-content;max-width:min(420px,calc(100vw - 40px));
-	max-height:220px;overflow-y:auto;overflow-x:hidden;
-	padding:4px;
-	border:1px solid var(--agh-border);border-radius:var(--agh-radius-sm);
-	background:var(--agh-surface);
+.agh-upstream-custom > label {
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-strong);
+white-space: nowrap;
+padding-top: 8px;
 }
-.agh-select-menu[hidden]{display:none}
-.agh-select-menu .agh-option{
-	display:flex;align-items:center;gap:8px;
-	min-width:0;
-	padding:6px 8px;border-radius:4px;
-	font-size:12px;color:var(--agh-muted-2);cursor:pointer;white-space:nowrap;
+.agh-upstream-custom-body {
+flex: 1 1 auto;
+min-width: 0;
 }
-.agh-select-menu .agh-option > span{overflow:hidden;text-overflow:ellipsis}
-.agh-select-menu .agh-option:hover{background:var(--agh-surface-2);color:var(--agh-text)}
-
-/* 原生 select 的弹层由系统绘制（选中项是系统蓝），这里用透明按钮接管点击，
-   弹出面板内的选项列表；原生控件仍负责显示当前值、尺寸和箭头 */
-.agh-select-auto > select{pointer-events:none}
-.agh-select-auto:focus-within > select{
-	border-color:var(--agh-primary);
-	box-shadow:0 0 0 3px var(--agh-ring);
-	background-color:var(--agh-surface);
+.agh-upstream-custom-body > textarea {
+width: 100%;
+max-width: none;
+min-height: 86px;
 }
-.agh-select-hit{
-	position:absolute;inset:0;z-index:1;
-	display:block;padding:0;border:0;border-radius:var(--agh-radius-xs);
-	background:transparent;cursor:pointer;
+.agh-upstream-custom-body > .agh-hint {
+margin: 4px 0 0;
 }
-.agh-select-hit:focus-visible{outline:none;box-shadow:0 0 0 3px var(--agh-ring)}
-.agh-select-menu .agh-option.is-active{background:var(--agh-primary-soft);color:var(--agh-strong);font-weight:600}
-.agh-select-menu button.agh-option{
-	width:100%;border:0;background:transparent;text-align:left;font-family:inherit;
+.agh-field-switch {
+display: flex;
+align-items: center;
+gap: 12px;
+padding: 10px 0;
 }
-.agh-select-menu button.agh-option:disabled:hover{background:transparent;color:var(--agh-muted-2)}
-
-/* 分段按钮：参考稿的小筛选器，选中项为淡绿底 + 绿字 + 绿描边 */
-.agh-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-xs);background:var(--agh-surface-2)}
-.agh-seg button{
-	height:24px;padding:0 10px;
-	border:1px solid transparent;border-radius:4px;background:transparent;
-	font-size:11.5px;font-weight:600;color:var(--agh-muted);cursor:pointer;white-space:nowrap;
-	transition:background-color .16s ease,color .16s ease,border-color .16s ease;
+.agh-field-switch > div:first-child {
+flex: 1;
+min-width: 0;
 }
-.agh-seg button:hover{color:var(--agh-text)}
-.agh-seg button.is-active{
-	background:var(--agh-tab-active-bg);
-	border-color:var(--agh-tab-active-border);
-	color:var(--agh-primary);
+.agh-field-switch + .agh-form-grid {
+margin-top: 4px;
 }
-/* 规则档位：三个档位拆成有间隔的独立按钮；当前档位用主色高亮，未使用的保持浅色 */
-#agh-memory-trim{padding:0;border:0;gap:6px;background:transparent}
-#agh-memory-trim button{
-	height:26px;padding:0 12px;
-	border:1px solid var(--agh-border);
-	background:var(--agh-surface-2);
-	color:var(--agh-muted);
+.agh-cache-switch-row {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 0;
+align-items: start;
+margin-bottom: 4px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-xs);
 }
-#agh-memory-trim button:hover{color:var(--agh-text);border-color:var(--agh-border-strong)}
-#agh-memory-trim button.is-active{
-	background:var(--agh-tab-active-bg);
-	border-color:var(--agh-primary);
-	color:var(--agh-primary);
-	font-weight:700;
+.agh-cache-switch-row > .agh-field-switch:first-child {
+padding: 10px 14px;
+border-right: 1px solid var(--agh-border);
 }
-
-/* ========== 子页签 ========== */
-/* 参考稿的二级页签：选中项淡绿底块 + 绿字，底部一条绿线压在分隔线上 */
-.agh-subtabs{
-	display:flex;flex-wrap:wrap;gap:2px;
-	margin:0 0 4px;
-	padding:0;
-	border:0;
-	border-bottom:1px solid var(--agh-border);
-	overflow-x:auto;scrollbar-width:thin;
+.agh-cache-switch-row > .agh-field-switch:last-child {
+padding: 10px 14px;
 }
-/* 首个二级标签行与其它标签页第一张卡片顶部对齐，导航下方统一 12px */
-.agh-tab-panel > .agh-subtabs:first-child{margin-top:-6px}
-.agh-subtab{
-	position:relative;
-	border:1px solid transparent;border-radius:var(--agh-radius-xs) var(--agh-radius-xs) 0 0;
-	background:transparent;
-	padding:6px 14px 9px;
-	font-size:12.5px;font-weight:600;color:var(--agh-muted);
-	cursor:pointer;white-space:nowrap;
-	transition:background-color .16s ease,color .16s ease,border-color .16s ease;
+.agh-switch-state {
+font-size: 11.5px;
+color: var(--agh-muted);
+white-space: nowrap;
 }
-.agh-subtab:hover{color:var(--agh-text);background:var(--agh-surface-2)}
-.agh-subtab.is-active{
-	background:var(--agh-tab-active-bg);
-	border-color:var(--agh-tab-active-border);
-	border-bottom-color:transparent;
-	color:var(--agh-primary);
+.agh-switch-state.is-on {
+color: var(--agh-success);
+font-weight: 600;
 }
-.agh-subtab.is-active::after{
-	content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;
-	border-radius:2px;background:var(--agh-primary);
+.agh-switch {
+position: relative;
+width: 42px;
+height: 22px;
+flex: 0 0 42px;
+display: inline-block;
+cursor: pointer;
 }
-
-/* ========== 过滤开关网格（五个开关并列一排） ========== */
-.agh-form-grid-5{
-	display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-sm);
-	overflow:hidden;
+.agh-switch input {
+position: absolute;
+opacity: 0;
+width: 0;
+height: 0;
 }
-.agh-form-grid-5 > .agh-field{
-	display:block;
-	padding:10px 12px;
-	border-right:1px solid var(--agh-border);
+.agh-switch > span {
+position: absolute;
+inset: 0;
+border-radius: 0 7px 0 7px;
+border: 1px solid var(--agh-border-strong);
+background: var(--agh-surface-3);
+transition:
+background 0.16s,
+border-color 0.16s,
+box-shadow 0.16s;
 }
-.agh-form-grid-5 > .agh-field:last-child{border-right:0}
-.agh-form-grid-5 .agh-switch-head{gap:8px}
-.agh-form-grid-5 .agh-switch-head > label:first-child{font-size:12px}
-.agh-switch-head{display:flex;align-items:center;gap:10px}
-.agh-switch-head > label:first-child{flex:1;min-width:0;font-size:12.5px;font-weight:600;color:var(--agh-strong);cursor:pointer}
-
-/* 开关带说明时整行竖排，避免说明被 flex 挤成竖排单字 */
-.agh-field-switch.agh-field-switch-stack{display:block}
+.agh-switch > span::after {
+content: '';
+position: absolute;
+top: 2px;
+left: 2px;
+width: 16px;
+height: 16px;
+border-radius: 0 3px 0 3px;
+background: #fff;
+box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+transition: transform 0.16s;
+}
+html.agh-dark .agh-switch > span::after {
+background: #e8f3ec;
+}
+.agh-switch input:checked + span {
+border-color: transparent;
+background: var(--agh-accent-grad);
+box-shadow: none;
+}
+.agh-switch input:checked + span::after {
+transform: translateX(20px);
+}
+.agh-switch input:focus-visible + span {
+box-shadow: 0 0 0 3px var(--agh-ring);
+}
+.agh-switch input:disabled + span {
+opacity: 0.5;
+cursor: not-allowed;
+}
+.agh-check-label {
+display: inline-flex;
+align-items: center;
+gap: 7px;
+font-size: 12px;
+color: var(--agh-muted-2);
+cursor: pointer;
+}
+.agh-field.is-locked,
+.agh-form-grid.is-locked,
+.agh-bypass-row.is-locked {
+opacity: 0.5;
+}
+.agh-field.is-locked > label,
+.agh-form-grid.is-locked label,
+.agh-bypass-row.is-locked label {
+color: var(--agh-muted);
+}
+.agh-select {
+position: relative;
+}
+.agh-select-toggle {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+width: 100%;
+height: 34px;
+padding: 0 10px;
+border: 1px solid var(--agh-border-strong);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-surface);
+color: var(--agh-text);
+font-size: 12.5px;
+cursor: pointer;
+transition:
+border-color 0.16s ease,
+background-color 0.16s ease;
+}
+.agh-select-toggle:hover {
+border-color: var(--agh-primary-2);
+}
+.agh-select-toggle > span:first-child {
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.agh-select-arrow {
+color: var(--agh-muted);
+font-size: 11px;
+flex: 0 0 auto;
+}
+.agh-select-menu {
+position: absolute;
+z-index: var(--agh-z-top);
+top: calc(100% + 4px);
+left: 0;
+min-width: 100%;
+width: max-content;
+max-width: min(420px, calc(100vw - 40px));
+max-height: 220px;
+overflow-y: auto;
+overflow-x: hidden;
+padding: 4px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+background: var(--agh-surface);
+}
+.agh-select-menu[hidden] {
+display: none;
+}
+.agh-select-menu .agh-option {
+display: flex;
+align-items: center;
+gap: 8px;
+min-width: 0;
+padding: 6px 8px;
+border-radius: 4px;
+font-size: 12px;
+color: var(--agh-muted-2);
+cursor: pointer;
+white-space: nowrap;
+}
+.agh-select-menu .agh-option > span {
+overflow: hidden;
+text-overflow: ellipsis;
+}
+.agh-select-menu .agh-option:hover {
+background: var(--agh-surface-2);
+color: var(--agh-text);
+}
+.agh-select-auto > select {
+pointer-events: none;
+}
+.agh-select-auto:focus-within > select {
+border-color: var(--agh-primary);
+box-shadow: 0 0 0 3px var(--agh-ring);
+background-color: var(--agh-surface);
+}
+.agh-select-hit {
+position: absolute;
+inset: 0;
+z-index: 1;
+display: block;
+padding: 0;
+border: 0;
+border-radius: var(--agh-radius-xs);
+background: transparent;
+cursor: pointer;
+}
+.agh-select-hit:focus-visible {
+outline: none;
+box-shadow: 0 0 0 3px var(--agh-ring);
+}
+.agh-select-menu .agh-option.is-active {
+background: var(--agh-primary-soft);
+color: var(--agh-strong);
+font-weight: 600;
+}
+.agh-select-menu button.agh-option {
+width: 100%;
+border: 0;
+background: transparent;
+text-align: left;
+font-family: inherit;
+}
+.agh-select-menu button.agh-option:disabled:hover {
+background: transparent;
+color: var(--agh-muted-2);
+}
+.agh-seg {
+display: inline-flex;
+align-items: center;
+gap: 2px;
+padding: 2px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-xs);
+background: var(--agh-surface-2);
+}
+.agh-seg button {
+height: 24px;
+padding: 0 10px;
+border: 1px solid transparent;
+border-radius: 4px;
+background: transparent;
+font-size: 11.5px;
+font-weight: 600;
+color: var(--agh-muted);
+cursor: pointer;
+white-space: nowrap;
+transition:
+background-color 0.16s ease,
+color 0.16s ease,
+border-color 0.16s ease;
+}
+.agh-seg button:hover {
+color: var(--agh-text);
+}
+.agh-seg button.is-active {
+background: var(--agh-tab-active-bg);
+border-color: var(--agh-tab-active-border);
+color: var(--agh-primary);
+}
+#agh-memory-trim {
+padding: 0;
+border: 0;
+gap: 6px;
+background: transparent;
+}
+#agh-memory-trim button {
+height: 26px;
+padding: 0 12px;
+border: 1px solid var(--agh-border);
+background: var(--agh-surface-2);
+color: var(--agh-muted);
+}
+#agh-memory-trim button:hover {
+color: var(--agh-text);
+border-color: var(--agh-border-strong);
+}
+#agh-memory-trim button.is-active {
+background: var(--agh-tab-active-bg);
+border-color: var(--agh-primary);
+color: var(--agh-primary);
+font-weight: 700;
+}
+.agh-subtabs {
+display: flex;
+flex-wrap: wrap;
+gap: 2px;
+margin: 0 0 4px;
+padding: 0;
+border: 0;
+border-bottom: 1px solid var(--agh-border);
+overflow-x: auto;
+scrollbar-width: thin;
+}
+.agh-tab-panel > .agh-subtabs:first-child {
+margin-top: -6px;
+}
+.agh-subtab {
+position: relative;
+border: 1px solid transparent;
+border-radius: var(--agh-radius-xs) var(--agh-radius-xs) 0 0;
+background: transparent;
+padding: 6px 14px 9px;
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-muted);
+cursor: pointer;
+white-space: nowrap;
+transition:
+background-color 0.16s ease,
+color 0.16s ease,
+border-color 0.16s ease;
+}
+.agh-subtab:hover {
+color: var(--agh-text);
+background: var(--agh-surface-2);
+}
+.agh-subtab.is-active {
+background: var(--agh-tab-active-bg);
+border-color: var(--agh-tab-active-border);
+border-bottom-color: transparent;
+color: var(--agh-primary);
+}
+.agh-subtab.is-active::after {
+content: '';
+position: absolute;
+left: 0;
+right: 0;
+bottom: -1px;
+height: 2px;
+border-radius: 2px;
+background: var(--agh-primary);
+}
+.agh-form-grid-5 {
+display: grid;
+grid-template-columns: repeat(5, minmax(0, 1fr));
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+overflow: hidden;
+}
+.agh-form-grid-5 > .agh-field {
+display: block;
+padding: 10px 12px;
+border-right: 1px solid var(--agh-border);
+}
+.agh-form-grid-5 > .agh-field:last-child {
+border-right: 0;
+}
+.agh-form-grid-5 .agh-switch-head {
+gap: 8px;
+}
+.agh-form-grid-5 .agh-switch-head > label:first-child {
+font-size: 12px;
+}
+.agh-switch-head {
+display: flex;
+align-items: center;
+gap: 10px;
+}
+.agh-switch-head > label:first-child {
+flex: 1;
+min-width: 0;
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-strong);
+cursor: pointer;
+}
+.agh-field-switch.agh-field-switch-stack {
+display: block;
+}
 .agh-field-switch-stack > .agh-hint,
-.agh-field-switch-stack > p{margin:6px 0 0}
-
-/* ========== 规则列表 ========== */
-/* 一行两条规则，列间留白、行间用分隔线 */
-.agh-rule-list{border-top:1px solid var(--agh-border)}
-.agh-rule-row{
-	display:grid;
-	grid-template-columns:repeat(2,minmax(0,1fr));
-	column-gap:24px;
+.agh-field-switch-stack > p {
+margin: 6px 0 0;
 }
-.agh-rule{
-	display:grid;
-	grid-template-columns:auto minmax(0,1fr) auto auto auto;
-	gap:8px;align-items:center;
-	padding:8px 0;
-	border-bottom:1px solid var(--agh-border);
-	font-size:12.5px;
-	min-width:0;
+.agh-rule-list {
+border-top: 1px solid var(--agh-border);
 }
-/* 最后一行整行不画底边线，避免与下方区块形成双线 */
-.agh-rule-row:last-child .agh-rule{border-bottom:0}
-.agh-rule-name{
-	font-weight:600;color:var(--agh-strong);
-	min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+.agh-rule-row {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+column-gap: 24px;
 }
-.agh-rule-tag{
-	margin-left:4px;padding:0 5px;
-	border:1px solid var(--agh-primary-2);border-radius:4px;
-	background:var(--agh-primary-soft);color:var(--agh-primary);
-	font-size:10px;font-weight:600;
+.agh-rule {
+display: grid;
+grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+gap: 8px;
+align-items: center;
+padding: 8px 0;
+border-bottom: 1px solid var(--agh-border);
+font-size: 12.5px;
+min-width: 0;
 }
-.agh-rule-source{
-	font-size:10.5px;color:var(--agh-muted);
-	border:1px solid var(--agh-border);border-radius:4px;
-	padding:0 5px;white-space:nowrap;
+.agh-rule-row:last-child .agh-rule {
+border-bottom: 0;
 }
-.agh-rule-meta{font-size:11px;color:var(--agh-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.agh-rule-count{text-align:right;min-width:64px}
-
-/* 上下排列：规则输入框在上，DoH 开关条在下，均占满整行 */
-.agh-rules-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-/* 自定义规则是多行文本，用等宽字体并给足高度，方便逐条核对 */
-.agh-rules-textarea{
-	height:146px;min-height:146px;
-	font-family:var(--agh-mono);font-size:12px;line-height:1.6;
-	padding:8px 10px;
+.agh-rule-name {
+font-weight: 600;
+color: var(--agh-strong);
+min-width: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
 }
-.agh-rules-aside{
-	background:var(--agh-surface-3);
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-sm);
-	padding:11px 14px;
+.agh-rule-tag {
+margin-left: 4px;
+padding: 0 5px;
+border: 1px solid var(--agh-primary-2);
+border-radius: 4px;
+background: var(--agh-primary-soft);
+color: var(--agh-primary);
+font-size: 10px;
+font-weight: 600;
 }
-.agh-rules-aside > .agh-hint{margin:8px 0 0;line-height:1.7}
-/* DoH 行：说明紧跟标题横向排开，开关靠右，省掉单独一行说明的高度 */
-.agh-doh-row .agh-switch-head > label:first-child{flex:0 0 auto}
-.agh-doh-row .agh-switch-head > .agh-hint{flex:1 1 auto;min-width:0;margin:0}
-.agh-memory-trim{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.agh-preset-source{width:auto;min-width:132px;height:28px;font-size:11.5px;padding:0 26px 0 8px}
-
-/* ========== 查询日志表 ========== */
-.agh-query-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
-/* 表头压一层浅底，与正文区分；下沿用强描边收口 */
-.agh-query-table th{
-	padding:7px 8px;
-	background:var(--agh-surface-2);
-	border-bottom:1px solid var(--agh-border-strong);
-	font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
-	text-align:left;color:var(--agh-muted);white-space:nowrap;
+.agh-rule-source {
+font-size: 10.5px;
+color: var(--agh-muted);
+border: 1px solid var(--agh-border);
+border-radius: 4px;
+padding: 0 5px;
+white-space: nowrap;
 }
-.agh-query-table th:first-child{border-top-left-radius:var(--agh-radius-xs)}
-.agh-query-table th:last-child{border-top-right-radius:var(--agh-radius-xs)}
-.agh-query-table td{
-	padding:6px 8px;border-bottom:1px solid var(--agh-border);
-	white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-	vertical-align:top;line-height:1.45;
+.agh-rule-meta {
+font-size: 11px;
+color: var(--agh-muted);
+white-space: nowrap;
+font-variant-numeric: tabular-nums;
 }
-/* 域名 / 命中规则可换行显示，长内容不再被省略号截断；
-   客户端固定单行（放不下时省略，悬停看完整名称+IP） */
+.agh-rule-count {
+text-align: right;
+min-width: 64px;
+}
+.agh-rule-updated {
+text-align: right;
+min-width: 58px;
+}
+.agh-rule-updated.is-stale {
+color: var(--agh-warning);
+}
+.agh-rules-layout {
+display: grid;
+grid-template-columns: minmax(0, 1fr);
+gap: 12px;
+}
+.agh-rules-textarea {
+height: 146px;
+min-height: 146px;
+font-family: var(--agh-mono);
+font-size: 12px;
+line-height: 1.6;
+padding: 8px 10px;
+}
+.agh-rules-aside {
+background: var(--agh-surface-3);
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+padding: 11px 14px;
+}
+.agh-rules-aside > .agh-hint {
+margin: 8px 0 0;
+line-height: 1.7;
+}
+.agh-doh-row .agh-switch-head > label:first-child {
+flex: 0 0 auto;
+}
+.agh-doh-row .agh-switch-head > .agh-hint {
+flex: 1 1 auto;
+min-width: 0;
+margin: 0;
+}
+.agh-memory-trim {
+display: flex;
+align-items: center;
+gap: 8px;
+flex-wrap: wrap;
+}
+.agh-preset-source {
+width: auto;
+min-width: 132px;
+height: 28px;
+font-size: 11.5px;
+padding: 0 26px 0 8px;
+}
+.agh-query-table {
+width: 100%;
+border-collapse: collapse;
+table-layout: fixed;
+font-size: 12px;
+}
+.agh-query-table th {
+padding: 7px 8px;
+background: var(--agh-surface-2);
+border-bottom: 1px solid var(--agh-border-strong);
+font-size: 10.5px;
+font-weight: 700;
+letter-spacing: 0.04em;
+text-transform: uppercase;
+text-align: left;
+color: var(--agh-muted);
+white-space: nowrap;
+}
+.agh-query-table th:first-child {
+border-top-left-radius: var(--agh-radius-xs);
+}
+.agh-query-table th:last-child {
+border-top-right-radius: var(--agh-radius-xs);
+}
+.agh-query-table td {
+padding: 6px 8px;
+border-bottom: 1px solid var(--agh-border);
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+vertical-align: top;
+line-height: 1.45;
+}
 .agh-query-table td.agh-query-domain,
-.agh-query-table td.agh-query-rule{
-	white-space:normal;overflow:visible;text-overflow:clip;
-	overflow-wrap:anywhere;
+.agh-query-table td.agh-query-rule {
+white-space: normal;
+overflow: visible;
+text-overflow: clip;
+overflow-wrap: anywhere;
 }
-.agh-query-table tbody tr:hover{background:var(--agh-surface-2)}
-.agh-query-table tbody tr:last-child td{border-bottom:0}
-.agh-query-table .agh-empty{border:0;padding:10px}
-.agh-col-time{width:112px}
-.agh-col-client{width:22%}
-.agh-col-domain{width:18%}
-.agh-col-rule{width:39%}
-.agh-col-elapsed{width:64px}
-.agh-col-status{width:76px}
-.agh-query-date{margin-right:4px}
-.agh-query-time,.agh-query-elapsed{
-	font-family:var(--agh-mono);font-size:11px;color:var(--agh-muted);
-	font-variant-numeric:tabular-nums;
+.agh-query-table tbody tr:hover {
+background: var(--agh-surface-2);
 }
-.agh-query-client,.agh-query-rule{color:var(--agh-muted)}
-.agh-query-domain{color:var(--agh-strong)}
-.agh-log-block{color:var(--agh-danger);font-weight:600}
-.agh-log-ok{color:var(--agh-success);font-weight:600}
-
-.agh-pager{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding-top:10px}
-.agh-pager-info{font-size:11.5px;color:var(--agh-muted)}
-
-/* input[type=search] 的基础规则带属性选择器，优先级高于类名，
-   这里用同权重选择器覆盖，否则会 width:100% 把工具栏挤成三行 */
-input.agh-querylog-search{width:180px;height:28px;font-size:11.5px}
-.agh-querylog-select{width:auto;min-width:98px;height:28px;font-size:11.5px;padding:0 26px 0 8px}
-
-/* ========== YAML 编辑器 ========== */
-.agh-code{
-	width:100%;min-height:680px;
-	padding:11px 12px;
-	border:1px solid var(--agh-border);
-	border-radius:var(--agh-radius-sm);
-	background:var(--agh-surface-2);
-	font-family:var(--agh-mono);
-	font-size:11.5px;line-height:1.65;
-	color:var(--agh-text);
-	resize:vertical;
+.agh-query-table tbody tr:last-child td {
+border-bottom: 0;
 }
-
-/* ========== 说明折叠 ========== */
-.agh-details{border-bottom:1px solid var(--agh-border)}
-.agh-details:last-child{border-bottom:0}
-.agh-details summary{
-	display:flex;align-items:center;gap:9px;
-	padding:11px 0;
-	font-size:12.5px;font-weight:600;color:var(--agh-strong);
-	cursor:pointer;list-style:none;
+.agh-query-table .agh-empty {
+border: 0;
+padding: 10px;
 }
-.agh-details summary::-webkit-details-marker{display:none}
-.agh-details summary::before{content:"+";width:14px;font-family:var(--agh-mono);font-weight:400;color:var(--agh-muted)}
-.agh-details[open] summary::before{content:"−"}
-.agh-details .agh-details-body{padding:0 0 11px 23px;font-size:12px;line-height:1.7;color:var(--agh-muted-2)}
-.agh-details .agh-details-body .agh-tips{margin-top:6px}
-
-/* ========== 页脚 ========== */
-.agh-footer{
-	display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;
-	padding:12px 20px 13px;
-	border-top:1px solid var(--agh-border);
-	font-size:12px;line-height:1.5;color:var(--agh-muted);
+.agh-col-time {
+width: 112px;
 }
-.agh-footer-title{display:inline-flex;align-items:center;gap:14px;color:var(--agh-muted-2);font-weight:600}
-.agh-footer-links{display:inline-flex;align-items:center;gap:12px}
-/* 同级链接之间用细分隔点，避免两个链接连读成一串 */
-.agh-footer-links .agh-footer-link + .agh-footer-link::before{
-	content:"";display:inline-block;
-	width:1px;height:10px;margin-right:10px;
-	vertical-align:-1px;
-	background:var(--agh-border-strong);
+.agh-col-client {
+width: 22%;
 }
-.agh-footer-link a{color:var(--agh-muted);font-weight:400;transition:color .16s ease}
-.agh-footer-link a:hover{color:var(--agh-primary);text-decoration:underline;text-underline-offset:2px}
-/* 带图标的链接：图标与文字基线居中对齐，图标随文字一起变色 */
-.agh-footer-link a:has(.agh-footer-ico){display:inline-flex;align-items:center;gap:5px}
-.agh-footer-ico{width:13px;height:13px;flex:0 0 auto;color:currentColor;opacity:.85}
-.agh-footer-link a:hover .agh-footer-ico{opacity:1}
-
-/* 玻璃质感小按钮：半透明底 + 细描边 + 背景模糊，悬停时轻微提亮并浮起 */
-.agh-footer-link a.agh-glass-btn{
-	display:inline-flex;align-items:center;
-	height:24px;padding:0 10px;
-	border:1px solid var(--agh-border-strong);
-	border-radius:999px;
-	background:rgba(127,127,127,.08);
-	-webkit-backdrop-filter:blur(8px) saturate(1.4);
-	backdrop-filter:blur(8px) saturate(1.4);
-	box-shadow:inset 0 1px 0 rgba(255,255,255,.18);
-	color:var(--agh-muted-2);
-	font-weight:500;
-	text-decoration:none;
-	transition:background-color .16s ease,color .16s ease,border-color .16s ease,box-shadow .16s ease;
+.agh-col-domain {
+width: 18%;
 }
-.agh-footer-link a.agh-glass-btn:hover{
-	background:rgba(127,127,127,.16);
-	border-color:var(--agh-primary-2);
-	color:var(--agh-primary);
-	text-decoration:none;
-	box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 2px 8px rgba(0,0,0,.12);
+.agh-col-rule {
+width: 39%;
 }
-html.agh-dark .agh-footer-link a.agh-glass-btn{
-	background:rgba(255,255,255,.06);
-	box-shadow:inset 0 1px 0 rgba(255,255,255,.10);
+.agh-col-elapsed {
+width: 64px;
 }
-html.agh-dark .agh-footer-link a.agh-glass-btn:hover{
-	background:rgba(255,255,255,.12);
-	box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 2px 8px rgba(0,0,0,.3);
+.agh-col-status {
+width: 76px;
 }
-
-/* ========== 弹窗 ========== */
-.agh-modal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center}
-.agh-modal[hidden]{display:none}
-.agh-modal-mask{position:absolute;inset:0;background:rgba(4,12,8,.62);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
-.agh-modal-body{
-	position:relative;
-	width:min(560px,calc(100vw - 32px));
-	max-height:calc(100vh - 24px);
-	overflow:auto;
-	padding:18px 20px;
-	border:1px solid var(--agh-border-strong);
-	border-radius:var(--agh-radius);
-	background:var(--agh-surface);
-	color:var(--agh-text);
-	box-shadow:0 24px 60px -24px rgba(0,0,0,.55),0 0 0 1px var(--agh-glow);
+.agh-query-date {
+margin-right: 4px;
 }
-.agh-modal-body h3{font-size:15px;color:var(--agh-strong);margin-bottom:6px}
-.agh-confirm-body{width:min(440px,calc(100vw - 32px))}
-.agh-confirm-text{font-size:12.5px;line-height:1.7;color:var(--agh-muted-2);margin:8px 0 0}
-.agh-modal-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0;font-size:12.5px}
-.agh-modal-row > span{min-width:72px;color:var(--agh-muted)}
-.agh-modal-row label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
-.agh-modal-row input[type="text"]{width:140px;height:30px}
-.agh-modal-row select{width:170px;height:30px}
-/* 更新进度弹窗：日志较长，单独加宽并限制日志高度 */
-#agh-plugin-progress-modal .agh-modal-body{width:min(720px,calc(100vw - 32px))}
-#agh-plugin-progress-modal .agh-log{max-height:46vh}
-.agh-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
-.agh-update-notes{margin:10px 0;padding:9px 11px;border:1px solid var(--agh-border);border-radius:var(--agh-radius-sm);background:var(--agh-surface-2)}
-.agh-update-notes-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
-.agh-update-notes-title{font-size:12px;font-weight:700;color:var(--agh-strong)}
-.agh-update-notes-link{font-size:11.5px}
-/* 更新说明按「版本标题 + 要点列表」排版，安装命令不在这里展示 */
-.agh-update-notes-body{
-	margin:0;max-height:180px;overflow:auto;
-	font-size:11.5px;line-height:1.65;color:var(--agh-muted-2);
+.agh-query-time,
+.agh-query-elapsed {
+font-family: var(--agh-mono);
+font-size: 11px;
+color: var(--agh-muted);
+font-variant-numeric: tabular-nums;
 }
-.agh-notes-ver{margin:7px 0 3px;font-size:11px;font-weight:700;color:var(--agh-primary)}
-.agh-notes-ver:first-child{margin-top:0}
-.agh-notes-list{margin:0;padding:0;list-style:none}
-.agh-notes-list li{position:relative;padding-left:12px;margin:3px 0}
-.agh-notes-list li::before{content:"•";position:absolute;left:1px;color:var(--agh-primary)}
-.agh-update-notes-body p{margin:3px 0}
-
-/* ========== 提示条 ========== */
-.agh-toast{
-	position:fixed;top:18px;right:18px;z-index:40;
-	display:none;
-	max-width:min(420px,calc(100vw - 36px));
-	padding:10px 13px;
-	border:1px solid var(--agh-border-strong);
-	border-left:3px solid var(--agh-primary);
-	border-radius:var(--agh-radius-sm);
-	background:var(--agh-surface);
-	font-size:12.5px;font-weight:600;color:var(--agh-text);
+.agh-query-client,
+.agh-query-rule {
+color: var(--agh-muted);
 }
-.agh-toast.is-visible{display:block}
-.agh-toast.is-ok{border-left-color:var(--agh-success)}
-.agh-toast.is-warn{border-left-color:var(--agh-warning)}
-.agh-toast.is-bad{border-left-color:var(--agh-danger)}
-
-/* ========== 响应式 ========== */
-@media (max-width:900px){
-	.agh-cols{grid-template-columns:1fr;gap:0}
-	.agh-cols-2{grid-template-columns:1fr;gap:0}
-	.agh-col + .agh-col{border-left:0;padding-left:0;border-top:1px solid var(--agh-border);margin-top:2px}
-	.agh-form-grid.agh-rows > .agh-field{grid-template-columns:1fr;gap:4px}
-	.agh-form-grid.agh-rows > .agh-field > label{grid-column:1;grid-row:1}
-	.agh-form-grid.agh-rows > .agh-field > .agh-hint{grid-column:1;grid-row:2}
-	.agh-form-grid.agh-rows > .agh-field > input,
-	.agh-form-grid.agh-rows > .agh-field > select,
-	.agh-form-grid.agh-rows > .agh-field > textarea,
-	.agh-form-grid.agh-rows > .agh-field > .agh-select{grid-column:1;grid-row:2;max-width:none}
-	.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > input,
-	.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > select,
-	.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > textarea,
-	.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > .agh-select{grid-row:3}
-	.agh-form-grid.agh-rows > .agh-field > .agh-hint.agh-hint-warn,
-	.agh-form-grid.agh-rows > .agh-field > p{grid-column:1;grid-row:4}
-	.agh-form-grid.agh-rows > .agh-field.agh-upstream-row{grid-template-columns:minmax(0,1fr)}
-	.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line{grid-column:1;grid-row:2}
-	.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line > .agh-hint{padding-top:0}
-	.agh-upstream-custom{flex-basis:100%;min-width:0}
-	.agh-upstream-custom > label{padding-top:0;white-space:normal}
-	.agh-rules-layout{grid-template-columns:1fr}
-	/* 插件配置在窄屏收为两列：整行项占满一行，四列项按两列排 */
-	.agh-form-grid.agh-grid-compact.agh-grid-svc{grid-template-columns:repeat(2,minmax(0,1fr))}
-	.agh-grid-svc > .agh-span-full{grid-column:1 / -1}
-	.agh-card-head.agh-head-inline{flex-wrap:wrap}
-	.agh-form-grid-5{grid-template-columns:1fr 1fr}
-	.agh-form-grid-5 > .agh-field{border-bottom:1px solid var(--agh-border)}
-	.agh-form-grid-5 > .agh-field:nth-child(even){border-right:0}
-	.agh-form-grid-5 > .agh-field:nth-last-child(2),
-	.agh-form-grid-5 > .agh-field:last-child{border-bottom:0}
-	.agh-form-grid-5 > .agh-field:last-child:nth-child(odd){grid-column:1 / -1;border-right:0}
-	.agh-topbar-in{padding:8px 14px 0;gap:0 14px}
-	/* 顶栏内边距收到 14px 后，说明行也要同步收边距，否则负边距会撑出横向滚动条 */
-	.agh-brand-note{margin:8px -14px 0;padding:0 14px 8px}
-	.agh-tabs{margin:0 -14px;padding:7px 14px 9px}
-	.agh-brand-txt .agh-brand-sub{display:none}
+.agh-query-domain {
+color: var(--agh-strong);
 }
-
-@media (max-width:680px){
-	.agh-main{padding:14px 14px 4px}
-	.agh-brand-name{font-size:16px}
-	.agh-topbar-actions{gap:10px}
-	/* 主题按钮是纯图标方块：只放大宽高，不能加左右内边距，否则图标被挤成一条缝 */
-	.agh-theme-btn{width:34px;height:34px;padding:0;flex:0 0 34px}
-	.agh-badge{height:34px;padding:0 12px}
-	.agh-pill{height:24px;padding:0 9px;font-size:12px}
-	#agh-status-grid{grid-template-columns:1fr;column-gap:0}
-	.agh-status-wide,.agh-status-full{grid-column:auto}
-	.agh-metrics{grid-template-columns:1fr}
-	.agh-metric{border-right:0;border-bottom:1px solid var(--agh-border)}
-	.agh-metric:last-child{border-bottom:0}
-	.agh-form-grid,.agh-form-grid-3{grid-template-columns:1fr}
-	.agh-form-grid.agh-grid-compact{grid-template-columns:1fr;gap:10px}
-	.agh-form-grid.agh-grid-compact.agh-grid-svc{grid-template-columns:minmax(0,1fr)}
-	.agh-grid-svc > .agh-span-full{grid-column:auto}
-	.agh-cache-switch-row{grid-template-columns:minmax(0,1fr);gap:0}
-	/* 单列后取消竖分隔线，避免中间出现一条悬空短线 */
-	.agh-cache-switch-row > .agh-field-switch:first-child{padding:10px 14px;border-right:0}
-	.agh-cache-switch-row > .agh-field-switch:last-child{padding:10px 14px}
-	/* 手机宽度放不下「说明 + 状态 + 开关」时让开关换行，避免撑破卡片 */
-	.agh-grid-svc > .agh-field.agh-field-switch{flex-wrap:wrap}
-	.agh-form-grid.agh-grid-compact > .agh-bypass-row{grid-template-columns:1fr;gap:10px}
-	.agh-form-grid-5{grid-template-columns:1fr}
-	.agh-form-grid-5 > .agh-field{border-right:0;border-bottom:1px solid var(--agh-border)}
-	.agh-form-grid-5 > .agh-field:nth-last-child(2){border-bottom:1px solid var(--agh-border)}
-	.agh-form-grid-5 > .agh-field:last-child{border-bottom:0}
-	.agh-form-grid-5 > .agh-field:last-child:nth-child(odd){grid-column:auto}
-	.agh-query-table .agh-col-rule,
-	.agh-query-table .agh-col-elapsed,
-	.agh-query-table th:nth-child(4),
-	.agh-query-table th:nth-child(5),
-	.agh-query-table td:nth-child(4),
-	.agh-query-table td:nth-child(5){display:none}
-	.agh-col-time{width:74px}
-	.agh-col-client{width:110px}
-	/* 手机上时间只留时分秒，省出宽度给客户端与域名 */
-	.agh-query-date{display:none}
-	.agh-rule-row{grid-template-columns:minmax(0,1fr)}
-	.agh-rule{grid-template-columns:auto minmax(0,1fr) auto}
-	.agh-rule-source{display:none}
-	.agh-rule-meta.agh-rule-count{display:none}
-	.agh-footer{padding:12px 14px}
-	.agh-subhead-row{gap:8px}
+.agh-log-block {
+color: var(--agh-danger);
+font-weight: 600;
 }
-/* ========== 切角（chamfer） ==========
-   参考稿的控件不是圆角：按钮 / 胶囊 / 输入框只切「右上 + 左下」两个 45° 角，
-   顶部导航槽四个角都切。切角尺寸取自参考图实测（逐行内缩量线性递减 1px/行）：
-
-     126×38 主按钮 → 9px     84×32 描边按钮 → 6px    67×38 页签 → 6px
-      43×23 胶囊   → 6px     41×26 胶囊     → 7px    38px 搜索框 → 8px
-
-   切角≈控件高度的 20%~26%，按高度分三档：34~38px→7px、28~32px→6px、22~26px→5px。
-
-   用 corner-shape:bevel 而不是 clip-path：clip-path 会把描边一并裁掉，
-   而参考图的斜边上是有 1px 边框的；corner-shape 让 border、背景、阴影都
-   沿斜边绘制。整体包在 @supports 里，不支持的浏览器保留前面分片的小圆角，
-   不会退化成直角。
-
-   本分片排在最后（文件名 10-），同特异性下覆盖前面各分片的 border-radius。
-   四个值顺序：左上 / 右上 / 右下 / 左下。 */
-
+.agh-log-ok {
+color: var(--agh-success);
+font-weight: 600;
+}
+.agh-pager {
+display: flex;
+align-items: center;
+justify-content: flex-end;
+gap: 10px;
+padding-top: 10px;
+}
+.agh-pager-info {
+font-size: 11.5px;
+color: var(--agh-muted);
+}
+input.agh-querylog-search {
+width: 180px;
+height: 28px;
+font-size: 11.5px;
+}
+.agh-querylog-select {
+width: auto;
+min-width: 98px;
+height: 28px;
+font-size: 11.5px;
+padding: 0 26px 0 8px;
+}
+.agh-code {
+width: 100%;
+min-height: 680px;
+padding: 11px 12px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+background: var(--agh-surface-2);
+font-family: var(--agh-mono);
+font-size: 11.5px;
+line-height: 1.65;
+color: var(--agh-text);
+resize: vertical;
+}
+.agh-details {
+border-bottom: 1px solid var(--agh-border);
+}
+.agh-details:last-child {
+border-bottom: 0;
+}
+.agh-details summary {
+display: flex;
+align-items: center;
+gap: 9px;
+padding: 11px 0;
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-strong);
+cursor: pointer;
+list-style: none;
+}
+.agh-details summary::-webkit-details-marker {
+display: none;
+}
+.agh-details summary::before {
+content: '+';
+width: 14px;
+font-family: var(--agh-mono);
+font-weight: 400;
+color: var(--agh-muted);
+}
+.agh-details[open] summary::before {
+content: '−';
+}
+.agh-details .agh-details-body {
+padding: 0 0 11px 23px;
+font-size: 12px;
+line-height: 1.7;
+color: var(--agh-muted-2);
+}
+.agh-details .agh-details-body .agh-tips {
+margin-top: 6px;
+}
+.agh-footer {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 12px 20px;
+flex-wrap: wrap;
+padding: 12px 20px 13px;
+border-top: 1px solid var(--agh-border);
+font-size: 12px;
+line-height: 1.5;
+color: var(--agh-muted);
+}
+.agh-footer-title {
+display: inline-flex;
+align-items: center;
+gap: 14px;
+color: var(--agh-muted-2);
+font-weight: 600;
+}
+.agh-footer-links {
+display: inline-flex;
+align-items: center;
+gap: 12px;
+}
+.agh-footer-links .agh-footer-link + .agh-footer-link::before {
+content: '';
+display: inline-block;
+width: 1px;
+height: 10px;
+margin-right: 10px;
+vertical-align: -1px;
+background: var(--agh-border-strong);
+}
+.agh-footer-link a {
+color: var(--agh-muted);
+font-weight: 400;
+transition: color 0.16s ease;
+}
+.agh-footer-link a:hover {
+color: var(--agh-primary);
+text-decoration: underline;
+text-underline-offset: 2px;
+}
+.agh-footer-link a:has(.agh-footer-ico) {
+display: inline-flex;
+align-items: center;
+gap: 5px;
+}
+.agh-footer-ico {
+width: 13px;
+height: 13px;
+flex: 0 0 auto;
+color: currentColor;
+opacity: 0.85;
+}
+.agh-footer-link a:hover .agh-footer-ico {
+opacity: 1;
+}
+.agh-footer-link a.agh-glass-btn {
+display: inline-flex;
+align-items: center;
+height: 24px;
+padding: 0 10px;
+border: 1px solid var(--agh-border-strong);
+border-radius: 999px;
+background: rgba(127, 127, 127, 0.08);
+-webkit-backdrop-filter: blur(8px) saturate(1.4);
+backdrop-filter: blur(8px) saturate(1.4);
+box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+color: var(--agh-muted-2);
+font-weight: 500;
+text-decoration: none;
+transition:
+background-color 0.16s ease,
+color 0.16s ease,
+border-color 0.16s ease,
+box-shadow 0.16s ease;
+}
+.agh-footer-link a.agh-glass-btn:hover {
+background: rgba(127, 127, 127, 0.16);
+border-color: var(--agh-primary-2);
+color: var(--agh-primary);
+text-decoration: none;
+box-shadow:
+inset 0 1px 0 rgba(255, 255, 255, 0.28),
+0 2px 8px rgba(0, 0, 0, 0.12);
+}
+html.agh-dark .agh-footer-link a.agh-glass-btn {
+background: rgba(255, 255, 255, 0.06);
+box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+html.agh-dark .agh-footer-link a.agh-glass-btn:hover {
+background: rgba(255, 255, 255, 0.12);
+box-shadow:
+inset 0 1px 0 rgba(255, 255, 255, 0.16),
+0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.agh-modal {
+position: fixed;
+inset: 0;
+z-index: 9999;
+display: flex;
+align-items: center;
+justify-content: center;
+}
+.agh-modal[hidden] {
+display: none;
+}
+.agh-modal-mask {
+position: absolute;
+inset: 0;
+background: rgba(4, 12, 8, 0.62);
+-webkit-backdrop-filter: blur(3px);
+backdrop-filter: blur(3px);
+}
+.agh-modal-body {
+position: relative;
+width: min(560px, calc(100vw - 32px));
+max-height: calc(100vh - 24px);
+overflow: auto;
+padding: 18px 20px;
+border: 1px solid var(--agh-border-strong);
+border-radius: var(--agh-radius);
+background: var(--agh-surface);
+color: var(--agh-text);
+box-shadow:
+0 24px 60px -24px rgba(0, 0, 0, 0.55),
+0 0 0 1px var(--agh-glow);
+}
+.agh-modal-body h3 {
+font-size: 15px;
+color: var(--agh-strong);
+margin-bottom: 6px;
+}
+.agh-confirm-body {
+width: min(440px, calc(100vw - 32px));
+}
+.agh-confirm-text {
+font-size: 12.5px;
+line-height: 1.7;
+color: var(--agh-muted-2);
+margin: 8px 0 0;
+}
+.agh-modal-row {
+display: flex;
+align-items: center;
+gap: 14px;
+flex-wrap: wrap;
+margin: 10px 0;
+font-size: 12.5px;
+}
+.agh-modal-row > span {
+min-width: 72px;
+color: var(--agh-muted);
+}
+.agh-modal-row label {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+cursor: pointer;
+}
+.agh-modal-row input[type='text'] {
+width: 140px;
+height: 30px;
+}
+.agh-modal-row select {
+width: 170px;
+height: 30px;
+}
+#agh-plugin-progress-modal .agh-modal-body {
+width: min(720px, calc(100vw - 32px));
+}
+#agh-plugin-progress-modal .agh-log {
+max-height: 46vh;
+}
+.agh-modal-actions {
+display: flex;
+justify-content: flex-end;
+gap: 8px;
+margin-top: 14px;
+}
+.agh-update-notes {
+margin: 10px 0;
+padding: 9px 11px;
+border: 1px solid var(--agh-border);
+border-radius: var(--agh-radius-sm);
+background: var(--agh-surface-2);
+}
+.agh-update-notes-head {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+flex-wrap: wrap;
+margin-bottom: 6px;
+}
+.agh-update-notes-title {
+font-size: 12px;
+font-weight: 700;
+color: var(--agh-strong);
+}
+.agh-update-notes-link {
+font-size: 11.5px;
+}
+.agh-update-notes-body {
+margin: 0;
+max-height: 180px;
+overflow: auto;
+font-size: 11.5px;
+line-height: 1.65;
+color: var(--agh-muted-2);
+}
+.agh-notes-ver {
+margin: 7px 0 3px;
+font-size: 11px;
+font-weight: 700;
+color: var(--agh-primary);
+}
+.agh-notes-ver:first-child {
+margin-top: 0;
+}
+.agh-notes-list {
+margin: 0;
+padding: 0;
+list-style: none;
+}
+.agh-notes-list li {
+position: relative;
+padding-left: 12px;
+margin: 3px 0;
+}
+.agh-notes-list li::before {
+content: '•';
+position: absolute;
+left: 1px;
+color: var(--agh-primary);
+}
+.agh-update-notes-body p {
+margin: 3px 0;
+}
+.agh-toast {
+position: fixed;
+top: 18px;
+right: 18px;
+z-index: 40;
+display: none;
+max-width: min(420px, calc(100vw - 36px));
+padding: 10px 13px;
+border: 1px solid var(--agh-border-strong);
+border-left: 3px solid var(--agh-primary);
+border-radius: var(--agh-radius-sm);
+background: var(--agh-surface);
+font-size: 12.5px;
+font-weight: 600;
+color: var(--agh-text);
+}
+.agh-toast.is-visible {
+display: block;
+}
+.agh-toast.is-ok {
+border-left-color: var(--agh-success);
+}
+.agh-toast.is-warn {
+border-left-color: var(--agh-warning);
+}
+.agh-toast.is-bad {
+border-left-color: var(--agh-danger);
+}
+@media (max-width: 900px) {
+.agh-cols {
+grid-template-columns: 1fr;
+gap: 0;
+}
+.agh-cols-2 {
+grid-template-columns: 1fr;
+gap: 0;
+}
+.agh-col + .agh-col {
+border-left: 0;
+padding-left: 0;
+border-top: 1px solid var(--agh-border);
+margin-top: 2px;
+}
+.agh-form-grid.agh-rows > .agh-field {
+grid-template-columns: 1fr;
+gap: 4px;
+}
+.agh-form-grid.agh-rows > .agh-field > label {
+grid-column: 1;
+grid-row: 1;
+}
+.agh-form-grid.agh-rows > .agh-field > .agh-hint {
+grid-column: 1;
+grid-row: 2;
+}
+.agh-form-grid.agh-rows > .agh-field > input,
+.agh-form-grid.agh-rows > .agh-field > select,
+.agh-form-grid.agh-rows > .agh-field > textarea,
+.agh-form-grid.agh-rows > .agh-field > .agh-select {
+grid-column: 1;
+grid-row: 2;
+max-width: none;
+}
+.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > input,
+.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > select,
+.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > textarea,
+.agh-form-grid.agh-rows > .agh-field:has(> .agh-hint:not(.agh-hint-warn)) > .agh-select {
+grid-row: 3;
+}
+.agh-form-grid.agh-rows > .agh-field > .agh-hint.agh-hint-warn,
+.agh-form-grid.agh-rows > .agh-field > p {
+grid-column: 1;
+grid-row: 4;
+}
+.agh-form-grid.agh-rows > .agh-field.agh-upstream-row {
+grid-template-columns: minmax(0, 1fr);
+}
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line {
+grid-column: 1;
+grid-row: 2;
+}
+.agh-form-grid.agh-rows > .agh-field > .agh-field-row.agh-upstream-line > .agh-hint {
+padding-top: 0;
+}
+.agh-upstream-custom {
+flex-basis: 100%;
+min-width: 0;
+}
+.agh-upstream-custom > label {
+padding-top: 0;
+white-space: normal;
+}
+.agh-rules-layout {
+grid-template-columns: 1fr;
+}
+.agh-form-grid.agh-grid-compact.agh-grid-svc {
+grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.agh-grid-svc > .agh-span-full {
+grid-column: 1 / -1;
+}
+.agh-card-head.agh-head-inline {
+flex-wrap: wrap;
+}
+.agh-form-grid-5 {
+grid-template-columns: 1fr 1fr;
+}
+.agh-form-grid-5 > .agh-field {
+border-bottom: 1px solid var(--agh-border);
+}
+.agh-form-grid-5 > .agh-field:nth-child(even) {
+border-right: 0;
+}
+.agh-form-grid-5 > .agh-field:nth-last-child(2),
+.agh-form-grid-5 > .agh-field:last-child {
+border-bottom: 0;
+}
+.agh-form-grid-5 > .agh-field:last-child:nth-child(odd) {
+grid-column: 1 / -1;
+border-right: 0;
+}
+.agh-topbar-in {
+padding: 8px 14px 0;
+gap: 0 14px;
+}
+.agh-brand-note {
+margin: 8px -14px 0;
+padding: 0 14px 8px;
+}
+.agh-tabs {
+margin: 0 -14px;
+padding: 7px 14px 9px;
+}
+.agh-brand-txt .agh-brand-sub {
+display: none;
+}
+}
+@media (max-width: 680px) {
+.agh-main {
+padding: 14px 14px 4px;
+}
+.agh-brand-name {
+font-size: 16px;
+}
+.agh-topbar-actions {
+gap: 10px;
+}
+.agh-theme-btn {
+width: 34px;
+height: 34px;
+padding: 0;
+flex: 0 0 34px;
+}
+.agh-badge {
+height: 34px;
+padding: 0 12px;
+}
+.agh-pill {
+height: 24px;
+padding: 0 9px;
+font-size: 12px;
+}
+#agh-status-grid {
+grid-template-columns: 1fr;
+column-gap: 0;
+}
+.agh-status-wide,
+.agh-status-full {
+grid-column: auto;
+}
+.agh-metrics {
+grid-template-columns: 1fr;
+}
+.agh-metric {
+border-right: 0;
+border-bottom: 1px solid var(--agh-border);
+}
+.agh-metric:last-child {
+border-bottom: 0;
+}
+.agh-form-grid,
+.agh-form-grid-3 {
+grid-template-columns: 1fr;
+}
+.agh-form-grid.agh-grid-compact {
+grid-template-columns: 1fr;
+gap: 10px;
+}
+.agh-form-grid.agh-grid-compact.agh-grid-svc {
+grid-template-columns: minmax(0, 1fr);
+}
+.agh-grid-svc > .agh-span-full {
+grid-column: auto;
+}
+.agh-cache-switch-row {
+grid-template-columns: minmax(0, 1fr);
+gap: 0;
+}
+.agh-cache-switch-row > .agh-field-switch:first-child {
+padding: 10px 14px;
+border-right: 0;
+}
+.agh-cache-switch-row > .agh-field-switch:last-child {
+padding: 10px 14px;
+}
+.agh-grid-svc > .agh-field.agh-field-switch {
+flex-wrap: wrap;
+}
+.agh-form-grid.agh-grid-compact > .agh-bypass-row {
+grid-template-columns: 1fr;
+gap: 10px;
+}
+.agh-form-grid-5 {
+grid-template-columns: 1fr;
+}
+.agh-form-grid-5 > .agh-field {
+border-right: 0;
+border-bottom: 1px solid var(--agh-border);
+}
+.agh-form-grid-5 > .agh-field:nth-last-child(2) {
+border-bottom: 1px solid var(--agh-border);
+}
+.agh-form-grid-5 > .agh-field:last-child {
+border-bottom: 0;
+}
+.agh-form-grid-5 > .agh-field:last-child:nth-child(odd) {
+grid-column: auto;
+}
+.agh-query-table .agh-col-rule,
+.agh-query-table .agh-col-elapsed,
+.agh-query-table th:nth-child(4),
+.agh-query-table th:nth-child(5),
+.agh-query-table td:nth-child(4),
+.agh-query-table td:nth-child(5) {
+display: none;
+}
+.agh-col-time {
+width: 74px;
+}
+.agh-col-client {
+width: 110px;
+}
+.agh-query-date {
+display: none;
+}
+.agh-rule-row {
+grid-template-columns: minmax(0, 1fr);
+}
+.agh-rule {
+grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.agh-rule-source {
+display: none;
+}
+.agh-rule-updated {
+display: none;
+}
+.agh-rule-meta.agh-rule-count {
+display: none;
+}
+.agh-footer {
+padding: 12px 14px;
+}
+.agh-subhead-row {
+gap: 8px;
+}
+}
 @supports (corner-shape: bevel) {
-	/* 34px 档：主/次按钮、输入框、下拉 */
-	.agh-btn,
-	.agh-select-toggle,
-	.agh-select-hit,
-	input[type="text"],
-	input[type="number"],
-	input[type="password"],
-	input[type="search"],
-	select,
-	textarea{
-		border-radius:0 var(--agh-chamfer) 0 var(--agh-chamfer);
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 30px 档：顶部页签 */
-	.agh-tab{
-		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 28px 档：胶囊、徽标、小按钮、主题按钮 */
-	.agh-small-btn,
-	.agh-ghost-btn,
-	.agh-theme-btn,
-	.agh-update-tip,
-	.agh-pill,
-	.agh-badge,
-	.agh-core-badge{
-		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 22~24px 档：迷你按钮、版本号、分段器 */
-	.agh-mini-btn,
-	.agh-version,
-	.agh-seg,
-	.agh-seg button{
-		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 顶部导航槽：四个角都切 */
-	.agh-tabs-scroll{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
-	}
-
-	/* 卡片外框：四个角都切，尺寸比控件再小一点（实测 6px） */
-	.agh-card{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
-	}
-
-	/* 最外层画布与顶栏：参考稿外壳同样是四角切，约 6px */
-	.agh-app{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
-	}
-	.agh-topbar{
-		border-radius:var(--agh-chamfer-sm) var(--agh-chamfer-sm) 0 0;
-		corner-shape:bevel bevel round round;
-	}
-
-	/* 二级页签：只切右上角，与底边绿线的页签语言一致 */
-	.agh-subtab{
-		border-radius:0 var(--agh-chamfer-xs) 0 0;
-		corner-shape:round bevel round round;
-	}
-
-	/* 内嵌面板：编辑器、日志块、进度框、说明块、空状态，与卡片同一套四角切 */
-	.agh-code,
-	.agh-log,
-	.agh-progress-wrap,
-	.agh-rules-aside,
-	.agh-notice-warn,
-	.agh-empty,
-	.agh-metrics,
-	.agh-form-grid-5,
-	.agh-update-notes{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
-	}
-
-	/* 弹窗、提示条、下拉菜单：浮层同样是四角切 */
-	.agh-modal-body,
-	.agh-toast,
-	.agh-select-menu{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
-	}
-
-	/* 页脚玻璃胶囊：参考稿的胶囊只切右上 + 左下 */
-	.agh-footer-link a.agh-glass-btn{
-		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 步骤序号方块：20px 小方块，切角与开关轨道同比例 */
-	.agh-step-no{
-		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 微标签（规则标签 / 来源 / Beta）：12~16px 高，切 3px 与开关滑块同比例 */
-	.agh-rule-tag,
-	.agh-rule-source,
-	.agh-beta-tag{
-		border-radius:0 3px 0 3px;
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 下拉菜单选项：选中块同样切角 */
-	.agh-select-menu .agh-option,
-	.agh-seg button{
-		border-radius:0 3px 0 3px;
-		corner-shape:round bevel round bevel;
-	}
-
-	/* 开关：轨道 42×22 切 7px、滑块 16×16 切 3px，与参考图一致 */
-	.agh-switch > span{
-		border-radius:0 7px 0 7px;
-		corner-shape:round bevel round bevel;
-	}
-	.agh-switch > span::after{
-		border-radius:0 3px 0 3px;
-		corner-shape:round bevel round bevel;
-	}
+.agh-btn,
+.agh-select-toggle,
+.agh-select-hit,
+input[type='text'],
+input[type='number'],
+input[type='password'],
+input[type='search'],
+select,
+textarea {
+border-radius: 0 var(--agh-chamfer) 0 var(--agh-chamfer);
+corner-shape: round bevel round bevel;
+}
+.agh-tab {
+border-radius: 0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+corner-shape: round bevel round bevel;
+}
+.agh-small-btn,
+.agh-ghost-btn,
+.agh-theme-btn,
+.agh-update-tip,
+.agh-pill,
+.agh-badge,
+.agh-core-badge {
+border-radius: 0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+corner-shape: round bevel round bevel;
+}
+.agh-mini-btn,
+.agh-version,
+.agh-seg,
+.agh-seg button {
+border-radius: 0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+corner-shape: round bevel round bevel;
+}
+.agh-tabs-scroll {
+border-radius: var(--agh-chamfer-sm);
+corner-shape: bevel;
+}
+.agh-card {
+border-radius: var(--agh-chamfer-sm);
+corner-shape: bevel;
+}
+.agh-app {
+border-radius: var(--agh-chamfer-sm);
+corner-shape: bevel;
+}
+.agh-topbar {
+border-radius: var(--agh-chamfer-sm) var(--agh-chamfer-sm) 0 0;
+corner-shape: bevel bevel round round;
+}
+.agh-subtab {
+border-radius: 0 var(--agh-chamfer-xs) 0 0;
+corner-shape: round bevel round round;
+}
+.agh-code,
+.agh-log,
+.agh-progress-wrap,
+.agh-rules-aside,
+.agh-notice-warn,
+.agh-empty,
+.agh-metrics,
+.agh-form-grid-5,
+.agh-update-notes {
+border-radius: var(--agh-chamfer-sm);
+corner-shape: bevel;
+}
+.agh-modal-body,
+.agh-toast,
+.agh-select-menu {
+border-radius: var(--agh-chamfer-sm);
+corner-shape: bevel;
+}
+.agh-footer-link a.agh-glass-btn {
+border-radius: 0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+corner-shape: round bevel round bevel;
+}
+.agh-step-no {
+border-radius: 0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+corner-shape: round bevel round bevel;
+}
+.agh-rule-tag,
+.agh-rule-source,
+.agh-beta-tag {
+border-radius: 0 3px 0 3px;
+corner-shape: round bevel round bevel;
+}
+.agh-select-menu .agh-option,
+.agh-seg button {
+border-radius: 0 3px 0 3px;
+corner-shape: round bevel round bevel;
+}
+.agh-switch > span {
+border-radius: 0 7px 0 7px;
+corner-shape: round bevel round bevel;
+}
+.agh-switch > span::after {
+border-radius: 0 3px 0 3px;
+corner-shape: round bevel round bevel;
+}
 }

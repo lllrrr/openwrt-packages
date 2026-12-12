@@ -54,6 +54,9 @@
         "/etc/board.json": [
           "read"
         ],
+        "/etc/dashboard-shortcuts.json": [
+          "read"
+        ],
         "/usr/libexec/dashboard-docker": [
           "exec"
         ]
@@ -65,7 +68,8 @@
     "write": {
       "ubus": {
         "file": [
-          "exec"
+          "exec",
+          "write"
         ],
         "system": [
           "reboot"
@@ -74,6 +78,9 @@
       "file": {
         "/sbin/poweroff": [
           "exec"
+        ],
+        "/etc/dashboard-shortcuts.json": [
+          "write"
         ]
       }
     }

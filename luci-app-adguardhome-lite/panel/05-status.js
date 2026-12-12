@@ -2,8 +2,8 @@
 		var d = state.status;
 		updatePluginVersion(d);
 		if (!d) {
-			var grid = $('agh-status-grid');
-			if (grid) grid.innerHTML = '<div class="agh-empty">无法读取状态</div>';
+			var emptyGrid = $('agh-status-grid');
+			if (emptyGrid) emptyGrid.innerHTML = '<div class="agh-empty">无法读取状态</div>';
 			return;
 		}
 

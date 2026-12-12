@@ -44,7 +44,7 @@ is_agh_running && was_running="1"
 log_msg "正在停止服务并写入新密码..."
 /etc/init.d/adguardhome_lite stop >/dev/null 2>&1
 
-cp -f "$configpath" "$configpath.bak" 2>/dev/null
+backup_config "$configpath"
 
 TMPFILE="$configpath.tmp.$$"
 awk -v hash="$hash" '

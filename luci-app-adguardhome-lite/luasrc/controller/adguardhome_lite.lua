@@ -11,10 +11,12 @@ local core_actions = require "luci.model.adguardhome_lite.actions.core"
 local plugin_actions = require "luci.model.adguardhome_lite.actions.plugin"
 local service_actions = require "luci.model.adguardhome_lite.actions.service"
 local settings_actions = require "luci.model.adguardhome_lite.actions.settings"
+local yaml_actions = require "luci.model.adguardhome_lite.actions.yaml_edit"
 local rules_actions = require "luci.model.adguardhome_lite.actions.rules"
 local logs_actions = require "luci.model.adguardhome_lite.actions.logs"
 local legacy_actions = require "luci.model.adguardhome_lite.actions.legacy"
 local session_actions = require "luci.model.adguardhome_lite.actions.session"
+local backup_actions = require "luci.model.adguardhome_lite.actions.backup"
 
 function index()
     local root = entry(
@@ -50,6 +52,8 @@ function index()
     entry({ "admin", "services", "adguardhome_lite", "settings_save" }, call("action_settings_save")).leaf = true
     entry({ "admin", "services", "adguardhome_lite", "yaml_get" }, call("action_yaml_get")).leaf = true
     entry({ "admin", "services", "adguardhome_lite", "yaml_save" }, call("action_yaml_save")).leaf = true
+    entry({ "admin", "services", "adguardhome_lite", "backup_export" }, call("action_backup_export")).leaf = true
+    entry({ "admin", "services", "adguardhome_lite", "backup_import" }, call("action_backup_import")).leaf = true
     entry({ "admin", "services", "adguardhome_lite", "legacy_scan" }, call("action_legacy_scan")).leaf = true
     entry({ "admin", "services", "adguardhome_lite", "legacy_clean" }, call("action_legacy_clean")).leaf = true
     entry({ "admin", "services", "adguardhome_lite", "selftest" }, call("action_selftest")).leaf = true
@@ -69,8 +73,10 @@ function action_password() return service_actions.password(runtime.build_ctx()) 
 function action_selftest() return service_actions.selftest(runtime.build_ctx()) end
 function action_settings_get() return settings_actions.settings_get(runtime.build_ctx()) end
 function action_settings_save() return settings_actions.settings_save(runtime.build_ctx()) end
-function action_yaml_get() return settings_actions.yaml_get(runtime.build_ctx()) end
-function action_yaml_save() return settings_actions.yaml_save(runtime.build_ctx()) end
+function action_yaml_get() return yaml_actions.yaml_get(runtime.build_ctx()) end
+function action_yaml_save() return yaml_actions.yaml_save(runtime.build_ctx()) end
+function action_backup_export() return backup_actions.backup_export(runtime.build_ctx()) end
+function action_backup_import() return backup_actions.backup_import(runtime.build_ctx()) end
 function action_filters_get() return rules_actions.filters_get(runtime.build_ctx()) end
 function action_filters_save() return rules_actions.filters_save(runtime.build_ctx()) end
 function action_querylog_get() return rules_actions.querylog_get(runtime.build_ctx()) end

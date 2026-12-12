@@ -243,14 +243,6 @@ return view.extend({
 			]);
 		};
 
-		o = s.option(form.Button, 'feedback_info', _('Feedback'));
-		o.inputtitle = _('Feedback');
-		o.inputstyle = 'link';
-		o.onclick = function () {
-			window.open('https://github.com/timsaya', '_blank');
-			return false;
-		};
-
 		return m.render();
 	},
 

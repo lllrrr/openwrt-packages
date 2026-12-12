@@ -20,20 +20,20 @@
 	.agh-btn,
 	.agh-select-toggle,
 	.agh-select-hit,
-	input[type="text"],
-	input[type="number"],
-	input[type="password"],
-	input[type="search"],
+	input[type='text'],
+	input[type='number'],
+	input[type='password'],
+	input[type='search'],
 	select,
-	textarea{
-		border-radius:0 var(--agh-chamfer) 0 var(--agh-chamfer);
-		corner-shape:round bevel round bevel;
+	textarea {
+		border-radius: 0 var(--agh-chamfer) 0 var(--agh-chamfer);
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 30px 档：顶部页签 */
-	.agh-tab{
-		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
-		corner-shape:round bevel round bevel;
+	.agh-tab {
+		border-radius: 0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 28px 档：胶囊、徽标、小按钮、主题按钮 */
@@ -43,46 +43,46 @@
 	.agh-update-tip,
 	.agh-pill,
 	.agh-badge,
-	.agh-core-badge{
-		border-radius:0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
-		corner-shape:round bevel round bevel;
+	.agh-core-badge {
+		border-radius: 0 var(--agh-chamfer-sm) 0 var(--agh-chamfer-sm);
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 22~24px 档：迷你按钮、版本号、分段器 */
 	.agh-mini-btn,
 	.agh-version,
 	.agh-seg,
-	.agh-seg button{
-		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
-		corner-shape:round bevel round bevel;
+	.agh-seg button {
+		border-radius: 0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 顶部导航槽：四个角都切 */
-	.agh-tabs-scroll{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
+	.agh-tabs-scroll {
+		border-radius: var(--agh-chamfer-sm);
+		corner-shape: bevel;
 	}
 
 	/* 卡片外框：四个角都切，尺寸比控件再小一点（实测 6px） */
-	.agh-card{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
+	.agh-card {
+		border-radius: var(--agh-chamfer-sm);
+		corner-shape: bevel;
 	}
 
 	/* 最外层画布与顶栏：参考稿外壳同样是四角切，约 6px */
-	.agh-app{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
+	.agh-app {
+		border-radius: var(--agh-chamfer-sm);
+		corner-shape: bevel;
 	}
-	.agh-topbar{
-		border-radius:var(--agh-chamfer-sm) var(--agh-chamfer-sm) 0 0;
-		corner-shape:bevel bevel round round;
+	.agh-topbar {
+		border-radius: var(--agh-chamfer-sm) var(--agh-chamfer-sm) 0 0;
+		corner-shape: bevel bevel round round;
 	}
 
 	/* 二级页签：只切右上角，与底边绿线的页签语言一致 */
-	.agh-subtab{
-		border-radius:0 var(--agh-chamfer-xs) 0 0;
-		corner-shape:round bevel round round;
+	.agh-subtab {
+		border-radius: 0 var(--agh-chamfer-xs) 0 0;
+		corner-shape: round bevel round round;
 	}
 
 	/* 内嵌面板：编辑器、日志块、进度框、说明块、空状态，与卡片同一套四角切 */
@@ -94,53 +94,53 @@
 	.agh-empty,
 	.agh-metrics,
 	.agh-form-grid-5,
-	.agh-update-notes{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
+	.agh-update-notes {
+		border-radius: var(--agh-chamfer-sm);
+		corner-shape: bevel;
 	}
 
 	/* 弹窗、提示条、下拉菜单：浮层同样是四角切 */
 	.agh-modal-body,
 	.agh-toast,
-	.agh-select-menu{
-		border-radius:var(--agh-chamfer-sm);
-		corner-shape:bevel;
+	.agh-select-menu {
+		border-radius: var(--agh-chamfer-sm);
+		corner-shape: bevel;
 	}
 
 	/* 页脚玻璃胶囊：参考稿的胶囊只切右上 + 左下 */
-	.agh-footer-link a.agh-glass-btn{
-		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
-		corner-shape:round bevel round bevel;
+	.agh-footer-link a.agh-glass-btn {
+		border-radius: 0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 步骤序号方块：20px 小方块，切角与开关轨道同比例 */
-	.agh-step-no{
-		border-radius:0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
-		corner-shape:round bevel round bevel;
+	.agh-step-no {
+		border-radius: 0 var(--agh-chamfer-xs) 0 var(--agh-chamfer-xs);
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 微标签（规则标签 / 来源 / Beta）：12~16px 高，切 3px 与开关滑块同比例 */
 	.agh-rule-tag,
 	.agh-rule-source,
-	.agh-beta-tag{
-		border-radius:0 3px 0 3px;
-		corner-shape:round bevel round bevel;
+	.agh-beta-tag {
+		border-radius: 0 3px 0 3px;
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 下拉菜单选项：选中块同样切角 */
 	.agh-select-menu .agh-option,
-	.agh-seg button{
-		border-radius:0 3px 0 3px;
-		corner-shape:round bevel round bevel;
+	.agh-seg button {
+		border-radius: 0 3px 0 3px;
+		corner-shape: round bevel round bevel;
 	}
 
 	/* 开关：轨道 42×22 切 7px、滑块 16×16 切 3px，与参考图一致 */
-	.agh-switch > span{
-		border-radius:0 7px 0 7px;
-		corner-shape:round bevel round bevel;
+	.agh-switch > span {
+		border-radius: 0 7px 0 7px;
+		corner-shape: round bevel round bevel;
 	}
-	.agh-switch > span::after{
-		border-radius:0 3px 0 3px;
-		corner-shape:round bevel round bevel;
+	.agh-switch > span::after {
+		border-radius: 0 3px 0 3px;
+		corner-shape: round bevel round bevel;
 	}
 }

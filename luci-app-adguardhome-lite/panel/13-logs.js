@@ -37,6 +37,59 @@
 		}
 	}
 
+	// 配置导出：直接走浏览器下载，令牌放在查询串里由后端校验
+	function exportBackup() {
+		var msgEl = $('agh-backup-msg');
+		if (!U.backupExport) return;
+		setMsg(msgEl, '正在打包配置...', '');
+		var url = U.backupExport + (U.backupExport.indexOf('?') >= 0 ? '&' : '?') +
+			'token=' + encodeURIComponent(TOKEN);
+		var a = document.createElement('a');
+		a.href = url;
+		a.download = '';
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		setTimeout(function () { setMsg(msgEl, '已开始下载配置文件。', 'ok'); }, 600);
+	}
+
+	// 配置导入：先读文件内容，再交给后端校验并写入
+	function importBackup() {
+		var fileEl = $('agh-backup-file');
+		var msgEl = $('agh-backup-msg');
+		if (!fileEl) return;
+		fileEl.value = '';
+		fileEl.onchange = async function () {
+			var file = fileEl.files && fileEl.files[0];
+			if (!file) return;
+			if (file.size > 1048576) {
+				setMsg(msgEl, '配置文件过大，最大支持 1MB。', 'bad');
+				return;
+			}
+			if (!(await aghConfirm('导入会覆盖当前 AdGuard Home 配置并重启服务，确定继续？'))) return;
+			setMsg(msgEl, '正在读取并校验配置...', '');
+			try {
+				var text = await file.text();
+				var d = await apiPost(U.backupImport, { payload: text }, 60000);
+				var parts = [];
+				if (d.filters) parts.push(d.filters + ' 个订阅');
+				if (d.rules) parts.push(d.rules + ' 条自定义规则');
+				setMsg(msgEl, '导入完成' + (parts.length ? '（已恢复 ' + parts.join('、') + '）' : '') +
+					'，正在重启服务...', 'ok');
+				showToast('配置已导入', 'ok');
+				if (d.warning) showToast(d.warning, 'bad');
+				pollAction(function () {
+					refreshStatus(true);
+					loadFilters(true);
+					loadYaml();
+				});
+			} catch (err) {
+				handleApiError(err, msgEl);
+			}
+		};
+		fileEl.click();
+	}
+
 	async function loadLogs() {
 		var box = $('agh-log-box');
 		if (!box) return;

@@ -1,135 +1,214 @@
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/space-grotesk-400.woff2") format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:500;font-display:swap;src:url("fonts/space-grotesk-500.woff2") format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:600;font-display:swap;src:url("fonts/space-grotesk-600.woff2") format("woff2")}
-@font-face{font-family:"Space Grotesk";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/space-grotesk-700.woff2") format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;src:url("fonts/jetbrains-mono-400.woff2") format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:700;font-display:swap;src:url("fonts/jetbrains-mono-700.woff2") format("woff2")}
+@font-face {
+	font-family: 'Space Grotesk';
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url('fonts/space-grotesk-400.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'Space Grotesk';
+	font-style: normal;
+	font-weight: 500;
+	font-display: swap;
+	src: url('fonts/space-grotesk-500.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'Space Grotesk';
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+	src: url('fonts/space-grotesk-600.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'Space Grotesk';
+	font-style: normal;
+	font-weight: 700;
+	font-display: swap;
+	src: url('fonts/space-grotesk-700.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'JetBrains Mono';
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+	src: url('fonts/jetbrains-mono-400.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'JetBrains Mono';
+	font-style: normal;
+	font-weight: 700;
+	font-display: swap;
+	src: url('fonts/jetbrains-mono-700.woff2') format('woff2');
+}
 
 /* AdGuard Home 管理中心 · 主题变量（亮 / 暗双主题）
    风格参考 PAVISE：近黑底色 + 荧光绿强调、细描边卡片、斜向发丝线背景。
    仅作用于 iframe 内部，不加载任何 LuCI 主题样式。 */
 
-:root{
-	--agh-bg:#f4f6f5;              /* 近白中性：页面画布 */
-	--agh-surface:#ffffff;
-	--agh-card-bg:#ffffff;         /* 参考稿卡片是纯白平面，不叠渐变 */
-	--agh-surface-2:#f4f7f5;
-	--agh-surface-3:#e8eeea;
-	--agh-text:#26332b;
-	--agh-strong:#0d1a12;
-	--agh-muted:#6b7a71;
-	--agh-muted-2:#42544a;
-	--agh-border:#e5e9e7;
-	--agh-border-strong:#d0d9d4;
-	--agh-primary:#0e9c56;         /* 主操作 / 链接：参考稿的翠绿 */
-	--agh-primary-2:#1aa35c;       /* 亮绿：悬停 / 焦点强调 */
-	--agh-primary-soft:#e8f5ee;
-	--agh-on-primary:#ffffff;
-	--agh-accent-grad:#12a35c;     /* 参考稿按钮是实心翠绿，无渐变 */
-	--agh-success:#0e9c56;
-	--agh-success-soft:#e8f5ee;
-	--agh-warning:#94600b;
-	--agh-warning-soft:#fdf4e2;
-	--agh-danger:#b3261e;
-	--agh-danger-soft:#fdeceb;
-	--agh-ring:rgba(18,163,92,.16);
-	--agh-tab-active-bg:#e8f5ee;
-	--agh-tab-active-border:#b9e2cb;
-	--agh-glow:rgba(18,163,92,.05);         /* 画布顶部柔光 */
-	--agh-line:rgba(15,45,30,.04);          /* 斜向发丝线 */
-	--agh-card-shadow:none;
-	--agh-radius:10px;
-	--agh-radius-sm:8px;
-	--agh-radius-xs:6px;
+:root {
+	--agh-bg: #f4f6f5; /* 近白中性：页面画布 */
+	--agh-surface: #ffffff;
+	--agh-card-bg: #ffffff; /* 参考稿卡片是纯白平面，不叠渐变 */
+	--agh-surface-2: #f4f7f5;
+	--agh-surface-3: #e8eeea;
+	--agh-text: #26332b;
+	--agh-strong: #0d1a12;
+	--agh-muted: #6b7a71;
+	--agh-muted-2: #42544a;
+	--agh-border: #e5e9e7;
+	--agh-border-strong: #d0d9d4;
+	--agh-primary: #0e9c56; /* 主操作 / 链接：参考稿的翠绿 */
+	--agh-primary-2: #1aa35c; /* 亮绿：悬停 / 焦点强调 */
+	--agh-primary-soft: #e8f5ee;
+	--agh-on-primary: #ffffff;
+	--agh-accent-grad: #12a35c; /* 参考稿按钮是实心翠绿，无渐变 */
+	--agh-success: #0e9c56;
+	--agh-success-soft: #e8f5ee;
+	--agh-warning: #94600b;
+	--agh-warning-soft: #fdf4e2;
+	--agh-danger: #b3261e;
+	--agh-danger-soft: #fdeceb;
+	--agh-ring: rgba(18, 163, 92, 0.16);
+	--agh-tab-active-bg: #e8f5ee;
+	--agh-tab-active-border: #b9e2cb;
+	--agh-glow: rgba(18, 163, 92, 0.05); /* 画布顶部柔光 */
+	--agh-line: rgba(15, 45, 30, 0.04); /* 斜向发丝线 */
+	--agh-card-shadow: none;
+	--agh-radius: 10px;
+	--agh-radius-sm: 8px;
+	--agh-radius-xs: 6px;
 	/* 参考稿的控件不是圆角，而是右上 + 左下两个 45° 切角；
 	   实测切角≈高度的 23%（38px 按钮→9px、23px 胶囊→6px） */
-	--agh-chamfer:8px;
-	--agh-chamfer-sm:6px;
-	--agh-chamfer-xs:5px;
-	--agh-section-bar:linear-gradient(180deg,var(--agh-primary-2),var(--agh-primary));
-	--agh-font:"Space Grotesk","Noto Sans SC",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-	--agh-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-	--agh-z-top:20;
+	--agh-chamfer: 8px;
+	--agh-chamfer-sm: 6px;
+	--agh-chamfer-xs: 5px;
+	--agh-section-bar: linear-gradient(180deg, var(--agh-primary-2), var(--agh-primary));
+	--agh-font: 'Space Grotesk', 'Noto Sans SC', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+	--agh-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--agh-z-top: 20;
 }
 
 /* 暗色：近黑底、荧光绿描边做“高度”，文字用浅灰到近白的三级亮度，
    长时间看日志不累；强调色只用在主操作、选中态与关键数值上。 */
-html.agh-dark{
-	--agh-bg:#080b0a;
-	--agh-surface:#0c100f;
-	--agh-card-bg:#0e1211;
-	--agh-surface-2:#121715;
-	--agh-surface-3:#182220;
-	--agh-text:#d3dfd9;
-	--agh-strong:#edf7f2;
-	--agh-muted:#7e918a;
-	--agh-muted-2:#a8bbb4;
-	--agh-border:#1c2724;
-	--agh-border-strong:#2b3b36;
-	--agh-primary:#2ee08b;
-	--agh-primary-2:#6cf5ae;
-	--agh-primary-soft:#0c2a1b;
-	--agh-on-primary:#04170c;
-	--agh-accent-grad:#22cf7c;
-	--agh-success:#3fe08a;
-	--agh-success-soft:#0f2a1c;
-	--agh-warning:#e5b75f;
-	--agh-warning-soft:#2f2514;
-	--agh-danger:#f4796d;
-	--agh-danger-soft:#301a18;
-	--agh-ring:rgba(63,224,138,.24);
-	--agh-tab-active-bg:rgba(43,224,138,.10);
-	--agh-tab-active-border:rgba(43,224,138,.45);
-	--agh-glow:rgba(63,224,138,.10);
-	--agh-line:rgba(63,224,138,.06);
-	--agh-card-shadow:none;
+html.agh-dark {
+	--agh-bg: #080b0a;
+	--agh-surface: #0c100f;
+	--agh-card-bg: #0e1211;
+	--agh-surface-2: #121715;
+	--agh-surface-3: #182220;
+	--agh-text: #d3dfd9;
+	--agh-strong: #edf7f2;
+	--agh-muted: #7e918a;
+	--agh-muted-2: #a8bbb4;
+	--agh-border: #1c2724;
+	--agh-border-strong: #2b3b36;
+	--agh-primary: #2ee08b;
+	--agh-primary-2: #6cf5ae;
+	--agh-primary-soft: #0c2a1b;
+	--agh-on-primary: #04170c;
+	--agh-accent-grad: #22cf7c;
+	--agh-success: #3fe08a;
+	--agh-success-soft: #0f2a1c;
+	--agh-warning: #e5b75f;
+	--agh-warning-soft: #2f2514;
+	--agh-danger: #f4796d;
+	--agh-danger-soft: #301a18;
+	--agh-ring: rgba(63, 224, 138, 0.24);
+	--agh-tab-active-bg: rgba(43, 224, 138, 0.1);
+	--agh-tab-active-border: rgba(43, 224, 138, 0.45);
+	--agh-glow: rgba(63, 224, 138, 0.1);
+	--agh-line: rgba(63, 224, 138, 0.06);
+	--agh-card-shadow: none;
 }
 
 /* color-scheme 挂在面板容器上，不放 html：否则暗色下浏览器会把 iframe 画布涂成不透明黑，
    居中留白处就会露出两块黑边（浅色模式不会） */
-.agh-app{color-scheme:light}
-html.agh-dark .agh-app{color-scheme:dark}
-
-*,*::before,*::after{box-sizing:border-box}
-
-html,body{margin:0;padding:0;min-height:0;background:var(--agh-bg)}
-
-body{
-	font-family:var(--agh-font);
-	font-size:13.5px;
-	line-height:1.6;
-	color:var(--agh-text);
-	background:transparent;
-	-webkit-font-smoothing:antialiased;
+.agh-app {
+	color-scheme: light;
+}
+html.agh-dark .agh-app {
+	color-scheme: dark;
 }
 
-button,input,select,textarea{font:inherit;color:inherit}
-
-h1,h2,h3,h4{margin:0;text-wrap:balance}
-p{text-wrap:pretty}
-
-a{color:var(--agh-primary);text-decoration:none}
-a:hover{text-decoration:underline}
-
-code{
-	font-family:var(--agh-mono);
-	font-size:11.5px;
-	padding:1px 4px;
-	border-radius:4px;
-	background:var(--agh-surface-3);
-	color:var(--agh-muted-2);
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
 }
 
-::selection{background:var(--agh-primary-soft);color:var(--agh-strong)}
+html,
+body {
+	margin: 0;
+	padding: 0;
+	min-height: 0;
+	background: var(--agh-bg);
+}
 
-[hidden]{display:none !important}
+body {
+	font-family: var(--agh-font);
+	font-size: 13.5px;
+	line-height: 1.6;
+	color: var(--agh-text);
+	background: transparent;
+	-webkit-font-smoothing: antialiased;
+}
 
-:focus-visible{outline:2px solid var(--agh-primary);outline-offset:2px}
+button,
+input,
+select,
+textarea {
+	font: inherit;
+	color: inherit;
+}
 
-@media (prefers-reduced-motion:reduce){
-	*,*::before,*::after{
-		transition-duration:.001ms !important;
-		animation-duration:.001ms !important;
-		animation-iteration-count:1 !important;
+h1,
+h2,
+h3,
+h4 {
+	margin: 0;
+	text-wrap: balance;
+}
+p {
+	text-wrap: pretty;
+}
+
+a {
+	color: var(--agh-primary);
+	text-decoration: none;
+}
+a:hover {
+	text-decoration: underline;
+}
+
+code {
+	font-family: var(--agh-mono);
+	font-size: 11.5px;
+	padding: 1px 4px;
+	border-radius: 4px;
+	background: var(--agh-surface-3);
+	color: var(--agh-muted-2);
+}
+
+::selection {
+	background: var(--agh-primary-soft);
+	color: var(--agh-strong);
+}
+
+[hidden] {
+	display: none !important;
+}
+
+:focus-visible {
+	outline: 2px solid var(--agh-primary);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition-duration: 0.001ms !important;
+		animation-duration: 0.001ms !important;
+		animation-iteration-count: 1 !important;
 	}
 }

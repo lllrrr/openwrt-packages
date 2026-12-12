@@ -31,6 +31,9 @@
 		if ($('agh-set-layout')) $('agh-set-layout').onchange = function () {
 			setLayout(this.value, true);
 		};
+		if ($('agh-set-theme')) $('agh-set-theme').onchange = function () {
+			setTheme(this.value);
+		};
 		if ($('agh-legacy-clean')) $('agh-legacy-clean').onclick = cleanLegacy;
 		if ($('agh-selftest-btn')) $('agh-selftest-btn').onclick = runSelftest;
 		if ($('agh-selftest-close')) $('agh-selftest-close').onclick = closeSelftestModal;
@@ -83,6 +86,7 @@
 		bindFilterSwitch('agh-filter-safebrowsing', 'safebrowsing');
 		bindMemoryTrim();
 		bindPresetSource();
+		bindFilterInterval();
 		bindFilterRefresh();
 
 		// 成人内容拦截与家长控制功能重叠，开启其中一个时自动关闭另一个
@@ -239,6 +243,8 @@
 		};
 		if ($('agh-yaml-save')) $('agh-yaml-save').onclick = saveYaml;
 		if ($('agh-yaml-editor')) $('agh-yaml-editor').oninput = updateYamlCount;
+		if ($('agh-backup-export')) $('agh-backup-export').onclick = exportBackup;
+		if ($('agh-backup-import')) $('agh-backup-import').onclick = importBackup;
 
 		if ($('agh-log-refresh')) {
 			$('agh-log-refresh').onclick = async function () {

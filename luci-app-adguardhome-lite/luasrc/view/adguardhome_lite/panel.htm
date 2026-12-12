@@ -24,10 +24,10 @@
 				localStorage.removeItem('agh-theme');
 				var saved = localStorage.getItem('agh-theme-pin');
 				var q = /[?&]agh_theme=(dark|light)/.exec(search);
+				// auto 表示跟随系统；空表示跟随外层主题
 				var theme = (saved === 'dark' || saved === 'light') ? saved : (q ? q[1] : '');
-				if (theme !== 'dark' && theme !== 'light') {
-					theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-				}
+				if (saved === 'auto') theme = '';
+				if (theme !== 'dark' && theme !== 'light') theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
 				if (theme === 'dark') document.documentElement.classList.add('agh-dark');
 				// 布局：本地记住的选择优先，其次是服务端 uci 配置
 				var pin = localStorage.getItem('agh-layout-pin');
@@ -49,8 +49,7 @@
 	<link rel="stylesheet" href="<%=resource%>/adguardhome-lite/panel.css?v=<%=_asset_ver("panel.css", "20261208b")%>">
 	<script>
 		window.AGH = {
-			token: "<%=_token%>",
-			layout: "<%=_layout%>",
+			token: "<%=_token%>", layout: "<%=_layout%>",
 			urls: {
 				status:       "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[status]])%>",
 				session:      "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[session]])%>",
@@ -71,6 +70,8 @@
 				retention:    "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[retention_save]])%>",
 				yamlGet:      "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[yaml_get]])%>",
 				yamlSave:     "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[yaml_save]])%>",
+				backupExport: "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[backup_export]])%>",
+				backupImport: "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[backup_import]])%>",
 				legacyScan:   "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[legacy_scan]])%>",
 				legacyClean:  "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[legacy_clean]])%>",
 				selftest:     "<%=url([[admin]], [[services]], [[adguardhome_lite]], [[selftest]])%>"

@@ -3,7 +3,8 @@
 	}
 
 	// 旧版会把主题自动写进 agh-theme，导致外层主题变了面板也不再跟随，
-	// 这里只把手动选择存到 agh-theme-pin，并清掉旧的自动值
+	// 这里只把手动选择存到 agh-theme-pin，并清掉旧的自动值。
+	// 取值：dark / light 为手动指定，auto 为跟随系统，空为跟随外层主题。
 	var THEME_PIN = 'agh-theme-pin';
 
 	// 外层 LuCI / Argon 主题（wrapper 通过 agh_theme 参数与 postMessage 下发），
@@ -14,21 +15,41 @@
 		if (qm) parentTheme = qm[1];
 	} catch (e) { /* 忽略 */ }
 
-	function savedTheme() {
+	function systemTheme() {
+		try {
+			if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+		} catch (e) { /* 忽略 */ }
+		return 'light';
+	}
+
+	function themePref() {
 		try {
 			localStorage.removeItem('agh-theme');
 			var saved = localStorage.getItem(THEME_PIN) || '';
-			return (saved === 'dark' || saved === 'light') ? saved : '';
+			return (saved === 'dark' || saved === 'light' || saved === 'auto') ? saved : '';
 		} catch (e) {
 			return '';
 		}
 	}
 
+	function savedTheme() {
+		var pref = themePref();
+		return (pref === 'dark' || pref === 'light') ? pref : '';
+	}
+
 	function setSavedTheme(theme) {
 		try {
-			if (theme) localStorage.setItem(THEME_PIN, theme);
+			if (theme === 'dark' || theme === 'light' || theme === 'auto') localStorage.setItem(THEME_PIN, theme);
 			else localStorage.removeItem(THEME_PIN);
 		} catch (e) { /* 隐私模式下忽略 */ }
+	}
+
+	// 实际生效的主题：手动选择优先，其次外层主题，最后跟随系统
+	function resolveTheme() {
+		var pref = themePref();
+		if (pref === 'dark' || pref === 'light') return pref;
+		if (pref === 'auto') return systemTheme();
+		return parentTheme || systemTheme();
 	}
 
 	function applyTheme(theme) {
@@ -41,6 +62,11 @@
 			var label = dark ? '切换为浅色' : '切换为暗色';
 			btn.title = label;
 			btn.setAttribute('aria-label', label);
+		}
+		var sel = $('agh-set-theme');
+		if (sel) {
+			var want = themePref();
+			if (sel.value !== want) sel.value = want;
 		}
 		reportSurface();
 	}
@@ -60,11 +86,16 @@
 	}
 
 	function initTheme() {
-		var theme = savedTheme() || parentTheme;
-		if (theme !== 'dark' && theme !== 'light') {
-			theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-		}
-		applyTheme(theme);
+		applyTheme(resolveTheme());
+		// 系统明暗变化时，跟随系统 / 跟随外层的用户无需刷新即可生效
+		try {
+			var mq = window.matchMedia('(prefers-color-scheme: dark)');
+			if (mq && mq.addEventListener) {
+				mq.addEventListener('change', function () {
+					if (!savedTheme()) applyTheme(resolveTheme());
+				});
+			}
+		} catch (e) { /* 旧浏览器忽略 */ }
 	}
 
 	function toggleTheme() {
@@ -72,6 +103,13 @@
 		// 切回与外层主题一致时取消手动覆盖，继续跟随外层主题
 		setSavedTheme(parentTheme && next === parentTheme ? '' : next);
 		applyTheme(next);
+	}
+
+	// 设置页主题下拉：跟随外层 / 跟随系统 / 强制浅色 / 强制暗色
+	function setTheme(mode) {
+		if (mode !== 'dark' && mode !== 'light' && mode !== 'auto') mode = '';
+		setSavedTheme(mode);
+		applyTheme(resolveTheme());
 	}
 
 	// 跟随外层 LuCI（明暗）与 Argon 主题
@@ -83,7 +121,7 @@
 			if (data.mode !== 'dark' && data.mode !== 'light') return;
 			parentTheme = data.mode;
 			// 用户手动选过主题就不再被外层覆盖
-			if (!savedTheme()) applyTheme(data.mode);
+			if (!savedTheme()) applyTheme(resolveTheme());
 		});
 	}
 

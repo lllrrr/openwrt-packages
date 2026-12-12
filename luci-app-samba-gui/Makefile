@@ -14,4 +14,12 @@ PKG_MAINTAINER:=luci-app-samba-gui
 
 include $(TOPDIR)/feeds/luci/luci.mk
 
+# 保险：源码经 Windows 中转可能丢失执行位，安装/镜像构建时强制补齐
+define Package/$(PKG_NAME)/postinst
+#!/bin/sh
+[ -f /usr/libexec/samba-gui.sh ] && chmod 755 /usr/libexec/samba-gui.sh
+[ -f /etc/hotplug.d/block/60-samba-gui-autoscan ] && chmod 755 /etc/hotplug.d/block/60-samba-gui-autoscan
+exit 0
+endef
+
 # call BuildPackage - OpenWrt buildroot signature

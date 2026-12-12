@@ -5,97 +5,25 @@ local M = {}
 
 local parental_service = require "luci.model.adguardhome_lite.parental"
 
--- 预置规则来自自建规则仓库，按设备内存分三档，每档由若干已去重的分类文件组成
--- 三个下载源目录结构一致，可随时切换，默认 jsDelivr
-local PRESET_SOURCES = {
-    jsdelivr = "https://cdn.jsdelivr.net/gh/Ozero-top/AdguardHome-Rrules@dist/",
-    github = "https://raw.githubusercontent.com/Ozero-top/AdguardHome-Rrules/dist/",
-    custom = "https://agh.ozero.top/git/AdguardHome-Rrules/agh-dist/"
-}
-local PRESET_SOURCE_DEFAULT = "jsdelivr"
--- 首选源失败时的尝试顺序（不含首选源本身）
-local PRESET_SOURCE_ORDER = { "github", "jsdelivr", "custom" }
+local preset = require "luci.model.adguardhome_lite.preset"
 
-local function preset_source(cfg)
-    local s = tostring(cfg("preset_source", PRESET_SOURCE_DEFAULT) or "")
-    if not PRESET_SOURCES[s] then
-        s = PRESET_SOURCE_DEFAULT
-    end
-    return s
-end
-
-local PRESET_TIERS = {
-    ["512"] = { "security", "chinese", "ads" },
-    ["1024"] = { "security", "chinese", "tracking", "ads" },
-    ["2048"] = { "security", "chinese", "tracking", "ads", "annoyances", "intl" }
-}
-local PRESET_NAMES = {
-    security = "AGH 安全防护",
-    chinese = "AGH 中文广告",
-    ads = "AGH 全站广告",
-    tracking = "AGH 跟踪统计",
-    annoyances = "AGH 网页干扰",
-    intl = "AGH 外语分区"
-}
-
--- 旧版模板内置的第三方整包订阅，切换档位时一并清理，避免重复生效
-local LEGACY_PATTERNS = {
-    "adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt",
-    "adguardteam.github.io/HostlistsRegistry/assets/filter_2.txt",
-    "adguardteam.github.io/HostlistsRegistry/assets/filter_3.txt",
-    "adguardteam.github.io/HostlistsRegistry/assets/filter_4.txt",
-    "anti-ad.net/easylist.txt",
-    "Cats-Team/AdRules",
-    "AWAvenue-Ads-Rule",
-    "8680/GOODBYEADS",
-    "big.oisd.nl",
-    "hagezi/dns-blocklists"
-}
-local LEGACY_WHITELIST = "8680/GOODBYEADS"
-
--- 识别预置规则地址（含反代前缀），返回 allowlist.txt 或 512/ads.txt 这样的相对路径
-local function preset_path(url)
-    for _, base in pairs(PRESET_SOURCES) do
-        local i = url:find(base, 1, true)
-        if i then
-            return url:sub(i + #base)
-        end
-    end
-    return nil
-end
-
-local function matches_any(url, patterns)
-    for _, p in ipairs(patterns) do
-        if url:find(p, 1, true) then
-            return true
-        end
-    end
-    return false
-end
-
--- 订阅更新日志：切换下载源与手动更新共用，只保留最近 100 条
-local function append_filter_log(fs, RUN, line)
-    local logfile = RUN .. "_filter.log"
-    local hist = fs.readfile(logfile) or ""
-    local kept = {}
-    for item in (hist .. "\n"):gmatch("([^\n]*)\n") do
-        if item ~= "" then
-            kept[#kept + 1] = item
-        end
-    end
-    if #kept >= 100 then
-        local trimmed = {}
-        for i = #kept - 99, #kept do
-            trimmed[#trimmed + 1] = kept[i]
-        end
-        kept = trimmed
-    end
-    fs.writefile(logfile, table.concat(kept, "\n") .. "\n" .. line)
-end
+-- 预置规则清单（下载源、内存档位、订阅更新日志）集中在 preset.lua，
+-- 这里只保留动作分发与 AdGuard Home 接口调用。
+local PRESET_SOURCES = preset.SOURCES
+local PRESET_SOURCE_ORDER = preset.SOURCE_ORDER
+local PRESET_TIERS = preset.TIERS
+local PRESET_NAMES = preset.NAMES
+local preset_source = preset.source
+local preset_path = preset.path
+local mem_total_kb = preset.mem_total_kb
+local mem_tier = preset.mem_tier
+local mem_low = preset.mem_low
+local append_filter_log = preset.append_log
 
 function M.filters_get(ctx)
     local http, cfg, yaml_safe_search_enabled, yaml_section_scalar = ctx.http, ctx.cfg, ctx.yaml_safe_search_enabled, ctx.yaml_section_scalar
     local agh_api = ctx.agh_api
+    local mem_kb = mem_total_kb(ctx.fs)
     http.header("Cache-Control", "no-store")
     http.prepare_content("application/json")
 
@@ -140,6 +68,13 @@ function M.filters_get(ctx)
         filtering_enabled = (data.enabled == true) or (data.filtering_enabled == true),
         filters = filters,
         user_rules = data.user_rules or {},
+        -- 订阅自动更新间隔（小时），面板上可改
+        interval = tonumber(data.interval) or 24,
+        -- 设备内存与建议档位：面板用来提示当前档位是否与内存匹配
+        mem_total_mb = mem_kb and math.floor(mem_kb / 1024) or nil,
+        mem_tier = mem_tier(mem_kb),
+        -- 内存偏小时首次只写入精简档，面板据此提示用户
+        mem_low = mem_low(mem_kb),
         preset_source = preset_source(cfg),
         safesearch = safesearch,
         parental = parental,
@@ -260,7 +195,7 @@ function M.filters_save(ctx)
         repoint(st.whitelist_filters, true)
 
         -- 切换源会立即重新下载列表，记入订阅更新日志
-        local labels = { jsdelivr = "jsDelivr", github = "GitHub 直连", custom = "自建备用" }
+        local labels = { jsdelivr = "jsDelivr", github = "GitHub 直连" }
         append_filter_log(fs, RUN, string.format("%s 切换下载源为 %s：迁移 %d 个列表%s",
             os.date("%Y-%m-%d %H:%M:%S"), labels[src], migrated,
             #failed > 0 and ("，失败 " .. #failed .. " 个") or ""))
@@ -357,28 +292,6 @@ function M.filters_save(ctx)
             end
         end
 
-        -- 清理旧版模板内置的第三方整包订阅，用户自行添加的订阅不匹配特征串，保持不动
-        for url in pairs(existing) do
-            if not preset_path(url) and matches_any(url, LEGACY_PATTERNS) then
-                if agh_api("/control/filtering/remove_url", "POST", jsonc.stringify({
-                    url = url,
-                    whitelist = false
-                })) == "200" then
-                    changed = changed + 1
-                end
-            end
-        end
-        for url in pairs(existing_white) do
-            if url:find(LEGACY_WHITELIST, 1, true) then
-                if agh_api("/control/filtering/remove_url", "POST", jsonc.stringify({
-                    url = url,
-                    whitelist = true
-                })) == "200" then
-                    changed = changed + 1
-                end
-            end
-        end
-
         local kept = 0
         for path, name in pairs(want) do
             local url = preset_existing[path]
@@ -422,16 +335,17 @@ function M.filters_save(ctx)
             end
         end
 
+        -- 个别分类下载失败（上游尚未发布该档位文件、临时 404 等）不影响其它列表，
+        -- 记入订阅更新日志后照常返回成功，避免整次切换档位失败。
         if #failed > 0 then
-            json_error(string.format(
-                "规则列表添加失败：%s。请检查路由器能否访问 GitHub / jsDelivr，或在插件配置中更换 GitHub 反代。",
-                failed[1]), nil, "rule_action_failed")
-            return
+            table.sort(failed)
+            append_filter_log(fs, RUN, string.format("%s 切换 %s 档：跳过 %d 个不可用列表（%s）",
+                os.date("%Y-%m-%d %H:%M:%S"), tier, #failed, table.concat(failed, "、")))
         end
 
         http.header("Cache-Control", "no-store")
         http.prepare_content("application/json")
-        http.write_json({ ok = true, tier = tier, changed = changed, kept = kept })
+        http.write_json({ ok = true, tier = tier, changed = changed, kept = kept, skipped = failed })
         return
     elseif act == "refresh" then
         -- 手动更新：让 AdGuard Home 立即重新下载已启用的订阅列表（黑名单、白名单各刷一次）
@@ -483,6 +397,26 @@ function M.filters_save(ctx)
         http.prepare_content("application/json")
         http.write_json({ ok = true, updated = updated })
         return
+    elseif act == "interval" then
+        -- 调整订阅自动更新间隔（小时），必须连 enabled 一起提交，否则会把总开关关掉
+        local interval = tonumber(http.formvalue("interval") or "")
+        if not interval or interval < 1 or interval > 168 then
+            json_error("更新间隔需在 1 ~ 168 小时之间。", nil, "rule_action_failed")
+            return
+        end
+
+        local _, sresp = agh_api("/control/filtering/status", "GET")
+        local st = jsonc.parse(sresp)
+        if not st or type(st) ~= "table" then
+            json_error("读取过滤规则失败，请确认 AdGuard Home 正在运行。", nil, "rule_fetch_failed")
+            return
+        end
+
+        req_path = "/control/filtering/config"
+        body = jsonc.stringify({
+            enabled = st.enabled == true,
+            interval = math.floor(interval)
+        })
     elseif act == "feature" then
         local feature = http.formvalue("feature") or ""
         local value = http.formvalue("value") == "1"

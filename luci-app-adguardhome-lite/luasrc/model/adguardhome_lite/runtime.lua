@@ -288,6 +288,7 @@ function M.build_ctx()
         busy_reason = M.busy_reason,
         start_action = M.start_action,
         require_post = M.require_post,
+        check_token = M.check_token,
         json_error = M.json_error,
         state_value = env.state_value,
         agh_client = M.agh_client,

@@ -101,6 +101,17 @@
 							</select>
 						</div>
 
+						<div class="agh-field">
+							<label for="agh-set-theme"><%:Theme%></label>
+							<select id="agh-set-theme">
+								<option value=""><%:Follow LuCI Theme%></option>
+								<option value="auto"><%:Follow System%></option>
+								<option value="dark"><%:Dark%></option>
+								<option value="light"><%:Light%></option>
+							</select>
+							<p class="agh-hint"><%:Theme is remembered in this browser only.%></p>
+						</div>
+
 						<div class="agh-field agh-span-full">
 							<label for="agh-set-bypass-clients">不参与接管的客户端 IP / CIDR</label>
 							<input type="text" id="agh-set-bypass-clients" placeholder="192.168.1.50 192.168.2.0/24 fd00::5">

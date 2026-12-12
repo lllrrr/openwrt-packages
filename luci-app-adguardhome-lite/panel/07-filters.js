@@ -120,83 +120,8 @@
 		return filtersAction({ action: 'rules', rules: out.join('\n') });
 	}
 
-	// 订阅来源标签：先解析出域名再比较，避免用 substring 判断时被伪造地址绕过
-	function filterSource(url) {
-		var u = String(url || '');
-		var m = u.match(/^[a-z][a-z0-9+.-]*:\/\/([^\/?#]*)/i);
-		var host = (m ? m[1] : '').toLowerCase();
-		host = host.replace(/^[^@]*@/, '').replace(/:\d+$/, '');
-		if (!host) return '';
-		var isHost = function (name) {
-			return host === name || host.slice(-(name.length + 1)) === '.' + name;
-		};
-		if (isHost('cdn.jsdelivr.net')) return 'jsDelivr';
-		if (isHost('agh.ozero.top')) return '作者自建';
-		if (/(^|\.)gh-?proxy(\.|$)/.test(host) || /(^|\.)ghfast(\.|$)/.test(host)) return 'GitHub 反代';
-		if (isHost('github.com') || isHost('githubusercontent.com')) return 'GitHub 直连';
-		return host;
-	}
-
-	function renderFilters(d) {
-		var list = $('agh-filter-list');
-		if (!list) return;
-		var filters = toList(d && d.filters);
-		if (!filters.length) {
-			list.innerHTML = '<div class="agh-empty">还没有订阅规则</div>';
-			return;
-		}
-
-		var html = '';
-		var rowHtml = '';
-		for (var i = 0; i < filters.length; i++) {
-			var f = filters[i];
-			var wl = f.whitelist ? '1' : '0';
-			var tag = f.whitelist ? ' <span class="agh-rule-tag">白名单</span>' : '';
-			var src = filterSource(f.url);
-			rowHtml += '<div class="agh-rule" data-url="' + esc(f.url) + '" data-name="' + esc(f.name || f.url) + '" data-whitelist="' + wl + '" title="' + esc(f.url) + '">' +
-				'<input type="checkbox" class="agh-filter-toggle" ' + (f.enabled ? 'checked' : '') + '>' +
-				'<span class="agh-rule-name">' + esc(f.name || f.url) + tag + '</span>' +
-				(src ? '<span class="agh-rule-source">' + esc(src) + '</span>' : '') +
-				'<span class="agh-rule-meta agh-rule-count">' + (f.rules_count || 0) + ' 条</span>' +
-				'<button type="button" class="agh-btn agh-btn-danger agh-small-btn agh-filter-remove">删除</button>' +
-				'</div>';
-			// 每两条规则包成一行，保证同一行左右两侧的分隔线始终一致
-			if (i % 2 === 1 || i === filters.length - 1) {
-				html += '<div class="agh-rule-row">' + rowHtml + '</div>';
-				rowHtml = '';
-			}
-		}
-		list.innerHTML = html;
-
-		Array.prototype.slice.call(list.querySelectorAll('.agh-filter-toggle')).forEach(function (el) {
-			el.onchange = function () {
-				var row = el.closest('.agh-rule');
-				filtersAction({
-					action: 'toggle',
-					url: row.getAttribute('data-url'),
-					name: row.getAttribute('data-name'),
-					whitelist: row.getAttribute('data-whitelist'),
-					enabled: el.checked ? '1' : '0'
-				});
-			};
-		});
-		Array.prototype.slice.call(list.querySelectorAll('.agh-filter-remove')).forEach(function (el) {
-			el.onclick = async function () {
-				var row = el.closest('.agh-rule');
-				if (!(await aghConfirm('删除规则列表「' + row.getAttribute('data-name') + '」？'))) return;
-				filtersAction({
-					action: 'remove',
-					url: row.getAttribute('data-url'),
-					whitelist: row.getAttribute('data-whitelist')
-				});
-			};
-		});
-	}
-
 	// 按已启用的预置列表（地址里的档位目录）标记当前档位，选中档位高亮、其余保持浅色
-	function markMemoryTier(filters) {
-		var wrap = $('agh-memory-trim');
-		if (!wrap) return;
+	function markMemoryTier(filters, data) {
 		var used = {};
 		toList(filters).forEach(function (f) {
 			if (!f || !f.enabled) return;
@@ -204,12 +129,72 @@
 			if (m) used[m[1]] = (used[m[1]] || 0) + 1;
 		});
 		var best = '';
+		var total = 0;
 		for (var t in used) {
+			total += used[t];
 			if (used[t] > (used[best] || 0)) best = t;
 		}
-		Array.prototype.slice.call(wrap.querySelectorAll('button')).forEach(function (b) {
-			b.classList.toggle('is-active', b.getAttribute('data-tier') === best);
-		});
+		var wrap = $('agh-memory-trim');
+		if (wrap) {
+			Array.prototype.slice.call(wrap.querySelectorAll('button')).forEach(function (b) {
+				b.classList.toggle('is-active', b.getAttribute('data-tier') === best);
+			});
+			renderMemoryDrift(best, data);
+		}
+		renderMemoryLow(total, data);
+	}
+
+	// 内存档位漂移提示：设备内存变了（换机、扩容、恢复备份到别的设备）之后
+	// 当前订阅档位可能不再合适，这里只提示，切换动作仍由用户确认。
+	function renderMemoryDrift(best, data) {
+		var box = $('agh-memory-drift');
+		if (!box) return;
+		var tier = data && data.mem_tier;
+		if (!best || !tier || best === tier) {
+			box.hidden = true;
+			box.innerHTML = '';
+			return;
+		}
+		var label = function (v) {
+			return v === '512' ? '512MB' : (v === '1024' ? '1GB' : '2GB 及以上');
+		};
+		var mem = data.mem_total_mb ? ('约 ' + Math.round(data.mem_total_mb / 1024 * 10) / 10 + 'GB') : '';
+		box.hidden = false;
+		box.innerHTML = '';
+		var text = document.createElement('span');
+		text.textContent = '当前订阅为 ' + label(best) + ' 档，设备内存' + (mem ? ' ' + mem + ' ' : '') +
+			'建议用 ' + label(tier) + ' 档。';
+		var btn = document.createElement('button');
+		btn.type = 'button';
+		btn.className = 'agh-btn agh-btn-secondary agh-small-btn';
+		btn.textContent = '切换到 ' + label(tier);
+		btn.onclick = function () {
+			var target = $('agh-memory-trim');
+			var hit = null;
+			if (target) {
+				Array.prototype.slice.call(target.querySelectorAll('button')).forEach(function (b) {
+					if (b.getAttribute('data-tier') === tier) hit = b;
+				});
+			}
+			if (hit) hit.click();
+		};
+		box.appendChild(text);
+		box.appendChild(btn);
+	}
+
+	// 内存偏小：首次只写入精简档，提示用户可手动切换档位补充列表；
+	// 用户已经手动补到 3 个以上列表时不再提示，避免反复打扰
+	function renderMemoryLow(presetCount, data) {
+		var box = $('agh-memory-low');
+		if (!box) return;
+		if (!(data && data.mem_low) || presetCount > 2) {
+			box.hidden = true;
+			box.textContent = '';
+			return;
+		}
+		box.hidden = false;
+		box.textContent = '设备内存偏小，预置列表只写入安全防护与跟踪统计 2 个；' +
+			'需要更强拦截可手动切换到 512MB 档，但会明显占用可用内存。';
 	}
 
 	async function loadFilters(silent) {
@@ -221,13 +206,15 @@
 			if (!d.ok) throw new Error(d.error || '读取失败');
 			state.filters = toList(d.filters);
 			setFilterFlags(d);
-			markMemoryTier(d.filters);
+			markMemoryTier(d.filters, d);
 			renderFilters(d);
 			state.presetSource = d.preset_source || 'jsdelivr';
 			// 已下线的下载源回落到默认值，避免下拉框显示空白
 			if (state.presetSource !== 'jsdelivr' && state.presetSource !== 'github') state.presetSource = 'jsdelivr';
 			var srcSel = $('agh-preset-source');
 			if (srcSel) srcSel.value = state.presetSource;
+			var intervalSel = $('agh-filter-interval');
+			if (intervalSel && d.interval) intervalSel.value = String(d.interval);
 			setMsg(msg, '', '');
 		} catch (err) {
 			if (silent) return;
@@ -293,6 +280,8 @@
 		if (srcSel) srcSel.disabled = value;
 		var refreshBtn = $('agh-filter-refresh');
 		if (refreshBtn) refreshBtn.disabled = value;
+		var intervalSel = $('agh-filter-interval');
+		if (intervalSel) intervalSel.disabled = value;
 	}
 
 	// 按设备内存切换预置规则档位
@@ -313,7 +302,10 @@
 				if (msg) msg.textContent = '正在切换...';
 				try {
 					var d = await apiPost(U.filtersSave, { action: 'trim', tier: tier });
-					if (msg) msg.textContent = label + '：已订阅 ' + (d.kept || 0) + ' 个列表，变更 ' + (d.changed || 0) + ' 项';
+					var text = label + '：已订阅 ' + (d.kept || 0) + ' 个列表，变更 ' + (d.changed || 0) + ' 项';
+					var skipped = toList(d.skipped).length;
+					if (skipped) text += '，跳过 ' + skipped + ' 个不可用列表';
+					if (msg) msg.textContent = text;
 					showToast('已切换档位', 'ok');
 					await loadFilters();
 				} catch (err) {
@@ -359,6 +351,25 @@
 				await loadFilters(true);
 			} finally {
 				setFilterBusy(false);
+			}
+		};
+	}
+
+	// 订阅自动更新间隔：改完立即写回 AGH 的 filtering/config
+	function bindFilterInterval() {
+		var sel = $('agh-filter-interval');
+		if (!sel) return;
+		sel.onchange = async function () {
+			var msg = $('agh-filter-interval-msg');
+			var val = sel.value;
+			try {
+				await apiPost(U.filtersSave, { action: 'interval', interval: val });
+				if (msg) msg.textContent = '已改为每 ' + val + ' 小时更新';
+				showToast('自动更新间隔已生效', 'ok');
+			} catch (err) {
+				// 失败时回读服务端真实值，避免下拉框与实际不一致
+				handleApiError(err, msg);
+				await loadFilters(true);
 			}
 		};
 	}

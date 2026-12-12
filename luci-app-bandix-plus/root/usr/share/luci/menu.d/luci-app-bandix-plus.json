@@ -1,6 +1,6 @@
 {
 	"admin/network/bandix_plus": {
-		"title": "Bandix Plus",
+		"title": "流量监控 Plus",
 		"order": 89,
 		"action": {
 			"type": "alias",
