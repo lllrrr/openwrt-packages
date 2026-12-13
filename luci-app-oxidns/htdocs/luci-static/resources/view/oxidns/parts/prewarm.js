@@ -281,7 +281,7 @@ return baseclass.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Prewarm')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Keep popular domains resolved so the first visit is fast. A and AAAA records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml.')),
+				_('Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'table cbi-section-table' }, [
 					row(_('Enable prewarming'), E('div', {}, [

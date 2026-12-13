@@ -1092,6 +1092,12 @@ grep -q 'wait' root/usr/libexec/oxidns-prewarm
 # port 53, so it must not come back. bind-dig must be a hard package dependency
 # for a standalone install to have the required binary.
 grep -q 'dig +time=' root/usr/libexec/oxidns-prewarm
+# HTTPS (TYPE65) must be warmed alongside A/AAAA: modern browsers query it
+# directly and may skip address records, so omitting it leaves the hot record cold.
+if ! grep -q 'print "HTTPS " \$0' root/usr/libexec/oxidns-prewarm; then
+	echo "prewarmer must issue HTTPS (TYPE65) queries alongside A/AAAA" >&2
+	exit 1
+fi
 if grep -q 'nslookup' root/usr/libexec/oxidns-prewarm; then
 	echo "prewarmer must use dig (bind-dig), not nslookup" >&2
 	exit 1

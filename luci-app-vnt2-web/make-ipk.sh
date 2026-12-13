@@ -110,7 +110,6 @@ Source: package/$PKG
 SourceName: $PKG
 License: Apache-2.0
 Section: luci
-SectionName: luci
 Architecture: all
 Installed-Size: $isize
 Description: LuCI app for VNT2 web client (upload and control)

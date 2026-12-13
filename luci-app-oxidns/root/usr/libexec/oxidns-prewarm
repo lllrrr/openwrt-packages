@@ -1,7 +1,9 @@
 #!/bin/sh
 # Warm the OxiDNS cache by querying a local/listener address for every
-# configured domain (A and AAAA). Kept outside the OxiDNS core so this works
-# with release-installed binaries; all rules of the selected listener apply.
+# configured domain (A, AAAA and HTTPS/SVCB). Kept outside the OxiDNS core so
+# this works with release-installed binaries; all rules of the selected listener apply.
+# HTTPS (TYPE65) is warmed because modern browsers query it directly and may
+# skip A/AAAA when the record carries address hints; OxiDNS caches it by qtype.
 set -u
 
 PREWARM_DIR="${PREWARM_DIR:-/etc/oxidns}"
@@ -347,7 +349,7 @@ build_jobs() {
 				next
 			print tolower($0)
 		}
-	' "$PREWARM_FILE" 2>/dev/null | sort -u | awk '{ print "A " $0; print "AAAA " $0 }'
+	' "$PREWARM_FILE" 2>/dev/null | sort -u | awk '{ print "A " $0; print "AAAA " $0; print "HTTPS " $0 }'
 }
 
 # dig is a hard package dependency (bind-dig). The BusyBox resolver applet is

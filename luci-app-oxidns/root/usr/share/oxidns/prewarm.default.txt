@@ -1,8 +1,8 @@
 # OxiDNS 预热列表 / Prewarm list
 # 每行一个域名；空行和以 # 开头的行会被忽略。
 # One domain per line. Blank lines and lines starting with # are ignored.
-# A 和 AAAA 记录都会预热；修改后下一轮生效，也可在 LuCI 点击“立即预热”。
-# Both A and AAAA records are warmed. Changes apply on the next pass; use "Run now" to apply immediately.
+# A、AAAA 和 HTTPS 记录都会预热；修改后下一轮生效，也可在 LuCI 点击“立即预热”。
+# A, AAAA and HTTPS records are warmed. Changes apply on the next pass; use "Run now" to apply immediately.
 
 # ---- GitHub ----
 github.com
@@ -86,6 +86,56 @@ oaistatic.com
 persistent.oaistatic.com
 oaiusercontent.com
 files.oaiusercontent.com
+
+# =============================================================================
+# 实测慢查询域名 / Latency-proven domains
+# 来源：2026-12-13 从 honk DNS 面板提取的上游查询 >10ms 域名，按频率筛选。
+# 这些域名来自本机真实客户端画像，A/AAAA/HTTPS 三类查询都值得预热。
+# Source: extracted 2026-12-13 from the honk DNS panel (upstream queries >10ms),
+# ranked by frequency. They reflect real LAN client usage; A/AAAA/HTTPS all help.
+# -----------------------------------------------------------------------------
+# Apple 服务（推送 / 股市天气 / iCloud / iTunes）
+0-courier2.push.apple.com
+10-courier.push.apple.com
+15-courier2.push.apple.com
+24-courier.push.apple.com
+5-courier2.push.apple.com
+8-courier.push.apple.com
+attester.gateway.icloud.com
+gsp57-ssl-background.ls.apple.com
+init.push.apple.com
+stocks-data-service.apple.com
+stocks-data-service.v.aaplimg.com
+tether.edge.apple
+tether.v.aaplimg.com
+us-south-courier-4.push-apple.com.akadns.net
+us-south-courier-vs.push-apple.com.akadns.net
+uts-api.itunes.apple.com
+weather-data.apple.com
+# NTP 时间同步
+0.pool.ntp.org
+1.pool.ntp.org
+3.pool.ntp.org
+asia.pool.ntp.org
+hk.pool.ntp.org
+jp.pool.ntp.org
+ntp.nasa.gov
+sg.pool.ntp.org
+tw.pool.ntp.org
+# 其他（系统 / 开发工具 / 视频 / 其他服务）
+a.nel.cloudflare.com
+api.githubcopilot.com
+auto-public.sys.truenas.net
+brunhild.challenges.cloudflare.com
+carpt.net
+challenges.cloudflare.com
+frodo.douban.com
+i0.hdslb.com
+login.microsoftonline.com
+ocsp.digicert.com
+ollama.com
+tracker.hdtime.org
+usage.truenas.com
 
 # =============================================================================
 # 排除清单 / Excluded domains （以下均为注释，不会被预热）

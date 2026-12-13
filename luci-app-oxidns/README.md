@@ -112,7 +112,7 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 
 ## 域名预热（Prewarm）
 
-预热会遍历清单里的每个域名，向 OxiDNS 的本地监听口发起 A 和 AAAA 查询。查询经过该监听入口的规则链并进入缓存后，客户端首次访问这些域名时就能直接命中。**协议、目标 IP、端口默认全部从 `config.yaml` 的 `listen` 自动推导**，不用手填。
+预热会遍历清单里的每个域名，向 OxiDNS 的本地监听口发起 A、AAAA 和 HTTPS（TYPE65）查询。查询经过该监听入口的规则链并进入缓存后，客户端首次访问这些域名时就能直接命中。HTTPS 记录也纳入预热，是因为现代浏览器会直接查询它、并在记录带地址提示时跳过 A/AAAA；OxiDNS 按记录类型分别缓存。**协议、目标 IP、端口默认全部从 `config.yaml` 的 `listen` 自动推导**，不用手填。
 
 | 项目 | 默认值 |
 |---|---|

@@ -496,8 +496,8 @@ msgstr "正在安装上传的 OxiDNS 内核..."
 msgid "Interval (seconds)"
 msgstr "间隔（秒）"
 
-msgid "Keep popular domains resolved so the first visit is fast. A and AAAA records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
-msgstr "提前解析常用域名，让首次访问更快。A / AAAA 查询经由 OxiDNS 监听口发出；UDP/TCP 协议与目标地址均从 config.yaml 推导。"
+msgid "Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
+msgstr "提前解析常用域名，让首次访问更快。A / AAAA / HTTPS 查询经由 OxiDNS 监听口发出；UDP/TCP 协议与目标地址均从 config.yaml 推导。"
 
 msgid "Keyword (qname, domain, text...)"
 msgstr "关键词（qname、域名、文本...）"

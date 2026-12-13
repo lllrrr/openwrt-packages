@@ -494,7 +494,7 @@ msgstr ""
 msgid "Interval (seconds)"
 msgstr ""
 
-msgid "Keep popular domains resolved so the first visit is fast. A and AAAA records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
+msgid "Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
 msgstr ""
 
 msgid "Keyword (qname, domain, text...)"

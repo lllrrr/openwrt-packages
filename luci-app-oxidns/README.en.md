@@ -88,7 +88,7 @@ The template intentionally omits personal domains, fixed gateways and revision h
 
 ## DNS prewarming
 
-Prewarming walks the domain list and sends A and AAAA queries to the local OxiDNS listener. The queries pass through that listener's rule chain, fill the cache, and later client requests hit the cache directly. **Protocol, target IP and port are derived automatically from the `listen` value in `config.yaml`** — nothing to fill in by default.
+Prewarming walks the domain list and sends A, AAAA and HTTPS (TYPE65) queries to the local OxiDNS listener. The queries pass through that listener's rule chain, fill the cache, and later client requests hit the cache directly. HTTPS is included because modern browsers query it directly and may skip A/AAAA when the record carries address hints; OxiDNS caches each record type separately. **Protocol, target IP and port are derived automatically from the `listen` value in `config.yaml`** — nothing to fill in by default.
 
 | Item | Default |
 |---|---|
