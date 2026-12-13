@@ -63,7 +63,7 @@ cfip_sync_github() {
 	local_b64="$(cfip_base64_encode < "$file_path" | tr -d '\r\n')"
 
 	local get_code existing_sha="" remote_b64=""
-	get_code="$(curl -sS -o "$get_body" -w '%{http_code}' -H @"$hdr_file" "${api_url}?ref=${branch}" 2>/dev/null || true)"
+	get_code="$(curl -sS --connect-timeout 10 --max-time 30 -o "$get_body" -w '%{http_code}' -H @"$hdr_file" "${api_url}?ref=${branch}" 2>/dev/null || true)"
 	get_code="$(printf '%s' "$get_code" | tr -cd '0-9' | cut -c1-3)"
 	[ -z "$get_code" ] && get_code="000"
 
@@ -93,7 +93,7 @@ cfip_sync_github() {
 	json_dump > "$put_body"
 
 	local put_code
-	put_code="$(curl -sS -X PUT -o "$put_resp" -w '%{http_code}' \
+	put_code="$(curl -sS --connect-timeout 10 --max-time 30 -X PUT -o "$put_resp" -w '%{http_code}' \
 		-H @"$hdr_file" -H "Content-Type: application/json" \
 		--data-binary "@$put_body" "$api_url" 2>/dev/null || true)"
 	put_code="$(printf '%s' "$put_code" | tr -cd '0-9' | cut -c1-3)"

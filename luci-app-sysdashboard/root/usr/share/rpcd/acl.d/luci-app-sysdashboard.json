@@ -1,0 +1,88 @@
+{
+  "luci-app-sysdashboard": {
+    "description": "Read System Dashboard metrics and control router power state",
+    "read": {
+      "ubus": {
+        "system": [
+          "info",
+          "board"
+        ],
+        "luci-rpc": [
+          "getNetworkDevices",
+          "getWirelessDevices",
+          "getHostHints",
+          "getDHCPLeases"
+        ],
+        "iwinfo": [
+          "assoclist"
+        ],
+        "network.interface": [
+          "dump"
+        ],
+        "file": [
+          "read",
+          "exec"
+        ],
+        "luci": [
+          "getMountPoints",
+          "getBuiltinEthernetPorts"
+        ],
+        "sysdashboard": [
+          "history",
+          "clients"
+        ]
+      },
+      "file": {
+        "/proc/stat": [
+          "read"
+        ],
+        "/etc/resolv.conf": [
+          "read"
+        ],
+        "/bin/cat /proc/self/mountinfo": [
+          "exec"
+        ],
+        "/proc/sys/net/netfilter/nf_conntrack_count": [
+          "read"
+        ],
+        "/proc/sys/net/netfilter/nf_conntrack_max": [
+          "read"
+        ],
+        "/usr/libexec/sysdashboard-temperature": [
+          "exec"
+        ],
+        "/etc/board.json": [
+          "read"
+        ],
+        "/etc/sysdashboard/sysdashboard-shortcuts.json": [
+          "read"
+        ],
+        "/usr/libexec/sysdashboard-docker": [
+          "exec"
+        ]
+      },
+      "uci": [
+        "firewall"
+      ]
+    },
+    "write": {
+      "ubus": {
+        "file": [
+          "exec",
+          "write"
+        ],
+        "system": [
+          "reboot"
+        ]
+      },
+      "file": {
+        "/sbin/poweroff": [
+          "exec"
+        ],
+        "/etc/sysdashboard/sysdashboard-shortcuts.json": [
+          "write"
+        ]
+      }
+    }
+  }
+}

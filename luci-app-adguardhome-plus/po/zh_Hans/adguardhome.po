@@ -1,0 +1,725 @@
+# AdGuard Home LuCI application - Simplified Chinese translation
+# Copyright (C) 2026 Arthur97172 <Arthur97172@users.noreply.github.com>
+# This file is distributed under the same license as the luci-app-adguardhome-plus package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-adguardhome-plus 1.0.0\n"
+"Report-Msgid-Bugs-To: https://github.com/Arthur97172/luci-app-adguardhome-plus/issues\n"
+"POT-Creation-Date: 2026-12-08 00:00+0000\n"
+"PO-Revision-Date: 2026-12-08 00:00+0000\n"
+"Last-Translator: Arthur97172 <Arthur97172@users.noreply.github.com>\n"
+"Language-Team: Simplified Chinese\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#/cgi-bin/luci/admin/services/AdGuardHome
+msgid "Base Setting"
+msgstr "基本设置"
+
+msgid "Runtime Log"
+msgstr "运行日志"
+
+msgid "Basic Settings"
+msgstr "基础设置"
+
+msgid "Manual Config"
+msgstr "手动设置"
+
+msgid "Browser management port"
+msgstr "网页管理端口"
+
+msgid "Control Panel"
+msgstr "控制面板"
+
+msgid "Control Panel port"
+msgstr "控制面板端口"
+
+msgid "Config File"
+msgstr "配置文件"
+
+msgid "DNS handling mode"
+msgstr "DNS 接管方式"
+
+msgid "Do not handle DNS"
+msgstr "不接管 DNS"
+
+msgid "Run as dnsmasq upstream server"
+msgstr "作为 dnsmasq 的上游服务器"
+
+msgid "Forward port 53 requests through the firewall"
+msgstr "通过防火墙转发 53 端口请求"
+
+msgid "Use port 53 instead of dnsmasq"
+msgstr "使用 53 端口替代 dnsmasq"
+
+msgid "Network devices excluded from forwarding"
+msgstr "不参与转发的网络设备"
+
+msgid "DNS requests arriving on these network devices are not forwarded to AdGuardHome"
+msgstr "从这些网络设备进入的 DNS 请求不转发到 AdGuardHome"
+
+msgid "Bin Path"
+msgstr "执行文件路径"
+
+msgid "Config Path"
+msgstr "配置文件路径"
+
+msgid "Work dir"
+msgstr "工作目录"
+
+msgid "Runtime log file"
+msgstr "运行日志文件"
+
+msgid "If set to \"syslog\", write to system log; if empty, disable file logging"
+msgstr "设为 \"syslog\" 时写入系统日志；留空则禁用文件日志"
+
+msgid "Verbose log"
+msgstr "详细日志"
+
+msgid "Update core"
+msgstr "更新核心"
+
+msgid "Force update"
+msgstr "强制更新"
+
+msgid "Upload core"
+msgstr "手动上传"
+
+msgid "Core file"
+msgstr "核心文件"
+
+msgid "File SHA-256 (optional)"
+msgstr "文件 SHA-256 (选填)"
+
+msgid "Enter 64 hexadecimal characters with or without the sha256: prefix."
+msgstr "请输入 64 个十六进制字符, 可保留 sha256: 前缀."
+
+msgid "Upload and install"
+msgstr "上传并安装"
+
+msgid "Choose a non-empty file of up to 128 MiB."
+msgstr "请选择非空文件, 大小不能超过 128 MiB."
+
+msgid "Choose the AdGuard Home Linux binary or its official .tar.gz archive for this device (up to 128 MiB). Use a trusted source."
+msgstr "请选择适用于本设备的 AdGuard Home Linux 核心文件或官方 .tar.gz 压缩包 (最大 128 MiB). 请使用可信来源的文件."
+
+msgid "Uploading core..."
+msgstr "正在上传核心..."
+
+msgid "Unable to upload or install the core."
+msgstr "无法上传或安装核心."
+
+msgid "Another core task is running. This operation did not start. Try again when it finishes."
+msgstr "另一个核心任务正在运行, 本次操作未执行. 请在任务结束后重试."
+
+msgid "Backup Management"
+msgstr "备份管理"
+
+msgid "Backup history"
+msgstr "备份记录"
+
+msgid "Backup location"
+msgstr "备份位置"
+
+msgid "Before a core update, the core and YAML configuration are backed up together. The latest 3 automatic backups, 3 manual core backups, and 3 manual YAML backups are kept."
+msgstr "更新核心前会将核心和 YAML 配置一起备份, 保留最近 3 份自动备份. 手动核心备份和手动 YAML 备份各保留最近 3 份."
+
+msgid "Create core backup"
+msgstr "创建核心备份"
+
+msgid "Create configuration backup"
+msgstr "创建配置备份"
+
+msgid "Delete backup"
+msgstr "删除备份"
+
+msgid "Permanently delete this backup from the router?"
+msgstr "确定从路由器永久删除这份备份?"
+
+msgid "Permanently delete this backup from the router? This cannot be undone."
+msgstr "确定从路由器永久删除这份备份? 此操作不可撤销."
+
+msgid "Choose a backup to restore."
+msgstr "请选择要恢复的备份."
+
+msgid "Choose a backup to delete."
+msgstr "请选择要删除的备份."
+
+msgid "Before core update"
+msgstr "更新前自动备份"
+
+msgid "Manual backup"
+msgstr "手动备份"
+
+msgid "Legacy backup"
+msgstr "旧版备份"
+
+msgid "Restore core backup"
+msgstr "恢复核心备份"
+
+msgid "Restore configuration backup"
+msgstr "恢复配置备份"
+
+msgid "Restore both"
+msgstr "同时恢复"
+
+msgid "Damaged core"
+msgstr "损坏的核心"
+
+msgid "Restore the core and YAML configuration together from this backup?"
+msgstr "使用此备份同时恢复核心和 YAML 配置?"
+
+msgid "Time unavailable"
+msgstr "时间未知"
+
+msgid "Restore the core from this backup?"
+msgstr "使用此备份恢复核心?"
+
+msgid "Restore the YAML configuration from this backup?"
+msgstr "使用此备份恢复 YAML 配置?"
+
+msgid "The service will restart if enabled."
+msgstr "如果服务已启用, 恢复后会重启服务."
+
+msgid "The service will restart if enabled and the core is installed."
+msgstr "如果服务已启用且已安装核心, 恢复后会重启服务."
+
+msgid "No backups yet."
+msgstr "暂无备份."
+
+msgid "Service failed to start during restore"
+msgstr "恢复过程中服务启动失败"
+
+msgid "Backup failed"
+msgstr "备份失败"
+
+msgid "Restore failed"
+msgstr "恢复失败"
+
+msgid "Delete failed"
+msgstr "删除失败"
+
+msgid "Clear failed"
+msgstr "清空失败"
+
+msgid "Unable to start backup operation"
+msgstr "无法启动备份管理任务"
+
+msgid "Unable to read backup history"
+msgstr "无法读取备份记录"
+
+msgid "No core is installed."
+msgstr "未安装核心."
+
+msgid "No core is installed. YAML backups and restores will skip validation."
+msgstr "未安装核心, 备份或恢复 YAML 配置时会跳过校验."
+
+msgid "The YAML configuration file is missing."
+msgstr "找不到 YAML 配置文件."
+
+msgid "Check..."
+msgstr "检查中..."
+
+msgid "Updated"
+msgstr "已更新"
+
+msgid "Already up to date"
+msgstr "已是最新版本"
+
+msgid "Core installed, service failed to start"
+msgstr "核心已安装, 服务启动失败"
+
+msgid "Update failed"
+msgstr "更新失败"
+
+msgid "Update in progress"
+msgstr "更新正在进行中"
+
+msgid "Unable to start update"
+msgstr "无法启动更新"
+
+msgid "Update status unavailable"
+msgstr "更新状态不可用"
+
+msgctxt "Core update log"
+msgid "Checking for core updates..."
+msgstr "开始检查更新, 请耐心等待 ..."
+
+msgctxt "Core update log"
+msgid "Validating the uploaded core..."
+msgstr "正在校验上传的核心..."
+
+msgctxt "Core update log"
+msgid "Uploaded file SHA-256 verification failed."
+msgstr "上传文件的 SHA-256 校验失败, 安装已停止."
+
+msgctxt "Core update log"
+msgid "Uploaded file SHA-256 verified."
+msgstr "上传文件的 SHA-256 校验通过."
+
+msgctxt "Core update log"
+msgid "The installed core is damaged. Use Force update or Upload core to repair it."
+msgstr "已安装的核心损坏. 请使用强制更新或手动上传修复."
+
+msgctxt "Core update log"
+msgid "Preserving the damaged core before repair."
+msgstr "正在保存损坏的核心原件, 以便修复后查验."
+
+msgctxt "Core update log"
+msgid "Unable to prepare the configured working directory."
+msgstr "无法准备配置指定的工作目录."
+
+msgctxt "Core update log"
+msgid "Finish recovering the interrupted restore before deleting a backup."
+msgstr "请先完成上次中断的恢复, 再删除备份."
+
+msgctxt "Core update log"
+msgid "The uploaded file is missing, empty, or exceeds 128 MiB."
+msgstr "上传文件不存在, 为空或超过 128 MiB."
+
+msgctxt "Core update log"
+msgid "Select an AdGuard Home Linux binary or its official .tar.gz archive."
+msgstr "请选择 AdGuard Home Linux 核心文件或官方 .tar.gz 压缩包."
+
+msgctxt "Core update log"
+msgid "The uploaded core does not match the device architecture."
+msgstr "上传的核心与设备架构不匹配."
+
+msgctxt "Core update log"
+msgid "The uploaded file is not an AdGuard Home Linux core."
+msgstr "上传的文件不是 AdGuard Home Linux 核心."
+
+msgctxt "Core update log"
+msgid "Uploaded AdGuard Home version"
+msgstr "上传的 AdGuard Home 核心版本"
+
+msgctxt "Core update log"
+msgid "Failed to extract the core archive within the 128 MiB limit."
+msgstr "无法解压核心文件, 或解压后的大小超过 128 MiB."
+
+msgctxt "Core update log"
+msgid "The configured YAML file is not readable."
+msgstr "无法读取当前的 YAML 配置文件."
+
+msgctxt "Core update log"
+msgid "Update check failed. Check your network or try again later."
+msgstr "检查更新失败, 请检查网络或稍后重试!"
+
+msgctxt "Core update log"
+msgid "Executable path"
+msgstr "执行文件路径"
+
+msgctxt "Core update log"
+msgid "Current AdGuard Home version"
+msgstr "当前 AdGuardHome 版本"
+
+msgctxt "Core update log"
+msgid "Latest AdGuard Home version"
+msgstr "云端 AdGuardHome 版本"
+
+msgctxt "Core update log"
+msgid "unknown"
+msgstr "未知"
+
+msgctxt "Core update log"
+msgid "The core is already up to date."
+msgstr "已是最新版本, 无需更新!"
+
+msgctxt "Core update log"
+msgid "Device architecture"
+msgstr "设备架构"
+
+msgctxt "Core update log"
+msgid "The official core does not support this device architecture."
+msgstr "官方核心不支持当前设备架构."
+
+msgctxt "Core update log"
+msgid "Archive unavailable for this release"
+msgstr "此版本未提供安装包"
+
+msgctxt "Core update log"
+msgid "Downloading"
+msgstr "正在下载"
+
+msgctxt "Core update log"
+msgid "Download URL"
+msgstr "下载链接"
+
+msgctxt "Core update log"
+msgid "Download failed (uclient-fetch exit code)"
+msgstr "下载失败 (uclient-fetch 退出码)"
+
+msgctxt "Core update log"
+msgid "The asset API download failed. Trying the direct release URL."
+msgstr "附件 API 下载失败, 正在尝试发布页直链."
+
+msgctxt "Core update log"
+msgid "Core archive checksum verification failed."
+msgstr "核心下载文件校验失败."
+
+msgctxt "Core update log"
+msgid "The executable path points to a directory."
+msgstr "执行文件路径指向了目录."
+
+msgctxt "Core update log"
+msgid "Failed to extract the core archive."
+msgstr "核心解压失败."
+
+msgctxt "Core update log"
+msgid "The new core could not run or reported an unexpected version."
+msgstr "新核心无法运行或版本与发行版本不符."
+
+msgctxt "Core update log"
+msgid "Restarting the AdGuard Home service..."
+msgstr "正在重启 AdGuardHome 服务..."
+
+msgctxt "Core update log"
+msgid "The new core is installed, but the service failed to start. Check the runtime log."
+msgstr "新核心已安装, 服务未能正常启动, 请检查运行日志."
+
+msgctxt "Core update log"
+msgid "AdGuard Home core updated successfully."
+msgstr "AdGuardHome 核心更新成功!"
+
+msgctxt "Core update log"
+msgid "A core update is already in progress. Wait for it to finish."
+msgstr "已有更新任务正在运行, 请等待其结束."
+
+msgctxt "Core update log"
+msgid "Backing up core version"
+msgstr "正在备份核心版本"
+
+msgctxt "Core update log"
+msgid "Restoring core version"
+msgstr "正在恢复核心版本"
+
+msgctxt "Core update log"
+msgid "The installed core changed. Try again."
+msgstr "当前核心已变更, 请重试."
+
+msgctxt "Core update log"
+msgid "No working core is available to back up."
+msgstr "没有可供备份的可运行核心."
+
+msgctxt "Core update log"
+msgid "No readable YAML configuration is available to back up."
+msgstr "找不到可读取的 YAML 配置文件."
+
+msgctxt "Core update log"
+msgid "YAML validation skipped: no core is installed."
+msgstr "未安装核心, 已跳过 YAML 配置校验."
+
+msgctxt "Core update log"
+msgid "YAML configuration validation failed."
+msgstr "YAML 配置校验失败."
+
+msgctxt "Core update log"
+msgid "Failed to save the core and YAML backup."
+msgstr "保存核心和 YAML 备份失败."
+
+msgctxt "Core update log"
+msgid "Failed to save the core backup."
+msgstr "保存核心备份失败."
+
+msgctxt "Core update log"
+msgid "Failed to save the YAML backup."
+msgstr "保存配置备份失败."
+
+msgctxt "Core update log"
+msgid "Core backup saved."
+msgstr "已保存核心备份."
+
+msgctxt "Core update log"
+msgid "YAML backup saved."
+msgstr "已保存配置备份."
+
+msgctxt "Core update log"
+msgid "Could not prune the oldest automatic backup."
+msgstr "未能移除最早的自动备份."
+
+msgctxt "Core update log"
+msgid "Could not prune the oldest manual backup."
+msgstr "未能移除最早的手动备份."
+
+msgctxt "Core update log"
+msgid "Backup deleted."
+msgstr "已删除备份."
+
+msgctxt "Core update log"
+msgid "Failed to delete the selected backup."
+msgstr "未能删除所选备份."
+
+msgctxt "Core update log"
+msgid "All backups deleted."
+msgstr "已删除全部备份."
+
+msgctxt "Core update log"
+msgid "Failed to delete the backups."
+msgstr "未能删除全部备份."
+
+msgctxt "Core update log"
+msgid "No backups to delete."
+msgstr "没有可删除的备份."
+
+msgctxt "Core update log"
+msgid "Core and YAML backup saved."
+msgstr "已备份核心和 YAML 配置."
+
+msgctxt "Core update log"
+msgid "The selected backup is unavailable."
+msgstr "所选备份不可用."
+
+msgctxt "Core update log"
+msgid "Local core backup checksum verification failed."
+msgstr "备份中的核心文件校验失败."
+
+msgctxt "Core update log"
+msgid "The backup could not run or reported an unexpected version."
+msgstr "备份的核心无法运行或版本不符."
+
+msgctxt "Core update log"
+msgid "YAML backup checksum verification failed."
+msgstr "YAML 备份文件的 SHA-256 校验失败."
+
+msgctxt "Core update log"
+msgid "The restored service failed to start. Reverting to the previous files."
+msgstr "恢复后服务启动失败, 正在还原操作前的文件."
+
+msgctxt "Core update log"
+msgid "The previous files were restored."
+msgstr "已还原操作前的文件."
+
+msgctxt "Core update log"
+msgid "The previous files were restored, but the original service failed to start."
+msgstr "已还原操作前的文件, 原服务启动失败."
+
+msgctxt "Core update log"
+msgid "Rollback incomplete. The previous files are kept for the next attempt."
+msgstr "回滚未完成, 已保留操作前的文件供下次重试."
+
+msgctxt "Core update log"
+msgid "Could not recover the interrupted restore."
+msgstr "上次恢复中断, 本次未能还原操作前的文件."
+
+msgctxt "Core update log"
+msgid "Local backup restored."
+msgstr "本地备份已恢复."
+
+msgid "AdGuardHome Web"
+msgstr "AdGuardHome 仪表盘"
+
+msgid "Change browser management password"
+msgstr "修改网页登录密码"
+
+msgid "New password"
+msgstr "新密码"
+
+msgid "Change password"
+msgstr "修改密码"
+
+msgid "is empty"
+msgstr "为空"
+
+msgid "Changing password..."
+msgstr "正在修改密码..."
+
+msgid "Password changed"
+msgstr "密码已修改"
+
+msgid "Password change failed"
+msgstr "密码修改失败"
+
+msgctxt "AdGuard Home status"
+msgid "Core"
+msgstr "核心"
+
+msgid "core error"
+msgstr "核心错误"
+
+msgid "no core"
+msgstr "没有核心"
+
+msgid "no config"
+msgstr "没有配置文件"
+
+msgid "config file exists"
+msgstr "已配置"
+
+msgid "RUNNING"
+msgstr "运行中"
+
+msgid "NOT RUNNING"
+msgstr "未运行"
+
+msgid "Redirect"
+msgstr "重定向"
+
+msgid "Redirected"
+msgstr "已重定向"
+
+msgid "Not redirect"
+msgstr "未重定向"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgctxt "AdGuard Home status"
+msgid "Status"
+msgstr "运行状态"
+
+msgid "Collecting data..."
+msgstr "获取数据中..."
+
+msgid "Status unavailable"
+msgstr "状态不可用"
+
+msgid "Reading core version..."
+msgstr "正在读取核心版本…"
+
+msgid "reverse"
+msgstr "逆序"
+
+msgid "localtime"
+msgstr "本地时间"
+
+msgid "Please add log path in config to enable log"
+msgstr "请在设置中填写日志路径以启用日志"
+
+msgid "dellog"
+msgstr "删除日志"
+
+msgid "Refresh log"
+msgstr "刷新日志"
+
+msgid "download log"
+msgstr "下载日志"
+
+msgid "Use template"
+msgstr "使用模板"
+
+msgid "Reload Config"
+msgstr "重新载入配置"
+
+msgid "Save & Apply"
+msgstr "保存并应用"
+
+msgid "Unable to read config"
+msgstr "无法读取配置"
+
+msgid "Unable to load editor"
+msgstr "无法加载编辑器"
+
+msgid "Saving..."
+msgstr "正在保存..."
+
+msgid "Saved"
+msgstr "已保存"
+
+msgid "Save failed"
+msgstr "保存失败"
+
+msgid "Core is missing; configuration cannot be validated before saving."
+msgstr "核心文件不存在，保存前无法校验配置。"
+
+msgid "Saved without validation (core missing)."
+msgstr "已保存，但因核心文件不存在而未校验。"
+
+msgid "Configuration validation failed."
+msgstr "配置校验失败。"
+
+msgid "Service reload failed; previous config restored."
+msgstr "服务重载失败，已恢复原配置。"
+
+msgid "Restore failed; backup at"
+msgstr "恢复失败，备份文件位于"
+
+msgid "Config changed on disk; reload before saving."
+msgstr "磁盘上的配置已变化，请重新读取后再保存。"
+
+msgid "Unable to read runtime log"
+msgstr "无法读取运行日志"
+
+msgid "Switching"
+msgstr "正在切换"
+
+msgid "Checking service…"
+msgstr "正在确认服务状态…"
+
+msgid "Switch not completed; check the log"
+msgstr "切换尚未完成，请检查日志"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "Unable to read switch status"
+msgstr "无法读取切换状态"
+
+msgid "Forward port 53 requests through the firewall (recommended)"
+msgstr "通过防火墙转发 53 端口请求（推荐）"
+
+msgid "Log settings"
+msgstr "日志设置"
+
+msgid "Applying verbose logging…"
+msgstr "正在应用详细日志设置…"
+
+msgid "Saved, but service reload failed; check the log"
+msgstr "已保存，但服务重载失败，请检查日志"
+
+msgid "Unable to apply verbose logging"
+msgstr "无法应用详细日志设置"
+
+msgid "New version"
+msgstr "新版本"
+
+msgid "View release notes"
+msgstr "查看发布说明"
+
+msgid "LuCI plugin update available"
+msgstr "LuCI 插件有新版本"
+
+msgid "Plugin version"
+msgstr "插件版本"
+
+msgid "Core version"
+msgstr "核心版本"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Service Control"
+msgstr "服务控制"
+
+msgid "Core Operations"
+msgstr "内核操作"
+
+msgid "Start service"
+msgstr "启动服务"
+
+msgid "Stop service"
+msgstr "停止服务"
+
+msgid "Restart service"
+msgstr "重启服务"
+
+msgid "Starting service…"
+msgstr "正在启动服务…"
+
+msgid "Stopping service…"
+msgstr "正在停止服务…"
+
+msgid "Restarting service…"
+msgstr "正在重启服务…"
+
+msgid "Service action failed"
+msgstr "服务操作失败"
+
+msgid "Service status"
+msgstr "服务状态"

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Create the directory used by the shortcut list on first boot, including
+# images built with ImageBuilder where the package postinst is not run.
+mkdir -p /etc/sysdashboard
+
+exit 0

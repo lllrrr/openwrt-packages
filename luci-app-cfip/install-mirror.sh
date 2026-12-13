@@ -105,4 +105,6 @@ else
 fi
 
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+/etc/init.d/cfip enable >/dev/null 2>&1 || true
+/etc/init.d/cfip reload >/dev/null 2>&1 || /etc/init.d/cfip start >/dev/null 2>&1 || true
 echo "Done! Refresh LuCI and open: Services -> CF IP 優選"

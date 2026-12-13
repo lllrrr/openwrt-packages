@@ -13,6 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-full}"
 
 cfip_init_dirs
+cfip_reconcile_stale_state
 
 if ! cfip_acquire_lock; then
 	cfip_log WARN "Another cfip task is already running; skipping"
@@ -75,6 +76,10 @@ if [ "$ENABLED" != "1" ] && [ "$MODE" != "force" ]; then
 	cfip_log INFO "cfip is disabled in UCI; exiting"
 	STATE_FINALIZED=1
 	exit 0
+fi
+
+if [ "$MODE" = "full" ]; then
+	cfip_log INFO "Starting scheduled cfip optimization run"
 fi
 
 cfip_write_state 1 "collecting_sources" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""

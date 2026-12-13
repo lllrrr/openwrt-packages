@@ -1,0 +1,24 @@
+#!/bin/sh
+# Fixed, read-only query of the local daemon. Never accept command arguments.
+[ "$#" -eq 0 ] || exit 1
+if ! command -v docker >/dev/null 2>&1; then
+ if [ -S /var/run/docker.sock ] || [ -x /etc/init.d/dockerd ]; then
+  printf 'unavailable\n'
+ else
+  printf 'absent\n'
+ fi
+ exit 0
+fi
+ids=$(timeout 3 docker --host unix:///var/run/docker.sock container ls --all --quiet 2>/dev/null) || {
+ printf 'unavailable\n'
+ exit 0
+}
+if [ -z "$ids" ]; then
+ printf 'ok\n'
+ exit 0
+fi
+if result=$(timeout 3 docker --host unix:///var/run/docker.sock inspect --format '{"name":{{json .Name}},"state":{{json .State.Status}},"status":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},"networkMode":{{json .HostConfig.NetworkMode}},"networks":{{json .NetworkSettings.Networks}},"exposedPorts":{{json .Config.ExposedPorts}},"ports":{{json .NetworkSettings.Ports}},"bindings":{{json .HostConfig.PortBindings}}}' $ids 2>/dev/null); then
+ printf 'ok\n%s\n' "$result"
+else
+ printf 'unavailable\n'
+fi

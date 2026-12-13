@@ -1,0 +1,1241 @@
+/*
+ * luci-app-adguardhome-plus
+ *
+ * Colours are read from the active LuCI theme (Bootstrap light/dark, Argon
+ * 2/3) with explicit fallbacks. theme.js normalises the theme name and sets
+ * data-agh-theme on <html>, so switching the theme needs no reload.
+ */
+
+:root {
+	--agh-bg: var(--background-color-high, var(--surface-color, #ffffff));
+	--agh-surface: var(--background-color-medium, var(--surface-raised, #f5f6f8));
+	--agh-surface-2: var(--background-color-low, var(--surface-muted, #eceef2));
+	--agh-text: var(--text-color-high, var(--text-color, #23272e));
+	--agh-strong: var(--text-color-highest, var(--text-strong, #0e1116));
+	--agh-muted: var(--text-color-medium, var(--muted-text, #646d78));
+	--agh-faint: var(--text-color-low, #98a0aa);
+	--agh-border: var(--border-color-medium, var(--border-color, #dfe3e8));
+	--agh-border-strong: var(--border-color-high, var(--border-strong, #c3c9d1));
+	--agh-accent: var(--primary-color-high, var(--primary, #2f6fed));
+	--agh-danger: var(--error-color-high, var(--danger, #d64545));
+	--agh-ok: #1f7a4d;
+	--agh-warn: #8a5a00;
+	--agh-ok-soft: rgba(31, 157, 99, 0.13);
+	--agh-warn-soft: rgba(202, 139, 4, 0.15);
+	--agh-danger-soft: rgba(214, 69, 69, 0.13);
+	--agh-neutral-soft: rgba(128, 128, 128, 0.13);
+	--agh-accent-soft: rgba(47, 111, 237, 0.13);
+	--agh-ok-border: rgba(31, 157, 99, 0.42);
+	--agh-warn-border: rgba(202, 139, 4, 0.45);
+	--agh-danger-border: rgba(214, 69, 69, 0.42);
+	--agh-accent-border: rgba(47, 111, 237, 0.42);
+	--agh-shadow: 0 1px 2px rgba(12, 18, 28, 0.06), 0 8px 24px rgba(12, 18, 28, 0.07);
+}
+
+:root[data-agh-theme="dark"] {
+	color-scheme: dark;
+	--agh-bg: var(--background-color-high, var(--surface-color, #16181d));
+	--agh-surface: var(--background-color-medium, var(--surface-raised, #1e2127));
+	--agh-surface-2: var(--background-color-low, var(--surface-muted, #262a32));
+	--agh-text: var(--text-color-high, var(--text-color, #d9dde3));
+	--agh-strong: var(--text-color-highest, var(--text-strong, #f2f4f7));
+	--agh-muted: var(--text-color-medium, var(--muted-text, #9aa3ad));
+	--agh-faint: var(--text-color-low, #6d7681);
+	--agh-border: var(--border-color-medium, var(--border-color, #2f343d));
+	--agh-border-strong: var(--border-color-high, var(--border-strong, #414852));
+	--agh-accent: var(--primary-color-high, var(--primary, #6f9dff));
+	--agh-danger: var(--error-color-high, var(--danger, #ff7a76));
+	--agh-ok: #5fd39b;
+	--agh-warn: #e5ad57;
+	--agh-ok-soft: rgba(76, 195, 138, 0.16);
+	--agh-warn-soft: rgba(229, 173, 87, 0.17);
+	--agh-danger-soft: rgba(255, 122, 118, 0.16);
+	--agh-neutral-soft: rgba(160, 170, 185, 0.15);
+	--agh-accent-soft: rgba(111, 157, 255, 0.16);
+	--agh-ok-border: rgba(95, 211, 155, 0.48);
+	--agh-warn-border: rgba(229, 173, 87, 0.48);
+	--agh-danger-border: rgba(255, 122, 118, 0.48);
+	--agh-accent-border: rgba(111, 157, 255, 0.5);
+	--agh-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.3);
+}
+
+.agh-page {
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ------------------------------------------------------------------ */
+/* status header                                                       */
+/* ------------------------------------------------------------------ */
+
+.agh-status-card {
+	margin-bottom: 0.75rem;
+	overflow: hidden;
+}
+
+/* Each status item keeps its title on the left and its value on the same
+   line, with one item per row. */
+.agh-status-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 0.35em;
+	padding: 0.4em 0.8em 0.75em;
+}
+
+.agh-status-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.35em 0.75em;
+}
+
+.agh-status-label {
+	font-weight: 600;
+	color: var(--agh-strong);
+}
+
+.agh-status-value {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5em;
+	min-width: 0;
+}
+
+.agh-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.35em;
+	padding: 0.4em 0.8em;
+	border: 1px solid var(--agh-border);
+	border-radius: 999px;
+	background: var(--agh-neutral-soft);
+	color: var(--agh-text);
+	font: inherit;
+	font-weight: 600;
+	line-height: 1.4;
+	text-align: center;
+}
+
+.agh-badge--ok {
+	background: var(--agh-ok-soft);
+	border-color: var(--agh-ok-border);
+	color: var(--agh-ok);
+}
+
+.agh-badge--pending {
+	background: var(--agh-warn-soft);
+	border-color: var(--agh-warn-border);
+	color: var(--agh-warn);
+}
+
+.agh-badge--bad {
+	background: var(--agh-danger-soft);
+	border-color: var(--agh-danger-border);
+	color: var(--agh-danger);
+}
+
+.agh-badge--neutral {
+	background: var(--agh-neutral-soft);
+	border-color: var(--agh-border);
+	color: var(--agh-text);
+}
+
+.agh-status-summary {
+	display: flex;
+	align-items: center;
+	gap: 0.5em;
+	padding: 0.7em 0.8em 0.1em;
+	cursor: pointer;
+	list-style: none;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.agh-status-summary::-webkit-details-marker {
+	display: none;
+}
+
+.agh-status-caption {
+	font-size: 1.05em;
+	font-weight: 600;
+	color: var(--agh-strong);
+}
+
+/* Header actions sit at the right edge of the card title row. */
+.agh-status-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5em;
+	margin-left: auto;
+}
+
+.agh-status-actions + .agh-status-chevron {
+	margin-left: 0;
+}
+
+.agh-status-actions .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+	padding: 0.25em 0.7em;
+	font-size: 0.82em;
+	font-weight: 600;
+	line-height: 1.5;
+	border: 1px solid var(--agh-border-strong);
+	background: var(--agh-bg);
+	color: var(--agh-text);
+}
+
+.agh-status-actions .btn:hover,
+.agh-status-actions .btn:focus-visible {
+	border-color: var(--agh-accent);
+	color: var(--agh-accent);
+}
+
+.agh-status-chevron {
+	width: 0.5em;
+	height: 0.5em;
+	margin-left: auto;
+	border-right: 2px solid currentColor;
+	border-bottom: 2px solid currentColor;
+	transform: rotate(45deg);
+	transition: transform 0.2s ease;
+}
+
+.agh-status-details[open] > .agh-status-summary .agh-status-chevron {
+	transform: rotate(225deg);
+}
+
+/* ------------------------------------------------------------------ */
+/* compact cards                                                        */
+/* ------------------------------------------------------------------ */
+
+.agh-compact-card {
+	margin-bottom: 0.75rem;
+}
+
+.agh-plugin-version {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	margin-top: 0.45rem;
+	padding: 0 14px;
+	font-size: 0.85rem;
+	font-weight: 400;
+	line-height: 1.4;
+	white-space: nowrap;
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+.agh-plugin-version a {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	font: inherit;
+	color: inherit;
+	opacity: 0.7;
+	text-decoration: none;
+}
+
+.agh-plugin-version a::before {
+	content: '';
+	flex: none;
+	width: 1em;
+	height: 1em;
+	background-color: currentColor;
+	-webkit-mask: url("github.svg") center / contain no-repeat;
+	mask: url("github.svg") center / contain no-repeat;
+}
+
+.agh-plugin-version a:hover,
+.agh-plugin-version a:focus-visible {
+	color: var(--agh-accent);
+	opacity: 1;
+	text-decoration: none;
+}
+
+.agh-plugin-version a:focus-visible {
+	outline: 1px solid currentColor;
+	border-radius: 2px;
+}
+
+.agh-compact-card .cbi-value {
+	margin-bottom: 0;
+	padding-top: 0.35rem;
+	padding-bottom: 0.35rem;
+}
+
+.agh-compact-card .cbi-value-description {
+	margin-top: 0.25rem;
+}
+
+/* Basic settings: the form rows follow the same rhythm as the status rows. */
+.agh-base-card > h3 {
+	padding-bottom: 0.4rem;
+}
+
+.agh-base-card .cbi-section-node {
+	padding: 0 1.25rem 1.5rem;
+	box-sizing: border-box;
+}
+
+.agh-page .agh-base-card .cbi-value {
+	padding-top: 0.65rem;
+	padding-bottom: 0.65rem;
+}
+
+.agh-base-card .cbi-value + .cbi-value {
+	border-top: 1px solid var(--agh-border);
+}
+
+.agh-page .cbi-value-title {
+	color: var(--agh-muted);
+	font-weight: 500;
+}
+
+.agh-compact-card .agh-toolbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem 0.75rem;
+}
+
+.agh-compact-card .agh-toolbar > * {
+	margin: 0;
+}
+
+.agh-compact-card .agh-update-content {
+	width: 100%;
+	max-width: 40rem;
+	min-width: 0;
+}
+
+.agh-upload-digest {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.25rem;
+}
+
+.agh-upload-digest > input {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+}
+
+.agh-compact-card .agh-update-options {
+	align-items: center;
+	gap: 0.35rem;
+	width: auto;
+	margin: 0.5rem 0 0;
+	padding: 0;
+	float: none;
+}
+
+.agh-compact-card .agh-update-options input[type="checkbox"] {
+	position: static;
+	top: auto;
+	right: auto;
+	flex: 0 0 auto;
+	margin: 0;
+	vertical-align: middle;
+}
+
+.agh-compact-card textarea.agh-update-log {
+	width: 100%;
+	height: 10rem;
+	min-height: 6rem;
+	box-sizing: border-box;
+	resize: none;
+	margin: 0.35rem 0 0;
+}
+
+/* Card body of the overview cards. */
+.agh-card-content {
+	padding: 0.75rem 1.25rem 1.2rem;
+	box-sizing: border-box;
+}
+
+.agh-service-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.agh-service-controls > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.agh-service-status:not(:empty) {
+	display: block;
+	margin: 0.6rem 0 0;
+}
+
+.agh-service-status:empty {
+	display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* surface cards shared by every tab                                    */
+/* ------------------------------------------------------------------ */
+
+.agh-page .agh-status-card,
+.agh-page .agh-compact-card {
+	border: 1px solid var(--agh-border);
+	border-radius: 16px;
+	background: var(--agh-bg);
+	box-shadow: var(--agh-shadow);
+	overflow: hidden;
+}
+
+.agh-page .agh-status-card {
+	margin-bottom: 0.9rem;
+}
+
+.agh-page .agh-compact-card > h3 {
+	display: flex;
+	align-items: center;
+	gap: 0.55em;
+	margin: 0;
+	padding: 1rem 1.25rem 0;
+	font-size: 1rem;
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--agh-strong);
+}
+
+.agh-page .agh-compact-card > h3::before {
+	content: '';
+	flex: none;
+	width: 0.22rem;
+	height: 1.05em;
+	border-radius: 999px;
+	background: var(--agh-accent);
+}
+
+/* ------------------------------------------------------------------ */
+/* overview layout                                                      */
+/* ------------------------------------------------------------------ */
+
+.agh-overview-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.9rem;
+	align-items: start;
+}
+
+.agh-overview .agh-status-summary {
+	padding: 0.95em 1.1em 0.35em;
+}
+
+.agh-overview .agh-status-caption {
+	display: inline-flex;
+	align-items: center;
+	font-size: 1.05rem;
+}
+
+.agh-overview .agh-status-caption::before {
+	content: '';
+	flex: none;
+	width: 0.22rem;
+	height: 1.05em;
+	margin-right: 0.55em;
+	border-radius: 999px;
+	background: var(--agh-accent);
+}
+
+.agh-overview .agh-status-rows {
+	gap: 0;
+	padding: 0.35em 1.1em 1em;
+}
+
+.agh-overview .agh-status-row {
+	display: grid;
+	grid-template-columns: 8em minmax(0, 1fr);
+	align-items: center;
+	gap: 0.45em 1em;
+	padding: 0.6em 0;
+	border-top: 1px solid var(--agh-border);
+}
+
+.agh-overview .agh-status-row:first-child {
+	border-top: 0;
+}
+
+.agh-overview .agh-status-label {
+	font-size: 0.8rem;
+	font-weight: 500;
+	color: var(--agh-muted);
+	overflow-wrap: anywhere;
+}
+
+.agh-overview .agh-status-value {
+	justify-content: flex-start;
+}
+
+.agh-overview .agh-badge {
+	border-color: transparent;
+	padding: 0.3em 0.75em;
+	font-size: 0.82rem;
+}
+
+/* The service buttons keep their natural width, like the core action buttons. */
+
+.agh-overview .agh-weblink {
+	width: auto;
+	max-width: 100%;
+	padding: 0.35em 0.9em;
+}
+
+@media (max-width: 480px) {
+	.agh-overview .agh-status-row {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.2em;
+	}
+}
+
+/* The dashboard button sits in the control panel row of the status card. */
+.agh-weblink {
+	width: 210px;
+	max-width: 100%;
+	box-sizing: border-box;
+	border-color: var(--agh-accent-border);
+	background: var(--agh-accent-soft);
+	color: var(--agh-accent);
+	font-weight: 700;
+	text-align: center;
+}
+
+.agh-weblink:hover,
+.agh-weblink:focus {
+	background: var(--agh-accent);
+	color: var(--agh-bg);
+}
+
+/* ------------------------------------------------------------------ */
+/* runtime log                                                          */
+/* ------------------------------------------------------------------ */
+
+.agh-log-view {
+	padding: 0 1.25rem 1.2rem;
+	box-sizing: border-box;
+}
+
+.agh-page .agh-log-view > h3 {
+	padding-bottom: 0.8rem;
+}
+
+.agh-log-view textarea.agh-log-area {
+	display: block;
+	width: 100%;
+	height: clamp(18rem, 55vh, 34rem);
+	min-height: 10rem;
+	box-sizing: border-box;
+	resize: none;
+	margin: 0 0 0.85em;
+	padding: 0.75rem;
+	border: 1px solid var(--agh-border);
+	border-radius: 10px;
+	background: var(--agh-surface);
+	color: var(--agh-text);
+	font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+	font-size: 0.82rem;
+	line-height: 1.55;
+	tab-size: 4;
+}
+
+.agh-toggle-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	padding: 0.35em 0.7em;
+	border: 1px solid var(--agh-border);
+	border-radius: 999px;
+	background: var(--agh-surface);
+	font-size: 0.85em;
+	cursor: pointer;
+}
+
+.agh-toggle-label:hover {
+	border-color: var(--agh-border-strong);
+}
+
+/* Argon offsets checkboxes that sit inside a label (`position: relative;
+   top: 0.4rem`), which puts them below the caption. Reset the theme offset
+   so the box and its text share a baseline in every theme. */
+.agh-page .agh-toggle-label > input[type="checkbox"] {
+	position: static;
+	top: auto;
+	right: auto;
+	margin: 0;
+	vertical-align: middle;
+}
+
+.agh-toggle {
+	margin: 0;
+	height: auto;
+	flex: none;
+}
+
+/* Space between the toggle row and the log actions below it. */
+.agh-log-actions {
+	margin-top: 0.85em;
+}
+
+/* Keep the log file caption and its input on one line, left aligned with
+   the buttons above instead of the theme's right-aligned label column.
+   The input keeps the theme's default width so it matches the fields on
+   the other pages. */
+.agh-log-actions .cbi-value {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25em 0.5em;
+	margin: 0.6em 0 0;
+	padding: 0;
+	line-height: 1.5;
+}
+
+.agh-page .agh-log-actions .cbi-value-title {
+	flex: none;
+	width: auto;
+	padding: 0;
+	text-align: left;
+}
+
+.agh-page .agh-log-actions .cbi-value-field {
+	flex: 0 1 auto;
+	width: auto;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+}
+
+.agh-manual-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 0.5rem 1rem;
+	margin-top: 0.85rem;
+	padding: 0;
+}
+
+.agh-compact-card .agh-password-controls label {
+	float: none;
+	width: auto;
+	padding: 0;
+}
+
+.agh-compact-card .agh-password-controls input {
+	width: 14rem;
+	max-width: 100%;
+	min-width: 0;
+}
+
+.agh-inline-message {
+	font-size: 0.9em;
+	color: var(--agh-muted);
+}
+
+.agh-inline-message:empty {
+	display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* manual config                                                        */
+/* ------------------------------------------------------------------ */
+
+.agh-manual-card {
+	padding: 0 1.25rem 1.2rem;
+	box-sizing: border-box;
+}
+
+.agh-page .agh-manual-card > h3 {
+	padding-bottom: 0.75rem;
+}
+
+.agh-password-controls {
+	flex-wrap: wrap;
+	padding: 0.55rem 0.7rem;
+	border: 1px solid var(--agh-border);
+	border-radius: 10px;
+	background: var(--agh-surface);
+}
+
+.agh-password-controls > label {
+	color: var(--agh-muted);
+	font-size: 0.85rem;
+}
+
+.agh-editor-wrap {
+	margin: 0 0 0.6em;
+}
+
+.agh-config-area {
+	width: 100%;
+	box-sizing: border-box;
+	font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+}
+
+.agh-config-actions {
+	margin-left: auto;
+}
+
+.agh-manual-card .CodeMirror {
+	height: auto;
+	border: 1px solid var(--agh-border);
+	border-radius: 8px;
+	background: var(--agh-bg);
+	color: var(--agh-text);
+}
+
+.agh-manual-card .CodeMirror-gutters {
+	background: var(--agh-surface);
+	border-right: 1px solid var(--agh-border);
+}
+
+.agh-manual-card .CodeMirror-linenumber {
+	color: var(--agh-faint);
+}
+
+/* CodeMirror theme used in dark mode (the light mode uses cm-s-default). */
+.cm-s-agh-dark.CodeMirror {
+	background: var(--agh-bg);
+	color: var(--agh-text);
+}
+
+.cm-s-agh-dark .CodeMirror-gutters {
+	background: var(--agh-surface);
+	border-right: 1px solid var(--agh-border);
+}
+
+.cm-s-agh-dark .CodeMirror-linenumber {
+	color: var(--agh-faint);
+}
+
+.cm-s-agh-dark .CodeMirror-cursor {
+	border-left: 2px solid var(--agh-text);
+}
+
+.cm-s-agh-dark .CodeMirror-selected,
+.cm-s-agh-dark .CodeMirror-focused .CodeMirror-selected {
+	background: rgba(111, 157, 255, 0.25);
+}
+
+.cm-s-agh-dark .CodeMirror-activeline-background {
+	background: rgba(255, 255, 255, 0.04);
+}
+
+.cm-s-agh-dark .cm-keyword { color: #c792ea; }
+.cm-s-agh-dark .cm-atom { color: #f78c6c; }
+.cm-s-agh-dark .cm-number { color: #f78c6c; }
+.cm-s-agh-dark .cm-def { color: #82aaff; }
+.cm-s-agh-dark .cm-variable { color: var(--agh-text); }
+.cm-s-agh-dark .cm-variable-2 { color: #c3e88d; }
+.cm-s-agh-dark .cm-property { color: #82aaff; }
+.cm-s-agh-dark .cm-operator { color: #89ddff; }
+.cm-s-agh-dark .cm-comment { color: var(--agh-faint); }
+.cm-s-agh-dark .cm-string { color: #c3e88d; }
+.cm-s-agh-dark .cm-string-2 { color: #c3e88d; }
+.cm-s-agh-dark .cm-meta { color: #ffcb6b; }
+.cm-s-agh-dark .cm-builtin { color: #ffcb6b; }
+.cm-s-agh-dark .cm-tag { color: #f07178; }
+.cm-s-agh-dark .cm-attribute { color: #c792ea; }
+.cm-s-agh-dark .cm-hr { color: var(--agh-muted); }
+.cm-s-agh-dark .cm-link { color: #82aaff; }
+
+/* ------------------------------------------------------------------ */
+/* backup / restore                                                     */
+/* ------------------------------------------------------------------ */
+
+.agh-backup-content {
+	padding: 0.75rem 1.25rem 1.2rem;
+}
+
+.agh-backup-card > h3 {
+	padding-bottom: 0.55rem;
+}
+
+.agh-backup-summary > .agh-backup-description {
+	margin: 0;
+	padding: 0;
+	color: var(--agh-muted);
+	font-size: 0.9rem;
+	line-height: 1.6;
+}
+
+.agh-backup-status:not(:empty) {
+	display: block;
+	margin-top: 0.4rem;
+	color: var(--agh-muted);
+	font-size: 0.9rem;
+}
+
+.agh-backup-layout {
+	margin-top: 0.65rem;
+}
+
+.agh-backup-timeline {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	list-style: none;
+	margin: 0.45rem 0 0;
+	padding: 0;
+}
+
+.agh-backup-timeline:empty {
+	display: none;
+}
+
+/* Where the backup files are stored; hidden until a backup exists. */
+.agh-backup-content > .agh-backup-path {
+	margin: 0.9rem 0 0;
+	padding: 0;
+	color: var(--agh-muted);
+	font-size: 0.78rem;
+	line-height: 1.5;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	word-break: break-all;
+}
+
+.agh-backup-path[hidden] {
+	display: none;
+}
+
+/* The backup actions sit below the history, in one fixed order. */
+.agh-backup-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 0.5rem;
+	margin-top: 0.9rem;
+}
+
+.agh-backup-toolbar > .cbi-button {
+	width: auto;
+	flex: 0 1 auto;
+	margin: 0;
+}
+
+/* One selectable backup in the restore/delete dialog. */
+.agh-backup-choices {
+	display: grid;
+	gap: 0.4rem;
+	max-height: min(50vh, 24rem);
+	margin: 0.85rem 0 1rem;
+	padding: 0.15rem;
+	overflow-y: auto;
+}
+
+.agh-backup-choice {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.65rem;
+	padding: 0.6rem 0.75rem;
+	border: 1px solid var(--agh-border);
+	border-radius: 10px;
+	background: var(--agh-surface);
+	cursor: pointer;
+}
+
+.agh-backup-choice:hover,
+.agh-backup-choice:focus-within {
+	border-color: var(--agh-accent);
+}
+
+.agh-backup-choice input[type="radio"] {
+	flex: none;
+	margin: 0.2em 0 0;
+}
+
+.agh-backup-choice-text {
+	display: grid;
+	gap: 0.15rem;
+	min-width: 0;
+}
+
+.agh-backup-choice-time {
+	color: var(--agh-strong);
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+.agh-backup-choice-meta {
+	color: var(--agh-muted);
+	font-size: 0.85rem;
+	overflow-wrap: anywhere;
+}
+
+.agh-backup-entry {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
+	align-items: center;
+	gap: 0.55rem 0.65rem;
+	position: relative;
+	padding: 0.65rem 0.5rem 0.65rem 1.4rem;
+	border-radius: 10px;
+	list-style: none;
+}
+
+.agh-backup-entry + .agh-backup-entry {
+	border-top: 1px solid var(--agh-border);
+}
+
+.agh-backup-entry:hover,
+.agh-backup-entry:focus-within {
+	background-color: var(--agh-surface);
+}
+
+.agh-backup-entry::before,
+.agh-backup-entry::after {
+	content: '';
+	position: absolute;
+	background-color: currentColor;
+}
+
+.agh-backup-entry::before {
+	left: 0.25rem;
+	width: 1px;
+	top: 0;
+	bottom: 0;
+	opacity: 0.24;
+}
+
+.agh-backup-entry:first-child::before {
+	top: 50%;
+}
+
+.agh-backup-entry:last-child::before {
+	bottom: 50%;
+}
+
+.agh-backup-entry::after {
+	left: 0.03rem;
+	top: 50%;
+	width: 0.5rem;
+	height: 0.5rem;
+	border-radius: 50%;
+	transform: translateY(-50%);
+}
+
+.agh-backup-info,
+.agh-backup-entry-header,
+.agh-backup-files {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.35rem 0.55rem;
+}
+
+.agh-backup-entry time {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.agh-backup-info {
+	min-width: 0;
+}
+
+.agh-backup-source::before {
+	content: '';
+	display: inline-block;
+	width: 0.22rem;
+	height: 0.22rem;
+	margin-right: 0.55rem;
+	border-radius: 50%;
+	background: currentColor;
+	vertical-align: middle;
+}
+
+.agh-backup-source {
+	color: var(--agh-muted);
+	font-size: 0.85rem;
+}
+
+.agh-backup-file {
+	display: inline-block;
+	border: 1px solid var(--agh-border);
+	border-radius: 999px;
+	padding: 0.1rem 0.6rem;
+	background: var(--agh-surface-2);
+	font-size: 0.85rem;
+	overflow-wrap: anywhere;
+}
+
+.agh-backup-empty {
+	margin: 0.85rem 0 0;
+	padding: 1.1rem;
+	border: 1px dashed var(--agh-border-strong);
+	border-radius: 10px;
+	text-align: center;
+	color: var(--agh-muted);
+}
+
+@media (max-width: 760px) {
+	.agh-backup-content,
+	.agh-card-content {
+		padding: 0.75rem;
+	}
+
+	.agh-page .agh-compact-card > h3 {
+		padding-left: 0.75rem;
+		padding-right: 0.75rem;
+	}
+
+	.agh-base-card .cbi-section-node,
+	.agh-manual-card,
+	.agh-log-view {
+		padding-left: 0.75rem;
+		padding-right: 0.75rem;
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* release notice                                                       */
+/* ------------------------------------------------------------------ */
+
+.agh-release-badge {
+	position: relative;
+	cursor: pointer;
+	background: var(--agh-accent-soft);
+	border-color: var(--agh-accent-border);
+	color: var(--agh-accent);
+}
+
+.agh-release-badge.agh-unread::after {
+	content: '';
+	position: absolute;
+	top: -2px;
+	right: 1px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--agh-danger);
+}
+
+.modal.agh-release-dialog {
+	max-width: 34rem;
+}
+
+.agh-release-versions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.55rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.agh-release-versions > strong {
+	padding: 0.1em 0.65em;
+	border-radius: 1em;
+	background: var(--agh-ok-soft);
+	color: var(--agh-ok);
+}
+
+.modal .agh-release-summary {
+	line-height: 1.65;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+
+.modal.agh-release-dialog .agh-release-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding-top: 0.75rem;
+	border-top: 1px solid var(--agh-border);
+}
+
+.agh-release-actions > a {
+	margin-right: auto;
+	color: var(--agh-accent);
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
+}
+
+.modal.agh-release-dialog .right.agh-release-actions > button.btn {
+	flex: none;
+	margin: 0;
+}
+
+.agh-release-summary:empty {
+	display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* phones                                                               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 600px) {
+	.agh-status-summary {
+		padding: 0.55em 0.8em;
+		font-size: 0.95em;
+	}
+
+	.agh-status-details:not([open]) > .agh-status-rows {
+		display: none;
+	}
+
+	.agh-status-rows {
+		padding: 0.35em 0.65em 0.6em;
+	}
+
+	.agh-badge {
+		flex: 0 0 auto;
+		padding: 0.35em 0.65em;
+		font-size: 0.88em;
+	}
+
+	.agh-plugin-version {
+		justify-content: center;
+		padding: 0 12px;
+	}
+
+	.agh-backup-content {
+		padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+	}
+}
+
+@media (min-width: 601px) {
+	/* A details element left collapsed by a phone rotation must not hide
+	   the status row on wider screens. The caption then works as a plain
+	   title: always expanded, no collapse affordance. */
+	.agh-status-details > .agh-status-rows {
+		display: flex;
+	}
+
+	.agh-status-summary {
+		cursor: default;
+	}
+
+	.agh-status-chevron {
+		display: none;
+	}
+}
+
+/* Form fields become a single column on narrow screens. */
+@media (max-width: 640px) {
+	.agh-page .cbi-value {
+		display: block;
+	}
+
+	.agh-page .cbi-value-title {
+		float: none;
+		width: auto;
+		margin: 0;
+		padding: 0 0 0.3em;
+		text-align: left;
+	}
+
+	.agh-page .cbi-value-field {
+		display: block;
+		margin: 0;
+		padding: 0;
+		min-width: 0;
+	}
+
+	.agh-page .cbi-value-description {
+		margin-left: 0;
+	}
+
+	.agh-page .cbi-input-text,
+	.agh-page .cbi-input-password,
+	.agh-page .cbi-input-select,
+	.agh-page .cbi-input-textarea,
+	.agh-page .cbi-input-file {
+		width: 100%;
+		max-width: 100%;
+		box-sizing: border-box;
+	}
+
+	.agh-manual-toolbar {
+		align-items: stretch;
+	}
+
+	.agh-config-actions {
+		width: 100%;
+		margin-left: 0;
+	}
+
+	.agh-config-actions > .btn {
+		flex: 1 1 auto;
+	}
+}
+
+/* Backup rows stack on narrow screens and on phones in landscape, where the
+   theme switches to its mobile layout because of the device width. */
+@media (max-width: 640px), screen and (max-device-width: 600px) {
+	.agh-backup-timeline {
+		display: block;
+	}
+
+	.agh-backup-entry {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem 0.5rem;
+	}
+
+	.agh-backup-info {
+		flex: 1 1 100%;
+	}
+}
+
+/* Dialogs become bottom sheets on phones and respect the safe area. */
+@media (max-width: 720px) {
+	#modal_overlay {
+		display: flex;
+		align-items: flex-end;
+		justify-content: center;
+	}
+
+	#modal_overlay .modal {
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
+		max-height: 88vh;
+		margin: 0;
+		box-sizing: border-box;
+		overflow-y: auto;
+		border-radius: 20px 20px 0 0;
+		border-bottom: 0;
+		padding:
+			0.5em
+			calc(1em + env(safe-area-inset-right, 0px))
+			calc(1em + env(safe-area-inset-bottom, 0px))
+			calc(1em + env(safe-area-inset-left, 0px));
+		box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.3);
+	}
+
+	#modal_overlay .modal::before {
+		content: '';
+		display: block;
+		width: 38px;
+		height: 4px;
+		margin: 0.35em auto 0.65em;
+		border-radius: 99px;
+		background: var(--agh-border-strong);
+	}
+
+	#modal_overlay .modal > .right,
+	#modal_overlay .modal > .button-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5em;
+	}
+
+	#modal_overlay .modal > .right > .btn,
+	#modal_overlay .modal > .right > button,
+	#modal_overlay .modal > .button-row > .btn {
+		flex: 1 1 auto;
+		margin: 0;
+	}
+}

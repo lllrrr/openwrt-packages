@@ -1,0 +1,26 @@
+{
+  "luci-app-easynet": {
+    "description": "Manage the EasyNet site gateway",
+    "read": {
+      "ubus": {
+        "easynet": [
+          "get",
+          "status",
+          "validate"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "easynet": [
+          "apply",
+          "rollback",
+          "inventory",
+          "issue",
+          "sharedprofile",
+          "retire"
+        ]
+      }
+    }
+  }
+}

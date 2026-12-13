@@ -1,0 +1,67 @@
+{
+        "admin/services/AdGuardHome": {
+                "title": "AdGuard Home",
+                "order": 12,
+                "action": {
+                        "type": "firstchild"
+                },
+                "depends": {
+                        "acl": [ "luci-app-adguardhome-plus" ]
+                }
+        },
+        "admin/services/AdGuardHome/overview": {
+                "title": "Overview",
+                "order": 0,
+                "action": {
+                        "type": "view",
+                        "path": "adguardhome/overview"
+                },
+                "depends": {
+                        "acl": [ "luci-app-adguardhome-plus" ]
+                }
+        },
+        "admin/services/AdGuardHome/base": {
+                "title": "Base Setting",
+                "order": 1,
+                "action": {
+                        "type": "view",
+                        "path": "adguardhome/base"
+                },
+                "depends": {
+                        "acl": [ "luci-app-adguardhome-plus" ]
+                }
+        },
+        "admin/services/AdGuardHome/manual": {
+                "title": "Manual Config",
+                "order": 2,
+                "action": {
+                        "type": "view",
+                        "path": "adguardhome/manual"
+                },
+                "depends": {
+                        "acl": [ "luci-app-adguardhome-plus" ]
+                }
+        },
+        "admin/services/AdGuardHome/backup": {
+                "title": "Backup Management",
+                "order": 3,
+                "action": {
+                        "type": "view",
+                        "path": "adguardhome/backup"
+                },
+                "depends": {
+                        "acl": [ "luci-app-adguardhome-plus" ]
+                }
+        },
+        "admin/services/AdGuardHome/log": {
+                "title": "Runtime Log",
+                "order": 4,
+                "action": {
+                        "type": "view",
+                        "path": "adguardhome/log"
+                },
+                "depends": {
+                        "acl": [ "luci-app-adguardhome-plus" ]
+                }
+        }
+}

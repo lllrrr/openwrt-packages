@@ -1,0 +1,667 @@
+#!/bin/sh
+# ontoneshot - PonWrt 一键配置（上网 / IPTV / IPv6）
+# 所有改动走 UCI，支持 backup / restore 回滚。
+
+CONFIG=ontoneshot
+BACKUPDIR=/root/ontoneshot
+
+log() { echo "$*"; }
+die() { echo "ERROR: $*"; exit 1; }
+
+cfg() {
+	local v
+	v=$(uci -q get "$CONFIG.settings.$1" 2>/dev/null)
+	[ -n "$v" ] || v="$2"
+	echo "$v"
+}
+
+need_uci() { command -v uci >/dev/null 2>&1 || die "uci not found"; }
+
+# 原始配置基线：插件首次生效前自动保存，用于总开关关闭时还原
+BASELINE="$BACKUPDIR/baseline"
+
+# 保存原始基线（只在不存在时保存，保证是真正的"安装前"状态）
+save_baseline() {
+	[ -d "$BASELINE" ] && return 0
+	mkdir -p "$BASELINE" || return 1
+	for f in network dhcp firewall system; do
+		[ -f "/etc/config/$f" ] && cp -f "/etc/config/$f" "$BASELINE/$f"
+	done
+	[ -f /etc/sysctl.conf ] && cp -f /etc/sysctl.conf "$BASELINE/sysctl.conf"
+	log "  已保存原始配置基线到 $BASELINE"
+}
+
+# 总开关：关闭 => 还原基线；开启 => 按当前参数配置
+apply_switch() {
+	local en
+	en=$(cfg enabled 1)
+	if [ "$en" = "1" ]; then
+		log "== 插件已启用，按配置应用 =="
+		save_baseline
+		return 0
+	fi
+	log "== 插件已关闭，还原到安装前状态 =="
+	if [ ! -d "$BASELINE" ]; then
+		die "未找到原始配置基线（$BASELINE），无法还原。请手动恢复或先启用插件一次"
+	fi
+	restore_baseline
+}
+
+restore_baseline() {
+	local f
+	for f in network dhcp firewall system; do
+		[ -f "$BASELINE/$f" ] && cp -f "$BASELINE/$f" "/etc/config/$f" && log "  还原 $f"
+	done
+	[ -f "$BASELINE/sysctl.conf" ] && cp -f "$BASELINE/sysctl.conf" /etc/sysctl.conf && log "  还原 sysctl.conf"
+	uci commit
+	# 清掉插件插入的接口/设备
+	uci -q delete network.br_iptv; uci -q delete network.iptv
+	uci -q delete network.pon0_iptv; uci -q delete network.pon0_iptv_mcast
+	uci -q delete network.br_wan; uci -q delete network.wan_bridge
+	uci commit network
+	[ -x /etc/init.d/sysctl ] && /etc/init.d/sysctl restart >/dev/null 2>&1
+	ubus call network reload >/dev/null 2>&1
+	[ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd restart >/dev/null 2>&1
+	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1
+	log "  已恢复到安装前状态"
+}
+do_backup() {
+	mkdir -p "$BACKUPDIR" || die "无法创建 $BACKUPDIR"
+	local dst
+	dst="$BACKUPDIR/backup-$(date +%Y%m%d-%H%M%S)"
+	mkdir -p "$dst"
+	for f in network dhcp firewall system "$CONFIG"; do
+		[ -f "/etc/config/$f" ] && cp -f "/etc/config/$f" "$dst/$f"
+	done
+	[ -f /etc/sysctl.conf ] && cp -f /etc/sysctl.conf "$dst/sysctl.conf"
+	ln -sfn "$dst" "$BACKUPDIR/latest"
+	log "已备份到 $dst"
+}
+
+latest_backup() {
+	[ -e "$BACKUPDIR/latest" ] || return 1
+	readlink -f "$BACKUPDIR/latest"
+}
+
+device_sections() {
+	uci show network 2>/dev/null | sed -n 's/^network\.\([^.]*\)=device$/\1/p'
+}
+
+# ensure_vlan_device <section> <vid>
+# 从 network.wan 当前设备名反推上网 VLAN（例如 pon0.<vid> -> vid）
+guess_wan_vlan() {
+	local dev v
+	dev=$(uci -q get network.wan.device)
+	v=$(echo "$dev" | sed -n 's/^pon0\.\([0-9][0-9]*\)$/\1/p')
+	echo "$v"
+}
+
+# 从 network.pon0_iptv 当前设备名反推 IPTV VLAN
+guess_iptv_vlan() {
+	local v
+	v=$(uci -q get network.pon0_iptv.vid)
+	[ -n "$v" ] || v=$(echo "$(uci -q get network.iptv.device)" | sed -n 's/^pon0\.\([0-9][0-9]*\)$/\1/p')
+	echo "$v"
+}
+
+ensure_vlan_device() {
+	local sec="$1" vid="$2" devname="pon0.$2"
+	local old t i n
+	for old in $(device_sections); do
+		[ "$old" = "$sec" ] && continue
+		t=$(uci -q get "network.$old.type")
+		[ "$t" = "8021q" ] || continue
+		i=$(uci -q get "network.$old.ifname")
+		[ "$i" = "pon0" ] || [ "$i" = "wan" ] || continue
+		n=$(uci -q get "network.$old.name")
+		[ "$n" = "$devname" ] && uci -q delete "network.$old"
+	done
+	uci set "network.$sec=device"
+	uci set "network.$sec.type=8021q"
+	uci set "network.$sec.ifname=pon0"
+	uci set "network.$sec.vid=$vid"
+	uci set "network.$sec.name=$devname"
+	log "  VLAN $vid 设备 $devname 就绪"
+}
+
+detach_port_from_lan() {
+	local port="$1" sec name p newports removed=0
+	for sec in $(device_sections); do
+		name=$(uci -q get "network.$sec.name")
+		[ "$name" = "br-lan" ] || continue
+		newports=""
+		for p in $(uci -q get "network.$sec.ports"); do
+			if [ "$p" = "$port" ]; then removed=1; continue; fi
+			newports="$newports $p"
+		done
+		uci -q delete "network.$sec.ports"
+		for p in $newports; do
+			uci add_list "network.$sec.ports=$p"
+		done
+	done
+	if [ "$removed" = 1 ]; then log "  已把 $port 从 br-lan 摘除"
+	else log "  $port 本就不在 br-lan 中"; fi
+}
+
+attach_port_to_lan() {
+	local port="$1" sec name p have
+	for sec in $(device_sections); do
+		name=$(uci -q get "network.$sec.name")
+		[ "$name" = "br-lan" ] || continue
+		have=0
+		for p in $(uci -q get "network.$sec.ports"); do
+			[ "$p" = "$port" ] && have=1
+		done
+		if [ "$have" = 0 ]; then
+			uci add_list "network.$sec.ports=$port"
+			log "  已把 $port 放回 br-lan"
+		fi
+	done
+}
+
+# 把被旧配置摘走、现在两边都不在的 LAN 口补回 br-lan
+restore_orphan_lan_ports() {
+	local keep="$1"   # 当前 IPTV 出口口，不要动
+	local sec p missing=""
+	local allports="lan1 lan2 lan3 lan4"
+	local inlan iniptv
+	inlan=$(uci -q get network.@device[0].ports)
+	iniptv=""
+	[ -n "$(uci -q get network.br_iptv.name)" ] && iniptv=$(uci -q get network.br_iptv.ports)
+	for p in $allports; do
+		[ "$p" = "$keep" ] && continue
+		case " $inlan " in *" $p "*) continue ;; esac
+		case " $iniptv " in *" $p "*) continue ;; esac
+		missing="$missing $p"
+	done
+	[ -z "$missing" ] && return 0
+	for sec in $(device_sections); do
+		[ "$(uci -q get "network.$sec.name")" = "br-lan" ] || continue
+		for p in $missing; do
+			uci add_list "network.$sec.ports=$p"
+			log "  已把 $p 补回 br-lan"
+		done
+	done
+}
+
+ensure_fw_rule() {
+	local name="$1" proto="$2" port="$3" family="$4" types="$5"
+	local sec
+	for sec in $(uci show firewall 2>/dev/null | sed -n 's/^firewall\.\([^.]*\)=rule$/\1/p'); do
+		[ "$(uci -q get "firewall.$sec.name")" = "$name" ] && return 0
+	done
+	local s
+	s=$(uci add firewall rule)
+	uci set "firewall.$s.name=$name"
+	uci set "firewall.$s.src=wan"
+	uci set "firewall.$s.proto=$proto"
+	[ -n "$port" ] && uci set "firewall.$s.dest_port=$port"
+	[ -n "$family" ] && uci set "firewall.$s.family=$family"
+	if [ -n "$types" ]; then
+		local t
+		for t in $types; do uci add_list "firewall.$s.icmp_type=$t"; done
+	fi
+	uci set "firewall.$s.target=ACCEPT"
+	log "  已补防火墙规则 $name"
+}
+
+
+
+# 上网业务桥接：WAN VLAN 与指定网口桥接成 br-wan，由下游设备自行拨号
+#
+# 风险：如果选中的网口正好是当前管理入口，应用后会立刻失去访问。
+# 因此这里带 180 秒自动回滚保护：应用后若未在时限内确认，自动还原。
+#   确认命令： ontoneshot confirm
+apply_wan_bridge() {
+	local vlan="$1" port
+	port=$(cfg wan_bridge_port "")
+	[ -n "$port" ] || die "桥接模式需要指定上网桥接网口（lan1-lan4）"
+
+	local iptv_port
+	iptv_port=$(cfg iptv_port "")
+	if [ "$(cfg iptv_enabled 1)" = "1" ] && [ -n "$iptv_port" ] && [ "$port" = "$iptv_port" ]; then
+		die "上网桥接网口 $port 与 IPTV 出口网口冲突，请换一个"
+	fi
+
+	log "== 配置上网（桥接模式）=="
+	ensure_vlan_device pon0_wan "$vlan"
+
+	detach_port_from_lan "$port"
+
+	uci set network.br_wan=device
+	uci set network.br_wan.name=br-wan
+	uci set network.br_wan.type=bridge
+	uci -q delete network.br_wan.ports
+	uci add_list network.br_wan.ports="$port"
+	uci add_list network.br_wan.ports="pon0.$vlan"
+
+	# 桥接承载接口（auto=1 才会被 netifd 实例化）
+	uci set network.wan_bridge=interface
+	uci set network.wan_bridge.device=br-wan
+	uci set network.wan_bridge.proto=none
+	uci set network.wan_bridge.auto=1
+
+	# 本机不再拨号：wan 保留原参数但 auto=0，方便随时切回
+	uci set network.wan.auto=0
+
+	log "  br-wan = $port + pon0.$vlan（上网 VLAN $vlan 直通）"
+	log "  本机已停止 PPPoE，改由 $port 上的设备拨号"
+
+	uci commit network
+	ubus call network reload >/dev/null 2>&1
+	/sbin/ifdown wan 2>/dev/null
+	/sbin/ifup wan_bridge 2>/dev/null
+
+	# 自动回滚保护
+	start_bridge_guard
+	log "  上网桥接配置已提交"
+	log "  [安全] 180 秒内未确认将自动回滚。确认请执行：ontoneshot confirm"
+}
+
+# 启动回滚定时器（后台）
+start_bridge_guard() {
+	local guard=/tmp/ontoneshot-bridge-guard
+	rm -f "$guard"
+	mkdir -p "$BACKUPDIR"
+	# 打标记：未确认
+	: > "$guard.pending"
+	( sleep 180
+	  if [ -f "$guard.pending" ]; then
+		log "[自动回滚] 180 秒内未确认，正在还原上网配置"
+		uci set network.wan.auto=1
+		uci -q delete network.wan_bridge
+		local bp
+		bp=$(uci -q get network.br_wan.ports)
+		local op
+		for op in $bp; do
+			case "$op" in lan[0-9]) ls /sys/class/net/br-lan/brif/ 2>/dev/null | grep -q "^$op$" || uci add_list network.@device[0].ports="$op" ;; esac
+		done
+		uci -q delete network.br_wan
+		uci set ontoneshot.settings.wan_mode=route
+		uci commit network; uci commit ontoneshot
+		ubus call network reload >/dev/null 2>&1
+		/sbin/ifup wan 2>/dev/null
+		log "[自动回滚] 完成，已恢复路由模式"
+	  fi
+	) >/dev/null 2>&1 &
+}
+
+# 确认桥接生效，取消自动回滚
+confirm_bridge() {
+	rm -f /tmp/ontoneshot-bridge-guard.pending
+	log "已确认桥接配置，取消自动回滚"
+}
+apply_wan() {
+	need_uci
+	local vlan proto user pass mode bridge_port
+	vlan=$(cfg wan_vlan "")
+	[ -n "$vlan" ] || vlan=$(guess_wan_vlan)
+	[ -n "$vlan" ] || die "上网 VLAN 未配置，且无法从现有网络配置推断，请手动填写"
+	mode=$(cfg wan_mode route)
+
+	# 桥接模式：把上网 VLAN 直接桥到一个物理网口，
+	# 由该网口上的设备（例如另一台路由器）自己做 PPPoE/ DHCP。
+	# 本机不拨号，network.wan 只作为 br-wan 的容器接口存在。
+	if [ "$mode" = "bridge" ]; then
+		apply_wan_bridge "$vlan"
+		return $?
+	fi
+
+	proto=$(cfg wan_proto pppoe)
+	# 账号密码留空时沿用当前 network.wan 里的值（避免"刚装上没填"就报错）
+	user=$(cfg wan_user "")
+	[ -n "$user" ] || user=$(uci -q get network.wan.username)
+	pass=$(cfg wan_pass "")
+	[ -n "$pass" ] || pass=$(uci -q get network.wan.password)
+
+	log "== 配置上网 =="
+	ensure_vlan_device pon0_wan "$vlan"
+
+	# 路由模式：清掉可能残留的桥接配置
+	local bp0
+	bp0=$(uci -q get network.br_wan.ports)
+	uci -q delete network.wan_bridge
+	uci set network.wan.auto=1
+	rm -f /tmp/ontoneshot-bridge-guard.pending
+	if [ -n "$bp0" ]; then
+		local op
+		for op in $bp0; do
+			case "$op" in lan[0-9]) attach_port_to_lan "$op" ;; esac
+		done
+		uci -q delete network.br_wan
+		log "  已切回路由模式，桥接网口归还 br-lan"
+	fi
+
+	uci set network.wan=interface
+	uci set network.wan.device="pon0.$vlan"
+	uci set network.wan.proto="$proto"
+	uci set network.wan.norelease=1
+	uci -q delete network.wan.ipv6
+
+	case "$proto" in
+	pppoe)
+		[ -n "$user" ] || die "PPPoE 账号为空"
+		[ -n "$pass" ] || die "PPPoE 密码为空"
+		uci -q delete network.wan.ipaddr
+		uci -q delete network.wan.gateway
+		uci set network.wan.username="$user"
+		uci set network.wan.password="$pass"
+		log "  PPPoE 账号 $user  VLAN $vlan"
+		;;
+	dhcp)
+		uci -q delete network.wan.username
+		uci -q delete network.wan.password
+		uci -q delete network.wan.ipaddr
+		uci -q delete network.wan.gateway
+		log "  DHCP  VLAN $vlan"
+		;;
+	static)
+		local ip gw
+		ip=$(cfg wan_ip "")
+		gw=$(cfg wan_gw "")
+		[ -n "$ip" ] || die "静态 IP 为空"
+		uci -q delete network.wan.username
+		uci -q delete network.wan.password
+		uci set network.wan.ipaddr="$ip"
+		if [ -n "$gw" ]; then uci set network.wan.gateway="$gw"; else uci -q delete network.wan.gateway; fi
+		log "  静态 IP $ip  网关 $gw"
+		;;
+	*) die "未知上网方式: $proto" ;;
+	esac
+
+	uci commit network
+	ubus call network reload >/dev/null 2>&1
+	/sbin/ifup wan 2>/dev/null
+	log "  上网配置已提交"
+}
+
+# 给 IPTV VLAN 设备打 802.1p 优先级（运营商常按优先级区分业务）
+# 运营商侧常按优先级做业务区分，缺了可能被丢弃
+set_vlan_priority() {
+	local dev="$1" prio="$2"
+	[ -d "/sys/class/net/$dev" ] || return 0
+	[ -n "$prio" ] || return 0
+	ip link set "$dev" type vlan egress-qos-map "0:$prio" 2>/dev/null && \
+		log "  802.1p 优先级 $(basename "$dev") = $prio" || \
+		log "  [警告] 设置 $dev 优先级失败"
+}
+
+# IPTV 桥接的关键修复（bridge 参数不进 UCI，必须每次重新设置）
+#
+# 点播 VLAN 和组播 VLAN 必须在同一个桥里，否则机顶盒拿不到组播。
+# 但两条 VLAN 直接桥接会有三个致命问题：
+#
+# 1) FDB 冲突：运营商网关的 MAC 在两条 VLAN 上都出现，桥会把它学到
+#    组播口上，导致机顶盒发给网关的 DHCP/DNS/认证单播被转去组播 VLAN，
+#    永远到不了运营商 —— 现象就是"IPTV 获取不到地址"。
+#    修复：组播口 learning off（它只承载组播，不该学单播 MAC）。
+#
+# 2) 组播回灌：组播从组播 VLAN 进来后会泛洪到桥里所有端口，
+#    包括点播 VLAN，等于原路打回运营商（实测可达每秒数 MB）。
+#    修复：点播口 mcast_flood off。
+#
+# 3) 单播误泛洪：机顶盒的单播被泛洪到组播 VLAN，干扰运营商业务。
+#    修复：组播口 flood off。
+fix_iptv_bridge() {
+	local vlan="$1" mcast="$2"
+
+	[ -d "/sys/class/net/br-iptv" ] || return 0
+
+	if [ -n "$mcast" ] && [ "$mcast" != "$vlan" ]; then
+		bridge link set dev "pon0.$vlan"  mcast_flood off 2>/dev/null && \
+			log "  pon0.$vlan 关闭组播泛洪（防回灌运营商）"
+		bridge link set dev "pon0.$mcast" learning    off 2>/dev/null && \
+			log "  pon0.$mcast 关闭 MAC 学习（防 FDB 冲突）"
+		bridge link set dev "pon0.$mcast" flood       off 2>/dev/null && \
+			log "  pon0.$mcast 关闭单播泛洪"
+	fi
+}
+
+# 开机后重新应用（bridge 参数不进 UCI，重启会丢）
+# 等待 br-iptv 就绪后再应用（供开机服务调用）
+reapply_wait() {
+	local i=0
+	while [ "$i" -lt 12 ]; do
+		[ -d /sys/class/net/br-iptv ] && break
+		sleep 5
+		i=$((i + 1))
+	done
+	[ -d /sys/class/net/br-iptv ] || exit 0
+	reapply_bridge_tweaks
+}
+
+reapply_bridge_tweaks() {
+	local vlan mcast
+	[ "$(cfg iptv_enabled 1)" = "1" ] || return 0
+	vlan=$(cfg iptv_vlan "")
+	[ -n "$vlan" ] || vlan=$(guess_iptv_vlan)
+	mcast=$(cfg iptv_mcast_vlan "")
+	set_vlan_priority "pon0.$vlan" "$(cfg iptv_priority "")"
+	if [ -n "$mcast" ] && [ "$mcast" != "$vlan" ]; then
+		set_vlan_priority "pon0.$mcast" "$(cfg iptv_priority "")"
+	fi
+	fix_iptv_bridge "$vlan" "$mcast"
+}
+apply_iptv() {
+	need_uci
+	local en vlan mcast port prio
+	en=$(cfg iptv_enabled 1)
+	if [ "$en" != "1" ]; then
+		log "== IPTV 未启用，清理已有 IPTV 配置 =="
+		local p0
+		p0=$(cfg iptv_port "")
+		[ -n "$p0" ] || p0=lan1
+		attach_port_to_lan "$p0"
+		uci -q delete network.br_iptv
+		uci -q delete network.iptv
+		uci -q delete network.pon0_iptv
+		uci -q delete network.pon0_iptv_mcast
+		uci commit network
+		ubus call network reload >/dev/null 2>&1
+		log "  已移除 IPTV 配置，$p0 已归还 br-lan"
+		return 0
+	fi
+	vlan=$(cfg iptv_vlan "")
+	[ -n "$vlan" ] || vlan=$(guess_iptv_vlan)
+	[ -n "$vlan" ] || die "IPTV VLAN 未配置，且无法从现有网络配置推断，请手动填写"
+	mcast=$(cfg iptv_mcast_vlan "")
+	port=$(cfg iptv_port "")
+	[ -n "$port" ] || die "IPTV 出口网口未配置（请先在页面上选择 lan1-lan4）"
+
+	log "== 配置 IPTV ==（桥接模式，VLAN $vlan，出口 $port）"
+	ensure_vlan_device pon0_iptv "$vlan"
+
+	# 独立组播 VLAN（运营商把组播放在另一个 VLAN 时填写）
+	uci -q delete network.pon0_iptv_mcast
+	if [ -n "$mcast" ] && [ "$mcast" != "$vlan" ]; then
+		ensure_vlan_device pon0_iptv_mcast "$mcast"
+		log "  组播 VLAN $mcast -> pon0.$mcast"
+	else
+		mcast=""
+	fi
+
+	# 固定桥接模式：出口网口 + 运营商 VLAN 桥接，机顶盒直连运营商自行取址
+	detach_port_from_lan "$port"
+	uci set network.br_iptv=device
+	uci set network.br_iptv.name=br-iptv
+	uci set network.br_iptv.type=bridge
+	uci -q delete network.br_iptv.ports
+	uci add_list network.br_iptv.ports="$port"
+	uci add_list network.br_iptv.ports="pon0.$vlan"
+	if [ -n "$mcast" ]; then
+		uci add_list network.br_iptv.ports="pon0.$mcast"
+	fi
+	uci set network.iptv=interface
+	uci set network.iptv.device=br-iptv
+	uci set network.iptv.proto=none
+	uci set network.iptv.auto=1
+	if [ -n "$mcast" ]; then
+		log "  br-iptv = $port + pon0.$vlan（点播）+ pon0.$mcast（组播）"
+	else
+		log "  br-iptv = $port + pon0.$vlan（机顶盒直连运营商）"
+	fi
+	restore_orphan_lan_ports "$port"
+	uci commit network
+	uci commit firewall 2>/dev/null
+	ubus call network reload >/dev/null 2>&1
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1
+
+	# 端口级修复：FDB 冲突 / 组播回灌 / 单播误泛洪
+	prio=$(cfg iptv_priority "")
+	set_vlan_priority "pon0.$vlan" "$prio"
+	if [ -n "$mcast" ]; then
+		set_vlan_priority "pon0.$mcast" "$prio"
+	fi
+	fix_iptv_bridge "$vlan" "$mcast"
+	log "  IPTV 配置已提交"
+}
+
+marker_begin="# BEGIN ontoneshot ipv6"
+marker_end="# END ontoneshot ipv6"
+
+write_sysctl_ipv6() {
+	local f=/etc/sysctl.conf tmp=/etc/sysctl.conf.ontoneshot.tmp
+	[ -f "$f" ] || : > "$f"
+	awk -v b="$marker_begin" -v e="$marker_end" '
+		$0==b {skip=1; next}
+		$0==e {skip=0; next}
+		skip!=1 {print}
+	' "$f" | grep -v '^net\.ipv6\.conf\.all\.disable_ipv6' | grep -v '^net\.ipv6\.conf\.default\.disable_ipv6' | grep -v '^net\.ipv6\.conf\.all\.forwarding' > "$tmp"
+	mv "$tmp" "$f"
+	{
+		echo "$marker_begin"
+		echo "net.ipv6.conf.all.disable_ipv6=0"
+		echo "net.ipv6.conf.default.disable_ipv6=0"
+		echo "net.ipv6.conf.all.forwarding=1"
+		echo "$marker_end"
+	} >> "$f"
+	log "  已更新 /etc/sysctl.conf"
+}
+
+apply_ipv6() {
+	need_uci
+	local en
+	en=$(cfg ipv6_enabled 1)
+	if [ "$en" != "1" ]; then log "== IPv6 未启用，跳过 =="; return 0; fi
+	log "== 开启 IPv6 =="
+
+	# 下游若还有路由器（二级路由），需要给它留出可委派的前缀空间（DHCPv6-PD）
+	if [ "$(cfg ipv6_pd 0)" = "1" ]; then
+		local pdsz
+		pdsz=$(cfg ipv6_pd_size "")
+		[ -n "$pdsz" ] || pdsz=$(uci -q get network.lan.ip6assign)
+		[ -n "$pdsz" ] || die "LAN 前缀长度未配置，且无法从现有配置推断，请手动填写"
+		uci set network.lan.ip6assign="$pdsz"
+		log "  LAN 前缀长度 /$pdsz（向下游开放 PD 委派）"
+	else
+		uci set network.lan.ip6assign=64
+	fi
+	uci set network.lan.ip6ifaceid=eui64
+	uci -q delete network.lan.ip6class
+	uci -q delete network.wan.ipv6
+	uci -q delete network.lan.ipv6
+
+	uci set dhcp.lan.dhcpv6=server
+	uci set dhcp.lan.ra=server
+	uci set dhcp.lan.ra_management=1
+	uci -q delete dhcp.lan.ndp
+	uci set dhcp.odhcpd.maindhcp=0
+
+	# 关键：二级路由/下游设备要能收到带默认路由的 RA。
+	# 没有 ra_default=1 时 odhcpd 会因自身无 IPv6 默认路由而把 RA 的
+	# Router Lifetime 设成 0，下游路由不会把本机当 IPv6 网关。
+	if [ "$(cfg ipv6_ra_default 1)" = "1" ]; then
+		uci set dhcp.lan.ra_default=1
+	else
+		uci -q delete dhcp.lan.ra_default
+	fi
+
+	# 下游路由器需要通过 DHCPv6-PD 拿到前缀才能继续给它们的内网分 IPv6
+	uci -q delete dhcp.lan.ndproxy
+	uci set dhcp.lan.ra_management=1
+	uci set dhcp.@dnsmasq[0].filter_aaaa=0
+	uci set dhcp.@dnsmasq[0].filter_a=0
+
+	ensure_fw_rule "Allow-DHCPv6" "udp" "546" "ipv6" ""
+	ensure_fw_rule "Allow-MLD" "icmp" "" "ipv6" "130/0 131/0 132/0 133/0 134/0 135/0 136/0"
+	ensure_fw_rule "Allow-ICMPv6-Input" "icmp" "" "ipv6" "1 2 3 4 128 129 133 134 135 136"
+
+	write_sysctl_ipv6
+
+	uci commit network
+	uci commit dhcp
+	uci commit firewall
+
+	sysctl -w net.ipv6.conf.all.disable_ipv6=0 >/dev/null 2>&1
+	sysctl -w net.ipv6.conf.default.disable_ipv6=0 >/dev/null 2>&1
+	sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null 2>&1
+	sysctl -p /etc/sysctl.conf >/dev/null 2>&1
+	[ -x /etc/init.d/sysctl ] && /etc/init.d/sysctl restart >/dev/null 2>&1
+
+	ubus call network reload >/dev/null 2>&1
+	[ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd restart >/dev/null 2>&1
+	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1
+	log "  IPv6 已开启"
+}
+
+do_restore() {
+	local src
+	src=$(latest_backup) || die "没有可用备份"
+	[ -d "$src" ] || die "备份目录不存在: $src"
+	log "== 从 $src 恢复 =="
+	for f in network dhcp firewall system "$CONFIG"; do
+		[ -f "$src/$f" ] && cp -f "$src/$f" "/etc/config/$f" && log "  恢复 $f"
+	done
+	[ -f "$src/sysctl.conf" ] && cp -f "$src/sysctl.conf" /etc/sysctl.conf && log "  恢复 sysctl.conf"
+	uci commit
+	[ -x /etc/init.d/sysctl ] && /etc/init.d/sysctl restart >/dev/null 2>&1
+	ubus call network reload >/dev/null 2>&1
+	[ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd restart >/dev/null 2>&1
+	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1
+	log "  恢复完成"
+}
+
+usage() {
+	cat <<EOF
+用法: ontoneshot <命令>
+  wan       配置上网（pppoe / dhcp / static）
+  iptv      配置 IPTV
+  ipv6      一键开启 IPv6
+  all       全部执行
+  backup    备份当前配置
+  restore   恢复最近备份
+  apply     按总开关应用（开=配置，关=还原）
+  confirm   确认桥接生效（取消自动回滚）
+  reapply   重新应用桥接参数
+EOF
+}
+
+case "$1" in
+	wan|iptv|ipv6)
+		[ "$2" = "--no-backup" ] || do_backup
+		if [ "$(cfg enabled 1)" != "1" ]; then
+			log "插件已关闭，当前为安装前状态。如需配置请先开启总开关"
+			exit 0
+		fi
+		save_baseline
+		"apply_$1" || exit 1
+		;;
+	all)
+		do_backup
+		apply_switch || exit 1
+		if [ "$(cfg enabled 1)" = "1" ]; then
+			apply_wan && apply_iptv && apply_ipv6 || exit 1
+		fi
+		;;
+	backup) do_backup ;;
+	apply) apply_switch ;;
+	reapply) reapply_bridge_tweaks ;;
+	confirm) confirm_bridge ;;
+	reapply-wait) reapply_wait ;;
+	restore) do_restore ;;
+	*) usage; exit 1 ;;
+esac
+exit 0

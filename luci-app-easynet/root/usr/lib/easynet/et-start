@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+umask 077
+cd /etc/easynet
+export ET_NETWORK_SECRET="$(cat network.secret)"
+[ "${#ET_NETWORK_SECRET}" = 64 ]
+set --
+if [ "$(uci -q get easynet.main.secure || echo 0)" = 1 ]; then
+if [ ! -s et-host.key ]; then
+    wg genkey > et-host.new
+    mv et-host.new et-host.key
+fi
+wg pubkey < et-host.key > et-host.pub
+export ET_LOCAL_PRIVATE_KEY="$(cat et-host.key)"
+# Scope admissions to the network name and identity.
+scope=$( { uci -q get easynet.main.group; cat network.secret; } | sha256sum | cut -c1-24 )
+test "${#scope}" = 24
+set -- --secure-mode true --credential-file "/etc/easynet/access-$scope.json"
+fi
+while IFS= read -r a; do set -- "$@" "$a"; done < et.args
+exec /usr/lib/easynet/easytier-core "$@"

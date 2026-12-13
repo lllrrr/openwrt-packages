@@ -1,5 +1,5 @@
 # Complete Project Codebase
-Generated on: Fri Dec 11 11:14:16 UTC 2026
+Generated on: Sun Dec 13 03:43:39 UTC 2026
 
 ## File: root/usr/libexec/cfip/common.sh
 ````sh
@@ -536,7 +536,7 @@ cfip_sync_github() {
 	local_b64="$(cfip_base64_encode < "$file_path" | tr -d '\r\n')"
 
 	local get_code existing_sha="" remote_b64=""
-	get_code="$(curl -sS -o "$get_body" -w '%{http_code}' -H @"$hdr_file" "${api_url}?ref=${branch}" 2>/dev/null || true)"
+	get_code="$(curl -sS --connect-timeout 10 --max-time 30 -o "$get_body" -w '%{http_code}' -H @"$hdr_file" "${api_url}?ref=${branch}" 2>/dev/null || true)"
 	get_code="$(printf '%s' "$get_code" | tr -cd '0-9' | cut -c1-3)"
 	[ -z "$get_code" ] && get_code="000"
 
@@ -566,7 +566,7 @@ cfip_sync_github() {
 	json_dump > "$put_body"
 
 	local put_code
-	put_code="$(curl -sS -X PUT -o "$put_resp" -w '%{http_code}' \
+	put_code="$(curl -sS --connect-timeout 10 --max-time 30 -X PUT -o "$put_resp" -w '%{http_code}' \
 		-H @"$hdr_file" -H "Content-Type: application/json" \
 		--data-binary "@$put_body" "$api_url" 2>/dev/null || true)"
 	put_code="$(printf '%s' "$put_code" | tr -cd '0-9' | cut -c1-3)"
@@ -608,6 +608,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-full}"
 
 cfip_init_dirs
+cfip_reconcile_stale_state
 
 if ! cfip_acquire_lock; then
 	cfip_log WARN "Another cfip task is already running; skipping"
@@ -670,6 +671,10 @@ if [ "$ENABLED" != "1" ] && [ "$MODE" != "force" ]; then
 	cfip_log INFO "cfip is disabled in UCI; exiting"
 	STATE_FINALIZED=1
 	exit 0
+fi
+
+if [ "$MODE" = "full" ]; then
+	cfip_log INFO "Starting scheduled cfip optimization run"
 fi
 
 cfip_write_state 1 "collecting_sources" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
@@ -2938,6 +2943,16 @@ _ensure_permissions() {
 	mkdir -p /etc/cfip /var/run/cfip /var/log
 }
 
+_notify_cron() {
+	if [ -x /usr/bin/crontab ]; then
+		/usr/bin/crontab "$CRON_FILE" >/dev/null 2>&1 || true
+	fi
+	if [ -d /etc/crontabs ]; then
+		printf 'root\n' > /etc/crontabs/cron.update 2>/dev/null || true
+	fi
+	/etc/init.d/cron restart >/dev/null 2>&1 || /etc/init.d/cron start >/dev/null 2>&1 || true
+}
+
 _sync_cron() {
 	local enabled cron_enabled cron_preset cron_expr expr tmp_cron
 	config_load cfip
@@ -2963,7 +2978,8 @@ _sync_cron() {
 
 	if ! cmp -s "$tmp_cron" "$CRON_FILE" 2>/dev/null; then
 		mv "$tmp_cron" "$CRON_FILE"
-		/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+		chmod 0600 "$CRON_FILE" 2>/dev/null || true
+		_notify_cron
 	else
 		rm -f "$tmp_cron"
 	fi
@@ -2981,7 +2997,8 @@ stop_service() {
 		grep -vF "$CRON_TAG" "$CRON_FILE" > "$tmp_cron" 2>/dev/null || true
 		if ! cmp -s "$tmp_cron" "$CRON_FILE" 2>/dev/null; then
 			mv "$tmp_cron" "$CRON_FILE"
-			/etc/init.d/cron reload >/dev/null 2>&1 || true
+			chmod 0600 "$CRON_FILE" 2>/dev/null || true
+			_notify_cron
 		else
 			rm -f "$tmp_cron"
 		fi
@@ -3132,6 +3149,8 @@ else
 fi
 
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+/etc/init.d/cfip enable >/dev/null 2>&1 || true
+/etc/init.d/cfip reload >/dev/null 2>&1 || /etc/init.d/cfip start >/dev/null 2>&1 || true
 echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
 
 ````
@@ -5607,6 +5626,8 @@ else
 fi
 
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+/etc/init.d/cfip enable >/dev/null 2>&1 || true
+/etc/init.d/cfip reload >/dev/null 2>&1 || /etc/init.d/cfip start >/dev/null 2>&1 || true
 echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
 
 ````

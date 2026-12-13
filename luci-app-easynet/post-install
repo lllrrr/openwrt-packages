@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+[ -z "$IPKG_INSTROOT" ] || exit 0
+umask 077
+mkdir -p /etc/easynet
+chmod 700 /etc/easynet
+cd /etc/easynet
+if [ ! -s wg.key ]; then wg genkey >wg.key; fi
+wg pubkey <wg.key >wg.pub
+if [ ! -s network.secret ]; then head -c 64 /dev/urandom | sha256sum | cut -d' ' -f1 >network.secret; fi
+chmod 600 wg.key wg.pub network.secret
+/etc/init.d/easynet enable
+rm -f /tmp/luci-indexcache*
+/etc/init.d/rpcd reload || :
+exit 0

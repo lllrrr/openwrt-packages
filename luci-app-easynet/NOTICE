@@ -1,0 +1,18 @@
+EasyNet (luci-app-easynet)
+Copyright (c) 2026 EasyNet contributors
+EasyNet's own source code is distributed under the MIT License (LICENSE).
+
+QRCode.js, copyright (c) 2012 davidshimjs, is embedded in the LuCI view
+for local QR code generation. Its MIT license is included in
+root/usr/lib/easynet/LICENSE.QRCode.
+https://github.com/davidshimjs/qrcodejs
+
+The package build installs two separate executables, easytier-core and
+easytier-cli, built from EasyTier v2.6.4. Their upstream license texts
+are preserved in vendor/LICENSE.EasyTier and vendor/COPYING. This Git
+tree does not ship the executables. See docs/build.md for the source
+archive, checksum and build recipe.
+https://github.com/EasyTier/EasyTier/tree/v2.6.4
+
+ImmortalWrt, LuCI, WireGuard and EasyTier are independent projects.
+This repository is maintained independently of those projects.

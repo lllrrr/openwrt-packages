@@ -1,0 +1,566 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "sysdashboard"
+msgid "1 hour"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "1 min"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "5 min"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "10 min"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "30 min"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "(%s-second peak)"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "(system resolver)"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s client"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s clients"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s container"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s containers"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s device"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s devices"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s, firewall zone %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s: %s used, %s of %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%s: capacity unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%sd %sh %sm"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%sh %sm"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Access point"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Ad-hoc"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Add shortcut"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Added"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Auto · %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Avg %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Avg —"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "CPU usage"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Capacity unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Client"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Close"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Collecting CPU statistics"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Collecting samples"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Connected"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Connections"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Copy IP address %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Copy failed. Select and copy the address manually."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Created"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Delete %s"
+msgstr ""
+
+msgid "System Dashboard"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Device enabled"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Device temperature"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Device totals"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Device unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Disabled"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Disconnected"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Disk usage"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Docker service unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Down"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Error"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Failed to save shortcuts."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Free %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Free —"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "IP address copied"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Kernel version"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Limit %s · Used %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Loading"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Loading disk capacity"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Loading ports"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Lock shortcuts"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Memory breakdown unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Memory usage"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Mesh"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Monitored network device"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Mount information unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Physical interfaces"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Network traffic"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Plugin shortcuts"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No containers"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No device available"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No link"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No matching plugins"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No native port information found"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No shortcuts yet. Add an installed LuCI plugin for one-click access."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Not assigned"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Not running"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Open"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Open %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Now"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Paused"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Peak %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Peak —"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Power off"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Power off failed"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Power off failed with code %s."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Power off router"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Power off the router? The device must be turned on manually afterwards."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Public IPv4"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Reboot"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Reboot failed"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Reboot router"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Reboot the router? All network connections will be interrupted."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Removing"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Replace %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Replace shortcut"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Restarting"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Root filesystem /"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Running"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Sampling"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Sampling started"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Scroll left"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Scroll right"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Search plugins"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Selected device unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Starting"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Stopped"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "System status"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "System uptime"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Temperature"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Temperature %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "The reboot command failed with code %s."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "The router is rebooting. The page will disconnect shortly."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "The router is shutting down. The page will disconnect shortly."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Total %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Total —"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Traffic time range"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Traffic rate scale"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Traffic sampling service unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unhealthy"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unknown"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unknown state"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unlock shortcuts"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Up"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Used %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Used %s; buffers %s; cache %s; free %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "User (including nice): %s; system (including interrupts): %s; steal: %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Wireless status"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Waiting for traffic samples…"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%sm %ss"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "%ss"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Back"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Connected for %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No connected clients"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No connected devices"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No IP address"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Show connected clients"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Show connected devices"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unknown device"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Device model"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Show or hide"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "More addresses"
+msgstr ""

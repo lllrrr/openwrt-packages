@@ -1,0 +1,98 @@
+#!/bin/sh
+# Root-only implementation. LuCI goes through the dedicated rpcd ACL.
+set -eu
+umask 077
+cd /etc/easynet
+model() { ucode /usr/lib/easynet/model.uc "$@"; }
+fail() { printf '{"ok":false,"error":"%s"}\n' "$1"; exit 1; }
+case "${1:-}" in
+ get|status|export) model "$1"; exit ;;
+ validate) model validate "${2:-}"; exit ;;
+ inventory|issue|retire|sharedprofile)
+    exec 9>/var/lock/easynet.lock
+    flock -n 9 || fail "网关正在处理另一项变更，请重试"
+    [ -z "$(uci -q changes easynet)" ] || fail "请先处理未提交的组网配置"
+    model "$1" "${2:-}"
+    exit ;;
+ apply|rollback) ;;
+ *) fail "Invalid operation";;
+esac
+exec 9>/var/lock/easynet.lock
+flock -n 9 || fail "另一项变更正在执行"
+for p in network firewall easynet; do
+    [ -z "$(uci -q changes "$p")" ] || fail "存在未提交的 UCI 更改，请先处理"
+done
+if [ "$1" = apply ]; then
+    model validate "${2:-}" >/dev/null || { model validate "${2:-}"; exit 1; }
+else
+    [ -s previous.json ] || fail "没有上一次配置"
+fi
+d=$(mktemp -d /tmp/easynet.XXXXXX)
+trap 'rm -rf "$d"' EXIT
+for p in network firewall easynet; do cp -p "/etc/config/$p" "$d/"; done
+for p in owned.json et.args; do if [ -e "$p" ]; then cp -p "$p" "$d/"; fi; done
+model export > "$d/config"
+restore_files(){
+    for p in network firewall easynet; do cp -p "$d/$p" "/etc/config/$p"; done
+    for p in owned.json et.args; do
+        if [ -e "$d/$p" ]; then cp -p "$d/$p" "$p"; else rm -f "$p"; fi
+    done
+}
+listeners_ready(){
+    listeners=$(netstat -lntu)
+    for id in tcp etudp etws etwss etquic etwg;do
+        port=$(uci -q get "easynet.main.$id" || :)
+        [ -n "$port" ] || continue
+        case "$id" in tcp|etws|etwss) proto=tcp;; *) proto=udp;; esac
+        printf '%s\n' "$listeners" | awk -v k="$proto" -v p="$port" '$1==k && $4=="0.0.0.0:"p {ok=1} END {exit !ok}' || return 1
+    done
+}
+reload(){
+    /etc/init.d/easynet stop >/dev/null 2>&1 || :
+    ubus call network reload >/dev/null || return 1
+    /etc/init.d/firewall reload >/dev/null || return 1
+    if [ "$(uci get easynet.main.enabled)" = 1 ]; then
+        # netifd does not always reload wireguard_* peer sections.
+        if ! model wg-ready >/dev/null 2>&1; then
+            if [ -e /sys/class/net/ezwg ] && ubus call network.interface.ezwg renew >/dev/null 2>&1; then
+                # netifd renew uses wg syncconf on ImmortalWrt 25.12.2.
+                sleep 1
+            fi
+            if ! model wg-ready >/dev/null 2>&1; then ifup ezwg || return 1; fi
+        fi
+        /etc/init.d/easynet start || return 1
+        n=0
+        while [ "$n" -lt 12 ]; do
+            sleep 1
+            if [ -e /sys/class/net/ezet ] && model wg-ready >/dev/null && listeners_ready && /usr/lib/easynet/easytier-cli -p 127.0.0.1:15889 peer 2>/dev/null | grep -q EasyNet-HQ; then return 0; fi
+            n=$((n+1))
+        done
+        return 1
+    else
+        n=0
+        while [ "$n" -lt 6 ]; do
+            if [ ! -e /sys/class/net/ezet ] && [ ! -e /sys/class/net/ezwg ]; then return 0; fi
+            sleep 1
+            n=$((n+1))
+        done
+        return 1
+    fi
+}
+if ! model "$@" > "$d/result"; then
+    restore_files
+    if [ -s "$d/result" ]; then cat "$d/result"; exit 1; fi
+    fail "生成配置失败，原配置已恢复"
+fi
+if ! fw4 check >/dev/null 2>&1; then
+    restore_files
+    fail "防火墙预检未通过，配置已恢复"
+fi
+if ! reload >"$d/apply.log" 2>&1; then
+    restore_files
+    if reload >/dev/null 2>&1; then fail "服务启动检查失败，已自动回退"; fi
+    fail "服务检查失败，已还原文件，请核对运行状态"
+fi
+cp "$d/config" previous.new
+mv previous.new previous.json
+logger -t easynet "Applied $1 by local administrator"
+cat "$d/result"

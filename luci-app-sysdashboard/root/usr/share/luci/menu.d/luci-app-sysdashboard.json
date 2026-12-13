@@ -1,0 +1,26 @@
+{
+  "admin/sysdashboard": {
+    "title": "System Dashboard",
+    "order": 0,
+    "action": {
+      "type": "view",
+      "path": "sysdashboard/index"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-sysdashboard"
+      ]
+    }
+  },
+  "admin/status/sysdashboard": {
+    "action": {
+      "type": "alias",
+      "path": "admin/sysdashboard"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-sysdashboard"
+      ]
+    }
+  }
+}

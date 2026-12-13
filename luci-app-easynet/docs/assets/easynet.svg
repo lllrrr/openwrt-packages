@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 324" width="1280" height="324" role="img" aria-labelledby="title desc">
+  <title id="title">EasyNet · LuCI network gateway</title>
+  <desc id="desc">One headquarters gateway connects branch routers over WireGuard and endpoints over EasyTier.</desc>
+  <defs>
+    <linearGradient id="base" x2="1" y2=".25">
+      <stop stop-color="#071427"/><stop offset=".55" stop-color="#102a50"/><stop offset="1" stop-color="#081b32"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#73f2fd"/><stop offset="1" stop-color="#2871f9"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#1564ff" stop-opacity=".38"/><stop offset="1" stop-color="#1564ff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.1" fill="#91c7ff" opacity=".21"/>
+    </pattern>
+    <g id="layer" stroke-linejoin="round" stroke-width="1.7">
+      <path d="M-80 0 0 37 80 0V21L0 59-80 21Z" fill="#113995" stroke="#4287fd"/>
+      <path d="M0 37 80 0V21L0 59Z" fill="#0d2866" stroke="#4185fe"/>
+      <path d="M-80 0 0-37 80 0 0 37Z" fill="#1951bd" stroke="#75afff"/>
+      <path d="M-67 13l13 6m7 3 13 6m7 3 13 6" stroke="#8bbaff" stroke-width="4"/>
+      <circle cx="64" cy="18" r="3.1" fill="#54fbd5"/>
+    </g>
+    <g id="router" fill="none" stroke="#81bcff" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="-32" y="-32" width="64" height="64" rx="17" stroke="#3265a6" stroke-width="1.5" fill="#102c54"/>
+      <rect x="-18" y="-3" width="36" height="14" rx="4"/><path d="M-12-3v-11M12-3v-11M-11 4h1m6 0h1m6 0h8"/>
+    </g>
+    <g id="laptop" fill="none" stroke="#57e5ce" stroke-width="2.6" stroke-linejoin="round">
+      <rect x="-32" y="-32" width="64" height="64" rx="17" stroke="#266474" stroke-width="1.5" fill="#0c3447"/>
+      <rect x="-14" y="-13" width="28" height="20" rx="3"/><path d="M-14 7h28l5 6h-38Z"/>
+    </g>
+  </defs>
+  <rect width="1280" height="324" rx="24" fill="url(#base)"/>
+  <path d="M516 0H1250V324H516Z" fill="url(#grid)"/>
+  <ellipse cx="886" cy="162" rx="336" ry="162" fill="url(#glow)"/>
+  <g font-family="Inter,Segoe UI,Arial,sans-serif" fill="#f6faff">
+    <g transform="translate(69 61)">
+      <rect width="44" height="44" rx="13" fill="#206df4"/>
+      <path d="M8 16 22 9l14 7-14 7ZM8 22l14 7 14-7M8 28l14 7 14-7" stroke="white" stroke-width="2.7" stroke-linejoin="round" fill="none"/>
+    </g>
+    <text x="133" y="90" font-weight="bold" font-size="17" letter-spacing="3.4" fill="#9dd6ff">LuCI  /  IMMORTALWRT</text>
+    <text x="64" y="196" font-weight="bold" font-size="92" letter-spacing="-4">EasyNet</text>
+    <text x="70" y="247" font-size="21" fill="#c3daf6">WireGuard branches <tspan fill="#63eddb">+</tspan> EasyTier devices</text>
+    <g fill="none" stroke-width="2.4">
+      <circle cx="895" cy="161" r="134" stroke="#3776cb" stroke-width="1" stroke-dasharray="3 8"/>
+      <circle cx="895" cy="161" r="110" stroke="#3462a0" stroke-width="1"/>
+      <path d="M611 88H686Q713 88 736 115T784 142H824M611 231H686Q713 231 736 204T784 177H824" stroke="#55dbca"/>
+      <path d="M963 142H1008Q1035 142 1058 115T1108 88H1176M963 177H1008Q1035 177 1058 204T1108 231H1176" stroke="#5da5ff"/>
+    </g>
+    <g fill="#a2fff2"><circle cx="689" cy="88" r="4.5"/><circle cx="785" cy="177" r="4.5"/></g>
+    <g fill="#aed8ff"><circle cx="1010" cy="142" r="4.5"/><circle cx="1111" cy="231" r="4.5"/></g>
+    <use href="#laptop" x="608" y="88"/><use href="#laptop" x="608" y="231"/>
+    <use href="#router" x="1182" y="88"/><use href="#router" x="1182" y="231"/>
+    <g transform="translate(895 119)">
+      <use href="#layer" y="57"/><use href="#layer" y="29"/><use href="#layer"/>
+      <path d="M-80 0 0-37 80 0 0 37Z" fill="url(#top)" stroke="#9cf3ff" stroke-width="2"/>
+      <path d="M-34 0H34M-23-6-36 0-23 6M23-6 36 0 23 6M0-18V18M-11-13 0-19 11-13M-11 13 0 19 11 13" stroke="white" fill="none" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text x="895" y="270" text-anchor="middle" font-size="15" letter-spacing="3" font-weight="bold" fill="#a7cef7">HQ</text>
+  </g>
+</svg>

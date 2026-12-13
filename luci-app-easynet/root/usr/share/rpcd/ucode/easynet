@@ -1,0 +1,23 @@
+'use strict';
+import { popen } from 'fs';
+function run(op, cfg) {
+    // op is a constant. Only a base64 string crosses the shell boundary.
+    if (cfg != null && length(cfg)>24000) return {ok:false, error:"配置过大"};
+    let arg = cfg == null ? '' : ' ' + b64enc(cfg);
+    let f = popen('/usr/lib/easynet/control ' + op + arg + ' 2>/dev/null');
+    if (!f) return {ok:false, error:"无法启动管理服务"};
+    let txt = f.read('all');
+    f.close();
+    try {return json(txt);} catch(e) {return {ok:false, error:"管理服务没有返回有效数据，请查看系统日志"};}
+}
+return {easynet:{
+    inventory:{call:function(){return run('inventory');}},
+    issue:{args:{config:''},call:function(req){return run('issue',req.args.config);}},
+    sharedprofile:{args:{config:''},call:function(req){return run('sharedprofile',req.args.config);}},
+    retire:{args:{config:''},call:function(req){return run('retire',req.args.config);}},
+    get:{call:function(){return run('get');}},
+    status:{call:function(){return run('status');}},
+    validate:{args:{config:''},call:function(req){return run('validate',req.args.config);}},
+    apply:{args:{config:''},call:function(req){return run('apply',req.args.config);}},
+    rollback:{call:function(){return run('rollback');}}
+}};
