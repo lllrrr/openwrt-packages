@@ -206,6 +206,59 @@
 	gap: 8px;
 	flex-wrap: wrap;
 }
+/* 预置档位条与下载源整体成组，切到自定义模式时整组隐藏，自动更新控件保留 */
+.agh-preset-only {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.agh-preset-only[hidden] {
+	display: none;
+}
+/* 首屏数据返回前先占位隐藏，避免自定义模式下预置档位条闪现一下 */
+.agh-memory-trim.is-loading .agh-preset-only {
+	visibility: hidden;
+}
+.agh-memory-trim.is-loading .agh-mode-group {
+	visibility: hidden;
+}
+.agh-mode-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.agh-mode-group > .agh-hint {
+	color: var(--agh-warning);
+}
+.agh-mode-group > .agh-hint[hidden] {
+	display: none;
+}
+/* 档位与更新间隔的提示放在档位条下方独占一行，避免长文案把右侧按钮挤到下一行 */
+.agh-trim-msg {
+	display: flex;
+	gap: 12px;
+	flex-wrap: wrap;
+	margin-bottom: 10px;
+}
+.agh-trim-msg > span:empty {
+	display: none;
+}
+/* 两条提示都为空时整行隐藏，避免列表上方多出一段空白 */
+.agh-trim-msg:not(:has(> span:not(:empty))) {
+	display: none;
+}
+/* 开关独立成卡后，订阅卡直接以档位条开头，需要与下方列表拉开间距 */
+.agh-card > .agh-memory-trim {
+	margin-bottom: 10px;
+}
+/* 添加订阅紧跟在规则列表后，用分隔线替代原来的小标题占位 */
+.agh-add-form {
+	margin-top: 14px;
+	padding-top: 12px;
+	border-top: 1px solid var(--agh-border-strong);
+}
 .agh-preset-source {
 	width: auto;
 	min-width: 132px;

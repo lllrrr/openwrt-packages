@@ -1,0 +1,24 @@
+config vnt2 'main'
+	option enabled '1'
+	# 使用哪个程序：vnt2_web（完整版）或 vnt2_web_mini（精简版）
+	option prog 'vnt2_web'
+	# 程序本体监听的端口（默认只绑 127.0.0.1）
+	option web_port '19099'
+	# 供局域网访问的转发端口（socat 从 0.0.0.0 转发到上面的本机端口）
+	option fwd_port '19098'
+
+	# ---- 防火墙放行（详见 /usr/libexec/vnt2web/firewall.sh）----
+	# 总开关：1 时，启动服务与在页面上保存都会建立区域与转发规则
+	option fw_manage '1'
+	# 虚拟网卡名（设备选择器，可写多个，空格分隔）。
+	# 通配要写成「前缀+」（新老固件通用）；写成 vnt* 无效，会被当成一个
+	# 具体设备名而匹配不到任何接口。
+	# vnt 的默认网卡名是 vnt-tun，而有的部署（含自带网页后台的 vnt2_web）
+	# 实际建出来的是内核默认名 tun0 / tap0，所以默认三个前缀一起取，
+	# 两种命名都能覆盖到；脚本还会把实测存在的虚拟网卡按名字补进去。
+	option fw_device 'vnt+ tun+ tap+'
+	# 各方向转发：默认只放行 VNT2 与局域网互访，不放行它与广域网之间
+	option fw_vnt_to_lan '1'
+	option fw_lan_to_vnt '1'
+	option fw_vnt_to_wan '0'
+	option fw_wan_to_vnt '0'

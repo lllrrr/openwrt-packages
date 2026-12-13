@@ -15,10 +15,57 @@ local PRESET_TIERS = preset.TIERS
 local PRESET_NAMES = preset.NAMES
 local preset_source = preset.source
 local preset_path = preset.path
+local rules_mode = preset.mode
 local mem_total_kb = preset.mem_total_kb
 local mem_tier = preset.mem_tier
 local mem_low = preset.mem_low
 local append_filter_log = preset.append_log
+
+-- tonumber 的返回类型是 number?，LuaLS 不允许直接参与算术，
+-- 统一在这里收窄成 integer，调用点不必再写 or 0
+local function to_int(value)
+    return math.floor(tonumber(value) or 0)
+end
+
+-- AGH 的 last_updated 是 RFC3339（多为 UTC），设备时区与浏览器可能不同，
+-- 统一换算成设备本地 epoch，再由设备当前时间算差值，前端不参与时区计算
+local function local_offset()
+    -- os.date 的返回类型是 string|osdate（传 "*t" 时为 table），先窄化再 match
+    local raw = os.date("%z")
+    if type(raw) ~= "string" then return 0 end
+    local sign, hh, mm = raw:match("^([+-])(%d%d)(%d%d)$")
+    if not sign then return 0 end
+    local sec = to_int(hh) * 3600 + to_int(mm) * 60
+    if sign == "-" then return -sec end
+    return sec
+end
+
+local function iso_epoch(value, off)
+    local s = tostring(value or "")
+    if s == "" then return nil end
+    -- 去掉纳秒小数，避免 "12.123456789Z" 把时区后缀一起吞掉
+    s = (s:gsub("%.%d+", ""))
+    local y, mo, d, h, mi, se, rest =
+        s:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)(.*)$")
+    if not y then return nil end
+    -- os.time 的 osdate 字段类型是 string|integer，这里用 to_int 收窄
+    local epoch = os.time({
+        year = to_int(y), month = to_int(mo), day = to_int(d),
+        hour = to_int(h), min = to_int(mi), sec = to_int(se)
+    })
+    if not epoch then return nil end
+    if rest == "Z" then
+        return epoch + off
+    end
+    local sign, th, tm = rest:match("^([+-])(%d%d):(%d%d)$")
+    if sign then
+        local tz = to_int(th) * 3600 + to_int(tm) * 60
+        if sign == "-" then tz = -tz end
+        return epoch - tz + off
+    end
+    -- 无时区后缀：AGH 写的就是设备本地时间，os.time 已按本地解释
+    return epoch
+end
 
 function M.filters_get(ctx)
     local http, cfg, yaml_safe_search_enabled, yaml_section_scalar = ctx.http, ctx.cfg, ctx.yaml_safe_search_enabled, ctx.yaml_section_scalar
@@ -62,6 +109,15 @@ function M.filters_get(ctx)
         end
     end
 
+    -- 更新时长按设备时区算好，前端只负责展示，避免浏览器时区/时钟干扰
+    local now, off = os.time(), local_offset()
+    for _, f in ipairs(filters) do
+        local ts = iso_epoch(f.last_updated, off)
+        if ts then
+            f.updated_ago = now - ts
+        end
+    end
+
     http.write_json({
         ok = true,
         -- AGH 返回的字段名是 enabled，不是 filtering_enabled
@@ -76,6 +132,7 @@ function M.filters_get(ctx)
         -- 内存偏小时首次只写入精简档，面板据此提示用户
         mem_low = mem_low(mem_kb),
         preset_source = preset_source(cfg),
+        rules_mode = rules_mode(cfg),
         safesearch = safesearch,
         parental = parental,
         safebrowsing = safebrowsing
@@ -154,6 +211,10 @@ function M.filters_save(ctx)
     elseif act == "preset_source" then
         -- 切换预置规则下载源：保存选择，并把已有的内置列表改到新源
         local src = http.formvalue("source") or ""
+        if rules_mode(cfg) == "custom" then
+            json_error("当前为自定义规则模式，请先切回预置档位再切换下载源。", nil, "rule_action_failed")
+            return
+        end
         if not PRESET_SOURCES[src] then
             json_error("不支持的下载源。", nil, "invalid_rule_source")
             return
@@ -202,9 +263,58 @@ function M.filters_save(ctx)
 
         http.write_json({ ok = true, source = src, migrated = migrated, failed = failed })
         return
+    elseif act == "custom_mode" or act == "preset_mode" then
+        -- 切换规则模式：custom 会删除全部预置档位列表（自建订阅保留），
+        -- preset 只写回标记，不自动补列表，由用户按档位按钮决定订阅哪些。
+        local target = act == "custom_mode" and "custom" or "preset"
+        local removed, failed = 0, 0
+
+        if target == "custom" then
+            local _, sresp = agh_api("/control/filtering/status", "GET")
+            local st = jsonc.parse(sresp)
+            if not st or type(st) ~= "table" then
+                json_error("读取规则列表失败，请确认 AdGuard Home 正在运行。", nil, "rule_fetch_failed")
+                return
+            end
+            local function drop(list, whitelist)
+                for _, f in ipairs(list or {}) do
+                    if f.url and preset_path(f.url) then
+                        if agh_api("/control/filtering/remove_url", "POST", jsonc.stringify({
+                            url = f.url,
+                            whitelist = whitelist
+                        })) == "200" then
+                            removed = removed + 1
+                        else
+                            failed = failed + 1
+                        end
+                    end
+                end
+            end
+            drop(st.filters, false)
+            drop(st.whitelist_filters, true)
+            if failed > 0 then
+                json_error(string.format("有 %d 个预置列表删除失败，请稍后重试。", failed), nil, "rule_action_failed")
+                return
+            end
+        end
+
+        uci:set(CONF, "main", "rules_mode", target)
+        uci:commit(CONF)
+        append_filter_log(fs, RUN, string.format("%s %s：移除 %d 个预置列表",
+            os.date("%Y-%m-%d %H:%M:%S"),
+            target == "custom" and "切换为自定义规则" or "切回预置档位", removed))
+
+        http.header("Cache-Control", "no-store")
+        http.prepare_content("application/json")
+        http.write_json({ ok = true, rules_mode = target, removed = removed })
+        return
     elseif act == "trim" then
         -- 切换预置规则档位：写入目标档位的内置列表，移除其它档位的
         local tier = http.formvalue("tier") or "512"
+        if rules_mode(cfg) == "custom" then
+            json_error("当前为自定义规则模式，请先切回预置档位。", nil, "rule_action_failed")
+            return
+        end
         if not PRESET_TIERS[tier] then
             json_error("不支持的档位。", nil, "rule_action_failed")
             return

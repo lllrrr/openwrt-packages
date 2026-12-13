@@ -94,6 +94,7 @@ queryTimer: null,
 rulesDirty: false,
 filterBusy: false,
 presetSource: 'jsdelivr',
+rulesMode: 'preset',
 adultMigrated: false,
 parentalNotified: false,
 pluginLatest: '',
@@ -161,11 +162,6 @@ var label = dark ? '切换为浅色' : '切换为暗色';
 btn.title = label;
 btn.setAttribute('aria-label', label);
 }
-var sel = $('agh-set-theme');
-if (sel) {
-var want = themePref();
-if (sel.value !== want) sel.value = want;
-}
 reportSurface();
 }
 function reportSurface() {
@@ -194,11 +190,6 @@ function toggleTheme() {
 var next = document.documentElement.classList.contains('agh-dark') ? 'light' : 'dark';
 setSavedTheme(parentTheme && next === parentTheme ? '' : next);
 applyTheme(next);
-}
-function setTheme(mode) {
-if (mode !== 'dark' && mode !== 'light' && mode !== 'auto') mode = '';
-setSavedTheme(mode);
-applyTheme(resolveTheme());
 }
 function initThemeSync() {
 window.addEventListener('message', function (e) {
@@ -1097,15 +1088,22 @@ if (/(^|\.)gh-?proxy(\.|$)/.test(host) || /(^|\.)ghfast(\.|$)/.test(host)) retur
 if (isHost('github.com') || isHost('githubusercontent.com')) return 'GitHub 直连';
 return host;
 }
-function filterUpdatedAgo(value) {
-if (!value) return null;
-var t = Date.parse(value);
+function filterUpdatedAgo(f) {
+var secs;
+if (f && typeof f.updated_ago === 'number') {
+secs = f.updated_ago;
+} else {
+var t = Date.parse(String((f && f.last_updated) || ''));
 if (isNaN(t)) return null;
-var hours = (Date.now() - t) / 3600000;
+secs = (Date.now() - t) / 1000;
+}
+var hours = secs / 3600;
 if (hours < 0) hours = 0;
 var text;
-if (hours < 1) {
+if (secs < 60) {
 text = '刚刚更新';
+} else if (hours < 1) {
+text = Math.floor(secs / 60) + ' 分钟前';
 } else if (hours < 24) {
 text = Math.floor(hours) + ' 小时前';
 } else {
@@ -1113,10 +1111,22 @@ text = Math.floor(hours / 24) + ' 天前';
 }
 return { text: text, stale: hours >= 48 };
 }
+var PRESET_ORDER = {
+security: 0, chinese: 1, tracking: 2, ads: 3, annoyances: 4, intl: 5, allowlist: 6
+};
+function filterSortKey(f) {
+var url = String((f && f.url) || '');
+var m = url.match(/\/(?:512|1024|2048)\/([a-z]+)\.txt(?:[?#]|$)/);
+var name = m ? m[1] : (/\/allowlist\.txt(?:[?#]|$)/.test(url) ? 'allowlist' : '');
+var idx = PRESET_ORDER[name];
+return typeof idx === 'number' ? idx : 100;
+}
 function renderFilters(d) {
 var list = $('agh-filter-list');
 if (!list) return;
-var filters = toList(d && d.filters);
+var filters = toList(d && d.filters).slice().sort(function (a, b) {
+return filterSortKey(a) - filterSortKey(b);
+});
 if (!filters.length) {
 list.innerHTML = '<div class="agh-empty">还没有订阅规则</div>';
 return;
@@ -1128,7 +1138,7 @@ var f = filters[i];
 var wl = f.whitelist ? '1' : '0';
 var tag = f.whitelist ? ' <span class="agh-rule-tag">白名单</span>' : '';
 var src = filterSource(f.url);
-var ago = filterUpdatedAgo(f.last_updated);
+var ago = filterUpdatedAgo(f);
 var updatedHtml = ago
 ? '<span class="agh-rule-meta agh-rule-updated' + (ago.stale ? ' is-stale' : '') + '">' +
 esc(ago.text) + '</span>'
@@ -1303,7 +1313,7 @@ function renderMemoryDrift(best, data) {
 var box = $('agh-memory-drift');
 if (!box) return;
 var tier = data && data.mem_tier;
-if (!best || !tier || best === tier) {
+if (state.rulesMode === 'custom' || !best || !tier || best === tier) {
 box.hidden = true;
 box.innerHTML = '';
 return;
@@ -1337,7 +1347,7 @@ box.appendChild(btn);
 function renderMemoryLow(presetCount, data) {
 var box = $('agh-memory-low');
 if (!box) return;
-if (!(data && data.mem_low) || presetCount > 2) {
+if (!(data && data.mem_low) || presetCount > 2 || state.rulesMode === 'custom') {
 box.hidden = true;
 box.textContent = '';
 return;
@@ -1354,24 +1364,33 @@ try {
 var d = await apiGet(U.filters);
 if (!d.ok) throw new Error(d.error || '读取失败');
 state.filters = toList(d.filters);
+state.rulesMode = d.rules_mode === 'custom' ? 'custom' : 'preset';
 setFilterFlags(d);
 markMemoryTier(d.filters, d);
 renderFilters(d);
 state.presetSource = d.preset_source || 'jsdelivr';
 if (state.presetSource !== 'jsdelivr' && state.presetSource !== 'github') state.presetSource = 'jsdelivr';
+renderRulesMode(state.rulesMode);
+var trimBox = document.querySelector('.agh-memory-trim');
+if (trimBox) trimBox.classList.remove('is-loading');
 var srcSel = $('agh-preset-source');
 if (srcSel) srcSel.value = state.presetSource;
 var intervalSel = $('agh-filter-interval');
 if (intervalSel && d.interval) intervalSel.value = String(d.interval);
 setMsg(msg, '', '');
 } catch (err) {
+var trimBoxErr = document.querySelector('.agh-memory-trim');
+if (trimBoxErr) trimBoxErr.classList.remove('is-loading');
 if (silent) return;
 handleApiError(err, msg);
 if (list) list.innerHTML = '<div class="agh-empty">读取失败</div>';
 }
 }
+function filterMsgEl(action) {
+return $(action === 'feature' ? 'agh-switch-msg' : 'agh-filters-msg');
+}
 async function filtersAction(data) {
-var msg = $('agh-filters-msg');
+var msg = filterMsgEl(data && data.action);
 try {
 await apiPost(U.filtersSave, data);
 showToast('已生效', 'ok');
@@ -1422,6 +1441,8 @@ var refreshBtn = $('agh-filter-refresh');
 if (refreshBtn) refreshBtn.disabled = value;
 var intervalSel = $('agh-filter-interval');
 if (intervalSel) intervalSel.disabled = value;
+var modeBtn = $('agh-rules-mode-btn');
+if (modeBtn) modeBtn.disabled = value;
 }
 function bindMemoryTrim() {
 var wrap = $('agh-memory-trim');
@@ -1455,6 +1476,48 @@ setFilterBusy(false);
 }
 };
 });
+}
+function renderRulesMode(mode) {
+var custom = mode === 'custom';
+var presetBox = $('agh-preset-only');
+if (presetBox) presetBox.hidden = custom;
+var btn = $('agh-rules-mode-btn');
+if (btn) btn.textContent = custom ? '切回预置档位' : '使用自定义规则';
+var note = $('agh-rules-mode-note');
+if (!note) return;
+note.hidden = !custom;
+note.textContent = custom ? '自定义规则模式（自动更新仍生效）' : '';
+}
+function bindRulesMode() {
+var btn = $('agh-rules-mode-btn');
+if (!btn) return;
+btn.onclick = async function () {
+if (state.filterBusy) return;
+var toCustom = state.rulesMode !== 'custom';
+var msg = $('agh-filters-msg');
+if (toCustom) {
+var ok = await aghConfirm('切换到自定义规则会立即删除全部预置档位列表（含预置白名单），' +
+'删除后不会自动恢复；你自己添加的订阅不受影响。确定切换？');
+if (!ok) return;
+}
+setFilterBusy(true);
+if (msg) msg.textContent = toCustom ? '正在删除预置规则...' : '正在切换...';
+try {
+var d = await apiPost(U.filtersSave, { action: toCustom ? 'custom_mode' : 'preset_mode' });
+var text = toCustom
+? ('已切换为自定义规则，移除 ' + (d.removed || 0) + ' 个预置列表')
+: '已切回预置档位，请选择需要的档位';
+if (msg) msg.textContent = text;
+showToast(text, 'ok');
+await loadFilters();
+} catch (err) {
+if (msg) msg.textContent = '';
+handleApiError(err, msg);
+await loadFilters(true);
+} finally {
+setFilterBusy(false);
+}
+};
 }
 function bindPresetSource() {
 var sel = $('agh-preset-source');
@@ -1533,6 +1596,12 @@ setFilterBusy(false);
 }
 };
 }
+setInterval(function () {
+if (document.hidden) return;
+if (!state.filters || !state.filters.length) return;
+var list = $('agh-filter-list');
+if (list && list.querySelector('.agh-rule')) renderFilters({ filters: state.filters });
+}, 60000);
 function queryTimeParts(t) {
 var raw = String(t || '').trim();
 var d = new Date(raw);
@@ -2746,9 +2815,6 @@ if ($('agh-layout-toggle')) $('agh-layout-toggle').onclick = toggleLayout;
 if ($('agh-set-layout')) $('agh-set-layout').onchange = function () {
 setLayout(this.value, true);
 };
-if ($('agh-set-theme')) $('agh-set-theme').onchange = function () {
-setTheme(this.value);
-};
 if ($('agh-legacy-clean')) $('agh-legacy-clean').onclick = cleanLegacy;
 if ($('agh-selftest-btn')) $('agh-selftest-btn').onclick = runSelftest;
 if ($('agh-selftest-close')) $('agh-selftest-close').onclick = closeSelftestModal;
@@ -2798,6 +2864,7 @@ bindParentalSwitch();
 bindFilterSwitch('agh-filter-safesearch', 'safesearch');
 bindFilterSwitch('agh-filter-safebrowsing', 'safebrowsing');
 bindMemoryTrim();
+bindRulesMode();
 bindPresetSource();
 bindFilterInterval();
 bindFilterRefresh();

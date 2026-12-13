@@ -191,7 +191,7 @@ function loadTraffic(data,choice,window){
  return Promise.all([L.resolveDefault(trafficRPC(device,typeof window==='number'?window:TRAFFIC_WINDOW_MS),null),loadDocker(),loadZones(),loadWireless()]).then(function(results){return data.slice(0,10).concat(results);});
 }
 // Generated from Makefile; generate-version.sh refreshes this on build/deploy.
-var VERSION='1.1.1'; // @sysdashboard-version
+var VERSION='1.1.2'; // @sysdashboard-version
 var NS='http://www.w3.org/2000/svg', WINDOW_MS=5*60*1000, TRAFFIC_WINDOW_MS=1*60*1000;
 var TRAFFIC_WINDOWS=[[60000,_('1 min','sysdashboard')],[300000,_('5 min','sysdashboard')],[600000,_('10 min','sysdashboard')],[1800000,_('30 min','sysdashboard')],[3600000,_('1 hour','sysdashboard')]];
 function savedWindow(){
@@ -980,11 +980,21 @@ function updatePorts(names,devices,ifs,zones){
   if(!footer||!footer.querySelector('.footer-content'))return;
   footer.style.display='none';footer.setAttribute('aria-hidden','true');
  }
+ var actionModalToken=0;
+ function showRouterActionModal(title,message){
+  var token=++actionModalToken;
+  ui.showModal(title,[E('p',{},message)]);
+  // The action modal has no controls; dismiss it if the page does not disconnect.
+  setTimeout(function(){
+   if(token===actionModalToken)ui.hideModal();
+  },15000);
+ }
  function showFailure(title,message){
+  ++actionModalToken;
   ui.showModal(title,[E('p',{},message),E('div',{class:'right'},[E('button',{class:'cbi-button',click:ui.hideModal},_('Close','sysdashboard'))])]);
  }
  function rebootRouter(){
-  ui.showModal(_('Reboot router','sysdashboard'),[E('p',{},_('The router is rebooting. The page will disconnect shortly.','sysdashboard'))]);
+  showRouterActionModal(_('Reboot router','sysdashboard'),_('The router is rebooting. The page will disconnect shortly.','sysdashboard'));
   rebootRPC().then(function(result){
    if(result!==0)showFailure(_('Reboot failed','sysdashboard'),_('The reboot command failed with code %s.','sysdashboard').format(result));
   },function(error){
@@ -993,7 +1003,7 @@ function updatePorts(names,devices,ifs,zones){
   });
  }
  function powerOffRouter(){
-  ui.showModal(_('Power off router','sysdashboard'),[E('p',{},_('The router is shutting down. The page will disconnect shortly.','sysdashboard'))]);
+  showRouterActionModal(_('Power off router','sysdashboard'),_('The router is shutting down. The page will disconnect shortly.','sysdashboard'));
   fs.exec('/sbin/poweroff').then(function(result){
    if(!result||result.code!==0)showFailure(_('Power off failed','sysdashboard'),_('Power off failed with code %s.','sysdashboard').format(result?result.code:'?'));
   },function(error){

@@ -17,7 +17,7 @@ LUCI_NAME:=luci-app-sysdashboard
 LUCI_BASENAME:=sysdashboard
 
 PKG_NAME:=luci-app-sysdashboard
-PKG_VERSION:=1.1.1
+PKG_VERSION:=1.1.2
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only

@@ -91,6 +91,9 @@ config adguardhome_lite 'main'
 	# list bypass_clients '192.168.2.0/24'
 
 	# 以下为插件内部状态，请勿手动修改
+	# 规则模式：preset=使用预置档位（默认）；custom=已切换为自定义规则，
+	# 预置档位与下载源停用，过滤列表由用户自行维护
+	option rules_mode 'preset'
 	option mode_applied 'none'
 	option cache_applied ''
 	option auto_http_proxy ''

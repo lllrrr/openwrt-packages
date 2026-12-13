@@ -31,9 +31,6 @@
 		if ($('agh-set-layout')) $('agh-set-layout').onchange = function () {
 			setLayout(this.value, true);
 		};
-		if ($('agh-set-theme')) $('agh-set-theme').onchange = function () {
-			setTheme(this.value);
-		};
 		if ($('agh-legacy-clean')) $('agh-legacy-clean').onclick = cleanLegacy;
 		if ($('agh-selftest-btn')) $('agh-selftest-btn').onclick = runSelftest;
 		if ($('agh-selftest-close')) $('agh-selftest-close').onclick = closeSelftestModal;
@@ -85,6 +82,7 @@
 		bindFilterSwitch('agh-filter-safesearch', 'safesearch');
 		bindFilterSwitch('agh-filter-safebrowsing', 'safebrowsing');
 		bindMemoryTrim();
+		bindRulesMode();
 		bindPresetSource();
 		bindFilterInterval();
 		bindFilterRefresh();

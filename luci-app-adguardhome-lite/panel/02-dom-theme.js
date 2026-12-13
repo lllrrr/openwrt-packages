@@ -63,11 +63,6 @@
 			btn.title = label;
 			btn.setAttribute('aria-label', label);
 		}
-		var sel = $('agh-set-theme');
-		if (sel) {
-			var want = themePref();
-			if (sel.value !== want) sel.value = want;
-		}
 		reportSurface();
 	}
 
@@ -103,13 +98,6 @@
 		// 切回与外层主题一致时取消手动覆盖，继续跟随外层主题
 		setSavedTheme(parentTheme && next === parentTheme ? '' : next);
 		applyTheme(next);
-	}
-
-	// 设置页主题下拉：跟随外层 / 跟随系统 / 强制浅色 / 强制暗色
-	function setTheme(mode) {
-		if (mode !== 'dark' && mode !== 'light' && mode !== 'auto') mode = '';
-		setSavedTheme(mode);
-		applyTheme(resolveTheme());
 	}
 
 	// 跟随外层 LuCI（明暗）与 Argon 主题

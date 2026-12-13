@@ -14,16 +14,25 @@
 		return host;
 	}
 
-	// 订阅上次更新时间：AGH 返回 UTC 的 ISO 时间，换算成本地时间后再算相对时长
-	function filterUpdatedAgo(value) {
-		if (!value) return null;
-		var t = Date.parse(value);
-		if (isNaN(t)) return null;
-		var hours = (Date.now() - t) / 3600000;
+	// 订阅上次更新时长：优先用后端按设备时区算好的差值，
+	// 回退时也只在没有该字段的旧数据上按浏览器本地解析
+	function filterUpdatedAgo(f) {
+		var secs;
+		if (f && typeof f.updated_ago === 'number') {
+			secs = f.updated_ago;
+		} else {
+			var t = Date.parse(String((f && f.last_updated) || ''));
+			if (isNaN(t)) return null;
+			secs = (Date.now() - t) / 1000;
+		}
+		var hours = secs / 3600;
 		if (hours < 0) hours = 0;
 		var text;
-		if (hours < 1) {
+		// 1 小时内按分钟显示，否则订阅后近一小时都会停在「刚刚更新」，看不出真实间隔
+		if (secs < 60) {
 			text = '刚刚更新';
+		} else if (hours < 1) {
+			text = Math.floor(secs / 60) + ' 分钟前';
 		} else if (hours < 24) {
 			text = Math.floor(hours) + ' 小时前';
 		} else {
@@ -32,10 +41,27 @@
 		return { text: text, stale: hours >= 48 };
 	}
 
+	// 预置列表按预置清单的固有顺序展示（与 preset.lua TIERS 一致），
+	// 避免 AGH 返回顺序不稳定导致每次刷新列表顺序都在变；
+	// 自建订阅排在预置之后，保留 AGH 原有相对顺序
+	var PRESET_ORDER = {
+		security: 0, chinese: 1, tracking: 2, ads: 3, annoyances: 4, intl: 5, allowlist: 6
+	};
+
+	function filterSortKey(f) {
+		var url = String((f && f.url) || '');
+		var m = url.match(/\/(?:512|1024|2048)\/([a-z]+)\.txt(?:[?#]|$)/);
+		var name = m ? m[1] : (/\/allowlist\.txt(?:[?#]|$)/.test(url) ? 'allowlist' : '');
+		var idx = PRESET_ORDER[name];
+		return typeof idx === 'number' ? idx : 100;
+	}
+
 	function renderFilters(d) {
 		var list = $('agh-filter-list');
 		if (!list) return;
-		var filters = toList(d && d.filters);
+		var filters = toList(d && d.filters).slice().sort(function (a, b) {
+			return filterSortKey(a) - filterSortKey(b);
+		});
 		if (!filters.length) {
 			list.innerHTML = '<div class="agh-empty">还没有订阅规则</div>';
 			return;
@@ -48,7 +74,7 @@
 			var wl = f.whitelist ? '1' : '0';
 			var tag = f.whitelist ? ' <span class="agh-rule-tag">白名单</span>' : '';
 			var src = filterSource(f.url);
-			var ago = filterUpdatedAgo(f.last_updated);
+			var ago = filterUpdatedAgo(f);
 			var updatedHtml = ago
 				? '<span class="agh-rule-meta agh-rule-updated' + (ago.stale ? ' is-stale' : '') + '">' +
 					esc(ago.text) + '</span>'

@@ -37,6 +37,16 @@ M.TIERS = TIERS
 M.NAMES = NAMES
 M.MEM_LOW_KB = MEM_LOW_KB
 
+-- 规则模式：preset=使用预置档位（默认）；custom=已切换到自定义规则，
+-- 预置档位与下载源停用，过滤列表由用户自行维护。
+function M.mode(cfg)
+    local m = tostring(cfg("rules_mode", "preset") or "")
+    if m ~= "custom" then
+        m = "preset"
+    end
+    return m
+end
+
 function M.source(cfg)
     local s = tostring(cfg("preset_source", SOURCE_DEFAULT) or "")
     if not SOURCES[s] then

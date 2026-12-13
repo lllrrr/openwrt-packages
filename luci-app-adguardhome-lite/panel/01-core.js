@@ -109,6 +109,7 @@
 		rulesDirty: false,
 		filterBusy: false,
 		presetSource: 'jsdelivr',
+		rulesMode: 'preset',
 		adultMigrated: false,
 		parentalNotified: false,
 		pluginLatest: '',

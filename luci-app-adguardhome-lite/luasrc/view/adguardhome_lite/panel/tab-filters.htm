@@ -1,10 +1,9 @@
 		<section class="agh-tab-panel" id="agh-tab-filters">
 			<div class="agh-card">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Filter Rules%></h3><span class="agh-hint agh-head-note">管理过滤开关与订阅列表，修改后立即生效，不需要重启。</span></div>
-					<span id="agh-filters-msg" class="agh-hint"></span>
+					<div class="agh-card-head-left"><h3><%:Filter Switches%></h3><span class="agh-hint agh-head-note">总开关关闭时下面四项同时失效；修改后立即生效，不需要重启。</span></div>
+					<span id="agh-switch-msg" class="agh-hint"></span>
 				</div>
-				
 
 				<div class="agh-form-grid agh-form-grid-5">
 					<div class="agh-field agh-field-switch agh-field-switch-stack">
@@ -43,21 +42,28 @@
 						</div>
 					</div>
 				</div>
+			</div>
 
-				<div class="agh-subhead-row"><h4 class="agh-subhead"><%:Subscriptions / Rule Lists%></h4>
-				<div class="agh-memory-trim">
-					<span class="agh-hint">按设备内存切换规则档位：</span>
-					<div class="agh-seg" id="agh-memory-trim">
-						<button type="button" data-tier="512">512MB</button>
-						<button type="button" data-tier="1024">1GB</button>
-						<button type="button" data-tier="2048"><%:2GB and above%></button>
+			<div class="agh-card">
+				<div class="agh-card-head">
+					<div class="agh-card-head-left"><h3><%:Filter Rules%></h3><span class="agh-hint agh-head-note">管理订阅列表，修改后立即生效，不需要重启。</span></div>
+					<span id="agh-filters-msg" class="agh-hint"></span>
+				</div>
+
+				<div class="agh-memory-trim is-loading">
+					<div id="agh-preset-only" class="agh-preset-only">
+						<span class="agh-hint">按设备内存切换规则档位：</span>
+						<div class="agh-seg" id="agh-memory-trim">
+							<button type="button" data-tier="512">512MB</button>
+							<button type="button" data-tier="1024">1GB</button>
+							<button type="button" data-tier="2048"><%:2GB and above%></button>
+						</div>
+						<label for="agh-preset-source" class="agh-hint">下载源</label>
+						<select id="agh-preset-source" class="agh-preset-source" title="预置订阅从哪个源下载，切换后已有列表会自动改到新源">
+							<option value="jsdelivr">jsDelivr（默认）</option>
+							<option value="github">GitHub 直连</option>
+						</select>
 					</div>
-					<span id="agh-memory-trim-msg" class="agh-hint"></span>
-					<label for="agh-preset-source" class="agh-hint">下载源</label>
-					<select id="agh-preset-source" class="agh-preset-source" title="预置订阅从哪个源下载，切换后已有列表会自动改到新源">
-						<option value="jsdelivr">jsDelivr（默认）</option>
-						<option value="github">GitHub 直连</option>
-					</select>
 					<label for="agh-filter-interval" class="agh-hint">自动更新</label>
 					<select id="agh-filter-interval" class="agh-preset-source" title="订阅列表多久自动重新下载一次，默认 24 小时">
 						<option value="6">6 小时</option>
@@ -66,17 +72,22 @@
 						<option value="48">48 小时</option>
 						<option value="72">72 小时</option>
 					</select>
-					<span id="agh-filter-interval-msg" class="agh-hint"></span>
 					<button type="button" id="agh-filter-refresh" class="agh-btn agh-btn-secondary agh-small-btn" title="立即重新下载所有已启用的订阅规则"><%:Update Rules%></button>
+					<span class="agh-mode-group agh-ml-auto">
+						<span id="agh-rules-mode-note" class="agh-hint" hidden></span>
+						<button type="button" id="agh-rules-mode-btn" class="agh-btn agh-btn-secondary agh-small-btn" title="删除全部预置档位列表，之后由你自行添加订阅"><%:Use Custom Rules%></button>
+					</span>
 				</div>
+				<div class="agh-trim-msg">
+					<span id="agh-memory-trim-msg" class="agh-hint"></span>
+					<span id="agh-filter-interval-msg" class="agh-hint"></span>
 				</div>
 				<div id="agh-memory-low" class="agh-notice-warn" hidden></div>
 				<div id="agh-memory-drift" class="agh-notice-warn" hidden></div>
 
 				<div id="agh-filter-list" class="agh-rule-list"><div class="agh-empty">读取中...</div></div>
 
-				<h4 class="agh-subhead agh-subhead-divider"><%:Add Subscription%></h4>
-				<form id="agh-filter-add-form" class="agh-form" autocomplete="off">
+				<form id="agh-filter-add-form" class="agh-form agh-add-form" autocomplete="off">
 					<div class="agh-form-grid agh-form-grid-3">
 						<div class="agh-field">
 							<label for="agh-filter-name">名称（可选）</label>

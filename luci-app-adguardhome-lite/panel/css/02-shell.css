@@ -507,40 +507,6 @@ a.agh-badge:hover {
 .agh-card-head.agh-head-inline .agh-card-head-left {
 	flex: 1 1 auto;
 }
-.agh-subhead {
-	font-size: 12.5px;
-	font-weight: 700;
-	color: var(--agh-strong);
-	margin: 14px 0 8px;
-}
-.agh-subhead::before {
-	content: '';
-	display: inline-block;
-	width: 3px;
-	height: 10px;
-	margin-right: 7px;
-	border-radius: 2px;
-	background: var(--agh-section-bar);
-	vertical-align: -1px;
-}
-.agh-subhead-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-	flex-wrap: wrap;
-	margin: 14px 0 8px;
-}
-.agh-subhead-row .agh-subhead {
-	margin: 0;
-}
-/* 同一张卡内划分功能区块：小标题上方加一条分隔线，间距比普通小标题更紧 */
-.agh-subhead-divider {
-	margin-top: 2px;
-	padding-top: 4px;
-	border-top: 1px solid var(--agh-border-strong);
-}
-
 .agh-hint {
 	margin: 0;
 	font-size: 11.5px;

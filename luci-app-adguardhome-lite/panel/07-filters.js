@@ -150,7 +150,8 @@
 		var box = $('agh-memory-drift');
 		if (!box) return;
 		var tier = data && data.mem_tier;
-		if (!best || !tier || best === tier) {
+		// 自定义规则模式下没有预置档位，档位漂移提示无意义
+		if (state.rulesMode === 'custom' || !best || !tier || best === tier) {
 			box.hidden = true;
 			box.innerHTML = '';
 			return;
@@ -187,7 +188,7 @@
 	function renderMemoryLow(presetCount, data) {
 		var box = $('agh-memory-low');
 		if (!box) return;
-		if (!(data && data.mem_low) || presetCount > 2) {
+		if (!(data && data.mem_low) || presetCount > 2 || state.rulesMode === 'custom') {
 			box.hidden = true;
 			box.textContent = '';
 			return;
@@ -205,26 +206,38 @@
 			var d = await apiGet(U.filters);
 			if (!d.ok) throw new Error(d.error || '读取失败');
 			state.filters = toList(d.filters);
+			state.rulesMode = d.rules_mode === 'custom' ? 'custom' : 'preset';
 			setFilterFlags(d);
 			markMemoryTier(d.filters, d);
 			renderFilters(d);
 			state.presetSource = d.preset_source || 'jsdelivr';
 			// 已下线的下载源回落到默认值，避免下拉框显示空白
 			if (state.presetSource !== 'jsdelivr' && state.presetSource !== 'github') state.presetSource = 'jsdelivr';
+			renderRulesMode(state.rulesMode);
+			var trimBox = document.querySelector('.agh-memory-trim');
+			// 数据与模式都渲染完再显示档位行，避免自定义模式下预置档位条闪现
+			if (trimBox) trimBox.classList.remove('is-loading');
 			var srcSel = $('agh-preset-source');
 			if (srcSel) srcSel.value = state.presetSource;
 			var intervalSel = $('agh-filter-interval');
 			if (intervalSel && d.interval) intervalSel.value = String(d.interval);
 			setMsg(msg, '', '');
 		} catch (err) {
+			var trimBoxErr = document.querySelector('.agh-memory-trim');
+			if (trimBoxErr) trimBoxErr.classList.remove('is-loading');
 			if (silent) return;
 			handleApiError(err, msg);
 			if (list) list.innerHTML = '<div class="agh-empty">读取失败</div>';
 		}
 	}
 
+	// 开关与订阅已拆成两张卡片，提示信息跟随操作类型落到各自的卡片头
+	function filterMsgEl(action) {
+		return $(action === 'feature' ? 'agh-switch-msg' : 'agh-filters-msg');
+	}
+
 	async function filtersAction(data) {
-		var msg = $('agh-filters-msg');
+		var msg = filterMsgEl(data && data.action);
 		try {
 			await apiPost(U.filtersSave, data);
 			showToast('已生效', 'ok');
@@ -282,6 +295,8 @@
 		if (refreshBtn) refreshBtn.disabled = value;
 		var intervalSel = $('agh-filter-interval');
 		if (intervalSel) intervalSel.disabled = value;
+		var modeBtn = $('agh-rules-mode-btn');
+		if (modeBtn) modeBtn.disabled = value;
 	}
 
 	// 按设备内存切换预置规则档位
@@ -317,6 +332,53 @@
 				}
 			};
 		});
+	}
+
+	// 自定义规则模式：隐藏预置档位条与下载源，提示当前由用户自行维护订阅，
+	// 并提供切回预置档位的入口（只改模式标记，不自动补列表）
+	function renderRulesMode(mode) {
+		var custom = mode === 'custom';
+		var presetBox = $('agh-preset-only');
+		if (presetBox) presetBox.hidden = custom;
+		var btn = $('agh-rules-mode-btn');
+		if (btn) btn.textContent = custom ? '切回预置档位' : '使用自定义规则';
+		var note = $('agh-rules-mode-note');
+		if (!note) return;
+		note.hidden = !custom;
+		note.textContent = custom ? '自定义规则模式（自动更新仍生效）' : '';
+	}
+
+	// 切换规则模式：切到自定义会删除全部预置档位列表，删除前二次确认
+	function bindRulesMode() {
+		var btn = $('agh-rules-mode-btn');
+		if (!btn) return;
+		btn.onclick = async function () {
+			if (state.filterBusy) return;
+			var toCustom = state.rulesMode !== 'custom';
+			var msg = $('agh-filters-msg');
+			if (toCustom) {
+				var ok = await aghConfirm('切换到自定义规则会立即删除全部预置档位列表（含预置白名单），' +
+					'删除后不会自动恢复；你自己添加的订阅不受影响。确定切换？');
+				if (!ok) return;
+			}
+			setFilterBusy(true);
+			if (msg) msg.textContent = toCustom ? '正在删除预置规则...' : '正在切换...';
+			try {
+				var d = await apiPost(U.filtersSave, { action: toCustom ? 'custom_mode' : 'preset_mode' });
+				var text = toCustom
+					? ('已切换为自定义规则，移除 ' + (d.removed || 0) + ' 个预置列表')
+					: '已切回预置档位，请选择需要的档位';
+				if (msg) msg.textContent = text;
+				showToast(text, 'ok');
+				await loadFilters();
+			} catch (err) {
+				if (msg) msg.textContent = '';
+				handleApiError(err, msg);
+				await loadFilters(true);
+			} finally {
+				setFilterBusy(false);
+			}
+		};
 	}
 
 	// 切换预置订阅下载源：保存后把已有内置列表改到新源
@@ -402,4 +464,12 @@
 			}
 		};
 	}
+
+	// 相对时间要随时间推进，页面停留时每分钟按现有数据重算一次
+	setInterval(function () {
+		if (document.hidden) return;
+		if (!state.filters || !state.filters.length) return;
+		var list = $('agh-filter-list');
+		if (list && list.querySelector('.agh-rule')) renderFilters({ filters: state.filters });
+	}, 60000);
 

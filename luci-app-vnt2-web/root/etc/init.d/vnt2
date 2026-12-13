@@ -1,0 +1,106 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=01
+USE_PROCD=1
+
+CONF_DIR=/etc/vnt2
+TOKEN_FILE=/etc/vnt2/token
+FW_SCRIPT=/usr/libexec/vnt2web/firewall.sh
+
+# 支持两个自带网页后台的程序，用哪个由 /etc/config/vnt2 的 prog 选项决定：
+#   vnt2_web       —— 完整版
+#   vnt2_web_mini  —— 精简版（取消不常用功能，占用更小）
+PROG_NAME="$(uci -q get vnt2.main.prog)"
+case "$PROG_NAME" in
+	vnt2_web|vnt2_web_mini) ;;
+	*) PROG_NAME=vnt2_web ;;
+esac
+PROG="/usr/bin/$PROG_NAME"
+
+stop_service() {
+	# procd 停止实例是异步的：它向进程发出终止信号后命令就返回，而程序往往还在退出过程中。
+	# 若 LuCI 页面紧接着刷新，pgrep 此时仍能匹配到该进程，就会误显示为"已启动"。
+	# 这里等待进程真正退出（最多 5 秒），仍未退出则按 PID 强制结束；保证 stop 返回后页面看到的就是"未运行"。
+	local n=0
+	while [ "$n" -lt 5 ]; do
+		if pgrep -f '^/usr/bin/vnt2_web ' >/dev/null 2>&1 || \
+		   pgrep -f '^/usr/bin/vnt2_web_mini ' >/dev/null 2>&1; then
+			n=$((n + 1))
+			sleep 1
+		else
+			return 0
+		fi
+	done
+	for pat in '^/usr/bin/vnt2_web ' '^/usr/bin/vnt2_web_mini '; do
+		pgrep -f "$pat" 2>/dev/null | while read -r pid; do
+			kill -9 "$pid" 2>/dev/null
+		done
+	done
+	return 0
+}
+
+start_service() {
+	# 程序文件没装就不启动，避免 procd 无意义地反复重启
+	[ -x "$PROG" ] || {
+		logger -t vnt2 "未找到可执行文件 $PROG，请在 LuCI 页面上传对应版本"
+		return 1
+	}
+
+	# vnt 组网需要 tun 设备；低内核固件可能没有自动加载 tun 模块，这里尝试加载一次。
+	# 不写成 kmod-tun 硬依赖，是为了避免跨内核安装时报"依赖不满足"；这里加载失败仅记日志，不阻断启动。
+	if [ ! -e /dev/net/tun ]; then
+		modprobe tun 2>/dev/null
+		[ -e /dev/net/tun ] || logger -t vnt2 "未发现 /dev/net/tun，请确认固件已包含 tun 支持"
+	fi
+
+	mkdir -p "$CONF_DIR"
+
+	# 第一次启动时生成一个固定的 token 并保存下来；
+	# 之后每次都复用同一个 token，于是 LuCI 无需去日志里抓 token。
+	# 取 256 字节随机源再筛出 24 个字母数字：源太短时筛不够 24 个，
+	# 会得到一个偏短的 token，链接会因此被程序拒绝。
+	if [ ! -s "$TOKEN_FILE" ]; then
+		head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24 > "$TOKEN_FILE"
+		chmod 600 "$TOKEN_FILE"
+	fi
+	TOKEN="$(cat "$TOKEN_FILE")"
+
+	logger -t vnt2 "使用 $PROG_NAME 启动"
+
+	# 端口可在 /etc/config/vnt2 里改，默认：本机 19099，局域网转发 19098
+	WEB_PORT="$(uci -q get vnt2.main.web_port)"
+	[ -z "$WEB_PORT" ] && WEB_PORT=19099
+	FWD_PORT="$(uci -q get vnt2.main.fwd_port)"
+	[ -z "$FWD_PORT" ] && FWD_PORT=19098
+
+	# vnt2_web / vnt2_web_mini 本体（默认只监听 127.0.0.1:19099）
+	procd_open_instance vnt2web
+	procd_set_param command "$PROG" --token "$TOKEN"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param file "$TOKEN_FILE"
+	procd_close_instance
+
+	# 让局域网里的浏览器能打开网页后台：
+	# 用 socat 把 0.0.0.0:FWD_PORT 转发到 127.0.0.1:WEB_PORT
+	# 如果该程序本身支持改监听地址（用 -h 确认），可去掉这一段
+	if command -v socat >/dev/null 2>&1; then
+		procd_open_instance socat
+		procd_set_param command socat "TCP-LISTEN:${FWD_PORT},fork,reuseaddr,bind=0.0.0.0" "TCP:127.0.0.1:${WEB_PORT}"
+		procd_set_param respawn
+		procd_close_instance
+	fi
+
+	# 防火墙放行：每次启动都把虚拟网卡的区域与转发规则补上，
+	# 保证"重装固件 / 手动清过防火墙 / 刚升级插件"之后子网依然能访问。
+	# 放后台执行：它会重载防火墙，不该拖住服务本身的启动。
+	if [ -x "$FW_SCRIPT" ] && [ "$(uci -q get vnt2.main.fw_manage)" != "0" ]; then
+		( "$FW_SCRIPT" apply >/tmp/vnt2.firewall.log 2>&1 & ) 2>/dev/null
+	fi
+}
+
+service_triggers() {
+	procd_add_reload_trigger "vnt2"
+}
