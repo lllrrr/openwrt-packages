@@ -6,6 +6,8 @@ config vnt2 'main'
 	option web_port '19099'
 	# 供局域网访问的转发端口（socat 从 0.0.0.0 转发到上面的本机端口）
 	option fwd_port '19098'
+	# 上传程序前预留的闪存空间（MB，1-5）：装完后可用空间低于此值就阻止上传
+	option reserve_mb '2'
 
 	# ---- 防火墙放行（详见 /usr/libexec/vnt2web/firewall.sh）----
 	# 总开关：1 时，启动服务与在页面上保存都会建立区域与转发规则

@@ -132,6 +132,12 @@ local fw_w2v    = uciget("fw_wan_to_vnt", "0")
 local fw_dev = (sys.exec("uci -q get vnt2.main.fw_device 2>/dev/null") or ""):gsub("^%s+", ""):gsub("%s+$", "")
 if fw_dev == "" then fw_dev = "vnt+ tun+ tap+" end
 
+-- 上传前预留空间（MB）：页面设置 1..5，缺项或非法按 2
+local reserve_mb = uciget("reserve_mb", "2")
+if reserve_mb ~= "1" and reserve_mb ~= "2" and reserve_mb ~= "3" and reserve_mb ~= "4" and reserve_mb ~= "5" then
+	reserve_mb = "2"
+end
+
 -- 区域是否已建立、绑定了哪些设备，以及路由器上的全部网络接口
 local zone_name = (sys.exec("uci -q get firewall.vnt2webzone.name 2>/dev/null") or ""):gsub("\n", "")
 local zone_dev  = (sys.exec("uci -q get firewall.vnt2webzone.device 2>/dev/null") or ""):gsub("\n", " ")
@@ -235,6 +241,7 @@ end
 	<h3>防火墙放行（访问本路由的子网）</h3>
 	<div class="cbi-section-node">
 		<p>如果对端能看到虚拟 IP、却访问不了本路由器 LAN 里的设备，问题就在这里：OpenWrt 是<b>按区域放行转发</b>的，虚拟网卡不属于任何区域时，从隧道进来的流量命中不到任何来源区域的转发链，会被默认策略丢掉。打开下面的开关并保存，插件会为虚拟网卡建立一个独立区域（名字 <b>VNT2</b>）并放行它与 LAN 之间的转发。</p>
+		<p>此处设置的防火墙规则仅在 VNT2 自带网页后台的配置里勾选了「关闭 VNT 内置的点对网 NAT，改用操作系统转发」时才生效。</p>
 		<ul>
 			<li>防火墙区域：<span class="<%= (zone_name ~= "" and zone_name ~= nil) and "vnt2-ok" or "vnt2-warn" %>"><%= (zone_name ~= "" and zone_name) or "未建立" %></span></li>
 			<li>区域绑定的设备：<code><%= (zone_dev ~= "" and zone_dev) or "（无）" %></code></li>
@@ -279,6 +286,14 @@ end
 				<option value="vnt2_web_mini"<% if prog == "vnt2_web_mini" then %> selected="selected"<% end %>>vnt2_web_mini（精简版）</option>
 			</select>
 			<input type="file" name="binary" size="40" />
+			<p>上传前预留空间：
+				<select name="reserve">
+					<% for i = 1, 5 do %>
+					<option value="<%=i%>"<% if reserve_mb == tostring(i) then %> selected="selected"<% end %>><%=i%> MB</option>
+					<% end %>
+				</select>
+				<span class="cbf-description">安装前先算一次剩余空间：装完后可用空间若低于这个值，就阻止上传，避免把闪存写满而影响路由器。覆盖旧版本时只按"新文件 - 旧文件"的差额计算。默认 2 MB。</span>
+			</p>
 			<button type="submit" class="cbi-button cbi-button-apply">上传并安装</button>
 		</form>
 		<hr />

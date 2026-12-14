@@ -237,6 +237,13 @@ function action_upload()
 	local prog = http.formvalue("prog") or ""
 	if not valid_prog(prog) then prog = current_prog() end
 
+	-- 上传前预留空间（MB）：只接受 1..5，其它值忽略。与上传同一个表单提交，
+	-- 先存下来再调安装脚本，脚本据此做剩余空间预检。
+	local reserve = http.formvalue("reserve") or ""
+	if reserve == "1" or reserve == "2" or reserve == "3" or reserve == "4" or reserve == "5" then
+		sys.call(string.format("uci -q set vnt2.main.reserve_mb='%s' && uci -q commit vnt2", reserve))
+	end
+
 	if werr then
 		back(werr)
 		return

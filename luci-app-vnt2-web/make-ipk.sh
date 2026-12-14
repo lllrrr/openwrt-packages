@@ -2,14 +2,14 @@
 #
 # make-ipk.sh —— 不依赖 OpenWrt SDK 的 ipk 打包脚本（luci-app-vnt2-web）
 #
-#   本插件是纯脚本包（控制器 + 页面 + init + 两个 shell 脚本 + UCI 配置），
+#   本插件是纯脚本包（控制器 + 页面 + init + 三个 shell 脚本 + UCI 配置），
 #   不含任何需要编译的程序，所以可以直接在电脑上打成 ipk，无需 OpenWrt 源码树。
 #
 #   注意：OpenWrt 的 .ipk 不是 Debian 的 ar 归档，而是
 #   【一个 gzip 压缩的 tar】，里面放三个成员：
 #     ./debian-binary   固定内容 2.0
 #     ./data.tar.gz     实际安装的文件（顶层 ./etc/...、./usr/...）
-#     ./control.tar.gz  控制信息（control、postinst、conffiles）
+#     ./control.tar.gz  控制信息（control、postinst、prerm、postrm、conffiles）
 #   用 ar 打出来的包 opkg 会报 "pkg_init_from_file: Malformed package file"。
 #
 #   用法：
@@ -81,13 +81,15 @@ cp -f "$SRC/root/etc/config/vnt2"                    "$DATA/etc/config/vnt2"
 cp -f "$SRC/root/etc/init.d/vnt2"                    "$DATA/etc/init.d/vnt2"
 cp -f "$SRC/root/usr/libexec/vnt2web/firewall.sh"    "$DATA/usr/libexec/vnt2web/firewall.sh"
 cp -f "$SRC/root/usr/libexec/vnt2web/install-bin.sh" "$DATA/usr/libexec/vnt2web/install-bin.sh"
+cp -f "$SRC/root/usr/libexec/vnt2web/uninstall.sh"   "$DATA/usr/libexec/vnt2web/uninstall.sh"
 
 chmod 644 "$DATA/usr/lib/lua/luci/controller/vnt2.lua" \
           "$DATA/usr/lib/lua/luci/view/vnt2.htm" \
           "$DATA/etc/config/vnt2"
 chmod 755 "$DATA/etc/init.d/vnt2" \
           "$DATA/usr/libexec/vnt2web/firewall.sh" \
-          "$DATA/usr/libexec/vnt2web/install-bin.sh"
+          "$DATA/usr/libexec/vnt2web/install-bin.sh" \
+          "$DATA/usr/libexec/vnt2web/uninstall.sh"
 
 # Installed-Size：按已安装文件的总字节数换算成 KB
 isize="$(du -sk "$DATA" | awk '{print $1}')"
@@ -137,6 +139,60 @@ fi
 exit 0
 EOF
 chmod 755 "$CTRL/postinst"
+
+# ---------------------------------------------------------------------------
+# 卸载钩子：prerm / postrm
+#
+#   本插件在运行期间还会往 /etc/config、/usr/bin、/etc/vnt2 以及 firewall 里写东西，
+#   这些都不在包清单里，包管理器不会删：prerm 负责「停」，postrm 负责「清」。
+#   两者都调用 /usr/libexec/vnt2web/uninstall.sh，真正的清理逻辑只保留那一份。
+#
+#   为什么 postrm 要先把脚本复制到 /tmp：
+#     opkg 的执行顺序是 prerm -> 删除包内数据文件 -> postrm。
+#     到 postrm 时 /usr/libexec/vnt2web/uninstall.sh 已经被删掉了，只能执行暂存副本。
+#
+#   为什么两个脚本都要判断「是不是升级」：
+#     opkg 升级覆盖安装时同样会调用旧包的 prerm 与 postrm（传参 "upgrade 新版本"，
+#     并把环境变量 PKG_UPGRADE 置 1）。不判断的话，每次升级都会把用户的配置删掉。
+# ---------------------------------------------------------------------------
+cat > "$CTRL/prerm" <<'EOF'
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+case "${1:-}" in upgrade) exit 0 ;; esac
+[ "${PKG_UPGRADE:-}" = "1" ] && exit 0
+
+S=/usr/libexec/vnt2web/uninstall.sh
+[ -x "$S" ] || exit 0
+
+# 暂存到 /tmp，供后面执行的 postrm 使用（那时包内文件已经没了）
+rm -f /tmp/vnt2web.uninstall.sh
+cp -f "$S" /tmp/vnt2web.uninstall.sh 2>/dev/null
+chmod 755 /tmp/vnt2web.uninstall.sh 2>/dev/null
+
+"$S" pre
+exit 0
+EOF
+chmod 755 "$CTRL/prerm"
+
+cat > "$CTRL/postrm" <<'EOF'
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+case "${1:-}" in upgrade) exit 0 ;; esac
+[ "${PKG_UPGRADE:-}" = "1" ] && exit 0
+
+# 升级时旧包的 postrm 先于文件删除执行，此刻 init 脚本还在，据此再挡一道
+[ -e /etc/init.d/vnt2 ] && exit 0
+
+if [ -x /tmp/vnt2web.uninstall.sh ]; then
+	/tmp/vnt2web.uninstall.sh post
+else
+	# prerm 没能把清理脚本暂存过来时的兜底：至少删掉配置与上传的程序
+	rm -f /etc/config/vnt2 /etc/config/vnt2-opkg /usr/bin/vnt2_web /usr/bin/vnt2_web_mini
+fi
+rm -f /tmp/vnt2web.uninstall.sh
+exit 0
+EOF
+chmod 755 "$CTRL/postrm"
 
 ( cd "$CTRL" && tar $TAROPT -cf - . | gzip -n - > "$WORK/control.tar.gz" )
 

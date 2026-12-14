@@ -8,7 +8,7 @@
 #     .ipk （24.10 及更早）：一个 gzip 过的 tar，内含 debian-binary、data.tar.gz、control.tar.gz
 #     .apk （25.12 起）    ：apk-tools 3.x 的 ADB 容器，元数据与文件数据分块存放
 #
-#   本插件是纯脚本包（控制器 + 页面 + init + 两个 shell 脚本 + UCI 配置），
+#   本插件是纯脚本包（控制器 + 页面 + init + 三个 shell 脚本 + UCI 配置），
 #   不含需要编译的程序，所以可以不打 OpenWrt SDK，直接用 apk 官方自带的
 #   mkpkg 子命令在本地把包造出来。生成的就是设备端 apk 能直接安装的 ADB 格式，
 #   与官方仓库里的 .apk 同一种容器（同为 "ADBd" 头、deflate 压缩）。
@@ -180,6 +180,7 @@ cp -f "$SRC/root/etc/config/vnt2"                    "$FILES/etc/config/vnt2"
 cp -f "$SRC/root/etc/init.d/vnt2"                    "$FILES/etc/init.d/vnt2"
 cp -f "$SRC/root/usr/libexec/vnt2web/firewall.sh"    "$FILES/usr/libexec/vnt2web/firewall.sh"
 cp -f "$SRC/root/usr/libexec/vnt2web/install-bin.sh" "$FILES/usr/libexec/vnt2web/install-bin.sh"
+cp -f "$SRC/root/usr/libexec/vnt2web/uninstall.sh"   "$FILES/usr/libexec/vnt2web/uninstall.sh"
 cp -f "$SRC/luasrc/controller/vnt2.lua"              "$FILES/usr/lib/lua/luci/controller/vnt2.lua"
 cp -f "$SRC/luasrc/view/vnt2.htm"                    "$FILES/usr/lib/lua/luci/view/vnt2.htm"
 
@@ -188,7 +189,8 @@ chmod 644 "$FILES/etc/config/vnt2" \
           "$FILES/usr/lib/lua/luci/view/vnt2.htm"
 chmod 755 "$FILES/etc/init.d/vnt2" \
           "$FILES/usr/libexec/vnt2web/firewall.sh" \
-          "$FILES/usr/libexec/vnt2web/install-bin.sh"
+          "$FILES/usr/libexec/vnt2web/install-bin.sh" \
+          "$FILES/usr/libexec/vnt2web/uninstall.sh"
 
 # 固定时间戳：mkpkg 会把文件 mtime 写进包，cp 出来的是当下时间，
 # 不统一的话同一份源码每打一次包都不一样。固定后便于核对“包内容有没有变”。
@@ -215,6 +217,46 @@ fi
 exit 0
 EOS
 
+# ---------------------------------------------------------------------------
+# 三之二、卸载脚本（对应 ipk 里的 prerm / postrm）
+#
+#   apk 的脚本类型把 deinstall 与 upgrade 分开了：升级安装走 pre/post-upgrade，
+#   不会触发 deinstall 钩子，所以这里不需要判断「是不是升级」。
+#
+#   两个阶段仍有先后：
+#     pre-deinstall   包内文件还在时执行 —— 停服务、取消开机自启
+#     post-deinstall  包内文件已清掉之后执行 —— 删配置、程序、防火墙规则
+#   清理逻辑只保留在 /usr/libexec/vnt2web/uninstall.sh 一份里，因此沿用与 ipk
+#   相同的做法：pre-deinstall 阶段把脚本复制到 /tmp，post-deinstall 阶段调用
+#   那份暂存副本（此时包内文件已被清掉，只能这样）。
+# ---------------------------------------------------------------------------
+PRE_DEINSTALL="$WORK/pre-deinstall.sh"
+cat > "$PRE_DEINSTALL" <<'EOS'
+#!/bin/sh
+S=/usr/libexec/vnt2web/uninstall.sh
+[ -x "$S" ] || exit 0
+
+rm -f /tmp/vnt2web.uninstall.sh
+cp -f "$S" /tmp/vnt2web.uninstall.sh 2>/dev/null
+chmod 755 /tmp/vnt2web.uninstall.sh 2>/dev/null
+
+"$S" pre
+exit 0
+EOS
+
+POST_DEINSTALL="$WORK/post-deinstall.sh"
+cat > "$POST_DEINSTALL" <<'EOS'
+#!/bin/sh
+if [ -x /tmp/vnt2web.uninstall.sh ]; then
+	/tmp/vnt2web.uninstall.sh post
+else
+	# 没能把清理脚本暂存过来时的兜底：至少删掉配置与上传的程序
+	rm -f /etc/config/vnt2 /etc/config/vnt2.apk-new /usr/bin/vnt2_web /usr/bin/vnt2_web_mini
+fi
+rm -f /tmp/vnt2web.uninstall.sh
+exit 0
+EOS
+
 OUT="$OUTDIR/${PKG}-${PKGVER}.apk"
 mkdir -p "$OUTDIR"
 # 输出目录绝对化：下面会在子 shell 里 cd 进 WORK 后才写文件，
@@ -230,6 +272,8 @@ OUT="$OUTDIR/${PKG}-${PKGVER}.apk"
 #                          写成 none 包会大一倍，写成 zstd 需要设备带 libzstd
 #   -I depends           ：多个依赖用空格分隔
 #   -s post-install      ：安装后脚本
+#   -s pre-deinstall     ：卸载开始（包内文件还在）时执行
+#   -s post-deinstall    ：包内文件删完之后执行，负责清掉包清单之外的残留
 #   -F files             ：从该目录收集要安装的文件（相对当前目录）
 # ---------------------------------------------------------------------------
 ( cd "$WORK" && run_root "$APK" mkpkg \
@@ -246,6 +290,8 @@ OUT="$OUTDIR/${PKG}-${PKGVER}.apk"
 	-I "maintainer:$MAINTAINER" \
 	-I "depends:$DEPS" \
 	-s "post-install:$POSTINST" \
+	-s "pre-deinstall:$PRE_DEINSTALL" \
+	-s "post-deinstall:$POST_DEINSTALL" \
 	-F files \
 	-o "$OUT" )
 

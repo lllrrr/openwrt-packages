@@ -18,7 +18,8 @@
 #
 #   退出码：
 #     0 成功；2 参数不对；3 临时目录不可用；4 缺少 unzip；
-#     5 压缩包里没有目标程序；6 不是可执行文件也不是压缩包；7 写入失败
+#     5 压缩包里没有目标程序；6 不是可执行文件也不是压缩包；
+#     7 写入失败；8 剩余空间不足（预检按"装完后可用空间不得低于预留值"拦下）
 #
 set -u
 
@@ -130,8 +131,76 @@ if ! is_elf "$INST"; then
 	exit 6
 fi
 
+# ---- 剩余空间预检 -----------------------------------------------------------
+#
+#   目的：闪存紧张的设备上，别让一次上传把可用空间压得很低、进而影响路由器
+#         正常运转。做法是算"装完之后还剩多少"，低于预留值就拒绝，而不是等
+#         写到一半撞上 ENOSPC 再失败。
+#
+#   预留值由插件页面设置（1..5 MB），存在 vnt2.main.reserve_mb；缺项或非法时取 2。
+#
+#   新装与覆盖的算法不同（都是相对当前可用空间的净占用）：
+#     · 新装     —— 占用整个新程序文件；
+#     · 覆盖旧版 —— 旧文件会先被删掉，只占用"新文件 - 旧文件"的差额。
+#
+#   df 读不到数值时（个别固件的 busybox df 参数不同）跳过预检，不做误拦。
+RESERVE_MB="$(uci -q get vnt2.main.reserve_mb 2>/dev/null | awk '{print $1}')"
+case "$RESERVE_MB" in
+	1|2|3|4|5) ;;
+	*) RESERVE_MB=2 ;;
+esac
+
+# 文件大小（KB，向上取整）；取不到按 0
+size_kb() {
+	local b
+	b="$(wc -c < "$1" 2>/dev/null | awk '{print $1}')"
+	case "$b" in ''|*[!0-9]*) echo 0; return ;; esac
+	echo $(( (b + 1023) / 1024 ))
+}
+
+# 目标分区可用空间（KB）；取不到时输出空串
+avail_kb() {
+	local v
+	v="$(df -k "$PROG_DIR" 2>/dev/null | awk 'END { print $4 }')"
+	case "$v" in ''|*[!0-9]*) v="$(df "$PROG_DIR" 2>/dev/null | awk 'END { print $4 }')" ;; esac
+	case "$v" in ''|*[!0-9]*) v="" ;; esac
+	echo "$v"
+}
+
+NEW_KB="$(size_kb "$INST")"
+OLD_KB=0
+[ -f "$PROG_DIR/$NAME" ] && OLD_KB="$(size_kb "$PROG_DIR/$NAME")"
+
+AVAIL_KB="$(avail_kb)"
+
+if [ -n "$AVAIL_KB" ]; then
+	NEED_KB=$(( NEW_KB - OLD_KB + RESERVE_MB * 1024 ))
+	[ "$NEED_KB" -lt 0 ] && NEED_KB=0
+	if [ "$AVAIL_KB" -lt "$NEED_KB" ]; then
+		if [ "$OLD_KB" -gt 0 ]; then
+			echo "存储空间不足：当前可用约 ${AVAIL_KB} KB，本次是覆盖安装（旧版本占用 ${OLD_KB} KB，只按差额计算），装完后可用空间会低于预留的 ${RESERVE_MB} MB，已阻止上传。请先清理闪存，或在插件页面把预留空间调小后重试。" >&2
+		else
+			echo "存储空间不足：当前可用约 ${AVAIL_KB} KB，安装该程序需要约 ${NEW_KB} KB，装完后可用空间会低于预留的 ${RESERVE_MB} MB，已阻止上传。请先清理闪存，或在插件页面把预留空间调小后重试。" >&2
+		fi
+		exit 8
+	fi
+fi
+# ---------------------------------------------------------------------------
+
+
+# 覆盖安装时先把旧文件删掉：这样"只占差额"的空间估算才成立。
+#   若保留旧文件、直接把新文件写成 .new，新旧会短暂并存，按差额检查时仍可能
+#   在写到一半撞上 ENOSPC；先删旧即可避免。删除文件不影响正在运行的服务，
+#   它的 inode 仍被进程持有。
+rm -f "$PROG_DIR/$NAME" 2>/dev/null
+
+# 清掉上一次失败可能留下的半截文件，别让它白占闪存
+rm -f "$PROG_DIR/$NAME.new" 2>/dev/null
+
 # 同目录先写 .new 再改名：改名是原子操作，即使程序正在运行也能安全替换
 if ! cp -f "$INST" "$PROG_DIR/$NAME.new" 2>/dev/null; then
+	# 失败分支同样要清残留：半截的 .new 会白占一份闪存
+	rm -f "$PROG_DIR/$NAME.new" 2>/dev/null
 	echo "写入 $PROG_DIR/$NAME 失败，可能是路由器存储空间不足" >&2
 	exit 7
 fi

@@ -27,7 +27,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-vnt2-web
-PKG_VERSION:=1.2.13
+PKG_VERSION:=1.2.15
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=you
@@ -84,6 +84,54 @@ rm -rf /tmp/luci-modulecache 2>/dev/null
 if command -v killall >/dev/null 2>&1; then
 	killall -HUP rpcd 2>/dev/null
 fi
+exit 0
+endef
+
+# ---------------------------------------------------------------------------
+# 卸载钩子（prerm / postrm）
+#
+#   make-ipk.sh 与 make-apk.sh 会把这两个脚本自己写进包里；这里再定义一份内容
+#   相同的，供 SDK（luci.mk）编译路径使用，两条构建路径行为保持一致。
+#
+#   清理逻辑集中在 /usr/libexec/vnt2web/uninstall.sh 一份里。opkg 的执行顺序是
+#   prerm -> 删除包内数据文件 -> postrm，到 postrm 时那个脚本已经被删掉，所以
+#   prerm 先把它复制到 /tmp，postrm 再执行这份暂存副本。
+#
+#   两个脚本都要判断「是不是升级」：opkg 升级覆盖安装时同样会调用旧包的 prerm
+#   与 postrm（传参为 "upgrade 新版本"，并把环境变量 PKG_UPGRADE 置 1），不判断
+#   就会在每次升级时把用户的配置一起删掉。
+# ---------------------------------------------------------------------------
+define Package/luci-app-vnt2-web/prerm
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+case "$${1:-}" in upgrade) exit 0 ;; esac
+[ "$${PKG_UPGRADE:-}" = "1" ] && exit 0
+
+S=/usr/libexec/vnt2web/uninstall.sh
+[ -x "$$S" ] || exit 0
+
+rm -f /tmp/vnt2web.uninstall.sh
+cp -f "$$S" /tmp/vnt2web.uninstall.sh 2>/dev/null
+chmod 755 /tmp/vnt2web.uninstall.sh 2>/dev/null
+
+"$$S" pre
+exit 0
+endef
+
+define Package/luci-app-vnt2-web/postrm
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+case "$${1:-}" in upgrade) exit 0 ;; esac
+[ "$${PKG_UPGRADE:-}" = "1" ] && exit 0
+
+[ -e /etc/init.d/vnt2 ] && exit 0
+
+if [ -x /tmp/vnt2web.uninstall.sh ]; then
+	/tmp/vnt2web.uninstall.sh post
+else
+	rm -f /etc/config/vnt2 /etc/config/vnt2-opkg /usr/bin/vnt2_web /usr/bin/vnt2_web_mini
+fi
+rm -f /tmp/vnt2web.uninstall.sh
 exit 0
 endef
 

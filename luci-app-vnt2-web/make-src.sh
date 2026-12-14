@@ -67,6 +67,7 @@ cp -f "$SRC/root/etc/config/vnt2" "$DST/root/etc/config/vnt2"
 cp -f "$SRC/root/etc/init.d/vnt2" "$DST/root/etc/init.d/vnt2"
 cp -f "$SRC/root/usr/libexec/vnt2web/firewall.sh"    "$DST/root/usr/libexec/vnt2web/firewall.sh"
 cp -f "$SRC/root/usr/libexec/vnt2web/install-bin.sh" "$DST/root/usr/libexec/vnt2web/install-bin.sh"
+cp -f "$SRC/root/usr/libexec/vnt2web/uninstall.sh"   "$DST/root/usr/libexec/vnt2web/uninstall.sh"
 
 # 权限固定：数据文件 644，可执行脚本 755
 chmod 644 "$DST/Makefile" "$DST/README.md" \
@@ -74,7 +75,8 @@ chmod 644 "$DST/Makefile" "$DST/README.md" \
           "$DST/root/etc/config/vnt2"
 chmod 755 "$DST/root/etc/init.d/vnt2" \
           "$DST/root/usr/libexec/vnt2web/firewall.sh" \
-          "$DST/root/usr/libexec/vnt2web/install-bin.sh"
+          "$DST/root/usr/libexec/vnt2web/install-bin.sh" \
+          "$DST/root/usr/libexec/vnt2web/uninstall.sh"
 
 mkdir -p "$OUTDIR"
 # 输出目录必须绝对化：下面在子 shell 里 cd 进 WORK 之后才做重定向，
