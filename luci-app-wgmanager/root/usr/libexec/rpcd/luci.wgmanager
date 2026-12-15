@@ -1,0 +1,32 @@
+#!/bin/sh
+# rpcd dispatcher for luci-app-wgmanager
+# Usage: luci.wgmanager list | luci.wgmanager call <method>
+
+case "$1" in
+	list)
+		cat <<'EOF'
+{
+	"status": { "iface": "" },
+	"get_config": { "iface": "" },
+	"list_instances": {},
+	"create_instance": { "name": "" },
+	"delete_instance": { "iface": "" },
+	"save_server": { "data": {} },
+	"add_client": { "iface": "", "name": "", "allowed_ips": "", "dns": "", "expires": "", "remote_subnets": "" },
+	"del_client": { "iface": "", "pubkey": "" },
+	"toggle_client": { "iface": "", "pubkey": "", "disabled": false },
+	"update_client": { "iface": "", "pubkey": "", "name": "", "allowed_ips": "", "dns": "", "expires": "", "remote_subnets": "" },
+	"import_client": { "iface": "", "config": "", "name": "" },
+	"export_client": { "iface": "", "pubkey": "" },
+	"export_backup": { "iface": "" },
+	"import_backup": { "iface": "", "data": "" },
+	"enforce_expiry": { "iface": "" },
+	"check_config": { "iface": "" },
+	"repair_config": { "iface": "" }
+}
+EOF
+	;;
+	call)
+		exec ucode /usr/share/wgmanager/wgmanager.uc "$2"
+	;;
+esac

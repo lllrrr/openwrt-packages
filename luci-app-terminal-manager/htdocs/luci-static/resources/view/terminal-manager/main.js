@@ -15,6 +15,7 @@ var callSummary = rpc.declare({
 	method: 'summary'
 });
 
+
 var callHistory = rpc.declare({
 	object: 'luci.terminal-manager',
 	method: 'history',
@@ -426,7 +427,11 @@ function readViewMode() {
 			window.matchMedia('(max-width: 768px)').matches;
 	} catch (e) {}
 
-	var mode = mobile ? 'card' : 'list';
+	/* On phones always start with the compact card layout. Desktop keeps its saved preference. */
+	if (mobile)
+		return 'card';
+
+	var mode = 'list';
 
 	try {
 		var saved = window.localStorage.getItem(VIEW_MODE_KEY);
@@ -1036,9 +1041,35 @@ function addStyle() {
 	}
 
 	.tm-card {
-		flex-basis:100%;
+		flex:1 1 100%;
 		min-width:0;
+		max-width:none;
+		padding:12px;
+		border-radius:12px;
 	}
+
+	.tm-card-head { gap:7px; padding-bottom:10px; }
+	.tm-card-head .tm-device-name { max-width:190px; }
+	.tm-card-head .tm-avatar { width:34px; height:34px; flex-basis:34px; }
+	.tm-card-ip { font-size:11px; line-height:1.45; overflow-wrap:anywhere; }
+	.tm-card-primary { gap:10px 8px; padding:11px 0; }
+	.tm-card-primary .tm-card-item { padding:8px; border-radius:8px; background:var(--background-color-low); }
+	.tm-card-primary .tm-card-label { font-size:11px; }
+	.tm-card-primary .tm-card-value { font-size:14px; }
+	.tm-card-details { border-top:1px solid var(--border-color-medium); padding-top:9px; }
+	.tm-card-details summary { cursor:pointer; color:var(--primary-color); font-size:12px; font-weight:600; min-height:30px; display:flex; align-items:center; }
+	.tm-card-extra { padding:9px 0 3px; gap:10px 8px; }
+	.tm-card-foot { padding-top:9px; }
+	.tm-card-foot button { min-height:34px; padding:6px 12px; }
+	.tm-filter,.tm-view-btn { min-height:36px; padding:7px 11px; }
+	.tm-recent-panel { padding:11px; }
+	.tm-recent-panel table { min-width:560px; }
+}
+
+@media(max-width:380px) {
+	.tm-stats { grid-template-columns:repeat(3,minmax(0,1fr)); }
+	.tm-stat-value { font-size:18px; }
+	.tm-card-primary .tm-card-value { font-size:13px; }
 }
 `;
 
@@ -1883,17 +1914,12 @@ return view.extend({
 				var trafficCell = E('div', {
 					'class': 'tm-pair'
 				}, [
-					E('span', {
-						'class': 'tm-pair-line tm-download'
-					}, '↓ ' + trafficValue(device, 'download_bytes')),
-
-					E('span', {
-						'class': 'tm-pair-line tm-upload'
-					}, '↑ ' + trafficValue(device, 'upload_bytes')),
-
-					E('span', {
-						'class': 'tm-pair-line'
-					}, '合计 ' + trafficValue(device, 'total_bytes'))
+					E('span', { 'class': 'tm-pair-line tm-download' }, '↓ ' + trafficValue(device, 'download_bytes')),
+					E('span', { 'class': 'tm-pair-line tm-upload' }, '↑ ' + trafficValue(device, 'upload_bytes')),
+					E('span', { 'class': 'tm-pair-line' }, '合计 ' + trafficValue(device, 'total_bytes')),
+					E('span', { 'class': 'tm-pair-line' }, '今日 ↓ ' + formatBytes(device.today_download_bytes) + ' / ↑ ' + formatBytes(device.today_upload_bytes)),
+					E('span', { 'class': 'tm-pair-line' }, '昨日 ↓ ' + formatBytes(device.yesterday_download_bytes) + ' / ↑ ' + formatBytes(device.yesterday_upload_bytes)),
+					E('span', { 'class': 'tm-pair-line' }, '本月 ↓ ' + formatBytes(device.month_download_bytes) + ' / ↑ ' + formatBytes(device.month_upload_bytes))
 				]);
 
 				/* 最近活动 */
@@ -1980,19 +2006,31 @@ return view.extend({
 					]),
 
 					E('div', {
-						'class': 'tm-card-grid'
+						'class': 'tm-card-grid tm-card-primary'
 					}, [
 						cardItem('实时下载', wifiMetricsEnabled ? downloadRateText(device) : '未采集', 'tm-download'),
 						cardItem('实时上传', wifiMetricsEnabled ? uploadRateText(device) : '未采集', 'tm-upload'),
-						cardItem('Wi-Fi 信号', signalText, wifi ? signal.cls : ''),
-						cardItem('频段 / 信道', !wifiMetricsEnabled ? '未采集' : (wifi ? (band + ' / ' + channel) : '不适用')),
-						cardItem('本次在线时长', formatDuration(device.session_start, device.online)),
-						cardItem('设备来源', sourceName(device.source)),
-						cardItem('累计下载', trafficValue(device, 'download_bytes')),
-						cardItem('累计上传', trafficValue(device, 'upload_bytes')),
-						cardItem('累计流量', trafficValue(device, 'total_bytes')),
-						cardItem('最近上线', time(device.last_online)),
-						cardItem('最近离线', time(device.last_offline))
+						cardItem('今日下载', formatBytes(device.today_download_bytes), 'tm-download'),
+						cardItem('今日上传', formatBytes(device.today_upload_bytes), 'tm-upload')
+					]),
+
+					E('details', { 'class': 'tm-card-details' }, [
+						E('summary', {}, '设备详细信息'),
+						E('div', { 'class': 'tm-card-grid tm-card-extra' }, [
+							cardItem('Wi-Fi 信号', signalText, wifi ? signal.cls : ''),
+							cardItem('频段 / 信道', !wifiMetricsEnabled ? '未采集' : (wifi ? (band + ' / ' + channel) : '不适用')),
+							cardItem('本次在线时长', formatDuration(device.session_start, device.online)),
+							cardItem('设备来源', sourceName(device.source)),
+							cardItem('累计下载', trafficValue(device, 'download_bytes')),
+							cardItem('累计上传', trafficValue(device, 'upload_bytes')),
+							cardItem('累计流量', trafficValue(device, 'total_bytes')),
+							cardItem('昨日下载', formatBytes(device.yesterday_download_bytes)),
+							cardItem('昨日上传', formatBytes(device.yesterday_upload_bytes)),
+							cardItem('本月下载', formatBytes(device.month_download_bytes)),
+							cardItem('本月上传', formatBytes(device.month_upload_bytes)),
+							cardItem('最近上线', time(device.last_online)),
+							cardItem('最近离线', time(device.last_offline))
+						])
 					]),
 
 					E('div', {

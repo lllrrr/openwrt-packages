@@ -1,8 +1,8 @@
-# LuCI LAN Terminal Manager 1.0.0-31
+# LuCI LAN Terminal Manager 1.0.0-34
 
-适用目标：LEDE R25.7.7 / LuCI `openwrt-23.05` 分支。
+适用目标：OpenWrt / LEDE 24.10.x（opkg）及兼容的 LuCI `luci.mk` 构建环境。
 
-本目录按 OpenWrt 23.05 LuCI `luci.mk` 的标准静态资源布局整理：
+本目录按 OpenWrt 24.10.x LuCI `luci.mk` 的标准静态资源布局整理：
 
 - `root/`：设备端根文件系统内容（配置、init 脚本、Lua 后台、LuCI 菜单和 rpcd ACL）。
 - `htdocs/`：LuCI Web 静态资源（页面 JavaScript 和设备图标）。
@@ -60,4 +60,12 @@ luci-app-terminal-manager/
         └── terminal-manager/logos/*.png
 ```
 
-源码来自已验证的 1.0.0-31 IPK 内容；后台 Lua、前端 JS、配置、菜单、ACL 和图标均保留。该源码包未包含 Git 历史。
+源码基于用户提供的 1.0.0-31 项目归档整理，版本发布号更新为 1.0.0-34；后台 Lua、前端 JS、配置、菜单、ACL 和图标均保留。该源码包未包含 Git 历史。
+
+
+## 流量统计（1.0.0-34）
+
+- 保留累计上传/下载流量；每日明细保留最近 10 天。
+- 另按自然月保存月度汇总，最多保留 24 个月。
+- 不清空 nlbwmon 数据库；基于 nlbwmon MAC 计数器采样增量。
+- 计数器回退时重建基线，不把重置后的当前值直接当作增量。

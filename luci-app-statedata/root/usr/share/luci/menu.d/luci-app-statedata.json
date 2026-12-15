@@ -1,0 +1,14 @@
+{
+	"admin/status/statedata": {
+		"title": "StateData",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "statedata/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-statedata" ],
+			"uci": { "statedata": true }
+		}
+	}
+}

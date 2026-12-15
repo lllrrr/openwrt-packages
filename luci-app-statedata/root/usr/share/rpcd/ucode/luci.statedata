@@ -1,0 +1,47 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: MIT
+'use strict';
+
+import { access, readfile } from 'fs';
+
+const LIVE_FILE = '/tmp/statedata/live.json';
+
+function read_live() {
+	let raw = null;
+
+	if (access(LIVE_FILE, 'r') !== true)
+		return null;
+
+	try {
+		raw = readfile(LIVE_FILE);
+		return raw ? json(raw) : null;
+	}
+	catch (e) {
+		return null;
+	}
+}
+
+const methods = {
+	status: {
+		call: function() {
+			const live = read_live();
+
+			return {
+				running: live != null,
+				last_sample: live != null ? live.ts : null,
+				version: '0.1.0',
+				db_path: '/etc/statedata/statedata.db'
+			};
+		}
+	},
+
+	realtime: {
+		call: function() {
+			const live = read_live();
+
+			return live != null ? live : { error: 'E_NO_DATA' };
+		}
+	}
+};
+
+return { 'luci.statedata': methods };

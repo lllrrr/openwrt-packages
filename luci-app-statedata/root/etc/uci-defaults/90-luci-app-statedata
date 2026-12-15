@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+if [ -x /etc/init.d/statedata ]; then
+	/etc/init.d/statedata enable >/dev/null 2>&1
+	/etc/init.d/statedata restart >/dev/null 2>&1
+fi
+
+rm -f /tmp/luci-indexcache.* 2>/dev/null
+rm -rf /tmp/luci-modulecache 2>/dev/null
+exit 0

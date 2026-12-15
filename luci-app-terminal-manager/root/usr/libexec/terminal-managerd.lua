@@ -13,6 +13,8 @@ fs.mkdirr(DATA_DIR)
 local HISTORY = DATA_DIR .. "/history.jsonl"
 local PROFILES_FILE = DATA_DIR .. "/devices.json"
 local STATE = "/tmp/terminal-manager-state.json"
+local TRAFFIC_FILE = DATA_DIR .. "/traffic.json"
+local TRAFFIC_RETENTION_DAYS = 10
 
 local function read_config()
 	local c = { poll = 5, grace = 45, max_history = 2000, mode = "full" }
@@ -58,6 +60,39 @@ local function write_json(path, value)
 	f:write(json.stringify(value)); f:close()
 	return os.rename(tmp, path)
 end
+-- Persistent traffic accounting. nlbwmon remains the source counter; this
+-- layer stores sampled deltas so daily totals survive daemon/router restarts.
+local traffic_store = { devices = {} }
+local traffic_dirty = false
+local traffic_last_save = 0
+local function load_traffic_store()
+        local saved = read_json(TRAFFIC_FILE)
+        if type(saved) == "table" and type(saved.devices) == "table" then
+                traffic_store = saved
+        end
+end
+load_traffic_store()
+local function local_day(ts) return os.date("%Y-%m-%d", ts or now()) end
+local function local_month(ts) return os.date("%Y-%m", ts or now()) end
+local function prune_traffic(entry, day)
+        local days = {}
+        for key in pairs(entry.daily or {}) do days[#days + 1] = key end
+        table.sort(days)
+        while #days > TRAFFIC_RETENTION_DAYS do
+                local old = table.remove(days, 1)
+                entry.daily[old] = nil
+        end
+end
+local function save_traffic_store(force)
+        local t = now()
+        if traffic_dirty and (force or t - traffic_last_save >= 60) then
+                if write_json(TRAFFIC_FILE, traffic_store) then
+                        traffic_dirty = false
+                        traffic_last_save = t
+                end
+        end
+end
+
 local function run_lines(cmd, cb)
 	local p = io.popen(cmd .. " 2>/dev/null")
 	if not p then return end
@@ -80,12 +115,83 @@ local function is_ipv4(ip)
         return true
 end
 
-local function add_ipv6(d, ip)
+local function ipv6_kind(ip)
+        ip = lower(ip or ""):gsub("%%.*$", "")
+        -- Never show link-local, unspecified, loopback or multicast addresses.
+        if ip:match("^fe[89ab][0-9a-f]:") or ip == "::" or ip == "::1" or ip:match("^ff") then
+                return nil
+        end
+        -- Unique-local addresses (fc00::/7) are LAN-only addresses.
+        if ip:match("^f[cd][0-9a-f][0-9a-f]:") then
+                return "ula"
+        end
+        return "global"
+end
+
+local function ipv6_is_eui64(ip)
+        -- Detect the inserted ff:fe marker in the lower 64-bit interface ID.
+        -- Example: 9805:f1ff:fee7:f579 -> 9805f1fffee7f579.
+        local tail = lower(ip or ""):match("(%x%x%x%x:%x%x%x%x:%x%x%x%x:%x%x%x%x)$")
+        if not tail then return false end
+        local compact = tail:gsub(":", "")
+        return compact:sub(7, 10) == "fffe"
+end
+
+local function ipv6_state_rank(state)
+        -- Prefer recently confirmed neighbours. STALE is retained only as a
+        -- last-resort display candidate because it is cached, not proof of use.
+        local ranks = { REACHABLE = 5, DELAY = 4, PROBE = 3, STALE = 1 }
+        return ranks[state or ""] or 0
+end
+
+local function add_ipv6_candidate(candidates, mac, ip, state)
         if type(ip) ~= "string" or not ip:find(":", 1, true) then return end
         ip = lower(ip):gsub("%%.*$", "")
-        -- Link-local, loopback and multicast addresses are not useful as a
-        -- terminal's routable IPv6 address in this page.
-        if ip:match("^fe[89ab][0-9a-f]:") or ip == "::" or ip == "::1" or ip:match("^ff") then return end
+        local kind = ipv6_kind(ip)
+        if not kind then return end
+        local bucket = candidates[mac]
+        if not bucket then
+                bucket = { stable = {}, global = {}, ula = {} }
+                candidates[mac] = bucket
+        end
+        local list = kind == "ula" and bucket.ula or
+                (ipv6_is_eui64(ip) and bucket.stable or bucket.global)
+        for _, item in ipairs(list) do
+                if item.ip == ip then
+                        if ipv6_state_rank(state) > ipv6_state_rank(item.state) then item.state = state end
+                        return
+                end
+        end
+        list[#list + 1] = { ip = ip, state = state or "" }
+end
+
+local function select_ipv6_candidates(d, bucket)
+        if type(d) ~= "table" then return end
+        local function best(list)
+                table.sort(list, function(a, b)
+                        local ar, br = ipv6_state_rank(a.state), ipv6_state_rank(b.state)
+                        if ar ~= br then return ar > br end
+                        return a.ip < b.ip
+                end)
+                return list[1] and list[1].ip or nil
+        end
+        d.ipv6 = {}
+        -- At most: one MAC-derived stable global address, one other global
+        -- (normally privacy) address, and one ULA. Old addresses are not
+        -- carried forward from the previous refresh.
+        local stable = best(bucket.stable)
+        local global = best(bucket.global)
+        local ula = best(bucket.ula)
+        if stable then d.ipv6[#d.ipv6 + 1] = stable end
+        if global then d.ipv6[#d.ipv6 + 1] = global end
+        if ula then d.ipv6[#d.ipv6 + 1] = ula end
+end
+
+-- Legacy state migration helper. Runtime refresh replaces this cache with
+-- the bounded candidate selection above, so this cannot accumulate history.
+local function add_ipv6(d, ip)
+        if type(ip) ~= "string" or not ipv6_kind(ip) then return end
+        ip = lower(ip):gsub("%%.*$", "")
         d.ipv6 = type(d.ipv6) == "table" and d.ipv6 or {}
         for _, existing in ipairs(d.ipv6) do
                 if lower(existing) == ip then return end
@@ -342,28 +448,19 @@ end
 
 local function collect_bridge_macs(observed)
         local learned = {}
-        -- Dynamic FDB entries are the primary online signal for wired devices.
-        -- lan2 connects the downstream CR6609/KVR AP: allow the AP itself, but
-        -- keep every client behind that AP excluded from the main-router list.
-        local downstream_ap_macs = {
-                ["d4:35:38:b7:8c:93"] = true
-        }
+        -- Dynamic FDB entries on the main router's direct LAN ports are the
+        -- primary online signal for wired devices. Downstream AP clients are
+        -- intentionally not collected by this plugin.
         run_lines("bridge fdb show br br-lan 2>/dev/null", function(line)
                 local mac, dev = line:match("^(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)%s+dev%s+(%S+)%s+master%s+br%-lan")
                 mac = lower(mac or "")
                 local direct_lan = dev and dev:match("^lan%d+$") and dev ~= "lan2"
-                local downstream_ap = dev == "lan2" and downstream_ap_macs[mac]
-                if valid_mac(mac) and (direct_lan or downstream_ap) and
+                if valid_mac(mac) and direct_lan and
                         not line:match("%spermanent%s*$") and not line:match("%sself%s*$") then
                         learned[mac] = true
                         observed[mac] = true
                         local d = ensure(mac)
                         if d and d.source ~= "wifi" then d.source = "neighbor" end
-                        if downstream_ap and d and (d.hostname == nil or d.hostname == "" or d.hostname == "*") then
-                                d.hostname = "CR6609 下级AP"
-                                d.hostname_source = "bridge"
-                                d.hostname_rank = 2
-                        end
                 end
         end)
         return learned
@@ -392,30 +489,30 @@ local function collect_neigh(observed, learned)
                 end
         end)
 
-        -- Attach usable IPv6 neighbour addresses to their MAC. Query the full
-        -- neighbour table rather than relying on a single device spelling:
-        -- some OpenWrt builds expose entries on br-lan, others on bridge ports.
-        -- STALE is retained as address metadata; it is never online evidence.
-        local seen6 = {}
+        -- Collect IPv6 candidates by MAC, then select a compact representative
+        -- set. The kernel neighbour table can retain many STALE privacy addresses;
+        -- never append all of them to the device record.
+        local ipv6_candidates = {}
         run_lines("ip -6 neigh show", function(line)
                 local ip = line:match("^(%S+)")
                 local devmac = line:match("lladdr%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
                 local mac = lower(devmac or "")
-                local is_router = line:match("%srouter[%s$]") ~= nil
-                local bad_state = line:match("%sFAILED[%s$]") or
-                        line:match("%sINCOMPLETE[%s$]") or line:match("%sNOARP[%s$]")
-                -- Keep only LAN-side neighbour entries. The bridge itself and
-                -- its physical LAN ports are valid; WAN neighbours are ignored.
+                -- The kernel may mark a neighbour as a router; that flag alone
+                -- does not make its address invalid for display.
+                local state = (line:match("%s+(%u+)%s*$") or ""):upper()
+                local bad_state = state == "FAILED" or state == "INCOMPLETE" or state == "NOARP"
+                -- Keep only LAN-side neighbour entries; ignore WAN neighbours.
                 local dev = line:match("%sdev%s+(%S+)") or ""
                 local lan_side = dev == "br-lan" or dev:match("^lan%d+$") or dev:match("^eth%d+$")
-                local key = tostring(ip or "") .. "|" .. mac
                 if valid_mac(mac) and ip and ip:find(":", 1, true) and
-                        lan_side and not bad_state and not is_router and not seen6[key] then
-                        seen6[key] = true
-                        local d = ensure(mac)
-                        if d then add_ipv6(d, ip) end
+                        lan_side and not bad_state then
+                        add_ipv6_candidate(ipv6_candidates, mac, ip, state)
                 end
         end)
+        for mac, bucket in pairs(ipv6_candidates) do
+                local d = ensure(mac)
+                if d then select_ipv6_candidates(d, bucket) end
+        end
 end
 
 local function hostapd_objects()
@@ -589,16 +686,81 @@ local function collect_traffic()
                                 total.download = total.download + rx
                                 total.upload = total.upload + tx
                                 totals[mac] = total
-                                local d = devices[mac]
-                                if d then
-                                        d.traffic_available = true
-                                        d.download_bytes = (d.download_bytes or 0) + rx
-                                        d.upload_bytes = (d.upload_bytes or 0) + tx
-                                        d.total_bytes = d.download_bytes + d.upload_bytes
-                                end
                         end
                 end
         end
+
+        -- Convert nlbwmon counter changes into durable per-device increments.
+        -- A counter decrease is treated as a counter reset: start a new baseline
+        -- without adding the post-reset value, avoiding false traffic spikes.
+        local day, month = local_day(), local_month()
+        for mac, total in pairs(totals) do
+                local entry = traffic_store.devices[mac]
+                local is_new = entry == nil
+                if is_new then
+                        -- Seed cumulative totals from the current nlbwmon snapshot;
+                        -- do not mislabel pre-install traffic as today's increment.
+                        entry = { all = { download = total.download, upload = total.upload }, daily = {}, monthly = {}, last = nil }
+                end
+                entry.all = entry.all or { download = 0, upload = 0 }
+                entry.daily = entry.daily or {}; entry.monthly = entry.monthly or {}
+                local previous = entry.last
+                local delta_down, delta_up = 0, 0
+                if previous and total.download >= (tonumber(previous.download) or 0)
+                        and total.upload >= (tonumber(previous.upload) or 0) then
+                        delta_down = total.download - (tonumber(previous.download) or 0)
+                        delta_up = total.upload - (tonumber(previous.upload) or 0)
+                end
+                entry.last = { download = total.download, upload = total.upload, time = now() }
+                entry.all.download = (tonumber(entry.all.download) or 0) + delta_down
+                entry.all.upload = (tonumber(entry.all.upload) or 0) + delta_up
+                local daily = entry.daily[day] or { download = 0, upload = 0 }
+                daily.download = daily.download + delta_down; daily.upload = daily.upload + delta_up
+                entry.daily[day] = daily
+                local monthly = entry.monthly[month] or { download = 0, upload = 0 }
+                monthly.download = monthly.download + delta_down; monthly.upload = monthly.upload + delta_up
+                entry.monthly[month] = monthly
+                prune_traffic(entry, day)
+                -- Keep 24 monthly buckets; daily detail retention is independent.
+                local months = {}; for key in pairs(entry.monthly) do months[#months + 1] = key end
+                table.sort(months); while #months > 24 do entry.monthly[table.remove(months, 1)] = nil end
+                traffic_store.devices[mac] = entry
+                traffic_dirty = true
+                local d = devices[mac]
+                if d then
+                        d.traffic_available = true
+                        d.download_bytes = entry.all.download
+                        d.upload_bytes = entry.all.upload
+                        d.total_bytes = d.download_bytes + d.upload_bytes
+                        d.today_download_bytes = daily.download
+                        d.today_upload_bytes = daily.upload
+                        d.month_download_bytes = monthly.download
+                        d.month_upload_bytes = monthly.upload
+                        local yesterday = entry.daily[local_day(now() - 86400)] or { download = 0, upload = 0 }
+                        d.yesterday_download_bytes = yesterday.download or 0
+                        d.yesterday_upload_bytes = yesterday.upload or 0
+                end
+        end
+        -- Include known devices with no current nlbwmon row; their counters remain.
+        for mac, d in pairs(devices) do
+                local entry = traffic_store.devices[mac]
+                if entry then
+                        local daily = entry.daily and entry.daily[day] or { download = 0, upload = 0 }
+                        local monthly = entry.monthly and entry.monthly[month] or { download = 0, upload = 0 }
+                        d.traffic_available = true
+                        d.download_bytes = tonumber(entry.all.download) or 0
+                        d.upload_bytes = tonumber(entry.all.upload) or 0
+                        d.total_bytes = d.download_bytes + d.upload_bytes
+                        d.today_download_bytes = daily.download or 0
+                        d.today_upload_bytes = daily.upload or 0
+                        d.month_download_bytes = monthly.download or 0
+                        d.month_upload_bytes = monthly.upload or 0
+                        local yesterday = entry.daily[local_day(now() - 86400)] or { download = 0, upload = 0 }
+                        d.yesterday_download_bytes = yesterday.download or 0
+                        d.yesterday_upload_bytes = yesterday.upload or 0
+                end
+        end
+        save_traffic_store(false)
 
         -- nlbwmon is the common rate source for every MAC. Do not suppress it
         -- merely because hostapd has a sample for that MAC: stale or overlapping
@@ -634,9 +796,21 @@ end
 
 local function refresh(conn, suppress_events)
 	local observed = {}
+        -- IPv6 is a snapshot of the current LAN neighbour table, not history.
+        -- Clear the previous scan before rebuilding it so expired/privacy
+        -- addresses cannot accumulate in the volatile state file.
+        for _, d in pairs(devices) do
+                if type(d) == "table" then
+                        d.ipv6 = {}
+                        d.ip = d.ipv4 or ""
+                end
+        end
 	collect_leases(observed)
         local learned = collect_bridge_macs(observed)
 	collect_neigh(observed, learned)
+        for _, d in pairs(devices) do
+                if type(d) == "table" then d.ip = d.ipv4 or (d.ipv6 and d.ipv6[1]) or "" end
+        end
 	collect_wifi(conn, observed)
 	collect_traffic()
 	refresh_auto_profile_names()
@@ -991,6 +1165,7 @@ conn:add({
                                 conn:reply(req, {ok=true, profiles=profiles, runtime=limit_runtime})
                         end, { id=ubus.STRING, download=ubus.INT32, upload=ubus.INT32, enabled=ubus.BOOLEAN }
                 },
+
 		summary = {
 			function(req, msg)
 				local total, online = 0, 0
@@ -1085,6 +1260,7 @@ local function tick()
 	if cfg.mode == "off" then apply_device_limits(false); return end
         apply_device_limits(false)
 	refresh(conn)
+        save_traffic_store(false)
 	-- Basic: 20 seconds. Full: 5 seconds.
 	timer:set(cfg.poll * 1000)
 end

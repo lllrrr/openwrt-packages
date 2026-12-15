@@ -1,0 +1,14 @@
+{
+	"admin/network/wgmanager": {
+		"title": "WireGuard Manager",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "wgmanager/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-wgmanager" ],
+			"uci": { "network": true }
+		}
+	}
+}

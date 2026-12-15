@@ -1,0 +1,27 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+# Minimal M0 service: keeps a heartbeat in /tmp so the LuCI backend and UI
+# can be validated before the full collector lands.
+
+START=90
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	local enabled
+
+	config_load statedata
+	config_get_bool enabled main enabled 1
+	[ "$enabled" = "1" ] || return 0
+
+	procd_open_instance
+	procd_set_param command /bin/sh /usr/lib/statedata/collector.sh
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger statedata
+}

@@ -12,10 +12,10 @@ This package provides a LuCI web interface for PortWeaver port forwarding config
 
 ## Installation
 
-Copy this package to OpenWrt SDK feeds/luci/applications/ directory and build with:
+From the repository root, run `pnpm install --frozen-lockfile` and `pnpm package:generate`. Copy `dist/package/luci-app-portweaver/` into the OpenWrt SDK's `package/` directory, with the LuCI feed available, then build from the SDK root:
 
 ```bash
-make package/luci-app-portweaver/compile
+make package/luci-app-portweaver/compile V=s
 ```
 
 ## Usage

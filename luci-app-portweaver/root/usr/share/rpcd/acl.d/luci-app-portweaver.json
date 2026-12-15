@@ -5,12 +5,6 @@
 			"file": {
 				"/tmp/portweaver.log": [
 					"read"
-				],
-				"/etc/init.d/portweaver": [
-					"exec"
-				],
-				"/usr/bin/portweaver": [
-					"exec"
 				]
 			},
 			"uci": [
@@ -18,6 +12,8 @@
 			],
 			"ubus": {
 				"portweaver": [
+					"get_version",
+					"get_reload_result",
 					"get_full_status",
 					"get_loop_topology",
 					"get_rathole_status",
@@ -40,6 +36,9 @@
 		},
 		"write": {
 			"file": {
+				"/etc/init.d/portweaver restart": [
+					"exec"
+				],
 				"/tmp/portweaver.log": [
 					"write"
 				]
@@ -48,6 +47,9 @@
 				"portweaver"
 			],
 			"ubus": {
+				"file": [
+					"exec"
+				],
 				"uci": [
 					"commit"
 				],

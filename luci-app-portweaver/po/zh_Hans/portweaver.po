@@ -14,6 +14,57 @@ msgstr ""
 msgid " - "
 msgstr " - "
 
+msgid "Configuration saved and applied (generation %s)."
+msgstr "配置已保存并生效（配置代次 %s）。"
+
+msgid "Configuration saved and partially applied. Failed projects: %s; failed components: %s."
+msgstr "配置已保存，部分生效。失败项目数：%s；失败组件数：%s。"
+
+msgid "Configuration saved but rejected (%s). The previous configuration remains active."
+msgstr "配置已保存，但重载被拒绝（%s）。原配置仍在运行。"
+
+msgid "Configuration saved. Timed out waiting for the reload result."
+msgstr "配置已保存。等待重载结果超时。"
+
+msgid "Configuration saved. The reload queue is full; try again later."
+msgstr "配置已保存。重载队列已满，请稍后重试。"
+
+msgid "Configuration saved. The reload result could not be confirmed."
+msgstr "配置已保存。无法确认重载结果。"
+
+msgid "Configuration saved. Reload queued; completion is not confirmed."
+msgstr "配置已保存，重载请求已排队。尚未确认配置生效。"
+
+msgid "Reload was not acknowledged"
+msgstr "未收到重载请求的确认"
+
+msgid "Restart command failed"
+msgstr "重启命令失败"
+
+msgid "Restart command completed; service readiness is not confirmed."
+msgstr "重启命令已执行，尚未确认服务就绪。"
+
+msgid "Project command was not acknowledged"
+msgstr "未收到项目命令的确认"
+
+msgid "All local listeners started."
+msgstr "所有本地监听端口均已启动。"
+
+msgid "Only some local listeners started. Check project status for failed ports."
+msgstr "仅部分本地监听端口启动成功。请在项目状态中查看失败的端口。"
+
+msgid "Local listeners failed to start. Check project status for failed ports."
+msgstr "本地监听端口启动失败。请在项目状态中查看失败的端口。"
+
+msgid "Local listeners are stopped."
+msgstr "本地监听已停止。"
+
+msgid "This project has no application listeners configured."
+msgstr "此项目未配置应用层监听端口。"
+
+msgid "Command acknowledged; this backend did not report a listener result."
+msgstr "命令已收到，但此版本的后端未报告监听结果。"
+
 msgid " mapping(s)"
 msgstr "映射"
 

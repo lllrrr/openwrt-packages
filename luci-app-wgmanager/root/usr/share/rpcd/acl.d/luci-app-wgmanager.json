@@ -1,0 +1,17 @@
+{
+	"luci-app-wgmanager": {
+		"description": "Grant access to WireGuard Manager",
+		"read": {
+			"ubus": {
+				"luci.wgmanager": [ "status", "get_config", "list_instances", "check_config" ]
+			},
+			"uci": [ "network", "wgmanager" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.wgmanager": [ "create_instance", "delete_instance", "save_server", "add_client", "del_client", "toggle_client", "update_client", "import_client", "import_backup", "enforce_expiry", "repair_config", "export_client", "export_backup" ]
+			},
+			"uci": [ "network", "wgmanager", "firewall" ]
+		}
+	}
+}

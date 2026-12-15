@@ -1,0 +1,32 @@
+{
+	"luci-app-statedata": {
+		"description": "Read StateData status and samples",
+		"read": {
+			"ubus": {
+				"luci.statedata": [ "status", "realtime", "history", "settings_get", "export" ]
+			},
+			"uci": [ "statedata" ],
+			"file": {
+				"/tmp/statedata/live.json": [ "read" ]
+			}
+		}
+	},
+	"luci-app-statedata-write": {
+		"description": "Manage StateData settings and history",
+		"read": {
+			"ubus": {
+				"luci.statedata": [ "status", "realtime", "history", "settings_get", "export" ]
+			},
+			"uci": [ "statedata" ],
+			"file": {
+				"/tmp/statedata/live.json": [ "read" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.statedata": [ "settings_set", "clear" ]
+			},
+			"uci": [ "statedata" ]
+		}
+	}
+}
