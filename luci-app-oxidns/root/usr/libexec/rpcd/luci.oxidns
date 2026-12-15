@@ -718,8 +718,122 @@ resolve_dns_ports() {
 	return 0
 }
 
+# ===== Bootstrap-loop warning detection =====
+# An encrypted forward upstream addressed by hostname (tls/https/quic/h3)
+# needs a dial_addr or bootstrap server when OxiDNS is also the system
+# resolver: resolving that hostname goes back through OxiDNS itself, which is
+# a loop. This is advisory only (a separate resolver still works), so it must
+# never block validate or save. Print one hostname per offending upstream.
+config_bootstrap_warnings() {
+	CW_FILE="$1"
+	[ -r "$CW_FILE" ] || return 0
+	awk '
+	function flush() {
+		if (host != "" && !dial && !bootstrap) print host
+		host = ""; dial = 0; bootstrap = 0
+	}
+	function parse_addr(v) {
+		if (v !~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\//) return
+		sch = v; sub(/:\/\/.*/, "", sch); sch = tolower(sch)
+		if (sch != "tls" && sch != "https" && sch != "quic" && sch != "h3") return
+		authority = v; sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", authority)
+		sub(/[\/?#].*/, "", authority)
+		at = index(authority, "@"); if (at > 0) authority = substr(authority, at + 1)
+		if (substr(authority, 1, 1) == "[") return
+		h = authority; colon = index(h, ":"); if (colon > 0) h = substr(h, 1, colon - 1)
+		if (h == "" || h ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return
+		host = h
+	}
+	/^[[:space:]]*#/ { next }
+	{
+		line = $0
+		sub(/^[[:space:]]*/, "", line)
+		# A new upstream item starts with "- ".
+		if (line ~ /^-[[:space:]]/) {
+			flush()
+			rest = line; sub(/^-[[:space:]]*/, "", rest)
+			if (rest ~ /^addr:/) {
+				v = rest; sub(/^addr:[[:space:]]*/, "", v); gsub(/["\047]/, "", v); parse_addr(v)
+			}
+			next
+		}
+		if (line ~ /^addr:/) {
+			v = line; sub(/^addr:[[:space:]]*/, "", v); gsub(/["\047]/, "", v); parse_addr(v)
+		} else if (line ~ /^dial_addr:/) {
+			dial = 1
+		} else if (line ~ /^bootstrap:/) {
+			bootstrap = 1
+		}
+	}
+	END { flush() }
+	' "$1"
+}
 
+# Emit a JSON array of non-blocking bootstrap warnings for a config file.
+emit_bootstrap_warnings_json() {
+	BW_WARN_FILE="$1"
+	[ -r "$BW_WARN_FILE" ] || { printf '[]'; return 0; }
+	BW_SEP=""
+	printf '['
+	config_bootstrap_warnings "$BW_WARN_FILE" | while IFS= read -r BW_HOST; do
+		[ -n "$BW_HOST" ] || continue
+		printf '%s' "$BW_SEP"
+		printf '"Encrypted upstream host %s has no Dial address or Bootstrap server. When dnsmasq forwards queries to OxiDNS, resolving this host can loop back to OxiDNS."' "$BW_HOST"
+		BW_SEP=","
+	done
+	printf ']'
+}
 
+# ===== DNS hijack helpers: parse listen ports from config.yaml =====
+# A firewall redirect is only useful when the target port really has a
+# listener. Derive the status from the actual UDP/TCP sockets instead of the
+# saved config: a saved-but-unapplied config, a stopped service or a bind
+# failure must not show as a healthy hijack. Loopback listeners are valid
+# here (fw4 redirects LAN :53 to a local listener), unlike a direct :53
+# takeover which needs a LAN-reachable address.
+# Fail closed: missing /proc files must never turn into a green state.
+dns_port_listening_udp() {
+	DNL_PORT="$1"
+	DNL_PROC_NET="${OXIDNS_PROC_NET_DIR:-/proc/net}"
+	[ -r "$DNL_PROC_NET/udp" ] || return 1
+	DNL_HEX="$(awk -v p="$DNL_PORT" 'BEGIN { printf "%04X", p }')"
+	[ -n "$DNL_HEX" ] || return 1
+	if awk -v p="$DNL_HEX" '
+		NR > 1 { split($2, a, ":"); if (toupper(a[2]) == p) { found = 1; exit } }
+		END { exit found ? 0 : 1 }
+	' "$DNL_PROC_NET/udp"; then
+		return 0
+	fi
+	# ":PORT" may bind the IPv6 wildcard; with bindv6only=0 that socket also
+	# accepts IPv4 traffic redirected to a local address.
+	[ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null || echo 0)" = "0" ] || return 1
+	[ -r "$DNL_PROC_NET/udp6" ] || return 1
+	awk -v p="$DNL_HEX" '
+		NR > 1 { split($2, a, ":"); if (toupper(a[2]) == p) { found = 1; exit } }
+		END { exit found ? 0 : 1 }
+	' "$DNL_PROC_NET/udp6"
+}
+
+dns_port_listening_tcp() {
+	DNL_PORT="$1"
+	DNL_PROC_NET="${OXIDNS_PROC_NET_DIR:-/proc/net}"
+	[ -r "$DNL_PROC_NET/tcp" ] || return 1
+	DNL_HEX="$(awk -v p="$DNL_PORT" 'BEGIN { printf "%04X", p }')"
+	[ -n "$DNL_HEX" ] || return 1
+	# state 0A = LISTEN
+	if awk -v p="$DNL_HEX" '
+		NR > 1 { split($2, a, ":"); if (toupper(a[2]) == p && toupper($4) == "0A") { found = 1; exit } }
+		END { exit found ? 0 : 1 }
+	' "$DNL_PROC_NET/tcp"; then
+		return 0
+	fi
+	[ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null || echo 0)" = "0" ] || return 1
+	[ -r "$DNL_PROC_NET/tcp6" ] || return 1
+	awk -v p="$DNL_HEX" '
+		NR > 1 { split($2, a, ":"); if (toupper(a[2]) == p && toupper($4) == "0A") { found = 1; exit } }
+		END { exit found ? 0 : 1 }
+	' "$DNL_PROC_NET/tcp6"
+}
 
 config_api_listen() {
 	[ -r "$CONFIG_PATH" ] || return 1
@@ -1750,10 +1864,12 @@ emit_config_validate() {
 		return 1
 	fi
 	if OUTPUT="$(validate_config_file "$TMP_FILE")"; then
-		rm -f "$TMP_FILE"
 		printf '{"ok":true,"message":'
 		json_string "${OUTPUT:-configuration is valid}"
+		printf ',"warnings":'
+		emit_bootstrap_warnings_json "$TMP_FILE"
 		printf '}\n'
+		rm -f "$TMP_FILE"
 	else
 		rm -f "$TMP_FILE"
 		json_error "config_invalid" "$OUTPUT"
@@ -1950,6 +2066,9 @@ emit_config_save() {
 		json_error "config_invalid" "$OUTPUT"
 		return 1
 	fi
+	# Capture advisory bootstrap warnings while the temp file still exists;
+	# it is moved to CONFIG_PATH below.
+	SAVE_WARNINGS="$(emit_bootstrap_warnings_json "$TMP_FILE")"
 
 	if ! mkdir -p "$(dirname "$CONFIG_PATH")"; then
 		rm -f "$TMP_FILE"
@@ -2019,6 +2138,8 @@ emit_config_save() {
 	json_string "$RESTART_STATUS"
 	printf ',"message":'
 	json_string "$MESSAGE"
+	printf ',"warnings":'
+	printf '%s' "${SAVE_WARNINGS:-[]}"
 	printf '}\n'
 }
 
@@ -4244,8 +4365,41 @@ emit_hijack_status() {
 		MP="$(hijack_port_of_listen "${HIJACK_PORT:-}" || true)"
 		[ -n "$MP" ] && MANUAL_JSON="$MP"
 	fi
-	printf '"enabled":%s,"udp_port":%s,"tcp_port":%s,"port_mode":%s,"manual_port":%s,"ipv6":%s,"sections":[%s],"reloaded":%s,"warn":%s}' \
-		"$ENABLED" "$UDP_JSON" "$TCP_JSON" "$MODE_JSON" "$MANUAL_JSON" "$IPV6" "$SECT_JSON" "${RELOADED:-null}" "$WARN_JSON"
+	# Live listener status: UDP and TCP on the resolved target ports. A null
+	# means the port could not be resolved; false means no live socket was
+	# found (service stopped, not applied, or bind failure).
+	LISTEN_UDP_JSON="null"; LISTEN_TCP_JSON="null"
+	LISTEN_STATE="unknown"
+	if [ -n "$DNS_UDP_PORT" ]; then
+		if dns_port_listening_udp "$DNS_UDP_PORT"; then
+			LISTEN_UDP_JSON="true"
+		else
+			LISTEN_UDP_JSON="false"
+		fi
+	fi
+	if [ -n "$DNS_TCP_PORT" ]; then
+		if dns_port_listening_tcp "$DNS_TCP_PORT"; then
+			LISTEN_TCP_JSON="true"
+		else
+			LISTEN_TCP_JSON="false"
+		fi
+	fi
+	if [ "$LISTEN_UDP_JSON" != "null" ] && [ "$LISTEN_TCP_JSON" != "null" ]; then
+		if [ "$LISTEN_UDP_JSON" = "true" ] && [ "$LISTEN_TCP_JSON" = "true" ]; then
+			LISTEN_STATE="listening"
+		elif [ "$LISTEN_UDP_JSON" = "false" ] && [ "$LISTEN_TCP_JSON" = "false" ]; then
+			LISTEN_STATE="not_listening"
+		else
+			LISTEN_STATE="partial"
+		fi
+	elif [ "$LISTEN_UDP_JSON" = "true" ] || [ "$LISTEN_TCP_JSON" = "true" ]; then
+		LISTEN_STATE="partial"
+	elif [ "$LISTEN_UDP_JSON" = "false" ] || [ "$LISTEN_TCP_JSON" = "false" ]; then
+		LISTEN_STATE="not_listening"
+	fi
+	printf '"enabled":%s,"udp_port":%s,"tcp_port":%s,"port_mode":%s,"manual_port":%s,"ipv6":%s,"sections":[%s],"reloaded":%s,"warn":%s,"listening":{"udp":%s,"tcp":%s,"state":"%s"}}' \
+		"$ENABLED" "$UDP_JSON" "$TCP_JSON" "$MODE_JSON" "$MANUAL_JSON" "$IPV6" "$SECT_JSON" "${RELOADED:-null}" "$WARN_JSON" \
+		"$LISTEN_UDP_JSON" "$LISTEN_TCP_JSON" "$LISTEN_STATE"
 }
 
 emit_hijack_get() {

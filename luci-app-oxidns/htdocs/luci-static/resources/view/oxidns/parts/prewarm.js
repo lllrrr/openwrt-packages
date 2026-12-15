@@ -278,7 +278,7 @@ return baseclass.extend({
 			? _('This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect.').format(settings.listener_port)
 			: _('0 = follow the OxiDNS listener in config.yaml (currently %s).').format(settings.listener_port);
 
-		return E('div', { 'class': 'cbi-map' }, [
+		return styles.scope(E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Prewarm')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml.')),
@@ -365,7 +365,7 @@ return baseclass.extend({
 					'class': 'oxidns-status'
 				})
 			])
-		]);
+		]));
 	},
 
 	handleSaveApply: null,

@@ -599,7 +599,7 @@ return baseclass.extend({
 			startPolling();
 		}, 0);
 
-		return map;
+		return styles.scope(map);
 	},
 
 	handleSaveApply: null,

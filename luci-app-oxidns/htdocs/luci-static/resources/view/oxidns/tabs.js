@@ -1,5 +1,6 @@
 'require baseclass';
 'require ui';
+'require view.oxidns.styles as styles';
 
 /*
  * Shared tab container for the consolidated OxiDNS views.
@@ -174,6 +175,7 @@ return baseclass.extend({
 
 		window.addEventListener('hashchange', activeHashHandler);
 
-		return E('div', {}, [ menu, group ]);
+		styles.inject();
+		return styles.scope(E('div', {}, [ menu, group ]));
 	}
 });

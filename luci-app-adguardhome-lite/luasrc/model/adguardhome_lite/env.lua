@@ -173,6 +173,10 @@ end
 
 -- 读取持久化状态（上次应用/更新/回退结果），仅用于展示与排障
 function M.state_value(key)
+    -- key 会拼进文件路径，只接受 shell 侧 state_write 允许的字符集
+    if type(key) ~= "string" or not key:match("^[a-z0-9_]+$") then
+        return ""
+    end
     local raw = fs.readfile("/etc/adguardhome_lite/state/" .. key) or ""
     return (raw:gsub("%s+$", ""))
 end

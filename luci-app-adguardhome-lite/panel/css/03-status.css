@@ -106,15 +106,15 @@
 }
 
 /* ========== 过滤统计 ========== */
-/* 统计卡用浅绿底，与其它白底卡片区分 */
+/* 统计卡用主色浅底，与其它白底卡片区分 */
 .agh-card.agh-card-stats {
 	overflow: hidden;
-	background: #f1f8e9;
-	border-color: #dbe9c4;
+	background: var(--agh-primary-soft);
+	border-color: var(--agh-tab-active-border);
 }
 html.agh-dark .agh-card.agh-card-stats {
-	background: #16211b;
-	border-color: #2b3a2e;
+	background: var(--agh-primary-soft);
+	border-color: var(--agh-border);
 }
 .agh-metrics {
 	display: grid;

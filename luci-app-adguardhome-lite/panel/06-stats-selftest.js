@@ -200,7 +200,7 @@
 
 	async function loadLegacyScan() {
 		try {
-			var d = await apiGet(U.legacyScan);
+			var d = await apiPost(U.legacyScan, {});
 			renderLegacy(d);
 		} catch (err) {
 			/* 旧版扫描失败不打扰正常使用 */

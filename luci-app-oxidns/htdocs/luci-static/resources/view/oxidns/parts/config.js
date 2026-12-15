@@ -4,6 +4,7 @@
 'require ui';
 'require view.oxidns.modal as modal';
 'require view.oxidns.cmeditor as cmeditor';
+'require view.oxidns.styles as styles';
 
 var callConfigRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -196,6 +197,25 @@ function setStatus(message, danger) {
 	node.className = danger ? 'alert-message error' : 'alert-message info';
 }
 
+/* Non-blocking advisory warnings (e.g. an encrypted upstream host with no
+ * dial_addr/bootstrap that can loop back through OxiDNS). Shown separately
+ * from the operation status so a warning never looks like a failed save. */
+function setWarnings(list) {
+	var node = document.getElementById('oxidns-config-warnings');
+	if (!node)
+		return;
+	while (node.firstChild)
+		node.removeChild(node.firstChild);
+	if (!list || !list.length) {
+		node.style.display = 'none';
+		return;
+	}
+	list.forEach(function(text) {
+		node.appendChild(E('div', {}, text));
+	});
+	node.style.display = 'block';
+}
+
 function configTextarea(content) {
 	var value = content || '';
 	var textarea = E('textarea', {
@@ -348,6 +368,7 @@ function runConfigCall(label, call, args, onSuccess, onConflict) {
 			if (saved)
 				markSaved(result);
 
+			setWarnings([]);
 			setStatus(resultMessage(result, _('Operation failed')), true);
 
 			/* A saved file is never a stale-base conflict: the backend has
@@ -359,9 +380,11 @@ function runConfigCall(label, call, args, onSuccess, onConflict) {
 		}
 		var status = onSuccess ? onSuccess(result) : null;
 		setStatus(status || result.message || _('Operation completed.'), false);
+		setWarnings(result.warnings);
 		return true;
 	}).catch(function(err) {
 		hideBusy();
+		setWarnings([]);
 		setStatus(resultMessage(err, _('Operation failed')), true);
 		return false;
 	});
@@ -417,6 +440,7 @@ return baseclass.extend({
 	},
 
 	render: function(data) {
+		styles.inject();
 		beginRender();
 		configState = data && data.config ? data.config : {};
 		var statusState = data && data.status ? data.status : {};
@@ -427,7 +451,7 @@ return baseclass.extend({
 			: '';
 
 		if (readFailed && !coreInstalled(statusState)) {
-			return E('div', { 'class': 'cbi-map' }, [
+			return E('div', { 'class': 'cbi-map oxidns-ui' }, [
 				E('h2', {}, _('OxiDNS Configuration')),
 				E('div', { 'class': 'cbi-map-descr' },
 					_('Edit, validate, and save the full OxiDNS YAML configuration file.')),
@@ -442,7 +466,7 @@ return baseclass.extend({
 			]);
 		}
 
-		var map = E('div', { 'class': 'cbi-map' }, [
+		var map = E('div', { 'class': 'cbi-map oxidns-ui' }, [
 			E('h2', {}, _('OxiDNS Configuration')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Edit, validate, and save the full OxiDNS YAML configuration file.')),
@@ -513,6 +537,12 @@ return baseclass.extend({
 					'id': 'oxidns-config-status',
 					'aria-live': 'polite',
 					'style': 'margin-top: 1em;'
+				}),
+				E('div', {
+					'id': 'oxidns-config-warnings',
+					'class': 'alert-message warning',
+					'aria-live': 'polite',
+					'style': 'display: none; margin-top: 1em; line-height: 1.6;'
 				})
 			])
 		]);

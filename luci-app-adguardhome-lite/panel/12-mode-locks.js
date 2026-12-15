@@ -259,7 +259,9 @@
 		var editor = $('agh-yaml-editor');
 		if (!editor) return;
 		try {
-			var d = await apiGet(U.yamlGet);
+			// yaml_get 返回含密码哈希的整份配置，服务端要求带会话令牌
+			var d = await apiGet(U.yamlGet + '?token=' + encodeURIComponent(TOKEN));
+			if (d && d.ok === false) throw new Error(d.error || '读取配置文件失败');
 			editor.value = d.yaml || '';
 			updateYamlCount();
 			var path = $('agh-yaml-path');

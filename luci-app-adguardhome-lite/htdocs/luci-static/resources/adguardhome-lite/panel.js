@@ -1054,7 +1054,7 @@ return '<li><b>' + esc(it.name) + '</b>：<code>' + esc(it.path) + '</code><br><
 }
 async function loadLegacyScan() {
 try {
-var d = await apiGet(U.legacyScan);
+var d = await apiPost(U.legacyScan, {});
 renderLegacy(d);
 } catch (err) {
 /* 旧版扫描失败不打扰正常使用 */
@@ -2512,7 +2512,8 @@ var msgEl = $('agh-yaml-msg');
 var editor = $('agh-yaml-editor');
 if (!editor) return;
 try {
-var d = await apiGet(U.yamlGet);
+var d = await apiGet(U.yamlGet + '?token=' + encodeURIComponent(TOKEN));
+if (d && d.ok === false) throw new Error(d.error || '读取配置文件失败');
 editor.value = d.yaml || '';
 updateYamlCount();
 var path = $('agh-yaml-path');

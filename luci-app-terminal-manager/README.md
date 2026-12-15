@@ -1,26 +1,63 @@
-# LuCI Terminal Manager r12
+# LuCI LAN Terminal Manager 1.0.0-31
 
-Recovered from the r11 installed IPK payload and updated for device identity merging.
+适用目标：LEDE R25.7.7 / LuCI `openwrt-23.05` 分支。
 
-## r12 changes
-- Adds the missing `callMergeProfiles` frontend RPC declaration used by the identity-candidate confirmation UI.
-- Makes profile merge persistence transactional: in-memory profile state changes only after the merged JSON has been written successfully.
-- Retains the target device ID and curated name/type; combines unique valid MAC addresses and fills empty optional notes, room and IPv4 fields from the source.
-- Removes merged MACs from the ignored-MAC set.
-- Package release 12. Browser JS and SVG assets are installed with `INSTALL_DATA` (0644); directories use standard 0755 installation permissions.
-- Refines Huawei SVG center spacing while preserving a square viewBox.
+本目录按 OpenWrt 23.05 LuCI `luci.mk` 的标准静态资源布局整理：
 
-## Data safety
-Existing `/etc/terminal-manager/devices.json`, history, ignored MAC list and ID sequence are retained. Merge does not delete or rewrite per-MAC history records; they remain associated with their original MAC addresses.
+- `root/`：设备端根文件系统内容（配置、init 脚本、Lua 后台、LuCI 菜单和 rpcd ACL）。
+- `htdocs/`：LuCI Web 静态资源（页面 JavaScript 和设备图标）。
+- `Makefile`：由 `feeds/luci/luci.mk` 构建的 LuCI 软件包定义。
 
-## Install
-`opkg install luci-app-terminal-manager_1.0.0-12_all.ipk`
+## 安装到 LEDE 源码树
 
-## Device speed limits (r13)
+将整个 `luci-app-terminal-manager` 目录放到：
 
-Per-profile upload and download shaping is configured in Mbps and follows every MAC linked to the profile. Runtime requires `tc`, `ip`, IFB, HTB, ingress redirect (`mirred`) and flower classifier support. The LuCI page reports rule installation status. A value of 0 means unlimited in that direction.
+```text
+/home/builder/lede/package/luci-app-terminal-manager
+```
 
-## Release 1.0.0-14
-- Huawei device mark now uses the Simple Icons Huawei eight-petal emblem rasterized to PNG to avoid SVG clipping/scaling artifacts.
-- Added a prominent "设备限速设置" entry in the device-profile heading; opening it also expands the profile list.
-- Per-profile limit controls are visible on each profile card without first opening the card details.
+不要同时把同名软件包安装在 `package/feeds/smpackage/`。如果该路径是 Feed 安装生成的软链接，可删除软链接（不会删除 `feeds/smpackage` 中的 Feed 源码）：
+
+```sh
+cd /home/builder/lede
+rm -f package/feeds/smpackage/luci-app-terminal-manager
+```
+
+不要删除 `feeds/smpackage/luci-app-terminal-manager` 源码目录；这里只是避免构建树中出现两个同名包。
+
+## 检查并选择软件包
+
+```sh
+cd /home/builder/lede
+make menuconfig
+```
+
+在 menuconfig 中按 `/` 搜索 `luci-app-terminal-manager`，确认它出现在配置结果中并选中。保存后可检查：
+
+```sh
+grep -n 'CONFIG_PACKAGE_luci-app-terminal-manager' .config
+```
+
+## 依赖
+
+`ip-bridge` 保留为运行依赖，因为后台通过 `bridge` 命令读取网桥转发表；其他运行依赖见 Makefile。
+
+## 文件布局
+
+```text
+luci-app-terminal-manager/
+├── Makefile
+├── README.md
+├── root/
+│   ├── etc/config/terminal-manager
+│   ├── etc/init.d/terminal-manager
+│   ├── usr/libexec/terminal-managerd.lua
+│   ├── usr/share/luci/menu.d/luci-app-terminal-manager.json
+│   └── usr/share/rpcd/acl.d/luci-app-terminal-manager.json
+└── htdocs/
+    └── luci-static/resources/
+        ├── view/terminal-manager/main.js
+        └── terminal-manager/logos/*.png
+```
+
+源码来自已验证的 1.0.0-31 IPK 内容；后台 Lua、前端 JS、配置、菜单、ACL 和图标均保留。该源码包未包含 Git 历史。

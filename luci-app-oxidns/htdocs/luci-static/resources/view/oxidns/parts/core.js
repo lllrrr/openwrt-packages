@@ -844,7 +844,7 @@ return baseclass.extend({
 		if (statusState.ok === false)
 			showRefreshError(backendMessage(statusState, _('Could not refresh core status.')));
 
-		return map;
+		return styles.scope(map);
 	},
 
 	handleSaveApply: null,

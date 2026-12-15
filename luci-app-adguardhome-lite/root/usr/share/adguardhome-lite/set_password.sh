@@ -64,7 +64,7 @@ if [ $? -ne 0 ]; then
     die "未找到 users.password 配置项，无法修改密码。"
 fi
 
-mv -f "$TMPFILE" "$configpath" || die "写入配置文件失败。"
+yaml_commit_tmp "$configpath" "$TMPFILE" || die "写入配置文件失败。"
 TMPFILE=""
 
 if ! check_agh_config; then

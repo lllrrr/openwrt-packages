@@ -19,6 +19,14 @@ start_service() {
         if [ "$_ma" != "none" ]; then
             log_msg "检测到上次未完成恢复（mode_applied=${_ma:-空}），先恢复 DNSMasq 设置。"
             /usr/share/adguardhome-lite/dns_mode.sh revert
+        else
+            # mode_applied 已归位但 DNSMasq 仍停在劫持端口（Clash 退出后 nft 残留
+            # 规则被清），53 空着同样断网，此时也要走一次恢复补齐 53
+            _dp="$(uci -q get dhcp.@dnsmasq[0].port 2>/dev/null)"
+            if [ -n "$_dp" ] && [ "$_dp" != "53" ] && ! port_listening 53; then
+                log_msg "检测到 DNSMasq 停留在 ${_dp} 且 53 无监听，恢复 DNSMasq 设置。"
+                /usr/share/adguardhome-lite/dns_mode.sh revert
+            fi
         fi
         return 0
     fi

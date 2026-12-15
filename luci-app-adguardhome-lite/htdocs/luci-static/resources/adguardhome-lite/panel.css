@@ -41,73 +41,73 @@ font-display: swap;
 src: url('fonts/jetbrains-mono-700.woff2') format('woff2');
 }
 :root {
---agh-bg: #f4f6f5; /* 近白中性：页面画布 */
---agh-surface: #ffffff;
---agh-card-bg: #ffffff; /* 参考稿卡片是纯白平面，不叠渐变 */
---agh-surface-2: #f4f7f5;
---agh-surface-3: #e8eeea;
---agh-text: #26332b;
---agh-strong: #0d1a12;
---agh-muted: #6b7a71;
---agh-muted-2: #42544a;
---agh-border: #e5e9e7;
---agh-border-strong: #d0d9d4;
---agh-primary: #0e9c56; /* 主操作 / 链接：参考稿的翠绿 */
---agh-primary-2: #1aa35c; /* 亮绿：悬停 / 焦点强调 */
---agh-primary-soft: #e8f5ee;
+--agh-bg: #f6f6f6; /* gray-10：页面画布，纯白画布在全屏时偏刺眼 */
+--agh-surface: #ffffff; /* gray-0 */
+--agh-card-bg: #ffffff;
+--agh-surface-2: #f6f6f6; /* gray-10：表头 / 次级填充 */
+--agh-surface-3: #e4e4e4; /* gray-20 */
+--agh-text: #3d3d3d; /* gray-80 */
+--agh-strong: #1f1f1f; /* gray-90 */
+--agh-muted: #7f7f7f; /* gray-60 */
+--agh-muted-2: #5b5b5b; /* gray-70 */
+--agh-border: #e4e4e4; /* gray-20 */
+--agh-border-strong: #d2d2d2; /* gray-30 */
+--agh-primary: #67b279; /* primary-50：官方主色 */
+--agh-primary-2: #5b9f6b; /* primary-60：悬停 */
+--agh-primary-soft: #d9ecde; /* primary-10 */
 --agh-on-primary: #ffffff;
---agh-accent-grad: #12a35c; /* 参考稿按钮是实心翠绿，无渐变 */
---agh-success: #0e9c56;
---agh-success-soft: #e8f5ee;
---agh-warning: #94600b;
---agh-warning-soft: #fdf4e2;
---agh-danger: #b3261e;
---agh-danger-soft: #fdeceb;
---agh-ring: rgba(18, 163, 92, 0.16);
---agh-tab-active-bg: #e8f5ee;
---agh-tab-active-border: #b9e2cb;
---agh-glow: rgba(18, 163, 92, 0.05); /* 画布顶部柔光 */
---agh-line: rgba(15, 45, 30, 0.04); /* 斜向发丝线 */
---agh-card-shadow: none;
---agh-radius: 10px;
---agh-radius-sm: 8px;
---agh-radius-xs: 6px;
---agh-chamfer: 8px;
---agh-chamfer-sm: 6px;
---agh-chamfer-xs: 5px;
+--agh-accent-grad: #67b279; /* 官方按钮是实心主色，无渐变 */
+--agh-success: #4e8c5d; /* primary-70：当文字用时对比度够 */
+--agh-success-soft: #d9ecde;
+--agh-warning: #a85f01; /* orange-80 */
+--agh-warning-soft: #f9ecd8; /* orange-10 */
+--agh-danger: #dc4918; /* red-70 */
+--agh-danger-soft: #fcece6; /* red-0 */
+--agh-ring: rgba(103, 178, 121, 0.22);
+--agh-tab-active-bg: #d9ecde;
+--agh-tab-active-border: #a2d0ad; /* primary-30 */
+--agh-glow: rgba(103, 178, 121, 0.06); /* 画布顶部柔光 */
+--agh-line: rgba(31, 31, 31, 0.035); /* 斜向发丝线 */
+--agh-card-shadow: 0 1px 2px rgba(10, 10, 10, 0.04), 0 10px 24px -18px rgba(10, 10, 10, 0.22);
+--agh-radius: 12px;
+--agh-radius-sm: 10px;
+--agh-radius-xs: 8px;
+--agh-chamfer: 6px;
+--agh-chamfer-sm: 5px;
+--agh-chamfer-xs: 4px;
 --agh-section-bar: linear-gradient(180deg, var(--agh-primary-2), var(--agh-primary));
 --agh-font: 'Space Grotesk', 'Noto Sans SC', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
 --agh-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 --agh-z-top: 20;
 }
 html.agh-dark {
---agh-bg: #080b0a;
---agh-surface: #0c100f;
---agh-card-bg: #0e1211;
---agh-surface-2: #121715;
---agh-surface-3: #182220;
---agh-text: #d3dfd9;
---agh-strong: #edf7f2;
---agh-muted: #7e918a;
---agh-muted-2: #a8bbb4;
---agh-border: #1c2724;
---agh-border-strong: #2b3b36;
---agh-primary: #2ee08b;
---agh-primary-2: #6cf5ae;
---agh-primary-soft: #0c2a1b;
---agh-on-primary: #04170c;
---agh-accent-grad: #22cf7c;
---agh-success: #3fe08a;
---agh-success-soft: #0f2a1c;
---agh-warning: #e5b75f;
---agh-warning-soft: #2f2514;
---agh-danger: #f4796d;
---agh-danger-soft: #301a18;
---agh-ring: rgba(63, 224, 138, 0.24);
---agh-tab-active-bg: rgba(43, 224, 138, 0.1);
---agh-tab-active-border: rgba(43, 224, 138, 0.45);
---agh-glow: rgba(63, 224, 138, 0.1);
---agh-line: rgba(63, 224, 138, 0.06);
+--agh-bg: #1f1f1f; /* gray-90 */
+--agh-surface: #2b2b2b;
+--agh-card-bg: #2b2b2b;
+--agh-surface-2: #333333;
+--agh-surface-3: #3d3d3d; /* gray-80：输入框 / 悬停填充 */
+--agh-text: #e4e4e4; /* gray-20 */
+--agh-strong: #ffffff; /* gray-0 */
+--agh-muted: #a4a4a4; /* gray-50 */
+--agh-muted-2: #d2d2d2; /* gray-30 */
+--agh-border: #4a4a4a; /* 卡片只比画布亮 12 级，靠描线分块 */
+--agh-border-strong: #5b5b5b; /* gray-70 */
+--agh-primary: #67b279;
+--agh-primary-2: #589968; /* 官方暗色覆盖值 */
+--agh-primary-soft: #22482c; /* primary-100 */
+--agh-on-primary: #ffffff;
+--agh-accent-grad: #67b279;
+--agh-success: #67b279;
+--agh-success-soft: #22482c;
+--agh-warning: #e5b460; /* orange-30 */
+--agh-warning-soft: #503200; /* orange-100 */
+--agh-danger: #f67247; /* 官方暗色 red-50 */
+--agh-danger-soft: #5b2a1a; /* red-100 */
+--agh-ring: rgba(103, 178, 121, 0.3);
+--agh-tab-active-bg: rgba(103, 178, 121, 0.16);
+--agh-tab-active-border: rgba(103, 178, 121, 0.42);
+--agh-glow: rgba(103, 178, 121, 0.06);
+--agh-line: rgba(255, 255, 255, 0.05);
 --agh-card-shadow: none;
 }
 .agh-app {
@@ -547,7 +547,7 @@ display: grid;
 grid-template-rows: subgrid;
 grid-row: span 2;
 min-width: 0;
-padding: 14px 18px;
+padding: 16px 20px;
 }
 .agh-cols-2 .agh-form-grid {
 min-width: 0;
@@ -578,8 +578,8 @@ position: relative;
 background: var(--agh-card-bg);
 border: 1px solid var(--agh-border);
 border-radius: var(--agh-radius);
-padding: 14px 18px;
-margin-bottom: 14px;
+padding: 16px 20px;
+margin-bottom: 12px;
 box-shadow: var(--agh-card-shadow);
 }
 .agh-card:last-child {
@@ -602,7 +602,7 @@ align-items: flex-start;
 justify-content: space-between;
 gap: 12px;
 flex-wrap: wrap;
-margin-bottom: 10px;
+margin-bottom: 12px;
 }
 .agh-card-head h3 {
 font-size: 13.5px;
@@ -805,12 +805,12 @@ text-decoration: underline;
 }
 .agh-card.agh-card-stats {
 overflow: hidden;
-background: #f1f8e9;
-border-color: #dbe9c4;
+background: var(--agh-primary-soft);
+border-color: var(--agh-tab-active-border);
 }
 html.agh-dark .agh-card.agh-card-stats {
-background: #16211b;
-border-color: #2b3a2e;
+background: var(--agh-primary-soft);
+border-color: var(--agh-border);
 }
 .agh-metrics {
 display: grid;

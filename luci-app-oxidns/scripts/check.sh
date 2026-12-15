@@ -1753,6 +1753,82 @@ grep -q 'json_saved_error' root/usr/libexec/rpcd/luci.oxidns || {
 	exit 1
 }
 
+# [Live listener status] The DNS hijack page must show real /proc/net listener
+# state, not just the saved firewall rule. Fail-closed and both protocols.
+RPCD='root/usr/libexec/rpcd/luci.oxidns'
+for LISTEN_STEP in 'dns_port_listening_udp()' 'dns_port_listening_tcp()' \
+	'OXIDNS_PROC_NET_DIR' '"listening"'; do
+	grep -qF "$LISTEN_STEP" "$RPCD" || {
+		echo "rpcd lost live-listener step: $LISTEN_STEP" >&2
+		exit 1
+	}
+done
+grep -qF 'oxidns-hijack-listener' htdocs/luci-static/resources/view/oxidns/parts/hijack.js || {
+	echo "hijack page lost the DNS listener status row" >&2
+	exit 1
+}
+# [Bootstrap-loop warning] validate/save must emit advisory warnings without
+# blocking, and the config panel must render them.
+for BW_STEP in 'config_bootstrap_warnings()' 'emit_bootstrap_warnings_json()' \
+	'"warnings":' 'setWarnings(result.warnings)'; do
+	if [ "$BW_STEP" = 'setWarnings(result.warnings)' ]; then
+		grep -qF "$BW_STEP" "$CFG_PANEL" || {
+			echo "config panel must render advisory warnings" >&2
+			exit 1
+		}
+	else
+		grep -qF "$BW_STEP" "$RPCD" || {
+			echo "rpcd lost bootstrap-warning step: $BW_STEP" >&2
+			exit 1
+		}
+	fi
+done
+
+# [Region aggregation] The overview regroups the exclusive routing tags into
+# three totals (abroad / domestic / other) as donut charts. Each total shows a
+# count and a share of the overall total; abroad/domestic further split into
+# cache vs request percentages summing to 100. Other is derived by subtraction.
+METRICS='htdocs/luci-static/resources/view/oxidns/metrics.js'
+for REGION_STEP in 'function regionShares(stats, total)' \
+	"statTag(stats, 'log_cache_abroad')" "statTag(stats, 'log_abroad_req')" \
+	"statTag(stats, 'log_cache_cn')" "statTag(stats, 'log_cn_geo_req')" \
+	"statTag(stats, 'log_cn_learned_req')" \
+	'var cnReq       = cnGeoReq + cnLearned' \
+	'var otherTotal  = total - abroadTotal - cnTotal' \
+	'cachePct: t ? cache / t * 100 : 0' 'reqPct: t ? req / t * 100 : 0' \
+	'function svgDonut(slices, centerValue, centerSub, opts)' \
+	'function splitBlock(title, sup, r, cacheColor, reqColor)' \
+	"splitBlock('国外 total', '1', region.abroad, 3, 4)" \
+	"splitBlock('国内 total', '2', region.cn, 2, 1)" \
+	'国外 total = 国外缓存 + 国外请求' \
+	'国内 total = 国内缓存 + 国内请求（geosite 命中 + 动态学习）' \
+	'其他 total = 拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存'; do
+	grep -qF "$REGION_STEP" "$METRICS" || {
+		echo "metrics.js lost region-aggregation step: $REGION_STEP" >&2
+		exit 1
+	}
+done
+# Donut stroke classes and layout must exist in the shared stylesheet, scoped
+# under the design-system root so the skin cannot leak into the LuCI theme.
+STYLES='htdocs/luci-static/resources/view/oxidns/styles.js'
+for DONUT_CSS in '.oxidns-ui .metric-donut{' '.oxidns-ui .donut-track{' \
+	'.oxidns-ui .donut-seg-3{stroke:var(--ox-warm)}' \
+	'.oxidns-ui .donut-center-value{' '.oxidns-ui .region-splits{' \
+	'.oxidns-ui .region-footnotes{'; do
+	grep -qF "$DONUT_CSS" "$STYLES" || {
+		echo "styles.js lost donut CSS: $DONUT_CSS" >&2
+		exit 1
+	}
+done
+# Design tokens and the scope function must be present.
+for TOKEN_CSS in '--ox-canvas:#0b1220' '--ox-oxy:#3dd9c4' '--ox-warm:#f6a45b' \
+	'--ox-mono:' 'function scope(node)' 'var STYLES_CSS = ['; do
+	grep -qF -- "$TOKEN_CSS" "$STYLES" || {
+		echo "styles.js lost design-system token: $TOKEN_CSS" >&2
+		exit 1
+	}
+done
+
 # The shell guards above run unconditionally. If node was absent, report that
 # with a distinct exit code (2 = tooling missing, 1 = assertion failed) so a
 # skipped assertion can never be read as a pass.

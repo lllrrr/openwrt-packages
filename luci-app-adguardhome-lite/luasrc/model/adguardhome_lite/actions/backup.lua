@@ -5,6 +5,7 @@
 local M = {}
 
 local config_backup = require "luci.model.adguardhome_lite.backup_file"
+local preset = require "luci.model.adguardhome_lite.preset"
 
 local FORMAT = "adguardhome-lite-backup"
 local FORMAT_VERSION = 1
@@ -19,15 +20,87 @@ local function json_lib()
 end
 
 -- 导出时只带需要迁移的项，端口、路径等与设备强绑定的配置不带
+local OPTION_KEYS = {
+    "dns_mode", "upstream_source", "upstream_custom",
+    "dns_crypto", "dns_crypto_custom",
+    "cache_enabled", "cache_size_mb", "cache_ttl_min", "cache_ttl_max", "cache_optimistic",
+    "preset_source", "layout", "channel"
+}
+
+-- 枚举型选项的合法取值，与设置页保存时的校验保持一致
+-- preset_source 由 preset.SOURCES 填充，避免新增下载源时两处不同步
+local OPTION_ENUMS = {
+    dns_mode = { takeover = true, upstream = true, none = true, clashfirst = true, passwall = true },
+    upstream_source = { auto = true, custom = true },
+    dns_crypto = { off = true, alidns = true, dnspod = true, cloudflare = true, custom = true },
+    cache_enabled = { ["0"] = true, ["1"] = true },
+    cache_optimistic = { ["0"] = true, ["1"] = true },
+    preset_source = {},
+    layout = { fixed = true, fluid = true },
+    channel = { stable = true, beta = true, legacy = true }
+}
+
+for name in pairs(preset.SOURCES) do
+    OPTION_ENUMS.preset_source[name] = true
+end
+
+-- 数值型选项的取值范围
+local OPTION_NUMBERS = {
+    cache_size_mb = { 1, 256 },
+    cache_ttl_min = { 0, 604800 },
+    cache_ttl_max = { 0, 604800 }
+}
+
+-- 上游地址的格式校验，与设置页一致
+local function upstream_item_ok(item)
+    local addr = item:gsub("^%[[^%]]*%]", "")
+    return addr:match("^https://%S+$") ~= nil
+        or addr:match("^tls://%S+$") ~= nil
+        or addr:match("^quic://%S+$") ~= nil
+        or addr:match("^sdns://%S+$") ~= nil
+        or addr:match("^[%w%._:%-]+$") ~= nil
+end
+
+-- 导入的备份来自外部文件，键名和值都必须校验：
+-- 任意键写入会覆盖 binpath、config 这类内部不变量，后续命令拼接会拿到非预期值。
+local function option_value_ok(key, value)
+    local enum = OPTION_ENUMS[key]
+    if enum then
+        return enum[value] == true
+    end
+
+    local range = OPTION_NUMBERS[key]
+    if range then
+        local n = tonumber(value)
+        return n ~= nil and n == math.floor(n) and n >= range[1] and n <= range[2]
+    end
+
+    if key == "upstream_custom" then
+        if #value > 1024 then
+            return false
+        end
+        for item in value:gmatch("%S+") do
+            if not upstream_item_ok(item) then
+                return false
+            end
+        end
+        return true
+    end
+
+    if key == "dns_crypto_custom" then
+        return value == ""
+            or value:match("^https://%S+$") ~= nil
+            or value:match("^tls://%S+$") ~= nil
+            or value:match("^quic://%S+$") ~= nil
+            or value:match("^sdns://%S+$") ~= nil
+    end
+
+    return false
+end
+
 local function plugin_options(uci, CONF)
-    local keys = {
-        "dns_mode", "upstream_source", "upstream_custom",
-        "dns_crypto", "dns_crypto_custom",
-        "cache_enabled", "cache_size_mb", "cache_ttl_min", "cache_ttl_max", "cache_optimistic",
-        "preset_source", "layout", "channel"
-    }
     local out = {}
-    for _, k in ipairs(keys) do
+    for _, k in ipairs(OPTION_KEYS) do
         local v = uci:get(CONF, "main", k)
         if v ~= nil and v ~= "" then
             out[k] = v
@@ -175,16 +248,24 @@ function M.backup_import(ctx)
     end
     sys.call(string.format("chmod 600 %q >/dev/null 2>&1", configpath))
 
-    -- 插件侧选项（模式、上游、缓存等）同步写回 UCI，重启后由 apply 脚本生效
-    local restored_options = 0
+    -- 插件侧选项（模式、上游、缓存等）同步写回 UCI，重启后由 apply 脚本生效。
+    -- 只接受导出白名单里的键，值也必须通过校验，避免备份文件改写 binpath、
+    -- config 等与设备强绑定的项（后续命令拼接直接使用这些值）。
+    local restored_options, skipped_options = 0, 0
     if type(data.options) == "table" then
-        for k, v in pairs(data.options) do
-            if type(k) == "string" and (type(v) == "string" or type(v) == "number") then
-                uci:set(CONF, "main", k, tostring(v))
+        for _, key in ipairs(OPTION_KEYS) do
+            local value = data.options[key]
+            local vt = type(value)
+            if (vt == "string" or vt == "number") and option_value_ok(key, tostring(value)) then
+                uci:set(CONF, "main", key, tostring(value))
                 restored_options = restored_options + 1
+            elseif value ~= nil then
+                skipped_options = skipped_options + 1
             end
         end
-        uci:commit(CONF)
+        if restored_options > 0 then
+            uci:commit(CONF)
+        end
     end
 
     -- 订阅与自定义规则需要 AGH 在运行才能写入；不在运行就交给重启后自然生效
@@ -236,6 +317,8 @@ function M.backup_import(ctx)
     http.write_json({
         ok = true,
         options = restored_options,
+        -- 键名或值不合法的选项会被跳过，数量报给前端便于排查
+        options_skipped = skipped_options,
         filters = restored_filters,
         rules = restored_rules,
         warning = rules_error

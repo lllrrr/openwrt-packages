@@ -215,6 +215,24 @@ function hijackStatusBadge(hijack) {
 	return hijack && hijack.enabled ? statusBadge(_('Enabled'), true) : statusBadge(_('Disabled'), false);
 }
 
+/* Live listener status reads /proc/net on the backend, so a saved-but-not-
+ * applied config, a stopped service or a bind failure shows here instead of
+ * a reassuring "Enabled". Only meaningful while the hijack is enabled. */
+function listenerBadge(hijack) {
+	if (!hijack || !hijack.enabled)
+		return valueOrDash(null);
+
+	var info = hijack.listening || {};
+	var state = info.state;
+	if (state === 'listening')
+		return statusBadge(_('Listening (UDP + TCP)'), true);
+	if (state === 'partial')
+		return statusBadge(_('Partial (one protocol)'), false);
+	if (state === 'not_listening')
+		return statusBadge(_('Not listening - LAN DNS may fail'), false);
+	return statusBadge(_('Unknown'), false);
+}
+
 function coreInstalled(status) {
 	return !!(status && status.core && status.core.installed);
 }
@@ -329,6 +347,7 @@ function applyHijackState(hijack, force) {
 
 	setNodeContent(document.getElementById('oxidns-hijack-ports'), hijackPortText(hijack));
 	setNodeContent(document.getElementById('oxidns-hijack-sections'), (hijack.sections || []).join(', '));
+	setNodeContent(document.getElementById('oxidns-hijack-listener'), listenerBadge(hijack));
 }
 
 function refreshHijack() {
@@ -432,6 +451,10 @@ function saveHijack() {
 			setHijackStatus(_('Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot.'), true);
 			return;
 		}
+		if (result.enabled && result.listening && result.listening.state === 'not_listening') {
+			setHijackStatus(_('Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started.'), true);
+			return;
+		}
 		setHijackStatus(result.enabled
 			? _('DNS hijack enabled. LAN port 53 requests are redirected to OxiDNS.')
 			: _('DNS hijack disabled.'), false);
@@ -498,6 +521,7 @@ return baseclass.extend({
 				}, _('You have unsaved changes. Remote updates are paused until you Apply or Cancel.')),
 				E('div', { 'class': 'table cbi-section-table' }, [
 					renderRow(_('Status'), hijackStatusBadge(hijack)),
+					renderRow(_('DNS listener'), '-', 'oxidns-hijack-listener'),
 					renderRow(_('Target ports'), '-', 'oxidns-hijack-ports'),
 					renderRow(_('Active firewall sections'), '-', 'oxidns-hijack-sections')
 				])
@@ -604,7 +628,7 @@ return baseclass.extend({
 			startPolling();
 		}, 0);
 
-		return map;
+		return styles.scope(map);
 	},
 
 	handleSaveApply: null,

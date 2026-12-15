@@ -1330,7 +1330,7 @@ return view.extend({
 			refreshLogs();
 		}, 0);
 
-		return map;
+		return styles.scope(map);
 	},
 
 	handleSaveApply: null,

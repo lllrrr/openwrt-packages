@@ -566,7 +566,7 @@ return baseclass.extend({
 		var settings = data.settings || data;
 		var credentials = data.credentials || {};
 
-		return E('div', { 'class': 'cbi-map' }, [
+		return styles.scope(E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('OxiDNS Settings')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Configure OxiDNS core download sources, runtime paths, and optional download credentials.')),
@@ -698,7 +698,7 @@ return baseclass.extend({
 					'class': 'oxidns-status'
 				})
 			])
-		]);
+		]));
 	},
 
 	handleSaveApply: null,

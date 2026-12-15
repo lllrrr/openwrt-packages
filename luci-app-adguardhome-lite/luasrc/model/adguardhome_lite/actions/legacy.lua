@@ -4,7 +4,11 @@
 local M = {}
 
 function M.legacy_scan(ctx)
-    local http, sys, SHARE = ctx.http, ctx.sys, ctx.SHARE
+    local http, sys, SHARE, require_post = ctx.http, ctx.sys, ctx.SHARE, ctx.require_post
+    -- 会拉起外部脚本，和其它动作一样要求 POST + 会话令牌
+    if not require_post() then
+        return
+    end
     local out = sys.exec("sh " .. SHARE .. "/legacy_cleanup.sh scan 2>/dev/null") or ""
     out = out:match("({.*})") or ""
 

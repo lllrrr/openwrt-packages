@@ -9,6 +9,18 @@ local config_backup = require "luci.model.adguardhome_lite.backup_file"
 function M.yaml_get(ctx)
     local fs, http, util, cfg = ctx.fs, ctx.http, ctx.util, ctx.cfg
     local is_enabled, service_running = ctx.is_enabled, ctx.service_running
+    -- 返回整份 YAML（含 users.password 哈希），与 backup_export 一样要求会话令牌
+    if not ctx.check_token() then
+        http.status(403)
+        http.prepare_content("application/json")
+        http.write_json({
+            ok = false,
+            error = "登录状态已失效，请刷新页面后重试。",
+            reason = "auth_required"
+        })
+        return
+    end
+
     local configpath = cfg("config", "/etc/AdGuardHome.yaml")
     local yaml = fs.readfile(configpath) or ""
 

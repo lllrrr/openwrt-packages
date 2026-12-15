@@ -85,7 +85,7 @@ local function add_ipv6(d, ip)
         ip = lower(ip):gsub("%%.*$", "")
         -- Link-local, loopback and multicast addresses are not useful as a
         -- terminal's routable IPv6 address in this page.
-        if ip:match("^fe[89ab][0-9a-f]:") or ip == "::1" or ip:match("^ff") then return end
+        if ip:match("^fe[89ab][0-9a-f]:") or ip == "::" or ip == "::1" or ip:match("^ff") then return end
         d.ipv6 = type(d.ipv6) == "table" and d.ipv6 or {}
         for _, existing in ipairs(d.ipv6) do
                 if lower(existing) == ip then return end
@@ -216,6 +216,31 @@ local function next_device_id()
         return string.format("DEV-%06d", id_sequence)
 end
 
+local function refresh_auto_profile_names()
+        local changed = false
+        for _, profile in ipairs(profiles) do
+                if profile.auto_created == true then
+                        for _, mac in ipairs(profile.macs or {}) do
+                                local d = devices[lower(mac)]
+                                if d and type(d.hostname) == "string" and d.hostname ~= "" and d.hostname ~= "*" then
+                                        local name = clean_text(d.hostname, 80)
+                                        if name ~= "" and profile.name ~= name then
+                                                profile.name = name
+                                                profile.updated_at = now()
+                                                changed = true
+                                        end
+                                        if is_ipv4(d.ipv4 or "") and profile.ipv4 ~= d.ipv4 then
+                                                profile.ipv4 = d.ipv4
+                                                changed = true
+                                        end
+                                        break
+                                end
+                        end
+                end
+        end
+        if changed then write_json(PROFILES_FILE, profiles) end
+end
+
 local function ensure_profile_identities()
         local changed = false
         for key, d in pairs(devices) do
@@ -241,7 +266,7 @@ local function ensure_profile_identities()
                                                         notes = "",
                                                         room = "",
                                                         macs = { mac },
-                                                        ipv4 = is_ipv4(d.ipv4 or d.ip or "") and (d.ipv4 or d.ip) or "",
+                                                        ipv4 = is_ipv4(d.ipv4 or "") and d.ipv4 or "",
                                                         created_at = now(),
                                                         updated_at = now(),
                                                         auto_created = true
@@ -289,46 +314,108 @@ local function append_event(e)
 end
 
 local function collect_leases(found)
-	run_lines("cat /tmp/dhcp.leases", function(line)
+	-- dnsmasq lease format: expiry MAC IPv4 hostname client-id.
+	-- MAC is the only identity key. Empty/"*" hostnames never erase a known name.
+	run_lines("cat /tmp/dhcp.leases 2>/dev/null", function(line)
 		local expiry, mac, ip, host = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
-		if valid_mac(lower(mac or "")) then
+		mac = lower(mac or "")
+		if valid_mac(mac) then
 			local d = ensure(mac)
 			if d then
-				if ip and ip ~= "*" then d.ip = ip end
-				if host and host ~= "*" then d.hostname = host end
+				if ip and is_ipv4(ip) then set_device_ip(d, ip) end
+				if host and host ~= "*" and host ~= "-" then
+					host = clean_text(host, 80)
+					if host ~= "" and host ~= "*" then
+						d.hostname = host
+						d.hostname_source = "dhcp"
+						d.hostname_rank = 3
+					end
+				end
 				d.lease_expiry = tonumber(expiry) or 0
-				d.source = "dhcp"
+				-- DHCP leases are identity metadata only. A retained lease does not
+				-- prove that a terminal is currently connected or online.
+				if d.source ~= "wifi" and d.source ~= "neighbor" then d.source = "dhcp" end
 			end
 		end
 	end)
 end
 
-local function collect_neigh(found, observed)
-        local function collect_family(cmd)
-                run_lines(cmd, function(line)
-                        local ip = line:match("^(%S+)")
-                        local devmac = line:match("lladdr%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
-                        local mac = lower(devmac or "")
-                        local state = (line:match("%s+(%u+)%s*$") or ""):upper()
-                        local is_router = line:match("%srouter%s") ~= nil or line:match("%srouter$") ~= nil
-                        -- Ignore incomplete/failed entries and router advertisements.
-                        -- Only br-lan neighbours are LAN clients; WAN gateway entries
-                        -- must never become ordinary terminal records.
-                        if valid_mac(mac) and ip and state ~= "FAILED" and not is_router then
-                                local d = ensure(mac)
-                                if d then
-                                        set_device_ip(d, ip)
-                                        if state == "REACHABLE" or state == "DELAY" or
-                                                state == "PROBE" or state == "PERMANENT" or state == "NOARP" then
-                                                observed[mac] = true
-                                                if d.source ~= "wifi" then d.source = "neighbor" end
-                                        end
+local function collect_bridge_macs(observed)
+        local learned = {}
+        -- Dynamic FDB entries are the primary online signal for wired devices.
+        -- lan2 connects the downstream CR6609/KVR AP: allow the AP itself, but
+        -- keep every client behind that AP excluded from the main-router list.
+        local downstream_ap_macs = {
+                ["d4:35:38:b7:8c:93"] = true
+        }
+        run_lines("bridge fdb show br br-lan 2>/dev/null", function(line)
+                local mac, dev = line:match("^(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)%s+dev%s+(%S+)%s+master%s+br%-lan")
+                mac = lower(mac or "")
+                local direct_lan = dev and dev:match("^lan%d+$") and dev ~= "lan2"
+                local downstream_ap = dev == "lan2" and downstream_ap_macs[mac]
+                if valid_mac(mac) and (direct_lan or downstream_ap) and
+                        not line:match("%spermanent%s*$") and not line:match("%sself%s*$") then
+                        learned[mac] = true
+                        observed[mac] = true
+                        local d = ensure(mac)
+                        if d and d.source ~= "wifi" then d.source = "neighbor" end
+                        if downstream_ap and d and (d.hostname == nil or d.hostname == "" or d.hostname == "*") then
+                                d.hostname = "CR6609 下级AP"
+                                d.hostname_source = "bridge"
+                                d.hostname_rank = 2
+                        end
+                end
+        end)
+        return learned
+end
+
+local function collect_neigh(observed, learned)
+        -- Dynamic FDB entries already establish wired online status. IPv4
+        -- neighbours enrich the matching MAC with its address; REACHABLE/DELAY
+        -- can also refresh the observation, while STALE remains metadata only.
+        -- IPv6 neighbours are address metadata and never establish online status.
+        run_lines("ip -4 neigh show dev br-lan", function(line)
+                local ip = line:match("^(%S+)")
+                local devmac = line:match("lladdr%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
+                local mac = lower(devmac or "")
+                local state = (line:match("%s+(%u+)%s*$") or ""):upper()
+                local is_router = line:match("%srouter%s") ~= nil or line:match("%srouter$") ~= nil
+                if valid_mac(mac) and ip and is_ipv4(ip) and not is_router then
+                        local d = ensure(mac)
+                        if d then
+                                set_device_ip(d, ip)
+                                if learned[mac] and (state == "REACHABLE" or state == "DELAY") then
+                                        observed[mac] = true
+                                        if d.source ~= "wifi" then d.source = "neighbor" end
                                 end
                         end
-                end)
-        end
-        collect_family("ip -4 neigh show dev br-lan")
-        collect_family("ip -6 neigh show dev br-lan")
+                end
+        end)
+
+        -- Attach usable IPv6 neighbour addresses to their MAC. Query the full
+        -- neighbour table rather than relying on a single device spelling:
+        -- some OpenWrt builds expose entries on br-lan, others on bridge ports.
+        -- STALE is retained as address metadata; it is never online evidence.
+        local seen6 = {}
+        run_lines("ip -6 neigh show", function(line)
+                local ip = line:match("^(%S+)")
+                local devmac = line:match("lladdr%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
+                local mac = lower(devmac or "")
+                local is_router = line:match("%srouter[%s$]") ~= nil
+                local bad_state = line:match("%sFAILED[%s$]") or
+                        line:match("%sINCOMPLETE[%s$]") or line:match("%sNOARP[%s$]")
+                -- Keep only LAN-side neighbour entries. The bridge itself and
+                -- its physical LAN ports are valid; WAN neighbours are ignored.
+                local dev = line:match("%sdev%s+(%S+)") or ""
+                local lan_side = dev == "br-lan" or dev:match("^lan%d+$") or dev:match("^eth%d+$")
+                local key = tostring(ip or "") .. "|" .. mac
+                if valid_mac(mac) and ip and ip:find(":", 1, true) and
+                        lan_side and not bad_state and not is_router and not seen6[key] then
+                        seen6[key] = true
+                        local d = ensure(mac)
+                        if d then add_ipv6(d, ip) end
+                end
+        end)
 end
 
 local function hostapd_objects()
@@ -346,12 +433,14 @@ local function collect_wifi(conn, observed)
 			local clients = result.clients or result
 			for mac, info in pairs(clients) do
 				mac = lower(mac)
-				if valid_mac(mac) then
+				if valid_mac(mac) and type(info) == "table" and
+                                        info.assoc == true and info.authorized == true then
 					local d = ensure(mac)
 					if d then
 						observed[mac] = true
+						-- hostapd provides association state, not a reliable hostname.
+						-- Do not overwrite a DHCP hostname with stale Wi-Fi metadata.
 						d.source = "wifi"
-						if type(info) == "table" and info.hostname then d.hostname = info.hostname end
 					end
 				end
 			end
@@ -441,11 +530,16 @@ local function sample_wifi_metrics(conn)
 		end
 	end
 
-	-- A client absent from the current AP client lists is no longer associated.
+	-- Drop every stale hostapd sample, even if discovery has already changed
+	-- the device source from "wifi" to "neighbor" or "bridge". Otherwise a
+	-- former Wi-Fi sample can remain forever and make collect_traffic() skip
+	-- nlbwmon rate calculation for a wired device.
 	for mac, d in pairs(devices) do
-		if d.source == "wifi" and not current[mac] then
-			d.download_rate = 0
-			d.upload_rate = 0
+		if not current[mac] then
+			if d.source == "wifi" then
+				d.download_rate = 0
+				d.upload_rate = 0
+			end
 			d.wifi_signal = nil
 			d.wifi_frequency = nil
 			d.wifi_channel = nil
@@ -456,66 +550,96 @@ local function sample_wifi_metrics(conn)
 end
 
 
--- Read nlbwmon's active accounting database and aggregate protocol rows by MAC.
--- nlbwmon's rx_bytes are downloaded bytes; tx_bytes are uploaded bytes.
+-- nlbwmon counters are cumulative per MAC. Sample their deltas to provide
+-- an approximate live rate for wired clients as well as cumulative totals.
+-- rx_bytes = download, tx_bytes = upload. Updates may arrive in bursts.
+local traffic_samples = {}
+
 local function collect_traffic()
-	-- Never expose stale values when nlbwmon is unavailable or its output is invalid.
-	for _, d in pairs(devices) do
-		d.traffic_available = false
-		d.download_bytes = nil
-		d.upload_bytes = nil
-		d.total_bytes = nil
-	end
+        for _, d in pairs(devices) do
+                d.traffic_available = false
+                d.download_bytes = nil
+                d.upload_bytes = nil
+                d.total_bytes = nil
+                d.download_rate = nil
+                d.upload_rate = nil
+        end
 
-	local p = io.popen("/usr/sbin/nlbw -c json 2>/dev/null")
-	if not p then return end
-	local raw = p:read("*a")
-	p:close()
+        local p = io.popen("/usr/sbin/nlbw -c json 2>/dev/null")
+        if not p then return end
+        local raw = p:read("*a")
+        p:close()
+        local report = decode(raw)
+        if type(report) ~= "table" or type(report.columns) ~= "table"
+                or type(report.data) ~= "table" then return end
 
-	local report = decode(raw)
-	if type(report) ~= "table" or type(report.columns) ~= "table"
-		or type(report.data) ~= "table" then
-		return
-	end
+        local col = {}
+        for i, name in ipairs(report.columns) do col[name] = i end
+        local mac_i, rx_i, tx_i = col.mac, col.rx_bytes, col.tx_bytes
+        if not mac_i or not rx_i or not tx_i then return end
 
-	local col = {}
-	for i, name in ipairs(report.columns) do col[name] = i end
-	local mac_i = col.mac
-	local rx_i = col.rx_bytes
-	local tx_i = col.tx_bytes
-	if not mac_i or not rx_i or not tx_i then return end
+        local totals = {}
+        for _, row in ipairs(report.data) do
+                if type(row) == "table" then
+                        local mac = lower(row[mac_i] or "")
+                        if valid_mac(mac) then
+                                local rx = math.max(0, tonumber(row[rx_i]) or 0)
+                                local tx = math.max(0, tonumber(row[tx_i]) or 0)
+                                local total = totals[mac] or { download = 0, upload = 0 }
+                                total.download = total.download + rx
+                                total.upload = total.upload + tx
+                                totals[mac] = total
+                                local d = devices[mac]
+                                if d then
+                                        d.traffic_available = true
+                                        d.download_bytes = (d.download_bytes or 0) + rx
+                                        d.upload_bytes = (d.upload_bytes or 0) + tx
+                                        d.total_bytes = d.download_bytes + d.upload_bytes
+                                end
+                        end
+                end
+        end
 
-	-- A valid response means zero is meaningful for devices absent from this period.
-	for _, d in pairs(devices) do
-		d.traffic_available = true
-		d.download_bytes = 0
-		d.upload_bytes = 0
-		d.total_bytes = 0
-	end
-
-	for _, row in ipairs(report.data) do
-		if type(row) == "table" then
-			local mac = lower(row[mac_i] or "")
-			if valid_mac(mac) then
-				local d = devices[mac]
-				if d then
-					local download = math.max(0, tonumber(row[rx_i]) or 0)
-					local upload = math.max(0, tonumber(row[tx_i]) or 0)
-					d.download_bytes = d.download_bytes + download
-					d.upload_bytes = d.upload_bytes + upload
-					d.total_bytes = d.download_bytes + d.upload_bytes
-				end
-			end
-		end
-	end
+        -- nlbwmon is the common rate source for every MAC. Do not suppress it
+        -- merely because hostapd has a sample for that MAC: stale or overlapping
+        -- hostapd associations can otherwise leave a wired device without rates.
+        -- The nlbwmon counters are cumulative, so calculate byte deltas per poll.
+        local t = now()
+        for key, d in pairs(devices) do
+                local mac = lower(d.mac or key or "")
+                local total = totals[mac] or { download = 0, upload = 0 }
+                local previous = traffic_samples[mac]
+                local elapsed = previous and (t - previous.time) or 0
+                if previous and elapsed > 0
+                        and total.download >= previous.download
+                        and total.upload >= previous.upload then
+                        d.download_rate = math.floor((total.download - previous.download) / elapsed + 0.5)
+                        d.upload_rate = math.floor((total.upload - previous.upload) / elapsed + 0.5)
+                else
+                        -- First sample, same-second refresh, or counter reset.
+                        d.download_rate, d.upload_rate = 0, 0
+                end
+                traffic_samples[mac] = {
+                        download = total.download,
+                        upload = total.upload,
+                        time = t
+                }
+                -- A valid nlbwmon snapshot exists even for an idle device.
+                d.traffic_available = true
+                d.download_bytes = d.download_bytes or total.download
+                d.upload_bytes = d.upload_bytes or total.upload
+                d.total_bytes = d.download_bytes + d.upload_bytes
+        end
 end
 
 local function refresh(conn, suppress_events)
 	local observed = {}
 	collect_leases(observed)
-	collect_neigh(observed, observed)
+        local learned = collect_bridge_macs(observed)
+	collect_neigh(observed, learned)
 	collect_wifi(conn, observed)
 	collect_traffic()
+	refresh_auto_profile_names()
         -- Every discovered MAC receives a persistent identity. A changed random
         -- MAC is never auto-merged; the UI offers a candidate for manual approval.
         ensure_profile_identities()
@@ -535,7 +659,7 @@ local function refresh(conn, suppress_events)
 			end
 		elseif d.online then
 			-- Neighbour observations can be intermittent. Keep a short grace window.
-			if d.last_seen > 0 and t - d.last_seen >= cfg.grace then
+			if d.last_seen > 0 and t - d.last_seen >= math.min(cfg.grace, 15) then
 				d.online = false
 				local duration = d.session_start > 0 and (t - d.session_start) or 0
 				if not suppress_events then

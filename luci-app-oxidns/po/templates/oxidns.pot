@@ -293,6 +293,9 @@ msgstr ""
 msgid "DNS hijack enabled. LAN port 53 requests are redirected to OxiDNS."
 msgstr ""
 
+msgid "DNS listener"
+msgstr ""
+
 msgid "Delete configuration file"
 msgstr ""
 
@@ -344,7 +347,22 @@ msgstr ""
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr ""
 
+msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
+msgstr ""
+
+msgid "Listening (UDP + TCP)"
+msgstr ""
+
+msgid "Not listening - LAN DNS may fail"
+msgstr ""
+
+msgid "Partial (one protocol)"
+msgstr ""
+
 msgid "Search metric name or Chinese label"
+msgstr ""
+
+msgid "Unknown"
 msgstr ""
 
 msgid "Violet outline = already shown on another tab. Values are process counters since core start."
@@ -1291,3 +1309,4 @@ msgstr ""
 
 msgid "standard"
 msgstr ""
+

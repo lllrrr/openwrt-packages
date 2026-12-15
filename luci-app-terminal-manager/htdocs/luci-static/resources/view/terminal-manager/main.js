@@ -288,14 +288,14 @@ function ipAddresses(device) {
 	});
 	return {
 		ipv4: String(ipv4 || ''),
-		ipv6: ipv6Values.join(', ')
+		ipv6: ipv6Values
 	};
 }
 
 function ipText(device) {
 	var ips = ipAddresses(device);
 
-	return [ ips.ipv4, ips.ipv6 ].filter(Boolean).join(' ');
+	return [ ips.ipv4 ].concat(ips.ipv6).filter(Boolean).join(' ');
 }
 
 function ipCell(device) {
@@ -309,11 +309,9 @@ function ipCell(device) {
 			'class': 'tm-ip-line'
 		}, ips.ipv4 || '—'),
 
-		E('span', {
-			'title': ips.ipv6,
-			'class': 'tm-ip-line'
-		}, ips.ipv6 || '—')
-	]);
+	].concat(ips.ipv6.length ? ips.ipv6.map(function(ip) {
+		return E('span', { 'title': ip, 'class': 'tm-ip-line tm-ipv6-line' }, ip);
+	}) : [ E('span', { 'class': 'tm-ip-line tm-ipv6-line' }, '—') ]));
 }
 
 function isWifiDevice(device) {
@@ -363,32 +361,32 @@ function deviceBrand(device) {
 function deviceLogo(device) {
 	var name = String(device.display_name || device.hostname || '').toLowerCase();
 	if (/iphone|ipad|android|phone|手机|pixel|huawei|xiaomi|redmi|oppo|vivo|realme|samsung/.test(name))
-		return '📱';
+		return 'phone';
 	if (/windows|desktop|pc-|laptop|macbook|notebook|电脑/.test(name))
-		return '💻';
+		return 'computer';
 	if (/tv|电视|smart.?tv|android.?tv|小米盒子|盒子/.test(name))
-		return '📺';
+		return 'tv';
 	if (/tablet|平板/.test(name))
-		return '▣';
+		return 'tablet';
 	if (/printer|打印/.test(name))
-		return '🖨️';
+		return 'printer';
 	if (/camera|cam-|摄像|ipc|nvr/.test(name))
-		return '📷';
+		return 'camera';
 	if (/speaker|音箱|soundbar|airplay/.test(name))
-		return '🔊';
+		return 'speaker';
 	if (/game|xbox|playstation|switch|ps[45]/.test(name))
-		return '🎮';
+		return 'game';
 	if (/nas|synology|qnap|存储/.test(name))
-		return '🗄️';
+		return 'nas';
 	if (/router|ap-|access.?point|路由/.test(name))
-		return '📡';
+		return 'router';
 	return 'unknown';
 }
 
 function deviceAvatar(device, extraClass) {
 	var brand = deviceBrand(device);
 	var generic = deviceLogo(device);
-	var logo = brand || (generic === 'unknown' ? 'unknown' : null);
+	var logo = brand || generic;
 	var name = String(device.display_name || device.hostname || '未知设备');
 	var avatar = E('div', {
 		'class': (extraClass || 'tm-avatar') + ' tm-avatar-logo tm-c' + colorIndex(device.mac),
@@ -397,12 +395,12 @@ function deviceAvatar(device, extraClass) {
 	if (logo) {
 		var img = E('img', {
 			'class': 'tm-brand-logo',
-			'src': '/luci-static/resources/terminal-manager/logos/' + logo + (logo === 'huawei' ? '.png?v=14' : '.svg?v=14'),
+			'src': '/luci-static/resources/terminal-manager/logos/' + logo + '.png?v=18',
 			'alt': logo.toUpperCase()
 		});
 		img.addEventListener('error', function() {
 			img.style.display = 'none';
-			avatar.textContent = logo === 'unknown' ? '▣' : (logo === 'huawei' ? 'H' : logo === 'oneplus' ? '1+' : logo.slice(0, 1).toUpperCase());
+			avatar.textContent = '•';
 		});
 		avatar.appendChild(img);
 	}
@@ -453,6 +451,10 @@ function addStyle() {
 	var css = `
 .tm-wrap {
 	color:var(--color-text);
+	font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,sans-serif;
+}
+.tm-wrap button,.tm-wrap input,.tm-wrap select,.tm-wrap textarea {
+	font-family:inherit;
 }
 
 .tm-intro {
@@ -580,7 +582,7 @@ function addStyle() {
 
 .tm-table {
 	width:100%;
-	min-width:1120px;
+	min-width:1024px;
 	table-layout:fixed;
 	border-collapse:separate;
 	border-spacing:0;
@@ -588,29 +590,21 @@ function addStyle() {
 }
 
 .tm-table th:nth-child(1),
-.tm-table td:nth-child(1) { width:16%; }
-
+.tm-table td:nth-child(1) { width:14%; }
 .tm-table th:nth-child(2),
-.tm-table td:nth-child(2) { width:16%; }
-
+.tm-table td:nth-child(2) { width:18%; }
 .tm-table th:nth-child(3),
-.tm-table td:nth-child(3) { width:7%; }
-
+.tm-table td:nth-child(3) { width:10%; }
 .tm-table th:nth-child(4),
-.tm-table td:nth-child(4) { width:8%; }
-
+.tm-table td:nth-child(4) { width:7%; }
 .tm-table th:nth-child(5),
-.tm-table td:nth-child(5) { width:11%; }
-
+.tm-table td:nth-child(5) { width:9%; }
 .tm-table th:nth-child(6),
-.tm-table td:nth-child(6) { width:12%; }
-
+.tm-table td:nth-child(6) { width:10%; }
 .tm-table th:nth-child(7),
-.tm-table td:nth-child(7) { width:12%; }
-
+.tm-table td:nth-child(7) { width:14%; }
 .tm-table th:nth-child(8),
 .tm-table td:nth-child(8) { width:12%; }
-
 .tm-table th:nth-child(9),
 .tm-table td:nth-child(9) { width:6%; }
 
@@ -714,9 +708,9 @@ function addStyle() {
 .tm-ip-stack {
 	display:flex;
 	flex-direction:column;
-	gap:5px;
+	gap:3px;
 	width:100%;
-	max-width:150px;
+	max-width:none;
 	min-width:0;
 	overflow:hidden;
 }
@@ -724,7 +718,7 @@ function addStyle() {
 .tm-ip-line {
 	display:block;
 	width:100%;
-	max-width:150px;
+	max-width:15ch;
 	min-width:0;
 	overflow:hidden;
 	text-overflow:ellipsis;
@@ -844,14 +838,33 @@ function addStyle() {
 	color:var(--color-text-secondary);
 }
 
+.tm-status-line {
+	display:flex;
+	flex-direction:column;
+	align-items:flex-start;
+	justify-content:center;
+	gap:4px;
+	min-width:0;
+	white-space:nowrap;
+}
+
+.tm-status-line .tm-status {
+	flex:0 0 auto;
+	padding:3px 6px;
+}
+
 .tm-source {
 	display:inline-block;
-	padding:4px 7px;
+	max-width:100%;
+	min-width:0;
+	padding:2px 5px;
 	border-radius:4px;
 	background:var(--background-color-low);
 	color:var(--color-text-secondary);
-	font-size:11px;
+	font-size:10px;
 	white-space:nowrap;
+	overflow:hidden;
+	text-overflow:ellipsis;
 }
 
 .tm-action button {
@@ -1030,20 +1043,20 @@ function addStyle() {
 `;
 
 	css += `
-.tm-mode-panel{margin:16px 0 18px;padding:15px 16px;border:1px solid var(--border-color-medium);border-radius:12px;background:linear-gradient(135deg,var(--background-color),var(--background-color-low))}
-.tm-mode-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.tm-mode-title{font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px}
-.tm-mode-state{font-size:11px;color:var(--color-text-secondary);padding:4px 9px;border-radius:20px;background:var(--background-color-low);border:1px solid var(--border-color-medium)}
-.tm-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
-.tm-mode-option{display:flex;align-items:flex-start;gap:10px;text-align:left;padding:11px 12px;border:1px solid var(--border-color-medium);border-radius:9px;background:var(--background-color);color:var(--color-text);cursor:pointer;min-width:0;transition:border-color .15s,background .15s,box-shadow .15s}
-.tm-mode-option:hover{border-color:var(--primary-color);box-shadow:0 2px 9px rgba(0,0,0,.06)}
-.tm-mode-option.active{border:2px solid var(--primary-color);padding:10px 11px;background:var(--background-color-hover);box-shadow:0 0 0 2px color-mix(in srgb,var(--primary-color) 12%,transparent)}
-.tm-mode-radio{width:17px;height:17px;flex:0 0 17px;border:2px solid var(--border-color-medium);border-radius:50%;margin-top:2px;position:relative}
-.tm-mode-option.active .tm-mode-radio{border-color:var(--primary-color)}
-.tm-mode-option.active .tm-mode-radio:after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--primary-color)}
-.tm-mode-option strong{display:block;font-size:13px;margin-bottom:3px}
-.tm-mode-option small{display:block;color:var(--color-text-secondary);font-size:11px;line-height:1.45}
-.tm-mode-hint,.tm-recent-desc{color:var(--color-text-secondary);font-size:12px}
+.tm-mode-panel{display:flex;align-items:center;gap:12px;flex-wrap:nowrap;margin:10px 0 14px;padding:9px 12px;border:1px solid var(--border-color-medium);border-radius:10px;background:var(--background-color);min-width:0;box-sizing:border-box}
+.tm-mode-head{display:flex;align-items:center;gap:9px;flex:0 0 auto;min-width:0}
+.tm-mode-title{font-size:13px;font-weight:700;display:flex;align-items:center;gap:7px;white-space:nowrap}
+.tm-mode-state{font-size:11px;color:var(--color-text-secondary);padding:3px 7px;border-radius:20px;background:var(--background-color-low);border:1px solid var(--border-color-medium);white-space:nowrap}
+.tm-mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:7px;flex:1 1 auto;min-width:0}
+.tm-mode-option,.tm-mode-option:visited{appearance:none;-webkit-appearance:none;display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;white-space:nowrap;width:100%;min-width:0;min-height:36px;box-sizing:border-box;padding:7px 7px!important;border:1px solid #2563eb!important;border-radius:7px!important;background:#eff6ff!important;color:#1d4ed8!important;cursor:pointer;font-size:11px;font-weight:650;line-height:1.25;text-decoration:none!important;box-shadow:none!important;transition:background .15s,color .15s,border-color .15s}
+.tm-mode-option:hover{background:#dbeafe!important;border-color:#1d4ed8!important;color:#1e40af!important}
+.tm-mode-option.active,.tm-mode-option.active:hover,.tm-mode-option[aria-pressed="true"]{background:#2563eb!important;border-color:#2563eb!important;color:#fff!important;box-shadow:0 1px 3px rgba(0,0,0,.16)!important}
+.tm-mode-option:disabled{opacity:.65;cursor:wait}
+.tm-mode-radio{display:none}
+.tm-mode-option strong{display:inline;font-size:11px;margin:0;font-weight:700;color:inherit!important}
+.tm-mode-option small{display:none}
+.tm-mode-hint{display:none}
+.tm-recent-desc{color:var(--color-text-secondary);font-size:12px}
 
 .tm-profile-panel{margin:18px 0;padding:15px 16px;border:1px solid var(--border-color-medium);border-radius:12px;background:var(--background-color)}
 .tm-profile-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.tm-profile-heading h3{margin:0 0 5px;font-size:15px}.tm-profile-heading p{margin:0 0 12px;color:var(--color-text-secondary);font-size:12px}
@@ -1054,10 +1067,11 @@ function addStyle() {
 .tm-profile-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}.tm-profile-summary-main{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.tm-profile-summary-text{display:flex;flex-direction:column;gap:3px;min-width:0}.tm-profile-avatar{width:38px;height:38px;min-width:38px;border-radius:10px;overflow:hidden;flex-shrink:0}.tm-profile-list-toggle{white-space:nowrap;font-size:12px}.tm-profile-summary-name{font-size:13px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tm-profile-summary-meta{font-size:11px;color:var(--color-text-secondary);white-space:nowrap}.tm-profile-toggle{flex-shrink:0;font-size:11px;padding:4px 9px!important}.tm-profile-details{display:flex;flex-direction:column;gap:5px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border-color-medium)}.tm-profile-details small{font-size:11px;color:var(--color-text-secondary);overflow-wrap:anywhere;line-height:1.5}.tm-profile-actions{display:flex;flex-direction:row;gap:6px;flex-shrink:0;margin-top:8px}.tm-profile-actions button{font-size:11px;padding:4px 8px}.tm-profile-empty{grid-column:1/-1;padding:15px;text-align:center;color:var(--color-text-secondary);font-size:12px;border:1px dashed var(--border-color-medium);border-radius:8px}
 @media(max-width:800px){.tm-profile-form{grid-template-columns:repeat(2,minmax(0,1fr))}.tm-profile-list{grid-template-columns:1fr}}
 @media(max-width:520px){.tm-profile-form{grid-template-columns:1fr}}
-@media(max-width:650px){.tm-mode-options{grid-template-columns:1fr}.tm-mode-option{padding:10px}}
-.tm-avatar-logo{display:flex;align-items:center;justify-content:center;font-size:25px;line-height:1;overflow:hidden}
-.tm-brand-logo{display:block;width:100%;height:100%;min-width:100%;min-height:100%;object-fit:contain;padding:1px;box-sizing:border-box;background:#fff;border-radius:inherit}
+@media(max-width:650px){.tm-mode-panel{gap:7px;flex-wrap:wrap}.tm-mode-head{width:100%;justify-content:space-between}.tm-mode-options{flex:1 1 100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.tm-mode-option{padding:7px 5px!important;font-size:11px;min-height:34px}.tm-mode-option strong{font-size:11px}}
+.tm-avatar-logo{display:flex;align-items:center;justify-content:center;font-size:25px;line-height:1;overflow:hidden;isolation:isolate;clip-path:inset(0 round 9px)}
+.tm-brand-logo{display:block;width:100%;height:100%;min-width:100%;min-height:100%;object-fit:contain;padding:4px;box-sizing:border-box;background:#fff;border-radius:inherit;clip-path:inset(0 round 9px);-webkit-mask-image:-webkit-radial-gradient(white,black)}
 .tm-limit-runtime{font-size:11px;color:var(--color-text-secondary);margin:4px 0 0}.tm-limit-editor{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;padding:8px 0;border-bottom:1px solid var(--border-color-medium);margin-bottom:4px}.tm-limit-editor input[type=number]{width:105px;max-width:30%;min-width:75px}.tm-limit-editor label{display:flex;align-items:center;gap:5px;font-size:12px}.tm-profile-body-toggle{white-space:nowrap;font-size:12px}.tm-profile-panel>.tm-profile-heading{align-items:center}.tm-profile-body{margin-top:12px}
+
 .tm-recent-panel{margin-top:24px;padding:16px;border:1px solid var(--border-color-medium);border-radius:8px;background:var(--background-color);overflow:auto}
 .tm-recent-panel h3{margin:0 0 4px;font-size:16px}
 .tm-recent-table{width:100%;margin-top:10px}
@@ -1151,13 +1165,13 @@ return view.extend({
 			});
 		}
 		[
-			[ 'off', '关闭模式', '停止采集', '⏸' ],
-			[ 'basic', '基础模式', '每 20 秒', '◷' ],
-			[ 'full', '完整模式', '每 5 秒', '⌁' ]
+			[ 'off', '关闭 · 停止采集', '停止后台采集，保留已有设备资料和历史记录' ],
+			[ 'basic', '基础 · 20秒/次', '每 20 秒采集设备状态和上下线记录，资源占用较低' ],
+			[ 'full', '完整 · 5秒/次', '每 5 秒采集设备状态，并采集 Wi-Fi 信号和实时速率' ]
 		].forEach(function(item) {
-			var button = E('button', { 'type': 'button', 'class': 'tm-mode-option', 'aria-pressed': 'false' }, [
+			var button = E('button', { 'type': 'button', 'class': 'tm-mode-option', 'aria-pressed': 'false', 'title': item[2] }, [
 				E('span', { 'class': 'tm-mode-radio' }),
-				E('span', {}, [ E('strong', {}, item[1]), E('small', {}, item[2] + ' · ' + modeDescriptions[item[0]]) ])
+				E('strong', {}, item[1])
 			]);
 			button.addEventListener('click', function() { chooseMode(item[0]); });
 			modeButtons[item[0]] = button;
@@ -1170,7 +1184,7 @@ return view.extend({
 				modeState
 			]),
 			modeOptions,
-			E('div', { 'style': 'margin-top:9px' }, [ modeHint ])
+			modeHint
 		]));
 
 		/* Persistent device identity and manual registration */
@@ -1393,7 +1407,7 @@ return view.extend({
 		profileCancel.style.display = 'none';
 		profilePanel.appendChild(E('div', { 'class': 'tm-profile-heading' }, [
 			E('div', {}, [ E('h3', {}, '设备资料管理'), E('p', {}, '设备资料主要供系统识别和关联；限速入口可直接从右侧按钮进入。'), limitRuntimeText ]),
-			profileBodyToggle
+			E('div', { 'style': 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end' }, [ profileBodyToggle ])
 		]));
 		profileBodyToggle.addEventListener('click', function() {
 			profileBodyExpanded = !profileBodyExpanded;
@@ -1572,8 +1586,8 @@ return view.extend({
 			E('thead', {}, [
 				E('tr', {}, [
 					E('th', {}, '终端信息'),
-					E('th', {}, 'IP 地址'),
-					E('th', {}, '状态'),
+					E('th', {}, 'IP 地址（IPv4 / IPv6）'),
+					E('th', {}, '状态 / 来源'),
 					E('th', {}, '在线时长'),
 					E('th', {}, 'Wi-Fi 信息'),
 					E('th', {}, '实时下载 / 上传'),
@@ -1899,11 +1913,10 @@ return view.extend({
 					]),
 
 					E('td', {}, [
-						status,
-
-						E('div', {
-							'class': 'tm-source'
-						}, sourceName(device.source))
+						E('div', { 'class': 'tm-status-line' }, [
+							status,
+							E('span', { 'class': 'tm-source' }, sourceName(device.source))
+						])
 					]),
 
 					E('td', {
@@ -1939,7 +1952,7 @@ return view.extend({
 
 				var ips = ipAddresses(device);
 
-				var cardIP = [ ips.ipv4, ips.ipv6 ]
+				var cardIP = [ ips.ipv4 ].concat(ips.ipv6)
 					.filter(Boolean)
 					.join(' / ');
 

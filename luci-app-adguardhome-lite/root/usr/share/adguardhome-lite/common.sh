@@ -702,6 +702,19 @@ yaml_get_list() {
     ' "$_file" | tr '\n' ' ' | sed 's/[[:space:]]*$//'
 }
 
+# 原子替换 YAML 配置并强制 600 权限。
+# awk 重定向生成的临时文件权限由 umask 决定（实测 0022 → 644），直接 mv 会让
+# 配置里的 bcrypt 哈希和 http_proxy 对本机其它用户可读，因此先收紧再替换。
+yaml_commit_tmp() {
+    _ct_file="$1"
+    _ct_tmp="$2"
+    [ -f "$_ct_tmp" ] || return 1
+    chmod 600 "$_ct_tmp" 2>/dev/null
+    mv -f "$_ct_tmp" "$_ct_file" && return 0
+    rm -f "$_ct_tmp" 2>/dev/null
+    return 1
+}
+
 # 修改 YAML 中某个两空格缩进的标量，例如 dns.port、http.address
 yaml_set_scalar() {
     _file="$1"
@@ -712,7 +725,11 @@ yaml_set_scalar() {
     awk -v k="$_key" -v v="$_value" '
         $0 ~ "^  " k ":" { print "  " k ": " v; next }
         { print }
-    ' "$_file" > "$_file.tmp.$$" && mv -f "$_file.tmp.$$" "$_file"
+    ' "$_file" > "$_file.tmp.$$" || {
+        rm -f "$_file.tmp.$$" 2>/dev/null
+        return 1
+    }
+    yaml_commit_tmp "$_file" "$_file.tmp.$$"
 }
 
 # 替换 YAML 中某个两空格缩进的列表（列表项为四空格 "- "）
@@ -737,7 +754,11 @@ yaml_set_list() {
         }
         skip == 1 && /^    - / { next }
         { skip = 0; print }
-    ' "$_file" > "$_file.tmp.$$" && mv -f "$_file.tmp.$$" "$_file"
+    ' "$_file" > "$_file.tmp.$$" || {
+        rm -f "$_file.tmp.$$" 2>/dev/null
+        return 1
+    }
+    yaml_commit_tmp "$_file" "$_file.tmp.$$"
 }
 
 # 修正 ratelimit_whitelist 格式：AdGuard Home 只接受单个 IP，不接受 CIDR。
@@ -757,7 +778,11 @@ yaml_fix_ratelimit_whitelist() {
         }
         inblk { inblk = 0 }
         { print }
-    ' "$_file" > "$_file.tmp.$$" && mv -f "$_file.tmp.$$" "$_file"
+    ' "$_file" > "$_file.tmp.$$" || {
+        rm -f "$_file.tmp.$$" 2>/dev/null
+        return 1
+    }
+    yaml_commit_tmp "$_file" "$_file.tmp.$$"
 }
 
 # 读取 YAML 中某个两空格缩进的标量
@@ -807,7 +832,11 @@ yaml_set_root_scalar() {
     awk -v k="$_key" -v v="$_value" '
         $0 ~ "^" k ":" { print k ": \"" v "\""; next }
         { print }
-    ' "$_file" > "$_file.tmp.$$" && mv -f "$_file.tmp.$$" "$_file"
+    ' "$_file" > "$_file.tmp.$$" || {
+        rm -f "$_file.tmp.$$" 2>/dev/null
+        return 1
+    }
+    yaml_commit_tmp "$_file" "$_file.tmp.$$"
 }
 
 # 读取 YAML 缓存配置，输出 enabled|size_mb|ttl_min|ttl_max|optimistic。
@@ -1013,6 +1042,46 @@ clashfirst_clash_restore() {
 
     uci -q commit openclash 2>/dev/null
     uci -q commit "$CONF" 2>/dev/null
+    return 0
+}
+
+# 删掉「53 → 无服务端口」的 Clash 劫持规则。DNSMasq 被放回 53 后，OpenClash
+# 生成的旧规则仍把 53 重定向到 1745（已无人监听），查询全部落空：
+#   dstnat     —— 局域网客户端的查询；
+#   nat_output —— 路由器自身的查询（"OpenClash Router DNS Hijack"）。
+# 这比重启整个 OpenClash 快得多（重启会让 DNS 中断 10~20 秒），删除后 53 直接由
+# DNSMasq 应答，OpenClash 下次重建防火墙会按当前端口（53）生成，不会再留失效目标。
+openclash_hijack_drop_stale() {
+    have_cmd nft || return 1
+
+    _od_n=0
+    for _od_chain in dstnat nat_output; do
+        _od_rules="$(nft -a list chain inet fw4 "$_od_chain" 2>/dev/null | grep 'DNS Hijack')"
+        [ -n "$_od_rules" ] || continue
+        for _od_pair in $(printf '%s\n' "$_od_rules" \
+            | sed -n 's/.*redirect to :\([0-9][0-9]*\).*# handle \([0-9][0-9]*\)$/\1,\2/p'); do
+            _od_port="${_od_pair%%,*}"
+            _od_h="${_od_pair##*,}"
+            [ -n "$_od_h" ] || continue
+            # 目标是 53 或仍在服务的端口时保持原样，只清理真失效的规则
+            [ "$_od_port" = "53" ] && continue
+            port_listening "$_od_port" && continue
+            nft delete rule inet fw4 "$_od_chain" handle "$_od_h" 2>/dev/null && _od_n=$(( _od_n + 1 ))
+        done
+    done
+    [ "$_od_n" -gt 0 ] || return 1
+
+    log_event warn dns_hijack_stale "已删除 $_od_n 条指向无服务端口的 Clash DNS 劫持规则，53 由 DNSMasq 直接应答。"
+    return 0
+}
+
+# 让 OpenClash 重新生成 nft 劫持规则。插件注入/移除 DNS 转发块只改配置文件，
+# 运行中的规则要等 OpenClash 重建；否则会残留「53 → 已失效端口」把解析带空。
+openclash_rule_refresh() {
+    pidof clash >/dev/null 2>&1 || return 0
+    [ -x /etc/init.d/openclash ] || return 0
+    rm -f /tmp/openclash.change /tmp/openclash_tpl_cache
+    /etc/init.d/openclash restart >/dev/null 2>&1
     return 0
 }
 

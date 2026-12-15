@@ -390,7 +390,7 @@ a.agh-badge:hover {
 	grid-template-rows: subgrid;
 	grid-row: span 2;
 	min-width: 0;
-	padding: 14px 18px;
+	padding: 16px 20px;
 }
 /* 两栏卡片共用同一个标签列宽，两张卡的控件左边缘严格对齐；
    标签单行不换行，超长用省略号，避免把控件列挤窄 */
@@ -424,8 +424,8 @@ a.agh-badge:hover {
 	background: var(--agh-card-bg);
 	border: 1px solid var(--agh-border);
 	border-radius: var(--agh-radius);
-	padding: 14px 18px;
-	margin-bottom: 14px;
+	padding: 16px 20px;
+	margin-bottom: 12px;
 	box-shadow: var(--agh-card-shadow);
 }
 .agh-card:last-child {
@@ -448,7 +448,7 @@ a.agh-badge:hover {
 	justify-content: space-between;
 	gap: 12px;
 	flex-wrap: wrap;
-	margin-bottom: 10px;
+	margin-bottom: 12px;
 }
 .agh-card-head h3 {
 	font-size: 13.5px;

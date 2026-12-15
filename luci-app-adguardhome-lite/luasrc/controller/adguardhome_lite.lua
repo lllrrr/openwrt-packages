@@ -32,31 +32,40 @@ function index()
     entry({ "admin", "services", "adguardhome_lite", "frame" }, template("adguardhome_lite/panel")).leaf = true
 
     -- 独立管理页面的 JSON 接口（不出现在菜单中）
-    entry({ "admin", "services", "adguardhome_lite", "status" }, call("action_status")).leaf = true
+    -- 每个接口都显式声明 ACL：没有 acl_depends 的子节点在限权用户下缺少
+    -- 权限约束，可能绕过菜单直接调用读写配置的接口。
+    local function api(path, fn)
+        local node = entry({ "admin", "services", "adguardhome_lite", path }, call(fn))
+        node.leaf = true
+        node.acl_depends = { "luci-app-adguardhome-lite" }
+        return node
+    end
+
+    api("status", "action_status")
     -- 手机 App 登录后取得会话令牌，避免解析页面 HTML
-    entry({ "admin", "services", "adguardhome_lite", "session" }, call("action_session")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "stats_clear" }, call("action_stats_clear")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "filters_get" }, call("action_filters_get")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "filters_save" }, call("action_filters_save")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "querylog_get" }, call("action_querylog_get")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "retention_save" }, call("action_retention_save")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "core_install" }, call("action_core_install")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "core_progress" }, call("action_core_progress")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "plugin_update" }, call("action_plugin_update")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "plugin_check" }, call("action_plugin_check")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "plugin_progress" }, call("action_plugin_progress")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "service" }, call("action_service")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "password" }, call("action_password")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "logs_raw" }, call("action_logs")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "settings_get" }, call("action_settings_get")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "settings_save" }, call("action_settings_save")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "yaml_get" }, call("action_yaml_get")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "yaml_save" }, call("action_yaml_save")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "backup_export" }, call("action_backup_export")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "backup_import" }, call("action_backup_import")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "legacy_scan" }, call("action_legacy_scan")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "legacy_clean" }, call("action_legacy_clean")).leaf = true
-    entry({ "admin", "services", "adguardhome_lite", "selftest" }, call("action_selftest")).leaf = true
+    api("session", "action_session")
+    api("stats_clear", "action_stats_clear")
+    api("filters_get", "action_filters_get")
+    api("filters_save", "action_filters_save")
+    api("querylog_get", "action_querylog_get")
+    api("retention_save", "action_retention_save")
+    api("core_install", "action_core_install")
+    api("core_progress", "action_core_progress")
+    api("plugin_update", "action_plugin_update")
+    api("plugin_check", "action_plugin_check")
+    api("plugin_progress", "action_plugin_progress")
+    api("service", "action_service")
+    api("password", "action_password")
+    api("logs_raw", "action_logs")
+    api("settings_get", "action_settings_get")
+    api("settings_save", "action_settings_save")
+    api("yaml_get", "action_yaml_get")
+    api("yaml_save", "action_yaml_save")
+    api("backup_export", "action_backup_export")
+    api("backup_import", "action_backup_import")
+    api("legacy_scan", "action_legacy_scan")
+    api("legacy_clean", "action_legacy_clean")
+    api("selftest", "action_selftest")
 end
 
 -- 每个动作独立组装上下文：动作之间互不共享可变状态

@@ -208,6 +208,50 @@ function blockedCounts(metrics, stats) {
 	};
 }
 
+/* Region aggregation over the same mutually-exclusive routing tags. Each
+ * query lands in exactly one bucket, so abroad total + domestic total + other
+ * total === total. Three readings are produced:
+ *   1. each total as a count and as a share of the overall total;
+ *   2. within abroad / domestic, the cache vs. request split (both as a
+ *      percentage of that total, summing to 100%);
+ *   3. "other" = everything not abroad/domestic (blocked, security, local,
+ *      internal, cache-internal), derived by subtraction so nothing is missed.
+ * Domestic "request" includes both geosite-hit and dynamically-learned tags.
+ * The superscript footnotes listing each total's contents are built in the
+ * renderer, so callers only consume counts and percentages here. */
+function regionShares(stats, total) {
+	var abroadCache = statTag(stats, 'log_cache_abroad');
+	var abroadReq   = statTag(stats, 'log_abroad_req');
+	var cnCache     = statTag(stats, 'log_cache_cn');
+	var cnGeoReq    = statTag(stats, 'log_cn_geo_req');
+	var cnLearned   = statTag(stats, 'log_cn_learned_req');
+	var cnReq       = cnGeoReq + cnLearned;
+
+	var abroadTotal = abroadCache + abroadReq;
+	var cnTotal     = cnCache + cnReq;
+	var otherTotal  = total - abroadTotal - cnTotal;
+	if (otherTotal < 0) otherTotal = 0;
+
+	function split(cache, req, t) {
+		return {
+			cache: cache, req: req, total: t,
+			share: total ? t / total * 100 : 0,
+			cachePct: t ? cache / t * 100 : 0,
+			reqPct: t ? req / t * 100 : 0
+		};
+	}
+	var abroad = split(abroadCache, abroadReq, abroadTotal);
+	var cn     = split(cnCache, cnReq, cnTotal);
+	cn.geoReq = cnGeoReq;
+	cn.learnedReq = cnLearned;
+	return {
+		total: total,
+		abroad: abroad,
+		cn: cn,
+		other: { total: otherTotal, share: total ? otherTotal / total * 100 : 0 }
+	};
+}
+
 function fmt(n) { return (n || 0).toLocaleString('en-US'); }
 function pct(n) { return (n || 0).toFixed(1) + '%'; }
 function dur(ms) {
@@ -267,6 +311,63 @@ function svgLine(points, opts) {
 		if (c[2].label)
 			svg.appendChild(el('text', { x: c[0], y: h - 6, 'class': 'chart-axis', 'text-anchor': 'middle' }, c[2].label));
 	});
+	return svg;
+}
+
+/* Donut chart drawn with SVG stroke arcs. `slices` is [{ value, color, label }]
+ * where color is a 1-9 series index; values are normalised to their sum, so
+ * callers can pass counts or percentages. A centre label (count) and sub-label
+ * (name) keep the total readable without hovering. Pure SVG + the existing
+ * donut-seg-N / donut-track CSS classes — no external chart library. */
+function svgDonut(slices, centerValue, centerSub, opts) {
+	opts = opts || {};
+	var size = opts.size || 132, stroke = opts.stroke || 20;
+	var cx = size / 2, cy = size / 2;
+	var r = (size - stroke) / 2;
+	var circ = 2 * Math.PI * r;
+	var ns = 'http://www.w3.org/2000/svg';
+	var svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+	svg.setAttribute('width', size + 'px');
+	svg.setAttribute('height', size + 'px');
+	svg.setAttribute('class', 'metric-donut');
+	function el(name, attrs, text) {
+		var e = document.createElementNS(ns, name);
+		Object.keys(attrs || {}).forEach(function(k) { e.setAttribute(k, attrs[k]); });
+		if (text !== undefined) e.textContent = text;
+		return e;
+	}
+	svg.appendChild(el('circle', {
+		'cx': cx, 'cy': cy, 'r': r, 'fill': 'none',
+		'stroke-width': stroke, 'class': 'donut-track'
+	}));
+	var sum = 0;
+	slices.forEach(function(s) { sum += s.value || 0; });
+	var offset = 0;
+	slices.forEach(function(s) {
+		var frac = sum ? (s.value || 0) / sum : 0;
+		var len = frac * circ;
+		if (len <= 0) return;
+		svg.appendChild(el('circle', {
+			'cx': cx, 'cy': cy, 'r': r, 'fill': 'none',
+			'stroke-width': stroke,
+			'stroke-dasharray': len.toFixed(3) + ' ' + (circ - len).toFixed(3),
+			'stroke-dashoffset': (-offset).toFixed(3),
+			'transform': 'rotate(-90 ' + cx + ' ' + cy + ')',
+			'class': 'donut-seg donut-seg-' + s.color
+		}, s.label));
+		offset += len;
+	});
+	if (centerValue !== undefined)
+		svg.appendChild(el('text', {
+			'x': cx, 'y': cy + (centerSub ? -2 : 5), 'text-anchor': 'middle',
+			'class': 'donut-center-value'
+		}, centerValue));
+	if (centerSub)
+		svg.appendChild(el('text', {
+			'x': cx, 'y': cy + 14, 'text-anchor': 'middle',
+			'class': 'donut-center-sub'
+		}, centerSub));
 	return svg;
 }
 
@@ -339,11 +440,71 @@ function buildOverview(stats, metrics, system, latency, timeseries) {
 		]));
 	});
 
+	/* Same exclusive buckets, regrouped into three totals. Donut charts make
+	 * the shares glanceable: the first shows abroad / domestic / other against
+	 * the overall total; the next two split abroad and domestic totals into
+	 * cache vs. request. Everything is derived from the same stats.stats. */
+	var region = regionShares(stats.stats, total);
+	var totalDonut = svgDonut([
+		{ value: region.abroad.total, color: 3 },
+		{ value: region.cn.total, color: 2 },
+		{ value: region.other.total, color: 9 }
+	], fmt(total), '总量');
+	var totalLegend = E('div', { 'class': 'stack-legend' }, [
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-3' }), document.createTextNode('国外 ' + pct(region.abroad.share))]),
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-2' }), document.createTextNode('国内 ' + pct(region.cn.share))]),
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-9' }), document.createTextNode('其他 ' + pct(region.other.share))])
+	]);
+
+	/* One split block per region: donut (cache vs. request) + label lines. */
+	function splitBlock(title, sup, r, cacheColor, reqColor) {
+		return E('div', { 'class': 'region-split' }, [
+			E('div', { 'class': 'region-split-title' }, [
+				document.createTextNode(title),
+				E('sup', { 'class': 'region-sup' }, sup)
+			]),
+			E('div', { 'class': 'region-split-body' }, [
+				svgDonut([
+					{ value: r.cache, color: cacheColor },
+					{ value: r.req, color: reqColor }
+				], fmt(r.total), 'total', { size: 108, stroke: 17 }),
+				E('div', { 'class': 'region-split-legend' }, [
+					E('div', {}, [
+						E('i', { 'class': 'series-' + cacheColor }),
+						document.createTextNode('缓存 ' + pct(r.cachePct) + ' (' + fmt(r.cache) + ')')
+					]),
+					E('div', {}, [
+						E('i', { 'class': 'series-' + reqColor }),
+						document.createTextNode('请求 ' + pct(r.reqPct) + ' (' + fmt(r.req) + ')')
+					]),
+					E('div', { 'class': 'region-share-of-total' },
+						'占总量 ' + pct(r.share))
+				])
+			])
+		]);
+	}
+	var splits = E('div', { 'class': 'region-splits' }, [
+		splitBlock('国外 total', '1', region.abroad, 3, 4),
+		splitBlock('国内 total', '2', region.cn, 2, 1)
+	]);
+	var footnotes = E('div', { 'class': 'region-footnotes' }, [
+		E('div', {}, [E('sup', { 'class': 'region-sup' }, '1'), document.createTextNode(' 国外 total = 国外缓存 + 国外请求')]),
+		E('div', {}, [E('sup', { 'class': 'region-sup' }, '2'), document.createTextNode(' 国内 total = 国内缓存 + 国内请求（geosite 命中 + 动态学习）')]),
+		E('div', {}, [E('sup', { 'class': 'region-sup' }, '3'), document.createTextNode(' 其他 total = 拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存（总量 − 国外 − 国内）')])
+	]);
+	var regionBox = E('div', { 'class': 'region-box' }, [
+		E('div', { 'class': 'metric-panel-title' }, '总量构成（互斥明细聚合）'),
+		E('div', { 'class': 'region-total' }, [totalDonut, totalLegend]),
+		E('div', { 'class': 'region-other-line' },
+			'其他 total ' + fmt(region.other.total) + ' · 占总量 ' + pct(region.other.share) + ' '),
+		splits, footnotes
+	]);
+
 	return E('div', {}, [
 		E('h3', { 'class': 'metric-section' }, '核心指标'), cardGrid(cards),
 		E('h3', { 'class': 'metric-section' }, '观测卡'), cardGrid(observation),
 		E('div', { 'class': 'metric-panels' }, [
-			chartPanel('分流占比（互斥）', E('div', {}, [bar, legend]),
+			chartPanel('分流占比（互斥）', E('div', {}, [bar, legend, regionBox]),
 				'附加观测不进占比：应答缺目标记录 ' + fmt(noWanted) + ' / 出口转内销 ' + fmt(outbound)),
 			chartPanel('查询量趋势', svgLine(pts), '30 分钟聚合桶，末桶可能未完成')
 		])

@@ -1,7 +1,7 @@
 {
-  "admin/network/terminal-manager": {
+  "admin/services/terminal-manager": {
     "title": "终端管理",
-    "order": 35,
+    "order": 80,
     "action": { "type": "view", "path": "terminal-manager/main" },
     "depends": { "acl": [ "luci-app-terminal-manager" ] }
   }

@@ -56,6 +56,8 @@ force_stop_agh
 # 已生成配置文件时，同步面板端口和 DNS 端口
 if [ -s "$configpath" ]; then
     backup_config "$configpath"
+    # 历史版本用 mv 覆盖 YAML，权限会掉到 644（含 bcrypt 哈希），这里顺手纠正
+    chmod 600 "$configpath" 2>/dev/null
     yaml_set_scalar "$configpath" "address" "$webaddr:$webport"
     yaml_set_scalar "$configpath" "port" "$dnsport"
 

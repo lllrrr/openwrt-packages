@@ -295,6 +295,9 @@ msgstr "DNS 劫持已关闭。"
 msgid "DNS hijack enabled. LAN port 53 requests are redirected to OxiDNS."
 msgstr "DNS 劫持已开启。局域网 53 端口的请求会被重定向到 OxiDNS。"
 
+msgid "DNS listener"
+msgstr "DNS 监听器"
+
 msgid "Delete configuration file"
 msgstr "删除配置文件"
 
@@ -346,8 +349,23 @@ msgstr "下载 release 元数据"
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr "编辑、校验并保存完整的 OxiDNS YAML 配置文件。"
 
+msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
+msgstr "劫持规则已生效，但 OxiDNS 未在目标端口监听。在服务启动前，局域网 DNS 解析可能失败。"
+
+msgid "Listening (UDP + TCP)"
+msgstr "监听中（UDP + TCP）"
+
+msgid "Not listening - LAN DNS may fail"
+msgstr "未监听 - 局域网 DNS 可能失败"
+
+msgid "Partial (one protocol)"
+msgstr "部分监听（仅一种协议）"
+
 msgid "Search metric name or Chinese label"
 msgstr "搜索指标原始名或中文标签"
+
+msgid "Unknown"
+msgstr "未知"
 
 msgid "Violet outline = already shown on another tab. Values are process counters since core start."
 msgstr "紫色边框 = 该指标已在其他页展示；数值为核心启动以来的累计计数。"
@@ -1293,3 +1311,4 @@ msgstr "端口 %s（TCP/UDP）"
 
 msgid "standard"
 msgstr "标准"
+
