@@ -99,13 +99,19 @@ function is_owner_alive(owner_str) {
 	return true;
 }
 
-function extract_session_id() {
-	let hdr_sid = getenv('HTTP_X_UBUS_SESSION') || '';
-	if (match(hdr_sid, /^[a-f0-9]{32}$/))
+function is_valid_sid(s) {
+	return type(s) == 'string' && match(s, /^[a-f0-9]{32}$/) && !match(s, /^0{32}$/);
+}
+
+function extract_session_id(q) {
+	let hdr_sid = trim(getenv('HTTP_X_UBUS_SESSION') || '');
+	if (is_valid_sid(hdr_sid))
 		return hdr_sid;
+	if (q && is_valid_sid(q.sessionid))
+		return q.sessionid;
 	let cookies = parse_cookies(getenv('HTTP_COOKIE') || '');
 	for (let k in ['sysauth_https', 'sysauth_http', 'sysauth']) {
-		if (cookies[k] && match(cookies[k], /^[a-f0-9]{32}$/))
+		if (cookies[k] && is_valid_sid(cookies[k]))
 			return cookies[k];
 	}
 	return '';
@@ -113,10 +119,10 @@ function extract_session_id() {
 
 function verify_luci_acl(sid) {
 	if (!sid)
-		return false;
+		return { ok: false, error: '未登录或缺少上传权限（未收到会话标识）。' };
 	let conn = ubus.connect();
 	if (!conn)
-		return false;
+		return { ok: false, error: '未登录或缺少上传权限（ubus 连接失败）。' };
 	let res = conn.call('session', 'access', {
 		ubus_rpc_session: sid,
 		scope: 'ubus',
@@ -124,7 +130,9 @@ function verify_luci_acl(sid) {
 		function: 'create_upload_session'
 	});
 	conn.disconnect();
-	return res && res.access === true;
+	if (!(res && res.access === true))
+		return { ok: false, error: '未登录或缺少上传权限（ACL 校验失败）。' };
+	return { ok: true };
 }
 
 function is_safe_dir(path) {
@@ -151,11 +159,12 @@ function get_tmp_free_kb() {
 if (getenv('REQUEST_METHOD') != 'POST')
 	send_json('405 Method Not Allowed', { ok: false, error: '仅支持 POST 请求。' });
 
-let sid = extract_session_id();
-if (!verify_luci_acl(sid))
-	send_json('401 Unauthorized', { ok: false, error: '未登录或缺少上传权限（ACL 校验失败）。' });
-
 let q = parse_query(getenv('QUERY_STRING') || '');
+let sid = extract_session_id(q);
+let acl = verify_luci_acl(sid);
+if (!acl.ok)
+	send_json('401 Unauthorized', { ok: false, error: acl.error });
+
 if (!q)
 	send_json('400 Bad Request', { ok: false, error: '请求参数格式无效或存在重复参数。' });
 let upload_id = q.upload_id || '';
@@ -259,7 +268,7 @@ for (let attempt = 0; attempt < 60; attempt++) {
 			}
 		}
 	}
-	system(['/bin/sleep', '0.05']);
+	sleep(50);
 }
 if (!lock_acquired)
 	send_json('409 Conflict', { ok: false, error: '检测到并发上传请求，请稍后重试。' });
@@ -357,7 +366,7 @@ try {
 	let write_err = false;
 	while (remaining > 0) {
 		let to_read = remaining > 65536 ? 65536 : remaining;
-		let buf = stdin.read(to_read);
+		let buf = fs.stdin.read(to_read);
 		if (!buf || length(buf) == 0)
 			break;
 		let w = out.write(buf);

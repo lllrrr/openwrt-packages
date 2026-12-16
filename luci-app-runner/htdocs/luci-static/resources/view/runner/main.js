@@ -53,7 +53,7 @@ var callFetchUrl = rpc.declare({
 var callStartTask = rpc.declare({
 	object: 'luci.runner',
 	method: 'start_task',
-	params: ['upload_id', 'action', 'script_args', 'confirmed'],
+	params: ['upload_id', 'action', 'script_args', 'confirmed', 'allow_untrusted'],
 	expect: {}
 });
 
@@ -396,6 +396,12 @@ return view.extend({
 					E('label', {}, '脚本参数：'),
 					argsInput
 				]),
+				E('div', { class: 'runner-form-row' }, [
+					E('label', { for: 'runner-allow-untrusted', style: 'display:inline-flex;align-items:center;gap:0.4rem;cursor:pointer;' }, [
+						E('input', { type: 'checkbox', id: 'runner-allow-untrusted' }),
+						'允许未信任签名（--allow-untrusted，仅对 .apk 生效，默认关闭）'
+					])
+				]),
 				E('div', { class: 'runner-table-scroll' }, [
 					E('table', { class: 'table' }, [
 						E('thead', {}, E('tr', { class: 'tr table-titles' }, [
@@ -569,6 +575,7 @@ return view.extend({
 
 			createdUploadId = res.upload_id;
 			var token = res.token;
+			var sessionFromRpc = (res.session_id && /^[a-f0-9]{32}$/.test(res.session_id) && !/^0{32}$/.test(res.session_id)) ? res.session_id : '';
 			var idx = 0;
 
 			function sendNextChunk() {
@@ -594,13 +601,24 @@ return view.extend({
 				if (statusTxt)
 					statusTxt.textContent = '正在上传分块 ' + (idx + 1) + '/' + totalChunks + ' (' + pct + '%)';
 
+				var rawSid = (typeof rpc.getSessionID === 'function' ? rpc.getSessionID() : '');
+				var envSid = (typeof L !== 'undefined' && L.env && L.env.sessionid) ? L.env.sessionid : '';
+				var sid = (/^[a-f0-9]{32}$/.test(rawSid) && !/^0{32}$/.test(rawSid)) ? rawSid :
+					((/^[a-f0-9]{32}$/.test(envSid) && !/^0{32}$/.test(envSid)) ? envSid : sessionFromRpc);
+
 				var url = '/cgi-bin/luci-runner-upload?upload_id=' + encodeURIComponent(createdUploadId) +
 					'&chunk_index=' + idx +
 					'&token=' + encodeURIComponent(token);
+				var headers = {};
+				if (/^[a-f0-9]{32}$/.test(sid) && !/^0{32}$/.test(sid)) {
+					url += '&sessionid=' + encodeURIComponent(sid);
+					headers['X-Ubus-Session'] = sid;
+				}
 
 				return fetch(url, {
 					method: 'POST',
 					credentials: 'same-origin',
+					headers: headers,
 					body: blob
 				}).then(function(resp) {
 					return resp.json().catch(function() { return {}; }).then(function(j) {
@@ -706,21 +724,57 @@ return view.extend({
 						class: 'cbi-button cbi-button-action',
 						click: function() {
 							ui.hideModal();
-							self.launchTask(item.upload_id, action, scriptArgs, true);
+							self.launchTask(item.upload_id, action, scriptArgs, true, false);
 						}
 					}, '确认执行')
 				])
 			]);
+		} else if (action === 'install_apk') {
+			var allowEl = document.getElementById('runner-allow-untrusted');
+			var allowUntrusted = !!(allowEl && allowEl.checked);
+			if (allowUntrusted) {
+				var confirmChk = E('input', { type: 'checkbox', id: 'runner-untrusted-confirm-chk' });
+				var confirmBtn = E('button', {
+					class: 'cbi-button cbi-button-negative',
+					disabled: true,
+					click: function() {
+						if (!confirmChk.checked) return;
+						ui.hideModal();
+						self.launchTask(item.upload_id, action, [], true, true);
+					}
+				}, '确认跳过签名安装');
+				confirmChk.addEventListener('change', function() {
+					confirmBtn.disabled = !confirmChk.checked;
+				});
+				ui.showModal('确认安装未信任签名包（--allow-untrusted）', [
+					E('p', {}, '即将使用 --allow-untrusted 跳过 APK 签名校验安装以下软件包，请确认来源可信：'),
+					E('ul', {}, [
+						E('li', {}, ['文件名：', E('strong', {}, item.filename)]),
+						E('li', {}, ['SHA-256：', E('span', { class: 'runner-mono' }, item.sha256 || '-')])
+					]),
+					E('p', {}, E('label', { style: 'display:inline-flex;align-items:center;gap:0.4rem;cursor:pointer;' }, [
+						confirmChk,
+						'我已确认该软件包来源可信，并承担跳过签名校验的风险'
+					])),
+					E('div', { class: 'right' }, [
+						E('button', { class: 'cbi-button', click: ui.hideModal }, '取消'),
+						' ',
+						confirmBtn
+					])
+				]);
+			} else {
+				this.launchTask(item.upload_id, action, [], true, false);
+			}
 		} else {
-			this.launchTask(item.upload_id, action, [], true);
+			this.launchTask(item.upload_id, action, [], true, false);
 		}
 	},
 
-	launchTask: function(uploadId, action, scriptArgs, confirmed) {
+	launchTask: function(uploadId, action, scriptArgs, confirmed, allowUntrusted) {
 		var self = this;
 		if (this.isStartingTask) return;
 		this.isStartingTask = true;
-		callStartTask(uploadId, action, scriptArgs, confirmed).then(function(res) {
+		callStartTask(uploadId, action, scriptArgs, confirmed, !!allowUntrusted).then(function(res) {
 			if (!res || !res.ok)
 				throw new Error((res && res.error) || '启动任务失败');
 			self.selectTask(res.task_id);

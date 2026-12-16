@@ -386,9 +386,7 @@ run_logged_cmd() {
 	) 2>&1 | awk -v logf="$LOG_FILE" -v maxb="$MAX_LIVE_LOG_BYTES" -v keepb="$TRIM_KEEP_BYTES" -v sz="$init_sz" '
 	{
 		print $0 >> logf
-		if (fflush(logf) != 0) {
-			exit 41
-		}
+		fflush()
 		sz += length($0) + 1
 		if (sz > maxb) {
 			if (close(logf) != 0) {
@@ -668,8 +666,15 @@ run_task_body() {
 					release_install_lock
 					return 127
 				fi
-				log_line "[Runner] 执行命令：apk add $TARGET_FILE" || true
-				run_logged_cmd apk add "$TARGET_FILE"
+				ALLOW_UNTRUSTED=$(read_meta_bool "allow_untrusted")
+				if [ "$ALLOW_UNTRUSTED" = "true" ]; then
+					log_line "[Runner警告] 已启用 --allow-untrusted，将跳过 APK 签名校验！" || true
+					log_line "[Runner] 执行命令：apk add --allow-untrusted $TARGET_FILE" || true
+					run_logged_cmd apk add --allow-untrusted "$TARGET_FILE"
+				else
+					log_line "[Runner] 执行命令：apk add $TARGET_FILE" || true
+					run_logged_cmd apk add "$TARGET_FILE"
+				fi
 				RC=$?
 			else
 				if ! command -v opkg >/dev/null 2>&1; then
