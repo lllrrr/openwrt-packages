@@ -62,18 +62,23 @@ log_err() {
 
 ipv4_to_int() {
 	ip="$1"
-	OLD_IFS="$IFS"
-	IFS='.'
-	set -- $ip
-	IFS="$OLD_IFS"
-	[ $# -eq 4 ] || return 1
-	for oct in "$1" "$2" "$3" "$4"; do
+	o1="${ip%%.*}"
+	_ip_r1="${ip#*.}"
+	[ "$_ip_r1" != "$ip" ] || return 1
+	o2="${_ip_r1%%.*}"
+	_ip_r2="${_ip_r1#*.}"
+	[ "$_ip_r2" != "$_ip_r1" ] || return 1
+	o3="${_ip_r2%%.*}"
+	o4="${_ip_r2#*.}"
+	[ "$o4" != "$_ip_r2" ] || return 1
+	case "$o4" in *.*) return 1 ;; esac
+	for oct in "$o1" "$o2" "$o3" "$o4"; do
 		case "$oct" in
 			''|*[!0-9]*) return 1 ;;
 		esac
 		[ "$oct" -ge 0 ] && [ "$oct" -le 255 ] || return 1
 	done
-	echo $(( ($1 << 24) | ($2 << 16) | ($3 << 8) | $4 ))
+	echo $(( (o1 << 24) | (o2 << 16) | (o3 << 8) | o4 ))
 }
 
 is_ipv4_blocked() {
@@ -224,11 +229,11 @@ resolve_host_ips() {
 parse_url_parts() {
 	url="$1"
 	case "$url" in
-		*[\;\[:space:]]*) return 1 ;;
+		*';'*|*[[:space:]]*) return 1 ;;
 	esac
 	case "$url" in
-		http://*)  PARSED_SCHEME="http"; PARSED_PORT="80"; no_scheme=${url#http://} ;;
-		https://*) PARSED_SCHEME="https"; PARSED_PORT="443"; no_scheme=${url#https://} ;;
+		http://*)  PARSED_PORT="80"; no_scheme=${url#http://} ;;
+		https://*) PARSED_PORT="443"; no_scheme=${url#https://} ;;
 		*) return 1 ;;
 	esac
 
@@ -435,7 +440,7 @@ validate_downloaded_format() {
 	fpath="$1"
 	fname_lc=$(printf '%s' "$fpath" | tr 'A-F' 'a-f')
 
-	head_txt=$(head -c 256 "$fpath" 2>/dev/null | tr 'A-Z' 'a-z')
+	head_txt=$(head -c 256 "$fpath" 2>/dev/null | tr '[:upper:]' '[:lower:]')
 	case "$head_txt" in
 		*"<!doctype html"*|*"<html"*|*"<head>"*)
 			log_err "下载内容为 HTML 页面（可能是服务器错误页或登录拦截页），已拒绝保存。"
@@ -606,10 +611,12 @@ write_progress() {
 		_wp_pct=$(( (_wp_dl * 100) / _wp_tot ))
 		[ "$_wp_pct" -gt 100 ] && _wp_pct=100
 	fi
-	printf '{"downloaded_bytes":%s,"total_bytes":%s,"percent":%s,"indeterminate":%s,"updated_ts":%s}\n' \
-		"$_wp_dl" "$_wp_tot" "$_wp_pct" "$_wp_ind" "$(date +%s)" > "${PROGRESS_FILE}.tmp.$$" 2>/dev/null && \
-		chmod 0600 "${PROGRESS_FILE}.tmp.$$" 2>/dev/null && \
-		mv "${PROGRESS_FILE}.tmp.$$" "$PROGRESS_FILE" 2>/dev/null || rm -f "${PROGRESS_FILE}.tmp.$$"
+	if ! printf '{"downloaded_bytes":%s,"total_bytes":%s,"percent":%s,"indeterminate":%s,"updated_ts":%s}\n' \
+		"$_wp_dl" "$_wp_tot" "$_wp_pct" "$_wp_ind" "$(date +%s)" > "${PROGRESS_FILE}.tmp.$$" 2>/dev/null || \
+		! chmod 0600 "${PROGRESS_FILE}.tmp.$$" 2>/dev/null || \
+		! mv "${PROGRESS_FILE}.tmp.$$" "$PROGRESS_FILE" 2>/dev/null; then
+		rm -f "${PROGRESS_FILE}.tmp.$$" 2>/dev/null || true
+	fi
 }
 
 get_header_content_length() {

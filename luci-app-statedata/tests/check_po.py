@@ -21,7 +21,7 @@ def main():
     raw = PO.read_bytes()
     if raw.startswith(b"\xef\xbb\xbf"):
         raise SystemExit(f"{PO}: UTF-8 BOM is not allowed")
-    text = raw.decode("utf-8")
+    text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     if 'Language: zh_Hans\\n' not in text:
         raise SystemExit("zh_Hans catalog is missing Language: zh_Hans header")
 
@@ -44,6 +44,19 @@ def main():
     source = MAIN_JS.read_text(encoding="utf-8")
     if re.search(r"[\u4e00-\u9fff]", source):
         raise SystemExit("main.js contains Chinese source strings; source must be English")
+
+    for path in [ROOT / "Makefile"] + sorted((ROOT / "root").rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise SystemExit(f"{path}: source file is not valid UTF-8: {exc}")
+        if re.search(r"[\u4e00-\u9fff]", text):
+            raise SystemExit(
+                f"{path}: default/source files must use English source strings; "
+                "put Chinese only in i18n/zh_Hans.po"
+            )
 
     used = [luci_key(s) for s in re.findall(r"_\('([^'\\]*)'\)", source)]
     menu_title = json.loads(MENU.read_text(encoding="utf-8"))["admin/status/statedata"]["title"]

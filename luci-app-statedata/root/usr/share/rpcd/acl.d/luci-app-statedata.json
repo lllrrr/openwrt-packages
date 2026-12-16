@@ -24,7 +24,7 @@
 		},
 		"write": {
 			"ubus": {
-				"luci.statedata": [ "settings_set", "clear" ]
+				"luci.statedata": [ "settings_set", "start", "stop", "clear" ]
 			},
 			"uci": [ "statedata" ]
 		}

@@ -808,11 +808,11 @@ function execute_staged_delete(staged) {
 		wdir = '';
 	let sh_script = '
 		_dpath="$1"; _dmeta="$2"; _did="$3"; _ttype="$4"; _tid="$5"; _cts="$6"; _wdir="$7"
-		_pstart=$(awk -F")" '''{print $NF}''' "/proc/$$/stat" 2>/dev/null | awk '''{print $20}''' || echo "0")
-		_nonce=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d " \n" || date +%s)
+		_pstart=$(awk -F")" \'{print $NF}\' "/proc/$$/stat" 2>/dev/null | awk \'{print $20}\' || echo "0")
+		_nonce=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d " \\n" || date +%s)
 		_now=$(date +%s)
 		_owner="$$:${_pstart:-0}:${_nonce}"
-		printf '''{"del_id":"%s","owner":"%s","status":"deleting","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s}\n''' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || { rm -f "${_dmeta}.tmp.$$"; exit 1; }
+		printf \'{"del_id":"%s","owner":"%s","status":"deleting","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s}\\n\' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || { rm -f "${_dmeta}.tmp.$$"; exit 1; }
 		rm -rf "$_dpath"
 		if [ ! -e "$_dpath" ]; then
 			if [ -n "$_wdir" ] && [ -d "$_wdir" ]; then
@@ -851,7 +851,7 @@ function execute_staged_delete(staged) {
 				fi
 				if [ "$_in_use" -eq 1 ]; then
 					_now=$(date +%s)
-					printf '''{"del_id":"%s","owner":"%s","status":"work_preserved","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s}\n''' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || rm -f "${_dmeta}.tmp.$$"
+					printf \'{"del_id":"%s","owner":"%s","status":"work_preserved","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s}\\n\' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || rm -f "${_dmeta}.tmp.$$"
 					exit 0
 				fi
 				rm -rf "$_wdir"
@@ -860,7 +860,7 @@ function execute_staged_delete(staged) {
 			exit 0
 		fi
 		_now=$(date +%s)
-		printf '''{"del_id":"%s","owner":"%s","status":"failed","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s,"error":"rm_rf_failed"}\n''' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || rm -f "${_dmeta}.tmp.$$"
+		printf \'{"del_id":"%s","owner":"%s","status":"failed","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s,"error":"rm_rf_failed"}\\n\' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || rm -f "${_dmeta}.tmp.$$"
 		exit 1
 	';
 	let rc = system(['/bin/sh', '-c', sh_script, 'del_worker',

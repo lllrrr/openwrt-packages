@@ -16,7 +16,7 @@ var callRealtime = rpc.declare({
 var callHistory = rpc.declare({
 	object: 'luci.statedata',
 	method: 'history',
-	params: [ 'from', 'to', 'metrics', 'mounts', 'process', 'resolution', 'limit' ]
+	params: [ 'from', 'to', 'metrics', 'process', 'resolution', 'limit' ]
 });
 
 var callSettingsGet = rpc.declare({
@@ -28,6 +28,16 @@ var callSettingsSet = rpc.declare({
 	object: 'luci.statedata',
 	method: 'settings_set',
 	params: [ 'config' ]
+});
+
+var callStart = rpc.declare({
+	object: 'luci.statedata',
+	method: 'start'
+});
+
+var callStop = rpc.declare({
+	object: 'luci.statedata',
+	method: 'stop'
 });
 
 var callClear = rpc.declare({
@@ -46,7 +56,7 @@ var state = {
 	root: null,
 	activeTab: 'realtime',
 	refs: {},
-	ring: { ts: [], cpu: [], mem: [], disk: [] },
+	ring: { ts: [], cpu: [], mem: [] },
 	charts: {},
 	liveProcesses: [],
 	lastLive: null,
@@ -54,19 +64,16 @@ var state = {
 	pollTimer: null,
 	inflight: false,
 	failures: 0,
-	paused: false,
 	canWrite: true,
+	serviceBusy: false,
+	serviceAlive: null,
 	topCpu: 10,
 	topMem: 10,
+	mountCount: 1,
 	settingsLoaded: false,
 	settingsLoading: false,
-	mountOptions: [],
-	dataMountSelected: {},
 	dataInited: false,
 	queryBusy: false,
-	detailRows: [],
-	detailShown: 0,
-	detailPage: 100
 };
 
 var COLORS = [ '#2b7de9', '#e8590c', '#2f9e44', '#9c36b5', '#c92a2a', '#0c8599',
@@ -162,6 +169,14 @@ function api_error_text(err) {
 
 	if (code === 'E_DB')
 		return db_errors[msg] || _('Database operation failed');
+
+	if (code === 'E_INTERNAL') {
+		if (msg === 'failed to start collector')
+			return _('Failed to start collector');
+		if (msg === 'failed to stop collector')
+			return _('Failed to stop collector');
+		return _('Request failed');
+	}
 
 	if (code === 'E_PARAM') {
 		if (msg === 'invalid metrics')
@@ -359,6 +374,10 @@ function style_node() {
 		'.sd-dot.bad{background:#c92a2a;box-shadow:0 0 0 3px rgba(201,42,42,.18)}',
 		'.sd-status-meta{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;opacity:.8}',
 		'.sd-statusbar .sd-spacer{flex:1 1 auto}',
+		'.sd-service-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
+		'.sd-service-msg{font-size:13px;max-width:320px}',
+		'.sd-service-msg.ok{color:#2f9e44}',
+		'.sd-service-msg.bad{color:#c92a2a}',
 		'.sd-tabs{display:flex;gap:2px;border-bottom:1px solid rgba(127,127,127,.32);margin-bottom:20px;overflow-x:auto}',
 		'.sd-tab{appearance:none;border:0;background:transparent;color:inherit;font:inherit;padding:10px 20px;cursor:pointer;border-bottom:3px solid transparent;opacity:.7;white-space:nowrap}',
 		'.sd-tab:hover{opacity:1;background:rgba(127,127,127,.07)}',
@@ -369,6 +388,9 @@ function style_node() {
 		'.sd-card{border:1px solid rgba(127,127,127,.28);border-radius:8px;padding:16px;background:rgba(127,127,127,.05);min-width:0}',
 		'.sd-kpi-title{font-size:13px;opacity:.7;margin-bottom:8px}',
 		'.sd-kpi-value{font-size:30px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums}',
+		'.sd-kpi-io{display:flex;flex-direction:column;gap:2px;margin:2px 0;font-size:22px;line-height:1.35;font-weight:600;font-variant-numeric:tabular-nums}',
+		'.sd-kpi-io-row{display:flex;align-items:baseline;gap:8px;white-space:nowrap}',
+		'.sd-kpi-io-label{font-size:12px;font-weight:400;opacity:.62;min-width:32px}',
 		'.sd-kpi-hint{font-size:12px;margin-top:8px}',
 		'.sd-muted{opacity:.62}',
 		'.sd-panel-title{font-size:16px;font-weight:600;margin:0 0 10px 0}',
@@ -377,12 +399,6 @@ function style_node() {
 		'.sd-row-label,.sd-row-value{padding:7px 0;border-bottom:1px solid rgba(127,127,127,.18)}',
 		'.sd-row-label{opacity:.72;padding-right:16px}',
 		'.sd-row-value{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}',
-		'.sd-disks{display:flex;flex-direction:column;gap:10px}',
-		'.sd-disk-row{display:grid;grid-template-columns:minmax(90px,1fr) minmax(120px,2fr) minmax(150px,auto);gap:12px;align-items:center;font-size:13px}',
-		'.sd-disk-name{overflow-wrap:anywhere}',
-		'.sd-disk-bar{height:10px;border-radius:999px;background:rgba(127,127,127,.2);overflow:hidden}',
-		'.sd-disk-fill{display:block;height:100%;background:#2b7de9;border-radius:999px}',
-		'.sd-disk-text{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}',
 		'.sd-settings-meta{margin-top:18px}',
 		'.sd-note{font-size:13px;line-height:1.6;border-left:3px solid #2b7de9;padding:10px 12px;background:rgba(43,125,233,.08);border-radius:0 6px 6px 0;margin-top:14px}',
 		'.sd-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}',
@@ -404,6 +420,10 @@ function style_node() {
 		'.sd-chart-card{margin-bottom:16px;padding-bottom:8px}',
 		'.sd-chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}',
 		'.sd-chart{width:100%;min-height:220px;overflow:visible;position:relative}',
+		'#sd-chart-rt-cpu .u-legend .u-series th,#sd-chart-rt-mem .u-legend .u-series th{cursor:default}',
+		'#sd-chart-rt-cpu .u-legend .u-series:not(:first-child) th,#sd-chart-rt-mem .u-legend .u-series:not(:first-child) th{pointer-events:none}',
+		'#sd-chart-rt-cpu .u-legend .u-series:not(:first-child) .u-marker,#sd-chart-rt-mem .u-legend .u-series:not(:first-child) .u-marker{visibility:hidden}',
+		'#sd-data-cpu-chart .u-legend .u-series:not(:first-child){display:none}',
 		'.sd-chart-tip{position:absolute;z-index:6;pointer-events:none;display:none;min-width:150px;max-width:300px;padding:8px 10px;border-radius:6px;background:rgba(20,24,30,.94);color:#fff;font-size:12px;line-height:1.5;box-shadow:0 4px 18px rgba(0,0,0,.32)}',
 		'.sd-tip-time{font-weight:600;margin-bottom:4px;white-space:nowrap}',
 		'.sd-tip-row{display:flex;gap:12px;justify-content:space-between;white-space:nowrap}',
@@ -413,7 +433,7 @@ function style_node() {
 		'.sd-table-wrap{overflow:auto;max-height:440px;border:1px solid rgba(127,127,127,.2);border-radius:6px}',
 		'.sd-table{width:100%;border-collapse:collapse;font-size:13px;min-width:680px}',
 		'.sd-table th,.sd-table td{text-align:left;padding:7px 9px;border-bottom:1px solid rgba(127,127,127,.16);vertical-align:top}',
-		'.sd-table th{position:sticky;top:0;background:rgba(127,127,127,.12);font-weight:600;z-index:1}',
+		'.sd-table th{position:sticky;top:0;background:var(--background-color-high,#fff);font-weight:600;text-align:center;z-index:1}',
 		'.sd-table td.sd-num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}',
 		'.sd-table td.sd-cmd{max-width:360px;overflow-wrap:anywhere;opacity:.78}',
 		'.sd-badge{display:inline-block;border:1px solid rgba(127,127,127,.4);border-radius:999px;padding:1px 8px;font-size:12px}',
@@ -422,19 +442,12 @@ function style_node() {
 		'.sd-toolbar .sd-field.sd-wide{min-width:220px;flex:1 1 220px}',
 		'.sd-chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:16px}',
 		'.sd-chart-grid .sd-chart-card{margin-bottom:0}',
-		'.sd-mount-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:6px 14px;margin-top:6px}',
-		'.sd-mount-option{display:flex;align-items:flex-start;gap:6px;font-size:13px;line-height:1.4}',
-		'.sd-mounts-field{border:1px solid rgba(127,127,127,.35);border-radius:8px;padding:10px 12px;margin:0;min-width:0}',
-		'.sd-mounts-field legend{padding:0 6px;font-weight:600}',
-		'.sd-danger{border-color:rgba(220,38,38,.45)}',
 		'.sd-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}',
 		'.sd-hidden{display:none !important}',
-		'.sd-detail-wrap{overflow-x:auto}',
-		'.sd-detail-table{min-width:620px}',
 		'.sd-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:16px}',
 		'.sd-modal{background:var(--background-color-high,#fff);color:inherit;border-radius:10px;padding:20px;max-width:440px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.35)}',
 		'.sd-modal h3{margin:0 0 8px}',
-		'@media(max-width:600px){.sd-kpi-value{font-size:24px}.sd-tab{padding:9px 14px}.sd-statusbar{align-items:flex-start}.sd-chart{min-height:180px}}'
+		'@media(max-width:600px){.sd-kpi-value{font-size:24px}.sd-kpi-io{font-size:18px}.sd-tab{padding:9px 14px}.sd-statusbar{align-items:flex-start}.sd-chart{min-height:180px}}'
 	].join('\n'));
 }
 
@@ -694,12 +707,14 @@ function set_live_message(text, isError) {
 }
 
 function show_realtime_retry(show) {
-	if (!state.refs.realtime_retry)
-		return;
-	if (show)
-		state.refs.realtime_retry.classList.remove('sd-hidden');
-	else
-		state.refs.realtime_retry.classList.add('sd-hidden');
+	if (state.refs.realtime_retry) {
+		if (show)
+			state.refs.realtime_retry.classList.remove('sd-hidden');
+		else
+			state.refs.realtime_retry.classList.add('sd-hidden');
+	}
+	if (state.refs.realtime_notice)
+		state.refs.realtime_notice.classList.toggle('sd-hidden', !show);
 }
 
 function schedule_poll(delay) {
@@ -708,53 +723,73 @@ function schedule_poll(delay) {
 		state.pollTimer = null;
 	}
 
-	if (state.paused)
-		return;
-
 	state.pollTimer = window.setTimeout(poll_realtime, delay);
-}
-
-function toggle_pause() {
-	var btn = state.refs.pause_btn;
-
-	state.paused = !state.paused;
-	if (btn) {
-		btn.textContent = state.paused ? _('Resume refresh') : _('Pause refresh');
-		btn.setAttribute('aria-pressed', state.paused ? 'true' : 'false');
-	}
-
-	if (state.paused) {
-		if (state.pollTimer) {
-			window.clearTimeout(state.pollTimer);
-			state.pollTimer = null;
-		}
-		set_live_message(_('Realtime refresh paused.'), false);
-		show_realtime_retry(false);
-	}
-	else {
-		set_live_message('', false);
-		schedule_poll(0);
-	}
 }
 
 function retry_live() {
 	if (state.inflight)
 		return;
-	if (state.paused) {
-		state.paused = false;
-		if (state.refs.pause_btn) {
-			state.refs.pause_btn.textContent = _('Pause refresh');
-			state.refs.pause_btn.setAttribute('aria-pressed', 'false');
-		}
-	}
 	state.failures = 0;
 	schedule_poll(0);
 }
 
-function poll_realtime() {
-	if (state.paused)
+function set_service_message(text, isError) {
+	if (!state.refs.service_msg)
+		return;
+	state.refs.service_msg.className = 'sd-service-msg' + (text ? (isError ? ' bad' : ' ok') : '');
+	state.refs.service_msg.textContent = text || '';
+}
+
+function update_service_buttons() {
+	var known = state.serviceAlive !== null;
+	var base = !state.canWrite || state.serviceBusy || !known;
+
+	if (state.refs.start_btn)
+		state.refs.start_btn.disabled = base || state.serviceAlive === true;
+	if (state.refs.stop_btn)
+		state.refs.stop_btn.disabled = base || state.serviceAlive !== true;
+}
+
+function service_action(action) {
+	var start = action === 'start';
+
+	if (!state.canWrite || state.serviceBusy)
 		return;
 
+	state.serviceBusy = true;
+	set_service_message(start ? _('Starting collector…') : _('Stopping collector…'), false);
+	update_service_buttons();
+
+	(start ? callStart() : callStop()).then(function(res) {
+		state.serviceBusy = false;
+
+		if (!res || res.error) {
+			set_service_message((start ? _('Start failed: ') : _('Stop failed: ')) +
+				(res && res.error ? api_error_text(res.error) : 'E_INTERNAL'), true);
+			update_service_buttons();
+			return;
+		}
+
+		if (state.refs.set_enabled)
+			state.refs.set_enabled.checked = start;
+
+		state.serviceAlive = start;
+		set_service_message(start ? _('Collector started.') : _('Collector stopped.'), false);
+		update_service_buttons();
+
+		window.setTimeout(function() {
+			update_status();
+			if (!state.inflight)
+				poll_realtime();
+		}, 800);
+	}, function() {
+		state.serviceBusy = false;
+		set_service_message((start ? _('Start failed: ') : _('Stop failed: ')) + 'E_INTERNAL', true);
+		update_service_buttons();
+	});
+}
+
+function poll_realtime() {
 	if (document.hidden) {
 		schedule_poll(state.realtimeInterval * 1000);
 		return;
@@ -796,16 +831,10 @@ function poll_realtime() {
 function apply_live(res) {
 	var cpu = res.cpu || {};
 	var mem = res.memory || {};
-	var disks = res.disks || [];
+	var io = res.disk_io || null;
 	var memPct = mem.total > 0 ? (mem.used / mem.total) * 100 : 0;
-	var rootDisk = null;
-	var i;
 
 	state.lastLive = res;
-
-	for (i = 0; i < disks.length; i++)
-		if (disks[i].mount === '/')
-			rootDisk = disks[i];
 
 	if (state.refs.kpi_cpu)
 		state.refs.kpi_cpu.textContent = fmt_pct(cpu.usage);
@@ -819,25 +848,15 @@ function apply_live(res) {
 		state.refs.kpi_mem_hint.textContent = fmt_kb(mem.used) + ' / ' + fmt_kb(mem.total) +
 			(mem.swap_total > 0 ? ' · Swap ' + fmt_kb(mem.swap_used) : '');
 
-	if (state.refs.kpi_disk)
-		state.refs.kpi_disk.textContent = rootDisk ? fmt_pct(rootDisk.used_pct) : '—';
-	if (state.refs.kpi_disk_hint)
-		state.refs.kpi_disk_hint.textContent = rootDisk
-			? fmt_kb(rootDisk.free_kb) + _(' free')
-			: _('Root mount point not detected');
+	if (state.refs.kpi_io_read)
+		state.refs.kpi_io_read.textContent = io ? fmt_bytes(io.read_bps) + '/s' : '—';
+	if (state.refs.kpi_io_write)
+		state.refs.kpi_io_write.textContent = io ? fmt_bytes(io.write_bps) + '/s' : '—';
 
-	if (state.refs.kpi_proc)
-		state.refs.kpi_proc.textContent = res.proc_count != null ? '' + res.proc_count : '—';
-	if (state.refs.kpi_proc_hint)
-		state.refs.kpi_proc_hint.textContent = res.truncated
-			? _('List truncated; showing top processes only')
-			: _('Current process count');
-
-	render_disks(disks);
 	state.liveProcesses = res.processes || [];
 	render_processes();
 
-	push_ring(res.ts, cpu.usage, memPct, rootDisk ? rootDisk.used_pct : null);
+	push_ring(res.ts, cpu.usage, memPct);
 	update_realtime_charts();
 
 	if (state.refs.status_dot && state.refs.status_text) {
@@ -857,6 +876,11 @@ function apply_live(res) {
 			state.refs.status_dot.className = 'sd-dot ok';
 			state.refs.status_text.textContent = _('Collector running');
 		}
+	}
+
+	if (!state.serviceBusy) {
+		state.serviceAlive = res.collector_alive === true;
+		update_service_buttons();
 	}
 
 	if (res.collector_alive === false) {
@@ -880,9 +904,8 @@ function apply_live(res) {
 		state.refs.status_last.textContent = fmt_ts(res.ts);
 }
 
-function push_ring(ts, cpu, mem, disk) {
+function push_ring(ts, cpu, mem) {
 	var t = Number(ts);
-	var d = disk == null ? null : Number(disk);
 
 	if (!t || !isFinite(t))
 		return;
@@ -893,13 +916,11 @@ function push_ring(ts, cpu, mem, disk) {
 	state.ring.ts.push(t);
 	state.ring.cpu.push(Number(cpu) || 0);
 	state.ring.mem.push(Number(mem) || 0);
-	state.ring.disk.push(d != null && isFinite(d) ? d : null);
 
 	while (state.ring.ts.length > 1 && t - state.ring.ts[0] > 300) {
 		state.ring.ts.shift();
 		state.ring.cpu.shift();
 		state.ring.mem.shift();
-		state.ring.disk.shift();
 	}
 }
 
@@ -909,8 +930,7 @@ function update_realtime_charts() {
 
 	[
 		[ 'rt_cpu', 'chart_realtime_cpu', state.ring.cpu, _('CPU %'), COLORS[0] ],
-		[ 'rt_mem', 'chart_realtime_mem', state.ring.mem, _('Memory %'), COLORS[1] ],
-		[ 'rt_disk', 'chart_realtime_disk', state.ring.disk, _('Disk %'), COLORS[2] ]
+		[ 'rt_mem', 'chart_realtime_mem', state.ring.mem, _('Memory %'), COLORS[1] ]
 	].forEach(function(cfg) {
 		var key = cfg[0];
 		var el = state.refs[cfg[1]];
@@ -932,35 +952,6 @@ function update_realtime_charts() {
 		make_chart(key, el, [
 			{ label: cfg[3], stroke: cfg[4], width: 2, spanGaps: false }
 		], data, 220);
-	});
-}
-
-function render_disks(disks) {
-	var box = state.refs.disks;
-
-	if (!box)
-		return;
-
-	while (box.firstChild)
-		box.removeChild(box.firstChild);
-
-	if (!disks.length) {
-		box.appendChild(E('div', { 'class': 'sd-muted' }, _('No mount points detected.')));
-		return;
-	}
-
-	disks.forEach(function(d) {
-		box.appendChild(E('div', { 'class': 'sd-disk-row' }, [
-			E('span', { 'class': 'sd-disk-name' }, d.mount),
-			E('span', { 'class': 'sd-disk-bar', 'aria-hidden': 'true' }, [
-				E('span', {
-					'class': 'sd-disk-fill',
-					'style': 'width:' + Math.max(0, Math.min(100, Number(d.used_pct) || 0)) + '%'
-				})
-			]),
-			E('span', { 'class': 'sd-disk-text' }, fmt_pct(d.used_pct) + ' · ' +
-				fmt_kb(d.free_kb) + _(' free'))
-		]));
 	});
 }
 
@@ -1067,6 +1058,9 @@ function update_status() {
 		var last = res.last_sample || null;
 		var age = last ? (Math.floor(Date.now() / 1000) - last) : null;
 		var fresh = res.running === true;
+
+		state.serviceAlive = res.collector_alive === true;
+		update_service_buttons();
 
 		if (state.refs.status_dot)
 			state.refs.status_dot.className = 'sd-dot ' + (fresh ? 'ok' : (res.collector_alive ? 'warn' : 'bad'));
@@ -1181,60 +1175,17 @@ function set_input(name, value) {
 		el.value = value == null ? '' : '' + value;
 }
 
-function render_mount_choices(box, mounts, selected) {
-	if (!box)
-		return;
-
-	while (box.firstChild)
-		box.removeChild(box.firstChild);
-
-	if (!mounts || !mounts.length) {
-		box.appendChild(E('div', { 'class': 'sd-muted' }, _('No mount points detected.')));
-		return;
-	}
-
-	mounts.forEach(function(m) {
-		var input = E('input', {
-			'type': 'checkbox',
-			'value': m.mount
-		});
-
-		input.checked = selected.indexOf(m.mount) >= 0;
-		input.disabled = !state.canWrite;
-
-		box.appendChild(E('label', { 'class': 'sd-mount-option' }, [
-			input,
-			E('span', {}, m.mount),
-			E('span', { 'class': 'sd-muted' }, (m.fstype || '') + ' · ' + fmt_kb(m.free_kb) + _(' free'))
-		]));
-	});
-}
-
-function selected_mounts(box) {
-	var out = [];
-
-	if (!box)
-		return out;
-
-	Array.prototype.forEach.call(box.querySelectorAll('input[type="checkbox"]'), function(el) {
-		if (el.checked)
-			out.push(el.value);
-	});
-
-	return out;
-}
-
 function update_top_estimate() {
 	var el = state.refs.set_top_estimate;
 
 	if (!el)
 		return;
 
-	var system = read_int('set_system', 30);
-	var process = read_int('set_process', 60);
+	var system = read_int('set_system', 10);
+	var process = read_int('set_process', 10);
 	var topCpu = read_int('set_topcpu', 10);
 	var topMem = read_int('set_topmem', 10);
-	var mounts = selected_mounts(state.refs.set_mount_box).length || 1;
+	var mounts = state.mountCount || 1;
 	var top = Math.max(topCpu, topMem);
 	var perDay = (86400 / system) * (250 + mounts * 180) + (86400 / process) * top * 2 * 140;
 	var mb = perDay / 1048576;
@@ -1257,15 +1208,10 @@ function apply_write_permission() {
 
 	if (state.refs.save_btn)
 		state.refs.save_btn.disabled = !state.canWrite;
-	if (state.refs.settings_clear)
-		state.refs.settings_clear.disabled = !state.canWrite;
 	if (state.refs.data_clear_btn)
 		state.refs.data_clear_btn.disabled = !state.canWrite;
 
-	if (state.refs.set_mount_box)
-		Array.prototype.forEach.call(state.refs.set_mount_box.querySelectorAll('input'), function(el) {
-			el.disabled = !state.canWrite;
-		});
+	update_service_buttons();
 
 	if (state.refs.settings_readonly) {
 		if (state.canWrite)
@@ -1277,10 +1223,6 @@ function apply_write_permission() {
 
 function fill_settings(res) {
 	var cfg = res.config || {};
-	var selected = Array.isArray(cfg.mounts) ? cfg.mounts.slice() : [ '/' ];
-
-	if (!selected.length)
-		selected = [ '/' ];
 
 	set_input('set_enabled', cfg.enabled);
 	set_input('set_realtime', cfg.realtime_interval);
@@ -1294,10 +1236,7 @@ function fill_settings(res) {
 
 	state.topCpu = Number(cfg.top_cpu) || 10;
 	state.topMem = Number(cfg.top_mem) || 10;
-	state.mountOptions = res.mounts || [];
-
-	render_mount_choices(state.refs.set_mount_box, state.mountOptions, selected);
-	render_data_mounts();
+	state.mountCount = Array.isArray(cfg.mounts) && cfg.mounts.length ? cfg.mounts.length : 1;
 
 	if (state.refs.set_db_size)
 		state.refs.set_db_size.textContent = fmt_bytes(res.db_size || 0);
@@ -1322,7 +1261,7 @@ function fill_settings(res) {
 		state.refs.set_error.textContent = res.last_error || '—';
 
 	if (state.refs.set_defaults)
-		state.refs.set_defaults.textContent = _('Defaults: realtime 2s · system 30s · process 60s · retention 30 days · 200 MB');
+		state.refs.set_defaults.textContent = _('Defaults: realtime 2s · system 10s · process 10s · retention 30 days · 200 MB');
 
 	update_top_estimate();
 	apply_write_permission();
@@ -1339,18 +1278,16 @@ function save_settings() {
 	var msg = state.refs.settings_msg;
 	var form = state.refs.save_btn ? state.refs.save_btn.form : null;
 	var invalid = null;
-	var mounts = selected_mounts(state.refs.set_mount_box);
 	var config = {
 		enabled: state.refs.set_enabled ? state.refs.set_enabled.checked : true,
 		realtime_interval: read_int('set_realtime', 2),
-		system_interval: read_int('set_system', 30),
-		process_interval: read_int('set_process', 60),
+		system_interval: read_int('set_system', 10),
+		process_interval: read_int('set_process', 10),
 		flush_interval: read_int('set_flush', 60),
 		retention_days: read_int('set_retention', 30),
 		max_db_mb: read_int('set_maxdb', 200),
 		top_cpu: read_int('set_topcpu', 10),
-		top_mem: read_int('set_topmem', 10),
-		mounts: mounts
+		top_mem: read_int('set_topmem', 10)
 	};
 
 	if (!state.canWrite)
@@ -1366,14 +1303,6 @@ function save_settings() {
 		}
 		if (invalid && invalid.focus)
 			invalid.focus();
-		return;
-	}
-
-	if (!config.mounts.length) {
-		if (msg) {
-			msg.className = 'sd-msg bad';
-			msg.textContent = _('At least one mount point is required.');
-		}
 		return;
 	}
 
@@ -1394,8 +1323,7 @@ function save_settings() {
 		state.realtimeInterval = Number(res.config.realtime_interval) || 2;
 		state.topCpu = Number(res.config.top_cpu) || 10;
 		state.topMem = Number(res.config.top_mem) || 10;
-		render_mount_choices(state.refs.set_mount_box, state.mountOptions, res.config.mounts || []);
-		render_data_mounts();
+		state.mountCount = Array.isArray(res.config.mounts) && res.config.mounts.length ? res.config.mounts.length : 1;
 		update_top_estimate();
 		if (msg) {
 			msg.className = 'sd-msg ok';
@@ -1414,82 +1342,16 @@ function save_settings() {
 	});
 }
 
-function render_data_mounts() {
-	var box = state.refs.data_mount_box;
-	var mounts = state.mountOptions || [];
-
-	if (!box)
-		return;
-
-	while (box.firstChild)
-		box.removeChild(box.firstChild);
-
-	if (!mounts.length) {
-		box.appendChild(E('div', { 'class': 'sd-muted' }, _('No mount points detected.')));
-		return;
-	}
-
-	mounts.forEach(function(m) {
-		var input = E('input', {
-			'type': 'checkbox',
-			'value': m.mount,
-			'change': function() {
-				if (this.checked)
-					state.dataMountSelected[m.mount] = true;
-				else
-					delete state.dataMountSelected[m.mount];
-			}
-		});
-
-		input.checked = !!state.dataMountSelected[m.mount];
-
-		box.appendChild(E('label', { 'class': 'sd-mount-option' }, [
-			input,
-			E('span', {}, m.mount),
-			E('span', { 'class': 'sd-muted' }, (m.fstype || '') + ' · ' + fmt_kb(m.free_kb) + _(' free'))
-		]));
-	});
-}
-
-function selected_data_mounts() {
-	var out = [];
-	var mounts = state.mountOptions || [];
-
-	for (var i = 0; i < mounts.length; i++)
-		if (state.dataMountSelected && state.dataMountSelected[mounts[i].mount])
-			out.push(mounts[i].mount);
-
-	return out;
-}
-
-function tz_label() {
-	var off = -new Date().getTimezoneOffset();
-	var sign = off >= 0 ? '+' : '-';
-	var abs = Math.abs(off);
-	var h = Math.floor(abs / 60);
-	var m = abs % 60;
-
-	return 'UTC' + sign + h + (m ? ':' + pad2(m) : '');
-}
-
 function init_data_defaults() {
 	var params = new URLSearchParams(window.location.search);
 	var now = Math.floor(Date.now() / 1000);
 	var from = parseInt(params.get('from'), 10);
 	var to = parseInt(params.get('to'), 10);
-	var selectedMounts = (params.get('mounts') || '').split(',');
 
 	if (!from || !to || from >= to) {
 		from = now - 6 * 3600;
 		to = now;
 	}
-
-	state.dataMountSelected = {};
-	selectedMounts.forEach(function(m) {
-		var name = m.trim();
-		if (name)
-			state.dataMountSelected[name] = true;
-	});
 
 	set_input('data_from', fmt_input(from));
 	set_input('data_to', fmt_input(to));
@@ -1507,10 +1369,7 @@ function init_data_defaults() {
 		resolution = 'auto';
 	if (state.refs.data_resolution)
 		state.refs.data_resolution.value = resolution;
-	if (state.refs.data_tz_note)
-		state.refs.data_tz_note.textContent = _('Times use the browser time zone') + ' (' + tz_label() + ').';
 
-	render_data_mounts();
 	clear_data_views();
 }
 
@@ -1523,13 +1382,11 @@ function apply_quick_range(hours) {
 	clear_data_views();
 	if (state.refs.data_msg) {
 		state.refs.data_msg.className = 'sd-msg';
-		state.refs.data_msg.textContent = _('Run a query to view sample details.');
+		state.refs.data_msg.textContent = _('Run a query to view history data.');
 	}
 }
 
 function reset_data_filters() {
-	state.dataMountSelected = {};
-	render_data_mounts();
 	set_input('data_process', '');
 	set_input('data_limit', '2000');
 	set_input('data_cpu', true);
@@ -1542,7 +1399,7 @@ function reset_data_filters() {
 	clear_data_views();
 	if (state.refs.data_msg) {
 		state.refs.data_msg.className = 'sd-msg';
-		state.refs.data_msg.textContent = _('Run a query to view sample details.');
+		state.refs.data_msg.textContent = _('Run a query to view history data.');
 	}
 }
 
@@ -1582,8 +1439,6 @@ function run_query() {
 	var from = parse_input(state.refs.data_from ? state.refs.data_from.value : '');
 	var to = parse_input(state.refs.data_to ? state.refs.data_to.value : '');
 	var metrics = selected_metrics();
-	var mount_list = selected_data_mounts();
-	var mounts = mount_list.join(',');
 	var process = state.refs.data_process ? state.refs.data_process.value.trim() : '';
 	var resolution = state.refs.data_resolution ? state.refs.data_resolution.value : 'auto';
 	var limit_raw = state.refs.data_limit ? state.refs.data_limit.value.trim() : '';
@@ -1640,13 +1495,12 @@ function run_query() {
 		from: from,
 		to: to,
 		metrics: metrics.join(','),
-		mounts: mounts,
 		process: process,
 		resolution: resolution,
 		limit: limit
 	});
 
-	callHistory(from, to, metrics, mount_list, process, resolution, limit).then(function(res) {
+	callHistory(from, to, metrics, process, resolution, limit).then(function(res) {
 		state.queryBusy = false;
 
 		if (!res || res.error) {
@@ -1660,7 +1514,6 @@ function run_query() {
 
 		if (!res.timestamps || !res.timestamps.length) {
 			clear_data_views();
-			render_detail();
 			if (msg) {
 				msg.className = 'sd-msg warn';
 				msg.textContent = _('No data in the selected range.');
@@ -1703,17 +1556,6 @@ function clear_data_views() {
 
 	if (state.refs.data_proc_note)
 		state.refs.data_proc_note.textContent = '';
-
-	state.detailRows = [];
-	state.detailShown = 0;
-	if (state.refs.data_detail_body) {
-		while (state.refs.data_detail_body.firstChild)
-			state.refs.data_detail_body.removeChild(state.refs.data_detail_body.firstChild);
-	}
-	if (state.refs.data_detail_note)
-		state.refs.data_detail_note.textContent = _('Run a query to view sample details.');
-	if (state.refs.data_detail_more)
-		state.refs.data_detail_more.classList.add('sd-hidden');
 
 	[ 'data_cpu_chart', 'data_mem_chart', 'data_disk_chart', 'data_proc_cpu_chart', 'data_proc_mem_chart' ]
 		.forEach(function(key) {
@@ -1794,97 +1636,7 @@ function render_data(res) {
 	}
 
 	render_data_processes(series.process || []);
-	build_detail_rows(res);
-	render_detail();
 	window.setTimeout(resize_charts, 50);
-}
-
-function build_detail_rows(res) {
-	var ts = res.timestamps || [];
-	var series = res.series || {};
-	var rows = [];
-	var maxRows = 5000;
-	var ti, i, j;
-
-	for (ti = ts.length - 1; ti >= 0 && rows.length < maxRows; ti--) {
-		var time = fmt_ts(ts[ti]);
-
-		if (series.cpu && series.cpu[0] && series.cpu[0].data[ti] != null)
-			rows.push([ time, _('CPU usage'), 'CPU', fmt_pct(series.cpu[0].data[ti]) ]);
-
-		if (series.memory && series.memory.length) {
-			if (series.memory[0] && series.memory[0].data[ti] != null)
-				rows.push([ time, _('Memory'), _('Used'), fmt_kb(series.memory[0].data[ti]) ]);
-			if (series.memory[1] && series.memory[1].data[ti] != null)
-				rows.push([ time, _('Memory'), _('Available'), fmt_kb(series.memory[1].data[ti]) ]);
-		}
-
-		if (series.disk) {
-			for (var mount in series.disk) {
-				var arr = series.disk[mount];
-				for (j = 0; j < arr.length; j++) {
-					if (arr[j].data[ti] != null)
-						rows.push([ time, _('Disk usage'), mount, fmt_pct(arr[j].data[ti]) ]);
-				}
-			}
-		}
-
-		if (series.process) {
-			for (i = 0; i < series.process.length; i++) {
-				var p = series.process[i];
-				var label = (p.name || '—') + ' (' + p.pid + ')';
-
-				if (p.cpu_pct && p.cpu_pct[ti] != null)
-					rows.push([ time, _('Process CPU'), label, fmt_pct(p.cpu_pct[ti]) ]);
-				if (p.rss_kb && p.rss_kb[ti] != null)
-					rows.push([ time, _('Process RSS'), label, fmt_kb(p.rss_kb[ti]) ]);
-			}
-		}
-	}
-
-	state.detailRows = rows;
-	state.detailShown = Math.min(100, rows.length);
-}
-
-function render_detail() {
-	var tbody = state.refs.data_detail_body;
-	var note = state.refs.data_detail_note;
-	var more = state.refs.data_detail_more;
-	var rows = state.detailRows || [];
-	var shown = Math.min(state.detailShown || 0, rows.length);
-
-	if (!tbody)
-		return;
-
-	while (tbody.firstChild)
-		tbody.removeChild(tbody.firstChild);
-
-	if (!rows.length) {
-		if (note)
-			note.textContent = _('No samples in the selected range.');
-		if (more)
-			more.classList.add('sd-hidden');
-		return;
-	}
-
-	for (var i = 0; i < shown; i++) {
-		tbody.appendChild(E('tr', {}, [
-			E('td', { 'class': 'sd-num' }, rows[i][0]),
-			E('td', {}, rows[i][1]),
-			E('td', {}, rows[i][2]),
-			E('td', { 'class': 'sd-num' }, rows[i][3])
-		]));
-	}
-
-	if (note)
-		note.textContent = _('Showing ') + shown + _(' of ') + rows.length +
-			_(' detail rows, newest first.');
-	if (more) {
-		if (shown < rows.length)
-			more.classList.remove('sd-hidden');
-		else
-			more.classList.add('sd-hidden');
-	}
 }
 
 function last_value(arr) {
@@ -2016,10 +1768,6 @@ function clear_history(msgEl) {
 					_(' rows, process ') + (res.deleted ? res.deleted.process : 0) + _(' rows.');
 			}
 
-			var other = msg === state.refs.data_msg ? state.refs.settings_clear_msg : state.refs.data_msg;
-			if (other)
-				other.textContent = '';
-
 			update_status();
 			load_settings();
 			clear_data_views();
@@ -2052,10 +1800,8 @@ return view.extend({
 		refs.kpi_cpu_hint = E('div', { 'class': 'sd-kpi-hint sd-muted' }, _('Waiting for data'));
 		refs.kpi_mem = E('div', { 'class': 'sd-kpi-value' }, '—');
 		refs.kpi_mem_hint = E('div', { 'class': 'sd-kpi-hint sd-muted' }, _('Waiting for data'));
-		refs.kpi_disk = E('div', { 'class': 'sd-kpi-value' }, '—');
-		refs.kpi_disk_hint = E('div', { 'class': 'sd-kpi-hint sd-muted' }, _('Waiting for data'));
-		refs.kpi_proc = E('div', { 'class': 'sd-kpi-value' }, '—');
-		refs.kpi_proc_hint = E('div', { 'class': 'sd-kpi-hint sd-muted' }, _('Waiting for data'));
+		refs.kpi_io_read = E('span', {}, '—');
+		refs.kpi_io_write = E('span', {}, '—');
 
 		refs.status_dot = E('span', { 'class': 'sd-dot warn', 'aria-hidden': 'true' });
 		refs.status_text = E('strong', {}, _('Detecting…'));
@@ -2071,11 +1817,27 @@ return view.extend({
 		refs.status_latest = E('span', {}, '—');
 		refs.status_counts = E('span', {}, '');
 		refs.status_retention = E('span', {}, '');
+		refs.start_btn = E('button', {
+			'type': 'button',
+			'class': 'sd-btn sd-btn-primary',
+			'click': function(ev) {
+				ev.preventDefault();
+				service_action('start');
+			}
+		}, _('Start'));
+		refs.stop_btn = E('button', {
+			'type': 'button',
+			'class': 'sd-btn sd-btn-danger',
+			'click': function(ev) {
+				ev.preventDefault();
+				service_action('stop');
+			}
+		}, _('Stop'));
+		refs.service_msg = E('span', { 'class': 'sd-service-msg', 'aria-live': 'polite' }, '');
+		update_service_buttons();
 
 		refs.chart_realtime_cpu = E('div', { 'id': 'sd-chart-rt-cpu', 'class': 'sd-chart' });
 		refs.chart_realtime_mem = E('div', { 'id': 'sd-chart-rt-mem', 'class': 'sd-chart' });
-		refs.chart_realtime_disk = E('div', { 'id': 'sd-chart-rt-disk', 'class': 'sd-chart' });
-		refs.disks = E('div', { 'class': 'sd-disks' });
 		refs.realtime_msg = E('div', { 'class': 'sd-msg', 'aria-live': 'polite' }, '');
 		refs.realtime_retry = E('button', {
 			'type': 'button',
@@ -2085,16 +1847,10 @@ return view.extend({
 				retry_live();
 			}
 		}, _('Retry now'));
-		refs.pause_btn = E('button', {
-			'type': 'button',
-			'class': 'sd-btn',
-			'aria-pressed': 'false',
-			'click': function(ev) {
-				ev.preventDefault();
-				toggle_pause();
-			}
-		}, _('Pause refresh'));
-		refs.live_note = E('span', { 'class': 'sd-muted' }, _('Pausing only suspends browser refresh; history collection continues.'));
+		refs.realtime_notice = E('div', { 'class': 'sd-card sd-hidden' }, [
+			E('div', { 'class': 'sd-actions' }, [ refs.realtime_retry ]),
+			refs.realtime_msg
+		]);
 		refs.proc_filter = E('input', { 'id': 'sd-proc-filter', 'type': 'text', 'placeholder': _('Filter name / command line / PID') });
 		refs.proc_scope = E('select', { 'id': 'sd-proc-scope' }, [
 			E('option', { 'value': 'all' }, _('All processes')),
@@ -2129,19 +1885,20 @@ return view.extend({
 					refs.kpi_mem, refs.kpi_mem_hint
 				]),
 				E('div', { 'class': 'sd-card sd-kpi' }, [
-					E('div', { 'class': 'sd-kpi-title' }, _('Root partition usage')),
-					refs.kpi_disk, refs.kpi_disk_hint
-				]),
-				E('div', { 'class': 'sd-card sd-kpi' }, [
-					E('div', { 'class': 'sd-kpi-title' }, _('Process count')),
-					refs.kpi_proc, refs.kpi_proc_hint
+					E('div', { 'class': 'sd-kpi-title' }, _('Disk read/write')),
+					E('div', { 'class': 'sd-kpi-io' }, [
+						E('div', { 'class': 'sd-kpi-io-row' }, [
+							E('span', { 'class': 'sd-kpi-io-label' }, _('Read')),
+							refs.kpi_io_read
+						]),
+						E('div', { 'class': 'sd-kpi-io-row' }, [
+							E('span', { 'class': 'sd-kpi-io-label' }, _('Write')),
+							refs.kpi_io_write
+						])
+					])
 				])
 			]),
-			E('div', { 'class': 'sd-card' }, [
-				E('div', { 'class': 'sd-actions' }, [ refs.pause_btn, refs.realtime_retry ]),
-				refs.live_note,
-				refs.realtime_msg
-			]),
+			refs.realtime_notice,
 			E('div', { 'class': 'sd-chart-grid' }, [
 				E('div', { 'class': 'sd-card sd-chart-card' }, [
 					E('div', { 'class': 'sd-chart-head' }, [
@@ -2156,18 +1913,7 @@ return view.extend({
 						E('span', { 'class': 'sd-chart-note sd-muted' }, _('Browser local time'))
 					]),
 					refs.chart_realtime_mem
-				]),
-				E('div', { 'class': 'sd-card sd-chart-card' }, [
-					E('div', { 'class': 'sd-chart-head' }, [
-						E('h3', { 'class': 'sd-panel-title' }, _('Root disk usage, last 5 minutes')),
-						E('span', { 'class': 'sd-chart-note sd-muted' }, _('Browser local time'))
-					]),
-					refs.chart_realtime_disk
 				])
-			]),
-			E('div', { 'class': 'sd-card' }, [
-				E('h3', { 'class': 'sd-panel-title' }, _('Mount point usage')),
-				refs.disks
 			]),
 			E('div', { 'class': 'sd-card' }, [
 				E('div', { 'class': 'sd-toolbar' }, [
@@ -2206,7 +1952,7 @@ return view.extend({
 		]);
 
 		refs.settings_msg = E('div', { 'class': 'sd-msg', 'aria-live': 'polite' }, '');
-		refs.settings_readonly = E('div', { 'class': 'sd-note sd-hidden' }, _('Read-only access: saving settings and clearing history are disabled.'));
+		refs.settings_readonly = E('div', { 'class': 'sd-note sd-hidden' }, _('Read-only access: settings, service control, and history clearing are disabled.'));
 		refs.set_enabled = E('input', { 'id': 'sd-set-enabled', 'type': 'checkbox' });
 		refs.set_realtime = E('input', { 'id': 'sd-set-realtime', 'type': 'number', 'min': '1', 'max': '10' });
 		refs.set_system = E('input', { 'id': 'sd-set-system', 'type': 'number', 'min': '10', 'max': '300' });
@@ -2216,8 +1962,6 @@ return view.extend({
 		refs.set_maxdb = E('input', { 'id': 'sd-set-maxdb', 'type': 'number', 'min': '5', 'max': '2048' });
 		refs.set_topcpu = E('input', { 'id': 'sd-set-topcpu', 'type': 'number', 'min': '3', 'max': '50' });
 		refs.set_topmem = E('input', { 'id': 'sd-set-topmem', 'type': 'number', 'min': '3', 'max': '50' });
-		refs.set_mount_box = E('div', { 'class': 'sd-mount-grid', 'role': 'group', 'aria-label': _('Monitored mount points') });
-		refs.set_mount_list = refs.set_mount_box;
 		[ refs.set_realtime, refs.set_system, refs.set_process, refs.set_flush,
 			refs.set_retention, refs.set_maxdb, refs.set_topcpu, refs.set_topmem
 		].forEach(function(el) {
@@ -2236,15 +1980,6 @@ return view.extend({
 		refs.set_error = E('span', {}, '—');
 		refs.set_defaults = E('div', { 'class': 'sd-note' }, '');
 		refs.save_btn = E('button', { 'type': 'submit', 'class': 'sd-btn sd-btn-primary' }, _('Save settings'));
-		refs.settings_clear_msg = E('div', { 'class': 'sd-msg', 'aria-live': 'polite' }, '');
-		refs.settings_clear = E('button', {
-			'type': 'button',
-			'class': 'sd-btn sd-btn-danger',
-			'click': function(ev) {
-				ev.preventDefault();
-				clear_history(refs.settings_clear_msg);
-			}
-		}, _('Clear all history'));
 
 		refs.set_topcpu.addEventListener('input', update_top_estimate);
 		refs.set_topmem.addEventListener('input', update_top_estimate);
@@ -2290,11 +2025,6 @@ return view.extend({
 					]),
 					E('div', { 'class': 'sd-field' }, [
 						E('label', { 'for': 'sd-set-topmem' }, _('Top memory processes (3–50)')), refs.set_topmem
-					]),
-					E('fieldset', { 'class': 'sd-field sd-mounts-field' }, [
-						E('legend', {}, _('Monitored mount points')),
-						E('div', { 'class': 'sd-muted' }, _('Select one or more detected filesystems. Temporary and virtual filesystems are excluded.')),
-						refs.set_mount_box
 					])
 				]),
 				refs.set_top_estimate,
@@ -2323,12 +2053,6 @@ return view.extend({
 					}, _('Reload'))
 				]),
 				refs.settings_msg
-			]),
-			E('div', { 'class': 'sd-card sd-danger' }, [
-				E('h3', { 'class': 'sd-panel-title' }, _('Danger zone')),
-				E('p', { 'class': 'sd-muted' }, _('Clear all historical samples. This cannot be undone.')),
-				E('div', { 'class': 'sd-actions' }, [ refs.settings_clear ]),
-				refs.settings_clear_msg
 			])
 		]);
 
@@ -2345,24 +2069,10 @@ return view.extend({
 			E('option', { 'value': '1h' }, _('1 hour'))
 		]);
 		refs.data_limit = E('input', { 'id': 'sd-data-limit', 'type': 'number', 'min': '1', 'max': '5000', 'value': '2000' });
-		refs.data_mount_box = E('div', { 'class': 'sd-mount-grid', 'role': 'group', 'aria-label': _('Mount point filter') });
-		refs.data_mounts = refs.data_mount_box;
 		refs.data_process = E('input', { 'id': 'sd-data-process', 'type': 'text', 'placeholder': _('PID / name / command line, comma separated, up to 8 items') });
 		refs.data_msg = E('div', { 'class': 'sd-msg', 'aria-live': 'polite' }, '');
-		refs.data_tz_note = E('div', { 'class': 'sd-note' }, '');
 		refs.data_proc_note = E('div', { 'class': 'sd-muted' }, '');
 		refs.data_proc_body = E('tbody', {});
-		refs.data_detail_note = E('div', { 'class': 'sd-muted' }, '');
-		refs.data_detail_body = E('tbody', {});
-		refs.data_detail_more = E('button', {
-			'type': 'button',
-			'class': 'sd-btn sd-hidden',
-			'click': function(ev) {
-				ev.preventDefault();
-				state.detailShown += state.detailPage;
-				render_detail();
-			}
-		}, _('Load more'));
 		refs.data_query_btn = E('button', { 'type': 'button', 'class': 'sd-btn sd-btn-primary', 'click': function(ev) { ev.preventDefault(); run_query(); } }, _('Query'));
 		refs.data_reset_btn = E('button', {
 			'type': 'button',
@@ -2431,11 +2141,6 @@ return view.extend({
 						E('label', { 'for': 'sd-data-process' }, _('Process filter')), refs.data_process
 					])
 				]),
-				E('fieldset', { 'class': 'sd-mounts-field' }, [
-					E('legend', {}, _('Mount point filter')),
-					E('div', { 'class': 'sd-muted' }, _('Leave all unchecked to include all mounts.')),
-					refs.data_mount_box
-				]),
 				E('div', { 'class': 'sd-actions' }, [
 					E('label', { 'class': 'sd-check', 'for': 'sd-data-cpu' }, [ refs.data_cpu, _('CPU') ]),
 					E('label', { 'class': 'sd-check', 'for': 'sd-data-memory' }, [ refs.data_memory, _('Memory') ]),
@@ -2445,7 +2150,6 @@ return view.extend({
 					refs.data_reset_btn,
 					refs.data_clear_btn
 				]),
-				refs.data_tz_note,
 				refs.data_msg
 			]),
 			refs.data_cpu_chart_card,
@@ -2453,24 +2157,6 @@ return view.extend({
 			refs.data_disk_chart_card,
 			refs.data_proc_cpu_chart_card,
 			refs.data_proc_mem_chart_card,
-			E('div', { 'class': 'sd-card' }, [
-				E('h3', { 'class': 'sd-panel-title' }, _('Sample details')),
-				refs.data_detail_note,
-				E('div', { 'class': 'sd-table-wrap sd-detail-wrap' }, [
-					E('table', { 'class': 'sd-table sd-detail-table' }, [
-						E('thead', {}, [
-							E('tr', {}, [
-								E('th', {}, _('Time (descending)')),
-								E('th', {}, _('Metric')),
-								E('th', {}, _('Object')),
-								E('th', {}, _('Value'))
-							])
-						]),
-						refs.data_detail_body
-					])
-				]),
-				E('div', { 'class': 'sd-actions' }, [ refs.data_detail_more ])
-			]),
 			E('div', { 'class': 'sd-card' }, [
 				E('h3', { 'class': 'sd-panel-title' }, _('Process history summary')),
 				refs.data_proc_note,
@@ -2508,16 +2194,21 @@ return view.extend({
 					refs.status_retention
 				]),
 				E('span', { 'class': 'sd-spacer' }),
-				E('button', {
-					'type': 'button',
-					'class': 'sd-btn sd-btn-primary',
-					'click': function(ev) {
-						ev.preventDefault();
-						update_status();
-						if (!state.inflight)
-							poll_realtime();
-					}
-				}, _('Refresh'))
+				refs.service_msg,
+				E('div', { 'class': 'sd-service-actions' }, [
+					refs.start_btn,
+					refs.stop_btn,
+					E('button', {
+						'type': 'button',
+						'class': 'sd-btn',
+						'click': function(ev) {
+							ev.preventDefault();
+							update_status();
+							if (!state.inflight)
+								poll_realtime();
+						}
+					}, _('Refresh'))
+				])
 			]),
 			E('div', { 'class': 'sd-tabs', 'role': 'tablist', 'aria-label': _('Runtime Monitor page') }, [
 				tab_button('realtime', _('Realtime')),

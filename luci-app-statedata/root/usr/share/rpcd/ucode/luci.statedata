@@ -5,7 +5,7 @@
 import { access, readfile, writefile, unlink, mkdir, stat, popen } from 'fs';
 import { cursor } from 'uci';
 
-const VERSION = '0.1.0';
+const VERSION = '0.0.1';
 const LIVE_FILE = '/tmp/statedata/live.json';
 const DB_DIR = '/etc/statedata';
 const DB_FILE = DB_DIR + '/statedata.db';
@@ -21,8 +21,8 @@ let tmp_seq = 0;
 const DEFAULTS = {
 	enabled: true,
 	realtime_interval: 2,
-	system_interval: 30,
-	process_interval: 60,
+	system_interval: 10,
+	process_interval: 10,
 	flush_interval: 60,
 	retention_days: 30,
 	max_db_mb: 200,
@@ -721,8 +721,9 @@ function validate_mounts(value) {
 
 function run_service(action) {
 	let proc = popen('/etc/init.d/statedata ' + action + ' >/dev/null 2>&1');
-	if (proc)
-		proc.close();
+	if (!proc)
+		return -1;
+	return proc.close();
 }
 
 function settings_set(request) {
@@ -807,6 +808,38 @@ function settings_set(request) {
 		config: read_config(),
 		warnings: warnings
 	};
+}
+
+function service_start() {
+	let config = read_config();
+
+	if (!config.enabled) {
+		let ctx = cursor();
+		ctx.set('statedata', 'main', 'enabled', '1');
+		if (!ctx.commit('statedata'))
+			return api_error('E_DB', 'failed to save UCI configuration');
+	}
+
+	if (run_service('start') != 0)
+		return api_error('E_INTERNAL', 'failed to start collector');
+
+	return { ok: true, enabled: true };
+}
+
+function service_stop() {
+	let config = read_config();
+
+	if (config.enabled) {
+		let ctx = cursor();
+		ctx.set('statedata', 'main', 'enabled', '0');
+		if (!ctx.commit('statedata'))
+			return api_error('E_DB', 'failed to save UCI configuration');
+	}
+
+	if (run_service('stop') != 0)
+		return api_error('E_INTERNAL', 'failed to stop collector');
+
+	return { ok: true, enabled: false };
 }
 
 function clear_history() {
@@ -910,6 +943,7 @@ const methods = {
 				pid: live != null && live.pid != null ? int(live.pid) : null,
 				uptime: live != null && live.uptime != null ? int(live.uptime) : null,
 				version: VERSION,
+				enabled: config.enabled,
 				db_path: DB_FILE,
 				db_size: db_size(),
 				wal_size: db_wal_size(),
@@ -969,6 +1003,18 @@ const methods = {
 		args: { config: {} },
 		call: function(request) {
 			return settings_set(request.args || {});
+		}
+	},
+
+	start: {
+		call: function() {
+			return service_start();
+		}
+	},
+
+	stop: {
+		call: function() {
+			return service_stop();
 		}
 	},
 

@@ -4,7 +4,7 @@
 
 if [ -x /sbin/uci ] && [ -f /etc/config/luci ]; then
 	uci -q get luci.languages.zh_cn >/dev/null 2>&1 || {
-		uci set luci.languages.zh_cn='简体中文 (Simplified Chinese)'
+		uci set luci.languages.zh_cn='Chinese (Simplified)'
 		uci commit luci
 	}
 fi

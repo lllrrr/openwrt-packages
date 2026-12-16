@@ -44,6 +44,9 @@ assert.strictEqual(
 	'Parameter out of range (1–365)'
 );
 assert.strictEqual(api.api_error_text({ code: 'E_DB', message: 'failed to query history' }), 'Failed to query history');
+assert.strictEqual(api.api_error_text({ code: 'E_INTERNAL', message: 'failed to start collector' }), 'Failed to start collector');
+assert.strictEqual(api.api_error_text({ code: 'E_INTERNAL', message: 'failed to stop collector' }), 'Failed to stop collector');
+assert.strictEqual(api.api_error_text({ code: 'E_INTERNAL', message: 'unexpected failure' }), 'Request failed');
 assert.strictEqual(api.api_error_text({ code: 'E_NO_DATA', message: 'collector has not produced a sample yet' }), 'Collector has not produced a sample yet');
 assert.strictEqual(api.api_error_text({ code: 'E_OTHER', message: 'boom' }), 'boom');
 assert.strictEqual(api.api_error_text(null), 'Request failed');

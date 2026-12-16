@@ -6,7 +6,7 @@ import { readfile, writefile, rename, unlink, mkdir, chmod, stat, popen, lsdir }
 import { cursor } from 'uci';
 import { init, interval, signal, run, end } from 'uloop';
 
-const VERSION = '0.1.0';
+const VERSION = '0.0.1';
 const LIVE_DIR = '/tmp/statedata';
 const LIVE_FILE = LIVE_DIR + '/live.json';
 const DB_DIR = '/etc/statedata';
@@ -24,6 +24,8 @@ let prev_proc_cpu = null;
 let prev_proc = {};
 let last_procs = { list: [], live: [], truncated: false, count: 0 };
 let last_disks = [];
+let prev_diskstat = null;
+let last_disk_io = { read_bps: 0, write_bps: 0 };
 let sys_buf = [];
 let disk_buf = [];
 let proc_buf = [];
@@ -59,8 +61,8 @@ function load_cfg() {
 	cfg = {
 		enabled: enabled == null || enabled == '1',
 		realtime_interval: cfg_int('realtime_interval', 2, 1, 10),
-		system_interval: cfg_int('system_interval', 30, 10, 300),
-		process_interval: cfg_int('process_interval', 60, 10, 600),
+		system_interval: cfg_int('system_interval', 10, 10, 300),
+		process_interval: cfg_int('process_interval', 10, 10, 600),
 		flush_interval: cfg_int('flush_interval', 60, 30, 600),
 		retention_days: cfg_int('retention_days', 30, 1, 365),
 		max_db_mb: cfg_int('max_db_mb', 200, 5, 2048),
@@ -361,6 +363,76 @@ function read_disks() {
 	return rows;
 }
 
+function read_disk_io() {
+	let raw = readfile('/proc/diskstats');
+	let names = null;
+	let wanted = {};
+	let read_sectors = 0;
+	let write_sectors = 0;
+	let now = time();
+
+	if (raw != null) {
+		try {
+			names = lsdir('/sys/block');
+		}
+		catch (e) {
+			names = null;
+		}
+
+		if (names != null) {
+			for (let i = 0; i < length(names); i++) {
+				let name = names[i];
+				let slaves = null;
+
+				if (match(name, /^(loop|ram|zram)/))
+					continue;
+
+				try {
+					slaves = lsdir('/sys/block/' + name + '/slaves');
+				}
+				catch (e) {
+					slaves = null;
+				}
+
+				if (slaves != null && length(slaves) > 0)
+					continue;
+
+				wanted[name] = true;
+			}
+
+			let lines = split(raw, '\n');
+			for (let i = 0; i < length(lines); i++) {
+				let m = match(lines[i], /^\s*\d+\s+\d+\s+(\S+)\s+\d+\s+\d+\s+(\d+)\s+\d+\s+\d+\s+\d+\s+(\d+)\s+/);
+
+				if (m == null || wanted[m[1]] != true)
+					continue;
+
+				read_sectors += int(m[2]);
+				write_sectors += int(m[3]);
+			}
+		}
+	}
+
+	if (prev_diskstat != null && now > prev_diskstat.ts) {
+		let dt = now - prev_diskstat.ts;
+		let dr = read_sectors - prev_diskstat.read;
+		let dw = write_sectors - prev_diskstat.write;
+
+		if (dr > 0)
+			last_disk_io.read_bps = round1(dr * 512.0 / dt);
+		else
+			last_disk_io.read_bps = 0;
+		if (dw > 0)
+			last_disk_io.write_bps = round1(dw * 512.0 / dt);
+		else
+			last_disk_io.write_bps = 0;
+	}
+
+	prev_diskstat = { ts: now, read: read_sectors, write: write_sectors };
+
+	return last_disk_io;
+}
+
 function read_processes(cpu, mem) {
 	let names, list = [], next = {};
 	let proc_delta = 0;
@@ -533,7 +605,7 @@ function self_pid() {
 	return m != null ? int(m[1]) : null;
 }
 
-function write_live(ts, cpu, mem, load, disks, procs) {
+function write_live(ts, cpu, mem, load, disks, procs, disk_io) {
 	let tmp = LIVE_FILE + '.tmp.' + ts;
 	let obj = {
 		ts: ts,
@@ -555,6 +627,7 @@ function write_live(ts, cpu, mem, load, disks, procs) {
 			load15: load.load15
 		},
 		memory: mem != null ? mem : {},
+		disk_io: disk_io != null ? disk_io : { read_bps: 0, write_bps: 0 },
 		disks: disks,
 		processes: procs.live,
 		proc_count: procs.count,
@@ -686,6 +759,7 @@ function tick(baseline) {
 	let cpu = read_cpu();
 	let mem = read_mem();
 	let load = read_load();
+	let disk_io = read_disk_io();
 	let procs = last_procs;
 	let disks = last_disks;
 	let due_system = !baseline && now - last_system >= cfg.system_interval;
@@ -701,7 +775,7 @@ function tick(baseline) {
 		last_disks = disks;
 	}
 
-	write_live(now, cpu, mem, load, disks, procs);
+	write_live(now, cpu, mem, load, disks, procs, disk_io);
 
 	if (baseline) {
 		last_system = now;
@@ -751,7 +825,7 @@ function main() {
 		exit(1);
 	}
 
-	write_live(time(), read_cpu(), read_mem(), read_load(), read_disks(), { list: [], live: [], truncated: false, count: 0 });
+	write_live(time(), read_cpu(), read_mem(), read_load(), read_disks(), { list: [], live: [], truncated: false, count: 0 }, read_disk_io());
 	tick(true);
 
 	realtime_timer = interval(cfg.realtime_interval * 1000, function() {

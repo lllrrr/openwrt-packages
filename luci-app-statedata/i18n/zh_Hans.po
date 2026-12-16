@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-statedata 0.1.0\n"
+"Project-Id-Version: luci-app-statedata 0.0.1\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Language: zh_Hans\n"
@@ -19,9 +19,6 @@ msgstr " 个时间点，分辨率 "
 
 msgid "processes (Top N history; process CPU is per-core, 100% = one core)"
 msgstr " 个进程（Top N 历史，进程 CPU 为单核 100% 口径）"
-
-msgid "free"
-msgstr " 可用"
 
 msgid "rows."
 msgstr " 条。"
@@ -104,9 +101,6 @@ msgstr "内存（KB）"
 msgid "Resolution"
 msgstr "分辨率"
 
-msgid "List truncated; showing top processes only"
-msgstr "列表已截断，仅显示 Top 进程"
-
 msgid "Refresh"
 msgstr "刷新"
 
@@ -154,12 +148,6 @@ msgstr "已清空历史：系统 "
 
 msgid "Start time"
 msgstr "开始时间"
-
-msgid "Current process count"
-msgstr "当前进程总数"
-
-msgid "Mount point usage"
-msgstr "挂载点使用率"
 
 msgid "Sort by CPU"
 msgstr "按 CPU 排序"
@@ -221,12 +209,6 @@ msgstr "最新 RSS"
 msgid "No matching process history; only processes in the Top N are saved."
 msgstr "未匹配到进程历史；只有进入 Top N 的进程才会保存历史。"
 
-msgid "No mount points detected."
-msgstr "未检测到挂载点。"
-
-msgid "Root mount point not detected"
-msgstr "未检测到根挂载点"
-
 msgid "Query"
 msgstr "查询"
 
@@ -238,9 +220,6 @@ msgstr "查询失败："
 
 msgid "Query complete:"
 msgstr "查询完成："
-
-msgid "Root partition usage"
-msgstr "根分区使用率"
 
 msgid "Root partition free"
 msgstr "根分区可用"
@@ -284,6 +263,15 @@ msgstr "磁盘"
 msgid "Disk usage (%)"
 msgstr "磁盘使用率（%）"
 
+msgid "Disk read/write"
+msgstr "磁盘读写"
+
+msgid "Read"
+msgstr "读取"
+
+msgid "Write"
+msgstr "写入"
+
 msgid "Waiting for data"
 msgstr "等待数据"
 
@@ -301,9 +289,6 @@ msgstr "自动"
 
 msgid "Select at least one metric."
 msgstr "至少选择一个指标。"
-
-msgid "At least one mount point is required."
-msgstr "至少需要一个监控挂载点。"
 
 msgid "Please correct the highlighted values."
 msgstr "请修正标红的数值。"
@@ -338,9 +323,6 @@ msgstr "进程 RSS（KB）"
 msgid "Process history summary"
 msgstr "进程历史摘要"
 
-msgid "Process count"
-msgstr "进程数"
-
 msgid "Process filter"
 msgstr "进程过滤"
 
@@ -365,8 +347,8 @@ msgstr "采集服务已按新配置重启。"
 msgid "Reload"
 msgstr "重新读取"
 
-msgid "Defaults: realtime 2s · system 30s · process 60s · retention 30 days · 200 MB"
-msgstr "默认值：实时 2 秒 · 系统 30 秒 · 进程 60 秒 · 保留 30 天 · 200 MB"
+msgid "Defaults: realtime 2s · system 10s · process 10s · retention 30 days · 200 MB"
+msgstr "默认值：实时 2 秒 · 系统 10 秒 · 进程 10 秒 · 保留 30 天 · 200 MB"
 
 msgid "(truncated)"
 msgstr "（已截断）"
@@ -485,17 +467,11 @@ msgstr "采集器报告错误"
 msgid "All processes"
 msgstr "全部进程"
 
-msgid "Available"
-msgstr "可用"
-
 msgid "CPU usage, last 5 minutes"
 msgstr "最近 5 分钟 CPU 使用率"
 
 msgid "Cancel"
 msgstr "取消"
-
-msgid "Clear all historical samples. This cannot be undone."
-msgstr "清除全部历史样本，此操作无法撤销。"
 
 msgid "Clear all history"
 msgstr "清除全部历史"
@@ -514,15 +490,6 @@ msgstr "采集器报告错误："
 
 msgid "Collector uptime"
 msgstr "采集器运行时长"
-
-msgid "Danger zone"
-msgstr "危险操作"
-
-msgid "Disk %"
-msgstr "磁盘 %"
-
-msgid "Disk usage"
-msgstr "磁盘使用率"
 
 msgid "Estimated history volume:"
 msgstr "预计历史数据量："
@@ -545,14 +512,8 @@ msgstr "最近 7 天"
 msgid "Last error"
 msgstr "最近错误"
 
-msgid "Leave all unchecked to include all mounts."
-msgstr "全部不选表示包含所有挂载点。"
-
 msgid "Live data is stale; the collector may have stopped."
 msgstr "实时数据已过期，采集器可能已停止。"
-
-msgid "Load more"
-msgstr "加载更多"
 
 msgid "MB per day at the current intervals and Top N (system and process rows only)."
 msgstr "MB/天（按当前采样间隔与 Top N，仅系统与进程记录）。"
@@ -560,38 +521,11 @@ msgstr "MB/天（按当前采样间隔与 Top N，仅系统与进程记录）。
 msgid "Memory usage, last 5 minutes"
 msgstr "最近 5 分钟内存使用率"
 
-msgid "Metric"
-msgstr "指标"
-
-msgid "Monitored mount points"
-msgstr "监控的挂载点"
-
-msgid "Mount point filter"
-msgstr "挂载点筛选"
-
 msgid "No data in the selected range."
 msgstr "所选时间范围内没有数据。"
 
 msgid "No live sample yet; the collector may not be running."
 msgstr "尚无实时样本，采集器可能未运行。"
-
-msgid "No samples in the selected range."
-msgstr "所选时间范围内没有样本。"
-
-msgid "Object"
-msgstr "对象"
-
-msgid "Pause refresh"
-msgstr "暂停刷新"
-
-msgid "Pausing only suspends browser refresh; history collection continues."
-msgstr "暂停仅停止浏览器刷新，历史采集继续进行。"
-
-msgid "Process CPU"
-msgstr "进程 CPU"
-
-msgid "Process RSS"
-msgstr "进程 RSS"
 
 msgid "Process scope"
 msgstr "进程范围"
@@ -599,17 +533,8 @@ msgstr "进程范围"
 msgid "Quick range"
 msgstr "快捷时间范围"
 
-msgid "Read-only access: saving settings and clearing history are disabled."
-msgstr "只读权限：保存设置和清除历史已禁用。"
-
-msgid "Realtime refresh paused."
-msgstr "实时刷新已暂停。"
-
 msgid "Reset"
 msgstr "重置"
-
-msgid "Resume refresh"
-msgstr "继续刷新"
 
 msgid "Retention:"
 msgstr "保留时间："
@@ -620,20 +545,11 @@ msgstr "保留时间：不可用"
 msgid "Retry now"
 msgstr "立即重试"
 
-msgid "Root disk usage, last 5 minutes"
-msgstr "最近 5 分钟根分区磁盘使用率"
-
-msgid "Run a query to view sample details."
-msgstr "运行查询后查看样本明细。"
+msgid "Run a query to view history data."
+msgstr "运行查询后查看历史数据。"
 
 msgid "Runtime Monitor page"
 msgstr "运行监控页面"
-
-msgid "Sample details"
-msgstr "样本明细"
-
-msgid "Select one or more detected filesystems. Temporary and virtual filesystems are excluded."
-msgstr "选择一个或多个检测到的文件系统，临时和虚拟文件系统已排除。"
 
 msgid "The server truncated the all-process snapshot; showing top processes only."
 msgstr "服务端截断了全部进程快照，当前仅显示 Top 进程。"
@@ -641,32 +557,14 @@ msgstr "服务端截断了全部进程快照，当前仅显示 Top 进程。"
 msgid "This deletes all CPU, memory, disk and process history. It cannot be undone."
 msgstr "将删除全部 CPU、内存、磁盘和进程历史，此操作无法撤销。"
 
-msgid "Time (descending)"
-msgstr "时间（倒序）"
-
-msgid "Times use the browser time zone"
-msgstr "时间使用浏览器本地时区"
-
 msgid "Top N only"
 msgstr "仅 Top N"
-
-msgid "Used"
-msgstr "已用"
-
-msgid "Value"
-msgstr "数值"
 
 msgid "days · cap"
 msgstr "天 · 上限"
 
-msgid "detail rows, newest first."
-msgstr " 条明细，最新在前。"
-
-msgid "of"
-msgstr " / "
-
 msgid "Limit must be between 1 and 5000."
-msgstr "明细条数必须在 1 到 5000 之间。"
+msgstr "最大点数必须在 1 到 5000 之间。"
 
 msgid "Up to 8 process filters are allowed."
 msgstr "进程过滤条件最多 8 个。"
@@ -679,3 +577,36 @@ msgstr "可用 KB"
 
 msgid "Used %"
 msgstr "使用率 %"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Starting collector…"
+msgstr "正在启动采集器…"
+
+msgid "Stopping collector…"
+msgstr "正在停止采集器…"
+
+msgid "Collector started."
+msgstr "采集器已启动。"
+
+msgid "Collector stopped."
+msgstr "采集器已停止。"
+
+msgid "Start failed:"
+msgstr "启动失败："
+
+msgid "Stop failed:"
+msgstr "停止失败："
+
+msgid "Failed to start collector"
+msgstr "启动采集器失败"
+
+msgid "Failed to stop collector"
+msgstr "停止采集器失败"
+
+msgid "Read-only access: settings, service control, and history clearing are disabled."
+msgstr "只读访问：设置、服务控制和清除历史均不可用。"
