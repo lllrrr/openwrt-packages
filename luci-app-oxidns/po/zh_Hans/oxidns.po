@@ -226,6 +226,9 @@ msgstr "内核建议"
 msgid "Core repository"
 msgstr "内核仓库"
 
+msgid "Core updates are pinned by firmware. The latest-release check is disabled; the firmware controls which version may be installed."
+msgstr "核心更新已被固件固定版本。最新版本检查已禁用；由固件决定可安装的版本。"
+
 msgid "Could not generate credentials."
 msgstr "无法生成凭据。"
 
@@ -325,6 +328,9 @@ msgstr "禁用"
 msgid "Disabled"
 msgstr "已禁用"
 
+msgid "Disabled (firmware pinned)"
+msgstr "已禁用（固件已固定版本）"
+
 msgid "Disabled by default. Enabling it permits installing an uploaded core archive; the upload permission is also controlled by the separate luci-app-oxidns-core-upload ACL group. Only enable it for trusted administrators."
 msgstr "默认关闭。开启后允许安装上传的内核归档；上传权限还受独立的 luci-app-oxidns-core-upload ACL 组控制。请仅为可信管理员开启。"
 
@@ -349,6 +355,9 @@ msgstr "下载 release 元数据"
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr "编辑、校验并保存完整的 OxiDNS YAML 配置文件。"
 
+msgid "Firmware pinned release"
+msgstr "固件固定版本"
+
 msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
 msgstr "劫持规则已生效，但 OxiDNS 未在目标端口监听。在服务启动前，局域网 DNS 解析可能失败。"
 
@@ -366,6 +375,9 @@ msgstr "搜索指标原始名或中文标签"
 
 msgid "Unknown"
 msgstr "未知"
+
+msgid "Update check"
+msgstr "更新检查"
 
 msgid "Violet outline = already shown on another tab. Values are process counters since core start."
 msgstr "紫色边框 = 该指标已在其他页展示；数值为核心启动以来的累计计数。"

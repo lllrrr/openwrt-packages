@@ -1,6 +1,6 @@
 {
 	"admin/status/statedata": {
-		"title": "StateData",
+		"title": "Runtime Monitor",
 		"order": 60,
 		"action": {
 			"type": "view",

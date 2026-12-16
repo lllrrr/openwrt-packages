@@ -770,17 +770,24 @@ config_bootstrap_warnings() {
 }
 
 # Emit a JSON array of non-blocking bootstrap warnings for a config file.
+# A2/A3: collect hosts into a temp file instead of piping into `while` (ash
+# runs the loop in a subshell, so BW_SEP never survives to the next item and
+# multiple warnings lose their comma); encode each message with json_string
+# so quotes/backslashes/control bytes in a host cannot break the RPC JSON.
 emit_bootstrap_warnings_json() {
 	BW_WARN_FILE="$1"
 	[ -r "$BW_WARN_FILE" ] || { printf '[]'; return 0; }
+	BW_HOSTS="$(mktemp "$TMP_ROOT/oxidns-bw.XXXXXX")" || { printf '[]'; return 0; }
+	config_bootstrap_warnings "$BW_WARN_FILE" > "$BW_HOSTS"
 	BW_SEP=""
 	printf '['
-	config_bootstrap_warnings "$BW_WARN_FILE" | while IFS= read -r BW_HOST; do
+	while IFS= read -r BW_HOST; do
 		[ -n "$BW_HOST" ] || continue
 		printf '%s' "$BW_SEP"
-		printf '"Encrypted upstream host %s has no Dial address or Bootstrap server. When dnsmasq forwards queries to OxiDNS, resolving this host can loop back to OxiDNS."' "$BW_HOST"
+		json_string "Encrypted upstream host $BW_HOST has no Dial address or Bootstrap server. When dnsmasq forwards queries to OxiDNS, resolving this host can loop back to OxiDNS."
 		BW_SEP=","
-	done
+	done < "$BW_HOSTS"
+	rm -f "$BW_HOSTS"
 	printf ']'
 }
 
@@ -1815,16 +1822,57 @@ path_has_parent_ref() {
 	return 1
 }
 
+# R5: runtime path validation is intentionally separate from the deletion
+# allowlists (safe_remove_*). Those are conservative on purpose - they guard
+# recursive removal during core cleanup - so reusing them here rejected legal
+# custom config/work paths. Accept any path inside an OxiDNS-owned data tree,
+# but reject parent refs, symlinks, and anything under a system root.
+valid_oxidns_data_file() {
+	PATH_VALUE="$1"
+	case "$PATH_VALUE" in
+		/*) ;;
+		*) return 1 ;;
+	esac
+	[ -L "$PATH_VALUE" ] && return 1
+	[ -d "$PATH_VALUE" ] && return 1
+	RESOLVED="$(resolved_path "$PATH_VALUE")" || return 1
+	case "$RESOLVED" in
+		/etc/oxidns/*|/var/lib/oxidns/*|/tmp/oxidns-*/*|\
+		/srv/oxidns-*/*|/opt/oxidns-*/*)
+			return 0
+			;;
+	esac
+	return 1
+}
+
+valid_oxidns_data_dir() {
+	PATH_VALUE="$1"
+	case "$PATH_VALUE" in
+		/*) ;;
+		*) return 1 ;;
+	esac
+	[ -L "$PATH_VALUE" ] && return 1
+	[ -f "$PATH_VALUE" ] && return 1
+	RESOLVED="$(resolved_path "$PATH_VALUE")" || return 1
+	case "$RESOLVED" in
+		/var/lib/oxidns|/var/lib/oxidns/*|/tmp/oxidns-*|/tmp/oxidns-*/*|\
+		/srv/oxidns-*|/srv/oxidns-*/*|/opt/oxidns-*|/opt/oxidns-*/*)
+			return 0
+			;;
+	esac
+	return 1
+}
+
 valid_config_path_setting() {
 	PATH_VALUE="$1"
 	path_has_parent_ref "$PATH_VALUE" && return 1
-	safe_remove_config_path "$PATH_VALUE"
+	valid_oxidns_data_file "$PATH_VALUE"
 }
 
 valid_working_dir_setting() {
 	PATH_VALUE="$1"
 	path_has_parent_ref "$PATH_VALUE" && return 1
-	safe_remove_working_dir "$PATH_VALUE"
+	valid_oxidns_data_dir "$PATH_VALUE"
 }
 
 validate_config_file() {
@@ -1879,22 +1927,10 @@ emit_config_validate() {
 
 # Read api.http.listen from config.yaml. A bare ":port" or "0.0.0.0:port"
 # binds every interface; callers should prefer loopback for those.
+# L6: reuse the single config_api_listen parser so reload/metrics targets
+# can never drift from the WebUI URL derived from the same config file.
 api_listen_addr() {
-	[ -r "$CONFIG_PATH" ] || return 1
-	awk '
-function indent(s) { match(s, /[^ ]/); return RSTART ? RSTART - 1 : length(s) }
-/^api:[[:space:]]*(#.*)?$/ { inapi = 1; next }
-inapi && indent($0) == 0 && $0 !~ /^[[:space:]]*#/ { inapi = 0 }
-inapi {
-  if ($0 ~ /^[[:space:]]*http:[[:space:]]*(#.*)?$/) { level = indent($0); inhttp = 1; next }
-  if (inhttp && indent($0) <= level && $0 !~ /^[[:space:]]*#/) inhttp = 0
-  if (inhttp && $0 ~ /^[[:space:]]*listen:/) {
-    v = $0; sub(/^[^:]*:[[:space:]]*/, "", v)
-    gsub(/["'"'"']/, "", v); gsub(/[[:space:]]/, "", v)
-    print v; exit
-  }
-}
-' "$CONFIG_PATH"
+	config_api_listen
 }
 
 # Request an in-process reload via POST /api/reload and wait for
@@ -3212,9 +3248,19 @@ install_core_from_release() {
 		core_install_error "core_backup_failed" "cannot back up the current core before replacement" "backup_core" "dir=$CORE_TMP_DIR"
 		return 1
 	fi
+	# R4: helper to bring the pre-existing service back after any rollback.
+	# The service was stopped above only when it was running beforehand, so
+	# restoring it here keeps release installs consistent with the upload path.
+	restore_service_after_rollback() {
+		if [ "$SERVICE_WAS_RUNNING" = "1" ] && [ -x "$INIT" ]; then
+			"$INIT" start >/dev/null 2>&1 || true
+		fi
+	}
+
 	core_progress_command "install core files"
 	if ! install_core_files "$UNPACK_DIR"; then
 		restore_core_files || true
+		restore_service_after_rollback
 		core_install_error "core_install_failed" "failed to install the new core files; previous core restored" "install_files" "asset=$SELECT_ASSET_NAME"
 		return 1
 	fi
@@ -3223,6 +3269,7 @@ install_core_from_release() {
 		core_progress_command "install default config to $CONFIG_PATH"
 		if ! mkdir -p "$(dirname "$CONFIG_PATH")" || ! mv "$CONFIG_TMP" "$CONFIG_PATH"; then
 			restore_core_files || true
+			restore_service_after_rollback
 			core_install_error "config_install_failed" "failed to install the default configuration; previous core restored" "install_files" "config=$CONFIG_PATH"
 			return 1
 		fi
@@ -3241,7 +3288,9 @@ install_core_from_release() {
 		CONFIG_CHECK_OUTPUT="${CONFIG_CHECK_OUTPUT:-configuration check failed}"
 		core_progress_log "error" "$CONFIG_CHECK_OUTPUT"
 		# R1: never report success when the new core cannot load the config.
+		# R4: also restart the previously running service after restoring.
 		restore_core_files || true
+		restore_service_after_rollback
 		core_install_error "config_check_failed" "the new core failed the configuration check; previous core restored" "config_check" "${CONFIG_CHECK_OUTPUT:-config check failed}"
 		return 1
 	fi
@@ -3358,7 +3407,42 @@ emit_core_update_check() {
 		return 1
 	fi
 
-	RELEASE_URL="$(release_api_url "$CORE_REPOSITORY" latest)"
+	# T1: the check path must obey the same runtime-pin trust policy as the
+	# install path. Otherwise a pinned deployment (ALLOW_UNPINNED_RELEASE=0)
+	# would query releases/latest and advertise an update that update can
+	# never install. Mirror runtime_pin_policy from install_core_from_release:
+	#   rc=2 -> no pin and no opt-in: do not query latest at all
+	#   rc=0 -> pinned: check the pinned tag, not the mutable latest pointer
+	#   rc=1 -> explicit opt-in without pin: keep the latest behaviour
+	POLICY_RC=0
+	runtime_pin_policy core || POLICY_RC=$?
+	if [ "$POLICY_RC" -eq 2 ]; then
+		printf '{"ok":true'
+		printf ',"current_version":'
+		json_string "$CURRENT_VERSION"
+		printf ',"latest_version":'
+		json_string ""
+		printf ',"update_available":false'
+		printf ',"update_check":"disabled_by_pin_policy"'
+		printf ',"reason":'
+		json_string "core updates are pinned by firmware; set allow_unpinned_release=1 to enable latest checks"
+		printf ',"repository":'
+		json_string "$CORE_REPOSITORY"
+		printf ',"bundle":'
+		json_string "$CORE_BUNDLE"
+		printf ',"target":'
+		json_string "$RUST_TARGET"
+		printf '}\n'
+		core_progress_log "info" "update check disabled by runtime pin policy"
+		return 0
+	fi
+	CHECK_RELEASE="latest"
+	if [ "$POLICY_RC" -eq 0 ]; then
+		CHECK_RELEASE="$(version_tag "$RUNTIME_PIN_TAG")"
+		core_progress_log "info" "pinned update check: $CHECK_RELEASE"
+	fi
+
+	RELEASE_URL="$(release_api_url "$CORE_REPOSITORY" "$CHECK_RELEASE")"
 	RELEASE_FILE="$(mktemp "$TMP_ROOT/oxidns-update-check.XXXXXX")" || {
 		json_error "mktemp_unavailable" "cannot create a temporary release metadata file"
 		return 1
@@ -3393,6 +3477,12 @@ emit_core_update_check() {
 	json_string "$LATEST_VERSION"
 	printf ',"update_available":'
 	json_bool "$UPDATE_AVAILABLE"
+	printf ',"update_check":'
+	if [ "$POLICY_RC" -eq 0 ]; then
+		json_string "pinned"
+	else
+		json_string "latest"
+	fi
 	printf ',"repository":'
 	json_string "$CORE_REPOSITORY"
 	printf ',"bundle":'

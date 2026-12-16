@@ -6,7 +6,7 @@ PKG_VERSION:=0.2.0
 # and its Rules page are gone. Geo data is now fetched by the core's download
 # executor on a daily cron job; the LuCI Geo page, rpcd methods and shell timer
 # have been removed as well.
-PKG_RELEASE:=44
+PKG_RELEASE:=45
 
 # CodeMirror (htdocs/luci-static/resources/oxidns-codemirror) is MIT licensed;
 # both license texts are shipped in the package metadata.

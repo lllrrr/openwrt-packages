@@ -590,14 +590,24 @@ function handleCheckUpdate() {
 			return;
 		}
 
+		// A firmware-pinned deployment disables the latest check entirely.
+		// Do not present an empty version as "up to date" or offer an update
+		// that the install path would refuse under the same pin policy.
+		var pinDisabled = result.update_check === 'disabled_by_pin_policy';
 		var rows = [
 			renderRow(_('Current version'), result.current_version),
-			renderRow(_('Latest version'), result.latest_version),
 			renderRow(_('Repository'), result.repository),
 			renderRow(_('Bundle'), result.bundle),
 			renderRow(_('Target'), result.target),
 			renderRow(_('Archive'), result.asset)
 		];
+		if (pinDisabled) {
+			rows.splice(1, 0, renderRow(_('Update check'), _('Disabled (firmware pinned)')));
+		} else {
+			rows.splice(1, 0, renderRow(_('Latest version'), result.latest_version));
+			if (result.update_check === 'pinned')
+				rows.splice(1, 0, renderRow(_('Update check'), _('Firmware pinned release')));
+		}
 		var buttons = [
 			E('button', {
 				'type': 'button',
@@ -623,9 +633,11 @@ function handleCheckUpdate() {
 		}
 
 		modal.show(_('OxiDNS Core Update'), [
-			E('p', {}, result.update_available
-				? _('A new OxiDNS core release is available.')
-				: _('The OxiDNS core is already up to date.')),
+			E('p', {}, pinDisabled
+				? _('Core updates are pinned by firmware. The latest-release check is disabled; the firmware controls which version may be installed.')
+				: result.update_available
+					? _('A new OxiDNS core release is available.')
+					: _('The OxiDNS core is already up to date.')),
 			E('div', { 'class': 'table cbi-section-table' }, rows),
 			E('div', { 'class': 'right oxidns-status' }, buttons)
 		]);

@@ -224,6 +224,9 @@ msgstr ""
 msgid "Core repository"
 msgstr ""
 
+msgid "Core updates are pinned by firmware. The latest-release check is disabled; the firmware controls which version may be installed."
+msgstr ""
+
 msgid "Could not generate credentials."
 msgstr ""
 
@@ -323,6 +326,9 @@ msgstr ""
 msgid "Disabled"
 msgstr ""
 
+msgid "Disabled (firmware pinned)"
+msgstr ""
+
 msgid "Disabled by default. Enabling it permits installing an uploaded core archive; the upload permission is also controlled by the separate luci-app-oxidns-core-upload ACL group. Only enable it for trusted administrators."
 msgstr ""
 
@@ -347,6 +353,9 @@ msgstr ""
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr ""
 
+msgid "Firmware pinned release"
+msgstr ""
+
 msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
 msgstr ""
 
@@ -363,6 +372,9 @@ msgid "Search metric name or Chinese label"
 msgstr ""
 
 msgid "Unknown"
+msgstr ""
+
+msgid "Update check"
 msgstr ""
 
 msgid "Violet outline = already shown on another tab. Values are process counters since core start."

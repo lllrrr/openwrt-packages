@@ -3,7 +3,7 @@
 		"description": "Read StateData status and samples",
 		"read": {
 			"ubus": {
-				"luci.statedata": [ "status", "realtime", "history", "settings_get", "export" ]
+				"luci.statedata": [ "status", "realtime", "history", "settings_get" ]
 			},
 			"uci": [ "statedata" ],
 			"file": {
@@ -15,7 +15,7 @@
 		"description": "Manage StateData settings and history",
 		"read": {
 			"ubus": {
-				"luci.statedata": [ "status", "realtime", "history", "settings_get", "export" ]
+				"luci.statedata": [ "status", "realtime", "history", "settings_get" ]
 			},
 			"uci": [ "statedata" ],
 			"file": {

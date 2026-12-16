@@ -1784,6 +1784,78 @@ for BW_STEP in 'config_bootstrap_warnings()' 'emit_bootstrap_warnings_json()' \
 	fi
 done
 
+# [Audit r45] Structural guards for the six audit findings. These assert the
+# shape of the fixes, not runtime behaviour (which needs a live device).
+# A2/A3: warnings must be JSON-escaped and must not use a pipe-into-while.
+BW_FN="$(sed -n '/^emit_bootstrap_warnings_json()/,/^}/p' "$RPCD")"
+printf '%s\n' "$BW_FN" | grep -qF 'json_string "Encrypted upstream host' || {
+	echo "bootstrap warnings must JSON-encode the host via json_string" >&2
+	exit 1
+}
+printf '%s\n' "$BW_FN" | grep -qF 'done < "$BW_HOSTS"' || {
+	echo "bootstrap warnings must read hosts from a temp file, not a pipe (ash subshell)" >&2
+	exit 1
+}
+if printf '%s\n' "$BW_FN" | grep -qF 'config_bootstrap_warnings "$BW_WARN_FILE" | while'; then
+	echo "bootstrap warnings still pipe into a subshell while loop" >&2
+	exit 1
+fi
+# A1: update check must honour the same runtime-pin policy as install.
+UC_FN="$(sed -n '/^emit_core_update_check()/,/^}/p' "$RPCD")"
+for UC_STEP in 'runtime_pin_policy core' 'disabled_by_pin_policy' \
+	'CHECK_RELEASE="$(version_tag "$RUNTIME_PIN_TAG")"' \
+	'"update_check":"disabled_by_pin_policy"'; do
+	printf '%s\n' "$UC_FN" | grep -qF "$UC_STEP" || {
+		echo "update check lost pin-policy step: $UC_STEP" >&2
+		exit 1
+	}
+done
+grep -qF "result.update_check === 'disabled_by_pin_policy'" \
+	htdocs/luci-static/resources/view/oxidns/parts/core.js || {
+	echo "core.js must handle the pin-disabled update check result" >&2
+	exit 1
+}
+# A4: release rollback must restart a previously running service.
+RL_FN="$(sed -n '/^install_core_from_release()/,/^}/p' "$RPCD")"
+printf '%s\n' "$RL_FN" | grep -qF 'restore_service_after_rollback()' || {
+	echo "release install lost the rollback service-restart helper" >&2
+	exit 1
+}
+RL_RESTORES="$(printf '%s\n' "$RL_FN" | grep -c 'restore_core_files || true' || true)"
+RL_RESTARTS="$(printf '%s\n' "$RL_FN" | grep -c 'restore_service_after_rollback' || true)"
+# one definition + at least two call sites (install/config-check failures)
+[ "$RL_RESTARTS" -ge 2 ] || {
+	echo "release rollback helper is not called after restore points" >&2
+	exit 1
+}
+# A5: runtime path validators must be independent from deletion allowlists.
+for PV_FN in valid_oxidns_data_file valid_oxidns_data_dir; do
+	grep -qE "^${PV_FN}\(\)" "$RPCD" || {
+		echo "rpcd lost runtime path validator: $PV_FN" >&2
+		exit 1
+	}
+done
+CF_FN="$(sed -n '/^valid_config_path_setting()/,/^}/p' "$RPCD")"
+WD_FN="$(sed -n '/^valid_working_dir_setting()/,/^}/p' "$RPCD")"
+printf '%s\n' "$CF_FN" | grep -qF 'valid_oxidns_data_file' || {
+	echo "config path validator must use the independent data-file check" >&2
+	exit 1
+}
+printf '%s\n' "$WD_FN" | grep -qF 'valid_oxidns_data_dir' || {
+	echo "working dir validator must use the independent data-dir check" >&2
+	exit 1
+}
+# A6: a single listen parser - api_listen_addr delegates to config_api_listen.
+AL_FN="$(sed -n '/^api_listen_addr()/,/^}/p' "$RPCD")"
+printf '%s\n' "$AL_FN" | grep -qF 'config_api_listen' || {
+	echo "api_listen_addr must reuse config_api_listen (no second parser)" >&2
+	exit 1
+}
+if printf '%s\n' "$AL_FN" | grep -qE "awk '"; then
+	echo "api_listen_addr still has its own awk parser" >&2
+	exit 1
+fi
+
 # [Region aggregation] The overview regroups the exclusive routing tags into
 # three totals (abroad / domestic / other) as donut charts. Each total shows a
 # count and a share of the overall total; abroad/domestic further split into

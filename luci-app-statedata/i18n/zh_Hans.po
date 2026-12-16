@@ -1,0 +1,498 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-statedata 0.1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: zh_Hans\n"
+
+msgid "· disk samples"
+msgstr " · 磁盘样本 "
+
+msgid "· process samples"
+msgstr " · 进程样本 "
+
+msgid "matching processes"
+msgstr " 个匹配进程"
+
+msgid "data points, resolution"
+msgstr " 个时间点，分辨率 "
+
+msgid "processes (Top N history; process CPU is per-core, 100% = one core)"
+msgstr " 个进程（Top N 历史，进程 CPU 为单核 100% 口径）"
+
+msgid "free"
+msgstr " 可用"
+
+msgid "rows."
+msgstr " 条。"
+
+msgid "rows, disk"
+msgstr " 条，磁盘 "
+
+msgid "rows, process"
+msgstr " 条，进程 "
+
+msgid "cores · Load"
+msgstr " 核 · 负载 "
+
+msgid "s ago"
+msgstr " 秒前"
+
+msgid "1 hour"
+msgstr "1 小时"
+
+msgid "5 minutes"
+msgstr "5 分钟"
+
+msgid "CPU"
+msgstr "CPU"
+
+msgid "CPU %"
+msgstr "CPU %"
+
+msgid "CPU % (per core)"
+msgstr "CPU %（单核）"
+
+msgid "CPU usage"
+msgstr "CPU 使用率"
+
+msgid "CPU usage (%)"
+msgstr "CPU 使用率（%）"
+
+msgid "Real-time and historical monitoring of CPU, memory, disk and processes. Times use the browser local time zone."
+msgstr "CPU、内存、磁盘与进程的实时与历史监控。时间为浏览器本地时区。"
+
+msgid "PID / name / command line, comma separated, up to 8 items"
+msgstr "PID / 名称 / 命令行，逗号分隔，最多 8 项"
+
+msgid "Runtime Monitor"
+msgstr "运行监控"
+
+msgid "StateData page"
+msgstr "StateData 页面"
+
+msgid "Top CPU processes (3–50)"
+msgstr "Top CPU 进程（3–50）"
+
+msgid "Top memory processes (3–50)"
+msgstr "Top 内存进程（3–50）"
+
+msgid "Usage"
+msgstr "使用率"
+
+msgid "Save failed."
+msgstr "保存失败。"
+
+msgid "Save failed:"
+msgstr "保存失败："
+
+msgid "Save settings"
+msgstr "保存设置"
+
+msgid "Memory"
+msgstr "内存"
+
+msgid "Memory %"
+msgstr "内存 %"
+
+msgid "Memory RSS"
+msgstr "内存 RSS"
+
+msgid "Memory usage"
+msgstr "内存使用率"
+
+msgid "Memory (KB)"
+msgstr "内存（KB）"
+
+msgid "Resolution"
+msgstr "分辨率"
+
+msgid "List truncated; showing top processes only"
+msgstr "列表已截断，仅显示 Top 进程"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "History retention (days, 1–365)"
+msgstr "历史保留（天，1–365）"
+
+msgid "History query"
+msgstr "历史查询"
+
+msgid "Raw"
+msgstr "原始"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Backend unavailable"
+msgstr "后端不可用"
+
+msgid "Backend request failed, retrying…"
+msgstr "后端请求失败，正在重试…"
+
+msgid "Enable collector service"
+msgstr "启用采集服务"
+
+msgid "Command line"
+msgstr "命令行"
+
+msgid "Chart initialization failed."
+msgstr "图表初始化失败。"
+
+msgid "Chart component not loaded; refresh the page and try again."
+msgstr "图表组件未加载，请刷新页面重试。"
+
+msgid "Realtime"
+msgstr "实时"
+
+msgid "Realtime refresh interval (seconds, 1–10)"
+msgstr "实时刷新间隔（秒，1–10）"
+
+msgid "Saved."
+msgstr "已保存。"
+
+msgid "History cleared: system"
+msgstr "已清空历史：系统 "
+
+msgid "Start time"
+msgstr "开始时间"
+
+msgid "Current process count"
+msgstr "当前进程总数"
+
+msgid "Mount point"
+msgstr "挂载点"
+
+msgid "Mount point usage"
+msgstr "挂载点使用率"
+
+msgid "Sort by CPU"
+msgstr "按 CPU 排序"
+
+msgid "Sort by PID"
+msgstr "按 PID 排序"
+
+msgid "Sort by memory"
+msgstr "按内存排序"
+
+msgid "Sort"
+msgstr "排序"
+
+msgid "Data"
+msgstr "数据"
+
+msgid "Database"
+msgstr "数据库"
+
+msgid "Database limit (MB, 5–2048)"
+msgstr "数据库上限（MB，5–2048）"
+
+msgid "Database size"
+msgstr "数据库大小"
+
+msgid "Database:"
+msgstr "数据库："
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Showing"
+msgstr "显示 "
+
+msgid "Showing 0 / 0 matching processes"
+msgstr "显示 0 / 0 个匹配进程"
+
+msgid "N/A"
+msgstr "暂无"
+
+msgid "No data"
+msgstr "暂无数据"
+
+msgid "Unable to fetch realtime data, retrying…"
+msgstr "暂时无法获取实时数据，正在重试…"
+
+msgid "Last sample:"
+msgstr "最后采样："
+
+msgid "Max points"
+msgstr "最大点数"
+
+msgid "Latest CPU % (per core)"
+msgstr "最新 CPU %（单核）"
+
+msgid "Latest RSS"
+msgstr "最新 RSS"
+
+msgid "CPU / memory, last 5 minutes"
+msgstr "最近 5 分钟 CPU / 内存"
+
+msgid "No matching process history; only processes in the Top N are saved."
+msgstr "未匹配到进程历史；只有进入 Top N 的进程才会保存历史。"
+
+msgid "No mount points detected."
+msgstr "未检测到挂载点。"
+
+msgid "Root mount point not detected"
+msgstr "未检测到根挂载点"
+
+msgid "Query"
+msgstr "查询"
+
+msgid "Query failed."
+msgstr "查询失败。"
+
+msgid "Query failed:"
+msgstr "查询失败："
+
+msgid "Query complete:"
+msgstr "查询完成："
+
+msgid "Root partition usage"
+msgstr "根分区使用率"
+
+msgid "Root partition free"
+msgstr "根分区可用"
+
+msgid "Saving…"
+msgstr "正在保存…"
+
+msgid "Querying…"
+msgstr "正在查询…"
+
+msgid "Detecting…"
+msgstr "正在检测…"
+
+msgid "Clearing…"
+msgstr "正在清空…"
+
+msgid "Loading settings…"
+msgstr "正在读取设置…"
+
+msgid "Browser local time"
+msgstr "浏览器本地时间"
+
+msgid "Clear history"
+msgstr "清空历史"
+
+msgid "Clear failed."
+msgstr "清空失败。"
+
+msgid "Clear failed:"
+msgstr "清空失败："
+
+msgid "Version:"
+msgstr "版本："
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Leave empty for all"
+msgstr "留空表示全部"
+
+msgid "Monitored mount points (comma separated)"
+msgstr "监控挂载点（逗号分隔）"
+
+msgid "Clear all historical data? This cannot be undone."
+msgstr "确定清空全部历史数据？此操作不可恢复。"
+
+msgid "Disk"
+msgstr "磁盘"
+
+msgid "Disk usage (%)"
+msgstr "磁盘使用率（%）"
+
+msgid "Waiting for data"
+msgstr "等待数据"
+
+msgid "System samples"
+msgstr "系统样本 "
+
+msgid "System sampling interval (seconds, 10–300)"
+msgstr "系统采样间隔（秒，10–300）"
+
+msgid "End time"
+msgstr "结束时间"
+
+msgid "Auto"
+msgstr "自动"
+
+msgid "Select at least one metric."
+msgstr "至少选择一个指标。"
+
+msgid "At least one mount point is required."
+msgstr "至少需要一个监控挂载点。"
+
+msgid "Flush interval (seconds, 30–600)"
+msgstr "落盘间隔（秒，30–600）"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Select a valid start and end time."
+msgstr "请选择有效的开始和结束时间。"
+
+msgid "Failed to load settings."
+msgstr "读取设置失败。"
+
+msgid "Failed to load settings:"
+msgstr "读取设置失败："
+
+msgid "Filter name / command line / PID"
+msgstr "过滤名称 / 命令行 / PID"
+
+msgid "Processes"
+msgstr "进程"
+
+msgid "Process CPU (per-core, 100% = one core)"
+msgstr "进程 CPU（单核 100% 口径）"
+
+msgid "Process RSS (KB)"
+msgstr "进程 RSS（KB）"
+
+msgid "Process history summary"
+msgstr "进程历史摘要"
+
+msgid "Process count"
+msgstr "进程数"
+
+msgid "Process filter"
+msgstr "进程过滤"
+
+msgid "Process sampling interval (seconds, 10–600)"
+msgstr "进程采样间隔（秒，10–600）"
+
+msgid "Sampling and retention"
+msgstr "采样与保留"
+
+msgid "Collector heartbeat expired"
+msgstr "采集器心跳已过期"
+
+msgid "Collector not running"
+msgstr "采集器未运行"
+
+msgid "Collector running"
+msgstr "采集器运行中"
+
+msgid "Collector service restarted with new settings."
+msgstr "采集服务已按新配置重启。"
+
+msgid "Reload"
+msgstr "重新读取"
+
+msgid "Defaults: realtime 2s · system 30s · process 60s · retention 30 days · 200 MB"
+msgstr "默认值：实时 2 秒 · 系统 30 秒 · 进程 60 秒 · 保留 30 天 · 200 MB"
+
+msgid "(truncated)"
+msgstr "（已截断）"
+
+msgid "WAL size"
+msgstr "WAL 大小"
+
+msgid "WAL:"
+msgstr "WAL："
+
+msgid "PID:"
+msgstr "PID："
+
+msgid "Earliest sample"
+msgstr "最早样本"
+
+msgid "Latest sample"
+msgstr "最新样本"
+
+msgid "Last error:"
+msgstr "最后错误："
+
+msgid "Estimated retention"
+msgstr "预计可保存"
+
+msgid "d"
+msgstr "天"
+
+msgid "h"
+msgstr "小时"
+
+msgid "min"
+msgstr "分钟"
+
+msgid "~"
+msgstr "约"
+
+msgid "Uptime:"
+msgstr "运行："
+
+msgid "Failed to query history"
+msgstr "查询历史失败"
+
+msgid "Failed to query CPU history"
+msgstr "查询 CPU 历史失败"
+
+msgid "Failed to query memory history"
+msgstr "查询内存历史失败"
+
+msgid "Failed to query disk history"
+msgstr "查询磁盘历史失败"
+
+msgid "Failed to query process history"
+msgstr "查询进程历史失败"
+
+msgid "Failed to save configuration"
+msgstr "保存配置失败"
+
+msgid "Failed to read database"
+msgstr "读取数据库失败"
+
+msgid "Failed to clear history"
+msgstr "清空历史失败"
+
+msgid "Collector has not produced a sample yet"
+msgstr "采集器尚未产生样本"
+
+msgid "Database operation failed"
+msgstr "数据库操作失败"
+
+msgid "Invalid metrics"
+msgstr "指标参数无效"
+
+msgid "Invalid mount points"
+msgstr "挂载点参数无效"
+
+msgid "Invalid process filter"
+msgstr "进程过滤条件无效"
+
+msgid "Invalid time range: start time must be before end time"
+msgstr "时间范围无效：起始时间必须早于结束时间"
+
+msgid "Time range cannot exceed 366 days"
+msgstr "时间范围不能超过 366 天"
+
+msgid "Invalid resolution"
+msgstr "分辨率无效"
+
+msgid "Raw resolution is limited to 6 hours"
+msgstr "原始分辨率最多查询 6 小时"
+
+msgid "5-minute resolution is limited to 2 days"
+msgstr "5 分钟分辨率最多查询 2 天"
+
+msgid "Configuration object is missing"
+msgstr "缺少配置对象"
+
+msgid "Database limit cannot be smaller than the current database size"
+msgstr "数据库上限不能小于当前数据库大小"
+
+msgid "Parameter out of range"
+msgstr "参数超出范围"
+
+msgid "Invalid parameter"
+msgstr "参数无效"
+
+msgid "Request failed"
+msgstr "请求失败"
+
+msgid "Root free space is less than twice the database limit"
+msgstr "根分区剩余空间不足数据库上限的 2 倍"
+
+msgid "Collector reported an error"
+msgstr "采集器报告错误"

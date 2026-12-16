@@ -2,9 +2,46 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
-import { access, readfile } from 'fs';
+import { access, readfile, writefile, unlink, mkdir, stat, popen } from 'fs';
+import { cursor } from 'uci';
 
+const VERSION = '0.1.0';
 const LIVE_FILE = '/tmp/statedata/live.json';
+const DB_DIR = '/etc/statedata';
+const DB_FILE = DB_DIR + '/statedata.db';
+const SQLITE = '/usr/bin/sqlite3';
+const MAX_SPAN = 366 * 86400;
+const MAX_PROC_FILTERS = 8;
+const MAX_MOUNTS = 16;
+const MAX_PROC_SERIES = 50;
+let tmp_seq = 0;
+
+const DEFAULTS = {
+	enabled: true,
+	realtime_interval: 2,
+	system_interval: 30,
+	process_interval: 60,
+	flush_interval: 60,
+	retention_days: 30,
+	max_db_mb: 200,
+	top_cpu: 10,
+	top_mem: 10
+};
+
+const INT_RANGES = {
+	realtime_interval: [ 1, 10 ],
+	system_interval: [ 10, 300 ],
+	process_interval: [ 10, 600 ],
+	flush_interval: [ 30, 600 ],
+	retention_days: [ 1, 365 ],
+	max_db_mb: [ 5, 2048 ],
+	top_cpu: [ 3, 50 ],
+	top_mem: [ 3, 50 ]
+};
+
+function api_error(code, message, details) {
+	return { error: { code: code, message: message, details: details } };
+}
 
 function read_live() {
 	let raw = null;
@@ -21,25 +58,853 @@ function read_live() {
 	}
 }
 
+function shellquote(value) {
+	return "'" + replace('' + value, "'", "'\\''") + "'";
+}
+
+function sql_quote(value) {
+	let s = value == null ? '' : '' + value;
+	s = replace(s, chr(0), ' ');
+	return "'" + replace(s, "'", "''") + "'";
+}
+
+function is_int(value) {
+	return type(value) == 'int' || type(value) == 'double';
+}
+
+function to_int(value, def) {
+	if (value == null || value === '')
+		return def;
+	let n = int(value);
+	if (!is_int(n))
+		return def;
+	return n;
+}
+
+function db_size() {
+	let total = 0;
+	let names = [ DB_FILE, DB_FILE + '-wal', DB_FILE + '-shm' ];
+
+	for (let i = 0; i < length(names); i++) {
+		let st = stat(names[i]);
+		if (st != null && st.size != null)
+			total += st.size;
+	}
+
+	return total;
+}
+
+function db_wal_size() {
+	let st = stat(DB_FILE + '-wal');
+	return st != null && st.size != null ? st.size : 0;
+}
+
+function history_bounds() {
+	let rows = db_query(
+		'SELECT (SELECT MIN(ts) FROM samples) AS s_min, ' +
+		'(SELECT MAX(ts) FROM samples) AS s_max, ' +
+		'(SELECT MIN(ts) FROM disk_samples) AS d_min, ' +
+		'(SELECT MAX(ts) FROM disk_samples) AS d_max, ' +
+		'(SELECT MIN(ts) FROM proc_samples) AS p_min, ' +
+		'(SELECT MAX(ts) FROM proc_samples) AS p_max'
+	);
+	let result = { earliest: null, latest: null };
+	let mins, maxs, row, v;
+
+	if (rows == null || length(rows) == 0)
+		return result;
+
+	row = rows[0];
+	mins = [ row.s_min, row.d_min, row.p_min ];
+	maxs = [ row.s_max, row.d_max, row.p_max ];
+
+	for (let i = 0; i < length(mins); i++) {
+		if (mins[i] == null)
+			continue;
+		v = int(mins[i]);
+		if (result.earliest == null || v < result.earliest)
+			result.earliest = v;
+	}
+
+	for (let i = 0; i < length(maxs); i++) {
+		if (maxs[i] == null)
+			continue;
+		v = int(maxs[i]);
+		if (result.latest == null || v > result.latest)
+			result.latest = v;
+	}
+
+	return result;
+}
+
+function estimate_days(config, bounds) {
+	let days, size_mb, per_day;
+
+	if (bounds.earliest == null || bounds.latest == null || bounds.latest <= bounds.earliest)
+		return null;
+
+	days = (bounds.latest - bounds.earliest) / 86400.0;
+	size_mb = db_size() / 1048576.0;
+	if (days <= 0 || size_mb <= 0)
+		return null;
+
+	per_day = size_mb / days;
+	return per_day > 0 ? int(config.max_db_mb / per_day) : null;
+}
+
+function temp_sql_path() {
+	mkdir('/tmp/statedata', 0755);
+	tmp_seq++;
+	return '/tmp/statedata/query.' + time() + '.' + tmp_seq + '.sql';
+}
+
+function db_query(sql) {
+	let path = temp_sql_path();
+	let proc, out, rc;
+
+	if (!writefile(path, 'PRAGMA busy_timeout=5000;\n' + sql))
+		return null;
+
+	proc = popen(SQLITE + ' -bail -json -readonly ' + shellquote(DB_FILE) + ' < ' + shellquote(path));
+	if (!proc) {
+		unlink(path);
+		return null;
+	}
+
+	out = proc.read('all');
+	rc = proc.close();
+	unlink(path);
+
+	if (rc != 0)
+		return null;
+
+	if (out == null || trim(out) == '')
+		return [];
+
+	try {
+		return json(out);
+	}
+	catch (e) {
+		return null;
+	}
+}
+
+function db_exec_locked(sql) {
+	let path = temp_sql_path();
+	let proc, rc;
+
+	if (!writefile(path, sql))
+		return false;
+
+	proc = popen(SQLITE + ' -bail ' + shellquote(DB_FILE) + ' < ' + shellquote(path) + ' >/dev/null 2>&1');
+	if (!proc) {
+		unlink(path);
+		return false;
+	}
+
+	rc = proc.close();
+	unlink(path);
+
+	return rc == 0;
+}
+
+function read_config() {
+	let ctx = cursor();
+	let all = ctx.get_all('statedata', 'main') || {};
+	let config = {
+		enabled: all.enabled == null || all.enabled == '1',
+		mounts: []
+	};
+
+	for (let key in keys(INT_RANGES)) {
+		let value = to_int(all[key], DEFAULTS[key]);
+		let range = INT_RANGES[key];
+
+		if (value < range[0] || value > range[1])
+			value = DEFAULTS[key];
+
+		config[key] = value;
+	}
+
+	if (type(all.mounts) == 'array')
+		config.mounts = all.mounts;
+	else if (type(all.mounts) == 'string' && all.mounts != '')
+		config.mounts = split(all.mounts, /[ \t]+/);
+
+	if (length(config.mounts) == 0)
+		config.mounts = [ '/' ];
+
+	return config;
+}
+
+function parse_df(only_wanted) {
+	let proc = popen('/bin/df -kP 2>/dev/null');
+	let out, lines, rows = [];
+
+	if (!proc)
+		return rows;
+
+	out = proc.read('all');
+	proc.close();
+
+	if (out == null)
+		return rows;
+
+	lines = split(out, '\n');
+	for (let i = 1; i < length(lines); i++) {
+		let m = match(lines[i], /^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(.+)$/);
+		if (m == null)
+			continue;
+
+		let mount = trim(m[6]);
+		let total = int(m[2]), used = int(m[3]), free = int(m[4]);
+		let row = {
+			mount: mount,
+			total_kb: total,
+			used_kb: used,
+			free_kb: free,
+			used_pct: total > 0 ? int(1000.0 * used / total + 0.5) / 10.0 : 0
+		};
+
+		if (only_wanted != null) {
+			let wanted = false;
+			for (let j = 0; j < length(only_wanted); j++)
+				if (only_wanted[j] == mount)
+					wanted = true;
+			if (!wanted)
+				continue;
+		}
+
+		push(rows, row);
+	}
+
+	return rows;
+}
+
+function parse_metrics(request) {
+	let raw = request.metrics;
+
+	if (raw == null || raw === '')
+		return [ 'cpu', 'memory' ];
+
+	if (type(raw) == 'array')
+		raw = join(',', raw);
+
+	let parts = split('' + raw, ',');
+	let result = [];
+
+	for (let i = 0; i < length(parts); i++) {
+		let m = trim(parts[i]);
+		if (m != 'cpu' && m != 'memory' && m != 'disk' && m != 'process')
+			return null;
+		if (m != '' && !in_array(result, m))
+			push(result, m);
+	}
+
+	return length(result) ? result : [ 'cpu', 'memory' ];
+}
+
+function in_array(arr, value) {
+	for (let i = 0; i < length(arr); i++)
+		if (arr[i] == value)
+			return true;
+	return false;
+}
+
+function parse_mounts(request) {
+	let raw = request.mounts;
+	let result = [];
+
+	if (raw == null || raw === '')
+		return result;
+
+	if (type(raw) == 'array')
+		raw = join(',', raw);
+
+	let parts = split('' + raw, ',');
+	for (let i = 0; i < length(parts); i++) {
+		let m = trim(parts[i]);
+		if (m == '')
+			continue;
+		if (length(m) > 256 || substr(m, 0, 1) != '/' || match(m, /[\x00-\x1f'\\]/))
+			return null;
+		if (!in_array(result, m))
+			push(result, m);
+	}
+
+	if (length(result) > MAX_MOUNTS)
+		return null;
+
+	return result;
+}
+
+function parse_process_filters(request) {
+	let raw = request.process;
+	let result = [];
+
+	if (raw == null || raw === '')
+		return result;
+
+	if (type(raw) == 'array')
+		raw = join(',', raw);
+
+	let parts = split('' + raw, ',');
+	for (let i = 0; i < length(parts); i++) {
+		let p = trim(parts[i]);
+		if (p == '')
+			continue;
+		if (length(p) > 64)
+			return null;
+		push(result, p);
+	}
+
+	if (length(result) > MAX_PROC_FILTERS)
+		return null;
+
+	return result;
+}
+
+function process_where(filters) {
+	if (length(filters) == 0)
+		return '';
+
+	let parts = [];
+	for (let i = 0; i < length(filters); i++) {
+		let f = filters[i];
+		if (match(f, /^[0-9]+$/))
+			push(parts, 'pid = ' + int(f));
+		else
+			push(parts, '(instr(lower(name), lower(' + sql_quote(f) + ')) > 0 OR ' +
+				'instr(lower(coalesce(cmd, \'\')), lower(' + sql_quote(f) + ')) > 0)');
+	}
+
+	return ' AND (' + join(' OR ', parts) + ')';
+}
+
+function mount_where(mounts) {
+	if (length(mounts) == 0)
+		return '';
+
+	let parts = [];
+	for (let i = 0; i < length(mounts); i++)
+		push(parts, sql_quote(mounts[i]));
+
+	return ' AND mount IN (' + join(',', parts) + ')';
+}
+
+function null_array(n) {
+	let out = [];
+	for (let i = 0; i < n; i++)
+		push(out, null);
+	return out;
+}
+
+function index_map(timestamps) {
+	let map = {};
+	for (let i = 0; i < length(timestamps); i++)
+		map['' + timestamps[i]] = i;
+	return map;
+}
+
+function series_from_rows(rows, idx, n, field) {
+	let data = null_array(n);
+	for (let i = 0; i < length(rows); i++) {
+		let key = '' + rows[i].t;
+		if (idx[key] != null)
+			data[idx[key]] = rows[i][field] == null ? null : +rows[i][field];
+	}
+	return data;
+}
+
+function trim_arrays(timestamps, limit) {
+	if (length(timestamps) <= limit)
+		return { timestamps: timestamps, offset: 0, truncated: false };
+
+	let offset = length(timestamps) - limit;
+	return { timestamps: slice(timestamps, offset), offset: offset, truncated: true };
+}
+
+function trim_series(data, offset) {
+	return offset > 0 ? slice(data, offset) : data;
+}
+
+function history(request) {
+	let from = to_int(request.from, 0);
+	let to = to_int(request.to, 0);
+	let metrics = parse_metrics(request);
+	let mounts = parse_mounts(request);
+	let proc_filters = parse_process_filters(request);
+	let resolution = request.resolution != null ? '' + request.resolution : 'auto';
+	let limit = to_int(request.limit, 2000);
+
+	if (metrics == null)
+		return api_error('E_PARAM', 'invalid metrics');
+	if (mounts == null)
+		return api_error('E_PARAM', 'invalid mounts');
+	if (proc_filters == null)
+		return api_error('E_PARAM', 'invalid process filter');
+	if (from <= 0 || to <= 0 || from >= to)
+		return api_error('E_PARAM', 'from/to must be valid epoch seconds and from < to');
+	if (to - from > MAX_SPAN)
+		return api_error('E_PARAM', 'time span exceeds 366 days');
+	if (limit <= 0)
+		limit = 2000;
+	if (limit > 5000)
+		limit = 5000;
+
+	if (resolution == 'auto')
+		resolution = (to - from) <= 6 * 3600 ? 'raw' : ((to - from) <= 2 * 86400 ? '5m' : '1h');
+	if (resolution != 'raw' && resolution != '5m' && resolution != '1h')
+		return api_error('E_PARAM', 'invalid resolution');
+	if (resolution == 'raw' && to - from > 6 * 3600)
+		return api_error('E_PARAM', 'raw resolution is limited to 6 hours');
+	if (resolution == '5m' && to - from > 2 * 86400)
+		return api_error('E_PARAM', '5m resolution is limited to 2 days');
+
+	let bucket = resolution == 'raw' ? 0 : (resolution == '5m' ? 300 : 3600);
+	let bucket_expr = bucket > 0 ? '(ts - (ts % ' + bucket + '))' : 'ts';
+	let time_parts = [];
+
+	if (in_array(metrics, 'cpu') || in_array(metrics, 'memory'))
+		push(time_parts, 'SELECT ' + bucket_expr + ' AS t FROM samples WHERE ts >= ' + from +
+			' AND ts <= ' + to);
+	if (in_array(metrics, 'disk'))
+		push(time_parts, 'SELECT ' + bucket_expr + ' AS t FROM disk_samples WHERE ts >= ' + from +
+			' AND ts <= ' + to + mount_where(mounts));
+	if (in_array(metrics, 'process'))
+		push(time_parts, 'SELECT ' + bucket_expr + ' AS t FROM proc_samples WHERE ts >= ' + from +
+			' AND ts <= ' + to + process_where(proc_filters));
+
+	let sql = 'SELECT DISTINCT t FROM (' + join(' UNION ', time_parts) + ') ORDER BY t';
+
+	if (bucket > 0)
+		sql = 'SELECT t FROM (' + sql + ') WHERE t + ' + bucket + ' <= ' + to + ' ORDER BY t';
+
+	let rows = db_query(sql);
+	if (rows == null)
+		return api_error('E_DB', 'failed to query history');
+
+	let timestamps = [];
+	for (let i = 0; i < length(rows); i++)
+		push(timestamps, int(rows[i].t));
+
+	let trim = trim_arrays(timestamps, limit);
+	timestamps = trim.timestamps;
+
+	let idx = index_map(timestamps);
+	let series = {};
+	let truncated = trim.truncated;
+
+	if (in_array(metrics, 'cpu')) {
+		let q = 'SELECT ' + bucket_expr + ' AS t, ' +
+			(bucket > 0 ? 'AVG(cpu_usage)' : 'cpu_usage') + ' AS v FROM samples WHERE ts >= ' +
+			from + ' AND ts <= ' + to + (bucket > 0 ? ' GROUP BY t' : '') + ' ORDER BY t';
+		let cpu_rows = db_query(q);
+
+		if (cpu_rows == null)
+			return api_error('E_DB', 'failed to query CPU history');
+
+		let data = series_from_rows(cpu_rows, idx, length(timestamps), 'v');
+		series.cpu = [ { label: 'CPU %', data: trim_series(data, trim.offset) } ];
+	}
+
+	if (in_array(metrics, 'memory')) {
+		let q = 'SELECT ' + bucket_expr + ' AS t, ' +
+			(bucket > 0 ? 'AVG(mem_used)' : 'mem_used') + ' AS used, ' +
+			(bucket > 0 ? 'AVG(mem_available)' : 'mem_available') + ' AS available ' +
+			'FROM samples WHERE ts >= ' + from + ' AND ts <= ' + to +
+			(bucket > 0 ? ' GROUP BY t' : '') + ' ORDER BY t';
+		let mem_rows = db_query(q);
+
+		if (mem_rows == null)
+			return api_error('E_DB', 'failed to query memory history');
+
+		series.memory = [
+			{ label: 'Used KB', data: trim_series(series_from_rows(mem_rows, idx, length(timestamps), 'used'), trim.offset) },
+			{ label: 'Available KB', data: trim_series(series_from_rows(mem_rows, idx, length(timestamps), 'available'), trim.offset) }
+		];
+	}
+
+	if (in_array(metrics, 'disk')) {
+		let q = 'SELECT ' + bucket_expr + ' AS t, mount, ' +
+			(bucket > 0 ? 'AVG(used_pct)' : 'used_pct') + ' AS v FROM disk_samples WHERE ts >= ' +
+			from + ' AND ts <= ' + to + mount_where(mounts) +
+			(bucket > 0 ? ' GROUP BY t, mount' : '') + ' ORDER BY t';
+		let disk_rows = db_query(q);
+
+		if (disk_rows == null)
+			return api_error('E_DB', 'failed to query disk history');
+
+		let disk = {};
+		for (let i = 0; i < length(disk_rows); i++) {
+			let row = disk_rows[i];
+			if (disk[row.mount] == null) {
+				disk[row.mount] = [ {
+					label: 'Used %',
+					data: null_array(length(timestamps))
+				} ];
+			}
+			let key = '' + row.t;
+			if (idx[key] != null)
+				disk[row.mount][0].data[idx[key]] = +row.v;
+		}
+
+		for (let mount in keys(disk))
+			disk[mount][0].data = trim_series(disk[mount][0].data, trim.offset);
+
+		series.disk = disk;
+	}
+
+	if (in_array(metrics, 'process')) {
+		let q = 'SELECT ' + bucket_expr + ' AS t, pid, starttime, ' +
+			'MAX(name) AS name, MAX(cmd) AS cmd, ' +
+			(bucket > 0 ? 'MAX(cpu_pct)' : 'cpu_pct') + ' AS cpu_pct, ' +
+			(bucket > 0 ? 'MAX(rss_kb)' : 'rss_kb') + ' AS rss_kb ' +
+			'FROM proc_samples WHERE ts >= ' + from + ' AND ts <= ' + to +
+			process_where(proc_filters) +
+			(bucket > 0 ? ' GROUP BY t, pid, starttime' : '') + ' ORDER BY t, pid';
+		let proc_rows = db_query(q);
+
+		if (proc_rows == null)
+			return api_error('E_DB', 'failed to query process history');
+
+		let procs = {}, list = [];
+		for (let i = 0; i < length(proc_rows); i++) {
+			let row = proc_rows[i];
+			let key = row.pid + ':' + row.starttime;
+			let item = procs[key];
+
+			if (item == null) {
+				item = {
+					pid: int(row.pid),
+					starttime: int(row.starttime),
+					name: row.name,
+					cmd: row.cmd,
+					cpu_pct: null_array(length(timestamps)),
+					rss_kb: null_array(length(timestamps))
+				};
+				procs[key] = item;
+				push(list, item);
+			}
+
+			let at = idx['' + row.t];
+			if (at != null) {
+				item.cpu_pct[at] = +row.cpu_pct;
+				item.rss_kb[at] = int(row.rss_kb);
+				if (row.name != null)
+					item.name = row.name;
+				if (row.cmd != null)
+					item.cmd = row.cmd;
+			}
+		}
+
+		if (length(list) > MAX_PROC_SERIES) {
+			list = slice(list, 0, MAX_PROC_SERIES);
+			truncated = true;
+		}
+
+		for (let i = 0; i < length(list); i++) {
+			list[i].cpu_pct = trim_series(list[i].cpu_pct, trim.offset);
+			list[i].rss_kb = trim_series(list[i].rss_kb, trim.offset);
+		}
+
+		series.process = list;
+	}
+
+	return {
+		from: from,
+		to: to,
+		resolution: resolution,
+		timestamps: timestamps,
+		series: series,
+		truncated: truncated
+	};
+}
+
+function settings_get() {
+	let config = read_config();
+	let mounts = parse_df(null);
+	let root_free = 0;
+	let bounds, estimated;
+
+	for (let i = 0; i < length(mounts); i++)
+		if (mounts[i].mount == '/')
+			root_free = mounts[i].free_kb;
+
+	bounds = history_bounds();
+	estimated = estimate_days(config, bounds);
+
+	return {
+		config: config,
+		defaults: DEFAULTS,
+		mounts: mounts,
+		root_free_kb: root_free,
+		db_size: db_size(),
+		wal_size: db_wal_size(),
+		db_path: DB_FILE,
+		earliest: bounds.earliest,
+		latest: bounds.latest,
+		estimated_days: estimated
+	};
+}
+
+function validate_mounts(value) {
+	let list = [];
+
+	if (type(value) == 'array')
+		list = value;
+	else if (type(value) == 'string')
+		list = split(value, /[,\s]+/);
+	else
+		return null;
+
+	let out = [];
+	for (let i = 0; i < length(list); i++) {
+		let m = trim('' + list[i]);
+		if (m == '')
+			continue;
+		if (length(m) > 256 || substr(m, 0, 1) != '/' || match(m, /[\x00-\x1f'\\]/))
+			return null;
+		if (!in_array(out, m))
+			push(out, m);
+	}
+
+	if (length(out) == 0 || length(out) > MAX_MOUNTS)
+		return null;
+
+	return out;
+}
+
+function settings_set(request) {
+	let input = request.config != null ? request.config : request;
+	let config = read_config();
+	let changed = {};
+	let warnings = [];
+
+	if (type(input) != 'object')
+		return api_error('E_PARAM', 'config object required');
+
+	if (input.enabled != null) {
+		let enabled = input.enabled === true || input.enabled === 1 || input.enabled === '1' ||
+			input.enabled === 'true' || input.enabled === 'on';
+		changed.enabled = enabled;
+	}
+
+	for (let key in keys(INT_RANGES)) {
+		if (input[key] == null)
+			continue;
+		let value = to_int(input[key], -1);
+		let range = INT_RANGES[key];
+		if (value < range[0] || value > range[1])
+			return api_error('E_PARAM', key + ' out of range', { min: range[0], max: range[1] });
+		changed[key] = value;
+	}
+
+	if (input.mounts != null) {
+		let mounts = validate_mounts(input.mounts);
+		if (mounts == null)
+			return api_error('E_PARAM', 'invalid mounts');
+		changed.mounts = mounts;
+	}
+
+	if (changed.max_db_mb != null && changed.max_db_mb < config.max_db_mb &&
+	    changed.max_db_mb * 1024 * 1024 < db_size())
+		return api_error('E_PARAM', 'max_db_mb is smaller than the current database size',
+			{ current: db_size() });
+
+	let root_free_kb = 0;
+	let df = parse_df(null);
+	let effective_max = changed.max_db_mb != null ? changed.max_db_mb : config.max_db_mb;
+
+	for (let i = 0; i < length(df); i++)
+		if (df[i].mount == '/')
+			root_free_kb = df[i].free_kb;
+
+	if (root_free_kb > 0 && effective_max * 1024 * 2 > root_free_kb)
+		push(warnings, 'E_ROOT_FREE_SPACE');
+
+	let ctx = cursor();
+	let need_restart = false;
+
+	for (let key in keys(changed)) {
+		if (key == 'mounts')
+			ctx.set('statedata', 'main', 'mounts', changed.mounts);
+		else if (key == 'enabled')
+			ctx.set('statedata', 'main', 'enabled', changed.enabled ? '1' : '0');
+		else
+			ctx.set('statedata', 'main', key, '' + changed[key]);
+
+		need_restart = true;
+	}
+
+	if (!ctx.commit('statedata'))
+		return api_error('E_DB', 'failed to save UCI configuration');
+
+	if (need_restart)
+		run_service('restart');
+
+	return {
+		ok: true,
+		restart: need_restart,
+		config: read_config(),
+		warnings: warnings
+	};
+}
+
+function run_service(action) {
+	let proc = popen('/etc/init.d/statedata ' + action + ' >/dev/null 2>&1');
+	if (proc)
+		proc.close();
+}
+
+function clear_history() {
+	run_service('stop');
+
+	let waiter = popen('sleep 1');
+	if (waiter)
+		waiter.close();
+
+	let before = db_query(
+		'SELECT (SELECT COUNT(*) FROM samples) AS samples, ' +
+		'(SELECT COUNT(*) FROM disk_samples) AS disk, ' +
+		'(SELECT COUNT(*) FROM proc_samples) AS process'
+	);
+
+	if (before == null) {
+		run_service('start');
+		return api_error('E_DB', 'failed to read database');
+	}
+
+	let started = time();
+	let sql =
+		'PRAGMA busy_timeout=5000;\n' +
+		'BEGIN IMMEDIATE;\n' +
+		'DELETE FROM samples;\n' +
+		'DELETE FROM disk_samples;\n' +
+		'DELETE FROM proc_samples;\n' +
+		'DELETE FROM meta WHERE key IN (\'last_sample_ts\', \'last_clear_at\');\n' +
+		'INSERT OR REPLACE INTO meta(key,value) VALUES (\'last_clear_at\',' + time() + ');\n' +
+		'COMMIT;\n' +
+		'PRAGMA wal_checkpoint(TRUNCATE);\n' +
+		'PRAGMA incremental_vacuum;\n';
+
+	if (!db_exec_locked(sql)) {
+		run_service('start');
+		return api_error('E_DB', 'failed to clear history');
+	}
+
+	run_service('start');
+
+	return {
+		ok: true,
+		cleared_at: time(),
+		duration_ms: (time() - started) * 1000,
+		deleted: {
+			samples: before[0] != null ? int(before[0].samples) : 0,
+			disk: before[0] != null ? int(before[0].disk) : 0,
+			process: before[0] != null ? int(before[0].process) : 0
+		}
+	};
+}
+
 const methods = {
 	status: {
 		call: function() {
-			const live = read_live();
+			let live = read_live();
+			let config = read_config();
+			let stale = true;
+			let counts = null;
+
+			if (live != null && live.ts != null)
+				stale = (time() - int(live.ts)) > (config.realtime_interval * 3 > 10 ? config.realtime_interval * 3 : 10);
+
+			counts = db_query(
+				'SELECT (SELECT COUNT(*) FROM samples) AS samples, ' +
+				'(SELECT COUNT(*) FROM disk_samples) AS disk, ' +
+				'(SELECT COUNT(*) FROM proc_samples) AS process, ' +
+				'(SELECT MIN(ts) FROM samples) AS s_min, ' +
+				'(SELECT MAX(ts) FROM samples) AS s_max, ' +
+				'(SELECT MIN(ts) FROM disk_samples) AS d_min, ' +
+				'(SELECT MAX(ts) FROM disk_samples) AS d_max, ' +
+				'(SELECT MIN(ts) FROM proc_samples) AS p_min, ' +
+				'(SELECT MAX(ts) FROM proc_samples) AS p_max'
+			);
+
+			let c = counts != null && counts[0] != null ? counts[0] : {
+				samples: 0, disk: 0, process: 0
+			};
+			let mins = [ c.s_min, c.d_min, c.p_min ];
+			let maxs = [ c.s_max, c.d_max, c.p_max ];
+
+			c.earliest = null;
+			c.latest = null;
+
+			for (let i = 0; i < length(mins); i++) {
+				if (mins[i] != null && (c.earliest == null || int(mins[i]) < c.earliest))
+					c.earliest = int(mins[i]);
+				if (maxs[i] != null && (c.latest == null || int(maxs[i]) > c.latest))
+					c.latest = int(maxs[i]);
+			}
 
 			return {
-				running: live != null,
+				running: live != null && !stale,
+				stale: live == null || stale,
 				last_sample: live != null ? live.ts : null,
-				version: '0.1.0',
-				db_path: '/etc/statedata/statedata.db'
+				last_error: live != null ? live.error : null,
+				pid: live != null && live.pid != null ? int(live.pid) : null,
+				uptime: live != null && live.uptime != null ? int(live.uptime) : null,
+				version: VERSION,
+				db_path: DB_FILE,
+				db_size: db_size(),
+				wal_size: db_wal_size(),
+				earliest: c.earliest,
+				latest: c.latest,
+				counts: c
 			};
 		}
 	},
 
 	realtime: {
 		call: function() {
-			const live = read_live();
+			let live = read_live();
+			let config = read_config();
 
-			return live != null ? live : { error: 'E_NO_DATA' };
+			if (live == null)
+				return api_error('E_NO_DATA', 'collector has not produced a sample yet');
+
+			if (live.ts != null && (time() - int(live.ts)) > (config.realtime_interval * 3 > 10 ? config.realtime_interval * 3 : 10)) {
+				live.stale = true;
+				live.status = 'stale';
+			}
+			else {
+				live.stale = false;
+			}
+
+			return live;
+		}
+	},
+
+	history: {
+		call: function(request) {
+			return history(request || {});
+		}
+	},
+
+	settings_get: {
+		call: function() {
+			return settings_get();
+		}
+	},
+
+	settings_set: {
+		call: function(request) {
+			return settings_set(request || {});
+		}
+	},
+
+	clear: {
+		call: function() {
+			return clear_history();
 		}
 	}
 };
