@@ -385,6 +385,15 @@ function buildOverview(stats, metrics, system, latency, timeseries) {
 	// from /proc of the running core. Absent when the core is not running.
 	var proc = system.process || null;
 	var total = stats.query_total || 0;
+	/* recorder 的 query_total 受采样上限约束（PLUGIN_STATS_SAMPLE_LIMIT=10000，
+	 * 24h 窗口到顶后数字卡死），不能代表真实累计量。核心 Prometheus 的
+	 * query_total{name=main} 才是进程启动以来的真实累计；旧核心没有该指标时
+	 * 退回 server_request_total，再退回采样值。采样 total 仍只用于占比计算。 */
+	var serverRequests = metricSum(metrics, 'server_request_total');
+	var promQueryTotal = metricSum(metrics, 'query_total');
+	var queryTotal = promQueryTotal || serverRequests || total;
+	var querySource = promQueryTotal ? '累计计数' :
+		(serverRequests ? '服务请求累计' : '近24h采样');
 	var noWanted = statTag(stats.stats, 'log_no_wanted');
 	var blocked = blockedCounts(metrics, stats.stats);
 	var blockAds = blocked.ads;
@@ -397,20 +406,20 @@ function buildOverview(stats, metrics, system, latency, timeseries) {
 	var avg = latency.avg_ms || 0;
 
 	var cards = [
-		card('查询数量', fmt(total), '累计 / 库存 ' + fmt(metricSum(metrics, 'server_request_total')), '双口径', 'badge-info'),
+		card('查询数量', fmt(queryTotal), querySource + ' · 采样 ' + fmt(total), '累计口径', 'badge-info'),
 		card('平均响应', avg.toFixed(1) + ' ms', 'P95 ' + fmt(latency.p95_ms || 0) + ' · max ' + fmt(latency.max_ms || 0), '实时', 'badge-info'),
 		card('缓存命中', pct(hitRate), fmt(hitFresh + hitStale) + ' / ' + fmt(lookup), 'fresh ' + fmt(hitFresh), 'badge-good'),
+		card('拦截总计', fmt(blockAds + blockSec), '广告 ' + fmt(blockAds) + ' · 安全 ' + fmt(blockSec), '正常业务', 'badge-neutral'),
 		card('客户端数', fmt((stats.top_clients || []).length), '近 24h 去重', '观察', 'badge-info'),
 		card('运行时间', proc ? dur(proc.uptime_ms) : '-', 'v' + ((system.core && system.core.version) || '-') + (proc ? ' · PID ' + proc.pid : ''), proc ? '在线' : '未运行', proc ? 'badge-good' : 'badge-warn'),
 		card('CPU 占用', proc ? (proc.cpu_percent || 0).toFixed(2) + '%' : '-', '进程启动以来平均', '进程', proc ? 'badge-good' : 'badge-warn'),
-		card('内存占用', proc ? fmt(proc.memory_mb) + ' MB' : '-', 'RSS', '进程', proc ? 'badge-good' : 'badge-warn'),
-		card('拦截总计', fmt(blockAds + blockSec), '广告 ' + fmt(blockAds) + ' · 安全 ' + fmt(blockSec), '正常业务', 'badge-neutral')
+		card('内存占用', proc ? fmt(proc.memory_mb) + ' MB' : '-', 'RSS', '进程', proc ? 'badge-good' : 'badge-warn')
 	];
 	var observation = [
 		card('应答缺目标记录', fmt(noWanted), (total ? pct(noWanted / total * 100) : '0%') + ' · CNAME-only / NODATA', '非故障', 'badge-warn'),
 		card('出口转内销', fmt(outbound), '国外响应 IP 落 geoip:cn 后重查', '附加观测', 'badge-neutral'),
 		card('查询量趋势', fmt(timeseries.points.length), '30 分钟桶 · 最近 6 桶', '趋势图见下', 'badge-info'),
-		card('拦截域名', fmt(blockAds + blockSec), '在域名列表中筛选「广告拦截 / 安全拦截」', '域名列表见下', 'badge-neutral')
+		card('拦截域名', fmt(blockAds + blockSec), '在域名列表中筛选「广告拦截 / 安全拦截」', '详见域名列表', 'badge-neutral')
 	];
 
 	var pts = (timeseries.points || []).map(function(p) {
@@ -500,14 +509,24 @@ function buildOverview(stats, metrics, system, latency, timeseries) {
 		splits, footnotes
 	]);
 
+	/* 查询量趋势与缓存合并为右半列：缓存面板紧跟趋势图下方，宽度与其一致。
+	 * 上游与健康不再是独立标签，整合成概览页里的两个区块。 */
+	var trendColumn = E('div', { 'class': 'metric-stack' }, [
+		chartPanel('查询量趋势', svgLine(pts), '30 分钟聚合桶，末桶可能未完成'),
+		buildCache(metrics)
+	]);
 	return E('div', {}, [
 		E('h3', { 'class': 'metric-section' }, '核心指标'), cardGrid(cards),
 		E('h3', { 'class': 'metric-section' }, '观测卡'), cardGrid(observation),
 		E('div', { 'class': 'metric-panels' }, [
 			chartPanel('分流占比（互斥）', E('div', {}, [bar, legend, regionBox]),
 				'附加观测不进占比：应答缺目标记录 ' + fmt(noWanted) + ' / 出口转内销 ' + fmt(outbound)),
-			chartPanel('查询量趋势', svgLine(pts), '30 分钟聚合桶，末桶可能未完成')
-		])
+			trendColumn
+		]),
+		E('h3', { 'class': 'metric-section' }, _('Upstream') + ' · 转发'),
+		buildUpstream(metrics),
+		E('h3', { 'class': 'metric-section' }, _('Health')),
+		buildHealth(metrics)
 	]);
 }
 
@@ -568,9 +587,8 @@ function buildCache(metrics) {
 	rows.forEach(function(r) {
 		table.appendChild(E('tr', {}, [E('td', { 'class': 'metric-k' }, r[0]), E('td', {}, r[1])]));
 	});
-	return E('div', { 'class': 'metric-panels' }, [
-		chartPanel('缓存与本地解析', table, 'skip=1（incomplete_answer）：不完整应答不写入缓存')
-	]);
+	/* 返回单个面板，供概览里“查询量趋势”下方的半宽堆叠列复用。 */
+	return chartPanel('缓存与本地解析', table, 'skip=1（incomplete_answer）：不完整应答不写入缓存');
 }
 
 function buildHealth(metrics) {
@@ -602,14 +620,14 @@ function buildHealth(metrics) {
  * (Prometheus), never from recorder stats, so it cannot show a false all-zero
  * when the recorder sample is empty.
  *
- * Cards whose metric is already shown on one of the five tabs above get a
- * distinct violet outline plus a "also on another tab" badge. Violet is used
- * because warning amber is reserved for health sentinels and red is avoided
- * by request. */
+ * Cards whose metric is already shown on the Overview tab (which now also
+ * carries upstream, cache and health) get a distinct violet outline plus an
+ * "also on another tab" badge. Violet is used because warning amber is
+ * reserved for health sentinels and red is avoided by request. */
 
-/* Families rendered on the Overview / Upstream / Cache / Health tabs. */
+/* Families rendered on the Overview tab (core / upstream / cache / health). */
 var SHOWN_METRICS = {
-	'server_request_total': true, 'cache_lookup_total': true,
+	'server_request_total': true, 'query_total': true, 'cache_lookup_total': true,
 	'cache_hit_total': true, 'cache_lazy_refresh_total': true,
 	'blackhole_block_total': true, 'forward_query_total': true,
 	'forward_upstream_query_total': true, 'forward_upstream_success_total': true,
@@ -1034,13 +1052,11 @@ return view.extend({
 		data.stats.top_clients = data.clients.rows || [];
 		var banner = errorBanner(data.errors || []);
 		var catalogueState = { expanded: false };
+		/* 上游、缓存、健康已并入概览页：标签只保留概览、域名、全部指标。 */
 		var content = tabs.build([
 			{ id: 'overview', title: _('Overview'), render: function() {
 				return buildOverview(data.stats, data.metrics, data.system, data.latency, data.timeseries);
 			} },
-			{ id: 'upstream', title: _('Upstream'), render: function() { return buildUpstream(data.metrics); } },
-			{ id: 'cache', title: _('Cache'), render: function() { return buildCache(data.metrics); } },
-			{ id: 'health', title: _('Health'), render: function() { return buildHealth(data.metrics); } },
 			{ id: 'domains', title: _('Domains'), render: function() { return buildDomainPanel(); } },
 			{ id: 'all-metrics', title: _('All Metrics'), render: function() {
 				return buildAllMetrics(data.metrics, catalogueState);

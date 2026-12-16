@@ -14,7 +14,7 @@ import {
 	WG_IFACE, NET, META, FW, DEFAULT_ADDR, DEFAULT_PORT, run, uci_open, load_all, now_ts,
 	iface_section, wireguard_ifaces, peers_of, peer_of, meta_server, secret_of, genkey, pubkey,
 	server_pubkey, iface_ip, iface_ip6, wan_ip6, wan_ip, iface_cidrs, client_hosts, subnet_error,
-	subnet_of, want_iface
+	subnet_of, want_iface, flag_default_on
 } from './wgmanager_store.uc';
 import {
 	snat_sync, apply_firewall, fw_section, fw_digest
@@ -69,6 +69,7 @@ export function rpc_status(args) {
 			expired: exp > 0 && exp <= now,
 			client_allowed_ips: sc != null && sc.sec.client_allowed_ips ? sc.sec.client_allowed_ips : '0.0.0.0/0',
 			client_dns: sc != null && sc.sec.client_dns ? sc.sec.client_dns : '',
+			client_mtu: sc != null && sc.sec.client_mtu ? sc.sec.client_mtu : '',
 			remote_subnets: remote_subnets_of(p.sec.allowed_ips, leased, leased6)
 		});
 	}
@@ -109,8 +110,8 @@ export function rpc_get_config(args) {
 		subnet6: subnet6_of(addr6),
 		dns: ms.dns ? ms.dns : '1.1.1.1',
 		endpoint: ms.endpoint ? ms.endpoint : '',
-		nat: ms.nat == '1',
-		allow_router: ms.allow_router == '1',
+		nat: flag_default_on(m, 'nat'),
+		allow_router: flag_default_on(m, 'allow_router'),
 		isolate_clients: ms.isolate_clients == '1',
 		mtu: mtu,
 		lan_cidrs: iface_cidrs('lan'),
@@ -156,8 +157,8 @@ export function rpc_save_server(args) {
 	if (length(mtu) && (!match(mtu, /^[0-9]+$/) || int(mtu) < 576 || int(mtu) > 1500))
 		fail('MTU 需在 576-1500 之间');
 	let enabled = d.enabled == true || d.enabled == 1 || d.enabled == '1';
-	let nat = d.nat == true || d.nat == 1 || d.nat == '1';
-	let allow_router = d.allow_router == true || d.allow_router == 1 || d.allow_router == '1';
+	let nat = d.nat == null ? true : (d.nat == true || d.nat == 1 || d.nat == '1');
+	let allow_router = d.allow_router == null ? true : (d.allow_router == true || d.allow_router == 1 || d.allow_router == '1');
 	let isolate = d.isolate_clients == true || d.isolate_clients == 1 || d.isolate_clients == '1';
 
 	let want = d.iface != null ? trim('' + d.iface) : '';
@@ -282,12 +283,13 @@ export function rpc_create_instance(args) {
 	c.set(META, msid, 'interface', name);
 	c.set(META, msid, 'dns', '');
 	c.set(META, msid, 'endpoint', '');
-	c.set(META, msid, 'nat', '0');
-	c.set(META, msid, 'allow_router', '0');
+	c.set(META, msid, 'nat', '1');
+	c.set(META, msid, 'allow_router', '1');
 	c.set(META, msid, 'isolate_clients', '0');
 
-	// 新建实例即建好防火墙区域与放行规则，不等用户点保存
-	apply_firewall(c, name, true, port, false);
+	// 新建实例即建好防火墙区域、放行规则与 NAT，不等用户点保存
+	apply_firewall(c, name, true, port, true);
+	snat_sync(name, subnet_of(addr), '', true, false);
 
 	c.commit(NET);
 	c.commit(META);

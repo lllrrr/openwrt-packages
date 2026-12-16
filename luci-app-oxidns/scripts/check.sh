@@ -185,7 +185,7 @@ fi
 grep -q 'blackhole_block_total' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q "\[ 'outbound2cn', 'log_outbound2cn' \]" htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'callDetail(map\[k\].sample.id)' htdocs/luci-static/resources/view/oxidns/metrics.js
-# [Metrics catalogue] sixth tab must reuse the Prometheus snapshot only, mark
+# [Metrics catalogue] last tab must reuse the Prometheus snapshot only, mark
 # families already shown on earlier tabs, and keep system basics collapsed.
 grep -q 'function buildAllMetrics' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q "id: 'all-metrics'" htdocs/luci-static/resources/view/oxidns/metrics.js
@@ -1770,8 +1770,8 @@ grep -qF 'oxidns-hijack-listener' htdocs/luci-static/resources/view/oxidns/parts
 # [Bootstrap-loop warning] validate/save must emit advisory warnings without
 # blocking, and the config panel must render them.
 for BW_STEP in 'config_bootstrap_warnings()' 'emit_bootstrap_warnings_json()' \
-	'"warnings":' 'setWarnings(result.warnings)'; do
-	if [ "$BW_STEP" = 'setWarnings(result.warnings)' ]; then
+	'"warnings":' 'setWarnings(localizeCoreWarnings(result.warnings))'; do
+	if [ "$BW_STEP" = 'setWarnings(localizeCoreWarnings(result.warnings))' ]; then
 		grep -qF "$BW_STEP" "$CFG_PANEL" || {
 			echo "config panel must render advisory warnings" >&2
 			exit 1

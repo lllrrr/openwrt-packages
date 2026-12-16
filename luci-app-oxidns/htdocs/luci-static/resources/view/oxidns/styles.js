@@ -99,6 +99,7 @@ var STYLES_CSS = [
 
 	/* ===== panels / charts ===== */
 	'.oxidns-ui .metric-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-top:12px}',
+	'.oxidns-ui .metric-stack{display:flex;flex-direction:column;gap:12px;min-width:0}',
 	'.oxidns-ui .metric-panel{border:1px solid var(--ox-line);border-radius:9px;background:var(--ox-surface);padding:16px 18px}',
 	'.oxidns-ui .metric-panel-title{font-size:13px;font-weight:600;margin:0 0 4px;color:var(--ox-ink)}',
 	'.oxidns-ui .metric-note{font-size:11px;color:var(--ox-faint);margin-top:10px;line-height:1.6}',

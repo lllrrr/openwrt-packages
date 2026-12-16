@@ -126,6 +126,11 @@ export function meta_server(c, iface) {
 	return null;
 }
 
+// 默认开启的开关项（NAT、允许访问路由器）：字段未写入按开启处理，仅显式 '0' 视为关闭
+export function flag_default_on(m, key) {
+	return m == null || m.sec[key] != '0';
+}
+
 export function secret_of(c, iface, pub) {
 	let all = load_all(c, META);
 	for (let name, s in all) {

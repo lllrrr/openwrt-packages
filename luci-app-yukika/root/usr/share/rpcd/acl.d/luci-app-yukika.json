@@ -1,0 +1,17 @@
+{
+	"luci-app-yukika": {
+		"description": "Grant access to LuCI Yukika proxy management",
+		"read": {
+			"ubus": {
+				"luci.yukika": [ "status", "test", "get_log" ]
+			},
+			"uci": [ "yukika" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.yukika": [ "start", "stop", "restart", "switch_node", "import_links", "import_sub", "delete_nodes", "node_ping", "update_rules" ]
+			},
+			"uci": [ "yukika" ]
+		}
+	}
+}

@@ -1,0 +1,397 @@
+#!/usr/bin/ucode
+'use strict';
+
+import * as fs from 'fs';
+import * as ubus from 'ubus';
+
+const RUNNER_ROOT = getenv('RUNNER_ROOT') || '/tmp/luci-runner';
+const UPLOADS_DIR = RUNNER_ROOT + '/uploads';
+const MAX_UPLOAD_BYTES = 268435456; // 256 MiB
+const MAX_CHUNK_BYTES = 1048576;    // 1 MiB (unified fixed chunk size)
+const TOKEN_TTL_SEC = 3600;
+const MIN_FREE_KB = 16384;          // 16 MiB
+
+function send_json(status_line, obj) {
+	printf('Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n%J\n', status_line, obj);
+	exit(0);
+}
+
+function parse_query(qs) {
+	let res = {};
+	if (!qs) return res;
+	if (length(qs) > 2048)
+		return null;
+	for (let pair in split(qs, '&')) {
+		if (pair == '')
+			return null;
+		let eq = index(pair, '=');
+		if (eq <= 0)
+			return null;
+		let k = substr(pair, 0, eq);
+		let v = substr(pair, eq + 1);
+		if (!match(k, /^[A-Za-z0-9_]+$/) || length(v) == 0 || index(v, '%') >= 0)
+			return null;
+		if (k in res)
+			return null; // reject duplicate query parameters
+		res[k] = v;
+	}
+	return res;
+}
+
+function parse_cookies(cookie_hdr) {
+	let res = {};
+	let dup = {};
+	if (!cookie_hdr || length(cookie_hdr) > 4096)
+		return res;
+	for (let pair in split(cookie_hdr, ';')) {
+		let p = trim(pair);
+		let eq = index(p, '=');
+		if (eq > 0) {
+			let k = trim(substr(p, 0, eq));
+			let v = trim(substr(p, eq + 1));
+			if (k in res)
+				dup[k] = true;
+			else
+				res[k] = v;
+		}
+	}
+	for (let k in dup)
+		delete res[k];
+	return res;
+}
+
+function const_time_eq(a, b) {
+	if (type(a) != 'string' || type(b) != 'string' || length(a) != length(b) || length(a) == 0)
+		return false;
+	let diff = 0;
+	for (let i = 0; i < length(a); i++)
+		diff = diff | (ord(a, i) ^ ord(b, i));
+	return diff == 0;
+}
+
+function get_proc_start(pid) {
+	if (!pid || pid <= 1) return '0';
+	let stat_str = fs.readfile(sprintf('/proc/%d/stat', pid));
+	if (!stat_str) return '0';
+	let rp = rindex(stat_str, ')');
+	if (rp < 0) return '0';
+	let fields = split(trim(substr(stat_str, rp + 1)), /\s+/);
+	if (fields[0] == 'Z' || fields[0] == 'X') return '0';
+	return fields[19] || '0';
+}
+
+function is_owner_alive(owner_str) {
+	let s = trim(owner_str || '');
+	if (!s || !match(s, /^[0-9]+:[0-9]+:[A-Za-z0-9_-]+$/))
+		return true; // conservative on empty or malformed owner
+	let parts = split(s, ':');
+	let opid = int(parts[0]);
+	let ostart = parts[1];
+	if (opid <= 1 || ostart == '0')
+		return true;
+	if (system(['/bin/kill', '-0', sprintf('%d', opid)]) != 0)
+		return false;
+	let cur = get_proc_start(opid);
+	if (cur == '0')
+		return true; // conservative when /proc/<pid>/stat is unreadable
+	if (cur != ostart)
+		return false;
+	return true;
+}
+
+function extract_session_id() {
+	let hdr_sid = getenv('HTTP_X_UBUS_SESSION') || '';
+	if (match(hdr_sid, /^[a-f0-9]{32}$/))
+		return hdr_sid;
+	let cookies = parse_cookies(getenv('HTTP_COOKIE') || '');
+	for (let k in ['sysauth_https', 'sysauth_http', 'sysauth']) {
+		if (cookies[k] && match(cookies[k], /^[a-f0-9]{32}$/))
+			return cookies[k];
+	}
+	return '';
+}
+
+function verify_luci_acl(sid) {
+	if (!sid)
+		return false;
+	let conn = ubus.connect();
+	if (!conn)
+		return false;
+	let res = conn.call('session', 'access', {
+		ubus_rpc_session: sid,
+		scope: 'ubus',
+		object: 'luci.runner',
+		function: 'create_upload_session'
+	});
+	conn.disconnect();
+	return res && res.access === true;
+}
+
+function is_safe_dir(path) {
+	let st = fs.lstat(path);
+	return st && st.type == 'directory';
+}
+
+function get_tmp_free_kb() {
+	if (!is_safe_dir(RUNNER_ROOT) || !is_safe_dir(UPLOADS_DIR))
+		return -1;
+	let p = fs.popen("df -k '" + replace(UPLOADS_DIR, "'", "'\\''") + "' 2>/dev/null", 'r');
+	if (!p) return -1;
+	let out = p.read('all');
+	let rc = p.close();
+	if (rc != 0) return -1;
+	let lines = split(trim(out || ''), '\n');
+	if (length(lines) < 2) return -1;
+	let cols = split(trim(lines[1]), /\s+/);
+	if (length(cols) < 4 || !match(cols[3], /^[0-9]+$/))
+		return -1;
+	return int(cols[3]);
+}
+
+if (getenv('REQUEST_METHOD') != 'POST')
+	send_json('405 Method Not Allowed', { ok: false, error: '仅支持 POST 请求。' });
+
+let sid = extract_session_id();
+if (!verify_luci_acl(sid))
+	send_json('401 Unauthorized', { ok: false, error: '未登录或缺少上传权限（ACL 校验失败）。' });
+
+let q = parse_query(getenv('QUERY_STRING') || '');
+if (!q)
+	send_json('400 Bad Request', { ok: false, error: '请求参数格式无效或存在重复参数。' });
+let upload_id = q.upload_id || '';
+let token = q.token || '';
+let chunk_str = q.chunk_index || '';
+
+if (!match(upload_id, /^[a-f0-9]{16,32}$/))
+	send_json('400 Bad Request', { ok: false, error: '无效的 upload_id。' });
+
+if (!match(chunk_str, /^[0-9]+$/))
+	send_json('400 Bad Request', { ok: false, error: '无效的分块序号。' });
+
+let chunk_index = int(chunk_str);
+let udir = UPLOADS_DIR + '/' + upload_id;
+let lock_dir = udir + '/.upload.lock';
+
+if (!is_safe_dir(RUNNER_ROOT) || !is_safe_dir(UPLOADS_DIR))
+	send_json('500 Internal Server Error', { ok: false, error: '运行目录异常或存在非法符号链接。' });
+
+if (fs.lstat(RUNNER_ROOT + '/.uninstalling'))
+	send_json('503 Service Unavailable', { ok: false, error: '系统正在卸载中，已拒绝新上传。' });
+
+if (!is_safe_dir(udir))
+	send_json('404 Not Found', { ok: false, error: '上传会话不存在、已过期或目录异常。' });
+
+let my_pid = int(getenv('PPID') ? fs.readfile('/proc/self/stat') ? split(fs.readfile('/proc/self/stat'), ' ')[0] : 0 : 0);
+// Obtain actual CGI pid via /proc/self
+let self_stat = fs.readfile('/proc/self/stat');
+if (self_stat)
+	my_pid = int(split(self_stat, ' ')[0] || 0);
+let rng = '';
+let rf = fs.open('/dev/urandom', 'r');
+if (rf) {
+	let rb = rf.read(4);
+	rf.close();
+	for (let i = 0; i < length(rb); i++)
+		rng += sprintf('%02x', ord(rb, i));
+}
+let my_owner = sprintf('%d:%s:%s', my_pid, get_proc_start(my_pid), rng || sprintf('%x', time()));
+
+// Acquire owner-tracked per-upload lock with atomic owner verification & rollback
+let lock_acquired = false;
+for (let attempt = 0; attempt < 60; attempt++) {
+	if (fs.mkdir(lock_dir, 0700)) {
+		let tmp_ow = lock_dir + '/owner.tmp.' + my_pid;
+		let ow_path = lock_dir + '/owner';
+		let payload = my_owner + '\n';
+		let f = fs.open(tmp_ow, 'w', 0600);
+		let ok = false;
+		if (f) {
+			let w = f.write(payload);
+			let c = f.close();
+			if (w !== null && w !== false && w == length(payload) && c !== false && fs.rename(tmp_ow, ow_path)) {
+				let rb = trim(fs.readfile(ow_path) || '');
+				if (rb == my_owner)
+					ok = true;
+			}
+		}
+		if (!ok) {
+			system(['/bin/rm', '-rf', lock_dir]);
+			break;
+		}
+		lock_acquired = true;
+		break;
+	}
+	if (attempt > 10 && attempt % 10 == 0) {
+		let ow = trim(fs.readfile(lock_dir + '/owner') || '');
+		if (ow && !is_owner_alive(ow)) {
+			let rec_lock = lock_dir + '.recover.lock';
+			if (fs.mkdir(rec_lock, 0700)) {
+				let rtmp = rec_lock + '/owner.tmp.' + my_pid;
+				let row = rec_lock + '/owner';
+				let rpay = my_owner + '\n';
+				let rf = fs.open(rtmp, 'w', 0600);
+				let rok = false;
+				if (rf) {
+					let rw = rf.write(rpay);
+					let rc = rf.close();
+					if (rw !== null && rw !== false && rw == length(rpay) && rc !== false && fs.rename(rtmp, row)) {
+						if (trim(fs.readfile(row) || '') == my_owner)
+							rok = true;
+					}
+				}
+				if (rok) {
+					let fresh_ow = trim(fs.readfile(lock_dir + '/owner') || '');
+					if (fresh_ow && !is_owner_alive(fresh_ow)) {
+						let stale = lock_dir + '.stale.' + my_pid + '.' + attempt;
+						if (fs.rename(lock_dir, stale))
+							system(['/bin/rm', '-rf', stale]);
+					}
+				}
+				system(['/bin/rm', '-rf', rec_lock]);
+				continue;
+			} else {
+				let rec_ow = trim(fs.readfile(rec_lock + '/owner') || '');
+				if (rec_ow && !is_owner_alive(rec_ow)) {
+					let rstale = rec_lock + '.stale.' + my_pid + '.' + attempt;
+					if (fs.rename(rec_lock, rstale))
+						system(['/bin/rm', '-rf', rstale]);
+				}
+			}
+		}
+	}
+	system(['/bin/sleep', '0.05']);
+}
+if (!lock_acquired)
+	send_json('409 Conflict', { ok: false, error: '检测到并发上传请求，请稍后重试。' });
+
+function release_lock() {
+	let ow = trim(fs.readfile(lock_dir + '/owner') || '');
+	if (ow == my_owner)
+		system(['/bin/rm', '-rf', lock_dir]);
+}
+
+signal('TERM', function() { release_lock(); exit(143); });
+signal('INT', function() { release_lock(); exit(130); });
+
+function finish(status_line, obj) {
+	release_lock();
+	send_json(status_line, obj);
+}
+
+try {
+	let mst = fs.lstat(udir + '/meta.json');
+	if (!mst || mst.type != 'file')
+		finish('404 Not Found', { ok: false, error: '上传会话元数据不存在或类型异常。' });
+	let meta_raw = fs.readfile(udir + '/meta.json');
+	if (!meta_raw)
+		finish('404 Not Found', { ok: false, error: '上传会话不存在或已过期。' });
+
+	let meta = null;
+	try { meta = json(meta_raw); } catch (e) {}
+	if (!meta || meta.status != 'uploading')
+		finish('409 Conflict', { ok: false, error: '上传会话已结束或状态无效。' });
+
+	if (meta.session_id && length(meta.session_id) > 0 && !const_time_eq(sid, meta.session_id))
+		finish('403 Forbidden', { ok: false, error: '上传会话与当前登录用户不匹配。' });
+
+	if (!const_time_eq(token, meta.token))
+		finish('403 Forbidden', { ok: false, error: '上传令牌校验失败。' });
+
+	if (time() - int(meta.created_ts || 0) > TOKEN_TTL_SEC)
+		finish('403 Forbidden', { ok: false, error: '上传令牌已过期。' });
+
+	let total_chunks = int(meta.total_chunks || 0);
+	let declared_total_size = int(meta.total_size || 0);
+	if (declared_total_size <= 0 || declared_total_size > MAX_UPLOAD_BYTES)
+		finish('400 Bad Request', { ok: false, error: '上传会话声明文件大小无效。' });
+	let expected_total_chunks = int((declared_total_size + MAX_CHUNK_BYTES - 1) / MAX_CHUNK_BYTES);
+	if (total_chunks <= 0 || total_chunks != expected_total_chunks)
+		finish('400 Bad Request', { ok: false, error: '上传会话分块总数与固定分块大小不匹配。' });
+	if (chunk_index < 0 || chunk_index >= total_chunks)
+		finish('400 Bad Request', { ok: false, error: '分块序号超出范围。' });
+
+	let expected_chunk_size = (chunk_index < total_chunks - 1) ? MAX_CHUNK_BYTES : (declared_total_size - (total_chunks - 1) * MAX_CHUNK_BYTES);
+	let content_len = int(getenv('CONTENT_LENGTH') || 0);
+	if (content_len <= 0)
+		finish('400 Bad Request', { ok: false, error: '分块内容不能为空。' });
+	if (content_len > MAX_CHUNK_BYTES)
+		finish('413 Payload Too Large', { ok: false, error: '单个分块大小超过限制。' });
+	if (content_len != expected_chunk_size)
+		finish('400 Bad Request', { ok: false, error: sprintf('分块大小不符合规范：预期 %d 字节，实际 %d 字节。', expected_chunk_size, content_len) });
+
+	let free_kb = get_tmp_free_kb();
+	let need_kb = int((content_len + 1023) / 1024);
+	if (free_kb < 0)
+		finish('500 Internal Server Error', { ok: false, error: '无法确认 /tmp 可用空间，为安全起见已拒绝上传。' });
+	if (free_kb < MIN_FREE_KB + need_kb)
+		finish('507 Insufficient Storage', { ok: false, error: sprintf('临时空间不足（剩余 %d KB，至少需要 %d KB）。', free_kb, MIN_FREE_KB + need_kb) });
+
+	let cumulative_bytes = 0;
+	let expected_index = 0;
+	for (let i = 0; i < total_chunks; i++) {
+		let pst = fs.stat(sprintf('%s/part.%d', udir, i));
+		if (pst) {
+			cumulative_bytes += int(pst.size || 0);
+			if (i == expected_index)
+				expected_index++;
+		}
+	}
+
+	let part_path = sprintf('%s/part.%d', udir, chunk_index);
+	if (fs.stat(part_path))
+		finish('409 Conflict', { ok: false, error: '该分块已上传，禁止重复提交。' });
+
+	if (chunk_index != expected_index)
+		finish('409 Conflict', { ok: false, error: sprintf('分块顺序错误：预期分块 %d，实际收到 %d。', expected_index, chunk_index) });
+
+	if (cumulative_bytes + content_len > declared_total_size || cumulative_bytes + content_len > MAX_UPLOAD_BYTES)
+		finish('413 Payload Too Large', { ok: false, error: '累计上传大小超过声明大小或系统限制。' });
+
+	let tmp_path = part_path + '.tmp';
+	let out = fs.open(tmp_path, 'w', 0600);
+	if (!out)
+		finish('500 Internal Server Error', { ok: false, error: '无法写入分块临时文件。' });
+
+	let remaining = content_len;
+	let written = 0;
+	let write_err = false;
+	while (remaining > 0) {
+		let to_read = remaining > 65536 ? 65536 : remaining;
+		let buf = stdin.read(to_read);
+		if (!buf || length(buf) == 0)
+			break;
+		let w = out.write(buf);
+		if (w === null || w === false || w != length(buf)) {
+			write_err = true;
+			break;
+		}
+		written += w;
+		remaining -= length(buf);
+	}
+	let closed_ok = out.close();
+
+	if (write_err || closed_ok === false || written != content_len) {
+		fs.unlink(tmp_path);
+		finish('500 Internal Server Error', { ok: false, error: '分块写入失败或传输不完整。' });
+	}
+
+	let tst = fs.stat(tmp_path);
+	if (!tst || int(tst.size || 0) != content_len) {
+		fs.unlink(tmp_path);
+		finish('500 Internal Server Error', { ok: false, error: '分块临时文件大小校验失败。' });
+	}
+
+	if (!fs.rename(tmp_path, part_path)) {
+		fs.unlink(tmp_path);
+		finish('500 Internal Server Error', { ok: false, error: '保存分块文件失败。' });
+	}
+
+	finish('200 OK', {
+		ok: true,
+		chunk_index: chunk_index,
+		received_bytes: written,
+		cumulative_bytes: cumulative_bytes + written
+	});
+} catch (e) {
+	finish('500 Internal Server Error', { ok: false, error: '上传处理异常：' + e });
+}

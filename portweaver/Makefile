@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=portweaver
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_SOURCE_DATE:=2026-12-13
 PKG_SOURCE_VERSION:=d2b7c315edf2bd74712ed7bd977ab0a916f567e9
@@ -25,7 +25,41 @@ ZIG := $(STAGING_DIR_HOST)/bin/zig
 ZIG_VERSION := 0.17.1
 ZIG_DIST := zig-x86_64-linux-$(ZIG_VERSION)
 ZIG_TARGET := $(subst openwrt-,,$(GNU_TARGET_NAME))
+ZIG_TARGET := $(patsubst %-musl,%,$(ZIG_TARGET))
 ZIG_OPTIMIZE ?= small
+
+# Translate OpenWrt CPU names to Zig names and retain the target's FPU limits.
+CPU_TYPE := $(if $(CPU_TYPE),$(CPU_TYPE),$(call qstrip,$(CONFIG_CPU_TYPE)))
+CPU_SUBTYPE := $(if $(CPU_SUBTYPE),$(CPU_SUBTYPE),$(word 3,$(subst _, ,$(ARCH_PACKAGES))))
+ifeq ($(findstring -,$(CPU_TYPE)),)
+ZIG_CPU_NAME := $(subst -,_,$(CPU_TYPE))
+else
+ZIG_CPU_NAME := $(word 1,$(subst -, ,$(CPU_TYPE)))_$(word 1,$(subst _, ,$(word 2,$(subst -, ,$(CPU_TYPE)))))
+endif
+ifneq ($(filter mips mipsel,$(ARCH)),)
+ZIG_CPU_NAME := $(if $(filter 4kec 24kc 74kc,$(CPU_TYPE)),mips32r2,mips32)
+ifeq ($(CONFIG_SOFT_FLOAT),y)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+soft_float
+endif
+else ifeq ($(ARCH),arm)
+ifeq ($(findstring neon,$(CPU_SUBTYPE)),)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)-neon-d32
+endif
+ifeq ($(CPU_SUBTYPE),vfpv3-d16)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp3d16
+endif
+endif
+ZIG_CPU := $(if $(filter mips mipsel,$(ARCH)),$(ZIG_CPU_NAME),$(if $(CPU_TYPE),$(ZIG_CPU_NAME),baseline))
+
+# Zig 0.17.1's bundled musl has no plain -musl entry for arm/mips/mipsel;
+# select the ABI from OpenWrt's float configuration.
+ifeq ($(findstring arm,$(GNU_TARGET_NAME)),arm)
+ZIG_TARGET := $(ZIG_TARGET)-$(if $(filter y,$(CONFIG_SOFT_FLOAT)),musleabi,musleabihf)
+else ifneq ($(filter mips mipsel,$(ARCH)),)
+ZIG_TARGET := $(ZIG_TARGET)-musleabi
+else
+ZIG_TARGET := $(ZIG_TARGET)-musl
+endif
 
 define Package/portweaver
   SECTION:=net
@@ -48,7 +82,7 @@ define BuildVariant
 	cd $(PKG_BUILD_DIR) && \
 	$(1) build \
 		-Dtarget=$(ZIG_TARGET) \
-		-Dcpu=$(if $(CPU_TYPE),$(CPU_TYPE),baseline) \
+		-Dcpu=$(ZIG_CPU) \
 		-Doptimize=$(ZIG_OPTIMIZE) \
 		$(2) \
 		--prefix $(3)

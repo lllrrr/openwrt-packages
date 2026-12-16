@@ -1,0 +1,39 @@
+{
+	"luci-app-lumen": {
+		"description": "Grant access to Lumen lightweight edge gateway (DDNS, ACME, Reverse Proxy, Port Relay)",
+		"read": {
+			"cgi-io": [ "download" ],
+			"file": {
+				"/tmp/lumen_backup.tar.gz": [ "read" ]
+			},
+			"ubus": {
+				"luci.lumen": [
+					"status",
+					"acme_job_status",
+					"logs",
+					"diag",
+					"export_backup"
+				]
+			},
+			"uci": [ "lumen" ]
+		},
+		"write": {
+			"cgi-io": [ "upload" ],
+			"file": {
+				"/tmp/lumen_backup.tar.gz": [ "write" ],
+				"/tmp/lumen_restore.tar.gz": [ "write" ]
+			},
+			"ubus": {
+				"luci.lumen": [
+					"action",
+					"ddns_sync",
+					"acme_issue",
+					"acme_issue_start",
+					"save_manual_cert",
+					"import_backup"
+				]
+			},
+			"uci": [ "lumen" ]
+		}
+	}
+}

@@ -15,7 +15,7 @@ import {
 	WG_IFACE, NET, META, FW, DEFAULT_ADDR, DEFAULT_PORT, run, uci_open, load_all, now_ts,
 	iface_section, wireguard_ifaces, peers_of, peer_of, meta_server, secret_of, genkey, pubkey,
 	server_pubkey, iface_ip, iface_ip6, wan_ip6, wan_ip, iface_cidrs, client_hosts, subnet_error,
-	subnet_of, want_iface
+	subnet_of, want_iface, flag_default_on
 } from './wgmanager_store.uc';
 import {
 	snat_sync, apply_firewall, fw_section, fw_digest
@@ -149,7 +149,7 @@ function check_instance_overlap(c, iface, out) {
 function check_nft(c, iface, enabled, out) {
 	let name = iface.name;
 	let m = meta_server(c, name);
-	let nat = enabled && m != null && m.sec.nat == '1';
+	let nat = enabled && flag_default_on(m, 'nat');
 	let isolate = enabled && m != null && m.sec.isolate_clients == '1';
 	let want4 = subnet_of(iface_v4(iface));
 	let want6 = subnet6_of(iface_v6(iface));
@@ -290,7 +290,7 @@ function collect_issues(c, iface) {
 	let enabled = iface.sec.disabled != '1';
 	let port = iface.sec.listen_port ? iface.sec.listen_port : DEFAULT_PORT;
 	let m = meta_server(c, iface.name);
-	let allow_router = m != null && m.sec.allow_router == '1';
+	let allow_router = flag_default_on(m, 'allow_router');
 	check_firewall(c, iface, enabled, port, allow_router, out);
 	check_zone_membership(c, iface, out);
 	check_instance_overlap(c, iface, out);
@@ -320,8 +320,8 @@ export function repair_config(args) {
 	let enabled = iface.sec.disabled != '1';
 	let port = iface.sec.listen_port ? iface.sec.listen_port : DEFAULT_PORT;
 	let m = meta_server(c, name);
-	let nat = m != null && m.sec.nat == '1';
-	let allow_router = m != null && m.sec.allow_router == '1';
+	let nat = flag_default_on(m, 'nat');
+	let allow_router = flag_default_on(m, 'allow_router');
 	let isolate = m != null && m.sec.isolate_clients == '1';
 	let fixed = [];
 

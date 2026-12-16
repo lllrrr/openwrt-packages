@@ -1,0 +1,5 @@
+#!/bin/sh
+# Re-apply fw4 accept rules for Yukika TUN after firewall4 reloads while Yukika is running
+[ "$ACTION" = "reload" ] || [ "$ACTION" = "add" ] || exit 0
+[ -x /etc/init.d/yukika ] && /etc/init.d/yukika apply_fw4 >/dev/null 2>&1
+exit 0

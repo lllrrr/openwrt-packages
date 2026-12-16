@@ -1,0 +1,33 @@
+#!/bin/sh
+# Trigger Lumen DDNS & WAN firewall rule refresh on WAN/IPv6 interface changes
+
+[ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ] || exit 0
+
+case "$INTERFACE" in
+	loopback) exit 0 ;;
+esac
+
+enabled="$(uci -q get lumen.config.enabled || echo '0')"
+[ "$enabled" = "1" ] || exit 0
+
+# "lan" carries the IPv6 prefix delegated to the LAN bridge and it is assigned
+# *after* the WAN interface events. Only a DDNS sync is useful at that point:
+# re-applying the dataplane on every RA update would be wasteful. Skip it while
+# the LAN has no global IPv6 yet, which is the early-boot case that otherwise
+# logs "no active IPv6 address" errors.
+if [ "$INTERFACE" = "lan" ]; then
+	lan_dev="$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)"
+	[ -n "$lan_dev" ] || lan_dev="br-lan"
+	ip -6 addr show dev "$lan_dev" scope global 2>/dev/null | grep -q 'inet6 ' || exit 0
+fi
+
+(
+	sleep 2
+	if [ "$INTERFACE" = "lan" ]; then
+		/usr/libexec/lumen/lumen-ctl ddns-sync >/dev/null 2>&1 || true
+	else
+		/usr/libexec/lumen/lumen-ctl on-ifup "$INTERFACE" >/dev/null 2>&1 || true
+	fi
+) </dev/null >/dev/null 2>&1 &
+
+exit 0

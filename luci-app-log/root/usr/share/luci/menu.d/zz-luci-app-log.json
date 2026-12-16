@@ -1,0 +1,14 @@
+{
+	"admin/status/logs": {
+		"title": "System Log",
+		"order": 4,
+		"wildcard": true,
+		"action": {
+			"type": "view",
+			"path": "log/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-log" ]
+		}
+	}
+}

@@ -141,6 +141,35 @@ function loadErrorMessage(err) {
 	return backendMessage(err, _('Unable to load configuration.'));
 }
 
+/* 核心 check 命令把校验结果写到 stdout，rpcd 原样回传。这里把已知的英文
+ * 输出映射成中文，避免配置编辑页出现 “Configuration is valid: /tmp/...”。
+ * 未识别的核心诊断文本保持原文透传，不能吞掉真实错误。 */
+function localizeCoreMessage(message) {
+	var text = String(message == null ? '' : message);
+	/* "Configuration is valid: /tmp/oxidns-config.XXXXXX (plugins: 59)" */
+	var match = text.match(/^Configuration is valid:\s*\S+\s*\(plugins:\s*(\d+)\)\s*$/i);
+	if (match)
+		return _('Configuration validated (%s plugins)').format(match[1]);
+	if (/^configuration is valid$/i.test(text.trim()))
+		return _('Configuration validated');
+	return text;
+}
+
+function localizeCoreWarnings(list) {
+	if (!list || !list.length)
+		return list;
+	return list.map(function(text) {
+		var value = String(text == null ? '' : text);
+		/* "Encrypted upstream host <host> has no Dial address or Bootstrap
+		 * server. When dnsmasq forwards queries to OxiDNS, resolving this
+		 * host can loop back to OxiDNS." */
+		var m = value.match(/^Encrypted upstream host (.+) has no Dial address or Bootstrap server\..*$/);
+		if (m)
+			return _('Encrypted upstream host %s has no dial address or Bootstrap server; resolving it may loop back to OxiDNS.').format(m[1]);
+		return value;
+	});
+}
+
 /* The file was replaced even when applying it failed. Refresh the local
  * baseline so the next click is not reported as a false device conflict. */
 function markSaved(result) {
@@ -379,8 +408,8 @@ function runConfigCall(label, call, args, onSuccess, onConflict) {
 			return saved ? 'saved' : false;
 		}
 		var status = onSuccess ? onSuccess(result) : null;
-		setStatus(status || result.message || _('Operation completed.'), false);
-		setWarnings(result.warnings);
+		setStatus(status || localizeCoreMessage(result.message) || _('Operation completed.'), false);
+		setWarnings(localizeCoreWarnings(result.warnings));
 		return true;
 	}).catch(function(err) {
 		hideBusy();

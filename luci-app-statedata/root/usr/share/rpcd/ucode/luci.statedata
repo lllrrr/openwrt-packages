@@ -9,7 +9,9 @@ const VERSION = '0.1.0';
 const LIVE_FILE = '/tmp/statedata/live.json';
 const DB_DIR = '/etc/statedata';
 const DB_FILE = DB_DIR + '/statedata.db';
+const DB_LOCK = '/tmp/statedata-db.lock';
 const SQLITE = '/usr/bin/sqlite3';
+const FLOCK = '/usr/bin/flock';
 const MAX_SPAN = 366 * 86400;
 const MAX_PROC_FILTERS = 8;
 const MAX_MOUNTS = 16;
@@ -58,13 +60,25 @@ function read_live() {
 	}
 }
 
+function collector_alive(pid) {
+	if (pid == null)
+		return false;
+
+	let raw = readfile('/proc/' + int(pid) + '/cmdline');
+	if (raw == null)
+		return false;
+
+	return match(join(' ', split(raw, chr(0))), /collector\.uc/) != null;
+}
+
 function shellquote(value) {
 	return "'" + replace('' + value, "'", "'\\''") + "'";
 }
 
 function sql_quote(value) {
 	let s = value == null ? '' : '' + value;
-	s = replace(s, chr(0), ' ');
+
+	s = join(' ', split(s, chr(0)));
 	return "'" + replace(s, "'", "''") + "'";
 }
 
@@ -97,6 +111,77 @@ function db_size() {
 function db_wal_size() {
 	let st = stat(DB_FILE + '-wal');
 	return st != null && st.size != null ? st.size : 0;
+}
+
+function estimate_days(config, bounds) {
+	let days, size_mb, per_day;
+
+	if (bounds.earliest == null || bounds.latest == null || bounds.latest <= bounds.earliest)
+		return null;
+
+	days = (bounds.latest - bounds.earliest) / 86400.0;
+	size_mb = db_size() / 1048576.0;
+	if (days <= 0 || size_mb <= 0)
+		return null;
+
+	per_day = size_mb / days;
+	return per_day > 0 ? int(config.max_db_mb / per_day) : null;
+}
+
+function temp_sql_path() {
+	mkdir('/tmp/statedata', 0755);
+	tmp_seq++;
+	return '/tmp/statedata/query.' + time() + '.' + tmp_seq + '.sql';
+}
+
+function db_query(sql) {
+	let path = temp_sql_path();
+	let proc, out, rc;
+
+	if (!writefile(path, '.timeout 5000\n' + sql))
+		return null;
+
+	proc = popen(FLOCK + ' -s ' + shellquote(DB_LOCK) + ' ' + SQLITE + ' -bail -json -readonly ' + shellquote(DB_FILE) + ' < ' + shellquote(path));
+	if (!proc) {
+		unlink(path);
+		return null;
+	}
+
+	out = proc.read('all');
+	rc = proc.close();
+	unlink(path);
+
+	if (rc != 0)
+		return null;
+
+	if (out == null || trim(out) == '')
+		return [];
+
+	try {
+		return json(out);
+	}
+	catch (e) {
+		return null;
+	}
+}
+
+function db_exec_locked(sql) {
+	let path = temp_sql_path();
+	let proc, rc;
+
+	if (!writefile(path, sql))
+		return false;
+
+	proc = popen(FLOCK + ' -x ' + shellquote(DB_LOCK) + ' ' + SQLITE + ' -bail ' + shellquote(DB_FILE) + ' < ' + shellquote(path) + ' >/dev/null 2>&1');
+	if (!proc) {
+		unlink(path);
+		return false;
+	}
+
+	rc = proc.close();
+	unlink(path);
+
+	return rc == 0;
 }
 
 function history_bounds() {
@@ -137,77 +222,6 @@ function history_bounds() {
 	return result;
 }
 
-function estimate_days(config, bounds) {
-	let days, size_mb, per_day;
-
-	if (bounds.earliest == null || bounds.latest == null || bounds.latest <= bounds.earliest)
-		return null;
-
-	days = (bounds.latest - bounds.earliest) / 86400.0;
-	size_mb = db_size() / 1048576.0;
-	if (days <= 0 || size_mb <= 0)
-		return null;
-
-	per_day = size_mb / days;
-	return per_day > 0 ? int(config.max_db_mb / per_day) : null;
-}
-
-function temp_sql_path() {
-	mkdir('/tmp/statedata', 0755);
-	tmp_seq++;
-	return '/tmp/statedata/query.' + time() + '.' + tmp_seq + '.sql';
-}
-
-function db_query(sql) {
-	let path = temp_sql_path();
-	let proc, out, rc;
-
-	if (!writefile(path, 'PRAGMA busy_timeout=5000;\n' + sql))
-		return null;
-
-	proc = popen(SQLITE + ' -bail -json -readonly ' + shellquote(DB_FILE) + ' < ' + shellquote(path));
-	if (!proc) {
-		unlink(path);
-		return null;
-	}
-
-	out = proc.read('all');
-	rc = proc.close();
-	unlink(path);
-
-	if (rc != 0)
-		return null;
-
-	if (out == null || trim(out) == '')
-		return [];
-
-	try {
-		return json(out);
-	}
-	catch (e) {
-		return null;
-	}
-}
-
-function db_exec_locked(sql) {
-	let path = temp_sql_path();
-	let proc, rc;
-
-	if (!writefile(path, sql))
-		return false;
-
-	proc = popen(SQLITE + ' -bail ' + shellquote(DB_FILE) + ' < ' + shellquote(path) + ' >/dev/null 2>&1');
-	if (!proc) {
-		unlink(path);
-		return false;
-	}
-
-	rc = proc.close();
-	unlink(path);
-
-	return rc == 0;
-}
-
 function read_config() {
 	let ctx = cursor();
 	let all = ctx.get_all('statedata', 'main') || {};
@@ -238,9 +252,29 @@ function read_config() {
 }
 
 function parse_df(only_wanted) {
-	let proc = popen('/bin/df -kP 2>/dev/null');
-	let out, lines, rows = [];
+	let fs_by_mount = {};
+	let mounts_raw = readfile('/proc/mounts');
+	let excluded = {
+		tmpfs: true, devtmpfs: true, proc: true, sysfs: true,
+		cgroup: true, cgroup2: true, debugfs: true, tracefs: true,
+		securityfs: true, pstore: true, devpts: true, mqueue: true,
+		hugetlbfs: true, ramfs: true, configfs: true, fusectl: true,
+		bpf: true, rpc_pipefs: true, autofs: true, efivarfs: true,
+		binfmt_misc: true, selinuxfs: true, nsfs: true, nfsd: true
+	};
+	let seen = {};
+	let proc, out, lines, rows = [];
 
+	if (mounts_raw != null) {
+		let mlines = split(mounts_raw, '\n');
+		for (let i = 0; i < length(mlines); i++) {
+			let mm = match(mlines[i], /^(\S+)\s+(\S+)\s+(\S+)/);
+			if (mm != null)
+				fs_by_mount[mm[2]] = mm[3];
+		}
+	}
+
+	proc = popen('/bin/df -kP 2>/dev/null');
 	if (!proc)
 		return rows;
 
@@ -257,9 +291,18 @@ function parse_df(only_wanted) {
 			continue;
 
 		let mount = trim(m[6]);
+		let fstype = fs_by_mount[mount];
+
+		if (fstype != null && excluded[fstype])
+			continue;
+		if (seen[mount])
+			continue;
+		seen[mount] = true;
+
 		let total = int(m[2]), used = int(m[3]), free = int(m[4]);
 		let row = {
 			mount: mount,
+			fstype: fstype != null ? fstype : '',
 			total_kb: total,
 			used_kb: used,
 			free_kb: free,
@@ -279,6 +322,22 @@ function parse_df(only_wanted) {
 	}
 
 	return rows;
+}
+
+function in_array(arr, value) {
+	for (let i = 0; i < length(arr); i++)
+		if (arr[i] == value)
+			return true;
+	return false;
+}
+
+function has_forbidden_chars(value) {
+	for (let i = 0; i < length(value); i++) {
+		let code = ord(substr(value, i, 1));
+		if (code < 32 || code == 39 || code == 92)
+			return true;
+	}
+	return false;
 }
 
 function parse_metrics(request) {
@@ -304,13 +363,6 @@ function parse_metrics(request) {
 	return length(result) ? result : [ 'cpu', 'memory' ];
 }
 
-function in_array(arr, value) {
-	for (let i = 0; i < length(arr); i++)
-		if (arr[i] == value)
-			return true;
-	return false;
-}
-
 function parse_mounts(request) {
 	let raw = request.mounts;
 	let result = [];
@@ -326,7 +378,7 @@ function parse_mounts(request) {
 		let m = trim(parts[i]);
 		if (m == '')
 			continue;
-		if (length(m) > 256 || substr(m, 0, 1) != '/' || match(m, /[\x00-\x1f'\\]/))
+		if (length(m) > 256 || substr(m, 0, 1) != '/' || has_forbidden_chars(m))
 			return null;
 		if (!in_array(result, m))
 			push(result, m);
@@ -424,10 +476,6 @@ function trim_arrays(timestamps, limit) {
 	return { timestamps: slice(timestamps, offset), offset: offset, truncated: true };
 }
 
-function trim_series(data, offset) {
-	return offset > 0 ? slice(data, offset) : data;
-}
-
 function history(request) {
 	let from = to_int(request.from, 0);
 	let to = to_int(request.to, 0);
@@ -505,7 +553,7 @@ function history(request) {
 			return api_error('E_DB', 'failed to query CPU history');
 
 		let data = series_from_rows(cpu_rows, idx, length(timestamps), 'v');
-		series.cpu = [ { label: 'CPU %', data: trim_series(data, trim.offset) } ];
+		series.cpu = [ { label: 'CPU %', data: data } ];
 	}
 
 	if (in_array(metrics, 'memory')) {
@@ -520,8 +568,8 @@ function history(request) {
 			return api_error('E_DB', 'failed to query memory history');
 
 		series.memory = [
-			{ label: 'Used KB', data: trim_series(series_from_rows(mem_rows, idx, length(timestamps), 'used'), trim.offset) },
-			{ label: 'Available KB', data: trim_series(series_from_rows(mem_rows, idx, length(timestamps), 'available'), trim.offset) }
+			{ label: 'Used KB', data: series_from_rows(mem_rows, idx, length(timestamps), 'used') },
+			{ label: 'Available KB', data: series_from_rows(mem_rows, idx, length(timestamps), 'available') }
 		];
 	}
 
@@ -549,15 +597,12 @@ function history(request) {
 				disk[row.mount][0].data[idx[key]] = +row.v;
 		}
 
-		for (let mount in keys(disk))
-			disk[mount][0].data = trim_series(disk[mount][0].data, trim.offset);
-
 		series.disk = disk;
 	}
 
 	if (in_array(metrics, 'process')) {
 		let q = 'SELECT ' + bucket_expr + ' AS t, pid, starttime, ' +
-			'MAX(name) AS name, MAX(cmd) AS cmd, ' +
+			(bucket > 0 ? 'MAX(name) AS name, MAX(cmd) AS cmd, ' : 'name, cmd, ') +
 			(bucket > 0 ? 'MAX(cpu_pct)' : 'cpu_pct') + ' AS cpu_pct, ' +
 			(bucket > 0 ? 'MAX(rss_kb)' : 'rss_kb') + ' AS rss_kb ' +
 			'FROM proc_samples WHERE ts >= ' + from + ' AND ts <= ' + to +
@@ -603,11 +648,6 @@ function history(request) {
 			truncated = true;
 		}
 
-		for (let i = 0; i < length(list); i++) {
-			list[i].cpu_pct = trim_series(list[i].cpu_pct, trim.offset);
-			list[i].rss_kb = trim_series(list[i].rss_kb, trim.offset);
-		}
-
 		series.process = list;
 	}
 
@@ -624,6 +664,7 @@ function history(request) {
 function settings_get() {
 	let config = read_config();
 	let mounts = parse_df(null);
+	let live = read_live();
 	let root_free = 0;
 	let bounds, estimated;
 
@@ -642,6 +683,9 @@ function settings_get() {
 		db_size: db_size(),
 		wal_size: db_wal_size(),
 		db_path: DB_FILE,
+		pid: live != null && live.pid != null ? int(live.pid) : null,
+		uptime: live != null && live.uptime != null ? int(live.uptime) : null,
+		last_error: live != null ? live.error : null,
 		earliest: bounds.earliest,
 		latest: bounds.latest,
 		estimated_days: estimated
@@ -663,7 +707,7 @@ function validate_mounts(value) {
 		let m = trim('' + list[i]);
 		if (m == '')
 			continue;
-		if (length(m) > 256 || substr(m, 0, 1) != '/' || match(m, /[\x00-\x1f'\\]/))
+		if (length(m) > 256 || substr(m, 0, 1) != '/' || has_forbidden_chars(m))
 			return null;
 		if (!in_array(out, m))
 			push(out, m);
@@ -673,6 +717,12 @@ function validate_mounts(value) {
 		return null;
 
 	return out;
+}
+
+function run_service(action) {
+	let proc = popen('/etc/init.d/statedata ' + action + ' >/dev/null 2>&1');
+	if (proc)
+		proc.close();
 }
 
 function settings_set(request) {
@@ -707,8 +757,7 @@ function settings_set(request) {
 		changed.mounts = mounts;
 	}
 
-	if (changed.max_db_mb != null && changed.max_db_mb < config.max_db_mb &&
-	    changed.max_db_mb * 1024 * 1024 < db_size())
+	if (changed.max_db_mb != null && changed.max_db_mb * 1024 * 1024 < db_size())
 		return api_error('E_PARAM', 'max_db_mb is smaller than the current database size',
 			{ current: db_size() });
 
@@ -719,6 +768,15 @@ function settings_set(request) {
 	for (let i = 0; i < length(df); i++)
 		if (df[i].mount == '/')
 			root_free_kb = df[i].free_kb;
+
+	if (changed.mounts != null) {
+		let known = [];
+		for (let i = 0; i < length(df); i++)
+			push(known, df[i].mount);
+		for (let i = 0; i < length(changed.mounts); i++)
+			if (!in_array(known, changed.mounts[i]))
+				return api_error('E_PARAM', 'mount not found', { mount: changed.mounts[i] });
+	}
 
 	if (root_free_kb > 0 && effective_max * 1024 * 2 > root_free_kb)
 		push(warnings, 'E_ROOT_FREE_SPACE');
@@ -749,12 +807,6 @@ function settings_set(request) {
 		config: read_config(),
 		warnings: warnings
 	};
-}
-
-function run_service(action) {
-	let proc = popen('/etc/init.d/statedata ' + action + ' >/dev/null 2>&1');
-	if (proc)
-		proc.close();
 }
 
 function clear_history() {
@@ -813,10 +865,13 @@ const methods = {
 			let live = read_live();
 			let config = read_config();
 			let stale = true;
+			let alive = false;
 			let counts = null;
 
 			if (live != null && live.ts != null)
 				stale = (time() - int(live.ts)) > (config.realtime_interval * 3 > 10 ? config.realtime_interval * 3 : 10);
+			if (live != null)
+				alive = collector_alive(live.pid);
 
 			counts = db_query(
 				'SELECT (SELECT COUNT(*) FROM samples) AS samples, ' +
@@ -847,7 +902,8 @@ const methods = {
 			}
 
 			return {
-				running: live != null && !stale,
+				running: alive && !stale,
+				collector_alive: alive,
 				stale: live == null || stale,
 				last_sample: live != null ? live.ts : null,
 				last_error: live != null ? live.error : null,
@@ -857,6 +913,8 @@ const methods = {
 				db_path: DB_FILE,
 				db_size: db_size(),
 				wal_size: db_wal_size(),
+				retention_days: config.retention_days,
+				max_db_mb: config.max_db_mb,
 				earliest: c.earliest,
 				latest: c.latest,
 				counts: c
@@ -872,6 +930,8 @@ const methods = {
 			if (live == null)
 				return api_error('E_NO_DATA', 'collector has not produced a sample yet');
 
+			live.collector_alive = collector_alive(live.pid);
+
 			if (live.ts != null && (time() - int(live.ts)) > (config.realtime_interval * 3 > 10 ? config.realtime_interval * 3 : 10)) {
 				live.stale = true;
 				live.status = 'stale';
@@ -885,8 +945,17 @@ const methods = {
 	},
 
 	history: {
+		args: {
+			from: 0,
+			to: 0,
+			metrics: [],
+			mounts: [],
+			process: '',
+			resolution: '',
+			limit: 0
+		},
 		call: function(request) {
-			return history(request || {});
+			return history(request.args || {});
 		}
 	},
 
@@ -897,8 +966,9 @@ const methods = {
 	},
 
 	settings_set: {
+		args: { config: {} },
 		call: function(request) {
-			return settings_set(request || {});
+			return settings_set(request.args || {});
 		}
 	},
 

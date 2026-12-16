@@ -68,9 +68,6 @@ msgstr "PID / 名称 / 命令行，逗号分隔，最多 8 项"
 msgid "Runtime Monitor"
 msgstr "运行监控"
 
-msgid "StateData page"
-msgstr "StateData 页面"
-
 msgid "Top CPU processes (3–50)"
 msgstr "Top CPU 进程（3–50）"
 
@@ -161,9 +158,6 @@ msgstr "开始时间"
 msgid "Current process count"
 msgstr "当前进程总数"
 
-msgid "Mount point"
-msgstr "挂载点"
-
 msgid "Mount point usage"
 msgstr "挂载点使用率"
 
@@ -223,9 +217,6 @@ msgstr "最新 CPU %（单核）"
 
 msgid "Latest RSS"
 msgstr "最新 RSS"
-
-msgid "CPU / memory, last 5 minutes"
-msgstr "最近 5 分钟 CPU / 内存"
 
 msgid "No matching process history; only processes in the Top N are saved."
 msgstr "未匹配到进程历史；只有进入 Top N 的进程才会保存历史。"
@@ -287,15 +278,6 @@ msgstr "版本："
 msgid "Status"
 msgstr "状态"
 
-msgid "Leave empty for all"
-msgstr "留空表示全部"
-
-msgid "Monitored mount points (comma separated)"
-msgstr "监控挂载点（逗号分隔）"
-
-msgid "Clear all historical data? This cannot be undone."
-msgstr "确定清空全部历史数据？此操作不可恢复。"
-
 msgid "Disk"
 msgstr "磁盘"
 
@@ -322,6 +304,9 @@ msgstr "至少选择一个指标。"
 
 msgid "At least one mount point is required."
 msgstr "至少需要一个监控挂载点。"
+
+msgid "Please correct the highlighted values."
+msgstr "请修正标红的数值。"
 
 msgid "Flush interval (seconds, 30–600)"
 msgstr "落盘间隔（秒，30–600）"
@@ -496,3 +481,201 @@ msgstr "根分区剩余空间不足数据库上限的 2 倍"
 
 msgid "Collector reported an error"
 msgstr "采集器报告错误"
+
+msgid "All processes"
+msgstr "全部进程"
+
+msgid "Available"
+msgstr "可用"
+
+msgid "CPU usage, last 5 minutes"
+msgstr "最近 5 分钟 CPU 使用率"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Clear all historical samples. This cannot be undone."
+msgstr "清除全部历史样本，此操作无法撤销。"
+
+msgid "Clear all history"
+msgstr "清除全部历史"
+
+msgid "Clear all history?"
+msgstr "清除全部历史？"
+
+msgid "Collector PID"
+msgstr "采集器 PID"
+
+msgid "Collector is not running; showing the last live sample."
+msgstr "采集器未运行，正在显示最后一次实时样本。"
+
+msgid "Collector reported an error:"
+msgstr "采集器报告错误："
+
+msgid "Collector uptime"
+msgstr "采集器运行时长"
+
+msgid "Danger zone"
+msgstr "危险操作"
+
+msgid "Disk %"
+msgstr "磁盘 %"
+
+msgid "Disk usage"
+msgstr "磁盘使用率"
+
+msgid "Estimated history volume:"
+msgstr "预计历史数据量："
+
+msgid "Last 1 hour"
+msgstr "最近 1 小时"
+
+msgid "Last 24 hours"
+msgstr "最近 24 小时"
+
+msgid "Last 30 days"
+msgstr "最近 30 天"
+
+msgid "Last 6 hours"
+msgstr "最近 6 小时"
+
+msgid "Last 7 days"
+msgstr "最近 7 天"
+
+msgid "Last error"
+msgstr "最近错误"
+
+msgid "Leave all unchecked to include all mounts."
+msgstr "全部不选表示包含所有挂载点。"
+
+msgid "Live data is stale; the collector may have stopped."
+msgstr "实时数据已过期，采集器可能已停止。"
+
+msgid "Load more"
+msgstr "加载更多"
+
+msgid "MB per day at the current intervals and Top N (system and process rows only)."
+msgstr "MB/天（按当前采样间隔与 Top N，仅系统与进程记录）。"
+
+msgid "Memory usage, last 5 minutes"
+msgstr "最近 5 分钟内存使用率"
+
+msgid "Metric"
+msgstr "指标"
+
+msgid "Monitored mount points"
+msgstr "监控的挂载点"
+
+msgid "Mount point filter"
+msgstr "挂载点筛选"
+
+msgid "No data in the selected range."
+msgstr "所选时间范围内没有数据。"
+
+msgid "No live sample yet; the collector may not be running."
+msgstr "尚无实时样本，采集器可能未运行。"
+
+msgid "No samples in the selected range."
+msgstr "所选时间范围内没有样本。"
+
+msgid "Object"
+msgstr "对象"
+
+msgid "Pause refresh"
+msgstr "暂停刷新"
+
+msgid "Pausing only suspends browser refresh; history collection continues."
+msgstr "暂停仅停止浏览器刷新，历史采集继续进行。"
+
+msgid "Process CPU"
+msgstr "进程 CPU"
+
+msgid "Process RSS"
+msgstr "进程 RSS"
+
+msgid "Process scope"
+msgstr "进程范围"
+
+msgid "Quick range"
+msgstr "快捷时间范围"
+
+msgid "Read-only access: saving settings and clearing history are disabled."
+msgstr "只读权限：保存设置和清除历史已禁用。"
+
+msgid "Realtime refresh paused."
+msgstr "实时刷新已暂停。"
+
+msgid "Reset"
+msgstr "重置"
+
+msgid "Resume refresh"
+msgstr "继续刷新"
+
+msgid "Retention:"
+msgstr "保留时间："
+
+msgid "Retention: unavailable"
+msgstr "保留时间：不可用"
+
+msgid "Retry now"
+msgstr "立即重试"
+
+msgid "Root disk usage, last 5 minutes"
+msgstr "最近 5 分钟根分区磁盘使用率"
+
+msgid "Run a query to view sample details."
+msgstr "运行查询后查看样本明细。"
+
+msgid "Runtime Monitor page"
+msgstr "运行监控页面"
+
+msgid "Sample details"
+msgstr "样本明细"
+
+msgid "Select one or more detected filesystems. Temporary and virtual filesystems are excluded."
+msgstr "选择一个或多个检测到的文件系统，临时和虚拟文件系统已排除。"
+
+msgid "The server truncated the all-process snapshot; showing top processes only."
+msgstr "服务端截断了全部进程快照，当前仅显示 Top 进程。"
+
+msgid "This deletes all CPU, memory, disk and process history. It cannot be undone."
+msgstr "将删除全部 CPU、内存、磁盘和进程历史，此操作无法撤销。"
+
+msgid "Time (descending)"
+msgstr "时间（倒序）"
+
+msgid "Times use the browser time zone"
+msgstr "时间使用浏览器本地时区"
+
+msgid "Top N only"
+msgstr "仅 Top N"
+
+msgid "Used"
+msgstr "已用"
+
+msgid "Value"
+msgstr "数值"
+
+msgid "days · cap"
+msgstr "天 · 上限"
+
+msgid "detail rows, newest first."
+msgstr " 条明细，最新在前。"
+
+msgid "of"
+msgstr " / "
+
+msgid "Limit must be between 1 and 5000."
+msgstr "明细条数必须在 1 到 5000 之间。"
+
+msgid "Up to 8 process filters are allowed."
+msgstr "进程过滤条件最多 8 个。"
+
+msgid "Used KB"
+msgstr "已用 KB"
+
+msgid "Available KB"
+msgstr "可用 KB"
+
+msgid "Used %"
+msgstr "使用率 %"

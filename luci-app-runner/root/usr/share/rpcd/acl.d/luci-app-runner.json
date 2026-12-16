@@ -1,0 +1,30 @@
+{
+	"luci-app-runner": {
+		"description": "Grant access to OpenWrt Runner (package installation and script execution)",
+		"read": {
+			"ubus": {
+				"luci.runner": [
+					"get_system_info",
+					"list_uploads",
+					"list_tasks",
+					"get_task",
+					"read_log"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.runner": [
+					"create_upload_session",
+					"finalize_upload",
+					"delete_upload",
+					"fetch_url",
+					"start_task",
+					"cancel_task",
+					"delete_task",
+					"cleanup"
+				]
+			}
+		}
+	}
+}

@@ -11,8 +11,10 @@ const LIVE_DIR = '/tmp/statedata';
 const LIVE_FILE = LIVE_DIR + '/live.json';
 const DB_DIR = '/etc/statedata';
 const DB_FILE = DB_DIR + '/statedata.db';
+const DB_LOCK = '/tmp/statedata-db.lock';
 const SQLITE = '/usr/bin/sqlite3';
-const LIVE_PROC_MAX = 256;
+const FLOCK = '/usr/bin/flock';
+const LIVE_PROC_MAX = 1024;
 const STARTED_AT = time();
 
 let uci = cursor();
@@ -115,7 +117,8 @@ function clamp(value, lo, hi) {
 
 function sql_quote(value) {
 	let s = value == null ? '' : '' + value;
-	s = replace(s, chr(0), ' ');
+
+	s = join(' ', split(s, chr(0)));
 	return "'" + replace(s, "'", "''") + "'";
 }
 
@@ -124,7 +127,7 @@ function shellquote(value) {
 }
 
 function db_exec(sql) {
-	let proc = popen(SQLITE + ' -bail ' + shellquote(DB_FILE) + ' >/dev/null 2>&1', 'w');
+	let proc = popen(FLOCK + ' -x ' + shellquote(DB_LOCK) + ' ' + SQLITE + ' -bail ' + shellquote(DB_FILE) + ' >/dev/null 2>&1', 'w');
 	let rc;
 
 	if (!proc)
@@ -463,18 +466,24 @@ function read_processes(cpu, mem) {
 		by_mem[i].rank_mem = i + 1;
 
 	let picked = {}, out = [];
-	for (let i = 0; i < length(by_cpu) && i < LIVE_PROC_MAX / 2; i++) {
-		let p = by_cpu[i];
-		if (!picked[p.key]) {
-			picked[p.key] = true;
-			push(out, p);
-		}
+
+	if (length(by_cpu) <= LIVE_PROC_MAX) {
+		out = slice(by_cpu);
 	}
-	for (let i = 0; i < length(by_mem) && i < LIVE_PROC_MAX / 2; i++) {
-		let p = by_mem[i];
-		if (!picked[p.key]) {
-			picked[p.key] = true;
-			push(out, p);
+	else {
+		for (let i = 0; i < length(by_cpu) && i < LIVE_PROC_MAX / 2; i++) {
+			let p = by_cpu[i];
+			if (!picked[p.key]) {
+				picked[p.key] = true;
+				push(out, p);
+			}
+		}
+		for (let i = 0; i < length(by_mem) && i < LIVE_PROC_MAX / 2; i++) {
+			let p = by_mem[i];
+			if (!picked[p.key]) {
+				picked[p.key] = true;
+				push(out, p);
+			}
 		}
 	}
 
@@ -568,6 +577,41 @@ function write_live(ts, cpu, mem, load, disks, procs) {
 	return true;
 }
 
+function cleanup(now) {
+	let cutoff = now - cfg.retention_days * 86400;
+
+	let ok = db_exec(
+		'PRAGMA busy_timeout=5000;\nBEGIN IMMEDIATE;\n' +
+		'DELETE FROM samples WHERE ts < ' + cutoff + ';\n' +
+		'DELETE FROM disk_samples WHERE ts < ' + cutoff + ';\n' +
+		'DELETE FROM proc_samples WHERE ts < ' + cutoff + ';\n' +
+		'COMMIT;\nPRAGMA incremental_vacuum(64);\n'
+	);
+	if (!ok) {
+		last_error = 'cleanup_failed';
+		return;
+	}
+
+	let limit = cfg.max_db_mb * 1024 * 1024;
+	let target = int(limit * 0.9);
+	let rounds = 0;
+
+	while (db_size() > target && rounds < 50) {
+		let ok = db_exec(
+			'PRAGMA busy_timeout=5000;\nBEGIN IMMEDIATE;\n' +
+			'DELETE FROM samples WHERE ts < (SELECT ts FROM samples ORDER BY ts LIMIT 1 OFFSET (SELECT MAX(1,COUNT(*)/10) FROM samples));\n' +
+			'DELETE FROM disk_samples WHERE ts < (SELECT ts FROM disk_samples ORDER BY ts LIMIT 1 OFFSET (SELECT MAX(1,COUNT(*)/10) FROM disk_samples));\n' +
+			'DELETE FROM proc_samples WHERE ts < (SELECT ts FROM proc_samples ORDER BY ts LIMIT 1 OFFSET (SELECT MAX(1,COUNT(*)/10) FROM proc_samples));\n' +
+			'COMMIT;\nPRAGMA wal_checkpoint(TRUNCATE);\nPRAGMA incremental_vacuum;\n'
+		);
+
+		if (!ok)
+			break;
+
+		rounds++;
+	}
+}
+
 function flush() {
 	if (length(sys_buf) == 0 && length(disk_buf) == 0 && length(proc_buf) == 0)
 		return true;
@@ -635,37 +679,6 @@ function flush() {
 	}
 
 	return true;
-}
-
-function cleanup(now) {
-	let cutoff = now - cfg.retention_days * 86400;
-
-	db_exec(
-		'PRAGMA busy_timeout=5000;\nBEGIN IMMEDIATE;\n' +
-		'DELETE FROM samples WHERE ts < ' + cutoff + ';\n' +
-		'DELETE FROM disk_samples WHERE ts < ' + cutoff + ';\n' +
-		'DELETE FROM proc_samples WHERE ts < ' + cutoff + ';\n' +
-		'COMMIT;\nPRAGMA incremental_vacuum(64);\n'
-	);
-
-	let limit = cfg.max_db_mb * 1024 * 1024;
-	let target = int(limit * 0.9);
-	let rounds = 0;
-
-	while (db_size() > target && rounds < 20) {
-		let ok = db_exec(
-			'PRAGMA busy_timeout=5000;\nBEGIN IMMEDIATE;\n' +
-			'DELETE FROM samples WHERE ts < (SELECT ts FROM samples ORDER BY ts LIMIT 1 OFFSET (SELECT MAX(1,COUNT(*)/10) FROM samples));\n' +
-			'DELETE FROM disk_samples WHERE ts < (SELECT ts FROM disk_samples ORDER BY ts LIMIT 1 OFFSET (SELECT MAX(1,COUNT(*)/10) FROM disk_samples));\n' +
-			'DELETE FROM proc_samples WHERE ts < (SELECT ts FROM proc_samples ORDER BY ts LIMIT 1 OFFSET (SELECT MAX(1,COUNT(*)/10) FROM proc_samples));\n' +
-			'COMMIT;\nPRAGMA wal_checkpoint(TRUNCATE);\nPRAGMA incremental_vacuum;\n'
-		);
-
-		if (!ok)
-			break;
-
-		rounds++;
-	}
 }
 
 function tick(baseline) {

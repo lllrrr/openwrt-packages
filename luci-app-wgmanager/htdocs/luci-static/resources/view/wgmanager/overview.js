@@ -11,10 +11,10 @@ var callInstances = rpc.declare({ object: 'luci.wgmanager', method: 'list_instan
 var callCreate = rpc.declare({ object: 'luci.wgmanager', method: 'create_instance', params: [ 'name' ] });
 var callDeleteInstance = rpc.declare({ object: 'luci.wgmanager', method: 'delete_instance', params: [ 'iface' ] });
 var callSave = rpc.declare({ object: 'luci.wgmanager', method: 'save_server', params: [ 'data' ] });
-var callAdd = rpc.declare({ object: 'luci.wgmanager', method: 'add_client', params: [ 'iface', 'name', 'allowed_ips', 'dns', 'expires', 'remote_subnets' ] });
+var callAdd = rpc.declare({ object: 'luci.wgmanager', method: 'add_client', params: [ 'iface', 'name', 'allowed_ips', 'dns', 'expires', 'remote_subnets', 'mtu' ] });
 var callDel = rpc.declare({ object: 'luci.wgmanager', method: 'del_client', params: [ 'iface', 'pubkey' ] });
 var callToggle = rpc.declare({ object: 'luci.wgmanager', method: 'toggle_client', params: [ 'iface', 'pubkey', 'disabled' ] });
-var callUpdate = rpc.declare({ object: 'luci.wgmanager', method: 'update_client', params: [ 'iface', 'pubkey', 'name', 'allowed_ips', 'dns', 'expires', 'remote_subnets' ] });
+var callUpdate = rpc.declare({ object: 'luci.wgmanager', method: 'update_client', params: [ 'iface', 'pubkey', 'name', 'allowed_ips', 'dns', 'expires', 'remote_subnets', 'mtu' ] });
 var callImport = rpc.declare({ object: 'luci.wgmanager', method: 'import_client', params: [ 'iface', 'config', 'name' ] });
 var callExport = rpc.declare({ object: 'luci.wgmanager', method: 'export_client', params: [ 'iface', 'pubkey' ] });
 var callBackup = rpc.declare({ object: 'luci.wgmanager', method: 'export_backup', params: [ 'iface' ] });
@@ -150,7 +150,7 @@ return view.extend({
 		var inAddr6 = E('input', { 'class': 'cbi-input-text', type: 'text', value: cfg.address6 || '', placeholder: T('留空则不启用，例如 fd00:8::1/64', 'Leave empty to disable, e.g. fd00:8::1/64') });
 		var inDns = E('input', { 'class': 'cbi-input-text', type: 'text', value: cfg.dns || '' });
 		var inEndpoint = E('input', { 'class': 'cbi-input-text', type: 'text', value: cfg.endpoint || '', placeholder: T('公网 IPv4 / IPv6 或 DDNS 域名', 'Public IPv4 / IPv6 or DDNS host') });
-		var inMtu = E('input', { 'class': 'cbi-input-text', type: 'text', value: cfg.mtu || '', placeholder: T('留空为默认', 'Empty for default') });
+		var inMtu = E('input', { 'class': 'cbi-input-text', type: 'text', value: cfg.mtu || '', placeholder: T('默认 1420', 'Default 1420') });
 		var inNat = E('input', { type: 'checkbox' });
 		inNat.checked = !!cfg.nat;
 		var inRouter = E('input', { type: 'checkbox' });
@@ -365,7 +365,12 @@ return view.extend({
 			var remoteIn = E('input', {
 				'class': 'cbi-input-text',
 				'value': p ? (p.remote_subnets || '') : '',
-				'placeholder': T('留空表示不启用，例如 192.168.10.0/24', 'Leave empty to disable, e.g. 192.168.10.0/24')
+				'placeholder': T('可留空，例如 192.168.10.0/24', 'Leave empty to disable, e.g. 192.168.10.0/24')
+			});
+			var mtuIn = E('input', {
+				'class': 'cbi-input-text',
+				'value': p ? (p.client_mtu || '') : '',
+				'placeholder': T('默认 1420，留空即默认', 'Default 1420; empty uses the default')
 			});
 			function preset(val) {
 				allowedIn.value = val;
@@ -423,18 +428,25 @@ return view.extend({
 					])
 				]),
 				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, [ T('客户端 MTU', 'Client MTU') ]),
+					E('div', { 'class': 'cbi-value-field' }, [
+						mtuIn,
+						E('div', { 'class': 'cbi-value-description' }, [ T('可选，写入生成的客户端配置（576-1500）；默认 1420，留空即默认', 'Optional, written into the generated client config (576-1500); default 1420 when empty') ])
+					])
+				]),
+				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, [ T('到期时间', 'Expires') ]),
 					E('div', { 'class': 'cbi-value-field' }, [
 						expIn,
-						E('div', { 'class': 'cbi-value-description' }, [ T('留空表示永久有效；到期后自动禁用（每 5 分钟检查）', 'Empty means no expiry; expired clients are disabled automatically (checked every 5 minutes)') ])
+						E('div', { 'class': 'cbi-value-description' }, [ T('留空表示永久有效；到期后自动禁用（每 60 秒检查）', 'Empty means no expiry; expired clients are disabled automatically (checked every 60 seconds)') ])
 					])
 				]),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', 'style': 'margin-right:8px', 'click': function() { ui.hideModal(); } }, [ T('取消', 'Cancel') ]),
 					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() {
 						var req = isNew
-							? callAdd(currentIface, nameIn.value, allowedIn.value, dnsIn.value, dateToTs(expIn.value), remoteIn.value)
-							: callUpdate(currentIface, p.pubkey, nameIn.value, allowedIn.value, dnsIn.value, dateToTs(expIn.value), remoteIn.value);
+							? callAdd(currentIface, nameIn.value, allowedIn.value, dnsIn.value, dateToTs(expIn.value), remoteIn.value, mtuIn.value)
+							: callUpdate(currentIface, p.pubkey, nameIn.value, allowedIn.value, dnsIn.value, dateToTs(expIn.value), remoteIn.value, mtuIn.value);
 						req.then(function(res) {
 							if (!res || res.ok === false) {
 								notify((res && res.error) || T('保存失败', 'Save failed'), 'danger');
@@ -924,7 +936,7 @@ return view.extend({
 				row(T('IPv6 隧道地址', 'IPv6 tunnel address'), inAddr6, T('可选，/64 前缀，例如 fd00:8::1/64；填写后客户端同时分配 IPv6 地址', 'Optional, /64 prefix, e.g. fd00:8::1/64; clients then also get IPv6 addresses')),
 				row(T('客户端 DNS', 'Client DNS'), inDns, T('下发给客户端的 DNS，留空则不下发', 'DNS pushed to clients; leave empty to skip')),
 				row(T('公网地址', 'Public endpoint'), inEndpoint, T('客户端连接使用的 IPv4/IPv6 或 DDNS 域名；IPv6 会自动加方括号；留空则自动取 WAN 地址', 'IPv4/IPv6 or DDNS host used by clients; IPv6 is bracketed automatically; leave empty to use the WAN address')),
-				row('MTU', inMtu, T('可选，留空使用默认值', 'Optional, leave empty for the default')),
+				row('MTU', inMtu, T('默认 1420，留空即默认', 'Default 1420; empty uses the default')),
 				row(T('开启 NAT', 'Enable NAT'), inNat, T('允许客户端通过本机访问互联网（masquerade）', 'Let clients reach the Internet through this router (masquerade)')),
 				row(T('允许访问路由器', 'Allow router access'), inRouter, T('默认关闭。开启后客户端可访问路由器自身的服务（LuCI、SSH 等）；若把路由器隧道地址当作客户端 DNS，也需要开启', 'Off by default. When on, clients can reach services on this router (LuCI, SSH, etc.); also required if clients use the tunnel address as DNS')),
 				row(T('客户端隔离', 'Client isolation'), inIsolate, T('默认关闭。开启后客户端之间（含彼此声明的对端网段）不能互访；已建立的连接仍会放行', 'Off by default. When on, clients cannot reach each other (including subnets declared by other clients); established connections are kept')),

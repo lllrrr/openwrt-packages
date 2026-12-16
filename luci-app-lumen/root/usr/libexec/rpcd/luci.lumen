@@ -1,0 +1,182 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# rpcd ubus backend for luci-app-lumen
+
+if [ "$1" = "list" ]; then
+	cat <<'EOF'
+{
+	"status": {},
+	"action": { "name": "str", "arg": "str" },
+	"ddns_sync": { "id": "str", "force": true },
+	"acme_issue": { "id": "str", "force": true },
+	"acme_issue_start": { "id": "str", "force": true },
+	"acme_job_status": {},
+	"save_manual_cert": { "id": "str", "cert": "str", "key": "str" },
+	"export_backup": {},
+	"import_backup": { "reload": true },
+	"logs": { "lines": 150 },
+	"diag": {}
+}
+EOF
+	exit 0
+fi
+
+. /usr/share/libubox/jshn.sh
+
+CTL="/usr/libexec/lumen/lumen-ctl"
+
+read_input_json() {
+	local tmp="/tmp/lumen_rpc_in.$$"
+	cat > "$tmp" 2>/dev/null || true
+	if [ -s "$tmp" ]; then
+		json_load_file "$tmp" 2>/dev/null || true
+	fi
+	rm -f "$tmp"
+}
+
+case "$1" in
+	call)
+		case "$2" in
+			status)
+				"$CTL" status
+				;;
+			action)
+				read_input_json
+				json_get_var act name
+				json_get_var arg arg
+				json_cleanup
+				case "$act" in
+					start|restart|reload)
+						uci set lumen.config.enabled='1'
+						uci commit lumen
+						/etc/init.d/lumen "$act" </dev/null >/dev/null 2>&1
+						printf '{"ok":true,"action":"%s"}\n' "$act"
+						;;
+					stop)
+						uci set lumen.config.enabled='0'
+						uci commit lumen
+						/etc/init.d/lumen stop </dev/null >/dev/null 2>&1
+						printf '{"ok":true,"action":"stop"}\n'
+						;;
+					acme_renew_all)
+						"$CTL" acme-renew-all
+						;;
+					clear_logs)
+						"$CTL" clear-logs
+						;;
+					*)
+						printf '{"ok":false,"error":"unknown action"}\n'
+						;;
+				esac
+				;;
+			ddns_sync)
+				read_input_json
+				json_get_var rid id
+				json_get_var force force
+				json_cleanup
+				fflag=""
+				case "$force" in 1|true) fflag="--force" ;; esac
+				if [ -n "$rid" ]; then
+					case "$rid" in
+						*[!A-Za-z0-9_-]*)
+							printf '{"ok":false,"error":"invalid ddns id"}\n'
+							exit 0
+							;;
+					esac
+					"$CTL" ddns-sync "$rid" $fflag
+				else
+					"$CTL" ddns-sync $fflag
+				fi
+				;;
+			acme_issue)
+				read_input_json
+				json_get_var cid id
+				json_get_var force force
+				json_cleanup
+				case "$cid" in
+					''|*[!A-Za-z0-9_-]*)
+						printf '{"ok":false,"error":"invalid cert id"}\n'
+						exit 0
+						;;
+				esac
+				fflag="0"
+				case "$force" in 1|true) fflag="1" ;; esac
+				"$CTL" acme-issue "$cid" "$fflag"
+				;;
+			acme_issue_start)
+				read_input_json
+				json_get_var cid id
+				json_get_var force force
+				json_cleanup
+				case "$cid" in
+					''|*[!A-Za-z0-9_-]*)
+						printf '{"ok":false,"error":"invalid cert id"}\n'
+						exit 0
+						;;
+				esac
+				fflag="1"
+				case "$force" in 0|false) fflag="0" ;; esac
+				"$CTL" acme-issue-start "$cid" "$fflag"
+				;;
+			acme_job_status)
+				"$CTL" acme-job-status
+				;;
+			save_manual_cert)
+				read_input_json
+				json_get_var cid id
+				json_get_var cbody cert
+				json_get_var kbody key
+				json_cleanup
+				case "$cid" in
+					''|*[!A-Za-z0-9_-]*)
+						printf '{"ok":false,"error":"invalid cert id"}\n'
+						exit 0
+						;;
+				esac
+				cf="/tmp/lumen_mcert_${cid}.$$"
+				kf="/tmp/lumen_mkey_${cid}.$$"
+				umask 0077
+				printf '%s\n' "$cbody" > "$cf"
+				printf '%s\n' "$kbody" > "$kf"
+				"$CTL" save-manual-cert "$cid" "$cf" "$kf"
+				;;
+			export_backup)
+				"$CTL" export-backup "/tmp/lumen_backup.tar.gz"
+				;;
+			import_backup)
+				read_input_json
+				json_get_var do_reload reload
+				json_cleanup
+				rflag="1"
+				case "$do_reload" in 0|false) rflag="0" ;; esac
+				"$CTL" import-backup "/tmp/lumen_restore.tar.gz" "$rflag"
+				;;
+			logs)
+				read_input_json
+				json_get_var n lines
+				json_cleanup
+				case "$n" in ''|*[!0-9]*) n=150 ;; esac
+				[ "$n" -gt 400 ] && n=400
+				out=""
+				if [ -s /var/run/lumen/lumen.log ]; then
+					out="$(tail -n "$n" /var/run/lumen/lumen.log 2>/dev/null || true)"
+				else
+					out="$(logread 2>/dev/null | grep -Ei 'lumen' | tail -n "$n" || true)"
+				fi
+				json_init
+				json_add_boolean ok 1
+				json_add_string logs "$out"
+				json_dump
+				echo ""
+				;;
+			diag)
+				out="$("$CTL" diag 2>&1 || true)"
+				json_init
+				json_add_boolean ok 1
+				json_add_string diag "$out"
+				json_dump
+				echo ""
+				;;
+		esac
+		;;
+esac

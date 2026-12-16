@@ -1,0 +1,170 @@
+#!/bin/sh
+
+mkdir -p /usr/share/yukika/rules
+chmod 755 /etc/init.d/yukika /usr/bin/yukika-update.sh /usr/libexec/rpcd/luci.yukika /usr/share/yukika/gen_config.uc /usr/share/yukika/import_nodes.uc /usr/share/yukika/ping_nodes.uc 2>/dev/null
+
+# Migrate v1.0.0 single hysteria2 section ('yukika.node') to multi-node ('config node') if present
+if [ "$(uci -q get yukika.node)" = "hysteria2" ]; then
+	old_srv=$(uci -q get yukika.node.server)
+	old_pwd=$(uci -q get yukika.node.password)
+	if [ -n "$old_srv" ] && [ -n "$old_pwd" ]; then
+		sid=$(uci add yukika node)
+		uci set "yukika.${sid}.remarks=原 Hysteria2 节点"
+		uci set "yukika.${sid}.protocol=hysteria2"
+		uci set "yukika.${sid}.group=手动添加"
+		uci set "yukika.${sid}.server=${old_srv}"
+		uci set "yukika.${sid}.port=$(uci -q get yukika.node.port || echo 443)"
+		uci set "yukika.${sid}.password=${old_pwd}"
+		uci set "yukika.${sid}.sni=$(uci -q get yukika.node.sni)"
+		uci set "yukika.${sid}.up_mbps=$(uci -q get yukika.node.up_mbps || echo 15)"
+		uci set "yukika.${sid}.down_mbps=$(uci -q get yukika.node.down_mbps || echo 50)"
+		uci set "yukika.${sid}.insecure=$(uci -q get yukika.node.insecure || echo 0)"
+		uci set "yukika.${sid}.obfs_password=$(uci -q get yukika.node.obfs_password)"
+		uci set "yukika.main.active_node=${sid}"
+	fi
+	uci delete yukika.node 2>/dev/null || true
+fi
+
+# v1.9.2 stability defaults migration
+cur_mtu=$(uci -q get yukika.main.tun_mtu)
+[ -z "$cur_mtu" ] || [ "$cur_mtu" = "1400" ] || [ "$cur_mtu" = "9000" ] && uci set yukika.main.tun_mtu='1500'
+cur_mem=$(uci -q get yukika.main.mem_limit)
+[ -z "$cur_mem" ] || [ "$cur_mem" = "35MiB" ] || [ "$cur_mem" = "24MiB" ] && uci set yukika.main.mem_limit='64MiB'
+cur_gc=$(uci -q get yukika.main.gogc)
+[ -z "$cur_gc" ] || [ "$cur_gc" = "20" ] && uci set yukika.main.gogc='50'
+[ -z "$(uci -q get yukika.main.remote_dns_type)" ] && uci set yukika.main.remote_dns_type='tcp'
+cur_rdns=$(uci -q get yukika.main.remote_dns_server)
+[ -z "$cur_rdns" ] || [ "$cur_rdns" = "1.1.1.1" ] && uci set yukika.main.remote_dns_server='8.8.8.8'
+[ -z "$(uci -q get yukika.main.tun_stack)" ] && uci set yukika.main.tun_stack='system'
+[ -z "$(uci -q get yukika.main.auto_redirect)" ] && uci set yukika.main.auto_redirect='1'
+[ -z "$(uci -q get yukika.main.udp_mode)" ] && uci set yukika.main.udp_mode='direct'
+[ -z "$(uci -q get yukika.main.mixed_port)" ] && uci set yukika.main.mixed_port='1070'
+
+# Weekly Tuesday 07:00 rule schedule default
+if [ -z "$(uci -q get yukika.rules.update_weekday)" ]; then
+	uci set yukika.rules.update_weekday='2'
+	cur_t=$(uci -q get yukika.rules.update_time)
+	[ -z "$cur_t" ] || [ "$cur_t" = "04:30" ] && uci set yukika.rules.update_time='07:00'
+fi
+
+# Append missing domain entries cleanly without overwriting user edits
+append_uci_line() {
+	local key="$1"
+	local item="$2"
+	local cur
+	cur=$(uci -q get "$key")
+	if [ -z "$cur" ]; then
+		uci set "${key}=${item}"
+	elif ! printf '%s\n' "$cur" | grep -Fxq "$item"; then
+		uci set "${key}=${cur}
+${item}"
+	fi
+}
+
+if [ -z "$(uci -q get yukika.rules.custom_direct_domains)" ]; then
+	uci set yukika.rules.custom_direct_domains='cn
+qq.com
+tencent.com
+tencent-cloud.net
+qcloud.com
+myqcloud.com
+gtimg.com
+qpic.cn
+myapp.com
+wegame.com
+anticheatexpert.com
+163.com
+126.com
+126.net
+127.net
+163yun.com
+netstatic.net
+netease.com
+mihoyo.com
+bilibili.com
+hdslb.com
+battle.net
+blizzard.com
+blz-contentstack.com
+blzddist1-a.akamaihd.net
+blzddist2-a.akamaihd.net
+bnetcmsus-a.akamaihd.net
+blizzard-api.arkoselabs.com
+client-api.arkoselabs.com
+steamcontent.com
+steamchina.com
+steamserver.net
+cm.steampowered.com
+steampipe.akamaized.net
+steamstatic.com
+steamcdn-a.akamaihd.net
+xz.pphimalayanrt.com
+steamcontent.tnkjmec.com
+st.dl.steampowered.com
+dl.steam.clngaa.com
+dl.steam.ksyna.com
+st.dl.bscstorage.net
+st.dl.eccdnx.com
+st.dl.pinyuncloud.com
+cdn.mileweb.cs.steampowered.com.8686c.com
+epicgames.com
+epicgames.dev
+easyanticheat.net
+eac-cdn.com
+epicgames-download1-1251447533.file.myqcloud.com
+ea.com
+respawn.com
+origin.com
+leigod.com
+nn.com
+eastmoney.com
+live2d.com
+apple.com
+microsoft.com
+windowsupdate.com
+dyndns.com
+location.services.mozilla.com
+dns.alidns.com
+doh.pub
+dot.pub'
+fi
+
+for dom in steamserver.net cm.steampowered.com steampipe.akamaized.net steamstatic.com steamcdn-a.akamaihd.net xz.pphimalayanrt.com steamcontent.tnkjmec.com st.dl.steampowered.com leigod.com nn.com ea.com respawn.com origin.com epicgames.dev easyanticheat.net eac-cdn.com battle.net blizzard.com blz-contentstack.com blzddist1-a.akamaihd.net blzddist2-a.akamaihd.net bnetcmsus-a.akamaihd.net blizzard-api.arkoselabs.com client-api.arkoselabs.com 126.net 127.net 163yun.com netstatic.net windowsupdate.com; do
+	append_uci_line yukika.rules.custom_direct_domains "$dom"
+done
+
+append_uci_line yukika.rules.custom_proxy_domains "googleapis.cn"
+
+if [ -z "$(uci -q get yukika.rules.custom_direct_ips)" ]; then
+	uci set yukika.rules.custom_direct_ips='114.114.114.114
+114.114.115.115
+223.5.5.5
+223.6.6.6
+119.29.29.29
+180.76.76.76
+1.12.12.12
+120.53.53.53
+180.184.1.1
+180.184.2.2
+223.252.234.0/24
+137.221.64.0/24'
+fi
+
+for cidr in 223.252.234.0/24 137.221.64.0/24; do
+	append_uci_line yukika.rules.custom_direct_ips "$cidr"
+done
+
+uci commit yukika 2>/dev/null || true
+
+# Sync weekly cron schedule cleanly
+/etc/init.d/yukika sync_cron_only >/dev/null 2>&1 || true
+
+# Apply UDP buffer tuning immediately if sysctl is available
+[ -f /etc/sysctl.d/99-yukika-tune.conf ] && sysctl -p /etc/sysctl.d/99-yukika-tune.conf >/dev/null 2>&1
+
+# Clear LuCI caches and reload rpcd so menu, JS view & ACL take effect immediately
+rm -f /tmp/luci-indexcache*
+rm -rf /tmp/luci-modulecache/*
+/etc/init.d/rpcd reload >/dev/null 2>&1
+
+exit 0

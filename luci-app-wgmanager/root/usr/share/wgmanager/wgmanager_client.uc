@@ -57,6 +57,9 @@ function build_client_conf(c, iface_name, pub) {
 	push(lines, 'Address = ' + addr_line);
 	if (length(dns))
 		push(lines, 'DNS = ' + dns);
+	let cmtu = s.sec.client_mtu ? trim('' + s.sec.client_mtu) : '';
+	if (length(cmtu))
+		push(lines, 'MTU = ' + cmtu);
 	push(lines, '');
 	push(lines, '[Peer]');
 	push(lines, 'PublicKey = ' + server_pub);
@@ -111,6 +114,9 @@ export function rpc_add_client(args) {
 	if (length(exp_raw) && !match(exp_raw, /^[0-9]+$/))
 		fail('到期时间格式无效');
 	let expires = length(exp_raw) ? int(exp_raw) : 0;
+	let cmtu = trim(args != null && args.mtu != null ? '' + args.mtu : '');
+	if (length(cmtu) && (!match(cmtu, /^[0-9]+$/) || int(cmtu) < 576 || int(cmtu) > 1500))
+		fail('客户端 MTU 需在 576-1500 之间');
 
 	let sid = c.add(NET, 'wireguard_' + iface.name);
 	if (type(sid) != 'string' || !length(sid))
@@ -137,6 +143,7 @@ export function rpc_add_client(args) {
 		c.set(META, secret, 'preshared_key', psk);
 	c.set(META, secret, 'client_allowed_ips', ips);
 	c.set(META, secret, 'client_dns', dns);
+	c.set(META, secret, 'client_mtu', cmtu);
 	c.set(META, secret, 'expires', expires > 0 ? '' + expires : '');
 	if (expires > 0 && expires <= now_ts())
 		c.set(NET, sid, 'disabled', '1');
@@ -243,6 +250,9 @@ export function rpc_update_client(args) {
 	if (length(exp_raw) && !match(exp_raw, /^[0-9]+$/))
 		fail('到期时间格式无效');
 	let expires = length(exp_raw) ? int(exp_raw) : 0;
+	let cmtu = trim(args.mtu != null ? '' + args.mtu : '');
+	if (length(cmtu) && (!match(cmtu, /^[0-9]+$/) || int(cmtu) < 576 || int(cmtu) > 1500))
+		fail('客户端 MTU 需在 576-1500 之间');
 
 	let remote = trim(args.remote_subnets != null ? '' + args.remote_subnets : '');
 	let err = subnet_error(c, iface, remote, pub, '', false);
@@ -259,6 +269,7 @@ export function rpc_update_client(args) {
 	c.set(META, s.name, 'interface', iface.name);
 	c.set(META, s.name, 'client_allowed_ips', ips);
 	c.set(META, s.name, 'client_dns', dns);
+	c.set(META, s.name, 'client_mtu', cmtu);
 	c.set(META, s.name, 'expires', expires > 0 ? '' + expires : '');
 
 	let now = now_ts();
@@ -355,6 +366,9 @@ export function rpc_import_client(args) {
 	if (!valid_allowed_list(allowed))
 		fail('配置中的 AllowedIPs 无效');
 	let dns = conf_field(text, 'DNS');
+	let imtu = trim(conf_field(text, 'MTU'));
+	if (length(imtu) && (!match(imtu, /^[0-9]+$/) || int(imtu) < 576 || int(imtu) > 1500))
+		imtu = '';
 
 	let c = uci_open();
 	let iface = iface_section(c, want_iface(args));
@@ -419,6 +433,7 @@ export function rpc_import_client(args) {
 	c.set(META, secret, 'client_allowed_ips', allowed);
 	if (length(dns))
 		c.set(META, secret, 'client_dns', dns);
+	c.set(META, secret, 'client_mtu', imtu);
 	if (length(psk))
 		c.set(META, secret, 'preshared_key', psk);
 

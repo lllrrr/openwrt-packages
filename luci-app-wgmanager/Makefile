@@ -5,7 +5,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-wgmanager
 PKG_VERSION:=1.1.0
-PKG_RELEASE:=4
+PKG_RELEASE:=9
 
 PKG_LICENSE:=Apache-2.0
 PKGARCH:=all
@@ -32,6 +32,7 @@ endef
 
 define Package/luci-app-wgmanager/install
 	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_DIR) $(1)/usr/libexec/rpcd
@@ -50,7 +51,8 @@ define Package/luci-app-wgmanager/install
 	$(INSTALL_DATA) ./root/usr/share/wgmanager/wgmanager_client.uc $(1)/usr/share/wgmanager/
 	$(INSTALL_DATA) ./root/usr/share/wgmanager/wgmanager_backup.uc $(1)/usr/share/wgmanager/
 	$(INSTALL_DATA) ./root/usr/share/wgmanager/wgmanager_rpc.uc $(1)/usr/share/wgmanager/
-	$(INSTALL_BIN) ./root/usr/share/wgmanager/expire.sh $(1)/usr/share/wgmanager/
+	$(INSTALL_BIN) ./root/usr/share/wgmanager/expire-daemon.sh $(1)/usr/share/wgmanager/
+	$(INSTALL_BIN) ./root/etc/init.d/wgmanager $(1)/etc/init.d/wgmanager
 	$(INSTALL_DATA) ./htdocs/luci-static/resources/view/wgmanager/overview.js $(1)/www/luci-static/resources/view/wgmanager/
 	echo "$(PKG_VERSION)-r$(PKG_RELEASE)" > $(1)/usr/share/wgmanager/version
 endef
@@ -59,8 +61,8 @@ define Package/luci-app-wgmanager/postinst
 #!/bin/sh
 [ -n "$$IPKG_INSTROOT" ] && exit 0
 rm -f /tmp/luci-indexcache.*
-grep -q 'wgmanager/expire.sh' /etc/crontabs/root 2>/dev/null || echo '*/5 * * * * /usr/share/wgmanager/expire.sh' >> /etc/crontabs/root
-/etc/init.d/cron reload >/dev/null 2>&1 || true
+/etc/init.d/wgmanager enable >/dev/null 2>&1 || true
+/etc/init.d/wgmanager restart >/dev/null 2>&1 || true
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
 endef
@@ -68,8 +70,8 @@ endef
 define Package/luci-app-wgmanager/prerm
 #!/bin/sh
 [ -n "$$IPKG_INSTROOT" ] && exit 0
-sed -i '/wgmanager\/expire.sh/d' /etc/crontabs/root 2>/dev/null || true
-/etc/init.d/cron reload >/dev/null 2>&1 || true
+/etc/init.d/wgmanager stop >/dev/null 2>&1 || true
+/etc/init.d/wgmanager disable >/dev/null 2>&1 || true
 exit 0
 endef
 

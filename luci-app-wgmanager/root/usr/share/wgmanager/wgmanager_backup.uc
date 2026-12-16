@@ -15,7 +15,7 @@ import {
 	WG_IFACE, NET, META, FW, DEFAULT_ADDR, DEFAULT_PORT, run, uci_open, load_all, now_ts,
 	iface_section, wireguard_ifaces, peers_of, peer_of, meta_server, secret_of, genkey, pubkey,
 	server_pubkey, iface_ip, iface_ip6, wan_ip6, wan_ip, iface_cidrs, client_hosts, subnet_error,
-	subnet_of, want_iface
+	subnet_of, want_iface, flag_default_on
 } from './wgmanager_store.uc';
 import {
 	snat_sync, apply_firewall, fw_section, fw_digest
@@ -47,6 +47,7 @@ export function rpc_export_backup(args) {
 			expires: s != null ? client_expires(s.sec) : 0,
 			client_allowed_ips: s != null && s.sec.client_allowed_ips ? s.sec.client_allowed_ips : '0.0.0.0/0',
 			client_dns: s != null && s.sec.client_dns ? s.sec.client_dns : '',
+			client_mtu: s != null && s.sec.client_mtu ? s.sec.client_mtu : '',
 			remote_subnets: remote_subnets_of(p.sec.allowed_ips, cip, cip6),
 			disabled: p.sec.disabled == '1'
 		});
@@ -67,8 +68,8 @@ export function rpc_export_backup(args) {
 				disabled: iface.sec.disabled == '1',
 				dns: ms.dns ? ms.dns : '',
 				endpoint: ms.endpoint ? ms.endpoint : '',
-				nat: ms.nat == '1',
-				allow_router: ms.allow_router == '1',
+				nat: flag_default_on(m, 'nat'),
+				allow_router: flag_default_on(m, 'allow_router'),
 				isolate_clients: ms.isolate_clients == '1'
 			},
 			clients: clients
@@ -141,8 +142,8 @@ export function rpc_import_backup(args) {
 	if (length(mtu) && (!match(mtu, /^[0-9]+$/) || int(mtu) < 576 || int(mtu) > 1500))
 		fail('备份中的 MTU 无效');
 	let enabled = !(sv.disabled == true || sv.disabled == '1' || sv.disabled == 1);
-	let nat = sv.nat == true || sv.nat == '1' || sv.nat == 1;
-	let allow_router = sv.allow_router == true || sv.allow_router == '1' || sv.allow_router == 1;
+	let nat = sv.nat == null ? true : (sv.nat == true || sv.nat == '1' || sv.nat == 1);
+	let allow_router = sv.allow_router == null ? true : (sv.allow_router == true || sv.allow_router == '1' || sv.allow_router == 1);
 	let isolate = sv.isolate_clients == true || sv.isolate_clients == '1' || sv.isolate_clients == 1;
 	let dns = sv.dns != null ? trim('' + sv.dns) : '';
 	let endpoint = sv.endpoint != null ? trim('' + sv.endpoint) : '';
@@ -219,6 +220,9 @@ export function rpc_import_backup(args) {
 		if (!valid_allowed_list(cips))
 			cips = '0.0.0.0/0';
 		let cdns = cl.client_dns != null ? trim('' + cl.client_dns) : '';
+		let cmtu = cl.client_mtu != null ? trim('' + cl.client_mtu) : '';
+		if (length(cmtu) && (!match(cmtu, /^[0-9]+$/) || int(cmtu) < 576 || int(cmtu) > 1500))
+			fail('客户端 ' + cname + '：备份中的 MTU 无效');
 		let cexp = 0;
 		if (cl.expires != null && match('' + cl.expires, /^[0-9]+$/))
 			cexp = int(cl.expires);
@@ -281,6 +285,10 @@ export function rpc_import_backup(args) {
 		c.set(META, secret, 'client_allowed_ips', cips);
 		if (length(cdns))
 			c.set(META, secret, 'client_dns', cdns);
+		if (length(cmtu))
+			c.set(META, secret, 'client_mtu', cmtu);
+		else
+			c.set(META, secret, 'client_mtu', '');
 		if (cexp > 0)
 			c.set(META, secret, 'expires', '' + cexp);
 		if (length(cpsk))

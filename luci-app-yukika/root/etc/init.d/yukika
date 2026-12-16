@@ -1,0 +1,282 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+# Yukika minimal low-memory Sing-Box (TUN) procd init script (v1.4.0)
+
+START=99
+STOP=10
+USE_PROCD=1
+EXTRA_COMMANDS="sync_cron_only apply_fw4"
+EXTRA_HELP="        sync_cron_only  Sync weekly rule update cron entry only
+        apply_fw4       Re-apply fw4 accept rules for Yukika TUN when active"
+
+PROG=/usr/bin/sing-box
+CONF_DIR=/var/etc/yukika
+CONF_FILE="$CONF_DIR/config.json"
+GEN_BIN=/usr/share/yukika/gen_config.uc
+RULES_DIR=/usr/share/yukika/rules
+DNSMASQ_CONF_NAME="99-yukika.conf"
+CRON_FILE=/etc/crontabs/root
+
+get_dnsmasq_confdir() {
+	local d
+	d=$(awk -F= '/^conf-dir=/{print $2; exit}' /var/etc/dnsmasq.conf.* 2>/dev/null)
+	[ -n "$d" ] && echo "$d" || echo "/tmp/dnsmasq.d"
+}
+
+get_yukika_pid() {
+	pgrep -f "$PROG run -c $CONF_FILE" 2>/dev/null | head -n 1
+}
+
+log_msg() {
+	logger -t yukika -p "daemon.${1:-info}" "$2"
+}
+
+check_passwall_conflict() {
+	if pgrep -f '/tmp/etc/passwall/bin/' >/dev/null 2>&1; then
+		log_msg err "Conflict detected: PassWall is currently running. Stop PassWall before starting Yukika."
+		return 1
+	fi
+	return 0
+}
+
+sync_cron() {
+	local auto_update update_weekday update_time hour min dow
+	config_get_bool auto_update rules auto_update 1
+	config_get update_weekday rules update_weekday "2"
+	config_get update_time rules update_time "07:00"
+
+	mkdir -p /etc/crontabs
+	[ -f "$CRON_FILE" ] || touch "$CRON_FILE"
+
+	if grep -q '# yukika-update' "$CRON_FILE" 2>/dev/null; then
+		sed -i '/# yukika-update/d' "$CRON_FILE"
+	fi
+
+	if [ "$auto_update" -eq 1 ]; then
+		hour=$(echo "$update_time" | awk -F: '{print $1+0}')
+		min=$(echo "$update_time" | awk -F: '{print $2+0}')
+		[ "$hour" -ge 0 ] && [ "$hour" -le 23 ] || hour=7
+		[ "$min" -ge 0 ] && [ "$min" -le 59 ] || min=0
+		case "$update_weekday" in
+			0|1|2|3|4|5|6|\*) dow="$update_weekday" ;;
+			*) dow="2" ;;
+		esac
+		echo "$min $hour * * $dow /usr/bin/yukika-update.sh >/dev/null 2>&1 # yukika-update" >> "$CRON_FILE"
+	fi
+	/etc/init.d/cron reload >/dev/null 2>&1 || true
+}
+
+sync_cron_only() {
+	config_load yukika
+	sync_cron
+}
+
+cleanup_fw4_rules() {
+	local chain handles h
+	for chain in input forward; do
+		handles=$(nft -a list chain inet fw4 "$chain" 2>/dev/null | awk '/yukika-tun|!sing-box/{for(i=1;i<=NF;i++) if($i=="handle") print $(i+1)}')
+		for h in $handles; do
+			nft delete rule inet fw4 "$chain" handle "$h" 2>/dev/null || true
+		done
+	done
+}
+
+sanitize_tun_name() {
+	local n="$1"
+	case "$n" in
+		''|*[!a-zA-Z0-9_-]*) echo "yukika0" ;;
+		*)
+			if [ "${#n}" -le 15 ]; then
+				echo "$n"
+			else
+				echo "yukika0"
+			fi
+			;;
+	esac
+}
+
+apply_fw4_rules() {
+	local tun_name
+	tun_name=$(sanitize_tun_name "$(uci -q get yukika.main.tun_name || echo "yukika0")")
+	cleanup_fw4_rules
+	nft insert rule inet fw4 input   iifname "\"$tun_name\"" accept comment '"yukika-tun"' 2>/dev/null || true
+	nft insert rule inet fw4 forward iifname "\"$tun_name\"" accept comment '"yukika-tun"' 2>/dev/null || true
+	nft insert rule inet fw4 forward oifname "\"$tun_name\"" accept comment '"yukika-tun"' 2>/dev/null || true
+}
+
+apply_fw4() {
+	if [ -n "$(get_yukika_pid)" ]; then
+		apply_fw4_rules
+	fi
+}
+
+apply_dnsmasq() {
+	local take_over dns_port confdir conf_file new_conf
+	config_get_bool take_over main take_over_dnsmasq 1
+	config_get dns_port main dns_port "5353"
+	case "$dns_port" in
+		''|*[!0-9]*) dns_port="5353" ;;
+	esac
+
+	if [ "$take_over" -eq 1 ]; then
+		confdir=$(get_dnsmasq_confdir)
+		conf_file="${confdir}/${DNSMASQ_CONF_NAME}"
+		mkdir -p "$confdir"
+		new_conf="# Managed automatically by luci-app-yukika (removed on stop/pause)
+no-resolv
+server=127.0.0.1#${dns_port}"
+		if [ -f "$conf_file" ] && [ "$(cat "$conf_file" 2>/dev/null)" = "$new_conf" ]; then
+			return 0
+		fi
+		printf '%s\n' "$new_conf" > "$conf_file"
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		log_msg info "dnsmasq redirected to 127.0.0.1#${dns_port} via ${conf_file}"
+	fi
+}
+
+restore_dnsmasq() {
+	local confdir removed=0
+	confdir=$(get_dnsmasq_confdir)
+	for f in "${confdir}/${DNSMASQ_CONF_NAME}" "/tmp/dnsmasq.d/${DNSMASQ_CONF_NAME}"; do
+		if [ -f "$f" ]; then
+			rm -f "$f"
+			removed=1
+		fi
+	done
+	if [ "$removed" -eq 1 ]; then
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		log_msg info "dnsmasq restored to native WAN DNS"
+	fi
+}
+
+wait_process_exit() {
+	local i=0 pid
+	while [ "$i" -lt 4 ]; do
+		pid=$(get_yukika_pid)
+		[ -z "$pid" ] && return 0
+		sleep 1
+		i=$((i + 1))
+	done
+	pid=$(get_yukika_pid)
+	if [ -n "$pid" ]; then
+		kill -9 "$pid" 2>/dev/null || true
+		sleep 1
+	fi
+}
+
+cleanup_network() {
+	local tun_name
+	tun_name=$(sanitize_tun_name "$(uci -q get yukika.main.tun_name || echo "yukika0")")
+
+	cleanup_fw4_rules
+
+	if ip link show dev "$tun_name" >/dev/null 2>&1; then
+		ip link set dev "$tun_name" down 2>/dev/null || true
+		ip link del dev "$tun_name" 2>/dev/null || true
+	fi
+
+	if nft list table inet sing-box >/dev/null 2>&1; then
+		nft delete table inet sing-box 2>/dev/null || true
+	fi
+
+	# Clean ALL leftover sing-box 1.12 policy routing rules (pref 1 random tables, pref 9000/9001/9002, and legacy table 2022)
+	local tbl
+	for tbl in $(ip rule show 2>/dev/null | awk '/^1:/{for(i=1;i<=NF;i++) if($i=="lookup") print $(i+1)}'); do
+		ip rule del pref 1 lookup "$tbl" 2>/dev/null || true
+		ip route flush table "$tbl" 2>/dev/null || true
+	done
+	for pref in 9000 9001 9002 9003 9010; do
+		while ip rule show 2>/dev/null | grep -q "^${pref}:"; do
+			ip rule del pref "$pref" 2>/dev/null || break
+		done
+		while ip -6 rule show 2>/dev/null | grep -q "^${pref}:"; do
+			ip -6 rule del pref "$pref" 2>/dev/null || break
+		done
+	done
+	while ip rule show 2>/dev/null | grep -q 'lookup 2022'; do
+		ip rule del lookup 2022 2>/dev/null || break
+	done
+	while ip -6 rule show 2>/dev/null | grep -q 'lookup 2022'; do
+		ip -6 rule del lookup 2022 2>/dev/null || break
+	done
+	ip route flush table 2022 2>/dev/null || true
+	ip -6 route flush table 2022 2>/dev/null || true
+
+	rm -f "$CONF_FILE"
+}
+
+start_service() {
+	local enabled mem_limit gogc
+
+	config_load yukika
+	sync_cron
+
+	config_get_bool enabled main enabled 0
+	if [ "$enabled" -ne 1 ]; then
+		log_msg info "Yukika is disabled (paused); skipping start."
+		restore_dnsmasq
+		cleanup_network
+		return 0
+	fi
+
+	if ! check_passwall_conflict; then
+		return 1
+	fi
+
+	if [ ! -s "$RULES_DIR/geoip-cn.srs" ] || [ ! -s "$RULES_DIR/geosite-cn.srs" ]; then
+		log_msg warn "Rule sets missing in $RULES_DIR; attempting initial download..."
+		/usr/bin/yukika-update.sh --no-reload || log_msg warn "Initial rule download failed; continuing with built-in rules."
+	fi
+
+	mkdir -p "$CONF_DIR"
+	chmod 700 "$CONF_DIR" 2>/dev/null || true
+	if ! "$GEN_BIN" "$CONF_FILE" 2>/tmp/yukika-gen.log; then
+		log_msg err "Failed to generate sing-box config: $(cat /tmp/yukika-gen.log)"
+		rm -f /tmp/yukika-gen.log
+		restore_dnsmasq
+		return 1
+	fi
+	chmod 600 "$CONF_FILE" 2>/dev/null || true
+	rm -f /tmp/yukika-gen.log
+
+	if ! "$PROG" check -c "$CONF_FILE" >/tmp/yukika-check.log 2>&1; then
+		log_msg err "sing-box config validation failed: $(cat /tmp/yukika-check.log)"
+		rm -f "$CONF_FILE" /tmp/yukika-check.log
+		restore_dnsmasq
+		return 1
+	fi
+	rm -f /tmp/yukika-check.log
+
+	[ -f /etc/sysctl.d/99-yukika-tune.conf ] && sysctl -p /etc/sysctl.d/99-yukika-tune.conf >/dev/null 2>&1
+
+	config_get mem_limit main mem_limit "64MiB"
+	config_get gogc main gogc "50"
+
+	apply_fw4_rules
+	apply_dnsmasq
+
+	procd_open_instance yukika
+	procd_set_param command "$PROG" run -c "$CONF_FILE"
+	procd_set_param env GOMEMLIMIT="$mem_limit" GOGC="$gogc"
+	procd_set_param respawn 3600 5 5
+	procd_set_param limits nofile="65535 65535"
+	procd_set_param file "$CONF_FILE"
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+
+	log_msg info "Yukika launch scheduled via procd (GOMEMLIMIT=$mem_limit, GOGC=$gogc)"
+}
+
+service_stopped() {
+	wait_process_exit
+	cleanup_network
+	if [ "${YUKIKA_KEEP_DNSMASQ:-0}" != "1" ]; then
+		restore_dnsmasq
+	fi
+	log_msg info "Yukika stopped; TUN destroyed and native direct routing restored."
+}
+
+service_triggers() {
+	procd_add_reload_trigger "yukika"
+}

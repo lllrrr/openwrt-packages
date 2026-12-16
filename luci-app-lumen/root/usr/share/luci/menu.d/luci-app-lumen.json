@@ -1,0 +1,53 @@
+{
+	"admin/services/lumen": {
+		"title": "Lumen",
+		"order": 59,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-lumen" ],
+			"uci": { "lumen": true }
+		}
+	},
+	"admin/services/lumen/ddns": {
+		"title": "动态域名",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "lumen/ddns"
+		}
+	},
+	"admin/services/lumen/certs": {
+		"title": "SSL 证书",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "lumen/certs"
+		}
+	},
+	"admin/services/lumen/proxy": {
+		"title": "反向代理",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "lumen/proxy"
+		}
+	},
+	"admin/services/lumen/portfwd": {
+		"title": "端口转发",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "lumen/portfwd"
+		}
+	},
+	"admin/services/lumen/system": {
+		"title": "服务与维护",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "lumen/system"
+		}
+	}
+}

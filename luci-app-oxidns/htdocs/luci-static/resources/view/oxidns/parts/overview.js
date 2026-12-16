@@ -156,6 +156,14 @@ function backendMessage(err, fallback) {
 	return fallback || _('Operation failed');
 }
 
+/* rpcd 的 reload 成功消息来自核心探测结果，是固定英文文本；显示前转成中文。 */
+function localizeServiceMessage(message) {
+	var text = String(message == null ? '' : message);
+	if (/^the core reloaded in place without restarting the DNS service$/i.test(text.trim()))
+		return _('Core reloaded in place without restarting the DNS service.');
+	return text;
+}
+
 function scheduleRetry() {
 	cancelRetry();
 	if (retryCount >= 4) {
@@ -418,8 +426,8 @@ function handleServiceAction(action) {
 			return;
 		}
 		return refreshStatus().then(function() {
-			var done = (action === 'reload' && result && result.message)
-				? result.message : _('Service action completed.');
+		var done = (action === 'reload' && result && result.message)
+			? localizeServiceMessage(result.message) : _('Service action completed.');
 			ui.addNotification(null, E('p', {}, done), 'info');
 		});
 	}).catch(function(err) {

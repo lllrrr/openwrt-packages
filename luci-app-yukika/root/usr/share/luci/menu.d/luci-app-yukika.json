@@ -1,0 +1,14 @@
+{
+	"admin/services/yukika": {
+		"title": "Yukika",
+		"order": 35,
+		"action": {
+			"type": "view",
+			"path": "yukika/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-yukika" ],
+			"uci": { "yukika": true }
+		}
+	}
+}

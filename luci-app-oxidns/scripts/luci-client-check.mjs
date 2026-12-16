@@ -88,6 +88,8 @@ const PROM = [
 	'cache_hit_total{plugin_tag="cache",kind="fresh"} 600',
 	'cache_hit_total{plugin_tag="cache",kind="stale"} 300',
 	'forward_query_total{plugin_tag="forward"} 4321',
+	// Core's real cumulative counter — recorder stats.query_total caps at 10k.
+	'query_total{name="main"} 65536',
 	'forward_upstream_query_total{plugin_tag="forward",upstream="223.5.5.5"} 3000',
 	'forward_upstream_success_total{plugin_tag="forward",upstream="223.5.5.5"} 2990',
 	'forward_upstream_latency_count{plugin_tag="forward",upstream="223.5.5.5"} 2990',
@@ -505,16 +507,23 @@ const blockedCard = metricCard('拦截总计');
 check('metrics: blocked total survives a missing recorder row',
 	!!blockedCard && /5/.test(blockedCard.textContent) && /广告\s*2/.test(blockedCard.textContent) &&
 	/安全\s*3/.test(blockedCard.textContent), blockedCard && blockedCard.textContent);
-check('metrics: overview shows the query total', mText.includes('4,321'));
+check('metrics: overview shows the cumulative query total', mText.includes('65,536'));
+check('metrics: query total is labelled with its cumulative caliber', /累计计数/.test(mText));
 check('metrics: overview shows the average latency', mText.includes('12.5 ms'));
 check('metrics: overview shows the cache hit rate', mText.includes('90.0%'));
 check('metrics: overview shows the core version', mText.includes('v1.7.1'));
 check('metrics: overview shows process memory', mText.includes('42.5 MB'));
-
-check('metrics: upstream tab opened', await openTab('Upstream'));
-check('metrics: upstream tab lists the configured upstream', mNode.textContent.includes('223.5.5.5'));
-check('metrics: cache tab opened', await openTab('Cache'));
-check('metrics: cache tab shows the hit rate table', mNode.textContent.includes('1,000 / 600 / 300'));
+const coreLabels = Array.from(mNode.querySelectorAll('.metric-grid')[0].querySelectorAll('.metric-card .metric-label'))
+	.map(n => n.textContent.trim());
+check('metrics: blocked total card sits after cache-hit in core cards',
+	coreLabels[2] === '缓存命中' && coreLabels[3] === '拦截总计', JSON.stringify(coreLabels));
+// Upstream and cache were merged into the Overview tab. No separate tabs.
+check('metrics: upstream/cache/health are not standalone tabs',
+	!Array.from(document.querySelectorAll('#view li[data-tab] a'))
+		.some(a => ['Upstream', 'Cache', 'Health'].includes(a.textContent.trim())));
+check('metrics: overview lists the configured upstream', mNode.textContent.includes('223.5.5.5'));
+check('metrics: overview shows the cache hit rate table', mNode.textContent.includes('1,000 / 600 / 300'));
+check('metrics: cache sub-badge says see-domain-list', mNode.textContent.includes('详见域名列表'));
 
 check('metrics: domains tab opened', await openTab('Domains'));
 const recordsCall = calls.find(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_records');
@@ -533,7 +542,7 @@ check('metrics: outbound2cn wins over the earlier abroad log',
 	!!outboundRow && /出口转内销/.test(outboundRow.textContent) && !/国外请求/.test(outboundRow.textContent),
 	outboundRow && outboundRow.textContent);
 
-// Sixth tab: flat metric catalogue. Tabs render lazily on activation, so
+// Last tab: flat metric catalogue. Tabs render lazily on activation, so
 // inspect the live view after activating rather than a fresh render() (which
 // starts again at the first tab and would leave the catalogue unmounted).
 check('metrics: all-metrics tab opened', await openTab('All Metrics'));

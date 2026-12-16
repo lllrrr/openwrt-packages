@@ -1,0 +1,192 @@
+/* OpenWrt Runner - Theme-neutral responsive styles for standard LuCI & Netora */
+
+.runner-wrap {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+.runner-env-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+	gap: 0.75rem;
+	margin-top: 0.5rem;
+}
+
+.runner-stat-card {
+	border: 1px solid rgba(128, 128, 128, 0.25);
+	border-radius: 6px;
+	padding: 0.65rem 0.85rem;
+	background: rgba(128, 128, 128, 0.04);
+}
+
+.runner-stat-label {
+	font-size: 0.8rem;
+	opacity: 0.75;
+	margin-bottom: 0.25rem;
+}
+
+.runner-stat-value {
+	font-size: 1rem;
+	font-weight: 600;
+	word-break: break-word;
+}
+
+.runner-dropzone {
+	border: 2px dashed rgba(128, 128, 128, 0.4);
+	border-radius: 6px;
+	padding: 1.25rem 1rem;
+	text-align: center;
+	cursor: pointer;
+	transition: border-color 0.2s, background-color 0.2s;
+	margin-bottom: 0.75rem;
+}
+
+.runner-dropzone.dragover {
+	border-color: #0069d9;
+	background: rgba(0, 105, 217, 0.06);
+}
+
+.runner-form-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+	align-items: center;
+	margin-bottom: 0.75rem;
+}
+
+.runner-form-row input[type="text"] {
+	flex: 1 1 240px;
+	min-width: 0;
+}
+
+.runner-progress-wrap {
+	width: 100%;
+	background: rgba(128, 128, 128, 0.2);
+	border-radius: 4px;
+	height: 10px;
+	overflow: hidden;
+	margin: 0.5rem 0;
+}
+
+.runner-progress-bar {
+	height: 100%;
+	width: 0%;
+	background: #28a745;
+	transition: width 0.2s ease;
+}
+
+.runner-badge {
+	display: inline-block;
+	padding: 0.15rem 0.5rem;
+	border-radius: 4px;
+	font-size: 0.78rem;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.runner-badge-queued {
+	background: #ffc107;
+	color: #212529;
+}
+
+.runner-badge-running {
+	background: #007bff;
+	color: #fff;
+}
+
+.runner-badge-success {
+	background: #28a745;
+	color: #fff;
+}
+
+.runner-badge-failed {
+	background: #dc3545;
+	color: #fff;
+}
+
+.runner-progress-bar.runner-progress-indeterminate {
+	width: 100% !important;
+	background: linear-gradient(90deg, #007bff 25%, #66b2ff 50%, #007bff 75%);
+	background-size: 200% 100%;
+	animation: runner-indeterminate 1.4s linear infinite;
+}
+
+@keyframes runner-indeterminate {
+	0% { background-position: 200% 0; }
+	100% { background-position: -200% 0; }
+}
+
+.runner-badge-cancelling {
+	background: #fd7e14;
+	color: #fff;
+}
+
+.runner-badge-terminated {
+	background: #6c757d;
+	color: #fff;
+}
+
+.runner-log-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	align-items: center;
+	margin-bottom: 0.5rem;
+}
+
+.runner-log-toolbar input[type="text"] {
+	flex: 1 1 180px;
+	min-width: 0;
+}
+
+.runner-log-box {
+	background: #14171c;
+	color: #e6edf3;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 0.84rem;
+	line-height: 1.45;
+	padding: 0.75rem;
+	border-radius: 6px;
+	height: 320px;
+	overflow-y: auto;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.runner-table-scroll {
+	width: 100%;
+	overflow-x: auto;
+}
+
+.runner-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+}
+
+.runner-mono {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 0.85em;
+	word-break: break-all;
+}
+
+@media (max-width: 640px) {
+	.runner-env-grid {
+		grid-template-columns: repeat(2, 1fr);
+	}
+	.runner-log-box {
+		height: 240px;
+		font-size: 0.78rem;
+	}
+	.runner-form-row .cbi-button,
+	.runner-log-toolbar .cbi-button {
+		width: 100%;
+	}
+}
+
+.runner-table-scroll td,
+.runner-dropzone {
+	word-break: break-word;
+	overflow-wrap: anywhere;
+}

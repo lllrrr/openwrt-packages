@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+# wgmanager 内置过期检查守护进程（替代系统 cron）
+
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/share/wgmanager/expire-daemon.sh
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}

@@ -1,0 +1,1731 @@
+#!/usr/bin/ucode
+'use strict';
+
+import * as fs from 'fs';
+
+const RUNNER_ROOT = getenv('RUNNER_ROOT') || '/tmp/luci-runner';
+const UPLOADS_DIR = RUNNER_ROOT + '/uploads';
+const TASKS_DIR = RUNNER_ROOT + '/tasks';
+const WORK_DIR = RUNNER_ROOT + '/work';
+const RESERVE_LOCK = RUNNER_ROOT + '/.reserve.lock';
+const WORKER_BIN = '/usr/libexec/luci-runner/task-worker.sh';
+const CLEANUP_BIN = '/usr/libexec/luci-runner/cleanup.sh';
+const APP_VERSION = '1.0.0-1';
+
+const MAX_UPLOAD_BYTES = 268435456;    // 256 MiB
+const MAX_CHUNK_BYTES = 1048576;       // 1 MiB (unified fixed chunk size)
+const MAX_READ_BYTES = 65536;          // 64 KiB per log poll
+const START_TIMEOUT_SEC = 15;          // Timeout for 'starting' state
+const SESSION_TTL_SEC = 3600;          // Unified 1h session TTL
+const MAX_ACTIVE_UPLOADS = 10;
+const MAX_ACTIVE_DOWNLOADS = 5;
+const MAX_ACTIVE_TASKS = int(getenv('RUNNER_MAX_ACTIVE_TASKS') || 8);
+const MAX_TOTAL_RUNNER_BYTES = 536870912; // 512 MiB total temp quota
+const DEFAULT_DOWNLOAD_RESERVE = MAX_UPLOAD_BYTES; // 256 MiB reservation per active URL download
+const MIN_TMP_FREE_KB = 16384;         // 16 MiB minimum free /tmp
+const MAX_SCRIPT_ARGS = 64;
+const MAX_ARG_LEN = 1024;
+const MAX_TOTAL_ARGS_LEN = 8192;
+
+function is_safe_real_dir(path) {
+	let st = fs.lstat(path);
+	return st && st.type == 'directory';
+}
+
+function check_not_uninstalling() {
+	if (fs.lstat(RUNNER_ROOT + '/.uninstalling'))
+		fail('系统正在卸载中，已拒绝新操作。');
+}
+
+function ensure_dirs() {
+	for (let d in [RUNNER_ROOT, UPLOADS_DIR, TASKS_DIR, WORK_DIR]) {
+		let st = fs.lstat(d);
+		if (st) {
+			if (st.type != 'directory')
+				fail('运行目录安全校验失败（检测到非法符号链接或非目录）：' + d);
+			fs.chmod(d, 0700);
+		} else {
+			if (!fs.mkdir(d, 0700))
+				fail('无法创建运行目录：' + d);
+			let st2 = fs.lstat(d);
+			if (!st2 || st2.type != 'directory')
+				fail('运行目录创建后安全校验失败：' + d);
+			fs.chmod(d, 0700);
+		}
+	}
+}
+
+function respond(obj) {
+	printf('%J\n', obj);
+	exit(0);
+}
+
+function fail(msg, code) {
+	respond({ ok: false, error: msg, code: code || -1 });
+}
+
+function is_valid_id(id) {
+	return type(id) == 'string' && match(id, /^[a-f0-9]{16,32}$/) != null;
+}
+
+function sanitize_filename(name) {
+	if (type(name) != 'string')
+		return null;
+	let parts = split(name, /[\/\\]/);
+	let base = parts[length(parts) - 1];
+	if (!base || length(base) > 128)
+		return null;
+	if (!match(base, /^[A-Za-z0-9][A-Za-z0-9._-]*$/))
+		return null;
+	if (index(base, '..') >= 0)
+		return null;
+	let ext_m = match(lc(base), /\.(apk|ipk|run|sh)$/);
+	if (!ext_m)
+		return null;
+	return { name: base, ext: ext_m[1] };
+}
+
+function random_hex(bytes_len) {
+	let f = fs.open('/dev/urandom', 'r');
+	if (!f)
+		return sprintf('%08x%08x', time(), math.rand());
+	let raw = f.read(bytes_len || 16);
+	f.close();
+	let hex = '';
+	for (let i = 0; i < length(raw); i++)
+		hex += sprintf('%02x', ord(raw, i));
+	return hex;
+}
+
+function read_json_file(path) {
+	let content = fs.readfile(path);
+	if (!content)
+		return null;
+	try {
+		return json(content);
+	} catch (e) {
+		return null;
+	}
+}
+
+function write_json_file(path, obj) {
+	let tmp = path + '.tmp.' + random_hex(4);
+	let f = fs.open(tmp, 'w', 0600);
+	if (!f)
+		return false;
+	let payload = sprintf('%J\n', obj);
+	let w = f.write(payload);
+	let closed = f.close();
+	if (w === null || w === false || w != length(payload) || closed === false) {
+		fs.unlink(tmp);
+		return false;
+	}
+	if (!fs.rename(tmp, path)) {
+		fs.unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+function redact_url(u) {
+	if (type(u) != 'string' || !u)
+		return '';
+	let s = u;
+	let sch_idx = index(s, '://');
+	if (sch_idx > 0) {
+		let rest = substr(s, sch_idx + 3);
+		let slash_i = index(rest, '/');
+		let q_i = index(rest, '?');
+		let h_i = index(rest, '#');
+		let auth_end = length(rest);
+		if (slash_i >= 0 && slash_i < auth_end) auth_end = slash_i;
+		if (q_i >= 0 && q_i < auth_end) auth_end = q_i;
+		if (h_i >= 0 && h_i < auth_end) auth_end = h_i;
+		let auth = substr(rest, 0, auth_end);
+		let at_i = rindex(auth, '@');
+		if (at_i >= 0) {
+			s = substr(s, 0, sch_idx + 3) + '***@' + substr(rest, at_i + 1);
+		}
+	}
+	let frag_i = index(s, '#');
+	let has_frag = frag_i >= 0;
+	let no_frag = has_frag ? substr(s, 0, frag_i) : s;
+	let q_idx = index(no_frag, '?');
+	if (q_idx >= 0) {
+		let base = substr(no_frag, 0, q_idx);
+		let qs = substr(no_frag, q_idx + 1);
+		let pairs = split(qs, '&');
+		let red_pairs = [];
+		for (let pr in pairs) {
+			let eq = index(pr, '=');
+			if (eq >= 0)
+				push(red_pairs, substr(pr, 0, eq + 1) + '***');
+			else if (length(pr) > 0)
+				push(red_pairs, '***');
+		}
+		no_frag = base + (length(red_pairs) > 0 ? ('?' + join('&', red_pairs)) : '');
+	}
+	return has_frag ? (no_frag + '#***') : no_frag;
+}
+
+function get_proc_start_state(pid) {
+	if (!pid || pid <= 1)
+		return { state: 'invalid', start: null };
+	let stat_str = fs.readfile(sprintf('/proc/%d/stat', pid));
+	if (!stat_str)
+		return { state: 'unreadable', start: null };
+	let rp = rindex(stat_str, ')');
+	if (rp < 0)
+		return { state: 'unreadable', start: null };
+	let after = trim(substr(stat_str, rp + 1));
+	let fields = split(after, /\s+/);
+	if (fields[0] == 'Z' || fields[0] == 'X')
+		return { state: 'zombie', start: null };
+	let st = fields[19] || '';
+	let pgrp = fields[2] || '';
+	let sess = fields[3] || '';
+	if (!match(st, /^[0-9]+$/) || int(st) <= 0)
+		return { state: 'unreadable', start: null, pgrp: null, session: null };
+	return { state: 'ok', start: st, pgrp: pgrp, session: sess };
+}
+
+function get_proc_start(pid) {
+	let r = get_proc_start_state(pid);
+	return r.state == 'ok' ? r.start : null;
+}
+
+function get_self_owner() {
+	let stat_str = fs.readfile('/proc/self/stat');
+	let my_pid = stat_str ? int(split(stat_str, ' ')[0] || 0) : 0;
+	return sprintf('%d:%s:%s', my_pid, get_proc_start(my_pid) || '0', random_hex(4));
+}
+
+const MY_OWNER = get_self_owner();
+
+function is_owner_alive(owner_str) {
+	let s = trim(owner_str || '');
+	if (!s || !match(s, /^[0-9]+:[0-9]+:[A-Za-z0-9_-]+$/))
+		return true; // conservative on empty or malformed owner
+	let parts = split(s, ':');
+	let opid = int(parts[0]);
+	let ostart = parts[1];
+	if (opid <= 1 || ostart == '0')
+		return true;
+	if (system(['/bin/kill', '-0', sprintf('%d', opid)]) != 0)
+		return false;
+	let cur = get_proc_start(opid);
+	if (!cur || cur == '0')
+		return true; // conservative when /proc/<pid>/stat is unreadable
+	if (cur != ostart)
+		return false;
+	return true;
+}
+
+function acquire_lock(lock_dir) {
+	let rec_lock = lock_dir + '.recover.lock';
+	for (let i = 0; i < 60; i++) {
+		if (fs.mkdir(lock_dir, 0700)) {
+			let tmp_ow = lock_dir + '/owner.tmp.' + random_hex(4);
+			let ow_path = lock_dir + '/owner';
+			let payload = MY_OWNER + '\n';
+			let f = fs.open(tmp_ow, 'w', 0600);
+			let ok = false;
+			if (f) {
+				let w = f.write(payload);
+				let c = f.close();
+				if (w !== null && w !== false && w == length(payload) && c !== false && fs.rename(tmp_ow, ow_path)) {
+					let rb = trim(fs.readfile(ow_path) || '');
+					if (rb == MY_OWNER)
+						ok = true;
+				}
+			}
+			if (!ok) {
+				system(['/bin/rm', '-rf', lock_dir]);
+				return false;
+			}
+			return true;
+		}
+		if (i > 15 && i % 10 == 0) {
+			let ow = trim(fs.readfile(lock_dir + '/owner') || '');
+			if (ow && !is_owner_alive(ow)) {
+				// Owner-verified .recover.lock serialization (never delete by mtime age)
+				if (fs.mkdir(rec_lock, 0700)) {
+					let rtmp = rec_lock + '/owner.tmp.' + random_hex(4);
+					let row = rec_lock + '/owner';
+					let rpay = MY_OWNER + '\n';
+					let rf = fs.open(rtmp, 'w', 0600);
+					let rok = false;
+					if (rf) {
+						let rw = rf.write(rpay);
+						let rc = rf.close();
+						if (rw !== null && rw !== false && rw == length(rpay) && rc !== false && fs.rename(rtmp, row)) {
+							if (trim(fs.readfile(row) || '') == MY_OWNER)
+								rok = true;
+						}
+					}
+					if (rok) {
+						let fresh_ow = trim(fs.readfile(lock_dir + '/owner') || '');
+						if (fresh_ow && !is_owner_alive(fresh_ow)) {
+							let stale = lock_dir + '.stale.' + random_hex(4);
+							if (fs.rename(lock_dir, stale))
+								system(['/bin/rm', '-rf', stale]);
+						}
+						release_lock(rec_lock);
+					} else {
+						system(['/bin/rm', '-rf', rec_lock]);
+					}
+					continue;
+				} else {
+					let rec_ow = trim(fs.readfile(rec_lock + '/owner') || '');
+					if (rec_ow && !is_owner_alive(rec_ow)) {
+						let rstale = rec_lock + '.stale.' + random_hex(4);
+						if (fs.rename(rec_lock, rstale))
+							system(['/bin/rm', '-rf', rstale]);
+					}
+				}
+			}
+		}
+		system(['/bin/sleep', '0.05']);
+	}
+	return false;
+}
+
+function release_lock(lock_dir) {
+	let ow = trim(fs.readfile(lock_dir + '/owner') || '');
+	if (ow == MY_OWNER)
+		system(['/bin/rm', '-rf', lock_dir]);
+}
+
+function cmd_stdout(argv) {
+	let p = fs.popen(join(' ', map(argv, function(a) {
+		return "'" + replace(a, "'", "'\\''") + "'";
+	})) + ' 2>/dev/null', 'r');
+	if (!p)
+		return '';
+	let out = p.read('all');
+	p.close();
+	return trim(out || '');
+}
+
+function get_avail_kb(path) {
+	let out = cmd_stdout(['df', '-k', path]);
+	let lines = split(out, '\n');
+	if (length(lines) < 2) return -1;
+	let cols = split(trim(lines[1]), /\s+/);
+	if (length(cols) < 4 || !match(cols[3], /^[0-9]+$/))
+		return -1;
+	return int(cols[3]);
+}
+
+function get_dir_bytes_checked(path, max_depth) {
+	let limit = max_depth || 64;
+	if (!path)
+		return { bytes: 0, reliable: false };
+	let st = fs.lstat(path);
+	if (!st) {
+		let err = fs.error() || '';
+		if (index(err, 'No such file') >= 0 || index(err, 'ENOENT') >= 0)
+			return { bytes: 0, reliable: true };
+		return { bytes: 0, reliable: false };
+	}
+	if (st.type == 'symlink')
+		return { bytes: int(st.size || 0), reliable: true };
+	if (st.type != 'directory')
+		return { bytes: int(st.size || 0), reliable: true };
+	let stack = [{ p: path, d: 0 }];
+	let total = 0;
+	let reliable = true;
+	while (length(stack) > 0) {
+		let cur = pop(stack);
+		if (cur.d > limit) {
+			reliable = false;
+			continue;
+		}
+		let entries = fs.lsdir(cur.p);
+		if (!entries) {
+			reliable = false;
+			continue;
+		}
+		for (let name in entries) {
+			if (name == '.' || name == '..')
+				continue;
+			let child = cur.p + '/' + name;
+			let cst = fs.lstat(child);
+			if (!cst) {
+				let cerr = fs.error() || '';
+				if (index(cerr, 'No such file') < 0 && index(cerr, 'ENOENT') < 0)
+					reliable = false;
+				continue;
+			}
+			if (cst.type == 'symlink') {
+				total += int(cst.size || 0);
+			} else if (cst.type == 'directory') {
+				push(stack, { p: child, d: cur.d + 1 });
+			} else {
+				total += int(cst.size || 0);
+			}
+		}
+	}
+	return { bytes: total, reliable: reliable };
+}
+
+function is_valid_upload_meta(m, expected_uid) {
+	if (type(m) != 'object') return false;
+	if (m.status != 'uploading' && m.status != 'ready') return false;
+	if (!is_valid_id(m.upload_id)) return false;
+	if (expected_uid && m.upload_id != expected_uid) return false;
+	if (type(m.created_ts) != 'int' || m.created_ts <= 0 || m.created_ts > time() + 60) return false;
+	if (type(m.filename) != 'string' || length(m.filename) == 0) return false;
+	let finfo = sanitize_filename(m.filename);
+	if (!finfo || finfo.name != m.filename) return false;
+	if (m.ext != null && (type(m.ext) != 'string' || lc(m.ext) != finfo.ext)) return false;
+	if (m.expected_sha256 != null && m.expected_sha256 != '' && (type(m.expected_sha256) != 'string' || !match(m.expected_sha256, /^[a-f0-9]{64}$/))) return false;
+	if (m.sha256 != null && m.sha256 != '' && (type(m.sha256) != 'string' || !match(m.sha256, /^[a-f0-9]{64}$/))) return false;
+	if (m.status == 'uploading') {
+		if (type(m.total_size) != 'int' || m.total_size <= 0 || m.total_size > MAX_UPLOAD_BYTES) return false;
+		let expected_chunks = int((m.total_size + MAX_CHUNK_BYTES - 1) / MAX_CHUNK_BYTES);
+		if (type(m.total_chunks) != 'int' || m.total_chunks != expected_chunks) return false;
+	} else {
+		let rsz = m.size != null ? m.size : m.total_size;
+		if (type(rsz) != 'int' || rsz <= 0 || rsz > MAX_UPLOAD_BYTES) return false;
+		let uid = expected_uid || m.upload_id;
+		if (type(m.file_path) != 'string' || m.file_path != (UPLOADS_DIR + '/' + uid + '/' + m.filename))
+			return false;
+		if (type(m.sha256) != 'string' || !match(m.sha256, /^[a-f0-9]{64}$/))
+			return false;
+		if (m.source != 'url') {
+			let expected_chunks = int((rsz + MAX_CHUNK_BYTES - 1) / MAX_CHUNK_BYTES);
+			if (type(m.total_chunks) != 'int' || m.total_chunks != expected_chunks) return false;
+		}
+	}
+	return true;
+}
+
+function validate_ready_upload_file(uid, umeta, verify_hash) {
+	if (!is_valid_upload_meta(umeta, uid) || umeta.status != 'ready')
+		return { ok: false, error: '目标文件不存在、尚未准备就绪或上传元数据无效。' };
+	let fst = fs.lstat(umeta.file_path);
+	let rsz = int(umeta.size != null ? umeta.size : umeta.total_size);
+	if (!fst || fst.type != 'file' || int(fst.size || 0) <= 0 || int(fst.size || 0) > MAX_UPLOAD_BYTES)
+		return { ok: false, error: '目标文件不存在、为符号链接或文件大小异常。' };
+	if (int(fst.size) != rsz)
+		return { ok: false, error: '目标文件实际大小与元数据不一致，文件可能不完整。' };
+	if (verify_hash) {
+		let actual_sha = compute_sha256(umeta.file_path);
+		if (!match(actual_sha, /^[a-f0-9]{64}$/))
+			return { ok: false, error: '无法计算目标文件 SHA-256 摘要，已拒绝执行。' };
+		if (!match(umeta.sha256 || '', /^[a-f0-9]{64}$/) || actual_sha != umeta.sha256)
+			return { ok: false, error: '目标文件 SHA-256 校验失败或缺失摘要，已拒绝执行。' };
+		if (umeta.expected_sha256 && length(umeta.expected_sha256) > 0 && actual_sha != umeta.expected_sha256)
+			return { ok: false, error: '目标文件与预期 SHA-256 不一致，已拒绝执行。' };
+	}
+	return { ok: true };
+}
+
+function is_valid_task_meta(m) {
+	if (type(m) != 'object') return false;
+	if (!(m.status in ['starting', 'queued', 'running', 'cancelling', 'success', 'failed', 'terminated'])) return false;
+	if (type(m.created_ts) != 'int' || m.created_ts <= 0 || m.created_ts > time() + 60) return false;
+	if (type(m.action) != 'string' || (!(m.action in ACTION_EXT_MAP) && m.action != 'download_url')) return false;
+	return true;
+}
+
+function get_quota_status() {
+	let root_stat = get_dir_bytes_checked(RUNNER_ROOT, 64);
+	let disk_bytes = root_stat.bytes;
+	let reliable = root_stat.reliable;
+	let pending_reserved = 0;
+	let udirs = fs.lsdir(UPLOADS_DIR) || [];
+	for (let uid in udirs) {
+		if (!is_valid_id(uid)) continue;
+		let udir = UPLOADS_DIR + '/' + uid;
+		if (!is_safe_real_dir(udir)) {
+			if (fs.lstat(udir)) reliable = false;
+			continue;
+		}
+		let m = read_json_file(udir + '/meta.json');
+		let ust = get_dir_bytes_checked(udir, 64);
+		if (!ust.reliable) reliable = false;
+		let cur_bytes = ust.bytes;
+		if (!is_valid_upload_meta(m, uid)) {
+			// Corrupted, missing, out-of-range, or contradictory upload metadata: reserve conservatively
+			let rem = MAX_UPLOAD_BYTES - cur_bytes;
+			if (rem > 0)
+				pending_reserved += rem;
+		} else if (m.status == 'uploading' && (time() - m.created_ts <= SESSION_TTL_SEC)) {
+			let rem = m.total_size - cur_bytes;
+			if (rem > 0)
+				pending_reserved += rem;
+		}
+	}
+	let tdirs = fs.lsdir(TASKS_DIR) || [];
+	for (let tid in tdirs) {
+		if (!is_valid_id(tid)) continue;
+		let m = reconcile_task(tid);
+		let wdir = WORK_DIR + '/' + tid;
+		let wst = get_dir_bytes_checked(wdir, 64);
+		if (!wst.reliable) reliable = false;
+		let wbytes = wst.bytes;
+		if (!is_valid_task_meta(m)) {
+			// Corrupted, missing, or semantically invalid task metadata: reserve conservatively
+			let rem = DEFAULT_DOWNLOAD_RESERVE - wbytes;
+			if (rem > 0)
+				pending_reserved += rem;
+		} else if (m.action == 'download_url' && (m.status == 'starting' || m.status == 'queued' || m.status == 'running' || m.status == 'cancelling')) {
+			let ubytes = 0;
+			if (type(m.upload_id) == 'string' && is_valid_id(m.upload_id) && is_safe_real_dir(UPLOADS_DIR + '/' + m.upload_id)) {
+				let ust2 = get_dir_bytes_checked(UPLOADS_DIR + '/' + m.upload_id, 64);
+				if (!ust2.reliable) reliable = false;
+				ubytes = ust2.bytes;
+			}
+			let rem = DEFAULT_DOWNLOAD_RESERVE - wbytes - ubytes;
+			if (rem > 0)
+				pending_reserved += rem;
+		}
+	}
+	return { disk_bytes: disk_bytes, pending_reserved: pending_reserved, total_reserved: disk_bytes + pending_reserved, reliable: reliable };
+}
+
+function check_file_magic(path, ext) {
+	let f = fs.open(path, 'r');
+	if (!f)
+		return false;
+	let head = f.read(256);
+	f.close();
+	if (!head || length(head) < 2)
+		return false;
+
+	let head_lc = lc(head);
+	if (index(head_lc, '<!doctype html') >= 0 || index(head_lc, '<html') >= 0 || index(head_lc, '<head>') >= 0)
+		return false;
+
+	if (ext == 'sh')
+		return index(head, '\x00') < 0;
+
+	if (ext == 'run')
+		return substr(head, 0, 2) == '#!' || substr(head, 0, 4) == '\x7fELF' || index(head, '\x00') < 0;
+
+	if (ext == 'ipk')
+		return (ord(head, 0) == 0x1f && ord(head, 1) == 0x8b) || substr(head, 0, 7) == '!<arch>';
+
+	if (ext == 'apk') {
+		let fst = fs.lstat(path);
+		if (!fst || int(fst.size || 0) < 16 || length(head) < 4)
+			return false;
+		if (substr(head, 0, 3) != 'ADB')
+			return false;
+		let b3 = ord(head, 3);
+		return b3 == 0x2e || b3 == 0x00 || b3 == 0x63 || b3 == 0x64 || b3 == 0x01 || b3 == 0x02 || b3 == 0x03;
+	}
+
+	return false;
+}
+
+function compute_sha256(path) {
+	let out = cmd_stdout(['sha256sum', path]);
+	let parts = split(out, /\s+/);
+	return parts[0] || '';
+}
+
+function verify_task_pid_state(meta) {
+	if (!meta || !meta.pid || int(meta.pid) <= 1)
+		return 'dead';
+	let pid = int(meta.pid);
+	if (system(['/bin/kill', '-0', sprintf('%d', pid)]) != 0)
+		return 'dead';
+	let pstart = '' + (meta.proc_start || '');
+	if (!match(pstart, /^[0-9]+$/) || int(pstart) <= 0)
+		return 'unknown';
+	let cur = get_proc_start_state(pid);
+	if (cur.state == 'zombie')
+		return 'dead';
+	if (cur.state != 'ok')
+		return 'unknown';
+	if (cur.start != pstart)
+		return 'dead';
+	if (meta.pgid && int(meta.pgid) > 1) {
+		if (cur.pgrp != ('' + int(meta.pgid)) || cur.session != ('' + pid))
+			return 'unknown';
+	}
+	return 'alive';
+}
+
+function is_task_pid_alive(meta) {
+	return verify_task_pid_state(meta) != 'dead';
+}
+
+function verify_task_group_state(meta) {
+	if (!meta) return 'dead';
+	let pst = verify_task_pid_state(meta);
+	if (pst == 'alive')
+		return 'alive';
+	if (pst == 'unknown')
+		return 'unknown';
+	if (meta.pgid && int(meta.pgid) > 1 && int(meta.pgid) == int(meta.pid)) {
+		// Leader exited; if -pgid still exists, PGID may be reused or have detached children -> unknown (never signal)
+		if (system(['/bin/kill', '-0', sprintf('-%d', int(meta.pgid))]) == 0)
+			return 'unknown';
+	}
+	return 'dead';
+}
+
+function diagnose_task_group(meta) {
+	if (!meta) return { reason: 'dead', alive_children: 0 };
+	let pst = verify_task_pid_state(meta);
+	if (pst == 'alive')
+		return { reason: 'leader_alive', alive_children: 0 };
+	let pstart = int(meta.proc_start || 0);
+	let pgid = int(meta.pgid || 0);
+	let pid = int(meta.pid || 0);
+	if (pst == 'unknown')
+		return { reason: 'pid_unverified', alive_children: -1 };
+	if (pgid > 1 && pgid == pid && system(['/bin/kill', '-0', sprintf('-%d', pgid)]) == 0) {
+		let entries = fs.lsdir('/proc');
+		if (!entries)
+			return { reason: 'proc_unreadable', alive_children: -1 };
+		let alive_children = 0;
+		for (let e in entries) {
+			if (!match(e, /^[0-9]+$/)) continue;
+			let cpid = int(e);
+			if (cpid <= 1 || cpid == pid) continue;
+			let cst = get_proc_start_state(cpid);
+			if (cst.state == 'ok' && cst.pgrp == ('' + pgid) && cst.session == ('' + pid)) {
+				if (pstart <= 0 || int(cst.start) >= pstart)
+					alive_children++;
+			}
+		}
+		if (alive_children > 0)
+			return { reason: 'leader_dead_children_alive', alive_children: alive_children };
+		return { reason: 'pgid_reused_or_unverified', alive_children: 0 };
+	}
+	return { reason: 'dead', alive_children: 0 };
+}
+
+function is_task_group_alive(meta) {
+	return verify_task_group_state(meta) != 'dead';
+}
+
+function reconcile_task(tid) {
+	let tdir = TASKS_DIR + '/' + tid;
+	let mpath = tdir + '/meta.json';
+	let meta = read_json_file(mpath);
+	if (!meta)
+		return null;
+
+	if (meta.status == 'cancelling') {
+		let grp = verify_task_group_state(meta);
+		if (grp == 'dead') {
+			let ldir = tdir + '/.meta.lock';
+			if (acquire_lock(ldir)) {
+				let fresh = read_json_file(mpath) || meta;
+				if (fresh.status == 'cancelling' && verify_task_group_state(fresh) == 'dead') {
+					fresh.status = 'terminated';
+					fresh.exit_code = fresh.exit_code >= 0 ? fresh.exit_code : 143;
+					fresh.end_ts = fresh.end_ts > 0 ? fresh.end_ts : time();
+					fresh.message = '任务已被用户终止';
+					write_json_file(mpath, fresh);
+					meta = fresh;
+				}
+				release_lock(ldir);
+			}
+		}
+	} else if (meta.status == 'starting' || meta.status == 'queued' || meta.status == 'running') {
+		let alive = is_task_group_alive(meta);
+		let timed_out_starting = (meta.status == 'starting' && (!meta.pid || meta.pid <= 0) && (time() - int(meta.created_ts || 0) > START_TIMEOUT_SEC));
+
+		if (timed_out_starting || (!alive && ((meta.status == 'starting' && meta.pid > 1) || meta.status == 'running' || (meta.status == 'queued' && meta.pid > 1)))) {
+			let ldir = tdir + '/.meta.lock';
+			if (acquire_lock(ldir)) {
+				let fresh = read_json_file(mpath) || meta;
+				if (fresh.status == 'starting' || fresh.status == 'queued' || fresh.status == 'running') {
+					if (!is_task_group_alive(fresh)) {
+						fresh.status = 'failed';
+						fresh.exit_code = fresh.exit_code >= 0 ? fresh.exit_code : -1;
+						fresh.end_ts = fresh.end_ts > 0 ? fresh.end_ts : time();
+						fresh.message = timed_out_starting ? '任务启动超时，后台进程未响应' : '后台进程已异常退出';
+						write_json_file(mpath, fresh);
+						meta = fresh;
+					}
+				}
+				release_lock(ldir);
+			}
+		}
+	}
+	return meta;
+}
+
+function is_upload_in_use(upload_id) {
+	let dirs = fs.lsdir(TASKS_DIR);
+	if (!dirs)
+		return false;
+	for (let tid in dirs) {
+		if (!is_valid_id(tid))
+			continue;
+		let meta = reconcile_task(tid);
+		if (meta && meta.upload_id == upload_id && (meta.status == 'starting' || meta.status == 'queued' || meta.status == 'running' || is_task_group_alive(meta)))
+			return true;
+	}
+	return false;
+}
+
+function count_active_uploads() {
+	let dirs = fs.lsdir(UPLOADS_DIR) || [];
+	let cnt = 0;
+	for (let uid in dirs) {
+		if (!is_valid_id(uid)) continue;
+		let udir = UPLOADS_DIR + '/' + uid;
+		let ust = fs.lstat(udir);
+		if (!ust || ust.type != 'directory') continue;
+		let m = read_json_file(udir + '/meta.json');
+		if (!is_valid_upload_meta(m, uid)) {
+			if (time() - int(ust.mtime || 0) <= SESSION_TTL_SEC)
+				cnt++;
+		} else if (m.status == 'uploading' && (time() - m.created_ts <= SESSION_TTL_SEC)) {
+			cnt++;
+		}
+	}
+	return cnt;
+}
+
+function count_active_tasks() {
+	let dirs = fs.lsdir(TASKS_DIR) || [];
+	let cnt = 0;
+	for (let tid in dirs) {
+		if (!is_valid_id(tid)) continue;
+		let m = reconcile_task(tid);
+		if (!is_valid_task_meta(m)) {
+			let st = fs.stat(TASKS_DIR + '/' + tid);
+			if (st && (time() - int(st.mtime || 0) <= SESSION_TTL_SEC))
+				cnt++;
+		} else if (m.status == 'starting' || m.status == 'queued' || m.status == 'running' || m.status == 'cancelling') {
+			cnt++;
+		}
+	}
+	return cnt;
+}
+
+function count_active_downloads() {
+	let dirs = fs.lsdir(TASKS_DIR) || [];
+	let cnt = 0;
+	for (let tid in dirs) {
+		if (!is_valid_id(tid)) continue;
+		let m = reconcile_task(tid);
+		if (!is_valid_task_meta(m)) {
+			let st = fs.stat(TASKS_DIR + '/' + tid);
+			if (st && (time() - int(st.mtime || 0) <= SESSION_TTL_SEC))
+				cnt++;
+		} else if (m.action == 'download_url' && (m.status == 'starting' || m.status == 'queued' || m.status == 'running' || m.status == 'cancelling')) {
+			cnt++;
+		}
+	}
+	return cnt;
+}
+
+function is_safe_runner_subpath(path) {
+	if (type(path) != 'string' || length(path) == 0)
+		return false;
+	if (index(path, '..') >= 0 || index(path, '//') >= 0 || substr(path, length(path) - 1) == '/')
+		return false;
+	for (let rd in [RUNNER_ROOT, UPLOADS_DIR, TASKS_DIR, WORK_DIR]) {
+		let rst = fs.lstat(rd);
+		if (rst && rst.type == 'symlink')
+			return false;
+	}
+	let pst = fs.lstat(path);
+	if (pst && pst.type == 'symlink')
+		return false;
+	for (let base in [UPLOADS_DIR + '/', TASKS_DIR + '/', WORK_DIR + '/']) {
+		if (substr(path, 0, length(base)) == base && length(path) > length(base))
+			return true;
+	}
+	return false;
+}
+
+function rm_rf(path) {
+	if (!is_safe_runner_subpath(path))
+		return false;
+	if (system(['/bin/rm', '-rf', path]) != 0)
+		return false;
+	return fs.stat(path) == null;
+}
+
+function write_delmeta_atomic(delmeta_path, obj) {
+	let tmp_path = delmeta_path + '.tmp.' + random_hex(4);
+	let payload = sprintf('%J\n', obj);
+	let f = fs.open(tmp_path, 'w', 0600);
+	if (!f)
+		return false;
+	let w = f.write(payload);
+	let c = f.close();
+	if (w === null || w === false || w != length(payload) || c === false) {
+		fs.unlink(tmp_path);
+		return false;
+	}
+	if (!fs.rename(tmp_path, delmeta_path)) {
+		fs.unlink(tmp_path);
+		return false;
+	}
+	let rb = read_json_file(delmeta_path);
+	if (!rb || rb.del_id != obj.del_id) {
+		fs.unlink(delmeta_path);
+		return false;
+	}
+	return true;
+}
+
+function stage_delete_dir(parent_dir, target_dir, target_type, target_id, work_dir) {
+	if (!is_safe_runner_subpath(target_dir))
+		return null;
+	let tag = random_hex(6);
+	let trash = parent_dir + '/.deleting.' + tag;
+	let delmeta = parent_dir + '/.delmeta..deleting.' + tag;
+	let meta_obj = {
+		del_id: tag,
+		owner: MY_OWNER,
+		status: 'staging',
+		staging_timeout_sec: 30,
+		target_type: target_type || '',
+		target_id: target_id || '',
+		work_dir: work_dir || '',
+		created_ts: time(),
+		updated_ts: time()
+	};
+	if (!write_delmeta_atomic(delmeta, meta_obj))
+		return null;
+	if (fs.rename(target_dir, trash))
+		return { path: trash, delmeta: delmeta, meta: meta_obj };
+	fs.unlink(delmeta);
+	return null;
+}
+
+function execute_staged_delete(staged) {
+	if (!staged || !staged.path || !staged.delmeta)
+		return false;
+	if (!is_safe_runner_subpath(staged.path))
+		return false;
+	let wdir = (staged.meta && staged.meta.work_dir) ? staged.meta.work_dir : '';
+	if (wdir && !is_safe_runner_subpath(wdir))
+		wdir = '';
+	let sh_script = '
+		_dpath="$1"; _dmeta="$2"; _did="$3"; _ttype="$4"; _tid="$5"; _cts="$6"; _wdir="$7"
+		_pstart=$(awk -F")" '''{print $NF}''' "/proc/$$/stat" 2>/dev/null | awk '''{print $20}''' || echo "0")
+		_nonce=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d " \n" || date +%s)
+		_now=$(date +%s)
+		_owner="$$:${_pstart:-0}:${_nonce}"
+		printf '''{"del_id":"%s","owner":"%s","status":"deleting","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s}\n''' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || { rm -f "${_dmeta}.tmp.$$"; exit 1; }
+		rm -rf "$_dpath"
+		if [ ! -e "$_dpath" ]; then
+			if [ -n "$_wdir" ] && [ -d "$_wdir" ]; then
+				_in_use=0
+				if [ -L "$_wdir" ] || [ ! -d /proc ] || [ ! -r /proc/self/stat ] || [ ! -r /proc/self/fd ]; then
+					_in_use=1
+				else
+					_wcan=$(readlink -f "$_wdir" 2>/dev/null || true)
+					_wcan="${_wcan%/}"
+					_wraw="${_wdir%/}"
+					if [ -z "$_wcan" ]; then
+						_in_use=1
+					else
+						for _wp in /proc/[0-9]*; do
+							[ -d "$_wp" ] || continue
+							_wk=0; [ ! -s "$_wp/cmdline" ] && [ -r "$_wp/fd" ] && _wk=1
+							if [ -L "$_wp/cwd" ]; then
+								_wc=$(readlink "$_wp/cwd" 2>/dev/null || true); _wc="${_wc% (deleted)}"
+								if [ -n "$_wc" ]; then
+									case "$_wc" in "$_wcan"|"$_wcan/"*|"$_wraw"|"$_wraw/"*) _in_use=1; break ;; esac
+								elif [ "$_wk" -eq 0 ] && [ -d "$_wp" ]; then _in_use=1; break; fi
+							elif [ "$_wk" -eq 0 ] && [ -d "$_wp" ]; then _in_use=1; break; fi
+							if [ -d "$_wp/fd" ]; then
+								if [ ! -r "$_wp/fd" ] || [ ! -x "$_wp/fd" ]; then [ -d "$_wp" ] && { _in_use=1; break; }; continue; fi
+								for _wfd in "$_wp"/fd/*; do
+									[ -L "$_wfd" ] || continue
+									_wf=$(readlink "$_wfd" 2>/dev/null || true); _wf="${_wf% (deleted)}"
+									if [ -n "$_wf" ]; then
+										case "$_wf" in "$_wcan"|"$_wcan/"*|"$_wraw"|"$_wraw/"*) _in_use=1; break ;; esac
+									elif [ -L "$_wfd" ]; then _in_use=1; break; fi
+								done
+								[ "$_in_use" -eq 1 ] && break
+							elif [ "$_wk" -eq 0 ] && [ -d "$_wp" ]; then _in_use=1; break; fi
+						done
+					fi
+				fi
+				if [ "$_in_use" -eq 1 ]; then
+					_now=$(date +%s)
+					printf '''{"del_id":"%s","owner":"%s","status":"work_preserved","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s}\n''' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || rm -f "${_dmeta}.tmp.$$"
+					exit 0
+				fi
+				rm -rf "$_wdir"
+			fi
+			rm -f "$_dmeta"
+			exit 0
+		fi
+		_now=$(date +%s)
+		printf '''{"del_id":"%s","owner":"%s","status":"failed","target_type":"%s","target_id":"%s","work_dir":"%s","created_ts":%s,"updated_ts":%s,"error":"rm_rf_failed"}\n''' "$_did" "$_owner" "$_ttype" "$_tid" "$_wdir" "$_cts" "$_now" > "${_dmeta}.tmp.$$" 2>/dev/null && mv "${_dmeta}.tmp.$$" "$_dmeta" 2>/dev/null || rm -f "${_dmeta}.tmp.$$"
+		exit 1
+	';
+	let rc = system(['/bin/sh', '-c', sh_script, 'del_worker',
+		staged.path, staged.delmeta, staged.meta.del_id,
+		staged.meta.target_type || '', staged.meta.target_id || '', sprintf('%d', staged.meta.created_ts || time()), wdir]);
+	if (rc == 0 && fs.stat(staged.path) == null) {
+		fs.unlink(staged.delmeta);
+		return true;
+	}
+	if (fs.stat(staged.path) != null) {
+		let cur = read_json_file(staged.delmeta) || staged.meta;
+		cur.status = 'failed';
+		cur.updated_ts = time();
+		cur.error = 'delete_interrupted';
+		write_delmeta_atomic(staged.delmeta, cur);
+	} else {
+		fs.unlink(staged.delmeta);
+	}
+	return false;
+}
+
+const ACTION_EXT_MAP = {
+	install_apk: 'apk',
+	install_ipk: 'ipk',
+	run_sh: 'sh',
+	run_run: 'run'
+};
+
+const METHODS = {
+	get_system_info: function() {
+		let has_apk = fs.stat('/usr/bin/apk') != null || fs.stat('/sbin/apk') != null;
+		let has_opkg = fs.stat('/bin/opkg') != null || fs.stat('/usr/bin/opkg') != null;
+		let has_curl = fs.stat('/usr/bin/curl') != null;
+		let arch = has_apk ? cmd_stdout(['apk', '--print-arch']) :
+			(has_opkg ? cmd_stdout(['opkg', 'print-architecture']) : cmd_stdout(['uname', '-m']));
+
+		respond({
+			ok: true,
+			version: APP_VERSION,
+			pkg_manager: has_apk ? 'apk' : (has_opkg ? 'opkg' : 'none'),
+			has_apk: has_apk,
+			has_opkg: has_opkg,
+			has_curl: has_curl,
+			arch: arch,
+			overlay_avail_kb: get_avail_kb(fs.stat('/overlay') ? '/overlay' : '/'),
+			tmp_avail_kb: get_avail_kb('/tmp'),
+			max_upload_bytes: MAX_UPLOAD_BYTES,
+			max_chunk_bytes: MAX_CHUNK_BYTES
+		});
+	},
+
+	create_upload_session: function(args) {
+		check_not_uninstalling();
+		let info = sanitize_filename(args.filename);
+		if (!info)
+			fail('文件名不合法，仅支持 .apk、.ipk、.run、.sh 文件且不得包含特殊路径字符。');
+
+		let total_size = int(args.total_size || 0);
+		let total_chunks = int(args.total_chunks || 0);
+		if (total_size <= 0)
+			fail('文件大小必须大于 0 字节（禁止上传空文件）。');
+		if (total_size > MAX_UPLOAD_BYTES)
+			fail(sprintf('文件大小超过限制（最大支持 %d MB）。', MAX_UPLOAD_BYTES / 1048576));
+		let expected_chunks = int((total_size + MAX_CHUNK_BYTES - 1) / MAX_CHUNK_BYTES);
+		if (total_chunks <= 0 || total_chunks != expected_chunks)
+			fail(sprintf('分块数量参数无效，按 %d 字节固定分块应为 %d 块。', MAX_CHUNK_BYTES, expected_chunks));
+
+		let expected_sha = type(args.expected_sha256) == 'string' ? lc(trim(args.expected_sha256)) : '';
+		if (expected_sha && !match(expected_sha, /^[a-f0-9]{64}$/))
+			fail('SHA-256 格式无效，应为 64 位十六进制字符。');
+
+		if (!acquire_lock(RESERVE_LOCK))
+			fail('系统繁忙，无法创建上传会话。');
+
+		let qst = get_quota_status();
+		if (!qst.reliable) {
+			release_lock(RESERVE_LOCK);
+			fail('存储空间统计异常（存在深层嵌套或不可读目录），请先清理后重试。');
+		}
+		let tmp_avail = get_avail_kb(RUNNER_ROOT);
+		if (tmp_avail < 0) {
+			release_lock(RESERVE_LOCK);
+			fail('无法确认 /tmp 可用空间，为安全起见已拒绝创建上传会话。');
+		}
+		if ((tmp_avail * 1024) - qst.pending_reserved < total_size + (MIN_TMP_FREE_KB * 1024)) {
+			release_lock(RESERVE_LOCK);
+			fail('临时目录可用空间不足（含活动任务预留空间），无法容纳该上传文件。');
+		}
+		if (count_active_uploads() >= MAX_ACTIVE_UPLOADS) {
+			release_lock(RESERVE_LOCK);
+			fail('同时进行的上传会话过多，请稍后重试。');
+		}
+		if (qst.total_reserved + total_size > MAX_TOTAL_RUNNER_BYTES) {
+			release_lock(RESERVE_LOCK);
+			fail('Runner 临时存储配额已满，请先清理历史文件后重试。');
+		}
+
+		if (!is_safe_real_dir(RUNNER_ROOT) || !is_safe_real_dir(UPLOADS_DIR)) {
+			release_lock(RESERVE_LOCK);
+			fail('运行目录安全校验失败，已拒绝创建上传会话。');
+		}
+		let upload_id = random_hex(12);
+		let token = random_hex(24);
+		let udir = UPLOADS_DIR + '/' + upload_id;
+		if (!fs.mkdir(udir, 0700)) {
+			release_lock(RESERVE_LOCK);
+			fail('无法创建上传临时目录。');
+		}
+		if (!is_safe_real_dir(udir)) {
+			rm_rf(udir);
+			release_lock(RESERVE_LOCK);
+			fail('上传临时目录安全校验失败。');
+		}
+
+		let meta = {
+			upload_id: upload_id,
+			session_id: type(args.ubus_rpc_session) == 'string' ? args.ubus_rpc_session : '',
+			token: token,
+			filename: info.name,
+			ext: info.ext,
+			total_size: total_size,
+			total_chunks: total_chunks,
+			expected_sha256: expected_sha,
+			status: 'uploading',
+			created_ts: time()
+		};
+
+		if (!write_json_file(udir + '/meta.json', meta)) {
+			rm_rf(udir);
+			release_lock(RESERVE_LOCK);
+			fail('写入上传会话元数据失败。');
+		}
+		release_lock(RESERVE_LOCK);
+
+		respond({
+			ok: true,
+			upload_id: upload_id,
+			token: token,
+			filename: info.name,
+			max_chunk_bytes: MAX_CHUNK_BYTES
+		});
+	},
+
+	finalize_upload: function(args) {
+		check_not_uninstalling();
+		let upload_id = args.upload_id;
+		if (!is_valid_id(upload_id))
+			fail('无效的上传 ID。');
+
+		let udir = UPLOADS_DIR + '/' + upload_id;
+		let ulock = udir + '/.upload.lock';
+		if (!is_safe_real_dir(RUNNER_ROOT) || !is_safe_real_dir(UPLOADS_DIR) || !is_safe_real_dir(udir))
+			fail('上传会话不存在或目录安全校验失败。');
+		if (!acquire_lock(ulock))
+			fail('上传目录正在写入中，请稍后重试。');
+		if (!is_safe_real_dir(RUNNER_ROOT) || !is_safe_real_dir(UPLOADS_DIR) || !is_safe_real_dir(udir)) {
+			release_lock(ulock);
+			fail('上传会话目录安全校验失败。');
+		}
+
+		let mst = fs.lstat(udir + '/meta.json');
+		let meta = (mst && mst.type == 'file') ? read_json_file(udir + '/meta.json') : null;
+		if (!meta || meta.status != 'uploading' || !is_valid_upload_meta(meta, upload_id)) {
+			release_lock(ulock);
+			fail('上传会话不存在、已完成或元数据无效。');
+		}
+		function fail_cleanup(msg) {
+			let staged = stage_delete_dir(UPLOADS_DIR, udir, 'upload', upload_id);
+			release_lock(ulock);
+			if (staged)
+				execute_staged_delete(staged);
+			fail(msg);
+		}
+
+		if (time() - int(meta.created_ts || 0) > SESSION_TTL_SEC)
+			fail_cleanup('上传会话已过期，请重新上传。');
+
+		let uentries = fs.lsdir(udir) || [];
+		for (let fn in uentries) {
+			let mpart = match(fn, /^part\.([0-9]+)$/);
+			if (mpart) {
+				let pidx = int(mpart[1]);
+				if (pidx < 0 || pidx >= meta.total_chunks)
+					fail_cleanup('检测到越界或多余分块文件，已拒绝合并。');
+			}
+		}
+
+		let sum_parts = 0;
+		for (let i = 0; i < meta.total_chunks; i++) {
+			let expected_part_sz = (i < meta.total_chunks - 1) ? MAX_CHUNK_BYTES : (meta.total_size - (meta.total_chunks - 1) * MAX_CHUNK_BYTES);
+			let pst = fs.lstat(sprintf('%s/part.%d', udir, i));
+			if (!pst || pst.type != 'file' || int(pst.size || 0) != expected_part_sz)
+				fail_cleanup(sprintf('上传失败：第 %d 个分块缺失、为符号链接或大小不符合规范（预期 %d 字节）。', i + 1, expected_part_sz));
+			sum_parts += int(pst.size);
+		}
+		if (sum_parts != meta.total_size)
+			fail_cleanup(sprintf('上传失败：分块总大小 (%d) 与声明大小 (%d) 不一致。', sum_parts, meta.total_size));
+
+		let target_path = udir + '/' + meta.filename;
+		let out = fs.open(target_path, 'w', 0600);
+		if (!out)
+			fail_cleanup('无法创建目标文件。');
+
+		let actual_size = 0;
+		let write_failed = false;
+		for (let i = 0; i < meta.total_chunks; i++) {
+			let ppath = sprintf('%s/part.%d', udir, i);
+			let pf = fs.open(ppath, 'r');
+			if (!pf) {
+				write_failed = true;
+				break;
+			}
+			while (true) {
+				let buf = pf.read(65536);
+				if (!buf || length(buf) == 0)
+					break;
+				let w = out.write(buf);
+				if (w === null || w === false || w != length(buf)) {
+					write_failed = true;
+					break;
+				}
+				actual_size += w;
+			}
+			pf.close();
+			fs.unlink(ppath);
+			if (write_failed)
+				break;
+		}
+		let close_ok = out.close();
+
+		if (write_failed || close_ok === false)
+			fail_cleanup('合并上传分块时写入失败。');
+
+		let tst = fs.lstat(target_path);
+		if (!tst || tst.type != 'file' || int(tst.size || 0) != actual_size || actual_size != meta.total_size || actual_size <= 0)
+			fail_cleanup(sprintf('文件完整性校验失败：预期 %d 字节，实际 %d 字节。', meta.total_size, actual_size));
+
+		if (!check_file_magic(target_path, meta.ext))
+			fail_cleanup('文件内容与扩展名不匹配或文件已损坏。');
+
+		let sha256 = compute_sha256(target_path);
+		if (!sha256 || (meta.expected_sha256 && length(meta.expected_sha256) > 0 && sha256 != meta.expected_sha256))
+			fail_cleanup('SHA-256 校验失败，文件可能已损坏或被篡改。');
+
+		meta.status = 'ready';
+		meta.token = '';
+		meta.file_path = target_path;
+		meta.size = actual_size;
+		meta.sha256 = sha256;
+		meta.source = 'upload';
+		meta.confirmed = false;
+
+		if (!write_json_file(udir + '/meta.json', meta))
+			fail_cleanup('保存文件元数据失败，请重新上传。');
+
+		release_lock(ulock);
+		respond({
+			ok: true,
+			upload_id: upload_id,
+			filename: meta.filename,
+			size: actual_size,
+			sha256: sha256
+		});
+	},
+
+	list_uploads: function() {
+		let dirs = fs.lsdir(UPLOADS_DIR) || [];
+		let items = [];
+		for (let uid in dirs) {
+			if (!is_valid_id(uid))
+				continue;
+			let udir = UPLOADS_DIR + '/' + uid;
+			if (!is_safe_real_dir(udir))
+				continue;
+			let mst = fs.lstat(udir + '/meta.json');
+			if (!mst || mst.type != 'file')
+				continue;
+			let meta = read_json_file(udir + '/meta.json');
+			if (meta && meta.status == 'ready' && validate_ready_upload_file(uid, meta, false).ok) {
+				push(items, {
+					upload_id: meta.upload_id,
+					filename: meta.filename,
+					ext: meta.ext || '',
+					size: meta.size || 0,
+					sha256: meta.sha256 || '',
+					source: meta.source || 'upload',
+					url: redact_url(meta.url || ''),
+					created_ts: meta.created_ts || 0,
+					in_use: is_upload_in_use(meta.upload_id)
+				});
+			}
+		}
+		sort(items, function(a, b) { return b.created_ts - a.created_ts; });
+		respond({ ok: true, items: items });
+	},
+
+	delete_upload: function(args) {
+		check_not_uninstalling();
+		let uid = args.upload_id;
+		if (!is_valid_id(uid))
+			fail('无效的文件 ID。');
+		if (!acquire_lock(RESERVE_LOCK))
+			fail('系统繁忙，请稍后重试。');
+		let udir = UPLOADS_DIR + '/' + uid;
+		if (!is_safe_real_dir(RUNNER_ROOT) || !is_safe_real_dir(UPLOADS_DIR) || !is_safe_real_dir(udir)) {
+			release_lock(RESERVE_LOCK);
+			fail('目标文件不存在或目录安全校验失败。');
+		}
+		let ulock = udir + '/.upload.lock';
+		if (!acquire_lock(ulock)) {
+			release_lock(RESERVE_LOCK);
+			fail('文件正在上传或校验中，请稍后重试。');
+		}
+		if (!is_safe_real_dir(RUNNER_ROOT) || !is_safe_real_dir(UPLOADS_DIR) || !is_safe_real_dir(udir)) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('目标文件目录安全校验失败。');
+		}
+		if (is_upload_in_use(uid)) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('该文件正在被活动任务使用，禁止删除。');
+		}
+		let staged = stage_delete_dir(UPLOADS_DIR, udir, 'upload', uid);
+		release_lock(ulock);
+		release_lock(RESERVE_LOCK);
+		let del_ok = staged && execute_staged_delete(staged);
+		if (!del_ok)
+			fail('删除文件目录失败。');
+		respond({ ok: true });
+	},
+
+	fetch_url: function(args) {
+		check_not_uninstalling();
+		let url = trim(args.url || '');
+		if (!match(url, /^https?:\/\/.+/))
+			fail('仅支持 http:// 或 https:// 下载地址。');
+		if (match(url, /[\s\x00-\x1f\\;]/))
+			fail('URL 包含非法空白、控制字符、反斜杠或分号。');
+
+		let raw_name = split(split(url, '?')[0], '#')[0];
+		let no_scheme = replace(raw_name, /^https?:\/\//, '');
+		let slash_idx = index(no_scheme, '/');
+		if (slash_idx < 0)
+			fail('URL 必须包含有效的文件路径（不能仅包含域名）。');
+		let path_part = substr(no_scheme, slash_idx + 1);
+		let parts = split(path_part, '/');
+		let candidate = parts[length(parts) - 1] || '';
+		let info = sanitize_filename(candidate);
+		if (!info)
+			fail('无法从 URL 路径识别有效文件名，请确保路径以 .apk、.ipk、.run 或 .sh 结尾。');
+
+		let expected_sha = type(args.expected_sha256) == 'string' ? lc(trim(args.expected_sha256)) : '';
+		if (expected_sha && !match(expected_sha, /^[a-f0-9]{64}$/))
+			fail('SHA-256 格式无效，应为 64 位十六进制字符。');
+
+		if (!acquire_lock(RESERVE_LOCK))
+			fail('系统繁忙，无法创建下载任务。');
+
+		let qst = get_quota_status();
+		if (!qst.reliable) {
+			release_lock(RESERVE_LOCK);
+			fail('存储空间统计异常（存在深层嵌套或不可读目录），请先清理后重试。');
+		}
+		let tmp_avail = get_avail_kb(RUNNER_ROOT);
+		if (tmp_avail < 0) {
+			release_lock(RESERVE_LOCK);
+			fail('无法确认 /tmp 可用空间，为安全起见已拒绝启动下载。');
+		}
+		if ((tmp_avail * 1024) - qst.pending_reserved < DEFAULT_DOWNLOAD_RESERVE + (MIN_TMP_FREE_KB * 1024)) {
+			release_lock(RESERVE_LOCK);
+			fail('临时目录可用空间不足（含活动任务预留空间），无法启动下载。');
+		}
+		if (count_active_downloads() >= MAX_ACTIVE_DOWNLOADS) {
+			release_lock(RESERVE_LOCK);
+			fail('同时进行的下载任务过多，请等待部分下载完成后重试。');
+		}
+		if (qst.total_reserved + DEFAULT_DOWNLOAD_RESERVE > MAX_TOTAL_RUNNER_BYTES) {
+			release_lock(RESERVE_LOCK);
+			fail('Runner 临时存储配额已满，请先清理历史文件。');
+		}
+
+		let task_id = random_hex(12);
+		let upload_id = random_hex(12);
+		let tdir = TASKS_DIR + '/' + task_id;
+		if (!fs.mkdir(tdir, 0700)) {
+			release_lock(RESERVE_LOCK);
+			fail('无法创建任务目录。');
+		}
+
+		let safe_url = redact_url(url);
+		let rf = fs.open(tdir + '/.raw_url', 'w', 0600);
+		if (!rf || rf.write(url + '\n') != length(url) + 1 || rf.close() === false) {
+			rm_rf(tdir);
+			release_lock(RESERVE_LOCK);
+			fail('保存下载任务地址失败。');
+		}
+		let meta = {
+			task_id: task_id,
+			action: 'download_url',
+			status: 'starting',
+			cancel_requested: false,
+			target_name: info.name,
+			target_file: '',
+			upload_id: upload_id,
+			url: safe_url,
+			expected_sha256: expected_sha,
+			pid: 0,
+			pgid: 0,
+			proc_start: '0',
+			exit_code: -1,
+			created_ts: time(),
+			start_ts: 0,
+			end_ts: 0,
+			message: '正在启动下载任务...'
+		};
+		if (!write_json_file(tdir + '/meta.json', meta)) {
+			rm_rf(tdir);
+			release_lock(RESERVE_LOCK);
+			fail('创建任务元数据失败。');
+		}
+		let lf = fs.open(tdir + '/output.log', 'w', 0600);
+		if (!lf || lf.close() === false) {
+			rm_rf(tdir);
+			release_lock(RESERVE_LOCK);
+			fail('创建任务日志文件失败。');
+		}
+
+		let spawn_rc = system(['/bin/sh', '-c', 'setsid "$1" "$2" >/dev/null 2>&1 </dev/null &', 'sh', WORKER_BIN, task_id]);
+		release_lock(RESERVE_LOCK);
+		if (spawn_rc != 0) {
+			rm_rf(tdir);
+			fail('启动后台下载进程失败。');
+		}
+		respond({ ok: true, task_id: task_id, upload_id: upload_id, filename: info.name });
+	},
+
+	start_task: function(args) {
+		check_not_uninstalling();
+		let uid = args.upload_id;
+		let action = args.action;
+		if (!is_valid_id(uid))
+			fail('无效的文件 ID。');
+
+		if (!(action in ACTION_EXT_MAP))
+			fail('不支持的操作类型。');
+
+		if ((action == 'run_sh' || action == 'run_run') && args.confirmed !== true)
+			fail('执行脚本前必须经过用户明确确认。');
+
+		// Validate script args strictly before acquiring lock
+		let safe_lines = [];
+		if (type(args.script_args) == 'array') {
+			if (length(args.script_args) > MAX_SCRIPT_ARGS)
+				fail(sprintf('脚本参数数量超过限制（最多 %d 个）。', MAX_SCRIPT_ARGS));
+			let total_len = 0;
+			for (let a in args.script_args) {
+				let s = '' + a;
+				if (index(s, '\n') >= 0 || index(s, '\r') >= 0 || index(s, '\x00') >= 0)
+					fail('脚本参数中包含非法换行或控制字符。');
+				if (length(s) > MAX_ARG_LEN)
+					fail(sprintf('单个脚本参数长度超过限制（最大 %d 字符）。', MAX_ARG_LEN));
+				total_len += length(s);
+				if (total_len > MAX_TOTAL_ARGS_LEN)
+					fail(sprintf('脚本参数总长度超过限制（最大 %d 字符）。', MAX_TOTAL_ARGS_LEN));
+				push(safe_lines, 'A:' + s);
+			}
+		}
+
+		if (!acquire_lock(RESERVE_LOCK))
+			fail('系统繁忙，请稍后重试。');
+
+		let udir = UPLOADS_DIR + '/' + uid;
+		let ulock = udir + '/.upload.lock';
+		if (!is_safe_real_dir(RUNNER_ROOT) || !is_safe_real_dir(UPLOADS_DIR) || !is_safe_real_dir(udir)) {
+			release_lock(RESERVE_LOCK);
+			fail('目标文件不存在或目录安全校验失败。');
+		}
+		if (!acquire_lock(ulock)) {
+			release_lock(RESERVE_LOCK);
+			fail('目标文件正在操作中，请稍后重试。');
+		}
+		if (!is_safe_real_dir(RUNNER_ROOT) || !is_safe_real_dir(UPLOADS_DIR) || !is_safe_real_dir(udir)) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('目标文件目录安全校验失败。');
+		}
+		let umst = fs.lstat(udir + '/meta.json');
+		let umeta = (umst && umst.type == 'file') ? read_json_file(udir + '/meta.json') : null;
+		let rchk = validate_ready_upload_file(uid, umeta, true);
+		if (!rchk.ok) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail(rchk.error);
+		}
+		let uname = '' + umeta.filename;
+
+		let file_ext = lc(umeta.ext || '');
+		if (!file_ext) {
+			let fn_parts = split(uname, '.');
+			file_ext = lc(fn_parts[length(fn_parts) - 1] || '');
+		}
+		let fn_parts2 = split(uname, '.');
+		let name_ext = length(fn_parts2) > 1 ? lc(fn_parts2[length(fn_parts2) - 1]) : '';
+		if (ACTION_EXT_MAP[action] != file_ext || name_ext != file_ext) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail(sprintf('操作类型 (%s) 与文件扩展名 (.%s) 不匹配。', action, file_ext));
+		}
+
+		if (is_upload_in_use(uid)) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('该文件已有正在运行或排队中的任务，请勿重复提交。');
+		}
+		if (count_active_tasks() >= MAX_ACTIVE_TASKS) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail(sprintf('同时运行的任务过多（上限 %d 个），请等待部分任务完成后重试。', MAX_ACTIVE_TASKS));
+		}
+		let tmp_avail = get_avail_kb(RUNNER_ROOT);
+		if (tmp_avail < 0 || tmp_avail < MIN_TMP_FREE_KB) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('无法确认 /tmp 可用空间或可用空间不足 16 MiB，已拒绝启动任务。');
+		}
+		if (action == 'install_apk' || action == 'install_ipk') {
+			let pkg_bytes = int(umeta.size != null ? umeta.size : umeta.total_size);
+			let pkg_kb = int((pkg_bytes + 1023) / 1024);
+			let ov_path = fs.stat('/overlay') ? '/overlay' : '/';
+			let ov_avail = get_avail_kb(ov_path);
+			if (ov_avail < 0 || ov_avail < (MIN_TMP_FREE_KB + pkg_kb * 2)) {
+				release_lock(ulock);
+				release_lock(RESERVE_LOCK);
+				fail(sprintf('目标存储空间不足或无法确认（剩余 %d KB，至少需要 %d KB）。', ov_avail, MIN_TMP_FREE_KB + pkg_kb * 2));
+			}
+		}
+
+		let task_id = random_hex(12);
+		let tdir = TASKS_DIR + '/' + task_id;
+		if (!fs.mkdir(tdir, 0700)) {
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('无法创建任务目录。');
+		}
+
+		if (length(safe_lines) > 0) {
+			let af = fs.open(tdir + '/args.list', 'w', 0600);
+			let apayload = join('\n', safe_lines) + '\n';
+			if (!af || af.write(apayload) != length(apayload) || af.close() === false) {
+				rm_rf(tdir);
+				release_lock(ulock);
+				release_lock(RESERVE_LOCK);
+				fail('写入脚本参数文件失败。');
+			}
+		}
+
+		let meta = {
+			task_id: task_id,
+			action: action,
+			status: 'starting',
+			cancel_requested: false,
+			target_name: umeta.filename,
+			target_file: umeta.file_path,
+			upload_id: uid,
+			url: redact_url(umeta.url || ''),
+			expected_sha256: umeta.sha256 || '',
+			pid: 0,
+			pgid: 0,
+			proc_start: '0',
+			exit_code: -1,
+			created_ts: time(),
+			start_ts: 0,
+			end_ts: 0,
+			message: '正在启动任务...'
+		};
+		if (!write_json_file(tdir + '/meta.json', meta)) {
+			rm_rf(tdir);
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('创建任务元数据失败。');
+		}
+		let lf = fs.open(tdir + '/output.log', 'w', 0600);
+		if (!lf || lf.close() === false) {
+			rm_rf(tdir);
+			release_lock(ulock);
+			release_lock(RESERVE_LOCK);
+			fail('创建任务日志文件失败。');
+		}
+
+		let spawn_rc = system(['/bin/sh', '-c', 'setsid "$1" "$2" >/dev/null 2>&1 </dev/null &', 'sh', WORKER_BIN, task_id]);
+		release_lock(ulock);
+		release_lock(RESERVE_LOCK);
+		if (spawn_rc != 0) {
+			rm_rf(tdir);
+			fail('启动后台任务进程失败。');
+		}
+		respond({ ok: true, task_id: task_id });
+	},
+
+	list_tasks: function() {
+		let dirs = fs.lsdir(TASKS_DIR) || [];
+		let items = [];
+		for (let tid in dirs) {
+			if (!is_valid_id(tid))
+				continue;
+			let meta = reconcile_task(tid);
+			if (meta)
+				push(items, meta);
+		}
+		sort(items, function(a, b) { return b.created_ts - a.created_ts; });
+		respond({ ok: true, items: items });
+	},
+
+	get_task: function(args) {
+		if (!is_valid_id(args.task_id))
+			fail('无效的任务 ID。');
+		let meta = reconcile_task(args.task_id);
+		if (!meta)
+			fail('任务不存在。');
+		respond({ ok: true, task: meta });
+	},
+
+	read_log: function(args) {
+		if (!is_valid_id(args.task_id))
+			fail('无效的任务 ID。');
+		let tdir = TASKS_DIR + '/' + args.task_id;
+		let meta = reconcile_task(args.task_id);
+		if (!meta)
+			fail('任务不存在。');
+
+		let ldir = tdir + '/.meta.lock';
+		let locked = acquire_lock(ldir);
+		if (!locked)
+			fail('任务日志正在整理中，请稍后重试。');
+
+		let log_path = tdir + '/output.log';
+		let st = fs.stat(log_path);
+		let total_size = st ? st.size : 0;
+		let offset = int(args.offset || 0);
+		let reset = false;
+		if (offset < 0) offset = 0;
+		if (offset > total_size) {
+			offset = 0;
+			reset = true;
+		}
+
+		let content = '';
+		let next_offset = offset;
+		if (total_size > offset) {
+			let f = fs.open(log_path, 'r');
+			if (f) {
+				f.seek(offset);
+				content = f.read(MAX_READ_BYTES) || '';
+				f.close();
+				// Avoid splitting multi-byte UTF-8 characters at 64 KiB read boundary
+				if (length(content) == MAX_READ_BYTES && (offset + length(content)) < total_size) {
+					let clen = length(content);
+					let cont = 0;
+					while (cont < 3 && clen - 1 - cont >= 0 && (ord(content, clen - 1 - cont) & 0xC0) == 0x80)
+						cont++;
+					if (clen - 1 - cont >= 0) {
+						let lead = ord(content, clen - 1 - cont);
+						let expected = 1;
+						if ((lead & 0xE0) == 0xC0) expected = 2;
+						else if ((lead & 0xF0) == 0xE0) expected = 3;
+						else if ((lead & 0xF8) == 0xF0) expected = 4;
+						if (expected > 1 && (cont + 1) < expected)
+							content = substr(content, 0, clen - 1 - cont);
+					}
+				}
+				next_offset = offset + length(content);
+			}
+		}
+		release_lock(ldir);
+
+		let dp = null;
+		if (meta.action == 'download_url')
+			dp = read_json_file(tdir + '/progress.json');
+		respond({
+			ok: true,
+			task_id: args.task_id,
+			status: meta.status,
+			exit_code: meta.exit_code,
+			message: meta.message || '',
+			content: content,
+			offset: offset,
+			next_offset: next_offset,
+			total_size: total_size,
+			reset: reset,
+			has_more: next_offset < total_size,
+			download_progress: dp
+		});
+	},
+
+	cancel_task: function(args) {
+		if (!is_valid_id(args.task_id))
+			fail('无效的任务 ID。');
+		let tdir = TASKS_DIR + '/' + args.task_id;
+		let mpath = tdir + '/meta.json';
+		if (!fs.stat(mpath))
+			fail('任务不存在。');
+
+		let ldir = tdir + '/.meta.lock';
+		if (!acquire_lock(ldir))
+			fail('无法获取任务锁，请稍后重试。');
+
+		let meta = read_json_file(mpath);
+		if (!meta) {
+			release_lock(ldir);
+			fail('任务元数据损坏。');
+		}
+		if (meta.status != 'starting' && meta.status != 'queued' && meta.status != 'running' && meta.status != 'cancelling') {
+			release_lock(ldir);
+			fail('该任务已结束，无需终止。');
+		}
+
+		meta.cancel_requested = true;
+		meta.status = 'cancelling';
+		meta.message = '正在终止任务及进程组...';
+		if (!write_json_file(mpath, meta)) {
+			release_lock(ldir);
+			fail('更新任务取消中状态失败。');
+		}
+		release_lock(ldir);
+
+		let grp_st = verify_task_group_state(meta);
+		if (grp_st == 'alive') {
+			if (meta.pgid && meta.pgid > 1 && meta.pgid == meta.pid)
+				system(['/bin/kill', '-TERM', sprintf('-%d', meta.pgid)]);
+			if (verify_task_pid_state(meta) == 'alive')
+				system(['/bin/kill', '-TERM', sprintf('%d', meta.pid)]);
+
+			for (let w = 0; w < 4; w++) {
+				system(['/bin/sleep', '0.5']);
+				if (verify_task_group_state(meta) == 'dead')
+					break;
+			}
+			let after_st = verify_task_group_state(meta);
+			if (after_st == 'alive') {
+				if (meta.pgid && meta.pgid > 1 && meta.pgid == meta.pid)
+					system(['/bin/kill', '-KILL', sprintf('-%d', meta.pgid)]);
+				if (verify_task_pid_state(meta) == 'alive')
+					system(['/bin/kill', '-KILL', sprintf('%d', meta.pid)]);
+				system(['/bin/sleep', '0.5']);
+			}
+		}
+
+		let final_st = verify_task_group_state(meta);
+		if (final_st == 'dead') {
+			if (acquire_lock(ldir)) {
+				let fresh = read_json_file(mpath) || meta;
+				fresh.cancel_requested = true;
+				fresh.status = 'terminated';
+				fresh.exit_code = 143;
+				fresh.end_ts = fresh.end_ts > 0 ? fresh.end_ts : time();
+				fresh.message = '任务已被用户终止';
+				write_json_file(mpath, fresh);
+				release_lock(ldir);
+			}
+			respond({ ok: true, status: 'terminated' });
+		}
+
+		let diag = diagnose_task_group(meta);
+		let msg = '';
+		if (diag.reason == 'leader_dead_children_alive') {
+			msg = sprintf('主进程已退出，检测到同进程组/会话内仍有 %d 个关联子进程存活（为防止 PID/PGID 复用误杀，未对孤立进程组发送强杀信号），任务保持取消中状态。', diag.alive_children);
+		} else if (final_st == 'unknown') {
+			msg = '无法确认后台进程或进程组身份（可能存在 PGID 重用或 /proc 不可读），未发送强杀信号，任务保持取消中状态，请稍后重试取消。';
+		} else {
+			msg = '已发送终止信号，但后台进程或子进程仍未退出，任务保持取消中状态，可重试取消。';
+		}
+		if (acquire_lock(ldir)) {
+			let fresh = read_json_file(mpath) || meta;
+			if (fresh.status == 'cancelling') {
+				fresh.cancel_diagnostic = diag.reason;
+				fresh.message = msg;
+				write_json_file(mpath, fresh);
+			}
+			release_lock(ldir);
+		}
+		respond({ ok: true, status: 'cancelling', retryable: true, cancel_diagnostic: diag.reason, message: msg });
+	},
+
+	delete_task: function(args) {
+		check_not_uninstalling();
+		if (!is_valid_id(args.task_id))
+			fail('无效的任务 ID。');
+		if (!acquire_lock(RESERVE_LOCK))
+			fail('系统繁忙，请稍后重试。');
+		let tdir = TASKS_DIR + '/' + args.task_id;
+		if (!fs.stat(tdir)) {
+			release_lock(RESERVE_LOCK);
+			fail('任务不存在。');
+		}
+
+		let ldir = tdir + '/.meta.lock';
+		if (!acquire_lock(ldir)) {
+			release_lock(RESERVE_LOCK);
+			fail('任务正在更新中，请稍后重试。');
+		}
+
+		let meta = read_json_file(tdir + '/meta.json');
+		if (!meta) {
+			release_lock(ldir);
+			release_lock(RESERVE_LOCK);
+			fail('任务元数据缺失或损坏，无法确认后台进程状态，禁止删除。');
+		}
+		if (meta.status == 'starting' || meta.status == 'queued' || meta.status == 'running' || is_task_group_alive(meta)) {
+			release_lock(ldir);
+			release_lock(RESERVE_LOCK);
+			fail('正在运行、排队中或仍有后台子进程未退出的任务禁止删除。');
+		}
+		let staged = stage_delete_dir(TASKS_DIR, tdir, 'task', args.task_id, WORK_DIR + '/' + args.task_id);
+		release_lock(ldir);
+		release_lock(RESERVE_LOCK);
+		let del_ok = staged && execute_staged_delete(staged);
+		if (!del_ok)
+			fail('删除任务目录失败。');
+		respond({ ok: true });
+	},
+
+	cleanup: function() {
+		check_not_uninstalling();
+		let p = fs.popen(CLEANUP_BIN + ' 2>/dev/null', 'r');
+		if (!p)
+			fail('无法启动清理脚本。');
+		let out = trim(p.read('all') || '');
+		let rc = p.close();
+		let parsed = null;
+		try { parsed = json(out); } catch (e) {}
+		if (!parsed || parsed.ok === false)
+			fail((parsed && parsed.error) || '清理任务执行失败。');
+		respond(parsed);
+	}
+};
+
+ensure_dirs();
+
+if (ARGV[0] == 'list') {
+	respond({
+		get_system_info: {},
+		create_upload_session: { filename: 'str', total_size: 1, total_chunks: 1, expected_sha256: 'str', ubus_rpc_session: 'str' },
+		finalize_upload: { upload_id: 'str' },
+		list_uploads: {},
+		delete_upload: { upload_id: 'str' },
+		fetch_url: { url: 'str', expected_sha256: 'str' },
+		start_task: { upload_id: 'str', action: 'str', script_args: [], confirmed: true },
+		list_tasks: {},
+		get_task: { task_id: 'str' },
+		read_log: { task_id: 'str', offset: 0 },
+		cancel_task: { task_id: 'str' },
+		delete_task: { task_id: 'str' },
+		cleanup: {}
+	});
+} else if (ARGV[0] == 'call') {
+	let method = ARGV[1];
+	if (!(method in METHODS))
+		fail('未知的 RPC 方法', -32601);
+	let raw = stdin.read('all');
+	let args = {};
+	if (raw && length(trim(raw)) > 0) {
+		try { args = json(raw) || {}; } catch (e) { fail('请求 JSON 格式无效', -32700); }
+	}
+	METHODS[method](args);
+} else {
+	fail('Unsupported rpcd invocation');
+}

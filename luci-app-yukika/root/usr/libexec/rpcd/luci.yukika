@@ -1,0 +1,379 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# rpcd / ubus backend for luci-app-yukika (v1.1.0)
+
+. /usr/share/libubox/jshn.sh
+
+CONF_FILE="/var/etc/yukika/config.json"
+RULES_DIR="/usr/share/yukika/rules"
+IMPORT_BIN="/usr/share/yukika/import_nodes.uc"
+PING_BIN="/usr/share/yukika/ping_nodes.uc"
+DELAY_CACHE="/tmp/yukika_node_delays.json"
+
+get_yukika_pid() {
+	pgrep -f "/usr/bin/sing-box run -c $CONF_FILE" 2>/dev/null | head -n 1
+}
+
+get_rss_mb() {
+	local pid="$1"
+	local kb
+	[ -n "$pid" ] && [ -r "/proc/$pid/status" ] || { echo "0.0"; return; }
+	kb=$(awk '/^VmRSS:/ {print $2; exit}' "/proc/$pid/status" 2>/dev/null)
+	[ -n "$kb" ] || kb=0
+	awk -v k="$kb" 'BEGIN { printf "%.1f", k / 1024.0 }'
+}
+
+has_any_node() {
+	uci -q show yukika | grep -q '=node$'
+}
+
+probe_one() {
+	local name="$1"
+	local url="$2"
+	local out="$3"
+	local res code app_t start_t ms ok
+
+	res=$(curl -4 -s -o /dev/null -A 'Mozilla/5.0' \
+		--connect-timeout 4 --max-time 6 \
+		-w '%{http_code} %{time_appconnect} %{time_starttransfer}' \
+		"$url" 2>/dev/null)
+
+	code=$(echo "$res" | awk '{print $1+0}')
+	app_t=$(echo "$res" | awk '{print $2+0}')
+	start_t=$(echo "$res" | awk '{print $3+0}')
+
+	if [ "$code" -ge 200 ] && [ "$code" -lt 500 ]; then
+		ok=1
+		ms=$(awk -v a="$app_t" -v s="$start_t" 'BEGIN {
+			t = (a > 0) ? a : s;
+			printf "%d", (t * 1000) + 0.5;
+		}')
+	else
+		ok=0
+		ms=-1
+	fi
+
+	printf '%s %s %s %s\n' "$name" "$ok" "$code" "$ms" > "$out"
+}
+
+case "$1" in
+	list)
+		cat <<'EOF'
+{
+	"status": {},
+	"start": {},
+	"stop": {},
+	"restart": {},
+	"switch_node": { "node_id": "string" },
+	"import_links": { "links": "string" },
+	"import_sub": { "sub_id": "string" },
+	"delete_nodes": { "node_ids": "string" },
+	"test": { "site": "string" },
+	"node_ping": { "node_id": "string" },
+	"update_rules": {},
+	"get_log": {}
+}
+EOF
+		;;
+	call)
+		case "$2" in
+			status)
+				pid=$(get_yukika_pid)
+				running=0
+				rss_mb="0.0"
+				if [ -n "$pid" ]; then
+					running=1
+					rss_mb=$(get_rss_mb "$pid")
+				fi
+
+				enabled=$(uci -q get yukika.main.enabled || echo "0")
+				mode=$(uci -q get yukika.main.mode || echo "cn_whitelist")
+				tun_name=$(uci -q get yukika.main.tun_name || echo "yukika0")
+				case "$tun_name" in
+					''|*[!a-zA-Z0-9_-]*) tun_name="yukika0" ;;
+				esac
+				active_node=$(uci -q get yukika.main.active_node || echo "")
+				active_remarks=""
+				active_protocol=""
+				if [ -n "$active_node" ] && [ "$(uci -q get "yukika.${active_node}")" = "node" ]; then
+					active_remarks=$(uci -q get "yukika.${active_node}.remarks" || uci -q get "yukika.${active_node}.server")
+					active_protocol=$(uci -q get "yukika.${active_node}.protocol" || echo "hysteria2")
+				fi
+				node_count=$(uci -q show yukika | grep -c '=node$')
+
+				tun_up=0
+				ip link show dev "$tun_name" >/dev/null 2>&1 && tun_up=1
+
+				passwall_running=0
+				pgrep -f '/tmp/etc/passwall/bin/' >/dev/null 2>&1 && passwall_running=1
+
+				sb_ver=$(sing-box version 2>/dev/null | head -n 1 | awk '{print $3}')
+				[ -n "$sb_ver" ] || sb_ver="unknown"
+
+				last_update="未更新"
+				[ -f "$RULES_DIR/.last_update" ] && last_update=$(cat "$RULES_DIR/.last_update")
+
+				geoip_sz=$(wc -c < "$RULES_DIR/geoip-cn.srs" 2>/dev/null || echo 0)
+				geosite_sz=$(wc -c < "$RULES_DIR/geosite-cn.srs" 2>/dev/null || echo 0)
+				gfw_sz=$(wc -c < "$RULES_DIR/geosite-gfw.srs" 2>/dev/null || echo 0)
+				mixed_port=$(uci -q get yukika.main.mixed_port || echo "1070")
+				delays_raw="{}"
+				[ -s "$DELAY_CACHE" ] && delays_raw=$(cat "$DELAY_CACHE")
+
+				json_init
+				json_add_boolean "running" "$running"
+				json_add_boolean "enabled" "$enabled"
+				json_add_string "pid" "${pid:-}"
+				json_add_string "rss_mb" "$rss_mb"
+				json_add_string "mode" "$mode"
+				json_add_string "mixed_port" "$mixed_port"
+				json_add_string "active_node" "$active_node"
+				json_add_string "active_remarks" "$active_remarks"
+				json_add_string "active_protocol" "$active_protocol"
+				json_add_int "node_count" "${node_count:-0}"
+				json_add_string "tun_name" "$tun_name"
+				json_add_boolean "tun_up" "$tun_up"
+				json_add_boolean "passwall_running" "$passwall_running"
+				json_add_string "singbox_version" "$sb_ver"
+				json_add_string "rules_updated" "$last_update"
+				json_add_int "geoip_cn_bytes" "$geoip_sz"
+				json_add_int "geosite_cn_bytes" "$geosite_sz"
+				json_add_int "geosite_gfw_bytes" "$gfw_sz"
+				json_add_string "node_delays_json" "$delays_raw"
+				json_dump
+				;;
+
+			start)
+				json_init
+				if pgrep -f '/tmp/etc/passwall/bin/' >/dev/null 2>&1; then
+					json_add_boolean "ok" 0
+					json_add_string "error" "检测到 PassWall 正在运行，请先关闭 PassWall 防止端口与路由冲突。"
+					json_dump
+					exit 0
+				fi
+
+				if ! has_any_node; then
+					json_add_boolean "ok" 0
+					json_add_string "error" "请先添加至少一个节点（支持通过链接导入、订阅拉取或手动添加）。"
+					json_dump
+					exit 0
+				fi
+
+				uci set yukika.main.enabled='1'
+				uci commit yukika
+				/etc/init.d/yukika enable >/dev/null 2>&1
+				out=$(/etc/init.d/yukika restart 2>&1)
+
+				sleep 1
+				pid=$(get_yukika_pid)
+				[ -z "$pid" ] && { sleep 1; pid=$(get_yukika_pid); }
+				if [ -n "$pid" ]; then
+					json_add_boolean "ok" 1
+					json_add_string "pid" "$pid"
+				else
+					uci set yukika.main.enabled='0'
+					uci commit yukika
+					/etc/init.d/yukika stop >/dev/null 2>&1
+					err_msg=$(logread -e yukika | tail -n 3 | tr '\n' ' ')
+					json_add_boolean "ok" 0
+					json_add_string "error" "启动失败（已自动回滚直连）：${err_msg:-$out}"
+				fi
+				json_dump
+				;;
+
+			stop)
+				uci set yukika.main.enabled='0'
+				uci commit yukika
+				/etc/init.d/yukika stop >/dev/null 2>&1
+				# Ensure process is 100% gone before returning to UI
+				i=0
+				while [ "$i" -lt 3 ]; do
+					pid=$(get_yukika_pid)
+					[ -z "$pid" ] && break
+					sleep 1
+					i=$((i + 1))
+				done
+				pid=$(get_yukika_pid)
+				[ -n "$pid" ] && kill -9 "$pid" 2>/dev/null || true
+				json_init
+				json_add_boolean "ok" 1
+				json_dump
+				;;
+
+			restart)
+				json_init
+				if [ "$(uci -q get yukika.main.enabled)" != "1" ]; then
+					/etc/init.d/yukika sync_cron_only >/dev/null 2>&1
+					json_add_boolean "ok" 0
+					json_add_string "error" "Yukika 当前处于暂停状态，请先开启。"
+					json_dump
+					exit 0
+				fi
+				out=$(YUKIKA_KEEP_DNSMASQ=1 /etc/init.d/yukika restart 2>&1)
+				sleep 1
+				pid=$(get_yukika_pid)
+				[ -z "$pid" ] && { sleep 1; pid=$(get_yukika_pid); }
+				if [ -n "$pid" ]; then
+					json_add_boolean "ok" 1
+					json_add_string "pid" "$pid"
+				else
+					/etc/init.d/yukika stop >/dev/null 2>&1
+					err_msg=$(logread -e yukika | tail -n 3 | tr '\n' ' ')
+					json_add_boolean "ok" 0
+					json_add_string "error" "重启失败：${err_msg:-$out}"
+				fi
+				json_dump
+				;;
+
+			switch_node)
+				read -r input
+				json_load "$input"
+				json_get_var node_id node_id
+				json_init
+
+				case "$node_id" in
+					''|*[!a-zA-Z0-9_]*)
+						json_add_boolean "ok" 0
+						json_add_string "error" "无效的节点标识符。"
+						json_dump
+						exit 0
+						;;
+				esac
+
+				if [ "$(uci -q get "yukika.${node_id}")" != "node" ]; then
+					json_add_boolean "ok" 0
+					json_add_string "error" "目标节点不存在，请先保存后再切换。"
+					json_dump
+					exit 0
+				fi
+
+				uci set "yukika.main.active_node=${node_id}"
+				uci commit yukika
+
+				if [ "$(uci -q get yukika.main.enabled)" = "1" ]; then
+					out=$(YUKIKA_KEEP_DNSMASQ=1 /etc/init.d/yukika restart 2>&1)
+					sleep 1
+					pid=$(get_yukika_pid)
+					[ -z "$pid" ] && { sleep 1; pid=$(get_yukika_pid); }
+					if [ -n "$pid" ]; then
+						json_add_boolean "ok" 1
+						json_add_boolean "reloaded" 1
+						json_add_string "pid" "$pid"
+					else
+						/etc/init.d/yukika stop >/dev/null 2>&1
+						err_msg=$(logread -e yukika | tail -n 3 | tr '\n' ' ')
+						json_add_boolean "ok" 0
+						json_add_string "error" "已切换节点，但重载失败：${err_msg:-$out}"
+					fi
+				else
+					json_add_boolean "ok" 1
+					json_add_boolean "reloaded" 0
+				fi
+				json_dump
+				;;
+
+			import_links)
+				exec "$IMPORT_BIN" import_links
+				;;
+
+			import_sub)
+				exec "$IMPORT_BIN" import_sub
+				;;
+
+			delete_nodes)
+				res=$("$IMPORT_BIN" delete_nodes)
+				# If active node changed while running, reload or stop cleanly
+				if echo "$res" | grep -q '"active_changed": *true'; then
+					if [ "$(uci -q get yukika.main.enabled)" = "1" ]; then
+						if has_any_node; then
+							/etc/init.d/yukika restart >/dev/null 2>&1
+						else
+							uci set yukika.main.enabled='0'
+							uci commit yukika
+							/etc/init.d/yukika stop >/dev/null 2>&1
+						fi
+					fi
+				fi
+				printf '%s\n' "$res"
+				;;
+
+			node_ping)
+				exec "$PING_BIN"
+				;;
+
+			test)
+				read -r input
+				site_arg=""
+				if [ -n "$input" ]; then
+					json_load "$input" 2>/dev/null && json_get_var site_arg site
+				fi
+
+				tdir="/tmp/yukika_probe_$$"
+				mkdir -p "$tdir"
+
+				case "$site_arg" in
+					google)
+						sites="google"
+						probe_one google "https://www.google.com/generate_204" "$tdir/google"
+						;;
+					github)
+						sites="github"
+						probe_one github "https://github.com" "$tdir/github"
+						;;
+					instagram)
+						sites="instagram"
+						probe_one instagram "https://www.instagram.com" "$tdir/instagram"
+						;;
+					baidu)
+						sites="baidu"
+						probe_one baidu "https://www.baidu.com" "$tdir/baidu"
+						;;
+					*)
+						sites="google github instagram baidu"
+						probe_one google    "https://www.google.com/generate_204" "$tdir/google" &
+						probe_one github    "https://github.com"                  "$tdir/github" &
+						probe_one instagram "https://www.instagram.com"           "$tdir/instagram" &
+						probe_one baidu     "https://www.baidu.com"               "$tdir/baidu" &
+						wait
+						;;
+				esac
+
+				json_init
+				for site in $sites; do
+					ok=0; code=0; ms=-1
+					if [ -f "$tdir/$site" ]; then
+						read -r _ ok code ms < "$tdir/$site"
+					fi
+					json_add_object "$site"
+					json_add_boolean "ok" "${ok:-0}"
+					json_add_int "http_code" "${code:-0}"
+					json_add_int "latency_ms" "${ms:--1}"
+					json_close_object
+				done
+				rm -rf "$tdir"
+				json_dump
+				;;
+
+			update_rules)
+				out=$(/usr/bin/yukika-update.sh 2>&1)
+				rc=$?
+				json_init
+				if [ "$rc" -eq 0 ]; then
+					json_add_boolean "ok" 1
+				else
+					json_add_boolean "ok" 0
+				fi
+				json_add_string "output" "$out"
+				json_dump
+				;;
+
+			get_log)
+				log_txt=$(logread -e yukika 2>/dev/null | tail -n 80)
+				[ -n "$log_txt" ] || log_txt="(暂无 Yukika 运行日志)"
+				json_init
+				json_add_string "log" "$log_txt"
+				json_dump
+				;;
+		esac
+		;;
+esac

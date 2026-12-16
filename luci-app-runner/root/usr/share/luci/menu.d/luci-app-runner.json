@@ -1,0 +1,13 @@
+{
+	"admin/system/runner": {
+		"title": "安装与脚本执行",
+		"order": 85,
+		"action": {
+			"type": "view",
+			"path": "runner/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-runner" ]
+		}
+	}
+}

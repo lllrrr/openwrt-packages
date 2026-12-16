@@ -1,0 +1,722 @@
+'use strict';
+// SPDX-License-Identifier: MIT
+// Native in-process rpcd ucode backend for luci-app-lumen
+
+import { access, readfile, writefile, stat, popen, open, chmod, unlink, lsdir } from 'fs';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+
+const LUMEN_VERSION = '1.2.1';
+const LUMEND = '/usr/sbin/lumend';
+const CTL = '/usr/libexec/lumen/lumen-ctl';
+const RUNTIME_DIR = '/var/run/lumen';
+const ETC_DIR = '/etc/lumen';
+const PID_FILE = '/var/run/lumen/lumend.pid';
+const LOG_FILE = '/var/run/lumen/lumen.log';
+const STATS_FILE = '/var/run/lumen/stats.json';
+const DDNS_STATE_FILE = '/etc/lumen/state/ddns.json';
+const CERT_STATE_FILE = '/etc/lumen/state/certs.json';
+const ACME_JOB_FILE = '/var/run/lumen/acme_job.json';
+const ACME_LOCK_FILE = '/var/run/lumen/acme.lock';
+const NFT_MAIN = '/var/run/lumen/nftables.nft';
+const NFT_FW4_IN = '/var/run/lumen/fw4-input.nft';
+const NFT_FW4_FWD = '/var/run/lumen/fw4-forward.nft';
+
+// In-process caches (all safe inside single-threaded rpcd)
+let cert_cache = {};
+let lan_hosts_cache = { dhcp_mtime: -1, lease_mtime: -1, data: [] };
+let ifaces_cache = { ts: 0, data: [] };
+let nft_main_cache = { ts: 0, mtime: -1, active: false };
+let tmp_seq = 0;
+
+function invalidate_caches() {
+	cert_cache = {};
+	nft_main_cache.ts = 0;
+	nft_main_cache.mtime = -1;
+}
+
+function safe_trim(s) {
+	return (type(s) === 'string') ? trim(s) : '';
+}
+
+function shell_quote(s) {
+	return "'" + replace('' + (s ?? ''), /'/g, "'\\''") + "'";
+}
+
+function uci_bool(v, def_val) {
+	if (v == null || v === '') return def_val;
+	let s = lc('' + v);
+	if (s === '1' || s === 'true' || s === 'yes' || s === 'on') return true;
+	if (s === '0' || s === 'false' || s === 'no' || s === 'off') return false;
+	return def_val;
+}
+
+function load_json_obj(path) {
+	let raw = readfile(path);
+	if (!raw) return {};
+	try {
+		let obj = json(raw);
+		return (type(obj) === 'object') ? obj : {};
+	} catch (e) {
+		return {};
+	}
+}
+
+function is_lock_free(path) {
+	let fd = open(path, 'r');
+	if (!fd) return true;
+	let ok = fd.lock('xn');
+	if (ok) fd.lock('u');
+	fd.close();
+	return ok ? true : false;
+}
+
+function parse_ipv4_u32(ip) {
+	if (type(ip) !== 'string' || !match(ip, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/))
+		return null;
+	let p = split(ip, '.');
+	if (length(p) !== 4) return null;
+	let out = 0;
+	for (let i = 0; i < 4; i++) {
+		if (length(p[i]) > 3 || (length(p[i]) > 1 && substr(p[i], 0, 1) === '0'))
+			return null;
+		let v = int(p[i]);
+		if (v < 0 || v > 255) return null;
+		out = (out * 256) + v;
+	}
+	return out;
+}
+
+function format_ipv4_u32(u) {
+	let a = (u >> 24) & 255;
+	let b = (u >> 16) & 255;
+	let c = (u >> 8) & 255;
+	let d = u & 255;
+	return sprintf('%d.%d.%d.%d', a, b, c, d);
+}
+
+function is_public_v4_u32(h) {
+	let b0 = (h >> 24) & 255;
+	let b1 = (h >> 16) & 255;
+	if (b0 === 0 || b0 === 127 || b0 >= 224) return false;
+	if (b0 === 10) return false;
+	if (b0 === 172 && b1 >= 16 && b1 <= 31) return false;
+	if (b0 === 192 && b1 === 168) return false;
+	if (b0 === 169 && b1 === 254) return false;
+	if (b0 === 100 && b1 >= 64 && b1 <= 127) return false;
+	return true;
+}
+
+function format_ipv6_groups(groups) {
+	// RFC 5952 longest zero-run compression (length >= 2)
+	let best_start = -1, best_len = 0;
+	let cur_start = -1, cur_len = 0;
+	for (let i = 0; i < 8; i++) {
+		if (groups[i] === 0) {
+			if (cur_start < 0) cur_start = i;
+			cur_len++;
+			if (cur_len > best_len) {
+				best_start = cur_start;
+				best_len = cur_len;
+			}
+		} else {
+			cur_start = -1;
+			cur_len = 0;
+		}
+	}
+	if (best_len < 2) {
+		return join(':', map(groups, g => sprintf('%x', g)));
+	}
+	let left = [];
+	let right = [];
+	for (let i = 0; i < best_start; i++) push(left, sprintf('%x', groups[i]));
+	for (let i = best_start + best_len; i < 8; i++) push(right, sprintf('%x', groups[i]));
+	return join(':', left) + '::' + join(':', right);
+}
+
+function detect_public_ipv6() {
+	let raw = readfile('/proc/net/if_inet6');
+	if (!raw) return { ip: '', pfx64: '', pfx48: '' };
+	let best_groups = null;
+	let best_score = -1000;
+
+	for (let line in split(raw, '\n')) {
+		let s = trim(line);
+		if (!s) continue;
+		let cols = split(s, /[ \t]+/);
+		if (length(cols) < 6) continue;
+		let hex32 = cols[0];
+		let flags = hex(cols[4]);
+		let dev = cols[5];
+		if (dev === 'lo' || length(hex32) !== 32) continue;
+		if (flags & 0x40) continue; // IFA_F_TENTATIVE
+
+		let b0 = hex(substr(hex32, 0, 2));
+		if ((b0 & 0xe0) !== 0x20) continue; // GUA 2000::/3 only
+
+		let score = 20;
+		if (index(dev, 'pppoe') === 0 || index(dev, 'wan') === 0)
+			score += 30;
+		else if (dev === 'br-lan')
+			score += 25;
+		if (hex(substr(hex32, 28, 4)) === 1)
+			score += 4;
+		if (flags & 0x01) // IFA_F_TEMPORARY
+			score -= 10;
+		if (flags & 0x20) // IFA_F_DEPRECATED
+			score -= 120;
+
+		if (score > best_score) {
+			best_score = score;
+			best_groups = [
+				hex(substr(hex32, 0, 4)),
+				hex(substr(hex32, 4, 4)),
+				hex(substr(hex32, 8, 4)),
+				hex(substr(hex32, 12, 4)),
+				hex(substr(hex32, 16, 4)),
+				hex(substr(hex32, 20, 4)),
+				hex(substr(hex32, 24, 4)),
+				hex(substr(hex32, 28, 4))
+			];
+		}
+	}
+
+	if (!best_groups) return { ip: '', pfx64: '', pfx48: '' };
+	let ip = format_ipv6_groups(best_groups);
+	let g64 = [best_groups[0], best_groups[1], best_groups[2], best_groups[3], 0, 0, 0, 0];
+	let g48 = [best_groups[0], best_groups[1], best_groups[2], 0, 0, 0, 0, 0];
+	return {
+		ip: ip,
+		pfx64: format_ipv6_groups(g64) + '/64',
+		pfx48: format_ipv6_groups(g48) + '/48'
+	};
+}
+
+function detect_wan_ipv4() {
+	let fallback = '';
+	try {
+		let ubus_conn = connect();
+		if (ubus_conn) {
+			let wan = ubus_conn.call('network.interface.wan', 'status', {});
+			ubus_conn.disconnect();
+			if (wan && type(wan['ipv4-address']) === 'array') {
+				for (let item in wan['ipv4-address']) {
+					let addr = item?.address;
+					let u = parse_ipv4_u32(addr);
+					if (u == null) continue;
+					let b0 = (u >> 24) & 255;
+					let b1 = (u >> 16) & 255;
+					if (b0 === 127 || (b0 === 169 && b1 === 254)) continue;
+					if (is_public_v4_u32(u)) return addr;
+					if (!fallback) fallback = addr;
+				}
+			}
+		}
+	} catch (e) {}
+	return fallback;
+}
+
+function detect_lan_cidr(uc) {
+	let fallback = '192.168.1.0/24';
+	try {
+		let ip = uc.get('network', 'lan', 'ipaddr');
+		let nm = uc.get('network', 'lan', 'netmask');
+		if (!ip) return fallback;
+		if (type(ip) === 'array') ip = ip[0];
+		if (!ip || type(ip) !== 'string') return fallback;
+
+		let plen = 24;
+		let slash = index(ip, '/');
+		if (slash >= 0) {
+			let p = int(substr(ip, slash + 1));
+			if (p >= 8 && p <= 32) plen = p;
+			ip = substr(ip, 0, slash);
+		} else if (nm && type(nm) === 'string') {
+			let mu = parse_ipv4_u32(nm);
+			if (mu != null) {
+				let bits = 0;
+				let bit = 0x80000000;
+				while (bit >= 1 && (mu & bit)) {
+					bits++;
+					bit = bit / 2;
+				}
+				if (bits >= 8 && bits <= 32) plen = bits;
+			}
+		}
+
+		let u = parse_ipv4_u32(ip);
+		if (u == null) return fallback;
+		let host_bits = 32 - plen;
+		let step = 1;
+		for (let i = 0; i < host_bits; i++) step *= 2;
+		let net_u = int(u / step) * step;
+		return format_ipv4_u32(net_u) + '/' + plen;
+	} catch (e) {
+		return fallback;
+	}
+}
+
+function collect_lan_hosts(uc) {
+	let st_dhcp = stat('/etc/config/dhcp');
+	let st_lease = stat('/tmp/dhcp.leases');
+	let dm = st_dhcp ? st_dhcp.mtime : 0;
+	let lm = st_lease ? st_lease.mtime : 0;
+	if (lan_hosts_cache.dhcp_mtime === dm && lan_hosts_cache.lease_mtime === lm)
+		return lan_hosts_cache.data;
+
+	let arr = [];
+	let seen = {};
+	let add_unique = function(ip, name) {
+		if (!ip || seen[ip] || length(arr) >= 64) return;
+		if (parse_ipv4_u32(ip) == null) return;
+		seen[ip] = true;
+		let nm = (name && name !== '*') ? name : '';
+		push(arr, { ip: ip, name: nm });
+	};
+
+	try {
+		uc.foreach('dhcp', 'host', function(s) {
+			if (s.ip) add_unique(type(s.ip) === 'array' ? s.ip[0] : s.ip, s.name || '');
+		});
+	} catch (e) {}
+
+	let leases = readfile('/tmp/dhcp.leases');
+	if (leases) {
+		for (let line in split(leases, '\n')) {
+			let s = trim(line);
+			if (!s) continue;
+			let cols = split(s, /[ \t]+/);
+			if (length(cols) >= 4)
+				add_unique(cols[2], cols[3]);
+		}
+	}
+
+	lan_hosts_cache = { dhcp_mtime: dm, lease_mtime: lm, data: arr };
+	return arr;
+}
+
+function collect_active_ifaces(now) {
+	if (ifaces_cache.ts > 0 && (now - ifaces_cache.ts) >= 0 && (now - ifaces_cache.ts) < 5)
+		return ifaces_cache.data;
+
+	let items = [];
+	let devs = lsdir('/sys/class/net') || [];
+	for (let dev in devs) {
+		if (dev === '.' || dev === '..') continue;
+		if (index(dev, 'veth') === 0 || index(dev, 'ifb') === 0) continue;
+		let fl_raw = safe_trim(readfile('/sys/class/net/' + dev + '/flags') || '');
+		if (!fl_raw) continue;
+		let fl = (index(fl_raw, '0x') === 0 || index(fl_raw, '0X') === 0) ? hex(substr(fl_raw, 2)) : int(fl_raw);
+		if (!(fl & 1) || (fl & 8)) continue; // require IFF_UP, exclude IFF_LOOPBACK
+		let idx = int(safe_trim(readfile('/sys/class/net/' + dev + '/ifindex') || '0'));
+		push(items, { idx: idx, name: dev });
+	}
+	sort(items, (a, b) => a.idx - b.idx);
+	let arr = [];
+	for (let it in items) {
+		if (length(arr) >= 32) break;
+		push(arr, it.name);
+	}
+	ifaces_cache = { ts: now, data: arr };
+	return arr;
+}
+
+function get_cert_live_info(sid, cpath, st, prev_state, state_mtime, now) {
+	let cached = cert_cache[sid];
+	let base = null;
+
+	if (cached && cached.mtime === st.mtime && cached.size === st.size) {
+		base = cached.info;
+	} else if (prev_state && prev_state.ok === true && prev_state.not_after > 0 && state_mtime >= st.mtime) {
+		base = prev_state;
+		cert_cache[sid] = { mtime: st.mtime, size: st.size, info: base };
+	} else {
+		let fd = popen(LUMEND + ' crypto cert-info ' + shell_quote(cpath) + ' 2>/dev/null');
+		if (fd) {
+			let raw = safe_trim(fd.read('all') || '');
+			fd.close();
+			try {
+				let parsed = json(raw);
+				if (type(parsed) === 'object') {
+					base = parsed;
+					cert_cache[sid] = { mtime: st.mtime, size: st.size, info: base };
+				}
+			} catch (e) {}
+		}
+	}
+
+	if (!base) {
+		return { ok: false, error: 'cannot read certificate' };
+	}
+
+	let live = {};
+	for (let k, v in base) live[k] = v;
+	if (live.ok) {
+		let na = int(live.not_after || 0);
+		let nb = int(live.not_before || 0);
+		live.days_left = (na > 0) ? int((na - now) / 86400) : -999;
+		live.days_elapsed = (nb > 0 && now >= nb) ? int((now - nb) / 86400) : 0;
+	}
+	if (prev_state && prev_state.last_error)
+		live.last_error = prev_state.last_error;
+	return live;
+}
+
+function run_ctl_json(cmd) {
+	let fd = popen(cmd);
+	if (!fd) return { ok: false, error: 'command execution failed' };
+	let raw = safe_trim(fd.read('all') || '');
+	fd.close();
+	if (!raw) return { ok: false, error: 'empty response' };
+	try {
+		let obj = json(raw);
+		return (type(obj) === 'object') ? obj : { ok: false, error: 'invalid json response' };
+	} catch (e) {
+		return { ok: false, error: raw };
+	}
+}
+
+function run_cmd_text(cmd) {
+	let fd = popen(cmd);
+	if (!fd) return '';
+	let out = fd.read('all') || '';
+	fd.close();
+	return out;
+}
+
+function tail_file_lines(path, max_lines) {
+	let st = stat(path);
+	if (!st || st.size <= 0) return null;
+	let content = '';
+	let max_bytes = 65536;
+	if (st.size > max_bytes) {
+		let fd = open(path, 'r');
+		if (!fd) return null;
+		fd.seek(-max_bytes, 2);
+		content = fd.read(max_bytes) || '';
+		fd.close();
+	} else {
+		content = readfile(path) || '';
+	}
+	let lines = split(content, '\n');
+	if (length(lines) > 0 && lines[length(lines) - 1] === '')
+		pop(lines);
+	let total = length(lines);
+	if (total > max_lines)
+		lines = slice(lines, total - max_lines);
+	return join('\n', lines);
+}
+
+const methods = {
+	status: {
+		call: function() {
+			let now = time();
+			let uc = cursor();
+			let enabled = uci_bool(uc.get('lumen', 'config', 'enabled'), false);
+			let pf_total = 0, pf_nft = 0, pf_relay = 0;
+			let pxy_total = 0, ddns_total = 0, cert_total = 0;
+
+			let cert_state_st = stat(CERT_STATE_FILE);
+			let cert_state_mtime = cert_state_st ? cert_state_st.mtime : 0;
+			let cert_map = load_json_obj(CERT_STATE_FILE);
+
+			uc.foreach('lumen', 'portfwd', function(s) {
+				if (!uci_bool(s.enabled, true)) return;
+				pf_total++;
+				let m = s.mode || 'v6_to_v4';
+				if (index(m, 'nft_') === 0) pf_nft++;
+				else pf_relay++;
+			});
+
+			uc.foreach('lumen', 'proxy', function(s) {
+				if (!uci_bool(s.enabled, true)) return;
+				pxy_total++;
+			});
+
+			uc.foreach('lumen', 'ddns', function(s) {
+				if (!uci_bool(s.enabled, true)) return;
+				ddns_total++;
+			});
+
+			uc.foreach('lumen', 'cert', function(s) {
+				if (!uci_bool(s.enabled, true)) return;
+				cert_total++;
+				let sid = s['.name'];
+				let cpath = ETC_DIR + '/certs/' + sid + '/fullchain.pem';
+				let cst = stat(cpath);
+				if (cst && cst.type === 'file') {
+					cert_map[sid] = get_cert_live_info(sid, cpath, cst, cert_map[sid], cert_state_mtime, now);
+				}
+			});
+
+			let pid = 0;
+			let running = false;
+			let rss_kb = 0, rss_anon_kb = 0;
+			let pid_raw = safe_trim(readfile(PID_FILE) || '');
+			if (pid_raw && match(pid_raw, /^[0-9]+$/)) {
+				let p = int(pid_raw);
+				if (p > 0) {
+					let pstat = readfile('/proc/' + p + '/status');
+					if (pstat) {
+						running = true;
+						pid = p;
+						for (let line in split(pstat, '\n')) {
+							if (index(line, 'VmRSS:') === 0)
+								rss_kb = int(trim(substr(line, 6)));
+							else if (index(line, 'RssAnon:') === 0)
+								rss_anon_kb = int(trim(substr(line, 8)));
+						}
+					}
+				}
+			}
+
+			let wan4 = detect_wan_ipv4();
+			let v6 = detect_public_ipv6();
+			let lan_cidr = detect_lan_cidr(uc);
+
+			let st_in = stat(NFT_FW4_IN);
+			let st_fwd = stat(NFT_FW4_FWD);
+			let has_fw4_rules = ((st_in && st_in.size > 0) || (st_fwd && st_fwd.size > 0)) ? true : false;
+			let nft_active = has_fw4_rules;
+			if (!nft_active) {
+				let st_main = stat(NFT_MAIN);
+				if (st_main && st_main.size > 0) {
+					if (nft_main_cache.mtime === st_main.mtime && (now - nft_main_cache.ts) >= 0 && (now - nft_main_cache.ts) < 5) {
+						nft_active = nft_main_cache.active;
+					} else {
+						nft_active = (system('nft list table inet lumen >/dev/null 2>&1') === 0);
+						nft_main_cache = { ts: now, mtime: st_main.mtime, active: nft_active };
+					}
+				}
+			}
+
+			return {
+				ok: true,
+				version: LUMEN_VERSION,
+				enabled: enabled,
+				running: running,
+				on_demand_idle: (enabled && !running && pf_relay === 0 && pxy_total === 0),
+				pid: running ? pid : 0,
+				rss_kb: rss_kb,
+				rss_anon_kb: rss_anon_kb,
+				wan_ipv4: wan4,
+				public_ipv6: v6.ip,
+				ipv6_prefix64: v6.pfx64,
+				ipv6_prefix48: v6.pfx48,
+				lan_cidr: lan_cidr,
+				nft_active: nft_active,
+				portfwd_total: pf_total,
+				portfwd_nft: pf_nft,
+				portfwd_relay: pf_relay,
+				proxy_total: pxy_total,
+				ddns_total: ddns_total,
+				cert_total: cert_total,
+				stats: running ? load_json_obj(STATS_FILE) : {},
+				ddns: load_json_obj(DDNS_STATE_FILE),
+				certs: cert_map,
+				acme_job: load_json_obj(ACME_JOB_FILE),
+				lan_hosts: collect_lan_hosts(uc),
+				ifaces: collect_active_ifaces(now)
+			};
+		}
+	},
+
+	action: {
+		args: { name: '', arg: '' },
+		call: function(request) {
+			let act = safe_trim(request.args?.name || '');
+			if (act === 'start' || act === 'restart' || act === 'reload') {
+				let uc = cursor();
+				uc.set('lumen', 'config', 'enabled', '1');
+				uc.commit('lumen');
+				invalidate_caches();
+				system('/etc/init.d/lumen ' + act + ' </dev/null >/dev/null 2>&1');
+				return { ok: true, action: act };
+			}
+			if (act === 'stop') {
+				let uc = cursor();
+				uc.set('lumen', 'config', 'enabled', '0');
+				uc.commit('lumen');
+				invalidate_caches();
+				system('/etc/init.d/lumen stop </dev/null >/dev/null 2>&1');
+				return { ok: true, action: 'stop' };
+			}
+			if (act === 'acme_renew_all') {
+				invalidate_caches();
+				return run_ctl_json(CTL + ' acme-renew-all 2>/dev/null');
+			}
+			if (act === 'clear_logs') {
+				try { writefile(LOG_FILE, ''); } catch (e) {}
+				try { unlink(LOG_FILE + '.1'); } catch (e) {}
+				return { ok: true };
+			}
+			return { ok: false, error: 'unknown action' };
+		}
+	},
+
+	ddns_sync: {
+		args: { id: '', force: true },
+		call: function(request) {
+			let rid = safe_trim(request.args?.id || '');
+			let force = request.args?.force;
+			let fflag = (force === true || force === 1 || force === '1' || force === 'true') ? ' --force' : '';
+			if (rid) {
+				if (!match(rid, /^[A-Za-z0-9_-]+$/))
+					return { ok: false, error: 'invalid ddns id' };
+				return run_ctl_json(CTL + ' ddns-sync ' + shell_quote(rid) + fflag + ' 2>/dev/null');
+			}
+			return run_ctl_json(CTL + ' ddns-sync' + fflag + ' 2>/dev/null');
+		}
+	},
+
+	acme_issue: {
+		args: { id: '', force: true },
+		call: function(request) {
+			let cid = safe_trim(request.args?.id || '');
+			if (!cid || !match(cid, /^[A-Za-z0-9_-]+$/))
+				return { ok: false, error: 'invalid cert id' };
+			let force = request.args?.force;
+			let fflag = (force === true || force === 1 || force === '1' || force === 'true') ? '1' : '0';
+			invalidate_caches();
+			return run_ctl_json(CTL + ' acme-issue ' + shell_quote(cid) + ' ' + fflag + ' 2>/dev/null');
+		}
+	},
+
+	acme_issue_start: {
+		args: { id: '', force: true },
+		call: function(request) {
+			let cid = safe_trim(request.args?.id || '');
+			if (!cid || !match(cid, /^[A-Za-z0-9_-]+$/))
+				return { ok: false, error: 'invalid cert id' };
+			let force = request.args?.force;
+			let fflag = (force === false || force === 0 || force === '0' || force === 'false') ? '0' : '1';
+			return run_ctl_json(CTL + ' acme-issue-start ' + shell_quote(cid) + ' ' + fflag + ' 2>/dev/null');
+		}
+	},
+
+	acme_job_status: {
+		call: function() {
+			let st = stat(ACME_JOB_FILE);
+			if (!st || st.size <= 0)
+				return { ok: true, running: false, done: false, id: '', stage: '' };
+			let obj = load_json_obj(ACME_JOB_FILE);
+			if (obj.running === true && is_lock_free(ACME_LOCK_FILE)) {
+				let age = time() - (st.mtime || 0);
+				if (age > 4) {
+					obj = {
+						ok: false,
+						running: false,
+						done: true,
+						stage: '签发进程异常退出',
+						error: 'ACME worker exited unexpectedly'
+					};
+					try { writefile(ACME_JOB_FILE, sprintf('%J\n', obj)); } catch (e) {}
+				}
+			}
+			return obj;
+		}
+	},
+
+	save_manual_cert: {
+		args: { id: '', cert: '', key: '' },
+		call: function(request) {
+			let cid = safe_trim(request.args?.id || '');
+			if (!cid || !match(cid, /^[A-Za-z0-9_-]+$/))
+				return { ok: false, error: 'invalid cert id' };
+			let cbody = '' + (request.args?.cert || '');
+			let kbody = '' + (request.args?.key || '');
+			tmp_seq++;
+			let tag = cid + '.' + time() + '.' + tmp_seq;
+			let cf = '/tmp/lumen_mcert_' + tag;
+			let kf = '/tmp/lumen_mkey_' + tag;
+			writefile(cf, cbody + '\n');
+			chmod(cf, 0600);
+			writefile(kf, kbody + '\n');
+			chmod(kf, 0600);
+			invalidate_caches();
+			let res = run_ctl_json(CTL + ' save-manual-cert ' + shell_quote(cid) + ' ' + shell_quote(cf) + ' ' + shell_quote(kf) + ' 2>/dev/null');
+			try { unlink(cf); } catch (e) {}
+			try { unlink(kf); } catch (e) {}
+			return res;
+		}
+	},
+
+	export_backup: {
+		call: function() {
+			return run_ctl_json(CTL + ' export-backup /tmp/lumen_backup.tar.gz 2>/dev/null');
+		}
+	},
+
+	import_backup: {
+		args: { reload: true },
+		call: function(request) {
+			let do_reload = request.args?.reload;
+			let rflag = (do_reload === false || do_reload === 0 || do_reload === '0' || do_reload === 'false') ? '0' : '1';
+			invalidate_caches();
+			return run_ctl_json(CTL + ' import-backup /tmp/lumen_restore.tar.gz ' + rflag + ' 2>/dev/null');
+		}
+	},
+
+	logs: {
+		args: { lines: 150 },
+		call: function(request) {
+			let n = int(request.args?.lines ?? 150);
+			if (n <= 0) n = 150;
+			if (n > 400) n = 400;
+			let out = tail_file_lines(LOG_FILE, n);
+			if (out == null) {
+				let raw = run_cmd_text("logread -e '[Ll][Uu][Mm][Ee][Nn]' 2>/dev/null");
+				let matched = [];
+				for (let line in split(raw, '\n')) {
+					if (line) push(matched, line);
+				}
+				let total = length(matched);
+				if (total > n) matched = slice(matched, total - n);
+				out = join('\n', matched);
+			}
+			return { ok: true, logs: out };
+		}
+	},
+
+	diag: {
+		call: function() {
+			let out = ['=== Lumen Process & Memory ==='];
+			let pid_raw = safe_trim(readfile(PID_FILE) || '');
+			let running = false;
+			if (pid_raw && match(pid_raw, /^[0-9]+$/)) {
+				let pstat = readfile('/proc/' + pid_raw + '/status');
+				if (pstat) {
+					running = true;
+					push(out, 'PID: ' + pid_raw + ' (running)');
+					for (let line in split(pstat, '\n')) {
+						if (match(line, /^(Name|State|VmSize|VmRSS|RssAnon|RssFile|Threads):/))
+							push(out, line);
+					}
+				}
+			}
+			if (!running)
+				push(out, 'lumend: on-demand idle (0 KB resident RAM)');
+
+			push(out, '');
+			push(out, '=== Active Listening Sockets (lumend) ===');
+			let socks = running ? safe_trim(run_cmd_text("ss -tulnp 2>/dev/null | grep 'lumend' || netstat -tulnp 2>/dev/null | grep 'lumend'")) : '';
+			push(out, socks || '(none)');
+
+			push(out, '');
+			push(out, '=== Live FW4 Rules (inet fw4 input & forward) ===');
+			let fw_in = safe_trim(run_cmd_text("nft -a list chain inet fw4 input 2>/dev/null | grep 'lumen_fw_'"));
+			push(out, fw_in || '(no lumen rules in inet fw4 input)');
+			let fw_fwd = safe_trim(run_cmd_text("nft -a list chain inet fw4 forward 2>/dev/null | grep 'lumen_fw_'"));
+			push(out, fw_fwd || '(no lumen rules in inet fw4 forward)');
+
+			push(out, '');
+			push(out, '=== nftables table inet lumen (input_acl / forward_acl / pure-nft DNAT) ===');
+			let tbl = safe_trim(run_cmd_text('nft list table inet lumen 2>/dev/null'));
+			push(out, tbl || '(no table inet lumen active)');
+
+			return { ok: true, diag: join('\n', out) };
+		}
+	}
+};
+
+return { 'luci.lumen': methods };

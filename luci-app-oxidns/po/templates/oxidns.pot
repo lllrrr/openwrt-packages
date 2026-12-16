@@ -122,9 +122,6 @@ msgstr ""
 msgid "Bundle"
 msgstr ""
 
-msgid "Cache"
-msgstr ""
-
 msgid "Cancel"
 msgstr ""
 
@@ -179,6 +176,12 @@ msgstr ""
 msgid "Configuration saved."
 msgstr ""
 
+msgid "Configuration validated"
+msgstr ""
+
+msgid "Configuration validated (%s plugins)"
+msgstr ""
+
 msgid "Configure OxiDNS core download sources, runtime paths, and optional download credentials."
 msgstr ""
 
@@ -219,6 +222,9 @@ msgid "Core probe failed"
 msgstr ""
 
 msgid "Core recommendation"
+msgstr ""
+
+msgid "Core reloaded in place without restarting the DNS service."
 msgstr ""
 
 msgid "Core repository"
@@ -399,6 +405,9 @@ msgid "Enabled"
 msgstr ""
 
 msgid "Enabled (core not saved yet)"
+msgstr ""
+
+msgid "Encrypted upstream host %s has no dial address or Bootstrap server; resolving it may loop back to OxiDNS."
 msgstr ""
 
 msgid "Enter a domain name and choose A or AAAA."

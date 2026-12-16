@@ -124,9 +124,6 @@ msgstr "构建信息"
 msgid "Bundle"
 msgstr "Bundle"
 
-msgid "Cache"
-msgstr "缓存"
-
 msgid "Cancel"
 msgstr "取消"
 
@@ -181,6 +178,12 @@ msgstr "配置已保存，但服务重启失败。"
 msgid "Configuration saved."
 msgstr "配置已保存。"
 
+msgid "Configuration validated"
+msgstr "配置校验通过"
+
+msgid "Configuration validated (%s plugins)"
+msgstr "配置校验通过（%s 个插件）"
+
 msgid "Configure OxiDNS core download sources, runtime paths, and optional download credentials."
 msgstr "配置 OxiDNS 内核下载源、运行路径和可选下载凭据。"
 
@@ -222,6 +225,9 @@ msgstr "内核探测失败"
 
 msgid "Core recommendation"
 msgstr "内核建议"
+
+msgid "Core reloaded in place without restarting the DNS service."
+msgstr "内核已原地重载，未重启 DNS 服务。"
 
 msgid "Core repository"
 msgstr "内核仓库"
@@ -402,6 +408,9 @@ msgstr "已启用"
 
 msgid "Enabled (core not saved yet)"
 msgstr "已启用（内核尚未保存）"
+
+msgid "Encrypted upstream host %s has no dial address or Bootstrap server; resolving it may loop back to OxiDNS."
+msgstr "加密上游主机 %s 未配置拨号地址（dial_addr）或 Bootstrap 服务器；当 dnsmasq 将查询转发给 OxiDNS 时，解析该主机可能回环到 OxiDNS。"
 
 msgid "Enter a domain name and choose A or AAAA."
 msgstr "请输入域名并选择 A 或 AAAA。"
