@@ -62,6 +62,27 @@ assert_eq "$makefile_version" "$rpc_version" "rpc VERSION"
 grep -Fq "\"Project-Id-Version: luci-app-statedata $makefile_version\\n\"" i18n/zh_Hans.po \
 	|| fail "PO Project-Id-Version does not match PKG_VERSION"
 
+echo "== Version override script =="
+vtest=$(mktemp -d)
+mkdir -p "$vtest/scripts" "$vtest/i18n" "$vtest/root/usr/lib/statedata" "$vtest/root/usr/share/rpcd/ucode"
+cp scripts/version.sh scripts/apply-version.sh "$vtest/scripts/"
+cp Makefile "$vtest/"
+cp i18n/zh_Hans.po "$vtest/i18n/"
+cp root/usr/lib/statedata/collector.uc "$vtest/root/usr/lib/statedata/"
+cp root/usr/share/rpcd/ucode/luci.statedata "$vtest/root/usr/share/rpcd/ucode/"
+(cd "$vtest" && sh scripts/apply-version.sh 0.0.3 >/dev/null)
+assert_eq "0.0.3" "$(sed -n 's/^PKG_VERSION:=//p' "$vtest/Makefile" | tr -d '\r')" "override PKG_VERSION"
+assert_eq "0.0.3" "$(sed -n "s/^const VERSION = '\([^']*\)';.*/\1/p" "$vtest/root/usr/lib/statedata/collector.uc" | tr -d '\r')" "override collector VERSION"
+assert_eq "0.0.3" "$(sed -n "s/^const VERSION = '\([^']*\)';.*/\1/p" "$vtest/root/usr/share/rpcd/ucode/luci.statedata" | tr -d '\r')" "override rpc VERSION"
+grep -Fq "\"Project-Id-Version: luci-app-statedata 0.0.3\\n\"" "$vtest/i18n/zh_Hans.po" \
+	|| fail "override PO Project-Id-Version failed"
+(cd "$vtest" && sh scripts/apply-version.sh v0.04 >/dev/null)
+assert_eq "0.04" "$(sed -n 's/^PKG_VERSION:=//p' "$vtest/Makefile" | tr -d '\r')" "normalize override version"
+if (cd "$vtest" && sh scripts/apply-version.sh '../0.1' >/dev/null 2>&1); then
+	fail "invalid override version accepted"
+fi
+rm -rf "$vtest"
+
 echo "== Main package and built-in lmo =="
 grep -q '^LUCI_PKGARCH:=all$' Makefile || fail "LUCI_PKGARCH:=all is missing"
 grep -q 'po2lmo' Makefile || fail "po2lmo hook is missing"
@@ -75,11 +96,12 @@ echo "== Workflow rules =="
 wf=.github/workflows/build.yml
 for needle in \
 	'version:' \
-	'版本号（必须与 Makefile PKG_VERSION 一致，例如 0.0.1）' \
+	'版本号（例如 0.0.2；不需要 v 前缀）' \
 	'Release 描述（可选，默认留空）' \
 	'发布为预发布（Pre-release）' \
 	"openwrt: '25.12.0'" \
 	'sd_normalize_version' \
+	'scripts/apply-version.sh "$VERSION"' \
 	'SHA256SUMS' \
 	'sha256sum -c SHA256SUMS' \
 	'--draft' \
@@ -94,6 +116,9 @@ for needle in \
 	'Asia/Shanghai'; do
 	grep -Fq -- "$needle" "$wf" || fail "workflow is missing: $needle"
 done
+if grep -Fq 'Update Makefile first' "$wf"; then
+	fail "workflow must not require a manual Makefile version bump"
+fi
 if grep -Eq '^  push:' "$wf"; then
 	fail "workflow must not run on push"
 fi

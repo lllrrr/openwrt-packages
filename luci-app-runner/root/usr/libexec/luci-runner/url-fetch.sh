@@ -438,9 +438,12 @@ resolve_redirect_url() {
 
 validate_downloaded_format() {
 	fpath="$1"
-	fname_lc=$(printf '%s' "$fpath" | tr 'A-F' 'a-f')
+	orig_name="${2:-$1}"
+	# shellcheck disable=SC2018,SC2019 # BusyBox tr may lack [:upper:]/[:lower:] classes
+	fname_lc=$(printf '%s' "$orig_name" | tr 'A-Z' 'a-z')
 
-	head_txt=$(head -c 256 "$fpath" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+	# shellcheck disable=SC2018,SC2019 # BusyBox tr may lack [:upper:]/[:lower:] classes
+	head_txt=$(head -c 256 "$fpath" 2>/dev/null | tr 'A-Z' 'a-z')
 	case "$head_txt" in
 		*"<!doctype html"*|*"<html"*|*"<head>"*)
 			log_err "下载内容为 HTML 页面（可能是服务器错误页或登录拦截页），已拒绝保存。"
@@ -454,6 +457,27 @@ validate_downloaded_format() {
 		[ "$raw_sz" != "$clean_sz" ]
 	}
 
+	read_magic_hex() {
+		_mf="$1"
+		_mb="$2"
+		if command -v hexdump >/dev/null 2>&1; then
+			hexdump -vn "$_mb" -e '1/1 "%02x"' "$_mf" 2>/dev/null
+		elif command -v od >/dev/null 2>&1; then
+			dd if="$_mf" bs="$_mb" count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'
+		elif command -v ucode >/dev/null 2>&1; then
+			ucode -e '
+				let fs = require("fs");
+				let f = fs.open(ARGV[0], "r");
+				if (!f) exit(1);
+				let d = f.read(+ARGV[1]);
+				f.close();
+				for (let i = 0; i < length(d); i++) printf("%02x", ord(d, i));
+			' "$_mf" "$_mb" 2>/dev/null
+		else
+			return 1
+		fi
+	}
+
 	case "$fname_lc" in
 		*.sh)
 			if has_nul_header "$fpath"; then
@@ -462,7 +486,7 @@ validate_downloaded_format() {
 			fi
 			;;
 		*.run)
-			magic=$(dd if="$fpath" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+			magic=$(read_magic_hex "$fpath" 4)
 			case "$magic" in
 				2321*|7f454c46*) ;;
 				*)
@@ -474,7 +498,7 @@ validate_downloaded_format() {
 			esac
 			;;
 		*.ipk)
-			magic2=$(dd if="$fpath" bs=2 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+			magic2=$(read_magic_hex "$fpath" 2)
 			magic7=$(dd if="$fpath" bs=7 count=1 2>/dev/null)
 			if [ "$magic2" != "1f8b" ] && [ "$magic7" != "!<arch>" ]; then
 				log_err "下载的 .ipk 文件不是有效的 gzip/ar 软件包格式。"
@@ -490,7 +514,7 @@ validate_downloaded_format() {
 				log_err "下载的 .apk 文件过小（小于 16 字节），不是有效的 OpenWrt 25.12 APK v3（ADB）软件包。"
 				return 1
 			fi
-			magic4=$(dd if="$fpath" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+			magic4=$(read_magic_hex "$fpath" 4)
 			case "$magic4" in
 				4144422e|41444200|41444263|41444264|41444201|41444202|41444203) ;;
 				*)
@@ -763,7 +787,7 @@ if [ "$FILE_SIZE" -gt "$MAX_FILESIZE" ]; then
 	exit 16
 fi
 
-validate_downloaded_format "$TMP_FILE" || exit 18
+validate_downloaded_format "$TMP_FILE" "$OUT_FILE" || exit 18
 
 if [ -n "$EXPECTED_SHA256" ]; then
 	ACTUAL_SHA256=$(sha256sum "$TMP_FILE" | awk '{print $1}')

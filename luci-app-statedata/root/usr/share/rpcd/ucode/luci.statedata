@@ -5,7 +5,7 @@
 import { access, readfile, writefile, unlink, mkdir, stat, popen } from 'fs';
 import { cursor } from 'uci';
 
-const VERSION = '0.0.1';
+const VERSION = '0.0.2';
 const LIVE_FILE = '/tmp/statedata/live.json';
 const DB_DIR = '/etc/statedata';
 const DB_FILE = DB_DIR + '/statedata.db';

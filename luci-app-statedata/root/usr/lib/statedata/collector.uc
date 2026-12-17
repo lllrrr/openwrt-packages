@@ -6,7 +6,7 @@ import { readfile, writefile, rename, unlink, mkdir, chmod, stat, popen, lsdir }
 import { cursor } from 'uci';
 import { init, interval, signal, run, end } from 'uloop';
 
-const VERSION = '0.0.1';
+const VERSION = '0.0.2';
 const LIVE_DIR = '/tmp/statedata';
 const LIVE_FILE = LIVE_DIR + '/live.json';
 const DB_DIR = '/etc/statedata';

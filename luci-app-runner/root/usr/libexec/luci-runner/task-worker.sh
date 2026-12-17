@@ -194,6 +194,8 @@ ACTION=$(read_meta_str "action")
 TARGET_FILE=$(read_meta_str "target_file")
 TARGET_NAME=$(read_meta_str "target_name")
 UPLOAD_ID=$(read_meta_str "upload_id")
+ALLOW_UNTRUSTED=$(read_meta_bool "allow_untrusted")
+[ "$ALLOW_UNTRUSTED" = "true" ] || ALLOW_UNTRUSTED="false"
 redact_url() {
 	awk -v u="$1" 'BEGIN {
 		if (u == "") { print ""; exit }
@@ -300,6 +302,7 @@ write_meta_locked() {
   "action": "$(json_escape "$ACTION")",
   "status": "$(json_escape "$st")",
   "cancel_requested": $([ "$st" = "terminated" ] && echo "true" || echo "false"),
+  "allow_untrusted": $ALLOW_UNTRUSTED,
   "target_name": "$(json_escape "$TARGET_NAME")",
   "target_file": "$(json_escape "$TARGET_FILE")",
   "upload_id": "$(json_escape "$UPLOAD_ID")",
@@ -666,7 +669,6 @@ run_task_body() {
 					release_install_lock
 					return 127
 				fi
-				ALLOW_UNTRUSTED=$(read_meta_bool "allow_untrusted")
 				if [ "$ALLOW_UNTRUSTED" = "true" ]; then
 					log_line "[Runner警告] 已启用 --allow-untrusted，将跳过 APK 签名校验！" || true
 					log_line "[Runner] 执行命令：apk add --allow-untrusted $TARGET_FILE" || true

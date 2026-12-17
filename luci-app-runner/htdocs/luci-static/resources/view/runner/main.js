@@ -90,6 +90,53 @@ var callCleanup = rpc.declare({
 	expect: {}
 });
 
+function showToast(msg) {
+	var container = document.getElementById('runner-toast-container');
+	if (!container) {
+		container = E('div', { id: 'runner-toast-container', class: 'runner-toast-container' });
+		document.body.appendChild(container);
+	}
+	while (container.children.length >= 3) {
+		container.removeChild(container.firstChild);
+	}
+	var closed = false;
+	var toast = E('div', { class: 'runner-toast', role: 'status' });
+	function dismiss() {
+		if (closed) return;
+		closed = true;
+		toast.classList.add('runner-toast-closing');
+		setTimeout(function() {
+			if (toast.parentNode) toast.parentNode.removeChild(toast);
+		}, 250);
+	}
+	toast.appendChild(E('span', {}, msg));
+	toast.appendChild(E('button', {
+		class: 'runner-toast-close',
+		title: '关闭',
+		click: dismiss
+	}, '×'));
+	container.appendChild(toast);
+	setTimeout(dismiss, 3000);
+}
+
+function showNotice(msg, type) {
+	if (type === 'info') {
+		showToast(msg);
+		return;
+	}
+	var title = type === 'error' ? '错误提示' : '警告提示';
+	var btnClass = type === 'error' ? 'cbi-button cbi-button-negative' : 'cbi-button cbi-button-action';
+	ui.showModal(title, [
+		E('p', {}, msg),
+		E('div', { class: 'right' }, [
+			E('button', {
+				class: btnClass,
+				click: ui.hideModal
+			}, '确定')
+		])
+	]);
+}
+
 function formatBytes(bytes) {
 	if (!bytes || bytes <= 0) return '0 B';
 	var units = ['B', 'KB', 'MB', 'GB'];
@@ -523,12 +570,12 @@ return view.extend({
 	onSelectFile: function(file) {
 		var ext = (file.name.split('.').pop() || '').toLowerCase();
 		if (['apk', 'ipk', 'run', 'sh'].indexOf(ext) === -1) {
-			ui.addNotification(null, E('p', '不支持的文件类型，仅允许上传 .apk、.ipk、.run 或 .sh 文件。'), 'error');
+			showNotice('不支持的文件类型，仅允许上传 .apk、.ipk、.run 或 .sh 文件。', 'error');
 			this.selectedFile = null;
 			return;
 		}
 		if (file.size <= 0) {
-			ui.addNotification(null, E('p', '不能上传空文件（0 字节）。'), 'error');
+			showNotice('不能上传空文件（0 字节）。', 'error');
 			this.selectedFile = null;
 			return;
 		}
@@ -543,14 +590,14 @@ return view.extend({
 		if (this.isUploading) return;
 		var file = this.selectedFile;
 		if (!file) {
-			ui.addNotification(null, E('p', '请先选择需要上传的文件。'), 'warning');
+			showNotice('请先选择需要上传的文件。', 'warning');
 			return;
 		}
 
 		var shaInput = document.getElementById('runner-upload-sha');
 		var expectedSha = shaInput ? shaInput.value.trim() : '';
 		if (!isValidSha256(expectedSha)) {
-			ui.addNotification(null, E('p', 'SHA-256 格式无效，请输入 64 位十六进制字符或留空。'), 'error');
+			showNotice('SHA-256 格式无效，请输入 64 位十六进制字符或留空。', 'error');
 			return;
 		}
 
@@ -634,11 +681,11 @@ return view.extend({
 			return sendNextChunk();
 		}).catch(function(err) {
 			if (statusTxt) statusTxt.textContent = '上传失败：' + err.message;
-			ui.addNotification(null, E('p', '上传失败：' + err.message), 'error');
+			showNotice('上传失败：' + err.message, 'error');
 			if (createdUploadId) {
 				callDeleteUpload(createdUploadId).catch(function(delErr) {
 					console.error('cleanup failed upload error:', delErr);
-					ui.addNotification(null, E('p', '上传失败后的临时文件清理失败（' + ((delErr && delErr.message) || '未知错误') + '），可稍后点击“清理过期文件与日志”手动清理。'), 'warning');
+					showNotice('上传失败后的临时文件清理失败（' + ((delErr && delErr.message) || '未知错误') + '），可稍后点击“清理过期文件与日志”手动清理。', 'warning');
 				});
 			}
 		}).finally(function() {
@@ -657,11 +704,11 @@ return view.extend({
 		var sha = shaEl ? shaEl.value.trim() : '';
 
 		if (!/^https?:\/\//i.test(url)) {
-			ui.addNotification(null, E('p', '请输入有效的 HTTP 或 HTTPS 下载地址。'), 'warning');
+			showNotice('请输入有效的 HTTP 或 HTTPS 下载地址。', 'warning');
 			return;
 		}
 		if (!isValidSha256(sha)) {
-			ui.addNotification(null, E('p', 'SHA-256 格式无效，请输入 64 位十六进制字符或留空。'), 'error');
+			showNotice('SHA-256 格式无效，请输入 64 位十六进制字符或留空。', 'error');
 			return;
 		}
 
@@ -671,11 +718,11 @@ return view.extend({
 		callFetchUrl(url, sha).then(function(res) {
 			if (!res || !res.ok)
 				throw new Error((res && res.error) || '创建下载任务失败');
-			ui.addNotification(null, E('p', '已启动下载任务：' + res.filename), 'info');
+			showNotice('已启动下载任务：' + res.filename, 'info');
 			self.selectTask(res.task_id);
 			return self.refreshLists();
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', '下载请求失败：' + err.message), 'error');
+			showNotice('下载请求失败：' + err.message, 'error');
 		}).finally(function() {
 			self.isFetchingUrl = false;
 			if (btn) btn.disabled = false;
@@ -693,7 +740,7 @@ return view.extend({
 		else if (ext === 'run') action = 'run_run';
 
 		if (!action) {
-			ui.addNotification(null, E('p', '无法识别文件操作类型。'), 'error');
+			showNotice('无法识别文件操作类型。', 'error');
 			return;
 		}
 
@@ -703,7 +750,7 @@ return view.extend({
 			try {
 				scriptArgs = parseShellArgs(argsEl ? argsEl.value : '');
 			} catch (e) {
-				ui.addNotification(null, E('p', e.message), 'error');
+				showNotice(e.message, 'error');
 				return;
 			}
 
@@ -780,7 +827,7 @@ return view.extend({
 			self.selectTask(res.task_id);
 			return self.refreshLists();
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', '启动任务失败：' + err.message), 'error');
+			showNotice('启动任务失败：' + err.message, 'error');
 		}).finally(function() {
 			self.isStartingTask = false;
 		});
@@ -820,10 +867,10 @@ return view.extend({
 							callDeleteUpload(item.upload_id).then(function(r) {
 								if (!r || !r.ok)
 									throw new Error((r && r.error) || '删除文件失败');
-								ui.addNotification(null, E('p', '已删除文件：' + item.filename), 'info');
+								showNotice('已删除文件：' + item.filename, 'info');
 								return self.refreshLists();
 							}).catch(function(err) {
-								ui.addNotification(null, E('p', '删除文件失败：' + err.message), 'error');
+								showNotice('删除文件失败：' + err.message, 'error');
 							}).finally(function() {
 								delete self.inFlightOps[delKey];
 							});
@@ -882,12 +929,12 @@ return view.extend({
 								if (!r || !r.ok)
 									throw new Error((r && r.error) || '终止任务失败');
 								if (r.status === 'cancelling')
-									ui.addNotification(null, E('p', r.message || ('正在终止任务：' + (t.target_name || t.task_id))), 'warning');
+									showNotice(r.message || ('正在终止任务：' + (t.target_name || t.task_id)), 'warning');
 								else
-									ui.addNotification(null, E('p', '已终止任务：' + (t.target_name || t.task_id)), 'info');
+									showNotice('已终止任务：' + (t.target_name || t.task_id), 'info');
 								return self.refreshLists();
 							}).catch(function(err) {
-								ui.addNotification(null, E('p', '终止任务失败：' + err.message), 'error');
+								showNotice('终止任务失败：' + err.message, 'error');
 							}).finally(function() {
 								delete self.inFlightOps[opKey];
 							});
@@ -912,7 +959,7 @@ return view.extend({
 								}
 								return self.refreshLists();
 							}).catch(function(err) {
-								ui.addNotification(null, E('p', '删除任务失败：' + err.message), 'error');
+								showNotice('删除任务失败：' + err.message, 'error');
 							}).finally(function() {
 								delete self.inFlightOps[opKey];
 							});
@@ -1037,7 +1084,7 @@ return view.extend({
 	copyLog: function() {
 		var self = this;
 		if (!this.rawLogText) {
-			ui.addNotification(null, E('p', '当前没有可复制的日志内容。'), 'warning');
+			showNotice('当前没有可复制的日志内容。', 'warning');
 			return;
 		}
 		function fallbackCopy(txt) {
@@ -1052,16 +1099,16 @@ return view.extend({
 				var ok = document.execCommand('copy');
 				document.body.removeChild(ta);
 				if (ok)
-					ui.addNotification(null, E('p', self.uiLogTruncated ? '已复制当前页面显示的最新 512 KB 日志（更多内容请点击“下载日志”）。' : '日志已复制到剪贴板。'), 'info');
+					showNotice(self.uiLogTruncated ? '已复制当前页面显示的最新 512 KB 日志（更多内容请点击“下载日志”）。' : '日志已复制到剪贴板。', 'info');
 				else
-					ui.addNotification(null, E('p', '浏览器拒绝了剪贴板复制，请手动选择日志文本复制。'), 'warning');
+					showNotice('浏览器拒绝了剪贴板复制，请手动选择日志文本复制。', 'warning');
 			} catch (e) {
-				ui.addNotification(null, E('p', '复制日志失败：' + e.message), 'error');
+				showNotice('复制日志失败：' + e.message, 'error');
 			}
 		}
 		if (navigator.clipboard && navigator.clipboard.writeText) {
 			navigator.clipboard.writeText(this.rawLogText).then(function() {
-				ui.addNotification(null, E('p', self.uiLogTruncated ? '已复制当前页面显示的最新 512 KB 日志（更多内容请点击“下载日志”）。' : '日志已复制到剪贴板。'), 'info');
+				showNotice(self.uiLogTruncated ? '已复制当前页面显示的最新 512 KB 日志（更多内容请点击“下载日志”）。' : '日志已复制到剪贴板。', 'info');
 			}).catch(function() {
 				fallbackCopy(this.rawLogText);
 			}.bind(this));
@@ -1074,7 +1121,7 @@ return view.extend({
 		var self = this;
 		var taskId = this.activeTaskId;
 		if (!taskId) {
-			ui.addNotification(null, E('p', '请先选择一个任务。'), 'warning');
+			showNotice('请先选择一个任务。', 'warning');
 			return;
 		}
 		var btn = document.getElementById('runner-download-log-btn');
@@ -1102,14 +1149,14 @@ return view.extend({
 
 		pullNext(0).then(function() {
 			if (parts.length === 0) {
-				ui.addNotification(null, E('p', '该任务暂无日志内容。'), 'warning');
+				showNotice('该任务暂无日志内容。', 'warning');
 				return;
 			}
 			var fullText = parts.join('');
 			if (hitTruncated) {
-				ui.addNotification(null, E('p', '日志超过 8 MB 浏览器下载上限，仅下载了前 8 MB 内容。'), 'warning');
+				showNotice('日志超过 8 MB 浏览器下载上限，仅下载了前 8 MB 内容。', 'warning');
 			} else if (fullText.indexOf('[Runner] 日志超过实时上限') !== -1) {
-				ui.addNotification(null, E('p', '该任务日志曾触发服务端 5 MB 实时截断上限，下载内容仅包含保留的尾部日志。'), 'info');
+				showNotice('该任务日志曾触发服务端 5 MB 实时截断上限，下载内容仅包含保留的尾部日志。', 'info');
 			}
 			var blob = new Blob(parts, { type: 'text/plain;charset=utf-8' });
 			var url = URL.createObjectURL(blob);
@@ -1122,7 +1169,7 @@ return view.extend({
 			document.body.removeChild(a);
 			setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', '下载日志失败：' + err.message), 'error');
+			showNotice('下载日志失败：' + err.message, 'error');
 		}).finally(function() {
 			if (btn) btn.disabled = false;
 		});
@@ -1138,10 +1185,10 @@ return view.extend({
 		callCleanup().then(function(res) {
 			if (!res || res.ok === false)
 				throw new Error((res && res.error) || '清理失败');
-			ui.addNotification(null, E('p', '清理完成：已清理 ' + (res.removed_tasks || 0) + ' 个过期任务，' + (res.removed_uploads || 0) + ' 个过期上传文件。'), 'info');
+			showNotice('清理完成：已清理 ' + (res.removed_tasks || 0) + ' 个过期任务，' + (res.removed_uploads || 0) + ' 个过期上传文件。', 'info');
 			return self.refreshLists();
 		}).catch(function(err) {
-			ui.addNotification(null, E('p', '清理失败：' + err.message), 'error');
+			showNotice('清理失败：' + err.message, 'error');
 		}).finally(function() {
 			self.isCleaning = false;
 			if (btn) btn.disabled = false;
