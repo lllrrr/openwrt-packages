@@ -16,7 +16,6 @@ help.github.com
 github.io
 github.blog
 raw.githubusercontent.com
-githubusercontent.com
 avatars.githubusercontent.com
 media.githubusercontent.com
 objects.githubusercontent.com
@@ -58,15 +57,12 @@ m.youtube.com
 music.youtube.com
 youtube-nocookie.com
 www.youtube-nocookie.com
-ytimg.com
 i.ytimg.com
 i9.ytimg.com
 s.ytimg.com
-ggpht.com
 yt3.ggpht.com
 yt4.ggpht.com
 googlevideo.com
-i.googlevideo.com
 manifest.googlevideo.com
 redirector.googlevideo.com
 youtubei.googleapis.com
@@ -84,7 +80,6 @@ platform.openai.com
 cdn.openai.com
 oaistatic.com
 persistent.oaistatic.com
-oaiusercontent.com
 files.oaiusercontent.com
 
 # =============================================================================
@@ -119,7 +114,6 @@ weather-data.apple.com
 asia.pool.ntp.org
 hk.pool.ntp.org
 jp.pool.ntp.org
-ntp.nasa.gov
 sg.pool.ntp.org
 tw.pool.ntp.org
 # 其他（系统 / 开发工具 / 视频 / 其他服务）
@@ -166,4 +160,15 @@ usage.truenas.com
 # googlesyndication.com              [A 0.0.0.0 / AAAA none]
 # pagead2.googlesyndication.com      [A 0.0.0.0 / AAAA none]
 # tpc.googlesyndication.com          [A 0.0.0.0 / AAAA none]
+#
+# ---- 无 A/AAAA 的父域名 / 已失效域名（2026-12-17 TTL 体检移除）----
+# 这些域名权威应答无 A/AAAA（NODATA）或 NXDOMAIN，预热无法写入任何地址，
+# 只会空转。资源都在其子域（如 i.ytimg.com / files.oaiusercontent.com），
+# 子域已在活跃列表，保留父域无意义。采样自 1.1.1.1，逐个 dig A/AAAA/HTTPS。
+# githubusercontent.com              [NODATA / NXDOMAIN-none，资源在 raw./avatars. 等子域]
+# ytimg.com                          [NODATA，资源在 i.ytimg.com / s.ytimg.com]
+# ggpht.com                          [NODATA，资源在 yt3.ggpht.com / yt4.ggpht.com]
+# i.googlevideo.com                  [NXDOMAIN]
+# oaiusercontent.com                 [NODATA，资源在 files.oaiusercontent.com]
+# ntp.nasa.gov                       [NXDOMAIN，NASA NTP 已退役]
 # =============================================================================

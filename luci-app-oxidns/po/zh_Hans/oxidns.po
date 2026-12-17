@@ -1333,3 +1333,54 @@ msgstr "端口 %s（TCP/UDP）"
 msgid "standard"
 msgstr "标准"
 
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Degraded"
+msgstr "降级"
+
+msgid "Not ready"
+msgstr "未就绪"
+
+msgid "Never"
+msgstr "从未"
+
+msgid "none yet"
+msgstr "暂无"
+
+msgid "Dynamic warm keeper status"
+msgstr "动态预热状态"
+
+msgid "Active / promoted / candidates"
+msgstr "活跃 / 已晋升 / 候选"
+
+msgid "Last warm pass"
+msgstr "上次预热"
+
+msgid "%s of %s queries, %s refreshed before expiry, at %s"
+msgstr "%s / %s 次查询，%s 次到期前刷新，时间 %s"
+
+msgid "Promoted domains"
+msgstr "已晋升域名"
+
+msgid "Hottest candidates"
+msgstr "最热候选"
+
+msgid "This pool is discovered automatically from query history. Only foreign domains are warmed; the counters update each cycle."
+msgstr "此域名池从查询历史自动发现，仅预热国外域名；计数每轮更新。"
+
+msgid "Enable dynamic warm keeper"
+msgstr "启用动态预热"
+
+msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
+msgstr "阶段二：自动发现高频查询的国外域名并预热。与上方固定列表独立；关闭后仅保留固定域名预热。"
+
+msgid "Switch / process"
+msgstr "开关 / 进程"
+
+msgid "Health checks"
+msgstr "健康检查"
+
+msgid "Last cold-domain check"
+msgstr "上次冷域名检查"

@@ -896,10 +896,20 @@ const METHODS = {
 		let has_curl = fs.stat('/usr/bin/curl') != null;
 		let arch = has_apk ? cmd_stdout(['apk', '--print-arch']) :
 			(has_opkg ? cmd_stdout(['opkg', 'print-architecture']) : cmd_stdout(['uname', '-m']));
+		let app_ver = APP_VERSION;
+		if (has_apk) {
+			let out = cmd_stdout(['apk', 'list', '-I', 'luci-app-runner']);
+			let m = match(out, /^luci-app-runner-([0-9A-Za-z._~+-]+)/);
+			if (m && m[1]) app_ver = m[1];
+		} else if (has_opkg) {
+			let out = cmd_stdout(['opkg', 'list-installed', 'luci-app-runner']);
+			let m = match(out, /^luci-app-runner - ([0-9A-Za-z._~+-]+)/);
+			if (m && m[1]) app_ver = m[1];
+		}
 
 		respond({
 			ok: true,
-			version: APP_VERSION,
+			version: app_ver,
 			pkg_manager: has_apk ? 'apk' : (has_opkg ? 'opkg' : 'none'),
 			has_apk: has_apk,
 			has_opkg: has_opkg,

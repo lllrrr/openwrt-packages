@@ -13,6 +13,7 @@ PERSIST_WEBUI="$PERSIST_DIR/webui"
 WEBUI_DIR="/usr/share/oxidns/webui"
 RULES_DIR="${RULES_DIR:-/etc/oxidns/rules}"
 PREWARM_BIN="${PREWARM_BIN:-/usr/libexec/oxidns-prewarm}"
+WARM_KEEPER_BIN="${WARM_KEEPER_BIN:-/usr/libexec/oxidns-warm-keeper}"
 PREWARM_DIR="${PREWARM_DIR:-/etc/oxidns}"
 PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 PREWARM_DEFAULT_FILE="${PREWARM_DEFAULT_FILE:-/usr/share/oxidns/prewarm.default.txt}"
@@ -124,8 +125,16 @@ load_oxidns_settings() {
 
 load_prewarm_settings() {
 	PREWARM_ENABLED=1
+	WARM_KEEPER_ENABLED=1
 	config_load oxidns
 	config_get PREWARM_ENABLED prewarm enabled 1
+	# Phase 2 has its own switch. When unset (legacy config), follow the
+	# prewarm enabled flag so existing installs keep their previous behaviour.
+	config_get WARM_KEEPER_ENABLED prewarm warm_keeper "$PREWARM_ENABLED"
+	case "$WARM_KEEPER_ENABLED" in
+		0|1) ;;
+		*) WARM_KEEPER_ENABLED="$PREWARM_ENABLED" ;;
+	esac
 }
 
 # Boot self-heal: the persistent copy of the core survives firmware upgrades
@@ -327,12 +336,26 @@ start_service() {
 	procd_set_param stderr "$LOG_SYSLOG"
 	procd_close_instance
 
-	# Prewarmer is a separate procd instance so stopping OxiDNS also stops it.
-	# It re-reads UCI and the list every few seconds, so LuCI edits take effect
-	# without restarting the DNS service.
-	if [ "$PREWARM_ENABLED" = "1" ] && [ -x "$PREWARM_BIN" ]; then
+	# Both warmers are always registered with procd, so stopping OxiDNS also
+	# stops them. The switches are enforced INSIDE each daemon on every poll:
+	# phase 1 reads oxidns.prewarm.enabled every 5s, phase 2 reads
+	# oxidns.prewarm.warm_keeper every 5s. This makes LuCI Save effective in
+	# seconds in both directions; gating instance creation here would require a
+	# service restart when a switch is turned back on.
+	if [ -x "$PREWARM_BIN" ]; then
 		procd_open_instance
 		procd_set_param command "$PREWARM_BIN"
+		procd_set_param respawn 3600 5 5
+		procd_set_param stdout "$LOG_SYSLOG"
+		procd_set_param stderr "$LOG_SYSLOG"
+		procd_close_instance
+	fi
+
+	# Warm Keeper (phase 2) has its own UCI switch (warm_keeper), independent
+	# of phase 1: turning it off leaves fixed-domain prewarming running.
+	if [ -x "$WARM_KEEPER_BIN" ]; then
+		procd_open_instance
+		procd_set_param command "$WARM_KEEPER_BIN"
 		procd_set_param respawn 3600 5 5
 		procd_set_param stdout "$LOG_SYSLOG"
 		procd_set_param stderr "$LOG_SYSLOG"

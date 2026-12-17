@@ -409,6 +409,9 @@ fi
 if [ -f "$DATA_DIR/usr/libexec/oxidns-prewarm" ]; then
 	chmod 755 "$DATA_DIR/usr/libexec/oxidns-prewarm"
 fi
+if [ -f "$DATA_DIR/usr/libexec/oxidns-warm-keeper" ]; then
+	chmod 755 "$DATA_DIR/usr/libexec/oxidns-warm-keeper"
+fi
 if [ -f "$DATA_DIR/etc/init.d/oxidns" ]; then
 	chmod 755 "$DATA_DIR/etc/init.d/oxidns"
 fi

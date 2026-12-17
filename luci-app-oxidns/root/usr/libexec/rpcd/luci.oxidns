@@ -4045,7 +4045,8 @@ load_prewarm_settings() {
 	PREWARM_LISTENER_SERVER=""
 	PREWARM_LAZY_TTL=""
 	PREWARM_PORT_MISMATCH=0
-	PREWARM_INTERVAL=1200
+	PREWARM_INTERVAL=300
+	PREWARM_WARM_KEEPER=1
 	# Listener detection does not need uci, and must run before the uci guard:
 	# these are the fallback values when the uci fields are left empty.
 	PREWARM_LISTENER_PORT="$(detect_listener_port 2>/dev/null || true)"
@@ -4061,16 +4062,22 @@ load_prewarm_settings() {
 	# below are the only consumers; the call added nothing.
 	if command -v uci >/dev/null 2>&1; then
 		PREWARM_ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
+		# Phase-2 switch, independent of phase 1. Unset = follow enabled (legacy).
+		PREWARM_WARM_KEEPER="$(uci -q get oxidns.prewarm.warm_keeper 2>/dev/null || printf '')"
 		# Empty/unset protocol|server|port means "follow the core config".
 		PREWARM_PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || true)"
 		PREWARM_SERVER="$(uci -q get oxidns.prewarm.server 2>/dev/null || true)"
 		PREWARM_PORT="$(uci -q get oxidns.prewarm.port 2>/dev/null || true)"
-		PREWARM_INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '1200')"
+		PREWARM_INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '300')"
 	fi
 
 	case "$PREWARM_ENABLED" in
 		0|1) ;;
 		*) PREWARM_ENABLED=1 ;;
+	esac
+	case "$PREWARM_WARM_KEEPER" in
+		0|1) ;;
+		*) PREWARM_WARM_KEEPER="$PREWARM_ENABLED" ;;
 	esac
 	# A legacy install may still hold protocol=udp; keep it valid. Explicit
 	# empty falls back to auto (UDP first, TCP retry on a fully failed pass).
@@ -4108,10 +4115,10 @@ load_prewarm_settings() {
 		PREWARM_PORT_MISMATCH=1
 	fi
 	case "$PREWARM_INTERVAL" in
-		''|*[!0-9]*) PREWARM_INTERVAL=1200 ;;
+		''|*[!0-9]*) PREWARM_INTERVAL=300 ;;
 		*)
 			if [ "$PREWARM_INTERVAL" -ne 0 ] && [ "$PREWARM_INTERVAL" -lt 60 ]; then
-				PREWARM_INTERVAL=1200
+				PREWARM_INTERVAL=300
 			elif [ "$PREWARM_INTERVAL" -gt 86400 ]; then
 				PREWARM_INTERVAL=86400
 			fi
@@ -4149,6 +4156,8 @@ emit_prewarm_read() {
 	printf '"ok":true,'
 	printf '"enabled":'
 	json_bool "$PREWARM_ENABLED"
+	printf ',"warm_keeper":'
+	json_bool "$PREWARM_WARM_KEEPER"
 	printf ',"protocol":'
 	json_string "$PREWARM_PROTOCOL"
 	printf ',"server":'
@@ -4189,6 +4198,127 @@ emit_prewarm_read() {
 	printf '}\n'
 }
 
+# Read-only snapshot of the phase-2 Warm Keeper's on-disk state. All files
+# live under /var/lib/oxidns/warm-keeper and are written atomically by the
+# keeper daemon, so a partial read is harmless. Missing files (keeper never
+# ran yet) are reported as zero values rather than an error, so the UI can
+# show an "idle" state on a fresh install.
+emit_warm_keeper_status() {
+	WKSD_STATE_DIR="${OXIDNS_WK_STATE_DIR:-/var/lib/oxidns/warm-keeper}"
+	WKSD_HEALTH="$(cat "$WKSD_STATE_DIR/health.state" 2>/dev/null || printf 'DOWN')"
+	case "$WKSD_HEALTH" in
+		READY|DEGRADED|DOWN) ;;
+		*) WKSD_HEALTH=DOWN ;;
+	esac
+	# UCI switch and procd instance state are shown separately: a process may be
+	# running while disabled (self-gated), so "running" alone is misleading.
+	WKSD_ENABLED=1
+	if command -v uci >/dev/null 2>&1; then
+		WKSD_ENABLED="$(uci -q get oxidns.prewarm.warm_keeper 2>/dev/null || true)"
+		[ -n "$WKSD_ENABLED" ] || WKSD_ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
+	fi
+	case "$WKSD_ENABLED" in
+		0|1) ;;
+		*) WKSD_ENABLED=1 ;;
+	esac
+	WKSD_RUNNING=0
+	WKSD_BIN="/usr/libexec/oxidns-warm-keeper"
+	for WKSD_PROC in /proc/[0-9]*; do
+		[ -r "$WKSD_PROC/cmdline" ] || continue
+		# Exact argv element match: a substring test also matches `grep` or
+		# `cp` commands that merely mention the path in their arguments.
+		if tr '\0' '\n' < "$WKSD_PROC/cmdline" 2>/dev/null | \
+			awk -v want="$WKSD_BIN" '$0 == want { found = 1 } END { exit !found }'; then
+			WKSD_RUNNING=1; break
+		fi
+	done
+	# Health sub-checks are written by the keeper on every cycle.
+	WKSD_LOCAL=0; WKSD_TCP=0; WKSD_UDP=0
+	if [ -r "$WKSD_STATE_DIR/health.detail" ]; then
+		WKSD_HD="$(cat "$WKSD_STATE_DIR/health.detail" 2>/dev/null)"
+		case "$WKSD_HD" in *local=1*) WKSD_LOCAL=1 ;; esac
+		case "$WKSD_HD" in *tcp=1*) WKSD_TCP=1 ;; esac
+		case "$WKSD_HD" in *udp=1*) WKSD_UDP=1 ;; esac
+	fi
+	# Last cold-expiry run: date<TAB>dropped<TAB>ok.
+	WKSD_EXPIRY_DATE=''; WKSD_EXPIRY_DROPPED=0; WKSD_EXPIRY_OK=0; WKSD_EXPIRY_STATE=''
+	if [ -r "$WKSD_STATE_DIR/expiry.state" ]; then
+		WKSD_EXPIRY_LINE="$(cat "$WKSD_STATE_DIR/expiry.state" 2>/dev/null)"
+		WKSD_EXPIRY_DATE="$(printf '%s' "$WKSD_EXPIRY_LINE" | cut -f1)"
+		WKSD_EXPIRY_DROPPED="$(printf '%s' "$WKSD_EXPIRY_LINE" | cut -f2)"
+		WKSD_EXPIRY_OK="$(printf '%s' "$WKSD_EXPIRY_LINE" | cut -f3)"
+		WKSD_EXPIRY_STATE="$(printf '%s' "$WKSD_EXPIRY_LINE" | cut -f4)"
+	fi
+	case "$WKSD_EXPIRY_DROPPED" in ''|*[!0-9]*) WKSD_EXPIRY_DROPPED=0 ;; esac
+	case "$WKSD_EXPIRY_OK" in ''|*[!0-9]*) WKSD_EXPIRY_OK=0 ;; esac
+	case "$WKSD_EXPIRY_STATE" in COMPLETE|PARTIAL) ;; *) WKSD_EXPIRY_STATE='' ;; esac
+	WKSD_ACTIVE=0; WKSD_PROMOTED=0; WKSD_HEAT=0
+	[ -f "$WKSD_STATE_DIR/active.txt" ] && \
+		WKSD_ACTIVE="$(wc -l < "$WKSD_STATE_DIR/active.txt" 2>/dev/null | awk '{print $1+0}')"
+	[ -f "$WKSD_STATE_DIR/promoted.txt" ] && \
+		WKSD_PROMOTED="$(wc -l < "$WKSD_STATE_DIR/promoted.txt" 2>/dev/null | awk '{print $1+0}')"
+	[ -f "$WKSD_STATE_DIR/heat.tsv" ] && \
+		WKSD_HEAT="$(wc -l < "$WKSD_STATE_DIR/heat.tsv" 2>/dev/null | awk '{print $1+0}')"
+
+	# metrics.json is written with tmp+mv by the keeper. Extract scalars defensively.
+	WKSD_LAST_OK=0; WKSD_LAST_TOTAL=0; WKSD_LAST_PREFLUSH=0; WKSD_LAST_PLANNED=0; WKSD_LAST_TS=0
+	if [ -r "$WKSD_STATE_DIR/metrics.json" ]; then
+		WKSD_METRICS="$(cat "$WKSD_STATE_DIR/metrics.json" 2>/dev/null)"
+		WKSD_LAST_OK="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"ok"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+		WKSD_LAST_TOTAL="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"total"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+		WKSD_LAST_PREFLUSH="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"preflush"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+		WKSD_LAST_PLANNED="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"preflush_planned"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+		WKSD_LAST_TS="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"ts"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+	fi
+	for WKSD_V in WKSD_LAST_OK WKSD_LAST_TOTAL WKSD_LAST_PREFLUSH WKSD_LAST_PLANNED WKSD_LAST_TS; do
+		case "$(eval "printf '%s' \"\$$WKSD_V\"")" in
+			''|*[!0-9]*) eval "$WKSD_V=0" ;;
+		esac
+	done
+
+	# Domain samples: promoted pool and the hottest heat candidates. Cap each
+	# at 12 entries so a large pool cannot inflate the ubus reply. Domains are
+	# validated to a safe charset before json_string encodes them.
+	WKSD_PROMOTED_JSON=''
+	if [ -f "$WKSD_STATE_DIR/promoted.txt" ]; then
+		WKSD_PROMOTED_JSON="$(awk '
+			{ sub(/\r$/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); if ($0=="" || substr($0,1,1)=="#") next
+			  if ($0 ~ /^[A-Za-z0-9._-]+$/) { printf "%s\"%s\"", (n++ ? "," : ""), tolower($0) }
+			  if (n>=12) exit }' "$WKSD_STATE_DIR/promoted.txt")"
+	fi
+	WKSD_HEAT_JSON=''
+	if [ -f "$WKSD_STATE_DIR/heat.tsv" ]; then
+		WKSD_HEAT_JSON="$(awk -F'\t' '
+			{ d=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", d)
+			  if (d=="" || d !~ /^[A-Za-z0-9._-]+$/) next
+			  h=0.5*($2+0)+0.3*($3+0)+0.2*($4+0)
+			  printf "%.2f\t%s\n", h, tolower(d) }
+		' "$WKSD_STATE_DIR/heat.tsv" | sort -t "$(printf '\t')" -k1,1nr | head -12 | awk -F'\t' '
+			{ printf "%s{\"name\":\"%s\",\"heat\":%s}", (n++ ? "," : ""), $2, $1 }')"
+	fi
+
+	printf '{'
+	printf '"ok":true,'
+	printf '"enabled":%s,"running":%s' "$WKSD_ENABLED" "$WKSD_RUNNING"
+	printf ',"health":'
+	json_string "$WKSD_HEALTH"
+	printf ',"health_local":%s,"health_tcp":%s,"health_udp":%s' \
+		"$WKSD_LOCAL" "$WKSD_TCP" "$WKSD_UDP"
+	printf ',"active":%s,"promoted":%s,"heat_candidates":%s' \
+		"${WKSD_ACTIVE:-0}" "${WKSD_PROMOTED:-0}" "${WKSD_HEAT:-0}"
+	printf ',"last_warm_ok":%s,"last_warm_total":%s,"last_preflush":%s,"last_preflush_planned":%s,"last_run":%s' \
+		"${WKSD_LAST_OK:-0}" "${WKSD_LAST_TOTAL:-0}" "${WKSD_LAST_PREFLUSH:-0}" \
+		"${WKSD_LAST_PLANNED:-0}" "${WKSD_LAST_TS:-0}"
+	printf ',"last_expiry_date":'
+	json_string "$WKSD_EXPIRY_DATE"
+	printf ',"last_expiry_dropped":%s,"last_expiry_ok":%s,"last_expiry_state":' \
+		"$WKSD_EXPIRY_DROPPED" "$WKSD_EXPIRY_OK"
+	json_string "$WKSD_EXPIRY_STATE"
+	printf ',"promoted_domains":[%s],"top_heat":[%s]' \
+		"$WKSD_PROMOTED_JSON" "$WKSD_HEAT_JSON"
+	printf '}\n'
+}
+
 # R6/R12: no `|| true` on uci set; uci_transaction reverts on failure.
 # An empty protocol/server/port means "follow the core config", so those
 # options are deleted rather than written as an empty string.
@@ -4198,6 +4328,7 @@ prewarm_save_apply() {
 		uci -q rename "oxidns.$NEW_SECTION=prewarm" || return 1
 	fi
 	uci -q set "oxidns.prewarm.enabled=$ENABLED_VALUE" || return 1
+	uci -q set "oxidns.prewarm.warm_keeper=$WARM_KEEPER_VALUE" || return 1
 	if [ "$CLEAR_PROTOCOL" = "1" ]; then
 		uci -q delete oxidns.prewarm.protocol || return 1
 	else
@@ -4230,6 +4361,8 @@ emit_prewarm_save() {
 	CLEAR_PORT=0
 	ENABLED_VALUE="$(input_value enabled "$INPUT")"
 	[ -n "$ENABLED_VALUE" ] || ENABLED_VALUE="$PREWARM_ENABLED"
+	WARM_KEEPER_VALUE="$(input_value warm_keeper "$INPUT")"
+	[ -n "$WARM_KEEPER_VALUE" ] || WARM_KEEPER_VALUE="$PREWARM_WARM_KEEPER"
 	# Only an explicit empty string means "follow config". An absent key keeps
 	# the current value, so partial RPC callers cannot silently reset fields.
 	if input_has_key protocol "$INPUT"; then
@@ -4269,6 +4402,19 @@ emit_prewarm_save() {
 		case "$ENABLED_VALUE" in
 			1|true) ENABLED_VALUE=1 ;;
 			*) ENABLED_VALUE=0 ;;
+		esac
+	fi
+	if input_has_key warm_keeper "$INPUT"; then
+		case "$WARM_KEEPER_VALUE" in
+			0|1|true|false) ;;
+			*)
+				json_error "invalid_warm_keeper" "warm_keeper must be true or false"
+				return 1
+				;;
+		esac
+		case "$WARM_KEEPER_VALUE" in
+			1|true) WARM_KEEPER_VALUE=1 ;;
+			*) WARM_KEEPER_VALUE=0 ;;
 		esac
 	fi
 	case "$PROTOCOL_VALUE" in
@@ -4349,6 +4495,8 @@ emit_prewarm_save() {
 	printf '"ok":true,'
 	printf '"enabled":'
 	json_bool "$ENABLED_VALUE"
+	printf ',"warm_keeper":'
+	json_bool "$WARM_KEEPER_VALUE"
 	printf ',"protocol":'
 	json_string "$PROTOCOL_VALUE"
 	printf ',"server":'
@@ -5828,8 +5976,9 @@ case "${1:-}" in
 		printf '"core_progress":{},'
 		printf '"core_remove":{"remove_config":"boolean","remove_workdir":"boolean"},'
 		printf '"prewarm_read":{},'
-			printf '"prewarm_save":{"enabled":"boolean","protocol":"string","server":"string","port":"number","interval":"number","content":"string"},'
+			printf '"prewarm_save":{"enabled":"boolean","warm_keeper":"boolean","protocol":"string","server":"string","port":"number","interval":"number","content":"string"},'
 			printf '"prewarm_run":{},'
+			printf '"warm_keeper_status":{},'
 			printf '"service_start":{},'
 		printf '"service_stop":{},'
 		printf '"service_restart":{},'
@@ -5893,6 +6042,9 @@ case "${1:-}" in
 				;;
 			prewarm_run)
 				emit_prewarm_run
+				;;
+			warm_keeper_status)
+				emit_warm_keeper_status
 				;;
 			service_start)
 				run_service start

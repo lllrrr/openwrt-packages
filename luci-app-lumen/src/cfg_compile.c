@@ -366,10 +366,45 @@ static bool is_gua_v6(const struct in6_addr *a6)
 }
 
 /*
+ * Find the device carrying the IPv6 default route (lowest metric), so that
+ * "auto" mode follows the real WAN path instead of device-name heuristics.
+ */
+static void detect_default_v6_dev(char *dev_out, size_t dev_sz)
+{
+	dev_out[0] = '\0';
+	FILE *fp = fopen("/proc/net/ipv6_route", "r");
+	if (!fp)
+		return;
+
+	char best_dev[64] = {0};
+	unsigned int best_metric = 0xffffffffu;
+	char line[256];
+
+	while (fgets(line, sizeof(line), fp)) {
+		char devname[64] = {0};
+		unsigned int plen = 0, metric = 0, flags = 0;
+		if (sscanf(line, "%*39s %2x %*39s %*2x %*39s %8x %*8s %*8s %8x %63s",
+		           &plen, &metric, &flags, devname) != 4)
+			continue;
+		if (plen != 0 || strcmp(devname, "lo") == 0)
+			continue;
+		if (!(flags & 0x01u)) /* RTF_UP */
+			continue;
+		if (metric < best_metric) {
+			best_metric = metric;
+			snprintf(best_dev, sizeof(best_dev), "%s", devname);
+		}
+	}
+	fclose(fp);
+	if (best_dev[0])
+		snprintf(dev_out, dev_sz, "%s", best_dev);
+}
+
+/*
  * Parse Linux /proc/net/if_inet6 to distinguish active preferred IPv6 GUA
  * from deprecated (0x20, old PPPoE PD prefix) or tentative (0x40) addresses.
  */
-static bool detect_linux_proc_ipv6_gua(bool is_auto, const char *want_dev, char *ip_out, size_t ip_sz)
+static bool detect_linux_proc_ipv6_gua(const char *want_dev, char *ip_out, size_t ip_sz)
 {
 	FILE *fp = fopen("/proc/net/if_inet6", "r");
 	if (!fp)
@@ -386,7 +421,7 @@ static bool detect_linux_proc_ipv6_gua(bool is_auto, const char *want_dev, char 
 			continue;
 		if (strcmp(devname, "lo") == 0 || strlen(hex32) != 32)
 			continue;
-		if (!is_auto && want_dev && want_dev[0] && strcmp(devname, want_dev) != 0)
+		if (want_dev && want_dev[0] && strcmp(devname, want_dev) != 0)
 			continue;
 		if (flags & 0x40u) /* IFA_F_TENTATIVE: skip unfinished DAD */
 			continue;
@@ -413,8 +448,8 @@ static bool detect_linux_proc_ipv6_gua(bool is_auto, const char *want_dev, char 
 			score += 4;
 		if (flags & 0x01u) /* IFA_F_TEMPORARY privacy address */
 			score -= 10;
-		if (flags & 0x20u) /* IFA_F_DEPRECATED stale PD prefix */
-			score -= 120;
+		if (flags & 0x20u) /* IFA_F_DEPRECATED: 前缀已失效，直接排除 */
+			continue;
 
 		if (score > best_score) {
 			best_score = score;
@@ -664,12 +699,22 @@ int lumen_detect_ip(int family, const char *src_mode, const char *src_val,
 
 	char target_dev[64] = {0};
 	bool is_auto = (!src_val || !src_val[0] || strcmp(src_val, "auto") == 0);
-	if (!is_auto)
+	if (is_auto) {
+		/* 自动模式跟随 IPv6 默认路由所在设备，避免按设备名打分误选 LAN 侧地址 */
+		if (family == 6)
+			detect_default_v6_dev(target_dev, sizeof(target_dev));
+	} else {
 		resolve_openwrt_l3_dev(src_val, target_dev, sizeof(target_dev));
+	}
 
-	const char *want = target_dev[0] ? target_dev : src_val;
-	if (family == 6 && detect_linux_proc_ipv6_gua(is_auto, want, ip_out, ip_sz))
-		return 0;
+	const char *want = target_dev[0] ? target_dev : (is_auto ? "" : src_val);
+	if (family == 6) {
+		if (detect_linux_proc_ipv6_gua(want[0] ? want : NULL, ip_out, ip_sz))
+			return 0;
+		/* 默认路由设备无 GUA（如 PD 前缀落在 br-lan）时回退到全设备扫描 */
+		if (is_auto && want[0] && detect_linux_proc_ipv6_gua(NULL, ip_out, ip_sz))
+			return 0;
+	}
 
 	struct ifaddrs *ifa = NULL;
 	if (getifaddrs(&ifa) != 0 || !ifa) {

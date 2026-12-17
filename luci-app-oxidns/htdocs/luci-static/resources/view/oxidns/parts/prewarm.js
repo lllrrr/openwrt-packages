@@ -15,7 +15,13 @@ var callPrewarmRead = rpc.declare({
 var callPrewarmSave = rpc.declare({
 	object: 'luci.oxidns',
 	method: 'prewarm_save',
-	params: [ 'enabled', 'protocol', 'server', 'port', 'interval', 'content' ],
+	params: [ 'enabled', 'warm_keeper', 'protocol', 'server', 'port', 'interval', 'content' ],
+	expect: {}
+});
+
+var callWarmKeeperStatus = rpc.declare({
+	object: 'luci.oxidns',
+	method: 'warm_keeper_status',
 	expect: {}
 });
 
@@ -167,11 +173,12 @@ function savePrewarm() {
 	/* RPC 声明 enabled 为 boolean、port / interval 为 number，必须传对应类型。
 	 * port=0 表示跟随 config.yaml；protocol=auto、server='' 同理。 */
 	var enabled = checked('oxidns-prewarm-enabled');
+	var warmKeeper = checked('oxidns-prewarm-warm-keeper');
 	var port = numericField('oxidns-prewarm-port', 0, 0, 65535);
 	if (port === null)
 		return Promise.resolve();
 
-	var interval = numericField('oxidns-prewarm-interval', 1200, 0, 86400);
+	var interval = numericField('oxidns-prewarm-interval', 300, 0, 86400);
 	if (interval === null)
 		return Promise.resolve();
 	/* The backend accepts 0 (once) or 60..86400. Reject 1..59 here so the
@@ -185,6 +192,7 @@ function savePrewarm() {
 
 	return Promise.resolve(callPrewarmSave(
 		enabled,
+		warmKeeper,
 		field('oxidns-prewarm-protocol') || 'auto',
 		field('oxidns-prewarm-server') || '',
 		port,
@@ -238,11 +246,105 @@ function intervalWarning(interval, lazyTtl) {
 	return _('The interval (%s s) is below the cache stale window (%s s), so each pass refreshes inside the window.').format(interval, ttl);
 }
 
+var WARM_HEALTH_LABELS = {
+	READY: _('Ready'),
+	DEGRADED: _('Degraded'),
+	DOWN: _('Not ready')
+};
+
+function warmHealthClass(health) {
+	if (health === 'READY')
+		return 'metric-badge badge-good';
+	if (health === 'DEGRADED')
+		return 'metric-badge badge-warn';
+	return 'metric-badge badge-neutral';
+}
+
+function lastRunText(ts) {
+	var epoch = parseInt(ts, 10);
+	if (!epoch || isNaN(epoch) || epoch <= 0)
+		return _('Never');
+	var date = new Date(epoch * 1000);
+	return isNaN(date.getTime()) ? _('Never') : date.toLocaleString();
+}
+
+function warmKeeperStatusPanel(status) {
+	var health = (status && status.health) || 'DOWN';
+	var healthLabel = WARM_HEALTH_LABELS[health] || health;
+	var active = parseInt(status && status.active, 10) || 0;
+	var promoted = parseInt(status && status.promoted, 10) || 0;
+	var heat = parseInt(status && status.heat_candidates, 10) || 0;
+	var lastOk = parseInt(status && status.last_warm_ok, 10) || 0;
+	var lastTotal = parseInt(status && status.last_warm_total, 10) || 0;
+	var lastPreflush = parseInt(status && status.last_preflush, 10) || 0;
+	var plannedPreflush = parseInt(status && status.last_preflush_planned, 10) || 0;
+	var lastRun = lastRunText(status && status.last_run);
+	var expiryState = (status && status.last_expiry_state) || '';
+	var promotedDomains = (status && Array.isArray(status.promoted_domains)) ? status.promoted_domains : [];
+	var topHeat = (status && Array.isArray(status.top_heat)) ? status.top_heat : [];
+	/* rpcd emits these as 0/1 numbers; accept booleans too for older fixtures. */
+	function isOn(value) {
+		return value === true || value === 1;
+	}
+	var enabled = !!(status && isOn(status.enabled));
+	var running = !!(status && isOn(status.running));
+	var localOk = !!(status && isOn(status.health_local));
+	var tcpOk = !!(status && isOn(status.health_tcp));
+	var udpOk = !!(status && isOn(status.health_udp));
+	var expiryDate = (status && status.last_expiry_date) || '';
+	var expiryDropped = parseInt(status && status.last_expiry_dropped, 10) || 0;
+
+	var promotedText = promotedDomains.length
+		? promotedDomains.join(', ')
+		: _('none yet');
+	var heatText = topHeat.length
+		? topHeat.map(function(item) {
+			return '%s (%s)'.format(item.name, item.heat);
+		}).join(', ')
+		: _('none yet');
+
+	return E('div', { 'class': 'oxidns-warm-status cbi-section' }, [
+		E('h3', {}, _('Dynamic warm keeper status')),
+		E('div', { 'class': 'table cbi-section-table' }, [
+			row(_('Switch / process'),
+				E('span', {}, '%s / %s'.format(
+					enabled ? _('Enabled') : _('Disabled'),
+					running ? _('Running') : _('Stopped')))),
+			row(_('Health'), E('span', { 'class': warmHealthClass(health) }, healthLabel)),
+			row(_('Health checks'),
+				E('span', {}, '%s / %s / %s'.format(
+					localOk ? 'local' : '-', tcpOk ? 'TCP' : '-', udpOk ? 'UDP' : '-'))),
+			row(_('Last cold-domain check'),
+				E('span', {}, expiryDate ? '%s / %s / %s'.format(expiryDate,
+					expiryDropped, expiryState || 'COMPLETE') : _('Never'))),
+			row(_('Active / promoted / candidates'),
+				E('span', {}, '%s / %s / %s'.format(active, promoted, heat))),
+			row(_('Last warm pass'),
+				E('span', {}, _('%s of %s queries, %s refreshed before expiry, at %s').format(
+					lastOk, lastTotal, '%s/%s'.format(lastPreflush, plannedPreflush), lastRun))),
+			row(_('Promoted domains'), E('span', { 'class': 'oxidns-mono-input' }, promotedText)),
+			row(_('Hottest candidates'), E('span', { 'class': 'oxidns-mono-input' }, heatText))
+		]),
+		description('oxidns-warm-status-description',
+			_('This pool is discovered automatically from query history. Only foreign domains are warmed; the counters update each cycle.'))
+	]);
+}
+
 return baseclass.extend({
 	load: function() {
-		return Promise.resolve(callPrewarmRead()).catch(function(err) {
-			console.warn('oxidns prewarm load:', err);
-			return { ok: false, code: 'rpc_unavailable' };
+		/* Status is informational: a failure must not blank the config form. */
+		return Promise.all([
+			Promise.resolve(callPrewarmRead()).catch(function(err) {
+				console.warn('oxidns prewarm load:', err);
+				return { ok: false, code: 'rpc_unavailable' };
+			}),
+			Promise.resolve(callWarmKeeperStatus()).catch(function() {
+				return null;
+			})
+		]).then(function(results) {
+			var settings = results[0] || {};
+			settings.warm_status = results[1];
+			return settings;
 		});
 	},
 
@@ -260,7 +362,7 @@ return baseclass.extend({
 		var lazyTtl = settings.lazy_cache_ttl || '';
 		var interval = parseInt(settings.interval, 10);
 		if (isNaN(interval))
-			interval = 1200;
+			interval = 300;
 
 		// Advanced target fields: empty / auto means "follow config.yaml".
 		// Show the resolved value in the label so the operator knows what auto
@@ -290,6 +392,15 @@ return baseclass.extend({
 							'type': 'checkbox',
 							'checked': settings.enabled !== false ? 'checked' : null
 						})
+					])),
+					row(_('Enable dynamic warm keeper'), E('div', {}, [
+						E('input', {
+							'id': 'oxidns-prewarm-warm-keeper',
+							'type': 'checkbox',
+							'checked': settings.warm_keeper === true ? 'checked' : null
+						}),
+						description('oxidns-prewarm-warm-keeper-description',
+							_('Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming.'))
 					])),
 					row(_('Prewarm list'), E('div', {}, [
 						listTextarea(settings.content),
@@ -340,6 +451,7 @@ return baseclass.extend({
 						])
 					])
 				]),
+				warmKeeperStatusPanel(settings.warm_status),
 				E('div', { 'class': 'cbi-button-row' }, [
 					E('button', {
 						'type': 'button',

@@ -663,6 +663,97 @@ run_task_body() {
 				return 28
 			fi
 
+			# Detect self-upgrade of luci-app-runner and detach execution so this task exits cleanly and releases locks
+			case "$TARGET_NAME" in
+				luci-app-runner[-_]*.apk|luci-app-runner[-_]*.ipk)
+					log_line "[Runner] 检测到正在升级 luci-app-runner 本身，准备切换至后台独立进程执行。" || true
+					_su_dir="/tmp/luci-runner-selfupgrade"
+					_su_log="/tmp/luci-runner-selfupgrade.log"
+					if [ -L "$_su_dir" ] || { [ -e "$_su_dir" ] && [ ! -d "$_su_dir" ]; } || [ -L "$_su_log" ]; then
+						log_line "[Runner错误] 自升级临时路径异常（存在符号链接或非目录文件），已终止。" || true
+						release_install_lock
+						return 1
+					fi
+					rm -rf "$_su_dir" 2>/dev/null || true
+					if ! mkdir -p "$_su_dir" || ! chmod 0700 "$_su_dir"; then
+						log_line "[Runner错误] 无法创建自升级临时目录：$_su_dir" || true
+						release_install_lock
+						return 1
+					fi
+					_su_pkg="$_su_dir/$TARGET_NAME"
+					if ! cp "$TARGET_FILE" "$_su_pkg" || ! chmod 0600 "$_su_pkg"; then
+						rm -rf "$_su_dir" 2>/dev/null || true
+						log_line "[Runner错误] 复制自升级安装包失败。" || true
+						release_install_lock
+						return 1
+					fi
+					_su_cmd=""
+					if [ "$ACTION" = "install_apk" ]; then
+						if ! command -v apk >/dev/null 2>&1; then
+							rm -rf "$_su_dir" 2>/dev/null || true
+							log_line "[Runner错误] 当前系统不支持 apk 包管理器。" || true
+							release_install_lock
+							return 127
+						fi
+						if [ "$ALLOW_UNTRUSTED" = "true" ]; then
+							log_line "[Runner警告] 已启用 --allow-untrusted，将在后台自升级中跳过 APK 签名校验！" || true
+							_su_cmd="apk add --allow-untrusted"
+						else
+							_su_cmd="apk add"
+						fi
+					else
+						if ! command -v opkg >/dev/null 2>&1; then
+							rm -rf "$_su_dir" 2>/dev/null || true
+							log_line "[Runner错误] 当前系统不支持 opkg 包管理器。" || true
+							release_install_lock
+							return 127
+						fi
+						_su_cmd="opkg install"
+					fi
+					_su_script="$_su_dir/run.sh"
+					cat > "$_su_script" <<'EOF_SELFUPG'
+#!/bin/sh
+_dir="/tmp/luci-runner-selfupgrade"
+_log="/tmp/luci-runner-selfupgrade.log"
+_pkg="$1"
+_mode="$2"
+_untrusted="$3"
+trap 'rm -rf "$_dir" 2>/dev/null || true' EXIT
+sleep 2
+{
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] [SelfUpgrade] 开始后台自升级：$_pkg"
+	if [ "$_mode" = "install_apk" ]; then
+		if [ "$_untrusted" = "true" ]; then
+			apk add --allow-untrusted "$_pkg"
+		else
+			apk add "$_pkg"
+		fi
+	else
+		opkg install "$_pkg"
+	fi
+	_rc=$?
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] [SelfUpgrade] 后台自升级结束（退出代码：$_rc）"
+	exit "$_rc"
+} > "$_log" 2>&1
+EOF_SELFUPG
+					chmod 0700 "$_su_script" || {
+						rm -rf "$_su_dir" 2>/dev/null || true
+						release_install_lock
+						return 1
+					}
+					if command -v setsid >/dev/null 2>&1; then
+						setsid sh "$_su_script" "$_su_pkg" "$ACTION" "$ALLOW_UNTRUSTED" </dev/null >/dev/null 2>&1 &
+					else
+						nohup sh "$_su_script" "$_su_pkg" "$ACTION" "$ALLOW_UNTRUSTED" </dev/null >/dev/null 2>&1 &
+					fi
+					log_line "[Runner] 已启动后台独立自升级任务（命令：$_su_cmd $_su_pkg）。" || true
+					log_line "[Runner] 升级日志将写入：$_su_log" || true
+					log_line "[Runner提示] 请等待约 20～30 秒后手动刷新页面查看新版本。" || true
+					release_install_lock
+					return 0
+					;;
+			esac
+
 			if [ "$ACTION" = "install_apk" ]; then
 				if ! command -v apk >/dev/null 2>&1; then
 					log_line "[Runner错误] 当前系统不支持 apk 包管理器。" || true

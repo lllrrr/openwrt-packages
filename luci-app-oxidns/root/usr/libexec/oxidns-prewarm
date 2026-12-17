@@ -38,10 +38,10 @@ ENABLED=1
 PROTOCOL=auto
 SERVER=
 PORT=
-# Keep the prewarm period below the cache's lazy_cache_ttl (1800s in the
+# Keep the prewarm period below the cache's lazy_cache_ttl (900s in the
 # bundled template) so each pass lands inside the stale window and triggers a
-# background refresh. 3000s left a 1200s cold gap.
-INTERVAL=1200
+# background refresh. 3000s left a cold gap; 300s = 900/3 tolerates 2 failed passes.
+INTERVAL=300
 # Two one-shot startup passes shortly after process start (boot reliability).
 # WAN / proxy may not be ready at t=0; these give a late network two more
 # chances. On a machine that was ready immediately they land inside the
@@ -54,16 +54,17 @@ if [ "$EXTRA_EARLY_2" -le "$EXTRA_EARLY_1" ]; then
 	EXTRA_EARLY_2=$((EXTRA_EARLY_1 + 20))
 fi
 
-# Startup readiness gate. The prewarmed list is almost entirely abroad
-# domains that need dae's proxy; firing the first pass before dae is up burns
-# 150 queries on 2s timeouts and warms nothing. Gate is a two-stage check:
-#   stage 1: dae process present (coarse, /proc comm exact match)
-#   stage 2: an HTTPS HEAD probe through the proxy actually answers (fine)
+# Startup readiness gate. Firing the first pass before the resolver/network is
+# ready burns a full list on 2s timeouts and warms nothing. Gate is two-stage:
+#   stage 1: the OxiDNS listener we actually use answers a DNS probe
+#   stage 2: an HTTPS HEAD probe through the current route answers
+# No process-presence check: a process being up is not proof of a working path,
+# and a working cached/upstream path does not require that process.
 # Only the very first pass of a process is gated. Periodic INTERVAL passes and
-# --once are never gated, so a restart with dae already up pays no wait.
+# --once are never gated, so a restart with everything up pays no wait.
 PREWARM_GATE="${PREWARM_GATE:-1}"            # 0 = disable the gate entirely
 GATE_URL="${GATE_URL:-https://cp.cloudflare.com/generate_204}"
-GATE_DAE_PROC="${GATE_DAE_PROC:-dae}"         # exact /proc/<pid>/comm name
+GATE_PROBE_NAME="${GATE_PROBE_NAME:-oxidns-health.invalid}"
 GATE_TIMEOUT="${GATE_TIMEOUT:-180}"          # total wait budget across retries, seconds
 GATE_POLL="${GATE_POLL:-5}"                  # coarse poll granularity, seconds
 GATE_RETRY_DELAY="${GATE_RETRY_DELAY:-30}"   # delay between retries, seconds
@@ -86,16 +87,14 @@ log() {
 }
 
 # --- startup readiness gate -------------------------------------------------
-# Exact /proc/<pid>/comm match, NOT `ps | grep dae`: the latter also matches
-# an unrelated process whose arguments merely contain "dae" (e.g. vnstatd's
-# --nodaemon). Copied from find_core_pid() in rpcd/luci.oxidns.
-gate_dae_running() {
-	for GATE_PROC_DIR in /proc/[0-9]*; do
-		[ -r "$GATE_PROC_DIR/comm" ] || continue
-		IFS= read -r GATE_COMM < "$GATE_PROC_DIR/comm" 2>/dev/null || continue
-		[ "$GATE_COMM" = "$GATE_DAE_PROC" ] && return 0
-	done
-	return 1
+# Ask the exact listener we will warm against, rather than guessing from a
+# process name. detect_listener_port() is defined below; sh resolves it at call
+# time, so ordering here is fine.
+gate_local_dns() {
+	command -v dig >/dev/null 2>&1 || return 2
+	GATE_PORT="$(detect_listener_port 2>/dev/null || printf '5335')"
+	dig +time=2 +tries=1 @"127.0.0.1" -p "$GATE_PORT" \
+		"$GATE_PROBE_NAME" A >/dev/null 2>&1
 }
 
 # One HTTP probe. 2xx/3xx/4xx all mean the proxy path answered: generate_204
@@ -111,7 +110,7 @@ gate_probe() {
 	esac
 }
 
-# Wait until dae is running AND the HEAD probe answers, within GATE_TIMEOUT
+# Wait until the local DNS listener AND the HEAD probe answer, within GATE_TIMEOUT
 # total seconds across up to GATE_RETRY_MAX attempts spaced GATE_RETRY_DELAY.
 # Returns 0 = ready, 1 = timeout / not ready, 2 = gate disabled or unusable.
 wait_for_network() {
@@ -129,13 +128,16 @@ wait_for_network() {
 			break
 		fi
 
-		# stage 1: coarse dae process check, poll every GATE_POLL seconds
+		# stage 1: the listener we actually use must answer DNS
 		GATE_PROC_OK=0
 		while :; do
-			if gate_dae_running; then
+			gate_local_dns
+			GATE_DNS_RC=$?
+			if [ "$GATE_DNS_RC" -eq 0 ]; then
 				GATE_PROC_OK=1
 				break
 			fi
+			[ "$GATE_DNS_RC" -eq 2 ] && return 2
 			GATE_NOW="$(date +%s 2>/dev/null || printf '0')"
 			if [ $((GATE_NOW - GATE_START_TS)) -ge "$GATE_TIMEOUT" ]; then
 				break
@@ -144,14 +146,14 @@ wait_for_network() {
 		done
 
 		if [ "$GATE_PROC_OK" = "1" ]; then
-			# stage 2: fine probe; retry a few times inside this attempt so a
-			# dae that is up but still connecting its node gets a moment.
+			# stage 2: HTTP probe; retry inside the attempt for a route that is
+			# still establishing its upstream.
 			GATE_PROBE_TRY=0
 			while [ "$GATE_PROBE_TRY" -lt 3 ]; do
 				gate_probe
 				GATE_RC=$?
 				[ "$GATE_RC" -eq 0 ] && {
-					log "gate: ready on attempt $GATE_ATTEMPT (dae up, HTTP $GATE_CODE)"
+					log "gate: ready on attempt $GATE_ATTEMPT (local DNS up, HTTP $GATE_CODE)"
 					return 0
 				}
 				[ "$GATE_RC" -eq 2 ] && return 2
@@ -160,9 +162,9 @@ wait_for_network() {
 				[ $((GATE_NOW - GATE_START_TS)) -ge "$GATE_TIMEOUT" ] && break
 				sleep "$GATE_POLL"
 			done
-			log "gate attempt $GATE_ATTEMPT: dae up but probe not ready (HTTP ${GATE_CODE:-none})"
+			log "gate attempt $GATE_ATTEMPT: local DNS up but HTTP probe not ready (HTTP ${GATE_CODE:-none})"
 		else
-			log "gate attempt $GATE_ATTEMPT: dae process '$GATE_DAE_PROC' not found"
+			log "gate attempt $GATE_ATTEMPT: local DNS listener not answering"
 		fi
 
 		GATE_ATTEMPT=$((GATE_ATTEMPT + 1))
@@ -260,7 +262,7 @@ load_settings() {
 	PROTOCOL=auto
 	SERVER=
 	PORT=
-	INTERVAL=1200
+	INTERVAL=300
 
 	command -v uci >/dev/null 2>&1 || {
 		# Even without uci, follow the listener instead of hardcoded values.
@@ -276,7 +278,7 @@ load_settings() {
 	PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || true)"
 	SERVER="$(uci -q get oxidns.prewarm.server 2>/dev/null || true)"
 	PORT="$(uci -q get oxidns.prewarm.port 2>/dev/null || true)"
-	INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '1200')"
+	INTERVAL="$(uci -q get oxidns.prewarm.interval 2>/dev/null || printf '300')"
 
 	[ -n "$PROTOCOL" ] || PROTOCOL=auto
 	[ -n "$SERVER" ] || SERVER="$(detect_listener_server 2>/dev/null || true)"
@@ -313,11 +315,11 @@ load_settings() {
 	esac
 	[ -n "$PORT" ] || PORT=5333
 	case "$INTERVAL" in
-		''|*[!0-9]*) INTERVAL=1200 ;;
+		''|*[!0-9]*) INTERVAL=300 ;;
 		*)
 			# Mirror rpcd prewarm_save: 0 = run once, otherwise 60..86400.
 			if [ "$INTERVAL" -ne 0 ] && [ "$INTERVAL" -lt 60 ]; then
-				INTERVAL=1200
+				INTERVAL=300
 			elif [ "$INTERVAL" -gt 86400 ]; then
 				INTERVAL=86400
 			fi

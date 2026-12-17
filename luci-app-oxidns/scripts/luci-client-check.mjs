@@ -163,6 +163,18 @@ function ubusReply(obj, method, params) {
 	case 'luci.oxidns.logs_recent': return { ok: true, source: 'logread', lines: [] };
 	case 'luci.oxidns.status': return { ok: true, core: { installed: true, version: '1.7.1' },
 		process: { pid: 42, uptime_ms: 3600000, cpu_percent: 1.5, memory_mb: 42.5 } };
+	case 'luci.oxidns.prewarm_read': return { ok: true, enabled: true, warm_keeper: true,
+		protocol: 'auto', server: '127.0.0.1', port: '5335', interval: '300',
+		listener_port: '5335', listener_server: '127.0.0.1', lazy_cache_ttl: '900',
+		content: 'github.com\n' };
+	case 'luci.oxidns.warm_keeper_status': return { ok: true, enabled: true, running: true,
+		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1,
+		active: 3, promoted: 2, heat_candidates: 5, last_warm_ok: 8, last_warm_total: 9,
+		last_preflush: 1, last_preflush_planned: 2, last_run: 1760000000,
+		last_expiry_date: '2026-12-17', last_expiry_dropped: 2, last_expiry_ok: 1,
+		last_expiry_state: 'COMPLETE',
+		promoted_domains: [ 'chatgpt.com', 'cloudflare.com' ],
+		top_heat: [ { name: 'chatgpt.com', heat: 6.1 } ] };
 	default: return { ok: true };
 	}
 }
@@ -310,6 +322,32 @@ const node = panel.render(data);
 document.getElementById('view').appendChild(node);
 await sleep(50);
 check('panel rendered', !!document.getElementById('oxidns-setting-download-proxy'));
+
+// ------------------------------------------------------------ prewarm panel
+// Phase 2 adds an independent warm-keeper toggle and a read-only status panel
+// fed by the warm_keeper_status RPC. Both must render from real load() data.
+calls.length = 0;
+const pwPanel = await L.require('view.oxidns.parts.prewarm');
+const pwData = await pwPanel.load();
+check('prewarm: load carries warm status', pwData && pwData.warm_status && pwData.warm_status.health === 'READY',
+	JSON.stringify(pwData && pwData.warm_status));
+const pwNode = pwPanel.render(pwData);
+document.getElementById('view').appendChild(pwNode);
+await sleep(50);
+check('prewarm: independent warm keeper toggle rendered',
+	!!document.getElementById('oxidns-prewarm-warm-keeper'));
+check('prewarm: warm keeper toggle reflects saved value',
+	document.getElementById('oxidns-prewarm-warm-keeper')?.checked === true);
+const pwText = document.getElementById('view').textContent;
+check('prewarm: dynamic pool status rendered', /Dynamic warm keeper status/.test(pwText));
+check('prewarm: switch and process state rendered', /Enabled \/ Running/.test(pwText), pwText);
+check('prewarm: health sub-checks rendered', /local \/ TCP \/ UDP/.test(pwText), pwText);
+check('prewarm: last cold-domain check rendered', /2026-12-17 \/ 2/.test(pwText), pwText);
+check('prewarm: promoted domains shown in status', /chatgpt\.com/.test(pwText));
+const pwStatusCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'warm_keeper_status');
+check('prewarm: warm_keeper_status RPC issued once', pwStatusCalls.length === 1, String(pwStatusCalls.length));
+// Remove only this panel; leave the settings panel DOM for the helpers below.
+pwNode.remove();
 
 // ------------------------------------------------------------ helpers
 function revealOf(input) {

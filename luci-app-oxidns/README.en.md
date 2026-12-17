@@ -95,8 +95,8 @@ Prewarming walks the domain list and sends A, AAAA and HTTPS (TYPE65) queries to
 | Enabled | yes |
 | Protocol | `auto`: UDP first, retry over TCP only if a whole UDP batch got no answer; UDP/TCP can also be pinned |
 | Target | derived from the `udp_server` / `tcp_server` `listen` in `config.yaml`: wildcard bind → `127.0.0.1:port`, concrete bind → that IP |
-| Interval | 1200 seconds (~20 minutes, must be below the cache `lazy_cache_ttl`) |
-| List | 75 bundled domains, editable in the page |
+| Interval | 300 seconds (must be below the cache `lazy_cache_ttl`; the template uses 900s = 3 × the interval, tolerating 2 consecutive failed passes) |
+| List | 108 bundled domains, editable in the page |
 | Concurrency | 4 |
 | Query timeout / retries | 2 seconds / 1 |
 
@@ -106,13 +106,23 @@ Three things make prewarming effective:
 - the "Current target" shown in the page matches the listener's `listen` value; override only in "Advanced: manual target" if you really must;
 - the router has `dig` (provided by `bind-dig`, installed automatically as a package dependency).
 
-**The interval must be shorter than the cache's `lazy_cache_ttl`** (1800s in the template): entries enter the stale window after their TTL, and a pass landing inside that window triggers a background refresh so the cache never goes cold. A longer interval (the old 3000s) lets entries expire before the next pass and leaves a cold gap. The page warns in real time based on the detected `lazy_cache_ttl`.
+**The interval must be shorter than the cache's `lazy_cache_ttl`** (900s in the template): entries enter the stale window after their TTL, and a pass landing inside that window triggers a background refresh so the cache never goes cold. A longer interval (the old 3000s) lets entries expire before the next pass and leaves a cold gap. The page warns in real time based on the detected `lazy_cache_ttl`.
 
 Prewarming always uses `dig` with an explicit `@IP -p PORT`. BusyBox `nslookup` is not used: its custom-port syntax differs across builds (`-port`, `-p`, or unsupported), which could send queries to port 53 and warm nothing.
 
 The main panel shows the derived "Current target" read-only. Only expand "Advanced: manual target" to override: `Protocol` (auto/UDP/TCP), `Server IP` (loopback or a private address of this device; the LAN address is detected from `network.lan.ipaddr`), and `Port` (`0` = follow config.yaml). Leaving an advanced field empty / at 0 restores "follow config": the corresponding UCI option is deleted, so later changes to the `listen` port are picked up automatically. `Run now` ignores the enable switch and always runs one pass. An interval of `0` runs once at service start.
 
 The log line `answered N/M` means only that `dig` got a reply — it is not a count of cache refills. Queries hitting the fresh/stale window may be served from cache without going upstream.
+
+### Dynamic warm keeper (phase 2)
+
+Phase 2 is controlled by its own UCI switch, `oxidns.prewarm.warm_keeper`, independent of the fixed list. Each cycle it discovers high-frequency domains from the query recorder and computes A5 heat `H = 0.5×N0-5min + 0.3×N5-15min + 0.2×N15-30min`. Promotion counts distinct calendar days (`H>=3` on 3 days), warms only domains explicitly classified as foreign by OxiDNS, and skips unclassified candidates. The promoted pool is checked once per day; a domain with no genuine client query for 15 days is dropped. The dynamic pool has no size cap.
+
+Current thresholds: `H>=3`, `PROMOTE_HOT_DAYS=3`, `EXPIRE_COLD_DAYS=15`, `HEAT_WINDOW=1800s`, 20% pre-expiry refresh (`FRAC=80`), 200 records per API page, 30 days of retained state. They can be overridden with the matching `WK_*` environment variables; the UI exposes only the switch and status.
+
+Scheduling uses TTL tiers T1–T5 with priority `P = H × T` and a hybrid lifecycle: **when `TTL < lazy_cache_ttl`, Fresh entries are never deleted and are refreshed only after they turn stale; when `TTL >= lazy_cache_ttl` there is no stale phase, so an entry is deleted before the query only once less than 20% of its lifetime remains**. A paginated API read is trusted only when no page failed; PARTIAL snapshots never drive cold-expiry decisions. Every keeper-issued query is stamped so it cannot be mistaken for client interest. The health gate no longer checks for the dae process: a local DNS probe, a TCP HEAD probe and a UDP DNS probe are required. Local plus either external probe gives DEGRADED; all three give READY (two consecutive cycles are needed). Probe targets can be overridden with `WK_HEALTH_TCP_URL` / `WK_HEALTH_UDP_TARGETS`.
+
+After saving, both warmer processes pick up the new switch within five seconds; no OxiDNS restart is needed. The "Dynamic warm keeper status" panel shows the switch/process state, health sub-checks, the promoted pool and the last cold-domain check.
 
 Verify it:
 

@@ -610,3 +610,21 @@ msgstr "停止采集器失败"
 
 msgid "Read-only access: settings, service control, and history clearing are disabled."
 msgstr "只读访问：设置、服务控制和清除历史均不可用。"
+
+msgid "Running"
+msgstr "运行"
+
+msgid "Sleeping"
+msgstr "睡眠"
+
+msgid "Waiting"
+msgstr "等待"
+
+msgid "Zombie"
+msgstr "僵尸"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Idle"
+msgstr "空闲"

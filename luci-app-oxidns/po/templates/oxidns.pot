@@ -1331,3 +1331,54 @@ msgstr ""
 msgid "standard"
 msgstr ""
 
+
+msgid "Ready"
+msgstr ""
+
+msgid "Degraded"
+msgstr ""
+
+msgid "Not ready"
+msgstr ""
+
+msgid "Never"
+msgstr ""
+
+msgid "none yet"
+msgstr ""
+
+msgid "Dynamic warm keeper status"
+msgstr ""
+
+msgid "Active / promoted / candidates"
+msgstr ""
+
+msgid "Last warm pass"
+msgstr ""
+
+msgid "%s of %s queries, %s refreshed before expiry, at %s"
+msgstr ""
+
+msgid "Promoted domains"
+msgstr ""
+
+msgid "Hottest candidates"
+msgstr ""
+
+msgid "This pool is discovered automatically from query history. Only foreign domains are warmed; the counters update each cycle."
+msgstr ""
+
+msgid "Enable dynamic warm keeper"
+msgstr ""
+
+msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
+msgstr ""
+
+msgid "Switch / process"
+msgstr ""
+
+msgid "Health checks"
+msgstr ""
+
+msgid "Last cold-domain check"
+msgstr ""

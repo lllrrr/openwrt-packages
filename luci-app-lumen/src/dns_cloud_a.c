@@ -346,7 +346,9 @@ int lumen_dns_tencentcloud(bool is_del, const char *id, const char *ukey,
 	         id, ukey, json_object_to_json_string_ext(lq, JSON_C_TO_STRING_PLAIN), &lresp);
 	json_object_put(lq);
 
-	uint64_t rec_id = 0;
+	uint64_t rec_id = 0, rec_other_line = 0;
+	uint64_t dup_ids[8];
+	size_t dup_cnt = 0;
 	struct json_object *robj = NULL, *rarr = NULL;
 	if (tc3_resp_ok(lresp.json, &robj, err, err_sz) && robj &&
 	    json_object_object_get_ex(robj, "RecordList", &rarr) && json_object_is_type(rarr, json_type_array)) {
@@ -355,19 +357,28 @@ int lumen_dns_tencentcloud(bool is_del, const char *id, const char *ukey,
 			if (!json_object_object_get_ex(it, "RecordId", &idv)) continue;
 			uint64_t rid = json_object_get_uint64(idv);
 			const char *iv = jstr(it, "Value");
+			const char *ln = jstr(it, "Line");
+			bool def_line = (!ln || !ln[0] || strcmp(ln, "默认") == 0);
 			if (is_del && (!val || !val[0] || (iv && strcmp(iv, val) == 0))) {
 				char dpay[256];
 				snprintf(dpay, sizeof(dpay), "{\"Domain\":\"%s\",\"RecordId\":%llu}", root, (unsigned long long)rid);
 				lumen_http_resp_t dresp;
 				tc3_call(tc_dom, "dnspod", "2021-03-23", "DeleteRecord", id, ukey, dpay, &dresp);
 				lumen_http_resp_free(&dresp);
-			} else if (!rec_id) {
+			} else if (def_line && !rec_id) {
 				rec_id = rid;
+			} else if (!def_line) {
+				/* 其他线路（如电信/联通）的记录不在本插件管理范围，仅作兜底对象 */
+				if (!rec_other_line) rec_other_line = rid;
+			} else if (strcmp(rtype, "TXT") != 0 && dup_cnt < sizeof(dup_ids) / sizeof(dup_ids[0])) {
+				/* 默认线路下同一子域同类型只保留一条：先记录，等更新成功后再删除 */
+				dup_ids[dup_cnt++] = rid;
 			}
 		}
 	}
 	lumen_http_resp_free(&lresp);
 	if (is_del) return 0;
+	if (!rec_id) rec_id = rec_other_line;
 
 	struct json_object *mq = json_object_new_object();
 	json_object_object_add(mq, "Domain", json_object_new_string(root));
@@ -387,6 +398,17 @@ int lumen_dns_tencentcloud(bool is_del, const char *id, const char *ukey,
 	json_object_put(mq);
 	bool ok = tc3_resp_ok(mresp.json, NULL, err, err_sz);
 	lumen_http_resp_free(&mresp);
+
+	/* 更新成功后清理同子域同类型的残留记录（如旧 DDNS 客户端遗留），避免解析到过期地址 */
+	if (ok) {
+		for (size_t i = 0; i < dup_cnt; i++) {
+			char dpay[256];
+			snprintf(dpay, sizeof(dpay), "{\"Domain\":\"%s\",\"RecordId\":%llu}", root, (unsigned long long)dup_ids[i]);
+			lumen_http_resp_t dresp;
+			tc3_call(tc_dom, "dnspod", "2021-03-23", "DeleteRecord", id, ukey, dpay, &dresp);
+			lumen_http_resp_free(&dresp);
+		}
+	}
 	return ok ? 0 : -1;
 }
 

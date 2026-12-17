@@ -119,8 +119,8 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 | 启用 | 开 |
 | 协议 | `auto`：先 UDP，整轮无应答才用 TCP 重试；也可固定 UDP / TCP |
 | 目标 | 从 `config.yaml` 的 `udp_server` / `tcp_server` `listen` 推导：通配绑定→`127.0.0.1:端口`，绑定具体 IP→该 IP |
-| 周期 | 1200 秒（约 20 分钟，须小于缓存 `lazy_cache_ttl`） |
-| 清单 | 包内默认 75 个域名，可在页面增删 |
+| 周期 | 300 秒（须小于缓存 `lazy_cache_ttl`；模板为 900 秒 = 3 × 周期，可容忍连续 2 轮失败） |
+| 清单 | 包内默认 108 个域名，可在页面增删 |
 | 并发 | 4 |
 | 单次查询超时 / 重试 | 2 秒 / 1 次 |
 
@@ -130,13 +130,23 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 - 页面"当前目标"显示的协议/地址/端口与 `config.yaml` 的 `listen` 一致；只有确实要覆盖时才在"高级：手动指定目标"里填；
 - 路由器上有 `dig`（由 `bind-dig` 提供，已作为本插件依赖自动安装）。
 
-**周期必须小于缓存的 `lazy_cache_ttl`**（模板为 1800 秒）：条目在 `TTL` 之后进入 stale 窗口，预热落在窗口内会触发后台刷新，缓存实际不断档。若周期大于 `lazy_cache_ttl`（旧的 3000 秒），条目会在下一轮预热前过期，出现冷真空期。页面会按检测到的 `lazy_cache_ttl` 实时提示当前周期是否合适。
+**周期必须小于缓存的 `lazy_cache_ttl`**（模板为 900 秒）：条目在 `TTL` 之后进入 stale 窗口，预热落在窗口内会触发后台刷新，缓存实际不断档。若周期大于 `lazy_cache_ttl`（旧的 3000 秒），条目会在下一轮预热前过期，出现冷真空期。页面会按检测到的 `lazy_cache_ttl` 实时提示当前周期是否合适。
 
 预热固定使用 `dig` 指定 `@IP -p 端口` 查询，不再使用 BusyBox `nslookup`：不同固件的 `nslookup` 自定义端口写法不一致（`-port` / `-p` / 不支持），可能导致查询落到 53 端口而预热无效。
 
 页面主区只读显示推导出的"当前目标"。需要覆盖时才展开"高级：手动指定目标"：`协议`（auto/UDP/TCP）、`Server IP`（回环或本机 RFC1918 私有地址，LAN 地址由后端从 `network.lan.ipaddr` 探测）、`端口`（`0` = 跟随 config.yaml）。高级项留空 / 为 0 即恢复"跟随配置"，UCI 中对应选项会被删除，后续改 `config.yaml` 监听口会自动跟上。`Run now` 不受总开关影响，可随时手动执行一轮。周期填 `0` 表示服务启动时执行一次。
 
 日志里的 `answered N/M` 只表示 dig 拿到了应答，不等同于"回源刷新了 N 条缓存"——落在 fresh/stale 窗口内的查询可能直接由缓存应答、并不回源。
+
+### 动态预热（Warm Keeper）
+
+阶段二由独立的 UCI 开关 `oxidns.prewarm.warm_keeper` 控制，与固定清单互不影响。它在每轮从查询记录里发现高频域名，按 A5 窗口计算热度 `H = 0.5×N0-5min + 0.3×N5-15min + 0.2×N15-30min`，只按不同自然日累计晋升天数（`H>=3` 且连续 3 天晋升），只预热被 OxiDNS 明确判定为国外的域名；分类不明时跳过。晋升池每 24 小时做一次冷域名检查，连续 15 天没有真实客户端查询即退出。动态池不设数量上限。
+
+当前阈值：`H>=3`、`PROMOTE_HOT_DAYS=3`、`EXPIRE_COLD_DAYS=15`、`HEAT_WINDOW=1800s`、提前刷新 `20%`（`FRAC=80`）、分页每页 200 条、单实例状态保留 30 天。以上可用同名 `WK_*` 环境变量覆盖，UI 只暴露开关和状态，不改这些数值。
+
+调度按 TTL 分级 T1–T5，优先级 `P = H × T`，采用混合生命周期策略：**`TTL < lazy_cache_ttl` 时 Fresh 阶段不删缓存、不主动刷新，等进入 stale 后再 dig 触发后台刷新；`TTL >= lazy_cache_ttl` 时没有 stale 窗口，剩余寿命低于 20% 才先删条目再 dig**。API 分页只在中途无失败时被视为完整快照，PARTIAL 时不落冷域名决策。所有由 keeper 自己发出的查询都会写入预热戳，避免污染冷域名判定。健康检查不依赖 dae 进程：本地监听 DNS 探测、TCP HEAD、UDP DNS 三项都通过才进入 READY（连续两轮），本地+任一外链通过为 DEGRADED；探测目标可用 `WK_HEALTH_TCP_URL` / `WK_HEALTH_UDP_TARGETS` 覆盖。
+
+保存开关后，两个预热进程都会在 5 秒内读取到新值，无需重启 OxiDNS。预热页的“动态预热状态”显示开关/进程状态、健康分项、晋升池和上次冷域名检查结果。
 
 验证预热：
 
