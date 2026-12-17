@@ -4233,13 +4233,15 @@ emit_warm_keeper_status() {
 		fi
 	done
 	# Health sub-checks are written by the keeper on every cycle.
-	WKSD_LOCAL=0; WKSD_TCP=0; WKSD_UDP=0
+	WKSD_LOCAL=0; WKSD_TCP=0; WKSD_UDP=0; WKSD_PASSES=0
 	if [ -r "$WKSD_STATE_DIR/health.detail" ]; then
 		WKSD_HD="$(cat "$WKSD_STATE_DIR/health.detail" 2>/dev/null)"
 		case "$WKSD_HD" in *local=1*) WKSD_LOCAL=1 ;; esac
 		case "$WKSD_HD" in *tcp=1*) WKSD_TCP=1 ;; esac
 		case "$WKSD_HD" in *udp=1*) WKSD_UDP=1 ;; esac
+		WKSD_PASSES="$(printf '%s' "$WKSD_HD" | sed -n 's/.*passes=\([0-9][0-9]*\).*/\1/p' | head -1)"
 	fi
+	case "$WKSD_PASSES" in ''|*[!0-9]*) WKSD_PASSES=0 ;; esac
 	# Last cold-expiry run: date<TAB>dropped<TAB>ok.
 	WKSD_EXPIRY_DATE=''; WKSD_EXPIRY_DROPPED=0; WKSD_EXPIRY_OK=0; WKSD_EXPIRY_STATE=''
 	if [ -r "$WKSD_STATE_DIR/expiry.state" ]; then
@@ -4262,6 +4264,7 @@ emit_warm_keeper_status() {
 
 	# metrics.json is written with tmp+mv by the keeper. Extract scalars defensively.
 	WKSD_LAST_OK=0; WKSD_LAST_TOTAL=0; WKSD_LAST_PREFLUSH=0; WKSD_LAST_PLANNED=0; WKSD_LAST_TS=0
+	WKSD_LAST_STAGE=''; WKSD_LAST_REASON=''
 	if [ -r "$WKSD_STATE_DIR/metrics.json" ]; then
 		WKSD_METRICS="$(cat "$WKSD_STATE_DIR/metrics.json" 2>/dev/null)"
 		WKSD_LAST_OK="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"ok"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
@@ -4269,6 +4272,12 @@ emit_warm_keeper_status() {
 		WKSD_LAST_PREFLUSH="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"preflush"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
 		WKSD_LAST_PLANNED="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"preflush_planned"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
 		WKSD_LAST_TS="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"ts"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)"
+		# stage/reason are fixed ASCII tokens written by the keeper. Whitelist
+		# them before emitting into JSON so a corrupted file cannot break it.
+		WKSD_LAST_STAGE="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"stage"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+		WKSD_LAST_REASON="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+		case "$WKSD_LAST_STAGE" in warm|health|discover|build) ;; *) WKSD_LAST_STAGE='' ;; esac
+		case "$WKSD_LAST_REASON" in gate_down|api_auth|recorder_partial|discover_failed|build_failed|warm_failed|'') ;; *) WKSD_LAST_REASON='' ;; esac
 	fi
 	for WKSD_V in WKSD_LAST_OK WKSD_LAST_TOTAL WKSD_LAST_PREFLUSH WKSD_LAST_PLANNED WKSD_LAST_TS; do
 		case "$(eval "printf '%s' \"\$$WKSD_V\"")" in
@@ -4302,13 +4311,17 @@ emit_warm_keeper_status() {
 	printf '"enabled":%s,"running":%s' "$WKSD_ENABLED" "$WKSD_RUNNING"
 	printf ',"health":'
 	json_string "$WKSD_HEALTH"
-	printf ',"health_local":%s,"health_tcp":%s,"health_udp":%s' \
-		"$WKSD_LOCAL" "$WKSD_TCP" "$WKSD_UDP"
+	printf ',"health_local":%s,"health_tcp":%s,"health_udp":%s,"health_passes":%s' \
+		"$WKSD_LOCAL" "$WKSD_TCP" "$WKSD_UDP" "$WKSD_PASSES"
 	printf ',"active":%s,"promoted":%s,"heat_candidates":%s' \
 		"${WKSD_ACTIVE:-0}" "${WKSD_PROMOTED:-0}" "${WKSD_HEAT:-0}"
 	printf ',"last_warm_ok":%s,"last_warm_total":%s,"last_preflush":%s,"last_preflush_planned":%s,"last_run":%s' \
 		"${WKSD_LAST_OK:-0}" "${WKSD_LAST_TOTAL:-0}" "${WKSD_LAST_PREFLUSH:-0}" \
 		"${WKSD_LAST_PLANNED:-0}" "${WKSD_LAST_TS:-0}"
+	printf ',"last_stage":'
+	json_string "$WKSD_LAST_STAGE"
+	printf ',"last_reason":'
+	json_string "$WKSD_LAST_REASON"
 	printf ',"last_expiry_date":'
 	json_string "$WKSD_EXPIRY_DATE"
 	printf ',"last_expiry_dropped":%s,"last_expiry_ok":%s,"last_expiry_state":' \

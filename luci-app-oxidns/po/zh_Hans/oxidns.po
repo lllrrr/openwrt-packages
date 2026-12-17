@@ -1367,8 +1367,8 @@ msgstr "已晋升域名"
 msgid "Hottest candidates"
 msgstr "最热候选"
 
-msgid "This pool is discovered automatically from query history. Only foreign domains are warmed; the counters update each cycle."
-msgstr "此域名池从查询历史自动发现，仅预热国外域名；计数每轮更新。"
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
+msgstr "此域名池每 5 分钟从查询历史自动发现并预热，仅预热国外域名；「立即预热」只执行固定列表，不会更新本池。冷域名淘汰每天自动运行一次，无需手工操作。健康状态：本地探测失败为「不良」，部分通过为「降级」，连续两轮全部通过为「健康」。"
 
 msgid "Enable dynamic warm keeper"
 msgstr "启用动态预热"
@@ -1384,3 +1384,69 @@ msgstr "健康检查"
 
 msgid "Last cold-domain check"
 msgstr "上次冷域名检查"
+
+msgid "pass"
+msgstr "通过"
+
+msgid "fail"
+msgstr "未通过"
+
+msgid "Three checks passed in two consecutive rounds; current status is healthy"
+msgstr "三项检查连续两轮全部通过，当前状态健康"
+
+msgid "Local resolver probe failed; warming is paused"
+msgstr "本地解析探测失败，预热已暂停"
+
+msgid "Neither external probe passed; waiting for TCP or UDP"
+msgstr "两个外部探测均未通过，等待 TCP 或 UDP 恢复"
+
+msgid "First round fully passed (%s of 2); waiting for the second round"
+msgstr "第一轮已全部通过（%s / 2），等待第二轮确认"
+
+msgid "One or more checks failed; two consecutive full rounds are required for healthy"
+msgstr "有检查项未通过，需连续两轮全部通过才算健康"
+
+msgid "Last cycle"
+msgstr "上一轮"
+
+msgid "Never ran"
+msgstr "从未运行"
+
+msgid "Completed normally"
+msgstr "正常完成"
+
+msgid "Stopped at %s: %s"
+msgstr "停在 %s：%s"
+
+msgid "Health check"
+msgstr "健康检查"
+
+msgid "Discovery"
+msgstr "域名发现"
+
+msgid "Pool build"
+msgstr "构建预热池"
+
+msgid "Warming"
+msgstr "预热执行"
+
+msgid "Health gate not ready"
+msgstr "健康检查未通过"
+
+msgid "API authentication failed"
+msgstr "API 鉴权失败"
+
+msgid "Query recorder incomplete (API unreachable)"
+msgstr "查询记录不完整（API 不可达）"
+
+msgid "Discovery failed"
+msgstr "域名发现失败"
+
+msgid "Pool build failed"
+msgstr "预热池构建失败"
+
+msgid "Warming failed"
+msgstr "预热执行失败"
+
+msgid "Unknown error"
+msgstr "未知错误"

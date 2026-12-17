@@ -168,9 +168,10 @@ function ubusReply(obj, method, params) {
 		listener_port: '5335', listener_server: '127.0.0.1', lazy_cache_ttl: '900',
 		content: 'github.com\n' };
 	case 'luci.oxidns.warm_keeper_status': return { ok: true, enabled: true, running: true,
-		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1,
+		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1, health_passes: 2,
 		active: 3, promoted: 2, heat_candidates: 5, last_warm_ok: 8, last_warm_total: 9,
 		last_preflush: 1, last_preflush_planned: 2, last_run: 1760000000,
+		last_stage: 'warm', last_reason: '',
 		last_expiry_date: '2026-12-17', last_expiry_dropped: 2, last_expiry_ok: 1,
 		last_expiry_state: 'COMPLETE',
 		promoted_domains: [ 'chatgpt.com', 'cloudflare.com' ],
@@ -341,11 +342,26 @@ check('prewarm: warm keeper toggle reflects saved value',
 const pwText = document.getElementById('view').textContent;
 check('prewarm: dynamic pool status rendered', /Dynamic warm keeper status/.test(pwText));
 check('prewarm: switch and process state rendered', /Enabled \/ Running/.test(pwText), pwText);
-check('prewarm: health sub-checks rendered', /local \/ TCP \/ UDP/.test(pwText), pwText);
+check('prewarm: health sub-checks rendered as pass/fail chips',
+	/local \u2713[\s\S]*TCP \u2713[\s\S]*UDP \u2713/.test(pwText), pwText);
+check('prewarm: healthy reason explains two consecutive rounds',
+	/consecutive rounds; current status is healthy/.test(pwText), pwText);
+check('prewarm: last cycle completed normally', /Completed normally/.test(pwText), pwText);
 check('prewarm: last cold-domain check rendered', /2026-12-17 \/ 2/.test(pwText), pwText);
 check('prewarm: promoted domains shown in status', /chatgpt\.com/.test(pwText));
 const pwStatusCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'warm_keeper_status');
 check('prewarm: warm_keeper_status RPC issued once', pwStatusCalls.length === 1, String(pwStatusCalls.length));
+// r53: a flash notice consumed by load() must be rendered into the status node.
+window.sessionStorage.setItem('oxidns-prewarm-notice', 'Prewarm settings saved.');
+const pwFlashed = await pwPanel.load();
+check('prewarm: load exposes flash notice', pwFlashed && pwFlashed.flash_notice === 'Prewarm settings saved.',
+	JSON.stringify(pwFlashed && pwFlashed.flash_notice));
+check('prewarm: load consumes flash notice',
+	window.sessionStorage.getItem('oxidns-prewarm-notice') === null);
+const pwFlashNode = pwPanel.render(pwFlashed);
+check('prewarm: flash notice rendered after reload',
+	/Prewarm settings saved\./.test(pwFlashNode.textContent), pwFlashNode.textContent);
+pwFlashNode.remove();
 // Remove only this panel; leave the settings panel DOM for the helpers below.
 pwNode.remove();
 

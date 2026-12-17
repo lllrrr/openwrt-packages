@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) | **English**
 
-[![Version](https://img.shields.io/badge/version-v1.9.9-5e72e4.svg)](https://github.com/sukibayashi/luci-app-yukika/releases)
+[![Version](https://img.shields.io/badge/version-v1.9.10-5e72e4.svg)](https://github.com/sukibayashi/luci-app-yukika/releases)
 [![OpenWrt](https://img.shields.io/badge/ImmortalWrt%20%2F%20OpenWrt-24.10%2B-00b5e2.svg)](https://immortalwrt.org/)
 [![Sing-Box](https://img.shields.io/badge/sing--box-1.12%2B-6f42c1.svg)](https://sing-box.sagernet.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-28a745.svg)](./LICENSE)
@@ -23,7 +23,8 @@
 - **Custom Per-Domain Shunt Rules**
   - Force specific domains or IP/CIDR targets through any individual node (regardless of protocol), Main Proxy, Direct WAN, or Reject.
   - On-demand outbound loading: only the active main node and nodes referenced by enabled shunt rules are injected into `sing-box`. Node dropdowns automatically sort by measured latency with `IP:port` labels, and subscription refreshes auto-rebind referenced nodes cleanly.
-- **Stability & Anti-Lag Tuning (`v1.9.9`)**
+- **Stability & Anti-Lag Tuning (`v1.9.10`)**
+  - **Bilibili Live Streaming & CDN Direct Bypass**: Adds `bilivideo.com`, `bilivideo.cn`, `bilivideo.net`, `biliapi.net`, `biliapi.com`, `acgvideo.com`, and `b23.tv` to the default direct domain list so live push/pull CDNs and streaming APIs always resolve via local direct DNS with zero routing drift.
   - **Battle.net / Blizzard Login & Windows Update Direct Bypass**: Adds Battle.net / Blizzard core, CDN & login verification domains (`battle.net`, `blizzard.com`, `blz-contentstack.com`, `blzddist1/2-a.akamaihd.net`, `bnetcmsus-a.akamaihd.net`, `blizzard-api/client-api.arkoselabs.com`), NetEase OAuth static domains (`126.net`, `127.net`, `163yun.com`, `netstatic.net`), `windowsupdate.com`, plus direct CIDRs `223.252.234.0/24` and `137.221.64.0/24` — fixing `geoip-cn` subnet gaps and dual-IP login failures on Battle.net.
   - **2-Second Instant Node Hot-Switch (procd `service_stopped()` Fix)**: Moves process cleanup to the standard post-kill `service_stopped()` hook and skips redundant double `dnsmasq` restarts during node switches — eliminating the 20s LuCI RPC timeout and delivering instant in-place UI status updates with live loading feedback.
   - **Universal Remote DNS (`8.8.8.8:53`) + EdgeTunnel Auto-Safeguard**: Defaults remote DNS to `TCP DNS over Proxy` (`8.8.8.8:53`) to avoid HTTP/2 DoH-over-tunnel stalls while remaining 100% compatible with Cloudflare EdgeTunnel nodes (which forbid outbound connections to `1.1.1.1`; automatically falls back to `8.8.8.8` even if `1.1.1.1` is manually configured on a VLESS-WS node).

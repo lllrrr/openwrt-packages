@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./README_EN.md)
 
-[![Version](https://img.shields.io/badge/version-v1.9.9-5e72e4.svg)](https://github.com/sukibayashi/luci-app-yukika/releases)
+[![Version](https://img.shields.io/badge/version-v1.9.10-5e72e4.svg)](https://github.com/sukibayashi/luci-app-yukika/releases)
 [![OpenWrt](https://img.shields.io/badge/ImmortalWrt%20%2F%20OpenWrt-24.10%2B-00b5e2.svg)](https://immortalwrt.org/)
 [![Sing-Box](https://img.shields.io/badge/sing--box-1.12%2B-6f42c1.svg)](https://sing-box.sagernet.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-28a745.svg)](./LICENSE)
@@ -23,7 +23,8 @@
 - **自定义按域名分流规则（独立节点指定）**
   - 可将指定网站域名或 IP/CIDR 强制路由到任意已导入节点（不限协议）、主代理、宽带直连或拦截。
   - 按需加载：仅主节点与已启用分流规则实际引用的节点会写入配置；下拉框按真连接延迟自动排序并展示 `IP:端口`；订阅刷新自动按备注与地址无缝续接。
-- **稳定性与防卡顿深度调优 (`v1.9.9`)**
+- **稳定性与防卡顿深度调优 (`v1.9.10`)**
+  - **Bilibili 直播推拉流全域名直连补齐**：新增 `bilivideo.com`、`bilivideo.cn`、`bilivideo.net`、`biliapi.net`、`biliapi.com`、`acgvideo.com`、`b23.tv` 直连规则，确保直播推流（SRT/RTMP/HTTPS）、拉流 CDN 与接口解析 100% 走本地直连 DNS，避免偶发解析偏移。
   - **暴雪战网登录 + Windows Update 全链路直连补齐**：新增暴雪战网核心与风控校验域名（`battle.net`、`blizzard.com`、`blz-contentstack.com`、`blzddist1/2-a.akamaihd.net`、`bnetcmsus-a.akamaihd.net`、`blizzard-api/client-api.arkoselabs.com`）、网易授权辅助域（`126.net`、`127.net`、`163yun.com`、`netstatic.net`）、`windowsupdate.com` 及 `223.252.234.0/24`、`137.221.64.0/24` 直连 CIDR，彻底修复 `geoip-cn` 网段空洞与登录双出口 IP 分裂导致的战网登录失败问题。
   - **2 秒无感秒切节点（修复 procd 停止等待超时）**：将停止清理移入标准 `service_stopped()` 钩子并在热切换期间保留 `dnsmasq` 接管配置免重复重启，彻底消除节点切换 20 秒 RPC 超时与界面无刷新问题，点击「切换启用」即可在 2 秒内完成热切换并即时更新状态。
   - **全协议通用远端 DNS (`8.8.8.8:53`) + EdgeTunnel 自动防呆**：默认远端 DNS 采用 `TCP DNS over Proxy`（`8.8.8.8:53`），避免隧道内套 DoH HTTP/2 长连接假死，同时彻底解决 Cloudflare EdgeTunnel 节点无法反连 `1.1.1.1` 导致的断网问题（若手动配置 `1.1.1.1` 并切至 EdgeTunnel 亦会自动安全回退至 `8.8.8.8`）。

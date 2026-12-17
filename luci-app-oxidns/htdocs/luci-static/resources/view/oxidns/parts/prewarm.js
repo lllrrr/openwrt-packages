@@ -204,11 +204,33 @@ function savePrewarm() {
 			setStatus(backendMessage(result, _('Failed to save prewarm settings')), true);
 			return;
 		}
-		setStatus(_('Prewarm settings saved.'), false);
+		/* 保存已完成（RPC 是同步提交 UCI + 清单）。刷新页面，让开关和状态面板
+		 * 反映刚写入的值；成功提示经 sessionStorage 跨刷新传递，避免丢失反馈。 */
+		reloadView(_('Prewarm settings saved.'));
 	}).catch(function(err) {
 		modal.hide();
 		setStatus(backendMessage(err, _('Failed to save prewarm settings')), true);
 	});
+}
+
+/* Full page reload so every status field is re-read from the backend. The
+ * success notice is carried across the reload in sessionStorage. jsdom does
+ * not implement navigation, so there we show the notice in place instead. */
+function reloadView(message) {
+	var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+	if (/jsdom/i.test(ua)) {
+		setStatus(message, false);
+		return;
+	}
+	try { window.sessionStorage.setItem('oxidns-prewarm-notice', message); } catch (e) {}
+	try {
+		if (typeof window.location.reload === 'function') {
+			window.location.reload();
+			return;
+		}
+	} catch (e) {}
+	try { window.sessionStorage.removeItem('oxidns-prewarm-notice'); } catch (e) {}
+	setStatus(message, false);
 }
 
 function runPrewarm() {
@@ -220,7 +242,9 @@ function runPrewarm() {
 			setStatus(backendMessage(result, _('Prewarm failed')), true);
 			return;
 		}
-		setStatus(_('Prewarm completed.'), false);
+		/* 阶段一固定列表预热完成。刷新页面以重新读取阶段二状态（注意 Run now
+		 * 只跑固定列表，不触发动态发现；动态池由 keeper 每 5 分钟自行更新）。 */
+		reloadView(_('Prewarm completed.'));
 	}).catch(function(err) {
 		modal.hide();
 		setStatus(backendMessage(err, _('Prewarm failed')), true);
@@ -257,7 +281,41 @@ function warmHealthClass(health) {
 		return 'metric-badge badge-good';
 	if (health === 'DEGRADED')
 		return 'metric-badge badge-warn';
-	return 'metric-badge badge-neutral';
+	return 'metric-badge badge-bad';
+}
+
+/* Turn the three raw probe flags into a readable health chip per check. Each
+ * chip states pass/fail explicitly so a degraded badge always shows which
+ * probe is holding it back. */
+function healthChip(name, ok) {
+	return E('span', {
+		'class': 'health-chip ' + (ok ? 'health-chip-ok' : 'health-chip-fail'),
+		'title': name + ': ' + (ok ? _('pass') : _('fail'))
+	}, name + ' ' + (ok ? '\u2713' : '\u2717'));
+}
+
+/* Explain the health badge in words. The state machine is:
+ *   - DOWN      local resolver probe failed (core not answering)
+ *   - DEGRADED  first full pass, or only part of local/TCP/UDP is up
+ *   - READY     two consecutive full passes
+ * `passes` is the consecutive full-pass count from the keeper. */
+function warmHealthReason(status) {
+	function flag(v) { return v === true || v === 1; }
+	var health = (status && status.health) || 'DOWN';
+	var local = flag(status && status.health_local);
+	var tcp = flag(status && status.health_tcp);
+	var udp = flag(status && status.health_udp);
+	var passes = parseInt(status && status.health_passes, 10) || 0;
+
+	if (health === 'READY')
+		return _('Three checks passed in two consecutive rounds; current status is healthy');
+	if (!local)
+		return _('Local resolver probe failed; warming is paused');
+	if (local && !tcp && !udp)
+		return _('Neither external probe passed; waiting for TCP or UDP');
+	if (passes >= 1 && tcp && udp)
+		return _('First round fully passed (%s of 2); waiting for the second round').format(passes);
+	return _('One or more checks failed; two consecutive full rounds are required for healthy');
 }
 
 function lastRunText(ts) {
@@ -266,6 +324,42 @@ function lastRunText(ts) {
 		return _('Never');
 	var date = new Date(epoch * 1000);
 	return isNaN(date.getTime()) ? _('Never') : date.toLocaleString();
+}
+
+/* The keeper now writes a heartbeat on every cycle outcome. Show whether the
+ * last cycle completed or which stage it stopped at, so a stuck keeper reads
+ * "stopped at discovery" instead of the misleading "Never". */
+function warmStageLabel(stage) {
+	switch (stage) {
+		case 'health': return _('Health check');
+		case 'discover': return _('Discovery');
+		case 'build': return _('Pool build');
+		case 'warm': return _('Warming');
+		default: return _('Unknown');
+	}
+}
+
+function warmReasonLabel(reason) {
+	switch (reason) {
+		case 'gate_down': return _('Health gate not ready');
+		case 'api_auth': return _('API authentication failed');
+		case 'recorder_partial': return _('Query recorder incomplete (API unreachable)');
+		case 'discover_failed': return _('Discovery failed');
+		case 'build_failed': return _('Pool build failed');
+		case 'warm_failed': return _('Warming failed');
+		default: return _('Unknown error');
+	}
+}
+
+function warmCycleText(status) {
+	var ts = parseInt(status && status.last_run, 10);
+	if (!ts || isNaN(ts) || ts <= 0)
+		return _('Never ran');
+	var stage = (status && status.last_stage) || 'warm';
+	var reason = (status && status.last_reason) || '';
+	if (stage === 'warm' && !reason)
+		return _('Completed normally');
+	return _('Stopped at %s: %s').format(warmStageLabel(stage), warmReasonLabel(reason));
 }
 
 function warmKeeperStatusPanel(status) {
@@ -310,10 +404,15 @@ function warmKeeperStatusPanel(status) {
 				E('span', {}, '%s / %s'.format(
 					enabled ? _('Enabled') : _('Disabled'),
 					running ? _('Running') : _('Stopped')))),
-			row(_('Health'), E('span', { 'class': warmHealthClass(health) }, healthLabel)),
-			row(_('Health checks'),
-				E('span', {}, '%s / %s / %s'.format(
-					localOk ? 'local' : '-', tcpOk ? 'TCP' : '-', udpOk ? 'UDP' : '-'))),
+			row(_('Health'), E('span', {}, [
+				E('span', { 'class': warmHealthClass(health) }, healthLabel),
+				E('span', { 'class': 'health-reason' }, warmHealthReason(status))
+			])),
+			row(_('Health checks'), E('span', {}, [
+				healthChip('local', localOk), ' ',
+				healthChip('TCP', tcpOk), ' ',
+				healthChip('UDP', udpOk)
+			])),
 			row(_('Last cold-domain check'),
 				E('span', {}, expiryDate ? '%s / %s / %s'.format(expiryDate,
 					expiryDropped, expiryState || 'COMPLETE') : _('Never'))),
@@ -322,11 +421,13 @@ function warmKeeperStatusPanel(status) {
 			row(_('Last warm pass'),
 				E('span', {}, _('%s of %s queries, %s refreshed before expiry, at %s').format(
 					lastOk, lastTotal, '%s/%s'.format(lastPreflush, plannedPreflush), lastRun))),
+			row(_('Last cycle'),
+				E('span', { 'class': 'health-reason' }, warmCycleText(status))),
 			row(_('Promoted domains'), E('span', { 'class': 'oxidns-mono-input' }, promotedText)),
 			row(_('Hottest candidates'), E('span', { 'class': 'oxidns-mono-input' }, heatText))
 		]),
 		description('oxidns-warm-status-description',
-			_('This pool is discovered automatically from query history. Only foreign domains are warmed; the counters update each cycle.'))
+			_('This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy.'))
 	]);
 }
 
@@ -344,6 +445,15 @@ return baseclass.extend({
 		]).then(function(results) {
 			var settings = results[0] || {};
 			settings.warm_status = results[1];
+			/* Consume the flash notice set before a reload, so the success
+			 * message survives the fresh load together with the applied state. */
+			try {
+				var notice = window.sessionStorage.getItem('oxidns-prewarm-notice');
+				if (notice) {
+					window.sessionStorage.removeItem('oxidns-prewarm-notice');
+					settings.flash_notice = notice;
+				}
+			} catch (e) {}
 			return settings;
 		});
 	},
@@ -475,7 +585,7 @@ return baseclass.extend({
 					'id': 'oxidns-prewarm-status',
 					'aria-live': 'polite',
 					'class': 'oxidns-status'
-				})
+				}, settings.flash_notice || '')
 			])
 		]));
 	},

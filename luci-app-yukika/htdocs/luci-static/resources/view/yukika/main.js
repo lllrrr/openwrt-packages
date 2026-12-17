@@ -560,7 +560,7 @@ return view.extend({
 
 		const headerBox = E('div', { 'class': 'cbi-section yukika-header' }, [
 			E('div', { 'class': 'yukika-header-left' }, [
-				E('h2', { 'class': 'yukika-title' }, 'Yukika v1.9.9'),
+				E('h2', { 'class': 'yukika-title' }, 'Yukika v1.9.10'),
 				E('div', { 'class': 'yukika-subtitle' },
 					T('单进程 Sing-Box 1.12 TUN + 内核级 GeoIP 零拷贝直连（支持自定义域名分流、真连接测速与局域网 1070 代理端口）',
 					  'Single-process Sing-Box 1.12 TUN + kernel-level GeoIP direct bypass (per-domain shunt routing, real-delay probe & LAN 1070 proxy)'))

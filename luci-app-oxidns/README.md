@@ -146,7 +146,7 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 
 调度按 TTL 分级 T1–T5，优先级 `P = H × T`，采用混合生命周期策略：**`TTL < lazy_cache_ttl` 时 Fresh 阶段不删缓存、不主动刷新，等进入 stale 后再 dig 触发后台刷新；`TTL >= lazy_cache_ttl` 时没有 stale 窗口，剩余寿命低于 20% 才先删条目再 dig**。API 分页只在中途无失败时被视为完整快照，PARTIAL 时不落冷域名决策。所有由 keeper 自己发出的查询都会写入预热戳，避免污染冷域名判定。健康检查不依赖 dae 进程：本地监听 DNS 探测、TCP HEAD、UDP DNS 三项都通过才进入 READY（连续两轮），本地+任一外链通过为 DEGRADED；探测目标可用 `WK_HEALTH_TCP_URL` / `WK_HEALTH_UDP_TARGETS` 覆盖。
 
-保存开关后，两个预热进程都会在 5 秒内读取到新值，无需重启 OxiDNS。预热页的“动态预热状态”显示开关/进程状态、健康分项、晋升池和上次冷域名检查结果。
+保存开关后，两个预热进程都会在 5 秒内读取到新值，无需重启 OxiDNS。预热页的“动态预热状态”显示开关/进程状态、健康分项、晋升池和上次冷域名检查结果。健康含义：**本地探测失败=不良（DOWN，暂停预热）；部分通过=降级（DEGRADED）；连续两轮三项全通过=健康（READY）**。健康徽章后给出可读原因，`local / TCP / UDP` 每项用通过/未通过标记，一眼可看出是哪项拖累；`passes` 为连续全通过的轮数（0–2）。
 
 验证预热：
 

@@ -7,7 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_NAME="luci-app-yukika"
-PKG_VERSION="1.9.9-1"
+PKG_VERSION="1.9.10-1"
 PKG_ARCH="all"
 OUT_DIR="${1:-$SCRIPT_DIR/dist}"
 OUT_IPK="$OUT_DIR/${PKG_NAME}_${PKG_VERSION}_${PKG_ARCH}.ipk"

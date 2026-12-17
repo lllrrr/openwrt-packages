@@ -83,6 +83,13 @@ netease.com
 mihoyo.com
 bilibili.com
 hdslb.com
+bilivideo.com
+bilivideo.cn
+bilivideo.net
+biliapi.net
+biliapi.com
+acgvideo.com
+b23.tv
 battle.net
 blizzard.com
 blz-contentstack.com
@@ -129,7 +136,7 @@ doh.pub
 dot.pub'
 fi
 
-for dom in steamserver.net cm.steampowered.com steampipe.akamaized.net steamstatic.com steamcdn-a.akamaihd.net xz.pphimalayanrt.com steamcontent.tnkjmec.com st.dl.steampowered.com leigod.com nn.com ea.com respawn.com origin.com epicgames.dev easyanticheat.net eac-cdn.com battle.net blizzard.com blz-contentstack.com blzddist1-a.akamaihd.net blzddist2-a.akamaihd.net bnetcmsus-a.akamaihd.net blizzard-api.arkoselabs.com client-api.arkoselabs.com 126.net 127.net 163yun.com netstatic.net windowsupdate.com; do
+for dom in steamserver.net cm.steampowered.com steampipe.akamaized.net steamstatic.com steamcdn-a.akamaihd.net xz.pphimalayanrt.com steamcontent.tnkjmec.com st.dl.steampowered.com leigod.com nn.com ea.com respawn.com origin.com epicgames.dev easyanticheat.net eac-cdn.com battle.net blizzard.com blz-contentstack.com blzddist1-a.akamaihd.net blzddist2-a.akamaihd.net bnetcmsus-a.akamaihd.net blizzard-api.arkoselabs.com client-api.arkoselabs.com 126.net 127.net 163yun.com netstatic.net windowsupdate.com bilivideo.com bilivideo.cn bilivideo.net biliapi.net biliapi.com acgvideo.com b23.tv; do
 	append_uci_line yukika.rules.custom_direct_domains "$dom"
 done
 

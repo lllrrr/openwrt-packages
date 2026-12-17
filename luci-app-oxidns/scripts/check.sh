@@ -1156,6 +1156,19 @@ grep -q 'emit_warm_keeper_status()' root/usr/libexec/rpcd/luci.oxidns
 grep -q '"warm_keeper_status":{}' root/usr/libexec/rpcd/luci.oxidns
 grep -q '"warm_keeper_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q 'callWarmKeeperStatus' htdocs/luci-static/resources/view/oxidns/parts/prewarm.js
+# r53: save and Run now must reload the view so status/switch fields are re-read;
+# the success notice is carried across the reload and consumed on the next load.
+PW_JS='htdocs/luci-static/resources/view/oxidns/parts/prewarm.js'
+grep -q 'function reloadView(message)' "$PW_JS" || \
+	{ echo "prewarm: reloadView helper missing" >&2; exit 1; }
+[ "$(grep -c 'reloadView(' "$PW_JS")" -ge 3 ] || \
+	{ echo "prewarm: save and Run now must both trigger reloadView" >&2; exit 1; }
+grep -qF "sessionStorage.setItem('oxidns-prewarm-notice', message)" "$PW_JS" || \
+	{ echo "prewarm: success notice must survive reload" >&2; exit 1; }
+grep -qF "sessionStorage.getItem('oxidns-prewarm-notice')" "$PW_JS" || \
+	{ echo "prewarm: load() must consume the flash notice" >&2; exit 1; }
+grep -q 'settings.flash_notice' "$PW_JS" || \
+	{ echo "prewarm: render() must display the flash notice" >&2; exit 1; }
 # A5: pool domains must be excluded from heat; domestic verdict tags present.
 grep -q 'd in skip' "$WK"
 grep -q 'log_cn_geo_req' "$WK"
@@ -1169,6 +1182,29 @@ grep -qF 'keeper_dig A "$name" || return 2' "$WK" || { echo "warm keeper: classi
 grep -qF 'grep -q -x -F -- "$d" "$PROMOTED_FILE"' "$WK" || \
 	{ echo "warm keeper: promoted domains must not be re-classified" >&2; exit 1; }
 grep -qF 'partial recorder snapshot; retry next cycle' "$WK" || { echo "warm keeper: expiry day marker must wait for a complete fetch" >&2; exit 1; }
+# r53: an empty dynamic pool must still emit a heartbeat so the status panel
+# shows a real last-run time instead of "Never" (which looks like a dead keeper).
+grep -qF '0 entries scheduled; pool empty or all fresh' "$WK" || \
+	{ echo "warm keeper: empty pool must emit a metrics heartbeat" >&2; exit 1; }
+# r55: API bind address must follow config.yaml, not a hardcoded loopback. A
+# LAN-bound api.http.listen made every recorder/cache call get ECONNREFUSED.
+grep -q 'detect_api_addr()' "$WK" || \
+	{ echo "warm keeper: detect_api_addr missing" >&2; exit 1; }
+grep -qF 'API_ADDR="$(detect_api_addr 2>/dev/null || true)"' "$WK" || \
+	{ echo "warm keeper: API address must be detected from config.yaml" >&2; exit 1; }
+if grep -qF 'API_ADDR="${WK_API_ADDR:-127.0.0.1:9199}"' "$WK"; then
+	echo "warm keeper: hardcoded loopback API address must be removed" >&2; exit 1
+fi
+# r55: every cycle outcome writes a heartbeat carrying stage/reason, so a
+# keeper stuck in discovery no longer looks like it never ran.
+grep -q 'write_cycle_heartbeat()' "$WK" || \
+	{ echo "warm keeper: write_cycle_heartbeat missing" >&2; exit 1; }
+for hb_stage in '"health" "gate_down"' '"discover" "${FAIL_REASON:-discover_failed}"' '"build" "${FAIL_REASON:-build_failed}"'; do
+	grep -qF "write_cycle_heartbeat $hb_stage" "$WK" || \
+		{ echo "warm keeper: heartbeat missing for $hb_stage" >&2; exit 1; }
+done
+grep -qF 'FAIL_REASON="recorder_partial"' "$WK" || \
+	{ echo "warm keeper: partial snapshot reason must be recorded" >&2; exit 1; }
 # Offline functional test: A5 exclusion + minute buckets + heat threshold.
 # Build a fixture relative to NOW so the 0-5/5-15/15-30 min windows are stable.
 WK_T="$(mktemp -d)"
@@ -1225,9 +1261,48 @@ done
 # Health gate is path-based, not process-based.
 grep -qF 'health_local' root/usr/libexec/rpcd/luci.oxidns || \
 	{ echo "warm keeper status: health_local missing" >&2; exit 1; }
+# r54: READY must be a two-consecutive-full-pass counter, not a prev==READY latch.
+grep -qF 'passes=$((prev_passes + 1))' "$WK" || \
+	{ echo "warm keeper: consecutive full-pass counter missing" >&2; exit 1; }
+grep -qF '"$passes" -ge 2' "$WK" || \
+	{ echo "warm keeper: READY must need two full passes" >&2; exit 1; }
+if grep -qF 'prev != "READY"' "$WK"; then
+	echo "warm keeper: prev==READY latch must be removed" >&2; exit 1
+fi
+grep -qF 'health_passes' root/usr/libexec/rpcd/luci.oxidns || \
+	{ echo "warm keeper status: health_passes missing" >&2; exit 1; }
+# Frontend: health reason + explicit per-probe pass/fail chips.
+PW_JS=htdocs/luci-static/resources/view/oxidns/parts/prewarm.js
+grep -qF 'function warmHealthReason' "$PW_JS" || \
+	{ echo "prewarm: health reason helper missing" >&2; exit 1; }
+grep -qF 'function healthChip' "$PW_JS" || \
+	{ echo "prewarm: per-probe health chip missing" >&2; exit 1; }
+if grep -qF 'localOk ? '\''local'\'' : '\''-'\''' "$PW_JS"; then
+	echo "prewarm: health checks must show pass/fail chips, not dash placeholders" >&2; exit 1
+fi
 if grep -q 'dae_ok' "$WK"; then
 	echo "warm keeper: DAE process health gate must be removed" >&2; exit 1
 fi
+# Behaviour test: health state must reach READY on the second consecutive full
+# pass (the old prev==READY latch never could), reset on a partial pass, and
+# report DOWN when the local resolver fails.
+WK_HS=$(mktemp -d "${TMPDIR:-/tmp}/wk-health.XXXXXX") || exit 1
+wk_health() {
+	WK_STATE_DIR="$WK_HS" WK_HEALTH_RESULT="$1" sh "$WK" --health >/dev/null 2>&1 || true
+	printf '%s/%s' "$(cat "$WK_HS/health.state" 2>/dev/null)" \
+		"$(sed -n 's/.*passes=\([0-9]*\).*/\1/p' "$WK_HS/health.detail" 2>/dev/null)"
+}
+[ "$(wk_health '0 0 0')" = 'DOWN/0' ] || \
+	{ echo "warm keeper health: local failure must be DOWN/0, got $(wk_health '0 0 0')" >&2; exit 1; }
+[ "$(wk_health '1 1 0')" = 'DEGRADED/0' ] || \
+	{ echo "warm keeper health: partial pass must be DEGRADED/0" >&2; exit 1; }
+[ "$(wk_health '1 1 1')" = 'DEGRADED/1' ] || \
+	{ echo "warm keeper health: first full pass must be DEGRADED/1" >&2; exit 1; }
+[ "$(wk_health '1 1 1')" = 'READY/2' ] || \
+	{ echo "warm keeper health: second full pass must be READY/2" >&2; exit 1; }
+[ "$(wk_health '1 0 1')" = 'DEGRADED/0' ] || \
+	{ echo "warm keeper health: any failed probe must reset the counter" >&2; exit 1; }
+rm -rf "$WK_HS"
 if grep -q 'gate_dae_running' root/usr/libexec/oxidns-prewarm; then
 	echo "phase 1: DAE process readiness gate must be removed" >&2; exit 1
 fi
@@ -1332,16 +1407,22 @@ rm -rf "$WK_I"
 # on-disk state, and must degrade to a zero/DOWN snapshot on a fresh install.
 WK_S=$(mktemp -d "${TMPDIR:-/tmp}/wk-status.XXXXXX") || exit 1
 printf 'READY\n' > "$WK_S/health.state"
-printf 'local=1 tcp=1 udp=1\n' > "$WK_S/health.detail"
+printf 'local=1 tcp=1 udp=1 passes=2\n' > "$WK_S/health.detail"
 printf '2026-12-17\t2\t1\tCOMPLETE\n' > "$WK_S/expiry.state"
 printf 'github.com\nchatgpt.com\n' > "$WK_S/promoted.txt"
 printf 'github.com\n' > "$WK_S/active.txt"
 printf 'chatgpt.com\t10\t3\t1\t4\t2026-12-17\n' > "$WK_S/heat.tsv"
-printf '{"ok":42,"total":45,"health":"READY","active":1,"preflush":3,"preflush_planned":5,"ts":1797487200}\n' > "$WK_S/metrics.json"
+printf '{"ok":42,"total":45,"health":"READY","active":1,"preflush":3,"preflush_planned":5,"stage":"warm","reason":"","ts":1797487200}\n' > "$WK_S/metrics.json"
 WK_S_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_S" \
 	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"
-printf '%s' "$WK_S_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["enabled"]==1 and d["health"]=="READY" and d["health_local"]==1 and d["health_tcp"]==1 and d["health_udp"]==1 and d["last_expiry_date"]=="2026-12-17" and d["last_expiry_dropped"]==2 and d["last_expiry_state"]=="COMPLETE" and d["last_preflush"]==3 and d["last_preflush_planned"]==5 and d["active"]==1 and d["promoted"]==2 and d["last_warm_ok"]==42 and d["promoted_domains"][0]=="github.com" and d["top_heat"][0]["name"]=="chatgpt.com"' || \
+printf '%s' "$WK_S_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["enabled"]==1 and d["health"]=="READY" and d["health_local"]==1 and d["health_tcp"]==1 and d["health_udp"]==1 and d["health_passes"]==2 and d["last_expiry_date"]=="2026-12-17" and d["last_expiry_dropped"]==2 and d["last_expiry_state"]=="COMPLETE" and d["last_preflush"]==3 and d["last_preflush_planned"]==5 and d["active"]==1 and d["promoted"]==2 and d["last_warm_ok"]==42 and d["last_stage"]=="warm" and d["last_reason"]=="" and d["promoted_domains"][0]=="github.com" and d["top_heat"][0]["name"]=="chatgpt.com"' || \
 	{ echo "warm keeper status: unexpected snapshot: $WK_S_JSON" >&2; exit 1; }
+# A stuck keeper must expose stage/reason so the UI can say where it stopped.
+printf '{"ok":0,"total":0,"health":"READY","active":0,"stage":"discover","reason":"recorder_partial","ts":1797487300}\n' > "$WK_S/metrics.json"
+WK_STUCK_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_S" \
+	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"
+printf '%s' "$WK_STUCK_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["last_stage"]=="discover" and d["last_reason"]=="recorder_partial" and d["last_run"]==1797487300' || \
+	{ echo "warm keeper status: stuck stage not exposed: $WK_STUCK_JSON" >&2; exit 1; }
 WK_EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/wk-status-empty.XXXXXX") || exit 1
 WK_E_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_EMPTY" \
 	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"

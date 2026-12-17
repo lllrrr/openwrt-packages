@@ -1365,7 +1365,7 @@ msgstr ""
 msgid "Hottest candidates"
 msgstr ""
 
-msgid "This pool is discovered automatically from query history. Only foreign domains are warmed; the counters update each cycle."
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
 msgstr ""
 
 msgid "Enable dynamic warm keeper"
@@ -1381,4 +1381,70 @@ msgid "Health checks"
 msgstr ""
 
 msgid "Last cold-domain check"
+msgstr ""
+
+msgid "pass"
+msgstr ""
+
+msgid "fail"
+msgstr ""
+
+msgid "Three checks passed in two consecutive rounds; current status is healthy"
+msgstr ""
+
+msgid "Local resolver probe failed; warming is paused"
+msgstr ""
+
+msgid "Neither external probe passed; waiting for TCP or UDP"
+msgstr ""
+
+msgid "First round fully passed (%s of 2); waiting for the second round"
+msgstr ""
+
+msgid "One or more checks failed; two consecutive full rounds are required for healthy"
+msgstr ""
+
+msgid "Last cycle"
+msgstr ""
+
+msgid "Never ran"
+msgstr ""
+
+msgid "Completed normally"
+msgstr ""
+
+msgid "Stopped at %s: %s"
+msgstr ""
+
+msgid "Health check"
+msgstr ""
+
+msgid "Discovery"
+msgstr ""
+
+msgid "Pool build"
+msgstr ""
+
+msgid "Warming"
+msgstr ""
+
+msgid "Health gate not ready"
+msgstr ""
+
+msgid "API authentication failed"
+msgstr ""
+
+msgid "Query recorder incomplete (API unreachable)"
+msgstr ""
+
+msgid "Discovery failed"
+msgstr ""
+
+msgid "Pool build failed"
+msgstr ""
+
+msgid "Warming failed"
+msgstr ""
+
+msgid "Unknown error"
 msgstr ""

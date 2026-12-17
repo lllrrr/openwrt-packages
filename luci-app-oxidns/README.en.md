@@ -122,7 +122,7 @@ Current thresholds: `H>=3`, `PROMOTE_HOT_DAYS=3`, `EXPIRE_COLD_DAYS=15`, `HEAT_W
 
 Scheduling uses TTL tiers T1–T5 with priority `P = H × T` and a hybrid lifecycle: **when `TTL < lazy_cache_ttl`, Fresh entries are never deleted and are refreshed only after they turn stale; when `TTL >= lazy_cache_ttl` there is no stale phase, so an entry is deleted before the query only once less than 20% of its lifetime remains**. A paginated API read is trusted only when no page failed; PARTIAL snapshots never drive cold-expiry decisions. Every keeper-issued query is stamped so it cannot be mistaken for client interest. The health gate no longer checks for the dae process: a local DNS probe, a TCP HEAD probe and a UDP DNS probe are required. Local plus either external probe gives DEGRADED; all three give READY (two consecutive cycles are needed). Probe targets can be overridden with `WK_HEALTH_TCP_URL` / `WK_HEALTH_UDP_TARGETS`.
 
-After saving, both warmer processes pick up the new switch within five seconds; no OxiDNS restart is needed. The "Dynamic warm keeper status" panel shows the switch/process state, health sub-checks, the promoted pool and the last cold-domain check.
+After saving, both warmer processes pick up the new switch within five seconds; no OxiDNS restart is needed. The "Dynamic warm keeper status" panel shows the switch/process state, health sub-checks, the promoted pool and the last cold-domain check. Health meaning: **local probe failed = not ready (DOWN, warming paused); partial pass = degraded (DEGRADED); two consecutive full passes = healthy (READY)**. The badge carries a readable reason and each of `local / TCP / UDP` is shown as pass/fail so the blocking probe is obvious; `passes` is the consecutive full-pass count (0-2).
 
 Verify it:
 

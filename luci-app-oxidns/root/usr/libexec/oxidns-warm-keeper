@@ -30,7 +30,7 @@ HEALTH_DETAIL_FILE="$STATE_DIR/health.detail"
 EXPIRY_STATE_FILE="$STATE_DIR/expiry.state"
 METRICS_FILE="$STATE_DIR/metrics.json"
 AUTH_LIB="${OXIDNS_AUTH_LIB:-/usr/libexec/oxidns-auth}"
-API_ADDR="${WK_API_ADDR:-127.0.0.1:9199}"
+API_ADDR="${WK_API_ADDR:-}"  # empty = detect api.http.listen from config.yaml; fallback below
 FIXED_POOL_FILE="${WK_FIXED_POOL:-/etc/oxidns/prewarm.txt}"
 # Phase-1 prewarm falls back to the bundled default list when the user has
 # never saved prewarm.txt. The keeper must use the SAME fallback, otherwise a
@@ -70,6 +70,20 @@ write_state() {  # $1 = path, $2 = content
 	return 0
 }
 
+# Heartbeat written on EVERY cycle outcome, including early exits. Previously
+# metrics.json was written only by warm_active(), so any failure in health /
+# discover / build_active left the status panel showing "Never" — masking a
+# keeper that was running but stuck. stage=reason codes are fixed ASCII tokens
+# (safe in JSON); the UI translates them. reason is set by the failing stage.
+write_cycle_heartbeat() {  # $1 = stage (warm|health|discover|build), $2 = reason code
+	hb_stage="${1:-warm}"; hb_reason="${2:-}"
+	hb_ts="$(date +%s 2>/dev/null || printf '0')"
+	hb_active="$(wc -l < "$ACTIVE_FILE" 2>/dev/null | tr -d '[:space:]')"
+	hb_health="$(cat "$HEALTH_FILE" 2>/dev/null || printf 'DOWN')"
+	write_state "$METRICS_FILE" "$(printf '{"ok":0,"total":0,"health":"%s","active":%s,"preflush":0,"preflush_planned":0,"stage":"%s","reason":"%s","ts":%s}' \
+		"$hb_health" "${hb_active:-0}" "$hb_stage" "$hb_reason" "$hb_ts")" || true
+}
+
 # Effective stale window from the cache config. When TTL >= lazy_cache_ttl
 # there is NO stale window, so the only safe refresh is a pre-expiry delete.
 detect_lazy_ttl() {
@@ -90,6 +104,13 @@ detect_lazy_ttl() {
 # ---------------------------------------------------------------------------
 CURL_AUTH_FILE=""
 api_setup() {
+	# Detect the API bind address from config.yaml on first use. Honors an
+	# explicit WK_API_ADDR override; loopback is only the last-resort fallback.
+	if [ -z "$API_ADDR" ]; then
+		API_ADDR="$(detect_api_addr 2>/dev/null || true)"
+		[ -n "$API_ADDR" ] || API_ADDR="127.0.0.1:9199"
+		log "api address: $API_ADDR"
+	fi
 	# Any fixture mode short-circuits credential loading so offline tests run.
 	{ [ -n "${WK_FIXTURE_RECORDS:-}" ] || [ -n "${WK_FIXTURE_CACHE:-}" ] || [ -n "${WK_FIXTURE_DETAIL:-}" ]; } && return 0
 	[ -n "$CURL_AUTH_FILE" ] && return 0  # reuse the same auth context within a cycle
@@ -138,6 +159,26 @@ api_delete_entry() {  # $1 = encoded id
 }
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
+
+# Resolve the management API address from the core's own config. OxiDNS binds
+# api.http.listen to whatever the deployment chooses — loopback on the stock
+# image (127.0.0.1:9199), but a LAN address (192.168.1.1:9199) on customized
+# builds. Hardcoding loopback makes every recorder/cache call fail with ECONN-
+# REFUSED while health checks (pure DNS) still pass, so discovery silently
+# reports "partial snapshot" forever. Detect once, fall back to loopback.
+detect_api_addr() {
+	[ -r "$CONFIG_PATH" ] || return 1
+	awk '
+		{ line=$0; sub(/#.*/, "", line) }
+		line ~ /^[[:space:]]*api:[[:space:]]*$/ { inapi=1; next }
+		inapi && line ~ /listen:[[:space:]]/ {
+			v=line; sub(/^.*listen:[[:space:]]*/, "", v)
+			gsub(/["\047]/, "", v)
+			if (v ~ /:[0-9]+$/) { print v; exit }
+		}
+		inapi && line ~ /^[[:space:]]*plugins:/ { exit }
+	' "$CONFIG_PATH"
+}
 
 detect_listener_port() {
 	[ -r "$CONFIG_PATH" ] || return 1
@@ -217,7 +258,7 @@ pool_domains() {  # combined fixed + promoted, one per line
 # accounting entirely (they self-pollute via phase-1 prewarm queries).
 # ---------------------------------------------------------------------------
 discover() {
-	api_setup || { log "discover: API auth unavailable"; return 1; }
+	api_setup || { FAIL_REASON="api_auth"; log "discover: API auth unavailable"; return 1; }
 	NOW="$(date +%s 2>/dev/null || printf '0')"
 	# Only the last HEAT_WINDOW seconds matter for heat; promotion day-counts
 	# come from the persisted observations file, not from this query.
@@ -241,6 +282,7 @@ discover() {
 	done
 	api_cleanup
 	if [ "$complete" != 1 ]; then
+		FAIL_REASON="recorder_partial"
 		log "discover: partial recorder snapshot; keep previous heat state"
 		rm -f "$RAW"
 		return 1
@@ -553,6 +595,7 @@ build_active() {
 	# before promotion, so re-checking them every cycle is wasted work AND
 	# self-pollutes the cold-expiry recorder window. Unknown = skip (fail-closed).
 	api_setup || {
+		FAIL_REASON="api_auth"
 		log "build_active: API auth unavailable, skipping this cycle (foreign-only policy)"
 		: > "$ACTIVE_FILE"
 		rm -f "$ACTIVE_FILE.tmp"
@@ -584,32 +627,50 @@ build_active() {
 # ---------------------------------------------------------------------------
 health_check() {
 	state="DOWN"
-	port="$LISTENER_PORT"; [ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
-	DIG_PORT="$port"
-	# The resolver we actually query must answer. No process-presence proxy:
-	# dae may be absent while OxiDNS still has working cached/upstream paths.
-	local_ok=0
-	keeper_dig A "$HEALTH_PROBE_NAME" >/dev/null 2>&1 && local_ok=1
-	tcp_ok=0
-	if command -v curl >/dev/null 2>&1; then
-		code="$(curl -sS -I -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 6 \
-			"$HEALTH_TCP_URL" 2>/dev/null)"
-		case "$code" in 2??|3??|4??) tcp_ok=1 ;; esac
+	# Offline test hook (unset in production): "local tcp udp" as three 0/1
+	# flags, e.g. WK_HEALTH_RESULT="1 1 1" simulates a full pass.
+	if [ -n "${WK_HEALTH_RESULT:-}" ]; then
+		set -- $WK_HEALTH_RESULT
+		local_ok="${1:-0}"; tcp_ok="${2:-0}"; udp_ok="${3:-0}"
+	else
+		port="$LISTENER_PORT"; [ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
+		DIG_PORT="$port"
+		# The resolver we actually query must answer. No process-presence proxy:
+		# dae may be absent while OxiDNS still has working cached/upstream paths.
+		local_ok=0
+		keeper_dig A "$HEALTH_PROBE_NAME" >/dev/null 2>&1 && local_ok=1
+		tcp_ok=0
+		if command -v curl >/dev/null 2>&1; then
+			code="$(curl -sS -I -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 6 \
+				"$HEALTH_TCP_URL" 2>/dev/null)"
+			case "$code" in 2??|3??|4??) tcp_ok=1 ;; esac
+		fi
+		udp_ok=0
+		if command -v dig >/dev/null 2>&1; then
+			for target in $HEALTH_UDP_TARGETS; do
+				[ -n "$target" ] || continue
+				dig +time=2 +tries=1 @"$target" "$HEALTH_UDP_NAME" A >/dev/null 2>&1 && { udp_ok=1; break; }
+			done
+		fi
 	fi
-	udp_ok=0
-	if command -v dig >/dev/null 2>&1; then
-		for target in $HEALTH_UDP_TARGETS; do
-			[ -n "$target" ] || continue
-			dig +time=2 +tries=1 @"$target" "$HEALTH_UDP_NAME" A >/dev/null 2>&1 && { udp_ok=1; break; }
-		done
+	# READY requires two consecutive full passes. Deriving it from
+	# "prev == READY" was a latch that could never be entered from DOWN or
+	# DEGRADED, so a healthy node stayed at "degraded" forever. Use an explicit
+	# consecutive-full-pass counter instead; any non-full pass resets it.
+	prev_passes=0
+	if [ -r "$HEALTH_DETAIL_FILE" ]; then
+		prev_passes="$(sed -n 's/.*passes=\([0-9][0-9]*\).*/\1/p' "$HEALTH_DETAIL_FILE" 2>/dev/null | head -1)"
 	fi
-	if [ "$local_ok" = 1 ] && [ "$tcp_ok" = 1 ] && [ "$udp_ok" = 1 ]; then state="READY"
-	elif [ "$local_ok" = 1 ] && { [ "$tcp_ok" = 1 ] || [ "$udp_ok" = 1 ]; }; then state="DEGRADED"; fi
-	prev="$(cat "$HEALTH_FILE" 2>/dev/null || printf 'DOWN')"
-	if [ "$state" = "READY" ] && [ "$prev" != "READY" ]; then state="DEGRADED"; fi
+	case "$prev_passes" in ''|*[!0-9]*) prev_passes=0 ;; esac
+	all_ok=0
+	[ "$local_ok" = 1 ] && [ "$tcp_ok" = 1 ] && [ "$udp_ok" = 1 ] && all_ok=1
+	if [ "$all_ok" = 1 ]; then passes=$((prev_passes + 1)); else passes=0; fi
+	if [ "$passes" -ge 2 ]; then state="READY"
+	elif [ "$all_ok" = 1 ] || { [ "$local_ok" = 1 ] && { [ "$tcp_ok" = 1 ] || [ "$udp_ok" = 1 ]; }; }; then state="DEGRADED"
+	else state="DOWN"; fi
 	write_state "$HEALTH_FILE" "$state" || true
-	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok" || true
-	log "health=$state (local=$local_ok tcp=$tcp_ok udp=$udp_ok prev=$prev)"
+	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes" || true
+	log "health=$state (local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes)"
 	[ "$state" != "DOWN" ]
 }
 
@@ -775,7 +836,20 @@ warm_active() {
 
 	total="$(wc -l < "$PLAN" 2>/dev/null | tr -d '[:space:]')"
 	pre_plan="$(awk -F'\t' '$4=="preflush"{n++} END{print n+0}' "$PLAN")"
-	[ "${total:-0}" -gt 0 ] || { api_cleanup; rm -rf "$WORK"; return 0; }
+	if [ "${total:-0}" -eq 0 ]; then
+		# An empty dynamic pool is a legitimate steady state (no hot foreign
+		# candidates yet). Still record a heartbeat so the status panel shows a
+		# real "last run" time instead of "Never" — otherwise a healthy keeper
+		# looks like it never ran at all.
+		log "warm pass: 0 entries scheduled; pool empty or all fresh"
+		write_state "$METRICS_FILE" "$(printf '{"ok":0,"total":0,"health":"%s","active":%s,"preflush":0,"preflush_planned":0,"stage":"warm","reason":"","ts":%s}' \
+			"$(cat "$HEALTH_FILE" 2>/dev/null || printf DOWN)" \
+			"$(wc -l < "$ACTIVE_FILE" | tr -d '[:space:]')" \
+			"$(date +%s 2>/dev/null || printf 0)")" || true
+		api_cleanup
+		rm -rf "$WORK" 2>/dev/null || true
+		return 0
+	fi
 	nw="$WORKERS"; [ "$nw" -le "$total" ] || nw="$total"
 	DIG_PORT="$port"   # keeper_dig stamps every query it issues
 	awk -v n="$nw" -v d="$WORK" '{i=(NR-1)%n+1; print > (d "/queue." i)}' "$PLAN"
@@ -808,7 +882,7 @@ warm_active() {
 	ok="$(find "$WORK/out" -name 'ok.*' 2>/dev/null | wc -l | tr -d ' ')"
 	pre_done="$(find "$WORK/out" -name 'preok.*' 2>/dev/null | wc -l | tr -d ' ')"
 	log "warmed $ok/$total queries (port=$port, preflush planned=${pre_plan:-0} done=${pre_done:-0})"
-	write_state "$METRICS_FILE" "$(printf '{"ok":%s,"total":%s,"health":"%s","active":%s,"preflush":%s,"preflush_planned":%s,"ts":%s}' \
+	write_state "$METRICS_FILE" "$(printf '{"ok":%s,"total":%s,"health":"%s","active":%s,"preflush":%s,"preflush_planned":%s,"stage":"warm","reason":"","ts":%s}' \
 		"${ok:-0}" "${total:-0}" "$(cat "$HEALTH_FILE" 2>/dev/null || printf DOWN)" \
 		"$(wc -l < "$ACTIVE_FILE" | tr -d '[:space:]')" "${pre_done:-0}" "${pre_plan:-0}" \
 		"$(date +%s 2>/dev/null || printf 0)")" || true
@@ -819,12 +893,22 @@ warm_active() {
 
 run_cycle() {
 	ensure_state_dir || { log "cannot init state dir"; return 1; }
+	FAIL_REASON=""
 	trim_stamps
-	health_check || { log "health gate not ready; skip"; return 0; }
-	discover || { log "discovery failed; skip"; return 0; }
+	health_check || {
+		log "health gate not ready; skip"
+		write_cycle_heartbeat "health" "gate_down"; return 0;
+	}
+	discover || {
+		log "discovery failed; skip"
+		write_cycle_heartbeat "discover" "${FAIL_REASON:-discover_failed}"; return 0;
+	}
 	observe_expiry || { log "expiry check failed; continue"; }
-	build_active || { log "build active failed"; return 0; }
-	warm_active || { log "warm failed"; return 1; }
+	build_active || {
+		log "build active failed"
+		write_cycle_heartbeat "build" "${FAIL_REASON:-build_failed}"; return 0;
+	}
+	warm_active || { log "warm failed"; write_cycle_heartbeat "warm" "warm_failed"; return 1; }
 	return 0
 }
 
