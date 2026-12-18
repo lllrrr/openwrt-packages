@@ -1,44 +1,52 @@
 		<section class="agh-tab-panel" id="agh-tab-filters">
 			<div class="agh-card">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Filter Switches%></h3><span class="agh-hint agh-head-note">总开关关闭时下面四项同时失效；修改后立即生效，不需要重启。</span></div>
+					<div class="agh-card-head-left">
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">FILTER SWITCHES · 5</span>
+								<span class="agh-hint agh-head-note">总开关即 AGH 的「过滤器」开关（不是顶部「防护」）；关闭时下面四项同时失效。</span>
+							</div>
+							<h3><%:Filter Switches%></h3>
+							</div>
+					</div>
 					<span id="agh-switch-msg" class="agh-hint"></span>
 				</div>
 
 				<div class="agh-form-grid agh-form-grid-5">
-					<div class="agh-field agh-field-switch agh-field-switch-stack">
+					<div class="agh-switch-tile">
 						<div class="agh-switch-head">
-							<label for="agh-filter-enabled">过滤规则生效</label>
-							<span class="agh-switch-state" data-for="agh-filter-enabled" data-on="已生效" data-off="未生效">未生效</span>
+							<label for="agh-filter-enabled" title="对应 AdGuard Home 的「过滤器」总开关（filtering_enabled），与 AGH 顶部「防护」开关是两级设置">过滤器总开关</label>
 							<label class="agh-switch"><input type="checkbox" id="agh-filter-enabled"><span></span></label>
+							<span class="agh-switch-state" data-for="agh-filter-enabled" data-on="已启用" data-off="已停用">已停用</span>
 						</div>
 					</div>
-					<div class="agh-field agh-field-switch agh-field-switch-stack">
+					<div class="agh-switch-tile">
 						<div class="agh-switch-head">
-							<label for="agh-filter-adult">成人内容拦截</label>
-							<span class="agh-switch-state" data-for="agh-filter-adult">已关闭</span>
+							<label for="agh-filter-adult" title="向过滤器添加一份 NSFW 订阅列表（不是 AGH 原生开关）；与「家长控制」互斥，开启一个会自动关闭另一个">成人内容拦截</label>
 							<label class="agh-switch"><input type="checkbox" id="agh-filter-adult"><span></span></label>
+							<span class="agh-switch-state" data-for="agh-filter-adult">已关闭</span>
 						</div>
 					</div>
-					<div class="agh-field agh-field-switch agh-field-switch-stack">
+					<div class="agh-switch-tile">
 						<div class="agh-switch-head">
-							<label for="agh-filter-parental">家长控制</label>
-							<span class="agh-switch-state" data-for="agh-filter-parental">已关闭</span>
+							<label for="agh-filter-parental" title="使用 AdGuard Home 原生家长控制服务（需能连上官方服务器）；与「成人内容拦截」互斥，开启一个会自动关闭另一个">家长控制</label>
 							<label class="agh-switch"><input type="checkbox" id="agh-filter-parental"><span></span></label>
+							<span class="agh-switch-state" data-for="agh-filter-parental">已关闭</span>
 						</div>
 					</div>
-					<div class="agh-field agh-field-switch agh-field-switch-stack">
+					<div class="agh-switch-tile">
 						<div class="agh-switch-head">
 							<label for="agh-filter-safesearch">安全搜索</label>
-							<span class="agh-switch-state" data-for="agh-filter-safesearch">已关闭</span>
 							<label class="agh-switch"><input type="checkbox" id="agh-filter-safesearch"><span></span></label>
+							<span class="agh-switch-state" data-for="agh-filter-safesearch">已关闭</span>
 						</div>
 					</div>
-					<div class="agh-field agh-field-switch agh-field-switch-stack">
+					<div class="agh-switch-tile">
 						<div class="agh-switch-head">
 							<label for="agh-filter-safebrowsing">浏览安全</label>
-							<span class="agh-switch-state" data-for="agh-filter-safebrowsing">已关闭</span>
 							<label class="agh-switch"><input type="checkbox" id="agh-filter-safebrowsing"><span></span></label>
+							<span class="agh-switch-state" data-for="agh-filter-safebrowsing">已关闭</span>
 						</div>
 					</div>
 				</div>
@@ -46,7 +54,15 @@
 
 			<div class="agh-card">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Filter Rules%></h3><span class="agh-hint agh-head-note">管理订阅列表，修改后立即生效，不需要重启。</span></div>
+					<div class="agh-card-head-left">
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">RULES · SUBSCRIPTIONS</span>
+								<span class="agh-hint agh-head-note">管理订阅列表，修改后立即生效，不需要重启。</span>
+							</div>
+							<h3><%:Filter Rules%></h3>
+							</div>
+					</div>
 					<span id="agh-filters-msg" class="agh-hint"></span>
 				</div>
 
@@ -87,6 +103,7 @@
 
 				<div id="agh-filter-list" class="agh-rule-list"><div class="agh-empty">读取中...</div></div>
 
+				<h4 class="agh-subsection-title"><%:Add Subscription%></h4>
 				<form id="agh-filter-add-form" class="agh-form agh-add-form" autocomplete="off">
 					<div class="agh-form-grid agh-form-grid-3">
 						<div class="agh-field">
@@ -116,7 +133,15 @@
 
 			<div class="agh-card">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Custom Rules (Whitelist / Blacklist)%></h3><span class="agh-hint agh-head-note">规则内容一行一条，AdGuard 语法；<code>@@</code> 开头为白名单。</span></div>
+					<div class="agh-card-head-left">
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">CUSTOM RULES · USER</span>
+								<span class="agh-hint agh-head-note">规则内容一行一条，AdGuard 语法；<code>@@</code> 开头为白名单。</span>
+							</div>
+							<h3><%:Custom Rules (Whitelist / Blacklist)%></h3>
+							</div>
+					</div>
 				</div>
 				<form id="agh-filter-rules-form" class="agh-form" autocomplete="off">
 					<div class="agh-rules-layout">
@@ -124,7 +149,7 @@
 						<div class="agh-field agh-field-switch agh-rules-aside agh-doh-row">
 							<div class="agh-switch-head">
 								<label for="agh-filter-doh">拦截 DoH 服务器</label>
-								<p class="agh-hint">阻止浏览器和应用绕过 AdGuard Home 直连 dns.google、doh.pub 等加密 DNS。开启后这 9 条规则会同步写入左侧自定义规则，可随时手动调整。</p>
+								<p class="agh-hint">阻止浏览器和应用绕过 AdGuard Home 直连 dns.google、doh.pub 等 9 个加密 DNS 域名：开启后写入 9 条 <code>||域名^</code> 规则到左侧，关闭时连同模板预置的裸域名写法一起移除，之后仍可手动调整。</p>
 								<span class="agh-switch-state" data-for="agh-filter-doh">已关闭</span>
 								<label class="agh-switch"><input type="checkbox" id="agh-filter-doh"><span></span></label>
 							</div>

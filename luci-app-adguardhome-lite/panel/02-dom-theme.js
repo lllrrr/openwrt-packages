@@ -182,6 +182,8 @@
 				? (el.getAttribute('data-on') || '已开启')
 				: (el.getAttribute('data-off') || '已关闭');
 			el.classList.toggle('is-on', on);
+			var tile = el.closest('.agh-switch-tile');
+			if (tile) tile.classList.toggle('is-on', on);
 		}
 	}
 

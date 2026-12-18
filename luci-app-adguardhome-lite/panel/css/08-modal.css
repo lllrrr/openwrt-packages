@@ -145,32 +145,6 @@
 	margin: 3px 0;
 }
 
-/* ========== 提示条 ========== */
-.agh-toast {
-	position: fixed;
-	top: 18px;
-	right: 18px;
-	z-index: 40;
-	display: none;
-	max-width: min(420px, calc(100vw - 36px));
-	padding: 10px 13px;
-	border: 1px solid var(--agh-border-strong);
-	border-left: 3px solid var(--agh-primary);
-	border-radius: var(--agh-radius-sm);
-	background: var(--agh-surface);
-	font-size: 12.5px;
-	font-weight: 600;
-	color: var(--agh-text);
-}
-.agh-toast.is-visible {
-	display: block;
-}
-.agh-toast.is-ok {
-	border-left-color: var(--agh-success);
-}
-.agh-toast.is-warn {
-	border-left-color: var(--agh-warning);
-}
-.agh-toast.is-bad {
-	border-left-color: var(--agh-danger);
-}
+/* ========== 提示条 ==========
+   外观统一由 11-redesign.css 定义（底部居中的深色胶囊），此处不再重复声明，
+   否则两边同时给出 top/right 与 left/bottom 会把提示条拉成整屏高的黑色胶囊。 */

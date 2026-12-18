@@ -2,7 +2,7 @@
 		<div class="agh-topbar-in">
 			<div class="agh-brand">
 				<span class="agh-brand-mark" aria-hidden="true">
-					<img src="<%=resource%>/adguardhome-lite/logo.png" alt="" width="34" height="34">
+					<img src="<%=resource%>/adguardhome-lite/logo.png" alt="" width="38" height="38">
 				</span>
 				<span class="agh-brand-txt">
 					<span class="agh-brand-name">AdGuard Home</span>
@@ -12,19 +12,11 @@
 				<button type="button" id="agh-plugin-update" class="agh-update-tip" hidden><%:New version available%></button>
 			</div>
 
-			<p class="agh-brand-note">安装、接管、过滤、看护一体化；常用参数都在插件内配置，更细的高级项仍可在 AdGuard Home 面板完成。</p>
-
-			<nav class="agh-tabs" id="agh-tabs">
-				<div class="agh-tabs-scroll">
-					<button type="button" class="agh-tab is-active" data-tab="overview"><%:Overview%></button>
-					<button type="button" class="agh-tab" data-tab="settings"><%:Basic Settings%></button>
-					<button type="button" class="agh-tab" data-tab="filters"><%:Filter Rules%></button>
-					<button type="button" class="agh-tab" data-tab="advanced"><%:Advanced Settings%></button>
-					<button type="button" class="agh-tab" data-tab="logs"><%:Logs%></button>
-					<button type="button" class="agh-tab" data-tab="guide"><%:Guide%></button>
-				</div>
-				<span id="agh-toast" class="agh-toast" role="status" aria-live="polite"></span>
-			</nav>
+			<div class="agh-health" aria-label="服务状态">
+				<span class="agh-health-item"><i id="agh-head-service-dot" class="agh-dot"></i><span id="agh-head-service">读取中</span></span>
+				<span class="agh-health-item"><i id="agh-head-dns-dot" class="agh-dot"></i><span id="agh-head-dns">DNS 状态</span></span>
+				<span class="agh-health-item"><i id="agh-head-core-dot" class="agh-dot"></i><span id="agh-head-core">内核 —</span></span>
+			</div>
 
 			<div class="agh-topbar-actions">
 				<a href="#" id="agh-header-console" class="agh-badge agh-badge-link is-disabled" target="_blank" rel="noopener" aria-disabled="true">打开 AGH 面板</a>
@@ -38,5 +30,35 @@
 				</button>
 			</div>
 		</div>
-	</header>
 
+		<nav class="agh-tabs" id="agh-tabs">
+			<div class="agh-tabs-scroll">
+				<button type="button" class="agh-tab is-active" data-tab="overview">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+					<%:Overview%>
+				</button>
+				<button type="button" class="agh-tab" data-tab="settings">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+					<%:Basic Settings%>
+				</button>
+				<button type="button" class="agh-tab" data-tab="filters">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6l7-3z"/><path d="m9 12 2 2 4-4"/></svg>
+					<%:Filter Rules%>
+				</button>
+				<button type="button" class="agh-tab" data-tab="advanced">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M13 4l-2 16"/></svg>
+					<%:Advanced Settings%>
+				</button>
+				<button type="button" class="agh-tab" data-tab="logs">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>
+					<%:Logs%>
+				</button>
+				<button type="button" class="agh-tab" data-tab="guide">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"/></svg>
+					<%:Guide%>
+				</button>
+				<span class="agh-tab-indicator" id="agh-tab-indicator" aria-hidden="true"></span>
+			</div>
+			<span id="agh-toast" class="agh-toast" role="status" aria-live="polite"></span>
+		</nav>
+	</header>

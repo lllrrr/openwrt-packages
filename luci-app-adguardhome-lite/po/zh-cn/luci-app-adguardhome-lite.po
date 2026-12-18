@@ -238,3 +238,21 @@ msgstr "更新规则"
 
 msgid "Switch to Custom Rules Mode"
 msgstr "使用自定义规则"
+
+msgid "Reading status..."
+msgstr "正在读取运行状态…"
+
+msgid "Runtime details"
+msgstr "运行详情"
+
+msgid "DNS Mode"
+msgstr "接管方式"
+
+msgid "Edit"
+msgstr "修改"
+
+msgid "Runtime & DNS"
+msgstr "运行与接管"
+
+msgid "Update & Install"
+msgstr "更新与安装"

@@ -88,15 +88,6 @@
 	cursor: pointer;
 }
 
-/* 开关带说明时整行竖排，避免说明被 flex 挤成竖排单字 */
-.agh-field-switch.agh-field-switch-stack {
-	display: block;
-}
-.agh-field-switch-stack > .agh-hint,
-.agh-field-switch-stack > p {
-	margin: 6px 0 0;
-}
-
 /* ========== 规则列表 ========== */
 /* 一行两条规则，列间留白、行间用分隔线 */
 .agh-rule-list {

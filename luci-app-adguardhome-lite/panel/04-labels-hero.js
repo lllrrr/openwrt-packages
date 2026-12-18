@@ -50,24 +50,6 @@
 		return isBetaVersion(d && d.version);
 	}
 
-	function coreUpdateBadge(d) {
-		var u = d && d.core_update;
-		if (!u || !u.update || !u.latest) return '';
-		return ' <a href="#" class="agh-update-tip agh-core-update" title="点击前往安装">可更新 v' +
-			esc(u.latest) + (u.beta ? '（预发布版）' : '') + '</a>';
-	}
-
-	function renderCoreVersion(d) {
-		if (!d.core) return '<span class="agh-bad">未安装</span>';
-		var version = d.version || '已安装';
-		var html = '<span class="agh-ok">' + esc(version) + '</span>';
-		if (isCoreBeta(d)) {
-			html += ' <span class="agh-beta-tag">预发布版</span>';
-		}
-		html += coreUpdateBadge(d);
-		return html;
-	}
-
 	function updatePluginVersion(d) {
 		var ver = $('agh-plugin-version');
 		var tip = $('agh-plugin-update');
@@ -142,15 +124,3 @@
 			handleApiError(err);
 		}
 	}
-
-	function attachCoreUpdateAction() {
-		var links = document.querySelectorAll('.agh-core-update');
-		for (var i = 0; i < links.length; i++) {
-			links[i].onclick = function (e) {
-				e.preventDefault();
-				var btn = $('agh-install-btn');
-				if (btn) btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-			};
-		}
-	}
-

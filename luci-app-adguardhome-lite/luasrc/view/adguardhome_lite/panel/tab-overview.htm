@@ -1,76 +1,112 @@
-		<section class="agh-tab-panel is-active" id="agh-tab-overview">
-			<div class="agh-card agh-band">
-				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Service Status%></h3><span class="agh-hint agh-head-note">关注四项：服务是否运行、DNS 是否接管、面板能否打开、内核是否最新。</span></div>
-					<div class="agh-inline">
-						<button type="button" id="agh-refresh-status" class="agh-ghost-btn agh-small-btn"><%:Refresh%></button>
+	<section class="agh-tab-panel is-active" id="agh-tab-overview">
+			<div class="agh-hero">
+				<div class="agh-hero-copy">
+					<span class="agh-kicker"><i class="agh-live"></i>DNS PROTECTION · LIVE</span>
+					<div class="agh-hero-line">
+						<h1 id="agh-hero-title"><%:Reading status...%></h1>
+						<p class="agh-hero-lead" id="agh-hero-lead">正在汇总服务、DNS 接管与过滤统计。</p>
+					</div>
+					<div class="agh-hero-alerts" id="agh-hero-alerts" hidden></div>
+					<div class="agh-chain" id="agh-hero-chain" aria-label="当前 DNS 链路">
+						<span class="agh-node"><small>当前链路</small><b>读取中…</b></span>
 					</div>
 				</div>
-				<div id="agh-status-grid">
-					<div class="agh-empty">正在读取状态...</div>
+				<div class="agh-hero-side">
+					<div class="agh-dial" id="agh-hero-dial" role="img" aria-label="最近 24 小时拦截率">
+						<div class="agh-dial-in"><strong><span id="agh-hero-rate">0</span><small>%</small></strong><span>拦截率</span></div>
+					</div>
+					<div class="agh-hero-meta">
+						<span><i id="agh-hero-dot" class="agh-dot"></i><span id="agh-hero-state">读取中</span></span>
+						<span id="agh-hero-core">内核 —</span>
+					</div>
 				</div>
 			</div>
 
-			<div class="agh-cols">
-				<div class="agh-col">
+			<div class="agh-overview-grid">
+				<div class="agh-stack">
 					<div class="agh-card agh-card-stats">
 						<div class="agh-card-head">
-							<div class="agh-card-head-left"><h3><%:Filter Statistics%></h3><span class="agh-hint agh-head-note">最近 24 小时统计；如发现无拦截数据，重启路由器后再启动 AGH。</span></div>
+							<div class="agh-card-head-left">
+								<div>
+									<div class="agh-kicker-row">
+										<span class="agh-kicker">TRAFFIC · 24H</span>
+										<span class="agh-hint agh-head-note">最近 24 小时统计，每 2 秒自动刷新；页面切到后台时暂停。</span>
+									</div>
+									<div class="agh-title-row">
+										<h3><%:Filter Statistics%></h3>
+										<span id="agh-stats-updated" class="agh-hint">读取中...</span>
+									</div>
+								</div>
+							</div>
 							<div class="agh-inline">
-								<span id="agh-stats-updated" class="agh-hint">读取中...</span>
+								<button type="button" id="agh-refresh-status" class="agh-ghost-btn agh-small-btn"><%:Refresh%></button>
 								<button type="button" id="agh-stats-clear" class="agh-ghost-btn agh-small-btn"><%:Clear Stats%></button>
 							</div>
 						</div>
-						<div class="agh-metrics">
-							<div class="agh-metric">
-								<div class="agh-metric-num" id="agh-stat-queries">-</div>
-								<div class="agh-metric-label">DNS 查询</div>
+
+						<div class="agh-kpis">
+							<div class="agh-kpi">
+								<span class="agh-kpi-label">DNS 查询</span>
+								<strong class="agh-kpi-num" id="agh-stat-queries">-</strong>
+								<span class="agh-kpi-sub">最近 24 小时</span>
 							</div>
-							<div class="agh-metric">
-								<div class="agh-metric-num" id="agh-stat-blocked">-</div>
-								<div class="agh-metric-label">已拦截（广告/跟踪）<span id="agh-stat-blocked-pct" class="agh-metric-pct"></span></div>
+							<div class="agh-kpi">
+								<span class="agh-kpi-label">已拦截 <span id="agh-stat-blocked-pct" class="agh-kpi-pct"></span></span>
+								<strong class="agh-kpi-num is-accent" id="agh-stat-blocked">-</strong>
+								<span class="agh-kpi-sub">广告与跟踪请求</span>
 							</div>
-							<div class="agh-metric">
-								<div class="agh-metric-num" id="agh-stat-malware">-</div>
-								<div class="agh-metric-label">恶意/钓鱼</div>
+							<div class="agh-kpi">
+								<span class="agh-kpi-label">浏览安全</span>
+								<strong class="agh-kpi-num" id="agh-stat-malware">-</strong>
+								<span class="agh-kpi-sub">恶意与钓鱼域名</span>
 							</div>
-							<div class="agh-metric">
-								<div class="agh-metric-num" id="agh-stat-adult">-</div>
-								<div class="agh-metric-label">成人内容（家长控制）</div>
+							<div class="agh-kpi">
+								<span class="agh-kpi-label">家长控制</span>
+								<strong class="agh-kpi-num" id="agh-stat-adult">-</strong>
+								<span class="agh-kpi-sub">成人内容与家庭保护</span>
 							</div>
 						</div>
+
 						<p id="agh-stats-alert" class="agh-hint agh-hint-warn agh-stats-alert" hidden></p>
 					</div>
 
 					<div class="agh-card">
 						<div class="agh-card-head">
-							<div class="agh-card-head-left"><h3><%:Initial Setup%></h3><span class="agh-hint agh-head-note">首次使用按 1 → 2 → 3 完成；已启用可跳过。</span></div>
+							<div class="agh-card-head-left">
+								<div>
+									<div class="agh-kicker-row">
+										<span class="agh-kicker">SETUP · 3 STEPS</span>
+										<span class="agh-hint agh-head-note">首次使用按 1 → 2 → 3 完成；已完成的项目可随时重新执行。</span>
+									</div>
+									<h3><%:Initial Setup%></h3>
+									</div>
+							</div>
 						</div>
 						<div class="agh-steps" id="agh-steps">
-							<div class="agh-step">
+							<div class="agh-step" id="agh-step-core">
 								<div class="agh-step-no">1</div>
 								<div class="agh-step-body">
-									<div class="agh-step-title-row"><div class="agh-step-title">安装 AdGuard Home 内核</div><span class="agh-hint agh-head-note">自动识别架构，从官方源或GitHub 下载最新内核。内核约10-40MB，请确保空间充足。</span></div>
+									<div class="agh-step-title-row"><div class="agh-step-title">安装 AdGuard Home 内核</div><span class="agh-hint agh-head-note">自动识别架构，从官方源或 GitHub 下载最新内核。内核约 10–40MB，请确保空间充足。</span></div>
 									<div class="agh-inline">
 										<button type="button" id="agh-install-btn" class="agh-btn agh-btn-primary"><%:Install/Update Core%></button>
 										<span id="agh-core-hint" class="agh-hint"></span>
 									</div>
 								</div>
 							</div>
-							<div class="agh-step">
+							<div class="agh-step" id="agh-step-enable">
 								<div class="agh-step-no">2</div>
 								<div class="agh-step-body">
-									<div class="agh-step-title-row"><div class="agh-step-title">一键启用并接管 DNS</div><span class="agh-hint agh-head-note">首次启用从内置模板生成配置，账号 admin、密码 admin123，采用“接管53端口”方式接管DNS。</span></div>
+									<div class="agh-step-title-row"><div class="agh-step-title">一键启用并接管 DNS</div><span class="agh-hint agh-head-note">首次启用从内置模板生成配置，账号 admin、密码 admin123，默认采用「接管 53 端口」。</span></div>
 									<div class="agh-inline">
 										<button type="button" id="agh-enable-btn" class="agh-btn agh-btn-primary"><%:Enable with One Click%></button>
 										<span id="agh-enable-hint" class="agh-hint"></span>
 									</div>
 								</div>
 							</div>
-							<div class="agh-step">
+							<div class="agh-step" id="agh-step-open">
 								<div class="agh-step-no">3</div>
 								<div class="agh-step-body">
-									<div class="agh-step-title-row"><div class="agh-step-title">打开 AdGuard Home 面板</div><span class="agh-hint agh-head-note">首次登录可使用状态卡片中的默认密码。登录后可添加过滤规则、查看拦截统计。</span></div>
+									<div class="agh-step-title-row"><div class="agh-step-title">打开 AdGuard Home 面板</div><span class="agh-hint agh-head-note">首次登录可使用默认密码，登录后请立即修改；忘记密码可在基础设置里重设。</span></div>
 									<div class="agh-inline">
 										<a href="#" id="agh-panel-link" class="agh-btn agh-btn-secondary" target="_blank" rel="noopener">打开 AGH 面板</a>
 										<span id="agh-console-hint" class="agh-hint"></span>
@@ -90,43 +126,94 @@
 					</div>
 				</div>
 
-				<div class="agh-col">
+				<div class="agh-stack">
 					<div class="agh-card" id="agh-service-control">
 						<div class="agh-card-head">
-							<h3><%:Service Control%></h3>
+							<div class="agh-card-head-left">
+								<div>
+									<div class="agh-kicker-row">
+										<span class="agh-kicker">CONTROL · LIVE</span>
+										<span class="agh-hint agh-head-note">停止会同时恢复 DNSMasq 原始设置，网络随即恢复。</span>
+									</div>
+									<h3><%:Service Control%></h3>
+								</div>
+							</div>
 						</div>
-						<div class="agh-actions">
+						<div class="agh-service-state">
+							<i id="agh-service-state-dot" class="agh-dot"></i>
+							<div>
+								<strong id="agh-service-state-text">读取中</strong>
+								<span class="agh-hint" id="agh-service-state-hint">等待状态数据</span>
+							</div>
+							<span class="agh-pill" id="agh-service-state-pill">—</span>
+						</div>
+						<div class="agh-control-grid">
 							<button type="button" id="agh-start-btn" class="agh-btn agh-btn-secondary"><%:Start Service%></button>
 							<button type="button" id="agh-stop-btn" class="agh-btn agh-btn-danger"><%:Stop & Disable Autostart%></button>
 							<button type="button" id="agh-restart-btn" class="agh-btn agh-btn-secondary"><%:Restart Service%></button>
 						</div>
-						<p class="agh-hint agh-mt-8">停止会同时恢复 DNSMasq 原始设置，网络随即恢复。</p>
 					</div>
 
-					<div class="agh-card">
-						<div class="agh-card-head agh-head-inline">
-							<div class="agh-card-head-left"><h3><%:DNS Self-Test%></h3><span class="agh-hint agh-head-note">检查内核、进程、管理端口与本机DNS链路，不修改任何配置。</span></div>
-							<button type="button" id="agh-selftest-btn" class="agh-btn agh-btn-secondary agh-small-btn"><%:Run Test%></button>
-						</div>
-					</div>
-
-					<div class="agh-card">
+					<div class="agh-card agh-card-diagnostics">
 						<div class="agh-card-head">
-							<h3><%:Beginner Tips%></h3>
+							<div class="agh-card-head-left">
+								<div>
+									<div class="agh-kicker-row">
+										<span class="agh-kicker">DIAGNOSTICS · SELF-TEST</span>
+										<span class="agh-hint agh-head-note">点「开始检测」查看结果。</span>
+									</div>
+									<div class="agh-title-row is-split">
+										<h3><%:DNS Self-Test%></h3>
+										<button type="button" id="agh-selftest-btn" class="agh-btn agh-btn-secondary agh-small-btn"><%:Run Test%></button>
+									</div>
+								</div>
+							</div>
 						</div>
-						<ul class="agh-tips">
-							<li><b>只要普通过滤：</b>安装内核 → 一键启用 → 打开 AGH 面板添加过滤器。</li>
-							<li><b>停止后上网异常：</b>点击“停止并关闭自启”，插件会自动恢复 DNSMasq 原始设置。</li>
-							<li><b>忘记面板密码：</b>到“基础设置 → 插件配置”重新设置。</li>
-							<li><b>磁盘空间不足：</b>到“基础设置”把内核安装位置改为“内存临时”，或清理路由器空间。</li>
-						</ul>
+
+						<div class="agh-diag-tips">
+							<div class="agh-diag-tips-head">
+								<span class="agh-kicker">TIPS · 4 NOTES</span>
+								<h4><%:Beginner Tips%></h4>
+							</div>
+							<div class="agh-steps">
+								<div class="agh-step">
+									<div class="agh-step-no">1</div>
+									<div class="agh-step-body">
+										<div class="agh-step-title-row"><div class="agh-step-title">只要普通过滤</div><span class="agh-hint">安装内核 → 一键启用 → 打开 AGH 面板添加过滤器。</span></div>
+									</div>
+								</div>
+								<div class="agh-step">
+									<div class="agh-step-no">2</div>
+									<div class="agh-step-body">
+										<div class="agh-step-title-row"><div class="agh-step-title">停止后上网异常</div><span class="agh-hint">点击「停止并关闭自启」，会自动恢复 DNSMasq 设置。</span></div>
+									</div>
+								</div>
+								<div class="agh-step">
+									<div class="agh-step-no">3</div>
+									<div class="agh-step-body">
+										<div class="agh-step-title-row"><div class="agh-step-title">忘记面板密码</div><span class="agh-hint">到「基础设置 → 插件设置 → 修改面板密码」重新设置。</span></div>
+									</div>
+								</div>
+								<div class="agh-step">
+									<div class="agh-step-no">4</div>
+									<div class="agh-step-body">
+										<div class="agh-step-title-row"><div class="agh-step-title">磁盘空间不足</div><span class="agh-hint">到「基础设置」把内核位置改为「内存临时」或清理空间。</span></div>
+									</div>
+								</div>
+							</div>
+						</div>
 					</div>
 				</div>
 			</div>
 
 			<div class="agh-card" id="agh-legacy-card" style="display:none">
 				<div class="agh-card-head">
-					<h3><%:Legacy Installation Detected%></h3>
+					<div class="agh-card-head-left">
+						<div>
+							<span class="agh-kicker">LEGACY</span>
+							<h3><%:Legacy Installation Detected%></h3>
+						</div>
+					</div>
 					<span id="agh-legacy-count" class="agh-pill agh-pill-warn">0 项</span>
 				</div>
 				<p class="agh-hint">系统中仍有旧版 luci-app-adguardhome、旧内核文件或 opkg 遗留的旧配置模板（<code>/etc/config/adguardhome_lite-opkg</code>），可能与当前插件冲突，建议清理。</p>
@@ -137,4 +224,3 @@
 				<p class="agh-hint agh-mt-8">清理会先停止并禁用旧服务，文件备份到 <code>/etc/adguardhome_lite/legacy-backup-时间戳/</code>；<code>/etc/AdGuardHome.yaml</code> 与统计数据会保留。</p>
 			</div>
 		</section>
-

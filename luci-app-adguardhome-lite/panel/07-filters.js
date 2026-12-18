@@ -19,8 +19,9 @@
 				var el = $(id);
 				if (!el) return;
 				el.disabled = !on;
-				var field = el.closest ? el.closest('.agh-field') : null;
-				if (field) field.classList.toggle('is-locked', !on);
+				// 开关容器可能是普通字段，也可能是独立磁贴，两种都要能取到
+				var box = el.closest ? el.closest('.agh-field, .agh-switch-tile') : null;
+				if (box) box.classList.toggle('is-locked', !on);
 			});
 	}
 

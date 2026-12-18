@@ -1,23 +1,4 @@
-/* ========== 运行状态（状态带） ========== */
-.agh-card.agh-band {
-	background: var(--agh-surface);
-	border: 1px solid var(--agh-border);
-	border-radius: var(--agh-radius);
-	padding: 14px 18px;
-	margin-bottom: 0;
-}
-/* 标题与状态列表之间加一条分隔线，上下留白收紧 */
-.agh-card.agh-band .agh-card-head {
-	padding-bottom: 8px;
-	margin-bottom: 0;
-	border-bottom: 1px solid var(--agh-border);
-}
-#agh-status-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	column-gap: 28px;
-	padding-top: 3px;
-}
+/* ========== 运行状态（手动刷新按钮） ========== */
 /* 手动刷新：按钮内转圈，配合「刷新中… / 已刷新」文案 */
 #agh-refresh-status.is-loading::before {
 	content: '';
@@ -36,73 +17,8 @@
 		transform: rotate(360deg);
 	}
 }
-.agh-status-item {
-	display: grid;
-	grid-template-columns: 92px minmax(0, 1fr);
-	gap: 10px;
-	align-items: start;
-	padding: 7px 0;
-	border-bottom: 1px solid var(--agh-border);
-	font-size: 12.5px;
-}
-/* 状态项按两列成对排列；仅「配置建议」独占整行 */
-.agh-status-wide {
-	grid-column: auto;
-}
-.agh-status-full {
-	grid-column: 1 / -1;
-}
-.agh-status-full {
-	grid-template-columns: 92px minmax(0, 1fr);
-}
-.agh-status-nowrap .agh-v {
-	white-space: nowrap;
-}
-.agh-k {
-	color: var(--agh-muted);
-}
-.agh-v {
-	color: var(--agh-strong);
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
-.agh-ok {
-	color: var(--agh-success);
-	font-weight: 600;
-}
-.agh-bad {
-	color: var(--agh-danger);
-	font-weight: 600;
-}
 .agh-warn {
 	color: var(--agh-warning);
-}
-.agh-path {
-	font-family: var(--agh-mono);
-	font-size: 11.5px;
-	color: var(--agh-muted-2);
-	overflow-wrap: anywhere;
-}
-.agh-pass-wrap {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-}
-.agh-beta-tag {
-	margin-left: 4px;
-	padding: 0 5px;
-	border: 1px solid var(--agh-warning);
-	border-radius: 4px;
-	background: var(--agh-warning-soft);
-	color: var(--agh-warning);
-	font-size: 10px;
-	font-weight: 600;
-}
-.agh-core-update {
-	cursor: pointer;
-	color: var(--agh-warning);
-	text-decoration: underline;
 }
 
 /* ========== 过滤统计 ========== */
@@ -115,46 +31,6 @@
 html.agh-dark .agh-card.agh-card-stats {
 	background: var(--agh-primary-soft);
 	border-color: var(--agh-border);
-}
-.agh-metrics {
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	border: 2px solid var(--agh-primary);
-	border-radius: var(--agh-radius-sm);
-	overflow: hidden;
-}
-/* 统计格内边距压到 5px：卡片总高与右栏“服务控制”一致（约 121px） */
-.agh-metric {
-	padding: 5px 13px;
-	border-right: 2px solid var(--agh-primary);
-	min-width: 0;
-	text-align: center;
-}
-.agh-metric:last-child {
-	border-right: 0;
-}
-.agh-metric-num {
-	font-size: 21px;
-	font-weight: 700;
-	line-height: 1.2;
-	color: var(--agh-strong);
-	font-variant-numeric: tabular-nums;
-	letter-spacing: -0.01em;
-}
-html.agh-dark .agh-metric-num {
-	color: var(--agh-strong);
-}
-.agh-metric-pct {
-	font-size: 10.5px;
-	font-weight: 600;
-	color: var(--agh-muted);
-	margin-left: 3px;
-	white-space: nowrap;
-}
-.agh-metric-label {
-	margin-top: 1px;
-	font-size: 10.5px;
-	color: var(--agh-muted);
 }
 /* 过滤统计卡头部压缩，使卡片总高与右栏“服务控制”对齐 */
 .agh-card-stats .agh-card-head {

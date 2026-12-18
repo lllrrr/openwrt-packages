@@ -393,30 +393,6 @@ textarea:disabled {
 .agh-form-grid.agh-grid-compact > .agh-field-wide {
 	grid-column: 1 / -1;
 }
-/* 「不参与接管」两字段并进主网格：整行占满，内部再分两列 */
-.agh-form-grid.agh-grid-compact > .agh-bypass-row {
-	grid-column: 1 / -1;
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 12px 18px;
-}
-.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	align-items: stretch;
-	padding: 0;
-	border-bottom: 0;
-	min-width: 0;
-}
-.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > label {
-	font-size: 12px;
-}
-.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > input,
-.agh-form-grid.agh-grid-compact > .agh-bypass-row > .agh-field > .agh-select {
-	max-width: none;
-	width: 100%;
-}
 
 /* 插件配置：按行逻辑排布（1 / 1 / 4 / 4 / 1），4 列基准，整行项跨满 */
 .agh-form-grid.agh-grid-compact.agh-grid-svc {
@@ -523,13 +499,13 @@ textarea:disabled {
 	font-weight: 600;
 }
 
-/* 参考稿的开关：42×22 轨道 + 16×16 滑块，开启时整条填亮绿；
-   轨道与滑块都是右上 / 左下切角（实测轨道 7px、滑块 3px） */
+/* 胶囊开关：38×22 轨道 + 16×16 圆形滑块，与预览稿一致；
+   全站所有开关共用这个类，改这里即全部同步。 */
 .agh-switch {
 	position: relative;
-	width: 42px;
+	width: 38px;
 	height: 22px;
-	flex: 0 0 42px;
+	flex: 0 0 38px;
 	display: inline-block;
 	cursor: pointer;
 }
@@ -542,7 +518,7 @@ textarea:disabled {
 .agh-switch > span {
 	position: absolute;
 	inset: 0;
-	border-radius: 0 7px 0 7px;
+	border-radius: 999px;
 	border: 1px solid var(--agh-border-strong);
 	background: var(--agh-surface-3);
 	transition:
@@ -557,9 +533,9 @@ textarea:disabled {
 	left: 2px;
 	width: 16px;
 	height: 16px;
-	border-radius: 0 3px 0 3px;
+	border-radius: 50%;
 	background: #fff;
-	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
 	transition: transform 0.16s;
 }
 html.agh-dark .agh-switch > span::after {
@@ -571,7 +547,8 @@ html.agh-dark .agh-switch > span::after {
 	box-shadow: none;
 }
 .agh-switch input:checked + span::after {
-	transform: translateX(20px);
+	transform: translateX(16px);
+	background: #fff;
 }
 .agh-switch input:focus-visible + span {
 	box-shadow: 0 0 0 3px var(--agh-ring);
@@ -592,12 +569,12 @@ html.agh-dark .agh-switch > span::after {
 
 .agh-field.is-locked,
 .agh-form-grid.is-locked,
-.agh-bypass-row.is-locked {
+.agh-switch-tile.is-locked {
 	opacity: 0.5;
 }
 .agh-field.is-locked > label,
 .agh-form-grid.is-locked label,
-.agh-bypass-row.is-locked label {
+.agh-switch-tile.is-locked label {
 	color: var(--agh-muted);
 }
 

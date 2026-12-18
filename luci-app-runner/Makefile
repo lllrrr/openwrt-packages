@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-runner
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 LUCI_TITLE:=LuCI support for OpenWrt Runner (APK/IPK & Script Manager)
 LUCI_DESCRIPTION:=A secure LuCI web application for uploading, downloading, installing APK/IPK packages and executing RUN/SH scripts with real-time logs and task queue management.

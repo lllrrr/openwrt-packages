@@ -271,3 +271,116 @@
 		max-width: none;
 	}
 }
+
+/* High-contrast action buttons across light/dark LuCI & Netora themes */
+#runner-upload-btn,
+#runner-url-btn {
+	background: #2563eb;
+	border-color: #1d4ed8;
+	color: #fff;
+}
+
+#runner-upload-btn:hover,
+#runner-url-btn:hover {
+	background: #1d4ed8;
+	border-color: #1e40af;
+	color: #fff;
+}
+
+#runner-autoscroll-btn {
+	background: #0f766e;
+	border-color: #0d9488;
+	color: #fff;
+}
+
+#runner-autoscroll-btn:hover {
+	background: #0d9488;
+	border-color: #0f766e;
+	color: #fff;
+}
+
+.runner-log-toolbar .cbi-button {
+	background: #475569;
+	border-color: #334155;
+	color: #fff;
+}
+
+.runner-log-toolbar .cbi-button:hover {
+	background: #334155;
+	border-color: #1e293b;
+	color: #fff;
+}
+
+#runner-download-log-btn {
+	background: #0284c7;
+	border-color: #0369a1;
+	color: #fff;
+}
+
+#runner-download-log-btn:hover {
+	background: #0369a1;
+	border-color: #075985;
+	color: #fff;
+}
+
+#runner-upload-btn:disabled,
+#runner-url-btn:disabled,
+#runner-autoscroll-btn:disabled,
+.runner-log-toolbar .cbi-button:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+/* High-contrast table row action buttons */
+.runner-actions .cbi-button {
+	background: #0284c7;
+	border-color: #0369a1;
+	color: #fff;
+}
+
+.runner-actions .cbi-button:hover {
+	background: #0369a1;
+	border-color: #075985;
+	color: #fff;
+}
+
+.runner-actions .cbi-button-apply {
+	background: #16a34a;
+	border-color: #15803d;
+	color: #fff;
+}
+
+.runner-actions .cbi-button-apply:hover {
+	background: #15803d;
+	border-color: #166534;
+	color: #fff;
+}
+
+.runner-actions .cbi-button-reset {
+	background: #d97706;
+	border-color: #b45309;
+	color: #fff;
+}
+
+.runner-actions .cbi-button-reset:hover {
+	background: #b45309;
+	border-color: #92400e;
+	color: #fff;
+}
+
+.runner-actions .cbi-button-remove {
+	background: #dc2626;
+	border-color: #b91c1c;
+	color: #fff;
+}
+
+.runner-actions .cbi-button-remove:hover {
+	background: #b91c1c;
+	border-color: #991b1b;
+	color: #fff;
+}
+
+.runner-actions .cbi-button:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}

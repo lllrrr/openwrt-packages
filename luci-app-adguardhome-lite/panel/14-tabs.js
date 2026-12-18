@@ -9,6 +9,9 @@
 		for (var j = 0; j < cards.length; j++) {
 			cards[j].classList.toggle('is-active', cards[j].getAttribute('data-subpanel') === name);
 		}
+		// 「安全与保留」两张卡在同一个双栏容器里，切到 DNS 解析时整组隐藏，避免留下空档
+		var svcGroup = document.querySelector('#agh-tab-settings .agh-cols-2');
+		if (svcGroup) svcGroup.style.display = name === 'svc' ? '' : 'none';
 		state.settingsSubtab = name;
 	}
 
@@ -28,6 +31,20 @@
 		else loadLogs();
 	}
 
+	// 顶部标签的选中指示条：由一条元素跟着当前按钮滑动，而不是每个按钮各画一条线
+	function moveTabIndicator() {
+		var bar = document.getElementById('agh-tab-indicator');
+		if (!bar) return;
+		var active = document.querySelector('.agh-tab.is-active');
+		if (!active) return;
+		var inset = 12;
+		bar.style.width = Math.max(0, active.offsetWidth - inset * 2) + 'px';
+		bar.style.transform = 'translateX(' + (active.offsetLeft + inset) + 'px)';
+	}
+
+	window.addEventListener('resize', moveTabIndicator);
+	window.addEventListener('load', moveTabIndicator);
+
 	function switchTab(name, updateHash) {
 		var valid = ['overview', 'settings', 'filters', 'advanced', 'logs', 'guide'];
 		if (valid.indexOf(name) < 0) name = 'overview';
@@ -40,6 +57,7 @@
 		for (var j = 0; j < panels.length; j++) {
 			panels[j].classList.toggle('is-active', panels[j].id === 'agh-tab-' + name);
 		}
+		moveTabIndicator();
 
 		if (name === 'settings' && !state.settings) loadSettings();
 		if (name === 'settings') switchSettingsTab(state.settingsSubtab || 'svc');

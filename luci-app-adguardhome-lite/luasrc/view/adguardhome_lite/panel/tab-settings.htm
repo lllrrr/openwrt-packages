@@ -6,7 +6,15 @@
 
 			<div class="agh-card is-active" data-subpanel="svc">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Service & DNS%></h3><span class="agh-hint agh-head-note">默认配置：接管 53 端口，管理面板端口 13800，默认账号 admin / 密码 admin123。保存后自动应用，约 5-10 秒恢复。</span></div>
+					<div class="agh-card-head-left">
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">RUNTIME · TAKEOVER</span>
+								<span class="agh-hint agh-head-note">默认接管 53 端口，管理面板 13800；保存后自动应用，约 5–10 秒恢复。</span>
+							</div>
+							<h3><%:Runtime & DNS%></h3>
+							</div>
+					</div>
 				</div>
 				<form id="agh-settings-form" class="agh-form" autocomplete="off">
 					<div class="agh-form-grid agh-grid-compact agh-grid-svc">
@@ -46,59 +54,69 @@
 							</select>
 						</div>
 
-						<div class="agh-field">
-							<label for="agh-set-channel">内核更新通道</label>
-							<select id="agh-set-channel">
-								<option value="stable">正式版（推荐）</option>
-								<option value="beta">预发布版（谨慎使用）</option>
-								<option value="legacy">旧版本（兼容旧配置，如 v0.107.x）</option>
-							</select>
-						</div>
-
-						<div class="agh-field">
-							<label for="agh-set-github-proxy">GitHub 反代</label>
-							<select id="agh-set-github-proxy">
-								<option value="none">关闭（不使用）</option>
-								<option value="gh-proxy.org">gh-proxy.org</option>
-								<option value="ghproxy.cc">ghproxy.cc</option>
-								<option value="ghproxy.com">ghproxy.com</option>
-								<option value="ghfast.top">ghfast.top</option>
-							</select>
-						</div>
-
-						<div class="agh-field" id="agh-bypass-group">
-							<label>不参与接管的接口</label>
-							<div class="agh-select" id="agh-bypass-iface-dd">
-								<button type="button" class="agh-select-toggle" id="agh-bypass-iface-toggle">
-									<span id="agh-bypass-iface-label">全部接管</span>
-									<span class="agh-select-arrow">▾</span>
-								</button>
-								<div class="agh-select-menu" id="agh-bypass-iface-menu" hidden></div>
+						<div class="agh-form-section">
+							<div class="agh-form-section-head">
+								<span class="agh-kicker">UPDATE · CORE</span>
+								<span class="agh-hint agh-head-note">内核下载、插件更新和版本检查都会用到这里的通道与反代设置。</span>
 							</div>
+							<h4><%:Update & Install%></h4>
 						</div>
 
-						<div class="agh-field">
-							<label for="agh-set-binpath">内核安装位置</label>
-							<select id="agh-set-binpath">
-								<option value="/usr/bin/AdGuardHome/AdGuardHome">内置存储（推荐，重启保留）</option>
-								<option value="/tmp/AdGuardHome/AdGuardHome">内存临时（重启后需重新安装）</option>
-							</select>
-						</div>
+						<div class="agh-form-grid agh-update-grid">
+							<div class="agh-field">
+								<label for="agh-set-channel">内核更新通道</label>
+								<select id="agh-set-channel">
+									<option value="stable">正式版（推荐）</option>
+									<option value="beta">预发布版（谨慎使用）</option>
+									<option value="legacy">旧版本（兼容旧配置，如 v0.107.x）</option>
+								</select>
+							</div>
+	
+							<div class="agh-field">
+								<label for="agh-set-github-proxy">GitHub 反代</label>
+								<select id="agh-set-github-proxy">
+									<option value="none">关闭（不使用）</option>
+									<option value="gh-proxy.org">gh-proxy.org</option>
+									<option value="ghproxy.cc">ghproxy.cc</option>
+									<option value="ghproxy.com">ghproxy.com</option>
+									<option value="ghfast.top">ghfast.top</option>
+								</select>
+							</div>
 
-						<div class="agh-field">
-							<label for="agh-set-workdir">数据工作目录</label>
-							<select id="agh-set-workdir">
-								<option value="/etc/AdGuardHome">内置存储（推荐，数据保留）</option>
-								<option value="/tmp/AdGuardHome">内存临时（减少闪存写入）</option>
-							</select>
-						</div>
+							<div class="agh-field" id="agh-bypass-group">
+								<label>不参与接管的接口</label>
+								<div class="agh-select" id="agh-bypass-iface-dd">
+									<button type="button" class="agh-select-toggle" id="agh-bypass-iface-toggle">
+										<span id="agh-bypass-iface-label">全部接管</span>
+										<span class="agh-select-arrow">▾</span>
+									</button>
+									<div class="agh-select-menu" id="agh-bypass-iface-menu" hidden></div>
+								</div>
+							</div>
 
-						<div class="agh-field">
-							<label for="agh-set-layout">界面布局</label>
-							<select id="agh-set-layout">
-								<option value="fixed">固定宽度（默认居中）</option>
-								<option value="fluid">自动适应（铺满可用宽度）</option>
-							</select>
+							<div class="agh-field">
+								<label for="agh-set-binpath">内核安装位置</label>
+								<select id="agh-set-binpath">
+									<option value="/usr/bin/AdGuardHome/AdGuardHome">内置存储（推荐，重启保留）</option>
+									<option value="/tmp/AdGuardHome/AdGuardHome">内存临时（重启后需重新安装）</option>
+								</select>
+							</div>
+	
+							<div class="agh-field">
+								<label for="agh-set-workdir">数据工作目录</label>
+								<select id="agh-set-workdir">
+									<option value="/etc/AdGuardHome">内置存储（推荐，数据保留）</option>
+									<option value="/tmp/AdGuardHome">内存临时（减少闪存写入）</option>
+								</select>
+							</div>
+	
+							<div class="agh-field">
+								<label for="agh-set-layout">界面布局</label>
+								<select id="agh-set-layout">
+									<option value="fixed">固定宽度（默认居中）</option>
+									<option value="fluid">自动适应（铺满可用宽度）</option>
+								</select>
+							</div>
 						</div>
 
 						<div class="agh-field agh-span-full">
@@ -118,8 +136,13 @@
 			<div class="agh-card" data-subpanel="upstream">
 				<div class="agh-card-head">
 					<div class="agh-card-head-left">
-						<h3><%:Upstream DNS%></h3>
-						<span class="agh-hint agh-head-note">自动按当前接管方式写入；选择「自定义」后固定使用下面的列表，切换接管方式也不会改。</span>
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">UPSTREAM · DNS</span>
+								<span class="agh-hint agh-head-note">自动按当前接管方式写入；选择「自定义」后固定使用下面的列表，切换接管方式也不会改。</span>
+							</div>
+							<h3><%:Upstream DNS%></h3>
+							</div>
 					</div>
 					<span id="agh-upstream-msg" class="agh-hint"></span>
 				</div>
@@ -154,8 +177,13 @@
 			<div class="agh-card" data-subpanel="upstream">
 				<div class="agh-card-head">
 					<div class="agh-card-head-left">
-						<h3><%:DNS Cache%></h3>
-						<span class="agh-hint agh-head-note">缓存可减少上游查询，重启服务后清空。</span>
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">CACHE · LOCAL</span>
+								<span class="agh-hint agh-head-note">缓存可减少上游查询，重启服务后清空。</span>
+							</div>
+							<h3><%:DNS Cache%></h3>
+							</div>
 					</div>
 					<span id="agh-cache-msg" class="agh-hint"></span>
 				</div>
@@ -213,7 +241,15 @@
 
 			<div class="agh-card" data-subpanel="upstream">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Encrypted Upstream%></h3><span class="agh-hint agh-head-note">仅在「Clash 前置」模式生效；其它模式的上游是本机 DNSMasq，加密不会生效。</span></div>
+					<div class="agh-card-head-left">
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">ENCRYPTION · TLS</span>
+								<span class="agh-hint agh-head-note">仅在「Clash 前置」模式生效；其它模式的上游是本机 DNSMasq，加密不会生效。</span>
+							</div>
+							<h3><%:Encrypted Upstream%></h3>
+							</div>
+					</div>
 					<span id="agh-crypto-msg" class="agh-hint"></span>
 				</div>
 				
@@ -253,17 +289,22 @@
 			<div class="agh-cols-2">
 				<div class="agh-card" data-subpanel="svc">
 					<div class="agh-card-head">
-						<h3><%:Change Panel Password%></h3>
+						<div class="agh-card-head-left">
+							<div>
+								<span class="agh-kicker">SECURITY · ADMIN</span>
+								<h3><%:Change Panel Password%></h3>
+							</div>
+						</div>
 					</div>
 					<form id="agh-password-form" class="agh-form" autocomplete="off">
 						<div class="agh-form-grid agh-grid-compact">
 							<div class="agh-field">
 								<label for="agh-newpass" title="新密码（至少 8 个字符）">新密码（≥8 位）</label>
-								<input type="password" id="agh-newpass" autocomplete="new-password" placeholder="客官！来呀！点我！">
+								<input type="password" id="agh-newpass" autocomplete="new-password" placeholder="至少 8 个字符">
 							</div>
 							<div class="agh-field">
 								<label for="agh-newpass2">再次输入新密码</label>
-								<input type="password" id="agh-newpass2" autocomplete="new-password" placeholder="客官！来呀！点我！">
+								<input type="password" id="agh-newpass2" autocomplete="new-password" placeholder="再次输入新密码">
 							</div>
 						</div>
 						<div class="agh-form-actions">
@@ -275,7 +316,15 @@
 
 				<div class="agh-card" data-subpanel="svc">
 					<div class="agh-card-head">
-						<div class="agh-card-head-left"><h3><%:Stats & Log Retention%></h3><span class="agh-hint agh-head-note">控制 AdGuard Home 的统计和查询日志保留时长；保存后会重启服务。</span></div>
+						<div class="agh-card-head-left">
+							<div>
+								<div class="agh-kicker-row">
+									<span class="agh-kicker">RETENTION · LOGS</span>
+									<span class="agh-hint agh-head-note">控制 AdGuard Home 的统计和查询日志保留时长；保存后会重启服务。</span>
+								</div>
+								<h3><%:Stats & Log Retention%></h3>
+								</div>
+						</div>
 						<span id="agh-retention-msg" class="agh-hint"></span>
 					</div>
 					<form id="agh-retention-form" class="agh-form" autocomplete="off">

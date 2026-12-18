@@ -31,6 +31,7 @@
 			});
 			var pctEl = $('agh-stat-blocked-pct');
 			if (pctEl) pctEl.textContent = '';
+			resetHeroStats();
 			setStatsAlert(status && status.running === false
 				? '服务未运行，暂无统计数据。'
 				: ((d && d.error) || '统计读取失败。'));
@@ -43,12 +44,11 @@
 		});
 		var blockedEl = $('agh-stat-blocked');
 		if (blockedEl) blockedEl.textContent = fmtCount(d.blocked);
+		var q = Number(d.queries) || 0;
+		var b = Number(d.blocked) || 0;
+		var pct = q > 0 ? Math.round(b * 100 / q) : 0;
 		var blockedPctEl = $('agh-stat-blocked-pct');
-		if (blockedPctEl) {
-			var q = Number(d.queries) || 0;
-			var b = Number(d.blocked) || 0;
-			blockedPctEl.textContent = q > 0 ? Math.round(b * 100 / q) + '%' : '';
-		}
+		if (blockedPctEl) blockedPctEl.textContent = q > 0 ? pct + '%' : '';
 		var adultEl = $('agh-stat-adult');
 		if (adultEl) {
 			adultEl.textContent = (d.adult_filter && !Number(d.adult)) ? '已启用' : fmtCount(d.adult);
@@ -57,8 +57,29 @@
 		if (updated) {
 			updated.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
 		}
+
+		// Hero 拦截率与说明
+		var dial = $('agh-hero-dial');
+		if (dial) dial.style.setProperty('--agh-pct', String(pct));
+		var rateEl = $('agh-hero-rate');
+		if (rateEl) rateEl.textContent = q > 0 ? String(pct) : '0';
+		var lead = $('agh-hero-lead');
+		if (lead) {
+			if (q > 0) {
+				lead.innerHTML = '最近 24 小时已拦截 <b>' + fmtCount(b) + '</b> 次广告与跟踪请求，拦截率 <b>' + pct + '%</b>。';
+			} else {
+				lead.textContent = '最近 24 小时暂无 DNS 查询，使用一段时间后这里会显示拦截情况。';
+			}
+		}
 		// 只有影响统计的异常才提示：防护关闭时数字不会继续增长
 		setStatsAlert(d.protection === false ? '防护已关闭，统计数据不会更新；开启防护后恢复。' : '');
+	}
+
+	function resetHeroStats() {
+		var dial = $('agh-hero-dial');
+		if (dial) dial.style.setProperty('--agh-pct', '0');
+		var rateEl = $('agh-hero-rate');
+		if (rateEl) rateEl.textContent = '0';
 	}
 
 	async function refreshStatus(silent) {

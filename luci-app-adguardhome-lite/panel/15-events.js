@@ -24,6 +24,20 @@
 			};
 		}
 
+		// 使用说明：手风琴，展开一节时自动收起其它节
+		var guide = $('agh-tab-guide');
+		if (guide) {
+			guide.addEventListener('click', function (e) {
+				var node = e.target;
+				while (node && node !== guide && node.tagName !== 'SUMMARY') node = node.parentNode;
+				if (!node || node === guide) return;
+				var all = guide.querySelectorAll('details.agh-acc');
+				for (var i = 0; i < all.length; i++) {
+					if (all[i] !== node.parentNode) all[i].open = false;
+				}
+			});
+		}
+
 		if ($('agh-refresh-status')) $('agh-refresh-status').onclick = manualRefreshStatus;
 		if ($('agh-stats-clear')) $('agh-stats-clear').onclick = clearStats;
 		if ($('agh-theme-toggle')) $('agh-theme-toggle').onclick = toggleTheme;

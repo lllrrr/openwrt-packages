@@ -72,16 +72,6 @@ html.agh-layout-fluid .agh-app {
 	font-size: 13px;
 	color: var(--agh-muted);
 }
-/* 顶栏标题下的一句定位说明，单独占一行，与品牌左边缘对齐 */
-.agh-brand-note {
-	order: 3;
-	flex: 1 0 100%;
-	margin: 8px -18px 0;
-	padding: 0 18px 8px;
-	font-size: 11.5px;
-	line-height: 1.5;
-	color: var(--agh-muted);
-}
 
 /* 导航栏单独占一行，位于标题行（品牌 / 状态 / 操作）下方，左对齐 */
 .agh-tabs {
@@ -342,40 +332,6 @@ a.agh-badge:hover {
 	margin-bottom: 0;
 }
 
-.agh-cols {
-	display: grid;
-	grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-	gap: 0 6px;
-	align-items: stretch;
-}
-/* 自适应布局在超宽屏上把左栏再放宽一点，避免右栏被拉得过于空旷 */
-@media (min-width: 1500px) {
-	html.agh-layout-fluid .agh-cols {
-		grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-	}
-}
-.agh-col {
-	min-width: 0;
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-}
-/* 栏内卡片间距统一由 .agh-col 的 gap 控制，卡片自身外边距归零 */
-.agh-col > .agh-card {
-	margin-bottom: 0;
-}
-/* 两栏末张卡片吸收各自剩余高度，保证左右底边严格齐平；左栏卡内步骤行均分高度 */
-.agh-col > .agh-card:last-child {
-	margin-bottom: 0;
-	flex: 1 1 auto;
-}
-.agh-col:first-child > .agh-card:last-child {
-	display: flex;
-	flex-direction: column;
-}
-.agh-col + .agh-col {
-	padding-left: 6px;
-}
 /* 等宽两栏：两张同类卡片横向并排。
    两张卡共用同一套行轨道（subgrid），卡头高度不同也不会让下面的字段行错位。 */
 .agh-cols-2 {
@@ -429,9 +385,6 @@ a.agh-badge:hover {
 	box-shadow: var(--agh-card-shadow);
 }
 .agh-card:last-child {
-	margin-bottom: 0;
-}
-.agh-col > .agh-card:last-child {
 	margin-bottom: 0;
 }
 .agh-card[data-subpanel],
@@ -498,14 +451,6 @@ a.agh-badge:hover {
 .agh-card-head > .agh-mini-btn {
 	flex: 0 0 auto;
 	align-self: center;
-}
-/* 标题、说明与操作控件压在同一行，说明在自己的宽度内折行 */
-.agh-card-head.agh-head-inline {
-	align-items: center;
-	flex-wrap: nowrap;
-}
-.agh-card-head.agh-head-inline .agh-card-head-left {
-	flex: 1 1 auto;
 }
 .agh-hint {
 	margin: 0;

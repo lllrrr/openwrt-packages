@@ -1,23 +1,42 @@
 		<section class="agh-tab-panel" id="agh-tab-advanced">
 			<div class="agh-card">
 				<div class="agh-card-head">
-					<h3><%:Advanced Settings%></h3>
+					<div class="agh-card-head-left">
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">YAML EDITOR · FILE</span>
+								<span class="agh-hint agh-head-note">保存前自动校验，不通过不会覆盖原文件。</span>
+							</div>
+							<h3>AdGuardHome.yaml<span id="agh-yaml-count" class="agh-hint"></span></h3>
+							</div>
+					</div>
 					<div class="agh-inline">
 						<button type="button" id="agh-yaml-load" class="agh-ghost-btn agh-small-btn"><%:Reload%></button>
 						<button type="button" id="agh-yaml-save" class="agh-btn agh-btn-primary agh-small-btn"><%:Validate & Save%></button>
 					</div>
 				</div>
+				<div class="agh-editor-bar">
+					<span class="agh-editor-chip">/etc/AdGuardHome.yaml</span>
+					<span class="agh-editor-chip">UTF-8 · LF</span>
+				</div>
 				<textarea id="agh-yaml-editor" class="agh-code" spellcheck="false" placeholder="正在加载配置..."></textarea>
 				<div class="agh-form-actions">
 					<span id="agh-yaml-msg" class="agh-hint"></span>
-					<span id="agh-yaml-count" class="agh-hint agh-ml-auto"></span>
 				</div>
 				<p class="agh-hint agh-mt-8">这里改 AGH 官方配置文件 <code id="agh-yaml-path">/etc/AdGuardHome.yaml</code>。保存前自动校验，不通过不覆盖原文件；每次保存生成 <code>.bak-时间戳</code> 备份，保留最近 5 份。过滤规则、上游 DNS 等设置建议在插件或 AGH 面板修改，不建议手动修改！</p>
 			</div>
 
 			<div class="agh-card">
 				<div class="agh-card-head">
-					<div class="agh-card-head-left"><h3><%:Backup & Restore%></h3><span class="agh-hint agh-head-note">换设备或重装前先导出一份，导入时会自动校验配置。</span></div>
+					<div class="agh-card-head-left">
+						<div>
+							<div class="agh-kicker-row">
+								<span class="agh-kicker">BACKUP · CONFIG</span>
+								<span class="agh-hint agh-head-note">换设备或重装前先导出一份，导入时会自动校验配置。</span>
+							</div>
+							<h3><%:Backup & Restore%></h3>
+							</div>
+					</div>
 					<span id="agh-backup-msg" class="agh-hint"></span>
 				</div>
 				<div class="agh-inline agh-backup-actions">

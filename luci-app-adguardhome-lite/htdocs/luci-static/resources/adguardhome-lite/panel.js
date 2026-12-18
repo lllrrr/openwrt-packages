@@ -255,6 +255,8 @@ el.textContent = on
 ? (el.getAttribute('data-on') || '已开启')
 : (el.getAttribute('data-off') || '已关闭');
 el.classList.toggle('is-on', on);
+var tile = el.closest('.agh-switch-tile');
+if (tile) tile.classList.toggle('is-on', on);
 }
 }
 function esc(value) {
@@ -552,22 +554,6 @@ if (ch === 'beta') return true;
 if (ch === 'stable' || ch === 'legacy') return false;
 return isBetaVersion(d && d.version);
 }
-function coreUpdateBadge(d) {
-var u = d && d.core_update;
-if (!u || !u.update || !u.latest) return '';
-return ' <a href="#" class="agh-update-tip agh-core-update" title="点击前往安装">可更新 v' +
-esc(u.latest) + (u.beta ? '（预发布版）' : '') + '</a>';
-}
-function renderCoreVersion(d) {
-if (!d.core) return '<span class="agh-bad">未安装</span>';
-var version = d.version || '已安装';
-var html = '<span class="agh-ok">' + esc(version) + '</span>';
-if (isCoreBeta(d)) {
-html += ' <span class="agh-beta-tag">预发布版</span>';
-}
-html += coreUpdateBadge(d);
-return html;
-}
 function updatePluginVersion(d) {
 var ver = $('agh-plugin-version');
 var tip = $('agh-plugin-update');
@@ -632,116 +618,54 @@ ver.textContent = original;
 handleApiError(err);
 }
 }
-function attachCoreUpdateAction() {
-var links = document.querySelectorAll('.agh-core-update');
-for (var i = 0; i < links.length; i++) {
-links[i].onclick = function (e) {
-e.preventDefault();
-var btn = $('agh-install-btn');
-if (btn) btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-};
-}
-}
 function renderStatus() {
 var d = state.status;
 updatePluginVersion(d);
 if (!d) {
-var emptyGrid = $('agh-status-grid');
-if (emptyGrid) emptyGrid.innerHTML = '<div class="agh-empty">无法读取状态</div>';
+renderHeroAlerts([]);
 return;
 }
-var panel = panelUrl(d.web_port);
-var passHtml;
-if (d.admin_pass_default) {
-passHtml = '<span class="agh-warn">仍是默认密码，请在下方「基础设置」-「修改密码」中重设</span>';
-} else if (d.admin_pass_set) {
-passHtml = '<span class="agh-ok">已设置（忘记可在下方重设）</span>';
-} else {
-passHtml = '<span class="agh-warn">未设置</span>';
-}
-var serviceHtml;
-if (d.update_running) {
-serviceHtml = '<span class="agh-warn">内核安装中…</span>';
-} else if (d.action_running) {
-var actName = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
-serviceHtml = '<span class="agh-warn">' + esc(actName) + '…</span>';
-} else if (d.running) {
-serviceHtml = '<span class="agh-ok">运行中</span>';
-} else if (d.enabled) {
-serviceHtml = '<span class="agh-warn">已启用（未运行）</span>';
-} else {
-serviceHtml = '<span class="agh-bad">已停止</span>';
-}
-var upList = typeof d.upstream_current === 'string'
-? d.upstream_current.split(/\r?\n/)
-: toList(d.upstream_current);
-upList = upList.filter(function (x) { return String(x).trim() !== ''; });
-var upHtml = upList.length
-? '<span class="agh-path">' + esc(upList.join('，')) + '</span>'
-: (d.upstream_source === 'custom'
-? '<span class="agh-warn">未配置</span>'
-: '<span class="agh-hint">自动选择（随链路变化）</span>');
-var avgHtml = '<span class="agh-hint">暂无数据</span>';
-if (d.stats && d.stats.ok && typeof d.stats.avg === 'number') {
-avgHtml = '<span class="agh-ok">' + (d.stats.avg * 1000).toFixed(1) + ' ms</span> <span class="agh-hint">近 24 小时</span>';
-}
-var rows = [
-['服务状态', serviceHtml],
-['DNS 接管', esc(modeLabel(d.dns_mode, d.passwall_flavor)) + ((d.mode_applied && d.mode_applied !== d.dns_mode) ? ' <span class="agh-warn">（待应用）</span>' : '')],
-['当前链路', '<span class="agh-path">' + esc(modeChain(d)) + '</span>'],
-['上游 DNS', upHtml],
-['内核版本', renderCoreVersion(d)],
-['更新通道', esc(channelLabel(d.channel))]
-];
-rows.push(
-['面板地址', '<a href="' + esc(panel) + '" target="_blank" rel="noopener">' + esc(panel.replace(/^http:\/\//, '')) + '</a>'],
-['管理员', esc(d.admin_user || 'admin')],
-['面板密码', passHtml],
-['配置文件', (d.config_exists ? '<span class="agh-ok">已生成</span>' : '<span class="agh-warn">未生成</span>') +
-(d.config_path ? ' <span class="agh-path">' + esc(d.config_path) + '</span>' : '')],
-['工作目录', '<span class="agh-path">' + esc(d.workdir || '') + '</span>'],
-['平均处理耗时', avgHtml]
-);
+var alerts = [];
 if (d.dns_mode === 'takeover' && d.openclash_hijack && !d.dns_redirect) {
-rows.push(['配置建议', '<span class="agh-warn">检测到 Clash DNS 劫持，但把查询收回 53 的规则没有生效，查询可能绕过 AdGuard Home。请在「基础设置」重新保存一次「接管 53 端口」，或检查防火墙状态。</span>']);
+alerts.push('检测到 Clash DNS 劫持，但把查询收回 53 的规则没有生效，查询可能绕过 AdGuard Home。请在「基础设置」重新保存一次「接管 53 端口」，或检查防火墙状态。');
 }
 if ((d.dns_mode === 'takeover' || d.dns_mode === 'passwall') && String(d.dnsmasq_redirect || '') === '1') {
-rows.push(['配置建议', '<span class="agh-warn">DNSMasq 内置的 DNS 劫持（dns_redirect=1）被重新开启了，它会抢在插件规则之前把查询送到 1745，导致过滤失效。请在「基础设置」重新保存一次当前接管方式。</span>']);
+alerts.push('DNSMasq 内置的 DNS 劫持（dns_redirect=1）被重新开启了，它会抢在插件规则之前把查询送到 1745，导致过滤失效。请在「基础设置」重新保存一次当前接管方式。');
 }
 if (d.dns_mode === 'passwall') {
 if (!d.passwall_enabled) {
-rows.push(['配置建议', '<span class="agh-warn">未检测到启用中的 PassWall / PassWall2，查询会经 AdGuard Home 转给本机 DNSMasq（1745），不走 PassWall 分流。</span>']);
+alerts.push('未检测到启用中的 PassWall / PassWall2，查询会经 AdGuard Home 转给本机 DNSMasq（1745），不走 PassWall 分流。');
 } else if (!d.dns_redirect) {
-rows.push(['配置建议', '<span class="agh-warn">把查询收回 53 的规则没有生效，查询可能被 PassWall 的劫持抢走。请在「基础设置」重新保存一次「PassWall 前置」。</span>']);
+alerts.push('把查询收回 53 的规则没有生效，查询可能被 PassWall 的劫持抢走。请在「基础设置」重新保存一次「PassWall 前置」。');
 } else {
 var pswPort = String(d.passwall_dns_port || '');
 var ups = String(d.upstream_current || '');
 var upsPort = (ups.match(/:(\d+)\s*$/) || [])[1] || '';
 if (pswPort && d.upstream_source !== 'custom' && upsPort !== pswPort) {
-rows.push(['配置建议', '<span class="agh-warn">AdGuard Home 上游未指向当前 PassWall DNS 端口（' + esc(pswPort) +
-'），插件会在端口稳定约 25 秒后自动跟随（短暂重启一次 AdGuard Home）。</span>']);
+alerts.push('AdGuard Home 上游未指向当前 PassWall DNS 端口（' + pswPort +
+'），插件会在端口稳定约 25 秒后自动跟随（短暂重启一次 AdGuard Home）。');
 }
 }
 }
 if (d.dns_mode === 'openclash' && d.openclash_hijack_port &&
 d.openclash_hijack_port !== '53' && d.openclash_hijack_port !== String(d.dns_port)) {
-rows.push(['配置建议', '<span class="agh-warn">Clash 把 53 直接劫持到 ' + esc(d.openclash_hijack_port) +
-'，查询不经过 DNSMasq，AdGuard Home 被绕过。请改用「Clash 前置」。</span>']);
+alerts.push('Clash 把 53 直接劫持到 ' + d.openclash_hijack_port +
+'，查询不经过 DNSMasq，AdGuard Home 被绕过。请改用「Clash 前置」。');
 }
 if (d.dns_mode === 'openclash' && !d.openclash_running) {
-rows.push(['配置建议', '<span class="agh-warn">Clash 内核未运行，AdGuard Home 的上游 ' + esc(d.clash_dns_port || '7874') + ' 不可用，DNS 会解析失败。</span>']);
+alerts.push('Clash 内核未运行，AdGuard Home 的上游 ' + (d.clash_dns_port || '7874') + ' 不可用，DNS 会解析失败。');
 }
 if (d.dns_mode === 'clashfirst') {
 if (!d.openclash_running) {
-rows.push(['配置建议', '<span class="agh-warn">Clash 内核未运行，前置链路无法生效。</span>']);
+alerts.push('Clash 内核未运行，前置链路无法生效。');
 } else if (!d.openclash_redirect || d.openclash_redirect === '0') {
-rows.push(['配置建议', '<span class="agh-warn">Clash 的 DNS 劫持未开启，客户端查询会绕过 AdGuard Home。</span>']);
+alerts.push('Clash 的 DNS 劫持未开启，客户端查询会绕过 AdGuard Home。');
 } else if (!d.openclash_upstream_agh) {
-rows.push(['配置建议', '<span class="agh-warn">未检测到指向 127.0.0.1:' + String(d.dns_port) + ' 的 Clash 上游，可保存一次设置或重启 Clash 使其生效。</span>']);
+alerts.push('未检测到指向 127.0.0.1:' + String(d.dns_port) + ' 的 Clash 上游，可保存一次设置或重启 Clash 使其生效。');
 }
 }
 if (d.parental_auto_disabled) {
-rows.push(['配置建议', '<span class="agh-warn">连不上 AdGuard 家长控制服务（family.adguard-dns.com），家长控制已自动关闭，避免全屋断网；代理可用后再开启。</span>']);
+alerts.push('连不上 AdGuard 家长控制服务（family.adguard-dns.com），家长控制已自动关闭，避免全屋断网；代理可用后再开启。');
 if (!state.parentalNotified) {
 state.parentalNotified = true;
 showToast('家长控制已自动关闭：连不上 AdGuard 服务端，继续开启会导致断网', 'bad');
@@ -749,27 +673,119 @@ showToast('家长控制已自动关闭：连不上 AdGuard 服务端，继续开
 } else {
 state.parentalNotified = false;
 if (d.parental_enabled && d.parental_service_ok === false) {
-rows.push(['配置建议', '<span class="agh-warn">家长控制已开启，但连不上 AdGuard 家长控制服务，正在尝试自动关闭；若网络异常请手动关闭家长控制。</span>']);
+alerts.push('家长控制已开启，但连不上 AdGuard 家长控制服务，正在尝试自动关闭；若网络异常请手动关闭家长控制。');
 }
 }
-var wide = { '当前链路': 1, '面板地址': 1 };
-var html = '';
-for (var i = 0; i < rows.length; i++) {
-var label = rows[i][0];
-var cls = 'agh-status-item';
-if (wide[label]) cls += ' agh-status-wide';
-if (label === '配置建议') cls += ' agh-status-full';
-if (label === 'DNS 接管') cls += ' agh-status-nowrap';
-html += '<div class="' + cls + '"><span class="agh-k">' + esc(label) + '</span><span class="agh-v">' + rows[i][1] + '</span></div>';
-}
-var grid = $('agh-status-grid');
-if (grid) grid.innerHTML = html;
-attachCoreUpdateAction();
+renderHeroAlerts(alerts);
 updateSteps(d);
+updateOverview(d);
 if (d.update_running && !state.updateTimer) {
 showProgress();
 startProgressPoll();
 }
+}
+function shortModeLabel(d) {
+switch (d && d.dns_mode) {
+case 'takeover': return '接管 53';
+case 'passwall': return 'PassWall 前置';
+case 'upstream': return 'DNSMasq 上游';
+case 'openclash': return 'Clash 已接管';
+case 'clashfirst': return 'Clash 前置';
+case 'none': return '仅面板模式';
+default: return modeLabel(d && d.dns_mode, d && d.passwall_flavor);
+}
+}
+function setDot(el, kind) {
+if (!el) return;
+el.className = 'agh-dot' + (kind ? ' is-' + kind : '');
+}
+function renderHeroAlerts(list) {
+var box = $('agh-hero-alerts');
+if (!box) return;
+if (!list || !list.length) {
+box.hidden = true;
+box.innerHTML = '';
+return;
+}
+var html = '';
+for (var i = 0; i < list.length; i++) {
+html += '<p class="agh-hero-alert"><span class="agh-hero-alert-tag">配置建议</span><span>' + esc(list[i]) + '</span></p>';
+}
+box.innerHTML = html;
+box.hidden = false;
+}
+function updateOverview(d) {
+var busy = d.update_running || d.action_running;
+var actName = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
+var mode = d.dns_mode || 'none';
+var svcText = busy ? (d.update_running ? '内核安装中' : actName) : (d.running ? '服务运行中' : (d.enabled ? '已启用（未运行）' : '服务已停止'));
+var svcKind = busy ? 'warn' : (d.running ? 'ok' : (d.enabled ? 'warn' : 'bad'));
+var headSvc = $('agh-head-service');
+if (headSvc) headSvc.textContent = svcText;
+setDot($('agh-head-service-dot'), svcKind);
+var headDns = $('agh-head-dns');
+if (headDns) headDns.textContent = (mode === 'none' ? '仅面板模式' : (d.running ? 'DNS · ' + shortModeLabel(d) : 'DNS 未接管'));
+setDot($('agh-head-dns-dot'), d.running && mode !== 'none' ? 'ok' : (mode === 'none' ? '' : 'warn'));
+var headCore = $('agh-head-core');
+if (headCore) headCore.textContent = d.core ? '内核 ' + (d.version || '未知') : '内核未安装';
+setDot($('agh-head-core-dot'), d.core ? 'ok' : 'warn');
+var title = busy ? '正在应用配置…'
+: (d.running ? (mode === 'none' ? '面板模式运行中' : 'DNS 过滤已开启')
+: (d.enabled ? '服务已启用，尚未运行' : '服务已停止'));
+var heroTitle = $('agh-hero-title');
+if (heroTitle) heroTitle.textContent = title;
+var heroState = $('agh-hero-state');
+if (heroState) heroState.textContent = busy ? (d.update_running ? '内核安装中' : actName) : (d.running ? '运行中' : (d.enabled ? '已启用未运行' : '已停止'));
+setDot($('agh-hero-dot'), svcKind);
+var heroCore = $('agh-hero-core');
+if (heroCore) heroCore.textContent = d.core ? '内核 ' + (d.version || '未知') : '内核未安装';
+var lead = $('agh-hero-lead');
+if (lead && !(d.stats && d.stats.ok)) {
+lead.textContent = d.running
+? '服务运行正常，正在读取过滤统计…'
+: (d.core ? '内核已就绪，启用后即可开始拦截；也可以先到「基础设置」调整接管方式。' : '请先在下方完成第 1 步，安装 AdGuard Home 内核。');
+}
+var chain = $('agh-hero-chain');
+if (chain) {
+var parts = String(modeChain(d) || '').split('→').map(function (x) { return x.trim(); }).filter(Boolean);
+if (!parts.length) parts = [shortModeLabel(d)];
+var chainHtml = '';
+for (var i = 0; i < parts.length; i++) {
+var label = 'UPSTREAM';
+if (i === 0) label = 'LAN';
+else if (/AGH|AdGuard/i.test(parts[i])) label = 'AdGuard Home';
+else if (/DNSMasq/i.test(parts[i])) label = 'DNSMasq';
+else if (/Clash/i.test(parts[i])) label = 'Clash DNS';
+else if (/PassWall/i.test(parts[i])) label = 'PassWall DNS';
+if (i > 0) chainHtml += '<span class="agh-link"><span>→</span></span>';
+chainHtml += '<span class="agh-node' + (i === 1 ? ' is-brand' : '') + '"><small>' + esc(label) + '</small><b>' + esc(parts[i]) + '</b></span>';
+}
+chain.innerHTML = chainHtml;
+}
+var stateText = $('agh-service-state-text');
+if (stateText) stateText.textContent = busy ? (d.update_running ? '内核安装中' : actName) : (d.running ? '运行中' : (d.enabled ? '已启用，未运行' : '已停止'));
+var stateHint = $('agh-service-state-hint');
+if (stateHint) {
+stateHint.textContent = d.running
+? ('面板端口 ' + (d.web_port || '—') + ' · 开机自启' + (d.enabled ? '已开启' : '已关闭'))
+: '服务未运行，DNS 已恢复为接管前状态。';
+}
+setDot($('agh-service-state-dot'), svcKind);
+var statePill = $('agh-service-state-pill');
+if (statePill) {
+statePill.textContent = d.running ? '运行中' : (d.enabled ? '待启动' : '已停止');
+statePill.className = 'agh-pill ' + (d.running ? 'agh-pill-ok' : 'agh-pill-muted');
+}
+markStep($('agh-step-core'), d.core ? 'done' : 'active', '1');
+markStep($('agh-step-enable'), d.running ? 'done' : (d.core ? 'active' : ''), '2');
+markStep($('agh-step-open'), d.running ? 'active' : '', '3');
+}
+function markStep(el, status, no) {
+if (!el) return;
+el.classList.toggle('is-done', status === 'done');
+el.classList.toggle('is-active', status === 'active');
+var n = el.querySelector('.agh-step-no');
+if (n) n.textContent = status === 'done' ? '✓' : no;
 }
 function updateSteps(d) {
 if (!d) return;
@@ -898,6 +914,7 @@ if (el) el.textContent = '-';
 });
 var pctEl = $('agh-stat-blocked-pct');
 if (pctEl) pctEl.textContent = '';
+resetHeroStats();
 setStatsAlert(status && status.running === false
 ? '服务未运行，暂无统计数据。'
 : ((d && d.error) || '统计读取失败。'));
@@ -910,12 +927,11 @@ if (el) el.textContent = fmtCount(d[k]);
 });
 var blockedEl = $('agh-stat-blocked');
 if (blockedEl) blockedEl.textContent = fmtCount(d.blocked);
-var blockedPctEl = $('agh-stat-blocked-pct');
-if (blockedPctEl) {
 var q = Number(d.queries) || 0;
 var b = Number(d.blocked) || 0;
-blockedPctEl.textContent = q > 0 ? Math.round(b * 100 / q) + '%' : '';
-}
+var pct = q > 0 ? Math.round(b * 100 / q) : 0;
+var blockedPctEl = $('agh-stat-blocked-pct');
+if (blockedPctEl) blockedPctEl.textContent = q > 0 ? pct + '%' : '';
 var adultEl = $('agh-stat-adult');
 if (adultEl) {
 adultEl.textContent = (d.adult_filter && !Number(d.adult)) ? '已启用' : fmtCount(d.adult);
@@ -924,7 +940,25 @@ var updated = $('agh-stats-updated');
 if (updated) {
 updated.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
 }
+var dial = $('agh-hero-dial');
+if (dial) dial.style.setProperty('--agh-pct', String(pct));
+var rateEl = $('agh-hero-rate');
+if (rateEl) rateEl.textContent = q > 0 ? String(pct) : '0';
+var lead = $('agh-hero-lead');
+if (lead) {
+if (q > 0) {
+lead.innerHTML = '最近 24 小时已拦截 <b>' + fmtCount(b) + '</b> 次广告与跟踪请求，拦截率 <b>' + pct + '%</b>。';
+} else {
+lead.textContent = '最近 24 小时暂无 DNS 查询，使用一段时间后这里会显示拦截情况。';
+}
+}
 setStatsAlert(d.protection === false ? '防护已关闭，统计数据不会更新；开启防护后恢复。' : '');
+}
+function resetHeroStats() {
+var dial = $('agh-hero-dial');
+if (dial) dial.style.setProperty('--agh-pct', '0');
+var rateEl = $('agh-hero-rate');
+if (rateEl) rateEl.textContent = '0';
 }
 async function refreshStatus(silent) {
 try {
@@ -1200,8 +1234,8 @@ var on = !master || master.checked;
 var el = $(id);
 if (!el) return;
 el.disabled = !on;
-var field = el.closest ? el.closest('.agh-field') : null;
-if (field) field.classList.toggle('is-locked', !on);
+var box = el.closest ? el.closest('.agh-field, .agh-switch-tile') : null;
+if (box) box.classList.toggle('is-locked', !on);
 });
 }
 function setFilterFlags(d) {
@@ -2744,6 +2778,8 @@ var cards = document.querySelectorAll('#agh-tab-settings .agh-card[data-subpanel
 for (var j = 0; j < cards.length; j++) {
 cards[j].classList.toggle('is-active', cards[j].getAttribute('data-subpanel') === name);
 }
+var svcGroup = document.querySelector('#agh-tab-settings .agh-cols-2');
+if (svcGroup) svcGroup.style.display = name === 'svc' ? '' : 'none';
 state.settingsSubtab = name;
 }
 function switchLogTab(name) {
@@ -2761,6 +2797,17 @@ state.logSubtab = name;
 if (name === 'query') resetQueryLog();
 else loadLogs();
 }
+function moveTabIndicator() {
+var bar = document.getElementById('agh-tab-indicator');
+if (!bar) return;
+var active = document.querySelector('.agh-tab.is-active');
+if (!active) return;
+var inset = 12;
+bar.style.width = Math.max(0, active.offsetWidth - inset * 2) + 'px';
+bar.style.transform = 'translateX(' + (active.offsetLeft + inset) + 'px)';
+}
+window.addEventListener('resize', moveTabIndicator);
+window.addEventListener('load', moveTabIndicator);
 function switchTab(name, updateHash) {
 var valid = ['overview', 'settings', 'filters', 'advanced', 'logs', 'guide'];
 if (valid.indexOf(name) < 0) name = 'overview';
@@ -2772,6 +2819,7 @@ var panels = document.querySelectorAll('.agh-tab-panel');
 for (var j = 0; j < panels.length; j++) {
 panels[j].classList.toggle('is-active', panels[j].id === 'agh-tab-' + name);
 }
+moveTabIndicator();
 if (name === 'settings' && !state.settings) loadSettings();
 if (name === 'settings') switchSettingsTab(state.settingsSubtab || 'svc');
 if (name === 'filters') loadFilters(true);
@@ -2808,6 +2856,18 @@ for (var m = 0; m < logTabs.length; m++) {
 logTabs[m].onclick = function () {
 switchLogTab(this.getAttribute('data-logtab'));
 };
+}
+var guide = $('agh-tab-guide');
+if (guide) {
+guide.addEventListener('click', function (e) {
+var node = e.target;
+while (node && node !== guide && node.tagName !== 'SUMMARY') node = node.parentNode;
+if (!node || node === guide) return;
+var all = guide.querySelectorAll('details.agh-acc');
+for (var i = 0; i < all.length; i++) {
+if (all[i] !== node.parentNode) all[i].open = false;
+}
+});
 }
 if ($('agh-refresh-status')) $('agh-refresh-status').onclick = manualRefreshStatus;
 if ($('agh-stats-clear')) $('agh-stats-clear').onclick = clearStats;
@@ -3103,5 +3163,19 @@ if (document.readyState === 'loading') {
 document.addEventListener('DOMContentLoaded', init);
 } else {
 init();
+}
+function syncFrameRadius() {
+try {
+var frame = window.frameElement;
+if (!frame) return;
+var radius = getComputedStyle(document.documentElement).getPropertyValue('--agh-radius');
+frame.style.setProperty('border-radius', radius.trim() || '14px', 'important');
+} catch (e) {
+/* 跨域或被主题禁用时不处理 */
+}
+}
+syncFrameRadius();
+if (document.readyState === 'loading') {
+document.addEventListener('DOMContentLoaded', syncFrameRadius);
 }
 })();

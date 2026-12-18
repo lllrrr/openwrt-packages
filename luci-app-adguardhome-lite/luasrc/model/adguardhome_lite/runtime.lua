@@ -216,21 +216,8 @@ function M.collect_stats()
         protection = yaml.scalar_text(yaml_text, "filtering", "protection_enabled") == "true",
         safebrowsing = yaml.scalar_text(yaml_text, "filtering", "safebrowsing_enabled") == "true",
         parental = yaml.scalar_text(yaml_text, "filtering", "parental_enabled") == "true",
-        adult_filter = yaml_text:find("nsfw.txt", 1, true) ~= nil,
-        top_blocked = {}
+        adult_filter = yaml_text:find("nsfw.txt", 1, true) ~= nil
     }
-
-    local top = stats.top_blocked_domains
-    if type(top) == "table" then
-        for i = 1, math.min(#top, 5) do
-            local item = top[i]
-            if type(item) == "table" then
-                for domain, count in pairs(item) do
-                    data.top_blocked[#data.top_blocked + 1] = { domain = domain, count = count }
-                end
-            end
-        end
-    end
 
     local encoded = jsonc.stringify(data)
     if encoded and encoded ~= "" then

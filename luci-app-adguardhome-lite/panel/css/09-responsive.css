@@ -1,18 +1,8 @@
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
-	.agh-cols {
-		grid-template-columns: 1fr;
-		gap: 0;
-	}
 	.agh-cols-2 {
 		grid-template-columns: 1fr;
 		gap: 0;
-	}
-	.agh-col + .agh-col {
-		border-left: 0;
-		padding-left: 0;
-		border-top: 1px solid var(--agh-border);
-		margin-top: 2px;
 	}
 	.agh-form-grid.agh-rows > .agh-field {
 		grid-template-columns: 1fr;
@@ -73,38 +63,9 @@
 	.agh-grid-svc > .agh-span-full {
 		grid-column: 1 / -1;
 	}
-	.agh-card-head.agh-head-inline {
-		flex-wrap: wrap;
-	}
-	.agh-form-grid-5 {
-		grid-template-columns: 1fr 1fr;
-	}
-	.agh-form-grid-5 > .agh-field {
-		border-bottom: 1px solid var(--agh-border);
-	}
-	.agh-form-grid-5 > .agh-field:nth-child(even) {
-		border-right: 0;
-	}
-	.agh-form-grid-5 > .agh-field:nth-last-child(2),
-	.agh-form-grid-5 > .agh-field:last-child {
-		border-bottom: 0;
-	}
-	.agh-form-grid-5 > .agh-field:last-child:nth-child(odd) {
-		grid-column: 1 / -1;
-		border-right: 0;
-	}
 	.agh-topbar-in {
 		padding: 8px 14px 0;
 		gap: 0 14px;
-	}
-	/* 顶栏内边距收到 14px 后，说明行也要同步收边距，否则负边距会撑出横向滚动条 */
-	.agh-brand-note {
-		margin: 8px -14px 0;
-		padding: 0 14px 8px;
-	}
-	.agh-tabs {
-		margin: 0 -14px;
-		padding: 7px 14px 9px;
 	}
 	.agh-brand-txt .agh-brand-sub {
 		display: none;
@@ -137,24 +98,6 @@
 		padding: 0 9px;
 		font-size: 12px;
 	}
-	#agh-status-grid {
-		grid-template-columns: 1fr;
-		column-gap: 0;
-	}
-	.agh-status-wide,
-	.agh-status-full {
-		grid-column: auto;
-	}
-	.agh-metrics {
-		grid-template-columns: 1fr;
-	}
-	.agh-metric {
-		border-right: 0;
-		border-bottom: 1px solid var(--agh-border);
-	}
-	.agh-metric:last-child {
-		border-bottom: 0;
-	}
 	.agh-form-grid,
 	.agh-form-grid-3 {
 		grid-template-columns: 1fr;
@@ -184,26 +127,6 @@
 	/* 手机宽度放不下「说明 + 状态 + 开关」时让开关换行，避免撑破卡片 */
 	.agh-grid-svc > .agh-field.agh-field-switch {
 		flex-wrap: wrap;
-	}
-	.agh-form-grid.agh-grid-compact > .agh-bypass-row {
-		grid-template-columns: 1fr;
-		gap: 10px;
-	}
-	.agh-form-grid-5 {
-		grid-template-columns: 1fr;
-	}
-	.agh-form-grid-5 > .agh-field {
-		border-right: 0;
-		border-bottom: 1px solid var(--agh-border);
-	}
-	.agh-form-grid-5 > .agh-field:nth-last-child(2) {
-		border-bottom: 1px solid var(--agh-border);
-	}
-	.agh-form-grid-5 > .agh-field:last-child {
-		border-bottom: 0;
-	}
-	.agh-form-grid-5 > .agh-field:last-child:nth-child(odd) {
-		grid-column: auto;
 	}
 	.agh-query-table .agh-col-rule,
 	.agh-query-table .agh-col-elapsed,

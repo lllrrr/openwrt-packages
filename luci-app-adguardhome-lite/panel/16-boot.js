@@ -31,4 +31,21 @@
 	} else {
 		init();
 	}
+
+	// 主题给承载本页的 iframe 固定了 8px 圆角，卡片的圆角再大也会被它裁掉。
+	// 这里把直接父级 iframe 的圆角放大到与卡片一致，四角才能显示成卡片自己的大圆角。
+	function syncFrameRadius() {
+		try {
+			var frame = window.frameElement;
+			if (!frame) return;
+			var radius = getComputedStyle(document.documentElement).getPropertyValue('--agh-radius');
+			frame.style.setProperty('border-radius', radius.trim() || '14px', 'important');
+		} catch (e) {
+			/* 跨域或被主题禁用时不处理 */
+		}
+	}
+	syncFrameRadius();
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', syncFrameRadius);
+	}
 })();
