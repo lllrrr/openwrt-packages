@@ -20,7 +20,8 @@
 					"metrics_snapshot",
 					"recorder_stats",
 					"recorder_records",
-					"recorder_record_detail"
+					"recorder_record_detail",
+					"plugin_api_get"
 				]
 			}
 		},
@@ -47,7 +48,8 @@
 					"credentials_set",
 					"credentials_reveal",
 					"credentials_migrate",
-					"credentials_clear"
+					"credentials_clear",
+					"plugin_api_mutate"
 				]
 			}
 		}

@@ -108,6 +108,15 @@ const RECORDER = {
 	latency: { ok: true, sample_size: 4321, avg_ms: 12.5, p50_ms: 9, p95_ms: 40, p99_ms: 80, max_ms: 90, histogram: [], slow_top: [] },
 	timeseries: { ok: true, sample_size: 4321, bucket_ms: 1800000, points: [{ bucket_ms: 1760000000000, total: 4321, error_count: 0 }] },
 	top_clients: { ok: true, sample_size: 4321, rows: [{ key: '192.168.1.20', count: 4000, share: 0.93 }] },
+	qtype: { ok: true, sample_size: 4321, rows: [
+		{ key: 'A', count: 3000, share: 0.69 }, { key: 'AAAA', count: 1000, share: 0.23 }
+	] },
+	rcode: { ok: true, sample_size: 4321, rows: [
+		{ key: 'NOERROR', count: 4200, share: 0.97 }, { key: 'NXDOMAIN', count: 121, share: 0.03 }
+	] },
+	top_qnames: { ok: true, sample_size: 4321, rows: [
+		{ key: 'baidu.com.', count: 4000, share: 0.93 }
+	] },
 	records: { ok: true, next_cursor: '', records: [
 		{ id: 1, created_at_ms: 1760000000000, elapsed_ms: 8, client_ip: '192.168.1.20', rcode: 'No Error', answer_count: 1,
 		  questions_json: [{ name: 'baidu.com.', qtype: 'A', qclass: 'IN' }],
@@ -140,12 +149,25 @@ function ubusReply(obj, method, params) {
 		return { ok: true, body: JSON.stringify(RECORDER[params && params.kind] || { ok: false }) };
 	case 'luci.oxidns.recorder_records': {
 		// Page 1 carries a cursor, page 2 ends the walk.
-		const last = !params.cursor;
-		const records = last ? RECORDER.records.records : RECORDER.records.records.concat([
+		const first = !params.cursor;
+		const records = first ? RECORDER.records.records : RECORDER.records.records.concat([
 			Object.assign({}, RECORDER.records.records[0], { id: 2, questions_json: [{ name: 'qq.com.', qtype: 'A', qclass: 'IN' }] })
 		]);
-		return { ok: true, body: JSON.stringify({ ok: true, next_cursor: last ? '1760000000000:1' : '', records }) };
+		return { ok: true, body: JSON.stringify({ ok: true, next_cursor: first ? '1760000000000:1' : '', records }) };
 	}
+	case 'luci.oxidns.plugin_api_get': {
+		const action = params && params.action;
+		if (action === 'cache_entries')
+			return { ok: true, body: JSON.stringify({ ok: true, total_entries: 1, next_cursor: '', entries: [
+				{ id: 1, domain: 'baidu.com.', record_type: 'A', rcode: 'NOERROR', status: 'positive',
+				  answer_count: 1, ttl: 900, remaining_ttl: 600, stale: false, last_access_unix_ms: 1760000000000 }
+			] }) };
+		if (action === 'top_qnames')
+			return { ok: true, body: JSON.stringify(RECORDER.top_qnames) };
+		return { ok: true, body: JSON.stringify({ ok: true }) };
+	}
+	case 'luci.oxidns.config_read':
+		return { ok: true, content: 'plugins:\n  - tag: cache_main\n    type: cache\n  - tag: dynamic_domains\n    type: dynamic_domain_set\n' };
 	case 'luci.oxidns.recorder_record_detail': {
 		// One query can visit several log stages. The most specific routing
 		// tag wins, so the outbound2cn domain must not show up as "abroad".
@@ -520,10 +542,13 @@ check('metrics: LuCI rendered the view', viewReady === true);
 
 const statsCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_stats');
 const wire = statsCalls.map(c => JSON.stringify(c[2])).join(' ');
-check('metrics: four recorder stats calls issued', statsCalls.length === 4, statsCalls.map(c => c[2] && c[2].kind).join(','));
-check('metrics: recorder kind is a flat string', statsCalls.length === 4 &&
+const STATS_KINDS = [ 'plugins', 'latency', 'timeseries', 'top_clients', 'qtype', 'rcode', 'top_qnames' ];
+const seenKinds = statsCalls.filter(c => STATS_KINDS.includes(c[2] && c[2].kind)).map(c => c[2].kind);
+check('metrics: seven recorder stats channels issued', statsCalls.length === STATS_KINDS.length &&
+	STATS_KINDS.every(k => seenKinds.includes(k)), seenKinds.join(','));
+check('metrics: recorder kind is a flat string', statsCalls.length > 0 &&
 	statsCalls.every(c => typeof c[2].kind === 'string'), wire);
-check('metrics: recorder time window is sent as integers', statsCalls.length === 4 &&
+check('metrics: recorder time window is sent as integers', statsCalls.length > 0 &&
 	statsCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) && c[2].since_ms < c[2].until_ms), wire);
 check('metrics: optional bucket/buckets/limit stay scalar', statsCalls.every(c =>
 	[ 'bucket', 'buckets', 'limit' ].every(k => c[2][k] === undefined || [ 'string', 'number' ].includes(typeof c[2][k]))), wire);
@@ -562,39 +587,113 @@ check('metrics: blocked total survives a missing recorder row',
 	!!blockedCard && /5/.test(blockedCard.textContent) && /广告\s*2/.test(blockedCard.textContent) &&
 	/安全\s*3/.test(blockedCard.textContent), blockedCard && blockedCard.textContent);
 check('metrics: overview shows the cumulative query total', mText.includes('65,536'));
-check('metrics: query total is labelled with its cumulative caliber', /累计计数/.test(mText));
+check('metrics: query total is labelled with its cumulative caliber', /累计口径/.test(mText));
 check('metrics: overview shows the average latency', mText.includes('12.5 ms'));
 check('metrics: overview shows the cache hit rate', mText.includes('90.0%'));
 check('metrics: overview shows the core version', mText.includes('v1.7.1'));
 check('metrics: overview shows process memory', mText.includes('42.5 MB'));
 const coreLabels = Array.from(mNode.querySelectorAll('.metric-grid')[0].querySelectorAll('.metric-card .metric-label'))
 	.map(n => n.textContent.trim());
-check('metrics: blocked total card sits after cache-hit in core cards',
-	coreLabels[2] === '缓存命中' && coreLabels[3] === '拦截总计', JSON.stringify(coreLabels));
+check('metrics: curated KPI cards keep the task-first order',
+	coreLabels[0] === '查询总量' && coreLabels[1] === '缓存命中' &&
+	coreLabels[3] === '拦截总计' && coreLabels[4] === '失败率',
+	JSON.stringify(coreLabels));
 // Upstream and cache were merged into the Overview tab. No separate tabs.
 check('metrics: upstream/cache/health are not standalone tabs',
 	!Array.from(document.querySelectorAll('#view li[data-tab] a'))
 		.some(a => ['Upstream', 'Cache', 'Health'].includes(a.textContent.trim())));
 check('metrics: overview lists the configured upstream', mNode.textContent.includes('223.5.5.5'));
 check('metrics: overview shows the cache hit rate table', mNode.textContent.includes('1,000 / 600 / 300'));
-check('metrics: cache sub-badge says see-domain-list', mNode.textContent.includes('详见域名列表'));
+check('metrics: cache sub-badge points to the domain list', mNode.textContent.includes('详见域名'));
 
+// Domains tab ("域名分析"): one analysis page with a segmented control —
+// stats / cache / records. The former standalone Records tab is now the
+// "records" segment and renders lazily on first activation. Every data, RPC
+// and interaction contract below is preserved; only the entry point moved.
+calls.length = 0;
 check('metrics: domains tab opened', await openTab('Domains'));
+const domainsPane = () => document.querySelector('#view [data-tab="domains"][data-tab-active="true"]');
+const seg = id => domainsPane()?.querySelector('.ox-seg button[data-seg="' + id + '"]');
+check('metrics: domains tab exposes the three analysis segments',
+	!!seg('stats') && !!seg('cache') && !!seg('records'));
+const analysisPanel = () => domainsPane()?.querySelector('.ox-analysis-body > .domain-panel');
+
+// Default segment is "stats": a single top_qnames aggregation, no detail fan-out.
+const statsReady = await waitFor(() => /共 1 个域名/.test((analysisPanel()?.querySelector(':scope > .metric-note') || {}).textContent || ''), 60000);
+check('metrics: query-statistics segment finished loading', statsReady === true);
+const qnameCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_stats' && c[2].kind === 'top_qnames');
+check('metrics: statistics view is one top_qnames request', qnameCalls.length === 1,
+	JSON.stringify(qnameCalls.map(c => c[2])));
+check('metrics: statistics view does not fan out details',
+	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_record_detail'));
+check('metrics: statistics view lists a queried name', (analysisPanel() || document).textContent.includes('baidu.com'));
+const domainView = analysisPanel() && Array.from(analysisPanel().querySelectorAll('select'))
+	.find(s => Array.from(s.options || []).some(o => o.value === 'stats'));
+check('metrics: domains view selector rendered', !!domainView);
+
+// Cache segment: a single cache_entries request, never a detail fan-out.
+calls.length = 0;
+const cacheSeg = seg('cache');
+check('metrics: cache segment opened', !!cacheSeg);
+if (cacheSeg) cacheSeg.click();
+await sleep(150);
+const cacheReady = await waitFor(() => /缓存条目|缓存为空/.test((analysisPanel()?.querySelector(':scope > .metric-note') || {}).textContent || ''), 60000);
+check('metrics: cache segment finished loading', cacheReady === true);
+const cacheCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'plugin_api_get' && c[2].action === 'cache_entries');
+check('metrics: cache view is a single cache_entries request',
+	cacheCalls.length === 1 && cacheCalls[0][2].tag === 'cache_main' && cacheCalls[0][2].limit === 100,
+	JSON.stringify(cacheCalls.map(c => c[2])));
+check('metrics: cache view lists a cached name', (analysisPanel() || document).textContent.includes('baidu.com'));
+check('metrics: cache view never fans out record details',
+	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_record_detail'));
+
+// Records segment: server-side cursor paging and the on-demand detail drawer.
+calls.length = 0;
+const recordsSeg = seg('records');
+check('metrics: records segment opened', !!recordsSeg);
+if (recordsSeg) recordsSeg.click();
+await sleep(150);
+const recordsPane = () => domainsPane()?.querySelector('.ox-analysis-records .domain-panel');
+const recordsReady = await waitFor(() =>
+	!/加载中/.test((recordsPane()?.querySelector(':scope > .metric-note') || {}).textContent || ''), 60000);
+check('metrics: records segment finished loading', recordsReady === true);
 const recordsCall = calls.find(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_records');
-// The list follows the recorder cursor in pages of 200 (one ubus reply may
-// not exceed 1 MiB), so the range selector never asks for one huge reply.
-check('metrics: records are requested in pages', !!recordsCall && recordsCall[2].limit === 200, JSON.stringify(recordsCall && recordsCall[2]));
-const domainsReady = await waitFor(() => !/加载中/.test((document.querySelector('#view .domain-panel') || {}).textContent || ''), 60000);
-check('metrics: domains tab finished loading', domainsReady === true);
+check('metrics: records are requested with a bounded page size',
+	!!recordsCall && recordsCall[2].limit === 100 && recordsCall[2].qname === '' && recordsCall[2].client_ip === '',
+	JSON.stringify(recordsCall && recordsCall[2]));
+const moreBtn = recordsPane() && Array.from(recordsPane().querySelectorAll('button'))
+	.find(b => b.textContent.trim() === '加载更多');
+if (moreBtn) moreBtn.click();
+await sleep(200);
 const pageCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_records');
-check('metrics: cursor walk stops when the recorder has no next page', pageCalls.length === 2 && !pageCalls[0][2].cursor && !!pageCalls[1][2].cursor && pageCalls.every(c => c[2].limit === 200),
-	JSON.stringify(pageCalls.map(c => c[2])));
-check('metrics: domains tab lists a queried name', mNode.textContent.includes('baidu.com'));
-const outboundRow = Array.from(mNode.querySelectorAll('.domain-table tr'))
+check('metrics: cursor walk stops when the recorder has no next page',
+	pageCalls.length === 2 && !pageCalls[0][2].cursor && !!pageCalls[1][2].cursor &&
+	pageCalls.every(c => c[2].limit === 100), JSON.stringify(pageCalls.map(c => c[2])));
+check('metrics: records segment lists a queried name', (recordsPane() || document.body).textContent.includes('baidu.com'));
+check('metrics: detail is lazy, not one request per row',
+	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_record_detail'));
+const recordRow = Array.from((recordsPane() || document.body).querySelectorAll('.domain-table tr'))
 	.find(tr => /baidu\.com/.test(tr.textContent));
-check('metrics: outbound2cn wins over the earlier abroad log',
-	!!outboundRow && /出口转内销/.test(outboundRow.textContent) && !/国外请求/.test(outboundRow.textContent),
-	outboundRow && outboundRow.textContent);
+if (recordRow) recordRow.click();
+const detailReady = await waitFor(() => {
+	const m = modal();
+	return !!m && (m.querySelector('h4') || {}).textContent?.trim() === '查询详情' &&
+		/baidu\.com|加载失败/.test(m.textContent);
+}, 10000);
+const detailModal = detailReady ? modal() : null;
+check('metrics: record row opens the execution-path drawer', !!detailModal,
+	detailModal && (detailModal.querySelector('h4') || {}).textContent);
+if (detailModal) {
+	const detailText = detailModal.textContent;
+	const abroadAt = detailText.indexOf('log_abroad_req');
+	const outboundAt = detailText.indexOf('log_outbound2cn');
+	check('metrics: detail loads the clicked record', detailText.includes('baidu.com'),
+		detailText.slice(0, 300));
+	check('metrics: detail keeps the full ordered routing path',
+		abroadAt >= 0 && outboundAt > abroadAt, detailText.slice(0, 300));
+	ui.hideModal();
+	await sleep(100);
+}
 
 // Last tab: flat metric catalogue. Tabs render lazily on activation, so
 // inspect the live view after activating rather than a fresh render() (which

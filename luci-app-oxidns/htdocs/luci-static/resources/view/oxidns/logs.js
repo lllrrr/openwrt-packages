@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require poll';
+'require view.oxidns.shell as shell';
 'require view.oxidns.styles as styles';
 
 var callLogsRecent = rpc.declare({
@@ -1330,7 +1331,7 @@ return view.extend({
 			refreshLogs();
 		}, 0);
 
-		return styles.scope(map);
+		return shell.wrap('logs', styles.scope(map));
 	},
 
 	handleSaveApply: null,

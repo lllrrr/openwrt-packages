@@ -14,6 +14,9 @@ msgstr ""
 msgid "%d of %d lines"
 msgstr ""
 
+msgid "%s of %s queries, %s refreshed before expiry, at %s"
+msgstr ""
+
 msgid "%s pipeline mismatches"
 msgstr ""
 
@@ -53,10 +56,16 @@ msgstr ""
 msgid "A token is currently configured. Enter a new value to replace it."
 msgstr ""
 
+msgid "API authentication failed"
+msgstr ""
+
 msgid "API credentials"
 msgstr ""
 
 msgid "Actions"
+msgstr ""
+
+msgid "Active / promoted / candidates"
 msgstr ""
 
 msgid "Active firewall sections"
@@ -107,6 +116,9 @@ msgstr ""
 msgid "Available"
 msgstr ""
 
+msgid "Backend unavailable"
+msgstr ""
+
 msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
 msgstr ""
 
@@ -128,6 +140,9 @@ msgstr ""
 msgid "Check Update"
 msgstr ""
 
+msgid "Checking..."
+msgstr ""
+
 msgid "Clear"
 msgstr ""
 
@@ -141,6 +156,9 @@ msgid "Close"
 msgstr ""
 
 msgid "Command output"
+msgstr ""
+
+msgid "Completed normally"
 msgstr ""
 
 msgid "Config File"
@@ -191,6 +209,9 @@ msgstr ""
 msgid "Connection"
 msgstr ""
 
+msgid "Console"
+msgstr ""
+
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr ""
 
@@ -204,6 +225,9 @@ msgid "Core Status"
 msgstr ""
 
 msgid "Core bundle"
+msgstr ""
+
+msgid "Core not installed"
 msgstr ""
 
 msgid "Core operation completed."
@@ -305,6 +329,12 @@ msgstr ""
 msgid "DNS listener"
 msgstr ""
 
+msgid "Dashboard"
+msgstr ""
+
+msgid "Degraded"
+msgstr ""
+
 msgid "Delete configuration file"
 msgstr ""
 
@@ -341,6 +371,12 @@ msgstr ""
 msgid "Discard local changes?"
 msgstr ""
 
+msgid "Discovery"
+msgstr ""
+
+msgid "Discovery failed"
+msgstr ""
+
 msgid "Domain"
 msgstr ""
 
@@ -356,37 +392,10 @@ msgstr ""
 msgid "Download release metadata"
 msgstr ""
 
+msgid "Dynamic warm keeper status"
+msgstr ""
+
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
-msgstr ""
-
-msgid "Firmware pinned release"
-msgstr ""
-
-msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
-msgstr ""
-
-msgid "Listening (UDP + TCP)"
-msgstr ""
-
-msgid "Not listening - LAN DNS may fail"
-msgstr ""
-
-msgid "Partial (one protocol)"
-msgstr ""
-
-msgid "Search metric name or Chinese label"
-msgstr ""
-
-msgid "Unknown"
-msgstr ""
-
-msgid "Update check"
-msgstr ""
-
-msgid "Violet outline = already shown on another tab. Values are process counters since core start."
-msgstr ""
-
-msgid "empty or unparseable response"
 msgstr ""
 
 msgid "Empty: probe every upstream in config.yaml"
@@ -396,6 +405,9 @@ msgid "Enable"
 msgstr ""
 
 msgid "Enable DNS hijack"
+msgstr ""
+
+msgid "Enable dynamic warm keeper"
 msgstr ""
 
 msgid "Enable prewarming"
@@ -482,6 +494,15 @@ msgstr ""
 msgid "Fingerprint"
 msgstr ""
 
+msgid "Firmware pinned release"
+msgstr ""
+
+msgid "First round fully passed (%s of 2); waiting for the second round"
+msgstr ""
+
+msgid "Fleet health"
+msgstr ""
+
 msgid "Follow config (%s)"
 msgstr ""
 
@@ -500,7 +521,28 @@ msgstr ""
 msgid "Health"
 msgstr ""
 
+msgid "Health & control"
+msgstr ""
+
+msgid "Health check"
+msgstr ""
+
+msgid "Health checks"
+msgstr ""
+
+msgid "Health gate not ready"
+msgstr ""
+
+msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
+msgstr ""
+
+msgid "Hottest candidates"
+msgstr ""
+
 msgid "Inconclusive"
+msgstr ""
+
+msgid "Insights"
 msgstr ""
 
 msgid "Install Core"
@@ -542,6 +584,15 @@ msgstr ""
 msgid "LAN address"
 msgstr ""
 
+msgid "Last cold-domain check"
+msgstr ""
+
+msgid "Last cycle"
+msgstr ""
+
+msgid "Last warm pass"
+msgstr ""
+
 msgid "Latency"
 msgstr ""
 
@@ -554,7 +605,16 @@ msgstr ""
 msgid "Legacy UCI value"
 msgstr ""
 
+msgid "Listening (UDP + TCP)"
+msgstr ""
+
 msgid "Live log"
+msgstr ""
+
+msgid "Local resolver probe failed; warming is paused"
+msgstr ""
+
+msgid "Local-first DNS control for OpenWrt"
 msgstr ""
 
 msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
@@ -582,6 +642,15 @@ msgid "Migrate UCI password"
 msgstr ""
 
 msgid "Migrated to the credential file."
+msgstr ""
+
+msgid "Neither external probe passed; waiting for TCP or UDP"
+msgstr ""
+
+msgid "Never"
+msgstr ""
+
+msgid "Never ran"
 msgstr ""
 
 msgid "No"
@@ -617,13 +686,22 @@ msgstr ""
 msgid "Not installed"
 msgstr ""
 
+msgid "Not listening - LAN DNS may fail"
+msgstr ""
+
 msgid "Not probeable"
+msgstr ""
+
+msgid "Not ready"
 msgstr ""
 
 msgid "Not set"
 msgstr ""
 
 msgid "One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately."
+msgstr ""
+
+msgid "One or more checks failed; two consecutive full rounds are required for healthy"
 msgstr ""
 
 msgid "Only the first %s are shown."
@@ -662,6 +740,9 @@ msgstr ""
 msgid "OxiDNS Configuration"
 msgstr ""
 
+msgid "OxiDNS Console"
+msgstr ""
+
 msgid "OxiDNS Core"
 msgstr ""
 
@@ -692,6 +773,9 @@ msgstr ""
 msgid "OxiDNS log output"
 msgstr ""
 
+msgid "Partial (one protocol)"
+msgstr ""
+
 msgid "Password"
 msgstr ""
 
@@ -707,6 +791,9 @@ msgstr ""
 msgid "Persistent storage"
 msgstr ""
 
+msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
+msgstr ""
+
 msgid "Pipeline"
 msgstr ""
 
@@ -714,6 +801,15 @@ msgid "Pipeline probe"
 msgstr ""
 
 msgid "Plugin"
+msgstr ""
+
+msgid "Plugins"
+msgstr ""
+
+msgid "Pool build"
+msgstr ""
+
+msgid "Pool build failed"
 msgstr ""
 
 msgid "Port"
@@ -755,10 +851,16 @@ msgstr ""
 msgid "Probed %s upstreams with the core (%s / %s)."
 msgstr ""
 
+msgid "Probes & logs"
+msgstr ""
+
 msgid "Probing upstreams..."
 msgstr ""
 
 msgid "Probing with the core..."
+msgstr ""
+
+msgid "Promoted domains"
 msgstr ""
 
 msgid "Protocol"
@@ -768,6 +870,9 @@ msgid "QType"
 msgstr ""
 
 msgid "Query"
+msgstr ""
+
+msgid "Query recorder incomplete (API unreachable)"
 msgstr ""
 
 msgid "Query timeout"
@@ -797,7 +902,13 @@ msgstr ""
 msgid "Reads the forward upstreams from config.yaml and queries each one directly."
 msgstr ""
 
+msgid "Ready"
+msgstr ""
+
 msgid "Recommendation"
+msgstr ""
+
+msgid "Records"
 msgstr ""
 
 msgid "Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener."
@@ -848,9 +959,6 @@ msgstr ""
 msgid "Repository"
 msgstr ""
 
-msgid "request failed"
-msgstr ""
-
 msgid "Reset"
 msgstr ""
 
@@ -876,6 +984,9 @@ msgid "Reveal/hide password"
 msgstr ""
 
 msgid "Root-only file"
+msgstr ""
+
+msgid "Rules & core"
 msgstr ""
 
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
@@ -935,6 +1046,9 @@ msgstr ""
 msgid "Saving settings..."
 msgstr ""
 
+msgid "Search metric name or Chinese label"
+msgstr ""
+
 msgid "Select a loopback or LAN address of this device."
 msgstr ""
 
@@ -962,10 +1076,16 @@ msgstr ""
 msgid "Service status"
 msgstr ""
 
+msgid "Service stopped"
+msgstr ""
+
 msgid "Settings"
 msgstr ""
 
 msgid "Settings saved."
+msgstr ""
+
+msgid "Setup"
 msgstr ""
 
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
@@ -992,10 +1112,16 @@ msgstr ""
 msgid "Status"
 msgstr ""
 
+msgid "Status updates automatically"
+msgstr ""
+
 msgid "Stop"
 msgstr ""
 
 msgid "Stopped"
+msgstr ""
+
+msgid "Stopped at %s: %s"
 msgstr ""
 
 msgid "Storage"
@@ -1008,6 +1134,9 @@ msgid "Summary"
 msgstr ""
 
 msgid "Supported"
+msgstr ""
+
+msgid "Switch / process"
 msgstr ""
 
 msgid "TCP"
@@ -1041,9 +1170,6 @@ msgid "The OxiDNS service is not available."
 msgstr ""
 
 msgid "The UCI command is not available."
-msgstr ""
-
-msgid "The values below may be zero because of these failures, not because there is no traffic."
 msgstr ""
 
 msgid "The configuration content is empty."
@@ -1166,16 +1292,28 @@ msgstr ""
 msgid "The username or password does not meet the requirements."
 msgstr ""
 
+msgid "The values below may be zero because of these failures, not because there is no traffic."
+msgstr ""
+
 msgid "The working directory is invalid."
 msgstr ""
 
 msgid "They are shown once. Copy them before closing this dialog."
 msgstr ""
 
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
+msgstr ""
+
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr ""
 
+msgid "Three checks passed in two consecutive rounds; current status is healthy"
+msgstr ""
+
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
+msgstr ""
+
+msgid "Traffic & domains"
 msgstr ""
 
 msgid "Type"
@@ -1196,6 +1334,12 @@ msgstr ""
 msgid "Unavailable"
 msgstr ""
 
+msgid "Unknown"
+msgstr ""
+
+msgid "Unknown error"
+msgstr ""
+
 msgid "Unpack core archive"
 msgstr ""
 
@@ -1209,6 +1353,9 @@ msgid "Unstable"
 msgstr ""
 
 msgid "Unsupported"
+msgstr ""
+
+msgid "Update check"
 msgstr ""
 
 msgid "Update to %s"
@@ -1277,6 +1424,12 @@ msgstr ""
 msgid "Waiting for command output..."
 msgstr ""
 
+msgid "Warming"
+msgstr ""
+
+msgid "Warming failed"
+msgstr ""
+
 msgid "Warming up..."
 msgstr ""
 
@@ -1295,6 +1448,9 @@ msgstr ""
 msgid "Working directory"
 msgstr ""
 
+msgid "Workspace navigation"
+msgstr ""
+
 msgid "Write to system log"
 msgstr ""
 
@@ -1308,6 +1464,12 @@ msgid "You have local edits in the editor. Reloading from the device will discar
 msgstr ""
 
 msgid "You have unsaved changes. Remote updates are paused until you Apply or Cancel."
+msgstr ""
+
+msgid "empty or unparseable response"
+msgstr ""
+
+msgid "fail"
 msgstr ""
 
 msgid "from config.yaml"
@@ -1325,126 +1487,17 @@ msgstr ""
 msgid "minimal"
 msgstr ""
 
-msgid "port %s (TCP/UDP)"
-msgstr ""
-
-msgid "standard"
-msgstr ""
-
-
-msgid "Ready"
-msgstr ""
-
-msgid "Degraded"
-msgstr ""
-
-msgid "Not ready"
-msgstr ""
-
-msgid "Never"
-msgstr ""
-
 msgid "none yet"
-msgstr ""
-
-msgid "Dynamic warm keeper status"
-msgstr ""
-
-msgid "Active / promoted / candidates"
-msgstr ""
-
-msgid "Last warm pass"
-msgstr ""
-
-msgid "%s of %s queries, %s refreshed before expiry, at %s"
-msgstr ""
-
-msgid "Promoted domains"
-msgstr ""
-
-msgid "Hottest candidates"
-msgstr ""
-
-msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
-msgstr ""
-
-msgid "Enable dynamic warm keeper"
-msgstr ""
-
-msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
-msgstr ""
-
-msgid "Switch / process"
-msgstr ""
-
-msgid "Health checks"
-msgstr ""
-
-msgid "Last cold-domain check"
 msgstr ""
 
 msgid "pass"
 msgstr ""
 
-msgid "fail"
+msgid "port %s (TCP/UDP)"
 msgstr ""
 
-msgid "Three checks passed in two consecutive rounds; current status is healthy"
+msgid "request failed"
 msgstr ""
 
-msgid "Local resolver probe failed; warming is paused"
-msgstr ""
-
-msgid "Neither external probe passed; waiting for TCP or UDP"
-msgstr ""
-
-msgid "First round fully passed (%s of 2); waiting for the second round"
-msgstr ""
-
-msgid "One or more checks failed; two consecutive full rounds are required for healthy"
-msgstr ""
-
-msgid "Last cycle"
-msgstr ""
-
-msgid "Never ran"
-msgstr ""
-
-msgid "Completed normally"
-msgstr ""
-
-msgid "Stopped at %s: %s"
-msgstr ""
-
-msgid "Health check"
-msgstr ""
-
-msgid "Discovery"
-msgstr ""
-
-msgid "Pool build"
-msgstr ""
-
-msgid "Warming"
-msgstr ""
-
-msgid "Health gate not ready"
-msgstr ""
-
-msgid "API authentication failed"
-msgstr ""
-
-msgid "Query recorder incomplete (API unreachable)"
-msgstr ""
-
-msgid "Discovery failed"
-msgstr ""
-
-msgid "Pool build failed"
-msgstr ""
-
-msgid "Warming failed"
-msgstr ""
-
-msgid "Unknown error"
+msgid "standard"
 msgstr ""

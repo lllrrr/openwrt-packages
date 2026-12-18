@@ -1,28 +1,15 @@
-# OxiDNS 预热列表 / Prewarm list
-# 每行一个域名；空行和以 # 开头的行会被忽略。
-# One domain per line. Blank lines and lines starting with # are ignored.
-# A、AAAA 和 HTTPS 记录都会预热；修改后下一轮生效，也可在 LuCI 点击“立即预热”。
-# A, AAAA and HTTPS records are warmed. Changes apply on the next pass; use "Run now" to apply immediately.
-
 # ---- GitHub ----
 github.com
 www.github.com
 api.github.com
-gist.github.com
 codeload.github.com
-ssh.github.com
-docs.github.com
-help.github.com
-github.io
-github.blog
 raw.githubusercontent.com
 avatars.githubusercontent.com
-media.githubusercontent.com
-objects.githubusercontent.com
 camo.githubusercontent.com
 github.githubassets.com
 release-assets.githubusercontent.com
-
+gist.github.com
+github.io
 # ---- Google ----
 google.com
 www.google.com
@@ -31,32 +18,23 @@ apis.google.com
 clients1.google.com
 clients2.google.com
 clients4.google.com
-play.google.com
-drive.google.com
-docs.google.com
-sheets.google.com
-mail.google.com
 googleapis.com
 ajax.googleapis.com
 translate.googleapis.com
 fonts.googleapis.com
-gstatic.com
 fonts.gstatic.com
+gstatic.com
 www.gstatic.com
 ssl.gstatic.com
 googleusercontent.com
 lh3.googleusercontent.com
 lh4.googleusercontent.com
-safebrowsing.googleapis.com
-update.googleapis.com
-
+mail.google.com
 # ---- YouTube ----
 youtube.com
 www.youtube.com
 m.youtube.com
 music.youtube.com
-youtube-nocookie.com
-www.youtube-nocookie.com
 i.ytimg.com
 i9.ytimg.com
 s.ytimg.com
@@ -67,108 +45,12 @@ manifest.googlevideo.com
 redirector.googlevideo.com
 youtubei.googleapis.com
 jnn-pa.googleapis.com
-video.google.com
-
 # ---- ChatGPT / OpenAI ----
 chatgpt.com
 www.chatgpt.com
-chat.openai.com
 openai.com
 www.openai.com
-api.openai.com
-platform.openai.com
 cdn.openai.com
 oaistatic.com
 persistent.oaistatic.com
 files.oaiusercontent.com
-
-# =============================================================================
-# 实测慢查询域名 / Latency-proven domains
-# 来源：2026-12-13 从 honk DNS 面板提取的上游查询 >10ms 域名，按频率筛选。
-# 这些域名来自本机真实客户端画像，A/AAAA/HTTPS 三类查询都值得预热。
-# Source: extracted 2026-12-13 from the honk DNS panel (upstream queries >10ms),
-# ranked by frequency. They reflect real LAN client usage; A/AAAA/HTTPS all help.
-# -----------------------------------------------------------------------------
-# Apple 服务（推送 / 股市天气 / iCloud / iTunes）
-0-courier2.push.apple.com
-10-courier.push.apple.com
-15-courier2.push.apple.com
-24-courier.push.apple.com
-5-courier2.push.apple.com
-8-courier.push.apple.com
-attester.gateway.icloud.com
-gsp57-ssl-background.ls.apple.com
-init.push.apple.com
-stocks-data-service.apple.com
-stocks-data-service.v.aaplimg.com
-tether.edge.apple
-tether.v.aaplimg.com
-us-south-courier-4.push-apple.com.akadns.net
-us-south-courier-vs.push-apple.com.akadns.net
-uts-api.itunes.apple.com
-weather-data.apple.com
-# NTP 时间同步
-0.pool.ntp.org
-1.pool.ntp.org
-3.pool.ntp.org
-asia.pool.ntp.org
-hk.pool.ntp.org
-jp.pool.ntp.org
-sg.pool.ntp.org
-tw.pool.ntp.org
-# 其他（系统 / 开发工具 / 视频 / 其他服务）
-a.nel.cloudflare.com
-api.githubcopilot.com
-auto-public.sys.truenas.net
-brunhild.challenges.cloudflare.com
-carpt.net
-challenges.cloudflare.com
-frodo.douban.com
-i0.hdslb.com
-login.microsoftonline.com
-ocsp.digicert.com
-ollama.com
-tracker.hdtime.org
-usage.truenas.com
-
-# =============================================================================
-# 排除清单 / Excluded domains （以下均为注释，不会被预热）
-#
-# 这些域名默认列表曾收录，实测会被广告规则（anti-AD / AdRules / neodevhost /
-# AdGuard / geosite:ads）命中而进入 black_hole，无法写入缓存，预热无意义。
-# 另注：权威 DNS 把这些域名解析到 0.0.0.0（A）、无 AAAA，属于 Google 主动黑洞。
-# 保留在此作为样本，新增域名前请先对照，避免把广告/统计域名加入预热。
-#
-# 格式: 域名 [A 记录 / AAAA 记录]，采样自 8.8.8.8 / 1.1.1.1 / 223.5.5.5
-#
-# ---- Google Analytics 统计 ----
-# www.google-analytics.com           [A 0.0.0.0 / AAAA none]
-# ssl.google-analytics.com           [A 0.0.0.0 / AAAA none]
-# ---- Google Tag Manager 统计 ----
-# googletagmanager.com               [A 0.0.0.0 / AAAA none]
-# www.googletagmanager.com           [A 0.0.0.0 / AAAA none]
-# ---- Google AdServices 广告 ----
-# googleadservices.com               [A 0.0.0.0 / AAAA none]
-# www.googleadservices.com           [A 0.0.0.0 / AAAA none]
-# ---- DoubleClick 广告 ----
-# doubleclick.net                    [A 0.0.0.0 / AAAA none]
-# googleads.g.doubleclick.net        [A 0.0.0.0 / AAAA none]
-# static.doubleclick.net             [A 0.0.0.0 / AAAA none]
-# pubads.g.doubleclick.net           [A 0.0.0.0 / AAAA none]
-# securepubads.g.doubleclick.net     [A 0.0.0.0 / AAAA none]
-# ---- Google AdSense 广告 ----
-# googlesyndication.com              [A 0.0.0.0 / AAAA none]
-# pagead2.googlesyndication.com      [A 0.0.0.0 / AAAA none]
-# tpc.googlesyndication.com          [A 0.0.0.0 / AAAA none]
-#
-# ---- 无 A/AAAA 的父域名 / 已失效域名（2026-12-17 TTL 体检移除）----
-# 这些域名权威应答无 A/AAAA（NODATA）或 NXDOMAIN，预热无法写入任何地址，
-# 只会空转。资源都在其子域（如 i.ytimg.com / files.oaiusercontent.com），
-# 子域已在活跃列表，保留父域无意义。采样自 1.1.1.1，逐个 dig A/AAAA/HTTPS。
-# githubusercontent.com              [NODATA / NXDOMAIN-none，资源在 raw./avatars. 等子域]
-# ytimg.com                          [NODATA，资源在 i.ytimg.com / s.ytimg.com]
-# ggpht.com                          [NODATA，资源在 yt3.ggpht.com / yt4.ggpht.com]
-# i.googlevideo.com                  [NXDOMAIN]
-# oaiusercontent.com                 [NODATA，资源在 files.oaiusercontent.com]
-# ntp.nasa.gov                       [NXDOMAIN，NASA NTP 已退役]
-# =============================================================================

@@ -1,4 +1,5 @@
 'require view';
+'require view.oxidns.shell as shell';
 'require view.oxidns.tabs as tabs';
 'require view.oxidns.parts.config as configPanel';
 'require view.oxidns.parts.settings as settingsPanel';
@@ -24,7 +25,7 @@ return view.extend({
 		]);
 	},
 	render: function(results) {
-		return tabs.build([
+		return shell.wrap('config', tabs.build([
 			{
 				id: 'config',
 				title: _('Config File'),
@@ -56,7 +57,7 @@ return view.extend({
 				hashes: [ 'core' ],
 				render: function() { return corePanel.render(results[4]); }
 			}
-		]);
+		]));
 	},
 	handleSaveApply: null,
 	handleSave: null,

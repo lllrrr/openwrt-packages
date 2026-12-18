@@ -1660,9 +1660,12 @@ input_value() {
 		VALUE="$(printf '%s' "$INPUT" | awk -v key="$KEY" '{
 			s = $0;
 			needle = "\"" key "\"";
-			pos = index(s, needle);
-			if (pos == 0) next;
-			s = substr(s, pos + length(needle));
+			found = 0;
+			while ((pos = index(s, needle)) > 0) {
+				s = substr(s, pos + length(needle));
+				if (s ~ /^[[:space:]]*:/) { found = 1; break; }
+			}
+			if (!found) next;
 			sub(/^[[:space:]]*:[[:space:]]*/, "", s);
 			# Numeric / boolean literals are not quoted. Fallback parsing used
 			# to skip them, so on devices without jsonfilter every numeric RPC
@@ -5900,6 +5903,68 @@ metrics_body_cleanup() {
 	METRICS_BODY_FILE=""
 }
 
+# metrics_core_req: generic authenticated request to the OxiDNS core API.
+# Arguments: method (GET|POST|DELETE), path (/api/...), query string, JSON body.
+# Only used by plugin_api_get / plugin_api_mutate with server-side constructed
+# paths and bodies; callers cannot supply arbitrary URLs or methods.
+metrics_core_req() {
+	MCR_METHOD="$1"
+	MCR_PATH="$2"
+	MCR_QUERY="${3:-}"
+	MCR_BODY="${4:-}"
+	case "$MCR_METHOD" in
+		GET|POST|DELETE) ;;
+		*) json_error "invalid_method" "unsupported core HTTP method"; return 1 ;;
+	esac
+	case "$MCR_PATH" in
+		/api/*) ;;
+		*) json_error "invalid_path" "core path must start with /api/"; return 1 ;;
+	esac
+	MCR_URL_PATH="$MCR_PATH"
+	[ -z "$MCR_QUERY" ] || MCR_URL_PATH="$MCR_PATH?$MCR_QUERY"
+	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
+
+	MCR_LISTEN="$(api_listen_addr)"
+	[ -n "$MCR_LISTEN" ] || MCR_LISTEN="127.0.0.1:9199"
+	MCR_LISTEN="${MCR_LISTEN#http://}"
+	MCR_LISTEN="${MCR_LISTEN#https://}"
+	MCR_HOST="${MCR_LISTEN%/}"
+	case "$MCR_HOST" in
+		:*|0.0.0.0:*|'::'*) MCR_HOST="127.0.0.1:${MCR_HOST##*:}" ;;
+	esac
+
+	resolve_api_credentials
+	MCR_AUTH="$(mktemp "$TMP_ROOT/oxidns-metrics-auth.XXXXXX")" || {
+		json_error "temp_unavailable" "cannot create auth file"; return 1;
+	}
+	chmod 600 "$MCR_AUTH" 2>/dev/null || true
+	MCR_U="$(printf '%s' "${OXIDNS_API_USER:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	MCR_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	printf 'user = "%s:%s"\n' "$MCR_U" "$MCR_P" > "$MCR_AUTH"
+
+	MCR_BODY_FILE=""
+	MCR_ARGS="-sS -K $MCR_AUTH -X $MCR_METHOD --connect-timeout 2 --max-time 20"
+	if [ -n "$MCR_BODY" ]; then
+		MCR_BODY_FILE="$(mktemp "$TMP_ROOT/oxidns-metrics-req.XXXXXX")" || {
+			rm -f "$MCR_AUTH"; json_error "temp_unavailable" "cannot create body file"; return 1;
+		}
+		printf '%s' "$MCR_BODY" > "$MCR_BODY_FILE"
+		MCR_ARGS="$MCR_ARGS -H Content-Type:application/json --data-binary @$MCR_BODY_FILE"
+	fi
+	MCR_OUT="$(mktemp "$TMP_ROOT/oxidns-metrics-body.XXXXXX")" || {
+		rm -f "$MCR_AUTH" "$MCR_BODY_FILE"; json_error "temp_unavailable" "cannot create output file"; return 1;
+	}
+
+	MCR_CODE="$(curl $MCR_ARGS -o "$MCR_OUT" -w '%{http_code}' "http://$MCR_HOST$MCR_URL_PATH" 2>/dev/null || true)"
+	rm -f "$MCR_AUTH" "$MCR_BODY_FILE"
+	case "$MCR_CODE" in
+		200|201|202|204) ;;
+		401) rm -f "$MCR_OUT"; json_error "api_auth" "core API rejected credentials"; return 1 ;;
+		*)   rm -f "$MCR_OUT"; json_error "api_unavailable" "core API returned HTTP ${MCR_CODE:-none}"; return 1 ;;
+	esac
+	METRICS_BODY_FILE="$MCR_OUT"
+}
+
 # Safe query-string builder: whitelist keys, percent-encode values with a
 # strict charset. Prevents header/query injection through RPC parameters.
 metrics_query_build() {
@@ -5976,6 +6041,157 @@ emit_recorder_record_detail() {
 	metrics_body_cleanup
 }
 
+# plugin_api: whitelisted runtime control over OxiDNS plugins.
+# $1 = get|mutate. Action -> (method, subpath, query, body) mapping is fully
+# decided here so the browser can never choose an arbitrary core URL or method.
+emit_plugin_api() {
+	PA_ACCESS="$1"
+	INPUT="$(cat)"
+	PA_ACTION="$(input_value action "$INPUT")"
+	PA_TAG="$(input_value tag "$INPUT")"
+	PA_SUB="$(input_value sub "$INPUT")"
+	PA_METHOD="GET"
+	PA_PATH=""
+	PA_QUERY=""
+	PA_BODY=""
+
+	case "$PA_TAG" in
+		''|*[!A-Za-z0-9_-]*)
+			json_error "invalid_tag" "plugin tag allows only letters, digits, _ and -"; return 1 ;;
+	esac
+	case "$PA_SUB" in
+		'') ;;
+		*[!A-Za-z0-9_.-]*) json_error "invalid_sub" "sub identifier contains unsafe characters"; return 1 ;;
+	esac
+
+	case "$PA_ACCESS" in
+		get)
+			case "$PA_ACTION" in
+				status)
+					PA_PATH="/api/plugins/$PA_TAG/status" ;;
+				downloads)
+					PA_PATH="/api/plugins/$PA_TAG/downloads" ;;
+				cron_status)
+					PA_PATH="/api/plugins/$PA_TAG/jobs/status" ;;
+				rules_get)
+					PA_CURSOR="$(input_value cursor "$INPUT")"
+					PA_LIMIT="$(input_value limit "$INPUT")"
+					case "$PA_CURSOR" in ''|*[!0-9]*) PA_CURSOR="" ;; esac
+					case "$PA_LIMIT" in ''|*[!0-9]*) PA_LIMIT="" ;; esac
+					PA_QUERY="$(metrics_query_build cursor "$PA_CURSOR" limit "$PA_LIMIT")"
+					PA_PATH="/api/plugins/$PA_TAG/rules" ;;
+				cache_entries)
+					PA_LIMIT="$(input_value limit "$INPUT")"
+					PA_CURSOR="$(input_value cursor "$INPUT")"
+					PA_QNAME="$(input_value qname "$INPUT")"
+					PA_ANSWER_IP="$(input_value answer_ip "$INPUT")"
+					case "$PA_LIMIT" in ''|*[!0-9]*) PA_LIMIT="" ;; esac
+					[ "${#PA_QNAME}" -le 253 ] || PA_QNAME=""
+					case "$PA_ANSWER_IP" in
+						''|*[!0-9A-Fa-f.:]*) PA_ANSWER_IP="" ;;
+					esac
+					[ "${#PA_ANSWER_IP}" -le 64 ] || PA_ANSWER_IP=""
+					PA_QUERY="$(metrics_query_build limit "$PA_LIMIT" cursor "$PA_CURSOR" qname "$PA_QNAME" answer_ip "$PA_ANSWER_IP")"
+					PA_PATH="/api/plugins/$PA_TAG/entries" ;;
+				*)
+					json_error "invalid_action" "unknown plugin read action"; return 1 ;;
+			esac
+			;;
+		mutate)
+			case "$PA_ACTION" in
+				mode)
+					PA_MODE="$(input_value mode "$INPUT")"
+					case "$PA_MODE" in
+						normal|always_true|always_false) ;;
+						*) json_error "invalid_mode" "mode must be normal, always_true or always_false"; return 1 ;;
+					esac
+					PA_METHOD="POST"
+					PA_BODY="$(printf '{"mode":%s}' "$(json_string "$PA_MODE")")"
+					PA_PATH="/api/plugins/$PA_TAG/mode" ;;
+				reload)
+					PA_METHOD="POST"
+					PA_PATH="/api/plugins/$PA_TAG/reload" ;;
+				download)
+					PA_INDEX="$(input_value index "$INPUT")"
+					case "$PA_INDEX" in
+						''|*[!0-9]*) PA_BODY='{}' ;;
+						*) PA_BODY="$(printf '{"index":%s}' "$PA_INDEX")" ;;
+					esac
+					PA_METHOD="POST"
+					PA_PATH="/api/plugins/$PA_TAG/download" ;;
+				cron_run)
+					[ -n "$PA_SUB" ] || { json_error "missing_job" "job name is required"; return 1; }
+					PA_METHOD="POST"
+					PA_PATH="/api/plugins/$PA_TAG/jobs/$PA_SUB/run" ;;
+				rules_set|rules_del)
+					PA_TEXT="$(input_value rules_text "$INPUT")"
+					[ -n "$PA_TEXT" ] || { json_error "missing_rules" "rules_text is required"; return 1; }
+					[ "${#PA_TEXT}" -le 65536 ] || { json_error "rules_too_long" "rules_text exceeds 65536 bytes"; return 1; }
+					PA_RULES_FILE="$(mktemp "$TMP_ROOT/oxidns-plugin-rules.XXXXXX")" || {
+						json_error "temp_unavailable" "cannot create rules file"; return 1;
+					}
+					printf '%s\n' "$PA_TEXT" > "$PA_RULES_FILE"
+					PA_RULES_JSON="["
+					PA_FIRST=1
+					while IFS= read -r PA_LINE || [ -n "$PA_LINE" ]; do
+						[ -n "$PA_LINE" ] || continue
+					if [ "$PA_FIRST" = 1 ]; then
+						PA_RULES_JSON="$PA_RULES_JSON$(json_string "$PA_LINE")"
+						PA_FIRST=0
+					else
+						PA_RULES_JSON="$PA_RULES_JSON,$(json_string "$PA_LINE")"
+					fi
+				done < "$PA_RULES_FILE"
+				rm -f "$PA_RULES_FILE"
+				PA_RULES_JSON="$PA_RULES_JSON]"
+				if [ "$PA_FIRST" = 1 ]; then PA_BODY='{"rules":[]}'
+				else PA_BODY="$(printf '{"rules":%s}' "$PA_RULES_JSON")"; fi
+					if [ "$PA_ACTION" = "rules_set" ]; then PA_METHOD="POST"
+					else PA_METHOD="DELETE"; fi
+					PA_PATH="/api/plugins/$PA_TAG/rules" ;;
+				rules_clear)
+					PA_METHOD="POST"
+					PA_PATH="/api/plugins/$PA_TAG/rules/clear" ;;
+				cache_delete)
+					[ -n "$PA_SUB" ] || { json_error "missing_id" "cache entry id is required"; return 1; }
+					PA_METHOD="DELETE"
+					PA_PATH="/api/plugins/$PA_TAG/entries/$PA_SUB" ;;
+				cache_delete_filter)
+					PA_QNAME="$(input_value qname "$INPUT")"
+					PA_ANSWER_IP="$(input_value answer_ip "$INPUT")"
+					[ "${#PA_QNAME}" -le 253 ] || PA_QNAME=""
+					case "$PA_ANSWER_IP" in
+						''|*[!0-9A-Fa-f.:]*) PA_ANSWER_IP="" ;;
+					esac
+					[ "${#PA_ANSWER_IP}" -le 64 ] || PA_ANSWER_IP=""
+					if [ -z "$PA_QNAME" ] && [ -z "$PA_ANSWER_IP" ]; then
+						json_error "missing_filter" "qname or answer_ip is required"; return 1
+					fi
+					PA_FILTER=""
+					[ -z "$PA_QNAME" ] || PA_FILTER="$(printf '"qname":%s' "$(json_string "$PA_QNAME")")"
+					if [ -n "$PA_ANSWER_IP" ]; then
+						[ -z "$PA_FILTER" ] || PA_FILTER="$PA_FILTER,"
+						PA_FILTER="$PA_FILTER$(printf '"answer_ip":%s' "$(json_string "$PA_ANSWER_IP")")"
+					fi
+					PA_METHOD="POST"
+					PA_BODY="$(printf '{"filter":{%s}}' "$PA_FILTER")"
+					PA_PATH="/api/plugins/$PA_TAG/entries/delete" ;;
+				cache_flush)
+					PA_METHOD="GET"
+					PA_PATH="/api/plugins/$PA_TAG/flush" ;;
+				*)
+					json_error "invalid_action" "unknown plugin mutate action"; return 1 ;;
+			esac
+			;;
+	esac
+
+	metrics_core_req "$PA_METHOD" "$PA_PATH" "$PA_QUERY" "$PA_BODY" || return 1
+	printf '{"ok":true,"body":'
+	json_body_file_string "$METRICS_BODY_FILE"
+	printf '}\n'
+	metrics_body_cleanup
+}
+
 
 case "${1:-}" in
 	list)
@@ -6017,8 +6233,10 @@ case "${1:-}" in
 		printf '"core_probe":{"qname":"string","qtype":"string","addr":"string","dial_addr":"string","bootstrap":"string","outbound":"string","timeout":"string","limit":"number"},'
 		printf '"metrics_snapshot":{},'
 		printf '"recorder_stats":{"kind":"string","since_ms":"number","until_ms":"number","bucket":"string","buckets":"number","limit":"number"},'
-		printf '"recorder_records":{"limit":"number","cursor":"string","since_ms":"number","until_ms":"number","qname":"string","qtype":"string","rcode":"string","status":"string"},'
-		printf '"recorder_record_detail":{"id":"number"}'
+		printf '"recorder_records":{"limit":"number","cursor":"string","since_ms":"number","until_ms":"number","qname":"string","qtype":"string","rcode":"string","status":"string","qname_exact":"string","client_ip":"string"},'
+		printf '"recorder_record_detail":{"id":"number"},'
+		printf '"plugin_api_get":{"action":"string","tag":"string","sub":"string","cursor":"string","limit":"number","qname":"string","answer_ip":"string"},'
+		printf '"plugin_api_mutate":{"action":"string","tag":"string","sub":"string","mode":"string","index":"number","rules_text":"string","qname":"string","answer_ip":"string"}'
 		printf '}\n'
 		;;
 	call)
@@ -6139,6 +6357,12 @@ case "${1:-}" in
 				;;
 			recorder_record_detail)
 				emit_recorder_record_detail
+				;;
+			plugin_api_get)
+				emit_plugin_api get
+				;;
+			plugin_api_mutate)
+				emit_plugin_api mutate
 				;;
 			*)
 				json_error "unknown_method" "unknown RPC method"

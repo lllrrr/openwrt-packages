@@ -16,6 +16,9 @@ msgstr "%d 行"
 msgid "%d of %d lines"
 msgstr "%d / %d 行"
 
+msgid "%s of %s queries, %s refreshed before expiry, at %s"
+msgstr "%s / %s 次查询，%s 次到期前刷新，时间 %s"
+
 msgid "%s pipeline mismatches"
 msgstr "%s 次管线响应错配"
 
@@ -55,11 +58,17 @@ msgstr "无法创建临时文件。"
 msgid "A token is currently configured. Enter a new value to replace it."
 msgstr "当前已配置 Token。输入新值可替换现有 Token。"
 
+msgid "API authentication failed"
+msgstr "API 鉴权失败"
+
 msgid "API credentials"
 msgstr "API 凭据"
 
 msgid "Actions"
 msgstr "操作"
+
+msgid "Active / promoted / candidates"
+msgstr "活跃 / 已晋升 / 候选"
 
 msgid "Active firewall sections"
 msgstr "生效的防火墙规则段"
@@ -109,6 +118,9 @@ msgstr "自动模式先用 UDP；仅当整轮 UDP 都没有应答时才用 TCP �
 msgid "Available"
 msgstr "可用"
 
+msgid "Backend unavailable"
+msgstr "后端不可用"
+
 msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
 msgstr "Basic Auth 凭据保存在仅 root 可读的文件中，并在运行时注入 OxiDNS，不会写入 UCI。"
 
@@ -130,6 +142,9 @@ msgstr "取消"
 msgid "Check Update"
 msgstr "检查更新"
 
+msgid "Checking..."
+msgstr "检查中…"
+
 msgid "Clear"
 msgstr "清空"
 
@@ -144,6 +159,9 @@ msgstr "关闭"
 
 msgid "Command output"
 msgstr "命令输出"
+
+msgid "Completed normally"
+msgstr "正常完成"
 
 msgid "Config File"
 msgstr "配置文件"
@@ -193,6 +211,9 @@ msgstr "确认"
 msgid "Connection"
 msgstr "连接参数"
 
+msgid "Console"
+msgstr "控制台"
+
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr "控制 OxiDNS 的 OpenWrt init 服务。"
 
@@ -207,6 +228,9 @@ msgstr "内核状态"
 
 msgid "Core bundle"
 msgstr "内核 bundle"
+
+msgid "Core not installed"
+msgstr "内核未安装"
 
 msgid "Core operation completed."
 msgstr "内核操作已完成。"
@@ -307,6 +331,12 @@ msgstr "DNS 劫持已开启。局域网 53 端口的请求会被重定向到 Oxi
 msgid "DNS listener"
 msgstr "DNS 监听器"
 
+msgid "Dashboard"
+msgstr "总览"
+
+msgid "Degraded"
+msgstr "降级"
+
 msgid "Delete configuration file"
 msgstr "删除配置文件"
 
@@ -343,6 +373,12 @@ msgstr "默认关闭。开启后允许安装上传的内核归档；上传权限
 msgid "Discard local changes?"
 msgstr "丢弃本地修改？"
 
+msgid "Discovery"
+msgstr "域名发现"
+
+msgid "Discovery failed"
+msgstr "域名发现失败"
+
 msgid "Domain"
 msgstr "域名"
 
@@ -358,38 +394,11 @@ msgstr "下载代理"
 msgid "Download release metadata"
 msgstr "下载 release 元数据"
 
+msgid "Dynamic warm keeper status"
+msgstr "动态预热状态"
+
 msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
 msgstr "编辑、校验并保存完整的 OxiDNS YAML 配置文件。"
-
-msgid "Firmware pinned release"
-msgstr "固件固定版本"
-
-msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
-msgstr "劫持规则已生效，但 OxiDNS 未在目标端口监听。在服务启动前，局域网 DNS 解析可能失败。"
-
-msgid "Listening (UDP + TCP)"
-msgstr "监听中（UDP + TCP）"
-
-msgid "Not listening - LAN DNS may fail"
-msgstr "未监听 - 局域网 DNS 可能失败"
-
-msgid "Partial (one protocol)"
-msgstr "部分监听（仅一种协议）"
-
-msgid "Search metric name or Chinese label"
-msgstr "搜索指标原始名或中文标签"
-
-msgid "Unknown"
-msgstr "未知"
-
-msgid "Update check"
-msgstr "更新检查"
-
-msgid "Violet outline = already shown on another tab. Values are process counters since core start."
-msgstr "紫色边框 = 该指标已在其他页展示；数值为核心启动以来的累计计数。"
-
-msgid "empty or unparseable response"
-msgstr "空响应或响应无法解析"
 
 msgid "Empty: probe every upstream in config.yaml"
 msgstr "留空：探测 config.yaml 中的全部上游"
@@ -399,6 +408,9 @@ msgstr "启用"
 
 msgid "Enable DNS hijack"
 msgstr "启用 DNS 劫持"
+
+msgid "Enable dynamic warm keeper"
+msgstr "启用动态预热"
 
 msgid "Enable prewarming"
 msgstr "启用预热"
@@ -484,6 +496,15 @@ msgstr "回退"
 msgid "Fingerprint"
 msgstr "指纹"
 
+msgid "Firmware pinned release"
+msgstr "固件固定版本"
+
+msgid "First round fully passed (%s of 2); waiting for the second round"
+msgstr "第一轮已全部通过（%s / 2），等待第二轮确认"
+
+msgid "Fleet health"
+msgstr "整体状态"
+
 msgid "Follow config (%s)"
 msgstr "跟随配置（%s）"
 
@@ -502,8 +523,29 @@ msgstr "GitHub Token"
 msgid "Health"
 msgstr "健康"
 
+msgid "Health & control"
+msgstr "状态与控制"
+
+msgid "Health check"
+msgstr "健康检查"
+
+msgid "Health checks"
+msgstr "健康检查"
+
+msgid "Health gate not ready"
+msgstr "健康检查未通过"
+
+msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
+msgstr "劫持规则已生效，但 OxiDNS 未在目标端口监听。在服务启动前，局域网 DNS 解析可能失败。"
+
+msgid "Hottest candidates"
+msgstr "最热候选"
+
 msgid "Inconclusive"
 msgstr "无法判定"
+
+msgid "Insights"
+msgstr "洞察"
 
 msgid "Install Core"
 msgstr "安装内核"
@@ -544,6 +586,15 @@ msgstr "关键词（qname、域名、文本...）"
 msgid "LAN address"
 msgstr "局域网地址"
 
+msgid "Last cold-domain check"
+msgstr "上次冷域名检查"
+
+msgid "Last cycle"
+msgstr "上一轮"
+
+msgid "Last warm pass"
+msgstr "上次预热"
+
 msgid "Latency"
 msgstr "耗时"
 
@@ -556,8 +607,17 @@ msgstr "留空则探测 config.yaml 中的全部上游。"
 msgid "Legacy UCI value"
 msgstr "旧版 UCI 值"
 
+msgid "Listening (UDP + TCP)"
+msgstr "监听中（UDP + TCP）"
+
 msgid "Live log"
 msgstr "实时日志"
+
+msgid "Local resolver probe failed; warming is paused"
+msgstr "本地解析探测失败，预热已暂停"
+
+msgid "Local-first DNS control for OpenWrt"
+msgstr "为 OpenWrt 打造的本地优先 DNS 控制台"
 
 msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
 msgstr "回环地址或本机的私有地址。除非监听口绑定到了特定地址，否则保持“跟随配置”。"
@@ -585,6 +645,15 @@ msgstr "迁移 UCI 密码"
 
 msgid "Migrated to the credential file."
 msgstr "已迁移到凭据文件。"
+
+msgid "Neither external probe passed; waiting for TCP or UDP"
+msgstr "两个外部探测均未通过，等待 TCP 或 UDP 恢复"
+
+msgid "Never"
+msgstr "从未"
+
+msgid "Never ran"
+msgstr "从未运行"
 
 msgid "No"
 msgstr "否"
@@ -619,14 +688,23 @@ msgstr "不适用"
 msgid "Not installed"
 msgstr "未安装"
 
+msgid "Not listening - LAN DNS may fail"
+msgstr "未监听 - 局域网 DNS 可能失败"
+
 msgid "Not probeable"
 msgstr "无法直接探测"
+
+msgid "Not ready"
+msgstr "未就绪"
 
 msgid "Not set"
 msgstr "未设置"
 
 msgid "One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately."
 msgstr "每行一个域名；空行和以 # 开头的行会被忽略。修改后下一轮生效；点击“立即预热”可马上应用。"
+
+msgid "One or more checks failed; two consecutive full rounds are required for healthy"
+msgstr "有检查项未通过，需连续两轮全部通过才算健康"
 
 msgid "Only the first %s are shown."
 msgstr "仅显示前 %s 个。"
@@ -664,6 +742,9 @@ msgstr "OxiDNS"
 msgid "OxiDNS Configuration"
 msgstr "OxiDNS 配置"
 
+msgid "OxiDNS Console"
+msgstr "OxiDNS 控制台"
+
 msgid "OxiDNS Core"
 msgstr "OxiDNS 内核"
 
@@ -694,6 +775,9 @@ msgstr "OxiDNS 已经停止。"
 msgid "OxiDNS log output"
 msgstr "OxiDNS 日志输出"
 
+msgid "Partial (one protocol)"
+msgstr "部分监听（仅一种协议）"
+
 msgid "Password"
 msgstr "密码"
 
@@ -709,6 +793,9 @@ msgstr "固件升级时保留内核"
 msgid "Persistent storage"
 msgstr "持久化存储"
 
+msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
+msgstr "阶段二：自动发现高频查询的国外域名并预热。与上方固定列表独立；关闭后仅保留固定域名预热。"
+
 msgid "Pipeline"
 msgstr "并发管线"
 
@@ -717,6 +804,15 @@ msgstr "并发管线探测"
 
 msgid "Plugin"
 msgstr "插件"
+
+msgid "Plugins"
+msgstr "插件"
+
+msgid "Pool build"
+msgstr "构建预热池"
+
+msgid "Pool build failed"
+msgstr "预热池构建失败"
 
 msgid "Port"
 msgstr "端口"
@@ -757,11 +853,17 @@ msgstr "已探测 %s 个上游：%s %s"
 msgid "Probed %s upstreams with the core (%s / %s)."
 msgstr "已使用内核探测 %s 个上游（%s / %s）。"
 
+msgid "Probes & logs"
+msgstr "探测与日志"
+
 msgid "Probing upstreams..."
 msgstr "正在探测上游..."
 
 msgid "Probing with the core..."
 msgstr "正在使用内核探测…"
+
+msgid "Promoted domains"
+msgstr "已晋升域名"
 
 msgid "Protocol"
 msgstr "协议"
@@ -771,6 +873,9 @@ msgstr "查询类型"
 
 msgid "Query"
 msgstr "查询"
+
+msgid "Query recorder incomplete (API unreachable)"
+msgstr "查询记录不完整（API 不可达）"
 
 msgid "Query timeout"
 msgstr "查询超时"
@@ -799,8 +904,14 @@ msgstr "自动从 config.yaml 读取端口"
 msgid "Reads the forward upstreams from config.yaml and queries each one directly."
 msgstr "从 config.yaml 读取转发上游并逐个直接查询。"
 
+msgid "Ready"
+msgstr "就绪"
+
 msgid "Recommendation"
 msgstr "建议"
+
+msgid "Records"
+msgstr "解析记录"
 
 msgid "Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener."
 msgstr "将局域网 53 端口的 DNS 请求（TCP 和 UDP、IPv4 和 IPv6）重定向到本机 OxiDNS 监听地址。"
@@ -850,9 +961,6 @@ msgstr "同时给出串行与管线结论、应答 IP、响应码、延迟和内
 msgid "Repository"
 msgstr "仓库"
 
-msgid "request failed"
-msgstr "请求失败"
-
 msgid "Reset"
 msgstr "重置"
 
@@ -879,6 +987,9 @@ msgstr "显示/隐藏密码"
 
 msgid "Root-only file"
 msgstr "仅 root 可读文件"
+
+msgid "Rules & core"
+msgstr "规则与内核"
 
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
 msgstr "规则已写入，但防火墙重载失败。规则会在下次重载防火墙或重启后生效。"
@@ -937,6 +1048,9 @@ msgstr "正在保存预热设置..."
 msgid "Saving settings..."
 msgstr "正在保存设置..."
 
+msgid "Search metric name or Chinese label"
+msgstr "搜索指标原始名或中文标签"
+
 msgid "Select a loopback or LAN address of this device."
 msgstr "请选择本机的回环地址或局域网地址。"
 
@@ -964,11 +1078,17 @@ msgstr "服务操作失败"
 msgid "Service status"
 msgstr "服务状态"
 
+msgid "Service stopped"
+msgstr "服务已停止"
+
 msgid "Settings"
 msgstr "设置"
 
 msgid "Settings saved."
 msgstr "设置已保存。"
+
+msgid "Setup"
+msgstr "配置"
 
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
 msgstr "下方有手动指定的字段，其余跟随 config.yaml。"
@@ -994,11 +1114,17 @@ msgstr "状态"
 msgid "Status"
 msgstr "状态"
 
+msgid "Status updates automatically"
+msgstr "状态自动更新"
+
 msgid "Stop"
 msgstr "停止"
 
 msgid "Stopped"
 msgstr "已停止"
+
+msgid "Stopped at %s: %s"
+msgstr "停在 %s：%s"
 
 msgid "Storage"
 msgstr "存储位置"
@@ -1011,6 +1137,9 @@ msgstr "概要"
 
 msgid "Supported"
 msgstr "支持"
+
+msgid "Switch / process"
+msgstr "开关 / 进程"
 
 msgid "TCP"
 msgstr "TCP"
@@ -1044,9 +1173,6 @@ msgstr "OxiDNS 服务不可用。"
 
 msgid "The UCI command is not available."
 msgstr "UCI 命令不可用。"
-
-msgid "The values below may be zero because of these failures, not because there is no traffic."
-msgstr "下面的数值可能因为这些错误而显示为 0，并不代表实际没有流量。"
 
 msgid "The configuration content is empty."
 msgstr "配置内容为空。"
@@ -1168,17 +1294,29 @@ msgstr "上游地址、连接地址、Bootstrap 或出站配置无效。"
 msgid "The username or password does not meet the requirements."
 msgstr "用户名或密码不符合要求。"
 
+msgid "The values below may be zero because of these failures, not because there is no traffic."
+msgstr "下面的数值可能因为这些错误而显示为 0，并不代表实际没有流量。"
+
 msgid "The working directory is invalid."
 msgstr "工作目录无效。"
 
 msgid "They are shown once. Copy them before closing this dialog."
 msgstr "仅显示一次。关闭窗口前请复制。"
 
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
+msgstr "此域名池每 5 分钟从查询历史自动发现并预热，仅预热国外域名；「立即预热」只执行固定列表，不会更新本池。冷域名淘汰每天自动运行一次，无需手工操作。健康状态：本地探测失败为「不良」，部分通过为「降级」，连续两轮全部通过为「健康」。"
+
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr "该端口与 OxiDNS 监听口（%s）不一致。查询到这里不会被应答，预热无效。"
 
+msgid "Three checks passed in two consecutive rounds; current status is healthy"
+msgstr "三项检查连续两轮全部通过，当前状态健康"
+
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr "使用 dial_addr %s 超时；已去掉钉住的 IP 重试。"
+
+msgid "Traffic & domains"
+msgstr "流量与域名"
 
 msgid "Type"
 msgstr "类型"
@@ -1198,6 +1336,12 @@ msgstr "无法查询 OxiDNS 状态"
 msgid "Unavailable"
 msgstr "不可用"
 
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Unknown error"
+msgstr "未知错误"
+
 msgid "Unpack core archive"
 msgstr "解压内核压缩包"
 
@@ -1212,6 +1356,9 @@ msgstr "不稳定"
 
 msgid "Unsupported"
 msgstr "不支持"
+
+msgid "Update check"
+msgstr "更新检查"
 
 msgid "Update to %s"
 msgstr "更新到 %s"
@@ -1279,6 +1426,12 @@ msgstr "查看凭据"
 msgid "Waiting for command output..."
 msgstr "正在等待命令输出..."
 
+msgid "Warming"
+msgstr "预热执行"
+
+msgid "Warming failed"
+msgstr "预热执行失败"
+
 msgid "Warming up..."
 msgstr "正在预热..."
 
@@ -1297,6 +1450,9 @@ msgstr "关闭后，LuCI 日志页不再显示新的运行日志；修改后需�
 msgid "Working directory"
 msgstr "工作目录"
 
+msgid "Workspace navigation"
+msgstr "工作区导航"
+
 msgid "Write to system log"
 msgstr "写入系统日志"
 
@@ -1311,6 +1467,12 @@ msgstr "编辑器中有本地修改。从设备重新加载会丢弃这些修改
 
 msgid "You have unsaved changes. Remote updates are paused until you Apply or Cancel."
 msgstr "存在未保存的更改。点击“应用”或“取消”之前，暂停接收远程更新。"
+
+msgid "empty or unparseable response"
+msgstr "空响应或响应无法解析"
+
+msgid "fail"
+msgstr "未通过"
 
 msgid "from config.yaml"
 msgstr "来自 config.yaml"
@@ -1327,126 +1489,17 @@ msgstr "手动"
 msgid "minimal"
 msgstr "精简"
 
-msgid "port %s (TCP/UDP)"
-msgstr "端口 %s（TCP/UDP）"
-
-msgid "standard"
-msgstr "标准"
-
-
-msgid "Ready"
-msgstr "就绪"
-
-msgid "Degraded"
-msgstr "降级"
-
-msgid "Not ready"
-msgstr "未就绪"
-
-msgid "Never"
-msgstr "从未"
-
 msgid "none yet"
 msgstr "暂无"
-
-msgid "Dynamic warm keeper status"
-msgstr "动态预热状态"
-
-msgid "Active / promoted / candidates"
-msgstr "活跃 / 已晋升 / 候选"
-
-msgid "Last warm pass"
-msgstr "上次预热"
-
-msgid "%s of %s queries, %s refreshed before expiry, at %s"
-msgstr "%s / %s 次查询，%s 次到期前刷新，时间 %s"
-
-msgid "Promoted domains"
-msgstr "已晋升域名"
-
-msgid "Hottest candidates"
-msgstr "最热候选"
-
-msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
-msgstr "此域名池每 5 分钟从查询历史自动发现并预热，仅预热国外域名；「立即预热」只执行固定列表，不会更新本池。冷域名淘汰每天自动运行一次，无需手工操作。健康状态：本地探测失败为「不良」，部分通过为「降级」，连续两轮全部通过为「健康」。"
-
-msgid "Enable dynamic warm keeper"
-msgstr "启用动态预热"
-
-msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
-msgstr "阶段二：自动发现高频查询的国外域名并预热。与上方固定列表独立；关闭后仅保留固定域名预热。"
-
-msgid "Switch / process"
-msgstr "开关 / 进程"
-
-msgid "Health checks"
-msgstr "健康检查"
-
-msgid "Last cold-domain check"
-msgstr "上次冷域名检查"
 
 msgid "pass"
 msgstr "通过"
 
-msgid "fail"
-msgstr "未通过"
+msgid "port %s (TCP/UDP)"
+msgstr "端口 %s（TCP/UDP）"
 
-msgid "Three checks passed in two consecutive rounds; current status is healthy"
-msgstr "三项检查连续两轮全部通过，当前状态健康"
+msgid "request failed"
+msgstr "请求失败"
 
-msgid "Local resolver probe failed; warming is paused"
-msgstr "本地解析探测失败，预热已暂停"
-
-msgid "Neither external probe passed; waiting for TCP or UDP"
-msgstr "两个外部探测均未通过，等待 TCP 或 UDP 恢复"
-
-msgid "First round fully passed (%s of 2); waiting for the second round"
-msgstr "第一轮已全部通过（%s / 2），等待第二轮确认"
-
-msgid "One or more checks failed; two consecutive full rounds are required for healthy"
-msgstr "有检查项未通过，需连续两轮全部通过才算健康"
-
-msgid "Last cycle"
-msgstr "上一轮"
-
-msgid "Never ran"
-msgstr "从未运行"
-
-msgid "Completed normally"
-msgstr "正常完成"
-
-msgid "Stopped at %s: %s"
-msgstr "停在 %s：%s"
-
-msgid "Health check"
-msgstr "健康检查"
-
-msgid "Discovery"
-msgstr "域名发现"
-
-msgid "Pool build"
-msgstr "构建预热池"
-
-msgid "Warming"
-msgstr "预热执行"
-
-msgid "Health gate not ready"
-msgstr "健康检查未通过"
-
-msgid "API authentication failed"
-msgstr "API 鉴权失败"
-
-msgid "Query recorder incomplete (API unreachable)"
-msgstr "查询记录不完整（API 不可达）"
-
-msgid "Discovery failed"
-msgstr "域名发现失败"
-
-msgid "Pool build failed"
-msgstr "预热池构建失败"
-
-msgid "Warming failed"
-msgstr "预热执行失败"
-
-msgid "Unknown error"
-msgstr "未知错误"
+msgid "standard"
+msgstr "标准"

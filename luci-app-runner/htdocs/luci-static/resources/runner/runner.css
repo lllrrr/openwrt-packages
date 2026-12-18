@@ -273,114 +273,126 @@
 }
 
 /* High-contrast action buttons across light/dark LuCI & Netora themes */
-#runner-upload-btn,
-#runner-url-btn {
-	background: #2563eb;
-	border-color: #1d4ed8;
-	color: #fff;
+.runner-wrap button#runner-upload-btn,
+.runner-wrap button#runner-url-btn {
+	background: #2563eb !important;
+	background-color: #2563eb !important;
+	border-color: #1d4ed8 !important;
+	color: #fff !important;
 }
 
-#runner-upload-btn:hover,
-#runner-url-btn:hover {
-	background: #1d4ed8;
-	border-color: #1e40af;
-	color: #fff;
+.runner-wrap button#runner-upload-btn:hover,
+.runner-wrap button#runner-url-btn:hover {
+	background: #1d4ed8 !important;
+	background-color: #1d4ed8 !important;
+	border-color: #1e40af !important;
+	color: #fff !important;
 }
 
-#runner-autoscroll-btn {
-	background: #0f766e;
-	border-color: #0d9488;
-	color: #fff;
+.runner-wrap button#runner-autoscroll-btn {
+	background: #0f766e !important;
+	background-color: #0f766e !important;
+	border-color: #0d9488 !important;
+	color: #fff !important;
 }
 
-#runner-autoscroll-btn:hover {
-	background: #0d9488;
-	border-color: #0f766e;
-	color: #fff;
+.runner-wrap button#runner-autoscroll-btn:hover {
+	background: #0d9488 !important;
+	background-color: #0d9488 !important;
+	border-color: #0f766e !important;
+	color: #fff !important;
 }
 
-.runner-log-toolbar .cbi-button {
-	background: #475569;
-	border-color: #334155;
-	color: #fff;
+.runner-wrap .runner-log-toolbar button.cbi-button {
+	background: #475569 !important;
+	background-color: #475569 !important;
+	border-color: #334155 !important;
+	color: #fff !important;
 }
 
-.runner-log-toolbar .cbi-button:hover {
-	background: #334155;
-	border-color: #1e293b;
-	color: #fff;
+.runner-wrap .runner-log-toolbar button.cbi-button:hover {
+	background: #334155 !important;
+	background-color: #334155 !important;
+	border-color: #1e293b !important;
+	color: #fff !important;
 }
 
-#runner-download-log-btn {
-	background: #0284c7;
-	border-color: #0369a1;
-	color: #fff;
+.runner-wrap button#runner-download-log-btn {
+	background: #0284c7 !important;
+	background-color: #0284c7 !important;
+	border-color: #0369a1 !important;
+	color: #fff !important;
 }
 
-#runner-download-log-btn:hover {
-	background: #0369a1;
-	border-color: #075985;
-	color: #fff;
-}
-
-#runner-upload-btn:disabled,
-#runner-url-btn:disabled,
-#runner-autoscroll-btn:disabled,
-.runner-log-toolbar .cbi-button:disabled {
-	opacity: 0.55;
-	cursor: not-allowed;
+.runner-wrap button#runner-download-log-btn:hover {
+	background: #0369a1 !important;
+	background-color: #0369a1 !important;
+	border-color: #075985 !important;
+	color: #fff !important;
 }
 
 /* High-contrast table row action buttons */
-.runner-actions .cbi-button {
-	background: #0284c7;
-	border-color: #0369a1;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button:not(.cbi-button-apply):not(.cbi-button-reset):not(.cbi-button-remove) {
+	background: #0284c7 !important;
+	background-color: #0284c7 !important;
+	border-color: #0369a1 !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button:hover {
-	background: #0369a1;
-	border-color: #075985;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button:not(.cbi-button-apply):not(.cbi-button-reset):not(.cbi-button-remove):hover {
+	background: #0369a1 !important;
+	background-color: #0369a1 !important;
+	border-color: #075985 !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button-apply {
-	background: #16a34a;
-	border-color: #15803d;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button.cbi-button-apply {
+	background: #16a34a !important;
+	background-color: #16a34a !important;
+	border-color: #15803d !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button-apply:hover {
-	background: #15803d;
-	border-color: #166534;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button.cbi-button-apply:hover {
+	background: #15803d !important;
+	background-color: #15803d !important;
+	border-color: #166534 !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button-reset {
-	background: #d97706;
-	border-color: #b45309;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button.cbi-button-reset {
+	background: #d97706 !important;
+	background-color: #d97706 !important;
+	border-color: #b45309 !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button-reset:hover {
-	background: #b45309;
-	border-color: #92400e;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button.cbi-button-reset:hover {
+	background: #b45309 !important;
+	background-color: #b45309 !important;
+	border-color: #92400e !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button-remove {
-	background: #dc2626;
-	border-color: #b91c1c;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button.cbi-button-remove {
+	background: #dc2626 !important;
+	background-color: #dc2626 !important;
+	border-color: #b91c1c !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button-remove:hover {
-	background: #b91c1c;
-	border-color: #991b1b;
-	color: #fff;
+.runner-wrap .runner-actions button.cbi-button.cbi-button-remove:hover {
+	background: #b91c1c !important;
+	background-color: #b91c1c !important;
+	border-color: #991b1b !important;
+	color: #fff !important;
 }
 
-.runner-actions .cbi-button:disabled {
-	opacity: 0.55;
-	cursor: not-allowed;
+.runner-wrap button#runner-upload-btn:disabled,
+.runner-wrap button#runner-url-btn:disabled,
+.runner-wrap button#runner-autoscroll-btn:disabled,
+.runner-wrap .runner-log-toolbar button.cbi-button:disabled,
+.runner-wrap .runner-actions button.cbi-button:disabled {
+	opacity: 0.55 !important;
+	cursor: not-allowed !important;
 }

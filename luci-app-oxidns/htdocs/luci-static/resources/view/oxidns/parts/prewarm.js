@@ -147,9 +147,7 @@ function callLongRpc(desc, seconds) {
 			credentials: true
 		}).then(function(res) {
 			rpc.parseCallReply(req, res);
-		}, function(err) {
-			reject(err);
-		});
+		}).catch(reject);
 	});
 }
 

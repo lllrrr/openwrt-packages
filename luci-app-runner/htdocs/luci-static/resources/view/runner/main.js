@@ -414,7 +414,7 @@ return view.extend({
 		});
 
 		var root = E('div', { class: 'runner-wrap' }, [
-			E('link', { rel: 'stylesheet', href: L.resource('runner/runner.css') }),
+			E('link', { rel: 'stylesheet', href: L.resource('runner/runner.css') + '?v=' + encodeURIComponent(this.sysInfo.version || '') }),
 			E('h2', {}, 'OpenWrt Runner - 安装与脚本执行'),
 			refreshBanner,
 			E('div', { class: 'cbi-section' }, [
