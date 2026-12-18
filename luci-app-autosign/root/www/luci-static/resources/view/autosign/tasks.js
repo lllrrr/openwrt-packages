@@ -5,7 +5,7 @@
 'require ui';
 'require uci';
 
-// ==================== 智能抓包 / cURL 解析引擎 ====================
+// 拆分 cURL 命令行参数，兼容 bash / cmd / PowerShell 换行符
 function tokenizeArgs(cmdStr) {
 	var tokens = [];
 	var current = '';
@@ -119,13 +119,11 @@ function parseRawHttp(rawText) {
 function parseCurl(rawText) {
 	var raw = rawText.trim();
 
-	// 1. 尝试直接作为原生 HTTP 请求报文解析
 	var httpRes = parseRawHttp(raw);
 	if (httpRes) {
 		return httpRes;
 	}
 
-	// 2. 截取从 curl 关键字开始的命令行
 	var curlIdx = raw.indexOf('curl');
 	if (curlIdx !== -1) {
 		raw = raw.substring(curlIdx);
@@ -243,31 +241,30 @@ function parseCurl(rawText) {
 }
 
 function suggestTaskName(urlStr) {
-	if (!urlStr) return '智能导入任务';
+	if (!urlStr) return '导入任务';
 	try {
 		var u = new URL(urlStr);
 		var host = u.hostname.toLowerCase();
 		if (host.indexOf('baidu.com') !== -1 || host.indexOf('tieba') !== -1) return '百度贴吧签到';
 		if (host.indexOf('bilibili.com') !== -1) return '哔哩哔哩签到';
-		if (host.indexOf('jd.com') !== -1) return '京东每日签到';
+		if (host.indexOf('jd.com') !== -1) return '京东签到';
 		if (host.indexOf('aliyun.com') !== -1) return '阿里云盘签到';
-		if (host.indexOf('v2ex.com') !== -1) return 'V2EX每日签到';
+		if (host.indexOf('v2ex.com') !== -1) return 'V2EX 签到';
 		if (host.indexOf('smzdm.com') !== -1) return '什么值得买签到';
-		if (host.indexOf('glados') !== -1) return 'GLaDOS签到';
-		if (host.indexOf('qq.com') !== -1 || host.indexOf('tencent.com') !== -1) return '腾讯服务签到';
-		if (host.indexOf('163.com') !== -1) return '网易云/网易签到';
+		if (host.indexOf('glados') !== -1) return 'GLaDOS 签到';
+		if (host.indexOf('qq.com') !== -1 || host.indexOf('tencent.com') !== -1) return '腾讯签到';
+		if (host.indexOf('163.com') !== -1) return '网易签到';
 		if (host.indexOf('weibo.com') !== -1) return '微博签到';
 		if (host.indexOf('zhihu.com') !== -1) return '知乎签到';
-		if (host.indexOf('github.com') !== -1) return 'GitHub任务';
+		if (host.indexOf('github.com') !== -1) return 'GitHub 任务';
 
 		var parts = host.split('.');
 		if (parts.length >= 2) {
-			var domainName = parts[parts.length - 2];
-			return domainName + ' 自动签到';
+			return parts[parts.length - 2] + ' 签到';
 		}
-		return host + ' 自动签到';
+		return host + ' 签到';
 	} catch (e) {
-		return '智能导入任务';
+		return '导入任务';
 	}
 }
 
@@ -280,60 +277,59 @@ return view.extend({
 	},
 
 	render: function(data) {
-		var initial_log = data[1] || '暂无运行日志。可在下方点击【⚡ 立即执行签到测试】运行测试。';
+		var initial_log = data[1] || '暂无日志。';
 
-		var m = new form.Map('autosign', _('定时自动签到'),
-			_('超轻量级 OpenWrt 定时自动签到插件。支持每日定时调度、随机防风控延迟、多任务 HTTP/脚本混合配置以及微信/Telegram 推送。'));
+		var m = new form.Map('autosign', _('定时签到'),
+			_('按设定时间自动执行 HTTP 请求或本地脚本任务，支持独立定时与结果推送。'));
 
-		// ==================== 1. 基本与定时设置 ====================
-		var s_gen = m.section(form.NamedSection, 'global', 'autosign', _('基本与全局设置'));
+		// 基本设置
+		var s_gen = m.section(form.NamedSection, 'global', 'autosign', _('基本设置'));
 		s_gen.anonymous = true;
 		s_gen.addremove = false;
 
 		var o;
 
-		o = s_gen.option(form.Flag, 'enabled', _('启用定时签到总开关'), _('总开关：开启后，各签到任务将在各自设定的时间独立自动运行。每个任务的具体执行时间请在下方任务列表中直接选择。'));
+		o = s_gen.option(form.Flag, 'enabled', _('启用'), _('开启后将已启用的任务写入 cron 定时执行。'));
 		o.rmempty = false;
 
-		o = s_gen.option(form.Value, 'random_delay', _('防封随机延迟 (秒)'), _('在指定签到时间到达后，随机休眠 0 ~ N 秒再执行，防止每天固定时间被检测。设为 0 表示立即执行'));
+		o = s_gen.option(form.Value, 'random_delay', _('随机延迟 (秒)'), _('到点后随机等待 0 ~ N 秒再执行，填 0 表示不延迟。'));
 		o.datatype = 'range(0, 3600)';
 		o.placeholder = '0';
 		o.default = '0';
 
-		o = s_gen.option(form.Value, 'retry_count', _('失败重试次数'), _('当网络波动或接口请求失败时的自动重试次数'));
+		o = s_gen.option(form.Value, 'retry_count', _('失败重试次数'), _('HTTP 请求失败时的最大尝试次数。'));
 		o.datatype = 'range(1, 10)';
 		o.placeholder = '3';
 		o.default = '3';
 
-		o = s_gen.option(form.Value, 'retry_interval', _('重试间隔 (秒)'), _('每次重试之间的等待间隔时间'));
+		o = s_gen.option(form.Value, 'retry_interval', _('重试间隔 (秒)'), _('两次重试之间的等待时间。'));
 		o.datatype = 'range(1, 600)';
 		o.placeholder = '60';
 		o.default = '60';
 
-		// ==================== 2. 签到任务管理 ====================
-		var s_tasks = m.section(form.GridSection, 'task', _('签到任务管理'), _('支持配置多个不同的签到任务。每个任务均可在此直接点击下拉菜单设置独立的【执行小时】和【执行分钟】（如 08点 30分、12点 00分），彼此完全独立。点击右侧【修改】可编辑接口 URL 或脚本命令。'));
+		// 任务列表
+		var s_tasks = m.section(form.GridSection, 'task', _('任务列表'), _('每个任务可以单独设置每天的执行时间，点击编辑可配置请求参数或脚本。'));
 		s_tasks.addremove = true;
 		s_tasks.anonymous = true;
 		s_tasks.sortable = true;
 
-		// 弹窗智能导入函数
-		var showSmartImportModal = function() {
+		var showImportModal = function() {
 			var textarea = E('textarea', {
 				'class': 'cbi-input-textarea',
-				'style': 'width: 100%; min-height: 140px; font-family: Consolas, Monaco, monospace; font-size: 12px; line-height: 1.4; padding: 8px; box-sizing: border-box; resize: vertical;',
-				'placeholder': "在此粘贴浏览器 F12 复制的 cURL 命令或原始 HTTP 报文，例如：\n\ncurl 'https://tieba.baidu.com/c/s/sign' \\\n  -H 'Cookie: BDUSS=xxxxxx;' \\\n  --data-raw 'kw=xxx&tbs=yyy'"
+				'style': 'width: 100%; min-height: 140px; font-family: monospace; font-size: 12px; line-height: 1.4; padding: 8px; box-sizing: border-box; resize: vertical;',
+				'placeholder': "粘贴浏览器复制的 cURL 命令或原始 HTTP 报文，例如：\n\ncurl 'https://example.com/api/sign' \\\n  -H 'Cookie: session=xxxx' \\\n  --data-raw 'action=sign'"
 			});
 
 			var inputName = E('input', {
 				'type': 'text',
 				'class': 'cbi-input-text',
 				'style': 'width: 100%;',
-				'placeholder': _('自动识别，也可自定义输入（如：每日贴吧签到）')
+				'placeholder': _('留空则按域名自动命名')
 			});
 
 			var selectHour = E('select', {
 				'class': 'cbi-input-select',
-				'style': 'width: 110px; margin-right: 8px;'
+				'style': 'width: 100px; margin-right: 8px;'
 			});
 			for (var h = 0; h < 24; h++) {
 				var hStr = (h < 10 ? '0' : '') + h;
@@ -344,7 +340,7 @@ return view.extend({
 
 			var selectMinute = E('select', {
 				'class': 'cbi-input-select',
-				'style': 'width: 110px;'
+				'style': 'width: 100px;'
 			});
 			for (var mIdx = 0; mIdx < 60; mIdx++) {
 				var mStr = (mIdx < 10 ? '0' : '') + mIdx;
@@ -354,18 +350,18 @@ return view.extend({
 			}
 
 			var previewCard = E('div', {
-				'style': 'margin-top: 14px; padding: 12px; background: rgba(125, 125, 125, 0.08); border: 1px dashed rgba(125, 125, 125, 0.3); border-radius: 6px; font-size: 13px; line-height: 1.6;'
+				'style': 'margin-top: 12px; padding: 10px 12px; background: rgba(125, 125, 125, 0.08); border: 1px solid rgba(125, 125, 125, 0.25); border-radius: 4px; font-size: 13px; line-height: 1.6;'
 			}, [
-				E('div', { 'style': 'color: #888; font-style: italic;' }, [
-					_('💡 暂无解析内容。请在上方输入框粘贴 cURL 或 HTTP 报文，系统将自动识别解析。')
+				E('div', { 'style': 'color: #888;' }, [
+					_('粘贴内容后将在此显示解析结果。')
 				])
 			]);
 
 			var btnSubmit = E('button', {
 				'class': 'cbi-button cbi-button-action',
 				'disabled': true,
-				'style': 'margin-right: 10px; font-weight: bold;'
-			}, [ '✅ ' + _('解析并添加任务') ]);
+				'style': 'margin-left: 8px;'
+			}, [ _('添加任务') ]);
 
 			var btnCancel = E('button', {
 				'class': 'cbi-button cbi-button-neutral',
@@ -379,8 +375,8 @@ return view.extend({
 				var text = textarea.value.trim();
 				if (!text) {
 					previewCard.innerHTML = '';
-					previewCard.appendChild(E('div', { 'style': 'color: #888; font-style: italic;' }, [
-						_('💡 暂无解析内容。请在上方输入框粘贴 cURL 或 HTTP 报文，系统将自动识别解析。')
+					previewCard.appendChild(E('div', { 'style': 'color: #888;' }, [
+						_('粘贴内容后将在此显示解析结果。')
 					]));
 					btnSubmit.disabled = true;
 					return;
@@ -389,8 +385,8 @@ return view.extend({
 				var parsed = parseCurl(text);
 				if (!parsed || !parsed.url) {
 					previewCard.innerHTML = '';
-					previewCard.appendChild(E('div', { 'style': 'color: #ef4444; font-weight: bold;' }, [
-						'⚠️ ' + _('未能解析出目标 URL，请检查粘贴的内容是否完整（需包含有效网址）')
+					previewCard.appendChild(E('div', { 'style': 'color: #c9302c;' }, [
+						_('未识别到有效 URL，请检查粘贴的内容。')
 					]));
 					btnSubmit.disabled = true;
 					return;
@@ -404,37 +400,34 @@ return view.extend({
 
 				previewCard.innerHTML = '';
 				var items = [
-					E('div', { 'style': 'font-weight: bold; color: #10b981; margin-bottom: 6px;' }, [
-						'🎉 ' + _('解析成功！已自动识别关键请求要素：')
-					]),
 					E('div', {}, [
-						E('span', { 'style': 'font-weight: bold;' }, [ _('请求方式: ') ]),
-						E('span', { 'class': 'badge', 'style': 'background: #2563eb; color: #fff; padding: 2px 7px; border-radius: 4px; font-weight: bold; font-size: 11px;' }, [ parsed.method ]),
-						E('span', { 'style': 'font-weight: bold; margin-left: 12px;' }, [ _('目标 URL: ') ]),
-						E('span', { 'style': 'word-break: break-all; color: #0284c7; font-family: monospace;' }, [ parsed.url ])
+						E('strong', {}, [ _('请求方法: ') ]),
+						E('code', {}, [ parsed.method ]),
+						E('strong', { 'style': 'margin-left: 12px;' }, [ _('URL: ') ]),
+						E('span', { 'style': 'word-break: break-all; font-family: monospace;' }, [ parsed.url ])
 					])
 				];
 
 				if (parsed.cookie) {
 					var cShow = parsed.cookie.length > 70 ? (parsed.cookie.substring(0, 70) + '...') : parsed.cookie;
 					items.push(E('div', { 'style': 'margin-top: 4px;' }, [
-						E('span', { 'style': 'font-weight: bold;' }, [ _('Cookie 凭据: ') ]),
-						E('span', { 'style': 'color: #059669; font-family: monospace; word-break: break-all;' }, [ cShow + ' (' + parsed.cookie.length + ' 字符)' ])
+						E('strong', {}, [ _('Cookie: ') ]),
+						E('span', { 'style': 'font-family: monospace; word-break: break-all;' }, [ cShow + ' (' + parsed.cookie.length + ' 字符)' ])
 					]));
 				}
 
 				if (parsed.headers && parsed.headers.length > 0) {
 					items.push(E('div', { 'style': 'margin-top: 4px;' }, [
-						E('span', { 'style': 'font-weight: bold;' }, [ _('请求头 (Headers): ') ]),
-						E('span', { 'style': 'color: #64748b;' }, [ _('已提取 %d 行有效 Headers (已自动排除冗余首部)').format(parsed.headers.length) ])
+						E('strong', {}, [ _('Headers: ') ]),
+						E('span', {}, [ _('%d 条').format(parsed.headers.length) ])
 					]));
 				}
 
 				if (parsed.data) {
 					var dShow = parsed.data.length > 80 ? (parsed.data.substring(0, 80) + '...') : parsed.data;
 					items.push(E('div', { 'style': 'margin-top: 4px;' }, [
-						E('span', { 'style': 'font-weight: bold;' }, [ _('请求载荷 (Body): ') ]),
-						E('span', { 'style': 'color: #9333ea; font-family: monospace; word-break: break-all;' }, [ dShow ])
+						E('strong', {}, [ _('Body: ') ]),
+						E('span', { 'style': 'font-family: monospace; word-break: break-all;' }, [ dShow ])
 					]));
 				}
 
@@ -452,7 +445,7 @@ return view.extend({
 				var text = textarea.value.trim();
 				var parsed = parseCurl(text);
 				if (!parsed || !parsed.url) {
-					ui.addNotification(null, E('p', _('请先粘贴包含有效 URL 的 cURL 或 HTTP 报文！')), 'warning');
+					ui.addNotification(null, E('p', _('请先粘贴包含有效 URL 的 cURL 或 HTTP 报文。')), 'warning');
 					return;
 				}
 
@@ -460,8 +453,8 @@ return view.extend({
 				var taskHour = selectHour.value;
 				var taskMin = selectMinute.value;
 
-				ui.showModal(_('正在导入任务...'), [
-					E('p', { 'class': 'spinning' }, _('正在添加新任务到配置，请稍候...'))
+				ui.showModal(_('正在导入'), [
+					E('p', { 'class': 'spinning' }, _('正在写入配置...'))
 				]);
 
 				var savePromise = m.save ? Promise.resolve(m.save()).catch(function() { return true; }) : Promise.resolve();
@@ -487,7 +480,7 @@ return view.extend({
 					return uci.save();
 				}).then(function() {
 					ui.hideModal();
-					ui.addNotification(null, E('p', _('任务【%s】已成功导入！请核对并点击页面右下角的【保存并应用】。').format(taskName)), 'info');
+					ui.addNotification(null, E('p', _('已添加任务「%s」，请核对后点击保存并应用。').format(taskName)), 'info');
 					window.location.reload();
 				}).catch(function(err) {
 					ui.hideModal();
@@ -496,25 +489,22 @@ return view.extend({
 			});
 
 			var modalContent = E('div', { 'style': 'font-size: 13px;' }, [
-				E('div', {
-					'style': 'padding: 10px 14px; margin-bottom: 12px; background: rgba(59, 130, 246, 0.1); border-left: 4px solid #3b82f6; border-radius: 4px; line-height: 1.6;'
-				}, [
-					E('strong', {}, [ _('使用提示：') ]),
-					E('span', {}, [ _('在浏览器 (Edge/Chrome/Firefox) 中按 F12 打开【网络 (Network)】面板，找到签到或打卡的请求，右键选择【复制】->【复制为 cURL (bash / cmd / PowerShell)】或【复制请求报文】，直接粘贴到下方即可智能自动提取所有参数！') ])
+				E('p', { 'style': 'margin: 0 0 10px 0; line-height: 1.5;' }, [
+					_('在浏览器开发者工具的网络面板中找到签到请求，右键选择「复制为 cURL」或复制原始 HTTP 请求报文，粘贴到下方即可解析填入。')
 				]),
 
 				E('div', { 'style': 'margin-bottom: 10px;' }, [
-					E('label', { 'style': 'display: block; font-weight: bold; margin-bottom: 4px;' }, [ _('抓包报文 / cURL 命令 (*):') ]),
+					E('label', { 'style': 'display: block; font-weight: bold; margin-bottom: 4px;' }, [ _('cURL 或 HTTP 报文') ]),
 					textarea
 				]),
 
 				E('div', { 'style': 'display: flex; gap: 16px; margin-bottom: 10px; flex-wrap: wrap;' }, [
 					E('div', { 'style': 'flex: 2; min-width: 200px;' }, [
-						E('label', { 'style': 'display: block; font-weight: bold; margin-bottom: 4px;' }, [ _('任务名称:') ]),
+						E('label', { 'style': 'display: block; font-weight: bold; margin-bottom: 4px;' }, [ _('任务名称') ]),
 						inputName
 					]),
-					E('div', { 'style': 'flex: 1; min-width: 220px;' }, [
-						E('label', { 'style': 'display: block; font-weight: bold; margin-bottom: 4px;' }, [ _('独立定时执行时间:') ]),
+					E('div', { 'style': 'flex: 1; min-width: 210px;' }, [
+						E('label', { 'style': 'display: block; font-weight: bold; margin-bottom: 4px;' }, [ _('执行时间') ]),
 						E('div', { 'style': 'display: flex; align-items: center;' }, [
 							selectHour,
 							selectMinute
@@ -524,39 +514,38 @@ return view.extend({
 
 				previewCard,
 
-				E('div', { 'style': 'text-align: right; margin-top: 16px;' }, [
+				E('div', { 'style': 'text-align: right; margin-top: 14px;' }, [
 					btnCancel,
 					btnSubmit
 				])
 			]);
 
-			ui.showModal(_('📋 智能导入抓包 / cURL 一键填单'), [ modalContent ]);
+			ui.showModal(_('从 cURL / HTTP 报文导入'), [ modalContent ]);
 		};
 
-		// 包装 GridSection 渲染，在表格上方加入【智能导入】按钮
 		var orig_render_tasks = s_tasks.render;
 		s_tasks.render = function() {
 			var res = orig_render_tasks.apply(this, arguments);
 			var makeContainer = function(node) {
 				var importBtn = E('button', {
 					'class': 'cbi-button cbi-button-action',
-					'style': 'margin-bottom: 10px; margin-right: 10px; font-weight: bold;',
+					'style': 'margin-bottom: 8px;',
 					'click': function(ev) {
 						ev.preventDefault();
-						showSmartImportModal();
+						showImportModal();
 					}
-				}, [ '📋 ' + _('智能导入抓包 / cURL 一键填单') ]);
+				}, [ _('从 cURL / 报文导入') ]);
 
 				if (node && node.querySelector) {
 					var targetNode = node.querySelector('.cbi-section-node') || node.querySelector('table') || node.firstChild;
 					if (targetNode && targetNode.parentNode) {
-						targetNode.parentNode.insertBefore(E('div', { 'style': 'margin: 10px 0;' }, [ importBtn ]), targetNode);
+						targetNode.parentNode.insertBefore(E('div', { 'style': 'margin: 8px 0;' }, [ importBtn ]), targetNode);
 						return node;
 					}
 				}
 
 				return E('div', {}, [
-					E('div', { 'style': 'margin: 10px 0;' }, [ importBtn ]),
+					E('div', { 'style': 'margin: 8px 0;' }, [ importBtn ]),
 					node
 				]);
 			};
@@ -575,11 +564,10 @@ return view.extend({
 
 		o = s_tasks.option(form.Value, 'name', _('任务名称'));
 		o.rmempty = false;
-		o.placeholder = '如：每日打卡';
+		o.placeholder = '每日签到';
 		o.editable = true;
 
-		// 独立定时时间 - 直接在表格中可选择
-		o = s_tasks.option(form.ListValue, 'run_hour', _('执行小时'));
+		o = s_tasks.option(form.ListValue, 'run_hour', _('小时'));
 		for (var h = 0; h < 24; h++) {
 			var val = (h < 10 ? '0' : '') + h;
 			o.value(val, val + ' 点');
@@ -588,7 +576,7 @@ return view.extend({
 		o.rmempty = false;
 		o.editable = true;
 
-		o = s_tasks.option(form.ListValue, 'run_minute', _('执行分钟'));
+		o = s_tasks.option(form.ListValue, 'run_minute', _('分钟'));
 		for (var min = 0; min < 60; min++) {
 			var val_min = (min < 10 ? '0' : '') + min;
 			o.value(val_min, val_min + ' 分');
@@ -597,16 +585,13 @@ return view.extend({
 		o.rmempty = false;
 		o.editable = true;
 
-		o = s_tasks.option(form.ListValue, 'type', _('任务类型'));
-		o.value('http', _('HTTP(S) 请求'));
-		o.value('script', _('自定义脚本/命令'));
+		o = s_tasks.option(form.ListValue, 'type', _('类型'));
+		o.value('http', _('HTTP 请求'));
+		o.value('script', _('脚本 / 命令'));
 		o.default = 'http';
 		o.editable = true;
 
-
-
-		// 弹窗编辑详细配置
-		o = s_tasks.option(form.ListValue, 'method', _('请求方式'));
+		o = s_tasks.option(form.ListValue, 'method', _('请求方法'));
 		o.value('GET', 'GET');
 		o.value('POST', 'POST');
 		o.value('PUT', 'PUT');
@@ -614,110 +599,110 @@ return view.extend({
 		o.depends('type', 'http');
 		o.modalonly = true;
 
-		o = s_tasks.option(form.Value, 'url', _('接口 URL'));
+		o = s_tasks.option(form.Value, 'url', _('请求 URL'));
 		o.placeholder = 'https://example.com/api/checkin';
 		o.depends('type', 'http');
 		o.modalonly = true;
 
-		o = s_tasks.option(form.TextValue, 'headers', _('自定义请求头 (Headers)'), _('每行一个 Header，例如：<br><code>User-Agent: Mozilla/5.0</code><br><code>Content-Type: application/json</code>'));
+		o = s_tasks.option(form.TextValue, 'headers', _('请求头 (Headers)'), _('每行一条，例如：<br><code>User-Agent: Mozilla/5.0</code><br><code>Content-Type: application/json</code>'));
 		o.placeholder = 'User-Agent: Mozilla/5.0';
 		o.rows = 3;
 		o.depends('type', 'http');
 		o.modalonly = true;
 
-		o = s_tasks.option(form.TextValue, 'cookie', _('Cookie 数据'), _('若接口需要登录鉴权，在此粘贴完整 Cookie 字符串'));
+		o = s_tasks.option(form.TextValue, 'cookie', _('Cookie'), _('接口需要登录态时填写完整 Cookie 字符串。'));
 		o.placeholder = 'session=xxxx; token=yyyy';
 		o.rows = 2;
 		o.depends('type', 'http');
 		o.modalonly = true;
 
-		o = s_tasks.option(form.TextValue, 'data', _('POST/PUT 请求内容 (Body)'), _('JSON 报文或表单数据'));
+		o = s_tasks.option(form.TextValue, 'data', _('请求体 (Body)'), _('POST / PUT 请求发送的数据。'));
 		o.placeholder = '{"action":"sign"}';
 		o.rows = 3;
 		o.depends('type', 'http');
 		o.modalonly = true;
 
-		o = s_tasks.option(form.Value, 'match_keyword', _('成功判定关键词'), _('若返回内容中包含此文字则视为签到成功。留空则只依据 HTTP 200 状态码判定'));
-		o.placeholder = '如: success 或 "code":0';
+		o = s_tasks.option(form.Value, 'match_keyword', _('成功关键词'), _('响应包含此内容时视为成功，留空则仅检查 HTTP 2xx/3xx 状态码。'));
+		o.placeholder = '如 success 或 "code":0';
 		o.depends('type', 'http');
 		o.modalonly = true;
 
-		o = s_tasks.option(form.Value, 'script_cmd', _('自定义脚本命令或路径'), _('填入可执行命令或脚本路径（如 <code>/etc/autosign/login.sh</code>），退出码为 0 代表执行成功'));
-		o.placeholder = '/usr/bin/python3 /root/checkin.py 或 bash /etc/autosign/task.sh';
+		o = s_tasks.option(form.Value, 'script_cmd', _('脚本命令'), _('可执行命令或脚本路径，退出码为 0 视为成功。'));
+		o.placeholder = '/bin/sh /root/checkin.sh';
 		o.depends('type', 'script');
 		o.modalonly = true;
 
-		// ==================== 3. 消息通知设置 ====================
-		var s_notify = m.section(form.NamedSection, 'global', 'autosign', _('消息推送设置'));
+		// 消息推送
+		var s_notify = m.section(form.NamedSection, 'global', 'autosign', _('消息推送'));
 		s_notify.anonymous = true;
 		s_notify.addremove = false;
 
-		o = s_notify.option(form.ListValue, 'notify_type', _('通知渠道'));
-		o.value('none', _('关闭通知'));
-		o.value('pushplus', _('PushPlus (微信消息推送)'));
-		o.value('serverchan', _('Server酱·Turbo (微信/企业微信)'));
-		o.value('telegram', _('Telegram 机器人'));
-		o.value('bark', _('Bark (iOS 极速通知)'));
-		o.value('webhook', _('自定义 Webhook (POST JSON)'));
+		o = s_notify.option(form.ListValue, 'notify_type', _('推送渠道'));
+		o.value('none', _('关闭'));
+		o.value('pushplus', _('PushPlus'));
+		o.value('serverchan', _('Server酱'));
+		o.value('telegram', _('Telegram'));
+		o.value('bark', _('Bark'));
+		o.value('webhook', _('自定义 Webhook'));
 		o.default = 'none';
 
-		o = s_notify.option(form.Value, 'notify_token', _('Token / Key / URL'), _('填写所选通知渠道的 Token、SendKey 或 Webhook 完整 URL'));
+		o = s_notify.option(form.Value, 'notify_token', _('Token / Key / URL'), _('填写对应渠道的 Token、SendKey 或 Webhook 地址。'));
 		o.depends('notify_type', 'pushplus');
 		o.depends('notify_type', 'serverchan');
 		o.depends('notify_type', 'telegram');
 		o.depends('notify_type', 'bark');
 		o.depends('notify_type', 'webhook');
 
-		o = s_notify.option(form.Value, 'notify_secret', _('Chat ID (Telegram 专用)'), _('接收消息的 Telegram 用户 ID 或群组 ID'));
+		o = s_notify.option(form.Value, 'notify_secret', _('Chat ID'), _('Telegram 接收消息的用户 ID 或群组 ID。'));
 		o.depends('notify_type', 'telegram');
 
-		// ==================== 4. 运行日志与即时测试 ====================
-		var s_log = m.section(form.NamedSection, 'global', 'autosign', _('运行日志与即时测试'));
+		// 运行日志
+		var s_log = m.section(form.NamedSection, 'global', 'autosign', _('运行日志'));
 		s_log.anonymous = true;
 		s_log.addremove = false;
 
 		var log_box = E('pre', {
 			'id': 'autosign_log_view',
-			'style': 'background:#181818;color:#00ff66;padding:12px 16px;border-radius:6px;font-family:Consolas,Monaco,monospace;font-size:12px;line-height:1.5;max-height:450px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;box-shadow:inset 0 0 10px rgba(0,0,0,0.5);'
+			'style': 'background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:4px;font-family:monospace;font-size:12px;line-height:1.5;max-height:420px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;'
 		}, [ initial_log ]);
 
 		var update_log_content = function() {
 			return fs.read('/var/log/autosign.log').then(function(content) {
-				log_box.textContent = content || '暂无运行记录。';
+				log_box.textContent = content || '暂无日志。';
 				log_box.scrollTop = log_box.scrollHeight;
 			}).catch(function() {
-				log_box.textContent = '暂无运行记录。';
+				log_box.textContent = '暂无日志。';
 			});
 		};
 
 		var btn_run_now = E('button', {
 			'class': 'cbi-button cbi-button-action',
-			'style': 'margin-right:10px;',
+			'style': 'margin-right:8px;',
 			'click': function(ev) {
 				ev.preventDefault();
-				ui.showModal(_('正在执行签到...'), [
-					E('p', { 'class': 'spinning' }, _('正在运行签到任务引擎，请稍候...'))
+				ui.showModal(_('执行中'), [
+					E('p', { 'class': 'spinning' }, _('正在执行全部已启用的任务...'))
 				]);
 
-				fs.exec('/usr/share/autosign/autosign.sh', ['run', 'force']).then(function(res) {
+				fs.exec('/usr/share/autosign/autosign.sh', ['run', 'force']).then(function() {
 					ui.hideModal();
 					update_log_content();
-					ui.addNotification(null, E('p', _('签到任务执行完毕！请在日志窗口查看详细结果。')), 'info');
+					ui.addNotification(null, E('p', _('测试执行完成，可在下方查看日志。')), 'info');
 				}).catch(function(err) {
 					ui.hideModal();
-					ui.addNotification(null, E('p', _('执行出错: ') + (err.message || err)), 'error');
+					ui.addNotification(null, E('p', _('执行失败: ') + (err.message || err)), 'error');
 				});
 			}
-		}, [ '⚡ ' + _('立即测试全部任务') ]);
+		}, [ _('立即测试') ]);
 
 		var btn_refresh_log = E('button', {
 			'class': 'cbi-button cbi-button-neutral',
-			'style': 'margin-right:10px;',
+			'style': 'margin-right:8px;',
 			'click': function(ev) {
 				ev.preventDefault();
 				update_log_content();
 			}
-		}, [ '🔄 ' + _('刷新日志') ]);
+		}, [ _('刷新日志') ]);
 
 		var btn_clear_log = E('button', {
 			'class': 'cbi-button cbi-button-remove',
@@ -728,9 +713,9 @@ return view.extend({
 					ui.addNotification(null, E('p', _('日志已清空')), 'info');
 				});
 			}
-		}, [ '🗑️ ' + _('清空日志') ]);
+		}, [ _('清空日志') ]);
 
-		var toolbar = E('div', { 'style': 'margin: 12px 0;' }, [
+		var toolbar = E('div', { 'style': 'margin: 10px 0;' }, [
 			btn_run_now,
 			btn_refresh_log,
 			btn_clear_log
@@ -744,7 +729,6 @@ return view.extend({
 			]);
 		};
 
-		// 监听配置保存应用事件，自动同步系统 Crontab
 		document.addEventListener('uci-applied', function() {
 			fs.exec('/etc/init.d/autosign', ['reload']);
 		});

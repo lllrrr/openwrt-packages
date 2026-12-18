@@ -1,6 +1,4 @@
 #!/bin/sh
-# AutoSign Core Execution Engine for OpenWrt
-# Ultra-lightweight POSIX Shell Implementation
 
 LOG_FILE="/var/log/autosign.log"
 MAX_LOG_LINES=300
@@ -35,7 +33,7 @@ send_notify() {
 	[ -z "$notify_type" ] || [ "$notify_type" = "none" ] && return 0
 	[ -z "$token" ] && return 0
 
-	log "正在发送消息通知 [$notify_type]..."
+	log "发送通知 ($notify_type)"
 
 	local has_curl=0
 	command -v curl >/dev/null 2>&1 && has_curl=1
@@ -112,7 +110,7 @@ execute_http_task() {
 	local success=0
 
 	while [ "$attempt" -le "$retry_count" ]; do
-		log "[$name] 正在执行 HTTP 请求 (第 $attempt/$retry_count 次)..."
+		log "[$name] 发送请求 ($attempt/$retry_count)"
 
 		local has_curl=0
 		command -v curl >/dev/null 2>&1 && has_curl=1
@@ -125,12 +123,10 @@ execute_http_task() {
 		if [ "$has_curl" -eq 1 ]; then
 			local curl_cmd="curl -s -S -k -L -m 30 -X $method"
 
-			# 处理 Cookie
 			if [ -n "$cookie" ]; then
 				curl_cmd="$curl_cmd -H 'Cookie: $cookie'"
 			fi
 
-			# 处理 Headers
 			if [ -n "$headers" ]; then
 				local old_ifs="$IFS"
 				IFS='
@@ -141,7 +137,6 @@ execute_http_task() {
 				IFS="$old_ifs"
 			fi
 
-			# 处理 POST/PUT 数据
 			if [ "$method" = "POST" ] || [ "$method" = "PUT" ]; then
 				if [ -n "$data" ]; then
 					curl_cmd="$curl_cmd --data '$data'"
@@ -156,7 +151,7 @@ execute_http_task() {
 			http_code=$(echo "$full_resp" | grep -o 'HTTP_CODE:[0-9]*' | cut -d: -f2)
 			resp_body=$(echo "$full_resp" | sed 's/HTTP_CODE:[0-9]*$//')
 		else
-			# 没有 curl 时降级使用系统内置 wget / uclient-fetch
+			# 无 curl 时回退到 wget
 			local wget_cmd="wget -q -O - --no-check-certificate --timeout=30"
 
 			if [ -n "$cookie" ]; then
@@ -202,20 +197,20 @@ execute_http_task() {
 			fi
 
 			if [ "$http_code" -ge 200 ] && [ "$http_code" -lt 400 ] && [ "$is_keyword_matched" -eq 1 ]; then
-				log "[$name] 签到成功！(状态码: $http_code)"
-				[ -n "$body_snippet" ] && log "[$name] 响应摘要: $body_snippet"
+				log "[$name] 成功 (HTTP $http_code)"
+				[ -n "$body_snippet" ] && log "[$name] 响应: $body_snippet"
 				success=1
 				break
 			else
-				log "[$name] 校验未通过 (状态码: $http_code, 关键字匹配: $is_keyword_matched)"
-				[ -n "$body_snippet" ] && log "[$name] 响应摘要: $body_snippet"
+				log "[$name] 校验未通过 (HTTP $http_code, 关键词匹配=$is_keyword_matched)"
+				[ -n "$body_snippet" ] && log "[$name] 响应: $body_snippet"
 			fi
 		else
-			log "[$name] 请求发生异常 (curl错误码: $exit_code, HTTP状态: $http_code)"
+			log "[$name] 请求异常 (exit=$exit_code, HTTP=$http_code)"
 		fi
 
 		if [ "$attempt" -lt "$retry_count" ]; then
-			log "[$name] 等待 $retry_interval 秒后重试..."
+			log "[$name] $retry_interval 秒后重试"
 			sleep "$retry_interval"
 		fi
 		attempt=$((attempt + 1))
@@ -230,21 +225,21 @@ execute_script_task() {
 	local script_cmd="$3"
 
 	if [ -z "$script_cmd" ]; then
-		log "[$name] 脚本命令为空，跳过执行"
+		log "[$name] 未填写脚本命令，跳过"
 		return 1
 	fi
 
-	log "[$name] 开始执行自定义脚本..."
+	log "[$name] 执行脚本"
 	local script_out=$(eval "$script_cmd" 2>&1)
 	local exit_code=$?
 
 	if [ "$exit_code" -eq 0 ]; then
-		log "[$name] 脚本执行成功 (退出码: 0)"
+		log "[$name] 脚本执行成功"
 		[ -n "$script_out" ] && log "[$name] 输出: $script_out"
 		return 0
 	else
-		log "[$name] 脚本执行失败 (退出码: $exit_code)"
-		[ -n "$script_out" ] && log "[$name] 错误输出: $script_out"
+		log "[$name] 脚本执行失败 (exit=$exit_code)"
+		[ -n "$script_out" ] && log "[$name] 输出: $script_out"
 		return 1
 	fi
 }
@@ -279,10 +274,10 @@ run_task() {
 
 	if [ "$result" -eq 0 ]; then
 		SUCCESS_TASKS=$((SUCCESS_TASKS + 1))
-		SUMMARY_MSG="${SUMMARY_MSG}\n- [$name]: 成功"
+		SUMMARY_MSG="${SUMMARY_MSG}\n- $name: 成功"
 	else
 		FAILED_TASKS=$((FAILED_TASKS + 1))
-		SUMMARY_MSG="${SUMMARY_MSG}\n- [$name]: 失败"
+		SUMMARY_MSG="${SUMMARY_MSG}\n- $name: 失败"
 	fi
 }
 
@@ -309,21 +304,19 @@ do_run() {
 	config_get notify_secret global notify_secret ""
 
 	if [ "$force_mode" != "force" ] && [ "$global_enabled" -ne 1 ]; then
-		log "AutoSign 插件处于全局停用状态，跳过本次任务"
+		log "总开关未启用，跳过本次执行"
 		exit 0
 	fi
 
 	if [ "$target_task" != "all" ]; then
-		# 单任务模式
 		local task_name
 		config_get task_name "$target_task" name "$target_task"
-		log "=================================================="
-		log ">>> AutoSign 定时任务 [$task_name] 启动 <<<"
+		log "开始执行任务 [$task_name]"
 
 		if [ "$force_mode" != "force" ] && [ "$random_delay" -gt 0 ]; then
 			local seed=$(awk 'BEGIN{srand(); print int(rand()*32768)}')
 			local delay=$(( seed % random_delay ))
-			log "[$task_name] 已启用防封延迟，随机休眠 $delay 秒后开始执行..."
+			log "[$task_name] 随机延迟 $delay 秒"
 			sleep "$delay"
 		fi
 
@@ -335,26 +328,23 @@ do_run() {
 		run_task "$target_task"
 
 		if [ "$TOTAL_TASKS" -eq 0 ]; then
-			log "[$task_name] 任务不存在或未启用！"
+			log "[$task_name] 任务不存在或未启用"
 		else
 			local status_str="失败"
 			[ "$SUCCESS_TASKS" -gt 0 ] && status_str="成功"
-			log ">>> 任务 [$task_name] 执行完成: $status_str <<<"
-			log "=================================================="
+			log "任务 [$task_name] 结束: $status_str"
 
-			local notify_title="OpenWrt 签到提醒: [$task_name] $status_str"
-			local notify_content="任务 [$task_name] 执行完成，状态: $status_str。$(echo -e "$SUMMARY_MSG")"
+			local notify_title="OpenWrt 签到: $task_name ($status_str)"
+			local notify_content="任务 $task_name 执行结束: $status_str$(echo -e "$SUMMARY_MSG")"
 			send_notify "$notify_title" "$notify_content" "$notify_type" "$notify_token" "$notify_secret"
 		fi
 	else
-		# 全部任务模式
-		log "=================================================="
-		log ">>> AutoSign 全量签到任务启动 <<<"
+		log "开始执行全部任务"
 
 		if [ "$force_mode" != "force" ] && [ "$random_delay" -gt 0 ]; then
 			local seed=$(awk 'BEGIN{srand(); print int(rand()*32768)}')
 			local delay=$(( seed % random_delay ))
-			log "已启用随机延迟，随机休眠 $delay 秒后开始签到..."
+			log "随机延迟 $delay 秒"
 			sleep "$delay"
 		fi
 
@@ -366,13 +356,12 @@ do_run() {
 		config_foreach run_task task
 
 		if [ "$TOTAL_TASKS" -eq 0 ]; then
-			log "未检测到任何已启用的签到任务！请在 Web 界面中添加并启用任务。"
+			log "没有已启用的任务"
 		else
-			log ">>> 全量签到完成: 共 $TOTAL_TASKS 个任务，成功: $SUCCESS_TASKS，失败: $FAILED_TASKS <<<"
-			log "=================================================="
+			log "全部任务完成: 共 $TOTAL_TASKS 个，成功 $SUCCESS_TASKS，失败 $FAILED_TASKS"
 
-			local notify_title="OpenWrt 每日签到通知"
-			local notify_content="签到完成统计: 共 $TOTAL_TASKS 个任务，成功 $SUCCESS_TASKS 个，失败 $FAILED_TASKS 个。详情: $(echo -e "$SUMMARY_MSG")"
+			local notify_title="OpenWrt 签到汇总"
+			local notify_content="共 $TOTAL_TASKS 个任务，成功 $SUCCESS_TASKS，失败 $FAILED_TASKS$(echo -e "$SUMMARY_MSG")"
 			send_notify "$notify_title" "$notify_content" "$notify_type" "$notify_token" "$notify_secret"
 		fi
 	fi
@@ -387,8 +376,7 @@ case "$1" in
 		log "日志已清空"
 		;;
 	*)
-		echo "用法: $0 {run [task_id|all] [force]|clearlog}"
+		echo "Usage: $0 {run [task_id|all] [force]|clearlog}"
 		exit 1
 		;;
 esac
-

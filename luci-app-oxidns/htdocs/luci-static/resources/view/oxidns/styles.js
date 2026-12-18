@@ -60,21 +60,6 @@ var STYLES_CSS = [
 		'padding:6px 12px;border:1px solid var(--ox-line);border-radius:7px;background:var(--ox-surface)}',
 	'.oxidns-ui .ox-shell-metric-label{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ox-faint)}',
 	'.oxidns-ui .ox-shell-metric-value{font-family:var(--ox-mono);font-size:12px;color:var(--ox-ink);white-space:nowrap}',
-	/* workspace nav: task-oriented primary navigation */
-	'.oxidns-ui .ox-shell-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0 18px}',
-	'.oxidns-ui .ox-shell-nav-item{display:flex;align-items:center;gap:10px;text-decoration:none;' +
-		'padding:11px 13px;border:1px solid var(--ox-line);border-radius:9px;background:var(--ox-surface);' +
-		'transition:border-color .15s,background .15s,transform .15s}',
-	'.oxidns-ui .ox-shell-nav-item:hover{border-color:var(--ox-oxy-dim);background:var(--ox-surface-2);transform:translateY(-1px)}',
-	'.oxidns-ui .ox-shell-nav-item.active{border-color:var(--ox-oxy);background:rgba(61,217,196,.07)}',
-	'.oxidns-ui .ox-shell-nav-glyph{display:inline-flex;align-items:center;justify-content:center;' +
-		'width:30px;height:30px;flex:0 0 auto;border-radius:7px;font-size:15px;' +
-		'color:var(--ox-mute);background:var(--ox-surface-2);border:1px solid var(--ox-line)}',
-	'.oxidns-ui .ox-shell-nav-item.active .ox-shell-nav-glyph{color:var(--ox-oxy);border-color:rgba(61,217,196,.35);background:rgba(61,217,196,.1)}',
-	'.oxidns-ui .ox-shell-nav-copy{display:flex;flex-direction:column;min-width:0;line-height:1.3}',
-	'.oxidns-ui .ox-shell-nav-copy b{font-size:12.5px;font-weight:600;color:var(--ox-ink)}',
-	'.oxidns-ui .ox-shell-nav-copy small{font-size:10px;color:var(--ox-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-	'.oxidns-ui .ox-shell-nav-item.active .ox-shell-nav-copy small{color:var(--ox-mute)}',
 	'.oxidns-ui .ox-shell-main{min-width:0}',
 	'.oxidns-ui .ox-shell-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;' +
 		'margin-top:22px;padding-top:12px;border-top:1px solid var(--ox-line);' +
@@ -146,6 +131,8 @@ var STYLES_CSS = [
 	'.oxidns-ui .health-chip-fail{background:rgba(255,122,144,.1);color:var(--ox-alert);border-color:rgba(255,122,144,.24)}',
 	'.oxidns-ui .health-reason{font-size:10.5px;color:var(--ox-mute);margin-left:8px}',
 	'.oxidns-ui .badge-repeat{background:rgba(139,92,246,.1);color:#b79bff;border-color:rgba(139,92,246,.26)}',
+	'.oxidns-ui .route-badge{display:inline-flex;align-items:center;font-family:var(--ox-mono);' +
+		'font-size:10px;letter-spacing:.03em;padding:2px 7px;border-radius:3px;border:1px solid transparent;white-space:nowrap}',
 	'.oxidns-ui .metric-card-repeat{border-color:rgba(139,92,246,.34)}',
 	'.oxidns-ui .metric-card-repeat:before{background:#8b5cf6}',
 	/* ===== overview v2: status strip, curated cards, folded deep-dive ===== */
@@ -379,6 +366,12 @@ var STYLES_CSS = [
 	'.oxidns-ui .oxidns-link-table td{padding:6px 8px;font-size:11.5px}',
 	'.oxidns-ui .oxidns-clickable{cursor:pointer}',
 	'.oxidns-ui .oxidns-clickable:hover td{background:rgba(61,217,196,.06)}',
+	'.oxidns-ui .ox-split-row.open td{background:rgba(61,217,196,.07)}',
+	'.oxidns-ui .ox-split-chev{display:inline-block;color:var(--ox-oxy);font-size:10px;width:10px}',
+	'.oxidns-ui .ox-split-detail-row td,.oxidns-ui .ox-split-detail{padding:0}',
+	'.oxidns-ui .ox-split-detail{padding:10px 14px;background:var(--ox-surface-2);' +
+		'border-left:2px solid var(--ox-oxy)}',
+	'.oxidns-ui .ox-split-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}',
 	'.oxidns-ui .oxidns-hint{color:var(--ox-faint);font-size:11px;white-space:nowrap}',
 	'.oxidns-ui .oxidns-xs{padding:3px 8px;font-size:11px}',
 	'.oxidns-ui .oxidns-cluster{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}',
@@ -423,7 +416,6 @@ var STYLES_CSS = [
 	/* ===== responsive ===== */
 	'@media (max-width:900px){' +
 		'.oxidns-ui{padding:16px 14px 20px}' +
-		'.oxidns-ui .ox-shell-nav{grid-template-columns:repeat(2,minmax(0,1fr))}' +
 		'.oxidns-ui .ox-shell-top{align-items:flex-start}' +
 		'.oxidns-ui .metric-panels,.oxidns-ui .oxidns-cp__grid,.oxidns-ui .oxidns-link-grid{grid-template-columns:1fr}' +
 		'.oxidns-ui .region-splits{grid-template-columns:1fr}' +

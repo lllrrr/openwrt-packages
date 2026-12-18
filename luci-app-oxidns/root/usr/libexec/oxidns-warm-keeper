@@ -168,16 +168,29 @@ api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null;
 # reports "partial snapshot" forever. Detect once, fall back to loopback.
 detect_api_addr() {
 	[ -r "$CONFIG_PATH" ] || return 1
-	awk '
+	# Only the top-level api: block counts. Any other top-level key ends the
+	# block, so a listen: nested elsewhere after api: cannot be misread.
+	WK_RAW_ADDR="$(awk '
 		{ line=$0; sub(/#.*/, "", line) }
-		line ~ /^[[:space:]]*api:[[:space:]]*$/ { inapi=1; next }
-		inapi && line ~ /listen:[[:space:]]/ {
+		/^[^[:space:]#]/ && line !~ /^api:[[:space:]]*$/ { if (seen) exit; next }
+		line ~ /^api:[[:space:]]*$/ { seen=1; inapi=1; next }
+		inapi && line ~ /^[[:space:]]+listen:[[:space:]]/ {
 			v=line; sub(/^.*listen:[[:space:]]*/, "", v)
 			gsub(/["\047]/, "", v)
 			if (v ~ /:[0-9]+$/) { print v; exit }
 		}
-		inapi && line ~ /^[[:space:]]*plugins:/ { exit }
-	' "$CONFIG_PATH"
+	' "$CONFIG_PATH")"
+	[ -n "$WK_RAW_ADDR" ] || return 1
+	# Mirror rpcd api_listen_addr(): strip scheme/trailing slash and map
+	# wildcard binds to loopback so the constructed http:// URL is connectable.
+	WK_RAW_ADDR="${WK_RAW_ADDR#http://}"
+	WK_RAW_ADDR="${WK_RAW_ADDR#https://}"
+	WK_RAW_ADDR="${WK_RAW_ADDR%/}"
+	case "$WK_RAW_ADDR" in
+		:*|0.0.0.0:*) WK_RAW_ADDR="127.0.0.1:${WK_RAW_ADDR##*:}" ;;
+		'[::]'*)       WK_RAW_ADDR="127.0.0.1:${WK_RAW_ADDR##*:}" ;;
+	esac
+	printf '%s' "$WK_RAW_ADDR"
 }
 
 detect_listener_port() {

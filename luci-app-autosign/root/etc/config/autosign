@@ -8,7 +8,7 @@ config autosign 'global'
 	option notify_secret ''
 
 config task
-	option name '示例签到任务'
+	option name '示例任务'
 	option enabled '0'
 	option run_hour '08'
 	option run_minute '30'

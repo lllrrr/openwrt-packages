@@ -25,6 +25,7 @@ var FOCUSABLE = [
 ].join(',');
 
 var trapHandler = null;
+var backdropHandler = null;
 var previousFocus = null;
 var dismissible = true;
 var dismissCallback = null;
@@ -67,6 +68,12 @@ function removeTrap() {
 		document.removeEventListener('keydown', trapHandler, true);
 		trapHandler = null;
 	}
+	if (backdropHandler) {
+		var overlay = document.getElementById('modal_overlay');
+		if (overlay)
+			overlay.removeEventListener('mousedown', backdropHandler, true);
+		backdropHandler = null;
+	}
 }
 
 function restoreFocus() {
@@ -86,6 +93,26 @@ function installTrap(canDismiss) {
 
 	if (!modal.hasAttribute('tabindex'))
 		modal.setAttribute('tabindex', '-1');
+
+	/* Clicking the backdrop (the persistent overlay outside .modal) dismisses
+	 * the dialog. LuCI binds its own overlay handler that clicks the first
+	 * action button, so consume the event in the capture phase to avoid that
+	 * side effect — the same reason we consume Escape in trapHandler. */
+	var overlay = document.getElementById('modal_overlay');
+	if (overlay) {
+		backdropHandler = function(ev) {
+			if (!isOpen())
+				return;
+			var active = currentModal();
+			if (!active || active.contains(ev.target))
+				return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			if (dismissible)
+				hide();
+		};
+		overlay.addEventListener('mousedown', backdropHandler, true);
+	}
 
 	trapHandler = function(ev) {
 		var active = currentModal();

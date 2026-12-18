@@ -4055,7 +4055,7 @@ load_prewarm_settings() {
 	PREWARM_LISTENER_PORT="$(detect_listener_port 2>/dev/null || true)"
 	PREWARM_LISTENER_SERVER="$(detect_listener_server 2>/dev/null || true)"
 	PREWARM_LAZY_TTL="$(detect_lazy_cache_ttl 2>/dev/null || true)"
-	[ -n "$PREWARM_LISTENER_PORT" ] || PREWARM_LISTENER_PORT=5333
+	[ -n "$PREWARM_LISTENER_PORT" ] || PREWARM_LISTENER_PORT=5335
 	[ -n "$PREWARM_LISTENER_SERVER" ] || PREWARM_LISTENER_SERVER=127.0.0.1
 
 	# No config_load here: that is a /lib/functions.sh helper, and an rpcd object
@@ -4111,7 +4111,7 @@ load_prewarm_settings() {
 			fi
 			;;
 	esac
-	[ -n "$PREWARM_PORT" ] || PREWARM_PORT=5333
+	[ -n "$PREWARM_PORT" ] || PREWARM_PORT=5335
 	# Only warn when the operator pinned a port that differs from the listener;
 	# an empty (auto) port always tracks the listener by definition.
 	if [ "$PREWARM_PORT_MANUAL" = "1" ] && [ "$PREWARM_PORT" != "$PREWARM_LISTENER_PORT" ]; then
@@ -5859,43 +5859,81 @@ emit_core_probe() {
 # reads them from a 0600 file (same pattern as core_api_reload), and the raw
 # response body is streamed back as a JSON string. No Prometheus parsing on
 # the router: the browser handles text/JSON from these methods.
+# Shared authenticated core HTTP transport. Both metrics_core_get and
+# metrics_core_req delegate here so address normalisation, credential-file
+# handling, curl argv construction and cleanup live in exactly one place.
+# $1 method, $2 path (with optional query), $3 body, $4 allowed codes, $5 timeout.
+# On success METRICS_BODY_FILE holds the response body file.
+metrics_core_http() {
+	MCH_METHOD="$1"
+	MCH_URL_PATH="$2"
+	MCH_BODY="${3:-}"
+	MCH_ALLOW="${4:-200}"
+	MCH_TIMEOUT="${5:-12}"
+	case "$MCH_METHOD" in
+		GET|POST|DELETE) ;;
+		*) json_error "invalid_method" "unsupported core HTTP method"; return 1 ;;
+	esac
+	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
+
+	MCH_LISTEN="$(api_listen_addr)"
+	[ -n "$MCH_LISTEN" ] || MCH_LISTEN="127.0.0.1:9199"
+	MCH_LISTEN="${MCH_LISTEN#http://}"
+	MCH_LISTEN="${MCH_LISTEN#https://}"
+	MCH_HOST="${MCH_LISTEN%/}"
+	case "$MCH_HOST" in
+		:*|0.0.0.0:*|'::'*) MCH_HOST="127.0.0.1:${MCH_HOST##*:}" ;;
+	esac
+
+	MCH_AUTH="$(mktemp "$TMP_ROOT/oxidns-metrics-auth.XXXXXX")" || {
+		json_error "temp_unavailable" "cannot create auth file"; return 1;
+	}
+	chmod 600 "$MCH_AUTH" 2>/dev/null || true
+	MCH_U="$(printf '%s' "${OXIDNS_API_USER:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	MCH_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	printf 'user = "%s:%s"\n' "$MCH_U" "$MCH_P" > "$MCH_AUTH"
+
+	# Build curl argv as a real argument list. The old unquoted $MCR_ARGS
+	# string word-split on spaces and glob-expanded any auth/body path.
+	set -- -sS -K "$MCH_AUTH" -X "$MCH_METHOD" --connect-timeout 2 --max-time "$MCH_TIMEOUT"
+	MCH_BODY_FILE=""
+	if [ -n "$MCH_BODY" ]; then
+		MCH_BODY_FILE="$(mktemp "$TMP_ROOT/oxidns-metrics-req.XXXXXX")" || {
+			rm -f "$MCH_AUTH"; json_error "temp_unavailable" "cannot create body file"; return 1;
+		}
+		printf '%s' "$MCH_BODY" > "$MCH_BODY_FILE"
+		set -- "$@" -H 'Content-Type: application/json' --data-binary "@$MCH_BODY_FILE"
+	fi
+	MCH_OUT="$(mktemp "$TMP_ROOT/oxidns-metrics-body.XXXXXX")" || {
+		rm -f "$MCH_AUTH" "$MCH_BODY_FILE"; json_error "temp_unavailable" "cannot create output file"; return 1;
+	}
+	set -- "$@" -o "$MCH_OUT" -w '%{http_code}'
+	MCH_CODE="$(curl "$@" "http://$MCH_HOST$MCH_URL_PATH" 2>/dev/null || true)"
+	rm -f "$MCH_AUTH" "$MCH_BODY_FILE"
+
+	MCH_OK=0
+	for MCH_C in $MCH_ALLOW; do
+		[ "$MCH_CODE" = "$MCH_C" ] && MCH_OK=1 && break
+	done
+	case "$MCH_CODE" in 401) MCH_OK=0 ;; esac
+	if [ "$MCH_OK" -ne 1 ]; then
+		rm -f "$MCH_OUT"
+		case "$MCH_CODE" in
+			401) json_error "api_auth" "core API rejected credentials" ;;
+			*)   json_error "api_unavailable" "core API returned HTTP ${MCH_CODE:-none}" ;;
+		esac
+		return 1
+	fi
+	METRICS_BODY_FILE="$MCH_OUT"
+}
+
 metrics_core_get() {
+	resolve_api_credentials
 	MCG_PATH="$1"
 	MCG_QUERY="${2:-}"
 	MCG_URL_PATH="$MCG_PATH"
 	[ -z "$MCG_QUERY" ] || MCG_URL_PATH="$MCG_PATH?$MCG_QUERY"
-	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
-
-	MCG_LISTEN="$(api_listen_addr)"
-	[ -n "$MCG_LISTEN" ] || MCG_LISTEN="127.0.0.1:9199"
-	MCG_LISTEN="${MCG_LISTEN#http://}"
-	MCG_LISTEN="${MCG_LISTEN#https://}"
-	MCG_HOST="${MCG_LISTEN%/}"
-	case "$MCG_HOST" in
-		:*|0.0.0.0:*|'::'*) MCG_HOST="127.0.0.1:${MCG_HOST##*:}" ;;
-	esac
-
-	resolve_api_credentials
-	MCG_AUTH="$(mktemp "$TMP_ROOT/oxidns-metrics-auth.XXXXXX")" || {
-		json_error "temp_unavailable" "cannot create auth file"; return 1;
-	}
-	chmod 600 "$MCG_AUTH" 2>/dev/null || true
-	MCG_U="$(printf '%s' "${OXIDNS_API_USER:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-	MCG_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-	printf 'user = "%s:%s"\n' "$MCG_U" "$MCG_P" > "$MCG_AUTH"
-
-	MCG_BODY="$(mktemp "$TMP_ROOT/oxidns-metrics-body.XXXXXX")" || {
-		rm -f "$MCG_AUTH"; json_error "temp_unavailable" "cannot create body file"; return 1;
-	}
-	MCG_CODE="$(curl -sS -K "$MCG_AUTH" --connect-timeout 2 --max-time 12 \
-		-o "$MCG_BODY" -w '%{http_code}' "http://$MCG_HOST$MCG_URL_PATH" 2>/dev/null || true)"
-	rm -f "$MCG_AUTH"
-	case "$MCG_CODE" in
-		200) ;;
-		401) rm -f "$MCG_BODY"; json_error "api_auth" "core API rejected credentials"; return 1 ;;
-		*)   rm -f "$MCG_BODY"; json_error "api_unavailable" "core API returned HTTP ${MCG_CODE:-none}"; return 1 ;;
-	esac
-	METRICS_BODY_FILE="$MCG_BODY"
+	metrics_core_http GET "$MCG_URL_PATH" "" "200" 12
 }
 
 metrics_body_cleanup() {
@@ -5908,61 +5946,18 @@ metrics_body_cleanup() {
 # Only used by plugin_api_get / plugin_api_mutate with server-side constructed
 # paths and bodies; callers cannot supply arbitrary URLs or methods.
 metrics_core_req() {
+	resolve_api_credentials
 	MCR_METHOD="$1"
 	MCR_PATH="$2"
 	MCR_QUERY="${3:-}"
 	MCR_BODY="${4:-}"
-	case "$MCR_METHOD" in
-		GET|POST|DELETE) ;;
-		*) json_error "invalid_method" "unsupported core HTTP method"; return 1 ;;
-	esac
 	case "$MCR_PATH" in
 		/api/*) ;;
 		*) json_error "invalid_path" "core path must start with /api/"; return 1 ;;
 	esac
 	MCR_URL_PATH="$MCR_PATH"
 	[ -z "$MCR_QUERY" ] || MCR_URL_PATH="$MCR_PATH?$MCR_QUERY"
-	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
-
-	MCR_LISTEN="$(api_listen_addr)"
-	[ -n "$MCR_LISTEN" ] || MCR_LISTEN="127.0.0.1:9199"
-	MCR_LISTEN="${MCR_LISTEN#http://}"
-	MCR_LISTEN="${MCR_LISTEN#https://}"
-	MCR_HOST="${MCR_LISTEN%/}"
-	case "$MCR_HOST" in
-		:*|0.0.0.0:*|'::'*) MCR_HOST="127.0.0.1:${MCR_HOST##*:}" ;;
-	esac
-
-	resolve_api_credentials
-	MCR_AUTH="$(mktemp "$TMP_ROOT/oxidns-metrics-auth.XXXXXX")" || {
-		json_error "temp_unavailable" "cannot create auth file"; return 1;
-	}
-	chmod 600 "$MCR_AUTH" 2>/dev/null || true
-	MCR_U="$(printf '%s' "${OXIDNS_API_USER:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-	MCR_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-	printf 'user = "%s:%s"\n' "$MCR_U" "$MCR_P" > "$MCR_AUTH"
-
-	MCR_BODY_FILE=""
-	MCR_ARGS="-sS -K $MCR_AUTH -X $MCR_METHOD --connect-timeout 2 --max-time 20"
-	if [ -n "$MCR_BODY" ]; then
-		MCR_BODY_FILE="$(mktemp "$TMP_ROOT/oxidns-metrics-req.XXXXXX")" || {
-			rm -f "$MCR_AUTH"; json_error "temp_unavailable" "cannot create body file"; return 1;
-		}
-		printf '%s' "$MCR_BODY" > "$MCR_BODY_FILE"
-		MCR_ARGS="$MCR_ARGS -H Content-Type:application/json --data-binary @$MCR_BODY_FILE"
-	fi
-	MCR_OUT="$(mktemp "$TMP_ROOT/oxidns-metrics-body.XXXXXX")" || {
-		rm -f "$MCR_AUTH" "$MCR_BODY_FILE"; json_error "temp_unavailable" "cannot create output file"; return 1;
-	}
-
-	MCR_CODE="$(curl $MCR_ARGS -o "$MCR_OUT" -w '%{http_code}' "http://$MCR_HOST$MCR_URL_PATH" 2>/dev/null || true)"
-	rm -f "$MCR_AUTH" "$MCR_BODY_FILE"
-	case "$MCR_CODE" in
-		200|201|202|204) ;;
-		401) rm -f "$MCR_OUT"; json_error "api_auth" "core API rejected credentials"; return 1 ;;
-		*)   rm -f "$MCR_OUT"; json_error "api_unavailable" "core API returned HTTP ${MCR_CODE:-none}"; return 1 ;;
-	esac
-	METRICS_BODY_FILE="$MCR_OUT"
+	metrics_core_http "$MCR_METHOD" "$MCR_URL_PATH" "$MCR_BODY" "200 201 202 204" 20
 }
 
 # Safe query-string builder: whitelist keys, percent-encode values with a
@@ -5976,7 +5971,7 @@ metrics_query_build() {
 		MQ_ENC="$(printf '%s' "$MQ_VAL" | awk 'BEGIN{ORS=""} {
 			for (i=1; i<=length($0); i++) {
 				c=substr($0,i,1)
-				if (c ~ /[A-Za-z0-9._~:&-]/) printf "%s", c
+				if (c ~ /[A-Za-z0-9._~:-]/) printf "%s", c
 				else printf "%%%02X", c
 			}
 		}')"
@@ -6059,9 +6054,11 @@ emit_plugin_api() {
 		''|*[!A-Za-z0-9_-]*)
 			json_error "invalid_tag" "plugin tag allows only letters, digits, _ and -"; return 1 ;;
 	esac
+	# Path segments for cron jobs and cache entry IDs must never contain '.'
+	# or '..' (they are interpolated into /jobs/$PA_SUB/run and /entries/$PA_SUB).
 	case "$PA_SUB" in
 		'') ;;
-		*[!A-Za-z0-9_.-]*) json_error "invalid_sub" "sub identifier contains unsafe characters"; return 1 ;;
+		'.'|'..'|*..*|*[!A-Za-z0-9_-]*) json_error "invalid_sub" "sub identifier must match [A-Za-z0-9_-]+ and cannot contain dot segments"; return 1 ;;
 	esac
 
 	case "$PA_ACCESS" in
@@ -6085,13 +6082,22 @@ emit_plugin_api() {
 					PA_CURSOR="$(input_value cursor "$INPUT")"
 					PA_QNAME="$(input_value qname "$INPUT")"
 					PA_ANSWER_IP="$(input_value answer_ip "$INPUT")"
+					PA_RTYPE="$(input_value record_type "$INPUT")"
+					PA_RSTATUS="$(input_value status "$INPUT")"
+					PA_EXPIRED="$(input_value include_expired "$INPUT")"
 					case "$PA_LIMIT" in ''|*[!0-9]*) PA_LIMIT="" ;; esac
 					[ "${#PA_QNAME}" -le 253 ] || PA_QNAME=""
 					case "$PA_ANSWER_IP" in
 						''|*[!0-9A-Fa-f.:]*) PA_ANSWER_IP="" ;;
 					esac
 					[ "${#PA_ANSWER_IP}" -le 64 ] || PA_ANSWER_IP=""
-					PA_QUERY="$(metrics_query_build limit "$PA_LIMIT" cursor "$PA_CURSOR" qname "$PA_QNAME" answer_ip "$PA_ANSWER_IP")"
+					case "$PA_RTYPE" in ''|*[!A-Za-z0-9_]*) PA_RTYPE="" ;; esac
+					case "$PA_RSTATUS" in ''|positive|negative) ;; *) PA_RSTATUS="" ;; esac
+					case "$PA_EXPIRED" in true|false) ;; *) PA_EXPIRED="" ;; esac
+					# type/status/expired are forwarded for forward compatibility. Cores
+					# that do not support them ignore the extra keys; the UI still applies
+					# them locally and labels their scope honestly.
+					PA_QUERY="$(metrics_query_build limit "$PA_LIMIT" cursor "$PA_CURSOR" qname "$PA_QNAME" answer_ip "$PA_ANSWER_IP" record_type "$PA_RTYPE" status "$PA_RSTATUS" include_expired "$PA_EXPIRED")"
 					PA_PATH="/api/plugins/$PA_TAG/entries" ;;
 				*)
 					json_error "invalid_action" "unknown plugin read action"; return 1 ;;
@@ -6157,6 +6163,14 @@ emit_plugin_api() {
 					PA_METHOD="DELETE"
 					PA_PATH="/api/plugins/$PA_TAG/entries/$PA_SUB" ;;
 				cache_delete_filter)
+					# Two modes, both safe and exact:
+					#   ids=<comma-separated entry ids>  -> {"ids":[...]}  (delete exactly the
+					#     rows the user can see after type/status/expired filtering)
+					#   qname/answer_ip                 -> {"filter":{...}} (server-side match)
+					# The core entries API has no type/status server filter, so the UI passes
+					# the visible ids for those filters; accepting them here keeps the delete
+					# scope identical to what was shown in the confirmation dialog.
+					PA_IDS_RAW="$(input_value ids "$INPUT")"
 					PA_QNAME="$(input_value qname "$INPUT")"
 					PA_ANSWER_IP="$(input_value answer_ip "$INPUT")"
 					[ "${#PA_QNAME}" -le 253 ] || PA_QNAME=""
@@ -6164,19 +6178,47 @@ emit_plugin_api() {
 						''|*[!0-9A-Fa-f.:]*) PA_ANSWER_IP="" ;;
 					esac
 					[ "${#PA_ANSWER_IP}" -le 64 ] || PA_ANSWER_IP=""
-					if [ -z "$PA_QNAME" ] && [ -z "$PA_ANSWER_IP" ]; then
-						json_error "missing_filter" "qname or answer_ip is required"; return 1
+					PA_IDS_JSON=""
+					if [ -n "$PA_IDS_RAW" ]; then
+						PA_ID_LIST=""
+						PA_ID_COUNT=0
+						OLDIFS="$IFS"; IFS=','
+						for PA_ID_PART in $PA_IDS_RAW; do
+							IFS="$OLDIFS"
+							case "$PA_ID_PART" in
+								''|*[!0-9]*) continue ;;
+							esac
+							[ "$PA_ID_PART" -le 0 ] 2>/dev/null && continue
+							[ "$PA_ID_COUNT" -ge 500 ] && break
+							[ -n "$PA_ID_LIST" ] && PA_ID_LIST="$PA_ID_LIST,"
+							PA_ID_LIST="$PA_ID_LIST$PA_ID_PART"
+							PA_ID_COUNT=$((PA_ID_COUNT + 1))
+							IFS=','
+						done
+						IFS="$OLDIFS"
+						[ "$PA_ID_COUNT" -gt 0 ] && PA_IDS_JSON="[$PA_ID_LIST]"
 					fi
-					PA_FILTER=""
-					[ -z "$PA_QNAME" ] || PA_FILTER="$(printf '"qname":%s' "$(json_string "$PA_QNAME")")"
-					if [ -n "$PA_ANSWER_IP" ]; then
-						[ -z "$PA_FILTER" ] || PA_FILTER="$PA_FILTER,"
-						PA_FILTER="$PA_FILTER$(printf '"answer_ip":%s' "$(json_string "$PA_ANSWER_IP")")"
+					if [ -z "$PA_IDS_JSON" ] && [ -z "$PA_QNAME" ] && [ -z "$PA_ANSWER_IP" ]; then
+						json_error "missing_filter" "ids, qname or answer_ip is required"; return 1
 					fi
 					PA_METHOD="POST"
-					PA_BODY="$(printf '{"filter":{%s}}' "$PA_FILTER")"
+					if [ -n "$PA_IDS_JSON" ]; then
+						PA_BODY="$(printf '{"ids":%s}' "$PA_IDS_JSON")"
+					else
+						PA_FILTER=""
+						[ -z "$PA_QNAME" ] || PA_FILTER="$(printf '"qname":%s' "$(json_string "$PA_QNAME")")"
+						if [ -n "$PA_ANSWER_IP" ]; then
+							[ -z "$PA_FILTER" ] || PA_FILTER="$PA_FILTER,"
+							PA_FILTER="$PA_FILTER$(printf '"answer_ip":%s' "$(json_string "$PA_ANSWER_IP")")"
+						fi
+						PA_BODY="$(printf '{"filter":{%s}}' "$PA_FILTER")"
+					fi
 					PA_PATH="/api/plugins/$PA_TAG/entries/delete" ;;
 				cache_flush)
+					# OxiDNS core exposes only GET /flush (no POST variant),
+					# so keep GET here to stay compatible. This is a local
+					# management action behind a write ACL, not a cacheable
+					# public resource.
 					PA_METHOD="GET"
 					PA_PATH="/api/plugins/$PA_TAG/flush" ;;
 				*)
@@ -6235,8 +6277,8 @@ case "${1:-}" in
 		printf '"recorder_stats":{"kind":"string","since_ms":"number","until_ms":"number","bucket":"string","buckets":"number","limit":"number"},'
 		printf '"recorder_records":{"limit":"number","cursor":"string","since_ms":"number","until_ms":"number","qname":"string","qtype":"string","rcode":"string","status":"string","qname_exact":"string","client_ip":"string"},'
 		printf '"recorder_record_detail":{"id":"number"},'
-		printf '"plugin_api_get":{"action":"string","tag":"string","sub":"string","cursor":"string","limit":"number","qname":"string","answer_ip":"string"},'
-		printf '"plugin_api_mutate":{"action":"string","tag":"string","sub":"string","mode":"string","index":"number","rules_text":"string","qname":"string","answer_ip":"string"}'
+		printf '"plugin_api_get":{"action":"string","tag":"string","sub":"string","cursor":"string","limit":"number","qname":"string","answer_ip":"string","record_type":"string","status":"string","include_expired":"string"},'
+		printf '"plugin_api_mutate":{"action":"string","tag":"string","sub":"string","mode":"string","index":"number","rules_text":"string","qname":"string","answer_ip":"string","ids":"string"}'
 		printf '}\n'
 		;;
 	call)

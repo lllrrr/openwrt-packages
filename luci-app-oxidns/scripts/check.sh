@@ -38,6 +38,8 @@ for (const file of [
 	'htdocs/luci-static/resources/view/oxidns/parts/settings.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/prewarm.js',
 	'htdocs/luci-static/resources/view/oxidns/parts/hijack.js',
+	'htdocs/luci-static/resources/view/oxidns/parts/plugins.js',
+	'htdocs/luci-static/resources/view/oxidns/parts/records.js',
 ]) {
 	const source = fs.readFileSync(file, 'utf8');
 	const re = /_\(\s*(['"])((?:\\.|[^\\])*?)\1\s*\)/g;
@@ -184,19 +186,35 @@ fi
 # [Metrics] blocked totals must survive a missing recorder row, and the
 # outbound2cn stage must outrank the earlier abroad log in domain filtering.
 grep -q 'blackhole_block_total' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q "'log_outbound2cn': '出口转内销'" htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q "'log_outbound2cn': _('Outbound-to-CN')" htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'callDetail(id)' htdocs/luci-static/resources/view/oxidns/metrics.js
-# [DNS analysis tabs] records/query must stay server-driven and connected to
-# the detail drawer and runtime rule action; no per-row detail N+1.
+# [DNS analysis tabs] records stay server-driven and connected to the detail
+# drawer and runtime rule action; no per-row detail N+1. The former standalone
+# "query" tab duplicated the diagnostics core probe and is now a plugins tab.
 grep -q "id: 'records'" htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q "id: 'query'" htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q "id: 'plugins'" htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'recordsPanel.render' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'queryPanel.render' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'pluginsPanel.render' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'oxidns-record-filter' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'addRuleDialog' htdocs/luci-static/resources/view/oxidns/parts/plugins.js
 grep -q 'failureRate' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'function downloadCsv' htdocs/luci-static/resources/view/oxidns/parts/records.js
-grep -q 'callCoreProbe' htdocs/luci-static/resources/view/oxidns/parts/query.js
+# On-demand domain split markers: a clicked domain loads exactly one sample
+# record; the table itself never fans out detail requests.
+grep -q 'function loadDomainSample' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'function routingSteps' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'function routeBadges' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'function setView(id)' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'more.style.display = cacheView' htdocs/luci-static/resources/view/oxidns/metrics.js
+if grep -q 'ox-viewsel' htdocs/luci-static/resources/view/oxidns/metrics.js; then
+	echo "metrics.js still renders a duplicate in-page view selector" >&2
+	exit 1
+fi
+grep -q "tag: 'log_outbound2cn', name: _('Outbound-to-CN')" htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q "class': 'metric-panel-title ox-split-title'" htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q '.oxidns-ui .route-badge{' htdocs/luci-static/resources/view/oxidns/styles.js
+grep -q '.oxidns-ui .ox-split-title{' htdocs/luci-static/resources/view/oxidns/styles.js
+grep -q 'core_probe' root/usr/libexec/rpcd/luci.oxidns
 # [Cache filter delete] browser sends only whitelisted fields; rpcd builds the
 # filter body and rejects empty selections before reaching the core.
 grep -q 'cache_delete_filter' root/usr/libexec/rpcd/luci.oxidns
@@ -1174,17 +1192,20 @@ grep -q 'emit_warm_keeper_status()' root/usr/libexec/rpcd/luci.oxidns
 grep -q '"warm_keeper_status":{}' root/usr/libexec/rpcd/luci.oxidns
 grep -q '"warm_keeper_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q 'callWarmKeeperStatus' htdocs/luci-static/resources/view/oxidns/parts/prewarm.js
-# r53: save and Run now must reload the view so status/switch fields are re-read;
-# the success notice is carried across the reload and consumed on the next load.
+# Save and Run now must refresh the panel in place (no full page reload) so
+# scroll position and the Console shell survive; the success notice is passed
+# into the freshly rendered panel via flash_notice.
 PW_JS='htdocs/luci-static/resources/view/oxidns/parts/prewarm.js'
 grep -q 'function reloadView(message)' "$PW_JS" || \
 	{ echo "prewarm: reloadView helper missing" >&2; exit 1; }
 [ "$(grep -c 'reloadView(' "$PW_JS")" -ge 3 ] || \
 	{ echo "prewarm: save and Run now must both trigger reloadView" >&2; exit 1; }
-grep -qF "sessionStorage.setItem('oxidns-prewarm-notice', message)" "$PW_JS" || \
-	{ echo "prewarm: success notice must survive reload" >&2; exit 1; }
-grep -qF "sessionStorage.getItem('oxidns-prewarm-notice')" "$PW_JS" || \
-	{ echo "prewarm: load() must consume the flash notice" >&2; exit 1; }
+grep -qF 'viewHandle.load()' "$PW_JS" || \
+	{ echo "prewarm: reloadView must re-read the backend in place" >&2; exit 1; }
+grep -qF 'window.location.reload()' "$PW_JS" && \
+	{ echo "prewarm: full page reload must be gone" >&2; exit 1; }
+grep -qF "'flash_notice': message" "$PW_JS" || \
+	{ echo "prewarm: success notice must reach the fresh render" >&2; exit 1; }
 grep -q 'settings.flash_notice' "$PW_JS" || \
 	{ echo "prewarm: render() must display the flash notice" >&2; exit 1; }
 # A5: pool domains must be excluded from heat; domestic verdict tags present.
@@ -2190,11 +2211,11 @@ for REGION_STEP in 'function regionShares(stats, total)' \
 	'cachePct: t ? cache / t * 100 : 0' 'reqPct: t ? req / t * 100 : 0' \
 	'function svgDonut(slices, centerValue, centerSub, opts)' \
 	'function splitBlock(title, sup, r, cacheColor, reqColor)' \
-	"splitBlock('国外 total', '1', region.abroad, 3, 4)" \
-	"splitBlock('国内 total', '2', region.cn, 2, 1)" \
-	'国外 total = 国外缓存 + 国外请求' \
-	'国内 total = 国内缓存 + 国内请求（geosite 命中 + 动态学习）' \
-	'其他 total = 拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存'; do
+	"splitBlock(_('Abroad total'), '1', region.abroad, 3, 4)" \
+	"splitBlock(_('CN total'), '2', region.cn, 2, 1)" \
+	' Abroad total = abroad cache + abroad request' \
+	' CN total = CN cache + CN request (geosite hit + learned)' \
+	' Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)'; do
 	grep -qF "$REGION_STEP" "$METRICS" || {
 		echo "metrics.js lost region-aggregation step: $REGION_STEP" >&2
 		exit 1
@@ -2236,7 +2257,7 @@ python3 -m json.tool "$ACL" >/dev/null || { echo "ACL JSON invalid" >&2; exit 1;
 # The domains tab must stay single-request per view: cache_entries by default,
 # top_qnames for stats. The old 400-detail N+1 classifier must never return.
 for TOKEN in "callPluginGet('cache_entries'" "callStats('top_qnames'" \
-	'function showRecordDetail(' "'执行路径 ('" 'oxidns-steps'; do
+	'function showRecordDetail(' "_('Execution path (')" 'oxidns-steps'; do
 	grep -qF "$TOKEN" "$METRICS" || { echo "metrics.js missing fast-view contract: $TOKEN" >&2; exit 1; }
 done
 if grep -qE 'LIMIT = 400|CONCURRENCY = 6|classifyRecords' "$METRICS"; then
@@ -2245,9 +2266,16 @@ if grep -qE 'LIMIT = 400|CONCURRENCY = 6|classifyRecords' "$METRICS"; then
 fi
 PLUGINS_JS='htdocs/luci-static/resources/view/oxidns/parts/plugins.js'
 [ -f "$PLUGINS_JS" ] || { echo "missing plugins runtime panel" >&2; exit 1; }
-for TOKEN in 'plugin_api_get' 'plugin_api_mutate' 'cron_run' 'cache_flush' 'rules_clear'; do
+for TOKEN in 'plugin_api_get' 'plugin_api_mutate' 'cron_run' 'rules_clear'; do
 	grep -qF "$TOKEN" "$PLUGINS_JS" || { echo "plugins.js missing $TOKEN" >&2; exit 1; }
 done
+# Cache clearing lives in one place only: the Domains > Cache view. The plugin
+# runtime panel must not duplicate a second clear-cache entry point.
+grep -qF 'cache_flush' "$METRICS"
+if grep -qF "confirmMutate(_('Flush all cache entries?')" "$PLUGINS_JS"; then
+	echo "plugins.js still duplicates the cache-clear action" >&2
+	exit 1
+fi
 for JS in "$METRICS" "$PLUGINS_JS" "$STYLES"; do
 	node --check "$JS" || { echo "JS syntax error: $JS" >&2; exit 1; }
 done
@@ -2258,11 +2286,17 @@ done
 # workspace key, and the shell must expose all four workspaces.
 SHELL='htdocs/luci-static/resources/view/oxidns/shell.js'
 test -s "$SHELL" || { echo "missing unified shell module" >&2; exit 1; }
-for TOK in 'function wrap(active, content)' 'function buildNav(active)' \
+for TOK in 'function wrap(active, content)' \
 	'function buildStatusStrip()' 'function refreshStatus()' \
 	'view.oxidns.styles as styles'; do
 	grep -qF "$TOK" "$SHELL" || { echo "shell.js missing contract: $TOK" >&2; exit 1; }
 done
+# Single navigation: the shell must NOT render a second workspace bar that
+# duplicates the LuCI side menu.
+if grep -qF 'buildNav(' "$SHELL" || grep -qF 'ox-shell-nav' "$SHELL"; then
+	echo "shell.js still renders a duplicate workspace navigation" >&2
+	exit 1
+fi
 for WS in overview metrics logs config; do
 	grep -qF "key: '$WS'" "$SHELL" || { echo "shell.js missing workspace: $WS" >&2; exit 1; }
 done
@@ -2274,7 +2308,7 @@ for PAIR in 'overview.js:overview' 'config.js:config' 'logs.js:logs' 'metrics.js
 	grep -qF "shell.wrap('$KEY'" "$VIEW" || { echo "$FILE missing shell.wrap('$KEY')" >&2; exit 1; }
 done
 # Shell styles must be present and scoped under the design-system root.
-for CSS in '.oxidns-ui .ox-shell{' '.oxidns-ui .ox-shell-nav{' \
+for CSS in '.oxidns-ui .ox-shell{' \
 	'.oxidns-ui .ox-shell-status-pill{' '.oxidns-ui .ox-shell-footer{'; do
 	grep -qF "$CSS" "$STYLES" || { echo "styles.js lost shell CSS: $CSS" >&2; exit 1; }
 done

@@ -211,25 +211,31 @@ function savePrewarm() {
 	});
 }
 
-/* Full page reload so every status field is re-read from the backend. The
- * success notice is carried across the reload in sessionStorage. jsdom does
- * not implement navigation, so there we show the notice in place instead. */
+/* In-place refresh after save / Run now. Re-read the backend and swap the
+ * rendered panel instead of reloading the whole page, preserving scroll
+ * position and the Console shell. The success notice is passed through the
+ * load result so it is shown by render() on the fresh panel. */
 function reloadView(message) {
-	var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
-	if (/jsdom/i.test(ua)) {
+	function showFallback() {
 		setStatus(message, false);
+	}
+	if (!viewHandle || !viewHandle.load) {
+		showFallback();
 		return;
 	}
-	try { window.sessionStorage.setItem('oxidns-prewarm-notice', message); } catch (e) {}
-	try {
-		if (typeof window.location.reload === 'function') {
-			window.location.reload();
-			return;
+	viewHandle.load().then(function(data) {
+		var settings = Object.assign({}, data || {}, { 'flash_notice': message });
+		var next = viewHandle.render(settings);
+		var old = viewHandle.root;
+		if (old && old.parentNode && typeof old.parentNode.replaceChild === 'function') {
+			old.parentNode.replaceChild(next, old);
 		}
-	} catch (e) {}
-	try { window.sessionStorage.removeItem('oxidns-prewarm-notice'); } catch (e) {}
-	setStatus(message, false);
+		viewHandle.root = next;
+	}).catch(showFallback);
 }
+
+/* Set by render() so reloadView can re-render without a full page navigation. */
+var viewHandle = { root: null, load: null, render: null };
 
 function runPrewarm() {
 	modal.busy(_('OxiDNS'), _('Warming up...'));
@@ -458,6 +464,9 @@ return baseclass.extend({
 
 	render: function(settings) {
 		styles.inject();
+		/* Keep a handle for in-place refresh (save / Run now). */
+		viewHandle.load = this.load;
+		viewHandle.render = this.render;
 		settings = settings || {};
 
 		var protocol = settings.protocol || 'auto';
@@ -465,7 +474,7 @@ return baseclass.extend({
 		var serverManual = settings.server_manual === true;
 		var portManual = settings.port_manual === true;
 		var resolvedServer = settings.server || settings.listener_server || '127.0.0.1';
-		var resolvedPort = settings.port || settings.listener_port || '5333';
+		var resolvedPort = settings.port || settings.listener_port || '5335';
 		var lanAddress = settings.lan_address || '';
 		var lazyTtl = settings.lazy_cache_ttl || '';
 		var interval = parseInt(settings.interval, 10);
@@ -488,7 +497,7 @@ return baseclass.extend({
 			? _('This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect.').format(settings.listener_port)
 			: _('0 = follow the OxiDNS listener in config.yaml (currently %s).').format(settings.listener_port);
 
-		return styles.scope(E('div', { 'class': 'cbi-map' }, [
+		var viewRoot = styles.scope(E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Prewarm')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml.')),
@@ -586,6 +595,8 @@ return baseclass.extend({
 				}, settings.flash_notice || '')
 			])
 		]));
+		viewHandle.root = viewRoot;
+		return viewRoot;
 	},
 
 	handleSaveApply: null,

@@ -8,6 +8,126 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "  - running"
+msgstr ""
+
+msgid "  and  "
+msgstr ""
+
+msgid "  domains - sampled  "
+msgstr ""
+
+msgid "  entries; use \"Load more\" then re-filter)"
+msgstr ""
+
+msgid "  show expired"
+msgstr ""
+
+msgid "  time-bucket samples"
+msgstr ""
+
+msgid " (Type/status/expired only filter the loaded "
+msgstr ""
+
+msgid " (click a domain to expand its routing marker on demand)"
+msgstr ""
+
+msgid " (click any row to view its execution path)"
+msgstr ""
+
+msgid " (truncated)"
+msgstr ""
+
+msgid " / loaded "
+msgstr ""
+
+msgid " / outbound-to-CN "
+msgstr ""
+
+msgid " / total "
+msgstr ""
+
+msgid " Abroad total = abroad cache + abroad request"
+msgstr ""
+
+msgid " CN total = CN cache + CN request (geosite hit + learned)"
+msgstr ""
+
+msgid " Done"
+msgstr ""
+
+msgid " Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)"
+msgstr ""
+
+msgid " Reloaded"
+msgstr ""
+
+msgid " Restored  "
+msgstr ""
+
+msgid " all matching "
+msgstr ""
+
+msgid " cache entries"
+msgstr ""
+
+msgid " currently visible "
+msgstr ""
+
+msgid " entries"
+msgstr ""
+
+msgid " entries (applied: domain "
+msgstr ""
+
+msgid " entries (including not-yet-loaded ones); type/status filters do not apply in this mode and this cannot be undone."
+msgstr ""
+
+msgid " entries; total "
+msgstr ""
+
+msgid " failed: "
+msgstr ""
+
+msgid " items"
+msgstr ""
+
+msgid " once; the schedule is unchanged."
+msgstr ""
+
+msgid " plugins; runtime actions only affect the current process."
+msgstr ""
+
+msgid " queries"
+msgstr ""
+
+msgid " records"
+msgstr ""
+
+msgid " runtime set."
+msgstr ""
+
+msgid " to \""
+msgstr ""
+
+msgid " to runtime domain set \""
+msgstr ""
+
+msgid " · Security "
+msgstr ""
+
+msgid " · of total "
+msgstr ""
+
+msgid " · sample "
+msgstr ""
+
+msgid "\". Runtime only; restored after a config reload."
+msgstr ""
+
+msgid "\"; positive references are always "
+msgstr ""
+
 msgid "%d lines"
 msgstr ""
 
@@ -26,16 +146,49 @@ msgstr ""
 msgid "%s, %s"
 msgstr ""
 
+msgid "), delete only these entries; this cannot be undone."
+msgstr ""
+
+msgid ", answer IP "
+msgstr ""
+
+msgid ", status "
+msgstr ""
+
+msgid ", type "
+msgstr ""
+
+msgid "."
+msgstr ""
+
+msgid ". Runtime only; restored on service restart or config reload."
+msgstr ""
+
 msgid "0 = follow the OxiDNS listener in config.yaml (currently %s)."
 msgstr ""
 
 msgid "0 = run once at service start; the cache will then decay with no further warming."
 msgstr ""
 
+msgid "1 hour"
+msgstr ""
+
 msgid "127.0.0.1 (local listener)"
 msgstr ""
 
+msgid "15 min"
+msgstr ""
+
+msgid "24 hours"
+msgstr ""
+
+msgid "24h sample"
+msgstr ""
+
 msgid "5353"
+msgstr ""
+
+msgid "6 hours"
 msgstr ""
 
 msgid "A new OxiDNS core release is available."
@@ -62,16 +215,55 @@ msgstr ""
 msgid "API credentials"
 msgstr ""
 
+msgid "Abroad "
+msgstr ""
+
+msgid "Abroad IP in geoip:cn, re-queried"
+msgstr ""
+
+msgid "Abroad cache"
+msgstr ""
+
+msgid "Abroad request"
+msgstr ""
+
+msgid "Abroad total"
+msgstr ""
+
+msgid "Acceptance rate has no strict counterpart: consensus does not record which one was selected"
+msgstr ""
+
 msgid "Actions"
 msgstr ""
 
 msgid "Active / promoted / candidates"
 msgstr ""
 
+msgid "Active clients"
+msgstr ""
+
 msgid "Active firewall sections"
 msgstr ""
 
+msgid "Add \""
+msgstr ""
+
+msgid "Add domain rule?"
+msgstr ""
+
+msgid "Add rule"
+msgstr ""
+
+msgid "Additional"
+msgstr ""
+
+msgid "Ads "
+msgstr ""
+
 msgid "Advanced: manual target"
+msgstr ""
+
+msgid "Aggregated over the selected range; the last bucket may be incomplete"
 msgstr ""
 
 msgid "All"
@@ -80,13 +272,46 @@ msgstr ""
 msgid "All Metrics"
 msgstr ""
 
+msgid "All raw counters exported by the core are shown here (cumulative since process start) for troubleshooting."
+msgstr ""
+
+msgid "All statuses"
+msgstr ""
+
+msgid "All types"
+msgstr ""
+
 msgid "Allow manually uploaded cores"
 msgstr ""
 
 msgid "Also on another tab"
 msgstr ""
 
+msgid "Always false"
+msgstr ""
+
+msgid "Always true"
+msgstr ""
+
+msgid "Always-true / always-false are for troubleshooting only; runtime only, restored after reload."
+msgstr ""
+
+msgid "Answer"
+msgstr ""
+
 msgid "Answer IP"
+msgstr ""
+
+msgid "Answer IP "
+msgstr ""
+
+msgid "Answer IP (exact)"
+msgstr ""
+
+msgid "Answer IP is \""
+msgstr ""
+
+msgid "Any"
 msgstr ""
 
 msgid "Applies when probing config.yaml upstreams."
@@ -107,6 +332,9 @@ msgstr ""
 msgid "Archive"
 msgstr ""
 
+msgid "Authority"
+msgstr ""
+
 msgid "Auto (UDP first, TCP if no answer)"
 msgstr ""
 
@@ -114,6 +342,12 @@ msgid "Auto tries UDP first and repeats the batch over TCP only if UDP answered 
 msgstr ""
 
 msgid "Available"
+msgstr ""
+
+msgid "Avg latency"
+msgstr ""
+
+msgid "Avg response"
 msgstr ""
 
 msgid "Backend unavailable"
@@ -125,6 +359,18 @@ msgstr ""
 msgid "Binary path"
 msgstr ""
 
+msgid "Block"
+msgstr ""
+
+msgid "Block (normal traffic)"
+msgstr ""
+
+msgid "Blocked domains"
+msgstr ""
+
+msgid "Blocks are normal traffic and are not highlighted; this area only alerts on non-zero upstream error/timeout and query errors."
+msgstr ""
+
 msgid "Bootstrap (optional)"
 msgstr ""
 
@@ -134,7 +380,73 @@ msgstr ""
 msgid "Bundle"
 msgstr ""
 
+msgid "CN "
+msgstr ""
+
+msgid "CN cache"
+msgstr ""
+
+msgid "CN request (geosite hit)"
+msgstr ""
+
+msgid "CN request (learned)"
+msgstr ""
+
+msgid "CN total"
+msgstr ""
+
+msgid "Cache  "
+msgstr ""
+
+msgid "Cache - "
+msgstr ""
+
+msgid "Cache and local answers"
+msgstr ""
+
+msgid "Cache and local resolution"
+msgstr ""
+
+msgid "Cache empty"
+msgstr ""
+
+msgid "Cache entries"
+msgstr ""
+
+msgid "Cache entries load failed: "
+msgstr ""
+
+msgid "Cache entry count"
+msgstr ""
+
+msgid "Cache expiry / insert / entries"
+msgstr ""
+
+msgid "Cache hit"
+msgstr ""
+
+msgid "Cache hit details"
+msgstr ""
+
+msgid "Cache lazy refresh"
+msgstr ""
+
+msgid "Cache find / hit / miss"
+msgstr ""
+
+msgid "Cache management (browse / delete by domain / flush) is unified under Insights - Domains - Cache entries"
+msgstr ""
+
+msgid "Cache skips (reason)"
+msgstr ""
+
 msgid "Cancel"
+msgstr ""
+
+msgid "Cannot add rule"
+msgstr ""
+
+msgid "Cannot parse plugin tags from the plugins configuration"
 msgstr ""
 
 msgid "Check Update"
@@ -146,10 +458,34 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
+msgid "Clear all dynamic rules in \""
+msgstr ""
+
+msgid "Clear all rules?"
+msgstr ""
+
 msgid "Clear configured GitHub token"
 msgstr ""
 
 msgid "Clear configured download proxy"
+msgstr ""
+
+msgid "Clear rules"
+msgstr ""
+
+msgid "Click to expand"
+msgstr ""
+
+msgid "Client"
+msgstr ""
+
+msgid "Client "
+msgstr ""
+
+msgid "Client IP fragment"
+msgstr ""
+
+msgid "Clients"
 msgstr ""
 
 msgid "Close"
@@ -165,6 +501,9 @@ msgid "Config File"
 msgstr ""
 
 msgid "Config path"
+msgstr ""
+
+msgid "Config read failed: "
 msgstr ""
 
 msgid "Configuration"
@@ -221,10 +560,16 @@ msgstr ""
 msgid "Core"
 msgstr ""
 
+msgid "Core KPIs"
+msgstr ""
+
 msgid "Core Status"
 msgstr ""
 
 msgid "Core bundle"
+msgstr ""
+
+msgid "Core metrics"
 msgstr ""
 
 msgid "Core not installed"
@@ -296,6 +641,9 @@ msgstr ""
 msgid "Could not refresh logs. Use Refresh to try again."
 msgstr ""
 
+msgid "Count"
+msgstr ""
+
 msgid "Credential file removed."
 msgstr ""
 
@@ -308,6 +656,12 @@ msgstr ""
 msgid "Credentials were written but the old UCI password remains."
 msgstr ""
 
+msgid "Cumulative"
+msgstr ""
+
+msgid "Cumulative basis"
+msgstr ""
+
 msgid "Current credentials"
 msgstr ""
 
@@ -315,6 +669,9 @@ msgid "Current target"
 msgstr ""
 
 msgid "Current version"
+msgstr ""
+
+msgid "Current: "
 msgstr ""
 
 msgid "DNS Hijack"
@@ -329,16 +686,55 @@ msgstr ""
 msgid "DNS listener"
 msgstr ""
 
-msgid "Dashboard"
+msgid "DNS resolver cache hit / miss"
+msgstr ""
+
+msgid "DNS resolver errors / refresh"
+msgstr ""
+
+msgid "DNS resolver refresh latency"
+msgstr ""
+
+msgid "Deduplicated over 24h"
+msgstr ""
+
+msgid "Deep observations"
 msgstr ""
 
 msgid "Degraded"
 msgstr ""
 
+msgid "Delete"
+msgstr ""
+
+msgid "Delete by filter"
+msgstr ""
+
+msgid "Delete by filter failed: "
+msgstr ""
+
 msgid "Delete configuration file"
 msgstr ""
 
+msgid "Delete failed: "
+msgstr ""
+
+msgid "Delete filtered cache?"
+msgstr ""
+
+msgid "Delete listed rules"
+msgstr ""
+
+msgid "Delete rules?"
+msgstr ""
+
 msgid "Delete working directory"
+msgstr ""
+
+msgid "Deleted  "
+msgstr ""
+
+msgid "Deleting..."
 msgstr ""
 
 msgid "Derived from config.yaml automatically. Override only in Advanced below."
@@ -377,10 +773,31 @@ msgstr ""
 msgid "Discovery failed"
 msgstr ""
 
+msgid "Distribution:"
+msgstr ""
+
 msgid "Domain"
 msgstr ""
 
+msgid "Domain "
+msgstr ""
+
+msgid "Domain contains"
+msgstr ""
+
+msgid "Domain contains \""
+msgstr ""
+
 msgid "Domains"
+msgstr ""
+
+msgid "Download"
+msgstr ""
+
+msgid "Download - "
+msgstr ""
+
+msgid "Download all"
 msgstr ""
 
 msgid "Download core archive"
@@ -390,6 +807,12 @@ msgid "Download proxy"
 msgstr ""
 
 msgid "Download release metadata"
+msgstr ""
+
+msgid "Download status unavailable: "
+msgstr ""
+
+msgid "Dynamic rules - "
 msgstr ""
 
 msgid "Dynamic warm keeper status"
@@ -425,10 +848,19 @@ msgstr ""
 msgid "Enter a domain name and choose A or AAAA."
 msgstr ""
 
+msgid "Enter a domain, answer IP or select a type/status filter before deleting"
+msgstr ""
+
 msgid "Enter a number between %d and %d."
 msgstr ""
 
 msgid "Enter a port number between 1 and 65535."
+msgstr ""
+
+msgid "Enter at least one rule"
+msgstr ""
+
+msgid "Enter the rules to delete"
 msgstr ""
 
 msgid "Error"
@@ -437,10 +869,43 @@ msgstr ""
 msgid "Error code"
 msgstr ""
 
+msgid "Errors"
+msgstr ""
+
 msgid "Example: http://127.0.0.1:7890"
 msgstr ""
 
+msgid "Exclude expired"
+msgstr ""
+
+msgid "Exclusive routing - each query falls into one class; Other = block / local / internal"
+msgstr ""
+
+msgid "Execution path ("
+msgstr ""
+
+msgid "Expired"
+msgstr ""
+
+msgid "Expiry / insert / entry count"
+msgstr ""
+
+msgid "Export CSV"
+msgstr ""
+
+msgid "Exported the loaded "
+msgstr ""
+
+msgid "Extra observations"
+msgstr ""
+
+msgid "Extra observations excluded from share: missing wanted answer "
+msgstr ""
+
 msgid "Failed"
+msgstr ""
+
+msgid "Failed to add rules"
 msgstr ""
 
 msgid "Failed to apply DNS hijack"
@@ -459,6 +924,9 @@ msgid "Failed to migrate credentials"
 msgstr ""
 
 msgid "Failed to read credentials"
+msgstr ""
+
+msgid "Failed to read plugin config"
 msgstr ""
 
 msgid "Failed to remove the OxiDNS core."
@@ -488,7 +956,16 @@ msgstr ""
 msgid "Failed to write the firewall redirect."
 msgstr ""
 
+msgid "Failure rate"
+msgstr ""
+
 msgid "Fallback"
+msgstr ""
+
+msgid "Fetch Geo and other data files now and replace targets only on success."
+msgstr ""
+
+msgid "Filter ads / security blocks in the domain list"
 msgstr ""
 
 msgid "Fingerprint"
@@ -503,13 +980,37 @@ msgstr ""
 msgid "Fleet health"
 msgstr ""
 
+msgid "Flush all cache entries?"
+msgstr ""
+
+msgid "Flush cache"
+msgstr ""
+
+msgid "Flush failed: "
+msgstr ""
+
 msgid "Follow config (%s)"
 msgstr ""
 
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
 msgstr ""
 
+msgid "Forward latency total / count"
+msgstr ""
+
+msgid "Forwarded requests"
+msgstr ""
+
+msgid "Forwarded requests / success"
+msgstr ""
+
 msgid "Forwarder"
+msgstr ""
+
+msgid "Forwarding and upstream"
+msgstr ""
+
+msgid "Four instances combined"
 msgstr ""
 
 msgid "Generate credentials"
@@ -518,10 +1019,13 @@ msgstr ""
 msgid "GitHub token"
 msgstr ""
 
-msgid "Health"
+msgid "Has failures"
 msgstr ""
 
-msgid "Health & control"
+msgid "Has response"
+msgstr ""
+
+msgid "Health"
 msgstr ""
 
 msgid "Health check"
@@ -533,16 +1037,28 @@ msgstr ""
 msgid "Health gate not ready"
 msgstr ""
 
+msgid "Health sentinel - non-zero means alert"
+msgstr ""
+
 msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
+msgstr ""
+
+msgid "Hot reload"
 msgstr ""
 
 msgid "Hottest candidates"
 msgstr ""
 
-msgid "Inconclusive"
+msgid "In-flight requests"
 msgstr ""
 
-msgid "Insights"
+msgid "Include expired"
+msgstr ""
+
+msgid "Incomplete CNAME selected"
+msgstr ""
+
+msgid "Inconclusive"
 msgstr ""
 
 msgid "Install Core"
@@ -572,7 +1088,16 @@ msgstr ""
 msgid "Installing uploaded OxiDNS core..."
 msgstr ""
 
+msgid "Internal cache"
+msgstr ""
+
+msgid "Internal group"
+msgstr ""
+
 msgid "Interval (seconds)"
+msgstr ""
+
+msgid "Job status unavailable: "
 msgstr ""
 
 msgid "Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
@@ -582,6 +1107,9 @@ msgid "Keyword (qname, domain, text...)"
 msgstr ""
 
 msgid "LAN address"
+msgstr ""
+
+msgid "Last access"
 msgstr ""
 
 msgid "Last cold-domain check"
@@ -599,6 +1127,9 @@ msgstr ""
 msgid "Latest version"
 msgstr ""
 
+msgid "Lazy refresh started / success"
+msgstr ""
+
 msgid "Leave empty to probe every upstream in config.yaml."
 msgstr ""
 
@@ -611,10 +1142,49 @@ msgstr ""
 msgid "Live log"
 msgstr ""
 
+msgid "Load more"
+msgstr ""
+
+msgid "Loaded "
+msgstr ""
+
+msgid "Loading downloads..."
+msgstr ""
+
+msgid "Loading job status..."
+msgstr ""
+
+msgid "Loading matcher mode..."
+msgstr ""
+
+msgid "Loading plugin list..."
+msgstr ""
+
+msgid "Loading query details..."
+msgstr ""
+
+msgid "Loading routing marker..."
+msgstr ""
+
+msgid "Loading rules..."
+msgstr ""
+
+msgid "Loading, please wait..."
+msgstr ""
+
+msgid "Loading..."
+msgstr ""
+
+msgid "Local answer"
+msgstr ""
+
 msgid "Local resolver probe failed; warming is paused"
 msgstr ""
 
 msgid "Local-first DNS control for OpenWrt"
+msgstr ""
+
+msgid "Lookup / fresh / stale hits"
 msgstr ""
 
 msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
@@ -629,7 +1199,19 @@ msgstr ""
 msgid "Manage the OxiDNS runtime, service, configuration, and logs from LuCI."
 msgstr ""
 
+msgid "Manually trigger \""
+msgstr ""
+
+msgid "Matcher - "
+msgstr ""
+
+msgid "Matcher mode unavailable: "
+msgstr ""
+
 msgid "Max upstreams"
+msgstr ""
+
+msgid "Metric not exported"
 msgstr ""
 
 msgid "Metrics"
@@ -638,10 +1220,22 @@ msgstr ""
 msgid "Metrics data could not be loaded"
 msgstr ""
 
+msgid "Metrics marked \"visible on overview\" can be viewed with context on the overview page."
+msgstr ""
+
 msgid "Migrate UCI password"
 msgstr ""
 
 msgid "Migrated to the credential file."
+msgstr ""
+
+msgid "Missing wanted answer"
+msgstr ""
+
+msgid "More filters and cache management"
+msgstr ""
+
+msgid "Negative cache"
 msgstr ""
 
 msgid "Neither external probe passed; waiting for TCP or UDP"
@@ -662,13 +1256,40 @@ msgstr ""
 msgid "No configuration content or file is available."
 msgstr ""
 
+msgid "No controllable plugins found in the configuration"
+msgstr ""
+
 msgid "No credential file is configured."
 msgstr ""
 
 msgid "No credentials configured"
 msgstr ""
 
+msgid "No data"
+msgstr ""
+
+msgid "No dynamic_domain_set plugin in the current config; cannot add a domain rule here."
+msgstr ""
+
 msgid "No legacy UCI password was found."
+msgstr ""
+
+msgid "No matching cache entries"
+msgstr ""
+
+msgid "No matching query records"
+msgstr ""
+
+msgid "No query records found for this domain"
+msgstr ""
+
+msgid "No response"
+msgstr ""
+
+msgid "No routing path attached to the latest query for this domain"
+msgstr ""
+
+msgid "No rules"
 msgstr ""
 
 msgid "No target port available (source: %s)."
@@ -678,6 +1299,18 @@ msgid "No upstream servers were found in config.yaml."
 msgstr ""
 
 msgid "No usable DNS listener port was found."
+msgstr ""
+
+msgid "Non-failure"
+msgstr ""
+
+msgid "Non-zero"
+msgstr ""
+
+msgid "Normal"
+msgstr ""
+
+msgid "Normal traffic"
 msgstr ""
 
 msgid "Not applicable"
@@ -695,13 +1328,25 @@ msgstr ""
 msgid "Not ready"
 msgstr ""
 
+msgid "Not running"
+msgstr ""
+
 msgid "Not set"
+msgstr ""
+
+msgid "Observation"
+msgstr ""
+
+msgid "Observe"
 msgstr ""
 
 msgid "One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately."
 msgstr ""
 
 msgid "One or more checks failed; two consecutive full rounds are required for healthy"
+msgstr ""
+
+msgid "One rule per line, e.g. example.com or full:foo.bar"
 msgstr ""
 
 msgid "Only the first %s are shown."
@@ -725,7 +1370,16 @@ msgstr ""
 msgid "Optional. The token is never shown after saving."
 msgstr ""
 
+msgid "Other "
+msgstr ""
+
+msgid "Other total "
+msgstr ""
+
 msgid "Outbound profile (optional)"
+msgstr ""
+
+msgid "Outbound-to-CN"
 msgstr ""
 
 msgid "Overrides config.yaml for this run."
@@ -794,6 +1448,12 @@ msgstr ""
 msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
 msgstr ""
 
+msgid "Pin \""
+msgstr ""
+
+msgid "Pin matcher result?"
+msgstr ""
+
 msgid "Pipeline"
 msgstr ""
 
@@ -801,6 +1461,9 @@ msgid "Pipeline probe"
 msgstr ""
 
 msgid "Plugin"
+msgstr ""
+
+msgid "Plugin control"
 msgstr ""
 
 msgid "Plugins"
@@ -813,6 +1476,9 @@ msgid "Pool build failed"
 msgstr ""
 
 msgid "Port"
+msgstr ""
+
+msgid "Positive cache"
 msgstr ""
 
 msgid "Prepare download"
@@ -851,9 +1517,6 @@ msgstr ""
 msgid "Probed %s upstreams with the core (%s / %s)."
 msgstr ""
 
-msgid "Probes & logs"
-msgstr ""
-
 msgid "Probing upstreams..."
 msgstr ""
 
@@ -866,19 +1529,58 @@ msgstr ""
 msgid "Protocol"
 msgstr ""
 
+msgid "Provider hot reload"
+msgstr ""
+
 msgid "QType"
 msgstr ""
 
 msgid "Query"
 msgstr ""
 
+msgid "Query details"
+msgstr ""
+
+msgid "Query details - "
+msgstr ""
+
+msgid "Query details load failed: "
+msgstr ""
+
+msgid "Query error"
+msgstr ""
+
+msgid "Query error / no response"
+msgstr ""
+
+msgid "Query latency total / count"
+msgstr ""
+
 msgid "Query recorder incomplete (API unreachable)"
+msgstr ""
+
+msgid "Query stats"
+msgstr ""
+
+msgid "Query stats load failed: "
 msgstr ""
 
 msgid "Query timeout"
 msgstr ""
 
+msgid "Query total"
+msgstr ""
+
+msgid "Query volume trend"
+msgstr ""
+
+msgid "RCODE, e.g. NoError"
+msgstr ""
+
 msgid "RCode"
+msgstr ""
+
+msgid "Range "
 msgstr ""
 
 msgid "Raw dig output"
@@ -905,16 +1607,28 @@ msgstr ""
 msgid "Ready"
 msgstr ""
 
+msgid "Real-time"
+msgstr ""
+
 msgid "Recommendation"
 msgstr ""
 
+msgid "Record ID"
+msgstr ""
+
 msgid "Records"
+msgstr ""
+
+msgid "Records load failed: "
 msgstr ""
 
 msgid "Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener."
 msgstr ""
 
 msgid "Refresh"
+msgstr ""
+
+msgid "Refresh status"
 msgstr ""
 
 msgid "Reload"
@@ -929,6 +1643,15 @@ msgstr ""
 msgid "Reload from device replaces the editor content with the file on the device."
 msgstr ""
 
+msgid "Reload only the selected provider memory snapshot; other data sources are unaffected."
+msgstr ""
+
+msgid "Remaining TTL"
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
 msgid "Remove Core"
 msgstr ""
 
@@ -938,10 +1661,16 @@ msgstr ""
 msgid "Remove credentials"
 msgstr ""
 
+msgid "Remove from \""
+msgstr ""
+
 msgid "Remove the OxiDNS core binary and Web UI files."
 msgstr ""
 
 msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
+msgstr ""
+
+msgid "Removed  "
 msgstr ""
 
 msgid "Removing OxiDNS core..."
@@ -957,6 +1686,12 @@ msgid "Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the 
 msgstr ""
 
 msgid "Repository"
+msgstr ""
+
+msgid "Request  "
+msgstr ""
+
+msgid "Requests"
 msgstr ""
 
 msgid "Reset"
@@ -977,22 +1712,64 @@ msgstr ""
 msgid "Restart service"
 msgstr ""
 
+msgid "Result"
+msgstr ""
+
 msgid "Resume"
 msgstr ""
 
 msgid "Reveal/hide password"
 msgstr ""
 
+msgid "Reverse lookup PTR hit / miss"
+msgstr ""
+
+msgid "Reverse lookup cache_entries"
+msgstr ""
+
+msgid "Reverse lookup insert / entries"
+msgstr ""
+
 msgid "Root-only file"
 msgstr ""
 
-msgid "Rules & core"
+msgid "Routing composition - upstream - cache - health - special observations"
+msgstr ""
+
+msgid "Routing marker"
+msgstr ""
+
+msgid "Routing marker - "
+msgstr ""
+
+msgid "Routing marker load failed: "
+msgstr ""
+
+msgid "Routing share (exclusive)"
+msgstr ""
+
+msgid "Rule changes affect only the runtime set; clearing does not write back to the config file."
+msgstr ""
+
+msgid "Rules added to "
+msgstr ""
+
+msgid "Rules cleared"
+msgstr ""
+
+msgid "Rules deleted"
+msgstr ""
+
+msgid "Rules unavailable: "
 msgstr ""
 
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
 msgstr ""
 
 msgid "Run core probe"
+msgstr ""
+
+msgid "Run job now?"
 msgstr ""
 
 msgid "Run now"
@@ -1002,6 +1779,12 @@ msgid "Run settings"
 msgstr ""
 
 msgid "Running"
+msgstr ""
+
+msgid "Running "
+msgstr ""
+
+msgid "Running: "
 msgstr ""
 
 msgid "Runtime"
@@ -1046,7 +1829,19 @@ msgstr ""
 msgid "Saving settings..."
 msgstr ""
 
+msgid "Scheduled jobs - "
+msgstr ""
+
+msgid "Search by domain"
+msgstr ""
+
 msgid "Search metric name or Chinese label"
+msgstr ""
+
+msgid "Security block"
+msgstr ""
+
+msgid "See domains"
 msgstr ""
 
 msgid "Select a loopback or LAN address of this device."
@@ -1073,6 +1868,18 @@ msgstr ""
 msgid "Service action failed"
 msgstr ""
 
+msgid "Service cumulative"
+msgstr ""
+
+msgid "Service failures"
+msgstr ""
+
+msgid "Service in-flight"
+msgstr ""
+
+msgid "Service latency total / count"
+msgstr ""
+
 msgid "Service status"
 msgstr ""
 
@@ -1085,7 +1892,10 @@ msgstr ""
 msgid "Settings saved."
 msgstr ""
 
-msgid "Setup"
+msgid "Share"
+msgstr ""
+
+msgid "Showing "
 msgstr ""
 
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
@@ -1112,7 +1922,10 @@ msgstr ""
 msgid "Status"
 msgstr ""
 
-msgid "Status updates automatically"
+msgid "Status "
+msgstr ""
+
+msgid "Still incomplete after consensus decision"
 msgstr ""
 
 msgid "Stop"
@@ -1130,6 +1943,9 @@ msgstr ""
 msgid "Store the core binary and webui under /etc/oxidns/core, which is kept during firmware upgrades. Requires enough free space on the overlay partition."
 msgstr ""
 
+msgid "Success rate"
+msgstr ""
+
 msgid "Summary"
 msgstr ""
 
@@ -1137,6 +1953,9 @@ msgid "Supported"
 msgstr ""
 
 msgid "Switch / process"
+msgstr ""
+
+msgid "System basics (always 0 / infrastructure)"
 msgstr ""
 
 msgid "TCP"
@@ -1212,6 +2031,9 @@ msgid "The core upload setting is invalid."
 msgstr ""
 
 msgid "The credential file has unsafe permissions. It was ignored."
+msgstr ""
+
+msgid "The current filter matches nothing; no entries to delete"
 msgstr ""
 
 msgid "The hijack port must be a number between 1 and 65535."
@@ -1301,22 +2123,79 @@ msgstr ""
 msgid "They are shown once. Copy them before closing this dialog."
 msgstr ""
 
+msgid "This clears every cached entry in “%s”; later queries will reach the upstream again."
+msgstr ""
+
+msgid "This page shows plugin status only; go to Insights for cache operations."
+msgstr ""
+
+msgid "This plugin has no configured downloads"
+msgstr ""
+
+msgid "This plugin has no manually runnable jobs"
+msgstr ""
+
 msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
 msgstr ""
 
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr ""
 
+msgid "This record has no execution path"
+msgstr ""
+
 msgid "Three checks passed in two consecutive rounds; current status is healthy"
+msgstr ""
+
+msgid "Time"
 msgstr ""
 
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr ""
 
-msgid "Traffic & domains"
+msgid "Top domains"
+msgstr ""
+
+msgid "Total"
+msgstr ""
+
+msgid "Total "
+msgstr ""
+
+msgid "Total blocked"
+msgstr ""
+
+msgid "Total completed responses"
+msgstr ""
+
+msgid "Total composition (exclusive detail aggregation)"
+msgstr ""
+
+msgid "Total controlled responses"
+msgstr ""
+
+msgid "Total service requests"
+msgstr ""
+
+msgid "Traffic destination"
+msgstr ""
+
+msgid "Trigger once manually; the cron schedule is unchanged."
+msgstr ""
+
+msgid "Triggered  "
+msgstr ""
+
+msgid "Triggered download "
+msgstr ""
+
+msgid "Triggered download all"
 msgstr ""
 
 msgid "Type"
+msgstr ""
+
+msgid "Type "
 msgstr ""
 
 msgid "UDP"
@@ -1332,6 +2211,9 @@ msgid "Unable to query OxiDNS status"
 msgstr ""
 
 msgid "Unavailable"
+msgstr ""
+
+msgid "Unclassified"
 msgstr ""
 
 msgid "Unknown"
@@ -1376,6 +2258,18 @@ msgstr ""
 msgid "Upstream address"
 msgstr ""
 
+msgid "Upstream error / timeout"
+msgstr ""
+
+msgid "Upstream errors / timeouts"
+msgstr ""
+
+msgid "Upstream latency total / count"
+msgstr ""
+
+msgid "Upstream pool refresh / latency"
+msgstr ""
+
 msgid "Upstream probe"
 msgstr ""
 
@@ -1383,6 +2277,15 @@ msgid "Upstream probe details"
 msgstr ""
 
 msgid "Upstream probe failed"
+msgstr ""
+
+msgid "Upstream requests / success"
+msgstr ""
+
+msgid "Upstream stats (Prometheus-driven)"
+msgstr ""
+
+msgid "Use Refresh to update the status above"
 msgstr ""
 
 msgid "Use a manual port"
@@ -1421,6 +2324,9 @@ msgstr ""
 msgid "View credentials"
 msgstr ""
 
+msgid "View path"
+msgstr ""
+
 msgid "Waiting for command output..."
 msgstr ""
 
@@ -1445,10 +2351,10 @@ msgstr ""
 msgid "When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting."
 msgstr ""
 
-msgid "Working directory"
+msgid "Will delete from cache plugin "
 msgstr ""
 
-msgid "Workspace navigation"
+msgid "Working directory"
 msgstr ""
 
 msgid "Write to system log"
@@ -1466,6 +2372,12 @@ msgstr ""
 msgid "You have unsaved changes. Remote updates are paused until you Apply or Cancel."
 msgstr ""
 
+msgid "cron execution errors"
+msgstr ""
+
+msgid "cron jobs run / skipped"
+msgstr ""
+
 msgid "empty or unparseable response"
 msgstr ""
 
@@ -1476,6 +2388,12 @@ msgid "from config.yaml"
 msgstr ""
 
 msgid "full"
+msgstr ""
+
+msgid "hosts hit / miss"
+msgstr ""
+
+msgid "hosts miss / hit"
 msgstr ""
 
 msgid "logread"
@@ -1490,14 +2408,35 @@ msgstr ""
 msgid "none yet"
 msgstr ""
 
+msgid "of total "
+msgstr ""
+
 msgid "pass"
 msgstr ""
 
 msgid "port %s (TCP/UDP)"
 msgstr ""
 
+msgid "provider reload count"
+msgstr ""
+
+msgid "provider reload errors"
+msgstr ""
+
+msgid "reload / cron errors"
+msgstr ""
+
 msgid "request failed"
 msgstr ""
 
+msgid "skip=1 (incomplete_answer): incomplete answers are not cached"
+msgstr ""
+
 msgid "standard"
+msgstr ""
+
+msgid "unknown error"
+msgstr ""
+
+msgid "unsupported"
 msgstr ""

@@ -269,7 +269,7 @@ load_settings() {
 		[ -n "$SERVER" ] || SERVER="$(detect_listener_server 2>/dev/null || true)"
 		[ -n "$SERVER" ] || SERVER=127.0.0.1
 		[ -n "$PORT" ] || PORT="$(detect_listener_port 2>/dev/null || true)"
-		[ -n "$PORT" ] || PORT=5333
+		[ -n "$PORT" ] || PORT=5335
 		return 0
 	}
 	ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
@@ -284,7 +284,7 @@ load_settings() {
 	[ -n "$SERVER" ] || SERVER="$(detect_listener_server 2>/dev/null || true)"
 	[ -n "$SERVER" ] || SERVER=127.0.0.1
 	[ -n "$PORT" ] || PORT="$(detect_listener_port 2>/dev/null || true)"
-	[ -n "$PORT" ] || PORT=5333
+	[ -n "$PORT" ] || PORT=5335
 
 	case "$ENABLED" in
 		0|1) ;;
@@ -313,7 +313,7 @@ load_settings() {
 			fi
 			;;
 	esac
-	[ -n "$PORT" ] || PORT=5333
+	[ -n "$PORT" ] || PORT=5335
 	case "$INTERVAL" in
 		''|*[!0-9]*) INTERVAL=300 ;;
 		*)

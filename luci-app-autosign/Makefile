@@ -1,10 +1,10 @@
 include $(TOPDIR)/rules.mk
 
-LUCI_TITLE:=LuCI Support for AutoSign Daily Check-in
+LUCI_TITLE:=LuCI support for AutoSign
 LUCI_DEPENDS:=+curl
 LUCI_PKGARCH:=all
 PKG_NAME:=luci-app-autosign
-PKG_VERSION:=1.2.0
+PKG_VERSION:=1.0.0
 PKG_RELEASE:=1
 
 include $(TOPDIR)/feeds/luci/luci.mk
