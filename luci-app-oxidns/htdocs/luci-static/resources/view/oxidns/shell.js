@@ -158,8 +158,12 @@ function paintStatus(status) {
 	});
 }
 
+var statusInFlight = null;
+
 function refreshStatus() {
-	return Promise.resolve(callStatus()).then(function(status) {
+	if (statusInFlight)
+		return statusInFlight;
+	statusInFlight = Promise.resolve(callStatus()).then(function(status) {
 		if (!status || status.ok === false)
 			throw status || {};
 		paintStatus(status);
@@ -170,7 +174,10 @@ function refreshStatus() {
 			pill.setAttribute('data-tone', 'bad');
 			pill.textContent = statusText(null);
 		}
+	}).then(function() {
+		statusInFlight = null;
 	});
+	return statusInFlight;
 }
 
 /* ---- footer ----------------------------------------------------------- */

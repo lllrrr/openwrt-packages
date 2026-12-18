@@ -8,25 +8,33 @@ AUTOSIGN_BIN="/usr/share/autosign/autosign.sh"
 
 add_task_cron() {
 	local section="$1"
-	local enabled name run_hour run_minute
+	local enabled name run_hour run_minute custom_cron
 	config_get_bool enabled "$section" enabled 0
 	[ "$enabled" -ne 1 ] && return 0
 
 	config_get name "$section" name "$section"
 	config_get run_hour "$section" run_hour "08"
 	config_get run_minute "$section" run_minute "30"
+	config_get custom_cron "$section" custom_cron ""
 
-	[ -z "$run_hour" ] && run_hour="08"
-	[ -z "$run_minute" ] && run_minute="30"
+	custom_cron=$(printf '%s' "$custom_cron" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 
-	# 去掉前导 0，避免部分 cron 实现解析异常
-	local cron_min=$(echo "$run_minute" | sed 's/^0*//')
-	[ -z "$cron_min" ] && cron_min=0
-	local cron_hour=$(echo "$run_hour" | sed 's/^0*//')
-	[ -z "$cron_hour" ] && cron_hour=0
+	if [ -n "$custom_cron" ]; then
+		echo "$custom_cron $AUTOSIGN_BIN run $section >/dev/null 2>&1" >> "$CRON_FILE"
+		logger -t autosign "已添加任务 [$name]，自定义计划: $custom_cron"
+	else
+		[ -z "$run_hour" ] && run_hour="08"
+		[ -z "$run_minute" ] && run_minute="30"
 
-	echo "$cron_min $cron_hour * * * $AUTOSIGN_BIN run $section >/dev/null 2>&1" >> "$CRON_FILE"
-	logger -t autosign "已添加任务 [$name]，每天 $cron_hour:$cron_min 执行"
+		# 去掉前导 0，避免部分 cron 实现解析异常
+		local cron_min=$(echo "$run_minute" | sed 's/^0*//')
+		[ -z "$cron_min" ] && cron_min=0
+		local cron_hour=$(echo "$run_hour" | sed 's/^0*//')
+		[ -z "$cron_hour" ] && cron_hour=0
+
+		echo "$cron_min $cron_hour * * * $AUTOSIGN_BIN run $section >/dev/null 2>&1" >> "$CRON_FILE"
+		logger -t autosign "已添加任务 [$name]，每天 $cron_hour:$cron_min 执行"
+	fi
 	CRON_COUNT=$((CRON_COUNT + 1))
 }
 

@@ -1,0 +1,242 @@
+#!/bin/sh
+set -f
+export LC_ALL=C
+umask 077
+lib=/usr/share/cnsplit
+d=/tmp/cnsplit
+saved=/etc/cnsplit
+mkdir -p "$d" || exit 1
+. "$lib/policy.sh"
+. "$lib/split-dns.sh"
+
+get() { uci -q get "cnsplit.main.$1"; }
+valid() { awk -v kind="$1" -f "$lib/validate.awk"; }
+message() {
+    [ "$(cat "$d/$1" 2>/dev/null)" = "$2" ] && return 0
+    printf '%s\n' "$2" > "$d/$1.new" && mv "$d/$1.new" "$d/$1"
+    logger -t cnsplit "$2"
+}
+
+fetch() {
+    case "$(get mirror)" in
+        cdn) url=https://cdn.jsdelivr.net/gh/gaoyifan/china-operator-ip@ip-lists/china.txt ;;
+        *) url=https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt ;;
+    esac
+    message update '正在下载国内 IPv4 规则…'
+    if ! (ulimit -f 2048; uclient-fetch -q -T 20 -O "$d/raw" "$url") ||
+        ! valid cn < "$d/raw" > "$d/candidate" ||
+        ! awk 'END { exit !(NR>=n*0.8) }' n="$(wc -l < "$d/cn")" "$d/candidate"; then
+        message update '更新失败：下载异常或规则不完整，保留原规则。'
+        rm -f "$d/raw" "$d/candidate"
+        return 1
+    fi
+    rm -f "$d/raw"
+    mv "$d/candidate" "$d/ready"
+}
+
+apply_update() {
+    local stamp
+    stamp=$(date '+%Y-%m-%d %H:%M')
+    if cmp -s "$d/ready" "$d/cn"; then
+        message update "$stamp  已是当前版本"
+    else
+        {
+            echo 'flush set ip cnsplit cn'
+            printf 'add element ip cnsplit cn '
+            elements "$d/ready" | sed 's/^elements = //'
+        } > "$d/change.nft"
+        if { [ ! -f "$d/owner" ] || nft -c -f "$d/change.nft"; } &&
+            mkdir -p "$saved" && cp "$d/ready" "$saved/cn.new" &&
+            { [ ! -f "$d/owner" ] || nft -f "$d/change.nft"; } &&
+            mv "$saved/cn.new" "$saved/cn.txt"; then
+            mv "$d/ready" "$d/cn"
+            message update "$stamp  更新成功"
+        else
+            rm -f "$saved/cn.new"
+            message update '更新未完成，请检查 nft 和可用存储空间。'
+        fi
+    fi
+    rm -f "$d/ready"
+}
+
+dns_remove() {
+    local file
+    [ -s "$d/dnsfile" ] || return 0
+    read -r file < "$d/dnsfile"
+    case "$file" in
+        /*/99-cnsplit.conf) rm -f "$file" ;;
+    esac
+    rm -f "$d/dnsfile"
+    /etc/init.d/dnsmasq restart
+}
+
+dns_prepare() {
+    local dir cfg k
+    : > "$d/dns.conf"
+    for k in direct proxy; do
+        awk -v set="${k}_dns" '{ print "nftset=/" $0 "/4#ip#cnsplit#" set }' "$d/$k.dom" >> "$d/dns.conf"
+    done
+    [ -s "$d/dns.conf" ] || return 0
+    dnsmasq --version | grep -qw nftset && ! dnsmasq --version | grep -q 'no-nftset' || return 1
+    if [ "$dns_split" = 1 ]; then return 0; fi
+    cfg=$(uci -q -X show dhcp | awk -F'[.=]' '$3=="dnsmasq" {print $2; exit}')
+    [ -n "$cfg" ] || return 1
+    dir=$(uci -q get "dhcp.$cfg.confdir") || dir="/tmp/dnsmasq.$cfg.d"
+    dir=${dir%%,*}
+    case "$dir" in /*) ;; *) return 1 ;; esac
+    [ -d "$dir" ] || return 1
+    dnsfile="$dir/99-cnsplit.conf"
+    [ ! -e "$dnsfile" ] || [ "$(cat "$d/dnsfile" 2>/dev/null)" = "$dnsfile" ] || return 1
+    dnsmasq --test -C "$d/dns.conf" >/dev/null 2>&1
+}
+
+dns_apply() {
+    if [ "$dns_split" = 1 ] || [ ! -s "$d/dns.conf" ]; then dns_remove; return; fi
+    if [ -s "$d/dnsfile" ] && [ "$(cat "$d/dnsfile")" != "$dnsfile" ]; then dns_remove; fi
+    printf '%s\n' "$dnsfile" > "$d/dnsfile"
+    cp "$d/dns.conf" "$dnsfile" && chmod 644 "$dnsfile" && /etc/init.d/dnsmasq restart
+}
+
+detach() {
+    local olddev oldgw
+    split_stop
+    message dns_state 'DNS 分流未运行，保留原 DNS。'
+    if [ -s "$d/owner" ]; then
+        read -r olddev oldgw < "$d/owner"
+        nft delete table ip cnsplit 2>/dev/null
+        ip -4 rule del pref 32011 iif "$olddev" fwmark 0x40000000 lookup 20251 2>/dev/null
+        ip -4 rule del pref 32010 iif "$olddev" fwmark 0x40000000 lookup main suppress_prefixlength 0 2>/dev/null
+        ip -4 route del table 20251 default via "$oldgw" dev "$olddev" 2>/dev/null
+        rm -f "$d/owner"
+    fi
+    dns_remove
+    active=''
+}
+
+attach() {
+    if ip -4 rule show | grep -Eq '^3201[01]:' ||
+        [ -n "$(ip -4 route show table 20251 2>/dev/null)" ] || nft list table ip cnsplit >/dev/null 2>&1; then
+        message state '冲突：路由表 20251、优先级 32010/32011 或 nft 表 cnsplit 已占用。'
+        return 1
+    fi
+    policy > "$d/policy.nft"
+    if ! nft -c -f "$d/policy.nft"; then message state 'nft 规则校验失败，请检查系统日志。'; return 1; fi
+    printf '%s %s\n' "$dev" "$gw" > "$d/owner"
+    if ip -4 route add table 20251 default via "$gw" dev "$dev" &&
+        ip -4 rule add pref 32010 iif "$dev" fwmark 0x40000000 lookup main suppress_prefixlength 0 &&
+        ip -4 rule add pref 32011 iif "$dev" fwmark 0x40000000 lookup 20251 &&
+        nft -f "$d/policy.nft" && dns_apply; then
+        active="$dev $gw $mac $subnet"
+        message state "运行中  ·  $dev  →  $gw  ·  $mac"
+    else
+        detach
+        message state '启用失败：检查 ip-full、网关和 DNS 日志。'
+        return 1
+    fi
+}
+
+load_config() {
+    local k name val
+    enabled=$(get enabled)
+    auto=$(get auto_update)
+    failopen=$(get failopen)
+    dns_split=$(get dns_split); dns_split=${dns_split:-1}
+    unknown=$(get dns_unknown); unknown=${unknown:-proxy}
+    case "$dns_split:$unknown" in [01]:proxy|[01]:direct) ;; *) return 1 ;; esac
+    for val in $(get preserve_domain); do echo "$val"; done | valid domain > "$d/preserve.dom" || return 1
+    [ "$enabled" = 1 ] || { message state '未启用'; return 0; }
+    name=$(get network)
+    case "$name" in ''|*[!a-zA-Z0-9_]*) return 1 ;; esac
+    network=$name
+    gw=$(get gateway | valid ip) || return 1
+    for k in direct proxy; do
+        for val in $(get "$k"); do echo "$val"; done | valid net > "$d/$k" || return 1
+        for val in $(get "${k}_domain"); do echo "$val"; done | valid domain > "$d/$k.dom" || return 1
+    done
+    return 0
+}
+
+probe() {
+    local route src
+    dev=$(ubus call "network.interface.$network" status | jsonfilter -e '@.l3_device')
+    case "$dev" in ''|lo|tailscale*|zt*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+    route=$(ip -4 route get "$gw" 2>/dev/null | head -n 1)
+    case "$route" in "$gw dev $dev "*) ;; *) return 1 ;; esac
+    src=$(echo "$route" | awk '{for(i=1;i<NF;i++) if($i=="src") print $(i+1)}')
+    lanip=$(echo "$src" | valid ip) || return 1
+    subnet=$(ip -4 route show dev "$dev" scope link | awk -v s="$src" '$1 ~ /\// {for(i=1;i<NF;i++) if($i=="src" && $(i+1)==s && $0 ~ /proto kernel/) {print $1;exit}}')
+    [ -n "$subnet" ] || return 1
+    ping -c 1 -W 1 -I "$dev" "$gw" >/dev/null 2>&1
+    mac=$(ip -4 neigh show to "$gw" dev "$dev" | awk '$0 !~ /FAILED|INCOMPLETE/ {for(i=1;i<NF;i++) if($i=="lladdr") print $(i+1)}')
+    if ! echo "$mac" | grep -Eq '^([a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2}$'; then
+        [ "$failopen" = 0 ] && [ -n "$active" ] && [ "$active" = "$dev $gw $lastmac $subnet" ] || return 1
+        mac=$lastmac
+    fi
+    lastmac=$mac
+}
+
+reconcile() {
+    [ "$enabled" = 1 ] || return 0
+    if ! probe; then
+        detach
+        message state '等待 LAN 或网关邻居，当前按原路由转发。'
+        return 1
+    fi
+    if [ "$active" = "$dev $gw $mac $subnet" ] && nft list chain ip cnsplit classify >/dev/null 2>&1 &&
+        ip -4 route show table 20251 2>/dev/null | grep -q '^default ' &&
+        [ "$(ip -4 rule show | grep -Ec '^3201[01]:')" = 2 ]; then split_reconcile; return; fi
+    detach
+    if ! dns_prepare; then message state '域名规则不可用：检查 dnsmasq-full、nftset 和首个 DNS 实例的配置目录。'; return 1; fi
+    attach && split_reconcile
+}
+
+daemon() {
+    local next now check worker sleeper
+    trap 'trap - TERM INT; [ -z "$worker" ] || kill "$worker" 2>/dev/null; detach; message state 已停止; exit 0' TERM INT
+    detach
+    if [ ! -s "$saved/cn.txt" ] || ! valid cn < "$saved/cn.txt" > "$d/cn"; then
+        valid cn < "$lib/cn.txt" > "$d/cn" || exit 1
+    fi
+    check=0
+    next=$(($(date +%s)+86400))
+    touch "$d/reload"
+    while :; do
+        now=$(date +%s)
+        if [ -e "$d/reload" ]; then
+            rm -f "$d/reload"
+            detach
+            if ! load_config; then enabled=0; message state '配置无效：请检查网关、网段与域名格式。'; fi
+            check=0
+        fi
+        if [ "$now" -ge "$check" ] || [ "$now" -lt $((check-30)) ]; then
+            reconcile
+            check=$((now+15))
+        fi
+        if [ -n "$worker" ] && ! kill -0 "$worker" 2>/dev/null; then wait "$worker"; worker=''; fi
+        [ ! -s "$d/ready" ] || apply_update
+        if [ -s "$d/domain.ready" ]; then install_domains; check=0; fi
+        if [ -z "$worker" ] && { [ -e "$d/request" ] || { [ "$enabled$auto" = 11 ] && [ "$now" -ge "$next" ]; }; }; then
+            rm -f "$d/request"
+            (fetch; fetch_domains) & worker=$!
+            next=$((now+86400))
+        fi
+        sleep 2 & sleeper=$!
+        wait "$sleeper"
+    done
+}
+
+case "$1" in
+    daemon) daemon ;;
+    reload) touch "$d/reload" ;;
+    update) touch "$d/request" ;;
+    status)
+        cat "$d/state" 2>/dev/null || echo '服务未启动'
+        if [ -s "$d/cn" ]; then echo "国内 IPv4：$(wc -l < "$d/cn") 条"; fi
+        cat "$d/dns_state" 2>/dev/null
+        if [ -s "$d/count" ]; then echo "国内域名：$(cat "$d/count") 条"; fi
+        cat "$d/domain_update" 2>/dev/null
+        cat "$d/update" 2>/dev/null || echo '尚未在线检查'
+        ;;
+    clean) detach; message state 已停止 ;;
+    *) exit 2 ;;
+esac

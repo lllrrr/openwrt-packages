@@ -22,7 +22,7 @@ var callPluginGet = rpc.declare({
 });
 var callPluginMutate = rpc.declare({
 	object: 'luci.oxidns', method: 'plugin_api_mutate',
-	params: [ 'action', 'tag', 'sub', 'mode', 'index', 'rules_text' ], expect: {}
+	params: [ 'action', 'tag', 'sub', 'mode', 'index', 'rules_text', 'qname', 'answer_ip', 'ids' ], expect: {}
 });
 
 var MODE_LABELS = {
@@ -36,6 +36,17 @@ var PROVIDER_TYPES = {
 };
 
 var pluginListPromise = null;
+
+/* Config may be saved/reloaded during the session. Drop the memoised list so
+ * "Add rule" and the control cards target the new plugin set, not a stale one. */
+function invalidatePluginList() {
+	pluginListPromise = null;
+}
+/* A config save/reload anywhere in the console invalidates the memoised list.
+ * Registered once at module load; the config panel dispatches this event after
+ * a successful save so no cross-module require is needed. */
+if (typeof window !== 'undefined')
+	window.addEventListener('oxidns-config-changed', invalidatePluginList);
 
 function loadPluginList() {
 	if (!pluginListPromise)
@@ -57,9 +68,8 @@ function addRuleDialog(domain, onDone) {
 	domain = String(domain || '').trim().replace(/\.$/, '');
 	if (!domain)
 		return Promise.resolve(false);
-	var safeDomain = domain.replace(/[&<>"']/g, function(c) {
-		return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-	});
+	/* modal.confirm renders the message as a plain text node via E(), so no
+	 * HTML-entity pre-escaping is needed (doing so showed literal &amp;). */
 	return loadPluginList().then(function(plugins) {
 		var targets = plugins.filter(function(p) { return p.type === 'dynamic_domain_set'; });
 		if (!targets.length) {
@@ -70,7 +80,7 @@ function addRuleDialog(domain, onDone) {
 		}
 		var tag = targets[0].tag;
 		return modal.confirm(_('Add domain rule?'),
-			_('Add "') + safeDomain + _(' to runtime domain set "') + tag +
+			_('Add "') + domain + _(' to runtime domain set "') + tag +
 			_('". Runtime only; restored after a config reload.')).then(function(ok) {
 			if (!ok) return false;
 			return callPluginMutate('rules_set', tag, undefined, undefined, undefined, domain).then(function(res) {
@@ -95,7 +105,9 @@ function addRuleDialog(domain, onDone) {
 function parsePlugins(content) {
 	var out = [], inPlugins = false, cur = null, sawItems = 0;
 	String(content || '').split('\n').forEach(function(line) {
-		var clean = line.replace(/#.*$/, '');
+		/* Strip only whole-line or whitespace-preceded comments so a '#' inside
+		 * a quoted value is preserved. */
+		var clean = line.replace(/(^|\s)#.*$/, '$1');
 		if (/^[A-Za-z_][A-Za-z0-9_]*:/.test(clean)) {
 			inPlugins = /^plugins:/.test(clean);
 			cur = null;
@@ -250,14 +262,14 @@ function build() {
 	}
 
 	function cacheBlock(p) {
-		/* 缓存的浏览、按域名筛选删除与清空统一收敛到「洞察 → 域名 → 缓存条目」，
+		/* 缓存的浏览、按域名筛选删除与清空统一收敛到「指标 → 域名 → 缓存条目」，
 		 * 这里只做说明，避免同一操作在两个页面各提供一套入口。 */
 		var box = E('div', { 'class': 'oxidns-cp-row' }, [
 			E('span', { 'class': 'oxidns-cp-name' }, p.tag),
 			E('span', { 'class': 'oxidns-cp-meta' },
-				_('Cache management (browse / delete by domain / flush) is unified under Insights - Domains - Cache entries'))
+				_('Cache management (browse / delete by domain / flush) is unified under Metrics - Domains - Cache entries'))
 		]);
-		return panel(_('Cache - ') + p.tag, _('This page shows plugin status only; go to Insights for cache operations.'), [ box ]);
+		return panel(_('Cache - ') + p.tag, _('This page shows plugin status only; go to Metrics for cache operations.'), [ box ]);
 	}
 
 	function matcherBlock(p) {
@@ -312,7 +324,9 @@ function build() {
 				]);
 			});
 			if (!nodes.length) nodes.push(E('div', { 'class': 'metric-note' }, _('No rules')));
-			if (state.nextCursor != null)
+			/* "" is the core's end-of-list cursor; "" != null in JS would
+			 * otherwise re-request page one forever. */
+			if (state.nextCursor)
 				nodes.push(btn(_('Load more'), 'cbi-button-neutral', function() {
 					load(String(state.nextCursor), true);
 				}));
@@ -326,7 +340,8 @@ function build() {
 				var d = unwrap(res, 'rules_get');
 				var incoming = (d.rules || []).map(String);
 				state.rules = append ? state.rules.concat(incoming) : incoming;
-				state.nextCursor = (d.next_cursor !== undefined && d.next_cursor !== null) ? d.next_cursor : null;
+				/* Treat null, undefined and "" alike as end of pagination. */
+				state.nextCursor = d.next_cursor ? d.next_cursor : null;
 				state.busy = false;
 				renderRules();
 			}).catch(function(err) {
@@ -408,5 +423,6 @@ function build() {
 
 return baseclass.extend({
 	render: function() { return build(); },
-	addRuleDialog: addRuleDialog
+	addRuleDialog: addRuleDialog,
+	invalidateCache: invalidatePluginList
 });

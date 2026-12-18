@@ -384,9 +384,6 @@ function applyCredentialStatus(result) {
 	var user = credentialNode('oxidns-cred-user');
 	if (user)
 		user.textContent = result.user_masked || '';
-	var fingerprint = credentialNode('oxidns-cred-fingerprint');
-	if (fingerprint)
-		fingerprint.textContent = result.fingerprint || '';
 	var source = credentialNode('oxidns-cred-source');
 	if (source)
 		source.textContent = result.source === 'file' ? _('Root-only file')
@@ -589,10 +586,6 @@ return baseclass.extend({
 						'id': 'oxidns-cred-user',
 						'class': 'cbi-value-description'
 					}, credentials.user_masked || '')),
-					row(_('Fingerprint'), E('div', {
-						'id': 'oxidns-cred-fingerprint',
-						'class': 'cbi-value-description'
-					}, credentials.fingerprint || ''))
 				]),
 				E('div', {
 					'id': 'oxidns-cred-warning',

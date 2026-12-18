@@ -468,7 +468,7 @@ function disabledActionButton(label, hint, id) {
 function coreInstallLink() {
 	return E('a', {
 		'class': 'btn cbi-button cbi-button-action',
-		'href': L.url('admin/services/oxidns/data') + '#core'
+		'href': L.url('admin/services/oxidns/config') + '#core'
 	}, _('Install Core'));
 }
 

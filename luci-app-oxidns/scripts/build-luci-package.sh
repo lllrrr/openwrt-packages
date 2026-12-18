@@ -37,6 +37,16 @@ for required in MAKE_PKG_VERSION PKG_RELEASE PKG_MAINTAINER PKG_LICENSE; do
 	fi
 done
 
+# Single source of truth for runtime dependencies: strip the leading '+' from
+# every LUCI_DEPENDS entry so ipk Depends and apk depend lines match buildroot.
+PKG_DEPENDS="$(sed -n 's/^LUCI_DEPENDS:=//p' Makefile | head -n 1 |
+	tr ' ' '\n' | sed 's/^+//; /^$/d' | tr '\n' ' ' | sed 's/ *$//')"
+if [ -z "$PKG_DEPENDS" ]; then
+	printf 'cannot read LUCI_DEPENDS from Makefile\n' >&2
+	exit 1
+fi
+PKG_DEPENDS_IPK="$(printf '%s' "$PKG_DEPENDS" | sed 's/ /, /g')"
+
 VERSION="${1:-$MAKE_PKG_VERSION}"
 OUT_DIR="${2:-dist}"
 CORE_ARCHIVE="${3:-}"
@@ -276,18 +286,28 @@ create_apk() {
 
 write_rpcd_restart_script() {
 	out="$1"
-	cat > "$out" <<'EOF'
-#!/bin/sh
-[ -n "${IPKG_INSTROOT:-}" ] && exit 0
-# Keep the core binary, webui and configuration across firmware upgrades.
-if [ -f /etc/sysupgrade.conf ]; then
-	for entry in /etc/oxidns /etc/config/oxidns; do
-		grep -qxF "$entry" /etc/sysupgrade.conf 2>/dev/null || \
-			echo "$entry" >> /etc/sysupgrade.conf
-	done
-fi
-# Unpack an embedded core bundle on first install, so the package works
-# out of the box without downloading anything.
+	# Single source of truth: the buildroot postinst lives in the Makefile.
+	# Reuse that exact body (unescaping $$ for make) and insert the quick-only
+	# embedded-core unpack step right before the final exit 0, so the quick
+	# package keeps every upgrade migration buildroot already performs.
+	{
+		awk '
+			/^define Package\/luci-app-oxidns\/postinst[[:space:]]*$/ { inblk = 1; next }
+			inblk && /^endef[[:space:]]*$/ { exit }
+			inblk { print }
+		' Makefile | sed 's/\$\$/$/g' | awk '
+			{ lines[NR] = $0 }
+			END {
+				for (i = 1; i <= NR; i++) {
+					if (i == NR && lines[i] == "exit 0")
+						continue
+					print lines[i]
+				}
+			}
+		'
+		cat <<'EOF'
+# Quick package only: unpack an embedded core bundle on first install, so the
+# package works out of the box without downloading anything.
 BUNDLE="/usr/share/oxidns/core-bundle.tar.gz"
 if [ -f "$BUNDLE" ] && [ ! -x /etc/oxidns/core/oxidns ]; then
 	EXTRACT_DIR="$(mktemp -d /tmp/oxidns-core-bundle.XXXXXX)"
@@ -309,24 +329,9 @@ if [ -f "$BUNDLE" ] && [ ! -x /etc/oxidns/core/oxidns ]; then
 		rm -rf "$EXTRACT_DIR"
 	fi
 fi
-if [ -x /etc/oxidns/core/oxidns ] && [ ! -x /usr/bin/oxidns ]; then
-	mkdir -p /usr/bin
-	ln -sf /etc/oxidns/core/oxidns /usr/bin/oxidns
-fi
-if [ -d /etc/oxidns/core/webui ] && [ ! -d /usr/share/oxidns/webui ]; then
-	mkdir -p /usr/share/oxidns
-	ln -sfn /etc/oxidns/core/webui /usr/share/oxidns/webui
-fi
-rm -f /tmp/luci-indexcache* 2>/dev/null || true
-rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
-if [ -d /www/luci-static/resources/view/oxidns ]; then
-	find /www/luci-static/resources/view/oxidns -type f -name '*.js' -exec touch {} + 2>/dev/null || true
-fi
-if [ -x /etc/init.d/rpcd ]; then
-	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
-fi
 exit 0
 EOF
+	} > "$out"
 	chmod 755 "$out"
 }
 
@@ -337,6 +342,8 @@ write_postrm_script() {
 	cat > "$out" <<'EOF'
 #!/bin/sh
 [ -n "${IPKG_INSTROOT:-}" ] && exit 0
+# apk (25.12+) does not export IPKG_INSTROOT; see the postinst guard.
+[ -d /proc/1 ] || exit 0
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then
@@ -352,6 +359,8 @@ write_i18n_postinst_script() {
 	cat > "$out" <<'EOF'
 #!/bin/sh
 [ -n "${IPKG_INSTROOT:-}" ] && exit 0
+# apk (25.12+) does not export IPKG_INSTROOT; see the postinst guard.
+[ -d /proc/1 ] || exit 0
 if [ -x /etc/uci-defaults/luci-i18n-oxidns-zh-cn ]; then
 	/etc/uci-defaults/luci-i18n-oxidns-zh-cn >/dev/null 2>&1 || true
 fi
@@ -379,7 +388,7 @@ Package: $PKG_NAME
 Version: $PKG_VERSION-r$PKG_RELEASE
 Architecture: all
 Maintainer: $PKG_MAINTAINER
-Depends: luci-base, rpcd, jsonfilter, uclient-fetch, ca-bundle
+Depends: $PKG_DEPENDS_IPK
 Source: https://github.com/NetForgeCN/luci-app-oxidns
 Section: luci
 Priority: optional
@@ -433,12 +442,10 @@ size = $(installed_size "$DATA_DIR")
 arch = noarch
 origin = $PKG_NAME
 license = $PKG_LICENSE
-depend = luci-base
-depend = rpcd
-depend = jsonfilter
-depend = uclient-fetch
-depend = ca-bundle
 EOF
+for dep in $PKG_DEPENDS; do
+	printf 'depend = %s\n' "$dep" >> "$APK_CONTROL_DIR/.PKGINFO"
+done
 write_rpcd_restart_script "$APK_CONTROL_DIR/.post-install"
 cp "$APK_CONTROL_DIR/.post-install" "$APK_CONTROL_DIR/.post-upgrade"
 cp "$CONTROL_DIR/postrm" "$APK_CONTROL_DIR/.post-deinstall"

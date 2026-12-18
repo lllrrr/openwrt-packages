@@ -23,10 +23,20 @@ var callRecords = rpc.declare({
 var recordsFilterHandler = null;
 
 var QTYPES = [ '', 'A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'HTTPS', 'SVCB', 'CAA' ];
+/* Empty value is the single "all" option; the remaining values are the
+ * backend enum and keep their raw spelling. Only labels are translated. */
 var STATUSES = [
-	[ '', _('All statuses') ], [ 'all', 'all' ], [ 'error', 'error' ],
-	[ 'has_response', 'has_response' ], [ 'no_response', 'no_response' ]
+	[ '', _('All statuses') ],
+	[ 'error', _('Error') ],
+	[ 'has_response', _('Has response') ],
+	[ 'no_response', _('No response') ]
 ];
+
+/* Same normalisation as metrics.js rcodeOK (kept local: no shared util module).
+ * "No Error", "NOERROR" and "NoError" are all successful replies. */
+function rcodeOK(rcode) {
+	return String(rcode || '').replace(/\s+/g, '').toUpperCase() === 'NOERROR';
+}
 
 function parseBody(res) {
 	if (res == null || res === '') return null;
@@ -55,8 +65,11 @@ function firstAnswer(rec) {
 }
 
 function csvCell(v) {
-	var s = String(v == null ? '' : v).replace(/"/g, '""');
-	return '"' + s + '"';
+	var s = String(v == null ? '' : v);
+	/* Neutralise spreadsheet formula injection: fields can originate from
+	 * upstream answers or core error text, not just trusted input. */
+	if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+	return '"' + s.replace(/"/g, '""') + '"';
 }
 
 function downloadCsv(records) {
@@ -96,7 +109,8 @@ function build(opts) {
 	var initial = opts.filter || {};
 	var state = {
 		records: [], cursor: undefined, total: 0, busy: false,
-		qname: initial.qname || '', client: initial.client || ''
+		qname: initial.qname || '', client: initial.client || '',
+		loadSeq: 0, pendingReload: false
 	};
 	var wrap = E('div', { 'class': 'domain-panel' });
 
@@ -132,7 +146,7 @@ function build(opts) {
 		]));
 		state.records.forEach(function(r) {
 			var q = firstQuestion(r);
-			var bad = !!r.error || (r.rcode && !/^(NoError|NOERROR)$/i.test(r.rcode));
+			var bad = !!r.error || (r.rcode && !rcodeOK(r.rcode));
 			table.appendChild(E('tr', { 'class': 'oxidns-clickable',
 				'click': function() { if (opts.openDetail) opts.openDetail(r.id); } }, [
 				E('td', {}, fmtTime(r.created_at_ms)),
@@ -180,26 +194,46 @@ function build(opts) {
 	}
 
 	function load(append) {
+		var token = ++state.loadSeq;
 		if (state.busy) {
+			/* Keep the newest intent instead of dropping it: a slow earlier
+			 * response must not leave the table showing the old filter. */
+			state.pendingReload = (!append) ? true : state.pendingReload;
+			state.pendingAppend = append ? state.cursor : undefined;
 			summary.textContent = _('Loading, please wait...');
 			return;
 		}
+		runLoad(append, append ? state.cursor : undefined, token);
+	}
+
+	function runLoad(append, cursor, token) {
 		state.busy = true;
 		if (!append) summary.textContent = _('Loading...');
 		var f = filters();
-		callRecords(100, append ? state.cursor : undefined,
+		callRecords(100, cursor,
 			f.qname, f.qtype, f.rcode, f.status, undefined, f.client).then(function(res) {
+			if (token !== state.loadSeq) return; /* stale response */
 			if (res && res.ok === false) throw new Error(res.code || res.message);
 			var d = parseBody(res);
 			if (!d || d.ok === false || !d.records) throw new Error((d && (d.code || d.message)) || 'no records');
 			state.records = append ? state.records.concat(d.records) : d.records;
 			state.cursor = d.next_cursor;
 			state.total = d.total || state.records.length;
-			state.busy = false;
-			render();
 		}).catch(function(err) {
-			state.busy = false;
+			if (token !== state.loadSeq) return;
 			summary.textContent = _('Records load failed: ') + (err && err.message ? err.message : _('unknown error'));
+		}).then(function() {
+			/* Release busy and replay the newest pending intent even if this
+			 * response was superseded; only render when still current. */
+			var current = token === state.loadSeq;
+			state.busy = false;
+			if (current) render();
+			var again = state.pendingReload;
+			var againCursor = state.pendingAppend;
+			state.pendingReload = false;
+			state.pendingAppend = undefined;
+			if (again) load(false);
+			else if (againCursor) load(true);
 		});
 	}
 
@@ -218,13 +252,22 @@ function build(opts) {
 	 * renders cannot accumulate closures or double-load. */
 	if (recordsFilterHandler)
 		window.removeEventListener('oxidns-record-filter', recordsFilterHandler);
-	recordsFilterHandler = function(ev) {
+	var thisHandler = function(ev) {
+		/* The view may have been replaced without anyone calling dispose(). */
+		if (wrap.isConnected === false) { wrap.dispose(); return; }
 		var f = (ev && ev.detail) || {};
 		if (f.qname != null) qInput.value = f.qname;
 		if (f.client != null) ipInput.value = f.client;
 		load(false);
 	};
-	window.addEventListener('oxidns-record-filter', recordsFilterHandler);
+	recordsFilterHandler = thisHandler;
+	window.addEventListener('oxidns-record-filter', thisHandler);
+	/* Explicit dispose lets the owner detach this panel before it is removed,
+	 * so a destroyed panel cannot keep reacting to later filter clicks. */
+	wrap.dispose = function() {
+		if (recordsFilterHandler === thisHandler) recordsFilterHandler = null;
+		window.removeEventListener('oxidns-record-filter', thisHandler);
+	};
 
 	wrap.appendChild(filterBar);
 	wrap.appendChild(summary);

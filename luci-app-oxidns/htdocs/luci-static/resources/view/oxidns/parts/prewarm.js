@@ -202,8 +202,8 @@ function savePrewarm() {
 			setStatus(backendMessage(result, _('Failed to save prewarm settings')), true);
 			return;
 		}
-		/* 保存已完成（RPC 是同步提交 UCI + 清单）。刷新页面，让开关和状态面板
-		 * 反映刚写入的值；成功提示经 sessionStorage 跨刷新传递，避免丢失反馈。 */
+		/* 保存已完成（RPC 是同步提交 UCI + 清单）。原地重载面板以反映刚写入的值；
+		 * 成功提示由 reloadView 经 flash_notice 传入，无需跨页面存储。 */
 		reloadView(_('Prewarm settings saved.'));
 	}).catch(function(err) {
 		modal.hide();
@@ -449,15 +449,6 @@ return baseclass.extend({
 		]).then(function(results) {
 			var settings = results[0] || {};
 			settings.warm_status = results[1];
-			/* Consume the flash notice set before a reload, so the success
-			 * message survives the fresh load together with the applied state. */
-			try {
-				var notice = window.sessionStorage.getItem('oxidns-prewarm-notice');
-				if (notice) {
-					window.sessionStorage.removeItem('oxidns-prewarm-notice');
-					settings.flash_notice = notice;
-				}
-			} catch (e) {}
 			return settings;
 		});
 	},

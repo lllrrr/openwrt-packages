@@ -60,6 +60,9 @@ var STYLES_CSS = [
 		'padding:6px 12px;border:1px solid var(--ox-line);border-radius:7px;background:var(--ox-surface)}',
 	'.oxidns-ui .ox-shell-metric-label{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ox-faint)}',
 	'.oxidns-ui .ox-shell-metric-value{font-family:var(--ox-mono);font-size:12px;color:var(--ox-ink);white-space:nowrap}',
+	'.oxidns-ui .ox-shell-metric-action{justify-content:center;min-width:0;align-self:stretch}',
+	'.oxidns-ui .ox-shell-refresh{align-self:center;height:28px;padding:4px 12px;white-space:nowrap;' +
+		'font-size:11px;line-height:1.2}',
 	'.oxidns-ui .ox-shell-main{min-width:0}',
 	'.oxidns-ui .ox-shell-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;' +
 		'margin-top:22px;padding-top:12px;border-top:1px solid var(--ox-line);' +

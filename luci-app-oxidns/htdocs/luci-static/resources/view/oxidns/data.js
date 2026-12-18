@@ -1,4 +1,5 @@
 'require view';
+'require view.oxidns.shell as shell';
 'require view.oxidns.tabs as tabs';
 'require view.oxidns.parts.core as corePanel';
 
@@ -12,9 +13,9 @@ return view.extend({
 		return corePanel.load();
 	},
 	render: function(coreState) {
-		return tabs.build([
+		return shell.wrap('config', tabs.build([
 			{ id: 'core', title: _('Core'), render: function() { return corePanel.render(coreState); } }
-		]);
+		]));
 	},
 	handleSaveApply: null,
 	handleSave: null,

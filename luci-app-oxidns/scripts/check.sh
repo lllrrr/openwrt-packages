@@ -2314,6 +2314,126 @@ for CSS in '.oxidns-ui .ox-shell{' \
 done
 node --check "$SHELL" || { echo "JS syntax error: $SHELL" >&2; exit 1; }
 
+# [high] metrics_query_build must percent-encode each byte. The previous
+# implementation fed a character to printf "%02X", which awk coerced to 0 and
+# silently produced "%00" for every non-whitelisted byte. Extract the REAL
+# function from rpcd and execute it so this guard can never drift from the
+# shipped code. Covers space, &, +, /, %, quotes, UTF-8 and opaque cursors.
+MQ_FN_TMP="$(mktemp "${TMPDIR:-/tmp}/oxidns-mq-fn.XXXXXX")"
+awk '/^metrics_query_build\(\)/{f=1} f{print} f&&/^}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns > "$MQ_FN_TMP"
+[ -s "$MQ_FN_TMP" ] || { echo "cannot extract metrics_query_build" >&2; exit 1; }
+. "$MQ_FN_TMP"
+rm -f "$MQ_FN_TMP"
+assert_query() {
+	[ "$(metrics_query_build "$1" "$2")" = "$3" ] || {
+		echo "metrics_query_build encoding regression: $1=$2 expected '$3', got '$(metrics_query_build "$1" "$2")'" >&2
+		exit 1
+	}
+}
+assert_query q 'No Error'            'q=No%20Error'
+assert_query q 'a b&c'               'q=a%20b%26c'
+assert_query q 'a+b/c%'              'q=a%2Bb%2Fc%25'
+assert_query q '"quoted"'            'q=%22quoted%22'
+assert_query q '中文'                'q=%E4%B8%AD%E6%96%87'
+assert_query cursor '1760000000000:1' 'cursor=1760000000000:1'
+assert_query q 'a.b_c-d~e'           'q=a.b_c-d~e'
+unset -f assert_query
+# ids cap must be explicit, not a silent break past 500.
+grep -q 'too_many_ids' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "cache_delete_filter must reject >500 ids explicitly" >&2; exit 1;
+}
+# opaque rules cursor must be rejected explicitly, never silently blanked.
+grep -q 'invalid_cursor' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "rules_get must reject invalid cursors explicitly" >&2; exit 1;
+}
+
+# [low] listener port is unified on 5335 everywhere: tracked config template,
+# prewarm fallback and README examples must not drift back to old 5333.
+if grep -q ':5333' root/usr/share/oxidns/config.full.yaml README.md README.en.md; then
+	echo "listener port must be 5335 (config template + README)" >&2; exit 1;
+fi
+grep -q '5335' root/usr/share/oxidns/config.full.yaml || {
+	echo "config.full.yaml must listen on 5335" >&2; exit 1;
+}
+grep -q "|| '5335'" htdocs/luci-static/resources/view/oxidns/parts/prewarm.js || {
+	echo "prewarm port fallback must be 5335" >&2; exit 1;
+}
+# Console navigation uses four workspaces; no stale "Insights"/"Assets" hints.
+if grep -qE 'Insights|洞察' README.md README.en.md \
+	htdocs/luci-static/resources/view/oxidns/parts/plugins.js; then
+	echo "stale Insights/Assets navigation hint found" >&2; exit 1;
+fi
+
+# [full-review 2026-12] regression guards for the repository-wide audit.
+# H1: pending reloads are replayed even when the in-flight response was
+# superseded. The final .then must not early-return before clearing busy.
+grep -q 'var current = token === state.cacheSeq;' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'if (pending) runCache(pending, ++state.cacheSeq);' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'runStats(++state.statsSeq)' htdocs/luci-static/resources/view/oxidns/metrics.js
+grep -q 'var current = token === state.loadSeq;' htdocs/luci-static/resources/view/oxidns/parts/records.js
+# H2: settings_read must never echo the download proxy (it may embed user:pass).
+awk '/^emit_settings_read\(\) \{/{f=1} f{print} f&&/^\}/{exit}' root/usr/libexec/rpcd/luci.oxidns |
+	grep -qF 'json_field_string download_proxy ""'
+if awk '/^emit_settings_read\(\) \{/{f=1} f{print} f&&/^\}/{exit}' root/usr/libexec/rpcd/luci.oxidns |
+	grep -qF 'json_field_string download_proxy "$DOWNLOAD_PROXY"'; then
+	echo "settings_read must not echo download_proxy" >&2; exit 1
+fi
+# M1: quick packages inherit dependencies and postinst from the Makefile.
+grep -q 'LUCI_DEPENDS' scripts/build-luci-package.sh
+grep -qF 'Depends: $PKG_DEPENDS_IPK' scripts/build-luci-package.sh
+grep -q 'define Package\\/luci-app-oxidns\\/postinst' scripts/build-luci-package.sh
+# M2: credential passwords reject quotes, backslash and whitespace.
+grep -qF '_~!@#$%^&*+=:,./?;{}|<>@-' root/usr/libexec/oxidns-auth
+grep -qF '_~!@#$%^&*+=:,./?;{}|<>@-' root/usr/libexec/rpcd/luci.oxidns
+# M3/M4/M5/M6/M7: credential clear, unified API base URL, repo slug, log path,
+# hijack marker guard.
+grep -q 'credentials_clear_apply' root/usr/libexec/rpcd/luci.oxidns
+grep -q '^core_api_base_url()' root/usr/libexec/rpcd/luci.oxidns
+grep -q '^valid_repo_slug()' root/usr/libexec/rpcd/luci.oxidns
+grep -q '/tmp/oxidns\*.log' root/usr/libexec/rpcd/luci.oxidns
+awk '/^hijack_managed_sections\(\) \{/{f=1} f{print} f&&/^\}/{exit}' root/usr/libexec/rpcd/luci.oxidns |
+	grep -q 'HIJACK_MARK'
+# M10/L3/L10/L11: keeper input sanitising, no pidof in init, no fingerprint,
+# no dead "true" restart branch.
+grep -q 'sanitize_wk_int' root/usr/libexec/oxidns-warm-keeper
+grep -q 'wk_valid_hostport' root/usr/libexec/oxidns-warm-keeper
+if grep -q 'pidof oxidns' root/etc/init.d/oxidns; then
+	echo "reload_service must not depend on the optional pidof applet" >&2; exit 1
+fi
+if grep -q '"fingerprint"' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "credentials_status must not expose a credential fingerprint" >&2; exit 1
+fi
+if grep -q 'RESTART" = "true"' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "config_save dead restart branch reappeared" >&2; exit 1
+fi
+# Behaviour: repository slug validator and upstream default ports.
+VG_FN_TMP="$(mktemp "${TMPDIR:-/tmp}/oxidns-audit-fn.XXXXXX")"
+awk '/^valid_repo_slug\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns > "$VG_FN_TMP"
+[ -s "$VG_FN_TMP" ] || { echo "cannot extract valid_repo_slug" >&2; exit 1; }
+. "$VG_FN_TMP"
+valid_repo_slug 'svenshi/oxidns' || { echo "valid_repo_slug rejected a valid slug" >&2; exit 1; }
+for bad_repo in 'x' 'a/b/c' 'a/../b' '..' 'a//b' '.a/b' 'a/.b' 'a/b' 'a/b c' 'a/b;rm'; do
+	if [ "$bad_repo" = 'a/b' ]; then continue; fi
+	valid_repo_slug "$bad_repo" && { echo "valid_repo_slug accepted invalid slug: $bad_repo" >&2; exit 1; }
+done
+awk '/^parse_upstream_addr\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/rpcd/luci.oxidns > "$VG_FN_TMP"
+[ -s "$VG_FN_TMP" ] || { echo "cannot extract parse_upstream_addr" >&2; exit 1; }
+. "$VG_FN_TMP"
+check_port() {
+	got="$(parse_upstream_addr "$1" | awk -F '\t' '{ print $3 }')"
+	[ "$got" = "$2" ] || { echo "parse_upstream_addr $1 default port=$got want $2" >&2; exit 1; }
+}
+check_port 'http://dns.example' 80
+check_port 'https://dns.example' 443
+check_port 'tls://dns.example' 853
+check_port 'quic://dns.example' 853
+check_port 'h3://dns.example' 443
+unset -f check_port
+rm -f "$VG_FN_TMP"
+
 # The shell guards above run unconditionally. If node was absent, report that
 # with a distinct exit code (2 = tooling missing, 1 = assertion failed) so a
 # skipped assertion can never be read as a pass.

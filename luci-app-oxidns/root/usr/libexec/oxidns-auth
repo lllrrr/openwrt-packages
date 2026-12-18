@@ -142,10 +142,11 @@ auth_valid_user() {
 }
 
 auth_valid_pass() {
-	case "${1:-}" in
-		''|*\'*) return 1 ;;
-	esac
-	[ "${#1}" -ge 8 ] && [ "${#1}" -le 256 ]
+	# Same rule as rpcd's credentials_valid_pass: 8-256 printable ASCII
+	# characters without spaces, quotes or backslash, so the single-quoted
+	# credential file and curl config lines cannot be broken or injected.
+	[ "${#1}" -ge 8 ] && [ "${#1}" -le 256 ] || return 1
+	LC_ALL=C printf '%s' "$1" | grep -Eq '^[A-Za-z0-9._~!@#$%^&*+=:,./?;{}|<>@-]+$'
 }
 
 auth_write_file() {

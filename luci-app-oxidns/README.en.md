@@ -14,7 +14,7 @@ Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidn
 | Rules travel with the geo data | The ad and China domain lists are tags inside `geosite.dat` (`category-ads-all` / `cn`) | No separate rule package; the data refreshes every day and is never a stale snapshot |
 | Daily geo data update | The core `download` executor fetches the newest release at 03:00 and swaps it in atomically | New domain lists arrive without reflashing the firmware |
 | DNS prewarming | `Configuration -> Prewarm` queries A / AAAA records ahead of time and fills the cache | First visit to common domains is served from cache |
-| Core upgrades | `Assets -> Core` then `Check Update` | Upgrade the core without rebuilding firmware |
+| Core upgrades | `Configuration -> Settings` then `Check Update` | Upgrade the core without rebuilding firmware |
 | Log filtering | Keyword plus `plugin` / `qtype` / `rcode` filters and a live line count | Find the queries you care about, even in large logs |
 | DNS hijack | `Configuration -> DNS Hijack` redirects LAN port 53 to the local OxiDNS listener, IPv4 and IPv6 | LAN clients use OxiDNS without changing their DNS setting, with real client IPs visible |
 | CodeMirror editor | Configuration page uses a YAML syntax-highlighting editor with line numbers and an internal scroll viewport | Editing long configs no longer jumps the page |
@@ -24,7 +24,7 @@ Built on the [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidn
 
 ## Pages
 
-There are four top-level entries grouped by task, not by historic files: **Runtime** for state, **Configuration** for behaviour, **Assets** for replaceable files and **Diagnostics** for investigation. RPCs, UCI options and ACLs are unchanged. Old URLs are kept as hidden menu nodes, so they still reach the same panels without appearing in the sidebar.
+There are four top-level entries grouped by task, not by historic files: **Runtime** for state, **Metrics** for queries and cache, **Diagnostics** for investigation and **Configuration** for behaviour. RPCs, UCI options and ACLs are unchanged. Old URLs are kept as hidden menu nodes, so they still reach the same panels without appearing in the sidebar.
 
 | Entry | Tab | Purpose |
 |---|---|---|
@@ -33,7 +33,7 @@ There are four top-level entries grouped by task, not by historic files: **Runti
 | `Configuration` | DNS Hijack | LAN port 53 redirect switch, target port source, firewall section status |
 | `Configuration` | Settings | Repository, bundle, proxy, paths, logging and API credential management |
 | `Configuration` | Prewarm | Enable switch, domain list, target endpoint, interval and manual run |
-| `Assets` | Core | Install, upload, upgrade, repair or remove the core |
+| `Configuration` | Core | Install, upload, upgrade, repair or remove the core |
 | `Diagnostics` | — | Full core probe (serial + pipeline, dial_addr / bootstrap / outbound), dig-based upstream probe (answers, TTL, latency), and log filtering |
 
 Tabs are rendered lazily on first activation, so the YAML editor never measures a hidden pane. Pollers stop when you leave a tab and resume when you return.
@@ -69,7 +69,7 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 /etc/init.d/oxidns reload
 ```
 
-The template contains the complete chain: privacy short-circuit → cache → internal → `geosite:cn` plus China domain list and dynamic learning → abroad fallback → outbound-to-CN re-query → TTL clamp. CN and abroad forwarders use `consensus`; `has_wanted_ans` only records CNAME-only / NODATA replies without changing them. It also enables `query_recorder`, `metrics_collector`, scheduled snapshot reloads and a dual-stack `:5333` listener.
+The template contains the complete chain: privacy short-circuit → cache → internal → `geosite:cn` plus China domain list and dynamic learning → abroad fallback → outbound-to-CN re-query → TTL clamp. CN and abroad forwarders use `consensus`; `has_wanted_ans` only records CNAME-only / NODATA replies without changing them. It also enables `query_recorder`, `metrics_collector`, scheduled snapshot reloads and a dual-stack `:5335` listener.
 
 Check these items before using it:
 
@@ -129,7 +129,7 @@ Verify it:
 ```sh
 logread -t oxidns-prewarm              # per-pass results
 /usr/libexec/oxidns-prewarm --once     # run one pass manually
-dig @127.0.0.1 -p 5333 youtube.com A   # confirm the listener responds (use the port from config.yaml)
+dig @127.0.0.1 -p 5335 youtube.com A   # confirm the listener responds (use the port from config.yaml)
 ```
 
 ## Rule data

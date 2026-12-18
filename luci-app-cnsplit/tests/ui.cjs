@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const root = __dirname + '/../root/';
+const read = p => fs.readFileSync(root + p, 'utf8');
+const menu = JSON.parse(read('usr/share/luci/menu.d/luci-app-cnsplit.json'))['admin/services/cnsplit'];
+const acl = JSON.parse(read('usr/share/rpcd/acl.d/luci-app-cnsplit.json'))[menu.depends.acl[0]];
+assert.deepEqual(acl.write.uci, ['cnsplit']);
+assert.deepEqual(Object.keys(acl.write.file), ['/usr/libexec/cnsplit update']);
+const src = read('www/luci-static/resources/view/' + menu.action.path + '.js');
+const view = new Function('view', 'form', 'fs', 'poll', 'ui', src)({extend:x=>x});
+assert.equal(typeof view.render, 'function');
+for (const key of ['direct_domain','proxy_domain','auto_update','gateway','需要添加的域名','dns_split','dns_unknown','DNS 分流']) assert.ok(src.includes(key));
+console.log('OK: LuCI menu, ACL and form module');

@@ -5,6 +5,23 @@
 'require ui';
 'require uci';
 
+function isIgnoredHeader(name) {
+	var lower = name.toLowerCase();
+	if (lower.startsWith(':') ||
+		lower.startsWith('sec-ch-ua') ||
+		lower.startsWith('sec-fetch-')) {
+		return true;
+	}
+	return lower === 'content-length' ||
+		lower === 'host' ||
+		lower === 'authority' ||
+		lower === 'accept-encoding' ||
+		lower === 'connection' ||
+		lower === 'priority' ||
+		lower === 'dnt' ||
+		lower === 'upgrade-insecure-requests';
+}
+
 // 拆分 cURL 命令行参数，兼容 bash / cmd / PowerShell 换行符
 function tokenizeArgs(cmdStr) {
 	var tokens = [];
@@ -95,7 +112,7 @@ function parseRawHttp(rawText) {
 			host = hVal;
 		} else if (lowerH === 'cookie') {
 			cookie = hVal;
-		} else if (lowerH === 'content-length' || lowerH === 'authority' || lowerH === ':authority') {
+		} else if (isIgnoredHeader(hName)) {
 			continue;
 		} else {
 			headers.push(hName + ': ' + hVal);
@@ -144,12 +161,10 @@ function parseCurl(rawText) {
 		var val = hStr.substring(colonIdx + 1).trim();
 		var lower = name.toLowerCase();
 
-		if (lower.startsWith(':') || lower === 'content-length' || lower === 'authority' || lower === 'host') {
-			return;
-		}
-
 		if (lower === 'cookie') {
 			cookie = val;
+		} else if (isIgnoredHeader(name)) {
+			return;
 		} else {
 			headers.push(name + ': ' + val);
 		}
@@ -268,19 +283,85 @@ function suggestTaskName(urlStr) {
 	}
 }
 
+function parseStatusText(raw) {
+	var map = {};
+	if (!raw) return map;
+	var lines = raw.split(/\r?\n/);
+	for (var i = 0; i < lines.length; i++) {
+		var line = lines[i].trim();
+		if (!line) continue;
+		var parts = line.split('|');
+		if (parts.length >= 3) {
+			map[parts[0]] = {
+				status: parts[1],
+				time: parts[2]
+			};
+		}
+	}
+	return map;
+}
+
+function formatStatusEl(entry) {
+	if (!entry) {
+		return E('span', { 'style': 'color:#888;' }, [ '-' ]);
+	}
+	var label = entry.status;
+	var color = '#666';
+	if (entry.status === 'ok') {
+		label = _('成功');
+		color = '#15803d';
+	} else if (entry.status === 'expired') {
+		label = _('Cookie 失效');
+		color = '#b45309';
+	} else if (entry.status === 'fail') {
+		label = _('失败');
+		color = '#b91c1c';
+	}
+	return E('span', { 'style': 'color:' + color + '; white-space:nowrap;' }, [
+		label + ' (' + entry.time + ')'
+	]);
+}
+
 return view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('autosign'),
-			fs.read('/var/log/autosign.log').catch(function() { return ''; })
+			fs.read('/var/log/autosign.log').catch(function() { return ''; }),
+			fs.read('/tmp/autosign_status.txt').catch(function() { return ''; })
 		]);
 	},
 
 	render: function(data) {
 		var initial_log = data[1] || '暂无日志。';
+		var statusMap = parseStatusText(data[2]);
+		var statusCells = {};
 
 		var m = new form.Map('autosign', _('定时签到'),
 			_('按设定时间自动执行 HTTP 请求或本地脚本任务，支持独立定时与结果推送。'));
+
+		// 日志与状态刷新
+		var log_box = E('pre', {
+			'id': 'autosign_log_view',
+			'style': 'background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:4px;font-family:monospace;font-size:12px;line-height:1.5;max-height:420px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;'
+		}, [ initial_log ]);
+
+		var refreshStatusAndLog = function() {
+			return Promise.all([
+				fs.read('/var/log/autosign.log').catch(function() { return ''; }),
+				fs.read('/tmp/autosign_status.txt').catch(function() { return ''; })
+			]).then(function(res) {
+				log_box.textContent = res[0] || '暂无日志。';
+				log_box.scrollTop = log_box.scrollHeight;
+				statusMap = parseStatusText(res[1]);
+				Object.keys(statusCells).forEach(function(sid) {
+					var cell = statusCells[sid];
+					if (cell) {
+						cell.innerHTML = '';
+						cell.appendChild(formatStatusEl(statusMap[sid]));
+					}
+				});
+			});
+		};
 
 		// 基本设置
 		var s_gen = m.section(form.NamedSection, 'global', 'autosign', _('基本设置'));
@@ -308,7 +389,7 @@ return view.extend({
 		o.default = '60';
 
 		// 任务列表
-		var s_tasks = m.section(form.GridSection, 'task', _('任务列表'), _('每个任务可以单独设置每天的执行时间，点击编辑可配置请求参数或脚本。'));
+		var s_tasks = m.section(form.GridSection, 'task', _('任务列表'), _('每个任务可以单独设置每天的执行时间，点击编辑可配置请求参数、脚本或自定义 Cron。'));
 		s_tasks.addremove = true;
 		s_tasks.anonymous = true;
 		s_tasks.sortable = true;
@@ -316,6 +397,7 @@ return view.extend({
 		var showImportModal = function() {
 			var textarea = E('textarea', {
 				'class': 'cbi-input-textarea',
+				'spellcheck': 'false',
 				'style': 'width: 100%; min-height: 140px; font-family: monospace; font-size: 12px; line-height: 1.4; padding: 8px; box-sizing: border-box; resize: vertical;',
 				'placeholder': "粘贴浏览器复制的 cURL 命令或原始 HTTP 报文，例如：\n\ncurl 'https://example.com/api/sign' \\\n  -H 'Cookie: session=xxxx' \\\n  --data-raw 'action=sign'"
 			});
@@ -591,6 +673,52 @@ return view.extend({
 		o.default = 'http';
 		o.editable = true;
 
+		o = s_tasks.option(form.DummyValue, '_status', _('上次运行'));
+		o.modalonly = false;
+		o.textvalue = function(section_id) {
+			var wrapper = E('span', {}, [ formatStatusEl(statusMap[section_id]) ]);
+			statusCells[section_id] = wrapper;
+			return wrapper;
+		};
+		o.render = function() {
+			return E([]);
+		};
+
+		o = s_tasks.option(form.DummyValue, '_test', _('单任务测试'));
+		o.modalonly = false;
+		o.textvalue = function(section_id) {
+			return E('button', {
+				'class': 'cbi-button cbi-button-neutral',
+				'click': function(ev) {
+					ev.preventDefault();
+					var taskName = uci.get('autosign', section_id, 'name') || section_id;
+					ui.showModal(_('执行中'), [
+						E('p', { 'class': 'spinning' }, _('正在测试任务「%s」...').format(taskName))
+					]);
+
+					fs.exec('/usr/share/autosign/autosign.sh', ['run', section_id, 'force']).then(function(res) {
+						ui.hideModal();
+						refreshStatusAndLog();
+						if (res && res.code !== 0) {
+							ui.addNotification(null, E('p', _('任务未保存或执行出错，如刚新增任务请先点击「保存并应用」。')), 'warning');
+						} else {
+							ui.addNotification(null, E('p', _('任务「%s」测试完成，可在下方查看日志。').format(taskName)), 'info');
+						}
+					}).catch(function(err) {
+						ui.hideModal();
+						ui.addNotification(null, E('p', _('执行失败: ') + (err.message || err)), 'error');
+					});
+				}
+			}, [ _('测试') ]);
+		};
+		o.render = function() {
+			return E([]);
+		};
+
+		o = s_tasks.option(form.Value, 'custom_cron', _('自定义 Cron'), _('留空则按上方小时和分钟每天执行；填写 5 段 Cron 表达式可自定义周期（如 <code>0 8 * * 1-5</code> 表示工作日 8 点）。'));
+		o.placeholder = '留空按每天定时执行';
+		o.modalonly = true;
+
 		o = s_tasks.option(form.ListValue, 'method', _('请求方法'));
 		o.value('GET', 'GET');
 		o.value('POST', 'POST');
@@ -627,8 +755,13 @@ return view.extend({
 		o.depends('type', 'http');
 		o.modalonly = true;
 
-		o = s_tasks.option(form.Value, 'script_cmd', _('脚本命令'), _('可执行命令或脚本路径，退出码为 0 视为成功。'));
-		o.placeholder = '/bin/sh /root/checkin.sh';
+		o = s_tasks.option(form.Value, 'fail_keyword', _('失效关键词'), _('可选。响应包含此内容时直接判定为 Cookie 失效并停止重试，例如 <code>未登录</code> 或 <code>expired</code>。'));
+		o.placeholder = '如 未登录 或 token expired';
+		o.depends('type', 'http');
+		o.modalonly = true;
+
+		o = s_tasks.option(form.Value, 'script_cmd', _('脚本命令'), _('可执行命令或脚本路径（建议存放在 <code>/etc/autosign/</code>，升级卸载时不会被清理），退出码为 0 视为成功。'));
+		o.placeholder = '/bin/sh /etc/autosign/checkin.sh';
 		o.depends('type', 'script');
 		o.modalonly = true;
 
@@ -646,6 +779,14 @@ return view.extend({
 		o.value('webhook', _('自定义 Webhook'));
 		o.default = 'none';
 
+		o = s_notify.option(form.Flag, 'notify_on_fail', _('仅失败时推送'), _('勾选后仅在有任务失败或 Cookie 失效时发送通知，正常签到成功时不打扰。'));
+		o.default = '0';
+		o.depends('notify_type', 'pushplus');
+		o.depends('notify_type', 'serverchan');
+		o.depends('notify_type', 'telegram');
+		o.depends('notify_type', 'bark');
+		o.depends('notify_type', 'webhook');
+
 		o = s_notify.option(form.Value, 'notify_token', _('Token / Key / URL'), _('填写对应渠道的 Token、SendKey 或 Webhook 地址。'));
 		o.depends('notify_type', 'pushplus');
 		o.depends('notify_type', 'serverchan');
@@ -656,24 +797,31 @@ return view.extend({
 		o = s_notify.option(form.Value, 'notify_secret', _('Chat ID'), _('Telegram 接收消息的用户 ID 或群组 ID。'));
 		o.depends('notify_type', 'telegram');
 
+		o = s_notify.option(form.Button, '_test_notify', _('测试推送'), _('修改推送参数后请先点击页面底部「保存并应用」，再测试推送。'));
+		o.inputtitle = _('发送测试消息');
+		o.inputstyle = 'neutral';
+		o.depends('notify_type', 'pushplus');
+		o.depends('notify_type', 'serverchan');
+		o.depends('notify_type', 'telegram');
+		o.depends('notify_type', 'bark');
+		o.depends('notify_type', 'webhook');
+		o.onclick = function() {
+			return fs.exec('/usr/share/autosign/autosign.sh', ['testnotify']).then(function(res) {
+				refreshStatusAndLog();
+				if (res && res.code !== 0) {
+					ui.addNotification(null, E('p', _('测试推送失败，请确认已保存并填写了正确的渠道与 Token。')), 'warning');
+				} else {
+					ui.addNotification(null, E('p', _('测试消息已发送，请检查接收端。')), 'info');
+				}
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', _('测试推送出错: ') + (err.message || err)), 'error');
+			});
+		};
+
 		// 运行日志
 		var s_log = m.section(form.NamedSection, 'global', 'autosign', _('运行日志'));
 		s_log.anonymous = true;
 		s_log.addremove = false;
-
-		var log_box = E('pre', {
-			'id': 'autosign_log_view',
-			'style': 'background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:4px;font-family:monospace;font-size:12px;line-height:1.5;max-height:420px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;'
-		}, [ initial_log ]);
-
-		var update_log_content = function() {
-			return fs.read('/var/log/autosign.log').then(function(content) {
-				log_box.textContent = content || '暂无日志。';
-				log_box.scrollTop = log_box.scrollHeight;
-			}).catch(function() {
-				log_box.textContent = '暂无日志。';
-			});
-		};
 
 		var btn_run_now = E('button', {
 			'class': 'cbi-button cbi-button-action',
@@ -686,21 +834,21 @@ return view.extend({
 
 				fs.exec('/usr/share/autosign/autosign.sh', ['run', 'force']).then(function() {
 					ui.hideModal();
-					update_log_content();
+					refreshStatusAndLog();
 					ui.addNotification(null, E('p', _('测试执行完成，可在下方查看日志。')), 'info');
 				}).catch(function(err) {
 					ui.hideModal();
 					ui.addNotification(null, E('p', _('执行失败: ') + (err.message || err)), 'error');
 				});
 			}
-		}, [ _('立即测试') ]);
+		}, [ _('立即测试全部') ]);
 
 		var btn_refresh_log = E('button', {
 			'class': 'cbi-button cbi-button-neutral',
 			'style': 'margin-right:8px;',
 			'click': function(ev) {
 				ev.preventDefault();
-				update_log_content();
+				refreshStatusAndLog();
 			}
 		}, [ _('刷新日志') ]);
 
@@ -709,7 +857,7 @@ return view.extend({
 			'click': function(ev) {
 				ev.preventDefault();
 				fs.exec('/usr/share/autosign/autosign.sh', ['clearlog']).then(function() {
-					update_log_content();
+					refreshStatusAndLog();
 					ui.addNotification(null, E('p', _('日志已清空')), 'info');
 				});
 			}

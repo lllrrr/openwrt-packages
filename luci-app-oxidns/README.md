@@ -13,10 +13,10 @@
 | 内核随包分发 | `oxidns-core` 子包在编译期内置官方核心、WebUI 和默认配置 | 刷完固件就有 DNS 能力，首次使用无需联网安装内核 |
 | 规则随 Geo 数据分发 | 广告与国内域名都在 `geosite.dat`（`category-ads-all` / `cn` 标签）里 | 不用额外装规则包；数据每日自动更新，永远不是陈旧快照 |
 | Geo 数据每日更新 | 核心 `download` 插件每天 03:00 拉取最新发布并原子替换 | 不用重刷固件就能拿到当天的新域名列表 |
-| 域名预热 | `Setup -> 预热` 按 A / AAAA 提前查询并写入缓存 | 常用域名首次访问直接使用缓存，减少等待 |
-| 内核在线升级 | `Setup -> 内核` 的 `Check Update` | 不用重新编译固件即可升级内核 |
+| 域名预热 | `Configuration -> 预热` 按 A / AAAA 提前查询并写入缓存 | 常用域名首次访问直接使用缓存，减少等待 |
+| 内核在线升级 | `Configuration -> 内核` 的 `Check Update` | 不用重新编译固件即可升级内核 |
 | 日志筛选 | 关键词 + `plugin` / `qtype` / `rcode` 过滤，实时行数 | 快速定位某类查询，日志再多也能看 |
-| DNS 劫持 | `Setup -> DNS Hijack` 一键把 LAN 53 端口重定向到本机 OxiDNS，IPv4/IPv6 全覆盖 | 局域网设备无需改 DNS 即可走 OxiDNS，能看到真实客户端 IP |
+| DNS 劫持 | `Configuration -> DNS Hijack` 一键把 LAN 53 端口重定向到本机 OxiDNS，IPv4/IPv6 全覆盖 | 局域网设备无需改 DNS 即可走 OxiDNS，能看到真实客户端 IP |
 | CodeMirror 编辑器 | 配置页用 YAML 语法高亮编辑器，带行号、内部滚动 | 编辑长配置不跳屏，改配置更直观 |
 | Geo 数据由核心托管 | 配置里的 `download` + `cron` 负责下载与重载，LuCI 不再提供 Geo 页 | 少一个手工入口，也少一个会写同一批文件的后端 |
 | API 凭据托管 | 用户名与密码存 `0600` 凭据文件，脚本注入 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` | UCI 与 YAML 都不放明文，旧密码一键迁移 |
@@ -26,7 +26,7 @@
 
 界面是一个统一的 **OxiDNS Console**：所有页面共用同一套外壳（品牌顶栏、全局状态条与页脚），四个工作区以任务为中心组织，而不是按历史文件切分。**导航只有一处**——LuCI 侧栏的四个入口；外壳不再重复渲染第二套工作区导航条。RPC、UCI 配置和 ACL 都没有变化；旧地址以隐藏菜单节点保留，仍可直达对应面板，但不再显示在侧栏。
 
-功能严格去重，同一能力只保留一个入口：主动上游探测只在 `Diagnostics` 提供（内核完整探测），洞察页不再有重复的「查询」探测标签；缓存的浏览 / 删除 / 清空只在「洞察 → 域名 → 缓存条目」，插件页不再重复提供清空按钮；域名分流标记按需加载——在域名统计列表点击某个域名才拉取它最近一次查询的路由路径，避免一次性刷新所有域名的分流类别导致卡顿。所有弹窗（查询详情、确认框等）支持点击遮罩空白处或按 Esc 关闭。
+功能严格去重，同一能力只保留一个入口：主动上游探测只在 `Diagnostics` 提供（内核完整探测），指标页不再有重复的「查询」探测标签；缓存的浏览 / 删除 / 清空只在「指标 → 域名 → 缓存条目」，插件页不再重复提供清空按钮；域名分流标记按需加载——在域名统计列表点击某个域名才拉取它最近一次查询的路由路径，避免一次性刷新所有域名的分流类别导致卡顿。所有弹窗（查询详情、确认框等）支持点击遮罩空白处或按 Esc 关闭。
 
 | 工作区（Console） | 子标签 | 用途 |
 |---|---|---|
@@ -44,7 +44,7 @@
 
 统一外壳由 `view/oxidns/shell.js` 提供，四个顶层视图都用 `shell.wrap()` 接入各自的工作区；全局状态条在打开页面时拉取一次，之后通过状态条上的“刷新”按钮手动更新，切换工作区不丢失上下文。子标签采用懒渲染：只有首次切到该标签时才构建界面，避免编辑器在隐藏面板里量到零宽度；切走的标签会停止轮询，再次进入时恢复。
 
-> 安全提示：上传内核默认关闭。需要在 `Setup -> Settings` 勾选“允许手动上传内核”，并且登录用户具备 `luci-app-oxidns-core-upload` ACL 组权限（默认 root 账号具备）；上传的二进制不会在校验阶段执行，仅作为服务内核运行。上传安装的二进制必须与固件内置的 `/usr/share/oxidns/runtime-pins.json` 中 `core.binary_sha256` 逐字节一致，否则拒绝安装并写 syslog；没有 pin 文件时同样拒绝。Geo 数据不做校验和：它按数据通道处理，下载失败保留旧文件。
+> 安全提示：上传内核默认关闭。需要在 `Configuration -> Settings` 勾选“允许手动上传内核”，并且登录用户具备 `luci-app-oxidns-core-upload` ACL 组权限（默认 root 账号具备）；上传的二进制不会在校验阶段执行，仅作为服务内核运行。上传安装的二进制必须与固件内置的 `/usr/share/oxidns/runtime-pins.json` 中 `core.binary_sha256` 逐字节一致，否则拒绝安装并写 syslog；没有 pin 文件时同样拒绝。Geo 数据不做校验和：它按数据通道处理，下载失败保留旧文件。
 
 ### 运行时信任根（runtime-pins.json）
 
@@ -73,8 +73,8 @@ Geo 数据不需要在固件里 pin：核心的 `download` 插件每天 03:00 �
 ## 快速开始
 
 1. 按下面的“构建与安装”把插件装进固件或路由器。
-2. 打开 `Services -> OxiDNS -> Setup -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI。旧版 UCI 密码可用 `Migrate UCI password` 一键迁移并清除。
-3. 在 `Setup -> 配置文件` 子标签按需编辑 `config.yaml`：`Validate` 只校验编辑器内容，`Save` 只写盘（运行中的内核仍用旧配置），`Save & Restart` 写盘并应用（优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启），`Reload from device` 用设备当前文件覆盖编辑器（有本地修改时会先确认）。若文件在页面打开后被别处改动，冲突弹窗可用“从设备重新加载”放弃本地修改，或用“重新加载并重试”刷新基准后把编辑器内容覆盖写回。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
+2. 打开 `Services -> OxiDNS -> Configuration -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI。旧版 UCI 密码可用 `Migrate UCI password` 一键迁移并清除。
+3. 在 `Configuration -> 配置文件` 子标签按需编辑 `config.yaml`：`Validate` 只校验编辑器内容，`Save` 只写盘（运行中的内核仍用旧配置），`Save & Restart` 写盘并应用（优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启），`Reload from device` 用设备当前文件覆盖编辑器（有本地修改时会先确认）。若文件在页面打开后被别处改动，冲突弹窗可用“从设备重新加载”放弃本地修改，或用“重新加载并重试”刷新基准后把编辑器内容覆盖写回。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
    ```yaml
    api:
      http:
@@ -84,8 +84,8 @@ Geo 数据不需要在固件里 pin：核心的 `download` 插件每天 03:00 �
          password: "${OXIDNS_API_PASS}"
    ```
    启动时若凭据文件缺失、权限不安全或只剩账号/密码中的一项，`/etc/init.d/oxidns` 会自动生成一对新凭据再启动核心；随后到 `Settings -> API credentials -> View credentials` 查看。自动生成覆盖 “完全缺失” 和 “半套文件”，但不会覆盖任何完整且权限安全的凭据对。
-4. 打开 `Dashboard`，启动服务并启用开机自启；页面上的诊断快捷入口可直达上游探测和凭据管理。
-5. 打开 `Setup -> 预热` 子标签，确认目标地址与 `config.yaml` 中的监听一致，点 `Run now` 立即预热。
+4. 打开 `Runtime`，启动服务并启用开机自启；页面上的诊断快捷入口可直达上游探测和凭据管理。
+5. 打开 `Configuration -> 预热` 子标签，确认目标地址与 `config.yaml` 中的监听一致，点 `Run now` 立即预热。
 6. 打开 `Diagnostics -> Core probe (full)`，用内核自身的 `oxidns probe upstream` 探测 `config.yaml` 中的全部上游（也可只填一个地址）：逐行给出串行基线 / 并发管线结论、上游解析 IP 与来源、**应答 IP**（多条自动折叠为 `+N`，点 `Details` 展开全部与 TTL）、RCODE、答案数、两阶段耗时和内核建议，并自动套用每个上游的 `dial_addr`、`bootstrap` 与填写的 `outbound` profile，DoQ / DoH3 同样覆盖。查询超时可选 2/5/10/20 秒，默认 5 秒（内核默认值）；`dial_addr` 钉住的 IP 超时后会自动去掉该 IP 重试一次，并在 `Details` 中明确标注回退，避免把失效的钉 IP 误报为上游故障。核心的完整 JSON 报告（target / query / serial / pipeline / results / errors / recommendation）原样透传，`Details` 分节展示全部计数、逐条查询记录和原始报告。下方原有的 `Upstream probe` 保留 dig 路线：UDP/TCP/DoT/DoH 取回应答、TTL 与耗时，DoQ/DoH3 与本机解析失败的域名再交给内核复核；它的 `Details` 展示完整 dig 输出与解析字段。
 
 > Basic Auth 用 Base64 传输凭据，不是加密。管理 API 应只监听回环地址；如需远程访问，请启用 TLS 或通过 VPN 暴露。
@@ -99,7 +99,7 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 /etc/init.d/oxidns reload
 ```
 
-模板已包含完整分流链：隐私短路 → 缓存 → 内网 → `geosite:cn` + 国内域名列表 + 动态学习 → 国外兜底 → 出口转内销 → TTL 收敛。国内 / 国外上游使用 `consensus` 裁决，`has_wanted_ans` 只观测 CNAME-only / NODATA，不改应答；同时包含 `query_recorder`、`metrics_collector`、定时快照重载和双栈 `:5333` 监听。
+模板已包含完整分流链：隐私短路 → 缓存 → 内网 → `geosite:cn` + 国内域名列表 + 动态学习 → 国外兜底 → 出口转内销 → TTL 收敛。国内 / 国外上游使用 `consensus` 裁决，`has_wanted_ans` 只观测 CNAME-only / NODATA，不改应答；同时包含 `query_recorder`、`metrics_collector`、定时快照重载和双栈 `:5335` 监听。
 
 使用前按实际网络改这几处：
 
@@ -161,7 +161,7 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 ```sh
 logread -t oxidns-prewarm              # 查看每轮结果
 /usr/libexec/oxidns-prewarm --once     # 手动执行一轮
-dig @127.0.0.1 -p 5333 youtube.com A   # 验证监听口在应答（端口以 config.yaml 为准）
+dig @127.0.0.1 -p 5335 youtube.com A   # 验证监听口在应答（端口以 config.yaml 为准）
 ```
 
 ## 规则数据
@@ -202,7 +202,7 @@ Geo 数据由核心的 `download` 插件托管，LuCI 不再提供 Geo 页面，
 | 更新周期 | 每天 03:00（Asia/Shanghai），下载后重载 geo provider |
 | SHA-256 | 不校验；数据通道不做固件 pin |
 
-`startup_if_missing` 显式设为 `false`：开机时上行链路可能尚未就绪，启动阶段下载失败会直接中止核心。首份文件由固件的 `v2ray-geoip` / `v2ray-geosite` 包提供，之后由 cron 刷新。要自定义地址或周期，编辑 `/etc/oxidns/config.yaml` 的 `geo_download` 与 `maintenance_cron`，再用 `Setup -> 配置文件` 保存；`runtime-pins.json` 的 geo tag/hash 只记录固件自带数据的出处，不参与运行时更新。
+`startup_if_missing` 显式设为 `false`：开机时上行链路可能尚未就绪，启动阶段下载失败会直接中止核心。首份文件由固件的 `v2ray-geoip` / `v2ray-geosite` 包提供，之后由 cron 刷新。要自定义地址或周期，编辑 `/etc/oxidns/config.yaml` 的 `geo_download` 与 `maintenance_cron`，再用 `Configuration -> 配置文件` 保存；`runtime-pins.json` 的 geo tag/hash 只记录固件自带数据的出处，不参与运行时更新。
 
 ## 构建与安装
 

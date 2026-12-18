@@ -1,0 +1,6 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] || exit 0
+/etc/init.d/cnsplit stop
+/etc/init.d/cnsplit disable
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
+exit 0

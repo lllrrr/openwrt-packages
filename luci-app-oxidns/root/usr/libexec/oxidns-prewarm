@@ -185,13 +185,22 @@ detect_listener_port() {
 	[ -r "$CONFIG_PATH" ] || return 1
 	# Only a DNS listener counts: the api block has its own `listen:` (":9199").
 	awk '
-		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
-		/listen:[[:space:]]/ {
-			v = $NF
-			gsub(/"/, "", v)
+		function scalar(line, key,   v) {
+			v = line
+			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			return v
+		}
+		/^[^[:space:]#]/ { t = ""; next }
+		/^[[:space:]]*-[[:space:]]/ { t = "" }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		/^[[:space:]]*listen:[[:space:]]/ {
+			if (t !~ /_server$/) next
+			v = scalar($0, "listen")
 			n = split(v, parts, ":")
-			if (t ~ /_server$/ && parts[n] ~ /^[0-9]+$/ &&
-			    parts[n] + 0 > 0 && parts[n] + 0 < 65536) {
+			if (parts[n] ~ /^[0-9]+$/ && parts[n] + 0 > 0 && parts[n] + 0 < 65536) {
 				print parts[n] + 0
 				exit
 			}
@@ -206,12 +215,20 @@ detect_listener_port() {
 detect_listener_server() {
 	[ -r "$CONFIG_PATH" ] || return 1
 	awk '
-		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
-		/listen:[[:space:]]/ {
-			v = $NF
-			gsub(/"/, "", v)
+		function scalar(line, key,   v) {
+			v = line
+			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			return v
+		}
+		/^[^[:space:]#]/ { t = ""; next }
+		/^[[:space:]]*-[[:space:]]/ { t = "" }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		/^[[:space:]]*listen:[[:space:]]/ {
 			if (t !~ /_server$/) next
-			host = v
+			host = scalar($0, "listen")
 			sub(/:[0-9]+$/, "", host)       # drop the trailing :port
 			gsub(/^\[|\]$/, "", host)        # strip IPv6 brackets
 			if (host == "" || host == "0.0.0.0" || host == "::" || host == "*")
@@ -349,6 +366,10 @@ build_jobs() {
 				next
 			if ($0 ~ /[^A-Za-z0-9._-]/)
 				next
+			if (substr($0, 1, 1) == "-" || substr($0, 1, 1) == ".")
+				next
+			if (index($0, "..") > 0 || length($0) > 253)
+				next
 			print tolower($0)
 		}
 	' "$PREWARM_FILE" 2>/dev/null | sort -u | awk '{ print "A " $0; print "AAAA " $0; print "HTTPS " $0 }'
@@ -368,6 +389,9 @@ run_query_job() {
 	qtype="$1"
 	name="$2"
 	err_file="$3"
+	case "$qtype" in A|AAAA|HTTPS) ;; *) return 1 ;; esac
+	case "$name" in ''|-*|.*|*..*|*[!A-Za-z0-9._-]*) return 1 ;; esac
+	case "$PORT" in ''|*[!0-9]*) return 1 ;; esac
 	tcp_flag=""
 	[ "$ACTIVE_PROTOCOL" = "tcp" ] && tcp_flag="+tcp"
 	dig +time="$PREWARM_QUERY_TIMEOUT" +tries="$PREWARM_RETRIES" \

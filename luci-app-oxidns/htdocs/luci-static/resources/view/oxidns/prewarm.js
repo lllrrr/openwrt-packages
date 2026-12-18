@@ -1,4 +1,5 @@
 'require view';
+'require view.oxidns.shell as shell';
 'require view.oxidns.parts.prewarm as panel';
 
 // Compatibility shim: the panel logic lives in parts/prewarm.js so it can
@@ -9,7 +10,7 @@ return view.extend({
 		return panel.load();
 	},
 	render: function(data) {
-		return panel.render(data);
+		return shell.wrap('config', panel.render(data));
 	},
 	handleSaveApply: null,
 	handleSave: null,

@@ -624,7 +624,7 @@ function filterBar() {
 		E('option', { 'value': '1000' }, '1000')
 	]);
 	limitSel.value = String(state.limit);
-	bar.appendChild(filterLabel('行数'));
+	bar.appendChild(filterLabel(_('Rows')));
 	bar.appendChild(limitSel);
 
 	bar.appendChild(controlButton(_('Reset'), resetFilters, 'neutral'));

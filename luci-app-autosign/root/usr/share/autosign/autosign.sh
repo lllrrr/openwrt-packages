@@ -1,6 +1,7 @@
 #!/bin/sh
 
 LOG_FILE="/var/log/autosign.log"
+STATUS_FILE="/tmp/autosign_status.txt"
 MAX_LOG_LINES=300
 CONFIG_NAME="autosign"
 
@@ -23,6 +24,29 @@ rotate_log() {
 	fi
 }
 
+json_escape() {
+	printf '%s' "$1" | tr '\r' ' ' | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s%s", (NR>1 ? "\\n" : ""), $0}'
+}
+
+curl_cfg_escape() {
+	printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+update_task_status() {
+	local section="$1"
+	local status="$2"
+	local now=$(date "+%m-%d %H:%M")
+	local tmp_status="${STATUS_FILE}.tmp.$$"
+
+	if [ -f "$STATUS_FILE" ]; then
+		grep -v "^${section}|" "$STATUS_FILE" > "$tmp_status" 2>/dev/null || true
+	else
+		: > "$tmp_status"
+	fi
+	printf '%s|%s|%s\n' "$section" "$status" "$now" >> "$tmp_status"
+	mv "$tmp_status" "$STATUS_FILE" 2>/dev/null || rm -f "$tmp_status"
+}
+
 send_notify() {
 	local title="$1"
 	local content="$2"
@@ -38,21 +62,28 @@ send_notify() {
 	local has_curl=0
 	command -v curl >/dev/null 2>&1 && has_curl=1
 
+	local j_title j_content j_token
+	j_title=$(json_escape "$title")
+	j_content=$(json_escape "$content")
+	j_token=$(json_escape "$token")
+
 	case "$notify_type" in
 		pushplus)
+			local payload="{\"token\":\"$j_token\",\"title\":\"$j_title\",\"content\":\"$j_content\",\"template\":\"txt\"}"
 			if [ "$has_curl" -eq 1 ]; then
 				curl -s -k -m 10 -X POST "http://www.pushplus.plus/send" \
 					-H "Content-Type: application/json" \
-					-d "{\"token\":\"$token\",\"title\":\"$title\",\"content\":\"$content\",\"template\":\"txt\"}" >/dev/null 2>&1
+					--data-raw "$payload" >/dev/null 2>&1
 			else
-				wget -q -O /dev/null --post-data "{\"token\":\"$token\",\"title\":\"$title\",\"content\":\"$content\",\"template\":\"txt\"}" \
+				wget -q -O /dev/null --post-data "$payload" \
 					--header "Content-Type: application/json" "http://www.pushplus.plus/send" 2>/dev/null
 			fi
 			;;
 		serverchan)
 			if [ "$has_curl" -eq 1 ]; then
 				curl -s -k -m 10 -X POST "https://sctapi.ftqq.com/${token}.send" \
-					-d "title=${title}&desp=${content}" >/dev/null 2>&1
+					--data-urlencode "title=$title" \
+					--data-urlencode "desp=$content" >/dev/null 2>&1
 			else
 				wget -q -O /dev/null --no-check-certificate --post-data "title=${title}&desp=${content}" \
 					"https://sctapi.ftqq.com/${token}.send" 2>/dev/null
@@ -60,9 +91,13 @@ send_notify() {
 			;;
 		telegram)
 			if [ -n "$secret" ]; then
+				local tg_text="${title}
+
+${content}"
 				if [ "$has_curl" -eq 1 ]; then
 					curl -s -k -m 10 -X POST "https://api.telegram.org/bot${token}/sendMessage" \
-						-d "chat_id=${secret}&text=${title}%0A%0A${content}" >/dev/null 2>&1
+						--data-urlencode "chat_id=$secret" \
+						--data-urlencode "text=$tg_text" >/dev/null 2>&1
 				else
 					wget -q -O /dev/null --no-check-certificate --post-data "chat_id=${secret}&text=${title}%0A%0A${content}" \
 						"https://api.telegram.org/bot${token}/sendMessage" 2>/dev/null
@@ -70,22 +105,25 @@ send_notify() {
 			fi
 			;;
 		bark)
-			local encoded_title=$(echo "$title" | tr ' ' '+')
-			local encoded_content=$(echo "$content" | tr ' ' '+')
 			if [ "$has_curl" -eq 1 ]; then
-				curl -s -k -m 10 "https://api.day.app/${token}/${encoded_title}/${encoded_content}" >/dev/null 2>&1
+				curl -s -k -m 10 -X POST "https://api.day.app/${token}/" \
+					--data-urlencode "title=$title" \
+					--data-urlencode "body=$content" >/dev/null 2>&1
 			else
+				local encoded_title=$(printf '%s' "$title" | tr ' ' '+')
+				local encoded_content=$(printf '%s' "$content" | tr ' ' '+')
 				wget -q -O /dev/null --no-check-certificate "https://api.day.app/${token}/${encoded_title}/${encoded_content}" 2>/dev/null
 			fi
 			;;
 		webhook)
+			local wh_payload="{\"title\":\"$j_title\",\"message\":\"$j_content\"}"
 			if [ "$has_curl" -eq 1 ]; then
 				curl -s -k -m 10 -X POST "$token" \
 					-H "Content-Type: application/json" \
-					-d "{\"title\":\"$title\",\"message\":\"$content\"}" >/dev/null 2>&1
+					--data-raw "$wh_payload" >/dev/null 2>&1
 			else
 				wget -q -O /dev/null --no-check-certificate --header "Content-Type: application/json" \
-					--post-data "{\"title\":\"$title\",\"message\":\"$content\"}" "$token" 2>/dev/null
+					--post-data "$wh_payload" "$token" 2>/dev/null
 			fi
 			;;
 	esac
@@ -100,14 +138,20 @@ execute_http_task() {
 	local cookie="$6"
 	local data="$7"
 	local match_keyword="$8"
-	local retry_count="$9"
-	local retry_interval="${10:-10}"
+	local fail_keyword="$9"
+	local retry_count="${10}"
+	local retry_interval="${11:-10}"
 
 	[ -z "$method" ] && method="GET"
 	[ -z "$retry_count" ] && retry_count=1
 
+	if [ -z "$url" ]; then
+		log "[$name] 未填写请求 URL，跳过"
+		return 1
+	fi
+
 	local attempt=1
-	local success=0
+	local status_code=1
 
 	while [ "$attempt" -le "$retry_count" ]; do
 		log "[$name] 发送请求 ($attempt/$retry_count)"
@@ -115,68 +159,96 @@ execute_http_task() {
 		local has_curl=0
 		command -v curl >/dev/null 2>&1 && has_curl=1
 
-		local full_resp=""
 		local exit_code=0
 		local http_code=""
 		local resp_body=""
+		local tmp_base="/tmp/autosign_req.$$"
+		local tmp_cfg="${tmp_base}.cfg"
+		local tmp_body="${tmp_base}.body"
+		local tmp_resp="${tmp_base}.resp"
 
 		if [ "$has_curl" -eq 1 ]; then
-			local curl_cmd="curl -s -S -k -L -m 30 -X $method"
+			{
+				echo "silent"
+				echo "show-error"
+				echo "insecure"
+				echo "location"
+				echo "max-time = 30"
+				echo "request = \"$(curl_cfg_escape "$method")\""
 
-			if [ -n "$cookie" ]; then
-				curl_cmd="$curl_cmd -H 'Cookie: $cookie'"
-			fi
-
-			if [ -n "$headers" ]; then
-				local old_ifs="$IFS"
-				IFS='
-'
-				for h in $headers; do
-					[ -n "$h" ] && curl_cmd="$curl_cmd -H '$h'"
-				done
-				IFS="$old_ifs"
-			fi
-
-			if [ "$method" = "POST" ] || [ "$method" = "PUT" ]; then
-				if [ -n "$data" ]; then
-					curl_cmd="$curl_cmd --data '$data'"
+				if [ -n "$cookie" ]; then
+					echo "header = \"Cookie: $(curl_cfg_escape "$cookie")\""
 				fi
-			fi
 
-			curl_cmd="$curl_cmd -w '\nHTTP_CODE:%{http_code}' '$url'"
-
-			full_resp=$(eval "$curl_cmd" 2>&1)
-			exit_code=$?
-
-			http_code=$(echo "$full_resp" | grep -o 'HTTP_CODE:[0-9]*' | cut -d: -f2)
-			resp_body=$(echo "$full_resp" | sed 's/HTTP_CODE:[0-9]*$//')
-		else
-			# 无 curl 时回退到 wget
-			local wget_cmd="wget -q -O - --no-check-certificate --timeout=30"
-
-			if [ -n "$cookie" ]; then
-				wget_cmd="$wget_cmd --header 'Cookie: $cookie'"
-			fi
-
-			if [ -n "$headers" ]; then
-				local old_ifs="$IFS"
-				IFS='
+				if [ -n "$headers" ]; then
+					local old_ifs="$IFS"
+					IFS='
 '
-				for h in $headers; do
-					[ -n "$h" ] && wget_cmd="$wget_cmd --header '$h'"
-				done
-				IFS="$old_ifs"
-			fi
+					for h in $headers; do
+						h=$(printf '%s' "$h" | tr -d '\r')
+						[ -z "$h" ] && continue
+						local h_lower=$(printf '%s' "$h" | tr 'A-Z' 'a-z')
+						case "$h_lower" in
+							accept-encoding:*) continue ;;
+						esac
+						echo "header = \"$(curl_cfg_escape "$h")\""
+					done
+					IFS="$old_ifs"
+				fi
+
+				echo "url = \"$(curl_cfg_escape "$url")\""
+			} > "$tmp_cfg"
 
 			if [ "$method" = "POST" ] || [ "$method" = "PUT" ]; then
 				if [ -n "$data" ]; then
-					wget_cmd="$wget_cmd --post-data '$data'"
+					printf '%s' "$data" > "$tmp_body"
+					http_code=$(curl -K "$tmp_cfg" --data-binary "@$tmp_body" -o "$tmp_resp" -w '%{http_code}' 2>"${tmp_base}.err")
+					exit_code=$?
 				else
-					wget_cmd="$wget_cmd --post-data ''"
+					http_code=$(curl -K "$tmp_cfg" -o "$tmp_resp" -w '%{http_code}' 2>"${tmp_base}.err")
+					exit_code=$?
 				fi
+			else
+				http_code=$(curl -K "$tmp_cfg" -o "$tmp_resp" -w '%{http_code}' 2>"${tmp_base}.err")
+				exit_code=$?
 			fi
 
-			resp_body=$(eval "$wget_cmd '$url'" 2>&1)
+			if [ -f "$tmp_resp" ]; then
+				resp_body=$(cat "$tmp_resp" 2>/dev/null)
+			fi
+			if [ "$exit_code" -ne 0 ] && [ -s "${tmp_base}.err" ]; then
+				resp_body=$(cat "${tmp_base}.err" 2>/dev/null)
+			fi
+			rm -f "$tmp_cfg" "$tmp_body" "$tmp_resp" "${tmp_base}.err"
+		else
+			# 无 curl 时回退到 wget，使用位置参数避免 eval
+			set -- -q -O - --no-check-certificate --timeout=30
+
+			if [ -n "$cookie" ]; then
+				set -- "$@" --header "Cookie: $cookie"
+			fi
+
+			if [ -n "$headers" ]; then
+				local old_ifs="$IFS"
+				IFS='
+'
+				for h in $headers; do
+					h=$(printf '%s' "$h" | tr -d '\r')
+					[ -z "$h" ] && continue
+					local h_lower=$(printf '%s' "$h" | tr 'A-Z' 'a-z')
+					case "$h_lower" in
+						accept-encoding:*) continue ;;
+					esac
+					set -- "$@" --header "$h"
+				done
+				IFS="$old_ifs"
+			fi
+
+			if [ "$method" = "POST" ] || [ "$method" = "PUT" ]; then
+				set -- "$@" --post-data "$data"
+			fi
+
+			resp_body=$(wget "$@" "$url" 2>&1)
 			exit_code=$?
 			if [ "$exit_code" -eq 0 ]; then
 				http_code=200
@@ -185,13 +257,19 @@ execute_http_task() {
 			fi
 		fi
 
-		local body_snippet=$(echo "$resp_body" | head -c 200 | tr '\r\n' ' ')
+		local body_snippet=$(printf '%s' "$resp_body" | head -c 200 | tr '\r\n' ' ')
 
 		if [ "$exit_code" -eq 0 ] && [ -n "$http_code" ]; then
+			if [ -n "$fail_keyword" ] && printf '%s' "$resp_body" | grep -qF "$fail_keyword"; then
+				log "[$name] 命中失效关键词，疑似 Cookie 已过期 (HTTP $http_code)"
+				[ -n "$body_snippet" ] && log "[$name] 响应: $body_snippet"
+				status_code=2
+				break
+			fi
+
 			local is_keyword_matched=1
 			if [ -n "$match_keyword" ]; then
-				echo "$resp_body" | grep -q "$match_keyword"
-				if [ $? -ne 0 ]; then
+				if ! printf '%s' "$resp_body" | grep -qF "$match_keyword"; then
 					is_keyword_matched=0
 				fi
 			fi
@@ -199,7 +277,7 @@ execute_http_task() {
 			if [ "$http_code" -ge 200 ] && [ "$http_code" -lt 400 ] && [ "$is_keyword_matched" -eq 1 ]; then
 				log "[$name] 成功 (HTTP $http_code)"
 				[ -n "$body_snippet" ] && log "[$name] 响应: $body_snippet"
-				success=1
+				status_code=0
 				break
 			else
 				log "[$name] 校验未通过 (HTTP $http_code, 关键词匹配=$is_keyword_matched)"
@@ -207,6 +285,7 @@ execute_http_task() {
 			fi
 		else
 			log "[$name] 请求异常 (exit=$exit_code, HTTP=$http_code)"
+			[ -n "$body_snippet" ] && log "[$name] 错误: $body_snippet"
 		fi
 
 		if [ "$attempt" -lt "$retry_count" ]; then
@@ -216,7 +295,7 @@ execute_http_task() {
 		attempt=$((attempt + 1))
 	done
 
-	return $((1 - success))
+	return "$status_code"
 }
 
 execute_script_task() {
@@ -230,7 +309,7 @@ execute_script_task() {
 	fi
 
 	log "[$name] 执行脚本"
-	local script_out=$(eval "$script_cmd" 2>&1)
+	local script_out=$(sh -c "$script_cmd" 2>&1)
 	local exit_code=$?
 
 	if [ "$exit_code" -eq 0 ]; then
@@ -246,10 +325,13 @@ execute_script_task() {
 
 run_task() {
 	local section="$1"
-	local enabled name type url method headers cookie data match_keyword script_cmd
+	local force_enabled="$2"
+	local enabled name type url method headers cookie data match_keyword fail_keyword script_cmd
 
 	config_get_bool enabled "$section" enabled 0
-	[ "$enabled" -ne 1 ] && return 0
+	if [ "$force_enabled" != "1" ] && [ "$enabled" -ne 1 ]; then
+		return 0
+	fi
 
 	config_get name "$section" name "$section"
 	config_get type "$section" type "http"
@@ -259,13 +341,14 @@ run_task() {
 	config_get cookie "$section" cookie ""
 	config_get data "$section" data ""
 	config_get match_keyword "$section" match_keyword ""
+	config_get fail_keyword "$section" fail_keyword ""
 	config_get script_cmd "$section" script_cmd ""
 
 	TOTAL_TASKS=$((TOTAL_TASKS + 1))
 
 	local result=0
 	if [ "$type" = "http" ]; then
-		execute_http_task "$section" "$name" "$url" "$method" "$headers" "$cookie" "$data" "$match_keyword" "$RETRY_COUNT" "$RETRY_INTERVAL"
+		execute_http_task "$section" "$name" "$url" "$method" "$headers" "$cookie" "$data" "$match_keyword" "$fail_keyword" "$RETRY_COUNT" "$RETRY_INTERVAL"
 		result=$?
 	elif [ "$type" = "script" ]; then
 		execute_script_task "$section" "$name" "$script_cmd"
@@ -274,10 +357,20 @@ run_task() {
 
 	if [ "$result" -eq 0 ]; then
 		SUCCESS_TASKS=$((SUCCESS_TASKS + 1))
-		SUMMARY_MSG="${SUMMARY_MSG}\n- $name: 成功"
+		update_task_status "$section" "ok"
+		SUMMARY_MSG="${SUMMARY_MSG}
+- ${name}: 成功"
+	elif [ "$result" -eq 2 ]; then
+		FAILED_TASKS=$((FAILED_TASKS + 1))
+		EXPIRED_TASKS=$((EXPIRED_TASKS + 1))
+		update_task_status "$section" "expired"
+		SUMMARY_MSG="${SUMMARY_MSG}
+- ${name}: 失败 (疑似 Cookie 已失效)"
 	else
 		FAILED_TASKS=$((FAILED_TASKS + 1))
-		SUMMARY_MSG="${SUMMARY_MSG}\n- $name: 失败"
+		update_task_status "$section" "fail"
+		SUMMARY_MSG="${SUMMARY_MSG}
+- ${name}: 失败"
 	fi
 }
 
@@ -294,7 +387,7 @@ do_run() {
 
 	config_load "$CONFIG_NAME"
 
-	local global_enabled random_delay notify_type notify_token notify_secret
+	local global_enabled random_delay notify_type notify_token notify_secret notify_on_fail
 	config_get_bool global_enabled global enabled 0
 	config_get random_delay global random_delay 0
 	config_get RETRY_COUNT global retry_count 3
@@ -302,15 +395,33 @@ do_run() {
 	config_get notify_type global notify_type "none"
 	config_get notify_token global notify_token ""
 	config_get notify_secret global notify_secret ""
+	config_get_bool notify_on_fail global notify_on_fail 0
 
 	if [ "$force_mode" != "force" ] && [ "$global_enabled" -ne 1 ]; then
 		log "总开关未启用，跳过本次执行"
 		exit 0
 	fi
 
+	TOTAL_TASKS=0
+	SUCCESS_TASKS=0
+	FAILED_TASKS=0
+	EXPIRED_TASKS=0
+	SUMMARY_MSG=""
+
 	if [ "$target_task" != "all" ]; then
 		local task_name
-		config_get task_name "$target_task" name "$target_task"
+		config_get task_name "$target_task" name ""
+		if [ -z "$task_name" ]; then
+			# 判断 section 是否存在（即使没填 name）
+			local task_type
+			config_get task_type "$target_task" type ""
+			if [ -z "$task_type" ]; then
+				log "任务 [$target_task] 不存在，请先保存并应用配置"
+				exit 1
+			fi
+			task_name="$target_task"
+		fi
+
 		log "开始执行任务 [$task_name]"
 
 		if [ "$force_mode" != "force" ] && [ "$random_delay" -gt 0 ]; then
@@ -320,23 +431,23 @@ do_run() {
 			sleep "$delay"
 		fi
 
-		TOTAL_TASKS=0
-		SUCCESS_TASKS=0
-		FAILED_TASKS=0
-		SUMMARY_MSG=""
-
-		run_task "$target_task"
+		local force_single=0
+		[ "$force_mode" = "force" ] && force_single=1
+		run_task "$target_task" "$force_single"
 
 		if [ "$TOTAL_TASKS" -eq 0 ]; then
-			log "[$task_name] 任务不存在或未启用"
+			log "[$task_name] 任务未启用"
 		else
 			local status_str="失败"
 			[ "$SUCCESS_TASKS" -gt 0 ] && status_str="成功"
+			[ "$EXPIRED_TASKS" -gt 0 ] && status_str="Cookie 失效"
 			log "任务 [$task_name] 结束: $status_str"
 
-			local notify_title="OpenWrt 签到: $task_name ($status_str)"
-			local notify_content="任务 $task_name 执行结束: $status_str$(echo -e "$SUMMARY_MSG")"
-			send_notify "$notify_title" "$notify_content" "$notify_type" "$notify_token" "$notify_secret"
+			if [ "$notify_on_fail" -ne 1 ] || [ "$FAILED_TASKS" -gt 0 ]; then
+				local notify_title="OpenWrt 签到: $task_name ($status_str)"
+				local notify_content="任务 $task_name 执行结束: $status_str${SUMMARY_MSG}"
+				send_notify "$notify_title" "$notify_content" "$notify_type" "$notify_token" "$notify_secret"
+			fi
 		fi
 	else
 		log "开始执行全部任务"
@@ -348,11 +459,6 @@ do_run() {
 			sleep "$delay"
 		fi
 
-		TOTAL_TASKS=0
-		SUCCESS_TASKS=0
-		FAILED_TASKS=0
-		SUMMARY_MSG=""
-
 		config_foreach run_task task
 
 		if [ "$TOTAL_TASKS" -eq 0 ]; then
@@ -360,23 +466,51 @@ do_run() {
 		else
 			log "全部任务完成: 共 $TOTAL_TASKS 个，成功 $SUCCESS_TASKS，失败 $FAILED_TASKS"
 
-			local notify_title="OpenWrt 签到汇总"
-			local notify_content="共 $TOTAL_TASKS 个任务，成功 $SUCCESS_TASKS，失败 $FAILED_TASKS$(echo -e "$SUMMARY_MSG")"
-			send_notify "$notify_title" "$notify_content" "$notify_type" "$notify_token" "$notify_secret"
+			if [ "$notify_on_fail" -ne 1 ] || [ "$FAILED_TASKS" -gt 0 ]; then
+				local notify_title="OpenWrt 签到汇总"
+				[ "$EXPIRED_TASKS" -gt 0 ] && notify_title="OpenWrt 签到提醒 (有 Cookie 失效)"
+				local notify_content="共 $TOTAL_TASKS 个任务，成功 $SUCCESS_TASKS，失败 $FAILED_TASKS${SUMMARY_MSG}"
+				send_notify "$notify_title" "$notify_content" "$notify_type" "$notify_token" "$notify_secret"
+			fi
 		fi
 	fi
+}
+
+do_testnotify() {
+	rotate_log
+	config_load "$CONFIG_NAME"
+
+	local notify_type notify_token notify_secret
+	config_get notify_type global notify_type "none"
+	config_get notify_token global notify_token ""
+	config_get notify_secret global notify_secret ""
+
+	if [ -z "$notify_type" ] || [ "$notify_type" = "none" ]; then
+		log "未启用消息推送渠道"
+		exit 1
+	fi
+	if [ -z "$notify_token" ]; then
+		log "未配置推送 Token / URL"
+		exit 1
+	fi
+
+	send_notify "OpenWrt 定时签到测试" "消息推送配置正常，发送时间: $(date '+%Y-%m-%d %H:%M:%S')" "$notify_type" "$notify_token" "$notify_secret"
+	log "测试推送已发送 ($notify_type)"
 }
 
 case "$1" in
 	run)
 		do_run "$2" "$3"
 		;;
+	testnotify)
+		do_testnotify
+		;;
 	clearlog)
-		echo "" > "$LOG_FILE"
+		: > "$LOG_FILE"
 		log "日志已清空"
 		;;
 	*)
-		echo "Usage: $0 {run [task_id|all] [force]|clearlog}"
+		echo "Usage: $0 {run [task_id|all] [force]|testnotify|clearlog}"
 		exit 1
 		;;
 esac

@@ -4,7 +4,8 @@
 		"read": {
 			"uci": [ "autosign" ],
 			"file": {
-				"/var/log/autosign.log": [ "read" ]
+				"/var/log/autosign.log": [ "read" ],
+				"/tmp/autosign_status.txt": [ "read" ]
 			}
 		},
 		"write": {

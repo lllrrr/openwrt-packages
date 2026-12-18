@@ -1,0 +1,8 @@
+{
+  "admin/services/cnsplit": {
+    "title": "IPv4 国内分流",
+    "order": 55,
+    "action": { "type": "view", "path": "cnsplit" },
+    "depends": { "acl": ["luci-app-cnsplit"] }
+  }
+}

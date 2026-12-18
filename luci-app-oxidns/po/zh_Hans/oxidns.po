@@ -13,9 +13,6 @@ msgstr ""
 msgid "  - running"
 msgstr " · 运行中"
 
-msgid "  and  "
-msgstr " 且 "
-
 msgid "  domains - sampled  "
 msgstr " 个域名 · 采样 "
 
@@ -67,23 +64,11 @@ msgstr " 已重载"
 msgid " Restored  "
 msgstr " 已恢复 "
 
-msgid " all matching "
-msgstr " 中所有匹配"
-
 msgid " cache entries"
 msgstr " 条缓存条目"
 
-msgid " currently visible "
-msgstr " 中当前可见的 "
-
 msgid " entries"
 msgstr " 条"
-
-msgid " entries (applied: domain "
-msgstr " 条条目（已应用域名 "
-
-msgid " entries (including not-yet-loaded ones); type/status filters do not apply in this mode and this cannot be undone."
-msgstr " 的条目（含尚未加载的条目），类型/状态筛选在此模式下不适用，无法撤销。"
 
 msgid " entries; total "
 msgstr " 条；共 "
@@ -148,18 +133,6 @@ msgstr "%s 次管线超时"
 msgid "%s, %s"
 msgstr "%s，%s"
 
-msgid "), delete only these entries; this cannot be undone."
-msgstr "），仅删除这些条目，无法撤销。"
-
-msgid ", answer IP "
-msgstr "、应答 IP "
-
-msgid ", status "
-msgstr "、状态 "
-
-msgid ", type "
-msgstr "、类型 "
-
 msgid "."
 msgstr "」的全部动态规则。"
 
@@ -192,6 +165,9 @@ msgstr "5353"
 
 msgid "6 hours"
 msgstr "6 小时"
+
+msgid "A delete is already in progress; please wait"
+msgstr "已有删除操作正在进行，请稍候"
 
 msgid "A new OxiDNS core release is available."
 msgstr "有新的 OxiDNS 内核版本可用。"
@@ -310,11 +286,14 @@ msgstr "应答 IP "
 msgid "Answer IP (exact)"
 msgstr "应答 IP（精确）"
 
-msgid "Answer IP is \""
-msgstr "应答 IP 为「"
-
 msgid "Any"
 msgstr "不限"
+
+msgid "Applied filters: domain \"%s\", answer IP \"%s\", type \"%s\", status \"%s\", expired \"%s\"."
+msgstr "已应用筛选：域名“%s”、应答 IP“%s”、类型“%s”、状态“%s”、到期项“%s”。"
+
+msgid "Applied filters: domain contains \"%s\", answer IP \"%s\"."
+msgstr "已应用筛选：域名包含“%s”、应答 IP“%s”。"
 
 msgid "Applies when probing config.yaml upstreams."
 msgstr "仅在探测 config.yaml 中的上游时生效。"
@@ -424,6 +403,9 @@ msgstr "缓存条目数"
 msgid "Cache expiry / insert / entries"
 msgstr "缓存过期 / 插入 / 条目"
 
+msgid "Cache find / hit / miss"
+msgstr "缓存查找 / 命中 / 未命中"
+
 msgid "Cache hit"
 msgstr "缓存命中"
 
@@ -433,11 +415,8 @@ msgstr "缓存命中明细"
 msgid "Cache lazy refresh"
 msgstr "缓存懒刷新"
 
-msgid "Cache find / hit / miss"
-msgstr "缓存查找 / 命中 / 未命中"
-
-msgid "Cache management (browse / delete by domain / flush) is unified under Insights - Domains - Cache entries"
-msgstr "缓存管理（浏览 / 按域名删除 / 清空）已统一到「洞察 → 域名 → 缓存条目」"
+msgid "Cache management (browse / delete by domain / flush) is unified under Metrics - Domains - Cache entries"
+msgstr "缓存管理（浏览 / 按域名删除 / 清空）已统一到「指标 → 域名 → 缓存条目」"
 
 msgid "Cache skips (reason)"
 msgstr "缓存跳过（reason）"
@@ -721,6 +700,9 @@ msgstr "删除配置文件"
 msgid "Delete failed: "
 msgstr "删除失败："
 
+msgid "Delete filtered cache from plugin \"%s\"?"
+msgstr "从插件“%s”删除筛选出的缓存？"
+
 msgid "Delete filtered cache?"
 msgstr "按筛选删除缓存？"
 
@@ -786,9 +768,6 @@ msgstr "域名 "
 
 msgid "Domain contains"
 msgstr "域名包含"
-
-msgid "Domain contains \""
-msgstr "域名包含「"
 
 msgid "Domains"
 msgstr "域名"
@@ -970,8 +949,9 @@ msgstr "立即拉取 Geo 等数据文件，成功后再替换目标文件。"
 msgid "Filter ads / security blocks in the domain list"
 msgstr "在域名列表筛选广告 / 安全拦截"
 
-msgid "Fingerprint"
-msgstr "指纹"
+msgid "Filter changes are still loading; please wait before deleting"
+msgstr "筛选条件仍在加载中，请等待加载完成后再删除"
+
 
 msgid "Firmware pinned release"
 msgstr "固件固定版本"
@@ -1233,6 +1213,12 @@ msgstr "已迁移到凭据文件。"
 
 msgid "Missing wanted answer"
 msgstr "应答缺目标记录"
+
+msgid "Mode: delete all server-side matching entries, including not-yet-loaded ones."
+msgstr "模式：删除服务端所有匹配条目，包括尚未加载的条目。"
+
+msgid "Mode: delete only the %s currently visible, loaded entries."
+msgstr "模式：仅删除当前可见的 %s 条已加载条目。"
 
 msgid "More filters and cache management"
 msgstr "更多筛选与缓存管理"
@@ -1750,6 +1736,9 @@ msgstr "分流标记加载失败："
 msgid "Routing share (exclusive)"
 msgstr "分流占比（互斥）"
 
+msgid "Rows"
+msgstr "行数"
+
 msgid "Rule changes affect only the runtime set; clearing does not write back to the config file."
 msgstr "规则修改仅作用于运行时集合；清空的规则不写回配置文件。"
 
@@ -2125,11 +2114,14 @@ msgstr "工作目录无效。"
 msgid "They are shown once. Copy them before closing this dialog."
 msgstr "仅显示一次。关闭窗口前请复制。"
 
+msgid "This cannot be undone."
+msgstr "此操作无法撤销。"
+
 msgid "This clears every cached entry in “%s”; later queries will reach the upstream again."
 msgstr "将清空「%s」的所有缓存条目，后续查询会重新访问上游。"
 
-msgid "This page shows plugin status only; go to Insights for cache operations."
-msgstr "本页仅展示插件状态，缓存操作请前往洞察页。"
+msgid "This page shows plugin status only; go to Metrics for cache operations."
+msgstr "本页仅展示插件状态，缓存操作请前往指标页。"
 
 msgid "This plugin has no configured downloads"
 msgstr "该插件没有配置下载项"
@@ -2154,6 +2146,12 @@ msgstr "时间"
 
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr "使用 dial_addr %s 超时；已去掉钉住的 IP 重试。"
+
+msgid "Too many entries selected (%s); narrow the filter to at most 500"
+msgstr "选中条目过多（%s 条）；请缩小筛选范围至最多 500 条"
+
+msgid "Too many entries; narrow the filter to at most 500"
+msgstr "条目过多；请缩小筛选范围至最多 500 条"
 
 msgid "Top domains"
 msgstr "热门域名"
@@ -2352,9 +2350,6 @@ msgstr "WebUI 仅监听 loopback。请把 HTTP 监听地址配置为局域网可
 
 msgid "When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting."
 msgstr "关闭后，LuCI 日志页不再显示新的运行日志；修改后需重启 OxiDNS 服务。"
-
-msgid "Will delete from cache plugin "
-msgstr "将删除缓存插件 "
 
 msgid "Working directory"
 msgstr "工作目录"

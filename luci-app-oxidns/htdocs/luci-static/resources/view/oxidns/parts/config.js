@@ -432,6 +432,10 @@ function saveYaml(restart) {
 		restart
 	], function(result) {
 		markSaved(result);
+		/* Runtime plugin list is memoised in the Plugins panel; the config just
+		 * changed, so let it re-read on next use. */
+		if (typeof window !== 'undefined')
+			window.dispatchEvent(new CustomEvent('oxidns-config-changed'));
 		return saveMessage(result);
 	}, function() {
 		showConflict(!!restart);
@@ -489,7 +493,7 @@ return baseclass.extend({
 						_('Install the OxiDNS core before editing the configuration.')),
 					E('a', {
 						'class': 'btn cbi-button cbi-button-action',
-						'href': L.url('admin/services/oxidns/data') + '#core'
+						'href': L.url('admin/services/oxidns/config') + '#core'
 					}, _('Install Core'))
 				])
 			]);

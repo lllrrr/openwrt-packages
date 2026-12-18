@@ -4,12 +4,12 @@ OpenWrt 定时自动签到 LuCI 插件。纯 Shell + UCI + LuCI JS 实现，不�
 
 ## 功能
 
-- 多任务独立定时：每个任务单独设置每天的执行时间（小时、分钟），互不影响
-- HTTP 与脚本任务：支持 GET/POST/PUT、自定义 Headers、Cookie、Body、成功关键词匹配，也支持执行本地 Shell 命令或脚本
-- 导入 cURL / HTTP 报文：从浏览器开发者工具复制的 cURL（bash / cmd / PowerShell）或原始 HTTP 请求报文可直接粘贴解析为任务
+- 多任务独立定时：每个任务单独设置每天的执行时间（小时、分钟），也支持填写自定义 5 段 Cron 表达式
+- HTTP 与脚本任务：支持 GET/POST/PUT、自定义 Headers、Cookie、Body、成功关键词与 Cookie 失效关键词校验，也支持执行本地 Shell 命令或脚本
+- 导入 cURL / HTTP 报文：从浏览器开发者工具复制的 cURL（bash / cmd / PowerShell）或原始 HTTP 请求报文可直接粘贴解析为任务，自动过滤 `Accept-Encoding` 等冗余浏览器请求头
 - 延迟与重试：支持到点随机延迟（0~3600 秒）以及失败自动重试
-- 结果推送：支持 PushPlus、Server酱、Telegram、Bark 和自定义 Webhook
-- 页面测试与日志：可在 Web 界面手动测试任务并查看 `/var/log/autosign.log`
+- 结果推送：支持 PushPlus、Server酱、Telegram、Bark 和自定义 Webhook，支持「仅失败时推送」与测试推送
+- 状态与日志：任务列表直接显示上次运行状态与时间，支持单任务独立测试、全量测试并查看 `/var/log/autosign.log`
 
 ## 界面预览
 
@@ -30,14 +30,14 @@ OpenWrt 定时自动签到 LuCI 插件。纯 Shell + UCI + LuCI JS 实现，不�
 ### 方式一：SSH 一键安装
 
 ```sh
-wget -O /tmp/luci-app-autosign.run https://github.com/shamisen-dev/luci-app-autosign/releases/download/v1.0.0/luci-app-autosign-1.0.0.run && sh /tmp/luci-app-autosign.run install && rm -f /tmp/luci-app-autosign.run
+wget -O /tmp/luci-app-autosign.run https://github.com/shamisen-dev/luci-app-autosign/releases/download/v1.1.0/luci-app-autosign-1.1.0.run && sh /tmp/luci-app-autosign.run install && rm -f /tmp/luci-app-autosign.run
 ```
 
 > 如路由器访问 GitHub 较慢，可手动下载后再上传安装。
 
 ### 方式二：iStore 网页上传安装
 
-1. 从 [Releases](https://github.com/shamisen-dev/luci-app-autosign/releases) 下载 `luci-app-autosign-1.0.0.run`。
+1. 从 [Releases](https://github.com/shamisen-dev/luci-app-autosign/releases) 下载 `luci-app-autosign-1.1.0.run`。
 2. 进入路由器后台，打开 **iStore** -> **手动安装**，上传该文件并安装。
 3. 刷新页面后，在左侧 **服务** -> **定时签到** 中配置。
 
@@ -66,7 +66,7 @@ make package/luci-app-autosign/compile V=s
 使用安装包卸载：
 
 ```sh
-sh luci-app-autosign-1.0.0.run uninstall
+sh luci-app-autosign-1.1.0.run uninstall
 ```
 
 或者手动清理：
@@ -75,10 +75,13 @@ sh luci-app-autosign-1.0.0.run uninstall
 /etc/init.d/autosign stop 2>/dev/null
 /etc/init.d/autosign disable 2>/dev/null
 sed -i '/autosign.sh/d' /etc/crontabs/root 2>/dev/null
-rm -rf /usr/share/autosign /www/luci-static/resources/view/autosign
+rm -f /usr/share/autosign/autosign.sh
+rmdir /usr/share/autosign 2>/dev/null || true
+rm -rf /www/luci-static/resources/view/autosign
 rm -f /usr/share/luci/menu.d/luci-app-autosign.json \
       /usr/share/rpcd/acl.d/luci-app-autosign.json \
-      /etc/init.d/autosign /etc/config/autosign /var/log/autosign.log
+      /etc/init.d/autosign /etc/config/autosign \
+      /var/log/autosign.log /tmp/autosign_status.txt
 rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
 /etc/init.d/rpcd restart 2>/dev/null
 ```

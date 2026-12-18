@@ -79,14 +79,15 @@ heal_prewarm_section_id() {
 	}
 	if grep -q "^config prewarm 'prewarm'" "$cfg" 2>/dev/null; then
 		# Drop the bad block, keep the user's proper prewarm section.
-		awk -v bad="config prewarm 'main'" '
+		( umask 077; awk -v bad="config prewarm 'main'" '
 			$0 == bad { drop = 1; next }
 			/^config / { drop = 0 }
 			!drop { print }
-		' "$cfg" > "$tmp" 2>/dev/null
+		' "$cfg" > "$tmp" 2>/dev/null )
 	else
-		sed "s/^config prewarm 'main'/config prewarm 'prewarm'/" "$cfg" > "$tmp" 2>/dev/null
+		( umask 077; sed "s/^config prewarm 'main'/config prewarm 'prewarm'/" "$cfg" > "$tmp" 2>/dev/null )
 	fi
+	chmod 600 "$tmp" 2>/dev/null || true
 	if [ -s "$tmp" ] && mv -f "$tmp" "$cfg" 2>/dev/null; then
 		logger -t oxidns "migrated legacy prewarm section id"
 	else
@@ -367,9 +368,23 @@ start_service() {
 # C5: procd_send_signal succeeds even when the daemon ignores SIGHUP. Detect
 # that case (process did not restart) and fall back to a full restart so a
 # config change cannot be silently left inactive.
+# BusyBox pidof is an optional applet that many OpenWrt images omit; walk
+# /proc/*/comm instead so reload detection always has a PID to compare.
+oxidns_running_pid() {
+	local p comm
+	for p in /proc/[0-9]*; do
+		[ -r "$p/comm" ] || continue
+		comm="$(cat "$p/comm" 2>/dev/null || true)"
+		[ "$comm" = "oxidns" ] || continue
+		printf '%s\n' "${p#/proc/}"
+		return 0
+	done
+	return 1
+}
+
 reload_service() {
 	local old_pid="" new_pid="" try=""
-	old_pid="$(pidof oxidns 2>/dev/null | awk '{ print $1 }')"
+	old_pid="$(oxidns_running_pid 2>/dev/null || true)"
 	if ! procd_send_signal oxidns; then
 		logger -t oxidns -p daemon.warn "reload signal failed; restarting service"
 		/etc/init.d/oxidns restart
@@ -380,7 +395,7 @@ reload_service() {
 	while [ "$try" -lt 5 ]; do
 		try=$((try + 1))
 		sleep 1
-		new_pid="$(pidof oxidns 2>/dev/null | awk '{ print $1 }')"
+		new_pid="$(oxidns_running_pid 2>/dev/null || true)"
 		if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ]; then
 			return 0
 		fi

@@ -60,17 +60,20 @@ styles.inject();
 
 var DAY_MS = 86400000;
 
-/* Window-level event bus. Views re-render on tab switches; registering a new
- * window listener each time leaked closures and double-fired old handlers.
- * Register each event once and let the current view replace its handler. */
-var EVENTS = { 'range': null, 'recordFilter': [] };
+/* Window-level event bus. Register each window listener exactly once. Each
+ * event holds a SINGLE replaceable handler, never a growing array: pushing a
+ * handler on every render leaked old DOM/closures and let detached panels
+ * react to later filter clicks. The current owner installs itself and clears
+ * its handler on cleanup. */
+var EVENTS = { 'range': null, 'recordFilter': null };
 if (typeof window !== 'undefined') {
 	window.addEventListener('oxidns-range-change', function(ev) {
 		if (EVENTS.range)
 			EVENTS.range(ev);
 	});
 	window.addEventListener('oxidns-record-filter', function(ev) {
-		EVENTS.recordFilter.slice().forEach(function(fn) { fn(ev); });
+		if (EVENTS.recordFilter)
+			EVENTS.recordFilter(ev);
 	});
 }
 
@@ -349,8 +352,11 @@ function fqdn(name) {
 	return n ? n + '.' : '';
 }
 
+/* Recorder/core spell success as "NoError", "NOERROR" or "No Error".
+ * Normalise whitespace and case once here so every view agrees; records.js
+ * keeps an identical local copy (no shared util module in this LuCI tree). */
 function rcodeOK(rcode) {
-	return rcode === 'No Error' || rcode === 'NOERROR' || rcode === 'NoError';
+	return String(rcode || '').replace(/\s+/g, '').toUpperCase() === 'NOERROR';
 }
 
 /* recorder_records declares a fixed positional parameter list:
@@ -1170,7 +1176,12 @@ function buildDomainPanel(rangeState, initialView) {
 	var state = {
 		view: view, q: '', answerIp: '', type: '', status: '', includeExpired: false,
 		entries: [], cursor: undefined, total: 0, cacheBusy: false,
-		rows: [], sampleSize: 0, truncated: false, statsBusy: false
+		rows: [], sampleSize: 0, truncated: false, statsBusy: false,
+		/* Monotonic request tokens guard against a slow older response
+		 * overwriting a newer filter/range. pendingReload carries the latest
+		 * intent so busy never silently drops a user action. */
+		cacheSeq: 0, statsSeq: 0, cachePending: null, statsPending: false,
+		deleting: false, loadedVersion: null
 	};
 	var wrap = E('div', { 'class': 'domain-panel' });
 	var filterBar = E('div', { 'class': 'domain-filters' });
@@ -1219,8 +1230,18 @@ function buildDomainPanel(rangeState, initialView) {
 		return /nxdomain|nodata|negative/i.test(String(e.rcode || '')) ? 'negative' : 'positive';
 	}
 
+	/* The server applies qname/answer_ip before pagination; loading a fresh
+	 * filter therefore already narrows state.entries. Apply the qname fragment
+	 * locally too, so the rows shown between a keystroke and its debounced
+	 * reload never include stale domains. answer_ip has no reliable local
+	 * field on a cache row, so correctness there comes from the filterVersion
+	 * guard in deleteByFilter: deletion is refused until the newest filter has
+	 * actually been loaded. This is the single source of truth for both the
+	 * table and the delete-by-filter id list. */
 	function visibleEntries() {
+		var q = state.q.trim().toLowerCase();
 		return state.entries.filter(function(e) {
+			if (q && trimDot(e.domain || '').toLowerCase().indexOf(q) < 0) return false;
 			if (state.type && e.record_type !== state.type) return false;
 			if (state.status && entryStatus(e) !== state.status) return false;
 			if (!state.includeExpired && e.stale) return false;
@@ -1243,7 +1264,7 @@ function buildDomainPanel(rangeState, initialView) {
 			]);
 			table.appendChild(E('tr', {
 				'class': 'oxidns-clickable',
-				'click': function() { showRecordDetail({ 'qname': trimDot(e.domain) }); }
+				'click': function() { showRecordDetail({ 'qname': trimDot(e.domain), 'exact': true }); }
 			}, [
 				E('td', { 'class': 'domain-name' }, trimDot(e.domain)),
 				E('td', {}, e.record_type || '-'),
@@ -1368,41 +1389,82 @@ function buildDomainPanel(rangeState, initialView) {
 		DOM.content(foot, []);
 	}
 
-	function setBusy(busy) {
-		if (refreshBtn) refreshBtn.disabled = !!busy;
+	/* The refresh button follows the real in-flight state of BOTH views, so it
+	 * can never stay disabled after a request finishes (success or failure). */
+	function setBusy() {
+		if (refreshBtn) refreshBtn.disabled = !!(state.cacheBusy || state.statsBusy || state.deleting);
+	}
+	function filterVersion() {
+		return [ state.q, state.answerIp, state.type, state.status,
+			state.includeExpired ? '1' : '0' ].join('\u0001');
 	}
 
 	function loadCache(append, cursor) {
+		/* Capture the exact intent of this call. A newer call supersedes it via
+		 * the token, and is replayed from cachePending when this one settles. */
+		var token = ++state.cacheSeq;
+		var intent = {
+			append: !!append, cursor: cursor,
+			q: state.q.trim(), answerIp: state.answerIp.trim(),
+			type: state.type || undefined, status: state.status || undefined,
+			expired: state.includeExpired ? 'true' : undefined,
+			version: filterVersion()
+		};
 		if (state.cacheBusy) {
+			state.cachePending = intent;
 			summary.textContent = _('Loading, please wait...');
 			return;
 		}
+		runCache(intent, token);
+	}
+
+	function runCache(intent, token) {
 		state.cacheBusy = true;
-		setBusy(true);
-		if (!append) summary.textContent = _('Loading...');
-		callPluginGet('cache_entries', cacheTag, '', cursor, 100, state.q.trim(),
-			state.answerIp.trim(), state.type || undefined, state.status || undefined,
-			state.includeExpired ? 'true' : undefined).then(function(res) {
+		setBusy();
+		if (!intent.append) summary.textContent = _('Loading...');
+		callPluginGet('cache_entries', cacheTag, '', intent.cursor, 100, intent.q,
+			intent.answerIp, intent.type, intent.status, intent.expired).then(function(res) {
+			if (token !== state.cacheSeq) return; /* stale response */
 			if (res && res.ok === false) throw new Error(res.code || res.message || 'request failed');
 			var d = parseBody(res);
 			if (!d || d.ok === false || !d.entries) throw new Error((d && (d.code || d.message)) || 'no cache entries');
-			state.entries = append ? state.entries.concat(d.entries) : d.entries;
+			state.entries = intent.append ? state.entries.concat(d.entries) : d.entries;
 			state.cursor = d.next_cursor;
 			state.total = d.total_entries != null ? d.total_entries : state.entries.length;
-			state.cacheBusy = false;
-			renderCache();
+			state.loadedVersion = intent.version;
 		}).catch(function(err) {
-			state.cacheBusy = false;
+			if (token !== state.cacheSeq) return;
 			summary.textContent = _('Cache entries load failed: ') + (err && err.message ? err.message : _('unknown error'));
+		}).then(function() {
+			/* Always release the in-flight slot and replay the newest intent,
+			 * even when this response was superseded (token mismatch). Only the
+			 * visual render is gated on still being the current request. */
+			var current = token === state.cacheSeq;
+			state.cacheBusy = false;
+			setBusy();
+			if (current) renderCache();
+			var pending = state.cachePending;
+			state.cachePending = null;
+			if (pending) runCache(pending, ++state.cacheSeq);
 		});
 	}
 
 	function loadStats() {
-		if (state.statsBusy) return;
+		var token = ++state.statsSeq;
+		if (state.statsBusy) {
+			state.statsPending = true;
+			return;
+		}
+		runStats(token);
+	}
+
+	function runStats(token) {
 		state.statsBusy = true;
+		setBusy();
 		summary.textContent = _('Loading...');
 		var range = rangeState ? rangeState.get() : { since: Date.now() - DAY_MS, until: Date.now() };
 		callStats('top_qnames', range.since, range.until, undefined, undefined, 100).then(function(res) {
+			if (token !== state.statsSeq) return;
 			if (res && res.ok === false) throw new Error(res.code || res.message || 'request failed');
 			var d = parseBody(res);
 			if (!d) throw new Error('no top_qnames response');
@@ -1410,11 +1472,18 @@ function buildDomainPanel(rangeState, initialView) {
 			state.rows = d.rows || [];
 			state.sampleSize = d.sample_size || 0;
 			state.truncated = !!d.sample_truncated;
-			state.statsBusy = false;
-			renderStats();
 		}).catch(function(err) {
-			state.statsBusy = false;
+			if (token !== state.statsSeq) return;
 			summary.textContent = _('Query stats load failed: ') + (err && err.message ? err.message : _('unknown error'));
+		}).then(function() {
+			var current = token === state.statsSeq;
+			state.statsBusy = false;
+			setBusy();
+			if (current) renderStats();
+			if (state.statsPending) {
+				state.statsPending = false;
+				runStats(++state.statsSeq);
+			}
 		});
 	}
 
@@ -1444,50 +1513,76 @@ function buildDomainPanel(rangeState, initialView) {
 	}
 
 	function deleteByFilter() {
+		if (state.deleting) {
+			summary.textContent = _('A delete is already in progress; please wait');
+			return;
+		}
 		var q = state.q.trim(), ip = state.answerIp.trim();
+		if (!q && !ip && !state.type && !state.status && !state.includeExpired) {
+			summary.textContent = _('Enter a domain, answer IP or select a type/status filter before deleting');
+			return;
+		}
+		/* Never delete against stale rows. A filter change may still be inside
+		 * its debounce window, or a reload in flight; visibleEntries() would
+		 * then describe the PREVIOUS filter while the confirmation text claims
+		 * the new one. Refuse, and kick off the reload that makes it safe. */
+		if (state.cacheBusy || state.loadedVersion !== filterVersion()) {
+			summary.textContent = _('Filter changes are still loading; please wait before deleting');
+			loadCache(false, undefined);
+			return;
+		}
 		/* Type/status/expired are client-only filters (the core entries API
 		 * has no server-side equivalent). When any is active, delete exactly
 		 * the rows currently visible via their ids — what you see is what is
-		 * deleted, matching the confirmation text. Otherwise fall back to the
-		 * server-side qname/answer_ip filter, which also covers un-loaded rows. */
+		 * deleted. Otherwise use the server-side qname/answer_ip filter, which
+		 * also covers un-loaded rows. Both modes derive from this one filter. */
 		var clientFiltered = !!(state.type || state.status || state.includeExpired);
 		var visible = visibleEntries();
 		var ids = visible.map(function(e) { return e.id; })
 			.filter(function(id) { return id != null; }).join(',');
-		if (!q && !ip && !clientFiltered) {
-			summary.textContent = _('Enter a domain, answer IP or select a type/status filter before deleting');
-			return;
-		}
 		if (clientFiltered && !ids) {
 			summary.textContent = _('The current filter matches nothing; no entries to delete');
 			return;
 		}
-		var scope;
-		if (clientFiltered) {
-			scope = _('Will delete from cache plugin ') + cacheTag + _(' currently visible ') + visible.length +
-				_(' entries (applied: domain ') + (q || _('Any')) + _(', answer IP ') + (ip || _('Any')) +
-				_(', type ') + (state.type || _('All')) + _(', status ') + (state.status || _('All')) +
-				'、' + (state.includeExpired ? _('Include expired') : _('Exclude expired')) + _('), delete only these entries; this cannot be undone.');
-		} else {
-			scope = _('Will delete from cache plugin ') + cacheTag + _(' all matching ');
-			if (q) scope += _('Domain contains "') + q + '」';
-			if (q && ip) scope += _('  and  ');
-			if (ip) scope += _('Answer IP is "') + ip + '」';
-			scope += _(' entries (including not-yet-loaded ones); type/status filters do not apply in this mode and this cannot be undone.');
+		if (clientFiltered && visible.length > 500) {
+			/* rpcd rejects >500 ids; say so up front instead of letting the
+			 * request fail after the user confirmed a larger promise. */
+			summary.textContent = _('Too many entries selected (%s); narrow the filter to at most 500').format(visible.length);
+			return;
 		}
+		var scope = _('Delete filtered cache from plugin "%s"?').format(cacheTag) + '\n';
+		if (clientFiltered) {
+			scope += _('Mode: delete only the %s currently visible, loaded entries.').format(visible.length) + '\n' +
+				_('Applied filters: domain "%s", answer IP "%s", type "%s", status "%s", expired "%s".')
+					.format(q || _('Any'), ip || _('Any'), state.type || _('All'),
+						state.status || _('All'), state.includeExpired ? _('Include expired') : _('Exclude expired')) + '\n';
+		} else {
+			scope += _('Mode: delete all server-side matching entries, including not-yet-loaded ones.') + '\n' +
+				_('Applied filters: domain contains "%s", answer IP "%s".').format(q || _('Any'), ip || _('Any')) + '\n';
+		}
+		scope += _('This cannot be undone.');
 		modal.confirm(_('Delete filtered cache?'), scope, { destructive: true }).then(function(ok) {
 			if (!ok) return;
+			state.deleting = true;
+			setBusy();
 			summary.textContent = _('Deleting...');
 			callPluginMutate('cache_delete_filter', cacheTag, undefined, undefined, undefined,
 				undefined, clientFiltered ? undefined : q, clientFiltered ? undefined : ip,
 				clientFiltered ? ids : undefined).then(function(res) {
-				if (res && res.ok === false) throw new Error(res.code || res.message);
+				if (res && res.ok === false) {
+					if (res.code === 'too_many_ids')
+						throw new Error(_('Too many entries; narrow the filter to at most 500'));
+					throw new Error(res.code || res.message);
+				}
 				var d = parseBody(res);
 				if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
 				summary.textContent = _('Deleted  ') + (d.deleted_entries || 0) + _(' cache entries');
-				loadCache(false, undefined);
 			}).catch(function(err) {
 				summary.textContent = _('Delete by filter failed: ') + (err && err.message ? err.message : _('unknown error'));
+			}).then(function() {
+				state.deleting = false;
+				setBusy();
+				loadCache(false, undefined);
 			});
 		});
 	}
@@ -1563,6 +1658,7 @@ function buildAnalysis(opts) {
 	var domainHost = E('div', { 'class': 'domain-panel-host' });
 	var domain = null;
 	var recordsHost = E('div', { 'class': 'ox-analysis-records' });
+	var recordsView = null;
 	var body = E('div', { 'class': 'ox-analysis-body' }, [ domainHost, recordsHost ]);
 	var buttons = [];
 
@@ -1584,12 +1680,14 @@ function buildAnalysis(opts) {
 			/* CSS hides .ox-analysis-records by default; an empty inline
 			 * value falls back to that rule, so set an explicit value. */
 			recordsHost.style.display = 'block';
-			if (!recordsHost.firstChild)
-				DOM.content(recordsHost, recordsPanel.render({
+			if (!recordsHost.firstChild) {
+				recordsView = recordsPanel.render({
 					'filter': opts.filter,
 					'openDetail': opts.openDetail,
 					'addRule': opts.addRule
-				}));
+				});
+				DOM.content(recordsHost, recordsView);
+			}
 		} else {
 			recordsHost.style.display = 'none';
 			domainHost.style.display = '';
@@ -1603,11 +1701,24 @@ function buildAnalysis(opts) {
 		buttons.push(b);
 		seg.appendChild(b);
 	});
-	var onRecordFilter = function() { show('records'); };
-	EVENTS.recordFilter.push(onRecordFilter);
+	/* Chain onto the view-level state handler: it updates the shared filter
+	 * object, this one opens Records. Installing a second analysis panel
+	 * displaces the first, so a stale panel can never re-open itself. */
+	var previousFilterHandler = EVENTS.recordFilter;
+	var onRecordFilter = function(ev) {
+		/* Forward only to a panel that is still mounted in the document. */
+		if (previousFilterHandler &&
+			(!previousFilterHandler._host || previousFilterHandler._host.isConnected !== false))
+			previousFilterHandler(ev);
+		show('records');
+	};
+	onRecordFilter._host = host;
+	EVENTS.recordFilter = onRecordFilter;
 	host.cleanup = function() {
-		var i = EVENTS.recordFilter.indexOf(onRecordFilter);
-		if (i >= 0) EVENTS.recordFilter.splice(i, 1);
+		if (EVENTS.recordFilter === onRecordFilter)
+			EVENTS.recordFilter = previousFilterHandler;
+		if (recordsView && recordsView.dispose)
+			recordsView.dispose();
 	};
 	host.appendChild(seg);
 	host.appendChild(body);
@@ -1628,21 +1739,36 @@ function buildPlugins() {
 }
 
 function parseCacheTag(content) {
-	var cur = '', inPlugins = false;
+	/* Collect each plugins[] item as a block so tag/type key order, quoting
+	 * and trailing comments do not matter. A cache item's tag is returned. */
+	var inPlugins = false, itemTag = '', itemType = '';
 	var lines = String(content || '').split('\n');
+	function finishItem() {
+		if (itemTag && /^cache$/i.test(itemType)) return itemTag;
+		return null;
+	}
 	for (var i = 0; i < lines.length; i++) {
-		var line = lines[i];
-		if (/^[A-Za-z_][A-Za-z0-9_]*:/.test(line)) {
-			inPlugins = /^plugins:/.test(line);
-			cur = '';
+		var line = lines[i].replace(/(^|\s)#.*$/, '$1');
+		var top = line.match(/^([A-Za-z_][A-Za-z0-9_]*):/);
+		if (top) {
+			if (inPlugins) { var hit = finishItem(); if (hit) return hit; }
+			inPlugins = top[1] === 'plugins';
+			itemTag = ''; itemType = '';
 			continue;
 		}
 		if (!inPlugins) continue;
-		var m = line.match(/^\s*-\s+tag:\s*"?([A-Za-z0-9_-]+)"?/);
-		if (m) { cur = m[1]; continue; }
-		if (cur && /^\s{2,}type:\s*"?cache"?/i.test(line)) return cur;
+		if (/^\s*-\s/.test(line)) {
+			var found = finishItem();
+			if (found) return found;
+			itemTag = ''; itemType = '';
+		}
+		var t = line.match(/^\s*-?\s*tag:\s*(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+))/);
+		if (t && !itemTag) itemTag = t[1] || t[2] || t[3] || '';
+		var y = line.match(/^\s*-?\s*type:\s*(?:"([A-Za-z0-9_]+)"|'([A-Za-z0-9_]+)'|([A-Za-z0-9_]+))/i);
+		if (y && !itemType) itemType = y[1] || y[2] || y[3] || '';
 	}
-	return 'cache_main';
+	var last = finishItem();
+	return last || 'cache_main';
 }
 
 function fetchRange(data, range, errors) {
@@ -1699,10 +1825,13 @@ return view.extend({
 				}));
 		}
 		var bannerHost = E('div', {});
+		var rangeSeq = 0;
 		function onRange(key) {
 			data.rangeState.key = key;
+			var token = ++rangeSeq;
 			var errors = [];
 			fetchRange(data, data.rangeState.get(), errors).then(function() {
+				if (token !== rangeSeq) return; /* a newer range superseded this one */
 				data.errors = errors;
 				DOM.content(bannerHost, errorBanner(data.errors || []) || '');
 				renderOverview();
@@ -1713,19 +1842,23 @@ return view.extend({
 		DOM.content(bannerHost, errorBanner(data.errors || []) || '');
 
 		/* A filter may be requested before the lazily rendered Records tab
-		 * exists. Keep it in shared state, then let the panel apply it on
-		 * first render (and again for later clicks via the window event). */
+		 * exists. Keep it in shared state. The analysis panel installs the
+		 * active "open Records" handler via EVENTS.recordFilter; this handler
+		 * only records the filter values, so repeated renders cannot stack up
+		 * competing listeners or reopen detached panels. */
 		var recordFilter = { qname: '', client: '', view: null };
-		EVENTS.recordFilter.push(function(ev) {
+		var onRecordFilterState = function(ev) {
 			var f = (ev && ev.detail) || {};
 			if (f.qname != null) recordFilter.qname = f.qname;
 			if (f.client != null) recordFilter.client = f.client;
 			recordFilter.view = 'records';
-		});
+		};
+		EVENTS.recordFilter = onRecordFilterState;
 
 		var analysisOpts = {
 			'rangeState': data.rangeState,
 			'filter': recordFilter,
+			'onFilterState': onRecordFilterState,
 			'openDetail': function(id) { showRecordDetail({ 'id': id }); },
 			'addRule': function(name) { pluginsPanel.addRuleDialog(name); }
 		};

@@ -1431,7 +1431,7 @@ emit_settings_read() {
 	printf ',"allow_core_upload":'
 	json_bool "$ALLOW_CORE_UPLOAD"
 	printf ','
-	json_field_string download_proxy "$DOWNLOAD_PROXY"
+	json_field_string download_proxy ""
 	printf ','
 	json_field_string github_token ''
 	printf ',"download_proxy_set":'
@@ -1541,15 +1541,14 @@ emit_settings_save() {
 		esac
 	fi
 
-	case "$REPOSITORY_VALUE" in
-		*/*) ;;
-		*)
-			json_error "invalid_core_repository" "core_repository must use owner/repo format"
-			return 1
-			;;
-	esac
-	if printf '%s' "$REPOSITORY_VALUE" | grep -q '[^A-Za-z0-9_.\/-]'; then
-		json_error "invalid_core_repository" "core_repository contains unsupported characters"
+	if ! valid_repo_slug "$REPOSITORY_VALUE"; then
+		json_error "invalid_core_repository" "core_repository must use owner/repo format"
+		return 1
+	fi
+	# Proxy URLs and tokens are stored as single UCI strings and may carry
+	# credentials; restrict them to a conservative single-line character set.
+	if [ -n "$PROXY_VALUE" ] && ! printf '%s' "$PROXY_VALUE" | grep -Eq '^[][A-Za-z0-9._~:/@!$&()*+,;=%-]+$'; then
+		json_error "invalid_download_proxy" "download_proxy must be a single-line proxy URL"
 		return 1
 	fi
 
@@ -1570,8 +1569,8 @@ emit_settings_save() {
 	fi
 
 	NEW_TOKEN="$(input_value github_token "$INPUT")"
-	if [ -n "$NEW_TOKEN" ] && ! safe_single_line_value "$NEW_TOKEN"; then
-		json_error "invalid_token" "github_token must be a single-line value"
+	if [ -n "$NEW_TOKEN" ] && { ! safe_single_line_value "$NEW_TOKEN" || ! printf '%s' "$NEW_TOKEN" | grep -Eq '^[A-Za-z0-9_.-]+$'; }; then
+		json_error "invalid_token" "github_token must be a single-line token without spaces or quotes"
 		return 1
 	fi
 
@@ -1621,16 +1620,30 @@ decode_json_escapes() {
 				else if (e == "f") { out = out sprintf("%c", 12); i++; }
 				else if (e == "\"" || e == "\\" || e == "/") { out = out e; i++; }
 				else if (e == "u") {
-					cp = codepoint(substr(s, i + 2, 4));
-					i += 5;
-					if (cp >= 55296 && cp <= 56319 && substr(s, i + 1, 2) == "\\u") {
-						low = codepoint(substr(s, i + 3, 4));
-						if (low >= 56320 && low <= 57343) {
-							cp = 65536 + (cp - 55296) * 1024 + (low - 56320);
-							i += 6;
+					hex = substr(s, i + 2, 4);
+					if (hex !~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/) {
+						out = out "\\u";
+						i++;
+					} else {
+						cp = codepoint(hex);
+						i += 5;
+						if (cp >= 55296 && cp <= 56319) {
+							lowhex = substr(s, i + 3, 4);
+							low = -1;
+							if (substr(s, i + 1, 2) == "\\u" &&
+								lowhex ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/)
+								low = codepoint(lowhex);
+							if (low >= 56320 && low <= 57343) {
+								cp = 65536 + (cp - 55296) * 1024 + (low - 56320);
+								i += 6;
+							} else {
+								cp = 65533;
+							}
+						} else if (cp >= 56320 && cp <= 57343) {
+							cp = 65533;
 						}
+						out = out utf8(cp);
 					}
-					out = out utf8(cp);
 				}
 				else out = out c;
 			}
@@ -1936,6 +1949,31 @@ api_listen_addr() {
 	config_api_listen
 }
 
+# Normalised base URL ("http://host:port" or "https://host:port") for the core
+# management API. Handles an explicit scheme in listen, api.http.ssl and
+# wildcard binds (":9199", "0.0.0.0:9199", "[::]:9199").
+core_api_base_url() {
+	CAB_LISTEN="$(api_listen_addr 2>/dev/null || true)"
+	[ -n "$CAB_LISTEN" ] || CAB_LISTEN="127.0.0.1:9199"
+	CAB_SCHEME=""
+	case "$CAB_LISTEN" in
+		https://*) CAB_SCHEME="https"; CAB_LISTEN="${CAB_LISTEN#https://}" ;;
+		http://*)  CAB_SCHEME="http";  CAB_LISTEN="${CAB_LISTEN#http://}" ;;
+	esac
+	if [ -z "$CAB_SCHEME" ]; then
+		if [ -n "$(config_api_tls 2>/dev/null || true)" ]; then
+			CAB_SCHEME="https"
+		else
+			CAB_SCHEME="http"
+		fi
+	fi
+	CAB_HOST="${CAB_LISTEN%/}"
+	case "$CAB_HOST" in
+		:*|0.0.0.0:*|'[::]:'*|'::'*) CAB_HOST="127.0.0.1:${CAB_HOST##*:}" ;;
+	esac
+	printf '%s://%s' "$CAB_SCHEME" "$CAB_HOST"
+}
+
 # Request an in-process reload via POST /api/reload and wait for
 # /api/reload/status to settle. Sets AR_STATUS (ok|error|unavailable),
 # AR_DETAIL, AR_METHOD ("api") and AR_STATUS_TEXT (the final status JSON).
@@ -1956,12 +1994,8 @@ core_api_reload() {
 		AR_DETAIL="the OxiDNS core is not installed"; return 1;
 	}
 
-	AR_LISTEN="$(api_listen_addr)"
-	[ -n "$AR_LISTEN" ] || AR_LISTEN="127.0.0.1:9199"
-	case "$AR_LISTEN" in
-		:*|0.0.0.0:*) AR_HOST="127.0.0.1:${AR_LISTEN##*:}" ;;
-		*)            AR_HOST="$AR_LISTEN" ;;
-	esac
+	AR_BASE="$(core_api_base_url)"
+	AR_HOST="$AR_BASE"
 
 	# Never put the password on the command line: curl reads it from a 0600
 	# config file. Basic Auth applies to every /api/* route.
@@ -1969,8 +2003,8 @@ core_api_reload() {
 		AR_STATUS="error"; AR_DETAIL="cannot create a temporary auth file"; return 1;
 	}
 	chmod 600 "$AR_AUTH" 2>/dev/null || true
-	AR_U="$(printf '%s' "${OXIDNS_API_USER:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-	AR_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	AR_U="$(printf '%s' "${OXIDNS_API_USER:-}" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	AR_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
 	printf 'user = "%s:%s"\n' "$AR_U" "$AR_P" > "$AR_AUTH"
 
 	AR_BODY="$(mktemp "$TMP_ROOT/oxidns-api-body.XXXXXX")" || {
@@ -1989,7 +2023,7 @@ core_api_reload() {
 	# core: the former is written when the reload begins, the latter when it
 	# finishes. Only the completion timestamp can prove this request settled.
 	curl -sS -K "$AR_AUTH" --connect-timeout 2 --max-time 5 -o "$AR_STATE" \
-		-w '%{http_code}' "http://$AR_HOST/api/reload/status" >"$AR_CODE" 2>/dev/null || true
+		-w '%{http_code}' "$AR_BASE/api/reload/status" >"$AR_CODE" 2>/dev/null || true
 	AR_HTTP="$(cat "$AR_CODE" 2>/dev/null)"
 	AR_BEFORE_STARTED="$(probe_json_field "$AR_STATE" '@.last_started_ms')"
 	AR_BEFORE_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
@@ -2001,7 +2035,7 @@ core_api_reload() {
 	fi
 
 	curl -sS -K "$AR_AUTH" -X POST --connect-timeout 2 --max-time 5 -o "$AR_BODY" \
-		-w '%{http_code}' "http://$AR_HOST/api/reload" >"$AR_CODE" 2>/dev/null || true
+		-w '%{http_code}' "$AR_BASE/api/reload" >"$AR_CODE" 2>/dev/null || true
 	AR_HTTP="$(cat "$AR_CODE" 2>/dev/null)"
 	if [ "$AR_HTTP" != "202" ]; then
 		AR_MSG="$(probe_json_field "$AR_BODY" '@.message')"
@@ -2024,7 +2058,7 @@ core_api_reload() {
 		AR_TRY=$((AR_TRY + 1))
 		sleep 1
 		curl -sS -K "$AR_AUTH" --connect-timeout 2 --max-time 5 -o "$AR_STATE" \
-			-w '%{http_code}' "http://$AR_HOST/api/reload/status" >"$AR_CODE" 2>/dev/null || true
+			-w '%{http_code}' "$AR_BASE/api/reload/status" >"$AR_CODE" 2>/dev/null || true
 		AR_HTTP="$(cat "$AR_CODE" 2>/dev/null)"
 		[ "$AR_HTTP" = "200" ] || continue
 		AR_STARTED="$(probe_json_field "$AR_STATE" '@.last_started_ms')"
@@ -2117,13 +2151,15 @@ emit_config_save() {
 	if [ -e "$CONFIG_PATH" ] && [ ! -L "$CONFIG_PATH" ]; then
 		BACKUP_STAMP="$(date +%Y%m%d%H%M%S).$$"
 		if ! mkdir -p "$WORKING_DIR/config-backups" 2>/dev/null ||
-			! cp "$CONFIG_PATH" "$WORKING_DIR/config-backups/config.yaml.$BACKUP_STAMP" 2>/dev/null; then
+			! chmod 700 "$WORKING_DIR/config-backups" 2>/dev/null ||
+			! cp "$CONFIG_PATH" "$WORKING_DIR/config-backups/config.yaml.$BACKUP_STAMP" 2>/dev/null ||
+			! chmod 600 "$WORKING_DIR/config-backups/config.yaml.$BACKUP_STAMP" 2>/dev/null; then
 			rm -f "$TMP_FILE"
 			json_detailed_error "config_backup_failed" "cannot back up the existing configuration" "config_save" "path=$CONFIG_PATH backup=$BACKUP_STAMP"
 			return 1
 		fi
 	fi
-	if ! mv "$TMP_FILE" "$CONFIG_PATH"; then
+	if ! chmod 600 "$TMP_FILE" 2>/dev/null || ! mv "$TMP_FILE" "$CONFIG_PATH"; then
 		rm -f "$TMP_FILE"
 		json_detailed_error "config_write_failed" "cannot write the configuration file" "config_save" "path=$CONFIG_PATH"
 		return 1
@@ -2132,7 +2168,7 @@ emit_config_save() {
 	RESTART_STATUS="not_requested"
 	RELOAD_DETAIL=""
 	MESSAGE="configuration saved"
-	if [ "$RESTART" = "true" ] || [ "$RESTART" = "1" ]; then
+	if [ "$RESTART" = "1" ]; then
 		# Prefer the core's in-process reload: it swaps the runtime without
 		# dropping DNS traffic. Only fall back to a full init restart when the
 		# core API is genuinely unavailable (old core, no curl, not listening).
@@ -2222,8 +2258,14 @@ read_core_log_file() {
 	RCL_LIMIT="$1"
 	RCL_OUT="$2"
 	RCL_FILE="$(core_log_file_path 2>/dev/null || true)"
-	[ -n "$RCL_FILE" ] && [ -r "$RCL_FILE" ] || RCL_FILE="/tmp/oxidns.log"
-	[ -r "$RCL_FILE" ] || return 1
+	case "$RCL_FILE" in
+		/tmp/oxidns*.log|/tmp/oxidns/*.log|/var/log/oxidns*.log|/var/log/oxidns/*.log|/etc/oxidns/*.log|/etc/oxidns/*/*.log) ;;
+		*) RCL_FILE="/tmp/oxidns.log" ;;
+	esac
+	case "$RCL_FILE" in
+		*..*) RCL_FILE="/tmp/oxidns.log" ;;
+	esac
+	[ -n "$RCL_FILE" ] && [ -f "$RCL_FILE" ] && [ ! -L "$RCL_FILE" ] && [ -r "$RCL_FILE" ] || return 1
 	tail -n "$RCL_LIMIT" "$RCL_FILE" 2>/dev/null | awk '
 		BEGIN {
 			esc = sprintf("%c", 27);
@@ -2550,6 +2592,27 @@ asset_name_for_bundle() {
 			return 1
 			;;
 	esac
+}
+
+# Repository slugs are interpolated into the GitHub API path. Restrict them to
+# one owner/repo pair so "..", extra path segments or odd characters can never
+# redirect release lookups to another API path.
+valid_repo_slug() {
+	vrs_slug="${1:-}"
+	case "$vrs_slug" in
+		''|*..*|*/*/*|*[!A-Za-z0-9_./-]*) return 1 ;;
+		*/*) ;;
+		*) return 1 ;;
+	esac
+	vrs_owner="${vrs_slug%%/*}"
+	vrs_repo="${vrs_slug#*/}"
+	case "$vrs_owner" in
+		''|.*|*.|-*|*-) return 1 ;;
+	esac
+	case "$vrs_repo" in
+		''|.*|*.) return 1 ;;
+	esac
+	[ "${#vrs_owner}" -le 39 ] && [ "${#vrs_repo}" -le 100 ]
 }
 
 release_api_url() {
@@ -3091,14 +3154,11 @@ install_core_from_release() {
 		return 1
 	fi
 
-	case "$CORE_REPOSITORY" in
-		*/*) ;;
-		*)
-			core_progress_log "error" "invalid core_repository: $CORE_REPOSITORY"
-			json_error "invalid_core_repository" "core_repository must use owner/repo format"
-			return 1
-			;;
-	esac
+	if ! valid_repo_slug "$CORE_REPOSITORY"; then
+		core_progress_log "error" "invalid core_repository: $CORE_REPOSITORY"
+		json_error "invalid_core_repository" "core_repository must use owner/repo format"
+		return 1
+	fi
 
 	core_progress_command "uname -m"
 	if ! RUST_TARGET="$(detect_rust_target 2>/dev/null)"; then
@@ -3234,7 +3294,7 @@ install_core_from_release() {
 	if [ "$SERVICE_WAS_RUNNING" = "1" ] && [ -x "$INIT" ]; then
 		core_progress_command "$INIT stop"
 		SERVICE_OUT="$(mktemp "$TMP_ROOT/oxidns-service.XXXXXX")" || {
-		json_error "mktemp_unavailable" "cannot create a temporary service output file"
+		upload_core_error "mktemp_unavailable" "cannot create a temporary service output file" "restart_service"
 		return 1
 	}
 		if ! run_init_action "$INIT" stop >"$SERVICE_OUT" 2>&1; then
@@ -3386,13 +3446,10 @@ emit_core_update_check() {
 	PROGRESS_LOG_FILE="$CORE_PROGRESS_DIR/core-check.log"
 	core_progress_reset "check OxiDNS core updates"
 
-	case "$CORE_REPOSITORY" in
-		*/*) ;;
-		*)
-			json_error "invalid_core_repository" "core_repository must use owner/repo format"
-			return 1
-			;;
-	esac
+	if ! valid_repo_slug "$CORE_REPOSITORY"; then
+		json_error "invalid_core_repository" "core_repository must use owner/repo format"
+		return 1
+	fi
 
 	BUILD_JSON="$(build_info_json)"
 	CURRENT_VERSION="$(json_value_from_string version "$BUILD_JSON")"
@@ -3825,7 +3882,7 @@ emit_core_upload_install_locked() {
 			return 1
 		fi
 		TAR_OUT="$(mktemp "$TMP_ROOT/oxidns-upload-tar.XXXXXX")" || {
-		json_error "mktemp_unavailable" "cannot create a temporary tar output file"
+		upload_core_error "mktemp_unavailable" "cannot create a temporary tar output file" "unpack_archive"
 		return 1
 	}
 		core_progress_command "tar -xzf $UPLOAD_PATH -C $UNPACK_DIR"
@@ -3979,13 +4036,22 @@ detect_listener_port() {
 	# Only a DNS listener counts. The api block also has a `listen:` (default
 	# ":9199"), and taking the first one made prewarm target the HTTP API.
 	awk '
-		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
-		/listen:[[:space:]]/ {
-			v = $NF
-			gsub(/"/, "", v)
+		function scalar(line, key,   v) {
+			v = line
+			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			return v
+		}
+		/^[^[:space:]#]/ { t = ""; next }
+		/^[[:space:]]*-[[:space:]]/ { t = "" }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		/^[[:space:]]*listen:[[:space:]]/ {
+			if (t !~ /_server$/) next
+			v = scalar($0, "listen")
 			n = split(v, parts, ":")
-			if (t ~ /_server$/ && parts[n] ~ /^[0-9]+$/ &&
-			    parts[n] + 0 > 0 && parts[n] + 0 < 65536) {
+			if (parts[n] ~ /^[0-9]+$/ && parts[n] + 0 > 0 && parts[n] + 0 < 65536) {
 				print parts[n] + 0
 				exit
 			}
@@ -4003,11 +4069,20 @@ detect_listener_server() {
 	[ -n "$LP_CFG" ] || LP_CFG=/etc/oxidns/config.yaml
 	[ -r "$LP_CFG" ] || return 1
 	awk '
-		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
-		/listen:[[:space:]]/ {
-			v = $NF
-			gsub(/"/, "", v)
+		function scalar(line, key,   v) {
+			v = line
+			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			return v
+		}
+		/^[^[:space:]#]/ { t = ""; next }
+		/^[[:space:]]*-[[:space:]]/ { t = "" }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		/^[[:space:]]*listen:[[:space:]]/ {
 			if (t !~ /_server$/) next
+			v = scalar($0, "listen")
 			host = v
 			sub(/:[0-9]+$/, "", host)
 			gsub(/^\[|\]$/, "", host)
@@ -4027,10 +4102,19 @@ detect_lazy_cache_ttl() {
 	[ -n "$LP_CFG" ] || LP_CFG=/etc/oxidns/config.yaml
 	[ -r "$LP_CFG" ] || return 1
 	awk '
-		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
-		t == "cache" && /lazy_cache_ttl:[[:space:]]/ {
-			v = $NF
-			gsub(/"/, "", v)
+		function scalar(line, key,   v) {
+			v = line
+			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			return v
+		}
+		/^[^[:space:]#]/ { t = ""; next }
+		/^[[:space:]]*-[[:space:]]/ { t = "" }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		t == "cache" && /^[[:space:]]*lazy_cache_ttl:[[:space:]]/ {
+			v = scalar($0, "lazy_cache_ttl")
 			if (v ~ /^[0-9]+$/) { print v + 0; exit }
 		}
 	' "$LP_CFG"
@@ -4477,7 +4561,11 @@ emit_prewarm_save() {
 		json_error "prewarm_dir_unavailable" "cannot create $PREWARM_DIR"
 		return 1
 	fi
-	TMP_FILE="$PREWARM_DIR/.prewarm.txt.$$"
+	TMP_FILE="$(mktemp "$PREWARM_DIR/.prewarm.txt.XXXXXX" 2>/dev/null)" || {
+		json_error "mktemp_unavailable" "cannot create a temporary prewarm file"
+		return 1
+	}
+	chmod 600 "$TMP_FILE" 2>/dev/null || true
 	if ! printf '%s' "$CONTENT_VALUE" | tr -d '\r' | \
 		awk 'BEGIN { ORS = "\n" } { print }' > "$TMP_FILE"; then
 		rm -f "$TMP_FILE"
@@ -4496,7 +4584,7 @@ emit_prewarm_save() {
 		json_error "prewarm_save_failed" "cannot commit prewarm settings"
 		return 1
 	fi
-	if ! mv -f "$TMP_FILE" "$PREWARM_FILE"; then
+	if ! chmod 600 "$TMP_FILE" 2>/dev/null || ! mv -f "$TMP_FILE" "$PREWARM_FILE"; then
 		rm -f "$TMP_FILE"
 		json_error "prewarm_save_failed" "cannot install the prewarm list"
 		return 1
@@ -4553,7 +4641,8 @@ emit_prewarm_run() {
 
 hijack_managed_sections() {
 	for SECT in "$HIJACK_SECT_BOTH" "$HIJACK_SECT_UDP" "$HIJACK_SECT_TCP"; do
-		if uci -q get "firewall.$SECT" >/dev/null 2>&1; then
+		if uci -q get "firewall.$SECT" >/dev/null 2>&1 && \
+			[ "$(uci -q get "firewall.$SECT.name" 2>/dev/null || true)" = "$HIJACK_MARK" ]; then
 			printf '%s\n' "$SECT"
 		fi
 	done
@@ -4787,10 +4876,11 @@ credentials_valid_user() {
 }
 
 credentials_valid_pass() {
-	case "${1:-}" in
-		''|*\'*) return 1 ;;
-	esac
-	[ "${#1}" -ge 8 ] && [ "${#1}" -le 256 ]
+	# The password is stored in a single-quoted file and interpolated into a
+	# curl config line. Reject quotes, backslash, whitespace and control bytes
+	# so neither file nor curl option injection is possible.
+	[ "${#1}" -ge 8 ] && [ "${#1}" -le 256 ] || return 1
+	LC_ALL=C printf '%s' "$1" | grep -Eq '^[A-Za-z0-9._~!@#$%^&*+=:,./?;{}|<>@-]+$'
 }
 
 credentials_random_secret() {
@@ -4870,10 +4960,6 @@ emit_credentials_status() {
 	elif [ -n "$LEGACY_PASS" ]; then
 		SOURCE="legacy"
 	fi
-	FP=""
-	if [ -n "$API_USER" ] || [ -n "$API_PASS" ]; then
-		FP="$(auth_fingerprint "$API_USER:$API_PASS")"
-	fi
 	LISTEN="$(config_api_listen 2>/dev/null || true)"
 	TLS="$(config_api_tls 2>/dev/null || true)"
 	EXPOSED=0
@@ -4886,7 +4972,6 @@ emit_credentials_status() {
 	if [ "$FILE_CONFIGURED" = "1" ] || [ -n "$LEGACY_PASS" ]; then json_bool 1; else json_bool 0; fi
 	printf ',"source":'; json_string "$SOURCE"
 	printf ',"user_masked":'; json_string "$(credentials_masked_user "$API_USER")"
-	printf ',"fingerprint":'; json_string "$FP"
 	printf ',"auth_file":'; json_string "$AUTH_FILE"
 	printf ',"file_present":'; json_bool "$AUTH_FILE_PRESENT"
 	printf ',"file_safe":'; json_bool "$AUTH_FILE_SAFE"
@@ -4919,7 +5004,7 @@ emit_credentials_set() {
 		return 1
 	fi
 	if ! credentials_valid_pass "$CP"; then
-		json_error "invalid_credentials" "password must be 8-256 characters and contain no single quote"
+		json_error "invalid_credentials" "password must be 8-256 printable characters without spaces, quotes or backslash"
 		return 1
 	fi
 	if ! credentials_write_file "$CU" "$CP"; then
@@ -4969,12 +5054,25 @@ emit_credentials_migrate() {
 	emit_credentials_status
 }
 
+credentials_clear_apply() {
+	uci_delete_if_present "$UCI_PACKAGE.$UCI_SECTION.api_pass" || return 1
+	return 0
+}
+
 emit_credentials_clear() {
 	if [ -f "$AUTH_FILE" ] && [ ! -L "$AUTH_FILE" ]; then
 		rm -f "$AUTH_FILE" 2>/dev/null || {
 			json_error "credentials_clear_failed" "failed to remove the credential file"
 			return 1
 		}
+	fi
+	# The legacy UCI password is a fallback credential source; clearing only
+	# the file would leave the old password accepting API logins.
+	if command -v uci >/dev/null 2>&1; then
+		if ! uci_transaction "$UCI_PACKAGE" credentials_clear_apply; then
+			json_error "credentials_clear_failed" "failed to remove the legacy UCI password"
+			return 1
+		fi
 	fi
 	emit_credentials_status
 }
@@ -5078,8 +5176,9 @@ parse_upstream_addr() {
 		*)
 			pa_host="$pa_hostport"
 			case "$pa_scheme" in
-				tls) pa_port="853" ;;
-				http|https) pa_port="443" ;;
+				tls|quic) pa_port="853" ;;
+				http) pa_port="80" ;;
+				https|h3) pa_port="443" ;;
 				*) pa_port="53" ;;
 			esac
 			;;
@@ -5087,7 +5186,7 @@ parse_upstream_addr() {
 	pa_host="${pa_host#[}"
 	pa_host="${pa_host%]}"
 	case "$pa_host" in
-		''|*[!A-Za-z0-9._-]*) return 1 ;;
+		''|-*|.*|*..*|*[!A-Za-z0-9._-]*) return 1 ;;
 	esac
 	case "$pa_port" in
 		''|*[!0-9]*) return 1 ;;
@@ -5485,7 +5584,7 @@ emit_upstream_probe() {
 	QUERY_TYPE="$(input_value qtype "$INPUT")"
 	[ -n "$QUERY_TYPE" ] || QUERY_TYPE="A"
 	case "$QUERY_NAME" in
-		''|*[!A-Za-z0-9.-]*) json_error "invalid_query" "qname must contain only letters, digits, dots and hyphens"; return 1 ;;
+		''|-*|.*|*..*|*[!A-Za-z0-9.-]*) json_error "invalid_query" "qname must contain only letters, digits, dots and hyphens"; return 1 ;;
 	esac
 	[ "${#QUERY_NAME}" -le 253 ] || { json_error "invalid_query" "qname is too long"; return 1; }
 	case "$QUERY_TYPE" in
@@ -5529,9 +5628,9 @@ valid_upstream_addr() {
 	[ -n "$vua_addr" ] || return 1
 	[ "${#vua_addr}" -le 512 ] || return 1
 	case "$vua_addr" in
-		*[!]A-Za-z0-9._:/?=\&%+[-]*) return 1 ;;
+		-*|*..*) return 1 ;;
 	esac
-	return 0
+	printf '%s' "$vua_addr" | grep -Eq '^[A-Za-z0-9._:/?=&%+@~-]+$'
 }
 
 valid_bootstrap_addr() {
@@ -5539,9 +5638,9 @@ valid_bootstrap_addr() {
 	[ -n "$vba_addr" ] || return 1
 	[ "${#vba_addr}" -le 128 ] || return 1
 	case "$vba_addr" in
-		*[!]A-Za-z0-9._:-]*) return 1 ;;
+		-*|*..*) return 1 ;;
 	esac
-	return 0
+	printf '%s' "$vba_addr" | grep -Eq '^[A-Za-z0-9._:-]+$'
 }
 
 valid_outbound_name() {
@@ -5765,7 +5864,7 @@ emit_core_probe() {
 	CPF_QTYPE="$(input_value qtype "$INPUT")"
 	[ -n "$CPF_QTYPE" ] || CPF_QTYPE="A"
 	case "$CPF_QNAME" in
-		''|*[!A-Za-z0-9.-]*) json_error "invalid_query" "qname must contain only letters, digits, dots and hyphens"; return 1 ;;
+		''|-*|.*|*..*|*[!A-Za-z0-9.-]*) json_error "invalid_query" "qname must contain only letters, digits, dots and hyphens"; return 1 ;;
 	esac
 	[ "${#CPF_QNAME}" -le 253 ] || { json_error "invalid_query" "qname is too long"; return 1; }
 	case "$CPF_QTYPE" in
@@ -5876,21 +5975,14 @@ metrics_core_http() {
 	esac
 	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
 
-	MCH_LISTEN="$(api_listen_addr)"
-	[ -n "$MCH_LISTEN" ] || MCH_LISTEN="127.0.0.1:9199"
-	MCH_LISTEN="${MCH_LISTEN#http://}"
-	MCH_LISTEN="${MCH_LISTEN#https://}"
-	MCH_HOST="${MCH_LISTEN%/}"
-	case "$MCH_HOST" in
-		:*|0.0.0.0:*|'::'*) MCH_HOST="127.0.0.1:${MCH_HOST##*:}" ;;
-	esac
+	MCH_BASE="$(core_api_base_url)"
 
 	MCH_AUTH="$(mktemp "$TMP_ROOT/oxidns-metrics-auth.XXXXXX")" || {
 		json_error "temp_unavailable" "cannot create auth file"; return 1;
 	}
 	chmod 600 "$MCH_AUTH" 2>/dev/null || true
-	MCH_U="$(printf '%s' "${OXIDNS_API_USER:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-	MCH_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	MCH_U="$(printf '%s' "${OXIDNS_API_USER:-}" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	MCH_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
 	printf 'user = "%s:%s"\n' "$MCH_U" "$MCH_P" > "$MCH_AUTH"
 
 	# Build curl argv as a real argument list. The old unquoted $MCR_ARGS
@@ -5908,7 +6000,7 @@ metrics_core_http() {
 		rm -f "$MCH_AUTH" "$MCH_BODY_FILE"; json_error "temp_unavailable" "cannot create output file"; return 1;
 	}
 	set -- "$@" -o "$MCH_OUT" -w '%{http_code}'
-	MCH_CODE="$(curl "$@" "http://$MCH_HOST$MCH_URL_PATH" 2>/dev/null || true)"
+	MCH_CODE="$(curl "$@" "$MCH_BASE$MCH_URL_PATH" 2>/dev/null || true)"
 	rm -f "$MCH_AUTH" "$MCH_BODY_FILE"
 
 	MCH_OK=0
@@ -5968,13 +6060,24 @@ metrics_query_build() {
 	while [ "$#" -ge 2 ]; do
 		MQ_KEY="$1"; MQ_VAL="$2"; shift 2
 		[ -z "$MQ_VAL" ] && continue
-		MQ_ENC="$(printf '%s' "$MQ_VAL" | awk 'BEGIN{ORS=""} {
-			for (i=1; i<=length($0); i++) {
-				c=substr($0,i,1)
-				if (c ~ /[A-Za-z0-9._~:-]/) printf "%s", c
-				else printf "%%%02X", c
-			}
-		}')"
+		# Percent-encode byte by byte. Feeding a character straight into
+		# printf "%02X" makes awk coerce it to the number 0, which silently
+		# turned every non-whitelisted byte into "%00". od -v -tu1 emits
+		# unsigned decimal bytes without compressing repeated lines, and
+		# "$i+0" keeps awk in numeric mode (including under BusyBox awk).
+		MQ_ENC="$(printf '%s' "$MQ_VAL" | od -An -v -tu1 | awk '
+			BEGIN { ORS = "" }
+			{
+				for (i = 1; i <= NF; i++) {
+					b = $i + 0
+					if ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) ||
+					    (b >= 97 && b <= 122) || b == 45 || b == 46 ||
+					    b == 95 || b == 126 || b == 58)
+						printf "%c", b
+					else
+						printf "%%%02X", b
+				}
+			}')"
 		if [ "$MQ_FIRST" = 1 ]; then MQ_OUT="$MQ_KEY=$MQ_ENC"; MQ_FIRST=0
 		else MQ_OUT="$MQ_OUT&$MQ_KEY=$MQ_ENC"; fi
 	done
@@ -6073,7 +6176,17 @@ emit_plugin_api() {
 				rules_get)
 					PA_CURSOR="$(input_value cursor "$INPUT")"
 					PA_LIMIT="$(input_value limit "$INPUT")"
-					case "$PA_CURSOR" in ''|*[!0-9]*) PA_CURSOR="" ;; esac
+					# The core uses an opaque cursor (may contain ':' etc.).
+					# Never silently drop it to "" — that silently re-served
+					# page one. Reject out-of-contract cursors explicitly.
+					case "$PA_CURSOR" in
+						'') ;;
+						*[!A-Za-z0-9._~:-]*)
+							json_error "invalid_cursor" "cursor contains unsupported characters"; return 1 ;;
+					esac
+					[ "${#PA_CURSOR}" -le 128 ] || {
+						json_error "invalid_cursor" "cursor is too long"; return 1;
+					}
 					case "$PA_LIMIT" in ''|*[!0-9]*) PA_LIMIT="" ;; esac
 					PA_QUERY="$(metrics_query_build cursor "$PA_CURSOR" limit "$PA_LIMIT")"
 					PA_PATH="/api/plugins/$PA_TAG/rules" ;;
@@ -6136,6 +6249,7 @@ emit_plugin_api() {
 					PA_RULES_FILE="$(mktemp "$TMP_ROOT/oxidns-plugin-rules.XXXXXX")" || {
 						json_error "temp_unavailable" "cannot create rules file"; return 1;
 					}
+					trap 'rm -f "$PA_RULES_FILE" 2>/dev/null || true; exit 1' HUP INT TERM
 					printf '%s\n' "$PA_TEXT" > "$PA_RULES_FILE"
 					PA_RULES_JSON="["
 					PA_FIRST=1
@@ -6149,6 +6263,7 @@ emit_plugin_api() {
 					fi
 				done < "$PA_RULES_FILE"
 				rm -f "$PA_RULES_FILE"
+				trap - HUP INT TERM
 				PA_RULES_JSON="$PA_RULES_JSON]"
 				if [ "$PA_FIRST" = 1 ]; then PA_BODY='{"rules":[]}'
 				else PA_BODY="$(printf '{"rules":%s}' "$PA_RULES_JSON")"; fi
@@ -6188,9 +6303,16 @@ emit_plugin_api() {
 							case "$PA_ID_PART" in
 								''|*[!0-9]*) continue ;;
 							esac
-							[ "$PA_ID_PART" -le 0 ] 2>/dev/null && continue
-							[ "$PA_ID_COUNT" -ge 500 ] && break
-							[ -n "$PA_ID_LIST" ] && PA_ID_LIST="$PA_ID_LIST,"
+						[ "$PA_ID_PART" -le 0 ] 2>/dev/null && continue
+						# Never silently drop ids past the cap: the UI promised
+						# to delete every visible row. Fail closed so the caller
+						# can narrow the filter or delete in explicit batches.
+						[ "$PA_ID_COUNT" -ge 500 ] && {
+							IFS="$OLDIFS"
+							json_error "too_many_ids" "at most 500 cache entry ids per request; narrow the filter or delete in batches"
+							return 1
+						}
+						[ -n "$PA_ID_LIST" ] && PA_ID_LIST="$PA_ID_LIST,"
 							PA_ID_LIST="$PA_ID_LIST$PA_ID_PART"
 							PA_ID_COUNT=$((PA_ID_COUNT + 1))
 							IFS=','

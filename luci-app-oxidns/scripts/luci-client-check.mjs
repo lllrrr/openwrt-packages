@@ -373,15 +373,15 @@ check('prewarm: last cold-domain check rendered', /2026-12-17 \/ 2/.test(pwText)
 check('prewarm: promoted domains shown in status', /chatgpt\.com/.test(pwText));
 const pwStatusCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'warm_keeper_status');
 check('prewarm: warm_keeper_status RPC issued once', pwStatusCalls.length === 1, String(pwStatusCalls.length));
-// r53: a flash notice consumed by load() must be rendered into the status node.
-window.sessionStorage.setItem('oxidns-prewarm-notice', 'Prewarm settings saved.');
+// The old sessionStorage notice path was dead code (nothing ever wrote the
+// key) and was removed. In-place reload now passes flash_notice directly into
+// render via reloadView(); verify that path still surfaces the notice.
 const pwFlashed = await pwPanel.load();
-check('prewarm: load exposes flash notice', pwFlashed && pwFlashed.flash_notice === 'Prewarm settings saved.',
-	JSON.stringify(pwFlashed && pwFlashed.flash_notice));
-check('prewarm: load consumes flash notice',
-	window.sessionStorage.getItem('oxidns-prewarm-notice') === null);
+pwFlashed.flash_notice = 'Prewarm settings saved.';
 const pwFlashNode = pwPanel.render(pwFlashed);
-check('prewarm: flash notice rendered after reload',
+check('prewarm: no stale sessionStorage notice key is read',
+	window.sessionStorage.getItem('oxidns-prewarm-notice') === null);
+check('prewarm: flash notice rendered from load result',
 	/Prewarm settings saved\./.test(pwFlashNode.textContent), pwFlashNode.textContent);
 pwFlashNode.remove();
 // Remove only this panel; leave the settings panel DOM for the helpers below.
@@ -816,6 +816,53 @@ check('metrics: top-level failure is not mislabelled as empty',
 check('metrics: top-level failure names its channel',
 	(authFailData.errors || []).some(e => /^plugins: api_auth/.test(e)),
 	JSON.stringify(authFailData.errors));
+
+// ---- Review fixes: rcode badge, status options, cursor end, cache exact ----
+const recordsPanel = await L.require('view.oxidns.parts.records');
+const recNode = recordsPanel.render({ 'filter': {} });
+document.body.appendChild(recNode);
+await waitFor(() => !!recNode.querySelector('.domain-table'), 5000);
+// "No Error" must be a good badge (rcodeOK normalises whitespace/case).
+const noErrorBadge = Array.from(recNode.querySelectorAll('.badge-good, .badge-warn'))
+	.find(b => b.textContent === 'No Error');
+check('records: "No Error" is a good badge', !!noErrorBadge && noErrorBadge.classList.contains('badge-good'),
+	noErrorBadge && noErrorBadge.className);
+// Status select: no duplicate "all", all labels go through _().
+const statusSel = Array.from(recNode.querySelectorAll('select')).pop();
+const statusVals = Array.from(statusSel.querySelectorAll('option')).map(o => o.getAttribute('value'));
+check('records: no duplicate all status option',
+	statusVals.filter(v => v === 'all' || v === '').length === 1, statusVals.join(','));
+const statusLabels = Array.from(statusSel.querySelectorAll('option')).map(o => o.textContent);
+check('records: status labels are localisable msgids',
+	statusLabels.includes('Error') && statusLabels.includes('Has response') &&
+	statusLabels.includes('No response') && !statusLabels.includes('all'), statusLabels.join('|'));
+recNode.remove();
+
+// plugins: rules "Load more" must disappear when next_cursor is "" (the
+// recorder mock returns "" for page 2). Open the dynamic rules block.
+await openTab('Plugins');
+const plugReady = await waitFor(() => !!document.querySelector('#view .oxidns-plugins'), 5000);
+check('plugins: control panel rendered', plugReady === true);
+const loadMoreBtns = Array.from(document.querySelectorAll('#view .oxidns-plugins button'))
+	.filter(b => b.textContent.trim() === 'Load more');
+check('plugins: no Load more after empty cursor', loadMoreBtns.length === 0,
+	String(loadMoreBtns.length));
+
+// Cache row click must request an exact FQDN with qname_exact=true.
+const cacheCallsBefore = calls.filter(c => c[1] === 'recorder_records').length;
+await openTab('Domains');
+const cacheRowReady = await waitFor(() => {
+	const t = document.querySelector('#view .ox-analysis .domain-table');
+	return !!t && Array.from(t.querySelectorAll('td.domain-name')).length > 0;
+}, 5000);
+check('metrics: cache entries row rendered', cacheRowReady === true);
+const cacheRow = document.querySelector('#view .ox-analysis tr.oxidns-clickable');
+if (cacheRow) cacheRow.click();
+await sleep(200);
+const exactCalls = calls.filter(c => c[1] === 'recorder_records').slice(cacheCallsBefore);
+const exactWire = JSON.stringify(exactCalls.map(c => c[2]));
+check('metrics: cache row detail uses exact FQDN', /qname_exact/.test(exactWire) && /baidu\.com\./.test(exactWire),
+	exactWire.slice(0, 300));
 
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

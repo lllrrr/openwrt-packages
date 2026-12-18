@@ -16,7 +16,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.join(BASE_DIR, "root")
 DIST_DIR = os.path.join(BASE_DIR, "dist")
 CURRENT_TIME = int(time.time())
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PKG_RELEASE = "1"
 MAINTAINER = "shamisen-dev"
 REPO_URL = "https://github.com/shamisen-dev/luci-app-autosign"
@@ -46,7 +46,7 @@ exit 0
 """
 
 POSTRM = """#!/bin/sh
-rm -f /var/log/autosign.log
+rm -f /var/log/autosign.log /tmp/autosign_status.txt
 rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
 exit 0
 """
@@ -128,10 +128,13 @@ def build_run(out_path):
         "    /etc/init.d/autosign stop 2>/dev/null",
         "    /etc/init.d/autosign disable 2>/dev/null",
         "    sed -i '/autosign.sh/d' /etc/crontabs/root 2>/dev/null",
-        "    rm -rf /usr/share/autosign /www/luci-static/resources/view/autosign",
+        "    rm -f /usr/share/autosign/autosign.sh",
+        "    rmdir /usr/share/autosign 2>/dev/null || true",
+        "    rm -rf /www/luci-static/resources/view/autosign",
         "    rm -f /usr/share/luci/menu.d/luci-app-autosign.json \\",
         "          /usr/share/rpcd/acl.d/luci-app-autosign.json \\",
-        "          /etc/init.d/autosign /etc/config/autosign /var/log/autosign.log",
+        "          /etc/init.d/autosign /etc/config/autosign \\",
+        "          /var/log/autosign.log /tmp/autosign_status.txt",
         "    rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null",
         "    /etc/init.d/rpcd restart 2>/dev/null",
         '    echo "卸载完成。"',

@@ -54,10 +54,49 @@ HEALTH_TCP_URL="${WK_HEALTH_TCP_URL:-https://cp.cloudflare.com/generate_204}"
 HEALTH_UDP_TARGETS="${WK_HEALTH_UDP_TARGETS:-1.1.1.1 8.8.8.8}"
 HEALTH_UDP_NAME="${WK_HEALTH_UDP_NAME:-dns.google}"
 HEALTH_PROBE_NAME="${WK_HEALTH_PROBE_NAME:-oxidns-health.invalid}"
-case "$HEAT_HISTORY_DAYS" in ''|*[!0-9]*) HEAT_HISTORY_DAYS=30 ;; esac
+wk_valid_hostport() {  # host:port or [ipv6]:port
+	wvh_hp="$1"
+	case "$wvh_hp" in
+		\[*\]:*)
+			wvh_port="${wvh_hp##*:}"
+			wvh_inner="${wvh_hp%:*}"
+			wvh_inner="${wvh_inner#\[}"
+			wvh_inner="${wvh_inner%\]}"
+			case "$wvh_inner" in ''|*[!0-9A-Fa-f:.]*) return 1 ;; esac
+			case "$wvh_port" in ''|*[!0-9]*) return 1 ;; esac
+			return 0
+			;;
+	esac
+	case "$wvh_hp" in
+		''|*[!A-Za-z0-9._:-]*) return 1 ;;
+	esac
+	return 0
+}
+
+sanitize_wk_int() {  # $1 value, $2 default, $3 min, $4 max
+	swi_val="$1"; swi_def="$2"; swi_min="$3"; swi_max="$4"
+	case "$swi_val" in ''|*[!0-9]*) swi_val="$swi_def" ;; esac
+	[ "$swi_val" -ge "$swi_min" ] 2>/dev/null || swi_val="$swi_min"
+	[ "$swi_val" -le "$swi_max" ] 2>/dev/null || swi_val="$swi_max"
+	printf '%s' "$swi_val"
+}
+PROMOTE_HOT_DAYS="$(sanitize_wk_int "$PROMOTE_HOT_DAYS" 3 1 365)"
+EXPIRE_COLD_DAYS="$(sanitize_wk_int "$EXPIRE_COLD_DAYS" 15 1 365)"
+HEAT_WINDOW="$(sanitize_wk_int "$HEAT_WINDOW" 1800 60 86400)"
+DISCOVER_LIMIT="$(sanitize_wk_int "$DISCOVER_LIMIT" 0 0 100000)"
+HEAT_MIN="$(sanitize_wk_int "$HEAT_MIN" 3 1 100000)"
+QUERY_TIMEOUT="$(sanitize_wk_int "$QUERY_TIMEOUT" 2 1 30)"
+QUERY_RETRIES="$(sanitize_wk_int "$QUERY_RETRIES" 1 0 5)"
+WORKERS="$(sanitize_wk_int "$WORKERS" 4 1 32)"
+INTERVAL="$(sanitize_wk_int "$INTERVAL" 300 5 86400)"
+HEAT_HISTORY_DAYS="$(sanitize_wk_int "$HEAT_HISTORY_DAYS" 30 1 3650)"
 [ "$HEAT_HISTORY_DAYS" -ge "$PROMOTE_HOT_DAYS" ] || HEAT_HISTORY_DAYS="$PROMOTE_HOT_DAYS"
-case "$PREFLUSH_TTL_FRAC" in ''|*[!0-9]*) PREFLUSH_TTL_FRAC=80 ;; esac
-[ "$PREFLUSH_TTL_FRAC" -ge 1 ] && [ "$PREFLUSH_TTL_FRAC" -le 99 ] || PREFLUSH_TTL_FRAC=80
+PREFLUSH_TTL_FRAC="$(sanitize_wk_int "$PREFLUSH_TTL_FRAC" 80 1 99)"
+case "$LISTENER_PORT" in ''|*[!0-9]*) LISTENER_PORT="" ;; esac
+if [ -n "$LISTENER_PORT" ]; then
+	[ "$LISTENER_PORT" -ge 1 ] && [ "$LISTENER_PORT" -le 65535 ] || LISTENER_PORT=""
+fi
+case "$LAZY_TTL" in ''|*[!0-9]*) LAZY_TTL="" ;; esac
 
 log() { logger -t oxidns-wk "${1:-}" 2>/dev/null || printf '%s\n' "${1:-}"; }
 
@@ -90,9 +129,19 @@ detect_lazy_ttl() {
 	[ -n "$LAZY_TTL" ] && { printf '%s\n' "$LAZY_TTL"; return 0; }
 	[ -r "$CONFIG_PATH" ] || return 1
 	awk '
-		/type:[[:space:]]/ { t = $NF; gsub(/"/, "", t); next }
-		t == "cache" && /lazy_cache_ttl:[[:space:]]/ {
-			v = $NF; gsub(/"/, "", v)
+		function scalar(line, key,   v) {
+			v = line
+			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			return v
+		}
+		/^[^[:space:]#]/ { t = ""; next }
+		/^[[:space:]]*-[[:space:]]/ { t = "" }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		t == "cache" && /^[[:space:]]*lazy_cache_ttl:[[:space:]]/ {
+			v = scalar($0, "lazy_cache_ttl")
 			if (v ~ /^[0-9]+$/) { print v + 0; exit }
 		}
 	' "$CONFIG_PATH"
@@ -108,8 +157,18 @@ api_setup() {
 	# explicit WK_API_ADDR override; loopback is only the last-resort fallback.
 	if [ -z "$API_ADDR" ]; then
 		API_ADDR="$(detect_api_addr 2>/dev/null || true)"
-		[ -n "$API_ADDR" ] || API_ADDR="127.0.0.1:9199"
+		[ -n "$API_ADDR" ] || API_ADDR="http://127.0.0.1:9199"
 		log "api address: $API_ADDR"
+	fi
+	case "$API_ADDR" in
+		https://*) WK_API_SCHEME="https://"; WK_API_HOSTPORT="${API_ADDR#https://}" ;;
+		http://*)  WK_API_SCHEME="http://";  WK_API_HOSTPORT="${API_ADDR#http://}" ;;
+		*) WK_API_SCHEME="http://"; WK_API_HOSTPORT="$API_ADDR" ;;
+	esac
+	if wk_valid_hostport "$WK_API_HOSTPORT"; then
+		API_ADDR="$WK_API_SCHEME$WK_API_HOSTPORT"
+	else
+		API_ADDR="http://127.0.0.1:9199"
 	fi
 	# Any fixture mode short-circuits credential loading so offline tests run.
 	{ [ -n "${WK_FIXTURE_RECORDS:-}" ] || [ -n "${WK_FIXTURE_CACHE:-}" ] || [ -n "${WK_FIXTURE_DETAIL:-}" ]; } && return 0
@@ -120,8 +179,14 @@ api_setup() {
 	[ "$AUTH_FILE_SAFE" = 1 ] && [ -n "$API_USER" ] && [ -n "$API_PASS" ] || return 1
 	CURL_AUTH_FILE="$(mktemp "$TMP_ROOT/wk-auth.XXXXXX" 2>/dev/null || true)"
 	[ -n "$CURL_AUTH_FILE" ] || return 1
-	chmod 600 "$CURL_AUTH_FILE" 2>/dev/null || true
-	printf 'user = "%s:%s"\n' "$API_USER" "$API_PASS" > "$CURL_AUTH_FILE"
+	if ! chmod 600 "$CURL_AUTH_FILE" 2>/dev/null; then
+		api_cleanup; return 1
+	fi
+	API_CU="$(printf '%s' "$API_USER" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	API_CP="$(printf '%s' "$API_PASS" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	if ! printf 'user = "%s:%s"\n' "$API_CU" "$API_CP" > "$CURL_AUTH_FILE"; then
+		api_cleanup; return 1
+	fi
 	return 0
 }
 
@@ -139,7 +204,7 @@ api_get() {  # $1 = path with query string; writes body to stdout
 	fi
 	[ -n "$CURL_AUTH_FILE" ] || return 1
 	curl -sS -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
-		"http://$API_ADDR$1" 2>/dev/null
+		"$API_ADDR$1" 2>/dev/null
 }
 
 # Delete one cache entry by its base64url id, forcing a cold re-resolve on the
@@ -148,14 +213,16 @@ api_get() {  # $1 = path with query string; writes body to stdout
 api_delete_entry() {  # $1 = encoded id
 	id="$1"
 	[ -n "$id" ] || return 1
-	case "$id" in */*|*' '*) return 1 ;; esac  # id is url-safe base64, guard injection
+	# Cache ids are URL-safe base64 tokens; refuse anything that could alter
+	# the request path or inject query parameters.
+	case "$id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
 	if [ -n "${WK_DELETE_LOG:-}" ]; then
 		printf '%s\n' "$id" >> "$WK_DELETE_LOG"
 		return 0
 	fi
 	[ -n "$CURL_AUTH_FILE" ] || return 1
 	curl -sS -X DELETE -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
-		"http://$API_ADDR/api/plugins/cache_main/entries/$id" 2>/dev/null
+		"$API_ADDR/api/plugins/cache_main/entries/$id" 2>/dev/null
 }
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
@@ -181,24 +248,50 @@ detect_api_addr() {
 		}
 	' "$CONFIG_PATH")"
 	[ -n "$WK_RAW_ADDR" ] || return 1
-	# Mirror rpcd api_listen_addr(): strip scheme/trailing slash and map
-	# wildcard binds to loopback so the constructed http:// URL is connectable.
-	WK_RAW_ADDR="${WK_RAW_ADDR#http://}"
-	WK_RAW_ADDR="${WK_RAW_ADDR#https://}"
+	# Mirror rpcd core_api_base_url(): keep an explicit scheme, otherwise use
+	# api.http.ssl from config.yaml, and map wildcard binds to loopback.
+	WK_SCHEME=""
+	case "$WK_RAW_ADDR" in
+		https://*) WK_SCHEME="https"; WK_RAW_ADDR="${WK_RAW_ADDR#https://}" ;;
+		http://*)  WK_SCHEME="http";  WK_RAW_ADDR="${WK_RAW_ADDR#http://}" ;;
+	esac
+	if [ -z "$WK_SCHEME" ]; then
+		if awk '
+			/^[^[:space:]#]/ { top = $0; sub(/:.*/, "", top); second = ""; next }
+			top == "api" && /^[[:space:]]+http:[[:space:]]*[^[:space:]#]/ { second = "short"; next }
+			top == "api" && /^[[:space:]]+http:[[:space:]]*$/ { second = "http"; next }
+			top == "api" && second == "http" && /^[[:space:]]+ssl:/ { found = 1; exit }
+			END { exit found ? 0 : 1 }
+		' "$CONFIG_PATH" 2>/dev/null; then
+			WK_SCHEME="https"
+		else
+			WK_SCHEME="http"
+		fi
+	fi
 	WK_RAW_ADDR="${WK_RAW_ADDR%/}"
 	case "$WK_RAW_ADDR" in
-		:*|0.0.0.0:*) WK_RAW_ADDR="127.0.0.1:${WK_RAW_ADDR##*:}" ;;
-		'[::]'*)       WK_RAW_ADDR="127.0.0.1:${WK_RAW_ADDR##*:}" ;;
+		:*|0.0.0.0:*|'[::]:'*|'::'*) WK_RAW_ADDR="127.0.0.1:${WK_RAW_ADDR##*:}" ;;
 	esac
-	printf '%s' "$WK_RAW_ADDR"
+	wk_valid_hostport "$WK_RAW_ADDR" || return 1
+	printf '%s://%s' "$WK_SCHEME" "$WK_RAW_ADDR"
 }
 
 detect_listener_port() {
 	[ -r "$CONFIG_PATH" ] || return 1
 	awk '
-		/type:[[:space:]]/ { t=$NF; gsub(/"/,"",t); next }
-		/listen:[[:space:]]/ {
-			v=$NF; gsub(/"/,"",v); n=split(v,p,":")
+		function scalar(line, key,   v) {
+			v = line
+			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			return v
+		}
+		/^[^[:space:]#]/ { t = ""; next }
+		/^[[:space:]]*-[[:space:]]/ { t = "" }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		/^[[:space:]]*listen:[[:space:]]/ {
+			v = scalar($0, "listen"); n = split(v, p, ":")
 			if (t ~ /_server$/ && p[n] ~ /^[0-9]+$/ && p[n]+0>0 && p[n]+0<65536) { print p[n]+0; exit }
 		}
 	' "$CONFIG_PATH"
@@ -235,8 +328,12 @@ stamp_self_query() {
 keeper_dig() {
 	qtype="$1"
 	name="$2"
+	case "$qtype" in A|AAAA|HTTPS) ;; *) return 1 ;; esac
+	case "$name" in ''|-*|.*|*..*|*[!A-Za-z0-9._-]*) return 1 ;; esac
 	port="${DIG_PORT:-$LISTENER_PORT}"
 	[ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
+	case "$port" in ''|*[!0-9]*) port="5335" ;; esac
+	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || port="5335"
 	dig +time="$QUERY_TIMEOUT" +tries="$QUERY_RETRIES" @"127.0.0.1" \
 		-p "$port" "$qtype" "$name" >/dev/null 2>&1
 	rc=$?
@@ -291,6 +388,9 @@ discover() {
 		if [ "$pages" -ge 100 ] && [ -n "$next" ]; then complete=0; fi
 		[ -n "$next" ] || break
 		[ "${cnt:-0}" -ge 200 ] || break
+		case "$next" in
+			*[!A-Za-z0-9._:-]*) complete=0; break ;;
+		esac
 		CURSOR="$next"
 	done
 	api_cleanup

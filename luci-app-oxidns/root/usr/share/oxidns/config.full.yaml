@@ -607,11 +607,11 @@ plugins:
     type: udp_server
     args:
       entry: "seq_main"
-      listen: ":5333"
+      listen: ":5335"
 
   - tag: tcp_in
     type: tcp_server
     args:
       entry: "seq_main"
-      listen: ":5333"
+      listen: ":5335"
       idle_timeout: 10

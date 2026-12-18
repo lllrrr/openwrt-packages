@@ -1,0 +1,15 @@
+{
+  "luci-app-cnsplit": {
+    "description": "IPv4 国内分流",
+    "read": {
+      "uci": ["cnsplit"],
+      "ubus": { "file": ["exec"] },
+      "file": { "/usr/libexec/cnsplit status": ["exec"] }
+    },
+    "write": {
+      "uci": ["cnsplit"],
+      "ubus": { "file": ["exec"] },
+      "file": { "/usr/libexec/cnsplit update": ["exec"] }
+    }
+  }
+}
