@@ -238,7 +238,7 @@ grep -q 'auth_random_secret()' root/usr/libexec/oxidns-auth
 grep -q 'auth_random_user()' root/usr/libexec/oxidns-auth
 grep -q 'auth_write_file()' root/usr/libexec/oxidns-auth
 grep -q 'ensure_api_credentials' root/etc/init.d/oxidns
-grep -q 'uci -q delete "$UCI_PACKAGE.$UCI_SECTION.api_pass"' root/usr/libexec/rpcd/luci.oxidns
+grep -q 'uci_delete_if_present "$UCI_PACKAGE.$UCI_SECTION.api_pass"' root/usr/libexec/rpcd/luci.oxidns
 grep -q 'api-credentials' htdocs/luci-static/resources/view/oxidns/parts/settings.js
 # [Credential UI] 生成弹窗里的密码框按 LuCI 自带控件渲染：cbi-input-password
 # 星号 + .control-group 里的显隐按钮。查看弹窗则是纯文本只读值 + 复制按钮，
@@ -773,7 +773,7 @@ for RL_GUARD in 'service_reload' '"service_reload":{}'; do
 		exit 1
 	}
 done
-awk '/^emit_config_save\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+awk '/^emit_config_save_locked\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns | grep -qF 'core_api_reload' || {
 	echo "config_save must prefer the in-process reload" >&2
 	exit 1
@@ -789,8 +789,10 @@ fi
 # is installed, so the only branch that actually runs on a stock image is the
 # dd + tr loop. The first three steps are optional shortcuts for hosts that
 # happen to have them; the last one is mandatory.
-CRED_FN="$(awk '/^credentials_random_secret\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
-	root/usr/libexec/rpcd/luci.oxidns)"
+# The implementation lives in the shared oxidns-auth library (rpcd wraps it);
+# exercise the real auth_random_secret and require rpcd to stay a thin wrapper.
+CRED_FN="$(awk '/^auth_random_secret\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+	root/usr/libexec/oxidns-auth)"
 for CRED_STEP in 'command -v openssl' 'command -v base64' 'command -v od' 'dd if=/dev/urandom'; do
 	printf '%s\n' "$CRED_FN" | grep -qF "$CRED_STEP" || {
 		echo "credentials_random_secret lost fallback step: $CRED_STEP" >&2
@@ -806,9 +808,9 @@ mkdir -p "$CRED_TMP/broken"
 printf '%s\n' '#!/bin/sh' 'exit 1' > "$CRED_TMP/broken/openssl"
 chmod 755 "$CRED_TMP/broken/openssl"
 CRED_OUT="$(PATH="$CRED_TMP/broken:$PATH" /bin/sh -c "$CRED_FN
-credentials_random_secret")" || CRED_OUT=''
+auth_random_secret")" || CRED_OUT=''
 [ "${#CRED_OUT}" -ge 8 ] || {
-	echo "credentials_random_secret returned empty when openssl rand fails" >&2
+	echo "auth_random_secret returned empty when openssl rand fails" >&2
 	rm -rf "$CRED_TMP"
 	exit 1
 }
@@ -830,9 +832,9 @@ for CRED_TOOL in tr cut; do
 	[ -n "$CRED_ABS" ] && ln -s "$CRED_ABS" "$CRED_TMP/minimal/$CRED_TOOL"
 done
 CRED_OUT="$(PATH="$CRED_TMP/minimal" /bin/sh -c "$CRED_FN
-credentials_random_secret")" || CRED_OUT=''
+auth_random_secret")" || CRED_OUT=''
 [ "${#CRED_OUT}" -eq 32 ] || {
-	echo "credentials_random_secret returned '${CRED_OUT}' (len ${#CRED_OUT}) with only dd/tr/cut (stock 25.12 busybox)" >&2
+	echo "auth_random_secret returned '${CRED_OUT}' (len ${#CRED_OUT}) with only dd/tr/cut (stock 25.12 busybox)" >&2
 	rm -rf "$CRED_TMP"
 	exit 1
 }
@@ -1516,11 +1518,18 @@ if ! awk '/^validate_uploaded_binary\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	echo "validate_uploaded_binary() must compare the ELF magic with cmp" >&2
 	exit 1
 fi
-# 5) credentials_random_secret() only knew openssl -> base64 -> od, all absent
+# 5) auth_random_secret() only knew openssl -> base64 -> od, all absent
 #    on 25.12, so every "Generate credentials" click failed with random_failed.
-if ! awk '/^credentials_random_secret\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
-	root/usr/libexec/rpcd/luci.oxidns | grep -q 'dd if=/dev/urandom'; then
-	echo "credentials_random_secret() needs a dd/tr fallback (no openssl/base64/od on 25.12)" >&2
+if ! awk '/^auth_random_secret\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
+	root/usr/libexec/oxidns-auth | grep -q 'dd if=/dev/urandom'; then
+	echo "auth_random_secret() needs a dd/tr fallback (no openssl/base64/od on 25.12)" >&2
+	exit 1
+fi
+# rpcd must delegate to oxidns-auth instead of carrying a second copy (A-20).
+CRED_WRAP="$(awk '/^credentials_random_secret\(\) \{/{f=1} f{print} f&&/^}/{exit}' root/usr/libexec/rpcd/luci.oxidns)"
+if ! printf '%s\n' "$CRED_WRAP" | grep -q 'auth_random_secret' || \
+	printf '%s\n' "$CRED_WRAP" | grep -q 'openssl'; then
+	echo "credentials_random_secret() must delegate to auth_random_secret (no duplicated implementation)" >&2
 	exit 1
 fi
 # 6) core upload preflight must not demand od either.
@@ -1831,6 +1840,23 @@ for (const [, arch, target] of rows) {
 if (!mk.includes('CONFIG_SOFTFLOAT'))
 	throw new Error('soft-float ARM must be excluded from the hard-float core build');
 
+// A-21: targets.json separates "runtime detectable" from "published release".
+// Entries without supported_release are published and must match the pins
+// manifest one-to-one; runtime-only entries must be explicitly marked false.
+const pins = JSON.parse(fs.readFileSync('root/usr/share/oxidns/runtime-pins.json', 'utf8'));
+const pinned = new Set(Object.values(pins.core.targets).map((t) => t.rust_target));
+for (const t of data.targets) {
+	const published = t.supported_release !== false;
+	if (published && !pinned.has(t.rust_target))
+		throw new Error(`targets.json marks ${t.rust_target} publishable but runtime-pins.json has no pin`);
+	if (!published && pinned.has(t.rust_target))
+		throw new Error(`targets.json marks ${t.rust_target} unsupported but it is pinned/buildable`);
+}
+for (const rt of pinned) {
+	if (!data.targets.some((t) => t.rust_target === rt && t.supported_release !== false))
+		throw new Error(`runtime-pins.json target ${rt} is missing from targets.json as a published target`);
+}
+
 // package.mk calls Download/default whenever PKG_SOURCE_URL is non-empty,
 // but FILE comes from PKG_SOURCE which is only set for a recognised ARCH.
 // An unconditional URL breaks feed index generation (ARCH is undefined then).
@@ -1988,7 +2014,9 @@ node <<'NODE'
 const fs = require('fs');
 const pins = JSON.parse(fs.readFileSync('root/usr/share/oxidns/runtime-pins.json', 'utf8'));
 const sha = /^[0-9a-f]{64}$/;
-for (const key of ['core', 'geoip', 'geosite']) {
+if (pins.format !== 2)
+  throw new Error('runtime-pins.json must use format 2 (per-target core pins)');
+for (const key of ['geoip', 'geosite']) {
   if (!pins[key] || !/^v?[0-9][0-9A-Za-z.\-_]*$/.test(String(pins[key].tag)))
     throw new Error(`${key}.tag missing or invalid`);
   if (!sha.test(pins[key].sha256))
@@ -1999,14 +2027,49 @@ for (const key of ['core', 'geoip', 'geosite']) {
 // pinned rules tag would freeze the data until the whole firmware is rebuilt.
 if (pins.rules)
   throw new Error('runtime-pins.json must not pin rules; the channel follows the newest published release');
-if (!sha.test(pins.core.binary_sha256))
-  throw new Error('core.binary_sha256 must be 64 lowercase hex');
+const core = pins.core;
+if (!core || !/^v?[0-9][0-9A-Za-z.\-_]*$/.test(String(core.tag)))
+  throw new Error('core.tag missing or invalid');
+if (!core.targets || typeof core.targets !== 'object')
+  throw new Error('core.targets must map each architecture to its pin');
+const expected = ['x86_64', 'aarch64', 'i386', 'armv7', 'armv6'];
+const keys = Object.keys(core.targets).sort();
+if (JSON.stringify(keys) !== JSON.stringify(expected.slice().sort()))
+  throw new Error(`core.targets keys must be exactly ${expected.join(',')}; got ${keys.join(',')}`);
+// Makefile is the build-time source of truth: each released target maps to
+// its release archive hash. Check both directions so a target added to one
+// side cannot silently lack a pin or carry a stale hash.
 const coreMk = fs.readFileSync('oxidns-core/Makefile', 'utf8');
-for (const [, hash] of coreMk.matchAll(/PKG_HASH:=([0-9a-f]{64})/g)) {
-  if (hash !== pins.core.sha256) continue;
-  process.exit(0);
+const mkPairs = {};
+for (const m of coreMk.matchAll(/OXIDNS_RUST_TARGET:=([a-z0-9_-]+)\n\s*OXIDNS_PKG_HASH:=([0-9a-f]{64})/g))
+  mkPairs[m[1]] = m[2];
+if (Object.keys(mkPairs).length !== expected.length)
+  throw new Error(`expected ${expected.length} buildable targets in oxidns-core/Makefile; found ${Object.keys(mkPairs).length}`);
+const seen = new Set();
+for (const key of expected) {
+  const entry = core.targets[key];
+  if (!entry || typeof entry !== 'object')
+    throw new Error(`core.targets.${key} missing`);
+  if (typeof entry.rust_target !== 'string' || !entry.rust_target)
+    throw new Error(`core.targets.${key}.rust_target missing`);
+  if (seen.has(entry.rust_target))
+    throw new Error(`core.targets.${key}.rust_target duplicated: ${entry.rust_target}`);
+  seen.add(entry.rust_target);
+  if (!sha.test(entry.sha256))
+    throw new Error(`core.targets.${key}.sha256 must be 64 lowercase hex`);
+  if (mkPairs[entry.rust_target] !== entry.sha256)
+    throw new Error(`core.targets.${key}.sha256 does not match oxidns-core/Makefile hash for ${entry.rust_target}`);
+  if (entry.binary_sha256 !== undefined && !sha.test(entry.binary_sha256))
+    throw new Error(`core.targets.${key}.binary_sha256 must be 64 lowercase hex`);
 }
-throw new Error('core.sha256 must match a PKG_HASH pinned in oxidns-core/Makefile');
+for (const rustTarget of Object.keys(mkPairs)) {
+  if (!seen.has(rustTarget))
+    throw new Error(`oxidns-core/Makefile target ${rustTarget} has no entry in runtime-pins.json`);
+}
+if (!sha.test(core.targets.x86_64.binary_sha256 || ''))
+  throw new Error('core.targets.x86_64.binary_sha256 must be 64 lowercase hex');
+if ('sha256' in core || 'binary_sha256' in core)
+  throw new Error('core.sha256/binary_sha256 moved under core.targets in format 2');
 NODE
 fi
 # [geo follows releases/latest] Geo data is a data channel, not an executable.
@@ -2032,6 +2095,35 @@ if ! grep -q 'release_pin_required' root/usr/libexec/rpcd/luci.oxidns; then
 	echo "runtime updates must fail closed when no pin is available" >&2
 	exit 1
 fi
+# A-21: unsupported architectures must fail before requesting a non-existent asset.
+grep -q 'rust_target_is_published' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "release install/update must reject unpublished architectures early" >&2
+	exit 1
+}
+# A-13: credential temp files need signal/exit cleanup; warm-keeper keeps its
+# auth file in the private state dir when possible.
+grep -qF "trap 'api_cleanup' EXIT" root/usr/libexec/oxidns-warm-keeper || {
+	echo "warm-keeper must clean up its credential temp file on exit" >&2
+	exit 1
+}
+grep -q 'CORE_API_CLEANUP_FILES' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "core_api_reload must trap-clean its credential temp files" >&2
+	exit 1
+}
+grep -q 'MCH_AUTH' root/usr/libexec/rpcd/luci.oxidns || {
+	echo "metrics_core_http must trap-clean its credential temp file" >&2
+	exit 1
+}
+# A-19: sysupgrade persistence works even without a pre-existing conf, and an
+# upgrade that changes the init script restarts the service once.
+grep -q '/lib/upgrade/keep.d/luci-app-oxidns' Makefile || {
+	echo "postinst must register sysupgrade keep.d entries" >&2
+	exit 1
+}
+grep -q 'INIT_STAMP=/etc/oxidns/.init-script.sha256' Makefile || {
+	echo "postinst must restart oxidns when the init script changes on upgrade" >&2
+	exit 1
+}
 if ! awk '/^default_api_listen\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	root/usr/libexec/rpcd/luci.oxidns | grep -q '127.0.0.1'; then
 	echo "API listen fallback must be loopback, not 0.0.0.0" >&2
@@ -2385,7 +2477,13 @@ grep -qF 'Depends: $PKG_DEPENDS_IPK' scripts/build-luci-package.sh
 grep -q 'define Package\\/luci-app-oxidns\\/postinst' scripts/build-luci-package.sh
 # M2: credential passwords reject quotes, backslash and whitespace.
 grep -qF '_~!@#$%^&*+=:,./?;{}|<>@-' root/usr/libexec/oxidns-auth
-grep -qF '_~!@#$%^&*+=:,./?;{}|<>@-' root/usr/libexec/rpcd/luci.oxidns
+# rpcd must delegate password validation to oxidns-auth instead of keeping a
+# second copy of the character-set rule (A-20).
+grep -qF 'auth_valid_pass' root/usr/libexec/rpcd/luci.oxidns
+if grep -qF '_~!@#$%^&*+=:,./?;{}|<>@-' root/usr/libexec/rpcd/luci.oxidns; then
+	echo "rpcd must not duplicate auth_valid_pass character rules" >&2
+	exit 1
+fi
 # M3/M4/M5/M6/M7: credential clear, unified API base URL, repo slug, log path,
 # hijack marker guard.
 grep -q 'credentials_clear_apply' root/usr/libexec/rpcd/luci.oxidns

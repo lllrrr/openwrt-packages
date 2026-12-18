@@ -109,6 +109,27 @@ msgstr " · 占总量 "
 msgid " · sample "
 msgstr " · 采样 "
 
+msgid "Copied to clipboard."
+msgstr "已复制到剪贴板。"
+
+msgid "Copy credentials"
+msgstr "复制凭据"
+
+msgid "Copy failed; select the values manually."
+msgstr "复制失败，请手动选择并复制。"
+
+msgid "Generated credentials were discarded without saving. Generate new credentials."
+msgstr "生成的凭据未保存已丢弃，请重新生成。"
+
+msgid "The OxiDNS core was restarted to apply the credentials."
+msgstr "已重启 OxiDNS 核心以应用新凭据。"
+
+msgid "The credential file is incomplete; save a new username and password."
+msgstr "凭据文件不完整，请重新保存用户名和密码。"
+
+msgid "The credential file was updated, but the OxiDNS service could not be restarted; restart it manually."
+msgstr "凭据文件已更新，但 OxiDNS 服务未能重启，请手动重启。"
+
 msgid "\". Runtime only; restored after a config reload."
 msgstr "」。仅运行时生效，配置重载后复原。"
 
@@ -423,6 +444,9 @@ msgstr "缓存跳过（reason）"
 
 msgid "Cancel"
 msgstr "取消"
+
+msgid "Cancel again (the device keeps working)"
+msgstr "再次取消（设备仍在继续执行）"
 
 msgid "Cannot add rule"
 msgstr "无法添加规则"
@@ -1346,9 +1370,6 @@ msgstr "仅显示前 12 个。"
 msgid "Open WebUI"
 msgstr "打开 WebUI"
 
-msgid "Operation cancelled locally."
-msgstr "已在浏览器中取消操作。"
-
 msgid "Operation completed."
 msgstr "操作已完成。"
 
@@ -1477,6 +1498,9 @@ msgstr "预热"
 
 msgid "Prewarm completed."
 msgstr "预热完成。"
+
+msgid "Prewarm completed: answered %s/%s queries via %s."
+msgstr "预热完成：应答 %s/%s 个查询（协议 %s）。"
 
 msgid "Prewarm failed"
 msgstr "预热失败"
@@ -2012,6 +2036,9 @@ msgstr "配置内容无效。"
 msgid "The configuration path is invalid."
 msgstr "配置路径无效。"
 
+msgid "The device is still working. Click Cancel again to stop waiting."
+msgstr "设备仍在执行。请再次点击取消以停止等待。"
+
 msgid "The core bundle must be full, standard or minimal."
 msgstr "内核类型必须为 full、standard 或 minimal。"
 
@@ -2086,6 +2113,9 @@ msgstr "无法创建预热工作目录。"
 
 msgid "The request could not be parsed. Please retry the save."
 msgstr "请求数据无法解析，请重新保存。"
+
+msgid "The request timed out in the browser; the pass may still be running on the router. Check the system log before retrying."
+msgstr "请求在浏览器中已超时；路由器上的预热可能仍在运行，请先查看系统日志再重试。"
 
 msgid "The router could not create a temporary probe file."
 msgstr "路由器无法创建探测临时文件。"
@@ -2336,8 +2366,8 @@ msgstr "预热执行"
 msgid "Warming failed"
 msgstr "预热执行失败"
 
-msgid "Warming up..."
-msgstr "正在预热..."
+msgid "Warming up... This may take several minutes on a slow network."
+msgstr "正在预热...在较慢的网络中可能需要数分钟。"
 
 msgid "WebUI"
 msgstr "WebUI"

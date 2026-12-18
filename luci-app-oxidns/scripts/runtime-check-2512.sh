@@ -66,12 +66,18 @@ EOF
 	chmod +x "$WRAP/$applet"
 done
 
-# Pull the two shipped functions out of the installed rpcd script verbatim.
+# Pull the shipped functions verbatim. Random helpers live in the shared
+# oxidns-auth library; rpcd keeps thin wrappers this test also exercises.
+AUTH_SRC="$ROOT/usr/libexec/oxidns-auth"
+[ -f "$AUTH_SRC" ] || { echo "missing $AUTH_SRC"; exit 1; }
 awk '/^validate_uploaded_binary\(\) \{/,/^\}/' "$SRC" >"$FNS"
+awk '/^metrics_query_build\(\) \{/,/^\}/' "$SRC" >>"$FNS"
 awk '/^credentials_random_secret\(\) \{/,/^\}/' "$SRC" >>"$FNS"
 awk '/^credentials_random_user\(\) \{/,/^\}/' "$SRC" >>"$FNS"
+awk '/^auth_random_secret\(\) \{/,/^\}/' "$AUTH_SRC" >>"$FNS"
+awk '/^auth_random_user\(\) \{/,/^\}/' "$AUTH_SRC" >>"$FNS"
 [ -s "$FNS" ] || { echo "FAIL: could not extract functions from $SRC"; exit 1; }
-grep -q 'crs_rounds' "$FNS" || { echo "FAIL: shipped script lacks the busybox random branch"; exit 1; }
+grep -q 'ars_rounds' "$FNS" || { echo "FAIL: shipped script lacks the busybox random branch"; exit 1; }
 grep -q 'cmp -s' "$FNS" || { echo "FAIL: shipped script lacks the cmp ELF check"; exit 1; }
 
 # From here on only the image's busybox applets are reachable.
@@ -91,6 +97,32 @@ for tool in od base64 openssl; do
 done
 
 . "$FNS"
+
+echo "== metrics_query_build (no od/base64/openssl) =="
+MQ_FAIL=0
+check_mq() {
+	mq_got="$(metrics_query_build "$1" "$2")"
+	if [ "$mq_got" != "$3" ]; then
+		echo "FAIL: metrics_query_build $1=$2 -> '$mq_got' (expected '$3')"
+		MQ_FAIL=1
+	fi
+}
+check_mq q 'No Error' 'q=No%20Error'
+check_mq q 'a b&c' 'q=a%20b%26c'
+check_mq q 'a+b/c%' 'q=a%2Bb%2Fc%25'
+check_mq q '"quoted"' 'q=%22quoted%22'
+check_mq q '*' 'q=%2A'
+check_mq q 'a.b_c-d~e' 'q=a.b_c-d~e'
+check_mq cursor '1760000000000:1' 'cursor=1760000000000:1'
+check_mq q '中文' 'q=%E4%B8%AD%E6%96%87'
+check_mq q "$(printf 'a\nb')" 'q=a%0Ab'
+mq_skip="$(metrics_query_build since_ms '' limit 10)"
+[ "$mq_skip" = "limit=10" ] || { echo "FAIL: empty query values must be skipped (got '$mq_skip')"; MQ_FAIL=1; }
+if [ "$MQ_FAIL" -eq 0 ]; then
+	echo "ok: query encoding works without od on the 25.12 busybox awk"
+else
+	FAIL=$((FAIL + 1))
+fi
 
 echo "== credentials_random_secret x200 =="
 i=0

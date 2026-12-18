@@ -45,6 +45,17 @@ if [ -z "$PKG_DEPENDS" ]; then
 	printf 'cannot read LUCI_DEPENDS from Makefile\n' >&2
 	exit 1
 fi
+# The quick package does NOT embed or publish oxidns-core (that package is
+# produced by the buildroot feed, not by this script). Keeping it in the hard
+# Depends list made `opkg install luci-app-oxidns_*.ipk` / `apk add` fail with
+# an unsatisfied dependency on every feed that does not carry oxidns-core.
+# Drop it from the quick metadata; the Core page downloads or uploads the
+# binary afterwards. The buildroot Makefile still declares +oxidns-core for
+# image builds, where the feed resolves it.
+PKG_DEPENDS="$(printf '%s' "$PKG_DEPENDS" | tr ' ' '\n' | grep -vx 'oxidns-core' | tr '\n' ' ' | sed 's/ *$//')"
+if [ -z "$PKG_DEPENDS" ]; then
+	PKG_DEPENDS="luci-base"
+fi
 PKG_DEPENDS_IPK="$(printf '%s' "$PKG_DEPENDS" | sed 's/ /, /g')"
 
 VERSION="${1:-$MAKE_PKG_VERSION}"
@@ -310,8 +321,20 @@ write_rpcd_restart_script() {
 # package works out of the box without downloading anything.
 BUNDLE="/usr/share/oxidns/core-bundle.tar.gz"
 if [ -f "$BUNDLE" ] && [ ! -x /etc/oxidns/core/oxidns ]; then
-	EXTRACT_DIR="$(mktemp -d /tmp/oxidns-core-bundle.XXXXXX)"
-	if tar -xzf "$BUNDLE" -C "$EXTRACT_DIR" 2>/dev/null && [ -f "$EXTRACT_DIR/oxidns" ]; then
+	# Defense in depth: the build verified the archive shape, but re-check on
+	# the device before unpacking as root. Refuse absolute/parent paths and
+	# anything that is not a regular file or directory (links/devices).
+	BUNDLE_SAFE=1
+	if tar -tzf "$BUNDLE" 2>/dev/null | grep -qE '^/|(^|/)\.\.(/|$)'; then
+		BUNDLE_SAFE=0
+	fi
+	if tar -tvzf "$BUNDLE" 2>/dev/null | awk 'BEGIN { bad = 0 } { t = substr($0, 1, 1); if (t != "-" && t != "d") bad = 1 } END { exit bad ? 0 : 1 }'; then
+		BUNDLE_SAFE=0
+	fi
+	[ "$BUNDLE_SAFE" = 1 ] || logger -t oxidns "embedded core bundle rejected by device-side archive check" 2>/dev/null || true
+	EXTRACT_DIR=""
+	[ "$BUNDLE_SAFE" = 1 ] && EXTRACT_DIR="$(mktemp -d /tmp/oxidns-core-bundle.XXXXXX)"
+	if [ -n "$EXTRACT_DIR" ] && tar -xzf "$BUNDLE" -C "$EXTRACT_DIR" 2>/dev/null && [ -f "$EXTRACT_DIR/oxidns" ]; then
 		mkdir -p /etc/oxidns/core
 		cp "$EXTRACT_DIR/oxidns" /etc/oxidns/core/oxidns
 		chmod 755 /etc/oxidns/core/oxidns
@@ -326,7 +349,7 @@ if [ -f "$BUNDLE" ] && [ ! -x /etc/oxidns/core/oxidns ]; then
 		rm -rf "$EXTRACT_DIR"
 		rm -f "$BUNDLE"
 	else
-		rm -rf "$EXTRACT_DIR"
+		[ -n "$EXTRACT_DIR" ] && rm -rf "$EXTRACT_DIR"
 	fi
 fi
 exit 0

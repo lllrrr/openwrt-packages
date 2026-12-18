@@ -1,27 +1,24 @@
 {
 	"luci-app-oxidns": {
-		"description": "Grant access to the OxiDNS LuCI app",
+		"description": "Grant access to the OxiDNS LuCI app: local status/log/config reads, read-only config validation and all write operations",
 		"read": {
 			"ubus": {
 				"luci.oxidns": [
 					"status",
 					"core_progress",
-					"core_update_check",
 					"config_read",
+					"config_validate",
 					"settings_read",
-			"logs_recent",
-			"logs_core",
-			"prewarm_read",
-				"warm_keeper_status",
+					"logs_recent",
+					"logs_core",
+					"prewarm_read",
+					"warm_keeper_status",
 					"hijack_get",
 					"credentials_status",
-					"upstream_probe",
-					"core_probe",
 					"metrics_snapshot",
 					"recorder_stats",
 					"recorder_records",
-					"recorder_record_detail",
-					"plugin_api_get"
+					"recorder_record_detail"
 				]
 			}
 		},
@@ -38,10 +35,9 @@
 					"service_reload",
 					"service_enable",
 					"service_disable",
-					"config_validate",
 					"config_save",
-				"settings_save",
-				"prewarm_save",
+					"settings_save",
+					"prewarm_save",
 					"prewarm_run",
 					"hijack_save",
 					"credentials_generate",
@@ -50,6 +46,19 @@
 					"credentials_migrate",
 					"credentials_clear",
 					"plugin_api_mutate"
+				]
+			}
+		}
+	},
+	"luci-app-oxidns-diagnostics": {
+		"description": "Allow outbound diagnostics for the OxiDNS LuCI app (release update check, upstream/core probes, plugin cache entry reads). Kept out of luci-app-oxidns read so read-only accounts do not trigger outbound traffic.",
+		"read": {
+			"ubus": {
+				"luci.oxidns": [
+					"core_update_check",
+					"upstream_probe",
+					"core_probe",
+					"plugin_api_get"
 				]
 			}
 		}

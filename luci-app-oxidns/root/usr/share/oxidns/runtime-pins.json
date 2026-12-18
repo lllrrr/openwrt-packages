@@ -1,10 +1,31 @@
 {
-  "format": 1,
-  "description": "Firmware-supplied runtime trust root for the OxiDNS core and for core uploads. Shipped read-only under /usr/share/oxidns. Regenerate alongside the oxidns-core/Makefile version/hash bump. Geo data is deliberately NOT pinned here: the domain rules (CN routing and ad blocking) live in geosite.dat, which follows the newest published release of NetForgeCN/v2ray-rules-dat through the releases/latest/download pointer. Geo data is a data channel: no SHA-256 pin is used at download time, so a device picks up new data without a reflash. The geoip/geosite entries below record only WHICH release the geo files shipped in this firmware were built from; they are provenance, not the update target. See README for the update procedure.",
+  "format": 2,
+  "description": "Firmware-supplied runtime trust root for the OxiDNS core and for core uploads. Shipped read-only under /usr/share/oxidns. Format 2 pins every published architecture separately under core.targets.<key>; regenerate alongside the oxidns-core/Makefile version/hash bump. A legacy format-1 manifest (single top-level core.sha256/core.binary_sha256) is still honoured on x86_64 only and fails closed on other architectures. Geo data is deliberately NOT pinned here: the domain rules (CN routing and ad blocking) live in geosite.dat, which follows the newest published release of NetForgeCN/v2ray-rules-dat through the releases/latest/download pointer. Geo data is a data channel: no SHA-256 pin is used at download time, so a device picks up new data without a reflash. The geoip/geosite entries below record only WHICH release the geo files shipped in this firmware were built from; they are provenance, not the update target. See README for the update procedure.",
   "core": {
     "tag": "v1.7.1",
-    "sha256": "6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c",
-    "binary_sha256": "701939fc51d9d1c06bc90d8e660807f2248f039fabc243ff109d93b281f0fafb"
+    "targets": {
+      "x86_64": {
+        "rust_target": "x86_64-unknown-linux-musl",
+        "sha256": "6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c",
+        "binary_sha256": "701939fc51d9d1c06bc90d8e660807f2248f039fabc243ff109d93b281f0fafb"
+      },
+      "aarch64": {
+        "rust_target": "aarch64-unknown-linux-musl",
+        "sha256": "2e58721f840c3a4f1b92ed953857f14a65d2e825f8072917c262f7e34e2f21bd"
+      },
+      "i386": {
+        "rust_target": "i686-unknown-linux-musl",
+        "sha256": "453ad3f7a975183ea084a3d72cedf7a6701c881df1ffa6dfd37ddc0f32b24d93"
+      },
+      "armv7": {
+        "rust_target": "armv7-unknown-linux-musleabihf",
+        "sha256": "ea9c078d5eb2bbddf0b545e5959c687bb5b5a4e6e7b8ba326deb4386fd4e54bd"
+      },
+      "armv6": {
+        "rust_target": "arm-unknown-linux-musleabihf",
+        "sha256": "3f43e2eaab61682fcbc8de1ed5a37a2f5fab0611f5e3c0ad032e65b2570c5d83"
+      }
+    }
   },
   "geoip": {
     "tag": "202612080705",

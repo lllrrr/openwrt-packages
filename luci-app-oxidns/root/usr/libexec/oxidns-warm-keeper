@@ -51,7 +51,12 @@ PREFLUSH_TTL_FRAC="${WK_PREFLUSH_FRAC:-80}"  # refresh when remaining TTL <= 80%
 LAZY_TTL="${WK_LAZY_TTL:-}"               # empty = detect from config.yaml
 # Health probes are configurable so restricted networks are not misjudged.
 HEALTH_TCP_URL="${WK_HEALTH_TCP_URL:-https://cp.cloudflare.com/generate_204}"
-HEALTH_UDP_TARGETS="${WK_HEALTH_UDP_TARGETS:-1.1.1.1 8.8.8.8}"
+# Every health target is operator-overridable. Space-separated lists: TCP
+# passes when any URL answers, UDP when any resolver answers. An explicitly
+# empty list disables that check (counted as passed), and the defaults can be
+# replaced wholesale (e.g. a self-hosted probe or a domestic resolver).
+HEALTH_TCP_URLS="${WK_HEALTH_TCP_URLS-$HEALTH_TCP_URL}"
+HEALTH_UDP_TARGETS="${WK_HEALTH_UDP_TARGETS-1.1.1.1 8.8.8.8}"
 HEALTH_UDP_NAME="${WK_HEALTH_UDP_NAME:-dns.google}"
 HEALTH_PROBE_NAME="${WK_HEALTH_PROBE_NAME:-oxidns-health.invalid}"
 wk_valid_hostport() {  # host:port or [ipv6]:port
@@ -157,7 +162,14 @@ api_setup() {
 	# explicit WK_API_ADDR override; loopback is only the last-resort fallback.
 	if [ -z "$API_ADDR" ]; then
 		API_ADDR="$(detect_api_addr 2>/dev/null || true)"
-		[ -n "$API_ADDR" ] || API_ADDR="http://127.0.0.1:9199"
+		if [ -z "$API_ADDR" ]; then
+			# Never fail silently: an unparsed api block would send every
+			# recorder/cache request to a possibly wrong loopback endpoint.
+			if [ -r "$CONFIG_PATH" ]; then
+				log "warning: could not parse api.http.listen from $CONFIG_PATH; falling back to http://127.0.0.1:9199"
+			fi
+			API_ADDR="http://127.0.0.1:9199"
+		fi
 		log "api address: $API_ADDR"
 	fi
 	case "$API_ADDR" in
@@ -177,7 +189,14 @@ api_setup() {
 	. "$AUTH_LIB" 2>/dev/null || return 1
 	load_api_credentials 2>/dev/null || true
 	[ "$AUTH_FILE_SAFE" = 1 ] && [ -n "$API_USER" ] && [ -n "$API_PASS" ] || return 1
-	CURL_AUTH_FILE="$(mktemp "$TMP_ROOT/wk-auth.XXXXXX" 2>/dev/null || true)"
+	# Keep the 0600 auth file inside the private state directory (0700) when
+	# possible; only fall back to TMP_ROOT if that directory is unwritable.
+	AUTH_TMP_DIR="$STATE_DIR"
+	mkdir -p "$AUTH_TMP_DIR" 2>/dev/null && chmod 700 "$AUTH_TMP_DIR" 2>/dev/null || AUTH_TMP_DIR="$TMP_ROOT"
+	CURL_AUTH_FILE="$(mktemp "$AUTH_TMP_DIR/.wk-auth.XXXXXX" 2>/dev/null || true)"
+	if [ -z "$CURL_AUTH_FILE" ] && [ "$AUTH_TMP_DIR" != "$TMP_ROOT" ]; then
+		CURL_AUTH_FILE="$(mktemp "$TMP_ROOT/wk-auth.XXXXXX" 2>/dev/null || true)"
+	fi
 	[ -n "$CURL_AUTH_FILE" ] || return 1
 	if ! chmod 600 "$CURL_AUTH_FILE" 2>/dev/null; then
 		api_cleanup; return 1
@@ -226,6 +245,14 @@ api_delete_entry() {  # $1 = encoded id
 }
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
+
+# Never leave the 0600 Basic Auth file behind when the keeper exits, is
+# signalled, or an unexpected command triggers shell exit. api_cleanup is
+# idempotent so explicit calls mid-cycle and the EXIT trap can both run.
+trap 'api_cleanup' EXIT
+trap 'api_cleanup; exit 129' HUP
+trap 'api_cleanup; exit 130' INT
+trap 'api_cleanup; exit 143' TERM
 
 # Resolve the management API address from the core's own config. OxiDNS binds
 # api.http.listen to whatever the deployment chooses — loopback on the stock
@@ -303,6 +330,8 @@ detect_listener_port() {
 ensure_state_dir() {
 	mkdir -p "$STATE_DIR" 2>/dev/null || return 1
 	chmod 700 "$STATE_DIR" 2>/dev/null || true
+	# Leftovers from a previous killed instance (SIGKILL cannot run the trap).
+	rm -f "$STATE_DIR"/.wk-auth.* 2>/dev/null || true
 	[ -s "$HEAT_FILE" ] || : > "$HEAT_FILE"
 	[ -s "$HEAT_DAYS_FILE" ] || : > "$HEAT_DAYS_FILE"
 	[ -s "$OBS_FILE" ] || : > "$OBS_FILE"
@@ -376,7 +405,7 @@ discover() {
 	RAW="$(mktemp "$TMP_ROOT/wk-raw.XXXXXX" 2>/dev/null || true)"
 	[ -n "$RAW" ] || { api_cleanup; return 1; }
 	CURSOR=""; pages=0; complete=1
-	while [ "$pages" -lt 100 ]; do
+	while [ "$pages" -lt 50 ]; do
 		pages=$((pages + 1))
 		q="/api/plugins/recorder_main/records?limit=200&since_ms=$SINCE_MS"
 		[ -n "$CURSOR" ] && q="$q&cursor=$CURSOR"
@@ -385,7 +414,7 @@ discover() {
 		printf '%s\n' "$body" >> "$RAW"
 		next="$(printf '%s' "$body" | sed -n 's/.*"next_cursor"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 		cnt="$(printf '%s' "$body" | grep -o '"created_at_ms"' | wc -l | tr -d ' ')"
-		if [ "$pages" -ge 100 ] && [ -n "$next" ]; then complete=0; fi
+		if [ "$pages" -ge 50 ] && [ -n "$next" ]; then complete=0; fi
 		[ -n "$next" ] || break
 		[ "${cnt:-0}" -ge 200 ] || break
 		case "$next" in
@@ -571,7 +600,7 @@ observe_expiry() {
 	RAW="$(mktemp "$TMP_ROOT/wk-exp-raw.XXXXXX" 2>/dev/null || true)"
 	[ -n "$RAW" ] || { api_cleanup; rm -rf "$WORK_EXP"; return 0; }
 	cursor=""; pages=0; complete=1
-	while [ "$pages" -lt 100 ]; do
+	while [ "$pages" -lt 50 ]; do
 		pages=$((pages + 1))
 		q="/api/plugins/recorder_main/records?limit=200&since_ms=$SINCE_MS"
 		[ -n "$cursor" ] && q="$q&cursor=$cursor"
@@ -580,7 +609,7 @@ observe_expiry() {
 		printf '%s\n' "$body" >> "$RAW"
 		next="$(printf '%s' "$body" | sed -n 's/.*"next_cursor"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 		cnt="$(printf '%s' "$body" | grep -o '"created_at_ms"' | wc -l | tr -d ' ')"
-		if [ "$pages" -ge 100 ] && [ -n "$next" ]; then complete=0; fi
+		if [ "$pages" -ge 50 ] && [ -n "$next" ]; then complete=0; fi
 		[ -n "$next" ] || break
 		[ "${cnt:-0}" -ge 200 ] || break
 		cursor="$next"
@@ -623,21 +652,23 @@ observe_expiry() {
 
 	# Join: genuine query = any query ts NOT within QUIET_WINDOW of a warm stamp.
 	awk -F'\t' -v stamps="$WARM_STAMP_FILE" -v quiet="$QUIET_WINDOW" -v obs="$OBS_FILE" -v parsed="$PARSED" -v out="$PROMOTED_FILE" -v expdays="$EXPIRE_COLD_DAYS" '
-		FILENAME == stamps { st[$1] = st[$1] " " $2; next }
+		FILENAME == stamps { st[$1, ++stn[$1]] = $2; next }
 		FILENAME == obs    { cold[$1] = $3+0; present[$1]=1; next }
-		FILENAME == parsed { q[$1] = q[$1] " " $2; next }
+		FILENAME == parsed { q[$1, ++qn[$1]] = $2; next }
 		FILENAME == out    { promo[$0] = 1; next }
 		END {
 			for (d in promo) {
 				genuine = 0
-				n = split(q[d], ts, " ")
-				m = split(st[d], ss, " ")
+				n = qn[d] + 0
+				m = stn[d] + 0
 				for (i = 1; i <= n; i++) {
-					if (ts[i] == "") continue
+					ts = q[d, i]
+					if (ts == "") continue
 					near = 0
 					for (j = 1; j <= m; j++) {
-						if (ss[j] == "") continue
-						diff = ts[i]/1000 - ss[j]; if (diff < 0) diff = -diff
+						ss = st[d, j]
+						if (ss == "") continue
+						diff = ts/1000 - ss; if (diff < 0) diff = -diff
 						if (diff <= quiet) { near = 1; break }
 					}
 					if (!near) { genuine = 1; break }
@@ -753,13 +784,20 @@ health_check() {
 		local_ok=0
 		keeper_dig A "$HEALTH_PROBE_NAME" >/dev/null 2>&1 && local_ok=1
 		tcp_ok=0
-		if command -v curl >/dev/null 2>&1; then
-			code="$(curl -sS -I -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 6 \
-				"$HEALTH_TCP_URL" 2>/dev/null)"
-			case "$code" in 2??|3??|4??) tcp_ok=1 ;; esac
+		if [ -z "$HEALTH_TCP_URLS" ]; then
+			tcp_ok=1
+		elif command -v curl >/dev/null 2>&1; then
+			for url in $HEALTH_TCP_URLS; do
+				[ -n "$url" ] || continue
+				code="$(curl -sS -I -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 6 \
+					"$url" 2>/dev/null)"
+				case "$code" in 2??|3??|4??) tcp_ok=1; break ;; esac
+			done
 		fi
 		udp_ok=0
-		if command -v dig >/dev/null 2>&1; then
+		if [ -z "$HEALTH_UDP_TARGETS" ]; then
+			udp_ok=1
+		elif command -v dig >/dev/null 2>&1; then
 			for target in $HEALTH_UDP_TARGETS; do
 				[ -n "$target" ] || continue
 				dig +time=2 +tries=1 @"$target" "$HEALTH_UDP_NAME" A >/dev/null 2>&1 && { udp_ok=1; break; }
@@ -804,7 +842,7 @@ load_cache_state() {  # $1 = output index file
 	: > "$out"
 	api_setup || return 1  # auth is intentionally kept until the cycle ends
 	cursor=""; pages=0; complete=1
-	while [ "$pages" -lt 200 ]; do
+	while [ "$pages" -lt 100 ]; do
 		pages=$((pages + 1))
 		q="/api/plugins/cache_main/entries?limit=200"
 		[ -n "$cursor" ] && q="$q&cursor=$cursor"
@@ -839,7 +877,7 @@ load_cache_state() {  # $1 = output index file
 		' >> "$out"
 		next="$(printf '%s' "$body" | sed -n 's/.*"next_cursor"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 		cnt="$(printf '%s' "$body" | grep -o '"domain"[[:space:]]*:' | wc -l | tr -d ' ')"
-		if [ "$pages" -ge 200 ] && [ -n "$next" ]; then complete=0; fi
+		if [ "$pages" -ge 100 ] && [ -n "$next" ]; then complete=0; fi
 		[ -n "$next" ] || break
 		[ "${cnt:-0}" -ge 200 ] || break
 		cursor="$next"

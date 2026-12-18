@@ -141,6 +141,33 @@ else
 	bad "credential file was not written"
 fi
 
+# A saved credential file only helps if the running core is rebuilt with it.
+# rpcd must report what restart it attempted, and when it restarted a live
+# core the new pair must authenticate the API (old procd env would 401).
+case "$SET" in
+	*'"core_restart":"restarted"'*)
+		ok "credentials_set restarted the core"
+		if command -v curl >/dev/null 2>&1; then
+			code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 \
+				-u "$guser:$gpass" http://127.0.0.1:9199/api/metrics 2>/dev/null || printf '000')"
+			if [ "$code" = "200" ]; then
+				ok "core API accepts the new credentials after rotation"
+			else
+				bad "core API rejected the new credentials after rotation (HTTP ${code:-none})"
+			fi
+		fi
+		;;
+	*'"core_restart":"not_running"'*|*'"core_restart":"not_installed"'*)
+		ok "core restart not applicable (service not running in this environment)"
+		;;
+	*'"core_restart":"failed"'*)
+		bad "credentials_set could not restart the running core"
+		;;
+	*)
+		bad "credentials_set status lacks core_restart state: $(printf '%s' "$SET" | cut -c1-200)"
+		;;
+esac
+
 echo
 echo "== 3. read back (status + reveal) =="
 S1="$(call credentials_status)"

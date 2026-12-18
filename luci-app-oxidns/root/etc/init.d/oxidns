@@ -44,24 +44,34 @@ ensure_api_credentials() { return 0; }
 # configuration. uci cannot repair a shadowed section safely (a commit drops
 # the hidden options), so a text-level rewrite is unavoidable here; it is done
 # through a temp file plus atomic rename, with symlink and lock checks.
-HEAL_LOCK_DIR="/var/lock/oxidns-config-heal.lock"
+# The heal rewrites /etc/config/oxidns (text level) exactly like an rpcd UCI
+# write would. Use the SAME lock directory as rpcd's uci_transaction so a
+# concurrent settings/prewarm/hijack save and this rewrite can never interleave
+# and lose each other's updates. If rpcd holds the lock, wait briefly and skip
+# this boot's heal rather than racing it; the next start retries.
+HEAL_LOCK_DIR="${TMPDIR:-/tmp}/luci-oxidns/uci-operation.lock"
 
 heal_prewarm_section_id() {
 	local cfg="${UCI_CONFIG_FILE:-/etc/config/oxidns}"
-	local tmp="" lock_pid=""
+	local tmp="" lock_pid="" lock_try=0
 	[ -f "$cfg" ] && [ ! -L "$cfg" ] || return 0
 	grep -q "^config prewarm 'main'" "$cfg" 2>/dev/null || return 0
 
-	if ! mkdir "$HEAL_LOCK_DIR" 2>/dev/null; then
+	mkdir -p "${HEAL_LOCK_DIR%/*}" 2>/dev/null || true
+	while ! mkdir "$HEAL_LOCK_DIR" 2>/dev/null; do
 		lock_pid="$(sed -n '1p' "$HEAL_LOCK_DIR/pid" 2>/dev/null || true)"
 		case "$lock_pid" in
-			''|*[!0-9]*) return 0 ;;
+			''|*[!0-9]*) lock_pid="" ;;
 		esac
-		kill -0 "$lock_pid" 2>/dev/null && return 0
-		rm -f "$HEAL_LOCK_DIR/pid" 2>/dev/null || true
-		rmdir "$HEAL_LOCK_DIR" 2>/dev/null || return 0
-		mkdir "$HEAL_LOCK_DIR" 2>/dev/null || return 0
-	fi
+		if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null; then
+			rm -f "$HEAL_LOCK_DIR/pid" 2>/dev/null || true
+			rmdir "$HEAL_LOCK_DIR" 2>/dev/null || true
+			continue
+		fi
+		lock_try=$((lock_try + 1))
+		[ "$lock_try" -lt 3 ] || return 0
+		sleep 1
+	done
 	printf '%s\n' "$$" > "$HEAL_LOCK_DIR/pid" 2>/dev/null || {
 		rmdir "$HEAL_LOCK_DIR" 2>/dev/null || true
 		return 0
@@ -383,7 +393,19 @@ oxidns_running_pid() {
 }
 
 reload_service() {
-	local old_pid="" new_pid="" try=""
+	local old_pid="" new_pid="" try="" rpc_out=""
+	# Prefer the core API reload path (same verified state machine as the LuCI
+	# service_reload method): POST /api/reload returns 202 and /api/reload/status
+	# confirms a new completion. It reloads in place without dropping traffic
+	# and without depending on SIGHUP/PID heuristics. Only fall back to the
+	# legacy signal path when rpcd or the API is unavailable (old core).
+	if command -v ubus >/dev/null 2>&1; then
+		rpc_out="$(ubus call luci.oxidns service_reload 2>/dev/null || true)"
+		case "$rpc_out" in
+			*'"ok":true'*) return 0 ;;
+		esac
+	fi
+
 	old_pid="$(oxidns_running_pid 2>/dev/null || true)"
 	if ! procd_send_signal oxidns; then
 		logger -t oxidns -p daemon.warn "reload signal failed; restarting service"
@@ -392,7 +414,7 @@ reload_service() {
 	fi
 	[ -n "$old_pid" ] || return 0
 	try=0
-	while [ "$try" -lt 5 ]; do
+	while [ "$try" -lt 3 ]; do
 		try=$((try + 1))
 		sleep 1
 		new_pid="$(oxidns_running_pid 2>/dev/null || true)"
@@ -400,7 +422,10 @@ reload_service() {
 			return 0
 		fi
 	done
-	logger -t oxidns -p daemon.warn "reload signal appears to be ignored; restarting service"
+	# The core either reloads in place (PID unchanged) or ignored the signal.
+	# Rebuild the procd instance so the new config and the current credential
+	# file (env table) are definitely applied.
+	logger -t oxidns -p daemon.warn "reload signal did not replace the core instance; restarting service"
 	/etc/init.d/oxidns restart
 }
 

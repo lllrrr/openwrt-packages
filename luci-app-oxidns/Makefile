@@ -62,11 +62,19 @@ if [ -f /etc/init.d/oxidns.apk-new ]; then
 	/etc/init.d/oxidns enable >/dev/null 2>&1 || true
 fi
 # Keep the core binary, webui and configuration across firmware upgrades.
-if [ -f /etc/sysupgrade.conf ]; then
+# Create /etc/sysupgrade.conf when the image lacks it (older/custom builds)
+# instead of silently skipping persistence, and also register the paths in
+# /lib/upgrade/keep.d, which sysupgrade reads for every installed package.
+KEEP_CONF=/etc/sysupgrade.conf
+[ -e "$$KEEP_CONF" ] || : > "$$KEEP_CONF" 2>/dev/null || KEEP_CONF=""
+if [ -n "$$KEEP_CONF" ]; then
 	for entry in /etc/oxidns /etc/config/oxidns; do
-		grep -qxF "$$entry" /etc/sysupgrade.conf 2>/dev/null || \
-			echo "$$entry" >> /etc/sysupgrade.conf
+		grep -qxF "$$entry" "$$KEEP_CONF" 2>/dev/null || \
+			echo "$$entry" >> "$$KEEP_CONF"
 	done
+fi
+if [ -d /lib/upgrade/keep.d ]; then
+	printf '%s\n' /etc/oxidns /etc/config/oxidns > /lib/upgrade/keep.d/luci-app-oxidns 2>/dev/null || true
 fi
 # After a firmware upgrade the persistent core survives; just relink it so the
 # service starts again without re-downloading anything.
@@ -96,6 +104,25 @@ if [ -d /www/luci-static/resources/view/oxidns ]; then
 fi
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+fi
+# Restart OxiDNS when this upgrade changed /etc/init.d/oxidns. The running
+# procd instance keeps the old script definition (prewarm seeding, env
+# injection, healing) until restarted, so compare against the digest recorded
+# by the previous postinst. First install only records the digest.
+INIT_SCRIPT=/etc/init.d/oxidns
+INIT_STAMP=/etc/oxidns/.init-script.sha256
+INIT_SHA=""
+command -v sha256sum >/dev/null 2>&1 && \
+	INIT_SHA="$$(sha256sum "$$INIT_SCRIPT" 2>/dev/null | cut -d' ' -f1)"
+if [ -n "$$INIT_SHA" ]; then
+	PREV_SHA="$$(cat "$$INIT_STAMP" 2>/dev/null || true)"
+	mkdir -p /etc/oxidns 2>/dev/null || true
+	printf '%s\n' "$$INIT_SHA" > "$$INIT_STAMP" 2>/dev/null || true
+	if [ -n "$$PREV_SHA" ] && [ "$$PREV_SHA" != "$$INIT_SHA" ] && \
+		[ -x "$$INIT_SCRIPT" ]; then
+		"$$INIT_SCRIPT" restart >/dev/null 2>&1 || true
+		logger -t oxidns "init script changed on upgrade; restarted service" 2>/dev/null || true
+	fi
 fi
 # fw4 treats a redirect without `family` as IPv4 unless `family any` is set
 # explicitly. Old hijack sections written without it hijacked IPv4 :53 only.

@@ -207,21 +207,67 @@ function errorBanner(errors) {
 }
 
 function parsePrometheus(text) {
+	/* Prometheus text exposition format: metric{label="value",...} <number>
+	 * Label values may contain escaped quotes/backslashes and commas; values
+	 * may be NaN, +Inf or -Inf. Parse the label block character by character
+	 * instead of splitting on commas and a strict numeric regex. */
 	var out = {};
 	if (!text) return out;
-	text.split('\n').forEach(function(line) {
+
+	function parseValue(raw) {
+		if (/^[+]?Inf$/i.test(raw)) return Infinity;
+		if (/^-Inf$/i.test(raw)) return -Infinity;
+		if (/^NaN$/i.test(raw)) return NaN;
+		if (/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(raw))
+			return parseFloat(raw);
+		return null;
+	}
+
+	String(text).split(/\r?\n/).forEach(function(rawLine) {
+		var line = rawLine.trim();
 		if (!line || line.charAt(0) === '#') return;
-		var m = line.match(/^([a-z0-9_]+)(?:\{([^}]*)\})?\s+([0-9.eE+-]+)$/);
-		if (!m) return;
+		var nameMatch = line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)/);
+		if (!nameMatch) return;
+		var name = nameMatch[1];
+		var pos = name.length;
 		var labels = {};
-		if (m[2]) {
-			m[2].split(',').forEach(function(pair) {
-				var kv = pair.match(/^\s*([a-z_]+)="([^"]*)"\s*$/);
-				if (kv) labels[kv[1]] = kv[2];
-			});
+
+		if (line.charAt(pos) === '{') {
+			var key = '', val = '', inKey = true, inQuote = false, esc = false;
+			var closed = false;
+			for (var i = pos + 1; i < line.length; i++) {
+				var ch = line.charAt(i);
+				if (inQuote) {
+					if (esc) { val += ch; esc = false; }
+					else if (ch === '\\') esc = true;
+					else if (ch === '"') {
+						inQuote = false;
+						if (key.trim()) labels[key.trim()] = val;
+						key = ''; val = ''; inKey = true;
+					} else val += ch;
+				} else if (ch === '"') {
+					inQuote = true;
+				} else if (ch === '=' && inKey) {
+					inKey = false;
+				} else if (ch === ',') {
+					key = ''; val = ''; inKey = true;
+				} else if (ch === '}') {
+					pos = i + 1;
+					closed = true;
+					break;
+				} else if (inKey) {
+					key += ch;
+				}
+			}
+			if (!closed) return;
 		}
-		if (!out[m[1]]) out[m[1]] = [];
-		out[m[1]].push({ labels: labels, value: parseFloat(m[3]) });
+
+		var rest = line.slice(pos).trim().split(/\s+/);
+		if (!rest.length || !rest[0]) return;
+		var value = parseValue(rest[0]);
+		if (value === null) return;
+		if (!out[name]) out[name] = [];
+		out[name].push({ labels: labels, value: value });
 	});
 	return out;
 }

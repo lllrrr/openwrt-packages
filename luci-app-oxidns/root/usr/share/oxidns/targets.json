@@ -3,43 +3,95 @@
 	"targets": [
 		{
 			"rust_target": "x86_64-unknown-linux-musl",
-			"uname_arches": [ "x86_64", "amd64" ],
-			"aliases": [ "x86_64", "amd64" ]
+			"uname_arches": [
+				"x86_64",
+				"amd64"
+			],
+			"aliases": [
+				"x86_64",
+				"amd64"
+			]
 		},
 		{
 			"rust_target": "aarch64-unknown-linux-musl",
-			"uname_arches": [ "aarch64", "arm64" ],
-			"aliases": [ "aarch64", "arm64" ]
+			"uname_arches": [
+				"aarch64",
+				"arm64"
+			],
+			"aliases": [
+				"aarch64",
+				"arm64"
+			]
 		},
 		{
 			"rust_target": "i686-unknown-linux-musl",
-			"uname_arches": [ "i386", "i686" ],
-			"aliases": [ "i386", "i686", "x86" ]
+			"uname_arches": [
+				"i386",
+				"i686"
+			],
+			"aliases": [
+				"i386",
+				"i686",
+				"x86"
+			]
 		},
 		{
 			"rust_target": "arm-unknown-linux-musleabihf",
-			"uname_arches": [ "armv6l", "armv6" ],
-			"aliases": [ "arm", "armhf" ]
+			"uname_arches": [
+				"armv6l",
+				"armv6"
+			],
+			"aliases": [
+				"arm",
+				"armhf"
+			]
 		},
 		{
 			"rust_target": "armv7-unknown-linux-musleabihf",
-			"uname_arches": [ "armv7l", "armv7" ],
-			"aliases": [ "armv7", "armv7l" ]
+			"uname_arches": [
+				"armv7l",
+				"armv7"
+			],
+			"aliases": [
+				"armv7",
+				"armv7l"
+			]
 		},
 		{
 			"rust_target": "arm-unknown-linux-musleabi",
-			"uname_arches": [ "armv5l", "armv5te", "armv5tejl", "armv5" ],
-			"aliases": [ "armv5", "armel" ]
+			"uname_arches": [
+				"armv5l",
+				"armv5te",
+				"armv5tejl",
+				"armv5"
+			],
+			"aliases": [
+				"armv5",
+				"armel"
+			],
+			"supported_release": false
 		},
 		{
 			"rust_target": "mips-unknown-linux-musl",
-			"uname_arches": [ "mips" ],
-			"aliases": [ "mips" ]
+			"uname_arches": [
+				"mips"
+			],
+			"aliases": [
+				"mips"
+			],
+			"supported_release": false
 		},
 		{
 			"rust_target": "mipsel-unknown-linux-musl",
-			"uname_arches": [ "mipsel", "mipsle" ],
-			"aliases": [ "mipsel", "mipsle" ]
+			"uname_arches": [
+				"mipsel",
+				"mipsle"
+			],
+			"aliases": [
+				"mipsel",
+				"mipsle"
+			],
+			"supported_release": false
 		}
 	]
 }

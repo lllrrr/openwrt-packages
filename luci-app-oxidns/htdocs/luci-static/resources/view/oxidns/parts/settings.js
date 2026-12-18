@@ -396,6 +396,12 @@ function applyCredentialStatus(result) {
 		var messages = [];
 		if (result.file_present && !result.file_safe)
 			messages.push(_('The credential file has unsafe permissions. It was ignored.'));
+		if (result.file_incomplete)
+			messages.push(_('The credential file is incomplete; save a new username and password.'));
+		if (result.core_restart === 'failed')
+			messages.push(_('The credential file was updated, but the OxiDNS service could not be restarted; restart it manually.'));
+		else if (result.core_restart === 'restarted')
+			messages.push(_('The OxiDNS core was restarted to apply the credentials.'));
 		if (result.legacy_plain)
 			messages.push(_('A plaintext password is still stored in UCI. Migrate it to the credential file.'));
 		if (result.expose_warning)
@@ -411,15 +417,6 @@ function applyCredentialStatus(result) {
 		clear.disabled = !result.configured;
 }
 
-function refreshCredentials() {
-	return Promise.resolve(callCredentialsStatus()).then(function(result) {
-		applyCredentialStatus(result);
-		return result;
-	}).catch(function(err) {
-		setCredentialStatus(backendMessage(err, _('Failed to read credentials')), true);
-	});
-}
-
 function setCredentialStatus(message, danger) {
 	var node = credentialNode('oxidns-credentials-status');
 	if (!node)
@@ -428,8 +425,8 @@ function setCredentialStatus(message, danger) {
 	node.className = danger ? 'alert-message error' : 'alert-message info';
 }
 
-function showCredentialModal(title, content) {
-	modal.show(title, content);
+function showCredentialModal(title, content, options) {
+	modal.show(title, content, options);
 }
 
 function generateCredentials() {
@@ -438,6 +435,7 @@ function generateCredentials() {
 			setCredentialStatus(backendMessage(result, _('Could not generate credentials.')), true);
 			return;
 		}
+		var savedOk = false;
 		showCredentialModal(_('Save these credentials now'), [
 			E('p', {}, _('They are shown once. Copy them before closing this dialog.')),
 			row(_('Username'), E('input', {
@@ -450,12 +448,31 @@ function generateCredentials() {
 				'class': 'cbi-input-text',
 				'value': result.password || ''
 			}))),
+			E('div', { 'id': 'oxidns-generated-copy-status', 'role': 'status', 'aria-live': 'polite', 'class': 'cbi-section-descr' }),
 			E('div', { 'class': 'cbi-button-row' }, [
 				E('button', {
 					'type': 'button',
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': function(ev) { ev.preventDefault(); modal.hide(); }
 				}, _('Cancel')),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-neutral',
+					'click': function(ev) {
+						ev.preventDefault();
+						var note = document.getElementById('oxidns-generated-copy-status');
+						function report(ok) {
+							if (note)
+								note.textContent = ok ? _('Copied to clipboard.') : _('Copy failed; select the values manually.');
+						}
+						var text = (result.username || '') + '\n' + (result.password || '');
+						if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+							navigator.clipboard.writeText(text).then(function() { report(true); }, function() { report(false); });
+						} else {
+							report(false);
+						}
+					}
+				}, _('Copy credentials')),
 				E('button', {
 					'type': 'button',
 					'class': 'btn cbi-button cbi-button-positive',
@@ -465,11 +482,13 @@ function generateCredentials() {
 							field('oxidns-generated-user'),
 							field('oxidns-generated-password')
 						)).then(function(saved) {
-							modal.hide();
 							if (!saved || saved.ok === false) {
+								modal.hide();
 								setCredentialStatus(backendMessage(saved, _('Failed to write the credential file.')), true);
 								return;
 							}
+							savedOk = true;
+							modal.hide();
 							setCredentialStatus(_('Credentials saved.'), false);
 							applyCredentialStatus(saved);
 						}).catch(function(err) {
@@ -479,7 +498,13 @@ function generateCredentials() {
 					}
 				}, _('Save credentials'))
 			])
-		]);
+		], {
+			'onDismiss': function() {
+				if (!savedOk) {
+					setCredentialStatus(_('Generated credentials were discarded without saving. Generate new credentials.'), true);
+				}
+			}
+		});
 	}).catch(function(err) {
 		setCredentialStatus(backendMessage(err, _('Could not generate credentials.')), true);
 	});
@@ -509,7 +534,9 @@ function revealCredentials() {
 }
 
 function migrateCredentials() {
-	return Promise.resolve(callCredentialsMigrate('admin')).then(function(result) {
+	/* Let the backend choose the legacy username (UCI api_user or its admin
+	 * default) instead of forcing 'admin' from the browser. */
+	return Promise.resolve(callCredentialsMigrate('')).then(function(result) {
 		if (!result || result.ok === false) {
 			setCredentialStatus(backendMessage(result, _('Failed to migrate credentials')), true);
 			return;

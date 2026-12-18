@@ -46,14 +46,27 @@
 
 > 安全提示：上传内核默认关闭。需要在 `Configuration -> Settings` 勾选“允许手动上传内核”，并且登录用户具备 `luci-app-oxidns-core-upload` ACL 组权限（默认 root 账号具备）；上传的二进制不会在校验阶段执行，仅作为服务内核运行。上传安装的二进制必须与固件内置的 `/usr/share/oxidns/runtime-pins.json` 中 `core.binary_sha256` 逐字节一致，否则拒绝安装并写 syslog；没有 pin 文件时同样拒绝。Geo 数据不做校验和：它按数据通道处理，下载失败保留旧文件。
 
+### ACL 分组
+
+`/usr/share/rpcd/acl.d/luci-app-oxidns.json` 把能力分成三组：
+
+- `luci-app-oxidns`：`read` 仅本地状态/日志/配置读取与只读 `config_validate`；`write` 为配置保存、服务控制、预热与凭据写入等全部写操作。
+- `luci-app-oxidns-diagnostics`：`read` 包含会出网或读取核心缓存的诊断方法 `core_update_check`、`upstream_probe`、`core_probe`、`plugin_api_get`；只授予只读组不会触发这些出网操作。
+- `luci-app-oxidns-core-upload`：上传内核专用（另需 `allow_core_upload=1`）。
+
+root 账号默认拥有全部组；受限账号需要诊断页完整探测/更新检查/插件缓存明细时，请同时授予 `luci-app-oxidns-diagnostics` 的读权限。
+
 ### 运行时信任根（runtime-pins.json）
 
 固件的 `/usr/share/oxidns/runtime-pins.json` 是内核与 Geo 数据的**只读信任根**，由打包方随固件分发，不来自网络或 UCI：
 
 | 字段 | 用途 |
 |---|---|
-| `core.tag` / `core.sha256` | 内核更新固定到该 release tag，并要求发布资产 digest 与 pin 一致；不匹配则拒绝 |
-| `core.binary_sha256` | 上传内核安装前校验解包后 ELF 的 SHA-256；不匹配或无 pin 则拒绝（上传=root 执行） |
+| `format` | 固定为 `2`：按架构分列 pin（旧 format 1 的单个 `core.sha256` 已不再写入） |
+| `core.tag` | 内核更新固定到该 release tag，并要求所选架构资产的 digest 与 pin 一致；不匹配则拒绝 |
+| `core.targets.<arch>.rust_target` | 该发布架构的 Rust target（`x86_64` / `aarch64` / `i386` / `armv7` / `armv6`），必须与 `oxidns-core/Makefile` 双向一致 |
+| `core.targets.<arch>.sha256` | 该架构发布归档的 SHA-256，与 `oxidns-core/Makefile` 对应 `PKG_HASH` 一致 |
+| `core.targets.<arch>.binary_sha256` | 上传内核安装前校验解包后 ELF 的 SHA-256；未提供该字段的架构拒绝上传（fail closed） |
 | `geoip.tag` / `geoip.sha256` | 只记录随固件分发的 GeoIP 出处；更新目标由配置里的 latest 指针决定，不读取此 pin |
 | `geosite.tag` / `geosite.sha256` | 只记录随固件分发的 Geo 数据出处（溯源用）；运行时不读取，更新目标由 `releases/latest` 决定 |
 
@@ -62,9 +75,9 @@
 **默认 fail-closed（仅内核）**：没有有效 core pin 时，`Core -> Check Update` 和内核上传会被拒绝，除非显式设置 `UCI oxidns.main.allow_unpinned_release=1` 选择信任可变的 `releases/latest`。**Geo 数据不适用该 opt-in**：默认 URL 就是 `releases/latest` 指针，不使用 SHA-256 pin；自定义地址同样不需要校验和（在 `config.yaml` 的 `geo_download` 里改）。显式 opt-in 时若 core pin 存在仍然强制校验。所有 pin 命中、失配与 opt-in 都写入 syslog（`luci-app-oxidns` tag）。
 
 **更新 pin 的流程**（升级内核时必须同步更新；Geo 数据跟随最新发布，不需要手工同步）：
-1. 从 `svenshi/oxidns` 对应 tag 下载 `oxidns-<target>.tar.gz`，`sha256sum` 得到 archive hash → `core.sha256`；
-2. 解包后对 `oxidns` 二进制 `sha256sum` → `core.binary_sha256`；
-3. 与 `oxidns-core/Makefile` 的版本/hash 保持一致后重新打包。Geo 的 `runtime-pins.json` 条目由 `buddycompile` 的 `pin-geodata.py` 随 geodata pin 自动同步，不需要手工改。
+1. 对每个发布架构从 `svenshi/oxidns` 对应 tag 下载 `oxidns-<target>.tar.gz`，`sha256sum` 得到 archive hash → `core.targets.<key>.sha256`（key 为 x86_64/aarch64/i386/armv7/armv6）；
+2. 解包后对 `oxidns` 二进制 `sha256sum` → 对应架构的 `binary_sha256`（至少有该架构的发布包时提供；缺失则上传安装按 fail closed 拒绝）；
+3. 与 `oxidns-core/Makefile` 的版本和每个 `PKG_HASH` 保持一致后重新打包；`scripts/check.sh` 会双向校验 Makefile 与 `runtime-pins.json`。Geo 的 `runtime-pins.json` 条目由 `buddycompile` 的 `pin-geodata.py` 随 geodata pin 自动同步，不需要手工改。
 
 Geo 数据不需要在固件里 pin：核心的 `download` 插件每天 03:00 自动拉取最新发布并替换，已在用的设备无需等待新固件。`runtime-pins.json` 里的 `geoip` / `geosite` 条目只记录随固件分发的那份数据的出处，方便追溯。
 
@@ -73,8 +86,8 @@ Geo 数据不需要在固件里 pin：核心的 `download` 插件每天 03:00 �
 ## 快速开始
 
 1. 按下面的“构建与安装”把插件装进固件或路由器。
-2. 打开 `Services -> OxiDNS -> Configuration -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI。旧版 UCI 密码可用 `Migrate UCI password` 一键迁移并清除。
-3. 在 `Configuration -> 配置文件` 子标签按需编辑 `config.yaml`：`Validate` 只校验编辑器内容，`Save` 只写盘（运行中的内核仍用旧配置），`Save & Restart` 写盘并应用（优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启），`Reload from device` 用设备当前文件覆盖编辑器（有本地修改时会先确认）。若文件在页面打开后被别处改动，冲突弹窗可用“从设备重新加载”放弃本地修改，或用“重新加载并重试”刷新基准后把编辑器内容覆盖写回。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
+2. 打开 `Services -> OxiDNS -> Configuration -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制（弹窗带“Copy credentials”按钮，直接关闭会提示凭据已作废）并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI；保存/迁移/清除成功后会自动重启正在运行的 OxiDNS 核心，使新凭据立即生效，重启结果在状态栏显示（`core_restart`）。旧版 UCI 密码可用 `Migrate UCI password` 一键迁移并清除（用户名取 UCI `api_user`，默认 `admin`）。
+3. 在 `Configuration -> 配置文件` 子标签按需编辑 `config.yaml`：`Validate` 只校验编辑器内容，`Save` 只写盘（运行中的内核仍用旧配置），`Save & Restart` 写盘并应用（优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启），`Reload from device` 用设备当前文件覆盖编辑器（有本地修改时会先确认）。若文件在页面打开后被别处改动，冲突弹窗可用“从设备重新加载”放弃本地修改，或用“重新加载并重试”刷新基准后把编辑器内容覆盖写回。写盘使用同目录临时文件 + `mv` 原子替换并持有配置写锁（`/tmp/luci-oxidns/config-operation.lock` 与 init 自愈共用）；冲突令牌是 `mtime-size-sha256` 指纹而不是秒级 mtime；`Validate`/`Save` 统一限制 256 KiB；每次保存前自动备份，仅保留最近 10 份。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
    ```yaml
    api:
      http:
@@ -156,6 +169,11 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 
 **资源开销说明**：`oxidns-prewarm` 与 `oxidns-warm-keeper` 两个进程由 procd 常驻，即使相关开关关闭也会每 5 秒读取一次 UCI 判断是否需要工作。这是当前的既定取舍——换来的是保存开关后立即生效、无需重启进程。在低内存路由器上，这两个常驻进程会带来少量常驻内存和周期唤醒开销；若设备资源极其紧张，可通过 `/etc/init.d/oxidns` 停用对应服务。
 
+**探针配置与隐私**：启动门控默认用 `https://cp.cloudflare.com/generate_204`（仅判断代理链路是否可用），warm-keeper 健康检查默认用同一地址与 `1.1.1.1 8.8.8.8`（可完全覆盖）：
+
+- 阶段一预热：`PREWARM_GATE=0` 完全关闭门控；`GATE_URL=https://your-probe` 替换 HTTPS 探测地址；`GATE_URLS="https://a https://b"` 提供多个探测地址（任意一个返回 2xx/3xx/4xx 即通过）；`GATE_URLS=""`（显式空）关闭 HTTPS 阶段，只用本地 DNS 探测。
+- 阶段二 warm-keeper：`WK_HEALTH_TCP_URLS="https://your-probe ..."` 覆盖/替换 HTTP 探测列表；`WK_HEALTH_UDP_TARGETS="223.5.5.5 119.29.29.29"` 覆盖 UDP 解析目标；任一项显式置空表示跳过该项检查（按通过计），适合纯离线或自托管环境。
+
 验证预热：
 
 ```sh
@@ -220,17 +238,17 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-硬依赖（选中插件会一起选中）：`oxidns-core`、`v2ray-geoip` / `v2ray-geosite`（提供配置读取的 `/usr/share/v2ray/{geoip,geosite}.dat`）、`bind-dig`（预热用 `dig`）、`coreutils-stat`（凭据文件权限检测用 `stat`，精简镜像仍可回退到 `ls -ld`），以及 LuCI/rpcd 基础组件 `luci-base`、`rpcd`、`jsonfilter`、`uclient-fetch`、`ca-bundle`。产物在 `bin/packages/<架构>/`。
+硬依赖（选中插件会一起选中）：`oxidns-core`、`v2ray-geoip` / `v2ray-geosite`（提供配置读取的 `/usr/share/v2ray/{geoip,geosite}.dat`）、`bind-dig`（预热用 `dig`）、`coreutils-stat`（凭据文件权限检测用 `stat`，精简镜像仍可回退到 `ls -ld`），以及 LuCI/rpcd 基础组件 `luci-base`、`rpcd`、`jsonfilter`、`uclient-fetch`、`ca-bundle`。产物在 `bin/packages/<架构>/`。**快速打包脚本产出的 `.ipk`/`.apk` 会去掉对 `oxidns-core` 的依赖**（`scripts/build-luci-package.sh` 生成 quick 包时不产出该内核包，保留会让 opkg/apk 直接拒绝安装）；内核改由 `Core` 页下载或上传，或在 buildroot 固件中由 `oxidns-core` 包提供。
 
 OpenWrt 25.12 及更新版本的 LuCI 要求每个 JS 模块都返回 `baseclass.extend()` / `view.extend()` 生成的类构造器；本插件所有视图与 `parts/*` 模块都已按此实现（LuCI 的 `require` 会 `new` 这个类并把实例交给调用方）。
 
-**25.12 的 busybox 没有 `od` / `base64` applet，镜像里也没有 `openssl`**，所以插件不依赖其中任何一个：生成随机凭据时依次尝试 `openssl rand -base64` → `base64` → `od`，三者都不存在时用纯 busybox 的 `dd if=/dev/urandom | tr -dc` 循环取足 32 位。上传内核的 ELF 头校验用 `dd | cmp` 比对 4 字节参考文件，不再解析 `od` 输出。
+**25.12 的 busybox 没有 `od` / `base64` applet，镜像里也没有 `openssl`**，所以插件不依赖其中任何一个：生成随机凭据时依次尝试 `openssl rand -base64` → `base64` → `od`，三者都不存在时用纯 busybox 的 `dd if=/dev/urandom | tr -dc` 循环取足 32 位；查询参数编码 `metrics_query_build` 用 `LC_ALL=C` 下的 `sprintf("%c")` 建表逐字节编码，不调用 `od`；上传内核的 ELF 头校验用 `dd | cmp` 比对 4 字节参考文件。`scripts/busybox-check.sh`（CI 在 `busybox:1.36` 容器中运行）专门在隐藏 `od`/`base64`/`openssl` 的 PATH 下验证这三条路径。随机/写文件/校验/密码规则统一收敛在 `/usr/libexec/oxidns-auth`，rpcd 只做转发。
 
 **apk 与 `IPKG_INSTROOT`**：25.12 用 apk 安装，apk 不会导出 `IPKG_INSTROOT`，而是在目标根里 chroot 执行脚本。`postinst` / `postrm` 因此额外用 `[ -d /proc/1 ]` 判断是否真的在运行中的系统上，避免镜像构建阶段去改 `uci` 配置。`scripts/build-luci-package.sh` 同时产出 `.ipk`（opkg）和 `.apk`（apk），按固件类型取用即可。
 
 **25.12.6 验证**：已在 OpenWrt 25.12.6 的 x86/64 rootfs 与 LuCI `openwrt-25.12` 分支前端上跑通 `scripts/runtime-check-2512.sh`（仅 busybox 的凭据/ELF 校验路径）、`scripts/run-flow-2512.sh`（安装后的凭据生成、配置保存/备份/冲突、预热流程）和 `scripts/luci-client-check.mjs`（57/57）。纯 rootfs 没有 `oxidns` 内核时，`run-flow-2512.sh` 会临时放一个只用于测试的 `check` stub，真实设备始终使用内核本体。
 
-支持 x86_64、aarch64、i386、ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 hard-float（eabihf）内核。MIPS 等未发布 musl 内核的架构**无法用 buildroot 打包内置内核**（`oxidns-core` 是硬依赖）；可以走下面的“快速打包”不嵌入内核，再从 `Core` 页上传适配的内核。
+支持 x86_64、aarch64、i386、ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 hard-float（eabihf）内核。MIPS / armv5 等未发布 musl 内核的架构仍可在 `Runtime` 里被运行时识别（`status.core.target`），但发布资产不存在：`core_install`/`core_update` 会提前返回 `unsupported_target`；`targets.json` 中这些条目显式标记 `"supported_release": false`，`scripts/check.sh` 校验其与 `runtime-pins.json`/`oxidns-core/Makefile` 的双向一致性。MIPS 等架构**无法用 buildroot 打包内置内核**（`oxidns-core` 是硬依赖）；可以走下面的“快速打包”不嵌入内核，再从 `Core` 页上传适配的内核。
 
 ### 方式二：快速打包
 
@@ -274,7 +292,8 @@ apk add ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
 
 - 内核和 WebUI 放在持久区 `/etc/oxidns/core/`，`/usr/bin/oxidns`、`/usr/share/oxidns/webui` 只是指向它的符号链接；
 - LuCI 页面、rpcd 后端和 `/etc/init.d/oxidns` 由软件包安装在 `/usr`，刷固件时会被新固件中的版本覆盖；配置、规则和内核留在 `/etc`；
-- `/etc/oxidns`、`/etc/config/oxidns` 加入 `/etc/sysupgrade.conf`，配置跨固件升级保留；
+- `/etc/oxidns`、`/etc/config/oxidns` 加入 `/etc/sysupgrade.conf`（文件不存在时创建）并写入 `/lib/upgrade/keep.d/luci-app-oxidns`，配置跨固件升级保留；
+- 升级时若 `/etc/init.d/oxidns` 内容发生变化（通过 `/etc/oxidns/.init-script.sha256` 对比），postinst 会自动重启 OxiDNS 使新脚本生效；快速包在设备端解包内嵌内核前会再次检查归档路径与链接安全性；
 - 开机时自动补齐缺失的符号链接；
 - 升级固件时勾选“保留配置”，刷完需要重新安装一次插件，才能恢复 `/usr` 下的页面、rpcd 与 init 脚本（持久的内核/配置无需再次下载）；
 - 内核升级用 `Core -> Check Update`；Geo 数据由配置里的 `download` + `cron` 每日自动更新，不再有页面入口，二者互不影响。

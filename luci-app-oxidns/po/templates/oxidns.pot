@@ -107,6 +107,27 @@ msgstr ""
 msgid " · sample "
 msgstr ""
 
+msgid "Copied to clipboard."
+msgstr ""
+
+msgid "Copy credentials"
+msgstr ""
+
+msgid "Copy failed; select the values manually."
+msgstr ""
+
+msgid "Generated credentials were discarded without saving. Generate new credentials."
+msgstr ""
+
+msgid "The OxiDNS core was restarted to apply the credentials."
+msgstr ""
+
+msgid "The credential file is incomplete; save a new username and password."
+msgstr ""
+
+msgid "The credential file was updated, but the OxiDNS service could not be restarted; restart it manually."
+msgstr ""
+
 msgid "\". Runtime only; restored after a config reload."
 msgstr ""
 
@@ -420,6 +441,9 @@ msgid "Cache skips (reason)"
 msgstr ""
 
 msgid "Cancel"
+msgstr ""
+
+msgid "Cancel again (the device keeps working)"
 msgstr ""
 
 msgid "Cannot add rule"
@@ -1344,9 +1368,6 @@ msgstr ""
 msgid "Open WebUI"
 msgstr ""
 
-msgid "Operation cancelled locally."
-msgstr ""
-
 msgid "Operation completed."
 msgstr ""
 
@@ -1474,6 +1495,9 @@ msgid "Prewarm"
 msgstr ""
 
 msgid "Prewarm completed."
+msgstr ""
+
+msgid "Prewarm completed: answered %s/%s queries via %s."
 msgstr ""
 
 msgid "Prewarm failed"
@@ -2010,6 +2034,9 @@ msgstr ""
 msgid "The configuration path is invalid."
 msgstr ""
 
+msgid "The device is still working. Click Cancel again to stop waiting."
+msgstr ""
+
 msgid "The core bundle must be full, standard or minimal."
 msgstr ""
 
@@ -2083,6 +2110,9 @@ msgid "The prewarm working directory cannot be created."
 msgstr ""
 
 msgid "The request could not be parsed. Please retry the save."
+msgstr ""
+
+msgid "The request timed out in the browser; the pass may still be running on the router. Check the system log before retrying."
 msgstr ""
 
 msgid "The router could not create a temporary probe file."
@@ -2334,7 +2364,7 @@ msgstr ""
 msgid "Warming failed"
 msgstr ""
 
-msgid "Warming up..."
+msgid "Warming up... This may take several minutes on a slow network."
 msgstr ""
 
 msgid "WebUI"

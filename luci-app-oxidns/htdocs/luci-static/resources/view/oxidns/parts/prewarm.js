@@ -26,6 +26,11 @@ var callWarmKeeperStatus = rpc.declare({
 });
 
 var PREWARM_RUN_RPC = { object: 'luci.oxidns', method: 'prewarm_run' };
+/* A full --once pass is synchronous in rpcd: up to 200 list entries x 3
+ * record types, 4 workers, 2s query timeout and a UDP->TCP retry can take
+ * many minutes on a slow network. Keep the browser timeout well above the
+ * backend worst case instead of aborting while the router is still working. */
+var PREWARM_RUN_TIMEOUT_SECONDS = 600;
 
 var BACKEND_ERRORS = {
 	invalid_prewarm_settings: _('The prewarm port or interval is invalid.'),
@@ -238,9 +243,9 @@ function reloadView(message) {
 var viewHandle = { root: null, load: null, render: null };
 
 function runPrewarm() {
-	modal.busy(_('OxiDNS'), _('Warming up...'));
+	modal.busy(_('OxiDNS'), _('Warming up... This may take several minutes on a slow network.'));
 
-	return callLongRpc(PREWARM_RUN_RPC, 180).then(function(result) {
+	return callLongRpc(PREWARM_RUN_RPC, PREWARM_RUN_TIMEOUT_SECONDS).then(function(result) {
 		modal.hide();
 		if (!result || result.ok === false) {
 			setStatus(backendMessage(result, _('Prewarm failed')), true);
@@ -248,10 +253,22 @@ function runPrewarm() {
 		}
 		/* 阶段一固定列表预热完成。刷新页面以重新读取阶段二状态（注意 Run now
 		 * 只跑固定列表，不触发动态发现；动态池由 keeper 每 5 分钟自行更新）。 */
-		reloadView(_('Prewarm completed.'));
+		var message = _('Prewarm completed.');
+		if (typeof result.total === 'number' && result.total >= 0 &&
+				typeof result.answered === 'number' && result.answered >= 0) {
+			message = _('Prewarm completed: answered %s/%s queries via %s.')
+				.format(result.answered, result.total, result.protocol || 'auto');
+		}
+		reloadView(message);
 	}).catch(function(err) {
 		modal.hide();
-		setStatus(backendMessage(err, _('Prewarm failed')), true);
+		/* A client-side timeout does not stop the synchronous backend pass:
+		 * say so instead of implying the pass never ran. */
+		var text = backendMessage(err, _('Prewarm failed'));
+		if (err && /time(d)? ?out/i.test(String(err.message || text))) {
+			text += ' ' + _('The request timed out in the browser; the pass may still be running on the router. Check the system log before retrying.');
+		}
+		setStatus(text, true);
 	});
 }
 

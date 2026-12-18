@@ -461,7 +461,16 @@ function refreshCoreProgressLog(logNode, token) {
 	});
 }
 
-function stopCoreProgressPolling() {
+/*
+ * Stop the active progress poller. When expectedToken is given the call is a
+ * no-op unless that token still owns the poller, so a stale cleanup or Cancel
+ * handler from a previous action/view can never tear down a newer poll.
+ * Returns true when the poller was actually stopped.
+ */
+function stopCoreProgressPolling(expectedToken) {
+	if (expectedToken != null && expectedToken !== progressState.generation)
+		return false;
+
 	progressState.generation++;
 
 	if (progressState.timer !== null) {
@@ -471,6 +480,15 @@ function stopCoreProgressPolling() {
 	progressState.failures = 0;
 	progressSession = null;
 	progressPaused = false;
+	progressState.renderGeneration = null;
+	return true;
+}
+
+/* Cleanup callback bound to the render generation that owns the panel: a late
+ * cleanup from an older render must not stop a poll started by the new view. */
+function stopCoreProgressForRender(renderGeneration) {
+	if (progressState.renderGeneration === renderGeneration)
+		stopCoreProgressPolling();
 }
 
 function pauseCoreProgressPolling() {
@@ -514,11 +532,12 @@ function startCoreProgressPolling(logNode) {
 	var token = ++progressState.generation;
 	progressPaused = false;
 	progressSession = { 'logNode': logNode, 'token': token };
+	progressState.renderGeneration = cleanupGeneration;
 	scheduleProgressTick(logNode, token);
 
 	return {
 		token: token,
-		stop: function() { stopCoreProgressPolling(); },
+		stop: function() { return stopCoreProgressPolling(token); },
 		refresh: function() { return refreshCoreProgressLog(logNode, token); }
 	};
 }
@@ -526,16 +545,30 @@ function startCoreProgressPolling(logNode) {
 function runCoreAction(label, desc, args, timeout) {
 	var cancelReject = null;
 	var cancelled = false;
+	var cancelArmed = false;
 	var nodes = showCoreProgressModal(label, function() {
 		if (cancelled)
 			return;
 
+		/* Cancelling only stops this browser from waiting; the device keeps
+		 * executing the core operation. Require a second click so a stray
+		 * Cancel does not hide a running install/update by accident. */
+		if (!cancelArmed) {
+			cancelArmed = true;
+			if (nodes && nodes.cancelButton) {
+				nodes.cancelButton.textContent = _('Cancel again (the device keeps working)');
+				nodes.cancelButton.setAttribute('aria-label', _('Cancel again (the device keeps working)'));
+			}
+			if (nodes && nodes.status)
+				nodes.status.textContent = _('The device is still working. Click Cancel again to stop waiting.');
+			return;
+		}
+
 		cancelled = true;
-		stopCoreProgressPolling();
+		/* Do not stop the poller yet: the rejection handler below fetches the
+		 * final backend log with this action's token before stopping it. */
 		if (cancelReject)
 			cancelReject({ code: 'operation_cancelled' });
-		setCoreProgressFinished(nodes, _('Operation cancelled locally.'),
-			E('p', {}, backendMessage({ code: 'operation_cancelled' })));
 	});
 	var progress = startCoreProgressPolling(nodes.log);
 	activeOperation = progress.token;
@@ -546,9 +579,17 @@ function runCoreAction(label, desc, args, timeout) {
 
 	var callPromise = callLongRpc(desc, args, timeout);
 
-	return Promise.race([ callPromise, cancelPromise ]).then(function(result) {
-		stopCoreProgressPolling();
+	/* Fetch the final progress log while this action's token still owns the
+	 * poller (refreshCoreProgressLog drops responses for stale tokens), then
+	 * stop it. Stopping first made the last refresh a guaranteed no-op. */
+	function finishProgress() {
 		return progress.refresh().then(function() {
+			progress.stop();
+		});
+	}
+
+	return Promise.race([ callPromise, cancelPromise ]).then(function(result) {
+		return finishProgress().then(function() {
 			if (!result || result.ok === false) {
 				setCoreProgressFinished(nodes, _('Core operation failed'), renderCoreError(result || {}));
 				return false;
@@ -562,8 +603,7 @@ function runCoreAction(label, desc, args, timeout) {
 			});
 		});
 	}).catch(function(err) {
-		stopCoreProgressPolling();
-		return progress.refresh().then(function() {
+		return finishProgress().then(function() {
 			var message = backendMessage(err, _('Core operation failed'));
 			var errorResult = err || {};
 
@@ -670,69 +710,40 @@ function checked(id) {
 }
 
 function handleRemove() {
-	return new Promise(function(resolve) {
-		var settled = false;
-		function settle(value) {
-			if (settled)
-				return;
-			settled = true;
-			resolve(value);
-		}
+	var configPath = statusState.config_path || '-';
+	var workingDir = statusState.working_dir || '-';
 
-		var configPath = statusState.config_path || '-';
-		var workingDir = statusState.working_dir || '-';
-
-		modal.show(_('Remove OxiDNS Core'), [
-			E('p', {}, _('Remove the OxiDNS core binary and Web UI files.')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Configuration and working directory data are preserved unless selected below.')),
-			E('div', { 'class': 'cbi-section' }, [
-				E('label', { 'class': 'cbi-value' }, [
-					E('input', {
-						'id': 'oxidns-remove-config',
-						'type': 'checkbox',
-						'class': 'oxidns-inline-gap'
-					}),
-					_('Delete configuration file'),
-					E('div', { 'class': 'cbi-value-description' }, configPath)
-				]),
-				E('label', { 'class': 'cbi-value' }, [
-					E('input', {
-						'id': 'oxidns-remove-workdir',
-						'type': 'checkbox',
-						'class': 'oxidns-inline-gap'
-					}),
-					_('Delete working directory'),
-					E('div', { 'class': 'cbi-value-description' }, workingDir)
-				])
+	return modal.choose(_('Remove OxiDNS Core'), [
+		E('p', {}, _('Remove the OxiDNS core binary and Web UI files.')),
+		E('p', { 'class': 'cbi-section-descr' },
+			_('Configuration and working directory data are preserved unless selected below.')),
+		E('div', { 'class': 'cbi-section' }, [
+			E('label', { 'class': 'cbi-value' }, [
+				E('input', {
+					'id': 'oxidns-remove-config',
+					'type': 'checkbox',
+					'class': 'oxidns-inline-gap'
+				}),
+				_('Delete configuration file'),
+				E('div', { 'class': 'cbi-value-description' }, configPath)
 			]),
-			E('div', { 'class': 'right' }, [
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-neutral',
-					'click': function(ev) {
-						ev.preventDefault();
-						modal.hide();
-					}
-				}, _('Cancel')),
-				' ',
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button cbi-button-negative',
-					'click': function(ev) {
-						ev.preventDefault();
-						var removeConfig = checked('oxidns-remove-config');
-						var removeWorkdir = checked('oxidns-remove-workdir');
-						/* This button owns the outcome: suppress onDismiss so the
-						 * promise resolves with the action, not with undefined. */
-						settled = true;
-						modal.hide();
-						resolve(runCoreAction(_('Removing OxiDNS core...'), CORE_RPC.remove,
-							[ removeConfig, removeWorkdir ], 300));
-					}
-				}, _('Confirm'))
+			E('label', { 'class': 'cbi-value' }, [
+				E('input', {
+					'id': 'oxidns-remove-workdir',
+					'type': 'checkbox',
+					'class': 'oxidns-inline-gap'
+				}),
+				_('Delete working directory'),
+				E('div', { 'class': 'cbi-value-description' }, workingDir)
 			])
-		], { 'onDismiss': function() { settle(); } });
+		])
+	], { 'destructive': true, 'confirmLabel': _('Remove') }).then(function(confirmed) {
+		if (!confirmed)
+			return false;
+		var removeConfig = checked('oxidns-remove-config');
+		var removeWorkdir = checked('oxidns-remove-workdir');
+		return runCoreAction(_('Removing OxiDNS core...'), CORE_RPC.remove,
+			[ removeConfig, removeWorkdir ], 300);
 	});
 }
 
@@ -792,7 +803,8 @@ return baseclass.extend({
 		statusState = status || {};
 		actionStateKey = coreInstalled(statusState) ? 'installed' : 'missing';
 
-		addCleanup(stopCoreProgressPolling);
+		var renderGeneration = cleanupGeneration;
+		addCleanup(function() { stopCoreProgressForRender(renderGeneration); });
 		addCleanup(cancelRetry);
 
 		var core = statusState.core || {};

@@ -276,10 +276,58 @@ function confirm(title, message, options) {
 	});
 }
 
+/* Confirm/Cancel dialog whose body may contain arbitrary nodes (checkbox
+ * lists, details, ...). Same focus trap, Escape handling and dismissal
+ * semantics as confirm(), so panels with richer choices do not hand-roll
+ * their own modal layout. Resolves true on Confirm, false on Cancel/dismiss. */
+function choose(title, content, options) {
+	options = options || {};
+	return new Promise(function(resolve) {
+		var decided = false;
+		function finish(value) {
+			if (decided)
+				return;
+			decided = true;
+			resolve(value);
+		}
+
+		var body = Array.isArray(content) ? content.slice() : [ content ];
+		var cancel = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'data-oxidns-focus': options.destructive ? 'true' : null,
+			'click': function(ev) {
+				ev.preventDefault();
+				finish(false);
+				hide();
+			}
+		}, _('Cancel'));
+
+		var accept = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-%s'.format(options.destructive ? 'negative' : 'positive'),
+			'data-oxidns-focus': options.destructive ? null : 'true',
+			'click': function(ev) {
+				ev.preventDefault();
+				finish(true);
+				hide();
+			}
+		}, options.confirmLabel || _('Confirm'));
+
+		body.push(E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, [ cancel, ' ', accept ]));
+		show(title, body, {
+			'destructive': !!options.destructive,
+			'dismissible': options.dismissible !== false,
+			'onDismiss': function() { finish(false); }
+		});
+	});
+}
+
 return baseclass.extend({
 	focus: focus,
 	show: show,
 	hide: hide,
 	busy: busy,
-	confirm: confirm
+	confirm: confirm,
+	choose: choose
 });

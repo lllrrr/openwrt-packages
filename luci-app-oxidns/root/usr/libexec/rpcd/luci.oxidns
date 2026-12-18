@@ -99,6 +99,7 @@ DOWNLOAD_RC=""
 MAX_JSON_FILE_BYTES=262144		# cap for file-backed JSON string values
 PROGRESS_MAX_BYTES=262144		# rotate progress logs past this size
 PROGRESS_KEEP=1					# rotated progress logs to keep
+CONFIG_BACKUP_KEEP=10			# config.yaml.* backups kept under working_dir
 DOWNLOAD_MAX_SECONDS=600		# hard timeout for a single download attempt
 DOWNLOAD_CONNECT_SECONDS=20	# connection timeout (curl)
 DOWNLOAD_MAX_BYTES=268435456	# 256 MiB upper bound for downloaded artifacts
@@ -245,7 +246,7 @@ json_saved_error() {
 	printf ',"message":'
 	json_string "$MESSAGE"
 	printf ',"saved":true,"mtime":'
-	json_string "$(stat_mtime "$CONFIG_PATH" 2>/dev/null || printf '0')"
+	json_string "$(config_fingerprint "$CONFIG_PATH" 2>/dev/null || printf '')"
 	if [ -n "$DETAIL" ]; then
 		printf ',"detail":'
 		json_string "$DETAIL"
@@ -402,7 +403,12 @@ clear_stale_dir_lock() {
 		return 1
 	fi
 	rm -f "$LOCK_DIR_PATH/pid" 2>/dev/null || return 1
-	rmdir "$LOCK_DIR_PATH" 2>/dev/null || return 1
+	if ! rmdir "$LOCK_DIR_PATH" 2>/dev/null; then
+		# Some hardened hosts deny rmdir(2) on tmpfs-like trees; remove the
+		# verified, non-symlink lock directory directly as a fallback.
+		[ -d "$LOCK_DIR_PATH" ] && [ ! -L "$LOCK_DIR_PATH" ] || return 1
+		rm -rf "$LOCK_DIR_PATH" 2>/dev/null || return 1
+	fi
 	return 0
 }
 
@@ -417,7 +423,9 @@ acquire_dir_lock() {
 			return 0
 		fi
 		rm -f "$LOCK_DIR_PATH/pid" 2>/dev/null || true
-		rmdir "$LOCK_DIR_PATH" 2>/dev/null || true
+		rmdir "$LOCK_DIR_PATH" 2>/dev/null || {
+			[ -d "$LOCK_DIR_PATH" ] && [ ! -L "$LOCK_DIR_PATH" ] && rm -rf "$LOCK_DIR_PATH" 2>/dev/null
+		} || true
 		return 1
 	fi
 	return 1
@@ -430,7 +438,9 @@ release_dir_lock() {
 	# Never remove a lock that belongs to somebody else.
 	[ "$LOCK_PID" = "$EXPECTED_PID" ] || return 0
 	rm -f "$LOCK_DIR_PATH/pid" 2>/dev/null || true
-	rmdir "$LOCK_DIR_PATH" 2>/dev/null || true
+	rmdir "$LOCK_DIR_PATH" 2>/dev/null || {
+		[ -d "$LOCK_DIR_PATH" ] && [ ! -L "$LOCK_DIR_PATH" ] && rm -rf "$LOCK_DIR_PATH" 2>/dev/null
+	} || true
 	return 0
 }
 
@@ -1348,6 +1358,23 @@ run_service() {
 	fi
 }
 
+# Opaque conflict token for config_save / config_read. Second-resolution
+# mtime alone misses a second edit within the same second, so combine mtime,
+# byte size and a short SHA-256 of the content. The UI treats this as an
+# opaque string and only echoes it back as base_mtime.
+config_fingerprint() {
+	CF_PATH="$1"
+	[ -e "$CF_PATH" ] || return 0
+	CF_MTIME="$(stat_mtime "$CF_PATH" 2>/dev/null || printf '0')"
+	CF_SIZE="$(file_size_bytes "$CF_PATH" 2>/dev/null || printf '0')"
+	CF_SHA=""
+	if command -v sha256sum >/dev/null 2>&1; then
+		CF_SHA="$(sha256sum "$CF_PATH" 2>/dev/null | awk '{ print substr($1, 1, 16) }' || true)"
+	fi
+	[ -n "$CF_SHA" ] || CF_SHA="nosha"
+	printf '%s-%s-%s' "$CF_MTIME" "$CF_SIZE" "$CF_SHA"
+}
+
 # Epoch seconds of a file's mtime; 0 when it cannot be determined.
 #
 # `stat` is a hard dependency (coreutils-stat), but a stripped image must not
@@ -1387,7 +1414,7 @@ emit_config_read() {
 	printf '"path":'
 	json_string "$CONFIG_PATH"
 	printf ',"mtime":'
-	json_string "$(stat_mtime "$CONFIG_PATH")"
+	json_string "$(config_fingerprint "$CONFIG_PATH")"
 	printf ',"content":'
 	json_file_string "$CONFIG_PATH"
 	printf '}\n'
@@ -1927,6 +1954,12 @@ emit_config_validate() {
 		json_error "config_missing" "no configuration content or file available"
 		return 1
 	fi
+	VALIDATE_BYTES="$(file_size_bytes "$TMP_FILE")"
+	if [ "$VALIDATE_BYTES" -gt "$MAX_JSON_FILE_BYTES" ]; then
+		rm -f "$TMP_FILE"
+		json_detailed_error "config_too_large" "configuration exceeds the readable size limit" "config_validate" "size=$VALIDATE_BYTES limit=$MAX_JSON_FILE_BYTES"
+		return 1
+	fi
 	if OUTPUT="$(validate_config_file "$TMP_FILE")"; then
 		printf '{"ok":true,"message":'
 		json_string "${OUTPUT:-configuration is valid}"
@@ -2016,6 +2049,14 @@ core_api_reload() {
 	AR_CODE="$(mktemp "$TMP_ROOT/oxidns-api-code.XXXXXX")" || {
 		rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE"; AR_STATUS="error"; AR_DETAIL="cannot create a temporary file"; return 1;
 	}
+	# Signals/early exit must never leave the 0600 Basic Auth file behind.
+	# core_api_reload runs in its own rpcd worker; normal returns remove the
+	# files explicitly and clear the trap below.
+	CORE_API_CLEANUP_FILES="$AR_AUTH $AR_BODY $AR_STATE $AR_CODE"
+	trap 'rm -f $CORE_API_CLEANUP_FILES' EXIT
+	trap 'rm -f $CORE_API_CLEANUP_FILES; exit 129' HUP
+	trap 'rm -f $CORE_API_CLEANUP_FILES; exit 130' INT
+	trap 'rm -f $CORE_API_CLEANUP_FILES; exit 143' TERM
 
 	# Snapshot the current reload generation so a stale success is not mistaken
 	# for this request (a busy core may still report the previous completion).
@@ -2029,6 +2070,7 @@ core_api_reload() {
 	AR_BEFORE_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
 	if [ "$AR_HTTP" != "200" ]; then
 		rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
+		trap - EXIT HUP INT TERM
 		AR_STATUS="unavailable"
 		AR_DETAIL="the core API is not reachable at $AR_HOST (HTTP ${AR_HTTP:-none})"
 		return 1
@@ -2041,6 +2083,7 @@ core_api_reload() {
 		AR_MSG="$(probe_json_field "$AR_BODY" '@.message')"
 		[ -n "$AR_MSG" ] || AR_MSG="$(tr -d '\r' <"$AR_BODY" 2>/dev/null | cut -c1-200)"
 		rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
+		trap - EXIT HUP INT TERM
 		AR_STATUS="error"
 		case "$AR_HTTP" in
 			409) AR_DETAIL="another reload is already in progress; try again shortly" ;;
@@ -2074,6 +2117,7 @@ core_api_reload() {
 	AR_SUCCESS="$(probe_json_field "$AR_STATE" '@.last_success_ms')"
 	AR_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
 	rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
+	trap - EXIT HUP INT TERM
 	# The core records completion and success in the same millisecond on a
 	# successful reload; a failed reload updates completion but keeps the old
 	# success timestamp and fills last_error.
@@ -2105,7 +2149,35 @@ emit_service_reload() {
 	fi
 }
 
+# Serialise configuration writes against each other (and against a second
+# rpcd invocation): a lock directory under the shared runtime lock root, same
+# primitive as core/UCI operations.
+run_with_config_lock() {
+	prepare_core_progress_dir || {
+		json_error "config_busy" "cannot prepare the configuration lock directory"
+		return 1
+	}
+	if ! acquire_dir_lock "$CORE_PROGRESS_DIR/config-operation.lock"; then
+		json_error "config_busy" "another configuration write is in progress"
+		return 1
+	fi
+	trap 'release_dir_lock "$CORE_PROGRESS_DIR/config-operation.lock"' EXIT
+	trap 'release_dir_lock "$CORE_PROGRESS_DIR/config-operation.lock"; exit 1' HUP INT TERM
+	if "$@"; then
+		CONFIG_ACTION_RC=0
+	else
+		CONFIG_ACTION_RC=$?
+	fi
+	release_dir_lock "$CORE_PROGRESS_DIR/config-operation.lock"
+	trap - EXIT HUP INT TERM
+	return "$CONFIG_ACTION_RC"
+}
+
 emit_config_save() {
+	run_with_config_lock emit_config_save_locked
+}
+
+emit_config_save_locked() {
 	load_settings
 	INPUT="$(cat)"
 	CONTENT="$(input_value content "$INPUT")"
@@ -2124,16 +2196,35 @@ emit_config_save() {
 		json_error "missing_content" "configuration content is required"
 		return 1
 	fi
-	if [ -n "$BASE_MTIME" ] && [ -e "$CONFIG_PATH" ] && [ "$BASE_MTIME" != "$(stat_mtime "$CONFIG_PATH")" ]; then
+	if [ -n "$BASE_MTIME" ] && [ -e "$CONFIG_PATH" ] && [ "$BASE_MTIME" != "$(config_fingerprint "$CONFIG_PATH")" ]; then
 		json_error "config_conflict" "configuration file changed since it was loaded"
 		return 1
 	fi
 
-	TMP_FILE="$(mktemp "$TMP_ROOT/oxidns-config.XXXXXX")" || {
+	CONFIG_DIR="$(dirname "$CONFIG_PATH")"
+	if ! mkdir -p "$CONFIG_DIR" 2>/dev/null; then
+		json_detailed_error "config_dir_failed" "cannot create the configuration directory" "config_save" "path=$CONFIG_PATH"
+		return 1
+	fi
+	# Create the staging file in the SAME directory as the target so the final
+	# mv is an atomic same-filesystem rename. Putting it under /tmp made the
+	# move a cross-filesystem copy that could leave a truncated config.yaml on
+	# ENOSPC or an interrupted write.
+	TMP_FILE="$(mktemp "$CONFIG_DIR/.config.yaml.XXXXXX")" || {
 		json_error "mktemp_unavailable" "cannot create a temporary configuration file"
 		return 1
 	}
-	printf '%s' "$CONTENT" > "$TMP_FILE"
+	if ! printf '%s' "$CONTENT" > "$TMP_FILE"; then
+		rm -f "$TMP_FILE"
+		json_detailed_error "config_write_failed" "cannot write the configuration file" "config_save" "path=$CONFIG_PATH"
+		return 1
+	fi
+	SAVE_BYTES="$(file_size_bytes "$TMP_FILE")"
+	if [ "$SAVE_BYTES" -gt "$MAX_JSON_FILE_BYTES" ]; then
+		rm -f "$TMP_FILE"
+		json_detailed_error "config_too_large" "configuration exceeds the readable size limit" "config_save" "size=$SAVE_BYTES limit=$MAX_JSON_FILE_BYTES"
+		return 1
+	fi
 	if ! OUTPUT="$(validate_config_file "$TMP_FILE")"; then
 		rm -f "$TMP_FILE"
 		json_error "config_invalid" "$OUTPUT"
@@ -2143,11 +2234,6 @@ emit_config_save() {
 	# it is moved to CONFIG_PATH below.
 	SAVE_WARNINGS="$(emit_bootstrap_warnings_json "$TMP_FILE")"
 
-	if ! mkdir -p "$(dirname "$CONFIG_PATH")"; then
-		rm -f "$TMP_FILE"
-		json_detailed_error "config_dir_failed" "cannot create the configuration directory" "config_save" "path=$CONFIG_PATH"
-		return 1
-	fi
 	if [ -e "$CONFIG_PATH" ] && [ ! -L "$CONFIG_PATH" ]; then
 		BACKUP_STAMP="$(date +%Y%m%d%H%M%S).$$"
 		if ! mkdir -p "$WORKING_DIR/config-backups" 2>/dev/null ||
@@ -2158,8 +2244,14 @@ emit_config_save() {
 			json_detailed_error "config_backup_failed" "cannot back up the existing configuration" "config_save" "path=$CONFIG_PATH backup=$BACKUP_STAMP"
 			return 1
 		fi
+		# Bound backup growth: keep the newest CONFIG_BACKUP_KEEP files.
+		ls -1 "$WORKING_DIR/config-backups"/config.yaml.* 2>/dev/null | sort -r |
+			sed -n "$((CONFIG_BACKUP_KEEP + 1)),\$p" |
+			while IFS= read -r OLD_BACKUP; do
+				[ -n "$OLD_BACKUP" ] && rm -f "$OLD_BACKUP" 2>/dev/null || true
+			done
 	fi
-	if ! chmod 600 "$TMP_FILE" 2>/dev/null || ! mv "$TMP_FILE" "$CONFIG_PATH"; then
+	if ! chmod 600 "$TMP_FILE" 2>/dev/null || ! mv -f "$TMP_FILE" "$CONFIG_PATH"; then
 		rm -f "$TMP_FILE"
 		json_detailed_error "config_write_failed" "cannot write the configuration file" "config_save" "path=$CONFIG_PATH"
 		return 1
@@ -2208,7 +2300,7 @@ emit_config_save() {
 	printf '{"ok":true,"path":'
 	json_string "$CONFIG_PATH"
 	printf ',"mtime":'
-	json_string "$(stat_mtime "$CONFIG_PATH")"
+	json_string "$(config_fingerprint "$CONFIG_PATH")"
 	printf ',"restart":'
 	json_string "$RESTART_STATUS"
 	printf ',"message":'
@@ -2784,8 +2876,60 @@ runtime_pin_get() {
 	printf '%s' "$PIN_VALUE"
 }
 
+# Map a Rust target to the short, jsonfilter-friendly key used in
+# runtime-pins.json format 2 (core.targets.<key>). Keys avoid '.'/'-' so a
+# plain jsonfilter path expression can address them on every rpcd build.
+runtime_pin_target_key() {
+	case "${1:-}" in
+		x86_64-unknown-linux-musl) printf 'x86_64' ;;
+		aarch64-unknown-linux-musl) printf 'aarch64' ;;
+		i686-unknown-linux-musl) printf 'i386' ;;
+		armv7-unknown-linux-musleabihf) printf 'armv7' ;;
+		arm-unknown-linux-musleabihf) printf 'armv6' ;;
+		*) return 1 ;;
+	esac
+}
+
+# Read a per-target core pin field (sha256 / binary_sha256). Format 2 keeps
+# one entry per published architecture. A legacy format-1 manifest only ever
+# pinned the x86_64 asset, so its top-level core.<field> is accepted only on
+# x86_64; other targets fail closed instead of comparing against a foreign
+# architecture's hash.
+runtime_pin_core_field() {
+	RPCF_FIELD="$1"
+	RPCF_TARGET="$2"
+	RPCF_KEY="$(runtime_pin_target_key "$RPCF_TARGET" 2>/dev/null || true)"
+	[ -n "$RPCF_KEY" ] || return 1
+	RPCF_VALUE="$(runtime_pin_get "@.core.targets.${RPCF_KEY}.${RPCF_FIELD}" || true)"
+	if [ -z "$RPCF_VALUE" ] && [ "$RPCF_KEY" = "x86_64" ]; then
+		RPCF_VALUE="$(runtime_pin_get "@.core.${RPCF_FIELD}" || true)"
+	fi
+	[ -n "$RPCF_VALUE" ] || return 1
+	printf '%s' "$RPCF_VALUE"
+}
+
+# P4 A-21: only the five architectures that oxidns-core/Makefile actually
+# builds and runtime-pins.json pins have published release assets. Runtime
+# detection still reports mips/armv5 (status shows them), but install/update
+# must reject them early with unsupported_target instead of asking GitHub for
+# an asset that does not exist. Both the static list and the shipped manifest
+# must agree.
+rust_target_is_published() {
+	case "${1:-}" in
+		x86_64-unknown-linux-musl|aarch64-unknown-linux-musl|i686-unknown-linux-musl|armv7-unknown-linux-musleabihf|arm-unknown-linux-musleabihf) ;;
+		*) return 1 ;;
+	esac
+	# A shipped manifest that lacks the target also rejects it; a missing
+	# manifest is handled by the pin policy (fail closed unless opted in).
+	if [ -r "$RUNTIME_PINS_FILE" ]; then
+		grep -qE "\"rust_target\"[[:space:]]*:[[:space:]]*\"$1\"" "$RUNTIME_PINS_FILE" 2>/dev/null || return 1
+	fi
+	return 0
+}
+
 # T1: resolve the update policy for a release channel (core/rules).
-# Sets (global, for the caller): RUNTIME_PIN_TAG, RUNTIME_PIN_SHA256.
+# Sets (global, for the caller): RUNTIME_PIN_TAG, RUNTIME_PIN_SHA256,
+# RUNTIME_PIN_TARGET.
 # Returns 0 when pinned, 1 when the operator opted in to unpinned latest,
 # 2 when neither a valid pin nor an explicit opt-in exists (fail closed).
 runtime_pin_policy() {
@@ -2794,23 +2938,26 @@ runtime_pin_policy() {
 	ALLOW_UNPINNED_RELEASE="${ALLOW_UNPINNED_RELEASE:-0}"
 	RUNTIME_PIN_TAG=""
 	RUNTIME_PIN_SHA256=""
-	if [ "$ALLOW_UNPINNED_RELEASE" != "1" ]; then
+	RUNTIME_PIN_TARGET="${RUST_TARGET:-}"
+	if [ "$CHANNEL" = "core" ] && [ -z "$RUNTIME_PIN_TARGET" ]; then
+		RUNTIME_PIN_TARGET="$(detect_rust_target 2>/dev/null || true)"
+	fi
+	if [ "$CHANNEL" = "core" ]; then
+		RUNTIME_PIN_TAG="$(runtime_pin_get "@.core.tag" || true)"
+		[ -n "$RUNTIME_PIN_TARGET" ] && \
+			RUNTIME_PIN_SHA256="$(runtime_pin_core_field sha256 "$RUNTIME_PIN_TARGET" || true)"
+	else
 		RUNTIME_PIN_TAG="$(runtime_pin_get "@.${CHANNEL}.tag" || true)"
 		RUNTIME_PIN_SHA256="$(runtime_pin_get "@.${CHANNEL}.sha256" || true)"
-		valid_sha256 "$RUNTIME_PIN_SHA256" || RUNTIME_PIN_SHA256=""
-		if [ -n "$RUNTIME_PIN_TAG" ] && [ -n "$RUNTIME_PIN_SHA256" ]; then
-			return 0
-		fi
-		return 2
 	fi
-	# Explicit opt-in: pins, when present, still win and are still enforced.
-	RUNTIME_PIN_TAG="$(runtime_pin_get "@.${CHANNEL}.tag" || true)"
-	RUNTIME_PIN_SHA256="$(runtime_pin_get "@.${CHANNEL}.sha256" || true)"
 	valid_sha256 "$RUNTIME_PIN_SHA256" || RUNTIME_PIN_SHA256=""
 	if [ -n "$RUNTIME_PIN_TAG" ] && [ -n "$RUNTIME_PIN_SHA256" ]; then
 		return 0
 	fi
-	return 1
+	if [ "$ALLOW_UNPINNED_RELEASE" = "1" ]; then
+		return 1
+	fi
+	return 2
 }
 
 # R8: never pipe tar into awk without checking tar's exit status. Both listings
@@ -3161,7 +3308,7 @@ install_core_from_release() {
 	fi
 
 	core_progress_command "uname -m"
-	if ! RUST_TARGET="$(detect_rust_target 2>/dev/null)"; then
+	if ! RUST_TARGET="$(detect_rust_target 2>/dev/null)" || ! rust_target_is_published "$RUST_TARGET"; then
 		core_progress_log "error" "unsupported CPU architecture"
 		json_error "unsupported_target" "current CPU architecture does not match a published OxiDNS Linux musl release"
 		return 1
@@ -3189,7 +3336,7 @@ install_core_from_release() {
 	POLICY_RC=0
 	runtime_pin_policy core || POLICY_RC=$?
 	if [ "$POLICY_RC" -eq 2 ]; then
-		core_install_error "release_pin_required" "core updates require a firmware runtime pin or allow_unpinned_release=1" "verify_runtime_pin" "asset=$ASSET_NAME pins=$RUNTIME_PINS_FILE"
+		core_install_error "release_pin_required" "core updates require a firmware runtime pin for target $RUST_TARGET or allow_unpinned_release=1" "verify_runtime_pin" "asset=$ASSET_NAME target=$RUST_TARGET pins=$RUNTIME_PINS_FILE"
 		return 1
 	fi
 	if [ "$POLICY_RC" -eq 0 ]; then
@@ -3294,9 +3441,9 @@ install_core_from_release() {
 	if [ "$SERVICE_WAS_RUNNING" = "1" ] && [ -x "$INIT" ]; then
 		core_progress_command "$INIT stop"
 		SERVICE_OUT="$(mktemp "$TMP_ROOT/oxidns-service.XXXXXX")" || {
-		upload_core_error "mktemp_unavailable" "cannot create a temporary service output file" "restart_service"
-		return 1
-	}
+			core_install_error "mktemp_unavailable" "cannot create a temporary service output file" "restart_service"
+			return 1
+		}
 		if ! run_init_action "$INIT" stop >"$SERVICE_OUT" 2>&1; then
 			MSG="$(read_error_detail_file "$SERVICE_OUT" 2>/dev/null || true)"
 			rm -f "$SERVICE_OUT"
@@ -3458,7 +3605,7 @@ emit_core_update_check() {
 		return 1
 	fi
 
-	if ! RUST_TARGET="$(detect_rust_target 2>/dev/null)"; then
+	if ! RUST_TARGET="$(detect_rust_target 2>/dev/null)" || ! rust_target_is_published "$RUST_TARGET"; then
 		json_error "unsupported_target" "current CPU architecture does not match a published OxiDNS Linux musl release"
 		return 1
 	fi
@@ -3657,9 +3804,14 @@ validate_uploaded_core_pin() {
 		syslog_service_event "BLOCKED core upload: cannot compute binary sha256"
 		return 1
 	fi
-	PIN_BIN_SHA="$(runtime_pin_get '@.core.binary_sha256' || true)"
+	UPLOAD_TARGET="$(detect_rust_target 2>/dev/null || true)"
+	if [ -z "$UPLOAD_TARGET" ]; then
+		syslog_service_event "BLOCKED core upload: unsupported CPU architecture (sha=$UPLOAD_BIN_SHA)"
+		return 1
+	fi
+	PIN_BIN_SHA="$(runtime_pin_core_field binary_sha256 "$UPLOAD_TARGET" || true)"
 	if ! valid_sha256 "$PIN_BIN_SHA"; then
-		syslog_service_event "BLOCKED core upload: no firmware core.binary_sha256 pin (sha=$UPLOAD_BIN_SHA)"
+		syslog_service_event "BLOCKED core upload: no firmware binary pin for target $UPLOAD_TARGET (sha=$UPLOAD_BIN_SHA)"
 		return 1
 	fi
 	if [ "$UPLOAD_BIN_SHA" != "$PIN_BIN_SHA" ]; then
@@ -4139,6 +4291,17 @@ load_prewarm_settings() {
 	PREWARM_LISTENER_PORT="$(detect_listener_port 2>/dev/null || true)"
 	PREWARM_LISTENER_SERVER="$(detect_listener_server 2>/dev/null || true)"
 	PREWARM_LAZY_TTL="$(detect_lazy_cache_ttl 2>/dev/null || true)"
+	if [ -z "$PREWARM_LISTENER_PORT" ] && command -v logger >/dev/null 2>&1; then
+		# A config with a DNS server listener whose listen: line our minimal
+		# YAML scanner cannot parse would silently fall back to the stock port;
+		# say so in the log instead of mis-targeting prewarm unnoticed.
+		PREWARM_CFG_PATH="${OXIDNS_CONFIG:-}"
+		[ -n "$PREWARM_CFG_PATH" ] || PREWARM_CFG_PATH="$(uci -q get oxidns.main.config_path 2>/dev/null || true)"
+		[ -n "$PREWARM_CFG_PATH" ] || PREWARM_CFG_PATH=/etc/oxidns/config.yaml
+		if [ -r "$PREWARM_CFG_PATH" ] && grep -q 'type:[[:space:]]*[a-z0-9_]*_server' "$PREWARM_CFG_PATH" 2>/dev/null; then
+			logger -t luci-oxidns "prewarm: no DNS listener listen: line could be parsed from $PREWARM_CFG_PATH; using fallback port 5335" 2>/dev/null || true
+		fi
+	fi
 	[ -n "$PREWARM_LISTENER_PORT" ] || PREWARM_LISTENER_PORT=5335
 	[ -n "$PREWARM_LISTENER_SERVER" ] || PREWARM_LISTENER_SERVER=127.0.0.1
 
@@ -4579,16 +4742,38 @@ emit_prewarm_save() {
 		return 1
 	fi
 
-	if ! uci_transaction oxidns prewarm_save_apply; then
-		rm -f "$TMP_FILE"
-		json_error "prewarm_save_failed" "cannot commit prewarm settings"
-		return 1
+	# Install the list first and roll it back if the UCI commit fails. The
+	# previous order committed UCI first, so a failed mv left settings and
+	# domain list out of sync with no way to undo the committed UCI change.
+	PREWARM_BACKUP=""
+	if [ -e "$PREWARM_FILE" ] && [ ! -L "$PREWARM_FILE" ]; then
+		PREWARM_BACKUP="$(mktemp "$PREWARM_DIR/.prewarm.bak.XXXXXX" 2>/dev/null)" || {
+			PREWARM_BACKUP=""
+			rm -f "$TMP_FILE"
+			json_error "prewarm_save_failed" "cannot back up the current prewarm list"
+			return 1
+		}
+		if ! cp "$PREWARM_FILE" "$PREWARM_BACKUP" 2>/dev/null || 			! chmod 600 "$PREWARM_BACKUP" 2>/dev/null; then
+			rm -f "$TMP_FILE" "$PREWARM_BACKUP"
+			json_error "prewarm_save_failed" "cannot back up the current prewarm list"
+			return 1
+		fi
 	fi
 	if ! chmod 600 "$TMP_FILE" 2>/dev/null || ! mv -f "$TMP_FILE" "$PREWARM_FILE"; then
-		rm -f "$TMP_FILE"
+		rm -f "$TMP_FILE" "$PREWARM_BACKUP"
 		json_error "prewarm_save_failed" "cannot install the prewarm list"
 		return 1
 	fi
+	if ! uci_transaction oxidns prewarm_save_apply; then
+		if [ -n "$PREWARM_BACKUP" ]; then
+			mv -f "$PREWARM_BACKUP" "$PREWARM_FILE" 2>/dev/null || rm -f "$PREWARM_BACKUP"
+		else
+			rm -f "$PREWARM_FILE" 2>/dev/null || true
+		fi
+		json_error "prewarm_save_failed" "cannot commit prewarm settings"
+		return 1
+	fi
+	[ -n "$PREWARM_BACKUP" ] && rm -f "$PREWARM_BACKUP" 2>/dev/null || true
 
 	# Reply with the effective target: a cleared field resolves to the listener
 	# derived from config.yaml, so the UI can show exactly what will be used.
@@ -4632,7 +4817,22 @@ emit_prewarm_run() {
 		esac
 		return 1
 	fi
-	printf '{"ok":true}\n'
+	# Parse the helper's summary line so the UI can display answered/total
+	# instead of a bare ok:true. Missing fields fall back to 0/empty.
+	PR_ANSWERED=0; PR_TOTAL=0; PR_FAILED=0; PR_PROTOCOL=""; PR_SERVER=""; PR_PORT=""
+	PR_SUMMARY="$(printf '%s\n' "$PREWARM_OUTPUT" | sed -n 's/.*prewarm_summary: answered=\([0-9][0-9]*\) total=\([0-9][0-9]*\) failed=\([0-9][0-9]*\) protocol=\([a-z][a-z]*\) server=\([^ ]*\) port=\([^ ]*\).*/\1 \2 \3 \4 \5 \6/p' | tail -n 1)"
+	if [ -n "$PR_SUMMARY" ]; then
+		set -- $PR_SUMMARY
+		PR_ANSWERED="${1:-0}"; PR_TOTAL="${2:-0}"; PR_FAILED="${3:-0}"
+		PR_PROTOCOL="${4:-}"; PR_SERVER="${5:-}"; PR_PORT="${6:-}"
+	fi
+	printf '{"ok":true,"answered":%s,"total":%s,"failed":%s,"protocol":' "$PR_ANSWERED" "$PR_TOTAL" "$PR_FAILED"
+	json_string "$PR_PROTOCOL"
+	printf ',"server":'
+	json_string "$PR_SERVER"
+	printf ',"port":'
+	json_string "$PR_PORT"
+	printf '}\n'
 }
 
 
@@ -4845,84 +5045,29 @@ emit_hijack_save() {
 }
 
 # ===== API credentials (root-only file, no plaintext in UCI) =====
+# Credential primitives live in the shared /usr/libexec/oxidns-auth loader
+# (sourced above). Keep thin wrappers so the rpcd method names stay stable
+# while there is exactly ONE implementation of validation, randomness and
+# atomic same-directory writes -- the two copies had already started to drift
+# on validation rules. If the library is missing the wrappers fail closed.
 credentials_write_file() {
-	cw_user="$1"
-	cw_pass="$2"
-	cw_dir="$(dirname "$AUTH_FILE")"
-	mkdir -p "$cw_dir" 2>/dev/null || return 1
-	[ -L "$AUTH_FILE" ] && return 1
-	cw_tmp="$(mktemp "$TMP_ROOT/oxidns-auth.XXXXXX" 2>/dev/null)" || return 1
-	if ! printf "OXIDNS_API_USER='%s'\nOXIDNS_API_PASS='%s'\n" \
-		"$cw_user" "$cw_pass" > "$cw_tmp"; then
-		rm -f "$cw_tmp" 2>/dev/null || true
-		return 1
-	fi
-	chmod 600 "$cw_tmp" 2>/dev/null || {
-		rm -f "$cw_tmp" 2>/dev/null || true
-		return 1
-	}
-	if ! mv -f "$cw_tmp" "$AUTH_FILE" 2>/dev/null; then
-		rm -f "$cw_tmp" 2>/dev/null || true
-		return 1
-	fi
-	return 0
+	command -v auth_write_file >/dev/null 2>&1 && auth_write_file "$1" "$2"
 }
 
 credentials_valid_user() {
-	case "${1:-}" in
-		''|*[!A-Za-z0-9_-]*) return 1 ;;
-	esac
-	[ "${#1}" -le 64 ]
+	command -v auth_valid_user >/dev/null 2>&1 && auth_valid_user "$1"
 }
 
 credentials_valid_pass() {
-	# The password is stored in a single-quoted file and interpolated into a
-	# curl config line. Reject quotes, backslash, whitespace and control bytes
-	# so neither file nor curl option injection is possible.
-	[ "${#1}" -ge 8 ] && [ "${#1}" -le 256 ] || return 1
-	LC_ALL=C printf '%s' "$1" | grep -Eq '^[A-Za-z0-9._~!@#$%^&*+=:,./?;{}|<>@-]+$'
+	command -v auth_valid_pass >/dev/null 2>&1 && auth_valid_pass "$1"
 }
 
 credentials_random_secret() {
-	# Ordered from an optional host tool down to the one path that is always
-	# available. A stock OpenWrt 25.12 image ships busybox WITHOUT the od and
-	# base64 applets and has no openssl binary, so the first three branches are
-	# all skipped there and the previous version returned an empty secret --
-	# every "Generate credentials" click failed with random_failed. The last
-	# branch needs only dd and tr, which are part of the base image.
-	crs=''
-	if command -v openssl >/dev/null 2>&1; then
-		crs="$(openssl rand -base64 32 2>/dev/null | tr -dc 'A-Za-z0-9')" || true
-		[ -n "$crs" ] || crs=''
-	fi
-	if [ -z "$crs" ] && command -v base64 >/dev/null 2>&1; then
-		crs="$(dd if=/dev/urandom bs=64 count=1 2>/dev/null | base64 2>/dev/null | tr -dc 'A-Za-z0-9')" || true
-		[ -n "$crs" ] || crs=''
-	fi
-	if [ -z "$crs" ] && command -v od >/dev/null 2>&1; then
-		crs="$(od -An -N32 -tx1 /dev/urandom 2>/dev/null | tr -dc '0-9a-f')" || true
-		[ -n "$crs" ] || crs=''
-	fi
-	if [ -z "$crs" ]; then
-		# Busybox-only path. 96 random bytes yield roughly 23 base62 characters
-		# because tr drops everything that is not [A-Za-z0-9]; loop until 32
-		# characters are collected, with a bounded number of rounds so a broken
-		# /dev/urandom cannot spin forever.
-		crs_rounds=0
-		while [ "${#crs}" -lt 32 ] && [ "$crs_rounds" -lt 8 ]; do
-			# LC_ALL=C keeps tr byte-oriented; without it a UTF-8 locale makes
-			# some tr implementations abort on random bytes.
-			crs="$crs$(LC_ALL=C dd if=/dev/urandom bs=96 count=1 2>/dev/null | LC_ALL=C tr -dc 'A-Za-z0-9')"
-			crs_rounds=$((crs_rounds + 1))
-		done
-	fi
-	printf '%s' "$crs" | cut -c1-32
+	command -v auth_random_secret >/dev/null 2>&1 && auth_random_secret
 }
 
 credentials_random_user() {
-	cu_plain="$(credentials_random_secret | tr -dc 'A-Za-z0-9' 2>/dev/null)"
-	[ -n "$cu_plain" ] || cu_plain="admin$(date +%s 2>/dev/null || printf '1')"
-	printf 'op_%s' "$(printf '%s' "$cu_plain" | cut -c1-8)"
+	command -v auth_random_user >/dev/null 2>&1 && auth_random_user
 }
 
 credentials_masked_user() {
@@ -4951,7 +5096,10 @@ emit_credentials_status() {
 	load_api_credentials
 	LEGACY_PASS="$(uci_get api_pass '')"
 	FILE_CONFIGURED=0
-	if [ "$AUTH_FILE_SAFE" = "1" ] && { [ -n "$API_USER" ] || [ -n "$API_PASS" ]; }; then
+	# A usable pair needs BOTH values: the startup self-heal regenerates a
+	# half-written file, so reporting a one-field file as configured made the
+	# page believe credentials exist while the next boot replaced them.
+	if [ "$AUTH_FILE_SAFE" = "1" ] && [ -n "$API_USER" ] && [ -n "$API_PASS" ]; then
 		FILE_CONFIGURED=1
 	fi
 	SOURCE="none"
@@ -4970,6 +5118,12 @@ emit_credentials_status() {
 	[ "$EXPOSED" = "1" ] && [ -z "$TLS" ] || EXPOSED=0
 	printf '{"ok":true,"configured":'
 	if [ "$FILE_CONFIGURED" = "1" ] || [ -n "$LEGACY_PASS" ]; then json_bool 1; else json_bool 0; fi
+	# Additive diagnostic: a present, safe file with only one half present.
+	if [ "$AUTH_FILE_SAFE" = "1" ] && { [ -n "$API_USER" ] || [ -n "$API_PASS" ]; } && [ "$FILE_CONFIGURED" != "1" ]; then
+		printf ',"file_incomplete":true'
+	else
+		printf ',"file_incomplete":false'
+	fi
 	printf ',"source":'; json_string "$SOURCE"
 	printf ',"user_masked":'; json_string "$(credentials_masked_user "$API_USER")"
 	printf ',"auth_file":'; json_string "$AUTH_FILE"
@@ -4980,7 +5134,34 @@ emit_credentials_status() {
 	printf ',"api_listen":'; json_string "$LISTEN"
 	printf ',"api_tls":'; if [ -n "$TLS" ]; then json_bool 1; else json_bool 0; fi
 	printf ',"expose_warning":'; json_bool "$EXPOSED"
+	if [ -n "${CRED_RESTART_STATUS:-}" ]; then
+		printf ',"core_restart":'; json_string "$CRED_RESTART_STATUS"
+		CRED_RESTART_STATUS=""
+	fi
 	printf '}\n'
+}
+
+# The running core receives the credential pair through procd's env table,
+# which is fixed when the instance is created. Writing the file alone leaves
+# rpcd (which reads the file on every call) and the core (still holding the
+# previous env) disagreeing until a manual restart. Restart the service so
+# procd rebuilds the instance env from the new file. When the service is not
+# running the next start picks the file up anyway, so that is not an error.
+# Sets CRED_RESTART_STATUS: not_installed | not_running | restarted | failed.
+credentials_restart_core() {
+	CRED_RESTART_STATUS="not_installed"
+	CR_INIT="$(init_script)"
+	[ -x "$CR_INIT" ] && [ -x "$OXIDNS_BIN" ] || return 0
+	if ! service_running; then
+		CRED_RESTART_STATUS="not_running"
+		return 0
+	fi
+	if "$CR_INIT" restart >/dev/null 2>&1; then
+		CRED_RESTART_STATUS="restarted"
+		return 0
+	fi
+	CRED_RESTART_STATUS="failed"
+	return 1
 }
 
 emit_credentials_generate() {
@@ -5011,13 +5192,21 @@ emit_credentials_set() {
 		json_error "credentials_write_failed" "failed to write the root-only credential file"
 		return 1
 	fi
+	CRED_RESTART_STATUS=""
+	credentials_restart_core || true
 	emit_credentials_status
 }
 
 emit_credentials_reveal() {
 	load_api_credentials
-	if [ -z "$API_USER" ] && [ -z "$API_PASS" ]; then
-		json_error "credentials_missing" "no credential file is configured"
+	# Never hand out half a pair: a complete pair is what the core and the
+	# startup self-heal require, and a truncated file is not usable.
+	if [ "$AUTH_FILE_SAFE" != "1" ] || [ -z "$API_USER" ] || [ -z "$API_PASS" ]; then
+		if [ "$AUTH_FILE_SAFE" = "1" ] && { [ -n "$API_USER" ] || [ -n "$API_PASS" ]; }; then
+			json_error "credentials_incomplete" "the credential file is incomplete; save a new pair"
+		else
+			json_error "credentials_missing" "no credential file is configured"
+		fi
 		return 1
 	fi
 	printf '{"ok":true,"username":'; json_string "$API_USER"
@@ -5028,7 +5217,11 @@ emit_credentials_reveal() {
 emit_credentials_migrate() {
 	INPUT="$(cat)"
 	MU="$(input_value username "$INPUT")"
-	[ -n "$MU" ] || MU="admin"
+	if [ -z "$MU" ]; then
+		# Legacy UI never exposed a username; use UCI api_user when present.
+		MU="$(uci_get api_user '' 2>/dev/null || true)"
+		[ -n "$MU" ] || MU="admin"
+	fi
 	if ! credentials_valid_user "$MU"; then
 		json_error "invalid_credentials" "username must be 1-64 letters, digits, underscores or hyphens"
 		return 1
@@ -5046,11 +5239,14 @@ emit_credentials_migrate() {
 		json_error "credentials_write_failed" "failed to write the root-only credential file"
 		return 1
 	fi
-	if ! uci -q delete "$UCI_PACKAGE.$UCI_SECTION.api_pass" 2>/dev/null || \
-		! uci -q commit "$UCI_PACKAGE" 2>/dev/null; then
+	# Route the UCI cleanup through the shared transaction (lock + commit +
+	# revert on failure) instead of raw uci delete/commit.
+	if ! uci_transaction "$UCI_PACKAGE" credentials_clear_apply; then
 		json_error "credentials_migrate_failed" "credentials were written but UCI still contains the old password"
 		return 1
 	fi
+	CRED_RESTART_STATUS=""
+	credentials_restart_core || true
 	emit_credentials_status
 }
 
@@ -5073,6 +5269,14 @@ emit_credentials_clear() {
 			json_error "credentials_clear_failed" "failed to remove the legacy UCI password"
 			return 1
 		fi
+	fi
+	# Revocation must reach the running core too: its procd env still holds
+	# the old pair until the instance is rebuilt. Restart so the cleared state
+	# takes effect immediately (fail closed) instead of accepting old logins.
+	CRED_RESTART_STATUS=""
+	if ! credentials_restart_core; then
+		json_error "credentials_clear_failed" "the credential file was removed but the OxiDNS service could not be restarted; the running core may still accept the old credentials until it is restarted"
+		return 1
 	fi
 	emit_credentials_status
 }
@@ -5980,6 +6184,13 @@ metrics_core_http() {
 	MCH_AUTH="$(mktemp "$TMP_ROOT/oxidns-metrics-auth.XXXXXX")" || {
 		json_error "temp_unavailable" "cannot create auth file"; return 1;
 	}
+	MCH_BODY_FILE=""
+	# A killed rpcd worker must not leave the 0600 Basic Auth file (or the
+	# request body) in TMP_ROOT.
+	trap 'rm -f "$MCH_AUTH" "${MCH_BODY_FILE:-}"' EXIT
+	trap 'rm -f "$MCH_AUTH" "${MCH_BODY_FILE:-}"; exit 129' HUP
+	trap 'rm -f "$MCH_AUTH" "${MCH_BODY_FILE:-}"; exit 130' INT
+	trap 'rm -f "$MCH_AUTH" "${MCH_BODY_FILE:-}"; exit 143' TERM
 	chmod 600 "$MCH_AUTH" 2>/dev/null || true
 	MCH_U="$(printf '%s' "${OXIDNS_API_USER:-}" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
 	MCH_P="$(printf '%s' "${OXIDNS_API_PASS:-}" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
@@ -6002,6 +6213,7 @@ metrics_core_http() {
 	set -- "$@" -o "$MCH_OUT" -w '%{http_code}'
 	MCH_CODE="$(curl "$@" "$MCH_BASE$MCH_URL_PATH" 2>/dev/null || true)"
 	rm -f "$MCH_AUTH" "$MCH_BODY_FILE"
+	trap - EXIT HUP INT TERM
 
 	MCH_OK=0
 	for MCH_C in $MCH_ALLOW; do
@@ -6054,28 +6266,34 @@ metrics_core_req() {
 
 # Safe query-string builder: whitelist keys, percent-encode values with a
 # strict charset. Prevents header/query injection through RPC parameters.
+#
+# Stock OpenWrt 25.12 busybox ships WITHOUT the od applet. The previous
+# implementation piped values through `od -An -v -tu1`; when od was missing
+# the pipeline still exited 0 (the last command, awk, succeeded on empty
+# input) and silently produced an empty value for every parameter. Encode in
+# awk only: map all 256 byte values with sprintf("%c") under LC_ALL=C, keep
+# the unreserved set [A-Za-z0-9._~:-] literal, and percent-encode the rest.
+# The value reaches awk through ENVIRON so newlines and arbitrary bytes are
+# preserved without temp files or shell printf semantics.
 metrics_query_build() {
 	MQ_OUT=""
 	MQ_FIRST=1
 	while [ "$#" -ge 2 ]; do
 		MQ_KEY="$1"; MQ_VAL="$2"; shift 2
 		[ -z "$MQ_VAL" ] && continue
-		# Percent-encode byte by byte. Feeding a character straight into
-		# printf "%02X" makes awk coerce it to the number 0, which silently
-		# turned every non-whitelisted byte into "%00". od -v -tu1 emits
-		# unsigned decimal bytes without compressing repeated lines, and
-		# "$i+0" keeps awk in numeric mode (including under BusyBox awk).
-		MQ_ENC="$(printf '%s' "$MQ_VAL" | od -An -v -tu1 | awk '
-			BEGIN { ORS = "" }
-			{
-				for (i = 1; i <= NF; i++) {
-					b = $i + 0
-					if ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) ||
-					    (b >= 97 && b <= 122) || b == 45 || b == 46 ||
-					    b == 95 || b == 126 || b == 58)
-						printf "%c", b
-					else
-						printf "%%%02X", b
+		MQ_ENC="$(MQ_VAL="$MQ_VAL" LC_ALL=C awk '
+			BEGIN {
+				for (b = 1; b < 256; b++)
+					enc[sprintf("%c", b)] = sprintf("%%%02X", b)
+				for (b = 48; b <= 57; b++) delete enc[sprintf("%c", b)]
+				for (b = 65; b <= 90; b++) delete enc[sprintf("%c", b)]
+				for (b = 97; b <= 122; b++) delete enc[sprintf("%c", b)]
+				delete enc["-"]; delete enc["."]; delete enc["_"]
+				delete enc["~"]; delete enc[":"]
+				s = ENVIRON["MQ_VAL"]
+				for (i = 1; i <= length(s); i++) {
+					c = substr(s, i, 1)
+					printf "%s", (c in enc) ? enc[c] : c
 				}
 			}')"
 		if [ "$MQ_FIRST" = 1 ]; then MQ_OUT="$MQ_KEY=$MQ_ENC"; MQ_FIRST=0

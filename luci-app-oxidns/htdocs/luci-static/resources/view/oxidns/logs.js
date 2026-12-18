@@ -94,8 +94,10 @@ var FIELD_RES = {
 
 var viewRoot = null;
 var pollFn = null;
+var pollGeneration = null;
 var viewObserver = null;
 var cleanupTasks = [];
+var cleanupGeneration = 0;
 var retryTimer = null;
 var retryCount = 0;
 
@@ -103,22 +105,45 @@ function isAttached(node) {
 	return !!(node && document.body && typeof document.body.contains === 'function' && document.body.contains(node));
 }
 
-function addCleanup(fn) {
-	if (typeof fn === 'function' && cleanupTasks.indexOf(fn) < 0)
-		cleanupTasks.push(fn);
+/* Cleanup is tagged with the render generation that registered it (same
+ * pattern as the other panels). A late MutationObserver callback from an old
+ * view therefore cannot run/clear the new view's poll registration. */
+function beginRender() {
+	if (viewRoot && !isAttached(viewRoot))
+		runCleanup(cleanupGeneration);
+	cleanupGeneration++;
 }
 
-function runCleanup() {
-	var tasks = cleanupTasks.slice();
-	cleanupTasks = [];
+function addCleanup(fn) {
+	if (typeof fn !== 'function')
+		return;
+	for (var i = 0; i < cleanupTasks.length; i++) {
+		if (cleanupTasks[i].fn === fn && cleanupTasks[i].generation === cleanupGeneration)
+			return;
+	}
+	cleanupTasks.push({ 'fn': fn, 'generation': cleanupGeneration });
+}
 
-	for (var i = 0; i < tasks.length; i++) {
-		try { tasks[i](); } catch (e) {}
+function runCleanup(generation) {
+	var matched = [];
+	var kept = [];
+	for (var i = 0; i < cleanupTasks.length; i++) {
+		if (generation == null || cleanupTasks[i].generation === generation)
+			matched.push(cleanupTasks[i]);
+		else
+			kept.push(cleanupTasks[i]);
+	}
+	cleanupTasks = kept;
+
+	for (var i = 0; i < matched.length; i++) {
+		try { matched[i].fn(); } catch (e) {}
 	}
 }
 
 function watchView(root) {
 	viewRoot = root || null;
+	var observedRoot = viewRoot;
+	var observedGeneration = cleanupGeneration;
 
 	if (viewObserver) {
 		try { viewObserver.disconnect(); } catch (e) {}
@@ -129,20 +154,23 @@ function watchView(root) {
 	if (!vp || typeof MutationObserver !== 'function')
 		return;
 
-	viewObserver = new MutationObserver(function() {
-		if (viewRoot && !isAttached(viewRoot)) {
-			try { viewObserver.disconnect(); } catch (e) {}
-			viewObserver = null;
-			runCleanup();
+	var observer = new MutationObserver(function() {
+		if (!isAttached(observedRoot)) {
+			try { observer.disconnect(); } catch (e) {}
+			if (viewObserver === observer)
+				viewObserver = null;
+			runCleanup(observedGeneration);
 		}
 	});
-	viewObserver.observe(vp, { childList: true, subtree: false });
+	viewObserver = observer;
+	observer.observe(vp, { childList: true, subtree: false });
 }
 
 function unregisterPoll() {
 	if (pollFn && typeof poll.remove === 'function')
 		poll.remove(pollFn);
 	pollFn = null;
+	pollGeneration = null;
 }
 
 function cancelRetry() {
@@ -1178,7 +1206,12 @@ return view.extend({
 		state.inFlight = false;
 		state.filters = { keyword: '', plugin: '', qtype: '', rcode: '' };
 
-		addCleanup(unregisterPoll);
+		beginRender();
+		var renderGeneration = cleanupGeneration;
+		addCleanup(function() {
+			if (pollGeneration === renderGeneration)
+				unregisterPoll();
+		});
 		addCleanup(cancelRetry);
 		addCleanup(closeCoreDetail);
 
@@ -1324,10 +1357,15 @@ return view.extend({
 		/* LuCI 在 render 返回后才把 map 插入 DOM，而 poll.add() 会立即
 		 * step 一次；所以注册与首帧都推迟到挂载之后。 */
 		window.setTimeout(function() {
-			if (!isAttached(viewRoot))
+			if (renderGeneration !== cleanupGeneration || !isAttached(viewRoot))
 				return;
+			unregisterPoll();
 			pollFn = refreshLogs;
-			poll.add(pollFn, 1);
+			pollGeneration = renderGeneration;
+			/* 3s cadence: 1s hammered rpcd + the core /api/logs once per second
+			 * for a diagnostics page that is rarely watched. Manual Refresh
+			 * still polls immediately. */
+			poll.add(pollFn, 3);
 			refreshLogs();
 		}, 0);
 
