@@ -17,6 +17,15 @@
 
 ## [Unreleased]
 
+暂无。
+
+## [1.8.0] - 2026-12-20
+
+### 变更
+
+- **发布版本提升**：`PKG_VERSION` 升至 1.8.0、`PKG_RELEASE` 重置为 1，静态资源缓存戳同步为 `1.8.0-r1`，将此前 Unreleased 中累积的 r2–r7 变更作为本版正式发布。
+- **Release 自动清理**：`build.yml` 新增独立 cleanup 作业，仅在 tag 推送且构建成功后删除历史 Release 及对应 tag，仓库只保留最新版本。
+
 ### 新增
 
 - **Vantage 原生视觉对齐（r4）**：新增 `html[data-vt-look-save]` 作用域的皮肤适配层，将卡片、按钮、输入框、分段控件、弹层、提示条与图表 token 映射到 Vantage 原生 `--v-*` 变量（卡片 `#f8f9fa` + 1px 边框 + 8px 圆角、青柠填充主按钮、紧凑 KPI/Hero 字号、关闭毛玻璃与装饰光效）；移动端单操作页头按钮收为右侧紧凑布局，修正「全局设置」按钮对齐与区域胶囊旧青色硬编码；`nm-app.js` / `chart.js` 图表色板统一为 Vantage 8 色。`PKG_RELEASE` 升为 4，`ASSET_VERSION='1.7.0-r4'`。

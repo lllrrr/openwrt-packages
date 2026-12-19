@@ -99,7 +99,7 @@ function addRuleDialog(domain, onDone) {
 		}
 		var tag = targets[0].tag;
 		return modal.confirm(_('Add domain rule?'),
-			_('Add "') + domain + _(' to runtime domain set "') + tag +
+			_('Add "') + domain + " " + _('to runtime domain set "') + tag +
 			_('". Runtime only; restored after a config reload.')).then(function(ok) {
 			if (!ok) return false;
 			return callPluginMutate('rules_set', tag, undefined, undefined, undefined, domain).then(function(res) {
@@ -202,14 +202,14 @@ function build() {
 	function runMutate(action, tag, extra, message, onDone) {
 		extra = extra || {};
 		var params = [ action, tag, extra.sub, extra.mode, extra.index, extra.rules_text ];
-		notice(_('Running: ') + actionLabel(action) + ' (' + tag + ')…', 'info');
+		notice(_('Running:') + " " + actionLabel(action) + ' (' + tag + ')…', 'info');
 		return callPluginMutate.apply(null, params).then(function(res) {
 			var d = unwrap(res, action);
-			notice(message || actionLabel(action) + _(' Done'), 'info');
+			notice(message || actionLabel(action) + " " + _('Done'), 'info');
 			if (onDone) onDone(d);
 			return d;
 		}).catch(function(err) {
-			notice(actionLabel(action) + _(' failed: ') + (err && err.message ? err.message : _('unknown error')), 'error');
+			notice(actionLabel(action) + " " + _('failed:') + " " + (err && err.message ? err.message : _('unknown error')), 'error');
 			return null;
 		});
 	}
@@ -240,14 +240,14 @@ function build() {
 					E('span', { 'class': 'oxidns-cp-meta' }, (last ? String(last) : _('Not running')) + (ts ? ' · ' + fmtTime(ts) : '')),
 					btn(_('Run once'), 'cbi-button-neutral', function() {
 						confirmMutate(_('Run job now?'), _('Manually trigger "') + p.tag + ' / ' + name +
-							_(' once; the schedule is unchanged.'), 'cron_run', p.tag,
-							{ 'sub': name }, _('Triggered job  ') + name);
+							" " + _('once; the schedule is unchanged.'), 'cron_run', p.tag,
+							{ 'sub': name }, _('Triggered job') + "  " + name);
 					})
 				]);
 			});
 			DOM.content(box, rows);
 		}).catch(function(err) {
-			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Job status unavailable: ') + (err.message || _('unsupported'))));
+			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Job status unavailable:') + " " + (err.message || _('unsupported'))));
 		});
 		return panel(_('Scheduled jobs') + ' · ' + p.tag, _('Trigger once manually; the cron schedule is unchanged.'), [ box ]);
 	}
@@ -262,20 +262,20 @@ function build() {
 					E('span', { 'class': 'oxidns-cp-name' }, it.url || ('#' + it.index)),
 					E('span', { 'class': 'oxidns-cp-meta' }, it.path || ''),
 					btn(_('Download and replace'), 'cbi-button-neutral', function() {
-						runMutate('download', p.tag, { 'index': it.index }, _('Triggered download ') + (it.url || '#' + it.index));
+						runMutate('download', p.tag, { 'index': it.index }, _('Triggered download') + " " + (it.url || '#' + it.index));
 					})
 				]);
 			});
 			if (!rows.length) rows.push(E('div', { 'class': 'metric-note' }, _('This plugin has no configured downloads')));
 			DOM.content(box, [ E('div', { 'class': 'oxidns-cp-row' }, [
 				E('span', { 'class': 'oxidns-cp-name' }, _('Download all')),
-				E('span', { 'class': 'oxidns-cp-meta' }, items.length + _(' items') + (d.running ? _('  - running') : '')),
+				E('span', { 'class': 'oxidns-cp-meta' }, items.length + " " + _('items') + (d.running ? "  " + _('- running') : '')),
 				btn(_('Download and replace all'), 'cbi-button-neutral', function() {
 					runMutate('download', p.tag, {}, _('Triggered download all'));
 				})
 			]) ].concat(rows));
 		}).catch(function(err) {
-			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Download status unavailable: ') + (err.message || _('unsupported'))));
+			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Download status unavailable:') + " " + (err.message || _('unsupported'))));
 		});
 		return panel(_('Download') + ' · ' + p.tag, _('Fetches the file now and replaces the target only on success; a failed download keeps the existing file.'), [ box ]);
 	}
@@ -298,23 +298,23 @@ function build() {
 			var cur = d.mode || 'normal';
 			var row = E('div', { 'class': 'oxidns-cp-row' }, [
 				E('span', { 'class': 'oxidns-cp-name' }, p.tag),
-				E('span', { 'class': 'oxidns-cp-meta' }, _('Current: ') + (MODE_LABELS[cur] || cur))
+				E('span', { 'class': 'oxidns-cp-meta' }, _('Current:') + " " + (MODE_LABELS[cur] || cur))
 			]);
 			Object.keys(MODE_LABELS).forEach(function(mode) {
 				row.appendChild(btn(MODE_LABELS[mode], mode === 'normal' ? 'cbi-button-neutral' : 'cbi-button-negative', function() {
 					if (mode === 'normal') {
-						runMutate('mode', p.tag, { 'mode': mode }, p.tag + _(' Restored to  ') + MODE_LABELS[mode]);
+						runMutate('mode', p.tag, { 'mode': mode }, p.tag + " " + _('Restored to') + "  " + MODE_LABELS[mode]);
 						return;
 					}
-					confirmMutate(_('Pin matcher result?'), _('Pin "') + p.tag + _(' to "') + MODE_LABELS[mode] +
-						_('"; positive references are always ') + (mode === 'always_true' ? 'true' : 'false') +
+					confirmMutate(_('Pin matcher result?'), _('Pin "') + p.tag + " " + _('to "') + MODE_LABELS[mode] +
+						_('"; positive references are always') + " " + (mode === 'always_true' ? 'true' : 'false') +
 						_('. Runtime only; restored on service restart or config reload.'),
 						'mode', p.tag, { 'mode': mode }, p.tag + ' → ' + MODE_LABELS[mode]);
 				}));
 			});
 			DOM.content(box, row);
 		}).catch(function(err) {
-			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Matcher mode unavailable: ') + (err.message || _('unsupported'))));
+			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Matcher mode unavailable:') + " " + (err.message || _('unsupported'))));
 		});
 
 		/* has_wanted_answer 的说明与三种模式的具体后果。用一次性说明块常驻展示，
@@ -348,7 +348,7 @@ function build() {
 				return E('div', { 'class': 'oxidns-cp-rule' }, [
 					E('span', { 'class': 'oxidns-cp-name' }, String(r)),
 					btn(_('Remove'), 'cbi-button-neutral', function() {
-						runMutate('rules_del', p.tag, { 'rules_text': String(r) }, _('Removed  ') + r, function() {
+						runMutate('rules_del', p.tag, { 'rules_text': String(r) }, _('Removed') + "  " + r, function() {
 							state.rules = state.rules.filter(function(x) { return x !== r; });
 							renderRules();
 						});
@@ -378,7 +378,7 @@ function build() {
 				renderRules();
 			}).catch(function(err) {
 				state.busy = false;
-				DOM.content(list, E('div', { 'class': 'metric-note' }, _('Rules unavailable: ') + (err.message || _('unsupported'))));
+				DOM.content(list, E('div', { 'class': 'metric-note' }, _('Rules unavailable:') + " " + (err.message || _('unsupported'))));
 			});
 		}
 
@@ -388,12 +388,12 @@ function build() {
 		var addBtn = btn(_('Add rule'), 'cbi-button-positive', function() {
 			var lines = String(text.value || '').trim();
 			if (!lines) { notice(_('Enter at least one rule'), 'error'); return; }
-			runMutate('rules_set', p.tag, { 'rules_text': lines }, _('Rules added to ') + p.tag, reload);
+			runMutate('rules_set', p.tag, { 'rules_text': lines }, _('Rules added to') + " " + p.tag, reload);
 		});
 		var delBtn = btn(_('Delete listed rules'), 'cbi-button-negative', function() {
 			var lines = String(text.value || '').trim();
 			if (!lines) { notice(_('Enter the rules to delete'), 'error'); return; }
-			confirmMutate(_('Delete rules?'), _('Remove from "') + p.tag + _(' runtime set.'),
+			confirmMutate(_('Delete rules?'), _('Remove from "') + p.tag + " " + _('runtime set.'),
 				'rules_del', p.tag, { 'rules_text': lines }, _('Rules deleted'), reload);
 		});
 		var clearBtn = btn(_('Clear rules'), 'cbi-button-negative', function() {
@@ -412,7 +412,7 @@ function build() {
 			E('span', { 'class': 'oxidns-cp-name' }, p.tag),
 			E('span', { 'class': 'oxidns-cp-meta' }, p.type),
 			btn(_('Hot reload'), 'cbi-button-neutral', function() {
-				runMutate('reload', p.tag, {}, p.tag + _(' reloaded'));
+				runMutate('reload', p.tag, {}, p.tag + " " + _('reloaded'));
 			})
 		]);
 		return row;
@@ -444,10 +444,10 @@ function build() {
 		if (!sections.length)
 			sections.push(panel(_('Plugin control'), '', [ E('div', { 'class': 'metric-note' }, _('No controllable plugins found in the configuration')) ]));
 
-		notice(_('Loaded ') + plugins.length + _(' plugins; all actions affect the running process only, not the config file.'), 'info');
+		notice(_('Loaded') + " " + plugins.length + " " + _('plugins; all actions affect the running process only, not the config file.'), 'info');
 		sections.forEach(function(s) { root.appendChild(s); });
 	}).catch(function(err) {
-		notice(_('Config read failed: ') + (err && err.message ? err.message : _('unknown error')), 'error');
+		notice(_('Config read failed:') + " " + (err && err.message ? err.message : _('unknown error')), 'error');
 	});
 
 	return root;

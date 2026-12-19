@@ -469,11 +469,11 @@ function showRecordDetail(opts) {
 	var name = trimDot(opts.qname);
 	var body = E('div', { 'class': 'oxidns-ui oxidns-detail' },
 		E('div', { 'class': 'metric-note' }, _('Loading query details...')));
-	modal.show(name ? _('Query details - ') + name : _('Query details'), [ body ], { dismissible: true });
+	modal.show(name ? _('Query details -') + " " + name : _('Query details'), [ body ], { dismissible: true });
 
 	function fail(err) {
 		DOM.content(body, E('div', { 'class': 'alert-message error' },
-			_('Query details load failed: ') + (err && err.message ? err.message : _('unknown error'))));
+			_('Query details load failed:') + " " + (err && err.message ? err.message : _('unknown error'))));
 	}
 	function render(rec) {
 		var q = rec.questions_json && rec.questions_json[0];
@@ -687,7 +687,7 @@ function buildStatusStrip(system) {
 	var proc = system.process || null;
 	var meta = [
 		E('span', {}, 'v' + ((system.core && system.core.version) || '-')),
-		proc ? E('span', {}, _('Running ') + dur(proc.uptime_ms)) : null,
+		proc ? E('span', {}, _('Running') + " " + dur(proc.uptime_ms)) : null,
 		proc ? E('span', {}, 'PID ' + proc.pid) : null,
 		proc ? E('span', {}, 'CPU ' + (proc.cpu_percent || 0).toFixed(1) + '%') : null,
 		proc ? E('span', {}, 'RSS ' + fmt(proc.memory_mb) + ' MB') : null
@@ -706,7 +706,7 @@ function buildStatusStrip(system) {
  * refresh the highlight after a range change made elsewhere (no window-level
  * listener leak when panels are rebuilt). */
 function buildRangeBar(rangeState, onRange) {
-	var bar = E('div', { 'class': 'oxidns-range-bar ox-rangebar' }, [ E('span', {}, _('Range ')) ]);
+	var bar = E('div', { 'class': 'oxidns-range-bar ox-rangebar' }, [ E('span', {}, _('Range') + " ") ]);
 	var buttons = {};
 	Object.keys(RANGES).forEach(function(k) {
 		var btn = E('button', {
@@ -789,9 +789,9 @@ function buildTrafficPanel(region, total) {
 		{ value: region.other.total, color: 9 }
 	], fmt(total), _('Total'));
 	var legend = E('div', { 'class': 'stack-legend' }, [
-		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-3' }), document.createTextNode(_('Abroad ') + pct(region.abroad.share))]),
-		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-2' }), document.createTextNode(_('CN ') + pct(region.cn.share))]),
-		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-9' }), document.createTextNode(_('Other ') + pct(region.other.share))])
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-3' }), document.createTextNode(_('Abroad') + " " + pct(region.abroad.share))]),
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-2' }), document.createTextNode(_('CN') + " " + pct(region.cn.share))]),
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-9' }), document.createTextNode(_('Other') + " " + pct(region.other.share))])
 	]);
 	return chartPanel(_('Traffic destination'), E('div', { 'class': 'ox-traffic' }, [ donut, legend ]),
 		_('Exclusive routing - each query falls into one class; Other = block / local / internal'));
@@ -826,11 +826,11 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 
 	/* Six curated KPIs — the questions users actually ask first. */
 	var heroes = cardGrid([
-		card(_('Query total'), fmt(queryTotal), querySource + _(' · sample ') + fmt(total), _('Cumulative'), 'badge-info'),
+		card(_('Query total'), fmt(queryTotal), querySource + " " + _('· sample') + " " + fmt(total), _('Cumulative'), 'badge-info'),
 		card(_('Cache hit'), pct(hitRate), fmt(hitFresh + hitStale) + ' / ' + fmt(lookup), 'fresh ' + fmt(hitFresh), 'badge-good'),
 		card(_('Avg response'), avg.toFixed(1) + ' ms', 'P95 ' + fmt(latency.p95_ms || 0) + ' · max ' + fmt(latency.max_ms || 0), _('Real-time'), 'badge-info'),
-		card(_('Total blocked'), fmt(blockAds + blockSec), _('Ads ') + fmt(blockAds) + _(' · Security ') + fmt(blockSec), _('Normal traffic'), 'badge-neutral'),
-		card(_('Failure rate'), pct(failureRate), fmt(tsFailed) + ' / ' + fmt(tsTotal) + _('  time-bucket samples'), tsFailed ? _('Has failures') : _('Normal'), tsFailed ? 'badge-warn' : 'badge-good'),
+		card(_('Total blocked'), fmt(blockAds + blockSec), _('Ads') + " " + fmt(blockAds) + " " + _('· Security') + " " + fmt(blockSec), _('Normal traffic'), 'badge-neutral'),
+		card(_('Failure rate'), pct(failureRate), fmt(tsFailed) + ' / ' + fmt(tsTotal) + "  " + _('time-bucket samples'), tsFailed ? _('Has failures') : _('Normal'), tsFailed ? 'badge-warn' : 'badge-good'),
 		card(_('Clients'), fmt((stats.top_clients || []).length), _('Deduplicated over 24h'), _('Observe'), 'badge-info')
 	]);
 
@@ -874,9 +874,9 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 		{ value: region.other.total, color: 9 }
 	], fmt(total), _('Total'));
 	var totalLegend = E('div', { 'class': 'stack-legend' }, [
-		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-3' }), document.createTextNode(_('Abroad ') + pct(region.abroad.share))]),
-		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-2' }), document.createTextNode(_('CN ') + pct(region.cn.share))]),
-		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-9' }), document.createTextNode(_('Other ') + pct(region.other.share))])
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-3' }), document.createTextNode(_('Abroad') + " " + pct(region.abroad.share))]),
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-2' }), document.createTextNode(_('CN') + " " + pct(region.cn.share))]),
+		E('span', { 'class': 'legend-item' }, [E('i', { 'class': 'series-9' }), document.createTextNode(_('Other') + " " + pct(region.other.share))])
 	]);
 	function splitBlock(title, sup, r, cacheColor, reqColor) {
 		return E('div', { 'class': 'region-split' }, [
@@ -892,14 +892,14 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 				E('div', { 'class': 'region-split-legend' }, [
 					E('div', {}, [
 						E('i', { 'class': 'series-' + cacheColor }),
-						document.createTextNode(_('Cache  ') + pct(r.cachePct) + ' (' + fmt(r.cache) + ')')
+						document.createTextNode(_('Cache') + "  " + pct(r.cachePct) + ' (' + fmt(r.cache) + ')')
 					]),
 					E('div', {}, [
 						E('i', { 'class': 'series-' + reqColor }),
-						document.createTextNode(_('Request  ') + pct(r.reqPct) + ' (' + fmt(r.req) + ')')
+						document.createTextNode(_('Request') + "  " + pct(r.reqPct) + ' (' + fmt(r.req) + ')')
 					]),
 					E('div', { 'class': 'region-share-of-total' },
-						_('of total ') + pct(r.share))
+						_('of total') + " " + pct(r.share))
 				])
 			])
 		]);
@@ -909,15 +909,15 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 		splitBlock(_('CN total'), '2', region.cn, 2, 1)
 	]);
 	var footnotes = E('div', { 'class': 'region-footnotes' }, [
-		E('div', {}, [E('sup', { 'class': 'region-sup' }, '1'), document.createTextNode(_(' Abroad total = abroad cache + abroad request'))]),
-		E('div', {}, [E('sup', { 'class': 'region-sup' }, '2'), document.createTextNode(_(' CN total = CN cache + CN request (geosite hit + learned)'))]),
-		E('div', {}, [E('sup', { 'class': 'region-sup' }, '3'), document.createTextNode(_(' Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)'))])
+		E('div', {}, [E('sup', { 'class': 'region-sup' }, '1'), document.createTextNode(" " + _('Abroad total = abroad cache + abroad request'))]),
+		E('div', {}, [E('sup', { 'class': 'region-sup' }, '2'), document.createTextNode(" " + _('CN total = CN cache + CN request (geosite hit + learned)'))]),
+		E('div', {}, [E('sup', { 'class': 'region-sup' }, '3'), document.createTextNode(" " + _('Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)'))])
 	]);
 	var regionBox = E('div', { 'class': 'region-box' }, [
 		E('div', { 'class': 'metric-panel-title' }, _('Total composition (exclusive detail aggregation)')),
 		E('div', { 'class': 'region-total' }, [totalDonut, totalLegend]),
 		E('div', { 'class': 'region-other-line' },
-			_('Other total ') + fmt(region.other.total) + _(' · of total ') + pct(region.other.share) + ' '),
+			_('Other total') + " " + fmt(region.other.total) + " " + _('· of total') + " " + pct(region.other.share) + ' '),
 		splits, footnotes
 	]);
 
@@ -932,7 +932,7 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 		E('div', { 'class': 'ox-details-body' }, [
 			observation,
 			chartPanel(_('Routing share (exclusive)'), E('div', {}, [bar, legend, regionBox]),
-				_('Extra observations excluded from share: missing wanted answer ') + fmt(noWanted) + _(' / outbound-to-CN ') + fmt(outbound)),
+				_('Extra observations excluded from share: missing wanted answer') + " " + fmt(noWanted) + " " + _('/ outbound-to-CN') + " " + fmt(outbound)),
 			E('div', { 'class': 'metric-panels' }, [
 				buildUpstream(metrics),
 				E('div', { 'class': 'metric-stack' }, [ buildCache(metrics), buildHealth(metrics) ])
@@ -1263,15 +1263,15 @@ function buildDomainPanel(rangeState, initialView) {
 
 	/* Primary row: the two controls used most often. Everything else folds
 	 * away behind "更多筛选" so the common path stays uncluttered. */
-	filterBar.appendChild(E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Domain ')), qInput]));
+	filterBar.appendChild(E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Domain') + " "), qInput]));
 	filterBar.appendChild(refreshBtn);
 	var more = E('details', { 'class': 'ox-adv' });
 	more.appendChild(E('summary', {}, _('More filters and cache management')));
 	var moreRow = E('div', { 'class': 'domain-filters' }, [
-		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Answer IP ')), ipInput]),
-		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Type ')), typeSel]),
-		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Status ')), statusSel]),
-		E('label', { 'class': 'domain-filter' }, [ expiredCb, E('span', {}, _('  show expired')) ]),
+		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Answer IP') + " "), ipInput]),
+		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Type') + " "), typeSel]),
+		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Status') + " "), statusSel]),
+		E('label', { 'class': 'domain-filter' }, [ expiredCb, E('span', {}, "  " + _('show expired')) ]),
 		deleteFilterBtn, flushBtn
 	]);
 	more.appendChild(moreRow);
@@ -1358,7 +1358,7 @@ function buildDomainPanel(rangeState, initialView) {
 							state.total = Math.max(0, state.total - 1);
 							renderCache();
 						}).catch(function(err) {
-							summary.textContent = _('Delete failed: ') + (err && err.message ? err.message : _('unknown error'));
+							summary.textContent = _('Delete failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 						});
 					}
 				}, _('Delete'))
@@ -1370,10 +1370,10 @@ function buildDomainPanel(rangeState, initialView) {
 		var loaded = state.entries.length;
 		var hasLocalFilter = !!(state.type || state.status || state.includeExpired);
 		var scopeNote = hasLocalFilter
-			? _(' (Type/status/expired only filter the loaded ') + fmt(loaded) + _(' entries; total ') + fmt(state.total) + _('  entries; use "Load more" then re-filter)')
+			? " " + _('(Type/status/expired only filter the loaded') + " " + fmt(loaded) + " " + _('entries; total') + " " + fmt(state.total) + "  " + _('entries; use "Load more" then re-filter)')
 			: '';
 		summary.textContent = shown
-			? _('Showing ') + fmt(shown) + _(' / loaded ') + fmt(loaded) + _(' / total ') + fmt(state.total) + _(' cache entries') + scopeNote + _(' (click any row to view its execution path)')
+			? _('Showing') + " " + fmt(shown) + " " + _('/ loaded') + " " + fmt(loaded) + " " + _('/ total') + " " + fmt(state.total) + " " + _('cache entries') + scopeNote + " " + _('(click any row to view its execution path)')
 			: (state.q || state.type || state.status || state.answerIp ? _('No matching cache entries') : _('Cache empty'));
 		var more = [];
 		if (state.cursor)
@@ -1410,8 +1410,8 @@ function buildDomainPanel(rangeState, initialView) {
 			]));
 		});
 		DOM.content(tableWrap, table);
-		summary.textContent = _('Total ') + fmt(rows.length) + _('  domains - sampled  ') + fmt(state.sampleSize) + _(' queries') +
-			(state.truncated ? _(' (truncated)') : '') + _(' (click a domain to view its recorded execution path)');
+		summary.textContent = _('Total') + " " + fmt(rows.length) + "  " + _('domains - sampled') + "  " + fmt(state.sampleSize) + " " + _('queries') +
+			(state.truncated ? " " + _('(truncated)') : '') + " " + _('(click a domain to view its recorded execution path)');
 		DOM.content(foot, []);
 	}
 
@@ -1460,7 +1460,7 @@ function buildDomainPanel(rangeState, initialView) {
 			state.loadedVersion = intent.version;
 		}).catch(function(err) {
 			if (token !== state.cacheSeq) return;
-			summary.textContent = _('Cache entries load failed: ') + (err && err.message ? err.message : _('unknown error'));
+			summary.textContent = _('Cache entries load failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 		}).then(function() {
 			/* Always release the in-flight slot and replay the newest intent,
 			 * even when this response was superseded (token mismatch). Only the
@@ -1500,7 +1500,7 @@ function buildDomainPanel(rangeState, initialView) {
 			state.truncated = !!d.sample_truncated;
 		}).catch(function(err) {
 			if (token !== state.statsSeq) return;
-			summary.textContent = _('Query stats load failed: ') + (err && err.message ? err.message : _('unknown error'));
+			summary.textContent = _('Query stats load failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 		}).then(function() {
 			var current = token === state.statsSeq;
 			state.statsBusy = false;
@@ -1602,9 +1602,9 @@ function buildDomainPanel(rangeState, initialView) {
 				}
 				var d = parseBody(res);
 				if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
-				summary.textContent = _('Deleted  ') + (d.deleted_entries || 0) + _(' cache entries');
+				summary.textContent = _('Deleted') + "  " + (d.deleted_entries || 0) + " " + _('cache entries');
 			}).catch(function(err) {
-				summary.textContent = _('Delete by filter failed: ') + (err && err.message ? err.message : _('unknown error'));
+				summary.textContent = _('Delete by filter failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 			}).then(function() {
 				state.deleting = false;
 				setBusy();
@@ -1645,7 +1645,7 @@ function buildDomainPanel(rangeState, initialView) {
 				if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
 				loadCache(false, undefined);
 			}).catch(function(err) {
-				summary.textContent = _('Flush failed: ') + (err && err.message ? err.message : _('unknown error'));
+				summary.textContent = _('Flush failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 			});
 		});
 	});

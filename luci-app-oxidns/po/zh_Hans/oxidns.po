@@ -10,92 +10,92 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-msgid "  - running"
-msgstr " · 运行中"
+msgid "- running"
+msgstr "· 运行中"
 
-msgid "  domains - sampled  "
-msgstr " 个域名 · 采样 "
+msgid "domains - sampled"
+msgstr "个域名 · 采样"
 
-msgid "  entries; use \"Load more\" then re-filter)"
-msgstr " 条，需“加载更多”后重筛）"
+msgid "entries; use \"Load more\" then re-filter)"
+msgstr "条，需“加载更多”后重筛）"
 
-msgid "  show expired"
-msgstr " 显示已到期"
+msgid "show expired"
+msgstr "显示已到期"
 
-msgid "  time-bucket samples"
-msgstr " 时间桶样本"
+msgid "time-bucket samples"
+msgstr "时间桶样本"
 
-msgid " (Type/status/expired only filter the loaded "
-msgstr "（类型/状态/过期仅筛选已加载的 "
+msgid "(Type/status/expired only filter the loaded"
+msgstr "（类型/状态/过期仅筛选已加载的"
 
-msgid " (click any row to view its execution path)"
+msgid "(click any row to view its execution path)"
 msgstr "（点击任意行查看执行路径）"
 
-msgid " (truncated)"
+msgid "(truncated)"
 msgstr "（已截断）"
 
-msgid " / loaded "
-msgstr " / 已加载 "
+msgid "/ loaded"
+msgstr "/ 已加载"
 
-msgid " / outbound-to-CN "
-msgstr " / 出口转内销 "
+msgid "/ outbound-to-CN"
+msgstr "/ 出口转内销"
 
-msgid " / total "
-msgstr " / 共 "
+msgid "/ total"
+msgstr "/ 共"
 
-msgid " Abroad total = abroad cache + abroad request"
-msgstr " 国外 total = 国外缓存 + 国外请求"
+msgid "Abroad total = abroad cache + abroad request"
+msgstr "国外 total = 国外缓存 + 国外请求"
 
-msgid " CN total = CN cache + CN request (geosite hit + learned)"
-msgstr " 国内 total = 国内缓存 + 国内请求（geosite 命中 + 动态学习）"
+msgid "CN total = CN cache + CN request (geosite hit + learned)"
+msgstr "国内 total = 国内缓存 + 国内请求（geosite 命中 + 动态学习）"
 
-msgid " Done"
-msgstr " 完成"
+msgid "Done"
+msgstr "完成"
 
-msgid " Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)"
-msgstr " 其他 total = 拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存（总量 − 国外 − 国内）"
+msgid "Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)"
+msgstr "其他 total = 拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存（总量 − 国外 − 国内）"
 
-msgid " cache entries"
-msgstr " 条缓存条目"
+msgid "cache entries"
+msgstr "条缓存条目"
 
-msgid " entries"
-msgstr " 条"
+msgid "entries"
+msgstr "条"
 
-msgid " entries; total "
-msgstr " 条；共 "
+msgid "entries; total"
+msgstr "条；共"
 
-msgid " failed: "
-msgstr " 失败："
+msgid "failed:"
+msgstr "失败："
 
-msgid " items"
-msgstr " 项"
+msgid "items"
+msgstr "项"
 
-msgid " once; the schedule is unchanged."
+msgid "once; the schedule is unchanged."
 msgstr "」的一次执行；不影响定时任务计划。"
 
-msgid " queries"
-msgstr " 条查询"
+msgid "queries"
+msgstr "条查询"
 
-msgid " records"
-msgstr " 条记录"
+msgid "records"
+msgstr "条记录"
 
-msgid " runtime set."
+msgid "runtime set."
 msgstr "」运行时集合中移除所列规则。"
 
-msgid " to \""
+msgid "to \""
 msgstr "」强制为「"
 
-msgid " to runtime domain set \""
+msgid "to runtime domain set \""
 msgstr "」加入运行时动态域名集「"
 
-msgid " · Security "
-msgstr " · 安全 "
+msgid "· Security"
+msgstr "· 安全"
 
-msgid " · of total "
-msgstr " · 占总量 "
+msgid "· of total"
+msgstr "· 占总量"
 
-msgid " · sample "
-msgstr " · 采样 "
+msgid "· sample"
+msgstr "· 采样"
 
 msgid "Copied to clipboard."
 msgstr "已复制到剪贴板。"
@@ -121,8 +121,8 @@ msgstr "凭据文件已更新，但 OxiDNS 服务未能重启，请手动重启�
 msgid "\". Runtime only; restored after a config reload."
 msgstr "」。仅运行时生效，配置重载后复原。"
 
-msgid "\"; positive references are always "
-msgstr "」，正向引用恒为 "
+msgid "\"; positive references are always"
+msgstr "」，正向引用恒为"
 
 msgid "%d lines"
 msgstr "%d 行"
@@ -199,8 +199,8 @@ msgstr "API 鉴权失败"
 msgid "API credentials"
 msgstr "API 凭据"
 
-msgid "Abroad "
-msgstr "国外 "
+msgid "Abroad"
+msgstr "国外"
 
 msgid "Abroad IP in geoip:cn, re-queried"
 msgstr "国外 IP 落 geoip:cn 后重查"
@@ -241,8 +241,8 @@ msgstr "加规则"
 msgid "Additional"
 msgstr "附加 Additional"
 
-msgid "Ads "
-msgstr "广告 "
+msgid "Ads"
+msgstr "广告"
 
 msgid "Advanced: manual target"
 msgstr "高级：手动指定目标"
@@ -282,9 +282,6 @@ msgstr "应答"
 
 msgid "Answer IP"
 msgstr "应答 IP"
-
-msgid "Answer IP "
-msgstr "应答 IP "
 
 msgid "Answer IP (exact)"
 msgstr "应答 IP（精确）"
@@ -361,8 +358,8 @@ msgstr "构建信息"
 msgid "Bundle"
 msgstr "Bundle"
 
-msgid "CN "
-msgstr "国内 "
+msgid "CN"
+msgstr "国内"
 
 msgid "CN cache"
 msgstr "国内缓存"
@@ -376,8 +373,8 @@ msgstr "国内请求·动态学习"
 msgid "CN total"
 msgstr "国内 total"
 
-msgid "Cache  "
-msgstr "缓存 "
+msgid "Cache"
+msgstr "缓存"
 
 msgid "Cache and local answers"
 msgstr "缓存与本地应答"
@@ -391,7 +388,7 @@ msgstr "缓存为空"
 msgid "Cache entries"
 msgstr "缓存条目"
 
-msgid "Cache entries load failed: "
+msgid "Cache entries load failed:"
 msgstr "缓存条目加载失败："
 
 msgid "Cache entry count"
@@ -454,9 +451,6 @@ msgstr "清空规则"
 msgid "Client"
 msgstr "客户端"
 
-msgid "Client "
-msgstr "客户端 "
-
 msgid "Client IP fragment"
 msgstr "客户端 IP 片段"
 
@@ -478,7 +472,7 @@ msgstr "配置文件"
 msgid "Config path"
 msgstr "配置路径"
 
-msgid "Config read failed: "
+msgid "Config read failed:"
 msgstr "配置读取失败："
 
 msgid "Configuration"
@@ -637,7 +631,7 @@ msgstr "当前目标"
 msgid "Current version"
 msgstr "当前版本"
 
-msgid "Current: "
+msgid "Current:"
 msgstr "当前："
 
 msgid "DNS Hijack"
@@ -676,13 +670,13 @@ msgstr "删除"
 msgid "Delete by filter"
 msgstr "按筛选删除"
 
-msgid "Delete by filter failed: "
+msgid "Delete by filter failed:"
 msgstr "按筛选删除失败："
 
 msgid "Delete configuration file"
 msgstr "删除配置文件"
 
-msgid "Delete failed: "
+msgid "Delete failed:"
 msgstr "删除失败："
 
 msgid "Delete filtered cache from plugin \"%s\"?"
@@ -700,8 +694,8 @@ msgstr "删除规则？"
 msgid "Delete working directory"
 msgstr "删除工作目录"
 
-msgid "Deleted  "
-msgstr "已删除 "
+msgid "Deleted"
+msgstr "已删除"
 
 msgid "Deleting..."
 msgstr "删除中…"
@@ -748,9 +742,6 @@ msgstr "分布："
 msgid "Domain"
 msgstr "域名"
 
-msgid "Domain "
-msgstr "域名 "
-
 msgid "Domain contains"
 msgstr "域名包含"
 
@@ -772,7 +763,7 @@ msgstr "下载代理"
 msgid "Download release metadata"
 msgstr "下载 release 元数据"
 
-msgid "Download status unavailable: "
+msgid "Download status unavailable:"
 msgstr "下载状态不可用："
 
 msgid "Dynamic warm keeper status"
@@ -853,14 +844,14 @@ msgstr "过期 / 插入 / 条目数"
 msgid "Export CSV"
 msgstr "导出 CSV"
 
-msgid "Exported the loaded "
-msgstr "已导出当前加载的 "
+msgid "Exported the loaded"
+msgstr "已导出当前加载的"
 
 msgid "Extra observations"
 msgstr "附加观测"
 
-msgid "Extra observations excluded from share: missing wanted answer "
-msgstr "附加观测不进占比：应答缺目标记录 "
+msgid "Extra observations excluded from share: missing wanted answer"
+msgstr "附加观测不进占比：应答缺目标记录"
 
 msgid "Failed"
 msgstr "失败"
@@ -937,7 +928,7 @@ msgstr "清空全部缓存？"
 msgid "Flush cache"
 msgstr "清空缓存"
 
-msgid "Flush failed: "
+msgid "Flush failed:"
 msgstr "清空失败："
 
 msgid "Follow config (%s)"
@@ -1048,7 +1039,7 @@ msgstr "内网组"
 msgid "Interval (seconds)"
 msgstr "间隔（秒）"
 
-msgid "Job status unavailable: "
+msgid "Job status unavailable:"
 msgstr "任务状态不可用："
 
 msgid "Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
@@ -1096,8 +1087,8 @@ msgstr "实时日志"
 msgid "Load more"
 msgstr "加载更多"
 
-msgid "Loaded "
-msgstr "已加载 "
+msgid "Loaded"
+msgstr "已加载"
 
 msgid "Loading downloads..."
 msgstr "读取下载项…"
@@ -1147,7 +1138,7 @@ msgstr "在 LuCI 中管理 OxiDNS 运行时、服务、配置和日志。"
 msgid "Manually trigger \""
 msgstr "将手动触发「"
 
-msgid "Matcher mode unavailable: "
+msgid "Matcher mode unavailable:"
 msgstr "匹配模式不可用："
 
 msgid "Max upstreams"
@@ -1303,11 +1294,11 @@ msgstr "操作失败"
 msgid "Optional. The token is never shown after saving."
 msgstr "可选。保存后不会再显示 Token。"
 
-msgid "Other "
-msgstr "其他 "
+msgid "Other"
+msgstr "其他"
 
-msgid "Other total "
-msgstr "其他 total "
+msgid "Other total"
+msgstr "其他 total"
 
 msgid "Outbound profile (optional)"
 msgstr "出站配置（可选）"
@@ -1474,10 +1465,10 @@ msgstr "查询"
 msgid "Query details"
 msgstr "查询详情"
 
-msgid "Query details - "
-msgstr "查询详情 · "
+msgid "Query details -"
+msgstr "查询详情 ·"
 
-msgid "Query details load failed: "
+msgid "Query details load failed:"
 msgstr "查询详情加载失败："
 
 msgid "Query error"
@@ -1495,7 +1486,7 @@ msgstr "查询记录不完整（API 不可达）"
 msgid "Query stats"
 msgstr "查询统计"
 
-msgid "Query stats load failed: "
+msgid "Query stats load failed:"
 msgstr "查询统计加载失败："
 
 msgid "Query timeout"
@@ -1513,8 +1504,8 @@ msgstr "RCODE，如 NoError"
 msgid "RCode"
 msgstr "响应码"
 
-msgid "Range "
-msgstr "统计范围 "
+msgid "Range"
+msgstr "统计范围"
 
 msgid "Raw dig output"
 msgstr "dig 原始输出"
@@ -1552,7 +1543,7 @@ msgstr "记录 ID"
 msgid "Records"
 msgstr "解析记录"
 
-msgid "Records load failed: "
+msgid "Records load failed:"
 msgstr "记录加载失败："
 
 msgid "Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener."
@@ -1600,8 +1591,8 @@ msgstr "删除 OxiDNS 内核二进制和 Web UI 文件。"
 msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
 msgstr "删除凭据文件？在设置新凭据前 OxiDNS 将拒绝启动。"
 
-msgid "Removed  "
-msgstr "已移除 "
+msgid "Removed"
+msgstr "已移除"
 
 msgid "Removing OxiDNS core..."
 msgstr "正在删除 OxiDNS 内核..."
@@ -1618,8 +1609,8 @@ msgstr "同时给出串行与管线结论、应答 IP、响应码、延迟和内
 msgid "Repository"
 msgstr "仓库"
 
-msgid "Request  "
-msgstr "请求 "
+msgid "Request"
+msgstr "请求"
 
 msgid "Requests"
 msgstr "请求数"
@@ -1678,8 +1669,8 @@ msgstr "行数"
 msgid "Rule changes affect only the runtime set; clearing does not write back to the config file."
 msgstr "规则修改仅作用于运行时集合；清空的规则不写回配置文件。"
 
-msgid "Rules added to "
-msgstr "规则已添加到 "
+msgid "Rules added to"
+msgstr "规则已添加到"
 
 msgid "Rules cleared"
 msgstr "规则已清空"
@@ -1687,7 +1678,7 @@ msgstr "规则已清空"
 msgid "Rules deleted"
 msgstr "规则已删除"
 
-msgid "Rules unavailable: "
+msgid "Rules unavailable:"
 msgstr "规则不可用："
 
 msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
@@ -1708,10 +1699,7 @@ msgstr "运行设置"
 msgid "Running"
 msgstr "运行中"
 
-msgid "Running "
-msgstr "运行 "
-
-msgid "Running: "
+msgid "Running:"
 msgstr "执行中："
 
 msgid "Runtime"
@@ -1816,8 +1804,8 @@ msgstr "设置已保存。"
 msgid "Share"
 msgstr "占比"
 
-msgid "Showing "
-msgstr "显示 "
+msgid "Showing"
+msgstr "显示"
 
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
 msgstr "下方有手动指定的字段，其余跟随 config.yaml。"
@@ -1842,9 +1830,6 @@ msgstr "状态"
 
 msgid "Status"
 msgstr "状态"
-
-msgid "Status "
-msgstr "状态 "
 
 msgid "Still incomplete after consensus decision"
 msgstr "consensus 裁决后仍不完整"
@@ -2095,9 +2080,6 @@ msgstr "热门域名"
 msgid "Total"
 msgstr "总量"
 
-msgid "Total "
-msgstr "共 "
-
 msgid "Total blocked"
 msgstr "拦截总计"
 
@@ -2119,17 +2101,14 @@ msgstr "流量去向"
 msgid "Trigger once manually; the cron schedule is unchanged."
 msgstr "手动触发一次，不改变 cron 计划。"
 
-msgid "Triggered download "
-msgstr "已触发下载 "
+msgid "Triggered download"
+msgstr "已触发下载"
 
 msgid "Triggered download all"
 msgstr "已触发全部下载"
 
 msgid "Type"
 msgstr "类型"
-
-msgid "Type "
-msgstr "类型 "
 
 msgid "UDP"
 msgstr "UDP"
@@ -2335,8 +2314,8 @@ msgstr "精简"
 msgid "none yet"
 msgstr "暂无"
 
-msgid "of total "
-msgstr "占总量 "
+msgid "of total"
+msgstr "占总量"
 
 msgid "pass"
 msgstr "通过"
@@ -2368,7 +2347,7 @@ msgstr "未知错误"
 msgid "unsupported"
 msgstr "不支持"
 
-msgid " (click a domain to view its recorded execution path)"
+msgid "(click a domain to view its recorded execution path)"
 msgstr "（点击域名查看其记录的执行路径）"
 
 msgid "Click to view details"
@@ -2386,14 +2365,14 @@ msgstr "陈旧"
 msgid "View query details"
 msgstr "查看查询详情"
 
-msgid " Restored to  "
-msgstr " 已恢复为 "
+msgid "Restored to"
+msgstr "已恢复为"
 
-msgid " plugins; all actions affect the running process only, not the config file."
-msgstr " 个插件；所有操作仅影响当前运行进程，不改动配置文件。"
+msgid "plugins; all actions affect the running process only, not the config file."
+msgstr "个插件；所有操作仅影响当前运行进程，不改动配置文件。"
 
-msgid " reloaded"
-msgstr " 已重载"
+msgid "reloaded"
+msgstr "已重载"
 
 msgid "Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream \"Missing wanted answer\" log branch is actually connected."
 msgstr "恒假：所有引用都被强制为假，于是每一条有应答的查询都会被记为「应答缺目标记录」，用来验证下游「应答缺目标记录」日志分支是否真的接通。"
@@ -2403,9 +2382,6 @@ msgstr "恒真：所有引用都被强制为真，于是任何应答都不会被
 
 msgid "Answer completeness matcher"
 msgstr "应答完整性匹配器"
-
-msgid "Cache"
-msgstr "缓存"
 
 msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
 msgstr "检查应答里是否真的含有请求类型（A / AAAA）的记录。仅有 CNAME、NODATA 或 SERVFAIL 都算「没有目标记录」。它只做观测，从不改动应答；一旦落空，配置会记录一条「应答缺目标记录」日志。"
@@ -2443,8 +2419,8 @@ msgstr "定时任务"
 msgid "Set mode"
 msgstr "设置模式"
 
-msgid "Triggered job  "
-msgstr "已触发任务 "
+msgid "Triggered job"
+msgstr "已触发任务"
 
 msgid "What this matcher does"
 msgstr "此匹配器的作用"

@@ -93,6 +93,22 @@ function poIds(file) {
 const pot = poIds('po/templates/oxidns.pot');
 const zh = poIds('po/zh_Hans/oxidns.po');
 const failures = [];
+
+// LuCI's _() normalises the lookup key with trimws() = String(s).trim()
+// .replace(/[ \t\n]+/g, ' '). A msgid carrying leading/trailing whitespace (or
+// repeated internal whitespace) is therefore hashed in its trimmed form while
+// lmo stores the raw form, so the lookup misses and the UI falls back to
+// English. Keep every msgid in its already-normalised form; put spacing in the
+// JS concatenation instead (e.g. _('Abroad') + ' ' + pct(...)).
+const normId = s => s.trim().replace(/[ \t\n]+/g, ' ');
+for (const id of [...required].sort()) {
+	if (id !== normId(id))
+		failures.push(`msgid is not trimws-normalised (i18n lookup would miss): ${JSON.stringify(id)}`);
+}
+for (const id of [...pot].sort()) {
+	if (id !== normId(id))
+		failures.push(`POT msgid is not trimws-normalised: ${JSON.stringify(id)}`);
+}
 for (const [label, ids] of [['POT', pot], ['zh_Hans PO', zh]]) {
 	for (const id of [...required].sort()) {
 		if (!ids.has(id))
@@ -2336,9 +2352,9 @@ for REGION_STEP in 'function regionShares(stats, total)' \
 	'function splitBlock(title, sup, r, cacheColor, reqColor)' \
 	"splitBlock(_('Abroad total'), '1', region.abroad, 3, 4)" \
 	"splitBlock(_('CN total'), '2', region.cn, 2, 1)" \
-	' Abroad total = abroad cache + abroad request' \
-	' CN total = CN cache + CN request (geosite hit + learned)' \
-	' Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)'; do
+	'Abroad total = abroad cache + abroad request' \
+	'CN total = CN cache + CN request (geosite hit + learned)' \
+	'Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)'; do
 	grep -qF "$REGION_STEP" "$METRICS" || {
 		echo "metrics.js lost region-aggregation step: $REGION_STEP" >&2
 		exit 1

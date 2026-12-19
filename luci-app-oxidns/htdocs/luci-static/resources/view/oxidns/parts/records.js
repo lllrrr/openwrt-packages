@@ -125,11 +125,11 @@ function build(opts) {
 	var refreshBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral' }, _('Refresh'));
 	var exportBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral' }, _('Export CSV'));
 	var filterBar = E('div', { 'class': 'domain-filters' }, [
-		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Domain ')), qInput ]),
-		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Type ')), typeSel ]),
-		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Client ')), ipInput ]),
+		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Domain') + " "), qInput ]),
+		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Type') + " "), typeSel ]),
+		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Client') + " "), ipInput ]),
 		E('label', { 'class': 'domain-filter' }, [ E('span', {}, 'RCODE '), rcodeInput ]),
-		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Status ')), statusSel ]),
+		E('label', { 'class': 'domain-filter' }, [ E('span', {}, _('Status') + " "), statusSel ]),
 		refreshBtn, exportBtn
 	]);
 
@@ -175,9 +175,9 @@ function build(opts) {
 		if (!state.records.length)
 			table.appendChild(E('tr', {}, [ E('td', { 'class': 'metric-note' }, _('No matching query records')) ]));
 		DOM.content(tableWrap, table);
-		summary.textContent = _('Loaded ') + fmt(state.records.length) + _(' entries') +
-			(state.total ? _(' / total ') + fmt(state.total) + _(' entries') : '') +
-			_(' (click any row to view its execution path)');
+		summary.textContent = _('Loaded') + " " + fmt(state.records.length) + " " + _('entries') +
+			(state.total ? " " + _('/ total') + " " + fmt(state.total) + " " + _('entries') : '') +
+			" " + _('(click any row to view its execution path)');
 		var kids = [];
 		if (state.cursor)
 			kids.push(E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral',
@@ -221,7 +221,7 @@ function build(opts) {
 			state.total = d.total || state.records.length;
 		}).catch(function(err) {
 			if (token !== state.loadSeq) return;
-			summary.textContent = _('Records load failed: ') + (err && err.message ? err.message : _('unknown error'));
+			summary.textContent = _('Records load failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 		}).then(function() {
 			/* Release busy and replay the newest pending intent even if this
 			 * response was superseded; only render when still current. */
@@ -240,7 +240,7 @@ function build(opts) {
 	refreshBtn.addEventListener('click', function() { load(false); });
 	exportBtn.addEventListener('click', function() {
 		downloadCsv(state.records);
-		summary.textContent = _('Exported the loaded ') + fmt(state.records.length) + _(' records');
+		summary.textContent = _('Exported the loaded') + " " + fmt(state.records.length) + " " + _('records');
 	});
 	[ qInput, ipInput, rcodeInput ].forEach(function(input) {
 		input.addEventListener('keydown', function(ev) {
