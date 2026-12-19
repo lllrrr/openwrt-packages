@@ -126,7 +126,7 @@ github_url="https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/
 # GitHub 反代白名单，避免 UCI 中被写入任意地址
 proxy_host=""
 case "$github_proxy" in
-    gh-proxy.org|ghproxy.cc|ghproxy.com|ghfast.top)
+    ghproxy.net|gh-proxy.org|ghproxy.cc|ghproxy.com)
         proxy_host="$github_proxy"
         ;;
 esac

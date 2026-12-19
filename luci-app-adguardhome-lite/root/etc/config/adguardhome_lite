@@ -41,12 +41,12 @@ config adguardhome_lite 'main'
 
 	# GitHub 反代（国内加速）：
 	#   none          = 关闭，官方 CDN 优先
-	#   gh-proxy.org  = 通过 gh-proxy.org 下载 GitHub 内核（推荐国内用户）
+	#   ghproxy.net   = 通过 ghproxy.net 下载 GitHub 内核（推荐国内用户）
+	#   gh-proxy.org  = 备用反代（部分线路会被劫持，异常时自动跳过）
 	#   ghproxy.cc    = 备用反代
 	#   ghproxy.com   = 备用反代
-	#   ghfast.top    = 备用反代
 	# 反代不可用时会自动回退到官方 CDN 和 GitHub 直连。
-	option github_proxy 'gh-proxy.org'
+	option github_proxy 'ghproxy.net'
 
 	# 初始管理员账号和密码；默认 admin / admin123 属弱口令，首次登录后必须修改。
 	# 密码为明文（AdGuard Home 只存不可逆哈希，插件调用本机 API 需要原文），

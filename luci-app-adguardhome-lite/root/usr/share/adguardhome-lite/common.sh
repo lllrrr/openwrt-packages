@@ -71,7 +71,7 @@ load_conf() {
     config_get configpath "main" config "/etc/AdGuardHome.yaml"
     config_get workdir "main" workdir "/etc/AdGuardHome"
     config_get channel "main" channel "stable"
-    config_get github_proxy "main" github_proxy "gh-proxy.org"
+    config_get github_proxy "main" github_proxy "ghproxy.net"
     config_get adminuser "main" adminuser "admin"
     # 兜底值与模板内置哈希（admin123）对应，仅在老配置缺字段时命中
     config_get adminpass "main" adminpass "admin123"

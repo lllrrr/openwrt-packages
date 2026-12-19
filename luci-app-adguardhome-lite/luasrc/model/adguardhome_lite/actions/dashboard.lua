@@ -96,7 +96,7 @@ function M.status(ctx)
         legacy_config_risk = legacy_risk,
         core_update = core_update_info(binpath, channel),
         core_channel = cfg("core_channel", ""),
-        github_proxy = cfg("github_proxy", "gh-proxy.org"),
+        github_proxy = cfg("github_proxy", "ghproxy.net"),
         mode_applied = cfg("mode_applied", "none"),
         openclash_hijack = hijack_port ~= "",
         openclash_hijack_port = hijack_port,

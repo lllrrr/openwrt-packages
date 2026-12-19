@@ -90,7 +90,7 @@ function M.settings_get(ctx)
         workdir = cfg("workdir", "/etc/AdGuardHome"),
         layout = cfg("layout", "fixed"),
         channel = cfg("channel", "stable"),
-        github_proxy = cfg("github_proxy", "gh-proxy.org"),
+        github_proxy = cfg("github_proxy", "ghproxy.net"),
         cache_enabled = cache_enabled == "1",
         cache_size_mb = cache_size_mb,
         cache_ttl_min = cache_ttl_min,
@@ -155,7 +155,7 @@ function M.settings_save(ctx)
         layout = "fixed"
     end
     local channel = http.formvalue("channel") or "stable"
-    local proxy = http.formvalue("github_proxy") or "gh-proxy.org"
+    local proxy = http.formvalue("github_proxy") or "ghproxy.net"
     -- 手机 App 等旧客户端不传 webaddr 时保持原值，避免被重置为对外监听
     local webaddr = http.formvalue("webaddr")
     if webaddr ~= nil and webaddr ~= "0.0.0.0" and webaddr ~= "127.0.0.1" then
@@ -245,8 +245,8 @@ function M.settings_save(ctx)
     }
     local allowed_channels = { stable = true, beta = true, legacy = true }
     local allowed_proxies = {
-        none = true, ["gh-proxy.org"] = true, ["ghproxy.cc"] = true,
-        ["ghproxy.com"] = true, ["ghfast.top"] = true
+        none = true, ["ghproxy.net"] = true, ["gh-proxy.org"] = true,
+        ["ghproxy.cc"] = true, ["ghproxy.com"] = true
     }
 
     if not allowed_modes[mode] then

@@ -44,7 +44,7 @@ JSD="https://cdn.jsdelivr.net/gh/$REPO@dist"
 # 跟随面板里的 GitHub 反代设置，避免这里写死与设置不一致
 proxy_host=""
 case "$github_proxy" in
-    gh-proxy.org|ghproxy.cc|ghproxy.com|ghfast.top) proxy_host="$github_proxy" ;;
+    ghproxy.net|gh-proxy.org|ghproxy.cc|ghproxy.com) proxy_host="$github_proxy" ;;
 esac
 PREL=""
 PGIT=""

@@ -8,7 +8,8 @@
 		var isHost = function (name) {
 			return host === name || host.slice(-(name.length + 1)) === '.' + name;
 		};
-		if (isHost('cdn.jsdelivr.net')) return 'jsDelivr';
+		// jsDelivr 有多个等价入口域名，内容相同，统一显示为 jsDelivr
+		if (/(^|\.)jsdelivr\.net$/.test(host)) return 'jsDelivr';
 		if (/(^|\.)gh-?proxy(\.|$)/.test(host) || /(^|\.)ghfast(\.|$)/.test(host)) return 'GitHub 反代';
 		if (isHost('github.com') || isHost('githubusercontent.com')) return 'GitHub 直连';
 		return host;

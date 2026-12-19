@@ -75,8 +75,9 @@
 							<button type="button" data-tier="2048"><%:2GB and above%></button>
 						</div>
 						<label for="agh-preset-source" class="agh-hint">下载源</label>
-						<select id="agh-preset-source" class="agh-preset-source" title="预置订阅从哪个源下载，切换后已有列表会自动改到新源">
-							<option value="jsdelivr">jsDelivr（默认）</option>
+						<select id="agh-preset-source" class="agh-preset-source" title="预置订阅从哪个源下载；自动会先测速再挑可用源，切换后已有列表会自动改到新源">
+							<option value="auto">自动选择（推荐）</option>
+							<option value="jsdelivr">jsDelivr</option>
 							<option value="github">GitHub 直连</option>
 						</select>
 					</div>

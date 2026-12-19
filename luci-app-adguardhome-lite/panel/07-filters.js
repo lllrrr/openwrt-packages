@@ -211,15 +211,24 @@
 			setFilterFlags(d);
 			markMemoryTier(d.filters, d);
 			renderFilters(d);
-			state.presetSource = d.preset_source || 'jsdelivr';
+			state.presetSource = d.preset_source || 'auto';
 			// 已下线的下载源回落到默认值，避免下拉框显示空白
-			if (state.presetSource !== 'jsdelivr' && state.presetSource !== 'github') state.presetSource = 'jsdelivr';
+			if (state.presetSource !== 'auto' && state.presetSource !== 'jsdelivr' && state.presetSource !== 'github') state.presetSource = 'auto';
+			state.presetSourceActive = d.preset_source_active || '';
 			renderRulesMode(state.rulesMode);
 			var trimBox = document.querySelector('.agh-memory-trim');
 			// 数据与模式都渲染完再显示档位行，避免自定义模式下预置档位条闪现
 			if (trimBox) trimBox.classList.remove('is-loading');
 			var srcSel = $('agh-preset-source');
-			if (srcSel) srcSel.value = state.presetSource;
+			if (srcSel) {
+				srcSel.value = state.presetSource;
+				// 自动选源时把实际命中的地址放进悬浮提示，方便排查走的是哪个源
+				if (state.presetSource === 'auto' && state.presetSourceActive) {
+					srcSel.title = '自动选择，当前走 ' + state.presetSourceActive.replace(/^https?:\/\//, '');
+				} else {
+					srcSel.title = '预置订阅从哪个源下载；自动会先测速再挑可用源，切换后已有列表会自动改到新源';
+				}
+			}
 			var intervalSel = $('agh-filter-interval');
 			if (intervalSel && d.interval) intervalSel.value = String(d.interval);
 			setMsg(msg, '', '');
@@ -388,14 +397,14 @@
 		if (!sel) return;
 		sel.onchange = async function () {
 			if (state.filterBusy) {
-				sel.value = state.presetSource || 'jsdelivr';
+				sel.value = state.presetSource || 'auto';
 				return;
 			}
 			var msg = $('agh-filters-msg');
-			var prev = state.presetSource || 'jsdelivr';
+			var prev = state.presetSource || 'auto';
 			var val = sel.value;
 			setFilterBusy(true);
-			if (msg) msg.textContent = '正在切换下载源...';
+			if (msg) msg.textContent = val === 'auto' ? '正在测速并切换下载源...' : '正在切换下载源...';
 			try {
 				var d = await apiPost(U.filtersSave, { action: 'preset_source', source: val });
 				state.presetSource = val;

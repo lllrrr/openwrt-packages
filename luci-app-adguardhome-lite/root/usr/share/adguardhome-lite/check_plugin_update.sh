@@ -15,7 +15,7 @@ CURRENT=${CURRENT#v}
 # 跟随面板里的 GitHub 反代设置；选择「关闭」或未配置时只走直连
 proxy="$(uci -q get adguardhome_lite.main.github_proxy 2>/dev/null)"
 case "$proxy" in
-    gh-proxy.org|ghproxy.cc|ghproxy.com|ghfast.top) ;;
+    ghproxy.net|gh-proxy.org|ghproxy.cc|ghproxy.com) ;;
     *) proxy="" ;;
 esac
 PROXY_PREFIX=""
