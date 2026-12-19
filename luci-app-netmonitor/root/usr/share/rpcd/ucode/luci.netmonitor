@@ -278,7 +278,10 @@ function parseStats(id, cap) {
 			let mn = F[4], mx = F[5];
 			if (mn != '-' && mn != '') {
 				let v = num(mn);
-				if (res.min == null || v < res.min) res.min = v;
+				/* 与 max 同口径：越界的脏数据不进入最小值统计 */
+				if (cap == null || v <= cap) {
+					if (res.min == null || v < res.min) res.min = v;
+				}
 			}
 			if (mx != '-' && mx != '') {
 				let v = num(mx);
@@ -365,42 +368,63 @@ function histogramOf(values, cap) {
 	return h;
 }
 
+function clampRange(v, mn, mx) {
+	if (v == null)
+		return null;
+	if (mn != null && v < mn)
+		v = mn;
+	if (mx != null && v > mx)
+		v = mx;
+	return v;
+}
+
 function percentile(hist, total, p, cap) {
 	if (!(total > 0))
 		return null;
 	/* p 是整数百分比（50/95/99），除以 int 的字面量 100 会走整除；
 	 * 写成 100.0 才是浮点除法，后续的 frac 插值也才不会被截成 0/1。 */
 	let target = total * p / 100.0;
+	/* 最近秩（nearest-rank）定位目标样本：k = ceil(target)。不能直接拿
+	 * 连续的 target 当桶内位置——total=1、p=95 时 target=0.95，会把唯一
+	 * 样本估算成桶上界的 95% 处（20ms 样本在 [20,30) 桶里报成 29.5ms，
+	 * P95 被系统性高估近半个桶宽）。 */
+	let rank = target | 0;   /* int() 截断；不依赖 ceil() 是否可用 */
+	if (rank < target) rank++;   /* 进位即 ceil(target) */
+	if (rank < 1) rank = 1;
+	if (rank > total) rank = total;
 	let cum = 0;
 	let last = length(EDGES) - 1;
 	let lastWidth = EDGES[last] - EDGES[last - 1];
 	for (let i = 0; i < NB; i++) {
 		let c = hist[i];
 		if (c > 0) {
-			if (cum + c >= target) {
+			if (cum + c >= rank) {
 				let lo = (i == 0) ? 0 : EDGES[i - 1];
 				let hi;
 				if (i < length(EDGES))
 					hi = EDGES[i];
-				else if (cap != null && cap > lo)
+				else if (cap != null && cap >= lo)
 					/* 溢出桶：用目标自身的探测预算作为上界。
-					 * cap 最大 30000，与 EDGES 最后一档一致；旧代码写死
-					 * lo+1000（即 2000）会把 2s 以上的真实 RTT 全部压扁。 */
+					 * cap == lo（30s 超时、30000ms 样本）时上界就是 lo 本身，
+					 * 不能再套用 lastWidth 造出 40000ms 的虚假范围。 */
 					hi = cap;
 				else
 					/* cap 缺失/小于 lo（历史脏数据）时，沿用最后一档桶宽，
 					 * 至少不再凭空造一个 2000ms 的硬上界。 */
 					hi = lo + lastWidth;
-				let frac = (target - cum) / c;
-				if (frac > 1) frac = 1;
-				if (frac < 0) frac = 0;
+				/* 桶内 c 个样本按均匀分布近似，第 j 个次序统计量的期望
+				 * 位置是 j/(c+1)（而不是 j/c）。单样本时恰为桶中点，
+				 * 大样本时与线性插值一致，消除小样本的系统性高估。 */
+				let j = rank - cum;
+				if (j < 1) j = 1;
+				if (j > c) j = c;
+				let frac = j / (c + 1.0);
 				return lo + (hi - lo) * frac;
 			}
 			cum += c;
 		}
 	}
-	/* 走到这里说明累计计数始终追不上目标分位——即 total 与直方图各桶之和
-	 * 不一致（统计段文件被截断、或残留旧版本格式时会出现）。
+	/* 走到这里说明累计计数始终追不上目标分位——即 total 与直方图各桶之和不一致（统计段文件被截断、或残留旧版本格式时会出现）。
 	 * 此时没有任何依据可以给出分位值，返回 null 让前端显示「—」。
 	 * 原先返回 EDGES 的最后一个上界（1000），等价于凭空编造一个
 	 * 「P95 恰好 1 秒」的样本，图表 Y 轴与阈值配色都会据此误判。 */
@@ -581,6 +605,16 @@ function readRing(id, cutoff, limit, cap) {
 			continue;
 		let ok = (F[2] == '1') ? 1 : 0;
 		let lat = (ok && F[1] != '-') ? num(F[1]) : null;
+		/* 第 5/6 列为本次探测的包级计数 sent/recv（ICMP count>1 时一次
+		 * 探测发多个包，部分丢包仍会返回平均 RTT，ok=1 但实际上已经丢包）。
+		 * 旧版本写入的 4 列行没有这两列：按单包探测兼容（sent=1,recv=ok），
+		 * 统计结果与旧口径一致，不会因升级把历史样本算成 0 丢包。 */
+		let sent = (length(F) >= 5 && F[4] != '') ? num(F[4]) : 1;
+		let recv = (length(F) >= 6 && F[5] != '') ? num(F[5]) : (ok ? 1 : 0);
+		if (!(sent >= 1)) sent = 1;
+		if (!(recv >= 0)) recv = 0;
+		if (!ok) recv = 0;
+		if (recv > sent) recv = sent;
 		/* 超过探测超时预算的采样按超时处理：既挡住当前写入端的异常解析结果，
 		 * 也挡住历史文件里早先写入的脏数据。 */
 		let capped = 0;
@@ -588,8 +622,9 @@ function readRing(id, cutoff, limit, cap) {
 			lat = null;
 			ok = 0;
 			capped = 1;
+			recv = 0;
 		}
-		push(pts, { t: t, l: lat, s: ok, e: capped ? 1 : num(F[3]) });
+		push(pts, { t: t, l: lat, s: ok, e: capped ? 1 : num(F[3]), sent: sent, recv: recv });
 	}
 	return pts;
 }
@@ -624,7 +659,12 @@ function readAgg(id, cutoff, limit, cap) {
 			l: (ok > 0) ? l : null,
 			mn: mn, mx: mx,
 			s: (ok > 0) ? 1 : 0,
-			loss: num(F[6])
+			loss: num(F[6]),
+			/* 聚合桶内的探测次数与成功次数：统计页对持久化长区间按桶
+			 * 计数加权，不能把一个桶当成一次探测（否则样本数只有桶数、
+			 * 桶内失败率也完全丢失）。 */
+			cnt: cnt,
+			okc: ok
 		});
 	}
 	return pts;
@@ -732,7 +772,19 @@ function statOf(id, cfg, cap) {
 	let p50 = percentile(st.hist, st.ok, 50, cap);
 	let p95 = percentile(st.hist, st.ok, 95, cap);
 	let p99 = percentile(st.hist, st.ok, 99, cap);
+	/* 直方图桶内插值只是小样本下的近似：两个样本落在同一宽桶时，
+	 * 期望次序统计可能把 P50 算到原始最小值以下（或把 P95 算到最大值
+	 * 以上），实机出现「P50 166.67 < min 181.33」这种自相矛盾的结果。
+	 * 已知原始 min/max 时把分位数夹回 [min, max]；单样本时即精确等于
+	 * 该样本，避免所有分位数都落成桶中点。 */
+	p50 = clampRange(p50, st.min, st.max);
+	p95 = clampRange(p95, st.min, st.max);
+	p99 = clampRange(p99, st.min, st.max);
 	let cur = s.last_latency;
+	/* 状态文件里的 last_latency 同样要过超时预算护栏：异常解析值若已经写进
+	 * 状态文件（旧版本遗留），不拦住会让「当前延迟」与等级瞬间失真。 */
+	if (cur != null && cap != null && cur > cap)
+		cur = null;
 
 	/* 【本次修复】「还没有数据」不等于「离线」。
 	 *
@@ -756,12 +808,29 @@ function statOf(id, cfg, cap) {
 
 	/* 连续失败次数达到阈值时，等级直接下沉。
 	 * 只对「已经探测过」的目标生效：一次都没探测过时 total 为 0、
-	 * streak_fail 也必然为 0，上面已判为 unknown，这里不会误伤。 */
+	 * streak_fail 也必然为 0，上面已判为 unknown，这里不会误伤。
+	 *
+	 * 【临时失败不再一票否决】cur 为 null 只代表「最近这一轮失败」。
+	 * 旧逻辑直接 gradeOf(null) → 'down'，使 fail_warn/fail_critical 两个
+	 * 阈值形同虚设：一次偶发丢包就让目标判离线、整体 health 变 critical。
+	 * 现在按连续失败次数分级：未达 fail_warn 时沿用历史均值估算等级并
+	 * 封顶为 fair（提示劣化但不判故障），达到 fail_warn 为 severe，
+	 * 达到 fail_critical 才判 down。 */
+	let sfail = num(s.streak_fail);
 	if (grade != 'unknown') {
-		if (s.streak_fail >= num(cfg.fail_critical))
+		if (sfail >= num(cfg.fail_critical)) {
 			grade = 'down';
-		else if (s.streak_fail >= num(cfg.fail_warn) && grade != 'down')
+		} else if (sfail >= num(cfg.fail_warn)) {
 			grade = 'severe';
+		} else if (cur == null) {
+			if (avg != null) {
+				grade = gradeOf(avg, loss, cfg);
+				if (grade == 'excellent' || grade == 'good')
+					grade = 'fair';
+			} else {
+				grade = 'poor';
+			}
+		}
 	}
 
 	return {
@@ -775,7 +844,11 @@ function statOf(id, cfg, cap) {
 		p95: fxNum(p95, 2),
 		p99: fxNum(p99, 2),
 		loss: fxNum(loss, 1),
-		success_rate: fxNum((st.count > 0) ? (st.ok * 100.0 / st.count) : 0, 1),
+		/* 在线率按「包」口径：ICMP count>1 部分丢包时 ok 仍为 1（有 RTT 返回），
+		 * 只看探测轮次会显示 100% 在线同时 loss 却是 25%，两个指标互相矛盾。
+		 * 没有包计数（文件缺失）时退回探测轮次口径。 */
+		success_rate: fxNum((st.sent > 0) ? (st.recv * 100.0 / st.sent)
+			: ((st.count > 0) ? (st.ok * 100.0 / st.count) : 0), 1),
 		streak_fail: s.streak_fail,
 		streak_ok: s.streak_ok,
 		last_check: s.last_check,
@@ -911,6 +984,11 @@ const methods = {
 			let agg = {
 				total: 0, online: 0, offline: 0, disabled: 0,
 				lat_sum: 0, lat_n: 0, loss_sum: 0, loss_n: 0, down: 0,
+				/* avg 是各目标「累计平均延迟」的均值（历史口径），
+				 * lat_sum/lat_n 是各目标「最近一次延迟」的均值（当前口径）。
+				 * 旧代码把 avg 直接算成 lat 均值，导致前端 Avg RTT 与
+				 * Current RTT 永远相等、历史平均毫无意义。 */
+				avg_sum: 0, avg_n: 0,
 				sent_sum: 0, recv_sum: 0,
 				/* 已经探测过（累计样本数 > 0）的目标数。用来区分
 				 * 「全部目标都正常」与「一个样本都还没有」——后者不能算健康。 */
@@ -977,6 +1055,7 @@ const methods = {
 				if (st.grade == 'down') agg.down++;
 				if (num(st.total) > 0) agg.sampled++;
 				if (st.latency != null) { agg.lat_sum += st.latency; agg.lat_n++; }
+				if (st.avg != null) { agg.avg_sum += st.avg; agg.avg_n++; }
 				if (st.count > 0) {
 					agg.loss_sum += st.loss; agg.loss_n++;
 					agg.sent_sum += st.sent; agg.recv_sum += st.recv;
@@ -987,7 +1066,7 @@ const methods = {
 			for (let r = 0; r < length(REGIONS); r++) {
 				let key = REGIONS[r];
 				let total = 0, online = 0, offline = 0;
-				let lat_sum = 0, lat_n = 0, loss_sum = 0, loss_n = 0, p95_sum = 0, p95_n = 0;
+				let lat_sum = 0, lat_n = 0, avg_sum = 0, avg_n = 0, loss_sum = 0, loss_n = 0, p95_sum = 0, p95_n = 0;
 				let reg_sent = 0, reg_recv = 0;
 				for (let i = 0; i < length(list); i++) {
 					if (list[i].region != key || !list[i].enabled)
@@ -995,6 +1074,7 @@ const methods = {
 					total++;
 					if (list[i].status == 'online') online++; else offline++;
 					if (list[i].latency != null) { lat_sum += list[i].latency; lat_n++; }
+					if (list[i].avg != null) { avg_sum += list[i].avg; avg_n++; }
 					if (list[i].samples > 0) {
 						loss_sum += list[i].loss; loss_n++;
 						reg_sent += list[i].sent; reg_recv += list[i].recv;
@@ -1007,7 +1087,8 @@ const methods = {
 					online: online,
 					offline: offline,
 					abnormal: offline,
-					avg: fx((lat_n > 0) ? (lat_sum / lat_n) : null, 2),
+					avg: fx((avg_n > 0) ? (avg_sum / avg_n) : null, 2),
+					current: fx((lat_n > 0) ? (lat_sum / lat_n) : null, 2),
 					p95: fx((p95_n > 0) ? (p95_sum / p95_n) : null, 2),
 					/* loss 为按包样本量加权的口径，loss_avg 为每目标等权的对照值。 */
 					loss: rl.loss,
@@ -1025,7 +1106,7 @@ const methods = {
 				offline: agg.offline,
 				disabled: agg.disabled,
 				current: fx((agg.lat_n > 0) ? (agg.lat_sum / agg.lat_n) : null, 2),
-				avg: fx((agg.lat_n > 0) ? (agg.lat_sum / agg.lat_n) : null, 2),
+				avg: fx((agg.avg_n > 0) ? (agg.avg_sum / agg.avg_n) : null, 2),
 				/* 按样本量加权的整体丢包率，loss_avg 为每目标等权的对照值。 */
 				loss: ol.loss,
 				loss_avg: ol.loss_avg,
@@ -1071,10 +1152,17 @@ const methods = {
 				push(outList, it);
 			}
 
+			/* 心跳过期阈值必须跟着探测间隔走：间隔可配到 3600s，旧代码固定
+			 * 300s，长间隔目标每一轮都有一大半时间被误标 stale（界面持续提示
+			 * 「守护进程未更新数据」）。取 2 个周期 + 120s 余量，下限 300s。 */
+			let staleAfter = num(cfg.interval) * 2 + 120;
+			if (staleAfter < 300)
+				staleAfter = 300;
+
 			return {
 				running: serviceRunning(),
 				tick: tick,
-				stale: (tick > 0 && (now() - tick) > 300) ? 1 : 0,
+				stale: (tick > 0 && (now() - tick) > staleAfter) ? 1 : 0,
 				updated: now(),
 				health: health,
 				overall: overall,
@@ -1214,20 +1302,41 @@ const methods = {
 
 				let cap = latCap(cfg, t);
 				let pts = useAgg ? readAgg(t.id, cutoff, 20000, cap) : readRing(t.id, cutoff, 20000, cap);
-				let sum = 0, okc = 0, mn = null, mx = null, n = length(pts), sent = 0, recv = 0;
-				for (let k = 0; k < n; k++) {
-					if (pts[k].s) {
-						okc++;
-						sum += pts[k].l;
-						if (mn == null || pts[k].l < mn) mn = pts[k].l;
-						if (mx == null || pts[k].l > mx) mx = pts[k].l;
-					}
-					if (pts[k].mn != null && (mn == null || pts[k].mn < mn)) mn = pts[k].mn;
-					if (pts[k].mx != null && (mx == null || pts[k].mx > mx)) mx = pts[k].mx;
-				}
+				let sum = 0, okc = 0, mn = null, mx = null, n = 0, sent = 0, recv = 0;
 				let lat = [];
-				for (let k = 0; k < n; k++)
-					if (pts[k].s) push(lat, pts[k].l);
+				for (let k = 0; k < length(pts); k++) {
+					let p = pts[k];
+					if (useAgg) {
+						/* 持久化聚合桶：按桶内探测次数/成功次数加权还原
+						 * 样本量、成功数、均值与失败率。 */
+						let c = p.cnt || 0;
+						let o = p.okc || 0;
+						n += c;
+						okc += o;
+						if (o > 0 && p.l != null) {
+							sum += p.l * o;
+							push(lat, p.l);
+						}
+						if (p.mn != null && (mn == null || p.mn < mn)) mn = p.mn;
+						if (p.mx != null && (mx == null || p.mx > mx)) mx = p.mx;
+						sent += c;
+						recv += o;
+					} else {
+						n++;
+						if (p.s) {
+							okc++;
+							sum += p.l;
+							push(lat, p.l);
+							if (mn == null || p.l < mn) mn = p.l;
+							if (mx == null || p.l > mx) mx = p.l;
+						}
+						/* 包级计数：ICMP count>1 部分丢包时 ok 仍为 1，
+						 * 旧代码按 (n-okc)/n 算丢包率会显示 0%，而概览页
+						 * 按包口径显示 25%——两页数字对不上。 */
+						sent += (p.sent != null) ? p.sent : 1;
+						recv += (p.recv != null) ? p.recv : (p.s ? 1 : 0);
+					}
+				}
 
 				/* 统一口径：get_status 与 get_statistics 都走 EDGES 直方图 +
 				 * percentile() 桶内插值。差异只来自时间窗口（全量 vs 查询范围），
@@ -1235,7 +1344,15 @@ const methods = {
 				let hist = histogramOf(lat, cap);
 				let p95 = percentile(hist, okc, 95, cap);
 				let p50 = percentile(hist, okc, 50, cap);
-				let loss = (n > 0) ? ((n - okc) * 100.0 / n) : 0;
+				p50 = clampRange(p50, mn, mx);
+				p95 = clampRange(p95, mn, mx);
+				let loss = 0;
+				if (sent > 0)
+					loss = (sent - recv) * 100.0 / sent;
+				if (loss < 0) loss = 0;
+				if (loss > 100) loss = 100;
+				let successRate = (sent > 0) ? (recv * 100.0 / sent)
+					: ((n > 0) ? (okc * 100.0 / n) : 0);
 
 				push(rows, {
 					id: t.id, name: t.name, host: t.host, region: t.region,
@@ -1244,7 +1361,7 @@ const methods = {
 					avg: fx((okc > 0) ? (sum / okc) : null, 2),
 					min: fx(mn, 2), max: fx(mx, 2), p50: fx(p50, 2), p95: fx(p95, 2),
 					loss: fx(loss, 1),
-					success_rate: fx((n > 0) ? (okc * 100.0 / n) : 0, 1)
+					success_rate: fx(successRate, 1)
 				});
 
 				if (t.enabled) {

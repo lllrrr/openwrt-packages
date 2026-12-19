@@ -388,8 +388,11 @@ html[data-nm-perf="low"] .nm-tcard {
 /* 表格转卡片流（手机档，§6.2）：桌面表与卡片共用数据，CSS 断点切换 */
 .nm-cards-mobile { display: none; }
 @media (max-width: 768px) {
-	.nm-table-box { display: none; }
-	.nm-cards-mobile { display: flex; flex-direction: column; gap: var(--nm-space-3); }
+	/* 只隐藏确实提供了移动端卡片替代的桌面表格，避免目标/区域/历史页变成空白 */
+	.nm-table-box.nm-table-desktop,
+	.nm-targets-table-card,
+	.nm-history-table-card { display: none !important; }
+	.nm-root .nm-cards-mobile { display: flex !important; flex-direction: column; gap: var(--nm-space-3); grid-template-columns: none !important; }
 }
 
 /* 空态（§4.3）：原因 + 下一步，居中，保持高度 */
@@ -509,16 +512,15 @@ html[data-nm-perf="low"] .nm-tcard {
 	padding: var(--nm-space-4) var(--nm-space-5);
 	border-top: var(--nm-divider);
 }
-/* 窄屏（≤768px）：底部面板 .is-sheet，顶部抓手条，仅上方圆角 */
+/* 窄屏（≤768px）：Dialog 底部面板，顶部抓手条，仅上方圆角 */
 @media (max-width: 768px) {
-	.nm-dlg, .nm-panel.is-sheet {
+	.nm-dlg {
 		top: auto; bottom: 0; left: 0; right: 0;
 		width: 100%; max-height: calc(100vh - 24px);
 		border-radius: var(--nm-radius-xl) var(--nm-radius-xl) 0 0;
 		transform: translateY(100%);
 	}
-	.nm-dlg-mask.is-on .nm-dlg,
-	.nm-dlg-mask.is-on .nm-panel.is-sheet { transform: translateY(0); }
+	.nm-dlg-mask.is-on .nm-dlg { transform: translateY(0); }
 	.nm-dlg::after {
 		content: ""; position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
 		width: 36px; height: 4px; border-radius: var(--nm-radius-pill);
@@ -526,21 +528,110 @@ html[data-nm-perf="low"] .nm-tcard {
 	}
 }
 
-/* ================================================================ 6.10 抽屉 Panel */
+/* ================================================================ 6.10 响应式配置面板（Drawer / Bottom Sheet）
+ *
+ * PC（>768px）：.nm-panel.is-drawer 从右侧滑入的 Right Drawer；
+ * 移动端（≤768px）：.nm-panel.is-sheet 从底部升起的 Modal Bottom Sheet。
+ * 两种形态共用同一套 DOM / 关闭逻辑（遮罩不可关闭、显式关闭按钮、脏状态确认），
+ * 这里只负责视觉形态差异。 */
 .nm-panel {
 	position: fixed; top: 0; right: 0;
-	width: min(420px, 100vw); height: 100%;
+	width: min(460px, 100vw); height: 100%;
 	z-index: var(--nm-z-dlg);
 	display: flex; flex-direction: column;
 	background: var(--nm-bg-overlay);
 	border-left: var(--nm-border-hair) solid var(--nm-glass-border);
+	box-shadow: var(--nm-glass-shadow);
 	transform: translateX(100%);
-	transition: transform var(--nm-dur) var(--nm-ease-out);
+	opacity: 0;
+	transition: transform var(--nm-dur) var(--nm-ease-out), opacity var(--nm-dur) var(--nm-ease-out);
+	outline: none;
 }
-.nm-dlg-mask.is-on .nm-panel { transform: translateX(0); }
-.nm-panel-head, .nm-panel-foot { padding: var(--nm-space-4) var(--nm-space-5); border-bottom: var(--nm-divider); }
-.nm-panel-foot { border-bottom: 0; border-top: var(--nm-divider); margin-top: auto; display: flex; gap: var(--nm-space-2); justify-content: flex-end; }
-.nm-panel-body { padding: var(--nm-space-5); overflow-y: auto; flex: 1 1 auto; }
+/* 旧版 style.css 仍随 v2 视图一并加载（图标配色等仍依赖它），其中也有
+ * 一套 .nm-panel.is-drawer / .is-sheet 规则（opacity:0 只在 .is-open 时恢复，
+ * 宽度 520px、边框/圆角/位移方向也不同）。它的 (0,2,0) 特异性高于这里的
+ * .nm-panel，实机上会把配置面板压成 opacity:0 —— 遮罩变暗但抽屉完全不可见，
+ * 关闭按钮还被主题顶栏拦截，无法操作。因此在 v2 样式表里显式声明
+ * .nm-panel.is-drawer 并用 .nm-dlg-mask.is-on（0,3,0）恢复 opacity，确保
+ * 不依赖旧版 .is-open 类也能显示。 */
+.nm-panel.is-drawer {
+	top: 0; right: 0; bottom: auto; left: auto;
+	width: min(460px, 100vw); height: 100%;
+	border-left: var(--nm-border-hair) solid var(--nm-glass-border);
+	border-right: 0; border-radius: 0;
+	transform: translateX(100%);
+	opacity: 0;
+}
+.nm-dlg-mask.is-on .nm-panel.is-drawer { transform: translateX(0); opacity: 1; }
+.nm-panel-head {
+	display: flex; align-items: flex-start; justify-content: space-between;
+	gap: var(--nm-space-3);
+	padding: var(--nm-space-4) var(--nm-space-5);
+	border-bottom: var(--nm-divider);
+	flex: 0 0 auto;
+}
+.nm-panel-head-text { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.nm-panel-title { margin: 0; font-size: var(--nm-fs-md); font-weight: 600; line-height: 1.35; }
+.nm-panel-close { flex: 0 0 auto; font-size: 22px; line-height: 1; }
+.nm-panel-foot {
+	padding: var(--nm-space-4) var(--nm-space-5);
+	border-top: var(--nm-divider);
+	margin-top: auto; display: flex; flex-direction: row; align-items: center; gap: var(--nm-space-2); justify-content: flex-end;
+	flex: 0 0 auto;
+}
+.nm-panel-foot-inner { display: contents; }
+.nm-panel-body {
+	padding: var(--nm-space-5);
+	overflow-y: auto; flex: 1 1 auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+}
+.nm-panel-body .nm-form-row { grid-template-columns: 132px minmax(0, 1fr); gap: var(--nm-space-3); }
+
+/* 开关行（配置面板启用状态） */
+.nm-switch-row { display: flex; align-items: center; gap: var(--nm-space-3); min-height: var(--nm-ctl-h-touch); }
+.nm-switch-label { font-size: var(--nm-fs-base); color: var(--nm-text-secondary); }
+
+/* 未保存修改的二次确认条（内嵌于面板顶部，两个明确按钮） */
+.nm-confirm-banner {
+	display: flex; flex-direction: column; gap: var(--nm-space-3);
+	padding: var(--nm-space-4);
+	margin-bottom: var(--nm-space-4);
+	background: rgba(255, 91, 91, .08);
+	border: var(--nm-border-hair) solid rgba(255, 91, 91, .35);
+	border-radius: var(--nm-radius-md);
+}
+.nm-confirm-text { display: flex; flex-direction: column; gap: 4px; font-size: var(--nm-fs-sm); color: var(--nm-text-secondary); }
+.nm-confirm-text strong { font-size: var(--nm-fs-base); color: var(--nm-text-primary); }
+
+@media (max-width: 768px) {
+	.nm-panel.is-sheet {
+		top: auto; bottom: 0; left: 0; right: 0;
+		width: 100%; height: auto;
+		max-height: min(88vh, calc(100vh - 24px));
+		border-left: 0;
+		border-top: var(--nm-border-hair) solid var(--nm-glass-border);
+		border-radius: var(--nm-radius-xl) var(--nm-radius-xl) 0 0;
+		transform: translateY(100%);
+		opacity: 0;
+		padding-bottom: env(safe-area-inset-bottom, 0px);
+	}
+	.nm-dlg-mask.is-on .nm-panel.is-sheet { transform: translateY(0); opacity: 1; }
+	/* 旧版 style.css 在窄屏把 .nm-panel-foot 设成 column-reverse，
+	 * 而 v2 的 .nm-panel-foot-inner 是 display:contents，方向会直接作用到
+	 * 按钮上导致两按钮竖排；这里显式保持横向并给足触控高度。 */
+	.nm-panel-foot { flex-direction: row; flex-wrap: nowrap; }
+	.nm-panel.is-sheet::before {
+		content: ""; position: absolute; top: 7px; left: 50%; transform: translateX(-50%);
+		width: 36px; height: 4px; border-radius: var(--nm-radius-pill);
+		background: var(--nm-ov-22);
+	}
+	.nm-panel.is-sheet .nm-panel-head { padding-top: calc(var(--nm-space-5) + 6px); }
+	.nm-panel-body .nm-form-row { grid-template-columns: minmax(0, 1fr); gap: var(--nm-space-2); }
+	.nm-panel-body { padding: var(--nm-space-4); }
+	.nm-panel-foot { padding: var(--nm-space-3) var(--nm-space-4); }
+	.nm-panel-foot .nm-btn { flex: 1 1 0; height: var(--nm-ctl-h-touch); }
+}
 
 /* ================================================================ 6.11 Toast */
 .nm-toast-host {
@@ -593,7 +684,7 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-progress-val { font-size: var(--nm-fs-xs); color: var(--nm-text-tertiary); font-variant-numeric: tabular-nums lining-nums; }
 
 /* ================================================================ 6.13 图表 Tooltip（不透明） */
-.nm-chart-box { position: relative; min-height: 220px; }
+.nm-chart-box { position: relative; min-height: 0; }  /* 高度由 SVG 决定；固定 min-height 会让迷你折线卡出现大块空白 */
 .nm-chart { display: block; width: 100%; color: var(--nm-text-primary); }
 .nm-tip {
 	position: absolute; left: 0; top: 0;
@@ -696,3 +787,178 @@ html[data-nm-perf="low"] .nm-tcard {
 .nm-dual { display: inline-flex; align-items: center; gap: 4px; font-size: var(--nm-fs-xs); }
 .nm-dual .v4 { color: var(--nm-chart-1); }
 .nm-dual .v6 { color: var(--nm-chart-7); }
+
+
+/* ================================================================ 7. 移动端排版优化（<=768px） */
+@media (max-width: 768px) {
+	/* 外壳：去除旧 style.css 的双重内边距，并为固定底部导航预留空间 */
+	.nm-root { padding: 0 !important; }
+	.nm-page {
+		padding: 12px 12px calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+		gap: 12px !important;
+	}
+	.nm-page-head { align-items: stretch; gap: 10px; padding-bottom: 10px; }
+	.nm-page-title { font-size: 1.15rem; }
+	.nm-page-sub { font-size: var(--nm-fs-sm); }
+	.nm-page-actions {
+		width: 100%; display: flex; flex-wrap: wrap; gap: 8px;
+		align-items: stretch;
+	}
+	.nm-page-actions > .nm-btn {
+		flex: 1 1 calc(50% - 4px); min-width: 0;
+		min-height: var(--nm-ctl-h-touch); padding: 0 10px;
+	}
+	.nm-page-actions > .nm-btn:only-child { flex: 1 1 100%; }
+	.nm-page-actions > .nm-btn-text { flex: 1 1 auto; min-height: 36px; }
+	.nm-page-actions > .nm-input {
+		flex: 1 1 100%; width: 100%; max-width: none !important;
+		height: var(--nm-ctl-h-touch) !important; font-size: 16px;
+	}
+	.nm-page-actions > .nm-dirty-pill { flex: 1 1 100%; align-self: flex-start; }
+	.nm-page-actions > .nm-seg { flex: 1 1 100%; width: 100%; display: flex; }
+	.nm-page-actions > .nm-seg .nm-seg-item {
+		flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px;
+		min-height: var(--nm-ctl-h-touch);
+	}
+	/* 卡片内的分段控件（图表 7 档时间范围 / 区域 6 档）在窄屏等分收缩，禁止内部横向溢出 */
+	.nm-root .nm-seg { max-width: 100%; }
+	.nm-root .nm-seg .nm-seg-item {
+		flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px;
+		white-space: nowrap;
+	}
+
+	/* 栅格：旧 style.css 在 <=640 用 !important 强制两列，这里显式还原单列 */
+	.nm-root .nm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+	.nm-root .nm-grid-2,
+	.nm-root .nm-grid-3,
+	.nm-root .nm-grid-wide { grid-template-columns: minmax(0, 1fr) !important; gap: 12px !important; }
+	.nm-root .nm-tcard {
+		min-height: 0; padding: 14px;
+		border-radius: var(--nm-radius-md);
+	}
+	.nm-root .nm-grid > .nm-tcard { padding: 12px 14px; gap: 6px; }
+	.nm-root .nm-grid > .nm-tcard .nm-kpi-value,
+	.nm-root .nm-grid > .nm-tcard .nm-card-value { font-size: 1.45rem; }
+	.nm-root .nm-grid > .nm-tcard .nm-card-title { font-size: var(--nm-fs-xs); }
+
+	/* 概览 Hero */
+	.nm-root .nm-hero-showcase {
+		flex-direction: column !important; align-items: stretch !important;
+		padding: 16px !important; gap: 14px !important;
+	}
+	.nm-root .nm-hero-orb-wrap { width: 64px; height: 64px; }
+	.nm-root .nm-hero-title { font-size: 1.35rem; line-height: 1.25; }
+	.nm-root .nm-hero-desc { font-size: var(--nm-fs-base); margin-bottom: 12px; }
+	.nm-root .nm-hero-stats-row { gap: 8px; }
+	.nm-root .nm-stat-badge { flex: 1 1 calc(33.333% - 8px); padding: 8px 10px; }
+
+	/* 卡片头部换行，避免标题被按钮挤成竖排 */
+	.nm-root .nm-card-head { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+	.nm-root .nm-card-head > .nm-card-title { white-space: nowrap; flex: 0 0 auto; max-width: 100%; }
+	.nm-root .nm-card-head > .nm-btn-row { flex-wrap: wrap; gap: 6px; }
+	.nm-root .nm-card-value { white-space: nowrap; }
+
+	/* 摘要条 / KPI 指标 */
+	.nm-root .nm-summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px !important; }
+	.nm-root .nm-summary-strip > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+	.nm-root .nm-summary-cell { padding: 10px 12px; }
+	.nm-root .nm-summary-cell b { font-size: var(--nm-fs-base); }
+	.nm-root .nm-target-metrics { gap: 8px 6px; }
+	.nm-root .nm-metric span { font-size: var(--nm-fs-xs); }
+	.nm-root .nm-metric b { font-size: var(--nm-fs-base); }
+
+	/* 表单：紧凑间距 + 16px 输入字号（避免 iOS 聚焦放大） */
+	.nm-root .nm-form-group { gap: 14px; }
+	.nm-root .nm-form-row { gap: 6px !important; }
+	.nm-root .nm-page > .nm-tcard > .nm-form-row + .nm-form-row { margin-top: 12px; }
+	.nm-root .nm-form-label { padding-top: 0; font-size: var(--nm-fs-base); font-weight: 600; }
+	.nm-root .nm-form-hint { font-size: var(--nm-fs-xs); margin-top: 4px; }
+	.nm-root .nm-input,
+	.nm-root .nm-select { height: var(--nm-ctl-h-touch); font-size: 16px; }
+	.nm-root .nm-group-card { padding: 16px 14px; }
+	.nm-root .nm-group-head { margin-bottom: 14px; }
+
+	/* 设置页服务控制卡：状态与按钮分行，避免「运行中」被挤成竖排 */
+	.nm-root .nm-service-card .nm-card-head { flex-direction: column; align-items: stretch; gap: 12px; }
+	.nm-root .nm-service-card .nm-btn-row {
+		display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px; width: 100%;
+	}
+	.nm-root .nm-service-card .nm-btn { min-height: var(--nm-ctl-h-touch); justify-content: center; }
+
+	/* 目标管理页头操作区 */
+	.nm-root .nm-targets-actions { display: grid; grid-template-columns: 1fr; gap: 8px; }
+	.nm-root .nm-targets-actions > .nm-btn-primary { width: 100%; }
+	.nm-root .nm-targets-actions-row {
+		display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 8px; width: 100%;
+	}
+	.nm-root .nm-targets-actions-row .nm-btn { width: 100%; min-width: 0; padding: 0 4px; font-size: var(--nm-fs-sm); }
+	.nm-root .nm-targets-search { width: 100%; }
+	.nm-root .nm-targets-settings { width: 100%; min-height: 36px; justify-content: flex-start; padding: 0; }
+
+	/* 移动端卡片列表（目标 / 区域明细 / 历史明细） */
+	.nm-root .nm-target-item { gap: 10px; }
+	.nm-root .nm-target-item.is-disabled { opacity: .62; }
+	.nm-root .nm-target-item-head { display: flex; align-items: flex-start; gap: 10px; }
+	.nm-root .nm-target-item-head .nm-check { margin-top: 1px; }
+	.nm-root .nm-target-item-title { flex: 1 1 auto; min-width: 0; }
+	.nm-root .nm-target-name {
+		font-size: var(--nm-fs-md); font-weight: 600; line-height: 1.35;
+		overflow-wrap: anywhere;
+	}
+	.nm-root .nm-target-host {
+		margin-top: 2px; font-size: var(--nm-fs-sm); color: var(--nm-text-tertiary);
+		overflow-wrap: anywhere; word-break: break-all;
+	}
+	.nm-root .nm-target-item-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+	.nm-root .nm-meta-pill {
+		display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px;
+		border-radius: var(--nm-radius-pill);
+		background: var(--nm-ov-4); border: 1px solid var(--nm-ov-10);
+		color: var(--nm-text-secondary); font-size: var(--nm-fs-xs);
+		white-space: nowrap;
+	}
+	.nm-root .nm-target-item-actions {
+		display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 8px; padding-top: 10px; border-top: var(--nm-divider);
+	}
+	.nm-root .nm-target-item-actions .nm-btn-icon {
+		width: 100%; height: var(--nm-ctl-h-touch); position: relative;
+		border: 1px solid var(--nm-ov-10); background: var(--nm-ov-4);
+	}
+	.nm-root .nm-target-item-actions .nm-btn-icon::after { display: none; }
+	.nm-root .nm-target-item-actions .nm-btn-icon svg { width: 18px; height: 18px; }
+
+	.nm-root .nm-region-target,
+	.nm-root .nm-history-item {
+		display: flex; flex-direction: column; gap: 10px; width: 100%;
+		padding: 12px 14px; text-align: left; font: inherit; cursor: pointer;
+		background: var(--nm-bg-input);
+		border: 1px solid var(--nm-ov-10);
+		border-radius: var(--nm-radius-sm);
+		color: var(--nm-text-primary);
+	}
+	.nm-root .nm-region-target:active,
+	.nm-root .nm-history-item:active { transform: scale(.99); }
+	.nm-root .nm-region-target-head,
+	.nm-root .nm-history-item-head {
+		display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+	}
+	.nm-root .nm-region-target-head strong,
+	.nm-root .nm-history-item-head strong {
+		font-size: var(--nm-fs-md); line-height: 1.35; overflow-wrap: anywhere; min-width: 0;
+	}
+	.nm-root .nm-region-target-head .nm-region-avail,
+	.nm-root .nm-history-samples {
+		margin-left: auto; font-size: var(--nm-fs-xs); color: var(--nm-text-tertiary); white-space: nowrap;
+	}
+	.nm-root .nm-history-item .nm-target-metrics { margin-top: 2px; }
+	.nm-root .nm-history-sub {
+		font-size: var(--nm-fs-xs); color: var(--nm-text-tertiary);
+		font-variant-numeric: tabular-nums;
+	}
+	.nm-root .nm-pager { flex-wrap: wrap; gap: 8px; padding: 12px 0 0; }
+	.nm-root .nm-pager-info { flex: 1 1 100%; }
+	.nm-root .nm-pager .nm-btn { min-height: 40px; }
+}

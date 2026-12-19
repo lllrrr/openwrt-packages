@@ -182,7 +182,17 @@ var api = {
 	serviceStatus: function() { return call('service_status', {}); },
 	startService: function() { return call('start_service', {}); },
 	stopService: function() { return call('stop_service', {}); },
-	restartService: function() { return call('restart_service', {}); }
+	restartService: function() { return call('restart_service', {}); },
+
+	/* UCI 事务入口与 RPC 放在同一个 api 对象上：v2 视图拿到的是 common.api
+	 * 这一份引用（registerApi(common.api)），此前设置页保存/放弃、目标页新增
+	 * 调用的 api.saveConfig / api.addSection / api.applyChanges / api.revertConfig
+	 * 全都不在这个对象里（它们只作为 common.xxx 顶层属性导出），调用直接抛
+	 * TypeError 被 catch 成「保存失败」。这里补齐，保持两套视图同一契约。 */
+	saveConfig: saveConfig,
+	addSection: addSection,
+	applyChanges: applyChanges,
+	revertConfig: revertConfig
 };
 
 /* ------------------------------------------------------------ UCI 事务

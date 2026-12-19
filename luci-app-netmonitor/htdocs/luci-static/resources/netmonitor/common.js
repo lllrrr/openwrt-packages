@@ -51,13 +51,21 @@ var CSS_ID = 'nm-netmonitor-css';
 var CSS_V2_FILES = ['tokens.css', 'base.css', 'components.css'];
 var CSS_V2_PREFIX = 'nm-netmonitor-css-v2-';
 var I18N_DOMAIN = 'luci-app-netmonitor';
+/* 静态资源版本缓存戳：CSS 是运行时手动注入的，不像 LuCI 模块加载器会自动追加
+ * 版本号；升级插件后浏览器可能继续使用旧缓存，导致新布局/主题补丁不生效。
+ * 与 LuCI 的 resource_version 组合，发版时同步更新 ASSET_VERSION。 */
+var ASSET_VERSION = '1.7.0-r3';
 
 /* ---------------------------------------------------------------- 资源 */
 
 function resourceUrl(path) {
-	if (typeof L !== 'undefined' && L && L.resource)
-		return L.resource(path);
-	return '/luci-static/resources/' + path;
+	var url = (typeof L !== 'undefined' && L && L.resource)
+		? L.resource(path)
+		: '/luci-static/resources/' + path;
+	var ver = ASSET_VERSION;
+	if (typeof L !== 'undefined' && L && L.env && L.env.resource_version)
+		ver += '-' + L.env.resource_version;
+	return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(ver);
 }
 
 /* 样式表注入。

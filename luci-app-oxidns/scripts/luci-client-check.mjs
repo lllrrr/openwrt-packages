@@ -148,6 +148,19 @@ function ubusReply(obj, method, params) {
 			return { ok: true, body: JSON.stringify({ ok: false, code: 'invalid_query', message: 'kind must be one of plugins, timeseries, latency, qtype, rcode, top_clients, top_qnames' }) };
 		return { ok: true, body: JSON.stringify(RECORDER[params && params.kind] || { ok: false }) };
 	case 'luci.oxidns.recorder_records': {
+		// Mirror the core's real contract: qname_exact is the exact FQDN to
+		// match (SQL `name_lc = ?`), NOT a boolean. The old buggy caller sent
+		// qname=<fqdn>&qname_exact=true, which the core reads as name_lc='true'
+		// and returns zero rows. Model that so a regression is caught here.
+		const exact = params && params.qname_exact;
+		if (exact) {
+			const q = String(exact).toLowerCase();
+			if (q === 'true')  // boolean flag was never a valid exact value
+				return { ok: true, body: JSON.stringify({ ok: true, records: [], next_cursor: '' }) };
+			const match = RECORDER.records.records.filter(r =>
+				(r.questions_json || []).some(qr => String(qr.name || '').toLowerCase() === q));
+			return { ok: true, body: JSON.stringify({ ok: true, records: match, next_cursor: '' }) };
+		}
 		// Page 1 carries a cursor, page 2 ends the walk.
 		const first = !params.cursor;
 		const records = first ? RECORDER.records.records : RECORDER.records.records.concat([
@@ -164,10 +177,28 @@ function ubusReply(obj, method, params) {
 			] }) };
 		if (action === 'top_qnames')
 			return { ok: true, body: JSON.stringify(RECORDER.top_qnames) };
+		if (action === 'cron_status')
+			return { ok: true, body: JSON.stringify({ ok: true, jobs: {
+				geo_data_update: { last_status: 'ok', last_run_ms: 1760000000000 }
+			} }) };
+		if (action === 'downloads')
+			return { ok: true, body: JSON.stringify({ ok: true, running: false, downloads: [
+				{ index: 0, url: 'https://example/geoip.dat', path: '/usr/share/v2ray/geoip.dat' }
+			] }) };
+		if (action === 'status')
+			return { ok: true, body: JSON.stringify({ ok: true, mode: 'normal' }) };
+		if (action === 'rules_get')
+			return { ok: true, body: JSON.stringify({ ok: true, rules: ['example.com'], next_cursor: '' }) };
 		return { ok: true, body: JSON.stringify({ ok: true }) };
 	}
 	case 'luci.oxidns.config_read':
-		return { ok: true, content: 'plugins:\n  - tag: cache_main\n    type: cache\n  - tag: dynamic_domains\n    type: dynamic_domain_set\n' };
+		return { ok: true, content: 'plugins:\n'
+			+ '  - tag: maintenance_cron\n    type: cron\n'
+			+ '  - tag: geo_download\n    type: download\n'
+			+ '  - tag: cache_main\n    type: cache\n'
+			+ '  - tag: has_wanted_answer\n    type: has_wanted_ans\n'
+			+ '  - tag: geosite_cn\n    type: geosite\n'
+			+ '  - tag: dynamic_domains\n    type: dynamic_domain_set\n' };
 	case 'luci.oxidns.recorder_record_detail': {
 		// One query can visit several log stages. The most specific routing
 		// tag wins, so the outbound2cn domain must not show up as "abroad".
@@ -614,6 +645,16 @@ check('shell: no duplicate workspace navigation bar',
 check('metrics: overview lists the configured upstream', mNode.textContent.includes('223.5.5.5'));
 check('metrics: overview shows the cache hit rate table', mNode.textContent.includes('1,000 / 600 / 300'));
 check('metrics: cache sub-badge points to the domain list', mNode.textContent.includes('See domains'));
+// The Active clients table reads the recorder top_clients channel. It used to
+// read a non-existent data.top_clients key and render "No data" even though
+// the recorder returned client rows (the KPI card used the right key, masking
+// the mismatch). Assert the rendered table shows the recorded client.
+const activeClientsBox = Array.from(mNode.querySelectorAll('.oxidns-link-box'))
+	.find(b => /Active clients/.test(b.querySelector('.metric-panel-title')?.textContent || ''));
+check('metrics: Active clients table lists recorder clients, not "No data"',
+	!!activeClientsBox && /192\.168\.1\.20/.test(activeClientsBox.textContent) &&
+	!/No data/.test(activeClientsBox.textContent),
+	activeClientsBox && activeClientsBox.textContent);
 
 // Domains tab ("域名分析"): one analysis page with a segmented control —
 // stats / cache / records. The former standalone Records tab is now the
@@ -646,37 +687,43 @@ const statsAdv = analysisPanel() && analysisPanel().querySelector('details.ox-ad
 check('metrics: cache-only filters hidden in statistics view',
 	!!statsAdv && statsAdv.style.display === 'none', statsAdv && statsAdv.style.display);
 
-// Domain split markers: rows carry a "分流标记" column and expand on demand.
+// Query stats now opens the same detail drawer as cache entries. Rows are
+// not inline expanders; clicking one fetches a single representative record
+// on demand and shows its recorded execution path.
 check('metrics: stats column is labelled 分流标记',
 	/Routing marker/.test((analysisPanel() || document).textContent));
-const splitRow = analysisPanel() && Array.from(analysisPanel().querySelectorAll('tr.ox-split-row'))
+check('metrics: no inline split-expander rows remain',
+	!analysisPanel() || !analysisPanel().querySelector('tr.ox-split-row'));
+check('metrics: query-stats view has a range selector',
+	!!domainsPane()?.querySelector('.ox-analysis-range .ox-rangebar'));
+const statsRow = analysisPanel() && Array.from(analysisPanel().querySelectorAll('tr.oxidns-clickable'))
 	.find(tr => /baidu\.com/.test(tr.textContent));
-check('metrics: domain rows are expandable for split markers', !!splitRow);
-// Expanding one domain must load exactly one sample record detail, lazily.
+check('metrics: stats domain rows are clickable', !!statsRow);
 calls.length = 0;
-if (splitRow) splitRow.click();
-await sleep(150);
-const splitDetailCalls = calls.filter(c => c[0] === 'luci.oxidns' &&
-	(c[1] === 'recorder_record_detail' || c[1] === 'recorder_records'));
-check('metrics: expanding one domain fetches a single on-demand sample',
-	splitDetailCalls.length >= 1 && splitDetailCalls.length <= 2,
-	JSON.stringify(splitDetailCalls.map(c => c[1])));
-const splitReady = await waitFor(() => {
-	const cell = document.querySelector('#view tr.ox-split-detail-row .ox-split-detail');
-	return !!cell && /log_abroad_req|分流标记加载失败/.test(cell.textContent);
+if (statsRow) statsRow.click();
+const statsDetailReady = await waitFor(() => {
+	const m = modal();
+	return !!m && /Query details|查询详情/.test(m.textContent) &&
+		/log_abroad_req|load failed|加载失败/.test(m.textContent);
 }, 10000);
-check('metrics: split markers render inline after expanding a domain', splitReady === true);
-const splitCell = document.querySelector('#view tr.ox-split-detail-row .ox-split-detail');
-check('metrics: inline split path keeps the ordered routing stages',
-	!!splitCell && splitCell.textContent.indexOf('log_abroad_req') >= 0 &&
-	splitCell.textContent.indexOf('log_outbound2cn') > splitCell.textContent.indexOf('log_abroad_req'),
-	splitCell && splitCell.textContent.slice(0, 200));
-const splitBadge = splitCell && splitCell.querySelector('.route-badge');
-check('metrics: inline split title shows a category badge',
-	!!splitBadge && /Outbound-to-CN|Abroad request|CN request|Abroad cache|CN cache|Block|Security block|Local answer|Internal group|Unclassified/.test(splitBadge.textContent),
-	splitBadge && splitBadge.textContent);
-check('metrics: outbound-to-cn is the winning category badge',
-	!!splitBadge && splitBadge.textContent.includes('Outbound-to-CN'), splitBadge && splitBadge.textContent);
+check('metrics: clicking a stats domain opens the detail drawer', statsDetailReady === true);
+const statsDetailCalls = calls.filter(c => c[0] === 'luci.oxidns' &&
+	(c[1] === 'recorder_record_detail' || c[1] === 'recorder_records'));
+check('metrics: stats detail fetches one historical record on demand',
+	statsDetailCalls.length >= 1 && statsDetailCalls.length <= 2,
+	JSON.stringify(statsDetailCalls.map(c => c[1])));
+const statsDetail = statsDetailReady ? modal() : null;
+const statsDetailText = statsDetail ? statsDetail.textContent : '';
+const sAbroad = statsDetailText.indexOf('log_abroad_req');
+const sOutbound = statsDetailText.indexOf('log_outbound2cn');
+check('metrics: stats detail shows the recorded ordered routing path',
+	sAbroad >= 0 && sOutbound > sAbroad, statsDetailText.slice(0, 300));
+const statsBadge = statsDetail && statsDetail.querySelector('.route-badge');
+check('metrics: stats detail shows the winning category badge',
+	!!statsBadge && statsBadge.textContent.includes('Outbound-to-CN'),
+	statsBadge && statsBadge.textContent);
+ui.hideModal();
+await sleep(100);
 
 // Cache segment: a single cache_entries request, never a detail fan-out.
 calls.length = 0;
@@ -694,6 +741,10 @@ check('metrics: cache view is a single cache_entries request',
 	cacheCalls.length === 1 && cacheCalls[0][2].tag === 'cache_main' && cacheCalls[0][2].limit === 100,
 	JSON.stringify(cacheCalls.map(c => c[2])));
 check('metrics: cache view lists a cached name', (analysisPanel() || document).textContent.includes('baidu.com'));
+check('metrics: cache table has a freshness column',
+	/Freshness|新鲜度/.test((analysisPanel() || document).textContent));
+check('metrics: cache rows show a fresh/stale badge',
+	!!analysisPanel() && /Fresh|Stale|新鲜|陈旧/.test(analysisPanel().textContent));
 check('metrics: cache view never fans out record details',
 	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_record_detail'));
 
@@ -848,7 +899,32 @@ const loadMoreBtns = Array.from(document.querySelectorAll('#view .oxidns-plugins
 check('plugins: no Load more after empty cursor', loadMoreBtns.length === 0,
 	String(loadMoreBtns.length));
 
-// Cache row click must request an exact FQDN with qname_exact=true.
+// Plugins page must read in Chinese: action names match what the button does,
+// and the matcher explains itself. No stale "Run now / 立即预热" wording.
+const pluginText = document.querySelector('#view .oxidns-plugins').textContent;
+const pluginBtns = Array.from(document.querySelectorAll('#view .oxidns-plugins button'))
+	.map(b => b.textContent.trim());
+check('plugins: cron button says Run once, not Run now',
+	pluginBtns.includes('Run once') && !pluginBtns.includes('Run now'),
+	JSON.stringify(pluginBtns));
+check('plugins: download button names replace, not bare Download',
+	pluginBtns.includes('Download and replace')
+	&& !pluginBtns.some(t => t === 'Download'), JSON.stringify(pluginBtns));
+check('plugins: matcher explains what it does',
+	pluginText.includes('What this matcher does')
+	&& pluginText.includes('no wanted answer'),
+	String(pluginText.includes('What this matcher does')));
+check('plugins: matcher explains always-true / always-false',
+	pluginText.includes('Always true: every reference is forced to true')
+	&& pluginText.includes('Always false: every reference is forced to false'),
+	String(pluginText.includes('Always true: every reference is forced to true')));
+check('plugins: panel titles are Chinese (scheduled jobs / matcher)',
+	pluginText.includes('Scheduled jobs') && pluginText.includes('Answer completeness matcher'),
+	String(pluginText.includes('Answer completeness matcher')));
+
+// Cache/domain row click must put the FQDN in qname_exact (the core treats it
+// as the exact name, SQL `name_lc = ?`), NOT qname=<fqdn>&qname_exact=true.
+// The latter made every exact lookup return zero records.
 const cacheCallsBefore = calls.filter(c => c[1] === 'recorder_records').length;
 await openTab('Domains');
 const cacheRowReady = await waitFor(() => {
@@ -861,7 +937,9 @@ if (cacheRow) cacheRow.click();
 await sleep(200);
 const exactCalls = calls.filter(c => c[1] === 'recorder_records').slice(cacheCallsBefore);
 const exactWire = JSON.stringify(exactCalls.map(c => c[2]));
-check('metrics: cache row detail uses exact FQDN', /qname_exact/.test(exactWire) && /baidu\.com\./.test(exactWire),
+const exactArg = exactCalls.length ? exactCalls[exactCalls.length - 1][2] : null;
+check('metrics: exact detail uses qname_exact=<FQDN>, not qname+flag',
+	!!exactArg && exactArg.qname_exact === 'baidu.com.' && !exactArg.qname && exactArg.qname_exact !== 'true',
 	exactWire.slice(0, 300));
 
 const failed = results.filter(r => !r.ok);

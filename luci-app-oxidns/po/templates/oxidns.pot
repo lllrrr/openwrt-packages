@@ -26,9 +26,6 @@ msgstr ""
 msgid " (Type/status/expired only filter the loaded "
 msgstr ""
 
-msgid " (click a domain to expand its routing marker on demand)"
-msgstr ""
-
 msgid " (click any row to view its execution path)"
 msgstr ""
 
@@ -56,12 +53,6 @@ msgstr ""
 msgid " Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)"
 msgstr ""
 
-msgid " Reloaded"
-msgstr ""
-
-msgid " Restored  "
-msgstr ""
-
 msgid " cache entries"
 msgstr ""
 
@@ -78,9 +69,6 @@ msgid " items"
 msgstr ""
 
 msgid " once; the schedule is unchanged."
-msgstr ""
-
-msgid " plugins; runtime actions only affect the current process."
 msgstr ""
 
 msgid " queries"
@@ -191,9 +179,6 @@ msgstr ""
 msgid "A new OxiDNS core release is available."
 msgstr ""
 
-msgid "A plaintext password is still stored in UCI. Migrate it to the credential file."
-msgstr ""
-
 msgid "A proxy is currently configured. Enter a new value to replace it."
 msgstr ""
 
@@ -290,9 +275,6 @@ msgstr ""
 msgid "Always true"
 msgstr ""
 
-msgid "Always-true / always-false are for troubleshooting only; runtime only, restored after reload."
-msgstr ""
-
 msgid "Answer"
 msgstr ""
 
@@ -350,9 +332,6 @@ msgstr ""
 msgid "Avg response"
 msgstr ""
 
-msgid "Backend unavailable"
-msgstr ""
-
 msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
 msgstr ""
 
@@ -396,9 +375,6 @@ msgid "CN total"
 msgstr ""
 
 msgid "Cache  "
-msgstr ""
-
-msgid "Cache - "
 msgstr ""
 
 msgid "Cache and local answers"
@@ -455,9 +431,6 @@ msgstr ""
 msgid "Check Update"
 msgstr ""
 
-msgid "Checking..."
-msgstr ""
-
 msgid "Clear"
 msgstr ""
 
@@ -474,9 +447,6 @@ msgid "Clear configured download proxy"
 msgstr ""
 
 msgid "Clear rules"
-msgstr ""
-
-msgid "Click to expand"
 msgstr ""
 
 msgid "Client"
@@ -551,9 +521,6 @@ msgstr ""
 msgid "Connection"
 msgstr ""
 
-msgid "Console"
-msgstr ""
-
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr ""
 
@@ -573,9 +540,6 @@ msgid "Core bundle"
 msgstr ""
 
 msgid "Core metrics"
-msgstr ""
-
-msgid "Core not installed"
 msgstr ""
 
 msgid "Core operation completed."
@@ -654,9 +618,6 @@ msgid "Credentials are configured"
 msgstr ""
 
 msgid "Credentials saved."
-msgstr ""
-
-msgid "Credentials were written but the old UCI password remains."
 msgstr ""
 
 msgid "Cumulative"
@@ -797,9 +758,6 @@ msgstr ""
 msgid "Download"
 msgstr ""
 
-msgid "Download - "
-msgstr ""
-
 msgid "Download all"
 msgstr ""
 
@@ -813,9 +771,6 @@ msgid "Download release metadata"
 msgstr ""
 
 msgid "Download status unavailable: "
-msgstr ""
-
-msgid "Dynamic rules - "
 msgstr ""
 
 msgid "Dynamic warm keeper status"
@@ -923,9 +878,6 @@ msgstr ""
 msgid "Failed to install the uploaded core file."
 msgstr ""
 
-msgid "Failed to migrate credentials"
-msgstr ""
-
 msgid "Failed to read credentials"
 msgstr ""
 
@@ -965,23 +917,16 @@ msgstr ""
 msgid "Fallback"
 msgstr ""
 
-msgid "Fetch Geo and other data files now and replace targets only on success."
-msgstr ""
-
 msgid "Filter ads / security blocks in the domain list"
 msgstr ""
 
 msgid "Filter changes are still loading; please wait before deleting"
 msgstr ""
 
-
 msgid "Firmware pinned release"
 msgstr ""
 
 msgid "First round fully passed (%s of 2); waiting for the second round"
-msgstr ""
-
-msgid "Fleet health"
 msgstr ""
 
 msgid "Flush all cache entries?"
@@ -1167,9 +1112,6 @@ msgstr ""
 msgid "Loading query details..."
 msgstr ""
 
-msgid "Loading routing marker..."
-msgstr ""
-
 msgid "Loading rules..."
 msgstr ""
 
@@ -1183,9 +1125,6 @@ msgid "Local answer"
 msgstr ""
 
 msgid "Local resolver probe failed; warming is paused"
-msgstr ""
-
-msgid "Local-first DNS control for OpenWrt"
 msgstr ""
 
 msgid "Lookup / fresh / stale hits"
@@ -1206,9 +1145,6 @@ msgstr ""
 msgid "Manually trigger \""
 msgstr ""
 
-msgid "Matcher - "
-msgstr ""
-
 msgid "Matcher mode unavailable: "
 msgstr ""
 
@@ -1225,12 +1161,6 @@ msgid "Metrics data could not be loaded"
 msgstr ""
 
 msgid "Metrics marked \"visible on overview\" can be viewed with context on the overview page."
-msgstr ""
-
-msgid "Migrate UCI password"
-msgstr ""
-
-msgid "Migrated to the credential file."
 msgstr ""
 
 msgid "Missing wanted answer"
@@ -1281,9 +1211,6 @@ msgstr ""
 msgid "No dynamic_domain_set plugin in the current config; cannot add a domain rule here."
 msgstr ""
 
-msgid "No legacy UCI password was found."
-msgstr ""
-
 msgid "No matching cache entries"
 msgstr ""
 
@@ -1294,9 +1221,6 @@ msgid "No query records found for this domain"
 msgstr ""
 
 msgid "No response"
-msgstr ""
-
-msgid "No routing path attached to the latest query for this domain"
 msgstr ""
 
 msgid "No rules"
@@ -1399,9 +1323,6 @@ msgid "OxiDNS"
 msgstr ""
 
 msgid "OxiDNS Configuration"
-msgstr ""
-
-msgid "OxiDNS Console"
 msgstr ""
 
 msgid "OxiDNS Core"
@@ -1638,9 +1559,6 @@ msgstr ""
 msgid "Refresh"
 msgstr ""
 
-msgid "Refresh status"
-msgstr ""
-
 msgid "Reload"
 msgstr ""
 
@@ -1749,12 +1667,6 @@ msgstr ""
 msgid "Routing marker"
 msgstr ""
 
-msgid "Routing marker - "
-msgstr ""
-
-msgid "Routing marker load failed: "
-msgstr ""
-
 msgid "Routing share (exclusive)"
 msgstr ""
 
@@ -1842,9 +1754,6 @@ msgstr ""
 msgid "Saving settings..."
 msgstr ""
 
-msgid "Scheduled jobs - "
-msgstr ""
-
 msgid "Search by domain"
 msgstr ""
 
@@ -1894,9 +1803,6 @@ msgid "Service latency total / count"
 msgstr ""
 
 msgid "Service status"
-msgstr ""
-
-msgid "Service stopped"
 msgstr ""
 
 msgid "Settings"
@@ -2211,9 +2117,6 @@ msgstr ""
 msgid "Trigger once manually; the cron schedule is unchanged."
 msgstr ""
 
-msgid "Triggered  "
-msgstr ""
-
 msgid "Triggered download "
 msgstr ""
 
@@ -2311,9 +2214,6 @@ msgid "Upstream requests / success"
 msgstr ""
 
 msgid "Upstream stats (Prometheus-driven)"
-msgstr ""
-
-msgid "Use Refresh to update the status above"
 msgstr ""
 
 msgid "Use a manual port"
@@ -2464,4 +2364,85 @@ msgid "unknown error"
 msgstr ""
 
 msgid "unsupported"
+msgstr ""
+
+msgid " (click a domain to view its recorded execution path)"
+msgstr ""
+
+msgid "Click to view details"
+msgstr ""
+
+msgid "Fresh"
+msgstr ""
+
+msgid "Freshness"
+msgstr ""
+
+msgid "Stale"
+msgstr ""
+
+msgid "View query details"
+msgstr ""
+
+msgid " Restored to  "
+msgstr ""
+
+msgid " plugins; all actions affect the running process only, not the config file."
+msgstr ""
+
+msgid " reloaded"
+msgstr ""
+
+msgid "Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream \"Missing wanted answer\" log branch is actually connected."
+msgstr ""
+
+msgid "Always true: every reference is forced to true, so no reply is ever logged as missing. Use it to confirm a surge of \"Missing wanted answer\" entries was caused by this matcher itself."
+msgstr ""
+
+msgid "Answer completeness matcher"
+msgstr ""
+
+msgid "Cache"
+msgstr ""
+
+msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
+msgstr ""
+
+msgid "Delete rule"
+msgstr ""
+
+msgid "Download and replace"
+msgstr ""
+
+msgid "Download and replace all"
+msgstr ""
+
+msgid "Dynamic rules"
+msgstr ""
+
+msgid "Fetches the file now and replaces the target only on success; a failed download keeps the existing file."
+msgstr ""
+
+msgid "Mode meanings"
+msgstr ""
+
+msgid "Normal: judge by the real reply. Use this in production."
+msgstr ""
+
+msgid "Pinning is for troubleshooting only and takes effect at runtime; a service restart or config reload restores normal mode."
+msgstr ""
+
+msgid "Run once"
+msgstr ""
+
+msgid "Scheduled jobs"
+msgstr ""
+
+msgid "Set mode"
+msgstr ""
+
+msgid "Triggered job  "
+msgstr ""
+
+msgid "What this matcher does"
 msgstr ""

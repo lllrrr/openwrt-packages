@@ -55,13 +55,6 @@ var callCredentialsReveal = rpc.declare({
 	expect: {}
 });
 
-var callCredentialsMigrate = rpc.declare({
-	object: 'luci.oxidns',
-	method: 'credentials_migrate',
-	params: ['username'],
-	expect: {}
-});
-
 var callCredentialsClear = rpc.declare({
 	object: 'luci.oxidns',
 	method: 'credentials_clear',
@@ -79,11 +72,9 @@ var BACKEND_ERRORS = {
 	settings_save_failed: _('Failed to save settings.'),
 	invalid_credentials: _('The username or password does not meet the requirements.'),
 	credentials_write_failed: _('Failed to write the credential file.'),
-	credentials_migrate_failed: _('Credentials were written but the old UCI password remains.'),
 	credentials_missing: _('No credential file is configured.'),
 	credentials_clear_failed: _('Failed to remove the credential file.'),
 	random_failed: _('Could not generate credentials.'),
-	nothing_to_migrate: _('No legacy UCI password was found.'),
 	rpc_unavailable: _('The LuCI backend is unavailable.')
 };
 
@@ -402,16 +393,11 @@ function applyCredentialStatus(result) {
 			messages.push(_('The credential file was updated, but the OxiDNS service could not be restarted; restart it manually.'));
 		else if (result.core_restart === 'restarted')
 			messages.push(_('The OxiDNS core was restarted to apply the credentials.'));
-		if (result.legacy_plain)
-			messages.push(_('A plaintext password is still stored in UCI. Migrate it to the credential file.'));
 		if (result.expose_warning)
 			messages.push(_('The API listens outside loopback without TLS. Basic Auth sends credentials as Base64.'));
 		warning.textContent = messages.join(' ');
 		warning.style.display = messages.length ? 'block' : 'none';
 	}
-	var migrate = credentialNode('oxidns-cred-migrate');
-	if (migrate)
-		migrate.disabled = !result.legacy_plain;
 	var clear = credentialNode('oxidns-cred-clear');
 	if (clear)
 		clear.disabled = !result.configured;
@@ -533,21 +519,6 @@ function revealCredentials() {
 	});
 }
 
-function migrateCredentials() {
-	/* Let the backend choose the legacy username (UCI api_user or its admin
-	 * default) instead of forcing 'admin' from the browser. */
-	return Promise.resolve(callCredentialsMigrate('')).then(function(result) {
-		if (!result || result.ok === false) {
-			setCredentialStatus(backendMessage(result, _('Failed to migrate credentials')), true);
-			return;
-		}
-		setCredentialStatus(_('Migrated to the credential file.'), false);
-		applyCredentialStatus(result);
-	}).catch(function(err) {
-		setCredentialStatus(backendMessage(err, _('Failed to migrate credentials')), true);
-	});
-}
-
 function clearCredentials() {
 	return modal.confirm(_('OxiDNS'),
 		_('Remove the credential file? OxiDNS will fail closed until new credentials are set.'),
@@ -631,13 +602,6 @@ return baseclass.extend({
 						'class': 'btn cbi-button cbi-button-neutral',
 						'click': function(ev) { ev.preventDefault(); return revealCredentials(); }
 					}, _('View credentials')),
-					E('button', {
-						'id': 'oxidns-cred-migrate',
-						'type': 'button',
-						'class': 'btn cbi-button cbi-button-neutral',
-						'disabled': credentials.legacy_plain ? null : 'disabled',
-						'click': function(ev) { ev.preventDefault(); return migrateCredentials(); }
-					}, _('Migrate UCI password')),
 					E('button', {
 						'id': 'oxidns-cred-clear',
 						'type': 'button',

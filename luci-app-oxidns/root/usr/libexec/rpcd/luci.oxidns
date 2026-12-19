@@ -5130,7 +5130,6 @@ emit_credentials_status() {
 	printf ',"file_present":'; json_bool "$AUTH_FILE_PRESENT"
 	printf ',"file_safe":'; json_bool "$AUTH_FILE_SAFE"
 	printf ',"file_mode":'; json_string "$AUTH_FILE_MODE"
-	printf ',"legacy_plain":'; if [ -n "$LEGACY_PASS" ]; then json_bool 1; else json_bool 0; fi
 	printf ',"api_listen":'; json_string "$LISTEN"
 	printf ',"api_tls":'; if [ -n "$TLS" ]; then json_bool 1; else json_bool 0; fi
 	printf ',"expose_warning":'; json_bool "$EXPOSED"
@@ -5212,42 +5211,6 @@ emit_credentials_reveal() {
 	printf '{"ok":true,"username":'; json_string "$API_USER"
 	printf ',"password":'; json_string "$API_PASS"
 	printf '}\n'
-}
-
-emit_credentials_migrate() {
-	INPUT="$(cat)"
-	MU="$(input_value username "$INPUT")"
-	if [ -z "$MU" ]; then
-		# Legacy UI never exposed a username; use UCI api_user when present.
-		MU="$(uci_get api_user '' 2>/dev/null || true)"
-		[ -n "$MU" ] || MU="admin"
-	fi
-	if ! credentials_valid_user "$MU"; then
-		json_error "invalid_credentials" "username must be 1-64 letters, digits, underscores or hyphens"
-		return 1
-	fi
-	MP="$(uci_get api_pass '')"
-	if [ -z "$MP" ]; then
-		json_error "nothing_to_migrate" "no legacy UCI password was found"
-		return 1
-	fi
-	if ! credentials_valid_pass "$MP"; then
-		json_error "invalid_credentials" "the legacy UCI password cannot be stored in the credential file"
-		return 1
-	fi
-	if ! credentials_write_file "$MU" "$MP"; then
-		json_error "credentials_write_failed" "failed to write the root-only credential file"
-		return 1
-	fi
-	# Route the UCI cleanup through the shared transaction (lock + commit +
-	# revert on failure) instead of raw uci delete/commit.
-	if ! uci_transaction "$UCI_PACKAGE" credentials_clear_apply; then
-		json_error "credentials_migrate_failed" "credentials were written but UCI still contains the old password"
-		return 1
-	fi
-	CRED_RESTART_STATUS=""
-	credentials_restart_core || true
-	emit_credentials_status
 }
 
 credentials_clear_apply() {
@@ -6609,7 +6572,6 @@ case "${1:-}" in
 		printf '"credentials_generate":{},'
 		printf '"credentials_set":{"username":"string","password":"string"},'
 		printf '"credentials_reveal":{},'
-		printf '"credentials_migrate":{"username":"string"},'
 		printf '"credentials_clear":{},'
 		printf '"upstream_probe":{"qname":"string","qtype":"string"},'
 		printf '"core_probe":{"qname":"string","qtype":"string","addr":"string","dial_addr":"string","bootstrap":"string","outbound":"string","timeout":"string","limit":"number"},'
@@ -6715,9 +6677,6 @@ case "${1:-}" in
 				;;
 			credentials_reveal)
 				emit_credentials_reveal
-				;;
-			credentials_migrate)
-				emit_credentials_migrate
 				;;
 			credentials_clear)
 				emit_credentials_clear

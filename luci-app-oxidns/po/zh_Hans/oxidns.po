@@ -28,9 +28,6 @@ msgstr " 时间桶样本"
 msgid " (Type/status/expired only filter the loaded "
 msgstr "（类型/状态/过期仅筛选已加载的 "
 
-msgid " (click a domain to expand its routing marker on demand)"
-msgstr "（点击域名按需展开分流标记）"
-
 msgid " (click any row to view its execution path)"
 msgstr "（点击任意行查看执行路径）"
 
@@ -58,12 +55,6 @@ msgstr " 完成"
 msgid " Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)"
 msgstr " 其他 total = 拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存（总量 − 国外 − 国内）"
 
-msgid " Reloaded"
-msgstr " 已重载"
-
-msgid " Restored  "
-msgstr " 已恢复 "
-
 msgid " cache entries"
 msgstr " 条缓存条目"
 
@@ -81,9 +72,6 @@ msgstr " 项"
 
 msgid " once; the schedule is unchanged."
 msgstr "」的一次执行；不影响定时任务计划。"
-
-msgid " plugins; runtime actions only affect the current process."
-msgstr " 个插件，运行态操作仅影响当前进程。"
 
 msgid " queries"
 msgstr " 条查询"
@@ -193,9 +181,6 @@ msgstr "已有删除操作正在进行，请稍候"
 msgid "A new OxiDNS core release is available."
 msgstr "有新的 OxiDNS 内核版本可用。"
 
-msgid "A plaintext password is still stored in UCI. Migrate it to the credential file."
-msgstr "UCI 中仍存有明文密码。请迁移到凭据文件。"
-
 msgid "A proxy is currently configured. Enter a new value to replace it."
 msgstr "当前已配置代理。输入新值可替换现有代理。"
 
@@ -292,9 +277,6 @@ msgstr "恒假"
 msgid "Always true"
 msgstr "恒真"
 
-msgid "Always-true / always-false are for troubleshooting only; runtime only, restored after reload."
-msgstr "恒真 / 恒假仅供排障，仅运行时生效，重载后复原。"
-
 msgid "Answer"
 msgstr "应答"
 
@@ -352,9 +334,6 @@ msgstr "平均延迟"
 msgid "Avg response"
 msgstr "平均响应"
 
-msgid "Backend unavailable"
-msgstr "后端不可用"
-
 msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
 msgstr "Basic Auth 凭据保存在仅 root 可读的文件中，并在运行时注入 OxiDNS，不会写入 UCI。"
 
@@ -399,9 +378,6 @@ msgstr "国内 total"
 
 msgid "Cache  "
 msgstr "缓存 "
-
-msgid "Cache - "
-msgstr "缓存 · "
 
 msgid "Cache and local answers"
 msgstr "缓存与本地应答"
@@ -457,9 +433,6 @@ msgstr "无法解析 plugins 配置中的插件 tag"
 msgid "Check Update"
 msgstr "检查更新"
 
-msgid "Checking..."
-msgstr "检查中…"
-
 msgid "Clear"
 msgstr "清空"
 
@@ -477,9 +450,6 @@ msgstr "清除已配置的下载代理"
 
 msgid "Clear rules"
 msgstr "清空规则"
-
-msgid "Click to expand"
-msgstr "点击展开"
 
 msgid "Client"
 msgstr "客户端"
@@ -553,9 +523,6 @@ msgstr "确认"
 msgid "Connection"
 msgstr "连接参数"
 
-msgid "Console"
-msgstr "控制台"
-
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr "控制 OxiDNS 的 OpenWrt init 服务。"
 
@@ -576,9 +543,6 @@ msgstr "内核 bundle"
 
 msgid "Core metrics"
 msgstr "核心指标"
-
-msgid "Core not installed"
-msgstr "内核未安装"
 
 msgid "Core operation completed."
 msgstr "内核操作已完成。"
@@ -657,9 +621,6 @@ msgstr "凭据已配置"
 
 msgid "Credentials saved."
 msgstr "凭据已保存。"
-
-msgid "Credentials were written but the old UCI password remains."
-msgstr "凭据已写入，但 UCI 中仍保留旧密码。"
 
 msgid "Cumulative"
 msgstr "累计"
@@ -799,9 +760,6 @@ msgstr "域名"
 msgid "Download"
 msgstr "下载"
 
-msgid "Download - "
-msgstr "下载 · "
-
 msgid "Download all"
 msgstr "全部下载"
 
@@ -816,9 +774,6 @@ msgstr "下载 release 元数据"
 
 msgid "Download status unavailable: "
 msgstr "下载状态不可用："
-
-msgid "Dynamic rules - "
-msgstr "动态规则 · "
 
 msgid "Dynamic warm keeper status"
 msgstr "动态预热状态"
@@ -925,9 +880,6 @@ msgstr "安装 OxiDNS 内核失败。"
 msgid "Failed to install the uploaded core file."
 msgstr "安装上传的内核文件失败。"
 
-msgid "Failed to migrate credentials"
-msgstr "迁移凭据失败"
-
 msgid "Failed to read credentials"
 msgstr "读取凭据失败"
 
@@ -967,24 +919,17 @@ msgstr "失败率"
 msgid "Fallback"
 msgstr "回退"
 
-msgid "Fetch Geo and other data files now and replace targets only on success."
-msgstr "立即拉取 Geo 等数据文件，成功后再替换目标文件。"
-
 msgid "Filter ads / security blocks in the domain list"
 msgstr "在域名列表筛选广告 / 安全拦截"
 
 msgid "Filter changes are still loading; please wait before deleting"
 msgstr "筛选条件仍在加载中，请等待加载完成后再删除"
 
-
 msgid "Firmware pinned release"
 msgstr "固件固定版本"
 
 msgid "First round fully passed (%s of 2); waiting for the second round"
 msgstr "第一轮已全部通过（%s / 2），等待第二轮确认"
-
-msgid "Fleet health"
-msgstr "整体状态"
 
 msgid "Flush all cache entries?"
 msgstr "清空全部缓存？"
@@ -1169,9 +1114,6 @@ msgstr "加载插件清单…"
 msgid "Loading query details..."
 msgstr "加载查询详情…"
 
-msgid "Loading routing marker..."
-msgstr "加载分流标记…"
-
 msgid "Loading rules..."
 msgstr "读取规则…"
 
@@ -1186,9 +1128,6 @@ msgstr "本地应答"
 
 msgid "Local resolver probe failed; warming is paused"
 msgstr "本地解析探测失败，预热已暂停"
-
-msgid "Local-first DNS control for OpenWrt"
-msgstr "为 OpenWrt 打造的本地优先 DNS 控制台"
 
 msgid "Lookup / fresh / stale hits"
 msgstr "查找 / 命中 fresh / stale"
@@ -1208,9 +1147,6 @@ msgstr "在 LuCI 中管理 OxiDNS 运行时、服务、配置和日志。"
 msgid "Manually trigger \""
 msgstr "将手动触发「"
 
-msgid "Matcher - "
-msgstr "匹配器 · "
-
 msgid "Matcher mode unavailable: "
 msgstr "匹配模式不可用："
 
@@ -1228,12 +1164,6 @@ msgstr "指标数据加载失败"
 
 msgid "Metrics marked \"visible on overview\" can be viewed with context on the overview page."
 msgstr "带「总览可见」标记的指标可在概览中结合上下文查看。"
-
-msgid "Migrate UCI password"
-msgstr "迁移 UCI 密码"
-
-msgid "Migrated to the credential file."
-msgstr "已迁移到凭据文件。"
 
 msgid "Missing wanted answer"
 msgstr "应答缺目标记录"
@@ -1283,9 +1213,6 @@ msgstr "暂无数据"
 msgid "No dynamic_domain_set plugin in the current config; cannot add a domain rule here."
 msgstr "当前配置中没有 dynamic_domain_set 插件，无法一键添加域名规则。"
 
-msgid "No legacy UCI password was found."
-msgstr "未找到旧版 UCI 密码。"
-
 msgid "No matching cache entries"
 msgstr "没有匹配的缓存条目"
 
@@ -1297,9 +1224,6 @@ msgstr "未找到该域名的查询记录"
 
 msgid "No response"
 msgstr "无应答"
-
-msgid "No routing path attached to the latest query for this domain"
-msgstr "该域名最近的查询未附带分流路径"
 
 msgid "No rules"
 msgstr "暂无规则"
@@ -1402,9 +1326,6 @@ msgstr "OxiDNS"
 
 msgid "OxiDNS Configuration"
 msgstr "OxiDNS 配置"
-
-msgid "OxiDNS Console"
-msgstr "OxiDNS 控制台"
 
 msgid "OxiDNS Core"
 msgstr "OxiDNS 内核"
@@ -1640,9 +1561,6 @@ msgstr "将局域网 53 端口的 DNS 请求（TCP 和 UDP、IPv4 和 IPv6）重
 msgid "Refresh"
 msgstr "刷新"
 
-msgid "Refresh status"
-msgstr "刷新状态"
-
 msgid "Reload"
 msgstr "重载"
 
@@ -1751,12 +1669,6 @@ msgstr "分流构成 · 上游 · 缓存 · 健康 · 特殊观测"
 msgid "Routing marker"
 msgstr "分流标记"
 
-msgid "Routing marker - "
-msgstr "分流标记 · "
-
-msgid "Routing marker load failed: "
-msgstr "分流标记加载失败："
-
 msgid "Routing share (exclusive)"
 msgstr "分流占比（互斥）"
 
@@ -1844,9 +1756,6 @@ msgstr "正在保存预热设置..."
 msgid "Saving settings..."
 msgstr "正在保存设置..."
 
-msgid "Scheduled jobs - "
-msgstr "定时任务 · "
-
 msgid "Search by domain"
 msgstr "按域名搜索"
 
@@ -1897,9 +1806,6 @@ msgstr "服务延迟累计 / 计数"
 
 msgid "Service status"
 msgstr "服务状态"
-
-msgid "Service stopped"
-msgstr "服务已停止"
 
 msgid "Settings"
 msgstr "设置"
@@ -2213,9 +2119,6 @@ msgstr "流量去向"
 msgid "Trigger once manually; the cron schedule is unchanged."
 msgstr "手动触发一次，不改变 cron 计划。"
 
-msgid "Triggered  "
-msgstr "已触发 "
-
 msgid "Triggered download "
 msgstr "已触发下载 "
 
@@ -2314,9 +2217,6 @@ msgstr "上游请求 / 成功"
 
 msgid "Upstream stats (Prometheus-driven)"
 msgstr "上游统计（Prometheus 驱动）"
-
-msgid "Use Refresh to update the status above"
-msgstr "点击“刷新”更新上方状态"
 
 msgid "Use a manual port"
 msgstr "手动指定端口"
@@ -2467,3 +2367,84 @@ msgstr "未知错误"
 
 msgid "unsupported"
 msgstr "不支持"
+
+msgid " (click a domain to view its recorded execution path)"
+msgstr "（点击域名查看其记录的执行路径）"
+
+msgid "Click to view details"
+msgstr "点击查看详细信息"
+
+msgid "Fresh"
+msgstr "新鲜"
+
+msgid "Freshness"
+msgstr "新鲜度"
+
+msgid "Stale"
+msgstr "陈旧"
+
+msgid "View query details"
+msgstr "查看查询详情"
+
+msgid " Restored to  "
+msgstr " 已恢复为 "
+
+msgid " plugins; all actions affect the running process only, not the config file."
+msgstr " 个插件；所有操作仅影响当前运行进程，不改动配置文件。"
+
+msgid " reloaded"
+msgstr " 已重载"
+
+msgid "Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream \"Missing wanted answer\" log branch is actually connected."
+msgstr "恒假：所有引用都被强制为假，于是每一条有应答的查询都会被记为「应答缺目标记录」，用来验证下游「应答缺目标记录」日志分支是否真的接通。"
+
+msgid "Always true: every reference is forced to true, so no reply is ever logged as missing. Use it to confirm a surge of \"Missing wanted answer\" entries was caused by this matcher itself."
+msgstr "恒真：所有引用都被强制为真，于是任何应答都不会被记为「应答缺目标记录」，用来确认「应答缺目标记录」突然增多是否由本匹配器本身造成。"
+
+msgid "Answer completeness matcher"
+msgstr "应答完整性匹配器"
+
+msgid "Cache"
+msgstr "缓存"
+
+msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
+msgstr "检查应答里是否真的含有请求类型（A / AAAA）的记录。仅有 CNAME、NODATA 或 SERVFAIL 都算「没有目标记录」。它只做观测，从不改动应答；一旦落空，配置会记录一条「应答缺目标记录」日志。"
+
+msgid "Delete rule"
+msgstr "删除规则"
+
+msgid "Download and replace"
+msgstr "下载并替换"
+
+msgid "Download and replace all"
+msgstr "全部下载并替换"
+
+msgid "Dynamic rules"
+msgstr "动态规则"
+
+msgid "Fetches the file now and replaces the target only on success; a failed download keeps the existing file."
+msgstr "立即抓取文件，仅在下载成功时替换目标文件；下载失败则保留现有文件。"
+
+msgid "Mode meanings"
+msgstr "各模式含义"
+
+msgid "Normal: judge by the real reply. Use this in production."
+msgstr "正常：按真实应答判定，生产环境请用此模式。"
+
+msgid "Pinning is for troubleshooting only and takes effect at runtime; a service restart or config reload restores normal mode."
+msgstr "固定模式仅用于排查问题，且只在运行时生效；重启服务或重载配置后会恢复为「正常」。"
+
+msgid "Run once"
+msgstr "运行一次"
+
+msgid "Scheduled jobs"
+msgstr "定时任务"
+
+msgid "Set mode"
+msgstr "设置模式"
+
+msgid "Triggered job  "
+msgstr "已触发任务 "
+
+msgid "What this matcher does"
+msgstr "此匹配器的作用"

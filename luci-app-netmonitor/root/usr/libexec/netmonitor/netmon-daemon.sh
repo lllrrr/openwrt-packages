@@ -54,6 +54,12 @@ TMP_DIR=$RUN_DIR/tmp.$$
 PERSIST_DIR=/etc/netmonitor/history
 TAG=netmonitor
 
+# 强制 C locale：curl -w 的浮点输出、awk 的小数解析都依赖 "." 作为小数点。
+# 若系统 locale 被改成逗号小数，time_connect 会变成 "0,012345" 被解析为
+# "0"，所有 TCP 探测统一误报超时/失败。所有命令继承该环境变量。
+LC_ALL=C
+export LC_ALL
+
 # 每个统计段包含的采样点数（段满后固化为一行，便于裁剪与快速聚合）
 CHUNK=60
 # 直方图桶上界（毫秒），共 23 个桶（22 个有限桶 + 1 个溢出桶），用于估算 P50/P95/P99。
@@ -510,10 +516,14 @@ run_check_tcp() {
 		url="http://$tc:$port/"
 
 		# -q                  忽略 ~/.curlrc
+		# -I                  只发 HEAD 请求：TCP 探测只需要握手耗时，若对 HTTP
+		#                     端口发 GET，大响应体会被持续下载到 /dev/null，在高频
+		#                     探测下白耗路由器带宽并占满 -m 预算（表现为探测慢、
+		#                     并发槽被长期占用）。HEAD 只等响应头，握手耗时口径不变。
 		# -m / --connect-timeout  限定整体与握手超时
 		# -w 同时输出 time_connect 与 time_namelookup（秒）：
 		#   curl 的 time_connect 含 DNS，必须减去 time_namelookup 才是纯握手
-		set -- curl -q -s -o /dev/null \
+		set -- curl -q -s -I -o /dev/null \
 			-m "$timeout" --connect-timeout "$timeout" \
 			-w '%{time_connect} %{time_namelookup}'
 		[ -n "$fam_opt" ] && set -- "$@" "$fam_opt"
@@ -606,7 +616,7 @@ run_check_family() {
 	local out="$TMP_DIR/$id.out"
 	local res="$TMP_DIR/$id.res"
 	local cmd=ping
-	local deadline rc parsed lat ok eno sent recv cap
+	local fam_opt='' deadline rc parsed lat ok eno sent recv cap
 
 	# 临时目录已不在时静默跳过。
 	#
@@ -630,19 +640,27 @@ run_check_family() {
 
 	: > "$out"
 
+	# family=ipv4 必须显式传 -4：busybox ping 在双栈域名同时有 A/AAAA 记录时
+	# 默认走 IPv6，不传 -4 会让「强制 IPv4」目标被解析到 AAAA 再超时（实机
+	# www.baidu.com 就是这种形态）。ipv6 优先用系统 ping6 applet，缺失时退回
+	# ping -6；auto 保持系统默认解析顺序。
 	case "$family" in
-		ipv6) command -v ping6 >/dev/null 2>&1 && cmd=ping6 ;;
+		ipv4) fam_opt='-4' ;;
+		ipv6)
+			if command -v ping6 >/dev/null 2>&1; then cmd=ping6
+			else fam_opt='-6'; fi
+			;;
 	esac
 
 	deadline=$((timeout * G_COUNT + 2))
 
 	# 注意：参数通过 "$@" 传递，host 单独加引号，且已校验不以 '-' 开头
 	if [ -n "$iface" ]; then
-		"$cmd" -c "$G_COUNT" -W "$timeout" -w "$deadline" -I "$iface" "$host" > "$out" 2>&1
+		"$cmd" $fam_opt -c "$G_COUNT" -W "$timeout" -w "$deadline" -I "$iface" "$host" > "$out" 2>&1
 	elif [ -n "$source" ]; then
-		"$cmd" -c "$G_COUNT" -W "$timeout" -w "$deadline" -I "$source" "$host" > "$out" 2>&1
+		"$cmd" $fam_opt -c "$G_COUNT" -W "$timeout" -w "$deadline" -I "$source" "$host" > "$out" 2>&1
 	else
-		"$cmd" -c "$G_COUNT" -W "$timeout" -w "$deadline" "$host" > "$out" 2>&1
+		"$cmd" $fam_opt -c "$G_COUNT" -W "$timeout" -w "$deadline" "$host" > "$out" 2>&1
 	fi
 	rc=$?
 
@@ -908,6 +926,12 @@ run_round() {
 			IFS="$TAB" read -r last next plast pok peno sfail sok last_ok total < "$st"
 		fi
 		is_uint "$last" || last=0
+		# 系统时间被向后校准（NTP 回拨）时，旧状态里的 last 会落在未来，
+		# last + iv > now 将永远成立，该目标从此不再被探测（界面显示在线但
+		# 数据永远停在回拨前）。视同未检测过，本轮立即补一次采样。
+		if [ "$last" -gt "$now" ]; then
+			last=0
+		fi
 
 		iv=$(target_interval "$tinterval")
 		if [ $((last + iv)) -gt "$now" ]; then
@@ -956,6 +980,15 @@ collect_results() {
 		IFS="$TAB" read -r lat ok eno sent recv < "$res"
 		rm -f "$res"
 
+		# 结果文件损坏/被截断时兜底成一次明确的失败采样：否则空字段会让
+		# 后续 `[ "$ok" = "1" ]` 走失败分支、却把 eno 写成空串，日志出现
+		# `check failed (errno=)`，状态文件也会落进非法字段。
+		case "$ok" in 0|1) ;; *) ok=0 ;; esac
+		is_uint "$eno" || eno=$E_OTHER
+		is_uint "$sent" || sent=1
+		is_uint "$recv" || recv=0
+		[ "$recv" -gt "$sent" ] && recv="$sent"
+
 		last=0; next=0; plast='-'; pok=0; peno=0; sfail=0; sok=0; last_ok=0; total=0
 		st="$STATE_DIR/$id"
 		if [ -f "$st" ]; then
@@ -1002,7 +1035,9 @@ collect_results() {
 			"$now" "$((now + iv))" "$lat" "$ok" "$eno" "$sfail" "$sok" "$last_ok" "$total" > "$st.tmp" \
 			&& mv -f "$st.tmp" "$st"
 
-		printf '%s\t%s\t%s\t%s\n' "$now" "$lat" "$ok" "$eno" >> "$RING_DIR/$id.tsv"
+		# 环形采样行：t lat ok errno sent recv（后两列供统计页按「包」口径算
+		# 丢包率/在线率；旧版本写入的 4 列行在读取侧按单包探测兼容）。
+		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "$lat" "$ok" "$eno" "$sent" "$recv" >> "$RING_DIR/$id.tsv"
 		trim_ring "$id"
 
 		update_stats "$id" "$now" "$lat" "$ok" "$sent" "$recv"

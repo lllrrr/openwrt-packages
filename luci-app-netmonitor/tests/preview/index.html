@@ -359,7 +359,8 @@ var SOURCES = {
 	'netmonitor.widgets': '/htdocs/luci-static/resources/netmonitor/widgets.js',
 	'netmonitor.icons':   '/htdocs/luci-static/resources/netmonitor/icons.js',
 	'netmonitor.ui':      '/htdocs/luci-static/resources/netmonitor/ui.js',
-	'netmonitor.chart':   '/htdocs/luci-static/resources/netmonitor/chart.js'
+	'netmonitor.chart':   '/htdocs/luci-static/resources/netmonitor/chart.js',
+	'netmonitor.nm-app':  '/htdocs/luci-static/resources/netmonitor/nm-app.js'
 };
 var VIEW_SOURCES = {
 	overview: '/htdocs/luci-static/resources/view/netmonitor/overview.js',
@@ -389,7 +390,7 @@ function fetchText(url) {
 }
 
 function parseRequires(src) {
-	var deps = [], m, re = /^'require\s+([\w.]+)(?:\s+as\s+(\w+))?';/gm;
+	var deps = [], m, re = /^'require\s+([\w.-]+)(?:\s+as\s+(\w+))?';/gm;
 	while ((m = re.exec(src)))
 		deps.push({ mod: m[1], alias: m[2] || m[1].split('.').pop() });
 	return deps;
@@ -404,7 +405,7 @@ function loadModule(name) {
 		var deps = parseRequires(src);
 		var clean = src
 			.replace(/^'use strict';\s*/m, '')
-			.replace(/^'require\s+[\w.]+(?:\s+as\s+\w+)?';/gm, '');
+			.replace(/^'require\s+[\w.-]+(?:\s+as\s+\w+)?';/gm, '');
 		var loads = deps.map(function(d) { return loadModule(d.mod); });
 		return Promise.all(loads).then(function(modules) {
 			var fn = new (Function.bind.apply(Function, [null].concat(deps.map(function(d) { return d.alias; }), [clean])))();

@@ -1326,7 +1326,7 @@ function liveToasts() {
 	 * __exports.Dialogs*= ，与 `__exports.Dialog = Dialog;` 永不匹配 ——
 	 * 这是测试自身的缺陷，不是组件层缺导出。 */
 	check('源码: nm-app 组件层含表单/弹窗原语',
-		['Dialog', 'ConfirmDialog', 'Segmented', 'Field', 'Loading', 'EmptyState', 'toast', 'Dot']
+		['Dialog', 'ConfirmDialog', 'ConfigPanel', 'Segmented', 'Field', 'Loading', 'EmptyState', 'toast', 'Dot']
 			.every((k) => new RegExp('__exports\\.' + k + '\\s*=').test(primMod)),
 		'组件层缺少原语导出');
 	/* v1「控件工厂单一来源」的 v2 等价约束：settings 的表单行必须取组件层
@@ -1343,19 +1343,147 @@ function liveToasts() {
 		/'aria-label'/.test(v2Module('settings')) &&
 		/'aria-invalid'/.test(v2Module('settings')),
 		'settings 缺少 label / aria 关联');
-	/* 真实校验文案是分字段的两条，比旧的单句更严：两个字段各自必须必填。 */
-	check('源码: targets 编辑器走组件层 Dialog',
-		/h\(Dialog\b/.test(v2Module('targets')) &&
+	/* 目标编辑器必须走响应式配置面板 ConfigPanel（PC 右侧抽屉 / 移动端底部弹层），
+	 * 且保留 Field 与分字段校验。 */
+	check('源码: targets 编辑器走组件层响应式 ConfigPanel',
+		/h\(ConfigPanel\b/.test(v2Module('targets')) &&
 		/h\(Field\b/.test(v2Module('targets')) &&
 		!/function\s+Field\s*\(/.test(v2Module('targets')) &&
 		/Name is required/.test(v2Module('targets')) &&
-		/Address is required/.test(v2Module('targets')),
-		'targets 编辑器未走统一 Dialog/Field 或丢失字段校验');
+		/Address is required/.test(v2Module('targets')) &&
+		/dirty:\s*dirty/.test(v2Module('targets')) &&
+		/onRequestClose:\s*requestClose/.test(v2Module('targets')),
+		'targets 编辑器未走 ConfigPanel / Field 或丢失脏状态关闭守卫');
 	check('源码: targets 删除确认带 danger 语义',
 		/h\(ConfirmDialog\b/.test(v2Module('targets')) &&
 		/danger:\s*true/.test(primMod) &&
 		/nm-btn-danger/.test(primMod),
 		'targets 删除未走 danger ConfirmDialog');
+
+	/* ---- 响应式配置弹窗：PC Right Drawer / 移动 Bottom Sheet / 禁止遮罩关闭 / 脏状态确认 ---- */
+	const cfgStart = primMod.indexOf('function ConfigPanel(');
+	const cfgEnd = primMod.indexOf('/* ---------------------------------------------------------------- 进度条', cfgStart);
+	const cfgPanel = (cfgStart >= 0 && cfgEnd > cfgStart) ? stripComments(primMod.slice(cfgStart, cfgEnd)) : '';
+	check('源码: ConfigPanel 定义于组件层',
+		cfgStart >= 0 && cfgPanel.length > 500, '未找到 ConfigPanel 组件实现');
+	check('源码: ConfigPanel 按 768px 断点切换 Right Drawer / Bottom Sheet',
+		/isSheet \? 'is-sheet' : 'is-drawer'/.test(cfgPanel) &&
+		/\(max-width:\s*768px\)/.test(cfgPanel) &&
+		/'nm-panel nm-config-panel '\s*\+\s*\(isSheet \? 'is-sheet' : 'is-drawer'\)/.test(cfgPanel),
+		'ConfigPanel 缺少 768px 响应式形态切换');
+	check('源码: ConfigPanel 遮罩层不挂关闭逻辑（防误触）',
+		cfgPanel.indexOf('e.target === e.currentTarget') < 0 &&
+		/onMouseDown:\s*function\s*\(e\)\s*\{\s*e\.stopPropagation\(\);\s*\}/.test(cfgPanel) &&
+		/onClick:\s*function\s*\(e\)\s*\{\s*e\.stopPropagation\(\);\s*\}/.test(cfgPanel),
+		'ConfigPanel 遮罩存在点击关闭风险');
+	check('源码: ConfigPanel Esc 被拦截且不触发关闭',
+		cfgPanel.indexOf("e.key === 'Escape'") >= 0 &&
+		(function () {
+			const ks = cfgPanel.indexOf('function onKey(e)');
+			const ke = cfgPanel.indexOf("document.addEventListener('keydown'", ks);
+			const kb = (ks >= 0 && ke > ks) ? cfgPanel.slice(ks, ke) : '';
+			return /Escape/.test(kb) && /preventDefault\(\)/.test(kb) && /stopPropagation\(\)/.test(kb) &&
+				!/onRequestClose|onClose/.test(kb);
+		})(),
+		'ConfigPanel Esc 仍然可以关闭面板');
+	check('源码: ConfigPanel 仅由显式关闭按钮调用 onRequestClose',
+		/nm-panel-close/.test(cfgPanel) &&
+		/onClick:\s*function\s*\(\)\s*\{\s*if\s*\(props\.onRequestClose\)\s*props\.onRequestClose\(\);\s*\}/.test(cfgPanel) &&
+		/['"]aria-label['"]:\s*t\('Close'\)/.test(cfgPanel),
+		'ConfigPanel 缺少显式关闭按钮');
+	check('源码: ConfigPanel 处理未保存状态（dirty 标识 + beforeunload）',
+		/Unsaved changes/.test(cfgPanel) &&
+		/onBeforeUnload/.test(cfgPanel) &&
+		/props\.dirty/.test(cfgPanel));
+	check('源码: targets 未保存关闭走二次确认（继续编辑 / 放弃）',
+		/function requestClose\(\)[\s\S]{0,260}?if\s*\(dirty\)\s*setAskDiscard\(true\)/.test(v2Module('targets')) &&
+		/Keep editing/.test(v2Module('targets')) &&
+		/Discard unsaved changes\?/.test(v2Module('targets')) &&
+		/function discardAndClose\(\)/.test(v2Module('targets')) &&
+		/role:\s*'alertdialog'/.test(v2Module('targets')),
+		'targets 配置面板缺少未保存状态二次确认');
+	check('源码: targets 编辑/新增统一走 UCI 事务而非混用私有 RPC',
+		/ed && ed\.id/.test(v2Module('targets')) &&
+		/api\.saveConfig\(ops\)/.test(v2Module('targets')) &&
+		/api\.addSection\('netmonitor',\s*'target',\s*values\)/.test(v2Module('targets')) &&
+		/api\.applyChanges\(\)/.test(v2Module('targets')) &&
+		!/api\.updateTarget\(/.test(v2Module('targets')),
+		'targets 写入链路未统一到 UCI 事务');
+	check('源码: api 对象同时暴露 UCI 事务方法（设置页/目标页不再 TypeError）',
+		(function () {
+			const apiSrc = stripComments(fs.readFileSync(path.join(NET, 'api.js'), 'utf8'));
+			const m = apiSrc.match(/var api = \{[\s\S]*?\n\};/);
+			const block = m ? m[0] : '';
+			return /\bsaveConfig:\s*saveConfig/.test(block) &&
+				/\baddSection:\s*addSection/.test(block) &&
+				/\bapplyChanges:\s*applyChanges/.test(block) &&
+				/\brevertConfig:\s*revertConfig/.test(block);
+		})(),
+		'api.api 缺少 saveConfig/addSection/applyChanges/revertConfig');
+	/* micro runtime 的 h() 必须像 React/Preact 一样把 children 写入
+	 * props.children。否则 Field / Dialog / ConfirmDialog / ConfigPanel 这些
+	 * 通过 props.children 接收插槽内容的函数组件全部空白（真实设备上表单
+	 * 没有输入框、弹窗没有正文）；静态字符串断言看不出这一点，这里直接
+	 * 把源码里的 microH 抽出来执行。 */
+	const _mhStart = appSrcForGuard.indexOf('function microH(');
+	const _mhEnd = _mhStart >= 0 ? appSrcForGuard.indexOf('\n}', _mhStart) : -1;
+	let _microH = null;
+	if (_mhStart >= 0 && _mhEnd > _mhStart) {
+		try {
+			_microH = (new Function(appSrcForGuard.slice(_mhStart, _mhEnd + 2) + '\nreturn microH;'))();
+		} catch (e) { _microH = null; }
+	}
+	const _mhMulti = _microH ? _microH('div', null, 'a', 'b') : null;
+	const _mhSingle = _microH ? _microH('div', null, 'only') : null;
+	check('运行时: microH 将 children 写入 props.children（函数组件插槽不空白）',
+		!!(_mhMulti && _mhMulti.props && Array.isArray(_mhMulti.props.children) &&
+			_mhMulti.props.children.length === 2 && _mhMulti.children.length === 2 &&
+			_mhMulti.props.children[0] === 'a' && _mhMulti.props.children[1] === 'b' &&
+			_mhSingle && _mhSingle.props && _mhSingle.props.children === 'only'),
+		'microH 未把 children 同步到 props，组件层插槽会渲染为空');
+	check('源码: ConfigPanel 自动聚焦优先输入控件而非头部关闭按钮',
+		/var f = node\.querySelector\('input:not\(\[disabled\]\):not\(\[type="checkbox"\]\), select:not\(\[disabled\]\), textarea:not\(\[disabled\]\)'\);/.test(cfgPanel) &&
+		/if \(!f\) f = node\.querySelector\('button:not\(\[disabled\]\)/.test(cfgPanel),
+		'ConfigPanel 聚焦选择器把关闭按钮排在输入框之前');
+	check('CSS v2: 响应式配置面板样式齐备（Drawer / Sheet / 关闭按钮 / 确认条）',
+		(function () {
+			const cssV2 = fs.readFileSync(path.join(NET, 'components.css'), 'utf8');
+			return /\.nm-panel\.is-drawer/.test(cssV2) &&
+				/\.nm-panel\.is-sheet/.test(cssV2) &&
+				/\.nm-panel-close/.test(cssV2) &&
+				/\.nm-confirm-banner/.test(cssV2) &&
+				/@media \(max-width:\s*768px\)[\s\S]{0,400}?\.nm-panel\.is-sheet/.test(cssV2);
+		})(),
+		'components.css 缺少配置面板响应式/关闭/确认样式');
+	check('CSS v2: 覆盖旧 style.css 的 .nm-panel.is-drawer（opacity / 宽度 / 位移）',
+		(function () {
+			const cssV2 = stripComments(fs.readFileSync(path.join(NET, 'components.css'), 'utf8'));
+			const drawer = cssV2.match(/\.nm-panel\.is-drawer\s*\{[^}]*\}/);
+			const open = cssV2.match(/\.nm-dlg-mask\.is-on\s+\.nm-panel\.is-drawer\s*\{[^}]*\}/);
+			const openSheet = cssV2.match(/\.nm-dlg-mask\.is-on\s+\.nm-panel\.is-sheet\s*\{[^}]*\}/);
+			return !!drawer && /opacity:\s*0/.test(drawer[0]) && /transform:\s*translateX\(100%\)/.test(drawer[0]) &&
+				!!open && /opacity:\s*1/.test(open[0]) && /translateX\(0\)/.test(open[0]) &&
+				!!openSheet && /opacity:\s*1/.test(openSheet[0]);
+		})(),
+		'旧 style.css 的 .nm-panel.is-drawer opacity:0 会压住 v2 面板（实机遮罩变暗但抽屉不可见）');
+	check('CSS: 页面入场动画不保留 fill-mode（避免层叠上下文压住主题顶栏下的关闭按钮）',
+		(function () {
+			const base = stripComments(fs.readFileSync(path.join(NET, 'base.css'), 'utf8'));
+			const m = base.match(/\.nm-page-enter\s*\{[^}]*\}/);
+			return !!m && !/\b(both|forwards)\b/.test(m[0]) && /animation:\s*nm-fade-in/.test(m[0]);
+		})(),
+		'.nm-page-enter 的 fill-mode:both 会持续创建层叠上下文，实机抽屉关闭按钮被主题顶栏遮挡');
+	check('后端: 分位数夹回原始 [min, max] 区间',
+		(function () {
+			const src = stripComments(fs.readFileSync(path.join(ROOT, 'root/usr/share/rpcd/ucode/luci.netmonitor'), 'utf8'));
+			return /function clampRange\(/.test(src) &&
+				/p50 = clampRange\(p50, st\.min, st\.max\)/.test(src) &&
+				/p95 = clampRange\(p95, st\.min, st\.max\)/.test(src) &&
+				/p99 = clampRange\(p99, st\.min, st\.max\)/.test(src) &&
+				/p50 = clampRange\(p50, mn, mx\)/.test(src) &&
+				/p95 = clampRange\(p95, mn, mx\)/.test(src);
+		})(),
+		'分位数桶内插值缺少 [min,max] 夹取，小样本会出现 P50 < min 或 P95 > max');
 
 	/* overview 的 v1 断言逐条对应 v2 实现：在飞请求 / 失败保留旧帧 /
 	 * 首屏加载占位 / 刷新指示 / 加载占位样式，语义一致，只是落在 nm-app 上。 */
@@ -1406,6 +1534,52 @@ function liveToasts() {
 		/prefers-reduced-motion[\s\S]{0,600}?\.nm-spin/.test(css2));
 	check('CSS: 遮罩模糊有不支持时的回退',
 		/@supports not \(backdrop-filter/.test(css2));
+}
+
+/* ---- G2. 主题跟随 / 缓存戳 / 移动端卡片降级 ---- */
+{
+	const commonSrc = stripComments(fs.readFileSync(path.join(NET, 'common.js'), 'utf8'));
+	const baseCss = stripComments(fs.readFileSync(path.join(NET, 'base.css'), 'utf8'));
+	const tokensCss = stripComments(fs.readFileSync(path.join(NET, 'tokens.css'), 'utf8'));
+	const compCss = stripComments(fs.readFileSync(path.join(NET, 'components.css'), 'utf8'));
+	const appSrc = stripComments(fs.readFileSync(path.join(NET, 'nm-app.js'), 'utf8'));
+
+	check('资源加载: CSS 注入统一带版本缓存戳（ASSET_VERSION + LuCI resource_version）',
+		/var ASSET_VERSION = '[^']+'/.test(commonSrc) &&
+		/'v=' \+ encodeURIComponent\(ver\)/.test(commonSrc) &&
+		/L\.env\.resource_version/.test(commonSrc),
+		'CSS 注入缺少版本查询串，升级后浏览器会继续使用旧样式缓存');
+	check('主题: tokens.css 用显式 data-darkmode 深色 token 覆盖（兼容 csstidy 压缩）并带系统偏好兜底',
+		/html\[data-darkmode="true"\]\s*\{\s*color-scheme:\s*dark;/.test(tokensCss) &&
+		/html\[data-darkmode="false"\]\s*\{\s*color-scheme:\s*light;/.test(tokensCss) &&
+		/html\[data-darkmode="true"\] \.nm-root[\s\S]*?--nm-text-primary:\s*#E6EDF7;/.test(tokensCss) &&
+		/@media \(prefers-color-scheme: dark\)/.test(tokensCss) &&
+		!/@supports/.test(tokensCss) && !/light-dark\(/.test(tokensCss),
+		'主题变量没有响应 Vantage data-darkmode 显式切换，或用了会被 csstidy 剥离的 @supports/light-dark()');
+	check('移动端: 分段控件在卡片内等分收缩，禁止横向溢出',
+		/\.nm-root \.nm-seg \.nm-seg-item\s*\{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*0;/.test(compCss),
+		'卡片内分段控件可能在窄屏横向溢出');
+	check('主题: 页面背景优先使用主题变量 --bg / --background-color，再回退插件 token',
+		/background-color:\s*var\(--bg,\s*var\(--background-color,\s*var\(--nm-bg-base\)\)\)/.test(baseCss) &&
+		/\.nm-root\s*\{[^}]*background-color/.test(baseCss));
+	check('移动端: 表格仅在有卡片替代时隐藏，避免空白',
+		/\.nm-table-box\.nm-table-desktop/.test(compCss) &&
+		/\.nm-targets-table-card/.test(compCss) &&
+		/\.nm-history-table-card/.test(compCss) &&
+		!/@media \(max-width:\s*768px\)\s*\{\s*\.nm-table-box\s*\{\s*display:\s*none;/.test(compCss),
+		'全局隐藏 .nm-table-box 会让目标/历史/区域明细在移动端变成空白');
+	check('移动端: 图表/迷你折线不再被 220px min-height 撑出空白',
+		/\.nm-chart-box\s*\{[^}]*min-height:\s*0/.test(compCss));
+	check('移动端: 目标管理渲染卡片列表（默认目标可见）',
+		/nm-targets-cards/.test(appSrc) && /nm-target-item-actions/.test(appSrc) &&
+		/nm-hist[o]ry-cards/.test(appSrc) && /nm-region-cards/.test(appSrc),
+		'目标/历史/区域缺少移动端卡片列表');
+	check('区域页: 请求 spark 数据并渲染移动端明细卡片',
+		/usePoll\(apiGetStatus\(true\),\s*5,\s*hostRef,\s*true\)/.test(appSrc) &&
+		/function detailCards/.test(appSrc));
+	check('概览: 丢包率 KPI 不再重复拼接百分号',
+		/kpi\(t\('Packet loss'\),\s*percent\(overall\.loss\),\s*''\)/.test(appSrc) &&
+		!/kpi\(t\('Packet loss'\),\s*percent\(overall\.loss\),\s*'%'\)/.test(appSrc));
 }
 
 /* ---- H. i18n：新增文案入模版与译文 ---- */

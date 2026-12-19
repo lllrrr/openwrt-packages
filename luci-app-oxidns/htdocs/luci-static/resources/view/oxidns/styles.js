@@ -3,92 +3,58 @@
 /*
  * Single stylesheet entry point for the OxiDNS views.
  *
- * All OxiDNS-specific CSS lives here; inject() is idempotent and can be
- * called by any view. Every rule is scoped under `.oxidns-ui`, which is
- * applied to each view root, so the dark "signal console" skin never leaks
+ * Layout + data-visualisation CSS only. OxiDNS deliberately uses the active
+ * LuCI theme for all chrome (background, panels, controls, form fields) by
+ * binding its design tokens to LuCI's native CSS custom properties. There is
+ * no separate dark "signal console" skin and no opaque page canvas, so views
+ * inherit the router theme (bootstrap / openwrt2020 / …) exactly like stock
+ * LuCI pages and can never paint over the sticky navbar dropdown.
+ *
+ * inject() is idempotent; scope() marks a view root with `.oxidns-ui`. Every
+ * rule is scoped under that class so the data-visualisation layer cannot leak
  * into the surrounding LuCI theme or other pages.
  *
- * Design tokens (see design note in project memory):
- *   canvas #0b1220 · surface #131f30 · surface-2 #182639 · line #24344a
- *   ink #e9f0f8 · mute #91a6c0 · faint #6c819d
- *   oxy #3dd9c4 (domestic / cache-hit / live) · its -dim = upstream request
- *   warm #f6a45b (abroad) · its -dim = upstream request
- *   quiet #7c90aa (other) · alert #ff7a90 (blocked sentinel)
- * Numbers use a monospace stack with tabular figures; semantic colour pairs
- * are light=dark = cache hit/request so the hue itself carries meaning.
+ * Tokens map onto LuCI theme variables (fallbacks only for very old themes):
+ *   --ox-canvas / surface / surface-2 / line → background/border colors
+ *   --ox-ink / mute / faint                  → text colors
+ *   --ox-oxy (teal) = domestic / cache-hit / live
+ *   --ox-warm (amber) = abroad ; --ox-alert = blocked sentinel
+ * Chart hues (oxy/warm/violet/…) carry semantic meaning and stay fixed.
  */
 
 var STYLE_ID = 'oxidns-view-styles';
 
 var STYLES_CSS = [
-	/* ===== token scope ===== */
-	'.oxidns-ui{--ox-canvas:#0b1220;--ox-surface:#131f30;--ox-surface-2:#182639;--ox-line:#24344a;' +
-		'--ox-ink:#e9f0f8;--ox-mute:#91a6c0;--ox-faint:#6c819d;' +
-		'--ox-oxy:#3dd9c4;--ox-oxy-dim:#1c6f6a;--ox-warm:#f6a45b;--ox-warm-dim:#985f32;' +
-		'--ox-quiet:#7c90aa;--ox-alert:#ff7a90;' +
+	/* ===== token scope: bind to the active LuCI theme =====
+	 * var() fallbacks cover themes that do not export the bootstrap tokens.
+	 * No opaque background is set here: the router theme owns the canvas. */
+	'.oxidns-ui{--ox-canvas:var(--background-color-high,#fff);' +
+		'--ox-surface:var(--background-color-medium,#fff);--ox-surface-2:var(--background-color-low,#f5f5f5);' +
+		'--ox-line:var(--border-color-medium,#ccc);' +
+		'--ox-ink:var(--text-color-high,#222);--ox-mute:var(--text-color-medium,#555);' +
+		'--ox-faint:var(--text-color-low,#888);' +
+		'--ox-oxy:#0b8f80;--ox-oxy-dim:#1c6f6a;--ox-warm:#b5651d;--ox-warm-dim:#985f32;' +
+		'--ox-quiet:#6c757d;--ox-alert:var(--error-color-high,#c62828);' +
 		'--ox-mono:"SF Mono",ui-monospace,"JetBrains Mono","Cascadia Code",Consolas,monospace;' +
-		'color:var(--ox-ink);font-family:inherit;line-height:1.5}',
+		'color:inherit;font-family:inherit;line-height:1.5}',
 	'.oxidns-ui *{box-sizing:border-box}',
 
-	/* ===== page canvas ===== */
-	'.oxidns-ui{background:var(--ox-canvas);border:1px solid var(--ox-line);border-radius:10px;padding:20px 22px 26px;margin:6px 0 18px}',
-	'.oxidns-ui .cbi-map,.oxidns-ui .oxidns-tab-group,.oxidns-ui>[data-tab]{background:transparent;border:0;margin:0;padding:0}',
+	/* ===== page canvas: fully inherited from LuCI ===== */
+	'.oxidns-ui .cbi-map,.oxidns-ui .oxidns-tab-group,.oxidns-ui>[data-tab]{margin:0;padding:0}',
 
-	/* ===== app shell: brand bar + workspace nav + status strip ===== */
-	'.oxidns-ui .ox-shell{margin:-6px -8px 0}',
-	'.oxidns-ui .ox-shell-top{display:flex;align-items:center;justify-content:space-between;gap:16px;' +
-		'flex-wrap:wrap;padding:2px 2px 14px;border-bottom:1px solid var(--ox-line)}',
-	'.oxidns-ui .ox-shell-brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}',
-	'.oxidns-ui .ox-shell-logo{display:inline-flex;align-items:center;gap:9px;text-decoration:none}',
-	'.oxidns-ui .ox-shell-logo-mark{display:inline-flex;align-items:center;justify-content:center;' +
-		'width:30px;height:30px;border-radius:8px;font-size:16px;font-weight:700;' +
-		'color:var(--ox-canvas);background:linear-gradient(135deg,var(--ox-oxy),#2aa8b8)}',
-	'.oxidns-ui .ox-shell-logo-text{font-size:16px;font-weight:700;letter-spacing:.02em;color:var(--ox-ink)}',
-	'.oxidns-ui .ox-shell-brand-sep{width:1px;height:22px;background:var(--ox-line)}',
-	'.oxidns-ui .ox-shell-brand-title{display:flex;flex-direction:column;line-height:1.25}',
-	'.oxidns-ui .ox-shell-brand-eyebrow{font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--ox-faint)}',
-	'.oxidns-ui .ox-shell-brand-current{font-size:13.5px;font-weight:600;color:var(--ox-ink)}',
-	'.oxidns-ui .ox-shell-status{display:flex;align-items:center;gap:9px;margin-left:6px}',
-	'.oxidns-ui .ox-shell-status-label{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ox-faint)}',
-	'.oxidns-ui .ox-shell-status-pill{font-family:var(--ox-mono);font-size:11px;padding:4px 10px;border-radius:999px;' +
-		'border:1px solid var(--ox-line);color:var(--ox-mute);background:var(--ox-surface-2);white-space:nowrap}',
-	'.oxidns-ui .ox-shell-status-pill.tone-good{color:var(--ox-oxy);border-color:rgba(61,217,196,.35);background:rgba(61,217,196,.08)}',
-	'.oxidns-ui .ox-shell-status-pill.tone-warn{color:var(--ox-warm);border-color:rgba(246,164,91,.35);background:rgba(246,164,91,.08)}',
-	'.oxidns-ui .ox-shell-status-pill.tone-bad{color:var(--ox-alert);border-color:rgba(255,122,144,.35);background:rgba(255,122,144,.08)}',
-	'.oxidns-ui .ox-shell-strip{display:flex;gap:10px;flex-wrap:wrap}',
-	'.oxidns-ui .ox-shell-metric{display:flex;flex-direction:column;gap:2px;min-width:80px;' +
-		'padding:6px 12px;border:1px solid var(--ox-line);border-radius:7px;background:var(--ox-surface)}',
-	'.oxidns-ui .ox-shell-metric-label{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ox-faint)}',
-	'.oxidns-ui .ox-shell-metric-value{font-family:var(--ox-mono);font-size:12px;color:var(--ox-ink);white-space:nowrap}',
-	'.oxidns-ui .ox-shell-metric-action{justify-content:center;min-width:0;align-self:stretch}',
-	'.oxidns-ui .ox-shell-refresh{align-self:center;height:28px;padding:4px 12px;white-space:nowrap;' +
-		'font-size:11px;line-height:1.2}',
+	/* ===== app shell: plain in-flow container, no brand bar / status strip =====
+	 * The former brand bar and global status strip were removed. Views render
+	 * their own native LuCI headings and (on Runtime) their own status panel.
+	 * wrap() only scopes content, so there is no floating/sticky layer that
+	 * could ever paint over the sticky navbar dropdown. */
+	'.oxidns-ui .ox-shell{margin:0;position:static !important;z-index:auto !important}',
 	'.oxidns-ui .ox-shell-main{min-width:0}',
-	'.oxidns-ui .ox-shell-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;' +
-		'margin-top:22px;padding-top:12px;border-top:1px solid var(--ox-line);' +
-		'font-size:10.5px;color:var(--ox-faint)}',
-	'.oxidns-ui .ox-shell-footer-sep{opacity:.6}',
 
-	/* ===== tab bar (LuCI cbi-tabmenu) ===== */
-	'.oxidns-ui .cbi-tabmenu{display:flex;flex-wrap:wrap;gap:2px;border:0;border-bottom:1px solid var(--ox-line);' +
-		'background:transparent;padding:0;margin:0 0 18px;list-style:none}',
-	'.oxidns-ui .cbi-tabmenu>li{margin:0;padding:0;border:0;background:transparent}',
-	'.oxidns-ui .cbi-tabmenu>li>a{display:block;font-size:12px;letter-spacing:.04em;' +
-		'color:var(--ox-mute);background:transparent;border:0;border-bottom:2px solid transparent;' +
-		'padding:6px 12px 8px;margin:0 -1px 0 0;text-decoration:none;transition:color .15s,border-color .15s}',
-	'.oxidns-ui .cbi-tabmenu>li>a:hover{color:var(--ox-ink);background:transparent}',
-	'.oxidns-ui .cbi-tabmenu>li.cbi-tab>a{color:var(--ox-ink);border-bottom-color:var(--ox-oxy);background:transparent}',
-	'.oxidns-ui .cbi-tabmenu>li.cbi-tab-disabled>a{color:var(--ox-faint);background:transparent}',
+	/* ===== tab bar, headings and cbi-section are LuCI-native =====
+	 * No overrides here: tabs, titles and section panels render exactly as the
+	 * active router theme defines them (see cascade.css). */
 
-	/* ===== headings ===== */
-	'.oxidns-ui h1,.oxidns-ui h2{font-size:19px;font-weight:600;letter-spacing:-.01em;margin:0 0 6px;color:var(--ox-ink)}',
-	'.oxidns-ui h3{font-size:15px;font-weight:600;margin:0 0 10px;color:var(--ox-ink)}',
-	'.oxidns-ui .cbi-map-descr,.oxidns-ui .cbi-section-descr{color:var(--ox-mute);font-size:12px;line-height:1.6;margin:0 0 16px}',
-
-	/* ===== section label / blocks ===== */
-	'.oxidns-ui .cbi-section{border:1px solid var(--ox-line);border-radius:9px;background:var(--ox-surface);' +
-		'padding:16px 18px;margin:0 0 14px}',
-	'.oxidns-ui .cbi-section>h3:first-child{margin-top:0}',
+	/* ===== section label for metric groups ===== */
 	'.oxidns-ui .metric-section{margin:22px 0 10px;font-size:11px;font-weight:500;letter-spacing:.16em;' +
 		'color:var(--ox-faint);text-transform:none}',
 
@@ -133,7 +99,7 @@ var STYLES_CSS = [
 	'.oxidns-ui .health-chip-ok{background:rgba(61,217,196,.09);color:var(--ox-oxy);border-color:rgba(61,217,196,.22)}',
 	'.oxidns-ui .health-chip-fail{background:rgba(255,122,144,.1);color:var(--ox-alert);border-color:rgba(255,122,144,.24)}',
 	'.oxidns-ui .health-reason{font-size:10.5px;color:var(--ox-mute);margin-left:8px}',
-	'.oxidns-ui .badge-repeat{background:rgba(139,92,246,.1);color:#b79bff;border-color:rgba(139,92,246,.26)}',
+	'.oxidns-ui .badge-repeat{background:rgba(139,92,246,.1);color:#6d28d9;border-color:rgba(139,92,246,.26)}',
 	'.oxidns-ui .route-badge{display:inline-flex;align-items:center;font-family:var(--ox-mono);' +
 		'font-size:10px;letter-spacing:.03em;padding:2px 7px;border-radius:3px;border:1px solid transparent;white-space:nowrap}',
 	'.oxidns-ui .metric-card-repeat{border-color:rgba(139,92,246,.34)}',
@@ -271,36 +237,20 @@ var STYLES_CSS = [
 	'.oxidns-ui .metric-fold summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--ox-ink)}',
 	'.oxidns-ui .metric-fold .metric-grid{margin-top:12px}',
 
-	/* ===== forms (settings / config / hijack / prewarm) ===== */
-	'.oxidns-ui .cbi-value{border:0;border-bottom:1px solid var(--ox-line);padding:12px 0;align-items:flex-start}',
-	'.oxidns-ui .cbi-value:last-child{border-bottom:0}',
-	'.oxidns-ui .cbi-value-title,.oxidns-ui .oxidns-field-label{color:var(--ox-ink);font-size:12.5px;font-weight:500}',
-	'.oxidns-ui .cbi-value-description,.oxidns-ui .oxidns-field-hint{color:var(--ox-faint);font-size:11px;line-height:1.55;margin-top:4px}',
-	'.oxidns-ui input[type=text],.oxidns-ui input[type=password],.oxidns-ui input[type=number],' +
-		'.oxidns-ui select,.oxidns-ui textarea,.oxidns-ui .cbi-input-text,.oxidns-ui .cbi-input-select,' +
-		'.oxidns-ui .cbi-input-textarea,.oxidns-ui .oxidns-mono-input{' +
-		'background:var(--ox-surface-2)!important;color:var(--ox-ink)!important;' +
-		'border:1px solid var(--ox-line)!important;border-radius:6px;padding:7px 10px;font-size:12.5px}',
-	'.oxidns-ui input:focus,.oxidns-ui select:focus,.oxidns-ui textarea:focus{' +
-		'outline:2px solid var(--ox-oxy)!important;outline-offset:1px;border-color:var(--ox-oxy)!important}',
-	'.oxidns-ui input[type=checkbox],.oxidns-ui input[type=radio]{accent-color:var(--ox-oxy)}',
-	'.oxidns-ui label{color:var(--ox-ink)}',
+	/* ===== forms (settings / config / hijack / prewarm) =====
+	 * Inputs, selects, checkboxes and buttons are left to the active LuCI theme.
+	 * We only size our own labels/hints; no background/colour overrides. */
+	'.oxidns-ui .cbi-value{align-items:flex-start}',
+	'.oxidns-ui .cbi-value-title,.oxidns-ui .oxidns-field-label{font-size:12.5px;font-weight:500}',
+	'.oxidns-ui .cbi-value-description,.oxidns-ui .oxidns-field-hint{font-size:11px;line-height:1.55;margin-top:4px;opacity:.8}',
+	'.oxidns-ui .oxidns-mono-input{font-family:var(--ox-mono)}',
 
-	/* ===== buttons ===== */
-	'.oxidns-ui .btn,.oxidns-ui .cbi-button{font-size:12px;border-radius:6px;padding:6px 12px;' +
-		'border:1px solid var(--ox-line);background:var(--ox-surface-2);color:var(--ox-mute);' +
-		'text-decoration:none;display:inline-block;transition:color .15s,border-color .15s,background .15s}',
-	'.oxidns-ui .btn:hover,.oxidns-ui .cbi-button:hover{color:var(--ox-ink);border-color:var(--ox-oxy);background:rgba(61,217,196,.06)}',
-	'.oxidns-ui .cbi-button-action,.oxidns-ui .cbi-button-positive{color:var(--ox-oxy);border-color:rgba(61,217,196,.34)}',
-	'.oxidns-ui .cbi-button-negative{color:var(--ox-alert);border-color:rgba(255,122,144,.34)}',
-	'.oxidns-ui .cbi-button-neutral{color:var(--ox-mute)}',
+	/* ===== buttons: layout only, native theme look ===== */
 	'.oxidns-ui .cbi-button-row,.oxidns-ui .oxidns-button-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}',
 	'.oxidns-ui .oxidns-service-links{align-items:center;gap:12px}',
+	'.oxidns-ui .btn.is-busy,.oxidns-ui .cbi-button.is-busy{opacity:.6;cursor:progress}',
 
 	/* ===== alerts / status ===== */
-	'.oxidns-ui .alert-message{border-radius:7px;padding:10px 14px;font-size:12px;margin:10px 0;border:1px solid var(--ox-line);background:var(--ox-surface-2)}',
-	'.oxidns-ui .alert-message.error{color:var(--ox-alert);border-color:rgba(255,122,144,.3);background:rgba(255,122,144,.07)}',
-	'.oxidns-ui .alert-message.info{color:var(--ox-oxy);border-color:rgba(61,217,196,.3);background:rgba(61,217,196,.07)}',
 	'.oxidns-ui .oxidns-status{margin-top:12px}',
 
 	/* ===== shared field primitives ===== */
@@ -369,12 +319,7 @@ var STYLES_CSS = [
 	'.oxidns-ui .oxidns-link-table td{padding:6px 8px;font-size:11.5px}',
 	'.oxidns-ui .oxidns-clickable{cursor:pointer}',
 	'.oxidns-ui .oxidns-clickable:hover td{background:rgba(61,217,196,.06)}',
-	'.oxidns-ui .ox-split-row.open td{background:rgba(61,217,196,.07)}',
-	'.oxidns-ui .ox-split-chev{display:inline-block;color:var(--ox-oxy);font-size:10px;width:10px}',
-	'.oxidns-ui .ox-split-detail-row td,.oxidns-ui .ox-split-detail{padding:0}',
-	'.oxidns-ui .ox-split-detail{padding:10px 14px;background:var(--ox-surface-2);' +
-		'border-left:2px solid var(--ox-oxy)}',
-	'.oxidns-ui .ox-split-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}',
+	'.oxidns-ui .ox-analysis-range{margin:0 0 12px}',
 	'.oxidns-ui .oxidns-hint{color:var(--ox-faint);font-size:11px;white-space:nowrap}',
 	'.oxidns-ui .oxidns-xs{padding:3px 8px;font-size:11px}',
 	'.oxidns-ui .oxidns-cluster{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}',
@@ -407,24 +352,28 @@ var STYLES_CSS = [
 	'.oxidns-ui .oxidns-step-tag{color:var(--ox-oxy)}',
 	'.oxidns-ui .oxidns-step-outcome{margin-left:auto;color:var(--ox-mute)}',
 	/* ===== plugin runtime control ===== */
-	'.oxidns-ui .oxidns-plugins>.metric-panel{margin-bottom:12px}',
-	'.oxidns-ui .oxidns-cp-status{margin-bottom:12px}',
-	'.oxidns-ui .oxidns-cp-body{display:flex;flex-direction:column;gap:6px}',
-	'.oxidns-ui .oxidns-cp-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--ox-line)}',
+	'.oxidns-ui .oxidns-plugins{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;align-items:start}',
+	'.oxidns-ui .oxidns-cp-status{grid-column:1/-1;margin-bottom:0}',
+	'.oxidns-ui .oxidns-cp-panel{margin:0;display:flex;flex-direction:column}',
+	'.oxidns-ui .oxidns-cp-panel .metric-panel-title{padding-bottom:8px;border-bottom:1px solid var(--ox-line)}',
+	'.oxidns-ui .oxidns-cp-body{display:flex;flex-direction:column;gap:6px;flex:1}',
+	'.oxidns-ui .oxidns-cp-block{display:flex;flex-direction:column;gap:2px}',
+	'.oxidns-ui .oxidns-cp-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--ox-line)}',
 	'.oxidns-ui .oxidns-cp-row:last-child{border-bottom:0}',
-	'.oxidns-ui .oxidns-cp-name{font-family:var(--ox-mono);font-size:12px;flex:1 1 240px;word-break:break-all}',
-	'.oxidns-ui .oxidns-cp-meta{font-size:11px;color:var(--ox-faint);font-family:var(--ox-mono)}',
+	'.oxidns-ui .oxidns-cp-name{font-family:var(--ox-mono);font-size:12px;flex:1 1 200px;word-break:break-all;color:var(--ox-ink)}',
+	'.oxidns-ui .oxidns-cp-meta{font-size:11px;color:var(--ox-faint);font-family:var(--ox-mono);margin-left:auto}',
+	'.oxidns-ui .oxidns-cp-row .btn{flex:0 0 auto}',
 	'.oxidns-ui .oxidns-cp-actions{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}',
 	'.oxidns-ui .oxidns-cp-rule{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--ox-line);font-size:11.5px}',
+	'.oxidns-ui .oxidns-cp-explain{background:var(--ox-surface-2);border:1px solid var(--ox-line);border-radius:7px;padding:10px 12px;margin-bottom:8px;font-size:11.5px;line-height:1.7;color:var(--ox-mute);display:flex;flex-direction:column;gap:5px}',
+	'.oxidns-ui .oxidns-cp-explain-title{font-size:11px;font-weight:600;color:var(--ox-oxy);margin-top:2px}',
 	/* ===== responsive ===== */
 	'@media (max-width:900px){' +
-		'.oxidns-ui{padding:16px 14px 20px}' +
-		'.oxidns-ui .ox-shell-top{align-items:flex-start}' +
 		'.oxidns-ui .metric-panels,.oxidns-ui .oxidns-cp__grid,.oxidns-ui .oxidns-link-grid{grid-template-columns:1fr}' +
+		'.oxidns-ui .oxidns-plugins{grid-template-columns:1fr}' +
 		'.oxidns-ui .region-splits{grid-template-columns:1fr}' +
 		'.oxidns-ui .oxidns-cp__fields{grid-template-columns:1fr}}',
 	'@media (max-width:600px){' +
-		'.oxidns-ui{padding:14px 10px 18px}' +
 		'.oxidns-ui .metric-grid,.oxidns-ui .metric-fold .metric-grid{grid-template-columns:minmax(0,1fr)}' +
 		'.oxidns-ui .all-metrics-search{max-width:100%}' +
 		'.oxidns-ui .domain-filters{align-items:stretch}' +

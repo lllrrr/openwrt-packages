@@ -184,8 +184,18 @@ while true; do
   set -- $cur
   crx=$1; ctx=$2
 
-  drx=$(( (crx - prx) / dt ))
-  dtx=$(( (ctx - ptx) / dt ))
+  # sleep 1 循环下，字节差就是约 1 秒的量，速率分母固定为 1。
+  # 不能用 date +%s 的整秒差 dt 做除数：跨秒抖动会让 dt 在 1/2 之间跳变，
+  # dt=2 时把速率腰斩（图表出现周期性深谷）。
+  # dt>=3 说明进程被挂起或时钟跳变，该点不可信，跳过并同步基线避免连续跳过。
+  if [ "$dt" -ge 3 ]; then
+    prev=$cur
+    prev_ts=$now
+    continue
+  fi
+
+  drx=$(( crx - prx ))
+  dtx=$(( ctx - ptx ))
   [ "$drx" -lt 0 ] && drx=0
   [ "$dtx" -lt 0 ] && dtx=0
 

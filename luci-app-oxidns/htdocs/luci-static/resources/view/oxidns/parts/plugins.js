@@ -11,6 +11,11 @@
  * availability is derived from the live configuration's plugin types and
  * confirmed by probing the corresponding runtime endpoint, so a core build
  * that lacks an endpoint simply hides the control instead of failing on click.
+ *
+ * NOTE: wording must describe what the ACTION actually does to the runtime,
+ * not the plugin category. In particular the download action replaces the
+ * target file only on success, and the cron action runs a job once without
+ * touching its schedule — neither is a "prewarm".
  */
 
 var callConfigRead = rpc.declare({
@@ -34,6 +39,20 @@ var PROVIDER_TYPES = {
 	geosite: 1, geoip: 1, domain_set: 1, dynamic_domain_set: 1,
 	adguard_rule: 1, hosts: 1
 };
+
+/* Human-readable Chinese names for each runtime action. Kept in one place so
+ * the button, the progress line and the result line always agree. */
+var ACTION_LABELS = {
+	download: _('Download and replace'),
+	cron_run: _('Run once'),
+	reload: _('Hot reload'),
+	mode: _('Set mode'),
+	rules_set: _('Add rule'),
+	rules_del: _('Delete rule'),
+	rules_clear: _('Clear rules')
+};
+
+function actionLabel(action) { return ACTION_LABELS[action] || action; }
 
 var pluginListPromise = null;
 
@@ -149,7 +168,7 @@ function unwrap(res, name) {
 }
 
 function panel(title, note, kids) {
-	return E('div', { 'class': 'metric-panel' }, [
+	return E('div', { 'class': 'metric-panel oxidns-cp-panel' }, [
 		E('div', { 'class': 'metric-panel-title' }, title),
 		E('div', { 'class': 'oxidns-cp-body' }, kids),
 		note ? E('div', { 'class': 'metric-note' }, note) : null
@@ -157,7 +176,7 @@ function panel(title, note, kids) {
 }
 
 function btn(label, cls, fn) {
-	return E('button', { 'type': 'button', 'class': 'btn cbi-button ' + (cls || 'cbi-button-neutral'), 'click': fn }, label);
+	return E('button', { 'type': 'button', 'class': 'btn cbi-button ' + (cls || 'cbi-button-neutral'), 'title': label, 'click': fn }, label);
 }
 
 function statusLine(text, kind) {
@@ -183,14 +202,14 @@ function build() {
 	function runMutate(action, tag, extra, message, onDone) {
 		extra = extra || {};
 		var params = [ action, tag, extra.sub, extra.mode, extra.index, extra.rules_text ];
-		notice(_('Running: ') + action + ' (' + tag + ')…', 'info');
+		notice(_('Running: ') + actionLabel(action) + ' (' + tag + ')…', 'info');
 		return callPluginMutate.apply(null, params).then(function(res) {
 			var d = unwrap(res, action);
-			notice(message || (action + _(' Done')) + ' · ' + JSON.stringify(d).slice(0, 160), 'info');
+			notice(message || actionLabel(action) + _(' Done'), 'info');
 			if (onDone) onDone(d);
 			return d;
 		}).catch(function(err) {
-			notice((action + _(' failed: ')) + (err && err.message ? err.message : _('unknown error')), 'error');
+			notice(actionLabel(action) + _(' failed: ') + (err && err.message ? err.message : _('unknown error')), 'error');
 			return null;
 		});
 	}
@@ -219,10 +238,10 @@ function build() {
 				return E('div', { 'class': 'oxidns-cp-row' }, [
 					E('span', { 'class': 'oxidns-cp-name' }, name),
 					E('span', { 'class': 'oxidns-cp-meta' }, (last ? String(last) : _('Not running')) + (ts ? ' · ' + fmtTime(ts) : '')),
-					btn(_('Run now'), 'cbi-button-neutral', function() {
+					btn(_('Run once'), 'cbi-button-neutral', function() {
 						confirmMutate(_('Run job now?'), _('Manually trigger "') + p.tag + ' / ' + name +
 							_(' once; the schedule is unchanged.'), 'cron_run', p.tag,
-							{ 'sub': name }, _('Triggered  ') + name);
+							{ 'sub': name }, _('Triggered job  ') + name);
 					})
 				]);
 			});
@@ -230,7 +249,7 @@ function build() {
 		}).catch(function(err) {
 			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Job status unavailable: ') + (err.message || _('unsupported'))));
 		});
-		return panel(_('Scheduled jobs - ') + p.tag, _('Trigger once manually; the cron schedule is unchanged.'), [ box ]);
+		return panel(_('Scheduled jobs') + ' · ' + p.tag, _('Trigger once manually; the cron schedule is unchanged.'), [ box ]);
 	}
 
 	function downloadBlock(p) {
@@ -242,7 +261,7 @@ function build() {
 				return E('div', { 'class': 'oxidns-cp-row' }, [
 					E('span', { 'class': 'oxidns-cp-name' }, it.url || ('#' + it.index)),
 					E('span', { 'class': 'oxidns-cp-meta' }, it.path || ''),
-					btn(_('Download'), 'cbi-button-neutral', function() {
+					btn(_('Download and replace'), 'cbi-button-neutral', function() {
 						runMutate('download', p.tag, { 'index': it.index }, _('Triggered download ') + (it.url || '#' + it.index));
 					})
 				]);
@@ -251,14 +270,14 @@ function build() {
 			DOM.content(box, [ E('div', { 'class': 'oxidns-cp-row' }, [
 				E('span', { 'class': 'oxidns-cp-name' }, _('Download all')),
 				E('span', { 'class': 'oxidns-cp-meta' }, items.length + _(' items') + (d.running ? _('  - running') : '')),
-				btn(_('Download all'), 'cbi-button-neutral', function() {
+				btn(_('Download and replace all'), 'cbi-button-neutral', function() {
 					runMutate('download', p.tag, {}, _('Triggered download all'));
 				})
 			]) ].concat(rows));
 		}).catch(function(err) {
 			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Download status unavailable: ') + (err.message || _('unsupported'))));
 		});
-		return panel(_('Download - ') + p.tag, _('Fetch Geo and other data files now and replace targets only on success.'), [ box ]);
+		return panel(_('Download') + ' · ' + p.tag, _('Fetches the file now and replaces the target only on success; a failed download keeps the existing file.'), [ box ]);
 	}
 
 	function cacheBlock(p) {
@@ -269,7 +288,7 @@ function build() {
 			E('span', { 'class': 'oxidns-cp-meta' },
 				_('Cache management (browse / delete by domain / flush) is unified under Metrics - Domains - Cache entries'))
 		]);
-		return panel(_('Cache - ') + p.tag, _('This page shows plugin status only; go to Metrics for cache operations.'), [ box ]);
+		return panel(_('Cache') + ' · ' + p.tag, _('This page shows plugin status only; go to Metrics for cache operations.'), [ box ]);
 	}
 
 	function matcherBlock(p) {
@@ -284,7 +303,7 @@ function build() {
 			Object.keys(MODE_LABELS).forEach(function(mode) {
 				row.appendChild(btn(MODE_LABELS[mode], mode === 'normal' ? 'cbi-button-neutral' : 'cbi-button-negative', function() {
 					if (mode === 'normal') {
-						runMutate('mode', p.tag, { 'mode': mode }, p.tag + _(' Restored  ') + MODE_LABELS[mode]);
+						runMutate('mode', p.tag, { 'mode': mode }, p.tag + _(' Restored to  ') + MODE_LABELS[mode]);
 						return;
 					}
 					confirmMutate(_('Pin matcher result?'), _('Pin "') + p.tag + _(' to "') + MODE_LABELS[mode] +
@@ -297,7 +316,20 @@ function build() {
 		}).catch(function(err) {
 			DOM.content(box, E('div', { 'class': 'metric-note' }, _('Matcher mode unavailable: ') + (err.message || _('unsupported'))));
 		});
-		return panel(_('Matcher - ') + p.tag, _('Always-true / always-false are for troubleshooting only; runtime only, restored after reload.'), [ box ]);
+
+		/* has_wanted_answer 的说明与三种模式的具体后果。用一次性说明块常驻展示，
+		 * 避免用户点「恒真/恒假」时不知道会让分流怎样变化。 */
+		var explain = E('div', { 'class': 'oxidns-cp-explain' }, [
+			E('div', { 'class': 'oxidns-cp-explain-title' }, _('What this matcher does')),
+			E('div', {}, _('Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as "no wanted answer". It is observation-only: it never changes the reply; when it misses, the config logs "Missing wanted answer".')),
+			E('div', { 'class': 'oxidns-cp-explain-title' }, _('Mode meanings')),
+			E('div', {}, _('Normal: judge by the real reply. Use this in production.')),
+			E('div', {}, _('Always true: every reference is forced to true, so no reply is ever logged as missing. Use it to confirm a surge of "Missing wanted answer" entries was caused by this matcher itself.')),
+			E('div', {}, _('Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream "Missing wanted answer" log branch is actually connected.'))
+		]);
+		return panel(_('Answer completeness matcher') + ' · ' + p.tag,
+			_('Pinning is for troubleshooting only and takes effect at runtime; a service restart or config reload restores normal mode.'),
+			[ explain, box ]);
 	}
 
 	function rulesBlock(p) {
@@ -370,7 +402,7 @@ function build() {
 		});
 
 		load(undefined, false);
-		return panel(_('Dynamic rules - ') + p.tag, _('Rule changes affect only the runtime set; clearing does not write back to the config file.'), [
+		return panel(_('Dynamic rules') + ' · ' + p.tag, _('Rule changes affect only the runtime set; clearing does not write back to the config file.'), [
 			list, text, E('div', { 'class': 'oxidns-cp-actions' }, [ addBtn, ' ', delBtn, ' ', clearBtn ])
 		]);
 	}
@@ -380,7 +412,7 @@ function build() {
 			E('span', { 'class': 'oxidns-cp-name' }, p.tag),
 			E('span', { 'class': 'oxidns-cp-meta' }, p.type),
 			btn(_('Hot reload'), 'cbi-button-neutral', function() {
-				runMutate('reload', p.tag, {}, p.tag + _(' Reloaded'));
+				runMutate('reload', p.tag, {}, p.tag + _(' reloaded'));
 			})
 		]);
 		return row;
@@ -412,7 +444,7 @@ function build() {
 		if (!sections.length)
 			sections.push(panel(_('Plugin control'), '', [ E('div', { 'class': 'metric-note' }, _('No controllable plugins found in the configuration')) ]));
 
-		DOM.content(status, statusLine(_('Loaded ') + plugins.length + _(' plugins; runtime actions only affect the current process.'), 'info'));
+		notice(_('Loaded ') + plugins.length + _(' plugins; all actions affect the running process only, not the config file.'), 'info');
 		sections.forEach(function(s) { root.appendChild(s); });
 	}).catch(function(err) {
 		notice(_('Config read failed: ') + (err && err.message ? err.message : _('unknown error')), 'error');

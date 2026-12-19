@@ -553,15 +553,18 @@ discover() {
 # explicit policy. The classification dig itself is stamped so cold-expiry
 # never mistakes it for client interest.
 #
-# NOTE on the trailing dot: recorder stores questions_json[].name AND the
-# qname_exact SQL column as FQDN with a trailing dot (name_lc = 'github.com.'),
-# and qname_exact is a byte-exact match. Names here arrive stripped, so we must
-# re-append the dot or the lookup silently returns nothing.
+# NOTE on the trailing dot and on qname_exact: recorder stores
+# questions_json[].name as FQDN with a trailing dot (name_lc = 'github.com.'),
+# and `qname_exact` is the exact FQDN to match (SQL: WHERE name_lc = ?), NOT a
+# boolean flag. Names here arrive stripped, so re-append the dot and pass the
+# FQDN as the value of qname_exact. The old `qname=<fqdn>&qname_exact=true`
+# form made the core match name_lc = 'true' and silently return no records,
+# which classified every domain as abroad.
 is_domestic() {
 	name="$1"
 	keeper_dig A "$name" || return 2
 	fqdn="$name."
-	body="$(api_get "/api/plugins/recorder_main/records?limit=1&qname=$fqdn&qname_exact=true")" || return 2
+	body="$(api_get "/api/plugins/recorder_main/records?limit=1&qname_exact=$fqdn")" || return 2
 	# First numeric top-level record id; avoid the greedy sed that could match
 	# a nested id later in the JSON line.
 	id="$(printf '%s' "$body" | awk '{

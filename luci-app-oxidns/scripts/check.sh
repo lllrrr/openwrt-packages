@@ -199,9 +199,13 @@ grep -q 'oxidns-record-filter' htdocs/luci-static/resources/view/oxidns/metrics.
 grep -q 'addRuleDialog' htdocs/luci-static/resources/view/oxidns/parts/plugins.js
 grep -q 'failureRate' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'function downloadCsv' htdocs/luci-static/resources/view/oxidns/parts/records.js
-# On-demand domain split markers: a clicked domain loads exactly one sample
-# record; the table itself never fans out detail requests.
-grep -q 'function loadDomainSample' htdocs/luci-static/resources/view/oxidns/metrics.js
+# Domain rows open the same detail drawer as cache rows. The drawer fetches
+# one representative record on demand; the aggregate table never fans out.
+grep -q "showRecordDetail({ 'qname': r.key, 'exact': true })" htdocs/luci-static/resources/view/oxidns/metrics.js
+if grep -q 'function loadDomainSample' htdocs/luci-static/resources/view/oxidns/metrics.js; then
+	echo 'metrics.js still has the removed inline split-marker loader' >&2
+	exit 1
+fi
 grep -q 'function routingSteps' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'function routeBadges' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'function setView(id)' htdocs/luci-static/resources/view/oxidns/metrics.js
@@ -211,9 +215,11 @@ if grep -q 'ox-viewsel' htdocs/luci-static/resources/view/oxidns/metrics.js; the
 	exit 1
 fi
 grep -q "tag: 'log_outbound2cn', name: _('Outbound-to-CN')" htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q "class': 'metric-panel-title ox-split-title'" htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q '.oxidns-ui .route-badge{' htdocs/luci-static/resources/view/oxidns/styles.js
-grep -q '.oxidns-ui .ox-split-title{' htdocs/luci-static/resources/view/oxidns/styles.js
+if grep -q 'ox-split-title' htdocs/luci-static/resources/view/oxidns/metrics.js htdocs/luci-static/resources/view/oxidns/styles.js; then
+	echo 'ox-split-title markup/style must stay removed with inline expansion' >&2
+	exit 1
+fi
 grep -q 'core_probe' root/usr/libexec/rpcd/luci.oxidns
 # [Cache filter delete] browser sends only whitelisted fields; rpcd builds the
 # filter body and rejects empty selections before reaching the core.
@@ -266,8 +272,33 @@ if [ -n "${LUCI_RES:-}" ] && command -v node >/dev/null 2>&1; then
 else
 	echo "skip luci-client-check (export LUCI_RES=... to run it against a real LuCI tree)"
 fi
+# The former shell status strip / brand bar and its Refresh button were
+# removed, together with the shell-refresh-check harness that tested them.
+# Optional real-browser guard: no OxiDNS layer becomes a sticky navbar that
+# covers the LuCI dropdown, and the query-stats range selector renders.
+if [ -n "${LUCI_TREE:-}" ] && node -e "require('puppeteer')" >/dev/null 2>&1; then
+	rc=0
+	node scripts/visual-render-check.js . || rc=$?
+	case "$rc" in
+		0) echo "ok   node scripts/visual-render-check.js" ;;
+		2) echo "SKIP visual-render-check: browser/prereq missing" >&2 ;;
+		*) echo "FAIL node scripts/visual-render-check.js" >&2; exit 1 ;;
+	esac
+else
+	echo "skip visual-render-check (needs puppeteer + LUCI_TREE)"
+fi
+# Probe-detail dialogs are appended to document.body, outside the view root.
+# The backdrop must carry the .oxidns-ui scope class or every .oxidns-cp-modal__*
+# rule drops out and the two detail pages render as unstyled text.
+grep -q "'class': 'oxidns-ui oxidns-cp-modal-backdrop'" \
+	htdocs/luci-static/resources/view/oxidns/logs.js || \
+	{ echo "probe detail backdrop lost its .oxidns-ui scope" >&2; exit 1; }
 grep -q '"credentials_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q '"credentials_set"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
+# The legacy "Migrate UCI password" flow is removed from both sides; keep it gone.
+if grep -rq --exclude='check.sh' 'credentials_migrate' root htdocs scripts po; then
+	echo "credentials_migrate RPC must stay removed (frontend + backend)" >&2; exit 1
+fi
 # [Upstream probe] keep parser, RPC, ACL and both UI entry points wired.
 grep -q 'config_upstreams' root/usr/libexec/rpcd/luci.oxidns
 grep -q ',"ttl":' root/usr/libexec/rpcd/luci.oxidns
@@ -2325,14 +2356,24 @@ for DONUT_CSS in '.oxidns-ui .metric-donut{' '.oxidns-ui .donut-track{' \
 		exit 1
 	}
 done
-# Design tokens and the scope function must be present.
-for TOKEN_CSS in '--ox-canvas:#0b1220' '--ox-oxy:#3dd9c4' '--ox-warm:#f6a45b' \
-	'--ox-mono:' 'function scope(node)' 'var STYLES_CSS = ['; do
+# Design tokens and the scope function must be present. Tokens now bind to
+# the active LuCI theme (var(--background-color-*)/var(--text-color-*)) instead
+# of a fixed dark palette, so OxiDNS pages follow the router theme.
+for TOKEN_CSS in '--ox-canvas:var(--background-color-high' \
+	'--ox-oxy:' '--ox-warm:' '--ox-mono:' \
+	'function scope(node)' 'var STYLES_CSS = ['; do
 	grep -qF -- "$TOKEN_CSS" "$STYLES" || {
 		echo "styles.js lost design-system token: $TOKEN_CSS" >&2
 		exit 1
 	}
 done
+# The opaque dark page canvas and the negative top margin are what used to
+# paint the shell banner over the sticky navbar dropdown. Neither may return.
+if grep -qF 'margin:-6px -8px 0' "$STYLES" || \
+   grep -qF 'background:var(--ox-canvas);border:1px solid var(--ox-line)' "$STYLES"; then
+	echo "styles.js regressed to the dark skin / overlapping shell banner" >&2
+	exit 1
+fi
 
 # Runtime plugin control + server-driven domains views (v1.8.1-perf).
 RPCD='root/usr/libexec/rpcd/luci.oxidns'
@@ -2378,19 +2419,18 @@ done
 # workspace key, and the shell must expose all four workspaces.
 SHELL='htdocs/luci-static/resources/view/oxidns/shell.js'
 test -s "$SHELL" || { echo "missing unified shell module" >&2; exit 1; }
-for TOK in 'function wrap(active, content)' \
-	'function buildStatusStrip()' 'function refreshStatus()' \
-	'view.oxidns.styles as styles'; do
+for TOK in 'function wrap(active, content)' 'view.oxidns.styles as styles'; do
 	grep -qF "$TOK" "$SHELL" || { echo "shell.js missing contract: $TOK" >&2; exit 1; }
 done
-# Single navigation: the shell must NOT render a second workspace bar that
-# duplicates the LuCI side menu.
-if grep -qF 'buildNav(' "$SHELL" || grep -qF 'ox-shell-nav' "$SHELL"; then
-	echo "shell.js still renders a duplicate workspace navigation" >&2
-	exit 1
-fi
-for WS in overview metrics logs config; do
-	grep -qF "key: '$WS'" "$SHELL" || { echo "shell.js missing workspace: $WS" >&2; exit 1; }
+# The brand bar + global status strip and their status RPC/refresh were
+# removed. The shell must stay a plain in-flow container: no duplicate nav,
+# no sticky banner that can cover the LuCI navbar dropdown.
+for TOK in 'callStatus' 'buildBrand' 'buildStatusStrip' 'refreshStatus' \
+	'ox-shell-top' 'ox-shell-footer' 'WORKSPACES'; do
+	if grep -qF "$TOK" "$SHELL"; then
+		echo "shell.js still contains removed shell chrome: $TOK" >&2
+		exit 1
+	fi
 done
 # Each top-level view must be wired into the shell under its own workspace key.
 for PAIR in 'overview.js:overview' 'config.js:config' 'logs.js:logs' 'metrics.js:metrics'; do
@@ -2399,10 +2439,17 @@ for PAIR in 'overview.js:overview' 'config.js:config' 'logs.js:logs' 'metrics.js
 	grep -qF "view.oxidns.shell as shell" "$VIEW" || { echo "$FILE not wired to shell" >&2; exit 1; }
 	grep -qF "shell.wrap('$KEY'" "$VIEW" || { echo "$FILE missing shell.wrap('$KEY')" >&2; exit 1; }
 done
-# Shell styles must be present and scoped under the design-system root.
-for CSS in '.oxidns-ui .ox-shell{' \
-	'.oxidns-ui .ox-shell-status-pill{' '.oxidns-ui .ox-shell-footer{'; do
-	grep -qF "$CSS" "$STYLES" || { echo "styles.js lost shell CSS: $CSS" >&2; exit 1; }
+# Shell stays a plain in-flow container pinned to position:static/z-index:auto
+# so no OxiDNS layer can become a second sticky navbar over the LuCI menu.
+grep -qF '.oxidns-ui .ox-shell{margin:0;position:static !important;z-index:auto !important}' "$STYLES" || {
+	echo "styles.js lost the non-sticky shell rule" >&2
+	exit 1
+}
+for DEAD in 'ox-shell-top' 'ox-shell-status' 'ox-shell-footer' 'ox-shell-brand'; do
+	if grep -qF "$DEAD" "$STYLES"; then
+		echo "styles.js still styles removed shell chrome: $DEAD" >&2
+		exit 1
+	fi
 done
 node --check "$SHELL" || { echo "JS syntax error: $SHELL" >&2; exit 1; }
 

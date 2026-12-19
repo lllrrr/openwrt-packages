@@ -19,7 +19,7 @@
 | DNS 劫持 | `Configuration -> DNS Hijack` 一键把 LAN 53 端口重定向到本机 OxiDNS，IPv4/IPv6 全覆盖 | 局域网设备无需改 DNS 即可走 OxiDNS，能看到真实客户端 IP |
 | CodeMirror 编辑器 | 配置页用 YAML 语法高亮编辑器，带行号、内部滚动 | 编辑长配置不跳屏，改配置更直观 |
 | Geo 数据由核心托管 | 配置里的 `download` + `cron` 负责下载与重载，LuCI 不再提供 Geo 页 | 少一个手工入口，也少一个会写同一批文件的后端 |
-| API 凭据托管 | 用户名与密码存 `0600` 凭据文件，脚本注入 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` | UCI 与 YAML 都不放明文，旧密码一键迁移 |
+| API 凭据托管 | 用户名与密码存 `0600` 凭据文件，脚本注入 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` | UCI 与 YAML 都不放明文；旧版 UCI 密码仅作兼容回退，需手动改由凭据文件提供 |
 | 升级自愈 | 内核、WebUI、配置和规则在 sysupgrade 后自动恢复 | 保留配置升级固件后，重装一次插件即可恢复服务 |
 
 ## 页面一览
@@ -86,7 +86,7 @@ Geo 数据不需要在固件里 pin：核心的 `download` 插件每天 03:00 �
 ## 快速开始
 
 1. 按下面的“构建与安装”把插件装进固件或路由器。
-2. 打开 `Services -> OxiDNS -> Configuration -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制（弹窗带“Copy credentials”按钮，直接关闭会提示凭据已作废）并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI；保存/迁移/清除成功后会自动重启正在运行的 OxiDNS 核心，使新凭据立即生效，重启结果在状态栏显示（`core_restart`）。旧版 UCI 密码可用 `Migrate UCI password` 一键迁移并清除（用户名取 UCI `api_user`，默认 `admin`）。
+2. 打开 `Services -> OxiDNS -> Configuration -> Settings` 子标签的 `API credentials`，点 `Generate credentials`，立即复制（弹窗带“Copy credentials”按钮，直接关闭会提示凭据已作废）并保存。凭据写入 `/etc/oxidns/api-auth.env`（权限 `0600`），不会写入 UCI；保存/清除成功后会自动重启正在运行的 OxiDNS 核心，使新凭据立即生效，重启结果在状态栏显示（`core_restart`）。旧版写入 UCI 的明文密码仅作兼容回退，不会再提供迁移入口，请手动改用凭据文件并清空 UCI `api_pass`。
 3. 在 `Configuration -> 配置文件` 子标签按需编辑 `config.yaml`：`Validate` 只校验编辑器内容，`Save` 只写盘（运行中的内核仍用旧配置），`Save & Restart` 写盘并应用（优先走内核 `/api/reload` 原地重载，不断流；仅当 API 不可用时回退到完整重启），`Reload from device` 用设备当前文件覆盖编辑器（有本地修改时会先确认）。若文件在页面打开后被别处改动，冲突弹窗可用“从设备重新加载”放弃本地修改，或用“重新加载并重试”刷新基准后把编辑器内容覆盖写回。写盘使用同目录临时文件 + `mv` 原子替换并持有配置写锁（`/tmp/luci-oxidns/config-operation.lock` 与 init 自愈共用）；冲突令牌是 `mtime-size-sha256` 指纹而不是秒级 mtime；`Validate`/`Save` 统一限制 256 KiB；每次保存前自动备份，仅保留最近 10 份。配置里使用 `${OXIDNS_API_USER}` / `${OXIDNS_API_PASS}` 引用凭据；用户名写法与密码完全一致：
    ```yaml
    api:

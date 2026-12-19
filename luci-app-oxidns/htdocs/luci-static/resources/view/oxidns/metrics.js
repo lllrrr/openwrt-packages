@@ -406,14 +406,20 @@ function rcodeOK(rcode) {
 }
 
 /* recorder_records declares a fixed positional parameter list:
- * ['limit','cursor','qname','qtype','rcode','status','qname_exact','client_ip'].
- * Always build it here: the 7th slot is the 'true'/'false' flag, never a
- * domain name, and an exact qname must carry its FQDN trailing dot. */
+ * ['limit','cursor','qname','qtype','rcode','status','qname_exact','client_ip']:
+ *   - qname       = case-insensitive substring match (LIKE %...%);
+ *   - qname_exact = byte-exact FQDN match (WHERE name_lc = ?).
+ * The core treats qname_exact as the NAME to match, NOT as a boolean flag.
+ * Sending qname=<fqdn>&qname_exact=true made the core filter `name_lc = 'true'`
+ * and silently return zero rows for every domain. For an exact lookup put the
+ * FQDN in the qname_exact slot and leave qname empty; use qname only for partial
+ * matches. Both forms carry the trailing dot convention used by the recorder. */
 function recordQueryParams(opts) {
 	opts = opts || {};
-	var q = opts.exact ? fqdn(opts.qname) : (opts.qname || '');
-	return [ opts.limit || 1, undefined, q, undefined, undefined, undefined,
-		opts.exact ? 'true' : undefined, opts.client || undefined ];
+	var partial = opts.exact ? '' : (opts.qname || '');
+	var exact = opts.exact ? fqdn(opts.qname) : '';
+	return [ opts.limit || 1, undefined, partial, undefined, undefined, undefined,
+		exact || undefined, opts.client || undefined ];
 }
 
 /* ── Query detail drawer (execution path) ───────────────────────────────────
@@ -456,23 +462,6 @@ function routingSteps(rec) {
 		]));
 	});
 	return steps.length ? path : null;
-}
-
-/* Load one representative record for a domain (on demand) and hand it back.
- * Used when a domain row is expanded to reveal its split markers. */
-function loadDomainSample(qname) {
-	var params = recordQueryParams({ 'limit': 1, 'qname': qname, 'exact': true });
-	return callRecords.apply(null, params).then(function(res) {
-		if (res && res.ok === false) throw new Error(res.code || res.message || 'request failed');
-		var d = parseBody(res);
-		if (!d || d.ok === false || !d.records || !d.records.length)
-			throw new Error(_('No query records found for this domain'));
-		return callDetail(d.records[0].id).then(function(r2) {
-			if (r2 && r2.ok === false) throw new Error(r2.code || r2.message || 'request failed');
-			var body = parseBody(r2);
-			return body && body.record ? body.record : (body && body.id ? body : d.records[0]);
-		});
-	});
 }
 
 function showRecordDetail(opts) {
@@ -712,17 +701,33 @@ function buildStatusStrip(system) {
 	]);
 }
 
-/* Standalone range selector so it can sit directly under the page heading;
- * The shortcut boards live in buildInsightPanel() below. */
+/* Standalone range selector. Used on Overview and on the Query-stats view.
+ * Each instance owns its buttons and exposes syncRange() so the host panel can
+ * refresh the highlight after a range change made elsewhere (no window-level
+ * listener leak when panels are rebuilt). */
 function buildRangeBar(rangeState, onRange) {
 	var bar = E('div', { 'class': 'oxidns-range-bar ox-rangebar' }, [ E('span', {}, _('Range ')) ]);
+	var buttons = {};
 	Object.keys(RANGES).forEach(function(k) {
-		bar.appendChild(E('button', {
+		var btn = E('button', {
 			'type': 'button',
-			'class': 'btn cbi-button ' + (rangeState.key === k ? 'cbi-button-positive' : 'cbi-button-neutral'),
-			'click': function() { onRange(k); }
-		}, RANGES[k].label));
+			'class': 'btn cbi-button',
+			'click': function() {
+				onRange(k);
+				syncRange();
+			}
+		}, RANGES[k].label);
+		buttons[k] = btn;
+		bar.appendChild(btn);
 	});
+	function syncRange() {
+		Object.keys(buttons).forEach(function(k) {
+			buttons[k].classList.toggle('cbi-button-positive', rangeState.key === k);
+			buttons[k].classList.toggle('cbi-button-neutral', rangeState.key !== k);
+		});
+	}
+	syncRange();
+	bar.syncRange = syncRange;
 	return bar;
 }
 
@@ -744,7 +749,12 @@ function buildInsightPanel(extra) {
 		]);
 	}
 	var qRows = ((extra && extra.top_qnames && extra.top_qnames.rows) || []).slice(0, 8);
-	var cRows = ((extra && extra.top_clients && extra.top_clients.rows) || []).slice(0, 8);
+	/* fetchRange stores this channel as data.clients, not data.top_clients.
+	 * Reading extra.top_clients here used to be always undefined, so the
+	 * Active clients table silently rendered "No data" even when the recorder
+	 * had plenty of client rows (the KPI card reads stats.top_clients and was
+	 * correct, which masked the mismatch). */
+	var cRows = ((extra && extra.clients && extra.clients.rows) || []).slice(0, 8);
 	var distRows = [];
 	[ 'qtype', 'rcode' ].forEach(function(kind) {
 		var d = extra && extra[kind];
@@ -1299,7 +1309,8 @@ function buildDomainPanel(rangeState, initialView) {
 		var table = E('table', { 'class': 'table domain-table' });
 		table.appendChild(E('tr', {}, [
 			E('th', {}, _('Domain')), E('th', {}, _('Type')), E('th', {}, _('Status')), E('th', {}, 'RCODE'),
-			E('th', {}, _('Answer')), E('th', {}, _('Remaining TTL')), E('th', {}, _('Last access')), E('th', {}, '')
+			E('th', {}, _('Answer')), E('th', {}, _('Freshness')), E('th', {}, _('Remaining TTL')),
+			E('th', {}, _('Last access')), E('th', {}, '')
 		]));
 		visibleEntries().forEach(function(e) {
 			var ratio = e.ttl ? Math.min(1, (e.remaining_ttl || 0) / e.ttl) : 0;
@@ -1318,6 +1329,12 @@ function buildDomainPanel(rangeState, initialView) {
 					entryStatus(e) === 'positive' ? _('Positive cache') : _('Negative cache'))),
 				E('td', {}, E('span', { 'class': rcodeOK(e.rcode) ? 'badge-good' : 'badge-warn' }, e.rcode || '-')),
 				E('td', {}, String(e.answer_count != null ? e.answer_count : '-')),
+				/* The core exposes one TTL plus a stale flag — not separate fresh /
+				 * stable TTL clocks. This column reports the only freshness signal
+				 * the API provides: fresh (within TTL) vs stale (expired, served
+				 * while a lazy refresh is pending). */
+				E('td', {}, E('span', { 'class': e.stale ? 'badge-warn' : 'badge-good' },
+					e.stale ? _('Stale') : _('Fresh'))),
 				E('td', {}, ttlCell),
 				E('td', {}, fmtTime(e.last_access_unix_ms)),
 				E('td', {}, E('div', { 'class': 'oxidns-cluster' }, [
@@ -1370,68 +1387,31 @@ function buildDomainPanel(rangeState, initialView) {
 		var rows = state.rows.filter(function(r) {
 			return !q || trimDot(r.key).toLowerCase().indexOf(q) >= 0;
 		});
-		var table = E('table', { 'class': 'table domain-table ox-split-table' });
+		var table = E('table', { 'class': 'table domain-table' });
 		table.appendChild(E('tr', {}, [
-			E('th', {}, _('Domain')), E('th', {}, _('Count')), E('th', {}, _('Share')), E('th', {}, _('Routing marker'))
+			E('th', {}, _('Domain')), E('th', {}, _('Count')),
+			E('th', {}, _('Share')), E('th', {}, _('Routing marker'))
 		]));
+		/* Stats aggregation has no per-row steps. The routing marker lives only
+		 * in a record's execution steps; resolving it for every row would mean
+		 * N extra detail requests. Clicking a domain now opens the exact same
+		 * detail drawer as the cache-entries view, which fetches one
+		 * representative record on demand and shows its route badge + path. */
 		rows.forEach(function(r) {
-			var detailTr = E('tr', { 'class': 'ox-split-detail-row' });
-			var open = false;
-			var loaded = false;
-			var chev = E('span', { 'class': 'ox-split-chev' }, '\u25B8');
-			var row = E('tr', {
-				'class': 'oxidns-clickable ox-split-row',
-				'click': function() {
-					open = !open;
-					chev.textContent = open ? '\u25BE' : '\u25B8';
-					row.classList.toggle('open', open);
-					if (!open) {
-						DOM.content(detailTr, []);
-						return;
-					}
-					/* 按需加载：只有被点开的域名才请求它的一条样例记录，
-					 * 绝不为整张表批量刷新分流类别。 */
-					DOM.content(detailTr, E('td', { 'colspan': '4', 'class': 'ox-split-detail' },
-						E('div', { 'class': 'metric-note' }, _('Loading routing marker...'))));
-					if (loaded) {
-						paintDetail(r.cachedRecord);
-						return;
-					}
-					loadDomainSample(r.key).then(function(rec) {
-						loaded = true;
-						r.cachedRecord = rec;
-						if (open) paintDetail(rec);
-					}).catch(function(err) {
-						if (open)
-							DOM.content(detailTr, E('td', { 'colspan': '4', 'class': 'ox-split-detail' },
-								E('div', { 'class': 'alert-message error' },
-									_('Routing marker load failed: ') + (err && err.message ? err.message : _('unknown error')))));
-					});
-				}
+			table.appendChild(E('tr', {
+				'class': 'oxidns-clickable',
+				'title': _('View query details'),
+				'click': function() { showRecordDetail({ 'qname': r.key, 'exact': true }); }
 			}, [
-				E('td', { 'class': 'domain-name' }, [ chev, ' ', trimDot(r.key) ]),
+				E('td', { 'class': 'domain-name' }, trimDot(r.key)),
 				E('td', {}, fmt(r.count)),
 				E('td', {}, pct((r.share || 0) * 100)),
-				E('td', { 'class': 'oxidns-hint' }, _('Click to expand'))
-			]);
-			function paintDetail(rec) {
-				var path = routingSteps(rec);
-				var head = E('div', { 'class': 'metric-panel-title ox-split-title' },
-					E('span', {}, _('Routing marker - ') + trimDot(r.key)));
-				routeBadges(rec).forEach(function(b) { head.appendChild(b); });
-				var kids = [ head ];
-				if (path)
-					kids.push(path);
-				else
-					kids.push(E('div', { 'class': 'metric-note' }, _('No routing path attached to the latest query for this domain')));
-				DOM.content(detailTr, E('td', { 'colspan': '4', 'class': 'ox-split-detail' }, kids));
-			}
-			table.appendChild(row);
-			table.appendChild(detailTr);
+				E('td', { 'class': 'oxidns-hint' }, _('Click to view details'))
+			]));
 		});
 		DOM.content(tableWrap, table);
 		summary.textContent = _('Total ') + fmt(rows.length) + _('  domains - sampled  ') + fmt(state.sampleSize) + _(' queries') +
-			(state.truncated ? _(' (truncated)') : '') + _(' (click a domain to expand its routing marker on demand)');
+			(state.truncated ? _(' (truncated)') : '') + _(' (click a domain to view its recorded execution path)');
 		DOM.content(foot, []);
 	}
 
@@ -1708,6 +1688,17 @@ function buildAnalysis(opts) {
 	var body = E('div', { 'class': 'ox-analysis-body' }, [ domainHost, recordsHost ]);
 	var buttons = [];
 
+	/* Query stats is aggregated over a time window, so the same range selector
+	 * used on Overview belongs here too. It is only relevant to the stats view
+	 * (cache entries are a live snapshot), so hide it for cache/records. Range
+	 * changes already reach the domain panel via EVENTS.range -> loadStats(). */
+	var rangeBarHost = E('div', { 'class': 'ox-analysis-range' });
+	var statsRangeBar = null;
+	if (opts.rangeState && opts.onRange) {
+		statsRangeBar = buildRangeBar(opts.rangeState, opts.onRange);
+		rangeBarHost.appendChild(statsRangeBar);
+	}
+
 	function ensureDomain(id) {
 		if (!domain) {
 			domain = buildDomainPanel(opts.rangeState, id);
@@ -1721,6 +1712,9 @@ function buildAnalysis(opts) {
 	function show(id) {
 		current = id;
 		buttons.forEach(function(b) { b.classList.toggle('on', b.getAttribute('data-seg') === id); });
+		rangeBarHost.style.display = id === 'stats' ? '' : 'none';
+		if (statsRangeBar && statsRangeBar.syncRange)
+			statsRangeBar.syncRange();
 		if (id === 'records') {
 			domainHost.style.display = 'none';
 			/* CSS hides .ox-analysis-records by default; an empty inline
@@ -1767,6 +1761,7 @@ function buildAnalysis(opts) {
 			recordsView.dispose();
 	};
 	host.appendChild(seg);
+	host.appendChild(rangeBarHost);
 	host.appendChild(body);
 	show(current);
 	return host;
@@ -1903,6 +1898,7 @@ return view.extend({
 
 		var analysisOpts = {
 			'rangeState': data.rangeState,
+			'onRange': onRange,
 			'filter': recordFilter,
 			'onFilterState': onRecordFilterState,
 			'openDetail': function(id) { showRecordDetail({ 'id': id }); },

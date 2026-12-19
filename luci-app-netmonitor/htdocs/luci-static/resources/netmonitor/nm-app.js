@@ -53,6 +53,13 @@ function microH(tag, props, children) {
 		else flat.push(c);
 	}
 	props = props || {};
+	/* 与 React/Preact 的 h() 对齐：把 children 同步挂到 props 上。
+	 * 组件层 Field / Dialog / ConfirmDialog / ConfigPanel 全部通过
+	 * props.children 渲染插槽内容；旧实现只把 children 存在 vnode.children，
+	 * 函数组件拿到的 props.children 恒为 undefined —— 表单输入框、弹窗正文、
+	 * 确认框文案在真实设备上全部空白（静态单测不执行 micro runtime，漏检）。 */
+	if (!('children' in props) && flat.length)
+		props.children = (flat.length === 1) ? flat[0] : flat;
 	return {
 		tag: tag,
 		key: (props.key != null) ? props.key : null,
@@ -282,6 +289,28 @@ function mountInstance(vnode, parentDom, parentIsSvg) {
 	return ci;
 }
 
+/* 卸载实例子树：递归执行所有 useEffect 的 cleanup。
+ * 旧实现只在依赖变化时执行 cleanup，移除子节点/替换组件类型时直接丢弃
+ * 实例——轮询定时器、document 级 keydown/beforeunload 监听全部泄漏。 */
+function unmountInstance(inst) {
+	if (!inst) return;
+	if (inst.children && inst.children.length) {
+		for (var i = 0; i < inst.children.length; i++)
+			unmountInstance(inst.children[i]);
+	}
+	if (inst.hooks && inst.hooks.length) {
+		for (var j = 0; j < inst.hooks.length; j++) {
+			var hk = inst.hooks[j];
+			if (hk && typeof hk.cleanup === 'function') {
+				try { hk.cleanup(); } catch (e) {}
+				hk.cleanup = null;
+			}
+		}
+	}
+	inst.children = [];
+	inst.mounted = false;
+}
+
 /* 按位置对齐的 children diff。
  * 历史坑：曾实现「跨位置按 key/tag 复用任意旧实例」，在函数组件根节点结构剧变
  * （early-return Loading → 完整页面）时，会把同名 tag 的旧实例错配到语义完全不同的
@@ -303,6 +332,7 @@ function diffChildren(parentDom, inst, newChildren) {
 			newInsts.push(oi);
 		} else {
 			/* 结构变了：先移除该位置的旧实例（含函数组件锚点子树），再挂载新实例 */
+			if (oi) unmountInstance(oi);
 			if (oi && oi.dom && oi.dom.parentNode) oi.dom.parentNode.removeChild(oi.dom);
 			newInsts.push(mountInstance(nv, parentDom, parentIsSvg));
 		}
@@ -310,6 +340,7 @@ function diffChildren(parentDom, inst, newChildren) {
 	/* 移除多出的旧实例（新 children 更短） */
 	for (var m = vchildren.length; m < oldInsts.length; m++) {
 		var oi2 = oldInsts[m];
+		unmountInstance(oi2);
 		if (oi2.dom && oi2.dom.parentNode) oi2.dom.parentNode.removeChild(oi2.dom);
 	}
 	/* 顺序纠正：从后往前把每个新实例 dom 放回对应位置，避免 insertBefore 改变索引。
@@ -335,6 +366,7 @@ function patch(inst, vnode) {
 	if (oldVNode.tag !== vnode.tag) {
 		var parentIsSvg = !!(inst.dom && inst.dom.parentNode && inst.dom.parentNode.namespaceURI === SVG_NS);
 		if (typeof vnode.tag === 'function') {
+			unmountInstance(inst);
 			var anchor = fnAnchor(inst.dom && inst.dom.parentNode);
 			if (inst.dom && inst.dom.parentNode) inst.dom.parentNode.replaceChild(anchor, inst.dom);
 			inst.dom = anchor;
@@ -346,6 +378,7 @@ function patch(inst, vnode) {
 			renderFunction(inst);
 			return;
 		}
+		unmountInstance(inst);
 		var nd = createDom(vnode, parentIsSvg);
 		if (inst.dom && inst.dom.parentNode) inst.dom.parentNode.replaceChild(nd, inst.dom);
 		inst.dom = nd;
@@ -536,15 +569,24 @@ function usePoll(fn, intervalSec, hostRef, enabled) {
 	var [error, setError] = useState(null);
 	var seqRef = useRef(0);
 	var fnRef = useRef(fn);
+	var timerRef = useRef(null);
+	var inFlightRef = useRef(0);
 	fnRef.current = fn;
 
-	var tick = useCallback(function(firstRun) {
-		/* 离开页面：具名函数里判定，自注销（防止 N 次访问累积 N 路请求） */
-		if (!firstRun && hostRef && hostRef.current && !hostRef.current.isConnected)
+	var tick = useCallback(function(firstRun, force) {
+		/* 离开页面：自注销时必须把定时器也清掉。旧实现只 return，
+		 * 定时器仍每 N 秒空转一次，连续切页会累积 N 个永不释放的 interval。 */
+		if (!firstRun && hostRef && hostRef.current && !hostRef.current.isConnected) {
+			if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
 			return;
+		}
 		if (enabled === false) return;                          // 暂停短路
+		/* 周期轮询：上一轮 RPC 还没回来就跳过本次，避免设备慢/网络抖动时
+		 * 请求叠加成雪崩（手动刷新 force=true 不受限）。 */
+		if (!force && inFlightRef.current) return;
 
 		var seq = ++seqRef.current;
+		inFlightRef.current = seq;
 		setPending(true);
 		return Promise.resolve()
 			.then(function() { return fnRef.current(); })
@@ -557,20 +599,28 @@ function usePoll(fn, intervalSec, hostRef, enabled) {
 				setError(e);                                    // 不清空 data：保留上一帧
 			})
 			.then(function() {
-				if (seq === seqRef.current) setPending(false);  // lastD 收起刷新指示
+				if (seq === seqRef.current) {
+					inFlightRef.current = 0;
+					setPending(false);
+				}
 			});
 	}, [hostRef, enabled]);
 
 	useEffect(function() {
 		var timer = null;
 		var alive = true;
-		tick(true);                                             // 首帧豁免
+		tick(true, true);                                       // 首帧豁免
 		var sec = Math.max(1, Number(intervalSec) || 2);
-		timer = setInterval(function() { if (alive) tick(false); }, sec * 1000);
-		return function() { alive = false; if (timer) clearInterval(timer); };
+		timer = setInterval(function() { if (alive) tick(false, false); }, sec * 1000);
+		timerRef.current = timer;
+		return function() {
+			alive = false;
+			if (timer) clearInterval(timer);
+			if (timerRef.current === timer) timerRef.current = null;
+		};
 	}, [tick, intervalSec]);
 
-	return { data: data, pending: pending, error: error, refresh: function() { return tick(false); } };
+	return { data: data, pending: pending, error: error, refresh: function() { return tick(false, true); } };
 }
 
 /* ---------------------------------------------------------------- 语义化取数（供各视图直接调用） */
@@ -943,10 +993,15 @@ function Dialog(props) {
 		var node = ref.current;
 		var timer = setTimeout(function() {
 			if (!node) return;
-			var f = node.querySelector('input, select, textarea, button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+			var f = node.querySelector('input:not([disabled]):not([type="checkbox"]), select:not([disabled]), textarea:not([disabled])');
+			if (!f) f = node.querySelector('button:not([disabled]), [tabindex]:not([tabindex="-1"])');
 			(f || node).focus();
 		}, 30);                                                  // 等入场动画
 		function onKey(e) {
+			if (!node || !node.isConnected) {
+				document.removeEventListener('keydown', onKey);
+				return;
+			}
 			if (e.key === 'Escape') { e.preventDefault(); props.onClose && props.onClose(); return; }
 			if (e.key !== 'Tab' || !node) return;
 			var f = node.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
@@ -1002,6 +1057,134 @@ function ConfirmDialog(props) {
 	}, h('div', null, props.message));
 }
 
+/* ---------------------------------------------------------------- 响应式配置面板
+ * PC（>768px）右侧抽屉 Right Drawer，移动端（≤768px）底部弹出面板 Bottom Sheet。
+ *
+ * 【交互硬约束】
+ *   - 禁止点击遮罩或面板外部关闭：遮罩上不挂任何关闭逻辑（只拦截事件冒泡），
+ *     防止用户误触导致正在编辑的配置丢失。
+ *   - Esc 也不关闭：关闭动作必须由明确的关闭按钮（右上角 × 或底部取消）触发。
+ *   - 关闭按钮回调统一走 props.onRequestClose，由业务层根据 dirty 状态决定
+ *     是直接关闭，还是弹出「放弃未保存修改」二次确认。
+ *   - PC 与移动端共用同一套渲染/焦点圈养/键盘/脏状态逻辑，仅由 matchMedia
+ *     切换容器 class（is-drawer / is-sheet），不复制两套行为。
+ */
+function ConfigPanel(props) {
+	var ref = useRef(null);
+	var openerRef = useRef(null);
+	var [isSheet, setIsSheet] = useState(function() {
+		try {
+			return !!(typeof window !== 'undefined' && window.matchMedia &&
+				window.matchMedia('(max-width: 768px)').matches);
+		} catch (e) { return false; }
+	});
+
+	/* 断点监听：PC/移动端实时切换形态（仅影响布局 class，交互逻辑一致） */
+	useEffect(function() {
+		if (typeof window === 'undefined' || !window.matchMedia) return;
+		var mq = window.matchMedia('(max-width: 768px)');
+		var onChange = function() { setIsSheet(!!mq.matches); };
+		onChange();
+		if (mq.addEventListener) mq.addEventListener('change', onChange);
+		else if (mq.addListener) mq.addListener(onChange);
+		return function() {
+			if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+			else if (mq.removeListener) mq.removeListener(onChange);
+		};
+	}, []);
+
+	/* 打开期间：焦点圈养 + 阻止 Esc 关闭 + 归还焦点 */
+	useEffect(function() {
+		if (!props.open) return;
+		openerRef.current = document.activeElement;
+		var node = ref.current;
+		var timer = setTimeout(function() {
+			if (!node || !node.isConnected) return;
+			/* 优先聚焦首个可编辑控件，而不是右上角关闭按钮。
+			 * querySelector 的逗号选择器按 DOM 顺序取首个命中，关闭按钮在
+			 * 头部必然先于表单控件，所以必须分两次查询。 */
+			var f = node.querySelector('input:not([disabled]):not([type="checkbox"]), select:not([disabled]), textarea:not([disabled])');
+			if (!f) f = node.querySelector('button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+			(f || node).focus();
+		}, 30);
+		function onKey(e) {
+			if (!node || !node.isConnected) {
+				document.removeEventListener('keydown', onKey, true);
+				return;
+			}
+			if (e.key === 'Escape') {
+				/* 显式拦截：不调用 onRequestClose，也不让事件冒泡到其他弹层 */
+				e.preventDefault();
+				e.stopPropagation();
+				return;
+			}
+			if (e.key !== 'Tab') return;
+			var f = node.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
+			if (!f.length) return;
+			var first = f[0], last = f[f.length - 1];
+			if (e.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+				e.preventDefault(); last.focus();
+			} else if (!e.shiftKey && document.activeElement === last) {
+				e.preventDefault(); first.focus();
+			}
+		}
+		document.addEventListener('keydown', onKey, true);
+		return function() {
+			clearTimeout(timer);
+			document.removeEventListener('keydown', onKey, true);
+			var op = openerRef.current;
+			if (op && typeof op.focus === 'function' && op.isConnected) {
+				try { op.focus(); } catch (e) {}
+			}
+		};
+	}, [props.open]);
+
+	/* 有未保存修改时，刷新/关闭浏览器页面前触发原生确认 */
+	useEffect(function() {
+		if (!props.open || !props.dirty || typeof window === 'undefined') return;
+		function onBeforeUnload(e) {
+			e.preventDefault();
+			e.returnValue = '';
+			return '';
+		}
+		window.addEventListener('beforeunload', onBeforeUnload);
+		return function() { window.removeEventListener('beforeunload', onBeforeUnload); };
+	}, [props.open, props.dirty]);
+
+	if (!props.open) return null;
+	var titleId = props.titleId || 'nm-config-title';
+	return h('div', {
+		class: 'nm-dlg-mask is-on nm-config-mask',
+		/* 遮罩不承担关闭职责：点击/触摸只拦截冒泡，不调用任何关闭回调 */
+		onMouseDown: function(e) { e.stopPropagation(); },
+		onClick: function(e) { e.stopPropagation(); }
+	},
+		h('div', {
+			class: 'nm-panel nm-config-panel ' + (isSheet ? 'is-sheet' : 'is-drawer'),
+			ref: ref,
+			role: 'dialog', 'aria-modal': 'true',
+			'aria-labelledby': titleId,
+			tabIndex: -1
+		},
+			h('div', { class: 'nm-panel-head' },
+				h('div', { class: 'nm-panel-head-text' },
+					h('h3', { class: 'nm-panel-title', id: titleId }, props.title || ''),
+					props.dirty
+						? h('span', { class: 'nm-dirty-pill nm-dirty-dirty', role: 'status' }, t('Unsaved changes'))
+						: null
+				),
+				h('button', {
+					type: 'button', class: 'nm-btn nm-btn-icon nm-panel-close',
+					'aria-label': t('Close'), title: t('Close'),
+					onClick: function() { if (props.onRequestClose) props.onRequestClose(); }
+				}, '\u00d7')
+			),
+			h('div', { class: 'nm-panel-body' }, props.children),
+			props.footer ? h('div', { class: 'nm-panel-foot' }, props.footer) : null
+		)
+	);
+}
+
 /* ---------------------------------------------------------------- 进度条（role=progressbar） */
 function Progress(props) {
 	var val = props.value;
@@ -1049,6 +1232,7 @@ __exports.dismissToast = dismissToast;
 __exports.ToastHost = ToastHost;
 __exports.Dialog = Dialog;
 __exports.ConfirmDialog = ConfirmDialog;
+__exports.ConfigPanel = ConfigPanel;
 __exports.Progress = Progress;
 __exports.EmptyState = EmptyState;
 __exports.Loading = Loading;
@@ -1371,7 +1555,7 @@ var __exports = {};
 
 var { h, Fragment, useState, useMemo, useRef } = __require('lib/runtime.js');
 var { usePoll, apiGetStatus } = __require('lib/adapter.js');
-var { latency, percent, ago, clockOf, gradeText, gradeClass, t } = __require('lib/format.js');
+var { latency, percent, ago, clockOf, gradeText, gradeClass, errorText, t } = __require('lib/format.js');
 var { StatusChip, Dot, Loading, EmptyState, EstMark, toast } = __require('components/primitives.js');
 var { TimeSeries } = __require('components/charts.js');
 var HEALTH = {
@@ -1471,7 +1655,7 @@ function Overview(props) {
 		h('div', { class: 'nm-grid' },
 			kpi(t('Avg RTT'), latency(overall.avg), 'ms'),
 			kpi(t('Current RTT'), latency(overall.current), 'ms'),
-			kpi(t('Packet loss'), percent(overall.loss), '%'),
+			kpi(t('Packet loss'), percent(overall.loss), ''),
 			kpi(t('China') + ' ' + t('Avg RTT'), latency(d.regions && d.regions.cn && d.regions.cn.avg), 'ms'),
 			kpi(t('Overseas') + ' ' + t('Avg RTT'), latency(d.regions && d.regions.overseas && d.regions.overseas.avg), 'ms'),
 			kpi(t('Online targets'), String(overall.online || 0) + '/' + String(overall.total || 0), '')),
@@ -1500,7 +1684,7 @@ function Overview(props) {
 						h(Dot, { grade: tg.grade, live: tg.status === 'online' }),
 						h('div', { style: { minWidth: '0', flex: '1' } },
 							h('div', { class: 'nm-target-name' }, tg.name || tg.id),
-							h('div', { class: 'nm-target-host' }, (tg.host || '') + (tg.last_error ? ' · ' + t('Timeout') : ''))),
+							h('div', { class: 'nm-target-host' }, (tg.host || '') + (tg.last_error ? ' · ' + (errorText(tg.last_error) || t('Check failed')) : ''))),
 						h(StatusChip, { grade: tg.grade })),
 					h('div', { class: 'nm-target-latency' },
 						h('span', { class: 'nm-latency-num nm-c-' + gradeClass(tg.grade).replace('nm-chip-', '') }, latency(tg.latency)),
@@ -1525,7 +1709,7 @@ function Overview(props) {
 			h('span', { class: 'nm-muted' }, t('Last check') + ': ' + ago(d.updated) + ' (' + clockOf(d.updated) + ')'),
 			h('span', { class: 'nm-footer-spacer' }),
 			h('div', { class: 'nm-btn-row' },
-				h('button', { type: 'button', class: 'nm-btn nm-btn-mini', disabled: svcBusy || !d.running, onClick: function() { service('start'); } }, t('Start')),
+				h('button', { type: 'button', class: 'nm-btn nm-btn-mini', disabled: svcBusy || !!d.running, onClick: function() { service('start'); } }, t('Start')),
 				h('button', { type: 'button', class: 'nm-btn nm-btn-mini', disabled: svcBusy || !d.running, onClick: function() { service('stop'); } }, t('Stop')),
 				h('button', { type: 'button', class: 'nm-btn nm-btn-mini', disabled: svcBusy, onClick: function() { service('restart'); } }, t('Restart')))))
 	;
@@ -1656,7 +1840,7 @@ function Realtime(props) {
 		th(t('Streak'), 'nm-num'), th(t('Last check'), 'nm-num'), th(t('Status'))
 	);
 	var tableBlock = filtered.length ? h('div', { style: { display: 'contents' } },
-		h('div', { class: 'nm-table-box' },
+		h('div', { class: 'nm-table-box nm-table-desktop' },
 			h('table', { class: 'nm-table' },
 				h('thead', null, tableHead),
 				h('tbody', null, tableRows)
@@ -1961,7 +2145,7 @@ function Regions(props) {
 	var [metric, setMetric] = useState('rtt');
 	var [range, setRange] = useState('1h');
 	var [showOther, setShowOther] = useState(false);
-	var st = usePoll(apiGetStatus(false), 5, hostRef, true);
+	var st = usePoll(apiGetStatus(true), 5, hostRef, true);
 	var d = st.data;
 	var regions = (d && d.regions) || {};
 	var targets = (d && d.targets) || [];
@@ -1970,11 +2154,12 @@ function Regions(props) {
 	if (st.error && !d) return h('div', { class: 'nm-page', ref: hostRef },
 		h(EmptyState, { kind: 'error', message: t('Unable to load status'), cta: t('Retry'), onCta: st.refresh }));
 
-	/* 分区明细表：把表格构造拆成独立函数，避免深层嵌套括号 */
-	function detailTable(rk) {
-		var rows = targets.filter(function(tg) { return tg.region === rk; })
+	/* 分区明细：桌面表格 + 移动端卡片（同一份数据；移动端不隐藏内容） */
+	function detailRows(rk) {
+		return targets.filter(function(tg) { return tg.region === rk; })
 			.sort(function(a, b) { return (Number(b.avg) || 0) - (Number(a.avg) || 0); });
-		if (!rows.length) return h(EmptyState, { size: 'sm', message: t('No targets configured') });
+	}
+	function detailTable(rows, rk) {
 		var head = h('tr', null,
 			h('th', { scope: 'col' }, t('Target')), h('th', { scope: 'col', class: 'nm-num' }, t('Current')),
 			h('th', { scope: 'col', class: 'nm-num' }, t('Avg')), h('th', { scope: 'col', class: 'nm-num' }, t('P95') + '*'),
@@ -1991,18 +2176,34 @@ function Regions(props) {
 				h('td', { class: 'nm-num' }, percent(tg.success_rate, 0))
 			);
 		});
-		return h('div', { class: 'nm-table-box' },
+		return h('div', { class: 'nm-table-box nm-table-desktop' },
 			h('table', { class: 'nm-table' },
 				h('thead', null, head),
 				h('tbody', null, body)
 			)
 		);
 	}
+	function detailCards(rk, rows) {
+		return h('div', { class: 'nm-cards-mobile nm-region-cards' }, rows.map(function(tg) {
+			return h('button', { type: 'button', key: tg.id, class: 'nm-region-target',
+				onClick: function() { props.onDrill && props.onDrill(tg.id, rk); } },
+				h('div', { class: 'nm-region-target-head' },
+					h('strong', null, tg.name || tg.id),
+					h('span', { class: 'nm-region-avail' }, t('Availability') + ' ' + percent(tg.success_rate, 0))),
+				h('div', { class: 'nm-target-metrics' },
+					metricItem(t('Current'), tg.latency == null ? dash() : latency(tg.latency) + ' ms'),
+					metricItem(t('Avg'), tg.avg == null ? dash() : latency(tg.avg) + ' ms'),
+					metricItem(t('P95') + '*', tg.p95 == null ? dash() : latency(tg.p95) + ' ms'),
+					metricItem(t('Loss'), percent(tg.loss))));
+		}));
+	}
 
 	var detailSections = ['cn', 'overseas'].map(function(rk) {
+		var rows = detailRows(rk);
 		return h('section', { class: 'nm-tcard', key: rk },
 			h('div', { class: 'nm-card-title' }, regionText(rk) + ' · ' + t('Details')),
-			detailTable(rk)
+			!rows.length ? h(EmptyState, { size: 'sm', message: t('No targets configured') }) :
+				h('div', { style: { display: 'contents' } }, detailTable(rows, rk), detailCards(rk, rows))
 		);
 	});
 
@@ -2096,6 +2297,9 @@ function RegionCurve(props) {
 }
 
 function metric(label, value) {
+	return metricItem(label, value);
+}
+function metricItem(label, value) {
 	return h('div', { class: 'nm-metric' }, h('span', null, label), h('b', null, value));
 }
 function dash() { return h('span', { class: 'nm-dash' }, '—'); }
@@ -2242,8 +2446,8 @@ function History(props) {
 				summary(t('Availability'), percent(avgOf('success_rate'), 0))),
 
 			/* 统计明细表 */
-			h('section', { class: 'nm-tcard' },
-				h('div', { class: 'nm-table-box' },
+			h('section', { class: 'nm-tcard nm-history-table-card' },
+				h('div', { class: 'nm-table-box nm-table-desktop' },
 					h('table', { class: 'nm-table' },
 						h('thead', null, h('tr', null,
 							h('th', { scope: 'col' }, t('Target')), h('th', { scope: 'col' }, t('Region')),
@@ -2268,6 +2472,21 @@ function History(props) {
 								h('td', { class: 'nm-num' }, percent(r.loss)),
 								h('td', { class: 'nm-num' }, percent(r.success_rate, 0)));
 						})))),
+				h('div', { class: 'nm-cards-mobile nm-history-cards' }, pageRows.map(function(r) {
+					return h('button', { type: 'button', key: r.id, class: 'nm-history-item',
+						onClick: function() { props.onCompare && props.onCompare(r.id, range); } },
+						h('div', { class: 'nm-history-item-head' },
+							h('strong', null, r.name || r.id),
+							h('span', { class: 'nm-chip nm-chip-region-' + r.region }, regionText(r.region)),
+							h('span', { class: 'nm-history-samples' }, num(r.samples, 0) + ' ' + t('Samples'))),
+						h('div', { class: 'nm-target-metrics' },
+							h('div', { class: 'nm-metric' }, h('span', null, t('Avg')), h('b', null, latency(r.avg) + ' ms')),
+							h('div', { class: 'nm-metric' }, h('span', null, t('P95') + '*'), h('b', null, latency(r.p95), h(EstMark))),
+							h('div', { class: 'nm-metric' }, h('span', null, t('Loss')), h('b', null, percent(r.loss))),
+							h('div', { class: 'nm-metric' }, h('span', null, t('Availability')), h('b', null, percent(r.success_rate, 0)))),
+						h('div', { class: 'nm-history-sub' },
+							'P50 ' + latency(r.p50) + ' · ' + t('Min') + ' ' + latency(r.min) + ' · ' + t('Max') + ' ' + latency(r.max) + ' · P99* ' + latency(r.p99)));
+				})),
 				h('div', { class: 'nm-pager' },
 					h('span', { class: 'nm-pager-info' }, t('Total') + ' ' + rows.length + ' · ' + t('Source') + ': ' +
 						(result.source === 'persistent' ? t('Persistent history') : t('Memory ring'))),
@@ -2303,7 +2522,7 @@ var __exports = {};
 var { h, Fragment, useState, useEffect, useMemo, useRef } = __require('lib/runtime.js');
 var { getApi } = __require('lib/adapter.js');
 var { regionText, t } = __require('lib/format.js');
-var { Dialog, ConfirmDialog, Loading, EmptyState, toast, Dot, Field } = __require('components/primitives.js');
+var { ConfigPanel, ConfirmDialog, Loading, EmptyState, toast, Dot, Field } = __require('components/primitives.js');
 var REGIONS = ['cn', 'overseas', 'other'];
 var FAMILIES = ['auto', 'ipv4', 'ipv6', 'both'];
 
@@ -2389,17 +2608,18 @@ function Targets(props) {
 			h('div', { class: 'nm-page-head-text' },
 				h('h2', { class: 'nm-page-title' }, t('Targets')),
 				h('p', { class: 'nm-page-sub' }, t('Manage probe targets'))),
-			h('div', { class: 'nm-page-actions' },
+			h('div', { class: 'nm-page-actions nm-targets-actions' },
 				h('button', { type: 'button', class: 'nm-btn nm-btn-primary', onClick: function() { setEditing(null); setEditorOpen(true); } }, t('Add target')),
-				h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', disabled: busy || !selected.size, onClick: function() { batch(true); } }, t('Enable selected')),
-				h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', disabled: busy || !selected.size, onClick: function() { batch(false); } }, t('Disable selected')),
-				h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', onClick: load }, t('Refresh')),
-				h('input', { class: 'nm-input', style: { maxWidth: '220px' }, placeholder: t('Search'),
+				h('div', { class: 'nm-targets-actions-row' },
+					h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', disabled: busy || !selected.size, onClick: function() { batch(true); } }, t('Enable selected')),
+					h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', disabled: busy || !selected.size, onClick: function() { batch(false); } }, t('Disable selected')),
+					h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', onClick: load }, t('Refresh'))),
+				h('input', { class: 'nm-input nm-targets-search', style: { maxWidth: '220px' }, placeholder: t('Search'),
 					'aria-label': t('Search'), value: q, onInput: function(e) { setQ(e.target.value); } }),
-				h('button', { type: 'button', class: 'nm-btn nm-btn-text', onClick: props.onSettings }, t('Global settings')))),
+				h('button', { type: 'button', class: 'nm-btn nm-btn-text nm-targets-settings', onClick: props.onSettings }, t('Global settings')))),
 
-		h('section', { class: 'nm-tcard' },
-				h('div', { class: 'nm-table-box' },
+		h('section', { class: 'nm-tcard nm-targets-table-card' },
+				h('div', { class: 'nm-table-box nm-table-desktop' },
 					h('table', { class: 'nm-table' },
 						h('thead', null, h('tr', null,
 							h('th', { scope: 'col', 'aria-label': t('Select') },
@@ -2440,8 +2660,42 @@ function Targets(props) {
 									h('button', { type: 'button', class: 'nm-btn nm-btn-icon', title: t('Delete'), 'aria-label': t('Delete'),
 										onClick: function() { setConfirmDel(tg); } }, trashSvg()))));
 						})))),
-				h('div', { class: 'nm-pager' },
-					h('span', { class: 'nm-pager-info' }, t('Total') + ' ' + targets.length + ' ' + t('targets'))),
+		h('div', { class: 'nm-cards-mobile nm-targets-cards' },
+			loading ? h(Loading) :
+			!targets.length ? h(EmptyState, { size: 'sm', message: t('No targets configured'),
+				cta: t('Add target'), onCta: function() { setEditing(null); setEditorOpen(true); } }) :
+			!filtered.length ? h(EmptyState, { size: 'sm', message: t('No matching targets') }) :
+			filtered.map(function(tg, i) {
+				return h('section', { key: tg.id, class: 'nm-tcard nm-target-item' + (tg.enabled ? '' : ' is-disabled') },
+					h('div', { class: 'nm-target-item-head' },
+						h('span', { class: 'nm-check' },
+							h('input', { type: 'checkbox', 'aria-label': t('Select') + ' ' + (tg.name || tg.id),
+								checked: selected.has(tg.id), onChange: function() { toggleOne(tg.id); } })),
+						h('div', { class: 'nm-target-item-title' },
+							h('div', { class: 'nm-target-name' }, tg.name || tg.id),
+							h('div', { class: 'nm-target-host' }, tg.host || '—')),
+						h('span', { class: 'nm-chip ' + (tg.enabled ? 'nm-chip-excellent' : 'nm-chip-unknown') },
+							h('span', { class: 'nm-chip-sym' }, tg.enabled ? '●' : '○'),
+							' ' + t(tg.enabled ? 'Enabled' : 'Disabled'))),
+					h('div', { class: 'nm-target-item-meta' },
+						h('span', { class: 'nm-meta-pill' }, tg.proto === 'tcp' ? ('TCP:' + (tg.tcp_port || '—')) : 'ICMP'),
+						h('span', { class: 'nm-chip nm-chip-region-' + tg.region }, regionText(tg.region)),
+						h('span', { class: 'nm-meta-pill' }, tg.family === 'both' ? t('Both stacks') : String(tg.family || 'auto')),
+						h('span', { class: 'nm-meta-pill' }, t('Interval') + ' ' + (Number(tg.interval) ? tg.interval + 's' : t('Inherit'))),
+						h('span', { class: 'nm-meta-pill' }, t('Timeout') + ' ' + (Number(tg.timeout) ? tg.timeout + 's' : t('Inherit')))),
+					h('div', { class: 'nm-target-item-actions' },
+						h('button', { type: 'button', class: 'nm-btn nm-btn-icon', title: t('Edit'), 'aria-label': t('Edit'),
+							onClick: function() { setEditing(tg); setEditorOpen(true); } }, pencilSvg()),
+						h('button', { type: 'button', class: 'nm-btn nm-btn-icon', title: t('Move up'), 'aria-label': t('Move up'),
+							disabled: i === 0 || busy, onClick: function() { move(tg.id, -1); } }, upSvg()),
+						h('button', { type: 'button', class: 'nm-btn nm-btn-icon', title: t('Move down'), 'aria-label': t('Move down'),
+							disabled: i === filtered.length - 1 || busy, onClick: function() { move(tg.id, 1); } }, downSvg()),
+						h('button', { type: 'button', class: 'nm-btn nm-btn-icon', title: t('Delete'), 'aria-label': t('Delete'),
+							onClick: function() { setConfirmDel(tg); } }, trashSvg())));
+			}),
+		),
+		h('div', { class: 'nm-pager' },
+			h('span', { class: 'nm-pager-info' }, t('Total') + ' ' + targets.length + ' ' + t('targets'))),
 
 		/* 新增/编辑弹窗（单例守卫 editorOpen） */
 		h(TargetEditor, { open: editorOpen, editing: editing, onClose: function() { setEditorOpen(false); },
@@ -2456,73 +2710,228 @@ function Targets(props) {
 	;
 }
 
-/* ---------------------------------------------------------------- 目标编辑器（协议联动 + 字段校验） */
+/* ---------------------------------------------------------------- 目标编辑器（响应式配置面板） */
+var TARGET_DEFAULTS = {
+	proto: 'icmp', port: '80', region: 'other', family: 'auto',
+	interval: '0', timeout: '0', label: '', remark: '', enabled: true
+};
+function formOf(ed) {
+	ed = ed || {};
+	var enabled = (ed.enabled == null) ? true : !(ed.enabled === 0 || ed.enabled === '0' || ed.enabled === false);
+	return {
+		name: String(ed.name || ''),
+		host: String(ed.host || ''),
+		proto: ed.proto === 'tcp' ? 'tcp' : 'icmp',
+		port: String(ed.tcp_port != null && ed.tcp_port !== '' ? ed.tcp_port : TARGET_DEFAULTS.port),
+		region: REGIONS.indexOf(ed.region) >= 0 ? ed.region : TARGET_DEFAULTS.region,
+		family: FAMILIES.indexOf(ed.family) >= 0 ? ed.family : TARGET_DEFAULTS.family,
+		interval: String(ed.interval || TARGET_DEFAULTS.interval),
+		timeout: String(ed.timeout || TARGET_DEFAULTS.timeout),
+		label: String(ed.label || TARGET_DEFAULTS.label),
+		remark: String(ed.remark || TARGET_DEFAULTS.remark),
+		enabled: enabled
+	};
+}
+function sameForm(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+/* 与后端 validHost 同口径：只允许主机名 / IPv4 / IPv6 / 带 zone 的地址字符 */
+function validTargetHost(h) {
+	if (!h || h.length > 253 || h.charAt(0) === '-') return false;
+	return /^[A-Za-z0-9._:%\[\]\-]+$/.test(h);
+}
+function intInRange(v, min, max) {
+	var s = String(v == null ? '' : v).trim();
+	if (!/^\d+$/.test(s)) return null;
+	var n = parseInt(s, 10);
+	return (n >= min && n <= max) ? n : null;
+}
+
 function TargetEditor(props) {
-	var ed = props.editing || {};
-	var [name, setName] = useState(ed.name || '');
-	var [host, setHost] = useState(ed.host || '');
-	var [proto, setProto] = useState(ed.proto || 'icmp');
-	var [port, setPort] = useState(String(ed.tcp_port || 80));
-	var [region, setRegion] = useState(ed.region || 'other');
-	var [family, setFamily] = useState(ed.family || 'auto');
+	var ed = props.editing || null;
+	var [form, setForm] = useState(function() { return formOf(ed); });
 	var [err, setErr] = useState({});
 	var [submitting, setSubmitting] = useState(false);
+	var [askDiscard, setAskDiscard] = useState(false);
+	var keepRef = useRef(null);
 
-	/* 编辑对象切换时重置表单（弹窗单例） */
+	/* 编辑对象切换 / 重新打开时重置表单与错误态 */
 	useEffect(function() {
-		setName(ed.name || ''); setHost(ed.host || ''); setProto(ed.proto || 'icmp');
-		setPort(String(ed.tcp_port || 80)); setRegion(ed.region || 'other');
-		setFamily(ed.family || 'auto'); setErr({});
+		setForm(formOf(props.editing));
+		setErr({});
+		setAskDiscard(false);
 	}, [props.editing && props.editing.id, props.open]);
 
-	function save() {
+	var baseline = formOf(ed);
+	var dirty = !sameForm(form, baseline);
+
+	/* 用户手动改回与初始值一致时，自动收起「放弃修改」确认条 */
+	useEffect(function() {
+		if (!dirty && askDiscard) setAskDiscard(false);
+	}, [dirty]);
+
+	/* 确认条出现时默认聚焦「继续编辑」，避免误按回车直接丢弃 */
+	useEffect(function() {
+		if (askDiscard && keepRef.current && keepRef.current.isConnected) {
+			try { keepRef.current.focus(); } catch (e) {}
+		}
+	}, [askDiscard]);
+
+	function setField(k, v) {
+		setForm(function(prev) {
+			var next = Object.assign({}, prev);
+			next[k] = v;
+			return next;
+		});
+	}
+
+	/* 关闭入口统一走这里：有未保存修改先就地二次确认，绝不静默丢弃 */
+	function requestClose() {
+		if (submitting) return;
+		if (dirty) setAskDiscard(true);
+		else if (props.onClose) props.onClose();
+	}
+	function discardAndClose() {
+		setAskDiscard(false);
+		if (props.onClose) props.onClose();
+	}
+
+	function validate() {
 		var e = {};
-		if (!name.trim()) e.name = t('Name is required');
-		if (!host.trim()) e.host = t('Address is required');
-		if (proto === 'tcp' && !(Number(port) > 0)) e.port = t('TCP port is required');
+		var name = form.name.trim(), host = form.host.trim();
+		if (!name) e.name = t('Name is required');
+		else if (name.length > 64) e.name = t('Name is too long');
+		if (!host) e.host = t('Address is required');
+		else if (!validTargetHost(host)) e.host = t('Invalid host');
+		if (form.proto === 'tcp') {
+			var p = intInRange(form.port, 1, 65535);
+			if (p == null) e.port = t('TCP port must be 1–65535');
+		}
+		if (intInRange(form.interval, 0, 3600) == null)
+			e.interval = t('Interval must be 0–3600 seconds');
+		if (intInRange(form.timeout, 0, 30) == null)
+			e.timeout = t('Timeout must be 0–30 seconds');
+		if (form.label.length > 32) e.label = t('Custom label is too long');
+		if (form.remark.length > 128) e.remark = t('Remark is too long');
+		return e;
+	}
+
+	function save() {
+		var e = validate();
 		setErr(e);
 		if (Object.keys(e).length) return;
 
-		/* 写入走现有 saveConfig/addSection + applyChanges（LuCI 原生链路） */
 		var api = getApi();
 		setSubmitting(true);
-		var values = { name: name, host: host, proto: proto, tcp_port: proto === 'tcp' ? port : 0,
-			region: region, family: family, interval: ed.interval || 0, timeout: ed.timeout || 0,
-			enabled: ed.enabled == null ? 1 : ed.enabled };
-		var p = ed.id ? api.updateTarget(Object.assign({ id: ed.id }, values)) : api.addSection('netmonitor', 'target', values);
-		Promise.resolve().then(function() { return p; })
-			.then(function() { return api.applyChanges && api.applyChanges(); })
-			.then(function() { setSubmitting(false); toast(t('Saved'), 'success'); props.onSaved && props.onSaved(); })
-			.catch(function(ex) { setSubmitting(false); toast(ex.message || t('Save failed'), 'error'); });
+		setAskDiscard(false);
+		var values = {
+			name: form.name.trim(),
+			host: form.host.trim(),
+			proto: form.proto,
+			tcp_port: form.proto === 'tcp' ? String(intInRange(form.port, 1, 65535)) : '0',
+			region: form.region,
+			family: form.family,
+			interval: String(intInRange(form.interval, 0, 3600)),
+			timeout: String(intInRange(form.timeout, 0, 30)),
+			label: form.label.trim(),
+			remark: form.remark.trim(),
+			enabled: form.enabled ? '1' : '0'
+		};
+
+		/* 写入统一走 LuCI 原生 UCI 事务链路：
+		 *   编辑 → saveConfig(增量选项) → changed>0 才 applyChanges()
+		 *   新增 → addSection('netmonitor','target', values) → applyChanges()
+		 * 不再走 update_target 私有 RPC：那条通道自己 commit+reload，
+		 * 随后再调 applyChanges 时已无待应用改动，会触发 NO_DATA 报错；
+		 * 新增分支此前还误调了 undefined 的 api.addSection 直接失败。 */
+		var work;
+		Promise.resolve().then(function() {
+			if (ed && ed.id) {
+				var ops = Object.keys(values).map(function(k) {
+					return { sid: ed.id, opt: k, val: values[k] };
+				});
+				return api.saveConfig(ops).then(function(changed) {
+					if (!changed) return { changed: 0 };
+					return api.applyChanges().then(function() { return { changed: 1 }; });
+				});
+			}
+			return api.addSection('netmonitor', 'target', values)
+				.then(function() { return api.applyChanges(); })
+				.then(function() { return { changed: 1 }; });
+		}).then(function(res) {
+			setSubmitting(false);
+			if (res && res.changed === 0) {
+				toast(t('No changes'), 'info');
+			} else {
+				toast(t('Saved'), 'success');
+			}
+			if (props.onSaved) props.onSaved();
+		}).catch(function(ex) {
+			setSubmitting(false);
+			toast(ex && ex.message ? ex.message : t('Save failed'), 'error');
+		});
 	}
 
-	return h(Dialog, { open: props.open, title: props.editing ? t('Edit') : t('Add target'),
-		onClose: props.onClose,
-		footer: h('div', { style: { display: 'contents' } },
-			h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', onClick: props.onClose }, t('Cancel')),
+	return h(ConfigPanel, {
+		open: props.open,
+		title: props.editing ? t('Edit target') : t('Add target'),
+		dirty: dirty,
+		onRequestClose: requestClose,
+		footer: h('div', { class: 'nm-panel-foot-inner' },
+			h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', disabled: submitting, onClick: requestClose }, t('Cancel')),
 			h('button', { type: 'button', class: 'nm-btn nm-btn-primary', disabled: submitting, onClick: save },
-				submitting ? t('Applying changes…') : t('Save & Apply'))) },
-		h(Field, { label: t('Name'), error: err.name },
-			h('input', { class: 'nm-input', value: name, maxLength: 64, 'aria-invalid': !!err.name,
-				onInput: function(e) { setName(e.target.value); } })),
-		h(Field, { label: t('Address'), error: err.host },
-			h('input', { class: 'nm-input', value: host, maxLength: 253, 'aria-invalid': !!err.host,
-				onInput: function(e) { setHost(e.target.value); } })),
-		h(Field, { label: t('Protocol'),
-			hint: t('TCP connect handshake or ICMP echo') },
-			h('select', { class: 'nm-select', value: proto, onChange: function(e) { setProto(e.target.value); } },
-				h('option', { value: 'icmp' }, 'ICMP'), h('option', { value: 'tcp' }, 'TCP'))),
-		h(Field, { label: t('TCP port'), error: err.port,
-			hint: proto === 'icmp' ? t('Not used by ICMP') : '' },
-			h('input', { class: 'nm-input', type: 'number', min: 0, max: 65535, value: port,
-				disabled: proto !== 'tcp', 'aria-invalid': !!err.port,
-				onInput: function(e) { setPort(e.target.value); } })),
-		h(Field, { label: t('Region') },
-			h('select', { class: 'nm-select', value: region, onChange: function(e) { setRegion(e.target.value); } },
-				REGIONS.map(function(r) { return h('option', { value: r, key: r }, regionText(r)); }))),
-		h(Field, { label: t('Address family') },
-			h('select', { class: 'nm-select', value: family, onChange: function(e) { setFamily(e.target.value); } },
-				FAMILIES.map(function(f) { return h('option', { value: f, key: f }, f === 'both' ? t('Both stacks') : f); })))
+				submitting ? t('Applying changes…') : t('Save & Apply')))
+	},
+		askDiscard ? h('div', { class: 'nm-confirm-banner', role: 'alertdialog', 'aria-label': t('Discard unsaved changes?') },
+			h('div', { class: 'nm-confirm-text' },
+				h('strong', null, t('Discard unsaved changes?')),
+				h('span', null, t('Your changes have not been saved.'))),
+			h('div', { class: 'nm-btn-row' },
+				h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', ref: keepRef,
+					onClick: function() { setAskDiscard(false); } }, t('Keep editing')),
+				h('button', { type: 'button', class: 'nm-btn nm-btn-danger',
+					onClick: discardAndClose }, t('Discard')))) : null,
+		h('div', { class: 'nm-form-group' },
+			h(Field, { label: t('Name'), error: err.name },
+				h('input', { class: 'nm-input', value: form.name, maxLength: 64, 'aria-invalid': err.name ? 'true' : undefined,
+					onInput: function(e) { setField('name', e.target.value); } })),
+			h(Field, { label: t('Address'), error: err.host },
+				h('input', { class: 'nm-input', value: form.host, maxLength: 253, 'aria-invalid': err.host ? 'true' : undefined,
+					placeholder: '223.5.5.5 / example.com', autocomplete: 'off', spellcheck: 'false',
+					onInput: function(e) { setField('host', e.target.value); } })),
+			h(Field, { label: t('Protocol'), hint: t('TCP connect handshake or ICMP echo') },
+				h('select', { class: 'nm-select', value: form.proto, onChange: function(e) { setField('proto', e.target.value); } },
+					h('option', { value: 'icmp' }, 'ICMP'), h('option', { value: 'tcp' }, 'TCP'))),
+			h(Field, { label: t('TCP port'), error: err.port, hint: form.proto === 'icmp' ? t('Not used by ICMP') : '' },
+				h('input', { class: 'nm-input', type: 'number', min: 0, max: 65535, value: form.port,
+					disabled: form.proto !== 'tcp', 'aria-invalid': err.port ? 'true' : undefined,
+					onInput: function(e) { setField('port', e.target.value); } })),
+			h(Field, { label: t('Region') },
+				h('select', { class: 'nm-select', value: form.region, onChange: function(e) { setField('region', e.target.value); } },
+					REGIONS.map(function(r) { return h('option', { value: r, key: r }, regionText(r)); }))),
+			h(Field, { label: t('Address family') },
+				h('select', { class: 'nm-select', value: form.family, onChange: function(e) { setField('family', e.target.value); } },
+					FAMILIES.map(function(f) { return h('option', { value: f, key: f }, f === 'both' ? t('Both stacks') : f); }))),
+			h(Field, { label: t('Interval'), error: err.interval, hint: t('Seconds; 0 inherits the global setting') },
+				h('input', { class: 'nm-input', type: 'number', min: 0, max: 3600, value: form.interval,
+					'aria-invalid': err.interval ? 'true' : undefined,
+					onInput: function(e) { setField('interval', e.target.value); } })),
+			h(Field, { label: t('Timeout'), error: err.timeout, hint: t('Seconds; 0 inherits the global setting') },
+				h('input', { class: 'nm-input', type: 'number', min: 0, max: 30, value: form.timeout,
+					'aria-invalid': err.timeout ? 'true' : undefined,
+					onInput: function(e) { setField('timeout', e.target.value); } })),
+			h(Field, { label: t('Custom label'), error: err.label, hint: t('Optional short note shown next to the target') },
+				h('input', { class: 'nm-input', value: form.label, maxLength: 32, 'aria-invalid': err.label ? 'true' : undefined,
+					onInput: function(e) { setField('label', e.target.value); } })),
+			h(Field, { label: t('Remark'), error: err.remark },
+				h('input', { class: 'nm-input', value: form.remark, maxLength: 128, 'aria-invalid': err.remark ? 'true' : undefined,
+					onInput: function(e) { setField('remark', e.target.value); } })),
+			h(Field, { label: t('Enabled'), hint: t('Disabled targets are skipped by the daemon') },
+				h('div', { class: 'nm-switch-row' },
+					h('label', { class: 'nm-switch' },
+						h('input', { type: 'checkbox', role: 'switch', checked: form.enabled, 'aria-label': t('Enabled'),
+							onChange: function(e) { setField('enabled', !!e.target.checked); } }),
+						h('span', { class: 'nm-switch-track' }, h('span', { class: 'nm-switch-thumb' }))),
+					h('span', { class: 'nm-switch-label' }, form.enabled ? t('Enabled') : t('Disabled'))))
+		)
 	);
 }
 
@@ -2613,7 +3022,14 @@ function Settings(props) {
 		var api = getApi();
 		var alive = true, timer = null;
 		function poll() {
-			if (!alive || !hostRef.current || !hostRef.current.isConnected) return;
+			if (!alive) return;
+			/* 视图被 LuCI 路由卸载（容器直接移出 DOM）时 effect cleanup 不一定触发：
+			 * 在这里检测到 isConnected=false 就连 timer 一起清掉，避免全局定时器泄漏。 */
+			if (!hostRef.current || !hostRef.current.isConnected) {
+				alive = false;
+				if (timer) { clearInterval(timer); timer = null; }
+				return;
+			}
 			Promise.resolve().then(function() { return api.serviceStatus(); })
 				.then(function(s) { if (alive && s) setSvc(s); }).catch(function() {});
 		}
@@ -2708,7 +3124,7 @@ function Settings(props) {
 				h('button', { type: 'button', class: 'nm-btn nm-btn-secondary', disabled: busy || (!dirty && !staged), onClick: revert }, t('Discard')))),
 
 		/* 服务控制面板 */
-		h('section', { class: 'nm-tcard' },
+		h('section', { class: 'nm-tcard nm-service-card' },
 			h('div', { class: 'nm-card-head' },
 				h('div', null,
 					h('div', { class: 'nm-card-title' }, t('Service')),
@@ -2730,7 +3146,7 @@ function Settings(props) {
 						g.reserved ? h('div', { class: 'nm-group-desc' }, t('Reserved — not active yet')) : null)),
 				h('div', { class: 'nm-form-group' }, g.fields.map(function(f) {
 					var v = cfg[f.k];
-					return h(Field, { label: f.label, hint: f.hint, error: errors[f.k] }, fieldControl(f, v, function(nv) { setField(f.k, nv, f); }));
+					return h(Field, { label: f.label, hint: f.hint, error: errors[f.k] }, fieldControl(f, v, function(nv) { setField(f.k, nv, f); }, !!errors[f.k]));
 				})));
 		}),
 
@@ -2744,7 +3160,7 @@ function Settings(props) {
 	);
 }
 
-function fieldControl(f, v, onChange) {
+function fieldControl(f, v, onChange, invalid) {
 	if (f.type === 'switch') {
 		var on = (v === '1' || v === 1 || v === true);
 		return h('label', { class: 'nm-switch' + (f.reserved ? ' is-disabled' : '') },
@@ -2754,11 +3170,14 @@ function fieldControl(f, v, onChange) {
 	}
 	if (f.type === 'enum')
 		return h('select', { class: 'nm-select', value: v == null ? '' : String(v), 'aria-label': f.label,
+			'aria-invalid': invalid ? 'true' : undefined,
 			onChange: function(e) { onChange(e.target.value); } },
 			f.options.map(function(o) { return h('option', { value: o, key: o }, o); }));
 	return h('input', { class: 'nm-input', type: f.type === 'int' ? 'number' : 'text',
 		value: v == null ? '' : String(v), min: f.min, max: f.max, 'aria-label': f.label,
-		'aria-invalid': !!arguments.length && false,
+		/* 旧代码写成了 `!!arguments.length && false`（恒 false），校验失败时
+		 * 输入框永远拿不到 aria-invalid，红色边框与读屏错误提示都失效。 */
+		'aria-invalid': invalid ? 'true' : undefined,
 		onInput: function(e) { onChange(e.target.value); } });
 }
 

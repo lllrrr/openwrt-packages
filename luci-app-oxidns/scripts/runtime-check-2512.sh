@@ -58,7 +58,13 @@ FAIL=0
 [ -n "$LOADER" ] && [ -f "$LOADER" ] || { echo "missing musl loader under $ROOT/lib"; exit 1; }
 
 mkdir -p "$WRAP"
-for applet in dd tr cut cmp mktemp sha256sum head tail cat wc test printf date sort rm uniq; do
+# awk is required by metrics_query_build() (byte-wise percent-encoding via an
+# awk BEGIN block reading MQ_VAL from ENVIRON; no od/base64/openssl involved).
+# OpenWrt 25.12 busybox ships the awk applet -- every other applet in this list
+# is used by the credential/ELF checks or by the harness itself. Keep this list
+# in sync with the functions sourced below, or the restricted PATH at line 84
+# will hide a dependency and the runtime assertion fails with "awk: not found".
+for applet in awk dd tr cut cmp mktemp sha256sum head tail cat wc test printf date sort rm uniq; do
 	cat >"$WRAP/$applet" <<EOF
 #!/bin/sh
 exec "$LOADER" --library-path "$ROOT/lib" "$BB" $applet "\$@"

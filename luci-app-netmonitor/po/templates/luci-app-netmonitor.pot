@@ -72,6 +72,9 @@ msgstr ""
 msgid "Delete"
 msgstr ""
 
+msgid "Unsaved changes"
+msgstr ""
+
 msgid "Loading…"
 msgstr ""
 
@@ -468,10 +471,31 @@ msgstr ""
 msgid "Name is required"
 msgstr ""
 
+msgid "Name is too long"
+msgstr ""
+
 msgid "Address is required"
 msgstr ""
 
-msgid "TCP port is required"
+msgid "Invalid host"
+msgstr ""
+
+msgid "TCP port must be 1–65535"
+msgstr ""
+
+msgid "Interval must be 0–3600 seconds"
+msgstr ""
+
+msgid "Timeout must be 0–30 seconds"
+msgstr ""
+
+msgid "Custom label is too long"
+msgstr ""
+
+msgid "Remark is too long"
+msgstr ""
+
+msgid "No changes"
 msgstr ""
 
 msgid "Saved"
@@ -480,10 +504,25 @@ msgstr ""
 msgid "Save failed"
 msgstr ""
 
+msgid "Edit target"
+msgstr ""
+
 msgid "Applying changes…"
 msgstr ""
 
 msgid "Save & Apply"
+msgstr ""
+
+msgid "Discard unsaved changes?"
+msgstr ""
+
+msgid "Your changes have not been saved."
+msgstr ""
+
+msgid "Keep editing"
+msgstr ""
+
+msgid "Discard"
 msgstr ""
 
 msgid "TCP connect handshake or ICMP echo"
@@ -493,6 +532,21 @@ msgid "TCP port"
 msgstr ""
 
 msgid "Not used by ICMP"
+msgstr ""
+
+msgid "Seconds; 0 inherits the global setting"
+msgstr ""
+
+msgid "Custom label"
+msgstr ""
+
+msgid "Optional short note shown next to the target"
+msgstr ""
+
+msgid "Remark"
+msgstr ""
+
+msgid "Disabled targets are skipped by the daemon"
 msgstr ""
 
 msgid "Unable to read configuration from backend."
@@ -523,9 +577,6 @@ msgid "Global configuration and service control"
 msgstr ""
 
 msgid "Save"
-msgstr ""
-
-msgid "Discard"
 msgstr ""
 
 msgid "Service"
@@ -672,12 +723,6 @@ msgstr ""
 msgid "Some targets are unreachable or unstable. Check detailed target cards below."
 msgstr ""
 
-msgid "No changes"
-msgstr ""
-
-msgid "Unsaved changes"
-msgstr ""
-
 msgid "Changes staged"
 msgstr ""
 
@@ -763,9 +808,6 @@ msgid "Invalid target selection"
 msgstr ""
 
 msgid "Invalid name"
-msgstr ""
-
-msgid "Invalid host"
 msgstr ""
 
 msgid "Invalid region"

@@ -72,6 +72,9 @@ msgstr "取消"
 msgid "Delete"
 msgstr "删除"
 
+msgid "Unsaved changes"
+msgstr "有未保存的修改"
+
 msgid "Loading…"
 msgstr "载入中…"
 
@@ -468,11 +471,32 @@ msgstr "间隔 / 超时填 0 表示继承全局设置。"
 msgid "Name is required"
 msgstr "名称为必填项"
 
+msgid "Name is too long"
+msgstr "名称过长"
+
 msgid "Address is required"
 msgstr "地址为必填项"
 
-msgid "TCP port is required"
-msgstr "TCP 端口为必填项"
+msgid "Invalid host"
+msgstr "主机无效"
+
+msgid "TCP port must be 1–65535"
+msgstr "TCP 端口必须在 1–65535 之间"
+
+msgid "Interval must be 0–3600 seconds"
+msgstr "探测间隔必须在 0–3600 秒之间"
+
+msgid "Timeout must be 0–30 seconds"
+msgstr "超时必须在 0–30 秒之间"
+
+msgid "Custom label is too long"
+msgstr "自定义标签过长"
+
+msgid "Remark is too long"
+msgstr "备注过长"
+
+msgid "No changes"
+msgstr "无改动"
 
 msgid "Saved"
 msgstr "已保存"
@@ -480,11 +504,26 @@ msgstr "已保存"
 msgid "Save failed"
 msgstr "保存失败"
 
+msgid "Edit target"
+msgstr "编辑目标"
+
 msgid "Applying changes…"
 msgstr "正在应用更改…"
 
 msgid "Save & Apply"
 msgstr "保存并应用"
+
+msgid "Discard unsaved changes?"
+msgstr "放弃未保存的修改？"
+
+msgid "Your changes have not been saved."
+msgstr "当前修改尚未保存。"
+
+msgid "Keep editing"
+msgstr "继续编辑"
+
+msgid "Discard"
+msgstr "放弃"
 
 msgid "TCP connect handshake or ICMP echo"
 msgstr "TCP 连接握手或 ICMP 回显"
@@ -494,6 +533,21 @@ msgstr "TCP 端口"
 
 msgid "Not used by ICMP"
 msgstr "ICMP 不使用端口"
+
+msgid "Seconds; 0 inherits the global setting"
+msgstr "单位：秒；0 表示继承全局设置"
+
+msgid "Custom label"
+msgstr "自定义标签"
+
+msgid "Optional short note shown next to the target"
+msgstr "可选，显示在目标旁边的简短说明"
+
+msgid "Remark"
+msgstr "备注"
+
+msgid "Disabled targets are skipped by the daemon"
+msgstr "禁用后守护进程会跳过该目标"
 
 msgid "Unable to read configuration from backend."
 msgstr "无法从后端读取配置。"
@@ -524,9 +578,6 @@ msgstr "全局配置与服务控制"
 
 msgid "Save"
 msgstr "保存"
-
-msgid "Discard"
-msgstr "放弃"
 
 msgid "Service"
 msgstr "服务"
@@ -672,12 +723,6 @@ msgstr "请添加并启用监控目标以开始采集数据。"
 msgid "Some targets are unreachable or unstable. Check detailed target cards below."
 msgstr "部分目标不可达或不稳定，详见下方目标卡片。"
 
-msgid "No changes"
-msgstr "无改动"
-
-msgid "Unsaved changes"
-msgstr "有未保存的修改"
-
 msgid "Changes staged"
 msgstr "有暂存的修改"
 
@@ -764,9 +809,6 @@ msgstr "目标选择无效"
 
 msgid "Invalid name"
 msgstr "名称无效"
-
-msgid "Invalid host"
-msgstr "主机无效"
 
 msgid "Invalid region"
 msgstr "区域无效"

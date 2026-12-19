@@ -43,7 +43,6 @@
 					"credentials_generate",
 					"credentials_set",
 					"credentials_reveal",
-					"credentials_migrate",
 					"credentials_clear",
 					"plugin_api_mutate"
 				]
