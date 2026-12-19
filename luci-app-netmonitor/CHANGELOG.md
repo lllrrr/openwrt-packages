@@ -19,6 +19,7 @@
 
 ### 新增
 
+- **Vantage 原生视觉对齐（r4）**：新增 `html[data-vt-look-save]` 作用域的皮肤适配层，将卡片、按钮、输入框、分段控件、弹层、提示条与图表 token 映射到 Vantage 原生 `--v-*` 变量（卡片 `#f8f9fa` + 1px 边框 + 8px 圆角、青柠填充主按钮、紧凑 KPI/Hero 字号、关闭毛玻璃与装饰光效）；移动端单操作页头按钮收为右侧紧凑布局，修正「全局设置」按钮对齐与区域胶囊旧青色硬编码；`nm-app.js` / `chart.js` 图表色板统一为 Vantage 8 色。`PKG_RELEASE` 升为 4，`ASSET_VERSION='1.7.0-r4'`。
 - **移动端 UI / 排版优化**：目标管理、区域明细、历史查询新增移动端卡片列表（默认目标配置卡片直接可见，支持勾选、启停标记与编辑/排序/删除）；桌面表格仅在存在卡片替代时于窄屏隐藏，避免空白卡片与内容丢失。移动端统一紧凑卡片内边距、单列表格降级、页头操作区通栏/网格布局、时间范围分段控件自适应、摘要条 2 列且末项通栏、设置页服务控制区改为 2×2 按钮网格、表单控件升 44px 且输入字号 16px、页面底部预留固定导航安全距离；移除 `.nm-chart-box` 固定 `min-height:220px`，迷你折线卡不再出现大块空白。
 - **主题背景跟随 LuCI**：`tokens.css` 用 `color-scheme` + 显式 `html[data-darkmode="true"]` 深色 token 覆盖跟随 Vantage 亮/暗切换，并用 `@media (prefers-color-scheme: dark)` 兜底（不使用会被构建期 csstidy 整块剥离的 `light-dark()` / 嵌套 `@supports`）；`.nm-root` 背景优先取主题 `--bg` / `--background-color`，再回退插件 token；毛玻璃高光/阴影/分隔线拆为可随主题切换的颜色变量。
 - **静态资源版本缓存戳**：`common.js` 注入 `style.css` / `tokens.css` / `base.css` / `components.css` 时统一追加 `?v=<ASSET_VERSION>-<LuCI resource_version>`，避免升级插件后浏览器继续使用旧 CSS；`PKG_RELEASE` 升为 3，`ASSET_VERSION='1.7.0-r3'`。
@@ -26,6 +27,8 @@
 - **目标写入统一 UCI 事务**：新增目标走 `api.addSection('netmonitor','target',values)` + `applyChanges()`；编辑走 `api.saveConfig(ops)`（`changed===0` 时跳过 `applyChanges`），移除与私有 `update_target` RPC（其自带 commit + reload）的混用。
 
 ### 修复
+
+- **默认目标 Baidu 双栈回退修复（r7）**：`www.baidu.com` 同时有 AAAA/A 记录，在「有 IPv6 地址但外网 IPv6 不通」的路由器上，BusyBox ping 的 `family=auto` 会按系统顺序解析到 AAAA 并持续 100% 丢包，而 IPv4 正常（实机复现：默认 `ping` 100% 丢包，`ping -4` 约 20ms 成功）。出厂配置与 `uci-defaults` 中 Baidu 目标改为 `both`（优先 IPv4，失败回退 IPv6）；升级时仅在 Baidu 仍是出厂 host 且 `family=auto` 时自动迁移为 `both`，并在迁移提交后重新加载守护进程（包 postinst 的 restart 早于 uci-defaults 执行，否则旧进程仍持有 `auto`）；同时修正 `uci set "$NM_CFG.baidu.family=both"` 不加内嵌引号，避免值被存成 `'both'` 后校验失败退回 `auto`，不覆盖用户其他配置。`PKG_RELEASE` 升为 7，`ASSET_VERSION='1.7.0-r7'`。
 
 - **实机主题压缩兼容与移动端分段控件（r3）**：构建期 `csstidy` 会剥离 `@supports (color: light-dark())` / `@supports not` 整块，安装后的 `tokens.css` 只剩 `color-scheme` 规则，实机切换深色后背景变黑但卡片与文字仍是浅色 token；改为显式 `html[data-darkmode="true"] .nm-root...` 深色变量覆盖 + `@media (prefers-color-scheme: dark)` 对无 `data-darkmode` 主题兜底，并在单测中禁止 `@supports` / `light-dark()` 回归。同时修复图表页 7 档时间范围分段控件在 390px 宽屏内部横向溢出 17px 的问题（移动端 `.nm-seg-item` 等分、`min-width:0`、收紧左右内边距）。
 - **移动端目标/历史/区域内容空白**：原 `.nm-table-box` 在 `≤768px` 全局 `display:none`，而目标管理、区域明细、历史明细只在桌面表格渲染数据，移动端只剩空卡片。现为三个视图补齐移动端卡片列表，并只隐藏带 `.nm-table-desktop` 的表格及其外层卡片容器。

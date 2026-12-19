@@ -14,7 +14,7 @@ config global 'global'
 	option count '1'
 	# 并发探测上限
 	option concurrency '5'
-	# 地址族：auto / ipv4 / ipv6
+	# 地址族：auto / ipv4 / ipv6 / both（both = 优先 IPv4，失败回退 IPv6）
 	option address_family 'auto'
 	# 默认探测方式：icmp = ICMP echo（ping） / tcp = TCP 连接握手
 	# 单个目标可用自己的 option proto 覆盖本项
@@ -75,7 +75,10 @@ config target 'baidu'
 	option label ''
 	option proto 'icmp'
 	option tcp_port '0'
-	option family 'auto'
+	# www.baidu.com 同时有 AAAA/A 记录：IPv6 不可达而 IPv4 可用时，auto 会让
+	# BusyBox ping 按系统顺序解析到 AAAA 并 100% 丢包；出厂默认用 both（优先 IPv4，
+	# 失败回退 IPv6）。
+	option family 'both'
 	option interval '0'
 	option timeout '3'
 	option enabled '1'

@@ -16,6 +16,27 @@
 
 NM_CFG=netmonitor
 
+# 升级迁移：旧版出厂 Baidu 目标为 family='auto'。www.baidu.com 是双栈域名，
+# 在「有 IPv6 地址但外网 IPv6 不通」的路由器上，BusyBox ping 的 auto 会按系统
+# 顺序解析到 AAAA 并持续 100% 丢包（实机复现），而 IPv4 正常。仅在目标仍是
+# 出厂 host 且 family 仍是 auto 时迁移为 both（优先 IPv4，失败回退 IPv6），
+# 不覆盖用户其他配置。
+#
+# 注意：uci set 的值不能包在双引号里的单引号中（如 "$key='both'"），否则
+# 引号会被 UCI 当作值的一部分存成 ''\''both'\'''，守护进程校验失败退回 auto。
+# 这里直接写 family=both；同时把带引号的错误值一并规范化。
+if [ "$(uci -q get "$NM_CFG.baidu.host" 2>/dev/null)" = "www.baidu.com" ]; then
+	case "$(uci -q get "$NM_CFG.baidu.family" 2>/dev/null)" in
+		auto|"'both'")
+			uci -q set "$NM_CFG.baidu.family=both"
+			uci -q commit "$NM_CFG"
+			# 包 postinst 的 restart 早于本脚本执行，若不重新加载，运行中的
+			# 守护进程仍持有迁移前的 family=auto 配置（实机复现）。
+			/etc/init.d/netmonitor reload >/dev/null 2>&1 || true
+			;;
+	esac
+fi
+
 # 已有配置则跳过默认值写入（不 exit，后续的服务启动仍需执行）
 if ! uci -q show "$NM_CFG" >/dev/null 2>&1; then
 	# 部分 OpenWrt/ImmortalWrt 版本的 uci 不会隐式创建新的 config 文件，
@@ -58,7 +79,7 @@ if ! uci -q show "$NM_CFG" >/dev/null 2>&1; then
 		printf "set %s.baidu.label=''\n" "$NM_CFG"
 		printf "set %s.baidu.proto='icmp'\n" "$NM_CFG"
 		printf "set %s.baidu.tcp_port='0'\n" "$NM_CFG"
-		printf "set %s.baidu.family='auto'\n" "$NM_CFG"
+		printf "set %s.baidu.family='both'\n" "$NM_CFG"
 		printf "set %s.baidu.interval='0'\n" "$NM_CFG"
 		printf "set %s.baidu.timeout='3'\n" "$NM_CFG"
 		printf "set %s.baidu.enabled='1'\n" "$NM_CFG"

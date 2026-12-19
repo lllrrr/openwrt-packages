@@ -13,7 +13,7 @@
 
 'use strict';
 
-var PALETTE = ['#2f6fed', '#2e9e5b', '#8a63d2', '#e0762c', '#00a3b4', '#d69a1a', '#cf4437', '#5c6b7a'];
+var PALETTE = ['#6f9c00', '#2a78d6', '#e0632f', '#0f9fb0', '#8b5cf6', '#d55181', '#9a6b00', '#5f666f'];
 
 var registry = [];
 var resizeBound = false;

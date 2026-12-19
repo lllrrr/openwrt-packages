@@ -962,3 +962,256 @@ html[data-nm-perf="low"] .nm-tcard {
 	.nm-root .nm-pager-info { flex: 1 1 100%; }
 	.nm-root .nm-pager .nm-btn { min-height: 40px; }
 }
+
+/* ================================================================ 8. Vantage 原生主题适配
+ * 仅在 Vantage 主题（html[data-vt-look-save]）下生效：把插件 token 映射到
+ * 主题原生 --v-* 变量，卡片/按钮/输入/弹层使用与原生仪表盘一致的表面、
+ * 边框与青柠主色；其他 LuCI 主题仍保留原有视觉。 */
+html[data-vt-look-save] .nm-root,
+html[data-vt-look-save] .nm-modal,
+html[data-vt-look-save] .nm-dlg-host,
+html[data-vt-look-save] .nm-toast-host,
+html[data-vt-look-save] .nm-dlg,
+html[data-vt-look-save] .nm-dlg-mask {
+	--nm-bg-base: var(--v-bg, #e9ecef);
+	--nm-bg-input: var(--v-surface-2, #ffffff);
+	--nm-bg-surface: var(--v-surface, #f8f9fa);
+	--nm-bg-raised: var(--v-surface-3, #eef0f3);
+	--nm-bg-overlay: var(--v-surface-2, #ffffff);
+	--nm-text-primary: var(--v-text, #14171a);
+	--nm-text-secondary: var(--v-text-2, #4a515a);
+	--nm-text-tertiary: var(--v-text-3, #5f666f);
+	--nm-text-disabled: var(--v-text-3, #5f666f);
+	--nm-brand: var(--v-accent-text, #4b6600);
+	--nm-accent: var(--v-accent-text, #4b6600);
+	--nm-brand-strong: #3d5400;
+	--nm-state-excellent: var(--v-ok, #0b7f6c);
+	--nm-state-good: var(--v-ok, #0b7f6c);
+	--nm-state-fair: var(--v-warn, #9a5b00);
+	--nm-state-poor: #b85a00;
+	--nm-state-severe: var(--v-err, #c42b2b);
+	--nm-state-down: var(--v-err, #c42b2b);
+	--nm-state-unknown: var(--v-text-3, #5f666f);
+	--nm-chart-1: var(--v-chart-1, #6f9c00);
+	--nm-chart-2: var(--v-chart-2, #2a78d6);
+	--nm-chart-3: var(--v-chart-3, #e0632f);
+	--nm-chart-4: var(--v-chart-4, #0f9fb0);
+	--nm-chart-5: var(--v-chart-5, #8b5cf6);
+	--nm-chart-6: var(--v-chart-6, #d55181);
+	--nm-chart-7: #9a6b00;
+	--nm-chart-8: var(--v-text-3, #5f666f);
+	--nm-glass-bg: var(--v-surface, #f8f9fa);
+	--nm-glass-bg-blur: var(--v-surface, #f8f9fa);
+	--nm-glass-border: var(--v-line, #d6dade);
+	--nm-glass-sheen-color: transparent;
+	--nm-glass-shadow-color: rgba(20, 23, 26, .06);
+	--nm-divider-color: var(--v-line, #d6dade);
+	--nm-glass-blur: 0px;
+	--nm-mask: var(--v-scrim, rgba(20, 23, 26, .38));
+	--nm-region-cn: var(--v-accent-text, #4b6600);
+	--nm-region-overseas: var(--v-chart-5, #8b5cf6);
+	--nm-region-other: var(--v-text-2, #4a515a);
+	--nm-danger: var(--v-err, #c42b2b);
+	--nm-danger-hover: #a52222;
+	--nm-radius-sm: var(--v-r, 6px);
+	--nm-radius-md: var(--v-r-lg, 8px);
+	--nm-radius-lg: var(--v-r-lg, 8px);
+	--nm-radius-xl: var(--v-r-xl, 12px);
+	--nm-font-sans: var(--v-font, system-ui, -apple-system, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif);
+	--nm-fs-2xs: 10px;
+	--nm-fs-sm: var(--v-fs-sm, 12px);
+	--nm-fs-base: var(--v-fs-base, 13px);
+	--nm-fs-md: var(--v-fs-md, 14px);
+	--nm-fs-lg: var(--v-fs-lg, 16px);
+	--nm-fs-xl: var(--v-fs-xl, 20px);
+	--nm-fs-2xl: var(--v-fs-2xl, 24px);
+	--nm-chip-excellent-bg: var(--v-ok-soft, rgba(11, 127, 108, .11));
+	--nm-chip-excellent-bd: transparent;
+	--nm-chip-good-bg: var(--v-ok-soft, rgba(11, 127, 108, .11));
+	--nm-chip-good-bd: transparent;
+	--nm-chip-fair-bg: var(--v-warn-soft, rgba(214, 138, 0, .15));
+	--nm-chip-fair-bd: transparent;
+	--nm-chip-poor-bg: var(--v-warn-soft, rgba(214, 138, 0, .15));
+	--nm-chip-poor-bd: transparent;
+	--nm-chip-severe-bg: var(--v-err-soft, rgba(196, 43, 43, .1));
+	--nm-chip-severe-bd: transparent;
+	--nm-chip-down-bg: var(--v-err-soft, rgba(196, 43, 43, .1));
+	--nm-chip-down-bd: transparent;
+	--nm-chip-unknown-bg: var(--v-surface-3, #eef0f3);
+	--nm-chip-unknown-bd: transparent;
+}
+
+html[data-vt-look-save] .nm-root {
+	font-family: var(--v-font, var(--nm-font-sans));
+	font-size: var(--v-fs-base, 13px);
+	background: var(--v-bg, var(--bg, #e9ecef));
+	color: var(--v-text, var(--nm-text-primary));
+}
+html[data-vt-look-save] .nm-page {
+	max-width: 1320px;
+	padding: 16px;
+	gap: 12px;
+}
+html[data-vt-look-save] .nm-page-head {
+	border-bottom: 0;
+	padding-bottom: 0;
+	align-items: center;
+}
+html[data-vt-look-save] .nm-page-sub {
+	margin: 0;
+	font-size: var(--v-fs-sm, 12px);
+	font-weight: 600;
+	letter-spacing: .02em;
+	color: var(--v-text-3, #5f666f);
+}
+
+/* 卡片：与 Vantage 原生面板同底、同边框、同圆角，去掉玻璃与光效 */
+html[data-vt-look-save] .nm-root .nm-tcard {
+	background: var(--v-surface, #f8f9fa);
+	border: 1px solid var(--v-line, #d6dade);
+	border-radius: var(--v-r-lg, 8px);
+	box-shadow: var(--v-shadow, 0 1px 2px rgba(20, 23, 26, .06));
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	min-height: 0;
+	padding: 14px;
+	gap: 8px;
+}
+html[data-vt-look-save] .nm-root .nm-tcard::before { display: none; }
+html[data-vt-look-save] .nm-root .nm-tcard.is-clickable:hover {
+	transform: none;
+	border-color: var(--v-line-2, #c1c7ce);
+}
+html[data-vt-look-save] .nm-root .nm-grid { gap: 12px; }
+html[data-vt-look-save] .nm-root .nm-grid > .nm-tcard { padding: 12px 14px; gap: 4px; }
+html[data-vt-look-save] .nm-root .nm-card-title { font-size: var(--v-fs-sm, 12px); font-weight: 500; color: var(--v-text-3, #5f666f); }
+html[data-vt-look-save] .nm-root .nm-card-value,
+html[data-vt-look-save] .nm-root .nm-kpi-value { font-size: var(--v-fs-xl, 20px); font-weight: 600; letter-spacing: -.01em; }
+html[data-vt-look-save] .nm-root .nm-card-value .nm-unit,
+html[data-vt-look-save] .nm-root .nm-kpi-value .nm-unit { font-size: var(--v-fs-sm, 12px); margin-left: 2px; }
+html[data-vt-look-save] .nm-root .nm-card-sub { font-size: var(--v-fs-sm, 12px); color: var(--v-text-3, #5f666f); }
+
+/* Hero 收拢为紧凑的双列摘要 */
+html[data-vt-look-save] .nm-root .nm-hero-showcase { padding: 14px !important; gap: 16px; align-items: center; }
+html[data-vt-look-save] .nm-root .nm-hero-orb-wrap { width: 72px; height: 72px; }
+html[data-vt-look-save] .nm-root .nm-hero-title { font-size: var(--v-fs-xl, 20px); letter-spacing: -.01em; }
+html[data-vt-look-save] .nm-root .nm-hero-desc { font-size: var(--v-fs-base, 13px); margin-bottom: 10px; color: var(--v-text-2, #4a515a); }
+html[data-vt-look-save] .nm-root .nm-hero-stats-row { gap: 8px; }
+html[data-vt-look-save] .nm-root .nm-stat-badge {
+	background: var(--v-surface-2, #ffffff);
+	border: 1px solid var(--v-line, #d6dade);
+	border-radius: var(--v-r, 6px);
+	padding: 6px 10px;
+	gap: 0;
+}
+html[data-vt-look-save] .nm-root .nm-stat-badge b { font-size: var(--v-fs-md, 14px); font-weight: 600; }
+html[data-vt-look-save] .nm-root .nm-stat-badge span { font-size: 10px; color: var(--v-text-3, #5f666f); letter-spacing: .02em; }
+
+/* 按钮：主按钮用主题青柠填充，次按钮用原生描边 */
+html[data-vt-look-save] .nm-root .nm-btn,
+html[data-vt-look-save] .nm-panel .nm-btn,
+html[data-vt-look-save] .nm-dlg .nm-btn {
+	height: 36px;
+	padding: 0 12px;
+	border-radius: var(--v-r, 6px);
+	font-size: var(--v-fs-base, 13px);
+	font-weight: 500;
+}
+html[data-vt-look-save] .nm-root .nm-btn-primary,
+html[data-vt-look-save] .nm-panel .nm-btn-primary {
+	background: var(--v-accent-fill, #c8f031);
+	color: var(--v-accent-fill-ink, #151b00);
+	border-color: transparent;
+	font-weight: 600;
+}
+html[data-vt-look-save] .nm-root .nm-btn-primary:hover,
+html[data-vt-look-save] .nm-panel .nm-btn-primary:hover { background: var(--v-accent-fill-hover, #b9e421); color: var(--v-accent-fill-ink, #151b00); }
+html[data-vt-look-save] .nm-root .nm-btn-secondary,
+html[data-vt-look-save] .nm-panel .nm-btn-secondary {
+	background: var(--v-surface-2, #ffffff);
+	border-color: var(--v-line-2, #c1c7ce);
+	color: var(--v-text, #14171a);
+}
+html[data-vt-look-save] .nm-root .nm-btn-secondary:hover,
+html[data-vt-look-save] .nm-panel .nm-btn-secondary:hover { background: var(--v-surface-3, #eef0f3); }
+html[data-vt-look-save] .nm-root .nm-btn-text { color: var(--v-accent-text, #4b6600); font-weight: 500; }
+html[data-vt-look-save] .nm-root .nm-btn-text:hover { background: var(--accent-soft, rgba(122, 163, 0, .13)); }
+html[data-vt-look-save] .nm-root .nm-btn.nm-targets-settings { padding: 0; height: 36px; min-height: 36px; justify-content: flex-start; width: 100%; }
+html[data-vt-look-save] .nm-root .nm-btn-danger,
+html[data-vt-look-save] .nm-panel .nm-btn-danger { background: var(--v-err, #c42b2b); color: #fff; }
+html[data-vt-look-save] .nm-root .nm-btn-icon { color: var(--v-text-2, #4a515a); }
+html[data-vt-look-save] .nm-root .nm-btn-icon:hover { background: var(--v-surface-3, #eef0f3); }
+html[data-vt-look-save] .nm-root .nm-btn-mini { background: var(--v-surface-2, #fff); border: 1px solid var(--v-line, #d6dade); color: var(--v-text-2, #4a515a); }
+html[data-vt-look-save] .nm-root .nm-target-item-actions .nm-btn-icon { background: var(--v-surface-2, #fff); border-color: var(--v-line, #d6dade); }
+
+/* 输入框 / 下拉 */
+html[data-vt-look-save] .nm-root .nm-input,
+html[data-vt-look-save] .nm-root .nm-select,
+html[data-vt-look-save] .nm-panel .nm-input,
+html[data-vt-look-save] .nm-panel .nm-select {
+	background: var(--v-surface-2, #ffffff);
+	border: 1px solid var(--v-line-2, #c1c7ce);
+	border-radius: var(--v-r, 6px);
+	color: var(--v-text, #14171a);
+	font-size: var(--v-fs-base, 13px);
+}
+html[data-vt-look-save] .nm-root .nm-input::placeholder { color: var(--v-text-3, #5f666f); }
+html[data-vt-look-save] .nm-root .nm-input:focus,
+html[data-vt-look-save] .nm-root .nm-select:focus,
+html[data-vt-look-save] .nm-panel .nm-input:focus,
+html[data-vt-look-save] .nm-panel .nm-select:focus {
+	border-color: var(--v-accent-line, #8db20f);
+	box-shadow: 0 0 0 2px var(--accent-soft, rgba(122, 163, 0, .13));
+	outline: none;
+}
+
+/* 分段控件 / 标签 / 区域胶囊 */
+html[data-vt-look-save] .nm-root .nm-seg {
+	background: var(--v-seg-bg, #eef0f3);
+	border-color: transparent;
+	border-radius: var(--v-r, 6px);
+	padding: 2px;
+}
+html[data-vt-look-save] .nm-root .nm-seg-item { height: 32px; border-radius: calc(var(--v-r, 6px) - 1px); color: var(--v-text-2, #4a515a); font-size: 12px; }
+html[data-vt-look-save] .nm-root .nm-seg-item.is-on { background: var(--v-seg-on, #ffffff); color: var(--v-text, #14171a); box-shadow: var(--v-seg-on-ring, inset 0 0 0 1px #8db20f); }
+html[data-vt-look-save] .nm-root .nm-chip-tag { border-radius: var(--v-r, 6px); border-color: var(--v-line, #d6dade); background: var(--v-surface-2, #fff); color: var(--v-text-2, #4a515a); }
+html[data-vt-look-save] .nm-root .nm-chip-tag.is-on { border-color: var(--v-accent-line, #8db20f); color: var(--v-accent-text, #4b6600); background: var(--accent-soft, rgba(122, 163, 0, .13)); }
+html[data-vt-look-save] .nm-root .nm-chip-region-cn { color: var(--v-accent-text, #4b6600); background: var(--accent-soft, rgba(122, 163, 0, .13)); border-color: var(--v-accent-line, #8db20f); }
+html[data-vt-look-save] .nm-root .nm-chip-region-overseas { color: var(--v-chart-5, #8b5cf6); background: rgba(139, 92, 246, .12); border-color: rgba(139, 92, 246, .32); }
+html[data-vt-look-save] .nm-root .nm-chip-region-other { color: var(--v-text-2, #4a515a); background: var(--v-surface-3, #eef0f3); border-color: transparent; }
+html[data-vt-look-save] .nm-root .nm-meta-pill { border-radius: 4px; background: var(--v-surface-3, #eef0f3); border-color: transparent; color: var(--v-text-2, #4a515a); }
+
+/* 面板 / 弹窗 / 提示条 / 表格 / Toast */
+html[data-vt-look-save] .nm-panel,
+html[data-vt-look-save] .nm-dlg { background: var(--v-surface-2, #fff); border-color: var(--v-line, #d6dade); box-shadow: var(--shadow-pop, 0 12px 32px rgba(20, 23, 26, .16)); }
+html[data-vt-look-save] .nm-panel-head,
+html[data-vt-look-save] .nm-dlg-head { border-bottom-color: var(--v-line, #d6dade); }
+html[data-vt-look-save] .nm-panel-foot,
+html[data-vt-look-save] .nm-dlg-foot { border-top-color: var(--v-line, #d6dade); }
+html[data-vt-look-save] .nm-root .nm-banner,
+html[data-vt-look-save] .nm-root .nm-alert { background: var(--v-surface, #f8f9fa); border-color: var(--v-line, #d6dade); border-radius: var(--v-r-lg, 8px); color: var(--v-text-2, #4a515a); }
+html[data-vt-look-save] .nm-root .nm-alert-warn,
+html[data-vt-look-save] .nm-root .nm-banner-warn { background: var(--v-warn-soft, rgba(214, 138, 0, .15)); border-color: transparent; color: var(--v-warn-text, #875000); }
+html[data-vt-look-save] .nm-root .nm-alert-error,
+html[data-vt-look-save] .nm-root .nm-banner-error { background: var(--v-err-soft, rgba(196, 43, 43, .1)); border-color: transparent; color: var(--v-err-text, #b02525); }
+html[data-vt-look-save] .nm-root .nm-table thead th { background: var(--v-surface-3, #eef0f3); color: var(--v-text-2, #4a515a); }
+html[data-vt-look-save] .nm-root .nm-table td { border-color: var(--v-line, #d6dade); }
+html[data-vt-look-save] .nm-toast { background: var(--v-text, #14171a); color: var(--v-surface, #f8f9fa); border-color: transparent; }
+
+@media (max-width: 768px) {
+	html[data-vt-look-save] .nm-root .nm-page { padding: 10px 12px calc(92px + env(safe-area-inset-bottom, 0px)); gap: 10px; }
+	html[data-vt-look-save] .nm-root .nm-hero-showcase { padding: 12px 14px !important; gap: 10px; }
+	html[data-vt-look-save] .nm-root .nm-hero-orb-wrap { width: 52px; height: 52px; }
+	html[data-vt-look-save] .nm-root .nm-hero-title { font-size: 1.0625rem; }
+	html[data-vt-look-save] .nm-root .nm-hero-desc { font-size: var(--v-fs-sm, 12px); margin-bottom: 8px; }
+	html[data-vt-look-save] .nm-root .nm-grid > .nm-tcard .nm-kpi-value,
+	html[data-vt-look-save] .nm-root .nm-grid > .nm-tcard .nm-card-value { font-size: 1.125rem; }
+	html[data-vt-look-save] .nm-root .nm-input,
+	html[data-vt-look-save] .nm-root .nm-select { font-size: 16px; }
+	/* 页头只有一个操作按钮时（如“立即刷新”）收成右侧紧凑按钮，不再占满整行 */
+	html[data-vt-look-save] .nm-root .nm-page-actions:has(> .nm-btn:only-child) { flex: 0 0 auto; width: auto; margin-left: auto; }
+	html[data-vt-look-save] .nm-root .nm-page-actions:has(> .nm-btn:only-child) > .nm-btn { flex: 0 0 auto; width: auto; height: 40px; min-height: 40px; padding: 0 12px; }
+	html[data-vt-look-save] .nm-root .nm-page-head:has(> .nm-page-actions > .nm-btn:only-child) { flex-direction: row; align-items: center; justify-content: space-between; }
+	html[data-vt-look-save] .nm-root .nm-page-head:has(> .nm-page-actions > .nm-btn:only-child) > .nm-page-head-text { flex: 1 1 auto; min-width: 0; }
+	html[data-vt-look-save] .nm-root .nm-page-actions > .nm-btn:not(:only-child) { height: auto; }
+}
