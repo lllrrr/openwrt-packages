@@ -152,6 +152,12 @@ var STYLES_CSS = [
 
 	/* ===== panels / charts ===== */
 	'.oxidns-ui .metric-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-top:12px}',
+	'.oxidns-ui .ox-ratio-panels{margin-top:12px}',
+	'.oxidns-ui .ox-cache-card{display:flex;align-items:center;gap:12px;flex-wrap:wrap}',
+	'.oxidns-ui .ox-cache-card .metric-table{flex:1 1 190px}',
+	'.oxidns-ui .ox-trend-pick>select{max-width:220px;margin-bottom:6px}',
+	'.oxidns-ui .oxidns-custom-range{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:10px}',
+	'.oxidns-ui .oxidns-custom-range .metric-note{color:#b94a48}',
 	'.oxidns-ui .metric-stack{display:flex;flex-direction:column;gap:12px;min-width:0}',
 	'.oxidns-ui .metric-panel{border:1px solid var(--ox-line);border-radius:9px;background:var(--ox-surface);padding:16px 18px}',
 	'.oxidns-ui .metric-panel-title{font-size:13px;font-weight:600;margin:0 0 4px;color:var(--ox-ink)}',

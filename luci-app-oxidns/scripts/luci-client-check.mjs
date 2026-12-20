@@ -124,6 +124,8 @@ const RECORDER = {
 	] }
 };
 
+let THREE_TIER = false;
+let PROM_TEXT = PROM;
 let RECORDER_FAIL = false;
 // The rpcd proxy answers API failures at the TOP level (no `body` field at
 // all): { ok:false, code:'api_auth', message:'core API rejected credentials' }.
@@ -192,6 +194,11 @@ function ubusReply(obj, method, params) {
 		return { ok: true, body: JSON.stringify({ ok: true }) };
 	}
 	case 'luci.oxidns.config_read':
+		if (THREE_TIER)
+			return { ok: true, content: 'plugins:\n'
+				+ '  - tag: cache_cn\n    type: cache\n    args:\n      size: 8192\n'
+				+ '  - tag: cache_abroad\n    type: cache\n    args:\n      size: 6144\n'
+				+ '  - tag: cache_other\n    type: cache\n    args:\n      size: 2048\n' };
 		return { ok: true, content: 'plugins:\n'
 			+ '  - tag: maintenance_cron\n    type: cron\n'
 			+ '  - tag: geo_download\n    type: download\n'
@@ -209,7 +216,7 @@ function ubusReply(obj, method, params) {
 		];
 		return { ok: true, body: JSON.stringify({ ok: true, record }) };
 	}
-	case 'luci.oxidns.metrics_snapshot': return { ok: true, text: PROM };
+	case 'luci.oxidns.metrics_snapshot': return { ok: true, text: PROM_TEXT };
 	case 'luci.oxidns.logs_core': return { ok: true, body: JSON.stringify({ ok: true, entries: [
 		{ timestamp: '2026-01-01T00:00:00Z', message: 'query_summary plugin=log_security title=安全拦截 qname=api.miwifi.com qtype=A' }
 	] }) };
@@ -960,6 +967,81 @@ const exactArg = exactCalls.length ? exactCalls[exactCalls.length - 1][2] : null
 check('metrics: exact detail uses qname_exact=<FQDN>, not qname+flag',
 	!!exactArg && exactArg.qname_exact === 'baidu.com.' && !exactArg.qname && exactArg.qname_exact !== 'true',
 	exactWire.slice(0, 300));
+
+// Three-tier deployment: both the config and the live Prometheus labels must
+// drive the UI. The regression this guards against is a class disappearing
+// from every panel because one tag spelling was hard-coded.
+THREE_TIER = true;
+RECORDER.plugins = { ok: true, query_total: 1300, stats: [
+	{ kind: 'executor', tag: 'log_cache_cn', executed: 400, query_total: 400 },
+	{ kind: 'executor', tag: 'log_cn_geo_req', executed: 200, query_total: 200 },
+	{ kind: 'executor', tag: 'log_cache_abroad', executed: 300, query_total: 300 },
+	{ kind: 'executor', tag: 'log_abroad_req', executed: 300, query_total: 300 },
+	{ kind: 'executor', tag: 'log_internal', executed: 100, query_total: 100 }
+] };
+PROM_TEXT = PROM + '\n' + [
+	'cache_lookup_total{plugin_tag="cache_cn"} 1000',
+	'cache_hit_total{plugin_tag="cache_cn",kind="fresh"} 800',
+	'cache_hit_total{plugin_tag="cache_cn",kind="stale"} 100',
+	'cache_miss_total{plugin_tag="cache_cn"} 100',
+	'cache_entry_count{plugin_tag="cache_cn"} 4096',
+	'cache_lookup_total{plugin_tag="cache_abroad"} 600',
+	'cache_hit_total{plugin_tag="cache_abroad",kind="fresh"} 300',
+	'cache_entry_count{plugin_tag="cache_abroad"} 2048',
+	'cache_lookup_total{plugin_tag="cache_other"} 200',
+	'cache_hit_total{plugin_tag="cache_other",kind="fresh"} 100',
+	'cache_entry_count{plugin_tag="cache_other"} 512'
+].join('\n');
+const tierData = await metricsView.load();
+check('metrics: three cache instances discovered from config and metrics',
+	(tierData.cacheTags || []).join(',') === 'cache_cn,cache_abroad,cache_other',
+	JSON.stringify(tierData.cacheTags));
+const tierNode = metricsView.render(tierData);
+const tierHost = document.createElement('div');
+tierHost.id = 'tiered-view';
+tierHost.appendChild(tierNode);
+document.body.appendChild(tierHost);
+const tierOverview = Array.from(tierHost.querySelectorAll('li[data-tab] a'))
+	.find(a => a.textContent.trim() === 'Overview');
+if (tierOverview) tierOverview.click();
+await sleep(250);
+const tierText = tierHost.textContent;
+check('metrics: CN requests are counted in the traffic split',
+	/CN 46\.2%/.test(tierText) && /Abroad 46\.2%/.test(tierText), tierText.slice(0, 240));
+check('metrics: three ratio charts and the diagnostics panel render',
+	tierText.includes('Class request share') && tierText.includes('Cache share') &&
+	tierText.includes('Cache hit rate') && tierText.includes('Data fetch diagnostics'),
+	tierText.slice(0, 400));
+check('metrics: ratio matrix separates hit rate from cache share',
+	tierText.includes('Cache statistics by class') && tierText.includes('Upstream share') &&
+	tierText.includes('Class request share'), tierText.slice(0, 400));
+check('metrics: range bar offers live mode and a custom window',
+	tierText.includes('Live 30s') && !!tierHost.querySelector('input[type="datetime-local"]'));
+const tierDonuts = tierHost.querySelectorAll('.metric-donut');
+check('metrics: donut charts are actually drawn', tierDonuts.length >= 6,
+	String(tierDonuts.length));
+
+// Domain panel: the aggregate cache view must query every instance so a CN
+// entry is never hidden by the legacy pin to cache_main/cache_cn.
+calls.length = 0;
+const segCache = Array.from(tierHost.querySelectorAll('.ox-seg button'))
+	.find(b => b.textContent.trim() === 'Cache entries');
+if (segCache) segCache.click();
+await sleep(250);
+const cacheSelect = tierHost.querySelector('.domain-filters select');
+check('metrics: cache instance selector includes All caches',
+	!!cacheSelect && Array.from(cacheSelect.options || []).some(o => o.value === '__all__'),
+	cacheSelect && cacheSelect.innerHTML);
+if (cacheSelect) {
+	cacheSelect.value = '__all__';
+	cacheSelect.dispatchEvent(new window.Event('change'));
+	await sleep(300);
+}
+const entryCalls = calls.filter(c => c[1] === 'plugin_api_get' && c[2].action === 'cache_entries');
+const entryTags = entryCalls.map(c => c[2].tag);
+check('metrics: aggregate cache view queries all three instances',
+	[ 'cache_cn', 'cache_abroad', 'cache_other' ].every(t => entryTags.includes(t)),
+	JSON.stringify(entryTags.slice(-6)));
 
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

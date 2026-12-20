@@ -2366,11 +2366,12 @@ fi
 # cache vs request percentages summing to 100. Other is derived by subtraction.
 METRICS='htdocs/luci-static/resources/view/oxidns/metrics.js'
 for REGION_STEP in 'function regionShares(stats, total)' \
-	"statTag(stats, 'log_cache_abroad')" "statTag(stats, 'log_abroad_req')" \
-	"statTag(stats, 'log_cache_cn')" "statTag(stats, 'log_cn_geo_req')" \
+	"statTags(stats, CLASS_TAGS.abroadCache)" "statTags(stats, CLASS_TAGS.abroadRequest)" \
+	"statTags(stats, CLASS_TAGS.cnCache)" "statTags(stats, CLASS_TAGS.cnRequest)" \
+	"statTag(stats, 'log_cn_geo_req')" \
 	"statTag(stats, 'log_cn_learned_req')" \
-	'var cnReq       = cnGeoReq + cnLearned' \
-	'var otherTotal  = total - abroadTotal - cnTotal' \
+	'var cnReq       = statTags(stats, CLASS_TAGS.cnRequest)' \
+	'var otherTotal  = otherTags || Math.max(0, total - abroadTotal - cnTotal)' \
 	'cachePct: t ? cache / t * 100 : 0' 'reqPct: t ? req / t * 100 : 0' \
 	'function svgDonut(slices, centerValue, centerSub, opts)' \
 	'function splitBlock(title, sup, r, cacheColor, reqColor)' \
@@ -2378,7 +2379,7 @@ for REGION_STEP in 'function regionShares(stats, total)' \
 	"splitBlock(_('CN total'), '2', region.cn, 2, 1)" \
 	'Abroad total = abroad cache + abroad request' \
 	'CN total = CN cache + CN request (geosite hit + learned)' \
-	'Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)'; do
+	'Other total = block + security block + local answer + internal group + internal cache (explicit tags; subtraction fallback)'; do
 	grep -qF "$REGION_STEP" "$METRICS" || {
 		echo "metrics.js lost region-aggregation step: $REGION_STEP" >&2
 		exit 1

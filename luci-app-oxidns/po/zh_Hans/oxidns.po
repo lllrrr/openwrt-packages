@@ -52,8 +52,6 @@ msgstr "国内 total = 国内缓存 + 国内请求（geosite 命中 + 动态学�
 msgid "Done"
 msgstr "完成"
 
-msgid "Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)"
-msgstr "其他 total = 拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存（总量 − 国外 − 国内）"
 
 msgid "cache entries"
 msgstr "条缓存条目"
@@ -247,8 +245,6 @@ msgstr "广告"
 msgid "Advanced: manual target"
 msgstr "高级：手动指定目标"
 
-msgid "Aggregated over the selected range; the last bucket may be incomplete"
-msgstr "按所选范围聚合，末桶可能未完成"
 
 msgid "All"
 msgstr "全部"
@@ -2505,5 +2501,111 @@ msgstr "实时快照"
 msgid "Current cache contents; not a time series"
 msgstr "当前缓存内容；非时间序列"
 
-msgid "Core stats accept at most 24 hours and records are retained 2 days; 48h / 7-day / custom cross-day ranges are not available in this build."
-msgstr "核心统计最多支持 24 小时，记录保留 2 天；本版本不提供 48 小时 / 7 天 / 自定义跨日范围。"
+msgid "(aggregated view: first 100 entries per cache instance)"
+msgstr "（汇总视图：每个缓存实例前 100 条）"
+
+msgid "(cumulative)"
+msgstr "（累计）"
+
+msgid "(recorder sample)"
+msgstr "（记录器采样）"
+
+msgid "Aggregated over the selected range; the last bucket may be incomplete. The recorder timeseries has no class dimension."
+msgstr "按所选范围聚合；最后一个时间桶可能不完整。记录器时序不含分类维度。"
+
+msgid "All caches"
+msgstr "全部缓存"
+
+msgid "Apply range"
+msgstr "应用范围"
+
+msgid "CN request"
+msgstr "国内请求"
+
+msgid "Cache instance"
+msgstr "缓存实例"
+
+
+msgid "Cache share"
+msgstr "缓存占比"
+
+msgid "Cache statistics by class"
+msgstr "分类缓存统计"
+
+msgid "Class request share"
+msgstr "分类请求占比"
+
+msgid "Classification"
+msgstr "分类"
+
+msgid "Core accepts at most 24 hours; shorten the range."
+msgstr "核心最多支持 24 小时，请缩短范围。"
+
+msgid "Core stats accept at most 24 hours and records are retained 2 days; custom ranges are limited to 24 hours."
+msgstr "核心统计最多支持 24 小时，记录保留 2 天；自定义范围同样限制在 24 小时内。"
+
+msgid "Counts above are the exact values the charts use; no fallback or invented data is added."
+msgstr "上表数值即图表实际取值；未使用兜底或虚构数据。"
+
+msgid "Data fetch diagnostics"
+msgstr "取数诊断"
+
+msgid "Denominator: all requests in the selected recorder window (max 10k samples)"
+msgstr "分母：所选记录器窗口内的全部请求（最多 1 万条采样）"
+
+msgid "Denominator: all requests in the selected recorder window; not a cache hit rate"
+msgstr "分母：所选记录器窗口内的全部请求；不是缓存命中率"
+
+msgid "Denominator: cache_lookup_total per instance, cumulative since core start"
+msgstr "分母：各实例 cache_lookup_total，自核心启动累计"
+
+msgid "Enter a valid start and end time."
+msgstr "请输入有效的起止时间。"
+
+msgid "Fresh / stale"
+msgstr "新鲜 / 陈旧"
+
+msgid "Fresh hit"
+msgstr "新鲜命中"
+
+msgid "Hit rate"
+msgstr "命中率"
+
+msgid "Hit rate: hits / lookups (cumulative); cache share: cache hits / class requests (recorder sample); class share: class requests / all requests (recorder sample)"
+msgstr "命中率＝命中数/查询数（累计）；缓存占比＝缓存命中/分类请求（记录器采样）；分类占比＝分类请求/全部请求（记录器采样）"
+
+msgid "Live 30s"
+msgstr "实时 30 秒"
+
+msgid "No recorder class tags were found in this window; check the query_summary tags in the active config."
+msgstr "该窗口未发现记录器分类标签；请检查当前配置中的 query_summary 标签。"
+
+msgid "Not hit"
+msgstr "未命中"
+
+msgid "Other total = block + security block + local answer + internal group + internal cache (explicit tags; subtraction fallback)"
+msgstr "其他总量＝拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存（优先显式标签，缺失时按差值兜底）"
+
+msgid "Prometheus cumulative"
+msgstr "Prometheus 累计"
+
+msgid "Source"
+msgstr "数据源"
+
+msgid "Stale hit"
+msgstr "陈旧命中"
+
+msgid "Tag names used"
+msgstr "实际使用的标签"
+
+msgid "Upstream request"
+msgstr "上游请求"
+
+msgid "Upstream share"
+msgstr "上游占比"
+
+msgid "recorder sample"
+msgstr "记录器采样"
+
+msgid "Lookup count"
+msgstr "查询次数"

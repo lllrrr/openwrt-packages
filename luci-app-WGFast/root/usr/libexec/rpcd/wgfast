@@ -1,0 +1,1053 @@
+#!/bin/sh
+# Copyright (C) 2026 COFFEELB
+# SPDX-License-Identifier: GPL-3.0-only
+# rpcd backend for luci-app-wgfast
+
+umask 077
+. /usr/share/libubox/jshn.sh
+
+TAB="$(printf '\t')"
+WGF_LIB_DIR="${WGF_LIB_DIR:-/usr/libexec/wgfast}"
+if [ -f "${WGF_LIB_DIR}/log.sh" ]; then
+	. "${WGF_LIB_DIR}/log.sh"
+else
+	WGF_LOG_FILE="${WGF_LOG_FILE:-/tmp/wgfast.log}"
+	WGF_STATE_FILE="${WGF_STATE_FILE:-/tmp/wgfast.state}"
+	wgf_log() { :; }; wgf_log_trim() { :; }; wgf_log_clear() { :; }
+	wgf_log_max_lines() { echo 500; }; wgf_monitor_enabled() { return 0; }
+fi
+
+# ---- JSON & common helpers ----
+json_err() {
+	wgf_log err err "Error" "$1"
+	json_init; json_add_boolean "ok" 0; json_add_string "error" "$1"; json_dump; exit 0
+}
+json_ok() {
+	json_init; json_add_boolean "ok" 1; [ -n "${1:-}" ] && json_add_string "message" "$1"; json_dump
+}
+uci_get() { uci -q get "$1" 2>/dev/null; }
+peer_secs() { uci -q show wgfast 2>/dev/null | sed -n 's/^wgfast\.\([^.=]*\)=peer$/\1/p'; }
+is_service_enabled() { [ -n "$1" ] && [ "$(uci_get "network.$1.disabled")" != "1" ]; }
+is_peer_enabled() { [ "$(uci_get "wgfast.$1.enabled")" != "0" ]; }
+
+ensure_config_file() {
+	[ -f /etc/config/wgfast ] && return 0
+	touch /etc/config/wgfast && chmod 600 /etc/config/wgfast
+	uci set wgfast.global=wgfast; uci set wgfast.global.version='1'; uci commit wgfast
+}
+
+commit_and_reload() {
+	local iface="${1:-}" reload_fw="${2:-1}"
+	uci commit wgfast; chmod 600 /etc/config/wgfast 2>/dev/null || true
+	uci commit network; uci commit firewall
+	[ "$reload_fw" = "1" ] && [ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	[ -n "$iface" ] && is_service_enabled "$iface" && command -v ifup >/dev/null 2>&1 && ifup "$iface" >/dev/null 2>&1 || true
+	return 0
+}
+
+active_role() {
+	local srv cli
+	srv="$(uci_get wgfast.server.iface)"
+	cli="$(uci_get wgfast.client.iface)"
+	if [ -n "$srv" ]; then ROLE="server"; TARGET_IFACE="$srv"
+	elif [ -n "$cli" ]; then ROLE="client"; TARGET_IFACE="$cli"
+	else ROLE="none"; TARGET_IFACE=""
+	fi
+}
+
+require_peer() {
+	is_valid_peer_id "$1" || json_err "Invalid peer ID"
+	[ "$(uci_get "wgfast.$1")" = "peer" ] || json_err "Peer not found"
+}
+
+wg_kick_peer() {
+	[ -n "$1" ] && [ -n "$2" ] && command -v wg >/dev/null 2>&1 && wg set "$1" peer "$2" remove >/dev/null 2>&1 || true
+}
+
+gen_peer_keys() {
+	command -v wg >/dev/null 2>&1 || json_err "wireguard-tools (wg) is not installed"
+	KEY_PRIV="$(wg genkey)" || json_err "Failed to generate WireGuard private key"
+	KEY_PUB="$(printf '%s' "$KEY_PRIV" | wg pubkey)" || json_err "Failed to derive WireGuard public key"
+	KEY_PSK="$(wg genpsk)" || json_err "Failed to generate preshared key"
+}
+
+gen_peer_id() {
+	local raw=""
+	[ -r /dev/urandom ] && raw="$(tr -dc 'a-z0-9' < /dev/urandom 2>/dev/null | head -c 8)"
+	[ "${#raw}" -ge 6 ] || raw="$(date +%s)$$"
+	echo "p_${raw}"
+}
+
+json_read_list() {
+	local key="$1" out="" idx=1 val _t
+	if json_is_a "$key" array; then
+		json_select "$key"
+		while json_get_type _t "$idx" && [ "$_t" != "" ]; do
+			json_get_var val "$idx"
+			[ -n "$val" ] && out="${out:+$out }$val"
+			idx=$((idx + 1))
+		done
+		json_select ..
+	fi
+	echo "$out"
+}
+
+dedup_list() {
+	local out="" item ex found
+	for item in $1; do
+		found=0
+		for ex in $out; do [ "$ex" = "$item" ] && found=1 && break; done
+		[ "$found" -eq 0 ] && out="${out:+$out }$item"
+	done
+	echo "$out"
+}
+
+json_add_list_items() {
+	local key="$1" items="$2" n
+	json_add_array "$key"
+	for n in $items; do json_add_string "" "$n"; done
+	json_close_array
+}
+
+# ---- Validation ----
+is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
+is_valid_iface() { case "$1" in ''|*[!a-zA-Z0-9_]*|[0-9]*) return 1 ;; *) [ "${#1}" -le 12 ] ;; esac; }
+is_valid_port() { is_uint "$1" && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+is_valid_mtu() { is_uint "$1" && [ "$1" -ge 1280 ] && [ "$1" -le 1500 ]; }
+is_valid_keepalive() { is_uint "$1" && [ "$1" -ge 0 ] && [ "$1" -le 65535 ]; }
+is_valid_peer_id() { case "$1" in ''|*[!a-zA-Z0-9_]*) return 1 ;; *) [ "${#1}" -le 24 ] ;; esac; }
+is_valid_host() {
+	[ -n "$1" ] && [ "${#1}" -le 253 ] || return 1
+	case "$1" in *[!A-Za-z0-9._:-]*|-*) return 1 ;; *) return 0 ;; esac
+}
+is_valid_wg_key() {
+	[ "${#1}" -eq 44 ] || return 1
+	case "$1" in *=) ;; *) return 1 ;; esac
+	case "$1" in *[!A-Za-z0-9+/=]*) return 1 ;; *) return 0 ;; esac
+}
+is_valid_ipv4() {
+	local old_ifs="$IFS" oct
+	case "$1" in ''|.*|*.|*..*|*[!0-9.]*) return 1 ;; esac
+	IFS='.'; set -- $1; IFS="$old_ifs"
+	[ "$#" -eq 4 ] || return 1
+	for oct in "$1" "$2" "$3" "$4"; do is_uint "$oct" && [ "$oct" -le 255 ] || return 1; done
+}
+is_valid_cidr() {
+	case "$1" in */*/*) return 1 ;; */*) ;; *) return 1 ;; esac
+	local ip="${1%/*}" pfx="${1#*/}"
+	[ "$ip/$pfx" = "$1" ] && is_valid_ipv4 "$ip" && is_uint "$pfx" && [ "$pfx" -le 32 ]
+}
+is_private_ipv4() {
+	local old_ifs="$IFS"
+	is_valid_ipv4 "$1" || return 1
+	IFS='.'; set -- $1; IFS="$old_ifs"
+	[ "$1" -eq 10 ] || { [ "$1" -eq 172 ] && [ "$2" -ge 16 ] && [ "$2" -le 31 ]; } || \
+	{ [ "$1" -eq 192 ] && [ "$2" -eq 168 ]; } || { [ "$1" -eq 100 ] && [ "$2" -ge 64 ] && [ "$2" -le 127 ]; }
+}
+
+normalize_cidrs_or_err() {
+	local raw="$1" label="$2" out="" n
+	for n in $raw; do
+		is_valid_cidr "$n" || json_err "Invalid ${label} CIDR: $n"
+		out="${out:+$out }$(normalize_cidr "$n")"
+	done
+	dedup_list "$out"
+}
+
+# ---- 32-bit safe IPv4 octet math ----
+octet_mask() {
+	case "$1" in 0) echo 0;; 1) echo 128;; 2) echo 192;; 3) echo 224;; 4) echo 240;; 5) echo 248;; 6) echo 252;; 7) echo 254;; *) echo 255;; esac
+}
+mask_to_prefix() {
+	local old_ifs="$IFS" bits=0 oct
+	IFS='.'; set -- $1; IFS="$old_ifs"
+	[ "$#" -eq 4 ] || return 1
+	for oct in "$1" "$2" "$3" "$4"; do
+		case "$oct" in
+			255) bits=$((bits+8));; 254) bits=$((bits+7));; 252) bits=$((bits+6));; 248) bits=$((bits+5));;
+			240) bits=$((bits+4));; 224) bits=$((bits+3));; 192) bits=$((bits+2));; 128) bits=$((bits+1));;
+			0) ;; *) return 1;;
+		esac
+	done
+	echo "$bits"
+}
+ip_to_network_cidr() {
+	local ip="$1" pfx="$2" old_ifs="$IFS" rem="$2" b1 b2 b3 b4
+	IFS='.'; set -- $ip; IFS="$old_ifs"
+	b1=$((rem > 8 ? 8 : (rem < 0 ? 0 : rem))); rem=$((rem - 8))
+	b2=$((rem > 8 ? 8 : (rem < 0 ? 0 : rem))); rem=$((rem - 8))
+	b3=$((rem > 8 ? 8 : (rem < 0 ? 0 : rem))); rem=$((rem - 8))
+	b4=$((rem > 8 ? 8 : (rem < 0 ? 0 : rem)))
+	echo "$(( $1 & $(octet_mask "$b1") )).$(( $2 & $(octet_mask "$b2") )).$(( $3 & $(octet_mask "$b3") )).$(( $4 & $(octet_mask "$b4") ))/$pfx"
+}
+normalize_cidr() { ip_to_network_cidr "${1%/*}" "${1#*/}"; }
+is_ip_used() { local u; for u in $2; do [ "$u" = "$1" ] && return 0; done; return 1; }
+
+next_free_ip() {
+	local tunnel_cidr="$1" used="$2" net_cidr net_ip pfx old_ifs o1 o2 o3 o4 c3 c4 max3 end b3 cand checked=0
+	net_cidr="$(normalize_cidr "$tunnel_cidr")"; net_ip="${net_cidr%/*}"; pfx="${net_cidr#*/}"
+	[ "$pfx" -lt 31 ] || return 1
+	old_ifs="$IFS"; IFS='.'; set -- $net_ip; IFS="$old_ifs"
+	o1="$1"; o2="$2"; o3="$3"; o4="$4"
+	if [ "$pfx" -ge 24 ]; then
+		end=$((o4 + (1 << (32 - pfx)) - 2)); [ "$end" -gt 254 ] && end=254
+		c4=$((o4 + 1))
+		while [ "$c4" -le "$end" ]; do
+			cand="$o1.$o2.$o3.$c4"
+			is_ip_used "$cand" "$used" || { echo "$cand"; return 0; }
+			c4=$((c4 + 1))
+		done
+		return 1
+	fi
+	b3=$((pfx > 16 ? pfx - 16 : 0))
+	max3=$((o3 + 255 - $(octet_mask "$b3"))); [ "$max3" -gt 255 ] && max3=255
+	c3="$o3"
+	while [ "$c3" -le "$max3" ]; do
+		c4=1
+		while [ "$c4" -le 254 ]; do
+			cand="$o1.$o2.$c3.$c4"
+			is_ip_used "$cand" "$used" || { echo "$cand"; return 0; }
+			checked=$((checked + 1)); [ "$checked" -ge 1024 ] && return 1
+			c4=$((c4 + 1))
+		done
+		c3=$((c3 + 1))
+	done
+	return 1
+}
+
+# ---- System auto-detection ----
+detect_lan_subnets() {
+	local addrs mask pfx res="" a st ip
+	addrs="$(uci_get network.lan.ipaddr)"; mask="$(uci_get network.lan.netmask)"
+	for a in $addrs; do
+		case "$a" in
+			*/*) is_valid_cidr "$a" && res="${res:+$res }$(normalize_cidr "$a")" ;;
+			*) is_valid_ipv4 "$a" && [ -n "$mask" ] && pfx="$(mask_to_prefix "$mask" 2>/dev/null)" && \
+				[ -n "$pfx" ] && res="${res:+$res }$(ip_to_network_cidr "$a" "$pfx")" ;;
+		esac
+	done
+	if [ -z "$res" ] && command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		st="$(ubus call network.interface.lan status 2>/dev/null)"
+		ip="$(printf '%s' "$st" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)"
+		pfx="$(printf '%s' "$st" | jsonfilter -e '@["ipv4-address"][0].mask' 2>/dev/null)"
+		is_valid_ipv4 "$ip" && is_uint "$pfx" && res="$(ip_to_network_cidr "$ip" "$pfx")"
+	fi
+	dedup_list "$res"
+}
+
+detect_ddns_hosts() {
+	local raw h res=""
+	raw="$(uci -q show ddns 2>/dev/null | sed -n -e "s/^ddns\.[^.]*\.lookup_host='\(.*\)'$/\1/p" -e "s/^ddns\.[^.]*\.domain='\(.*\)'$/\1/p")"
+	for h in $raw; do is_valid_host "$h" && res="${res:+$res }$h"; done
+	dedup_list "$res"
+}
+
+detect_wan_ip() {
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		local ip
+		ip="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)"
+		is_valid_ipv4 "$ip" && { echo "$ip"; return 0; }
+	fi
+	echo ""
+}
+
+# ---- Firewall (always binds WG interface to 'lan' zone) & Dropbear helpers ----
+find_lan_zone_idx() {
+	local i=0 name
+	while name="$(uci_get "firewall.@zone[$i].name")" && [ -n "$name" ]; do
+		[ "$name" = "lan" ] && { echo "$i"; return 0; }
+		i=$((i + 1))
+	done
+	return 1
+}
+lan_zone_has_iface() {
+	local idx n; idx="$(find_lan_zone_idx)" || return 1
+	for n in $(uci_get "firewall.@zone[$idx].network"); do [ "$n" = "$1" ] && return 0; done
+	return 1
+}
+lan_zone_add_iface() {
+	local idx; idx="$(find_lan_zone_idx)" || return 1
+	lan_zone_has_iface "$1" || uci add_list "firewall.@zone[$idx].network=$1"
+}
+lan_zone_del_iface() {
+	local idx; idx="$(find_lan_zone_idx)" || return 1
+	uci -q del_list "firewall.@zone[$idx].network=$1" 2>/dev/null || true
+}
+clear_wgfast_snat_rules() {
+	local s
+	for s in $(uci -q show firewall 2>/dev/null | sed -n "s/^firewall\.\(wgfast_snat_${1}_[0-9]*\)=nat$/\1/p"); do
+		uci -q delete "firewall.$s" 2>/dev/null || true
+	done
+}
+
+scan_dropbear_direct() {
+	local secs s
+	DB_DIRECT_LIST=""
+	DB_FIRST_SEC=""
+	DB_FIRST_PORT=""
+	secs="$(uci -q show dropbear 2>/dev/null | sed -n 's/^dropbear\.\([^.=]*\)=dropbear$/\1/p')"
+	for s in $secs; do
+		[ "$(uci_get "dropbear.$s.enable")" = "0" ] && continue
+		if [ "$(uci_get "dropbear.$s.DirectInterface")" = "lan" ]; then
+			DB_DIRECT_LIST="${DB_DIRECT_LIST:+$DB_DIRECT_LIST }$s"
+			[ -n "$DB_FIRST_SEC" ] || DB_FIRST_SEC="$s"
+			[ -n "$DB_FIRST_PORT" ] || DB_FIRST_PORT="$(uci_get "dropbear.$s.Port")"
+			[ -n "$DB_FIRST_PORT" ] || DB_FIRST_PORT="22"
+		fi
+	done
+}
+
+collect_all_router_lan_subnets() {
+	local exclude_id="${1:-}" s n out=""
+	for s in $(peer_secs); do
+		[ -n "$exclude_id" ] && [ "$s" = "$exclude_id" ] && continue
+		is_peer_enabled "$s" || continue
+		[ "$(uci_get "wgfast.$s.type")" = "router" ] || continue
+		for n in $(uci_get "wgfast.$s.lan_subnets"); do
+			is_valid_cidr "$n" && out="${out:+$out }$(normalize_cidr "$n")"
+		done
+	done
+	dedup_list "$out"
+}
+
+sync_server_firewall() {
+	local iface port tunnel_cidr auto_snat rule_enabled=1 snat_count=0 n ssec wg_net
+	iface="$(uci_get wgfast.server.iface)"
+	port="$(uci_get wgfast.server.port)"
+	tunnel_cidr="$(uci_get wgfast.server.tunnel_cidr)"
+	auto_snat="$(uci_get wgfast.server.auto_snat)"
+	[ -n "$iface" ] && [ -n "$port" ] || return 0
+	is_service_enabled "$iface" || rule_enabled=0
+
+	lan_zone_add_iface "$iface" || return 1
+
+	uci -q delete "firewall.wgfast_in_${iface}" 2>/dev/null || true
+	uci set "firewall.wgfast_in_${iface}=rule"
+	uci set "firewall.wgfast_in_${iface}.name=Allow-WGFast-${iface}"
+	uci set "firewall.wgfast_in_${iface}.src=wan"
+	uci set "firewall.wgfast_in_${iface}.proto=udp"
+	uci set "firewall.wgfast_in_${iface}.dest_port=${port}"
+	uci set "firewall.wgfast_in_${iface}.target=ACCEPT"
+	uci set "firewall.wgfast_in_${iface}.enabled=${rule_enabled}"
+
+	clear_wgfast_snat_rules "$iface"
+	if [ "$auto_snat" = "1" ] && is_valid_cidr "$tunnel_cidr"; then
+		wg_net="$(normalize_cidr "$tunnel_cidr")"
+		for n in $(collect_all_router_lan_subnets); do
+			snat_count=$((snat_count + 1))
+			ssec="wgfast_snat_${iface}_${snat_count}"
+			uci set "firewall.${ssec}=nat"
+			uci set "firewall.${ssec}.name=WGFast-SNAT-${iface}-${snat_count}"
+			uci set "firewall.${ssec}.family=ipv4"
+			uci add_list "firewall.${ssec}.proto=all"
+			uci set "firewall.${ssec}.src=lan"
+			uci set "firewall.${ssec}.src_ip=${wg_net}"
+			uci set "firewall.${ssec}.dest_ip=${n}"
+			uci set "firewall.${ssec}.target=SNAT"
+			uci set "firewall.${ssec}.snat_ip=${tunnel_cidr%/*}"
+			uci set "firewall.${ssec}.enabled=1"
+		done
+	fi
+}
+
+sync_network_peer() {
+	local iface="$1" id="$2" sec="wgfast_${2}" name ptype psk ka n
+	uci -q delete "network.${sec}" 2>/dev/null || true
+	is_peer_enabled "$id" || return 0
+	name="$(uci_get "wgfast.$id.name")"; ptype="$(uci_get "wgfast.$id.type")"
+	psk="$(uci_get "wgfast.$id.preshared_key")"; ka="$(uci_get "wgfast.$id.keepalive")"
+	uci set "network.${sec}=wireguard_${iface}"
+	uci set "network.${sec}.public_key=$(uci_get "wgfast.$id.public_key")"
+	[ -n "$psk" ] && uci set "network.${sec}.preshared_key=${psk}"
+	[ -n "$name" ] && uci set "network.${sec}.description=${name}"
+	uci add_list "network.${sec}.allowed_ips=$(uci_get "wgfast.$id.tunnel_ip")/32"
+	if [ "$ptype" = "router" ]; then
+		for n in $(uci_get "wgfast.$id.lan_subnets"); do
+			is_valid_cidr "$n" && uci add_list "network.${sec}.allowed_ips=$(normalize_cidr "$n")"
+		done
+	fi
+	uci set "network.${sec}.route_allowed_ips=1"
+	uci set "network.${sec}.persistent_keepalive=${ka:-25}"
+}
+
+# ---- Health object ----
+build_health_object() {
+	active_role
+	local iface_exists=0 service_enabled=0 in_lan=0 wan_rule=0 wan_en=0 wan_port_ok=0 snat_needed=0 snat_exists=0 wg_up=0 db_direct=0
+	local snat_secs="" s
+
+	json_add_object "health"
+	json_add_string "role" "$ROLE"
+	json_add_string "iface" "$TARGET_IFACE"
+
+	if [ -n "$TARGET_IFACE" ]; then
+		[ "$(uci_get "network.${TARGET_IFACE}.proto")" = "wireguard" ] && iface_exists=1
+		is_service_enabled "$TARGET_IFACE" && service_enabled=1
+		lan_zone_has_iface "$TARGET_IFACE" && in_lan=1
+		if [ "$ROLE" = "server" ]; then
+			if [ "$(uci_get "firewall.wgfast_in_${TARGET_IFACE}.target")" = "ACCEPT" ]; then
+				wan_rule=1
+				[ "$(uci_get "firewall.wgfast_in_${TARGET_IFACE}.enabled")" != "0" ] && wan_en=1
+				[ "$(uci_get "firewall.wgfast_in_${TARGET_IFACE}.dest_port")" = "$(uci_get wgfast.server.port)" ] && wan_port_ok=1
+			fi
+			snat_secs="$(uci -q show firewall 2>/dev/null | sed -n "s/^firewall\.\(wgfast_snat_${TARGET_IFACE}_[0-9]*\)=nat$/\1/p")"
+			if [ "$(uci_get wgfast.server.auto_snat)" = "1" ] && [ -n "$(collect_all_router_lan_subnets)" ]; then
+				snat_needed=1; [ -n "$snat_secs" ] && snat_exists=1
+			else
+				snat_exists=1
+			fi
+		else
+			wan_rule=1; wan_en=1; wan_port_ok=1; snat_exists=1
+		fi
+		command -v wg >/dev/null 2>&1 && wg show "$TARGET_IFACE" >/dev/null 2>&1 && wg_up=1
+	fi
+
+	scan_dropbear_direct
+	[ -n "$DB_DIRECT_LIST" ] && db_direct=1
+
+	json_add_boolean "iface_exists" "$iface_exists"
+	json_add_boolean "service_enabled" "$service_enabled"
+	json_add_boolean "in_lan_zone" "$in_lan"
+	json_add_boolean "wan_rule_exists" "$wan_rule"
+	json_add_boolean "wan_rule_enabled" "$wan_en"
+	json_add_boolean "wan_rule_port_ok" "$wan_port_ok"
+	json_add_boolean "snat_needed" "$snat_needed"
+	json_add_boolean "snat_exists" "$snat_exists"
+	json_add_boolean "wg_up" "$wg_up"
+	json_add_boolean "dropbear_direct_lan" "$db_direct"
+	json_add_string "dropbear_port" "$DB_FIRST_PORT"
+	json_add_string "dropbear_section" "$DB_FIRST_SEC"
+
+	json_add_array "snat_rules"
+	for s in $snat_secs; do
+		json_add_object ""
+		json_add_string "name" "$(uci_get "firewall.${s}.name")"
+		json_add_string "src_ip" "$(uci_get "firewall.${s}.src_ip")"
+		json_add_string "dest_ip" "$(uci_get "firewall.${s}.dest_ip")"
+		json_add_string "snat_ip" "$(uci_get "firewall.${s}.snat_ip")"
+		json_close_object
+	done
+	json_close_array
+
+	json_add_array "issues"
+	if [ -n "$TARGET_IFACE" ]; then
+		[ "$iface_exists" -eq 0 ] && json_add_string "" "WireGuard network interface is missing"
+		[ "$in_lan" -eq 0 ] && json_add_string "" "Interface is not assigned to the lan firewall zone"
+		if [ "$ROLE" = "server" ]; then
+			[ "$wan_rule" -eq 0 ] && json_add_string "" "WAN inbound UDP rule is missing"
+			[ "$wan_rule" -eq 1 ] && [ "$wan_port_ok" -eq 0 ] && json_add_string "" "WAN inbound UDP rule port does not match listen port"
+			[ "$service_enabled" -eq 1 ] && [ "$wan_rule" -eq 1 ] && [ "$wan_en" -eq 0 ] && json_add_string "" "WAN inbound UDP rule is disabled while service is running"
+			[ "$snat_needed" -eq 1 ] && [ "$snat_exists" -eq 0 ] && json_add_string "" "SNAT rule for tunnel-to-spoke routing is missing"
+		fi
+		[ "$service_enabled" -eq 1 ] && [ "$wg_up" -eq 0 ] && json_add_string "" "WireGuard interface is currently down"
+		[ "$db_direct" -eq 1 ] && json_add_string "" "Dropbear uses DirectInterface='lan' (port ${DB_FIRST_PORT:-22}), which blocks SSH over WireGuard"
+	fi
+	json_close_array
+	json_close_object
+}
+
+# ---- RPC Methods ----
+cmd_get_overview() {
+	ensure_config_file
+	local srv_iface srv_cidr srv_pub c_iface c_spub fw_ver="unknown" wg_ok=0 s first=1 l_pub l_psk l_ep l_allowed l_hs l_rx l_tx l_ka
+	srv_iface="$(uci_get wgfast.server.iface)"; srv_cidr="$(uci_get wgfast.server.tunnel_cidr)"; srv_pub="$(uci_get wgfast.server.public_key)"
+	c_iface="$(uci_get wgfast.client.iface)"; c_spub="$(uci_get wgfast.client.server_public_key)"
+	command -v wg >/dev/null 2>&1 && wg_ok=1
+	if command -v fw4 >/dev/null 2>&1; then fw_ver="fw4"; elif command -v fw3 >/dev/null 2>&1; then fw_ver="fw3"; fi
+
+	json_init
+	json_add_object "server"
+	[ -n "$srv_iface" ] && [ -n "$srv_pub" ] && json_add_boolean "configured" 1 || json_add_boolean "configured" 0
+	json_add_string "iface" "${srv_iface:-wg0}"
+	json_add_int "port" "$(uci_get wgfast.server.port || echo 51828)"
+	json_add_string "tunnel_cidr" "${srv_cidr:-10.66.66.1/24}"
+	json_add_string "tunnel_ip" "${srv_cidr%/*}"
+	json_add_string "mtu" "$(uci_get wgfast.server.mtu || echo 1420)"
+	json_add_string "endpoint_host" "$(uci_get wgfast.server.endpoint_host)"
+	json_add_string "public_key" "$srv_pub"
+	[ -n "$(uci_get wgfast.server.private_key)" ] && json_add_boolean "has_private_key" 1 || json_add_boolean "has_private_key" 0
+	[ "$(uci_get wgfast.server.auto_snat)" = "0" ] && json_add_boolean "auto_snat" 0 || json_add_boolean "auto_snat" 1
+	is_service_enabled "$srv_iface" && json_add_boolean "service_enabled" 1 || json_add_boolean "service_enabled" 0
+	json_add_int "default_keepalive" "$(uci_get wgfast.server.default_keepalive || echo 25)"
+	json_add_list_items "lan_subnets" "$(uci_get wgfast.server.lan_subnets)"
+	json_close_object
+
+	json_add_object "detected"
+	json_add_boolean "wireguard_installed" "$wg_ok"
+	json_add_string "fw_version" "$fw_ver"
+	json_add_string "wan_ip" "$(detect_wan_ip)"
+	json_add_list_items "lan_subnets" "$(detect_lan_subnets)"
+	json_add_list_items "ddns_hosts" "$(detect_ddns_hosts)"
+	json_close_object
+
+	json_add_array "peers"
+	for s in $(peer_secs); do
+		json_add_object ""
+		json_add_string "id" "$s"
+		json_add_string "name" "$(uci_get "wgfast.$s.name" || echo "$s")"
+		json_add_string "type" "$(uci_get "wgfast.$s.type" || echo router)"
+		json_add_string "tunnel_ip" "$(uci_get "wgfast.$s.tunnel_ip")"
+		is_peer_enabled "$s" && json_add_boolean "enabled" 1 || json_add_boolean "enabled" 0
+		[ "$(uci_get "wgfast.$s.full_tunnel")" = "1" ] && json_add_boolean "full_tunnel" 1 || json_add_boolean "full_tunnel" 0
+		json_add_int "keepalive" "$(uci_get "wgfast.$s.keepalive" || echo 25)"
+		[ -n "$(uci_get "wgfast.$s.private_key")" ] && json_add_boolean "has_private_key" 1 || json_add_boolean "has_private_key" 0
+		json_add_string "public_key" "$(uci_get "wgfast.$s.public_key")"
+		[ -n "$(uci_get "wgfast.$s.preshared_key")" ] && json_add_boolean "has_psk" 1 || json_add_boolean "has_psk" 0
+		json_add_string "created_at" "$(uci_get "wgfast.$s.created_at")"
+		json_add_list_items "lan_subnets" "$(uci_get "wgfast.$s.lan_subnets")"
+		json_close_object
+	done
+	json_close_array
+
+	json_add_object "client"
+	[ -n "$c_iface" ] && [ -n "$c_spub" ] && json_add_boolean "configured" 1 || json_add_boolean "configured" 0
+	is_service_enabled "$c_iface" && json_add_boolean "service_enabled" 1 || json_add_boolean "service_enabled" 0
+	json_add_string "iface" "${c_iface:-wg0}"
+	json_add_string "server_endpoint" "$(uci_get wgfast.client.server_endpoint)"
+	json_add_string "client_ip" "$(uci_get wgfast.client.client_ip)"
+	json_add_string "server_public_key" "$c_spub"
+	json_add_string "client_public_key" "$(uci_get wgfast.client.client_public_key)"
+	json_add_int "keepalive" "$(uci_get wgfast.client.keepalive || echo 25)"
+	json_add_string "peer_name" "$(uci_get wgfast.client.peer_name)"
+	json_add_list_items "allowed_ips" "$(uci_get wgfast.client.allowed_ips)"
+	json_add_list_items "lan_subnets" "$(uci_get wgfast.client.lan_subnets)"
+	json_close_object
+
+	build_health_object
+
+	json_add_array "live_peers"
+	if [ -n "${srv_iface:-$c_iface}" ] && [ "$wg_ok" -eq 1 ]; then
+		while IFS="$TAB" read -r l_pub l_psk l_ep l_allowed l_hs l_rx l_tx l_ka; do
+			[ "$first" -eq 1 ] && { first=0; continue; }
+			[ -n "$l_pub" ] || continue
+			json_add_object ""
+			json_add_string "public_key" "$l_pub"
+			json_add_string "endpoint" "$l_ep"
+			json_add_string "allowed_ips" "$l_allowed"
+			is_uint "$l_hs" && json_add_int "latest_handshake" "$l_hs" || json_add_int "latest_handshake" 0
+			is_uint "$l_rx" && json_add_int "rx_bytes" "$l_rx" || json_add_int "rx_bytes" 0
+			is_uint "$l_tx" && json_add_int "tx_bytes" "$l_tx" || json_add_int "tx_bytes" 0
+			json_add_string "keepalive" "${l_ka:-off}"
+			json_close_object
+		done <<-EOF
+		$(wg show "${srv_iface:-$c_iface}" dump 2>/dev/null)
+		EOF
+	fi
+	json_close_array
+	json_dump
+}
+
+cmd_init_server() {
+	ensure_config_file
+	local iface port tunnel_cidr endpoint_host mtu auto_snat regen default_ka raw_nets valid_nets priv pub old_iface n s
+	json_load "$1"
+	json_get_var iface "iface"; json_get_var port "port"; json_get_var tunnel_cidr "tunnel_cidr"
+	json_get_var endpoint_host "endpoint_host"; json_get_var mtu "mtu"; json_get_var auto_snat "auto_snat"
+	json_get_var regen "regenerate_keys"; json_get_var default_ka "default_keepalive"
+	iface="${iface:-wg0}"; port="${port:-51828}"; tunnel_cidr="${tunnel_cidr:-10.66.66.1/24}"
+	mtu="${mtu:-1420}"; auto_snat="${auto_snat:-1}"; default_ka="${default_ka:-25}"
+
+	is_valid_iface "$iface" || json_err "Invalid interface name (use 1-12 letters, digits, or underscore)"
+	is_valid_port "$port" || json_err "Invalid UDP port (must be 1-65535)"
+	is_valid_cidr "$tunnel_cidr" || json_err "Invalid tunnel CIDR (e.g. 10.66.66.1/24)"
+	is_valid_mtu "$mtu" || json_err "Invalid MTU (must be 1280-1500)"
+	is_valid_keepalive "$default_ka" || json_err "Invalid keepalive (must be 0-65535)"
+	[ -n "$endpoint_host" ] && ! is_valid_host "$endpoint_host" && json_err "Invalid DDNS/endpoint hostname or IP"
+
+	raw_nets="$(json_read_list lan_subnets)"
+	[ -n "$raw_nets" ] || raw_nets="$(detect_lan_subnets)"
+	valid_nets="$(normalize_cidrs_or_err "$raw_nets" "LAN subnet")"
+
+	priv="$(uci_get wgfast.server.private_key)"; pub="$(uci_get wgfast.server.public_key)"
+	if [ -z "$priv" ] || [ -z "$pub" ] || [ "$regen" = "1" ]; then
+		gen_peer_keys; priv="$KEY_PRIV"; pub="$KEY_PUB"
+	fi
+
+	old_iface="$(uci_get wgfast.server.iface)"
+	if [ -n "$old_iface" ] && [ "$old_iface" != "$iface" ]; then
+		uci -q delete "firewall.wgfast_in_${old_iface}" 2>/dev/null || true
+		clear_wgfast_snat_rules "$old_iface"; lan_zone_del_iface "$old_iface"
+	fi
+
+	uci -q delete wgfast.server 2>/dev/null || true
+	uci set wgfast.server=server
+	uci set "wgfast.server.iface=${iface}"
+	uci set "wgfast.server.port=${port}"
+	uci set "wgfast.server.tunnel_cidr=${tunnel_cidr}"
+	uci set "wgfast.server.mtu=${mtu}"
+	[ -n "$endpoint_host" ] && uci set "wgfast.server.endpoint_host=${endpoint_host}"
+	uci set "wgfast.server.private_key=${priv}"
+	uci set "wgfast.server.public_key=${pub}"
+	uci set "wgfast.server.auto_snat=${auto_snat}"
+	uci set "wgfast.server.default_keepalive=${default_ka}"
+	for n in $valid_nets; do uci add_list "wgfast.server.lan_subnets=${n}"; done
+
+	uci set "network.${iface}=interface"
+	uci set "network.${iface}.proto=wireguard"
+	uci set "network.${iface}.private_key=${priv}"
+	uci set "network.${iface}.listen_port=${port}"
+	uci set "network.${iface}.mtu=${mtu}"
+	uci -q delete "network.${iface}.addresses" 2>/dev/null || true
+	uci add_list "network.${iface}.addresses=${tunnel_cidr}"
+
+	for s in $(peer_secs); do sync_network_peer "$iface" "$s"; done
+	sync_server_firewall || json_err "Could not locate 'lan' firewall zone"
+	commit_and_reload "$iface"
+	wgf_log info op "Init Server" "Configured server ${iface}: ${tunnel_cidr}, UDP ${port}, MTU ${mtu}, auto_snat=${auto_snat}"
+
+	json_init; json_add_boolean "ok" 1; json_add_string "public_key" "$pub"
+	json_add_string "iface" "$iface"; json_add_int "port" "$port"; json_add_string "tunnel_cidr" "$tunnel_cidr"
+	is_private_ipv4 "${tunnel_cidr%/*}" && json_add_boolean "is_private" 1 || json_add_boolean "is_private" 0
+	json_dump
+}
+
+cmd_add_peer() {
+	ensure_config_file
+	local srv_iface srv_cidr name ptype tip full_tunnel keepalive valid_nets="" used s ep id n
+	srv_iface="$(uci_get wgfast.server.iface)"; srv_cidr="$(uci_get wgfast.server.tunnel_cidr)"
+	[ -n "$srv_iface" ] && [ -n "$srv_cidr" ] || json_err "Please initialize the server first"
+
+	json_load "$1"
+	json_get_var name "name"; json_get_var ptype "type"; json_get_var tip "tunnel_ip"
+	json_get_var full_tunnel "full_tunnel"; json_get_var keepalive "keepalive"
+	ptype="${ptype:-router}"; full_tunnel="${full_tunnel:-0}"
+	keepalive="${keepalive:-$(uci_get wgfast.server.default_keepalive || echo 25)}"
+	[ "$ptype" = "router" ] && full_tunnel=0
+	case "$ptype" in router|device) ;; *) json_err "Peer type must be 'router' or 'device'" ;; esac
+	[ -n "$name" ] || json_err "Peer name is required"
+	is_valid_keepalive "$keepalive" || json_err "Invalid keepalive (must be 0-65535)"
+
+	used="${srv_cidr%/*}"
+	for s in $(peer_secs); do ep="$(uci_get "wgfast.$s.tunnel_ip")"; [ -n "$ep" ] && used="$used $ep"; done
+	if [ -n "$tip" ]; then
+		tip="${tip%/*}"; is_valid_ipv4 "$tip" || json_err "Invalid peer tunnel IPv4 address"
+		is_ip_used "$tip" "$used" && json_err "Tunnel IP $tip is already in use"
+	else
+		tip="$(next_free_ip "$srv_cidr" "$used")" || json_err "No free IP available in tunnel subnet $srv_cidr"
+	fi
+	[ "$ptype" = "router" ] && valid_nets="$(normalize_cidrs_or_err "$(json_read_list lan_subnets)" "peer LAN subnet")"
+
+	gen_peer_keys; id="$(gen_peer_id)"
+	uci set "wgfast.${id}=peer"
+	uci set "wgfast.${id}.name=${name}"; uci set "wgfast.${id}.type=${ptype}"
+	uci set "wgfast.${id}.tunnel_ip=${tip}"; uci set "wgfast.${id}.enabled=1"
+	uci set "wgfast.${id}.private_key=${KEY_PRIV}"; uci set "wgfast.${id}.public_key=${KEY_PUB}"
+	uci set "wgfast.${id}.preshared_key=${KEY_PSK}"; uci set "wgfast.${id}.full_tunnel=${full_tunnel}"
+	uci set "wgfast.${id}.keepalive=${keepalive}"
+	uci set "wgfast.${id}.created_at=$(date +%Y-%m-%d\ %H:%M 2>/dev/null || echo '')"
+	for n in $valid_nets; do uci add_list "wgfast.${id}.lan_subnets=${n}"; done
+
+	sync_network_peer "$srv_iface" "$id"; sync_server_firewall; commit_and_reload "$srv_iface"
+	wgf_log info op "Add Peer" "Added peer ${name} (${ptype}, ${tip}, keepalive=${keepalive}s)"
+	json_init; json_add_boolean "ok" 1; json_add_string "id" "$id"; json_add_string "tunnel_ip" "$tip"; json_add_string "public_key" "$KEY_PUB"; json_dump
+}
+
+cmd_update_peer() {
+	ensure_config_file
+	local srv_iface id name full_tunnel keepalive ptype valid_nets n
+	srv_iface="$(uci_get wgfast.server.iface)"; [ -n "$srv_iface" ] || json_err "Server is not configured"
+	json_load "$1"; json_get_var id "id"; json_get_var name "name"; json_get_var full_tunnel "full_tunnel"; json_get_var keepalive "keepalive"
+	require_peer "$id"; ptype="$(uci_get "wgfast.${id}.type")"
+	[ -n "$name" ] && uci set "wgfast.${id}.name=${name}"
+	[ -n "$keepalive" ] && { is_valid_keepalive "$keepalive" || json_err "Invalid keepalive (must be 0-65535)"; uci set "wgfast.${id}.keepalive=${keepalive}"; }
+	[ "$ptype" = "device" ] && [ -n "$full_tunnel" ] && uci set "wgfast.${id}.full_tunnel=${full_tunnel}"
+	if [ "$ptype" = "router" ] && json_is_a "lan_subnets" array; then
+		valid_nets="$(normalize_cidrs_or_err "$(json_read_list lan_subnets)" "LAN subnet")"
+		uci -q delete "wgfast.${id}.lan_subnets" 2>/dev/null || true
+		for n in $valid_nets; do uci add_list "wgfast.${id}.lan_subnets=${n}"; done
+	fi
+	sync_network_peer "$srv_iface" "$id"; sync_server_firewall; commit_and_reload "$srv_iface"
+	wgf_log info op "Update Peer" "Updated peer $(uci_get "wgfast.${id}.name") (${id})"
+	json_ok "Peer updated"
+}
+
+cmd_delete_peer() {
+	ensure_config_file
+	local id srv_iface pname; srv_iface="$(uci_get wgfast.server.iface)"
+	json_load "$1"; json_get_var id "id"; require_peer "$id"
+	pname="$(uci_get "wgfast.${id}.name")"
+	wg_kick_peer "$srv_iface" "$(uci_get "wgfast.${id}.public_key")"
+	uci -q delete "wgfast.${id}" 2>/dev/null || true
+	uci -q delete "network.wgfast_${id}" 2>/dev/null || true
+	[ -n "$srv_iface" ] && sync_server_firewall
+	commit_and_reload ""
+	wgf_log info op "Delete Peer" "Deleted peer ${pname:-$id} (${id})"
+	json_ok "Peer deleted"
+}
+
+cmd_export_peer() {
+	ensure_config_file
+	local id srv_iface srv_port srv_cidr srv_mtu srv_ep srv_pub srv_nets p_name p_type p_ip p_priv p_psk p_full p_ka p_nets ep_host allowed="" allowed_csv="" n conf
+	json_load "$1"; json_get_var id "id"; require_peer "$id"
+	srv_iface="$(uci_get wgfast.server.iface)"; srv_port="$(uci_get wgfast.server.port)"
+	srv_cidr="$(uci_get wgfast.server.tunnel_cidr)"; srv_mtu="$(uci_get wgfast.server.mtu)"
+	srv_ep="$(uci_get wgfast.server.endpoint_host)"; srv_pub="$(uci_get wgfast.server.public_key)"
+	srv_nets="$(uci_get wgfast.server.lan_subnets)"
+	p_name="$(uci_get "wgfast.${id}.name")"; p_type="$(uci_get "wgfast.${id}.type")"
+	p_ip="$(uci_get "wgfast.${id}.tunnel_ip")"; p_priv="$(uci_get "wgfast.${id}.private_key")"
+	p_psk="$(uci_get "wgfast.${id}.preshared_key")"; p_full="$(uci_get "wgfast.${id}.full_tunnel")"
+	p_ka="$(uci_get "wgfast.${id}.keepalive" || echo 25)"; p_nets="$(uci_get "wgfast.${id}.lan_subnets")"
+	[ -n "$p_priv" ] || json_err "Client private key was cleared from this server. Regenerate the peer key to export again."
+
+	ep_host="${srv_ep:-$(detect_wan_ip)}"
+	if [ "$p_type" = "device" ] && [ "$p_full" = "1" ]; then
+		allowed="0.0.0.0/0"
+	else
+		allowed="$(normalize_cidr "$srv_cidr") $srv_nets $(collect_all_router_lan_subnets "$id")"
+		allowed="$(dedup_list "$allowed")"
+	fi
+	for n in $allowed; do allowed_csv="${allowed_csv:+$allowed_csv, }$n"; done
+
+	conf="[Interface]
+PrivateKey = ${p_priv}
+Address = ${p_ip}/32
+MTU = ${srv_mtu:-1420}
+
+[Peer]
+PublicKey = ${srv_pub}
+PresharedKey = ${p_psk}
+Endpoint = ${ep_host:-YOUR_DDNS_HOST}:${srv_port}
+AllowedIPs = ${allowed_csv}
+PersistentKeepalive = ${p_ka}"
+
+	json_init; json_add_boolean "ok" 1; json_add_string "id" "$id"
+	json_add_string "name" "${p_name:-$id}"; json_add_string "type" "${p_type:-router}"; json_add_string "conf" "$conf"
+	json_add_object "payload"
+	json_add_int "v" 1; json_add_string "iface" "${srv_iface:-wg0}"; json_add_string "name" "${p_name:-$id}"
+	json_add_string "type" "${p_type:-router}"; json_add_string "address" "${p_ip}/32"; json_add_int "mtu" "${srv_mtu:-1420}"
+	json_add_string "client_privkey" "$p_priv"; json_add_string "server_pubkey" "$srv_pub"; json_add_string "psk" "$p_psk"
+	json_add_string "endpoint_host" "$ep_host"; json_add_int "endpoint_port" "${srv_port:-51828}"; json_add_int "keepalive" "$p_ka"
+	json_add_list_items "allowed_ips" "$allowed"; json_add_list_items "peer_lan_subnets" "$p_nets"
+	json_close_object; json_dump
+}
+
+cmd_wipe_peer_key() {
+	ensure_config_file; local id; json_load "$1"; json_get_var id "id"; require_peer "$id"
+	uci -q delete "wgfast.${id}.private_key" 2>/dev/null || true
+	commit_and_reload "" 0
+	wgf_log info op "Wipe Key" "Cleared client private key for peer $(uci_get "wgfast.${id}.name") (${id})"
+	json_ok "Client private key cleared from server"
+}
+
+cmd_regen_peer_key() {
+	ensure_config_file; local id srv_iface
+	srv_iface="$(uci_get wgfast.server.iface)"; [ -n "$srv_iface" ] || json_err "Server is not configured"
+	json_load "$1"; json_get_var id "id"; require_peer "$id"; gen_peer_keys
+	uci set "wgfast.${id}.private_key=${KEY_PRIV}"; uci set "wgfast.${id}.public_key=${KEY_PUB}"; uci set "wgfast.${id}.preshared_key=${KEY_PSK}"
+	sync_network_peer "$srv_iface" "$id"; commit_and_reload "$srv_iface" 0
+	wgf_log info op "Regen Key" "Regenerated keypair for peer $(uci_get "wgfast.${id}.name") (${id})"
+	json_init; json_add_boolean "ok" 1; json_add_string "public_key" "$KEY_PUB"; json_dump
+}
+
+cmd_import_client() {
+	ensure_config_file
+	local iface client_priv server_pub psk addr ep_host ep_port keepalive mtu peer_name valid_allowed client_pub old_iface local_nets n
+	json_load "$1"
+	json_get_var iface "iface"; json_get_var client_priv "client_privkey"; json_get_var server_pub "server_pubkey"
+	json_get_var psk "psk"; json_get_var addr "address"; json_get_var ep_host "endpoint_host"
+	json_get_var ep_port "endpoint_port"; json_get_var keepalive "keepalive"; json_get_var mtu "mtu"; json_get_var peer_name "name"
+	iface="${iface:-wg0}"; mtu="${mtu:-1420}"; keepalive="${keepalive:-25}"
+
+	is_valid_iface "$iface" || json_err "Invalid interface name"
+	is_valid_wg_key "$client_priv" || json_err "Invalid client private key"
+	is_valid_wg_key "$server_pub" || json_err "Invalid server public key"
+	[ -n "$psk" ] && ! is_valid_wg_key "$psk" && json_err "Invalid preshared key"
+	is_valid_cidr "$addr" || json_err "Invalid client tunnel address CIDR (e.g. 10.66.66.2/32)"
+	is_valid_host "$ep_host" || json_err "Invalid server endpoint host"
+	is_valid_port "$ep_port" || json_err "Invalid server endpoint port"
+	is_valid_mtu "$mtu" || json_err "Invalid MTU"
+	is_valid_keepalive "$keepalive" || json_err "Invalid keepalive"
+
+	valid_allowed="$(normalize_cidrs_or_err "$(json_read_list allowed_ips)" "AllowedIPs")"
+	[ -n "$valid_allowed" ] || json_err "AllowedIPs cannot be empty"
+	command -v wg >/dev/null 2>&1 || json_err "wireguard-tools (wg) is not installed"
+	client_pub="$(printf '%s' "$client_priv" | wg pubkey)" || json_err "Failed to derive client public key"
+
+	old_iface="$(uci_get wgfast.client.iface)"
+	[ -n "$old_iface" ] && [ "$old_iface" != "$iface" ] && lan_zone_del_iface "$old_iface"
+	local_nets="$(detect_lan_subnets)"
+
+	uci -q delete wgfast.client 2>/dev/null || true
+	uci set wgfast.client=client
+	uci set "wgfast.client.iface=${iface}"; uci set "wgfast.client.server_endpoint=${ep_host}:${ep_port}"
+	uci set "wgfast.client.client_ip=${addr}"; uci set "wgfast.client.server_public_key=${server_pub}"
+	uci set "wgfast.client.client_public_key=${client_pub}"; uci set "wgfast.client.keepalive=${keepalive}"
+	[ -n "$peer_name" ] && uci set "wgfast.client.peer_name=${peer_name}"
+	for n in $valid_allowed; do uci add_list "wgfast.client.allowed_ips=${n}"; done
+	for n in $local_nets; do uci add_list "wgfast.client.lan_subnets=${n}"; done
+
+	uci set "network.${iface}=interface"; uci set "network.${iface}.proto=wireguard"
+	uci set "network.${iface}.private_key=${client_priv}"; uci set "network.${iface}.mtu=${mtu}"
+	uci -q delete "network.${iface}.addresses" 2>/dev/null || true
+	uci add_list "network.${iface}.addresses=${addr}"
+
+	uci -q delete network.wgfast_srv 2>/dev/null || true
+	uci set "network.wgfast_srv=wireguard_${iface}"; uci set "network.wgfast_srv.public_key=${server_pub}"
+	[ -n "$psk" ] && uci set "network.wgfast_srv.preshared_key=${psk}"
+	uci set "network.wgfast_srv.endpoint_host=${ep_host}"; uci set "network.wgfast_srv.endpoint_port=${ep_port}"
+	uci set "network.wgfast_srv.route_allowed_ips=1"; uci set "network.wgfast_srv.persistent_keepalive=${keepalive}"
+	[ -n "$peer_name" ] && uci set "network.wgfast_srv.description=WGFast-Server-${peer_name}"
+	for n in $valid_allowed; do uci add_list "network.wgfast_srv.allowed_ips=${n}"; done
+
+	lan_zone_add_iface "$iface" || json_err "Could not locate 'lan' firewall zone"
+	commit_and_reload "$iface"
+	wgf_log info op "Import Client" "Imported client ${iface} (${addr}) -> ${ep_host}:${ep_port}"
+
+	json_init; json_add_boolean "ok" 1; json_add_string "iface" "$iface"
+	json_add_object "return_payload"
+	json_add_int "v" 1; json_add_string "pubkey" "$client_pub"; json_add_string "name" "$peer_name"
+	json_add_list_items "lan_subnets" "$local_nets"
+	json_close_object; json_dump
+}
+
+cmd_apply_return_code() {
+	ensure_config_file
+	local srv_iface pubkey valid_nets srv_nets sn s matched="" n
+	srv_iface="$(uci_get wgfast.server.iface)"; [ -n "$srv_iface" ] || json_err "Server is not configured"
+	json_load "$1"; json_get_var pubkey "pubkey"
+	is_valid_wg_key "$pubkey" || json_err "Invalid public key in return code"
+	valid_nets="$(normalize_cidrs_or_err "$(json_read_list lan_subnets)" "LAN subnet")"
+	[ -n "$valid_nets" ] || json_err "No LAN subnets found in return code"
+
+	srv_nets="$(uci_get wgfast.server.lan_subnets)"
+	for n in $valid_nets; do
+		for sn in $srv_nets; do
+			[ "$n" = "$sn" ] && json_err "Client LAN subnet $n overlaps with the server LAN subnet! Change one router's LAN subnet first."
+		done
+	done
+
+	for s in $(peer_secs); do
+		[ "$(uci_get "wgfast.${s}.public_key")" = "$pubkey" ] && { matched="$s"; break; }
+	done
+	[ -n "$matched" ] || json_err "No matching peer found for that return code public key"
+
+	uci set "wgfast.${matched}.type=router"
+	uci -q delete "wgfast.${matched}.lan_subnets" 2>/dev/null || true
+	for n in $valid_nets; do uci add_list "wgfast.${matched}.lan_subnets=${n}"; done
+	sync_network_peer "$srv_iface" "$matched"; sync_server_firewall; commit_and_reload "$srv_iface"
+	wgf_log info op "Return Code" "Updated LAN subnets for $(uci_get "wgfast.${matched}.name"): ${valid_nets}"
+
+	json_init; json_add_boolean "ok" 1; json_add_string "id" "$matched"
+	json_add_string "name" "$(uci_get "wgfast.${matched}.name")"; json_add_list_items "lan_subnets" "$valid_nets"; json_dump
+}
+
+cmd_repair_firewall() {
+	ensure_config_file; active_role
+	[ "$ROLE" != "none" ] || json_err "Neither server nor client is configured yet"
+	if [ "$ROLE" = "server" ]; then
+		sync_server_firewall || json_err "Could not locate 'lan' firewall zone"
+		commit_and_reload "$TARGET_IFACE"
+		wgf_log info op "Repair Firewall" "Repaired server firewall zone, WAN UDP rule, and SNAT for ${TARGET_IFACE}"
+		json_ok "Server firewall zone, WAN UDP rule, and SNAT rules repaired"
+	else
+		lan_zone_add_iface "$TARGET_IFACE" || json_err "Could not locate 'lan' firewall zone"
+		commit_and_reload "$TARGET_IFACE"
+		wgf_log info op "Repair Firewall" "Bound client interface ${TARGET_IFACE} to 'lan' firewall zone"
+		json_ok "Client interface bound to 'lan' firewall zone"
+	fi
+}
+
+cmd_remove_config() {
+	ensure_config_file; local role s iface
+	json_load "$1"; json_get_var role "role"
+	if [ "$role" = "server" ]; then
+		iface="$(uci_get wgfast.server.iface)"
+		[ -n "$iface" ] && command -v ifdown >/dev/null 2>&1 && ifdown "$iface" >/dev/null 2>&1 || true
+		for s in $(peer_secs); do uci -q delete "network.wgfast_${s}" 2>/dev/null || true; uci -q delete "wgfast.${s}" 2>/dev/null || true; done
+		[ -n "$iface" ] && { uci -q delete "network.${iface}" 2>/dev/null || true; uci -q delete "firewall.wgfast_in_${iface}" 2>/dev/null || true; clear_wgfast_snat_rules "$iface"; lan_zone_del_iface "$iface"; }
+		uci -q delete wgfast.server 2>/dev/null || true
+	elif [ "$role" = "client" ]; then
+		iface="$(uci_get wgfast.client.iface)"
+		[ -n "$iface" ] && command -v ifdown >/dev/null 2>&1 && ifdown "$iface" >/dev/null 2>&1 || true
+		uci -q delete network.wgfast_srv 2>/dev/null || true
+		[ -n "$iface" ] && { uci -q delete "network.${iface}" 2>/dev/null || true; lan_zone_del_iface "$iface"; }
+		uci -q delete wgfast.client 2>/dev/null || true
+	else
+		json_err "Role must be 'server' or 'client'"
+	fi
+	rm -f "$WGF_STATE_FILE" "$WGF_DDNS_TS_FILE" 2>/dev/null || true
+	commit_and_reload ""
+	wgf_log info op "Remove Config" "Removed ${role} configuration (${iface:-none})"
+	json_ok "Configuration removed"
+}
+
+cmd_set_service_state() {
+	ensure_config_file; local enabled
+	json_load "$1"; json_get_var enabled "enabled"; active_role
+	[ "$ROLE" != "none" ] || json_err "Neither server nor client is configured yet"
+	[ "$(uci_get "network.${TARGET_IFACE}.proto")" = "wireguard" ] || json_err "WireGuard interface ${TARGET_IFACE} does not exist"
+	if [ "$enabled" = "0" ] || [ "$enabled" = "false" ]; then
+		uci set "network.${TARGET_IFACE}.disabled=1"
+		[ "$ROLE" = "server" ] && [ "$(uci_get "firewall.wgfast_in_${TARGET_IFACE}.target")" = "ACCEPT" ] && uci set "firewall.wgfast_in_${TARGET_IFACE}.enabled=0"
+		command -v ifdown >/dev/null 2>&1 && ifdown "$TARGET_IFACE" >/dev/null 2>&1 || true
+		commit_and_reload ""
+		wgf_log info op "Service Stop" "Stopped ${TARGET_IFACE} (role=${ROLE}, config preserved)"
+		json_init; json_add_boolean "ok" 1; json_add_boolean "service_enabled" 0; json_add_string "iface" "$TARGET_IFACE"; json_add_string "message" "Service stopped (configuration preserved)"; json_dump
+	elif [ "$enabled" = "1" ] || [ "$enabled" = "true" ]; then
+		uci -q delete "network.${TARGET_IFACE}.disabled" 2>/dev/null || true
+		if [ "$ROLE" = "server" ]; then sync_server_firewall || json_err "Could not locate 'lan' firewall zone"; else lan_zone_add_iface "$TARGET_IFACE" || json_err "Could not locate 'lan' firewall zone"; fi
+		commit_and_reload "$TARGET_IFACE"
+		wgf_log info op "Service Start" "Started ${TARGET_IFACE} (role=${ROLE})"
+		json_init; json_add_boolean "ok" 1; json_add_boolean "service_enabled" 1; json_add_string "iface" "$TARGET_IFACE"; json_add_string "message" "Service started"; json_dump
+	else
+		json_err "Parameter 'enabled' must be 0 or 1"
+	fi
+}
+
+cmd_set_peer_enabled() {
+	ensure_config_file; local id enabled srv_iface pname
+	srv_iface="$(uci_get wgfast.server.iface)"; [ -n "$srv_iface" ] || json_err "Server is not configured"
+	json_load "$1"; json_get_var id "id"; json_get_var enabled "enabled"; require_peer "$id"
+	pname="$(uci_get "wgfast.${id}.name")"
+	if [ "$enabled" = "0" ] || [ "$enabled" = "false" ]; then
+		uci set "wgfast.${id}.enabled=0"; uci -q delete "network.wgfast_${id}" 2>/dev/null || true
+		wg_kick_peer "$srv_iface" "$(uci_get "wgfast.${id}.public_key")"
+		sync_server_firewall; commit_and_reload ""
+		wgf_log info op "Peer Blocked" "Blocked peer ${pname:-$id} (${id}) and removed from ${srv_iface}"
+		json_init; json_add_boolean "ok" 1; json_add_string "id" "$id"; json_add_boolean "enabled" 0; json_add_string "message" "Peer blocked and disconnected"; json_dump
+	elif [ "$enabled" = "1" ] || [ "$enabled" = "true" ]; then
+		uci set "wgfast.${id}.enabled=1"; sync_network_peer "$srv_iface" "$id"; sync_server_firewall; commit_and_reload "$srv_iface"
+		wgf_log info op "Peer Allowed" "Allowed peer ${pname:-$id} (${id}) and synced ${srv_iface}"
+		json_init; json_add_boolean "ok" 1; json_add_string "id" "$id"; json_add_boolean "enabled" 1; json_add_string "message" "Peer allowed"; json_dump
+	else
+		json_err "Parameter 'enabled' must be 0 or 1"
+	fi
+}
+
+cmd_fix_dropbear_direct() {
+	local s fixed=0
+	scan_dropbear_direct
+	for s in $DB_DIRECT_LIST; do
+		uci -q delete "dropbear.${s}.DirectInterface" 2>/dev/null || true
+		uci -q delete "dropbear.${s}._direct" 2>/dev/null || true
+		uci set "dropbear.${s}.Interface=lan"
+		fixed=$((fixed + 1))
+	done
+	if [ "$fixed" -gt 0 ]; then
+		uci commit dropbear
+		[ -x /etc/init.d/dropbear ] && /etc/init.d/dropbear restart >/dev/null 2>&1 || true
+		wgf_log info op "Fix SSH Binding" "Switched ${fixed} Dropbear section(s) from DirectInterface to Interface='lan' and restarted"
+		json_init; json_add_boolean "ok" 1; json_add_int "fixed" "$fixed"
+		json_add_string "message" "Dropbear switched from DirectInterface to Interface='lan' and restarted"; json_dump
+	else
+		json_init; json_add_boolean "ok" 1; json_add_int "fixed" 0
+		json_add_string "message" "No Dropbear DirectInterface='lan' setting found"; json_dump
+	fi
+}
+
+add_log_obj() {
+	json_add_object ""
+	json_add_string "ts" "$1"; json_add_string "level" "${2:-info}"
+	json_add_string "cat" "${3:-op}"; json_add_string "tag" "${4:-WGFast}"; json_add_string "msg" "$5"
+	json_close_object
+}
+
+cmd_get_logs() {
+	active_role
+	local max_lines mon_en lc=0 sb=0 ec=0 wc=0 tmp_r="/tmp/.wgf_log_r.$$" tmp_s="/tmp/.wgf_sys_r.$$" ts lvl cat tag msg line pat
+	max_lines="$(wgf_log_max_lines)"; wgf_monitor_enabled && mon_en=1 || mon_en=0
+	: > "$tmp_r"; : > "$tmp_s"
+	if [ -f "$WGF_LOG_FILE" ]; then
+		lc="$(wc -l < "$WGF_LOG_FILE" 2>/dev/null || echo 0)"; sb="$(wc -c < "$WGF_LOG_FILE" 2>/dev/null || echo 0)"
+		case "$lc" in ''|*[!0-9]*) lc=0 ;; esac; case "$sb" in ''|*[!0-9]*) sb=0 ;; esac
+		awk '{a[NR]=$0} END {for (i=NR; i>=1; i--) print a[i]}' "$WGF_LOG_FILE" > "$tmp_r" 2>/dev/null || true
+	fi
+	if command -v logread >/dev/null 2>&1; then
+		pat="wgfast|wireguard|fw4${TARGET_IFACE:+|$TARGET_IFACE}"
+		logread 2>/dev/null | grep -iE "$pat" | tail -n 100 | awk '{a[NR]=$0} END {for (i=NR; i>=1; i--) print a[i]}' > "$tmp_s" 2>/dev/null || true
+	fi
+	json_init; json_add_boolean "ok" 1; json_add_string "path" "$WGF_LOG_FILE"
+	json_add_int "max_lines" "$max_lines"; json_add_boolean "monitor_enabled" "$mon_en"
+	json_add_int "line_count" "$lc"; json_add_int "size_bytes" "$sb"
+	json_add_array "entries"
+	while IFS="$TAB" read -r ts lvl cat tag msg; do
+		[ -n "$ts" ] && [ -n "$msg" ] || continue
+		[ "$lvl" = "err" ] && ec=$((ec + 1)); [ "$lvl" = "warn" ] && wc=$((wc + 1))
+		add_log_obj "$ts" "$lvl" "$cat" "$tag" "$msg"
+	done < "$tmp_r"
+	json_close_array
+	json_add_int "error_count" "$ec"; json_add_int "warn_count" "$wc"
+	json_add_array "syslog"
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		ts="$(printf '%s' "$line" | awk '{print $1" "$2" "$3" "$4}')"; msg="$(printf '%s' "$line" | cut -d' ' -f5-)"
+		lvl="info"; cat="op"; tag="system"
+		case "$line" in *err*|*ERR*|*fail*|*FAIL*|*error*|*Error*) lvl="err"; cat="err" ;; *warn*|*WARN*|*timeout*|*unable*|*Unable*) lvl="warn"; cat="warn" ;; esac
+		case "$line" in *netifd*) tag="netifd" ;; *fw4*|*firewall*) tag="fw4" ;; *wgfast*) tag="wgfast" ;; *wireguard*) tag="wireguard" ;; *"$TARGET_IFACE"*) [ -n "$TARGET_IFACE" ] && tag="$TARGET_IFACE" ;; esac
+		add_log_obj "$ts" "$lvl" "$cat" "$tag" "${msg:-$line}"
+	done < "$tmp_s"
+	json_close_array
+	rm -f "$tmp_r" "$tmp_s"; json_dump
+}
+
+cmd_set_log_settings() {
+	ensure_config_file; local max_lines mon_en
+	json_load "$1"; json_get_var max_lines "max_lines"; json_get_var mon_en "monitor_enabled"
+	max_lines="${max_lines:-500}"
+	case "$max_lines" in ''|*[!0-9]*) json_err "Invalid max_lines (must be 100-5000)" ;; esac
+	[ "$max_lines" -ge 100 ] && [ "$max_lines" -le 5000 ] || json_err "Invalid max_lines (must be 100-5000)"
+	case "$mon_en" in 0|false) mon_en="0" ;; *) mon_en="1" ;; esac
+	uci set wgfast.global=wgfast; uci set "wgfast.global.log_max_lines=${max_lines}"; uci set "wgfast.global.log_monitor=${mon_en}"
+	uci commit wgfast; chmod 600 /etc/config/wgfast 2>/dev/null || true
+	wgf_log_trim "$max_lines"
+	wgf_log info op "Log Settings" "Updated log settings: max_lines=${max_lines}, monitor=${mon_en}"
+	[ -x /etc/init.d/wgfast ] && /etc/init.d/wgfast reload >/dev/null 2>&1 || true
+	json_init; json_add_boolean "ok" 1; json_add_int "max_lines" "$max_lines"; json_add_boolean "monitor_enabled" "$mon_en"; json_dump
+}
+
+cmd_clear_logs() {
+	wgf_log_clear
+	json_ok "Logs cleared"
+}
+
+# ---- rpcd dispatcher ----
+case "$1" in
+	list)
+		cat <<'EOF'
+{
+	"get_overview": {},
+	"get_logs": {},
+	"set_log_settings": { "max_lines": 500, "monitor_enabled": 1 },
+	"clear_logs": {},
+	"init_server": { "iface": "string", "port": 51828, "tunnel_cidr": "string", "endpoint_host": "string", "mtu": 1420, "lan_subnets": [ "string" ], "auto_snat": 1, "default_keepalive": 25, "regenerate_keys": 0 },
+	"set_service_state": { "enabled": 1 },
+	"add_peer": { "name": "string", "type": "string", "tunnel_ip": "string", "lan_subnets": [ "string" ], "full_tunnel": 0, "keepalive": 25 },
+	"update_peer": { "id": "string", "name": "string", "lan_subnets": [ "string" ], "full_tunnel": 0, "keepalive": 25 },
+	"set_peer_enabled": { "id": "string", "enabled": 1 },
+	"delete_peer": { "id": "string" },
+	"export_peer": { "id": "string" },
+	"wipe_peer_key": { "id": "string" },
+	"regen_peer_key": { "id": "string" },
+	"import_client": { "iface": "string", "name": "string", "client_privkey": "string", "server_pubkey": "string", "psk": "string", "address": "string", "endpoint_host": "string", "endpoint_port": 51828, "allowed_ips": [ "string" ], "keepalive": 25, "mtu": 1420 },
+	"apply_return_code": { "pubkey": "string", "lan_subnets": [ "string" ] },
+	"repair_firewall": {},
+	"fix_dropbear_direct": {},
+	"remove_config": { "role": "string" }
+}
+EOF
+		;;
+	call)
+		input="$(cat)"; [ -n "$input" ] || input='{}'
+		case "$2" in
+			get_overview)        cmd_get_overview ;;
+			get_logs)            cmd_get_logs ;;
+			set_log_settings)    cmd_set_log_settings "$input" ;;
+			clear_logs)          cmd_clear_logs ;;
+			init_server)         cmd_init_server "$input" ;;
+			set_service_state)   cmd_set_service_state "$input" ;;
+			add_peer)            cmd_add_peer "$input" ;;
+			update_peer)         cmd_update_peer "$input" ;;
+			set_peer_enabled)    cmd_set_peer_enabled "$input" ;;
+			delete_peer)         cmd_delete_peer "$input" ;;
+			export_peer)         cmd_export_peer "$input" ;;
+			wipe_peer_key)       cmd_wipe_peer_key "$input" ;;
+			regen_peer_key)      cmd_regen_peer_key "$input" ;;
+			import_client)       cmd_import_client "$input" ;;
+			apply_return_code)   cmd_apply_return_code "$input" ;;
+			repair_firewall)     cmd_repair_firewall ;;
+			fix_dropbear_direct) cmd_fix_dropbear_direct ;;
+			remove_config)       cmd_remove_config "$input" ;;
+			*) json_err "Unknown method: $2" ;;
+		esac
+		;;
+esac

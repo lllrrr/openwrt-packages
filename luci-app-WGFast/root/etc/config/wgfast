@@ -1,0 +1,2 @@
+config wgfast 'global'
+	option version '1'

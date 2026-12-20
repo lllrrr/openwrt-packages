@@ -50,8 +50,6 @@ msgstr ""
 msgid "Done"
 msgstr ""
 
-msgid "Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)"
-msgstr ""
 
 msgid "cache entries"
 msgstr ""
@@ -245,8 +243,6 @@ msgstr ""
 msgid "Advanced: manual target"
 msgstr ""
 
-msgid "Aggregated over the selected range; the last bucket may be incomplete"
-msgstr ""
 
 msgid "All"
 msgstr ""
@@ -2503,5 +2499,111 @@ msgstr ""
 msgid "Current cache contents; not a time series"
 msgstr ""
 
-msgid "Core stats accept at most 24 hours and records are retained 2 days; 48h / 7-day / custom cross-day ranges are not available in this build."
+msgid "(aggregated view: first 100 entries per cache instance)"
+msgstr ""
+
+msgid "(cumulative)"
+msgstr ""
+
+msgid "(recorder sample)"
+msgstr ""
+
+msgid "Aggregated over the selected range; the last bucket may be incomplete. The recorder timeseries has no class dimension."
+msgstr ""
+
+msgid "All caches"
+msgstr ""
+
+msgid "Apply range"
+msgstr ""
+
+msgid "CN request"
+msgstr ""
+
+msgid "Cache instance"
+msgstr ""
+
+
+msgid "Cache share"
+msgstr ""
+
+msgid "Cache statistics by class"
+msgstr ""
+
+msgid "Class request share"
+msgstr ""
+
+msgid "Classification"
+msgstr ""
+
+msgid "Core accepts at most 24 hours; shorten the range."
+msgstr ""
+
+msgid "Core stats accept at most 24 hours and records are retained 2 days; custom ranges are limited to 24 hours."
+msgstr ""
+
+msgid "Counts above are the exact values the charts use; no fallback or invented data is added."
+msgstr ""
+
+msgid "Data fetch diagnostics"
+msgstr ""
+
+msgid "Denominator: all requests in the selected recorder window (max 10k samples)"
+msgstr ""
+
+msgid "Denominator: all requests in the selected recorder window; not a cache hit rate"
+msgstr ""
+
+msgid "Denominator: cache_lookup_total per instance, cumulative since core start"
+msgstr ""
+
+msgid "Enter a valid start and end time."
+msgstr ""
+
+msgid "Fresh / stale"
+msgstr ""
+
+msgid "Fresh hit"
+msgstr ""
+
+msgid "Hit rate"
+msgstr ""
+
+msgid "Hit rate: hits / lookups (cumulative); cache share: cache hits / class requests (recorder sample); class share: class requests / all requests (recorder sample)"
+msgstr ""
+
+msgid "Live 30s"
+msgstr ""
+
+msgid "No recorder class tags were found in this window; check the query_summary tags in the active config."
+msgstr ""
+
+msgid "Not hit"
+msgstr ""
+
+msgid "Other total = block + security block + local answer + internal group + internal cache (explicit tags; subtraction fallback)"
+msgstr ""
+
+msgid "Prometheus cumulative"
+msgstr ""
+
+msgid "Source"
+msgstr ""
+
+msgid "Stale hit"
+msgstr ""
+
+msgid "Tag names used"
+msgstr ""
+
+msgid "Upstream request"
+msgstr ""
+
+msgid "Upstream share"
+msgstr ""
+
+msgid "recorder sample"
+msgstr ""
+
+msgid "Lookup count"
 msgstr ""

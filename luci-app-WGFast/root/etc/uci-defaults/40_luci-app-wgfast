@@ -1,0 +1,18 @@
+#!/bin/sh
+
+[ -f /etc/config/wgfast ] && chmod 600 /etc/config/wgfast
+[ -x /usr/libexec/rpcd/wgfast ] || chmod 755 /usr/libexec/rpcd/wgfast
+[ -x /usr/libexec/wgfast/monitor.sh ] || chmod 755 /usr/libexec/wgfast/monitor.sh
+[ -x /etc/init.d/wgfast ] || chmod 755 /etc/init.d/wgfast
+[ -x /etc/hotplug.d/iface/95-wgfast ] || chmod 755 /etc/hotplug.d/iface/95-wgfast
+
+if [ -x /etc/init.d/wgfast ]; then
+	/etc/init.d/wgfast enable >/dev/null 2>&1 || true
+	/etc/init.d/wgfast start >/dev/null 2>&1 || true
+fi
+
+# Clear LuCI index cache so the new menu entry appears immediately
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*.json
+rm -rf /tmp/luci-modulecache
+
+exit 0

@@ -95,6 +95,18 @@ var EXTRA_TAGS = { 'log_outbound2cn': _('Outbound-to-CN'), 'log_no_wanted': _('M
  * log_no_wanted is an observation and is shown as a secondary badge. */
 var PRIMARY_TAGS = ROUTING.concat([ { tag: 'log_outbound2cn', name: _('Outbound-to-CN'), color: 4 } ]);
 
+/* Classification is driven by the recorder's query_summary tags. Keep every
+ * known spelling in one place: a renamed/added log tag must never make a
+ * whole class disappear from the dashboard. `query_total` is the per-query
+ * hit count in v1.8; older cores only expose `executed`, so accept both. */
+var CLASS_TAGS = {
+	cnCache:    [ 'log_cache_cn', 'log_cache_cn_all', 'log_cache_cn_learned' ],
+	cnRequest:  [ 'log_cn_geo_req', 'log_cn_learned_req', 'log_cn_apple_req' ],
+	abroadCache:[ 'log_cache_abroad', 'log_cache_abroad_req' ],
+	abroadRequest: [ 'log_abroad_req' ],
+	other:      [ 'log_local', 'log_internal', 'log_cache_internal', 'log_blocked', 'log_security' ]
+};
+
 function routeBadgeClass(tag) {
 	if (tag === 'log_outbound2cn' || tag === 'log_abroad_req' || tag === 'log_cache_abroad')
 		return 'badge-warn';
@@ -308,10 +320,24 @@ function metricLabelValues(metrics, name, labelKey) {
 	return Object.keys(seen);
 }
 
+/* v1.8 returns both `executed` (step events, may double-count a retry) and
+ * `query_total` (distinct queries). Class buckets must be mutually exclusive,
+ * so prefer the per-query count. Older cores only have `executed`. */
+function statCount(row) {
+	if (!row) return 0;
+	var hits = Number(row.query_total);
+	if (isFinite(hits) && hits > 0) return hits;
+	return Number(row.executed) || 0;
+}
 function statTag(stats, tag) {
 	for (var i = 0; i < stats.length; i++)
-		if (stats[i].tag === tag) return stats[i].executed || 0;
+		if (stats[i].tag === tag) return statCount(stats[i]);
 	return 0;
+}
+function statTags(stats, tags) {
+	var sum = 0;
+	(tags || []).forEach(function(t) { sum += statTag(stats, t); });
+	return sum;
 }
 
 /* Blocking is a normal business decision, but it must still be counted. The
@@ -353,17 +379,19 @@ function blockedCounts(metrics, stats) {
  * The superscript footnotes listing each total's contents are built in the
  * renderer, so callers only consume counts and percentages here. */
 function regionShares(stats, total) {
-	var abroadCache = statTag(stats, 'log_cache_abroad');
-	var abroadReq   = statTag(stats, 'log_abroad_req');
-	var cnCache     = statTag(stats, 'log_cache_cn');
-	var cnGeoReq    = statTag(stats, 'log_cn_geo_req');
-	var cnLearned   = statTag(stats, 'log_cn_learned_req');
-	var cnReq       = cnGeoReq + cnLearned;
+	var abroadCache = statTags(stats, CLASS_TAGS.abroadCache);
+	var abroadReq   = statTags(stats, CLASS_TAGS.abroadRequest);
+	var cnCache     = statTags(stats, CLASS_TAGS.cnCache);
+	var cnReq       = statTags(stats, CLASS_TAGS.cnRequest);
+	var otherTags   = statTags(stats, CLASS_TAGS.other);
 
 	var abroadTotal = abroadCache + abroadReq;
 	var cnTotal     = cnCache + cnReq;
-	var otherTotal  = total - abroadTotal - cnTotal;
-	if (otherTotal < 0) otherTotal = 0;
+	/* Do not derive `other` from a capped sample total when the individual
+	 * buckets are available: a sample of 10k can be smaller than the sum of
+	 * the observed tag hits. Sum the explicit buckets first and fall back to
+	 * subtraction only when the recorder did not report any class tag. */
+	var otherTotal  = otherTags || Math.max(0, total - abroadTotal - cnTotal);
 
 	function split(cache, req, t) {
 		return {
@@ -375,13 +403,17 @@ function regionShares(stats, total) {
 	}
 	var abroad = split(abroadCache, abroadReq, abroadTotal);
 	var cn     = split(cnCache, cnReq, cnTotal);
-	cn.geoReq = cnGeoReq;
-	cn.learnedReq = cnLearned;
+	cn.geoReq = statTag(stats, 'log_cn_geo_req');
+	cn.learnedReq = statTag(stats, 'log_cn_learned_req');
 	return {
 		total: total,
 		abroad: abroad,
 		cn: cn,
-		other: { total: otherTotal, share: total ? otherTotal / total * 100 : 0 }
+		other: { total: otherTotal, share: total ? otherTotal / total * 100 : 0 },
+		found: {
+			cnCache: cnCache, cnRequest: cnReq,
+			abroadCache: abroadCache, abroadRequest: abroadReq, other: otherTags
+		}
 	};
 }
 
@@ -684,17 +716,26 @@ var RANGES = {
 	'3h':  { label: _('3 hours'), span: 10800000 },
 	'6h':  { label: _('6 hours'), span: 21600000 },
 	'12h': { label: _('12 hours'), span: 43200000 },
-	'24h': { label: _('24 hours'), span: 86400000 }
+	'24h': { label: _('24 hours'), span: 86400000 },
+	'live': { label: _('Live 30s'), span: 300000 }
 };
 
 function makeRangeState() {
 	return {
-		key: '24h',
+		key: '24h', custom: null,
 		get: function() {
+			if (this.key === 'custom' && this.custom) return this.custom;
 			var now = Date.now();
 			return { since: now - RANGES[this.key].span, until: now };
 		}
 	};
+}
+
+function localDateTimeValue(ms) {
+	var d = new Date(ms);
+	return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' +
+		('0' + d.getDate()).slice(-2) + 'T' + ('0' + d.getHours()).slice(-2) + ':' +
+		('0' + d.getMinutes()).slice(-2);
 }
 
 /* ── Overview v2: task-oriented dashboard ───────────────────────────────────
@@ -747,6 +788,36 @@ function buildRangeBar(rangeState, onRange) {
 			buttons[k].classList.toggle('cbi-button-neutral', rangeState.key !== k);
 		});
 	}
+	/* Custom window stays inside the core's 24h ceiling and retention. Local
+	 * datetime values are converted to epoch ms here; the browser's timezone
+	 * is what the user sees in the recorder tables. */
+	var sinceInput = E('input', { 'type': 'datetime-local', 'class': 'cbi-input-text' });
+	var untilInput = E('input', { 'type': 'datetime-local', 'class': 'cbi-input-text' });
+	var applyBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button' }, _('Apply range'));
+	var customNote = E('span', { 'class': 'metric-note' }, '');
+	var initial = rangeState.get();
+	sinceInput.value = localDateTimeValue(initial.since);
+	untilInput.value = localDateTimeValue(initial.until);
+	applyBtn.addEventListener('click', function() {
+		var since = new Date(sinceInput.value).getTime();
+		var until = new Date(untilInput.value).getTime();
+		if (!isFinite(since) || !isFinite(until) || until <= since) {
+			customNote.textContent = _('Enter a valid start and end time.');
+			return;
+		}
+		if (until - since > DAY_MS) {
+			customNote.textContent = _('Core accepts at most 24 hours; shorten the range.');
+			return;
+		}
+		customNote.textContent = '';
+		rangeState.custom = { since: since, until: until };
+		rangeState.key = 'custom';
+		onRange('custom');
+		syncRange();
+	});
+	bar.appendChild(E('span', { 'class': 'oxidns-custom-range' }, [
+		sinceInput, document.createTextNode(' — '), untilInput, applyBtn, customNote
+	]));
 	syncRange();
 	bar.syncRange = syncRange;
 	return bar;
@@ -818,6 +889,38 @@ function buildTrafficPanel(region, total) {
 		_('Exclusive routing - each query falls into one class; Other = block / local / internal'));
 }
 
+/* Trend chart with a metric switch. The recorder timeseries has no class
+ * dimension, so offering a fake CN/abroad split here would invent data; the
+ * switch covers the real series only and the range bar covers time. */
+function buildTrendPanel(timeseries) {
+	var points = (timeseries && timeseries.points) || [];
+	var series = [
+		[ 'total', _('Query total') ],
+		[ 'error_count', _('Query error / no response') ],
+		[ 'no_response_count', _('No response') ],
+		[ 'servfail_count', 'SERVFAIL' ]
+	];
+	var sel = E('select', { 'class': 'cbi-input-select' }, series.map(function(s) {
+		return E('option', { 'value': s[0] }, s[1]);
+	}));
+	var host = E('div', {});
+	function draw() {
+		var key = sel.value;
+		var pts = points.map(function(p) {
+			var d = new Date(p.bucket_ms);
+			return {
+				v: p[key] || 0,
+				label: ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2)
+			};
+		});
+		DOM.content(host, svgLine(pts));
+	}
+	sel.addEventListener('change', draw);
+	draw();
+	return chartPanel(_('Query volume trend'), E('div', { 'class': 'ox-trend-pick' }, [ sel, host ]),
+		_('Aggregated over the selected range; the last bucket may be incomplete. The recorder timeseries has no class dimension.'));
+}
+
 function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 	var cacheTags = (extra && extra.cacheTags) || [];
 	var sizeById = (extra && extra.cacheSizes) || null;
@@ -857,11 +960,8 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 		card(_('Clients'), fmt((stats.top_clients || []).length), _('Deduplicated over 24h'), _('Observe'), 'badge-info')
 	]);
 
-	var pts = (timeseries.points || []).map(function(p) {
-		var d = new Date(p.bucket_ms);
-		return { v: p.total || 0, label: ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) };
-	});
 	var region = regionShares(stats.stats, total);
+	var tiers = tierMetrics(metrics, cacheTags, sizeById);
 
 	/* ── folded deep-dive: everything that used to crowd the first screen ── */
 	var observation = E('div', { 'class': 'ox-observed' }, [
@@ -934,7 +1034,7 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 	var footnotes = E('div', { 'class': 'region-footnotes' }, [
 		E('div', {}, [E('sup', { 'class': 'region-sup' }, '1'), document.createTextNode(" " + _('Abroad total = abroad cache + abroad request'))]),
 		E('div', {}, [E('sup', { 'class': 'region-sup' }, '2'), document.createTextNode(" " + _('CN total = CN cache + CN request (geosite hit + learned)'))]),
-		E('div', {}, [E('sup', { 'class': 'region-sup' }, '3'), document.createTextNode(" " + _('Other total = block + security block + local answer + internal group + internal cache (total - abroad - CN)'))])
+		E('div', {}, [E('sup', { 'class': 'region-sup' }, '3'), document.createTextNode(" " + _('Other total = block + security block + local answer + internal group + internal cache (explicit tags; subtraction fallback)'))])
 	]);
 	var regionBox = E('div', { 'class': 'region-box' }, [
 		E('div', { 'class': 'metric-panel-title' }, _('Total composition (exclusive detail aggregation)')),
@@ -956,6 +1056,8 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 			observation,
 			chartPanel(_('Routing share (exclusive)'), E('div', {}, [bar, legend, regionBox]),
 				_('Extra observations excluded from share: missing wanted answer') + " " + fmt(noWanted) + " " + _('/ outbound-to-CN') + " " + fmt(outbound)),
+			buildRatioCharts(region, tiers),
+			buildRatioMatrix(region, tiers),
 			E('div', { 'class': 'metric-panels' }, [
 				buildUpstream(metrics),
 				E('div', { 'class': 'metric-stack' }, [
@@ -963,6 +1065,7 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 					buildHealth(metrics)
 				])
 			]),
+			buildFetchDiagnostics(stats, region, tiers),
 			buildDataSourceNote()
 		])
 	]);
@@ -972,7 +1075,7 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 		buildStatusStrip(system),
 		E('h3', { 'class': 'metric-section' }, _('Core metrics')), heroes,
 		E('div', { 'class': 'metric-panels' }, [
-			chartPanel(_('Query volume trend'), svgLine(pts), _('Aggregated over the selected range; the last bucket may be incomplete')),
+			buildTrendPanel(timeseries),
 			buildTrafficPanel(region, total)
 		]),
 		extra && extra.insights ? extra.insights : null,
@@ -1079,11 +1182,167 @@ function buildTieredCacheCards(metrics, cacheTags, sizeById) {
 		rows.forEach(function(r) {
 			tbl.appendChild(E('tr', {}, [E('td', { 'class': 'metric-k' }, r[0]), E('td', {}, r[1])]));
 		});
-		return chartPanel(name + " " + _('cache'), tbl,
+		var donut = svgDonut([
+			{ value: fresh, color: 2, label: _('Fresh hit') },
+			{ value: stale, color: 6, label: _('Stale hit') },
+			{ value: Math.max(0, lookup - fresh - stale), color: 8, label: _('Not hit') }
+		], pct(hitRate), _('Hit rate'), { size: 112, stroke: 18 });
+		return chartPanel(name + " " + _('cache'), E('div', { 'class': 'ox-cache-card' }, [ donut, tbl ]),
 			_('Hit rate = (fresh+stale) / lookup, per instance'));
 	});
 	if (!cards.length) return null;
 	return E('div', { 'class': 'metric-grid' }, cards);
+}
+
+/* One row per cache instance with both kinds of percentage kept apart. The
+ * card layout follows the approved plan: capacity usage, hit rate and cache
+ * share are separate columns with their own denominator note. */
+function tierMetrics(metrics, cacheTags, sizeById) {
+	var seenTags = cacheTags && cacheTags.length ? cacheTags : [ 'cache_main' ];
+	return seenTags.map(function(tag) {
+		var legacy = seenTags.length === 1 && tag === 'cache_main';
+		var sum = function(name, labels) {
+			return legacy ? metricSum(metrics, name) : metricSumLabels(metrics, name, labels);
+		};
+		var lookup = sum('cache_lookup_total', { plugin_tag: tag });
+		var fresh = sum('cache_hit_total', { plugin_tag: tag, kind: 'fresh' });
+		var stale = sum('cache_hit_total', { plugin_tag: tag, kind: 'stale' });
+		var miss = sum('cache_miss_total', { plugin_tag: tag });
+		var entries = sum('cache_entry_count', { plugin_tag: tag });
+		var size = (sizeById && sizeById[tag]) || 0;
+		return {
+			tag: tag, role: cacheRole(tag), lookup: lookup, fresh: fresh, stale: stale, miss: miss,
+			entries: entries, size: size, usedPct: size ? entries / size * 100 : 0,
+			hitRate: lookup ? (fresh + stale) / lookup * 100 : 0
+		};
+	});
+}
+
+/* L1 / L2 / L3 charts. Each chart uses exactly one denominator, so a cache
+ * share can never be mistaken for a cache hit rate. */
+function buildRatioCharts(region, tiers) {
+	function legendRow(color, label) {
+		return E('span', { 'class': 'legend-item' }, [
+			E('i', { 'class': 'series-' + color }), document.createTextNode(label)
+		]);
+	}
+	var l1 = chartPanel(_('Class request share') + ' ' + _('(recorder sample)'),
+		E('div', { 'class': 'ox-traffic' }, [
+			svgDonut([
+				{ value: region.cn.total, color: 2, label: _('CN') },
+				{ value: region.abroad.total, color: 3, label: _('Abroad') },
+				{ value: region.other.total, color: 9, label: _('Other') }
+			], fmt(region.total), _('Requests')),
+			E('div', { 'class': 'stack-legend' }, [
+				legendRow(2, _('CN') + ' ' + pct(region.cn.share)),
+				legendRow(3, _('Abroad') + ' ' + pct(region.abroad.share)),
+				legendRow(9, _('Other') + ' ' + pct(region.other.share))
+			])
+		]), _('Denominator: all requests in the selected recorder window (max 10k samples)'));
+
+	var byRole = {};
+	tiers.forEach(function(t) { if (!byRole[t.role]) byRole[t.role] = t; });
+	var cn = byRole.cn, abroad = byRole.abroad, other = byRole.other;
+	var cacheSlices = [
+		{ value: region.cn.cache, color: 2, label: _('CN cache') },
+		{ value: region.abroad.cache, color: 3, label: _('Abroad cache') },
+		{ value: region.cn.req + region.abroad.req, color: 4, label: _('Upstream request') }
+	];
+	var l2 = chartPanel(_('Cache share') + ' ' + _('(recorder sample)'),
+		E('div', { 'class': 'ox-traffic' }, [
+			svgDonut(cacheSlices, pct(region.total ?
+				(region.cn.cache + region.abroad.cache) / region.total * 100 : 0), _('Cache share')),
+			E('div', { 'class': 'stack-legend' }, [
+				legendRow(2, _('CN cache') + ' ' + pct(region.total ? region.cn.cache / region.total * 100 : 0)),
+				legendRow(3, _('Abroad cache') + ' ' + pct(region.total ? region.abroad.cache / region.total * 100 : 0)),
+				legendRow(4, _('Upstream request') + ' ' + pct(region.total ?
+					(region.cn.req + region.abroad.req) / region.total * 100 : 0))
+			])
+		]), _('Denominator: all requests in the selected recorder window; not a cache hit rate'));
+
+	var l3Slices = [];
+	var l3Legend = [];
+	[ [ cn, _('CN'), 2 ], [ abroad, _('Abroad'), 3 ], [ other, _('Other'), 8 ] ].forEach(function(item) {
+		if (!item[0]) return;
+		l3Slices.push({ value: item[0].fresh + item[0].stale, color: item[2], label: item[1] });
+		l3Legend.push(legendRow(item[2], item[1] + ' ' + pct(item[0].hitRate)));
+	});
+	var totalLookup = 0, totalHit = 0;
+	tiers.forEach(function(t) { totalLookup += t.lookup; totalHit += t.fresh + t.stale; });
+	var l3 = chartPanel(_('Cache hit rate') + ' ' + _('(cumulative)'),
+		E('div', { 'class': 'ox-traffic' }, [
+			svgDonut(l3Slices, pct(totalLookup ? totalHit / totalLookup * 100 : 0), _('Hit rate')),
+			E('div', { 'class': 'stack-legend' }, l3Legend)
+		]), _('Denominator: cache_lookup_total per instance, cumulative since core start'));
+
+	return E('div', { 'class': 'metric-panels ox-ratio-panels' }, [ l1, l2, l3 ]);
+}
+
+/* Approved card fields: every percentage carries its own denominator. */
+function buildRatioMatrix(region, tiers) {
+	var rowsByRole = {};
+	tiers.forEach(function(t) { rowsByRole[t.role] = t; });
+	var table = E('table', { 'class': 'table metric-table oxidns-ratio-table' });
+	table.appendChild(E('tr', {}, [
+		E('th', {}, _('Cache instance')), E('th', {}, _('Entries / capacity')),
+		E('th', {}, _('Capacity used')), E('th', {}, _('Cache hit rate')),
+		E('th', {}, _('Cache share')), E('th', {}, _('Upstream share')),
+		E('th', {}, _('Class request share')), E('th', {}, _('Fresh / stale')),
+		E('th', {}, _('Miss')), E('th', {}, _('Evictions'))
+	]));
+	[ [ 'cn', _('CN'), region.cn ], [ 'abroad', _('Abroad'), region.abroad ],
+		[ 'other', _('Other'), region.other ] ].forEach(function(entry) {
+		var t = rowsByRole[entry[0]];
+		var r = entry[2];
+		if (!t && !r) return;
+		table.appendChild(E('tr', {}, [
+			E('td', {}, entry[1] + (t ? ' (' + t.tag + ')' : '')),
+			E('td', {}, t ? fmt(t.entries) + ' / ' + (t.size ? fmt(t.size) : '—') : '—'),
+			E('td', {}, t && t.size ? pct(t.usedPct) : '—'),
+			E('td', {}, t ? pct(t.hitRate) : '—'),
+			E('td', {}, r && r.total ? pct(r.cachePct) : '—'),
+			E('td', {}, r && r.total ? pct(r.reqPct) : '—'),
+			E('td', {}, pct(r ? r.share : 0)),
+			E('td', {}, t ? fmt(t.fresh) + ' / ' + fmt(t.stale) : '—'),
+			E('td', {}, t ? fmt(t.miss) : '—'),
+			E('td', {}, '— (' + _('not provided by core') + ')')
+		]));
+	});
+	return chartPanel(_('Cache statistics by class'), table,
+		_('Hit rate: hits / lookups (cumulative); cache share: cache hits / class requests (recorder sample); class share: class requests / all requests (recorder sample)'));
+}
+
+/* Surface the actual tag names and counts used by each dashboard number. When
+ * a class is missing, this panel tells the user whether the recorder reported
+ * no matching tag (config/router side) or the frontend ignored a renamed tag. */
+function buildFetchDiagnostics(stats, region, tiers) {
+	var table = E('table', { 'class': 'table metric-table' }, [
+		E('tr', {}, [ E('th', {}, _('Classification')), E('th', {}, _('Tag names used')),
+			E('th', {}, _('Count')), E('th', {}, _('Source')) ])
+	]);
+	[
+		[ _('CN cache'), CLASS_TAGS.cnCache, region.found.cnCache ],
+		[ _('CN request'), CLASS_TAGS.cnRequest, region.found.cnRequest ],
+		[ _('Abroad cache'), CLASS_TAGS.abroadCache, region.found.abroadCache ],
+		[ _('Abroad request'), CLASS_TAGS.abroadRequest, region.found.abroadRequest ],
+		[ _('Other'), CLASS_TAGS.other, region.found.other ]
+	].forEach(function(r) {
+		table.appendChild(E('tr', {}, [
+			E('td', {}, r[0]), E('td', { 'class': 'oxidns-hint' }, r[1].join(', ')),
+			E('td', {}, fmt(r[2])), E('td', {}, _('recorder sample'))
+		]));
+	});
+	tiers.forEach(function(t) {
+		table.appendChild(E('tr', {}, [
+			E('td', {}, _('Lookup count') + ' ' + t.tag), E('td', { 'class': 'oxidns-hint' }, t.tag),
+			E('td', {}, fmt(t.lookup)), E('td', {}, _('Prometheus cumulative'))
+		]));
+	});
+	var empty = !region.found.cnCache && !region.found.cnRequest &&
+		!region.found.abroadCache && !region.found.abroadRequest;
+	return chartPanel(_('Data fetch diagnostics'), table,
+		(empty ? _('No recorder class tags were found in this window; check the query_summary tags in the active config.') + ' ' : '') +
+		_('Counts above are the exact values the charts use; no fallback or invented data is added.'));
 }
 
 /* The dashboard mixes two data sources with different time semantics. Spell
@@ -1108,7 +1367,7 @@ function buildDataSourceNote() {
 		]));
 	});
 	return chartPanel(_('Statistics scope and limits'), tbl,
-		_('Core stats accept at most 24 hours and records are retained 2 days; 48h / 7-day / custom cross-day ranges are not available in this build.'));
+		_('Core stats accept at most 24 hours and records are retained 2 days; custom ranges are limited to 24 hours.'));
 }
 
 function buildHealth(metrics) {
@@ -1323,8 +1582,10 @@ function buildAllMetrics(metrics, sectionState) {
  * /stats/top_qnames aggregation (one request, no N+1 detail loop). Routing
  * categories live only in record execution steps, so they are shown on demand
  * in the detail drawer when a row is clicked, never preloaded per domain. */
-function buildDomainPanel(rangeState, initialView) {
-	var cacheTag = (rangeState && rangeState.cacheTag) || 'cache_main';
+function buildDomainPanel(rangeState, initialView, cacheTags) {
+	var allTags = (cacheTags && cacheTags.length) ? cacheTags.slice() :
+		((rangeState && rangeState.cacheTags) || [ (rangeState && rangeState.cacheTag) || 'cache_main' ]);
+	var cacheTag = allTags[0];
 	var view = (initialView === 'stats' || initialView === 'cache') ? initialView : 'cache';
 	var state = {
 		view: view, q: '', answerIp: '', type: '', status: '', includeExpired: false,
@@ -1354,6 +1615,14 @@ function buildDomainPanel(rangeState, initialView) {
 		E('option', { 'value': 'negative' }, _('Negative cache'))
 	]);
 	var expiredCb = E('input', { 'type': 'checkbox' });
+	/* One selector for every discovered instance plus an aggregate view. The
+	 * old code pinned the page to whichever tag parseCacheTag() returned, so
+	 * CN / abroad / other entries were invisible unless you knew the name. */
+	var cacheSel = E('select', { 'class': 'cbi-input-select' }, [
+		E('option', { 'value': '__all__' }, _('All caches'))
+	].concat(allTags.map(function(t) {
+		return E('option', { 'value': t }, t);
+	})));
 	var refreshBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral' }, _('Refresh'));
 	var deleteFilterBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-negative' }, _('Delete by filter'));
 	var flushBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-negative' }, _('Flush cache'));
@@ -1365,6 +1634,7 @@ function buildDomainPanel(rangeState, initialView) {
 	var more = E('details', { 'class': 'ox-adv' });
 	more.appendChild(E('summary', {}, _('More filters and cache management')));
 	var moreRow = E('div', { 'class': 'domain-filters' }, [
+		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Cache instance') + " "), cacheSel]),
 		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Answer IP') + " "), ipInput]),
 		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Type') + " "), typeSel]),
 		E('label', { 'class': 'domain-filter' }, [E('span', {}, _('Status') + " "), statusSel]),
@@ -1405,10 +1675,12 @@ function buildDomainPanel(rangeState, initialView) {
 	function renderCache() {
 		var table = E('table', { 'class': 'table domain-table' });
 		table.appendChild(E('tr', {}, [
-			E('th', {}, _('Domain')), E('th', {}, _('Type')), E('th', {}, _('Status')), E('th', {}, 'RCODE'),
+			E('th', {}, _('Domain')),
+			allTags.length > 1 ? E('th', {}, _('Cache instance')) : null,
+			E('th', {}, _('Type')), E('th', {}, _('Status')), E('th', {}, 'RCODE'),
 			E('th', {}, _('Answer')), E('th', {}, _('Freshness')), E('th', {}, _('Remaining TTL')),
 			E('th', {}, _('Last access')), E('th', {}, '')
-		]));
+		].filter(Boolean)));
 		visibleEntries().forEach(function(e) {
 			var ratio = e.ttl ? Math.min(1, (e.remaining_ttl || 0) / e.ttl) : 0;
 			var ttlCell = E('div', { 'class': 'oxidns-ttl' }, [
@@ -1421,6 +1693,7 @@ function buildDomainPanel(rangeState, initialView) {
 				'click': function() { showRecordDetail({ 'qname': trimDot(e.domain), 'exact': true }); }
 			}, [
 				E('td', { 'class': 'domain-name' }, trimDot(e.domain)),
+				allTags.length > 1 ? E('td', { 'class': 'oxidns-hint' }, e._tag || cacheTag) : null,
 				E('td', {}, e.record_type || '-'),
 				E('td', {}, E('span', { 'class': entryStatus(e) === 'positive' ? 'badge-good' : 'badge-warn' },
 					entryStatus(e) === 'positive' ? _('Positive cache') : _('Negative cache'))),
@@ -1446,12 +1719,14 @@ function buildDomainPanel(rangeState, initialView) {
 					'type': 'button', 'class': 'btn cbi-button cbi-button-neutral oxidns-xs',
 					'click': function(ev) {
 						ev.stopPropagation();
-						callPluginMutate('cache_delete', cacheTag, e.id, undefined, undefined, undefined,
+						callPluginMutate('cache_delete', e._tag || activeTag(), e.id, undefined, undefined, undefined,
 							undefined, undefined).then(function(res) {
 							if (res && res.ok === false) throw new Error(res.code || res.message);
 							var d = parseBody(res);
 							if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
-							state.entries = state.entries.filter(function(x) { return x.id !== e.id; });
+							state.entries = state.entries.filter(function(x) {
+								return x.id !== e.id || x._tag !== e._tag;
+							});
 							state.total = Math.max(0, state.total - 1);
 							renderCache();
 						}).catch(function(err) {
@@ -1460,7 +1735,7 @@ function buildDomainPanel(rangeState, initialView) {
 					}
 				}, _('Delete'))
 				]))
-			]));
+			].filter(Boolean)));
 		});
 		DOM.content(tableWrap, table);
 		var shown = visibleEntries().length;
@@ -1469,6 +1744,8 @@ function buildDomainPanel(rangeState, initialView) {
 		var scopeNote = hasLocalFilter
 			? " " + _('(Type/status/expired only filter the loaded') + " " + fmt(loaded) + " " + _('entries; total') + " " + fmt(state.total) + "  " + _('entries; use "Load more" then re-filter)')
 			: '';
+		if (cacheSel.value === '__all__')
+			scopeNote += " " + _('(aggregated view: first 100 entries per cache instance)');
 		summary.textContent = shown
 			? _('Showing') + " " + fmt(shown) + " " + _('/ loaded') + " " + fmt(loaded) + " " + _('/ total') + " " + fmt(state.total) + " " + _('cache entries') + scopeNote + " " + _('(click any row to view its execution path)')
 			: (state.q || state.type || state.status || state.answerIp ? _('No matching cache entries') : _('Cache empty'));
@@ -1519,7 +1796,13 @@ function buildDomainPanel(rangeState, initialView) {
 	}
 	function filterVersion() {
 		return [ state.q, state.answerIp, state.type, state.status,
-			state.includeExpired ? '1' : '0' ].join('\u0001');
+			state.includeExpired ? '1' : '0', cacheSel.value ].join('\u0001');
+	}
+	function activeTags() {
+		return cacheSel.value === '__all__' ? allTags : [ cacheSel.value ];
+	}
+	function activeTag() {
+		return cacheSel.value === '__all__' ? allTags[0] : cacheSel.value;
 	}
 
 	function loadCache(append, cursor) {
@@ -1528,6 +1811,7 @@ function buildDomainPanel(rangeState, initialView) {
 		var token = ++state.cacheSeq;
 		var intent = {
 			append: !!append, cursor: cursor,
+			all: cacheSel.value === '__all__', tag: cacheSel.value,
 			q: state.q.trim(), answerIp: state.answerIp.trim(),
 			type: state.type || undefined, status: state.status || undefined,
 			expired: state.includeExpired ? 'true' : undefined,
@@ -1545,30 +1829,56 @@ function buildDomainPanel(rangeState, initialView) {
 		state.cacheBusy = true;
 		setBusy();
 		if (!intent.append) summary.textContent = _('Loading...');
-		callPluginGet('cache_entries', cacheTag, '', intent.cursor, 100, intent.q,
-			intent.answerIp, intent.type, intent.status, intent.expired).then(function(res) {
-			if (token !== state.cacheSeq) return; /* stale response */
-			if (res && res.ok === false) throw new Error(res.code || res.message || 'request failed');
-			var d = parseBody(res);
-			if (!d || d.ok === false || !d.entries) throw new Error((d && (d.code || d.message)) || 'no cache entries');
-			state.entries = intent.append ? state.entries.concat(d.entries) : d.entries;
-			state.cursor = d.next_cursor;
-			state.total = d.total_entries != null ? d.total_entries : state.entries.length;
-			state.loadedVersion = intent.version;
-		}).catch(function(err) {
-			if (token !== state.cacheSeq) return;
-			summary.textContent = _('Cache entries load failed:') + " " + (err && err.message ? err.message : _('unknown error'));
-		}).then(function() {
-			/* Always release the in-flight slot and replay the newest intent,
-			 * even when this response was superseded (token mismatch). Only the
-			 * visual render is gated on still being the current request. */
-			var current = token === state.cacheSeq;
-			state.cacheBusy = false;
-			setBusy();
-			if (current) renderCache();
-			var pending = state.cachePending;
-			state.cachePending = null;
-			if (pending) runCache(pending, ++state.cacheSeq);
+		var tags = intent.all ? allTags : [ intent.tag ];
+		var collected = [], errors = [], remaining = tags.length, total = 0;
+		tags.forEach(function(tag) {
+			callPluginGet('cache_entries', tag, '', intent.cursor, 100, intent.q,
+				intent.answerIp, intent.type, intent.status, intent.expired).then(function(res) {
+				if (res && res.ok === false) throw new Error(res.code || res.message || 'request failed');
+				var d = parseBody(res);
+				if (!d || d.ok === false || !d.entries) throw new Error((d && (d.code || d.message)) || 'no cache entries');
+				d.entries.forEach(function(e) {
+					/* Keep the owning tag on every row: delete/flush must target
+					 * the same instance that supplied the entry. */
+					e._tag = tag;
+					collected.push(e);
+				});
+				total += d.total_entries != null ? d.total_entries : d.entries.length;
+				if (!intent.all) state.cursor = d.next_cursor;
+			}).catch(function(err) {
+				errors.push(tag + ': ' + (err && err.message ? err.message : _('unknown error')));
+			}).then(function() {
+				if (--remaining > 0) return;
+				var current = token === state.cacheSeq;
+				state.cacheBusy = false;
+				setBusy();
+				if (!current) {
+					var pending = state.cachePending;
+					state.cachePending = null;
+					if (pending) runCache(pending, ++state.cacheSeq);
+					return;
+				}
+				if (errors.length) {
+					summary.textContent = _('Cache entries load failed:') + " " + errors.join(' · ');
+					renderCache();
+					return;
+				}
+				if (intent.all) {
+					collected.sort(function(a, b) {
+						return (b.last_access_unix_ms || 0) - (a.last_access_unix_ms || 0);
+					});
+					state.entries = collected;
+					state.cursor = undefined; /* aggregate view loads one page per instance */
+				} else {
+					state.entries = intent.append ? state.entries.concat(collected) : collected;
+				}
+				state.total = total;
+				state.loadedVersion = intent.version;
+				renderCache();
+				var pending2 = state.cachePending;
+				state.cachePending = null;
+				if (pending2) runCache(pending2, ++state.cacheSeq);
+			});
 		});
 	}
 
@@ -1620,7 +1930,7 @@ function buildDomainPanel(rangeState, initialView) {
 	function applyViewVisibility() {
 		var cacheView = state.view === 'cache';
 		more.style.display = cacheView ? '' : 'none';
-		[ ipInput, typeSel, statusSel, expiredCb, deleteFilterBtn, flushBtn ].forEach(function(node) {
+		[ cacheSel, ipInput, typeSel, statusSel, expiredCb, deleteFilterBtn, flushBtn ].forEach(function(node) {
 			node.style.display = cacheView ? '' : 'none';
 		});
 	}
@@ -1659,8 +1969,16 @@ function buildDomainPanel(rangeState, initialView) {
 		 * the rows currently visible via their ids — what you see is what is
 		 * deleted. Otherwise use the server-side qname/answer_ip filter, which
 		 * also covers un-loaded rows. Both modes derive from this one filter. */
-		var clientFiltered = !!(state.type || state.status || state.includeExpired);
+		var aggregate = cacheSel.value === '__all__';
+		var clientFiltered = aggregate || !!(state.type || state.status || state.includeExpired);
 		var visible = visibleEntries();
+		var groups = {};
+		visible.forEach(function(e) {
+			if (e.id == null) return;
+			var t = e._tag || cacheTag;
+			if (!groups[t]) groups[t] = [];
+			groups[t].push(e.id);
+		});
 		var ids = visible.map(function(e) { return e.id; })
 			.filter(function(id) { return id != null; }).join(',');
 		if (clientFiltered && !ids) {
@@ -1673,7 +1991,8 @@ function buildDomainPanel(rangeState, initialView) {
 			summary.textContent = _('Too many entries selected (%s); narrow the filter to at most 500').format(visible.length);
 			return;
 		}
-		var scope = _('Delete filtered cache from plugin "%s"?').format(cacheTag) + '\n';
+		var scope = _('Delete filtered cache from plugin "%s"?').format(
+			aggregate ? allTags.join(', ') : cacheTag) + '\n';
 		if (clientFiltered) {
 			scope += _('Mode: delete only the %s currently visible, loaded entries.').format(visible.length) + '\n' +
 				_('Applied filters: domain "%s", answer IP "%s", type "%s", status "%s", expired "%s".')
@@ -1689,17 +2008,29 @@ function buildDomainPanel(rangeState, initialView) {
 			state.deleting = true;
 			setBusy();
 			summary.textContent = _('Deleting...');
-			callPluginMutate('cache_delete_filter', cacheTag, undefined, undefined, undefined,
-				undefined, clientFiltered ? undefined : q, clientFiltered ? undefined : ip,
-				clientFiltered ? ids : undefined).then(function(res) {
-				if (res && res.ok === false) {
-					if (res.code === 'too_many_ids')
-						throw new Error(_('Too many entries; narrow the filter to at most 500'));
-					throw new Error(res.code || res.message);
-				}
-				var d = parseBody(res);
-				if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
-				summary.textContent = _('Deleted') + "  " + (d.deleted_entries || 0) + " " + _('cache entries');
+			/* In the aggregate view each instance owns its ids; issue one
+			 * request per instance instead of trusting a mixed id list. */
+			var targets = aggregate ? Object.keys(groups) : [ cacheTag ];
+			var chain = Promise.resolve();
+			var deleted = 0;
+			targets.forEach(function(t) {
+				chain = chain.then(function() {
+					return callPluginMutate('cache_delete_filter', t, undefined, undefined, undefined,
+						undefined, clientFiltered ? undefined : q, clientFiltered ? undefined : ip,
+						clientFiltered ? groups[t].join(',') : undefined).then(function(res) {
+						if (res && res.ok === false) {
+							if (res.code === 'too_many_ids')
+								throw new Error(_('Too many entries; narrow the filter to at most 500'));
+							throw new Error(res.code || res.message);
+						}
+						var d = parseBody(res);
+						if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
+						deleted += d.deleted_entries || 0;
+					});
+				});
+			});
+			chain.then(function() {
+				summary.textContent = _('Deleted') + "  " + deleted + " " + _('cache entries');
 			}).catch(function(err) {
 				summary.textContent = _('Delete by filter failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 			}).then(function() {
@@ -1730,18 +2061,25 @@ function buildDomainPanel(rangeState, initialView) {
 	expiredCb.addEventListener('change', function() { state.includeExpired = !!expiredCb.checked; renderCache(); });
 	deleteFilterBtn.addEventListener('click', deleteByFilter);
 	refreshBtn.addEventListener('click', load);
+	cacheSel.addEventListener('change', function() { loadCache(false, undefined); });
 	flushBtn.addEventListener('click', function() {
+		var targets = activeTags();
 		modal.confirm(_('Flush all cache entries?'),
-			_('This clears every cached entry in “%s”; later queries will reach the upstream again.').format(cacheTag),
+			_('This clears every cached entry in “%s”; later queries will reach the upstream again.').format(targets.join(', ')),
 			{ destructive: true }).then(function(ok) {
 			if (!ok) return;
-			callPluginMutate('cache_flush', cacheTag, undefined, undefined, undefined,
-				undefined, undefined, undefined).then(function(res) {
-				if (res && res.ok === false) throw new Error(res.code || res.message);
-				var d = parseBody(res);
-				if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
-				loadCache(false, undefined);
-			}).catch(function(err) {
+			var chain = Promise.resolve();
+			targets.forEach(function(t) {
+				chain = chain.then(function() {
+					return callPluginMutate('cache_flush', t, undefined, undefined, undefined,
+						undefined, undefined, undefined).then(function(res) {
+						if (res && res.ok === false) throw new Error(res.code || res.message);
+						var d = parseBody(res);
+						if (!d || d.ok === false) throw new Error((d && (d.code || d.message)) || 'request failed');
+					});
+				});
+			});
+			chain.then(function() { loadCache(false, undefined); }).catch(function(err) {
 				summary.textContent = _('Flush failed:') + " " + (err && err.message ? err.message : _('unknown error'));
 			});
 		});
@@ -1798,7 +2136,7 @@ function buildAnalysis(opts) {
 
 	function ensureDomain(id) {
 		if (!domain) {
-			domain = buildDomainPanel(opts.rangeState, id);
+			domain = buildDomainPanel(opts.rangeState, id, opts.cacheTags);
 			DOM.content(domainHost, domain);
 			return;
 		}
@@ -1930,6 +2268,44 @@ function parseCacheTag(content) {
 	return tags[0];
 }
 
+/* The config file is the primary source, but a config that failed to load (or
+ * an older rpcd that cannot read it) must not hide live cache instances: the
+ * Prometheus families carry the same plugin_tag as a label. Merge both and
+ * keep the canonical three-tier order. */
+function cacheTagsFromMetrics(metrics) {
+	var seen = {};
+	[ 'cache_lookup_total', 'cache_hit_total', 'cache_entry_count', 'cache_miss_total' ].forEach(function(name) {
+		metricLabelValues(metrics, name, 'plugin_tag').forEach(function(tag) {
+			if (/^cache/i.test(tag)) seen[tag] = true;
+		});
+	});
+	return Object.keys(seen);
+}
+function resolveCacheTags(configTags, metrics) {
+	var order = { cache_cn: 0, cache_abroad: 1, cache_other: 2, cache_main: 3 };
+	var seen = {};
+	var metricTags = cacheTagsFromMetrics(metrics || {});
+	/* A bare "cache" metrics family is a generic label in older fixtures and
+	 * not a configured instance. Only use it when the config offered no tags. */
+	if (configTags && configTags.length)
+		metricTags = metricTags.filter(function(t) { return t !== 'cache'; });
+	(configTags || []).concat(metricTags).forEach(function(tag) {
+		if (tag && /^cache/i.test(tag)) seen[tag] = true;
+	});
+	var tags = Object.keys(seen).sort(function(a, b) {
+		var ai = order[a] != null ? order[a] : 9;
+		var bi = order[b] != null ? order[b] : 9;
+		return ai - bi || a.localeCompare(b);
+	});
+	return tags.length ? tags : [ 'cache_main' ];
+}
+function cacheRole(tag) {
+	if (/cn$/i.test(tag)) return 'cn';
+	if (/abroad/i.test(tag)) return 'abroad';
+	if (/other|local/i.test(tag)) return 'other';
+	return 'main';
+}
+
 function fetchRange(data, range, errors) {
 	// rpc.declare() with an array `params` binds arguments by position.
 	// Passing an object here nests it under the first key, so rpcd sees
@@ -1968,11 +2344,15 @@ return view.extend({
 			data.metrics = parsePrometheusReply(r[1]);
 			data.system = (r[2] && typeof r[2] == 'object' ? r[2] : {});
 			var cfg = r[3] && r[3].ok !== false ? r[3] : null;
+			var configTags = [];
 			if (cfg && cfg.content) {
-				data.cacheTags = parseCacheTags(cfg.content);
-				data.cacheTag = parseCacheTag(cfg.content);
+				configTags = parseCacheTags(cfg.content);
 				data.cacheSizes = parseCacheSizes(cfg.content);
 			}
+			/* Merge config and live Prometheus tags: if config_read failed or
+			 * the deployed file uses a new tag name, instances still show up. */
+			data.cacheTags = resolveCacheTags(configTags, data.metrics);
+			data.cacheTag = data.cacheTags[0];
 			data.rangeState.cacheTag = data.cacheTag;
 			data.rangeState.cacheTags = data.cacheTags;
 			return data;
@@ -1992,17 +2372,33 @@ return view.extend({
 		}
 		var bannerHost = E('div', {});
 		var rangeSeq = 0;
-		function onRange(key) {
-			data.rangeState.key = key;
+		var liveTimer = null;
+		function refreshRange() {
 			var token = ++rangeSeq;
 			var errors = [];
-			fetchRange(data, data.rangeState.get(), errors).then(function() {
+			Promise.all([
+				fetchRange(data, data.rangeState.get(), errors),
+				settled(callSnapshot({}), 'metrics', errors)
+			]).then(function(r) {
 				if (token !== rangeSeq) return; /* a newer range superseded this one */
+				if (r[1]) data.metrics = parsePrometheusReply(r[1]);
+				data.cacheTags = resolveCacheTags(data.cacheTags, data.metrics);
+				data.rangeState.cacheTags = data.cacheTags;
 				data.errors = errors;
 				DOM.content(bannerHost, errorBanner(data.errors || []) || '');
 				renderOverview();
 				window.dispatchEvent(new CustomEvent('oxidns-range-change'));
 			});
+		}
+		function onRange(key) {
+			data.rangeState.key = key;
+			if (liveTimer) {
+				window.clearInterval(liveTimer);
+				liveTimer = null;
+			}
+			if (key === 'live')
+				liveTimer = window.setInterval(refreshRange, 30000);
+			refreshRange();
 		}
 		renderOverview();
 		DOM.content(bannerHost, errorBanner(data.errors || []) || '');
@@ -2023,6 +2419,7 @@ return view.extend({
 
 		var analysisOpts = {
 			'rangeState': data.rangeState,
+			'cacheTags': data.cacheTags,
 			'onRange': onRange,
 			'filter': recordFilter,
 			'onFilterState': onRecordFilterState,
