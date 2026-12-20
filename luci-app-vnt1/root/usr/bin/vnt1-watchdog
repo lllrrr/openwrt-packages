@@ -1,0 +1,204 @@
+#!/bin/sh
+###############################################################################
+# vnt1 看门狗 (watchdog)
+#
+# 作用：
+#   持续监控 vnt-cli 客户端的连接健康度。
+#   当 vnts 服务端重启（或网络中断）后，vnt-cli 进程往往仍然存活，但连接已经
+#   断开并卡在 "Connecting" 状态，不会自动重新注册/重连；由于进程没有退出，
+#   procd 的 respawn 机制也不会生效。看门狗在检测到这种“假死”状态后会重启
+#   客户端程序，强制其重新向服务器注册，从而恢复组网。
+#
+# 判定方式（由 /etc/config/vnt1 中的 wd_method 决定）：
+#   status  : 读取 `vnt-cli --info` 的 "Connection status"，非 Connected 即视为掉线（推荐）
+#   ping    : ping 指定目标（默认虚拟网关），全部不可达视为掉线
+#             可设 ping 包数与超时；若外网本身不可达则跳过本轮，不重启
+#   both    : 二者任一异常即视为掉线
+#
+# 说明：原插件的“通断检测”（check / checkip / checktime）已并入本看门狗，
+#       等价于 ping 方式，并额外具备阈值、冷却与指数退避等可调参数。
+#
+# 为避免误判，连续失败次数达到 wd_threshold 才执行重启。
+#
+# 指数退避（wd_backoff=1 时启用）：
+#   连续检测异常时，检测间隔按 2 倍递增，达到 wd_interval_max 后封顶；
+#   例如基础间隔 60s、上限 960s 时，等待序列为
+#     60 → 120 → 240 → 480 → 960 → 960 → ...
+#   一旦检测恢复正常，间隔立即复位到基础间隔 wd_interval。
+###############################################################################
+
+LOG=/tmp/vnt1-cli.log
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') vnt1-watchdog : $*" >> "$LOG"; }
+
+# 读取 vnt-cli 的连接信息（带超时保护，避免命令卡死）
+get_info() {
+	if command -v timeout >/dev/null 2>&1; then
+		timeout 10 "$clibin" --info 2>/dev/null
+	else
+		"$clibin" --info 2>/dev/null
+	fi
+}
+
+# 根据“连续异常轮数”计算本轮检测间隔
+#   未启用退避：恒为基础间隔 interval
+#   启用退避  ：interval × 2^轮数，达到 interval_max 后封顶
+# 依赖全局变量：backoff / interval / interval_max
+calc_interval() {
+	_lvl="$1"
+	_w="$interval"
+	if [ "$backoff" = "1" ]; then
+		_cap="$interval_max"
+		[ "$_cap" -lt "$interval" ] && _cap="$interval"
+		while [ "$_lvl" -gt 0 ]; do
+			_w=$((_w * 2))
+			_lvl=$((_lvl - 1))
+			if [ "$_w" -ge "$_cap" ]; then
+				_w="$_cap"
+				break
+			fi
+		done
+		[ "$_w" -gt "$_cap" ] && _w="$_cap"
+	fi
+	echo "$_w"
+}
+
+# 启动后先等待一段时间，给 vnt-cli 留出首次连接的时间
+sleep 25
+
+fail=0            # 连续异常次数，达到 wd_threshold 触发重启后清零
+backoff_level=0   # 连续异常轮数，仅用于指数退避，连接恢复后清零
+while true; do
+	# 客户端未启用时不做任何处理
+	if [ "$(uci -q get vnt1.@vnt-cli[0].enabled)" != "1" ]; then
+		fail=0
+		backoff_level=0
+		sleep 30
+		continue
+	fi
+
+	clibin="$(uci -q get vnt1.@vnt-cli[0].clibin)"
+	[ -z "$clibin" ] && clibin=/usr/bin/vnt-cli
+
+	interval="$(uci -q get vnt1.@vnt-cli[0].wd_interval)"
+	case "$interval" in ''|*[!0-9]*) interval=60 ;; esac
+	[ "$interval" -lt 10 ] && interval=10
+
+	# 指数退避：上限与开关
+	interval_max="$(uci -q get vnt1.@vnt-cli[0].wd_interval_max)"
+	case "$interval_max" in ''|*[!0-9]*) interval_max=960 ;; esac
+	[ "$interval_max" -lt "$interval" ] && interval_max="$interval"
+
+	backoff="$(uci -q get vnt1.@vnt-cli[0].wd_backoff)"
+	case "$backoff" in 1) ;; *) backoff=0 ;; esac
+
+	method="$(uci -q get vnt1.@vnt-cli[0].wd_method)"
+	[ -z "$method" ] && method=status
+
+	# ping 检测参数（原“通断检测”合并进来后新增）
+	ping_count="$(uci -q get vnt1.@vnt-cli[0].wd_ping_count)"
+	case "$ping_count" in ''|*[!0-9]*) ping_count=2 ;; esac
+	[ "$ping_count" -lt 1 ] && ping_count=1
+
+	ping_timeout="$(uci -q get vnt1.@vnt-cli[0].wd_ping_timeout)"
+	case "$ping_timeout" in ''|*[!0-9]*) ping_timeout=4 ;; esac
+	[ "$ping_timeout" -lt 1 ] && ping_timeout=1
+
+	# 外网不可达时跳过本轮；未配置时也按开启处理
+	ping_netcheck="$(uci -q get vnt1.@vnt-cli[0].wd_ping_netcheck)"
+	case "$ping_netcheck" in ''|1) ping_netcheck=1 ;; *) ping_netcheck=0 ;; esac
+
+	threshold="$(uci -q get vnt1.@vnt-cli[0].wd_threshold)"
+	case "$threshold" in ''|*[!0-9]*) threshold=2 ;; esac
+	[ "$threshold" -lt 1 ] && threshold=1
+
+	cooldown="$(uci -q get vnt1.@vnt-cli[0].wd_cooldown)"
+	case "$cooldown" in ''|*[!0-9]*) cooldown=30 ;; esac
+
+	# 计算本轮检测间隔：启用退避时按连续异常轮数指数递增
+	wait_sec="$(calc_interval "$backoff_level")"
+	sleep "$wait_sec"
+
+	# 检测前再次确认仍处于启用状态
+	[ "$(uci -q get vnt1.@vnt-cli[0].enabled)" = "1" ] || { fail=0; backoff_level=0; continue; }
+
+	# 进程不存在时由 procd 负责拉起，这里不介入
+	if ! pidof vnt-cli >/dev/null 2>&1 && ! pgrep -f "$clibin" >/dev/null 2>&1; then
+		fail=0
+		backoff_level=0
+		continue
+	fi
+
+	bad=0
+	skip=0
+	detail=""
+	skip_detail=""
+	info=""
+
+	# ---- 方式一：连接状态检测 ----
+	if [ "$method" = "status" ] || [ "$method" = "both" ]; then
+		info="$(get_info)"
+		status="$(printf '%s\n' "$info" | grep -i 'connection status' | sed 's/.*[:：]//' | tr -d ' \r')"
+		if [ -z "$info" ]; then
+			bad=1
+			detail="${detail} 无法获取连接状态(--info超时或失败)"
+		elif [ "$(printf '%s' "$status" | tr 'A-Z' 'a-z')" != "connected" ]; then
+			bad=1
+			detail="${detail} 连接状态=${status:-未知}"
+		fi
+	fi
+
+	# ---- 方式二：ping 连通性检测（原“通断检测”升级为此方式） ----
+	if [ "$method" = "ping" ] || [ "$method" = "both" ]; then
+		targets="$(uci -q show vnt1.@vnt-cli[0].wd_target 2>/dev/null | awk -F"'" '{print $2}' | tr '\n' ' ')"
+		if [ -z "$targets" ]; then
+			[ -z "$info" ] && info="$(get_info)"
+			gw="$(printf '%s\n' "$info" | grep -i 'virtual gateway' | sed 's/.*[:：]//' | tr -d ' \r')"
+			[ -z "$gw" ] && gw=10.26.0.1
+			targets="$gw"
+		fi
+		pok=0
+		for ip in $targets; do
+			ping -c "$ping_count" -w "$ping_timeout" "$ip" >/dev/null 2>&1 && { pok=1; break; }
+		done
+		if [ "$pok" = "0" ]; then
+			# 目标全部不可达：先确认外网是否也不可达。
+			# 外网都不通多半是本机断网，这时重启客户端没有意义，跳过本轮。
+			if [ "$ping_netcheck" = "1" ] && ! ping -c 1 -w "$ping_timeout" 223.5.5.5 >/dev/null 2>&1; then
+				skip=1
+				skip_detail="外网不可达，跳过本轮 ping 判定"
+			else
+				bad=1
+				detail="${detail} ping不可达:${targets}"
+			fi
+		fi
+	fi
+
+	# 因外网中断而整轮跳过：既不计失败也不清零，保持原有节奏等下一轮
+	if [ "$skip" = "1" ] && [ "$bad" = "0" ]; then
+		log "本轮检测跳过：${skip_detail}（目标:${targets}）"
+		continue
+	fi
+
+	if [ "$bad" = "1" ]; then
+		fail=$((fail + 1))
+		backoff_level=$((backoff_level + 1))
+		log "连接检测异常 第${fail}/${threshold}次 [方式:${method}]${detail}"
+		if [ "$fail" -ge "$threshold" ]; then
+			fail=0
+			log "连续 ${threshold} 次检测异常，重启 vnt-cli 客户端以恢复连接"
+			/etc/init.d/vnt1 restart >/dev/null 2>&1
+			sleep "$cooldown"
+		fi
+		# 提示退避后的下一次检测间隔
+		if [ "$backoff" = "1" ]; then
+			next_sec="$(calc_interval "$backoff_level")"
+			log "指数退避：连续异常 ${backoff_level} 次，下次检测间隔 ${next_sec}s（上限 ${interval_max}s）"
+		fi
+	else
+		if [ "$backoff_level" -ne 0 ]; then
+			log "连接已恢复正常，检测间隔重置为 ${interval}s"
+		fi
+		fail=0
+		backoff_level=0
+	fi
+done

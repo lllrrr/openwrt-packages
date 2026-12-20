@@ -1,0 +1,11 @@
+{
+	"luci-app-vnt1": {
+		"description": "Grant UCI access for luci-app-vnt1",
+		"read": {
+			"uci": [ "vnt1" ]
+		},
+		"write": {
+			"uci": [ "vnt1" ]
+		}
+	}
+}

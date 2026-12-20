@@ -1,0 +1,12 @@
+#!/bin/sh
+
+uci -q batch <<-EOF >/dev/null
+	delete ucitrack.@vnt1[-1]
+	add ucitrack vnt1
+	set ucitrack.@vnt1[-1].init=vnt1
+	commit ucitrack
+EOF
+chmod +x /etc/init.d/vnt1
+chmod +x /usr/bin/vnt1-watchdog
+rm -rf /tmp/luci-indexcache /tmp/luci-modulecache
+exit 0

@@ -1,0 +1,625 @@
+#!/bin/sh /etc/rc.common
+# Copyright (C) 2008-2020 OpenWrt.org
+
+START=99
+USE_PROCD=1
+size="$(df -k | awk '/\/overlay$/ {sub(/K$/, "", $4); print $4}')"
+[ -z "$size" ] && size="$(df -k /usr/bin | awk 'NR==2 {print $(NF-2) }')"
+
+get_tz() {
+	SET_TZ=""
+	[ -e "/etc/localtime" ] && return
+	for tzfile in /etc/TZ /var/etc/TZ
+	do
+		[ -e "$tzfile" ] || continue
+		tz="$(cat $tzfile 2>/dev/null)"
+	done
+	[ -z "$tz" ] && return
+	SET_TZ=$tz
+}
+
+# 探测本机 LAN 网段，输出形如 192.168.1.1/24
+# 优先读取 lan 接口当前实际地址；接口尚未就绪时退回 network.lan 的静态配置
+detect_lan_cidr() {
+	local dev ip netmask
+	dev="$(uci -q get network.lan.device)"
+	[ -z "$dev" ] && dev="$(uci -q get network.lan.ifname)"
+	[ -z "$dev" ] && dev="br-lan"
+	dev="${dev%% *}"
+	ip="$(ip -4 addr show dev "$dev" 2>/dev/null | awk '/inet /{print $2; exit}')"
+	if [ -n "$ip" ] ; then
+		echo "$ip"
+		return
+	fi
+	ip="$(uci -q get network.lan.ipaddr)"
+	netmask="$(uci -q get network.lan.netmask)"
+	if [ -n "$ip" ] && [ -n "$netmask" ] ; then
+		echo "$ip/$(echo "$netmask" | awk -F. '{c=0; for(i=1;i<=NF;i++){v=$i+0; while(v>0){c+=v%2; v=int(v/2)}} print c}')"
+	fi
+}
+
+# 读取“已安装包”的版本号（带 release）：
+#   opkg 系统（24.10 及更早）形如 1.2.16-10
+#   apk 系统（25.12 起）形如 1.2.16-r10
+# 依次查 opkg 的控制文件、opkg 的已安装数据库、apk 的已安装数据库；
+# 都查不到就输出空字符串（例如程序是手动拷进去的、或系统用了别的包管理器）。
+get_pkg_version() {
+	local pkg="$1" v=""
+	[ -z "$pkg" ] && return 0
+	if [ -f "/usr/lib/opkg/info/$pkg.control" ]; then
+		v="$(awk '/^Version:/{print $2; exit}' "/usr/lib/opkg/info/$pkg.control" 2>/dev/null)"
+	fi
+	if [ -z "$v" ] && [ -f /usr/lib/opkg/status ]; then
+		v="$(awk -v p="$pkg" '/^Package:/{cur=$2} /^Version:/{if (cur==p) {print $2; exit}}' /usr/lib/opkg/status 2>/dev/null)"
+	fi
+	if [ -z "$v" ] && [ -f /lib/apk/db/installed ]; then
+		v="$(awk -v p="$pkg" '/^P:/{cur=substr($0,3)} /^V:/{if (cur==p) {print substr($0,3); exit}}' /lib/apk/db/installed 2>/dev/null)"
+	fi
+	echo "$v"
+}
+
+start_vntcli() {
+                local cfg="$1"
+		local enabled
+		config_get_bool enabled "$cfg" 'enabled' '0'
+		[ "$enabled" = "1" ] || return 1
+                config_get clibin "$cfg" 'clibin'
+                if [ -z "$clibin" ] ;then
+                   clibin=/usr/bin/vnt-cli
+                fi
+                echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : vnt-cli_${cpucore}开始启动" >>/tmp/vnt1-cli.log
+                selfver="$(get_pkg_version luci-app-vnt1)"
+                [ -n "$selfver" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 插件版本-${selfver} " >>/tmp/vnt1-cli.log
+		echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 若启动失败，请打开 状态 - 系统日志 找到vnt相关的字眼查看启动失败错误的原因" >>/tmp/vnt1-cli.log
+                [ -z "`opkg list-installed | grep kmod-tun`" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 未安装kmod-tun模块，	请确定安装好kmod-tun " >>/tmp/vnt1-cli.log 
+		if [ ! -f "$clibin" ] || [ "$($clibin -h 2>&1 | wc -l)" -lt 3 ] ; then
+		 echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 未找到可用的程序 ${clibin}，请先安装 vnt-cli 软件包(opkg/apk)后再启动" >>/tmp/vnt1-cli.log
+                 uci -q set vnt1.@vnt-cli[0].enabled=0
+                 uci -q commit vnt1
+                 return 1
+		fi
+                chmod +x "$clibin"
+                ver="$($clibin -h 2>/dev/null | grep version | awk -F ':' '{print $2}' | tr -d ' \r')"
+                pkgver="$(get_pkg_version vnt-cli)"
+                [ ! -z "$ver" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : ${clibin}当前版本号-${ver}${pkgver:+（安装包版本-${pkgver}）} " >>/tmp/vnt1-cli.log
+                # 启动时刷新页面读取版本号用的缓存：取到就写入，取不到就清掉遗留的旧缓存，
+                # 免得页面上的“当前版本”被一个空缓存长期占住
+                if [ -n "$ver" ]; then
+                    echo "$ver" > /tmp/vnt1.tag
+                else
+                    rm -f /tmp/vnt1.tag
+                fi
+                pgrep -f vnt1_check | xargs kill -9 >/dev/null 2>&1
+                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill >/dev/null 2>&1
+                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+		local token mode ipaddr mtu desvice_id localadd log comp local_dev
+		local peeradd desvice_name vntshost stunhost mapping disable_stats
+		local punch client_port key forward serverw vntdns allow_wg
+		local finger relay first_latency tunname passmode
+		local auto_lan auto_localadd auto_localadd_old
+		config_get token "$cfg" 'token'
+                config_get vntdns "$cfg" 'vntdns'
+                config_get desvice_id "$cfg" 'desvice_id'
+                config_get desvice_name "$cfg" 'desvice_name'
+                config_get vntshost "$cfg" 'vntshost'
+                config_get local_dev "$cfg" 'local_dev'
+                config_get stunhost "$cfg" 'stunhost'
+                config_get client_port "$cfg" 'client_port'
+                config_get punch "$cfg" 'punch' 'all'
+                config_get passmode "$cfg" 'passmode'
+                config_get peeradd "$cfg" 'peeradd'
+                config_get localadd "$cfg" 'localadd'
+                # 自动填报本机 LAN 网段：默认开启，可在页面“自动填报本机LAN网段”关闭
+                auto_localadd=""
+                auto_localadd_old="$(uci -q get vnt1.@vnt-cli[0].auto_localadd)"
+                config_get_bool auto_lan "$cfg" 'auto_lan' '1'
+                if [ "$auto_lan" = "1" ] ; then
+                  auto_localadd="$(detect_lan_cidr)"
+                  if [ -z "$auto_localadd" ] ; then
+                    auto_localadd="$auto_localadd_old"
+                    echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 未能探测到本机LAN网段(接口尚未就绪)，沿用上次填报值：${auto_localadd:-无}" >>/tmp/vnt1-cli.log
+                  elif [ "$auto_localadd_old" != "$auto_localadd" ] ; then
+                    uci -q delete vnt1.@vnt-cli[0].auto_localadd
+                    uci -q set vnt1.@vnt-cli[0].auto_localadd="$auto_localadd"
+                    uci -q commit vnt1
+                    echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 已自动填报本机LAN网段：$auto_localadd" >>/tmp/vnt1-cli.log
+                  fi
+                else
+                  if [ -n "$auto_localadd_old" ] ; then
+                    uci -q delete vnt1.@vnt-cli[0].auto_localadd
+                    uci -q commit vnt1
+                    echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 已关闭自动填报，清除上次填报的LAN网段：$auto_localadd_old" >>/tmp/vnt1-cli.log
+                  fi
+                fi
+		config_get mode "$cfg" 'mode'
+		config_get ipaddr "$cfg" 'ipaddr'
+		config_get mtu "$cfg" 'mtu'
+		config_get tunname "$cfg" 'tunname'
+		config_get key "$cfg" 'key'
+		config_get relay "$cfg" 'relay'
+		config_get_bool serverw "$cfg" 'serverw' '0'
+		config_get_bool forward "$cfg" 'forward' '0'
+		config_get_bool finger "$cfg" 'finger' '0'
+		config_get_bool first_latency "$cfg" 'first_latency' '0'
+                config_get_bool log "$cfg" 'log' '0'
+                config_get_bool disable_stats "$cfg" 'disable_stats' '0'
+                config_get_bool allow_wg "$cfg" 'allow_wg' '0'
+                config_get comp "$cfg" 'comp'
+                config_get mapping "$cfg" 'mapping'
+               if [ "$log" = "1" ] ;then
+                 if [ ! -f /tmp/vnt1_log4rs.yaml ] ; then
+                  cat > /tmp/vnt1_log4rs.yaml<<EOF
+refresh_rate: 30 seconds
+appenders:
+  rolling_file:
+    kind: rolling_file
+    path: /tmp/vnt1-cli.log
+    append: true
+    encoder:
+      pattern: "{d(%Y-%m-%d %H:%M:%S vnt-cli:)} [{f}:{L}] {h({l})} {M}:{m}{n}"
+    policy:
+      kind: compound
+      trigger:
+        kind: size
+        limit: 1 mb
+      roller:
+        kind: fixed_window
+        pattern: /tmp/vnt1-cli.{}.log
+        base: 1
+        count: 2
+
+root:
+  level: info
+  appenders:
+    - rolling_file
+EOF
+           fi
+        if [ "$(readlink /log4rs.yaml 2>/dev/null)" != "/tmp/vnt1_log4rs.yaml" ]; then
+           rm -rf /log4rs.yaml
+           ln -sf /tmp/vnt1_log4rs.yaml /log4rs.yaml
+        fi
+        [ ! -L /tmp/vnt1-cli.0.log ] && ln -sf /tmp/vnt1-cli.log /tmp/vnt1-cli.0.log
+        [ ! -L /tmp/vnt1-cli.1.log ] && ln -sf /tmp/vnt1-cli.log /tmp/vnt1-cli.1.log
+	[ ! -L /tmp/vnt1-cli.2.log ] && ln -sf /tmp/vnt1-cli.log /tmp/vnt1-cli.2.log
+      else
+      rm -rf /tmp/vnt1_log4rs.yaml
+          fi
+		procd_open_instance "vnt-cli"
+		get_tz
+		[ -z "$SET_TZ" ] || procd_set_param env TZ="$SET_TZ"
+		procd_set_param command "$clibin"
+		procd_append_param command -k "$token"
+		[ -z "$ipaddr" ] || procd_append_param command --ip "$ipaddr"
+		[ -z "$mtu" ] || procd_append_param command -u "$mtu"
+		[ -z "$desvice_id" ] || procd_append_param command -d "$desvice_id"
+		[ -z "$desvice_name" ] || procd_append_param command -n "$desvice_name"
+		[ -z "$vntshost" ] || procd_append_param command -s "$vntshost"
+		[ -z "$client_port" ] || procd_append_param command --ports "$client_port"
+		if [ ! -z "$peeradd" ] ; then
+                  if [[ "$(grep "list peeradd" /etc/config/vnt1 | awk '{print $3}' | wc -l ) " -eq 1 ]]; then
+                    procd_append_param command -i "$peeradd"
+                  else
+                    for peeraddr in $(cat /etc/config/vnt1 | grep 'list peeradd'  | awk -F 'list peeradd' '{print $2}' | sed "s/'/\n/g" | tr -d " ' "); do
+                    procd_append_param command -i "$peeraddr"
+                   done
+                   fi
+                fi
+
+                if [ ! -z "$localadd" ] ; then
+                  if [[ "$(grep "list localadd" /etc/config/vnt1 | awk '{print $3}' | wc -l ) " -eq 1 ]]; then
+                     procd_append_param command -o "$localadd"
+                 else
+                   for localaddr in $(cat /etc/config/vnt1 | grep 'list localadd'  | awk -F 'list localadd' '{print $2}' | sed "s/'/\n/g" | tr -d " ' "); do
+                   procd_append_param command -o "$localaddr"
+                   done
+                   fi
+                fi
+
+                if [ ! -z "$auto_localadd" ] ; then
+                  procd_append_param command -o "$auto_localadd"
+                fi
+
+                if [ ! -z "$vntdns" ] ; then
+                  if [[ "$(grep "list vntdns" /etc/config/vnt1 | awk '{print $3}' | wc -l ) " -eq 1 ]]; then
+                    procd_append_param command --dns "$vntdns"
+                  else
+                    for vntdnss in $(cat /etc/config/vnt1 | grep 'list vntdns'  | awk -F 'list vntdns' '{print $2}' | sed "s/'/\n/g" | tr -d " ' "); do
+                    procd_append_param command --dns "$vntdnss"
+                   done
+                   fi
+                fi
+
+                if [ ! -z "$stunhost" ] ; then
+                  if [[ "$(grep "list stunhost" /etc/config/vnt1 | awk '{print $3}' | wc -l ) " -eq 1 ]]; then
+                    procd_append_param command -e "$stunhost"
+                  else
+                    for stunhosts in $(cat /etc/config/vnt1 | grep 'list stunhost'  | awk -F 'list stunhost' '{print $2}' | sed "s/'/\n/g" | tr -d " ' "); do
+                    procd_append_param command -e "$stunhosts"
+                   done
+                   fi
+                fi
+
+                if [ ! -z "$mapping" ] ; then
+                  if [[ "$(grep "list mapping" /etc/config/vnt1 | awk '{print $3}' | wc -l ) " -eq 1 ]]; then
+                    procd_append_param command --mapping "$mapping"
+                  else
+                    for mappings in $(cat /etc/config/vnt1 | grep 'list mapping'  | awk -F 'list mapping' '{print $2}' | sed "s/'/\n/g" | tr -d " ' "); do
+                    procd_append_param command --mapping "$mappings"
+                   done
+                   fi
+                fi
+		[ -z "$tunname" ] || procd_append_param command --nic "$tunname"
+                [ -z "$local_dev" ] || procd_append_param command --local-dev "$local_dev"
+		[ "$punch" = "all" ] || procd_append_param command --punch "$punch"
+		[ -n "$passmode" ] && [ "$passmode" != "off" ] && [ -n "$key" ] && procd_append_param command --model "$passmode"
+		[ -n "$passmode" ] && [ "$passmode" != "off" ] && [ -n "$key" ] && procd_append_param command -w "$key"
+                [ "$allow_wg" = "0" ] || procd_append_param command --allow-wg
+		[ "$forward" = "0" ] || procd_append_param command --no-proxy
+		[ "$finger" = "0" ] || procd_append_param command --finger
+		[ "$serverw" = "0" ] || procd_append_param command -W
+                [ "$disable_stats" = "1" ] || procd_append_param command --disable-stats
+		[ "$first_latency" = "0" ] || procd_append_param command --first-latency
+                [ "$relay" = "转发" ] && procd_append_param command --use-channel relay
+                [ "$relay" = "P2P" ] && procd_append_param command --use-channel p2p
+                [ -n "$comp" ] && [ "$comp" != "OFF" ] && procd_append_param command --compressor "$comp"
+
+		procd_set_param limits core="unlimited"
+		procd_set_param limits nofile="1000000 1000000"
+		procd_set_param stdout 1
+		procd_set_param stderr 1
+		procd_set_param respawn
+		procd_close_instance
+
+                if [ -z "$tunname" ] ; then
+                   vnt_tun="vnt-tun"
+                else
+                   vnt_tun="$tunname"
+                fi 
+                if [ ! -z "$client_port" ] ; then
+                   if [ ! -z "$(echo $client_port | grep ',' )" ] ; then
+	              vnt_tcp_port="${client_port%%,*}"
+	           else
+                      vnt_tcp_port="$client_port"
+                    fi
+		    echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 添加端口放行规则，放行TCP端口 $vnt_tcp_port" >>/tmp/vnt1-cli.log
+	            uci -q delete firewall.vntcli
+		    uci set firewall.vntcli=rule
+		    uci set firewall.vntcli.name="vntcli"
+		    uci set firewall.vntcli.target="ACCEPT"
+		    uci set firewall.vntcli.src="wan"
+		    uci set firewall.vntcli.proto="tcp"
+		    uci set firewall.vntcli.dest_port="$vnt_tcp_port"
+		    uci set firewall.vntcli.enabled="1"
+	        fi
+		#vnt_ip="$($clibin --info | awk -F 'Virtual ip:' {'print $2'} | tr -d ' \n')"
+		if [ -z "$(uci -q get network.VNT)" ];  then				
+			uci set network.VNT='interface'
+			if [ -z "$ipaddr" ]; then
+				uci set network.VNT.proto='none'
+			else
+				uci set network.VNT.proto='static'
+				uci set network.VNT.ipaddr=$ipaddr
+				uci set network.VNT.netmask='255.255.255.0'
+			fi
+                        uci set network.VNT.device=$vnt_tun
+                        uci set network.VNT.ifname=$vnt_tun
+			echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 添加网络接口 VNT ，绑定虚拟网卡$vnt_tun " >>/tmp/vnt1-cli.log
+		fi
+                if [ -z "$(uci -q get firewall.vntzone)" ];  then
+				echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 添加防火墙规则，开启IP动态伪装 MSS钳制" >>/tmp/vnt1-cli.log
+				uci set firewall.vntzone='zone'
+				uci set firewall.vntzone.input='ACCEPT'
+				uci set firewall.vntzone.output='ACCEPT'
+				uci set firewall.vntzone.forward='ACCEPT'
+				uci set firewall.vntzone.masq='1'
+                                uci set firewall.vntzone.mtu_fix='1'
+				uci set firewall.vntzone.name='VNT'
+				uci set firewall.vntzone.network='VNT'
+		fi
+		vnt_forward="$(uci -q get vnt1.@vnt-cli[0].vnt_forward)"
+		if [ "${vnt_forward//vntfwlan/}" != "$vnt_forward" ]; then
+			echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 允许从虚拟网络 VNT 到局域网 lan 的流量" >>/tmp/vnt1-cli.log
+			uci set firewall.vntfwlan=forwarding
+			uci set firewall.vntfwlan.dest='lan'
+			uci set firewall.vntfwlan.src='VNT'
+		else
+			uci -q delete firewall.vntfwlan
+		fi
+                if [ "${vnt_forward//vntfwwan/}" != "$vnt_forward" ]; then
+			echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 允许从虚拟网络 VNT 到广域网 wan 的流量" >>/tmp/vnt1-cli.log
+			uci set firewall.vntfwwan=forwarding
+			uci set firewall.vntfwwan.dest='wan'
+			uci set firewall.vntfwwan.src='VNT'
+		else
+			uci -q delete firewall.vntfwwan
+		fi
+                if [ "${vnt_forward//lanfwvnt/}" != "$vnt_forward" ]; then
+			echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 允许从局域网 lan 到虚拟网络 VNT 的流量" >>/tmp/vnt1-cli.log
+			uci set firewall.lanfwvnt=forwarding
+			uci set firewall.lanfwvnt.dest='VNT'
+			uci set firewall.lanfwvnt.src='lan'
+		else
+			uci -q delete firewall.lanfwvnt
+		fi
+                if [ "${vnt_forward//wanfwvnt/}" != "$vnt_forward" ]; then
+			echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 允许从广域网 wan 到虚拟网络 VNT 的流量" >>/tmp/vnt1-cli.log
+			uci set firewall.wanfwvnt=forwarding
+			uci set firewall.wanfwvnt.dest='VNT'
+			uci set firewall.wanfwvnt.src='wan'
+		else
+			uci -q delete firewall.wanfwvnt
+		fi
+                
+                [ -n "$(uci changes network)" ] && uci commit network && /etc/init.d/network reload >/dev/null 2>&1
+		[ -n "$(uci changes firewall)" ] && uci commit firewall && /etc/init.d/firewall reload >/dev/null 2>&1
+		[ "$forward" = "0" ] || sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1
+                echo `date +%s` > /tmp/vnt1_time
+                
+}
+
+# ---------------------------------------------------------------------------
+# 原插件的“通断检测”（check / checkip / checktime）已合并进看门狗：
+# ping 检测现在由 /usr/bin/vnt1-watchdog 负责，并额外支持连续失败阈值、
+# 重启后冷却、指数退避、外网不可达跳过等设置。
+# 旧配置由 migrate_check_to_watchdog() 自动迁移，见 start_service。
+# ---------------------------------------------------------------------------
+
+start_watchdog() {
+	local cfg="$1"
+	local enabled wd
+	config_get_bool enabled "$cfg" 'enabled' '0'
+	[ "$enabled" = "1" ] || return 1
+	config_get_bool wd "$cfg" 'watchdog' '0'
+	[ "$wd" = "1" ] || return 1
+	pgrep -f vnt1-watchdog | xargs kill -9 >/dev/null 2>&1
+	echo "$(date '+%Y-%m-%d %H:%M:%S') vnt1-watchdog : 看门狗已启用，将定时检测 vnt-cli 连接状态并在掉线时自动重连（已合并原“通断检测”）" >>/tmp/vnt1-cli.log
+	procd_open_instance "vnt1-watchdog"
+	procd_set_param command /usr/bin/vnt1-watchdog
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+start_vnts() {
+                local cfg="$1"
+		local enabled
+		config_get_bool enabled "$cfg" 'enabled' '0'
+		[ "$enabled" = "1" ] || return 1
+		echo "$(date '+%Y-%m-%d %H:%M:%S') vnts : vnts_${cpucore}开始启动" >>/tmp/vnt1s.log
+		echo "$(date '+%Y-%m-%d %H:%M:%S') vnts : 若启动失败，请打开 状态 - 系统日志 找到vnt相关的字眼查看启动失败错误的原因" >>/tmp/vnt1s.log
+                config_get vntsbin "$cfg" 'vntsbin'
+                if [ -z "$vntsbin" ] ;then
+                   vntsbin=/usr/bin/vnts
+                fi
+                path=$(dirname "$vntsbin")
+                key_path="${path}/key"
+                log_path="${path}/log"
+		if [ ! -f "$vntsbin" ] || [ "$($vntsbin -h 2>&1 | wc -l)" -lt 3 ] ; then
+		 echo "$(date '+%Y-%m-%d %H:%M:%S') vnts : 未找到可用的程序 ${vntsbin}，请先安装 vnts 服务端软件包(opkg/apk)后再启动" >>/tmp/vnt1s.log
+                 uci -q set vnt1.@vnts[0].enabled=0
+                 uci -q commit vnt1
+                 return 1
+		fi
+               chmod +x "$vntsbin"
+                ps | grep 'vnts' | grep -v grep | awk '{print $1}' | xargs kill >/dev/null 2>&1
+                ps | grep 'vnts' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+		local server_port white_Token subnet servern_netmask logs sfinger web_port webuser webpass web web_wan
+		config_get server_port "$cfg" 'server_port'
+		config_get white_Token "$cfg" 'white_Token'
+		config_get subnet "$cfg" 'subnet'
+		config_get servern_netmask "$cfg" 'servern_netmask'
+		config_get web_port "$cfg" 'web_port' 
+		config_get webuser "$cfg" 'webuser'
+		config_get webpass "$cfg" 'webpass'
+		config_get_bool web "$cfg" 'web' '0'
+                config_get_bool web_wan "$web_wan" 'web_wan' '0'
+                config_get_bool logs "$cfg" 'logs' '0'
+                config_get_bool sfinger "$cfg" 'sfinger' '0'
+
+		procd_open_instance "vnts"
+		get_tz
+		[ -z "$SET_TZ" ] || procd_set_param env TZ="$SET_TZ"
+		procd_set_param command "$vntsbin"
+		procd_append_param command --port "$server_port"
+
+		if [ ! -z "$white_Token" ] ; then
+                   if [[ "$(grep "list white_Token" /etc/config/vnt1 | awk '{print $3}' | wc -l ) " -eq 1 ]]; then
+                     procd_append_param command --white-token "$white_Token"
+                   else
+                   for white_Tokens in $(cat /etc/config/vnt1 | grep 'list white_Token'  | awk -F 'list white_Token' '{print $2}' | sed "s/'/\n/g" | tr -d " ' "); do
+                   procd_append_param command --white-token "$white_Tokens"
+                   done
+                   fi
+                fi
+		[ -z "$subnet" ] || procd_append_param command --gateway "$subnet"
+		[ -z "$servern_netmask" ] || procd_append_param command --netmask "$servern_netmask"
+                [ "$sfinger" = "0" ] || procd_append_param command --finger
+                [ "$logs" = "1" ] || procd_append_param command --log-path /dev/null
+                
+                  if [ ! -f "${log_path}/log4rs.yaml" ] ; then
+mkdir -p ${log_path}
+cat > "${log_path}/log4rs.yaml"<<EOF
+refresh_rate: 30 seconds
+appenders:
+  rolling_file:
+    kind: rolling_file
+    path: /tmp/vnt1s.log
+    append: true
+    encoder:
+      pattern: "{d(%Y-%m-%d %H:%M:%S vnts:)} [{f}:{L}] {h({l})} {M}:{m}{n}"
+    policy:
+      kind: compound
+      trigger:
+        kind: size
+        limit: 1 mb
+      roller:
+        kind: fixed_window
+        pattern: /tmp/vnt1s.{}.log
+        base: 1
+        count: 2
+
+root:
+  level: info
+  appenders:
+    - rolling_file
+EOF
+                   fi
+                if [ "$web" = "1" ] && [ "$cpucore" != "mips" ] ; then
+                  [ -z "$web_port" ] || procd_append_param command --web-port "$web_port"
+		  [ -z "$webuser" ] || procd_append_param command --username "$webuser"
+		  [ -z "$webpass" ] || procd_append_param command --password "$webpass"
+		  [ -z "$web_port" ] && web_port=29870
+		 else
+                  [ "$cpucore" = "mips" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') vnts : mips架构不支持web界面" >>/tmp/vnt1-cli.log
+                  [ "$cpucore" != "mips" ] && procd_append_param command --web-port 0
+		fi
+
+		procd_set_param limits core="unlimited"
+		procd_set_param limits nofile="1000000 1000000"
+		procd_set_param stdout 1
+		procd_set_param stderr 1
+		procd_set_param respawn
+		procd_close_instance
+ 		echo "$(date '+%Y-%m-%d %H:%M:%S') vnts : 防火墙放行服务器服务端口$server_port" >>/tmp/vnt1-cli.log
+                uci -q delete firewall.vnts
+		uci set firewall.vnts=rule
+		uci set firewall.vnts.name="vnts"
+		uci set firewall.vnts.target="ACCEPT"
+		uci set firewall.vnts.src="wan"
+		uci set firewall.vnts.proto="tcp udp icmp igmp"
+		uci set firewall.vnts.dest_port="$server_port"
+		uci set firewall.vnts.enabled="1"
+                if [ "$web" = "1" ] && [ "$web_wan" = "1" ] ; then
+		   echo "$(date '+%Y-%m-%d %H:%M:%S') vnts : 防火墙放行服务器WEB端口$web_port" >>/tmp/vnt1-cli.log
+                   uci -q delete firewall.vntsweb
+		   uci set firewall.vntsweb=rule
+		   uci set firewall.vntsweb.name="vnts_web"
+		   uci set firewall.vntsweb.target="ACCEPT"
+		   uci set firewall.vntsweb.src="wan"
+		   uci set firewall.vntsweb.proto="tcp"
+		   uci set firewall.vntsweb.dest_port="$web_port"
+		   uci set firewall.vntsweb.enabled="1"
+		fi
+              [ -n "$(uci changes firewall)" ] && uci commit firewall && /etc/init.d/firewall reload >/dev/null 2>&1
+	        [ "$(uci -q get vnt1.@vnts[0].logs)" = "0" ] && rm -rf /tmp/vnt1s*.log 
+	      if [ "$logs" = "1" ] ;then
+	       sed -i 's|limit: 10 mb|limit: 1 mb|g' ${log_path}/log4rs.yaml
+	       sed -i 's|count: 5|count: 2|g' ${log_path}/log4rs.yaml
+	       logyaml=$(cat ${log_path}/log4rs.yaml |grep path: | awk -F'path: ' '{print $2}')
+               logyaml2=$(cat ${log_path}/log4rs.yaml | grep pattern: | awk -F'pattern: ' '{print $2}')
+               if [ "$logyaml" != "/tmp/vnt1s.log" ] ; then
+                  sed -i "s|${logyaml}|/tmp/vnt1s.log|g" ${log_path}/log4rs.yaml
+                  sed -i "s|${logyaml2}|/tmp/vnt1s.{}.log|g" ${log_path}/log4rs.yaml
+               fi
+               [ ! -L /tmp/vnt1s.0.log ] && ln -sf /tmp/vnt1s.log /tmp/vnt1s.0.log
+               [ ! -L /tmp/vnt1s.1.log ] && ln -sf /tmp/vnt1s.log /tmp/vnt1s.1.log
+		[ ! -L /tmp/vnt1s.2.log ] && ln -sf /tmp/vnt1s.log /tmp/vnt1s.2.log
+	      fi
+              mkdir -p /tmp/vnt1s_key
+              [ ! -L /tmp/vnt1s_key/public_key.pem ] && ln -sf ${key_path}/public_key.pem /tmp/vnt1s_key/public_key.pem
+              [ ! -L /tmp/vnt1s_key/private_key.pem ] && ln -sf ${key_path}/private_key.pem /tmp/vnt1s_key/private_key.pem
+              echo `date +%s` > /tmp/vnt1s_time
+}
+
+stop_cli() {
+                local cfg="$1"
+                pgrep -f vnt1_check | xargs kill -9 >/dev/null 2>&1
+                pgrep -f vnt1-watchdog | xargs kill -9 >/dev/null 2>&1
+                rm -f /tmp/vnt1_check
+                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill >/dev/null 2>&1
+                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+                uci -q delete network.VNT
+                uci -q delete firewall.vntzone
+	        uci -q delete firewall.vntfwlan
+	        uci -q delete firewall.vntfwwan
+	        uci -q delete firewall.lanfwvnt
+	        uci -q delete firewall.wanfwvnt
+                uci -q delete firewall.vntcli
+                [ -n "$(uci changes network)" ] && uci commit network && /etc/init.d/network reload >/dev/null 2>&1
+	        [ -n "$(uci changes firewall)" ] && uci commit firewall && /etc/init.d/firewall reload >/dev/null 2>&1
+                rm -rf /tmp/vnt1-cli_info /tmp/vnt1-cli_all /tmp/vnt1-cli_list /tmp/vnt1-cli_route
+                rm -rf /tmp/vnt1-cli.log /tmp/vnt1-cli*.log
+                rm -rf /tmp/vnt1.tag
+                echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 停止运行" >>/tmp/vnt1-cli.log
+}
+stop_vnts() {
+	        local cfg="$1"
+                ps | grep 'vnts' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+		uci -q delete firewall.vnts
+                uci -q delete firewall.vntsweb
+                [ -n "$(uci changes firewall)" ] && uci commit firewall && /etc/init.d/firewall reload >/dev/null 2>&1
+                rm -rf /tmp/vnt1s.log /tmp/vnt1s*.log
+                rm -rf /tmp/vnt1s.tag
+                echo "$(date '+%Y-%m-%d %H:%M:%S') vnts : 停止运行" >>/tmp/vnt1s.log
+}
+
+# 老版本的“通断检测”（check / checkip / checktime）已合并进看门狗，
+# 这里做一次性迁移：检测 IP 搬进 wd_target，间隔（分钟）折算成秒写进 wd_interval；
+# 迁移完删除 check，条件不再成立，因此只会执行一次。
+migrate_check_to_watchdog() {
+	[ "$(uci -q get vnt1.@vnt-cli[0].check)" = "1" ] || return 0
+	local old_ips old_time old_sec cur
+	old_ips="$(uci -q show vnt1.@vnt-cli[0].checkip 2>/dev/null | awk -F"'" '{print $2}' | tr '\n' ' ')"
+	old_time="$(uci -q get vnt1.@vnt-cli[0].checktime)"
+	case "$old_time" in ''|*[!0-9]*) old_time=2 ;; esac
+	old_sec=$((old_time * 60))
+	[ "$old_sec" -lt 10 ] && old_sec=10
+	cur="$(uci -q show vnt1.@vnt-cli[0].wd_target 2>/dev/null | awk -F"'" '{print $2}' | tr '\n' ' ')"
+	if [ -z "$cur" ] && [ -n "$old_ips" ]; then
+		for ip in $old_ips; do
+			uci -q add_list vnt1.@vnt-cli[0].wd_target="$ip"
+		done
+		[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_method)" ] && uci -q set vnt1.@vnt-cli[0].wd_method='both'
+	fi
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_interval)" ] && uci -q set vnt1.@vnt-cli[0].wd_interval="$old_sec"
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_threshold)" ] && uci -q set vnt1.@vnt-cli[0].wd_threshold='2'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_cooldown)" ] && uci -q set vnt1.@vnt-cli[0].wd_cooldown='30'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_backoff)" ] && uci -q set vnt1.@vnt-cli[0].wd_backoff='1'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_interval_max)" ] && uci -q set vnt1.@vnt-cli[0].wd_interval_max='960'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_ping_count)" ] && uci -q set vnt1.@vnt-cli[0].wd_ping_count='2'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_ping_timeout)" ] && uci -q set vnt1.@vnt-cli[0].wd_ping_timeout='4'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_ping_netcheck)" ] && uci -q set vnt1.@vnt-cli[0].wd_ping_netcheck='1'
+	uci -q set vnt1.@vnt-cli[0].watchdog='1'
+	uci -q delete vnt1.@vnt-cli[0].check
+	uci -q delete vnt1.@vnt-cli[0].checkip
+	uci -q delete vnt1.@vnt-cli[0].checktime
+	uci -q commit vnt1
+	config_load 'vnt1'
+	echo "$(date '+%Y-%m-%d %H:%M:%S') vnt1-watchdog : 检测到旧版“通断检测”配置，已自动迁移到看门狗（检测IP：${old_ips:-无}；间隔：${old_sec}s）" >>/tmp/vnt1-cli.log
+}
+
+start_service() {
+	config_load 'vnt1'
+	migrate_check_to_watchdog
+	cputype=$(uname -ms | tr ' ' '_' | tr '[A-Z]' '[a-z]')
+        [ -n "$(echo $cputype | grep -E "linux.*armv.*")" ] && cpucore="arm"
+        [ -n "$(echo $cputype | grep -E "linux.*armv7.*")" ] && [ -n "$(cat /proc/cpuinfo | grep vfp)" ] && cpucore="armv7"
+        [ -n "$(echo $cputype | grep -E "linux.*aarch64.*|linux.*armv8.*")" ] && cpucore="aarch64"
+        [ -n "$(echo $cputype | grep -E "linux.*86.*")" ] && cpucore="i386"
+        [ -n "$(echo $cputype | grep -E "linux.*86_64.*")" ] && cpucore="x86_64"
+        if [ -n "$(echo $cputype | grep -E "linux.*mips.*")" ] ; then
+           mipstype=$(echo -n I | hexdump -o 2>/dev/null | awk '{ print substr($2,6,1); exit}') 
+           [ "$mipstype" = "0" ] && cpucore="mips" || cpucore="mipsle"
+        fi
+        #[ -z "`opkg list-installed | grep curl`" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') vnt : 未安装curl，请确定安装好curl " >>/tmp/vnt1-cli.log 
+        #[ -z "`opkg list-installed | grep luci-lib-fs`" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') vnt : 未安装luci-lib-fs，请确定安装好luci-lib-fs " >>/tmp/vnt1-cli.log 
+	config_foreach start_vntcli 'vnt-cli'
+	config_foreach start_watchdog 'vnt-cli'
+	config_foreach start_vnts 'vnts'
+}
+
+stop_service() {
+        [ "$(uci -q get vnt1.@vnts[0].enabled)" = "0" ] && stop_vnts 'vnts'
+        [ "$(uci -q get vnt1.@vnt-cli[0].enabled)" = "0" ] && stop_cli 'vnt-cli'
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "vnt1"
+        procd_add_interface_trigger "interface.*.up" wan /etc/init.d/vnt1 reload
+}

@@ -1,0 +1,65 @@
+#
+# Copyright (C) 2008-2014 The LuCI Team <luci@lists.subsignal.org>
+#
+# This is free software, licensed under the Apache License, Version 2.0 .
+#
+
+include $(TOPDIR)/rules.mk
+
+PKG_VERSION:=1.2.16
+# 1.2.16-1 -> 1.2.16-2：修复页面“当前版本”被空缓存占住不显示的问题
+# 1.2.16-2 -> 1.2.16-3：原“通断检测”并入看门狗（参数更全），旧配置自动迁移
+# 1.2.16-3 -> 1.2.16-4：修复加密相关（aes_cbc 模式选不到密钥输入框、空模式/空压缩值被当作参数传给程序导致启动失败）
+# 1.2.16-4 -> 1.2.16-5：新增“自动填报本机LAN网段”（默认开启、页面可关，启动时探测 br-lan 网段写入 auto_localadd 并作为 -o 上报）；连接信息区显示服务端忽略的冲突子网
+# 1.2.16-5 -> 1.2.16-6：修复“自动填报本机LAN网段”相关页面报错（auto_localadd 为列表时拼接失败），启动脚本改用标量写入 uci
+# 1.2.16-6 -> 1.2.16-7：修复“自动填报本机LAN网段”勾选状态保存后不显示的问题（原 cfgvalue 覆盖误用 CBI 里并不存在的 self.cfg 字段，取到的是整张选项表，Flag 判定永远不等于 "1"）
+# 1.2.16-7 -> 1.2.16-8：新增“本机上报网段被服务端忽略”的页面提示（状态栏自动显示冲突/被停用的网段，冲突时并指出对端节点虚拟IP）
+# 1.2.16-8 -> 1.2.16-9：修复 clibin 未配置时读不到冲突状态（回落到 /usr/bin/vnt-cli、程序在内存时用 /tmp/vnt-cli）；“本机设备信息”里把 Ignored subnets 显示为中文；冲突状态增加运行日志兜底来源（兼容不输出该行的较早客户端，需开启日志）
+# 1.2.16-9 -> 1.2.16-10：状态栏新增“插件版本”显示（读 opkg/apk 已安装数据库，带 release，如 1.2.16-10）；vnt-cli“当前版本”旁补显安装包版本（二进制自报的版本号里没有 release，装的是哪个修订包从包数据库取）；启动日志同步打印插件版本与 vnt-cli 安装包版本
+# 1.2.16-11 -> 1.2.16-12：删除“自动联网下载客户端/服务端程序”与页面“上传程序”功能，同时去掉“最新版本”显示（它查的是上游二代程序 v2.x，与 vnts1 服务端不兼容）；原“上传程序”菜单位置改为“看门狗设置”，看门狗各项参数从“高级设置”迁入该页
+# 1.2.16-10 -> 1.2.16-11：状态栏显示“运行程序”实际路径（取自运行中进程，而不是配置里写的路径），并在“运行中的程序版本”与“安装包版本”不一致时红字告警（常见于打包含的二进制没按新源码重新编译、或配置路径被 /tmp 旧副本覆盖）；版本缓存改为绑定“程序路径+身份(大小,mtime)”，程序被替换后缓存自动失效，不再被旧版本号长期占住
+PKG_RELEASE:=12
+
+LUCI_TITLE:=LuCI support for vnt (with watchdog)
+LUCI_DEPENDS:=+kmod-tun +luci-compat
+LUCI_PKGARCH:=all
+
+# ---------------------------------------------------------------------------
+# apk 包（OpenWrt 25.12 起）额外依赖 —— 只给 make-apk.sh 用，不影响 ipk
+#
+#   25.12 把 LuCI 后端换成了 ucode：luci-base 里只剩 ucode 版
+#   dispatcher/template，不再自带 lua 运行时。本插件是 lua 控制器 +
+#   CBI 模型 + htm 模板，另外还需要：
+#     luci-lua-runtime —— lua 版 dispatcher.lua / template.lua / sys.lua，
+#                         缺了它页面根本加载不出来
+#     luci-lib-nixio   —— 控制器和 CBI 模型里 require "nixio" 用到的绑定
+#   这两项只在 apk 包里声明，不进 LUCI_DEPENDS，
+#   避免影响 24.10 及更早 opkg 固件上的安装（那些固件自带 lua 版 LuCI）。
+# ---------------------------------------------------------------------------
+APK_EXTRA_DEPENDS:=luci-lua-runtime luci-lib-nixio
+
+PKG_NAME:=luci-app-vnt1
+
+define Package/$(PKG_NAME)/prerm
+#!/bin/sh
+if [ -f /etc/config/vnt1 ] ; then
+  echo "备份vnt配置文件/etc/config/vnt1到/tmp/vnt1_backup"
+  echo "不重启设备之前再次安装luci-app-vnt1 配置不丢失,不用重新配置"
+  mv -f /etc/config/vnt1 /tmp/vnt1_backup
+fi
+endef
+
+define Package/$(PKG_NAME)/postinst
+#!/bin/sh
+chmod +x /etc/init.d/vnt1
+chmod +x /usr/bin/vnt1-watchdog
+if [ -f /tmp/vnt1_backup ] ; then
+  echo "发现vnt备份配置文件/tmp/vnt1_backup，开始恢复到/etc/config/vnt1"
+  mv -f /tmp/vnt1_backup /etc/config/vnt1
+  echo "请前往 VPN - VNT 界面进行重启插件"
+fi
+endef
+
+include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature
