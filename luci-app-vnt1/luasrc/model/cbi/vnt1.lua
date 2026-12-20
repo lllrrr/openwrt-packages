@@ -44,7 +44,6 @@ else
 end
 
 m = Map("vnt1")
-m.description = translate('vnt是一个简便高效的异地组网、内网穿透工具。<br>官网：<a href="http://rustvnt.com/">rustvnt.com</a>&nbsp;&nbsp;项目地址：<a href="https://github.com/vnt-dev/vnt">github.com/vnt-dev/vnt</a>&nbsp;&nbsp;安卓端、GUI：<a href="https://github.com/lmq8267/VntApp">VntApp</a>&nbsp;&nbsp;<a href="http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&k=o3Rr9xUWwAAnV9TkU_Nyj3yHNLs9k5F5&authKey=l1FKvqk7%2F256SK%2FHrw0PUhs%2Bar%2BtKYx0pLb7aiwBN9%2BKBCY8sOzWWEqtl4pdXAT7&noverify=0&group_code=1034868233">QQ群</a>')
 
 -- vnt-cli
 m:section(SimpleSection).template  = "vnt1/vnt_status"
@@ -394,7 +393,7 @@ btn1info.rawhtml = true
 btn1info:depends("cmdmode", "原版")
 btn1info.cfgvalue = function(self, section)
     local content = nixio.fs.readfile("/tmp/vnt1-cli_info") or ""
-    return string.format("<pre>%s</pre>", luci.util.pcdata(content))
+    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
 end
 
 vnt_all = s:taboption("infos", Button, "vnt_all" )
@@ -420,7 +419,7 @@ btn2all.rawhtml = true
 btn2all:depends("cmdmode", "原版")
 btn2all.cfgvalue = function(self, section)
     local content = nixio.fs.readfile("/tmp/vnt1-cli_all") or ""
-    return string.format("<pre>%s</pre>", luci.util.pcdata(content))
+    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
 end
 
 vnt_list = s:taboption("infos", Button, "vnt_list" )
@@ -446,7 +445,7 @@ btn3list.rawhtml = true
 btn3list:depends("cmdmode", "原版")
 btn3list.cfgvalue = function(self, section)
     local content = nixio.fs.readfile("/tmp/vnt1-cli_list") or ""
-    return string.format("<pre>%s</pre>", luci.util.pcdata(content))
+    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
 end
 
 vnt_route = s:taboption("infos", Button, "vnt_route" )
@@ -472,7 +471,7 @@ btn4route.rawhtml = true
 btn4route:depends("cmdmode", "原版")
 btn4route.cfgvalue = function(self, section)
     local content = nixio.fs.readfile("/tmp/vnt1-cli_route") or ""
-    return string.format("<pre>%s</pre>", luci.util.pcdata(content))
+    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
 end
 
 btnchart = s:taboption("infos", Button, "btnchart")
@@ -493,7 +492,7 @@ btn4chart.rawhtml = true
 btn4chart:depends("cmdmode", "原版")
 btn4chart.cfgvalue = function(self, section)
     local content = nixio.fs.readfile("/tmp/vnt1-cli_chart") or ""
-    return string.format("<pre>%s</pre>", luci.util.pcdata(content))
+    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
 end
 
 vnt_cmd = s:taboption("infos", Button, "vnt_cmd" )
@@ -519,7 +518,7 @@ btn5cmd.rawhtml = true
 btn5cmd:depends("cmdmode", "原版")
 btn5cmd.cfgvalue = function(self, section)
     local content = nixio.fs.readfile("/tmp/vnt1-cli_cmd") or ""
-    return string.format("<pre>%s</pre>", luci.util.pcdata(content))
+    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
 end
 
 -- vnts
@@ -637,7 +636,7 @@ btn6cmd.rawhtml = true
 btn6cmd:depends("enabled", "1")
 btn6cmd.cfgvalue = function(self, section)
     local content = nixio.fs.readfile("/tmp/vnt1s_cmd") or ""
-    return string.format("<pre>%s</pre>", luci.util.pcdata(content))
+    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
 end
 
 return m
