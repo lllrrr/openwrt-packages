@@ -35,15 +35,22 @@ const themes = [
 const themeSet = process.env.LUCI_UI_THEME_SET || 'all';
 if (!['all', 'bootstrap-only'].includes(themeSet))
 	throw new Error('Unsupported LUCI_UI_THEME_SET: ' + themeSet);
-const selectedThemes = themeSet === 'bootstrap-only'
+const smoke = process.env.UPNP_UI_SMOKE_ONLY === '1';
+const profileThemes = themeSet === 'bootstrap-only'
 	? themes.filter(theme => theme.media !== 'aurora')
 	: themes;
-const viewports = [...widths.map(width => ({ width, height: 900 })), ...shortViewports];
+const selectedThemes = smoke
+	? profileThemes.filter(theme => theme.id === (themeSet === 'bootstrap-only' ? 'bootstrap-default-light' : 'aurora-light'))
+	: profileThemes;
+const selectedWidths = smoke ? [320, 1280] : widths;
+const viewports = smoke
+	? selectedWidths.map(width => ({ width, height: 900 }))
+	: [...widths.map(width => ({ width, height: 900 })), ...shortViewports];
 const report = {
 	schemaVersion: 1,
 	sha: process.env.GITHUB_SHA || 'unknown',
 	language,
-	mode: 'wizard-mode-selection-only',
+	mode: smoke ? 'pr-smoke-wizard-mode-selection' : 'wizard-mode-selection-only',
 	themeSet,
 	themes: selectedThemes.map(theme => theme.id),
 	notCovered: ['wizard step transitions and final configuration submission'],

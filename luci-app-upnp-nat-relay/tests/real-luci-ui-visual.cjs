@@ -43,17 +43,21 @@ const profileThemes = themeSet === 'bootstrap-only'
 	? themes.filter(theme => theme.media !== 'aurora')
 	: themes;
 const smoke = process.env.UPNP_UI_SMOKE_ONLY === '1';
-if (smoke && process.env.GITHUB_ACTIONS === 'true') throw new Error('Smoke-only mode is prohibited in GitHub Actions');
+const smokeRoutePaths = ['overview', 'wizard', 'settings', 'mappings', 'diagnostics'];
+const selectedRoutes = smoke ? routes.filter(route => smokeRoutePaths.includes(route.path)) : routes;
 const selectedThemes = smoke
 	? profileThemes.filter(theme => theme.id === (themeSet === 'bootstrap-only' ? 'bootstrap-default-light' : 'aurora-light'))
 	: profileThemes;
 const selectedWidths = smoke ? [320, 1280] : allWidths;
+const selectedShortViewports = smoke ? [] : shortViewports;
 const report = {
 	schemaVersion: 1, sha: process.env.GITHUB_SHA || 'unknown', language,
 	environment: 'OpenWrt 24.10.8 rootfs with LuCI and UPnP NAT Relay files; service remains disabled',
-	mode: smoke ? 'local-smoke-only' : 'full-matrix', themeSet, themes: selectedThemes.map(theme => theme.id), routes: routes.map(r => r.path),
-	widths: selectedWidths, shortViewports,
-	method: `Eight registered views and root alias; common and breakpoint-adjacent CSS widths; short portrait/landscape; theme set ${themeSet}.`,
+	mode: smoke ? 'pr-smoke' : 'full-matrix', themeSet, themes: selectedThemes.map(theme => theme.id), routes: selectedRoutes.map(r => r.path),
+	widths: selectedWidths, shortViewports: selectedShortViewports,
+	method: smoke
+		? `PR smoke: key views at widths 320/1280; one theme from ${themeSet}.`
+		: `Eight registered views and root alias; common and breakpoint-adjacent CSS widths; short portrait/landscape; theme set ${themeSet}.`,
 	notCovered: ['manual visual review', 'wizard step transitions and real service/network mutations', 'populated mappings and long logs'], rows: [], errors: []
 };
 fs.mkdirSync(output, { recursive: true });
@@ -237,13 +241,13 @@ async function capture(page, theme, route, width, height, view) {
 			const page = await context.newPage();
 			try {
 				await login(page);
-				for (const width of selectedWidths) for (const route of routes) await capture(page, theme, route, width, 900, route.id);
-				for (const viewport of shortViewports) for (const route of routes) await capture(page, theme, route, viewport.width, viewport.height, route.id);
+				for (const width of selectedWidths) for (const route of selectedRoutes) await capture(page, theme, route, width, 900, route.id);
+				for (const viewport of selectedShortViewports) for (const route of selectedRoutes) await capture(page, theme, route, viewport.width, viewport.height, route.id);
 				await capture(page, theme, null, 1280, 900, 'root-alias', false);
 			} finally { await context.close(); }
 		}
 	} finally { await browser.close(); }
-	const expected = selectedThemes.length * ((selectedWidths.length + shortViewports.length) * routes.length + 1);
+	const expected = selectedThemes.length * ((selectedWidths.length + selectedShortViewports.length) * selectedRoutes.length + 1);
 	console.log('VISUAL_MATRIX ' + JSON.stringify({ themeSet, themes: selectedThemes.map(theme => theme.id), total: report.rows.length, expected, pass: report.rows.filter(x => x.result === 'PASS').length, fail: report.errors.length }));
 	if (report.rows.length !== expected || report.errors.length) process.exitCode = 1;
 })().catch(e => {

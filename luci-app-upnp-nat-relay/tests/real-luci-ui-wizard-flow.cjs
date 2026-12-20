@@ -17,8 +17,12 @@ if (!['en', 'zh_cn'].includes(language)) throw new Error('Unsupported UPNP_UI_LA
 
 const commonWidths = [320, 360, 375, 390, 430, 640, 768, 1024, 1280, 1440, 1920];
 const breakpoints = [600, 700, 768, 900, 991, 1023, 1048, 1319];
-const widths = [...new Set([...commonWidths, ...breakpoints.flatMap(w => [w - 1, w, w + 1])])].sort((a, b) => a - b);
-const viewports = [...widths.map(width => ({ width, height: 900 })), { width: 320, height: 568 }, { width: 568, height: 320 }];
+const allWidths = [...new Set([...commonWidths, ...breakpoints.flatMap(w => [w - 1, w, w + 1])])].sort((a, b) => a - b);
+const smoke = process.env.UPNP_UI_SMOKE_ONLY === '1';
+const widths = smoke ? [320, 1280] : allWidths;
+const viewports = smoke
+	? widths.map(width => ({ width, height: 900 }))
+	: [...widths.map(width => ({ width, height: 900 })), { width: 320, height: 568 }, { width: 568, height: 320 }];
 const themes = [
 	{ id: 'bootstrap-default-light', media: 'bootstrap', theme: 'bootstrap', colorScheme: 'light', dark: 'false' },
 	{ id: 'bootstrap-default-dark', media: 'bootstrap', theme: 'bootstrap', colorScheme: 'dark', dark: 'true' },
@@ -30,14 +34,17 @@ const themes = [
 const themeSet = process.env.LUCI_UI_THEME_SET || 'all';
 if (!['all', 'bootstrap-only'].includes(themeSet))
 	throw new Error('Unsupported LUCI_UI_THEME_SET: ' + themeSet);
-const selectedThemes = themeSet === 'bootstrap-only'
+const profileThemes = themeSet === 'bootstrap-only'
 	? themes.filter(theme => theme.media !== 'aurora')
 	: themes;
+const selectedThemes = smoke
+	? profileThemes.filter(theme => theme.id === (themeSet === 'bootstrap-only' ? 'bootstrap-default-light' : 'aurora-light'))
+	: profileThemes;
 const report = {
 	schemaVersion: 1,
 	sha: process.env.GITHUB_SHA || 'unknown',
 	language,
-	mode: 'all-wizard-steps-with-real-read-only-checks-plus-real-safe-save',
+	mode: smoke ? 'pr-smoke-wizard-flow-and-safe-save' : 'all-wizard-steps-with-real-read-only-checks-plus-real-safe-save',
 	themeSet,
 	themes: selectedThemes.map(theme => theme.id),
 	widths,

@@ -1708,3 +1708,10 @@ return view.extend({
 		o.title = _("Donate to SmartDNS");
 		o.inputtitle = _("Donate");
 		o.inputstyle = "apply";
+		o.onclick = function () {
+			window.open("https://pymumu.github.io/smartdns/#donate", '_blank');
+		};
+
+		return m.render();
+	}
+});

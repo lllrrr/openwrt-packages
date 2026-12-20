@@ -1,6 +1,6 @@
 {
 	"admin/services/dufs": {
-		"title": "Dufs 文件服务",
+		"title": "Dufs",
 		"order": 90,
 		"action": {
 			"type": "view",
