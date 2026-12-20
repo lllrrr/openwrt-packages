@@ -18,6 +18,9 @@ set -u
 TMP_ROOT="${TMPDIR:-/tmp}"
 CONFIG_PATH="${OXIDNS_CONFIG:-/etc/oxidns/config.yaml}"
 STATE_DIR="${WK_STATE_DIR:-/var/lib/oxidns/warm-keeper}"
+# Cache instances to read for the pre-expiry refresh. Defaults to the
+# three-tier layout; override to "cache_main" for a legacy single cache.
+CACHE_TAGS="${WK_CACHE_TAGS:-cache_cn cache_abroad cache_other}"
 HEAT_FILE="$STATE_DIR/heat.tsv"          # name<TAB>near<TAB>mid<TAB>far<TAB>days<TAB>last_seen
 HEAT_DAYS_FILE="$STATE_DIR/heat-days.tsv" # name<TAB>days<TAB>last_seen<TAB>YYYY-MM-DD[,...]
 HEAT_HISTORY_DAYS="${WK_HEAT_HISTORY_DAYS:-30}" # retain distinct-day history this long
@@ -216,7 +219,7 @@ api_get() {  # $1 = path with query string; writes body to stdout
 		case "$1" in */records\?*) cat "$WK_FIXTURE_RECORDS"; return 0 ;; esac
 	fi
 	if [ -n "${WK_FIXTURE_CACHE:-}" ] && [ -r "$WK_FIXTURE_CACHE" ]; then
-		case "$1" in */cache_main/entries\?*) cat "$WK_FIXTURE_CACHE"; return 0 ;; esac
+		case "$1" in */entries\?*) cat "$WK_FIXTURE_CACHE"; return 0 ;; esac
 	fi
 	if [ -n "${WK_FIXTURE_DETAIL:-}" ] && [ -r "$WK_FIXTURE_DETAIL" ]; then
 		case "$1" in */records/[0-9]*) cat "$WK_FIXTURE_DETAIL"; return 0 ;; esac
@@ -229,19 +232,22 @@ api_get() {  # $1 = path with query string; writes body to stdout
 # Delete one cache entry by its base64url id, forcing a cold re-resolve on the
 # next dig. Used only for the long-TTL pre-expiry refresh. In test mode it is a
 # no-op (recorded to WK_DELETE_LOG) so fixtures stay independent.
-api_delete_entry() {  # $1 = encoded id
-	id="$1"
-	[ -n "$id" ] || return 1
+api_delete_entry() {  # $1 = "tag:id" (new) or plain id (legacy)
+	spec="$1"
+	[ -n "$spec" ] || return 1
+	tag="cache_main"; id="$spec"
+	case "$spec" in *:*) tag="${spec%%:*}"; id="${spec#*:}" ;; esac
 	# Cache ids are URL-safe base64 tokens; refuse anything that could alter
 	# the request path or inject query parameters.
 	case "$id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	case "$tag" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
 	if [ -n "${WK_DELETE_LOG:-}" ]; then
-		printf '%s\n' "$id" >> "$WK_DELETE_LOG"
+		printf '%s\n' "$spec" >> "$WK_DELETE_LOG"
 		return 0
 	fi
 	[ -n "$CURL_AUTH_FILE" ] || return 1
 	curl -sS -X DELETE -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
-		"$API_ADDR/api/plugins/cache_main/entries/$id" 2>/dev/null
+		"$API_ADDR/api/plugins/$tag/entries/$id" 2>/dev/null
 }
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
@@ -831,7 +837,7 @@ health_check() {
 # ---------------------------------------------------------------------------
 # M4 tiering + pre-expiry refresh.
 #
-# Reads cache_main/entries (paginated, limit=200) into an index keyed by
+# Reads each configured cache instance's /entries (paginated, limit=200) into an index keyed by
 # "domain|qtype" -> "ttl remaining fresh stale id". The entries response is:
 #   {"ok":true,"entries":[{"domain":"x.com","record_type":"A","ttl":51,
 #     "remaining_ttl":850,"fresh":true,"stale":false,"id":"<base64url>"}],
@@ -844,15 +850,17 @@ load_cache_state() {  # $1 = output index file
 	out="$1"
 	: > "$out"
 	api_setup || return 1  # auth is intentionally kept until the cycle ends
-	cursor=""; pages=0; complete=1
+	complete=1
+	for tag in $CACHE_TAGS; do
+	cursor=""; pages=0
 	while [ "$pages" -lt 100 ]; do
 		pages=$((pages + 1))
-		q="/api/plugins/cache_main/entries?limit=200"
+		q="/api/plugins/$tag/entries?limit=200"
 		[ -n "$cursor" ] && q="$q&cursor=$cursor"
 		body="$(api_get "$q")" || { complete=0; break; }
 		[ -n "$body" ] || { complete=0; break; }
 		# Each entry is a {...} object; extract fields in a single awk pass.
-		printf '%s\n' "$body" | awk '
+		printf '%s\n' "$body" | awk -v ctag="$tag" '
 			function str(s, key,   pat, seg) {
 				pat = "\"" key "\"[[:space:]]*:[[:space:]]*\""
 				if (!match(s, pat)) return ""
@@ -874,7 +882,7 @@ load_cache_state() {  # $1 = output index file
 					ttl = num(blk, "ttl"); rem = num(blk, "remaining_ttl")
 					fresh = (blk ~ /"fresh"[[:space:]]*:[[:space:]]*true/) ? 1 : 0
 					stale = (blk ~ /"stale"[[:space:]]*:[[:space:]]*true/) ? 1 : 0
-					print tolower(dom) "|" rt "\t" ttl "\t" rem "\t" fresh "\t" stale "\t" id
+					print tolower(dom) "|" rt "\t" ttl "\t" rem "\t" fresh "\t" stale "\t" id "\t" ctag
 				}
 			}
 		' >> "$out"
@@ -884,6 +892,7 @@ load_cache_state() {  # $1 = output index file
 		[ -n "$next" ] || break
 		[ "${cnt:-0}" -ge 200 ] || break
 		cursor="$next"
+	done
 	done
 	[ "$complete" = 1 ] || { log "load_cache_state: partial snapshot; skip M4 scheduling"; return 1; }
 	return 0
@@ -930,6 +939,8 @@ plan_refresh() {  # $1 = cache index file, $2 = plan output
 			rem="$(printf '%s' "$row" | cut -f3)"
 			fresh="$(printf '%s' "$row" | cut -f4)"
 			id="$(printf '%s' "$row" | cut -f6)"
+			ctag="$(printf '%s' "$row" | cut -f7)"
+			[ -n "$ctag" ] && [ "$ctag" != "cache_main" ] && id="$ctag:$id"
 			t="$(ttl_tier "$ttl")"
 			if [ "$fresh" = 1 ]; then
 				# TTL below the lazy window still has a stale phase: never

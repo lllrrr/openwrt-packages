@@ -1151,6 +1151,23 @@ grep -q 'qname \$learned_cn' root/usr/share/oxidns/config.full.yaml || {
 	echo "the generic config must route learned domains to the CN upstream" >&2
 	exit 1
 }
+# Three-tier cache: three instances whose sizes sum to the legacy 16384,
+# classification before lookup, and one cache instance per request.
+for t in cache_cn cache_abroad cache_other seq_cache_cn seq_cache_abroad seq_cache_other; do
+	grep -q "tag: $t" root/usr/share/oxidns/config.full.yaml || {
+		echo "config.full.yaml missing three-tier tag: $t" >&2; exit 1; }
+done
+python3 - <<'PY' || { echo "three-tier size sum must equal 16384" >&2; exit 1; }
+import re
+s=open('root/usr/share/oxidns/config.full.yaml',encoding='utf-8').read()
+sizes={}
+for m in re.finditer(r'-\s+tag:\s+(cache_\w+)\s*\n\s+type:\s+cache\s*\n\s+args:\s*\n\s+size:\s+(\d+)', s):
+    sizes[m.group(1)]=int(m.group(2))
+assert sizes.get('cache_cn')==8192 and sizes.get('cache_abroad')==6144 and sizes.get('cache_other')==2048, sizes
+assert sum(sizes.values())==16384, sizes
+PY
+grep -q 'tag: seq_cache_cn' root/usr/share/oxidns/config.full.yaml || {
+	echo "classification-before-cache sequence missing" >&2; exit 1; }
 if grep -qE 'missav|jable|my-home|corp\.example|2026-12-04' root/usr/share/oxidns/config.full.yaml; then
 	echo "config.full.yaml must not contain personal or revision-only content" >&2
 	exit 1
@@ -1416,13 +1433,20 @@ print(json.dumps({"ok":True,"entries":e,"next_cursor":"","total_entries":len(e)}
 PY
 printf 'freshfar.test\nstale.test\npreflush.test\ncold.test\nfreshshort.test\n' > "$WK_T/state/active.txt"
 : > "$WK_T/state/heat.tsv"
-WK_STATE_DIR="$WK_T/state" WK_FIXTURE_CACHE="$WK_T/cache.json" \
+WK_STATE_DIR="$WK_T/state" WK_FIXTURE_CACHE="$WK_T/cache.json" WK_CACHE_TAGS=cache_main \
 	sh "$WK" --plan > "$WK_T/plan.tsv" 2>/dev/null || \
 	{ echo "warm keeper --plan failed" >&2; exit 1; }
 # fresh-far A must be skipped entirely; stale.test A must be dig; preflush.test A
-# must be preflush with id P1; cold.test must get 3 digs.
+# must be preflush with id P1 (legacy single-cache id); cold.test must get 3 digs.
 awk -F'\t' '$2=="A" && $3=="preflush.test" && $4=="preflush" && $5=="P1"{f=1} END{exit f?0:1}' "$WK_T/plan.tsv" || \
 	{ echo "warm keeper M4: expected preflush.test A -> preflush P1" >&2; cat "$WK_T/plan.tsv" >&2; exit 1; }
+# Three-tier: the preflush id must carry the owning cache tag so the delete
+# targets the right instance.
+WK_STATE_DIR="$WK_T/state" WK_FIXTURE_CACHE="$WK_T/cache.json" \
+	sh "$WK" --plan > "$WK_T/plan3.tsv" 2>/dev/null || \
+	{ echo "warm keeper --plan (three-tier) failed" >&2; exit 1; }
+awk -F'\t' '$2=="A" && $3=="preflush.test" && $4=="preflush" && $5=="cache_cn:P1"{f=1} END{exit f?0:1}' "$WK_T/plan3.tsv" || \
+	{ echo "warm keeper M4: three-tier preflush id must be cache_cn:P1" >&2; cat "$WK_T/plan3.tsv" >&2; exit 1; }
 awk -F'\t' '$2=="A" && $3=="stale.test" && $4=="dig"{f=1} END{exit f?0:1}' "$WK_T/plan.tsv" || \
 	{ echo "warm keeper M4: expected stale.test A -> dig" >&2; cat "$WK_T/plan.tsv" >&2; exit 1; }
 if awk -F'\t' '$2=="A" && ($3=="freshfar.test" || $3=="freshshort.test"){f=1} END{exit f?0:1}' "$WK_T/plan.tsv"; then

@@ -301,10 +301,39 @@ plugins:
   # leaves a cold gap. The LuCI prewarm default is 300s to match this block.
   # lazy_cache_ttl = 900 = 3 x 300s: tolerates 2 consecutive failed warm passes
   # while bounding stale-answer age to 15 minutes.
-  - tag: cache_main
+  # Three-tier cache instances (total size kept at 16384, same as the former
+  # single cache_main). Each instance is isolated by tag; a query reaches only
+  # one instance, chosen by the classification stage in seq_resolve.
+  - tag: cache_cn
     type: cache
     args:
-      size: 16384
+      size: 8192
+      short_circuit: false
+      cache_negative: true
+      max_negative_ttl: 600
+      negative_ttl_without_soa: 60
+      max_positive_ttl: 3600
+      min_positive_ttl: 1
+      lazy_cache_ttl: 900
+      ecs_in_key: false
+
+  - tag: cache_abroad
+    type: cache
+    args:
+      size: 6144
+      short_circuit: false
+      cache_negative: true
+      max_negative_ttl: 600
+      negative_ttl_without_soa: 60
+      max_positive_ttl: 3600
+      min_positive_ttl: 1
+      lazy_cache_ttl: 900
+      ecs_in_key: false
+
+  - tag: cache_other
+    type: cache
+    args:
+      size: 2048
       short_circuit: false
       cache_negative: true
       max_negative_ttl: 600
@@ -529,6 +558,9 @@ plugins:
         exec: "$ttl_clamp"
       - exec: "accept"
 
+  # Classify before consulting any cache. Each class routes to exactly one cache
+  # instance; a cache miss continues to that class's forward chain. Privacy
+  # and block are handled earlier in seq_main and never reach a cache.
   - tag: seq_resolve
     type: sequence
     args:
@@ -536,21 +568,18 @@ plugins:
         exec: goto seq_forward_privacy
       - matches: "qname $privacy_geosite"
         exec: goto seq_forward_privacy
-      - exec: "$cache_main"
-      - matches:
-          - "has_resp"
-          - "qname $local_domains"
-        exec: goto seq_log_cache_internal
-      - matches:
-          - "has_resp"
-          - "qname $cn_all"
-        exec: goto seq_log_cache_cn
+      - matches: "qname $local_domains"
+        exec: goto seq_cache_other
+      - matches: "qname $cn_all"
+        exec: goto seq_cache_cn
+      - exec: goto seq_cache_abroad
+
+  - tag: seq_cache_cn
+    type: sequence
+    args:
+      - exec: "$cache_cn"
       - matches: "has_resp"
-        exec: goto seq_log_cache_abroad
-      - matches:
-          - "!has_resp"
-          - "qname $local_domains"
-        exec: jump seq_forward_internal
+        exec: goto seq_log_cache_cn
       - matches:
           - "!has_resp"
           - "qname $geosite_cn"
@@ -561,8 +590,24 @@ plugins:
         exec: jump seq_forward_cn_learned
       - matches: "!has_resp"
         exec: jump seq_forward_abroad
+
+  - tag: seq_cache_abroad
+    type: sequence
+    args:
+      - exec: "$cache_abroad"
       - matches: "has_resp"
-        exec: "$ttl_clamp"
+        exec: goto seq_log_cache_abroad
+      - matches: "!has_resp"
+        exec: jump seq_forward_abroad
+
+  - tag: seq_cache_other
+    type: sequence
+    args:
+      - exec: "$cache_other"
+      - matches: "has_resp"
+        exec: goto seq_log_cache_internal
+      - matches: "!has_resp"
+        exec: jump seq_forward_internal
 
   - tag: seq_main
     type: sequence

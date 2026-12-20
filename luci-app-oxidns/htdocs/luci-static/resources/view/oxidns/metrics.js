@@ -282,6 +282,20 @@ function metricSum(metrics, name, labelKey, labelValue) {
 	return sum;
 }
 
+/* Sum a metric family whose samples match all of the supplied labels.
+ * labels is an object like { plugin_tag: 'cache_cn', kind: 'fresh' }. */
+function metricSumLabels(metrics, name, labels) {
+	var rows = metrics[name] || [];
+	var sum = 0;
+	rows.forEach(function(r) {
+		for (var k in labels) {
+			if (r.labels[k] !== labels[k]) return;
+		}
+		sum += r.value;
+	});
+	return sum;
+}
+
 /* Collect the distinct values of a label from a metric family. Upstream names
  * are configured by the user (an address such as 223.5.5.5, or a tag), so a
  * hard-coded list silently hides every real upstream. */
@@ -657,12 +671,19 @@ function chartPanel(title, chart, note) {
 	return box;
 }
 
-/* Core stats endpoints enforce a <= 24h window, so the selector stops at 24h
- * instead of offering a 7d button that the core would reject. */
+/* Core stats endpoints enforce a <= 24h window (api.rs validate_stats_range),
+ * and the user config retains 2 days of records. The selector therefore offers
+ * every useful window up to 24h, and stops there: 48h / 7d / custom cross-day
+ * ranges would be rejected by core, so offering them would show fake numbers.
+ * See buildDataSourceNote() for the exact per-panel time semantics. */
 var RANGES = {
-	'15m': { label: _('15 min'), span: 900000 },
+	'5m':  { label: _('5 min'),   span: 300000 },
+	'15m': { label: _('15 min'),  span: 900000 },
+	'30m': { label: _('30 min'),  span: 1800000 },
 	'1h':  { label: _('1 hour'),  span: 3600000 },
-	'6h':  { label: _('6 hours'),  span: 21600000 },
+	'3h':  { label: _('3 hours'), span: 10800000 },
+	'6h':  { label: _('6 hours'), span: 21600000 },
+	'12h': { label: _('12 hours'), span: 43200000 },
 	'24h': { label: _('24 hours'), span: 86400000 }
 };
 
@@ -798,6 +819,8 @@ function buildTrafficPanel(region, total) {
 }
 
 function buildOverview(stats, metrics, system, latency, timeseries, extra) {
+	var cacheTags = (extra && extra.cacheTags) || [];
+	var sizeById = (extra && extra.cacheSizes) || null;
 	var proc = system.process || null;
 	var total = stats.query_total || 0;
 	/* recorder query_total is sample-capped; the core Prometheus counter is the
@@ -935,8 +958,12 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 				_('Extra observations excluded from share: missing wanted answer') + " " + fmt(noWanted) + " " + _('/ outbound-to-CN') + " " + fmt(outbound)),
 			E('div', { 'class': 'metric-panels' }, [
 				buildUpstream(metrics),
-				E('div', { 'class': 'metric-stack' }, [ buildCache(metrics), buildHealth(metrics) ])
-			])
+				E('div', { 'class': 'metric-stack' }, [
+					buildTieredCacheCards(metrics, cacheTags, sizeById) || buildCache(metrics),
+					buildHealth(metrics)
+				])
+			]),
+			buildDataSourceNote()
 		])
 	]);
 
@@ -1012,6 +1039,76 @@ function buildCache(metrics) {
 	});
 	/* 返回单个面板，供概览里“查询量趋势”下方的半宽堆叠列复用。 */
 	return chartPanel(_('Cache and local resolution'), table, _('skip=1 (incomplete_answer): incomplete answers are not cached'));
+}
+
+/* Three-tier cache cards. Each instance is read by its own plugin_tag, so the
+ * hit rate is per-instance. "Cache share" (from the recorder routing tags) is
+ * a different metric with a different denominator and is shown separately in
+ * the routing panel; it is never mixed into the hit-rate number here. */
+function buildTieredCacheCards(metrics, cacheTags, sizeById) {
+	var tags = cacheTags || [];
+	var tierNames = { cache_cn: _('CN'), cache_abroad: _('Abroad'), cache_other: _('Other') };
+	/* Legacy single-cache config (or mock data without plugin_tag labels):
+	 * fall back to aggregate counters so the card still shows real numbers. */
+	var legacy = tags.length === 1 && tags[0] === 'cache_main';
+	var cards = tags.map(function(tag) {
+		var lookup = legacy ? metricSum(metrics, 'cache_lookup_total')
+			: metricSumLabels(metrics, 'cache_lookup_total', { plugin_tag: tag });
+		var fresh = legacy ? metricSum(metrics, 'cache_hit_total', 'kind', 'fresh')
+			: metricSumLabels(metrics, 'cache_hit_total', { plugin_tag: tag, kind: 'fresh' });
+		var stale = legacy ? metricSum(metrics, 'cache_hit_total', 'kind', 'stale')
+			: metricSumLabels(metrics, 'cache_hit_total', { plugin_tag: tag, kind: 'stale' });
+		var miss = legacy ? metricSum(metrics, 'cache_miss_total')
+			: metricSumLabels(metrics, 'cache_miss_total', { plugin_tag: tag });
+		var entries = legacy ? metricSum(metrics, 'cache_entry_count')
+			: metricSumLabels(metrics, 'cache_entry_count', { plugin_tag: tag });
+		var hitRate = lookup ? (fresh + stale) / lookup * 100 : 0;
+		var size = (sizeById && sizeById[tag]) || 0;
+		var used = size ? (entries / size * 100) : 0;
+		var name = tierNames[tag] || tag;
+		var rows = [
+			[_('Lookup'), fmt(lookup)],
+			[_('Fresh / stale hits'), fmt(fresh) + ' / ' + fmt(stale)],
+			[_('Cache hit rate'), pct(hitRate)],
+			[_('Miss'), fmt(miss)],
+			[_('Entries / capacity'), fmt(entries) + ' / ' + (size ? fmt(size) : '—')],
+			[_('Capacity used'), size ? pct(used) : '—'],
+			[_('Evictions'), '— (' + _('not provided by core') + ')']
+		];
+		var tbl = E('table', { 'class': 'table metric-table' });
+		rows.forEach(function(r) {
+			tbl.appendChild(E('tr', {}, [E('td', { 'class': 'metric-k' }, r[0]), E('td', {}, r[1])]));
+		});
+		return chartPanel(name + " " + _('cache'), tbl,
+			_('Hit rate = (fresh+stale) / lookup, per instance'));
+	});
+	if (!cards.length) return null;
+	return E('div', { 'class': 'metric-grid' }, cards);
+}
+
+/* The dashboard mixes two data sources with different time semantics. Spell
+ * them out so a cumulative Prometheus counter is never read as a windowed
+ * rate, and the 24h core ceiling is explicit instead of silently truncated. */
+function buildDataSourceNote() {
+	var rows = [
+		[ _('Query total'), _('Cumulative since core start'), _('Prometheus counter; not affected by the range selector') ],
+		[ _('Cache hit') + ' / ' + _('Cache hit rate'), _('Cumulative since core start'), _('Prometheus counter (fresh+stale / lookup), per cache instance') ],
+		[ _('Query volume trend'), _('Selected range'), _('Core time buckets; last bucket may be incomplete') ],
+		[ _('Top domains') + ' / ' + _('Active clients') + ' / ' + _('Traffic destination'), _('Selected range (<= 24h)'), _('Recorder 10k rolling sample; core rejects windows over 24h') ],
+		[ _('Cache entries'), _('Live snapshot'), _('Current cache contents; not a time series') ]
+	];
+	var tbl = E('table', { 'class': 'table metric-table' }, [
+		E('tr', {}, [
+			E('th', {}, _('Panel')), E('th', {}, _('Time basis')), E('th', {}, _('Data source'))
+		])
+	]);
+	rows.forEach(function(r) {
+		tbl.appendChild(E('tr', {}, [
+			E('td', {}, r[0]), E('td', {}, r[1]), E('td', { 'class': 'oxidns-hint' }, r[2])
+		]));
+	});
+	return chartPanel(_('Statistics scope and limits'), tbl,
+		_('Core stats accept at most 24 hours and records are retained 2 days; 48h / 7-day / custom cross-day ranges are not available in this build.'));
 }
 
 function buildHealth(metrics) {
@@ -1779,37 +1876,58 @@ function buildPlugins() {
 	]);
 }
 
-function parseCacheTag(content) {
-	/* Collect each plugins[] item as a block so tag/type key order, quoting
-	 * and trailing comments do not matter. A cache item's tag is returned. */
+function parseCacheTags(content) {
+	/* Collect every plugins[] cache item tag. Supports the three-tier layout
+	 * (cache_cn / cache_abroad / cache_other) and falls back to the legacy
+	 * single cache_main for old configs. */
 	var inPlugins = false, itemTag = '', itemType = '';
+	var tags = [];
 	var lines = String(content || '').split('\n');
 	function finishItem() {
-		if (itemTag && /^cache$/i.test(itemType)) return itemTag;
-		return null;
+		if (itemTag && /^cache$/i.test(itemType)) tags.push(itemTag);
+		itemTag = ''; itemType = '';
 	}
 	for (var i = 0; i < lines.length; i++) {
 		var line = lines[i].replace(/(^|\s)#.*$/, '$1');
 		var top = line.match(/^([A-Za-z_][A-Za-z0-9_]*):/);
 		if (top) {
-			if (inPlugins) { var hit = finishItem(); if (hit) return hit; }
+			if (inPlugins) finishItem();
 			inPlugins = top[1] === 'plugins';
-			itemTag = ''; itemType = '';
 			continue;
 		}
 		if (!inPlugins) continue;
-		if (/^\s*-\s/.test(line)) {
-			var found = finishItem();
-			if (found) return found;
-			itemTag = ''; itemType = '';
-		}
+		if (/^\s*-\s/.test(line)) { finishItem(); }
 		var t = line.match(/^\s*-?\s*tag:\s*(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+))/);
 		if (t && !itemTag) itemTag = t[1] || t[2] || t[3] || '';
 		var y = line.match(/^\s*-?\s*type:\s*(?:"([A-Za-z0-9_]+)"|'([A-Za-z0-9_]+)'|([A-Za-z0-9_]+))/i);
 		if (y && !itemType) itemType = y[1] || y[2] || y[3] || '';
 	}
-	var last = finishItem();
-	return last || 'cache_main';
+	finishItem();
+	if (!tags.length) tags.push('cache_main');
+	return tags;
+}
+/* Parse the size of each cache instance from the YAML config text. */
+function parseCacheSizes(content) {
+	var sizes = {};
+	var lines = String(content || '').split('\n');
+	var current = '';
+	for (var i = 0; i < lines.length; i++) {
+		var line = lines[i].replace(/(^|\s)#.*$/, '$1');
+		var t = line.match(/^\s*-?\s*tag:\s*(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+))/);
+		if (t) current = t[1] || t[2] || t[3] || '';
+		var sz = line.match(/^\s*size:\s*(\d+)/);
+		if (sz && /^cache/.test(current)) sizes[current] = parseInt(sz[1], 10);
+	}
+	return sizes;
+}
+
+/* Legacy single-tag accessor kept for callers not yet migrated. */
+function parseCacheTag(content) {
+	var tags = parseCacheTags(content);
+	var preferred = ['cache_cn', 'cache_abroad', 'cache_other'];
+	for (var i = 0; i < preferred.length; i++)
+		if (tags.indexOf(preferred[i]) >= 0) return preferred[i];
+	return tags[0];
 }
 
 function fetchRange(data, range, errors) {
@@ -1840,7 +1958,7 @@ function fetchRange(data, range, errors) {
 return view.extend({
 	load: function() {
 		var errors = [];
-		var data = { errors: errors, rangeState: makeRangeState(), cacheTag: 'cache_main' };
+		var data = { errors: errors, rangeState: makeRangeState(), cacheTag: 'cache_main', cacheTags: ['cache_main'] };
 		return Promise.all([
 			fetchRange(data, data.rangeState.get(), errors),
 			settled(callSnapshot({}), 'metrics', errors),
@@ -1850,8 +1968,13 @@ return view.extend({
 			data.metrics = parsePrometheusReply(r[1]);
 			data.system = (r[2] && typeof r[2] == 'object' ? r[2] : {});
 			var cfg = r[3] && r[3].ok !== false ? r[3] : null;
-			if (cfg && cfg.content) data.cacheTag = parseCacheTag(cfg.content);
+			if (cfg && cfg.content) {
+				data.cacheTags = parseCacheTags(cfg.content);
+				data.cacheTag = parseCacheTag(cfg.content);
+				data.cacheSizes = parseCacheSizes(cfg.content);
+			}
 			data.rangeState.cacheTag = data.cacheTag;
+			data.rangeState.cacheTags = data.cacheTags;
 			return data;
 		});
 	},
@@ -1862,7 +1985,9 @@ return view.extend({
 			DOM.content(overviewHost, buildOverview(data.stats, data.metrics, data.system,
 				data.latency, data.timeseries, {
 					rangeBar: buildRangeBar(data.rangeState, onRange),
-					insights: buildInsightPanel(data)
+					insights: buildInsightPanel(data),
+					cacheTags: data.cacheTags,
+					cacheSizes: data.cacheSizes
 				}));
 		}
 		var bannerHost = E('div', {});

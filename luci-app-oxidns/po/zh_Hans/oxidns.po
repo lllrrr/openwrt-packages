@@ -2424,3 +2424,86 @@ msgstr "已触发任务"
 
 msgid "What this matcher does"
 msgstr "此匹配器的作用"
+msgid "Cache hit rate"
+msgstr "缓存命中率"
+
+msgid "Capacity used"
+msgstr "容量使用率"
+
+msgid "Entries / capacity"
+msgstr "条目数 / 容量"
+
+msgid "Evictions"
+msgstr "淘汰次数"
+
+msgid "Fresh / stale hits"
+msgstr "新鲜 / 陈旧命中"
+
+msgid "Hit rate = (fresh+stale) / lookup, per instance"
+msgstr "命中率 =（新鲜+陈旧）/ 查询，按实例"
+
+msgid "Lookup"
+msgstr "查询次数"
+
+msgid "Miss"
+msgstr "未命中"
+
+msgid "cache"
+msgstr "缓存"
+
+msgid "not provided by core"
+msgstr "核心未提供"
+
+msgid "5 min"
+msgstr "5 分钟"
+
+msgid "30 min"
+msgstr "30 分钟"
+
+msgid "3 hours"
+msgstr "3 小时"
+
+msgid "12 hours"
+msgstr "12 小时"
+
+msgid "Statistics scope and limits"
+msgstr "统计口径与限制"
+
+msgid "Panel"
+msgstr "面板"
+
+msgid "Time basis"
+msgstr "时间基准"
+
+msgid "Data source"
+msgstr "数据来源"
+
+msgid "Cumulative since core start"
+msgstr "自核心启动以来累计"
+
+msgid "Prometheus counter; not affected by the range selector"
+msgstr "Prometheus 计数器；不受时间选择器影响"
+
+msgid "Prometheus counter (fresh+stale / lookup), per cache instance"
+msgstr "Prometheus 计数器（新鲜+陈旧 / 查询），按缓存实例"
+
+msgid "Selected range"
+msgstr "所选时间范围"
+
+msgid "Core time buckets; last bucket may be incomplete"
+msgstr "核心时间桶；最后一个桶可能不完整"
+
+msgid "Selected range (<= 24h)"
+msgstr "所选时间范围（≤ 24 小时）"
+
+msgid "Recorder 10k rolling sample; core rejects windows over 24h"
+msgstr "记录器 1 万条滚动采样；核心拒绝超过 24 小时的窗口"
+
+msgid "Live snapshot"
+msgstr "实时快照"
+
+msgid "Current cache contents; not a time series"
+msgstr "当前缓存内容；非时间序列"
+
+msgid "Core stats accept at most 24 hours and records are retained 2 days; 48h / 7-day / custom cross-day ranges are not available in this build."
+msgstr "核心统计最多支持 24 小时，记录保留 2 天；本版本不提供 48 小时 / 7 天 / 自定义跨日范围。"

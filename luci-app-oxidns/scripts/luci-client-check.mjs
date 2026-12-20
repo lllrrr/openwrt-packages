@@ -643,8 +643,27 @@ check('metrics: query tab replaced by plugins tab',
 check('shell: no duplicate workspace navigation bar',
 	!document.querySelector('#view .ox-shell-nav'));
 check('metrics: overview lists the configured upstream', mNode.textContent.includes('223.5.5.5'));
-check('metrics: overview shows the cache hit rate table', mNode.textContent.includes('1,000 / 600 / 300'));
+// Three-tier refactor: the old single "1,000 / 600 / 300" line became a
+// per-instance card with each counter on its own row. With the legacy
+// single-cache mock config it must still show the real aggregate numbers
+// (fallback path), and name the cache hit rate explicitly.
+check('metrics: overview shows per-instance cache hit rate cards',
+	mNode.textContent.includes('cache_main cache') &&
+	mNode.textContent.includes('1,000') && mNode.textContent.includes('600 / 300') &&
+	mNode.textContent.includes('Cache hit rate'),
+	Array.from(mNode.querySelectorAll('.metric-grid .metric-panel-title')).map(n => n.textContent.trim()).join('|'));
 check('metrics: cache sub-badge points to the domain list', mNode.textContent.includes('See domains'));
+// Three-tier P1: the range selector must expose every core-legal window up to
+// 24h, and the data-scope note must state the per-panel time basis and the
+// 24h ceiling (so cumulative Prometheus counters are never read as windowed).
+check('metrics: range selector offers 5m..24h core-legal windows',
+	['5 min', '15 min', '30 min', '1 hour', '3 hours', '6 hours', '12 hours', '24 hours']
+		.every(l => mNode.textContent.includes(l)));
+check('metrics: data-scope note states cumulative vs windowed and 24h limit',
+	mNode.textContent.includes('Statistics scope and limits') &&
+	mNode.textContent.includes('Cumulative since core start') &&
+	mNode.textContent.includes('Selected range') &&
+	/24 hours/.test(mNode.textContent));
 // The Active clients table reads the recorder top_clients channel. It used to
 // read a non-existent data.top_clients key and render "No data" even though
 // the recorder returned client rows (the KPI card used the right key, masking
