@@ -86,7 +86,7 @@ return view.extend({
 			]),
 			textIn, previewBox
 		], {
-			right: E('span', { 'class': 'wgfast-badge wgfast-badge-muted' }, _('Auto-bind lan zone')),
+			right: E('span', { 'class': 'wgfast-badge' }, _('Auto-bind lan zone')),
 			foot: [
 				fileIn,
 				E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary', 'click': function() { fileIn.click(); } }, _('Load .conf File')),
@@ -142,10 +142,11 @@ return view.extend({
 				E('button', {
 					'type': 'button', 'class': 'wgfast-btn-danger',
 					'click': function() {
-						if (!confirm(_('Remove the WGFast client interface and lan zone binding?'))) return;
-						api.removeConfig('client').then(function(res) {
-							if (res && res.ok) { ui.addNotification(null, E('p', _('Client configuration removed')), 'info'); self._reload(root, null); }
-							else ui.addNotification(null, E('p', (res && res.error) || _('Remove failed')), 'error');
+						api.confirmModal(_('Remove Client'), _('Remove the WGFast client interface and lan zone binding?'), _('Remove Client'), function() {
+							api.removeConfig('client').then(function(res) {
+								if (res && res.ok) { ui.addNotification(null, E('p', _('Client configuration removed')), 'info'); self._reload(root, null); }
+								else ui.addNotification(null, E('p', (res && res.error) || _('Remove failed')), 'error');
+							});
 						});
 					}
 				}, _('Remove Client'))

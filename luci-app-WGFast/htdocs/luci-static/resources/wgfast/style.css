@@ -155,6 +155,8 @@ html[data-argon-mode] .wgfast-wrap .wgfast-page-head {
 .wgfast-wrap .wgfast-field label { font-size: 12px; font-weight: 500; color: var(--wg-muted); margin: 0; }
 .wgfast-wrap input.wgfast-input,
 .wgfast-wrap select.wgfast-select,
+.modal input.wgfast-input,
+.modal select.wgfast-select,
 .wgfast-wrap .wgfast-input-static,
 .wgfast-wrap .wgfast-codebox,
 .modal .wgfast-codebox {
@@ -170,6 +172,8 @@ html[data-argon-mode] .wgfast-wrap .wgfast-page-head {
 }
 .wgfast-wrap input.wgfast-input:focus,
 .wgfast-wrap select.wgfast-select:focus,
+.modal input.wgfast-input:focus,
+.modal select.wgfast-select:focus,
 .wgfast-wrap .wgfast-codebox:focus,
 .modal .wgfast-codebox:focus { border-color: var(--wg-accent); }
 
@@ -213,6 +217,8 @@ html[data-argon-mode] .wgfast-wrap .wgfast-page-head {
 .modal .wgfast-btn-secondary:hover:not(:disabled) { border-color: var(--wg-muted); }
 .wgfast-wrap .wgfast-btn-danger,
 .modal .wgfast-btn-danger { background: var(--wg-err-bg); border: 1px solid var(--wg-err); color: var(--wg-err) !important; }
+:root[data-darkmode="true"] .wgfast-wrap .wgfast-btn-danger,
+:root[data-darkmode="true"] .modal .wgfast-btn-danger,
 html[data-argon-mode="dark"] .wgfast-wrap .wgfast-btn-danger,
 html[data-argon-mode="dark"] .modal .wgfast-btn-danger { color: #fff !important; }
 @media (prefers-color-scheme: dark) {

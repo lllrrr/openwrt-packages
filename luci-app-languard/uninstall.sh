@@ -15,7 +15,11 @@ rm -f  /www/luci-static/resources/view/languard.js
 rm -f  /usr/share/luci/menu.d/luci-app-languard.json
 rm -f  /usr/share/rpcd/acl.d/luci-app-languard.json
 rm -f  /etc/nftables.d/90-languard.nft
+rm -f  /usr/share/nftables.d/ruleset-post/90-languard.nft
 rm -f  /tmp/languard-hits
+nft delete table inet languard_block >/dev/null 2>&1 || true
+nft delete table inet languard_tag   >/dev/null 2>&1 || true
+nft delete table inet languard_qos   >/dev/null 2>&1 || true
 
 echo "==> removing state (blocked lists and names)"
 rm -rf /etc/languard

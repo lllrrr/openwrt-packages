@@ -2,6 +2,10 @@
 
 [English](README.en.md) | **中文**
 
+<!-- release-version:start -->
+当前版本：[v1.3.17-3](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
+<!-- release-version:end -->
+
 OpenWrt LuCI 插件，用于在双路由器（多级 NAT）网络环境中，将下游路由器的 UPnP 端口映射接力穿透上游 NAT。映射由插件直接写入自有 nftables DNAT 链；OpenClash 规则不参与 DNAT。
 
 ## 它做了什么
@@ -36,6 +40,13 @@ make package/luci-app-upnp-nat-relay/compile V=s
 **方式二：从 [Releases](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases) 下载预编译包**
 
 每次推送到 main 分支，CI 会自动构建 `.ipk`（opkg）和 `.apk`（apk）两种格式的包。
+
+<!-- release-download:start -->
+- [Release 页面](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
+- IPK：[luci-app-upnp-nat-relay_1.3.17-r3_all.ipk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay_1.3.17-r3_all.ipk)
+- APK：[luci-app-upnp-nat-relay-1.3.17-r3.apk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay-1.3.17-r3.apk)
+- 校验：[sha256sums.txt](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/sha256sums.txt)
+<!-- release-download:end -->
 
 ### 安装
 

@@ -10,8 +10,6 @@
 return view.extend({
 	_autoRefresh: true,
 	_source: 'file',
-	_cat: 'all',
-	_search: '',
 	_root: null,
 
 	load: function() { return api.getLogs(); },
@@ -44,14 +42,6 @@ return view.extend({
 		});
 	},
 
-	_filter: function(data) {
-		var self = this, kw = (this._search || '').trim().toLowerCase();
-		return ((this._source === 'file' ? data.entries : data.syslog) || []).filter(function(it) {
-			return (self._cat === 'all' || it.cat === self._cat) &&
-				(!kw || (String(it.msg || '') + ' ' + String(it.tag || '') + ' ' + String(it.ts || '')).toLowerCase().indexOf(kw) !== -1);
-		});
-	},
-
 	_plain: function(items) {
 		return items.map(function(it) {
 			return '[' + (it.ts || '') + '] [' + String(it.level || 'info').toUpperCase() + '] [' + (it.tag || 'WGFast') + '] ' + (it.msg || '');
@@ -67,8 +57,6 @@ return view.extend({
 		var path = data.path || '/tmp/wgfast.log', maxLines = Number(data.max_lines || 500);
 		var monOn = data.monitor_enabled !== false, errCnt = Number(data.error_count || 0);
 		var rawList = (this._source === 'file' ? data.entries : data.syslog) || [];
-		var keepFocus = document.activeElement && document.activeElement.id === 'wgfast-log-search';
-		var sel = keepFocus ? document.activeElement.selectionStart : null;
 		function rerender() { self._renderContent(root, data); }
 
 		function kpi(label, val, sub, valStyle, subStyle) {
@@ -84,7 +72,7 @@ return view.extend({
 			api.makePageHead(_('WGFast — Runtime & Connection Logs'),
 				_('Standalone RAM log file records operations, errors, and peer link changes without wearing Flash; switch to view OpenWrt interface logs (logread) anytime.')),
 			E('div', { 'class': 'wgfast-actions' }, [
-				E('span', { 'class': 'wgfast-badge ' + (self._autoRefresh ? 'wgfast-badge-ok' : 'wgfast-badge-muted') },
+				E('span', { 'class': 'wgfast-badge' + (self._autoRefresh ? ' wgfast-badge-ok' : '') },
 					self._autoRefresh ? _('Auto Refresh: 5s') : _('Auto Refresh Paused')),
 				E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary', 'click': function() { self._autoRefresh = !self._autoRefresh; rerender(); } },
 					self._autoRefresh ? _('Pause Refresh') : _('Resume Refresh')),
@@ -93,11 +81,11 @@ return view.extend({
 		]));
 
 		root.appendChild(E('div', { 'class': 'wgfast-kpi-grid' }, [
-			kpi(_('Current Log File'), path, _('RAM directory · Zero Flash wear'), 'font-size:15px;font-family:var(--wg-mono);', 'color:var(--wg-good);font-weight:500;'),
-			kpi(_('Entries / Max Lines'), Number(data.line_count || 0) + ' / ' + maxLines, _('%s (auto-trimmed)').format(api.formatBytes(data.size_bytes || 0)), 'font-size:18px;'),
-			kpi(_('Errors / Warnings'), errCnt + ' / ' + Number(data.warn_count || 0), _('WGFast standalone log only'), 'font-size:18px;color:' + (errCnt > 0 ? 'var(--wg-err)' : 'var(--wg-text)') + ';'),
+			kpi(_('Current Log File'), path, _('RAM directory · Zero Flash wear'), null, 'color:var(--wg-good);font-weight:500;'),
+			kpi(_('Entries / Max Lines'), Number(data.line_count || 0) + ' / ' + maxLines, _('%s (auto-trimmed)').format(api.formatBytes(data.size_bytes || 0))),
+			kpi(_('Errors / Warnings'), errCnt + ' / ' + Number(data.warn_count || 0), _('WGFast standalone log only'), 'color:' + (errCnt > 0 ? 'var(--wg-err)' : 'var(--wg-text)') + ';'),
 			kpi(_('Peer Link Monitor'), monOn ? _('Enabled') : _('Disabled'), monOn ? _('Checks handshake every 60s') : _('Operations & errors only'),
-				'font-size:18px;color:' + (monOn ? 'var(--wg-good)' : 'var(--wg-muted)') + ';')
+				'color:' + (monOn ? 'var(--wg-good)' : 'var(--wg-muted)') + ';')
 		]));
 
 		var maxOpts = [
@@ -126,7 +114,7 @@ return view.extend({
 				E('div', { 'class': 'wgfast-option-strip', 'style': 'padding:8px 12px;' }, [
 					E('div', { 'style': 'min-width:0;' }, [
 						E('div', { 'class': 'wgfast-option-strip-title', 'style': 'font-size:12.5px;' }, _('Monitor Peer Status')),
-						E('div', { 'class': 'wgfast-option-strip-desc', 'style': 'font-size:11.5px;' }, _('Checks handshake every 60s'))
+						E('div', { 'class': 'wgfast-option-strip-desc' }, _('Checks handshake every 60s'))
 					]),
 					monToggle
 				])
@@ -147,63 +135,41 @@ return view.extend({
 			])
 		], { badge: E('span', { 'class': 'wgfast-badge wgfast-badge-info' }, _('RAM Only · Fixed Path')) }));
 
-		var searchIn = E('input', {
-			'id': 'wgfast-log-search', 'type': 'text', 'class': 'wgfast-input',
-			'value': self._search, 'placeholder': _('Filter by peer name, IP, or keyword...'), 'style': 'width:100%;max-width:340px;'
-		});
-		var listBox = E('pre', { 'class': 'wgfast-log' }), summaryEl = E('span', { 'class': 'wgfast-hint' });
-
-		function drawRows() {
-			var cur = self._filter(data);
-			listBox.textContent = cur.length ? self._plain(cur) : _('No log entries match the current filter');
-			summaryEl.textContent = _('Showing %d / %d entries (newest first)').format(cur.length, rawList.length);
-		}
-		searchIn.addEventListener('input', function() { self._search = searchIn.value; drawRows(); });
-		drawRows();
+		var listBox = E('pre', { 'class': 'wgfast-log' }, rawList.length ? self._plain(rawList) : _('No log entries yet'));
 
 		var rightBtns = [
-			E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary', 'style': 'height:32px;', 'click': function() { api.copyText(self._plain(self._filter(data))); } }, _('Copy')),
-			E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary', 'style': 'height:32px;', 'click': function() { api.downloadFile('wgfast-' + self._source + '.log', self._plain(self._filter(data)) + '\n'); } }, _('Download .log'))
+			E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary wgfast-btn-sm', 'click': function() { api.copyText(self._plain(rawList)); } }, _('Copy')),
+			E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary wgfast-btn-sm', 'click': function() { api.downloadFile('wgfast-' + self._source + '.log', self._plain(rawList) + '\n'); } }, _('Download .log'))
 		];
 		if (self._source === 'file') {
 			rightBtns.push(E('button', {
-				'type': 'button', 'class': 'wgfast-btn-danger', 'style': 'height:32px;',
+				'type': 'button', 'class': 'wgfast-btn-danger wgfast-btn-sm',
 				'click': function() {
-					if (!confirm(_('Clear WGFast standalone log (/tmp/wgfast.log)? System log is not affected.'))) return;
-					api.clearLogs().then(function(r) {
-						if (r && r.ok) { ui.addNotification(null, E('p', _('WGFast log cleared')), 'info'); self._reload(root); }
-						else ui.addNotification(null, E('p', (r && r.error) || _('Operation failed')), 'error');
-					}).catch(function(err) { ui.addNotification(null, E('p', err.message || String(err)), 'error'); });
+					api.confirmModal(_('Clear Log'), _('Clear WGFast standalone log (/tmp/wgfast.log)? System log is not affected.'), _('Clear Log'), function() {
+						api.clearLogs().then(function(r) {
+							if (r && r.ok) { ui.addNotification(null, E('p', _('WGFast log cleared')), 'info'); self._reload(root); }
+							else ui.addNotification(null, E('p', (r && r.error) || _('Operation failed')), 'error');
+						}).catch(function(err) { ui.addNotification(null, E('p', err.message || String(err)), 'error'); });
+					});
 				}
 			}, _('Clear Log')));
 		}
 
 		root.appendChild(api.makeCard(_('Log Details'), [
-			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' }, [
-				E('div', { 'class': 'wgfast-chips', 'style': 'margin:0;' }, [
-					['all', _('All')], ['conn', _('Connections')], ['op', _('Operations')], ['warn', _('Warnings')], ['err', _('Errors')]
-				].map(function(d) { return self._chip(d[1], self._cat === d[0], function() { self._cat = d[0]; rerender(); }); })),
-				E('div', { 'style': 'flex:1 1 220px;max-width:340px;' }, searchIn)
-			]),
 			listBox,
 			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;' }, [
-				summaryEl,
+				E('span', { 'class': 'wgfast-hint' }, _('%d entries (newest first)').format(rawList.length)),
 				E('span', { 'class': 'wgfast-hint' }, [
 					_('Source: '), E('code', { 'class': 'wgfast-inline-code' }, self._source === 'file' ? path : 'logread'), ' · ',
 					self._source === 'file' ? _('WGFast events & state changes only') : _('Read-only system interface log')
 				])
 			])
 		], {
-			badge: E('div', { 'class': 'wgfast-chips', 'style': 'margin:0;' }, [
+			badge: E('div', { 'class': 'wgfast-chips' }, [
 				self._chip(_('WGFast Log (wgfast.log)'), self._source === 'file', function() { self._source = 'file'; rerender(); }),
 				self._chip(_('System Interface Log (logread)'), self._source === 'syslog', function() { self._source = 'syslog'; rerender(); })
 			]),
 			right: E('div', { 'class': 'wgfast-actions' }, rightBtns)
 		}));
-
-		if (keepFocus && sel != null) {
-			searchIn.focus();
-			try { searchIn.setSelectionRange(sel, sel); } catch (e) {}
-		}
 	}
 });

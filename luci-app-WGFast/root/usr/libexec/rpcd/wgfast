@@ -181,6 +181,23 @@ ip_to_network_cidr() {
 	echo "$(( $1 & $(octet_mask "$b1") )).$(( $2 & $(octet_mask "$b2") )).$(( $3 & $(octet_mask "$b3") )).$(( $4 & $(octet_mask "$b4") ))/$pfx"
 }
 normalize_cidr() { ip_to_network_cidr "${1%/*}" "${1#*/}"; }
+ip_in_cidr() {
+	local ip="$1" cidr="$2" pfx="${2#*/}"
+	[ "$(ip_to_network_cidr "$ip" "$pfx")" = "$(normalize_cidr "$cidr")" ]
+}
+cidrs_overlap() {
+	local a="$1" b="$2" pa="${1#*/}" pb="${2#*/}" mp
+	mp="$pa"; [ "$pb" -lt "$mp" ] && mp="$pb"
+	[ "$(ip_to_network_cidr "${a%/*}" "$mp")" = "$(ip_to_network_cidr "${b%/*}" "$mp")" ]
+}
+format_endpoint() {
+	local host="$1" port="$2"
+	case "$host" in
+		\[*\]) printf '%s:%s' "$host" "$port" ;;
+		*:*) printf '[%s]:%s' "$host" "$port" ;;
+		*) printf '%s:%s' "$host" "$port" ;;
+	esac
+}
 is_ip_used() { local u; for u in $2; do [ "$u" = "$1" ] && return 0; done; return 1; }
 
 next_free_ip() {
@@ -283,14 +300,12 @@ clear_wgfast_snat_rules() {
 scan_dropbear_direct() {
 	local secs s
 	DB_DIRECT_LIST=""
-	DB_FIRST_SEC=""
 	DB_FIRST_PORT=""
 	secs="$(uci -q show dropbear 2>/dev/null | sed -n 's/^dropbear\.\([^.=]*\)=dropbear$/\1/p')"
 	for s in $secs; do
 		[ "$(uci_get "dropbear.$s.enable")" = "0" ] && continue
 		if [ "$(uci_get "dropbear.$s.DirectInterface")" = "lan" ]; then
 			DB_DIRECT_LIST="${DB_DIRECT_LIST:+$DB_DIRECT_LIST }$s"
-			[ -n "$DB_FIRST_SEC" ] || DB_FIRST_SEC="$s"
 			[ -n "$DB_FIRST_PORT" ] || DB_FIRST_PORT="$(uci_get "dropbear.$s.Port")"
 			[ -n "$DB_FIRST_PORT" ] || DB_FIRST_PORT="22"
 		fi
@@ -416,7 +431,6 @@ build_health_object() {
 	json_add_boolean "wg_up" "$wg_up"
 	json_add_boolean "dropbear_direct_lan" "$db_direct"
 	json_add_string "dropbear_port" "$DB_FIRST_PORT"
-	json_add_string "dropbear_section" "$DB_FIRST_SEC"
 
 	json_add_array "snat_rules"
 	for s in $snat_secs; do
@@ -432,14 +446,14 @@ build_health_object() {
 	json_add_array "issues"
 	if [ -n "$TARGET_IFACE" ]; then
 		[ "$iface_exists" -eq 0 ] && json_add_string "" "WireGuard network interface is missing"
-		[ "$in_lan" -eq 0 ] && json_add_string "" "Interface is not assigned to the lan firewall zone"
+		[ "$in_lan" -eq 0 ] && json_add_string "" "Interface is not in the lan firewall zone"
 		if [ "$ROLE" = "server" ]; then
 			[ "$wan_rule" -eq 0 ] && json_add_string "" "WAN inbound UDP rule is missing"
-			[ "$wan_rule" -eq 1 ] && [ "$wan_port_ok" -eq 0 ] && json_add_string "" "WAN inbound UDP rule port does not match listen port"
+			[ "$wan_rule" -eq 1 ] && [ "$wan_port_ok" -eq 0 ] && json_add_string "" "WAN inbound UDP rule port does not match server port"
 			[ "$service_enabled" -eq 1 ] && [ "$wan_rule" -eq 1 ] && [ "$wan_en" -eq 0 ] && json_add_string "" "WAN inbound UDP rule is disabled while service is running"
-			[ "$snat_needed" -eq 1 ] && [ "$snat_exists" -eq 0 ] && json_add_string "" "SNAT rule for tunnel-to-spoke routing is missing"
+			[ "$snat_needed" -eq 1 ] && [ "$snat_exists" -eq 0 ] && json_add_string "" "SNAT rule for tunnel-to-spoke-LAN access is missing"
 		fi
-		[ "$service_enabled" -eq 1 ] && [ "$wg_up" -eq 0 ] && json_add_string "" "WireGuard interface is currently down"
+		[ "$service_enabled" -eq 1 ] && [ "$wg_up" -eq 0 ] && json_add_string "" "WireGuard interface is not currently up"
 		[ "$db_direct" -eq 1 ] && json_add_string "" "Dropbear uses DirectInterface='lan' (port ${DB_FIRST_PORT:-22}), which blocks SSH over WireGuard"
 	fi
 	json_close_array
@@ -492,8 +506,6 @@ cmd_get_overview() {
 		json_add_int "keepalive" "$(uci_get "wgfast.$s.keepalive" || echo 25)"
 		[ -n "$(uci_get "wgfast.$s.private_key")" ] && json_add_boolean "has_private_key" 1 || json_add_boolean "has_private_key" 0
 		json_add_string "public_key" "$(uci_get "wgfast.$s.public_key")"
-		[ -n "$(uci_get "wgfast.$s.preshared_key")" ] && json_add_boolean "has_psk" 1 || json_add_boolean "has_psk" 0
-		json_add_string "created_at" "$(uci_get "wgfast.$s.created_at")"
 		json_add_list_items "lan_subnets" "$(uci_get "wgfast.$s.lan_subnets")"
 		json_close_object
 	done
@@ -621,6 +633,7 @@ cmd_add_peer() {
 	for s in $(peer_secs); do ep="$(uci_get "wgfast.$s.tunnel_ip")"; [ -n "$ep" ] && used="$used $ep"; done
 	if [ -n "$tip" ]; then
 		tip="${tip%/*}"; is_valid_ipv4 "$tip" || json_err "Invalid peer tunnel IPv4 address"
+		ip_in_cidr "$tip" "$srv_cidr" || json_err "Tunnel IP $tip is outside tunnel subnet $srv_cidr"
 		is_ip_used "$tip" "$used" && json_err "Tunnel IP $tip is already in use"
 	else
 		tip="$(next_free_ip "$srv_cidr" "$used")" || json_err "No free IP available in tunnel subnet $srv_cidr"
@@ -634,7 +647,6 @@ cmd_add_peer() {
 	uci set "wgfast.${id}.private_key=${KEY_PRIV}"; uci set "wgfast.${id}.public_key=${KEY_PUB}"
 	uci set "wgfast.${id}.preshared_key=${KEY_PSK}"; uci set "wgfast.${id}.full_tunnel=${full_tunnel}"
 	uci set "wgfast.${id}.keepalive=${keepalive}"
-	uci set "wgfast.${id}.created_at=$(date +%Y-%m-%d\ %H:%M 2>/dev/null || echo '')"
 	for n in $valid_nets; do uci add_list "wgfast.${id}.lan_subnets=${n}"; done
 
 	sync_network_peer "$srv_iface" "$id"; sync_server_firewall; commit_and_reload "$srv_iface"
@@ -706,7 +718,7 @@ MTU = ${srv_mtu:-1420}
 [Peer]
 PublicKey = ${srv_pub}
 PresharedKey = ${p_psk}
-Endpoint = ${ep_host:-YOUR_DDNS_HOST}:${srv_port}
+Endpoint = $(format_endpoint "${ep_host:-YOUR_DDNS_HOST}" "$srv_port")
 AllowedIPs = ${allowed_csv}
 PersistentKeepalive = ${p_ka}"
 
@@ -769,7 +781,7 @@ cmd_import_client() {
 
 	uci -q delete wgfast.client 2>/dev/null || true
 	uci set wgfast.client=client
-	uci set "wgfast.client.iface=${iface}"; uci set "wgfast.client.server_endpoint=${ep_host}:${ep_port}"
+	uci set "wgfast.client.iface=${iface}"; uci set "wgfast.client.server_endpoint=$(format_endpoint "$ep_host" "$ep_port")"
 	uci set "wgfast.client.client_ip=${addr}"; uci set "wgfast.client.server_public_key=${server_pub}"
 	uci set "wgfast.client.client_public_key=${client_pub}"; uci set "wgfast.client.keepalive=${keepalive}"
 	[ -n "$peer_name" ] && uci set "wgfast.client.peer_name=${peer_name}"
@@ -791,7 +803,7 @@ cmd_import_client() {
 
 	lan_zone_add_iface "$iface" || json_err "Could not locate 'lan' firewall zone"
 	commit_and_reload "$iface"
-	wgf_log info op "Import Client" "Imported client ${iface} (${addr}) -> ${ep_host}:${ep_port}"
+	wgf_log info op "Import Client" "Imported client ${iface} (${addr}) -> $(format_endpoint "$ep_host" "$ep_port")"
 
 	json_init; json_add_boolean "ok" 1; json_add_string "iface" "$iface"
 	json_add_object "return_payload"
@@ -809,17 +821,20 @@ cmd_apply_return_code() {
 	valid_nets="$(normalize_cidrs_or_err "$(json_read_list lan_subnets)" "LAN subnet")"
 	[ -n "$valid_nets" ] || json_err "No LAN subnets found in return code"
 
-	srv_nets="$(uci_get wgfast.server.lan_subnets)"
-	for n in $valid_nets; do
-		for sn in $srv_nets; do
-			[ "$n" = "$sn" ] && json_err "Client LAN subnet $n overlaps with the server LAN subnet! Change one router's LAN subnet first."
-		done
-	done
-
 	for s in $(peer_secs); do
 		[ "$(uci_get "wgfast.${s}.public_key")" = "$pubkey" ] && { matched="$s"; break; }
 	done
 	[ -n "$matched" ] || json_err "No matching peer found for that return code public key"
+
+	srv_nets="$(uci_get wgfast.server.lan_subnets)"
+	for n in $valid_nets; do
+		for sn in $srv_nets; do
+			cidrs_overlap "$n" "$sn" && json_err "Client LAN subnet $n overlaps with the server LAN subnet ($sn)! Change one router's LAN subnet first."
+		done
+		for sn in $(collect_all_router_lan_subnets "$matched"); do
+			cidrs_overlap "$n" "$sn" && json_err "Client LAN subnet $n overlaps with another remote router LAN subnet ($sn)!"
+		done
+	done
 
 	uci set "wgfast.${matched}.type=router"
 	uci -q delete "wgfast.${matched}.lan_subnets" 2>/dev/null || true
@@ -938,13 +953,15 @@ cmd_fix_dropbear_direct() {
 add_log_obj() {
 	json_add_object ""
 	json_add_string "ts" "$1"; json_add_string "level" "${2:-info}"
-	json_add_string "cat" "${3:-op}"; json_add_string "tag" "${4:-WGFast}"; json_add_string "msg" "$5"
+	json_add_string "tag" "${3:-WGFast}"; json_add_string "msg" "$4"
 	json_close_object
 }
 
 cmd_get_logs() {
 	active_role
-	local max_lines mon_en lc=0 sb=0 ec=0 wc=0 tmp_r="/tmp/.wgf_log_r.$$" tmp_s="/tmp/.wgf_sys_r.$$" ts lvl cat tag msg line pat
+	local max_lines mon_en lc=0 sb=0 ec=0 wc=0 ts lvl _cat tag msg line pat
+	tmp_r="/tmp/.wgf_log_r.$$"; tmp_s="/tmp/.wgf_sys_r.$$"
+	trap 'rm -f "$tmp_r" "$tmp_s"' EXIT INT TERM
 	max_lines="$(wgf_log_max_lines)"; wgf_monitor_enabled && mon_en=1 || mon_en=0
 	: > "$tmp_r"; : > "$tmp_s"
 	if [ -f "$WGF_LOG_FILE" ]; then
@@ -960,10 +977,10 @@ cmd_get_logs() {
 	json_add_int "max_lines" "$max_lines"; json_add_boolean "monitor_enabled" "$mon_en"
 	json_add_int "line_count" "$lc"; json_add_int "size_bytes" "$sb"
 	json_add_array "entries"
-	while IFS="$TAB" read -r ts lvl cat tag msg; do
+	while IFS="$TAB" read -r ts lvl _cat tag msg; do
 		[ -n "$ts" ] && [ -n "$msg" ] || continue
 		[ "$lvl" = "err" ] && ec=$((ec + 1)); [ "$lvl" = "warn" ] && wc=$((wc + 1))
-		add_log_obj "$ts" "$lvl" "$cat" "$tag" "$msg"
+		add_log_obj "$ts" "$lvl" "$tag" "$msg"
 	done < "$tmp_r"
 	json_close_array
 	json_add_int "error_count" "$ec"; json_add_int "warn_count" "$wc"
@@ -971,13 +988,13 @@ cmd_get_logs() {
 	while IFS= read -r line; do
 		[ -n "$line" ] || continue
 		ts="$(printf '%s' "$line" | awk '{print $1" "$2" "$3" "$4}')"; msg="$(printf '%s' "$line" | cut -d' ' -f5-)"
-		lvl="info"; cat="op"; tag="system"
-		case "$line" in *err*|*ERR*|*fail*|*FAIL*|*error*|*Error*) lvl="err"; cat="err" ;; *warn*|*WARN*|*timeout*|*unable*|*Unable*) lvl="warn"; cat="warn" ;; esac
+		lvl="info"; tag="system"
+		case "$line" in *err*|*ERR*|*fail*|*FAIL*|*error*|*Error*) lvl="err" ;; *warn*|*WARN*|*timeout*|*unable*|*Unable*) lvl="warn" ;; esac
 		case "$line" in *netifd*) tag="netifd" ;; *fw4*|*firewall*) tag="fw4" ;; *wgfast*) tag="wgfast" ;; *wireguard*) tag="wireguard" ;; *"$TARGET_IFACE"*) [ -n "$TARGET_IFACE" ] && tag="$TARGET_IFACE" ;; esac
-		add_log_obj "$ts" "$lvl" "$cat" "$tag" "${msg:-$line}"
+		add_log_obj "$ts" "$lvl" "$tag" "${msg:-$line}"
 	done < "$tmp_s"
 	json_close_array
-	rm -f "$tmp_r" "$tmp_s"; json_dump
+	rm -f "$tmp_r" "$tmp_s"; trap - EXIT INT TERM; json_dump
 }
 
 cmd_set_log_settings() {

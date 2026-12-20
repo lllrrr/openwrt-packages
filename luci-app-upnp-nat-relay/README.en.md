@@ -2,6 +2,10 @@
 
 **English** | [中文](README.md)
 
+<!-- release-version:start -->
+Current version: [v1.3.17-3](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
+<!-- release-version:end -->
+
 OpenWrt LuCI plugin for relaying downstream router UPnP mappings through upstream NAT. The relay writes DNAT directly to its own nftables chain; OpenClash rules do not participate in DNAT.
 
 ## What It Does
@@ -36,6 +40,13 @@ make package/luci-app-upnp-nat-relay/compile V=s
 **Method 2: Download pre-built from [Releases](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases)**
 
 CI automatically builds both `.ipk` (opkg) and `.apk` (apk) format packages on every push to main.
+
+<!-- release-download:start -->
+- [Release page](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
+- IPK: [luci-app-upnp-nat-relay_1.3.17-r3_all.ipk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay_1.3.17-r3_all.ipk)
+- APK: [luci-app-upnp-nat-relay-1.3.17-r3.apk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay-1.3.17-r3.apk)
+- Checksums: [sha256sums.txt](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/sha256sums.txt)
+<!-- release-download:end -->
 
 ### Install
 

@@ -71,15 +71,13 @@ return view.extend({
 
 	_confirmStop: function(root, iface) {
 		var self = this;
-		ui.showModal(_('Confirm Stop WGFast Service?'), [
-			E('p', _('This will run ifdown %s and set disabled=1 (stays stopped after reboot). For server mode, Allow-WGFast-%s will also be disabled. All keys, settings, and peers are preserved.').format(iface, iface)),
-			E('div', { 'class': 'wgfast-warn-box' },
-				_('Note: If you are currently accessing this router through the WireGuard tunnel, stopping the service will disconnect your session immediately.')),
-			E('div', { 'class': 'wgfast-actions', 'style': 'justify-content:flex-end;margin-top:12px;' }, [
-				E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary', 'click': ui.hideModal }, _('Cancel')),
-				E('button', { 'type': 'button', 'class': 'wgfast-btn-danger', 'click': function() { ui.hideModal(); self._setServiceState(root, 0); } }, _('Confirm Stop'))
-			])
-		]);
+		api.confirmModal(
+			_('Confirm Stop WGFast Service?'),
+			_('This will run ifdown %s and set disabled=1 (stays stopped after reboot). For server mode, Allow-WGFast-%s will also be disabled. All keys, settings, and peers are preserved.').format(iface, iface),
+			_('Confirm Stop'),
+			function() { self._setServiceState(root, 0); },
+			_('Note: If you are currently accessing this router through the WireGuard tunnel, stopping the service will disconnect your session immediately.')
+		);
 	},
 
 	_renderOnboarding: function(root) {
@@ -88,7 +86,7 @@ return view.extend({
 				E('div', {}, [
 					E('div', { 'class': 'wgfast-onboard-card-top' }, [
 						E('div', { 'class': 'wgfast-onboard-card-title', 'style': 'margin:0;' }, title),
-						E('span', { 'class': 'wgfast-badge ' + badgeCls }, badgeText)
+						E('span', { 'class': badgeCls ? ('wgfast-badge ' + badgeCls) : 'wgfast-badge' }, badgeText)
 					]),
 					E('p', { 'class': 'wgfast-onboard-card-desc' }, desc)
 				]),
@@ -105,7 +103,7 @@ return view.extend({
 					_('Main Router (Server)'),
 					_('Best for a router with a public IP or DDNS. Opens the UDP port and exports one-click profiles for remote routers and phones.'),
 					_('Configure Server'), 'wgfast-btn-primary'),
-				roleCard('client', _('One-Click Import'), 'wgfast-badge-muted',
+				roleCard('client', _('One-Click Import'), '',
 					_('Remote Router (Client)'),
 					_('Paste a wgfast1: pairing code or upload a .conf file to configure the tunnel and bind it to the lan zone automatically.'),
 					_('Import Configuration'), 'wgfast-btn-secondary')
@@ -148,8 +146,8 @@ return view.extend({
 				E('div', { 'class': 'wgfast-hero-badges' }, [
 					E('span', { 'class': 'wgfast-badge ' + (serviceRunning ? 'wgfast-badge-ok' : 'wgfast-badge-warn') },
 						serviceRunning ? _('Running') : _('Stopped (Config Preserved)')),
-					E('span', { 'class': 'wgfast-badge wgfast-badge-muted' }, isServer ? _('Main Router · Server') : _('Remote Router · Client')),
-					E('span', { 'class': 'wgfast-badge wgfast-badge-muted' }, (det.fw_version || 'firewall').toUpperCase())
+					E('span', { 'class': 'wgfast-badge' }, isServer ? _('Main Router · Server') : _('Remote Router · Client')),
+					E('span', { 'class': 'wgfast-badge' }, (det.fw_version || 'firewall').toUpperCase())
 				]),
 				E('div', { 'class': 'wgfast-hero-summary' }, summary)
 			]),
@@ -182,7 +180,7 @@ return view.extend({
 		var nowSec = Math.floor(Date.now() / 1000), totalRx = 0, totalTx = 0;
 		live.forEach(function(lp) { totalRx += Number(lp.rx_bytes || 0); totalTx += Number(lp.tx_bytes || 0); });
 
-		var kpi1Label, kpi1Val, kpi1Sub;
+		var kpi1Label, kpi1Val, kpi1Sub, kpi1Style = null;
 		if (isServer) {
 			var enPeers = peers.filter(function(p) { return p.enabled !== false; });
 			var onlineCnt = serviceRunning ? enPeers.filter(function(p) {
@@ -195,9 +193,12 @@ return view.extend({
 		} else {
 			var slp = liveMap[cli.server_public_key];
 			var shs = slp ? Number(slp.latest_handshake || 0) : 0;
+			var cliConnected = serviceRunning && shs > 0 && (nowSec - shs) < 180;
 			kpi1Label = _('Server Connection');
-			kpi1Val = !serviceRunning ? _('Stopped') : ((shs > 0 && (nowSec - shs) < 180) ? _('Connected') : _('Waiting'));
+			kpi1Val = !serviceRunning ? _('Stopped') : (cliConnected ? _('Connected') : _('Waiting'));
 			kpi1Sub = serviceRunning ? api.formatHandshake(shs) : _('Service is stopped');
+			if (cliConnected)
+				kpi1Style = 'color:var(--wg-good);';
 		}
 
 		var snatRules = h.snat_rules || [];
@@ -211,20 +212,20 @@ return view.extend({
 		function kpi(label, val, sub, valStyle) {
 			return E('div', { 'class': 'wgfast-kpi' }, [
 				E('div', { 'class': 'wgfast-kpi-label' }, label),
-				E('div', { 'class': 'wgfast-kpi-value', 'style': valStyle || null }, val),
+				E('div', { 'class': 'wgfast-kpi-value', 'style': valStyle || null, 'title': val }, val),
 				E('div', { 'class': 'wgfast-kpi-sub' }, sub)
 			]);
 		}
 
 		root.appendChild(E('div', { 'class': 'wgfast-kpi-grid' }, [
-			kpi(kpi1Label, kpi1Val, kpi1Sub),
+			kpi(kpi1Label, kpi1Val, kpi1Sub, kpi1Style),
 			kpi(_('Total Transfer (Rx / Tx)'), api.formatBytes(totalRx) + ' / ' + api.formatBytes(totalTx),
-				serviceRunning ? (self._autoRefresh ? _('Synced every 5 seconds') : _('Auto refresh paused')) : _('Service stopped'), 'font-size:16px;'),
+				serviceRunning ? (self._autoRefresh ? _('Synced every 5 seconds') : _('Auto refresh paused')) : _('Service stopped')),
 			kpi(isServer ? _('Public Endpoint / Port') : _('Server Endpoint'),
 				isServer ? (srv.endpoint_host || det.wan_ip || _('Not set')) : (cli.server_endpoint || '-'),
 				isServer ? (!serviceRunning ? _('UDP %d · Closed while stopped').format(srv.port || 51828)
 					: (wanOk ? _('UDP %d · WAN allowed').format(srv.port || 51828) : _('UDP %d · Rule issue').format(srv.port || 51828)))
-					: _('Keepalive: %ds').format(cli.keepalive || 25), 'font-size:15px;font-family:var(--wg-mono);'),
+					: _('Keepalive: %ds').format(cli.keepalive || 25)),
 			kpi(_('Firewall Health'), okCnt + ' / ' + hList.length + ' ' + (okCnt === hList.length ? _('OK') : _('Issue')),
 				okCnt === hList.length ? _('lan zone · rules · tunnel') : (dbDirect ? _('Check SSH / firewall warnings') : _('Click "Repair Firewall"')))
 		]));

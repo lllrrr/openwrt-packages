@@ -57,6 +57,8 @@ var callDashboard = common.callDashboard;
 var callTrend = common.callTrend;
 var callPanicState = common.callPanicState;
 var callPanic = common.callPanic;
+var callIpv6Get = common.callIpv6Get;
+var callIpv6Set = common.callIpv6Set;
 var callKnownAdd = common.callKnownAdd;
 var callKnownList = common.callKnownList;
 var callWlList = common.callWlList;
@@ -1833,6 +1835,56 @@ return view.extend({
 		}).finally(function () { btn.disabled = false; });
 	},
 
+	refreshIpv6: function () {
+		var self = this;
+		return callIpv6Get().then(function (res) {
+			self.ipv6 = res || { enabled: false, wan_ip6: '' };
+			self.renderIpv6();
+		}).catch(function () {});
+	},
+
+	renderIpv6: function () {
+		var box = document.getElementById('cb-ipv6-body');
+		if (!box) return;
+		var self = this;
+		var d = this.ipv6 || { enabled: false, wan_ip6: '' };
+		var on = !!d.enabled;
+		var dot = document.getElementById('cb-ipv6-dot');
+		if (dot) dot.style.background = on ? 'var(--success)' : 'var(--muted)';
+		box.innerHTML = '';
+		box.appendChild(E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap' }, [
+			E('div', {}, [
+				E('div', { 'style': 'font-weight:600;color:' + (on ? 'var(--success)' : 'var(--muted)') },
+					on ? ('已开启' + (d.wan_ip6 ? ' · WAN: ' + d.wan_ip6 : '（获取前缀中…）')) : '已关闭（纯 IPv4 模式）'),
+				E('div', { 'class': 'cb-card-hint', 'style': 'margin-top:.3rem' },
+					'一键开关 WAN IPv6 与内网 DHCPv6 / RA；开启前自动确保 WAN 转发策略为 REJECT，防止内网设备裸露公网。')
+			]),
+			E('div', { 'class': 'cb-actions' }, [
+				on
+					? E('button', { 'class': 'cb-btn',
+						'click': function (ev) { self.handleIpv6(false, ev); } }, '关闭 IPv6')
+					: E('button', { 'class': 'cb-btn cb-btn-primary',
+						'click': function (ev) { self.handleIpv6(true, ev); } }, '开启 IPv6')
+			])
+		]));
+	},
+
+	handleIpv6: function (on, ev) {
+		var self = this;
+		var btn = ev.currentTarget;
+		btn.disabled = true;
+		return callIpv6Set(on ? '1' : '0').then(function (res) {
+			if (res && res.success === false) throw new Error(res.error || _('Failed'));
+			ui.addNotification(null, E('p', {}, on
+				? 'IPv6 已开启（正在向运营商获取前缀…）'
+				: 'IPv6 已彻底关闭'), 'info');
+			window.setTimeout(function () { self.refreshIpv6(); }, 2500);
+			return self.refreshIpv6();
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		}).finally(function () { btn.disabled = false; });
+	},
+
 	handleAccept: function (dev, ev) {
 		var self = this;
 		var btn = ev.currentTarget;
@@ -2983,7 +3035,7 @@ return view.extend({
 		logs: [ 'logs' ],
 		tags: [ 'tags' ],
 		socks: [ 'socks' ],
-		settings: [ 'auto', 'notify', 'health', 'backup' ]
+		settings: [ 'ipv6', 'auto', 'notify', 'health', 'backup' ]
 	},
 
 	switchTab: function (name) {
@@ -3024,7 +3076,7 @@ return view.extend({
 		if (name === 'logs') return this.refreshLogs();
 		if (name === 'settings') {
 			var self2 = this;
-			return Promise.all([ this.refreshAuto(), this.refreshNotify(), this.refreshHealth() ])
+			return Promise.all([ this.refreshIpv6(), this.refreshAuto(), this.refreshNotify(), this.refreshHealth() ])
 				.then(function () { return self2.refreshProxies(); });
 		}
 	},
@@ -3221,6 +3273,19 @@ return view.extend({
 			}
 			return btn;
 		};
+
+		var ipv6Pane = E('div', {
+			'class': 'cb-pane',
+			'id': 'cb-pane-ipv6'
+		}, [
+			E('div', { 'class': 'cb-card' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot', 'id': 'cb-ipv6-dot' }),
+					E('span', {}, 'IPv6 网络开关')
+				]),
+				E('div', { 'class': 'cb-card-body', 'id': 'cb-ipv6-body' })
+			])
+		]);
 
 		var autoPane = E('div', {
 			'class': 'cb-pane',
@@ -4046,6 +4111,7 @@ E('div', { 'class': 'cb-card' }, [
 			ipsPane,
 			appsPane,
 			feedsPane,
+			ipv6Pane,
 			autoPane,
 			backupPane,
 			logsPane,

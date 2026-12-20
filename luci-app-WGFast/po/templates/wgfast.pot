@@ -10,9 +10,6 @@ msgstr ""
 msgid "Client Import"
 msgstr ""
 
-msgid "Status & Firewall"
-msgstr ""
-
 msgid "WGFast — WireGuard Server & Peers"
 msgstr ""
 
@@ -23,9 +20,6 @@ msgid "Warning: wireguard-tools (wg) is not detected on this router. Please inst
 msgstr ""
 
 msgid "Server Configuration"
-msgstr ""
-
-msgid "Active"
 msgstr ""
 
 msgid "Not Initialized"
@@ -128,9 +122,6 @@ msgid "Tunnel IP"
 msgstr ""
 
 msgid "Remote LAN / Mode"
-msgstr ""
-
-msgid "Handshake"
 msgstr ""
 
 msgid "Actions"
@@ -403,15 +394,6 @@ msgstr ""
 msgid "Remove Client"
 msgstr ""
 
-msgid "WGFast — Status & Firewall Health"
-msgstr ""
-
-msgid "Firewall & Interface Check"
-msgstr ""
-
-msgid "Neither Server nor Client is configured yet."
-msgstr ""
-
 msgid "WireGuard Interface (%s)"
 msgstr ""
 
@@ -436,9 +418,6 @@ msgstr ""
 msgid "SNAT Rule (Tunnel → Spoke LAN)"
 msgstr ""
 
-msgid "Not Needed"
-msgstr ""
-
 msgid "Tunnel Runtime State"
 msgstr ""
 
@@ -454,16 +433,10 @@ msgstr ""
 msgid "Refresh"
 msgstr ""
 
-msgid "One-Click Repair Firewall & Restart Interface"
-msgstr ""
-
 msgid "Firewall rules repaired"
 msgstr ""
 
 msgid "Repair failed"
-msgstr ""
-
-msgid "Live WireGuard Peers"
 msgstr ""
 
 msgid "Peer"
@@ -475,13 +448,7 @@ msgstr ""
 msgid "Allowed IPs"
 msgstr ""
 
-msgid "Latest Handshake"
-msgstr ""
-
 msgid "Transfer (Rx / Tx)"
-msgstr ""
-
-msgid "No active WireGuard peers reported yet."
 msgstr ""
 
 msgid "Never"
@@ -760,9 +727,6 @@ msgstr ""
 msgid "DirectInterface (%s)"
 msgstr ""
 
-msgid "Dropbear DirectInterface Warning: "
-msgstr ""
-
 msgid "Dropbear switched to Interface='lan' and restarted"
 msgstr ""
 
@@ -826,9 +790,6 @@ msgstr ""
 msgid "500 lines (~70 KB, default)"
 msgstr ""
 
-msgid "All"
-msgstr ""
-
 msgid "Checks handshake every 60s"
 msgstr ""
 
@@ -836,9 +797,6 @@ msgid "Clear Log"
 msgstr ""
 
 msgid "Clear WGFast standalone log (/tmp/wgfast.log)? System log is not affected."
-msgstr ""
-
-msgid "Connections"
 msgstr ""
 
 msgid "Copy"
@@ -859,28 +817,13 @@ msgstr ""
 msgid "Entries / Max Lines"
 msgstr ""
 
-msgid "Error"
-msgstr ""
-
-msgid "Errors"
-msgstr ""
-
 msgid "Errors / Warnings"
-msgstr ""
-
-msgid "Filter by peer name, IP, or keyword..."
 msgstr ""
 
 msgid "Fixed RAM path to protect router Flash"
 msgstr ""
 
-msgid "Info"
-msgstr ""
-
 msgid "Interface is not in the lan firewall zone"
-msgstr ""
-
-msgid "Level"
 msgstr ""
 
 msgid "Log Details"
@@ -901,16 +844,7 @@ msgstr ""
 msgid "Max Retained Lines (Auto Rotation)"
 msgstr ""
 
-msgid "Message"
-msgstr ""
-
 msgid "Monitor Peer Status"
-msgstr ""
-
-msgid "No log entries match the current filter"
-msgstr ""
-
-msgid "Operations"
 msgstr ""
 
 msgid "Operations & errors only"
@@ -949,12 +883,6 @@ msgstr ""
 msgid "Save Log Settings"
 msgstr ""
 
-msgid "Showing %d / %d entries (newest first)"
-msgstr ""
-
-msgid "Source / Tag"
-msgstr ""
-
 msgid "Source: "
 msgstr ""
 
@@ -962,9 +890,6 @@ msgid "Standalone RAM log file records operations, errors, and peer link changes
 msgstr ""
 
 msgid "System Interface Log (logread)"
-msgstr ""
-
-msgid "Timestamp"
 msgstr ""
 
 msgid "WAN inbound UDP rule is disabled while service is running"
@@ -991,11 +916,14 @@ msgstr ""
 msgid "WGFast — Runtime & Connection Logs"
 msgstr ""
 
-msgid "Warning"
-msgstr ""
-
-msgid "Warnings"
-msgstr ""
-
 msgid "WireGuard interface is not currently up"
+msgstr ""
+
+msgid "%d entries (newest first)"
+msgstr ""
+
+msgid "No log entries yet"
+msgstr ""
+
+msgid "WireGuard network interface is missing"
 msgstr ""

@@ -814,5 +814,49 @@ assert "wg set wg0 peer SRVPUB1 endpoint hub.example.com:51828" in log, log
 print("PASS: client WAN ifup reloaded wg0 and offline monitor refreshed DDNS endpoint")
 PY
 
+echo "=== 15. CIDR bounds, overlap detection, IPv6 endpoint brackets, and health i18n ==="
+cat > "$WGF_UCI_DB" <<'JSON'
+{
+  "network": {
+    "lan": { ".type": "interface", "ipaddr": "192.168.10.1", "netmask": "255.255.255.0" }
+  },
+  "firewall": {
+    "cfg02dc81": { ".type": "zone", "name": "lan", "network": ["lan"], "input": "ACCEPT", "output": "ACCEPT", "forward": "ACCEPT" }
+  }
+}
+JSON
+call_rpc init_server '{"iface":"wg0","port":52820,"tunnel_cidr":"10.66.66.1/24","endpoint_host":"2001:db8::1","mtu":1420,"auto_snat":1}' > /dev/null
+OOB=$(call_rpc add_peer '{"name":"BadIP","type":"device","tunnel_ip":"10.99.99.5"}')
+OOB="$OOB" python3 -c "import json, os; d=json.loads(os.environ['OOB']); assert d['ok'] is False and 'outside' in d['error'], d; print('PASS: out-of-subnet manual tunnel_ip rejected')"
+PA=$(call_rpc add_peer '{"name":"RouterA","type":"router","lan_subnets":["192.168.20.0/24"]}')
+PB=$(call_rpc add_peer '{"name":"RouterB","type":"router"}')
+PA_ID=$(PA="$PA" python3 -c "import json, os; d=json.loads(os.environ['PA']); assert d['ok'], d; print(d['id'])")
+PB_PUB=$(PB="$PB" python3 -c "import json, os; d=json.loads(os.environ['PB']); assert d['ok'], d; print(d['public_key'])")
+EXP6=$(call_rpc export_peer "{\"id\":\"$PA_ID\"}")
+EXP6="$EXP6" python3 -c "import json, os; d=json.loads(os.environ['EXP6']); assert d['ok'] and 'Endpoint = [2001:db8::1]:52820' in d['conf'], d; print('PASS: bare IPv6 endpoint bracketed in export')"
+SUP=$(call_rpc apply_return_code "{\"pubkey\":\"$PB_PUB\",\"lan_subnets\":[\"192.168.0.0/16\"]}")
+SUP="$SUP" python3 -c "import json, os; d=json.loads(os.environ['SUP']); assert d['ok'] is False and 'server LAN' in d['error'], d; print('PASS: supernet overlapping server LAN rejected')"
+P2P=$(call_rpc apply_return_code "{\"pubkey\":\"$PB_PUB\",\"lan_subnets\":[\"192.168.20.128/25\"]}")
+P2P="$P2P" python3 -c "import json, os; d=json.loads(os.environ['P2P']); assert d['ok'] is False and 'another remote router' in d['error'], d; print('PASS: subnet overlapping another peer LAN rejected')"
+# Delete WAN rule & check health.issues exist in zh_Hans po
+python3 - <<PY
+import json
+db = json.load(open("$WGF_UCI_DB"))
+del db["firewall"]["wgfast_in_wg0"]
+json.dump(db, open("$WGF_UCI_DB", "w"))
+PY
+OV_HI=$(call_rpc get_overview)
+OV_HI="$OV_HI" REPO_DIR="$REPO_DIR" python3 - <<'PY'
+import json, os, re
+issues = json.loads(os.environ["OV_HI"])["health"]["issues"]
+po_text = open(os.path.join(os.environ["REPO_DIR"], "po/zh_Hans/wgfast.po"), encoding="utf-8").read()
+msgids = set(m.replace('\\"', '"') for m in re.findall(r'^msgid "((?:\\.|[^"])*)"$', po_text, re.M))
+for iss in issues:
+    if "DirectInterface" in iss:
+        continue
+    assert iss in msgids, f"Missing zh_Hans translation for health issue: {iss!r}"
+print("PASS: all emitted health.issues match po/zh_Hans/wgfast.po")
+PY
+
 echo ""
-echo "ALL 14 TESTS PASSED!"
+echo "ALL 15 TESTS PASSED!"

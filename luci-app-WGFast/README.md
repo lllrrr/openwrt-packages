@@ -35,7 +35,7 @@
 - 实时显示各对端握手时间、最新端点 IP 与收发流量
 
 ### 4. 日志、监控与 WAN 热插拔
-- **独立内存日志（`/tmp/wgfast.log`）**：零闪存磨损，内置纯 POSIX `sh` 行数轮转（`300` / `500` / `1000` 行）；日志内容与标签统一纯英文，支持切换只读系统接口日志（`logread`）、分类筛选、关键词搜索、复制、下载 `.log`、清空独立日志
+- **独立内存日志（`/tmp/wgfast.log`）**：零闪存磨损，内置纯 POSIX `sh` 行数轮转（`300` / `500` / `1000` 行）；日志内容与标签统一纯英文，支持切换只读系统接口日志（`logread`）、复制、下载 `.log`、清空独立日志
 - **开机自启通断监控（`procd`）**：每 60s 检测对端上线 / 离线 / 端点 IP 变更；客户端离线且使用 DDNS 域名时自动刷新 `endpoint`（180s 冷却防刷 DNS）
 - **WAN 上线热插拔（`95-wgfast`）**：`wan*` / `wwan` `ifup` 时，客户端自动 `ifup` 重解析 DDNS，服务端不打断现有隧道仅记录日志
 
@@ -56,7 +56,7 @@ luci-app-wgfast/
 │   └── wgfast/
 │       ├── api.js                  # RPC 封装、公共组件、编解码与 .conf 解析
 │       ├── qr.js                   # 零依赖纯 JS SVG 二维码生成
-│       └── style.css               # LuCI Bootstrap 浅色风格样式
+│       └── style.css               # flat-card UI 样式（Bootstrap / Argon 浅深双模式）
 ├── po/
 │   ├── templates/wgfast.pot
 │   └── zh_Hans/wgfast.po           # 完整简体中文翻译
@@ -76,7 +76,7 @@ luci-app-wgfast/
 │           ├── luci/menu.d/luci-app-wgfast.json
 │           └── rpcd/acl.d/luci-app-wgfast.json
 └── tests/
-    └── test_wgfast.sh              # 本地自动化回归测试脚本（14 项）
+    └── test_wgfast.sh              # 本地自动化回归测试脚本（15 项）
 ```
 
 ---

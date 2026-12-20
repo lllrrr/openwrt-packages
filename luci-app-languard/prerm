@@ -2,7 +2,10 @@
 [ -n "${IPKG_INSTROOT}" ] || {
 	/etc/init.d/languard stop    >/dev/null 2>&1
 	/etc/init.d/languard disable >/dev/null 2>&1
-	rm -f /etc/nftables.d/90-languard.nft /tmp/languard-hits
+	rm -f /etc/nftables.d/90-languard.nft /usr/share/nftables.d/ruleset-post/90-languard.nft /tmp/languard-hits
+	nft delete table inet languard_block >/dev/null 2>&1
+	nft delete table inet languard_tag >/dev/null 2>&1
+	nft delete table inet languard_qos >/dev/null 2>&1
 	fw4 reload >/dev/null 2>&1
 }
 exit 0

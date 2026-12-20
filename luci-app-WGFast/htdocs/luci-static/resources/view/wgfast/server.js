@@ -93,18 +93,18 @@ return view.extend({
 
 	_openPeerModal: function(root, existing, srv) {
 		var self = this, isEdit = !!existing;
-		var nameIn = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': isEdit ? existing.name : '', 'placeholder': _('e.g. Parents-Router or iPhone') });
-		var typeSel = E('select', { 'class': 'cbi-input-select', 'disabled': isEdit ? 'disabled' : null }, [
+		var nameIn = E('input', { 'class': 'wgfast-input', 'type': 'text', 'value': isEdit ? existing.name : '', 'placeholder': _('e.g. Parents-Router or iPhone') });
+		var typeSel = E('select', { 'class': 'wgfast-select', 'disabled': isEdit ? 'disabled' : null }, [
 			E('option', { 'value': 'router', 'selected': (!isEdit || existing.type === 'router') ? 'selected' : null }, _('Remote OpenWrt Router (Site-to-Site)')),
 			E('option', { 'value': 'device', 'selected': (isEdit && existing.type === 'device') ? 'selected' : null }, _('Phone / PC (WireGuard App)'))
 		]);
-		var ipIn = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': isEdit ? existing.tunnel_ip : '', 'disabled': isEdit ? 'disabled' : null, 'placeholder': _('Auto-assign next free IP') });
-		var lanIn = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'value': isEdit ? (existing.lan_subnets || []).join(', ') : '', 'placeholder': _('e.g. 192.168.2.0/24 (optional, can fill via return code)') });
-		var fullSel = E('select', { 'class': 'cbi-input-select' }, [
+		var ipIn = E('input', { 'class': 'wgfast-input wgfast-mono', 'type': 'text', 'value': isEdit ? existing.tunnel_ip : '', 'disabled': isEdit ? 'disabled' : null, 'placeholder': _('Auto-assign next free IP') });
+		var lanIn = E('input', { 'class': 'wgfast-input wgfast-mono', 'type': 'text', 'value': isEdit ? (existing.lan_subnets || []).join(', ') : '', 'placeholder': _('e.g. 192.168.2.0/24 (optional, can fill via return code)') });
+		var fullSel = E('select', { 'class': 'wgfast-select' }, [
 			E('option', { 'value': '0', 'selected': (!isEdit || !existing.full_tunnel) ? 'selected' : null }, _('Split tunnel — LAN subnets only (Recommended)')),
 			E('option', { 'value': '1', 'selected': (isEdit && existing.full_tunnel) ? 'selected' : null }, _('Full tunnel — All traffic (0.0.0.0/0)'))
 		]);
-		var kaIn = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'min': 0, 'max': 65535, 'value': String(isEdit ? (existing.keepalive || 25) : (srv.default_keepalive || 25)) });
+		var kaIn = E('input', { 'class': 'wgfast-input wgfast-mono', 'type': 'number', 'min': 0, 'max': 65535, 'value': String(isEdit ? (existing.keepalive || 25) : (srv.default_keepalive || 25)) });
 		var lanWrap = E('div', { 'class': 'wgfast-modal-section' }, [
 			E('label', _('Remote Router LAN Subnet(s)')), lanIn,
 			E('div', { 'class': 'wgfast-hint' }, _('Comma-separated CIDRs. Leave blank if unknown — after importing on the remote router, paste its return code on this page.'))
@@ -214,22 +214,17 @@ return view.extend({
 					srv.configured ? E('button', {
 						'type': 'button', 'class': 'wgfast-btn-danger',
 						'click': function() {
-							ui.showModal(_('Reset Server Configuration?'), [
-								E('p', _('This will remove the WGFast server interface, all managed peers, the WAN UDP rule, SNAT rules, and the lan zone binding.')),
-								E('div', { 'class': 'wgfast-actions', 'style': 'justify-content:flex-end;margin-top:12px;' }, [
-									E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary', 'click': ui.hideModal }, _('Cancel')),
-									E('button', {
-										'type': 'button', 'class': 'wgfast-btn-danger',
-										'click': function() {
-											api.removeConfig('server').then(function(res) {
-												ui.hideModal();
-												if (res && res.ok) { ui.addNotification(null, E('p', _('Server configuration removed')), 'info'); self._reload(root); }
-												else self._showError((res && res.error) || _('Failed to remove configuration'));
-											});
-										}
-									}, _('Remove Server'))
-								])
-							]);
+							api.confirmModal(
+								_('Reset Server Configuration?'),
+								_('This will remove the WGFast server interface, all managed peers, the WAN UDP rule, SNAT rules, and the lan zone binding.'),
+								_('Remove Server'),
+								function() {
+									api.removeConfig('server').then(function(res) {
+										if (res && res.ok) { ui.addNotification(null, E('p', _('Server configuration removed')), 'info'); self._reload(root); }
+										else self._showError((res && res.error) || _('Failed to remove configuration'));
+									});
+								}
+							);
 						}
 					}, _('Remove Server')) : E('span'),
 					E('button', {
@@ -290,10 +285,11 @@ return view.extend({
 						E('button', {
 							'type': 'button', 'class': 'wgfast-btn-danger wgfast-btn-sm',
 							'click': function() {
-								if (!confirm(_('Delete peer "%s"?').format(peer.name))) return;
-								api.deletePeer(peer.id).then(function(r) {
-									if (r && r.ok) { ui.addNotification(null, E('p', _('Peer deleted')), 'info'); self._reload(root); }
-									else self._showError((r && r.error) || _('Delete failed'));
+								api.confirmModal(_('Delete'), _('Delete peer "%s"?').format(peer.name), _('Delete'), function() {
+									api.deletePeer(peer.id).then(function(r) {
+										if (r && r.ok) { ui.addNotification(null, E('p', _('Peer deleted')), 'info'); self._reload(root); }
+										else self._showError((r && r.error) || _('Delete failed'));
+									});
 								});
 							}
 						}, _('Delete'))

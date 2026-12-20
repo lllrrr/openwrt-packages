@@ -5,7 +5,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-wgfast
 PKG_VERSION:=1.0.1
-PKG_RELEASE:=3
+PKG_RELEASE:=6
 
 LUCI_TITLE:=LuCI Support for WireGuard Fast Pairing (WGFast)
 LUCI_DESCRIPTION:=Simplified OpenWrt WireGuard hub/spoke and mobile/PC setup with one-click export, import, automatic LAN zone binding, WAN port rule, and SNAT management.

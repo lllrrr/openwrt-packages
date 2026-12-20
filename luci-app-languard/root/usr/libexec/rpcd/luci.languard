@@ -1,7 +1,7 @@
 #!/usr/bin/env lua
 -- luci.languard: LAN client block/unblock manager (rpcd plugin)
 -- State: /etc/languard/blocked.json
--- Rules: /etc/nftables.d/90-languard.nft (regenerated on every change)
+-- Rules: /usr/share/nftables.d/ruleset-post/90-languard.nft (regenerated on every change)
 
 local jsonc = require "luci.jsonc"
 local fs = require "nixio.fs"
@@ -46,7 +46,7 @@ local SOCKS_FILE = STATE_DIR .. "/socks.json"
 local SOCKS_INIT = "/etc/init.d/languard-socks"
 -- legacy data from luci-app-watchdog, imported once then ignored
 local WD_BLACKLIST = "/usr/share/watchdog/api/ip_blacklist"
-local RULE_FILE = "/etc/nftables.d/90-languard.nft"
+local RULE_FILE = "/usr/share/nftables.d/ruleset-post/90-languard.nft"
 local LEASE_FILE = "/tmp/dhcp.leases"
 local NEIGH_CMD = "ip -4 neigh show dev br-lan 2>/dev/null"
 
@@ -461,6 +461,64 @@ function methods.blockaudit(limit)
 		end
 	end
 	return { success = true, running = true, events = out, count = #out }
+end
+
+function methods.ipv6get()
+	local wan_v6 = trim(sys.exec("uci -q get network.wan.ipv6 2>/dev/null") or "")
+	local lan_ra = trim(sys.exec("uci -q get dhcp.lan.ra 2>/dev/null") or "")
+	local wan_ip6 = ""
+	for line in (sys.exec("ip -6 addr show dev pppoe-wan scope global 2>/dev/null") or ""):gmatch("[^\n]+") do
+		local a = line:match("inet6%s+([%x:]+)/")
+		if a then wan_ip6 = a break end
+	end
+	local enabled = (wan_v6 ~= "" and wan_v6 ~= "0") or (lan_ra == "server") or (wan_ip6 ~= "")
+	return { success = true, running = true, enabled = enabled, wan_ip6 = wan_ip6, lan_ra = lan_ra }
+end
+
+function methods.ipv6set(on_v)
+	local on = (on_v == true or on_v == "1" or on_v == 1 or on_v == "true")
+	local sysctl_file = "/etc/sysctl.d/99-languard-ipv6.conf"
+	if on then
+		-- 开启 IPv6 前先确保 WAN 转发策略为 REJECT,防止内网 IPv6 设备裸露公网
+		sys.call("uci set firewall.@zone[1].forward=REJECT && uci commit firewall && fw4 reload >/dev/null 2>&1")
+		sys.call("uci set network.wan.ipv6=auto && " ..
+		         "uci set network.wan6=interface && " ..
+		         "uci set network.wan6.device=@wan && " ..
+		         "uci set network.wan6.proto=dhcpv6 && " ..
+		         "uci set network.wan6.reqaddress=try && " ..
+		         "uci set network.wan6.reqprefix=auto && " ..
+		         "uci commit network")
+		sys.call("uci set dhcp.lan.ra=server && " ..
+		         "uci set dhcp.lan.dhcpv6=server && " ..
+		         "uci set dhcp.lan.ndp=disabled && " ..
+		         "uci set dhcp.lan.ra_default=1 && " ..
+		         "uci commit dhcp")
+		local f = io.open(sysctl_file, "w")
+		if f then
+			f:write("net.ipv6.conf.pppoe-wan.disable_ipv6=0\n")
+			f:write("net.ipv6.conf.pppoe-wan.accept_ra=2\n")
+			f:write("net.ipv6.conf.eth1.accept_ra=2\n")
+			f:close()
+		end
+		sys.call("sysctl -p " .. sysctl_file .. " >/dev/null 2>&1")
+		sys.call("(ubus call network reload; sleep 1; ifup wan6; /etc/init.d/odhcpd reload; /etc/init.d/dnsmasq reload) >/dev/null 2>&1 &")
+	else
+		sys.call("uci set network.wan.ipv6=0 && uci -q delete network.wan6; uci commit network")
+		sys.call("uci set dhcp.lan.ra=disabled && " ..
+		         "uci set dhcp.lan.dhcpv6=disabled && " ..
+		         "uci set dhcp.lan.ndp=disabled && " ..
+		         "uci -q delete dhcp.lan.ra_default; uci commit dhcp")
+		local f = io.open(sysctl_file, "w")
+		if f then
+			f:write("net.ipv6.conf.pppoe-wan.disable_ipv6=1\n")
+			f:write("net.ipv6.conf.pppoe-wan.accept_ra=0\n")
+			f:write("net.ipv6.conf.eth1.accept_ra=0\n")
+			f:close()
+		end
+		sys.call("sysctl -p " .. sysctl_file .. " >/dev/null 2>&1")
+		sys.call("(ifdown wan6 2>/dev/null; ubus call network reload; /etc/init.d/odhcpd reload; /etc/init.d/dnsmasq reload) >/dev/null 2>&1 &")
+	end
+	return { success = true, running = true, enabled = on }
 end
 
 function methods.panicstate()
@@ -1553,67 +1611,20 @@ local function set_name_for(app)
 	return "s_a" .. h
 end
 
--- ---- 游戏提速 ------------------------------------------------------
--- 机制说明(都是实测出来的,不是推测):
---
--- 1) DSCP 走不通。qosmate 在 prerouting 用 `meta priority set ip dscp map
---    @priomap` 把 DSCP 映射成 hfsc classid,而它自己又有
---    `oifname pppoe-wan jump mark_cs0` 把出 WAN 的 DSCP 全洗成 cs0。
---    所以我们打什么 DSCP 都会变成 1:13。
---
--- 2) 必须用 meta priority 直接给 classid,而且必须挂在 postrouting。
---    prerouting 设的值会被 qosmate 那条 -150 的映射覆盖;
---    postrouting -140 是出队前最后一站,设完就直接进 hfsc。
---
--- 3) 只有走原生转发的流量才受控。honk 会把国外目标接走并在用户态重建
---    连接,那些包不经过这里的链。国内目标(honk 的 dip(geoip: cn) -> direct)
---    走原生转发,规则生效。
-
--- hfsc 的 5 个档位。qosmate 只建了 1:11 / 1:13 / 1:15,这里补齐
--- 1:12 和 1:14,让"视频"和"后台"有各自的队列,而不是全挤在默认类。
-local TIERS = {
-	realtime    = { cls = "1:11", m1 = "77600Kbit", m2 = "12400Kbit", rt = true },
-	video       = { cls = "1:12", m1 = "40000Kbit", m2 = "40000Kbit" },
-	normal      = { cls = "1:13", m1 = "67600Kbit", m2 = "67600Kbit" },
-	background  = { cls = "1:14", m1 = "8000Kbit",  m2 = "10000Kbit" },
-	bulk        = { cls = "1:15", m1 = "2400Kbit",  m2 = "8000Kbit"  },
+-- ---- QoSmate DSCP 标色 (纯 Tagger 模式) ----------------------------
+-- Lan Guard 不再触碰 tc 队列或 meta priority,全部流控交由 QoSmate 独占:
+-- 1) Lan Guard 挂在 postrouting -160,紧贴在 QoSmate (postrouting -150) 之前,
+--    只负责按应用/游戏端口/honk 分组写入 IP DSCP 标签。
+-- 2) QoSmate 随后把 DSCP 映射为 HFSC 队列(1:11~1:15),
+--    写入 conntrack mark 供下行 ifb-pppoe-wan 还原优先级,并在出 WAN 前洗标。
+local TAG_DSCP = {
+	realtime = "ef",    -- -> QoSmate 1:11 (上下行实时/游戏队列)
+	bulk     = "cs1",   -- -> QoSmate 1:15 (上下行批量低优队列)
+	-- video / normal / background 保持 cs0 交由 QoSmate 默认队列与 mark_10s 自动管理
 }
 local TIER_ORDER = { "realtime", "video", "normal", "background", "bulk" }
 
-local GAME_LEVEL = "1:11"     -- hfsc rt 类,实时优先
-
--- 确保 5 个 hfsc 类存在。qosmate 重启会重建树,所以每次 apply 都补一遍;
--- 已存在的不动(tc class replace 会重置计数器,没必要)。
-local function ensure_tiers()
-	local existing = {}
-	for line in (sys.exec("tc class show dev pppoe-wan 2>/dev/null") or ""):gmatch("[^\n]+") do
-		local c = line:match("class hfsc (1:%d+)")
-		if c then existing[c] = true end
-	end
-	for _, name in ipairs(TIER_ORDER) do
-		local t = TIERS[name]
-		if not existing[t.cls] then
-			local kind = t.rt and "rt" or "ls"
-			sys.call(string.format(
-				"tc class add dev pppoe-wan parent 1:1 classid %s hfsc %s m1 %s d 25ms m2 %s 2>/dev/null",
-				t.cls, kind, t.m1, t.m2))
-		end
-	end
-	-- 新类需要 leaf qdisc 才能收包
-	local have_q = {}
-	for line in (sys.exec("tc qdisc show dev pppoe-wan 2>/dev/null") or ""):gmatch("[^\n]+") do
-		local p = line:match("parent (1:%d+)")
-		if p then have_q[p] = true end
-	end
-	for _, name in ipairs(TIER_ORDER) do
-		local t = TIERS[name]
-		if not have_q[t.cls] then
-			sys.call(string.format(
-				"tc qdisc add dev pppoe-wan parent %s fq_codel 2>/dev/null", t.cls))
-		end
-	end
-	return true
-end
+local GAME_DSCP = "ef"
 
 -- ---- 按 honk 的分组给代理流量分档 --------------------------------
 -- honk 把每条流标成 direct / youtube / netflix / games / ai ...。这些标签
@@ -1674,7 +1685,12 @@ local function render_game_qos()
 	local lines = {}
 	lines[#lines + 1] = ""
 	lines[#lines + 1] = "\tchain post {"
-	lines[#lines + 1] = "\t\ttype filter hook postrouting priority -140; policy accept;"
+	lines[#lines + 1] = "\t\ttype filter hook postrouting priority -160; policy accept;"
+	lines[#lines + 1] = "\t\toifname != \"pppoe-wan\" return"
+	-- 自动清洗内网客户端/WebRTC/BT 自带的非受控 DSCP (如 Frigate EF、DSCP-1),
+	-- 只保留路由器自身规则打出的标签
+	lines[#lines + 1] = "\t\tip dscp set cs0"
+	lines[#lines + 1] = "\t\tip6 dscp set cs0"
 
 	-- 收集所有游戏端口
 	local udp_ports, tcp_ports = {}, {}
@@ -1734,29 +1750,30 @@ local function render_game_qos()
 		{ tier = "realtime", proto = "udp", ports = { "53", "123" } },
 	}
 	for _, c in ipairs(CATS) do
-		local t = TIERS[c.tier]
-		if t then
+		local dscp = TAG_DSCP[c.tier]
+		if dscp then
 			local parts = {}
 			for _, p in ipairs(c.ports) do parts[#parts + 1] = p end
 			lines[#lines + 1] = string.format(
-				"\t\tmeta l4proto %s %s dport { %s } meta priority set %s counter comment \"cat:%s\"",
-				c.proto, c.proto, table.concat(parts, ", "), t.cls, c.tier)
+				"\t\tmeta l4proto %s %s dport { %s } ip dscp set %s counter comment \"cat:%s\"",
+				c.proto, c.proto, table.concat(parts, ", "), dscp, c.tier)
 		end
 	end
 
-	-- honk 分组 → 队列档位。目标地址按组聚合后写成 daddr 集合。
+	-- honk 分组 → DSCP 标签。目标地址按组聚合后写成 daddr 集合。
 	local targets = honk_group_targets()
 	local by_tier = {}
 	for grp, set in pairs(targets) do
 		local tier = TIER_FOR_GROUP[grp]
-		if tier and TIERS[tier] then
+		if tier and TAG_DSCP[tier] then
 			by_tier[tier] = by_tier[tier] or {}
 			for ip in pairs(set) do by_tier[tier][ip] = true end
 		end
 	end
 	for _, tier in ipairs(TIER_ORDER) do
 		local set = by_tier[tier]
-		if set then
+		local dscp = TAG_DSCP[tier]
+		if set and dscp then
 			local ips = {}
 			for ip in pairs(set) do ips[#ips + 1] = ip end
 			if #ips > 0 then
@@ -1769,12 +1786,12 @@ local function render_game_qos()
 				end
 				if #parts == 1 then
 					lines[#lines + 1] = string.format(
-						"\t\tip daddr %s meta priority set %s counter comment \"honk:%s\"",
-						parts[1], TIERS[tier].cls, tier)
+						"\t\tip daddr %s ip dscp set %s counter comment \"honk:%s\"",
+						parts[1], dscp, tier)
 				else
 					lines[#lines + 1] = string.format(
-						"\t\tip daddr { %s } meta priority set %s counter comment \"honk:%s\"",
-						table.concat(parts, ", "), TIERS[tier].cls, tier)
+						"\t\tip daddr { %s } ip dscp set %s counter comment \"honk:%s\"",
+						table.concat(parts, ", "), dscp, tier)
 				end
 			end
 		end
@@ -1788,13 +1805,13 @@ local function render_game_qos()
 			local t = port_expr(tcp_ports, "tcp")
 			if u then
 				lines[#lines + 1] = string.format(
-					"\t\tip saddr %s %s meta priority set %s counter comment \"game:udp:%s\"",
-					ip, u, GAME_LEVEL, ip)
+					"\t\tip saddr %s %s ip dscp set %s counter comment \"game:udp:%s\"",
+					ip, u, GAME_DSCP, ip)
 			end
 			if t then
 				lines[#lines + 1] = string.format(
-					"\t\tip saddr %s %s meta priority set %s counter comment \"game:tcp:%s\"",
-					ip, t, GAME_LEVEL, ip)
+					"\t\tip saddr %s %s ip dscp set %s counter comment \"game:tcp:%s\"",
+					ip, t, GAME_DSCP, ip)
 			end
 		end
 	end
@@ -2083,13 +2100,13 @@ end
 function methods.tagview()
 	-- 1) nft 规则命中。counter 的输出是 "counter packets N bytes M"
 	local rules = {}
-	for line in (sys.exec("nft list table inet languard_qos 2>/dev/null") or ""):gmatch("[^\n]+") do
+	for line in (sys.exec("nft list table inet languard_tag 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local cm = line:match('comment "([^"]*)"')
 		local pk, by = line:match("counter packets (%d+) bytes (%d+)")
 		if cm and pk then
 			rules[#rules + 1] = { tag = cm, packets = tonumber(pk),
 			                     bytes = tonumber(by or 0),
-			                     cls = line:match("meta priority set ([%d:]+)") }
+			                     cls = line:match("ip dscp set (%S+)") or line:match("meta priority set ([%d:]+)") }
 		end
 	end
 
@@ -2177,7 +2194,7 @@ function methods.gameqosget()
 	end
 	-- 统计规则命中
 	local hits = {}
-	for line in (sys.exec("nft list chain inet languard_qos post 2>/dev/null") or ""):gmatch("[^\n]+") do
+	for line in (sys.exec("nft list chain inet languard_tag post 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local c = line:match("comment \"game:([^\"]*)\"")
 		local p = line:match("counter packets (%d+)")
 		if c and p then hits[c] = tonumber(p) end
@@ -2237,7 +2254,7 @@ function render_qos_rules()
 		if r.app and r.app ~= "" then used[r.app] = true end
 	end
 
-	lines[#lines + 1] = "table inet languard_qos {"
+	lines[#lines + 1] = "table inet languard_tag {"
 	for app in pairs(used) do
 		local list = ips[app]
 		if list and #list > 0 then
@@ -2355,11 +2372,11 @@ local function apply_bypass()
 end
 
 function apply_qos()
-	ensure_tiers()
 	render_qos_rules()
 	apply_bypass()
-	-- replace our table in place; fw4 reloads pick the file up afterwards
+	-- replace our tagger table in place (and clean up any legacy languard_qos table)
 	sys.call("nft delete table inet languard_qos 2>/dev/null")
+	sys.call("nft delete table inet languard_tag 2>/dev/null")
 	local rc = sys.call("nft -f " .. QOS_RULE_FILE .. " 2>/dev/null")
 	return rc == 0
 end
@@ -2722,7 +2739,12 @@ end
 function render_rules(state)
 	local lines = {
 		"# Generated by luci.languard - do not edit by hand",
-		"# Revert: rm " .. RULE_FILE .. " && fw4 reload",
+		"# Revert: rm " .. RULE_FILE .. " && nft delete table inet languard_block",
+		"",
+		"table inet languard_block",
+		"delete table inet languard_block",
+		"",
+		"table inet languard_block {",
 		"",
 		"chain user_pre_input {",
 		"\ttype filter hook input priority -1; policy accept;",
@@ -2810,6 +2832,7 @@ function render_rules(state)
 		end
 		lines[#lines + 1] = "}"
 	end
+	lines[#lines + 1] = "}"
 	lines[#lines + 1] = ""
 
 	local f = io.open(RULE_FILE, "w")
@@ -3023,7 +3046,7 @@ end
 
 local function ip_counters()
 	local map = {}
-	local out = sys.exec("nft -j list table inet fw4 2>/dev/null") or ""
+	local out = sys.exec("nft -j list table inet languard_block 2>/dev/null") or ""
 	local ok_, data = pcall(jsonc.parse, out)
 	if not ok_ or type(data) ~= "table" or type(data.nftables) ~= "table" then return map end
 	for _, item in ipairs(data.nftables) do
@@ -5079,7 +5102,7 @@ function methods.selfcheck()
 	end
 	local live4 = 0
 	if v4_state > 0 then
-		live4 = count_in(sys.exec("nft list set inet fw4 blocked_ip4 2>/dev/null") or "",
+		live4 = count_in(sys.exec("nft list set inet languard_block blocked_ip4 2>/dev/null") or "",
 		                 "%d+%.%d+%.%d+%.%d+")
 	end
 	local set_ok = (v4_state == 0 and live4 == 0) or (live4 == v4_state)
@@ -5088,7 +5111,7 @@ function methods.selfcheck()
 		set_ok and "" or "run sync to rebuild the nftables set")
 
 	-- 5) rules actually hooked
-	local chain = sys.exec("nft list chain inet fw4 user_ip_forward 2>/dev/null") or ""
+	local chain = sys.exec("nft list chain inet languard_block user_ip_forward 2>/dev/null") or ""
 	local hooked = chain:find("languard-ip", 1, true) ~= nil or v4_state == 0
 	local dev_rules = tonumber((sys.exec("nft list ruleset 2>/dev/null | grep -c 'languard:'") or "0"):match("%d+") or "0") or 0
 	add("nfthook", hooked,
@@ -5230,6 +5253,7 @@ function methods.dashboard()
 		health_ok = sc.ok, health_failing = failing,
 		trusted = n_trusted, pending = n_pending,
 		panic_on = load_panic().on and true or false, panic_since = load_panic().since,
+		ipv6_on = methods.ipv6get().enabled, ipv6_addr = methods.ipv6get().wan_ip6,
 		arp_24h = arp_24h, arp_recent = arp_recent,
 		recent = recent,
 	}
@@ -5325,6 +5349,8 @@ local HANDLERS = {
 	blockaudit         = { f = function() return methods.blockaudit(req.limit) end },
 	panicstate         = { f = function() return methods.panicstate() end },
 	panic              = { f = function() return methods.panic(req.on_) end },
+	ipv6get            = { f = function() return methods.ipv6get() end },
+	ipv6set            = { f = function() return methods.ipv6set(req.on_) end },
 	trend              = { f = function() return methods.trend() end, arrays = { "hourly", "daily" } },
 	portpresets        = { f = function() return methods.portpresets() end, arrays = { "presets" } },
 	porttemplate       = { f = function() return methods.porttemplate(req.macs, req.preset) end },
@@ -5414,6 +5440,8 @@ if arg[1] == "list" then
 		fix         = { id = "" },
 		panicstate  = {},
 		panic       = { on_ = "" },
+		ipv6get     = {},
+		ipv6set     = { on_ = "" },
 		trend       = {},
 		portpresets = {},
 		porttemplate = { macs = "", preset = "" },

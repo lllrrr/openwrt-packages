@@ -148,6 +148,7 @@ function parseWireGuardConf(text) {
 	var section = '';
 	var iface = {};
 	var peer = {};
+	var peerCount = 0;
 	var lines = (text || '').split(/\r?\n/);
 
 	for (var i = 0; i < lines.length; i++) {
@@ -156,6 +157,11 @@ function parseWireGuardConf(text) {
 			continue;
 		if (line.charAt(0) === '[' && line.charAt(line.length - 1) === ']') {
 			section = line.slice(1, -1).trim().toLowerCase();
+			if (section === 'peer') {
+				if (peerCount > 0)
+					peer._done = true;
+				peerCount++;
+			}
 			continue;
 		}
 		var eq = line.indexOf('=');
@@ -330,7 +336,7 @@ function safeFilename(name) {
 }
 
 function ensureStylesheet() {
-	var href = L.resource('wgfast/style.css') + '?v=1.0.1-r3';
+	var href = L.resource('wgfast/style.css') + '?v=1.0.1-r6';
 	var existing = document.getElementById('wgfast-style');
 	if (existing) {
 		if (existing.getAttribute('href') !== href)
@@ -413,13 +419,27 @@ function makePeerStatusBadge(enabled, serviceRunning, lp) {
 	return E('span', { 'class': 'wgfast-badge ' + (online ? 'wgfast-badge-ok' : 'wgfast-badge-warn') }, formatHandshake(hs));
 }
 
+function confirmModal(title, message, confirmLabel, onConfirm, warnText) {
+	var body = [ E('p', message) ];
+	if (warnText)
+		body.push(E('div', { 'class': 'wgfast-warn-box' }, warnText));
+	body.push(E('div', { 'class': 'wgfast-actions', 'style': 'justify-content:flex-end;margin-top:12px;' }, [
+		E('button', { 'type': 'button', 'class': 'wgfast-btn-secondary', 'click': ui.hideModal }, _('Cancel')),
+		E('button', {
+			'type': 'button',
+			'class': 'wgfast-btn-danger',
+			'click': function() { ui.hideModal(); onConfirm(); }
+		}, confirmLabel)
+	]));
+	ui.showModal(title, body);
+}
+
 return baseclass.extend({
 	getOverview: callGetOverview,
 	initServer: callInitServer,
 	setServiceState: callSetServiceState,
 	addPeer: callAddPeer,
 	updatePeer: callUpdatePeer,
-	setPeerEnabled: callSetPeerEnabled,
 	deletePeer: callDeletePeer,
 	exportPeer: callExportPeer,
 	wipePeerKey: callWipePeerKey,
@@ -442,7 +462,6 @@ return baseclass.extend({
 		return d;
 	},
 	parseImportText: parseImportText,
-	parseWireGuardConf: parseWireGuardConf,
 	isValidIPv4: isValidIPv4,
 	isPrivateIPv4: isPrivateIPv4,
 	splitCidrs: splitCidrs,
@@ -457,5 +476,6 @@ return baseclass.extend({
 	makeCard: makeCard,
 	makeToggle: makeToggle,
 	makePeerToggle: makePeerToggle,
-	makePeerStatusBadge: makePeerStatusBadge
+	makePeerStatusBadge: makePeerStatusBadge,
+	confirmModal: confirmModal
 });

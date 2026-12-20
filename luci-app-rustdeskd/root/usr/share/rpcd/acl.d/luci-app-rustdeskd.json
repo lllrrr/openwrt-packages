@@ -34,6 +34,9 @@
                 ],
                 "/etc/rc.d/S98rustdeskd": [
                     "read"
+                ],
+                "/sbin/logread -e rustdesk": [
+                    "exec"
                 ]
             }
         },

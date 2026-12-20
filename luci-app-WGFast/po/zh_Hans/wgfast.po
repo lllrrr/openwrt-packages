@@ -14,9 +14,6 @@ msgstr "服务端与对端"
 msgid "Client Import"
 msgstr "客户端导入"
 
-msgid "Status & Firewall"
-msgstr "状态与防火墙"
-
 msgid "WGFast — WireGuard Server & Peers"
 msgstr "WGFast — WireGuard 服务端与对端"
 
@@ -28,9 +25,6 @@ msgstr "警告：未检测到 wireguard-tools (wg)，请先安装 kmod-wireguard
 
 msgid "Server Configuration"
 msgstr "服务端配置"
-
-msgid "Active"
-msgstr "已启用"
 
 msgid "Not Initialized"
 msgstr "未初始化"
@@ -133,9 +127,6 @@ msgstr "隧道 IP"
 
 msgid "Remote LAN / Mode"
 msgstr "对端内网 / 模式"
-
-msgid "Handshake"
-msgstr "最近握手"
 
 msgid "Actions"
 msgstr "操作"
@@ -407,15 +398,6 @@ msgstr "移除失败"
 msgid "Remove Client"
 msgstr "移除客户端"
 
-msgid "WGFast — Status & Firewall Health"
-msgstr "WGFast — 状态与防火墙检查"
-
-msgid "Firewall & Interface Check"
-msgstr "防火墙与接口健康检查"
-
-msgid "Neither Server nor Client is configured yet."
-msgstr "尚未配置服务端或客户端。"
-
 msgid "WireGuard Interface (%s)"
 msgstr "WireGuard 接口 (%s)"
 
@@ -440,9 +422,6 @@ msgstr "端口不一致"
 msgid "SNAT Rule (Tunnel → Spoke LAN)"
 msgstr "SNAT 转发规则（隧道 → 副路由内网）"
 
-msgid "Not Needed"
-msgstr "暂无需配置"
-
 msgid "Tunnel Runtime State"
 msgstr "隧道运行状态"
 
@@ -458,17 +437,11 @@ msgstr "发现的问题："
 msgid "Refresh"
 msgstr "刷新"
 
-msgid "One-Click Repair Firewall & Restart Interface"
-msgstr "一键修复防火墙并重启接口"
-
 msgid "Firewall rules repaired"
 msgstr "防火墙规则已修复"
 
 msgid "Repair failed"
 msgstr "修复失败"
-
-msgid "Live WireGuard Peers"
-msgstr "实时 WireGuard 对端状态"
 
 msgid "Peer"
 msgstr "对端"
@@ -479,14 +452,8 @@ msgstr "当前端点"
 msgid "Allowed IPs"
 msgstr "允许的 IP"
 
-msgid "Latest Handshake"
-msgstr "最近握手"
-
 msgid "Transfer (Rx / Tx)"
 msgstr "流量 (接收 / 发送)"
-
-msgid "No active WireGuard peers reported yet."
-msgstr "暂无活跃 WireGuard 对端。"
 
 msgid "Never"
 msgstr "从未握手"
@@ -764,9 +731,6 @@ msgstr "请查看下方 SSH / 防火墙提示"
 msgid "DirectInterface (%s)"
 msgstr "DirectInterface 拦截 (%s)"
 
-msgid "Dropbear DirectInterface Warning: "
-msgstr "Dropbear SSH 绑定提示："
-
 msgid "Dropbear switched to Interface='lan' and restarted"
 msgstr "已将 Dropbear 切换为按 IP 绑定（Interface='lan'）并重启生效"
 
@@ -830,9 +794,6 @@ msgstr "300 行（约 40 KB）"
 msgid "500 lines (~70 KB, default)"
 msgstr "500 行（约 70 KB，默认）"
 
-msgid "All"
-msgstr "全部"
-
 msgid "Checks handshake every 60s"
 msgstr "每 60s 检测握手变化"
 
@@ -841,9 +802,6 @@ msgstr "清空日志"
 
 msgid "Clear WGFast standalone log (/tmp/wgfast.log)? System log is not affected."
 msgstr "确认清空 WGFast 独立日志（/tmp/wgfast.log）？不会影响系统日志。"
-
-msgid "Connections"
-msgstr "通断事件"
 
 msgid "Copy"
 msgstr "复制"
@@ -863,29 +821,14 @@ msgstr "已开启"
 msgid "Entries / Max Lines"
 msgstr "日志条目 / 上限"
 
-msgid "Error"
-msgstr "错误"
-
-msgid "Errors"
-msgstr "错误"
-
 msgid "Errors / Warnings"
 msgstr "错误 / 告警数"
-
-msgid "Filter by peer name, IP, or keyword..."
-msgstr "搜索对端名、IP、错误关键词…"
 
 msgid "Fixed RAM path to protect router Flash"
 msgstr "固定写入内存目录，保护路由器闪存寿命"
 
-msgid "Info"
-msgstr "信息"
-
 msgid "Interface is not in the lan firewall zone"
 msgstr "WireGuard 接口未绑定到 lan 防火墙区域"
-
-msgid "Level"
-msgstr "级别"
 
 msgid "Log Details"
 msgstr "日志详情"
@@ -905,17 +848,8 @@ msgstr "日志"
 msgid "Max Retained Lines (Auto Rotation)"
 msgstr "最大保留行数（自动轮转）"
 
-msgid "Message"
-msgstr "日志内容"
-
 msgid "Monitor Peer Status"
 msgstr "记录对端通断"
-
-msgid "No log entries match the current filter"
-msgstr "暂无符合当前筛选条件的日志记录"
-
-msgid "Operations"
-msgstr "操作"
 
 msgid "Operations & errors only"
 msgstr "仅记录操作与报错"
@@ -953,12 +887,6 @@ msgstr "缺少隧道访问副路由 LAN 所需的 SNAT 规则"
 msgid "Save Log Settings"
 msgstr "保存日志设置"
 
-msgid "Showing %d / %d entries (newest first)"
-msgstr "显示 %d / %d 条（最新在前）"
-
-msgid "Source / Tag"
-msgstr "来源 / 类型"
-
 msgid "Source: "
 msgstr "来源："
 
@@ -967,9 +895,6 @@ msgstr "独立内存日志文件记录操作、报错与对端通断，避免被
 
 msgid "System Interface Log (logread)"
 msgstr "系统接口日志 (logread)"
-
-msgid "Timestamp"
-msgstr "时间"
 
 msgid "WAN inbound UDP rule is disabled while service is running"
 msgstr "服务运行中但 WAN 入站 UDP 规则处于禁用状态"
@@ -995,11 +920,14 @@ msgstr "仅统计 WGFast 独立日志"
 msgid "WGFast — Runtime & Connection Logs"
 msgstr "WGFast — 运行与连接日志"
 
-msgid "Warning"
-msgstr "告警"
-
-msgid "Warnings"
-msgstr "告警"
-
 msgid "WireGuard interface is not currently up"
 msgstr "WireGuard 接口当前未启动（Down）"
+
+msgid "%d entries (newest first)"
+msgstr "共 %d 条（最新在前）"
+
+msgid "No log entries yet"
+msgstr "暂无日志记录"
+
+msgid "WireGuard network interface is missing"
+msgstr "缺少 WireGuard 网络接口"

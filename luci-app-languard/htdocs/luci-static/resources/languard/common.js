@@ -82,6 +82,8 @@ var callDashboard = rpc.declare({ object: 'luci.languard', method: 'dashboard' }
 var callTrend = rpc.declare({ object: 'luci.languard', method: 'trend' });
 var callPanicState = rpc.declare({ object: 'luci.languard', method: 'panicstate' });
 var callPanic = rpc.declare({ object: 'luci.languard', method: 'panic', params: ['on_'] });
+var callIpv6Get = rpc.declare({ object: 'luci.languard', method: 'ipv6get' });
+var callIpv6Set = rpc.declare({ object: 'luci.languard', method: 'ipv6set', params: ['on_'] });
 var callKnownAdd = rpc.declare({ object: 'luci.languard', method: 'knownadd', params: ['mac'] });
 var callKnownList = rpc.declare({ object: 'luci.languard', method: 'knownlist' });
 var callWlList = rpc.declare({ object: 'luci.languard', method: 'wllist' });
@@ -831,6 +833,8 @@ return baseclass.extend({
 	callTrend: callTrend,
 	callPanicState: callPanicState,
 	callPanic: callPanic,
+	callIpv6Get: callIpv6Get,
+	callIpv6Set: callIpv6Set,
 	callKnownAdd: callKnownAdd,
 	callKnownList: callKnownList,
 	callWlList: callWlList,
