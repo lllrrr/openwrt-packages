@@ -16,10 +16,21 @@
 	function modeChain(d) {
 		var cdp = d.clash_dns_port || '7874';
 		if (d.dns_mode === 'takeover') {
-			// DNSMasq 上游是否交给 Clash DNS 取决于 Clash 的「DNS 转发」是否开启
-			var tail = d.clash_dns_forward
-				? (d.openclash_running ? cdp + ' Clash DNS（fake-IP、分流）' : cdp + ' Clash DNS（不可用）')
-				: 'WAN DNS';
+			var tail;
+			// OpenBox 内核真正运行时才展示 OpenBox 链路；仅安装/残留配置不算接管
+			if (d.openbox_installed && d.openbox_core_running && (d.openbox_owns_dnsmasq || d.openbox_dns_mode === 'dnsmasq')) {
+				var obp = d.openbox_dns_port || 7853;
+				if (d.openbox_state === 'ok') tail = obp + ' OpenBox 内核（FakeIP、分流）';
+				else if (d.openbox_state === 'inactive') tail = obp + ' OpenBox（内核未运行）';
+				else tail = obp + ' OpenBox（DNSMasq 转发未生效）';
+			} else if (d.openbox_installed && d.openbox_state === 'conflict') {
+				tail = 'OpenBox ' + (d.openbox_dns_mode || 'hijack') + '（与接管 53 冲突）';
+			} else {
+				// DNSMasq 上游是否交给 Clash DNS 取决于 Clash 的「DNS 转发」是否开启
+				tail = d.clash_dns_forward
+					? (d.openclash_running ? cdp + ' Clash DNS（fake-IP、分流）' : cdp + ' Clash DNS（不可用）')
+					: 'WAN DNS';
+			}
 			return '客户端 → 53 AGH → 1745 DNSMasq → ' + tail;
 		}
 		if (d.dns_mode === 'passwall') {

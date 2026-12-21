@@ -16,6 +16,24 @@
 		if ((d.dns_mode === 'takeover' || d.dns_mode === 'passwall') && String(d.dnsmasq_redirect || '') === '1') {
 			alerts.push('DNSMasq 内置的 DNS 劫持（dns_redirect=1）被重新开启了，它会抢在插件规则之前把查询送到 1745，导致过滤失效。请在「基础设置」重新保存一次当前接管方式。');
 		}
+		// OpenBox 协同提示：接管 53 自动兼容其「DNSMasq 转发」，其它接管方式会与它抢 DNSMasq 上游字段
+		if (d.openbox_installed && (d.openbox_core_running || d.openbox_state === 'conflict')) {
+			var obPort = d.openbox_dns_port || 7853;
+			var obState = d.openbox_state || '';
+			if (d.dns_mode === 'takeover') {
+				if (obState === 'upstream_broken') {
+					alerts.push('OpenBox 正在运行（DNSMasq 转发 → 127.0.0.1:' + obPort + '），但 DNSMasq 的转发/上游配置没有生效（全量接管需上游指向它，按域名分流需转发规则与默认上游正常），FakeIP/分流会失效。请重新保存一次「接管 53 端口」自动修复。');
+				} else if (obState === 'inactive') {
+					alerts.push('OpenBox 为「DNSMasq 转发」模式，但内核未运行或 ' + obPort + ' 端口未监听；AdGuard Home 过滤仍生效，但外网解析会失败。请在 OpenBox 面板启动内核。');
+				} else if (obState === 'conflict') {
+					alerts.push('OpenBox 当前使用「' + (d.openbox_dns_mode || 'hijack') + '」接管 DNS，会与「接管 53 端口」抢占 53。请把 OpenBox 的 DNS 接管改为「DNSMasq 转发」。');
+				} else if (obState === 'off') {
+					alerts.push('OpenBox 已安装但 DNS 接管处于关闭状态；需要 OpenBox 分流时请在 OpenBox 面板开启「DNSMasq 转发」。');
+				}
+			} else if (d.dns_mode !== 'none' && (obState === 'ok' || obState === 'upstream_broken' || obState === 'inactive')) {
+				alerts.push('检测到 OpenBox 使用「DNSMasq 转发」管理 DNSMasq 上游，与当前接管方式（' + shortModeLabel(d) + '）冲突，建议改用「接管 53 端口」。');
+			}
+		}
 		if (d.dns_mode === 'passwall') {
 			if (!d.passwall_enabled) {
 				alerts.push('未检测到启用中的 PassWall / PassWall2，查询会经 AdGuard Home 转给本机 DNSMasq（1745），不走 PassWall 分流。');
@@ -161,6 +179,7 @@
 				else if (/DNSMasq/i.test(parts[i])) label = 'DNSMasq';
 				else if (/Clash/i.test(parts[i])) label = 'Clash DNS';
 				else if (/PassWall/i.test(parts[i])) label = 'PassWall DNS';
+				else if (/OpenBox/i.test(parts[i])) label = 'OpenBox';
 				if (i > 0) chainHtml += '<span class="agh-link"><span>→</span></span>';
 				chainHtml += '<span class="agh-node' + (i === 1 ? ' is-brand' : '') + '"><small>' + esc(label) + '</small><b>' + esc(parts[i]) + '</b></span>';
 			}

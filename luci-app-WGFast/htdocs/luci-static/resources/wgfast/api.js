@@ -336,7 +336,7 @@ function safeFilename(name) {
 }
 
 function ensureStylesheet() {
-	var href = L.resource('wgfast/style.css') + '?v=1.0.1-r6';
+	var href = L.resource('wgfast/style.css') + '?v=1.0.1-r8';
 	var existing = document.getElementById('wgfast-style');
 	if (existing) {
 		if (existing.getAttribute('href') !== href)

@@ -608,8 +608,11 @@ msgstr "提示：如果你当前正通过 WireGuard 隧道访问此路由器管�
 msgid "One-Click Import"
 msgstr "一键导入"
 
-msgid "Online Peers"
-msgstr "在线对端"
+msgid "Online"
+msgstr "在线"
+
+msgid "Peers"
+msgstr "对端"
 
 msgid "Overview & Status"
 msgstr "概览与状态"

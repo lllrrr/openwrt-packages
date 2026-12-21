@@ -32,7 +32,7 @@
 						<div class="agh-field agh-span-full">
 							<label for="agh-set-dns-mode">DNS 接管方式</label>
 							<select id="agh-set-dns-mode">
-								<option value="takeover">接管 53 端口（默认，DNSMasq 移到 1745）</option>
+								<option value="takeover">接管 53 端口（默认，DNSMasq 移到 1745；兼容 OpenBox DNSMasq 转发）</option>
 								<option value="passwall">PassWall / PassWall2 前置（AGH 53 → PassWall DNS 分流，保留劫持）</option>
 								<option value="upstream">DNSMasq 上游（AdGuard Home 监听 5333）</option>
 								<option value="clashfirst">Clash 前置（Clash 7874 → AGH 5335 → 真实 DNS）</option>

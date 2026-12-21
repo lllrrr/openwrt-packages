@@ -97,7 +97,7 @@ luci-app-wgfast/
 ```sh
 apk add --no-network --allow-untrusted luci-app-wgfast-*.apk luci-i18n-wgfast-zh-cn-*.apk
 rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/*
-/etc/init.d/rpcd reload
+sleep 1; ubus list wgfast >/dev/null 2>&1 || /etc/init.d/rpcd restart
 ```
 
 **OpenWrt 23.05 / 24.10（`.ipk`）**：

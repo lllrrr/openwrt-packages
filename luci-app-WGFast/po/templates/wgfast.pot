@@ -604,7 +604,10 @@ msgstr ""
 msgid "One-Click Import"
 msgstr ""
 
-msgid "Online Peers"
+msgid "Online"
+msgstr ""
+
+msgid "Peers"
 msgstr ""
 
 msgid "Overview & Status"

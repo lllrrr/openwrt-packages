@@ -596,6 +596,196 @@ openclash_hijack_port() {
     echo "$_oc_port"
 }
 
+# ===== OpenBox 协同适配 =====
+# OpenBox「DNSMasq 转发」按接管计划操作 dhcp.@dnsmasq[0]：
+#   all     ：接管全部查询，写 server=127.0.0.1#<端口>、noresolv=1、cachesize/max_cache_ttl；
+#   domains ：按域名分流，只在 conf-dir/open-box.conf 写 server=/域名/127.0.0.1#<端口>，
+#             并改 cachesize/max_cache_ttl；用户原有 server/noresolv/resolvfile 保持原样；
+#   none    ：不改写 DNSMasq。
+# 插件只拥有 DNSMasq 的 port。OpenBox 正在接管时，快照里的 server/noresolv/resolvfile
+# 一律忽略：旧快照可能是早已下线的 Clash 端口，还原时会覆盖 OpenBox 或用户上游。
+OPENBOX_ROOT="${OPENBOX_ROOT:-/opt/open-box}"
+OPENBOX_DATA="${OPENBOX_DATA:-$OPENBOX_ROOT/data}"
+
+openbox_installed() {
+    [ -f "$OPENBOX_ROOT/etc/config.meta.json" ] || [ -f /etc/init.d/openbox ]
+}
+
+# 读取 OpenBox 当前 DNS 模式（config.meta.json 顶层 dnsMode）
+openbox_dns_mode() {
+    _ob_meta="$OPENBOX_ROOT/etc/config.meta.json"
+    [ -f "$_ob_meta" ] || return 0
+    _ob_m=$(sed -n 's/^  "dnsMode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_ob_meta" 2>/dev/null | head -n 1)
+    if [ -z "$_ob_m" ]; then
+        _ob_m=$(grep -oE '"dnsMode"[[:space:]]*:[[:space:]]*"[^"]*"' "$_ob_meta" 2>/dev/null \
+            | head -n 1 | sed -n 's/.*"dnsMode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    fi
+    echo "$_ob_m"
+}
+
+# OpenBox DNS 上游监听端口（「DNSMasq 转发」模式默认 7853）
+openbox_dns_port() {
+    _ob_port=""
+    if [ -f /etc/init.d/openbox ]; then
+        _ob_port=$(sed -n "s/^OPENBOX_DNS_UPSTREAM=[^#]*#\([0-9][0-9]*\).*/\1/p" /etc/init.d/openbox 2>/dev/null | head -n 1)
+    fi
+    echo "${_ob_port:-7853}"
+}
+
+# OpenBox 内核进程是否在运行（sing-box 或 mihomo 内核）
+openbox_core_running() {
+    pidof sing-box >/dev/null 2>&1 && return 0
+    pidof mihomo >/dev/null 2>&1 && return 0
+    ps w 2>/dev/null | grep -F "$OPENBOX_ROOT/bin/" | grep -v grep | grep -qE 'sing-box|mihomo'
+}
+
+# OpenBox 实际生效的 DNSMasq 接管计划（状态文件 plan= 行；老版本无 plan 行按 all 处理）
+openbox_dns_plan() {
+    _ob_tk="$OPENBOX_DATA/dnsmasq-takeover.txt"
+    if [ -f "$_ob_tk" ]; then
+        _ob_pl=$(sed -n 's/^plan=\([a-z][a-z]*\).*/\1/p' "$_ob_tk" 2>/dev/null | head -n 1)
+        echo "${_ob_pl:-all}"
+        return 0
+    fi
+    _ob_meta="$OPENBOX_ROOT/etc/config.meta.json"
+    _ob_pl=""
+    if [ -f "$_ob_meta" ]; then
+        _ob_pl=$(grep -m 1 -oE '"dnsForward"[[:space:]]*:[[:space:]]*"[^"]*"' "$_ob_meta" 2>/dev/null \
+            | sed -n 's/.*"dnsForward"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    fi
+    echo "$_ob_pl"
+}
+
+# OpenBox 是否正在以「DNSMasq 转发」接管 DNSMasq（不区分 all / domains）
+# 内核没在运行就说明 OpenBox 没有实际接管，必须排除，否则 OpenBox 关闭后
+# 插件仍会按「OpenBox 接管」保护/恢复 DNSMasq，误删 Clash 等真实代理的规则。
+openbox_dnsmasq_active() {
+    openbox_installed || return 1
+    openbox_core_running || return 1
+    _ob_mode="$(openbox_dns_mode)"
+    if [ -n "$_ob_mode" ]; then
+        [ "$_ob_mode" = "dnsmasq" ] || return 1
+    else
+        # 旧版本没有 meta：按 mihomo 标记 / 接管状态文件兜底
+        [ -f "$OPENBOX_ROOT/etc/mihomo-dnsmasq" ] || [ -f "$OPENBOX_DATA/dnsmasq-takeover.txt" ] || return 1
+    fi
+    [ "$(openbox_dns_plan)" = "none" ] && return 1
+    return 0
+}
+
+# OpenBox 是否全量接管 DNSMasq 上游字段（仅 plan=all 会改 server/noresolv）
+openbox_owns_dnsmasq_fields() {
+    openbox_dnsmasq_active || return 1
+    case "$(openbox_dns_plan)" in
+        ""|all) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# OpenBox 按域名分流写入的 DNSMasq conf-dir 文件
+openbox_forward_file() {
+    _ob_tk="$OPENBOX_DATA/dnsmasq-takeover.txt"
+    _ob_fwd=""
+    [ -f "$_ob_tk" ] && _ob_fwd=$(sed -n 's/^forward=\(.*\)$/\1/p' "$_ob_tk" 2>/dev/null | head -n 1)
+    [ -n "$_ob_fwd" ] || _ob_fwd="$(dnsmasq_confdir)/open-box.conf"
+    echo "$_ob_fwd"
+}
+
+# plan=domains 时 DNSMasq 默认上游是否可用：
+# - 本机默认上游（普通条目或 /#/、/./ 通配条目）必须在监听，否则指向失效端口会劫走默认解析；
+# - noresolv 未开启时走 resolvfile 即正常，但上面有失效本机默认上游仍视为不可用；
+# - noresolv=1 时至少要有一个可用的默认服务器（外部地址或本机监听端口），
+#   只有 /域名/ 转发规则不算默认上游。
+openbox_default_upstream_ok() {
+    _ob_has_default=0
+    for _ob_s in $(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null); do
+        case "$_ob_s" in
+            '/#/'*|'/./'*) _ob_addr="${_ob_s#/*/}" ;;
+            */*) continue ;;
+            *) _ob_addr="$_ob_s" ;;
+        esac
+        case "$_ob_addr" in
+            127.0.0.1#*|::1#*|localhost#*)
+                _ob_p="${_ob_addr##*#}"
+                case "$_ob_p" in ''|*[!0-9]*) return 1 ;; esac
+                port_listening "$_ob_p" || return 1
+                _ob_has_default=1
+                ;;
+            127.0.0.1|::1|localhost)
+                port_listening 53 || return 1
+                _ob_has_default=1
+                ;;
+            *) _ob_has_default=1 ;;
+        esac
+    done
+    [ "$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)" = "1" ] || return 0
+    [ "$_ob_has_default" = "1" ]
+}
+
+# OpenBox DNSMasq 链路是否一致（内核运行且端口在监听时才校验，其它情况不误报）：
+# all：DNSMasq 上游必须指向 OpenBox；domains：conf-dir 必须有转发规则且默认上游可用。
+openbox_upstream_ok() {
+    openbox_dnsmasq_active || return 0
+    openbox_core_running || return 0
+    _ob_up="$(openbox_dns_port)"
+    port_listening "$_ob_up" || return 0
+    case "$(openbox_dns_plan)" in
+        all|"")
+            [ "$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)" = "1" ] || return 1
+            echo "$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null)" | grep -q "127.0.0.1#$_ob_up"
+            ;;
+        domains)
+            _ob_fwd="$(openbox_forward_file)"
+            [ -s "$_ob_fwd" ] || return 1
+            grep -q "127.0.0.1#$_ob_up" "$_ob_fwd" 2>/dev/null || return 1
+            openbox_default_upstream_ok
+            ;;
+        *) return 0 ;;
+    esac
+}
+
+# 综合状态：absent / off / inactive / upstream_broken / ok / conflict / unknown
+openbox_state() {
+    openbox_installed || { echo absent; return 0; }
+    _ob_mode="$(openbox_dns_mode)"
+    if [ "$_ob_mode" = "dnsmasq" ] || { [ -z "$_ob_mode" ] && openbox_dnsmasq_active; }; then
+        _ob_up=$(openbox_dns_port)
+        if ! openbox_core_running; then
+            # 内核没运行：OpenBox 未实际接管。未启用开机自启就是用户主动关闭，
+            # 报 off 而不是 inactive，避免在切换 Clash 等代理时误报「外网解析失败」。
+            if /etc/init.d/openbox enabled >/dev/null 2>&1; then
+                echo inactive
+            else
+                echo off
+            fi
+        elif ! port_listening "$_ob_up"; then
+            echo inactive
+        elif openbox_upstream_ok; then
+            echo ok
+        else
+            echo upstream_broken
+        fi
+        return 0
+    fi
+    case "$_ob_mode" in
+        none|off|disabled) echo off ;;
+        "") echo unknown ;;
+        *) echo conflict ;;
+    esac
+}
+
+# OpenBox 已停止（内核未运行）时，清理它可能残留的 nft 表（table inet openbox）。
+# OpenBox 的 stop 流程受 procd 5 秒限制，偶尔来不及删表；残留规则里包含
+# 「ip daddr 198.18.0.0/15 drop」，正好覆盖 Clash 的 fake-ip 段 198.18.0.0/16，
+# 会把 fake-ip 流量全部丢弃，表现为切换到 Clash 后无法访问外网。
+openbox_cleanup_stale_nft() {
+    openbox_core_running && return 0
+    have_cmd nft || return 0
+    nft list table inet openbox >/dev/null 2>&1 || return 0
+    nft delete table inet openbox 2>/dev/null || return 0
+    log_event warn openbox_nft_cleaned "已清理 OpenBox 停止后残留的 nft 表（table inet openbox），避免误伤 Clash fake-ip 流量。"
+}
+
 # DNSMasq 实际读取的 conf-dir：优先从 OpenWrt 生成的临时配置解析，
 # 回退到 /tmp/dnsmasq.d（与 Clash 使用的位置一致）。
 dnsmasq_confdir() {

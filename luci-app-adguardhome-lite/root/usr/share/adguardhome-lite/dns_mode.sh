@@ -21,36 +21,50 @@ save_original() {
     old_port="$(get_uci dhcp.@dnsmasq[0].port)"
     [ -n "$old_port" ] && old_has_port="1"
 
-    old_has_noresolv="0"
-    old_noresolv="$(get_uci dhcp.@dnsmasq[0].noresolv)"
-    [ -n "$old_noresolv" ] && old_has_noresolv="1"
-
-    old_has_resolvfile="0"
-    old_resolvfile="$(get_uci dhcp.@dnsmasq[0].resolvfile)"
-    [ -n "$old_resolvfile" ] && old_has_resolvfile="1"
-
-    old_has_server="0"
-    old_servers="$(get_uci dhcp.@dnsmasq[0].server)"
-    [ -n "$old_servers" ] && old_has_server="1"
-
     uci -q set "$CONF.main.old_has_port=$old_has_port"
     uci -q delete "$CONF.main.old_port"
     [ "$old_has_port" = "1" ] && uci -q set "$CONF.main.old_port=$old_port"
 
-    uci -q set "$CONF.main.old_has_noresolv=$old_has_noresolv"
-    uci -q delete "$CONF.main.old_noresolv"
-    [ "$old_has_noresolv" = "1" ] && uci -q set "$CONF.main.old_noresolv=$old_noresolv"
+    # OpenBox「DNSMasq 转发」接管期间（all / domains），server/noresolv/resolvfile
+    # 都不能用插件旧快照覆盖；插件只备份端口。
+    if openbox_dnsmasq_active; then
+        uci -q delete "$CONF.main.old_has_noresolv"
+        uci -q delete "$CONF.main.old_noresolv"
+        uci -q delete "$CONF.main.old_has_resolvfile"
+        uci -q delete "$CONF.main.old_resolvfile"
+        uci -q delete "$CONF.main.old_has_server"
+        uci -q delete "$CONF.main.old_server"
+        uci -q set "$CONF.main.old_openbox=1"
+    else
+        uci -q delete "$CONF.main.old_openbox"
 
-    uci -q set "$CONF.main.old_has_resolvfile=$old_has_resolvfile"
-    uci -q delete "$CONF.main.old_resolvfile"
-    [ "$old_has_resolvfile" = "1" ] && uci -q set "$CONF.main.old_resolvfile=$old_resolvfile"
+        old_has_noresolv="0"
+        old_noresolv="$(get_uci dhcp.@dnsmasq[0].noresolv)"
+        [ -n "$old_noresolv" ] && old_has_noresolv="1"
 
-    uci -q set "$CONF.main.old_has_server=$old_has_server"
-    uci -q delete "$CONF.main.old_server"
-    if [ "$old_has_server" = "1" ]; then
-        for _s in $old_servers; do
-            uci -q add_list "$CONF.main.old_server=$_s"
-        done
+        old_has_resolvfile="0"
+        old_resolvfile="$(get_uci dhcp.@dnsmasq[0].resolvfile)"
+        [ -n "$old_resolvfile" ] && old_has_resolvfile="1"
+
+        old_has_server="0"
+        old_servers="$(get_uci dhcp.@dnsmasq[0].server)"
+        [ -n "$old_servers" ] && old_has_server="1"
+
+        uci -q set "$CONF.main.old_has_noresolv=$old_has_noresolv"
+        uci -q delete "$CONF.main.old_noresolv"
+        [ "$old_has_noresolv" = "1" ] && uci -q set "$CONF.main.old_noresolv=$old_noresolv"
+
+        uci -q set "$CONF.main.old_has_resolvfile=$old_has_resolvfile"
+        uci -q delete "$CONF.main.old_resolvfile"
+        [ "$old_has_resolvfile" = "1" ] && uci -q set "$CONF.main.old_resolvfile=$old_resolvfile"
+
+        uci -q set "$CONF.main.old_has_server=$old_has_server"
+        uci -q delete "$CONF.main.old_server"
+        if [ "$old_has_server" = "1" ]; then
+            for _s in $old_servers; do
+                uci -q add_list "$CONF.main.old_server=$_s"
+            done
+        fi
     fi
 
     uci -q set "$CONF.main.old_captured=1"
@@ -61,29 +75,36 @@ save_original() {
 restore_original() {
     [ "$(get_uci "$CONF.main.old_captured")" = "1" ] || return 0
 
+    # OpenBox 接管 DNSMasq 期间只还原端口，绝不改写 server/noresolv/resolvfile
+    _restore_port_only=0
+    [ "$(get_uci "$CONF.main.old_openbox")" = "1" ] && _restore_port_only=1
+    openbox_dnsmasq_active && _restore_port_only=1
+
     if [ "$(get_uci "$CONF.main.old_has_port")" = "1" ]; then
         uci -q set "dhcp.@dnsmasq[0].port=$(get_uci "$CONF.main.old_port")"
     else
         uci -q delete dhcp.@dnsmasq[0].port
     fi
 
-    if [ "$(get_uci "$CONF.main.old_has_noresolv")" = "1" ]; then
-        uci -q set "dhcp.@dnsmasq[0].noresolv=$(get_uci "$CONF.main.old_noresolv")"
-    else
-        uci -q delete dhcp.@dnsmasq[0].noresolv
-    fi
+    if [ "$_restore_port_only" = "0" ]; then
+        if [ "$(get_uci "$CONF.main.old_has_noresolv")" = "1" ]; then
+            uci -q set "dhcp.@dnsmasq[0].noresolv=$(get_uci "$CONF.main.old_noresolv")"
+        else
+            uci -q delete dhcp.@dnsmasq[0].noresolv
+        fi
 
-    if [ "$(get_uci "$CONF.main.old_has_resolvfile")" = "1" ]; then
-        uci -q set "dhcp.@dnsmasq[0].resolvfile=$(get_uci "$CONF.main.old_resolvfile")"
-    else
-        uci -q delete dhcp.@dnsmasq[0].resolvfile
-    fi
+        if [ "$(get_uci "$CONF.main.old_has_resolvfile")" = "1" ]; then
+            uci -q set "dhcp.@dnsmasq[0].resolvfile=$(get_uci "$CONF.main.old_resolvfile")"
+        else
+            uci -q delete dhcp.@dnsmasq[0].resolvfile
+        fi
 
-    uci -q delete dhcp.@dnsmasq[0].server
-    if [ "$(get_uci "$CONF.main.old_has_server")" = "1" ]; then
-        for _s in $(get_uci "$CONF.main.old_server"); do
-            uci -q add_list "dhcp.@dnsmasq[0].server=$_s"
-        done
+        uci -q delete dhcp.@dnsmasq[0].server
+        if [ "$(get_uci "$CONF.main.old_has_server")" = "1" ]; then
+            for _s in $(get_uci "$CONF.main.old_server"); do
+                uci -q add_list "dhcp.@dnsmasq[0].server=$_s"
+            done
+        fi
     fi
 
     uci -q commit dhcp 2>/dev/null
@@ -97,6 +118,7 @@ restore_original() {
     uci -q delete "$CONF.main.old_resolvfile"
     uci -q delete "$CONF.main.old_has_server"
     uci -q delete "$CONF.main.old_server"
+    uci -q delete "$CONF.main.old_openbox"
     uci -q commit "$CONF" 2>/dev/null
 }
 
@@ -111,7 +133,171 @@ clear_original() {
     uci -q delete "$CONF.main.old_resolvfile"
     uci -q delete "$CONF.main.old_has_server"
     uci -q delete "$CONF.main.old_server"
+    uci -q delete "$CONF.main.old_openbox"
     uci -q commit "$CONF" 2>/dev/null
+}
+
+# OpenBox 接管 DNSMasq 期间，清理历史快照中的上游字段：
+# 旧快照可能记录着早已下线的 Clash 端口（如 127.0.0.1#7874），还原时会覆盖 OpenBox 或用户上游。
+openbox_sanitize_snapshot() {
+    openbox_dnsmasq_active || return 0
+    [ "$(get_uci "$CONF.main.old_captured")" = "1" ] || return 0
+    [ "$(get_uci "$CONF.main.old_openbox")" = "1" ] && return 0
+    [ -z "$(get_uci "$CONF.main.old_has_noresolv")" ] && \
+        [ -z "$(get_uci "$CONF.main.old_has_resolvfile")" ] && \
+        [ -z "$(get_uci "$CONF.main.old_has_server")" ] && return 0
+
+    uci -q delete "$CONF.main.old_has_noresolv"
+    uci -q delete "$CONF.main.old_noresolv"
+    uci -q delete "$CONF.main.old_has_resolvfile"
+    uci -q delete "$CONF.main.old_resolvfile"
+    uci -q delete "$CONF.main.old_has_server"
+    uci -q delete "$CONF.main.old_server"
+    uci -q set "$CONF.main.old_openbox=1"
+    uci -q commit "$CONF" 2>/dev/null
+    log_event warn openbox_snapshot_sanitized "检测到 OpenBox 接管 DNSMasq，已清理插件旧快照中的上游字段，避免覆盖 OpenBox 或用户上游。"
+}
+
+# OpenBox「DNSMasq 转发」下保证 DNSMasq 链路仍生效：
+# - all     ：上游必须指向 OpenBox 内核（noresolv=1 + server=127.0.0.1#端口）；
+# - domains ：conf-dir 里要有 OpenBox 的按域名转发规则，且 DNSMasq 默认上游不能被旧快照改死。
+# 仅在 OpenBox 内核运行且端口在监听时修复，OpenBox 停止时不动 DNSMasq。
+openbox_sync_dnsmasq() {
+    [ "$dns_mode" = "takeover" ] || return 0
+    openbox_installed || return 0
+
+    _ob_mode="$(openbox_dns_mode)"
+    case "$_ob_mode" in
+        hijack|tun|redirect|iptables|nftables)
+            log_event warn openbox_dns_conflict "OpenBox 当前使用「$_ob_mode」DNS 接管方式，会与「接管 53 端口」冲突；请把 OpenBox 的 DNS 接管改为「DNSMasq 转发」。"
+            return 0
+            ;;
+    esac
+
+    openbox_dnsmasq_active || return 0
+    openbox_core_running || return 0
+    _ob_up="$(openbox_dns_port)"
+    port_listening "$_ob_up" || return 0
+
+    # 清理指向失效本机端口的默认上游（普通条目及 /#/、/./ 通配条目）：
+    # 例如从插件「上游」模式切回后残留的 /#/127.0.0.1#5333，或旧 Clash 的 127.0.0.1#7874。
+    # 带域名的转发规则（但非 /#/、/./）和外部上游一律保留。
+    _ob_pre=0
+    _ob_all="$(get_uci dhcp.@dnsmasq[0].server)"
+    _ob_kept=""
+    for _s in $_ob_all; do
+        _drop=0
+        case "$_s" in
+            '/#/'*|'/./'*) _addr="${_s#/*/}" ;;
+            */*) _addr="" ;;
+            *) _addr="$_s" ;;
+        esac
+        if [ -n "$_addr" ]; then
+            case "$_addr" in
+                127.0.0.1#*|::1#*|localhost#*)
+                    _p="${_addr##*#}"
+                    case "$_p" in
+                        ''|*[!0-9]*) _drop=1 ;;
+                        *) port_listening "$_p" || _drop=1 ;;
+                    esac
+                    ;;
+                127.0.0.1|::1|localhost)
+                    port_listening 53 || _drop=1
+                    ;;
+            esac
+        fi
+        if [ "$_drop" = "1" ]; then
+            _ob_pre=1
+        else
+            _ob_kept="$_ob_kept $_s"
+        fi
+    done
+    if [ "$_ob_pre" = "1" ]; then
+        uci -q delete dhcp.@dnsmasq[0].server
+        for _s in $_ob_kept; do
+            uci -q add_list "dhcp.@dnsmasq[0].server=$_s"
+        done
+        uci -q commit dhcp 2>/dev/null
+        log_event warn openbox_upstream_repaired "OpenBox 接管 DNSMasq 期间，已清理指向失效本机端口的默认上游（原值：$_ob_all）。"
+        restart_dnsmasq
+        sleep 1
+    fi
+
+    if [ "$(openbox_dns_plan)" = "domains" ]; then
+        _ob_changed=0
+        _ob_fwd="$(openbox_forward_file)"
+        _ob_src="$OPENBOX_DATA/dnsmasq-forward.conf"
+        if [ -s "$_ob_src" ]; then
+            if [ ! -s "$_ob_fwd" ] || ! cmp -s "$_ob_src" "$_ob_fwd" 2>/dev/null; then
+                mkdir -p "$(dirname "$_ob_fwd")" 2>/dev/null
+                if cp -f "$_ob_src" "$_ob_fwd" 2>/dev/null; then
+                    _ob_changed=1
+                    log_event warn openbox_forward_repaired "DNSMasq 配置目录缺少 OpenBox 按域名转发规则，已恢复：$_ob_fwd"
+                fi
+            fi
+        elif [ ! -s "$_ob_fwd" ]; then
+            log_event warn openbox_forward_missing "OpenBox 为按域名分流，但找不到转发规则（$_ob_fwd 与 $_ob_src 均不存在）。"
+        fi
+
+        if ! openbox_default_upstream_ok; then
+            _ob_srv="$(get_uci dhcp.@dnsmasq[0].server)"
+            _ob_kept=""
+            for _s in $_ob_srv; do
+                case "$_s" in
+                    */*) _ob_kept="$_ob_kept $_s" ;;
+                    127.0.0.1#*|::1#*|localhost#*) ;;
+                    *) _ob_kept="$_ob_kept $_s" ;;
+                esac
+            done
+            uci -q delete dhcp.@dnsmasq[0].server
+            for _s in $_ob_kept; do
+                uci -q add_list "dhcp.@dnsmasq[0].server=$_s"
+            done
+            uci -q set dhcp.@dnsmasq[0].noresolv=0
+            if [ -s /tmp/resolv.conf.d/resolv.conf.auto ]; then
+                uci -q set dhcp.@dnsmasq[0].resolvfile=/tmp/resolv.conf.d/resolv.conf.auto
+            fi
+            uci -q commit dhcp 2>/dev/null
+            _ob_changed=1
+            log_event warn openbox_upstream_repaired "OpenBox 为按域名分流，但 DNSMasq 默认上游被改成不可用（noresolv=1，server：$_ob_srv），已回退到原有上游。"
+        fi
+
+        if [ "$_ob_changed" = "1" ]; then
+            restart_dnsmasq
+            sleep 1
+        fi
+        return 0
+    fi
+
+    _ob_nr="$(get_uci dhcp.@dnsmasq[0].noresolv)"
+    _ob_srv="$(get_uci dhcp.@dnsmasq[0].server)"
+    if [ "$_ob_nr" = "1" ] && echo "$_ob_srv" | grep -q "127.0.0.1#$_ob_up"; then
+        return 0
+    fi
+
+    uci -q set dhcp.@dnsmasq[0].noresolv=1
+    # 去掉指向失效本机端口的默认上游，保留带域名前缀的转发规则
+    _ob_kept=""
+    for _s in $_ob_srv; do
+        case "$_s" in
+            "127.0.0.1#$_ob_up") ;;
+            127.0.0.1#*|::1#*|localhost#*)
+                case "$_s" in
+                    */*) _ob_kept="$_ob_kept $_s" ;;
+                esac
+                ;;
+            *) _ob_kept="$_ob_kept $_s" ;;
+        esac
+    done
+    uci -q delete dhcp.@dnsmasq[0].server
+    for _s in $_ob_kept; do
+        uci -q add_list "dhcp.@dnsmasq[0].server=$_s"
+    done
+    uci -q add_list "dhcp.@dnsmasq[0].server=127.0.0.1#$_ob_up"
+    uci -q commit dhcp 2>/dev/null
+    restart_dnsmasq
+    sleep 1
+    log_event warn openbox_upstream_repaired "DNSMasq 上游未指向 OpenBox（原值：$_ob_srv），已恢复为 127.0.0.1#$_ob_up 且 noresolv=1。"
 }
 
 # 修改 AdGuard Home 配置文件中的 DNS 端口，并确认写入成功
@@ -517,6 +703,8 @@ mode_is_applied() {
             [ "$(dnsmasq_port)" = "1745" ] || return 1
             # 规则可能被防火墙重载或固件脚本清掉，缺失时重新应用，避免静默失去过滤
             agh_nft_supported && { agh_nft_rule_present || return 1; }
+            # OpenBox「DNSMasq 转发」下还要确认上游没被旧快照/重启改回 WAN 或 Clash
+            openbox_upstream_ok || return 1
             ;;
         passwall)
             [ "$(dnsmasq_port)" = "1745" ] || return 1
@@ -603,6 +791,11 @@ apply_mode() {
     # 上游与接管方式绑定，模式未变时也可能需要纠正（如 PassWall 被关闭后
     # 上游仍指向其已失效的端口），因此每次 apply 都对齐一次。
     sync_agh_upstream
+
+    # OpenBox 协同：先清掉旧快照里会覆盖 OpenBox 的残留上游字段，
+    # 再确认 DNSMasq 上游仍指向运行中的 OpenBox（否则静默失去 FakeIP/分流）。
+    openbox_sanitize_snapshot
+    openbox_sync_dnsmasq
 
     if mode_is_applied; then
         if ! patch_agh_port; then
@@ -1044,6 +1237,14 @@ show_status() {
         echo "passwall_dns_redirect=$(get_uci passwall.@global[0].dns_redirect)"
     fi
     echo "passwall_dns_port=$(passwall_dns_port)"
+    echo "openbox_installed=$(openbox_installed && echo yes || echo no)"
+    echo "openbox_dns_mode=$(openbox_dns_mode)"
+    echo "openbox_dns_plan=$(openbox_dns_plan)"
+    echo "openbox_dns_port=$(openbox_dns_port)"
+    echo "openbox_core_running=$(openbox_core_running && echo yes || echo no)"
+    echo "openbox_owns_dnsmasq=$(openbox_owns_dnsmasq_fields && echo yes || echo no)"
+    echo "openbox_state=$(openbox_state)"
+    echo "old_openbox=$(get_uci "$CONF.main.old_openbox")"
 }
 
 # 与文本输出同源，供外部监控/脚本直接消费，避免解析人读格式
@@ -1055,6 +1256,9 @@ show_status_json() {
     _sj_pw_redir="$(get_uci passwall.@global[0].dns_redirect)"
     [ "$(uci -q get passwall2.@global[0].enabled 2>/dev/null)" = "1" ] && \
         _sj_pw_redir="$(get_uci passwall2.@global[0].dns_redirect)"
+    _sj_ob_inst=0; openbox_installed && _sj_ob_inst=1
+    _sj_ob_core=0; openbox_core_running && _sj_ob_core=1
+    _sj_ob_owns=0; openbox_owns_dnsmasq_fields && _sj_ob_owns=1
 
     printf '{"ok":true'
     printf ',"dns_mode":"%s"' "$(json_esc "$dns_mode")"
@@ -1071,6 +1275,13 @@ show_status_json() {
     printf ',"passwall_enabled":%s' "$_sj_pw_on"
     printf ',"passwall_dns_port":%s' "${_sj_pw_port:-0}"
     printf ',"passwall_dns_redirect":"%s"' "$(json_esc "$_sj_pw_redir")"
+    printf ',"openbox_installed":%s' "$_sj_ob_inst"
+    printf ',"openbox_dns_mode":"%s"' "$(json_esc "$(openbox_dns_mode)")"
+    printf ',"openbox_dns_plan":"%s"' "$(json_esc "$(openbox_dns_plan)")"
+    printf ',"openbox_dns_port":%s' "$(openbox_dns_port)"
+    printf ',"openbox_core_running":%s' "$_sj_ob_core"
+    printf ',"openbox_owns_dnsmasq":%s' "$_sj_ob_owns"
+    printf ',"openbox_state":"%s"' "$(json_esc "$(openbox_state)")"
     printf '}\n'
 }
 
@@ -1078,6 +1289,8 @@ case "$ACTION" in
     apply|revert)
         # apply 与 revert 会互相覆盖对方的中间结果，必须串行执行
         lock_action || exit 1
+        # OpenBox 停止后可能残留 nft 表，误伤 Clash fake-ip；先清理再调整 DNS 接管
+        openbox_cleanup_stale_nft
         if [ "$ACTION" = "apply" ]; then
             apply_mode
             _act_rc=$?

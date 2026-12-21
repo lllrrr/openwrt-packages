@@ -187,8 +187,9 @@ return view.extend({
 				var lp = liveMap[p.public_key];
 				return lp && lp.latest_handshake > 0 && (nowSec - lp.latest_handshake) < 180;
 			}).length : 0;
-			kpi1Label = _('Online Peers');
-			kpi1Val = onlineCnt + ' / ' + enPeers.length;
+			kpi1Label = _('Peers');
+			kpi1Val = onlineCnt + ' / ' + enPeers.length + ' ' + _('Online');
+			kpi1Style = onlineCnt > 0 ? 'color:var(--wg-good);' : null;
 			kpi1Sub = _('%d blocked · %d offline').format(peers.length - enPeers.length, enPeers.length - onlineCnt);
 		} else {
 			var slp = liveMap[cli.server_public_key];

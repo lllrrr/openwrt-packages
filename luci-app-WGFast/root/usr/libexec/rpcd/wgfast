@@ -3,6 +3,32 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # rpcd backend for luci-app-wgfast
 
+if [ "$1" = "list" ]; then
+	cat <<'EOF'
+{
+	"get_overview": {},
+	"get_logs": {},
+	"set_log_settings": { "max_lines": 500, "monitor_enabled": 1 },
+	"clear_logs": {},
+	"init_server": { "iface": "string", "port": 51828, "tunnel_cidr": "string", "endpoint_host": "string", "mtu": 1420, "lan_subnets": [ "string" ], "auto_snat": 1, "default_keepalive": 25, "regenerate_keys": 0 },
+	"set_service_state": { "enabled": 1 },
+	"add_peer": { "name": "string", "type": "string", "tunnel_ip": "string", "lan_subnets": [ "string" ], "full_tunnel": 0, "keepalive": 25 },
+	"update_peer": { "id": "string", "name": "string", "lan_subnets": [ "string" ], "full_tunnel": 0, "keepalive": 25 },
+	"set_peer_enabled": { "id": "string", "enabled": 1 },
+	"delete_peer": { "id": "string" },
+	"export_peer": { "id": "string" },
+	"wipe_peer_key": { "id": "string" },
+	"regen_peer_key": { "id": "string" },
+	"import_client": { "iface": "string", "name": "string", "client_privkey": "string", "server_pubkey": "string", "psk": "string", "address": "string", "endpoint_host": "string", "endpoint_port": 51828, "allowed_ips": [ "string" ], "keepalive": 25, "mtu": 1420 },
+	"apply_return_code": { "pubkey": "string", "lan_subnets": [ "string" ] },
+	"repair_firewall": {},
+	"fix_dropbear_direct": {},
+	"remove_config": { "role": "string" }
+}
+EOF
+	exit 0
+fi
+
 umask 077
 . /usr/share/libubox/jshn.sh
 
@@ -1019,30 +1045,6 @@ cmd_clear_logs() {
 
 # ---- rpcd dispatcher ----
 case "$1" in
-	list)
-		cat <<'EOF'
-{
-	"get_overview": {},
-	"get_logs": {},
-	"set_log_settings": { "max_lines": 500, "monitor_enabled": 1 },
-	"clear_logs": {},
-	"init_server": { "iface": "string", "port": 51828, "tunnel_cidr": "string", "endpoint_host": "string", "mtu": 1420, "lan_subnets": [ "string" ], "auto_snat": 1, "default_keepalive": 25, "regenerate_keys": 0 },
-	"set_service_state": { "enabled": 1 },
-	"add_peer": { "name": "string", "type": "string", "tunnel_ip": "string", "lan_subnets": [ "string" ], "full_tunnel": 0, "keepalive": 25 },
-	"update_peer": { "id": "string", "name": "string", "lan_subnets": [ "string" ], "full_tunnel": 0, "keepalive": 25 },
-	"set_peer_enabled": { "id": "string", "enabled": 1 },
-	"delete_peer": { "id": "string" },
-	"export_peer": { "id": "string" },
-	"wipe_peer_key": { "id": "string" },
-	"regen_peer_key": { "id": "string" },
-	"import_client": { "iface": "string", "name": "string", "client_privkey": "string", "server_pubkey": "string", "psk": "string", "address": "string", "endpoint_host": "string", "endpoint_port": 51828, "allowed_ips": [ "string" ], "keepalive": 25, "mtu": 1420 },
-	"apply_return_code": { "pubkey": "string", "lan_subnets": [ "string" ] },
-	"repair_firewall": {},
-	"fix_dropbear_direct": {},
-	"remove_config": { "role": "string" }
-}
-EOF
-		;;
 	call)
 		input="$(cat)"; [ -n "$input" ] || input='{}'
 		case "$2" in

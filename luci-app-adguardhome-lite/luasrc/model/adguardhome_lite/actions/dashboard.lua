@@ -47,6 +47,8 @@ function M.status(ctx)
     local yaml_section_scalar, is_enabled, core_version, core_update_info = ctx.yaml_section_scalar, ctx.is_enabled, ctx.core_version, ctx.core_update_info
     local plugin_update_info, service_running, openclash_hijack_port, openclash_running = ctx.plugin_update_info, ctx.service_running, ctx.openclash_hijack_port, ctx.openclash_running
     local openclash_upstream_agh, passwall_enabled, passwall_dns_port, read_number = ctx.openclash_upstream_agh, ctx.passwall_enabled, ctx.passwall_dns_port, ctx.read_number
+    local openbox_installed, openbox_dns_mode, openbox_dns_port = ctx.openbox_installed, ctx.openbox_dns_mode, ctx.openbox_dns_port
+    local openbox_core_running, openbox_owns_dnsmasq_fields, openbox_state = ctx.openbox_core_running, ctx.openbox_owns_dnsmasq_fields, ctx.openbox_state
     local dnsmasq_forward_clash = ctx.dnsmasq_forward_clash
     local update_running, action_running, action_name, state_value, agh_request = ctx.update_running, ctx.action_running, ctx.action_name, ctx.state_value, ctx.agh_request
     local binpath = cfg("binpath", "/usr/bin/AdGuardHome/AdGuardHome")
@@ -118,6 +120,13 @@ function M.status(ctx)
         passwall_enabled = passwall_enabled(),
         passwall_dns_port = passwall_dns_port(),
         passwall_flavor = passwall_flavor,
+        -- OpenBox 协同状态：接管 53 模式下自动识别其「DNSMasq 转发」并提示冲突/断链
+        openbox_installed = openbox_installed(),
+        openbox_dns_mode = openbox_dns_mode(),
+        openbox_dns_port = tonumber(openbox_dns_port()) or 7853,
+        openbox_core_running = openbox_core_running(),
+        openbox_owns_dnsmasq = openbox_owns_dnsmasq_fields(),
+        openbox_state = openbox_state(),
         upstream_current = yaml_list_values(configpath, "upstream_dns"),
         upstream_source = cfg("upstream_source", "auto"),
         agh_bypassed = cfg("agh_bypassed", "0"),
