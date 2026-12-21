@@ -1323,6 +1323,14 @@ grep -q 'settings.flash_notice' "$PW_JS" || \
 # A5: pool domains must be excluded from heat; domestic verdict tags present.
 grep -q 'd in skip' "$WK"
 grep -q 'log_cn_geo_req' "$WK"
+# Foreign-only policy: blocked tags must be recognised and outrank an abroad
+# tag, and discovery must filter its candidate pool (not just build_active).
+grep -q 'log_blocked' "$WK" || \
+	{ echo "warm keeper: ads/blocked verdict tag missing" >&2; exit 1; }
+grep -qF 'detail_verdict "$cr_detail"' "$WK" || \
+	{ echo "warm keeper: discover must classify candidates by recorder verdict" >&2; exit 1; }
+grep -qF 'classify_recent "$hname"' "$WK" || \
+	{ echo "warm keeper: discovery candidate pool must be foreign-filtered" >&2; exit 1; }
 # r51 regression guards: every keeper query is stamped, distinct-day promotion
 # persists across gaps, classification is fail-closed, and promoted domains are
 # never re-classified every cycle (that used to make cold expiry impossible).
@@ -1371,7 +1379,11 @@ for i in range(4): add("cloudflare.com",600+i)  # mid -> heat 1.2, below 3
 print(json.dumps({"ok":True,"next_cursor":"","records":recs}))
 PY
 printf 'github.com\ngoogle.com\n' > "$WK_T/pool.txt"
+# The foreign-only discovery filter needs a recorder detail verdict. An abroad
+# verdict keeps all A5/threshold candidates so the original assertions hold.
+printf '%s\n' '{"id":1,"steps":[{"tag":"log_abroad_req"}]}' > "$WK_T/detail-abroad.json"
 WK_STATE_DIR="$WK_T/state" WK_FIXTURE_RECORDS="$WK_T/fixture.json" WK_FIXED_POOL="$WK_T/pool.txt" \
+	WK_FIXTURE_DETAIL="$WK_T/detail-abroad.json" \
 	sh "$WK" --discover >/dev/null 2>&1 || { echo "warm keeper discover failed" >&2; exit 1; }
 grep -q '^chatgpt.com	10	0	0' "$WK_T/state/heat.tsv" || \
 	{ echo "warm keeper A5/bucket test: expected chatgpt.com near=10" >&2; cat "$WK_T/state/heat.tsv" >&2; exit 1; }
@@ -1379,6 +1391,36 @@ grep -q 'github.com' "$WK_T/state/heat.tsv" && \
 	{ echo "warm keeper A5 test: pool domain github.com must be excluded" >&2; exit 1; }
 grep -q 'cloudflare.com' "$WK_T/state/heat.tsv" && \
 	{ echo "warm keeper heat threshold test: cloudflare.com below 3 must be dropped" >&2; exit 1; }
+
+# --- foreign-only candidate filter (domestic + ads/blocked + unknown) -------
+# --verdict prints: warm (explicit abroad), skip (domestic/blocked/internal),
+# unknown (fail closed). Text output avoids shell `set -e` on non-zero codes.
+wk_verdict() { printf '%s' "$1" | sh "$WK" --verdict 2>/dev/null; }
+[ "$(wk_verdict '{"steps":[{"tag":"log_abroad_req"}]}')" = warm ] || \
+	{ echo "verdict: explicit abroad must be warmable" >&2; exit 1; }
+[ "$(wk_verdict '{"steps":[{"tag":"log_cache_abroad"}]}')" = warm ] || \
+	{ echo "verdict: abroad cache hit must be warmable" >&2; exit 1; }
+for wv_tag in log_cn_geo_req log_cn_learned_req log_cache_cn log_outbound2cn \
+              log_blocked log_security log_no_wanted log_internal log_local log_cache_internal; do
+	[ "$(wk_verdict "{\"steps\":[{\"tag\":\"$wv_tag\"}]}")" = skip ] || \
+		{ echo "verdict: $wv_tag must NOT be warmable" >&2; exit 1; }
+done
+[ "$(wk_verdict '{"steps":[{"tag":"log_blocked"},{"tag":"log_abroad_req"}]}')" = skip ] || \
+	{ echo "verdict: a block tag must outrank an abroad tag" >&2; exit 1; }
+[ "$(wk_verdict '{"steps":[]}')" = unknown ] || \
+	{ echo "verdict: untagged record must be unknown/fail-closed" >&2; exit 1; }
+# A domestic verdict in discover must empty the foreign candidate pool, even
+# though the same fixture produced heat in the abroad case above.
+printf '%s\n' '{"id":1,"steps":[{"tag":"log_cn_geo_req"}]}' > "$WK_T/detail-cn.json"
+WK_STATE_DIR="$WK_T/state" WK_FIXTURE_RECORDS="$WK_T/fixture.json" WK_FIXED_POOL="$WK_T/pool.txt" \
+	WK_FIXTURE_DETAIL="$WK_T/detail-cn.json" \
+	sh "$WK" --discover >/dev/null 2>&1 || { echo "warm keeper discover (cn) failed" >&2; exit 1; }
+[ ! -s "$WK_T/state/heat.tsv" ] || \
+	{ echo "foreign filter: domestic verdict must drop all candidates" >&2; cat "$WK_T/state/heat.tsv" >&2; exit 1; }
+# Restore the abroad heat for the promotion test below.
+WK_STATE_DIR="$WK_T/state" WK_FIXTURE_RECORDS="$WK_T/fixture.json" WK_FIXED_POOL="$WK_T/pool.txt" \
+	WK_FIXTURE_DETAIL="$WK_T/detail-abroad.json" \
+	sh "$WK" --discover >/dev/null 2>&1 || { echo "warm keeper discover (restore) failed" >&2; exit 1; }
 # Promotion after N distinct hot days.
 printf 'chatgpt.com	10	0	0	7	2026-12-17\n' > "$WK_T/state/heat.tsv"
 printf 'chatgpt.com	7	2026-12-17	%s\n' "$(date +%Y-%m-%d)" > "$WK_T/state/heat-days.tsv"

@@ -597,8 +597,51 @@ discover() {
 	' "$PARSED" "$POOL" "$HEAT_DAYS_FILE" > "$HEAT_FILE.new" 2>/dev/null
 	mv "$HEAT_FILE.new" "$HEAT_FILE" 2>/dev/null || true
 	mv "$HEAT_DAYS_FILE.new" "$HEAT_DAYS_FILE" 2>/dev/null || true
+	# Foreign-only candidate pool: raw A5 heat counts EVERY frequent qname,
+	# including domestic names (e.g. api.miwifi.com, tdid.m.qq.com) and
+	# ads/security-blocked names. Keep a candidate only when OxiDNS's own
+	# record shows an explicit abroad verdict; domestic / blocked / internal /
+	# unknown are all dropped (fail-closed). classify_recent() reads the newest
+	# recorder detail WITHOUT issuing a dig, so it neither self-polls the heat
+	# window nor pollutes the cold-expiry stamps. This keeps heat.tsv -- the
+	# source for both the UI "Hottest candidates" panel and promotion -- aligned
+	# with the "foreign domains only" policy.
+	if [ -s "$HEAT_FILE" ] || [ -s "$PROMOTED_FILE" ]; then
+		api_setup || { log "discover: foreign filter skipped (api auth unavailable)"; return 0; }
+		# Filter the heat candidate pool (fail-closed: only explicit abroad).
+		if [ -s "$HEAT_FILE" ]; then
+			WK_HEAT_FOREIGN="$HEAT_FILE.foreign.$$"
+			: > "$WK_HEAT_FOREIGN"
+			while IFS="$(printf '\t')" read -r hname hn hm hf hd hl; do
+				[ -n "$hname" ] || continue
+				classify_recent "$hname"
+				[ "$?" -eq 1 ] && printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+					"$hname" "$hn" "$hm" "$hf" "$hd" "$hl" >> "$WK_HEAT_FOREIGN"
+			done < "$HEAT_FILE"
+			mv "$WK_HEAT_FOREIGN" "$HEAT_FILE" 2>/dev/null || true
+		fi
+		# Purge names promoted by the old fail-open rule (e.g. a domestic
+		# domain that reached 3 hot days). This runs even when heat is empty so
+		# a previously-polluted promoted.txt is always cleaned. Drop only clear
+		# domestic/blocked verdicts; keep unknowns so a transient API failure
+		# never wipes the promoted pool.
+		if [ -s "$PROMOTED_FILE" ]; then
+			WK_PROMO_FOREIGN="$PROMOTED_FILE.foreign.$$"
+			: > "$WK_PROMO_FOREIGN"
+			while IFS= read -r pname; do
+				[ -n "$pname" ] || continue
+				classify_recent "$pname"
+				case "$?" in
+					0) log "discover: drop promoted non-foreign domain: $pname" ;;
+					*) printf '%s\n' "$pname" >> "$WK_PROMO_FOREIGN" ;;
+				esac
+			done < "$PROMOTED_FILE"
+			mv "$WK_PROMO_FOREIGN" "$PROMOTED_FILE" 2>/dev/null || true
+		fi
+		api_cleanup
+	fi
 	rm -f "$RAW" "$PARSED" "$POOL"
-	log "discover: $(wc -l < "$HEAT_FILE" | tr -d '[:space:]') candidate domains"
+	log "discover: $(wc -l < "$HEAT_FILE" | tr -d '[:space:]') foreign candidate domains"
 	return 0
 }
 
@@ -626,6 +669,50 @@ discover() {
 # FQDN as the value of qname_exact. The old `qname=<fqdn>&qname_exact=true`
 # form made the core match name_lc = 'true' and silently return no records,
 # which classified every domain as abroad.
+#
+# Verdict from one recorder record detail's steps[].tag list:
+#   0 = NOT warmable: domestic, ads/security blocked, no-wanted, internal hop
+#   1 = warmable: an explicit abroad verdict
+#   2 = unknown -> fail closed, never warm on an ambiguous verdict
+# Blocked tags are checked FIRST: a domain the resolver black-holed for ads
+# must never land in the prewarm pool even if an earlier step logged abroad.
+detail_verdict() {
+	dv="$1"
+	[ -n "$dv" ] || return 2
+	# Ads / security blocks, no-wanted answers and internal hops: never warm.
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_blocked"\|"tag"[[:space:]]*:[[:space:]]*"log_security"\|"tag"[[:space:]]*:[[:space:]]*"log_no_wanted"\|"tag"[[:space:]]*:[[:space:]]*"log_internal"\|"tag"[[:space:]]*:[[:space:]]*"log_local"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_internal"'; then
+		return 0
+	fi
+	# Domestic verdicts.
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_cn_geo_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cn_learned_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn"\|"tag"[[:space:]]*:[[:space:]]*"log_outbound2cn"'; then
+		return 0
+	fi
+	# Only an explicit abroad verdict makes a domain warmable. The old rule
+	# (anything without a cn tag == abroad) let ads-blocked and untagged names
+	# through; fail closed instead.
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_abroad_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_abroad"'; then
+		return 1
+	fi
+	return 2
+}
+
+# Fetch the newest recorder record for a domain and classify it WITHOUT a dig.
+# Used by discover(): every A5-hot candidate already has a recent recorder
+# entry, so issuing a fresh query there would only self-pollute the heat pool.
+classify_recent() {  # $1 = name; 0 = skip, 1 = warm, 2 = unknown
+	cr_name="$1"
+	cr_fqdn="$cr_name."
+	cr_body="$(api_get "/api/plugins/recorder_main/records?limit=1&qname_exact=$cr_fqdn")" || return 2
+	cr_id="$(printf '%s' "$cr_body" | awk '{
+		if (match($0, /"id"[[:space:]]*:[[:space:]]*[0-9]+/)) {
+			s = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); print s; exit
+		}
+	}')"
+	[ -n "$cr_id" ] || return 2
+	cr_detail="$(api_get "/api/plugins/recorder_main/records/$cr_id")" || return 2
+	detail_verdict "$cr_detail"
+}
+
 is_domestic() {
 	name="$1"
 	keeper_dig A "$name" || return 2
@@ -640,10 +727,7 @@ is_domestic() {
 	}')"
 	[ -n "$id" ] || return 2
 	detail="$(api_get "/api/plugins/recorder_main/records/$id")" || return 2
-	if printf '%s' "$detail" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_cn_geo_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cn_learned_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn"\|"tag"[[:space:]]*:[[:space:]]*"log_outbound2cn"'; then
-		return 0
-	fi
-	return 1
+	detail_verdict "$detail"
 }
 
 # ---------------------------------------------------------------------------
@@ -1178,6 +1262,17 @@ case "${1:-}" in
 	--health)   ensure_state_dir && health_check; exit $? ;;
 	--build)    ensure_state_dir && build_active; exit $? ;;
 	--expiry)   ensure_state_dir && observe_expiry; exit $? ;;
+	# Classify a single recorder detail JSON from stdin. Prints one of
+	# "warm" (explicit abroad), "skip" (domestic/blocked/internal) or
+	# "unknown" (fail-closed). Used by offline verdict tests; a text result
+	# avoids shell `set -e` tripping on the non-zero verdict exit codes.
+	--verdict)  detail_verdict "$(cat)"
+	            case "$?" in
+	              1) printf 'warm\n' ;;
+	              0) printf 'skip\n' ;;
+	              *) printf 'unknown\n' ;;
+	            esac
+	            exit 0 ;;
 	# Print the M4 refresh plan without issuing any dig. Used by offline tests.
 	--plan)     ensure_state_dir || exit 1
 	            P="$STATE_DIR/.plan.test"; I="$STATE_DIR/.idx.test"
