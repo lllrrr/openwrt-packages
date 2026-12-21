@@ -5,7 +5,7 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 msgid "AdGuard Home Admin Center"
-msgstr "AdGuard Home 管理中心"
+msgstr "AGH管理中心"
 
 msgid "Admin Center"
 msgstr "管理中心"
