@@ -59,6 +59,15 @@ var callPanicState = common.callPanicState;
 var callPanic = common.callPanic;
 var callIpv6Get = common.callIpv6Get;
 var callIpv6Set = common.callIpv6Set;
+var callTrafficLive = common.callTrafficLive;
+var callTrafficReset = common.callTrafficReset;
+var callLimitList = common.callLimitList;
+var callLimitSet = common.callLimitSet;
+var callLimitDel = common.callLimitDel;
+var callSysHealth = common.callSysHealth;
+var callAlertCfgGet = common.callAlertCfgGet;
+var callAlertCfgSet = common.callAlertCfgSet;
+var callStunCheck = common.callStunCheck;
 var callKnownAdd = common.callKnownAdd;
 var callKnownList = common.callKnownList;
 var callWlList = common.callWlList;
@@ -88,12 +97,6 @@ var callGameQosSet = common.callGameQosSet;
 var callTagView = common.callTagView;
 var callFlows = common.callFlows;
 var callGroupFinals = common.callGroupFinals;
-var callSocksGet = common.callSocksGet;
-var callSocksSet = common.callSocksSet;
-var callSocksRestart = common.callSocksRestart;
-var callSocksCertRegen = common.callSocksCertRegen;
-var callSocksCertInfo = common.callSocksCertInfo;
-var callSocksGenPw = common.callSocksGenPw;
 var callNotifyGet = common.callNotifyGet;
 var callNotifyAdd = common.callNotifyAdd;
 var callNotifyDel = common.callNotifyDel;
@@ -110,6 +113,14 @@ var callLogClear = common.callLogClear;
 var callAutoGet = common.callAutoGet;
 var callAutoSet = common.callAutoSet;
 var callScan = common.callScan;
+var callWgGet = common.callWgGet;
+var callWgAdd = common.callWgAdd;
+var callWgDel = common.callWgDel;
+var callWgService = common.callWgService;
+var callWgSet = common.callWgSet;
+var callWgPeerIps = common.callWgPeerIps;
+var callWgRename = common.callWgRename;
+var callWgKeygen = common.callWgKeygen;
 var callIpFlush = common.callIpFlush;
 var callRename = common.callRename;
 
@@ -158,24 +169,24 @@ return view.extend({
 		btn.disabled = true;
 		return callUnblockAll('yes').then(function () {
 			ui.addNotification(null, E('p', {}, _('All devices unblocked')), 'info');
-			return this.refresh();
+			return this.tab === 'traffic' ? this.refreshTrafficLive() : this.refresh();
 		}.bind(this)).catch(function (e) {
 			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
-			return this.refresh();
+			return this.tab === 'traffic' ? this.refreshTrafficLive() : this.refresh();
 		}.bind(this));
 	},
 
 	handleRename: function (dev) {
 		var self = this;
-		var name = prompt(_('Device name'), dev.host || '');
+		var name = prompt(_('Device name'), dev.name || dev.host || '');
 		if (name === null) return;
 		return callRename(dev.mac, name).then(function (res) {
 			if (res && res.success === false)
 				throw new Error(res.error || _('Failed'));
-			return self.refresh();
+			return self.tab === 'traffic' ? self.refreshTrafficLive() : self.refresh();
 		}).catch(function (e) {
 			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
-			return self.refresh();
+			return self.tab === 'traffic' ? self.refreshTrafficLive() : self.refresh();
 		});
 	},
 
@@ -187,6 +198,7 @@ return view.extend({
 			this.devices = (res && res.devices) || [];
 			this.blockedCount = (res && res.blocked_count) || 0;
 			this.renderTable();
+			if (this.tab === 'traffic') return this.refreshTrafficLive();
 		}.bind(this)).catch(function (e) {
 			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
 		}).finally(function () {
@@ -216,12 +228,45 @@ return view.extend({
 		});
 	},
 
+	refreshAlertCfg: function () {
+		var self = this;
+		return callAlertCfgGet().then(function (r) {
+			self.alertCfg = (r && r.config) || {};
+			var c = self.alertCfg;
+			var sv = function (id, v) { var el = document.getElementById(id); if (el) el.value = String(v !== undefined ? v : ''); };
+			var sc = function (id, v) { var el = document.getElementById(id); if (el) el.checked = (v !== false); };
+			sv('lg-ac-hour', c.report_hour !== undefined ? c.report_hour : 8);
+			sv('lg-ac-top', c.report_top !== undefined ? c.report_top : 3);
+			sv('lg-ac-ct', c.ct_pct !== undefined ? c.ct_pct : 80);
+			sv('lg-ac-mem', c.mem_avail_mb !== undefined ? c.mem_avail_mb : 200);
+			sc('lg-ac-oom', c.oom_enabled !== false);
+			sv('lg-ac-syscd', c.sys_cooldown_min !== undefined ? c.sys_cooldown_min : 30);
+			sc('lg-ac-qosdn', c.qos_check_down !== false);
+			sv('lg-ac-qosdrop', c.qos_rt_drop_min !== undefined ? c.qos_rt_drop_min : 1);
+			sv('lg-ac-qoscd', c.qos_cooldown_min !== undefined ? c.qos_cooldown_min : 30);
+		}).catch(function () {});
+	},
+
+	handleAlertCfgSave: function (ev) {
+		var btn = ev.currentTarget;
+		var g = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+		var gc = function (id) { var el = document.getElementById(id); return (el && el.checked) ? '1' : '0'; };
+		btn.disabled = true;
+		return callAlertCfgSet(g('lg-ac-hour'), g('lg-ac-top'), g('lg-ac-ct'), g('lg-ac-mem'),
+			gc('lg-ac-oom'), g('lg-ac-syscd'), gc('lg-ac-qosdn'), g('lg-ac-qosdrop'), g('lg-ac-qoscd'))
+			.then(function () {
+				ui.addNotification(null, E('p', {}, '已保存日报与告警阈值设置'), 'info');
+			}).catch(function (e) {
+				ui.addNotification(null, E('p', {}, e.message || '保存失败'), 'error');
+			}).finally(function () { btn.disabled = false; });
+	},
+
 	refreshNotify: function () {
 		var self = this;
+		self.refreshAlertCfg();
 		return callNotifyGet().then(function (res) {
 			self.notify = res || {};
 			self.renderNotify();
-			self.renderSocks();
 			self.renderFlows();
 		}).catch(function () { self.renderNotify(); });
 	},
@@ -280,7 +325,6 @@ return view.extend({
 		});
 	},
 
-	// ---- 入站 SOCKS5 反代 ------------------------------------------
 	// ---- 流量标记诊断 ------------------------------------------------
 	renderFlows: function () {
 		var self = this;
@@ -679,137 +723,6 @@ return view.extend({
 		}
 	},
 
-	renderSocks: function () {
-		var self = this;
-		var p = callSocksGet().then(function (res) {
-			self.socks = res || {};
-			self.paintSocks();
-		}).catch(function () { self.paintSocks(); });
-		this.renderSocksCert();
-		return p;
-	},
-
-	paintSocks: function () {
-		var d = this.socks || {};
-		var st = document.getElementById('cb-socks-state');
-		if (!st) return;
-		var active = d.active === true;
-		var listening = d.listening === true;
-		st.innerHTML = '';
-		var badge = E('span', {
-			'class': 'cb-badge' + (active ? ' cb-badge-ok' : ' cb-badge-bad')
-		}, active ? _('running') : _('stopped'));
-		st.appendChild(badge);
-		st.appendChild(E('span', { 'style': 'margin-left:.6rem;opacity:.75' },
-			(listening ? _('listening on port ') + d.port : _('not listening'))));
-		if (d.fwd)
-			st.appendChild(E('span', { 'class': 'cb-badge', 'style': 'margin-left:.6rem' }, _('WAN forwarded')));
-
-		// 轮询会把服务端的值刷回来。正在编辑的输入框不能被打断,
-		// 所以只更新那些没有焦点的。
-		var focused = document.activeElement;
-		var setVal = function (id, v) {
-			var el = document.getElementById(id);
-			if (!el || el === focused) return;
-			if (el.value !== String(v)) el.value = v;
-		};
-		setVal('cb-socks-port', d.port || 8893);
-		setVal('cb-socks-user', d.user || 'languard');
-		setVal('cb-socks-tlsport', d.tlsport || 8894);
-		var enEl = document.getElementById('cb-socks-enabled');
-		if (enEl) enEl.checked = d.enabled !== false;
-		var fwdEl = document.getElementById('cb-socks-fwd');
-		if (fwdEl) fwdEl.checked = d.fwd === true;
-		var tlsEl = document.getElementById('cb-socks-tls');
-		if (tlsEl) tlsEl.checked = d.tls !== false;
-
-		var pw = document.getElementById('cb-socks-pw-state');
-		if (pw) {
-			pw.textContent = d.has_password
-				? _('a password is set')
-				: _('no password — anyone who can reach this port gets an open proxy');
-			pw.style.color = d.has_password ? '' : 'var(--error, #d33)';
-		}
-	},
-
-	handleSocksSave: function (ev) {
-		var self = this;
-		var port = document.getElementById('cb-socks-port').value;
-		var user = document.getElementById('cb-socks-user').value;
-		var pw = document.getElementById('cb-socks-pw').value;
-		var enabled = document.getElementById('cb-socks-enabled').checked;
-		var fwd = document.getElementById('cb-socks-fwd').checked;
-		var tls = document.getElementById('cb-socks-tls').checked;
-		var tlsport = document.getElementById('cb-socks-tlsport').value;
-		var btn = ev.currentTarget;
-		btn.disabled = true;
-		return callSocksSet(enabled ? '1' : '0', port, user, pw, '', fwd ? '1' : '0',
-			tls ? '1' : '0', tlsport)
-			.then(function (res) {
-				if (res && res.success === false)
-					throw new Error(res.error || _('Failed'));
-				ui.addNotification(null, E('p', {}, _('Inbound proxy updated')), 'info');
-				document.getElementById('cb-socks-pw').value = '';
-				return self.renderSocks();
-			}).catch(function (e) {
-				ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
-			}).finally(function () { btn.disabled = false; });
-	},
-
-	handleSocksRestart: function (ev) {
-		var self = this;
-		var btn = ev.currentTarget;
-		btn.disabled = true;
-		return callSocksRestart().then(function () {
-			return self.renderSocks();
-		}).catch(function (e) {
-			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
-		}).finally(function () { btn.disabled = false; });
-	},
-
-	handleSocksGenPw: function (ev) {
-		var self = this;
-		if (!confirm(_('Replace the password with a new random one? Devices using the old one will be cut off.')))
-			return;
-		var btn = ev.currentTarget;
-		btn.disabled = true;
-		return callSocksGenPw().then(function (res) {
-			if (res && res.success === false)
-				throw new Error(res.error || _('Failed'));
-			ui.addNotification(null,
-				E('p', {}, _('New password: ') + (res.password || '')), 'info');
-			return self.renderSocks();
-		}).catch(function (e) {
-			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
-		}).finally(function () { btn.disabled = false; });
-	},
-
-	handleSocksCertRegen: function (ev) {
-		var self = this;
-		var btn = ev.currentTarget;
-		btn.disabled = true;
-		return callSocksCertRegen().then(function (res) {
-			if (res && res.success === false)
-				throw new Error(res.error || _('Failed'));
-			ui.addNotification(null, E('p', {}, _('Certificate regenerated')), 'info');
-			return self.renderSocks();
-		}).catch(function (e) {
-			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
-		}).finally(function () { btn.disabled = false; });
-	},
-
-	renderSocksCert: function () {
-		return callSocksCertInfo().then(function (res) {
-			var el = document.getElementById('cb-socks-cert');
-			if (!el) return;
-			if (!res || !res.present) {
-				el.textContent = _('no certificate yet — it is generated when the HTTPS port starts');
-				return;
-			}
-			el.textContent = res.details || '';
-		}).catch(function () {});
-	},
-
 	renderNotify: function () {
 		var tbody = document.getElementById('cb-nt-tbody');
 		if (!tbody) return;
@@ -850,7 +763,7 @@ return view.extend({
 		var evBox = document.getElementById('cb-nt-events');
 		if (evBox) {
 			while (evBox.firstChild) evBox.removeChild(evBox.firstChild);
-			var labels = { auto_block: _('Auto block'), new_device: _('New device'), expire: _('Block expired'), final_fallback: _('Final fallback'), dep_down: _('Dependency down'), dep_up: _('Dependency recovered') };
+			var labels = { auto_block: _('Auto block'), new_device: _('New device'), expire: _('Block expired'), final_fallback: _('Final fallback'), dep_down: _('Dependency down'), dep_up: _('Dependency recovered'), daily_report: '每日流量日报', sys_alert: '系统资源/OOM告警', qos_alert: 'QoSmate异常/丢包' };
 			(n.event_names || []).forEach(function (e) {
 				var on = n.events && n.events[e];
 				evBox.appendChild(E('div', { 'class': 'cb-dchip' + (on ? ' on' : ''), 'data-event': e,
@@ -2250,8 +2163,656 @@ return view.extend({
 		}).finally(function () { if (btn) btn.disabled = false; });
 	},
 
+	refreshTrafficLive: function (range, day, startAt, endAt) {
+		var self = this;
+		if (day !== undefined) {
+			self.trDay = day || '';
+			if (day) {
+				self.trRange = 'day';
+				self.trStart = '';
+				self.trEnd = '';
+			}
+		}
+		if (range === 'custom') {
+			self.trRange = 'custom';
+			self.trDay = '';
+			if (startAt !== undefined) self.trStart = startAt;
+			if (endAt !== undefined) self.trEnd = endAt;
+		} else if (range && range !== 'day') {
+			self.trRange = range;
+			self.trDay = '';
+			self.trStart = '';
+			self.trEnd = '';
+		}
+		var r = self.trRange || 'today';
+		return callTrafficLive(r, self.trDay || '', self.trStart || '', self.trEnd || '').then(function (res) {
+			self.trafficData = res || {};
+			self.renderTrafficLive();
+		}).catch(function () {});
+	},
+
+	fmtBps: function (bytesPerSec) {
+		var v = Number(bytesPerSec) || 0;
+		if (v < 1024) return v.toFixed(0) + ' B/s';
+		if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB/s';
+		return (v / (1024 * 1024)).toFixed(2) + ' MB/s';
+	},
+
+	renderTrafficLive: function () {
+		var d = this.trafficData || {};
+		var s = d.summary || {};
+		var self = this;
+		var curRange = self.trRange || 'today';
+		var curDay = self.trDay || '';
+		var rangeNames = { today: '今日', yesterday: '昨天', this_week: '本周', this_month: '本月', '24h': '近24小时', '7d': '近7天', '30d': '近30天' };
+		var scopeLabel = curDay ? curDay : (curRange === 'custom'
+			? ((self.trStart || '').replace('T', ' ') + ' ~ ' + (self.trEnd || '').replace('T', ' '))
+			: (rangeNames[curRange] || '今日'));
+
+		var kpiBox = document.getElementById('lg-tr-kpis');
+		if (kpiBox) {
+			while (kpiBox.firstChild) kpiBox.removeChild(kpiBox.firstChild);
+			var ctPct = s.ct_max ? ((s.ct_count || 0) * 100 / s.ct_max).toFixed(1) : '0.0';
+			var tot = s.total_bytes || 0;
+			var dirPct = tot ? Math.round((s.direct_bytes || 0) * 100 / tot) : 0;
+			var prxPct = tot ? (100 - dirPct) : 0;
+			var wanTot = (s.wan_rx || 0) + (s.wan_tx || 0);
+			var kpi = function (lbl, val, sub, color) {
+				return E('div', { 'class': 'lg-kpi' }, [
+					E('div', { 'class': 'lg-kpi-label' }, lbl),
+					E('div', { 'class': 'lg-kpi-val', 'style': color ? ('color:' + color) : '' }, val),
+					E('div', { 'class': 'lg-kpi-sub' }, sub || '')
+				]);
+			};
+			kpiBox.appendChild(E('div', { 'class': 'lg-kpi' }, [
+				E('div', { 'class': 'lg-kpi-label' }, '实时速率 (↓ / ↑)'),
+				E('div', { 'class': 'lg-kpi-val lg-rate-pair' }, [
+					E('span', { 'style': 'color:#3ecf8e' }, '↓ ' + this.fmtBps(s.dn_bps)),
+					E('span', { 'style': 'color:#38bdf8' }, '↑ ' + this.fmtBps(s.up_bps))
+				]),
+				E('div', { 'class': 'lg-kpi-sub' },
+					'直连 ↓' + this.fmtBps(s.direct_dn_bps) + ' ↑' + this.fmtBps(s.direct_up_bps) +
+					' · 代理 ↓' + this.fmtBps(s.proxy_dn_bps) + ' ↑' + this.fmtBps(s.proxy_up_bps))
+			]));
+			kpiBox.appendChild(kpi(scopeLabel + ' 总入站 (↓)', fmtBytes(s.dn_bytes || 0),
+				'直连 ' + fmtBytes(s.direct_dn || 0) + ' · 代理 ' + fmtBytes(s.proxy_dn || 0), '#3ecf8e'));
+			kpiBox.appendChild(kpi(scopeLabel + ' 总出站 (↑)', fmtBytes(s.up_bytes || 0),
+				'直连 ' + fmtBytes(s.direct_up || 0) + ' · 代理 ' + fmtBytes(s.proxy_up || 0), '#38bdf8'));
+			kpiBox.appendChild(kpi(scopeLabel + ' 直连 vs 代理',
+				fmtBytes(tot),
+				'直连 ' + fmtBytes(s.direct_bytes || 0) + ' (' + dirPct + '%) · 代理 ' + fmtBytes(s.proxy_bytes || 0) + ' (' + prxPct + '%)',
+				'var(--accent, #ffb35c)'));
+			kpiBox.appendChild(kpi('WAN 口基准 / 连接表',
+				fmtBytes(wanTot),
+				'↓' + fmtBytes(s.wan_rx || 0) + ' ↑' + fmtBytes(s.wan_tx || 0) + ' · CT ' + (s.ct_count || 0) + ' (' + ctPct + '%)',
+				Number(ctPct) > 75 ? 'var(--danger, #ef6b6b)' : ''));
+		}
+
+		// 图表: 支持 3 种视图 (direct_proxy / in_out / quad)
+		var chartMode = self.trChartMode || 'quad';
+		var chart = document.getElementById('lg-tr-chart');
+		if (chart) {
+			while (chart.firstChild) chart.removeChild(chart.firstChild);
+			var series = Array.isArray(d.series) ? d.series : [];
+			var maxV = 1;
+			series.forEach(function (pt) {
+				var tot = (pt.du || 0) + (pt.dd || 0) + (pt.pu || 0) + (pt.pd || 0);
+				if (tot > maxV) maxV = tot;
+			});
+			series.forEach(function (pt) {
+				var du = pt.du || 0, dd = pt.dd || 0, pu = pt.pu || 0, pd = pt.pd || 0;
+				var tot = du + dd + pu + pd;
+				var segs = [];
+				if (chartMode === 'direct_proxy') {
+					var hD = Math.round((du + dd) * 82 / maxV);
+					var hP = Math.round((pu + pd) * 82 / maxV);
+					if (tot > 0 && hD + hP < 3) hD = 3;
+					if (hD > 0) segs.push(E('div', { 'class': 'lg-bar-direct', 'style': 'height:' + hD + 'px' }));
+					if (hP > 0) segs.push(E('div', { 'class': 'lg-bar-proxy', 'style': 'height:' + hP + 'px' }));
+				} else if (chartMode === 'in_out') {
+					var hI = Math.round((dd + pd) * 82 / maxV);
+					var hO = Math.round((du + pu) * 82 / maxV);
+					if (tot > 0 && hI + hO < 3) hI = 3;
+					if (hI > 0) segs.push(E('div', { 'class': 'lg-bar-dd', 'style': 'height:' + hI + 'px' }));
+					if (hO > 0) segs.push(E('div', { 'class': 'lg-bar-du', 'style': 'height:' + hO + 'px' }));
+				} else {
+					var hDD = Math.round(dd * 82 / maxV);
+					var hDU = Math.round(du * 82 / maxV);
+					var hPD = Math.round(pd * 82 / maxV);
+					var hPU = Math.round(pu * 82 / maxV);
+					if (tot > 0 && hDD + hDU + hPD + hPU < 3) hDD = 3;
+					if (hDD > 0) segs.push(E('div', { 'class': 'lg-bar-dd', 'style': 'height:' + hDD + 'px' }));
+					if (hDU > 0) segs.push(E('div', { 'class': 'lg-bar-du', 'style': 'height:' + hDU + 'px' }));
+					if (hPD > 0) segs.push(E('div', { 'class': 'lg-bar-pd', 'style': 'height:' + hPD + 'px' }));
+					if (hPU > 0) segs.push(E('div', { 'class': 'lg-bar-pu', 'style': 'height:' + hPU + 'px' }));
+				}
+				var isDayBar = (pt.key && pt.key.length === 10);
+				chart.appendChild(E('div', {
+					'class': 'lg-bar-col' + (isDayBar ? ' clickable' : '') + (curDay && pt.key === curDay ? ' active' : ''),
+					'title': (pt.key || pt.label) + '\n总计: ' + fmtBytes(tot) +
+						'\n直连入站: ' + fmtBytes(dd) + '  |  直连出站: ' + fmtBytes(du) +
+						'\n代理入站: ' + fmtBytes(pd) + '  |  代理出站: ' + fmtBytes(pu),
+					'click': isDayBar ? function () { self.refreshTrafficLive('day', pt.key); } : null
+				}, [
+					E('div', { 'class': 'lg-bar-stack' }, segs),
+					E('div', { 'class': 'lg-bar-lbl' }, pt.label || '')
+				]));
+			});
+		}
+
+		var legend = document.getElementById('lg-tr-legend');
+		if (legend) {
+			while (legend.firstChild) legend.removeChild(legend.firstChild);
+			var items = chartMode === 'direct_proxy' ? [
+				[ '#3ecf8e', '直连 (入+出)' ], [ '#ffb35c', '代理 (入+出)' ]
+			] : (chartMode === 'in_out' ? [
+				[ '#3ecf8e', '总入站 (下载 ↓)' ], [ '#38bdf8', '总出站 (上传 ↑)' ]
+			] : [
+				[ '#3ecf8e', '直连入站 ↓' ], [ '#38bdf8', '直连出站 ↑' ],
+				[ '#ffb35c', '代理入站 ↓' ], [ '#f472b6', '代理出站 ↑' ]
+			]);
+			items.forEach(function (it) {
+				legend.appendChild(E('span', {}, [ E('span', { 'class': 'lg-sw', 'style': 'background:' + it[0] }), it[1] ]));
+			});
+		}
+
+		// Bandix 式 Top 设备流量占比条 + 入站/出站 Top 5 排行
+		var shareBox = document.getElementById('lg-tr-share');
+		var allDevs = Array.isArray(d.devices) ? d.devices : [];
+		var sumTotal = (s.total_bytes || 0);
+		if (!sumTotal) {
+			allDevs.forEach(function (x) { sumTotal += (x.total || 0); });
+		}
+		if (shareBox) {
+			while (shareBox.firstChild) shareBox.removeChild(shareBox.firstChild);
+			var palette = [ '#3ecf8e', '#ffb35c', '#38bdf8', '#f472b6', '#a78bfa', '#facc15', '#64748b' ];
+			var byTot = allDevs.filter(function (x) { return (x.total || 0) > 0; }).slice()
+				.sort(function (a, b) { return (b.total || 0) - (a.total || 0); });
+			if (sumTotal > 0 && byTot.length) {
+				var top6 = byTot.slice(0, 6);
+				var restBytes = 0;
+				byTot.slice(6).forEach(function (x) { restBytes += (x.total || 0); });
+				var segs = top6.map(function (x, i) {
+					return { name: x.name || x.ip, ip: x.ip, bytes: x.total || 0, color: palette[i % 6] };
+				});
+				if (restBytes > 0) segs.push({ name: '其他设备', ip: '', bytes: restBytes, color: palette[6] });
+				shareBox.appendChild(E('div', { 'class': 'lg-share-bar' }, segs.map(function (sg) {
+					var pct = (sg.bytes * 100 / sumTotal);
+					return E('div', {
+						'class': 'lg-share-seg',
+						'style': 'width:' + pct.toFixed(2) + '%;background:' + sg.color,
+						'title': sg.name + (sg.ip ? ' (' + sg.ip + ')' : '') + ' — ' + fmtBytes(sg.bytes) + ' (' + pct.toFixed(1) + '%)'
+					});
+				})));
+				self.trExpandShare = !!self.trExpandShare;
+				var legSegs = self.trExpandShare ? byTot.map(function (x, i) {
+					return { name: x.name || x.ip, ip: x.ip, bytes: x.total || 0, color: i < 6 ? palette[i] : palette[6] };
+				}) : segs;
+				shareBox.appendChild(E('div', { 'class': 'lg-share-legend' }, legSegs.map(function (sg) {
+					var pct = (sg.bytes * 100 / sumTotal).toFixed(1);
+					return E('span', {}, [
+						E('span', { 'class': 'lg-sw', 'style': 'background:' + sg.color }),
+						sg.name + ' ' + pct + '% (' + fmtBytes(sg.bytes) + ')'
+					]);
+				}).concat(byTot.length > 6 ? [
+					E('button', {
+						'class': 'cb-btn lg-top-toggle',
+						'style': 'margin-left:0',
+						'click': function () { self.trExpandShare = !self.trExpandShare; self.renderTrafficLive(); }
+					}, self.trExpandShare ? '收起图例' : ('展开全部 (' + byTot.length + ')'))
+				] : [])));
+
+				self.trExpandTop = self.trExpandTop || {};
+				var mkTopList = function (title, field, color) {
+					var denom = 0;
+					var ranked = allDevs.filter(function (x) { return (x[field] || 0) > 0; }).slice()
+						.sort(function (a, b) { return (b[field] || 0) - (a[field] || 0); });
+					ranked.forEach(function (x) { denom += (x[field] || 0); });
+					var expanded = !!self.trExpandTop[field];
+					var shown = expanded ? ranked : ranked.slice(0, 5);
+					var headChildren = [
+						E('span', {}, title + (denom > 0 ? (' · 共 ' + fmtBytes(denom)) : ''))
+					];
+					if (ranked.length > 5) {
+						headChildren.push(E('button', {
+							'class': 'cb-btn lg-top-toggle',
+							'click': function () {
+								self.trExpandTop[field] = !self.trExpandTop[field];
+								self.renderTrafficLive();
+							}
+						}, expanded ? '收起' : ('展开全部 (' + ranked.length + ')')));
+					}
+					return E('div', { 'class': 'lg-top-col' }, [
+						E('div', { 'class': 'lg-top-title' }, headChildren)
+					].concat(shown.length ? shown.map(function (x, i) {
+						var v = x[field] || 0;
+						var pct = denom > 0 ? (v * 100 / denom) : 0;
+						return E('div', { 'class': 'lg-top-item' }, [
+							E('div', { 'class': 'lg-top-meta' }, [
+								E('span', { 'style': 'opacity:.55;min-width:1rem' }, '#' + (i + 1)),
+								E('span', { 'class': 'lg-top-name', 'title': (x.name || x.ip) + ' (' + x.ip + ')' }, x.name || x.ip),
+								E('span', { 'style': 'opacity:.55;font-size:.68rem' }, x.ip),
+								E('span', { 'class': 'lg-top-val' }, fmtBytes(v) + ' (' + pct.toFixed(1) + '%)')
+							]),
+							E('div', { 'class': 'lg-top-track' }, [
+								E('div', { 'class': 'lg-top-fill', 'style': 'width:' + pct.toFixed(1) + '%;background:' + color })
+							])
+						]);
+					}) : [ E('div', { 'style': 'font-size:.72rem;opacity:.6' }, '该时段无数据') ]));
+				};
+				shareBox.appendChild(E('div', { 'class': 'lg-top-grid' }, [
+					mkTopList('入站排行 (下载 ↓)', 'dn', '#3ecf8e'),
+					mkTopList('出站排行 (上传 ↑)', 'up', '#38bdf8'),
+					mkTopList('代理流量排行', 'proxy', '#ffb35c')
+				]));
+			} else {
+				shareBox.appendChild(E('div', { 'class': 'cb-empty' }, '暂无设备流量占比数据'));
+			}
+		}
+
+		// 每日总流量汇总表
+		var dailyBody = document.getElementById('lg-tr-daily-tbody');
+		if (dailyBody) {
+			while (dailyBody.firstChild) dailyBody.removeChild(dailyBody.firstChild);
+			var drows = Array.isArray(d.daily) ? d.daily : [];
+			if (!drows.length) {
+				dailyBody.appendChild(E('tr', {}, E('td', { 'colspan': 9, 'class': 'cb-empty' }, '暂无每日记录')));
+			} else {
+				drows.forEach(function (dr) {
+					var active = (curDay === dr.day) || (!curDay && curRange === 'today' && dr === drows[0]);
+					dailyBody.appendChild(E('tr', {
+						'class': 'lg-day-row' + (active ? ' active' : ''),
+						'title': '点击查看 ' + dr.day + ' 当天各设备流量',
+						'click': function () { self.refreshTrafficLive('day', dr.day); }
+					}, [
+						E('td', { 'style': 'font-weight:650;white-space:nowrap' }, dr.day),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums', 'class': 'lg-dir-in' }, fmtBytes(dr.dd || 0)),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums', 'class': 'lg-dir-out' }, fmtBytes(dr.du || 0)),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums', 'class': 'lg-prx-in' }, fmtBytes(dr.pd || 0)),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums', 'class': 'lg-prx-out' }, fmtBytes(dr.pu || 0)),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums;font-weight:600' }, fmtBytes(dr.dn || 0)),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums;font-weight:600' }, fmtBytes(dr.up || 0)),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums;font-weight:700' }, fmtBytes(dr.total || 0)),
+						E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums;opacity:.72;font-size:.72rem' },
+							'↓' + fmtBytes(dr.wan_rx || 0) + ' ↑' + fmtBytes(dr.wan_tx || 0))
+					]));
+				});
+			}
+		}
+
+		// 更新设备表标题提示
+		var devHead = document.getElementById('lg-tr-dev-scope');
+		if (devHead) {
+			devHead.textContent = '当前查看：' + scopeLabel + '（点击任意设备行展开逐日明细）';
+		}
+
+		// 各设备 4 维明细表
+		var tbody = document.getElementById('lg-tr-tbody');
+		if (!tbody) return;
+		while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+		var q = (self.trFilter || '').trim().toLowerCase();
+		var sortBy = self.trSort || 'total';
+		var sortDir = self.trSortDir || 'desc';
+		var list = (Array.isArray(d.devices) ? d.devices : []).slice();
+		if (q) {
+			list = list.filter(function (x) {
+				return ((x.ip || '') + ' ' + (x.name || '') + ' ' + (x.mac || '')).toLowerCase().indexOf(q) >= 0;
+			});
+		}
+		var sortVal = function (x) {
+			if (sortBy === 'device') return (x.name || x.ip || '').toLowerCase();
+			if (sortBy === 'speed') return (x.up_bps || 0) + (x.dn_bps || 0);
+			if (sortBy === 'direct') return x.direct || 0;
+			if (sortBy === 'proxy') return x.proxy || 0;
+			if (sortBy === 'up') return x.up || 0;
+			if (sortBy === 'dn') return x.dn || 0;
+			if (sortBy === 'conns') return x.conns || 0;
+			return x.total || 0;
+		};
+		list.sort(function (a, b) {
+			var va = sortVal(a), vb = sortVal(b);
+			var cmp = (typeof va === 'string') ? va.localeCompare(vb) : (va - vb);
+			return sortDir === 'asc' ? cmp : -cmp;
+		});
+		// 同步表头排序箭头与下拉框
+		document.querySelectorAll('#cb-pane-traffic .lg-th-sort').forEach(function (th) {
+			var key = th.getAttribute('data-sort');
+			var on = (key === sortBy);
+			th.classList.toggle('active', on);
+			var base = th.getAttribute('data-label') || th.textContent;
+			th.textContent = base + (on ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '');
+		});
+		var sSel = document.getElementById('lg-tr-sort');
+		if (sSel && sSel.value !== sortBy) {
+			var hasOpt = false;
+			for (var oi = 0; oi < sSel.options.length; oi++) if (sSel.options[oi].value === sortBy) hasOpt = true;
+			if (hasOpt) sSel.value = sortBy;
+		}
+
+		if (!list.length) {
+			tbody.appendChild(E('tr', {}, E('td', { 'colspan': 7, 'class': 'cb-empty' }, '暂无设备流量数据')));
+			return;
+		}
+
+		var dayNames = [ '一', '二', '三', '四', '五', '六', '日' ];
+		list.forEach(function (dev) {
+			var du = dev.direct_up || 0, dd = dev.direct_dn || 0;
+			var pu = dev.proxy_up || 0, pd = dev.proxy_dn || 0;
+			var tot = du + dd + pu + pd;
+			var isExp = (self.trExpandIp === dev.ip);
+
+			var badges = [];
+			if (dev.blocked) badges.push(E('span', { 'class': 'cb-badge cb-badge-blocked', 'style': 'margin-left:.3rem' }, '已封禁'));
+			if (dev.ct_capped) badges.push(E('span', { 'class': 'cb-badge cb-badge-bad', 'style': 'margin-left:.3rem' }, '连接受限'));
+			if (dev.rule) {
+				var rt = [];
+				if (dev.rule.down_mbps > 0) rt.push('↓' + dev.rule.down_mbps + 'M');
+				if (dev.rule.up_mbps > 0) rt.push('↑' + dev.rule.up_mbps + 'M');
+				if (dev.rule.ct_limit > 0) rt.push('CT≤' + dev.rule.ct_limit);
+				if (dev.rule.start && dev.rule.stop) rt.push(dev.rule.start + '-' + dev.rule.stop);
+				if (rt.length) {
+					badges.push(E('span', {
+						'class': 'cb-badge ' + (dev.rule.active ? 'cb-badge-group' : 'cb-badge-plain'),
+						'style': 'margin-left:.3rem'
+					}, rt.join(' ')));
+				}
+			}
+
+			var connText = String(dev.conns || 0);
+			if (dev.ct_limit > 0) connText += ' / ' + dev.ct_limit;
+			var devSharePct = sumTotal > 0 ? (tot * 100 / sumTotal) : 0;
+
+			tbody.appendChild(E('tr', { 'class': 'lg-day-row' + (isExp ? ' active' : '') }, [
+				E('td', {
+					'click': function () {
+						self.trExpandIp = isExp ? null : dev.ip;
+						self.renderTrafficLive();
+					}
+				}, [
+					E('div', { 'style': 'display:flex;align-items:center;flex-wrap:wrap;gap:.2rem' }, [
+						E('span', { 'style': 'opacity:.6;font-size:.7rem' }, isExp ? '▼' : '▶'),
+						E('strong', {}, dev.name || dev.ip),
+						badges
+					]),
+					E('div', { 'class': 'cb-sub', 'style': 'font-size:.7rem;opacity:.7;padding-left:.9rem' },
+						dev.ip + (dev.mac ? (' · ' + dev.mac) : ''))
+				]),
+				E('td', {}, [
+					E('div', { 'class': 'lg-spd lg-dir-in' }, '↓ ' + self.fmtBps(dev.dn_bps)),
+					E('div', { 'class': 'lg-spd lg-dir-out' }, '↑ ' + self.fmtBps(dev.up_bps))
+				]),
+				E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums' }, [
+					E('div', { 'class': 'lg-spd lg-dir-in' }, '↓ ' + fmtBytes(dd)),
+					E('div', { 'class': 'lg-spd lg-dir-out' }, '↑ ' + fmtBytes(du))
+				]),
+				E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums' }, [
+					E('div', { 'class': 'lg-spd lg-prx-in' }, '↓ ' + fmtBytes(pd)),
+					E('div', { 'class': 'lg-spd lg-prx-out' }, '↑ ' + fmtBytes(pu))
+				]),
+				E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums' }, [
+					E('div', { 'style': 'font-weight:700' }, fmtBytes(tot) + (sumTotal > 0 ? (' · ' + devSharePct.toFixed(1) + '%') : '')),
+					E('div', { 'style': 'font-size:.68rem;opacity:.7' },
+						'↓' + fmtBytes(dd + pd) + ' ↑' + fmtBytes(du + pu)),
+					E('div', { 'class': 'lg-pct-bar' }, [
+						E('div', { 'class': 'lg-top-fill', 'style': 'width:' + devSharePct.toFixed(1) + '%;background:var(--accent,#ffb35c)' })
+					])
+				]),
+				E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums;' + (dev.ct_capped ? 'color:var(--danger,#ef6b6b);font-weight:700' : '') },
+					connText),
+				E('td', { 'style': 'text-align:right;white-space:nowrap' }, [
+					E('button', {
+						'class': 'cb-btn',
+						'style': 'font-size:.72rem;padding:.18rem .48rem;margin-right:.3rem',
+						'click': function (ev) {
+							ev.stopPropagation();
+							self.trEditIp = (self.trEditIp === dev.ip) ? null : dev.ip;
+							self.renderTrafficLive();
+						}
+					}, '限速/保护'),
+					dev.mac ? E('button', {
+						'class': 'cb-btn',
+						'style': 'font-size:.72rem;padding:.18rem .48rem;margin-right:.3rem',
+						'click': function (ev) {
+							ev.stopPropagation();
+							self.handleRename(dev);
+						}
+					}, '改名') : '',
+					dev.mac ? E('button', {
+						'class': 'cb-btn ' + (dev.blocked ? 'cb-btn-ok' : 'cb-btn-danger'),
+						'style': 'font-size:.72rem;padding:.18rem .48rem',
+						'click': function (ev) {
+							ev.stopPropagation();
+							ev.currentTarget.disabled = true;
+							var p = dev.blocked ? callUnblock(dev.mac) : callBlock(dev.mac, dev.name || '', dev.ip);
+							p.then(function () { return self.refreshTrafficLive(); })
+								.catch(function (e) { ui.addNotification(null, E('p', {}, e.message || '操作失败'), 'error'); });
+						}
+					}, dev.blocked ? '解封' : '封禁') : ''
+				])
+			]));
+
+			// 展开: 该设备逐日流量明细
+			if (isExp) {
+				var dlist = Array.isArray(dev.days) ? dev.days : [];
+				tbody.appendChild(E('tr', {}, E('td', { 'colspan': 7, 'style': 'padding:.35rem .65rem;background:var(--hover-faint)' },
+					E('div', {}, [
+						E('div', { 'style': 'font-size:.74rem;font-weight:650;margin-bottom:.25rem' },
+							(dev.name || dev.ip) + ' (' + dev.ip + ') — 每日流量明细'),
+						dlist.length ? E('table', { 'class': 'lg-sub-tbl' }, [
+							E('thead', {}, E('tr', {}, [
+								E('th', { 'style': 'text-align:left' }, '日期'),
+								E('th', { 'style': 'text-align:right' }, '直连入站 ↓'),
+								E('th', { 'style': 'text-align:right' }, '直连出站 ↑'),
+								E('th', { 'style': 'text-align:right' }, '代理入站 ↓'),
+								E('th', { 'style': 'text-align:right' }, '代理出站 ↑'),
+								E('th', { 'style': 'text-align:right' }, '总入站 ↓'),
+								E('th', { 'style': 'text-align:right' }, '总出站 ↑'),
+								E('th', { 'style': 'text-align:right' }, '合计')
+							])),
+							E('tbody', {}, dlist.map(function (xd) {
+								return E('tr', {}, [
+									E('td', { 'style': 'font-weight:600' }, xd.day),
+									E('td', { 'style': 'text-align:right', 'class': 'lg-dir-in' }, fmtBytes(xd.dd || 0)),
+									E('td', { 'style': 'text-align:right', 'class': 'lg-dir-out' }, fmtBytes(xd.du || 0)),
+									E('td', { 'style': 'text-align:right', 'class': 'lg-prx-in' }, fmtBytes(xd.pd || 0)),
+									E('td', { 'style': 'text-align:right', 'class': 'lg-prx-out' }, fmtBytes(xd.pu || 0)),
+									E('td', { 'style': 'text-align:right' }, fmtBytes(xd.dn || 0)),
+									E('td', { 'style': 'text-align:right' }, fmtBytes(xd.up || 0)),
+									E('td', { 'style': 'text-align:right;font-weight:700' }, fmtBytes(xd.total || 0))
+								]);
+							}))
+						]) : E('div', { 'style': 'font-size:.72rem;opacity:.68' }, '暂无历史日数据')
+					])
+				)));
+			}
+
+			if (self.trEditIp === dev.ip) {
+				var r0 = dev.rule || {};
+				var selDays = {};
+				(r0.days || []).forEach(function (n) { selDays[String(n)] = true; });
+				var upIn = E('input', { 'type': 'number', 'min': '0', 'step': '1', 'style': 'width:76px', 'value': String(r0.up_mbps || 0) });
+				var dnIn = E('input', { 'type': 'number', 'min': '0', 'step': '1', 'style': 'width:76px', 'value': String(r0.down_mbps || 0) });
+				var ctIn = E('input', { 'type': 'number', 'min': '0', 'step': '100', 'style': 'width:90px', 'value': String(r0.ct_limit || 0) });
+				var stIn = E('input', { 'type': 'text', 'placeholder': '19:00', 'style': 'width:70px', 'value': r0.start || '' });
+				var edIn = E('input', { 'type': 'text', 'placeholder': '23:30', 'style': 'width:70px', 'value': r0.stop || '' });
+				var enChk = E('input', { 'type': 'checkbox', 'checked': r0.enabled !== false ? 'checked' : null });
+				var dayBtns = dayNames.map(function (dn, i) {
+					var id = String(i + 1);
+					return E('button', {
+						'class': 'lg-day-btn' + (selDays[id] ? ' on' : ''),
+						'click': function (ev) {
+							ev.preventDefault();
+							selDays[id] = !selDays[id];
+							ev.currentTarget.classList.toggle('on', !!selDays[id]);
+						}
+					}, dn);
+				});
+				tbody.appendChild(E('tr', {}, E('td', { 'colspan': 7, 'style': 'padding:.35rem .5rem' },
+					E('div', { 'class': 'lg-edit-box' }, [
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '上行限速 (Mbps, 0不限)'), upIn ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '下行限速 (Mbps, 0不限)'), dnIn ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '连接数上限 (0不限)'), ctIn ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '开始时间'), stIn ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '结束时间'), edIn ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '星期 (留空=每天)'), E('div', { 'style': 'display:flex;gap:.2rem' }, dayBtns) ]),
+						E('label', { 'style': 'display:flex;align-items:center;gap:.3rem;font-size:.76rem;padding-bottom:.25rem' }, [ enChk, '启用' ]),
+						E('button', {
+							'class': 'cb-btn cb-btn-primary',
+							'click': function (ev) {
+								ev.currentTarget.disabled = true;
+								var ds = Object.keys(selDays).filter(function (k) { return selDays[k]; }).join(',');
+								callLimitSet(dev.ip, dev.mac || '', upIn.value, dnIn.value, ctIn.value,
+									ds, stIn.value.trim(), edIn.value.trim(), enChk.checked ? '1' : '0', dev.name || '')
+									.then(function () {
+										self.trEditIp = null;
+										ui.addNotification(null, E('p', {}, '已保存 ' + dev.ip + ' 限速/保护策略'), 'info');
+										return self.refreshTrafficLive();
+									}).catch(function (e) {
+										ui.addNotification(null, E('p', {}, e.message || '保存失败'), 'error');
+									});
+							}
+						}, '保存'),
+						dev.rule ? E('button', {
+							'class': 'cb-btn cb-btn-danger',
+							'click': function (ev) {
+								ev.currentTarget.disabled = true;
+								callLimitDel(dev.ip).then(function () {
+									self.trEditIp = null;
+									return self.refreshTrafficLive();
+								});
+							}
+						}, '清除规则') : '',
+						E('button', {
+							'class': 'cb-btn',
+							'click': function () { self.trEditIp = null; self.renderTrafficLive(); }
+						}, '取消')
+					])
+				)));
+			}
+		});
+	},
+
+	refreshSysHealth: function () {
+		var self = this;
+		return callSysHealth().then(function (res) {
+			self.sysHealth = res || {};
+			self.renderSysHealth();
+		}).catch(function () {});
+	},
+
+	renderSysHealth: function () {
+		var box = document.getElementById('lg-sysh-body');
+		if (!box) return;
+		while (box.firstChild) box.removeChild(box.firstChild);
+		var h = this.sysHealth || {};
+		var ct = h.conntrack || {}, mem = h.memory || {}, sysm = h.system || {};
+		var upH = Math.floor((sysm.uptime_s || 0) / 3600);
+		var upD = Math.floor(upH / 24);
+		var upStr = (upD > 0 ? (upD + '天 ') : '') + (upH % 24) + '小时';
+
+		var kpi = function (lbl, val, sub, color) {
+			return E('div', { 'class': 'lg-kpi' }, [
+				E('div', { 'class': 'lg-kpi-label' }, lbl),
+				E('div', { 'class': 'lg-kpi-val', 'style': color ? ('color:' + color) : '' }, val),
+				E('div', { 'class': 'lg-kpi-sub' }, sub || '')
+			]);
+		};
+		box.appendChild(E('div', { 'class': 'lg-kpi-grid' }, [
+			kpi('Conntrack 连接表', (ct.count || 0) + ' / ' + (ct.max || 0),
+				'占用 ' + (ct.pct || 0) + '% · drop ' + (ct.drop || 0) + ' · early ' + (ct.early_drop || 0),
+				(ct.pct || 0) > 75 ? 'var(--danger,#ef6b6b)' : ''),
+			kpi('内存占用 (2GB)', Math.round((mem.used_kb || 0) / 1024) + ' / ' + Math.round((mem.total_kb || 0) / 1024) + ' MB',
+				'可用 ' + Math.round((mem.avail_kb || 0) / 1024) + ' MB (' + (mem.pct || 0) + '%)',
+				(mem.pct || 0) > 85 ? 'var(--danger,#ef6b6b)' : ''),
+			kpi('系统负载 / 运行时间', (sysm.load1 || '0') + ' / ' + (sysm.load5 || '0'), '已运行 ' + upStr),
+			kpi('OOM 记录', String(sysm.oom_count || 0),
+				(sysm.oom_count || 0) > 0 ? '历史记录（见 dmesg）' : '无异常内存杀进程',
+				(sysm.oom_count || 0) > 0 ? 'var(--warning,#f0b35e)' : 'var(--success,#3ecf8e)')
+		]));
+
+		var svcs = Array.isArray(h.services) ? h.services : [];
+		if (svcs.length) {
+			box.appendChild(E('div', { 'class': 'lg-svc-grid' }, svcs.map(function (s) {
+				return E('span', { 'class': 'lg-svc-pill ' + (s.ok ? 'ok' : 'bad') }, [
+					E('span', {}, s.ok ? '●' : '○'),
+					E('span', {}, s.label),
+					E('span', { 'style': 'opacity:.7;font-size:.68rem' }, s.ok ? '' : '已停止')
+				]);
+			})));
+		}
+
+		var qos = h.qos || {};
+		var renderQosTbl = function (title, rows) {
+			rows = Array.isArray(rows) ? rows : [];
+			if (!rows.length) return '';
+			return E('div', { 'style': 'margin-top:.65rem' }, [
+				E('div', { 'style': 'font-size:.76rem;font-weight:650;margin-bottom:.3rem;opacity:.85' }, title),
+				E('div', { 'class': 'cb-tablewrap' }, E('table', { 'class': 'cb-table' }, [
+					E('thead', {}, E('tr', {}, [
+						E('th', {}, '档位'),
+						E('th', { 'style': 'text-align:right' }, '已发流量'),
+						E('th', { 'style': 'text-align:right' }, '包数'),
+						E('th', { 'style': 'text-align:right' }, '丢包'),
+						E('th', { 'style': 'text-align:right' }, '平均延迟'),
+						E('th', { 'style': 'text-align:right' }, '峰值延迟')
+					])),
+					E('tbody', {}, rows.map(function (r) {
+						return E('tr', {}, [
+							E('td', {}, r.id + ' · ' + r.label),
+							E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums' }, fmtBytes(r.bytes || 0)),
+							E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums' }, String(r.pkts || 0)),
+							E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums;' + ((r.drops || 0) > 0 ? 'color:var(--warning,#f0b35e)' : '') }, String(r.drops || 0)),
+							E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums' }, r.av_delay || '-'),
+							E('td', { 'style': 'text-align:right;font-variant-numeric:tabular-nums' }, r.pk_delay || '-')
+						]);
+					}))
+				]))
+			]);
+		};
+		box.appendChild(renderQosTbl('QoSmate 上行队列 (pppoe-wan · 只读)', qos.up));
+		box.appendChild(renderQosTbl('QoSmate 下行队列 (ifb-pppoe-wan · 只读)', qos.down));
+	},
+
+	handleStunCheck: function (ev) {
+		var self = this;
+		var btn = ev.currentTarget;
+		var out = document.getElementById('lg-stun-out');
+		btn.disabled = true;
+		if (out) { while (out.firstChild) out.removeChild(out.firstChild); out.appendChild(E('div', { 'class': 'cb-drop' }, '正在探测国内外 6 个 STUN 节点...')); }
+		return callStunCheck().then(function (r) {
+			if (!out) return;
+			while (out.firstChild) out.removeChild(out.firstChild);
+			if (!r || !r.success) {
+				out.appendChild(E('div', { 'class': 'cb-hint' }, (r && r.error) || 'STUN 检测失败'));
+				return;
+			}
+			out.appendChild(E('div', { 'style': 'margin:.4rem 0;display:flex;gap:.5rem;align-items:center' }, [
+				E('span', { 'class': 'cb-res ' + (r.fullcone ? 'cb-health-ok' : 'cb-health-bad') },
+					r.fullcone ? ('Fullcone / EIM 一致 (' + (r.unique_ports || 0) + ' 个外部端口)') : (r.verdict || '异常')),
+				E('span', { 'class': 'cb-drop' }, '本地端口 :' + (r.local_port || '-') + '（路由器 WAN 直测；LAN 3478/3479/19302 已绕过 Honk）')
+			]));
+			var rows = Array.isArray(r.results) ? r.results : [];
+			out.appendChild(E('div', { 'class': 'cb-tablewrap' }, E('table', { 'class': 'cb-table' }, [
+				E('thead', {}, E('tr', {}, [
+					E('th', {}, 'STUN 服务器'), E('th', {}, '区域'), E('th', {}, '映射公网地址'), E('th', {}, '状态')
+				])),
+				E('tbody', {}, rows.map(function (x) {
+					return E('tr', {}, [
+						E('td', { 'style': 'font-family:var(--font-mono,monospace);font-size:.76rem' }, x.server),
+						E('td', {}, x.region),
+						E('td', { 'style': 'font-family:var(--font-mono,monospace);font-size:.76rem' }, x.mapped || '-'),
+						E('td', { 'style': x.ok ? 'color:var(--success,#3ecf8e)' : 'color:var(--danger,#ef6b6b)' }, x.ok ? 'OK' : (x.error || '超时'))
+					]);
+				}))
+			])));
+		}).catch(function (e) {
+			if (out) { while (out.firstChild) out.removeChild(out.firstChild); out.appendChild(E('div', { 'class': 'cb-hint' }, e.message || '检测失败')); }
+		}).finally(function () { btn.disabled = false; });
+	},
+
 	refreshHealth: function () {
 		var self = this;
+		self.refreshSysHealth();
 		return callSelfCheck().then(function (res) {
 			self.health = res || {};
 			self.renderHealth();
@@ -2668,6 +3229,356 @@ return view.extend({
 		});
 	},
 
+	refreshWg: function () {
+		var self = this;
+		return callWgGet().then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			self.wg = res;
+			self.paintWg();
+		}).catch(function (e) {
+			var box = document.getElementById('cb-wg-server');
+			if (box) {
+				while (box.firstChild) box.removeChild(box.firstChild);
+				box.appendChild(E('div', { 'class': 'cb-empty' }, e.message || _('Failed')));
+			}
+			return common.fail(e);
+		});
+	},
+
+	paintWg: function () {
+		var data = this.wg || {};
+		var server = document.getElementById('cb-wg-server');
+		var peersBox = document.getElementById('cb-wg-peers');
+		if (!server || !peersBox) return;
+		while (server.firstChild) server.removeChild(server.firstChild);
+		while (peersBox.firstChild) peersBox.removeChild(peersBox.firstChild);
+
+		var self = this;
+		var listening = !!data.listening;
+		var running = !!data.service_running;
+		var busy = !!this._wgSvcBusy;
+		var endpoint = (data.endpoint_host || '') + (data.listen_port ? ':' + data.listen_port : '');
+		var shortKey = function (key) {
+			key = key || '';
+			return key.length > 22 ? key.slice(0, 12) + '…' + key.slice(-6) : key;
+		};
+		var detail = function (label, value, title) {
+			return E('div', { 'class': 'cb-wg-detail' }, [
+				E('span', { 'class': 'cb-wg-detail-label' }, label),
+				E('span', { 'class': 'cb-wg-detail-value cb-mono', 'title': title || value || '' }, value || '-')
+			]);
+		};
+		var svcBtn = function (label, action, disabled) {
+			return E('button', {
+				'class': 'cb-btn',
+				'disabled': disabled ? 'disabled' : null,
+				'click': function (ev) { self.handleWgService(action, ev); }
+			}, label);
+		};
+
+		server.appendChild(E('div', { 'class': 'cb-wg-server-main' }, [
+			E('span', { 'class': 'cb-wg-status ' + (listening ? 'on' : 'off') }, [
+				E('span', { 'class': 'cb-wg-dot' }),
+				!running ? _('Stopped') : (listening ? _('Listening') : _('Not listening'))
+			]),
+			E('span', { 'class': 'cb-wg-endpoint cb-mono' }, endpoint)
+		]));
+		server.appendChild(E('div', { 'class': 'cb-wg-details' }, [
+			detail(_('Tunnel address'), (data.addresses || []).join(', ')),
+			detail(_('Server public key'), shortKey(data.server_public_key), data.server_public_key),
+			detail(_('Devices'), String((data.peers || []).length)),
+			detail(_('Version'), data.version)
+		]));
+		server.appendChild(E('div', { 'class': 'cb-wg-controls' }, [
+			svcBtn(_('Start'), 'start', busy || running),
+			svcBtn(_('Stop'), 'stop', busy || !running),
+			svcBtn(_('Restart'), 'restart', busy),
+			E('span', { 'class': 'cb-wg-controls-spacer' }),
+			E('label', { 'class': 'cb-switch' }, [
+				E('input', {
+					'type': 'checkbox',
+					'checked': data.enabled ? 'checked' : null,
+					'disabled': busy ? 'disabled' : null,
+					'change': function (ev) { self.handleWgAuto(ev); }
+				}),
+				E('span', { 'class': 'cb-track' }),
+				E('span', {}, _('Start on boot'))
+			])
+		]));
+		if (!running) {
+			server.appendChild(E('div', { 'class': 'cb-wg-note' },
+				_('The wg-home service is stopped — the tunnel is down. Configuration changes are still saved and take effect when it starts.')));
+		} else if (!listening) {
+			server.appendChild(E('div', { 'class': 'cb-wg-note' },
+				_('The service is running but not listening on its UDP port. Check the wg-home service logs.')));
+		}
+
+		// 配置表单只在首次加载和保存成功后同步:轮询每 5 秒重画状态区,
+		// 绝不能顺手把用户正在编辑的表单覆盖掉
+		if (!this._wgCfgSync) this.paintWgConfig(data);
+
+		var peers = data.peers || [];
+		if (!peers.length) {
+			peersBox.appendChild(E('div', { 'class': 'cb-empty' }, _('No devices yet')));
+			return;
+		}
+
+		var grid = E('div', { 'class': 'cb-wg-grid' });
+		peers.forEach(function (peer) {
+			grid.appendChild(E('div', { 'class': 'cb-wg-peer' }, [
+				E('div', { 'class': 'cb-wg-peer-head' }, [
+					E('span', { 'class': 'cb-wg-peer-name' }, peer.name || _('Unnamed device')),
+					E('button', {
+						'class': 'cb-btn cb-btn-danger',
+						'click': function (ev) { self.handleWgDel(peer, ev); }
+					}, _('Delete'))
+				]),
+				E('div', { 'class': 'cb-wg-peer-ip cb-mono' }, peer.tunnel_ip || '-'),
+				E('div', { 'class': 'cb-wg-peer-meta cb-mono', 'title': peer.public_key || '' },
+					_('Public key') + ' ' + shortKey(peer.public_key)),
+				E('div', { 'class': 'cb-wg-peer-meta cb-mono' },
+					_('Allowed IPs') + ' ' + (peer.allowed_ips || []).join(', ')),
+				E('div', { 'class': 'cb-wg-peer-actions' }, [
+					E('button', {
+						'class': 'cb-btn',
+						'click': function (ev) { self.handleWgRename(peer, ev); }
+					}, _('Rename')),
+					E('button', {
+						'class': 'cb-btn',
+						'click': function (ev) { self.handleWgPeerIps(peer, ev); }
+					}, _('Allowed IPs'))
+				])
+			]));
+		});
+		peersBox.appendChild(grid);
+	},
+
+	paintWgConfig: function (data) {
+		var port = document.getElementById('cb-wg-cfg-port');
+		var addr = document.getElementById('cb-wg-cfg-addr');
+		var mtu = document.getElementById('cb-wg-cfg-mtu');
+		var pub = document.getElementById('cb-wg-cfg-pubkey');
+		if (!port || !addr || !mtu || !pub) return;
+		var addrVal = (data.addresses || [])[0] || '';
+		port.value = data.listen_port != null ? String(data.listen_port) : '';
+		addr.value = addrVal;
+		mtu.value = data.mtu != null ? String(data.mtu) : '';
+		pub.textContent = data.server_public_key || '-';
+		// 保存时的 diff 基准:提交只发改过的字段,过期表单不会覆盖新状态
+		this._wgCfgBase = {
+			listen_port: data.listen_port != null ? data.listen_port : null,
+			address: addrVal,
+			mtu: data.mtu != null ? data.mtu : null
+		};
+		this._wgCfgSync = true;
+	},
+
+	handleWgAdd: function (ev) {
+		var self = this;
+		var input = document.getElementById('cb-wg-name');
+		var name = input ? input.value : '';
+		var btn = ev.currentTarget;
+		btn.disabled = true;
+		return callWgAdd(name).then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			if (input) input.value = '';
+			var result = document.getElementById('cb-wg-result');
+			var conf = document.getElementById('cb-wg-conf');
+			if (result) result.style.display = '';
+			if (conf) conf.textContent = res.config || '';
+			self.renderWgQr(res.config || '');
+			ui.addNotification(null, E('p', {}, _('WireGuard device added') + ' ' + (res.name || '')), 'info');
+			return self.refreshWg();
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		}).finally(function () {
+			btn.disabled = false;
+		});
+	},
+
+	handleWgDel: function (peer, ev) {
+		var self = this;
+		var label = peer.name || peer.tunnel_ip || _('this device');
+		if (!confirm(_('Remove the WireGuard device') + ' ' + label + '?'))
+			return;
+		var btn = ev.currentTarget;
+		btn.disabled = true;
+		return callWgDel(peer.public_key).then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			ui.addNotification(null, E('p', {}, _('WireGuard device removed') + ' ' + label), 'info');
+			return self.refreshWg();
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+			btn.disabled = false;
+		});
+	},
+
+	handleWgService: function (action, ev) {
+		var self = this;
+		if (action === 'stop' && !confirm(_('Stop the WireGuard service? Every device loses tunnel access until it is started again.')))
+			return;
+		// start/stop 在服务端要轮询监听状态才返回,这段时间按钮全禁用,
+		// 免得连点叠出互相打架的动作
+		this._wgSvcBusy = true;
+		this.paintWg();
+		return callWgService(action).then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			ui.addNotification(null, E('p', {}, _('WireGuard service') + ': ' + action), 'info');
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		}).finally(function () {
+			self._wgSvcBusy = false;
+			return self.refreshWg();
+		});
+	},
+
+	handleWgAuto: function (ev) {
+		var self = this;
+		var box = ev.currentTarget;
+		var action = box.checked ? 'enable' : 'disable';
+		box.disabled = true;
+		return callWgService(action).then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			ui.addNotification(null, E('p', {}, action === 'enable'
+				? _('WireGuard will start on boot')
+				: _('WireGuard will not start on boot')), 'info');
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		}).finally(function () {
+			// 无论成败都按服务端真实状态重画,开关不会停在假位置上
+			return self.refreshWg();
+		});
+	},
+
+	handleWgSet: function (ev) {
+		var self = this;
+		var base = this._wgCfgBase || {};
+		var portEl = document.getElementById('cb-wg-cfg-port');
+		var addrEl = document.getElementById('cb-wg-cfg-addr');
+		var mtuEl = document.getElementById('cb-wg-cfg-mtu');
+		if (!portEl || !addrEl || !mtuEl) return;
+		// 只提交改过的字段:整表提交会让一份打开很久的表单把期间别处
+		// 改过的值(比如刚加的设备占的端口)悄悄盖回去
+		var args = [undefined, undefined, undefined];
+		var port = portEl.value.trim();
+		var addr = addrEl.value.trim();
+		var mtu = mtuEl.value.trim();
+		if (port !== '' && Number(port) !== base.listen_port) args[0] = Number(port);
+		if (addr !== '' && addr !== base.address) args[1] = addr;
+		if (mtu === '' && base.mtu != null) args[2] = '';
+		else if (mtu !== '' && Number(mtu) !== base.mtu) args[2] = Number(mtu);
+		if (args[0] === undefined && args[1] === undefined && args[2] === undefined) {
+			ui.addNotification(null, E('p', {}, _('Nothing changed')), 'info');
+			return;
+		}
+		var btn = ev.currentTarget;
+		btn.disabled = true;
+		return callWgSet(args[0], args[1], args[2]).then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			self._wgCfgSync = false;
+			ui.addNotification(null, E('p', {}, _('WireGuard configuration saved')), 'info');
+			return self.refreshWg();
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		}).finally(function () {
+			btn.disabled = false;
+		});
+	},
+
+	handleWgRename: function (peer, ev) {
+		var self = this;
+		var name = prompt(_('Device name'), peer.name || '');
+		if (name === null) return;
+		return callWgRename(peer.public_key, name).then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			ui.addNotification(null, E('p', {}, _('WireGuard device renamed')), 'info');
+			return self.refreshWg();
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		});
+	},
+
+	handleWgPeerIps: function (peer, ev) {
+		var self = this;
+		var val = prompt(_('Allowed IPs, comma-separated'), (peer.allowed_ips || []).join(', '));
+		if (val === null) return;
+		if (!val.trim()) {
+			ui.addNotification(null, E('p', {}, _('Allowed IPs must not be empty')), 'error');
+			return;
+		}
+		return callWgPeerIps(peer.public_key, val).then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			ui.addNotification(null, E('p', {}, _('Allowed IPs updated') + ' ' + (peer.name || peer.tunnel_ip || '')), 'info');
+			return self.refreshWg();
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		});
+	},
+
+	handleWgKeygen: function (ev) {
+		var self = this;
+		if (!confirm(_('Regenerate the WireGuard server key? ALL existing client configurations will stop working immediately — every device must be set up again with a new configuration.')))
+			return;
+		var btn = ev.currentTarget;
+		btn.disabled = true;
+		return callWgKeygen().then(function (res) {
+			if (!res || res.success === false)
+				throw new Error((res && res.error) || _('Failed'));
+			self._wgCfgSync = false;
+			ui.addNotification(null, E('p', {}, _('Server key regenerated — re-issue every client configuration')), 'info');
+			return self.refreshWg();
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, e.message || _('Failed')), 'error');
+		}).finally(function () {
+			btn.disabled = false;
+		});
+	},
+
+	loadWgQr: function () {
+		if (window.qrcode) return Promise.resolve();
+		if (this._wgQrPromise) return this._wgQrPromise;
+		var src = '/luci-static/resources/languard/qrcode.js';
+		if (window.L && typeof L.resource === 'function')
+			src = L.resource('languard/qrcode.js');
+		this._wgQrPromise = new Promise(function (resolve, reject) {
+			var script = document.createElement('script');
+			script.src = src;
+			script.onload = function () { resolve(); };
+			script.onerror = function () { reject(new Error('QR library failed to load')); };
+			document.head.appendChild(script);
+		});
+		return this._wgQrPromise;
+	},
+
+	renderWgQr: function (text) {
+		var box = document.getElementById('cb-wg-qr');
+		if (!box) return;
+		while (box.firstChild) box.removeChild(box.firstChild);
+		if (!text) return;
+		this.loadWgQr().then(function () {
+			try {
+				if (window.qrcode.stringToBytesFuncs && window.qrcode.stringToBytesFuncs['UTF-8'])
+					window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs['UTF-8'];
+				var qr = window.qrcode(0, 'M');
+				qr.addData(text);
+				qr.make();
+				box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
+			} catch (e) {
+				box.textContent = _('QR code unavailable');
+			}
+		}).catch(function () {
+			box.textContent = _('QR code unavailable');
+		});
+	},
+
 	renderAuto: function () {
 		var box = document.getElementById('cb-auto-body');
 		if (!box) return;
@@ -3028,13 +3939,13 @@ return view.extend({
 	// health and backup).
 	tabPanes: {
 		overview: [ 'dash' ],
-		devices: [ 'devices' ],
+		traffic: [ 'traffic' ],
 		apps: [ 'apps' ],
 		ips: [ 'ips', 'sched' ],
 		feeds: [ 'feeds' ],
 		logs: [ 'logs' ],
 		tags: [ 'tags' ],
-		socks: [ 'socks' ],
+		wg: [ 'wg' ],
 		settings: [ 'ipv6', 'auto', 'notify', 'health', 'backup' ]
 	},
 
@@ -3048,20 +3959,19 @@ return view.extend({
 			var el = document.getElementById('cb-pane-' + p);
 			if (el) el.classList.toggle('active', mine.indexOf(p) !== -1);
 		});
-		['overview', 'devices', 'apps', 'ips', 'feeds', 'logs', 'tags', 'socks', 'settings'].forEach(function (t) {
+		['overview', 'traffic', 'apps', 'ips', 'feeds', 'logs', 'tags', 'wg', 'settings'].forEach(function (t) {
 			var btn = document.getElementById('cb-tab-' + t);
 			if (btn) btn.classList.toggle('active', t === name);
 		});
 		if (name === 'overview') return this.refreshDash();
-		if (name === 'tags') return this.renderFlows();
-		if (name === 'socks') return this.renderSocks();
-		if (name === 'devices') {
-			var selfD = this;
-			return Promise.all([ this.refresh(), callList('0') ]).then(function (r) {
-				selfD.devices = (r[1] && r[1].devices) || selfD.devices || [];
-				return Promise.all([ selfD.refreshApps(), selfD.refreshQos() ]);
+		if (name === 'traffic') {
+			var selfT = this;
+			return Promise.all([ this.refreshTrafficLive(), callList('0'), this.refreshApps(), this.refreshPorts() ]).then(function (r) {
+				selfT.devices = (r[1] && r[1].devices) || selfT.devices || [];
+				return selfT.refreshQos();
 			});
 		}
+		if (name === 'tags') return this.renderFlows();
 		if (name === 'ips') return Promise.all([ this.refreshIps(), this.refreshDomains(),
 			this.refreshSched(), this.refreshGroups(), this.refreshPorts() ]);
 		if (name === 'apps') {
@@ -3074,6 +3984,7 @@ return view.extend({
 		}
 		if (name === 'feeds') return this.refreshFeeds();
 		if (name === 'logs') return this.refreshLogs();
+		if (name === 'wg') return this.refreshWg();
 		if (name === 'settings') {
 			var self2 = this;
 			return Promise.all([ this.refreshIpv6(), this.refreshAuto(), this.refreshNotify(), this.refreshHealth() ])
@@ -3349,108 +4260,6 @@ return view.extend({
 			E('div', { 'id': 'cb-dash-body' })
 		]);
 
-		var devicesPane = E('div', {
-			'class': 'cb-pane',
-			'id': 'cb-pane-devices'
-		}, [
-E('div', { 'class': 'cb-card' }, [
-				E('div', { 'class': 'cb-card-head' }, [
-					E('span', { 'class': 'cb-dot' }), E('span', {}, _('Rate rules'))
-				]),
-				E('div', { 'class': 'cb-card-body' }, [
-					E('p', { 'class': 'cb-note' },
-						_('Sets a DSCP class on matching traffic; qosmate turns that into an hfsc class. Choosing block drops the traffic outright, which also works for proxied apps because the drop happens before Clash can pick the packet up. Leave the device empty to cover every device.')),
-					E('div', { 'class': 'cb-actions', 'style': 'margin-bottom:.6rem' }, [
-						E('select', { 'id': 'cb-qos-dev', 'class': 'cb-sel' }, []),
-						E('select', { 'id': 'cb-qos-app', 'class': 'cb-sel' }, []),
-						E('select', { 'id': 'cb-qos-dscp', 'class': 'cb-sel' }, [
-							E('option', { 'value': 'cs1' }, _('lowest (cs1)')),
-							E('option', { 'value': 'af11' }, _('low (af11)')),
-							E('option', { 'value': 'cs0' }, _('normal (cs0)')),
-							E('option', { 'value': 'cs4' }, _('high (cs4)')),
-							E('option', { 'value': 'ef' }, _('highest (ef)')),
-							E('option', { 'value': 'block' }, _('block entirely'))
-						]),
-						E('button', { 'class': 'cb-btn cb-btn-primary',
-							'click': function (ev) { self.handleQosAdd(ev); } }, _('Add rule'))
-					]),
-					E('div', { 'class': 'cb-tablewrap' }, [
-						E('table', { 'class': 'cb-table' }, [
-							E('thead', {}, E('tr', {}, [
-								E('th', {}, _('Device')),
-								E('th', {}, _('App')),
-								E('th', {}, _('Class')),
-								E('th', { 'class': 'cb-hide-sm' }, _('Addresses')),
-								E('th', { 'style': 'text-align:right' }, _('Action'))
-							])),
-							E('tbody', { 'id': 'cb-qos-tbody' })
-						])
-					])
-				])
-			]),
-			E('p', { 'style': 'opacity:.75;margin:.25rem 0 1rem' },
-				_('Blocked devices lose all traffic through this router: Internet, DNS, DHCP and gateway services. Their packets are dropped at every interface.')),
-			E('div', { 'class': 'cb-toolbar' }, [
-				search,
-				rescanBtn,
-				unblockAllBtn,
-				E('span', { 'class': 'cb-count', 'id': 'cb-count' }, '')
-			]),
-			E('table', { 'class': 'cb-table' }, [
-				E('thead', {}, E('tr', {}, [
-					E('th', {}, _('Status')),
-					E('th', {}, _('Name')),
-					E('th', {}, _('IP')),
-					E('th', { 'class': 'cb-hide-sm' }, _('MAC')),
-					E('th', { 'class': 'cb-hide-sm' }, _('First seen')),
-					E('th', { 'class': 'cb-hide-sm' }, _('Dropped')),
-					E('th', { 'style': 'text-align:right' }, _('Action'))
-				])),
-				E('tbody', { 'id': 'cb-tbody' })
-			]),
-			E('div', { 'class': 'cb-card', 'style': 'margin-top:1.2rem' }, [
-				E('div', { 'class': 'cb-card-head' }, [
-					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, _('Port restrictions'))
-				]),
-				E('div', { 'class': 'cb-card-body' }, [
-					E('div', { 'class': 'cb-card-hint', 'style': 'margin-bottom:.7rem' },
-						_('Let a device use the internet but block specific local services, e.g. keep IoT off SMB/445 or telnet.')),
-					E('div', { 'class': 'cb-sched-form', 'style': 'padding:0;border:none;background:none;margin-bottom:.8rem' }, [
-						E('label', {}, [ E('span', {}, _('Device')),
-							E('select', { 'id': 'cb-port-mac', 'style': 'min-width:14rem' }) ]),
-						E('label', {}, [ E('span', {}, _('Protocol')),
-							E('select', { 'id': 'cb-port-proto' }, [
-								E('option', { 'value': 'tcp' }, 'tcp'),
-								E('option', { 'value': 'udp' }, 'udp') ]) ]),
-						E('label', {}, [ E('span', {}, _('Port')),
-							E('input', { 'type': 'number', 'id': 'cb-port-num', 'min': '1', 'max': '65535', 'value': '445',
-								'style': 'width:6rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
-						E('label', {}, [ E('span', {}, _('Note')),
-							E('input', { 'type': 'text', 'id': 'cb-port-note', 'placeholder': _('optional'),
-								'style': 'width:10rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
-						E('label', {}, [ E('span', {}, _('Preset')),
-							E('select', { 'id': 'cb-port-preset' }, [
-								E('option', { 'value': 'iot' }, 'IoT'),
-								E('option', { 'value': 'smb' }, 'SMB'),
-								E('option', { 'value': 'remote' }, 'Remote')
-							]) ]),
-						E('button', { 'class': 'cb-btn cb-btn-primary',
-							'click': function (ev) { self.handlePortAdd(ev); } }, _('Block port')),
-						E('button', { 'class': 'cb-btn',
-							'click': function (ev) { self.handlePortPreset(ev); } }, _('Apply preset'))
-					]),
-					E('table', { 'class': 'cb-table' }, [
-						E('thead', {}, E('tr', {}, [
-							E('th', {}, _('Device')), E('th', {}, _('Port')),
-							E('th', {}, _('Note')), E('th', { 'style': 'text-align:right' }, _('Action'))
-						])),
-						E('tbody', { 'id': 'cb-port-tbody' })
-					])
-				])
-			])
-		]);
-
 		var ipsPane = E('div', {
 			'class': 'cb-pane',
 			'id': 'cb-pane-ips'
@@ -3569,6 +4378,317 @@ E('div', { 'class': 'cb-card' }, [
 								E('th', { 'style': 'text-align:right' }, _('Action'))
 							])),
 							E('tbody', { 'id': 'cb-feed-tbody' })
+						])
+					])
+				])
+			])
+		]);
+
+		var savedPoll = 5;
+		try {
+			var sp = localStorage.getItem('lg_tr_poll');
+			if (sp !== null && sp !== '') savedPoll = Number(sp);
+		} catch (e) {}
+		self.trPollSec = isNaN(savedPoll) ? 5 : savedPoll;
+		self.trLastPollSec = self.trPollSec > 0 ? self.trPollSec : 5;
+
+		var syncPauseUI = function () {
+			var ps = document.getElementById('lg-tr-poll-sel');
+			if (ps) ps.value = String(self.trPollSec);
+			var pb = document.getElementById('lg-tr-pause-btn');
+			if (pb) {
+				var paused = !self.trPollSec || self.trPollSec <= 0;
+				pb.textContent = paused ? '已暂停 · 恢复' : '暂停';
+				pb.classList.toggle('cb-range-on', paused);
+			}
+		};
+
+		var pollSel = E('select', {
+			'class': 'cb-sel',
+			'id': 'lg-tr-poll-sel',
+			'title': '自动刷新间隔',
+			'style': 'font-size:.74rem;padding:.16rem .38rem',
+			'change': function (ev) {
+				self.trPollSec = Number(ev.currentTarget.value);
+				if (self.trPollSec > 0) self.trLastPollSec = self.trPollSec;
+				try { localStorage.setItem('lg_tr_poll', String(self.trPollSec)); } catch (e) {}
+				self.trPollAt = 0;
+				syncPauseUI();
+			}
+		}, [
+			E('option', { 'value': '2' }, '刷新: 2s'),
+			E('option', { 'value': '5' }, '刷新: 5s'),
+			E('option', { 'value': '10' }, '刷新: 10s'),
+			E('option', { 'value': '30' }, '刷新: 30s'),
+			E('option', { 'value': '0' }, '刷新: 暂停')
+		]);
+		pollSel.value = String(self.trPollSec);
+
+		var pauseBtn = E('button', {
+			'class': 'cb-btn' + ((!self.trPollSec || self.trPollSec <= 0) ? ' cb-range-on' : ''),
+			'id': 'lg-tr-pause-btn',
+			'click': function () {
+				if (self.trPollSec > 0) {
+					self.trLastPollSec = self.trPollSec;
+					self.trPollSec = 0;
+				} else {
+					self.trPollSec = self.trLastPollSec || 5;
+					self.trPollAt = 0;
+					self.refreshTrafficLive();
+				}
+				try { localStorage.setItem('lg_tr_poll', String(self.trPollSec)); } catch (e) {}
+				syncPauseUI();
+			}
+		}, (!self.trPollSec || self.trPollSec <= 0) ? '已暂停 · 恢复' : '暂停');
+
+		var sortTh = function (key, label, align) {
+			return E('th', {
+				'class': 'lg-th-sort',
+				'data-sort': key,
+				'data-label': label,
+				'style': align ? ('text-align:' + align) : '',
+				'click': function () {
+					if ((self.trSort || 'total') === key) {
+						self.trSortDir = (self.trSortDir || 'desc') === 'desc' ? 'asc' : 'desc';
+					} else {
+						self.trSort = key;
+						self.trSortDir = (key === 'device') ? 'asc' : 'desc';
+					}
+					self.renderTrafficLive();
+				}
+			}, label);
+		};
+
+		var trStartIn = E('input', { 'type': 'datetime-local', 'id': 'lg-tr-start' });
+		var trEndIn = E('input', { 'type': 'datetime-local', 'id': 'lg-tr-end' });
+
+		var trafficPane = E('div', {
+			'class': 'cb-pane',
+			'id': 'cb-pane-traffic'
+		}, [
+			E('div', { 'class': 'cb-card', 'style': 'margin-bottom:.9rem' }, [
+				E('div', { 'class': 'cb-card-head', 'style': 'flex-wrap:wrap;gap:.4rem' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, '精准设备流量管理（直连 + Honk 代理）'),
+					E('span', { 'style': 'margin-left:auto;display:flex;gap:.3rem;flex-wrap:wrap;align-items:center' },
+						[ [ 'today', '今天' ], [ 'yesterday', '昨天' ], [ 'this_week', '本周' ], [ 'this_month', '本月' ],
+						  [ '24h', '24h' ], [ '7d', '7天' ], [ '30d', '30天' ] ].map(function (p) {
+							return E('button', {
+								'class': 'cb-btn cb-range lg-tr-rng' + (p[0] === (self.trRange || 'today') ? ' cb-range-on' : ''),
+								'click': function (ev) {
+									ev.currentTarget.parentNode.querySelectorAll('.lg-tr-rng')
+										.forEach(function (b) { b.classList.remove('cb-range-on'); });
+									ev.currentTarget.classList.add('cb-range-on');
+									self.refreshTrafficLive(p[0]);
+								}
+							}, p[1]);
+						}).concat([ pollSel ]))
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'class': 'lg-custom-range' }, [
+						E('span', { 'style': 'opacity:.72' }, '自定义时段：'),
+						trStartIn,
+						E('span', { 'style': 'opacity:.6' }, '至'),
+						trEndIn,
+						E('button', {
+							'class': 'cb-btn cb-range',
+							'click': function () {
+								if (!trStartIn.value && !trEndIn.value) {
+									ui.addNotification(null, E('p', {}, '请先选择开始或结束时间'), 'warning');
+									return;
+								}
+								var pnode = document.getElementById('cb-pane-traffic');
+								if (pnode) pnode.querySelectorAll('.lg-tr-rng').forEach(function (b) { b.classList.remove('cb-range-on'); });
+								self.refreshTrafficLive('custom', '', trStartIn.value, trEndIn.value);
+							}
+						}, '查询'),
+						E('span', { 'style': 'opacity:.55;font-size:.69rem' }, '（近 7 天精确到小时，更早自动按天汇总）')
+					]),
+					E('div', { 'id': 'lg-tr-kpis', 'class': 'lg-kpi-grid' }),
+					E('div', { 'style': 'display:flex;gap:.35rem;align-items:center;margin-bottom:.45rem;flex-wrap:wrap' },
+						[ E('span', { 'style': 'font-size:.74rem;opacity:.72' }, '图表维度：') ].concat(
+							[ [ 'quad', '4维明细' ], [ 'direct_proxy', '直连 vs 代理' ], [ 'in_out', '入站 vs 出站' ] ].map(function (m) {
+								return E('button', {
+									'class': 'cb-btn cb-range lg-cmode' + (m[0] === (self.trChartMode || 'quad') ? ' cb-range-on' : ''),
+									'click': function (ev) {
+										ev.currentTarget.parentNode.querySelectorAll('.lg-cmode')
+											.forEach(function (b) { b.classList.remove('cb-range-on'); });
+										ev.currentTarget.classList.add('cb-range-on');
+										self.trChartMode = m[0];
+										self.renderTrafficLive();
+									}
+								}, m[1]);
+							})
+						).concat([ E('span', { 'id': 'lg-tr-legend', 'class': 'lg-legend', 'style': 'margin-left:auto;margin-top:0' }) ])
+					),
+					E('div', { 'id': 'lg-tr-chart', 'class': 'lg-chart-wrap' })
+				])
+			]),
+			E('div', { 'class': 'cb-card', 'style': 'margin-bottom:.9rem' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, '设备流量占比排行（Bandix 视图）')
+				]),
+				E('div', { 'class': 'cb-card-body', 'id': 'lg-tr-share' })
+			]),
+			E('div', { 'class': 'cb-card', 'style': 'margin-bottom:.9rem' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, '每日总流量汇总（点击某天行查看当天各设备明细）')
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'class': 'cb-tablewrap' }, [
+						E('table', { 'class': 'cb-table' }, [
+							E('thead', {}, E('tr', {}, [
+								E('th', {}, '日期'),
+								E('th', { 'style': 'text-align:right' }, '直连入站 ↓'),
+								E('th', { 'style': 'text-align:right' }, '直连出站 ↑'),
+								E('th', { 'style': 'text-align:right' }, '代理入站 ↓'),
+								E('th', { 'style': 'text-align:right' }, '代理出站 ↑'),
+								E('th', { 'style': 'text-align:right' }, '总入站 ↓'),
+								E('th', { 'style': 'text-align:right' }, '总出站 ↑'),
+								E('th', { 'style': 'text-align:right' }, '当日总计'),
+								E('th', { 'style': 'text-align:right' }, 'WAN口基准')
+							])),
+							E('tbody', { 'id': 'lg-tr-daily-tbody' })
+						])
+					])
+				])
+			]),
+			E('div', { 'class': 'cb-card' }, [
+				E('div', { 'class': 'cb-card-head', 'style': 'flex-wrap:wrap;gap:.4rem' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', { 'id': 'lg-tr-dev-scope' }, '当前查看：今日（点击任意设备行展开逐日明细）')
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'class': 'cb-actions', 'style': 'margin:0 0 .55rem;flex-wrap:wrap;align-items:center' }, [
+						E('input', {
+							'class': 'cb-input', 'type': 'text', 'style': 'max-width:220px',
+							'placeholder': '筛选设备名 / IP / MAC',
+							'input': function (ev) { self.trFilter = ev.currentTarget.value; self.renderTrafficLive(); }
+						}),
+						E('select', {
+							'class': 'cb-sel',
+							'id': 'lg-tr-sort',
+							'change': function (ev) { self.trSort = ev.currentTarget.value; self.trSortDir = 'desc'; self.renderTrafficLive(); }
+						}, [
+							E('option', { 'value': 'total' }, '按总流量排序'),
+							E('option', { 'value': 'direct' }, '按直连流量排序'),
+							E('option', { 'value': 'dn' }, '按入站流量排序'),
+							E('option', { 'value': 'up' }, '按出站流量排序'),
+							E('option', { 'value': 'proxy' }, '按代理流量排序'),
+							E('option', { 'value': 'speed' }, '按实时速率排序'),
+							E('option', { 'value': 'conns' }, '按连接数排序'),
+							E('option', { 'value': 'device' }, '按设备名排序')
+						]),
+						E('button', { 'class': 'cb-btn', 'click': function () { self.refreshTrafficLive(); } }, '刷新'),
+						pauseBtn,
+						rescanBtn,
+						unblockAllBtn,
+						E('button', {
+							'class': 'cb-btn cb-btn-danger',
+							'click': function () {
+								if (!confirm('确认清空流量统计历史并重建冷启动基线？')) return;
+								callTrafficReset().then(function () {
+									ui.addNotification(null, E('p', {}, '已重置流量统计基线'), 'info');
+									return self.refreshTrafficLive('today');
+								});
+							}
+						}, '重置统计')
+					]),
+					E('div', { 'class': 'cb-tablewrap' }, [
+						E('table', { 'class': 'cb-table' }, [
+							E('thead', {}, E('tr', {}, [
+								sortTh('device', '设备'),
+								sortTh('speed', '实时速率 (↓/↑)'),
+								sortTh('direct', '直连 (入/出)', 'right'),
+								sortTh('proxy', '代理 (入/出)', 'right'),
+								sortTh('total', '合计 · 占比', 'right'),
+								sortTh('conns', '连接数', 'right'),
+								E('th', { 'style': 'text-align:right' }, '操作')
+							])),
+							E('tbody', { 'id': 'lg-tr-tbody' })
+						])
+					]),
+					E('div', { 'style': 'margin-top:.5rem;font-size:.73rem;opacity:.68' },
+						'冷启动仅建基线不灌历史字节；直连取自 nf_conntrack + honk 直连，代理取自 honk 代理出口组（零重复计费）。2 秒采样放内存 tmpfs，每分钟落盘一次；限速/连接数保护独立于 table inet languard_limit，不触碰 QoSmate。')
+				])
+			]),
+			E('details', { 'class': 'cb-card', 'style': 'margin-top:.9rem' }, [
+				E('summary', { 'class': 'cb-card-head', 'style': 'cursor:pointer;list-style:none' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, '设备端口限制（点击展开）')
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'class': 'cb-card-hint', 'style': 'margin-bottom:.7rem' },
+						_('Let a device use the internet but block specific local services, e.g. keep IoT off SMB/445 or telnet.')),
+					E('div', { 'class': 'cb-sched-form', 'style': 'padding:0;border:none;background:none;margin-bottom:.8rem' }, [
+						E('label', {}, [ E('span', {}, _('Device')),
+							E('select', { 'id': 'cb-port-mac', 'style': 'min-width:14rem' }) ]),
+						E('label', {}, [ E('span', {}, _('Protocol')),
+							E('select', { 'id': 'cb-port-proto' }, [
+								E('option', { 'value': 'tcp' }, 'tcp'),
+								E('option', { 'value': 'udp' }, 'udp') ]) ]),
+						E('label', {}, [ E('span', {}, _('Port')),
+							E('input', { 'type': 'number', 'id': 'cb-port-num', 'min': '1', 'max': '65535', 'value': '445',
+								'style': 'width:6rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
+						E('label', {}, [ E('span', {}, _('Note')),
+							E('input', { 'type': 'text', 'id': 'cb-port-note', 'placeholder': _('optional'),
+								'style': 'width:10rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
+						E('label', {}, [ E('span', {}, _('Preset')),
+							E('select', { 'id': 'cb-port-preset' }, [
+								E('option', { 'value': 'iot' }, 'IoT'),
+								E('option', { 'value': 'smb' }, 'SMB'),
+								E('option', { 'value': 'remote' }, 'Remote')
+							]) ]),
+						E('button', { 'class': 'cb-btn cb-btn-primary',
+							'click': function (ev) { self.handlePortAdd(ev); } }, _('Block port')),
+						E('button', { 'class': 'cb-btn',
+							'click': function (ev) { self.handlePortPreset(ev); } }, _('Apply preset'))
+					]),
+					E('div', { 'class': 'cb-tablewrap' }, [
+						E('table', { 'class': 'cb-table' }, [
+							E('thead', {}, E('tr', {}, [
+								E('th', {}, _('Device')), E('th', {}, _('Port')),
+								E('th', {}, _('Note')), E('th', { 'style': 'text-align:right' }, _('Action'))
+							])),
+							E('tbody', { 'id': 'cb-port-tbody' })
+						])
+					])
+				])
+			]),
+			E('details', { 'class': 'cb-card', 'style': 'margin-top:.9rem' }, [
+				E('summary', { 'class': 'cb-card-head', 'style': 'cursor:pointer;list-style:none' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, '应用 DSCP 速率规则（点击展开）')
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('p', { 'class': 'cb-note' },
+						_('Sets a DSCP class on matching traffic; qosmate turns that into an hfsc class. Choosing block drops the traffic outright, which also works for proxied apps because the drop happens before Clash can pick the packet up. Leave the device empty to cover every device.')),
+					E('div', { 'class': 'cb-actions', 'style': 'margin-bottom:.6rem' }, [
+						E('select', { 'id': 'cb-qos-dev', 'class': 'cb-sel' }, []),
+						E('select', { 'id': 'cb-qos-app', 'class': 'cb-sel' }, []),
+						E('select', { 'id': 'cb-qos-dscp', 'class': 'cb-sel' }, [
+							E('option', { 'value': 'cs1' }, _('lowest (cs1)')),
+							E('option', { 'value': 'af11' }, _('low (af11)')),
+							E('option', { 'value': 'cs0' }, _('normal (cs0)')),
+							E('option', { 'value': 'cs4' }, _('high (cs4)')),
+							E('option', { 'value': 'ef' }, _('highest (ef)')),
+							E('option', { 'value': 'block' }, _('block entirely'))
+						]),
+						E('button', { 'class': 'cb-btn cb-btn-primary',
+							'click': function (ev) { self.handleQosAdd(ev); } }, _('Add rule'))
+					]),
+					E('div', { 'class': 'cb-tablewrap' }, [
+						E('table', { 'class': 'cb-table' }, [
+							E('thead', {}, E('tr', {}, [
+								E('th', {}, _('Device')),
+								E('th', {}, _('App')),
+								E('th', {}, _('Class')),
+								E('th', { 'class': 'cb-hide-sm' }, _('Addresses')),
+								E('th', { 'style': 'text-align:right' }, _('Action'))
+							])),
+							E('tbody', { 'id': 'cb-qos-tbody' })
 						])
 					])
 				])
@@ -3959,81 +5079,6 @@ E('div', { 'class': 'cb-card' }, [
 			])
 		]);
 
-		var socksPane = E('div', {
-			'class': 'cb-pane',
-			'id': 'cb-pane-socks'
-		}, [
-			E('p', { 'style': 'opacity:.75;margin:.25rem 0 1rem' },
-				_('A standalone SOCKS5 proxy for reaching this network from outside. It is independent of honk: traffic it accepts leaves as ordinary router-originated traffic, so it follows whatever outbound routing is configured.')),
-			E('div', { 'style': 'display:flex;gap:.5rem;align-items:center;margin-bottom:1rem' }, [
-				E('span', { 'id': 'cb-socks-state' })
-			]),
-			E('div', { 'class': 'cb-card' }, [
-				E('div', { 'class': 'cb-card-head' }, [
-					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, _('Listener'))
-				]),
-				E('div', { 'class': 'cb-card-body' }, [
-					E('div', { 'class': 'cb-sched-form', 'style': 'padding:0;border:none;background:none' }, [
-						E('label', {}, [ E('span', {}, _('Enabled')),
-							E('input', { 'type': 'checkbox', 'id': 'cb-socks-enabled' }) ]),
-						E('label', {}, [ E('span', {}, _('Port')),
-							E('input', { 'type': 'number', 'id': 'cb-socks-port', 'min': '1', 'max': '65535',
-								'placeholder': '8893',
-								'style': 'width:7rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
-						E('label', {}, [ E('span', {}, _('Username')),
-							E('input', { 'type': 'text', 'id': 'cb-socks-user', 'placeholder': 'languard',
-								'style': 'width:10rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
-						E('label', {}, [ E('span', {}, _('Password')),
-							E('input', { 'type': 'password', 'id': 'cb-socks-pw', 'placeholder': _('leave blank to keep'),
-								'autocomplete': 'new-password',
-								'style': 'width:14rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
-						E('label', {}, [ E('span', {}, _('HTTPS port')),
-							E('input', { 'type': 'number', 'id': 'cb-socks-tlsport', 'min': '1', 'max': '65535',
-								'placeholder': '8894',
-								'style': 'width:7rem;padding:.35rem .5rem;border-radius:.3rem;border:1px solid var(--hairline);background:var(--surface-sunken);color:inherit' }) ]),
-						E('label', {}, [ E('span', {}, _('Enable HTTPS proxy')),
-							E('input', { 'type': 'checkbox', 'id': 'cb-socks-tls' }) ]),
-						E('label', {}, [ E('span', {}, _('Forward WAN port')),
-							E('input', { 'type': 'checkbox', 'id': 'cb-socks-fwd' }) ])
-					]),
-					E('div', { 'id': 'cb-socks-pw-state',
-						'style': 'margin:.6rem 0 .2rem;font-size:.82rem;color:var(--text-muted)' }, ''),
-					E('div', { 'style': 'display:flex;gap:.5rem;margin-top:.8rem;flex-wrap:wrap' }, [
-						E('button', { 'class': 'cb-btn cb-btn-primary',
-							'click': function (ev) { self.handleSocksSave(ev); } }, _('Save')),
-						E('button', { 'class': 'cb-btn',
-							'click': function (ev) { self.handleSocksRestart(ev); } }, _('Restart')),
-						E('button', { 'class': 'cb-btn',
-							'click': function (ev) { self.handleSocksGenPw(ev); } }, _('Generate password'))
-					])
-				])
-			]),
-			E('div', { 'class': 'cb-card', 'style': 'margin-top:1.2rem' }, [
-				E('div', { 'class': 'cb-card-head' }, [
-					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, _('HTTPS certificate'))
-				]),
-				E('div', { 'class': 'cb-card-body' }, [
-					E('div', { 'class': 'cb-card-hint', 'style': 'margin-bottom:.6rem' },
-						_('The HTTPS port uses a self-signed certificate. Clients show one warning the first time; after trusting it they stop asking. The certificate must carry the public IP, so regenerate it whenever the WAN address changes.')),
-					E('pre', { 'id': 'cb-socks-cert', 'style': 'font-size:.75rem;white-space:pre-wrap;opacity:.8;margin:0 0 .6rem' }, ''),
-					E('button', { 'class': 'cb-btn',
-						'click': function (ev) { self.handleSocksCertRegen(ev); } }, _('Regenerate certificate'))
-				])
-			]),
-			E('div', { 'class': 'cb-card', 'style': 'margin-top:1.2rem' }, [
-				E('div', { 'class': 'cb-card-head' }, [
-					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, _('How to connect'))
-				]),
-				E('div', { 'class': 'cb-card-body' }, [
-					E('div', { 'class': 'cb-card-hint' },
-						_('Port 1 takes SOCKS5 and plain HTTP CONNECT — use it for clients like Loon. Port 2 wraps the same proxy in TLS, which is an HTTPS proxy: phone system settings and browsers accept it after trusting the certificate once. Both share the username and password above. Leave the WAN forward off to restrict access to the LAN.'))
-				])
-			])
-		]);
-
 		var notifyPane = E('div', {
 			'class': 'cb-pane',
 			'id': 'cb-pane-notify'
@@ -4072,6 +5117,30 @@ E('div', { 'class': 'cb-card' }, [
 					E('th', {}, _('Target')), E('th', { 'style': 'text-align:right' }, _('Action'))
 				])),
 				E('tbody', { 'id': 'cb-nt-tbody' })
+			]),
+			E('div', { 'class': 'cb-card', 'style': 'margin-top:1rem' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, '日报与告警参数（全部可调）')
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'class': 'lg-edit-box', 'style': 'background:transparent;border:none;padding:0' }, [
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '日报推送时间 (0-23点)'), E('input', { 'type': 'number', 'id': 'lg-ac-hour', 'min': '0', 'max': '23', 'style': 'width:82px' }) ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '日报 Top N 设备 (1-10)'), E('input', { 'type': 'number', 'id': 'lg-ac-top', 'min': '1', 'max': '10', 'style': 'width:82px' }) ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, 'Conntrack 告警阈值 (%)'), E('input', { 'type': 'number', 'id': 'lg-ac-ct', 'min': '10', 'max': '99', 'style': 'width:86px' }) ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '可用内存告警阈值 (MB)'), E('input', { 'type': 'number', 'id': 'lg-ac-mem', 'min': '32', 'max': '1500', 'style': 'width:90px' }) ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '系统告警冷却 (分钟)'), E('input', { 'type': 'number', 'id': 'lg-ac-syscd', 'min': '1', 'max': '1440', 'style': 'width:86px' }) ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, '1:11 新增丢包阈值 (包)'), E('input', { 'type': 'number', 'id': 'lg-ac-qosdrop', 'min': '1', 'max': '100000', 'style': 'width:90px' }) ]),
+						E('div', { 'class': 'lg-edit-field' }, [ E('span', {}, 'QoS 告警冷却 (分钟)'), E('input', { 'type': 'number', 'id': 'lg-ac-qoscd', 'min': '1', 'max': '1440', 'style': 'width:86px' }) ]),
+						E('label', { 'style': 'display:flex;align-items:center;gap:.3rem;font-size:.76rem;padding-bottom:.25rem' }, [
+							E('input', { 'type': 'checkbox', 'id': 'lg-ac-oom' }), '监测新 OOM kill'
+						]),
+						E('label', { 'style': 'display:flex;align-items:center;gap:.3rem;font-size:.76rem;padding-bottom:.25rem' }, [
+							E('input', { 'type': 'checkbox', 'id': 'lg-ac-qosdn' }), '监测 QoSmate 停止'
+						]),
+						E('button', { 'class': 'cb-btn cb-btn-primary', 'click': function (ev) { self.handleAlertCfgSave(ev); } }, '保存告警参数')
+					])
+				])
 			])
 		]);
 
@@ -4079,6 +5148,20 @@ E('div', { 'class': 'cb-card' }, [
 			'class': 'cb-pane',
 			'id': 'cb-pane-health'
 		}, [
+			E('div', { 'class': 'cb-card', 'style': 'margin-bottom:1rem' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, '系统健康与 QoSmate 自检'),
+					E('button', { 'class': 'cb-btn cb-btn-primary', 'style': 'margin-left:auto',
+						'click': function (ev) { self.handleStunCheck(ev); } }, '一键 Fullcone STUN 检测'),
+					E('button', { 'class': 'cb-btn',
+						'click': function () { self.refreshSysHealth(); } }, '刷新状态')
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'id': 'lg-sysh-body' }),
+					E('div', { 'id': 'lg-stun-out', 'style': 'margin-top:.65rem' })
+				])
+			]),
 			E('p', { 'style': 'opacity:.75;margin:.25rem 0 1rem' },
 				_('Live checks on the parts that silently fail: the watcher process, the log stream it reads, and whether saved state actually reached the kernel.')),
 			E('div', { 'class': 'cb-health-head' }, [
@@ -4091,24 +5174,124 @@ E('div', { 'class': 'cb-card' }, [
 			E('div', { 'class': 'cb-checks', 'id': 'cb-health-body' })
 		]);
 
+		var wgPane = E('div', {
+			'class': 'cb-pane',
+			'id': 'cb-pane-wg'
+		}, [
+			E('div', { 'class': 'cb-card cb-wg-card' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, _('WireGuard server'))
+				]),
+				E('div', { 'class': 'cb-card-body', 'id': 'cb-wg-server' }, [
+					E('div', { 'class': 'cb-empty' }, _('Loading…'))
+				])
+			]),
+			E('div', { 'class': 'cb-card cb-wg-card' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, _('Basic configuration'))
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'class': 'cb-wg-cfg-grid' }, [
+						E('label', { 'class': 'cb-wg-name-label' }, [
+							E('span', {}, _('Listen port (UDP)')),
+							E('input', {
+								'type': 'number', 'id': 'cb-wg-cfg-port',
+								'min': '1', 'max': '65535'
+							})
+						]),
+						E('label', { 'class': 'cb-wg-name-label' }, [
+							E('span', {}, _('Tunnel address')),
+							E('input', {
+								'type': 'text', 'id': 'cb-wg-cfg-addr',
+								'placeholder': '10.66.0.1/24'
+							})
+						]),
+						E('label', { 'class': 'cb-wg-name-label' }, [
+							E('span', {}, _('MTU (empty = default)')),
+							E('input', {
+								'type': 'number', 'id': 'cb-wg-cfg-mtu',
+								'min': '576', 'max': '9000', 'placeholder': _('Default')
+							})
+						])
+					]),
+					E('div', { 'class': 'cb-wg-pubkey' }, [
+						E('span', { 'class': 'cb-wg-detail-label' }, _('Server public key')),
+						E('span', { 'class': 'cb-wg-detail-value cb-mono', 'id': 'cb-wg-cfg-pubkey' }, '-')
+					]),
+					E('div', { 'class': 'cb-wg-cfg-actions' }, [
+						E('button', {
+							'class': 'cb-btn cb-btn-primary',
+							'click': function (ev) { self.handleWgSet(ev); }
+						}, _('Save configuration')),
+						E('button', {
+							'class': 'cb-btn cb-btn-danger',
+							'click': function (ev) { self.handleWgKeygen(ev); }
+						}, _('Regenerate server key'))
+					]),
+					E('div', { 'class': 'cb-card-hint', 'style': 'margin-top:.75rem' },
+						_('Saving restarts the service while it is running. Regenerating the server key invalidates every client configuration already handed out — each device must be set up again.'))
+				])
+			]),
+			E('div', { 'class': 'cb-card cb-wg-card' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, _('Devices'))
+				]),
+				E('div', { 'class': 'cb-card-body', 'id': 'cb-wg-peers' }, [
+					E('div', { 'class': 'cb-empty' }, _('Loading…'))
+				])
+			]),
+			E('div', { 'class': 'cb-card cb-wg-card' }, [
+				E('div', { 'class': 'cb-card-head' }, [
+					E('span', { 'class': 'cb-dot' }),
+					E('span', {}, _('Add a device'))
+				]),
+				E('div', { 'class': 'cb-card-body' }, [
+					E('div', { 'class': 'cb-wg-form' }, [
+						E('label', { 'class': 'cb-wg-name-label' }, [
+							E('span', {}, _('Device name')),
+							E('input', {
+								'type': 'text',
+								'id': 'cb-wg-name',
+								'placeholder': _('e.g. Phone or work laptop'),
+								'keydown': function (ev) { if (ev.key === 'Enter') self.handleWgAdd(ev); }
+							})
+						]),
+						E('button', {
+							'class': 'cb-btn cb-btn-primary',
+							'click': function (ev) { self.handleWgAdd(ev); }
+						}, _('Add device'))
+					]),
+					E('div', { 'class': 'cb-card-hint', 'style': 'margin-top:.75rem' },
+						_('The private key and QR code are shown once, immediately after the device is created. Save the configuration before closing this tab.')),
+					E('div', { 'class': 'cb-wg-result', 'id': 'cb-wg-result', 'style': 'display:none' }, [
+						E('div', { 'class': 'cb-wg-qr', 'id': 'cb-wg-qr' }),
+						E('pre', { 'class': 'cb-wg-conf', 'id': 'cb-wg-conf' })
+					])
+				])
+			])
+		]);
+
 		var root = E('div', { 'class': 'cb-wrap' }, [
 			E('div', { 'class': 'cb-strip', 'id': 'cb-status-strip', 'hidden': 'hidden' }),
 			E('style', {}, STYLE),
 			E('h2', {}, _('LAN Guard')),
 			E('div', { 'class': 'cb-tabs' }, [
 				tabBtn('overview', _('Overview')),
-				tabBtn('devices', _('Devices')),
-				tabBtn('apps', _('Traffic')),
+				tabBtn('traffic', '流量'),
+				tabBtn('apps', '应用'),
 				tabBtn('ips', _('Policy')),
 				tabBtn('feeds', _('Feeds')),
 				tabBtn('logs', _('Log')),
 				tabBtn('tags', _('Tags')),
-				tabBtn('socks', _('SOCKS5')),
+				tabBtn('wg', _('WireGuard')),
 				tabBtn('settings', _('Settings'))
 			]),
 			dashPane,
-			devicesPane,
 			ipsPane,
+			trafficPane,
 			appsPane,
 			feedsPane,
 			ipv6Pane,
@@ -4117,9 +5300,9 @@ E('div', { 'class': 'cb-card' }, [
 			logsPane,
 			schedPane,
 			tagsPane,
-			socksPane,
 			notifyPane,
-			healthPane
+			healthPane,
+			wgPane
 		]);
 
 		window.setTimeout(function () {
@@ -4146,12 +5329,24 @@ E('div', { 'class': 'cb-card' }, [
 		poll.add(function () {
 			// a hidden tab has no business polling
 			if (document.hidden) return;
+			if (self.tab === 'traffic') {
+				var ivt = Number(self.trPollSec);
+				if (!ivt || ivt <= 0) return;
+				var nt = Date.now();
+				if (nt - (self.trPollAt || 0) < ivt * 1000) return;
+				self.trPollAt = nt;
+				return self.refreshTrafficLive();
+			}
+			var tnow = Date.now();
+			if (self.tab !== 'tags') {
+				if (tnow - (self.otherPollAt || 0) < 5000) return;
+				self.otherPollAt = tnow;
+			}
 			if (self.tab === 'overview') return self.refreshDash();
 			if (self.tab === 'ips') return self.refreshIps();
 			if (self.tab === 'logs') return self.refreshLogs();
 			if (self.tab === 'policy') return self.refreshSched();
 			if (self.tab === 'apps') {
-				// 账本是每 60 秒 tick 一次才更新的,15 秒轮询足够,不必每轮都问
 				var now = Date.now();
 				if (now - (self.appStatsAt || 0) < 15000) return;
 				self.appStatsAt = now;
@@ -4165,11 +5360,11 @@ E('div', { 'class': 'cb-card' }, [
 				self.tagsAt = n;
 				return self.renderFlows();
 			}
-			if (self.tab === 'socks') return self.renderSocks();
 			if (self.tab === 'settings') return self.refreshNotify();
+			if (self.tab === 'wg') return self.refreshWg();
 
 			return self.refresh();
-		}, 5);
+		}, 2);
 
 		return root;
 	},

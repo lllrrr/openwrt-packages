@@ -1052,7 +1052,7 @@ assert 'kill -0 "-$$_pgid" 2>/dev/null && return 2' in mk_v6
 assert "_pr_timeout" in mk_v6 and "prerm_match_target" in mk_v6
 readme_v6 = (BASE / "README.md").read_text(encoding="utf-8")
 assert "--allow-untrusted" not in readme_v6
-assert "25.12.6 SDK" in readme_v6 and "24.10.0 SDK" in readme_v6 and "/etc/apk/keys/" in readme_v6
+assert "25.12.7 SDK" in readme_v6 and "24.10.0 SDK" in readme_v6 and "/etc/apk/keys/" in readme_v6
 print("   OK: Makefile prerm unified /proc scan (with timeout & missing fd), PGID reuse guard & README signing docs verified")
 
 print("48. Testing luci.runner PGID reuse guard & mandatory source=upload SHA-256 validation...")

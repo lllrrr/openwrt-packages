@@ -961,7 +961,11 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 	]);
 
 	var region = regionShares(stats.stats, total);
-	var tiers = tierMetrics(metrics, cacheTags, sizeById);
+	/* raw tiers carry every instance (incl. cache_warm) for diagnostics; the
+	 * logical view folds cache_warm into Abroad so every Abroad figure matches
+	 * the pre-split deployment. Three-tier configs are returned unchanged. */
+	var rawTiers = tierMetrics(metrics, cacheTags, sizeById);
+	var tiers = logicalTiers(rawTiers);
 
 	/* ── folded deep-dive: everything that used to crowd the first screen ── */
 	var observation = E('div', { 'class': 'ox-observed' }, [
@@ -1061,11 +1065,11 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 			E('div', { 'class': 'metric-panels' }, [
 				buildUpstream(metrics),
 				E('div', { 'class': 'metric-stack' }, [
-					buildTieredCacheCards(metrics, cacheTags, sizeById) || buildCache(metrics),
+					buildTieredCacheCards(metrics, cacheTags, sizeById, tiers) || buildCache(metrics),
 					buildHealth(metrics)
 				])
 			]),
-			buildFetchDiagnostics(stats, region, tiers),
+			buildFetchDiagnostics(stats, region, rawTiers),
 			buildDataSourceNote()
 		])
 	]);
@@ -1144,31 +1148,38 @@ function buildCache(metrics) {
 	return chartPanel(_('Cache and local resolution'), table, _('skip=1 (incomplete_answer): incomplete answers are not cached'));
 }
 
-/* Three-tier cache cards. Each instance is read by its own plugin_tag, so the
- * hit rate is per-instance. "Cache share" (from the recorder routing tags) is
- * a different metric with a different denominator and is shown separately in
- * the routing panel; it is never mixed into the hit-rate number here. */
-function buildTieredCacheCards(metrics, cacheTags, sizeById) {
-	var tags = cacheTags || [];
-	var tierNames = { cache_cn: _('CN'), cache_abroad: _('Abroad'), cache_other: _('Other') };
-	/* Legacy single-cache config (or mock data without plugin_tag labels):
-	 * fall back to aggregate counters so the card still shows real numbers. */
-	var legacy = tags.length === 1 && tags[0] === 'cache_main';
-	var cards = tags.map(function(tag) {
-		var lookup = legacy ? metricSum(metrics, 'cache_lookup_total')
-			: metricSumLabels(metrics, 'cache_lookup_total', { plugin_tag: tag });
-		var fresh = legacy ? metricSum(metrics, 'cache_hit_total', 'kind', 'fresh')
-			: metricSumLabels(metrics, 'cache_hit_total', { plugin_tag: tag, kind: 'fresh' });
-		var stale = legacy ? metricSum(metrics, 'cache_hit_total', 'kind', 'stale')
-			: metricSumLabels(metrics, 'cache_hit_total', { plugin_tag: tag, kind: 'stale' });
-		var miss = legacy ? metricSum(metrics, 'cache_miss_total')
-			: metricSumLabels(metrics, 'cache_miss_total', { plugin_tag: tag });
-		var entries = legacy ? metricSum(metrics, 'cache_entry_count')
-			: metricSumLabels(metrics, 'cache_entry_count', { plugin_tag: tag });
+/* Per-instance / per-logical-group cache cards. Each card reads its own
+ * plugin_tag (or the summed tags of a logical group), so the hit rate is
+ * per-instance while the Abroad card shows the pre-split combined total when
+ * a warm pool exists. "Cache share" (recorder routing tags) is a different
+ * metric with a different denominator and is shown in the routing panel; it is
+ * never mixed into the hit-rate number here. */
+function buildTieredCacheCards(metrics, cacheTags, sizeById, tiers) {
+	var groupNames = { cn: _('CN'), abroad: _('Abroad'), other: _('Other'), warm: _('Prewarm') };
+	/* Legacy single-cache config: fall back to aggregate counters so the card
+	 * still shows real numbers. Otherwise consume the tiers supplied by the
+	 * caller (already folded via logicalTiers when a warm pool exists). */
+	var legacy = (cacheTags || []).length === 1 && cacheTags[0] === 'cache_main';
+	var source = tiers || [];
+	if (!source.length) {
+		source = (cacheTags || []).map(function(tag) {
+			return { tag: tag, role: cacheRole(tag),
+				lookup: legacy ? metricSum(metrics, 'cache_lookup_total') : metricSumLabels(metrics, 'cache_lookup_total', { plugin_tag: tag }),
+				fresh: legacy ? metricSum(metrics, 'cache_hit_total', 'kind', 'fresh') : metricSumLabels(metrics, 'cache_hit_total', { plugin_tag: tag, kind: 'fresh' }),
+				stale: legacy ? metricSum(metrics, 'cache_hit_total', 'kind', 'stale') : metricSumLabels(metrics, 'cache_hit_total', { plugin_tag: tag, kind: 'stale' }),
+				miss: legacy ? metricSum(metrics, 'cache_miss_total') : metricSumLabels(metrics, 'cache_miss_total', { plugin_tag: tag }),
+				entries: legacy ? metricSum(metrics, 'cache_entry_count') : metricSumLabels(metrics, 'cache_entry_count', { plugin_tag: tag }),
+				size: (sizeById && sizeById[tag]) || 0 };
+		});
+	}
+	var cards = source.map(function(t) {
+		var lookup = t.lookup, fresh = t.fresh, stale = t.stale, miss = t.miss, entries = t.entries;
 		var hitRate = lookup ? (fresh + stale) / lookup * 100 : 0;
-		var size = (sizeById && sizeById[tag]) || 0;
+		var size = t.size;
 		var used = size ? (entries / size * 100) : 0;
-		var name = tierNames[tag] || tag;
+		var name = (t.role === 'warm') ? _('Prewarm') : (groupNames[t.role] || t.tag);
+		if (t.role === 'abroad' && t !== source[source.length - 1] && String(t.tag).indexOf('+') >= 0)
+			name = _('Abroad') + ' ' + _('(combined)');
 		var rows = [
 			[_('Lookup'), fmt(lookup)],
 			[_('Fresh / stale hits'), fmt(fresh) + ' / ' + fmt(stale)],
@@ -1187,8 +1198,10 @@ function buildTieredCacheCards(metrics, cacheTags, sizeById) {
 			{ value: stale, color: 6, label: _('Stale hit') },
 			{ value: Math.max(0, lookup - fresh - stale), color: 8, label: _('Not hit') }
 		], pct(hitRate), _('Hit rate'), { size: 112, stroke: 18 });
-		return chartPanel(name + " " + _('cache'), E('div', { 'class': 'ox-cache-card' }, [ donut, tbl ]),
-			_('Hit rate = (fresh+stale) / lookup, per instance'));
+		var cardClass = t.role === 'warm' ? 'ox-cache-card ox-warm-card' : 'ox-cache-card';
+		return chartPanel(name + " " + _('cache'), E('div', { 'class': cardClass }, [ donut, tbl ]),
+			t.role === 'warm' ? _('Prewarm pool: long stale window, rebuilt daily')
+				: _('Hit rate = (fresh+stale) / lookup, per instance'));
 	});
 	if (!cards.length) return null;
 	return E('div', { 'class': 'metric-grid' }, cards);
@@ -1202,7 +1215,13 @@ function tierMetrics(metrics, cacheTags, sizeById) {
 	return seenTags.map(function(tag) {
 		var legacy = seenTags.length === 1 && tag === 'cache_main';
 		var sum = function(name, labels) {
-			return legacy ? metricSum(metrics, name) : metricSumLabels(metrics, name, labels);
+			/* Legacy single cache has no plugin_tag, but must still honour the
+			 * kind filter (fresh vs stale) when splitting cache_hit_total. */
+			if (legacy) {
+				var kind = labels && labels.kind;
+				return kind ? metricSum(metrics, name, 'kind', kind) : metricSum(metrics, name);
+			}
+			return metricSumLabels(metrics, name, labels);
 		};
 		var lookup = sum('cache_lookup_total', { plugin_tag: tag });
 		var fresh = sum('cache_hit_total', { plugin_tag: tag, kind: 'fresh' });
@@ -1216,6 +1235,50 @@ function tierMetrics(metrics, cacheTags, sizeById) {
 			hitRate: lookup ? (fresh + stale) / lookup * 100 : 0
 		};
 	});
+}
+
+/* Warm-pool deployment: the prewarm instance (cache_warm) is a SLICE of the
+ * Abroad cache, not a fourth traffic class. To keep every "Abroad" number
+ * identical to the pre-split view, the abroad tier must sum cache_abroad and
+ * cache_warm. This returns a new tiers array where role=abroad is the combined
+ * total, role=warm stays as its own row (for the dedicated prewarm card), and
+ * every other tier is untouched. With no cache_warm the array is returned
+ * unchanged, so a three-tier / legacy config renders exactly as before. */
+function hasWarmTier(tiers) {
+	return (tiers || []).some(function(t) { return t.role === 'warm'; });
+}
+function logicalTiers(tiers) {
+	if (!hasWarmTier(tiers)) return tiers;
+	var abroad = null, warm = null, rest = [];
+	(tiers || []).forEach(function(t) {
+		if (t.role === 'abroad') abroad = t;
+		else if (t.role === 'warm') warm = t;
+		else rest.push(t);
+	});
+	if (!abroad || !warm) return tiers;
+	var merged = {
+		role: 'abroad',
+		tag: abroad.tag + ' + ' + warm.tag,
+		lookup: abroad.lookup + warm.lookup,
+		fresh: abroad.fresh + warm.fresh,
+		stale: abroad.stale + warm.stale,
+		miss: abroad.miss + warm.miss,
+		entries: abroad.entries + warm.entries,
+		size: abroad.size + warm.size,
+		members: [ abroad.tag, warm.tag ]
+	};
+	merged.usedPct = merged.size ? merged.entries / merged.size * 100 : 0;
+	merged.hitRate = merged.lookup ? (merged.fresh + merged.stale) / merged.lookup * 100 : 0;
+	/* Insert the combined abroad tier where the original abroad tier was, and
+	 * keep the warm tier at the end (rendered as the dedicated prewarm card). */
+	var out = [], inserted = false;
+	(tiers || []).forEach(function(t) {
+		if (t.role === 'abroad') { out.push(merged); inserted = true; }
+		else if (t.role !== 'warm') out.push(t);
+	});
+	if (!inserted) out.push(merged);
+	out.push(warm);
+	return out;
 }
 
 /* L1 / L2 / L3 charts. Each chart uses exactly one denominator, so a cache
@@ -1268,7 +1331,12 @@ function buildRatioCharts(region, tiers) {
 		l3Legend.push(legendRow(item[2], item[1] + ' ' + pct(item[0].hitRate)));
 	});
 	var totalLookup = 0, totalHit = 0;
-	tiers.forEach(function(t) { totalLookup += t.lookup; totalHit += t.fresh + t.stale; });
+	/* The warm tier is already folded into abroad by logicalTiers(); counting
+	 * it again here would double-count the prewarm slice. */
+	tiers.forEach(function(t) {
+		if (t.role === 'warm') return;
+		totalLookup += t.lookup; totalHit += t.fresh + t.stale;
+	});
 	var l3 = chartPanel(_('Cache hit rate') + ' ' + _('(cumulative)'),
 		E('div', { 'class': 'ox-traffic' }, [
 			svgDonut(l3Slices, pct(totalLookup ? totalHit / totalLookup * 100 : 0), _('Hit rate')),
@@ -1615,14 +1683,37 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 		E('option', { 'value': 'negative' }, _('Negative cache'))
 	]);
 	var expiredCb = E('input', { 'type': 'checkbox' });
-	/* One selector for every discovered instance plus an aggregate view. The
+	/* When the prewarm pool exists it is a slice of Abroad: offer a combined
+	 * "Abroad caches" view so the domain list looks identical to the pre-split
+	 * deployment, while each instance stays individually selectable. */
+	var abroadTags = allTags.filter(function(t) { return cacheRole(t) === 'abroad' || cacheRole(t) === 'warm'; });
+	var hasWarm = allTags.some(function(t) { return cacheRole(t) === 'warm'; });
+	/* One selector for every discovered instance plus aggregate views. The
 	 * old code pinned the page to whichever tag parseCacheTag() returned, so
 	 * CN / abroad / other entries were invisible unless you knew the name. */
 	var cacheSel = E('select', { 'class': 'cbi-input-select' }, [
 		E('option', { 'value': '__all__' }, _('All caches'))
-	].concat(allTags.map(function(t) {
+	].concat(hasWarm && abroadTags.length > 1
+		? [ E('option', { 'value': '__abroad__' }, _('Abroad caches (combined)')) ] : [])
+	 .concat(allTags.map(function(t) {
 		return E('option', { 'value': t }, t);
 	})));
+	function isMulti() {
+		var v = cacheSel.value;
+		return v === '__all__' || v === '__abroad__';
+	}
+	function selectedTags() {
+		var v = cacheSel.value;
+		if (v === '__all__') return allTags;
+		if (v === '__abroad__') return abroadTags;
+		return [ v ];
+	}
+	function selectedTagLabel() {
+		var v = cacheSel.value;
+		if (v === '__abroad__') return abroadTags.join(', ');
+		if (v === '__all__') return allTags.join(', ');
+		return v;
+	}
 	var refreshBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral' }, _('Refresh'));
 	var deleteFilterBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-negative' }, _('Delete by filter'));
 	var flushBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-negative' }, _('Flush cache'));
@@ -1744,7 +1835,7 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 		var scopeNote = hasLocalFilter
 			? " " + _('(Type/status/expired only filter the loaded') + " " + fmt(loaded) + " " + _('entries; total') + " " + fmt(state.total) + "  " + _('entries; use "Load more" then re-filter)')
 			: '';
-		if (cacheSel.value === '__all__')
+		if (isMulti())
 			scopeNote += " " + _('(aggregated view: first 100 entries per cache instance)');
 		summary.textContent = shown
 			? _('Showing') + " " + fmt(shown) + " " + _('/ loaded') + " " + fmt(loaded) + " " + _('/ total') + " " + fmt(state.total) + " " + _('cache entries') + scopeNote + " " + _('(click any row to view its execution path)')
@@ -1799,10 +1890,10 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 			state.includeExpired ? '1' : '0', cacheSel.value ].join('\u0001');
 	}
 	function activeTags() {
-		return cacheSel.value === '__all__' ? allTags : [ cacheSel.value ];
+		return selectedTags();
 	}
 	function activeTag() {
-		return cacheSel.value === '__all__' ? allTags[0] : cacheSel.value;
+		return isMulti() ? selectedTags()[0] : cacheSel.value;
 	}
 
 	function loadCache(append, cursor) {
@@ -1811,7 +1902,7 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 		var token = ++state.cacheSeq;
 		var intent = {
 			append: !!append, cursor: cursor,
-			all: cacheSel.value === '__all__', tag: cacheSel.value,
+			all: isMulti(), tag: cacheSel.value,
 			q: state.q.trim(), answerIp: state.answerIp.trim(),
 			type: state.type || undefined, status: state.status || undefined,
 			expired: state.includeExpired ? 'true' : undefined,
@@ -1829,7 +1920,10 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 		state.cacheBusy = true;
 		setBusy();
 		if (!intent.append) summary.textContent = _('Loading...');
-		var tags = intent.all ? allTags : [ intent.tag ];
+		var tags = intent.tag === '__all__' ? allTags
+			: intent.tag === '__abroad__' ? allTags.filter(function(t) {
+				return cacheRole(t) === 'abroad' || cacheRole(t) === 'warm';
+			}) : [ intent.tag ];
 		var collected = [], errors = [], remaining = tags.length, total = 0;
 		tags.forEach(function(tag) {
 			callPluginGet('cache_entries', tag, '', intent.cursor, 100, intent.q,
@@ -1969,7 +2063,7 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 		 * the rows currently visible via their ids — what you see is what is
 		 * deleted. Otherwise use the server-side qname/answer_ip filter, which
 		 * also covers un-loaded rows. Both modes derive from this one filter. */
-		var aggregate = cacheSel.value === '__all__';
+		var aggregate = isMulti();
 		var clientFiltered = aggregate || !!(state.type || state.status || state.includeExpired);
 		var visible = visibleEntries();
 		var groups = {};
@@ -1992,7 +2086,7 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 			return;
 		}
 		var scope = _('Delete filtered cache from plugin "%s"?').format(
-			aggregate ? allTags.join(', ') : cacheTag) + '\n';
+			aggregate ? selectedTagLabel() : cacheTag) + '\n';
 		if (clientFiltered) {
 			scope += _('Mode: delete only the %s currently visible, loaded entries.').format(visible.length) + '\n' +
 				_('Applied filters: domain "%s", answer IP "%s", type "%s", status "%s", expired "%s".')
@@ -2282,7 +2376,7 @@ function cacheTagsFromMetrics(metrics) {
 	return Object.keys(seen);
 }
 function resolveCacheTags(configTags, metrics) {
-	var order = { cache_cn: 0, cache_abroad: 1, cache_other: 2, cache_main: 3 };
+	var order = { cache_cn: 0, cache_abroad: 1, cache_other: 2, cache_warm: 3, cache_main: 9 };
 	var seen = {};
 	var metricTags = cacheTagsFromMetrics(metrics || {});
 	/* A bare "cache" metrics family is a generic label in older fixtures and
@@ -2300,6 +2394,7 @@ function resolveCacheTags(configTags, metrics) {
 	return tags.length ? tags : [ 'cache_main' ];
 }
 function cacheRole(tag) {
+	if (/warm/i.test(tag)) return 'warm';
 	if (/cn$/i.test(tag)) return 'cn';
 	if (/abroad/i.test(tag)) return 'abroad';
 	if (/other|local/i.test(tag)) return 'other';

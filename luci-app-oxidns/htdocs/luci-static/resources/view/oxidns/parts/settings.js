@@ -562,9 +562,6 @@ return baseclass.extend({
 		var credentials = data.credentials || {};
 
 		return styles.scope(E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('OxiDNS Settings')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Configure OxiDNS core download sources, runtime paths, and optional download credentials.')),
 			E('h3', { 'id': 'api-credentials' }, _('API credentials')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI.')),

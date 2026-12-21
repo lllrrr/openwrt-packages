@@ -29,9 +29,9 @@
 
 - JSON / Shell（`sh -n`、`shellcheck -s sh`）/ JS（`node --check`）/ `ucode -c` 静态校验
 - `python3 tests/run_tests.py` 自动化测试套件
-- **OpenWrt 25.12.6 SDK**（APK 格式）与 **OpenWrt 24.10.0 SDK**（IPK 格式）双平台构建
+- **OpenWrt 25.12.7 SDK**（APK 格式）与 **OpenWrt 24.10.0 SDK**（IPK 格式）双平台构建
 
-### OpenWrt 25.12.x（APK 格式，使用 OpenWrt 25.12.6 SDK 构建）
+### OpenWrt 25.12.x（APK 格式，使用 OpenWrt 25.12.7 SDK 构建）
 
 建议优先使用受信任签名的正式构建包，或在构建环境中完成签名并将对应公钥放入设备的 `/etc/apk/keys/` 目录后再正常安装：
 

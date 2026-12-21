@@ -13,7 +13,7 @@ return view.extend({
 		return corePanel.load();
 	},
 	render: function(coreState) {
-		return shell.wrap('config', tabs.build([
+		return shell.wrap('data', tabs.build([
 			{ id: 'core', title: _('Core'), render: function() { return corePanel.render(coreState); } }
 		]));
 	},

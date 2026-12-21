@@ -275,8 +275,6 @@ test/run_tests.lua                           回归测试（在路由器上用 l
 
 **应用限速（QoS，可选）**：`qosmate`（hfsc on `pppoe-wan`）；缺失时 DSCP 分档功能不可用，其余不受影响。
 
-**入站 SOCKS5 代理（可选，临时功能）**：`sing-box`（`/usr/bin/sing-box`）+ `openssl-util`（自签证书）；不装则该页签不可用。
-
 **测试（可选）**：`lua` 解释器 + 上面的 `luci-base` 库；在路由器上运行 `lua test/run_tests.lua`，无需额外依赖。
 
 **IP 归属（可选）**：按顺序查找，缺失时归属列显示 `-`，其余功能不受影响

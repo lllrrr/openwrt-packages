@@ -10,6 +10,10 @@
 #          with priority P = H x T; long-TTL domains refresh before expiry.
 #   M6     health gate (local listener + TCP HEAD + UDP DNS), three-state.
 #   M7/M8  bounded concurrency, single-flight, on-disk state and metrics.
+#   2026-12-21 warm-pool: a 4th cache instance (cache_warm) with a long lazy
+#           holds prewarm-listed domains in a permanent stale window; each
+#           instance keeps its OWN lazy (option B). `--rebuild` flushes that
+#           pool and re-warms it fully — for the daily low-traffic rebuild.
 #
 # Shared state lives only under /var/lib/oxidns/warm-keeper/. The phase-1
 # prewarm.txt is never written here. Both feed the same OxiDNS listener.
@@ -19,8 +23,11 @@ TMP_ROOT="${TMPDIR:-/tmp}"
 CONFIG_PATH="${OXIDNS_CONFIG:-/etc/oxidns/config.yaml}"
 STATE_DIR="${WK_STATE_DIR:-/var/lib/oxidns/warm-keeper}"
 # Cache instances to read for the pre-expiry refresh. Defaults to the
-# three-tier layout; override to "cache_main" for a legacy single cache.
-CACHE_TAGS="${WK_CACHE_TAGS:-cache_cn cache_abroad cache_other}"
+# four-instance layout (warm-pool added 2026-12-21); override to "cache_main"
+# for a legacy single cache. The warm instance carries a long lazy so its
+# entries always live in a stale window; see detect_lazy_ttls for per-tag lazy.
+CACHE_TAGS="${WK_CACHE_TAGS:-cache_cn cache_abroad cache_other cache_warm}"
+REBUILD_TAG="${WK_REBUILD_TAG:-cache_warm}"  # instance flushed by --rebuild
 HEAT_FILE="$STATE_DIR/heat.tsv"          # name<TAB>near<TAB>mid<TAB>far<TAB>days<TAB>last_seen
 HEAT_DAYS_FILE="$STATE_DIR/heat-days.tsv" # name<TAB>days<TAB>last_seen<TAB>YYYY-MM-DD[,...]
 HEAT_HISTORY_DAYS="${WK_HEAT_HISTORY_DAYS:-30}" # retain distinct-day history this long
@@ -133,8 +140,27 @@ write_cycle_heartbeat() {  # $1 = stage (warm|health|discover|build), $2 = reaso
 
 # Effective stale window from the cache config. When TTL >= lazy_cache_ttl
 # there is NO stale window, so the only safe refresh is a pre-expiry delete.
+#
+# Two accessors:
+#   detect_lazy_ttl()  -> single scalar (legacy). WK_LAZY_TTL override wins,
+#                        else the first cache instance's lazy. Kept for any
+#                        caller that only needs one value.
+#   detect_lazy_ttls() -> "tag<TAB>lazy" per cache instance (option B). Used by
+#                        plan_refresh so each entry uses its OWN instance's lazy
+#                        (warm pool 86700 vs the other three at 900), instead of
+#                        one global value that would misjudge the stale window.
 detect_lazy_ttl() {
 	[ -n "$LAZY_TTL" ] && { printf '%s\n' "$LAZY_TTL"; return 0; }
+	detect_lazy_ttls | awk -F'\t' 'NR==1{print $2; exit}'
+}
+
+detect_lazy_ttls() {
+	# Explicit WK_LAZY_TTL is a deliberate global override (legacy option A):
+	# apply it to every configured tag so behaviour stays predictable.
+	if [ -n "$LAZY_TTL" ]; then
+		for t in $CACHE_TAGS; do printf '%s\t%s\n' "$t" "$LAZY_TTL"; done
+		return 0
+	fi
 	[ -r "$CONFIG_PATH" ] || return 1
 	awk '
 		function scalar(line, key,   v) {
@@ -145,12 +171,22 @@ detect_lazy_ttl() {
 			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
 			return v
 		}
-		/^[^[:space:]#]/ { t = ""; next }
-		/^[[:space:]]*-[[:space:]]/ { t = "" }
-		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
+		function listtag(line,   v) {
+			v = line
+			sub(/^[[:space:]]*-[[:space:]]+tag:[[:space:]]*/, "", v)
+			sub(/[[:space:]]+#.*$/, "", v)
+			sub(/[[:space:]]+$/, "", v)
+			gsub(/^["\047]|["\047]$/, "", v)
+			return v
+		}
+		# Only a top-level plugin list item (2-space indent) starts a new
+		# plugin; nested "- tag:" lines (forward upstreams) must not clobber it.
+		/^  - / { t = ""; tag = "" }
+		/^  -[[:space:]]+tag:/ { tag = listtag($0) }
+		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type") }
 		t == "cache" && /^[[:space:]]*lazy_cache_ttl:[[:space:]]/ {
 			v = scalar($0, "lazy_cache_ttl")
-			if (v ~ /^[0-9]+$/) { print v + 0; exit }
+			if (v ~ /^[0-9]+$/) { print tag "\t" (v + 0) }
 		}
 	' "$CONFIG_PATH"
 }
@@ -248,6 +284,23 @@ api_delete_entry() {  # $1 = "tag:id" (new) or plain id (legacy)
 	[ -n "$CURL_AUTH_FILE" ] || return 1
 	curl -sS -X DELETE -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
 		"$API_ADDR/api/plugins/$tag/entries/$id" 2>/dev/null
+}
+
+# Flush an entire cache instance via core's GET /api/plugins/<tag>/flush.
+# Used by the daily --rebuild: clear the warm pool, then a full warm re-fills it
+# with fresh authoritative answers. Same auth context as every other API call.
+# In fixture mode it is a no-op (recorded to WK_FLUSH_LOG) so offline tests can
+# assert "flush once without a live core".
+api_flush() {  # $1 = cache tag
+	tag="$1"
+	case "$tag" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	if [ -n "${WK_FLUSH_LOG:-}" ]; then
+		printf '%s\n' "$tag" >> "$WK_FLUSH_LOG"
+		return 0
+	fi
+	[ -n "$CURL_AUTH_FILE" ] || return 1
+	curl -sS -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
+		"$API_ADDR/api/plugins/$tag/flush" 2>/dev/null
 }
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
@@ -365,6 +418,13 @@ keeper_dig() {
 	name="$2"
 	case "$qtype" in A|AAAA|HTTPS) ;; *) return 1 ;; esac
 	case "$name" in ''|-*|.*|*..*|*[!A-Za-z0-9._-]*) return 1 ;; esac
+	# Offline test hook (same family as WK_DELETE_LOG / WK_FLUSH_LOG): record
+	# the query instead of issuing a real dig, so --rebuild can be asserted as
+	# "flush once + N full digs" without a live resolver.
+	if [ -n "${WK_DIG_LOG:-}" ]; then
+		printf '%s\t%s\n' "$qtype" "$name" >> "$WK_DIG_LOG"
+		return 0
+	fi
 	port="${DIG_PORT:-$LISTENER_PORT}"
 	[ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
 	case "$port" in ''|*[!0-9]*) port="5335" ;; esac
@@ -918,6 +978,12 @@ ttl_tier() {
 # and needs the pre-expiry delete to avoid a cold gap.
 plan_refresh() {  # $1 = cache index file, $2 = plan output
 	cache_idx="$1"; plan_out="$2"
+	# Option B: one lazy per cache instance. Load a "tag<TAB>lazy" map and a
+	# fallback scalar (first instance / WK_LAZY_TTL) for legacy rows without a
+	# ctag column (single cache_main). Each entry below then uses its own
+	# instance's lazy to decide whether a stale window exists.
+	lazy_map_file="$plan_out.lazymap"
+	detect_lazy_ttls > "$lazy_map_file" 2>/dev/null || : > "$lazy_map_file"
 	cache_lazy="$(detect_lazy_ttl 2>/dev/null || printf '900')"
 	case "$cache_lazy" in ''|*[!0-9]*) cache_lazy=900 ;; esac
 	[ "$cache_lazy" -gt 0 ] || cache_lazy=900
@@ -942,10 +1008,17 @@ plan_refresh() {  # $1 = cache index file, $2 = plan output
 			ctag="$(printf '%s' "$row" | cut -f7)"
 			[ -n "$ctag" ] && [ "$ctag" != "cache_main" ] && id="$ctag:$id"
 			t="$(ttl_tier "$ttl")"
+			# Option B: pick this entry's own instance lazy (warm pool 86700 vs
+			# 900 elsewhere). Rows without ctag / no map keep the scalar fallback.
+			entry_lazy="$cache_lazy"
+			if [ -n "$ctag" ] && [ -s "$lazy_map_file" ]; then
+				mapped="$(awk -F'\t' -v k="$ctag" '$1==k{print $2; exit}' "$lazy_map_file")"
+				case "$mapped" in ''|*[!0-9]*) : ;; *) entry_lazy="$mapped" ;; esac
+			fi
 			if [ "$fresh" = 1 ]; then
 				# TTL below the lazy window still has a stale phase: never
 				# delete a valid cache in Fresh. The next stale dig refreshes it.
-				if [ "$ttl" -lt "$cache_lazy" ]; then
+				if [ "$ttl" -lt "$entry_lazy" ]; then
 					continue
 				fi
 				# No stale phase: refresh before full expiry. FRAC=80 means
@@ -966,7 +1039,7 @@ plan_refresh() {  # $1 = cache index file, $2 = plan output
 		FILENAME == heat { split($0, f, "\t"); h[f[1]] = 0.5*f[2]+0.3*f[3]+0.2*f[4]; next }
 		{ t=$1+0; d=$3; hf=(d in h)?h[d]:1; printf "%.2f\t%s\t%s\t%s\t%s\n", t*hf, $2, $3, $4, $5 }
 	' "$HEAT_FILE" "$plan_out.raw" | sort -t"$(printf '\t')" -k1,1nr > "$plan_out"
-	rm -f "$plan_out.raw"
+	rm -f "$plan_out.raw" "$lazy_map_file"
 	return 0
 }
 
@@ -1077,8 +1150,30 @@ run_cycle() {
 	return 0
 }
 
+# Daily deterministic rebuild: flush the warm pool, then issue a full warm pass.
+# After flush the warm instance is empty, so load_cache_state sees no entries for
+# it and plan_refresh schedules a plain dig for every active domain -> full
+# re-resolve with fresh TTLs. keeper_dig travels the normal seq_resolve path, so
+# domains listed in prewarm_pool naturally land back in cache_warm. Intended to
+# be called from cron at a low-traffic hour (e.g. 04:00), NOT from the main loop.
+rebuild_warm_pool() {
+	ensure_state_dir || return 1
+	api_setup || { log "rebuild: api_setup failed"; return 1; }
+	if ! api_flush "$REBUILD_TAG"; then
+		log "rebuild: flush $REBUILD_TAG failed"
+		api_cleanup
+		return 1
+	fi
+	log "rebuild: flushed $REBUILD_TAG; starting full warm pass"
+	warm_active
+	rc=$?
+	api_cleanup
+	return $rc
+}
+
 case "${1:-}" in
 	--once)     ensure_state_dir && warm_active; exit $? ;;
+	--rebuild)  rebuild_warm_pool; exit $? ;;
 	--discover) ensure_state_dir && discover; exit $? ;;
 	--health)   ensure_state_dir && health_check; exit $? ;;
 	--build)    ensure_state_dir && build_active; exit $? ;;

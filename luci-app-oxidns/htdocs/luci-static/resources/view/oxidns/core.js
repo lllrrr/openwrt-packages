@@ -10,7 +10,7 @@ return view.extend({
 		return panel.load();
 	},
 	render: function(data) {
-		return shell.wrap('config', panel.render(data));
+		return shell.wrap('core', panel.render(data));
 	},
 	handleSaveApply: null,
 	handleSave: null,

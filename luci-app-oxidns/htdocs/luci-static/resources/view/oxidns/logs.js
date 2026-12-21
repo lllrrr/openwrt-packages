@@ -1221,9 +1221,6 @@ return view.extend({
 		addCleanup(closeCoreDetail);
 
 		var map = E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('OxiDNS Diagnostics')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread.')),
 			E('h3', { 'id': 'core-probe' }, _('Core probe (full)')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together.')),

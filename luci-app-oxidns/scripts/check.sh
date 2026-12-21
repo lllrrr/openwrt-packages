@@ -1168,6 +1168,52 @@ assert sum(sizes.values())==16384, sizes
 PY
 grep -q 'tag: seq_cache_cn' root/usr/share/oxidns/config.full.yaml || {
 	echo "classification-before-cache sequence missing" >&2; exit 1; }
+# ---- Warm pool (4th cache instance, 2026-12-21, interim plan) ----------------
+# config.full.yaml stays three-tier and behaviour-neutral by design: cache_warm
+# ships only in the workspace deploy YAML. This repo must carry the CAPABILITY:
+#   keeper:   4th default tag, per-tag lazy, api_flush + --rebuild, dig hook
+#   frontend: warm role, logical Abroad grouping, combined domain view.
+WKF=root/usr/libexec/oxidns-warm-keeper
+for pat in \
+	'WK_CACHE_TAGS:-cache_cn cache_abroad cache_other cache_warm' \
+	'REBUILD_TAG=' \
+	'detect_lazy_ttls()' \
+	'entry_lazy="$cache_lazy"' \
+	'api_flush()' \
+	'rebuild_warm_pool()' \
+	'--rebuild)' \
+	'WK_DIG_LOG'; do
+	grep -qF -- "$pat" "$WKF" || { echo "warm pool: keeper missing: $pat" >&2; exit 1; }
+done
+METJ=htdocs/luci-static/resources/view/oxidns/metrics.js
+for pat in \
+	"if (/warm/i.test(tag)) return 'warm'" \
+	'function logicalTiers(tiers)' \
+	'hasWarmTier(tiers)' \
+	"value': '__abroad__'" \
+	'ox-warm-card'; do
+	grep -qF -- "$pat" "$METJ" || { echo "warm pool: frontend missing: $pat" >&2; exit 1; }
+done
+# Per-tag lazy must distinguish cache_warm (86700) from the other instances.
+python3 - <<'PY' || { echo "warm pool: per-tag lazy parser broken" >&2; exit 1; }
+import subprocess, tempfile, os
+src = open('root/usr/libexec/oxidns-warm-keeper', encoding='utf-8').read()
+d = tempfile.mkdtemp()
+cfg = os.path.join(d, 'c.yaml')
+open(cfg, 'w').write("api:\n  http:\n    listen: '127.0.0.1:9199'\nplugins:\n"
+  "  - tag: cache_cn\n    type: cache\n    args:\n      lazy_cache_ttl: 900\n"
+  "  - tag: cache_warm\n    type: cache\n    args:\n      lazy_cache_ttl: 86700\n")
+lines = src.splitlines()
+cut = next(i for i,l in enumerate(lines) if l.startswith('case "${1:-}" in'))
+fn = os.path.join(d, 'fn.sh')
+open(fn, 'w').write('\n'.join(lines[:cut]) + '\n')
+env = dict(os.environ, OXIDNS_CONFIG=cfg, WK_STATE_DIR=os.path.join(d,'state'))
+r = subprocess.run(['sh','-c','. "$1"; detect_lazy_ttls','sh',fn],
+                   capture_output=True, text=True, env=env, timeout=15)
+out = r.stdout
+assert 'cache_cn\t900' in out, out
+assert 'cache_warm\t86700' in out, out
+PY
 if grep -qE 'missav|jable|my-home|corp\.example|2026-12-04' root/usr/share/oxidns/config.full.yaml; then
 	echo "config.full.yaml must not contain personal or revision-only content" >&2
 	exit 1

@@ -125,6 +125,7 @@ const RECORDER = {
 };
 
 let THREE_TIER = false;
+let FOUR_TIER = false;  // prewarm pool: cache_warm is a slice of Abroad
 let PROM_TEXT = PROM;
 let RECORDER_FAIL = false;
 // The rpcd proxy answers API failures at the TOP level (no `body` field at
@@ -194,6 +195,12 @@ function ubusReply(obj, method, params) {
 		return { ok: true, body: JSON.stringify({ ok: true }) };
 	}
 	case 'luci.oxidns.config_read':
+		if (FOUR_TIER)
+			return { ok: true, content: 'plugins:\n'
+				+ '  - tag: cache_cn\n    type: cache\n    args:\n      size: 8192\n'
+				+ '  - tag: cache_abroad\n    type: cache\n    args:\n      size: 4096\n'
+				+ '  - tag: cache_warm\n    type: cache\n    args:\n      size: 2048\n'
+				+ '  - tag: cache_other\n    type: cache\n    args:\n      size: 2048\n' };
 		if (THREE_TIER)
 			return { ok: true, content: 'plugins:\n'
 				+ '  - tag: cache_cn\n    type: cache\n    args:\n      size: 8192\n'
@@ -1042,6 +1049,78 @@ const entryTags = entryCalls.map(c => c[2].tag);
 check('metrics: aggregate cache view queries all three instances',
 	[ 'cache_cn', 'cache_abroad', 'cache_other' ].every(t => entryTags.includes(t)),
 	JSON.stringify(entryTags.slice(-6)));
+
+// ----------------------------------------------------------------------------
+// Prewarm pool (fourth cache instance) — 2026-12-21. cache_warm is a SLICE of
+// Abroad: the abroad card/matrix must show the combined total (abroad + warm)
+// so it matches the pre-split numbers, while a dedicated prewarm card shows
+// cache_warm alone. Recorder tags are unchanged (no log_cache_warm), so L1/L2
+// traffic figures must stay identical to the three-tier case.
+FOUR_TIER = true;
+PROM_TEXT = PROM + '\n' + [
+	'cache_lookup_total{plugin_tag="cache_cn"} 1000',
+	'cache_hit_total{plugin_tag="cache_cn",kind="fresh"} 800',
+	'cache_hit_total{plugin_tag="cache_cn",kind="stale"} 100',
+	'cache_miss_total{plugin_tag="cache_cn"} 100',
+	'cache_entry_count{plugin_tag="cache_cn"} 4096',
+	'cache_lookup_total{plugin_tag="cache_abroad"} 600',
+	'cache_hit_total{plugin_tag="cache_abroad",kind="fresh"} 300',
+	'cache_entry_count{plugin_tag="cache_abroad"} 2048',
+	'cache_lookup_total{plugin_tag="cache_warm"} 400',
+	'cache_hit_total{plugin_tag="cache_warm",kind="fresh"} 380',
+	'cache_hit_total{plugin_tag="cache_warm",kind="stale"} 10',
+	'cache_miss_total{plugin_tag="cache_warm"} 10',
+	'cache_entry_count{plugin_tag="cache_warm"} 1024',
+	'cache_lookup_total{plugin_tag="cache_other"} 200',
+	'cache_hit_total{plugin_tag="cache_other",kind="fresh"} 100',
+	'cache_entry_count{plugin_tag="cache_other"} 512'
+].join('\n');
+const fourData = await metricsView.load();
+check('prewarm: four cache instances discovered',
+	(fourData.cacheTags || []).join(',') === 'cache_cn,cache_abroad,cache_other,cache_warm',
+	JSON.stringify(fourData.cacheTags));
+const fourNode = metricsView.render(fourData);
+const fourHost = document.createElement('div');
+fourHost.id = 'four-tier-view';
+fourHost.appendChild(fourNode);
+document.body.appendChild(fourHost);
+const fourOverview = Array.from(fourHost.querySelectorAll('li[data-tab] a'))
+	.find(a => a.textContent.trim() === 'Overview');
+if (fourOverview) fourOverview.click();
+await sleep(250);
+const fourText = fourHost.textContent;
+// Abroad combined lookup = 600 + 400 = 1,000; hits fresh 300+380=680, stale 10.
+// The dedicated prewarm card shows cache_warm alone: 400 lookups, 390 hits.
+check('prewarm: dedicated prewarm cache card renders with its own numbers',
+	/Prewarm cache/.test(fourText) && fourText.includes('400') && /97\.5%/.test(fourText),
+	fourText.slice(fourText.indexOf('Prewarm'), fourText.indexOf('Prewarm') + 220));
+check('prewarm: abroad numbers stay identical to the pre-split total (600+400=1000)',
+	fourText.includes('1,000') && /68\.0%|69\.0%/.test(fourText),
+	fourText.slice(fourText.indexOf('Abroad'), fourText.indexOf('Abroad') + 260));
+check('prewarm: diagnostics lists cache_warm lookup separately',
+	fourText.includes('Lookup count cache_warm'), fourText.slice(-400));
+// Domain panel: a combined Abroad view and the standalone cache_warm option.
+calls.length = 0;
+const fourDomainsTab = Array.from(fourHost.querySelectorAll('li[data-tab] a'))
+	.find(a => a.textContent.trim() === 'Domains');
+if (fourDomainsTab) fourDomainsTab.click();
+await sleep(250);
+const fourSel = fourHost.querySelector('.domain-filters select');
+check('prewarm: domain selector offers combined Abroad view and cache_warm',
+	!!fourSel && Array.from(fourSel.options || []).some(o => o.value === '__abroad__') &&
+	Array.from(fourSel.options || []).some(o => o.value === 'cache_warm'),
+	fourSel && fourSel.innerHTML);
+if (fourSel) {
+	fourSel.value = '__abroad__';
+	fourSel.dispatchEvent(new window.Event('change'));
+	await sleep(300);
+}
+const abroadCallTags = calls.filter(c => c[1] === 'plugin_api_get' && c[2].action === 'cache_entries')
+	.map(c => c[2].tag);
+check('prewarm: combined Abroad domain view queries abroad + warm only',
+	abroadCallTags.includes('cache_abroad') && abroadCallTags.includes('cache_warm') &&
+	!abroadCallTags.includes('cache_cn') && !abroadCallTags.includes('cache_other'),
+	JSON.stringify(abroadCallTags));
 
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

@@ -35,6 +35,9 @@ var STYLES_CSS = [
 		'--ox-faint:var(--text-color-low,#888);' +
 		'--ox-oxy:#0b8f80;--ox-oxy-dim:#1c6f6a;--ox-warm:#b5651d;--ox-warm-dim:#985f32;' +
 		'--ox-quiet:#6c757d;--ox-alert:var(--error-color-high,#c62828);' +
+		'--ox-info:#2563eb;--ox-accent:#8b5cf6;' +
+		'--ox-radius:9px;--ox-radius-sm:6px;--ox-radius-lg:12px;' +
+		'--ox-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 14px rgba(16,24,40,.05);' +
 		'--ox-mono:"SF Mono",ui-monospace,"JetBrains Mono","Cascadia Code",Consolas,monospace;' +
 		'color:inherit;font-family:inherit;line-height:1.5}',
 	'.oxidns-ui *{box-sizing:border-box}',
@@ -155,6 +158,9 @@ var STYLES_CSS = [
 	'.oxidns-ui .ox-ratio-panels{margin-top:12px}',
 	'.oxidns-ui .ox-cache-card{display:flex;align-items:center;gap:12px;flex-wrap:wrap}',
 	'.oxidns-ui .ox-cache-card .metric-table{flex:1 1 190px}',
+	/* Prewarm pool: same card layout, a subtle amber edge marks it as the
+	 * long-stale daily-rebuilt slice rather than a normal cache instance. */
+	'.oxidns-ui .ox-warm-card{border-left:3px solid var(--ox-warm);padding-left:8px}',
 	'.oxidns-ui .ox-trend-pick>select{max-width:220px;margin-bottom:6px}',
 	'.oxidns-ui .oxidns-custom-range{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:10px}',
 	'.oxidns-ui .oxidns-custom-range .metric-note{color:#b94a48}',
@@ -373,7 +379,59 @@ var STYLES_CSS = [
 	'.oxidns-ui .oxidns-cp-rule{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--ox-line);font-size:11.5px}',
 	'.oxidns-ui .oxidns-cp-explain{background:var(--ox-surface-2);border:1px solid var(--ox-line);border-radius:7px;padding:10px 12px;margin-bottom:8px;font-size:11.5px;line-height:1.7;color:var(--ox-mute);display:flex;flex-direction:column;gap:5px}',
 	'.oxidns-ui .oxidns-cp-explain-title{font-size:11px;font-weight:600;color:var(--ox-oxy);margin-top:2px}',
-	/* ===== responsive ===== */
+
+	/* ===== mockup alignment: refined console visuals =====
+	 * These rules align the rendered views with docs/ui-mockup/ (the approved
+	 * high-fidelity design). They are scoped under .oxidns-ui, bind to theme
+	 * tokens, and only touch presentation: no layout chrome, no opaque canvas,
+	 * no sticky/fixed layers. Semantic colours carry meaning (green/red/amber/
+	 * blue/violet) and are always paired with text, never colour-only. */
+	/* -- page heading: mockup .page-head (h1 + description) -- */
+	'.oxidns-ui .ox-page-head{margin:0 0 18px}',
+	'.oxidns-ui .ox-page-head h1{font-size:20px;font-weight:650;letter-spacing:-.02em;' +
+		'line-height:1.25;margin:0 0 4px;color:var(--ox-ink)}',
+	'.oxidns-ui .ox-page-head p{font-size:12px;color:var(--ox-mute);margin:0;max-width:840px;line-height:1.55}',
+
+	/* -- KPI cards: semantic left edge per card, refined surface -- */
+	'.oxidns-ui .metric-grid{gap:12px}',
+	'.oxidns-ui .metric-grid>.metric-card{border-radius:var(--ox-radius);box-shadow:var(--ox-shadow);' +
+		'padding:16px 18px;min-height:112px;transition:box-shadow .15s,transform .15s}',
+	'.oxidns-ui .metric-grid>.metric-card:hover{box-shadow:0 2px 4px rgba(16,24,40,.06),0 8px 22px rgba(16,24,40,.10)}',
+	'.oxidns-ui .metric-grid>.metric-card:before{width:3px;border-radius:3px 0 0 3px}',
+	'.oxidns-ui .metric-grid>.metric-card:nth-child(1):before{background:var(--ox-oxy)}',
+	'.oxidns-ui .metric-grid>.metric-card:nth-child(2):before{background:var(--ox-oxy)}',
+	'.oxidns-ui .metric-grid>.metric-card:nth-child(3):before{background:var(--ox-info)}',
+	'.oxidns-ui .metric-grid>.metric-card:nth-child(4):before{background:var(--ox-alert)}',
+	'.oxidns-ui .metric-grid>.metric-card:nth-child(5):before{background:var(--ox-accent)}',
+	'.oxidns-ui .metric-grid>.metric-card:nth-child(6):before{background:var(--ox-quiet)}',
+	'.oxidns-ui .metric-value{font-size:29px;font-weight:600}',
+
+	/* -- panels: refined cards with subtle shadow -- */
+	'.oxidns-ui .metric-panel,.oxidns-ui .ox-details,.oxidns-ui .region-split{' +
+		'border-radius:var(--ox-radius);box-shadow:var(--ox-shadow)}',
+
+	/* -- status bar: pill-styled chips like the mockup -- */
+	'.oxidns-ui .ox-statusbar{border-radius:var(--ox-radius);box-shadow:var(--ox-shadow)}',
+
+	/* -- section labels: uppercase-ish spacing like mockup -- */
+	'.oxidns-ui .metric-section{font-size:11px;letter-spacing:.12em;color:var(--ox-faint)}',
+
+	/* -- form pages: card-ify the primary cbi-section blocks -- */
+	'.oxidns-ui .cbi-section{border:1px solid var(--ox-line);border-radius:var(--ox-radius);' +
+		'background:var(--ox-surface);box-shadow:var(--ox-shadow);padding:16px 18px;margin:0 0 14px}',
+	'.oxidns-ui .cbi-section>h3,.oxidns-ui .cbi-section>.cbi-section-title{' +
+		'font-size:13px;font-weight:600;color:var(--ox-ink);margin:0 0 12px;padding-bottom:9px;' +
+		'border-bottom:1px solid var(--ox-line)}',
+	'.oxidns-ui h2{font-size:17px;font-weight:650;letter-spacing:-.01em;color:var(--ox-ink);' +
+		'margin:0 0 14px;padding:0 0 11px;border-bottom:1px solid var(--ox-line)}',
+
+	/* -- prewarm: distinguish fixed vs dynamic mechanisms visually -- */
+	'.oxidns-ui .oxidns-warm-status{border-left:3px solid var(--ox-accent)}',
+
+	/* -- badges: slightly stronger presence -- */
+	'.oxidns-ui .metric-badge{font-weight:600;letter-spacing:.02em}',
+
+	/* -- responsive ===== */
 	'@media (max-width:900px){' +
 		'.oxidns-ui .metric-panels,.oxidns-ui .oxidns-cp__grid,.oxidns-ui .oxidns-link-grid{grid-template-columns:1fr}' +
 		'.oxidns-ui .oxidns-plugins{grid-template-columns:1fr}' +

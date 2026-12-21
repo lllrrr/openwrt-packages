@@ -22,7 +22,7 @@ function index()
     local root = entry(
         { "admin", "services", "adguardhome_lite" },
         template("adguardhome_lite/wrapper"),
-        translate("AdGuard Home Admin Center"),
+        "AGH管理中心",
         60
     )
     root.dependent = true

@@ -4,9 +4,9 @@ OpenWrt IPv6 连通性检测 LuCI 插件
 
 ## 功能特性
 
-- **多源检测** — 同时 ping6 多个 IPv6 目标地址（默认内置 Google / Cloudflare / 阿里云 DNS）11
+- **多源检测** — 依次检测已启用的 IPv6 目标（默认使用 Google、Cloudflare 和阿里云的 DNS 地址）
 - **定时监测** — 可配置检测间隔（默认 5 分钟），由 procd 服务管理
-- **自动恢复** — 所有目标连续失败达到阈值后自动 `ifdown/ifup` 重启指定接口（默认 wan6）
+- **自动恢复** — 启用自动重启后，全部目标不可达的轮数达到阈值时，通过 `ubus` 重启指定接口（默认 `wan6`）
 - **Web 管理界面** — 通过 LuCI 查看实时状态、检测日志和接口重启历史
 - **手动操作** — 支持一键手动检测和手动重启接口
 - **灵活配置** — 所有参数通过 UCI 配置，支持 LuCI 在线修改
@@ -71,12 +71,17 @@ ssh root@router "/etc/init.d/rpcd restart && /etc/init.d/ipv6check enable && /et
 | ------------------- | ------ | -------------------- |
 | `enabled`           | `1`    | 是否启用监测               |
 | `interval`          | `300`  | 检测间隔（秒）              |
-| `retry_count`       | `3`    | 每个目标的重试次数            |
+| `retry_count`       | `3`    | 每轮对每个目标的最大尝试次数（含首次）|
 | `retry_interval`    | `10`   | 重试间隔（秒）              |
-| `failure_threshold` | `3`    | 连续全部失败次数阈值           |
+| `failure_threshold` | `3`    | 触发自动重启所需的全失败轮数|
 | `auto_restart`      | `1`    | 是否自动重启接口             |
 | `restart_interface` | `wan6` | 重启的网络接口              |
 | `log_level`         | `1`    | 日志级别: 0=静默 1=普通 2=详细 |
+| `max_log_entries`   | `100`  | 本地检测日志的裁剪阈值（行） |
+
+每轮检测中，所有目标都不可达时，失败计数加 1。若仅部分目标不可达，计数保持不变。所有目标均可达、没有有效目标或接口重启成功时，计数清零。
+
+监测脚本每写入 10 条本地日志就检查一次 `/tmp/ipv6check/check.log` 的行数。超过 `max_log_entries` 时，保留最近的 `max_log_entries / 2` 行（向下取整）。
 
 ## 文件结构
 
@@ -100,7 +105,7 @@ luci-app-ipv6check/
 ## 兼容性
 
 - OpenWrt 21.02+ (LuCI JS 客户端渲染架构)
-- 需要 `iputils-ping6` 或内置 `ping6` 命令
+- 监测脚本优先使用 `ping6`，找不到该命令时使用 `ping -6`。两者至少需要支持一种。
 
 ## 许可证
 

@@ -17,7 +17,8 @@ end
 local function default()
 	return { seq = 0, channels = {},
 	         events = { auto_block = true, new_device = true, expire = false,
-                    final_fallback = true, dep_down = true, dep_up = true } }
+                    final_fallback = true, dep_down = true, dep_up = true,
+                    daily_report = true, sys_alert = true, qos_alert = true } }
 end
 
 function M.load()
@@ -65,7 +66,8 @@ function M.send(ch, event, title, body)
 			disable_web_page_preview = true }))
 	elseif ch.type == "bark" then
 		return http_post(tostring(ch.url or ""), jsonc.stringify({
-			title = title, body = body, group = "OpenWrt" }))
+			title = title, body = body, group = "OpenWrt",
+			icon = ch.icon or "https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/png/openwrt.png" }))
 	elseif ch.type == "webhook" then
 		return http_post(tostring(ch.url or ""), jsonc.stringify({
 			event = event, title = title, body = body, ts = os.time() }))

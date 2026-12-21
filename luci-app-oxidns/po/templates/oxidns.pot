@@ -50,7 +50,6 @@ msgstr ""
 msgid "Done"
 msgstr ""
 
-
 msgid "cache entries"
 msgstr ""
 
@@ -242,7 +241,6 @@ msgstr ""
 
 msgid "Advanced: manual target"
 msgstr ""
-
 
 msgid "All"
 msgstr ""
@@ -500,9 +498,6 @@ msgid "Configuration validated"
 msgstr ""
 
 msgid "Configuration validated (%s plugins)"
-msgstr ""
-
-msgid "Configure OxiDNS core download sources, runtime paths, and optional download credentials."
 msgstr ""
 
 msgid "Confirm"
@@ -763,9 +758,6 @@ msgstr ""
 msgid "Dynamic warm keeper status"
 msgstr ""
 
-msgid "Edit, validate, and save the full OxiDNS YAML configuration file."
-msgstr ""
-
 msgid "Empty: probe every upstream in config.yaml"
 msgstr ""
 
@@ -1012,9 +1004,6 @@ msgstr ""
 msgid "Install the OxiDNS core before using service controls."
 msgstr ""
 
-msgid "Install, repair or update the OxiDNS core binary. With persistent storage enabled the core is kept across firmware upgrades."
-msgstr ""
-
 msgid "Installed"
 msgstr ""
 
@@ -1034,9 +1023,6 @@ msgid "Interval (seconds)"
 msgstr ""
 
 msgid "Job status unavailable:"
-msgstr ""
-
-msgid "Keep popular domains resolved so the first visit is fast. A, AAAA and HTTPS records are sent through the OxiDNS listener; UDP/TCP and the target are derived from config.yaml."
 msgstr ""
 
 msgid "Keyword (qname, domain, text...)"
@@ -1124,9 +1110,6 @@ msgid "LuCI backend"
 msgstr ""
 
 msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary, check for new releases and update the core in place."
-msgstr ""
-
-msgid "Manage the OxiDNS runtime, service, configuration, and logs from LuCI."
 msgstr ""
 
 msgid "Manually trigger \""
@@ -1309,22 +1292,10 @@ msgstr ""
 msgid "OxiDNS"
 msgstr ""
 
-msgid "OxiDNS Configuration"
-msgstr ""
-
-msgid "OxiDNS Core"
-msgstr ""
-
 msgid "OxiDNS Core Progress"
 msgstr ""
 
 msgid "OxiDNS Core Update"
-msgstr ""
-
-msgid "OxiDNS Diagnostics"
-msgstr ""
-
-msgid "OxiDNS Settings"
 msgstr ""
 
 msgid "OxiDNS is already disabled on boot."
@@ -1421,9 +1392,6 @@ msgid "Probe target"
 msgstr ""
 
 msgid "Probe upstreams"
-msgstr ""
-
-msgid "Probe upstreams with the OxiDNS core, inspect resolver paths, and read recent OxiDNS entries from OpenWrt logread."
 msgstr ""
 
 msgid "Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together."
@@ -1538,9 +1506,6 @@ msgid "Records"
 msgstr ""
 
 msgid "Records load failed:"
-msgstr ""
-
-msgid "Redirect LAN DNS requests on port 53 (TCP and UDP, IPv4 and IPv6) to the local OxiDNS DNS listener."
 msgstr ""
 
 msgid "Refresh"
@@ -2523,7 +2488,6 @@ msgstr ""
 msgid "Cache instance"
 msgstr ""
 
-
 msgid "Cache share"
 msgstr ""
 
@@ -2606,4 +2570,13 @@ msgid "recorder sample"
 msgstr ""
 
 msgid "Lookup count"
+msgstr ""
+
+msgid "(combined)"
+msgstr ""
+
+msgid "Abroad caches (combined)"
+msgstr ""
+
+msgid "Prewarm pool: long stale window, rebuilt daily"
 msgstr ""

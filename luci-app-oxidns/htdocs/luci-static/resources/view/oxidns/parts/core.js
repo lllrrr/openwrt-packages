@@ -819,9 +819,6 @@ return baseclass.extend({
 		];
 
 		var map = E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('OxiDNS Core')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Install, repair or update the OxiDNS core binary. With persistent storage enabled the core is kept across firmware upgrades.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Core Status')),
 				E('div', { 'class': 'table cbi-section-table' }, rows)

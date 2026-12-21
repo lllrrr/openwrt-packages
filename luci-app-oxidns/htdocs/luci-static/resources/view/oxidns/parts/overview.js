@@ -560,9 +560,6 @@ return baseclass.extend({
 		serviceActionsKey = serviceActionStateKey(statusState);
 
 		var map = E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('OxiDNS')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Manage the OxiDNS runtime, service, configuration, and logs from LuCI.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Runtime status')),
 				E('div', { 'class': 'table cbi-section-table' }, rows)

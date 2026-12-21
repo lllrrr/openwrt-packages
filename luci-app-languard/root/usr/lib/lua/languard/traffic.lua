@@ -1,0 +1,1373 @@
+-- languard/traffic.lua — 双源精确流量统计 (直连/代理 × 入站/出站 × 每日/设备)、
+--                        分时限速、单机连接数保护、系统健康与 STUN 自检
+--
+-- 设计要点:
+--   1) 零重复双源融合 + 冷启动基线保护:
+--      - 首次采集(无基线文件或超过 120s 未采样)仅建立快照基线，不把旧连接历史累计字节灌入今日流量
+--      - 直连流量: 扫描 /proc/net/nf_conntrack (排除 LAN/组播/本机; 实测与 honk 零 4 元组重叠)
+--      - 代理流量: 复用 honk_poll 已拉取的 /api/v1/connections 响应 (limit=1000)
+--        精确区分代理 vs 直连:
+--          * block / reject -> 忽略
+--          * direct / autodirect -> 直连
+--          * d1rect -> 若 chain 非空则为代理，否则直连
+--          * 其他出口组 (Google/Dev/Video/Telegram/Social/Polaris/Final 等) -> 代理
+--      - 同时记录物理 pppoe-wan rx_bytes/tx_bytes 增量作为基准对比，验证统计覆盖率
+--   2) 零闪存磨损:
+--      - 2 秒采样状态与速率全部保存在 /tmp (tmpfs)
+--      - 仅在 tick() (约每分钟) 原子刷盘到 /etc/languard/traffic_history.json
+--   3) 与 fw4 / languard_block / languard_tag / QoSmate 完全隔离:
+--      - 限速与连接数保护独立写在 table inet languard_limit
+--        (/usr/share/nftables.d/ruleset-post/92-languard-limit.nft)
+
+local sys = require "luci.sys"
+local fs = require "nixio.fs"
+local nixio = require "nixio"
+local jsonc = require "luci.jsonc"
+
+local M = {}
+local D = {}
+
+local LIVE_FILE    = "/tmp/languard-traffic-live.json"
+local HONK_CT_FILE = "/tmp/languard-traffic-honk.json"
+local NF_CT_FILE   = "/tmp/languard-traffic-ct.json"
+local WAN_CT_FILE  = "/tmp/languard-traffic-wan.json"
+local HIST_TMP     = "/tmp/languard-traffic-hist.json"
+local HIST_FILE    = "/etc/languard/traffic_history.json"
+local LIMIT_FILE   = "/etc/languard/limits.json"
+local LIMIT_NFT    = "/usr/share/nftables.d/ruleset-post/92-languard-limit.nft"
+
+local _hist_mem = nil
+local _last_flush = 0
+local _last_limit_sig = nil
+local _capped = {}
+
+local function load_json(path, fallback)
+	local f = io.open(path, "r")
+	if not f then return fallback() end
+	local raw = f:read("*a") or ""
+	f:close()
+	if raw == "" then return fallback() end
+	local ok, v = pcall(jsonc.parse, raw)
+	if ok and type(v) == "table" then return v end
+	return fallback()
+end
+
+local function save_json(path, tbl)
+	local tmp = path .. "." .. tostring(nixio.getpid()) .. ".tmp"
+	local f = io.open(tmp, "w")
+	if not f then return false end
+	local ok, enc = pcall(jsonc.stringify, tbl)
+	if not ok or not enc then f:close(); os.remove(tmp); return false end
+	f:write(enc)
+	f:close()
+	return os.rename(tmp, path) ~= nil
+end
+
+local function with_lock(fn)
+	local fd = nixio.open("/tmp/languard-traffic.lock", "w+")
+	if not fd then return nil end
+	local locked = fd:lock("tlock")
+	if not locked then
+		fd:close()
+		return nil
+	end
+	local ok, res = pcall(fn)
+	fd:lock("ulock")
+	fd:close()
+	if not ok then return nil end
+	return res
+end
+
+local function read_num(path)
+	local f = io.open(path, "r")
+	if not f then return nil end
+	local s = f:read("*l")
+	f:close()
+	return tonumber(s)
+end
+
+local function is_private_or_special(ip)
+	if not ip then return true end
+	local a, b = ip:match("^(%d+)%.(%d+)%.")
+	a, b = tonumber(a), tonumber(b)
+	if not a then return true end
+	if a == 10 or a == 127 or a == 0 then return true end
+	if a == 192 and b == 168 then return true end
+	if a == 172 and b >= 16 and b <= 31 then return true end
+	if a == 100 and b >= 64 and b <= 127 then return true end
+	if a == 169 and b == 254 then return true end
+	if a >= 224 then return true end
+	return false
+end
+
+local function router_lan_ip()
+	local ip = sys.exec("uci -q get network.lan.ipaddr 2>/dev/null") or ""
+	ip = ip:match("(%d+%.%d+%.%d+%.%d+)")
+	return ip or "192.168.1.1"
+end
+
+local function arp_mac_to_ip()
+	local m = {}
+	local f = io.open("/proc/net/arp", "r")
+	if f then
+		local first = true
+		for line in f:lines() do
+			if first then first = false
+			else
+				local ip, _, _, mac = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
+				if ip and mac and mac ~= "00:00:00:00:00:00" then
+					m[mac:lower()] = ip
+				end
+			end
+		end
+		f:close()
+	end
+	return m
+end
+
+local function load_hist()
+	if _hist_mem then return _hist_mem end
+	local h = load_json(HIST_TMP, function()
+		return load_json(HIST_FILE, function()
+			return { hours = {}, days = {}, updated = 0 }
+		end)
+	end)
+	if type(h.hours) ~= "table" then h.hours = {} end
+	if type(h.days) ~= "table" then h.days = {} end
+	_hist_mem = h
+	return h
+end
+
+local function prune_ring(tbl, keep)
+	local keys = {}
+	for k in pairs(tbl) do keys[#keys + 1] = k end
+	if #keys <= keep then return end
+	table.sort(keys)
+	for i = 1, #keys - keep do tbl[keys[i]] = nil end
+end
+
+local function add_bucket(bucket, ip, dup_u, dup_d, pup_u, pup_d)
+	bucket.du = (bucket.du or 0) + dup_u
+	bucket.dd = (bucket.dd or 0) + dup_d
+	bucket.pu = (bucket.pu or 0) + pup_u
+	bucket.pd = (bucket.pd or 0) + pup_d
+	if not bucket.dev then bucket.dev = {} end
+	local d = bucket.dev[ip]
+	if not d then d = { 0, 0, 0, 0 }; bucket.dev[ip] = d end -- {du, dd, pu, pd}
+	d[1] = d[1] + dup_u
+	d[2] = d[2] + dup_d
+	d[3] = d[3] + pup_u
+	d[4] = d[4] + pup_d
+end
+
+-- ---- 精确判定 honk 连接是否走代理 ----
+local function is_honk_proxy(c)
+	local ob = tostring(c.outbound or ""):lower()
+	if ob == "block" or ob == "reject" then return nil end -- 忽略
+	local has_chain = (type(c.chain) == "table" and #c.chain > 0)
+	if ob == "direct" or ob == "autodirect" then
+		return has_chain
+	end
+	if ob == "d1rect" then
+		return has_chain
+	end
+	if ob == "" then
+		return has_chain
+	end
+	-- Google / Dev / Video / Telegram / Social / Polaris / Final 等出口组均为代理
+	return true
+end
+
+-- ---- 限速与连接数保护规则 ----
+local function load_limits()
+	local cfg = load_json(LIMIT_FILE, function() return { rules = {} } end)
+	if type(cfg.rules) ~= "table" then cfg.rules = {} end
+	return cfg
+end
+
+local function save_limits(cfg)
+	return save_json(LIMIT_FILE, cfg)
+end
+
+local function hm_to_min(s)
+	local h, m = tostring(s or ""):match("^(%d%d?):(%d%d)$")
+	if not h then return nil end
+	h, m = tonumber(h), tonumber(m)
+	if h < 0 or h > 23 or m < 0 or m > 59 then return nil end
+	return h * 60 + m
+end
+
+local function rule_schedule_active(r, now)
+	if r.enabled == false then return false end
+	local start_m = hm_to_min(r.start)
+	local stop_m = hm_to_min(r.stop)
+	if not start_m or not stop_m or start_m == stop_m then
+		return true
+	end
+	local t = os.date("*t", now or os.time())
+	local wday_iso = (t.wday == 1) and 7 or (t.wday - 1) -- 1=Mon..7=Sun
+	if type(r.days) == "table" and #r.days > 0 then
+		local hit = false
+		for _, d in ipairs(r.days) do
+			if tonumber(d) == wday_iso then hit = true; break end
+		end
+		if not hit then return false end
+	end
+	local cur_m = t.hour * 60 + t.min
+	if start_m < stop_m then
+		return cur_m >= start_m and cur_m < stop_m
+	else
+		return cur_m >= start_m or cur_m < stop_m
+	end
+end
+
+local function build_limit_nft(cfg, now)
+	local r_ip = router_lan_ip()
+	local fwd_lines, in_lines, out_lines = {}, {}, {}
+	local active_cnt = 0
+
+	for _, r in ipairs(cfg.rules or {}) do
+		local ip = tostring(r.ip or ""):match("^(%d+%.%d+%.%d+%.%d+)$")
+		if ip and rule_schedule_active(r, now) then
+			local up = tonumber(r.up_mbps) or 0
+			local dn = tonumber(r.down_mbps) or 0
+			local ct_lim = tonumber(r.ct_limit) or 0
+
+			if ct_lim > 0 and _capped[ip] then
+				fwd_lines[#fwd_lines + 1] = string.format(
+					'\tip saddr %s ct state new counter drop comment "lg-ctcap:%s"', ip, ip)
+				in_lines[#in_lines + 1] = string.format(
+					'\tiifname "br-lan" ip saddr %s ip daddr != %s ct state new counter drop comment "lg-ctcap:%s"',
+					ip, r_ip, ip)
+				active_cnt = active_cnt + 1
+			end
+
+			if up > 0 then
+				local kb = math.max(16, math.floor(up * 125))
+				local burst = math.max(64, math.floor(kb / 2))
+				fwd_lines[#fwd_lines + 1] = string.format(
+					'\tip saddr %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "lg-up:%s"',
+					ip, kb, burst, ip)
+				in_lines[#in_lines + 1] = string.format(
+					'\tiifname "br-lan" ip saddr %s ip daddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "lg-up:%s"',
+					ip, r_ip, kb, burst, ip)
+				active_cnt = active_cnt + 1
+			end
+
+			if dn > 0 then
+				local kb = math.max(16, math.floor(dn * 125))
+				local burst = math.max(64, math.floor(kb / 2))
+				fwd_lines[#fwd_lines + 1] = string.format(
+					'\tip daddr %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "lg-dn:%s"',
+					ip, kb, burst, ip)
+				out_lines[#out_lines + 1] = string.format(
+					'\toifname "br-lan" ip daddr %s ip saddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "lg-dn:%s"',
+					ip, r_ip, kb, burst, ip)
+				active_cnt = active_cnt + 1
+			end
+		end
+	end
+
+	if active_cnt == 0 then return nil, "" end
+
+	local bypass = '\tip daddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 224.0.0.0/4, 255.255.255.255 } return'
+	local bypass_src = '\tip saddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 224.0.0.0/4, 255.255.255.255 } return'
+	local lines = {
+		"# Generated by luci.languard (traffic.lua) - do not edit by hand",
+		"# Revert: rm " .. LIMIT_NFT .. " && nft delete table inet languard_limit",
+		"",
+		"table inet languard_limit",
+		"delete table inet languard_limit",
+		"",
+		"table inet languard_limit {",
+		"\tchain limit_fwd {",
+		"\t\ttype filter hook forward priority -2; policy accept;",
+	}
+	if #fwd_lines > 0 then
+		lines[#lines + 1] = "\t\tip saddr 192.168.0.0/16 ip daddr 192.168.0.0/16 return"
+		lines[#lines + 1] = "\t\tip saddr 10.0.0.0/8 ip daddr 10.0.0.0/8 return"
+		for _, l in ipairs(fwd_lines) do lines[#lines + 1] = l end
+	end
+	lines[#lines + 1] = "\t}"
+	lines[#lines + 1] = "\tchain limit_in {"
+	lines[#lines + 1] = "\t\ttype filter hook input priority -2; policy accept;"
+	if #in_lines > 0 then
+		lines[#lines + 1] = bypass
+		for _, l in ipairs(in_lines) do lines[#lines + 1] = l end
+	end
+	lines[#lines + 1] = "\t}"
+	lines[#lines + 1] = "\tchain limit_out {"
+	lines[#lines + 1] = "\t\ttype filter hook output priority -2; policy accept;"
+	if #out_lines > 0 then
+		lines[#lines + 1] = bypass_src
+		for _, l in ipairs(out_lines) do lines[#lines + 1] = l end
+	end
+	lines[#lines + 1] = "\t}"
+	lines[#lines + 1] = "}"
+	local txt = table.concat(lines, "\n") .. "\n"
+	return txt, txt
+end
+
+function M.apply_limits(now, force)
+	local cfg = load_limits()
+	local txt, sig = build_limit_nft(cfg, now or os.time())
+	if not force and _last_limit_sig == sig then return true end
+	_last_limit_sig = sig
+
+	if not txt then
+		fs.unlink(LIMIT_NFT)
+		sys.call("nft delete table inet languard_limit 2>/dev/null || true")
+		return true
+	end
+
+	local tmp = LIMIT_NFT .. ".tmp"
+	local f = io.open(tmp, "w")
+	if not f then return false end
+	f:write(txt)
+	f:close()
+	os.rename(tmp, LIMIT_NFT)
+	local rc = sys.call("nft -f " .. LIMIT_NFT .. " >/dev/null 2>&1")
+	return rc == 0
+end
+
+-- ---- 双源采样主入口 (由 honkpoll 每 2 秒调用，带 flock 防并发竞争) ----
+function M.poll(now, honk_doc)
+	return with_lock(function()
+	_hist_mem = nil -- 每次持锁重读最新 tmpfs，避免跨 rpcd 进程陈旧缓存
+	now = now or os.time()
+	local prefix = (D.lan_prefix and D.lan_prefix()) or "192.168.1."
+	local r_ip = router_lan_ip()
+	local mac2ip = arp_mac_to_ip()
+
+	local live = load_json(LIVE_FILE, function() return { ts = 0, bps = {} } end)
+	local gap = (live.ts and live.ts > 0) and (now - live.ts) or 999999
+	local dt = (gap >= 1 and gap <= 30) and gap or 2
+	-- 冷启动后前 8 秒仅建立/补全基线，杜绝 seq_file 首轮偶发漏读把旧长连接累计字节计入今日
+	local warmup_start = tonumber(live.warmup_ts) or 0
+	if gap > 120 then warmup_start = now end
+	local in_warmup = (warmup_start > 0 and (now - warmup_start) < 8)
+	if not in_warmup then warmup_start = 0 end
+
+	-- 1) Source A: honk-core /api/v1/connections (冷启动仅建基线)
+	local delta = {}
+	local function add_d(ip, du, dd, pu, pd)
+		if not ip or ip == r_ip or ip:sub(1, #prefix) ~= prefix then return end
+		if du + dd + pu + pd <= 0 then return end
+		local d = delta[ip]
+		if not d then d = { 0, 0, 0, 0 }; delta[ip] = d end
+		d[1] = d[1] + du
+		d[2] = d[2] + dd
+		d[3] = d[3] + pu
+		d[4] = d[4] + pd
+	end
+
+	if type(honk_doc) == "table" then
+		local prev_h = load_json(HONK_CT_FILE, function() return nil end)
+		local h_cold = (prev_h == nil or next(prev_h) == nil or gap > 120)
+		local cur_h = {}
+		local function take_h(c)
+			local id = c.id
+			if not id then return end
+			local up = tonumber(c.upload_bytes or 0) or 0
+			local dn = tonumber(c.download_bytes or 0) or 0
+			cur_h[id] = { up, dn, now }
+			if h_cold or in_warmup then return end
+			local old = prev_h and prev_h[id]
+			local du = up - (old and tonumber(old[1]) or 0)
+			local dd = dn - (old and tonumber(old[2]) or 0)
+			if du < 0 then du = up end
+			if dd < 0 then dd = dn end
+			if du + dd <= 0 then return end
+			local is_proxy = is_honk_proxy(c)
+			if is_proxy == nil then return end -- block/reject
+			local ip = tostring(c.src or ""):match("^(%d+%.%d+%.%d+%.%d+)")
+			if not ip and c.src_mac then ip = mac2ip[tostring(c.src_mac):lower()] end
+			if not ip then return end
+			if is_proxy then
+				add_d(ip, 0, 0, du, dd)
+			else
+				add_d(ip, du, dd, 0, 0)
+			end
+		end
+		for _, c in ipairs(honk_doc.tcp or {}) do take_h(c) end
+		for _, c in ipairs(honk_doc.udp or {}) do take_h(c) end
+		-- 保留 180s 内未出现在当前快照里的连接，防止 limit=1000 临时抖动导致历史字节重复计入
+		if prev_h then
+			for id, old in pairs(prev_h) do
+				if not cur_h[id] then
+					local ts = tonumber(old[3]) or now
+					if (now - ts) < 180 then cur_h[id] = { old[1], old[2], ts } end
+				end
+			end
+		end
+		save_json(HONK_CT_FILE, cur_h)
+	end
+
+	-- 2) Source B: /proc/net/nf_conntrack (冷启动仅建基线，避免把旧长连接累计字节当新增)
+	local prev_ct = load_json(NF_CT_FILE, function() return nil end)
+	local ct_cold = (prev_ct == nil or next(prev_ct) == nil or gap > 120)
+	local cur_ct = {}
+	local conns = {}
+	local cf = io.open("/proc/net/nf_conntrack", "r")
+	if cf then
+		for line in cf:lines() do
+			local proto = line:match("^ipv4%s+%d+%s+(%S+)")
+			if proto == "tcp" or proto == "udp" or proto == "icmp" then
+				local os_, od_, rs_, b1, b2, sp1, dp1
+				local idx = 0
+				for s in line:gmatch("src=(%d+%.%d+%.%d+%.%d+)") do
+					idx = idx + 1
+					if idx == 1 then os_ = s
+					elseif idx == 2 then rs_ = s; break end
+				end
+				od_ = line:match("dst=(%d+%.%d+%.%d+%.%d+)")
+				if os_ and od_ then
+					local ip, is_in
+					if os_ ~= r_ip and os_:sub(1, #prefix) == prefix and not is_private_or_special(od_) then
+						ip, is_in = os_, false
+					elseif rs_ and rs_ ~= r_ip and rs_:sub(1, #prefix) == prefix and not is_private_or_special(os_) then
+						ip, is_in = rs_, true
+					end
+					if ip then
+						conns[ip] = (conns[ip] or 0) + 1
+						local bi = 0
+						for b in line:gmatch("bytes=(%d+)") do
+							bi = bi + 1
+							if bi == 1 then b1 = tonumber(b) or 0
+							elseif bi == 2 then b2 = tonumber(b) or 0; break end
+						end
+						b1, b2 = b1 or 0, b2 or 0
+						sp1 = line:match("sport=(%d+)") or "0"
+						dp1 = line:match("dport=(%d+)") or "0"
+						local key = proto .. "|" .. os_ .. ":" .. sp1 .. ">" .. od_ .. ":" .. dp1
+						cur_ct[key] = { b1, b2, now }
+						if not ct_cold and not in_warmup then
+							local old = prev_ct and prev_ct[key]
+							local d1 = b1 - (old and tonumber(old[1]) or 0)
+							local d2 = b2 - (old and tonumber(old[2]) or 0)
+							if d1 < 0 then d1 = b1 end
+							if d2 < 0 then d2 = b2 end
+							if d1 + d2 > 0 then
+								if is_in then
+									add_d(ip, d2, d1, 0, 0) -- 入站转发: reply=出站, orig=入站
+								else
+									add_d(ip, d1, d2, 0, 0) -- 出站 LAN->WAN: orig=出站, reply=入站
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		cf:close()
+	end
+	-- Linux /proc/net/nf_conntrack 是 seq_file 非原子快照，高活跃时会偶发跳过 ESTABLISHED 条目。
+	-- 保留 180s 宽限期，彻底杜绝同一条长连接被跳过后下次重现时把历史累计字节重复计入！
+	if prev_ct then
+		for key, old in pairs(prev_ct) do
+			if not cur_ct[key] then
+				local ts = tonumber(old[3]) or now
+				if (now - ts) < 180 then cur_ct[key] = { old[1], old[2], ts } end
+			end
+		end
+	end
+	save_json(NF_CT_FILE, cur_ct)
+
+	-- 3) WAN 物理口基准计数 (用于核对统计覆盖率)
+	local wan_rx = read_num("/sys/class/net/pppoe-wan/statistics/rx_bytes") or 0
+	local wan_tx = read_num("/sys/class/net/pppoe-wan/statistics/tx_bytes") or 0
+	local prev_w = load_json(WAN_CT_FILE, function() return nil end)
+	local d_wrx, d_wtx = 0, 0
+	if prev_w and prev_w.rx and prev_w.tx and gap <= 120 and not in_warmup then
+		if wan_rx >= prev_w.rx then d_wrx = wan_rx - prev_w.rx else d_wrx = wan_rx end
+		if wan_tx >= prev_w.tx then d_wtx = wan_tx - prev_w.tx else d_wtx = wan_tx end
+	end
+	save_json(WAN_CT_FILE, { rx = wan_rx, tx = wan_tx, ts = now })
+
+	-- 4) 更新内存历史桶 (小时 48 槽 + 天 30 槽)
+	local hist = load_hist()
+	local hkey = os.date("%Y-%m-%d %H", now)
+	local dkey = os.date("%Y-%m-%d", now)
+	local hb = hist.hours[hkey]
+	if not hb then hb = { du = 0, dd = 0, pu = 0, pd = 0, wrx = 0, wtx = 0, dev = {} }; hist.hours[hkey] = hb end
+	local db = hist.days[dkey]
+	if not db then db = { du = 0, dd = 0, pu = 0, pd = 0, wrx = 0, wtx = 0, dev = {} }; hist.days[dkey] = db end
+
+	hb.wrx = (hb.wrx or 0) + d_wrx
+	hb.wtx = (hb.wtx or 0) + d_wtx
+	db.wrx = (db.wrx or 0) + d_wrx
+	db.wtx = (db.wtx or 0) + d_wtx
+
+	local bps = {}
+	for ip, d in pairs(delta) do
+		add_bucket(hb, ip, d[1], d[2], d[3], d[4])
+		add_bucket(db, ip, d[1], d[2], d[3], d[4])
+		bps[ip] = {
+			du = math.floor(d[1] / dt),
+			dd = math.floor(d[2] / dt),
+			pu = math.floor(d[3] / dt),
+			pd = math.floor(d[4] / dt),
+		}
+	end
+	prune_ring(hist.hours, 168) -- 保留 7 天逐小时桶，支持精细自定义时段查询
+	prune_ring(hist.days, 30)
+	hist.updated = now
+	save_json(HIST_TMP, hist)
+
+	-- 5) 软连接数上限迟滞保护
+	local lcfg = load_limits()
+	local cap_changed = false
+	for _, r in ipairs(lcfg.rules or {}) do
+		local ip = r.ip
+		local lim = tonumber(r.ct_limit) or 0
+		if ip and lim > 0 and rule_schedule_active(r, now) then
+			local c = conns[ip] or 0
+			if not _capped[ip] and c >= lim then
+				_capped[ip] = true
+				cap_changed = true
+				if D.notify_event then
+					pcall(D.notify_event, "ct_cap", "Conntrack cap triggered: " .. ip,
+						string.format("%s reached %d/%d connections; new connections temporarily dropped.", ip, c, lim))
+				end
+			elseif _capped[ip] and c <= math.floor(lim * 0.85) then
+				_capped[ip] = nil
+				cap_changed = true
+			end
+		elseif ip and _capped[ip] then
+			_capped[ip] = nil
+			cap_changed = true
+		end
+	end
+	if cap_changed then M.apply_limits(now, true) end
+
+	save_json(LIVE_FILE, {
+		ts = now,
+		dt = dt,
+		warmup_ts = warmup_start,
+		bps = bps,
+		conns = conns,
+		capped = _capped,
+	})
+	return true
+	end)
+end
+
+function M.flush(now)
+	now = now or os.time()
+	if now - _last_flush >= 50 then
+		_hist_mem = nil
+		save_json(HIST_FILE, load_hist())
+		_last_flush = now
+	end
+	M.apply_limits(now, false)
+	if M.check_alerts then pcall(M.check_alerts, now) end
+	return true
+end
+
+function M.trafficreset()
+	return with_lock(function()
+		_hist_mem = { hours = {}, days = {}, updated = os.time() }
+		save_json(HIST_TMP, _hist_mem)
+		save_json(HIST_FILE, _hist_mem)
+		os.remove(HONK_CT_FILE)
+		os.remove(NF_CT_FILE)
+		os.remove(WAN_CT_FILE)
+		os.remove(LIVE_FILE)
+		return D.ok({ reset = true })
+	end) or D.err("busy, retry")
+end
+
+-- ---- RPC: 4 维精确流量 + 每日总计 + 每设备每日明细 ----
+local function norm_hour_key(s)
+	s = tostring(s or ""):gsub("T", " ")
+	local d, h = s:match("^(%d%d%d%d%-%d%d%-%d%d)%s+(%d%d)")
+	if d and h then return d .. " " .. h, d end
+	d = s:match("^(%d%d%d%d%-%d%d%-%d%d)$")
+	if d then return nil, d end
+	return nil, nil
+end
+
+function M.trafficlive(range, day_sel, start_at, end_at)
+	range = tostring(range or "today")
+	day_sel = tostring(day_sel or ""):match("^(%d%d%d%d%-%d%d%-%d%d)$") or ""
+	start_at = tostring(start_at or "")
+	end_at = tostring(end_at or "")
+	local now = os.time()
+	local live = load_json(LIVE_FILE, function() return { ts = 0, bps = {}, conns = {}, capped = {} } end)
+	local hist = load_hist()
+	local lcfg = load_limits()
+
+	local rule_by_ip = {}
+	for _, r in ipairs(lcfg.rules or {}) do
+		if r.ip then rule_by_ip[r.ip] = r end
+	end
+
+	local by_ip_dev = {}
+	local dev_list = (D.collect_devices and D.collect_devices()) or {}
+	for _, d in ipairs(dev_list) do
+		if d.ip then by_ip_dev[d.ip] = d end
+	end
+
+	-- 1) 每日总流量列表 (近 30 天, 倒序)
+	local dkeys = {}
+	for k in pairs(hist.days or {}) do dkeys[#dkeys + 1] = k end
+	table.sort(dkeys, function(a, b) return a > b end)
+	local daily_rows = {}
+	for _, k in ipairs(dkeys) do
+		local b = hist.days[k] or {}
+		local du, dd, pu, pd = b.du or 0, b.dd or 0, b.pu or 0, b.pd or 0
+		daily_rows[#daily_rows + 1] = {
+			day = k,
+			du = du, dd = dd, pu = pu, pd = pd,
+			direct = du + dd, proxy = pu + pd,
+			up = du + pu, dn = dd + pd,
+			total = du + dd + pu + pd,
+			wan_rx = b.wrx or 0, wan_tx = b.wtx or 0,
+		}
+	end
+
+	-- 2) 聚合所选范围或指定日期
+	local agg_dev = {}
+	local sum_wrx, sum_wtx = 0, 0
+	local function merge_bucket(b)
+		if not b then return end
+		sum_wrx = sum_wrx + (b.wrx or 0)
+		sum_wtx = sum_wtx + (b.wtx or 0)
+		if not b.dev then return end
+		for ip, arr in pairs(b.dev) do
+			local a = agg_dev[ip]
+			if not a then a = { 0, 0, 0, 0 }; agg_dev[ip] = a end
+			a[1] = a[1] + (arr[1] or 0)
+			a[2] = a[2] + (arr[2] or 0)
+			a[3] = a[3] + (arr[3] or 0)
+			a[4] = a[4] + (arr[4] or 0)
+		end
+	end
+
+	local series = {}
+	local function push_pt(label, key, b)
+		local du = b and (b.du or 0) or 0
+		local dd = b and (b.dd or 0) or 0
+		local pu = b and (b.pu or 0) or 0
+		local pd = b and (b.pd or 0) or 0
+		series[#series + 1] = {
+			label = label, key = key,
+			du = du, dd = dd, pu = pu, pd = pd,
+			direct = du + dd, proxy = pu + pd,
+			up = du + pu, dn = dd + pd,
+		}
+	end
+	local function push_day_hours(day_str)
+		merge_bucket(hist.days[day_str])
+		for h = 0, 23 do
+			local k = string.format("%s %02d", day_str, h)
+			push_pt(string.format("%02d", h), k, hist.hours[k])
+		end
+	end
+	local function push_days_span(start_t, end_t)
+		local t = start_t
+		while t <= end_t do
+			local k = os.date("%Y-%m-%d", t)
+			merge_bucket(hist.days[k])
+			push_pt(os.date("%m-%d", t), k, hist.days[k])
+			t = t + 86400
+		end
+	end
+
+	if day_sel ~= "" then
+		range = "day"
+		push_day_hours(day_sel)
+	elseif range == "custom" and (start_at ~= "" or end_at ~= "") then
+		local h1, d1 = norm_hour_key(start_at)
+		local h2, d2 = norm_hour_key(end_at)
+		if d1 or d2 then
+			local kf = h1 or (d1 and (d1 .. " 00")) or "0000-00-00 00"
+			local kt = h2 or (d2 and (d2 .. " 23")) or "9999-12-31 23"
+			if kf > kt then kf, kt = kt, kf end
+			local df, dt = kf:sub(1, 10), kt:sub(1, 10)
+			-- 收集小时桶键 (7 天内精确到小时)
+			local hkeys = {}
+			for k in pairs(hist.hours or {}) do hkeys[#hkeys + 1] = k end
+			table.sort(hkeys)
+			local oldest_h_day = hkeys[1] and hkeys[1]:sub(1, 10) or "9999-12-31"
+			-- 早于小时桶最早覆盖日的完整日期回退到日桶 (避免重复)
+			for i = #dkeys, 1, -1 do
+				local dk = dkeys[i]
+				if dk >= df and dk <= dt and dk < oldest_h_day then
+					local b = hist.days[dk]
+					merge_bucket(b)
+					push_pt(dk:sub(6), dk, b)
+				end
+			end
+			for _, hk in ipairs(hkeys) do
+				if hk >= kf and hk <= kt then
+					local b = hist.hours[hk]
+					merge_bucket(b)
+					push_pt(hk:sub(6), hk, b)
+				end
+			end
+		end
+	elseif range == "yesterday" then
+		push_day_hours(os.date("%Y-%m-%d", now - 86400))
+	elseif range == "today" then
+		push_day_hours(os.date("%Y-%m-%d", now))
+	elseif range == "this_week" then
+		local tm = os.date("*t", now)
+		local wday_iso = (tm.wday == 1) and 7 or (tm.wday - 1) -- 1=Mon..7=Sun
+		local start_t = os.time({ year = tm.year, month = tm.month, day = tm.day - (wday_iso - 1), hour = 0 })
+		local today_t = os.time({ year = tm.year, month = tm.month, day = tm.day, hour = 0 })
+		push_days_span(start_t, today_t)
+	elseif range == "this_month" then
+		local tm = os.date("*t", now)
+		local start_t = os.time({ year = tm.year, month = tm.month, day = 1, hour = 0 })
+		local today_t = os.time({ year = tm.year, month = tm.month, day = tm.day, hour = 0 })
+		push_days_span(start_t, today_t)
+	elseif range == "24h" then
+		for i = 23, 0, -1 do
+			local t = now - i * 3600
+			local k = os.date("%Y-%m-%d %H", t)
+			local b = hist.hours[k]
+			merge_bucket(b)
+			push_pt(os.date("%H", t), k, b)
+		end
+	elseif range == "7d" or range == "30d" then
+		local ndays = (range == "7d") and 7 or 30
+		local tm = os.date("*t", now)
+		local today_t = os.time({ year = tm.year, month = tm.month, day = tm.day, hour = 0 })
+		push_days_span(today_t - (ndays - 1) * 86400, today_t)
+	end
+
+	-- 3) 预计算每台设备的每日明细 (最近 30 天)
+	local dev_days_map = {}
+	for _, k in ipairs(dkeys) do
+		local b = hist.days[k]
+		if b and b.dev then
+			for ip, arr in pairs(b.dev) do
+				local du, dd, pu, pd = arr[1] or 0, arr[2] or 0, arr[3] or 0, arr[4] or 0
+				if du + dd + pu + pd > 0 then
+					local list = dev_days_map[ip]
+					if not list then list = {}; dev_days_map[ip] = list end
+					list[#list + 1] = {
+						day = k, du = du, dd = dd, pu = pu, pd = pd,
+						direct = du + dd, proxy = pu + pd,
+						up = du + pu, dn = dd + pd,
+						total = du + dd + pu + pd,
+					}
+				end
+			end
+		end
+	end
+
+	local all_ips = {}
+	for ip in pairs(agg_dev) do all_ips[ip] = true end
+	if day_sel == "" and range ~= "custom" and range ~= "yesterday" then
+		for ip in pairs(live.bps or {}) do all_ips[ip] = true end
+		for ip in pairs(live.conns or {}) do all_ips[ip] = true end
+	end
+	for ip in pairs(rule_by_ip) do all_ips[ip] = true end
+
+	local rows = {}
+	local tot_du, tot_dd, tot_pu, tot_pd = 0, 0, 0, 0
+	local tot_du_bps, tot_dd_bps, tot_pu_bps, tot_pd_bps = 0, 0, 0, 0
+	local active_hosts = 0
+
+	for ip in pairs(all_ips) do
+		local a = agg_dev[ip] or { 0, 0, 0, 0 }
+		local bp = (live.bps or {})[ip] or { du = 0, dd = 0, pu = 0, pd = 0 }
+		local dev = by_ip_dev[ip]
+		local r = rule_by_ip[ip]
+		local c_cnt = (live.conns or {})[ip] or 0
+		local du_b, dd_b, pu_b, pd_b = bp.du or 0, bp.dd or 0, bp.pu or 0, bp.pd or 0
+		local up_bps = du_b + pu_b
+		local dn_bps = dd_b + pd_b
+		local tot = a[1] + a[2] + a[3] + a[4]
+		tot_du = tot_du + a[1]; tot_dd = tot_dd + a[2]
+		tot_pu = tot_pu + a[3]; tot_pd = tot_pd + a[4]
+		tot_du_bps = tot_du_bps + du_b; tot_dd_bps = tot_dd_bps + dd_b
+		tot_pu_bps = tot_pu_bps + pu_b; tot_pd_bps = tot_pd_bps + pd_b
+		if up_bps + dn_bps > 0 or c_cnt > 0 or (dev and dev.online) then
+			active_hosts = active_hosts + 1
+		end
+		rows[#rows + 1] = {
+			ip = ip,
+			mac = (dev and dev.mac) or (r and r.mac) or "",
+			name = (dev and (dev.host or dev.vendor)) or (r and r.note) or "",
+			online = dev and dev.online or (c_cnt > 0),
+			blocked = dev and dev.blocked or false,
+			direct_up = a[1], direct_dn = a[2],
+			proxy_up = a[3], proxy_dn = a[4],
+			direct = a[1] + a[2], proxy = a[3] + a[4],
+			up = a[1] + a[3], dn = a[2] + a[4],
+			total = tot,
+			up_bps = up_bps, dn_bps = dn_bps,
+			direct_up_bps = du_b, direct_dn_bps = dd_b,
+			proxy_up_bps = pu_b, proxy_dn_bps = pd_b,
+			conns = c_cnt,
+			ct_limit = r and tonumber(r.ct_limit) or 0,
+			ct_capped = ((live.capped or {})[ip] == true),
+			days = dev_days_map[ip] or {},
+			rule = r and {
+				up_mbps = tonumber(r.up_mbps) or 0,
+				down_mbps = tonumber(r.down_mbps) or 0,
+				ct_limit = tonumber(r.ct_limit) or 0,
+				days = r.days or {},
+				start = r.start or "",
+				stop = r.stop or "",
+				enabled = r.enabled ~= false,
+				active = rule_schedule_active(r, now),
+				note = r.note or "",
+			} or nil,
+		}
+	end
+
+	table.sort(rows, function(x, y)
+		if x.total ~= y.total then return x.total > y.total end
+		return (x.up_bps + x.dn_bps) > (y.up_bps + y.dn_bps)
+	end)
+
+	local ct_count = read_num("/proc/sys/net/netfilter/nf_conntrack_count") or 0
+	local ct_max = read_num("/proc/sys/net/netfilter/nf_conntrack_max") or 262144
+
+	return {
+		success = true,
+		range = range,
+		day = day_sel,
+		start_at = start_at,
+		end_at = end_at,
+		ts = now,
+		sample_ts = live.ts or 0,
+		summary = {
+			up_bps = tot_du_bps + tot_pu_bps,
+			dn_bps = tot_dd_bps + tot_pd_bps,
+			direct_up_bps = tot_du_bps, direct_dn_bps = tot_dd_bps,
+			proxy_up_bps = tot_pu_bps, proxy_dn_bps = tot_pd_bps,
+			direct_up = tot_du, direct_dn = tot_dd,
+			proxy_up = tot_pu, proxy_dn = tot_pd,
+			direct_bytes = tot_du + tot_dd,
+			proxy_bytes = tot_pu + tot_pd,
+			up_bytes = tot_du + tot_pu,
+			dn_bytes = tot_dd + tot_pd,
+			total_bytes = tot_du + tot_dd + tot_pu + tot_pd,
+			wan_rx = sum_wrx, wan_tx = sum_wtx,
+			active_hosts = active_hosts,
+			ct_count = ct_count,
+			ct_max = ct_max,
+		},
+		daily = daily_rows,
+		devices = rows,
+		series = series,
+	}
+end
+
+-- ---- RPC: 限速与连接数保护 CRUD ----
+function M.limitlist()
+	local cfg = load_limits()
+	local now = os.time()
+	local out = {}
+	for _, r in ipairs(cfg.rules or {}) do
+		out[#out + 1] = {
+			ip = r.ip, mac = r.mac or "",
+			up_mbps = tonumber(r.up_mbps) or 0,
+			down_mbps = tonumber(r.down_mbps) or 0,
+			ct_limit = tonumber(r.ct_limit) or 0,
+			days = r.days or {},
+			start = r.start or "", stop = r.stop or "",
+			enabled = r.enabled ~= false,
+			active = rule_schedule_active(r, now),
+			note = r.note or "",
+		}
+	end
+	return { success = true, rules = out }
+end
+
+function M.limitset(ip, mac, up_mbps, down_mbps, ct_limit, days, start, stop_, enabled, note)
+	ip = tostring(ip or ""):match("^(%d+%.%d+%.%d+%.%d+)$")
+	if not ip then return D.err("invalid IP") end
+	local up = math.max(0, tonumber(up_mbps) or 0)
+	local dn = math.max(0, tonumber(down_mbps) or 0)
+	local ct = math.max(0, math.floor(tonumber(ct_limit) or 0))
+	local en = not (enabled == false or enabled == "false" or enabled == "0" or enabled == 0)
+
+	local day_list = {}
+	if type(days) == "table" then
+		for _, v in ipairs(days) do
+			local n = tonumber(v)
+			if n and n >= 1 and n <= 7 then day_list[#day_list + 1] = n end
+		end
+	elseif type(days) == "string" and days ~= "" then
+		for v in days:gmatch("%d+") do
+			local n = tonumber(v)
+			if n and n >= 1 and n <= 7 then day_list[#day_list + 1] = n end
+		end
+	end
+
+	start = tostring(start or ""):match("^%d%d?:%d%d$") or ""
+	stop_ = tostring(stop_ or ""):match("^%d%d?:%d%d$") or ""
+
+	local cfg = load_limits()
+	local entry = {
+		ip = ip, mac = tostring(mac or ""),
+		up_mbps = up, down_mbps = dn, ct_limit = ct,
+		days = day_list, start = start, stop = stop_,
+		enabled = en, note = tostring(note or ""):sub(1, 64),
+	}
+
+	local found = false
+	for i, r in ipairs(cfg.rules) do
+		if r.ip == ip then cfg.rules[i] = entry; found = true; break end
+	end
+	if not found then cfg.rules[#cfg.rules + 1] = entry end
+	if not save_limits(cfg) then return D.err("cannot save limits") end
+	if ct == 0 then _capped[ip] = nil end
+	M.apply_limits(os.time(), true)
+	return D.ok({ rule = entry })
+end
+
+function M.limitdel(ip)
+	ip = tostring(ip or ""):match("^(%d+%.%d+%.%d+%.%d+)$")
+	if not ip then return D.err("invalid IP") end
+	local cfg = load_limits()
+	local keep, removed = {}, false
+	for _, r in ipairs(cfg.rules) do
+		if r.ip == ip then removed = true else keep[#keep + 1] = r end
+	end
+	if not removed then return D.err("no such rule") end
+	cfg.rules = keep
+	save_limits(cfg)
+	_capped[ip] = nil
+	M.apply_limits(os.time(), true)
+	return D.ok({})
+end
+
+-- ---- RPC: 路由器健康与 QoSmate 5 档只读监控 ----
+local QOS_TIER_LABELS = {
+	["1:11"] = "Realtime (EF)",
+	["1:12"] = "Interactive (CS5/AF)",
+	["1:13"] = "Default (CS0)",
+	["1:14"] = "Streaming",
+	["1:15"] = "Bulk (CS1)",
+}
+
+local function parse_tc_dir(iface, dir)
+	local out = {}
+	local ctxt = sys.exec("tc -s class show dev " .. iface .. " 2>/dev/null") or ""
+	local qtxt = sys.exec("tc -s qdisc show dev " .. iface .. " 2>/dev/null") or ""
+
+	local qmap = {}
+	local cur_parent = nil
+	for line in qtxt:gmatch("[^\n]+") do
+		local p = line:match("^qdisc%s+%S+%s+%S+%s+parent%s+(1:%d+)")
+		if p then cur_parent = p; qmap[p] = qmap[p] or {} end
+		if cur_parent then
+			local q = qmap[cur_parent]
+			local pk = line:match("pk_delay%s+(%S+)")
+			if pk then q.pk_delay = pk end
+			local av = line:match("av_delay%s+(%S+)")
+			if av then q.av_delay = av end
+			local dr = line:match("^%s*drops%s+(%d+)")
+			if dr then q.q_drops = tonumber(dr) or 0 end
+		end
+	end
+
+	local cur = nil
+	for line in ctxt:gmatch("[^\n]+") do
+		local cid = line:match("^class%s+hfsc%s+(1:1[1-5])%s+")
+		if cid then
+			cur = { id = cid, label = QOS_TIER_LABELS[cid] or cid, dir = dir,
+			        bytes = 0, pkts = 0, drops = 0, overlimits = 0,
+			        av_delay = (qmap[cid] and qmap[cid].av_delay) or "-",
+			        pk_delay = (qmap[cid] and qmap[cid].pk_delay) or "-" }
+			out[#out + 1] = cur
+		elseif cur then
+			local b, pk, dr, ov = line:match("Sent%s+(%d+)%s+bytes%s+(%d+)%s+pkt%s+%(dropped%s+(%d+),%s+overlimits%s+(%d+)")
+			if b then
+				cur.bytes = tonumber(b) or 0
+				cur.pkts = tonumber(pk) or 0
+				cur.drops = tonumber(dr) or 0
+				cur.overlimits = tonumber(ov) or 0
+				if qmap[cur.id] and (qmap[cur.id].q_drops or 0) > cur.drops then
+					cur.drops = qmap[cur.id].q_drops
+				end
+				cur = nil
+			end
+		end
+	end
+	table.sort(out, function(a, b) return a.id < b.id end)
+	return out
+end
+
+local ALERT_STATE    = "/etc/languard/alert_state.json"
+local ALERT_CFG_FILE = "/etc/languard/alert_cfg.json"
+
+local function default_alert_cfg()
+	return {
+		report_hour = 8,
+		report_top = 3,
+		ct_pct = 80,
+		mem_avail_mb = 200,
+		oom_enabled = true,
+		sys_cooldown_min = 30,
+		qos_check_down = true,
+		qos_rt_drop_min = 1,
+		qos_cooldown_min = 30,
+	}
+end
+
+local function load_alert_cfg()
+	local def = default_alert_cfg()
+	local c = load_json(ALERT_CFG_FILE, function() return {} end)
+	for k, v in pairs(def) do
+		if c[k] == nil then c[k] = v end
+	end
+	return c
+end
+
+function M.alertcfgget()
+	return { success = true, config = load_alert_cfg() }
+end
+
+function M.alertcfgset(report_hour, report_top, ct_pct, mem_avail_mb, oom_enabled, sys_cooldown_min, qos_check_down, qos_rt_drop_min, qos_cooldown_min)
+	local function clamp(v, lo, hi, fallback)
+		local n = tonumber(v)
+		if not n then return fallback end
+		n = math.floor(n)
+		if n < lo then return lo end
+		if n > hi then return hi end
+		return n
+	end
+	local function to_bool(v, fallback)
+		if v == nil or v == "" then return fallback end
+		return not (v == false or v == "false" or v == "0" or v == 0)
+	end
+	local cfg = {
+		report_hour      = clamp(report_hour, 0, 23, 8),
+		report_top       = clamp(report_top, 1, 10, 3),
+		ct_pct           = clamp(ct_pct, 10, 99, 80),
+		mem_avail_mb     = clamp(mem_avail_mb, 32, 1500, 200),
+		oom_enabled      = to_bool(oom_enabled, true),
+		sys_cooldown_min = clamp(sys_cooldown_min, 1, 1440, 30),
+		qos_check_down   = to_bool(qos_check_down, true),
+		qos_rt_drop_min  = clamp(qos_rt_drop_min, 1, 100000, 1),
+		qos_cooldown_min = clamp(qos_cooldown_min, 1, 1440, 30),
+	}
+	if not save_json(ALERT_CFG_FILE, cfg) then return D.err("cannot save alert config") end
+	return D.ok({ config = cfg })
+end
+
+local function fmt_bytes_short(n)
+	n = tonumber(n) or 0
+	local u = { "B", "KB", "MB", "GB", "TB" }
+	local i = 1
+	while n >= 1024 and i < #u do n = n / 1024; i = i + 1 end
+	return string.format(i == 1 and "%.0f %s" or "%.1f %s", n, u[i])
+end
+
+function M.check_alerts(now)
+	if not D.notify_event then return end
+	now = now or os.time()
+	local cfg = load_alert_cfg()
+	local st = load_json(ALERT_STATE, function() return {} end)
+	local dirty = false
+
+	-- 1) 每日流量日报 (到达设定小时后推送昨日汇总)
+	local tm = os.date("*t", now)
+	local today = os.date("%Y-%m-%d", now)
+	if st.last_report_day ~= today and tm.hour >= (tonumber(cfg.report_hour) or 8) then
+		local yday = os.date("%Y-%m-%d", now - 86400)
+		local hist = load_hist()
+		local b = hist.days and hist.days[yday]
+		if b and ((b.du or 0) + (b.dd or 0) + (b.pu or 0) + (b.pd or 0) > 0) then
+			local du, dd, pu, pd = b.du or 0, b.dd or 0, b.pu or 0, b.pd or 0
+			local tot = du + dd + pu + pd
+			local dir, prx = du + dd, pu + pd
+			local d_pct = tot > 0 and math.floor(dir * 100 / tot + 0.5) or 0
+			local p_pct = tot > 0 and (100 - d_pct) or 0
+
+			local by_ip = {}
+			for _, dv in ipairs((D.collect_devices and D.collect_devices()) or {}) do
+				if dv.ip then by_ip[dv.ip] = dv.host or dv.vendor or dv.ip end
+			end
+			local ranked = {}
+			for ip, arr in pairs(b.dev or {}) do
+				local t = (arr[1] or 0) + (arr[2] or 0) + (arr[3] or 0) + (arr[4] or 0)
+				if t > 0 then
+					ranked[#ranked + 1] = { ip = ip, name = by_ip[ip] or ip, tot = t,
+						dn = (arr[2] or 0) + (arr[4] or 0), up = (arr[1] or 0) + (arr[3] or 0) }
+				end
+			end
+			table.sort(ranked, function(a, c) return a.tot > c.tot end)
+			local lines = {
+				string.format("总流量: %s (入站 ↓%s / 出站 ↑%s)", fmt_bytes_short(tot), fmt_bytes_short(dd + pd), fmt_bytes_short(du + pu)),
+				string.format("直连: %s (%d%%) · 代理: %s (%d%%)", fmt_bytes_short(dir), d_pct, fmt_bytes_short(prx), p_pct),
+				string.format("WAN 基准: ↓%s / ↑%s", fmt_bytes_short(b.wrx or 0), fmt_bytes_short(b.wtx or 0)),
+			}
+			local topn = tonumber(cfg.report_top) or 3
+			for i = 1, math.min(topn, #ranked) do
+				local r = ranked[i]
+				lines[#lines + 1] = string.format("#%d %s (%s): %s [↓%s ↑%s]", i, r.name, r.ip, fmt_bytes_short(r.tot), fmt_bytes_short(r.dn), fmt_bytes_short(r.up))
+			end
+			pcall(D.notify_event, "daily_report", "每日流量日报 (" .. yday .. ")", table.concat(lines, "\n"))
+		end
+		st.last_report_day = today
+		dirty = true
+	end
+
+	-- 4) 系统资源水位 & 新 OOM 告警
+	local ct_count = read_num("/proc/sys/net/netfilter/nf_conntrack_count") or 0
+	local ct_max = read_num("/proc/sys/net/netfilter/nf_conntrack_max") or 262144
+	local ct_pct = ct_max > 0 and (ct_count * 100 / ct_max) or 0
+	local m_avail_mb = 0
+	local mf = io.open("/proc/meminfo", "r")
+	if mf then
+		for line in mf:lines() do
+			local a = line:match("^MemAvailable:%s+(%d+)")
+			if a then m_avail_mb = math.floor((tonumber(a) or 0) / 1024); break end
+		end
+		mf:close()
+	end
+	local oom_last = (sys.exec("dmesg 2>/dev/null | grep -i 'Killed process' | tail -n 1") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local oom_new = false
+	if st.last_oom == nil then
+		st.last_oom = oom_last
+		dirty = true
+	elseif cfg.oom_enabled ~= false and oom_last ~= "" and oom_last ~= st.last_oom then
+		oom_new = true
+		st.last_oom = oom_last
+		dirty = true
+	end
+	local ct_thr = tonumber(cfg.ct_pct) or 80
+	local mem_thr = tonumber(cfg.mem_avail_mb) or 200
+	local sys_cd = (tonumber(cfg.sys_cooldown_min) or 30) * 60
+	local sys_issues = {}
+	if ct_pct >= ct_thr then sys_issues[#sys_issues + 1] = string.format("Conntrack 占用 %.1f%% (%d/%d ≥ %d%%)", ct_pct, ct_count, ct_max, ct_thr) end
+	if m_avail_mb > 0 and m_avail_mb < mem_thr then sys_issues[#sys_issues + 1] = string.format("可用内存仅 %d MB (< %d MB)", m_avail_mb, mem_thr) end
+	if oom_new then sys_issues[#sys_issues + 1] = "检测到新的 OOM kill: " .. oom_last:sub(1, 120) end
+	if #sys_issues > 0 and (oom_new or (now - (tonumber(st.last_sys_at) or 0)) >= sys_cd) then
+		st.last_sys_at = now
+		dirty = true
+		pcall(D.notify_event, "sys_alert", "路由器系统资源告警", table.concat(sys_issues, "\n"))
+	end
+
+	-- 5) QoSmate 异常 / 1:11 实时队列新增丢包
+	local qos_ok = (sys.exec("tc qdisc show dev pppoe-wan 2>/dev/null | grep -q hfsc && echo active || true") or ""):match("active") ~= nil
+	local rt_up_d, rt_dn_d = 0, 0
+	if qos_ok then
+		for _, c in ipairs(parse_tc_dir("pppoe-wan", "up")) do if c.id == "1:11" then rt_up_d = c.drops or 0 end end
+		for _, c in ipairs(parse_tc_dir("ifb-pppoe-wan", "down")) do if c.id == "1:11" then rt_dn_d = c.drops or 0 end end
+	end
+	local qos_drop_thr = tonumber(cfg.qos_rt_drop_min) or 1
+	local qos_cd = (tonumber(cfg.qos_cooldown_min) or 30) * 60
+	local qos_issues = {}
+	if not qos_ok and cfg.qos_check_down ~= false then
+		qos_issues[#qos_issues + 1] = "pppoe-wan 未检测到 HFSC 队列，QoSmate 可能已停止"
+	elseif qos_ok and (st.last_rt_drops_up == nil or st.last_rt_drops_dn == nil) then
+		st.last_rt_drops_up, st.last_rt_drops_dn = rt_up_d, rt_dn_d
+		dirty = true
+	elseif qos_ok then
+		local du_d = rt_up_d - (tonumber(st.last_rt_drops_up) or 0)
+		local dd_d = rt_dn_d - (tonumber(st.last_rt_drops_dn) or 0)
+		if du_d >= qos_drop_thr then qos_issues[#qos_issues + 1] = string.format("上行 1:11 (EF 实时队列) 新增丢包 %d (阈值 %d)", du_d, qos_drop_thr) end
+		if dd_d >= qos_drop_thr then qos_issues[#qos_issues + 1] = string.format("下行 1:11 (EF 实时队列) 新增丢包 %d (阈值 %d)", dd_d, qos_drop_thr) end
+		if du_d ~= 0 or dd_d ~= 0 then
+			st.last_rt_drops_up, st.last_rt_drops_dn = rt_up_d, rt_dn_d
+			dirty = true
+		end
+	end
+	if #qos_issues > 0 and (now - (tonumber(st.last_qos_at) or 0)) >= qos_cd then
+		st.last_qos_at = now
+		dirty = true
+		pcall(D.notify_event, "qos_alert", "QoSmate 队列异常告警", table.concat(qos_issues, "\n"))
+	end
+
+	if dirty then save_json(ALERT_STATE, st) end
+end
+
+function M.syshealth()
+	local ct_count = read_num("/proc/sys/net/netfilter/nf_conntrack_count") or 0
+	local ct_max = read_num("/proc/sys/net/netfilter/nf_conntrack_max") or 262144
+	local ct_drop, ct_early, ct_insfail = 0, 0, 0
+	local sf = io.open("/proc/net/stat/nf_conntrack", "r")
+	if sf then
+		local first = true
+		for line in sf:lines() do
+			if first then first = false
+			else
+				local f = {}
+				for tok in line:gmatch("%S+") do f[#f + 1] = tonumber(tok, 16) or 0 end
+				ct_insfail = ct_insfail + (f[10] or 0)
+				ct_drop = ct_drop + (f[11] or 0)
+				ct_early = ct_early + (f[12] or 0)
+			end
+		end
+		sf:close()
+	end
+
+	local m_tot, m_avail = 0, 0
+	local mf = io.open("/proc/meminfo", "r")
+	if mf then
+		for line in mf:lines() do
+			local v = line:match("^MemTotal:%s+(%d+)")
+			if v then m_tot = tonumber(v) or 0 end
+			local a = line:match("^MemAvailable:%s+(%d+)")
+			if a then m_avail = tonumber(a) or 0 end
+		end
+		mf:close()
+	end
+	local m_used = math.max(0, m_tot - m_avail)
+
+	local la = D.read_all("/proc/loadavg") or "0 0 0"
+	local l1, l5, l15 = la:match("^(%S+)%s+(%S+)%s+(%S+)")
+	local up_s = tonumber((D.read_all("/proc/uptime") or "0"):match("^(%d+)")) or 0
+
+	local oom_out = sys.exec("dmesg 2>/dev/null | grep -i 'Killed process' | tail -n 5") or ""
+	local oom_cnt, oom_last = 0, ""
+	for line in oom_out:gmatch("[^\n]+") do
+		oom_cnt = oom_cnt + 1
+		oom_last = line:sub(1, 140)
+	end
+
+	local function svc(id, label, check_cmd)
+		local p = (sys.exec(check_cmd .. " 2>/dev/null") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		return { id = id, label = label, ok = (p ~= ""), detail = (p ~= "" and p or "stopped") }
+	end
+	local qos_ok = (sys.exec("tc qdisc show dev pppoe-wan 2>/dev/null | grep -q hfsc && echo active || true") or ""):match("active") ~= nil
+	local services = {
+		svc("honk", "Honk Core", "pidof honk-core"),
+		{ id = "qosmate", label = "QoSmate (HFSC+CAKE)", ok = qos_ok, detail = qos_ok and "active" or "inactive" },
+		svc("wghome", "WireGuard (sing-box)", "pgrep -f 'wg-home/config.json' | head -n1"),
+		svc("lucky", "Lucky", "pidof lucky"),
+		svc("dnsmasq", "Dnsmasq", "pidof dnsmasq"),
+		svc("lgwatch", "LAN Guard Watcher", "head -n1 /var/run/languard-watch.pid 2>/dev/null"),
+	}
+
+	return {
+		success = true,
+		ts = os.time(),
+		conntrack = {
+			count = ct_count,
+			max = ct_max,
+			pct = ct_max > 0 and math.floor(ct_count * 1000 / ct_max) / 10 or 0,
+			drop = ct_drop,
+			early_drop = ct_early,
+			insert_failed = ct_insfail,
+		},
+		memory = {
+			total_kb = m_tot,
+			avail_kb = m_avail,
+			used_kb = m_used,
+			pct = m_tot > 0 and math.floor(m_used * 1000 / m_tot) / 10 or 0,
+		},
+		system = {
+			load1 = l1 or "0", load5 = l5 or "0", load15 = l15 or "0",
+			uptime_s = up_s,
+			oom_count = oom_cnt,
+			oom_last = oom_last,
+		},
+		services = services,
+		qos = {
+			active = qos_ok,
+			up = parse_tc_dir("pppoe-wan", "up"),
+			down = parse_tc_dir("ifb-pppoe-wan", "down"),
+		},
+	}
+end
+
+-- ---- RPC: 一键 Fullcone STUN 自检 ----
+function M.stuncheck()
+	local py = [[
+import socket, struct, os, json
+
+servers = [
+    ("stun.chat.bilibili.com", 3478, "CN"),
+    ("stun.hitv.com", 3478, "CN"),
+    ("stun.miwifi.com", 3478, "CN"),
+    ("stun.voipbuster.com", 3478, "INTL"),
+    ("stun.easyvoip.com", 3478, "INTL"),
+    ("stun.l.google.com", 19302, "INTL"),
+]
+
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.settimeout(2.2)
+sock.bind(("0.0.0.0", 0))
+local_port = sock.getsockname()[1]
+
+results = []
+ports = set()
+ips = set()
+
+for host, port, region in servers:
+    rec = {"server": f"{host}:{port}", "region": region, "ok": False, "mapped": "", "ip": "", "port": 0, "error": ""}
+    try:
+        txid = os.urandom(12)
+        req = struct.pack("!HHI12s", 0x0001, 0, 0x2112A442, txid)
+        addr = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
+        sock.sendto(req, addr)
+        data, _ = sock.recvfrom(2048)
+        if len(data) >= 20:
+            off = 20
+            while off + 4 <= len(data):
+                atype, alen = struct.unpack("!HH", data[off:off+4])
+                val = data[off+4:off+4+alen]
+                if atype == 0x0020 and alen >= 8 and val[1] == 0x01:
+                    mp = struct.unpack("!H", val[2:4])[0] ^ 0x2112
+                    mip = socket.inet_ntoa(bytes(b ^ c for b, c in zip(val[4:8], struct.pack("!I", 0x2112A442))))
+                    rec.update(ok=True, mapped=f"{mip}:{mp}", ip=mip, port=mp)
+                    ports.add(mp); ips.add(mip)
+                    break
+                elif atype == 0x0001 and alen >= 8 and val[1] == 0x01:
+                    mp = struct.unpack("!H", val[2:4])[0]
+                    mip = socket.inet_ntoa(val[4:8])
+                    rec.update(ok=True, mapped=f"{mip}:{mp}", ip=mip, port=mp)
+                    ports.add(mp); ips.add(mip)
+                    break
+                off += 4 + ((alen + 3) & ~3)
+            if not rec["ok"]:
+                rec["error"] = "no mapped addr"
+    except Exception as e:
+        rec["error"] = str(e)[:60]
+    results.append(rec)
+
+sock.close()
+ok_cnt = sum(1 for r in results if r["ok"])
+fullcone = (ok_cnt >= 2 and len(ports) == 1 and len(ips) == 1)
+if ok_cnt < 2:
+    verdict = "inconclusive"
+elif fullcone:
+    verdict = "EIM / Fullcone consistent"
+else:
+    verdict = f"Symmetric / divergent ({len(ports)} ports)"
+
+print(json.dumps({
+    "success": True,
+    "local_port": local_port,
+    "ok": ok_cnt >= 2,
+    "fullcone": fullcone,
+    "verdict": verdict,
+    "unique_ports": len(ports),
+    "unique_ips": len(ips),
+    "results": results,
+}))
+]]
+	local tmp = "/tmp/lg-stun.py"
+	local out_f = "/tmp/lg-stun.out"
+	local f = io.open(tmp, "w")
+	if not f then return D.err("cannot write stun probe") end
+	f:write(py)
+	f:close()
+	os.remove(out_f)
+	os.execute("python3 " .. tmp .. " > " .. out_f .. " 2>/dev/null")
+	local rf = io.open(out_f, "r")
+	local raw = rf and rf:read("*a") or ""
+	if rf then rf:close() end
+	os.remove(tmp)
+	os.remove(out_f)
+	local ok, doc = pcall(jsonc.parse, raw)
+	if ok and type(doc) == "table" then return doc end
+	return D.err("stun probe failed")
+end
+
+function M.setup(deps)
+	D = deps or {}
+end
+
+return M

@@ -1,7 +1,7 @@
 #!/usr/bin/env lua
 -- luci.languard: LAN client block/unblock manager (rpcd plugin)
 -- State: /etc/languard/blocked.json
--- Rules: /usr/share/nftables.d/ruleset-post/90-languard.nft (regenerated on every change)
+-- Rules: /etc/nftables.d/90-languard.nft (regenerated on every change)
 
 local jsonc = require "luci.jsonc"
 local fs = require "nixio.fs"
@@ -40,10 +40,6 @@ local NOTIFY_TMP = "/tmp/languard-notify.json"
 local LOG_FILE = STATE_DIR .. "/login.log"
 local LOG_MAX = 5000
 local AUTOCFG_FILE = STATE_DIR .. "/auto.json"
--- SOCKS5 代理的配置。以前硬编码在 init 脚本里,
--- 密码对任何能读文件的人都可见;改存这里(600)并在界面上管理。
-local SOCKS_FILE = STATE_DIR .. "/socks.json"
-local SOCKS_INIT = "/etc/init.d/languard-socks"
 -- legacy data from luci-app-watchdog, imported once then ignored
 local WD_BLACKLIST = "/usr/share/watchdog/api/ip_blacklist"
 local RULE_FILE = "/usr/share/nftables.d/ruleset-post/90-languard.nft"
@@ -126,6 +122,20 @@ load_ports = devm.load_ports
 load_sched = devm.load_sched
 load_aliases = devm.load_aliases
 load_panic = devm.load_panic
+
+-- wg-home(sing-box WireGuard 端点)的所有者。部署常量在这里注入:
+-- 端点域名与内网段是这台路由器的事实,换机器要改的是这一处。
+wgm = require "languard.wg"
+wgm.setup({
+	conf = "/etc/wg-home/config.json",
+	peers_file = STATE_DIR .. "/wg-peers.json",
+	init = "/etc/init.d/wg-home",
+	rcdir = "/etc/rc.d",
+	endpoint_host = "wrt.ofchar.online",
+	lan_dns = "192.168.1.5",
+	lan_subnet = "192.168.1.0/24",
+	server_public_key = "9e4AFizd6WSi+u7Kj0kzobiZppgONQNCi2SaL+1QmWw=",
+})
 
 
 
@@ -492,6 +502,7 @@ function methods.ipv6set(on_v)
 		         "uci set dhcp.lan.dhcpv6=server && " ..
 		         "uci set dhcp.lan.ndp=disabled && " ..
 		         "uci set dhcp.lan.ra_default=1 && " ..
+		         "uci set dhcp.@dnsmasq[0].filter_aaaa=0 && " ..
 		         "uci commit dhcp")
 		local f = io.open(sysctl_file, "w")
 		if f then
@@ -507,6 +518,7 @@ function methods.ipv6set(on_v)
 		sys.call("uci set dhcp.lan.ra=disabled && " ..
 		         "uci set dhcp.lan.dhcpv6=disabled && " ..
 		         "uci set dhcp.lan.ndp=disabled && " ..
+		         "uci set dhcp.@dnsmasq[0].filter_aaaa=1 && " ..
 		         "uci -q delete dhcp.lan.ra_default; uci commit dhcp")
 		local f = io.open(sysctl_file, "w")
 		if f then
@@ -890,6 +902,19 @@ end
 -- dominated everything. It is only ever written by this process, so a copy
 -- cached until the next save is always correct.
 local _apps_cache
+local IDX = {}
+
+IDX.dedup_sigs = function(sigs)
+	local seen, clean = {}, {}
+	for _, sg in ipairs(sigs or {}) do
+		local k = (sg.host or "") .. "|" .. (sg.proto or "") .. "|" .. (sg.dport or "") .. "|" .. (sg.dict or "") .. "|" .. (sg.ip or "")
+		if not seen[k] then
+			seen[k] = true
+			clean[#clean + 1] = sg
+		end
+	end
+	return clean
+end
 
 load_apps = function()
 	if _apps_cache then return _apps_cache end
@@ -904,6 +929,7 @@ load_apps = function()
 		local k = (a.name or ""):lower()
 		local m = byname[k]
 		if not m then
+			a.sigs = IDX.dedup_sigs(a.sigs)
 			byname[k] = a
 			uniq[#uniq + 1] = a
 		else
@@ -911,6 +937,7 @@ load_apps = function()
 				m.name, m.class, m.feed = a.name, a.class or m.class, a.feed
 			end
 			for _, sig in ipairs(a.sigs or {}) do m.sigs[#m.sigs + 1] = sig end
+			m.sigs = IDX.dedup_sigs(m.sigs)
 		end
 	end
 	d.apps = uniq
@@ -919,6 +946,11 @@ load_apps = function()
 end
 
 save_apps = function(d)
+	for _, a in ipairs(d.apps or {}) do
+		if type(a.sigs) == "table" and #a.sigs > 1 then
+			a.sigs = IDX.dedup_sigs(a.sigs)
+		end
+	end
 	_apps_cache = d
 	return save_json_map(APPS_FILE, d)
 end
@@ -973,8 +1005,7 @@ end
 -- thousand flows. Domains are therefore indexed by suffix, so a hostname is
 -- answered in a handful of lookups instead of a full scan. Signatures that
 -- are not plain domains (substrings, wildcards, ports) stay in short lists.
--- Lua 5.1 allows 200 locals per chunk, so the index lives in one table
-local IDX = {}
+-- Lua 5.1 allows 200 locals per chunk, so the index lives in one table (declared above load_apps)
 
 -- 谁在什么时候因为什么被封/解封。没有这个,事后只能靠猜。
 IDX.audit = function(kind, mac, ip, note)
@@ -1217,6 +1248,7 @@ end
 
 local function honk_poll(now)
 	local doc = honk_get("/api/v1/connections?limit=1000&detail=full")
+	if IDX.traffic then pcall(IDX.traffic.poll, now, doc) end
 	if not doc then return 0 end
 
 	local prev = load_json_map(HONK_SEEN, function() return {} end)
@@ -1615,7 +1647,7 @@ end
 -- Lan Guard 不再触碰 tc 队列或 meta priority,全部流控交由 QoSmate 独占:
 -- 1) Lan Guard 挂在 postrouting -160,紧贴在 QoSmate (postrouting -150) 之前,
 --    只负责按应用/游戏端口/honk 分组写入 IP DSCP 标签。
--- 2) QoSmate 随后把 DSCP 映射为 HFSC 队列(1:11~1:15),
+-- 2) QoSmate 随后把 DSCP 映射为 HFSC 队列(1:11 实时 / 1:13 默认 / 1:15 批量),
 --    写入 conntrack mark 供下行 ifb-pppoe-wan 还原优先级,并在出 WAN 前洗标。
 local TAG_DSCP = {
 	realtime = "ef",    -- -> QoSmate 1:11 (上下行实时/游戏队列)
@@ -1760,7 +1792,7 @@ local function render_game_qos()
 		end
 	end
 
-	-- honk 分组 → DSCP 标签。目标地址按组聚合后写成 daddr 集合。
+	-- honk 分组 → 队列档位。目标地址按组聚合后写成 daddr 集合。
 	local targets = honk_group_targets()
 	local by_tier = {}
 	for grp, set in pairs(targets) do
@@ -2010,13 +2042,6 @@ function methods.probeurl(host)
 
 	local direct_code = sys.exec("curl -s -m 4 -o /dev/null -w '%{http_code}' https://" .. shq(clean) .. " 2>/dev/null")
 	local proxy_code = "n/a"
-	local sd = load_json_map(SOCKS_FILE, function() return nil end)
-	if sd and sd.password then
-		proxy_code = sys.exec("curl -s -m 6 -o /dev/null -w '%{http_code}' -U " ..
-			shq((sd.user or "char") .. ":" .. sd.password) ..
-			" -x http://127.0.0.1:" .. tostring(sd.port or 8893) ..
-			" https://" .. shq(clean) .. " 2>/dev/null")
-	end
 
 	return ok({
 		host = clean,
@@ -2595,8 +2620,6 @@ local CONFIG_FILES = {
 	domains = DOMAIN_FILE, known_devices = KNOWN_FILE, panic = PANIC_FILE,
 	tick = STATE_DIR .. "/tick.json", aliases = ALIAS_FILE,
 	fingerprint = FINGERPRINT_FILE,
-	-- 入站代理的账号密码:不带走的话恢复后又会退回默认值
-	socks = SOCKS_FILE,
 }
 -- 备份与恢复
 sysm = require "languard.system"
@@ -2625,7 +2648,7 @@ methods.importfile = sysm.importfile
 ntfm = require "languard.notify"
 ntfm.setup({
 	notify_file = NOTIFY_FILE, notify_tmp = NOTIFY_TMP, state_dir = STATE_DIR,
-	events = { "auto_block", "new_device", "expire", "final_fallback", "dep_down", "dep_up" },
+	events = { "auto_block", "new_device", "expire", "final_fallback", "dep_down", "dep_up", "daily_report", "sys_alert", "qos_alert" },
 	shq = function(v) return shq(v) end,
 })
 notify_event = function(e, t, b) return ntfm.event(e, t, b) end
@@ -2723,6 +2746,31 @@ for _, name in ipairs({ "applist","appstats","appreset","appimport","siglist","s
                         "sigdel","appdel","qoslist","qosadd","qosdel",
                         "sample_start","sample_stop","sample_result","sample_save" }) do
 	methods[name] = appm[name]
+end
+
+-- 双源精确流量统计 / 分时限速 / 连接数保护 / 健康与 STUN 自检
+do
+	local ok_tr, trm = pcall(require, "languard.traffic")
+	if ok_tr and trm then
+		trm.setup({
+			lan_prefix = function() return lan_prefix() end,
+			collect_devices = function() return collect_devices() end,
+			notify_event = function(...) return notify_event(...) end,
+			read_all = function(p) return read_all(p) end,
+			ok = function(t) return ok(t) end,
+			err = function(m) return err(m) end,
+		})
+		IDX.traffic = trm
+		methods.trafficlive = trm.trafficlive
+		methods.trafficreset = trm.trafficreset
+		methods.limitlist   = trm.limitlist
+		methods.limitset    = trm.limitset
+		methods.limitdel    = trm.limitdel
+		methods.syshealth   = trm.syshealth
+		methods.alertcfgget = trm.alertcfgget
+		methods.alertcfgset = trm.alertcfgset
+		methods.stuncheck   = trm.stuncheck
+	end
 end
 
 
@@ -3055,17 +3103,10 @@ local function ip_counters()
 			for _, e in ipairs(rule.expr) do
 				if e.counter then
 					local k = rule.comment
-					local addr = k:match("^languard%-ip6?:(.+)$")
 					local c = map[k] or { packets = 0, bytes = 0 }
 					c.packets = c.packets + (e.counter.packets or 0)
 					c.bytes = c.bytes + (e.counter.bytes or 0)
 					map[k] = c
-					if addr then
-						local d = map[addr] or { packets = 0, bytes = 0 }
-						d.packets = d.packets + (e.counter.packets or 0)
-						d.bytes = d.bytes + (e.counter.bytes or 0)
-						map[addr] = d
-					end
 				end
 			end
 		end
@@ -3081,10 +3122,7 @@ local function ip_counters()
 						addr = tostring(el.val.prefix.addr) .. "/" .. tostring(el.val.prefix.len)
 					end
 					if addr then
-						local d = map[addr] or { packets = 0, bytes = 0 }
-						d.packets = d.packets + (el.counter.packets or 0)
-						d.bytes = d.bytes + (el.counter.bytes or 0)
-						map[addr] = d
+						map[addr] = { packets = el.counter.packets or 0, bytes = el.counter.bytes or 0 }
 					end
 				end
 			end
@@ -3726,412 +3764,6 @@ local function lan_ip()
 	return out:match("inet%s+(%d+%.%d+%.%d+%.%d+)")
 end
 
--- ---- SOCKS5 代理 ----------------------------------------------------
--- !! 临时代码。honk 计划后续加入入站(server)支持;一旦它提供了
--- !! socks/http 入站,这一整块(socks* 函数、methods.socks*、LuCI 的
--- !! SOCKS5 页、sing-box 依赖)都应该删掉,改用 honk 的原生配置。
--- !! 保留的原因只是 honk 现在没有这个能力,而用户需要从外网连回家。
---
--- 一个独立的入站代理,和 honk 没有关系:honk 是透明网关,它自己没有
--- 也不需要一个 socks 监听器。这里用 sing-box 的 mixed 入站,同一个端口
--- 同时接受 SOCKS5 和 HTTP CONNECT,共用一套账号密码。
---
--- 可选 TLS:手机上的浏览器/系统代理多数不支持裸 SOCKS5,而 HTTPS 代理
--- 能被系统直接认。用自签证书,所以首次连接要在客户端信任一次。
---
--- 它接受的流量按普通本机出站走,所以会经过 honk 的路由策略 - 但那是
--- honk 处理"这台路由器发出的流量"的常规行为,不是这个服务的组成部分。
-
-local SOCKS_DIR = STATE_DIR .. "/tls"
-local SOCKS_CRT = SOCKS_DIR .. "/socks.crt"
-local SOCKS_KEY = SOCKS_DIR .. "/socks.key"
-local SOCKS_CONF = "/etc/sing-box/languard-in.json"
-local SOCKS_BIN = "/usr/bin/sing-box"
-
-local function load_socks()
-	local d = load_json_map(SOCKS_FILE, function() return nil end)
-	if type(d) ~= "table" then
-		-- 首次运行一律关闭。默认开着 + WAN 转发 + 源码里能查到的密码,
-		-- 等于给任何读过这个仓库的人留一个开放代理。
-		d = { enabled = false, port = 8893, user = "languard",
-		      password = "", listen = "0.0.0.0", fwd = false,
-		      tls = true, tlsport = 8894 }
-	end
-	if d.port == nil then d.port = 8893 end
-	if d.user == nil then d.user = "languard" end
-	if d.password == nil then d.password = "" end
-	if d.listen == nil then d.listen = "0.0.0.0" end
-	if d.fwd == nil then d.fwd = true end
-	if d.enabled == nil then d.enabled = false end
-	if d.tls == nil then d.tls = true end
-	if d.tlsport == nil then d.tlsport = 8894 end
-	return d
-end
-
-local function save_socks(d)
-	fs.mkdirr(STATE_DIR)
-	local f = io.open(SOCKS_FILE, "w")
-	if not f then return false end
-	f:write(jsonc.stringify(d))
-	f:close()
-	-- 里面有密码:只有 root 能读
-	if fs.chmod then fs.chmod(SOCKS_FILE, "0600") end
-	return true
-end
-
--- 把配置写进 init 脚本。procd 只接受 argv,读不了 JSON,
--- 所以这里生成一个最小脚本,参数从状态文件读出来。
--- JSON 字符串转义。用户名密码会进 sing-box 配置,里面有引号和反斜杠
--- 都是合法的,不转义就会破坏 JSON。
-local function json_str(v)
-	return '"' .. tostring(v):gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('[%c]', '') .. '"'
-end
-
--- 生成 sing-box 配置。mixed 入站一个端口同时吃 SOCKS5 和 HTTP CONNECT,
--- 共用同一套凭据。TLS 打开时它就是 HTTPS 代理,手机系统代理能直接认。
--- 两个 inbound,同一套凭据:
---   d.port      裸 mixed(SOCKS5 + HTTP CONNECT),给 Loon 这类客户端
---   d.tlsport   TLS 包住的 mixed,就是 HTTPS 代理,给手机系统代理/浏览器
--- 不能合并成一个端口:TLS 在传输层包住整个会话,裸 SOCKS5 握手就没有
--- 明文入口了,两者无法共存于同一端口。
-local function render_socks_conf(d)
-	local ins = {}
-	ins[#ins + 1] = string.format([[
-    {
-      "type": "mixed",
-      "tag": "plain",
-      "listen": %s,
-      "listen_port": %d,
-      "users": [ { "username": %s, "password": %s } ]
-    }]], json_str(d.listen), d.port, json_str(d.user), json_str(d.password))
-	if d.tls then
-		ins[#ins + 1] = string.format([[
-    {
-      "type": "mixed",
-      "tag": "tls",
-      "listen": %s,
-      "listen_port": %d,
-      "tls": {
-        "enabled": true,
-        "certificate_path": %s,
-        "key_path": %s
-      },
-      "users": [ { "username": %s, "password": %s } ]
-    }]], json_str(d.listen), d.tlsport,
-			json_str(SOCKS_CRT), json_str(SOCKS_KEY),
-			json_str(d.user), json_str(d.password))
-	end
-	local body = string.format([[
-{
-  "log": { "level": "warn" },
-  "inbounds": [
-%s
-  ],
-  "outbounds": [ { "type": "direct", "tag": "direct" } ]
-}
-]], table.concat(ins, ",\n"))
-	fs.mkdirr("/etc/sing-box")
-	local f = io.open(SOCKS_CONF, "w")
-	if not f then return false end
-	f:write(body)
-	f:close()
-	if fs.chmod then fs.chmod(SOCKS_CONF, "0600") end
-	return true
-end
-
--- procd 只接受 argv,所以仍然生成一个极小的 init 脚本去跑 sing-box。
-local function render_socks_init(d)
-	local body = string.format([[
-#!/bin/sh /etc/rc.common
-# 由 luci.languard 生成。改配置请用 LAN Guard 界面,别手改这个文件:
-# 下一次保存会覆盖它。
-START=95
-STOP=10
-USE_PROCD=1
-
-start_service() {
-	procd_open_instance
-	procd_set_param command %s run -c %s
-	procd_set_param respawn
-	procd_close_instance
-}
-]], SOCKS_BIN, SOCKS_CONF)
-	fs.mkdirr("/etc/init.d")
-	local f = io.open(SOCKS_INIT, "w")
-	if not f then return false end
-	f:write(body)
-	f:close()
-	if fs.chmod then fs.chmod(SOCKS_INIT, "0755") end
-	return true
-end
-
--- fw4 的 DNAT 规则。派生自上面的端口,所以端口一改转发跟着改。
-local function socks_fwd_name() return "languard-socks" end
-
-local function apply_socks_fwd(d)
-	local name = socks_fwd_name()
-	-- 先清掉旧的:改了端口之后旧规则会指向一个没人监听的端口。
-	-- 删掉后索引会前移,所以从大到小删,否则会漏掉后面的条目。
-	-- 也清掉改名前的旧名字,不然升级后两条规则会同时存在。
-	local out = sys.exec("uci show firewall 2>/dev/null") or ""
-	-- 只删自己写的。之前还列了两个历史名字,但它们从未存在过,
-	-- 留着只会误删别人恰好同名的规则。
-	local names = { [name] = true }
-	local idxs = {}
-	for idx, nm in out:gmatch("firewall%.@redirect%[(%d+)%]%.name='([^']*)'") do
-		if names[nm] then idxs[#idxs + 1] = tonumber(idx) end
-	end
-	table.sort(idxs, function(a, b) return a > b end)
-	for _, idx in ipairs(idxs) do
-		sys.call("uci delete firewall.@redirect[" .. idx .. "] 2>/dev/null")
-	end
-	if not d.enabled or not d.fwd then
-		sys.call("uci commit firewall 2>/dev/null")
-		sys.call("(fw4 reload >/dev/null 2>&1 &) 2>/dev/null")
-		return true
-	end
-	-- 每个监听端口一条 DNAT。dest_ip 必须指向 LAN 地址:route_localnet
-	-- 默认是 0,内核会直接丢掉 DNAT 到 127.0.0.1 的包,客户端只看到 timeout。
-	local lan = lan_ip() or "192.168.1.1"
-	local ports = { d.port }
-	if d.tls then ports[#ports + 1] = d.tlsport end
-	for _, p in ipairs(ports) do
-		sys.call(string.format(
-			"uci add firewall redirect >/dev/null 2>&1; " ..
-			"uci set firewall.@redirect[-1].name=%s; " ..
-			"uci set firewall.@redirect[-1].target='DNAT'; " ..
-			"uci set firewall.@redirect[-1].proto='tcp'; " ..
-			"uci set firewall.@redirect[-1].src='wan'; " ..
-			"uci set firewall.@redirect[-1].src_dport='%d'; " ..
-			"uci set firewall.@redirect[-1].dest_ip=%s; " ..
-			"uci set firewall.@redirect[-1].dest_port='%d'; " ..
-			"uci commit firewall",
-			shq(name), p, shq(lan), p))
-	end
-	-- fw4 reload 要几秒,而 rpcd 的调用超时是 30 秒。放后台跑,
-	-- 否则一次保存就会让界面收到 "No response"。
-	sys.call("(fw4 reload >/dev/null 2>&1 &) 2>/dev/null")
-	return true
-end
-
-local function socks_listening(port)
-	local out = sys.exec("netstat -ln 2>/dev/null") or ""
-	for line in out:gmatch("[^\n]+") do
-		if line:find(":" .. tostring(port) .. " ", 1, true) and line:find("LISTEN", 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
--- 端口在监听就是活的。pidof 在重启瞬间会漏(procd 还没 exec 完),
--- 而端口一旦 bind 成功就说明进程已经起来了。
--- wait 只给"刚 start 完"的路径用。socksget 是 GET 语义,不能为了等
--- 一个没起来的服务把整个页面卡三四秒。
-local function socks_running(port, wait)
-	if port then
-		if socks_listening(port) then return true end
-		if not wait then return false end
-		for _ = 1, 15 do
-			sys.call("sleep 0.2")
-			if socks_listening(port) then return true end
-		end
-		return false
-	end
-	local out = sys.exec("pidof sing-box 2>/dev/null") or ""
-	return trim(out) ~= ""
-end
-
-
-local function socks_restart(d)
-	sys.call("/etc/init.d/languard-socks stop >/dev/null 2>&1")
-	-- procd 的 stop 是异步的:端口没释放就 start 会撞 EADDRINUSE,
-	-- 进程立刻退出、respawn 也救不回来。等到端口真的空出来。
-	for _ = 1, 25 do
-		if not socks_listening(d.port) then break end
-		sys.call("sleep 0.2")
-	end
-	if d.enabled then
-		-- 生成的脚本第一次出现时没有 rc.d 链接,不开机就不会自启
-		sys.call("/etc/init.d/languard-socks enable >/dev/null 2>&1")
-		sys.call("/etc/init.d/languard-socks start >/dev/null 2>&1")
-	else
-		sys.call("/etc/init.d/languard-socks disable >/dev/null 2>&1")
-	end
-	return true
-end
-
--- TLS 开着但没有证书时 sing-box 会直接退出,而 procd 重试几次就放弃,
--- 界面上只会显示"没在跑"。所以 apply 前先把证书补上。
-local function socks_ensure_cert(d)
-	if not d.tls then return true end
-	if fs.access(SOCKS_CRT) and fs.access(SOCKS_KEY) then return true end
-	-- 避免依赖 methods 表(它在文件后半才填充),直接内联生成
-	local ip = sys.exec("ip -4 addr show dev pppoe-wan 2>/dev/null") or ""
-	ip = ip:match("inet%s+(%d+%.%d+%.%d+%.%d+)") or ""
-	if ip == "" then return false end
-	fs.mkdirr(SOCKS_DIR)
-	local san = "IP:" .. ip
-	local lan = lan_ip() or ""
-	if lan ~= "" then san = san .. ",IP:" .. lan end
-	san = san .. ",DNS:localhost"
-	local cmd = string.format(
-		"openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes " ..
-		"-keyout %s -out %s -subj '/CN=languard-socks' " ..
-		"-addext 'subjectAltName=%s' >/dev/null 2>&1",
-		shq(SOCKS_KEY), shq(SOCKS_CRT), san)
-	if sys.call(cmd) ~= 0 then return false end
-	sys.call("chmod 600 " .. shq(SOCKS_KEY))
-	return true
-end
-
-local function socks_apply(d)
-	-- 证书缺失时先关掉 TLS,而不是让 sing-box 起不来
-	if not socks_ensure_cert(d) then
-		d.tls = false
-	end
-	local ok_conf = render_socks_conf(d)
-	local ok_init = render_socks_init(d)
-	if not ok_conf or not ok_init then return false end
-	apply_socks_fwd(d)
-	socks_restart(d)
-	return true
-end
-
-function methods.socksget()
-	local d = load_socks()
-	-- 密码不下发到浏览器,只给一个"已设置"的标记
-	local has_pw = d.password ~= nil and d.password ~= ""
-	local fwd = false
-	local out = sys.exec("uci show firewall 2>/dev/null") or ""
-	if out:find("name='" .. socks_fwd_name() .. "'", 1, true) then fwd = true end
-	return { success = true, running = true,
-	         enabled = d.enabled, port = d.port, user = d.user,
-	         has_password = has_pw, listen = d.listen, fwd = fwd, tls = d.tls,
-	         tlsport = d.tlsport,
-	         active = socks_running(d.port, false), listening = socks_listening(d.port) }
-end
-
-function methods.socksset(enabled, port, user, password, listen, fwd, tls, tlsport)
-	local d = load_socks()
-	local function flag(v)
-		if v == nil or v == "" then return nil end
-		return v == true or v == "1" or v == 1 or v == "true"
-	end
-	local f
-	f = flag(enabled); if f ~= nil then d.enabled = f end
-	f = flag(fwd);     if f ~= nil then d.fwd = f end
-	f = flag(tls);     if f ~= nil then d.tls = f end
-	local want_tlsport = tonumber(tlsport)
-	if want_tlsport and (want_tlsport < 1 or want_tlsport > 65535) then
-		return err("HTTPS port out of range")
-	end
-	port = tonumber(port)
-	if port and port >= 1 and port <= 65535 then d.port = port end
-	if type(user) == "string" and user ~= "" and #user <= 64 then d.user = user end
-	if type(password) == "string" and password ~= "" then
-		if #password < 8 then
-			return err("password must be at least 8 characters")
-		end
-		if #password > 128 then
-			return err("password too long")
-		end
-		d.password = password
-	end
-	if type(listen) == "string" and listen ~= "" then d.listen = listen end
-	if want_tlsport then d.tlsport = want_tlsport end
-	-- 两个监听端口不能相同:同一地址同一端口 bind 两次,第二个会失败,
-	-- sing-box 直接退出,连本来能用的那个也一起带走。
-	if d.tls and d.tlsport == d.port then
-		return err("HTTPS port must differ from the SOCKS port")
-	end
-	if not d.enabled and d.fwd then d.fwd = false end
-	if d.enabled and (d.password == nil or d.password == "") then
-		return err("set a password before enabling the proxy")
-	end
-	save_socks(d)
-	if not socks_apply(d) then
-		return err("cannot write the proxy configuration")
-	end
-	local active = socks_running(d.port, true)
-	if d.enabled and not active then
-		return err("proxy did not start; check that sing-box is installed")
-	end
-	return ok({ enabled = d.enabled, port = d.port, user = d.user,
-	            fwd = d.fwd, active = active, tls = d.tls, tlsport = d.tlsport })
-end
-
--- 自签证书。浏览器和手机系统对自签会报一次警告,信任之后就不再问。
--- 证书里必须带上公网 IP,否则客户端会因为主机名不匹配而拒绝。
-function methods.sockscertregen()
-	local d = load_socks()
-	local ip = sys.exec("ip -4 addr show dev pppoe-wan 2>/dev/null") or ""
-	ip = ip:match("inet%s+(%d+%.%d+%.%d+%.%d+)") or ""
-	local lan = lan_ip() or ""
-	if ip == "" then return err("no public IPv4 address on pppoe-wan") end
-	fs.mkdirr(SOCKS_DIR)
-	local san = "IP:" .. ip
-	if lan ~= "" then san = san .. ",IP:" .. lan end
-	san = san .. ",DNS:localhost"
-	local cmd = string.format(
-		"openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes " ..
-		"-keyout %s -out %s -subj '/CN=languard-socks' " ..
-		"-addext 'subjectAltName=%s' >/dev/null 2>&1",
-		shq(SOCKS_KEY), shq(SOCKS_CRT), san)
-	local rc = sys.call(cmd)
-	if rc ~= 0 then return err("openssl failed") end
-	sys.call("chmod 600 " .. shq(SOCKS_KEY))
-	socks_apply(d)
-	return ok({ regenerated = true, san = san, active = socks_running(d.port) })
-end
-
-function methods.sockscertinfo()
-	local out = sys.exec("openssl x509 -in " .. shq(SOCKS_CRT) ..
-		" -noout -subject -issuer -dates -ext subjectAltName 2>/dev/null") or ""
-	if out == "" then return { success = true, running = true, present = false } end
-	return { success = true, running = true, present = true,
-	         details = trim(out), path = SOCKS_CRT }
-end
-
-function methods.socksrestart()
-	local d = load_socks()
-	if not socks_apply(d) then
-		return err("cannot write the proxy configuration")
-	end
-	local active = socks_running(d.port, true)
-	if d.enabled and not active then
-		return err("proxy did not start")
-	end
-	return ok({ active = active })
-end
-
-function methods.socksgenpw()
-	-- 32 个可见 ASCII,够长且不含引号空白,可以直接进 argv
-	-- 这个密码是 WAN 暴露的代理的唯一凭据,不能来自 math.random
-	-- (Lua 5.1 的 LCG 由 os.time/os.clock 播种,可预测)。
-	local pw = ""
-	local raw = sys.exec("od -An -N32 -tx1 /dev/urandom 2>/dev/null") or ""
-	raw = raw:gsub("%s+", "")
-	if #raw >= 32 then
-		local chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-		local out = {}
-		for i = 1, 32 do
-			local byte = tonumber(raw:sub(i * 2 - 1, i * 2), 16) or 0
-			out[#out + 1] = chars:sub((byte % #chars) + 1, (byte % #chars) + 1)
-		end
-		pw = table.concat(out)
-	end
-	if pw == "" then
-		-- 不能回退到 math.random:Lua 5.1 的 LCG 由 os.time 播种,可预测,
-		-- 而这是 WAN 代理的唯一凭据。od 不可用就报错,让用户重试。
-		return err("cannot read /dev/urandom; retry or set a password manually")
-	end
-	local d = load_socks()
-	d.password = pw
-	save_socks(d)
-	socks_apply(d)
-	return ok({ password = pw, active = socks_running(d.port) })
-end
 
 function methods.autoset(enabled, threshold, window, ttl, ssh_password, ssh_user, web_auth)
 	local cfg = load_autocfg()
@@ -4749,18 +4381,6 @@ IDX.dep_probes = function()
 			okd and "" or "domain blocklist is not being served; check dnsmasq")
 	end
 
-	-- 入站代理(sing-box):设置里启用了就必须真的在监听。
-	local sd = load_socks()
-	if not (sd and sd.enabled) then
-		add("socks", "inbound proxy", true, "disabled", "")
-	else
-		local port = tonumber(sd.port) or 0
-		local oks = port > 0 and socks_listening(port)
-		add("socks", "inbound proxy", oks,
-			oks and ("listening on :" .. port)
-			    or ("enabled but :" .. port .. " is not listening"),
-			oks and "" or "sing-box is not running; check the inbound proxy settings")
-	end
 
 	return out
 end
@@ -4866,6 +4486,7 @@ function methods.tick()
 		IDX.appips, IDX.appips_dirty = nil, nil
 	end
 	if _qos_dirty then apply_qos() end
+	if IDX.traffic then pcall(IDX.traffic.flush, now) end
 	-- keep the redirect chain in step with the rules: add the bypass return
 	-- when something needs it, remove it when nothing does
 	apply_bypass()
@@ -5266,6 +4887,39 @@ function methods.status(_)
 	return { success = true, running = true, blocked_count = n }
 end
 
+function methods.wgget()
+	return wgm.get()
+end
+
+function methods.wgadd(name)
+	return wgm.add(name)
+end
+
+function methods.wgdel(pubkey)
+	return wgm.del(pubkey)
+end
+
+function methods.wgservice(action)
+	return wgm.service(action)
+end
+
+function methods.wgset(listen_port, address, mtu)
+	return wgm.set({ listen_port = listen_port, address = address, mtu = mtu })
+end
+
+-- allowed_ips 以逗号分隔字符串进出(界面 prompt 的天然形态),wg.lua 里校验
+function methods.wgpeerips(pubkey, allowed_ips)
+	return wgm.peerips(pubkey, allowed_ips)
+end
+
+function methods.wgrename(pubkey, name)
+	return wgm.rename(pubkey, name)
+end
+
+function methods.wgkeygen()
+	return wgm.keygen()
+end
+
 -- jsonc renders empty tables as [] and cannot distinguish them from empty
 -- objects. rpcd needs {} for method-argument objects, while list payloads must
 -- stay arrays, so the two helpers below are used explicitly.
@@ -5362,6 +5016,15 @@ local HANDLERS = {
 	applist            = { f = function() return methods.applist() end, arrays = { "apps" } },
 	appstats           = { f = function() return methods.appstats(req.range) end, arrays = { "apps", "dev" } },
 	honkpoll           = { f = function() return methods.honkpoll() end },
+	trafficlive        = { f = function() return methods.trafficlive and methods.trafficlive(req.range, req.day, req.start_at, req.end_at) or err("traffic module missing") end, arrays = { "devices", "series", "daily" } },
+	trafficreset       = { f = function() return methods.trafficreset and methods.trafficreset() or err("traffic module missing") end },
+	limitlist          = { f = function() return methods.limitlist and methods.limitlist() or err("traffic module missing") end, arrays = { "rules" } },
+	limitset           = { f = function() return methods.limitset and methods.limitset(req.ip, req.mac, req.up_mbps, req.down_mbps, req.ct_limit, req.days, req.start, req.stop, req.enabled, req.note) or err("traffic module missing") end },
+	limitdel           = { f = function() return methods.limitdel and methods.limitdel(req.ip) or err("traffic module missing") end },
+	syshealth          = { f = function() return methods.syshealth and methods.syshealth() or err("traffic module missing") end, arrays = { "services" } },
+	alertcfgget        = { f = function() return methods.alertcfgget and methods.alertcfgget() or err("traffic module missing") end },
+	alertcfgset        = { f = function() return methods.alertcfgset and methods.alertcfgset(req.report_hour, req.report_top, req.ct_pct, req.mem_avail_mb, req.oom_enabled, req.sys_cooldown_min, req.qos_check_down, req.qos_rt_drop_min, req.qos_cooldown_min) or err("traffic module missing") end },
+	stuncheck          = { f = function() return methods.stuncheck and methods.stuncheck() or err("traffic module missing") end, arrays = { "results" } },
 	gameqosget       = { f = function() return methods.gameqosget() end, arrays = { "devices", "extra_ports" } },
 	qosrefresh       = { f = function() return methods.qosrefresh() end },
 	tagview          = { f = function() return methods.tagview() end, arrays = { "rules", "classes", "dscp" } },
@@ -5369,12 +5032,6 @@ local HANDLERS = {
 	groupfinals      = { f = function() return methods.groupfinals() end, arrays = { "groups" } },
 	probeurl         = { f = function() return methods.probeurl(req.host) end },
 	gameqosset       = { f = function() return methods.gameqosset(req.enabled, req.devices, req.extra_ports, req.interval) end },
-	socksget         = { f = function() return methods.socksget() end },
-	socksset         = { f = function() return methods.socksset(req.enabled, req.port, req.user, req.password, req.listen, req.fwd, req.tls, req.tlsport) end },
-	socksrestart     = { f = function() return methods.socksrestart() end },
-	socksgenpw       = { f = function() return methods.socksgenpw() end },
-	sockscertregen   = { f = function() return methods.sockscertregen() end },
-	sockscertinfo    = { f = function() return methods.sockscertinfo() end },
 	sample_start       = { f = function() return methods.sample_start(req.duration) end },
 	sample_stop        = { f = function() return methods.sample_stop() end },
 	sample_result      = { f = function() return methods.sample_result() end, arrays = { "groups" } },
@@ -5407,6 +5064,14 @@ local HANDLERS = {
 	scan               = { f = function() return methods.scan() end },
 	autoget            = { f = function() return methods.autoget() end },
 	autoset            = { f = function() return methods.autoset(req.enabled, req.threshold, req.window, req.ttl, req.ssh_password, req.ssh_user, req.web_auth) end },
+	wgget              = { f = function() return methods.wgget() end, arrays = { "peers", "addresses", "allowed_ips" } },
+	wgadd              = { f = function() return methods.wgadd(req.name) end },
+	wgdel              = { f = function() return methods.wgdel(req.pubkey) end },
+	wgservice          = { f = function() return methods.wgservice(req.action) end },
+	wgset              = { f = function() return methods.wgset(req.listen_port, req.address, req.mtu) end, arrays = { "addresses" } },
+	wgpeerips          = { f = function() return methods.wgpeerips(req.pubkey, req.allowed_ips) end, arrays = { "allowed_ips" } },
+	wgrename           = { f = function() return methods.wgrename(req.pubkey, req.name) end },
+	wgkeygen           = { f = function() return methods.wgkeygen() end },
 }
 
 
@@ -5496,6 +5161,18 @@ if arg[1] == "list" then
 		notifytest   = { id = "" },
 		expire      = {},
 		honkpoll    = {},
+		trafficlive = { range = "", day = "", start_at = "", end_at = "" },
+		trafficreset = {},
+		limitlist   = {},
+		limitset    = { ip = "", mac = "", up_mbps = "", down_mbps = "", ct_limit = "",
+		                days = "", start = "", stop = "", enabled = "", note = "" },
+		limitdel    = { ip = "" },
+		syshealth   = {},
+		alertcfgget = {},
+		alertcfgset = { report_hour = "", report_top = "", ct_pct = "", mem_avail_mb = "",
+		                oom_enabled = "", sys_cooldown_min = "", qos_check_down = "",
+		                qos_rt_drop_min = "", qos_cooldown_min = "" },
+		stuncheck   = {},
 		gameqosget = {},
 		qosrefresh = {},
 		tagview = {},
@@ -5503,12 +5180,6 @@ if arg[1] == "list" then
 		groupfinals = {},
 		probeurl = { host = "" },
 		gameqosset = { enabled = "", devices = "", extra_ports = "", interval = "" },
-		socksget  = {},
-		socksset  = { enabled = "", port = "", user = "", password = "", listen = "", fwd = "", tls = "", tlsport = "" },
-		socksrestart = {},
-		socksgenpw = {},
-		sockscertregen = {},
-		sockscertinfo = {},
 		tick        = {},
 		tickcfg     = {},
 		tickset     = { on_ = "" },
@@ -5523,6 +5194,14 @@ if arg[1] == "list" then
 		autoget     = {},
 		autoset     = { enabled = "", threshold = "", window = "", ttl = "",
 		                ssh_password = "", ssh_user = "", web_auth = "" },
+		wgget       = {},
+		wgadd       = { name = "" },
+		wgdel       = { pubkey = "" },
+		wgservice   = { action = "" },
+		wgset       = { listen_port = "", address = "", mtu = "" },
+		wgpeerips   = { pubkey = "", allowed_ips = "" },
+		wgrename    = { pubkey = "", name = "" },
+		wgkeygen    = {},
 	})
 	s2 = s2:gsub(':%[%]', ':{}')
 	io.write(s2)

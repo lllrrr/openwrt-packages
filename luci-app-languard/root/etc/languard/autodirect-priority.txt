@@ -1,0 +1,85 @@
+# languard-autodirect priority candidates — tested right after the
+# config-derived candidates, before the rest of the Final backlog.
+# One domain per line; an entry also matches all its sub-domains.
+
+# PT (announce/site hosts — direct by doctrine, verified empirically here)
+announce.haidan.video
+www.haidan.video
+ww38.haidan.video
+hdsky.me
+hdwing.org
+pt.soulvoice.club
+pt.btschool.club
+www.nicept.net
+attach.m-team.co
+api.m-team.io
+www.torrentleech.org
+
+# weather
+tenki.jp
+api.open-meteo.com
+api.met.no
+weatherspark.com
+open.er-api.com
+
+# home device clouds (QNAP / LG TV / Home Assistant)
+myqnapcloud.com
+myqnapcloud.io
+qnap.com
+lge.com
+lgthinq.com
+lgtvcommon.com
+lgtviot.com
+wiselg.com
+lgsmartplatform.com
+lgsmartad.com
+home-assistant.io
+nabucasa.com
+hacs.xyz
+
+# certificate status (OCSP/CRL — small, everywhere, best direct)
+digicert.com
+sectigo.com
+usertrust.com
+ssl.com
+amazontrust.com
+certum.pl
+comodoca.com
+
+# dev / downloads
+jsdelivr.net
+cdnjs.cloudflare.com
+pypi.org
+quay.io
+kernel.org
+openwrt.org
+proxmox.com
+canonical.com
+turnkeylinux.org
+jellyfin.org
+brew.sh
+greasyfork.org
+scriptcat.org
+windhawk.net
+
+# everyday services and tools
+airbnb.com
+muscache.com
+dropboxapi.com
+atlassian.com
+parsec.app
+parsecusercontent.com
+cloudflare-dns.com
+one.one.one.one
+ip.skk.moe
+speed.cloudflare.com
+linux.do
+ldstatic.com
+gravatar.com
+shields.io
+fanart.tv
+omdbapi.com
+developer.mozilla.org
+api.day.app
+api.pwnedpasswords.com
+acck.io

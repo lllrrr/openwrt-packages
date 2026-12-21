@@ -485,9 +485,6 @@ return baseclass.extend({
 
 		if (readFailed && !coreInstalled(statusState)) {
 			return E('div', { 'class': 'cbi-map oxidns-ui' }, [
-				E('h2', {}, _('OxiDNS Configuration')),
-				E('div', { 'class': 'cbi-map-descr' },
-					_('Edit, validate, and save the full OxiDNS YAML configuration file.')),
 				E('div', { 'class': 'cbi-section' }, [
 					E('div', { 'class': 'alert-message warning', 'style': 'margin: 1em 0;' },
 						_('Install the OxiDNS core before editing the configuration.')),
@@ -500,9 +497,6 @@ return baseclass.extend({
 		}
 
 		var map = E('div', { 'class': 'cbi-map oxidns-ui' }, [
-			E('h2', {}, _('OxiDNS Configuration')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('Edit, validate, and save the full OxiDNS YAML configuration file.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('YAML document')),
 				E('div', { 'class': 'table cbi-section-table' }, [

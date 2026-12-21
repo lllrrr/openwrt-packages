@@ -16,8 +16,10 @@ rm -f  /usr/share/luci/menu.d/luci-app-languard.json
 rm -f  /usr/share/rpcd/acl.d/luci-app-languard.json
 rm -f  /etc/nftables.d/90-languard.nft
 rm -f  /usr/share/nftables.d/ruleset-post/90-languard.nft
-rm -f  /tmp/languard-hits
+rm -f  /usr/share/nftables.d/ruleset-post/92-languard-limit.nft
+rm -f  /tmp/languard-hits /tmp/languard-traffic*
 nft delete table inet languard_block >/dev/null 2>&1 || true
+nft delete table inet languard_limit >/dev/null 2>&1 || true
 nft delete table inet languard_tag   >/dev/null 2>&1 || true
 nft delete table inet languard_qos   >/dev/null 2>&1 || true
 

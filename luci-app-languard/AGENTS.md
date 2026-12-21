@@ -14,20 +14,16 @@ application identification and per-app DSCP rules.
 
 | Branch | Meaning |
 |---|---|
-| `main` | stable, stops at v2.4.0 |
-| `feature/app-identification` | application tab, per-device stats, DSCP rules, fingerprint sampling, Clash bypass |
-
-`main` was force-pushed back to v2.4.0 on purpose. Do not merge the feature
-branch into it without asking.
+| `main` | current active branch (includes `feature/wg-tab`, `autodirect`, pure DSCP tagger, standalone `languard_block`/`languard_limit`, `traffic.lua` 4-way traffic manager, health/STUN, 1-click IPv6 toggle) |
+| `feature/wg-tab` | merged into `main` |
 
 ## The router this runs on
 
 ```
-OpenWrt 25.12.5 · kernel 6.12.94 · x86_64 · 2 GB RAM · ~250 MB free on /
+OpenWrt 25.12.6 · kernel 6.12.112 · x86_64 · 2 GB RAM (keep at 2 GB)
 package manager: apk (not opkg) · nftables 1.1.6 · iproute2 6.18 + libbpf
-lucky (reverse proxy) on :1443 · honk (eBPF TPROXY) with domain++ DNS
-microsocks on :1080 (authenticated inbound SOCKS5, WAN-forwarded)
-qosmate: hfsc on pppoe-wan, 999/80 Mbit
+lucky (reverse proxy) on :1443 · honk (eBPF TPROXY) · wg-home (sing-box)
+qosmate: hfsc + cake on pppoe-wan / ifb-pppoe-wan (do not modify upstream scripts)
 ```
 
 State lives in `/etc/languard/*.json`. Deploy by copying files and restarting
@@ -60,6 +56,7 @@ State lives in `/etc/languard/*.json`. Deploy by copying files and restarting
 | running the plugin with plain `lua` | it hangs forever waiting on stdin, which looks like a code bug | always `< /dev/null`; rpcd itself is fine |
 | dnsmasq drops the AD bit | dnscheck.tools reports every DNSSEC row as FAIL even though the upstream resolver validated it (check: query the upstream directly and compare AD) | `/etc/dnsmasq.conf` needs `proxy-dnssec`; the UCI key `proxy_dnssec` is silently ignored, so append the raw option and restart dnsmasq |
 | honk exits on NFQUEUE netlink errors | `NFQUEUE listener failed: unexpected netfilter netlink message`; procd's default respawn gives up after 5 tries/hour and the router then has **no DNS and no proxy at all** | `/etc/init.d/honk-watch` polls every 30s and restarts it; do not rely on procd alone |
+| tar deploy from the Muse workspace | static assets return 403 Forbidden, LuCI page breaks | workspace files are mode 660 and tar preserves modes; uhttpd serves as non-root — `chmod 644` web assets (755 dirs) after every deploy |
 | `git reset --hard` moves the working tree | the next scp deployed the *old* code over the router | check `git status` before deploying |
 | `/etc/nftables.d/*.nft` is included **inside** the fw4 table | a `table` declaration there is a syntax error and the whole firewall fails to reload - every rule silently disappears | only bare chains/sets there; put standalone tables elsewhere |
 | Lua 5.1 allows 200 locals per chunk | `main function has more than 200 local variables` - the plugin fails to load and the whole app disappears | hang new state off an existing table (`IDX.*`) instead of adding a local |
@@ -68,16 +65,16 @@ State lives in `/etc/languard/*.json`. Deploy by copying files and restarting
 ## How the pieces fit
 
 ```
-nft table inet fw4
-  user_ip_input   prerouting? no - input hook, drops blocked sources
-  user_ip_forward forward hook, drops blocked sources/destinations
-  openclash       dstnat, redirects TCP to :7892  <- bypass rule is inserted here
-  china_ip_route_pass  exists but no rule references it (dead)
+nft table inet languard_block (/usr/share/nftables.d/ruleset-post/90-languard.nft)
+  user_pre_input / user_pre_forward / user_ip_input / user_ip_forward (O(1) set counters)
 
-nft table inet languard_qos   (prerouting -160, before qosmate)
-  sets s_a<id> per app + chain that sets DSCP
+nft table inet languard_limit (/usr/share/nftables.d/ruleset-post/92-languard-limit.nft)
+  limit_fwd / limit_in / limit_out (per-device rate limit + hysteresis soft conntrack cap)
 
-nft table inet dscptag        (qosmate, prerouting mangle = -150)
+nft table inet languard_tag   (postrouting -160, pure DSCP tagger before qosmate)
+  oifname != "pppoe-wan" return; auto-washes untrusted client DSCP to cs0 before tagging
+
+nft table inet dscptag        (qosmate, postrouting mangle = -150)
   meta priority set ip dscp map @priomap  -> hfsc class
 ```
 
@@ -125,52 +122,29 @@ honk replaces OpenClash here, and the data source changed with it.
   minutes: tcpdump on the candidate ports only, 96 bytes, ≤250 packets.
   A hit converts a port guess into a learned address.
 
-## The inbound proxy
-
-`microsocks-in` (`/etc/init.d/microsocks-in`) listens on `0.0.0.0:1080` with
-`-u languard -P <secret>`, and fw4 forwards WAN `:1080` to it. Outbound traffic
-then follows normal honk routing, so the same rules that govern the LAN apply
-to the remote client.
-
-The packaged `microsocks` init script must stay disabled: it starts with an
-empty username and password, which makes an unauthenticated open proxy on the
-same port. Two services cannot share `:1080` — whichever wins decides whether
-the proxy is public.
-
 ## Verification recipes
 
 ```sh
-# health
+# health & QoSmate 5-tier read-only summary
 ubus call luci.languard selfcheck
+ubus call luci.languard syshealth
 
-# state vs kernel
+# state vs kernel (standalone table)
 ubus call luci.languard iplist '{"limit":"0"}'
-nft list set inet fw4 blocked_ip4
+nft list set inet languard_block blocked_ip4
 
-# did a rule fire
-nft list table inet languard_qos | grep 'ip dscp'
+# did the pure DSCP tagger fire
+nft list table inet languard_tag | grep 'ip dscp'
 
-# did a mark survive to the WAN
-tcpdump -i pppoe-wan -c 200 -v | grep -oE 'tos 0x[0-9a-f]+' | sort | uniq -c
+# dual-source 4-way traffic (direct/proxy x in/out)
+ubus call luci.languard trafficlive '{"range":"today"}'
 
 # feed refresh must not rebuild the ruleset
-nft -a list set inet fw4 blocked_ip4 | grep -o 'handle [0-9]*'   # before/after
+nft -a list set inet languard_block blocked_ip4 | grep -o 'handle [0-9]*'   # before/after
 
 # is the honk poller alive and seeing flows
 ubus call luci.languard honkpoll
-wc -c /etc/languard/honk_pending.json    # must grow between two reads
-
-# does the tick classify, and did it fail
-cat /etc/languard/tickstate.json         # app_stats false => read "error"
-ubus call luci.languard appstats '{"range":""}'
-
-# did a QoS rule reach honk
-cat /etc/honk/inc/languard.dae
-grep 'routes active' /etc/honk/data/honk.log | tail -1
-
-# inbound SOCKS5 must reject anonymous use
-curl -s -m 8 --socks5 127.0.0.1:1080 -o /dev/null -w '%{http_code}\n' https://www.baidu.com   # 000
-curl -s -m 8 --socks5 languard:<secret>@127.0.0.1:1080 -o /dev/null -w '%{http_code}\n' https://www.baidu.com  # 200
+ls -lh /tmp/languard-traffic-*
 ```
 
 ## Style
