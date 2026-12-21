@@ -196,7 +196,7 @@ cd luci-app-oxidns
 
 # App only; install the core later from LuCI. The version defaults to the
 # PKG_VERSION in the root Makefile.
-./scripts/build-luci-package.sh 0.2.0 dist
+./scripts/build-luci-package.sh 0.2.1 dist
 
 # App with embedded core (pick the asset for your CPU)
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -204,7 +204,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.2.0 dist-embedded \
+./scripts/build-luci-package.sh 0.2.1 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -225,12 +225,57 @@ Install (local packages are unsigned, so verify the generated
 sha256sum -c sha256sums.txt
 opkg install luci-app-oxidns_*.ipk
 opkg install luci-i18n-oxidns-zh-cn_*.ipk
-# apk systems, after checksum verification:
-apk add ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
+# apk systems (OpenWrt 25.12+), after checksum verification:
+apk add --allow-untrusted ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
 ```
 
-If apk refuses an unsigned local package, use `--allow-untrusted` only after
-the `sha256sum -c` verification has succeeded.
+The released `.apk` files are OpenWrt 25.12 **native ADB packages** (`ADBd`
+header, produced by `apk mkpkg`), the same format dae ships — indexable by
+`apk index`, not the legacy gzip-tar concatenation. This format needs
+apk-tools 3.x (25.12+); older systems should use the `.ipk`. The packages are
+unsigned (like dae's official ones), so use `--allow-untrusted` — but only
+after `sha256sum -c sha256sums.txt` has passed.
+
+### Option 3: Standalone release (self-contained, no firmware build needed)
+
+`release.yml` follows the buddycompile firmware build: it rolls the apks from
+a firmware run into `buddy-latest` and mirrors them to `v*` tags. With no
+firmware build there is nothing to publish. `.github/workflows/standalone-release.yml`
+adds a fully independent path that produces and publishes the whole family
+**from this repository's source alone**:
+
+- builds `luci-app-oxidns` and `luci-i18n-oxidns-zh-cn` here (`.ipk` + native ADB `.apk`). The `.apk` is produced with `apk mkpkg` (apk-tools 3.x, same upstream as OpenWrt 25.12) inside an Alpine 3.23 container, matching dae's format; without Docker locally, `build-luci-package.sh` falls back to the legacy gzip-tar apk;
+- fetches the upstream core tarballs for all 5 architectures (x86_64 / aarch64 /
+  i386 / armv7 / arm) from `svenshi/oxidns` and verifies each SHA-256 against
+  `root/usr/share/oxidns/runtime-pins.json` (x86_64 also checks the unpacked
+  ELF `binary_sha256`);
+- generates a combined `sha256sums.txt` and a core-specific `SHA256SUMS.core`,
+  publishing everything as one release.
+
+Trigger it either way:
+
+```sh
+# 1) push a standalone-v* tag (version must match PKG_VERSION in the root Makefile)
+git tag standalone-v0.2.1 && git push origin standalone-v0.2.1
+
+# 2) or run the "Standalone release" workflow manually with the Makefile version
+```
+
+The full `check.sh` / `service-check.sh` / `integration-check.sh` suite runs
+before publishing; any failure blocks the release. The core is a prebuilt Rust
+binary upstream; this repo does not compile Rust or vendor core source —
+"build" means packaging the LuCI app and fetching the pin-verified official
+core artifacts. The published tarballs are the same assets the Core page and
+`oxidns-core/Makefile` consume, so the release is complete without
+buddycompile. To rehearse locally:
+
+```sh
+sh scripts/fetch-core-assets.sh dist-core      # fetch and verify core
+(cd dist-core && sha256sum -c SHA256SUMS.core)
+```
+
+`standalone-v*` and `v*` are separate tag channels: the former is built here,
+the latter mirrors firmware apks. Published standalone tags are immutable.
 
 ## Persistence and upgrades
 

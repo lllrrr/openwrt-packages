@@ -59,7 +59,7 @@ Use Node.js 22 locally. The scripts derive the package version from the root `Ma
 ```sh
 scripts/check.sh
 scripts/integration-check.sh
-scripts/release-check.sh 0.2.0 /tmp/luci-app-oxidns-release-check
+scripts/release-check.sh 0.2.1 /tmp/luci-app-oxidns-release-check
 ```
 
 CI runs `scripts/check.sh`, `scripts/integration-check.sh` and `scripts/release-check.sh`, and asserts that version strings in the Makefiles, README examples and workflows agree.

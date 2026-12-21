@@ -267,7 +267,7 @@ create_ipk() {
 		"data.tar.gz=$ipk_data_tar"
 }
 
-create_apk() {
+create_apk_legacy() {
 	apk_out="$1"
 	apk_control_dir="$2"
 	apk_data_dir="$3"
@@ -293,6 +293,42 @@ create_apk() {
 
 	tar_create_segment_gz_from_list "$apk_control_tar" "$apk_control_dir" "$apk_control_list"
 	cat "$apk_control_tar" "$apk_data_tar" > "$apk_out"
+}
+
+# Build an OpenWrt 25.12 native ADB .apk (ADBd header) via apk mkpkg, the same
+# tool include/package-pack.mk uses and the format dae publishes. Activated
+# when APK_TOOL points at a host apk-tools binary (e.g. a freshly built
+# OpenWrt staging_dir/host/bin/apk); without it we fall back to the legacy
+# gzip-tar concatenation so local/no-SDK builds keep working.
+create_apk() {
+	apk_out="$1"
+	apk_control_dir="$2"
+	apk_data_dir="$3"
+	if [ -n "${APK_TOOL:-}" ]; then
+		[ -x "$APK_TOOL" ] || {
+			printf 'APK_TOOL is not executable: %s\n' "$APK_TOOL" >&2
+			exit 1
+		}
+		# Read identity fields back from the .PKGINFO we already generated so
+		# metadata stays single-sourced with the legacy path and the Makefile.
+		apk_pkgname="$(sed -n 's/^pkgname = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_pkgver="$(sed -n 's/^pkgver = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_arch="$(sed -n 's/^arch = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_desc="$(sed -n 's/^pkgdesc = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_url="$(sed -n 's/^url = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_license="$(sed -n 's/^license = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_origin="$(sed -n 's/^origin = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_packager="$(sed -n 's/^packager = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
+		apk_depends="$(sed -n 's/^depend = //p' "$apk_control_dir/.PKGINFO" | paste -sd' ' -)"
+		sh scripts/build-apk-mkpkg.sh \
+			"$APK_TOOL" "$apk_out" \
+			"$apk_pkgname" "$apk_pkgver" "$apk_arch" \
+			"$apk_desc" "$apk_url" "$apk_license" \
+			"$apk_origin" "$apk_packager" "$apk_depends" \
+			"$apk_data_dir" "$apk_control_dir"
+	else
+		create_apk_legacy "$apk_out" "$apk_control_dir" "$apk_data_dir"
+	fi
 }
 
 write_rpcd_restart_script() {

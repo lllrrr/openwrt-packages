@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-oxidns
-PKG_VERSION:=0.2.0
+PKG_VERSION:=0.2.1
 # r35: the rule subscriptions moved into the geo data, so the baseline package
 # and its Rules page are gone. Geo data is now fetched by the core's download
 # executor on a daily cron job; the LuCI Geo page, rpcd methods and shell timer

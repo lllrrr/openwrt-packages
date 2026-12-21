@@ -1708,6 +1708,25 @@ sh -n scripts/build-luci-package.sh
 sh -n scripts/integration-check.sh
 sh -n scripts/service-check.sh
 sh -n scripts/release-check.sh
+# [standalone release] The independent build-and-release path must stay
+# self-contained: it fetches the core from the pinned upstream artifacts and
+# verifies them against runtime-pins.json, with no SDK/toolchain or other repo.
+sh -n scripts/fetch-core-assets.sh
+grep -q 'fetch-core-assets.sh' .github/workflows/standalone-release.yml
+grep -q 'standalone-v\*' .github/workflows/standalone-release.yml
+grep -q 'runtime-pins.json' scripts/fetch-core-assets.sh
+grep -q 'sha256sum -c SHA256SUMS.core' .github/workflows/standalone-release.yml
+# The offline manifest decoder must emit all five pinned targets with valid
+# 64-hex archive hashes (binary hash is optional per architecture).
+WK_CORE_MANIFEST="$(sh scripts/fetch-core-assets.sh --manifest)"
+[ "$(printf '%s\n' "$WK_CORE_MANIFEST" | grep -c .)" -ge 5 ] || {
+	echo "fetch-core-assets --manifest must decode >=5 core targets" >&2
+	exit 1
+}
+printf '%s\n' "$WK_CORE_MANIFEST" | awk -F '\t' '
+	$3 !~ /^[0-9a-f]{64}$/ { bad = 1 }
+	END { exit bad ? 0 : 1 }
+' && { echo "fetch-core-assets manifest has an invalid archive hash" >&2; exit 1; }
 # [cache lookup removed] Keep the page and its RPC surface gone. A stale menu
 # entry or ACL method would leave a dead view in LuCI, so fail if any of them
 # ever comes back.
@@ -2707,6 +2726,33 @@ check_port 'quic://dns.example' 853
 check_port 'h3://dns.example' 443
 unset -f check_port
 rm -f "$VG_FN_TMP"
+
+# --- Native ADB apk packaging -------------------------------------------------
+# The standalone release publishes OpenWrt 25.12 native (ADB / apk-tools 3.x)
+# apks, same format as dae, built via `apk mkpkg` inside an Alpine 3.23
+# container. Guard against silently regressing to the legacy gzip-tar apk.
+sh -n scripts/build-apk-mkpkg.sh
+[ -x scripts/build-apk-mkpkg.sh ] || {
+	echo "build-apk-mkpkg.sh must be executable" >&2; exit 1;
+}
+grep -q 'apk mkpkg' scripts/build-apk-mkpkg.sh || {
+	echo "build-apk-mkpkg.sh must call apk mkpkg" >&2; exit 1;
+}
+grep -qF '[ "$arch" = "all" ] && arch="noarch"' scripts/build-apk-mkpkg.sh || {
+	echo "build-apk-mkpkg.sh must map all-arch packages to noarch" >&2; exit 1;
+}
+grep -q 'create_apk_legacy' scripts/build-luci-package.sh || {
+	echo "legacy apk fallback must remain for no-SDK local builds" >&2; exit 1;
+}
+grep -q 'APK_TOOL' scripts/build-luci-package.sh || {
+	echo "build-luci-package.sh must honour APK_TOOL for native apk builds" >&2; exit 1;
+}
+grep -q 'alpine:3.23' .github/workflows/standalone-release.yml || {
+	echo "standalone release must build apks with apk-tools 3.x (alpine:3.23)" >&2; exit 1;
+}
+grep -q '"ADBd"' .github/workflows/standalone-release.yml || {
+	echo "standalone release must assert ADBd apk header" >&2; exit 1;
+}
 
 # The shell guards above run unconditionally. If node was absent, report that
 # with a distinct exit code (2 = tooling missing, 1 = assertion failed) so a

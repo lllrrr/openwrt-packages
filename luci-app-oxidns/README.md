@@ -259,7 +259,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # 只打插件，内核到页面安装；版本号默认读取根目录 Makefile
-./scripts/build-luci-package.sh 0.2.0 dist
+./scripts/build-luci-package.sh 0.2.1 dist
 
 # 内置内核（按路由器架构选 release 资产），先下载再校验
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -267,7 +267,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.2.0 dist-embedded \
+./scripts/build-luci-package.sh 0.2.1 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -282,11 +282,37 @@ sha256sum -c sha256sums.txt
 sha256sum -c sha256sums.txt
 opkg install luci-app-oxidns_*.ipk
 opkg install luci-i18n-oxidns-zh-cn_*.ipk
-# apk 系统：校验通过后安装
-apk add ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
+# apk 系统（OpenWrt 25.12+）：校验通过后安装
+apk add --allow-untrusted ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
 ```
 
-若 apk 因本地包未签名而拒绝安装，请仅在对 `sha256sums.txt` 校验通过之后使用 `--allow-untrusted`。
+发布包里的 `.apk` 是 OpenWrt 25.12 的**原生 ADB 格式**（文件头 `ADBd`，由 `apk mkpkg` 生成），与 dae 等原生插件一致，可被 `apk index` 建索引；不是旧式 gzip-tar 拼接包。该格式需要 apk-tools 3.x（25.12+），旧系统请用 `.ipk`。这些包未签名（与 dae 官方包相同），安装时用 `--allow-untrusted`——**务必先用 `sha256sum -c sha256sums.txt` 校验通过**。
+
+### 方式三：独立发版（本仓库自给自足，不依赖固件编译）
+
+`release.yml` 走的是 buddycompile 固件构建：把固件里的 apk 滚动发布到 `buddy-latest`，再镜像到 `v*` tag。没有固件构建时这条链路无产物可发。`.github/workflows/standalone-release.yml` 提供一条完全独立的路径，**只靠本仓库源码**就能产出并发布整套软件：
+
+- 本仓库打包 `luci-app-oxidns` 与 `luci-i18n-oxidns-zh-cn`（`.ipk` + 原生 ADB `.apk`）。`.apk` 在 Alpine 3.23 容器里用 `apk mkpkg`（apk-tools 3.x，与 OpenWrt 25.12 同源）生成，格式与 dae 一致；本地无 Docker 时 `build-luci-package.sh` 自动回退到旧式 gzip-tar apk；
+- 从 `svenshi/oxidns` 官方 release 拉取 5 个架构的核心 tarball（x86_64 / aarch64 / i386 / armv7 / arm），逐个按 `root/usr/share/oxidns/runtime-pins.json` 里的 SHA-256 校验，x86_64 还校验解包后 ELF 的 `binary_sha256`；
+- 生成总 `sha256sums.txt` 和核心专用 `SHA256SUMS.core`，全部作为同一个 release 的资产发布。
+
+触发方式二选一：
+
+```sh
+# 1) 打 standalone-v* tag（版本号必须与根目录 Makefile 的 PKG_VERSION 一致）
+git tag standalone-v0.2.1 && git push origin standalone-v0.2.1
+
+# 2) 或在 Actions 页面手动触发 “Standalone release”，填写与 Makefile 一致的版本号
+```
+
+发版前会跑完整的 `check.sh` / `service-check.sh` / `integration-check.sh`，任一失败即不发布。核心是上游预编译的 Rust 二进制，本仓库不编译 Rust、也不捆绑内核源码；这里"构建"指打包 LuCI 插件 + 获取并按 pin 校验官方核心产物。发布的 tarball 就是 Core 页与 `oxidns-core/Makefile` 消费的同一份资产，因此这条 release 不依赖 buddycompile 也完整可用。本地可先演练校验：
+
+```sh
+sh scripts/fetch-core-assets.sh dist-core      # 下载并校验核心
+(cd dist-core && sha256sum -c SHA256SUMS.core)
+```
+
+`standalone-v*` 与 `v*` 是两条互不干扰的 tag 通道：前者本仓库独立构建，后者镜像固件 apk。已发布的 standalone tag 不可覆盖。
 
 ## 持久化与升级
 
