@@ -1,0 +1,44 @@
+{
+	"admin/vpn/ovpnfast": {
+		"title": "OVPNFast",
+		"order": 36,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-ovpnfast" ]
+		}
+	},
+	"admin/vpn/ovpnfast/status": {
+		"title": "Overview & Status",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "ovpnfast/status"
+		}
+	},
+	"admin/vpn/ovpnfast/server": {
+		"title": "Server & Peers",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "ovpnfast/server"
+		}
+	},
+	"admin/vpn/ovpnfast/client": {
+		"title": "Client Import",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "ovpnfast/client"
+		}
+	},
+	"admin/vpn/ovpnfast/logs": {
+		"title": "Logs",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "ovpnfast/logs"
+		}
+	}
+}

@@ -1,0 +1,987 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "OVPNFast"
+msgstr "OVPNFast 组网"
+
+msgid "Overview & Status"
+msgstr "总览与状态"
+
+msgid "Server & Peers"
+msgstr "服务端与对端"
+
+msgid "Client Import"
+msgstr "客户端导入"
+
+msgid "Logs"
+msgstr "运行日志"
+
+msgid "Invalid or corrupted pairing code"
+msgstr "配对码无效或已损坏"
+
+msgid "Missing inline PEM blocks (<ca>, <cert>, <key>, or <tls-crypt>) in .ovpn file"
+msgstr ".ovpn 文件缺少内联 PEM 块（<ca>、<cert>、<key> 或 <tls-crypt>）"
+
+msgid "Could not parse valid remote host/port from .ovpn config"
+msgstr "无法从 .ovpn 配置中解析有效的 remote 主机/端口"
+
+msgid "Please paste an ovpnfast1: pairing code or OpenVPN .ovpn profile"
+msgstr "请粘贴 ovpnfast1: 配对码或 OpenVPN .ovpn 配置文件"
+
+msgid "Pairing code does not contain an inline .ovpn profile"
+msgstr "配对码中不包含内联 .ovpn 配置"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Up %ds"
+msgstr "在线 %d 秒"
+
+msgid "Up %dm %ds"
+msgstr "在线 %d 分 %d 秒"
+
+msgid "Up %dh %dm"
+msgstr "在线 %d 小时 %d 分"
+
+msgid "Up %dd"
+msgstr "在线 %d 天"
+
+msgid "Copied to clipboard"
+msgstr "已复制到剪贴板"
+
+msgid "Copy failed, please select and copy manually"
+msgstr "复制失败，请手动选中复制"
+
+msgid "Allow access for %s"
+msgstr "允许对端 %s 接入"
+
+msgid "Allowed peer \"%s\" (CCD & routes restored)"
+msgstr "已允许对端“%s”（CCD 与路由已恢复）"
+
+msgid "Blocked peer \"%s\" (session dropped, certificate preserved)"
+msgstr "已阻断对端“%s”（会话已踢下线，证书保留）"
+
+msgid "Operation failed"
+msgstr "操作失败"
+
+msgid "Blocked"
+msgstr "已阻断"
+
+msgid "Service Stopped"
+msgstr "服务已停止"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Invalid return code (expected ovpnfast-ret1:...)"
+msgstr "回传码无效（应以 ovpnfast-ret1: 开头）"
+
+msgid "OVPNFast — Client One-Click Import"
+msgstr "OVPNFast — 客户端一键导入"
+
+msgid "Upload/paste a single-file .ovpn profile or an ovpnfast1: pairing code. The TUN interface, sanitized client.conf, certificates, and lan firewall zone binding are all configured automatically."
+msgstr "上传或粘贴单文件 .ovpn 配置或 ovpnfast1: 配对码，系统将自动创建 TUN 接口、生成净化后的 client.conf、落盘证书并绑定到 lan 防火墙区域。"
+
+msgid "Note: This router already has an active OVPNFast Server configuration (%s). Importing a client config is normally done on the remote (spoke) router."
+msgstr "提示：本机已配置 OVPNFast 服务端（%s）。客户端导入通常应在异地副路由上执行。"
+
+msgid "Import Successful — Return Code for Server"
+msgstr "导入成功 — 回传给主路由的回传码"
+
+msgid "If the main router did not know this router's LAN subnet yet, copy this short return code and paste it into \"Apply Remote Router Return Code\" on the main router."
+msgstr "若主路由尚不知道本机 LAN 网段，请复制此短回传码并粘贴到主路由的“应用异地路由回传码”中。"
+
+msgid "Ready"
+msgstr "已就绪"
+
+msgid "Copy Return Code"
+msgstr "复制回传码"
+
+msgid "Paste ovpnfast1:... pairing code OR single-file .ovpn content here"
+msgstr "在此粘贴 ovpnfast1:... 配对码 或 单文件 .ovpn 内容"
+
+msgid "Valid .ovpn Profile"
+msgstr "配置有效"
+
+msgid "Unnamed Peer"
+msgstr "未命名对端"
+
+msgid "Endpoint: %s %s:%d"
+msgstr "对端地址：%s %s:%d"
+
+msgid "Peer ID: %s | Tunnel IP: %s"
+msgstr "对端 ID：%s | 隧道 IP：%s"
+
+msgid "from cert CN"
+msgstr "取自证书 CN"
+
+msgid "assigned by server"
+msgstr "由服务端分配"
+
+msgid "Routes: %s"
+msgstr "路由：%s"
+
+msgid "Full Tunnel (redirect-gateway def1)"
+msgstr "全局模式（redirect-gateway def1）"
+
+msgid "None"
+msgstr "无"
+
+msgid "Import Pairing Code or .ovpn File"
+msgstr "导入配对码或 .ovpn 文件"
+
+msgid "Local TUN Interface Name"
+msgstr "本地 TUN 接口名称"
+
+msgid "Will be added automatically to the lan firewall zone"
+msgstr "将自动加入 lan 防火墙区域"
+
+msgid "Detected Local LAN Subnet(s)"
+msgstr "自动识别的本地 LAN 网段"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Included in the generated return code after import"
+msgstr "导入后将自动包含在生成的回传码中"
+
+msgid "Auto-bind lan zone"
+msgstr "自动绑定 lan 区域"
+
+msgid "Load .ovpn File"
+msgstr "加载 .ovpn 文件"
+
+msgid "Import failed"
+msgstr "导入失败"
+
+msgid "Imported successfully and added to lan firewall zone"
+msgstr "导入成功，已自动绑定到 lan 防火墙区域"
+
+msgid "Import & Apply Automatically"
+msgstr "导入并自动应用"
+
+msgid "Current Client Configuration"
+msgstr "当前客户端配置"
+
+msgid "Interface"
+msgstr "接口"
+
+msgid "Server Endpoint"
+msgstr "服务端地址"
+
+msgid "Peer ID (CN)"
+msgstr "对端 ID (CN)"
+
+msgid "Routes"
+msgstr "路由网段"
+
+msgid "Full Tunnel"
+msgstr "全局模式"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped (Config Preserved)"
+msgstr "已停止（配置保留）"
+
+msgid "Return Code for Main Router"
+msgstr "给主路由的回传码"
+
+msgid "Paste this code into \"Apply Remote Router Return Code\" on the main router."
+msgstr "请将此回传码粘贴到主路由的“应用异地路由回传码”中。"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Show Return Code"
+msgstr "查看回传码"
+
+msgid "Remove Client"
+msgstr "移除客户端"
+
+msgid "Remove the OVPNFast client configuration, certificates, and lan zone binding?"
+msgstr "确定移除 OVPNFast 客户端配置、证书及 lan 防火墙区域绑定吗？"
+
+msgid "Client configuration removed"
+msgstr "客户端配置已移除"
+
+msgid "Remove failed"
+msgstr "移除失败"
+
+msgid "OVPNFast — Runtime & Connection Logs"
+msgstr "OVPNFast — 运行与连接日志"
+
+msgid "Standalone RAM log file records operations, errors, and peer link changes without wearing Flash; switch to view OpenWrt OpenVPN logs (logread) anytime."
+msgstr "独立内存日志记录操作、报错与对端上下线变化，零闪存磨损；可随时切换查看系统 OpenVPN 日志（logread）。"
+
+msgid "Auto Refresh: 5s"
+msgstr "自动刷新：5s"
+
+msgid "Auto Refresh Paused"
+msgstr "已暂停自动刷新"
+
+msgid "Pause Refresh"
+msgstr "暂停刷新"
+
+msgid "Resume Refresh"
+msgstr "恢复刷新"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Current Log File"
+msgstr "当前日志文件"
+
+msgid "RAM directory · Zero Flash wear"
+msgstr "内存目录 · 零闪存磨损"
+
+msgid "Entries / Max Lines"
+msgstr "条数 / 上限"
+
+msgid "%s (auto-trimmed)"
+msgstr "%s（自动轮转）"
+
+msgid "Errors / Warnings"
+msgstr "错误 / 警告"
+
+msgid "OVPNFast standalone log only"
+msgstr "仅统计 OVPNFast 独立日志"
+
+msgid "Peer Link Monitor"
+msgstr "对端上下线监控"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Checks status every 30s"
+msgstr "每 30 秒检查一次连接状态"
+
+msgid "Operations & errors only"
+msgstr "仅记录操作与报错"
+
+msgid "300 lines (~40 KB)"
+msgstr "300 行（约 40 KB）"
+
+msgid "500 lines (~70 KB, default)"
+msgstr "500 行（约 70 KB，默认）"
+
+msgid "1000 lines (~140 KB)"
+msgstr "1000 行（约 140 KB）"
+
+msgid "%d lines"
+msgstr "%d 行"
+
+msgid "Record peer connect/disconnect"
+msgstr "记录对端上下线事件"
+
+msgid "Log Storage & Monitor Settings"
+msgstr "日志存储与监控设置"
+
+msgid "Log Storage Location"
+msgstr "日志存储位置"
+
+msgid "Fixed RAM path to protect router Flash"
+msgstr "固定内存路径以保护路由器闪存"
+
+msgid "RAM only — /tmp/ovpnfast.log (cleared on reboot)"
+msgstr "仅内存 — /tmp/ovpnfast.log（重启清空）"
+
+msgid "Max Retained Lines (Auto Rotation)"
+msgstr "最大保留行数（自动轮转）"
+
+msgid "Monitor Peer Status"
+msgstr "监控对端状态"
+
+msgid "Pure POSIX sh rotation — no extra logrotate package required; protects Flash lifespan."
+msgstr "纯 POSIX sh 轮转，无需安装 logrotate，保护闪存寿命。"
+
+msgid "Log settings saved"
+msgstr "日志设置已保存"
+
+msgid "Save Log Settings"
+msgstr "保存日志设置"
+
+msgid "RAM Only · Fixed Path"
+msgstr "仅内存 · 固定路径"
+
+msgid "No log entries yet"
+msgstr "暂无日志"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Download .log"
+msgstr "下载 .log"
+
+msgid "Clear Log"
+msgstr "清空日志"
+
+msgid "Clear OVPNFast standalone log (/tmp/ovpnfast.log)? System log is not affected."
+msgstr "确定清空 OVPNFast 独立日志（/tmp/ovpnfast.log）吗？系统日志不受影响。"
+
+msgid "OVPNFast log cleared"
+msgstr "OVPNFast 日志已清空"
+
+msgid "Log Details"
+msgstr "日志明细"
+
+msgid "%d entries (newest first)"
+msgstr "共 %d 条（最新在前）"
+
+msgid "Source: "
+msgstr "来源："
+
+msgid "OVPNFast events & state changes only"
+msgstr "仅含 OVPNFast 事件与状态变更"
+
+msgid "Read-only OpenVPN/system log"
+msgstr "只读 OpenVPN / 系统日志"
+
+msgid "OVPNFast Log (ovpnfast.log)"
+msgstr "OVPNFast 日志 (ovpnfast.log)"
+
+msgid "System Interface Log (logread)"
+msgstr "系统接口日志 (logread)"
+
+msgid "Export failed"
+msgstr "导出失败"
+
+msgid "OpenWrt One-Click Pairing Code (Recommended for routers)"
+msgstr "OpenWrt 一键配对码（推荐用于异地路由器）"
+
+msgid "Copy Pairing Code"
+msgstr "复制配对码"
+
+msgid "Single-File OpenVPN Profile (.ovpn) — Import into OpenVPN Connect"
+msgstr "单文件 OpenVPN 配置（.ovpn）— 直接导入官方 OpenVPN Connect"
+
+msgid "Standard Single-File OpenVPN Profile (.ovpn)"
+msgstr "标准单文件 OpenVPN 配置（.ovpn）"
+
+msgid "Copy .ovpn"
+msgstr "复制 .ovpn"
+
+msgid "Download .ovpn"
+msgstr "下载 .ovpn"
+
+msgid "After importing on the client, you may optionally clear the client private key from this server for extra security (the tunnel keeps working)."
+msgstr "客户端导入完成后，可按需清除本机暂存的客户端私钥以增强安全性（不影响已有隧道连接）。"
+
+msgid "Client private key cleared from server"
+msgstr "已清除服务端暂存的客户端私钥"
+
+msgid "Failed to clear key"
+msgstr "清除私钥失败"
+
+msgid "Clear Private Key After Import"
+msgstr "导入后清除服务端私钥"
+
+msgid "Export Peer: %s"
+msgstr "导出对端：%s"
+
+msgid "e.g. Office-Router or iPhone"
+msgstr "例如：Office-Router 或 iPhone"
+
+msgid "Remote OpenWrt Router (Site-to-Site)"
+msgstr "异地 OpenWrt 路由器（Site-to-Site）"
+
+msgid "Phone / PC (OpenVPN Connect)"
+msgstr "手机 / 电脑（OpenVPN Connect）"
+
+msgid "Auto-assign next free IP"
+msgstr "留空自动分配下一个可用 IP"
+
+msgid "e.g. 192.168.2.0/24 (optional, can fill via return code)"
+msgstr "例如 192.168.2.0/24（可选，也可通过回传码补全）"
+
+msgid "Split tunnel — Server + all remote router LANs (Recommended)"
+msgstr "分流模式 — 服务端及全部异地内网（推荐）"
+
+msgid "Split tunnel — Server LAN only (avoid local subnet conflict)"
+msgstr "分流模式 — 仅服务端内网（避免本地网段冲突）"
+
+msgid "Full tunnel — All traffic (redirect-gateway def1)"
+msgstr "全局模式 — 所有流量走隧道（redirect-gateway def1）"
+
+msgid "Remote Router LAN Subnet(s)"
+msgstr "异地路由器 LAN 网段"
+
+msgid "Comma-separated CIDRs. Automatically written to both server.conf (route) and CCD (iroute). Leave blank if unknown and paste the return code later."
+msgstr "多个 CIDR 用逗号分隔，将自动双写至 server.conf（route）和 CCD（iroute）。不确定可留空，后续粘贴回传码补全。"
+
+msgid "Client Routing Mode"
+msgstr "客户端路由模式"
+
+msgid "Edit Peer"
+msgstr "编辑对端"
+
+msgid "Add Peer"
+msgstr "添加对端"
+
+msgid "Peer Name"
+msgstr "对端名称"
+
+msgid "Peer Type"
+msgstr "对端类型"
+
+msgid "Fixed Tunnel IPv4"
+msgstr "固定隧道 IPv4"
+
+msgid "Peer name is required"
+msgstr "对端名称不能为空"
+
+msgid "Peer updated"
+msgstr "对端已更新"
+
+msgid "Peer created and certificate signed"
+msgstr "对端已创建并完成证书签发"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Create & Export"
+msgstr "创建并导出"
+
+msgid "OVPNFast — OpenVPN Server & Peers"
+msgstr "OVPNFast — OpenVPN 服务端与对端"
+
+msgid "Automates ECDSA (prime256v1) PKI, tls-crypt, native CRL revocation, CCD routing, LAN firewall zone binding, WAN TCP/UDP rule, and SNAT."
+msgstr "自动完成 ECDSA (prime256v1) PKI、tls-crypt、原生 CRL 吊销、CCD 路由、lan 防火墙区域绑定、WAN TCP/UDP 放行规则与 SNAT。"
+
+msgid "Warning: openvpn-openssl is not detected on this router. Please install openvpn-openssl first."
+msgstr "警告：未检测到 openvpn-openssl，请先安装 openvpn-openssl。"
+
+msgid "Warning: openssl-util is not detected on this router. Please install openssl-util first."
+msgstr "警告：未检测到 openssl-util，请先安装 openssl-util。"
+
+msgid "TCP (tcp-server) — Better firewall traversal"
+msgstr "TCP (tcp-server) — 穿透严格防火墙更稳"
+
+msgid "UDP — Lower latency & higher throughput"
+msgstr "UDP — 低延迟、高吞吐"
+
+msgid "DDNS domain or public IP"
+msgstr "DDNS 域名或公网 IP"
+
+msgid "Optional, e.g. 1.1.1.1, 8.8.8.8 (for full tunnel)"
+msgstr "可选，如 1.1.1.1, 8.8.8.8（仅全局模式生效）"
+
+msgid "Auto-manage SNAT rules"
+msgstr "自动维护 SNAT 规则"
+
+msgid "Allow client-to-client traffic"
+msgstr "允许客户端互通（client-to-client）"
+
+msgid "Notice: %s is not a private RFC1918 subnet."
+msgstr "提示：%s 不是 RFC1918 私网地址段。"
+
+msgid "Default 10.77.77.0/24 (avoids WGFast 10.66.66.0/24)"
+msgstr "默认 10.77.77.0/24（避免与 WGFast 10.66.66.0/24 冲突）"
+
+msgid "Server Configuration"
+msgstr "服务端配置"
+
+msgid "TUN Interface Name"
+msgstr "TUN 接口名称"
+
+msgid "Automatically assigned to the lan firewall zone"
+msgstr "将自动加入 lan 防火墙区域"
+
+msgid "Protocol"
+msgstr "传输协议"
+
+msgid "TCP 443 can traverse restrictive networks"
+msgstr "TCP 443 可穿透大多数严格网络"
+
+msgid "Listen Port"
+msgstr "监听端口"
+
+msgid "Default 1194 (try 443 if blocked by ISP/firewall)"
+msgstr "默认 1194（如被封锁可改为 443）"
+
+msgid "Tunnel Subnet (CIDR)"
+msgstr "隧道网段 (CIDR)"
+
+msgid "DDNS / Public Endpoint"
+msgstr "DDNS / 公网入口地址"
+
+msgid "Local LAN Subnet(s)"
+msgstr "本机 LAN 网段"
+
+msgid "Included in exported .ovpn route directives"
+msgstr "将写入导出的 .ovpn 路由指令"
+
+msgid "Keepalive Interval (s)"
+msgstr "心跳间隔（秒）"
+
+msgid "Ping interval (default 10s)"
+msgstr "保活探测间隔（默认 10 秒）"
+
+msgid "Keepalive Timeout (s)"
+msgstr "心跳超时（秒）"
+
+msgid "Reconnect timeout (default 60s)"
+msgstr "断线重连判定时间（默认 60 秒）"
+
+msgid "Full-Tunnel DNS (Optional)"
+msgstr "全局模式 DNS（可选）"
+
+msgid "Pushed only to full-tunnel mobile clients"
+msgstr "仅在全局模式的手机/电脑端生效"
+
+msgid "Ensures phones/PCs reach remote router LANs without asymmetric routing"
+msgstr "避免回包不对称，保障手机/电脑访问异地副路由 LAN"
+
+msgid "Client-to-Client Routing"
+msgstr "客户端互通路由"
+
+msgid "Allow phones and remote routers to communicate directly through the hub"
+msgstr "允许手机与异地副路由经主路由直接互通"
+
+msgid "CA SHA256: "
+msgstr "CA 指纹："
+
+msgid "Expires: %s"
+msgstr "有效期至：%s"
+
+msgid "Not Initialized"
+msgstr "未初始化"
+
+msgid "Firewall zone: "
+msgstr "防火墙区域："
+
+msgid "Generates ECDSA P-256 CA/Server cert + tls-crypt + CRL (no easy-rsa needed)"
+msgstr "自动生成 ECDSA P-256 CA/服务端证书 + tls-crypt + CRL（无需 easy-rsa）"
+
+msgid "Reset Server Configuration?"
+msgstr "重置服务端配置？"
+
+msgid "This will remove the OVPNFast server config, all managed peers, CCD files, WAN inbound rule, SNAT rules, and the lan zone binding."
+msgstr "此操作将移除 OVPNFast 服务端配置、全部托管对端、CCD 文件、WAN 入站规则、SNAT 规则及 lan 区域绑定。"
+
+msgid "Remove Server"
+msgstr "移除服务端"
+
+msgid "Server configuration removed"
+msgstr "服务端配置已移除"
+
+msgid "Failed to remove configuration"
+msgstr "移除配置失败"
+
+msgid "Failed to initialize server"
+msgstr "初始化服务端失败"
+
+msgid "Server saved and firewall rules updated automatically"
+msgstr "服务端已保存，防火墙规则已自动同步"
+
+msgid "Save & Sync Firewall"
+msgstr "保存并同步防火墙"
+
+msgid "Initialize Server"
+msgstr "一键初始化服务端"
+
+msgid "Allow"
+msgstr "允许"
+
+msgid "Name / CN"
+msgstr "名称 / CN"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Tunnel IP"
+msgstr "隧道 IP"
+
+msgid "Remote LAN / Mode"
+msgstr "异地 LAN / 模式"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "No peers yet. Click \"Add Peer\" to create a remote router or phone/PC profile."
+msgstr "暂无对端，点击“添加对端”创建异地路由器或手机/电脑配置。"
+
+msgid "Not set (paste return code)"
+msgstr "未设置（可粘贴回传码）"
+
+msgid "Split Tunnel"
+msgstr "分流模式"
+
+msgid "Server LAN Only"
+msgstr "仅服务端内网"
+
+msgid "Router"
+msgstr "路由器"
+
+msgid "Phone / PC"
+msgstr "手机 / 电脑"
+
+msgid "Export .ovpn"
+msgstr "导出 .ovpn"
+
+msgid "New certificate issued (old cert revoked)"
+msgstr "已重新签发证书（旧证书已吊销）"
+
+msgid "Failed to re-issue certificate"
+msgstr "重签证书失败"
+
+msgid "Re-issue Cert"
+msgstr "重签证书"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Delete Peer"
+msgstr "删除对端"
+
+msgid "Delete peer \"%s\", remove its CCD entry, and revoke its certificate in CRL?"
+msgstr "确定删除对端“%s”，移除其 CCD 配置并将证书加入 CRL 吊销列表吗？"
+
+msgid "Delete & Revoke"
+msgstr "删除并吊销"
+
+msgid "Peer deleted and certificate revoked"
+msgstr "对端已删除，证书已加入 CRL 吊销"
+
+msgid "Delete failed"
+msgstr "删除失败"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Paste ovpnfast-ret1:... return code from a remote router to auto-fill its LAN subnet"
+msgstr "粘贴异地路由器生成的 ovpnfast-ret1:... 回传码以自动补全其 LAN 网段"
+
+msgid "Peers (%d)"
+msgstr "对端列表（%d）"
+
+msgid "Apply Remote Router Return Code"
+msgstr "应用异地路由回传码"
+
+msgid "Updated LAN subnet for %s: %s"
+msgstr "已更新 %s 的 LAN 网段：%s"
+
+msgid "Failed to apply return code"
+msgstr "应用回传码失败"
+
+msgid "Apply Return Code"
+msgstr "应用回传码"
+
+msgid "OVPNFast service started and firewall rule enabled"
+msgstr "OVPNFast 服务已启动，防火墙规则已启用"
+
+msgid "OVPNFast service stopped (configuration preserved)"
+msgstr "OVPNFast 服务已停止（配置已保留）"
+
+msgid "Confirm Stop OVPNFast Service?"
+msgstr "确认停止 OVPNFast 服务？"
+
+msgid "This will stop the OpenVPN process for %s and disable Allow-OVPNFast-%s (stays stopped after reboot). All certificates, settings, and peers are preserved."
+msgstr "将停止 %s 对应的 OpenVPN 进程并禁用 Allow-OVPNFast-%s（重启后保持停止）。全部证书、设置与对端均保留。"
+
+msgid "Confirm Stop"
+msgstr "确认停止"
+
+msgid "Note: If you are currently accessing this router through the OpenVPN tunnel, stopping the service will disconnect your session immediately."
+msgstr "注意：若您当前正通过 OpenVPN 隧道访问本路由器，停止服务将立即断开连接。"
+
+msgid "Welcome to OVPNFast"
+msgstr "欢迎使用 OVPNFast"
+
+msgid "No OpenVPN tunnel is configured yet. Choose this router's role to automate ECDSA PKI, lan firewall zone binding, and TCP/UDP port rules."
+msgstr "尚未配置 OpenVPN 隧道。请选择本机角色，自动完成 ECDSA PKI、lan 防火墙区域绑定及 TCP/UDP 端口放行。"
+
+msgid "Recommended"
+msgstr "推荐"
+
+msgid "Main Router (Server)"
+msgstr "主路由（服务端）"
+
+msgid "Best for a router with a public IP or DDNS. Opens TCP/UDP port, generates ECDSA CA/certs with tls-crypt & CRL, and exports single-file .ovpn profiles."
+msgstr "适用于有公网 IP 或 DDNS 的主路由。自动放行 TCP/UDP 端口、生成 ECDSA 证书与 tls-crypt/CRL，一键导出单文件 .ovpn。"
+
+msgid "Configure Server"
+msgstr "配置服务端"
+
+msgid "One-Click Import"
+msgstr "一键导入"
+
+msgid "Remote Router (Client)"
+msgstr "异地副路由（客户端）"
+
+msgid "Upload/paste a single-file .ovpn profile or ovpnfast1: pairing code to configure the tunnel and bind it to the lan zone automatically."
+msgstr "上传或粘贴单文件 .ovpn 配置或 ovpnfast1: 配对码，自动配置隧道并绑定 lan 防火墙区域。"
+
+msgid "Import Configuration"
+msgstr "导入配置"
+
+msgid "ECDSA P-256 + tls-crypt"
+msgstr "ECDSA P-256 + tls-crypt"
+
+msgid "Native CRL + ccd-exclusive"
+msgstr "原生 CRL + ccd-exclusive"
+
+msgid "Auto WAN TCP/UDP rule"
+msgstr "自动 WAN TCP/UDP 放行"
+
+msgid "Dropbear SSH check"
+msgstr "Dropbear SSH 检测"
+
+msgid "OVPNFast — Overview & Status"
+msgstr "OVPNFast — 总览与状态"
+
+msgid "Choose this router's role to automate OpenVPN ECDSA PKI, lan firewall zone binding, and port rules."
+msgstr "选择本机角色以自动管理 OpenVPN ECDSA 证书、lan 防火墙区域与端口规则。"
+
+msgid "Interface: "
+msgstr "接口："
+
+msgid "Tunnel: "
+msgstr "隧道："
+
+msgid "Listen: "
+msgstr "监听："
+
+msgid "Cipher: "
+msgstr "加密："
+
+msgid "Tunnel IP: "
+msgstr "隧道 IP："
+
+msgid "Server: "
+msgstr "服务端："
+
+msgid "Main Router · Server"
+msgstr "主路由 · 服务端"
+
+msgid "Remote Router · Client"
+msgstr "异地路由 · 客户端"
+
+msgid "Stop Service"
+msgstr "停止服务"
+
+msgid "Start Service"
+msgstr "启动服务"
+
+msgid "Firewall rules repaired"
+msgstr "防火墙规则已修复"
+
+msgid "Repair failed"
+msgstr "修复失败"
+
+msgid "Repair Firewall"
+msgstr "修复防火墙"
+
+msgid "Peers"
+msgstr "对端"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "%d blocked · %d offline"
+msgstr "%d 已阻断 · %d 离线"
+
+msgid "Server Connection"
+msgstr "服务端连接"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Down"
+msgstr "未运行"
+
+msgid "Service is stopped"
+msgstr "服务已停止"
+
+msgid "Total Transfer (Rx / Tx)"
+msgstr "总流量 (收 / 发)"
+
+msgid "Synced every 5 seconds"
+msgstr "每 5 秒自动刷新"
+
+msgid "Auto refresh paused"
+msgstr "已暂停自动刷新"
+
+msgid "Service stopped"
+msgstr "服务已停止"
+
+msgid "Public Endpoint / Port"
+msgstr "公网入口 / 端口"
+
+msgid "Not set"
+msgstr "未设置"
+
+msgid "%s %d · Closed while stopped"
+msgstr "%s %d · 停止期间关闭"
+
+msgid "%s %d · WAN allowed"
+msgstr "%s %d · WAN 已放行"
+
+msgid "%s %d · Rule issue"
+msgstr "%s %d · 规则异常"
+
+msgid "Protocol: %s"
+msgstr "协议：%s"
+
+msgid "Firewall Health"
+msgstr "防火墙健康度"
+
+msgid "OK"
+msgstr "正常"
+
+msgid "Issue"
+msgstr "异常"
+
+msgid "lan zone · rules · tunnel"
+msgstr "lan 区域 · 规则 · 隧道"
+
+msgid "Check SSH / firewall warnings"
+msgstr "请检查 SSH / 防火墙警告"
+
+msgid "Click \"Repair Firewall\""
+msgstr "点击“修复防火墙”"
+
+msgid "TUN Interface (%s)"
+msgstr "TUN 接口 (%s)"
+
+msgid "Configured"
+msgstr "已配置"
+
+msgid "Missing"
+msgstr "缺失"
+
+msgid "Bound to lan Firewall Zone"
+msgstr "已绑定 lan 防火墙区域"
+
+msgid "Protocol Mismatch"
+msgstr "协议不匹配"
+
+msgid "Port Mismatch"
+msgstr "端口不匹配"
+
+msgid "Disabled (Stopped)"
+msgstr "已禁用（停止）"
+
+msgid "Allow %s %d"
+msgstr "放行 %s %d"
+
+msgid "WAN Inbound Rule"
+msgstr "WAN 入站放行规则"
+
+msgid "SNAT Rule (Tunnel → Spoke LAN)"
+msgstr "SNAT 规则（隧道 → 异地 LAN）"
+
+msgid "0 active"
+msgstr "0 条生效"
+
+msgid "%d active"
+msgstr "%d 条生效"
+
+msgid "Listen Port Check"
+msgstr "监听端口检测"
+
+msgid "In use: %s"
+msgstr "已占用：%s"
+
+msgid "OpenVPN Process"
+msgstr "OpenVPN 进程"
+
+msgid "SSH over OpenVPN (Dropbear)"
+msgstr "经隧道 SSH 访问 (Dropbear)"
+
+msgid "DirectInterface (%s)"
+msgstr "DirectInterface (%s)"
+
+msgid "Dropbear DirectInterface Warning:"
+msgstr "Dropbear DirectInterface 警告："
+
+msgid "OpenWrt 25.12 Dropbear is bound directly to br-lan (DirectInterface='lan', port %s), which rejects SSH connections arriving over OpenVPN. Switch to Interface='lan' to keep WAN closed while allowing OpenVPN SSH."
+msgstr "OpenWrt 25.12 的 Dropbear 直接绑定在 br-lan（DirectInterface='lan'，端口 %s），会拒绝来自 OpenVPN 隧道的 SSH 连接。切换为 Interface='lan' 可在保持 WAN 关闭的同时允许隧道内 SSH 访问。"
+
+msgid "Dropbear switched to Interface='lan' and restarted"
+msgstr "Dropbear 已切换为 Interface='lan' 并重启"
+
+msgid "Fix SSH Binding"
+msgstr "一键修复 SSH 绑定"
+
+msgid "Detected Issues:"
+msgstr "检测到以下问题："
+
+msgid "Show auto-managed routes & SNAT rule details"
+msgstr "查看自动托管的路由与 SNAT 规则详情"
+
+msgid "No active SNAT rules (add/enable a remote router peer with LAN subnets to generate automatically)."
+msgstr "暂无生效的 SNAT 规则（添加并启用配置了 LAN 网段的异地路由器对端后将自动生成）。"
+
+msgid "Firewall & System Details"
+msgstr "防火墙与系统详情"
+
+msgid "Peer"
+msgstr "对端"
+
+msgid "Real Endpoint"
+msgstr "真实公网地址"
+
+msgid "Status / Uptime"
+msgstr "状态 / 在线时长"
+
+msgid "Transfer (Rx / Tx)"
+msgstr "流量 (收 / 发)"
+
+msgid "Cipher"
+msgstr "加密套件"
+
+msgid "No peers yet. Go to \"Server & Peers\" to add a remote router or phone/PC profile."
+msgstr "暂无对端，请前往“服务端与对端”添加异地路由器或手机/电脑配置。"
+
+msgid "Peer Connections & Access Control"
+msgstr "对端连接与访问控制"
+
+msgid "Disabling updates CCD & kicks the session immediately"
+msgstr "禁用后立即写入 CCD disable 并踢下线"
+
+msgid "Manage Peers"
+msgstr "管理对端"
+
+msgid "Full Tunnel (0.0.0.0/0)"
+msgstr "全局模式 (0.0.0.0/0)"
+
+msgid "Server Connection Status"
+msgstr "服务端连接状态"
+
+msgid "TUN network interface is missing"
+msgstr "TUN 网络接口缺失"
+
+msgid "Interface is not in the lan firewall zone"
+msgstr "接口未加入 lan 防火墙区域"
+
+msgid "WAN inbound rule is missing"
+msgstr "WAN 入站放行规则缺失"
+
+msgid "WAN inbound rule port does not match server port"
+msgstr "WAN 入站放行规则端口与服务端不一致"
+
+msgid "WAN inbound rule protocol does not match server protocol"
+msgstr "WAN 入站放行规则协议与服务端不一致"
+
+msgid "WAN inbound rule is disabled while service is running"
+msgstr "服务运行中但 WAN 入站放行规则被禁用"
+
+msgid "SNAT rule for tunnel-to-spoke-LAN access is missing"
+msgstr "缺少隧道访问异地 LAN 所需的 SNAT 规则"
+
+msgid "OpenVPN service is not currently running"
+msgstr "OpenVPN 服务当前未运行"
+
+msgid "Listen port appears to be in use: %s"
+msgstr "监听端口疑似被占用：%s"
