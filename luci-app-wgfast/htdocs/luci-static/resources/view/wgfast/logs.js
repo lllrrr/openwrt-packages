@@ -59,14 +59,6 @@ return view.extend({
 		var rawList = (this._source === 'file' ? data.entries : data.syslog) || [];
 		function rerender() { self._renderContent(root, data); }
 
-		function kpi(label, val, sub, valStyle, subStyle) {
-			return E('div', { 'class': 'wgfast-kpi' }, [
-				E('div', { 'class': 'wgfast-kpi-label' }, label),
-				E('div', { 'class': 'wgfast-kpi-value', 'style': valStyle || null, 'title': val }, val),
-				E('div', { 'class': 'wgfast-kpi-sub', 'style': subStyle || null }, sub)
-			]);
-		}
-
 		root.innerHTML = '';
 		root.appendChild(E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px;' }, [
 			api.makePageHead(_('WGFast — Runtime & Connection Logs'),
@@ -81,10 +73,10 @@ return view.extend({
 		]));
 
 		root.appendChild(E('div', { 'class': 'wgfast-kpi-grid' }, [
-			kpi(_('Current Log File'), path, _('RAM directory · Zero Flash wear'), null, 'color:var(--wg-good);font-weight:500;'),
-			kpi(_('Entries / Max Lines'), Number(data.line_count || 0) + ' / ' + maxLines, _('%s (auto-trimmed)').format(api.formatBytes(data.size_bytes || 0))),
-			kpi(_('Errors / Warnings'), errCnt + ' / ' + Number(data.warn_count || 0), _('WGFast standalone log only'), 'color:' + (errCnt > 0 ? 'var(--wg-err)' : 'var(--wg-text)') + ';'),
-			kpi(_('Peer Link Monitor'), monOn ? _('Enabled') : _('Disabled'), monOn ? _('Checks handshake every 60s') : _('Operations & errors only'),
+			api.makeKpi(_('Current Log File'), path, _('RAM directory · Zero Flash wear'), null, 'color:var(--wg-good);font-weight:500;'),
+			api.makeKpi(_('Entries / Max Lines'), Number(data.line_count || 0) + ' / ' + maxLines, _('%s (auto-trimmed)').format(api.formatBytes(data.size_bytes || 0))),
+			api.makeKpi(_('Errors / Warnings'), errCnt + ' / ' + Number(data.warn_count || 0), _('WGFast standalone log only'), 'color:' + (errCnt > 0 ? 'var(--wg-err)' : 'var(--wg-text)') + ';'),
+			api.makeKpi(_('Peer Link Monitor'), monOn ? _('Enabled') : _('Disabled'), monOn ? _('Checks handshake every 60s') : _('Operations & errors only'),
 				'color:' + (monOn ? 'var(--wg-good)' : 'var(--wg-muted)') + ';')
 		]));
 

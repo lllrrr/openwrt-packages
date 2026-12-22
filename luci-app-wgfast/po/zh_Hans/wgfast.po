@@ -155,8 +155,14 @@ msgstr "全局流量"
 msgid "Split Tunnel"
 msgstr "仅内网分流"
 
-msgid "Split tunnel — LAN subnets only (Recommended)"
-msgstr "仅内网分流（推荐，日常上网不走隧道）"
+msgid "Server LAN Only"
+msgstr "仅服务端内网"
+
+msgid "Split tunnel — Server + all remote router LANs (Recommended)"
+msgstr "仅内网分流 — 服务端及全部异地内网（推荐）"
+
+msgid "Split tunnel — Server LAN only (avoid local subnet conflict)"
+msgstr "仅内网分流 — 仅服务端内网（避免本地网段冲突）"
 
 msgid "Full tunnel — All traffic (0.0.0.0/0)"
 msgstr "全局流量（0.0.0.0/0）"

@@ -541,6 +541,22 @@ assert "DNS" not in d["conf"]
 assert "Endpoint = home.example.com:52820" in d["conf"]
 print("PASS: mobile export contains tunnel + hub LAN + spoke LAN, no DNS")
 PY
+call_rpc update_peer "{\"id\":\"$P2_ID\",\"full_tunnel\":2}" > /dev/null
+EXP2=$(call_rpc export_peer "{\"id\":\"$P2_ID\"}")
+OV2=$(call_rpc get_overview)
+EXP2="$EXP2" OV2="$OV2" P2_ID="$P2_ID" python3 - <<'PY'
+import json, os
+d = json.loads(os.environ["EXP2"])
+assert d["ok"] is True, d
+allowed = d["payload"]["allowed_ips"]
+assert "10.66.66.0/24" in allowed and "192.168.10.0/24" in allowed, allowed
+assert "192.168.20.0/24" not in allowed, allowed
+ov = json.loads(os.environ["OV2"])
+peer = [x for x in ov["peers"] if x["id"] == os.environ["P2_ID"]][0]
+assert peer["full_tunnel"] == 2, peer
+print("PASS: server-LAN-only mode (full_tunnel=2) excludes remote router LANs")
+PY
+call_rpc update_peer "{\"id\":\"$P2_ID\",\"full_tunnel\":0}" > /dev/null
 
 echo "=== 7. wipe_peer_key blocks re-export, regen_peer_key restores ==="
 call_rpc wipe_peer_key "{\"id\":\"$P2_ID\"}" > /dev/null
@@ -858,5 +874,97 @@ for iss in issues:
 print("PASS: all emitted health.issues match po/zh_Hans/wgfast.po")
 PY
 
+echo "=== 16. Single-role mutual exclusion & interface rename cleanup ==="
+cat > "$WGF_UCI_DB" <<'JSON'
+{
+  "network": {
+    "lan": { ".type": "interface", "ipaddr": "192.168.10.1", "netmask": "255.255.255.0" }
+  },
+  "firewall": {
+    "cfg02dc81": { ".type": "zone", "name": "lan", "network": ["lan"], "input": "ACCEPT", "output": "ACCEPT", "forward": "ACCEPT" }
+  }
+}
+JSON
+call_rpc init_server '{"iface":"wg0","port":51828,"tunnel_cidr":"10.66.66.1/24","endpoint_host":"hub.example.com","mtu":1420,"auto_snat":1}' > /dev/null
+PX=$(call_rpc add_peer '{"name":"SpokeX","type":"router","lan_subnets":["192.168.30.0/24"]}')
+PX_ID=$(PX="$PX" python3 -c "import json, os; d=json.loads(os.environ['PX']); assert d['ok'], d; print(d['id'])")
+PX_EXP=$(call_rpc export_peer "{\"id\":\"$PX_ID\"}")
+
+# Rename server iface wg0 -> wg_s2 and verify old network/firewall/zone entries are removed
+: > "$WGF_LOG"
+RS=$(call_rpc init_server '{"iface":"wg_s2","port":51829,"tunnel_cidr":"10.66.66.1/24","endpoint_host":"hub.example.com","mtu":1420,"auto_snat":1}')
+RS="$RS" python3 - <<PY
+import json, os
+assert json.loads(os.environ["RS"])["ok"] is True
+db = json.load(open("$WGF_UCI_DB"))
+log = open("$WGF_LOG").read()
+assert "ifdown wg0" in log, log
+assert "wg0" not in db["network"], db["network"]
+assert "wgfast_in_wg0" not in db["firewall"], db["firewall"]
+assert not any(k.startswith("wgfast_snat_wg0_") for k in db["firewall"]), db["firewall"]
+assert "wg0" not in db["firewall"]["cfg02dc81"]["network"], db["firewall"]["cfg02dc81"]
+assert "wg_s2" in db["network"] and "wgfast_in_wg_s2" in db["firewall"]
+assert db["network"]["wgfast_${PX_ID}"][".type"] == "wireguard_wg_s2"
+print("PASS: server iface rename tears down old interface, rules, and zone binding")
+PY
+
+# Switch server -> client directly (without remove_config) and verify server state is cleaned
+CLI_P1=$(PX_EXP="$PX_EXP" python3 -c "import json, os; p=json.loads(os.environ['PX_EXP'])['payload']; p['iface']='wg_c1'; print(json.dumps(p))")
+IC1=$(call_rpc import_client "$CLI_P1")
+IC1="$IC1" python3 - <<PY
+import json, os
+assert json.loads(os.environ["IC1"])["ok"] is True
+db = json.load(open("$WGF_UCI_DB"))
+assert "server" not in db["wgfast"], db["wgfast"]
+assert not any(v.get(".type") == "peer" for v in db["wgfast"].values()), db["wgfast"]
+assert "wg_s2" not in db["network"], db["network"]
+assert "wgfast_${PX_ID}" not in db["network"], db["network"]
+assert "wgfast_in_wg_s2" not in db["firewall"], db["firewall"]
+assert not any(k.startswith("wgfast_snat_wg_s2_") for k in db["firewall"]), db["firewall"]
+assert "wg_s2" not in db["firewall"]["cfg02dc81"]["network"]
+assert "wg_c1" in db["network"] and "wg_c1" in db["firewall"]["cfg02dc81"]["network"]
+print("PASS: import_client cleans up previous server role cleanly")
+PY
+
+# Rename client iface wg_c1 -> wg_c2 and verify old client iface is torn down
+: > "$WGF_LOG"
+CLI_P2=$(PX_EXP="$PX_EXP" python3 -c "import json, os; p=json.loads(os.environ['PX_EXP'])['payload']; p['iface']='wg_c2'; print(json.dumps(p))")
+IC2=$(call_rpc import_client "$CLI_P2")
+IC2="$IC2" python3 - <<PY
+import json, os
+assert json.loads(os.environ["IC2"])["ok"] is True
+db = json.load(open("$WGF_UCI_DB"))
+log = open("$WGF_LOG").read()
+assert "ifdown wg_c1" in log, log
+assert "wg_c1" not in db["network"], db["network"]
+assert "wg_c1" not in db["firewall"]["cfg02dc81"]["network"]
+assert "wg_c2" in db["network"] and "wg_c2" in db["firewall"]["cfg02dc81"]["network"]
+print("PASS: client iface rename tears down old interface and zone binding")
+PY
+
+# Validation failure in init_server must NOT wipe existing client role
+BAD_SRV=$(call_rpc init_server '{"iface":"wg0","port":99999,"tunnel_cidr":"10.66.66.1/24"}')
+BAD_SRV="$BAD_SRV" python3 - <<PY
+import json, os
+assert json.loads(os.environ["BAD_SRV"])["ok"] is False
+db = json.load(open("$WGF_UCI_DB"))
+assert "client" in db["wgfast"] and "wg_c2" in db["network"]
+print("PASS: failed init_server validation preserves existing client role")
+PY
+
+# Switch client -> server directly (without remove_config) and verify client state is cleaned
+SW_SRV=$(call_rpc init_server '{"iface":"wg0","port":51828,"tunnel_cidr":"10.66.66.1/24","auto_snat":1}')
+SW_SRV="$SW_SRV" python3 - <<PY
+import json, os
+assert json.loads(os.environ["SW_SRV"])["ok"] is True
+db = json.load(open("$WGF_UCI_DB"))
+assert "client" not in db["wgfast"], db["wgfast"]
+assert "wgfast_srv" not in db["network"], db["network"]
+assert "wg_c2" not in db["network"], db["network"]
+assert "wg_c2" not in db["firewall"]["cfg02dc81"]["network"]
+assert "wg0" in db["network"] and "wg0" in db["firewall"]["cfg02dc81"]["network"]
+print("PASS: init_server cleans up previous client role cleanly")
+PY
+
 echo ""
-echo "ALL 15 TESTS PASSED!"
+echo "ALL 16 TESTS PASSED!"

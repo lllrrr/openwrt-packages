@@ -151,7 +151,13 @@ msgstr ""
 msgid "Split Tunnel"
 msgstr ""
 
-msgid "Split tunnel — LAN subnets only (Recommended)"
+msgid "Server LAN Only"
+msgstr ""
+
+msgid "Split tunnel — Server + all remote router LANs (Recommended)"
+msgstr ""
+
+msgid "Split tunnel — Server LAN only (avoid local subnet conflict)"
 msgstr ""
 
 msgid "Full tunnel — All traffic (0.0.0.0/0)"

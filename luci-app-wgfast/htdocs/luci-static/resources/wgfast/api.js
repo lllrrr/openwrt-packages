@@ -7,108 +7,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Shared RPC wrappers, validators, wgfast1:/wgfast-ret1: codec, and .conf parser
 
-var callGetOverview = rpc.declare({
-	object: 'wgfast',
-	method: 'get_overview'
-});
+function decl(method, params) {
+	return rpc.declare(params ? { object: 'wgfast', method: method, params: params } : { object: 'wgfast', method: method });
+}
 
-var callInitServer = rpc.declare({
-	object: 'wgfast',
-	method: 'init_server',
-	params: ['iface', 'port', 'tunnel_cidr', 'endpoint_host', 'mtu', 'lan_subnets', 'auto_snat', 'default_keepalive', 'regenerate_keys']
-});
-
-var callSetServiceState = rpc.declare({
-	object: 'wgfast',
-	method: 'set_service_state',
-	params: ['enabled']
-});
-
-var callAddPeer = rpc.declare({
-	object: 'wgfast',
-	method: 'add_peer',
-	params: ['name', 'type', 'tunnel_ip', 'lan_subnets', 'full_tunnel', 'keepalive']
-});
-
-var callUpdatePeer = rpc.declare({
-	object: 'wgfast',
-	method: 'update_peer',
-	params: ['id', 'name', 'lan_subnets', 'full_tunnel', 'keepalive']
-});
-
-var callSetPeerEnabled = rpc.declare({
-	object: 'wgfast',
-	method: 'set_peer_enabled',
-	params: ['id', 'enabled']
-});
-
-var callDeletePeer = rpc.declare({
-	object: 'wgfast',
-	method: 'delete_peer',
-	params: ['id']
-});
-
-var callExportPeer = rpc.declare({
-	object: 'wgfast',
-	method: 'export_peer',
-	params: ['id']
-});
-
-var callWipePeerKey = rpc.declare({
-	object: 'wgfast',
-	method: 'wipe_peer_key',
-	params: ['id']
-});
-
-var callRegenPeerKey = rpc.declare({
-	object: 'wgfast',
-	method: 'regen_peer_key',
-	params: ['id']
-});
-
-var callImportClient = rpc.declare({
-	object: 'wgfast',
-	method: 'import_client',
-	params: ['iface', 'name', 'client_privkey', 'server_pubkey', 'psk', 'address', 'endpoint_host', 'endpoint_port', 'allowed_ips', 'keepalive', 'mtu']
-});
-
-var callApplyReturnCode = rpc.declare({
-	object: 'wgfast',
-	method: 'apply_return_code',
-	params: ['pubkey', 'lan_subnets']
-});
-
-var callRepairFirewall = rpc.declare({
-	object: 'wgfast',
-	method: 'repair_firewall'
-});
-
-var callFixDropbearDirect = rpc.declare({
-	object: 'wgfast',
-	method: 'fix_dropbear_direct'
-});
-
-var callRemoveConfig = rpc.declare({
-	object: 'wgfast',
-	method: 'remove_config',
-	params: ['role']
-});
-
-var callGetLogs = rpc.declare({
-	object: 'wgfast',
-	method: 'get_logs'
-});
-
-var callSetLogSettings = rpc.declare({
-	object: 'wgfast',
-	method: 'set_log_settings',
-	params: ['max_lines', 'monitor_enabled']
-});
-
-var callClearLogs = rpc.declare({
-	object: 'wgfast',
-	method: 'clear_logs'
-});
+var callGetOverview = decl('get_overview');
+var callInitServer = decl('init_server', ['iface', 'port', 'tunnel_cidr', 'endpoint_host', 'mtu', 'lan_subnets', 'auto_snat', 'default_keepalive', 'regenerate_keys']);
+var callSetServiceState = decl('set_service_state', ['enabled']);
+var callAddPeer = decl('add_peer', ['name', 'type', 'tunnel_ip', 'lan_subnets', 'full_tunnel', 'keepalive']);
+var callUpdatePeer = decl('update_peer', ['id', 'name', 'lan_subnets', 'full_tunnel', 'keepalive']);
+var callSetPeerEnabled = decl('set_peer_enabled', ['id', 'enabled']);
+var callDeletePeer = decl('delete_peer', ['id']);
+var callExportPeer = decl('export_peer', ['id']);
+var callWipePeerKey = decl('wipe_peer_key', ['id']);
+var callRegenPeerKey = decl('regen_peer_key', ['id']);
+var callImportClient = decl('import_client', ['iface', 'name', 'client_privkey', 'server_pubkey', 'psk', 'address', 'endpoint_host', 'endpoint_port', 'allowed_ips', 'keepalive', 'mtu']);
+var callApplyReturnCode = decl('apply_return_code', ['pubkey', 'lan_subnets']);
+var callRepairFirewall = decl('repair_firewall');
+var callFixDropbearDirect = decl('fix_dropbear_direct');
+var callRemoveConfig = decl('remove_config', ['role']);
+var callGetLogs = decl('get_logs');
+var callSetLogSettings = decl('set_log_settings', ['max_lines', 'monitor_enabled']);
+var callClearLogs = decl('clear_logs');
 
 function utf8ToBase64Url(str) {
 	var bytes = new TextEncoder().encode(str);
@@ -336,7 +256,7 @@ function safeFilename(name) {
 }
 
 function ensureStylesheet() {
-	var href = L.resource('wgfast/style.css') + '?v=1.0.1-r8';
+	var href = L.resource('wgfast/style.css') + '?v=1.0.1-r10';
 	var existing = document.getElementById('wgfast-style');
 	if (existing) {
 		if (existing.getAttribute('href') !== href)
@@ -434,6 +354,14 @@ function confirmModal(title, message, confirmLabel, onConfirm, warnText) {
 	ui.showModal(title, body);
 }
 
+function makeKpi(label, val, sub, valStyle, subStyle) {
+	return E('div', { 'class': 'wgfast-kpi' }, [
+		E('div', { 'class': 'wgfast-kpi-label' }, label),
+		E('div', { 'class': 'wgfast-kpi-value', 'style': valStyle || null, 'title': val }, val),
+		E('div', { 'class': 'wgfast-kpi-sub', 'style': subStyle || null }, sub)
+	]);
+}
+
 return baseclass.extend({
 	getOverview: callGetOverview,
 	initServer: callInitServer,
@@ -474,6 +402,7 @@ return baseclass.extend({
 
 	makePageHead: makePageHead,
 	makeCard: makeCard,
+	makeKpi: makeKpi,
 	makeToggle: makeToggle,
 	makePeerToggle: makePeerToggle,
 	makePeerStatusBadge: makePeerStatusBadge,

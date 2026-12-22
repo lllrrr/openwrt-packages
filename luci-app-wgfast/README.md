@@ -76,7 +76,7 @@ luci-app-wgfast/
 │           ├── luci/menu.d/luci-app-wgfast.json
 │           └── rpcd/acl.d/luci-app-wgfast.json
 └── tests/
-    └── test_wgfast.sh              # 本地自动化回归测试脚本（15 项）
+    └── test_wgfast.sh              # 本地自动化回归测试脚本（16 项）
 ```
 
 ---

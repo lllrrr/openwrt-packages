@@ -210,24 +210,16 @@ return view.extend({
 		if (isServer) hList.push(wanOk, !h.snat_needed || !!h.snat_exists);
 		var okCnt = hList.filter(Boolean).length;
 
-		function kpi(label, val, sub, valStyle) {
-			return E('div', { 'class': 'wgfast-kpi' }, [
-				E('div', { 'class': 'wgfast-kpi-label' }, label),
-				E('div', { 'class': 'wgfast-kpi-value', 'style': valStyle || null, 'title': val }, val),
-				E('div', { 'class': 'wgfast-kpi-sub' }, sub)
-			]);
-		}
-
 		root.appendChild(E('div', { 'class': 'wgfast-kpi-grid' }, [
-			kpi(kpi1Label, kpi1Val, kpi1Sub, kpi1Style),
-			kpi(_('Total Transfer (Rx / Tx)'), api.formatBytes(totalRx) + ' / ' + api.formatBytes(totalTx),
+			api.makeKpi(kpi1Label, kpi1Val, kpi1Sub, kpi1Style),
+			api.makeKpi(_('Total Transfer (Rx / Tx)'), api.formatBytes(totalRx) + ' / ' + api.formatBytes(totalTx),
 				serviceRunning ? (self._autoRefresh ? _('Synced every 5 seconds') : _('Auto refresh paused')) : _('Service stopped')),
-			kpi(isServer ? _('Public Endpoint / Port') : _('Server Endpoint'),
+			api.makeKpi(isServer ? _('Public Endpoint / Port') : _('Server Endpoint'),
 				isServer ? (srv.endpoint_host || det.wan_ip || _('Not set')) : (cli.server_endpoint || '-'),
 				isServer ? (!serviceRunning ? _('UDP %d · Closed while stopped').format(srv.port || 51828)
 					: (wanOk ? _('UDP %d · WAN allowed').format(srv.port || 51828) : _('UDP %d · Rule issue').format(srv.port || 51828)))
 					: _('Keepalive: %ds').format(cli.keepalive || 25)),
-			kpi(_('Firewall Health'), okCnt + ' / ' + hList.length + ' ' + (okCnt === hList.length ? _('OK') : _('Issue')),
+			api.makeKpi(_('Firewall Health'), okCnt + ' / ' + hList.length + ' ' + (okCnt === hList.length ? _('OK') : _('Issue')),
 				okCnt === hList.length ? _('lan zone · rules · tunnel') : (dbDirect ? _('Check SSH / firewall warnings') : _('Click "Repair Firewall"')))
 		]));
 

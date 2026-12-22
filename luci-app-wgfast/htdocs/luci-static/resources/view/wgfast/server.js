@@ -100,9 +100,11 @@ return view.extend({
 		]);
 		var ipIn = E('input', { 'class': 'wgfast-input wgfast-mono', 'type': 'text', 'value': isEdit ? existing.tunnel_ip : '', 'disabled': isEdit ? 'disabled' : null, 'placeholder': _('Auto-assign next free IP') });
 		var lanIn = E('input', { 'class': 'wgfast-input wgfast-mono', 'type': 'text', 'value': isEdit ? (existing.lan_subnets || []).join(', ') : '', 'placeholder': _('e.g. 192.168.2.0/24 (optional, can fill via return code)') });
+		var curMode = isEdit ? String(+existing.full_tunnel || 0) : '0';
 		var fullSel = E('select', { 'class': 'wgfast-select' }, [
-			E('option', { 'value': '0', 'selected': (!isEdit || !existing.full_tunnel) ? 'selected' : null }, _('Split tunnel — LAN subnets only (Recommended)')),
-			E('option', { 'value': '1', 'selected': (isEdit && existing.full_tunnel) ? 'selected' : null }, _('Full tunnel — All traffic (0.0.0.0/0)'))
+			E('option', { 'value': '0', 'selected': curMode === '0' ? 'selected' : null }, _('Split tunnel — Server + all remote router LANs (Recommended)')),
+			E('option', { 'value': '2', 'selected': curMode === '2' ? 'selected' : null }, _('Split tunnel — Server LAN only (avoid local subnet conflict)')),
+			E('option', { 'value': '1', 'selected': curMode === '1' ? 'selected' : null }, _('Full tunnel — All traffic (0.0.0.0/0)'))
 		]);
 		var kaIn = E('input', { 'class': 'wgfast-input wgfast-mono', 'type': 'number', 'min': 0, 'max': 65535, 'value': String(isEdit ? (existing.keepalive || 25) : (srv.default_keepalive || 25)) });
 		var lanWrap = E('div', { 'class': 'wgfast-modal-section' }, [
@@ -261,7 +263,7 @@ return view.extend({
 				var enabled = peer.enabled !== false;
 				var modeNode = peer.type === 'router'
 					? E('span', { 'class': 'wgfast-mono' }, (peer.lan_subnets && peer.lan_subnets.length) ? peer.lan_subnets.join(', ') : _('Not set (paste return code)'))
-					: E('span', { 'class': 'wgfast-badge ' + (peer.full_tunnel ? 'wgfast-badge-warn' : 'wgfast-badge-info') }, peer.full_tunnel ? _('Full Tunnel') : _('Split Tunnel'));
+					: E('span', { 'class': 'wgfast-badge ' + (+peer.full_tunnel === 1 ? 'wgfast-badge-warn' : 'wgfast-badge-info') }, +peer.full_tunnel === 1 ? _('Full Tunnel') : (+peer.full_tunnel === 2 ? _('Server LAN Only') : _('Split Tunnel')));
 				table.appendChild(E('tr', { 'class': 'tr' + (enabled ? '' : ' wgfast-row-disabled') }, [
 					E('td', { 'class': 'td' }, api.makePeerToggle(peer, null, function() { self._reload(root); })),
 					E('td', { 'class': 'td' }, E('strong', peer.name)),
