@@ -29,17 +29,8 @@ msgstr "Security"
 msgid "Mappings"
 msgstr "Mappings"
 
-msgid "OpenClash"
-msgstr "OpenClash"
-
 msgid "Logs"
 msgstr "Logs"
-
-msgid "Running"
-msgstr "Running"
-
-msgid "Stopped"
-msgstr "Stopped"
 
 msgid "Plugin Version"
 msgstr "Plugin Version"
@@ -70,9 +61,6 @@ msgstr "Present"
 
 msgid "Installed (Stopped)"
 msgstr "Installed (Stopped)"
-
-msgid "Not Installed"
-msgstr "Not Installed"
 
 msgid "Service Control"
 msgstr "Service Control"
@@ -203,21 +191,6 @@ msgstr "Set the allowed external port range for synchronization."
 msgid "It is NOT recommended to use 1-65535 as the allowed range."
 msgstr "It is NOT recommended to use 1-65535 as the allowed range."
 
-msgid "Configure OpenClash RETURN rule for bypassing transparent proxy on forwarded ports."
-msgstr "Configure OpenClash RETURN rule for bypassing transparent proxy on forwarded ports."
-
-msgid "Off (Do not handle OpenClash)"
-msgstr "Off (Do not handle OpenClash)"
-
-msgid "Prompt (Show suggested rules only)"
-msgstr "Prompt (Show suggested rules only)"
-
-msgid "Auto (Automatically write rules)"
-msgstr "Auto (Automatically write rules)"
-
-msgid "Auto mode will write RETURN rules to OpenClash configuration. A backup will be created before any changes."
-msgstr "Auto mode will write RETURN rules to OpenClash configuration. A backup will be created before any changes."
-
 msgid "Review your configuration and enable the service."
 msgstr "Review your configuration and enable the service."
 
@@ -241,9 +214,6 @@ msgstr "Upstream WAN Interface"
 
 msgid "Allowed Ports"
 msgstr "Allowed Ports"
-
-msgid "OpenClash Mode"
-msgstr "OpenClash Mode"
 
 msgid "UCI Changes Preview"
 msgstr "UCI Changes Preview"
@@ -383,9 +353,6 @@ msgstr "No extra forwarding"
 msgid "Hint"
 msgstr "Hint"
 
-msgid "The read interface is only for reading UPnP mappings from the downstream router. It should NOT have a default gateway, DNS, or be bridged with the main LAN."
-msgstr "The read interface is only for reading UPnP mappings from the downstream router. It should NOT have a default gateway, DNS, or be bridged with the main LAN."
-
 msgid "Network Actions"
 msgstr "Network Actions"
 
@@ -406,9 +373,6 @@ msgstr "Configure Interface"
 
 msgid "Auto Configure"
 msgstr "Auto Configure"
-
-msgid "Interface configured. Check the status tab for details."
-msgstr "Interface configured. Check the status tab for details."
 
 msgid "Interface configuration failed:"
 msgstr "Interface configuration failed:"
@@ -554,14 +518,8 @@ msgstr "It is NOT recommended to synchronize ports 0-1023. These are privileged 
 msgid "Sensitive Port Warning"
 msgstr "Sensitive Port Warning"
 
-msgid "It is NOT recommended to synchronize sensitive ports such as 80, 443, 22, 53, 445, 3389. These are commonly used for web servers, SSH, DNS, file sharing, and remote desktop."
-msgstr "It is NOT recommended to synchronize sensitive ports such as 80, 443, 22, 53, 445, 3389. These are commonly used for web servers, SSH, DNS, file sharing, and remote desktop."
-
 msgid "Wide Range Warning"
 msgstr "Wide Range Warning"
-
-msgid "It is NOT recommended to use 1-65535 as the allowed port range. This would effectively create a DMZ, which defeats the purpose of this plugin."
-msgstr "It is NOT recommended to use 1-65535 as the allowed port range. This would effectively create a DMZ, which defeats the purpose of this plugin."
 
 msgid "Refresh"
 msgstr "Refresh"
@@ -617,191 +575,8 @@ msgstr "Reject Reason"
 msgid "No rejected mappings."
 msgstr "No rejected mappings."
 
-msgid "OpenClash Compatibility"
-msgstr "OpenClash Compatibility"
-
-msgid "OpenClash Status"
-msgstr "OpenClash Status"
-
-msgid "OpenClash Installed"
-msgstr "OpenClash Installed"
-
 msgid "Installed"
 msgstr "Installed"
-
-msgid "OpenClash Running"
-msgstr "OpenClash Running"
-
-msgid "Not Running"
-msgstr "Not Running"
-
-msgid "Source Access Control Detected"
-msgstr "Source Access Control Detected"
-
-msgid "Detected"
-msgstr "Detected"
-
-msgid "Not Detected"
-msgstr "Not Detected"
-
-msgid "Existing Matching Rule"
-msgstr "Existing Matching Rule"
-
-msgid "Rule exists"
-msgstr "Rule exists"
-
-msgid "No matching rule found"
-msgstr "No matching rule found"
-
-msgid "Rule Preview"
-msgstr "Rule Preview"
-
-msgid "Internal Address:"
-msgstr "Internal Address:"
-
-msgid "Internal Ports:"
-msgstr "Internal Ports:"
-
-msgid "Source Address"
-msgstr "Source Address"
-
-msgid "Source Ports"
-msgstr "Source Ports"
-
-msgid "Action"
-msgstr "Action"
-
-msgid "Remark"
-msgstr "Remark"
-
-msgid "OpenClash Configuration"
-msgstr "OpenClash Configuration"
-
-msgid "Legacy OpenClash Mode"
-msgstr "Legacy OpenClash Mode"
-
-msgid "OpenClash source-access RETURN rules cannot bypass inbound UPnP port forwards. Rule writes are disabled; the choices remain for configuration compatibility."
-msgstr "OpenClash source-access RETURN rules cannot bypass inbound UPnP port forwards. Rule writes are disabled; the choices remain for configuration compatibility."
-
-msgid "Off - Do not handle OpenClash"
-msgstr "Off - Do not handle OpenClash"
-
-msgid "Unsupported - Report only; do not write rules"
-msgstr "Unsupported - Report only; do not write rules"
-
-msgid "Legacy auto mode - Rule writes disabled"
-msgstr "Legacy auto mode - Rule writes disabled"
-
-msgid "RETURN Strategy"
-msgstr "RETURN Strategy"
-
-msgid "Legacy setting retained for compatibility. OpenClash RETURN rules are not generated because they do not match inbound port forwards."
-msgstr "Legacy setting retained for compatibility. OpenClash RETURN rules are not generated because they do not match inbound port forwards."
-
-msgid "Legacy per-mapping setting"
-msgstr "Legacy per-mapping setting"
-
-msgid "Legacy port-pool setting"
-msgstr "Legacy port-pool setting"
-
-msgid "The relay applies DNAT directly in its own nftables table and does not need an OpenClash rule or restart. OpenClash lan_ac_traffic cannot bypass inbound mappings because it matches source IP and source port. Proxy bypass is conditional: the original destination must be in OpenClash runtime localnetwork (verified for the router WAN IPv4 on v0.47.156); aliases outside that set may still be intercepted. No OpenClash rule was written."
-msgstr "The relay applies DNAT directly in its own nftables table and does not need an OpenClash rule or restart. OpenClash lan_ac_traffic cannot bypass inbound mappings because it matches source IP and source port. Proxy bypass is conditional: the original destination must be in OpenClash runtime localnetwork (verified for the router WAN IPv4 on v0.47.156); aliases outside that set may still be intercepted. No OpenClash rule was written."
-
-msgid "Rule Remark"
-msgstr "Rule Remark"
-
-msgid "Remark text for the OpenClash RETURN rule."
-msgstr "Remark text for the OpenClash RETURN rule."
-
-msgid "Backup Before Write"
-msgstr "Backup Before Write"
-
-msgid "Create a backup of OpenClash configuration before writing rules."
-msgstr "Create a backup of OpenClash configuration before writing rules."
-
-msgid "Backup Status"
-msgstr "Backup Status"
-
-msgid "OpenClash Actions"
-msgstr "OpenClash Actions"
-
-msgid "Generate Rule"
-msgstr "Generate Rule"
-
-msgid "Generate RETURN Rule"
-msgstr "Generate RETURN Rule"
-
-msgid "Rule"
-msgstr "Rule"
-
-msgid "Generating..."
-msgstr "Generating..."
-
-msgid "Rule preview refreshed."
-msgstr "Rule preview refreshed."
-
-msgid "Write to OpenClash"
-msgstr "Write to OpenClash"
-
-msgid "Write OpenClash Rule"
-msgstr "Write OpenClash Rule"
-
-msgid "OpenClash rule written and service restarted. Changes are now active."
-msgstr "OpenClash rule written and service restarted. Changes are now active."
-
-msgid "OpenClash rule written. OpenClash is not running, so it was not restarted. The rule will take effect when OpenClash starts."
-msgstr "OpenClash rule written. OpenClash is not running, so it was not restarted. The rule will take effect when OpenClash starts."
-
-msgid "OpenClash rule written. OpenClash is currently disabled (possibly by another tool like CloudflareSpeedTest), so it was not restarted to avoid interference."
-msgstr "OpenClash rule written. OpenClash is currently disabled (possibly by another tool like CloudflareSpeedTest), so it was not restarted to avoid interference."
-
-msgid "OpenClash rule written, but restart may have failed. Please check OpenClash status manually."
-msgstr "OpenClash rule written, but restart may have failed. Please check OpenClash status manually."
-
-msgid "OpenClash rule written. You need to restart OpenClash for changes to take effect."
-msgstr "OpenClash rule written. You need to restart OpenClash for changes to take effect."
-
-msgid "OpenClash rule written. Restart OpenClash manually to apply it."
-msgstr "OpenClash rule written. Restart OpenClash manually to apply it."
-
-msgid "Failed to write OpenClash rule:"
-msgstr "Failed to write OpenClash rule:"
-
-msgid "Remove Plugin Rule"
-msgstr "Remove Plugin Rule"
-
-msgid "Plugin rule removed from OpenClash."
-msgstr "Plugin rule removed from OpenClash."
-
-msgid "Failed to remove rule:"
-msgstr "Failed to remove rule:"
-
-msgid "Backup OpenClash Config"
-msgstr "Backup OpenClash Config"
-
-msgid "Backup"
-msgstr "Backup"
-
-msgid "Backup is created automatically before writing rules."
-msgstr "Backup is created automatically before writing rules."
-
-msgid "Restore Backup"
-msgstr "Restore Backup"
-
-msgid "Restore"
-msgstr "Restore"
-
-msgid "OpenClash configuration restored from backup."
-msgstr "OpenClash configuration restored from backup."
-
-msgid "No backup found and no matching rules to remove."
-msgstr "No backup found and no matching rules to remove."
-
-msgid "Plugin rules removed from OpenClash via UCI."
-msgstr "Plugin rules removed from OpenClash via UCI."
-
-msgid "Restore failed:"
-msgstr "Restore failed:"
 
 msgid "Environment Detection"
 msgstr "Environment Detection"
@@ -827,9 +602,6 @@ msgstr "upnpc"
 msgid "LuCI"
 msgstr "LuCI"
 
-msgid "Environment detection completed."
-msgstr "Environment detection completed."
-
 msgid "UPnP IGD Read"
 msgstr "UPnP IGD Read"
 
@@ -838,9 +610,6 @@ msgstr "Warning"
 
 msgid "Failed"
 msgstr "Failed"
-
-msgid "Network check failed:"
-msgstr "Network check failed:"
 
 msgid "Recent Logs"
 msgstr "Recent Logs"
@@ -872,9 +641,6 @@ msgstr "Rollback & Cleanup"
 msgid "Warning: Rollback operations will remove configurations created by this plugin. Proceed with caution."
 msgstr "Warning: Rollback operations will remove configurations created by this plugin. Proceed with caution."
 
-msgid "Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, OpenClash rules, nftables rules)."
-msgstr "Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, OpenClash rules, nftables rules)."
-
 msgid "All plugin configurations and rules have been removed."
 msgstr "All plugin configurations and rules have been removed."
 
@@ -884,17 +650,8 @@ msgstr "Rollback failed:"
 msgid "Undo All Initialization"
 msgstr "Undo All Initialization"
 
-msgid "Remove OpenClash rules created by this plugin?"
-msgstr "Remove OpenClash rules created by this plugin?"
-
-msgid "OpenClash rules removed."
-msgstr "OpenClash rules removed."
-
 msgid "Failed:"
 msgstr "Failed:"
-
-msgid "Remove OpenClash Rules"
-msgstr "Remove OpenClash Rules"
 
 msgid "Clear all dynamic nftables rules?"
 msgstr "Clear all dynamic nftables rules?"
@@ -925,9 +682,6 @@ msgstr "Select the OpenWrt logical WAN interface for DNAT rules. The underlying 
 
 msgid "Port range allowed for synchronization. Using 1-65535 is NOT recommended as it effectively creates a DMZ."
 msgstr "Port range allowed for synchronization. Using 1-65535 is NOT recommended as it effectively creates a DMZ."
-
-msgid "Control how OpenClash transparent proxy affects forwarded ports."
-msgstr "Control how OpenClash transparent proxy affects forwarded ports."
 
 msgid "Please select an interface."
 msgstr "Please select an interface."
@@ -976,9 +730,6 @@ msgstr "e.g. 192.168.2.2"
 
 msgid "e.g. 40000-65535"
 msgstr "e.g. 40000-65535"
-
-msgid "Network detection completed. Click the Status tab to view results."
-msgstr "Network detection completed. Click the Status tab to view results."
 
 msgid "Configuring..."
 msgstr "Configuring..."
@@ -1067,9 +818,6 @@ msgstr "Not found"
 msgid "Sync Interval (seconds)"
 msgstr "Sync Interval (seconds)"
 
-msgid "UPnP Backend"
-msgstr "UPnP Backend"
-
 msgid "Log Level"
 msgstr "Log Level"
 
@@ -1091,77 +839,11 @@ msgstr "Logging"
 msgid "Sync completed: %d read, 0 accepted, %d rejected. Check Mappings page for details."
 msgstr "Sync completed: %d read, 0 accepted, %d rejected. Check Mappings page for details."
 
-msgid "Strategy:"
-msgstr "Strategy:"
-
-msgid "Per-Mapping"
-msgstr "Per-Mapping"
-
-msgid "Dynamic (comma-separated, grouped by protocol)"
-msgstr "Dynamic (comma-separated, grouped by protocol)"
-
-msgid "Per protocol (1 rule for TCP, 1 rule for UDP)"
-msgstr "Per protocol (1 rule for TCP, 1 rule for UDP)"
-
-msgid "Port Pool"
-msgstr "Port Pool"
-
-msgid "Port Pool Rule"
-msgstr "Port Pool Rule"
-
-msgid "Per-Mapping: one rule per UPnP mapping. Port Pool: one rule for the entire port range."
-msgstr "Per-Mapping: one rule per UPnP mapping. Port Pool: one rule for the entire port range."
-
-msgid "Per-Mapping RETURN (recommended)"
-msgstr "Per-Mapping RETURN (recommended)"
-
-msgid "Port Pool RETURN"
-msgstr "Port Pool RETURN"
-
-msgid "Per-mapping rules already exist in OpenClash."
-msgstr "Per-mapping rules already exist in OpenClash."
-
-msgid "Per-mapping rules written (%d rules) and OpenClash restarted."
-msgstr "Per-mapping rules written (%d rules) and OpenClash restarted."
-
-msgid "Per-mapping rules written (%d rules). OpenClash is not running, so it was not restarted."
-msgstr "Per-mapping rules written (%d rules). OpenClash is not running, so it was not restarted."
-
-msgid "Per-mapping rules written (%d rules). OpenClash is currently disabled, so it was not restarted."
-msgstr "Per-mapping rules written (%d rules). OpenClash is currently disabled, so it was not restarted."
-
-msgid "Per-mapping rules written (%d rules). You need to restart OpenClash for changes to take effect."
-msgstr "Per-mapping rules written (%d rules). You need to restart OpenClash for changes to take effect."
-
-msgid "Per-mapping rules written (%d rules). Restart OpenClash manually to apply them."
-msgstr "Per-mapping rules written (%d rules). Restart OpenClash manually to apply them."
-
 msgid "Show Advanced Configuration"
 msgstr "Show Advanced Configuration"
 
-msgid "Allow setup flows to change network, firewall, and OpenClash configuration."
-msgstr "Allow setup flows to change network, firewall, and OpenClash configuration."
-
 msgid "Show auto-detectable network fields for special topologies."
 msgstr "Show auto-detectable network fields for special topologies."
-
-msgid "Permit setup flows to create or repair the read interface before testing."
-msgstr "Permit setup flows to create or repair the read interface before testing."
-
-msgid "Permit setup flows to create or repair the independent firewall zone before testing."
-msgstr "Permit setup flows to create or repair the independent firewall zone before testing."
-
-msgid "Restart OpenClash after rules are written so changes take effect immediately."
-msgstr "Restart OpenClash after rules are written so changes take effect immediately."
-
-msgid "Per-mapping rules are already up to date (%d rules)."
-msgstr "Per-mapping rules are already up to date (%d rules)."
-
-msgid "Failed to write per-mapping rules:"
-msgstr "Failed to write per-mapping rules:"
-
-msgid "Per-mapping rules written. You need to restart OpenClash for changes to take effect."
-msgstr "Per-mapping rules written. You need to restart OpenClash for changes to take effect."
 
 msgid "Service Running"
 msgstr "Service Running"
@@ -1205,9 +887,6 @@ msgstr "Invalid denied port: %s"
 msgid "Testing..."
 msgstr "Testing..."
 
-msgid "Syncing..."
-msgstr "Syncing..."
-
 msgid "Error:"
 msgstr "Error:"
 
@@ -1226,9 +905,6 @@ msgstr "Network detection completed. %d empty field(s) were auto-filled; save an
 msgid "Clear failed:"
 msgstr "Clear failed:"
 
-msgid "Configuration saved. Restarting service..."
-msgstr "Configuration saved. Restarting service..."
-
 msgid "Could not auto-detect downstream WAN IP."
 msgstr "Could not auto-detect downstream WAN IP."
 
@@ -1241,26 +917,8 @@ msgstr "Could not auto-detect upstream WAN interface."
 msgid "Could not auto-detect value."
 msgstr "Could not auto-detect value."
 
-msgid "Failed to restart OpenClash:"
-msgstr "Failed to restart OpenClash:"
-
 msgid "Invalid format. Use format like 40000-65535."
 msgstr "Invalid format. Use format like 40000-65535."
-
-msgid "OpenClash init restart failed."
-msgstr "OpenClash init restart failed."
-
-msgid "OpenClash init script was not found."
-msgstr "OpenClash init script was not found."
-
-msgid "OpenClash restart command completed, but the core process was not detected after 30 seconds."
-msgstr "OpenClash restart command completed, but the core process was not detected after 30 seconds."
-
-msgid "OpenClash restart failed:"
-msgstr "OpenClash restart failed:"
-
-msgid "OpenClash restarted successfully."
-msgstr "OpenClash restarted successfully."
 
 msgid "Operation failed:"
 msgstr "Operation failed:"
@@ -1270,9 +928,6 @@ msgstr "Port range is required."
 
 msgid "Port values must be between 1 and 65535."
 msgstr "Port values must be between 1 and 65535."
-
-msgid "Restart OpenClash"
-msgstr "Restart OpenClash"
 
 msgid "Start port must not exceed end port."
 msgstr "Start port must not exceed end port."
@@ -1285,24 +940,6 @@ msgstr "Partial"
 
 msgid "unknown"
 msgstr "unknown"
-
-msgid "return"
-msgstr "return"
-
-msgid "both"
-msgstr "both"
-
-msgid "<dynamic, comma-separated per protocol>"
-msgstr "<dynamic, comma-separated per protocol>"
-
-msgid "Dynamic (comma-separated)"
-msgstr "Dynamic (comma-separated)"
-
-msgid "1 rule for TCP, 1 rule for UDP"
-msgstr "1 rule for TCP, 1 rule for UDP"
-
-msgid "Example (3 TCP + 2 UDP mappings):"
-msgstr "Example (3 TCP + 2 UDP mappings):"
 
 msgid "input: ACCEPT, output: ACCEPT, forward: REJECT, masq: 0"
 msgstr "input: ACCEPT, output: ACCEPT, forward: REJECT, masq: 0"
@@ -1319,26 +956,11 @@ msgstr "Info"
 msgid "All"
 msgstr "All"
 
-msgid "Another OpenClash operation is currently running."
-msgstr "Another OpenClash operation is currently running."
-
-msgid "Auto Configure Firewall Zone"
-msgstr "Auto Configure Firewall Zone"
-
-msgid "Auto Configure Network"
-msgstr "Auto Configure Network"
-
-msgid "Auto-created before each rule write"
-msgstr "Auto-created before each rule write"
-
 msgid "Automation"
 msgstr "Automation"
 
 msgid "Clear rules after this many consecutive sync failures. Set to 0 to never clear because of failures."
 msgstr "Clear rules after this many consecutive sync failures. Set to 0 to never clear because of failures."
-
-msgid "Command used to read UPnP mappings from the downstream router."
-msgstr "Command used to read UPnP mappings from the downstream router."
 
 msgid "Configuration applied and service is ready."
 msgstr "Configuration applied and service is ready."
@@ -1355,23 +977,11 @@ msgstr "Configuration saved. Starting service and waiting for first sync..."
 msgid "Service started, but the first sync is still in progress. Refreshing current status."
 msgstr "Service started, but the first sync is still in progress. Refreshing current status."
 
-msgid "Configuration saved. Restarting service (backend changed)..."
-msgstr "Configuration saved. Restarting service (backend changed)..."
-
-msgid "Service restarted, but the first sync is still in progress. Refreshing current status."
-msgstr "Service restarted, but the first sync is still in progress. Refreshing current status."
-
 msgid "Configuration saved. The running service will pick up changes on the next sync cycle."
 msgstr "Configuration saved. The running service will pick up changes on the next sync cycle."
 
-msgid "Configuration saved. Restarting service and waiting for first sync..."
-msgstr "Configuration saved. Restarting service and waiting for first sync..."
-
 msgid "Controls the verbosity of system log output."
 msgstr "Controls the verbosity of system log output."
-
-msgid "Custom"
-msgstr "Custom"
 
 msgid "Debug"
 msgstr "Debug"
@@ -1385,32 +995,8 @@ msgstr "Error"
 msgid "Failed to apply configuration:"
 msgstr "Failed to apply configuration:"
 
-msgid "Failed to sync OpenClash:"
-msgstr "Failed to sync OpenClash:"
-
 msgid "How often the background service checks the downstream router."
 msgstr "How often the background service checks the downstream router."
-
-msgid "Set to 0 to sync every main cycle. Higher values reduce config writes when mappings change frequently."
-msgstr "Set to 0 to sync every main cycle. Higher values reduce config writes when mappings change frequently."
-
-msgid "Last OpenClash Sync"
-msgstr "Last OpenClash Sync"
-
-msgid "Main sync is currently running, please try again later."
-msgstr "Main sync is currently running, please try again later."
-
-msgid "Not yet synced"
-msgstr "Not yet synced"
-
-msgid "OpenClash Sync Interval (seconds)"
-msgstr "OpenClash Sync Interval (seconds)"
-
-msgid "OpenClash rules are already up to date (%d rules)."
-msgstr "OpenClash rules are already up to date (%d rules)."
-
-msgid "OpenClash rules synced successfully (%d rules)."
-msgstr "OpenClash rules synced successfully (%d rules)."
 
 msgid "Read and filter mappings without creating DNAT rules."
 msgstr "Read and filter mappings without creating DNAT rules."
@@ -1427,26 +1013,11 @@ msgstr "Service & Sync"
 msgid "Service action completed, but the first sync is still starting. Refreshing current status."
 msgstr "Service action completed, but the first sync is still starting. Refreshing current status."
 
-msgid "Service restart completed, but the first sync is still starting. Refreshing current status."
-msgstr "Service restart completed, but the first sync is still starting. Refreshing current status."
-
 msgid "Service restarted. Waiting for first sync..."
 msgstr "Service restarted. Waiting for first sync..."
 
 msgid "Service started. Waiting for first sync..."
 msgstr "Service started. Waiting for first sync..."
-
-msgid "Sync OpenClash"
-msgstr "Sync OpenClash"
-
-msgid "Sync OpenClash Now"
-msgstr "Sync OpenClash Now"
-
-msgid "due now"
-msgstr "due now"
-
-msgid "next in %ds"
-msgstr "next in %ds"
 
 msgid "service action failed"
 msgstr "service action failed"
@@ -1454,41 +1025,11 @@ msgstr "service action failed"
 msgid "Enable Service"
 msgstr "Enable Service"
 
-msgid "One-shot sync completed: %d read, %d accepted, %d rejected."
-msgstr "One-shot sync completed: %d read, %d accepted, %d rejected."
-
-msgid "One-shot sync failed: %s"
-msgstr "One-shot sync failed: %s"
-
 msgid "Click \"Detect\" to check status."
 msgstr "Click \"Detect\" to check status."
 
 msgid "Zone \"%s\" already exists. Use \"Fix Zone Settings\" instead."
 msgstr "Zone \"%s\" already exists. Use \"Fix Zone Settings\" instead."
-
-msgid "Inbound Mapping Compatibility"
-msgstr "Inbound Mapping Compatibility"
-
-msgid "The relay applies DNAT in its own nftables table and does not change or restart OpenClash. OpenClash lan_ac_traffic matches source IP and source port, so it cannot bypass inbound UPnP mappings. Proxy bypass is conditional on the original destination being in OpenClash runtime localnetwork; public aliases outside that set may still be intercepted. This was verified only for the router WAN IPv4 on OpenClash 0.47.156."
-msgstr "The relay applies DNAT in its own nftables table and does not change or restart OpenClash. OpenClash lan_ac_traffic matches source IP and source port, so it cannot bypass inbound UPnP mappings. Proxy bypass is conditional on the original destination being in OpenClash runtime localnetwork; public aliases outside that set may still be intercepted. This was verified only for the router WAN IPv4 on OpenClash 0.47.156."
-
-msgid "Legacy OpenClash Cleanup"
-msgstr "Legacy OpenClash Cleanup"
-
-msgid "Clean Up Legacy OpenClash Changes"
-msgstr "Clean Up Legacy OpenClash Changes"
-
-msgid "This restores the saved OpenClash backup when available; that replaces the whole persistent OpenClash config with the saved copy. Without a backup, it removes only relay-owned rules. Either operation changes persistent UCI only; running rules may remain until OpenClash applies its configuration through its normal controls."
-msgstr "This restores the saved OpenClash backup when available; that replaces the whole persistent OpenClash config with the saved copy. Without a backup, it removes only relay-owned rules. Either operation changes persistent UCI only; running rules may remain until OpenClash applies its configuration through its normal controls."
-
-msgid "Unable to remove legacy rules:"
-msgstr "Unable to remove legacy rules:"
-
-msgid "The saved OpenClash config backup was restored. This replaced the persistent config; apply it through OpenClash normal controls if the running rules still need updating."
-msgstr "The saved OpenClash config backup was restored. This replaced the persistent config; apply it through OpenClash normal controls if the running rules still need updating."
-
-msgid "Removed %d relay-owned rules from persistent OpenClash UCI. Apply OpenClash configuration through its normal controls if its running rules still contain them."
-msgstr "Removed %d relay-owned rules from persistent OpenClash UCI. Apply OpenClash configuration through its normal controls if its running rules still contain them."
 
 msgid "A proxy service is running. Its transparent-proxy rules cannot be proven safe from this read-only probe."
 msgstr "A proxy service is running. Its transparent-proxy rules cannot be proven safe from this read-only probe."
@@ -1696,3 +1237,21 @@ msgstr "proxy compatibility probe failed"
 
 msgid "relay DNAT table not installed"
 msgstr "relay DNAT table not installed"
+
+msgid "Unable to load mappings"
+msgstr "Unable to load mappings"
+
+msgid "Unable to load status"
+msgstr "Unable to load status"
+
+msgid "Retry the page; if it keeps failing, check the service log."
+msgstr "Retry the page; if it keeps failing, check the service log."
+
+msgid "Unable to load configuration"
+msgstr "Unable to load configuration"
+
+msgid "Technical details"
+msgstr "Technical details"
+
+msgid "Project"
+msgstr "Project"

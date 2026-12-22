@@ -2205,9 +2205,26 @@ return view.extend({
 		var curRange = self.trRange || 'today';
 		var curDay = self.trDay || '';
 		var rangeNames = { today: '今日', yesterday: '昨天', this_week: '本周', this_month: '本月', '24h': '近24小时', '7d': '近7天', '30d': '近30天' };
+		var shortDt = function (v) { return (v || '').replace(/^\d{4}-/, '').replace('T', ' '); };
 		var scopeLabel = curDay ? curDay : (curRange === 'custom'
-			? ((self.trStart || '').replace('T', ' ') + ' ~ ' + (self.trEnd || '').replace('T', ' '))
+			? (shortDt(self.trStart) + ' ~ ' + shortDt(self.trEnd))
 			: (rangeNames[curRange] || '今日'));
+
+		var scopePill = document.getElementById('lg-tr-scope-pill');
+		if (scopePill) scopePill.textContent = scopeLabel;
+		var cBtn = document.getElementById('lg-tr-custom-btn');
+		if (cBtn) {
+			cBtn.classList.toggle('active', curRange === 'custom' && !curDay);
+			cBtn.classList.toggle('open', !!self.trCustomOpen);
+			var cLbl = cBtn.querySelector('.lg-custom-lbl');
+			if (cLbl) cLbl.textContent = (curRange === 'custom' && !curDay) ? scopeLabel : '自定义';
+		}
+		var pop = document.getElementById('lg-tr-range-pop');
+		if (pop) pop.hidden = !self.trCustomOpen;
+		document.querySelectorAll('#cb-pane-traffic .lg-tr-rng').forEach(function (b) {
+			var rk = b.getAttribute('data-range');
+			b.classList.toggle('active', !curDay && rk === curRange);
+		});
 
 		var kpiBox = document.getElementById('lg-tr-kpis');
 		if (kpiBox) {
@@ -2217,35 +2234,35 @@ return view.extend({
 			var dirPct = tot ? Math.round((s.direct_bytes || 0) * 100 / tot) : 0;
 			var prxPct = tot ? (100 - dirPct) : 0;
 			var wanTot = (s.wan_rx || 0) + (s.wan_tx || 0);
-			var kpi = function (lbl, val, sub, color) {
-				return E('div', { 'class': 'lg-kpi' }, [
+			var kpi = function (lbl, val, sub, color, tone) {
+				return E('div', { 'class': 'lg-kpi', 'data-tone': tone || '' }, [
 					E('div', { 'class': 'lg-kpi-label' }, lbl),
 					E('div', { 'class': 'lg-kpi-val', 'style': color ? ('color:' + color) : '' }, val),
 					E('div', { 'class': 'lg-kpi-sub' }, sub || '')
 				]);
 			};
-			kpiBox.appendChild(E('div', { 'class': 'lg-kpi' }, [
-				E('div', { 'class': 'lg-kpi-label' }, '实时速率 (↓ / ↑)'),
+			kpiBox.appendChild(E('div', { 'class': 'lg-kpi', 'data-tone': 'emerald' }, [
+				E('div', { 'class': 'lg-kpi-label' }, '实时速率'),
 				E('div', { 'class': 'lg-kpi-val lg-rate-pair' }, [
-					E('span', { 'style': 'color:#3ecf8e' }, '↓ ' + this.fmtBps(s.dn_bps)),
-					E('span', { 'style': 'color:#38bdf8' }, '↑ ' + this.fmtBps(s.up_bps))
+					E('span', { 'style': 'color:var(--success)' }, '↓ ' + this.fmtBps(s.dn_bps)),
+					E('span', { 'style': 'color:var(--sky)' }, '↑ ' + this.fmtBps(s.up_bps))
 				]),
 				E('div', { 'class': 'lg-kpi-sub' },
 					'直连 ↓' + this.fmtBps(s.direct_dn_bps) + ' ↑' + this.fmtBps(s.direct_up_bps) +
 					' · 代理 ↓' + this.fmtBps(s.proxy_dn_bps) + ' ↑' + this.fmtBps(s.proxy_up_bps))
 			]));
-			kpiBox.appendChild(kpi(scopeLabel + ' 总入站 (↓)', fmtBytes(s.dn_bytes || 0),
-				'直连 ' + fmtBytes(s.direct_dn || 0) + ' · 代理 ' + fmtBytes(s.proxy_dn || 0), '#3ecf8e'));
-			kpiBox.appendChild(kpi(scopeLabel + ' 总出站 (↑)', fmtBytes(s.up_bytes || 0),
-				'直连 ' + fmtBytes(s.direct_up || 0) + ' · 代理 ' + fmtBytes(s.proxy_up || 0), '#38bdf8'));
+			kpiBox.appendChild(kpi(scopeLabel + ' 总入站', fmtBytes(s.dn_bytes || 0),
+				'直连 ' + fmtBytes(s.direct_dn || 0) + ' · 代理 ' + fmtBytes(s.proxy_dn || 0), 'var(--success)', 'emerald'));
+			kpiBox.appendChild(kpi(scopeLabel + ' 总出站', fmtBytes(s.up_bytes || 0),
+				'直连 ' + fmtBytes(s.direct_up || 0) + ' · 代理 ' + fmtBytes(s.proxy_up || 0), 'var(--sky)', 'sky'));
 			kpiBox.appendChild(kpi(scopeLabel + ' 直连 vs 代理',
 				fmtBytes(tot),
 				'直连 ' + fmtBytes(s.direct_bytes || 0) + ' (' + dirPct + '%) · 代理 ' + fmtBytes(s.proxy_bytes || 0) + ' (' + prxPct + '%)',
-				'var(--accent, #ffb35c)'));
-			kpiBox.appendChild(kpi('WAN 口基准 / 连接表',
+				'var(--accent)', 'amber'));
+			kpiBox.appendChild(kpi('WAN 基准 / 连接数',
 				fmtBytes(wanTot),
 				'↓' + fmtBytes(s.wan_rx || 0) + ' ↑' + fmtBytes(s.wan_tx || 0) + ' · CT ' + (s.ct_count || 0) + ' (' + ctPct + '%)',
-				Number(ctPct) > 75 ? 'var(--danger, #ef6b6b)' : ''));
+				Number(ctPct) > 75 ? 'var(--danger)' : '', Number(ctPct) > 75 ? 'danger' : ''));
 		}
 
 		// 图表: 支持 3 种视图 (direct_proxy / in_out / quad)
@@ -2264,22 +2281,22 @@ return view.extend({
 				var tot = du + dd + pu + pd;
 				var segs = [];
 				if (chartMode === 'direct_proxy') {
-					var hD = Math.round((du + dd) * 82 / maxV);
-					var hP = Math.round((pu + pd) * 82 / maxV);
+					var hD = Math.round((du + dd) * 90 / maxV);
+					var hP = Math.round((pu + pd) * 90 / maxV);
 					if (tot > 0 && hD + hP < 3) hD = 3;
 					if (hD > 0) segs.push(E('div', { 'class': 'lg-bar-direct', 'style': 'height:' + hD + 'px' }));
 					if (hP > 0) segs.push(E('div', { 'class': 'lg-bar-proxy', 'style': 'height:' + hP + 'px' }));
 				} else if (chartMode === 'in_out') {
-					var hI = Math.round((dd + pd) * 82 / maxV);
-					var hO = Math.round((du + pu) * 82 / maxV);
+					var hI = Math.round((dd + pd) * 90 / maxV);
+					var hO = Math.round((du + pu) * 90 / maxV);
 					if (tot > 0 && hI + hO < 3) hI = 3;
 					if (hI > 0) segs.push(E('div', { 'class': 'lg-bar-dd', 'style': 'height:' + hI + 'px' }));
 					if (hO > 0) segs.push(E('div', { 'class': 'lg-bar-du', 'style': 'height:' + hO + 'px' }));
 				} else {
-					var hDD = Math.round(dd * 82 / maxV);
-					var hDU = Math.round(du * 82 / maxV);
-					var hPD = Math.round(pd * 82 / maxV);
-					var hPU = Math.round(pu * 82 / maxV);
+					var hDD = Math.round(dd * 90 / maxV);
+					var hDU = Math.round(du * 90 / maxV);
+					var hPD = Math.round(pd * 90 / maxV);
+					var hPU = Math.round(pu * 90 / maxV);
 					if (tot > 0 && hDD + hDU + hPD + hPU < 3) hDD = 3;
 					if (hDD > 0) segs.push(E('div', { 'class': 'lg-bar-dd', 'style': 'height:' + hDD + 'px' }));
 					if (hDU > 0) segs.push(E('div', { 'class': 'lg-bar-du', 'style': 'height:' + hDU + 'px' }));
@@ -2304,19 +2321,19 @@ return view.extend({
 		if (legend) {
 			while (legend.firstChild) legend.removeChild(legend.firstChild);
 			var items = chartMode === 'direct_proxy' ? [
-				[ '#3ecf8e', '直连 (入+出)' ], [ '#ffb35c', '代理 (入+出)' ]
+				[ 'var(--success)', '直连 (入+出)' ], [ 'var(--brand)', '代理 (入+出)' ]
 			] : (chartMode === 'in_out' ? [
-				[ '#3ecf8e', '总入站 (下载 ↓)' ], [ '#38bdf8', '总出站 (上传 ↑)' ]
+				[ 'var(--success)', '总入站 ↓' ], [ 'var(--sky)', '总出站 ↑' ]
 			] : [
-				[ '#3ecf8e', '直连入站 ↓' ], [ '#38bdf8', '直连出站 ↑' ],
-				[ '#ffb35c', '代理入站 ↓' ], [ '#f472b6', '代理出站 ↑' ]
+				[ 'var(--success)', '直连入站 ↓' ], [ 'var(--sky)', '直连出站 ↑' ],
+				[ 'var(--brand)', '代理入站 ↓' ], [ 'var(--rose)', '代理出站 ↑' ]
 			]);
 			items.forEach(function (it) {
 				legend.appendChild(E('span', {}, [ E('span', { 'class': 'lg-sw', 'style': 'background:' + it[0] }), it[1] ]));
 			});
 		}
 
-		// Bandix 式 Top 设备流量占比条 + 入站/出站 Top 5 排行
+		// 设备流量占比条 + 入站/出站/代理 排行
 		var shareBox = document.getElementById('lg-tr-share');
 		var allDevs = Array.isArray(d.devices) ? d.devices : [];
 		var sumTotal = (s.total_bytes || 0);
@@ -2325,7 +2342,7 @@ return view.extend({
 		}
 		if (shareBox) {
 			while (shareBox.firstChild) shareBox.removeChild(shareBox.firstChild);
-			var palette = [ '#3ecf8e', '#ffb35c', '#38bdf8', '#f472b6', '#a78bfa', '#facc15', '#64748b' ];
+			var palette = [ '#10b981', '#f59e0b', '#38bdf8', '#f43f5e', '#a78bfa', '#eab308', '#64748b' ];
 			var byTot = allDevs.filter(function (x) { return (x.total || 0) > 0; }).slice()
 				.sort(function (a, b) { return (b.total || 0) - (a.total || 0); });
 			if (sumTotal > 0 && byTot.length) {
@@ -2371,7 +2388,7 @@ return view.extend({
 					var expanded = !!self.trExpandTop[field];
 					var shown = expanded ? ranked : ranked.slice(0, 5);
 					var headChildren = [
-						E('span', {}, title + (denom > 0 ? (' · 共 ' + fmtBytes(denom)) : ''))
+						E('span', {}, title + (denom > 0 ? (' · ' + fmtBytes(denom)) : ''))
 					];
 					if (ranked.length > 5) {
 						headChildren.push(E('button', {
@@ -2387,23 +2404,24 @@ return view.extend({
 					].concat(shown.length ? shown.map(function (x, i) {
 						var v = x[field] || 0;
 						var pct = denom > 0 ? (v * 100 / denom) : 0;
+						var rankCls = 'lg-rank' + (i === 0 ? ' lg-rank-1' : (i === 1 ? ' lg-rank-2' : (i === 2 ? ' lg-rank-3' : '')));
 						return E('div', { 'class': 'lg-top-item' }, [
 							E('div', { 'class': 'lg-top-meta' }, [
-								E('span', { 'style': 'opacity:.55;min-width:1rem' }, '#' + (i + 1)),
+								E('span', { 'class': rankCls }, String(i + 1)),
 								E('span', { 'class': 'lg-top-name', 'title': (x.name || x.ip) + ' (' + x.ip + ')' }, x.name || x.ip),
-								E('span', { 'style': 'opacity:.55;font-size:.68rem' }, x.ip),
-								E('span', { 'class': 'lg-top-val' }, fmtBytes(v) + ' (' + pct.toFixed(1) + '%)')
+								E('span', { 'class': 'lg-top-ip' }, x.ip),
+								E('span', { 'class': 'lg-top-val' }, fmtBytes(v) + ' · ' + pct.toFixed(1) + '%')
 							]),
 							E('div', { 'class': 'lg-top-track' }, [
 								E('div', { 'class': 'lg-top-fill', 'style': 'width:' + pct.toFixed(1) + '%;background:' + color })
 							])
 						]);
-					}) : [ E('div', { 'style': 'font-size:.72rem;opacity:.6' }, '该时段无数据') ]));
+					}) : [ E('div', { 'style': 'font-size:.72rem;color:var(--text-subtle)' }, '该时段无数据') ]));
 				};
 				shareBox.appendChild(E('div', { 'class': 'lg-top-grid' }, [
-					mkTopList('入站排行 (下载 ↓)', 'dn', '#3ecf8e'),
-					mkTopList('出站排行 (上传 ↑)', 'up', '#38bdf8'),
-					mkTopList('代理流量排行', 'proxy', '#ffb35c')
+					mkTopList('入站排行 ↓', 'dn', 'var(--success)'),
+					mkTopList('出站排行 ↑', 'up', 'var(--sky)'),
+					mkTopList('代理流量排行', 'proxy', 'var(--brand)')
 				]));
 			} else {
 				shareBox.appendChild(E('div', { 'class': 'cb-empty' }, '暂无设备流量占比数据'));
@@ -4393,13 +4411,16 @@ E('div', { 'class': 'cb-card' }, [
 		self.trLastPollSec = self.trPollSec > 0 ? self.trPollSec : 5;
 
 		var syncPauseUI = function () {
+			var paused = !self.trPollSec || self.trPollSec <= 0;
 			var ps = document.getElementById('lg-tr-poll-sel');
 			if (ps) ps.value = String(self.trPollSec);
+			var pd = document.getElementById('lg-tr-poll-dot');
+			if (pd) pd.classList.toggle('paused', paused);
 			var pb = document.getElementById('lg-tr-pause-btn');
 			if (pb) {
-				var paused = !self.trPollSec || self.trPollSec <= 0;
-				pb.textContent = paused ? '已暂停 · 恢复' : '暂停';
-				pb.classList.toggle('cb-range-on', paused);
+				pb.textContent = paused ? '▶' : '⏸';
+				pb.title = paused ? '恢复自动刷新' : '暂停自动刷新';
+				pb.classList.toggle('paused', paused);
 			}
 		};
 
@@ -4407,7 +4428,6 @@ E('div', { 'class': 'cb-card' }, [
 			'class': 'cb-sel',
 			'id': 'lg-tr-poll-sel',
 			'title': '自动刷新间隔',
-			'style': 'font-size:.74rem;padding:.16rem .38rem',
 			'change': function (ev) {
 				self.trPollSec = Number(ev.currentTarget.value);
 				if (self.trPollSec > 0) self.trLastPollSec = self.trPollSec;
@@ -4416,17 +4436,19 @@ E('div', { 'class': 'cb-card' }, [
 				syncPauseUI();
 			}
 		}, [
-			E('option', { 'value': '2' }, '刷新: 2s'),
-			E('option', { 'value': '5' }, '刷新: 5s'),
-			E('option', { 'value': '10' }, '刷新: 10s'),
-			E('option', { 'value': '30' }, '刷新: 30s'),
-			E('option', { 'value': '0' }, '刷新: 暂停')
+			E('option', { 'value': '1' }, '1s'),
+			E('option', { 'value': '2' }, '2s'),
+			E('option', { 'value': '5' }, '5s'),
+			E('option', { 'value': '10' }, '10s'),
+			E('option', { 'value': '30' }, '30s'),
+			E('option', { 'value': '0' }, '暂停')
 		]);
 		pollSel.value = String(self.trPollSec);
 
 		var pauseBtn = E('button', {
-			'class': 'cb-btn' + ((!self.trPollSec || self.trPollSec <= 0) ? ' cb-range-on' : ''),
+			'class': 'lg-icon-btn' + ((!self.trPollSec || self.trPollSec <= 0) ? ' paused' : ''),
 			'id': 'lg-tr-pause-btn',
+			'title': (!self.trPollSec || self.trPollSec <= 0) ? '恢复自动刷新' : '暂停自动刷新',
 			'click': function () {
 				if (self.trPollSec > 0) {
 					self.trLastPollSec = self.trPollSec;
@@ -4439,7 +4461,13 @@ E('div', { 'class': 'cb-card' }, [
 				try { localStorage.setItem('lg_tr_poll', String(self.trPollSec)); } catch (e) {}
 				syncPauseUI();
 			}
-		}, (!self.trPollSec || self.trPollSec <= 0) ? '已暂停 · 恢复' : '暂停');
+		}, (!self.trPollSec || self.trPollSec <= 0) ? '▶' : '⏸');
+
+		var fmtLocalDt = function (dt) {
+			var p = function (n) { return (n < 10 ? '0' : '') + n; };
+			return dt.getFullYear() + '-' + p(dt.getMonth() + 1) + '-' + p(dt.getDate()) +
+				'T' + p(dt.getHours()) + ':' + p(dt.getMinutes());
+		};
 
 		var sortTh = function (key, label, align) {
 			return E('th', {
@@ -4461,80 +4489,153 @@ E('div', { 'class': 'cb-card' }, [
 
 		var trStartIn = E('input', { 'type': 'datetime-local', 'id': 'lg-tr-start' });
 		var trEndIn = E('input', { 'type': 'datetime-local', 'id': 'lg-tr-end' });
+		var closePop = function () {
+			self.trCustomOpen = false;
+			var popEl = document.getElementById('lg-tr-range-pop');
+			if (popEl) popEl.hidden = true;
+			var cBtnEl = document.getElementById('lg-tr-custom-btn');
+			if (cBtnEl) cBtnEl.classList.remove('open');
+		};
+		var applyQuickHours = function (hrs) {
+			var now = new Date();
+			var from = new Date(now.getTime() - hrs * 3600 * 1000);
+			trStartIn.value = fmtLocalDt(from);
+			trEndIn.value = fmtLocalDt(now);
+		};
+
+		var customRangePop = E('div', {
+			'class': 'lg-range-pop',
+			'id': 'lg-tr-range-pop',
+			'hidden': 'hidden',
+			'keydown': function (ev) { if (ev.key === 'Escape') closePop(); }
+		}, [
+			E('div', { 'class': 'lg-range-pop-head' }, [
+				E('span', {}, '自定义时间范围'),
+				E('button', {
+					'class': 'lg-icon-btn',
+					'title': '关闭',
+					'click': closePop
+				}, '✕')
+			]),
+			E('div', { 'class': 'lg-range-pop-grid' }, [
+				E('label', { 'class': 'lg-range-field' }, [ E('span', {}, '开始时间'), trStartIn ]),
+				E('label', { 'class': 'lg-range-field' }, [ E('span', {}, '结束时间'), trEndIn ])
+			]),
+			E('div', { 'class': 'lg-quick-chips' }, [
+				E('button', { 'class': 'lg-chip-btn', 'click': function () { applyQuickHours(1); } }, '近1小时'),
+				E('button', { 'class': 'lg-chip-btn', 'click': function () { applyQuickHours(6); } }, '近6小时'),
+				E('button', { 'class': 'lg-chip-btn', 'click': function () { applyQuickHours(12); } }, '近12小时'),
+				E('button', { 'class': 'lg-chip-btn', 'click': function () { applyQuickHours(48); } }, '近48小时'),
+				E('button', { 'class': 'lg-chip-btn', 'click': function () { trStartIn.value = ''; trEndIn.value = ''; } }, '清空')
+			]),
+			E('div', { 'class': 'lg-range-pop-foot' }, [
+				E('span', { 'class': 'lg-range-hint' }, '近 7 天精确到小时，更早按天汇总'),
+				E('div', { 'style': 'display:flex;gap:.35rem' }, [
+					E('button', { 'class': 'cb-btn cb-range', 'click': closePop }, '取消'),
+					E('button', {
+						'class': 'cb-btn cb-btn-primary cb-range',
+						'click': function () {
+							if (!trStartIn.value && !trEndIn.value) {
+								ui.addNotification(null, E('p', {}, '请先选择开始或结束时间'), 'warning');
+								return;
+							}
+							closePop();
+							self.refreshTrafficLive('custom', '', trStartIn.value, trEndIn.value);
+						}
+					}, '应用')
+				])
+			])
+		]);
 
 		var trafficPane = E('div', {
 			'class': 'cb-pane',
 			'id': 'cb-pane-traffic'
 		}, [
-			E('div', { 'class': 'cb-card', 'style': 'margin-bottom:.9rem' }, [
-				E('div', { 'class': 'cb-card-head', 'style': 'flex-wrap:wrap;gap:.4rem' }, [
-					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, '精准设备流量管理（直连 + Honk 代理）'),
-					E('span', { 'style': 'margin-left:auto;display:flex;gap:.3rem;flex-wrap:wrap;align-items:center' },
-						[ [ 'today', '今天' ], [ 'yesterday', '昨天' ], [ 'this_week', '本周' ], [ 'this_month', '本月' ],
-						  [ '24h', '24h' ], [ '7d', '7天' ], [ '30d', '30天' ] ].map(function (p) {
-							return E('button', {
-								'class': 'cb-btn cb-range lg-tr-rng' + (p[0] === (self.trRange || 'today') ? ' cb-range-on' : ''),
-								'click': function (ev) {
-									ev.currentTarget.parentNode.querySelectorAll('.lg-tr-rng')
-										.forEach(function (b) { b.classList.remove('cb-range-on'); });
-									ev.currentTarget.classList.add('cb-range-on');
-									self.refreshTrafficLive(p[0]);
-								}
-							}, p[1]);
-						}).concat([ pollSel ]))
+			E('div', { 'class': 'cb-card lg-card-pop' }, [
+				E('div', { 'class': 'cb-card-head lg-tr-head' }, [
+					E('span', { 'class': 'lg-tr-title-wrap' }, [
+						E('span', { 'class': 'cb-dot' }),
+						E('span', {}, '流量监控'),
+						E('span', { 'class': 'lg-tr-scope-pill', 'id': 'lg-tr-scope-pill' }, '今日')
+					]),
+					E('div', { 'class': 'lg-tr-controls' }, [
+						E('div', { 'class': 'lg-seg-wrap' }, [
+							E('div', { 'class': 'lg-seg' },
+								[ [ 'today', '今天' ], [ 'yesterday', '昨天' ], [ 'this_week', '本周' ], [ 'this_month', '本月' ],
+								  [ '24h', '24h' ], [ '7d', '7天' ], [ '30d', '30天' ] ].map(function (p) {
+									return E('button', {
+										'class': 'lg-seg-btn lg-tr-rng' + (p[0] === (self.trRange || 'today') ? ' active' : ''),
+										'data-range': p[0],
+										'click': function () {
+											closePop();
+											self.refreshTrafficLive(p[0]);
+										}
+									}, p[1]);
+								}).concat([
+									E('button', {
+										'class': 'lg-seg-btn is-custom',
+										'id': 'lg-tr-custom-btn',
+										'click': function (ev) {
+											self.trCustomOpen = !self.trCustomOpen;
+											var popEl = document.getElementById('lg-tr-range-pop');
+											if (popEl) popEl.hidden = !self.trCustomOpen;
+											ev.currentTarget.classList.toggle('open', !!self.trCustomOpen);
+											if (self.trCustomOpen && !trStartIn.value && !trEndIn.value) applyQuickHours(6);
+										}
+									}, [
+										E('span', { 'class': 'lg-custom-lbl' }, '自定义'),
+										E('span', { 'class': 'lg-seg-caret' }, '▾')
+									])
+								])
+							),
+							customRangePop
+						]),
+						E('div', { 'class': 'lg-poll-pill' }, [
+							E('span', { 'class': 'lg-poll-dot' + ((!self.trPollSec || self.trPollSec <= 0) ? ' paused' : ''), 'id': 'lg-tr-poll-dot' }),
+							pollSel,
+							E('span', { 'class': 'lg-poll-sep' }),
+							pauseBtn,
+							E('button', {
+								'class': 'lg-icon-btn',
+								'title': '立即刷新',
+								'click': function () { self.refreshTrafficLive(); }
+							}, '↻')
+						])
+					])
 				]),
 				E('div', { 'class': 'cb-card-body' }, [
-					E('div', { 'class': 'lg-custom-range' }, [
-						E('span', { 'style': 'opacity:.72' }, '自定义时段：'),
-						trStartIn,
-						E('span', { 'style': 'opacity:.6' }, '至'),
-						trEndIn,
-						E('button', {
-							'class': 'cb-btn cb-range',
-							'click': function () {
-								if (!trStartIn.value && !trEndIn.value) {
-									ui.addNotification(null, E('p', {}, '请先选择开始或结束时间'), 'warning');
-									return;
-								}
-								var pnode = document.getElementById('cb-pane-traffic');
-								if (pnode) pnode.querySelectorAll('.lg-tr-rng').forEach(function (b) { b.classList.remove('cb-range-on'); });
-								self.refreshTrafficLive('custom', '', trStartIn.value, trEndIn.value);
-							}
-						}, '查询'),
-						E('span', { 'style': 'opacity:.55;font-size:.69rem' }, '（近 7 天精确到小时，更早自动按天汇总）')
-					]),
 					E('div', { 'id': 'lg-tr-kpis', 'class': 'lg-kpi-grid' }),
-					E('div', { 'style': 'display:flex;gap:.35rem;align-items:center;margin-bottom:.45rem;flex-wrap:wrap' },
-						[ E('span', { 'style': 'font-size:.74rem;opacity:.72' }, '图表维度：') ].concat(
+					E('div', { 'class': 'lg-chart-bar-head' }, [
+						E('div', { 'class': 'lg-seg' },
 							[ [ 'quad', '4维明细' ], [ 'direct_proxy', '直连 vs 代理' ], [ 'in_out', '入站 vs 出站' ] ].map(function (m) {
 								return E('button', {
-									'class': 'cb-btn cb-range lg-cmode' + (m[0] === (self.trChartMode || 'quad') ? ' cb-range-on' : ''),
+									'class': 'lg-seg-btn lg-cmode' + (m[0] === (self.trChartMode || 'quad') ? ' active' : ''),
 									'click': function (ev) {
 										ev.currentTarget.parentNode.querySelectorAll('.lg-cmode')
-											.forEach(function (b) { b.classList.remove('cb-range-on'); });
-										ev.currentTarget.classList.add('cb-range-on');
+											.forEach(function (b) { b.classList.remove('active'); });
+										ev.currentTarget.classList.add('active');
 										self.trChartMode = m[0];
 										self.renderTrafficLive();
 									}
 								}, m[1]);
 							})
-						).concat([ E('span', { 'id': 'lg-tr-legend', 'class': 'lg-legend', 'style': 'margin-left:auto;margin-top:0' }) ])
-					),
+						),
+						E('span', { 'id': 'lg-tr-legend', 'class': 'lg-legend' })
+					]),
 					E('div', { 'id': 'lg-tr-chart', 'class': 'lg-chart-wrap' })
 				])
 			]),
-			E('div', { 'class': 'cb-card', 'style': 'margin-bottom:.9rem' }, [
+			E('div', { 'class': 'cb-card' }, [
 				E('div', { 'class': 'cb-card-head' }, [
 					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, '设备流量占比排行（Bandix 视图）')
+					E('span', {}, '设备流量占比排行')
 				]),
 				E('div', { 'class': 'cb-card-body', 'id': 'lg-tr-share' })
 			]),
-			E('div', { 'class': 'cb-card', 'style': 'margin-bottom:.9rem' }, [
+			E('div', { 'class': 'cb-card' }, [
 				E('div', { 'class': 'cb-card-head' }, [
 					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, '每日总流量汇总（点击某天行查看当天各设备明细）')
+					E('span', {}, '每日总流量汇总')
 				]),
 				E('div', { 'class': 'cb-card-body' }, [
 					E('div', { 'class': 'cb-tablewrap' }, [
@@ -4548,7 +4649,7 @@ E('div', { 'class': 'cb-card' }, [
 								E('th', { 'style': 'text-align:right' }, '总入站 ↓'),
 								E('th', { 'style': 'text-align:right' }, '总出站 ↑'),
 								E('th', { 'style': 'text-align:right' }, '当日总计'),
-								E('th', { 'style': 'text-align:right' }, 'WAN口基准')
+								E('th', { 'style': 'text-align:right' }, 'WAN 基准')
 							])),
 							E('tbody', { 'id': 'lg-tr-daily-tbody' })
 						])
@@ -4556,12 +4657,12 @@ E('div', { 'class': 'cb-card' }, [
 				])
 			]),
 			E('div', { 'class': 'cb-card' }, [
-				E('div', { 'class': 'cb-card-head', 'style': 'flex-wrap:wrap;gap:.4rem' }, [
+				E('div', { 'class': 'cb-card-head lg-tr-head' }, [
 					E('span', { 'class': 'cb-dot' }),
 					E('span', { 'id': 'lg-tr-dev-scope' }, '当前查看：今日（点击任意设备行展开逐日明细）')
 				]),
 				E('div', { 'class': 'cb-card-body' }, [
-					E('div', { 'class': 'cb-actions', 'style': 'margin:0 0 .55rem;flex-wrap:wrap;align-items:center' }, [
+					E('div', { 'class': 'cb-actions', 'style': 'margin:0 0 .65rem;flex-wrap:wrap;align-items:center' }, [
 						E('input', {
 							'class': 'cb-input', 'type': 'text', 'style': 'max-width:220px',
 							'placeholder': '筛选设备名 / IP / MAC',
@@ -4581,8 +4682,6 @@ E('div', { 'class': 'cb-card' }, [
 							E('option', { 'value': 'conns' }, '按连接数排序'),
 							E('option', { 'value': 'device' }, '按设备名排序')
 						]),
-						E('button', { 'class': 'cb-btn', 'click': function () { self.refreshTrafficLive(); } }, '刷新'),
-						pauseBtn,
 						rescanBtn,
 						unblockAllBtn,
 						E('button', {
@@ -4610,14 +4709,14 @@ E('div', { 'class': 'cb-card' }, [
 							E('tbody', { 'id': 'lg-tr-tbody' })
 						])
 					]),
-					E('div', { 'style': 'margin-top:.5rem;font-size:.73rem;opacity:.68' },
-						'冷启动仅建基线不灌历史字节；直连取自 nf_conntrack + honk 直连，代理取自 honk 代理出口组（零重复计费）。2 秒采样放内存 tmpfs，每分钟落盘一次；限速/连接数保护独立于 table inet languard_limit，不触碰 QoSmate。')
+					E('div', { 'class': 'lg-footnote' },
+						'冷启动仅建基线不灌历史字节；直连取自 nf_conntrack 与 honk 直连，代理取自 honk 代理出口组（零重复计费）。后台 2 秒采样存 tmpfs 并每分钟落盘；限速与连接保护独立于 table inet languard_limit，不触碰 QoSmate。')
 				])
 			]),
-			E('details', { 'class': 'cb-card', 'style': 'margin-top:.9rem' }, [
-				E('summary', { 'class': 'cb-card-head', 'style': 'cursor:pointer;list-style:none' }, [
+			E('details', { 'class': 'cb-card' }, [
+				E('summary', { 'class': 'cb-card-head' }, [
 					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, '设备端口限制（点击展开）')
+					E('span', {}, '设备端口限制')
 				]),
 				E('div', { 'class': 'cb-card-body' }, [
 					E('div', { 'class': 'cb-card-hint', 'style': 'margin-bottom:.7rem' },
@@ -4657,10 +4756,10 @@ E('div', { 'class': 'cb-card' }, [
 					])
 				])
 			]),
-			E('details', { 'class': 'cb-card', 'style': 'margin-top:.9rem' }, [
-				E('summary', { 'class': 'cb-card-head', 'style': 'cursor:pointer;list-style:none' }, [
+			E('details', { 'class': 'cb-card' }, [
+				E('summary', { 'class': 'cb-card-head' }, [
 					E('span', { 'class': 'cb-dot' }),
-					E('span', {}, '应用 DSCP 速率规则（点击展开）')
+					E('span', {}, '应用 DSCP 速率规则')
 				]),
 				E('div', { 'class': 'cb-card-body' }, [
 					E('p', { 'class': 'cb-note' },
@@ -5274,20 +5373,47 @@ E('div', { 'class': 'cb-card' }, [
 			])
 		]);
 
+		var logoSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		logoSvg.setAttribute('width', '18');
+		logoSvg.setAttribute('height', '18');
+		logoSvg.setAttribute('viewBox', '0 0 24 24');
+		logoSvg.setAttribute('fill', 'none');
+		logoSvg.setAttribute('stroke', 'currentColor');
+		logoSvg.setAttribute('stroke-width', '2');
+		logoSvg.setAttribute('stroke-linecap', 'round');
+		logoSvg.setAttribute('stroke-linejoin', 'round');
+		var logoPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		logoPath.setAttribute('d', 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z');
+		var logoCheck = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		logoCheck.setAttribute('d', 'M9 12l2 2 4-4');
+		logoSvg.appendChild(logoPath);
+		logoSvg.appendChild(logoCheck);
+
 		var root = E('div', { 'class': 'cb-wrap' }, [
 			E('div', { 'class': 'cb-strip', 'id': 'cb-status-strip', 'hidden': 'hidden' }),
 			E('style', {}, STYLE),
-			E('h2', {}, _('LAN Guard')),
-			E('div', { 'class': 'cb-tabs' }, [
-				tabBtn('overview', _('Overview')),
-				tabBtn('traffic', '流量'),
-				tabBtn('apps', '应用'),
-				tabBtn('ips', _('Policy')),
-				tabBtn('feeds', _('Feeds')),
-				tabBtn('logs', _('Log')),
-				tabBtn('tags', _('Tags')),
-				tabBtn('wg', _('WireGuard')),
-				tabBtn('settings', _('Settings'))
+			E('header', { 'class': 'lg-topbar' }, [
+				E('div', { 'class': 'lg-brand' }, [
+					E('span', { 'class': 'lg-logo' }, logoSvg),
+					E('div', { 'class': 'lg-brand-text' }, [
+						E('h2', { 'class': 'lg-brand-name' }, _('LAN Guard')),
+						E('span', { 'class': 'lg-live-pill' }, [
+							E('span', { 'class': 'lg-live-dot' }),
+							'LIVE'
+						])
+					])
+				]),
+				E('nav', { 'class': 'cb-tabs' }, [
+					tabBtn('overview', _('Overview')),
+					tabBtn('traffic', '流量'),
+					tabBtn('apps', '应用'),
+					tabBtn('ips', _('Policy')),
+					tabBtn('feeds', _('Feeds')),
+					tabBtn('logs', _('Log')),
+					tabBtn('tags', _('Tags')),
+					tabBtn('wg', _('WireGuard')),
+					tabBtn('settings', _('Settings'))
+				])
 			]),
 			dashPane,
 			ipsPane,
@@ -5333,7 +5459,7 @@ E('div', { 'class': 'cb-card' }, [
 				var ivt = Number(self.trPollSec);
 				if (!ivt || ivt <= 0) return;
 				var nt = Date.now();
-				if (nt - (self.trPollAt || 0) < ivt * 1000) return;
+				if (nt - (self.trPollAt || 0) < Math.max(0, ivt * 1000 - 150)) return;
 				self.trPollAt = nt;
 				return self.refreshTrafficLive();
 			}
@@ -5364,7 +5490,7 @@ E('div', { 'class': 'cb-card' }, [
 			if (self.tab === 'wg') return self.refreshWg();
 
 			return self.refresh();
-		}, 2);
+		}, 1);
 
 		return root;
 	},

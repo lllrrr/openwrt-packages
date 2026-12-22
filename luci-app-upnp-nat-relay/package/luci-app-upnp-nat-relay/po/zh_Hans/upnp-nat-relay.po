@@ -29,17 +29,8 @@ msgstr "安全"
 msgid "Mappings"
 msgstr "映射表"
 
-msgid "OpenClash"
-msgstr "OpenClash"
-
 msgid "Logs"
 msgstr "日志"
-
-msgid "Running"
-msgstr "运行中"
-
-msgid "Stopped"
-msgstr "已停止"
 
 msgid "Plugin Version"
 msgstr "插件版本"
@@ -70,9 +61,6 @@ msgstr "存在"
 
 msgid "Installed (Stopped)"
 msgstr "已安装（已停止）"
-
-msgid "Not Installed"
-msgstr "未安装"
 
 msgid "Service Control"
 msgstr "服务控制"
@@ -212,21 +200,6 @@ msgstr "设置允许同步的外部端口范围。"
 msgid "It is NOT recommended to use 1-65535 as the allowed range."
 msgstr "不建议使用 1-65535 作为允许范围。"
 
-msgid "Configure OpenClash RETURN rule for bypassing transparent proxy on forwarded ports."
-msgstr "配置 OpenClash RETURN 规则，以绕过转发端口的透明代理。"
-
-msgid "Off (Do not handle OpenClash)"
-msgstr "关闭（不处理 OpenClash）"
-
-msgid "Prompt (Show suggested rules only)"
-msgstr "提示（仅显示建议规则）"
-
-msgid "Auto (Automatically write rules)"
-msgstr "自动（自动写入规则）"
-
-msgid "Auto mode will write RETURN rules to OpenClash configuration. A backup will be created before any changes."
-msgstr "自动模式将向 OpenClash 配置写入 RETURN 规则。更改前将自动创建备份。"
-
 msgid "Review your configuration and enable the service."
 msgstr "检查您的配置并启用服务。"
 
@@ -250,9 +223,6 @@ msgstr "上游 WAN 接口"
 
 msgid "Allowed Ports"
 msgstr "允许端口"
-
-msgid "OpenClash Mode"
-msgstr "OpenClash 模式"
 
 msgid "UCI Changes Preview"
 msgstr "UCI 更改预览"
@@ -392,9 +362,6 @@ msgstr "无额外转发"
 msgid "Hint"
 msgstr "提示"
 
-msgid "The read interface is only for reading UPnP mappings from the downstream router. It should NOT have a default gateway, DNS, or be bridged with the main LAN."
-msgstr "读取接口仅用于从下游路由器读取 UPnP 映射。它不应设置默认网关、DNS，也不应与主 LAN 桥接。"
-
 msgid "Network Actions"
 msgstr "网络操作"
 
@@ -415,9 +382,6 @@ msgstr "配置接口"
 
 msgid "Auto Configure"
 msgstr "自动配置"
-
-msgid "Interface configured. Check the status tab for details."
-msgstr "接口已配置。请查看状态选项卡了解详情。"
 
 msgid "Interface configuration failed:"
 msgstr "接口配置失败："
@@ -563,14 +527,8 @@ msgstr "不建议同步 0-1023 端口。这些是特权端口，不应通过 UPn
 msgid "Sensitive Port Warning"
 msgstr "敏感端口警告"
 
-msgid "It is NOT recommended to synchronize sensitive ports such as 80, 443, 22, 53, 445, 3389. These are commonly used for web servers, SSH, DNS, file sharing, and remote desktop."
-msgstr "不建议同步 80、443、22、53、445、3389 等敏感端口。这些端口通常用于 Web 服务器、SSH、DNS、文件共享和远程桌面。"
-
 msgid "Wide Range Warning"
 msgstr "宽范围警告"
-
-msgid "It is NOT recommended to use 1-65535 as the allowed port range. This would effectively create a DMZ, which defeats the purpose of this plugin."
-msgstr "不建议使用 1-65535 作为允许端口范围。这实际上等同于创建 DMZ，违背了本插件的目的。"
 
 msgid "Refresh"
 msgstr "刷新"
@@ -626,191 +584,8 @@ msgstr "拒绝原因"
 msgid "No rejected mappings."
 msgstr "无已拒绝映射。"
 
-msgid "OpenClash Compatibility"
-msgstr "OpenClash 兼容性"
-
-msgid "OpenClash Status"
-msgstr "OpenClash 状态"
-
-msgid "OpenClash Installed"
-msgstr "OpenClash 已安装"
-
 msgid "Installed"
 msgstr "已安装"
-
-msgid "OpenClash Running"
-msgstr "OpenClash 运行中"
-
-msgid "Not Running"
-msgstr "未运行"
-
-msgid "Source Access Control Detected"
-msgstr "检测到来源访问控制"
-
-msgid "Detected"
-msgstr "已检测"
-
-msgid "Not Detected"
-msgstr "未检测到"
-
-msgid "Existing Matching Rule"
-msgstr "已有匹配规则"
-
-msgid "Rule exists"
-msgstr "规则存在"
-
-msgid "No matching rule found"
-msgstr "未找到匹配规则"
-
-msgid "Rule Preview"
-msgstr "规则预览"
-
-msgid "Internal Address:"
-msgstr "内部地址："
-
-msgid "Internal Ports:"
-msgstr "内部端口："
-
-msgid "Source Address"
-msgstr "来源地址"
-
-msgid "Source Ports"
-msgstr "来源端口"
-
-msgid "Action"
-msgstr "动作"
-
-msgid "Remark"
-msgstr "备注"
-
-msgid "OpenClash Configuration"
-msgstr "OpenClash 配置"
-
-msgid "Legacy OpenClash Mode"
-msgstr "旧版 OpenClash 模式"
-
-msgid "OpenClash source-access RETURN rules cannot bypass inbound UPnP port forwards. Rule writes are disabled; the choices remain for configuration compatibility."
-msgstr "OpenClash 来源访问 RETURN 规则无法绕过入站 UPnP 端口转发。规则写入已禁用；保留这些选项仅为兼容现有配置。"
-
-msgid "Off - Do not handle OpenClash"
-msgstr "关闭 - 不处理 OpenClash"
-
-msgid "Unsupported - Report only; do not write rules"
-msgstr "不支持 - 仅报告，不写入规则"
-
-msgid "Legacy auto mode - Rule writes disabled"
-msgstr "旧版自动模式 - 已禁用规则写入"
-
-msgid "RETURN Strategy"
-msgstr "RETURN 策略"
-
-msgid "Legacy setting retained for compatibility. OpenClash RETURN rules are not generated because they do not match inbound port forwards."
-msgstr "为兼容现有配置保留此旧选项。OpenClash RETURN 规则无法匹配入站端口转发，因此不会生成。"
-
-msgid "Legacy per-mapping setting"
-msgstr "旧版逐映射设置"
-
-msgid "Legacy port-pool setting"
-msgstr "旧版端口池设置"
-
-msgid "The relay applies DNAT directly in its own nftables table and does not need an OpenClash rule or restart. OpenClash lan_ac_traffic cannot bypass inbound mappings because it matches source IP and source port. Proxy bypass is conditional: the original destination must be in OpenClash runtime localnetwork (verified for the router WAN IPv4 on v0.47.156); aliases outside that set may still be intercepted. No OpenClash rule was written."
-msgstr "relay 会直接在自己的 nftables 表中应用 DNAT，无需 OpenClash 规则或重启。OpenClash lan_ac_traffic 匹配源 IP 和源端口，无法绕过入站映射流量。代理旁路有条件：原始目标地址必须属于 OpenClash 运行时 localnetwork（已从 v0.47.156 源码确认本机 WAN IPv4 符合）；不在该集合中的公网别名仍可能被代理拦截。插件不会写入 OpenClash 规则。"
-
-msgid "Rule Remark"
-msgstr "规则备注"
-
-msgid "Remark text for the OpenClash RETURN rule."
-msgstr "OpenClash RETURN 规则的备注文本。"
-
-msgid "Backup Before Write"
-msgstr "写入前备份"
-
-msgid "Create a backup of OpenClash configuration before writing rules."
-msgstr "在写入规则前创建 OpenClash 配置备份。"
-
-msgid "Backup Status"
-msgstr "备份状态"
-
-msgid "OpenClash Actions"
-msgstr "OpenClash 操作"
-
-msgid "Generate Rule"
-msgstr "生成规则"
-
-msgid "Generate RETURN Rule"
-msgstr "生成 RETURN 规则"
-
-msgid "Rule"
-msgstr "规则"
-
-msgid "Generating..."
-msgstr "正在生成..."
-
-msgid "Rule preview refreshed."
-msgstr "规则预览已刷新。"
-
-msgid "Write to OpenClash"
-msgstr "写入 OpenClash"
-
-msgid "Write OpenClash Rule"
-msgstr "写入 OpenClash 规则"
-
-msgid "OpenClash rule written and service restarted. Changes are now active."
-msgstr "OpenClash 规则已写入且服务已重启。更改现已生效。"
-
-msgid "OpenClash rule written. OpenClash is not running, so it was not restarted. The rule will take effect when OpenClash starts."
-msgstr "OpenClash 规则已写入。OpenClash 未运行，因此未重启。规则将在 OpenClash 启动时生效。"
-
-msgid "OpenClash rule written. OpenClash is currently disabled (possibly by another tool like CloudflareSpeedTest), so it was not restarted to avoid interference."
-msgstr "OpenClash 规则已写入。OpenClash 当前已被禁用（可能被 CloudflareSpeedTest 等其他工具禁用），因此未重启以避免干扰。"
-
-msgid "OpenClash rule written, but restart may have failed. Please check OpenClash status manually."
-msgstr "OpenClash 规则已写入，但重启可能失败。请手动检查 OpenClash 状态。"
-
-msgid "OpenClash rule written. You need to restart OpenClash for changes to take effect."
-msgstr "OpenClash 规则已写入。您需要手动重启 OpenClash 才能使更改生效。"
-
-msgid "OpenClash rule written. Restart OpenClash manually to apply it."
-msgstr "OpenClash 规则已写入。请手动重启 OpenClash 使其生效。"
-
-msgid "Failed to write OpenClash rule:"
-msgstr "写入 OpenClash 规则失败："
-
-msgid "Remove Plugin Rule"
-msgstr "移除插件规则"
-
-msgid "Plugin rule removed from OpenClash."
-msgstr "已从 OpenClash 移除插件规则。"
-
-msgid "Failed to remove rule:"
-msgstr "移除规则失败："
-
-msgid "Backup OpenClash Config"
-msgstr "备份 OpenClash 配置"
-
-msgid "Backup"
-msgstr "备份"
-
-msgid "Backup is created automatically before writing rules."
-msgstr "写入规则前会自动创建备份。"
-
-msgid "Restore Backup"
-msgstr "恢复备份"
-
-msgid "Restore"
-msgstr "恢复"
-
-msgid "OpenClash configuration restored from backup."
-msgstr "已从备份恢复 OpenClash 配置。"
-
-msgid "No backup found and no matching rules to remove."
-msgstr "未找到备份，也没有可移除的匹配规则。"
-
-msgid "Plugin rules removed from OpenClash via UCI."
-msgstr "已通过 UCI 从 OpenClash 移除插件规则。"
-
-msgid "Restore failed:"
-msgstr "恢复失败："
 
 msgid "Environment Detection"
 msgstr "环境检测"
@@ -836,9 +611,6 @@ msgstr "upnpc"
 msgid "LuCI"
 msgstr "LuCI"
 
-msgid "Environment detection completed."
-msgstr "环境检测完成。"
-
 msgid "UPnP IGD Read"
 msgstr "UPnP IGD 读取"
 
@@ -847,9 +619,6 @@ msgstr "警告"
 
 msgid "Failed"
 msgstr "失败"
-
-msgid "Network check failed:"
-msgstr "网络检测失败："
 
 msgid "Recent Logs"
 msgstr "最近日志"
@@ -881,9 +650,6 @@ msgstr "回滚与清理"
 msgid "Warning: Rollback operations will remove configurations created by this plugin. Proceed with caution."
 msgstr "警告：回滚操作将移除本插件创建的配置。请谨慎操作。"
 
-msgid "Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, OpenClash rules, nftables rules)."
-msgstr "确定要撤销所有初始化吗？这将移除所有插件创建的配置（接口、区域、OpenClash 规则、nftables 规则）。"
-
 msgid "All plugin configurations and rules have been removed."
 msgstr "所有插件配置和规则已移除。"
 
@@ -893,17 +659,8 @@ msgstr "回滚失败："
 msgid "Undo All Initialization"
 msgstr "撤销所有初始化"
 
-msgid "Remove OpenClash rules created by this plugin?"
-msgstr "移除本插件创建的 OpenClash 规则？"
-
-msgid "OpenClash rules removed."
-msgstr "OpenClash 规则已移除。"
-
 msgid "Failed:"
 msgstr "失败："
-
-msgid "Remove OpenClash Rules"
-msgstr "移除 OpenClash 规则"
 
 msgid "Clear all dynamic nftables rules?"
 msgstr "清除所有动态 nftables 规则？"
@@ -934,9 +691,6 @@ msgstr "选择用于 DNAT 规则的 OpenWrt 逻辑 WAN 接口。底层设备会�
 
 msgid "Port range allowed for synchronization. Using 1-65535 is NOT recommended as it effectively creates a DMZ."
 msgstr "允许同步的端口范围。不建议使用 1-65535，因为实际上等同于创建 DMZ。"
-
-msgid "Control how OpenClash transparent proxy affects forwarded ports."
-msgstr "控制 OpenClash 透明代理如何影响转发端口。"
 
 msgid "Please select an interface."
 msgstr "请选择接口。"
@@ -985,9 +739,6 @@ msgstr "如 192.168.2.2"
 
 msgid "e.g. 40000-65535"
 msgstr "如 40000-65535"
-
-msgid "Network detection completed. Click the Status tab to view results."
-msgstr "网络检测完成。点击状态选项卡查看结果。"
 
 msgid "Configuring..."
 msgstr "配置中..."
@@ -1127,9 +878,6 @@ msgstr "未找到"
 msgid "Sync Interval (seconds)"
 msgstr "同步间隔（秒）"
 
-msgid "UPnP Backend"
-msgstr "UPnP 后端"
-
 msgid "Log Level"
 msgstr "日志级别"
 
@@ -1154,20 +902,8 @@ msgstr "配置已保存。正在启动服务并等待首次同步..."
 msgid "Service started, but the first sync is still in progress. Refreshing current status."
 msgstr "服务已启动，但首次同步仍在进行中。正在刷新当前状态。"
 
-msgid "Configuration saved. Restarting service (backend changed)..."
-msgstr "配置已保存。正在重启服务（后端已变更）..."
-
-msgid "Service restarted, but the first sync is still in progress. Refreshing current status."
-msgstr "服务已重启，但首次同步仍在进行中。正在刷新当前状态。"
-
 msgid "Configuration saved. The running service will pick up changes on the next sync cycle."
 msgstr "配置已保存。运行中的服务将在下次同步周期时自动应用变更。"
-
-msgid "Configuration saved. Restarting service and waiting for first sync..."
-msgstr "配置已保存。正在重启服务并等待首次同步..."
-
-msgid "Service restart completed, but the first sync is still starting. Refreshing current status."
-msgstr "服务重启已完成，但首次同步仍在启动中。正在刷新当前状态。"
 
 msgid "Configuration applied and service is ready."
 msgstr "配置已应用，服务已准备就绪。"
@@ -1190,12 +926,6 @@ msgstr "运行后台服务，并定期同步已接受的 UPnP 映射。"
 msgid "How often the background service checks the downstream router."
 msgstr "后台服务检查下游路由器的间隔。"
 
-msgid "Command used to read UPnP mappings from the downstream router."
-msgstr "用于从下游路由器读取 UPnP 映射的命令。"
-
-msgid "Custom"
-msgstr "自定义"
-
 msgid "Read and filter mappings without creating DNAT rules."
 msgstr "只读取并过滤映射，不创建 DNAT 规则。"
 
@@ -1207,12 +937,6 @@ msgstr "连续同步失败达到此次数后清除规则。设为 0 则不会因
 
 msgid "Automation"
 msgstr "自动化"
-
-msgid "Auto Configure Network"
-msgstr "自动配置网络"
-
-msgid "Auto Configure Firewall Zone"
-msgstr "自动配置防火墙区域"
 
 msgid "Controls the verbosity of system log output."
 msgstr "控制系统日志输出的详细程度。"
@@ -1229,119 +953,8 @@ msgstr "同步完成：读取 %d 条，接受 0 条，拒绝 %d 条。请查看�
 msgid "Show Advanced Configuration"
 msgstr "显示高级配置"
 
-msgid "Allow setup flows to change network, firewall, and OpenClash configuration."
-msgstr "允许设置流程修改网络、防火墙和 OpenClash 配置。"
-
 msgid "Show auto-detectable network fields for special topologies."
 msgstr "显示用于特殊拓扑的可自动检测网络字段。"
-
-msgid "Permit setup flows to create or repair the read interface before testing."
-msgstr "允许设置流程在测试前创建或修复读取接口。"
-
-msgid "Permit setup flows to create or repair the independent firewall zone before testing."
-msgstr "允许设置流程在测试前创建或修复独立防火墙区域。"
-
-msgid "Restart OpenClash after rules are written so changes take effect immediately."
-msgstr "写入规则后重启 OpenClash，使更改立即生效。"
-
-msgid "Strategy:"
-msgstr "策略："
-
-msgid "Per-Mapping"
-msgstr "逐映射"
-
-msgid "Dynamic (comma-separated, grouped by protocol)"
-msgstr "动态（逗号分隔，按协议分组）"
-
-msgid "Per protocol (1 rule for TCP, 1 rule for UDP)"
-msgstr "按协议（TCP 1 条规则，UDP 1 条规则）"
-
-msgid "Port Pool"
-msgstr "端口池"
-
-msgid "Port Pool Rule"
-msgstr "端口池规则"
-
-msgid "Per-Mapping: one rule per UPnP mapping. Port Pool: one rule for the entire port range."
-msgstr "逐映射：每条 UPnP 映射创建一条规则。端口池：一条规则覆盖整个端口范围。"
-
-msgid "Per-Mapping RETURN (recommended)"
-msgstr "逐映射 RETURN（推荐）"
-
-msgid "Port Pool RETURN"
-msgstr "端口池 RETURN"
-
-msgid "Per-mapping rules already exist in OpenClash."
-msgstr "逐映射规则已存在于 OpenClash 中。"
-
-msgid "Per-mapping rules written (%d rules) and OpenClash restarted."
-msgstr "逐映射规则已写入（%d 条规则），OpenClash 已重启。"
-
-msgid "Per-mapping rules written (%d rules). OpenClash is not running, so it was not restarted."
-msgstr "逐映射规则已写入（%d 条规则）。OpenClash 未运行，因此未重启。"
-
-msgid "Per-mapping rules written (%d rules). OpenClash is currently disabled, so it was not restarted."
-msgstr "逐映射规则已写入（%d 条规则）。OpenClash 当前已禁用，因此未重启。"
-
-msgid "Per-mapping rules written (%d rules). You need to restart OpenClash for changes to take effect."
-msgstr "逐映射规则已写入（%d 条规则）。需要手动重启 OpenClash 才能生效。"
-
-msgid "Per-mapping rules written (%d rules). Restart OpenClash manually to apply them."
-msgstr "已写入 %d 条逐映射规则。请手动重启 OpenClash 使其生效。"
-
-msgid "Per-mapping rules are already up to date (%d rules)."
-msgstr "逐映射规则已是最新（%d 条规则）。"
-
-msgid "Failed to write per-mapping rules:"
-msgstr "写入逐映射规则失败："
-
-msgid "Per-mapping rules written. You need to restart OpenClash for changes to take effect."
-msgstr "逐映射规则已写入。需要手动重启 OpenClash 才能生效。"
-
-msgid "Last OpenClash Sync"
-msgstr "上次 OpenClash 同步"
-
-msgid "Not yet synced"
-msgstr "尚未同步"
-
-msgid "next in %ds"
-msgstr "下次同步 %d 秒后"
-
-msgid "due now"
-msgstr "已到同步时间"
-
-msgid "OpenClash Sync Interval (seconds)"
-msgstr "OpenClash 同步间隔（秒）"
-
-msgid "Set to 0 to sync every main cycle. Higher values reduce config writes when mappings change frequently."
-msgstr "设为 0 表示每次主同步都同步。较大值可在映射频繁变化时减少配置写入次数。"
-
-msgid "Sync OpenClash Now"
-msgstr "立即同步 OpenClash"
-
-msgid "Sync OpenClash"
-msgstr "同步 OpenClash"
-
-msgid "Syncing..."
-msgstr "同步中..."
-
-msgid "OpenClash rules are already up to date (%d rules)."
-msgstr "OpenClash 规则已是最新（%d 条规则）。"
-
-msgid "OpenClash rules synced successfully (%d rules)."
-msgstr "OpenClash 规则同步成功（%d 条规则）。"
-
-msgid "Main sync is currently running, please try again later."
-msgstr "主同步正在运行中，请稍后重试。"
-
-msgid "Another OpenClash operation is currently running."
-msgstr "另一个 OpenClash 操作正在运行中。"
-
-msgid "Failed to sync OpenClash:"
-msgstr "同步 OpenClash 失败："
-
-msgid "Auto-created before each rule write"
-msgstr "每次写入规则前自动创建"
 
 msgid "All"
 msgstr "全部"
@@ -1364,9 +977,6 @@ msgstr "网络检测完成。已自动填入 %d 个空字段；请保存并应�
 msgid "Clear failed:"
 msgstr "清除失败："
 
-msgid "Configuration saved. Restarting service..."
-msgstr "配置已保存，正在重启服务..."
-
 msgid "Could not auto-detect downstream WAN IP."
 msgstr "无法自动检测下游 WAN IP。"
 
@@ -1379,26 +989,8 @@ msgstr "无法自动检测上游 WAN 接口。"
 msgid "Could not auto-detect value."
 msgstr "无法自动检测该值。"
 
-msgid "Failed to restart OpenClash:"
-msgstr "重启 OpenClash 失败："
-
 msgid "Invalid format. Use format like 40000-65535."
 msgstr "格式无效。请使用类似 40000-65535 的格式。"
-
-msgid "OpenClash init restart failed."
-msgstr "OpenClash init 重启失败。"
-
-msgid "OpenClash init script was not found."
-msgstr "未找到 OpenClash init 脚本。"
-
-msgid "OpenClash restart command completed, but the core process was not detected after 30 seconds."
-msgstr "OpenClash 重启命令已完成，但 30 秒后仍未检测到核心进程。"
-
-msgid "OpenClash restart failed:"
-msgstr "OpenClash 重启失败："
-
-msgid "OpenClash restarted successfully."
-msgstr "OpenClash 已成功重启。"
 
 msgid "Operation failed:"
 msgstr "操作失败："
@@ -1408,9 +1000,6 @@ msgstr "端口范围为必填项。"
 
 msgid "Port values must be between 1 and 65535."
 msgstr "端口值必须在 1 到 65535 之间。"
-
-msgid "Restart OpenClash"
-msgstr "重启 OpenClash"
 
 msgid "Start port must not exceed end port."
 msgstr "起始端口不能大于结束端口。"
@@ -1424,24 +1013,6 @@ msgstr "部分"
 msgid "unknown"
 msgstr "未知"
 
-msgid "return"
-msgstr "return"
-
-msgid "both"
-msgstr "双协议"
-
-msgid "<dynamic, comma-separated per protocol>"
-msgstr "<动态，逗号分隔，按协议分组>"
-
-msgid "Dynamic (comma-separated)"
-msgstr "动态（逗号分隔）"
-
-msgid "1 rule for TCP, 1 rule for UDP"
-msgstr "TCP 1 条规则，UDP 1 条规则"
-
-msgid "Example (3 TCP + 2 UDP mappings):"
-msgstr "示例（3 条 TCP + 2 条 UDP 映射）："
-
 msgid "input: ACCEPT, output: ACCEPT, forward: REJECT, masq: 0"
 msgstr "入站: ACCEPT, 出站: ACCEPT, 转发: REJECT, 伪装: 0"
 
@@ -1453,12 +1024,6 @@ msgstr "无法自动检测下游 LAN 网关。"
 
 msgid "Enable Service"
 msgstr "启用服务"
-
-msgid "One-shot sync completed: %d read, %d accepted, %d rejected."
-msgstr "单次同步完成：读取 %d 条，接受 %d 条，拒绝 %d 条。"
-
-msgid "One-shot sync failed: %s"
-msgstr "单次同步失败：%s"
 
 msgid "Click \"Detect\" to check status."
 msgstr "点击“检测”查看状态。"
@@ -1475,9 +1040,6 @@ msgstr "无法加载映射"
 msgid "Unable to load configuration"
 msgstr "无法加载配置"
 
-msgid "Unable to load OpenClash status"
-msgstr "无法加载 OpenClash 状态"
-
 msgid "Retry the page; if it keeps failing, check the service log."
 msgstr "请重试本页；若仍失败，请检查服务日志。"
 
@@ -1486,30 +1048,6 @@ msgstr "项目"
 
 msgid "Technical details"
 msgstr "技术详情"
-
-msgid "Inbound Mapping Compatibility"
-msgstr "入站映射兼容性"
-
-msgid "The relay applies DNAT in its own nftables table and does not change or restart OpenClash. OpenClash lan_ac_traffic matches source IP and source port, so it cannot bypass inbound UPnP mappings. Proxy bypass is conditional on the original destination being in OpenClash runtime localnetwork; public aliases outside that set may still be intercepted. This was verified only for the router WAN IPv4 on OpenClash 0.47.156."
-msgstr "Relay 在自己的 nftables 表中应用 DNAT，不修改或重启 OpenClash。OpenClash lan_ac_traffic 按源 IP 和源端口匹配，无法绕过入站 UPnP 映射。代理绕行取决于原始目标地址是否在 OpenClash 运行态 localnetwork 集合中；不在集合内的公网别名仍可能被代理拦截。目前仅针对 OpenClash 0.47.156 的路由器 WAN IPv4 地址完成验证。"
-
-msgid "Legacy OpenClash Cleanup"
-msgstr "旧版 OpenClash 清理"
-
-msgid "Clean Up Legacy OpenClash Changes"
-msgstr "清理旧版 OpenClash 改动"
-
-msgid "This restores the saved OpenClash backup when available; that replaces the whole persistent OpenClash config with the saved copy. Without a backup, it removes only relay-owned rules. Either operation changes persistent UCI only; running rules may remain until OpenClash applies its configuration through its normal controls."
-msgstr "如果存在已保存的 OpenClash 备份，此操作会用备份替换整个持久化配置；没有备份时，只移除 relay 所有的规则。两种操作都只改持久化 UCI；运行规则可能继续存在，直到通过 OpenClash 自身的常规控制应用配置。"
-
-msgid "Unable to remove legacy rules:"
-msgstr "无法移除旧版规则："
-
-msgid "The saved OpenClash config backup was restored. This replaced the persistent config; apply it through OpenClash normal controls if the running rules still need updating."
-msgstr "已恢复保存的 OpenClash 配置备份，持久化配置已被替换。如果运行规则仍需更新，请通过 OpenClash 自身的常规控制应用配置。"
-
-msgid "Removed %d relay-owned rules from persistent OpenClash UCI. Apply OpenClash configuration through its normal controls if its running rules still contain them."
-msgstr "已从持久化 OpenClash UCI 配置中移除 %d 条 relay 所有的规则。如果运行态仍包含这些规则，请通过 OpenClash 自身的常规控制应用配置。"
 
 msgid "A proxy service is running. Its transparent-proxy rules cannot be proven safe from this read-only probe."
 msgstr "有代理服务正在运行；仅凭只读探测无法证明其透明代理规则会放行入站映射。"
