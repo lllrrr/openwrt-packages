@@ -65,7 +65,7 @@ Only a salted SHA-256 hash is stored in UCI (`cfpick.global.web_password`); the 
 
 *   **Overview**: run state, start/stop/retest, per-node best IPs, recent history, scheduled tasks.
 *   **Nodes**: single/stable node and the worker table (one row per PassWall node, with its CM IP list).
-*   **IP lists**: enable/name/countries/port and a per-list latency cap for the five CM source lists (0 = follow the global cap; different regions can use different standards).
+*   **IP lists**: five CM source lists by default (use "Add list" to add more); enable/name/countries/port and a per-list latency cap (0 = follow the global cap; different regions can use different standards). List names must be unique.
 *   **Settings**: IP source, latency/loss thresholds, probe settings, download test, time-boxed iteration, five-field cron, console account.
 *   **Logs**: two sub-windows — the live log (auto-scroll, 2s refresh, reload, download) and the task log (one description per run: success/failure/abnormal counts, each node's updated IP, write-back method, latency and speed, plus special events such as the extra round after all downloads failed).
 *   **Third-party**: write-back settings for SSR+ / PassWall / PassWall2 / Bypass / Vssr / HOST / Alibaba Cloud DNS / MosDNS / astra-dns.

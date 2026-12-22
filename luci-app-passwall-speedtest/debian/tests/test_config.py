@@ -157,6 +157,24 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual([item["latency_max"] for item in cfg["ip_lists"][:3]],
                          [120, 0, 0])
 
+    def test_ip_lists_keep_extra_and_pad_to_five(self):
+        cfg = config.normalize({"ip_lists": [
+            {"enabled": True, "name": "a"} for _ in range(7)
+        ]})
+        self.assertEqual(len(cfg["ip_lists"]), 7)
+        cfg = config.normalize({"ip_lists": [{"enabled": True, "name": "a"}]})
+        self.assertEqual(len(cfg["ip_lists"]), 5)
+        self.assertEqual(cfg["ip_lists"][0]["name"], "a")
+        self.assertEqual(cfg["ip_lists"][4]["name"], "")
+
+    def test_duplicate_ip_list_names(self):
+        self.assertEqual(config.duplicate_ip_list_names([
+            {"name": "JP"}, {"name": ""}, {"name": " "}, {"name": "US"},
+        ]), [])
+        self.assertEqual(config.duplicate_ip_list_names([
+            {"name": "JP"}, {"name": "jp"}, {"name": "JP "}, {"name": " US "},
+        ]), ["jp", "JP"])
+
     def test_core_type(self):
         self.assertEqual(config.normalize({})["core"]["type"], "mihomo")
         self.assertEqual(config.normalize({"core": {"type": "xray"}})["core"]["type"], "xray")

@@ -21,7 +21,6 @@
 		history: [],
 		downloads: [],
 		ovSelectedNode: '',
-		histSelectedNode: '',
 		histMetric: 'speed',
 		histPoints: [],
 		openDropdown: '',
@@ -561,6 +560,19 @@
 		renderOverview();
 	}
 
+	// 兼容旧结果行：缺 node_id 时按备注名对回已配置的 worker id。
+	function overviewRowKey(row) {
+		const id = String((row && row.node_id) || '').trim();
+		if (id) return id;
+		const name = String((row && row.node) || '').trim();
+		if (!name) return '';
+		const workers = configuredWorkers();
+		for (let i = 0; i < workers.length; i++) {
+			if (nodeRemark(workers[i].node) === name) return workers[i].node;
+		}
+		return name;
+	}
+
 	function overviewNodes() {
 		const list = [];
 		const map = {};
@@ -568,7 +580,7 @@
 		function add(key, name, best) {
 			if (!key) return null;
 			if (!map[key]) {
-				map[key] = { key, name: name || key, best: best || null, count: 0 };
+				map[key] = { key, name: name || key, best: best || null, count: 0, histCount: 0 };
 				list.push(map[key]);
 			}
 			else if (best && !map[key].best) {
@@ -581,16 +593,16 @@
 
 		configuredWorkers().forEach((worker) => add(worker.node, nodeRemark(worker.node), null));
 		bestRows().forEach((row) => {
-			add(row.node_id || row.node, String(row.node || '').trim() || row.node_id, row);
+			add(overviewRowKey(row), String(row.node || '').trim() || row.node_id, row);
 		});
 		(state.downloads || []).forEach((row) => {
-			add(row.node_id || row.node, String(row.node || '').trim(), null);
+			add(overviewRowKey(row), String(row.node || '').trim(), null);
 		});
 
 		// 下拉里的次数 = 该节点成功产生下载明细的任务轮数。
 		const groups = {};
 		(state.downloads || []).forEach((row) => {
-			const key = row.node_id || row.node;
+			const key = overviewRowKey(row);
 			if (!key || row.status === 'fail') return;
 			if (!groups[key]) groups[key] = {};
 			groups[key][(row.run_ts || '') + '|' + (row.done_ts || '')] = true;
@@ -665,12 +677,7 @@
 
 		button.onclick = (event) => {
 			event.stopPropagation();
-			const previous = state.openDropdown;
 			state.openDropdown = open ? '' : prefix;
-			if (previous && previous !== prefix) {
-				if (previous === 'ov') renderOverview();
-				else if (previous === 'hist') renderHistory();
-			}
 			renderNodeDropdown(prefix, nodes, selectedKey, onSelect);
 		};
 		menu.onclick = (event) => {
@@ -678,22 +685,49 @@
 		};
 	}
 
+	// 概览共用的节点下拉：合并任务（下载明细/最优）与历史里的节点。
+	function selectorNodes() {
+		const list = overviewNodes();
+		const map = {};
+		list.forEach((node) => { map[node.key] = node; });
+		historyNodes().forEach((histNode) => {
+			let node = map[histNode.key];
+			if (!node) {
+				node = { key: histNode.key, name: histNode.name, best: null,
+					count: 0, histCount: 0 };
+				map[histNode.key] = node;
+				list.push(node);
+			}
+			else if (histNode.name && (!node.name || node.name === node.key)) {
+				node.name = histNode.name;
+			}
+			node.histCount = (histNode.runs || []).length;
+		});
+		list.forEach((node) => {
+			node.taskCount = Math.max(node.count || 0, node.histCount || 0);
+			node.empty = !node.best && !node.histCount;
+		});
+		return list;
+	}
+
 	function renderOverview() {
-		const nodes = overviewNodes();
+		const nodes = selectorNodes();
 
 		if (!state.ovSelectedNode || !nodes.some((node) => node.key === state.ovSelectedNode)) {
-			const first = nodes.find((node) => node.best) || nodes[0];
+			const first = nodes.find((node) => node.best) ||
+				nodes.find((node) => node.histCount) || nodes[0];
 			state.ovSelectedNode = first ? first.key : '';
 		}
 
 		renderNodeDropdown('ov', nodes.map((node) => ({
 			key: node.key,
 			name: node.name,
-			count: node.count || 0,
-			empty: !node.best,
+			count: node.taskCount || 0,
+			empty: node.empty,
 		})), state.ovSelectedNode, (key) => {
 			state.ovSelectedNode = key;
 			renderOverview();
+			renderHistory();
 		});
 
 		renderOverviewDetail(nodes);
@@ -712,8 +746,8 @@
 			return;
 		}
 
-		const best = node.best || bestRows().find((row) => (row.node_id || row.node) === node.key);
-		const rows = (state.downloads || []).filter((row) => (row.node_id || row.node) === node.key);
+		const best = node.best || bestRows().find((row) => overviewRowKey(row) === node.key);
+		const rows = (state.downloads || []).filter((row) => overviewRowKey(row) === node.key);
 		const groupsMap = {};
 
 		rows.forEach((row) => {
@@ -867,23 +901,15 @@
 
 	function renderHistory() {
 		const nodes = historyNodes();
-
-		if (!state.histSelectedNode || !nodes.some((node) => node.key === state.histSelectedNode)) {
-			const first = nodes.find((node) => node.runs.length) || nodes[0];
-			state.histSelectedNode = first ? first.key : '';
+		const key = state.ovSelectedNode;
+		let node = nodes.find((item) => item.key === key);
+		if (!node && key) {
+			const unified = selectorNodes().find((item) => item.key === key);
+			node = { key: key, name: unified ? unified.name : key, runs: [] };
 		}
-
-		renderNodeDropdown('hist', nodes.map((node) => ({
-			key: node.key,
-			name: node.name,
-			count: node.runs.length,
-			empty: !node.runs.length,
-		})), state.histSelectedNode, (key) => {
-			state.histSelectedNode = key;
-			renderHistory();
-		});
-
-		renderHistoryDetail(nodes.find((node) => node.key === state.histSelectedNode) || nodes[0]);
+		if (!node)
+			node = nodes.find((item) => item.runs.length) || nodes[0] || null;
+		renderHistoryDetail(node);
 	}
 
 	function renderHistoryDetail(node) {
@@ -1191,7 +1217,6 @@
 				if (!which) return;
 				state.openDropdown = '';
 				if (which === 'ov') renderOverview();
-				else if (which === 'hist') renderHistory();
 			});
 		}
 	}
@@ -1280,7 +1305,7 @@
 				(list.enabled ? '' : '（未启用）');
 			select.appendChild(option);
 		});
-		if (selected && !/^list[1-5]$/.test(selected)) {
+		if (selected && !/^list[0-9]+$/.test(selected)) {
 			const option = document.createElement('option');
 			option.value = selected;
 			option.textContent = selected;
@@ -1631,6 +1656,19 @@
 		details.addEventListener('change', sync);
 		sync();
 		return details;
+	}
+
+	function addIpList() {
+		if (!state.config) return;
+		if (!Array.isArray(state.config.ip_lists)) state.config.ip_lists = [];
+		state.config.ip_lists.push({
+			enabled: true, name: '', regions: [], port: 443, latency_max: 0,
+		});
+		renderIpLists();
+		const rows = $('#iplists-body').querySelectorAll('tr');
+		const lastRow = rows[rows.length - 1];
+		const nameInput = lastRow && lastRow.querySelector('input[type="text"]');
+		if (nameInput) nameInput.focus();
 	}
 
 	function renderIpLists() {
@@ -2465,13 +2503,7 @@
 				web_port: integer('web_port', 17544, 1, 65535),
 				web_auth_enabled: check('web_auth_enabled'),
 			},
-			ip_lists: ((state.config && state.config.ip_lists) || []).slice(0, 5).map((item) => ({
-				enabled: !!item.enabled,
-				name: item.name || '',
-				regions: Array.isArray(item.regions) ? item.regions.join(' ') : (item.regions || ''),
-				port: parseInt(item.port, 10) || 443,
-				latency_max: Math.max(0, parseInt(item.latency_max, 10) || 0),
-			})),
+			ip_lists: collectIpLists(),
 			workers: configuredWorkers()
 				.filter((item) => !!String(item.node || '').trim())
 				.map((item) => ({
@@ -2483,6 +2515,25 @@
 				})),
 			servers: collectServers(),
 		};
+	}
+
+	function collectIpLists() {
+		const lists = ((state.config && state.config.ip_lists) || []).map((item) => ({
+			enabled: !!item.enabled,
+			name: String(item.name || '').trim(),
+			regions: Array.isArray(item.regions) ? item.regions.join(' ') : (item.regions || ''),
+			port: parseInt(item.port, 10) || 443,
+			latency_max: Math.max(0, parseInt(item.latency_max, 10) || 0),
+		}));
+		const seen = {};
+		lists.forEach((item) => {
+			if (!item.name) return;
+			const key = item.name.toLowerCase();
+			if (seen[key])
+				throw new Error('IP 列表名称不能重复：' + item.name);
+			seen[key] = true;
+		});
+		return lists;
 	}
 
 	function collectServers() {
@@ -3458,6 +3509,7 @@
 
 		$('#btn-add-worker').addEventListener('click', addWorker);
 		$('#btn-save-nodes').addEventListener('click', () => saveConfig('节点已保存'));
+		$('#btn-add-iplist').addEventListener('click', addIpList);
 		$('#btn-save-iplists').addEventListener('click', () => saveConfig('IP 列表已保存'));
 
 		$('#settings-form').addEventListener('submit', (event) => {

@@ -270,6 +270,34 @@ class WebTests(unittest.TestCase):
         masked["ddns"]["cloudflare"]["api_token"] = ""
         self.request("/api/config", method="POST", payload={"config": masked})
 
+    def test_ip_list_names_must_be_unique(self):
+        status, data = self.request("/api/config")
+        self.assertEqual(status, 200)
+        original = data["config"]
+        self.assertEqual(len(original["ip_lists"]), 5)
+
+        bad = json.loads(json.dumps(original))
+        bad["ip_lists"][0]["name"] = "Asia"
+        bad["ip_lists"][1]["name"] = " asia "
+        status, data = self.request("/api/config", method="POST",
+                                    payload={"config": bad})
+        self.assertEqual(status, 400)
+        self.assertIn("不能重复", data["error"])
+
+        added = json.loads(json.dumps(original))
+        added["ip_lists"].append({"enabled": True, "name": "Extra",
+                                  "regions": ["US"], "port": 443,
+                                  "latency_max": 0})
+        try:
+            status, data = self.request("/api/config", method="POST",
+                                        payload={"config": added})
+            self.assertEqual(status, 200)
+            self.assertEqual(len(data["config"]["ip_lists"]), 6)
+            self.assertEqual(data["config"]["ip_lists"][5]["name"], "Extra")
+        finally:
+            self.request("/api/config", method="POST",
+                         payload={"config": original})
+
     def test_schedule_cron_is_validated(self):
         status, data = self.request("/api/config")
         self.assertEqual(status, 200)

@@ -16,7 +16,6 @@
 		history: [],
 		downloads: [],
 		ovSelectedNode: '',
-		histSelectedNode: '',
 		histMetric: 'speed',
 		histPoints: [],
 		openDropdown: '',
@@ -318,6 +317,10 @@
 		renderOverview();
 	}
 
+	function overviewRowKey(row) {
+		return (row && row.node_id) || ('name:' + ((row && row.node) || ''));
+	}
+
 	function overviewNodes() {
 		const list = [];
 		const map = {};
@@ -325,7 +328,7 @@
 		function add(key, name, best) {
 			if (!key) return null;
 			if (!map[key]) {
-				map[key] = { key: key, name: name || key, best: best || null, count: 0 };
+				map[key] = { key: key, name: name || key, best: best || null, count: 0, histCount: 0 };
 				list.push(map[key]);
 			}
 			else if (best && !map[key].best) {
@@ -338,17 +341,17 @@
 
 		consoleNodes().forEach((node) => add(node.key, node.name, null));
 		bestRows().forEach((row) => {
-			add(row.node_id || ('name:' + row.node),
+			add(overviewRowKey(row),
 				String(row.node || '').trim() || row.node_id, row);
 		});
 		(state.downloads || []).forEach((row) => {
-			add(row.node_id || ('name:' + row.node), String(row.node || '').trim(), null);
+			add(overviewRowKey(row), String(row.node || '').trim(), null);
 		});
 
 		// 下拉里的次数 = 该节点成功产生下载明细的任务轮数。
 		const groups = {};
 		(state.downloads || []).forEach((row) => {
-			const key = row.node_id || ('name:' + row.node);
+			const key = overviewRowKey(row);
 			if (!key || row.status === 'fail') return;
 			if (!groups[key]) groups[key] = {};
 			groups[key][(row.run_ts || '') + '|' + (row.done_ts || '')] = true;
@@ -422,12 +425,7 @@
 
 		button.onclick = (event) => {
 			event.stopPropagation();
-			const previous = state.openDropdown;
 			state.openDropdown = open ? '' : prefix;
-			if (previous && previous !== prefix) {
-				if (previous === 'ov') renderOverview();
-				else if (previous === 'hist') renderHistory();
-			}
 			renderNodeDropdown(prefix, nodes, selectedKey, onSelect);
 		};
 		menu.onclick = (event) => {
@@ -435,22 +433,49 @@
 		};
 	}
 
+	// 概览共用的节点下拉：合并任务（下载明细/最优）与历史里的节点。
+	function selectorNodes() {
+		const list = overviewNodes();
+		const map = {};
+		list.forEach((node) => { map[node.key] = node; });
+		historyNodes().forEach((histNode) => {
+			let node = map[histNode.key];
+			if (!node) {
+				node = { key: histNode.key, name: histNode.name, best: null,
+					count: 0, histCount: 0 };
+				map[histNode.key] = node;
+				list.push(node);
+			}
+			else if (histNode.name && (!node.name || node.name === node.key)) {
+				node.name = histNode.name;
+			}
+			node.histCount = (histNode.runs || []).length;
+		});
+		list.forEach((node) => {
+			node.taskCount = Math.max(node.count || 0, node.histCount || 0);
+			node.empty = !node.best && !node.histCount;
+		});
+		return list;
+	}
+
 	function renderOverview() {
-		const nodes = overviewNodes();
+		const nodes = selectorNodes();
 
 		if (!state.ovSelectedNode || !nodes.some((node) => node.key === state.ovSelectedNode)) {
-			const first = nodes.find((node) => node.best) || nodes[0];
+			const first = nodes.find((node) => node.best) ||
+				nodes.find((node) => node.histCount) || nodes[0];
 			state.ovSelectedNode = first ? first.key : '';
 		}
 
 		renderNodeDropdown('ov', nodes.map((node) => ({
 			key: node.key,
 			name: node.name,
-			count: node.count || 0,
-			empty: !node.best,
+			count: node.taskCount || 0,
+			empty: node.empty,
 		})), state.ovSelectedNode, (key) => {
 			state.ovSelectedNode = key;
 			renderOverview();
+			renderHistory();
 		});
 
 		renderOverviewDetail(nodes);
@@ -470,9 +495,9 @@
 		}
 
 		const best = node.best || bestRows().find((row) =>
-			(row.node_id || ('name:' + row.node)) === node.key);
+			overviewRowKey(row) === node.key);
 		const rows = (state.downloads || []).filter((row) =>
-			(row.node_id || ('name:' + row.node)) === node.key);
+			overviewRowKey(row) === node.key);
 		const groupsMap = {};
 
 		rows.forEach((row) => {
@@ -606,23 +631,15 @@
 
 	function renderHistory() {
 		const nodes = historyNodes();
-
-		if (!state.histSelectedNode || !nodes.some((node) => node.key === state.histSelectedNode)) {
-			const first = nodes.find((node) => node.runs.length) || nodes[0];
-			state.histSelectedNode = first ? first.key : '';
+		const key = state.ovSelectedNode;
+		let node = nodes.find((item) => item.key === key);
+		if (!node && key) {
+			const unified = selectorNodes().find((item) => item.key === key);
+			node = { key: key, name: unified ? unified.name : key, runs: [] };
 		}
-
-		renderNodeDropdown('hist', nodes.map((node) => ({
-			key: node.key,
-			name: node.name,
-			count: node.runs.length,
-			empty: !node.runs.length,
-		})), state.histSelectedNode, (key) => {
-			state.histSelectedNode = key;
-			renderHistory();
-		});
-
-		renderHistoryDetail(nodes.find((node) => node.key === state.histSelectedNode) || nodes[0]);
+		if (!node)
+			node = nodes.find((item) => item.runs.length) || nodes[0] || null;
+		renderHistoryDetail(node);
 	}
 
 	function renderHistoryDetail(node) {
@@ -929,7 +946,6 @@
 				if (!state.openDropdown) return;
 				state.openDropdown = '';
 				renderOverview();
-				renderHistory();
 			});
 		}
 	}
@@ -1315,6 +1331,19 @@
 		details.addEventListener('change', sync);
 		sync();
 		return details;
+	}
+
+	function addIpList() {
+		if (!state.config) return;
+		if (!Array.isArray(state.config.ip_lists)) state.config.ip_lists = [];
+		state.config.ip_lists.push({
+			enabled: true, name: '', regions: [], port: 443, latency_max: 0,
+		});
+		renderIpLists();
+		const rows = $('#iplists-body').querySelectorAll('tr');
+		const lastRow = rows[rows.length - 1];
+		const nameInput = lastRow && lastRow.querySelector('input[type="text"]');
+		if (nameInput) nameInput.focus();
 	}
 
 	function renderIpLists() {
@@ -2110,6 +2139,21 @@
 			listen: text('web_listen') || '127.0.0.1',
 			port: integer('web_port', 8787, 1, 65535),
 			token: text('web_token'),
+		});
+		if (!Array.isArray(cfg.ip_lists)) cfg.ip_lists = [];
+		while (cfg.ip_lists.length < 5) {
+			cfg.ip_lists.push({
+				enabled: false, name: '', regions: [], port: 443, latency_max: 0,
+			});
+		}
+		const listNames = {};
+		cfg.ip_lists.forEach((item) => {
+			item.name = String((item && item.name) || '').trim();
+			if (!item.name) return;
+			const key = item.name.toLowerCase();
+			if (listNames[key])
+				throw new Error('IP 列表名称不能重复：' + item.name);
+			listNames[key] = true;
 		});
 		return cfg;
 	}
@@ -2942,6 +2986,7 @@
 			renderNodes();
 		});
 		$('#btn-save-nodes').addEventListener('click', () => saveConfig('节点已保存'));
+		$('#btn-add-iplist').addEventListener('click', addIpList);
 		$('#btn-save-iplists').addEventListener('click', () => saveConfig('IP 列表已保存'));
 
 		$('#btn-bulk').addEventListener('click', () => {

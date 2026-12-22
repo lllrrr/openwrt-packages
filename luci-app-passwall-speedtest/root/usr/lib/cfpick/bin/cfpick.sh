@@ -990,12 +990,21 @@ monitor_worker() {
     return 0
 }
 
+# 列出 cfpick 中 ip_list 命名段的编号（list1..listN），按数字升序空格分隔。
+function list_section_numbers(){
+    uci -q show cfpick 2>/dev/null | \
+        sed -n 's/^cfpick\.list\([0-9][0-9]*\)=ip_list$/\1/p' | \
+        sort -n | tr '\n' ' ' | sed 's/[[:space:]]*$//'
+}
+
 function read_config(){
     get_global_config "enabled" "custom_cron_enabled" "custom_cron" "tl" "tll" "tlr" "ip_source" "custom_ip_file" "custom_allip" "ip_online_url" "ip_online_regions" "node_test_node" "node_test_url" "node_test_count" "node_test_timeout" "node_test_probes" "node_test_threads" "download_test_enabled" "download_test_count" "download_test_size" "download_test_url" "download_test_time" "iterate_enabled" "iterate_minutes" "iterate_converge_count" "standalone_enabled" "standalone_core" "monitor_enabled" "monitor_interval" "monitor_failures" "netcheck_enabled" "netcheck_target"
     get_servers_config "ssr_services" "ssr_enabled" "passwall_enabled" "passwall_services" "passwall2_enabled" "passwall2_services" "bypass_enabled" "bypass_services" "vssr_enabled" "vssr_services" "DNS_enabled" "AliDNS_ip_count" "HOST_enabled" "MosDNS_enabled" "MosDNS_ip_count" "openclash_restart" "AstraDNS_enabled" "AstraDNS_config" "AstraDNS_bin"
-    # 五个 CM 备选 IP 列表（ip_list 命名段 list1..list5）
+    # CM 备选 IP 列表（ip_list 命名段 list1..listN；默认 5 个，操作台可添加更多）
+    IP_LIST_NUMS="$(list_section_numbers)"
+    [ -n "$IP_LIST_NUMS" ] || IP_LIST_NUMS="1 2 3 4 5"
     local _n
-    for _n in 1 2 3 4 5; do
+    for _n in $IP_LIST_NUMS; do
         eval "list${_n}_enabled=\$(uci get cfpick.list${_n}.enabled 2>/dev/null)"
         eval "list${_n}_name=\$(uci get cfpick.list${_n}.name 2>/dev/null)"
         eval "list${_n}_regions=\$(uci get cfpick.list${_n}.regions 2>/dev/null)"
@@ -1047,13 +1056,13 @@ function read_node_ip_map(){
     NODE_IP_MAP_LOADED=1
 }
 
-# 计算默认列表 = 数字序第一个 enabled=1 的 ip_list（list1..list5）。无启用则空。
+# 计算默认列表 = 数字序第一个 enabled=1 的 ip_list（list1..listN）。无启用则空。
 # 必须在主 shell（非 command substitution）里调一次，结果存 DEFAULT_IP_LIST 供 resolve_node_list 复用。
 DEFAULT_IP_LIST=""
 function compute_default_ip_list(){
     [ -n "$DEFAULT_IP_LIST" ] && return 0
     local _n _e
-    for _n in 1 2 3 4 5; do
+    for _n in ${IP_LIST_NUMS:-1 2 3 4 5}; do
         eval "_e=\${list${_n}_enabled:-0}"
         if [ "$_e" = "1" ]; then DEFAULT_IP_LIST="list${_n}"; break; fi
     done
@@ -3345,7 +3354,7 @@ node_speed_test() {
                 migrate_ip_online_regions
                 fetch_online_raw || return 1
                 compute_default_ip_list
-                for _n in 1 2 3 4 5; do
+                for _n in ${IP_LIST_NUMS:-1 2 3 4 5}; do
                     eval "_e=\${list${_n}_enabled:-0}"
                     [ "$_e" = "1" ] && build_ip_list_file "$_n"
                 done
@@ -3394,7 +3403,7 @@ node_speed_test() {
         fetch_online_raw || return 1
         compute_default_ip_list
         local _n _e
-        for _n in 1 2 3 4 5; do
+        for _n in ${IP_LIST_NUMS:-1 2 3 4 5}; do
             eval "_e=\${list${_n}_enabled:-0}"
             [ "$_e" = "1" ] && build_ip_list_file "$_n"
         done

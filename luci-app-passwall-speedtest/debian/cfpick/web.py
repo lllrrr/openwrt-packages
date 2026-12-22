@@ -855,6 +855,11 @@ class Handler(BaseHTTPRequestHandler):
             cloudflare["api_token"] = (
                 ((previous.get("ddns") or {}).get("cloudflare") or {}).get("api_token", ""))
         normalized = config.normalize(incoming)
+        duplicate_lists = config.duplicate_ip_list_names(normalized.get("ip_lists"))
+        if duplicate_lists:
+            self._send_error(
+                400, "IP 列表名称不能重复：%s" % "、".join(duplicate_lists))
+            return
         duplicates = config.duplicate_link_names(normalized.get("nodes"))
         if duplicates:
             pairs = "；".join("%s / %s" % pair for pair in duplicates)

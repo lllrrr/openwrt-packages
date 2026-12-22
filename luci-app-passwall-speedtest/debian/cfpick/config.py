@@ -212,8 +212,10 @@ def _normalize_regions(value):
 
 def _normalize_ip_lists(value):
     source = value if isinstance(value, list) else []
+    # 默认提供 5 个列表；操作台可继续添加，已有条目全部保留（不截断）。
+    count = max(5, len(source))
     out = []
-    for index in range(5):
+    for index in range(count):
         item = source[index] if index < len(source) and isinstance(source[index], dict) else {}
         out.append({
             "enabled": _as_bool(item.get("enabled"), index == 0),
@@ -246,6 +248,25 @@ def node_id_for_link(link):
     if not normalized:
         return ""
     return "L" + hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+
+
+def duplicate_ip_list_names(ip_lists):
+    """Names used by more than one IP list (empty names are allowed)."""
+    seen = set()
+    duplicates = []
+    for item in ip_lists or []:
+        if not isinstance(item, dict):
+            continue
+        name = _clean_text(item.get("name"))
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            if name not in duplicates:
+                duplicates.append(name)
+        else:
+            seen.add(key)
+    return duplicates
 
 
 def duplicate_link_names(nodes):

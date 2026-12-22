@@ -741,7 +741,7 @@ function save_workers(cur, workers) {
 		if (!match(node, /^[A-Za-z0-9_]+$/))
 			return 'worker 节点名称无效';
 
-		if (ip_list != '' && !match(ip_list, /^list[1-5]$/))
+		if (ip_list != '' && !match(ip_list, /^list[1-9][0-9]*$/))
 			return 'worker IP 列表无效';
 
 		if (ddns_domain != '' && !match(ddns_domain, /^[A-Za-z0-9][A-Za-z0-9.-]*$/))
@@ -774,6 +774,43 @@ function save_workers(cur, workers) {
 	return '';
 }
 
+function sort_number_list(values) {
+	for (let i = 0; i < length(values); i++) {
+		for (let j = i + 1; j < length(values); j++) {
+			if (values[j] < values[i]) {
+				let tmp = values[i];
+
+				values[i] = values[j];
+				values[j] = tmp;
+			}
+		}
+	}
+
+	return values;
+}
+
+// 读取配置中的 listN 段编号（默认至少补齐 list1..list5）。
+function read_ip_list_numbers(cur) {
+	let numbers = [];
+
+	cur.foreach(CONFIG, 'ip_list', function(section) {
+		let m = match('' + (section['.name'] || ''), /^list([0-9]+)$/);
+
+		if (m) {
+			let n = int(m[1]);
+
+			if (n > 0 && index(numbers, n) < 0)
+				push(numbers, n);
+		}
+	});
+
+	for (let i = 1; i <= 5; i++)
+		if (index(numbers, i) < 0)
+			push(numbers, i);
+
+	return sort_number_list(numbers);
+}
+
 function read_config() {
 	let cur = uci.cursor();
 	let global = {};
@@ -794,8 +831,10 @@ function read_config() {
 	if (global.ddns_api_token != '')
 		global.ddns_api_token = '***';
 
-	for (let i = 1; i <= 5; i++) {
-		let section = 'list' + i;
+	let list_numbers = read_ip_list_numbers(cur);
+
+	for (let j = 0; j < length(list_numbers); j++) {
+		let section = 'list' + list_numbers[j];
 		let regions = uci_get(cur, section, 'regions', '');
 
 		if (type(regions) == 'array')
@@ -836,6 +875,33 @@ function save_config(req) {
 
 	let input = body.global || {};
 	let lists = body.ip_lists || [];
+	let list_items = [];
+
+	if (type(lists) == 'array') {
+		for (let i = 0; i < length(lists); i++)
+			push(list_items, (type(lists[i]) == 'object') ? lists[i] : {});
+
+		// 默认保留五个列表；操作台添加的更多列表也原样保留。
+		while (length(list_items) < 5)
+			push(list_items, {});
+
+		let seen_names = {};
+
+		for (let i = 0; i < length(list_items); i++) {
+			let name = clean_text(list_items[i].name, 64);
+
+			if (name == '')
+				continue;
+
+			let key = lc(name);
+
+			if (seen_names[key])
+				return send(req, fail('IP 列表名称不能重复：' + name), '400 Bad Request');
+
+			seen_names[key] = true;
+		}
+	}
+
 	let cur = uci.cursor();
 	let changed = false;
 
@@ -956,8 +1022,9 @@ function save_config(req) {
 	}
 
 	if (type(lists) == 'array') {
-		for (let i = 0; i < 5; i++) {
-			let item = (i < length(lists) && type(lists[i]) == 'object') ? lists[i] : {};
+		for (let i = 0; i < length(list_items); i++) {
+			let item = list_items[i];
+			let section = 'list' + (i + 1);
 			let name = clean_text(item.name, 64);
 			let regions_raw = item.regions;
 
@@ -976,15 +1043,32 @@ function save_config(req) {
 				if (parts[j] != '')
 					push(tokens, uc(parts[j]));
 
-			cur.set(CONFIG, 'list' + (i + 1), 'enabled', to_bool(item.enabled));
-			cur.set(CONFIG, 'list' + (i + 1), 'name', name);
+			// 新增列表（第 6 个起）在用户配置里还没有对应 listN 段，先建带类型的命名段。
+			if (cur.get(CONFIG, section) == null)
+				cur.set(CONFIG, section, 'ip_list');
+
+			cur.set(CONFIG, section, 'enabled', to_bool(item.enabled));
+			cur.set(CONFIG, section, 'name', name);
 			// Keep the UCI list form that LuCI's MultiValue expects.
-			cur.set(CONFIG, 'list' + (i + 1), 'regions', tokens);
-			cur.set(CONFIG, 'list' + (i + 1), 'port', to_int(item.port, 443, 1, 65535));
-			cur.set(CONFIG, 'list' + (i + 1), 'latency_max',
+			cur.set(CONFIG, section, 'regions', tokens);
+			cur.set(CONFIG, section, 'port', to_int(item.port, 443, 1, 65535));
+			cur.set(CONFIG, section, 'latency_max',
 				to_int(item.latency_max, 0, 0, 60000));
 			changed = true;
 		}
+
+		// 清掉数量收缩后残留的旧 listN 段。
+		let stale_lists = [];
+
+		cur.foreach(CONFIG, 'ip_list', function(section) {
+			let m = match('' + (section['.name'] || ''), /^list([0-9]+)$/);
+
+			if (m && int(m[1]) > length(list_items))
+				push(stale_lists, section['.name']);
+		});
+
+		for (let i = 0; i < length(stale_lists); i++)
+			cur.delete(CONFIG, stale_lists[i]);
 	}
 
 	if (type(body.servers) == 'object') {

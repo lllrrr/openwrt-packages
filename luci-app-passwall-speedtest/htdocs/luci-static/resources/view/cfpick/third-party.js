@@ -25,6 +25,41 @@ function addNodeValues(option, nodes) {
 		option.value(nodes[i].value, markSocks(nodes[i]));
 }
 
+// 当前配置里实际存在的 CM IP 列表编号（默认至少 list1..list5）。
+function cmIpListIds() {
+	const ids = [];
+
+	for (let n = 1; n <= 64; n++) {
+		let exists = false;
+
+		try {
+			const values = [
+				uci.get('cfpick', 'list' + n, 'enabled'),
+				uci.get('cfpick', 'list' + n, 'name'),
+				uci.get('cfpick', 'list' + n, 'port')
+			];
+
+			for (let i = 0; i < values.length; i++)
+				if (values[i] != null)
+					exists = true;
+		}
+		catch (e) {
+			exists = false;
+		}
+
+		if (exists)
+			ids.push(n);
+	}
+
+	for (let n = 1; n <= 5; n++) {
+		if (ids.indexOf(n) < 0)
+			ids.push(n);
+	}
+
+	ids.sort(function(a, b) { return a - b; });
+	return ids;
+}
+
 function tableCss() {
 	return E('style', {}, `
 /* per-node IP list 表：单元格居中、控件字体匹配表格 */
@@ -101,7 +136,9 @@ return view.extend({
 			o = ns.option(form.ListValue, 'ip_list', _('CM IP list'),
 				_('Which CM IP list to test this node against. Default = first enabled list.'));
 			o.value('', _('-- Default (first enabled) --'));
-			for (let n = 1; n <= 5; n++) {
+			const ids = cmIpListIds();
+			for (let i = 0; i < ids.length; i++) {
+				let n = ids[i];
 				let nm = uci.get('cfpick', 'list' + n, 'name') || '';
 				o.value('list' + n, nm ? (_('list') + n + ': ' + nm) : (_('list') + n));
 			}

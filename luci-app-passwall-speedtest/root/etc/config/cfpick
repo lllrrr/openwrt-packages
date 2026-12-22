@@ -75,7 +75,7 @@ config servers 'servers'
 	option AstraDNS_config '/etc/astra-dns/named.yaml'
 	option AstraDNS_bin '/usr/bin/astra-dns'
 
-# 五个固定 CM 源备选 IP 列表，共享 ip_online_url，仅 regions/port 不同。
+# 默认五个 CM 源备选 IP 列表（操作台可继续添加），共享 ip_online_url，仅 regions/port 不同。
 # 每个 passwall worker 节点可在「第三方设置」里指派其中一个列表（node_ip 段）。
 # 未指派的 worker 回退到第一个 enabled=1 的列表。
 # port = 只保留源里该端口的条目（CF 常见 443/8443/2053/2083/2087/2096），默认 443。

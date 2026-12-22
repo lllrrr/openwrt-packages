@@ -48,6 +48,41 @@ const callListNodes = rpc.declare({
 	expect: {}
 });
 
+// 当前配置里实际存在的 CM IP 列表编号（默认至少 list1..list5）。
+function cmIpListIds() {
+	const ids = [];
+
+	for (let n = 1; n <= 64; n++) {
+		let exists = false;
+
+		try {
+			const values = [
+				uci.get('cfpick', 'list' + n, 'enabled'),
+				uci.get('cfpick', 'list' + n, 'name'),
+				uci.get('cfpick', 'list' + n, 'port')
+			];
+
+			for (let i = 0; i < values.length; i++)
+				if (values[i] != null)
+					exists = true;
+		}
+		catch (e) {
+			exists = false;
+		}
+
+		if (exists)
+			ids.push(n);
+	}
+
+	for (let n = 1; n <= 5; n++) {
+		if (ids.indexOf(n) < 0)
+			ids.push(n);
+	}
+
+	ids.sort(function(a, b) { return a - b; });
+	return ids;
+}
+
 function script(src) {
 	return new Promise(function(resolve, reject) {
 		const existing = document.querySelector('script[src="%s"]'.format(src));
@@ -674,10 +709,11 @@ return view.extend({
 			window.open('http://' + host + ':' + port + '/', '_blank');
 		};
 
-		// ── 五个 CM 备选 IP 列表（共享 ip_online_url，仅国家/端口筛选不同）──
+		// ── CM 备选 IP 列表（共享 ip_online_url，仅国家/端口筛选不同）──
+		// 默认 5 个，可在操作台添加更多；名称不可重复。
 		// 始终渲染，通过 data-depends 联动 ip_source 动态显隐（见 m.render().then 中的 cbi_d_add 注册）。
 		s = m.section(form.TableSection, 'ip_list', _('CM IP lists (per-country)'),
-			_('Define up to 5 CM-source IP lists. All share the online URL above; each filters by its own country set and port. Assign one list per passwall worker node in the Third-Party tab. Workers without an explicit list use the first enabled list. Only used when IP list source = Online CM source. Note: the port only picks the candidates — the port actually probed is the worker node\'s own port, so set the node to the same port.'));
+			_('Define CM-source IP lists. Five lists are provided by default; add more in the standalone console. All share the online URL above; each filters by its own country set and port. List names must be unique. Assign one list per passwall worker node in the Third-Party tab. Workers without an explicit list use the first enabled list. Only used when IP list source = Online CM source. Note: the port only picks the candidates — the port actually probed is the worker node\'s own port, so set the node to the same port.'));
 		s.addremove = false;
 		s.anonymous = false;
 		s.nodescriptions = true;
@@ -688,6 +724,18 @@ return view.extend({
 		o = s.option(form.Value, 'name', _('Name'),
 			_('Display label for this list, shown in the per-node dropdown.'));
 		o.rmempty = true;
+		o.validate = function(section_id, value) {
+			const name = String(value || '').trim().toLowerCase();
+			if (!name) return true;
+			const ids = cmIpListIds();
+			for (let i = 0; i < ids.length; i++) {
+				const other_id = 'list' + ids[i];
+				if (other_id === section_id) continue;
+				const other = String(uci.get('cfpick', other_id, 'name') || '').trim().toLowerCase();
+				if (other === name) return _('List names must be unique');
+			}
+			return true;
+		};
 
 		o = s.option(form.MultiValue, 'regions', _('Country filter'),
 			_('Only keep IPs tagged with the selected countries. Leave none selected to keep every country on this port. The V6 entry selects IPv6 candidates (V6 rows in the merged library are tagged V6).'));
@@ -767,7 +815,9 @@ return view.extend({
 			o = ns.option(form.ListValue, 'ip_list', _('CM IP list'),
 				_('Which CM IP list to test this node against. Default = first enabled list.'));
 			o.value('', _('-- Default (first enabled) --'));
-			for (let n = 1; n <= 5; n++) {
+			const ids = cmIpListIds();
+			for (let i = 0; i < ids.length; i++) {
+				let n = ids[i];
 				let nm = uci.get('cfpick', 'list' + n, 'name') || '';
 				o.value('list' + n, nm ? (_('list') + n + ': ' + nm) : (_('list') + n));
 			}

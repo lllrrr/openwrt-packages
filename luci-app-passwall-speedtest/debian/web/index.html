@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CFPick 优选</title>
-<link rel="stylesheet" href="/style.css?v=1.0.44">
+<link rel="stylesheet" href="/style.css?v=1.0.46">
 </head>
 <body>
 <header class="topbar">
@@ -76,7 +76,7 @@
     <div class="card">
       <div class="card-head">
         <h2>各节点最优 IP</h2>
-        <span class="muted">切换节点查看各轮下载结果</span>
+        <span class="muted">切换节点，任务与历史一起更新</span>
         <span class="pill soft">任务默认折叠</span>
       </div>
       <div class="node-select-row">
@@ -95,17 +95,9 @@
     <div class="card">
       <div class="card-head">
         <h2>历史</h2>
-        <span class="muted">各节点历史最优 IP 走势</span>
+        <span class="muted">跟随上方节点切换，显示历史最优 IP 走势</span>
         <span class="pill soft" id="hist-range">全部历史任务</span>
         <span class="pill soft">全失败任务不计入</span>
-      </div>
-      <div class="node-select-row">
-        <span class="node-select-label">节点</span>
-        <div class="node-select" id="hist-node-select">
-          <button type="button" class="node-select-btn" id="hist-node-select-btn" aria-haspopup="listbox" aria-expanded="false"></button>
-          <div class="node-select-menu" id="hist-node-select-menu" role="listbox" aria-label="历史节点"></div>
-        </div>
-        <span class="muted">切换节点查看走势与机房分布</span>
       </div>
       <div class="node-latest" id="hist-node-latest">加载中…</div>
 
@@ -150,7 +142,7 @@
           <tbody id="hist-dc-body"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
         </table>
       </div>
-      <p class="muted hist-note">点下拉框切换节点；悬停折线可查看该次任务的最优 IP。某个机房第一次出现最优 IP 时新增一行。</p>
+      <p class="muted hist-note">点上方「节点」下拉框切换，任务、走势和机房分布一起更新；悬停折线可查看该次任务的最优 IP。某个机房第一次出现最优 IP 时新增一行。</p>
     </div>
 
     <div class="card">
@@ -200,11 +192,12 @@
       <div class="card-head">
         <h2>在线 CM 源 IP 列表</h2>
         <div class="card-actions">
+          <button type="button" class="btn small" id="btn-add-iplist">添加列表</button>
           <button type="button" class="btn small primary" id="btn-save-iplists">保存列表</button>
         </div>
       </div>
       <p class="muted">
-        仅在「IP 来源 = 在线 CM 源」时使用。五个列表共享在线源地址，各自按端口和国家码过滤；
+        仅在「IP 来源 = 在线 CM 源」时使用。默认提供五个列表，可点「添加列表」继续增加；列表共享在线源地址，各自按端口和国家码过滤，名称不能重复；
         节点可在「节点」页指派其中一个列表，未指派的节点使用第一个启用的列表。
         端口只用于挑选候选 IP，实际探测仍走节点自己的端口。
         延迟上限填 0 表示跟随「设置」页的全局值；不同地区标准不同（如港日 120ms、美欧 300ms），
@@ -531,6 +524,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="/app.js?v=1.0.44"></script>
+<script src="/app.js?v=1.0.46"></script>
 </body>
 </html>
