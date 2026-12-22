@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-upnp-nat-relay
 PKG_VERSION:=$(shell cat $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../../VERSION)
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 
 PKG_MAINTAINER:=yunshu
 PKG_LICENSE:=GPL-3.0
@@ -20,7 +20,7 @@ endef
 
 define Package/luci-app-upnp-nat-relay/description
 OpenWrt plugin for relaying downstream router UPnP mappings through
-upstream NAT, with nftables DNAT and OpenClash RETURN support.
+upstream NAT, with native nftables DNAT.
 Includes LuCI web interface with Chinese and English translations.
 endef
 
@@ -88,9 +88,13 @@ define Package/luci-app-upnp-nat-relay/postinst
 	fi; \
 	[ -x /etc/init.d/upnp_bridge_relay ] && /etc/init.d/upnp_bridge_relay stop 2>/dev/null; \
 	[ -x /etc/init.d/upnp_bridge_relay ] && /etc/init.d/upnp_bridge_relay disable 2>/dev/null; \
-	if uci -q get upnp_nat_relay.main.openclash_auto_restart >/dev/null 2>&1; then \
-		uci -q delete upnp_nat_relay.main.openclash_auto_restart && uci -q commit upnp_nat_relay; \
-	fi; \
+	for _legacy_opt in openclash_auto_restart openclash_mode openclash_return_strategy openclash_backup openclash_rule_remark openclash_sync_interval; do \
+		if uci -q get "upnp_nat_relay.main.$${_legacy_opt}" >/dev/null 2>&1; then \
+			uci -q delete "upnp_nat_relay.main.$${_legacy_opt}"; \
+		fi; \
+	done; \
+	uci -q commit upnp_nat_relay 2>/dev/null || true; \
+	rm -rf /etc/upnp_nat_relay/cache/openclash_* /tmp/upnp_nat_relay/openclash_* /tmp/upnp_nat_relay/log_state/openclash_* 2>/dev/null || true; \
 	[ -x /etc/init.d/upnp_nat_relay ] && /etc/init.d/upnp_nat_relay enable 2>/dev/null; \
 	uci -q get luci.languages.zh_cn >/dev/null || uci -q set luci.languages.zh_cn='简体中文'; \
 	uci -q commit luci; \

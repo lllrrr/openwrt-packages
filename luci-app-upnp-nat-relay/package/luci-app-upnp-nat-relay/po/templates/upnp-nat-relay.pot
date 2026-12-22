@@ -1490,3 +1490,210 @@ msgstr ""
 
 msgid "Removed %d relay-owned rules from persistent OpenClash UCI. Apply OpenClash configuration through its normal controls if its running rules still contain them."
 msgstr ""
+
+msgid "A proxy service is running. Its transparent-proxy rules cannot be proven safe from this read-only probe."
+msgstr ""
+
+msgid "Allow setup flows to change network, firewall, and service configuration."
+msgstr ""
+
+msgid "Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, nftables rules)."
+msgstr ""
+
+msgid "Check again"
+msgstr ""
+
+msgid "Checked at"
+msgstr ""
+
+msgid "Checking proxy compatibility"
+msgstr ""
+
+msgid "Compatibility mechanism"
+msgstr ""
+
+msgid "Compatibility status"
+msgstr ""
+
+msgid "Conditional — proxy runtime rules decide"
+msgstr ""
+
+msgid "Failed to remove legacy OpenClash rules:"
+msgstr ""
+
+msgid "Handled by relay DNAT table"
+msgstr ""
+
+msgid "Installed (stopped): %s"
+msgstr ""
+
+msgid "Installed proxy software"
+msgstr ""
+
+msgid "Legacy OpenClash lan_ac_traffic sections written by earlier plugin versions were found. Cleanup removes only sections carrying this plugin's comment; it does not restart OpenClash or restore old backups."
+msgstr ""
+
+msgid "Legacy OpenClash rules"
+msgstr ""
+
+msgid "Matched by OpenClash localnetwork"
+msgstr ""
+
+msgid "Multiple proxy services are running; only OpenClash has a dedicated runtime exemption check."
+msgstr ""
+
+msgid "Native relay DNAT (no proxy interception)"
+msgstr ""
+
+msgid "No proxy software detected"
+msgstr ""
+
+msgid "No proxy software was detected. Inbound mappings are handled directly by the relay DNAT table."
+msgstr ""
+
+msgid "None detected"
+msgstr ""
+
+msgid "None detected before relay"
+msgstr ""
+
+msgid "Not available"
+msgstr ""
+
+msgid "Not checked"
+msgstr ""
+
+msgid "Not checked yet"
+msgstr ""
+
+msgid "Not detected"
+msgstr ""
+
+msgid "Not installed"
+msgstr ""
+
+msgid "Not supported (IPv4 DNAT only)"
+msgstr ""
+
+msgid "Only plugin-owned lan_ac_traffic sections are removed"
+msgstr ""
+
+msgid "OpenClash inbound exemption confirmed"
+msgstr ""
+
+msgid "OpenClash is running, but its mangle return guard for localnetwork was not found in the live ruleset."
+msgstr ""
+
+msgid "OpenClash is running, but the configured WAN IPv4 is not in its runtime localnetwork set; inbound mappings may still be intercepted."
+msgstr ""
+
+msgid "OpenClash is running, but the runtime nftables ruleset or localnetwork set could not be read."
+msgstr ""
+
+msgid "OpenClash is running, but the upstream WAN IPv4 could not be determined for the configured interface."
+msgstr ""
+
+msgid "OpenClash localnetwork match"
+msgstr ""
+
+msgid "OpenClash mangle return guard"
+msgstr ""
+
+msgid "Prerouting interceptors before relay"
+msgstr ""
+
+msgid "Proxy compatibility"
+msgstr ""
+
+msgid "Proxy compatibility ready"
+msgstr ""
+
+msgid "Proxy compatibility unverified"
+msgstr ""
+
+msgid "Proxy detected — inbound interception possible"
+msgstr ""
+
+msgid "Proxy diagnostics"
+msgstr ""
+
+msgid "Proxy environment"
+msgstr ""
+
+msgid "Proxy interception may apply to some ports"
+msgstr ""
+
+msgid "Proxy software installed but not running"
+msgstr ""
+
+msgid "Proxy software is installed, but its service is not running."
+msgstr ""
+
+msgid "Read-only probe of installed proxy software and its runtime prerouting rules. The relay never modifies proxy configuration."
+msgstr ""
+
+msgid "Reading installed proxy software and the live prerouting ruleset"
+msgstr ""
+
+msgid "Reason"
+msgstr ""
+
+msgid "Relay DNAT table not installed"
+msgstr ""
+
+msgid "Relay DNAT with verified OpenClash exemption"
+msgstr ""
+
+msgid "Relay nftables table"
+msgstr ""
+
+msgid "Remove legacy OpenClash rules"
+msgstr ""
+
+msgid "Removed %d legacy OpenClash rule section(s)."
+msgstr ""
+
+msgid "Removing legacy OpenClash rules"
+msgstr ""
+
+msgid "Run a read-only check to inspect proxy software and runtime prerouting rules."
+msgstr ""
+
+msgid "Running proxy software"
+msgstr ""
+
+msgid "Start check"
+msgstr ""
+
+msgid "The configured WAN IPv4 is matched by OpenClash runtime localnetwork, and the OpenClash mangle return guard is present."
+msgstr ""
+
+msgid "This probe is read-only and covers local firewall and interface state. It does not modify proxy configuration or prove end-to-end proxy behavior."
+msgstr ""
+
+msgid "Unable to read proxy compatibility status"
+msgstr ""
+
+msgid "Unable to verify runtime firewall path"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "Unverified — runtime firewall unreadable"
+msgstr ""
+
+msgid "Upstream WAN IPv4"
+msgstr ""
+
+msgid "Upstream WAN interface"
+msgstr ""
+
+msgid "cleanup failed"
+msgstr ""
+
+msgid "proxy compatibility probe failed"
+msgstr ""
+
+msgid "relay DNAT table not installed"
+msgstr ""

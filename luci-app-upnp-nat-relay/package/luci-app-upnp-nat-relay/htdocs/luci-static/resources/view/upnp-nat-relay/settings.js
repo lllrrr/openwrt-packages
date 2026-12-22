@@ -19,17 +19,383 @@ var callServiceStart = rpc.declare({
 	expect: { '': {} }
 });
 
+var callProxyCompat = rpc.declare({
+	object: 'upnp_nat_relay',
+	method: 'proxy-compat',
+	expect: { '': {} }
+});
+
+var callRemoveLegacyOpenclash = rpc.declare({
+	object: 'upnp_nat_relay',
+	method: 'remove-openclash-rule',
+	expect: { '': {} }
+});
+
+function buildProxyCompatibilityStatus(initialResult) {
+	var node = E('div', { 'class': 'ubr-proxy-compat-status', 'role': 'status' });
+	var current = initialResult && initialResult.proxyCompatibilityCurrent
+		? initialResult.proxyCompatibilityCurrent : null;
+	var error = initialResult && initialResult._error ? initialResult._error : null;
+	var checking = false;
+	var cleanupBusy = false;
+	var diagnosticsOpen = false;
+	var restoreRecheckFocus = false;
+
+	function errorText(err) {
+		if (!err)
+			return _('Unable to read proxy compatibility status');
+		if (err.message)
+			return String(err.message);
+		return String(err);
+	}
+
+	function reasonText(reason) {
+		switch (reason) {
+			case 'no_proxy_detected':
+				return _('No proxy software was detected. Inbound mappings are handled directly by the relay DNAT table.');
+			case 'proxy_installed_not_running':
+				return _('Proxy software is installed, but its service is not running.');
+			case 'openclash_localnetwork_confirmed':
+				return _('The configured WAN IPv4 is matched by OpenClash runtime localnetwork, and the OpenClash mangle return guard is present.');
+			case 'openclash_localnetwork_missing':
+				return _('OpenClash is running, but the configured WAN IPv4 is not in its runtime localnetwork set; inbound mappings may still be intercepted.');
+			case 'openclash_return_guard_missing':
+				return _('OpenClash is running, but its mangle return guard for localnetwork was not found in the live ruleset.');
+			case 'openclash_runtime_unreadable':
+				return _('OpenClash is running, but the runtime nftables ruleset or localnetwork set could not be read.');
+			case 'wan_ipv4_unavailable':
+				return _('OpenClash is running, but the upstream WAN IPv4 could not be determined for the configured interface.');
+			case 'proxy_running_unverified':
+				return _('A proxy service is running. Its transparent-proxy rules cannot be proven safe from this read-only probe.');
+			case 'multiple_proxies_running':
+				return _('Multiple proxy services are running; only OpenClash has a dedicated runtime exemption check.');
+			default:
+				return reason ? String(reason) : _('Unknown');
+		}
+	}
+
+	function environmentList(value) {
+		return Array.isArray(value) ? value.filter(function(item) { return !!item; }) : [];
+	}
+
+	function environmentText(cur) {
+		if (!cur)
+			return '-';
+		var running = environmentList(cur.running);
+		var installed = environmentList(cur.installed);
+		if (running.length)
+			return running.join(' / ');
+		if (installed.length)
+			return _('Installed (stopped): %s').format(installed.join(' / '));
+		return _('None detected');
+	}
+
+	function mechanismText(cur) {
+		if (!cur)
+			return '-';
+		switch (cur.mode) {
+			case 'native':
+				return _('Native relay DNAT (no proxy interception)');
+			case 'openclash_localnetwork':
+				return _('Relay DNAT with verified OpenClash exemption');
+			case 'conditional':
+				return _('Conditional — proxy runtime rules decide');
+			case 'unverified':
+				return _('Unverified — runtime firewall unreadable');
+			default:
+				return cur.mode ? String(cur.mode) : '-';
+		}
+	}
+
+	function ipv4Text(cur) {
+		var ipv4 = cur && cur.families && cur.families.ipv4 ? cur.families.ipv4 : {};
+		switch (ipv4.state) {
+			case 'ready':
+				return ipv4.detail === 'openclash_localnetwork_matched'
+					? _('Matched by OpenClash localnetwork')
+					: _('Handled by relay DNAT table');
+			case 'conditional':
+				return _('Proxy interception may apply to some ports');
+			case 'unverified':
+				return _('Unable to verify runtime firewall path');
+			case 'inactive':
+				return _('Relay DNAT table not installed');
+			default:
+				return ipv4.detail ? String(ipv4.detail) : _('Unknown');
+		}
+	}
+
+	function boolText(value) {
+		if (value === true)
+			return _('Yes');
+		if (value === false)
+			return _('No');
+		return _('Not available');
+	}
+
+	function interceptorText(cur) {
+		var list = cur && Array.isArray(cur.preroutingInterceptors) ? cur.preroutingInterceptors : [];
+		if (!list.length)
+			return _('None detected before relay');
+		return list.map(function(item) {
+			return (item.table || '-') + ' ' + (item.chain || '-') +
+				' (' + (item.priority !== undefined ? item.priority : '-') + ', ' + (item.kind || '-') + ')';
+		}).join('; ');
+	}
+
+	function listText(value) {
+		var list = environmentList(value);
+		return list.length ? list.join(' / ') : _('None detected');
+	}
+
+	function headline() {
+		if (checking)
+			return {
+				title: _('Checking proxy compatibility'),
+				desc: _('Reading installed proxy software and the live prerouting ruleset'),
+				tone: 'is-checking',
+				icon: '\u2026'
+			};
+		if (cleanupBusy)
+			return {
+				title: _('Removing legacy OpenClash rules'),
+				desc: _('Only plugin-owned lan_ac_traffic sections are removed'),
+				tone: 'is-checking',
+				icon: '\u2026'
+			};
+		if (error)
+			return {
+				title: _('Unable to read proxy compatibility status'),
+				desc: _('Check again'),
+				tone: 'is-error',
+				icon: '?'
+			};
+		if (!current)
+			return {
+				title: _('Not checked yet'),
+				desc: _('Run a read-only check to inspect proxy software and runtime prerouting rules.'),
+				tone: 'is-idle',
+				icon: '?'
+			};
+		if (current.state === 'ready') {
+			var title = _('Proxy compatibility ready');
+			if (current.reason === 'no_proxy_detected')
+				title = _('No proxy software detected');
+			else if (current.reason === 'proxy_installed_not_running')
+				title = _('Proxy software installed but not running');
+			else if (current.reason === 'openclash_localnetwork_confirmed')
+				title = _('OpenClash inbound exemption confirmed');
+			if (!current.relayTablePresent)
+				return {
+					title: title + '; ' + _('relay DNAT table not installed'),
+					desc: reasonText(current.reason),
+					tone: 'is-pending',
+					icon: '!'
+				};
+			return {
+				title: title,
+				desc: reasonText(current.reason),
+				tone: 'is-ready',
+				icon: '\u2713'
+			};
+		}
+		if (current.state === 'conditional')
+			return {
+				title: _('Proxy detected — inbound interception possible'),
+				desc: reasonText(current.reason),
+				tone: 'is-warning',
+				icon: '!'
+			};
+		return {
+			title: _('Proxy compatibility unverified'),
+			desc: reasonText(current.reason),
+			tone: 'is-warning',
+			icon: '!'
+		};
+	}
+
+	function keyValue(rows, className) {
+		var list = E('div', { 'class': className });
+		rows.forEach(function(row) {
+			list.appendChild(E('div', { 'class': className + '-key' }, row[0]));
+			list.appendChild(E('div', { 'class': className + '-value' }, row[1]));
+		});
+		return list;
+	}
+
+	function factRows(cur) {
+		return [
+			[ _('Proxy environment'), environmentText(cur) ],
+			[ _('Compatibility mechanism'), mechanismText(cur) ],
+			[ 'IPv4', ipv4Text(cur) ],
+			[ 'IPv6', _('Not supported (IPv4 DNAT only)') ]
+		];
+	}
+
+	function detailRows(cur) {
+		var rows = [];
+		rows.push([ _('Reason'), reasonText(cur.reason) ]);
+		rows.push([ _('Checked at'), cur.checkedAt || '-' ]);
+		rows.push([ _('Relay nftables table'), cur.relayTablePresent ? _('Present') : _('Not installed') ]);
+		rows.push([ _('Upstream WAN interface'), cur.wanInterface || '-' ]);
+		rows.push([ _('Upstream WAN IPv4'), cur.wanIpv4 || _('Not detected') ]);
+		if (environmentList(cur.running).indexOf('OpenClash') !== -1) {
+			rows.push([ _('OpenClash localnetwork match'), boolText(cur.openclashLocalnetworkMatch) ]);
+			rows.push([ _('OpenClash mangle return guard'), boolText(cur.openclashMangleReturnGuard) ]);
+		}
+		rows.push([ _('Prerouting interceptors before relay'), interceptorText(cur) ]);
+		rows.push([ _('Installed proxy software'), listText(cur.installed) ]);
+		rows.push([ _('Running proxy software'), listText(cur.running) ]);
+		rows.push([ _('Legacy OpenClash rules'), String(cur.legacyOpenclashRules || 0) ]);
+		return rows;
+	}
+
+	function runCleanup() {
+		if (checking || cleanupBusy)
+			return Promise.resolve();
+		cleanupBusy = true;
+		error = null;
+		render();
+		return utils.rpcWithRetry(function() { return callRemoveLegacyOpenclash(); }).then(function(result) {
+			if (!result || result.success !== true)
+				throw new Error(result && (result.error || result.message) || _('cleanup failed'));
+			ui.addNotification(null, E('p', _('Removed %d legacy OpenClash rule section(s).').format(result.removed || 0)), 'info');
+			cleanupBusy = false;
+			checking = true;
+			return utils.rpcWithRetry(function() { return callProxyCompat(); });
+		}).then(function(result) {
+			if (current && result && result.proxyCompatibilityCurrent)
+				current = result.proxyCompatibilityCurrent;
+			checking = false;
+			render();
+		}).catch(function(e) {
+			cleanupBusy = false;
+			checking = false;
+			error = e;
+			render();
+			ui.addNotification(null, E('p', _('Failed to remove legacy OpenClash rules:') + ' ' + errorText(e)), 'error');
+		});
+	}
+
+	function runCheck() {
+		if (checking || cleanupBusy)
+			return Promise.resolve();
+		checking = true;
+		error = null;
+		restoreRecheckFocus = true;
+		render();
+		return utils.rpcWithRetry(function() { return callProxyCompat(); }).then(function(result) {
+			if (!result || result.success === false || !result.proxyCompatibilityCurrent)
+				throw new Error(result && result.error || _('proxy compatibility probe failed'));
+			current = result.proxyCompatibilityCurrent;
+			checking = false;
+			render();
+		}).catch(function(e) {
+			checking = false;
+			error = e;
+			render();
+		});
+	}
+
+	function build() {
+		var children = [];
+		var state = headline();
+
+		children.push(E('div', { 'class': 'ubr-proxy-compat-state ' + state.tone }, [
+			E('span', { 'class': 'ubr-proxy-compat-icon', 'aria-hidden': 'true' }, state.icon),
+			E('div', { 'class': 'ubr-proxy-compat-heading' }, [
+				E('div', { 'class': 'ubr-proxy-compat-title' }, state.title),
+				E('div', { 'class': 'ubr-proxy-compat-desc' }, state.desc)
+			])
+		]));
+
+		if (current && !checking && !cleanupBusy) {
+			children.push(keyValue(factRows(current), 'ubr-proxy-compat-fact'));
+			var details = detailRows(current);
+			var detailsBody = [
+				keyValue(details, 'ubr-proxy-compat-fact'),
+				E('p', { 'class': 'ubr-proxy-compat-note' },
+					_('This probe is read-only and covers local firewall and interface state. It does not modify proxy configuration or prove end-to-end proxy behavior.'))
+			];
+			if ((current.legacyOpenclashRules || 0) > 0) {
+				detailsBody.push(E('div', { 'class': 'ubr-proxy-compat-legacy' }, [
+					E('p', { 'class': 'ubr-proxy-compat-note' },
+						_('Legacy OpenClash lan_ac_traffic sections written by earlier plugin versions were found. Cleanup removes only sections carrying this plugin\'s comment; it does not restart OpenClash or restore old backups.')),
+					E('button', {
+						'type': 'button',
+						'class': 'cbi-button cbi-button-reset ubr-proxy-compat-cleanup',
+						'click': runCleanup
+					}, _('Remove legacy OpenClash rules'))
+				]));
+			}
+			var detailsNode = E('details', { 'class': 'ubr-proxy-compat-details' }, [
+				E('summary', {}, _('Proxy diagnostics')),
+				E('div', { 'class': 'ubr-proxy-compat-details-body' }, detailsBody)
+			]);
+			detailsNode.open = diagnosticsOpen;
+			detailsNode.addEventListener('toggle', function() { diagnosticsOpen = !!detailsNode.open; });
+			children.push(detailsNode);
+		}
+
+		if (!checking && !cleanupBusy) {
+			var recheckButton = E('button', {
+				'type': 'button',
+				'class': 'cbi-button cbi-button-action ubr-proxy-compat-recheck',
+				'click': runCheck
+			}, current ? _('Check again') : _('Start check'));
+			children.push(E('div', { 'class': 'ubr-proxy-compat-actions' }, [ recheckButton ]));
+		}
+
+		if (error) {
+			children.push(E('details', { 'class': 'ubr-proxy-compat-error-details' }, [
+				E('summary', {}, _('Technical details')),
+				E('pre', {}, errorText(error))
+			]));
+		}
+
+		return children;
+	}
+
+	function render() {
+		if (!node)
+			return;
+		var hadFocus = typeof document !== 'undefined' && document.activeElement &&
+			node.contains && node.contains(document.activeElement);
+		while (node.firstChild)
+			node.removeChild(node.firstChild);
+		build().forEach(function(child) { node.appendChild(child); });
+		if ((hadFocus || restoreRecheckFocus) && typeof node.querySelector === 'function') {
+			var button = node.querySelector('.ubr-proxy-compat-recheck');
+			if (button && !button.disabled && typeof button.focus === 'function')
+				button.focus();
+		}
+		restoreRecheckFocus = false;
+	}
+
+	render();
+	return { node: node, refresh: runCheck };
+}
+
 return view.extend({
 	load: function() {
-		return uci.load('upnp_nat_relay').catch(utils.loadFailed('settings'));
+		return Promise.all([
+			uci.load('upnp_nat_relay').catch(utils.loadFailed('settings')),
+			utils.rpcWithRetry(function() { return callProxyCompat(); }).catch(function(error) {
+				return { _error: error };
+			})
+		]).then(function(results) {
+			if (results[0] && results[0]._loadError)
+				return results[0];
+			return results[1];
+		});
 	},
 
-	render: function(data) {
+	render: function(proxyResult) {
 		utils.loadSharedCSS();
-		if (data && data._loadError)
+		if (proxyResult && proxyResult._loadError)
 			return E('div', { 'class': 'cbi-map' }, [
 				E('h2', { 'name': 'content' }, _('Settings')),
-				utils.errorPanel(_('Unable to load configuration'), _('Retry the page; if it keeps failing, check the service log.'), data._loadError)
+				utils.errorPanel(_('Unable to load configuration'), _('Retry the page; if it keeps failing, check the service log.'), proxyResult._loadError)
 			]);
 		var m, s, o;
 
@@ -68,9 +434,16 @@ return view.extend({
 		s.anonymous = true;
 
 		o = s.option(form.Flag, 'show_advanced_config', _('Show Advanced Configuration'),
-			_('Allow setup flows to change network, firewall, and OpenClash configuration.'));
+			_('Allow setup flows to change network, firewall, and service configuration.'));
 		o.default = '0';
 		o.rmempty = false;
+
+		s = m.section(form.TypedSection, 'service', _('Proxy compatibility'));
+		s.anonymous = true;
+
+		o = s.option(form.DummyValue, '_proxy_compat', _('Compatibility status'),
+			_('Read-only probe of installed proxy software and its runtime prerouting rules. The relay never modifies proxy configuration.'));
+		o.cfgvalue = function() { return ''; };
 
 		s = m.section(form.TypedSection, 'service', _('Logging'));
 		s.anonymous = true;
@@ -84,7 +457,17 @@ return view.extend({
 		o.default = 'info';
 		o.rmempty = false;
 
-		return utils.renderWithFooter(m.render(), utils.FOOTER_OPTIONS);
+		return m.render().then(function(rendered) {
+			var widget = buildProxyCompatibilityStatus(proxyResult);
+			var row = rendered && rendered.querySelector
+				? (rendered.querySelector('.cbi-value[data-name="_proxy_compat"]') ||
+					rendered.querySelector('[id*="cbi-upnp_nat_relay-main-_proxy_compat"]'))
+				: null;
+			var field = row && row.querySelector ? row.querySelector('.cbi-value-field') : null;
+			if (field)
+				field.appendChild(widget.node);
+			return utils.renderWithFooter(rendered, utils.FOOTER_OPTIONS);
+		});
 	},
 
 	handleSave: function(ev) {

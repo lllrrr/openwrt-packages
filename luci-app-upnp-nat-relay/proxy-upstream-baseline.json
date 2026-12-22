@@ -14,7 +14,7 @@
       "repo": "Openwrt-Passwall/openwrt-passwall",
       "kind": "release",
       "observedRef": "26.11.23-1",
-      "qualification": "No plugin-generated runtime flow is qualified yet. Baseline advanced 2026-11-24 by release-owner decision from 26.11.11-1 to 26.11.23-1 without a new coexistence run: the relay names this package in no code path - no chain names, no init calls, no UCI reads - so a version bump cannot change the relay's own behaviour. 26.11.23-1 (18 commits, 22 files, all under luci-app-passwall) changes its own IPv6 TCP/UDP redirect macro from TPROXY to TPROXY6 inside PSW_MANGLE_V6 and adds src_valid_mark=0 next to the rp_filter=0 it already wrote. No chain priority changes, and every sysctl write loosens reverse-path validation rather than tightening it. IPv6 forwarding through this package has never been claimed; that question starts here."
+      "qualification": "No plugin-generated runtime flow is qualified yet. Baseline advanced 2026-11-24 by release-owner decision from 26.11.11-1 to 26.11.23-1 without a new coexistence run: the relay does not write its files, chain rules, or UCI config; its only reference is a read-only init-script probe used by the generic proxy compatibility check, so a version bump cannot change the relay's own DNAT behaviour. 26.11.23-1 (18 commits, 22 files, all under luci-app-passwall) changes its own IPv6 TCP/UDP redirect macro from TPROXY to TPROXY6 inside PSW_MANGLE_V6 and adds src_valid_mark=0 next to the rp_filter=0 it already wrote. No chain priority changes, and every sysctl write loosens reverse-path validation rather than tightening it. IPv6 forwarding through this package has never been claimed; that question starts here."
     },
     {
       "name": "PassWall2",

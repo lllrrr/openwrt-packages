@@ -23,11 +23,6 @@ config service 'main'
 	option deny_empty_description '0'
 	option log_rejected '1'
 
-	option openclash_mode 'prompt'
-	option openclash_return_strategy 'per_mapping'
-	option openclash_backup '1'
-	option openclash_rule_remark 'UPnP NAT Relay Auto RETURN'
-	option openclash_sync_interval '0'
 
 config deny_ports 'default'
 	list port '22'

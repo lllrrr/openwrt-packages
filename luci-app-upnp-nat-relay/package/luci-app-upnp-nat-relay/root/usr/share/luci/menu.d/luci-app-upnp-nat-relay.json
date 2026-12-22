@@ -59,14 +59,6 @@
 			"path": "upnp-nat-relay/mappings"
 		}
 	},
-	"admin/services/upnp_nat_relay/openclash": {
-		"title": "OpenClash",
-		"order": 60,
-		"action": {
-			"type": "view",
-			"path": "upnp-nat-relay/openclash"
-		}
-	},
 	"admin/services/upnp_nat_relay/diagnostics": {
 		"title": "Logs",
 		"order": 70,

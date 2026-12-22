@@ -76,7 +76,7 @@ async function login(page) {
 async function waitForStep(page, step) {
 	await page.waitForFunction(n => {
 		const title = document.querySelector('#wizard-step h3');
-		return title && (title.textContent.includes(`Step ${n} of 10`) || title.textContent.includes(`第 ${n} 步，共 10 步`));
+		return title && (title.textContent.includes(`Step ${n} of 9`) || title.textContent.includes(`第 ${n} 步，共 9 步`));
 	}, step, { timeout: 12000 });
 	await page.waitForTimeout(100);
 }
@@ -115,8 +115,6 @@ async function prepareStep(page, step) {
 	} else if (step === 8) {
 		await page.locator('#wiz-port-range').fill('40000-40100');
 	} else if (step === 9) {
-		await page.locator('#wiz-oc-mode').selectOption('prompt');
-	} else if (step === 10) {
 		await page.locator('#wiz-enable').selectOption('0');
 	}
 }
@@ -144,7 +142,7 @@ async function captureStep(page, theme, viewport, step) {
 	});
 	const errors = [];
 	if (metrics.overflow) errors.push('horizontal-overflow');
-	if (metrics.step !== `Step ${step} of 10` && !metrics.step.endsWith(`第 ${step} 步，共 10 步`)) errors.push('wrong-step-title');
+	if (metrics.step !== `Step ${step} of 9` && !metrics.step.endsWith(`第 ${step} 步，共 9 步`)) errors.push('wrong-step-title');
 	if (!metrics.navigationVisible) errors.push('navigation-not-visible');
 	if (viewport.width <= 375 && metrics.progressRows !== 1) errors.push('wizard-progress-wraps-at-mobile-width');
 	const file = path.join(dir, name);
@@ -178,11 +176,11 @@ async function openWizard(page, viewport) {
 
 async function runFlow(page, theme, viewport, takeScreenshots) {
 	await openWizard(page, viewport);
-	for (let step = 1; step <= 10; step++) {
+	for (let step = 1; step <= 9; step++) {
 		await waitForStep(page, step);
 		await prepareStep(page, step);
 		if (takeScreenshots) await captureStep(page, theme, viewport, step);
-		if (step < 10) await advance(page, step);
+		if (step < 9) await advance(page, step);
 	}
 }
 

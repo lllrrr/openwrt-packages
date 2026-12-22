@@ -43,12 +43,6 @@ var callFixZone = rpc.declare({
 	expect: { '': {} }
 });
 
-var callSetupOpenclash = rpc.declare({
-	object: 'upnp_nat_relay',
-	method: 'setup-openclash',
-	expect: { '': {} }
-});
-
 var callInitAction = rpc.declare({
 	object: 'luci',
 	method: 'setInitAction',
@@ -62,7 +56,7 @@ function initAction(action) {
 
 return view.extend({
 	step: 1,
-	totalSteps: 10,
+	totalSteps: 9,
 	wizardMode: 'safe',
 	wizardData: {
 		bind_ifname: '',
@@ -72,7 +66,6 @@ return view.extend({
 		downstream_wan_ip: '',
 		upstream_wan_if: '',
 		allowed_external_ports: '40000-65535',
-		openclash_mode: 'prompt',
 		enabled: '1'
 	},
 	pingResult: null,
@@ -727,32 +720,6 @@ return view.extend({
 			));
 
 		} else if (self.step === 9) {
-			s.appendChild(E('p', {}, _('Configure OpenClash RETURN rule for bypassing transparent proxy on forwarded ports.')));
-
-			var ocSelect = E('select', { 'id': 'wiz-oc-mode' });
-			var modes = [
-				{ value: 'off', text: _('Off (Do not handle OpenClash)') },
-				{ value: 'prompt', text: _('Prompt (Show suggested rules only)') },
-				{ value: 'auto', text: _('Auto (Automatically write rules)') }
-			];
-			for (var i = 0; i < modes.length; i++) {
-				var opt = E('option', { 'value': modes[i].value }, modes[i].text);
-				if (modes[i].value === self.wizardData.openclash_mode)
-					opt.selected = true;
-				ocSelect.appendChild(opt);
-			}
-			s.appendChild(self.createField(
-				_('OpenClash Mode') + ': ',
-				ocSelect,
-				_('Control how OpenClash transparent proxy affects forwarded ports.')
-			));
-
-			if (self.wizardMode === 'auto') {
-				s.appendChild(E('div', { 'class': 'alert-message warning' },
-					E('p', {}, _('Auto mode will write RETURN rules to OpenClash configuration. A backup will be created before any changes.'))));
-			}
-
-		} else if (self.step === 10) {
 			s.appendChild(E('p', {}, _('Review your configuration and enable the service.')));
 
 			var summary = E('div', { 'class': 'cbi-section' });
@@ -764,7 +731,6 @@ return view.extend({
 				'<tr><td><b>' + _('Downstream WAN IP') + '</b></td><td>' + (self.wizardData.downstream_wan_ip || '-') + '</td></tr>' +
 				'<tr><td><b>' + _('Upstream WAN Interface') + '</b></td><td>' + (self.wizardData.upstream_wan_if || '-') + '</td></tr>' +
 				'<tr><td><b>' + _('Allowed Ports') + '</b></td><td>' + (self.wizardData.allowed_external_ports || '-') + '</td></tr>' +
-				'<tr><td><b>' + _('OpenClash Mode') + '</b></td><td>' + (self.wizardData.openclash_mode || '-') + '</td></tr>' +
 				'</table>';
 			s.appendChild(summary);
 
@@ -779,7 +745,6 @@ return view.extend({
 					'uci set upnp_nat_relay.main.downstream_wan_ip=' + (self.wizardData.downstream_wan_ip || '') + '\n' +
 					'uci set upnp_nat_relay.main.upstream_wan_if=' + (self.wizardData.upstream_wan_if || '') + '\n' +
 					'uci set upnp_nat_relay.main.allowed_external_ports=' + (self.wizardData.allowed_external_ports || '') + '\n' +
-					'uci set upnp_nat_relay.main.openclash_mode=' + (self.wizardData.openclash_mode || '') + '\n' +
 					'uci set upnp_nat_relay.main.enabled=1\n' +
 					'uci commit upnp_nat_relay\n' +
 					'</pre>';
@@ -978,9 +943,6 @@ return view.extend({
 			el = document.getElementById('wiz-port-range');
 			if (el) self.wizardData.allowed_external_ports = el.value;
 		} else if (self.step === 9) {
-			el = document.getElementById('wiz-oc-mode');
-			if (el) self.wizardData.openclash_mode = el.value;
-		} else if (self.step === 10) {
 			el = document.getElementById('wiz-enable');
 			if (el) self.wizardData.enabled = el.value;
 		}
@@ -1042,7 +1004,6 @@ return view.extend({
 		uci.set('upnp_nat_relay', 'main', 'downstream_wan_ip', self.wizardData.downstream_wan_ip);
 		uci.set('upnp_nat_relay', 'main', 'upstream_wan_if', self.wizardData.upstream_wan_if);
 		uci.set('upnp_nat_relay', 'main', 'allowed_external_ports', self.wizardData.allowed_external_ports);
-		uci.set('upnp_nat_relay', 'main', 'openclash_mode', self.wizardData.openclash_mode);
 		uci.set('upnp_nat_relay', 'main', 'enabled', self.wizardData.enabled);
 
 		return utils.rpcWithRetry(function() { return uci.save(); })
@@ -1053,10 +1014,6 @@ return view.extend({
 				if (self.wizardMode === 'auto') {
 					return utils.rpcWithRetry(callSetupInterface).then(function() {
 						return utils.rpcWithRetry(callFixZone);
-					}).then(function() {
-						if (self.wizardData.openclash_mode === 'auto') {
-							return utils.rpcWithRetry(callSetupOpenclash);
-						}
 					}).then(function() {
 						if (self.wizardData.enabled === '1') {
 							return utils.rpcWithRetry(function() { return initAction('enable'); }).then(function() {

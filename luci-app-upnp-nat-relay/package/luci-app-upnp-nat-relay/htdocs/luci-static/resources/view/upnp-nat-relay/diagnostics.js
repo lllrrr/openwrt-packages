@@ -22,12 +22,6 @@ var callClear = rpc.declare({
 	expect: { '': {} }
 });
 
-var callRemoveOpenclashRule = rpc.declare({
-	object: 'upnp_nat_relay',
-	method: 'remove-openclash-rule',
-	expect: { '': {} }
-});
-
 var callReadLog = rpc.declare({
 	object: 'upnp_nat_relay',
 	method: 'read-log',
@@ -201,7 +195,7 @@ return view.extend({
 		rollbackBtnBar.appendChild(E('button', {
 			'class': 'cbi-button cbi-button-reset',
 			'click': function() {
-				if (!confirm(_('Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, OpenClash rules, nftables rules).')))
+				if (!confirm(_('Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, nftables rules).')))
 					return;
 				var btn = this;
 				btn.disabled = true;
@@ -227,23 +221,6 @@ return view.extend({
 				});
 			}
 		}, '\u21A9 ' + _('Undo All Initialization')));
-
-		rollbackBtnBar.appendChild(E('button', {
-			'class': 'cbi-button cbi-button-reset',
-			'click': function() {
-				if (!confirm(_('Remove OpenClash rules created by this plugin?')))
-					return;
-				var btn = this;
-				btn.disabled = true;
-				return callRemoveOpenclashRule().then(function() {
-					ui.addNotification(null, E('p', _('OpenClash rules removed.')), 'info');
-				}).catch(function(e) {
-					ui.addNotification(null, E('p', _('Failed:') + ' ' + e.message), 'error');
-				}).finally(function() {
-					btn.disabled = false;
-				});
-			}
-		}, '\u2716 ' + _('Remove OpenClash Rules')));
 
 		rollbackBtnBar.appendChild(E('button', {
 			'class': 'cbi-button cbi-button-reset',

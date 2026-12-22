@@ -48,6 +48,12 @@ var callServiceRestart = rpc.declare({
 	expect: { '': {} }
 });
 
+var callProxyCompat = rpc.declare({
+	object: 'upnp_nat_relay',
+	method: 'proxy-compat',
+	expect: { '': {} }
+});
+
 function waitReadyAndReload() {
 	return utils.waitForServiceReady(callStatus).then(function(status) {
 		if (status && !status.running && status.last_result === 'stopped') {
@@ -104,18 +110,16 @@ function makeNftBadge(status) {
 	}
 }
 
-function makeOcBadge(status) {
-	if (status === 'running') {
-		return E('span', { 'class': 'label success' }, '\u2714 ' + _('Running'));
-	} else if (status === 'installed') {
-		return E('span', { 'class': 'label warning' }, '\u26A0 ' + _('Installed (Stopped)'));
-	} else if (status === 'not_installed') {
-		return E('span', { 'class': 'label warning' }, '\u2718 ' + _('Not Installed'));
-	} else if (status === '-') {
-		return E('span', { 'class': 'label warning' }, '\u26A0 ' + '-');
-	} else {
-		return E('span', { 'class': 'label warning' }, '\u26A0 ' + status);
-	}
+function proxyBadgeInfo(current) {
+	if (!current || typeof current !== 'object')
+		return { text: '\u26A0 ' + _('Not checked'), className: 'warning', color: 'orange' };
+	var running = Array.isArray(current.running) ? current.running.filter(Boolean) : [];
+	var installed = Array.isArray(current.installed) ? current.installed.filter(Boolean) : [];
+	if (running.length)
+		return { text: '\u2714 ' + running.join(' / '), className: 'success', color: 'green' };
+	if (installed.length)
+		return { text: '\u26A0 ' + _('Installed (Stopped)') + ': ' + installed.join(' / '), className: 'warning', color: 'orange' };
+	return { text: '\u2713 ' + _('None detected'), className: '', color: 'gray' };
 }
 
 function buildDepSection(missingDeps, pkgManager) {
@@ -139,9 +143,13 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			callStatus(),
-			uci.load('upnp_nat_relay')
+			uci.load('upnp_nat_relay'),
+			utils.rpcWithRetry(function() { return callProxyCompat(); }).catch(function() { return null; })
 		]).then(function(results) {
-			return results[0];
+			var status = results[0] || {};
+			status._proxyCompatCurrent = results[2] && results[2].proxyCompatibilityCurrent
+				? results[2].proxyCompatibilityCurrent : null;
+			return status;
 		}).catch(utils.loadFailed('overview'));
 	},
 
@@ -162,7 +170,6 @@ return view.extend({
 		var failureCount = status.failure_count || 0;
 		var backend = status.backend || uci.get('upnp_nat_relay', 'main', 'backend') || '-';
 		var nftStatus = status.nft_table_status || '-';
-		var openclashStatus = status.openclash_status || '-';
 		var version = status.version || '-';
 
 		var container = E('div', { 'class': 'cbi-map' });
@@ -171,17 +178,17 @@ return view.extend({
 
 		var isStarting = running && lastResult === 'starting';
 		var banner = E('div', {
-			'class': 'cbi-section alert-message ' + (running ? 'success' : 'warning')
-		});
-		var bannerText = E('div', {});
-		bannerText.appendChild(E('h3', {},
-			isStarting ? _('Service Starting') : (running ? _('Service Running') : _('Service Stopped'))));
-		bannerText.appendChild(E('p', {}, isStarting ?
-			_('UPnP NAT Relay is starting up. Waiting for first sync...') :
-			(running ?
-				_('UPnP NAT Relay is active and syncing mappings.') :
-				_('UPnP NAT Relay is not running. Click Start to begin.'))));
-		banner.appendChild(bannerText);
+			'class': 'cbi-section alert-message ' + (running ? 'success' : 'warning'),
+			'role': 'status'
+		}, [
+			E('h3', {},
+				isStarting ? _('Service Starting') : (running ? _('Service Running') : _('Service Stopped'))),
+			E('p', {}, isStarting ?
+				_('UPnP NAT Relay is starting up. Waiting for first sync...') :
+				(running ?
+					_('UPnP NAT Relay is active and syncing mappings.') :
+					_('UPnP NAT Relay is not running. Click Start to begin.')))
+		]);
 		container.appendChild(banner);
 
 		if (isStarting) {
@@ -360,10 +367,11 @@ return view.extend({
 			nftTd
 		]));
 
-		var ocBadge = makeOcBadge(openclashStatus);
-		var ocTd = E('td', {} , ocBadge);
+		var proxyCurrent = status._proxyCompatCurrent || null;
+		var proxyInfo = proxyBadgeInfo(proxyCurrent);
+		var ocTd = E('td', {}, E('span', { 'class': 'label ' + proxyInfo.className }, proxyInfo.text));
 		infoTable.appendChild(E('tr', {}, [
-			E('th', { 'class': 'th' }, _('OpenClash')),
+			E('th', { 'class': 'th' }, _('Proxy environment')),
 			ocTd
 		]));
 
@@ -391,22 +399,17 @@ return view.extend({
 			{ label: _('nft'), key: 'nft', statusKey: 'nft', statusFn: function(v) { return v ? 'green' : 'orange'; }, bool: true },
 			{ label: _('upnpc'), key: 'upnpc', statusKey: 'upnpc', statusFn: function(v) { return v ? 'green' : 'orange'; }, bool: true },
 			{ label: _('LuCI'), key: 'luci', statusKey: 'luci', statusFn: function(v) { return v ? 'green' : 'orange'; }, bool: true },
-			{ label: _('OpenClash'), key: 'openclash_installed', statusKey: null, oc: true }
+			{ label: _('Proxy environment'), proxy: true }
 		];
 
 		var envTds = [];
 		for (var i = 0; i < envItems.length; i++) {
 			var item = envItems[i];
 			var val, badgeVal, badgeStatus;
-			if (item.oc) {
-				var ocInstalled = status.openclash_installed;
-				var ocRunning = status.openclash_running;
-				if (ocInstalled) {
-					badgeVal = ocRunning ? '\u2714 ' + _('Running') : '\u26A0 ' + _('Installed (Stopped)');
-				} else {
-					badgeVal = '\u2718 ' + _('Not Installed');
-				}
-				badgeStatus = (ocInstalled && ocRunning) ? 'green' : 'orange';
+			if (item.proxy) {
+				var initialProxy = proxyBadgeInfo(proxyCurrent);
+				badgeVal = initialProxy.text;
+				badgeStatus = initialProxy.color;
 			} else if (item.bool) {
 				var bval = status[item.key];
 				badgeVal = bval ? '\u2714 ' + _('Installed') : '\u2718 ' + _('Missing');
@@ -434,21 +437,23 @@ return view.extend({
 			'click': function() {
 				var btn = this;
 				utils.setBusy(btn, _('Checking...'));
-				return callRefreshEnv().then(function(result) {
-					result = result || {};
+				return Promise.all([
+					callRefreshEnv(),
+					utils.rpcWithRetry(function() { return callProxyCompat(); }).catch(function() { return null; })
+				]).then(function(results) {
+					var result = results[0] || {};
+					var nextProxyCurrent = results[1] && results[1].proxyCompatibilityCurrent
+						? results[1].proxyCompatibilityCurrent : proxyCurrent;
+					proxyCurrent = nextProxyCurrent;
+					status._proxyCompatCurrent = nextProxyCurrent;
 					for (var j = 0; j < envTds.length; j++) {
 						var entry = envTds[j];
 						var it = entry.item;
 						var newBadgeVal, newBadgeStatus;
-						if (it.oc) {
-							var oi = result.openclash_installed;
-							var or2 = result.openclash_running;
-							if (oi) {
-								newBadgeVal = or2 ? '\u2714 ' + _('Running') : '\u26A0 ' + _('Installed (Stopped)');
-							} else {
-								newBadgeVal = '\u2718 ' + _('Not Installed');
-							}
-							newBadgeStatus = (oi && or2) ? 'green' : 'orange';
+						if (it.proxy) {
+							var nextProxy = proxyBadgeInfo(nextProxyCurrent);
+							newBadgeVal = nextProxy.text;
+							newBadgeStatus = nextProxy.color;
 						} else if (it.bool) {
 							var nbv = result[it.key];
 							newBadgeVal = nbv ? '\u2714 ' + _('Installed') : '\u2718 ' + _('Missing');
@@ -464,7 +469,8 @@ return view.extend({
 					while (nftTd.firstChild) nftTd.removeChild(nftTd.firstChild);
 					nftTd.appendChild(makeNftBadge(result.nft_table_status || '-'));
 					while (ocTd.firstChild) ocTd.removeChild(ocTd.firstChild);
-					ocTd.appendChild(makeOcBadge(result.openclash_status || '-'));
+					var refreshedProxy = proxyBadgeInfo(nextProxyCurrent);
+					ocTd.appendChild(E('span', { 'class': 'label ' + refreshedProxy.className }, refreshedProxy.text));
 					versionTd.textContent = result.version || '-';
 					envTimeTd.textContent = result.updated_at || '-';
 

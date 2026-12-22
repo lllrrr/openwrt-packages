@@ -1510,3 +1510,210 @@ msgstr "已恢复保存的 OpenClash 配置备份，持久化配置已被替换�
 
 msgid "Removed %d relay-owned rules from persistent OpenClash UCI. Apply OpenClash configuration through its normal controls if its running rules still contain them."
 msgstr "已从持久化 OpenClash UCI 配置中移除 %d 条 relay 所有的规则。如果运行态仍包含这些规则，请通过 OpenClash 自身的常规控制应用配置。"
+
+msgid "A proxy service is running. Its transparent-proxy rules cannot be proven safe from this read-only probe."
+msgstr "有代理服务正在运行；仅凭只读探测无法证明其透明代理规则会放行入站映射。"
+
+msgid "Allow setup flows to change network, firewall, and service configuration."
+msgstr "允许设置向导修改网络、防火墙和服务配置。"
+
+msgid "Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, nftables rules)."
+msgstr "确定要撤销所有初始化吗？这会移除插件创建的全部配置（接口、防火墙区域、nftables 规则）。"
+
+msgid "Check again"
+msgstr "重新检查"
+
+msgid "Checked at"
+msgstr "检查时间"
+
+msgid "Checking proxy compatibility"
+msgstr "正在检查代理兼容性"
+
+msgid "Compatibility mechanism"
+msgstr "兼容机制"
+
+msgid "Compatibility status"
+msgstr "兼容状态"
+
+msgid "Conditional — proxy runtime rules decide"
+msgstr "条件兼容 — 取决于代理运行时规则"
+
+msgid "Failed to remove legacy OpenClash rules:"
+msgstr "清理旧版 OpenClash 规则失败："
+
+msgid "Handled by relay DNAT table"
+msgstr "由 relay DNAT 表处理"
+
+msgid "Installed (stopped): %s"
+msgstr "已安装（未运行）：%s"
+
+msgid "Installed proxy software"
+msgstr "已安装的代理软件"
+
+msgid "Legacy OpenClash lan_ac_traffic sections written by earlier plugin versions were found. Cleanup removes only sections carrying this plugin's comment; it does not restart OpenClash or restore old backups."
+msgstr "发现旧版插件写入的 OpenClash lan_ac_traffic 配置段。清理仅移除带本插件备注的配置段，不会重启 OpenClash，也不会恢复旧备份。"
+
+msgid "Legacy OpenClash rules"
+msgstr "旧版 OpenClash 规则"
+
+msgid "Matched by OpenClash localnetwork"
+msgstr "命中 OpenClash localnetwork"
+
+msgid "Multiple proxy services are running; only OpenClash has a dedicated runtime exemption check."
+msgstr "有多个代理服务正在运行；目前仅 OpenClash 提供专门的运行时放行检查。"
+
+msgid "Native relay DNAT (no proxy interception)"
+msgstr "原生 relay DNAT（无代理拦截）"
+
+msgid "No proxy software detected"
+msgstr "未检测到代理软件"
+
+msgid "No proxy software was detected. Inbound mappings are handled directly by the relay DNAT table."
+msgstr "未检测到代理软件。入站映射由 relay DNAT 表直接处理。"
+
+msgid "None detected"
+msgstr "未检测到"
+
+msgid "None detected before relay"
+msgstr "relay 之前未检测到代理拦截链"
+
+msgid "Not available"
+msgstr "不可用"
+
+msgid "Not checked"
+msgstr "未检查"
+
+msgid "Not checked yet"
+msgstr "尚未检查"
+
+msgid "Not detected"
+msgstr "未检测到"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "Not supported (IPv4 DNAT only)"
+msgstr "不支持（仅 IPv4 DNAT）"
+
+msgid "Only plugin-owned lan_ac_traffic sections are removed"
+msgstr "仅移除本插件写入的 lan_ac_traffic 配置段"
+
+msgid "OpenClash inbound exemption confirmed"
+msgstr "OpenClash 入站放行已确认"
+
+msgid "OpenClash is running, but its mangle return guard for localnetwork was not found in the live ruleset."
+msgstr "OpenClash 正在运行，但在实时规则集中未找到针对 localnetwork 的 mangle 提前返回保护规则。"
+
+msgid "OpenClash is running, but the configured WAN IPv4 is not in its runtime localnetwork set; inbound mappings may still be intercepted."
+msgstr "OpenClash 正在运行，但当前配置的上游 WAN IPv4 不在其运行时 localnetwork 集合中；入站映射仍可能被拦截。"
+
+msgid "OpenClash is running, but the runtime nftables ruleset or localnetwork set could not be read."
+msgstr "OpenClash 正在运行，但无法读取运行时 nftables 规则集或 localnetwork 集合。"
+
+msgid "OpenClash is running, but the upstream WAN IPv4 could not be determined for the configured interface."
+msgstr "OpenClash 正在运行，但无法确定所配置接口的上游 WAN IPv4。"
+
+msgid "OpenClash localnetwork match"
+msgstr "OpenClash localnetwork 匹配"
+
+msgid "OpenClash mangle return guard"
+msgstr "OpenClash mangle 提前返回保护"
+
+msgid "Prerouting interceptors before relay"
+msgstr "relay 之前的前置拦截链"
+
+msgid "Proxy compatibility"
+msgstr "代理兼容性"
+
+msgid "Proxy compatibility ready"
+msgstr "代理兼容性正常"
+
+msgid "Proxy compatibility unverified"
+msgstr "代理兼容性未验证"
+
+msgid "Proxy detected — inbound interception possible"
+msgstr "检测到代理 — 入站映射可能被拦截"
+
+msgid "Proxy diagnostics"
+msgstr "代理诊断"
+
+msgid "Proxy environment"
+msgstr "代理环境"
+
+msgid "Proxy interception may apply to some ports"
+msgstr "部分端口可能被代理拦截"
+
+msgid "Proxy software installed but not running"
+msgstr "已安装代理软件但未运行"
+
+msgid "Proxy software is installed, but its service is not running."
+msgstr "已安装代理软件，但服务未运行。"
+
+msgid "Read-only probe of installed proxy software and its runtime prerouting rules. The relay never modifies proxy configuration."
+msgstr "只读检查已安装的代理软件及其运行时 prerouting 规则；relay 不会修改代理配置。"
+
+msgid "Reading installed proxy software and the live prerouting ruleset"
+msgstr "正在读取已安装的代理软件和实时 prerouting 规则"
+
+msgid "Reason"
+msgstr "原因"
+
+msgid "Relay DNAT table not installed"
+msgstr "relay DNAT 表未安装"
+
+msgid "Relay DNAT with verified OpenClash exemption"
+msgstr "已确认 OpenClash 放行的 relay DNAT"
+
+msgid "Relay nftables table"
+msgstr "Relay nftables 表"
+
+msgid "Remove legacy OpenClash rules"
+msgstr "清理旧版 OpenClash 规则"
+
+msgid "Removed %d legacy OpenClash rule section(s)."
+msgstr "已移除 %d 个旧版 OpenClash 规则配置段。"
+
+msgid "Removing legacy OpenClash rules"
+msgstr "正在清理旧版 OpenClash 规则"
+
+msgid "Run a read-only check to inspect proxy software and runtime prerouting rules."
+msgstr "运行只读检查以查看代理软件和实时 prerouting 规则。"
+
+msgid "Running proxy software"
+msgstr "正在运行的代理软件"
+
+msgid "Start check"
+msgstr "开始检查"
+
+msgid "The configured WAN IPv4 is matched by OpenClash runtime localnetwork, and the OpenClash mangle return guard is present."
+msgstr "当前配置的上游 WAN IPv4 已命中 OpenClash 运行时 localnetwork 集合，且 OpenClash mangle 提前返回保护存在。"
+
+msgid "This probe is read-only and covers local firewall and interface state. It does not modify proxy configuration or prove end-to-end proxy behavior."
+msgstr "此探测为只读检查，覆盖本机防火墙与接口状态；不会修改代理配置，也不能证明端到端代理行为。"
+
+msgid "Unable to read proxy compatibility status"
+msgstr "无法读取代理兼容性状态"
+
+msgid "Unable to verify runtime firewall path"
+msgstr "无法验证运行时防火墙路径"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Unverified — runtime firewall unreadable"
+msgstr "未验证 — 运行时防火墙不可读"
+
+msgid "Upstream WAN IPv4"
+msgstr "上游 WAN IPv4"
+
+msgid "Upstream WAN interface"
+msgstr "上游 WAN 接口"
+
+msgid "cleanup failed"
+msgstr "清理失败"
+
+msgid "proxy compatibility probe failed"
+msgstr "代理兼容性检查失败"
+
+msgid "relay DNAT table not installed"
+msgstr "relay DNAT 表未安装"

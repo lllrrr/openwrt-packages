@@ -21,7 +21,6 @@ const routes = [
 	{ path: 'network', id: 'network', label: ['Network', '网络'] },
 	{ path: 'security', id: 'security', label: ['Security', '安全'] },
 	{ path: 'mappings', id: 'mappings', label: ['Mappings', '映射表'] },
-	{ path: 'openclash', id: 'openclash', label: ['OpenClash', 'OpenClash'] },
 	{ path: 'diagnostics', id: 'diagnostics', label: ['Logs', '日志'] }
 ];
 const commonWidths = [320, 360, 375, 390, 430, 640, 768, 1024, 1280, 1440, 1920];
@@ -57,7 +56,7 @@ const report = {
 	widths: selectedWidths, shortViewports: selectedShortViewports,
 	method: smoke
 		? `PR smoke: key views at widths 320/1280; one theme from ${themeSet}.`
-		: `Eight registered views and root alias; common and breakpoint-adjacent CSS widths; short portrait/landscape; theme set ${themeSet}.`,
+		: `Seven registered views and root alias; common and breakpoint-adjacent CSS widths; short portrait/landscape; theme set ${themeSet}.`,
 	notCovered: ['manual visual review', 'wizard step transitions and real service/network mutations', 'populated mappings and long logs'], rows: [], errors: []
 };
 fs.mkdirSync(output, { recursive: true });

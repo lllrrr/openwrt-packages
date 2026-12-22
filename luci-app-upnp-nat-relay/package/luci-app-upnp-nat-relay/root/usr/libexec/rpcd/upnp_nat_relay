@@ -99,8 +99,7 @@ case "$1" in
 	"check-network": {},
 	"network-cache": {},
 	"dry-run": {},
-	"generate-openclash-rule": {},
-	"openclash-rule-cache": {},
+	"proxy-compat": {},
 	"read-log": { "level": "level" },
 	"clear-log": {},
 	"sync-now": {},
@@ -110,10 +109,7 @@ case "$1" in
 	"restart": {},
 	"setup-interface": {},
 	"fix-zone": {},
-	"setup-openclash": {},
-	"restart-openclash": {},
 	"remove-openclash-rule": {},
-	"sync-openclash": {},
 	"rollback": {},
 	"version": {}
 }
@@ -134,7 +130,7 @@ EOF
 				;;
 			refresh-env)
 				_out="$("$UPNP_NAT_RELAY_BIN" --refresh-env 2>/dev/null)" || true
-				printf '%s\n' "${_out:-{\"nft_table_status\":\"-\",\"openclash_status\":\"-\",\"version\":\"-\",\"openwrt_version\":\"\",\"package_manager\":\"unknown\",\"firewall\":\"unknown\",\"fw4\":0,\"nft\":0,\"upnpc\":0,\"luci\":0,\"openclash_installed\":0,\"openclash_running\":0,\"openclash_has_access_control\":0,\"updated_at\":\"\"}}"
+				printf '%s\n' "${_out:-{\"nft_table_status\":\"-\",\"version\":\"-\",\"openwrt_version\":\"\",\"package_manager\":\"unknown\",\"firewall\":\"unknown\",\"fw4\":0,\"nft\":0,\"upnpc\":0,\"luci\":0,\"updated_at\":\"\"}}"
 				;;
 			check-env)
 				_out="$("$UPNP_NAT_RELAY_BIN" --check-env 2>/dev/null)" || true
@@ -152,13 +148,9 @@ EOF
 				_out="$("$UPNP_NAT_RELAY_BIN" --dry-run 2>/dev/null)" || true
 				printf '%s\n' "${_out:-{\"error\":\"dry-run failed\"}}"
 				;;
-			generate-openclash-rule)
-				_out="$("$UPNP_NAT_RELAY_BIN" --generate-openclash-rule 2>/dev/null)" || true
-				printf '%s\n' "${_out:-{\"error\":\"generate-openclash-rule failed\"}}"
-				;;
-			openclash-rule-cache)
-				_out="$("$UPNP_NAT_RELAY_BIN" --openclash-rule-cache 2>/dev/null)" || true
-				printf '%s\n' "${_out:-{\"cached\":false,\"updated_at\":\"\",\"openclash_suggestion\":{}}}"
+			proxy-compat)
+				_out="$("$UPNP_NAT_RELAY_BIN" --proxy-compat 2>/dev/null)" || true
+				printf '%s\n' "${_out:-{\"success\":false,\"error\":\"proxy-compat failed\"}}"
 				;;
 			read-log)
 				_rl_payload="$(read_call_payload "$3")"
@@ -195,21 +187,9 @@ EOF
 				_out="$("$UPNP_NAT_RELAY_BIN" --fix-zone 2>/dev/null)" || true
 				printf '%s\n' "${_out:-{\"success\":false,\"error\":\"fix-zone failed\"}}"
 				;;
-			setup-openclash)
-				_out="$("$UPNP_NAT_RELAY_BIN" --setup-openclash 2>/dev/null)" || true
-				printf '%s\n' "${_out:-{\"success\":false,\"error\":\"setup-openclash failed\"}}"
-				;;
-			restart-openclash)
-				_out="$("$UPNP_NAT_RELAY_BIN" --restart-openclash 2>/dev/null)" || true
-				printf '%s\n' "${_out:-{\"restarted\":false,\"error\":\"restart_openclash_failed\"}}"
-				;;
 			remove-openclash-rule)
 				_out="$("$UPNP_NAT_RELAY_BIN" --remove-openclash-rule 2>/dev/null)" || true
 				printf '%s\n' "${_out:-{\"success\":false,\"error\":\"remove-openclash-rule failed\"}}"
-				;;
-			sync-openclash)
-				_out="$("$UPNP_NAT_RELAY_BIN" --sync-openclash 2>/dev/null)" || true
-				printf '%s\n' "${_out:-{\"success\":false,\"error\":\"sync-openclash failed\"}}"
 				;;
 			rollback)
 				_out="$("$UPNP_NAT_RELAY_BIN" --rollback 2>/dev/null)" || true

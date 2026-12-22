@@ -72,10 +72,7 @@ validate_upnp_nat_relay() {
 		'failure_grace_count:uinteger' 'clear_on_stop:bool' \
 		'dry_run:bool' 'log_level:string' \
 		'deny_low_ports:bool' 'restrict_to_subnet:bool' \
-		'deny_empty_description:bool' 'log_rejected:bool' \
-		'openclash_mode:string' 'openclash_return_strategy:string' \
-		'openclash_backup:bool' 'openclash_rule_remark:string' \
-		'openclash_sync_interval:uinteger'
+		'deny_empty_description:bool' 'log_rejected:bool'
 
 	uci_validate_section upnp_nat_relay deny_ports default \
 		'port:list(port)'

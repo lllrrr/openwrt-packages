@@ -53,9 +53,9 @@
 	color: var(--brand, var(--main-color, currentColor));
 }
 .ubr-wizard-dot.active {
-	border-color: var(--brand, var(--main-color, currentColor));
-	background: var(--brand, var(--main-color, currentColor));
-	color: var(--on-brand, #fff);
+	border-color: var(--brand, var(--main-color, var(--accent, #2563eb)));
+	background: var(--brand, var(--main-color, var(--accent, #2563eb)));
+	color: var(--on-brand, var(--accent-ink, #fff));
 }
 .ubr-wizard-line {
 	flex: 1 1 auto; min-width: 0; height: 2px;
@@ -120,6 +120,57 @@
 	}
 }
 
+/* ===== Proxy compatibility status (Settings) ===== */
+#view .ubr-proxy-compat-status {
+	max-width: 35rem;
+	margin-block-start: .6rem;
+	padding: .75rem .9rem;
+	border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+	border-radius: .5rem;
+	background: color-mix(in srgb, currentColor 4%, transparent);
+}
+#view .ubr-proxy-compat-state { display: flex; align-items: flex-start; gap: .6rem; }
+#view .ubr-proxy-compat-icon {
+	flex: 0 0 auto; width: 1.25rem; height: 1.25rem;
+	line-height: 1.25rem; text-align: center; font-weight: 700;
+}
+#view .ubr-proxy-compat-state.is-ready .ubr-proxy-compat-icon { color: var(--success-color, inherit); }
+#view .ubr-proxy-compat-state.is-warning .ubr-proxy-compat-icon,
+#view .ubr-proxy-compat-state.is-error .ubr-proxy-compat-icon { color: var(--warning-color, inherit); }
+#view .ubr-proxy-compat-heading { min-width: 0; }
+#view .ubr-proxy-compat-title { font-size: .9375rem; font-weight: 600; }
+#view .ubr-proxy-compat-desc { margin-block-start: .15rem; font-size: .8125rem; opacity: .85; overflow-wrap: anywhere; }
+#view .ubr-proxy-compat-fact {
+	display: grid;
+	grid-template-columns: minmax(5.5rem, 32%) minmax(0, 1fr);
+	gap: .35rem .75rem;
+	margin-block-start: .6rem;
+	padding-block-start: .6rem;
+	border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+	font-size: .8125rem;
+}
+#view .ubr-proxy-compat-fact-key { opacity: .8; text-align: start; }
+#view .ubr-proxy-compat-fact-value { min-width: 0; overflow-wrap: anywhere; text-align: start; }
+#view .ubr-proxy-compat-note { margin: .5rem 0 0; font-size: .75rem; opacity: .75; }
+#view .ubr-proxy-compat-details > summary {
+	cursor: pointer; padding-block: .5rem .25rem;
+	font-size: .8125rem; font-weight: 600;
+}
+#view .ubr-proxy-compat-details-body { min-width: 0; }
+#view .ubr-proxy-compat-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .5rem; }
+#view .ubr-proxy-compat-actions:empty { display: none; }
+#view .ubr-proxy-compat-recheck { white-space: normal; height: auto; }
+#view .ubr-proxy-compat-legacy { margin-block-start: .5rem; }
+#view .ubr-proxy-compat-cleanup { margin-block-start: .5rem; white-space: normal; height: auto; }
+#view .ubr-proxy-compat-error-details { margin-block-start: .5rem; font-size: .75rem; }
+#view .ubr-proxy-compat-error-details > summary { cursor: pointer; opacity: .8; }
+#view .ubr-proxy-compat-error-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+	#view .ubr-proxy-compat-fact { grid-template-columns: minmax(5.5rem, 38%) minmax(0, 1fr); gap: .25rem .5rem; }
+	#view .ubr-proxy-compat-fact-key,
+	#view .ubr-proxy-compat-fact-value { overflow-wrap: anywhere; }
+}
+
 /* Shared Yunshu OpenWrt plugin footer. Keep this block identical across
  * sibling LuCI plugins so every page shows the same version bar. */
 .ys-tool-footer {
@@ -158,12 +209,18 @@
 	border-radius: 4px;
 	background-color: var(--ys-footer-blue-bg);
 	background: color-mix(in srgb, var(--ys-footer-blue) 12%, transparent);
-	color: var(--ys-footer-blue);
+	color: inherit;
 	font-size: .86em;
 	font-weight: 700;
 	line-height: 1.6;
 }
 .ys-tool-footer-title { color: inherit; font-weight: 600; }
+/* LuCI's generic copyright bar sits outside the plugin page root.  When the
+ * shared footer is present, inherit the active theme's body foreground instead
+ * of fixed #808080, which fails WCAG AA in the default light theme and dark mode. */
+body:has(.ys-tool-footer) > footer {
+	color: inherit;
+}
 .ys-tool-footer-separator {
 	margin: 0 .15em;
 	color: color-mix(in srgb, var(--subtext-color, #666) 65%, transparent);
@@ -264,12 +321,6 @@
  * opportunity, so a long list in a read-only value field widens the whole
  * page instead of wrapping. */
 #maincontent .cbi-value-field { overflow-wrap: anywhere; }
-
-/* Native CBI rows may wrap a long action button beneath its label on narrow
- * layouts. Keep a theme-scaled gap between those wrapped parts. */
-#maincontent .ubr-openclash-actions .cbi-value {
-	row-gap: calc(var(--spacing, .25rem) * 2);
-}
 
 /* Shared table contract: every table on the page shares one first-column
  * basis (minimum width + alignment) instead of content-driven widths. */

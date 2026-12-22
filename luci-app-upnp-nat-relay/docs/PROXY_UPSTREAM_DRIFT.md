@@ -53,8 +53,8 @@ run summary 里还有一节 `### Upstream drift reported — does not block the 
 
 PassWall1/2 从 `26.11.11-1` 前进到 `26.11.23-1`，走的是第 5 步的例外，依据两条：
 
-- **本仓不引用这两个包。** 全仓 grep `passwall` / `PassWall` 只命中本 baseline 文件本身；
-  relay 的链是自己的 `inet upnp_nat_relay` 表，`priority dstnat - 5`，只写 DNAT 规则。
+- **本仓运行时不写入也不驱动这两个包。** relay 的链是自己的 `inet upnp_nat_relay` 表，`priority dstnat - 5`，只写 DNAT 规则；
+  新版代理兼容只读探测会读取其 init 脚本 / ACL 判断安装与运行状态，但不读写其链规则、UCI 或 sysctl。
   两个上游包自己的优先级（`nat prerouting dstnat - 1`、`mangle prerouting mangle - 1`）在这次
   改动里没有变，所以顺序仍是：对方 mangle(-151) → 本仓 dstnat(-105) → 对方 dstnat(-101)。
 - **改动方向是放宽。** 两包都把自己的 IPv6 TCP/UDP 重定向从 `TPROXY` 换成 `TPROXY6`（IPv6 修正，
