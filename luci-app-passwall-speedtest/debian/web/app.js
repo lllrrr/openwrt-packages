@@ -223,6 +223,11 @@
 			button.disabled = !running || stopping;
 			button.textContent = stopping ? '停止中…' : '停止';
 		});
+		// 中断是强制停止：即使正在「停止中」也保持可用，用于卡住时兜底。
+		['#btn-interrupt', '#ov-btn-interrupt'].forEach((id) => {
+			const button = $(id);
+			if (button) button.disabled = !running;
+		});
 		['#btn-start', '#ov-btn-start', '#btn-retest', '#ov-btn-retest'].forEach((id) => {
 			const button = $(id);
 			if (button) button.disabled = running;
@@ -2028,6 +2033,8 @@
 		set('test_count', cfg.test_count);
 		set('probe_timeout', cfg.probe_timeout);
 		set('probes', cfg.probes);
+		set('asn_slot_count', cfg.asn_slot_count == null ? 3 : cfg.asn_slot_count);
+		set('subnet_fail_limit', cfg.subnet_fail_limit == null ? 5 : cfg.subnet_fail_limit);
 		set('max_workers', cfg.max_workers);
 		urlSelectSet('probe_url', cfg.probe_url);
 		check('download_enabled', cfg.download_enabled);
@@ -2096,6 +2103,8 @@
 		cfg.test_count = integer('test_count', 30, 1, 100000);
 		cfg.probe_timeout = integer('probe_timeout', 5, 1, 120);
 		cfg.probes = integer('probes', 3, 1, 5);
+		cfg.asn_slot_count = integer('asn_slot_count', 3, 0, 10);
+		cfg.subnet_fail_limit = integer('subnet_fail_limit', 5, 0, 50);
 		cfg.max_workers = integer('max_workers', 5, 0, 128);
 		cfg.probe_url = urlSelectValue('probe_url');
 		cfg.download_enabled = check('download_enabled');
@@ -2917,6 +2926,16 @@
 		}
 	}
 
+	async function interruptTest() {
+		try {
+			const response = await api('/api/interrupt', { method: 'POST', body: {} });
+			toast(response.message || '已中断全部任务，沿用上次结果');
+			await pollStatus();
+		} catch (e) {
+			toast(e.message, true);
+		}
+	}
+
 	// ── init ────────────────────────────────────────────────────────────
 	async function loadAll() {
 		const results = await Promise.all([
@@ -2974,9 +2993,11 @@
 
 		$('#btn-start').addEventListener('click', () => startTest('start'));
 		$('#btn-stop').addEventListener('click', stopTest);
+		$('#btn-interrupt').addEventListener('click', interruptTest);
 		$('#btn-retest').addEventListener('click', () => startTest('retest'));
 		$('#ov-btn-start').addEventListener('click', () => startTest('start'));
 		$('#ov-btn-stop').addEventListener('click', stopTest);
+		$('#ov-btn-interrupt').addEventListener('click', interruptTest);
 		$('#ov-btn-retest').addEventListener('click', () => startTest('retest'));
 
 		$('#btn-add-node').addEventListener('click', () => {

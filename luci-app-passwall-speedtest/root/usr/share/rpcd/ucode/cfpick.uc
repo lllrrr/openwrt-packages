@@ -396,6 +396,30 @@ function stop(nodes) {
 	return { stopped: true };
 }
 
+// 中断：立即终止所有正在运行的测速任务（不含后台监测），不写回本次结果、沿用
+// 上次结果。与协作式「停止」不同：直接 SIGKILL 任务主进程/worker 子 shell/临时内核，
+// 再清理临时配置与残留锁，下一次任务可立刻启动。
+function interrupt() {
+	let pids = run_pids();
+	let cmd = 'busybox pgrep -af "' + run_script_pattern() + '" 2>/dev/null | grep -v " monitor " | while read _p _r; do kill -9 "$_p" 2>/dev/null; done; '
+		+ 'busybox pgrep -af "[n]ode_test_" 2>/dev/null | grep -v "cfpick\\.sh" | while read _p _r; do kill -9 "$_p" 2>/dev/null; done; '
+		+ 'rm -rf ' + shquote(RESULT_DIR) + '/run.* ' + shquote(RUN_REGISTRY) + '/* '
+		+ shquote(COMMIT_LOCK_DIR) + ' ' + shquote(RESULT_DIR + '/.uci.lock') + ' '
+		+ shquote(RESULT_DIR + '/.port-claims') + '/* ' + shquote('/tmp/etc/passwall') + '/node_test_* 2>/dev/null; '
+		+ 'rm -f ' + shquote(RUN_PID_FILE) + ' 2>/dev/null; '
+		+ 'for d in ' + shquote(RESULT_DIR + '/.worker-locks') + '/*.lock; do [ -e "$d" ] || continue; _p=$(cat "$d/pid" 2>/dev/null); if [ -z "$_p" ] || [ ! -d "/proc/$_p" ]; then rm -rf "$d"; fi; done 2>/dev/null';
+
+	command(cmd);
+
+	return {
+		interrupted: true,
+		stopped: length(pids),
+		message: length(pids) > 0
+			? '已中断 ' + length(pids) + ' 个运行中的任务，沿用上次结果'
+			: '当前没有运行中的测速'
+	};
+}
+
 // 每日一个运行日志：优先读当天的 /tmp/cfpick-YYYYMMDD.log；
 // 当天文件不存在时回退到兼容软链 /tmp/cfpick.log。
 function current_log_file() {
@@ -1986,6 +2010,12 @@ return {
 			}
 		},
 
+		interrupt: {
+			call: function() {
+				return interrupt();
+			}
+		},
+
 		get_log: {
 			args: {
 				pos: 0
@@ -2101,6 +2131,10 @@ return {
 		api_run_stop: api(function(req) {
 			return stop(node_list(req));
 		}, { node: '' }),
+
+		api_run_interrupt: api(function() {
+			return interrupt();
+		}),
 
 		// Standalone core mode: option/status and independent core updates.
 		standalone_status: {

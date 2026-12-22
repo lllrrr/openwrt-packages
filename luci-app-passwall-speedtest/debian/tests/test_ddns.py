@@ -448,5 +448,26 @@ class TransportRetryTests(unittest.TestCase):
         self.assertFalse(ddns._retry_safe(timeout, "POST"))
 
 
+class UciApplyNodeFilterTests(unittest.TestCase):
+    def test_uci_apply_node_filter_limits_ddns_to_one_worker(self):
+        from types import SimpleNamespace
+        from cfpick import __main__ as cli
+        from cfpick import passwall
+
+        args = SimpleNamespace(result="/tmp/r.csv", node="id-a")
+        with mock.patch.object(passwall, "ddns_config", return_value={"enabled": True}), \
+             mock.patch.object(passwall, "node_ip_ddns", return_value=[
+                 {"node": "id-a", "name": "a", "domain": "a.example.com"},
+                 {"node": "id-b", "name": "b", "domain": "b.example.com"}]), \
+             mock.patch.object(cli.result, "read_result",
+                               return_value=([Row(ip="1.1.1.1")], "2026-12-23 01:00:00")), \
+             mock.patch.object(cli.ddns, "apply", return_value={"ok": True}) as apply, \
+             mock.patch.object(cli, "_print_json"):
+            rc = cli.cmd_ddns_uci_apply(args)
+        self.assertEqual(rc, 0)
+        nodes = apply.call_args.args[1]
+        self.assertEqual([n["node_id"] for n in nodes], ["id-a"])
+
+
 if __name__ == "__main__":
     unittest.main()

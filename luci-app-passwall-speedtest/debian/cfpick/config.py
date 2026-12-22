@@ -54,6 +54,13 @@ DEFAULT_CONFIG = {
     "max_workers": 5,
     "download_enabled": True,
     "download_count": 5,
+    # 每个机房（ASN）最多保留多少个通过延迟筛选的 IP 进入下载实测；
+    # 0 = 不限制（旧行为）。每个机房代表、当前最优 IP/同机房例外仍生效，
+    # 它们同样占用名额。
+    "asn_slot_count": 3,
+    # 同一 /24 网段连续多少个 IP 延迟不过就跳过该网段剩余 IP；0 = 关闭。
+    # 仅按 IPv4 /24 聚合；连续失败计数仅统计实际探测过的 IP。
+    "subnet_fail_limit": 5,
     # 下载源固定为 Cloudflare 测速端点，只允许调大小。Cloudflare 对
     # bytes>=10000000 的请求有未公开限流（HTTP 429），硬上限 999999。
     "download_size": 999999,
@@ -414,6 +421,8 @@ def normalize(data):
     cfg["max_workers"] = _as_int(cfg.get("max_workers"), 5, 0, 128)
     cfg["download_enabled"] = _as_bool(cfg.get("download_enabled"), True)
     cfg["download_count"] = _as_int(cfg.get("download_count"), 5, 1, 10)
+    cfg["asn_slot_count"] = _as_int(cfg.get("asn_slot_count"), 3, 0, 10)
+    cfg["subnet_fail_limit"] = _as_int(cfg.get("subnet_fail_limit"), 5, 0, 50)
     # 下载源：download_url 留空、或仍是内置 Cloudflare 地址时，按 download_size
     # 生成默认 CF 地址；填了自定义 URL 则原样保留。旧的 download_url 仍用于迁移
     # download_size。

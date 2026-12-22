@@ -20,6 +20,7 @@ class LockTests(unittest.TestCase):
             mock.patch.object(lock, "RUN_REGISTRY", self.root / ".runs"),
             mock.patch.object(lock, "COMMIT_LOCK_DIR", self.root / ".commit.lock"),
             mock.patch.object(lock, "STOP_DIR", self.root / ".stops"),
+            mock.patch.object(lock, "INTERRUPT_DIR", self.root / ".interrupts"),
             mock.patch.object(lock, "RUN_PID_FILE", self.root / "current_run"),
             mock.patch.object(lock.paths, "RUN_LOCK_DIR", self.root / ".run.lock"),
             mock.patch.object(lock.paths, "STOP_FILE", self.root / "stop.request"),
@@ -98,6 +99,23 @@ class LockTests(unittest.TestCase):
         self.assertTrue(lock.stop_requested(4321))
         lock.clear_stop()
         self.assertFalse(lock.stop_requested(1234))
+
+    def test_interrupt_flag_and_commit_abort(self):
+        lock.request_interrupt(4321)
+        self.assertTrue(lock.interrupt_requested(4321))
+        self.assertFalse(lock.interrupt_requested(1234))
+        lock.clear_interrupt(4321)
+        self.assertFalse(lock.interrupt_requested(4321))
+        # 中断时放弃等待下载锁，不创建 commit 锁
+        self.assertFalse(lock.acquire_commit(
+            self.log, timeout=2, should_stop=lambda: True))
+        self.assertFalse(lock.COMMIT_LOCK_DIR.exists())
+
+    def test_request_interrupt_all_runs(self):
+        with mock.patch.object(lock, "run_pids", return_value=[11, 22]):
+            lock.request_interrupt()
+        self.assertTrue(lock.interrupt_requested(11))
+        self.assertTrue(lock.interrupt_requested(22))
 
     def test_worker_states_and_commit_active(self):
         path = self.busy("a", pid=999)

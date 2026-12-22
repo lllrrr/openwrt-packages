@@ -216,6 +216,12 @@ class WebTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["stopped"])
 
+    def test_interrupt_when_idle(self):
+        status, data = self.request("/api/interrupt", method="POST", payload={})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["interrupted"])
+        self.assertEqual(data["stopped"], 0)
+
     def test_status_exposes_worker_states(self):
         status, data = self.request("/api/status")
         self.assertEqual(status, 200)

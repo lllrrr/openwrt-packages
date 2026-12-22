@@ -5,9 +5,12 @@ Two stages, like the OpenWrt version:
 1. Latency screening: every candidate IP is written as the proxy server of a
    throw-away mihomo config, a private SOCKS port is started, and curl measures
    HTTP HEAD ``time_pretransfer`` (N probes, any failure discards the IP).
-2. Download test: after every worker has stopped probing, the N lowest-latency
-   IPs of each worker are downloaded serially through the same node, and the
-   best IP is chosen by measured throughput.
+   By default each ASN/datacenter keeps at most ``asn_slot_count`` passed IPs
+   (the rest of that ASN is skipped), and a /24 with ``subnet_fail_limit``
+   consecutive failed IPs is skipped as a whole (0 disables either rule).
+2. Download test: after every worker has stopped probing, the collected
+   candidates are downloaded serially through the same node, and the best IP
+   is chosen by measured throughput.
 
 Time-boxed iterative mode runs an independent convergence loop per node until
 the deadline or the pool shrinks to ``iterate_converge_count`` candidates.
@@ -16,6 +19,7 @@ online list.
 """
 
 import hashlib
+import ipaddress
 import os
 import re
 import shutil
@@ -66,6 +70,9 @@ class Engine:
         # Nodes that produced at least one fresh passing candidate in this
         # session.  A run that only carried previous rows is not a success.
         self.fresh_nodes = set()
+        # 节点完成时已提前归档历史/写 DDNS 的节点名（收尾 _commit 跳过，避免重复）。
+        self.early_committed = set()
+        self._early_ddns_reports = []
         # Diagnostic for the last download attempt (curl rc / HTTP code /
         # bytes / average speed) so a failed IP's log line says why.  The
         # download stage is serial, so one slot is enough.
@@ -302,6 +309,15 @@ class Engine:
     def _start_stop_watcher(self):
         def watch():
             while not self._watcher_stop.wait(0.5):
+                if lock.interrupt_requested(os.getpid()):
+                    if not self.hard_stop:
+                        self.hard_stop = True
+                        self.stop_source = "interrupt"
+                        self.stop_event.set()
+                        lock.write_state(stop_requested=True, phase="stopping")
+                        self.log.log("收到中断请求：立即停止全部任务，不写回本次结果（沿用上次结果）")
+                        self.stop_all_cores()
+                    continue
                 if lock.stop_requested(os.getpid()) and not self.stop_event.is_set():
                     self.stop_source = "user"
                     self.stop_event.set()
@@ -692,6 +708,51 @@ class Engine:
             return 0, "丢包 %.2f > 上限 %.2f" % (loss, self.cfg["loss_max"])
         return 1, ""
 
+    # ── 每机房名额 / 同网段连续失败淘汰 ─────────────────────────────────
+    @staticmethod
+    def _subnet_key(ip):
+        """IPv4 的 /24 网段键；IPv6 返回空（不做网段淘汰，与 shell 版一致）。"""
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return ""
+        if addr.version != 4:
+            return ""
+        octets = addr.packed
+        return "%d.%d.%d.0/24" % (octets[0], octets[1], octets[2])
+
+    def _asn_slot_limit(self):
+        return self.cfg.get("asn_slot_count", 3) or 0
+
+    def _subnet_fail_limit(self):
+        return self.cfg.get("subnet_fail_limit", 5) or 0
+
+    def _probe_skip_reason(self, ip, current_ip, asn_id, asn_passes, subnet_fails):
+        """返回非空表示该候选按机房名额/网段淘汰规则跳过，不启动探测。"""
+        if current_ip and ip == current_ip:
+            return ""
+        limit = self._subnet_fail_limit()
+        if limit > 0:
+            key = self._subnet_key(ip)
+            if key and subnet_fails.get(key, 0) >= limit:
+                return "网段连续%d次失败已淘汰" % limit
+        slots = self._asn_slot_limit()
+        if slots > 0 and asn_id and asn_passes.get(asn_id, 0) >= slots:
+            return "机房名额已满(%d)" % slots
+        return ""
+
+    def _note_probe_result(self, ip, keep, asn_id, asn_passes, subnet_fails):
+        """探测后更新每机房通过计数与 /24 连续失败计数。"""
+        limit = self._subnet_fail_limit()
+        key = self._subnet_key(ip) if limit > 0 else ""
+        if keep:
+            if key:
+                subnet_fails[key] = 0
+            if self._asn_slot_limit() > 0 and asn_id:
+                asn_passes[asn_id] = asn_passes.get(asn_id, 0) + 1
+        elif key:
+            subnet_fails[key] = subnet_fails.get(key, 0) + 1
+
     def _download_one(self, node, ip, tag, url=None):
         """Return speed in MB/s (0 on failure).  ``url`` overrides the CF source."""
         # 断网挂起：等网络恢复再继续下载实测；收到停止则本候选按失败处理。
@@ -793,6 +854,8 @@ class Engine:
         current_ip = self._current_best_ip(node)
         current_asn = self._asn_of(current_ip, learn=bool(current_ip))
         seen_asns = set()
+        asn_passes = {}
+        subnet_fails = {}
         # 记录收到有效响应的延迟，用于「阈值全灭」时给出诊断信息。
         responded = []
         probed = 0
@@ -803,11 +866,19 @@ class Engine:
                 break
             if not self._wait_for_download():
                 break
+            asn_id = (asn.lookup(ip) or {}).get("asn", "") or ""
+            skip = self._probe_skip_reason(ip, current_ip, asn_id,
+                                           asn_passes, subnet_fails)
+            if skip:
+                self.log.log("进度: 走节点测速 [%s] %d/%d (%d%%) - %s [跳过: %s]" % (
+                    node["name"], index, total, index * 100 // total, ip, skip))
+                continue
             probed = index
             keep, sent, recv, loss, avg, reason = self._probe_ip(
                 node, ip, "p%d-%d" % (index, int(time.time() * 1000) % 100000),
                 current_ip=current_ip, current_asn=current_asn,
                 seen_asns=seen_asns)
+            self._note_probe_result(ip, keep, asn_id, asn_passes, subnet_fails)
             if recv > 0 and avg > 0:
                 responded.append(avg)
             if keep:
@@ -872,6 +943,8 @@ class Engine:
             pass_rows = []
             probed = set()
             seen_asns = set()
+            asn_passes = {}
+            subnet_fails = {}
             total = len(ips)
             for index, ip in enumerate(ips, start=1):
                 if self.stop_event.is_set():
@@ -883,10 +956,18 @@ class Engine:
                 if not self._wait_for_download():
                     break
                 probed.add(ip)
+                asn_id = (asn.lookup(ip) or {}).get("asn", "") or ""
+                skip = self._probe_skip_reason(ip, current_ip, asn_id,
+                                               asn_passes, subnet_fails)
+                if skip:
+                    self.log.log("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s [跳过: %s]" % (
+                        name, round_no, index, total, index * 100 // total, ip, skip))
+                    continue
                 keep, sent, recv, loss, avg, reason = self._probe_ip(
                     node, ip, "p%d-%d-%d" % (round_no, index, int(time.time() * 1000) % 100000),
                     current_ip=current_ip, current_asn=current_asn,
                     seen_asns=seen_asns)
+                self._note_probe_result(ip, keep, asn_id, asn_passes, subnet_fails)
                 if keep:
                     pass_rows.append(result.Row(ip=ip, sent=sent, recv=recv, loss=loss,
                                                 latency=avg, speed=0.0))
@@ -1029,6 +1110,13 @@ class Engine:
                 node["name"], len(reps)))
         # Same order as the shell edition: current/lowest-latency row first,
         # then the datacenter representatives, then the remaining rows.
+        core = []
+        seen_core = set()
+        for row in [ordered[0]] + reps:
+            if row.ip in seen_core:
+                continue
+            seen_core.add(row.ip)
+            core.append(row)
         merged = []
         seen_ips = set()
         for row in [ordered[0]] + reps + ordered:
@@ -1036,7 +1124,15 @@ class Engine:
                 continue
             seen_ips.add(row.ip)
             merged.append(row)
-        count = max(self.cfg["download_count"], len(reps) + 1)
+        if self._asn_slot_limit() > 0:
+            # 每机房名额模式：阶段 1 只测当前最优 + 每机房代表（core），
+            # 阶段 2 按代表实测速度取 top-5 机房补测其剩余通过 IP。
+            self.log.log("下载测速 [%s] 每机房名额模式：先测当前最优 + %d 个机房代表共 %d 个，"
+                         "随后按代表速度补测 top-5 机房的其余通过 IP（每机房最多 %d 个）" % (
+                             node["name"], len(reps), len(core), self._asn_slot_limit()))
+            count = len(core)
+        else:
+            count = max(self.cfg["download_count"], len(reps) + 1)
         return merged, min(count, len(merged))
 
     def _download_phase(self, node, rows):
@@ -1053,8 +1149,10 @@ class Engine:
         if not rows and not self._current_best_ip(node):
             return rows, 0, []
         ordered, count = self._download_candidates(node, rows)
-        tested = ordered[:count]
-        rest = ordered[count:]
+        slot_mode = self._asn_slot_limit() > 0
+        stage1 = ordered[:count]
+        rest_candidates = ordered[count:]
+        rest = rest_candidates
         kept = []
         details = []
         detail_by_ip = {}
@@ -1072,42 +1170,78 @@ class Engine:
             url = effective_url
             fallback_url = ""
             self.log.log("下载测速 [%s] 使用自定义下载 URL: %s" % (node["name"], url))
-        self.log.log("下载测速 [%s] 开始：对 %d 个 IP 实测下载（含当前最优 IP 与各机房代表；%s%s，单 IP 上限 %ds）" % (
-            node["name"], len(tested), url,
-            "，失败回退 CF" if fallback_url and url != fallback_url else "",
-            self.cfg["download_time"]))
-        for index, row in enumerate(tested, start=1):
-            if self.hard_stop:
-                self.log.log("收到终止信号，跳过剩余下载实测")
-                break
-            tag = "d%d-%d" % (index, int(time.time() * 1000) % 100000)
-            speed = self._download_one(node, row.ip, tag, url)
-            if speed <= 0 and fallback_url and url != fallback_url:
-                speed = self._download_one(node, row.ip, tag + "-cf", fallback_url)
+        if slot_mode:
+            self.log.log("下载测速 [%s] 开始：先测 %d 个（当前最优 + 各机房代表）；"
+                         "随后按代表速度补测 top-5 机房其余通过 IP（%s%s，单 IP 上限 %ds）" % (
+                             node["name"], len(stage1), url,
+                             "，失败回退 CF" if fallback_url and url != fallback_url else "",
+                             self.cfg["download_time"]))
+        else:
+            self.log.log("下载测速 [%s] 开始：对 %d 个 IP 实测下载（含当前最优 IP 与各机房代表；%s%s，单 IP 上限 %ds）" % (
+                node["name"], len(stage1), url,
+                "，失败回退 CF" if fallback_url and url != fallback_url else "",
+                self.cfg["download_time"]))
+
+        def run_stage(stage_rows, label):
+            for index, row in enumerate(stage_rows, start=1):
+                if self.hard_stop:
+                    self.log.log("收到终止信号，跳过剩余下载实测")
+                    break
+                tag = "d%d-%d" % (index, int(time.time() * 1000) % 100000)
+                speed = self._download_one(node, row.ip, tag, url)
+                if speed <= 0 and fallback_url and url != fallback_url:
+                    speed = self._download_one(node, row.ip, tag + "-cf", fallback_url)
+                    if speed > 0:
+                        self.log.log("下载测速 [%s] %s%d/%d - %s Ookla 失败，已回退 CF" % (
+                            node["name"], label, index, len(stage_rows), row.ip))
+                detail = {
+                    "node": node["name"],
+                    "node_id": node.get("id") or "",
+                    "ip": row.ip,
+                    "latency": row.latency,
+                    "loss": row.loss,
+                    "speed": speed if speed > 0 else 0.0,
+                    "status": "fail",
+                }
+                details.append(detail)
+                detail_by_ip[row.ip] = detail
                 if speed > 0:
-                    self.log.log("下载测速 [%s] %d/%d - %s Ookla 失败，已回退 CF" % (
-                        node["name"], index, len(tested), row.ip))
-            detail = {
-                "node": node["name"],
-                "node_id": node.get("id") or "",
-                "ip": row.ip,
-                "latency": row.latency,
-                "loss": row.loss,
-                "speed": speed if speed > 0 else 0.0,
-                "status": "fail",
-            }
-            details.append(detail)
-            detail_by_ip[row.ip] = detail
-            if speed > 0:
-                row.speed = speed
-                kept.append(row)
-                detail["status"] = "slow" if speed < 1 else "ok"
-                self.log.log("下载测速 [%s] %d/%d - %s 速度 %.2f MB/s [保留]" % (
-                    node["name"], index, len(tested), row.ip, speed))
-            else:
-                diag = ("（%s）" % self._dl_diag) if self._dl_diag else ""
-                self.log.log("下载测速 [%s] %d/%d - %s 下载失败 [丢弃]%s" % (
-                    node["name"], index, len(tested), row.ip, diag))
+                    row.speed = speed
+                    kept.append(row)
+                    detail["status"] = "slow" if speed < 1 else "ok"
+                    self.log.log("下载测速 [%s] %s%d/%d - %s 速度 %.2f MB/s [保留]" % (
+                        node["name"], label, index, len(stage_rows), row.ip, speed))
+                else:
+                    diag = ("（%s）" % self._dl_diag) if self._dl_diag else ""
+                    self.log.log("下载测速 [%s] %s%d/%d - %s 下载失败 [丢弃]%s" % (
+                        node["name"], label, index, len(stage_rows), row.ip, diag))
+
+        run_stage(stage1, "")
+        total_tested = len(stage1)
+        if slot_mode:
+            # 阶段 2：按机房代表实测速度取 top-5 机房，补测其剩余通过 IP；
+            # 无 ASN 的 IP（如 IPv6）无法按机房排名，保持原样全部补测。
+            asn_best = {}
+            for row in stage1:
+                if row.speed <= 0:
+                    continue
+                aid = (asn.lookup(row.ip) or {}).get("asn", "") or ""
+                if aid:
+                    asn_best[aid] = max(asn_best.get(aid, 0.0), row.speed)
+            top = sorted(asn_best, key=lambda aid: asn_best[aid], reverse=True)[:5]
+            stage2 = []
+            rest = []
+            for row in rest_candidates:
+                aid = (asn.lookup(row.ip) or {}).get("asn", "") or ""
+                if not aid or aid in top:
+                    stage2.append(row)
+                else:
+                    rest.append(row)
+            if stage2 and not self.hard_stop:
+                self.log.log("下载测速 [%s] 补测 top-5 机房其余通过 IP：%d 个（机房: %s）" % (
+                    node["name"], len(stage2), " ".join(top)))
+                run_stage(stage2, "补测 ")
+            total_tested = len(stage1) + len(stage2)
         if kept:
             self.fresh_nodes.add(node["name"])
             out = result.sort_rows(kept, "speed") + rest
@@ -1116,10 +1250,71 @@ class Engine:
             if detail:
                 detail["status"] = "best"
             self.log.log("下载测速 [%s] 完成：成功 %d/%d，最优 %s %.2f MB/s" % (
-                node["name"], len(kept), len(tested), best.ip, best.speed))
+                node["name"], len(kept), total_tested, best.ip, best.speed))
             return out, len(kept), details
         self.log.log("下载测速 [%s] 未取得任何有效速度，该节点本轮不视为有效结果" % node["name"])
         return ordered, 0, details
+
+    def _early_commit_node(self, node, rows):
+        """单节点下载完成后立即归档历史并写该节点 DDNS，不等整个任务结束。"""
+        name = node["name"]
+        if (self.hard_stop or name in self.early_committed
+                or name not in self.fresh_nodes or not rows):
+            return
+        ordered = result.sort_rows(rows, "speed")
+        for row in ordered:
+            row.node = name
+            row.node_id = str(node.get("id") or "")
+        when = result.now_text()
+        # 快速复测是临时候选数组，不写历史（与 _commit 一致）。
+        if not self.quick:
+            result.append_history(ordered, when)
+            self.log.log("提前归档 [%s]：节点已完成，立即写入历史（最优 %s）" % (
+                name, ordered[0].ip))
+        ddns_enabled = bool((self.cfg.get("ddns") or {}).get("enabled"))
+        if ddns_enabled and node.get("ddns_domain"):
+            try:
+                report = ddns.apply(self.cfg, [node], ordered,
+                                    log=self.log.log, when=when)
+            except Exception as exc:
+                report = {
+                    "enabled": True, "provider": "cloudflare", "at": when,
+                    "ok": False, "nodes": [], "error": str(exc),
+                }
+                self.log.log("DDNS 写入异常: %s" % exc)
+            self._early_ddns_reports.append(report)
+            self.log.log("提前写入 DDNS [%s]：节点已完成，立即更新 DNS" % name)
+        self.early_committed.add(name)
+
+    @staticmethod
+    def _merge_ddns_reports(reports):
+        """把逐节点提前写入的 DDNS 报告与收尾剩余节点的报告合并成一份。"""
+        reports = [report for report in reports if report]
+        if not reports:
+            return None
+        if len(reports) == 1:
+            return reports[0]
+        merged = {
+            "enabled": any(report.get("enabled") for report in reports),
+            "provider": "cloudflare",
+            "at": reports[-1].get("at", ""),
+            "ok": all(report.get("ok", True) for report in reports),
+            "nodes": [],
+            "updated": sum(int(report.get("updated") or 0) for report in reports),
+            "created": sum(int(report.get("created") or 0) for report in reports),
+            "unchanged": sum(int(report.get("unchanged") or 0) for report in reports),
+            "failed": sum(int(report.get("failed") or 0) for report in reports),
+            "error": "",
+            "summary": [],
+        }
+        for report in reports:
+            merged["nodes"].extend(report.get("nodes") or [])
+            merged["summary"].extend(report.get("summary") or [])
+        errors = [str(report.get("error")) for report in reports
+                  if report.get("error")]
+        if errors:
+            merged["error"] = "；".join(errors)
+        return merged
 
     def _download_stage(self, nodes, rows_by_node):
         """Run the serial download stage; return nodes whose downloads all failed."""
@@ -1140,6 +1335,9 @@ class Engine:
             rows, kept, details = self._download_phase(node, original)
             rows_by_node[node["name"]] = rows
             all_details.extend(details)
+            if kept:
+                # 节点完成即提交：历史 + 该节点 DDNS，不等其他节点。
+                self._early_commit_node(node, rows)
             # 有候选却一个下载都没成功：等其他节点测完后复测一轮。
             if original and not kept:
                 failed.append(node)
@@ -1196,6 +1394,7 @@ class Engine:
                 rows_by_node[name] = rows
                 self.log.log("复测 [%s] 下载成功 %d 个，已用复测结果替换该节点结果" % (
                     name, kept))
+                self._early_commit_node(node, rows)
             else:
                 self.log.log("复测 [%s] 下载仍全部失败，保留上一轮结果" % name)
         if all_details:
@@ -1248,6 +1447,9 @@ class Engine:
                 merged.append(row)
 
         merged = result.sort_rows(merged, "speed")
+        early_names = set(self.early_committed)
+        remaining_rows = [row for row in merged
+                          if (row.node or "") not in early_names]
         if not merged:
             when = result.now_text()
             if self.quick:
@@ -1280,7 +1482,8 @@ class Engine:
             combined = merged
             self.log.log("快速复测：不写入 result.csv，保留原候选名单供随后的正常复测使用")
         else:
-            result.append_history(merged, when)
+            if remaining_rows:
+                result.append_history(remaining_rows, when)
             # Prune against every configured node, not just the nodes this run
             # touched: a partial run must not erase other nodes' history.
             configured_ids = [
@@ -1308,15 +1511,21 @@ class Engine:
         # successful speed test into a failed run.
         ddns_report = None
         if (self.cfg.get("ddns") or {}).get("enabled"):
-            try:
-                ddns_report = ddns.apply(
-                    self.cfg, nodes, merged, log=self.log.log, when=when)
-            except Exception as exc:
-                ddns_report = {
-                    "enabled": True, "provider": "cloudflare", "at": when,
-                    "ok": False, "nodes": [], "error": str(exc),
-                }
-                self.log.log("DDNS 写入异常: %s" % exc)
+            reports = list(self._early_ddns_reports)
+            remaining_nodes = [node for node in nodes
+                               if node["name"] not in early_names]
+            if remaining_nodes:
+                try:
+                    reports.append(ddns.apply(
+                        self.cfg, remaining_nodes, remaining_rows,
+                        log=self.log.log, when=when))
+                except Exception as exc:
+                    reports.append({
+                        "enabled": True, "provider": "cloudflare", "at": when,
+                        "ok": False, "nodes": [], "error": str(exc),
+                    })
+                    self.log.log("DDNS 写入异常: %s" % exc)
+            ddns_report = self._merge_ddns_reports(reports)
 
         best = combined[0]
         state_fields = {
@@ -1406,9 +1615,17 @@ class Engine:
                 rows_by_node = self._run_workers(nodes, candidates)
                 # Download + write-back is globally serialized.  A run that
                 # already finished probing still waits here after a stop; it
-                # must complete its own download list.
-                if not lock.acquire_commit(self.log):
-                    self.log.log("未拿到下载锁，本次放弃（保留上一次结果）")
+                # must complete its own download list.  An interrupt aborts
+                # immediately and keeps the previous result.
+                if self.hard_stop:
+                    self.log.log("已中断：跳过下载实测与写回，沿用上次结果")
+                    ok = False
+                elif not lock.acquire_commit(self.log,
+                                             should_stop=lambda: self.hard_stop):
+                    if self.hard_stop:
+                        self.log.log("已中断：跳过下载实测与写回，沿用上次结果")
+                    else:
+                        self.log.log("未拿到下载锁，本次放弃（保留上一次结果）")
                     ok = False
                 else:
                     try:

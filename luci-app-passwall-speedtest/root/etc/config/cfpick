@@ -18,6 +18,13 @@ config global 'global'
 	option node_test_threads '5'
 	option download_test_enabled '1'
 	option download_test_count '5'
+	# 每机房延迟通过名额：每个机房（ASN）最多保留 N 个通过延迟筛选的 IP 进入
+	# 下载实测，收满后跳过该机房剩余候选（当前最优 IP / 每机房首个成功 IP /
+	# 当前最优同机房例外仍生效并占用名额）；0 = 不限制（旧行为）。
+	option asn_slot_count '3'
+	# 同网段连续失败淘汰：同一 /24 网段连续 N 个 IP 延迟不过就跳过该网段剩余
+	# 候选；0 = 关闭（仅 IPv4 /24 生效）。
+	option subnet_fail_limit '5'
 	option download_test_size '999999'
 	option download_test_time '10'
 	option iterate_enabled '0'

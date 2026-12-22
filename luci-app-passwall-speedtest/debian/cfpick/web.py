@@ -646,6 +646,8 @@ class Handler(BaseHTTPRequestHandler):
             self._start(body)
         elif route == "/api/stop":
             self._stop(body)
+        elif route == "/api/interrupt":
+            self._interrupt(body)
         elif route == "/api/config":
             self._save_config(body)
         elif route == "/api/core/update":
@@ -808,6 +810,22 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({
             "stop_requested": True,
             "message": "已请求停止：各 worker 跑完当前 IP 即停，随后完成下载实测并导出结果",
+        })
+
+    def _interrupt(self, body=None):
+        """立即中断所有运行中的任务（不写回本次结果，沿用上次结果）。"""
+        pids = lock.run_pids()
+        if not pids:
+            self._send_json({"interrupted": True, "stopped": 0,
+                             "message": "当前没有运行中的测速"})
+            return
+        for pid in pids:
+            lock.request_interrupt(pid)
+        lock.write_state(stop_requested=True, phase="stopping")
+        self._send_json({
+            "interrupted": True,
+            "stopped": len(pids),
+            "message": "已中断全部 %d 个任务，沿用上次结果" % len(pids),
         })
 
     def _cron_task(self, body, action):

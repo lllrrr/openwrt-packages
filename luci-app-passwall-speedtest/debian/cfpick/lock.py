@@ -23,6 +23,8 @@ WORKER_LOCK_DIR = paths.STATE_DIR / ".worker-locks"
 RUN_REGISTRY = paths.STATE_DIR / ".runs"
 COMMIT_LOCK_DIR = paths.STATE_DIR / ".commit.lock"
 STOP_DIR = paths.STATE_DIR / ".stops"
+# 中断（强制停止全部任务、沿用上次结果）：与协作式 stop 分开的标记目录。
+INTERRUPT_DIR = paths.STATE_DIR / ".interrupts"
 RUN_PID_FILE = paths.STATE_DIR / "current_run"
 COMMIT_WAIT_SECONDS = 4 * 3600
 
@@ -214,6 +216,7 @@ class RunLock:
 
     def release(self):
         clear_stop(self.pid)
+        clear_interrupt(self.pid)
         self._release_node_locks()
         if self.run_dir:
             shutil.rmtree(self.run_dir, ignore_errors=True)
@@ -241,12 +244,16 @@ class RunLock:
 
 
 # ── download / write-back queue ──────────────────────────────────────────
-def acquire_commit(logger, timeout=COMMIT_WAIT_SECONDS):
+def acquire_commit(logger, timeout=COMMIT_WAIT_SECONDS, should_stop=None):
     """Wait for the global download slot.  Stop does not abort this wait:
-    a run that finished probing still completes its own download."""
+    a run that finished probing still completes its own download.  An
+    ``interrupt`` (forced abort) passes ``should_stop`` to abandon the wait."""
     paths.STATE_DIR.mkdir(parents=True, exist_ok=True)
     waited = 0
     while True:
+        if should_stop is not None and should_stop():
+            logger.log("收到中断请求，放弃等待下载锁")
+            return False
         try:
             COMMIT_LOCK_DIR.mkdir()
             (COMMIT_LOCK_DIR / "pid").write_text(str(os.getpid()), encoding="utf-8")
@@ -384,3 +391,31 @@ def stop_requested(pid=None):
     if not pid:
         return False
     return (STOP_DIR / str(int(pid))).exists()
+
+
+def request_interrupt(pid=None):
+    """Ask one run (``pid``) or every run to abort immediately, keeping the
+    previous result (no download/write-back commit)."""
+    paths.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    INTERRUPT_DIR.mkdir(parents=True, exist_ok=True)
+    if pid:
+        (INTERRUPT_DIR / str(int(pid))).touch()
+        return
+    for run_pid in run_pids():
+        (INTERRUPT_DIR / str(int(run_pid))).touch()
+
+
+def clear_interrupt(pid=None):
+    if pid:
+        try:
+            (INTERRUPT_DIR / str(int(pid))).unlink()
+        except OSError:
+            pass
+        return
+    shutil.rmtree(INTERRUPT_DIR, ignore_errors=True)
+
+
+def interrupt_requested(pid=None):
+    if not pid:
+        return False
+    return (INTERRUPT_DIR / str(int(pid))).exists()

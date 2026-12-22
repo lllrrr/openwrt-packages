@@ -25,6 +25,7 @@
   <div class="actions">
     <button id="btn-start" class="btn primary" type="button">开始测速</button>
     <button id="btn-stop" class="btn danger" type="button" disabled>停止</button>
+    <button id="btn-interrupt" class="btn danger" type="button" disabled title="立即终止所有正在运行的测速任务，不写回本次结果、沿用上次结果">中断</button>
     <button id="btn-retest" class="btn" type="button">复测现有最优</button>
     <button id="btn-logout" class="btn small" type="button">退出</button>
   </div>
@@ -73,9 +74,10 @@
           <button id="ov-btn-start" type="button" class="btn primary">开始测速</button>
           <button id="ov-btn-retest" type="button" class="btn">复测现有最优</button>
           <button id="ov-btn-stop" type="button" class="btn danger">停止</button>
+          <button id="ov-btn-interrupt" type="button" class="btn danger" title="立即终止所有正在运行的测速任务，不写回本次结果、沿用上次结果">中断</button>
         </div>
       </div>
-      <p class="muted">开始/停止走脚本原有的单实例锁与协作式收尾；停止后仍会完成已通过 IP 的下载实测和写回。</p>
+      <p class="muted">开始/停止走脚本原有的单实例锁与协作式收尾；停止后仍会完成已通过 IP 的下载实测和写回。<b>中断</b>会立即终止所有正在运行的测速任务，不写回本次结果、沿用上次结果。</p>
     </div>
 
     <div class="card">
@@ -258,13 +260,15 @@
           <label>候选 IP 数 / 节点 <input id="test_count" type="number" min="1" step="1"></label>
           <label>探测超时 (s) <input id="probe_timeout" type="number" min="1" step="1"></label>
           <label>每 IP 探测次数 <input id="probes" type="number" min="1" max="5" step="1"></label>
+          <label>每机房延迟通过名额 <input id="asn_slot_count" type="number" min="0" max="10" step="1" title="每个机房最多保留多少个通过延迟筛选的 IP 进入下载实测；0 = 不限制"></label>
+          <label>同网段连续失败淘汰 <input id="subnet_fail_limit" type="number" min="0" max="50" step="1" title="同一 /24 网段连续 N 个 IP 延迟不过就跳过该网段剩余 IP；0 = 关闭"></label>
           <label>最大并发 worker <input id="max_workers" type="number" min="0" step="1"></label>
           <label class="span2">探测 URL
             <select id="probe_url"></select>
             <input id="probe_url_custom" type="text" spellcheck="false" class="hidden" placeholder="输入 URL 回车保存为复用项">
           </label>
         </div>
-        <p class="muted">任意一次探测失败该 IP 立即丢弃，只有全部探测都成功才保留。并发上限 0 表示全部节点同时运行。延迟是经节点 SOCKS 测得的全链路耗时，包含节点自身 RTT；远端节点常超过 200ms，延迟上限默认不限（0），调得太低会把所有候选全部丢弃。</p>
+        <p class="muted">任意一次探测失败该 IP 立即丢弃，只有全部探测都成功才保留。每个机房最多保留「每机房延迟通过名额」个通过 IP（默认 3，0 = 不限制），收满后跳过该机房剩余候选；同一 /24 网段连续「同网段连续失败淘汰」个 IP 不过就跳过该网段剩余候选（默认 5，0 = 关闭，仅 IPv4 /24）。当前最优 IP、每机房首个成功 IP、当前最优同机房例外仍生效并占用名额。并发上限 0 表示全部节点同时运行。延迟是经节点 SOCKS 测得的全链路耗时，包含节点自身 RTT；远端节点常超过 200ms，延迟上限默认不限（0），调得太低会把所有候选全部丢弃。</p>
       </div>
 
       <div class="card">
@@ -281,7 +285,7 @@
             <input id="download_url_custom" type="text" spellcheck="false" class="hidden" placeholder="输入 URL 回车保存为复用项">
           </label>
         </div>
-        <p class="muted">所有 worker 停止延迟探测后，逐节点串行下载：当前已发布的最优 IP 优先实测（即使本轮延迟抖动超标或未探测到），并保证每个机房（ASN）至少一个代表进入下载，实测数量会按需略超 N；其余名额按延迟从低到高补足。5 秒内不足 1 MB 的候选会被 curl 快速中止并判失败。下载失败的行会被剔除；全部失败时保留延迟排序。</p>
+        <p class="muted">所有 worker 停止延迟探测后，逐节点串行下载：当前已发布的最优 IP 优先实测（即使本轮延迟抖动超标或未探测到），并保证每个机房（ASN）至少一个代表进入下载。启用「每机房延迟通过名额」（默认 3）时，下载阶段先测当前最优 + 每机房最低延迟代表，再按代表实测速度取 top-5 机房补测其剩余通过 IP（每机房最多名额数个）；名额为 0 时按每节点候选数 N 并保证机房代表，实测数量会按需略超 N。5 秒内不足 1 MB 的候选会被 curl 快速中止并判失败。下载失败的行会被剔除；全部失败时保留延迟排序。</p>
       </div>
 
       <div class="card">

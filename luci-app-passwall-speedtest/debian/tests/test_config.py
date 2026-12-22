@@ -12,6 +12,8 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(cfg["ip_source"], "builtin_ipv4")
         self.assertEqual(cfg["probes"], 3)
         self.assertEqual(cfg["download_count"], 5)
+        self.assertEqual(cfg["asn_slot_count"], 3)
+        self.assertEqual(cfg["subnet_fail_limit"], 5)
         self.assertEqual(cfg["iterate_converge_count"], 5)
         # 延迟含节点自身 RTT，默认不设上限，避免远端节点全被丢弃。
         self.assertEqual(cfg["latency_max"], 0)
@@ -24,6 +26,8 @@ class NormalizeTests(unittest.TestCase):
         cfg = config.normalize({
             "probes": 99,
             "download_count": 0,
+            "asn_slot_count": 99,
+            "subnet_fail_limit": -3,
             "iterate_converge_count": 999,
             "test_count": 0,
             "loss_max": 5,
@@ -31,6 +35,8 @@ class NormalizeTests(unittest.TestCase):
         })
         self.assertEqual(cfg["probes"], 5)
         self.assertEqual(cfg["download_count"], 1)
+        self.assertEqual(cfg["asn_slot_count"], 10)
+        self.assertEqual(cfg["subnet_fail_limit"], 0)
         # Convergence threshold is independent of download_count and capped at 3000.
         self.assertEqual(cfg["iterate_converge_count"], 999)
         self.assertEqual(cfg["test_count"], 1)
