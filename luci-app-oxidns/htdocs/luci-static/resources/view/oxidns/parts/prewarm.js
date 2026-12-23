@@ -366,7 +366,7 @@ function warmHealthClass(health) {
 	return 'metric-badge badge-bad';
 }
 
-/* Turn the three raw probe flags into a readable health chip per check. Each
+/* Turn the four raw probe flags into a readable health chip per check. Each
  * chip states pass/fail explicitly so a degraded badge always shows which
  * probe is holding it back. */
 function healthChip(name, ok) {
@@ -377,31 +377,35 @@ function healthChip(name, ok) {
 }
 
 /* Explain the health badge in words. After a restart the keeper polls
- * local/TCP/UDP every 5s and does NOT run a warm cycle until all three pass;
- * the first full pass publishes prewarm_pool and starts the first warm pass.
+ * local/TCP/UDP/upstream every 5s and does NOT run a warm cycle until all four
+ * pass; the first full pass publishes prewarm_pool and starts the first warm
+ * pass.
  *   - CHECKING  boot polling in progress; the UI polls until READY
  *   - DOWN      local resolver probe failed (core not answering yet)
- *   - DEGRADED  only part of local/TCP/UDP is up
- *   - READY     all three checks passed, warming active */
+ *   - DEGRADED  only part of local/TCP/UDP/upstream is up
+ *   - READY     all four checks passed, warming active */
 function warmHealthReason(status) {
 	function flag(v) { return v === true || v === 1; }
 	var health = (status && status.health) || 'DOWN';
 	var local = flag(status && status.health_local);
 	var tcp = flag(status && status.health_tcp);
 	var udp = flag(status && status.health_udp);
+	var upstream = flag(status && status.health_upstream);
 	var booting = flag(status && status.health_booting) || health === 'CHECKING';
 
 	if (health === 'READY')
-		return _('All three checks passed; warm pool published and first warm pass started');
+		return _('All four checks passed; warm pool published and first warm pass started');
 	if (!local)
 		return booting
 			? _('Local resolver not answering yet; retrying every 5s, warming starts once all checks pass')
 			: _('Local resolver probe failed; warming is paused');
-	if (local && !tcp && !udp)
+	if (local && !tcp && !udp && !upstream)
 		return _('Neither external probe passed; retrying until TCP or UDP answers');
+	if (local && tcp && udp && !upstream)
+		return _('Upstream probe failed; retrying until foreign domains resolve through forward_abroad');
 	return booting
-		? _('Some checks passed; retrying every 5s until all three pass, then the first warm pass starts automatically')
-		: _('One or more checks failed; all three must pass to start warming');
+		? _('Some checks passed; retrying every 5s until all four pass, then the first warm pass starts automatically')
+		: _('One or more checks failed; all four must pass to start warming');
 }
 
 function lastRunText(ts) {
@@ -476,6 +480,7 @@ function warmKeeperStatusPanel(status) {
 	var localOk = !!(status && isOn(status.health_local));
 	var tcpOk = !!(status && isOn(status.health_tcp));
 	var udpOk = !!(status && isOn(status.health_udp));
+	var upstreamOk = !!(status && isOn(status.health_upstream));
 	var expiryDate = (status && status.last_expiry_date) || '';
 	var expiryDropped = parseInt(status && status.last_expiry_dropped, 10) || 0;
 
@@ -502,7 +507,8 @@ function warmKeeperStatusPanel(status) {
 			row(_('Health checks'), E('span', {}, [
 				healthChip('local', localOk), ' ',
 				healthChip('TCP', tcpOk), ' ',
-				healthChip('UDP', udpOk)
+				healthChip('UDP', udpOk), ' ',
+				healthChip('Upstream', upstreamOk)
 			])),
 			row(_('Last cold-domain check'),
 				E('span', {}, expiryDate ? '%s / %s / %s'.format(expiryDate,
@@ -524,7 +530,7 @@ function warmKeeperStatusPanel(status) {
 			row(_('Hottest candidates'), E('span', { 'class': 'oxidns-mono-input' }, heatText))
 		]),
 		description('oxidns-warm-status-description',
-			_('This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP every 5s until all three pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action.'))
+			_('This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP/upstream every 5s until all four pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action.'))
 	]);
 }
 
@@ -568,7 +574,7 @@ function prewarmCoveragePanel(coverage) {
 	return E('div', { 'id': 'oxidns-prewarm-coverage-panel', 'class': 'oxidns-warm-status cbi-section' }, children);
 }
 
-/* After a restart, poll warm_keeper_status until all three health probes pass
+/* After a restart, poll warm_keeper_status until all four health probes pass
  * (READY), then stop permanently. Only the status panel is swapped in place so
  * the user's edits in the prewarm list are never overwritten. */
 var HEALTH_POLL_MS = 3000;

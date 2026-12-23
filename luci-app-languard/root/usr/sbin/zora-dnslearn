@@ -1,0 +1,127 @@
+#!/usr/bin/env lua
+-- zora-dnslearn — 被动 DNS 响应域名->IP 学习守护进程 (纯内存 tmpfs 落盘)
+
+package.path = "/usr/lib/lua/?.lua;/usr/lib/lua/?/init.lua;" .. package.path
+
+local jsonc = require "luci.jsonc"
+local nixio = require "nixio"
+local dnslearn = require "zora.dnslearn"
+
+local OUT_FILE = "/tmp/zora-dns-ips.json"
+local MAX_ENTRIES = 4096
+local TTL_SEC = 7200
+local FLUSH_SEC = 3
+
+if os.execute("command -v tcpdump >/dev/null 2>&1") ~= 0 then
+	os.exit(0)
+end
+
+local function u32(s, i, le)
+	local a, b, c, d = s:byte(i, i + 3)
+	if not a then return nil end
+	if le then return a + b * 256 + c * 65536 + d * 16777216 end
+	return d + c * 256 + b * 65536 + a * 16777216
+end
+
+local map = {}
+local count = 0
+local dirty = false
+local last_flush = os.time()
+
+local function prune_cache(now)
+	for ip, e in pairs(map) do
+		if (now - (e.t or 0)) > TTL_SEC then
+			map[ip] = nil
+			count = count - 1
+		end
+	end
+	if count <= MAX_ENTRIES then return end
+	local items = {}
+	for ip, e in pairs(map) do
+		items[#items + 1] = { ip = ip, t = e.t or 0 }
+	end
+	table.sort(items, function(a, b) return a.t < b.t end)
+	local drop_n = #items - MAX_ENTRIES
+	for i = 1, drop_n do
+		map[items[i].ip] = nil
+	end
+	count = #items - drop_n
+end
+
+local function flush_map(now)
+	if not dirty then return end
+	prune_cache(now)
+	local ok, enc = pcall(jsonc.stringify, map)
+	if not ok or not enc then return end
+	if enc == "[]" then enc = "{}" end
+	local tmp = OUT_FILE .. "." .. tostring(nixio.getpid()) .. ".tmp"
+	local f = io.open(tmp, "w")
+	if not f then return end
+	local okw = f:write(enc)
+	local okc = f:close()
+	if not okw or okc == false then
+		os.remove(tmp)
+		return
+	end
+	if not os.rename(tmp, OUT_FILE) then
+		os.remove(tmp)
+		return
+	end
+	dirty = false
+	last_flush = now
+end
+
+local fh = io.popen("tcpdump -i br-lan -U -n -s 512 -w - 'udp src port 53 and ip' 2>/dev/null", "r")
+if not fh then os.exit(0) end
+
+local ghdr = fh:read(24)
+if not ghdr or #ghdr < 24 then
+	fh:close()
+	os.exit(0)
+end
+
+local magic = u32(ghdr, 1, true)
+local le
+if magic == 0xa1b2c3d4 or magic == 0xa1b23c4d then
+	le = true
+elseif magic == 0xd4c3b2a1 or magic == 0x4d3cb2a1 then
+	le = false
+else
+	fh:close()
+	os.exit(0)
+end
+
+local linktype = u32(ghdr, 21, le)
+if linktype ~= 1 and linktype ~= 113 then
+	fh:close()
+	os.exit(0)
+end
+
+while true do
+	local phdr = fh:read(16)
+	if not phdr or #phdr < 16 then break end
+	local incl = u32(phdr, 9, le)
+	if not incl or incl == 0 or incl > 65535 then break end
+	local pkt = fh:read(incl)
+	if not pkt or #pkt < incl then break end
+
+	local names, ips = dnslearn.parse_dns_packet(pkt, linktype)
+	if names and ips and names[1] then
+		local now = os.time()
+		local qname = names[1]
+		for _, ip in ipairs(ips) do
+			if map[ip] == nil then count = count + 1 end
+			map[ip] = { h = qname, t = now }
+			dirty = true
+		end
+		if count > MAX_ENTRIES then
+			prune_cache(now)
+		end
+		if dirty and (now - last_flush) >= FLUSH_SEC then
+			flush_map(now)
+		end
+	end
+end
+
+flush_map(os.time())
+fh:close()

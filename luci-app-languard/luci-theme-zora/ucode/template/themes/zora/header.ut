@@ -1,0 +1,127 @@
+{#
+ Zora Liquid Glass Theme for OpenWrt 25.12 (ucode)
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+{%
+	import { getuid, getspnam } from 'luci.core';
+
+	const boardinfo = ubus.call('system', 'board');
+	const req_key = join('-', ctx.dispatch_path ?? ctx.request_path);
+	const is_zora = (req_key == 'admin-zora' || req_key == 'admin');
+
+	http.prepare_content('text/html; charset=UTF-8');
+-%}
+
+<!DOCTYPE html>
+<html lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false">
+	<head>
+		<meta charset="utf-8">
+		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
+		<script>
+			(function() {
+				try {
+					var r = document.documentElement;
+					var pref = localStorage.getItem('zora_theme_pref') || localStorage.getItem('zora_mode') || 'auto';
+					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
+					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+					var apply = function(p) {
+						var resolved = (p === 'auto') ? (mq && mq.matches ? 'dark' : 'light') : p;
+						r.setAttribute('data-zora-pref', p);
+						r.setAttribute('data-zora-mode', resolved);
+						r.setAttribute('data-darkmode', resolved === 'dark' ? 'true' : 'false');
+					};
+					apply(pref);
+					if (mq) {
+						var onOsChange = function() {
+							if (r.getAttribute('data-zora-pref') === 'auto') apply('auto');
+						};
+						if (mq.addEventListener) mq.addEventListener('change', onOsChange);
+						else if (mq.addListener) mq.addListener(onOsChange);
+					}
+				} catch (e) {}
+			})();
+		</script>
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+		<meta name="darkreader-lock">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v=0.9.6">
+		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
+		{% if (node?.css): %}
+		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
+		{% endif %}
+		{% if (css): %}
+		<style title="text/css">{{ css }}</style>
+		{% endif %}
+		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
+		<script src="{{ resource }}/cbi.js?v=0.9.1"></script>
+	</head>
+
+	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">
+		{% if (!blank_page): %}
+		<div class="zora-shell-window">
+			<header class="zora-topbar" role="banner">
+				<div class="zora-topbar-left">
+					<a class="zora-brand" href="{{ dispatcher.build_url('admin/zora') }}" title="Zora 控制台">
+						<img src="{{ media }}/logo.svg" width="24" height="24" alt="Zora" class="zora-brand-logo">
+						<span class="zora-host-pill">{{ entityencode(striptags(boardinfo.hostname ?? '?'), true) }}</span>
+					</a>
+
+					<nav class="zora-nav-pills" id="zora-top-nav" aria-label="Primary Navigation">
+						<a class="tactile-pill {{ is_zora ? 'is-active' : '' }}" href="{{ dispatcher.build_url('admin/zora') }}" data-zora-nav="dashboard">Dashboard</a>
+					</nav>
+				</div>
+
+				<div class="zora-topbar-right">
+					<div id="indicators" class="zora-indicators"></div>
+
+					<button type="button" class="tactile-pill zora-edit-bento-btn" id="zora-btn-edit-bento" {{ is_zora ? '' : 'hidden="hidden"' }} title="编排 Bento 仪表盘模块" aria-label="编排布局">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="zora-hide-xs">编排</span>
+					</button>
+
+					<button type="button" class="tactile-pill zora-allmenu-btn" id="zora-btn-allmenu" title="系统全部菜单 (状态/系统/服务/网络/VPN)" aria-label="系统菜单">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+						<span>菜单</span>
+					</button>
+
+					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="快捷键 K 命令面板" aria-label="Search">
+						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+					</button>
+
+					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (跟随系统 / 浅色 / 深色)" aria-label="切换主题外观">
+						<span class="zora-theme-ico" id="zora-theme-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></span>
+						<span class="zora-theme-lbl" id="zora-theme-lbl">自动</span>
+					</button>
+				</div>
+			</header>
+			<script>(function(){try{var p=document.documentElement.getAttribute('data-zora-pref')||'auto',i=document.getElementById('zora-theme-ico'),l=document.getElementById('zora-theme-lbl');if(i&&l){var s={light:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',dark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',auto:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'};i.innerHTML=s[p]||s.auto;l.textContent=p==='light'?'浅色':(p==='dark'?'深色':'自动');}}catch(e){}})();</script>
+
+			<div id="maincontent" class="zora-maincontent container">
+				{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
+					<div class="alert-message warning">
+						<h4>{{ _('No password set!') }}</h4>
+						<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
+						{% if (dispatcher.lookup("admin/system/admin")): %}
+						  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a></div>
+						{% endif %}
+					</div>
+				{% endif %}
+
+				{% if (boardinfo.rootfs_type == "initramfs"): %}
+					<div class="alert-message warning">
+						<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
+						<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+						{% if (dispatcher.lookup("admin/system/flash")): %}
+						  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a></div>
+						{% endif %}
+					</div>
+				{% endif %}
+
+				<noscript>
+					<div class="alert-message warning">
+						<h4>{{ _('JavaScript required!') }}</h4>
+						<p>{{ _('You must enable JavaScript in your browser or LuCI will not work properly.') }}</p>
+					</div>
+				</noscript>
+
+				<div id="tabmenu" style="display:none"></div>
+		{% endif %}

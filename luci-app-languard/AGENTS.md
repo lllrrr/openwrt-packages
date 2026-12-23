@@ -6,16 +6,15 @@ acquire.
 
 ## What this is
 
-`luci-app-languard` — an OpenWrt access-control app. Devices, addresses,
-login-attack blocking, reverse-proxy awareness, domain blocking, ARP alerts,
-application identification and per-app DSCP rules.
+`zora` (`zora-core` + `luci-theme-zora`) — a decoupled OpenWrt access-control,
+4-way telemetry, passive AppID/QoS, and WireGuard console.
+Repository: `https://github.com/rheatin/zora`.
 
 ## Branches
 
 | Branch | Meaning |
 |---|---|
-| `main` | current active branch (includes `feature/wg-tab`, `autodirect`, pure DSCP tagger, standalone `languard_block`/`languard_limit`, `traffic.lua` 4-way traffic manager, health/STUN, 1-click IPv6 toggle) |
-| `feature/wg-tab` | merged into `main` |
+| `main` | current active branch (consolidated 14-card Bento console, 16 Lua modules, capability-adaptive `zora-core` + `luci-theme-zora`) |
 
 ## The router this runs on
 
@@ -26,8 +25,10 @@ lucky (reverse proxy) on :1443 · honk (eBPF TPROXY) · wg-home (sing-box)
 qosmate: hfsc + cake on pppoe-wan / ifb-pppoe-wan (do not modify upstream scripts)
 ```
 
-State lives in `/etc/languard/*.json`. Deploy by copying files and restarting
-`rpcd`; there is no package build in the loop.
+State lives in `/etc/zora/*.json`; high-frequency samples live in `/tmp/zora-*`
+(tmpfs) to prevent flash wear. Direct router SSH runs on port `8622` (if
+deploying manually via `scp`/`ssh`, verify permissions and LF endings). There is
+no build step in the deployment loop for either `zora-core` or `luci-theme-zora`.
 
 ## Non-negotiable constraints
 
@@ -52,29 +53,50 @@ State lives in `/etc/languard/*.json`. Deploy by copying files and restarting
 | `find("%.", 1, true)` is a literal `%.` | domain validation always fails | `find(".", 1, true)` |
 | rpcd runs with a restrictive umask | files it writes are `600`, dnsmasq silently ignores them | `chmod 644` anything dnsmasq must read |
 | Python on Windows writes CRLF | `#!/usr/bin/env lua\r` breaks the rpcd plugin | normalise every file to LF after editing |
-| rpcd plugin with CRLF shebang | `ubus list luci.languard` returns nothing and every call is `Not found` — no log line anywhere | `python -c` over the file to strip `\r\n` before scp; check with `head -1 \| hexdump -C` |
+| rpcd plugin with CRLF shebang | `ubus list zora.core` returns nothing and every call is `Not found` — no log line anywhere | `python -c` over the file to strip `\r\n` before scp; check with `head -1 \| hexdump -C` |
 | running the plugin with plain `lua` | it hangs forever waiting on stdin, which looks like a code bug | always `< /dev/null`; rpcd itself is fine |
 | dnsmasq drops the AD bit | dnscheck.tools reports every DNSSEC row as FAIL even though the upstream resolver validated it (check: query the upstream directly and compare AD) | `/etc/dnsmasq.conf` needs `proxy-dnssec`; the UCI key `proxy_dnssec` is silently ignored, so append the raw option and restart dnsmasq |
 | honk exits on NFQUEUE netlink errors | `NFQUEUE listener failed: unexpected netfilter netlink message`; procd's default respawn gives up after 5 tries/hour and the router then has **no DNS and no proxy at all** | `/etc/init.d/honk-watch` polls every 30s and restarts it; do not rely on procd alone |
-| tar deploy from the Muse workspace | static assets return 403 Forbidden, LuCI page breaks | workspace files are mode 660 and tar preserves modes; uhttpd serves as non-root — `chmod 644` web assets (755 dirs) after every deploy |
+| tar deploy from the workspace | static assets return 403 Forbidden, LuCI page breaks | workspace files can be mode 660 and tar preserves modes; uhttpd serves as non-root — `chmod 644` web assets (`755` dirs) after every deploy |
 | `git reset --hard` moves the working tree | the next scp deployed the *old* code over the router | check `git status` before deploying |
 | `/etc/nftables.d/*.nft` is included **inside** the fw4 table | a `table` declaration there is a syntax error and the whole firewall fails to reload - every rule silently disappears | only bare chains/sets there; put standalone tables elsewhere |
 | Lua 5.1 allows 200 locals per chunk | `main function has more than 200 local variables` - the plugin fails to load and the whole app disappears | hang new state off an existing table (`IDX.*`) instead of adding a local |
 | local functions must be declared before use | a call binds to a nil global and the method dies with "No response" | forward-declare at the top of the file |
 
-## How the pieces fit
+## Architecture & module layout
+
+### Backend (`root/usr/lib/lua/zora/` — 16 Lua 5.1 modules)
+
+- `apps.lua`, `app_presets.lua`: passive AppID signatures, seeding, and presets.
+- `devices.lua`, `presence.lua`: device discovery, alias merging, 15s transition-only online presence sampling (`devicetimeline`, tmpfs `/tmp/zora-presence.json`, checkpointed every 900s to `/etc/zora/presence.json`).
+- `dnslearn.lua`, `domains.lua`: passive UDP/53 response parser and Dnsmasq domain blocklist.
+- `feeds.lua`: external blocklist feed downloader and set reconciler.
+- `json.lua`, `net.lua`, `system.lua`: atomic JSON persistence, IP/MAC/CIDR normalization, `ip2region` GeoIP and system probes.
+- `modules.lua`: capability discovery (`capabilities`), batched dashboard snapshot (`modules_snapshot`), and backend data builders (`proxymap`, `proxyledger`, `wanpulse`, `liveflows`, `ingressradar`, `dnsradar`, `autodirectview`).
+- `nft.lua`: standalone nftables table sync (`inet zora_block`, `inet zora_limit`, `inet zora_tag`).
+- `notify.lua`: Bark / Telegram / Webhook dispatcher with cooldowns.
+- `proxy.lua`: multi-engine proxy adapter (`honk` / `openclash` / `singbox` / `none`).
+- `traffic.lua`: 4-way traffic accounting, 90-point 2s live ring (`/tmp/zora-traffic-live.json`), hourly/daily trends, per-device rate & soft conntrack hysteresis limits.
+- `wg.lua`: `wg-home` (`sing-box`) WireGuard endpoint & peer manager.
+
+### Frontend (`luci-theme-zora/`)
+
+- Zero-build theme shell: `ucode/template/themes/zora/{header,footer,sysauth}.ut`, `htdocs/luci-static/zora/{cascade.css,logo.svg}`.
+- Vanilla JS LuCI `baseclass` modules under `htdocs/luci-static/resources/`: `menu-zora.js`, `view/zora/overview.js` (14 Bento widgets, 13 visible by default across 6 rows), and `zora/{rpc,widgets,live_chart,proxy_map,device_timeline,settings,qrcode}.js`.
+
+### Kernel nftables tables
 
 ```
-nft table inet languard_block (/usr/share/nftables.d/ruleset-post/90-languard.nft)
+nft table inet zora_block (/usr/share/nftables.d/ruleset-post/90-zora-block.nft)
   user_pre_input / user_pre_forward / user_ip_input / user_ip_forward (O(1) set counters)
 
-nft table inet languard_limit (/usr/share/nftables.d/ruleset-post/92-languard-limit.nft)
+nft table inet zora_limit (/usr/share/nftables.d/ruleset-post/92-zora-limit.nft)
   limit_fwd / limit_in / limit_out (per-device rate limit + hysteresis soft conntrack cap)
 
-nft table inet languard_tag   (postrouting -160, pure DSCP tagger before qosmate)
+nft table inet zora_tag   (postrouting -160, pure DSCP tagger before qosmate)
   oifname != "pppoe-wan" return; auto-washes untrusted client DSCP to cs0 before tagging
 
-nft table inet dscptag        (qosmate, postrouting mangle = -150)
+nft table inet dscptag    (qosmate, postrouting mangle = -150)
   meta priority set ip dscp map @priomap  -> hfsc class
 ```
 
@@ -107,9 +129,11 @@ honk replaces OpenClash here, and the data source changed with it.
   so `/proc/net/nf_conntrack` only holds direct traffic. Any accounting built
   on conntrack silently loses every proxied byte.
 - **Connections live about ten seconds.** The 55-second tick would miss
-  almost all of them, so the watcher runs `honk_poll` every two seconds and
-  accumulates deltas in `honk_pending.json`; the tick only classifies and
-  commits. Polling is the only way to see short flows.
+  almost all of them, so `zora-watch` runs `honkpoll` every two seconds and
+  accumulates deltas in `/tmp/zora-honk-pending.json`; `qosrefresh` flushes
+  every 10s, `wanpulsesample` (plus `presence.sample`) runs every 15s, and
+  `tick` runs periodic maintenance every 55s. Polling is the only way to see
+  short flows.
 - **The two APIs do not share connection ids.** Node names only exist in the
   Clash-compatible `/connections` (`chains[1]` is the leaf, `chains[#]` the
   group); the native API's `chain` is empty. Join them on the four-tuple
@@ -126,25 +150,31 @@ honk replaces OpenClash here, and the data source changed with it.
 
 ```sh
 # health & QoSmate 5-tier read-only summary
-ubus call luci.languard selfcheck
-ubus call luci.languard syshealth
+ubus call zora.core selfcheck
+ubus call zora.core syshealth
+
+# capability discovery & Bento snapshot
+ubus call zora.core capabilities
+ubus call zora.core modules_snapshot '{"wants":"live_chart,proxy_map,device_timeline"}'
+ubus call zora.core proxymap
+ubus call zora.core devicetimeline
 
 # state vs kernel (standalone table)
-ubus call luci.languard iplist '{"limit":"0"}'
-nft list set inet languard_block blocked_ip4
+ubus call zora.core iplist '{"limit":"0"}'
+nft list set inet zora_block blocked_ip4
 
 # did the pure DSCP tagger fire
-nft list table inet languard_tag | grep 'ip dscp'
+nft list table inet zora_tag | grep 'ip dscp'
 
 # dual-source 4-way traffic (direct/proxy x in/out)
-ubus call luci.languard trafficlive '{"range":"today"}'
+ubus call zora.core trafficlive '{"range":"today"}'
 
 # feed refresh must not rebuild the ruleset
-nft -a list set inet languard_block blocked_ip4 | grep -o 'handle [0-9]*'   # before/after
+nft -a list set inet zora_block blocked_ip4 | grep -o 'handle [0-9]*'   # before/after
 
 # is the honk poller alive and seeing flows
-ubus call luci.languard honkpoll
-ls -lh /tmp/languard-traffic-*
+ubus call zora.core honkpoll
+ls -lh /tmp/zora-traffic-* /tmp/zora-presence.json
 ```
 
 ## Style

@@ -2629,7 +2629,7 @@ msgstr ""
 msgid "stale only"
 msgstr ""
 
-msgid "All three checks passed; warm pool published and first warm pass started"
+msgid "All four checks passed; warm pool published and first warm pass started"
 msgstr ""
 
 msgid "Checking"
@@ -2644,13 +2644,16 @@ msgstr ""
 msgid "Neither external probe passed; retrying until TCP or UDP answers"
 msgstr ""
 
-msgid "One or more checks failed; all three must pass to start warming"
+msgid "Upstream probe failed; retrying until foreign domains resolve through forward_abroad"
 msgstr ""
 
-msgid "Some checks passed; retrying every 5s until all three pass, then the first warm pass starts automatically"
+msgid "One or more checks failed; all four must pass to start warming"
 msgstr ""
 
-msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP every 5s until all three pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
+msgid "Some checks passed; retrying every 5s until all four pass, then the first warm pass starts automatically"
+msgstr ""
+
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP/upstream every 5s until all four pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
 msgstr ""
 
 msgid "Single-flight lock"

@@ -1,46 +1,72 @@
 #!/bin/sh
-# luci-app-languard - client access control for OpenWrt
+# Zora (zora-core + luci-theme-zora) installer for OpenWrt
 # Usage: sh install.sh [--no-start]
-#
-# Installs the plugin from ./root, registers the rpcd plugin, enables the
-# service and reloads the firewall. No package manager required.
 
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC="$HERE/root"
+THEME="$HERE/luci-theme-zora"
 
 [ -d "$SRC" ] || { echo "error: root/ directory missing next to this script"; exit 1; }
+[ "$(id -u)" = "0" ] || { echo "error: must run as root"; exit 1; }
 
-# Accept both the release bundle layout (view inside root/) and the repo layout
-# (view under ./htdocs).
-if [ ! -f "$SRC/www/luci-static/resources/view/languard.js" ]; then
-	if [ -f "$HERE/htdocs/luci-static/resources/view/languard.js" ]; then
-		mkdir -p "$SRC/www/luci-static/resources/view"
-		cp "$HERE/htdocs/luci-static/resources/view/languard.js" \
-		   "$SRC/www/luci-static/resources/view/"
+echo "==> installing zora-core files"
+(cd "$SRC" && tar -cf - .) | (cd / && tar -xf -)
+
+if [ -d "$THEME" ]; then
+	echo "==> installing luci-theme-zora files"
+	if [ -d "$THEME/root" ]; then
+		(cd "$THEME/root" && tar -cf - .) | (cd / && tar -xf -)
+	fi
+	if [ -d "$THEME/htdocs" ]; then
+		mkdir -p /www
+		(cd "$THEME/htdocs" && tar -cf - .) | (cd /www && tar -xf -)
+	fi
+	if [ -d "$THEME/ucode" ]; then
+		mkdir -p /usr/share/ucode/luci
+		(cd "$THEME/ucode" && tar -cf - .) | (cd /usr/share/ucode/luci && tar -xf -)
 	fi
 fi
 
-[ "$(id -u)" = "0" ] || { echo "error: must run as root"; exit 1; }
-
-echo "==> installing files"
-# copy the payload over /
-(cd "$SRC" && tar -cf - .) | (cd / && tar -xf -)
-
 echo "==> fixing permissions"
-chmod 755 /usr/libexec/rpcd/luci.languard
-chmod 755 /usr/sbin/languard-watch
-chmod 755 /etc/init.d/languard
-chmod 644 /www/luci-static/resources/view/languard.js
-chmod 644 /usr/share/luci/menu.d/luci-app-languard.json
-chmod 644 /usr/share/rpcd/acl.d/luci-app-languard.json
+chmod 755 /usr/libexec/rpcd/zora.core
+chmod 755 /usr/libexec/zora-realip
+chmod 755 /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect
+chmod 755 /www/cgi-bin/zora-upload
+chmod 755 /etc/init.d/zora-watch
+chmod 755 /usr/lib/lua/zora
+chmod 644 /usr/lib/lua/zora/*.lua
+chmod 644 /usr/share/rpcd/acl.d/zora-core.json
+chmod 644 /etc/zora/autodirect-priority.txt 2>/dev/null || true
+
+if [ -d "$THEME" ]; then
+	for d in /www/luci-static /www/luci-static/resources /www/luci-static/resources/view \
+		/usr/share/ucode/luci /usr/share/ucode/luci/template /usr/share/ucode/luci/template/themes; do
+		[ -d "$d" ] && chmod 755 "$d" 2>/dev/null || true
+	done
+	for d in /www/luci-static/zora /www/luci-static/resources/zora /www/luci-static/resources/view/zora \
+		/usr/share/ucode/luci/template/themes/zora; do
+		if [ -d "$d" ]; then
+			find "$d" -type d -exec chmod 755 {} + 2>/dev/null || true
+			find "$d" -type f -exec chmod 644 {} + 2>/dev/null || true
+		fi
+	done
+	chmod 644 /www/luci-static/resources/menu-zora.js 2>/dev/null || true
+	chmod 644 /usr/share/luci/menu.d/luci-theme-zora.json 2>/dev/null || true
+	chmod 644 /usr/share/rpcd/acl.d/luci-theme-zora.json 2>/dev/null || true
+fi
 
 echo "==> preparing state directory"
-mkdir -p /etc/languard /etc/nftables.d
-[ -s /etc/languard/blocked_ips.json ] || echo '{}' > /etc/languard/blocked_ips.json
-[ -s /etc/languard/blocked.json ]     || echo '{}' > /etc/languard/blocked.json
-[ -s /etc/languard/names.json ]       || echo '{}' > /etc/languard/names.json
-chmod 600 /etc/languard/*.json 2>/dev/null || true
+mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
+[ -s /etc/zora/blocked_ips.json ] || echo '{}' > /etc/zora/blocked_ips.json
+[ -s /etc/zora/blocked.json ]     || echo '{}' > /etc/zora/blocked.json
+[ -s /etc/zora/names.json ]       || echo '{}' > /etc/zora/names.json
+chmod 600 /etc/zora/*.json 2>/dev/null || true
+
+echo "==> patching LuCI real-IP logger"
+if lua /usr/libexec/zora-realip >/dev/null 2>&1; then
+	/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+fi
 
 echo "==> registering rpcd plugin"
 /etc/init.d/rpcd restart >/dev/null 2>&1 || true
@@ -51,18 +77,15 @@ if [ "$1" = "--no-start" ]; then
 fi
 
 echo "==> enabling service"
-/etc/init.d/languard enable >/dev/null 2>&1 || true
-/etc/init.d/languard restart >/dev/null 2>&1 || true
-
-echo "==> reloading firewall"
-fw4 reload >/dev/null 2>&1 || /etc/init.d/firewall reload >/dev/null 2>&1 || true
+/etc/init.d/zora-watch enable >/dev/null 2>&1 || true
+/etc/init.d/zora-watch restart >/dev/null 2>&1 || true
 
 sleep 1
-if ubus -S call luci.languard status >/dev/null 2>&1; then
-	echo "==> OK: plugin is answering on ubus"
+if ubus -S call zora.core status >/dev/null 2>&1; then
+	echo "==> OK: zora.core is answering on ubus"
 else
 	echo "==> WARN: ubus did not answer yet, check /etc/init.d/rpcd restart"
 fi
 
 echo
-echo "Installed. Open LuCI -> Network -> Access Control."
+echo "Installed Zora."

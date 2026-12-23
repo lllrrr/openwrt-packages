@@ -1,0 +1,612 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-meshassistant\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Address of the RADIUS server used for WPA2-EAP clients."
+msgstr ""
+
+msgid "Advanced Settings"
+msgstr ""
+
+msgid "AP Mode"
+msgstr ""
+
+msgid "Auto"
+msgstr ""
+
+msgid "Backhaul"
+msgstr ""
+
+msgid "Backhaul Status"
+msgstr ""
+
+msgid "Bad RSSI Threshold"
+msgstr ""
+
+msgid "Band"
+msgstr ""
+
+msgid "Band plan of this radio (read-only)."
+msgstr ""
+
+msgid "Basic Setup"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Channel"
+msgstr ""
+
+msgid "Channel %s (%s MHz)"
+msgstr ""
+
+msgid "Channel %s (%s MHz, DFS)"
+msgstr ""
+
+msgid "Channel Utilization"
+msgstr ""
+
+msgid "Channel Width"
+msgstr ""
+
+msgid "Channel bandwidth / channel bonding. Leave at “Keep current” to keep the radio width."
+msgstr ""
+
+msgid "Channel planning / frequency assignment. Leave at “Keep current” to keep the radio channel."
+msgstr ""
+
+msgid "Choose if the node uses DHCP or a Static IP"
+msgstr ""
+
+msgid "Choose whether this device is a Server, Client, or Node in the mesh network."
+msgstr ""
+
+msgid "Clear Log"
+msgstr ""
+
+msgid "Client"
+msgstr ""
+
+msgid "Combine two selected radios into one Wi-Fi 7 Multi-Link Operation (MLO) access point. The radios are switched to EHT mode. MLO requires exactly two radios."
+msgstr ""
+
+msgid "DAWN keeps restarting (respawn count: %d), so client steering is interrupted. Check the system log."
+msgstr ""
+
+msgid "DHCP"
+msgstr ""
+
+msgid "DNS Server"
+msgstr ""
+
+msgid "The DNS server for this node. In DHCP mode it replaces the DNS servers advertised by the DHCP server; leave it empty to use them."
+msgstr ""
+
+msgid "Mesh Assistant"
+msgstr ""
+
+msgid "Enable Dumb AP Mode"
+msgstr ""
+
+msgid "Enable Mesh Networking"
+msgstr ""
+
+msgid "Enable MLO"
+msgstr ""
+
+msgid "Enable this switch to require a password to join your Mesh Network."
+msgstr ""
+
+msgid "Encryption Type"
+msgstr ""
+
+msgid "Encryption used by the WiFi access points. The mesh backhaul always uses WPA3-SAE and is not affected by this setting. A 6 GHz radio supports WPA3 only, so the selected mode is mapped automatically to its WPA3 equivalent; modes the installed wpad build cannot provide are hidden."
+msgstr ""
+
+msgid "Ensure that the SSID is the same across all the servers/nodes in your mesh network."
+msgstr ""
+
+msgid "Enter a mesh network SSID."
+msgstr ""
+
+msgid "Enter a static IPv4 address."
+msgstr ""
+
+msgid "Enter a valid IPv4 netmask, for example 255.255.255.0."
+msgstr ""
+
+msgid "Failed to apply mesh settings: %s"
+msgstr ""
+
+msgid "Failed to clear the log: %s"
+msgstr ""
+
+msgid "Failed to refresh the log: %s"
+msgstr ""
+
+msgid "Frequency"
+msgstr ""
+
+msgid "Good RSSI Threshold"
+msgstr ""
+
+msgid "DAWN scores a connection as good at or above this signal level."
+msgstr ""
+
+msgid "IP Address"
+msgstr ""
+
+msgid "IPv4 netmask"
+msgstr ""
+
+msgid "IP Mode"
+msgstr ""
+
+msgid "In Use"
+msgstr ""
+
+msgid "Interface"
+msgstr ""
+
+msgid "Client Roaming (802.11k/v)"
+msgstr ""
+
+msgid "Let DAWN steer clients to the strongest access point. Requires a full wpad build; wpad-basic lacks 802.11v, so roaming stays off."
+msgstr ""
+
+msgid "Fast Roaming (802.11r)"
+msgstr ""
+
+msgid "Let clients move between access points without re-authenticating. Uses the Mobility Domain below."
+msgstr ""
+
+msgid "Client roaming is on, but this wpad build lacks 802.11v. Install a full wpad build or turn roaming off."
+msgstr ""
+
+msgid "Client roaming is on, but DAWN is not installed, so clients are not steered."
+msgstr ""
+
+msgid "Client roaming is on, but the DAWN service is not running, so clients are not steered."
+msgstr ""
+
+msgid "This device supports 802.11k/v; client roaming can be enabled in Advanced Settings."
+msgstr ""
+
+msgid "Keep current (%s)"
+msgstr ""
+
+msgid "Keep this enabled when the Mesh server is the only gateway and should provide DHCP and IPv6 RA for the LAN. Disable it when another router on the LAN already provides DHCP: the server then keeps the gateway and DNS role but stops its own DHCP/RA server."
+msgstr ""
+
+msgid "Below this signal level DAWN treats the connection as poor and may ask the client to move to another access point."
+msgstr ""
+
+msgid "Link Rate"
+msgstr ""
+
+msgid "Load"
+msgstr ""
+
+msgid "Local Host"
+msgstr ""
+
+msgid "MLO requires exactly two radios."
+msgstr ""
+
+msgid "Make sure the “Server” and the “Node” or “Client” use the same settings."
+msgstr ""
+
+msgid "Maximum Transmit Power"
+msgstr ""
+
+msgid "Mesh Gateway IP Address"
+msgstr ""
+
+msgid "Mesh Mode"
+msgstr ""
+
+msgid "Mesh Network SSID"
+msgstr ""
+
+msgid "Mesh Password"
+msgstr ""
+
+msgid "Mesh Radio"
+msgstr ""
+
+msgid "Mesh Settings"
+msgstr ""
+
+msgid "Mesh Status"
+msgstr ""
+
+msgid "Mesh settings are being applied in the background."
+msgstr ""
+
+msgid "Mobility Domain"
+msgstr ""
+
+msgid "No log entries."
+msgstr ""
+
+msgid "No neighbor nodes found."
+msgstr ""
+
+msgid "No wireless radio is available, so the mesh settings cannot be applied."
+msgstr ""
+
+msgid "No wireless radio was detected on this device. The mesh network cannot be configured or applied without at least one wireless radio interface."
+msgstr ""
+
+msgid "Node"
+msgstr ""
+
+msgid "Node Hostname"
+msgstr ""
+
+msgid "Node MAC"
+msgstr ""
+
+msgid "None (wireless backhaul only)"
+msgstr ""
+
+msgid "Number of Active Nodes: %d"
+msgstr ""
+
+msgid "Password Protection"
+msgstr ""
+
+msgid "Protects the WiFi network and the encrypted mesh backhaul. With WPA2-EAP it still protects the mesh backhaul."
+msgstr ""
+
+msgid "RADIUS Authentication Port"
+msgstr ""
+
+msgid "RADIUS Authentication Secret"
+msgstr ""
+
+msgid "RADIUS Authentication Server"
+msgstr ""
+
+msgid "PHY Mode"
+msgstr ""
+
+msgid "PHY layer protocol mode. Leave at “Keep current” to keep the radio mode."
+msgstr ""
+
+msgid "Regular AP Radio"
+msgstr ""
+
+msgid "Reapply meshassistant Settings"
+msgstr ""
+
+msgid "Refresh Log"
+msgstr ""
+
+msgid "Regulatory domain (ISO/IEC 3166 alpha-2). Leave at “Keep current” to keep the current country code."
+msgstr ""
+
+msgid "Remote Hosts"
+msgstr ""
+
+msgid "Run Log"
+msgstr ""
+
+msgid "Select at least one radio."
+msgstr ""
+
+msgid "Select one or more radios (2.4 GHz, 5 GHz and 6 GHz) for the regular WiFi access point. The SSID for each radio can be configured below."
+msgstr ""
+
+msgid "Select one radio interface for mesh backhaul traffic."
+msgstr ""
+
+msgid "Select the Ethernet port cabled to another Mesh device. The port is dedicated to wired backhaul and removed from the LAN bridge. Wired is used while the cable is connected; the Mesh radio is used when it is not. Choose None for wireless-only backhaul."
+msgstr ""
+
+msgid "Server"
+msgstr ""
+
+msgid "Server Provides DHCP"
+msgstr ""
+
+msgid "Shared secret of the RADIUS server. It must match the value configured on the server."
+msgstr ""
+
+msgid "Signal Strength"
+msgstr ""
+
+msgid "Same SSID"
+msgstr ""
+
+msgid "Spectrum Settings"
+msgstr ""
+
+msgid "Separate SSIDs"
+msgstr ""
+
+msgid "SSID Mode"
+msgstr ""
+
+msgid "SSID for %s"
+msgstr ""
+
+msgid "SSID for the regular WiFi network. This SSID is also used by the MLO access point and by radios without their own SSID."
+msgstr ""
+
+msgid "SSID used by this radio when separate SSIDs are enabled. Leave empty to use the shared SSID."
+msgstr ""
+
+msgid "Choose whether the selected radios share one SSID or use a separate SSID per radio. Separate SSIDs disable seamless 802.11r roaming between the radios."
+msgstr ""
+
+msgid "Standby"
+msgstr ""
+
+msgid "Static"
+msgstr ""
+
+msgid "Static IP Address"
+msgstr ""
+
+msgid "The selected PHY mode does not support this channel width."
+msgstr ""
+
+msgid "Continue?"
+msgstr ""
+
+msgid "Country Code"
+msgstr ""
+
+msgid "driver default"
+msgstr ""
+
+msgid "This radio interface reports no frequency band, so no spectrum settings are available."
+msgstr ""
+
+msgid "Toggle this switch to activate or deactivate the Mesh Network on this device according to the settings specified in this configuration."
+msgstr ""
+
+msgid "Transmit power / EIRP in dBm. Leave empty to keep the current transmit power."
+msgstr ""
+
+msgid "Unable to read mesh status."
+msgstr ""
+
+msgid "Use this button to apply/reapply meshassistant configuration after you Save & Apply. The AP Mode address is applied here; if the address or the route is not applied correctly, the previous LAN settings are restored automatically."
+msgstr ""
+
+msgid "WARNING: THIS WILL CHANGE THE IP ADDRESS OF THIS NODE, YOU WILL LOSE ACCESS TO THIS UI"
+msgstr ""
+
+msgid "WiFi Network SSID"
+msgstr ""
+
+msgid "Wired"
+msgstr ""
+
+msgid "Wired Backhaul Port"
+msgstr ""
+
+msgid "Wireless"
+msgstr ""
+
+msgid "A backup of the current configuration is created before restoring."
+msgstr ""
+
+msgid "All backups will be deleted. This cannot be undone."
+msgstr ""
+
+msgid "Backup Management"
+msgstr ""
+
+msgid "Backups are stored in %s."
+msgstr ""
+
+msgid "Clear All"
+msgstr ""
+
+msgid "Clear Backups"
+msgstr ""
+
+msgid "Create Backup"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Delete Backup"
+msgstr ""
+
+msgid "Deleting a backup cannot be undone."
+msgstr ""
+
+msgid "Failed to clear the backups: %s"
+msgstr ""
+
+msgid "Failed to create the automatic backup: %s"
+msgstr ""
+
+msgid "Failed to create the backup: %s"
+msgstr ""
+
+msgid "Failed to delete the backup: %s"
+msgstr ""
+
+msgid "Failed to read the backups: %s"
+msgstr ""
+
+msgid "Failed to restore the backup: %s"
+msgstr ""
+
+msgid "Loading backups..."
+msgstr ""
+
+msgid "No backups found."
+msgstr ""
+
+msgid "Restore"
+msgstr ""
+
+msgid "Restore Backup"
+msgstr ""
+
+msgid "Restoring a backup overwrites the current network, wireless, DHCP, firewall, system and Mesh Assistant configuration. The connection may drop and the management address may change."
+msgstr ""
+
+msgid "The backup command failed."
+msgstr ""
+
+msgid "The backup is being restored in the background. The connection may drop."
+msgstr ""
+
+msgid "The backup list could not be read."
+msgstr ""
+
+msgid "The clear command failed."
+msgstr ""
+
+msgid "The delete command failed."
+msgstr ""
+
+msgid "The restore command failed."
+msgstr ""
+
+msgid "Connected Devices"
+msgstr ""
+
+msgid "Hostname"
+msgstr ""
+
+msgid "MAC Address"
+msgstr ""
+
+msgid "IPv4 Address"
+msgstr ""
+
+msgid "Number of Connected Devices: %d"
+msgstr ""
+
+msgid "Unable to read the connected devices."
+msgstr ""
+
+msgid "No connected devices found."
+msgstr ""
+
+msgid "Updated at %s"
+msgstr ""
+
+msgid "Mesh networking is disabled on this device."
+msgstr ""
+
+msgid "The last refresh failed; showing the status from %s."
+msgstr ""
+
+msgid "Roaming Activity"
+msgstr ""
+
+msgid "Cumulative 802.11k/v transition counters since hostapd started."
+msgstr ""
+
+msgid "Neighbor Reports"
+msgstr ""
+
+msgid "Steering Requests"
+msgstr ""
+
+msgid "Steering Responses"
+msgstr ""
+
+msgid "Suggested channel for this node: %s (%s MHz)."
+msgstr ""
+
+msgid "Good RSSI Threshold (%s)"
+msgstr ""
+
+msgid "Bad RSSI Threshold (%s)"
+msgstr ""
+
+msgid "Leave empty to use the shared threshold above."
+msgstr ""
+
+msgid "DHCP DNS Server"
+msgstr ""
+
+msgid "The DNS server that DHCP clients receive as DHCP option 6. Leave it empty to let dnsmasq advertise this router."
+msgstr ""
+
+msgid "This node has no DHCP lease on its LAN interface. Check the uplink cable or the DHCP service on the server."
+msgstr ""
+
+msgid "Custom Signal Score Steps"
+msgstr ""
+
+msgid "DAWN scores a signal above the Good RSSI Threshold 15 points and one below the Bad threshold minus 15 points. Enable this to change that step."
+msgstr ""
+
+msgid "Points added above the Good threshold and subtracted below the Bad one. A step at or below the roaming score margin has no effect, so choose 11-100."
+msgstr ""
+
+msgid "Signal Score Step"
+msgstr ""
+
+msgid "Stay Connected on Weak Signal"
+msgstr ""
+
+msgid "When every access point reports a signal below the Bad RSSI Threshold, keep the client on its current access point instead of asking it to move to another AP with an equally poor signal."
+msgstr ""
+
+msgid "Custom Per-Band Thresholds"
+msgstr ""
+
+msgid "Show a Good and Bad threshold for every band. When unchecked, all bands use the shared thresholds above."
+msgstr ""
+
+msgid "Fast Roaming Mode"
+msgstr ""
+
+msgid "Choose how the fast transition is negotiated. Over the air sends it to the new access point; over the DS passes it through the old one, which some clients handle better."
+msgstr ""
+
+msgid "Over the air"
+msgstr ""
+
+msgid "Over the DS"
+msgstr ""
+
+msgid "Roaming Diagnostics"
+msgstr ""
+
+msgid "Client roaming state on this device."
+msgstr ""
+
+msgid "Item"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "On"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "Unsupported"
+msgstr ""
+
+msgid "Not installed"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Running (%d restarts)"
+msgstr ""

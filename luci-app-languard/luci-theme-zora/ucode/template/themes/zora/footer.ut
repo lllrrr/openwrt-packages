@@ -1,0 +1,25 @@
+		{% if (!blank_page): %}
+			</div>
+
+			<footer class="zora-footer">
+				<span class="zora-footer-meta">
+					Zora v0.9.1 ·
+					<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">
+						{{ entityencode(version.luciname ?? '', true) }} ({{ entityencode(version.luciversion ?? '', true) }})</a>
+					/
+					<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">
+						{{ entityencode(version.distname ?? '', true) }} {{ entityencode(version.distversion ?? '', true) }} ({{ entityencode(version.distrevision ?? '', true) }})</a>
+					{% if (lua_active): %}
+						/ {{ _('Lua compatibility mode active') }}
+					{% endif %}
+				</span>
+				<ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul>
+			</footer>
+		</div>
+
+		<div id="zora-dock-root"></div>
+		<div id="zora-overlays-root"></div>
+		<script>L.require('menu-zora')</script>
+		{% endif %}
+	</body>
+</html>

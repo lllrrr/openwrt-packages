@@ -30,6 +30,35 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.3.14] - 2026-12-23
+
+### Fixed
+
+- Warm keeper health chips now actually render green when passing and red when
+  failing. The neutral `.health-chip` base rule (grey text and border) was
+  declared after the `.health-chip-ok` / `.health-chip-fail` variants with equal
+  specificity, overriding both colours and making every check appear grey. The
+  base rule now precedes the variants and the pass/fail rules use a compound
+  class selector; added static and computed-style regression assertions.
+
+## [0.3.13] - 2026-12-23
+
+### Changed
+
+- Warm keeper health gate now includes a fourth end-to-end upstream business
+  probe alongside local/TCP/UDP. Before each probe, cached entries for the two
+  stable foreign probe domains (`time.apple.com`, `mtalk.google.com`) are
+  cleared through the core API so the query must traverse
+  `seq_main -> cache_* -> forward_abroad` and return an answer within 3s
+  (aligned with the configured upstream timeout). This closes the boot gap
+  where plain UDP/53 and curl checks passed while DoH/DoT had not yet finished
+  its TLS handshake, which could still produce 3s forward timeouts right after
+  boot. Probe domains are excluded from heat accounting, and `health.detail` /
+  `warm_keeper_status` expose `upstream=0/1` (`health_upstream`).
+- Warm keeper status UI shows the fourth `Upstream` health chip; passing chips
+  are now explicitly green (`--ox-good`) and failing chips red (`--ox-alert`),
+  with a dedicated reason line when only the upstream probe fails.
+
 ## [0.3.12] - 2026-12-23
 
 ### Fixed

@@ -1745,6 +1745,20 @@ grep -qF 'function warmHealthReason' "$PW_JS" || \
 	{ echo "prewarm: health reason helper missing" >&2; exit 1; }
 grep -qF 'function healthChip' "$PW_JS" || \
 	{ echo "prewarm: per-probe health chip missing" >&2; exit 1; }
+grep -qF "healthChip('Upstream', upstreamOk)" "$PW_JS" || \
+	{ echo "prewarm: upstream health chip missing" >&2; exit 1; }
+grep -qF '.oxidns-ui .health-chip.health-chip-ok{' htdocs/luci-static/resources/view/oxidns/styles.js || \
+	{ echo "prewarm: health pass chip must use higher-specificity green rule" >&2; exit 1; }
+grep -qF '.oxidns-ui .health-chip.health-chip-fail{' htdocs/luci-static/resources/view/oxidns/styles.js || \
+	{ echo "prewarm: health fail chip must use higher-specificity red rule" >&2; exit 1; }
+python3 - <<'PY' || { echo "prewarm: neutral health-chip base rule must precede green/red variants" >&2; exit 1; }
+s = open('htdocs/luci-static/resources/view/oxidns/styles.js').read()
+base = s.index('.oxidns-ui .health-chip{')
+ok = s.index('.oxidns-ui .health-chip.health-chip-ok{')
+fail = s.index('.oxidns-ui .health-chip.health-chip-fail{')
+assert base < ok and base < fail
+assert 'var(--ox-good)' in s[ok:ok+160] and 'var(--ox-alert)' in s[fail:fail+160]
+PY
 if grep -qF 'localOk ? '\''local'\'' : '\''-'\''' "$PW_JS"; then
 	echo "prewarm: health checks must show pass/fail chips, not dash placeholders" >&2; exit 1
 fi
@@ -1773,6 +1787,40 @@ wk_health() {
 	{ echo "warm keeper health: any failed probe must reset the counter" >&2; exit 1; }
 [ "$(wk_health '1 1 1')" = 'READY/1' ] || \
 	{ echo "warm keeper health: recovery after a failed probe must be READY/1" >&2; exit 1; }
+# End-to-end upstream business probe: two stable foreign domains, cache clear
+# before each dig, 3s timeout aligned with forward_abroad, and heat exclusion.
+for pat in 'time.apple.com mtalk.google.com' 'HEALTH_PROBE_TIMEOUT:-3' \
+	'api_clear_probe_cache()' 'health_probe_upstream()' \
+	'[ "$upstream_ok" = 1 ] && all_ok=1' 'upstream=$upstream_ok' \
+	'printf '\''%s\n'\'' $HEALTH_PROBE_QNAMES'; do
+	grep -Fq -- "$pat" "$WK" || \
+		{ echo "warm keeper: end-to-end upstream probe missing: $pat" >&2; exit 1; }
+done
+[ "$(wk_health '1 1 1 0' 1)" = 'CHECKING/0' ] || \
+	{ echo "warm keeper health: upstream probe failure must hold boot warming" >&2; exit 1; }
+[ "$(wk_health '1 1 1 1')" = 'READY/1' ] || \
+	{ echo "warm keeper health: four full probes must be READY/1" >&2; exit 1; }
+grep -q 'upstream=1 passes=1' "$WK_HS/health.detail" || \
+	{ echo "warm keeper health: health.detail must expose upstream=1" >&2; exit 1; }
+WK_PR=$(mktemp "${TMPDIR:-/tmp}/wk-probe.XXXXXX") || exit 1
+WK_STATE_DIR="$WK_HS" BOOTSTRAPPING=0 WK_DIG_LOG="$WK_HS/dig.log" \
+	WK_HEALTH_TCP_URLS="" WK_HEALTH_UDP_TARGETS="" \
+	WK_HEALTH_PROBE_LOG="$WK_PR" WK_HEALTH_PROBE_RC=0 \
+	sh "$WK" --health >/dev/null 2>&1 || \
+	{ echo "warm keeper health: business probe hook should pass" >&2; exit 1; }
+[ "$(grep -c '^clear	' "$WK_PR")" = 2 ] && [ "$(grep -c '^dig	' "$WK_PR")" = 2 ] || \
+	{ echo "warm keeper health: both probe domains must clear cache then dig" >&2; exit 1; }
+WK_PR2=$(mktemp "${TMPDIR:-/tmp}/wk-probe-fail.XXXXXX") || exit 1
+WK_STATE_DIR="$WK_HS" BOOTSTRAPPING=0 WK_DIG_LOG="$WK_HS/dig.log" \
+	WK_HEALTH_TCP_URLS="" WK_HEALTH_UDP_TARGETS="" \
+	WK_HEALTH_PROBE_LOG="$WK_PR2" WK_HEALTH_PROBE_RC=1 \
+	sh "$WK" --health >/dev/null 2>&1 && \
+	{ echo "warm keeper health: business probe failure must not be READY" >&2; exit 1; }
+[ "$(cat "$WK_HS/health.state" 2>/dev/null)" = 'DEGRADED' ] || \
+	{ echo "warm keeper health: upstream probe failure must report DEGRADED" >&2; exit 1; }
+grep -q 'upstream=0 passes=0' "$WK_HS/health.detail" || \
+	{ echo "warm keeper health: health.detail must expose upstream=0" >&2; exit 1; }
+rm -f "$WK_PR" "$WK_PR2"
 rm -rf "$WK_HS"
 if grep -q 'gate_dae_running' root/usr/libexec/oxidns-prewarm; then
 	echo "phase 1: DAE process readiness gate must be removed" >&2; exit 1
@@ -1891,7 +1939,7 @@ rm -rf "$WK_I"
 # on-disk state, and must degrade to a zero/DOWN snapshot on a fresh install.
 WK_S=$(mktemp -d "${TMPDIR:-/tmp}/wk-status.XXXXXX") || exit 1
 printf 'READY\n' > "$WK_S/health.state"
-printf 'local=1 tcp=1 udp=1 passes=2 boot=0\n' > "$WK_S/health.detail"
+printf 'local=1 tcp=1 udp=1 upstream=1 passes=2 boot=0\n' > "$WK_S/health.detail"
 printf '2026-12-17\t2\t1\tCOMPLETE\n' > "$WK_S/expiry.state"
 printf 'github.com\nchatgpt.com\n' > "$WK_S/promoted.txt"
 printf 'github.com\n' > "$WK_S/active.txt"
@@ -1899,7 +1947,7 @@ printf 'chatgpt.com\t10\t3\t1\t4\t2026-12-17\n' > "$WK_S/heat.tsv"
 printf '{"ok":42,"total":45,"health":"READY","active":1,"preflush":3,"preflush_planned":5,"stage":"warm","reason":"","ts":1797487200}\n' > "$WK_S/metrics.json"
 WK_S_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_S" \
 	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"
-printf '%s' "$WK_S_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["enabled"]==1 and d["health"]=="READY" and d["health_local"]==1 and d["health_tcp"]==1 and d["health_udp"]==1 and d["health_passes"]==2 and d["health_booting"]==0 and d["last_expiry_date"]=="2026-12-17" and d["last_expiry_dropped"]==2 and d["last_expiry_state"]=="COMPLETE" and d["last_preflush"]==3 and d["last_preflush_planned"]==5 and d["active"]==1 and d["promoted"]==2 and d["last_warm_ok"]==42 and d["last_stage"]=="warm" and d["last_reason"]=="" and d["promoted_domains"][0]=="github.com" and d["top_heat"][0]["name"]=="chatgpt.com"' || \
+printf '%s' "$WK_S_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["enabled"]==1 and d["health"]=="READY" and d["health_local"]==1 and d["health_tcp"]==1 and d["health_udp"]==1 and d["health_upstream"]==1 and d["health_passes"]==2 and d["health_booting"]==0 and d["last_expiry_date"]=="2026-12-17" and d["last_expiry_dropped"]==2 and d["last_expiry_state"]=="COMPLETE" and d["last_preflush"]==3 and d["last_preflush_planned"]==5 and d["active"]==1 and d["promoted"]==2 and d["last_warm_ok"]==42 and d["last_stage"]=="warm" and d["last_reason"]=="" and d["promoted_domains"][0]=="github.com" and d["top_heat"][0]["name"]=="chatgpt.com"' || \
 	{ echo "warm keeper status: unexpected snapshot: $WK_S_JSON" >&2; exit 1; }
 # promoted count must use the same validation as promoted_domains so a
 # malformed promoted.txt can never report "48 promoted / none shown".
@@ -1921,10 +1969,10 @@ WK_E_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_EMPTY" \
 printf '%s' "$WK_E_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["health"]=="DOWN" and d["health_booting"]==0 and d["active"]==0 and d["promoted_domains"]==[]' || \
 	{ echo "warm keeper status: fresh install should be DOWN/zero: $WK_E_JSON" >&2; exit 1; }
 printf 'CHECKING\n' > "$WK_EMPTY/health.state"
-printf 'local=1 tcp=1 udp=0 passes=0 boot=1\n' > "$WK_EMPTY/health.detail"
+printf 'local=1 tcp=1 udp=0 upstream=0 passes=0 boot=1\n' > "$WK_EMPTY/health.detail"
 WK_C_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_EMPTY" \
 	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"
-printf '%s' "$WK_C_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["health"]=="CHECKING" and d["health_local"]==1 and d["health_tcp"]==1 and d["health_udp"]==0 and d["health_booting"]==1' || \
+printf '%s' "$WK_C_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["health"]=="CHECKING" and d["health_local"]==1 and d["health_tcp"]==1 and d["health_udp"]==0 and d["health_upstream"]==0 and d["health_booting"]==1' || \
 	{ echo "warm keeper status: boot probing should be CHECKING/booting: $WK_C_JSON" >&2; exit 1; }
 # Boot single-flight busy must retry shortly, not sleep INTERVAL; the boot
 # fixed-list one-shot pass must only be consumed by a completed cycle, and

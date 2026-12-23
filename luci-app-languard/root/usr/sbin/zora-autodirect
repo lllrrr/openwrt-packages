@@ -1,0 +1,788 @@
+#!/bin/sh
+# zora-autodirect — nightly direct-reachability patrol for honk "Final".
+#
+# Config : /etc/zora/autodirect.json
+# State  : /etc/zora/autodirect_state.json
+# Log    : /etc/zora/autodirect.log    (rotated at 512 KB)
+# Secret : /etc/zora/honk_secret.txt
+#
+# Cron:
+#   0 2 * * * /usr/sbin/zora-autodirect run
+#
+# Usage: zora-autodirect [run|status|dry|migrate]
+
+renice -n 19 $$ >/dev/null 2>&1 || true
+echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
+
+CFG=/etc/zora/autodirect.json
+STATE=/etc/zora/autodirect_state.json
+LOG=/etc/zora/autodirect.log
+FINAL_SEEN=/etc/zora/final_seen.json
+SECRET_FILE=/etc/zora/honk_secret.txt
+PRI_FILE=/etc/zora/autodirect-priority.txt
+API=http://127.0.0.1:9527
+GROUP=AutoDirect
+LOCK=/var/run/zora-autodirect.lock
+
+# defaults (overridable from $CFG)
+MAX_NEW=40
+RETEST_MAX=10
+RETRY_DAYS=7
+TLS_MAX=5
+PROBE_TIMEOUT=12
+SRC_ID=""
+
+WORK=$(mktemp -d /tmp/zora-autodirect.XXXXXX) || exit 1
+LOCK_HELD=0
+cleanup() {
+	rm -rf "$WORK"
+	if [ "$LOCK_HELD" = "1" ]; then
+		rm -f "$LOCK/pid" 2>/dev/null
+		rmdir "$LOCK" 2>/dev/null || true
+	fi
+}
+trap cleanup EXIT INT TERM
+
+acquire_lock() {
+	if mkdir "$LOCK" 2>/dev/null; then
+		echo "$$" > "$LOCK/pid"
+		LOCK_HELD=1
+		return 0
+	fi
+	local old
+	old=$(cat "$LOCK/pid" 2>/dev/null)
+	if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+		return 1
+	fi
+	rm -rf "$LOCK" 2>/dev/null
+	if mkdir "$LOCK" 2>/dev/null; then
+		echo "$$" > "$LOCK/pid"
+		LOCK_HELD=1
+		return 0
+	fi
+	return 1
+}
+
+ts() { date '+%Y-%m-%d %H:%M:%S'; }
+
+log() {
+	if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 524288 ]; then
+		tail -c 262144 "$LOG" > "$LOG.tmp.$$" 2>/dev/null && mv "$LOG.tmp.$$" "$LOG"
+	fi
+	echo "[$(ts)] $*" >> "$LOG"
+	echo "[$(ts)] $*"
+}
+
+cfg_get() {
+	local v
+	v=$(sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p" "$CFG" 2>/dev/null | head -1)
+	[ -n "$v" ] && { echo "$v"; return; }
+	v=$(sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$CFG" 2>/dev/null | head -1)
+	[ -n "$v" ] && { echo "$v"; return; }
+	echo "$2"
+}
+
+load_cfg() {
+	[ -f "$CFG" ] || {
+		mkdir -p /etc/zora
+		cat > "$CFG" <<'EOF'
+{"enabled":true,"max_new":40,"retest_max":10,"retry_days":7,"tls_max":5,"probe_timeout":12,"exclude":["sffyn.com"]}
+EOF
+	}
+	MAX_NEW=$(cfg_get max_new "$MAX_NEW")
+	RETEST_MAX=$(cfg_get retest_max "$RETEST_MAX")
+	RETRY_DAYS=$(cfg_get retry_days "$RETRY_DAYS")
+	TLS_MAX=$(cfg_get tls_max "$TLS_MAX")
+	PROBE_TIMEOUT=$(cfg_get probe_timeout "$PROBE_TIMEOUT")
+	SRC_ID=$(cfg_get source_id "$SRC_ID")
+}
+
+enabled() {
+	[ -f "$CFG" ] || return 0
+	grep -Eq '"enabled"[[:space:]]*:[[:space:]]*false' "$CFG" && return 1
+	grep -Eq '"enabled"[[:space:]]*:[[:space:]]*"0"' "$CFG" && return 1
+	return 0
+}
+
+SECRET=""
+load_secret() {
+	[ -f "$SECRET_FILE" ] || return 1
+	SECRET=$(tr -d ' \t\r\n' < "$SECRET_FILE")
+	[ -n "$SECRET" ]
+}
+
+api() { curl -s --max-time 20 -H "Authorization: Bearer $SECRET" "$@"; }
+
+# ---- honk source handling -------------------------------------------------
+
+discover_source_id() {
+	local id
+	id=$(api "$API/api/v1/config" | jq -r '.sources[0].id // empty' 2>/dev/null)
+	[ -n "$id" ] || return 1
+	SRC_ID=$id
+}
+
+fetch_source() { # $1=output text file; sets ETAG
+	[ -n "$SRC_ID" ] || return 1
+	api -D "$WORK/h.txt" "$API/api/v1/config/sources/$SRC_ID" > "$WORK/src.json" || return 1
+	jq -e '.content != null and (.content | type == "string") and (.content | length > 0)' "$WORK/src.json" >/dev/null 2>&1 || return 1
+	jq -r '.content' "$WORK/src.json" > "$1" 2>/dev/null || return 1
+	ETAG=$(sed -n 's/^[Ee]tag:[[:space:]]*//p' "$WORK/h.txt" | tr -d '\r' | head -1)
+	[ -n "$ETAG" ] && [ -s "$1" ]
+}
+
+get_source() { # $1=output text file; sets ETAG and auto-discovers SRC_ID if unset or stale
+	if [ -n "$SRC_ID" ] && fetch_source "$1"; then
+		return 0
+	fi
+	local old_id=$SRC_ID
+	discover_source_id || return 1
+	[ -n "$old_id" ] && [ "$SRC_ID" != "$old_id" ] && log "INFO source_id $old_id unavailable, auto-discovered $SRC_ID"
+	fetch_source "$1"
+}
+
+put_source() { # $1=text file with the new full source. Validates first using read-time ETAG.
+	jq -n --rawfile c "$1" '{content:$c}' > "$WORK/body.json" || return 1
+	jq -n --arg id "$SRC_ID" --rawfile c "$1" '{mode:"full", sources:[{id:$id, content:$c}]}' > "$WORK/vbody.json" || return 1
+	local v
+	v=$(api -X POST -H 'Content-Type: application/json' --data @"$WORK/vbody.json" \
+		"$API/api/v1/config/validate" | jq -r '.valid // false' 2>/dev/null)
+	[ "$v" = "true" ] || { log "ERROR validate failed for new source, not applying"; return 1; }
+	[ -n "$ETAG" ] || { log "ERROR missing read-time ETAG"; return 1; }
+	local out op
+	out=$(api -D "$WORK/put_h.txt" -X PUT -H 'Content-Type: application/json' -H "If-Match: $ETAG" \
+		--data @"$WORK/body.json" "$API/api/v1/config/sources/$SRC_ID")
+	op=$(echo "$out" | jq -r '.operation_id // empty' 2>/dev/null)
+	[ -n "$op" ] || { log "ERROR PUT rejected (etag=$ETAG): $(echo "$out" | head -c 200)"; return 1; }
+	local new_etag
+	new_etag=$(sed -n 's/^[Ee]tag:[[:space:]]*//p' "$WORK/put_h.txt" | tr -d '\r' | head -1)
+	local i=0
+	while [ $i -lt 20 ]; do
+		local st
+		st=$(api "$API/api/v1/operations/$op")
+		if echo "$st" | jq -e '.finished_at != null' >/dev/null 2>&1; then
+			if echo "$st" | jq -e '.error == null' >/dev/null 2>&1; then
+				if [ -n "$new_etag" ]; then
+					ETAG=$new_etag
+				else
+					get_source "$WORK/etag-sync.txt" >/dev/null 2>&1 || true
+				fi
+				return 0
+			fi
+			log "ERROR reload operation failed: $(echo "$st" | head -c 200)"
+			return 1
+		fi
+		sleep 1; i=$((i + 1))
+	done
+	log "ERROR reload operation timed out"
+	return 1
+}
+
+restore_source() {
+	log "WARN restoring pre-run honk source"
+	get_source "$WORK/etag-before-restore.txt" >/dev/null 2>&1 || true
+	put_source "$WORK/src-orig.txt" >/dev/null 2>&1 \
+		&& log "WARN restore ok" || log "ERROR restore FAILED — check honk config manually"
+}
+
+# ---- selection guard ------------------------------------------------------
+
+refresh_groups() { api "$API/api/v1/groups" > "$WORK/groups.json"; }
+
+sel_name() {
+	local gid sel
+	gid=$(jq -r --arg n "$1" '.[] | select(.name==$n) | .id' "$WORK/groups.json" 2>/dev/null | head -1)
+	[ -n "$gid" ] || { echo ""; return; }
+	sel=$(jq -r --arg n "$1" '.[] | select(.name==$n) | .selection.tcp_member_id // empty' "$WORK/groups.json" 2>/dev/null | head -1)
+	[ -n "$sel" ] || { echo ""; return; }
+	api "$API/api/v1/groups/$gid" | jq -r --arg s "$sel" \
+		'.members[] | select(.id==$s) | .name' 2>/dev/null | head -1
+}
+
+guard_ok() {
+	refresh_groups || return 1
+	[ "$(sel_name fixed)" = "acck_tyo" ] || return 1
+	[ "$(sel_name AI)" = "fixed" ] || return 1
+	[ "$(sel_name Google)" = "fixed" ] || return 1
+	[ "$(sel_name Final)" = "auto" ] || return 1
+	[ "$(sel_name "$GROUP")" = "direct" ] || return 1
+	return 0
+}
+
+guard_or_abort() {
+	if ! guard_ok; then
+		log "ERROR selection guard failed at $1: fixed=$(sel_name fixed) AI=$(sel_name AI) Google=$(sel_name Google) Final=$(sel_name Final) $GROUP=$(sel_name "$GROUP")"
+		restore_source
+		exit 4
+	fi
+}
+
+# ---- managed block ---------------------------------------------------------
+
+block_members() {
+	awk '/# \[autodirect\]/{f=1; next} /# \[\/autodirect\]/{f=0} f' "$1" > "$2"
+}
+
+write_block() {
+	awk -v mf="$2" '
+		/# \[autodirect\]/{ print; while ((getline line < mf) > 0) print line; skip=1; next }
+		/# \[\/autodirect\]/{ skip=0; print; next }
+		!skip{ print }
+	' "$1" > "$3"
+}
+
+require_group() {
+	grep -q "^    $GROUP {" "$WORK/src-cur.txt" \
+		&& grep -q '# \[autodirect\]' "$WORK/src-cur.txt" \
+		&& grep -q '# \[/autodirect\]' "$WORK/src-cur.txt" \
+		&& return 0
+	log "ERROR $GROUP group or [autodirect]/[/autodirect] markers missing — run aborted"
+	return 1
+}
+
+# ---- state -----------------------------------------------------------------
+
+SNEW=""
+state_init() {
+	[ -f "$STATE" ] || echo '{"members":{},"rejected":{}}' > "$STATE"
+	jq -e . "$STATE" >/dev/null 2>&1 || echo '{"members":{},"rejected":{}}' > "$STATE"
+	SNEW=$WORK/state-new.json
+	cp "$STATE" "$SNEW"
+}
+
+state_set() {
+	jq "$@" "$SNEW" > "$WORK/state.json" 2>/dev/null && mv "$WORK/state.json" "$SNEW"
+}
+
+state_commit() { mv "$SNEW" "$STATE"; }
+
+now_epoch() { date +%s; }
+
+# ---- probing ---------------------------------------------------------------
+
+probe_once() { # $1=url -> "tls code"
+	local out
+	out=$(curl -o /dev/null -s --max-time "$PROBE_TIMEOUT" \
+		-w '%{time_appconnect} %{http_code}' "$1" 2>/dev/null)
+	[ -n "$out" ] || out="0 000"
+	echo "$out"
+}
+
+judge() {
+	[ "$2" != "000" ] && [ -n "$2" ] || return 1
+	awk -v t="$1" -v m="$TLS_MAX" 'BEGIN{ exit !(t > 0 && t <= m) }'
+}
+
+probe_candidate() {
+	local kind=$1 val=$2 rounds=${3:-2} hosts h round out tls code
+	case "$kind" in
+		suffix) hosts="www.$val $val" ;;
+		full)   hosts="$val" ;;
+		ip)
+			case "$val" in
+				*:*) hosts="[$val]" ;;
+				*)   hosts="$val" ;;
+			esac ;;
+		*)      return 1 ;;
+	esac
+	round=0
+	while [ $round -lt $rounds ]; do
+		for h in $hosts; do
+			out=$(probe_once "https://$h/")
+			tls=${out% *}; code=${out#* }
+			if judge "$tls" "$code"; then
+				P_HOST=$h; P_TLS=$tls; P_CODE=$code
+				return 0
+			fi
+			P_HOST=$h; P_TLS=$tls; P_CODE=$code
+		done
+		round=$((round + 1))
+		[ $round -lt $rounds ] && sleep 2
+	done
+	return 1
+}
+
+grade_of() {
+	awk -v t="$P_TLS" 'BEGIN{ print (t > 0 && t <= 1) ? "fast" : "slow" }'
+}
+
+probe_member() {
+	if [ -n "$3" ]; then
+		local out
+		out=$(probe_once "https://$3/")
+		P_HOST=$3; P_TLS=${out% *}; P_CODE=${out#* }
+		judge "$P_TLS" "$P_CODE" && return 0
+	fi
+	probe_candidate "$1" "$2"
+}
+
+has_active_flow() {
+	api "$API/api/v1/flows?limit=500&detail=full" > "$WORK/flows.json" || return 1
+	case "$1" in
+		ip)
+			jq -e --arg v "$2" '[.flows[]? | select(.state != "closed")
+				| select(((.input.dst // "") | startswith($v + ":"))
+					or ((.input.dst // "") | startswith("[" + $v + "]:")))] | length > 0' \
+				"$WORK/flows.json" >/dev/null 2>&1 ;;
+		*)
+			jq -e --arg v "$2" '[.flows[]? | select(.state != "closed")
+				| select((.input.domain // "") == $v
+					or ((.input.domain // "") | endswith("." + $v)))] | length > 0' \
+				"$WORK/flows.json" >/dev/null 2>&1 ;;
+	esac
+}
+
+# ---- candidate collection ----------------------------------------------------
+
+is_private_ip() {
+	case "$1" in
+		10.*|127.*|169.254.*|192.168.*|172.16.*|172.17.*|172.18.*|172.19.*|\
+		172.2[0-9].*|172.3[01].*|0.*|::1|::|fe80*|fc*|fd*|ff*) return 0 ;;
+	esac
+	return 1
+}
+
+valid_domain() {
+	printf '%s' "$1" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || return 1
+	case "$1" in *.*) return 0 ;; esac
+	return 1
+}
+
+excluded() {
+	local d=$1 x
+	for x in $EXCL_SUFFIXES; do
+		[ "$d" = "$x" ] && return 0
+		case "$d" in *".$x") return 0 ;; esac
+	done
+	return 1
+}
+
+build_exclusions() {
+	EXCL_SUFFIXES="ofchar.online lan local home.arpa hcaptcha.com awswaf.com
+gateway996.com venice.ai kilo.ai idsequoia.ai panxo.ai panxo-sys.com
+panxostack.com qoder.sh zenmux.ai 209422.xyz shayuapi.com lziapi.com
+zuidapic.com lbapiby.com"
+	local x
+	for x in $(jq -r '(.exclude // [])[]' "$CFG" 2>/dev/null); do
+		EXCL_SUFFIXES="$EXCL_SUFFIXES $x"
+	done
+	for x in $(grep -o "https://[^/']*" "$WORK/src-cur.txt" | sed 's|https://||' | sort -u); do
+		EXCL_SUFFIXES="$EXCL_SUFFIXES $x"
+	done
+	EXCL_IPS=$(grep -o '@[0-9][0-9.]*' "$WORK/src-cur.txt" | tr -d '@' | sort -u)
+}
+
+ip_excluded() {
+	is_private_ip "$1" && return 0
+	local x
+	for x in $EXCL_IPS; do [ "$1" = "$x" ] && return 0; done
+	return 1
+}
+
+PS_LIST="co.uk org.uk com.cn net.cn org.cn co.jp ne.jp or.jp com.tw com.hk
+co.kr com.au net.au com.br com.sg github.io gitlab.io workers.dev pages.dev
+vercel.app netlify.app herokuapp.com blogspot.com wordpress.com duckdns.org
+firebaseapp.com web.app azurewebsites.net cloudfront.net githubusercontent.com
+core.windows.net s3.amazonaws.com"
+
+is_ps_domain() {
+	local d=$1 p
+	for p in $PS_LIST; do
+		[ "$d" = "$p" ] && return 0
+	done
+	return 1
+}
+
+regdom() {
+	echo "$1" | awk -F. -v ps="$PS_LIST" '
+		{ n = NF
+		  if (n <= 2) { print $0; exit }
+		  split(ps, P, " ")
+		  psl = 1
+		  for (k = 3; k >= 2; k--) {
+			if (n <= k) continue
+			s = $(n - k + 1)
+			for (i = n - k + 2; i <= n; i++) s = s "." $i
+			hit = 0
+			for (j in P) if (P[j] == s) { hit = 1; break }
+			if (hit) { psl = k; break }
+		  }
+		  if (n <= psl + 1) { print $0; exit }
+		  out = $(n - psl)
+		  for (i = n - psl + 1; i <= n; i++) out = out "." $i
+		  print out }'
+}
+
+member_rule_for() {
+	case "$1" in
+		ip)
+			case "$2" in
+				*:*) echo "dip($2/128)" ;;
+				*)   echo "dip($2/32)" ;;
+			esac ;;
+		*) echo "domain(suffix: $(regdom "$2"))" ;;
+	esac
+}
+
+collect_candidates() {
+	local outcfg=$WORK/candidates-config.tsv outfl=$WORK/candidates-flows.tsv
+	: > "$outcfg"; : > "$outfl"
+	local out=$outcfg
+	grep -- '-> Final' "$WORK/src-cur.txt" | while IFS= read -r line; do
+		case "$line" in *geosite*|*dport*) continue ;; esac
+		for v in $(echo "$line" | grep -o 'suffix: [^,)]*' | sed 's/suffix: //'); do
+			valid_domain "$v" && ! is_ps_domain "$v" && echo "suffix	$v	domain(suffix: $v)	config"
+		done >> "$out"
+		for v in $(echo "$line" | grep -o 'full: [^,)]*' | sed 's/full: //'); do
+			valid_domain "$v" && ! is_ps_domain "$v" && echo "full	$v	domain(full: $v)	config"
+		done >> "$out"
+		for v in $(echo "$line" | grep -o 'dip([^)]*)' | sed 's/dip(//; s/)//' | tr ',' ' '); do
+			case "$v" in
+				*/32)  ip=${v%/32}; echo "ip	$ip	dip($ip/32)	config" ;;
+				*/128) ip=${v%/128}; echo "ip	$ip	dip($ip/128)	config" ;;
+				*.*.*.*) echo "ip	$v	dip($v/32)	config" ;;
+				*:*) echo "ip	$v	dip($v/128)	config" ;;
+			esac
+		done >> "$out"
+	done
+	out=$outfl
+	if [ -f "$FINAL_SEEN" ]; then
+		jq -r '[(.seen // {} | keys[]), (.pending // {} | keys[])] | unique[]' \
+			"$FINAL_SEEN" 2>/dev/null | while IFS= read -r t; do
+			case "$t" in
+				*:*) echo "ip	$t	dip($t/128)	flows" ;;
+				*[!0-9.]*) valid_domain "$t" && ! is_ps_domain "$t" && echo "full	$t	domain(full: $t)	flows" ;;
+				*.*.*.*) echo "ip	$t	dip($t/32)	flows" ;;
+			esac
+		done >> "$out"
+	fi
+	sort -u "$outcfg" > "$outcfg.s" && mv "$outcfg.s" "$outcfg"
+	sort -u "$outfl" > "$outfl.s" && mv "$outfl.s" "$outfl"
+	if [ -f "$PRI_FILE" ]; then
+		: > "$WORK/flows-pri.tsv"; : > "$WORK/flows-rest.tsv"
+		awk -F '\t' -v pri="$PRI_FILE" \
+			-v po="$WORK/flows-pri.tsv" -v ro="$WORK/flows-rest.tsv" '
+			BEGIN { while ((getline p < pri) > 0) {
+				gsub(/[ \t\r]/, "", p)
+				if (p != "" && substr(p, 1, 1) != "#") P[++n] = p } }
+			{ v = $2; hit = 0
+			  for (i = 1; i <= n; i++)
+				if (v == P[i] || substr(v, length(v) - length(P[i])) == "." P[i]) { hit = 1; break }
+			  if (hit) print > po; else print > ro }' "$outfl"
+		cat "$outcfg" "$WORK/flows-pri.tsv" "$WORK/flows-rest.tsv" > "$WORK/candidates.tsv"
+	else
+		cat "$outcfg" "$outfl" > "$WORK/candidates.tsv"
+	fi
+}
+
+# ---- main run ----------------------------------------------------------------
+
+covered_by_member() {
+	local mline rule
+	while IFS= read -r mline; do
+		[ -n "$mline" ] || continue
+		rule=$(echo "$mline" | sed 's/^ *//; s/ -> .*//')
+		parse_rule "$rule"
+		[ -n "$K" ] || continue
+		case "$1:$K" in
+			ip:ip) [ "$2" = "$V" ] && return 0 ;;
+			*:suffix)
+				[ "$2" = "$V" ] && return 0
+				case "$2" in *".$V") return 0 ;; esac ;;
+			*:full) [ "$2" = "$V" ] && return 0 ;;
+		esac
+	done < "$WORK/block.txt"
+	return 1
+}
+
+apply_block() {
+	sort -u "$1" > "$WORK/block-sorted.txt"
+	write_block "$WORK/src-cur.txt" "$WORK/block-sorted.txt" "$WORK/src-next.txt" || return 1
+	sed '/# \[autodirect\]/,/# \[\/autodirect\]/d' "$WORK/src-cur.txt" > "$WORK/out-old.txt"
+	sed '/# \[autodirect\]/,/# \[\/autodirect\]/d' "$WORK/src-next.txt" > "$WORK/out-new.txt"
+	if ! cmp -s "$WORK/out-old.txt" "$WORK/out-new.txt"; then
+		log "ERROR refusing to write: change detected OUTSIDE the autodirect block"
+		return 1
+	fi
+	put_source "$WORK/src-next.txt" || return 1
+	mv "$WORK/src-next.txt" "$WORK/src-cur.txt"
+	cp "$WORK/block-sorted.txt" "$WORK/block.txt"
+	guard_or_abort "apply_block"
+}
+
+block_minus() {
+	sed 's/^/    /; s/$/ -> '"$GROUP"'/' "$1" > "$WORK/drop-lines.txt"
+	grep -vxF -f "$WORK/drop-lines.txt" "$WORK/block.txt" > "$2"
+}
+
+parse_rule() {
+	case "$1" in
+		"domain(suffix: "*) K=suffix; V=$(echo "$1" | sed 's/domain(suffix: //; s/)//') ;;
+		"domain(full: "*)   K=full;   V=$(echo "$1" | sed 's/domain(full: //; s/)//') ;;
+		"dip("*)            K=ip;     V=$(echo "$1" | sed 's/dip(//; s|/32)||; s|/128)||; s/)//') ;;
+		*) K=""; V="" ;;
+	esac
+}
+
+rej_info() {
+	jq -rn --arg r "$1" --slurpfile s "$SNEW" '
+		$s[0].rejected[$r] // null
+		| if . == null then "none"
+		  elif type == "number" then "3 \(.)"
+		  else "\(.n // 3) \(.t // 0)" end' 2>/dev/null || echo none
+}
+
+note_added() {
+	local g
+	g=$(grade_of)
+	state_set --arg r "$1" --arg cr "$2" --argjson t "$(now_epoch)" --arg g "$g" --arg via "$P_HOST" \
+		'.members[$r] = {since: $t, last_ok: $t, streak: 0, grade: $g, via: $via} | del(.rejected[$cr]) | del(.rejected[$r])'
+	echo "$1" >> "$WORK/pass-mrules.txt"
+	log "ADD  $1 — direct works via $P_HOST tls=${P_TLS}s code=$P_CODE ($g)$3"
+}
+
+run_batch() {
+	load_cfg
+	enabled || { log "INFO disabled in $CFG, skipping"; return 0; }
+	load_secret || { log "ERROR no honk secret at $SECRET_FILE"; return 1; }
+	acquire_lock || { log "INFO another run holds the lock, skipping"; return 0; }
+
+	state_init
+	log "INFO run start (max_new=$MAX_NEW retry_days=$RETRY_DAYS tls_max=${TLS_MAX}s)"
+
+	refresh_groups || { log "ERROR honk API unreachable"; return 1; }
+	guard_ok || { log "ERROR selections already abnormal before run — not touching anything"; return 3; }
+
+	get_source "$WORK/src-cur.txt" || { log "ERROR cannot read honk source"; return 1; }
+	cp "$WORK/src-cur.txt" "$WORK/src-orig.txt"
+
+	require_group || return 1
+	block_members "$WORK/src-cur.txt" "$WORK/block.txt"
+	log "INFO current members: $(grep -c . "$WORK/block.txt" 2>/dev/null || echo 0)"
+
+	local removed=0 kept=0
+	: > "$WORK/drops.txt"
+	while IFS= read -r mline; do
+		[ -n "$mline" ] || continue
+		local rule=$(echo "$mline" | sed 's/^ *//; s/ -> .*//')
+		parse_rule "$rule"
+		[ -n "$K" ] || { log "WARN unparsable member line: $mline"; continue; }
+		local via
+		via=$(jq -rn --arg r "$rule" --slurpfile s "$SNEW" '$s[0].members[$r].via // ""' 2>/dev/null)
+		if probe_member "$K" "$V" "$via"; then
+			state_set --arg r "$rule" --argjson t "$(now_epoch)" \
+				'.members[$r] = ((.members[$r] // {}) + {last_ok: $t, streak: 0})'
+			log "OK   member $rule via $P_HOST tls=${P_TLS}s code=$P_CODE"
+			kept=$((kept + 1))
+		else
+			local streak unverified
+			streak=$(jq -n --arg r "$rule" --slurpfile s "$SNEW" '($s[0].members[$r].streak // 0) + 1' 2>/dev/null || echo 1)
+			unverified=$(jq -n --arg r "$rule" --slurpfile s "$SNEW" 'if $s[0].members[$r] == null then "yes" else "no" end' 2>/dev/null || echo yes)
+			if [ "$unverified" = "yes" ] || [ "$streak" -ge 2 ]; then
+				echo "$rule" >> "$WORK/drops.txt"
+				state_set --arg r "$rule" 'del(.members[$r])'
+				log "DROP member $rule — probe failed (tls=${P_TLS}s code=$P_CODE), back to Final"
+				removed=$((removed + 1))
+			else
+				state_set --arg r "$rule" --argjson s "$streak" \
+					'.members[$r] = ((.members[$r] // {}) + {streak: $s})'
+				log "WARN member $rule probe failed (tls=${P_TLS}s code=$P_CODE), streak=$streak — kept for now"
+				kept=$((kept + 1))
+			fi
+		fi
+	done < "$WORK/block.txt"
+	if [ -s "$WORK/drops.txt" ]; then
+		block_minus "$WORK/drops.txt" "$WORK/block-new.txt"
+		apply_block "$WORK/block-new.txt" || { log "ERROR applying member drops"; restore_source; return 1; }
+		log "INFO dropped $removed member(s) in one write"
+	fi
+
+	build_exclusions
+	collect_candidates
+	local tested=0 suspects=0 added=0 deferred=0
+	: > "$WORK/batch.tsv"
+	while IFS='	' read -r kind val rule origin; do
+		[ -n "$rule" ] || continue
+		covered_by_member "$kind" "$val" && continue
+		if [ "$kind" = "ip" ] && [ "$origin" = "flows" ]; then
+			log "SKIP $rule (bare IP from flows — CDN pools rotate)"
+			continue
+		fi
+		case "$kind" in
+			ip) ip_excluded "$val" && { log "SKIP $rule (excluded/private ip)"; continue; } ;;
+			*)
+				excluded "$val" && { log "SKIP $rule (excluded domain)"; continue; }
+				local rd
+				rd=$(regdom "$val")
+				is_ps_domain "$rd" && { log "SKIP $rule (public suffix / multi-tenant platform: $rd)"; continue; }
+				;;
+		esac
+		local info n rt cls
+		info=$(rej_info "$rule"); n=0; rt=0; cls=new
+		if [ "$info" != "none" ]; then
+			n=${info% *}; rt=${info#* }
+			case "$n" in ''|*[!0-9]*) n=0; cls=new ;; esac
+			case "$rt" in ''|*[!0-9]*) rt=0 ;; esac
+			if [ "$n" -ge 3 ]; then
+				[ $(( $(now_epoch) - rt )) -lt $(( RETRY_DAYS * 86400 )) ] && continue
+				n=0
+			else
+				cls=suspect
+			fi
+		fi
+		if [ "$cls" = "suspect" ]; then
+			[ "$suspects" -ge "$RETEST_MAX" ] && continue
+		else
+			[ "$tested" -ge "$MAX_NEW" ] && break
+		fi
+		local mrule fkey
+		mrule=$(member_rule_for "$kind" "$val")
+		case "$kind" in ip) fkey=$val ;; *) fkey=$(regdom "$val") ;; esac
+		if has_active_flow "$kind" "$fkey"; then
+			log "DEFER $rule ($origin) — live flows right now, retry next night"
+			deferred=$((deferred + 1))
+			continue
+		fi
+		echo "$kind	$val	$rule	$origin	$cls	$n	$mrule" >> "$WORK/batch.tsv"
+		if [ "$cls" = "suspect" ]; then suspects=$((suspects + 1)); else tested=$((tested + 1)); fi
+	done < "$WORK/candidates.tsv"
+
+	[ "$tested" -ge "$MAX_NEW" ] && log "INFO max_new=$MAX_NEW selected, rest waits for tomorrow"
+	[ "$suspects" -gt 0 ] && log "INFO retesting $suspects suspect(s) from earlier nights"
+	local batchn=$((tested + suspects)) failed=0 convicted=0
+	if [ "$batchn" -gt 0 ]; then
+		log "INFO batch: adding $batchn candidates in one write, then probing"
+		cut -f7 "$WORK/batch.tsv" | sed 's/^/    /; s/$/ -> '"$GROUP"'/' > "$WORK/batch-lines.txt"
+		cat "$WORK/block.txt" "$WORK/batch-lines.txt" > "$WORK/block-new.txt"
+		apply_block "$WORK/block-new.txt" || { log "ERROR batch add failed"; restore_source; return 1; }
+		sleep 1
+		: > "$WORK/pass2.tsv"; : > "$WORK/batch-fail.txt"; : > "$WORK/pass-mrules.txt"
+		while IFS='	' read -r kind val rule origin cls n mrule; do
+			if probe_candidate "$kind" "$val" 1; then
+				note_added "$mrule" "$rule" ""
+				added=$((added + 1))
+			else
+				echo "$kind	$val	$rule	$origin	$cls	$n	$mrule" >> "$WORK/pass2.tsv"
+			fi
+		done < "$WORK/batch.tsv"
+		while IFS='	' read -r kind val rule origin cls n mrule; do
+			if probe_candidate "$kind" "$val" 1; then
+				note_added "$mrule" "$rule" " (second pass)"
+				added=$((added + 1))
+			else
+				echo "$mrule" >> "$WORK/batch-fail.txt"
+				local nn=$((n + 1))
+				state_set --arg r "$rule" --argjson t "$(now_epoch)" --argjson n "$nn" \
+					'.rejected[$r] = {t: $t, n: $n}'
+				if [ "$nn" -ge 3 ]; then
+					log "REJ  $rule — failed $nn separate nights (last via $P_HOST tls=${P_TLS}s code=$P_CODE), convicted: ${RETRY_DAYS}-day backoff"
+					convicted=$((convicted + 1))
+				else
+					log "SUSP $rule — failed tonight, night $nn/3 (last via $P_HOST tls=${P_TLS}s code=$P_CODE), retest tomorrow night"
+				fi
+				failed=$((failed + 1))
+			fi
+		done < "$WORK/pass2.tsv"
+		if [ -s "$WORK/batch-fail.txt" ]; then
+			sort -u "$WORK/batch-fail.txt" > "$WORK/bf.txt"
+			grep -vxF -f "$WORK/pass-mrules.txt" "$WORK/bf.txt" > "$WORK/bf-keep.txt" || true
+			if [ -s "$WORK/bf-keep.txt" ]; then
+				block_minus "$WORK/bf-keep.txt" "$WORK/block-new.txt"
+				apply_block "$WORK/block-new.txt" || { log "ERROR batch cleanup failed"; restore_source; return 1; }
+				log "INFO batch: removed $failed failure(s) in one write"
+			fi
+		fi
+	fi
+
+	guard_or_abort "final"
+	state_set --argjson t "$(now_epoch)" '.updated = $t'
+	state_commit
+	log "INFO run done: members kept=$kept dropped=$removed; candidates new=$tested suspects=$suspects added=$added failed=$failed convicted=$convicted deferred=$deferred"
+	return 0
+}
+
+do_migrate() {
+	load_cfg
+	load_secret || { log "ERROR no honk secret at $SECRET_FILE"; return 1; }
+	acquire_lock || { log "INFO another run holds the lock, skipping"; return 0; }
+
+	state_init
+	refresh_groups || { log "ERROR honk API unreachable"; return 1; }
+	guard_ok || { log "ERROR selections already abnormal — not touching anything"; return 3; }
+	get_source "$WORK/src-cur.txt" || { log "ERROR cannot read honk source"; return 1; }
+	cp "$WORK/src-cur.txt" "$WORK/src-orig.txt"
+	require_group || return 1
+	block_members "$WORK/src-cur.txt" "$WORK/block.txt"
+
+	: > "$WORK/map.tsv"; : > "$WORK/newblock.txt"
+	local mline rule nr via
+	while IFS= read -r mline; do
+		[ -n "$mline" ] || continue
+		rule=$(echo "$mline" | sed 's/^ *//; s/ -> .*//')
+		parse_rule "$rule"
+		[ -n "$K" ] || { log "WARN unparsable member line: $mline"; continue; }
+		via=""
+		case "$K" in
+			ip) nr=$rule ;;
+			*)  nr="domain(suffix: $(regdom "$V"))"
+			    [ "$K" = "full" ] && via=$V ;;
+		esac
+		printf '%s\t%s\t%s\n' "$rule" "$nr" "$via" >> "$WORK/map.tsv"
+		echo "    $nr -> $GROUP" >> "$WORK/newblock.txt"
+	done < "$WORK/block.txt"
+
+	while IFS='	' read -r old new v; do
+		[ -n "$old" ] || continue
+		if [ "$old" = "$new" ]; then
+			[ -n "$v" ] && state_set --arg r "$new" --arg v "$v" \
+				'.members[$r].via = (.members[$r].via // $v)'
+			continue
+		fi
+		state_set --arg o "$old" --arg n "$new" --arg v "$v" '
+			if .members[$o] then
+				(.members[$o]) as $e | del(.members[$o])
+				| .members[$n] = (((.members[$n] // {}) as $t | {
+					since: ([ $t.since, $e.since, $e.last_ok ] | map(select(. != null)) | min),
+					last_ok: ([ $t.last_ok, $e.last_ok ] | map(select(. != null)) | max),
+					streak: 0,
+					grade: ($t.grade // $e.grade),
+					via: (if ($t.via // "") != "" then $t.via
+					      elif $v != "" then $v else $e.via end)
+				}) | with_entries(select(.value != null)))
+			else . end'
+	done < "$WORK/map.tsv"
+
+	apply_block "$WORK/newblock.txt" || { log "ERROR migrate write failed"; restore_source; return 1; }
+	state_set --argjson t "$(now_epoch)" '.updated = $t'
+	state_commit
+	log "INFO migrate done: $(grep -c . "$WORK/block.txt" 2>/dev/null || echo 0) members now in suffix form"
+	return 0
+}
+
+show_status() {
+	load_cfg
+	echo "config : $CFG"
+	echo "state  : $STATE"
+	[ -f "$STATE" ] && jq -r '"members: \(.members | length)  rejected: \(.rejected | length)  updated: \(.updated // 0)"' "$STATE"
+	echo "--- members (from honk source block) ---"
+	load_secret && get_source "$WORK/s.txt" && block_members "$WORK/s.txt" "$WORK/m.txt" && cat "$WORK/m.txt"
+	echo "--- last log lines ---"
+	tail -15 "$LOG" 2>/dev/null
+}
+
+case "$1" in
+	run)    run_batch ;;
+	migrate) do_migrate ;;
+	dry)
+		load_cfg; load_secret || { echo "no honk secret"; exit 1; }
+		get_source "$WORK/src-cur.txt" || { echo "cannot read source"; exit 1; }
+		build_exclusions
+		collect_candidates
+		echo "candidates ($(grep -c . "$WORK/candidates.tsv")):"
+		cat "$WORK/candidates.tsv"
+		echo "--- current members ---"
+		block_members "$WORK/src-cur.txt" "$WORK/m.txt" && cat "$WORK/m.txt"
+		;;
+	status) show_status ;;
+	*) echo "usage: $0 [run|status|dry|migrate]" >&2; exit 2 ;;
+esac

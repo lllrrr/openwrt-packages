@@ -1,0 +1,13 @@
+{
+	"admin/zora": {
+		"title": "Zora 控制台",
+		"order": 0,
+		"action": {
+			"type": "view",
+			"path": "zora/overview"
+		},
+		"depends": {
+			"acl": [ "luci-theme-zora" ]
+		}
+	}
+}

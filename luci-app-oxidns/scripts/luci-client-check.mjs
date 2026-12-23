@@ -256,7 +256,8 @@ function ubusReply(obj, method, params) {
 		listener_port: '5335', listener_server: '127.0.0.1', lazy_cache_ttl: '900',
 		content: 'github.com\n' };
 	case 'luci.oxidns.warm_keeper_status': return WARM_HEALTH_OVERRIDE || { ok: true, enabled: true, running: true,
-		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1, health_passes: 2, health_booting: 0,
+		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1, health_upstream: 1,
+		health_passes: 2, health_booting: 0,
 		active: 3, promoted: 2, heat_candidates: 5, last_warm_ok: 8, last_warm_total: 9,
 		last_preflush: 1, last_preflush_planned: 2, last_run: 1760000000,
 		last_stage: 'warm', last_reason: '',
@@ -459,9 +460,28 @@ const pwText = document.getElementById('view').textContent;
 check('prewarm: dynamic pool status rendered', /Dynamic warm keeper status/.test(pwText));
 check('prewarm: switch and process state rendered', /Enabled \/ Running/.test(pwText), pwText);
 check('prewarm: health sub-checks rendered as pass/fail chips',
-	/local \u2713[\s\S]*TCP \u2713[\s\S]*UDP \u2713/.test(pwText), pwText);
+	/local \u2713[\s\S]*TCP \u2713[\s\S]*UDP \u2713[\s\S]*Upstream \u2713/.test(pwText), pwText);
+check('prewarm: passed health chips use green class',
+	document.querySelectorAll('#oxidns-warm-status-panel .health-chip-ok').length === 4,
+	String(document.querySelectorAll('#oxidns-warm-status-panel .health-chip-ok').length));
+{
+	const okChip = document.querySelector('#oxidns-warm-status-panel .health-chip-ok');
+	const chipCss = okChip ? window.getComputedStyle(okChip) : null;
+	const chipColor = chipCss ? chipCss.color : '';
+	const chipBorder = chipCss ? chipCss.borderTopColor : '';
+	const css = document.getElementById('oxidns-view-styles')?.textContent || '';
+	const baseIdx = css.indexOf('.oxidns-ui .health-chip{');
+	const okIdx = css.indexOf('.oxidns-ui .health-chip.health-chip-ok{');
+	const failIdx = css.indexOf('.oxidns-ui .health-chip.health-chip-fail{');
+	check('prewarm: health chip pass/fail rules beat the neutral base rule',
+		baseIdx >= 0 && okIdx > baseIdx && failIdx > baseIdx &&
+		/var\(--ox-good\)/.test(css.slice(okIdx, okIdx + 160)) &&
+		/var\(--ox-alert\)/.test(css.slice(failIdx, failIdx + 160)) &&
+		!!chipColor && !/ox-mute/.test(chipColor) && !/ox-line/.test(chipBorder),
+		`color=${chipColor} border=${chipBorder} base=${baseIdx} ok=${okIdx} fail=${failIdx}`);
+}
 check('prewarm: healthy reason explains boot-ready state',
-	/All three checks passed; warm pool published and first warm pass started/.test(pwText), pwText);
+	/All four checks passed; warm pool published and first warm pass started/.test(pwText), pwText);
 check('prewarm: last cycle completed normally', /Completed normally/.test(pwText), pwText);
 check('prewarm: last cold-domain check rendered', /2026-12-17 \/ 2/.test(pwText), pwText);
 check('prewarm: promoted domains shown in status', /chatgpt\.com/.test(pwText));
@@ -494,7 +514,7 @@ pwNode.remove();
 // A single-flight busy heartbeat is a transient wait, not a completed cycle.
 {
 	WARM_HEALTH_OVERRIDE = { ok: true, enabled: true, running: true,
-		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1,
+		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1, health_upstream: 1,
 		health_passes: 1, health_booting: 0, active: 0, promoted: 0,
 		heat_candidates: 0, last_warm_ok: 0, last_warm_total: 0,
 		last_preflush: 0, last_preflush_planned: 0, last_run: 1798023866,
@@ -510,11 +530,32 @@ pwNode.remove();
 	WARM_HEALTH_OVERRIDE = null;
 }
 
+// End-to-end upstream probe failure must be called out explicitly, with only
+// the Upstream chip red while local/TCP/UDP stay green.
+{
+	WARM_HEALTH_OVERRIDE = { ok: true, enabled: true, running: true,
+		health: 'DEGRADED', health_local: 1, health_tcp: 1, health_udp: 1, health_upstream: 0,
+		health_passes: 0, health_booting: 0, active: 0, promoted: 0,
+		heat_candidates: 0, last_warm_ok: 0, last_warm_total: 0,
+		last_preflush: 0, last_preflush_planned: 0, last_run: 0,
+		last_stage: 'health', last_reason: 'gate_down',
+		last_expiry_date: '', last_expiry_dropped: 0,
+		promoted_domains: [], top_heat: [] };
+	const upNode = pwPanel.render(await pwPanel.load());
+	const upText = upNode.textContent;
+	check('prewarm: upstream probe failure is explained and only its chip is red',
+		/Upstream probe failed; retrying until foreign domains resolve through forward_abroad/.test(upText) &&
+		upNode.querySelectorAll('.health-chip-fail').length === 1 &&
+		upNode.querySelectorAll('.health-chip-ok').length === 3, upText);
+	upNode.remove();
+	WARM_HEALTH_OVERRIDE = null;
+}
+
 // Boot health polling: render with CHECKING, drive the poll callback until
-// READY, and assert polling stops permanently once all three probes pass.
+// READY, and assert polling stops permanently once all four probes pass.
 {
 	const bootStatus = { ok: true, enabled: true, running: true,
-		health: 'CHECKING', health_local: 1, health_tcp: 1, health_udp: 0,
+		health: 'CHECKING', health_local: 1, health_tcp: 1, health_udp: 0, health_upstream: 0,
 		health_passes: 0, health_booting: 1, active: 0, promoted: 0,
 		heat_candidates: 0, last_warm_ok: 0, last_warm_total: 0,
 		last_preflush: 0, last_preflush_planned: 0, last_run: 0,
@@ -536,12 +577,16 @@ pwNode.remove();
 		document.getElementById('view').appendChild(bootNode);
 		check('prewarm: checking state starts health polling',
 			!!pollFn && /Checking/.test(bootNode.textContent), bootNode.textContent);
+		check('prewarm: failed health chips use red class',
+			bootNode.querySelectorAll('.health-chip-fail').length === 2 &&
+			bootNode.querySelectorAll('.health-chip-ok').length === 2,
+			String(bootNode.querySelectorAll('.health-chip-fail').length));
 		await pollFn();
 		await sleep(20);
 		check('prewarm: polling continues while health is not ready',
 			!!pollFn && stopped === 0, `stopped=${stopped}`);
 		WARM_HEALTH_OVERRIDE = Object.assign({}, bootStatus, {
-			health: 'READY', health_udp: 1, health_passes: 1, health_booting: 0,
+			health: 'READY', health_udp: 1, health_upstream: 1, health_passes: 1, health_booting: 0,
 			last_stage: 'warm', last_reason: ''
 		});
 		await pollFn();
@@ -551,7 +596,7 @@ pwNode.remove();
 		const panel = document.getElementById('oxidns-warm-status-panel');
 		check('prewarm: status panel updated in place to READY',
 			!!panel && /Ready/.test(panel.textContent) &&
-			/All three checks passed/.test(panel.textContent),
+			/All four checks passed/.test(panel.textContent),
 			panel && panel.textContent);
 		const pollCalls = calls.slice(beforePoll).filter(c => c[1] === 'warm_keeper_status');
 		check('prewarm: warm_keeper_status polled exactly once per tick',

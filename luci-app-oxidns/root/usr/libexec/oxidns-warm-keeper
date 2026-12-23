@@ -8,7 +8,8 @@
 #          domestic domains using OxiDNS's own routing verdict.
 #   M3/M4  promote stable hot domains, expire cold ones, schedule by TTL tier
 #          with priority P = H x T; long-TTL domains refresh before expiry.
-#   M6     health gate (local listener + TCP HEAD + UDP DNS), three-state.
+#   M6     health gate (local listener + TCP HEAD + UDP DNS + end-to-end
+#          forward_abroad business probe), four-state reporting.
 #   M7/M8  bounded concurrency, single-flight, on-disk state and metrics.
 #   2026-12-21 warm-pool: a 4th cache instance (cache_warm) with a long lazy
 #           holds prewarm-listed domains in a permanent stale window; each
@@ -75,7 +76,7 @@ QUERY_TIMEOUT="${WK_QUERY_TIMEOUT:-2}"
 QUERY_RETRIES="${WK_QUERY_RETRIES:-1}"
 WORKERS="${WK_WORKERS:-4}"
 INTERVAL="${WK_INTERVAL:-300}"
-# Boot health polling: until all three probes pass, retry quickly instead of
+# Boot health polling: until all four probes pass, retry quickly instead of
 # sleeping a full INTERVAL (5 min) after the first probe raced the core boot.
 HEALTH_POLL_INTERVAL="${WK_HEALTH_POLL:-5}"
 LISTENER_PORT="${WK_LISTENER_PORT:-}"    # empty = detect from config.yaml
@@ -91,6 +92,13 @@ HEALTH_TCP_URLS="${WK_HEALTH_TCP_URLS-$HEALTH_TCP_URL}"
 HEALTH_UDP_TARGETS="${WK_HEALTH_UDP_TARGETS-1.1.1.1 8.8.8.8}"
 HEALTH_UDP_NAME="${WK_HEALTH_UDP_NAME:-dns.google}"
 HEALTH_PROBE_NAME="${WK_HEALTH_PROBE_NAME:-oxidns-health.invalid}"
+# End-to-end business probe: two stable foreign domains queried through our
+# own listener, so a green gate proves seq_main -> cache_* -> forward_abroad
+# actually answers within the upstream timeout. Cached entries for these
+# domains are cleared before each probe so a cache hit cannot mask a dead
+# upstream. These domains are also excluded from heat accounting in discover().
+HEALTH_PROBE_QNAMES="${WK_HEALTH_PROBE_QNAMES:-time.apple.com mtalk.google.com}"
+HEALTH_PROBE_TIMEOUT="${WK_HEALTH_PROBE_TIMEOUT:-3}"
 wk_valid_hostport() {  # host:port or [ipv6]:port
 	wvh_hp="$1"
 	case "$wvh_hp" in
@@ -127,6 +135,7 @@ QUERY_RETRIES="$(sanitize_wk_int "$QUERY_RETRIES" 1 0 5)"
 WORKERS="$(sanitize_wk_int "$WORKERS" 4 1 32)"
 INTERVAL="$(sanitize_wk_int "$INTERVAL" 300 5 86400)"
 HEALTH_POLL_INTERVAL="$(sanitize_wk_int "$HEALTH_POLL_INTERVAL" 5 5 60)"
+HEALTH_PROBE_TIMEOUT="$(sanitize_wk_int "$HEALTH_PROBE_TIMEOUT" 3 1 30)"
 HEAT_HISTORY_DAYS="$(sanitize_wk_int "$HEAT_HISTORY_DAYS" 30 1 3650)"
 [ "$HEAT_HISTORY_DAYS" -ge "$PROMOTE_HOT_DAYS" ] || HEAT_HISTORY_DAYS="$PROMOTE_HOT_DAYS"
 PREFLUSH_TTL_FRAC="$(sanitize_wk_int "$PREFLUSH_TTL_FRAC" 80 1 99)"
@@ -313,6 +322,51 @@ api_flush() {  # $1 = cache tag
 }
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
+
+# Best-effort clear of cached entries for a probe domain across all cache
+# instances. A cache hit on a probe query would never reach forward_abroad,
+# making the end-to-end health gate falsely green. Auth/API failures only log:
+# the probe itself is the authoritative gate (a cold cache cannot fake it).
+api_clear_probe_cache() {  # $1 = qname
+	name="$1"
+	case "$name" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+	{ [ -n "${WK_FIXTURE_RECORDS:-}" ] || [ -n "${WK_FIXTURE_CACHE:-}" ] || \
+	  [ -n "${WK_FIXTURE_DETAIL:-}" ] || [ -n "${WK_FIXTURE_VERDICTS:-}" ]; } && return 0
+	api_setup || return 1
+	for tag in $CACHE_TAGS; do
+		cursor=""; pages=0
+		while [ "$pages" -lt 25 ]; do
+			pages=$((pages + 1))
+			q="/api/plugins/$tag/entries?limit=200"
+			[ -n "$cursor" ] && q="$q&cursor=$cursor"
+			body="$(api_get "$q")" || break
+			[ -n "$body" ] || break
+			printf '%s\n' "$body" | awk -v want="$name" -v ctag="$tag" '
+				function str(s, key,   pat, seg) {
+					pat = "\"" key "\"[[:space:]]*:[[:space:]]*\""
+					if (!match(s, pat)) return ""
+					seg = substr(s, RSTART + RLENGTH)
+					if (!match(seg, /^[^"]*/)) return ""
+					return substr(seg, RSTART, RLENGTH)
+				}
+				{
+					n = split($0, parts, /\{/)
+					for (i = 2; i <= n; i++) {
+						blk = parts[i]
+						dom = tolower(str(blk, "domain")); sub(/\.$/, "", dom)
+						id = str(blk, "id")
+						if (dom == want && id != "") print ctag ":" id
+					}
+				}
+			' | while IFS= read -r spec; do api_delete_entry "$spec"; done
+			next="$(printf '%s' "$body" | sed -n 's/.*"next_cursor"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+			[ -n "$next" ] || break
+			case "$next" in *[!A-Za-z0-9._:-]*) break ;; esac
+			cursor="$next"
+		done
+	done
+	return 0
+}
 
 # Keep only fixed-list domains that seq_resolve would route to the abroad
 # branch (i.e. NOT local_domains / cn_all / blocked / internal). Domestic names
@@ -522,12 +576,14 @@ trim_stamps() {
 	mv "$WARM_STAMP_FILE.new" "$WARM_STAMP_FILE" 2>/dev/null || true
 }
 
-pool_domains() {  # combined fixed + promoted, one per line
+pool_domains() {  # combined fixed + promoted + health probes, one per line
 	# Mirror phase-1 prewarm: an absent/empty prewarm.txt means the bundled
-	# default list is in effect, so A5 must exclude those domains too.
+	# default list is in effect, so A5 must exclude those domains too. Health
+	# probe domains are keeper-issued traffic as well and must never inflate
+	# heat/promotion counts.
 	fixed="$FIXED_POOL_FILE"
 	[ -s "$fixed" ] || fixed="$FIXED_POOL_DEFAULT"
-	cat "$fixed" "$PROMOTED_FILE" 2>/dev/null | awk '
+	{ cat "$fixed" "$PROMOTED_FILE" 2>/dev/null; printf '%s\n' $HEALTH_PROBE_QNAMES; } | awk '
 		{ sub(/\r$/,""); gsub(/^[[:space:]]+|[[:space:]]+$/,""); if ($0=="" || substr($0,1,1)=="#") next; print tolower($0) }' | sort -u
 }
 
@@ -1073,19 +1129,55 @@ build_active() {
 	return 0
 }
 
+# End-to-end business probe: clear cached answers for the two stable foreign
+# probe domains, then resolve them through our own listener so the query must
+# traverse seq_main -> cache_* -> forward_abroad and return an answer within
+# HEALTH_PROBE_TIMEOUT (aligned with the forward_abroad upstream timeout).
+# This closes the gap where UDP/53 and curl checks passed while DoH/DoT had
+# not yet completed TLS handshake at boot.
+health_probe_upstream() {
+	[ -n "$HEALTH_PROBE_QNAMES" ] || return 1
+	port="$LISTENER_PORT"; [ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
+	DIG_PORT="$port"
+	for name in $HEALTH_PROBE_QNAMES; do
+		case "$name" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+		# Offline hook: assert the clear + dig sequence without a live core.
+		if [ -n "${WK_HEALTH_PROBE_LOG:-}" ]; then
+			printf 'clear\t%s\n' "$name" >> "$WK_HEALTH_PROBE_LOG"
+			printf 'dig\t%s\n' "$name" >> "$WK_HEALTH_PROBE_LOG"
+			[ "${WK_HEALTH_PROBE_RC:-0}" = "0" ] || return 1
+			continue
+		fi
+		api_clear_probe_cache "$name" || log "health probe: cache clear unavailable for $name"
+		out="$(dig +time="$HEALTH_PROBE_TIMEOUT" +tries=1 +short @"127.0.0.1" \
+			-p "$port" A "$name" 2>/dev/null)" || {
+			stamp_self_query "$name"
+			log "health probe: $name failed or timed out (${HEALTH_PROBE_TIMEOUT}s)"
+			return 1
+		}
+		stamp_self_query "$name"
+		if [ -z "$out" ]; then
+			log "health probe: $name returned no answer"
+			return 1
+		fi
+	done
+	return 0
+}
+
 # ---------------------------------------------------------------------------
 # M6 boot health gate. After a restart the keeper polls this every
-# HEALTH_POLL_INTERVAL (5s) and does NOT run a warm cycle until all three
+# HEALTH_POLL_INTERVAL (5s) and does NOT run a warm cycle until all four
 # probes pass once. No two-round latch: the first full pass publishes the pool
 # and starts the first warm pass immediately, so boot warming is deterministic.
 # ---------------------------------------------------------------------------
 health_check() {
 	state="DOWN"
-	# Offline test hook (unset in production): "local tcp udp" as three 0/1
-	# flags, e.g. WK_HEALTH_RESULT="1 1 1" simulates a full pass.
+	# Offline test hook (unset in production): "local tcp udp upstream" as 0/1
+	# flags, e.g. WK_HEALTH_RESULT="1 1 1" simulates a full pass (upstream
+	# defaults to 1 for backward compatibility with existing fixtures).
 	if [ -n "${WK_HEALTH_RESULT:-}" ]; then
 		set -- $WK_HEALTH_RESULT
-		local_ok="${1:-0}"; tcp_ok="${2:-0}"; udp_ok="${3:-0}"
+		local_ok="${1:-0}"; tcp_ok="${2:-0}"; udp_ok="${3:-0}"; upstream_ok="${4:-1}"
 	else
 		port="$LISTENER_PORT"; [ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
 		DIG_PORT="$port"
@@ -1113,29 +1205,31 @@ health_check() {
 				dig +time=2 +tries=1 @"$target" "$HEALTH_UDP_NAME" A >/dev/null 2>&1 && { udp_ok=1; break; }
 			done
 		fi
+		upstream_ok=0
+		health_probe_upstream && upstream_ok=1
 	fi
 	# One full pass is enough: the boot loop keeps polling every 5s until
-	# local/TCP/UDP all pass, then immediately publishes the pool and starts
-	# warming. A consecutive counter is kept for observability only; any
-	# non-full pass resets it back to 0.
+	# local/TCP/UDP/upstream all pass, then immediately publishes the pool and
+	# starts warming. A consecutive counter is kept for observability only;
+	# any non-full pass resets it back to 0.
 	prev_passes=0
 	if [ -r "$HEALTH_DETAIL_FILE" ]; then
 		prev_passes="$(sed -n 's/.*passes=\([0-9][0-9]*\).*/\1/p' "$HEALTH_DETAIL_FILE" 2>/dev/null | head -1)"
 	fi
 	case "$prev_passes" in ''|*[!0-9]*) prev_passes=0 ;; esac
 	all_ok=0
-	[ "$local_ok" = 1 ] && [ "$tcp_ok" = 1 ] && [ "$udp_ok" = 1 ] && all_ok=1
+	[ "$local_ok" = 1 ] && [ "$tcp_ok" = 1 ] && [ "$udp_ok" = 1 ] && [ "$upstream_ok" = 1 ] && all_ok=1
 	if [ "$all_ok" = 1 ]; then passes=$((prev_passes + 1)); else passes=0; fi
 	if [ "$passes" -ge 1 ]; then state="READY"
-	elif [ "$all_ok" = 1 ] || { [ "$local_ok" = 1 ] && { [ "$tcp_ok" = 1 ] || [ "$udp_ok" = 1 ]; }; }; then state="DEGRADED"
+	elif [ "$all_ok" = 1 ] || { [ "$local_ok" = 1 ] && { [ "$tcp_ok" = 1 ] || [ "$udp_ok" = 1 ] || [ "$upstream_ok" = 1 ]; }; }; then state="DEGRADED"
 	else state="DOWN"; fi
 	# While the boot loop is still probing, expose CHECKING instead of a
 	# scary "not ready / paused" badge: the UI polls until READY.
 	boot_flag="${BOOTSTRAPPING:-0}"
 	if [ "$boot_flag" = "1" ] && [ "$state" != "READY" ]; then state="CHECKING"; fi
 	write_state "$HEALTH_FILE" "$state" || true
-	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes boot=$boot_flag" || true
-	log "health=$state (local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes boot=$boot_flag)"
+	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok upstream=$upstream_ok passes=$passes boot=$boot_flag" || true
+	log "health=$state (local=$local_ok tcp=$tcp_ok udp=$udp_ok upstream=$upstream_ok passes=$passes boot=$boot_flag)"
 	[ "$state" = "READY" ]
 }
 
@@ -1570,8 +1664,9 @@ while :; do
 		NEXT_RUN=0
 		HEALTH_NEXT=0
 	elif [ "$BOOTSTRAPPING" = "1" ]; then
-		# Boot health loop: probe local/TCP/UDP every HEALTH_POLL_INTERVAL and
-		# do not start any warming until ALL three pass. No INTERVAL sleep here.
+		# Boot health loop: probe local/TCP/UDP/upstream every
+		# HEALTH_POLL_INTERVAL and do not start any warming until ALL four
+		# pass. No INTERVAL sleep here.
 		NOW="$(date +%s 2>/dev/null || printf '0')"
 		if [ "$NOW" -ge "$HEALTH_NEXT" ]; then
 			BOOTSTRAP_RETRY=0

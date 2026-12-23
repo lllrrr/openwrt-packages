@@ -1,11 +1,19 @@
 #!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] || {
-	/etc/init.d/languard stop    >/dev/null 2>&1
-	/etc/init.d/languard disable >/dev/null 2>&1
-	rm -f /etc/nftables.d/90-languard.nft /usr/share/nftables.d/ruleset-post/90-languard.nft /tmp/languard-hits
-	nft delete table inet languard_block >/dev/null 2>&1
-	nft delete table inet languard_tag >/dev/null 2>&1
-	nft delete table inet languard_qos >/dev/null 2>&1
+	/etc/init.d/zora-watch stop    >/dev/null 2>&1
+	/etc/init.d/zora-watch disable >/dev/null 2>&1
+	pkill -f '/usr/sbin/zora-dnslearn' >/dev/null 2>&1 || true
+	if [ -f /usr/share/ucode/luci/dispatcher.uc.zora-orig ]; then
+		mv /usr/share/ucode/luci/dispatcher.uc.zora-orig /usr/share/ucode/luci/dispatcher.uc
+		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+	fi
+	rm -f /usr/share/nftables.d/ruleset-post/90-zora-block.nft \
+	      /usr/share/nftables.d/ruleset-post/92-zora-limit.nft \
+	      /etc/zora/appqos.nft /etc/honk/inc/zora.dae \
+	      /etc/sysctl.d/99-zora-ipv6.conf /tmp/zora-* /tmp/zora_*
+	nft delete table inet zora_block >/dev/null 2>&1
+	nft delete table inet zora_limit >/dev/null 2>&1
+	nft delete table inet zora_tag   >/dev/null 2>&1
 	fw4 reload >/dev/null 2>&1
 }
 exit 0

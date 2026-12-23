@@ -1,0 +1,532 @@
+/*
+ * Band and radio headings inside the Spectrum Settings tab.  The border uses
+ * the theme's own colour variable so both light and dark themes work.
+ */
+.meshassistant-spectrum-band {
+	margin: 1.25rem 0 0.25rem;
+	padding-bottom: 0.25rem;
+	border-bottom: 1px solid var(--border-color, rgba(127, 127, 127, .25));
+	font-size: 1.05rem;
+}
+
+.meshassistant-spectrum-radio {
+	margin: 0.25rem 0 0.25rem;
+	padding-top: 0;
+	font-size: 0.95rem;
+	font-weight: 600;
+}
+
+/*
+ * Warning-style hint used in the Mesh Assistant form.
+ *
+ * Colours follow the amber scheme used by luci-app-online-upgrade: a light
+ * amber box by default and a translucent amber variant for dark themes.
+ */
+.meshassistant-note {
+	--note-fg: #b45309;
+	--note-bg: #fffbeb;
+	--note-border: #fde68a;
+
+	color: var(--note-fg);
+	background: var(--note-bg);
+	border: 1px solid var(--note-border);
+	border-radius: 4px;
+	margin-top: 8px;
+	padding: 8px 10px;
+	font-size: 12px;
+}
+
+/*
+ * The basic setup warning is the description of the reapply button.  A row
+ * description fills the whole field column, which would stretch the amber
+ * box far past its text; let the box end right after the text instead.
+ */
+.cbi-value-description.meshassistant-note {
+	width: fit-content;
+	max-width: 100%;
+}
+
+/*
+ * The missing-radio notice borrows the title/field structure of a regular
+ * option (see renderNoRadioNotice), so every theme puts the box in the same
+ * field column as the reapply-button warning.  The empty title only reserves
+ * that column; in a stacked layout it must not take a line of its own.
+ */
+.cbi-value:has(> .cbi-value-field > output > div.meshassistant-no-radio) > .cbi-value-title {
+	float: none;
+	line-height: 0;
+	padding-block: 0;
+	margin-block: 0;
+}
+
+/*
+ * Match the reapply-button warning's tight padding.  The theme's own
+ * description rules still position the box and set its line box, including
+ * the Bootstrap help-icon gutter and Material's tighter line height.
+ */
+.cbi-value-field > output > div.meshassistant-no-radio {
+	margin-top: 8px;
+	margin-bottom: 16px;
+	padding: 8px 10px;
+	width: fit-content;
+	max-width: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-argon-mode="light"]):not([data-darkmode="false"]) .meshassistant-note {
+		--note-fg: #fcd34d;
+		--note-bg: rgba(180, 83, 9, .18);
+		--note-border: rgba(253, 230, 138, .35);
+	}
+}
+
+:root[data-argon-mode="dark"] .meshassistant-note,
+:root[data-darkmode="true"] .meshassistant-note,
+html.dark .meshassistant-note {
+	--note-fg: #fcd34d;
+	--note-bg: rgba(180, 83, 9, .18);
+	--note-border: rgba(253, 230, 138, .35);
+}
+
+/*
+ * The shared-settings hint at the bottom of every radio page.  The theme
+ * pads every paragraph of a section and indents it from the row edge, which
+ * makes the amber box wider than the warning of the basic setup.  Put the
+ * box where the field column of the rows above starts and keep the tight
+ * padding of the basic setup warning.
+ */
+.meshassistant-spectrum-pane .meshassistant-spectrum-hint {
+	margin: 8px 0 16px var(--form-label-width, 0px);
+	padding: 8px 10px;
+	width: fit-content;
+	max-width: 100%;
+	/*
+	 * Rows of the form carry a 2.4rem line height; inherited here it would
+	 * leave a large empty band above and below the 12px text.  The basic
+	 * setup warning renders at 18px, so use the same line box here.
+	 */
+	line-height: 1.5;
+}
+
+/*
+ * The sub-tab menu of the Spectrum Settings page, one tab per radio
+ * interface.  It is styled here instead of with the theme's cbi-tabmenu
+ * classes so the tabs keep their names and their size in every theme and in
+ * every form state.  The colour variables are the theme's, with fallbacks
+ * for themes that do not provide them.
+ */
+.meshassistant-spectrum-tabmenu {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: stretch;
+	gap: var(--control-gap, 0.5rem);
+	margin: 0;
+	/* Same inset as the theme's tab bars and the form rows of this pane. */
+	padding: 0 var(--section-inset, 1.25rem) 0;
+	list-style: none;
+}
+
+.meshassistant-spectrum-tabmenu > li {
+	flex: 0 0 auto;
+	margin: 0;
+	padding: 0;
+	background: var(--tab-item-bg, #dce3e9);
+	border-bottom: 0.18751rem solid transparent;
+	border-radius: var(--radius-control, 0.375rem) var(--radius-control, 0.375rem) 0 0;
+}
+
+.meshassistant-spectrum-tabmenu > li > a {
+	display: block;
+	padding: 0.5rem 0.8rem;
+	color: var(--tab-inactive-color, #404040);
+	font-size: 0.875rem;
+	line-height: 1.4;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.meshassistant-spectrum-tabmenu > li.meshassistant-spectrum-tab-active {
+	background: var(--surface-active, #e4e9ee);
+	border-bottom-color: var(--tab-color, #5e72e4);
+}
+
+.meshassistant-spectrum-tabmenu > li.meshassistant-spectrum-tab-active > a {
+	color: var(--text-strong, inherit);
+}
+
+/*
+ * The four form pages are flex columns and the theme puts one field gap
+ * between their children.  The radio pages of Spectrum Settings stack their
+ * rows in a plain block, which gives a tighter, even rhythm between a row,
+ * its description and the next row; use that rhythm on every form page.
+ * The gap below the spectrum sub-tab menu comes from the wrapper's own
+ * margin, so removing the flex gap does not affect it.
+ */
+.cbi-section-node-tabbed > .meshassistant-tab-pane {
+	gap: 0;
+}
+
+/*
+ * A row without a description ends directly on the next row's box, which
+ * leaves the plain fields of Basic Setup, AP Mode and Advanced Settings
+ * touching.  Give such a row a small gap before the next one; rows that do
+ * have a description already separate themselves from the next row.
+ */
+.cbi-section-node-tabbed > .meshassistant-tab-pane[data-tab="setup"] > .cbi-value:not(:has(.cbi-value-description)) + .cbi-value,
+.cbi-section-node-tabbed > .meshassistant-tab-pane[data-tab="apmode"] > .cbi-value:not(:has(.cbi-value-description)) + .cbi-value,
+.cbi-section-node-tabbed > .meshassistant-tab-pane[data-tab="advanced"] > .cbi-value:not(:has(.cbi-value-description)) + .cbi-value {
+	margin-top: 8px;
+}
+
+/*
+ * Leave a gap between the tab menu and the first row of each page, so the
+ * content does not touch the tab bar.  The theme uses the same value for the
+ * padding of its tab pages; set it explicitly so a theme without that rule
+ * keeps the gap too.
+ */
+.cbi-section-node-tabbed > .meshassistant-tab-pane[data-tab-active="true"] {
+	padding-block-start: var(--field-gap, 1rem);
+}
+
+/*
+ * Space between the Mesh Status card and the Connected Devices card.  Argon
+ * separates the stacked cards of a view with a flex column gap of
+ * --field-gap, which is also the gap luci-app-tasks shows between its Status
+ * and "Run a task once, right now" cards.  Use the same mechanism and value
+ * here; themes that do not define the variable get 1rem.
+ */
+.meshassistant-status-sections {
+	display: flex;
+	flex-direction: column;
+	gap: var(--field-gap, 1rem);
+}
+
+/*
+ * Inset the roaming hint like the rest of the card text.
+ *
+ * Argon's ".container .alert-message" rule (admin.css) switches the banner
+ * from its floating default to "position: relative; width: 100%", so an
+ * alert placed directly in a .cbi-section spans the whole card and its
+ * border touches the card edges while the headings around it stay inset.
+ * Pull the box back by the card's horizontal inset; the padding inside the
+ * banner already uses the same value, so the text lines up with the h3 and
+ * description above it.  The extra class beats the theme's: the selector
+ * below is more specific than ".container .alert-message".
+ */
+.meshassistant-status-sections > .cbi-section > .alert-message {
+	position: static;
+	left: auto;
+	top: auto;
+	transform: none;
+	width: auto;
+	margin-inline: var(--section-inset, 1.25rem);
+}
+
+/*
+ * Mesh Status table.
+ *
+ * Thirteen columns need more width than a narrow window offers.  The scroll
+ * container keeps every value on one line and lets the table scroll sideways
+ * instead of wrapping each value into a vertical strip of characters.
+ */
+.meshassistant-status-scroll {
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+.meshassistant-status-scroll .meshassistant-status-table {
+	min-width: 60rem;
+}
+
+/*
+ * The Connected Devices table has five columns, so it needs less room than
+ * the thirteen-column Mesh Status table above it.
+ */
+.meshassistant-status-scroll .meshassistant-status-table.meshassistant-clients-table {
+	min-width: 36rem;
+}
+
+/*
+ * The Roaming Diagnostics card repeats the five-column grid of the Roaming
+ * Activity table, so its "Item" and "Status" columns sit exactly under
+ * "Interface" and "Frequency".  A fixed layout keeps the percentage widths
+ * equal in both tables; with the default layout each table would size its
+ * columns from its own content and the headers would drift apart.
+ */
+.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table,
+.meshassistant-status-scroll .meshassistant-status-table.meshassistant-diagnostics-table {
+	table-layout: fixed;
+	width: 100%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(1),
+.meshassistant-diagnostics-table .tr > :nth-child(1) {
+	width: 19%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(2),
+.meshassistant-diagnostics-table .tr > :nth-child(2) {
+	width: 17%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(3) {
+	width: 21%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(4) {
+	width: 21%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(5) {
+	width: 22%;
+}
+
+/*
+ * The theme pads every cell for its two- or three-column tables; with
+ * thirteen columns that padding alone takes more room than the values.  Use
+ * a tighter padding on this table only.
+ */
+.meshassistant-status-scroll .meshassistant-status-table .tr > .td,
+.meshassistant-status-scroll .meshassistant-status-table .tr > .th {
+	padding: 0.55rem 0.65rem;
+}
+
+/*
+ * The backhaul batman currently uses.  "In Use" is green and "Standby" stays
+ * grey; the dot keeps the two states distinguishable without relying on the
+ * colour alone.
+ */
+.meshassistant-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	white-space: nowrap;
+	font-weight: 600;
+}
+
+.meshassistant-state::before {
+	content: "";
+	width: 0.5em;
+	height: 0.5em;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.meshassistant-state-inuse {
+	color: #1c7c4a;
+}
+
+.meshassistant-state-standby {
+	color: #6b7280;
+	font-weight: normal;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-argon-mode="light"]):not([data-darkmode="false"]) .meshassistant-state-inuse {
+		color: #58c98c;
+	}
+
+	:root:not([data-argon-mode="light"]):not([data-darkmode="false"]) .meshassistant-state-standby {
+		color: #93a3b1;
+	}
+}
+
+:root[data-argon-mode="dark"] .meshassistant-state-inuse,
+:root[data-darkmode="true"] .meshassistant-state-inuse,
+html.dark .meshassistant-state-inuse {
+	color: #58c98c;
+}
+
+:root[data-argon-mode="dark"] .meshassistant-state-standby,
+:root[data-darkmode="true"] .meshassistant-state-standby,
+html.dark .meshassistant-state-standby {
+	color: #93a3b1;
+}
+
+/*
+ * The role badge next to the "Local Host" subtitle.  The theme's border
+ * colour keeps it readable in both light and dark themes.
+ */
+.meshassistant-role {
+	display: inline-block;
+	padding: 0 0.45em;
+	border: 1px solid var(--border-color, rgba(127, 127, 127, .4));
+	border-radius: 0.75em;
+	font-size: 0.72rem;
+	font-weight: normal;
+	line-height: 1.6;
+	letter-spacing: 0.02em;
+	vertical-align: middle;
+}
+
+/*
+ * Argon replaces its table layout with a flex layout below 1152px.  Thirteen
+ * values would wrap there into an unlabelled jumble, so above the phone
+ * breakpoint keep the real table and let the scroll container handle the
+ * width.
+ */
+@media screen and (min-width: 901px) {
+	.meshassistant-status-scroll .meshassistant-status-table.table {
+		display: table;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr {
+		display: table-row;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .td,
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .th {
+		display: table-cell;
+	}
+
+	/*
+	 * Both five-column tables get equal columns.  The automatic layout
+	 * sizes them by content instead, so the MAC and address columns of the
+	 * Connected Devices table take most of the width and squeeze the
+	 * interface column, while the short roaming values spread evenly.  The
+	 * thirteen-column table keeps the automatic layout: there the values
+	 * have very different lengths and the table scrolls sideways anyway.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-clients-table.table,
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table.table {
+		table-layout: fixed;
+	}
+
+	/*
+	 * With a fixed share, a long hostname has nowhere to go.  Let it wrap
+	 * instead of running over the next cell.
+	 */
+	.meshassistant-status-scroll .meshassistant-clients-table.table > .tr > .td,
+	.meshassistant-status-scroll .meshassistant-clients-table.table > .tr > .th {
+		overflow-wrap: break-word;
+	}
+}
+
+/*
+ * On a phone the table would shrink every column to a strip of vertically
+ * wrapped characters.  Turn each row into a card instead: the titles row is
+ * hidden and every cell prints its own label from data-label.  The hostname
+ * and the backhaul state share the card's first line; the remaining values
+ * flow in two columns.  Empty values are dropped, so a wired link does not
+ * print a dash for every radio field it does not have.
+ */
+@media screen and (max-width: 900px) {
+	.meshassistant-status-scroll {
+		overflow-x: visible;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table {
+		display: block;
+		width: 100%;
+		min-width: 0;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr.table-titles {
+		display: none;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.5rem 1rem;
+		padding: 0.7rem 0.8rem;
+		border: 1px solid var(--border-color, rgba(127, 127, 127, .25));
+		border-radius: 0.5rem;
+		background: transparent;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr + .tr {
+		margin-top: 0.75rem;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .td {
+		display: block;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		text-align: start;
+		white-space: normal;
+		overflow-wrap: break-word;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .td::before {
+		content: attr(data-label);
+		display: block;
+		font-size: 0.7rem;
+		font-weight: normal;
+		line-height: 1.4;
+		color: var(--muted-text, rgba(127, 127, 127, .9));
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .td.meshassistant-empty:not(.meshassistant-cell-host):not(.meshassistant-cell-state) {
+		display: none;
+	}
+
+	/*
+	 * Keep the state cell in place when the link usage is unknown, so the
+	 * hostname still sits on the card's first line.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .td.meshassistant-cell-state.meshassistant-empty {
+		visibility: hidden;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .meshassistant-cell-host {
+		grid-column: 1;
+		grid-row: 1;
+		font-size: 1rem;
+		font-weight: 700;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .meshassistant-cell-state {
+		grid-column: 2;
+		grid-row: 1;
+		align-self: center;
+		justify-self: end;
+		text-align: end;
+	}
+
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .meshassistant-cell-host::before,
+	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .meshassistant-cell-state::before {
+		content: none;
+	}
+
+	/*
+	 * The fixed column widths of the two roaming tables belong to the desktop
+	 * table layout.  In the phone card layout they would shrink each cell to
+	 * a narrow strip and wrap its text, so let the grid size the cells.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table.table > .tr > .td,
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-diagnostics-table.table > .tr > .td {
+		width: auto;
+	}
+
+	/*
+	 * Roaming Activity: the interface and its frequency share the card's
+	 * header line, and the three counters sit in one row below it.  The
+	 * interface name and frequency are self-explanatory, so they go without
+	 * the small label printed above every other value.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table.table > .tr {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(1) {
+		grid-column: 1 / span 2;
+		grid-row: 1;
+		font-weight: 700;
+	}
+
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(2) {
+		grid-column: 3;
+		grid-row: 1;
+		align-self: center;
+		justify-self: end;
+		text-align: end;
+	}
+
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(1)::before,
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(2)::before {
+		content: none;
+	}
+}

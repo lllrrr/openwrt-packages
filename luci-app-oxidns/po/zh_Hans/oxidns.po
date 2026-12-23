@@ -2631,8 +2631,8 @@ msgstr "未缓存"
 msgid "stale only"
 msgstr "仅 stale"
 
-msgid "All three checks passed; warm pool published and first warm pass started"
-msgstr "三项检查全部通过；已发布预热池并自动启动第一轮预热"
+msgid "All four checks passed; warm pool published and first warm pass started"
+msgstr "四项检查全部通过；已发布预热池并自动启动第一轮预热"
 
 msgid "Checking"
 msgstr "检查中"
@@ -2646,14 +2646,17 @@ msgstr "本地解析尚未响应，每 5 秒重试；全部检查通过后自动
 msgid "Neither external probe passed; retrying until TCP or UDP answers"
 msgstr "外部 TCP/UDP 探测均未通过，持续重试直到至少一项响应"
 
-msgid "One or more checks failed; all three must pass to start warming"
-msgstr "部分检查未通过；三项全部通过后才开始预热"
+msgid "Upstream probe failed; retrying until foreign domains resolve through forward_abroad"
+msgstr "上游业务探针未通过；持续重试直到国外域名能经 forward_abroad 正常解析"
 
-msgid "Some checks passed; retrying every 5s until all three pass, then the first warm pass starts automatically"
-msgstr "部分检查已通过，每 5 秒重试直到三项全过，随后自动启动第一轮预热"
+msgid "One or more checks failed; all four must pass to start warming"
+msgstr "部分检查未通过；四项全部通过后才开始预热"
 
-msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP every 5s until all three pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
-msgstr "此域名池每 5 分钟从查询历史自动发现高频国外域名并预热。重启后 keeper 每 5 秒轮询 local/TCP/UDP，三项全部通过后发布 prewarm_pool 并自动启动第一轮预热；本页会持续轮询直到就绪。「立即预热」仅预热固定列表，不更新此池。冷域名清理每天自动执行一次，无需手动操作。"
+msgid "Some checks passed; retrying every 5s until all four pass, then the first warm pass starts automatically"
+msgstr "部分检查已通过，每 5 秒重试直到四项全过，随后自动启动第一轮预热"
+
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP/upstream every 5s until all four pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
+msgstr "此域名池每 5 分钟从查询历史自动发现高频国外域名并预热。重启后 keeper 每 5 秒轮询 local/TCP/UDP 及国外域名上游探针，四项全部通过后发布 prewarm_pool 并自动启动第一轮预热；本页会持续轮询直到就绪。「立即预热」仅预热固定列表，不更新此池。冷域名清理每天自动执行一次，无需手动操作。"
 
 msgid "Single-flight lock"
 msgstr "单飞锁"

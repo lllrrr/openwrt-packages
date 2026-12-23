@@ -1,0 +1,77 @@
+#!/bin/sh
+# Authenticated upload endpoint for zora feed and backup files.
+#
+# uhttpd runs this with the request body on stdin, so the file is written
+# verbatim - no multipart parsing. Requires both a LAN/loopback peer and a
+# valid root LuCI ubus session token.
+
+reject() {
+	printf 'Status: %s\r\n' "$1"
+	printf 'Content-Type: application/json\r\n\r\n'
+	printf '{"error":"%s"}' "$2"
+	exit 0
+}
+
+case "${REMOTE_ADDR:-}" in
+	192.168.*|10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|127.0.0.1|::1) ;;
+	*) reject "403 Forbidden" "lan only" ;;
+esac
+
+# Extract 32-hex session token from query string, X-Zora-Token header, or LuCI cookie
+tok=$(printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | sed -n 's/^token=\([0-9a-fA-F]\{32\}\)$/\1/p' | head -n1)
+if [ -z "$tok" ] && [ -n "${HTTP_X_ZORA_TOKEN:-}" ]; then
+	tok=$(printf '%s' "$HTTP_X_ZORA_TOKEN" | sed -n 's/^\([0-9a-fA-F]\{32\}\)$/\1/p')
+fi
+if [ -z "$tok" ] && [ -n "${HTTP_COOKIE:-}" ]; then
+	tok=$(printf '%s' "$HTTP_COOKIE" | tr ';' '\n' | sed -n \
+		-e 's/^[[:space:]]*sysauth_http=\([0-9a-fA-F]\{32\}\)[[:space:]]*$/\1/p' \
+		-e 's/^[[:space:]]*sysauth_https=\([0-9a-fA-F]\{32\}\)[[:space:]]*$/\1/p' | head -n1)
+fi
+[ -n "$tok" ] || reject "403 Forbidden" "unauthorized"
+
+sess=$(ubus -S call session get "{\"ubus_rpc_session\":\"$tok\"}" 2>/dev/null) || reject "403 Forbidden" "unauthorized"
+case "$sess" in
+	*'"username":"root"'*) ;;
+	*) reject "403 Forbidden" "unauthorized" ;;
+esac
+
+name=$(printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | sed -n 's/^name=\([A-Za-z0-9][A-Za-z0-9._-]\{0,63\}\)$/\1/p' | head -n1)
+[ -n "$name" ] || reject "400 Bad Request" "invalid name"
+
+dir=/etc/zora/uploads
+mkdir -p "$dir"
+out="$dir/$name"
+
+# Limit 8 MB per file and 32 MB total directory usage
+if [ -n "${CONTENT_LENGTH:-}" ] && [ "$CONTENT_LENGTH" -gt 8388608 ] 2>/dev/null; then
+	reject "413 Payload Too Large" "too large"
+fi
+
+tmp=$(mktemp "$dir/.tmp.XXXXXX") || reject "500 Internal Server Error" "mktemp failed"
+trap 'rm -f "$tmp"' EXIT INT TERM
+
+head -c 8388609 > "$tmp" 2>/dev/null
+sz=$(wc -c < "$tmp" 2>/dev/null | tr -d ' ')
+case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+if [ "$sz" -gt 8388608 ]; then
+	reject "413 Payload Too Large" "too large"
+fi
+
+used=0
+for f in "$dir"/*; do
+	[ -f "$f" ] || continue
+	[ "$f" = "$out" ] && continue
+	fsz=$(wc -c < "$f" 2>/dev/null | tr -d ' ')
+	case "$fsz" in ''|*[!0-9]*) fsz=0 ;; esac
+	used=$((used + fsz))
+done
+if [ $((used + sz)) -gt 33554432 ]; then
+	reject "413 Payload Too Large" "upload quota exceeded"
+fi
+
+chmod 644 "$tmp" 2>/dev/null || true
+mv "$tmp" "$out" 2>/dev/null || reject "500 Internal Server Error" "write failed"
+trap - EXIT INT TERM
+
+printf 'Content-Type: application/json\r\n\r\n'
+printf '{"ok":true,"path":"%s","bytes":%s}' "$out" "$sz"
