@@ -1916,7 +1916,7 @@ function mount(root, api) {
 		root.replaceChildren();
 
 		// Top bar: Hostname + optional Update Pill + Reboot
-		var modelEl = el('strong', 'mf-model', 'OpenWrt');
+		var modelEl = el('strong', 'mf-model', 'Router');
 		var updatePill = el('button', 'mf-update-pill', '');
 		updatePill.type = 'button';
 		updatePill.style.display = 'none';
