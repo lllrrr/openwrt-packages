@@ -3146,13 +3146,49 @@ nt_retest_threshold_gate() {
         fi
         log_size_guard
         if [ "$(awk -v a="$_spd" -v b="$RETEST_THRESHOLD" 'BEGIN{print ((a+0)>(b+0))?1:0}')" = "1" ]; then
-            _old=$(sed -n '2,$p' "$IP_FILE" 2>/dev/null | grep -av '^#' | \
-                awk -F, -v n="$_lbl" -v id="$_w" 'NF>=8 && $1!="" && ((NF>=9 && $9!="" && $9==id) || ((NF<9 || $9=="") && $8==n)) {print $5 "|" $6; exit}')
-            _olat="${_old%%|*}"; _ospd="${_old#*|}"
+            _oldrow=$(sed -n '2,$p' "$IP_FILE" 2>/dev/null | grep -av '^#' | \
+                awk -F, -v n="$_lbl" -v id="$_w" -v ip="$_cur" \
+                    'NF>=8 && $1==ip && ((NF>=9 && $9!="" && $9==id) || ((NF<9 || $9=="") && $8==n)) {print; exit}')
+            _olat=$(printf '%s' "$_oldrow" | cut -d, -f5)
+            _oloss=$(printf '%s' "$_oldrow" | cut -d, -f4)
+            _ospd=$(printf '%s' "$_oldrow" | cut -d, -f6)
             case "$_olat" in ''|*[!0-9.]*) _olat=0 ;; esac
+            case "$_oloss" in ''|*[!0-9.]*) _oloss=0 ;; esac
             case "$_ospd" in ''|*[!0-9.]*) _ospd=0 ;; esac
             echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s > 阈值 ${RETEST_THRESHOLD} MB/s，跳过本次复测，沿用上次结果"
             _tasklog_detail "$_w" "$_lbl" ok "$_cur" "$_olat" "$_ospd" "keep"
+            # 跳过的节点本次也做了下载实测：同样写入历史与下载明细（概览任务列表
+            # 从 downloads.tsv 读取，缺了它页面上就看不到本轮任务）；快速复测按原规则不写。
+            if [ "${QUICK_RETEST:-0}" != "1" ]; then
+                _thrhist="${RUN_DIR}/thr_hist_${_w}"
+                {
+                    echo "# Speed test time: $(date +'%Y-%m-%d %H:%M:%S')"
+                    if [ -n "$_oldrow" ]; then
+                        printf '%s\n' "$_oldrow" | awk -F, -v OFS=, -v s="$_spd" 'NF>=8 && $1!="" {$6=s; print}'
+                    else
+                        printf '%s,0,0,0.00,%s,%s,,%s,%s\n' "$_cur" "$_olat" "$_spd" "$_lbl" "$_w"
+                    fi
+                } > "$_thrhist" 2>/dev/null
+                append_persistent_history "$_thrhist"
+                rm -f "$_thrhist"
+                _dnow="$(date '+%Y-%m-%d %H:%M:%S')"
+                _drt="${NT_RUN_STARTED:-$_dnow}"
+                _dasn="$(asn_of_ip "$_cur")"
+                _daname=""; [ -n "$_dasn" ] && _daname="$(provider_name "$_dasn")"
+                _dacc="$(country_of_ip "$_cur")"
+                mkdir -p /etc/cfpick 2>/dev/null
+                [ -s "$DOWNLOAD_HISTORY" ] || printf '# run_ts\tdone_ts\tnode\tnode_id\tip\tlatency\tloss\tspeed\tasn\tasn_name\tcc\tstatus\n' >> "$DOWNLOAD_HISTORY" 2>/dev/null
+                printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                    "$_drt" "$_dnow" "$_lbl" "$_w" "$_cur" "$_olat" "$_oloss" "$_spd" \
+                    "$_dasn" "$_daname" "$_dacc" "best" >> "$DOWNLOAD_HISTORY" 2>/dev/null
+                _dllines=$(wc -l < "$DOWNLOAD_HISTORY" 2>/dev/null)
+                case "$_dllines" in ''|*[!0-9]*) _dllines=0 ;; esac
+                if [ "$_dllines" -gt "$DOWNLOAD_HISTORY_MAX" ]; then
+                    { printf '# run_ts\tdone_ts\tnode\tnode_id\tip\tlatency\tloss\tspeed\tasn\tasn_name\tcc\tstatus\n'; \
+                      tail -n $((DOWNLOAD_HISTORY_MAX - 1)) "$DOWNLOAD_HISTORY"; } > "${DOWNLOAD_HISTORY}.new" 2>/dev/null && \
+                        mv -f "${DOWNLOAD_HISTORY}.new" "$DOWNLOAD_HISTORY"
+                fi
+            fi
             _skipped="${_skipped}${_skipped:+ }$_w"
         else
             echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s ≤ 阈值 ${RETEST_THRESHOLD} MB/s，继续复测"

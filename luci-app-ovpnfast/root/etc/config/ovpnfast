@@ -1,4 +1,0 @@
-config ovpnfast 'global'
-	option version '1'
-	option log_max_lines '500'
-	option log_monitor '1'

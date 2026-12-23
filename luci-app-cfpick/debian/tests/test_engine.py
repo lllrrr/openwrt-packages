@@ -629,7 +629,10 @@ class RetestThresholdTests(unittest.TestCase):
              mock.patch.object(engine.Engine, "_download_endpoints",
                                return_value=("http://u", "")), \
              mock.patch.object(engine.Engine, "_download_one",
-                               side_effect=download_one) as dl:
+                               side_effect=download_one) as dl, \
+             mock.patch.object(engine.result, "append_history") as hist, \
+             mock.patch.object(engine.asn, "enrich_rows"), \
+             mock.patch.object(engine.result, "append_downloads") as append_dl:
             remaining = self.eng._retest_threshold_gate([self.node_a, self.node_b])
         self.assertEqual([n["name"] for n in remaining], ["b"])
         self.assertEqual(dl.call_count, 2)
@@ -637,6 +640,31 @@ class RetestThresholdTests(unittest.TestCase):
         kept = self.eng.threshold_kept[0]
         self.assertEqual((kept["node"], kept["ip"], kept["method"],
                           kept["status"]), ("a", "1.1.1.1", "keep", "ok"))
+        # 跳过的节点也写入历史，记录本次阈值检查实测到的下载速度。
+        self.assertEqual(hist.call_count, 1)
+        hist_row = hist.call_args.args[0][0]
+        self.assertEqual(hist_row.ip, "1.1.1.1")
+        self.assertEqual(hist_row.speed, 15.0)
+        self.assertEqual(hist_row.node, "a")
+        # 同时写 downloads.tsv，让概览页的「各节点最优 IP」任务列表能看到这一轮。
+        self.assertEqual(append_dl.call_count, 1)
+        entry = append_dl.call_args.args[0][0]
+        self.assertEqual((entry["node"], entry["ip"], entry["speed"],
+                          entry["status"]), ("a", "1.1.1.1", 15.0, "best"))
+
+    def test_quick_retest_threshold_skip_does_not_write_history(self):
+        rows_a = [result.Row(ip="1.1.1.1", latency=100, speed=12.0)]
+        with mock.patch.object(engine.Engine, "_node_result_rows",
+                               return_value=rows_a), \
+             mock.patch.object(engine.Engine, "_download_endpoints",
+                               return_value=("http://u", "")), \
+             mock.patch.object(engine.Engine, "_download_one",
+                               return_value=15.0), \
+             mock.patch.object(engine.result, "append_history") as hist:
+            self.eng.quick = True
+            remaining = self.eng._retest_threshold_gate([self.node_a])
+        self.assertEqual(remaining, [])
+        hist.assert_not_called()
 
     def test_current_best_ignores_wrong_address_family(self):
         self.cfg["ip_lists"] = [

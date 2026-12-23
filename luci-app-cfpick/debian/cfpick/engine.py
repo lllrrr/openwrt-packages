@@ -1168,6 +1168,7 @@ class Engine:
             return nodes
         remaining = []
         self.threshold_kept = []
+        download_details = []
         for node in nodes:
             if self.hard_stop:
                 remaining.append(node)
@@ -1189,6 +1190,27 @@ class Engine:
             if speed > threshold:
                 old = rows[0]
                 self.log.log("复测阈值 [%s]：超过阈值，跳过本次复测，沿用上次结果" % node["name"])
+                # 跳过的节点本次也做了下载实测，同样写入历史（用本次实测速度；
+                # 快速复测按原规则不写历史）。
+                if not self.quick:
+                    hist_row = result.Row(
+                        ip=cur_ip, sent=old.sent, recv=old.recv, loss=old.loss,
+                        latency=old.latency, speed=speed, region=old.region,
+                        node=node["name"], node_id=str(node.get("id") or ""))
+                    result.append_history([hist_row], result.now_text())
+                    self.log.log("提前归档 [%s]：当前最优 IP 超过复测阈值，写入历史（本次实测 %.2f MB/s）" % (
+                        node["name"], speed))
+                    # 概览任务列表来自 downloads.tsv：跳过节点也要记一条，页面
+                    # 才看得到本轮的测速记录（IP 标 best）。
+                    download_details.append({
+                        "node": node["name"],
+                        "node_id": str(node.get("id") or ""),
+                        "ip": cur_ip,
+                        "latency": old.latency,
+                        "loss": old.loss,
+                        "speed": speed,
+                        "status": "best",
+                    })
                 self.threshold_kept.append({
                     "node": node["name"],
                     "node_id": str(node.get("id") or ""),
@@ -1200,6 +1222,10 @@ class Engine:
                 })
                 continue
             remaining.append(node)
+        if download_details:
+            asn.enrich_rows(download_details, learn=True, max_workers=8)
+            result.append_downloads(download_details, result.now_text(),
+                                    result.now_text())
         return remaining
 
     def _threshold_all_kept_result(self):
