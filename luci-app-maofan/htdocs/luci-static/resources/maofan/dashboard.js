@@ -2351,14 +2351,10 @@ function mount(root, api) {
 		var quickCard = el('section', 'mf-card mf-quick-card');
 		var quickGrid = add(el('div', 'mf-quick-grid'), [
 			add(el('a', 'mf-quick-item'), [icon('wired', 'mf-ico'), el('span', '', '网络接口')]),
-			add(el('a', 'mf-quick-item'), [icon('alert', 'mf-ico'), el('span', '', '防火墙')]),
-			add(el('a', 'mf-quick-item'), [icon('clock', 'mf-ico'), el('span', '', '系统日志')]),
-			add(el('a', 'mf-quick-item'), [icon('disk', 'mf-ico'), el('span', '', '软件包')])
+			add(el('a', 'mf-quick-item'), [icon('alert', 'mf-ico'), el('span', '', '防火墙')])
 		]);
 		quickGrid.children[0].href = urls.network || '/cgi-bin/luci/admin/network/network';
 		quickGrid.children[1].href = urls.firewall || '/cgi-bin/luci/admin/network/firewall';
-		quickGrid.children[2].href = urls.syslog || '/cgi-bin/luci/admin/status/syslog';
-		quickGrid.children[3].href = urls.software || '/cgi-bin/luci/admin/system/package-manager';
 		add(quickCard, [cardHeader('devices', '常用入口', ''), quickGrid]);
 		quickCard.style.display = 'none';
 
@@ -2867,7 +2863,7 @@ function mount(root, api) {
 
 		latest = s;
 
-		var modelName = (s.board && s.board.model) || 'OpenWrt';
+		var modelName = (s.board && (s.board.hostname || s.board.model)) || 'Router';
 		setText(ui.modelEl, modelName);
 		if (s.update)
 			maybeCheckUpdate(s.update);

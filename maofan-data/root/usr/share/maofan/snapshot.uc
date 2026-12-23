@@ -1550,6 +1550,13 @@ if (!nat) {
 	}
 }
 
+function board_hostname(b) {
+	let host = trim('' + (b?.hostname ?? ''));
+	if (!length(host))
+		host = trim(fs.readfile('/proc/sys/kernel/hostname') ?? '');
+	return host;
+}
+
 function clean_board_model(b) {
 	let raw = trim('' + (b?.model ?? ''));
 	// Strip useless x86 DMI placeholder tokens like "Default string", "To be filled by O.E.M."
@@ -1569,6 +1576,7 @@ let response = {
 	uptime: info.uptime,
 	board: {
 		model: clean_board_model(board),
+		hostname: board_hostname(board),
 		release: board.release?.description
 	},
 	wan: {
