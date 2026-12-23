@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require zora.rpc as zrpc';
+'require zora.i18n as zi18n';
 
 var esc = zrpc.esc;
 var safeCall = zrpc.safeCall;
@@ -26,7 +27,7 @@ function copyText(txt, label) {
 	if (!txt) return;
 	if (navigator.clipboard && navigator.clipboard.writeText) {
 		navigator.clipboard.writeText(txt).then(function() {
-			toast('已复制 ' + (label || txt), 'ok');
+			toast(zi18n.t('common.copy_item', { name: label || txt }), 'ok');
 		}).catch(function() {
 			fallbackCopy(txt, label);
 		});
@@ -45,9 +46,9 @@ function fallbackCopy(txt, label) {
 		ta.select();
 		document.execCommand('copy');
 		document.body.removeChild(ta);
-		toast('已复制 ' + (label || txt), 'ok');
+		toast(zi18n.t('common.copy_item', { name: label || txt }), 'ok');
 	} catch (e) {
-		toast('复制失败，请手动选中复制', 'warn');
+		toast(zi18n.isEn() ? 'Copy failed, please copy manually' : '复制失败，请手动选中复制', 'warn');
 	}
 }
 
@@ -209,73 +210,74 @@ var GRATICULE_PATH_D = buildGraticulePath();
    2. OFFLINE GEO COORDINATE DICTIONARY (55+ COUNTRIES + CN PROVINCES)
    ========================================================================== */
 var CC_COORDS = {
-	CN: [116.40, 39.90, '中国大陆', '🇨🇳'],
-	HK: [114.17, 22.32, '中国香港', '🇭🇰'],
-	MO: [113.54, 22.20, '中国澳门', '🇲🇴'],
-	TW: [121.56, 25.03, '中国台湾', '🇹🇼'],
-	JP: [139.69, 35.69, '日本', '🇯🇵'],
-	SG: [103.82, 1.35,  '新加坡', '🇸🇬'],
-	KR: [126.98, 37.57, '韩国', '🇰🇷'],
-	KP: [125.76, 39.04, '朝鲜', '🇰🇵'],
-	TH: [100.50, 13.76, '泰国', '🇹🇭'],
-	VN: [105.85, 21.03, '越南', '🇻🇳'],
-	MY: [101.69, 3.14,  '马来西亚', '🇲🇾'],
-	ID: [106.85, -6.21, '印度尼西亚', '🇮🇩'],
-	PH: [120.98, 14.60, '菲律宾', '🇵🇭'],
-	IN: [72.88, 19.08,  '印度', '🇮🇳'],
-	PK: [73.05, 33.68,  '巴基斯坦', '🇵🇰'],
-	BD: [90.41, 23.81,  '孟加拉国', '🇧🇩'],
-	KH: [104.92, 11.56, '柬埔寨', '🇰🇭'],
-	LA: [102.63, 17.97, '老挝', '🇱🇦'],
-	MM: [96.17, 16.84,  '缅甸', '🇲🇲'],
-	MN: [106.92, 47.92, '蒙古', '🇲🇳'],
-	LK: [79.86, 6.93,   '斯里兰卡', '🇱🇰'],
-	NP: [85.32, 27.72,  '尼泊尔', '🇳🇵'],
-	US: [-121.89, 37.34, '美国', '🇺🇸'],
-	CA: [-79.38, 43.65, '加拿大', '🇨🇦'],
-	MX: [-99.13, 19.43, '墨西哥', '🇲🇽'],
-	BR: [-46.63, -23.55, '巴西', '🇧🇷'],
-	AR: [-58.38, -34.60, '阿根廷', '🇦🇷'],
-	CL: [-70.67, -33.45, '智利', '🇨🇱'],
-	CO: [-74.07, 4.71,  '哥伦比亚', '🇨🇴'],
-	PE: [-77.04, -12.05, '秘鲁', '🇵🇪'],
-	GB: [-0.13, 51.51,  '英国', '🇬🇧'],
-	DE: [8.68, 50.11,   '德国', '🇩🇪'],
-	FR: [2.35, 48.86,   '法国', '🇫🇷'],
-	NL: [4.90, 52.37,   '荷兰', '🇳🇱'],
-	CH: [8.54, 47.37,   '瑞士', '🇨🇭'],
-	SE: [18.07, 59.33,  '瑞典', '🇸🇪'],
-	NO: [10.75, 59.91,  '挪威', '🇳🇴'],
-	FI: [24.94, 60.17,  '芬兰', '🇫🇮'],
-	DK: [12.57, 55.68,  '丹麦', '🇩🇰'],
-	PL: [21.01, 52.23,  '波兰', '🇵🇱'],
-	IT: [9.19, 45.46,   '意大利', '🇮🇹'],
-	ES: [-3.70, 40.42,  '西班牙', '🇪🇸'],
-	PT: [-9.14, 38.72,  '葡萄牙', '🇵🇹'],
-	IE: [-6.26, 53.35,  '爱尔兰', '🇮🇪'],
-	AT: [16.37, 48.21,  '奥地利', '🇦🇹'],
-	BE: [4.35, 50.85,   '比利时', '🇧🇪'],
-	CZ: [14.44, 50.08,  '捷克', '🇨🇿'],
-	RO: [26.10, 44.43,  '罗马尼亚', '🇷🇴'],
-	BG: [23.32, 42.70,  '保加利亚', '🇧🇬'],
-	GR: [23.73, 37.98,  '希腊', '🇬🇷'],
-	HU: [19.04, 47.50,  '匈牙利', '🇭🇺'],
-	LU: [6.13, 49.61,   '卢森堡', '🇱🇺'],
-	UA: [30.52, 50.45,  '乌克兰', '🇺🇦'],
-	RU: [37.62, 55.76,  '俄罗斯', '🇷🇺'],
-	TR: [28.98, 41.01,  '土耳其', '🇹🇷'],
-	AE: [55.27, 25.20,  '阿联酋', '🇦🇪'],
-	IL: [34.78, 32.09,  '以色列', '🇮🇱'],
-	SA: [46.68, 24.71,  '沙特阿拉伯', '🇸🇦'],
-	QA: [51.53, 25.29,  '卡塔尔', '🇶🇦'],
-	EG: [31.24, 30.04,  '埃及', '🇪🇬'],
-	ZA: [28.05, -26.20, '南非', '🇿🇦'],
-	NG: [3.38, 6.52,    '尼日利亚', '🇳🇬'],
-	KE: [36.82, -1.29,  '肯尼亚', '🇰🇪'],
-	MA: [-7.59, 33.57,  '摩洛哥', '🇲🇦'],
-	AU: [151.21, -33.87, '澳大利亚', '🇦🇺'],
-	NZ: [174.76, -36.85, '新西兰', '🇳🇿'],
-	UN: [169.00, 24.50, '未识别节点', '🛰️']
+	CN: [116.40, 39.90, '中国大陆', 'China'],
+	HK: [114.17, 22.32, '中国香港', 'Hong Kong'],
+	MO: [113.54, 22.20, '中国澳门', 'Macau'],
+	TW: [121.56, 25.03, '中国台湾', 'Taiwan'],
+	JP: [139.69, 35.69, '日本', 'Japan'],
+	SG: [103.82, 1.35,  '新加坡', 'Singapore'],
+	KR: [126.98, 37.57, '韩国', 'South Korea'],
+	KP: [125.76, 39.04, '朝鲜', 'North Korea'],
+	TH: [100.50, 13.76, '泰国', 'Thailand'],
+	VN: [105.85, 21.03, '越南', 'Vietnam'],
+	MY: [101.69, 3.14,  '马来西亚', 'Malaysia'],
+	ID: [106.85, -6.21, '印度尼西亚', 'Indonesia'],
+	PH: [120.98, 14.60, '菲律宾', 'Philippines'],
+	IN: [72.88, 19.08,  '印度', 'India'],
+	PK: [73.05, 33.68,  '巴基斯坦', 'Pakistan'],
+	BD: [90.41, 23.81,  '孟加拉国', 'Bangladesh'],
+	KH: [104.92, 11.56, '柬埔寨', 'Cambodia'],
+	LA: [102.63, 17.97, '老挝', 'Laos'],
+	MM: [96.17, 16.84,  '缅甸', 'Myanmar'],
+	MN: [106.92, 47.92, '蒙古', 'Mongolia'],
+	LK: [79.86, 6.93,   '斯里兰卡', 'Sri Lanka'],
+	NP: [85.32, 27.72,  '尼泊尔', 'Nepal'],
+	KZ: [71.45, 51.16,  '哈萨克斯坦', 'Kazakhstan'],
+	US: [-121.89, 37.34, '美国', 'United States'],
+	CA: [-79.38, 43.65, '加拿大', 'Canada'],
+	MX: [-99.13, 19.43, '墨西哥', 'Mexico'],
+	BR: [-46.63, -23.55, '巴西', 'Brazil'],
+	AR: [-58.38, -34.60, '阿根廷', 'Argentina'],
+	CL: [-70.67, -33.45, '智利', 'Chile'],
+	CO: [-74.07, 4.71,  '哥伦比亚', 'Colombia'],
+	PE: [-77.04, -12.05, '秘鲁', 'Peru'],
+	GB: [-0.13, 51.51,  '英国', 'United Kingdom'],
+	DE: [8.68, 50.11,   '德国', 'Germany'],
+	FR: [2.35, 48.86,   '法国', 'France'],
+	NL: [4.90, 52.37,   '荷兰', 'Netherlands'],
+	CH: [8.54, 47.37,   '瑞士', 'Switzerland'],
+	SE: [18.07, 59.33,  '瑞典', 'Sweden'],
+	NO: [10.75, 59.91,  '挪威', 'Norway'],
+	FI: [24.94, 60.17,  '芬兰', 'Finland'],
+	DK: [12.57, 55.68,  '丹麦', 'Denmark'],
+	PL: [21.01, 52.23,  '波兰', 'Poland'],
+	IT: [9.19, 45.46,   '意大利', 'Italy'],
+	ES: [-3.70, 40.42,  '西班牙', 'Spain'],
+	PT: [-9.14, 38.72,  '葡萄牙', 'Portugal'],
+	IE: [-6.26, 53.35,  '爱尔兰', 'Ireland'],
+	AT: [16.37, 48.21,  '奥地利', 'Austria'],
+	BE: [4.35, 50.85,   '比利时', 'Belgium'],
+	CZ: [14.44, 50.08,  '捷克', 'Czechia'],
+	RO: [26.10, 44.43,  '罗马尼亚', 'Romania'],
+	BG: [23.32, 42.70,  '保加利亚', 'Bulgaria'],
+	GR: [23.73, 37.98,  '希腊', 'Greece'],
+	HU: [19.04, 47.50,  '匈牙利', 'Hungary'],
+	LU: [6.13, 49.61,   '卢森堡', 'Luxembourg'],
+	UA: [30.52, 50.45,  '乌克兰', 'Ukraine'],
+	RU: [37.62, 55.76,  '俄罗斯', 'Russia'],
+	TR: [28.98, 41.01,  '土耳其', 'Turkey'],
+	AE: [55.27, 25.20,  '阿联酋', 'UAE'],
+	IL: [34.78, 32.09,  '以色列', 'Israel'],
+	SA: [46.68, 24.71,  '沙特阿拉伯', 'Saudi Arabia'],
+	QA: [51.53, 25.29,  '卡塔尔', 'Qatar'],
+	EG: [31.24, 30.04,  '埃及', 'Egypt'],
+	ZA: [28.05, -26.20, '南非', 'South Africa'],
+	NG: [3.38, 6.52,    '尼日利亚', 'Nigeria'],
+	KE: [36.82, -1.29,  '肯尼亚', 'Kenya'],
+	MA: [-7.59, 33.57,  '摩洛哥', 'Morocco'],
+	AU: [151.21, -33.87, '澳大利亚', 'Australia'],
+	NZ: [174.76, -36.85, '新西兰', 'New Zealand'],
+	UN: [169.00, 24.50, '未知节点', 'Unknown']
 };
 
 var CN_PROVINCE_COORDS = {
@@ -400,47 +402,62 @@ var DIRECT_LABEL_OFFSETS = {
 };
 
 var CLIENT_CC_RULES = [
-	[/🇭🇰|香港|hong\s*kong|hongkong|(?:^|[^a-z])(?:hk|hkg)(?:$|[^a-z])/i, 'HK'],
-	[/🇹🇼|台湾|台灣|台北|臺北|taiwan|taipei|(?:^|[^a-z])(?:tw|tpe|khh|twn)(?:$|[^a-z])/i, 'TW'],
-	[/🇲🇴|澳门|澳門|macau|macao|(?:^|[^a-z])(?:mo|mfm)(?:$|[^a-z])/i, 'MO'],
-	[/🇯🇵|日本|东京|東京|大阪|名古屋|japan|tokyo|osaka|(?:^|[^a-z])(?:jp|tyo|osa|nrt|kix|jpn)(?:$|[^a-z])/i, 'JP'],
-	[/🇸🇬|新加坡|狮城|獅城|singapore|(?:^|[^a-z])(?:sg|sin|sgp)(?:$|[^a-z])/i, 'SG'],
-	[/🇰🇷|韩国|韓國|首尔|首爾|釜山|korea|seoul|(?:^|[^a-z])(?:kr|icn|sel|kor)(?:$|[^a-z])/i, 'KR'],
-	[/🇺🇸|美国|美國|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|硅谷|纽约|紐約|芝加哥|达拉斯|united\s*states|los\s*angeles|san\s*jose|seattle|new\s*york|silicon\s*valley|(?:^|[^a-z])(?:us|usa|lax|sjc|sea|nyc|ords?|dfw)(?:$|[^a-z])/i, 'US'],
-	[/🇩🇪|德国|德國|法兰克福|法蘭克福|germany|frankfurt|(?:^|[^a-z])(?:de|fra|deu)(?:$|[^a-z])/i, 'DE'],
-	[/🇬🇧|英国|英國|伦敦|倫敦|united\s*kingdom|britain|london|england|(?:^|[^a-z])(?:uk|lon|lhr|gbr)(?:$|[^a-z])/i, 'GB'],
-	[/🇫🇷|法国|法國|巴黎|france|paris|(?:^|[^a-z])(?:fr|cdg)(?:$|[^a-z])/i, 'FR'],
-	[/🇳🇱|荷兰|荷蘭|阿姆斯特丹|netherlands|amsterdam|(?:^|[^a-z])(?:nl|ams|nld)(?:$|[^a-z])/i, 'NL'],
-	[/🇨🇦|加拿大|多伦多|温哥华|canada|toronto|vancouver|(?:^|[^a-z])(?:ca|yyz|yvr)(?:$|[^a-z])/i, 'CA'],
-	[/🇦🇺|澳大利亚|澳洲|悉尼|墨尔本|australia|sydney|melbourne|(?:^|[^a-z])(?:au|syd|mel|aus)(?:$|[^a-z])/i, 'AU'],
-	[/🇮🇳|印度|孟买|新德里|india|mumbai|(?:^|[^a-z])(?:bom|ind)(?:$|[^a-z])/i, 'IN'],
-	[/🇷🇺|俄罗斯|俄羅斯|莫斯科|圣彼得堡|russia|moscow|(?:^|[^a-z])(?:ru|mow|svo|rus)(?:$|[^a-z])/i, 'RU'],
-	[/🇹🇷|土耳其|伊斯坦布尔|turkey|istanbul|(?:^|[^a-z])(?:tr|ist|tur)(?:$|[^a-z])/i, 'TR'],
-	[/🇧🇷|巴西|圣保罗|brazil|sao\s*paulo|(?:^|[^a-z])(?:br|gru|bra)(?:$|[^a-z])/i, 'BR'],
-	[/🇲🇾|马来西亚|馬來西亞|吉隆坡|malaysia|kuala\s*lumpur|(?:^|[^a-z])(?:my|kul|mys)(?:$|[^a-z])/i, 'MY'],
-	[/🇹🇭|泰国|泰國|曼谷|thailand|bangkok|(?:^|[^a-z])(?:th|bkk|tha)(?:$|[^a-z])/i, 'TH'],
-	[/🇻🇳|越南|河内|胡志明|vietnam|hanoi|ho\s*chi\s*minh|(?:^|[^a-z])(?:vn|sgn|han|vnm)(?:$|[^a-z])/i, 'VN'],
-	[/🇵🇭|菲律宾|菲律賓|马尼拉|philippines|manila|(?:^|[^a-z])(?:ph|mnl|phl)(?:$|[^a-z])/i, 'PH'],
-	[/🇮🇩|印度尼西亚|印尼|雅加达|indonesia|jakarta|(?:^|[^a-z])(?:cgk|idn)(?:$|[^a-z])/i, 'ID'],
-	[/🇦🇪|阿联酋|阿聯酋|迪拜|dubai|(?:^|[^a-z])(?:ae|dxb|uae)(?:$|[^a-z])/i, 'AE'],
-	[/🇨🇭|瑞士|苏黎世|switzerland|zurich|(?:^|[^a-z])(?:ch|zrh)(?:$|[^a-z])/i, 'CH'],
-	[/🇸🇪|瑞典|斯德哥尔摩|sweden|stockholm|(?:^|[^a-z])(?:arn)(?:$|[^a-z])/i, 'SE'],
-	[/🇫🇮|芬兰|赫尔辛基|finland|helsinki|(?:^|[^a-z])(?:hel)(?:$|[^a-z])/i, 'FI'],
-	[/🇳🇴|挪威|奥斯陆|norway|oslo|(?:^|[^a-z])(?:osl)(?:$|[^a-z])/i, 'NO'],
-	[/🇮🇹|意大利|米兰|罗马|italy|milan|rome|(?:^|[^a-z])(?:mxp)(?:$|[^a-z])/i, 'IT'],
-	[/🇪🇸|西班牙|马德里|spain|madrid|(?:^|[^a-z])(?:mad)(?:$|[^a-z])/i, 'ES'],
-	[/🇵🇱|波兰|华沙|poland|warsaw|(?:^|[^a-z])(?:waw)(?:$|[^a-z])/i, 'PL'],
-	[/🇮🇪|爱尔兰|都柏林|ireland|dublin|(?:^|[^a-z])(?:dub)(?:$|[^a-z])/i, 'IE'],
-	[/🇮🇱|以色列|特拉维夫|israel|tel\s*aviv|(?:^|[^a-z])(?:tlv)(?:$|[^a-z])/i, 'IL'],
-	[/🇿🇦|南非|约翰内斯堡|south\s*africa|johannesburg|(?:^|[^a-z])(?:za|jnb)(?:$|[^a-z])/i, 'ZA'],
-	[/🇨🇱|智利|圣地亚哥|chile|(?:^|[^a-z])(?:cl|scl)(?:$|[^a-z])/i, 'CL'],
-	[/🇦🇷|阿根廷|argentina|(?:^|[^a-z])(?:ar|eze)(?:$|[^a-z])/i, 'AR'],
-	[/🇨🇴|哥伦比亚|波哥大|colombia|(?:^|[^a-z])(?:bog)(?:$|[^a-z])/i, 'CO'],
-	[/🇸🇦|沙特|吉达|saudi|(?:^|[^a-z])(?:jed|ruh)(?:$|[^a-z])/i, 'SA'],
-	[/🇳🇿|新西兰|奥克兰|new\s*zealand|(?:^|[^a-z])(?:nz|akl)(?:$|[^a-z])/i, 'NZ'],
-	[/🇰🇿|哈萨克|kazakh/i, 'KZ'],
-	[/🇺🇦|乌克兰|基辅|ukraine|kyiv/i, 'UA']
+	[/香港|hong\s*kong|hongkong|(?:^|[^a-z])(?:hk|hkg)(?:$|[^a-z])/i, 'HK'],
+	[/台湾|台灣|台北|臺北|taiwan|taipei|(?:^|[^a-z])(?:tw|tpe|khh|twn)(?:$|[^a-z])/i, 'TW'],
+	[/澳门|澳門|macau|macao|(?:^|[^a-z])(?:mo|mfm)(?:$|[^a-z])/i, 'MO'],
+	[/日本|东京|東京|大阪|名古屋|japan|tokyo|osaka|(?:^|[^a-z])(?:jp|tyo|osa|nrt|kix|jpn)(?:$|[^a-z])/i, 'JP'],
+	[/新加坡|狮城|獅城|singapore|(?:^|[^a-z])(?:sg|sin|sgp)(?:$|[^a-z])/i, 'SG'],
+	[/韩国|韓國|首尔|首爾|釜山|korea|seoul|(?:^|[^a-z])(?:kr|icn|sel|kor)(?:$|[^a-z])/i, 'KR'],
+	[/美国|美國|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|硅谷|纽约|紐約|芝加哥|达拉斯|united\s*states|los\s*angeles|san\s*jose|seattle|new\s*york|silicon\s*valley|(?:^|[^a-z])(?:us|usa|lax|sjc|sea|nyc|ords?|dfw)(?:$|[^a-z])/i, 'US'],
+	[/德国|德國|法兰克福|法蘭克福|germany|frankfurt|(?:^|[^a-z])(?:de|fra|deu)(?:$|[^a-z])/i, 'DE'],
+	[/英国|英國|伦敦|倫敦|united\s*kingdom|britain|london|england|(?:^|[^a-z])(?:uk|lon|lhr|gbr)(?:$|[^a-z])/i, 'GB'],
+	[/法国|法國|巴黎|france|paris|(?:^|[^a-z])(?:fr|cdg)(?:$|[^a-z])/i, 'FR'],
+	[/荷兰|荷蘭|阿姆斯特丹|netherlands|amsterdam|(?:^|[^a-z])(?:nl|ams|nld)(?:$|[^a-z])/i, 'NL'],
+	[/加拿大|多伦多|温哥华|canada|toronto|vancouver|(?:^|[^a-z])(?:ca|yyz|yvr)(?:$|[^a-z])/i, 'CA'],
+	[/澳大利亚|澳洲|悉尼|墨尔本|australia|sydney|melbourne|(?:^|[^a-z])(?:au|syd|mel|aus)(?:$|[^a-z])/i, 'AU'],
+	[/印度|孟买|新德里|india|mumbai|(?:^|[^a-z])(?:bom|ind)(?:$|[^a-z])/i, 'IN'],
+	[/俄罗斯|俄羅斯|莫斯科|圣彼得堡|russia|moscow|(?:^|[^a-z])(?:ru|mow|svo|rus)(?:$|[^a-z])/i, 'RU'],
+	[/土耳其|伊斯坦布尔|turkey|istanbul|(?:^|[^a-z])(?:tr|ist|tur)(?:$|[^a-z])/i, 'TR'],
+	[/巴西|圣保罗|brazil|sao\s*paulo|(?:^|[^a-z])(?:br|gru|bra)(?:$|[^a-z])/i, 'BR'],
+	[/马来西亚|馬來西亞|吉隆坡|malaysia|kuala\s*lumpur|(?:^|[^a-z])(?:my|kul|mys)(?:$|[^a-z])/i, 'MY'],
+	[/泰国|泰國|曼谷|thailand|bangkok|(?:^|[^a-z])(?:th|bkk|tha)(?:$|[^a-z])/i, 'TH'],
+	[/越南|河内|胡志明|vietnam|hanoi|ho\s*chi\s*minh|(?:^|[^a-z])(?:vn|sgn|han|vnm)(?:$|[^a-z])/i, 'VN'],
+	[/菲律宾|菲律賓|马尼拉|philippines|manila|(?:^|[^a-z])(?:ph|mnl|phl)(?:$|[^a-z])/i, 'PH'],
+	[/印度尼西亚|印尼|雅加达|indonesia|jakarta|(?:^|[^a-z])(?:cgk|idn)(?:$|[^a-z])/i, 'ID'],
+	[/阿联酋|阿聯酋|迪拜|dubai|(?:^|[^a-z])(?:ae|dxb|uae)(?:$|[^a-z])/i, 'AE'],
+	[/瑞士|苏黎世|switzerland|zurich|(?:^|[^a-z])(?:ch|zrh)(?:$|[^a-z])/i, 'CH'],
+	[/瑞典|斯德哥尔摩|sweden|stockholm|(?:^|[^a-z])(?:arn)(?:$|[^a-z])/i, 'SE'],
+	[/芬兰|赫尔辛基|finland|helsinki|(?:^|[^a-z])(?:hel)(?:$|[^a-z])/i, 'FI'],
+	[/挪威|奥斯陆|norway|oslo|(?:^|[^a-z])(?:osl)(?:$|[^a-z])/i, 'NO'],
+	[/意大利|米兰|罗马|italy|milan|rome|(?:^|[^a-z])(?:mxp)(?:$|[^a-z])/i, 'IT'],
+	[/西班牙|马德里|spain|madrid|(?:^|[^a-z])(?:mad)(?:$|[^a-z])/i, 'ES'],
+	[/波兰|华沙|poland|warsaw|(?:^|[^a-z])(?:waw)(?:$|[^a-z])/i, 'PL'],
+	[/爱尔兰|都柏林|ireland|dublin|(?:^|[^a-z])(?:dub)(?:$|[^a-z])/i, 'IE'],
+	[/以色列|特拉维夫|israel|tel\s*aviv|(?:^|[^a-z])(?:tlv)(?:$|[^a-z])/i, 'IL'],
+	[/南非|约翰内斯堡|south\s*africa|johannesburg|(?:^|[^a-z])(?:za|jnb)(?:$|[^a-z])/i, 'ZA'],
+	[/智利|圣地亚哥|chile|(?:^|[^a-z])(?:cl|scl)(?:$|[^a-z])/i, 'CL'],
+	[/阿根廷|argentina|(?:^|[^a-z])(?:ar|eze)(?:$|[^a-z])/i, 'AR'],
+	[/哥伦比亚|波哥大|colombia|(?:^|[^a-z])(?:bog)(?:$|[^a-z])/i, 'CO'],
+	[/沙特|吉达|saudi|(?:^|[^a-z])(?:jed|ruh)(?:$|[^a-z])/i, 'SA'],
+	[/新西兰|奥克兰|new\s*zealand|(?:^|[^a-z])(?:nz|akl)(?:$|[^a-z])/i, 'NZ'],
+	[/哈萨克|kazakh/i, 'KZ'],
+	[/乌克兰|基辅|ukraine|kyiv/i, 'UA']
 ];
+
+function extractFlagCC(s) {
+	for (var i = 0; i + 3 < s.length; i++) {
+		if (s.charCodeAt(i) === 55356 && s.charCodeAt(i + 2) === 55356) {
+			var c1 = s.charCodeAt(i + 1);
+			var c2 = s.charCodeAt(i + 3);
+			if (c1 >= 56806 && c1 <= 56831 && c2 >= 56806 && c2 <= 56831) {
+				var cc = String.fromCharCode(65 + c1 - 56806, 65 + c2 - 56806);
+				if (cc === 'UK') cc = 'GB';
+				if (CC_COORDS[cc]) return cc;
+			}
+		}
+	}
+	return '';
+}
 
 function isInfoPseudoNode(name) {
 	var s = String(name || '').trim();
@@ -460,6 +477,8 @@ function isInfoPseudoNode(name) {
 function inferClientNodeCC(name) {
 	var s = String(name || '');
 	if (!s) return 'UN';
+	var flagCC = extractFlagCC(s);
+	if (flagCC) return flagCC;
 	for (var i = 0; i < CLIENT_CC_RULES.length; i++) {
 		if (CLIENT_CC_RULES[i][0].test(s)) return CLIENT_CC_RULES[i][1];
 	}
@@ -482,21 +501,20 @@ function inferClientNodeCC(name) {
 
 function getCCInfo(cc) {
 	var code = String(cc || 'UN').toUpperCase();
+	var en = zi18n.isEn();
 	if (CC_COORDS[code]) {
 		return {
 			cc: code,
 			lon: CC_COORDS[code][0],
 			lat: CC_COORDS[code][1],
-			label: CC_COORDS[code][2],
-			flag: CC_COORDS[code][3]
+			label: en ? CC_COORDS[code][3] : CC_COORDS[code][2]
 		};
 	}
 	return {
 		cc: code || 'UN',
 		lon: CC_COORDS.UN[0],
 		lat: CC_COORDS.UN[1],
-		label: code && code !== 'UN' ? code : CC_COORDS.UN[2],
-		flag: '🌐'
+		label: (code && code !== 'UN') ? code : (en ? CC_COORDS.UN[3] : CC_COORDS.UN[2])
 	};
 }
 
@@ -505,6 +523,7 @@ function resolveHubGeo(hub) {
 	var city = String(hub.city || '').trim();
 	var prov = String(hub.province || '').trim();
 	var cc = String(hub.cc || '').trim().toUpperCase();
+	var en = zi18n.isEn();
 
 	var keys = Object.keys(CN_PROVINCE_COORDS);
 	for (var i = 0; i < keys.length; i++) {
@@ -518,9 +537,9 @@ function resolveHubGeo(hub) {
 		}
 	}
 	if (cc && CC_COORDS[cc]) {
-		return { lon: CC_COORDS[cc][0], lat: CC_COORDS[cc][1], cc: cc, place: city || prov || CC_COORDS[cc][2] };
+		return { lon: CC_COORDS[cc][0], lat: CC_COORDS[cc][1], cc: cc, place: city || prov || (en ? CC_COORDS[cc][3] : CC_COORDS[cc][2]) };
 	}
-	return { lon: 121.47, lat: 31.23, cc: cc || 'CN', place: city || prov || '上海 / 华东网关' };
+	return { lon: 121.47, lat: 31.23, cc: cc || 'CN', place: city || prov || (en ? 'Gateway' : '家庭路由') };
 }
 
 function buildArcGeometry(p1, p2, archSign) {
@@ -737,24 +756,25 @@ return baseclass.extend({
 
 	buildShell: function(cfg, meta) {
 		var self = this;
-		var title = (meta && meta.title) ? meta.title : '代理出入口地图';
+		var en = zi18n.isEn();
+		var title = (meta && meta.title) ? meta.title : zi18n.t('card.proxy_map.title');
 
 		var zoomBtn = E('button', {
 			'type': 'button',
 			'class': 'micro-pill',
 			'id': 'zora-pm-zoom-btn',
-			'title': '切换全球 / 亚太聚焦视口',
+			'title': en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口',
 			'click': function() {
 				self.zoom = (self.zoom === 'global') ? 'apac' : 'global';
 				self.render();
 			}
-		}, this.zoom === 'apac' ? '亚太聚焦' : '全球');
+		}, this.zoom === 'apac' ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球'));
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-pm-modes' }, [
-			{ k: 'all',     l: '全景' },
-			{ k: 'egress',  l: '出口' },
-			{ k: 'ingress', l: '入口' },
-			{ k: 'ledger',  l: '账本' }
+			{ k: 'all',     l: en ? 'All' : '全景' },
+			{ k: 'egress',  l: en ? 'Egress' : '出口' },
+			{ k: 'ingress', l: en ? 'Ingress' : '入口' },
+			{ k: 'ledger',  l: en ? 'Ledger' : '账本' }
 		].map(function(o) {
 			return E('button', {
 				'type': 'button',
@@ -786,16 +806,17 @@ return baseclass.extend({
 		var old = document.getElementById('zora-proxymap-drawer');
 		if (old) old.remove();
 		var self = this;
+		var en = zi18n.isEn();
 		var host = document.getElementById('zora-overlays-root') || document.body;
 		var drawer = E('aside', {
 			'class': 'glass-drawer glass-overlay-panel',
 			'id': 'zora-proxymap-drawer',
-			'aria-label': '代理出入口地理节点详情'
+			'aria-label': en ? 'Topology Node Details' : '出入口节点详情'
 		}, [
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
 				E('div', { 'style': 'min-width:0;' }, [
-					E('div', { 'style': 'font-size:16px;font-weight:700;', 'id': 'zora-pmd-title' }, '-'),
+					E('div', { 'style': 'font-size:16px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;', 'id': 'zora-pmd-title' }, '-'),
 					E('div', { 'class': 'mono', 'style': 'font-size:11.5px;color:var(--ink-muted);', 'id': 'zora-pmd-sub' }, '-')
 				]),
 				E('button', {
@@ -803,7 +824,7 @@ return baseclass.extend({
 					'class': 'btn-ghost',
 					'id': 'zora-pmd-close',
 					'click': function() { self.closeOverlays(true); }
-				}, '关闭')
+				}, zi18n.t('common.close'))
 			]),
 			E('div', { 'id': 'zora-pmd-body', 'style': 'display:flex;flex-direction:column;gap:12px;flex:1;' })
 		]);
@@ -839,12 +860,13 @@ return baseclass.extend({
 	},
 
 	syncHeader: function(model) {
+		var en = zi18n.isEn();
 		var engEl = byId(this.ov, 'zora-pm-engine-badge');
 		if (engEl) {
 			var ld = this.ledgerData;
 			var lbl = (model && model.engine_label) ? model.engine_label
 				: (ld && ld.available ? (ld.engine_label || ld.engine || 'Proxy')
-					: (ld && ld.available === false ? '未启用' : 'Proxy'));
+					: (ld && ld.available === false ? (en ? 'Disabled' : '未启用') : 'Proxy'));
 			var isOff = (model && model.engine === 'none') || (!model && ld && ld.available === false);
 			engEl.textContent = lbl;
 			engEl.className = 'badge-pill ' + (isOff ? 'is-warn' : 'is-accent');
@@ -852,22 +874,34 @@ return baseclass.extend({
 		var modesEl = byId(this.ov, 'zora-pm-modes');
 		if (modesEl) {
 			var self = this;
+			var modeLabels = {
+				all: en ? 'All' : '全景',
+				egress: en ? 'Egress' : '出口',
+				ingress: en ? 'Ingress' : '入口',
+				ledger: en ? 'Ledger' : '账本'
+			};
 			modesEl.querySelectorAll('[data-pm-mode]').forEach(function(b) {
-				b.classList.toggle('is-active', b.getAttribute('data-pm-mode') === self.mode);
+				var k = b.getAttribute('data-pm-mode');
+				if (modeLabels[k]) b.textContent = modeLabels[k];
+				b.classList.toggle('is-active', k === self.mode);
 			});
 		}
 		var zoomBtn = byId(this.ov, 'zora-pm-zoom-btn');
 		if (zoomBtn) {
 			zoomBtn.hidden = (this.mode === 'ledger');
 			var isApac = this.zoom === 'apac';
-			zoomBtn.textContent = isApac ? '亚太聚焦' : '全球';
+			zoomBtn.textContent = isApac ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球');
+			zoomBtn.title = en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口';
 			zoomBtn.classList.toggle('is-live', isApac);
 		}
+		var closeBtn = document.getElementById('zora-pmd-close');
+		if (closeBtn) closeBtn.textContent = zi18n.t('common.close');
 	},
 
 	render: function() {
 		var body = byId(this.ov, 'zora-proxy-map-body');
 		if (!body) return;
+		var en = zi18n.isEn();
 
 		if (this.mode === 'ledger') {
 			var lModel = this.data ? normalizeProxyModel(this.data) : null;
@@ -878,7 +912,7 @@ return baseclass.extend({
 
 		if (!this.data) {
 			this.syncHeader(null);
-			body.innerHTML = '<div class="zora-empty-state">正在同步全球出入口拓扑与节点健康度...</div>';
+			body.innerHTML = '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>';
 			return;
 		}
 
@@ -931,19 +965,20 @@ return baseclass.extend({
 				if (isSel) rad += 1.0 * s;
 
 				pinMeta[pinId] = {
-					title: info.flag + ' ' + info.label + ' (' + r.cc + ')',
-					subtitle: '代理出口 · ' + r.node_count + ' 节点',
+					cc: r.cc,
+					title: info.label,
+					subtitle: en ? ('Proxy Egress · ' + r.node_count + ' nodes') : ('代理出口 · ' + r.node_count + ' 节点'),
 					rows: [
-						['活跃连接', String(r.active_flows) + ' 条'],
-						['最低延迟', r.min_latency_ms != null ? (r.min_latency_ms + ' ms') : '未知'],
-						['累计流量', fmtBytes(r.total_bytes)]
+						[en ? 'Active Flows' : '活跃连接', en ? String(r.active_flows) : (String(r.active_flows) + ' 条')],
+						[en ? 'Min Latency' : '最低延迟', r.min_latency_ms != null ? (r.min_latency_ms + ' ms') : (en ? 'Unknown' : '未知')],
+						[en ? 'Total Traffic' : '累计流量', fmtBytes(r.total_bytes)]
 					]
 				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-egress' + (isAct ? ' is-active' : '') + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="egress" data-pm-cc="' + esc(r.cc) + '" data-pm-key="' + esc(r.cc) + '" data-pm-id="' + esc(pinId) + '" ' +
-					'tabindex="0" role="button" aria-label="' + esc(info.label + ' 代理出口') + '">' +
+					'tabindex="0" role="button" aria-label="' + esc(info.label + (en ? ' Proxy Egress' : ' 代理出口')) + '">' +
 						(isAct ? '<circle class="zora-pm-halo is-egress" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + (rad + 4.2 * s).toFixed(1) + '" />' : '') +
 						'<circle class="zora-pm-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + rad.toFixed(1) + '" />' +
 					'</g>'
@@ -990,19 +1025,20 @@ return baseclass.extend({
 				var rad = (isAct ? 4.1 : 3.2) * s + (isSel ? 0.9 * s : 0);
 
 				pinMeta[pinId] = {
-					title: info.flag + ' ' + info.label + ' (' + dr.cc + ')',
-					subtitle: '直连分流出口',
+					cc: dr.cc,
+					title: info.label,
+					subtitle: en ? 'Direct Egress' : '直连分流出口',
 					rows: [
-						['活跃直连', String(dr.active_flows) + ' 条'],
-						['国内延迟', model.direct_egress.cn_ms != null ? (model.direct_egress.cn_ms + ' ms') : '--'],
-						['样本目标', dr.sample_hosts.length ? dr.sample_hosts.slice(0, 2).join(', ') : '无']
+						[en ? 'Active Direct' : '活跃直连', en ? String(dr.active_flows) : (String(dr.active_flows) + ' 条')],
+						[en ? 'Domestic RTT' : '国内延迟', model.direct_egress.cn_ms != null ? (model.direct_egress.cn_ms + ' ms') : '--'],
+						[en ? 'Sample Hosts' : '样本目标', dr.sample_hosts.length ? dr.sample_hosts.slice(0, 2).join(', ') : (en ? 'None' : '无')]
 					]
 				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-direct' + (isAct ? ' is-active' : '') + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="direct" data-pm-cc="' + esc(dr.cc) + '" data-pm-key="' + esc(dr.cc) + '" data-pm-id="' + esc(pinId) + '" ' +
-					'tabindex="0" role="button" aria-label="' + esc(info.label + ' 直连出口') + '">' +
+					'tabindex="0" role="button" aria-label="' + esc(info.label + (en ? ' Direct Egress' : ' 直连出口')) + '">' +
 						'<circle class="zora-pm-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + rad.toFixed(1) + '" />' +
 					'</g>'
 				);
@@ -1011,7 +1047,7 @@ return baseclass.extend({
 					var offD = DIRECT_LABEL_OFFSETS[dr.cc] || [-7, 11, 'end'];
 					labelsSvg.push(
 						'<text class="zora-pm-label is-direct" x="' + (pt[0] + offD[0] * s).toFixed(1) + '" y="' + (pt[1] + offD[1] * s).toFixed(1) + '" text-anchor="' + offD[2] + '" font-size="' + (8.2 * s).toFixed(1) + '">' +
-							esc(dr.cc + ' 直连 ' + dr.active_flows) +
+							esc(dr.cc + (en ? ' Direct ' : ' 直连 ') + dr.active_flows) +
 						'</text>'
 					);
 				}
@@ -1039,22 +1075,24 @@ return baseclass.extend({
 
 				var tpId = 'ingress:proxy';
 				var tpSel = !!(this.selected && this.selected.kind === 'ingress' && this.selected.key === 'proxy');
-				var tpLabel = model.lucky ? '反代入口 · Lucky' : ('反代入口 · ' + model.trusted_proxies.length);
+				var tpLabel = model.lucky
+					? (en ? 'Proxy · Lucky' : '反代 · Lucky')
+					: ((en ? 'Proxy · ' : '反代 · ') + model.trusted_proxies.length);
 
 				pinMeta[tpId] = {
-					title: model.lucky ? 'Lucky 反向代理入口' : '受信任反向代理入口',
-					subtitle: model.realip_ok ? 'Real-IP 透传正常' : 'Real-IP 未补丁',
+					title: model.lucky ? (en ? 'Lucky Reverse Proxy' : 'Lucky 反向代理') : (en ? 'Trusted Reverse Proxy' : '受信任反向代理'),
+					subtitle: model.realip_ok ? (en ? 'Real-IP Passthrough OK' : 'Real-IP 透传正常') : (en ? 'Real-IP Unpatched' : 'Real-IP 未补丁'),
 					rows: [
-						['受信任节点', String(model.trusted_proxies.length) + ' 个'],
-						['代表地址', tp0.ip ? (this.maskWanIp ? maskIp(tp0.ip) : tp0.ip) : (model.lucky ? '127.0.0.1:1443' : '--')],
-						['所属运营商', tp0.isp || (model.lucky ? '本机逆向代理' : '--')]
+						[en ? 'Trusted Nodes' : '受信任节点', en ? String(model.trusted_proxies.length) : (String(model.trusted_proxies.length) + ' 个')],
+						[en ? 'Address' : '代表地址', tp0.ip ? (this.maskWanIp ? maskIp(tp0.ip) : tp0.ip) : (model.lucky ? '127.0.0.1:1443' : '--')],
+						[en ? 'ISP' : '所属运营商', tp0.isp || (model.lucky ? (en ? 'Local Reverse Proxy' : '本机逆向代理') : '--')]
 					]
 				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-ingress is-active' + (tpSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="ingress" data-pm-key="proxy" data-pm-id="' + tpId + '" ' +
-					'tabindex="0" role="button" aria-label="反向代理入口">' +
+					'tabindex="0" role="button" aria-label="' + (en ? 'Reverse Proxy Ingress' : '反向代理入口') + '">' +
 						'<circle class="zora-pm-halo is-ingress" cx="' + tpPt[0] + '" cy="' + tpPt[1] + '" r="' + (7.5 * s).toFixed(1) + '" />' +
 						'<circle class="zora-pm-dot" cx="' + tpPt[0] + '" cy="' + tpPt[1] + '" r="' + (4.2 * s).toFixed(1) + '" />' +
 					'</g>'
@@ -1079,22 +1117,22 @@ return baseclass.extend({
 
 				var wgId = 'ingress:wg';
 				var wgSel = !!(this.selected && this.selected.kind === 'ingress' && this.selected.key === 'wg');
-				var wgLbl = 'WG · ' + model.wg.peer_count + ' peers';
+				var wgLbl = 'WG · ' + model.wg.peer_count + (en ? ' peers' : ' 节点');
 
 				pinMeta[wgId] = {
-					title: 'WireGuard Home 隧道',
-					subtitle: wgLive ? '监听中 · 远端接入就绪' : (model.wg.running ? '运行中' : '已停用'),
+					title: en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道',
+					subtitle: wgLive ? (en ? 'Listening · Ready' : '监听中 · 远端接入就绪') : (model.wg.running ? (en ? 'Running' : '运行中') : (en ? 'Stopped' : '已停用')),
 					rows: [
-						['对端设备', String(model.wg.peer_count) + ' 台'],
-						['监听端口', model.wg.listen_port ? String(model.wg.listen_port) : '--'],
-						['出口域名', model.wg.endpoint_host || '--']
+						[en ? 'Peers' : '对端设备', en ? String(model.wg.peer_count) : (String(model.wg.peer_count) + ' 台')],
+						[en ? 'Listen Port' : '监听端口', model.wg.listen_port ? String(model.wg.listen_port) : '--'],
+						[en ? 'Endpoint' : '出口域名', model.wg.endpoint_host || '--']
 					]
 				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-wg' + (wgLive ? ' is-active' : '') + (wgSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="ingress" data-pm-key="wg" data-pm-id="' + wgId + '" ' +
-					'tabindex="0" role="button" aria-label="WireGuard 隧道入口">' +
+					'tabindex="0" role="button" aria-label="' + (en ? 'WireGuard Tunnel Ingress' : 'WireGuard 隧道入口') + '">' +
 						'<circle class="zora-pm-dot" cx="' + wgPt[0] + '" cy="' + wgPt[1] + '" r="' + (4.0 * s).toFixed(1) + '" />' +
 					'</g>'
 				);
@@ -1138,19 +1176,20 @@ return baseclass.extend({
 				var atkId = 'attack:' + cc;
 				var cnt = Number(ac.count) || 0;
 				pinMeta[atkId] = {
-					title: info.flag + ' ' + info.label + ' (' + cc + ')',
-					subtitle: '24h 入侵拦截源',
+					cc: cc,
+					title: info.label,
+					subtitle: en ? '24h Blocked Origins' : '24h 入侵拦截源',
 					rows: [
-						['失败/拦截次数', String(cnt) + ' 次'],
-						['24h 自动封禁', String(model.auto_24h) + ' IP'],
-						['防御状态', '已在网关外沿拦截']
+						[en ? 'Failed / Blocked' : '失败/拦截次数', en ? String(cnt) : (String(cnt) + ' 次')],
+						[en ? '24h Auto-Ban' : '24h 自动封禁', String(model.auto_24h) + ' IP'],
+						[en ? 'Status' : '防御状态', en ? 'Dropped at WAN' : '已在网关外沿拦截']
 					]
 				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-attack' + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="attack" data-pm-cc="' + esc(cc) + '" data-pm-key="' + esc(cc) + '" data-pm-id="' + esc(atkId) + '" ' +
-					'tabindex="0" role="button" aria-label="' + esc(info.label + ' 攻击源') + '">' +
+					'tabindex="0" role="button" aria-label="' + esc(info.label + (en ? ' Attack Origin' : ' 攻击源')) + '">' +
 						'<circle class="zora-pm-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + ((3.2 + Math.min(1.6, Math.log10(1 + cnt) * 0.8)) * s).toFixed(1) + '" />' +
 					'</g>'
 				);
@@ -1168,43 +1207,37 @@ return baseclass.extend({
 		var hubSel = !!(this.selected && (this.selected.kind === 'hub' || this.selected.kind === 'ingress'));
 		var wanShow = hub.wan_ip ? (this.maskWanIp ? maskIp(hub.wan_ip) : hub.wan_ip) : '--';
 		pinMeta['hub:hub'] = {
-			title: '家庭路由网关 · ' + hubGeo.place,
-			subtitle: (hub.wan_up ? 'WAN 在线' : 'WAN 离线') + (hub.isp ? (' · ' + hub.isp) : ''),
+			title: (en ? 'Gateway · ' : '家庭路由 · ') + hubGeo.place,
+			subtitle: (hub.wan_up ? (en ? 'WAN Online' : 'WAN 在线') : (en ? 'WAN Offline' : 'WAN 离线')) + (hub.isp ? (' · ' + hub.isp) : ''),
 			rows: [
 				['WAN IPv4', wanShow],
 				['CN / Proxy', (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--')],
-				['丢包 / DNS', (hub.loss_pct || 0) + '% / ' + (hub.dns_ms != null ? hub.dns_ms + 'ms' : '--')]
+				[en ? 'Loss / DNS' : '丢包 / DNS', (hub.loss_pct || 0) + '% / ' + (hub.dns_ms != null ? hub.dns_ms + 'ms' : '--')]
 			]
 		};
 
 		var hubSvg =
-			'<g class="zora-pm-hub' + (hubSel ? ' is-selected' : '') + '" data-pm-kind="hub" data-pm-key="hub" data-pm-id="hub:hub" tabindex="0" role="button" aria-label="家庭路由网关">' +
+			'<g class="zora-pm-hub' + (hubSel ? ' is-selected' : '') + '" data-pm-kind="hub" data-pm-key="hub" data-pm-id="hub:hub" tabindex="0" role="button" aria-label="' + (en ? 'Gateway' : '家庭路由网关') + '">' +
 				'<circle class="zora-pm-hub-pulse" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (12 * s).toFixed(1) + '" />' +
 				'<circle class="zora-pm-hub-ring" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (7.5 * s).toFixed(1) + '" stroke-width="' + (1.5 * s).toFixed(2) + '" />' +
 				'<circle class="zora-pm-hub-core" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (4.2 * s).toFixed(1) + '" />' +
 			'</g>';
 		labelsSvg.push(
 			'<text class="zora-pm-label is-hub" x="' + (hubPx[0] + 9 * s).toFixed(1) + '" y="' + (hubPx[1] + 3 * s).toFixed(1) + '" text-anchor="start" font-size="' + (8.8 * s).toFixed(1) + '">' +
-				esc(hub.city || hub.province || '家庭路由') +
+				esc(hub.city || hub.province || (en ? 'Gateway' : '家庭路由')) +
 			'</text>'
 		);
 
 		var svgHtml =
-			'<svg class="zora-pm-svg" viewBox="' + viewBox + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Zora 代理出入口全球拓扑地图">' +
+			'<svg class="zora-pm-svg" viewBox="' + viewBox + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + (en ? 'Zora Network Topology Map' : 'Zora 代理出入口拓扑地图') + '">' +
 				'<defs>' +
 					'<pattern id="zora-pm-dots" width="5" height="5" patternUnits="userSpaceOnUse">' +
 						'<circle cx="2.5" cy="2.5" r="0.85" class="zora-pm-dot-pat" />' +
 					'</pattern>' +
-					'<radialGradient id="zora-pm-hub-glow" cx="50%" cy="50%" r="50%">' +
-						'<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28" />' +
-						'<stop offset="65%" stop-color="var(--accent)" stop-opacity="0.06" />' +
-						'<stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />' +
-					'</radialGradient>' +
 				'</defs>' +
 				'<path class="zora-pm-graticule" d="' + GRATICULE_PATH_D + '" stroke-width="' + (0.65 * s).toFixed(2) + '" />' +
 				'<path class="zora-pm-land" d="' + LAND_PATH_D + '" stroke-width="' + (0.75 * s).toFixed(2) + '" />' +
 				'<path class="zora-pm-land-dots" d="' + LAND_PATH_D + '" fill="url(#zora-pm-dots)" />' +
-				'<circle class="zora-pm-ambient" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (76 * s).toFixed(1) + '" fill="url(#zora-pm-hub-glow)" />' +
 				'<g class="zora-pm-arcs-layer">' + arcsSvg.join('') + '</g>' +
 				'<g class="zora-pm-flows-layer">' + flowArcsSvg.join('') + '</g>' +
 				'<g class="zora-pm-nodes-layer">' + nodesSvg.join('') + hubSvg + '</g>' +
@@ -1212,35 +1245,39 @@ return baseclass.extend({
 			'</svg>';
 
 		// --- 5) 4-Pill Telemetry Strip ---
-		var wgStatusTxt = !model.wg.available ? 'WG 未启用' : (model.wg.running ? ('WG ' + model.wg.peer_count + ' peers') : 'WG 已停');
-		var luckyTxt = model.lucky ? 'Lucky 反代' : ('反代 ' + model.trusted_proxies.length);
+		var wgStatusTxt = !model.wg.available
+			? (en ? 'WG Off' : 'WG 未启用')
+			: (model.wg.running ? ('WG ' + model.wg.peer_count + ' peers') : (en ? 'WG Stopped' : 'WG 已停'));
+		var luckyTxt = model.lucky
+			? (en ? 'Lucky Proxy' : 'Lucky 反代')
+			: ((en ? 'Proxy ' : '反代 ') + model.trusted_proxies.length);
 		var stripHtml =
 			'<div class="zora-pm-strip">' +
 				'<div class="zora-pm-pill is-hub">' +
 					'<div class="zora-pm-pill-top">' +
-						'<span class="zora-pm-pill-label">入口网关</span>' +
+						'<span class="zora-pm-pill-label">' + (en ? 'Gateway' : '网关') + '</span>' +
 						'<span class="zora-pm-pill-acts">' +
-							'<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pm-wan-mask-btn" title="切换 WAN IP 脱敏">' + (this.maskWanIp ? '显示' : '脱敏') + '</button>' +
-							(hub.wan_ip ? '<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pm-wan-copy-btn" title="复制 WAN IP">复制</button>' : '') +
+							'<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pm-wan-mask-btn" title="' + (en ? 'Toggle WAN IP mask' : '切换 WAN IP 脱敏') + '">' + (this.maskWanIp ? (en ? 'Show' : '显示') : (en ? 'Mask' : '脱敏')) + '</button>' +
+							(hub.wan_ip ? '<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pm-wan-copy-btn" title="' + (en ? 'Copy WAN IP' : '复制 WAN IP') + '">' + (en ? 'Copy' : '复制') + '</button>' : '') +
 						'</span>' +
 					'</div>' +
 					'<div class="zora-pm-pill-val mono">' + esc(wanShow) + '</div>' +
 					'<div class="zora-pm-pill-sub">' + esc((hub.isp || hubGeo.place) + ' · CN ' + (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + ' · ' + wgStatusTxt + ' · ' + luckyTxt) + '</div>' +
 				'</div>' +
 				'<div class="zora-pm-pill is-egress">' +
-					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">代理出口</span></div>' +
-					'<div class="zora-pm-pill-val tabular">' + model.egress_regions.length + ' 地区 / ' + model.egress_nodes.length + ' 节点</div>' +
-					'<div class="zora-pm-pill-sub tabular">' + model.active_proxy_flows + ' 活跃流 · ' + fmtBytes(model.total_proxy_bytes) + '</div>' +
+					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">' + (en ? 'Proxy Egress' : '代理出口') + '</span></div>' +
+					'<div class="zora-pm-pill-val tabular">' + (en ? (model.egress_regions.length + ' regions / ' + model.egress_nodes.length + ' nodes') : (model.egress_regions.length + ' 地区 / ' + model.egress_nodes.length + ' 节点')) + '</div>' +
+					'<div class="zora-pm-pill-sub tabular">' + (en ? (model.active_proxy_flows + ' active · ' + fmtBytes(model.total_proxy_bytes)) : (model.active_proxy_flows + ' 活跃流 · ' + fmtBytes(model.total_proxy_bytes))) + '</div>' +
 				'</div>' +
 				'<div class="zora-pm-pill is-direct">' +
-					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">直连分流</span></div>' +
-					'<div class="zora-pm-pill-val tabular">' + model.active_direct_flows + ' 活跃直连</div>' +
-					'<div class="zora-pm-pill-sub tabular">' + model.direct_egress.regions.length + ' 目的地区 · CN ' + (model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms + 'ms' : '--') + '</div>' +
+					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">' + (en ? 'Direct' : '直连') + '</span></div>' +
+					'<div class="zora-pm-pill-val tabular">' + (en ? (model.active_direct_flows + ' active') : (model.active_direct_flows + ' 活跃直连')) + '</div>' +
+					'<div class="zora-pm-pill-sub tabular">' + (en ? (model.direct_egress.regions.length + ' regions · CN ' + (model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms + 'ms' : '--')) : (model.direct_egress.regions.length + ' 目的地区 · CN ' + (model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms + 'ms' : '--'))) + '</div>' +
 				'</div>' +
 				'<button type="button" class="zora-pm-pill is-attack" data-pm-open-kind="ingress" data-pm-open-key="attack">' +
-					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">边缘防护</span></div>' +
-					'<div class="zora-pm-pill-val tabular">24h 拦截 ' + model.auto_24h + ' / 失败 ' + model.fail_24h + '</div>' +
-					'<div class="zora-pm-pill-sub">' + (model.attack_countries.length ? ('Top 源: ' + model.attack_countries.slice(0, 3).map(function(a) { return a.cc; }).join(', ')) : '过去 24h 无高频入侵') + '</div>' +
+					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">' + (en ? 'Blocked' : '拦截') + '</span></div>' +
+					'<div class="zora-pm-pill-val tabular">' + (en ? ('24h Ban ' + model.auto_24h + ' / Fail ' + model.fail_24h) : ('24h 拦截 ' + model.auto_24h + ' / 失败 ' + model.fail_24h)) + '</div>' +
+					'<div class="zora-pm-pill-sub">' + (model.attack_countries.length ? ((en ? 'Top: ' : 'Top 源: ') + model.attack_countries.slice(0, 3).map(function(a) { return a.cc; }).join(', ')) : (en ? 'No attack spikes in 24h' : '过去 24h 无高频入侵')) + '</div>' +
 				'</button>' +
 			'</div>';
 
@@ -1249,14 +1286,14 @@ return baseclass.extend({
 		chips.push(
 			'<button type="button" class="zora-pm-chip is-hub' + (this.selected && this.selected.kind === 'hub' ? ' is-selected' : '') + '" data-pm-open-kind="hub" data-pm-open-key="hub">' +
 				'<span class="zora-pm-chip-dot is-hub"></span>' +
-				'<span>家庭网关</span>' +
+				'<span>' + (en ? 'Gateway' : '网关') + '</span>' +
 			'</button>'
 		);
 		if (model.trusted_proxies.length > 0 || model.lucky) {
 			chips.push(
 				'<button type="button" class="zora-pm-chip is-ingress' + (this.selected && this.selected.kind === 'ingress' && this.selected.key === 'proxy' ? ' is-selected' : '') + '" data-pm-open-kind="ingress" data-pm-open-key="proxy">' +
 					'<span class="zora-pm-chip-dot is-ingress"></span>' +
-					'<span>' + (model.lucky ? 'Lucky 反代' : ('反代 ×' + model.trusted_proxies.length)) + '</span>' +
+					'<span>' + (model.lucky ? (en ? 'Lucky Proxy' : 'Lucky 反代') : ((en ? 'Proxy ×' : '反代 ×') + model.trusted_proxies.length)) + '</span>' +
 				'</button>'
 			);
 		}
@@ -1269,11 +1306,10 @@ return baseclass.extend({
 			);
 		}
 		model.egress_regions.forEach(function(r) {
-			var info = getCCInfo(r.cc);
 			var isSel = !!(this.selected && this.selected.kind === 'egress' && this.selected.key === r.cc);
 			chips.push(
 				'<button type="button" class="zora-pm-chip is-egress' + (r.active_flows > 0 ? ' is-live' : '') + (isSel ? ' is-selected' : '') + '" data-pm-open-kind="egress" data-pm-open-key="' + esc(r.cc) + '">' +
-					'<span>' + info.flag + ' ' + esc(r.cc) + '</span>' +
+					'<span class="zora-pm-cc-badge">' + esc(r.cc) + '</span>' +
 					'<span class="mono zora-pm-chip-meta">' + r.node_count + (r.min_latency_ms != null ? (' · ' + r.min_latency_ms + 'ms') : '') + '</span>' +
 				'</button>'
 			);
@@ -1284,7 +1320,7 @@ return baseclass.extend({
 			chips.push(
 				'<button type="button" class="zora-pm-chip is-direct' + (isSel ? ' is-selected' : '') + '" data-pm-open-kind="direct" data-pm-open-key="' + esc(dr.cc) + '">' +
 					'<span class="zora-pm-chip-dot is-direct"></span>' +
-					'<span>直连 ' + esc(info.cc) + '</span>' +
+					'<span>' + (en ? 'Direct ' : '直连 ') + esc(info.cc) + '</span>' +
 					'<span class="mono zora-pm-chip-meta">' + dr.active_flows + '</span>' +
 				'</button>'
 			);
@@ -1331,7 +1367,10 @@ return baseclass.extend({
 			if (!meta) return;
 
 			tooltip.innerHTML =
-				'<div class="zora-pm-tt-head">' + esc(meta.title) + '</div>' +
+				'<div class="zora-pm-tt-head" style="display:flex;align-items:center;gap:6px;">' +
+					(meta.cc ? ('<span class="zora-pm-cc-badge">' + esc(meta.cc) + '</span>') : '') +
+					'<span>' + esc(meta.title) + '</span>' +
+				'</div>' +
 				'<div class="zora-pm-tt-sub">' + esc(meta.subtitle) + '</div>' +
 				'<div class="zora-pm-tt-rows">' +
 					meta.rows.map(function(row) {
@@ -1390,23 +1429,24 @@ return baseclass.extend({
 
 	renderLedger: function(body, model) {
 		var self = this;
+		var en = zi18n.isEn();
 		var d = this.ledgerData;
 		if (!d) {
 			if (model && model.engine === 'none') {
 				body.innerHTML = '<div class="zora-inactive-card">' +
-					'<div class="zora-inactive-title">代理账本未激活</div>' +
-					'<div class="zora-inactive-reason">未检测到 Honk / OpenClash / sing-box 代理内核，无法采集代理节点与出口组消耗</div>' +
+					'<div class="zora-inactive-title">' + (en ? 'Proxy Ledger Inactive' : '代理账本未激活') + '</div>' +
+					'<div class="zora-inactive-reason">' + (en ? 'No Honk / OpenClash / sing-box engine detected' : '未检测到 Honk / OpenClash / sing-box 代理内核，无法采集代理节点与出口组消耗') + '</div>' +
 				'</div>';
 				return;
 			}
-			body.innerHTML = '<div class="zora-empty-state">正在读取代理节点与出口流量账本…</div>';
+			body.innerHTML = '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>';
 			return;
 		}
 
 		if (d.available === false) {
 			body.innerHTML = '<div class="zora-inactive-card">' +
-				'<div class="zora-inactive-title">代理账本未激活</div>' +
-				'<div class="zora-inactive-reason">' + esc(d.reason || '未检测到代理内核') + '</div>' +
+				'<div class="zora-inactive-title">' + (en ? 'Proxy Ledger Inactive' : '代理账本未激活') + '</div>' +
+				'<div class="zora-inactive-reason">' + esc(d.reason || (en ? 'No proxy engine detected' : '未检测到代理内核')) + '</div>' +
 			'</div>';
 			return;
 		}
@@ -1434,27 +1474,27 @@ return baseclass.extend({
 			'<div class="zora-pm-ledger-bar">' +
 				'<div class="seg-control zora-mini-seg" id="zora-pm-ledger-tabs">' +
 					[
-						{ k: 'nodes',  l: '节点 (' + nodes.length + ')' },
-						{ k: 'groups', l: '策略组 (' + groups.length + ')' },
-						{ k: 'hosts',  l: '域名 (' + hosts.length + ')' }
+						{ k: 'nodes',  l: (en ? 'Nodes (' : '节点 (') + nodes.length + ')' },
+						{ k: 'groups', l: (en ? 'Groups (' : '策略组 (') + groups.length + ')' },
+						{ k: 'hosts',  l: (en ? 'Domains (' : '域名 (') + hosts.length + ')' }
 					].map(function(o) {
 						return '<button type="button" class="seg-btn' + (self.ledgerTab === o.k ? ' is-active' : '') + '" data-pm-ltab="' + o.k + '">' + o.l + '</button>';
 					}).join('') +
 				'</div>' +
-				'<span class="zora-muted-note">点击节点或策略组设置倍率与月度配额</span>' +
+				'<span class="zora-muted-note">' + (en ? 'Click node or group to set multiplier & quota' : '点击节点或策略组设置倍率与月度配额') + '</span>' +
 			'</div>';
 
 		var summaryHtml =
 			'<div class="zora-pl-summary tabular">' +
-				'<div class="zora-pl-sum-item"><span class="zora-kpi-lbl">原始代理消耗</span><strong>' + fmtBytes(sumRaw) + '</strong></div>' +
-				'<div class="zora-pl-sum-item"><span class="zora-kpi-lbl">倍率折算消耗</span><strong>' + fmtBytes(sumEff) + '</strong></div>' +
-				'<div class="zora-pl-sum-item"><span class="zora-kpi-lbl">配额预警</span><span class="badge-pill ' + (quotaWarnings > 0 ? 'is-warn' : 'is-ok') + '">' + (quotaWarnings > 0 ? (quotaWarnings + ' 项接近上限') : '配额正常') + '</span></div>' +
+				'<div class="zora-pl-sum-item"><span class="zora-kpi-lbl">' + (en ? 'Raw Usage' : '原始消耗') + '</span><strong>' + fmtBytes(sumRaw) + '</strong></div>' +
+				'<div class="zora-pl-sum-item"><span class="zora-kpi-lbl">' + (en ? 'Effective' : '折算消耗') + '</span><strong>' + fmtBytes(sumEff) + '</strong></div>' +
+				'<div class="zora-pl-sum-item"><span class="zora-kpi-lbl">' + (en ? 'Quota Alert' : '配额预警') + '</span><span class="badge-pill ' + (quotaWarnings > 0 ? 'is-warn' : 'is-ok') + '">' + (quotaWarnings > 0 ? (en ? (quotaWarnings + ' near limit') : (quotaWarnings + ' 项接近上限')) : (en ? 'OK' : '正常')) + '</span></div>' +
 			'</div>';
 
 		var listHtml = '';
 		if (this.ledgerTab === 'hosts') {
 			if (!hosts.length) {
-				listHtml = '<div class="clients-empty">暂无代理域名明细数据</div>';
+				listHtml = '<div class="clients-empty">' + (en ? 'No proxied domain traffic recorded' : '暂无代理域名明细数据') + '</div>';
 			} else {
 				var maxH = Math.max(1, Number(hosts[0].bytes || 1));
 				listHtml = '<div class="zora-pl-list">' + hosts.slice(0, 25).map(function(h) {
@@ -1477,7 +1517,7 @@ return baseclass.extend({
 			var kind = (this.ledgerTab === 'groups') ? 'group' : 'node';
 			var items = (kind === 'group') ? groups : nodes;
 			if (!items.length) {
-				listHtml = '<div class="clients-empty">暂无' + (kind === 'group' ? '策略组' : '节点') + '流量统计</div>';
+				listHtml = '<div class="clients-empty">' + (en ? ('No ' + (kind === 'group' ? 'group' : 'node') + ' traffic stats') : ('暂无' + (kind === 'group' ? '策略组' : '节点') + '流量统计')) + '</div>';
 			} else {
 				var maxE = Math.max(1, Number(items[0].effective_bytes || items[0].bytes || 1));
 				listHtml = '<div class="zora-pl-list">' + items.slice(0, 30).map(function(item, idx) {
@@ -1493,7 +1533,9 @@ return baseclass.extend({
 						: Math.max(3, Math.round((eff * 100) / maxE));
 					var barColor = quotaRatio >= 1 ? 'var(--danger)' : (quotaRatio >= 0.8 ? 'var(--warn)' : 'var(--proxy-down)');
 					var multCls = mult !== 1 ? 'badge-pill is-accent mono' : 'badge-pill mono';
-					var quotaTxt = hasQuota ? ('配额 ' + Math.round(quotaRatio * 100) + '% / ' + limGb + ' GB') : '点击设置倍率/配额';
+					var quotaTxt = hasQuota
+						? ((en ? 'Quota ' : '配额 ') + Math.round(quotaRatio * 100) + '% / ' + limGb + ' GB')
+						: (en ? 'Set multiplier / quota' : '点击设置倍率/配额');
 
 					return '<div class="zora-pl-row" role="button" tabindex="0" data-pm-ledger-kind="' + kind + '" data-pm-ledger-idx="' + idx + '">' +
 						'<div class="zora-pl-row-top">' +
@@ -1504,7 +1546,7 @@ return baseclass.extend({
 						'</div>' +
 						'<div class="zora-pl-row-bot">' +
 							'<div class="zora-app-track" style="flex:1;"><div class="zora-app-fill" style="width:' + pct + '%;background:' + barColor + '"></div></div>' +
-							'<span class="zora-muted-note tabular">原始 ' + fmtBytes(raw) + ' · ' + esc(quotaTxt) + '</span>' +
+							'<span class="zora-muted-note tabular">' + (en ? 'Raw ' : '原始 ') + fmtBytes(raw) + ' · ' + esc(quotaTxt) + '</span>' +
 						'</div>' +
 					'</div>';
 				}).join('') + '</div>';
@@ -1542,6 +1584,10 @@ return baseclass.extend({
 		if (!this.drawerEl || !item) return;
 		if (window.ZoraShell && window.ZoraShell.closeOverlays) window.ZoraShell.closeOverlays();
 
+		var en = zi18n.isEn();
+		var closeBtn = document.getElementById('zora-pmd-close');
+		if (closeBtn) closeBtn.textContent = zi18n.t('common.close');
+
 		var titleEl = document.getElementById('zora-pmd-title');
 		var subEl = document.getElementById('zora-pmd-sub');
 		var bodyEl = document.getElementById('zora-pmd-body');
@@ -1551,7 +1597,9 @@ return baseclass.extend({
 		var rawBytes = Number(item.bytes != null ? item.bytes : (item.total_bytes || 0));
 		var effBytes = Number(item.effective_bytes != null ? item.effective_bytes : rawBytes);
 		titleEl.textContent = cleanName;
-		subEl.textContent = (kind === 'group' ? '策略组' : '叶节点') + ' · 原始 ' + fmtBytes(rawBytes) + ' · 折算 ' + fmtBytes(effBytes);
+		subEl.textContent = en
+			? ((kind === 'group' ? 'Group' : 'Node') + ' · Raw ' + fmtBytes(rawBytes) + ' · Effective ' + fmtBytes(effBytes))
+			: ((kind === 'group' ? '策略组' : '叶节点') + ' · 原始 ' + fmtBytes(rawBytes) + ' · 折算 ' + fmtBytes(effBytes));
 
 		var topHosts = asArr(item.top_hosts);
 		var multVal = Number(item.mult || 1);
@@ -1559,10 +1607,10 @@ return baseclass.extend({
 
 		bodyEl.innerHTML =
 			'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:10px;">' +
-				'<span class="switch-title">倍率与月度配额设定</span>' +
+				'<span class="switch-title">' + (en ? 'Multiplier & Monthly Quota' : '倍率与月度配额设定') + '</span>' +
 				'<div class="zora-form-grid-2">' +
-					'<label class="zora-field"><span>倍率系数 (0.1–20)</span><input type="number" class="zora-input mono" id="zora-ld-mult" min="0.1" max="20" step="0.1" value="' + esc(String(multVal)) + '"></label>' +
-					'<label class="zora-field"><span>月度上限 GB (0=不限)</span><input type="number" class="zora-input mono" id="zora-ld-limit" min="0" max="100000" step="1" value="' + esc(String(limVal)) + '"></label>' +
+					'<label class="zora-field"><span>' + (en ? 'Multiplier (0.1–20)' : '倍率系数 (0.1–20)') + '</span><input type="number" class="zora-input mono" id="zora-ld-mult" min="0.1" max="20" step="0.1" value="' + esc(String(multVal)) + '"></label>' +
+					'<label class="zora-field"><span>' + (en ? 'Monthly Cap GB (0=unlim)' : '月度上限 GB (0=不限)') + '</span><input type="number" class="zora-input mono" id="zora-ld-limit" min="0" max="100000" step="1" value="' + esc(String(limVal)) + '"></label>' +
 				'</div>' +
 				'<div class="zora-day-pills">' +
 					[0.5, 1, 1.5, 2, 3, 5].map(function(m) {
@@ -1570,17 +1618,17 @@ return baseclass.extend({
 					}).join('') +
 				'</div>' +
 				'<div style="display:flex;justify-content:flex-end;">' +
-					'<button type="button" class="btn-tactile is-primary" id="zora-ld-save">保存配额配置</button>' +
+					'<button type="button" class="btn-tactile is-primary" id="zora-ld-save">' + (en ? 'Save Quota' : '保存配额配置') + '</button>' +
 				'</div>' +
 			'</div>' +
 			'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
-				'<span class="switch-title">关联高频域名 Top ' + topHosts.length + '</span>' +
+				'<span class="switch-title">' + (en ? ('Top Domains (' + topHosts.length + ')') : ('关联高频域名 Top ' + topHosts.length)) + '</span>' +
 				(topHosts.length ? topHosts.map(function(h) {
 					return '<div class="zora-audit-row">' +
 						'<span class="mono zora-audit-ip">' + esc(h.host || '-') + '</span>' +
 						'<span class="mono tabular zora-muted-note">' + fmtBytes(h.bytes || 0) + '</span>' +
 					'</div>';
-				}).join('') : '<div class="zora-muted-note">暂无域名下钻记录</div>') +
+				}).join('') : '<div class="zora-muted-note">' + (en ? 'No domain records' : '暂无域名下钻记录') + '</div>') +
 			'</div>';
 
 		var multInp = document.getElementById('zora-ld-mult');
@@ -1601,7 +1649,7 @@ return baseclass.extend({
 			var m = Number(multInp ? multInp.value : 1);
 			var l = Number(limInp ? limInp.value : 0);
 			if (isNaN(m) || m < 0.1 || m > 20 || isNaN(l) || l < 0 || l > 100000) {
-				toast('请输入合法的倍率 (0.1–20) 和上限 GB (0–100000)', 'danger');
+				toast(en ? 'Enter valid multiplier (0.1–20) and GB limit (0–100000)' : '请输入合法的倍率 (0.1–20) 和上限 GB (0–100000)', 'danger');
 				return;
 			}
 			saveBtn.disabled = true;
@@ -1611,7 +1659,7 @@ return baseclass.extend({
 				mult: m,
 				limit_gb: l
 			})).then(function() {
-				toast('已更新 ' + cleanName + ' 倍率与配额', 'ok');
+				toast(en ? ('Updated quota for ' + cleanName) : ('已更新 ' + cleanName + ' 倍率与配额'), 'ok');
 				self.closeOverlays(true);
 				return Promise.all([
 					safeCall(zrpc.callProxyLedger()),
@@ -1623,7 +1671,7 @@ return baseclass.extend({
 				self.render();
 			}).catch(function(err) {
 				saveBtn.disabled = false;
-				toast('保存失败: ' + (err.message || ''), 'danger');
+				toast((en ? 'Save failed: ' : '保存失败: ') + (err.message || ''), 'danger');
 			});
 		});
 
@@ -1639,6 +1687,10 @@ return baseclass.extend({
 		if (window.ZoraShell && window.ZoraShell.closeOverlays) window.ZoraShell.closeOverlays();
 
 		var self = this;
+		var en = zi18n.isEn();
+		var closeBtn = document.getElementById('zora-pmd-close');
+		if (closeBtn) closeBtn.textContent = zi18n.t('common.close');
+
 		var model = normalizeProxyModel(this.data);
 		this.selected = { kind: kind, key: key };
 		this.render();
@@ -1664,12 +1716,14 @@ return baseclass.extend({
 				});
 			}
 
-			titleEl.textContent = info.flag + ' ' + info.label + ' (' + cc + ')';
-			subEl.textContent = '代理出口地区 · ' + regNodes.length + ' 个叶节点 · ' + model.engine_label;
+			titleEl.innerHTML = '<span class="zora-pm-cc-badge">' + esc(cc) + '</span><span>' + esc(info.label) + '</span>';
+			subEl.textContent = en
+				? ('Proxy Egress · ' + regNodes.length + ' nodes · ' + model.engine_label)
+				: ('代理出口地区 · ' + regNodes.length + ' 个叶节点 · ' + model.engine_label);
 
 			var nodeCards = regNodes.map(function(n, nIdx) {
 				var cleanName = stripEmoji(n.name) || n.name;
-				var latTxt = n.latency_ms != null ? (n.latency_ms + ' ms') : '未测速';
+				var latTxt = n.latency_ms != null ? (n.latency_ms + ' ms') : (en ? 'Untested' : '未测速');
 				var nHosts = asArr(n.top_hosts);
 				var ln = ledgerNodeByName[n.name] || {};
 				var mult = Number(ln.mult != null ? ln.mult : (n.mult != null ? n.mult : 1));
@@ -1678,7 +1732,7 @@ return baseclass.extend({
 				var multBadge = (mult && mult !== 1) ? ('<span class="badge-pill is-accent mono">' + mult + 'x</span>') : '';
 				var quotaBadge = limGb > 0 ? ('<span class="badge-pill mono">' + Math.round((effBytes / (limGb * 1073741824)) * 100) + '%/' + limGb + 'G</span>') : '';
 				var effTxt = (effBytes && effBytes !== n.total_bytes)
-					? (' · 折算 ' + fmtBytes(effBytes))
+					? ((en ? ' · Eff ' : ' · 折算 ') + fmtBytes(effBytes))
 					: '';
 				return '<div class="zora-pm-node-card">' +
 					'<div class="zora-pm-node-head">' +
@@ -1688,17 +1742,17 @@ return baseclass.extend({
 							'<span class="badge-pill ' + latTone(n.latency_ms) + '">' + esc(latTxt) + '</span>' +
 							multBadge +
 							quotaBadge +
-							'<button type="button" class="micro-pill zora-pm-mini-btn" data-pmd-node-budget="' + nIdx + '" title="设置节点倍率与月度配额">倍率/配额</button>' +
+							'<button type="button" class="micro-pill zora-pm-mini-btn" data-pmd-node-budget="' + nIdx + '" title="' + (en ? 'Set multiplier & monthly quota' : '设置节点倍率与月度配额') + '">' + (en ? 'Quota' : '倍率/配额') + '</button>' +
 						'</div>' +
 					'</div>' +
 					'<div class="zora-pm-node-meta mono tabular">' +
-						'<span>活跃 ' + n.active_flows + ' 流</span>' +
-						'<span>实时 ' + fmtBytes(n.live_bytes) + '</span>' +
-						'<span>累计 ' + fmtBytes(n.total_bytes) + effTxt + '</span>' +
+						'<span>' + (en ? ('Active ' + n.active_flows) : ('活跃 ' + n.active_flows + ' 流')) + '</span>' +
+						'<span>' + (en ? 'Live ' : '实时 ') + fmtBytes(n.live_bytes) + '</span>' +
+						'<span>' + (en ? 'Total ' : '累计 ') + fmtBytes(n.total_bytes) + effTxt + '</span>' +
 					'</div>' +
 					(n.groups.length ? (
 						'<div class="zora-pm-node-groups">' +
-							n.groups.map(function(g) { return '<span class="micro-pill">' + esc(g) + '</span>'; }).join('') +
+							n.groups.map(function(g) { return '<span class="micro-pill">' + esc(stripEmoji(g) || g) + '</span>'; }).join('') +
 						'</div>'
 					) : '') +
 					(nHosts.length ? (
@@ -1713,19 +1767,19 @@ return baseclass.extend({
 
 			bodyEl.innerHTML =
 				'<div class="zora-pm-drawer-kpis">' +
-					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">活跃连接</span><strong class="mono tabular">' + (reg ? reg.active_flows : 0) + '</strong></div>' +
-					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">最低延迟</span><strong class="mono tabular">' + (reg && reg.min_latency_ms != null ? (reg.min_latency_ms + ' ms') : '--') + '</strong></div>' +
-					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">累计流量</span><strong class="mono tabular">' + fmtBytes(reg ? reg.total_bytes : 0) + '</strong></div>' +
+					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Active Flows' : '活跃连接') + '</span><strong class="mono tabular">' + (reg ? reg.active_flows : 0) + '</strong></div>' +
+					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Min Latency' : '最低延迟') + '</span><strong class="mono tabular">' + (reg && reg.min_latency_ms != null ? (reg.min_latency_ms + ' ms') : '--') + '</strong></div>' +
+					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Total Traffic' : '累计流量') + '</span><strong class="mono tabular">' + fmtBytes(reg ? reg.total_bytes : 0) + '</strong></div>' +
 				'</div>' +
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
-					'<span class="switch-title">地区成员节点 (' + regNodes.length + ')</span>' +
-					(nodeCards || '<div class="zora-muted-note">暂无成员节点记录</div>') +
+					'<span class="switch-title">' + (en ? ('Region Nodes (' + regNodes.length + ')') : ('地区成员节点 (' + regNodes.length + ')')) + '</span>' +
+					(nodeCards || '<div class="zora-muted-note">' + (en ? 'No nodes recorded' : '暂无成员节点记录') + '</div>') +
 				'</div>' +
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
-					'<span class="switch-title">高频路由域名 Top ' + topHosts.length + '</span>' +
+					'<span class="switch-title">' + (en ? ('Top Domains (' + topHosts.length + ')') : ('高频路由域名 Top ' + topHosts.length)) + '</span>' +
 					(topHosts.length ? topHosts.map(function(h) {
 						return '<div class="zora-audit-row"><span class="mono zora-audit-ip">' + esc(h.host || '-') + '</span><span class="mono tabular zora-muted-note">' + fmtBytes(h.bytes || 0) + '</span></div>';
-					}).join('') : '<div class="zora-muted-note">暂无域名下钻记录</div>') +
+					}).join('') : '<div class="zora-muted-note">' + (en ? 'No domain records' : '暂无域名下钻记录') + '</div>') +
 				'</div>';
 
 			bodyEl.querySelectorAll('[data-pmd-node-budget]').forEach(function(btn) {
@@ -1751,20 +1805,20 @@ return baseclass.extend({
 				if (model.direct_egress.regions[j].cc === dcc) { dReg = model.direct_egress.regions[j]; break; }
 			}
 			var samples = dReg ? asArr(dReg.sample_hosts) : [];
-			titleEl.textContent = dInfo.flag + ' ' + dInfo.label + ' · 直连分流';
-			subEl.textContent = 'Direct Egress · 绕过代理直接出站';
+			titleEl.innerHTML = '<span class="zora-pm-cc-badge">' + esc(dcc) + '</span><span>' + esc(dInfo.label) + (en ? ' · Direct' : ' · 直连分流') + '</span>';
+			subEl.textContent = en ? 'Direct Egress · Bypassing proxy' : 'Direct Egress · 绕过代理直接出站';
 
 			bodyEl.innerHTML =
 				'<div class="zora-pm-drawer-kpis">' +
-					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">活跃直连</span><strong class="mono tabular">' + (dReg ? dReg.active_flows : 0) + '</strong></div>' +
-					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">国内探测延迟</span><strong class="mono tabular">' + (model.direct_egress.cn_ms != null ? (model.direct_egress.cn_ms + ' ms') : '--') + '</strong></div>' +
-					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">全站直连数</span><strong class="mono tabular">' + model.active_direct_flows + '</strong></div>' +
+					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Active Direct' : '活跃直连') + '</span><strong class="mono tabular">' + (dReg ? dReg.active_flows : 0) + '</strong></div>' +
+					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Domestic RTT' : '国内探测延迟') + '</span><strong class="mono tabular">' + (model.direct_egress.cn_ms != null ? (model.direct_egress.cn_ms + ' ms') : '--') + '</strong></div>' +
+					'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Total Direct' : '全站直连数') + '</span><strong class="mono tabular">' + model.active_direct_flows + '</strong></div>' +
 				'</div>' +
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
-					'<span class="switch-title">直连活跃目标样本 (' + samples.length + ')</span>' +
+					'<span class="switch-title">' + (en ? ('Active Direct Samples (' + samples.length + ')') : ('直连活跃目标样本 (' + samples.length + ')')) + '</span>' +
 					(samples.length ? samples.map(function(h) {
 						return '<div class="zora-audit-row"><span class="mono zora-audit-ip">' + esc(h) + '</span><span class="badge-pill is-accent">Direct</span></div>';
-					}).join('') : '<div class="zora-muted-note">暂无活跃直连域名/目标</div>') +
+					}).join('') : '<div class="zora-muted-note">' + (en ? 'No active direct domains' : '暂无活跃直连域名/目标') + '</div>') +
 				'</div>';
 		} else {
 			// Hub / Ingress / Proxy / WG / Attack detail drawer
@@ -1776,22 +1830,22 @@ return baseclass.extend({
 			});
 
 			titleEl.textContent = (kind === 'attack' || key === 'attack')
-				? '边缘防护与攻击来源画像'
-				: (key === 'wg' ? 'WireGuard Home 隧道与网关入口'
-					: (key === 'proxy' ? '反向代理与受信任入口' : '家庭路由网关与入口全景'));
+				? (en ? 'Blocked Origins & Edge Guard' : '边缘防护与攻击来源')
+				: (key === 'wg' ? (en ? 'WireGuard Home & Ingress' : 'WireGuard Home 隧道入口')
+					: (key === 'proxy' ? (en ? 'Trusted Reverse Proxy' : '反向代理与受信任入口') : (en ? 'Gateway & Ingress Overview' : '家庭路由网关与入口')));
 			subEl.textContent = hubGeo.place + (hub.isp ? (' · ' + hub.isp) : '') + ' · ' + (hub.wan_dev || 'WAN');
 
 			var tpRows = model.trusted_proxies.map(function(tp) {
 				var tpIp = tp.ip || '-';
 				return '<div class="zora-audit-row">' +
 					'<span class="mono zora-audit-ip">' + esc(tpIp) + '</span>' +
-					'<span class="zora-muted-note">' + esc([tp.cc, tp.city, tp.isp].filter(Boolean).join(' · ') || '受信任代理') + '</span>' +
+					'<span class="zora-muted-note">' + esc([tp.cc, tp.city, tp.isp].filter(Boolean).join(' · ') || (en ? 'Trusted Proxy' : '受信任代理')) + '</span>' +
 				'</div>';
 			}).join('');
 
 			var wgCache = (this.ov && this.ov.settingsCtrl && this.ov.settingsCtrl.cache && this.ov.settingsCtrl.cache.wgConfigs) || {};
 			var wgRows = model.wg.peers.map(function(pr, idx) {
-				var pName = stripEmoji(pr.name) || pr.name || '未命名终端';
+				var pName = stripEmoji(pr.name) || pr.name || (en ? 'Unnamed Peer' : '未命名终端');
 				var hasKey = !!(pr.public_key && wgCache[pr.public_key]);
 				var ipsTxt = pr.allowed_ips.length ? pr.allowed_ips.join(', ') : '-';
 				return '<div class="zora-audit-row">' +
@@ -1799,7 +1853,7 @@ return baseclass.extend({
 						'<span><strong>' + esc(pName) + '</strong> <span class="mono zora-muted-note">' + esc(pr.tunnel_ip || '') + '</span></span>' +
 						'<span class="mono zora-muted-note" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;">' + esc(ipsTxt) + '</span>' +
 					'</div>' +
-					'<button type="button" class="micro-pill zora-pm-mini-btn" data-pmd-wg-qr="' + idx + '">' + (hasKey ? 'QR' : 'QR / 配置') + '</button>' +
+					'<button type="button" class="micro-pill zora-pm-mini-btn" data-pmd-wg-qr="' + idx + '">' + (hasKey ? 'QR' : (en ? 'QR / Config' : 'QR / 配置')) + '</button>' +
 				'</div>';
 			}).join('');
 
@@ -1809,7 +1863,7 @@ return baseclass.extend({
 				var pct = Math.max(6, Math.round((cnt / maxAtk) * 100));
 				var focusCls = (kind === 'attack' && String(key).toUpperCase() === String(ac.cc).toUpperCase()) ? ' is-focused' : '';
 				return '<div class="zora-pm-atk-row' + focusCls + '">' +
-					'<span class="zora-pm-atk-lbl">' + aInfo.flag + ' ' + esc(aInfo.label) + ' <span class="mono zora-muted-note">(' + esc(ac.cc) + ')</span></span>' +
+					'<span class="zora-pm-atk-lbl" style="display:inline-flex;align-items:center;gap:6px;"><span class="zora-pm-cc-badge">' + esc(ac.cc) + '</span><span>' + esc(aInfo.label) + '</span></span>' +
 					'<div class="zora-pm-atk-bar-wrap"><div class="zora-pm-atk-bar" style="width:' + pct + '%;"></div></div>' +
 					'<span class="mono tabular">' + cnt + '</span>' +
 				'</div>';
@@ -1818,14 +1872,14 @@ return baseclass.extend({
 			bodyEl.innerHTML =
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
 					'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
-						'<span class="switch-title">WAN 链路身份</span>' +
-						'<span class="badge-pill ' + (hub.wan_up ? 'is-ok' : 'is-danger') + '">' + (hub.wan_up ? '在线' : '离线') + '</span>' +
+						'<span class="switch-title">' + (en ? 'WAN Interface' : 'WAN 链路身份') + '</span>' +
+						'<span class="badge-pill ' + (hub.wan_up ? 'is-ok' : 'is-danger') + '">' + (hub.wan_up ? zi18n.t('common.online') : zi18n.t('common.offline')) + '</span>' +
 					'</div>' +
 					'<div class="zora-audit-row">' +
 						'<span class="zora-muted-note">IPv4</span>' +
 						'<span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;">' +
 							esc(hub.wan_ip || '--') +
-							(hub.wan_ip ? '<button type="button" class="micro-pill" id="zora-pmd-copy-v4">复制</button>' : '') +
+							(hub.wan_ip ? '<button type="button" class="micro-pill" id="zora-pmd-copy-v4">' + zi18n.t('common.copy') + '</button>' : '') +
 						'</span>' +
 					'</div>' +
 					(hub.wan_ip6 ? (
@@ -1833,47 +1887,47 @@ return baseclass.extend({
 							'<span class="zora-muted-note">IPv6</span>' +
 							'<span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;max-width:75%;overflow:hidden;text-overflow:ellipsis;">' +
 								esc(hub.wan_ip6) +
-								'<button type="button" class="micro-pill" id="zora-pmd-copy-v6">复制</button>' +
+								'<button type="button" class="micro-pill" id="zora-pmd-copy-v6">' + zi18n.t('common.copy') + '</button>' +
 							'</span>' +
 						'</div>'
 					) : '') +
 					'<div class="zora-pm-drawer-kpis">' +
-						'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">国内 CN</span><strong class="mono tabular">' + (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + '</strong></div>' +
-						'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">DNS / 代理</span><strong class="mono tabular">' + (hub.dns_ms != null ? hub.dns_ms : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--') + '</strong></div>' +
-						'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">丢包率</span><strong class="mono tabular">' + (hub.loss_pct || 0) + '%</strong></div>' +
+						'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Domestic CN' : '国内 CN') + '</span><strong class="mono tabular">' + (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + '</strong></div>' +
+						'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'DNS / Proxy' : 'DNS / 代理') + '</span><strong class="mono tabular">' + (hub.dns_ms != null ? hub.dns_ms : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--') + '</strong></div>' +
+						'<div class="zora-pm-drawer-kpi"><span class="zora-muted-note">' + (en ? 'Loss' : '丢包率') + '</span><strong class="mono tabular">' + (hub.loss_pct || 0) + '%</strong></div>' +
 					'</div>' +
 				'</div>' +
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
 					'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
-						'<span class="switch-title">反向代理入口</span>' +
+						'<span class="switch-title">' + (en ? 'Reverse Proxy Ingress' : '反向代理入口') + '</span>' +
 						'<span style="display:inline-flex;gap:5px;">' +
 							(model.lucky ? '<span class="badge-pill is-ok">Lucky :1443</span>' : '') +
-							'<span class="badge-pill ' + (model.realip_ok ? 'is-ok' : 'is-warn') + '">' + (model.realip_ok ? 'Real-IP 正常' : 'Real-IP 未补丁') + '</span>' +
+							'<span class="badge-pill ' + (model.realip_ok ? 'is-ok' : 'is-warn') + '">' + (model.realip_ok ? (en ? 'Real-IP OK' : 'Real-IP 正常') : (en ? 'Real-IP Unpatched' : 'Real-IP 未补丁')) + '</span>' +
 						'</span>' +
 					'</div>' +
-					(tpRows || '<div class="zora-muted-note">未配置受信任反向代理 IP</div>') +
+					(tpRows || '<div class="zora-muted-note">' + (en ? 'No trusted reverse proxy configured' : '未配置受信任反向代理 IP') + '</div>') +
 				'</div>' +
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
 					'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
-						'<span class="switch-title">WireGuard Home 隧道</span>' +
+						'<span class="switch-title">' + (en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道') + '</span>' +
 						'<div style="display:inline-flex;align-items:center;gap:5px;">' +
 							'<span class="badge-pill ' + (model.wg.running && model.wg.listening ? 'is-ok' : (model.wg.available ? 'is-warn' : '')) + '">' +
-								(model.wg.available ? (model.wg.running ? (model.wg.listening ? '监听中' : '运行中') : '已停止') : '未安装') +
+								(model.wg.available ? (model.wg.running ? (model.wg.listening ? (en ? 'Listening' : '监听中') : (en ? 'Running' : '运行中')) : (en ? 'Stopped' : '已停止')) : (en ? 'Not Installed' : '未安装')) +
 							'</span>' +
-							'<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pmd-wg-manage">管理 WG 节点</button>' +
+							'<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pmd-wg-manage">' + (en ? 'Manage WG' : '管理 WG 节点') + '</button>' +
 						'</div>' +
 					'</div>' +
 					(model.wg.available ? (
-						'<div class="zora-muted-note mono">' + esc((model.wg.endpoint_host || '未设公网域名') + (model.wg.listen_port ? (':' + model.wg.listen_port) : '') + ' · ' + model.wg.peer_count + ' peers') + '</div>' +
-						(wgRows || '<div class="zora-muted-note">暂无对端设备</div>')
-					) : '<div class="zora-muted-note">当前系统未检测到 wg-home 服务</div>') +
+						'<div class="zora-muted-note mono">' + esc((model.wg.endpoint_host || (en ? 'No endpoint host' : '未设公网域名')) + (model.wg.listen_port ? (':' + model.wg.listen_port) : '') + ' · ' + model.wg.peer_count + ' peers') + '</div>' +
+						(wgRows || '<div class="zora-muted-note">' + (en ? 'No peers configured' : '暂无对端设备') + '</div>')
+					) : '<div class="zora-muted-note">' + (en ? 'wg-home service not detected' : '当前系统未检测到 wg-home 服务') + '</div>') +
 				'</div>' +
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
 					'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
-						'<span class="switch-title">24h 拦截与攻击源分布</span>' +
-						'<span class="badge-pill ' + (model.auto_24h > 0 ? 'is-danger' : 'is-ok') + '">自动封禁 ' + model.auto_24h + ' · 失败 ' + model.fail_24h + '</span>' +
+						'<span class="switch-title">' + (en ? '24h Blocked Origins' : '24h 拦截与攻击源') + '</span>' +
+						'<span class="badge-pill ' + (model.auto_24h > 0 ? 'is-danger' : 'is-ok') + '">' + (en ? ('Ban ' + model.auto_24h + ' · Fail ' + model.fail_24h) : ('自动封禁 ' + model.auto_24h + ' · 失败 ' + model.fail_24h)) + '</span>' +
 					'</div>' +
-					(atkRows || '<div class="zora-muted-note">过去 24 小时无境外攻击失败记录</div>') +
+					(atkRows || '<div class="zora-muted-note">' + (en ? 'No external attack blocks in 24h' : '过去 24 小时无境外攻击失败记录') + '</div>') +
 				'</div>';
 
 			var c4 = document.getElementById('zora-pmd-copy-v4');
@@ -1899,7 +1953,7 @@ return baseclass.extend({
 					var cached = (peer.public_key && wgCache[peer.public_key]) || '';
 					var tmpl = cached || zrpc.buildWgTemplate(model.wg, peer, endpoint);
 					if (self.ov && self.ov.settingsCtrl && self.ov.settingsCtrl.showWgModal) {
-						self.ov.settingsCtrl.showWgModal(stripEmoji(peer.name) || peer.tunnel_ip || 'WireGuard 节点', tmpl, peer, !cached);
+						self.ov.settingsCtrl.showWgModal(stripEmoji(peer.name) || peer.tunnel_ip || (en ? 'WireGuard Peer' : 'WireGuard 节点'), tmpl, peer, !cached);
 					}
 				});
 			});

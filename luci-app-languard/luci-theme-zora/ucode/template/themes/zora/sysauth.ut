@@ -1,7 +1,26 @@
 {#
- Zora Liquid Glass Login Template for OpenWrt 25.12 (ucode)
+ Zora Login Template for OpenWrt 25.12 (ucode)
  Licensed to the public under the Apache License 2.0.
 -#}
+
+{%
+	import * as fs from 'fs';
+
+	let bing_credit = '';
+	try {
+		const raw = fs.readfile('/etc/zora/bing.json');
+		if (raw) {
+			const meta = json(raw);
+			if (type(meta) == 'object') {
+				const title = (type(meta.title) == 'string') ? trim(meta.title) : '';
+				const copy = (type(meta.copyright) == 'string') ? trim(meta.copyright) : '';
+				bing_credit = (title && copy && index(copy, title) < 0)
+					? `${title} · ${copy}`
+					: (copy || title);
+			}
+		}
+	} catch (e) {}
+-%}
 
 {% include('header', { blank_page: true }) %}
 
@@ -47,5 +66,9 @@
 		});
 	</script>
 </div>
+
+{% if (bing_credit): %}
+<div class="zora-login-credit" title="{{ entityencode(striptags(bing_credit), true) }}">{{ entityencode(striptags(bing_credit), true) }}</div>
+{% endif %}
 
 {% include('footer', { blank_page: true }) %}

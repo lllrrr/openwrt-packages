@@ -2,12 +2,13 @@
 'require baseclass';
 'require rpc';
 'require ui';
+'require zora.i18n as zi18n';
 
 function unwrapWrite(fn) {
 	return function() {
 		return fn.apply(null, arguments).then(function(res) {
 			if (!res || res.success === false) {
-				return Promise.reject(new Error((res && res.error) || '操作被拒绝或执行失败'));
+				return Promise.reject(new Error((res && res.error) || (zi18n.isEn() ? 'Operation rejected or failed' : '操作被拒绝或执行失败')));
 			}
 			return res;
 		});
@@ -151,27 +152,75 @@ var callDomainToggleLog = unwrapWrite(rpc.declare({ object: 'zora.core', method:
 var callSigAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigadd', params: ['name', 'proto', 'dport', 'host'] }));
 var callSigDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigdel', params: ['name', 'idx'] }));
 
+var callUpdateCheck = rpc.declare({ object: 'zora.core', method: 'updatecheck', params: ['force'] });
+var callUpdateStatus = rpc.declare({ object: 'zora.core', method: 'updatestatus' });
+var callUpdateApply = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'updateapply', params: ['version'] }));
+var callWallpaperGet = rpc.declare({ object: 'zora.core', method: 'wallpaperget' });
+var callWallpaperRefresh = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'wallpaperrefresh', params: ['force'] }));
+
 var BENTO_STORAGE_KEY = 'zora_bento_v5';
 var BENTO_PREV_STORAGE_KEY = 'zora_bento_v4';
 var RETIRED_WIDGET_IDS = { caps: true, ingress_radar: true, proxy_ledger: true, wg: true };
 var POLL_STORAGE_KEY = 'zora_poll_sec';
+var WALLPAPER_STORAGE_KEY = 'zora_wallpaper';
 
-var WIDGET_CATALOG = [
-	{ id: 'clients',         title: '实时流量与活跃终端',     badge: '4-Way · 终端管控',   desc: '全局直连/代理分流与 LAN 终端实时速率、限速和一键断网',                                   defW: 8, defH: 2, defVisible: true },
-	{ id: 'orb',             title: 'Zora Gateway Health',    badge: '网关 · 服务中枢',    desc: '网关硬件规格、CPU/内存/连接数脉搏、WAN/LAN 与核心服务快捷矩阵、IPv6/隔离开关及命令栏',   defW: 4, defH: 2, defVisible: true },
-	{ id: 'live_chart',      title: '实时吞吐波形',           badge: '对称轴',             desc: '以上传/下载为中心零轴上下对称波动的 UniFi 风格实时吞吐波形，支持四路分层、量纲切换与游标回看', defW: 6, defH: 2, defVisible: true },
-	{ id: 'proxy_map',       title: '代理出入口地图',         badge: '拓扑 · 账本 · WG',   desc: '可视化路由器 WAN、反代/WG 节点与 QR 配置、全球代理/直连流向及节点倍率配额账本',           defW: 6, defH: 2, defVisible: true },
-	{ id: 'device_timeline', title: '设备上线时光图',         badge: '24h 在线轨迹',       desc: '按 15 分钟粒度还原全网终端过去 24 小时的在线静默、活跃传输与上下线变动轨迹',               defW: 6, defH: 2, defVisible: true },
-	{ id: 'trend',           title: '流量趋势',               badge: '4-Way · 时序分析',   desc: '今天 / 昨天 / 本周 / 本月 / 自定义直连与代理堆叠柱状图',                                 defW: 6, defH: 2, defVisible: true },
-	{ id: 'wan_pulse',       title: 'WAN 延迟与链路质量',     badge: 'RTT · 抖动 · 丢包',  desc: '国内基准延迟、DNS 耗时、代理解析脉搏曲线、窗口抖动峰值与 QoS 1:11 丢包',                 defW: 6, defH: 2, defVisible: true },
-	{ id: 'apps',            title: '应用流量排行',           badge: 'AppID · DSCP',       desc: '今日 / 7 天应用识别流量排行、占比条与 QoS 标记联动',                                     defW: 6, defH: 2, defVisible: true },
-	{ id: 'live_flows',      title: '实时连接流透视镜',       badge: 'Conntrack · 逐流',   desc: '实时四元组连接透视，支持冻结快照、一键拦截域名/IP 或收录进应用特征库',                   defW: 6, defH: 2, defVisible: true },
-	{ id: 'autodirect',      title: 'Final 兜底与直连巡检',   badge: 'AutoDirect · 纠偏',  desc: '捕获落入 Final 兜底组的疑似直连域名，一键加入优先探测或忽略',                           defW: 6, defH: 2, defVisible: true, requiresCap: 'proxy' },
-	{ id: 'events',          title: '安全防线与准入中心',     badge: '准入 · 拦截 · 审计', desc: 'zora_block 内核同步、陌生新设备准入收件箱、24h 攻击来源画像与拦截审计日志',             defW: 4, defH: 2, defVisible: true },
-	{ id: 'dns_radar',       title: 'DNS 拦截与学习雷达',     badge: 'Dnsmasq · 学习池',   desc: '拦截域名命中排行、被动 DNS 国内 CDN 映射样本流与 DNSSEC 透传健康灯',                     defW: 4, defH: 2, defVisible: true },
-	{ id: 'groups_curfew',   title: '设备分组与一键宵禁',     badge: '场景组 · 倒计时',    desc: '按房间或场景编组终端，支持一键定时断网宵禁与端口管控模板下发',                           defW: 4, defH: 2, defVisible: true },
-	{ id: 'qos',             title: 'QoSmate 队列与直连标记', badge: 'HFSC · CAKE',        desc: '5 级队列流量统计、活跃流 DSCP 分布与直连标记命中明细',                                   defW: 6, defH: 2, defVisible: false, requiresCap: 'qosmate' }
+var WIDGET_DEFS = [
+	{ id: 'clients',         defW: 8, defH: 2, defVisible: true },
+	{ id: 'orb',             defW: 4, defH: 2, defVisible: true },
+	{ id: 'live_chart',      defW: 6, defH: 2, defVisible: true },
+	{ id: 'proxy_map',       defW: 6, defH: 2, defVisible: true },
+	{ id: 'device_timeline', defW: 6, defH: 2, defVisible: true },
+	{ id: 'trend',           defW: 6, defH: 2, defVisible: true },
+	{ id: 'wan_pulse',       defW: 6, defH: 2, defVisible: true },
+	{ id: 'apps',            defW: 6, defH: 2, defVisible: true },
+	{ id: 'live_flows',      defW: 6, defH: 2, defVisible: true },
+	{ id: 'autodirect',      defW: 6, defH: 2, defVisible: true, requiresCap: 'proxy' },
+	{ id: 'events',          defW: 4, defH: 2, defVisible: true },
+	{ id: 'dns_radar',       defW: 4, defH: 2, defVisible: true },
+	{ id: 'groups_curfew',   defW: 4, defH: 2, defVisible: true },
+	{ id: 'qos',             defW: 6, defH: 2, defVisible: false, requiresCap: 'qosmate' }
 ];
+
+var WIDGET_CATALOG = WIDGET_DEFS.map(function(w) {
+	var item = {
+		id: w.id,
+		defW: w.defW,
+		defH: w.defH,
+		defVisible: w.defVisible
+	};
+	if (w.requiresCap) item.requiresCap = w.requiresCap;
+	Object.defineProperties(item, {
+		title: { enumerable: true, get: function() { return zi18n.t('card.' + w.id + '.title'); } },
+		badge: { enumerable: true, get: function() { return zi18n.t('card.' + w.id + '.badge'); } },
+		desc:  { enumerable: true, get: function() { return zi18n.t('card.' + w.id + '.desc'); } }
+	});
+	return item;
+});
+
+function snapshotWidgetMeta(w) {
+	var out = {
+		id: w.id,
+		title: zi18n.t('card.' + w.id + '.title'),
+		badge: zi18n.t('card.' + w.id + '.badge'),
+		desc: zi18n.t('card.' + w.id + '.desc'),
+		defW: w.defW,
+		defH: w.defH,
+		defVisible: w.defVisible
+	};
+	if (w.requiresCap) out.requiresCap = w.requiresCap;
+	return out;
+}
+
+function getWidgetMeta(id) {
+	for (var i = 0; i < WIDGET_DEFS.length; i++) {
+		if (WIDGET_DEFS[i].id === id) return snapshotWidgetMeta(WIDGET_DEFS[i]);
+	}
+	return null;
+}
+
+function getWidgetCatalog() {
+	return WIDGET_DEFS.map(snapshotWidgetMeta);
+}
 
 var VALID_WIDTHS = [4, 6, 8, 12];
 var VALID_HEIGHTS = [1, 2, 3];
@@ -286,12 +335,14 @@ function appHue(name) {
 }
 
 var AVATAR_PALETTE = [
-	'linear-gradient(135deg,#3B8BFF,#2470F5)',
-	'linear-gradient(135deg,#8B6CFF,#6A44FF)',
-	'linear-gradient(135deg,#24D68E,#0EA668)',
-	'linear-gradient(135deg,#F59E0B,#D97706)',
-	'linear-gradient(135deg,#0EA5E9,#0284C7)',
-	'linear-gradient(135deg,#EC4899,#DB2777)'
+	'#2563EB',
+	'#0D9488',
+	'#475569',
+	'#0284C7',
+	'#D97706',
+	'#059669',
+	'#334155',
+	'#1E40AF'
 ];
 
 function buildWgTemplate(d, peer, endpoint) {
@@ -542,6 +593,29 @@ function setPollIntervalSec(sec, skipRemote) {
 	return v;
 }
 
+function getWallpaperMode() {
+	try {
+		var m = localStorage.getItem(WALLPAPER_STORAGE_KEY);
+		if (m === 'solid' || m === 'bing') return m;
+	} catch (e) {}
+	return 'bing';
+}
+
+function setWallpaperMode(mode, skipRemote) {
+	var m = (mode === 'solid') ? 'solid' : 'bing';
+	try { localStorage.setItem(WALLPAPER_STORAGE_KEY, m); } catch (e) {}
+	if (typeof document !== 'undefined' && document.documentElement) {
+		document.documentElement.setAttribute('data-zora-wallpaper', m);
+	}
+	if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+		try {
+			window.dispatchEvent(new CustomEvent('zora:wallpaper-changed', { detail: { wallpaper: m } }));
+		} catch (e) {}
+	}
+	if (!skipRemote) syncRemotePrefs({ wallpaper: m });
+	return m;
+}
+
 return baseclass.extend({
 	callList: callList,
 	callKnownList: callKnownList,
@@ -649,9 +723,26 @@ return baseclass.extend({
 	callDomainToggleLog: callDomainToggleLog,
 	callSigAdd: callSigAdd,
 	callSigDel: callSigDel,
+	callUpdateCheck: callUpdateCheck,
+	callUpdateStatus: callUpdateStatus,
+	callUpdateApply: callUpdateApply,
+	callWallpaperGet: callWallpaperGet,
+	callWallpaperRefresh: callWallpaperRefresh,
+
+	i18n: zi18n,
+	t: zi18n.t,
+	isEn: zi18n.isEn,
+	getLang: zi18n.getLang,
+	setLang: function(lang, skipRemote) {
+		var norm = zi18n.setLang(lang);
+		if (!skipRemote) syncRemotePrefs({ lang: norm });
+		return norm;
+	},
 
 	BENTO_STORAGE_KEY: BENTO_STORAGE_KEY,
 	WIDGET_CATALOG: WIDGET_CATALOG,
+	getWidgetMeta: getWidgetMeta,
+	getWidgetCatalog: getWidgetCatalog,
 	VALID_WIDTHS: VALID_WIDTHS,
 	VALID_HEIGHTS: VALID_HEIGHTS,
 	AVATAR_PALETTE: AVATAR_PALETTE,
@@ -680,5 +771,7 @@ return baseclass.extend({
 	saveBentoLayout: saveBentoLayout,
 	resetBentoLayout: resetBentoLayout,
 	getPollIntervalSec: getPollIntervalSec,
-	setPollIntervalSec: setPollIntervalSec
+	setPollIntervalSec: setPollIntervalSec,
+	getWallpaperMode: getWallpaperMode,
+	setWallpaperMode: setWallpaperMode
 });

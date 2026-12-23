@@ -2,6 +2,7 @@
 'require view';
 'require poll';
 'require ui';
+'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
 'require zora.settings as zsettings';
 'require zora.widgets as zwidgets';
@@ -18,6 +19,18 @@ var fmtUptime = zrpc.fmtUptime;
 var fmtTime = zrpc.fmtTime;
 var toast = zrpc.toast;
 
+function T(key, vars) {
+	return zi18n.t(key, vars);
+}
+
+function isEn() {
+	return zi18n.isEn();
+}
+
+function Ltxt(zh, en) {
+	return zi18n.isEn() ? en : zh;
+}
+
 var VALID_SORTS = {
 	total_desc: 1, total_asc: 1, proxy_desc: 1, proxy_asc: 1,
 	direct_desc: 1, direct_asc: 1, live_desc: 1
@@ -28,10 +41,11 @@ var SVG_BENTO_GRID = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none
 var SVG_SEARCH = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 var SVG_CLOSE_X = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 var SVG_SHIELD_OK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>';
+var SVG_GATEWAY_HOST = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 13V7a2 2 0 0 1 2-2M18 13V7a2 2 0 0 0-2-2M12 13V4"/><circle cx="6.5" cy="16.5" r="0.8" fill="currentColor"/><circle cx="10.5" cy="16.5" r="0.8" fill="currentColor"/><path d="M15 16.5h3.5"/></svg>';
 
 function copyText(txt, label) {
 	if (!txt) return;
-	var okMsg = '已复制 ' + (label || txt);
+	var okMsg = T('common.copy_item', { name: label || txt });
 	var fallback = function() {
 		try {
 			var ta = document.createElement('textarea');
@@ -44,7 +58,7 @@ function copyText(txt, label) {
 			document.body.removeChild(ta);
 			zrpc.toast(okMsg, 'ok');
 		} catch (e) {
-			zrpc.toast('复制失败，请手动选中复制', 'warn');
+			zrpc.toast(Ltxt('复制失败，请手动选中复制', 'Copy failed, please copy manually'), 'warn');
 		}
 	};
 	if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -157,6 +171,9 @@ return view.extend({
 		this.flowsData = {};
 		this.capabilities = {};
 		this.appList = [];
+		this.updateInfo = null;
+		this._updateCheckScheduled = false;
+		this._wallpaperLoaded = false;
 		this.zwidgets = zwidgets.create(this);
 		this.zlivechart = zlivechart.create(this);
 		this.zproxymap = zproxymap.create(this);
@@ -187,6 +204,22 @@ return view.extend({
 	applyRemotePrefs: function(remotePrefs, prevVisible) {
 		if (!remotePrefs || typeof remotePrefs !== 'object')
 			remotePrefs = {};
+
+		if (remotePrefs.lang === 'zh' || remotePrefs.lang === 'en') {
+			var hasLocalLang = false;
+			try { hasLocalLang = !!localStorage.getItem(zi18n.STORAGE_KEY); } catch (e) {}
+			if (!hasLocalLang && zi18n.getLang() !== remotePrefs.lang) {
+				zi18n.setLang(remotePrefs.lang);
+			}
+		}
+
+		if (remotePrefs.wallpaper === 'bing' || remotePrefs.wallpaper === 'solid') {
+			var hasLocalWp = false;
+			try { hasLocalWp = !!localStorage.getItem('zora_wallpaper'); } catch (e) {}
+			if (!hasLocalWp) {
+				zrpc.setWallpaperMode(remotePrefs.wallpaper, true);
+			}
+		}
 
 		var pSec = Number(remotePrefs.poll_sec);
 		if (pSec === 1 || pSec === 2 || pSec === 5) {
@@ -463,6 +496,34 @@ return view.extend({
 			poll.add(this._pollFn, 1);
 		}
 
+		if (!this._updateCheckScheduled) {
+			this._updateCheckScheduled = true;
+			setTimeout(function() {
+				if (self.rootEl && !document.body.contains(self.rootEl)) return;
+				safeCall(zrpc.callUpdateCheck('')).then(function(res) {
+					if (!res || !res.current) return;
+					self.updateInfo = res;
+					var fv = document.getElementById('zora-footer-ver');
+					if (fv) fv.textContent = 'Zora v' + res.current;
+					if (window.ZoraShell && window.ZoraShell.syncUpdateBadge) {
+						window.ZoraShell.syncUpdateBadge(res);
+					}
+					if (self.surface === 'dashboard' && self.isWidgetVisible('orb')) {
+						self.updateOrbCard();
+					}
+				});
+			}, 1500);
+		}
+
+		if (!this._wallpaperLoaded) {
+			this._wallpaperLoaded = true;
+			zrpc.safeCall(zrpc.callWallpaperGet()).then(function(res) {
+				if (res && res.ready && res.url) {
+					document.documentElement.style.setProperty('--zora-wallpaper-url', "url('" + res.url + "')");
+				}
+			});
+		}
+
 		return root;
 	},
 
@@ -534,14 +595,14 @@ return view.extend({
 			'<div class="bento-edit-tb-left">' +
 				'<span class="bento-edit-spark">' + SVG_BENTO_GRID + '</span>' +
 				'<div>' +
-					'<div class="bento-edit-tb-title">Bento 编排模式</div>' +
-					'<div class="bento-edit-tb-sub">拖拽卡片互换位置 · 拖动右下角手柄调整列宽与行高 · 移动端同样支持</div>' +
+					'<div class="bento-edit-tb-title">' + esc(T('studio.editing_title')) + '</div>' +
+					'<div class="bento-edit-tb-sub">' + esc(T('studio.editing_sub')) + '</div>' +
 				'</div>' +
 			'</div>' +
 			'<div class="bento-edit-tb-actions">' +
-				'<button type="button" class="btn-tactile" id="zora-bento-add-btn">+ 添加模块</button>' +
-				'<button type="button" class="btn-ghost" id="zora-bento-reset-btn">恢复默认</button>' +
-				'<button type="button" class="btn-tactile is-primary" id="zora-bento-done-btn">完成保存</button>' +
+				'<button type="button" class="btn-tactile" id="zora-bento-add-btn">+ ' + esc(Ltxt('添加模块', 'Add Widget')) + '</button>' +
+				'<button type="button" class="btn-ghost" id="zora-bento-reset-btn">' + esc(T('studio.reset_layout')) + '</button>' +
+				'<button type="button" class="btn-tactile is-primary" id="zora-bento-done-btn">' + esc(T('studio.done_editing')) + '</button>' +
 			'</div>';
 
 		this.editToolbarEl.querySelector('#zora-bento-add-btn').addEventListener('click', function() {
@@ -552,12 +613,12 @@ return view.extend({
 			self.bentoLayout = self.layout;
 			self.rebuildBentoGrid();
 			self.fetchAllDashboardData(true).then(function() { self.updateAllWidgets(); });
-			toast('已恢复默认 12 列平衡布局', 'ok');
+			toast(Ltxt('已恢复默认 12 列平衡布局', 'Default layout restored'), 'ok');
 		});
 		this.editToolbarEl.querySelector('#zora-bento-done-btn').addEventListener('click', function() {
 			zrpc.saveBentoLayout(self.layout);
 			self.setEditMode(false);
-			toast('Bento 布局已保存', 'ok');
+			toast(Ltxt('Bento 布局已保存', 'Bento layout saved'), 'ok');
 		});
 	},
 
@@ -587,7 +648,7 @@ return view.extend({
 		this.cardEls = {};
 
 		var metaMap = {};
-		zrpc.WIDGET_CATALOG.forEach(function(w) { metaMap[w.id] = w; });
+		zrpc.getWidgetCatalog().forEach(function(w) { metaMap[w.id] = w; });
 
 		this.layout.forEach(function(cfg) {
 			if (cfg.visible === false) return;
@@ -616,7 +677,7 @@ return view.extend({
 		var self = this;
 		var strip = E('div', { 'class': 'bento-edit-strip' });
 
-		var gripEl = E('span', { 'class': 'bento-drag-grip', 'title': '拖拽交换卡片顺序', 'aria-hidden': 'true' });
+		var gripEl = E('span', { 'class': 'bento-drag-grip', 'title': Ltxt('拖拽交换卡片顺序', 'Drag to reorder'), 'aria-hidden': 'true' });
 		gripEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>';
 		var left = E('div', { 'class': 'bento-edit-strip-left' }, [
 			gripEl,
@@ -627,7 +688,7 @@ return view.extend({
 			{ w: 4, lbl: '1/3' },
 			{ w: 6, lbl: '1/2' },
 			{ w: 8, lbl: '2/3' },
-			{ w: 12, lbl: '通栏' }
+			{ w: 12, lbl: Ltxt('通栏', 'Full') }
 		].map(function(opt) {
 			return E('button', {
 				'type': 'button',
@@ -655,8 +716,8 @@ return view.extend({
 		var upBtn = E('button', {
 			'type': 'button',
 			'class': 'bento-edit-pill',
-			'title': '上移',
-			'aria-label': '上移',
+			'title': Ltxt('上移', 'Move up'),
+			'aria-label': Ltxt('上移', 'Move up'),
 			'click': function(ev) { ev.stopPropagation(); self.moveWidget(cfg.id, -1); }
 		});
 		upBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
@@ -664,8 +725,8 @@ return view.extend({
 		var dnBtn = E('button', {
 			'type': 'button',
 			'class': 'bento-edit-pill',
-			'title': '下移',
-			'aria-label': '下移',
+			'title': Ltxt('下移', 'Move down'),
+			'aria-label': Ltxt('下移', 'Move down'),
 			'click': function(ev) { ev.stopPropagation(); self.moveWidget(cfg.id, 1); }
 		});
 		dnBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>';
@@ -673,8 +734,8 @@ return view.extend({
 		var rmBtn = E('button', {
 			'type': 'button',
 			'class': 'bento-edit-pill is-remove',
-			'title': '隐藏此模块',
-			'aria-label': '隐藏此模块',
+			'title': Ltxt('隐藏此模块', 'Hide widget'),
+			'aria-label': Ltxt('隐藏此模块', 'Hide widget'),
 			'click': function(ev) { ev.stopPropagation(); self.toggleWidgetVisibility(cfg.id, false); }
 		});
 		rmBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
@@ -693,8 +754,8 @@ return view.extend({
 		var handle = E('button', {
 			'type': 'button',
 			'class': 'bento-resize-handle',
-			'title': '拖拽调整卡片宽度与高度',
-			'aria-label': '拖拽调整尺寸'
+			'title': Ltxt('拖拽调整卡片宽度与高度', 'Drag to resize'),
+			'aria-label': Ltxt('拖拽调整尺寸', 'Resize')
 		});
 		handle.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 9v8H9"/></svg>';
 
@@ -719,7 +780,7 @@ return view.extend({
 
 			var hud = document.createElement('div');
 			hud.className = 'bento-resize-hud mono';
-			hud.textContent = cfg.w + '列 × ' + cfg.h + '行';
+			hud.textContent = Ltxt(cfg.w + '列 × ' + cfg.h + '行', cfg.w + 'c × ' + cfg.h + 'r');
 			card.appendChild(hud);
 			card.classList.add('is-resizing');
 
@@ -756,7 +817,7 @@ return view.extend({
 					curW = nw;
 					curH = nh;
 					self.updateCardSize(cfg.id, nw, nh, false);
-					hud.textContent = nw + '列 × ' + nh + '行';
+					hud.textContent = Ltxt(nw + '列 × ' + nh + '行', nw + 'c × ' + nh + 'r');
 				}
 			};
 
@@ -897,15 +958,16 @@ return view.extend({
 		var old = document.getElementById('zora-widget-drawer');
 		if (old) old.remove();
 		var self = this;
+		var catalog = zrpc.getWidgetCatalog();
 		var host = document.getElementById('zora-overlays-root') || document.body;
-		var drawer = E('aside', { 'class': 'glass-drawer glass-overlay-panel', 'id': 'zora-widget-drawer', 'aria-label': '添加或管理 Bento 模块' }, [
+		var drawer = E('aside', { 'class': 'glass-drawer glass-overlay-panel', 'id': 'zora-widget-drawer', 'aria-label': Ltxt('添加或管理 Bento 模块', 'Manage Bento Widgets') }, [
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:10px;' }, [
 				E('div', { 'style': 'min-width:0;' }, [
-					E('div', { 'style': 'font-size:16px;font-weight:700;' }, 'Bento 模块库 (' + zrpc.WIDGET_CATALOG.length + ' 个原生组件)'),
-					E('div', { 'style': 'font-size:12px;color:var(--ink-muted);' }, '切换卡片显示或隐藏，所有卡片均支持 4/6/8/12 列与 1/2/3 行自适应')
+					E('div', { 'style': 'font-size:16px;font-weight:700;' }, T('studio.widget_library', { count: catalog.length })),
+					E('div', { 'style': 'font-size:12px;color:var(--ink-muted);' }, Ltxt('切换卡片显示或隐藏，所有卡片均支持 4/6/8/12 列与 1/2/3 行自适应', 'Toggle widget visibility; cards adapt across 4/6/8/12 cols and 1/2/3 rows'))
 				]),
-				E('button', { 'type': 'button', 'class': 'btn-ghost', 'id': 'zora-wdg-close', 'click': function() { self.closeWidgetDrawer(true); } }, '关闭')
+				E('button', { 'type': 'button', 'class': 'btn-ghost', 'id': 'zora-wdg-close', 'click': function() { self.closeWidgetDrawer(true); } }, T('common.close'))
 			]),
 			E('div', { 'id': 'zora-wdg-list', 'class': 'switch-list' })
 		]);
@@ -946,20 +1008,20 @@ return view.extend({
 		var caps = this.capabilities || {};
 		box.innerHTML = '';
 
-		zrpc.WIDGET_CATALOG.forEach(function(meta) {
+		zrpc.getWidgetCatalog().forEach(function(meta) {
 			var cfg = self.getWidgetCfg(meta.id) || { w: meta.defW, h: meta.defH, visible: meta.defVisible };
 			var on = cfg.visible !== false;
 			var capOk = true;
 			var capReason = '';
 			if (meta.requiresCap === 'proxy') {
 				capOk = (typeof caps.proxy_active === 'boolean') ? caps.proxy_active : self.isHonkRunning();
-				if (!capOk) capReason = '未检测到 Honk / OpenClash / sing-box';
+				if (!capOk) capReason = Ltxt('未检测到 Honk / OpenClash / sing-box', 'No active proxy (Honk / OpenClash / sing-box)');
 			} else if (meta.requiresCap === 'qosmate') {
 				capOk = (typeof caps.qosmate === 'boolean') ? caps.qosmate : true;
-				if (!capOk) capReason = '未检测到 QoSmate 队列';
+				if (!capOk) capReason = Ltxt('未检测到 QoSmate 队列', 'QoSmate queue not detected');
 			} else if (meta.requiresCap === 'wg_home') {
 				capOk = (typeof caps.wg_home === 'boolean') ? caps.wg_home : true;
-				if (!capOk) capReason = '未检测到 wg-home 服务';
+				if (!capOk) capReason = Ltxt('未检测到 wg-home 服务', 'wg-home service not detected');
 			}
 			var disableEnable = (!capOk && !on);
 
@@ -968,10 +1030,10 @@ return view.extend({
 				E('span', { 'class': 'badge-pill is-accent' }, meta.badge)
 			]);
 			var metaChildren = [
-				E('span', { 'class': 'badge-pill mono' }, cfg.w + '列×' + cfg.h + '行')
+				E('span', { 'class': 'badge-pill mono' }, Ltxt(cfg.w + '列×' + cfg.h + '行', cfg.w + 'c×' + cfg.h + 'r'))
 			];
 			if (!capOk) {
-				metaChildren.push(E('span', { 'class': 'badge-pill is-warn', 'title': capReason }, '服务未启用 · 无法开启'));
+				metaChildren.push(E('span', { 'class': 'badge-pill is-warn', 'title': capReason }, Ltxt('服务未启用 · 无法开启', 'Service inactive')));
 			}
 			var metaLine = E('div', { 'class': 'widget-drawer-meta-line' }, metaChildren);
 
@@ -1012,8 +1074,8 @@ return view.extend({
 				'type': 'button',
 				'class': 'micro-pill zora-icon-pill' + ((this.clientsSearchOpen || this.clientsQuery) ? ' is-live is-active' : ''),
 				'id': 'zora-cl-search-btn',
-				'aria-label': '搜索终端',
-				'title': '搜索终端',
+				'aria-label': Ltxt('搜索终端', 'Search clients'),
+				'title': Ltxt('搜索终端', 'Search clients'),
 				'click': function() {
 					self.clientsSearchOpen = !self.clientsSearchOpen;
 					if (!self.clientsSearchOpen && self.clientsQuery) {
@@ -1037,8 +1099,8 @@ return view.extend({
 				'type': 'button',
 				'class': 'zora-search-clear-btn',
 				'id': 'zora-cl-search-clear',
-				'aria-label': '清除并收起搜索',
-				'title': '清除并收起搜索',
+				'aria-label': Ltxt('清除并收起搜索', 'Clear search'),
+				'title': Ltxt('清除并收起搜索', 'Clear search'),
 				'click': function() {
 					self.clientsQuery = '';
 					self.clientsSearchOpen = false;
@@ -1056,8 +1118,8 @@ return view.extend({
 						E('h2', { 'class': 'card-title' }, meta.title),
 						E('div', { 'class': 'wan-capsule tabular' }, [
 							E('span', { 'class': 'mono wan-iface' }, 'pppoe-wan'),
-							E('span', { 'class': 'wan-metric' }, ['下 ', E('strong', { 'id': 'zora-wan-dn' }, '0 B/s')]),
-							E('span', { 'class': 'wan-metric' }, ['上 ', E('strong', { 'id': 'zora-wan-up' }, '0 B/s')]),
+							E('span', { 'class': 'wan-metric' }, [Ltxt('下 ', 'Dn '), E('strong', { 'id': 'zora-wan-dn' }, '0 B/s')]),
+							E('span', { 'class': 'wan-metric' }, [Ltxt('上 ', 'Up '), E('strong', { 'id': 'zora-wan-up' }, '0 B/s')]),
 							E('span', { 'class': 'mode-chip', 'id': 'zora-wan-mode' }, '4-Way')
 						])
 					]),
@@ -1073,20 +1135,20 @@ return view.extend({
 						E('select', {
 							'class': 'micro-pill zora-sort-select',
 							'id': 'zora-clients-sort',
-							'aria-label': '终端排序方式',
+							'aria-label': Ltxt('终端排序方式', 'Sort clients'),
 							'change': function(ev) {
 								self.clientsSort = ev.target.value || 'total_desc';
 								zrpc.syncRemotePrefs({ sort: self.clientsSort });
 								self.updateClientsWidget();
 							}
 						}, [
-							{ v: 'total_desc',  l: '总量最高' },
-							{ v: 'total_asc',   l: '总量最低' },
-							{ v: 'proxy_desc',  l: '代理最高' },
-							{ v: 'proxy_asc',   l: '代理最低' },
-							{ v: 'direct_desc', l: '直连最高' },
-							{ v: 'direct_asc',  l: '直连最低' },
-							{ v: 'live_desc',   l: '实时最快' }
+							{ v: 'total_desc',  l: Ltxt('总量最高', 'Total ↓') },
+							{ v: 'total_asc',   l: Ltxt('总量最低', 'Total ↑') },
+							{ v: 'proxy_desc',  l: Ltxt('代理最高', 'Proxy ↓') },
+							{ v: 'proxy_asc',   l: Ltxt('代理最低', 'Proxy ↑') },
+							{ v: 'direct_desc', l: Ltxt('直连最高', 'Direct ↓') },
+							{ v: 'direct_asc',  l: Ltxt('直连最低', 'Direct ↑') },
+							{ v: 'live_desc',   l: Ltxt('实时最快', 'Live ↓') }
 						].map(function(opt) {
 							return E('option', {
 								'value': opt.v,
@@ -1104,7 +1166,7 @@ return view.extend({
 								self.updateClientsHeader();
 								self.updateClientsWidget();
 							}
-						}, E('span', { 'id': 'zora-cl-filter-lbl' }, '全部')),
+						}, E('span', { 'id': 'zora-cl-filter-lbl' }, T('common.all'))),
 						E('button', {
 							'type': 'button',
 							'class': 'micro-pill is-live tabular',
@@ -1113,11 +1175,13 @@ return view.extend({
 								self.livePaused = !self.livePaused;
 								self.updateClientsHeader();
 								self.updateOrbCard();
-								toast(self.livePaused ? '已暂停实时采样' : '已恢复 ' + self.pollSec + 's 实时采样');
+								toast(self.livePaused
+									? Ltxt('已暂停实时采样', 'Live sampling paused')
+									: Ltxt('已恢复 ' + self.pollSec + 's 实时采样', 'Resumed ' + self.pollSec + 's live sampling'));
 							}
 						}, [
 							E('span', { 'class': 'status-dot', 'id': 'zora-live-dot' }),
-							E('span', { 'id': 'zora-live-lbl' }, self.pollSec + 's 实时')
+							E('span', { 'id': 'zora-live-lbl' }, self.pollSec + 's ' + T('common.live'))
 						])
 					])
 				]),
@@ -1133,7 +1197,7 @@ return view.extend({
 							'type': 'text',
 							'class': 'zora-bare-input',
 							'id': 'zora-cl-search',
-							'placeholder': '搜索终端名称 / IP / MAC...',
+							'placeholder': Ltxt('搜索终端名称 / IP / MAC...', 'Search name / IP / MAC...'),
 							'autocomplete': 'off',
 							'value': self.clientsQuery || '',
 							'input': function(ev) {
@@ -1191,30 +1255,25 @@ return view.extend({
 					'type': 'text',
 					'class': 'orb-cmd-input',
 					'id': 'zora-orb-input',
-					'placeholder': '命令或设备名/IP (sync, dark, qos, wg)...',
+					'placeholder': Ltxt('命令或设备名/IP (sync, dark, qos, wg)...', 'Command or device/IP (sync, dark, qos, wg)...'),
 					'autocomplete': 'off'
 				}),
-				E('button', { 'type': 'submit', 'class': 'orb-send-btn', 'title': '执行' })
+				E('button', { 'type': 'submit', 'class': 'orb-send-btn', 'title': T('common.run') })
 			]);
 			orbForm.querySelector('.orb-send-btn').innerHTML =
 				'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
 
 			var orbStage = E('div', { 'class': 'zora-orb-stage' }, [
-				E('div', { 'class': 'zora-orb', 'id': 'zora-orb', 'data-orb-state': 'healthy' })
+				E('div', { 'class': 'zora-gw-icon zora-orb', 'id': 'zora-orb', 'data-gw-state': 'healthy', 'data-orb-state': 'healthy' })
 			]);
-			orbStage.querySelector('#zora-orb').innerHTML =
-				'<svg class="zora-orb-svg" viewBox="0 0 100 100" aria-hidden="true">' +
-					'<defs><linearGradient id="orbCrescentV4" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient></defs>' +
-					'<path d="M 22 36 C 24 18, 44 12, 62 17 C 46 19, 32 28, 25 46 Z" fill="url(#orbCrescentV4)"/>' +
-					'<ellipse cx="68" cy="74" rx="14" ry="8" transform="rotate(-24 68 74)" fill="#FFFFFF" opacity="0.24"/>' +
-				'</svg>';
+			orbStage.querySelector('#zora-orb').innerHTML = SVG_GATEWAY_HOST;
 
 			var orbSetBtn = E('button', {
 				'type': 'button',
 				'class': 'orb-action-pill',
 				'click': function() { self.switchSurface('settings', false, 'appearance'); }
 			});
-			orbSetBtn.innerHTML = '<span>进入设置</span>' + SVG_CHEVRON_RIGHT;
+			orbSetBtn.innerHTML = '<span>' + esc(Ltxt('进入设置', 'Settings')) + '</span>' + SVG_CHEVRON_RIGHT;
 
 			var orbCmdChip = E('button', {
 				'type': 'button',
@@ -1228,7 +1287,20 @@ return view.extend({
 				'class': 'orb-mini-chip',
 				'click': function() { self.setEditMode(!self.editMode); }
 			});
-			orbEditChip.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>编排</span>';
+			orbEditChip.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>' + esc(T('nav.layout')) + '</span>';
+
+			var orbUpdPill = E('button', {
+				'type': 'button',
+				'class': 'badge-pill is-ok',
+				'id': 'zora-orb-upd-pill',
+				'hidden': 'hidden',
+				'style': 'cursor:pointer;border:none;',
+				'click': function() {
+					if (window.ZoraShell && window.ZoraShell.openUpdateModal) {
+						window.ZoraShell.openUpdateModal(self.updateInfo);
+					}
+				}
+			});
 
 			var specsEl = E('div', { 'class': 'orb-specs', 'id': 'zora-orb-specs' });
 			specsEl.addEventListener('click', function(ev) {
@@ -1256,8 +1328,10 @@ return view.extend({
 					orbStage,
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
-							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, 'Zora Gateway'),
-							E('span', { 'class': 'badge-pill is-ok', 'id': 'zora-orb-status-pill' }, 'Healthy')
+							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
+							E('span', { 'class': 'badge-pill mono', 'id': 'zora-orb-ver' }, 'v3.1.0'),
+							orbUpdPill,
+							E('span', { 'class': 'badge-pill is-ok', 'id': 'zora-orb-status-pill' }, T('common.healthy'))
 						]),
 						E('div', { 'class': 'orb-hw-line mono tabular', 'id': 'zora-orb-hw-line' }, 'Load -- · Up --')
 					])
@@ -1272,14 +1346,14 @@ return view.extend({
 								'id': 'zora-act-ipv6',
 								'data-orb-act': 'ipv6',
 								'click': function(ev) { self.handleToggleIpv6(ev.currentTarget); }
-							}, [ E('span', { 'class': 'pill-dot' }), E('span', {}, 'IPv6 双栈') ]),
+							}, [ E('span', { 'class': 'pill-dot' }), E('span', {}, Ltxt('IPv6 双栈', 'IPv6')) ]),
 							E('button', {
 								'type': 'button',
 								'class': 'orb-action-pill',
 								'id': 'zora-act-panic',
 								'data-orb-act': 'panic',
 								'click': function(ev) { self.handleTogglePanic(ev.currentTarget); }
-							}, [ E('span', { 'class': 'pill-dot' }), E('span', {}, '陌生隔离') ]),
+							}, [ E('span', { 'class': 'pill-dot' }), E('span', {}, Ltxt('陌生隔离', 'Lockdown')) ]),
 							orbSetBtn
 						]),
 						E('div', { 'class': 'orb-cmd-box' }, [
@@ -1287,10 +1361,10 @@ return view.extend({
 							E('div', { 'class': 'orb-cmd-toolbar' }, [
 								E('div', { 'class': 'orb-mini-btns' }, [
 									orbCmdChip,
-									E('button', { 'type': 'button', 'class': 'orb-mini-chip', 'click': function() { self.handleSync(); } }, '同步内核'),
+									E('button', { 'type': 'button', 'class': 'orb-mini-chip', 'click': function() { self.handleSync(); } }, Ltxt('同步内核', 'Sync')),
 									orbEditChip
 								]),
-								E('span', { 'class': 'orb-live-tag tabular', 'id': 'zora-orb-live-tag' }, self.pollSec + 's · 4-Way')
+								E('span', { 'class': 'orb-live-tag tabular', 'id': 'zora-orb-live-tag' }, self.pollSec + 's ' + T('common.live'))
 							])
 						])
 					])
@@ -1365,8 +1439,8 @@ return view.extend({
 			return E('div', { 'class': 'bento-inner' }, [
 				E('div', { 'class': 'card-head' }, [
 					E('div', { 'class': 'card-head-left' }, [
-						E('h2', { 'class': 'card-title' }, '流量趋势'),
-						E('span', { 'class': 'badge-pill is-accent', 'id': 'zora-tr-gran' }, '按小时')
+						E('h2', { 'class': 'card-title' }, meta.title),
+						E('span', { 'class': 'badge-pill is-accent', 'id': 'zora-tr-gran' }, Ltxt('按小时', 'Hourly'))
 					]),
 					E('div', { 'class': 'card-head-right' }, [
 						E('button', {
@@ -1395,7 +1469,7 @@ return view.extend({
 
 		var makeRoutePill = function(label, fn) {
 			var btn = E('button', { 'type': 'button', 'class': 'micro-pill', 'click': fn });
-			btn.innerHTML = '<span>' + label + '</span>' + SVG_CHEVRON_RIGHT;
+			btn.innerHTML = '<span>' + esc(label) + '</span>' + SVG_CHEVRON_RIGHT;
 			return btn;
 		};
 
@@ -1405,8 +1479,8 @@ return view.extend({
 					E('h2', { 'class': 'card-title' }, meta.title),
 					E('div', { 'class': 'card-head-right' }, [
 						E('div', { 'class': 'seg-control zora-mini-seg' }, [
-							{ k: 'today', l: '今日' },
-							{ k: 'week', l: '近7天' }
+							{ k: 'today', l: T('range.today') },
+							{ k: 'week', l: T('range.7d') }
 						].map(function(o) {
 							return E('button', {
 								'type': 'button',
@@ -1428,7 +1502,7 @@ return view.extend({
 								}
 							}, o.l);
 						})),
-						makeRoutePill('QoS 设置', function() { self.switchSurface('settings', false, 'qos'); })
+						makeRoutePill(Ltxt('QoS 设置', 'QoS'), function() { self.switchSurface('settings', false, 'qos'); })
 					])
 				]),
 				E('div', { 'class': 'bento-body', 'id': 'zora-apps-body' })
@@ -1440,13 +1514,13 @@ return view.extend({
 				E('div', { 'class': 'card-head' }, [
 					E('div', { 'class': 'card-head-left' }, [
 						E('h2', { 'class': 'card-title' }, meta.title),
-						E('span', { 'class': 'badge-pill is-warn', 'id': 'zora-ev-pending-badge', 'hidden': 'hidden' }, '0 待审')
+						E('span', { 'class': 'badge-pill is-warn', 'id': 'zora-ev-pending-badge', 'hidden': 'hidden' }, '0 ' + Ltxt('待审', 'Pending'))
 					]),
 					E('div', { 'class': 'card-head-right' }, [
 						E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-ev-tabs' }, [
-							{ k: 'audit',   l: '拦截审计' },
-							{ k: 'pending', l: '待审终端' },
-							{ k: 'attacks', l: '攻击画像' }
+							{ k: 'audit',   l: Ltxt('拦截审计', 'Audit') },
+							{ k: 'pending', l: Ltxt('待审终端', 'Pending') },
+							{ k: 'attacks', l: Ltxt('攻击画像', 'Sources') }
 						].map(function(o) {
 							return E('button', {
 								'type': 'button',
@@ -1459,7 +1533,7 @@ return view.extend({
 								}
 							}, o.l);
 						})),
-						makeRoutePill('设置', function() { self.switchSurface('settings', false, 'guard'); })
+						makeRoutePill(T('nav.settings'), function() { self.switchSurface('settings', false, 'guard'); })
 					])
 				]),
 				E('div', { 'class': 'bento-body', 'id': 'zora-events-stack' })
@@ -1470,7 +1544,7 @@ return view.extend({
 			return E('div', { 'class': 'bento-inner' }, [
 				E('div', { 'class': 'card-head' }, [
 					E('h2', { 'class': 'card-title' }, meta.title),
-					makeRoutePill('QoS 设置', function() { self.switchSurface('settings', false, 'qos'); })
+					makeRoutePill(Ltxt('QoS 设置', 'QoS'), function() { self.switchSurface('settings', false, 'qos'); })
 				]),
 				E('div', { 'class': 'bento-body', 'id': 'zora-qos-widget-body' })
 			]);
@@ -1554,17 +1628,17 @@ return view.extend({
 
 	fmtCustomBound: function(s) {
 		var m = String(s || '').match(/^\d{4}-(\d{2}-\d{2})\s+(\d{2})/);
-		if (m) return m[1] + ' ' + m[2] + '时';
+		if (m) return m[1] + ' ' + m[2] + Ltxt('时', ':00');
 		return s || '--';
 	},
 
 	getRangeLabel: function() {
 		var r = this.trafficRange || 'today';
-		if (r === 'yesterday') return '昨天';
-		if (r === 'this_week') return '本周';
-		if (r === 'this_month') return '本月';
+		if (r === 'yesterday') return T('range.yesterday');
+		if (r === 'this_week') return T('range.week');
+		if (r === 'this_month') return T('range.month');
 		if (r === 'custom') return this.fmtCustomBound(this.customStart) + ' ~ ' + this.fmtCustomBound(this.customEnd);
-		return '今天';
+		return T('range.today');
 	},
 
 	getRangePillText: function() {
@@ -1573,28 +1647,28 @@ return view.extend({
 
 	getRangeTotalPrefix: function() {
 		var r = this.trafficRange || 'today';
-		if (r === 'yesterday') return '昨日总计';
-		if (r === 'this_week') return '本周总计';
-		if (r === 'this_month') return '本月总计';
-		if (r === 'custom') return '自定义总计';
-		return '今日总计';
+		if (r === 'yesterday') return Ltxt('昨日总计', 'Yesterday Total');
+		if (r === 'this_week') return Ltxt('本周总计', 'Week Total');
+		if (r === 'this_month') return Ltxt('本月总计', 'Month Total');
+		if (r === 'custom') return Ltxt('自定义总计', 'Range Total');
+		return Ltxt('今日总计', 'Today Total');
 	},
 
 	formatTrendXLabel: function(rawLabel) {
 		var lb = String(rawLabel || '').trim();
 		var hm = lb.match(/^(\d{2})-(\d{2})\s+(\d{2})$/);
-		if (hm) return hm[1] + '/' + hm[2] + ' ' + hm[3] + '时';
+		if (hm) return hm[1] + '/' + hm[2] + ' ' + hm[3] + (isEn() ? ':00' : '时');
 		if (/^\d{2}-\d{2}$/.test(lb)) return lb.replace('-', '/');
-		if (/^\d{2}$/.test(lb)) return lb + '时';
+		if (/^\d{2}$/.test(lb)) return lb + (isEn() ? ':00' : '时');
 		return lb;
 	},
 
 	formatTrendDetailTitle: function(rawLabel) {
 		var lb = String(rawLabel || '').trim();
 		var hm = lb.match(/^(\d{2})-(\d{2})\s+(\d{2})$/);
-		if (hm) return Number(hm[1]) + '月' + Number(hm[2]) + '日 ' + hm[3] + ':00';
+		if (hm) return isEn() ? (hm[1] + '/' + hm[2] + ' ' + hm[3] + ':00') : (Number(hm[1]) + '月' + Number(hm[2]) + '日 ' + hm[3] + ':00');
 		var dm = lb.match(/^(\d{2})-(\d{2})$/);
-		if (dm) return Number(dm[1]) + '月' + Number(dm[2]) + '日';
+		if (dm) return isEn() ? (dm[1] + '/' + dm[2]) : (Number(dm[1]) + '月' + Number(dm[2]) + '日');
 		var hr = lb.match(/^(\d{2})$/);
 		if (hr) {
 			var h0 = Number(hr[1]);
@@ -1655,12 +1729,17 @@ return view.extend({
 		var lblEl = this.byId('zora-live-lbl');
 		var liveBtn = this.byId('zora-live-toggle');
 		if (dotEl) dotEl.classList.toggle('is-paused', this.livePaused);
-		if (lblEl) lblEl.textContent = this.livePaused ? '已暂停' : (this.pollSec + 's 实时');
+		if (lblEl) lblEl.textContent = this.livePaused ? T('common.paused') : (this.pollSec + 's ' + T('common.live'));
 		if (liveBtn) liveBtn.classList.toggle('is-live', !this.livePaused);
 
 		var fltLbl = this.byId('zora-cl-filter-lbl');
-		var map = { all: '全部', proxy: '代理', direct: '直连', limits: '限速/封禁' };
-		if (fltLbl) fltLbl.textContent = map[this.clientsFilter] || '全部';
+		var map = {
+			all: T('common.all'),
+			proxy: T('common.proxy'),
+			direct: T('common.direct'),
+			limits: T('common.limited')
+		};
+		if (fltLbl) fltLbl.textContent = map[this.clientsFilter] || T('common.all');
 
 		var sBtn = this.byId('zora-cl-search-btn');
 		if (sBtn) {
@@ -1706,8 +1785,8 @@ return view.extend({
 			var pPD = sumAll > 0 ? (pd * 100 / sumAll) : 0;
 			var pPU = sumAll > 0 ? (pu * 100 / sumAll) : 0;
 
-			var wanDirectLive = '直连速率 下' + fmtRate(s.direct_dn_bps || 0) + ' 上' + fmtRate(s.direct_up_bps || 0);
-			var wanProxyLive = honkOn ? (' · 代理速率 下' + fmtRate(s.proxy_dn_bps || 0) + ' 上' + fmtRate(s.proxy_up_bps || 0)) : '';
+			var wanDirectLive = Ltxt('直连速率 下', 'Direct Dn ') + fmtRate(s.direct_dn_bps || 0) + Ltxt(' 上', ' Up ') + fmtRate(s.direct_up_bps || 0);
+			var wanProxyLive = honkOn ? (Ltxt(' · 代理速率 下', ' · Proxy Dn ') + fmtRate(s.proxy_dn_bps || 0) + Ltxt(' 上', ' Up ') + fmtRate(s.proxy_up_bps || 0)) : '';
 
 			splitEl.innerHTML =
 				'<div class="split-metrics tabular">' +
@@ -1722,11 +1801,11 @@ return view.extend({
 				'</div>' +
 				'<div class="split-metrics tabular">' +
 					'<div class="split-metric-group">' +
-						'<span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-down)"></span>直连 下' + fmtBytes(dd) + '</span>' +
-						'<span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-up)"></span>上' + fmtBytes(du) + '</span>' +
+						'<span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-down)"></span>' + Ltxt('直连 下', 'Direct Dn ') + fmtBytes(dd) + '</span>' +
+						'<span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-up)"></span>' + Ltxt('上', 'Up ') + fmtBytes(du) + '</span>' +
 						(honkOn
-							? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-down)"></span>代理 下' + fmtBytes(pd) + '</span>' +
-							  '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-up)"></span>上' + fmtBytes(pu) + '</span>'
+							? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-down)"></span>' + Ltxt('代理 下', 'Proxy Dn ') + fmtBytes(pd) + '</span>' +
+							  '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-up)"></span>' + Ltxt('上', 'Up ') + fmtBytes(pu) + '</span>'
 							: '') +
 					'</div>' +
 				'</div>';
@@ -1857,7 +1936,9 @@ return view.extend({
 
 		var shown = filtered.slice(0, cfg.h >= 3 ? 60 : 18);
 		if (!shown.length) {
-			listEl.innerHTML = '<div class="clients-empty">' + (q || self.clientsFilter !== 'all' ? '当前筛选条件下暂无匹配终端' : '暂无活跃终端数据（等待采样或设备上线）') + '</div>';
+			listEl.innerHTML = '<div class="clients-empty">' + (q || self.clientsFilter !== 'all'
+				? Ltxt('当前筛选条件下暂无匹配终端', 'No matching clients for current filter')
+				: Ltxt('暂无活跃终端数据（等待采样或设备上线）', 'No active client telemetry yet')) + '</div>';
 			return;
 		}
 
@@ -1893,23 +1974,23 @@ return view.extend({
 			var hasRule = !!(r && r.enabled !== false && ((r.down_mbps || 0) > 0 || (r.up_mbps || 0) > 0 || (r.ct_limit || 0) > 0));
 			var statusPill = '';
 			if (d.blocked) {
-				statusPill = '<span class="flow-status-pill is-blocked"><span class="pill-mini-dot"></span>已断网</span>';
+				statusPill = '<span class="flow-status-pill is-blocked"><span class="pill-mini-dot"></span>' + Ltxt('已断网', 'Blocked') + '</span>';
 			} else if (hasRule) {
-				var limTxt = (r.down_mbps || 0) > 0 ? ('下' + r.down_mbps + 'M') : ((r.up_mbps || 0) > 0 ? ('上' + r.up_mbps + 'M') : ('CT ' + r.ct_limit));
-				statusPill = '<button type="button" class="flow-status-pill is-limit-glass" data-limit-ip="' + esc(d.ip) + '" data-limit-mac="' + esc(d.mac) + '"><span class="pill-mini-dot"></span>限速 ' + esc(limTxt) + '</button>';
+				var limTxt = (r.down_mbps || 0) > 0 ? (Ltxt('下', 'Dn ') + r.down_mbps + 'M') : ((r.up_mbps || 0) > 0 ? (Ltxt('上', 'Up ') + r.up_mbps + 'M') : ('CT ' + r.ct_limit));
+				statusPill = '<button type="button" class="flow-status-pill is-limit-glass" data-limit-ip="' + esc(d.ip) + '" data-limit-mac="' + esc(d.mac) + '"><span class="pill-mini-dot"></span>' + Ltxt('限速 ', 'Limit ') + esc(limTxt) + '</button>';
 			} else if (d.is_new) {
-				statusPill = '<span class="flow-status-pill is-new"><span class="pill-mini-dot"></span>待准入</span>';
+				statusPill = '<span class="flow-status-pill is-new"><span class="pill-mini-dot"></span>' + Ltxt('待准入', 'Pending') + '</span>';
 			} else if (honkOn && proxy > 0) {
-				statusPill = '<span class="flow-status-pill is-proxy"><span class="pill-mini-dot"></span>代理 ' + proxyShare + '%</span>';
+				statusPill = '<span class="flow-status-pill is-proxy"><span class="pill-mini-dot"></span>' + Ltxt('代理 ', 'Proxy ') + proxyShare + '%</span>';
 			} else {
-				statusPill = '<span class="flow-status-pill"><span class="pill-mini-dot"></span>纯直连</span>';
+				statusPill = '<span class="flow-status-pill"><span class="pill-mini-dot"></span>' + Ltxt('纯直连', 'Direct') + '</span>';
 			}
 
 			var rateHtml = liveBps > 0
-				? ('下 ' + fmtRate(d.dn_bps) + ' · 上 ' + fmtRate(d.up_bps))
-				: '<span class="is-idle">空闲 · 0 B/s</span>';
+				? (Ltxt('下 ', 'Dn ') + fmtRate(d.dn_bps) + Ltxt(' · 上 ', ' · Up ') + fmtRate(d.up_bps))
+				: '<span class="is-idle">' + Ltxt('空闲 · 0 B/s', 'Idle · 0 B/s') + '</span>';
 			var rateTip = (honkOn && liveBps > 0 && (directLive > 0 || proxyLive > 0))
-				? ('直连 ' + fmtRate(directLive) + ' · 代理 ' + fmtRate(proxyLive))
+				? (T('common.direct') + ' ' + fmtRate(directLive) + ' · ' + T('common.proxy') + ' ' + fmtRate(proxyLive))
 				: '';
 
 			var dispName = zrpc.stripEmoji(d.name) || d.ip || d.mac;
@@ -1939,9 +2020,9 @@ return view.extend({
 						statusPill +
 					'</div>' +
 					'<div class="client-breakdown tabular">' +
-						'<span class="cbd-item"><span class="cbd-dot is-direct"></span>直连 <strong>' + fmtBytes(d.direct) + '</strong><span class="cbd-io">下' + fmtBytes(d.direct_dn) + ' · 上' + fmtBytes(d.direct_up) + '</span></span>' +
+						'<span class="cbd-item"><span class="cbd-dot is-direct"></span>' + T('common.direct') + ' <strong>' + fmtBytes(d.direct) + '</strong><span class="cbd-io">' + Ltxt('下', 'Dn ') + fmtBytes(d.direct_dn) + Ltxt(' · 上', ' · Up ') + fmtBytes(d.direct_up) + '</span></span>' +
 						(honkOn
-							? '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>代理 <strong>' + fmtBytes(proxy) + '</strong><span class="cbd-io">下' + fmtBytes(d.proxy_dn) + ' · 上' + fmtBytes(d.proxy_up) + '</span></span>'
+							? '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + ' <strong>' + fmtBytes(proxy) + '</strong><span class="cbd-io">' + Ltxt('下', 'Dn ') + fmtBytes(d.proxy_dn) + Ltxt(' · 上', ' · Up ') + fmtBytes(d.proxy_up) + '</span></span>'
 							: '') +
 					'</div>' +
 				'</div>' +
@@ -1965,6 +2046,8 @@ return view.extend({
 
 		var orb = this.byId('zora-orb');
 		var title = this.byId('zora-orb-title');
+		var verEl = this.byId('zora-orb-ver');
+		var updPill = this.byId('zora-orb-upd-pill');
 		var statusPill = this.byId('zora-orb-status-pill');
 		var hwLine = this.byId('zora-orb-hw-line');
 		var specsEl = this.byId('zora-orb-specs');
@@ -1974,17 +2057,35 @@ return view.extend({
 
 		var mismatch = (d.health_ok === false);
 		var panicOn = !!d.panic_on;
-		if (orb) orb.setAttribute('data-orb-state', (mismatch || panicOn) ? 'mismatch' : 'healthy');
-		if (title) title.textContent = 'Zora Gateway';
+		var gwState = (mismatch || panicOn) ? 'mismatch' : 'healthy';
+		if (orb) {
+			orb.setAttribute('data-gw-state', gwState);
+			orb.setAttribute('data-orb-state', gwState);
+		}
+		var orbMeta = zrpc.getWidgetMeta('orb');
+		if (title) title.textContent = (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway');
+
+		var curVer = (this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.1.0';
+		if (verEl) verEl.textContent = 'v' + curVer;
+		if (updPill) {
+			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
+				updPill.hidden = false;
+				updPill.textContent = '↑ v' + this.updateInfo.latest;
+				updPill.title = T('update.available') + ': v' + this.updateInfo.latest;
+			} else {
+				updPill.hidden = true;
+			}
+		}
+
 		if (statusPill) {
 			if (panicOn) {
-				statusPill.textContent = '隔离中';
+				statusPill.textContent = T('common.lockdown');
 				statusPill.className = 'badge-pill is-danger';
 			} else if (mismatch) {
-				statusPill.textContent = '漂移';
+				statusPill.textContent = T('common.drift');
 				statusPill.className = 'badge-pill is-warn';
 			} else {
-				statusPill.textContent = 'Healthy';
+				statusPill.textContent = T('common.healthy');
 				statusPill.className = 'badge-pill is-ok';
 			}
 		}
@@ -2025,7 +2126,7 @@ return view.extend({
 			var onlineDev = d.devices_online != null ? Number(d.devices_online) : null;
 			var totalDev = d.devices_total != null ? Number(d.devices_total) : null;
 			var oomCnt = Number(sysm.oom_count) || 0;
-			var devTxt = (onlineDev != null && totalDev != null) ? ('终端 ' + onlineDev + '/' + totalDev) : '终端 --';
+			var devTxt = (onlineDev != null && totalDev != null) ? (Ltxt('终端 ', 'Clients ') + onlineDev + '/' + totalDev) : Ltxt('终端 --', 'Clients --');
 			var upSub = oomCnt > 0 ? ('OOM ' + oomCnt + ' · ' + devTxt) : devTxt;
 			var devPct = (onlineDev != null && totalDev > 0) ? Math.min(100, Math.round((onlineDev / totalDev) * 100)) : 0;
 
@@ -2060,8 +2161,8 @@ return view.extend({
 				var ok = isKnown && !!item.ok;
 				var cls = !isKnown ? 'is-idle' : (ok ? 'is-ok' : 'is-down');
 				var tip = isKnown ? ((item.label || def.lbl) + ': ' + (item.detail || (ok ? 'running' : 'stopped'))) : (def.lbl + ': --');
-				return '<button type="button" class="orb-svc-chip ' + cls + '" data-cap-sec="' + def.sec + '" title="' + esc(tip + ' · 点击进入设置') + '"><i class="orb-svc-dot" aria-hidden="true"></i>' + def.lbl + '</button>';
-			}).join('') + '<button type="button" class="orb-svc-chip orb-svc-all" data-orb-svc-all="1" title="查看全部运行服务探针">···</button>';
+				return '<button type="button" class="orb-svc-chip ' + cls + '" data-cap-sec="' + def.sec + '" title="' + esc(tip + Ltxt(' · 点击进入设置', ' · Open Settings')) + '"><i class="orb-svc-dot" aria-hidden="true"></i>' + def.lbl + '</button>';
+			}).join('') + '<button type="button" class="orb-svc-chip orb-svc-all" data-orb-svc-all="1" title="' + esc(Ltxt('查看全部运行服务探针', 'View all services')) + '">···</button>';
 
 			specsEl.innerHTML =
 				'<div class="orb-metric-grid tabular">' +
@@ -2071,17 +2172,17 @@ return view.extend({
 						'<div class="orb-mini-bar"><span class="orb-mini-fill ' + cpuTone + '" style="width:' + cpuPct.toFixed(1) + '%"></span></div>' +
 					'</div>' +
 					'<div class="orb-metric-cell">' +
-						'<div class="orb-metric-top"><span class="orb-metric-k">内存</span><span class="orb-metric-v">' + esc(ramVal) + '</span></div>' +
+						'<div class="orb-metric-top"><span class="orb-metric-k">' + esc(Ltxt('内存', 'Memory')) + '</span><span class="orb-metric-v">' + esc(ramVal) + '</span></div>' +
 						'<div class="orb-metric-sub">' + esc(ramSub) + '</div>' +
 						'<div class="orb-mini-bar"><span class="orb-mini-fill ' + ramTone + '" style="width:' + ramPct.toFixed(1) + '%"></span></div>' +
 					'</div>' +
 					'<div class="orb-metric-cell">' +
-						'<div class="orb-metric-top"><span class="orb-metric-k">连接 / 存储</span><span class="orb-metric-v">' + esc(ctVal) + '</span></div>' +
+						'<div class="orb-metric-top"><span class="orb-metric-k">' + esc(Ltxt('连接 / 存储', 'Conn / Disk')) + '</span><span class="orb-metric-v">' + esc(ctVal) + '</span></div>' +
 						'<div class="orb-metric-sub">' + esc(ctSub) + '</div>' +
 						'<div class="orb-mini-bar"><span class="orb-mini-fill ' + ctTone + '" style="width:' + ctPct.toFixed(1) + '%"></span></div>' +
 					'</div>' +
 					'<div class="orb-metric-cell">' +
-						'<div class="orb-metric-top"><span class="orb-metric-k">运行时长</span><span class="orb-metric-v">' + esc(upVal) + '</span></div>' +
+						'<div class="orb-metric-top"><span class="orb-metric-k">' + esc(Ltxt('运行时长', 'Uptime')) + '</span><span class="orb-metric-v">' + esc(upVal) + '</span></div>' +
 						'<div class="orb-metric-sub' + (oomCnt > 0 ? ' is-warn' : '') + '">' + esc(upSub) + '</div>' +
 						'<div class="orb-mini-bar"><span class="orb-mini-fill is-ok" style="width:' + devPct + '%"></span></div>' +
 					'</div>' +
@@ -2091,8 +2192,8 @@ return view.extend({
 						'<span class="orb-net-k"><i class="orb-dot is-wan' + (wanUp ? '' : ' is-down') + '" aria-hidden="true"></i>WAN · ' + esc(wanDev) + '</span>' +
 						'<span class="orb-net-v tabular">' +
 							(wanIp
-								? ('<button type="button" class="orb-net-copy mono" id="zora-orb-wan-copy" data-copy-ip="' + esc(wanIp) + '" title="点击复制 WAN IP: ' + esc(wanIp) + '">' + esc(wanIp) + '</button>')
-								: '<span class="orb-net-empty">未分配</span>') +
+								? ('<button type="button" class="orb-net-copy mono" id="zora-orb-wan-copy" data-copy-ip="' + esc(wanIp) + '" title="' + esc(Ltxt('点击复制 WAN IP: ', 'Copy WAN IP: ') + wanIp) + '">' + esc(wanIp) + '</button>')
+								: '<span class="orb-net-empty">' + esc(Ltxt('未分配', 'Unassigned')) + '</span>') +
 							(wanMeta ? ('<span class="orb-net-meta" title="' + esc(wanMeta) + '">' + esc(wanMeta) + '</span>') : '') +
 						'</span>' +
 					'</div>' +
@@ -2103,7 +2204,7 @@ return view.extend({
 				'</div>';
 		}
 
-		if (liveTag) liveTag.textContent = (this.livePaused ? 'Paused' : (this.pollSec + 's')) + ' · ' + (this.isHonkRunning() ? '4-Way' : '2-Way');
+		if (liveTag) liveTag.textContent = this.livePaused ? T('common.paused') : (this.pollSec + 's ' + T('common.live'));
 		if (ipv6Btn) ipv6Btn.classList.toggle('is-on', !!d.ipv6_on);
 		if (panicBtn) panicBtn.classList.toggle('is-on', panicOn);
 	},
@@ -2111,17 +2212,17 @@ return view.extend({
 	buildTrendDetailHtml: function(item, isDirectOnly) {
 		return '<span class="ztd-time">' + esc(this.formatTrendDetailTitle(item.pt.label)) + '</span>' +
 			'<span class="ztd-sep">·</span>' +
-			'<span class="ztd-total">总计 <strong>' + fmtBytes(item.tot) + '</strong></span>' +
-			'<span class="ztd-seg"><span class="cbd-dot is-direct"></span>直连 下' + fmtBytes(item.dd) + ' 上' + fmtBytes(item.du) + '</span>' +
-			(!isDirectOnly ? ('<span class="ztd-seg"><span class="cbd-dot is-proxy"></span>代理 下' + fmtBytes(item.pd) + ' 上' + fmtBytes(item.pu) + '</span>') : '') +
-			'<span class="ztd-drill-link">设备明细 ' + SVG_CHEVRON_RIGHT + '</span>';
+			'<span class="ztd-total">' + T('common.total') + ' <strong>' + fmtBytes(item.tot) + '</strong></span>' +
+			'<span class="ztd-seg"><span class="cbd-dot is-direct"></span>' + Ltxt('直连 下', 'Direct Dn ') + fmtBytes(item.dd) + Ltxt(' 上', ' Up ') + fmtBytes(item.du) + '</span>' +
+			(!isDirectOnly ? ('<span class="ztd-seg"><span class="cbd-dot is-proxy"></span>' + Ltxt('代理 下', 'Proxy Dn ') + fmtBytes(item.pd) + Ltxt(' 上', ' Up ') + fmtBytes(item.pu) + '</span>') : '') +
+			'<span class="ztd-drill-link">' + Ltxt('设备明细 ', 'By Client ') + SVG_CHEVRON_RIGHT + '</span>';
 	},
 
 	updateTrendHeader: function() {
 		var rngBtn = this.byId('zora-tr-range-btn');
 		if (rngBtn) rngBtn.textContent = this.getRangePillText();
 		var mBtn = this.byId('zora-tr-mode-btn');
-		if (mBtn) mBtn.textContent = this.trendMode === 'direct' ? '仅直连' : '4-Way';
+		if (mBtn) mBtn.textContent = this.trendMode === 'direct' ? Ltxt('仅直连', 'Direct') : '4-Way';
 	},
 
 	updateTrendCard: function(isFastTick) {
@@ -2152,12 +2253,12 @@ return view.extend({
 		});
 		var isHourly = series.length ? hasHourly : (this.trafficRange === 'today' || this.trafficRange === 'yesterday');
 		var granEl = this.byId('zora-tr-gran');
-		if (granEl) granEl.textContent = isHourly ? '按小时' : '按天';
+		if (granEl) granEl.textContent = isHourly ? Ltxt('按小时', 'Hourly') : Ltxt('按天', 'Daily');
 
 		if (!series.length) {
 			this._trendState = null;
 			this.trendSelectedIdx = null;
-			box.innerHTML = '<div class="clients-empty">暂无当前时间段趋势采样数据</div>';
+			box.innerHTML = '<div class="clients-empty">' + Ltxt('暂无当前时间段趋势采样数据', 'No trend samples for selected range') + '</div>';
 			return;
 		}
 
@@ -2203,23 +2304,23 @@ return view.extend({
 		var kpiHtml =
 			'<div class="zora-trend-kpis tabular">' +
 				'<div class="zora-trend-kpi">' +
-					'<span class="zora-kpi-lbl">' + esc(this.getRangeLabel()) + '总流量</span>' +
+					'<span class="zora-kpi-lbl">' + esc(this.getRangeLabel()) + Ltxt('总流量', ' Total') + '</span>' +
 					'<span class="zora-kpi-val">' + fmtBytes(sTotal) + '</span>' +
 				'</div>' +
 				'<div class="zora-trend-kpi">' +
-					'<span class="zora-kpi-lbl"><span class="cbd-dot is-direct"></span>直连</span>' +
+					'<span class="zora-kpi-lbl"><span class="cbd-dot is-direct"></span>' + T('common.direct') + '</span>' +
 					'<span class="zora-kpi-val">' + fmtBytes(sDirect) + '</span>' +
-					'<span class="zora-kpi-sub">下' + fmtBytes(sDD) + ' · 上' + fmtBytes(sDU) + '</span>' +
+					'<span class="zora-kpi-sub">' + Ltxt('下', 'Dn ') + fmtBytes(sDD) + Ltxt(' · 上', ' · Up ') + fmtBytes(sDU) + '</span>' +
 				'</div>' +
 				(!isDirectOnly ? (
 					'<div class="zora-trend-kpi">' +
-						'<span class="zora-kpi-lbl"><span class="cbd-dot is-proxy"></span>代理</span>' +
+						'<span class="zora-kpi-lbl"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + '</span>' +
 						'<span class="zora-kpi-val">' + fmtBytes(sProxy) + '</span>' +
-						'<span class="zora-kpi-sub">下' + fmtBytes(sPD) + ' · 上' + fmtBytes(sPU) + '</span>' +
+						'<span class="zora-kpi-sub">' + Ltxt('下', 'Dn ') + fmtBytes(sPD) + Ltxt(' · 上', ' · Up ') + fmtBytes(sPU) + '</span>' +
 					'</div>'
 				) : '') +
 				'<div class="zora-trend-kpi">' +
-					'<span class="zora-kpi-lbl">峰值时段</span>' +
+					'<span class="zora-kpi-lbl">' + Ltxt('峰值时段', 'Peak Bucket') + '</span>' +
 					'<span class="zora-kpi-val">' + (rawMax > 0 ? (esc(peakLabel) + ' · ' + fmtBytes(rawMax)) : '0 B') + '</span>' +
 				'</div>' +
 			'</div>';
@@ -2238,7 +2339,7 @@ return view.extend({
 				if (item.du > 0) segsHtml += '<span class="zora-bar-seg is-du" style="height:' + (item.du * 100 / item.tot).toFixed(2) + '%"></span>';
 				if (item.dd > 0) segsHtml += '<span class="zora-bar-seg is-dd" style="height:' + (item.dd * 100 / item.tot).toFixed(2) + '%"></span>';
 			}
-			var aria = self.formatTrendDetailTitle(item.pt.label) + ' 总计 ' + fmtBytes(item.tot) + ' 直连 下' + fmtBytes(item.dd) + ' 上' + fmtBytes(item.du) + (isDirectOnly ? '' : (' 代理 下' + fmtBytes(item.pd) + ' 上' + fmtBytes(item.pu)));
+			var aria = self.formatTrendDetailTitle(item.pt.label) + ' ' + T('common.total') + ' ' + fmtBytes(item.tot) + ' ' + T('common.direct') + ' ' + Ltxt('下', 'Dn ') + fmtBytes(item.dd) + ' ' + Ltxt('上', 'Up ') + fmtBytes(item.du) + (isDirectOnly ? '' : (' ' + T('common.proxy') + ' ' + Ltxt('下', 'Dn ') + fmtBytes(item.pd) + ' ' + Ltxt('上', 'Up ') + fmtBytes(item.pu)));
 			return '<div class="zora-trend-col' + (idx === activeIdx ? ' is-active' : '') + '" data-trend-idx="' + idx + '" tabindex="0" role="button" aria-label="' + esc(aria) + '">' +
 				(showTopVal ? '<span class="zora-bar-top-val tabular" style="--bar-h:' + pct.toFixed(2) + '%">' + fmtBytes(item.tot) + '</span>' : '') +
 				(pct > 0 ? '<div class="zora-bar-stack" style="height:' + pct.toFixed(2) + '%">' + segsHtml + '</div>' : '') +
@@ -2298,32 +2399,38 @@ return view.extend({
 		if (!box) return;
 		var apps = (this.appStats && Array.isArray(this.appStats.apps)) ? this.appStats.apps : [];
 		if (!apps.length) {
-			box.innerHTML = '<div class="clients-empty">暂无已识别的应用流量（仅统计可信特征匹配）</div>';
+			box.innerHTML = '<div class="clients-empty">' + Ltxt('暂无已识别的应用流量（仅统计可信特征匹配）', 'No recognized app traffic yet') + '</div>';
 			return;
 		}
 		var dscpByApp = {};
 		(this.qosRules || []).forEach(function(r) {
 			if (r.app) dscpByApp[r.app] = r.action === 'block' ? 'BLOCK' : String(r.dscp || 'cs0').toUpperCase();
 		});
+		var proxySet = {};
+		((this.appStats && Array.isArray(this.appStats.proxy)) ? this.appStats.proxy : []).forEach(function(p) {
+			if (p && p.name && (p.bytes || 0) > 0) proxySet[p.name] = true;
+		});
 
 		var top = apps.slice(0, 20);
 		var maxBytes = Math.max(1, top[0].bytes || 1);
+		var palette = zrpc.AVATAR_PALETTE;
 
-		box.innerHTML = '<div class="zora-app-list">' + top.map(function(a) {
+		box.innerHTML = '<div class="zora-app-list">' + top.map(function(a, idx) {
 			var dispName = zrpc.stripEmoji(a.name) || a.name;
-			var hue = zrpc.appHue(dispName);
+			var badgeBg = palette[idx % palette.length];
+			var barColor = proxySet[a.name] ? 'var(--proxy-down)' : 'var(--accent)';
 			var pct = Math.max(4, Math.round((a.bytes || 0) * 100 / maxBytes));
 			var letter = esc((dispName || '?').slice(0, 1).toUpperCase());
 			var dscpTag = dscpByApp[a.name] || '';
 			return '<div class="zora-app-row">' +
-				'<span class="zora-app-badge" style="background:linear-gradient(135deg,hsl(' + hue + ',78%,58%),hsl(' + ((hue + 22) % 360) + ',76%,44%))">' + letter + '</span>' +
+				'<span class="zora-app-badge" style="background:' + badgeBg + '">' + letter + '</span>' +
 				'<div class="zora-app-mid">' +
 					'<div class="zora-app-top">' +
 						'<span class="zora-app-name">' + esc(dispName) + '</span>' +
 						(dscpTag ? '<span class="badge-pill is-accent mono">' + esc(dscpTag) + '</span>' : '') +
 						'<span class="zora-app-bytes mono tabular">' + fmtBytes(a.bytes || 0) + '</span>' +
 					'</div>' +
-					'<div class="zora-app-track"><div class="zora-app-fill" style="width:' + pct + '%;background:linear-gradient(90deg,hsl(' + hue + ',82%,56%),var(--accent))"></div></div>' +
+					'<div class="zora-app-track"><div class="zora-app-fill" style="width:' + pct + '%;background:' + barColor + '"></div></div>' +
 				'</div>' +
 			'</div>';
 		}).join('') + '</div>';
@@ -2354,7 +2461,7 @@ return view.extend({
 			if (pending.length > 0) {
 				pendBadge.hidden = false;
 				pendBadge.className = 'badge-pill is-warn tabular';
-				pendBadge.textContent = pending.length + ' 待审';
+				pendBadge.textContent = pending.length + ' ' + Ltxt('待审', 'Pending');
 			} else {
 				pendBadge.hidden = true;
 			}
@@ -2370,7 +2477,7 @@ return view.extend({
 				var k = b.getAttribute('data-ev-tab');
 				b.classList.toggle('is-active', k === activeTab);
 				if (k === 'pending') {
-					b.textContent = pending.length > 0 ? ('待审终端 (' + pending.length + ')') : '待审终端';
+					b.textContent = pending.length > 0 ? (Ltxt('待审终端', 'Pending') + ' (' + pending.length + ')') : Ltxt('待审终端', 'Pending');
 				}
 			});
 		}
@@ -2388,20 +2495,20 @@ return view.extend({
 		}
 
 		var healHtml =
-			'<div class="sunburst-card is-compact ' + (mismatch ? 'is-mismatch' : '') + '" id="zora-sunburst-heal" title="点击执行 sync 同步内核状态">' +
+			'<div class="sunburst-card is-compact ' + (mismatch ? 'is-mismatch' : '') + '" id="zora-sunburst-heal" title="' + esc(Ltxt('点击执行 sync 同步内核状态', 'Click to sync kernel sets')) + '">' +
 				'<div class="event-top">' +
 					'<div style="min-width:0;">' +
-						'<div class="event-title">' + (mismatch ? ('内核状态偏差 · ' + blockedIps + ' IPs') : ('zora_block · ' + blockedIps + ' IPs')) + '</div>' +
-						'<div class="event-sub">' + esc(mismatch ? (nftDetail || '点击运行 sync 修复 nftables') : 'O(1) nftset 计数 · 受信任反代已豁免') + '</div>' +
+						'<div class="event-title">' + (mismatch ? (Ltxt('内核状态偏差 · ', 'Kernel Drift · ') + blockedIps + ' IPs') : ('zora_block · ' + blockedIps + ' IPs')) + '</div>' +
+						'<div class="event-sub">' + esc(mismatch ? (nftDetail || Ltxt('点击运行 sync 修复 nftables', 'Click to run sync and reconcile nftables')) : Ltxt('O(1) nftset 计数 · 受信任反代已豁免', 'O(1) nftset counters · Trusted proxies exempted')) + '</div>' +
 					'</div>' +
-					'<span class="event-badge-white"><span class="pill-mini-dot"></span>' + (mismatch ? '需同步' : 'Synced') + '</span>' +
+					'<span class="event-badge-white"><span class="pill-mini-dot"></span>' + (mismatch ? Ltxt('需同步', 'Needs Sync') : 'Synced') + '</span>' +
 				'</div>' +
 				'<div class="event-meta-row">' +
 					'<div class="event-chips">' +
-						'<span class="sunburst-chip tabular">24h 失败 ' + fail24h + '</span>' +
-						'<span class="sunburst-chip tabular">自动封禁 ' + auto24h + '</span>' +
-						'<span class="sunburst-chip tabular">ARP 告警 ' + arp24h + '</span>' +
-						'<span class="sunburst-chip ' + (realipOk ? '' : 'is-warn') + '">反代 Real-IP ' + (realipOk ? '正常' : '异常') + '</span>' +
+						'<span class="sunburst-chip tabular">' + Ltxt('24h 失败 ', '24h Fails ') + fail24h + '</span>' +
+						'<span class="sunburst-chip tabular">' + Ltxt('自动封禁 ', 'Auto Ban ') + auto24h + '</span>' +
+						'<span class="sunburst-chip tabular">' + Ltxt('ARP 告警 ', 'ARP Alerts ') + arp24h + '</span>' +
+						'<span class="sunburst-chip ' + (realipOk ? '' : 'is-warn') + '">' + Ltxt('反代 Real-IP ', 'Real-IP ') + (realipOk ? Ltxt('正常', 'OK') : Ltxt('异常', 'Warn')) + '</span>' +
 					'</div>' +
 				'</div>' +
 			'</div>';
@@ -2410,18 +2517,18 @@ return view.extend({
 		if (activeTab === 'pending') {
 			if (pending.length > 0) {
 				tabHtml = '<div class="zora-ir-inbox zora-ing-pending">' +
-					'<div class="zora-field-label" style="color:var(--warn);">陌生新设备准入收件箱 (' + pending.length + ')</div>' +
+					'<div class="zora-field-label" style="color:var(--warn);">' + Ltxt('陌生新设备准入收件箱', 'Unknown Device Inbox') + ' (' + pending.length + ')</div>' +
 					'<div class="zora-ir-pend-list zora-ing-scroll">' +
 						pending.slice(0, 50).map(function(p, idx) {
-							var title = zrpc.stripEmoji(p.host) || zrpc.stripEmoji(p.vendor) || '未知厂商终端';
+							var title = zrpc.stripEmoji(p.host) || zrpc.stripEmoji(p.vendor) || Ltxt('未知厂商终端', 'Unknown Device');
 							return '<div class="zora-ir-pend-row zora-ing-row">' +
 								'<div class="zora-ir-pend-info">' +
 									'<span class="zora-ir-pend-name">' + esc(title) + '</span>' +
-									'<span class="mono zora-muted-note">' + esc((p.ip || '无 IP') + ' · ' + (p.mac || '')) + '</span>' +
+									'<span class="mono zora-muted-note">' + esc((p.ip || Ltxt('无 IP', 'No IP')) + ' · ' + (p.mac || '')) + '</span>' +
 								'</div>' +
 								'<div class="zora-ir-pend-acts">' +
-									'<button type="button" class="micro-pill is-live" data-ev-trust="' + idx + '">信任</button>' +
-									'<button type="button" class="btn-ghost is-danger-txt" data-ev-ban="' + idx + '">封禁</button>' +
+									'<button type="button" class="micro-pill is-live" data-ev-trust="' + idx + '">' + Ltxt('信任', 'Trust') + '</button>' +
+									'<button type="button" class="btn-ghost is-danger-txt" data-ev-ban="' + idx + '">' + Ltxt('封禁', 'Block') + '</button>' +
 								'</div>' +
 							'</div>';
 						}).join('') +
@@ -2430,7 +2537,7 @@ return view.extend({
 			} else {
 				tabHtml = '<div class="zora-ir-clean">' +
 					'<span class="zora-ir-clean-ico">' + SVG_SHIELD_OK + '</span>' +
-					'<span>当前无陌生待审终端 · ' + (realipOk ? '反代 Real-IP 透传正常' : '反代 Real-IP 透传待修复') + '</span>' +
+					'<span>' + Ltxt('当前无陌生待审终端 · ', 'No pending unknown devices · ') + (realipOk ? Ltxt('反代 Real-IP 透传正常', 'Proxy Real-IP OK') : Ltxt('反代 Real-IP 透传待修复', 'Proxy Real-IP needs check')) + '</span>' +
 				'</div>';
 			}
 		} else if (activeTab === 'attacks') {
@@ -2444,7 +2551,7 @@ return view.extend({
 						'<span class="mono tabular zora-muted-note">' + Number(c.count || 0) + '</span>' +
 					'</div>';
 				}).join('') + '</div>'
-				: '<div class="zora-muted-note">近 24h 暂无公网失败登录来源地区记录</div>';
+				: '<div class="zora-muted-note">' + Ltxt('近 24h 暂无公网失败登录来源地区记录', 'No failed WAN login sources in last 24h') + '</div>';
 
 			var blocksHtml = recentBlocks.length
 				? '<div class="zora-audit-list">' + recentBlocks.slice(0, 8).map(function(b) {
@@ -2455,11 +2562,11 @@ return view.extend({
 						'<span class="zora-audit-time mono">' + fmtTime(b.ts) + '</span>' +
 					'</div>';
 				}).join('') + '</div>'
-				: '<div class="zora-muted-note">暂无近期封禁公网 IP</div>';
+				: '<div class="zora-muted-note">' + Ltxt('暂无近期封禁公网 IP', 'No recent WAN IP blocks') + '</div>';
 
 			tabHtml =
-				'<div class="zora-ir-section"><div class="zora-field-label">24h 公网扫描攻击来源</div>' + ccHtml + '</div>' +
-				'<div class="zora-ir-section"><div class="zora-field-label">最近自动/手动封禁 IP</div>' + blocksHtml + '</div>';
+				'<div class="zora-ir-section"><div class="zora-field-label">' + Ltxt('24h 公网扫描攻击来源', '24h Attack Sources') + '</div>' + ccHtml + '</div>' +
+				'<div class="zora-ir-section"><div class="zora-field-label">' + Ltxt('最近自动/手动封禁 IP', 'Recent Blocked IPs') + '</div>' + blocksHtml + '</div>';
 		} else {
 			tabHtml = '<div class="zora-audit-list">' +
 				(logs.length ? logs.map(function(e) {
@@ -2470,7 +2577,7 @@ return view.extend({
 						'<span class="mono zora-audit-ip">' + esc(e.ip || e.user || '-') + '</span>' +
 						'<span class="zora-audit-time mono">' + fmtTime(e.ts) + '</span>' +
 					'</div>';
-				}).join('') : '<div class="white-event-card"><div class="event-title">24h 安全防线平稳</div><div class="event-sub" style="color:var(--ink-muted);opacity:1;">在线设备 ' + (d.devices_online || 0) + ' / ' + (d.devices_total || 0) + ' · 待审新设备 ' + pending.length + '</div></div>') +
+				}).join('') : '<div class="white-event-card"><div class="event-title">' + Ltxt('24h 安全防线平稳', '24h Security Nominal') + '</div><div class="event-sub" style="color:var(--ink-muted);opacity:1;">' + Ltxt('在线设备 ', 'Online ') + (d.devices_online || 0) + ' / ' + (d.devices_total || 0) + ' · ' + Ltxt('待审新设备 ', 'Pending ') + pending.length + '</div></div>') +
 			'</div>';
 		}
 
@@ -2485,7 +2592,7 @@ return view.extend({
 				if (!p || !p.mac) return;
 				btn.disabled = true;
 				zrpc.callKnownAdd(p.mac).then(function() {
-					toast('已信任终端 ' + (p.host || p.ip || p.mac), 'ok');
+					toast(Ltxt('已信任终端 ', 'Trusted ') + (p.host || p.ip || p.mac), 'ok');
 					return safeCall(zrpc.callIngressRadar());
 				}).then(function(res) {
 					if (res && res.success !== false) {
@@ -2495,7 +2602,7 @@ return view.extend({
 					self.fetchAllDashboardData(true).then(function() { self.updateAllWidgets(true); });
 				}).catch(function(err) {
 					btn.disabled = false;
-					toast('信任操作失败: ' + (err.message || ''), 'danger');
+					toast(Ltxt('信任操作失败: ', 'Trust failed: ') + (err.message || ''), 'danger');
 				});
 			});
 		});
@@ -2506,7 +2613,7 @@ return view.extend({
 				if (!p || !p.mac) return;
 				btn.disabled = true;
 				zrpc.callBlock(p.mac, p.host || p.vendor || '', p.ip || '', 'manual', '0').then(function() {
-					toast('已断网隔离陌生终端 ' + (p.ip || p.mac), 'warn');
+					toast(Ltxt('已断网隔离陌生终端 ', 'Blocked unknown device ') + (p.ip || p.mac), 'warn');
 					return safeCall(zrpc.callIngressRadar());
 				}).then(function(res) {
 					if (res && res.success !== false) {
@@ -2516,7 +2623,7 @@ return view.extend({
 					self.fetchAllDashboardData(true).then(function() { self.updateAllWidgets(true); });
 				}).catch(function(err) {
 					btn.disabled = false;
-					toast('封禁失败: ' + (err.message || ''), 'danger');
+					toast(Ltxt('封禁失败: ', 'Block failed: ') + (err.message || ''), 'danger');
 				});
 			});
 		});
@@ -2538,7 +2645,7 @@ return view.extend({
 		box.innerHTML =
 			'<div class="zora-qos-split">' +
 				'<div>' +
-					'<div class="zora-field-label">QoSmate 5 级队列 (pppoe-wan)</div>' +
+					'<div class="zora-field-label">' + Ltxt('QoSmate 5 级队列 (pppoe-wan)', 'QoSmate 5-Tier Queues (pppoe-wan)') + '</div>' +
 					(classes.length ? classes.map(function(c) {
 						var pct = Math.max(4, Math.round((c.bytes || 0) * 100 / maxClassBytes));
 						return '<div class="zora-qos-cls-row">' +
@@ -2547,22 +2654,22 @@ return view.extend({
 							'<div class="zora-app-track" style="width:90px;"><div class="zora-app-fill" style="width:' + pct + '%;background:var(--accent)"></div></div>' +
 							'<span class="mono tabular" style="font-size:11px;min-width:62px;text-align:right;">' + fmtBytes(c.bytes || 0) + '</span>' +
 						'</div>';
-					}).join('') : '<div class="zora-muted-note">未检测到 HFSC 队列</div>') +
+					}).join('') : '<div class="zora-muted-note">' + Ltxt('未检测到 HFSC 队列', 'No HFSC queues detected') + '</div>') +
 				'</div>' +
 				'<div>' +
-					'<div class="zora-field-label">活跃 DSCP 标记流 (' + directTagged.length + ' / ' + flows.length + ')</div>' +
+					'<div class="zora-field-label">' + Ltxt('活跃 DSCP 标记流', 'Active DSCP Flows') + ' (' + directTagged.length + ' / ' + flows.length + ')</div>' +
 					(directTagged.length ? directTagged.map(function(f) {
 						return '<div class="zora-audit-row">' +
 							'<span class="badge-pill is-accent mono">' + esc((f.dscp_name || 'cs0').toUpperCase()) + '</span>' +
 							'<span class="mono zora-audit-ip">' + esc(f.domain || f.dst || f.src || '-') + '</span>' +
 							'<span class="zora-muted-note mono">' + esc(zrpc.stripEmoji(f.outbound || 'direct') || 'direct') + '</span>' +
 						'</div>';
-					}).join('') : '<div class="zora-muted-note">当前无活跃高优标记流</div>') +
+					}).join('') : '<div class="zora-muted-note">' + Ltxt('当前无活跃高优标记流', 'No active DSCP-marked flows') + '</div>') +
 				'</div>' +
 			'</div>' +
 			(rules.length ? (
 				'<div style="margin-top:12px;">' +
-					'<div class="zora-field-label">直连标记规则命中 (inet zora_tag · ' + rules.length + ')</div>' +
+					'<div class="zora-field-label">' + Ltxt('直连标记规则命中', 'Direct Marking Hits') + ' (inet zora_tag · ' + rules.length + ')</div>' +
 					'<div class="zora-audit-list" style="margin-top:4px;">' +
 						rules.slice(0, 8).map(function(r) {
 							return '<div class="zora-audit-row">' +
@@ -2585,14 +2692,14 @@ return view.extend({
 
 		var self = this;
 		var host = document.getElementById('zora-overlays-root') || document.body;
-		var drawer = E('aside', { 'class': 'glass-drawer glass-overlay-panel', 'id': 'zora-device-drawer', 'aria-label': '设备详情与策略控制' }, [
+		var drawer = E('aside', { 'class': 'glass-drawer glass-overlay-panel', 'id': 'zora-device-drawer', 'aria-label': Ltxt('设备详情与策略控制', 'Client Inspector & Policy') }, [
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
 				E('div', {}, [
 					E('div', { 'style': 'font-size:16px;font-weight:700;', 'id': 'zora-insp-name' }, '-'),
 					E('div', { 'class': 'mono', 'style': 'font-size:12px;color:var(--ink-muted);', 'id': 'zora-insp-meta' }, '-')
 				]),
-				E('button', { 'type': 'button', 'class': 'btn-ghost', 'id': 'zora-insp-close', 'click': function() { self.closeInspector(true); } }, '关闭')
+				E('button', { 'type': 'button', 'class': 'btn-ghost', 'id': 'zora-insp-close', 'click': function() { self.closeInspector(true); } }, T('common.close'))
 			]),
 			E('div', { 'id': 'zora-insp-body', 'style': 'display:flex;flex-direction:column;gap:12px;flex:1;' })
 		]);
@@ -2705,17 +2812,17 @@ return view.extend({
 
 		var dispTitle = zrpc.stripEmoji(dev.name) || dev.ip || dev.mac;
 		document.getElementById('zora-insp-name').textContent = dispTitle;
-		document.getElementById('zora-insp-meta').textContent = (dev.ip || '无 IP') + (dev.mac ? (' · ' + dev.mac) : '');
+		document.getElementById('zora-insp-meta').textContent = (dev.ip || Ltxt('无 IP', 'No IP')) + (dev.mac ? (' · ' + dev.mac) : '');
 
 		var bwPresets = [
-			{ v: 0,   l: '不限 0' },
+			{ v: 0,   l: Ltxt('不限 0', 'Unlimited') },
 			{ v: 10,  l: '10M' },
 			{ v: 50,  l: '50M' },
 			{ v: 100, l: '100M' },
 			{ v: 300, l: '300M' }
 		];
 		var ctPresets = [
-			{ v: 0,    l: '不限 0' },
+			{ v: 0,    l: Ltxt('不限 0', 'Unlimited') },
 			{ v: 512,  l: '512' },
 			{ v: 1024, l: '1024' },
 			{ v: 2048, l: '2048' },
@@ -2730,46 +2837,46 @@ return view.extend({
 		var body = document.getElementById('zora-insp-body');
 		body.innerHTML =
 			'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;" class="tabular">' +
-				'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-dn" style="font-size:16px;">下 ' + fmtRate(dev.dn_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">实时下行 · 累计 ' + fmtBytes(dev.dn) + '</span></div>' +
-				'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-up" style="font-size:16px;">上 ' + fmtRate(dev.up_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">实时上行 · 累计 ' + fmtBytes(dev.up) + '</span></div>' +
+				'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-dn" style="font-size:16px;">' + Ltxt('下 ', 'Dn ') + fmtRate(dev.dn_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">' + Ltxt('实时下行 · 累计 ', 'Live Dn · Total ') + fmtBytes(dev.dn) + '</span></div>' +
+				'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-up" style="font-size:16px;">' + Ltxt('上 ', 'Up ') + fmtRate(dev.up_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">' + Ltxt('实时上行 · 累计 ', 'Live Up · Total ') + fmtBytes(dev.up) + '</span></div>' +
 			'</div>' +
 			'<div class="switch-row">' +
-				'<div class="switch-info"><span class="switch-title">4-Way 流量分布</span><span class="switch-desc mono">直连 ' + fmtBytes(dev.direct) + ' · 代理 ' + fmtBytes(dev.proxy) + '</span></div>' +
+				'<div class="switch-info"><span class="switch-title">' + Ltxt('分流流量分布', 'Traffic Split') + '</span><span class="switch-desc mono">' + T('common.direct') + ' ' + fmtBytes(dev.direct) + ' · ' + T('common.proxy') + ' ' + fmtBytes(dev.proxy) + '</span></div>' +
 				'<span class="badge-pill is-accent" id="zora-insp-conns">CT ' + dev.conns + '</span>' +
 			'</div>' +
 			(dev.mac ? (
 				'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;">' +
-					'<span class="switch-title">设备备注名称</span>' +
+					'<span class="switch-title">' + Ltxt('设备备注名称', 'Client Alias') + '</span>' +
 					'<div class="zora-inline-form">' +
-						'<input type="text" class="zora-input" id="zora-insp-rename-inp" value="' + esc(dev.rawHost || '') + '" placeholder="' + esc(dev.vendor ? ('输入设备名称 (厂商: ' + dev.vendor + ')') : '输入设备名称，留空清除') + '">' +
-						'<button type="button" class="btn-tactile" id="zora-insp-rename-btn">改名</button>' +
+						'<input type="text" class="zora-input" id="zora-insp-rename-inp" value="' + esc(dev.rawHost || '') + '" placeholder="' + esc(dev.vendor ? (Ltxt('输入设备名称 (厂商: ', 'Client name (Vendor: ') + dev.vendor + ')') : Ltxt('输入设备名称，留空清除', 'Enter alias (blank to clear)')) + '">' +
+						'<button type="button" class="btn-tactile" id="zora-insp-rename-btn">' + Ltxt('改名', 'Rename') + '</button>' +
 					'</div>' +
 				'</div>'
 			) : '') +
 			(dev.ip ? (
 				'<div class="switch-row" id="zora-insp-limit-box" style="flex-direction:column;align-items:stretch;gap:10px;">' +
-					'<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>下行限速 Mbps (0=不限)</span><strong class="mono" id="zora-lbl-dncap">' + (initD === 0 ? 'Unlimited' : initD + ' Mbps') + '</strong></div>' +
+					'<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>' + Ltxt('下行限速 Mbps (0=不限)', 'Download Limit Mbps (0=Unlimited)') + '</span><strong class="mono" id="zora-lbl-dncap">' + (initD === 0 ? 'Unlimited' : initD + ' Mbps') + '</strong></div>' +
 					'<input type="number" class="zora-input mono" id="zora-rng-dncap" min="0" max="10000" step="1" value="' + initD + '">' +
 					renderPresets('data-dn-preset', bwPresets, initD) +
-					'<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>上行限速 Mbps (0=不限)</span><strong class="mono" id="zora-lbl-upcap">' + (initU === 0 ? 'Unlimited' : initU + ' Mbps') + '</strong></div>' +
+					'<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>' + Ltxt('上行限速 Mbps (0=不限)', 'Upload Limit Mbps (0=Unlimited)') + '</span><strong class="mono" id="zora-lbl-upcap">' + (initU === 0 ? 'Unlimited' : initU + ' Mbps') + '</strong></div>' +
 					'<input type="number" class="zora-input mono" id="zora-rng-upcap" min="0" max="10000" step="1" value="' + initU + '">' +
 					renderPresets('data-up-preset', bwPresets, initU) +
-					'<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>Conntrack 连接数上限 (0=不限)</span><strong class="mono" id="zora-lbl-ctcap">' + (initC === 0 ? 'Unlimited' : initC) + '</strong></div>' +
+					'<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>' + Ltxt('Conntrack 连接数上限 (0=不限)', 'Conntrack Limit (0=Unlimited)') + '</span><strong class="mono" id="zora-lbl-ctcap">' + (initC === 0 ? 'Unlimited' : initC) + '</strong></div>' +
 					'<input type="number" class="zora-input mono" id="zora-rng-ctcap" min="0" max="65535" step="1" value="' + initC + '">' +
 					renderPresets('data-ct-preset', ctPresets, initC) +
 				'</div>'
 			) : (
-				'<div class="switch-row" id="zora-insp-limit-box"><div class="switch-info"><span class="switch-title">IP 限速与连接数管控</span><span class="switch-desc">该设备当前未分配 IP，仅支持改名与 MAC 断网控制</span></div></div>'
+				'<div class="switch-row" id="zora-insp-limit-box"><div class="switch-info"><span class="switch-title">' + Ltxt('IP 限速与连接数管控', 'IP Rate & Conntrack Limits') + '</span><span class="switch-desc">' + Ltxt('该设备当前未分配 IP，仅支持改名与 MAC 断网控制', 'No IP assigned; only rename and MAC block available') + '</span></div></div>'
 			)) +
 			(dev.mac ? (
 				'<div class="switch-row">' +
-					'<div class="switch-info"><span class="switch-title">阻断 WAN 出网 (zora_block)</span><span class="switch-desc">按 MAC 实时阻断或恢复访问</span></div>' +
+					'<div class="switch-info"><span class="switch-title">' + Ltxt('阻断 WAN 出网 (zora_block)', 'Block WAN Access (zora_block)') + '</span><span class="switch-desc">' + Ltxt('按 MAC 实时阻断或恢复访问', 'Block or allow outbound access by MAC') + '</span></div>' +
 					'<button type="button" class="zora-switch is-danger" id="zora-insp-block-sw" role="switch" aria-checked="' + blocked + '"></button>' +
 				'</div>'
 			) : '') +
 			'<div style="display:flex;justify-content:space-between;gap:8px;margin-top:auto;padding-top:8px;">' +
-				((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost" id="zora-insp-del-btn">清除限速规则</button>' : '<span></span>') +
-				'<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">保存并下发内核</button>' +
+				((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost" id="zora-insp-del-btn">' + Ltxt('清除限速规则', 'Clear Limit') + '</button>' : '<span></span>') +
+				'<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">' + Ltxt('保存并下发内核', 'Apply Policy') + '</button>' +
 			'</div>';
 
 		var renameBtn = document.getElementById('zora-insp-rename-btn');
@@ -2784,12 +2891,12 @@ return view.extend({
 					dev.name = newName || dev.vendor || dev.ip || dev.mac;
 					dispTitle = zrpc.stripEmoji(dev.name) || dev.ip || dev.mac;
 					document.getElementById('zora-insp-name').textContent = dispTitle;
-					toast('设备名称已更新', 'ok');
+					toast(Ltxt('设备名称已更新', 'Client alias updated'), 'ok');
 					return self.fetchAllDashboardData(true);
 				}).then(function() {
 					self.updateAllWidgets(true);
 				}).catch(function(err) {
-					toast('改名失败: ' + (err.message || ''), 'danger');
+					toast(Ltxt('改名失败: ', 'Rename failed: ') + (err.message || ''), 'danger');
 				}).finally(function() { renameBtn.disabled = false; });
 			});
 		}
@@ -2861,12 +2968,12 @@ return view.extend({
 			delBtn.addEventListener('click', function() {
 				delBtn.disabled = true;
 				zrpc.callLimitDel(dev.ip).then(function() {
-					toast('已清除 ' + dev.ip + ' 限速规则', 'ok');
+					toast(Ltxt('已清除 ' + dev.ip + ' 限速规则', 'Cleared limit rule for ' + dev.ip), 'ok');
 					self.closeInspector(true);
 					return self.fetchAllDashboardData(true);
 				}).then(function() { self.updateAllWidgets(true); }).catch(function(err) {
 					delBtn.disabled = false;
-					toast('操作失败: ' + (err.message || ''), 'danger');
+					toast(Ltxt('操作失败: ', 'Operation failed: ') + (err.message || ''), 'danger');
 				});
 			});
 		}
@@ -2879,7 +2986,7 @@ return view.extend({
 				var uVal = Number(rngUp.value);
 				var cVal = Number(rngCt.value);
 				if (isNaN(dVal) || dVal < 0 || dVal > 10000 || isNaN(uVal) || uVal < 0 || uVal > 10000 || isNaN(cVal) || cVal < 0 || cVal > 65535) {
-					toast('请输入有效的限速 (0–10000 Mbps) 或连接数上限 (0–65535)', 'danger');
+					toast(Ltxt('请输入有效的限速 (0–10000 Mbps) 或连接数上限 (0–65535)', 'Enter valid rate limit (0–10000 Mbps) or CT limit (0–65535)'), 'danger');
 					return;
 				}
 				cVal = Math.floor(cVal);
@@ -2903,19 +3010,19 @@ return view.extend({
 			}
 
 			if (!jobs.length) {
-				toast('策略未发生变化');
+				toast(Ltxt('策略未发生变化', 'No policy changes'));
 				self.closeInspector(true);
 				return;
 			}
 
 			applyBtn.disabled = true;
 			Promise.all(jobs).then(function() {
-				toast('已更新 ' + dispTitle + ' 内核策略', 'ok');
+				toast(Ltxt('已更新 ' + dispTitle + ' 内核策略', 'Updated policy for ' + dispTitle), 'ok');
 				self.closeInspector(true);
 				return self.fetchAllDashboardData(true);
 			}).then(function() { self.updateAllWidgets(true); }).catch(function(err) {
 				applyBtn.disabled = false;
-				toast('下发失败: ' + (err.message || ''), 'danger');
+				toast(Ltxt('下发失败: ', 'Apply failed: ') + (err.message || ''), 'danger');
 			});
 		});
 
@@ -2943,8 +3050,8 @@ return view.extend({
 		var dnEl = document.getElementById('zora-insp-dn');
 		var upEl = document.getElementById('zora-insp-up');
 		var ctEl = document.getElementById('zora-insp-conns');
-		if (dnEl) dnEl.textContent = '下 ' + fmtRate(dev.dn_bps);
-		if (upEl) upEl.textContent = '上 ' + fmtRate(dev.up_bps);
+		if (dnEl) dnEl.textContent = Ltxt('下 ', 'Dn ') + fmtRate(dev.dn_bps);
+		if (upEl) upEl.textContent = Ltxt('上 ', 'Up ') + fmtRate(dev.up_bps);
 		if (ctEl) ctEl.textContent = 'CT ' + dev.conns;
 	},
 
@@ -2970,7 +3077,7 @@ return view.extend({
 		var drawer = E('aside', {
 			'class': 'glass-drawer glass-overlay-panel zora-trend-drawer',
 			'id': 'zora-trend-drawer',
-			'aria-label': '时段设备流量明细'
+			'aria-label': Ltxt('时段设备流量明细', 'Bucket Client Breakdown')
 		}, [
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
 			E('div', { 'id': 'zora-td-content', 'class': 'zora-td-content' })
@@ -3039,7 +3146,7 @@ return view.extend({
 		var idx = data.idx;
 		var item = data.item;
 		var totalPts = st.pts.length;
-		var titleText = this.formatTrendDetailTitle(item.pt.label) + ' · 设备流量明细';
+		var titleText = this.formatTrendDetailTitle(item.pt.label) + ' · ' + Ltxt('设备流量明细', 'Client Breakdown');
 		var honkOn = this.isHonkRunning();
 
 		var prevSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
@@ -3052,9 +3159,9 @@ return view.extend({
 					'<div class="ztd-sub tabular">' + esc(subText) + '</div>' +
 				'</div>' +
 				'<div class="ztd-head-actions">' +
-					'<button type="button" class="micro-pill zora-icon-pill" id="zora-td-prev" title="上一时段" aria-label="上一时段"' + (idx <= 0 ? ' disabled' : '') + '>' + prevSvg + '</button>' +
-					'<button type="button" class="micro-pill zora-icon-pill" id="zora-td-next" title="下一时段" aria-label="下一时段"' + (idx >= totalPts - 1 ? ' disabled' : '') + '>' + nextSvg + '</button>' +
-					'<button type="button" class="btn-ghost" id="zora-td-close" style="min-height:32px;padding:0 12px;font-size:12px;">关闭</button>' +
+					'<button type="button" class="micro-pill zora-icon-pill" id="zora-td-prev" title="' + esc(Ltxt('上一时段', 'Previous')) + '" aria-label="' + esc(Ltxt('上一时段', 'Previous')) + '"' + (idx <= 0 ? ' disabled' : '') + '>' + prevSvg + '</button>' +
+					'<button type="button" class="micro-pill zora-icon-pill" id="zora-td-next" title="' + esc(Ltxt('下一时段', 'Next')) + '" aria-label="' + esc(Ltxt('下一时段', 'Next')) + '"' + (idx >= totalPts - 1 ? ' disabled' : '') + '>' + nextSvg + '</button>' +
+					'<button type="button" class="btn-ghost" id="zora-td-close" style="min-height:32px;padding:0 12px;font-size:12px;">' + esc(T('common.close')) + '</button>' +
 				'</div>' +
 			'</div>';
 		};
@@ -3069,8 +3176,8 @@ return view.extend({
 		};
 
 		if (data.loading || !data.res) {
-			box.innerHTML = headerHtml('正在加载时段终端统计…') +
-				'<div class="ztd-loading"><div class="spinning">正在按设备汇总时段流量…</div></div>';
+			box.innerHTML = headerHtml(Ltxt('正在加载时段终端统计…', 'Loading bucket statistics…')) +
+				'<div class="ztd-loading"><div class="spinning">' + Ltxt('正在按设备汇总时段流量…', 'Aggregating per-client traffic…') + '</div></div>';
 			bindHeaderEvents();
 			return;
 		}
@@ -3151,34 +3258,34 @@ return view.extend({
 		var kpiHtml =
 			'<div class="ztd-kpi-grid tabular">' +
 				'<div class="ztd-kpi">' +
-					'<span class="zora-kpi-lbl">时段总计</span>' +
+					'<span class="zora-kpi-lbl">' + Ltxt('时段总计', 'Bucket Total') + '</span>' +
 					'<span class="zora-kpi-val">' + fmtBytes(bucketTotal) + '</span>' +
-					'<span class="zora-kpi-sub">' + devs.length + ' 台有流量设备</span>' +
+					'<span class="zora-kpi-sub">' + Ltxt(devs.length + ' 台有流量设备', devs.length + ' active clients') + '</span>' +
 				'</div>' +
 				'<div class="ztd-kpi">' +
-					'<span class="zora-kpi-lbl"><span class="cbd-dot is-direct"></span>直连</span>' +
+					'<span class="zora-kpi-lbl"><span class="cbd-dot is-direct"></span>' + T('common.direct') + '</span>' +
 					'<span class="zora-kpi-val">' + fmtBytes(sumDirect) + '</span>' +
-					'<span class="zora-kpi-sub">下' + fmtBytes(sumDD) + ' · 上' + fmtBytes(sumDU) + '</span>' +
+					'<span class="zora-kpi-sub">' + Ltxt('下', 'Dn ') + fmtBytes(sumDD) + Ltxt(' · 上', ' · Up ') + fmtBytes(sumDU) + '</span>' +
 				'</div>' +
 				'<div class="ztd-kpi">' +
-					'<span class="zora-kpi-lbl"><span class="cbd-dot is-proxy"></span>代理</span>' +
-					'<span class="zora-kpi-val">' + (honkOn ? fmtBytes(sumProxy) : '未启用') + '</span>' +
-					'<span class="zora-kpi-sub">' + (honkOn ? ('下' + fmtBytes(sumPD) + ' · 上' + fmtBytes(sumPU)) : '纯直连模式') + '</span>' +
+					'<span class="zora-kpi-lbl"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + '</span>' +
+					'<span class="zora-kpi-val">' + (honkOn ? fmtBytes(sumProxy) : T('common.disabled')) + '</span>' +
+					'<span class="zora-kpi-sub">' + (honkOn ? (Ltxt('下', 'Dn ') + fmtBytes(sumPD) + Ltxt(' · 上', ' · Up ') + fmtBytes(sumPU)) : Ltxt('纯直连模式', 'Direct-only')) + '</span>' +
 				'</div>' +
 				'<div class="ztd-kpi">' +
-					'<span class="zora-kpi-lbl">最大消耗终端</span>' +
-					'<span class="zora-kpi-val">' + esc(topDev ? topDev.name : '暂无') + '</span>' +
+					'<span class="zora-kpi-lbl">' + Ltxt('最大消耗终端', 'Top Client') + '</span>' +
+					'<span class="zora-kpi-val">' + esc(topDev ? topDev.name : Ltxt('暂无', 'None')) + '</span>' +
 					'<span class="zora-kpi-sub">' + (topDev ? (fmtBytes(topDev.total) + ' (' + Math.round(topDev.total * 100 / shareBase) + '%)') : '--') + '</span>' +
 				'</div>' +
 			'</div>';
 
 		var sortHtml =
 			'<div class="ztd-sort-row">' +
-				'<span class="ztd-sort-label">排序</span>' +
+				'<span class="ztd-sort-label">' + Ltxt('排序', 'Sort') + '</span>' +
 				[
-					{ k: 'total',  l: '按总量' },
-					{ k: 'proxy',  l: '按代理' },
-					{ k: 'direct', l: '按直连' }
+					{ k: 'total',  l: Ltxt('按总量', 'Total') },
+					{ k: 'proxy',  l: Ltxt('按代理', 'Proxy') },
+					{ k: 'direct', l: Ltxt('按直连', 'Direct') }
 				].map(function(o) {
 					return '<button type="button" class="micro-pill ' + (sortKey === o.k ? 'is-live' : '') + '" data-td-sort="' + o.k + '">' + o.l + '</button>';
 				}).join('') +
@@ -3212,14 +3319,14 @@ return view.extend({
 					'</div>' +
 				'</div>' +
 				'<div class="ztd-dev-meta tabular">' +
-					'<span class="cbd-item"><span class="cbd-dot is-direct"></span>直连 <strong>' + fmtBytes(d.direct) + '</strong><span class="cbd-io">(下' + fmtBytes(d.direct_dn) + ' 上' + fmtBytes(d.direct_up) + ')</span></span>' +
-					(honkOn ? '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>代理 <strong>' + fmtBytes(d.proxy) + '</strong><span class="cbd-io">(下' + fmtBytes(d.proxy_dn) + ' 上' + fmtBytes(d.proxy_up) + ')</span></span>' : '') +
+					'<span class="cbd-item"><span class="cbd-dot is-direct"></span>' + T('common.direct') + ' <strong>' + fmtBytes(d.direct) + '</strong><span class="cbd-io">(' + Ltxt('下', 'Dn ') + fmtBytes(d.direct_dn) + ' ' + Ltxt('上', 'Up ') + fmtBytes(d.direct_up) + ')</span></span>' +
+					(honkOn ? '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + ' <strong>' + fmtBytes(d.proxy) + '</strong><span class="cbd-io">(' + Ltxt('下', 'Dn ') + fmtBytes(d.proxy_dn) + ' ' + Ltxt('上', 'Up ') + fmtBytes(d.proxy_up) + ')</span></span>' : '') +
 				'</div>' +
 			'</div>';
-		}).join('') : '<div class="clients-empty">该时段暂无设备流量记录</div>';
+		}).join('') : '<div class="clients-empty">' + Ltxt('该时段暂无设备流量记录', 'No client traffic in this bucket') + '</div>';
 
 		box.innerHTML =
-			headerHtml('共 ' + devs.length + ' 台活跃终端') +
+			headerHtml(Ltxt('共 ' + devs.length + ' 台活跃终端', devs.length + ' active clients')) +
 			kpiHtml +
 			sortHtml +
 			'<div class="ztd-dev-list">' + listHtml + '</div>';
@@ -3288,7 +3395,7 @@ return view.extend({
 			'class': 'glass-popover zora-range-popover glass-overlay-panel is-open',
 			'role': 'dialog',
 			'aria-modal': 'true',
-			'aria-label': '选择时间范围'
+			'aria-label': Ltxt('选择时间范围', 'Select Time Range')
 		});
 
 		if (window.innerWidth > 760 && anchor) {
@@ -3312,31 +3419,31 @@ return view.extend({
 		var defEnd = hourKeyToInputVal(this.customEnd) || toLocalInputVal(nowDt);
 
 		var presets = [
-			{ k: 'today',      l: '今天' },
-			{ k: 'yesterday',  l: '昨天' },
-			{ k: 'this_week',  l: '本周' },
-			{ k: 'this_month', l: '本月' },
-			{ k: 'custom',     l: '自定义时间段' }
+			{ k: 'today',      l: T('range.today') },
+			{ k: 'yesterday',  l: T('range.yesterday') },
+			{ k: 'this_week',  l: T('range.week') },
+			{ k: 'this_month', l: T('range.month') },
+			{ k: 'custom',     l: T('range.custom') }
 		];
 
 		pop.innerHTML =
 			'<div class="sheet-grabber" aria-hidden="true"></div>' +
 			'<div class="zora-range-pop-head">' +
-				'<div><div class="zora-range-pop-title">时间范围选择</div><div style="font-size:11px;color:var(--ink-muted);">终端排行与流量趋势同步联动</div></div>' +
-				'<button type="button" class="btn-ghost" id="zora-range-pop-close" style="min-height:32px;padding:0 12px;font-size:11.5px;">关闭</button>' +
+				'<div><div class="zora-range-pop-title">' + esc(Ltxt('时间范围选择', 'Time Range')) + '</div><div style="font-size:11px;color:var(--ink-muted);">' + esc(Ltxt('终端排行与流量趋势同步联动', 'Syncs client rankings and history')) + '</div></div>' +
+				'<button type="button" class="btn-ghost" id="zora-range-pop-close" style="min-height:32px;padding:0 12px;font-size:11.5px;">' + esc(T('common.close')) + '</button>' +
 			'</div>' +
 			'<div class="zora-range-presets">' +
 				presets.map(function(p) {
-					return '<button type="button" class="zora-range-preset' + (self.trafficRange === p.k ? ' is-active' : '') + '" data-range-preset="' + p.k + '">' + p.l + '</button>';
+					return '<button type="button" class="zora-range-preset' + (self.trafficRange === p.k ? ' is-active' : '') + '" data-range-preset="' + p.k + '">' + esc(p.l) + '</button>';
 				}).join('') +
 			'</div>' +
 			'<div class="zora-range-custom-box' + (this.trafficRange === 'custom' ? ' is-active' : '') + '" id="zora-range-custom-box">' +
 				'<div class="zora-dt-grid">' +
-					'<label class="zora-field"><span>开始时间</span><input type="datetime-local" class="zora-dt-input" id="zora-custom-start" value="' + esc(defStart) + '"></label>' +
-					'<label class="zora-field"><span>结束时间</span><input type="datetime-local" class="zora-dt-input" id="zora-custom-end" value="' + esc(defEnd) + '"></label>' +
+					'<label class="zora-field"><span>' + esc(T('range.start')) + '</span><input type="datetime-local" class="zora-dt-input" id="zora-custom-start" value="' + esc(defStart) + '"></label>' +
+					'<label class="zora-field"><span>' + esc(T('range.end')) + '</span><input type="datetime-local" class="zora-dt-input" id="zora-custom-end" value="' + esc(defEnd) + '"></label>' +
 				'</div>' +
 				'<div style="display:flex;justify-content:flex-end;">' +
-					'<button type="button" class="btn-tactile is-primary" id="zora-range-apply-btn">应用时间段</button>' +
+					'<button type="button" class="btn-tactile is-primary" id="zora-range-apply-btn">' + esc(T('range.apply')) + '</button>' +
 				'</div>' +
 			'</div>';
 
@@ -3380,7 +3487,7 @@ return view.extend({
 			var sKey = toHourKey(sRaw);
 			var eKey = toHourKey(eRaw);
 			if (!sKey || !eKey) {
-				toast('请选择有效的开始与结束时间', 'warn');
+				toast(Ltxt('请选择有效的开始与结束时间', 'Please select valid start and end times'), 'warn');
 				return;
 			}
 			if (sKey > eKey) {
@@ -3415,8 +3522,8 @@ return view.extend({
 
 		pop.innerHTML =
 			'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
-				'<div><div style="font-size:14px;font-weight:600;">路由器服务状态</div><div style="font-size:11px;color:var(--ink-muted);">来自 Zora 内核服务健康检查</div></div>' +
-				'<button type="button" class="btn-ghost" id="zora-svc-pop-close" style="min-height:32px;padding:0 12px;font-size:11.5px;">关闭</button>' +
+				'<div><div style="font-size:14px;font-weight:600;">' + esc(Ltxt('路由器服务状态', 'Router Services')) + '</div><div style="font-size:11px;color:var(--ink-muted);">' + esc(Ltxt('来自 Zora 内核服务健康检查', 'Zora kernel service probes')) + '</div></div>' +
+				'<button type="button" class="btn-ghost" id="zora-svc-pop-close" style="min-height:32px;padding:0 12px;font-size:11.5px;">' + esc(T('common.close')) + '</button>' +
 			'</div>' +
 			'<div class="switch-list">' +
 				(svcs.length ? svcs.map(function(s) {
@@ -3424,7 +3531,7 @@ return view.extend({
 						'<div class="switch-info"><span class="switch-title">' + esc(s.label || s.id) + '</span><span class="switch-desc mono">' + esc(s.detail || '') + '</span></div>' +
 						'<span class="badge-pill ' + (s.ok ? 'is-ok' : 'is-warn') + '">' + (s.ok ? 'Running' : 'Stopped') + '</span>' +
 					'</div>';
-				}).join('') : '<div style="font-size:12px;color:var(--ink-muted);">无服务数据</div>') +
+				}).join('') : '<div style="font-size:12px;color:var(--ink-muted);">' + esc(Ltxt('无服务数据', 'No service data')) + '</div>') +
 			'</div>';
 
 		var overlays = document.getElementById('zora-overlays-root') || document.body;
@@ -3445,9 +3552,9 @@ return view.extend({
 
 	handleSync: function() {
 		var self = this;
-		toast('正在执行内核 nftables 同步...');
+		toast(Ltxt('正在执行内核 nftables 同步...', 'Syncing kernel nftables...'));
 		return zrpc.callSync().then(function() {
-			toast('内核 nftables 与磁盘状态已同步', 'ok');
+			toast(Ltxt('内核 nftables 与磁盘状态已同步', 'Kernel nftables synced'), 'ok');
 			return Promise.all([
 				self.fetchAllDashboardData(true),
 				safeCall(zrpc.callSelfCheck())
@@ -3456,7 +3563,7 @@ return view.extend({
 			self.selfcheck = res[1] || {};
 			self.updateAllWidgets(true);
 		}).catch(function(err) {
-			toast('同步失败: ' + (err.message || ''), 'danger');
+			toast(Ltxt('同步失败: ', 'Sync failed: ') + (err.message || ''), 'danger');
 		});
 	},
 
@@ -3466,10 +3573,10 @@ return view.extend({
 		if (btn) btn.disabled = true;
 		return zrpc.callIpv6Set(next ? '1' : '0').then(function(res) {
 			if (res && res.success === false) throw new Error(res.error || 'Failed');
-			toast(next ? 'IPv6 双栈已开启' : 'IPv6 已关闭（纯 IPv4 模式）', 'ok');
+			toast(next ? Ltxt('IPv6 双栈已开启', 'IPv6 enabled') : Ltxt('IPv6 已关闭（纯 IPv4 模式）', 'IPv6 disabled (IPv4 only)'), 'ok');
 			return self.fetchAllDashboardData(true);
 		}).then(function() { self.updateAllWidgets(); }).catch(function(err) {
-			toast('IPv6 切换失败: ' + (err.message || ''), 'danger');
+			toast(Ltxt('IPv6 切换失败: ', 'IPv6 toggle failed: ') + (err.message || ''), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 
@@ -3479,10 +3586,12 @@ return view.extend({
 		if (btn) btn.disabled = true;
 		return zrpc.callPanic(next ? '1' : '0').then(function(res) {
 			if (res && res.success === false) throw new Error(res.error || 'Failed');
-			toast(next ? ('陌生设备隔离已开启 (' + (res.blocked || 0) + ' 台)') : '已解除陌生设备隔离', next ? 'warn' : 'ok');
+			toast(next
+				? Ltxt('陌生设备隔离已开启 (' + (res.blocked || 0) + ' 台)', 'Lockdown enabled (' + (res.blocked || 0) + ' blocked)')
+				: Ltxt('已解除陌生设备隔离', 'Lockdown disabled'), next ? 'warn' : 'ok');
 			return self.fetchAllDashboardData(true);
 		}).then(function() { self.updateAllWidgets(); }).catch(function(err) {
-			toast('Panic 操作失败: ' + (err.message || ''), 'danger');
+			toast(Ltxt('隔离操作失败: ', 'Lockdown failed: ') + (err.message || ''), 'danger');
 		}).finally(function() { if (btn) btn.disabled = false; });
 	},
 
@@ -3500,17 +3609,19 @@ return view.extend({
 			if (window.ZoraShell) window.ZoraShell.openMenuDrawer();
 		} else if (/^dark$|^深色$/.test(q)) {
 			if (window.ZoraShell) window.ZoraShell.setThemePref('dark');
-			toast('已切换至深色模式');
+			toast(Ltxt('已切换至深色模式', 'Switched to Dark mode'));
 		} else if (/^light$|^浅色$/.test(q)) {
 			if (window.ZoraShell) window.ZoraShell.setThemePref('light');
-			toast('已切换至浅色模式');
+			toast(Ltxt('已切换至浅色模式', 'Switched to Light mode'));
 		} else if (/^auto$|^自动$/.test(q)) {
 			if (window.ZoraShell) window.ZoraShell.setThemePref('auto');
-			toast('已切换至跟随系统主题');
+			toast(Ltxt('已切换至跟随系统主题', 'Switched to Auto mode'));
 		} else if (/^edit$|^编排$/.test(q)) {
 			this.setEditMode(!this.editMode);
 		} else if (/^sync$|^heal$|^同步$/.test(q)) {
 			this.handleSync();
+		} else if (/^update$|^upgrade$|^更新$/.test(q)) {
+			if (window.ZoraShell && window.ZoraShell.openUpdateModal) window.ZoraShell.openUpdateModal(this.updateInfo);
 		} else if (/^feed$|^feeds$|^订阅$/.test(q)) {
 			this.switchSurface('settings', false, 'feeds');
 		} else if (/^qos$|^dscp$|^游戏$/.test(q)) {
@@ -3601,6 +3712,28 @@ return view.extend({
 			if (self.surface === 'dashboard') {
 				self.rebuildBentoGrid();
 				self.fetchAllDashboardData(true).then(function() { self.updateAllWidgets(true); });
+			}
+		});
+
+		window.addEventListener('zora:lang-changed', function() {
+			self.buildEditToolbar();
+			if (window.ZoraShell && window.ZoraShell.closeOverlays) {
+				window.ZoraShell.closeOverlays();
+			} else {
+				self.closeRangePopover(false);
+				var svcPop = document.getElementById('zora-svc-popover');
+				if (svcPop) svcPop.remove();
+			}
+			self.mountWidgetDrawer();
+			self.mountDeviceDrawer();
+			self.mountTrendDrawer();
+			if (self.zwidgets && self.zwidgets.mountOverlays) self.zwidgets.mountOverlays();
+			if (self.zproxymap && self.zproxymap.mountOverlays) self.zproxymap.mountOverlays();
+			if (self.surface === 'dashboard') {
+				self.rebuildBentoGrid();
+				self.updateAllWidgets(true);
+			} else if (self.surface === 'settings' && self.settingsCtrl) {
+				self.settingsCtrl.mount(self.settingsWrapEl, self.settingsSection);
 			}
 		});
 

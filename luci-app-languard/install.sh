@@ -31,7 +31,7 @@ fi
 echo "==> fixing permissions"
 chmod 755 /usr/libexec/rpcd/zora.core
 chmod 755 /usr/libexec/zora-realip
-chmod 755 /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect
+chmod 755 /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update
 chmod 755 /www/cgi-bin/zora-upload
 chmod 755 /etc/init.d/zora-watch
 chmod 755 /usr/lib/lua/zora
@@ -62,6 +62,11 @@ mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
 [ -s /etc/zora/blocked.json ]     || echo '{}' > /etc/zora/blocked.json
 [ -s /etc/zora/names.json ]       || echo '{}' > /etc/zora/names.json
 chmod 600 /etc/zora/*.json 2>/dev/null || true
+ZORA_VER=$(sed -n 's/^return[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/usr/lib/lua/zora/version.lua" 2>/dev/null | head -n 1)
+if [ -n "$ZORA_VER" ]; then
+	printf '%s\n' "$ZORA_VER" > /etc/zora/version
+	chmod 644 /etc/zora/version
+fi
 
 echo "==> patching LuCI real-IP logger"
 if lua /usr/libexec/zora-realip >/dev/null 2>&1; then

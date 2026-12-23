@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require zora.rpc as zrpc';
+'require zora.i18n as zi18n';
 
 var esc = zrpc.esc;
 var fmtTime = zrpc.fmtTime;
@@ -13,12 +14,23 @@ var BUCKET_SECS = {
 	'1h': 3600
 };
 
+var MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var KIND_CYCLE = ['all', 'online', 'offline'];
-var KIND_LABELS = {
-	all: '全部',
-	online: '仅上线',
-	offline: '仅离线'
-};
+
+function kindLabel(kind, en) {
+	if (kind === 'online') return en ? 'Joined' : '上线';
+	if (kind === 'offline') return en ? 'Left' : '离线';
+	return en ? 'All' : '全部';
+}
+
+function modeLabel(mode, en) {
+	if (mode === 'exact') return en ? 'Exact' : '逐秒';
+	if (mode === '1m') return en ? '1m' : '1分';
+	if (mode === '5m') return en ? '5m' : '5分';
+	if (mode === '15m') return en ? '15m' : '15分';
+	if (mode === '1h') return en ? '1h' : '1时';
+	return mode;
+}
 
 function byId(ov, id) {
 	if (ov && typeof ov.byId === 'function') return ov.byId(id);
@@ -54,26 +66,26 @@ function dateKey(ts) {
 	return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
 
-function fmtDayDivider(ts, todayKey, yestKey) {
+function fmtDayDivider(ts, todayKey, yestKey, en) {
 	var n = Number(ts) || 0;
 	if (!n) return '';
 	var d = new Date(n * 1000);
-	var md = (d.getMonth() + 1) + '月' + d.getDate() + '日';
+	var md = en ? (MONTH_SHORT[d.getMonth()] + ' ' + d.getDate()) : ((d.getMonth() + 1) + '月' + d.getDate() + '日');
 	var dk = dateKey(n);
-	if (dk === todayKey) return '今天 · ' + md;
-	if (dk === yestKey) return '昨天 · ' + md;
+	if (dk === todayKey) return (en ? 'Today · ' : '今天 · ') + md;
+	if (dk === yestKey) return (en ? 'Yesterday · ' : '昨天 · ') + md;
 	return md;
 }
 
-function fmtRelAge(ts, nowTs) {
+function fmtRelAge(ts, nowTs, en) {
 	var n = Number(ts) || 0;
 	var now = Number(nowTs) || Math.floor(Date.now() / 1000);
 	if (!n) return '';
 	var diff = Math.max(0, now - n);
-	if (diff < 45) return '刚刚';
-	if (diff < 3600) return Math.floor(diff / 60) + 'm前';
-	if (diff < 86400) return Math.floor(diff / 3600) + 'h前';
-	return Math.floor(diff / 86400) + 'd前';
+	if (diff < 45) return en ? 'Just now' : '刚刚';
+	if (diff < 3600) return Math.floor(diff / 60) + (en ? 'm ago' : 'm前');
+	if (diff < 86400) return Math.floor(diff / 3600) + (en ? 'h ago' : 'h前');
+	return Math.floor(diff / 86400) + (en ? 'd ago' : 'd前');
 }
 
 function fmtDurCN(sec) {
@@ -88,9 +100,10 @@ function fmtDurCN(sec) {
 }
 
 function devDisplayName(item) {
-	if (!item) return '未知设备';
+	var fallback = zi18n.isEn() ? 'Unknown Client' : '未知设备';
+	if (!item) return fallback;
 	var clean = stripEmoji(item.name || item.host || '');
-	return clean || item.ip || item.mac || '未知设备';
+	return clean || item.ip || item.mac || fallback;
 }
 
 function guessCategory(name, vendor) {
@@ -138,12 +151,13 @@ function categorySvg(cat, size) {
 }
 
 function formatEventTitle(ev) {
+	var en = zi18n.isEn();
 	var parts = [devDisplayName(ev)];
 	if (ev.ip) parts.push(ev.ip);
 	if (ev.vendor) parts.push(stripEmoji(ev.vendor));
-	parts.push(ev.kind === 'offline' ? '已离线' : '已上线');
+	parts.push(ev.kind === 'offline' ? (en ? 'Disconnected' : '已离线') : (en ? 'Connected' : '已上线'));
 	parts.push(fmtTime(ev.ts));
-	if (ev.inferred) parts.push('历史小时推算');
+	if (ev.inferred) parts.push(en ? 'Hourly est.' : '历史小时推算');
 	return parts.join(' · ');
 }
 
@@ -157,6 +171,7 @@ return baseclass.extend({
 		inst.searchQuery = '';
 		inst._cfg = { w: 6, h: 2 };
 		inst._renderedKey = '';
+		inst._renderedLang = null;
 		inst._eventRefs = [];
 		inst._shellMounted = false;
 		return inst;
@@ -166,12 +181,13 @@ return baseclass.extend({
 		var self = this;
 		if (cfg) this._cfg = cfg;
 		meta = meta || {};
+		var en = zi18n.isEn();
 
 		var kindBtn = E('button', {
 			'type': 'button',
 			'id': 'zora-dt-kind-btn',
 			'class': 'micro-pill',
-			'title': '筛选事件类型：全部 / 仅上线 / 仅离线',
+			'title': en ? 'Filter events: All / Joined / Left' : '筛选事件类型：全部 / 上线 / 离线',
 			'click': function() {
 				var idx = KIND_CYCLE.indexOf(self.kindFilter);
 				self.kindFilter = KIND_CYCLE[(idx + 1) % KIND_CYCLE.length];
@@ -180,34 +196,30 @@ return baseclass.extend({
 			}
 		}, [
 			E('span', { 'class': 'pill-mini-dot', 'aria-hidden': 'true' }),
-			E('span', { 'id': 'zora-dt-kind-lbl' }, KIND_LABELS[this.kindFilter] || '全部')
+			E('span', { 'id': 'zora-dt-kind-lbl' }, kindLabel(this.kindFilter, en))
 		]);
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-dt-modes' }, [
-			{ k: 'exact', l: '逐秒' },
-			{ k: '1m',    l: '1分' },
-			{ k: '5m',    l: '5分' },
-			{ k: '15m',   l: '15分' },
-			{ k: '1h',    l: '1时' }
-		].map(function(o) {
+			'exact', '1m', '5m', '15m', '1h'
+		].map(function(k) {
 			return E('button', {
 				'type': 'button',
-				'class': 'seg-btn' + (self.mode === o.k ? ' is-active' : ''),
-				'data-dt-mode': o.k,
+				'class': 'seg-btn' + (self.mode === k ? ' is-active' : ''),
+				'data-dt-mode': k,
 				'click': function() {
-					if (self.mode === o.k) return;
-					self.mode = o.k;
+					if (self.mode === k) return;
+					self.mode = k;
 					self._syncHeader();
 					self.render();
 				}
-			}, o.l);
+			}, modeLabel(k, en));
 		}));
 
 		return E('div', { 'class': 'bento-inner' }, [
 			E('div', { 'class': 'card-head' }, [
 				E('div', { 'class': 'card-head-left' }, [
-					E('h2', { 'class': 'card-title' }, '设备上下线时光轴'),
-					E('span', { 'class': 'badge-pill is-ok', 'id': 'zora-dt-online-badge' }, '0 在线')
+					E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.device_timeline.title')),
+					E('span', { 'class': 'badge-pill is-ok', 'id': 'zora-dt-online-badge' }, en ? '0 Online' : '0 在线')
 				]),
 				E('div', { 'class': 'card-head-right' }, [
 					kindBtn,
@@ -305,11 +317,12 @@ return baseclass.extend({
 
 	_syncHeader: function(snap) {
 		var ov = this.ov;
+		var en = zi18n.isEn();
 		var badge = byId(ov, 'zora-dt-online-badge');
 		if (badge && snap) {
-			var txt = snap.summary.online + ' 在线';
+			var txt = snap.summary.online + (en ? ' Online' : ' 在线');
 			if (snap.summary.steady > 0) {
-				txt += ' · ' + snap.summary.steady + ' 常驻';
+				txt += ' · ' + snap.summary.steady + (en ? ' Steady' : ' 常驻');
 			}
 			badge.textContent = txt;
 			badge.className = 'badge-pill' + (snap.summary.online > 0 ? ' is-ok' : '');
@@ -317,18 +330,21 @@ return baseclass.extend({
 
 		var kindBtn = byId(ov, 'zora-dt-kind-btn');
 		if (kindBtn) {
+			kindBtn.title = en ? 'Filter events: All / Joined / Left' : '筛选事件类型：全部 / 上线 / 离线';
 			kindBtn.classList.toggle('is-active', this.kindFilter !== 'all');
 			kindBtn.classList.toggle('is-online', this.kindFilter === 'online');
 			kindBtn.classList.toggle('is-offline', this.kindFilter === 'offline');
 			var lbl = byId(ov, 'zora-dt-kind-lbl');
-			if (lbl) lbl.textContent = KIND_LABELS[this.kindFilter] || '全部';
+			if (lbl) lbl.textContent = kindLabel(this.kindFilter, en);
 		}
 
 		var modeEl = byId(ov, 'zora-dt-modes');
 		if (modeEl) {
 			var self = this;
 			modeEl.querySelectorAll('[data-dt-mode]').forEach(function(btn) {
-				btn.classList.toggle('is-active', btn.getAttribute('data-dt-mode') === self.mode);
+				var k = btn.getAttribute('data-dt-mode');
+				btn.textContent = modeLabel(k, en);
+				btn.classList.toggle('is-active', k === self.mode);
 			});
 		}
 	},
@@ -354,8 +370,12 @@ return baseclass.extend({
 	},
 
 	_ensureScaffold: function(box) {
-		if (this._shellMounted && box.querySelector('#zora-dt-scroll')) return;
+		var lang = zi18n.getLang();
+		var en = (lang === 'en');
+		if (this._shellMounted && this._renderedLang === lang && box.querySelector('#zora-dt-scroll')) return;
 		var self = this;
+		this._renderedLang = lang;
+		var ph = en ? 'Filter client...' : '筛选终端...';
 
 		box.innerHTML =
 			'<div class="zora-ut-wrap" id="zora-dt-wrap">' +
@@ -363,7 +383,7 @@ return baseclass.extend({
 					'<div class="zora-ut-stats tabular" id="zora-dt-stats"></div>' +
 					'<div class="zora-ut-search-wrap">' +
 						'<svg class="zora-ut-search-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
-						'<input type="search" id="zora-dt-search" class="zora-ut-search" placeholder="筛选设备..." autocomplete="off" spellcheck="false" aria-label="筛选设备">' +
+						'<input type="search" id="zora-dt-search" class="zora-ut-search" placeholder="' + esc(ph) + '" autocomplete="off" spellcheck="false" aria-label="' + esc(ph) + '">' +
 					'</div>' +
 				'</div>' +
 				'<div class="zora-ut-scroll" id="zora-dt-scroll"></div>' +
@@ -435,6 +455,7 @@ return baseclass.extend({
 	},
 
 	_renderExactSections: function(events, snap) {
+		var en = zi18n.isEn();
 		var todayKey = dateKey(snap.ts);
 		var yestKey = dateKey(snap.ts - 86400);
 		var sections = [];
@@ -446,7 +467,7 @@ return baseclass.extend({
 			if (!curSec || curSec.dk !== dk) {
 				curSec = {
 					dk: dk,
-					label: fmtDayDivider(ev.ts, todayKey, yestKey),
+					label: fmtDayDivider(ev.ts, todayKey, yestKey, en),
 					items: []
 				};
 				sections.push(curSec);
@@ -472,13 +493,17 @@ return baseclass.extend({
 
 				var isOff = item.kind === 'offline';
 				var cat = guessCategory(item.name, item.vendor);
-				var relTxt = item.inferred ? '约整点' : fmtRelAge(item.ts, snap.ts);
-				var pillTxt = isOff ? '已离线' : '已上线';
+				var relTxt = item.inferred ? (en ? '~Hourly' : '约整点') : fmtRelAge(item.ts, snap.ts, en);
+				var pillTxt = isOff ? (en ? 'Disconnected' : '已离线') : (en ? 'Connected' : '已上线');
 				var durTxt = '';
 				if (isOff) {
-					durTxt = item.duration_s >= 60 ? ('在线 ' + fmtDurCN(item.duration_s)) : '短暂连接';
+					durTxt = item.duration_s >= 60
+						? ((en ? 'Online ' : '在线 ') + fmtDurCN(item.duration_s))
+						: (en ? 'Brief session' : '短暂连接');
 				} else {
-					durTxt = item.duration_s >= 60 ? ('离线 ' + fmtDurCN(item.duration_s) + ' 后重连') : '刚刚接入';
+					durTxt = item.duration_s >= 60
+						? (en ? ('Reconnected after ' + fmtDurCN(item.duration_s)) : ('离线 ' + fmtDurCN(item.duration_s) + ' 后重连'))
+						: (en ? 'New session' : '刚刚接入');
 				}
 
 				html.push(
@@ -511,6 +536,7 @@ return baseclass.extend({
 	},
 
 	_renderBucketSections: function(events, snap, bucketSec) {
+		var en = zi18n.isEn();
 		var todayKey = dateKey(snap.ts);
 		var yestKey = dateKey(snap.ts - 86400);
 		var buckets = [];
@@ -540,7 +566,7 @@ return baseclass.extend({
 			if (!curSec || curSec.dk !== bk.dk) {
 				curSec = {
 					dk: bk.dk,
-					label: fmtDayDivider(bk.ts, todayKey, yestKey),
+					label: fmtDayDivider(bk.ts, todayKey, yestKey, en),
 					buckets: [],
 					evCount: 0
 				};
@@ -568,8 +594,8 @@ return baseclass.extend({
 					: (bkt.joins > 0 ? 'is-online' : 'is-offline');
 
 				var headDeltas = [];
-				if (bkt.joins > 0) headDeltas.push('<span class="zora-ut-bdelta is-online tabular">+' + bkt.joins + ' 上线</span>');
-				if (bkt.leaves > 0) headDeltas.push('<span class="zora-ut-bdelta is-offline tabular">-' + bkt.leaves + ' 离线</span>');
+				if (bkt.joins > 0) headDeltas.push('<span class="zora-ut-bdelta is-online tabular">+' + bkt.joins + (en ? ' Joined' : ' 上线') + '</span>');
+				if (bkt.leaves > 0) headDeltas.push('<span class="zora-ut-bdelta is-offline tabular">-' + bkt.leaves + (en ? ' Left' : ' 离线') + '</span>');
 
 				var miniRows = new Array(bkt.events.length);
 				for (var m = 0; m < bkt.events.length; m++) {
@@ -579,8 +605,8 @@ return baseclass.extend({
 					var isOff = evItem.kind === 'offline';
 					var cat = guessCategory(evItem.name, evItem.vendor);
 					var durTxt = isOff
-						? (evItem.duration_s >= 60 ? ('在线 ' + fmtDurCN(evItem.duration_s)) : '短暂连接')
-						: (evItem.duration_s >= 60 ? ('离线 ' + fmtDurCN(evItem.duration_s) + ' 后重连') : '刚刚接入');
+						? (evItem.duration_s >= 60 ? ((en ? 'Online ' : '在线 ') + fmtDurCN(evItem.duration_s)) : (en ? 'Brief session' : '短暂连接'))
+						: (evItem.duration_s >= 60 ? (en ? ('Reconnected after ' + fmtDurCN(evItem.duration_s)) : ('离线 ' + fmtDurCN(evItem.duration_s) + ' 后重连')) : (en ? 'New session' : '刚刚接入'));
 
 					miniRows[m] =
 						'<div class="zora-ut-mini-row ' + (isOff ? 'is-offline' : 'is-online') + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(evItem)) + '">' +
@@ -590,7 +616,7 @@ return baseclass.extend({
 							(evItem.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(evItem.ip) + '</span>') : '') +
 							'<span class="zora-ut-mini-right">' +
 								'<span class="zora-ut-mini-ts mono tabular">' + esc(fmtClockHMS(evItem.ts)) + '</span>' +
-								'<span class="zora-ut-pill ' + (isOff ? 'is-offline' : 'is-online') + '">' + (isOff ? '已离线' : '已上线') + '</span>' +
+								'<span class="zora-ut-pill ' + (isOff ? 'is-offline' : 'is-online') + '">' + (isOff ? (en ? 'Disconnected' : '已离线') : (en ? 'Connected' : '已上线')) + '</span>' +
 								'<span class="zora-ut-dur tabular">' + esc(durTxt) + '</span>' +
 							'</span>' +
 						'</div>';
@@ -600,7 +626,7 @@ return baseclass.extend({
 					'<div class="zora-ut-bucket">' +
 						'<div class="zora-ut-time">' +
 							'<span class="zora-ut-clock mono tabular">' + esc(fmtClockHM(bkt.ts)) + '</span>' +
-							'<span class="zora-ut-rel">' + esc(fmtRelAge(bkt.ts, snap.ts)) + '</span>' +
+							'<span class="zora-ut-rel">' + esc(fmtRelAge(bkt.ts, snap.ts, en)) + '</span>' +
 						'</div>' +
 						'<div class="zora-ut-spine" aria-hidden="true">' +
 							'<span class="zora-ut-line"></span>' +
@@ -624,11 +650,13 @@ return baseclass.extend({
 		var ov = this.ov;
 		var box = byId(ov, 'zora-device-timeline-body');
 		if (!box) return;
+		var en = zi18n.isEn();
 
 		if (!this.data) {
 			this._shellMounted = false;
+			this._renderedLang = null;
 			this._syncHeader(null);
-			box.innerHTML = '<div class="clients-empty">正在采集 15 秒高精度设备跳变时间线…</div>';
+			box.innerHTML = '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>';
 			return;
 		}
 
@@ -655,15 +683,23 @@ return baseclass.extend({
 		var filtered = this._filterEvents(snap.events);
 		var isFiltered = (this.kindFilter !== 'all' || !!this.searchQuery);
 
-		statsEl.innerHTML =
-			'<span>24h 跳变 <strong>' + snap.events.length + '</strong> 次</span>' +
-			'<span class="zora-ut-stat-sep">·</span>' +
-			'<span class="zora-ut-stat-up">↑ ' + snap.joins24 + ' 上线</span>' +
-			'<span class="zora-ut-stat-dn">↓ ' + snap.leaves24 + ' 离线</span>' +
-			(snap.summary.steady > 0
-				? ('<span class="zora-ut-stat-sep zora-ut-steady-sep">·</span><span class="zora-ut-steady">常驻稳定 <strong>' + snap.summary.steady + '</strong> 台（已静默）</span>')
-				: '') +
-			(isFiltered ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">匹配 ' + filtered.length + ' 条</span>') : '');
+		statsEl.innerHTML = en
+			? ('<span>24h <strong>' + snap.events.length + '</strong> events</span>' +
+				'<span class="zora-ut-stat-sep">·</span>' +
+				'<span class="zora-ut-stat-up">↑ ' + snap.joins24 + ' Joined</span>' +
+				'<span class="zora-ut-stat-dn">↓ ' + snap.leaves24 + ' Left</span>' +
+				(snap.summary.steady > 0
+					? ('<span class="zora-ut-stat-sep zora-ut-steady-sep">·</span><span class="zora-ut-steady"><strong>' + snap.summary.steady + '</strong> Steady (quiet)</span>')
+					: '') +
+				(isFiltered ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">' + filtered.length + ' matched</span>') : ''))
+			: ('<span>24h 变更 <strong>' + snap.events.length + '</strong> 次</span>' +
+				'<span class="zora-ut-stat-sep">·</span>' +
+				'<span class="zora-ut-stat-up">↑ ' + snap.joins24 + ' 上线</span>' +
+				'<span class="zora-ut-stat-dn">↓ ' + snap.leaves24 + ' 离线</span>' +
+				(snap.summary.steady > 0
+					? ('<span class="zora-ut-stat-sep zora-ut-steady-sep">·</span><span class="zora-ut-steady">常驻 <strong>' + snap.summary.steady + '</strong> 台（已静默）</span>')
+					: '') +
+				(isFiltered ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">匹配 ' + filtered.length + ' 条</span>') : ''));
 
 		this._eventRefs = [];
 
@@ -673,15 +709,15 @@ return baseclass.extend({
 					'<span class="zora-ut-empty-ico" aria-hidden="true">' +
 						'<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>' +
 					'</span>' +
-					'<div class="zora-ut-empty-title">过去 24 小时全网稳定</div>' +
-					'<div class="zora-ut-empty-sub">当前 ' + snap.summary.online + ' 台设备均保持稳定在线，尚未发生上下线跳变（15 秒精度实时监测中）</div>' +
+					'<div class="zora-ut-empty-title">' + (en ? 'No Transitions in Past 24h' : '过去 24 小时无上下线变更') + '</div>' +
+					'<div class="zora-ut-empty-sub">' + (en ? (snap.summary.online + ' clients currently online with no state changes') : ('当前 ' + snap.summary.online + ' 台设备保持在线')) + '</div>' +
 				'</div>';
 		} else if (filtered.length === 0) {
 			scrollEl.innerHTML =
 				'<div class="zora-ut-empty is-filter">' +
-					'<div class="zora-ut-empty-title">无匹配的跳变记录</div>' +
-					'<div class="zora-ut-empty-sub">当前筛选条件下未命中任何设备上下线事件</div>' +
-					'<button type="button" class="micro-pill" data-ut-reset="1">重置筛选</button>' +
+					'<div class="zora-ut-empty-title">' + (en ? 'No Matching Events' : '无匹配记录') + '</div>' +
+					'<div class="zora-ut-empty-sub">' + (en ? 'No client state changes match the active filter' : '当前筛选条件下未命中任何记录') + '</div>' +
+					'<button type="button" class="micro-pill" data-ut-reset="1">' + (en ? 'Reset Filter' : '重置筛选') + '</button>' +
 				'</div>';
 		} else if (this.mode === 'exact') {
 			scrollEl.innerHTML = this._renderExactSections(filtered, snap);

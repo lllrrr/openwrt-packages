@@ -1,20 +1,16 @@
 # AGENTS.md
 
-Working notes for anyone (human or agent) changing this repository. Read this
-before touching the code; most of it is knowledge that cost a broken router to
-acquire.
+Working notes for anyone changing this repository. Read this before editing code; most of it was learned from breaking a live router.
 
 ## What this is
 
-`zora` (`zora-core` + `luci-theme-zora`) — a decoupled OpenWrt access-control,
-4-way telemetry, passive AppID/QoS, and WireGuard console.
-Repository: `https://github.com/rheatin/zora`.
+`zora` (`zora-core` and `luci-theme-zora`) is a decoupled OpenWrt console for access control, 4-way telemetry, passive AppID and QoS, WireGuard management, and SHA-256 verified hot updates. Repository: `https://github.com/rheatin/zora`.
 
 ## Branches
 
 | Branch | Meaning |
 |---|---|
-| `main` | current active branch (consolidated 14-card Bento console, 16 Lua modules, capability-adaptive `zora-core` + `luci-theme-zora`) |
+| `main` | Active branch for `v3.1.0` with a 14-card dashboard, 17 Lua modules, and capability-adaptive `zora-core` and `luci-theme-zora` |
 
 ## The router this runs on
 
@@ -25,64 +21,58 @@ lucky (reverse proxy) on :1443 · honk (eBPF TPROXY) · wg-home (sing-box)
 qosmate: hfsc + cake on pppoe-wan / ifb-pppoe-wan (do not modify upstream scripts)
 ```
 
-State lives in `/etc/zora/*.json`; high-frequency samples live in `/tmp/zora-*`
-(tmpfs) to prevent flash wear. Direct router SSH runs on port `8622` (if
-deploying manually via `scp`/`ssh`, verify permissions and LF endings). There is
-no build step in the deployment loop for either `zora-core` or `luci-theme-zora`.
+Persistent state lives in `/etc/zora/*.json`, and `/etc/zora/version` holds the single version string `3.1.0`. High-frequency samples live in `/tmp/zora-*` on tmpfs to prevent flash wear. Direct router SSH runs on port `8622`; verify file permissions and LF line endings when deploying manually via `scp` or `ssh`. Neither `zora-core` nor `luci-theme-zora` has a build step.
 
 ## Non-negotiable constraints
 
-1. **Never interrupt the LAN.** No `fw4 reload`, no `dnsmasq restart` and no
-   service restart on a scheduled path. A scheduled feed refresh once reloaded
-   the whole firewall; that is what this rule exists to prevent.
-2. **Never block a trusted proxy.** The address in `trusted_proxies.json` is
-   what every reverse-proxied service sits behind.
-3. **Derived artifacts must be reconciled, not appended.** Anything computed
-   from the rule set (the QoS nft sets, the honk bypass include) has to be
-   recomputed from scratch on every apply, so removing a rule removes its
-   entries.
-4. **A state/kernel mismatch must be fixable from the UI**, not by SSH.
+1. Never interrupt the LAN. Do not run `fw4 reload`, `dnsmasq restart`, or any service restart on a scheduled path. A scheduled feed refresh once reloaded the firewall and broke LAN connectivity.
+2. Never block a trusted proxy. Every reverse-proxied service sits behind the address in `trusted_proxies.json`.
+3. Reconcile derived artifacts instead of appending. Recompute QoS nft sets and the honk bypass include from scratch on every apply so deleting a rule deletes its entries.
+4. Keep every state and kernel mismatch fixable from the UI rather than requiring SSH.
 
 ## Environment traps that have already bitten
 
 | Trap | Symptom | Rule |
 |---|---|---|
-| Lua 5.1 has no bitwise operators | `unexpected symbol near '<'` | use arithmetic (`math.floor(a / size)`) |
-| `gmatch("[^;]*")` double-matches consecutive separators | fields shift by one | split with `(s .. ";"):gmatch("([^;]*);")` |
-| `""` is truthy in Lua | a device-only rule rendered as `ip daddr 0.0.0.0` | test `x ~= ""` explicitly |
-| `find("%.", 1, true)` is a literal `%.` | domain validation always fails | `find(".", 1, true)` |
-| rpcd runs with a restrictive umask | files it writes are `600`, dnsmasq silently ignores them | `chmod 644` anything dnsmasq must read |
-| Python on Windows writes CRLF | `#!/usr/bin/env lua\r` breaks the rpcd plugin | normalise every file to LF after editing |
-| rpcd plugin with CRLF shebang | `ubus list zora.core` returns nothing and every call is `Not found` — no log line anywhere | `python -c` over the file to strip `\r\n` before scp; check with `head -1 \| hexdump -C` |
-| running the plugin with plain `lua` | it hangs forever waiting on stdin, which looks like a code bug | always `< /dev/null`; rpcd itself is fine |
-| dnsmasq drops the AD bit | dnscheck.tools reports every DNSSEC row as FAIL even though the upstream resolver validated it (check: query the upstream directly and compare AD) | `/etc/dnsmasq.conf` needs `proxy-dnssec`; the UCI key `proxy_dnssec` is silently ignored, so append the raw option and restart dnsmasq |
-| honk exits on NFQUEUE netlink errors | `NFQUEUE listener failed: unexpected netfilter netlink message`; procd's default respawn gives up after 5 tries/hour and the router then has **no DNS and no proxy at all** | `/etc/init.d/honk-watch` polls every 30s and restarts it; do not rely on procd alone |
-| tar deploy from the workspace | static assets return 403 Forbidden, LuCI page breaks | workspace files can be mode 660 and tar preserves modes; uhttpd serves as non-root — `chmod 644` web assets (`755` dirs) after every deploy |
-| `git reset --hard` moves the working tree | the next scp deployed the *old* code over the router | check `git status` before deploying |
-| `/etc/nftables.d/*.nft` is included **inside** the fw4 table | a `table` declaration there is a syntax error and the whole firewall fails to reload - every rule silently disappears | only bare chains/sets there; put standalone tables elsewhere |
-| Lua 5.1 allows 200 locals per chunk | `main function has more than 200 local variables` - the plugin fails to load and the whole app disappears | hang new state off an existing table (`IDX.*`) instead of adding a local |
-| local functions must be declared before use | a call binds to a nil global and the method dies with "No response" | forward-declare at the top of the file |
+| Lua 5.1 has no bitwise operators | `unexpected symbol near '<'` | Use arithmetic such as `math.floor(a / size)` |
+| `gmatch("[^;]*")` double-matches consecutive separators | Fields shift by one | Split with `(s .. ";"):gmatch("([^;]*);")` |
+| `""` is truthy in Lua | Device-only rule renders as `ip daddr 0.0.0.0` | Test `x ~= ""` explicitly |
+| `find("%.", 1, true)` searches for literal `%.` | Domain validation always fails | Use `find(".", 1, true)` |
+| rpcd runs with a restrictive umask | Written files get mode `600` and dnsmasq ignores them | Run `chmod 644` on any file dnsmasq must read |
+| Python on Windows writes CRLF | `#!/usr/bin/env lua\r` breaks the rpcd plugin | Normalize every edited file to LF |
+| rpcd plugin has a CRLF shebang | `ubus list zora.core` returns nothing and calls return `Not found` with no log line | Strip `\r\n` before `scp` and verify with `head -1 \| hexdump -C` |
+| Running the plugin with plain `lua` | Process hangs forever reading stdin | Always pass `< /dev/null` when invoking directly |
+| dnsmasq drops the AD bit | `dnscheck.tools` marks every DNSSEC row as FAIL even when upstream validates | Append `proxy-dnssec` to `/etc/dnsmasq.conf` because UCI `proxy_dnssec` is ignored, then restart dnsmasq |
+| honk exits on NFQUEUE netlink errors | `NFQUEUE listener failed: unexpected netfilter netlink message`; procd stops respawning after 5 tries per hour and DNS and proxy stop | Keep `/etc/init.d/honk-watch` polling every 30s to restart honk instead of relying on procd alone |
+| tar deploy from the workspace | Static web assets return `403 Forbidden` and LuCI breaks | Run `chmod 644` on web assets and `755` on directories after every deploy because uhttpd runs as non-root |
+| `git reset --hard` moves the working tree | The next `scp` deploys stale code to the router | Check `git status` before deploying |
+| `/etc/nftables.d/*.nft` is included inside the fw4 table | A `table` declaration causes a syntax error and fw4 drops every rule | Put only bare chains and sets in `/etc/nftables.d/*.nft` and put standalone tables elsewhere |
+| Lua 5.1 allows 200 locals per chunk | `main function has more than 200 local variables` and the app disappears | Store new state on an existing table such as `IDX.*` instead of adding locals |
+| Local functions must be declared before use | Calls bind to a nil global and fail with `No response` | Forward-declare local functions at the top of the file |
 
-## Architecture & module layout
+## Architecture and module layout
 
-### Backend (`root/usr/lib/lua/zora/` — 16 Lua 5.1 modules)
+### Backend (`root/usr/lib/lua/zora/`, 17 Lua 5.1 modules)
 
-- `apps.lua`, `app_presets.lua`: passive AppID signatures, seeding, and presets.
-- `devices.lua`, `presence.lua`: device discovery, alias merging, 15s transition-only online presence sampling (`devicetimeline`, tmpfs `/tmp/zora-presence.json`, checkpointed every 900s to `/etc/zora/presence.json`).
-- `dnslearn.lua`, `domains.lua`: passive UDP/53 response parser and Dnsmasq domain blocklist.
-- `feeds.lua`: external blocklist feed downloader and set reconciler.
-- `json.lua`, `net.lua`, `system.lua`: atomic JSON persistence, IP/MAC/CIDR normalization, `ip2region` GeoIP and system probes.
-- `modules.lua`: capability discovery (`capabilities`), batched dashboard snapshot (`modules_snapshot`), and backend data builders (`proxymap`, `proxyledger`, `wanpulse`, `liveflows`, `ingressradar`, `dnsradar`, `autodirectview`).
-- `nft.lua`: standalone nftables table sync (`inet zora_block`, `inet zora_limit`, `inet zora_tag`).
-- `notify.lua`: Bark / Telegram / Webhook dispatcher with cooldowns.
-- `proxy.lua`: multi-engine proxy adapter (`honk` / `openclash` / `singbox` / `none`).
-- `traffic.lua`: 4-way traffic accounting, 90-point 2s live ring (`/tmp/zora-traffic-live.json`), hourly/daily trends, per-device rate & soft conntrack hysteresis limits.
-- `wg.lua`: `wg-home` (`sing-box`) WireGuard endpoint & peer manager.
+- `apps.lua` and `app_presets.lua` manage passive AppID signatures, seeding, and presets.
+- `devices.lua` and `presence.lua` manage device discovery, alias merging, and 15-second transition-only presence sampling (`devicetimeline`), which stores hot state in `/tmp/zora-presence.json` and checkpoints every 900 seconds to `/etc/zora/presence.json`.
+- `dnslearn.lua` and `domains.lua` parse passive UDP/53 responses and maintain the Dnsmasq domain blocklist.
+- `feeds.lua` downloads external blocklist feeds and reconciles nftables sets without reloading fw4.
+- `json.lua`, `net.lua`, and `system.lua` handle atomic JSON persistence, IP/MAC/CIDR normalization, `ip2region` GeoIP lookups, and system probes.
+- `modules.lua` handles capability discovery (`capabilities`), batched dashboard snapshots (`modules_snapshot`), and backend data builders (`proxymap`, `proxyledger`, `wanpulse`, `liveflows`, `ingressradar`, `dnsradar`, `autodirectview`).
+- `nft.lua` syncs standalone nftables tables (`inet zora_block`, `inet zora_limit`, `inet zora_tag`).
+- `notify.lua` dispatches Bark, Telegram, and Webhook alerts with per-rule cooldowns.
+- `proxy.lua` adapts `honk`, `openclash`, `singbox`, and direct-only `none` modes.
+- `traffic.lua` tracks 4-way traffic, a 90-point 2-second ring in `/tmp/zora-traffic-live.json`, hourly and daily trends, per-device rate limits, and soft conntrack hysteresis limits.
+- `version.lua` reads `/etc/zora/version` (`3.1.0`) and manages update manifest and SHA-256 verification metadata for `/usr/sbin/zora-update` (`updatecheck`, `updateapply`, `updatestatus`).
+- `wg.lua` manages the `wg-home` (`sing-box`) WireGuard endpoint and peers.
 
 ### Frontend (`luci-theme-zora/`)
 
-- Zero-build theme shell: `ucode/template/themes/zora/{header,footer,sysauth}.ut`, `htdocs/luci-static/zora/{cascade.css,logo.svg}`.
-- Vanilla JS LuCI `baseclass` modules under `htdocs/luci-static/resources/`: `menu-zora.js`, `view/zora/overview.js` (14 Bento widgets, 13 visible by default across 6 rows), and `zora/{rpc,widgets,live_chart,proxy_map,device_timeline,settings,qrcode}.js`.
+- Zero-build theme shell in `ucode/template/themes/zora/{header,footer,sysauth}.ut` and flat Light and Dark token CSS in `htdocs/luci-static/zora/{cascade.css,logo.svg}`.
+- Vanilla JS LuCI `baseclass` modules under `htdocs/luci-static/resources/`: `menu-zora.js`, `view/zora/overview.js` (14 cards across 6 rows, 13 visible by default), and `zora/{rpc,i18n,widgets,live_chart,proxy_map,device_timeline,settings,qrcode}.js`.
+- Card titles use short 1-word English labels (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Groups`, `QoS`) and concise Chinese labels switched live by `zora/i18n.js`, persisted in `localStorage` and `/etc/zora/ui_prefs.json`.
+- `luci-theme-bootstrap` remains installed as the Theme Fallback.
 
 ### Kernel nftables tables
 
@@ -100,60 +90,41 @@ nft table inet dscptag    (qosmate, postrouting mangle = -150)
   meta priority set ip dscp map @priomap  -> hfsc class
 ```
 
-DSCP → class: `ef/cs5 → 1:11`, `cs4/af41 → 1:12`, `cs0 → 1:13`,
-`af11/cs2 → 1:14`, `cs1 → 1:15`.
+DSCP values map to HFSC classes as follows:
 
-## The hard limit: proxied traffic cannot be shaped per app
+- `ef` and `cs5` map to `1:11`
+- `cs4` and `af41` map to `1:12`
+- `cs0` maps to `1:13`
+- `af11` and `cs2` map to `1:14`
+- `cs1` maps to `1:15`
 
-honk **terminates** every intercepted TCP connection and opens its own. A DSCP
-set on the client's packet therefore never reaches the WAN; the outbound packet
-is a new skb generated by honk.
+## Proxied traffic shaping limit
 
-**Consequence:** per-app DSCP works only for traffic that bypasses honk —
-game UDP, and anything resolved to a real address. Measured under OpenClash:
-930 marked packets on the LAN leg, zero `tos 0x80` on `pppoe-wan`. honk does
-not change that physics.
+honk terminates every intercepted TCP connection and opens its own outbound socket. Any DSCP value marked on a client packet never reaches the WAN because honk generates a fresh outbound skb.
 
-Do not promise per-app shaping for proxied apps. The honest options are a
-separate honk outbound per app, or accepting the limit.
+Per-app DSCP therefore applies only to traffic that bypasses honk, such as game UDP and flows resolved to a real address. Testing under OpenClash measured 930 marked packets on the LAN leg and zero `tos 0x80` packets on `pppoe-wan`; honk shares this kernel behavior.
+
+Do not promise per-app shaping for proxied apps. The only viable choices are assigning a separate honk outbound per app or accepting the limit.
 
 ## Application identification
 
-honk replaces OpenClash here, and the data source changed with it.
+honk replaces OpenClash on this router and changes the telemetry source:
 
-- The native API (`/api/v1/connections`, `127.0.0.1:9527`) gives the real
-  client address, domain, outbound group and byte counters. There is no fake
-  IP to reverse, so no conntrack join is needed. `dial_mode: domain++` means
-  the client's own flow still carries a real address.
-- **Proxied flows never reach conntrack.** honk intercepts with eBPF TPROXY,
-  so `/proc/net/nf_conntrack` only holds direct traffic. Any accounting built
-  on conntrack silently loses every proxied byte.
-- **Connections live about ten seconds.** The 55-second tick would miss
-  almost all of them, so `zora-watch` runs `honkpoll` every two seconds and
-  accumulates deltas in `/tmp/zora-honk-pending.json`; `qosrefresh` flushes
-  every 10s, `wanpulsesample` (plus `presence.sample`) runs every 15s, and
-  `tick` runs periodic maintenance every 55s. Polling is the only way to see
-  short flows.
-- **The two APIs do not share connection ids.** Node names only exist in the
-  Clash-compatible `/connections` (`chains[1]` is the leaf, `chains[#]` the
-  group); the native API's `chain` is empty. Join them on the four-tuple
-  `srcIP:srcPort|dstIP:dstPort`, not on `id`.
-- Only hostname/address matches count. **Port-only matches are not evidence**:
-  `tcp/6000-9000` is Home Assistant, access points and torrent clients, not a
-  game. An early version reported 8 MB of Home Assistant traffic as King of
-  Glory.
-- Payload fingerprints (`00:33|1:66|02:00|03:0a`) are sampled every five
-  minutes: tcpdump on the candidate ports only, 96 bytes, ≤250 packets.
-  A hit converts a port guess into a learned address.
+- The native API (`/api/v1/connections`, `127.0.0.1:9527`) reports the real client address, domain, outbound group, and byte counters. Because `dial_mode: domain++` preserves real destination addresses, no fake-IP reversal or conntrack join is needed.
+- Proxied flows bypass conntrack. honk intercepts with eBPF TPROXY, so `/proc/net/nf_conntrack` records direct traffic only. Accounting built solely on conntrack silently drops every proxied byte.
+- Short connections live roughly ten seconds. A 55-second poll misses most of them, so `zora-watch` runs `honkpoll` every 2 seconds and accumulates deltas in `/tmp/zora-honk-pending.json`, `qosrefresh` flushes every 10 seconds, `wanpulsesample` and `presence.sample` run every 15 seconds, and `tick` runs periodic maintenance every 55 seconds.
+- The two honk APIs do not share connection IDs. Node names appear only in the Clash-compatible `/connections` endpoint (`chains[1]` is the leaf and `chains[#]` is the group), while the native API leaves `chain` empty. Join both feeds on the four-tuple `srcIP:srcPort|dstIP:dstPort` rather than `id`.
+- Match applications by hostname or address only. Port-only guesses create false positives; `tcp/6000-9000` carries Home Assistant, access points, and torrent clients, which once misattributed 8 MB of Home Assistant traffic to King of Glory.
+- Payload fingerprints (`00:33|1:66|02:00|03:0a`) run every 5 minutes via tcpdump on candidate ports only and capture 96 bytes for at most 250 packets. A match promotes a port candidate to a learned address.
 
 ## Verification recipes
 
 ```sh
-# health & QoSmate 5-tier read-only summary
+# health and QoSmate 5-tier read-only summary
 ubus call zora.core selfcheck
 ubus call zora.core syshealth
 
-# capability discovery & Bento snapshot
+# capability discovery and dashboard snapshot
 ubus call zora.core capabilities
 ubus call zora.core modules_snapshot '{"wants":"live_chart,proxy_map,device_timeline"}'
 ubus call zora.core proxymap
@@ -163,7 +134,7 @@ ubus call zora.core devicetimeline
 ubus call zora.core iplist '{"limit":"0"}'
 nft list set inet zora_block blocked_ip4
 
-# did the pure DSCP tagger fire
+# verify the pure DSCP tagger fired
 nft list table inet zora_tag | grep 'ip dscp'
 
 # dual-source 4-way traffic (direct/proxy x in/out)
@@ -172,12 +143,15 @@ ubus call zora.core trafficlive '{"range":"today"}'
 # feed refresh must not rebuild the ruleset
 nft -a list set inet zora_block blocked_ip4 | grep -o 'handle [0-9]*'   # before/after
 
-# is the honk poller alive and seeing flows
+# verify the honk poller is alive and seeing flows
 ubus call zora.core honkpoll
 ls -lh /tmp/zora-traffic-* /tmp/zora-presence.json
+
+# version and hot update check
+cat /etc/zora/version
+ubus call zora.core updatecheck
 ```
 
 ## Style
 
-Terse code, comments explain *why*. No new dependencies without asking.
-Delete dead code rather than leaving it behind a flag.
+Write terse code with comments that explain why. Do not add new dependencies without asking. Delete dead code instead of keeping it behind a flag.

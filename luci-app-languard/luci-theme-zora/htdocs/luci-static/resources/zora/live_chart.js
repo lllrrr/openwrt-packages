@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require zora.rpc as zrpc';
+'require zora.i18n as zi18n';
 
 var esc = zrpc.esc;
 var fmtRate = zrpc.fmtRate;
@@ -183,6 +184,7 @@ return baseclass.extend({
 		inst._plotState = null;
 		inst._renderedH = null;
 		inst._renderedW = null;
+		inst._renderedLang = null;
 		return inst;
 	},
 
@@ -190,12 +192,13 @@ return baseclass.extend({
 		var self = this;
 		if (cfg) this._cfg = cfg;
 		meta = meta || {};
+		var en = zi18n.isEn();
 
 		var pauseBtn = E('button', {
 			'type': 'button',
 			'class': 'micro-pill is-live',
 			'id': 'zora-lc-pause-btn',
-			'title': '冻结或恢复实时波形采样',
+			'title': en ? 'Pause or resume live sampling' : '暂停或恢复实时波形采样',
 			'click': function() {
 				self.paused = !self.paused;
 				self._syncHeader();
@@ -205,25 +208,25 @@ return baseclass.extend({
 				self.render(false);
 			}
 		});
-		pauseBtn.innerHTML = '<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>实时</span>';
+		pauseBtn.innerHTML = '<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>';
 
 		var scaleBtn = E('button', {
 			'type': 'button',
 			'class': 'micro-pill',
 			'id': 'zora-lc-scale-btn',
-			'title': '切换上下对称缩放 / 上下行独立缩放',
+			'title': en ? 'Toggle symmetric or split axis scaling' : '切换对称或独立纵轴缩放',
 			'click': function() {
 				self.scaleMode = (self.scaleMode === 'sym') ? 'split' : 'sym';
 				self._syncHeader();
 				self.render(false);
 			}
-		}, '对称');
+		}, en ? 'Sym' : '对称');
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-lc-modes' }, [
-			{ k: '4way',   l: '四路分层' },
-			{ k: 'total',  l: '总吞吐' },
-			{ k: 'proxy',  l: '仅代理' },
-			{ k: 'direct', l: '仅直连' }
+			{ k: '4way',   l: en ? '4-Way' : '四路' },
+			{ k: 'total',  l: en ? 'Total' : '总计' },
+			{ k: 'proxy',  l: en ? 'Proxy' : '代理' },
+			{ k: 'direct', l: en ? 'Direct' : '直连' }
 		].map(function(o) {
 			return E('button', {
 				'type': 'button',
@@ -240,8 +243,7 @@ return baseclass.extend({
 		return E('div', { 'class': 'bento-inner' }, [
 			E('div', { 'class': 'card-head' }, [
 				E('div', { 'class': 'card-head-left' }, [
-					E('h2', { 'class': 'card-title' }, meta.title || '实时吞吐波形'),
-					E('span', { 'class': 'badge-pill is-accent', 'id': 'zora-lc-scale-badge' }, '对称自适应')
+					E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.live_chart.title'))
 				]),
 				E('div', { 'class': 'card-head-right' }, [
 					modeSeg,
@@ -255,15 +257,12 @@ return baseclass.extend({
 
 	_syncHeader: function() {
 		var ov = this.ov;
-		var scaleBadge = byId(ov, 'zora-lc-scale-badge');
-		if (scaleBadge) {
-			scaleBadge.textContent = (this.scaleMode === 'sym') ? '对称自适应' : '上下独立轴';
-			scaleBadge.className = 'badge-pill ' + (this.scaleMode === 'sym' ? 'is-accent' : 'is-ok');
-		}
+		var en = zi18n.isEn();
 
 		var scaleBtn = byId(ov, 'zora-lc-scale-btn');
 		if (scaleBtn) {
-			scaleBtn.textContent = (this.scaleMode === 'sym') ? '对称' : '独立';
+			scaleBtn.textContent = (this.scaleMode === 'sym') ? (en ? 'Sym' : '对称') : (en ? 'Split' : '独立');
+			scaleBtn.title = en ? 'Toggle symmetric or split axis scaling' : '切换对称或独立纵轴缩放';
 			scaleBtn.classList.toggle('is-active', this.scaleMode === 'split');
 		}
 
@@ -271,16 +270,25 @@ return baseclass.extend({
 		if (pauseBtn) {
 			pauseBtn.classList.toggle('is-live', !this.paused);
 			pauseBtn.classList.toggle('is-active', this.paused);
+			pauseBtn.title = en ? 'Pause or resume live sampling' : '暂停或恢复实时波形采样';
 			pauseBtn.innerHTML = this.paused
-				? (SVG_PLAY_ICON + '<span>已冻结</span>')
-				: ('<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>实时</span>');
+				? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '暂停') + '</span>')
+				: ('<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
 		}
 
 		var modeEl = byId(ov, 'zora-lc-modes');
 		if (modeEl) {
 			var self = this;
+			var modeLabels = {
+				'4way': en ? '4-Way' : '四路',
+				'total': en ? 'Total' : '总计',
+				'proxy': en ? 'Proxy' : '代理',
+				'direct': en ? 'Direct' : '直连'
+			};
 			modeEl.querySelectorAll('[data-lc-mode]').forEach(function(btn) {
-				btn.classList.toggle('is-active', btn.getAttribute('data-lc-mode') === self.mode);
+				var k = btn.getAttribute('data-lc-mode');
+				if (modeLabels[k]) btn.textContent = modeLabels[k];
+				btn.classList.toggle('is-active', k === self.mode);
 			});
 		}
 	},
@@ -441,13 +449,16 @@ return baseclass.extend({
 		var stageH = this._getStageHeight(cfg);
 		var w = Number(cfg && cfg.w) || 6;
 		var h = Number(cfg && cfg.h) || 2;
+		var lang = zi18n.getLang();
+		var en = (lang === 'en');
 		var existingStage = byId(this.ov, 'zora-lc-stage');
-		if (existingStage && box.contains(existingStage) && this._renderedH === h && this._renderedW === w) {
+		if (existingStage && box.contains(existingStage) && this._renderedH === h && this._renderedW === w && this._renderedLang === lang) {
 			return;
 		}
 
 		this._renderedH = h;
 		this._renderedW = w;
+		this._renderedLang = lang;
 
 		var wrapCls = 'zora-lc-wrap is-h' + h + (w <= 4 ? ' is-w4' : (w >= 12 ? ' is-w12' : ''));
 		var yaxisMidTop = h >= 2 ? '<span id="zora-lc-y-dn-mid">+0 B/s</span>' : '';
@@ -457,22 +468,22 @@ return baseclass.extend({
 			'<div class="' + wrapCls + '" id="zora-lc-wrap" data-h="' + h + '" data-w="' + w + '">' +
 				'<div class="zora-lc-kpis tabular" id="zora-lc-kpis">' +
 					'<div class="zora-lc-kpi is-dn">' +
-						'<span class="zora-kpi-lbl">↓ 实时下行</span>' +
+						'<span class="zora-kpi-lbl">↓ ' + (en ? 'Download' : '下行') + '</span>' +
 						'<strong class="zora-kpi-val is-dn" id="zora-lc-kpi-dn">0 B/s</strong>' +
 						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-dn-sub">-</span>' +
 					'</div>' +
 					'<div class="zora-lc-kpi is-up">' +
-						'<span class="zora-kpi-lbl">↑ 实时上行</span>' +
+						'<span class="zora-kpi-lbl">↑ ' + (en ? 'Upload' : '上行') + '</span>' +
 						'<strong class="zora-kpi-val is-up" id="zora-lc-kpi-up">0 B/s</strong>' +
 						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-up-sub">-</span>' +
 					'</div>' +
 					'<div class="zora-lc-kpi">' +
-						'<span class="zora-kpi-lbl">峰值 ↓ / ↑</span>' +
+						'<span class="zora-kpi-lbl">' + (en ? 'Peak' : '峰值') + ' ↓ / ↑</span>' +
 						'<strong class="zora-kpi-val" id="zora-lc-kpi-peak">-</strong>' +
-						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-peak-sub">窗口峰值</span>' +
+						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-peak-sub">' + (en ? 'Window peak' : '窗口峰值') + '</span>' +
 					'</div>' +
 					'<div class="zora-lc-kpi">' +
-						'<span class="zora-kpi-lbl">分流占比</span>' +
+						'<span class="zora-kpi-lbl">' + (en ? 'Split' : '分流') + '</span>' +
 						'<strong class="zora-kpi-val" id="zora-lc-kpi-split">-</strong>' +
 						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-split-sub">-</span>' +
 					'</div>' +
@@ -491,20 +502,20 @@ return baseclass.extend({
 							'<svg class="zora-lc-svg" id="zora-lc-svg" viewBox="0 0 ' + SVG_W + ' ' + SVG_H + '" preserveAspectRatio="none" aria-hidden="true">' +
 								'<defs>' +
 									'<linearGradient id="zora-lc-grad-dn-outer" gradientUnits="userSpaceOnUse" x1="0" y1="' + SVG_PAD_Y + '" x2="0" y2="' + SVG_MID_Y + '">' +
-										'<stop offset="0%" stop-color="var(--proxy-down)" stop-opacity="0.38"/>' +
-										'<stop offset="100%" stop-color="var(--proxy-down)" stop-opacity="0.03"/>' +
+										'<stop offset="0%" stop-color="var(--proxy-down)" stop-opacity="0.22"/>' +
+										'<stop offset="100%" stop-color="var(--proxy-down)" stop-opacity="0.02"/>' +
 									'</linearGradient>' +
 									'<linearGradient id="zora-lc-grad-dn-direct" gradientUnits="userSpaceOnUse" x1="0" y1="' + SVG_PAD_Y + '" x2="0" y2="' + SVG_MID_Y + '">' +
-										'<stop offset="0%" stop-color="var(--direct-down)" stop-opacity="0.40"/>' +
-										'<stop offset="100%" stop-color="var(--direct-down)" stop-opacity="0.04"/>' +
+										'<stop offset="0%" stop-color="var(--direct-down)" stop-opacity="0.22"/>' +
+										'<stop offset="100%" stop-color="var(--direct-down)" stop-opacity="0.02"/>' +
 									'</linearGradient>' +
 									'<linearGradient id="zora-lc-grad-up-outer" gradientUnits="userSpaceOnUse" x1="0" y1="' + SVG_MID_Y + '" x2="0" y2="' + (SVG_H - SVG_PAD_Y) + '">' +
-										'<stop offset="0%" stop-color="var(--proxy-up)" stop-opacity="0.03"/>' +
-										'<stop offset="100%" stop-color="var(--proxy-up)" stop-opacity="0.36"/>' +
+										'<stop offset="0%" stop-color="var(--proxy-up)" stop-opacity="0.02"/>' +
+										'<stop offset="100%" stop-color="var(--proxy-up)" stop-opacity="0.22"/>' +
 									'</linearGradient>' +
 									'<linearGradient id="zora-lc-grad-up-direct" gradientUnits="userSpaceOnUse" x1="0" y1="' + SVG_MID_Y + '" x2="0" y2="' + (SVG_H - SVG_PAD_Y) + '">' +
-										'<stop offset="0%" stop-color="var(--direct-up)" stop-opacity="0.03"/>' +
-										'<stop offset="100%" stop-color="var(--direct-up)" stop-opacity="0.34"/>' +
+										'<stop offset="0%" stop-color="var(--direct-up)" stop-opacity="0.02"/>' +
+										'<stop offset="100%" stop-color="var(--direct-up)" stop-opacity="0.22"/>' +
 									'</linearGradient>' +
 								'</defs>' +
 								'<line class="zora-lc-grid" x1="0" y1="45" x2="' + SVG_W + '" y2="45" stroke="var(--hairline)" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>' +
@@ -523,8 +534,8 @@ return baseclass.extend({
 								'<line class="zora-lc-zero-axis" x1="0" y1="' + SVG_MID_Y + '" x2="' + SVG_W + '" y2="' + SVG_MID_Y + '" stroke="var(--hairline-strong)" stroke-width="1.2" vector-effect="non-scaling-stroke"/>' +
 								'<line class="zora-lc-hover-line" id="zora-lc-hover-line" x1="0" y1="0" x2="0" y2="' + SVG_H + '" stroke="var(--ink-secondary)" stroke-width="1.2" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"/>' +
 							'</svg>' +
-							'<span class="zora-lc-wm is-dn" aria-hidden="true">↓ DOWNLOAD</span>' +
-							'<span class="zora-lc-wm is-up" aria-hidden="true">↑ UPLOAD</span>' +
+							'<span class="zora-lc-wm is-dn" aria-hidden="true">' + (en ? '↓ DOWNLOAD' : '↓ 下行') + '</span>' +
+							'<span class="zora-lc-wm is-up" aria-hidden="true">' + (en ? '↑ UPLOAD' : '↑ 上行') + '</span>' +
 							'<span class="zora-lc-edge-dot is-dn" id="zora-lc-edge-dn" aria-hidden="true"></span>' +
 							'<span class="zora-lc-edge-dot is-up" id="zora-lc-edge-up" aria-hidden="true"></span>' +
 							'<span class="zora-lc-hover-dot is-dn" id="zora-lc-hover-dot-dn" aria-hidden="true"></span>' +
@@ -577,30 +588,36 @@ return baseclass.extend({
 		var ps = this._plotState;
 		if (!ps || !ps.pts || !ps.pts.length) return '';
 		var pts = ps.pts;
+		var en = zi18n.isEn();
+		var directLbl = en ? 'Direct' : '直连';
+		var proxyLbl = en ? 'Proxy' : '代理';
 
 		if (hoverIdx != null && hoverIdx >= 0 && hoverIdx < pts.length) {
 			var p = pts[hoverIdx];
 			return '<span class="zlc-d-badge is-scrub">' + esc(fmtClockFull(p.ts)) + '</span>' +
 				'<span class="ztd-sep">·</span>' +
-				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span>↓ <strong>' + fmtRate(p.totDn) + '</strong> <span class="zlc-d-sub">(直连 ' + fmtRate(p.dd) + ' / 代理 ' + fmtRate(p.pd) + ')</span></span>' +
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span>↓ <strong>' + fmtRate(p.totDn) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.dd) + ' / ' + proxyLbl + ' ' + fmtRate(p.pd) + ')</span></span>' +
 				'<span class="ztd-sep">·</span>' +
-				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-up)"></span>↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(直连 ' + fmtRate(p.du) + ' / 代理 ' + fmtRate(p.pu) + ')</span></span>';
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-up)"></span>↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.du) + ' / ' + proxyLbl + ' ' + fmtRate(p.pu) + ')</span></span>';
 		}
 
 		var last = pts[pts.length - 1];
 		var spanSec = pts.length > 1 ? Math.max(0, last.ts - pts[0].ts) : 0;
-		var spanTxt = spanSec >= 240 ? (Math.round(spanSec / 60) + ' 分钟') : '3 分钟';
-		var stateLbl = this.paused ? '已冻结' : '实时跟随';
+		var spanMins = spanSec >= 240 ? Math.round(spanSec / 60) : 3;
+		var spanTxt = en
+			? ('Last ' + spanMins + 'm (' + pts.length + ' pts)')
+			: ('最近 ' + spanMins + ' 分钟 (' + pts.length + ' 采样)');
+		var stateLbl = this.paused ? (en ? 'Paused' : '暂停') : (en ? 'Live' : '实时');
 		var badgeCls = this.paused ? 'zlc-d-badge is-paused' : 'zlc-d-badge is-live';
 
 		return '<span class="' + badgeCls + '">' + stateLbl + '</span>' +
-			'<span class="zlc-d-span">最近 ' + spanTxt + ' (' + pts.length + ' 采样)</span>' +
+			'<span class="zlc-d-span">' + spanTxt + '</span>' +
 			'<span class="ztd-sep">·</span>' +
-			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span>直连 ↓ ' + fmtRate(last.dd) + '</span>' +
-			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-down)"></span>代理 ↓ ' + fmtRate(last.pd) + '</span>' +
+			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span>' + directLbl + ' ↓ ' + fmtRate(last.dd) + '</span>' +
+			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-down)"></span>' + proxyLbl + ' ↓ ' + fmtRate(last.pd) + '</span>' +
 			'<span class="ztd-sep">·</span>' +
-			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-up)"></span>直连 ↑ ' + fmtRate(last.du) + '</span>' +
-			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-up)"></span>代理 ↑ ' + fmtRate(last.pu) + '</span>';
+			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-up)"></span>' + directLbl + ' ↑ ' + fmtRate(last.du) + '</span>' +
+			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-up)"></span>' + proxyLbl + ' ↑ ' + fmtRate(last.pu) + '</span>';
 	},
 
 	_applyHover: function(hoverIdx) {
@@ -646,6 +663,7 @@ return baseclass.extend({
 
 	_updateKpisAndAxes: function(ps, cfg) {
 		var ov = this.ov;
+		var en = zi18n.isEn();
 		var pts = ps.pts;
 		var last = pts[pts.length - 1];
 		var mode = ps.mode;
@@ -664,32 +682,46 @@ return baseclass.extend({
 		if (dnEl) dnEl.textContent = fmtRate(curDn);
 		if (dnSubEl) {
 			if (mode === '4way' || mode === 'total') {
-				dnSubEl.textContent = '直连 ' + fmtRate(last.dd) + ' · 代理 ' + fmtRate(last.pd);
+				dnSubEl.textContent = en
+					? ('Direct ' + fmtRate(last.dd) + ' · Proxy ' + fmtRate(last.pd))
+					: ('直连 ' + fmtRate(last.dd) + ' · 代理 ' + fmtRate(last.pd));
 			} else if (mode === 'proxy') {
 				var pDnShare = last.totDn > 0 ? Math.round((last.pd / last.totDn) * 100) : 0;
-				dnSubEl.textContent = '占总下行 ' + pDnShare + '% · 峰值 ' + fmtRate(ps.peakDn);
+				dnSubEl.textContent = en
+					? (pDnShare + '% of down · Peak ' + fmtRate(ps.peakDn))
+					: ('占总下行 ' + pDnShare + '% · 峰值 ' + fmtRate(ps.peakDn));
 			} else {
 				var dDnShare = last.totDn > 0 ? Math.round((last.dd / last.totDn) * 100) : 0;
-				dnSubEl.textContent = '占总下行 ' + dDnShare + '% · 峰值 ' + fmtRate(ps.peakDn);
+				dnSubEl.textContent = en
+					? (dDnShare + '% of down · Peak ' + fmtRate(ps.peakDn))
+					: ('占总下行 ' + dDnShare + '% · 峰值 ' + fmtRate(ps.peakDn));
 			}
 		}
 
 		if (upEl) upEl.textContent = fmtRate(curUp);
 		if (upSubEl) {
 			if (mode === '4way' || mode === 'total') {
-				upSubEl.textContent = '直连 ' + fmtRate(last.du) + ' · 代理 ' + fmtRate(last.pu);
+				upSubEl.textContent = en
+					? ('Direct ' + fmtRate(last.du) + ' · Proxy ' + fmtRate(last.pu))
+					: ('直连 ' + fmtRate(last.du) + ' · 代理 ' + fmtRate(last.pu));
 			} else if (mode === 'proxy') {
 				var pUpShare = last.totUp > 0 ? Math.round((last.pu / last.totUp) * 100) : 0;
-				upSubEl.textContent = '占总上行 ' + pUpShare + '% · 峰值 ' + fmtRate(ps.peakUp);
+				upSubEl.textContent = en
+					? (pUpShare + '% of up · Peak ' + fmtRate(ps.peakUp))
+					: ('占总上行 ' + pUpShare + '% · 峰值 ' + fmtRate(ps.peakUp));
 			} else {
 				var dUpShare = last.totUp > 0 ? Math.round((last.du / last.totUp) * 100) : 0;
-				upSubEl.textContent = '占总上行 ' + dUpShare + '% · 峰值 ' + fmtRate(ps.peakUp);
+				upSubEl.textContent = en
+					? (dUpShare + '% of up · Peak ' + fmtRate(ps.peakUp))
+					: ('占总上行 ' + dUpShare + '% · 峰值 ' + fmtRate(ps.peakUp));
 			}
 		}
 
 		if (peakEl) peakEl.textContent = '↓ ' + fmtRate(ps.peakDn) + ' / ↑ ' + fmtRate(ps.peakUp);
 		if (peakSubEl) {
-			peakSubEl.textContent = (this.scaleMode === 'sym' ? '对称量程 ' : '独立量程 ') + fmtRate(ps.scaleDn);
+			peakSubEl.textContent = en
+				? ((this.scaleMode === 'sym' ? 'Sym ' : 'Split ') + fmtRate(ps.scaleDn))
+				: ((this.scaleMode === 'sym' ? '对称量程 ' : '独立量程 ') + fmtRate(ps.scaleDn));
 		}
 
 		var totSplit = ps.sumProxy + ps.sumDirect;
@@ -707,11 +739,13 @@ return baseclass.extend({
 		}
 		if (splitEl) {
 			splitEl.textContent = (totSplit > 0 || (last.totDn + last.totUp) > 0)
-				? ('代理 ' + proxyPct + '% · 直连 ' + directPct + '%')
-				: '暂无流量';
+				? (en ? ('Proxy ' + proxyPct + '% · Direct ' + directPct + '%') : ('代理 ' + proxyPct + '% · 直连 ' + directPct + '%'))
+				: (en ? 'No traffic' : '暂无流量');
 		}
 		if (splitSubEl) {
-			splitSubEl.textContent = '实时 ' + fmtRate(last.totDn + last.totUp) + ' · ' + pts.length + ' 采样';
+			splitSubEl.textContent = en
+				? ('Live ' + fmtRate(last.totDn + last.totUp) + ' · ' + pts.length + ' pts')
+				: ('实时 ' + fmtRate(last.totDn + last.totUp) + ' · ' + pts.length + ' 采样');
 		}
 
 		var yDnMax = byId(ov, 'zora-lc-y-dn-max');
@@ -729,7 +763,7 @@ return baseclass.extend({
 			var isNarrow = (Number(cfg && cfg.w) <= 4) || (window.innerWidth <= 680);
 			var firstTs = pts[0].ts;
 			var midTs = pts[Math.floor((n - 1) / 2)].ts;
-			var lastLabel = this.paused ? fmtClockFull(last.ts) : '现在';
+			var lastLabel = this.paused ? fmtClockFull(last.ts) : (en ? 'Now' : '现在');
 
 			if (isNarrow || n < 5) {
 				xaxisEl.innerHTML =
@@ -851,7 +885,8 @@ return baseclass.extend({
 			this._hoverIdx = null;
 			this._renderedH = null;
 			this._renderedW = null;
-			box.innerHTML = '<div class="clients-empty">正在采集实时流量波形…</div>';
+			this._renderedLang = null;
+			box.innerHTML = '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>';
 			return;
 		}
 

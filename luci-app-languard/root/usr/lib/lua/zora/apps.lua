@@ -290,7 +290,7 @@ function M.prefsget()
 	return D.ok({ prefs = p })
 end
 
-local PREF_KEYS = { bento = true, poll_sec = true, sort = true, trend_mode = true, theme_mode = true }
+local PREF_KEYS = { bento = true, poll_sec = true, sort = true, trend_mode = true, theme_mode = true, lang = true, wallpaper = true }
 
 function M.prefsset(payload)
 	if not payload or type(payload) ~= "string" or payload == "" or #payload > 32768 then
@@ -312,6 +312,16 @@ function M.prefsset(payload)
 			elseif k == "bento" then
 				if type(v) ~= "table" or #v > 32 then
 					return D.err("invalid bento")
+				end
+				clean[k] = v
+			elseif k == "lang" then
+				if v ~= "zh" and v ~= "en" then
+					return D.err("invalid lang")
+				end
+				clean[k] = v
+			elseif k == "wallpaper" then
+				if v ~= "bing" and v ~= "solid" then
+					return D.err("invalid wallpaper")
 				end
 				clean[k] = v
 			else

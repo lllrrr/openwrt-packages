@@ -1,49 +1,77 @@
-# Zora
+# Zora domain glossary
 
-Core domain language for Zora, a decoupled OpenWrt router console separating the standalone zero-build visual shell (`luci-theme-zora`) from modular, capability-adaptive backend services (`zora-core`).
+Core domain terms for `zora`, a decoupled OpenWrt router console that separates the zero-build visual shell (`luci-theme-zora`) from the capability-adaptive backend (`zora-core`).
 
-## Language
+## Terms
 
-**Theme Shell（主题壳）**:
-The standalone LuCI `ucode` + CSS + Vanilla JS visual frame, navigation, and styling layer of the router console, installable and replaceable independently of any backend **Capability**.
-_Avoid_: 插件界面, 单体前台
+### Theme shell
 
-**Topbar & Command Palette（顶栏与命令面板）**:
-The unified glass top bar providing instant route navigation, appearance mode switching (`auto` / `light` / `dark`), the full LuCI system-menu launcher, and the `K` keyboard-driven command palette across Zora tabs and OpenWrt routes.
-_Avoid_: 浮动导航坞, 固定侧边栏, 双重顶栏
+The standalone LuCI `ucode`, CSS, and Vanilla JS frame, navigation, and styling layer of the console. It installs and updates independently of any backend capability.
 
-**Bento Grid（便当格工作台）**:
-The 12-column responsive Dashboard canvas composed of 14 modular **Widgets** (13 visible by default across 6 balanced rows) whose order, span (`4/6/8/12`), height (`1/2/3`), and visibility can be customized in edit mode.
-_Avoid_: 写死页面, 静态表格布局
+Avoid calling it a plugin UI or monolithic frontend.
 
-**Capability（可选能力）**:
-An optional router function or underlying service (`proxy`, `qosmate`, `wg`, `dnsmasq`, `geodb`, etc.) discovered live at runtime; its active state governs both whether its metrics are collected and which **Widgets** are eligible to appear.
-_Avoid_: 硬编码功能, 必装插件
+### Topbar and command palette
 
-**Widget（仪表盘组件）**:
-A self-contained, resizable visual card in the **Bento Grid** backed by one or more active **Capabilities** and individually toggleable by the operator.
-_Avoid_: 写死卡片, 静态区块
+The top navigation bar that holds route links, Light and Dark Themes toggles (`auto`, `light`, `dark`), live `zh` and `en` language switching via `zora/i18n.js`, the full LuCI system menu launcher, and the `K` keyboard command palette across Zora tabs and OpenWrt routes.
 
-**Dashboard Layout（仪表盘布局）**:
-The router-persisted spatial arrangement (order, width, height, and visibility) of **Widgets** synchronized via `zora.core` (`prefsset` / `prefsget`) across all operator devices.
-_Avoid_: 本地排版, 浏览器缓存布局
+Avoid floating docks, fixed sidebars, or stacked duplicate headers.
 
-**Appearance Profile（外观配置）**:
-The live visual parameters of the **Theme Shell** (Soft-Frost Light, Obsidian Glass Dark, or OS-following Auto mode, plus polling cadence) applied immediately via CSS tokens without reloading.
-_Avoid_: 静态皮肤
+### Dashboard grid
 
-**Adaptive Collector（自适应采集器）**:
-A backend telemetry pipeline (`zora-watch` + `modules_snapshot` + `proxy.lua`) whose active data sources automatically expand or contract based on running **Capabilities**—for example, running 2-Way Direct accounting when no proxy engine is active and upgrading to 4-Way when Honk/OpenClash/sing-box is running.
-_Avoid_: 硬编码轮询, 静态数据源
+The 12-column responsive dashboard canvas containing 14 cards (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Groups`, and `QoS`), with 13 visible by default across 6 rows. Operators can reorder cards, resize spans (`4`, `6`, `8`, `12`) and heights (`1`, `2`, `3`), and toggle visibility in edit mode.
 
-**4-Way Traffic（四维流量）**:
-Traffic accounting segmented simultaneously by path (`direct` vs. `proxy`) and direction (`down` vs. `up`), reconciling `/proc/net/nf_conntrack` direct flows with proxy engine APIs (`honk` / `openclash` / `singbox`) without double-counting.
-_Avoid_: 单维流量, 仅算直连
+Avoid hardcoded tables or fixed page layouts.
 
-**Presence Transition（设备跳变轨迹）**:
-A transition-only online/offline event recorded by `presence.lua` during 15-second ARP/NUD + traffic sampling, rendered in the **Bento Grid** timeline (`逐秒 / 1m / 5m / 15m / 1h`) without polling-jitter noise or flash wear.
-_Avoid_: 轮询日志刷屏
+### Capability
 
-**Escape Hatch（安全逃生舱）**:
-The preserved stock `luci-theme-bootstrap` shell guaranteed to remain installed and switchable via UI or UCI (`luci.main.mediaurlbase`), ensuring an operator can always recover from a broken visual change without command-line access.
-_Avoid_: 单一入口, 强绑定默认主题
+An optional router service (`proxy`, `qosmate`, `wg`, `dnsmasq`, `geodb`) discovered at runtime. Its active state controls both backend metric collection and whether dependent cards appear in the grid.
+
+Avoid hardcoded feature assumptions or mandatory plugin dependencies.
+
+### Card
+
+A self-contained, resizable dashboard unit backed by one or more active capabilities and individually toggleable by the operator.
+
+Avoid static blocks or non-configurable panels.
+
+### Dashboard layout
+
+The router-persisted order, width, height, and visibility of all 14 cards, synchronized across operator devices via `zora.core` (`prefsset` and `prefsget`) in `/etc/zora/ui_prefs.json`.
+
+Avoid browser-only layout storage.
+
+### Theme and language profile
+
+The live visual and locale settings of the theme shell, covering Light and Dark Themes (`auto`, `light`, `dark`), polling cadence, and `zh` or `en` language selection (`zora/i18n.js`). Changes apply without page reload and persist in `localStorage` and `/etc/zora/ui_prefs.json`.
+
+Avoid static skins or hard-coded single-locale strings.
+
+### Adaptive collector
+
+A backend telemetry pipeline (`zora-watch`, `modules_snapshot`, and `proxy.lua`) that expands or contracts based on running capabilities. It runs 2-way direct accounting when no proxy engine is active and upgrades to 4-way accounting when `honk`, `openclash`, or `singbox` is running.
+
+Avoid unconditional polling or fixed data sources.
+
+### 4-way traffic
+
+Traffic accounting split by path (`direct` or `proxy`) and direction (`down` or `up`). It reconciles `/proc/net/nf_conntrack` direct flows with proxy engine APIs (`honk`, `openclash`, `singbox`) without double-counting.
+
+Avoid direct-only totals or single-axis counters.
+
+### Presence transition
+
+A transition-only online or offline event recorded by `presence.lua` during 15-second ARP/NUD and traffic sampling. The `Activity` card renders these events across `1s`, `1m`, `5m`, `15m`, and `1h` buckets without polling jitter or flash wear.
+
+Avoid raw polling logs.
+
+### Hot update
+
+The in-place upgrade mechanism driven by `/usr/sbin/zora-update` and exposed via `ubus` methods `updatecheck`, `updateapply`, and `updatestatus`. It reads the installed release from `/etc/zora/version` (`3.1.0`) and verifies every downloaded payload against its SHA-256 digest before replacing files.
+
+Avoid unverified overwrites or version drift across files.
+
+### Theme fallback
+
+The preserved stock `luci-theme-bootstrap` shell kept installed and selectable from the UI or UCI (`luci.main.mediaurlbase`). An operator can always recover from a broken visual change without SSH access.
+
+Avoid single-theme lock-in.

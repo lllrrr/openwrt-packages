@@ -53,7 +53,10 @@
 					"ingressradar",
 					"dnsradar",
 					"proxymap",
-					"devicetimeline"
+					"devicetimeline",
+					"updatecheck",
+					"updatestatus",
+					"wallpaperget"
 				]
 			}
 		},
@@ -136,7 +139,9 @@
 					"appseed",
 					"probeurl",
 					"proxybudgetset",
-					"autodirectact"
+					"autodirectact",
+					"updateapply",
+					"wallpaperrefresh"
 				]
 			}
 		}

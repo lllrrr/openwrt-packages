@@ -71,7 +71,7 @@ local function flush_map(now)
 	last_flush = now
 end
 
-local fh = io.popen("tcpdump -i br-lan -U -n -s 512 -w - 'udp src port 53 and ip' 2>/dev/null", "r")
+local fh = io.popen("exec tcpdump -i br-lan -U -n -s 512 -w - 'udp src port 53 and ip' 2>/dev/null", "r")
 if not fh then os.exit(0) end
 
 local ghdr = fh:read(24)

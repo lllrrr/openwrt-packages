@@ -101,6 +101,22 @@ run_lowprio() {
 	fi
 }
 
+# Terminate zora-dnslearn and its dedicated br-lan UDP/53 tcpdump helper.
+# Needed because procd SIGKILL or wrapper shells can orphan both processes.
+kill_dnslearn() {
+	local _dp _pid _cmd
+	for _dp in /proc/[0-9]*/cmdline; do
+		[ -r "$_dp" ] || continue
+		_cmd=$(tr '\0' ' ' < "$_dp" 2>/dev/null)
+		case "$_cmd" in
+			*"/usr/sbin/zora-dnslearn"*|*"tcpdump -i br-lan"*"udp src port 53 and ip"*)
+				_pid=${_dp#/proc/}
+				kill "${_pid%/cmdline}" 2>/dev/null || true
+				;;
+		esac
+	done
+}
+
 main() {
 	# Atomic lock dir to prevent racing instances at startup
 	if ! mkdir "$LOCKDIR" 2>/dev/null; then
@@ -133,6 +149,8 @@ main() {
 		[ "$_p" = "$MYPPID" ] && continue
 		tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null | grep -Eq '^(/bin/sh )?/usr/sbin/zora-watch' && kill -9 "$_p" 2>/dev/null
 	done
+	# Reap any orphaned dnslearn/tcpdump left behind if the previous watch was SIGKILLed
+	kill_dnslearn
 
 	logger -t "$LOG_TAG" "started (threshold=$(threshold))"
 
@@ -167,10 +185,18 @@ main() {
 	) &
 	QOSPID=$!
 
+	# Startup Bing daily wallpaper warm-up (non-blocking, 10s after boot)
+	(
+		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
+		sleep 10
+		run_lowprio ubus -S call zora.core wallpaperrefresh '{}' >/dev/null 2>&1
+	) &
+
 	# 55s periodic maintenance (sleep first so boot sync runs before first tick)
 	(
 		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
 		TICKFAIL=0
+		WP_LAST=$(date +%s)
 		sleep 55
 		while :; do
 			if run_lowprio ubus -S call zora.core tick 2>/dev/null | grep -q '"success":true'; then
@@ -178,6 +204,13 @@ main() {
 			else
 				TICKFAIL=$((TICKFAIL + 1))
 				[ "$TICKFAIL" = 3 ] && logger -t "$LOG_TAG" "warning: tick has failed $TICKFAIL times in a row; check selfcheck"
+			fi
+			_wp_now=$(date +%s)
+			if [ "$_wp_now" -lt "$WP_LAST" ]; then
+				WP_LAST=$_wp_now
+			elif [ $((_wp_now - WP_LAST)) -ge 21600 ]; then
+				WP_LAST=$_wp_now
+				run_lowprio ubus -S call zora.core wallpaperrefresh '{}' >/dev/null 2>&1
 			fi
 			sleep 55
 		done
@@ -200,9 +233,16 @@ main() {
 		(
 			echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
 			c=""
-			trap '[ -n "$c" ] && kill "$c" 2>/dev/null; exit 0' TERM INT
+			trap '[ -n "$c" ] && kill "$c" 2>/dev/null; kill_dnslearn; exit 0' TERM INT
 			while :; do
-				run_lowprio /usr/sbin/zora-dnslearn >/dev/null 2>&1 &
+				# exec replaces the subshell so $c is the lua PID directly, not a wrapper shell
+				(
+					if command -v ionice >/dev/null 2>&1; then
+						exec nice -n 19 ionice -c 3 /usr/sbin/zora-dnslearn
+					else
+						exec nice -n 19 /usr/sbin/zora-dnslearn
+					fi
+				) >/dev/null 2>&1 &
 				c=$!
 				wait "$c" 2>/dev/null
 				c=""
@@ -214,13 +254,7 @@ main() {
 
 	cleanup() {
 		kill "$LRPID" "$SCHEDPID" "$POLLPID" "$QOSPID" "$PULSEPID" ${DNSPID:+"$DNSPID"} 2>/dev/null
-		for _dp in /proc/[0-9]*/cmdline; do
-			[ -r "$_dp" ] || continue
-			if tr '\0' ' ' < "$_dp" 2>/dev/null | grep -q "/usr/sbin/zora-dnslearn"; then
-				_pid=${_dp#/proc/}
-				kill "${_pid%/cmdline}" 2>/dev/null || true
-			fi
-		done
+		kill_dnslearn
 		rm -f "$PIPE" "$PIDFILE"
 		rmdir "$LOCKDIR" 2>/dev/null || true
 	}

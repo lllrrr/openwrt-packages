@@ -1,5 +1,5 @@
 {#
- Zora Liquid Glass Theme for OpenWrt 25.12 (ucode)
+ Zora Theme for OpenWrt 25.12 (ucode)
  Licensed to the public under the Apache License 2.0.
 -#}
 
@@ -14,7 +14,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false">
+<html lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang="zh" data-zora-wallpaper="bing">
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
@@ -22,6 +22,17 @@
 			(function() {
 				try {
 					var r = document.documentElement;
+					var lang = localStorage.getItem('zora_lang');
+					if (lang !== 'zh' && lang !== 'en') {
+						lang = ((navigator.language || navigator.userLanguage || '').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en';
+					}
+					r.setAttribute('data-zora-lang', lang);
+					r.lang = (lang === 'en' ? 'en' : 'zh-CN');
+
+					var wp = localStorage.getItem('zora_wallpaper');
+					if (wp !== 'bing' && wp !== 'solid') wp = 'bing';
+					r.setAttribute('data-zora-wallpaper', wp);
+
 					var pref = localStorage.getItem('zora_theme_pref') || localStorage.getItem('zora_mode') || 'auto';
 					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
 					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
@@ -44,7 +55,7 @@
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 		<meta name="darkreader-lock">
-		<link rel="stylesheet" href="{{ media }}/cascade.css?v=0.9.6">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.1.1">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -53,7 +64,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=0.9.1"></script>
+		<script src="{{ resource }}/cbi.js?v=3.1.1"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">
@@ -61,20 +72,22 @@
 		<div class="zora-shell-window">
 			<header class="zora-topbar" role="banner">
 				<div class="zora-topbar-left">
-					<a class="zora-brand" href="{{ dispatcher.build_url('admin/zora') }}" title="Zora 控制台">
+					<a class="zora-brand" href="{{ dispatcher.build_url('admin/zora') }}" title="Zora">
 						<img src="{{ media }}/logo.svg" width="24" height="24" alt="Zora" class="zora-brand-logo">
 						<span class="zora-host-pill">{{ entityencode(striptags(boardinfo.hostname ?? '?'), true) }}</span>
 					</a>
 
 					<nav class="zora-nav-pills" id="zora-top-nav" aria-label="Primary Navigation">
-						<a class="tactile-pill {{ is_zora ? 'is-active' : '' }}" href="{{ dispatcher.build_url('admin/zora') }}" data-zora-nav="dashboard">Dashboard</a>
+						<a class="tactile-pill {{ is_zora ? 'is-active' : '' }}" href="{{ dispatcher.build_url('admin/zora') }}" data-zora-nav="dashboard">总览</a>
 					</nav>
 				</div>
 
 				<div class="zora-topbar-right">
 					<div id="indicators" class="zora-indicators"></div>
 
-					<button type="button" class="tactile-pill zora-edit-bento-btn" id="zora-btn-edit-bento" {{ is_zora ? '' : 'hidden="hidden"' }} title="编排 Bento 仪表盘模块" aria-label="编排布局">
+					<button type="button" class="zora-update-pill" id="zora-btn-update" title="Update Available" aria-label="Update Available"></button>
+
+					<button type="button" class="tactile-pill zora-edit-bento-btn" id="zora-btn-edit-bento" {{ is_zora ? '' : 'hidden="hidden"' }} title="编排仪表盘布局" aria-label="编排布局">
 						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="zora-hide-xs">编排</span>
 					</button>
 
@@ -83,17 +96,19 @@
 						<span>菜单</span>
 					</button>
 
-					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="快捷键 K 命令面板" aria-label="Search">
+					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="Ctrl/Cmd+K" aria-label="Search">
 						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
 					</button>
 
-					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (跟随系统 / 浅色 / 深色)" aria-label="切换主题外观">
+					<button type="button" class="tactile-pill zora-tool-btn zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English)" aria-label="Switch Language">中 / EN</button>
+
+					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (自动 / 浅色 / 深色)" aria-label="切换主题外观">
 						<span class="zora-theme-ico" id="zora-theme-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></span>
 						<span class="zora-theme-lbl" id="zora-theme-lbl">自动</span>
 					</button>
 				</div>
 			</header>
-			<script>(function(){try{var p=document.documentElement.getAttribute('data-zora-pref')||'auto',i=document.getElementById('zora-theme-ico'),l=document.getElementById('zora-theme-lbl');if(i&&l){var s={light:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',dark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',auto:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'};i.innerHTML=s[p]||s.auto;l.textContent=p==='light'?'浅色':(p==='dark'?'深色':'自动');}}catch(e){}})();</script>
+			<script>(function(){try{var r=document.documentElement,p=r.getAttribute('data-zora-pref')||'auto',en=r.getAttribute('data-zora-lang')==='en',i=document.getElementById('zora-theme-ico'),l=document.getElementById('zora-theme-lbl');if(i&&l){var s={light:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',dark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',auto:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'};i.innerHTML=s[p]||s.auto;l.textContent=p==='light'?(en?'Light':'浅色'):(p==='dark'?(en?'Dark':'深色'):(en?'Auto':'自动'));}if(en){var dn=document.querySelector('[data-zora-nav="dashboard"]'),eb=document.querySelector('#zora-btn-edit-bento span'),am=document.querySelector('#zora-btn-allmenu span');if(dn)dn.textContent='Overview';if(eb)eb.textContent='Layout';if(am)am.textContent='Menu';}}catch(e){}})();</script>
 
 			<div id="maincontent" class="zora-maincontent container">
 				{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}

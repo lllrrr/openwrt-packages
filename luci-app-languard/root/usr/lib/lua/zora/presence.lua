@@ -5,19 +5,22 @@
 -- is checkpointed at most once every 15 minutes (900s) to avoid flash churn.
 
 local sys = require "luci.sys"
+local nixio = require "nixio"
 local jsonm = require "zora.json"
 
 local M = {}
 local D = {}
 
-local SLOT_SEC          = 900
-local NUM_SLOTS         = 96
-local OFFLINE_GRACE_SEC = 90
-local MIN_SAMPLE_SEC    = 10
-local MAX_EVENTS        = 300
-local FLUSH_INTERVAL    = 900
-local PRUNE_SLOT_AGE    = 900 * 100
-local PRUNE_DEV_AGE     = 7 * 86400
+local SLOT_SEC           = 900
+local NUM_SLOTS          = 96
+local OFFLINE_GRACE_SEC  = 90
+local OFFLINE_MISS_LIMIT = 2
+local MAX_L2_PROBES      = 12
+local MIN_SAMPLE_SEC     = 10
+local MAX_EVENTS         = 300
+local FLUSH_INTERVAL     = 900
+local PRUNE_SLOT_AGE     = 900 * 100
+local PRUNE_DEV_AGE      = 7 * 86400
 
 local LIVE_NUD = {
 	REACHABLE = true,
@@ -88,6 +91,74 @@ local function norm_mac(m)
 	if not m:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then return nil end
 	if m == "00:00:00:00:00:00" then return nil end
 	return m
+end
+
+local function is_valid_ipv4(ip)
+	if type(ip) ~= "string" or ip == "" then return false end
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return false end
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	return a <= 255 and b <= 255 and c <= 255 and d <= 255
+end
+
+-- Fast parallel L2 reachability probe (<= ~1.2s total for up to 12 IPs) so
+-- quiet wired hosts whose Linux neigh entry aged to STALE never flap offline.
+local function default_probe_l2_batch(ips)
+	local valid, seen = {}, {}
+	for _, ip in ipairs(ips or {}) do
+		if is_valid_ipv4(ip) and not seen[ip] then
+			seen[ip] = true
+			valid[#valid + 1] = ip
+			if #valid >= MAX_L2_PROBES then break end
+		end
+	end
+	if #valid == 0 then return {} end
+
+	local out = "/tmp/zora-arp-probe." .. tostring(nixio.getpid())
+	local lines = { "rm -f " .. jsonm.shq(out) }
+	for _, ip in ipairs(valid) do
+		local qip = jsonm.shq(ip)
+		local qout = jsonm.shq(out)
+		lines[#lines + 1] = string.format(
+			"( (arping -q -I br-lan -f -c 2 -w 1 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
+			qip, qip, qip, qout
+		)
+	end
+	lines[#lines + 1] = "wait"
+	os.execute(table.concat(lines, "\n"))
+
+	local alive = {}
+	local f = io.open(out, "r")
+	if f then
+		for line in f:lines() do
+			local ip = trim(line)
+			if is_valid_ipv4(ip) then alive[ip] = true end
+		end
+		f:close()
+	end
+	os.remove(out)
+	return alive
+end
+
+local function probe_l2_batch(ips)
+	if type(ips) ~= "table" or #ips == 0 then return {} end
+	local raw
+	if D.probe_l2_batch then
+		raw = D.probe_l2_batch(ips)
+	else
+		raw = default_probe_l2_batch(ips)
+	end
+	local alive = {}
+	if type(raw) == "table" then
+		for k, v in pairs(raw) do
+			if type(k) == "string" and v then
+				alive[k] = true
+			elseif type(k) == "number" and type(v) == "string" and v ~= "" then
+				alive[v] = true
+			end
+		end
+	end
+	return alive
 end
 
 local function load_hist()
@@ -183,6 +254,7 @@ local function ensure_dev(doc, mac, dv, neigh, known_entry, now)
 			online_since = 0,
 			offline_since = 0,
 			last_seen = 0,
+			miss_count = 0,
 			first_seen = k_first > 0 and k_first or now,
 			slots = {},
 		}
@@ -190,6 +262,7 @@ local function ensure_dev(doc, mac, dv, neigh, known_entry, now)
 	end
 	if type(d.slots) ~= "table" then d.slots = {} end
 	if d.offline_since == nil then d.offline_since = 0 end
+	if d.miss_count == nil then d.miss_count = 0 end
 
 	local ip = (dv and dv.ip and dv.ip ~= "" and dv.ip)
 		or (neigh and neigh.ip and neigh.ip ~= "" and neigh.ip)
@@ -453,10 +526,19 @@ local function sample_unlocked(now)
 		if nm then all_macs[nm] = true end
 	end
 
+	local mac_list = {}
+	for mac in pairs(all_macs) do mac_list[#mac_list + 1] = mac end
+	table.sort(mac_list)
+
 	local slot_cutoff = now - PRUNE_SLOT_AGE
 	local cur_sk = tostring(cur_slot)
 
-	for mac in pairs(all_macs) do
+	-- Pass 1: evaluate passive signals and collect quiet online hosts for parallel L2 probing
+	local evals = {}
+	local probe_candidates = {}
+	local cand_seen = {}
+
+	for _, mac in ipairs(mac_list) do
 		local dv = dev_by_mac[mac]
 		local neigh = neigh_by_mac[mac]
 		local d = ensure_dev(doc, mac, dv, neigh, known[mac], now)
@@ -492,7 +574,37 @@ local function sample_unlocked(now)
 			or (bps_total > 1024)
 			or (h_delta > 1024)
 
-		if seen_now then
+		if not seen_now and d.online == true then
+			local elapsed = now - (tonumber(d.last_seen) or 0)
+			if elapsed >= OFFLINE_GRACE_SEC and is_valid_ipv4(ip)
+				and not cand_seen[ip] and #probe_candidates < MAX_L2_PROBES then
+				cand_seen[ip] = true
+				probe_candidates[#probe_candidates + 1] = ip
+			end
+		end
+
+		evals[#evals + 1] = {
+			mac = mac,
+			dv = dv,
+			neigh = neigh,
+			d = d,
+			ip = ip,
+			seen_now = seen_now,
+			active_traffic = active_traffic,
+		}
+	end
+
+	local l2_alive = (#probe_candidates > 0) and probe_l2_batch(probe_candidates) or {}
+
+	-- Pass 2: apply state transitions using passive signals + L2 probe results
+	for _, ev in ipairs(evals) do
+		local mac = ev.mac
+		local neigh = ev.neigh
+		local d = ev.d
+		local ip = ev.ip
+
+		if ev.seen_now then
+			d.miss_count = 0
 			if d.online ~= true then
 				local off_ts = tonumber(d.offline_since) or 0
 				local off_dur = (off_ts > 0 and now > off_ts) and (now - off_ts) or 0
@@ -518,7 +630,7 @@ local function sample_unlocked(now)
 				d.offline_since = 0
 			end
 			d.last_seen = now
-			local want_val = active_traffic and 2 or 1
+			local want_val = ev.active_traffic and 2 or 1
 			local prev_val = tonumber(d.slots[cur_sk]) or 0
 			if want_val > prev_val then d.slots[cur_sk] = want_val end
 		else
@@ -526,23 +638,41 @@ local function sample_unlocked(now)
 				local ls = tonumber(d.last_seen) or 0
 				local elapsed = now - ls
 				if elapsed >= OFFLINE_GRACE_SEC then
-					local ev_ts = (ls > 0) and ls or now
-					local os_ts = tonumber(d.online_since) or 0
-					local dur = (os_ts > 0 and ev_ts > os_ts) and (ev_ts - os_ts) or 0
-					d.online = false
-					d.online_since = 0
-					d.offline_since = ev_ts
-					push_event(doc, {
-						ts = ev_ts,
-						kind = "offline",
-						mac = mac,
-						ip = ip,
-						name = d.name or "",
-						vendor = d.vendor or "",
-						duration_s = dur,
-						inferred = false,
-					})
+					local can_probe = is_valid_ipv4(ip)
+					if can_probe and l2_alive[ip] then
+						d.last_seen = now
+						d.miss_count = 0
+						d.online = true
+						d.offline_since = 0
+						local prev_val = tonumber(d.slots[cur_sk]) or 0
+						if prev_val < 1 then d.slots[cur_sk] = 1 end
+					elseif (not can_probe) or cand_seen[ip] then
+						d.miss_count = (tonumber(d.miss_count) or 0) + 1
+						if d.miss_count >= OFFLINE_MISS_LIMIT then
+							local ev_ts = (ls > 0) and ls or now
+							local os_ts = tonumber(d.online_since) or 0
+							local dur = (os_ts > 0 and ev_ts > os_ts) and (ev_ts - os_ts) or 0
+							d.online = false
+							d.online_since = 0
+							d.offline_since = ev_ts
+							d.miss_count = 0
+							push_event(doc, {
+								ts = ev_ts,
+								kind = "offline",
+								mac = mac,
+								ip = ip,
+								name = d.name or "",
+								vendor = d.vendor or "",
+								duration_s = dur,
+								inferred = false,
+							})
+						end
+					end
+				else
+					d.miss_count = 0
 				end
+			else
+				d.miss_count = 0
 			end
 		end
 

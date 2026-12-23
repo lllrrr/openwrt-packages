@@ -21,7 +21,7 @@ fi
 echo "==> removing files"
 rm -f  /usr/libexec/rpcd/zora.core
 rm -f  /usr/libexec/zora-realip
-rm -f  /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect
+rm -f  /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update
 rm -f  /www/cgi-bin/zora-upload
 rm -f  /etc/init.d/zora-watch
 rm -rf /usr/lib/lua/zora

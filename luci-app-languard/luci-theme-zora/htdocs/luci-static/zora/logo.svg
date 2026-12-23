@@ -1,12 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" fill="none">
-  <defs>
-    <linearGradient id="zoraBarGrad" x1="0" y1="4" x2="0" y2="24" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4B9BFF"/>
-      <stop offset="100%" stop-color="#2470F5"/>
-    </linearGradient>
-  </defs>
-  <rect x="4" y="8" width="4.5" height="14" rx="2.25" fill="url(#zoraBarGrad)"/>
-  <rect x="10.5" y="4" width="4.5" height="20" rx="2.25" fill="url(#zoraBarGrad)"/>
-  <rect x="17" y="10" width="4.5" height="12" rx="2.25" fill="url(#zoraBarGrad)"/>
-  <circle cx="24" cy="7.5" r="2.2" fill="#3B8BFF"/>
+  <rect x="4" y="8" width="4.5" height="14" rx="2.25" fill="#2563EB"/>
+  <rect x="10.5" y="4" width="4.5" height="20" rx="2.25" fill="#2563EB"/>
+  <rect x="17" y="10" width="4.5" height="12" rx="2.25" fill="#2563EB"/>
+  <circle cx="24" cy="7.5" r="2.2" fill="#2563EB"/>
 </svg>

@@ -148,6 +148,11 @@ if arg[1] == "list" then
 		dnsradar         = {},
 		proxymap         = {},
 		devicetimeline   = {},
+		updatecheck      = { force = "" },
+		updateapply      = { version = "" },
+		updatestatus     = {},
+		wallpaperget     = {},
+		wallpaperrefresh = { force = "" },
 	})
 	s2 = s2:gsub(':%[%]', ':{}')
 	io.write(s2)
@@ -3050,6 +3055,11 @@ methods.exportconfig = sysm.exportconfig
 methods.exportfile = sysm.exportfile
 methods.importconfig = sysm.importconfig
 methods.importfile = sysm.importfile
+methods.updatecheck = sysm.updatecheck
+methods.updateapply = sysm.updateapply
+methods.updatestatus = sysm.updatestatus
+methods.wallpaperget = sysm.wallpaper_get
+methods.wallpaperrefresh = sysm.wallpaper_refresh
 
 -- 通知通道
 ntfm = require "zora.notify"
@@ -5424,7 +5434,7 @@ function methods.status(_)
 	local state = load_state()
 	local n = 0
 	for _ in pairs(state) do n = n + 1 end
-	return { success = true, running = true, blocked_count = n }
+	return { success = true, running = true, blocked_count = n, version = sysm.current_version() }
 end
 
 function methods.wgget()
@@ -5687,6 +5697,11 @@ local HANDLERS = {
 	dnsradar           = { f = function() return IDX.modules.dnsradar() end, arrays = { "hits", "top_clients", "samples" } },
 	proxymap           = { f = function() return IDX.modules.proxymap() end, arrays = { "egress_nodes", "egress_regions", "trusted_proxies", "attack_countries", "peers", "allowed_ips", "addresses", "regions", "groups", "top_hosts", "nodes", "sample_hosts" } },
 	devicetimeline     = { f = function() return IDX.presence and IDX.presence.view() or err("presence module missing") end, arrays = { "devices", "slots", "events" } },
+	updatecheck        = { f = function() return methods.updatecheck(req.force) end },
+	updateapply        = { f = function() return methods.updateapply(req.version) end },
+	updatestatus       = { f = function() return methods.updatestatus() end },
+	wallpaperget       = { f = function() return methods.wallpaperget() end },
+	wallpaperrefresh   = { f = function() return methods.wallpaperrefresh(req.force) end },
 }
 
 
