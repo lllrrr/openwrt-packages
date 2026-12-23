@@ -311,6 +311,7 @@ cfpick serve              # 前台启动 Web（--listen 0.0.0.0 --port 8787）
 | `download_count` | `5` | 每节点下载候选数（1–10）；当前最优 IP 与各机房代表优先，机房代表放不下时按需略超此值（`asn_slot_count` > 0 时为阶段 1 名额，阶段 2 另补测 top-5 机房其余通过 IP） |
 | `asn_slot_count` | `3` | 每机房延迟通过名额（0–10，0 = 不限制）：每个 ASN 最多保留多少个通过延迟的 IP，收满后跳过该机房剩余候选；下载阶段先测当前最优 + 每机房代表，再按代表实测速度取 top-5 机房补测其余通过 IP；当前最优 IP/每机房首个成功 IP/当前最优同机房例外仍生效并占用名额 |
 | `subnet_fail_limit` | `5` | 同网段连续失败淘汰（0–50，0 = 关闭）：同一 IPv4 /24 网段连续 N 个 IP 延迟不过就跳过该网段剩余候选 |
+| `retest_threshold` | `10` | 复测阈值（MB/s，0 = 关闭）：复测前先对当前最优 IP 做一次下载实测，超过阈值即沿用上次结果、不再复测 |
 | `download_size` | `999999` | **Cloudflare 回退**源的大小（字节，16384–999999）。主源是自动探测的 Ookla 测速点（固定 4.47 MB），Ookla 失败时才回退到 `speed.cloudflare.com/__down?bytes=N` |
 | `download_time` | `10` | 单 IP 下载时限（秒），截断部分仍按已下载字节算平均速度 |
 | `iterate_enabled` | `false` | 限时迭代 |

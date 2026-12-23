@@ -589,5 +589,87 @@ class EarlyCommitTests(unittest.TestCase):
         self.assertTrue(self.eng.task_summary["ip"])
 
 
+class RetestThresholdTests(unittest.TestCase):
+    """复测阈值：先测当前最优 IP，超过阈值就沿用上次结果、不再复测。"""
+
+    def setUp(self):
+        self.cfg = {
+            "nodes": [],
+            "download_enabled": True,
+            "download_count": 2,
+            "download_url": "https://example.test/dl",
+            "download_time": 1,
+            "iterate_enabled": False,
+            "asn_slot_count": 0,
+            "subnet_fail_limit": 0,
+            "retest_threshold": 10.0,
+            "export": {"json": False},
+        }
+        self.log = FakeLogger()
+        self.eng = engine.Engine(self.cfg, self.log, "retest", "/bin/true",
+                                 "mihomo", tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.eng.run_dir, True)
+        self.node_a = {"name": "a", "id": "id-a", "slot": 1, "ddns_domain": "",
+                       "parsed": SimpleNamespace(server="1.1.1.1")}
+        self.node_b = {"name": "b", "id": "id-b", "slot": 2, "ddns_domain": "",
+                       "parsed": SimpleNamespace(server="2.2.2.2")}
+
+    def test_threshold_skips_fast_nodes_and_keeps_slow(self):
+        rows_a = [result.Row(ip="1.1.1.1", latency=100, speed=12.0)]
+        rows_b = [result.Row(ip="2.2.2.2", latency=200, speed=5.0)]
+
+        def result_rows(node):
+            return rows_a if node["name"] == "a" else rows_b
+
+        def download_one(_node, ip, _tag, url=None):
+            return 15.0 if ip == "1.1.1.1" else 3.0
+
+        with mock.patch.object(engine.Engine, "_node_result_rows",
+                               side_effect=result_rows), \
+             mock.patch.object(engine.Engine, "_download_endpoints",
+                               return_value=("http://u", "")), \
+             mock.patch.object(engine.Engine, "_download_one",
+                               side_effect=download_one) as dl:
+            remaining = self.eng._retest_threshold_gate([self.node_a, self.node_b])
+        self.assertEqual([n["name"] for n in remaining], ["b"])
+        self.assertEqual(dl.call_count, 2)
+        self.assertEqual(len(self.eng.threshold_kept), 1)
+        kept = self.eng.threshold_kept[0]
+        self.assertEqual((kept["node"], kept["ip"], kept["method"],
+                          kept["status"]), ("a", "1.1.1.1", "keep", "ok"))
+
+    def test_current_best_ignores_wrong_address_family(self):
+        self.cfg["ip_lists"] = [
+            {"enabled": True, "regions": ["JP"], "port": 443,
+             "latency_max": 0}]
+        node = dict(self.node_a, ip_list="list1")
+        rows = [
+            result.Row(ip="2606:4700::9", node="a", node_id="id-a",
+                       latency=100, speed=12.0),
+            result.Row(ip="1.1.1.1", node="a", node_id="id-a",
+                       latency=200, speed=8.0),
+        ]
+        with mock.patch.object(engine.result, "read_result",
+                               return_value=(rows, "")):
+            self.assertEqual(self.eng._current_best_ip(node), "1.1.1.1")
+
+    def test_threshold_zero_disables_gate(self):
+        self.cfg["retest_threshold"] = 0
+        with mock.patch.object(engine.Engine, "_download_one") as dl:
+            remaining = self.eng._retest_threshold_gate([self.node_a, self.node_b])
+        self.assertEqual([n["name"] for n in remaining], ["a", "b"])
+        dl.assert_not_called()
+
+    def test_all_kept_sets_task_details_and_summary(self):
+        self.eng.threshold_kept = [{
+            "node": "a", "node_id": "id-a", "ip": "1.1.1.1",
+            "latency": 100.0, "speed": 12.0, "status": "ok", "method": "keep",
+        }]
+        rc = self.eng._threshold_all_kept_result()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.eng.task_details[0]["method"], "keep")
+        self.assertEqual(self.eng.task_summary["ip"], "1.1.1.1")
+
+
 if __name__ == "__main__":
     unittest.main()

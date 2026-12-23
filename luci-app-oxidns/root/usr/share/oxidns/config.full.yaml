@@ -56,6 +56,10 @@ plugins:
   # uplink is ready, and a startup download failure would abort the core.
   # The firmware's v2ray-geoip / v2ray-geosite packages provide the first
   # copy; the cron job below handles daily refresh.
+  # v0.3.1 (P2-2): downloads land in a staging directory together with the
+  # upstream-published .sha256sum files. oxidns-geo-verify checks each pair
+  # and only then installs it into /usr/share/v2ray, so a corrupt or truncated
+  # release can never replace the copy the loaded providers are using.
   - tag: geo_download
     type: download
     args:
@@ -63,11 +67,27 @@ plugins:
       startup_if_missing: false
       downloads:
         - url: "https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geoip.dat"
-          dir: "/usr/share/v2ray"
+          dir: "/var/lib/oxidns/geo-staging"
           filename: "geoip.dat"
+        - url: "https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geoip.dat.sha256sum"
+          dir: "/var/lib/oxidns/geo-staging"
+          filename: "geoip.dat.sha256sum"
         - url: "https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geosite.dat"
-          dir: "/usr/share/v2ray"
+          dir: "/var/lib/oxidns/geo-staging"
           filename: "geosite.dat"
+        - url: "https://github.com/NetForgeCN/v2ray-rules-dat/releases/latest/download/geosite.dat.sha256sum"
+          dir: "/var/lib/oxidns/geo-staging"
+          filename: "geosite.dat.sha256sum"
+
+  # Integrity gate: verifies staged Geo data against the upstream SHA-256
+  # sums before atomic installation. On mismatch it keeps the live file.
+  - tag: geo_verify
+    type: script
+    args:
+      command: "/usr/libexec/oxidns-geo-verify"
+      timeout: "2m"
+      error_mode: fail
+      max_output_bytes: 8192
 
   # Data-source snapshots. Each group reloads independently.
   - tag: reload_geosite
@@ -87,7 +107,8 @@ plugins:
     args:
       - "$learned_cn"
 
-  # Geo data files are written only by the geo_download executor above.
+  # Live Geo data files are installed only by oxidns-geo-verify after the
+  # download executor above has staged them and their SHA-256 sums match.
   - tag: geosite_cn
     type: geosite
     args:
@@ -152,6 +173,21 @@ plugins:
     type: dynamic_domain_set
     args:
       path: "/etc/oxidns/rules/allowlist.txt"
+      queue_size: 1024
+      batch_size: 256
+      flush_interval_ms: 200
+
+  # Warm pool membership, managed by oxidns-warm-keeper through the
+  # /api/plugins/prewarm_pool/rules API (same channel the LuCI plugins page
+  # uses for dynamic sets). Never edit the backing file by hand. Domains in
+  # this set are the ones the warmers keep re-resolving on schedule, so
+  # seq_resolve routes them to the dedicated cache_warm instance instead of
+  # cache_abroad: keeper queries land next to the entries they refresh, and
+  # the daily rebuild can flush the pool without touching user traffic.
+  - tag: prewarm_pool
+    type: dynamic_domain_set
+    args:
+      path: "/var/lib/oxidns/prewarm-pool.txt"
       queue_size: 1024
       batch_size: 256
       flush_interval_ms: 200
@@ -301,9 +337,17 @@ plugins:
   # leaves a cold gap. The LuCI prewarm default is 300s to match this block.
   # lazy_cache_ttl = 900 = 3 x 300s: tolerates 2 consecutive failed warm passes
   # while bounding stale-answer age to 15 minutes.
-  # Three-tier cache instances (total size kept at 16384, same as the former
-  # single cache_main). Each instance is isolated by tag; a query reaches only
-  # one instance, chosen by the classification stage in seq_resolve.
+  # Three-tier cache instances plus the warm pool (total size kept at 16384,
+  # same as the former single cache_main). Each instance is isolated by tag;
+  # a query reaches only one instance, chosen by the classification stage in
+  # seq_resolve. cache_warm's share is carved out of cache_abroad (6144 ->
+  # 4608 + 1536): prewarmed foreign domains route there via the prewarm_pool
+  # domain set. Its lazy_cache_ttl is 86700 (~24h) instead of 900: pool
+  # entries are refreshed deterministically by the warmers (interval 300s
+  # short-TTL domains, preflush at 80% lifetime for long-TTL ones), so the
+  # long lazy only bounds worst-case staleness; the daily --rebuild flush
+  # resets the pool wholesale. Keeping the pool in its own instance is what
+  # lets that flush happen without wiping user-facing cache entries.
   - tag: cache_cn
     type: cache
     args:
@@ -320,7 +364,7 @@ plugins:
   - tag: cache_abroad
     type: cache
     args:
-      size: 6144
+      size: 4608
       short_circuit: false
       cache_negative: true
       max_negative_ttl: 600
@@ -328,6 +372,19 @@ plugins:
       max_positive_ttl: 3600
       min_positive_ttl: 1
       lazy_cache_ttl: 900
+      ecs_in_key: false
+
+  - tag: cache_warm
+    type: cache
+    args:
+      size: 1536
+      short_circuit: false
+      cache_negative: true
+      max_negative_ttl: 600
+      negative_ttl_without_soa: 60
+      max_positive_ttl: 3600
+      min_positive_ttl: 1
+      lazy_cache_ttl: 86700
       ecs_in_key: false
 
   - tag: cache_other
@@ -430,13 +487,15 @@ plugins:
             - "$reload_geosite"
             - "$reload_geoip"
             - "$reload_files"
-        # Daily geo refresh at 03:00 local time. Cron runs executors in order
-        # and a failed download does not stop the reloads, so the providers
-        # always re-read whatever is currently on disk.
+        # Daily geo refresh at 03:00 local time. Cron runs executors in order:
+        # download to staging -> verify SHA-256 -> install -> reload providers.
+        # A failed download or digest check leaves the previous verified files
+        # in place; the reloads simply re-read those unchanged files.
         - name: geo_data_update
           schedule: "0 3 * * *"
           executors:
             - "$geo_download"
+            - "$geo_verify"
             - "$reload_geosite"
             - "$reload_geoip"
 
@@ -572,6 +631,12 @@ plugins:
         exec: goto seq_cache_other
       - matches: "qname $cn_all"
         exec: goto seq_cache_cn
+      # Warm pool membership wins over the default abroad branch but NOT over
+      # CN classification: the keeper only promotes foreign domains, but a
+      # stale pool entry that has since been learned as CN must still be
+      # answered (and refreshed) through the CN chain.
+      - matches: "qname $prewarm_pool"
+        exec: goto seq_cache_warm
       - exec: goto seq_cache_abroad
 
   - tag: seq_cache_cn
@@ -595,6 +660,18 @@ plugins:
     type: sequence
     args:
       - exec: "$cache_abroad"
+      - matches: "has_resp"
+        exec: goto seq_log_cache_abroad
+      - matches: "!has_resp"
+        exec: jump seq_forward_abroad
+
+  # Pool hits are foreign-class answers, so they log through the abroad cache
+  # hit sequence: the CN/abroad/other split totals stay honest, and the LuCI
+  # metrics page keeps folding cache_warm into the abroad tier as before.
+  - tag: seq_cache_warm
+    type: sequence
+    args:
+      - exec: "$cache_warm"
       - matches: "has_resp"
         exec: goto seq_log_cache_abroad
       - matches: "!has_resp"

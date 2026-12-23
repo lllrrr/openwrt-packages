@@ -801,6 +801,248 @@ cat "$TMP_PATH/probe.log"
 ''')
         self.assertEqual(output, 'closed')
 
+    def test_managed_children_do_not_inherit_operation_lock_fds(self):
+        probe = self.root / 'fd-probe.sh'
+        probe.write_text('#!/bin/sh\nfor fd in 5 6 7 8 9; do\n if ( : <&"$fd" ) 2>/dev/null; then echo "$fd"; fi\ndone\necho closed\n')
+        probe.chmod(0o700)
+        output = self.run_shell(r'''
+exec 5>/dev/null 6>/dev/null 7>/dev/null 8>/dev/null 9>/dev/null
+''' + 'ln_run 0 ' + shlex.quote(str(probe)) + r''' probe "$TMP_PATH/probe.log" || :
+wait "$(cat "$TMP_PID_PATH/probe.pid")"
+cat "$TMP_PATH/probe.log"
+''')
+        self.assertEqual(output, 'closed')
+
+    def test_domestic_dns_split_emits_all_servers_with_last_final(self):
+        self.run_shell('''
+NODE_SOCKS_PORT=1088 REDIR_PORT=1041 BYPASSCORE_DNS_PORT=10554 DEFAULT_NODE=_direct
+REMOTE_DNS_DETOUR=direct REMOTE_DNS_PROTOCOL=tcp DOMAIN_STRATEGY=AsIs
+PROXY_IPV6=0 WRITE_IPSET_DIRECT=0 DOMESTIC_DNS=223.5.5.5,119.29.29.29
+DNS_SPLIT_DOMAIN='geosite:cn'
+DIRECT_DNS_QUERY_STRATEGY=UseIP REMOTE_DNS_QUERY_STRATEGY=UseIPv4
+is_bypasscore() { return 1; }
+gen_bypasscore_config || exit 1
+''')
+        config = json.loads((self.state / 'config.json').read_text())
+        domestic = [s for s in config['dns']['servers'] if s.get('tag') == 'domestic']
+        self.assertEqual([s['address'] for s in domestic], ['223.5.5.5', '119.29.29.29'])
+        self.assertEqual(domestic[0].get('skipFallback'), 1)
+        self.assertNotIn('finalQuery', domestic[0])
+        self.assertEqual(domestic[1].get('skipFallback'), 1)
+        self.assertEqual(domestic[1].get('finalQuery'), 1)
+
+    def test_direct_dns_prioritizes_direct_egress_interface(self):
+        resolv = self.root / 'resolv.conf.auto'
+        resolv.write_text('nameserver 192.0.2.1\nnameserver 192.0.2.2\n')
+        utils_patched = source('utils.sh').replace('/tmp/resolv.conf.d/resolv.conf.auto', str(resolv))
+        output = self.run_shell(utils_patched + '''
+config_t_get() {
+ case "$1.$2" in
+ global_rules.direct_egress_interface) echo wan_direct ;;
+ global_dns.domestic_dns) echo auto ;;
+ *) echo "$3" ;;
+ esac
+}
+network_flush_cache() { :; }
+network_get_dnsserver() { eval "$1='198.51.100.10 198.51.100.11'"; }
+get_direct_dns_ipv4
+echo '---'
+resolve_domestic_dns
+''')
+        self.assertEqual(
+            output.splitlines(),
+            ['198.51.100.10', '198.51.100.11', '192.0.2.1', '192.0.2.2', '---', '198.51.100.10,198.51.100.11'],
+        )
+
+    def test_ln_run_appends_so_log_truncation_avoids_sparse_holes(self):
+        writer = self.root / 'log-writer.sh'
+        go = self.root / 'go'
+        writer.write_text(f'''#!/bin/sh
+printf '1234567890'
+while [ ! -e {shlex.quote(str(go))} ]; do sleep 0.05; done
+printf 'AFTER'
+''')
+        writer.chmod(0o700)
+        self.run_shell(f'''
+ln_run 0 {shlex.quote(str(writer))} writer "$TMP_PATH/writer.log" || exit 1
+waited=0
+while [ ! -s "$TMP_PATH/writer.log" ] && [ "$waited" -lt 40 ]; do sleep 0.05; waited=$((waited + 1)); done
+bound_log_file "$TMP_PATH/writer.log" 8 4
+touch {shlex.quote(str(go))}
+wait "$(cat "$TMP_PID_PATH/writer.pid")"
+''')
+        raw = (self.state / 'writer.log').read_bytes()
+        self.assertNotIn(b'\x00', raw)
+        self.assertEqual(raw, b'7890AFTER')
+
+    def test_dnsmasq_include_is_world_readable_under_umask_077(self):
+        config_dir = self.root / 'dnsmasq.d'
+        config_dir.mkdir()
+        generated = self.root / 'dnsmasq.conf'
+        generated.write_text(f'conf-dir={config_dir}\n')
+        prelude = self.prelude.replace('/etc/init.d/dnsmasq restart', 'true')
+        self.run_shell(f'''
+umask 077
+check_port_exists() {{ echo 1; }}
+DNS_REDIRECT=1 BYPASSCORE_DNS_PORT=10554
+uci() {{ echo 'dhcp.cfg1=dnsmasq'; }}
+dnsmasq_generated_config() {{ echo {shlex.quote(str(generated))}; }}
+first_type() {{ :; }}
+run_dnsmasq_forward || exit 1
+''', prelude=prelude)
+        mode = (config_dir / 'dnsmasq-bypass.conf').stat().st_mode & 0o777
+        self.assertEqual(mode, 0o644)
+
+    def test_nft_update_wan_sets_refreshes_runtime_sets_and_lan_prefixes(self):
+        nft = source('nftables.sh').split('# Dispatch.')[0]
+        self.run_shell(nft + r'''
+NFT=nft_fake
+nft_fake() {
+    if [ "$1" = -f ]; then
+        cat "$2" >> "$TMP_PATH/nft.tx"
+    fi
+    return 0
+}
+ip() {
+    case "$*" in
+        "-o -4 route show default") echo "default via 192.0.2.1 dev pppoe-wan" ;;
+        "-o -6 route show default") echo "default via fe80::1 dev pppoe-wan" ;;
+        "-o -4 addr show") printf "1: lo inet 127.0.0.1/8\n2: br-lan inet 192.168.1.1/24\n3: br-lan inet 192.168.1.1/24\n" ;;
+        "-o -6 addr show") printf "1: lo inet6 ::1/128\n2: br-lan inet6 fd00::1/64\n" ;;
+        "-o -4 addr show dev br-lan") echo "2: br-lan inet 192.168.1.1/24" ;;
+        "-o -6 addr show dev br-lan") echo "2: br-lan inet6 2001:db8:1::1/64" ;;
+    esac
+}
+get_direct_dns_ipv4() { printf '223.5.5.5\n119.29.29.29\n'; }
+get_wan_ips() { [ "$1" = ip4 ] && echo 203.0.113.5 || echo 2001:db8::5; }
+network_flush_cache() { :; }
+network_get_device() { eval "$1=br-lan"; }
+nft_lock() { return 0; }
+nft_unlock() { return 0; }
+nft_update_wan_sets || exit 1
+''')
+        tx = (self.state / 'nft.tx').read_text()
+        self.assertIn('flush set inet bypass bypass_wan', tx)
+        self.assertIn('add element inet bypass bypass_wan { "pppoe-wan" }', tx)
+        self.assertIn('flush set inet bypass bypass_local', tx)
+        self.assertIn('add element inet bypass bypass_local { 127.0.0.1, 192.168.1.1 }', tx)
+        self.assertIn('flush set inet bypass bypass_local6', tx)
+        self.assertIn('add element inet bypass bypass_local6 { ::1, fd00::1 }', tx)
+        self.assertIn('flush set inet bypass bypass_dns', tx)
+        self.assertIn('add element inet bypass bypass_dns { 223.5.5.5, 119.29.29.29 }', tx)
+        self.assertIn('add element inet bypass bypass_direct { 192.168.1.1/24 }', tx)
+        self.assertIn('add element inet bypass bypass_direct6 { 2001:db8:1::1/64 }', tx)
+
+    def test_reload_recovery_respects_stop_and_hotplug_reloads_on_dns_change(self):
+        service = source('service.init')
+        runner = self.root / 'app-runner'
+        runner.write_text('#!/bin/sh\necho "$1" >> "$TMP_PATH/ops"\n')
+        runner.chmod(0o700)
+        self.run_shell('extra_command() { :; }\n' + service + f'''
+export TMP_PATH
+APP_FILE={shlex.quote(str(runner))}
+BOOTING_FILE="$TMP_PATH/booting"
+STOPPED_FILE="$TMP_PATH/stopped"
+READY_FILE="$TMP_PATH/ready"
+uci() {{ echo 1; }}
+set_lock() {{ :; }}
+unset_lock() {{ :; }}
+touch "$STOPPED_FILE"
+reload recovery || exit 1
+[ ! -f "$TMP_PATH/ops" ] || exit 1
+rm -f "$STOPPED_FILE"
+reload recovery || exit 1
+[ "$(cat "$TMP_PATH/ops")" = reload_core ]
+''')
+        hotplug = (REPO / 'root/etc/hotplug.d/iface/98-bypass').read_text()
+        hotplug = re.sub(r'^\. .*$', '', hotplug, flags=re.M)
+        hotplug = hotplug.replace('/var/lock/bypass_ready.lock', str(self.root / 'ready'))
+        hotplug = hotplug.replace('/var/lock/bypass_booting.lock', str(self.root / 'booting'))
+        hotplug = hotplug.replace('/var/lock/bypass_stopped.lock', str(self.root / 'stopped'))
+        hotplug = hotplug.replace('/var/lock/bypass_ifup.lock', str(self.root / 'ifup.lock'))
+        fake_init = self.root / 'fake-init'
+        fake_init.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(str(self.state / "init.calls"))}\n')
+        fake_init.chmod(0o700)
+        hotplug = hotplug.replace('/etc/init.d/bypass', str(fake_init))
+        (self.root / 'ready').touch()
+        self.run_shell(f'''
+export ACTION=ifupdate INTERFACE=wan
+uci() {{
+    case "$*" in
+        *"enabled"*) echo 1 ;;
+        *) echo "" ;;
+    esac
+}}
+get_cache_var() {{
+    case "$1" in
+        ACTIVE_DOMESTIC_DNS) echo "192.0.2.1,192.0.2.2" ;;
+        USE_TABLES) echo "" ;;
+    esac
+}}
+resolve_domestic_dns() {{ echo "198.51.100.1,198.51.100.2"; }}
+sleep() {{ :; }}
+{hotplug}
+''')
+        deadline = time.monotonic() + 3
+        calls_file = self.state / 'init.calls'
+        while not calls_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(calls_file.exists())
+        self.assertEqual(calls_file.read_text().strip(), 'reload recovery')
+
+    def test_uplink_refresh_wireguard_subset_and_ready_cleared_before_stop(self):
+        updates = source('rule_update.sh')
+        ready = self.root / 'ready'
+        stopped = self.root / 'stopped'
+        lock = self.root / 'bypass.lock'
+        updates = updates.replace('/var/lock/bypass_ready.lock', str(ready))
+        updates = updates.replace('/var/lock/bypass_stopped.lock', str(stopped))
+        updates = updates.replace('/var/lock/bypass.lock', str(lock))
+        ready.touch()
+        self.run_shell(updates + r'''
+: > "$TMP_PATH/selected_naive_nodes"
+printf '198.51.100.1\n198.51.100.2\n' > "$TMP_PATH/wg4"
+: > "$TMP_PATH/wg6"
+printf '0 wg1 wan %s/wg4 %s/wg6\n' "$TMP_PATH" "$TMP_PATH" > "$TMP_PATH/egress_plan"
+node_type() { echo wireguard; }
+config_n_get() { echo wg.example.com; }
+resolve_all_ipv6() { :; }
+# Subset of already-routed IPs must not trigger a restart.
+resolve_all_ipv4() { printf '198.51.100.1\n'; }
+uplink_refresh_needed && exit 1
+# A newly returned IP must trigger a refresh.
+resolve_all_ipv4() { printf '198.51.100.1\n198.51.100.9\n'; }
+uplink_refresh_needed || exit 1
+''')
+        app_stub = self.root / 'app' / 'app.sh'
+        app_stub.write_text(f'''#!/bin/sh
+if [ "$1" = stop ]; then
+    [ ! -e {shlex.quote(str(ready))} ] || {{ echo ready_still_present; exit 9; }}
+    echo stop >> {shlex.quote(str(self.state / 'refresh.ops'))}
+elif [ "$1" = start ]; then
+    echo start >> {shlex.quote(str(self.state / 'refresh.ops'))}
+fi
+''')
+        app_stub.chmod(0o700)
+        self.run_shell(updates + f'''
+config_t_get() {{ echo 1; }}
+uplink_refresh_needed() {{ return 0; }}
+get_cache_var() {{ echo 1041; }}
+process_alive() {{ return 0; }}
+check_port_exists() {{ echo 1; }}
+# Unready core must not restore bypass_ready.lock.
+bypasscore_ready() {{ return 1; }}
+refresh_uplink_mode
+[ "$?" = 1 ] || exit 1
+[ ! -e {shlex.quote(str(ready))} ] || exit 1
+# Ready core restores bypass_ready.lock after start.
+touch {shlex.quote(str(ready))}
+bypasscore_ready() {{ return 0; }}
+refresh_uplink_mode || exit 1
+[ -e {shlex.quote(str(ready))} ] || exit 1
+''')
+        self.assertEqual((self.state / 'refresh.ops').read_text().splitlines(), ['stop', 'start', 'stop', 'start'])
+
     def test_all_shell_javascript_and_json_syntax(self):
         for path in (REPO / 'root').rglob('*'):
             if path.is_file() and path.read_bytes().startswith(b'#!/bin/sh'):

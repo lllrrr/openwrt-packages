@@ -315,6 +315,35 @@ class RetestFallbackTests(unittest.TestCase):
                          ["9.0.0.1", "1.1.1.1", "1.1.1.2", "2.2.2.2"])
         self.assertTrue(any("按机房取 top-2" in line for line in self.log.lines))
 
+    def test_retest_filters_address_family_of_node_list(self):
+        self.cfg["ip_lists"] = [
+            {"enabled": True, "regions": ["JP", "SG"], "port": 443,
+             "latency_max": 0}]
+        self.cfg["download_count"] = 5
+        node = self.node("A", "9.0.0.1")
+        node["ip_list"] = "list1"
+        rows = [
+            types.SimpleNamespace(node="A", ip="1.1.1.1"),
+            types.SimpleNamespace(
+                node="A", ip="2606:4700:9a63:522b:398d:f3f0:633e:261e"),
+        ]
+        chosen = self.select([node], rows)
+        self.assertEqual(chosen.per_node["A"], ["9.0.0.1", "1.1.1.1"])
+
+    def test_retest_v6_only_list_drops_ipv4_rows(self):
+        self.cfg["ip_lists"] = [
+            {"enabled": True, "regions": ["V6"], "port": 443,
+             "latency_max": 0}]
+        self.cfg["download_count"] = 5
+        node = self.node("A", "2606:4700::1")
+        node["ip_list"] = "list1"
+        rows = [
+            types.SimpleNamespace(node="A", ip="2606:4700::2"),
+            types.SimpleNamespace(node="A", ip="8.8.8.8"),
+        ]
+        chosen = self.select([node], rows)
+        self.assertEqual(chosen.per_node["A"], ["2606:4700::1", "2606:4700::2"])
+
     def test_refresh_uses_normal_list_in_retest_mode(self):
         nodes = [self.node("A", "2.2.2.2")]
         rows = [types.SimpleNamespace(node="A", ip="1.1.1.1")]

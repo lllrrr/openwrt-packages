@@ -865,11 +865,9 @@ function mount(root, api) {
 	var selectedMac = null;
 	var connModal = null;
 	var deviceDrawer = null;
-	var updateChecked = false;
 	var updateModal = null;
 	var settingsModal = null;
 	var settingsEpoch = 0;
-	var latestUpdateInfo = null;
 
 	var css = document.createElement('link');
 	css.rel = 'stylesheet';
@@ -1258,14 +1256,7 @@ function mount(root, api) {
 			});
 		};
 
-		ignoreBtn.onclick = function() {
-			if (latestUpdateInfo && latestUpdateInfo.version) {
-				try { localStorage.setItem('maofan-update-dismissed', latestUpdateInfo.version); } catch (e) {}
-			}
-			if (ui && ui.updatePill)
-				ui.updatePill.style.display = 'none';
-			close();
-		};
+		ignoreBtn.onclick = close;
 
 		return {
 			open: function(info) {
@@ -1632,7 +1623,6 @@ function mount(root, api) {
 					throw Error('未能解析版本信息');
 				if (core.compareVersion(info.version, VERSION) > 0) {
 					try { localStorage.removeItem('maofan-update-dismissed'); } catch (e) {}
-					applyUpdateInfo(info);
 					close();
 					if (updateModal)
 						updateModal.open(info);
@@ -1813,24 +1803,6 @@ function mount(root, api) {
 		};
 	}
 
-	function applyUpdateInfo(info) {
-		if (!info || !ui || !ui.updatePill)
-			return;
-		if (core.compareVersion(info.version, VERSION) <= 0) {
-			ui.updatePill.style.display = 'none';
-			return;
-		}
-		var dismissed = '';
-		try { dismissed = localStorage.getItem('maofan-update-dismissed') || ''; } catch (e) {}
-		if (dismissed === info.version) {
-			ui.updatePill.style.display = 'none';
-			return;
-		}
-		latestUpdateInfo = info;
-		setText(ui.updatePill, '新版本 v' + info.version + ' ↑');
-		ui.updatePill.style.display = '';
-	}
-
 	function fetchUpdateInfo(url) {
 		if (typeof fetch !== 'function' || !/^https?:\/\//i.test(String(url || '').trim()))
 			return Promise.reject(Error('无法请求更新源'));
@@ -1861,42 +1833,6 @@ function mount(root, api) {
 		});
 	}
 
-	function maybeCheckUpdate(cfgObj) {
-		if (updateChecked || !cfgObj || cfgObj.enabled === false || !cfgObj.url)
-			return;
-		updateChecked = true;
-		var url = String(cfgObj.url).trim();
-		if (!/^https?:\/\//i.test(url))
-			return;
-
-		var nowMs = Date.now();
-		try {
-			var cachedRaw = localStorage.getItem('maofan-update-cache');
-			if (cachedRaw) {
-				var cached = JSON.parse(cachedRaw);
-				if (cached && cached.url === url && (nowMs - (cached.ts || 0)) < 86400000) {
-					if (cached.info)
-						applyUpdateInfo(cached.info);
-					return;
-				}
-			}
-		} catch (e) {}
-
-		if (typeof fetch !== 'function')
-			return;
-
-		setTimeout(function() {
-			if (stopped)
-				return;
-			fetchUpdateInfo(url).then(function(info) {
-				if (info && !stopped)
-					applyUpdateInfo(info);
-			}).catch(function() {
-				// Quietly ignore offline / 404 / timeout without disturbing the user
-			});
-		}, 1500);
-	}
-
 	async function triggerNat() {
 		try {
 			await api.nat();
@@ -1915,17 +1851,9 @@ function mount(root, api) {
 
 		root.replaceChildren();
 
-		// Top bar: Hostname + optional Update Pill + Reboot
+		// Top bar: Hostname + Reboot
 		var modelEl = el('strong', 'mf-model', 'Router');
-		var updatePill = el('button', 'mf-update-pill', '');
-		updatePill.type = 'button';
-		updatePill.style.display = 'none';
-		updatePill.title = '查看新版本更新说明';
-		updatePill.onclick = function() {
-			if (latestUpdateInfo && updateModal)
-				updateModal.open(latestUpdateInfo);
-		};
-		var topLeft = add(el('div', 'mf-top-left'), [modelEl, updatePill]);
+		var topLeft = add(el('div', 'mf-top-left'), [modelEl]);
 		var rebootBtn = button('重启路由器', async function() {
 			try {
 				await api.reboot();
@@ -2400,7 +2328,6 @@ function mount(root, api) {
 
 		ui = {
 			modelEl: modelEl,
-			updatePill: updatePill,
 			statusEl: statusEl,
 			statusDot: statusDot,
 			statusWanText: statusWanText,
@@ -2865,8 +2792,6 @@ function mount(root, api) {
 
 		var modelName = (s.board && (s.board.hostname || s.board.model)) || 'Router';
 		setText(ui.modelEl, modelName);
-		if (s.update)
-			maybeCheckUpdate(s.update);
 
 		var wanSummary = core.summarizeWans(s.wans, s.wan);
 		var isMultiWan = wanSummary.total > 1;

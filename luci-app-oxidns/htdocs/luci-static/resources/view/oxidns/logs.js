@@ -929,10 +929,11 @@ function openProbeDetail(title, subtitle, content, trigger) {
 	]);
 
 	/* The backdrop is appended to document.body, outside the view root that
-	 * carries .oxidns-ui. Every probe-detail style is scoped under `.oxidns-ui
-	 * .oxidns-cp-modal__*`, so without this class the dialog renders as bare
-	 * key/value text with no grid, spacing or colours. Carry the scope class on
-	 * the modal root itself so the tokens and rules apply wherever it is mounted. */
+	 * carries .oxidns-ui. Both classes live on this same element, so the
+	 * backdrop rule in styles.js must be the compound selector
+	 * `.oxidns-ui.oxidns-cp-modal-backdrop` for position:fixed/centering to
+	 * apply, while its .oxidns-ui class scopes the descendant
+	 * `.oxidns-cp-modal__*` rules and design tokens inside the dialog. */
 	var backdrop = E('div', {
 		'class': 'oxidns-ui oxidns-cp-modal-backdrop',
 		'click': function(ev) {
@@ -1147,17 +1148,29 @@ function runCoreProbe() {
 
 /* Styles for the probe live in view.oxidns.styles with the rest of the UI. */
 
-function coreProbeInput(id, value, placeholder) {
+/* Enter in any probe field runs the probe for that block, matching its button. */
+function probeEnter(runner) {
+	return function(ev) {
+		if (!runner || ev.isComposing || ev.keyCode === 229 || ev.key !== 'Enter')
+			return;
+		ev.preventDefault();
+		return runner();
+	};
+}
+
+function coreProbeInput(id, value, placeholder, onEnter) {
 	var attrs = { 'id': id, 'class': 'cbi-input-text oxidns-cp__input', 'type': 'text' };
 	if (value)
 		attrs.value = value;
 	if (placeholder)
 		attrs.placeholder = placeholder;
+	if (onEnter)
+		attrs.keydown = probeEnter(onEnter);
 
 	return E('input', attrs);
 }
 
-function coreProbeSelect(id, options, selected) {
+function coreProbeSelect(id, options, selected, onEnter) {
 	var nodes = options.map(function(opt) {
 		var attrs = { 'value': opt[0] };
 		if (opt[0] === selected)
@@ -1165,8 +1178,11 @@ function coreProbeSelect(id, options, selected) {
 
 		return E('option', attrs, opt[1]);
 	});
+	var attrs = { 'id': id, 'class': 'cbi-input-select oxidns-cp__input' };
+	if (onEnter)
+		attrs.keydown = probeEnter(onEnter);
 
-	return E('select', { 'id': id, 'class': 'cbi-input-select oxidns-cp__input' }, nodes);
+	return E('select', attrs, nodes);
 }
 
 function coreProbeField(id, label, control, hint, full) {
@@ -1182,10 +1198,24 @@ function coreProbeField(id, label, control, hint, full) {
 	}, kids);
 }
 
-function coreProbeGroup(title, children) {
+function coreProbeGroup(title, fields) {
 	return E('section', { 'class': 'oxidns-cp__group' }, [
-		E('h4', { 'class': 'oxidns-cp__group-title' }, title)
-	].concat(children));
+		E('h4', { 'class': 'oxidns-cp__group-title' }, title),
+		E('div', { 'class': 'oxidns-cp__fields' }, fields)
+	]);
+}
+
+function coreProbeActions(meta, id, label, click) {
+	return E('div', { 'class': 'oxidns-cp__actions' }, [
+		E('p', { 'class': 'oxidns-cp__meta' },
+			meta + ' ' + _('Press Enter in any field to run.')),
+		E('button', {
+			'id': id,
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'click': click
+		}, label)
+	]);
 }
 
 return view.extend({
@@ -1221,96 +1251,81 @@ return view.extend({
 		addCleanup(closeCoreDetail);
 
 		var map = E('div', { 'class': 'cbi-map' }, [
-			E('h3', { 'id': 'core-probe' }, _('Core probe (full)')),
+			E('h3', { 'id': 'core-probe', 'class': 'oxidns-cp__heading' }, _('Core probe (full)')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Probe upstreams with the OxiDNS core. Serial and pipeline verdicts, resolved and answer IPs, RCODE, latency and the core recommendation are reported together.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'oxidns-cp' }, [
-					E('div', { 'class': 'oxidns-cp__grid' }, [
-						E('div', { 'class': 'oxidns-cp__panel' }, [
-							coreProbeGroup(_('Query'), [
-								coreProbeField('oxidns-core-qname', _('Domain'),
-									coreProbeInput('oxidns-core-qname', 'example.com')),
-								coreProbeField('oxidns-core-qtype', _('Type'),
-									coreProbeSelect('oxidns-core-qtype', [['A', 'A'], ['AAAA', 'AAAA']], 'A'))
-							]),
-							coreProbeGroup(_('Probe target'), [
-								coreProbeField('oxidns-core-addr', _('Upstream address'),
-									coreProbeInput('oxidns-core-addr', null, _('Empty: probe every upstream in config.yaml')),
-									_('Leave empty to probe every upstream in config.yaml.'), true)
-							]),
-							coreProbeGroup(_('Connection'), [
-								coreProbeField('oxidns-core-dial', _('Dial address (optional)'),
-									coreProbeInput('oxidns-core-dial')),
-								coreProbeField('oxidns-core-bootstrap', _('Bootstrap (optional)'),
-									coreProbeInput('oxidns-core-bootstrap')),
-								coreProbeField('oxidns-core-outbound', _('Outbound profile (optional)'),
-									coreProbeInput('oxidns-core-outbound'),
-									_('Overrides config.yaml for this run.'), true)
-							])
+					E('div', { 'class': 'oxidns-cp__form' }, [
+						coreProbeGroup(_('Query'), [
+							coreProbeField('oxidns-core-qname', _('Domain'),
+								coreProbeInput('oxidns-core-qname', 'example.com', null, runCoreProbe)),
+							coreProbeField('oxidns-core-qtype', _('Type'),
+								coreProbeSelect('oxidns-core-qtype', [['A', 'A'], ['AAAA', 'AAAA']], 'A', runCoreProbe))
 						]),
-						E('aside', { 'class': 'oxidns-cp__panel oxidns-cp__panel--side' }, [
-							coreProbeGroup(_('Run settings'), [
-								coreProbeField('oxidns-core-timeout', _('Query timeout'),
-									coreProbeSelect('oxidns-core-timeout', [
-										['2s', '2 s'], ['5s', '5 s'], ['10s', '10 s'], ['20s', '20 s']
-									], '5s')),
-								coreProbeField('oxidns-core-limit', _('Max upstreams'),
-									coreProbeSelect('oxidns-core-limit', [['8', '8'], ['12', '12'], ['24', '24']], '12'),
-									_('Applies when probing config.yaml upstreams.')),
-								E('button', {
-									'id': 'oxidns-core-run',
-									'type': 'button',
-									'class': 'btn cbi-button cbi-button-action',
-									'click': function(ev) { ev.preventDefault(); return runCoreProbe(); }
-								}, _('Run core probe'))
-							]),
-							E('p', { 'class': 'oxidns-cp__meta' },
-								_('Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the core recommendation.'))
+						coreProbeGroup(_('Probe target'), [
+							coreProbeField('oxidns-core-addr', _('Upstream address'),
+								coreProbeInput('oxidns-core-addr', null,
+									_('Empty: probe every upstream in config.yaml'), runCoreProbe),
+								_('Leave empty to probe every upstream in config.yaml.'), true)
+						]),
+						coreProbeGroup(_('Connection'), [
+							coreProbeField('oxidns-core-dial', _('Dial address (optional)'),
+								coreProbeInput('oxidns-core-dial', null, null, runCoreProbe)),
+							coreProbeField('oxidns-core-bootstrap', _('Bootstrap (optional)'),
+								coreProbeInput('oxidns-core-bootstrap', null, null, runCoreProbe)),
+							coreProbeField('oxidns-core-outbound', _('Outbound profile (optional)'),
+								coreProbeInput('oxidns-core-outbound', null, null, runCoreProbe),
+								_('Overrides config.yaml for this run.'), true)
+						]),
+						coreProbeGroup(_('Run settings'), [
+							coreProbeField('oxidns-core-timeout', _('Query timeout'),
+								coreProbeSelect('oxidns-core-timeout', [
+									['2s', '2 s'], ['5s', '5 s'], ['10s', '10 s'], ['20s', '20 s']
+								], '5s', runCoreProbe)),
+							coreProbeField('oxidns-core-limit', _('Max upstreams'),
+								coreProbeSelect('oxidns-core-limit', [['8', '8'], ['12', '12'], ['24', '24']],
+									'12', runCoreProbe),
+								_('Applies when probing config.yaml upstreams.'))
 						])
 					]),
+					coreProbeActions(
+						_('Reports serial and pipeline verdicts, answer IPs, RCODE, latency and the core recommendation.'),
+						'oxidns-core-run', _('Run core probe'),
+						function(ev) { ev.preventDefault(); return runCoreProbe(); }),
 					E('div', {
 						'id': 'oxidns-core-probe-status',
 						'class': 'oxidns-cp__status',
 						'aria-live': 'polite'
 					}),
-					E('div', { 'id': 'oxidns-core-probe-results' })
+					E('div', { 'id': 'oxidns-core-probe-results', 'class': 'oxidns-cp__results' })
 				])
 			]),
-			E('h3', { 'id': 'upstream-probe' }, _('Upstream probe')),
+			E('h3', { 'id': 'upstream-probe', 'class': 'oxidns-cp__heading' }, _('Upstream probe')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Read every forward upstream from config.yaml and query it directly. UDP, TCP, DoT and DoH show answers, TTL and latency; DoQ and DoH3 are probed by the OxiDNS core itself, which reports the verdict, answer count and latency.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'oxidns-cp' }, [
-					E('div', { 'class': 'oxidns-cp__grid' }, [
-						E('div', { 'class': 'oxidns-cp__panel' }, [
-							coreProbeGroup(_('Query'), [
-								coreProbeField('oxidns-upstream-qname', _('Domain'),
-									coreProbeInput('oxidns-upstream-qname', 'example.com')),
-								coreProbeField('oxidns-upstream-qtype', _('Type'),
-									coreProbeSelect('oxidns-upstream-qtype', [['A', 'A'], ['AAAA', 'AAAA']], 'A'))
-							])
-						]),
-						E('aside', { 'class': 'oxidns-cp__panel oxidns-cp__panel--side' }, [
-							coreProbeGroup(_('Run settings'), [
-								E('button', {
-									'id': 'oxidns-upstream-run',
-									'type': 'button',
-									'class': 'btn cbi-button cbi-button-action',
-									'click': function(ev) { ev.preventDefault(); return runUpstreamProbe(); }
-								}, _('Probe upstreams')),
-								E('p', { 'class': 'oxidns-cp__meta' },
-									_('Reads the forward upstreams from config.yaml and queries each one directly.'))
-							])
+					E('div', { 'class': 'oxidns-cp__form' }, [
+						coreProbeGroup(_('Query'), [
+							coreProbeField('oxidns-upstream-qname', _('Domain'),
+								coreProbeInput('oxidns-upstream-qname', 'example.com', null, runUpstreamProbe)),
+							coreProbeField('oxidns-upstream-qtype', _('Type'),
+								coreProbeSelect('oxidns-upstream-qtype', [['A', 'A'], ['AAAA', 'AAAA']],
+									'A', runUpstreamProbe))
 						])
-					])
-				]),
-				E('div', {
-					'id': 'oxidns-upstream-status',
-					'aria-live': 'polite',
-					'style': 'margin-bottom: .75em;'
-				}),
-				E('div', { 'id': 'oxidns-upstream-results' })
+					]),
+					coreProbeActions(
+						_('Reads the forward upstreams from config.yaml and queries each one directly.'),
+						'oxidns-upstream-run', _('Probe upstreams'),
+						function(ev) { ev.preventDefault(); return runUpstreamProbe(); }),
+					E('div', {
+						'id': 'oxidns-upstream-status',
+						'class': 'oxidns-cp__status',
+						'aria-live': 'polite'
+					}),
+					E('div', { 'id': 'oxidns-upstream-results', 'class': 'oxidns-cp__results' })
+				])
 			]),
 			E('h3', { 'id': 'live-log' }, _('Live log')),
 			E('div', { 'class': 'cbi-section' }, [

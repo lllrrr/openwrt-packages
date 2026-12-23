@@ -12,6 +12,7 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(cfg["ip_source"], "builtin_ipv4")
         self.assertEqual(cfg["probes"], 3)
         self.assertEqual(cfg["download_count"], 5)
+        self.assertEqual(cfg["retest_threshold"], 10.0)
         self.assertEqual(cfg["asn_slot_count"], 3)
         self.assertEqual(cfg["subnet_fail_limit"], 5)
         self.assertEqual(cfg["iterate_converge_count"], 5)

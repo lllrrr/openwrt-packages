@@ -495,9 +495,12 @@ ln_run() {
 
 	mkdir -p "$TMP_PID_PATH" "$(dirname "$output")"
 	rm -f "$TMP_PID_PATH/${ln_name}.pid"
+	: > "$output"
 	# Long-lived children must not retain operation locks inherited from init,
-	# NTP hotplug or an API request after those callers have returned.
-	"$file_func" "$@" 5>&- 6>&- 7>&- 8>&- 9>&- >"$output" 2>&1 &
+	# NTP hotplug or an API request after those callers have returned. Open the
+	# log with O_APPEND so in-place truncation in bound_log_file() never causes
+	# subsequent writes to seek back past the old EOF and leave a sparse hole.
+	"$file_func" "$@" 5>&- 6>&- 7>&- 8>&- 9>&- >>"$output" 2>&1 &
 	local pid=$!
 	printf '%s\n' "$pid" > "$TMP_PID_PATH/${ln_name}.pid"
 	kill -0 "$pid" 2>/dev/null
@@ -627,14 +630,33 @@ get_geo_asset_path() {
 # includes netifd/dnsmasq's current ISP resolvers and explicitly configured
 # domestic resolvers, but deliberately excludes the remote/trusted resolver.
 get_direct_dns_ipv4() {
-	local resolv domestic
+	local resolv domestic direct_iface iface_dns
 	resolv=/tmp/resolv.conf.d/resolv.conf.auto
 	[ -s "$resolv" ] || resolv=/tmp/resolv.conf.auto
+	direct_iface=$(config_t_get global_rules direct_egress_interface)
+	domestic=$(config_t_get global_dns domestic_dns auto)
 	{
+		if [ -n "$direct_iface" ] && type network_get_dnsserver >/dev/null 2>&1; then
+			type network_flush_cache >/dev/null 2>&1 && network_flush_cache 2>/dev/null
+			network_get_dnsserver iface_dns "$direct_iface" 2>/dev/null
+			[ -n "$iface_dns" ] && printf '%s\n' "$iface_dns" | grep -E -o '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
+		fi
 		grep -E -o '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$resolv" 2>/dev/null
-		domestic=$(config_t_get global_dns domestic_dns auto)
 		[ "$domestic" = "auto" ] || printf '%s\n' "$domestic" | grep -E -o '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
 	} | grep -v -E '^(0\.0\.0\.0|127\.0\.0\.1)$' | awk '!seen[$0]++'
+}
+
+resolve_domestic_dns() {
+	local domestic isp_dns
+	domestic=$(config_t_get global_dns domestic_dns auto)
+	case "$domestic" in
+		""|auto)
+			isp_dns=$(get_direct_dns_ipv4)
+			domestic=$(printf '%s' "$isp_dns" | tr ' ' '\n' | head -2 | tr '\n' ',' | sed 's/,$//')
+			[ -z "$domestic" ] && domestic=223.5.5.5
+			;;
+	esac
+	printf '%s\n' "$domestic"
 }
 
 host_from_url() {

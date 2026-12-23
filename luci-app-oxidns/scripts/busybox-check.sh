@@ -21,12 +21,14 @@ trap cleanup EXIT HUP INT TERM
 
 command -v awk >/dev/null 2>&1 || { echo "busybox-check: awk missing" >&2; exit 2; }
 FNS="$WORK/fns.sh"
-RPCD="$REPO/root/usr/libexec/rpcd/luci.oxidns"
+LIB_DIR="$REPO/root/usr/libexec/rpcd/oxidns-lib"
+OBS="$LIB_DIR/40-observability.sh"
+CORE_LIB="$LIB_DIR/20-core.sh"
 AUTH="$REPO/root/usr/libexec/oxidns-auth"
-awk '/^metrics_query_build\(\) \{/,/^\}/' "$RPCD" > "$FNS"
-awk '/^validate_uploaded_binary\(\) \{/,/^\}/' "$RPCD" >> "$FNS"
+awk '/^metrics_query_build\(\) \{/,/^\}/' "$OBS" > "$FNS"
+awk '/^validate_uploaded_binary\(\) \{/,/^\}/' "$CORE_LIB" >> "$FNS"
 awk '/^auth_random_secret\(\) \{/,/^\}/' "$AUTH" >> "$FNS"
-awk '/^credentials_random_secret\(\) \{/,/^\}/' "$RPCD" >> "$FNS"
+awk '/^credentials_random_secret\(\) \{/,/^\}/' "$OBS" >> "$FNS"
 [ -s "$FNS" ] || { echo "busybox-check: could not extract functions" >&2; exit 1; }
 grep -q 'ars_rounds' "$FNS" || { echo "FAIL: auth_random_secret lacks the busybox dd/tr fallback" >&2; exit 1; }
 grep -q 'cmp -s' "$FNS" || { echo "FAIL: validate_uploaded_binary lacks cmp ELF check" >&2; exit 1; }
@@ -87,10 +89,10 @@ TV_cursor='1760000000000:1'
 TV_qname='中文 test*'; TV_qname_exact='true'; TV_qtype='A'; TV_client_ip='::ffff:192.0.2.1'
 TV_rcode='NXDOMAIN'; TV_rcode_bucket='2xx'; TV_status='blocked'
 TV_answer_ip='2001:db8::1'; TV_record_type='AAAA'; TV_rstatus='negative'; TV_expired='false'
-C1="$(sed -n '/^[[:space:]]*RS_QUERY="\$(metrics_query_build /p' "$RPCD")"
-C2="$(sed -n '/^[[:space:]]*RR_QUERY="\$(metrics_query_build /p' "$RPCD")"
-C3="$(sed -n '/PA_QUERY="\$(metrics_query_build cursor /p' "$RPCD" | head -n 1)"
-C4="$(sed -n '/PA_QUERY="\$(metrics_query_build limit /p' "$RPCD" | head -n 1)"
+C1="$(sed -n '/^[[:space:]]*RS_QUERY="\$(metrics_query_build /p' "$OBS")"
+C2="$(sed -n '/^[[:space:]]*RR_QUERY="\$(metrics_query_build /p' "$OBS")"
+C3="$(sed -n '/PA_QUERY="\$(metrics_query_build cursor /p' "$OBS" | head -n 1)"
+C4="$(sed -n '/PA_QUERY="\$(metrics_query_build limit /p' "$OBS" | head -n 1)"
 for c in C1 C2 C3 C4; do
 	eval "cv=\$$c"
 	[ -n "$cv" ] || { echo "FAIL: call site $c not found in rpcd"; FAIL=1; }

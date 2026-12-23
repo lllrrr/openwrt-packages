@@ -1,0 +1,85 @@
+# /usr/libexec/oxidns-prewarm-lock — single-flight lock for prewarm paths.
+#
+# Audit fix P1-3: three independent execution paths could warm the same
+# domains at the same time — the LuCI manual run (rpcd -> oxidns-prewarm
+# --once), the phase-1 daemon's periodic passes, and warm-keeper cycles /
+# --rebuild. The result was doubled upstream queries, concurrent dig storms
+# against one listener and last-writer-wins races on the state files.
+#
+# All paths share ONE directory lock (mkdir is atomic on every filesystem we
+# support, same protocol as the init.d heal lock and the rpcd UCI transaction
+# lock). The pid file carries the acquiring process id and the acquire epoch
+# (no stat(1) needed: busybox/macOS differ on stat flags, date +%s is enough).
+# A lock whose owner is verifiably dead is stolen; one with an unreadable pid
+# is only trusted while younger than PREWARM_LOCK_MAX_AGE, because no warm
+# pass legitimately runs that long.
+#
+# Follows the oxidns-auth pattern on purpose: a sourced shared library, env
+# overridable for offline tests, and a fail-open default in the caller so a
+# missing library (partial upgrade) degrades to the pre-lock behaviour
+# instead of stopping every warm pass.
+#
+# Contract:
+#   prewarm_lock_acquire <label>   0 = acquired (or lock disabled), 1 = busy
+#   prewarm_lock_release           never releases a lock this process does not own
+
+PREWARM_LOCK_DIR="${PREWARM_LOCK_DIR:-/var/lib/oxidns/prewarm.lock}"
+PREWARM_LOCK_MAX_AGE="${PREWARM_LOCK_MAX_AGE:-1800}"  # seconds; no pass runs 30 min
+
+prewarm_lock_pid_is_alive() {
+	case "$1" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "$1" -gt 0 ] || return 1
+	kill -0 "$1" 2>/dev/null
+}
+
+prewarm_lock_read_field() {  # $1 = line number
+	sed -n "${1}p" "$PREWARM_LOCK_DIR/pid" 2>/dev/null || true
+}
+
+# Steal a lock that is provably not held. Returns 1 when the lock must be
+# treated as busy.
+prewarm_lock_steal() {
+	if prewarm_lock_pid_is_alive "$(prewarm_lock_read_field 1)"; then
+		return 1
+	fi
+	epoch="$(prewarm_lock_read_field 3)"
+	case "$epoch" in
+		''|*[!0-9]*) epoch=0 ;;
+	esac
+	# Unreadable pid + recent acquire epoch: do not touch it yet.
+	if [ "$epoch" -gt 0 ]; then
+		now="$(date +%s 2>/dev/null || printf '0')"
+		age=$((now - epoch))
+		[ "$age" -lt 0 ] && age=0
+		if [ "$age" -lt "$PREWARM_LOCK_MAX_AGE" ]; then
+			return 1
+		fi
+	fi
+	rm -rf "$PREWARM_LOCK_DIR" 2>/dev/null || true
+	return 0
+}
+
+prewarm_lock_acquire() {  # $1 = owner label
+	[ -n "$PREWARM_LOCK_DIR" ] || return 0
+	mkdir -p "${PREWARM_LOCK_DIR%/*}" 2>/dev/null || true
+	if ! mkdir "$PREWARM_LOCK_DIR" 2>/dev/null; then
+		prewarm_lock_steal || return 1
+		mkdir "$PREWARM_LOCK_DIR" 2>/dev/null || return 1
+	fi
+	if ! printf '%s\n%s\n%s\n' "$$" "${1:-prewarm}" \
+		"$(date +%s 2>/dev/null || printf '0')" > "$PREWARM_LOCK_DIR/pid" 2>/dev/null; then
+		rm -rf "$PREWARM_LOCK_DIR" 2>/dev/null || true
+		return 1
+	fi
+	return 0
+}
+
+prewarm_lock_release() {
+	[ -d "$PREWARM_LOCK_DIR" ] || return 0
+	if [ "$(prewarm_lock_read_field 1)" = "$$" ]; then
+		rm -rf "$PREWARM_LOCK_DIR" 2>/dev/null || true
+	fi
+	return 0
+}

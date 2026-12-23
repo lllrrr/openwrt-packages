@@ -15,6 +15,22 @@ PREWARM_RETRIES="${PREWARM_RETRIES:-1}"
 TMP_ROOT="${TMPDIR:-/tmp}"
 CONFIG_PATH="${OXIDNS_CONFIG:-/etc/oxidns/config.yaml}"
 
+# Single-flight lock shared with warm-keeper (audit fix P1-3). Fail-open when
+# the library is missing: warming without a lock is the historical behaviour
+# and must never be blocked by a partial upgrade.
+PREWARM_LOCK_LIB="${PREWARM_LOCK_LIB:-/usr/libexec/oxidns-prewarm-lock}"
+prewarm_lock_acquire() { return 0; }
+prewarm_lock_release() { return 0; }
+[ -r "$PREWARM_LOCK_LIB" ] && . "$PREWARM_LOCK_LIB"
+
+# Shared YAML derivation (audit fix O1): the listener detection below used to
+# be a private copy of the awk state machine that rpcd and warm-keeper also
+# carry; one library now owns it. Fallbacks fail closed (no listener found).
+CONFIG_LIB="${OXIDNS_CONFIG_LIB:-/usr/libexec/oxidns-config-lib}"
+config_detect_listener_port() { return 1; }
+config_detect_listener_server() { return 1; }
+[ -r "$CONFIG_LIB" ] && . "$CONFIG_LIB"
+
 case "$PREWARM_QUERY_TIMEOUT" in
 	''|*[!0-9]*) PREWARM_QUERY_TIMEOUT=2 ;;
 	*)
@@ -198,61 +214,14 @@ wait_for_network() {
 # hardcoded default (5333) did not match the config.yaml shipped in the image
 # (listen ":5335"), so every warm pass hit a closed port while still exiting 0.
 detect_listener_port() {
-	[ -r "$CONFIG_PATH" ] || return 1
-	# Only a DNS listener counts: the api block has its own `listen:` (":9199").
-	awk '
-		function scalar(line, key,   v) {
-			v = line
-			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
-			sub(/[[:space:]]+#.*$/, "", v)
-			sub(/[[:space:]]+$/, "", v)
-			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
-			return v
-		}
-		/^[^[:space:]#]/ { t = ""; next }
-		/^[[:space:]]*-[[:space:]]/ { t = "" }
-		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
-		/^[[:space:]]*listen:[[:space:]]/ {
-			if (t !~ /_server$/) next
-			v = scalar($0, "listen")
-			n = split(v, parts, ":")
-			if (parts[n] ~ /^[0-9]+$/ && parts[n] + 0 > 0 && parts[n] + 0 < 65536) {
-				print parts[n] + 0
-				exit
-			}
-		}
-	' "$CONFIG_PATH"
+	config_detect_listener_port "$CONFIG_PATH"
 }
 
 # Server address derived from the same DNS listener's `listen:` value.
-# Wildcard binds (":5333", "0.0.0.0:5333", "[::]:5333") map to 127.0.0.1;
-# a bind to a concrete IP is used as-is. Keeping this in sync with
-# detect_listener_port() means one `listen:` line drives both target fields.
+# Keeping this in sync with detect_listener_port() means one `listen:` line
+# drives both target fields — now guaranteed by the shared library.
 detect_listener_server() {
-	[ -r "$CONFIG_PATH" ] || return 1
-	awk '
-		function scalar(line, key,   v) {
-			v = line
-			sub("^[[:space:]]*" key ":[[:space:]]*", "", v)
-			sub(/[[:space:]]+#.*$/, "", v)
-			sub(/[[:space:]]+$/, "", v)
-			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
-			return v
-		}
-		/^[^[:space:]#]/ { t = ""; next }
-		/^[[:space:]]*-[[:space:]]/ { t = "" }
-		/^[[:space:]]*type:[[:space:]]/ { t = scalar($0, "type"); next }
-		/^[[:space:]]*listen:[[:space:]]/ {
-			if (t !~ /_server$/) next
-			host = scalar($0, "listen")
-			sub(/:[0-9]+$/, "", host)       # drop the trailing :port
-			gsub(/^\[|\]$/, "", host)        # strip IPv6 brackets
-			if (host == "" || host == "0.0.0.0" || host == "::" || host == "*")
-				host = "127.0.0.1"
-			print host
-			exit
-		}
-	' "$CONFIG_PATH"
+	config_detect_listener_server "$CONFIG_PATH"
 }
 
 fail() {
@@ -450,6 +419,27 @@ run_batch() {
 }
 
 run_pass() {
+	# Single-flight: the LuCI manual run, our own periodic passes and the
+	# warm-keeper cycle all warm the same listener. Concurrent passes double
+	# the upstream queries and race on the state files, so at most one may
+	# run at any time. --once reports busy as an error the RPC layer can map;
+	# the daemon just skips the round (the pass that holds the lock has the
+	# same effect as the one we would have run).
+	if ! prewarm_lock_acquire "phase1${PREWARM_ONCE:+-once}"; then
+		if [ "${PREWARM_ONCE:-0}" = "1" ]; then
+			printf 'prewarm_lock_busy: another prewarm pass is already running\n' >&2
+			return 1
+		fi
+		log "single-flight: another prewarm pass is running; skipping this round"
+		return 0
+	fi
+	run_pass_unlocked
+	rc=$?
+	prewarm_lock_release
+	return $rc
+}
+
+run_pass_unlocked() {
 	if ! seed_file; then
 		fail "domain list unavailable: $PREWARM_FILE" 1
 	fi
@@ -545,6 +535,7 @@ run_pass() {
 
 if [ "${1:-}" = "--once" ]; then
 	load_settings
+	PREWARM_ONCE=1
 	run_pass
 	exit $?
 fi

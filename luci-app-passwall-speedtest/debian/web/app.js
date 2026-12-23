@@ -2042,6 +2042,7 @@
 		set('download_size', cfg.download_size);
 		urlSelectSet('download_url', cfg.download_url);
 		set('download_time', cfg.download_time);
+		set('retest_threshold', cfg.retest_threshold == null ? 10 : cfg.retest_threshold);
 		check('iterate_enabled', cfg.iterate_enabled);
 		set('iterate_minutes', cfg.iterate_minutes);
 		set('iterate_converge_count', cfg.iterate_converge_count);
@@ -2112,6 +2113,7 @@
 		cfg.download_size = integer('download_size', 999999, 16384, 999999);
 		cfg.download_url = urlSelectValue('download_url');
 		cfg.download_time = integer('download_time', 10, 1, 60);
+		cfg.retest_threshold = number('retest_threshold', 10, 0, 100000);
 		cfg.iterate_enabled = check('iterate_enabled');
 		cfg.iterate_minutes = integer('iterate_minutes', 30, 1, 10080);
 		cfg.iterate_converge_count = integer('iterate_converge_count', 5, 1, 3000);
@@ -2427,7 +2429,7 @@
 	// ── task log ────────────────────────────────────────────────────────
 	// 「日志」页的两个窗口之一：每次测速的结果是一条描述，下面展开各节点
 	// 本次更新用的 IP、写回方式以及该 IP 的延迟/速度。数据来自 tasklog.tsv。
-	const TASK_METHOD_LABELS = { ddns: '写 DNS', writeback: '写回' };
+	const TASK_METHOD_LABELS = { ddns: '写 DNS', writeback: '写回', keep: '沿用上次' };
 
 	function taskCell(text, className) {
 		const td = document.createElement('td');

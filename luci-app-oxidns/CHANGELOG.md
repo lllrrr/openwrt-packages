@@ -1,0 +1,292 @@
+# Changelog
+
+All notable changes to `luci-app-oxidns` are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## Version and tag policy (C9)
+
+- **One version source**: `PKG_VERSION` in the root `Makefile` is the single
+  user-visible semver. `CHANGELOG.md`'s newest `## [X.Y.Z]` entry, the release
+  tag `vX.Y.Z` and `PKG_VERSION` must agree. `scripts/release-check.sh` enforces
+  this before any package is built.
+- **`PKG_RELEASE`** is the OpenWrt package revision inside a semver (`-rN`). It
+  increments for packaging-only fixes and is never used to name a release tag.
+- **One tag namespace from 0.3.0 onward**: `vX.Y.Z` (e.g. `v0.3.0`). The
+  `standalone-release` workflow owns tag-triggered releases; the legacy
+  `release.yml` mirror is manual-dispatch only so the two workflows cannot
+  publish the same tag twice.
+- **Historical tags are immutable archives**: old `standalone-v*`,
+  `v0.2.0-r16`, `v0.2.0-r19-pre`, `v1.x` / `v2.0.0`, `rules-v*`, `backup/*`
+  and `buddy-latest` tags are kept as read-only history and must not be
+  rewritten or reused. Use the table below to orient yourself; do not treat
+  those numbers as a linear version sequence.
+
+| Tag family | Historical meaning | Current equivalent |
+|---|---|---|
+| `v0.1.x` | Early svenshi LuCI app | Superseded by `0.3.0` |
+| `v0.2.0-r16`, `standalone-v0.2.x` | NetForgeCN evolution line before the audit rebuild | Superseded by `0.3.0` |
+| `v1.0.0`, `v1.4.0`, `v2.0.0` | Parallel UI / firmware-kit numbering | Superseded by `0.3.0` |
+| `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
+| `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
+
+## [Unreleased]
+
+### Fixed
+
+- YAML editor: vendored `ace/ext/searchbox.js` so `Ctrl+F` / `Ctrl+H` search
+  and replace the entire YAML document instead of falling back to the browser's
+  native find, which could only match Ace's currently rendered viewport lines.
+  Added dark-theme search bar styling, an editor hint, SRI/manifest hashes and
+  regression assertions.
+
+## [0.3.8] - 2026-12-23
+
+### Changed
+
+- Repository: consolidated the verified `rebuild/v3` line onto `main` as the
+  sole default branch; pre-v3 history is preserved in the `backup/main-pre-v3`
+  archive tag and a local git bundle. Release docs and
+  `scripts/release-trigger.sh` now target `main`.
+
+### Fixed
+
+- CI: `scripts/busybox-check.sh` now extracts its functions from the C8 split
+  rpcd libraries (`oxidns-lib/40-observability.sh`, `oxidns-lib/20-core.sh`)
+  and `oxidns-auth`, so the BusyBox compatibility job passes on the
+  consolidated `main` branch.
+- Release tooling: `scripts/release-trigger.sh` now polls for the tag's
+  workflow run instead of failing on an immediate Actions listing race.
+
+## [0.3.7] - 2026-12-23
+
+### Changed
+
+- Configuration editor: replaced the vendored CodeMirror 5 (MIT) assets with
+  Ace Editor 1.45.2 prebuilt `src-min-noconflict` assets (BSD-3-Clause), with
+  no build step or CDN dependency. The YAML mode runs an in-browser YAML
+  parser worker for line/column syntax diagnostics, plus code folding,
+  find/replace, indent guides and automatic indentation.
+- Kept the `cmeditor.js` wrapper contract, SRI hashing, LuCI dark-mode
+  following and textarea fallback; `parts/config.js` is unchanged.
+- Diagnostics: flattened the Core probe (full) and Upstream probe panels into
+  single-card two-column forms with a shared action bar and scrollable result
+  tables, removing the double-card border and empty side column. Pressing
+  Enter in any field now runs that block's probe (IME composition ignored).
+
+## [0.3.6] - 2026-12-23
+
+### Changed
+
+- Metrics overview: "Deep observations" is now always visible instead of a
+  collapsible `<details>` block; the README page table reflects this.
+- Metrics: `stats_summary` now accepts the dashboard's `since_ms`/`until_ms`
+  window (5s cache keyed per window, <= 24h validation preserved), so the
+  server's region aggregation covers the same range as the recorder panels.
+  The overview donut centre, routing bar and all shares now use one exclusive
+  region denominator (`abroad + cn + other`).
+- Metrics: aligned KPI calibers — "Query total" no longer mixes a cumulative
+  count with a sample count, "Cache hit" states Fresh/Stale/Lookup with a
+  Cumulative badge, the routing bar no longer subtracts cumulative Prometheus
+  blocks from a windowed sample, and the health note states which counters are
+  cumulative (in-flight is a live gauge). Synchronised zh_Hans PO/POT.
+
+## [0.3.5] - 2026-12-22
+
+### Changed
+
+- Translations: removed the Russian `README.ru.md` and `po/ru/oxidns.po`
+  language pack; the app now ships Chinese and English only. Updated the
+  historical CHANGELOG note accordingly.
+
+### Fixed
+
+- Metrics: aligned card badges and footnotes with their actual data sources.
+  The "Blocked domains" card is now "Blocked queries" with an explicit
+  "not unique domains" note and a neutral badge (it counted queries, had no
+  click action, and promised a domain-list filter that does not exist);
+  "Avg response" uses "Selected range" instead of "Real-time"; "Clients"
+  states the selected-range 100-row cap; "Query total" switches between
+  "Cumulative" and "Sample" according to its actual source; "Forwarded
+  requests" drops the unrelated "Four instances combined" / `consensus`
+  wording; the upstream panel footnote matches its Success rate column;
+  "Active clients" rows say "View records" instead of "View path"; the CN
+  total footnote includes the Apple CN tag; repeated catalogue cards say
+  "View on overview".
+- Metrics: health badge evaluation now checks every counter in compound
+  `"A / B"` values instead of only the leading number, so a non-zero
+  `no_response`, `forward_timeout` or `cronError` correctly shows a warning.
+- Tooling: `sync-translations.js` now decodes C-style escaped PO msgids with
+  the same `JSON.parse` rule as `check.sh` before comparing them with decoded
+  source strings. Previously every msgid containing `\"` or `\\` was
+  misclassified as stale and dropped (17 entries in the shipped catalogues).
+  Fail-safe on parse errors and added regression assertions to `check.sh`.
+
+## [0.3.4] - 2026-12-22
+
+### Fixed
+
+- Metrics: `stats_summary` now requests `/api/plugins/recorder_main/stats/plugins`
+  with a 24h `since_ms`/`until_ms` window. The kernel rejects queries without
+  both parameters with HTTP 400, which the rpcd wrapper surfaced as
+  `stats_summary: api_unavailable` on the Metrics page. Added a real HTTP-path
+  regression test in `scripts/check.sh`.
+- Diagnostics: fixed the probe-detail dialog backdrop selector. The backdrop
+  is mounted on `document.body` with both `oxidns-ui` and
+  `oxidns-cp-modal-backdrop` classes, but the stylesheet used the descendant
+  selector `.oxidns-ui .oxidns-cp-modal-backdrop` so `position:fixed`, centering
+  and overlay styling never applied; changed to the compound selector
+  `.oxidns-ui.oxidns-cp-modal-backdrop`. Affects both Core probe and Upstream
+  probe detail dialogs.
+- Metrics layout: balanced the expanded Deep observations grid. Replaced the
+  uneven nested half-width stack with full-width cache instance cards and health
+  KPIs, fixed 3-column ratio panels and a 2-column upstream/diagnostics pair;
+  removed the single-column orphan gap at common viewport widths.
+- Overview: disable the `Open WebUI` button when the API listener is
+  loopback-only (`local_only`), instead of offering an unreachable
+  `http://127.0.0.1:<port>` link from the browser's host. LAN and wildcard
+  binds still rewrite the host to the current LuCI hostname.
+
+## [0.3.3] - 2026-12-22
+
+### Fixed
+
+- Documentation: align README (中/英) with the v0.3.1 Geo integrity gate.
+  Five stale statements still claimed Geo data was "not SHA-256 verified";
+  the shipped config has verified `.dat` against the same-release
+  `.sha256sum` since v0.3.1 via `oxidns-geo-verify`. No runtime code change.
+
+## [0.3.2] - 2026-12-22
+
+### Changed
+
+- P3-7 credentials redesign: the Basic Auth pair for the built-in OxiDNS
+  WebUI / management API now has exactly one source, the root-only
+  `/etc/oxidns/api-auth.env`. The legacy UCI `api_pass` fallback is removed
+  from `00-common.sh`, `init.d` and the shipped UCI config; rpcd and init no
+  longer read or write a plaintext UCI password. The incoherent `credentials_clear`
+  RPC (which the boot self-heal immediately undid) is replaced by
+  `credentials_rotate`: it generates a fresh pair, writes it atomically and
+  restarts the core so the old pair stops working at once. The Settings panel
+  is now labelled `WebUI credentials` and explains that LuCI login is managed
+  by OpenWrt. This is a deliberate break with old installs: no UCI migration
+  path is provided.
+- O6 metrics migration, step 2: `stats_summary` now also returns a `counters`
+  document with 23 cumulative totals, the blackhole ads/security split and
+  per-upstream success/latency. The Overview KPIs, Cache and Health panels,
+  blocked counts and the Upstream table consume that document when present
+  and keep the local Prometheus parsing as a fallback for older backends.
+  Range refreshes now re-fetch the summary too. Server and client口径s are
+  locked to the same fixture in `check.sh` and `luci-client-check.mjs`.
+
+## [0.3.1] - 2026-12-22
+
+### Added
+
+- P2-2 Geo data integrity gate: the core `download` executor now stages
+  `geoip.dat` / `geosite.dat` together with the `.sha256sum` files published
+  by the same `NetForgeCN/v2ray-rules-dat` release into
+  `/var/lib/oxidns/geo-staging`. The new `/usr/libexec/oxidns-geo-verify`
+  script validates each pair with SHA-256 and atomically installs only
+  verified files into `/usr/share/v2ray`; a missing, malformed or mismatching
+  checksum leaves the installed copy untouched. `geo_data_update` now runs
+  `geo_download -> geo_verify -> reload_geosite -> reload_geoip`. Core 1.7.1
+  is unchanged: its `download` plugin has no digest field, so verification
+  lives in this package instead of the resolver binary.
+
+## [0.3.0] - 2026-12-22
+
+Rebuild of `luci-app-oxidns` as a single evolution line starting from
+`svenshi/luci-app-oxidns` (`42f83ad`), replaying the NetForgeCN stages in
+historical order while applying the audit findings at the point where each
+subsystem was introduced. Every commit is small, verifiable and paired with
+the offline check suites (`scripts/check.sh`, `scripts/service-check.sh`).
+
+### Replayed evolution stages
+
+- **R1 — core persistence & offline migration**: kernel binary and WebUI live
+  in `/etc/oxidns/core` (survives sysupgrade), runtime symlinks are restored
+  at boot by `init.d` and in `postinst`, `/etc/oxidns` + `/etc/config/oxidns`
+  registered in `sysupgrade.conf`, `persist_core` UCI switch for low-flash
+  devices, credential fail-closed loader (`oxidns-auth`), enhanced log/core UI.
+- **R2 — hardening, config & Geo single channel**: input whitelists, real-argv
+  curl, percent-encoded query strings, JSON escaping, upload triple-gate, UCI
+  transaction locks, `/api/reload` with three-level fallback, full
+  `config.full.yaml`, listen derivation, bootstrap loop detection, Geo data as
+  the single rule channel (the deprecated rules-baseline package and
+  Cache Lookup diagnostic page are deliberately skipped).
+- **R3 — recorder-API observability**: metrics dashboard on the core recorder
+  API, structured `/api/logs`, CN/abroad region summaries, readiness gate and
+  boot catch-up passes, HTTPS/TYPE65 support.
+- **R4 — dynamic prewarm & tiered cache**: warm-keeper heat scoring, promotion
+  and expiry, TTL-tiered scheduling, three-state health gate, tiered cache UI,
+  console shell, two-layer navigation, packaging updates.
+
+### Fixed (audit must-fix)
+
+- **C1 (P1-2)** — `cache_warm` (1536, lazy 86700) and the `prewarm_pool`
+  dynamic domain set + `seq_resolve` routing now ship in the neutral
+  `config.full.yaml` template; `cache_abroad` reduced 6144 → 4608 (total still
+  16384). warm-keeper publishes the active pool via
+  `/api/plugins/prewarm_pool/rules` each cycle, so official-template installs
+  no longer warm blindly.
+- **C2 (P1-1)** — `init.d` registers exactly one tagged 04:00 cron line calling
+  `oxidns-warm-keeper --rebuild`, controlled by the new UCI switch
+  `oxidns.prewarm.rebuild_cron` (default on, inherited from `warm_keeper`);
+  stopped with the service and never touches other crontab entries.
+- **C3 (P1-3)** — shared `/usr/libexec/oxidns-prewarm-lock` directory lock
+  serializes all warm paths (phase-1 daemon, `--once`/rpcd manual run,
+  warm-keeper cycles, `--rebuild`) with PID liveness and stale-lock stealing;
+  rpcd maps contention to `prewarm_busy`.
+- **C4 (M4)** — preflush deletes followed by a failed dig now retry up to 3
+  times with backoff; unrecoverable entries are recorded as `cold_hole` in
+  `metrics.json` and excluded from the warmed count.
+
+### Performance and architecture
+
+- **C5 (P2-1)** — `plan_refresh` rewritten as a single-pass awk hash join
+  (was O(N²) fork-per-domain), `build_active` promoted/candidate split in one
+  awk pass, `DISCOVER_LIMIT` default bounded to 500.
+- **C6 (P2-3)** — classification verdicts cached in the state dir for 24h
+  (`WK_VERDICT_TTL`), cutting repeated `is_domestic` / `classify_recent`
+  recorder API calls by an order of magnitude; unknown verdicts never cached.
+- **C7 (P3-1/O1)** — new `/usr/libexec/oxidns-config-lib` owns the shared YAML
+  listener/lazy detection; the five+ private awk copies across rpcd,
+  `oxidns-prewarm` and `oxidns-warm-keeper` are now thin wrappers, with a
+  dedup guard in `check.sh`.
+- **C8 (P3-2/O5)** — rpcd split from a 6,668-line monolith into a 315-line
+  loader + five domain libraries under `root/usr/libexec/rpcd/oxidns-lib/`
+  (`00-common`, `10-config`, `20-core`, `30-prewarm`, `40-observability`),
+  byte-identical function bodies and dispatch, fail-closed on missing lib.
+- **C9 (P2-5/O7)** — single semver, this changelog, unified `vX.Y.Z` release
+  tag namespace and version-consistency enforcement in `release-check.sh`.
+
+### Post-release fixes (on `rebuild/v3` after `v0.3.0`)
+
+- **CI (audit re-check)** — `integration-check.sh` now exports
+  `OXIDNS_RPCD_LIB_DIR` like the other suites; the C8 rpcd library split had
+  left it unset, so the first `rpcd list` assertion returned
+  `rpcd_lib_missing` and `set -e` aborted the suite after a misleading
+  "passed" line, blocking the standalone ADB release path.
+- **P3-6** — the prewarm UI now separates "DNS replies (answered)" from
+  "cache entries refilled before expiry" and states that `answered` counts
+  DNS replies only, not cache refill. Catalogues updated in lockstep.
+- **P3-3 + P3-4 (partial O6)** — new rpcd method `stats_summary` aggregates
+  the two error-prone口径 on the server with a 5s TTL cache: cache instances
+  with `cache_warm` folded into Abroad, and region class-tag shares. The
+  browser renders these two口径 from the backend JSON when present and falls
+  back to its local functions otherwise (per-口径 migration, no big rewrite).
+  Prom parsing for the remaining panels is unchanged. `check.sh` locks the
+  aggregation口径 with a four-tier fixture and a guard that a summary read
+  never truncates the config file.
+
+### Known follow-ups (not in 0.3.0)
+
+- `prewarm_run` still executes synchronously in rpcd (O4).
+- **Partially addressed**: `stats_summary` now owns cache-folding and region
+  shares; the remaining browser-side Prometheus parsing (per-metric panels,
+  fetch diagnostics) is still deferred to keep this migration incremental.
+- Unified single-daemon warmer task model (F1) deferred until the current
+  two-generation prewarm stack has soaked with the new lock and rebuild cron.
+
+[0.3.0]: https://github.com/NetForgeCN/luci-app-oxidns/releases/tag/v0.3.0

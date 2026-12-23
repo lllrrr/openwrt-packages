@@ -16,6 +16,7 @@
 					"hijack_get",
 					"credentials_status",
 					"metrics_snapshot",
+					"stats_summary",
 					"recorder_stats",
 					"recorder_records",
 					"recorder_record_detail"
@@ -43,7 +44,7 @@
 					"credentials_generate",
 					"credentials_set",
 					"credentials_reveal",
-					"credentials_clear",
+					"credentials_rotate",
 					"plugin_api_mutate"
 				]
 			}

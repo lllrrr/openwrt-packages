@@ -213,7 +213,8 @@ uplink_refresh_needed() {
 			log 1 "Could not refresh WireGuard node [%s] DNS; keeping its current endpoint routes." "$node"
 			continue
 		fi
-		if ! cmp -s "$ipv4_file" "$current4" || ! cmp -s "$ipv6_file" "$current6"; then
+		if { [ -s "$current4" ] && { [ ! -s "$ipv4_file" ] || grep -Fxvq -f "$ipv4_file" "$current4" 2>/dev/null; }; } || \
+		   { [ -s "$current6" ] && { [ ! -s "$ipv6_file" ] || grep -Fxvq -f "$ipv6_file" "$current6" 2>/dev/null; }; }; then
 			log 0 "WireGuard node [%s] endpoint address changed; refreshing its egress route and core." "$node"
 			rm -f "$current" "$current4" "$current6"
 			return 0
@@ -234,25 +235,37 @@ refresh_uplink_mode() {
 	# were rolled back, so stop the service fail-closed.
 	exec 8>/var/lock/bypass.lock
 	flock -xn 8 || return 0
+	if [ -f /var/lock/bypass_stopped.lock ] || [ ! -f /var/lock/bypass_ready.lock ] || \
+	   [ "$(config_t_get global enabled 0)" != "1" ]; then
+		flock -u 8
+		exec 8>&-
+		return 0
+	fi
+	# Clear readiness before stopping so monitor.sh cannot race the teardown
+	# and schedule a duplicate restart.
+	rm -f /var/lock/bypass_ready.lock
 	${APP_PATH}/app.sh stop
 	if ! ${APP_PATH}/app.sh start; then
 		log 0 "Egress destination refresh failed; stopping Bypass to prevent WAN fallback."
 		rm -f /var/lock/bypass_ready.lock
 		flock -u 8
+		exec 8>&-
 		return 1
 	fi
 	local redir_port
 	redir_port=$(get_cache_var ACL_GLOBAL_redir_port)
-	if [ "$(config_t_get global enabled 0)" = "1" ] && process_alive bypasscore && \
+	if [ "$(config_t_get global enabled 0)" = "1" ] && process_alive bypasscore && bypasscore_ready && \
 	   [ -n "$redir_port" ] && [ "$(check_port_exists "$redir_port" tcp)" -gt 0 ] 2>/dev/null; then
 		touch /var/lock/bypass_ready.lock
 	else
 		rm -f /var/lock/bypass_ready.lock
 		log 0 "Egress destination refresh did not produce a healthy BypassCore listener."
 		flock -u 8
+		exec 8>&-
 		return 1
 	fi
 	flock -u 8
+	exec 8>&-
 }
 
 case "${1:-update}" in

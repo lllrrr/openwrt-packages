@@ -40,8 +40,8 @@ ensure_api_credentials() { return 0; }
 
 # S3: ONE locked, service-start-only migration for the shipped bad config
 # (fde42f8): `config prewarm 'main'` collided with `config settings 'main'`,
-# hiding api_pass. Read paths (rpcd status/prewarm_read) must never rewrite
-# configuration. uci cannot repair a shadowed section safely (a commit drops
+# hiding the settings options. Read paths (rpcd status/prewarm_read) must
+# never rewrite configuration. uci cannot repair a shadowed section safely (a commit drops
 # the hidden options), so a text-level rewrite is unavoidable here; it is done
 # through a temp file plus atomic rename, with symlink and lock checks.
 # The heal rewrites /etc/config/oxidns (text level) exactly like an rpcd UCI
@@ -115,11 +115,8 @@ load_oxidns_settings() {
 	config_get CONFIG_PATH main config_path "$DEFAULT_CONFIG_PATH"
 	config_get WORKING_DIR main working_dir "$DEFAULT_WORKING_DIR"
 	config_get_bool LOG_SYSLOG main log_syslog 1
-	config_get API_PASS main api_pass ""
-	# Credentials live in a root-only file. UCI remains as a temporary legacy
-	# fallback only when the file provides no credentials at all, so existing
-	# installs keep working until the UI migration is run.
-	LEGACY_API_PASS="$API_PASS"
+	# Built-in WebUI / management API credentials come ONLY from the root-only
+	# file. UCI never holds a password; no legacy fallback exists.
 	# Self-heal before the first procd env is built. A fresh sysupgrade, an
 	# interrupted first boot or a manual credential removal must never leave
 	# ${OXIDNS_API_USER}/${OXIDNS_API_PASS} unresolvable: generate a new pair
@@ -129,14 +126,12 @@ load_oxidns_settings() {
 			"could not auto-generate API credentials; OxiDNS will start without API auth" 2>/dev/null || true
 	fi
 	load_api_credentials
-	if [ -z "$API_USER" ] && [ -z "$API_PASS" ]; then
-		API_PASS="$LEGACY_API_PASS"
-	fi
 }
 
 load_prewarm_settings() {
 	PREWARM_ENABLED=1
 	WARM_KEEPER_ENABLED=1
+	REBUILD_CRON_ENABLED=1
 	config_load oxidns
 	config_get PREWARM_ENABLED prewarm enabled 1
 	# Phase 2 has its own switch. When unset (legacy config), follow the
@@ -146,6 +141,56 @@ load_prewarm_settings() {
 		0|1) ;;
 		*) WARM_KEEPER_ENABLED="$PREWARM_ENABLED" ;;
 	esac
+	# Daily warm-pool rebuild (audit fix P1-1): --rebuild was designed for a
+	# low-traffic cron but nothing registered one. Own switch, default on;
+	# disabled also when phase 2 itself is off (rebuild belongs to the keeper).
+	config_get REBUILD_CRON_ENABLED prewarm rebuild_cron "$WARM_KEEPER_ENABLED"
+	case "$REBUILD_CRON_ENABLED" in
+		0|1) ;;
+		*) REBUILD_CRON_ENABLED="$WARM_KEEPER_ENABLED" ;;
+	esac
+}
+
+# --- Warm pool daily rebuild registration (audit fix P1-1) -------------------
+# Manage exactly ONE tagged line in /etc/crontabs/root; never touch any other
+# entry. busybox crond re-reads the crontab when its mtime changes, so no cron
+# restart is required. 04:00 was chosen as the documented low-traffic hour;
+# the marker suffix is a shell comment, so the line stays valid cron syntax.
+REBUILD_CRON_MARKER="# luci-app-oxidns warm-rebuild"
+
+rebuild_cron_line() {
+	printf '%s\n' "0 4 * * * $WARM_KEEPER_BIN --rebuild $REBUILD_CRON_MARKER"
+}
+
+remove_rebuild_cron() {
+	local cron_file="/etc/crontabs/root" tmp=""
+	[ -f "$cron_file" ] || return 0
+	grep -q "$REBUILD_CRON_MARKER" "$cron_file" 2>/dev/null || return 0
+	tmp="$(mktemp "${TMPDIR:-/tmp}/oxidns-cron.XXXXXX" 2>/dev/null)"
+	[ -n "$tmp" ] || return 0
+	grep -v "$REBUILD_CRON_MARKER" "$cron_file" > "$tmp" 2>/dev/null || true
+	if [ -s "$tmp" ] || [ ! -s "$cron_file" ]; then
+		mv -f "$tmp" "$cron_file" 2>/dev/null || rm -f "$tmp"
+	else
+		rm -f "$tmp"
+	fi
+	return 0
+}
+
+sync_rebuild_cron() {
+	[ -x "$WARM_KEEPER_BIN" ] || {
+		remove_rebuild_cron
+		return 0
+	}
+	remove_rebuild_cron
+	# Register only when phase 2 AND the rebuild switch are on. The keeper
+	# itself checks the health gate before doing anything, so an early-morning
+	# DOWN instance is a no-op, not a hazard.
+	if [ "$WARM_KEEPER_ENABLED" = "1" ] && [ "$REBUILD_CRON_ENABLED" = "1" ]; then
+		mkdir -p /etc/crontabs 2>/dev/null || return 0
+		rebuild_cron_line >> /etc/crontabs/root 2>/dev/null || true
+	fi
+	return 0
 }
 
 # Boot self-heal: the persistent copy of the core survives firmware upgrades
@@ -305,6 +350,7 @@ start_service() {
 	heal_prewarm_section_id
 	load_oxidns_settings
 	load_prewarm_settings
+	sync_rebuild_cron
 	restore_core_links
 	check_rule_files
 	seed_prewarm_file
@@ -325,10 +371,10 @@ start_service() {
 
 	procd_open_instance
 	procd_set_param command "$PROG" start -c "$CONFIG_PATH" -d "$WORKING_DIR"
-	# [API credentials] The config uses ${OXIDNS_API_USER}/${OXIDNS_API_PASS}.
-	# procd only passes explicitly declared env vars. Values come from the
-	# root-only credential file, with UCI as a legacy fallback. Empty values
-	# stay unset on purpose so oxidns fails closed.
+	# [WebUI credentials] The config uses ${OXIDNS_API_USER}/${OXIDNS_API_PASS}.
+	# procd only passes explicitly declared env vars. Values come exclusively
+	# from the root-only credential file. Empty values stay unset on purpose
+	# so oxidns fails closed instead of exposing an unauthenticated WebUI.
 	#
 	# ALL of them must go in ONE procd_set_param call: procd_set_param does not
 	# append, it re-creates the whole `env` table, so a second call silently
@@ -373,6 +419,13 @@ start_service() {
 		procd_close_instance
 	fi
 
+}
+
+# Stopping OxiDNS must also retire the daily rebuild job: the keeper is being
+# stopped, and a rebuild without the daemon's health gate is pointless anyway.
+stop_service() {
+	remove_rebuild_cron
+	return 0
 }
 
 # C5: procd_send_signal succeeds even when the daemon ignores SIGHUP. Detect

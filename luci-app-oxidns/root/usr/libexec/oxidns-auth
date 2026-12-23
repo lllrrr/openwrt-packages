@@ -9,8 +9,10 @@
 #   OXIDNS_API_PASS='...'
 #
 # load_api_credentials sets API_USER / API_PASS and the diagnostic variables
-# AUTH_FILE_PRESENT, AUTH_FILE_SAFE and AUTH_FILE_MODE. Callers keep their own
-# legacy UCI fallback when this loader produces no credentials.
+# AUTH_FILE_PRESENT, AUTH_FILE_SAFE and AUTH_FILE_MODE. This file is the ONLY
+# credential source: no UCI fallback exists, so an absent/unsafe/incomplete
+# file means the built-in WebUI and management API have no credentials until
+# the boot self-heal (or an explicit save/rotate) writes a complete pair.
 
 AUTH_FILE="${OXIDNS_AUTH_FILE:-/etc/oxidns/api-auth.env}"
 AUTH_FILE_PRESENT=0

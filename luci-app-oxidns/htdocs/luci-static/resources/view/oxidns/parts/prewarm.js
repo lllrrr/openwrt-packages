@@ -256,7 +256,10 @@ function runPrewarm() {
 		var message = _('Prewarm completed.');
 		if (typeof result.total === 'number' && result.total >= 0 &&
 				typeof result.answered === 'number' && result.answered >= 0) {
-			message = _('Prewarm completed: answered %s/%s queries via %s.')
+			/* P3-6: `answered` counts DNS replies from the helper, it does NOT
+			 * confirm that the cache was refilled (a cold hole can remain).
+			 * Say so explicitly so the number is not read as warmed domains. */
+			message = _('Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed).')
 				.format(result.answered, result.total, result.protocol || 'auto');
 		}
 		reloadView(message);
@@ -439,9 +442,15 @@ function warmKeeperStatusPanel(status) {
 					expiryDropped, expiryState || 'COMPLETE') : _('Never'))),
 			row(_('Active / promoted / candidates'),
 				E('span', {}, '%s / %s / %s'.format(active, promoted, heat))),
-			row(_('Last warm pass'),
-				E('span', {}, _('%s of %s queries, %s refreshed before expiry, at %s').format(
-					lastOk, lastTotal, '%s/%s'.format(lastPreflush, plannedPreflush), lastRun))),
+			/* P3-6: keep the DNS-reply count and the cache-refill count in
+			 * separate columns. `lastOk` is how many queries got an answer;
+			 * `lastPreflush` is how many entries were actually refilled before
+			 * expiry. They are different口径 and must not read as one number. */
+			row(_('DNS replies (answered)'),
+				E('span', {}, _('%s of %s queries').format(lastOk, lastTotal))),
+			row(_('Cache entries refilled before expiry'),
+				E('span', {}, _('%s of %s planned').format(lastPreflush, plannedPreflush))),
+			row(_('Last warm pass time'), E('span', {}, lastRun)),
 			row(_('Last cycle'),
 				E('span', { 'class': 'health-reason' }, warmCycleText(status))),
 			row(_('Promoted domains'), E('span', { 'class': 'oxidns-mono-input' }, promotedText)),

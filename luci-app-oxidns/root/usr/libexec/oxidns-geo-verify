@@ -1,0 +1,86 @@
+#!/bin/sh
+# OxiDNS Geo data integrity gate (P2-2).
+#
+# The core v1.7.1 `download` executor has no digest field, so it writes the
+# freshly downloaded .dat files and the upstream-published .sha256sum files
+# into a staging directory. This script verifies each staged pair and only
+# then atomically installs it into the live Geo directory. A corrupt, truncated
+# or half-updated download therefore never reaches the providers that the core
+# has already loaded -- the previous good file stays in place.
+#
+# Environment overrides exist for offline tests only:
+#   OXIDNS_GEO_STAGING_DIR   (default /var/lib/oxidns/geo-staging)
+#   OXIDNS_GEO_LIVE_DIR      (default /usr/share/v2ray)
+#
+# Exit status: 0 = all staged pairs verified and installed, 1 = at least one
+# pair was rejected (installed copies unchanged for that name).
+
+STAGING="${OXIDNS_GEO_STAGING_DIR:-/var/lib/oxidns/geo-staging}"
+LIVE="${OXIDNS_GEO_LIVE_DIR:-/usr/share/v2ray}"
+LOG_TAG="oxidns-geo-verify"
+
+log() {
+	logger -t "$LOG_TAG" "$*" 2>/dev/null || printf '%s\n' "$*"
+}
+
+verify_one() {
+	geo_name="$1"
+	geo_src="$STAGING/$geo_name.dat"
+	geo_sum="$STAGING/$geo_name.dat.sha256sum"
+	geo_dst="$LIVE/$geo_name.dat"
+
+	if [ ! -f "$geo_src" ]; then
+		log "$geo_name.dat: no staged download; live copy unchanged"
+		return 1
+	fi
+	if [ ! -f "$geo_sum" ]; then
+		log "$geo_name.dat: no staged SHA-256 file; live copy unchanged"
+		return 1
+	fi
+
+	geo_expected="$(awk 'NF >= 2 { print $1; exit }' "$geo_sum" 2>/dev/null)"
+	if ! printf '%s\n' "$geo_expected" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+		log "$geo_name.dat: malformed staged SHA-256 file; live copy unchanged"
+		return 1
+	fi
+
+	geo_actual="$(sha256sum "$geo_src" 2>/dev/null | awk '{ print $1 }')"
+	if [ -z "$geo_actual" ]; then
+		log "$geo_name.dat: sha256sum unavailable; live copy unchanged"
+		return 1
+	fi
+	if [ "$geo_actual" != "$geo_expected" ]; then
+		log "$geo_name.dat: SHA-256 mismatch (expected $geo_expected, got $geo_actual); live copy unchanged"
+		return 1
+	fi
+
+	geo_tmp="$geo_dst.tmp.$$"
+	if ! cp "$geo_src" "$geo_tmp" 2>/dev/null; then
+		rm -f "$geo_tmp" 2>/dev/null
+		log "$geo_name.dat: could not stage verified copy; live copy unchanged"
+		return 1
+	fi
+	chmod 0644 "$geo_tmp" 2>/dev/null || true
+	if ! mv -f "$geo_tmp" "$geo_dst" 2>/dev/null; then
+		rm -f "$geo_tmp" 2>/dev/null
+		log "$geo_name.dat: could not install verified copy; live copy unchanged"
+		return 1
+	fi
+
+	# Keep the accepted checksum alongside the data for audits. Failure here
+	# is cosmetic: the .dat itself is already verified and installed.
+	geo_sum_tmp="$geo_dst.sha256sum.tmp.$$"
+	if cp "$geo_sum" "$geo_sum_tmp" 2>/dev/null; then
+		mv -f "$geo_sum_tmp" "$geo_dst.sha256sum" 2>/dev/null || rm -f "$geo_sum_tmp" 2>/dev/null
+	else
+		rm -f "$geo_sum_tmp" 2>/dev/null
+	fi
+
+	log "$geo_name.dat: SHA-256 verified ($geo_actual) and installed"
+	return 0
+}
+
+geo_fail=0
+verify_one geoip || geo_fail=1
+verify_one geosite || geo_fail=1
+exit "$geo_fail"

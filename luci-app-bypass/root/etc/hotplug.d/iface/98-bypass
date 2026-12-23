@@ -23,10 +23,27 @@ if [ ! -f /var/lock/bypass_ready.lock ]; then
 	exit 0
 fi
 
-# Guard against re-entry.
+# Wait in parallel for USB/modem drivers to settle addresses and routes before
+# taking the serialization lock, so concurrent wan/wan6 events are not dropped.
+[ "$ACTION" = "ifup" ] && sleep 2
+
 LOCK=/var/lock/bypass_ifup.lock
-exec 9>"$LOCK"
-flock -xn 9 || exit 0
+ifup_lock() {
+	exec 9>"$LOCK" || return 1
+	local tries=0
+	while ! flock -xn 9; do
+		tries=$((tries + 1))
+		if [ "$tries" -ge 15 ]; then
+			exec 9>&-
+			return 1
+		fi
+		sleep 1
+	done
+}
+ifup_unlock() {
+	flock -u 9 2>/dev/null
+	exec 9>&-
+}
 
 direct_iface=$(uci -q get bypass.@global_rules[0].direct_egress_interface)
 default_naive_iface=$(uci -q get bypass.@global_rules[0].default_naive_interface)
@@ -77,7 +94,13 @@ schedule_iface_restart() {
 	local reason=$1
 	restart_scheduled=1
 	log 1 "Restarting Bypass after interface [%s] event [%s]: %s" "$INTERFACE" "$ACTION" "$reason"
-	( /etc/init.d/bypass restart recovery ) >/dev/null 2>&1 &
+	( /etc/init.d/bypass restart recovery ) 9>&- </dev/null >/dev/null 2>&1 &
+}
+
+schedule_iface_reload() {
+	local reason=$1
+	log 1 "Reloading Bypass after interface [%s] event [%s]: %s" "$INTERFACE" "$ACTION" "$reason"
+	( /etc/init.d/bypass reload recovery ) 9>&- </dev/null >/dev/null 2>&1 &
 }
 
 refresh_firewall_wan_state() {
@@ -166,46 +189,52 @@ managed_runtime_matches() {
 }
 
 case "$ACTION" in
-	ifupdate)
-		if is_managed_iface; then
-			if ! refresh_managed_routes || ! managed_runtime_matches; then
-				schedule_iface_restart "generated route or device bind is stale"
-			fi
-		fi
-		if [ "$restart_scheduled" != "1" ] && ! refresh_firewall_wan_state; then
-			schedule_iface_restart "firewall WAN state could not be refreshed"
-		fi
-		;;
-	ifup)
-		# A system-default outbound follows kernel route changes without being
-		# rebuilt. Restart only an explicitly managed interface whose generated
-		# policy table or Direct device bind is now stale. This avoids restart
-		# loops when a DHCP/USB WAN repeatedly reports an otherwise unchanged
-		# ifup event.
-		# USB/modem drivers may emit ifup before addresses and routes settle.
-		# Recheck after a short delay instead of rebuilding against half-ready
-		# netifd state.
-		sleep 2
-		if is_managed_iface; then
-			if ! refresh_managed_routes || ! managed_runtime_matches; then
-				schedule_iface_restart "generated route or device bind changed after link recovery"
-			fi
-		fi
-		# fw4 can reload the Bypass include while this interface is down. Repair
-		# its runtime-derived WAN device/IP sets after netifd has restored routes,
-		# even when the interface uses only the system-default outbound.
-		if [ "$restart_scheduled" != "1" ] && ! refresh_firewall_wan_state; then
-			schedule_iface_restart "firewall WAN state could not be refreshed after link recovery"
-		fi
-		;;
 	ifdown)
 		# Do not amplify an external USB/DHCP flap into a service restart. A
 		# bound device or policy route naturally fails closed while it is down;
 		# ifup will reconcile only when netifd reports changed runtime state.
 		is_managed_iface && \
 			log 1 "Interface [%s] went down; keeping Bypass running until netifd completes recovery." "$INTERFACE"
+		exit 0
+		;;
+	ifupdate|ifup)
+		ifup_lock || {
+			log 1 "Timed out waiting for the interface hotplug lock on [%s] (%s)." "$INTERFACE" "$ACTION"
+			exit 0
+		}
+		if [ ! -f /var/lock/bypass_ready.lock ]; then
+			ifup_unlock
+			exit 0
+		fi
+		if is_managed_iface; then
+			if ! refresh_managed_routes || ! managed_runtime_matches; then
+				if [ "$ACTION" = "ifup" ]; then
+					schedule_iface_restart "generated route or device bind changed after link recovery"
+				else
+					schedule_iface_restart "generated route or device bind is stale"
+				fi
+			fi
+		fi
+		# fw4 can reload the Bypass include while this interface is down. Repair
+		# runtime-derived WAN/local/DNS/LAN sets after netifd has restored routes,
+		# even when the interface uses only the system-default outbound.
+		if [ "$restart_scheduled" != "1" ] && ! refresh_firewall_wan_state; then
+			if [ "$ACTION" = "ifup" ]; then
+				schedule_iface_restart "firewall WAN state could not be refreshed after link recovery"
+			else
+				schedule_iface_restart "firewall WAN state could not be refreshed"
+			fi
+		fi
+		if [ "$restart_scheduled" != "1" ]; then
+			active_domestic_dns=$(get_cache_var ACTIVE_DOMESTIC_DNS)
+			current_domestic_dns=$(resolve_domestic_dns)
+			if [ -n "$active_domestic_dns" ] && [ -n "$current_domestic_dns" ] && \
+			   [ "$active_domestic_dns" != "$current_domestic_dns" ]; then
+				schedule_iface_reload "domestic DNS changed ($active_domestic_dns -> $current_domestic_dns)"
+			fi
+		fi
+		ifup_unlock
 		;;
 esac
 
-flock -u 9
 exit 0

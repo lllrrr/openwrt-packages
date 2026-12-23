@@ -7,6 +7,17 @@ MAKE_RELEASE="$(sed -n 's/^PKG_RELEASE:=//p' Makefile | head -n 1)"
 VERSION="${1:-${VERSION:-$MAKE_VERSION}}"
 OUT_DIR="${2:-${OUT_DIR:-dist}}"
 PKG_VERSION="$(printf '%s' "$VERSION" | sed 's/^v//')"
+# C9: one semver source of truth. Refuse to build a package whose version
+# disagrees with the Makefile or with the newest CHANGELOG entry.
+[ "$PKG_VERSION" = "$MAKE_VERSION" ] || {
+	printf 'version %s does not match Makefile PKG_VERSION %s\n' "$PKG_VERSION" "$MAKE_VERSION" >&2
+	exit 1
+}
+CHANGELOG_VERSION="$(sed -n 's/^## \[\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
+[ "$CHANGELOG_VERSION" = "$MAKE_VERSION" ] || {
+	printf 'CHANGELOG.md newest version %s does not match Makefile PKG_VERSION %s\n' "$CHANGELOG_VERSION" "$MAKE_VERSION" >&2
+	exit 1
+}
 PKG_BASE="luci-app-oxidns_${PKG_VERSION}-r${MAKE_RELEASE}_all"
 I18N_BASE="luci-i18n-oxidns-zh-cn_${PKG_VERSION}-r${MAKE_RELEASE}_all"
 VERIFY_SHA256SUMS="sha256sum"

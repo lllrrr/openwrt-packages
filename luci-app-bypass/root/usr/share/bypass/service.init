@@ -125,6 +125,13 @@ restart() {
 
 reload() {
 	set_lock || { log 0 "Timed out waiting for another service operation before reload."; return 1; }
+	if [ "$1" = "recovery" ]; then
+		if [ -f "$STOPPED_FILE" ] || [ -f "$BOOTING_FILE" ] || \
+		   [ "$(uci -q get ${CONFIG}.@global[0].enabled)" != "1" ]; then
+			unset_lock
+			return 0
+		fi
+	fi
 	$APP_FILE reload_core
 	local rc=$? full_restart=0
 	if [ "$rc" = "2" ]; then

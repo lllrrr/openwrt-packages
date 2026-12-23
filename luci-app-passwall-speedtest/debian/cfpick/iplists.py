@@ -353,6 +353,37 @@ def node_latency_max(cfg, node):
         return 0
 
 
+def node_family_filter(cfg, node):
+    """Return ``(allow_v4, allow_v6)`` implied by the node's IP list config."""
+    lists = cfg.get("ip_lists") or []
+    chosen = str(node.get("ip_list") or "").strip()
+    if not chosen:
+        for index, item in enumerate(lists):
+            if item.get("enabled"):
+                chosen = "list%d" % (index + 1)
+                break
+    if chosen.startswith("list"):
+        try:
+            index = int(chosen[4:]) - 1
+        except ValueError:
+            index = -1
+        if 0 <= index < len(lists):
+            regions = lists[index].get("regions") or []
+            wanted = {str(item).strip().upper() for item in regions if str(item).strip()}
+            want_v6 = "V6" in wanted
+            wanted.discard("V6")
+            if not wanted and not want_v6:
+                return True, True
+            return bool(wanted), want_v6
+    return True, True
+
+
+def node_ip_allowed(cfg, node, ip):
+    """按节点所属列表的地址族判断该 IP 是否允许（避免 IPv4 节点用 IPv6）。"""
+    allow_v4, allow_v6 = node_family_filter(cfg, node)
+    return allow_v6 if ":" in str(ip) else allow_v4
+
+
 def _retest_asn_key(ip):
     """机房归组键：ASN；IPv6/未解析到 ASN 时按 IP 单独分组。"""
     try:
@@ -381,9 +412,10 @@ def retest_candidates(cfg, nodes, logger):
             pass
         node_rows = [
             row for row in rows
-            if row.node == node["name"] or (
+            if (row.node == node["name"] or (
                 getattr(row, "node_id", "") and node.get("id")
-                and getattr(row, "node_id", "") == node.get("id"))
+                and getattr(row, "node_id", "") == node.get("id")))
+            and node_ip_allowed(cfg, node, row.ip)
         ]
         # 复测也按机房控制：从上次结果（速度降序/延迟升序）选出前 limit 个机房
         # （复用 download_count 设置），把这些机房的全部结果行加入复测候选。

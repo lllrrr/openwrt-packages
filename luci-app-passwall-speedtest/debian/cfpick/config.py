@@ -54,6 +54,9 @@ DEFAULT_CONFIG = {
     "max_workers": 5,
     "download_enabled": True,
     "download_count": 5,
+    # 复测阈值（MB/s）：复测时先对当前最优 IP 做一次下载实测，超过该速度就不再
+    # 复测（沿用当前结果）；0 = 关闭（总是完整复测）。
+    "retest_threshold": 10.0,
     # 每个机房（ASN）最多保留多少个通过延迟筛选的 IP 进入下载实测；
     # 0 = 不限制（旧行为）。每个机房代表、当前最优 IP/同机房例外仍生效，
     # 它们同样占用名额。
@@ -421,6 +424,8 @@ def normalize(data):
     cfg["max_workers"] = _as_int(cfg.get("max_workers"), 5, 0, 128)
     cfg["download_enabled"] = _as_bool(cfg.get("download_enabled"), True)
     cfg["download_count"] = _as_int(cfg.get("download_count"), 5, 1, 10)
+    cfg["retest_threshold"] = _as_float(
+        cfg.get("retest_threshold"), 10.0, 0.0, 100000.0)
     cfg["asn_slot_count"] = _as_int(cfg.get("asn_slot_count"), 3, 0, 10)
     cfg["subnet_fail_limit"] = _as_int(cfg.get("subnet_fail_limit"), 5, 0, 50)
     # 下载源：download_url 留空、或仍是内置 Cloudflare 地址时，按 download_size

@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RES = '/luci-static/resources';
 const VIEWS = path.join(HERE, '..', 'htdocs', 'luci-static', 'resources', 'view', 'oxidns');
+const ACE_DIR = path.join(HERE, '..', 'htdocs', 'luci-static', 'resources', 'oxidns-ace');
 
 function skip(msg) {
 	console.error(`SKIP ${msg}`);
@@ -55,6 +56,8 @@ for (const f of fs.readdirSync(LUCI_RES)) {
 }
 fs.cpSync(VIEWS, path.join(resDir, 'view', 'oxidns'), { recursive: true });
 fs.mkdirSync(path.join(resDir, 'view', 'oxidns'), { recursive: true });
+if (fs.existsSync(ACE_DIR))
+	fs.cpSync(ACE_DIR, path.join(resDir, 'oxidns-ace'), { recursive: true });
 
 // ------------------------------------------------------------- fake ubus
 const calls = [];
@@ -133,6 +136,10 @@ let RECORDER_FAIL = false;
 // LuCI's expect handling would turn that into '' if the view asked for a
 // `body` key, hiding the cause behind "empty or unparseable response".
 let RECORDER_TOP_FAIL = false;
+// P3-4: when set, stats_summary returns this server-side口径 document so the
+// test can assert the browser renders the backend's numbers. When null, the
+// mock returns {ok:true} and the frontend must fall back to local parsing.
+let SUMMARY_FIXTURE = null;
 
 function ubusReply(obj, method, params) {
 	switch (`${obj}.${method}`) {
@@ -224,10 +231,22 @@ function ubusReply(obj, method, params) {
 		return { ok: true, body: JSON.stringify({ ok: true, record }) };
 	}
 	case 'luci.oxidns.metrics_snapshot': return { ok: true, text: PROM_TEXT };
+	case 'luci.oxidns.stats_summary': return SUMMARY_FIXTURE || { ok: true };
 	case 'luci.oxidns.logs_core': return { ok: true, body: JSON.stringify({ ok: true, entries: [
 		{ timestamp: '2026-01-01T00:00:00Z', message: 'query_summary plugin=log_security title=安全拦截 qname=api.miwifi.com qtype=A' }
 	] }) };
 	case 'luci.oxidns.logs_recent': return { ok: true, source: 'logread', lines: [] };
+	case 'luci.oxidns.core_probe': return { ok: true,
+		qname: Array.isArray(params) ? params[0] : params.qname,
+		qtype: Array.isArray(params) ? params[1] : params.qtype,
+		upstreams: [{ tag: 'tls.quad9', addr: 'dns.quad9.net', protocol: 'dot',
+			serial_verdict: 'reachable', pipeline_verdict: 'reachable', rcode: 'NOERROR',
+			answer_count: 1, answer_ips: ['9.9.9.9'], latency_ms: 12 }] };
+	case 'luci.oxidns.upstream_probe': return { ok: true,
+		qname: Array.isArray(params) ? params[0] : params.qname,
+		qtype: Array.isArray(params) ? params[1] : params.qtype,
+		upstreams: [{ tag: 'tls.quad9', addr: 'dns.quad9.net', status: 'ok',
+			rcode: 'NOERROR', answer: '9.9.9.9', ttl: 300, latency_ms: 12 }] };
 	case 'luci.oxidns.status': return { ok: true, core: { installed: true, version: '1.7.1' },
 		process: { pid: 42, uptime_ms: 3600000, cpu_percent: 1.5, memory_mb: 42.5 } };
 	case 'luci.oxidns.prewarm_read': return { ok: true, enabled: true, warm_keeper: true,
@@ -355,6 +374,27 @@ const dom = new JSDOM(`<!DOCTYPE html><html><head>
 
 const { window } = dom;
 const { document } = window;
+
+// jsdom does not fetch external <script src> by itself; evaluate the vendored
+// Ace scripts from the staged webroot so cmeditor.load() is exercised for real.
+const headAppend = document.head.appendChild.bind(document.head);
+document.head.appendChild = function(node) {
+	const r = headAppend(node);
+	if (node && node.tagName === 'SCRIPT' && node.src && node.src.includes(RES + '/oxidns-ace/')) {
+		Promise.resolve().then(() => {
+			const reply = route(node.src, '');
+			if (reply.status === 200) {
+				try {
+					window.eval(reply.text);
+					node.onload?.({ type: 'load', target: node });
+				}
+				catch (e) { node.onerror?.({ type: 'error', target: node }); }
+			}
+			else node.onerror?.({ type: 'error', target: node });
+		});
+	}
+	return r;
+};
 window.eval(fs.readFileSync(path.join(resDir, 'luci.js'), 'utf8'));
 window.eval(fs.readFileSync(path.join(resDir, 'cbi.js'), 'utf8'));
 
@@ -597,6 +637,15 @@ check('metrics: recorder time window is sent as integers', statsCalls.length > 0
 	statsCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) && c[2].since_ms < c[2].until_ms), wire);
 check('metrics: optional bucket/buckets/limit stay scalar', statsCalls.every(c =>
 	[ 'bucket', 'buckets', 'limit' ].every(k => c[2][k] === undefined || [ 'string', 'number' ].includes(typeof c[2][k]))), wire);
+const summaryCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'stats_summary');
+check('metrics: stats_summary receives the selected window', summaryCalls.length > 0 &&
+	summaryCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) &&
+		c[2].since_ms < c[2].until_ms && c[2].until_ms - c[2].since_ms <= 86400000),
+	JSON.stringify(summaryCalls.map(c => c[2])));
+check('metrics: stats_summary and recorder stats use the same window', summaryCalls.length > 0 &&
+	statsCalls.length > 0 && statsCalls[0][2].since_ms === summaryCalls[0][2].since_ms &&
+	statsCalls[0][2].until_ms === summaryCalls[0][2].until_ms,
+	JSON.stringify([statsCalls[0] && statsCalls[0][2], summaryCalls[0] && summaryCalls[0][2]]));
 
 // Tabs other than the first render lazily on activation (view.oxidns.tabs).
 async function openTab(label) {
@@ -636,6 +685,15 @@ check('metrics: query total is labelled with its cumulative caliber', /Cumulativ
 check('metrics: overview shows the average latency', mText.includes('12.5 ms'));
 check('metrics: overview shows the cache hit rate', mText.includes('90.0%'));
 check('metrics: overview shows the core version', mText.includes('v1.7.1'));
+const cacheHitCard = metricCard('Cache hit');
+check('metrics: cache hit card states cumulative caliber and fresh/stale detail',
+	!!cacheHitCard && cacheHitCard.textContent.includes('Cumulative') &&
+	/Fresh\s*[\d,]+/.test(cacheHitCard.textContent) && /Stale\s*[\d,]+/.test(cacheHitCard.textContent),
+	cacheHitCard && cacheHitCard.textContent);
+check('metrics: cumulative query total subtitle does not mix sample count',
+	!/Cumulative basis\s*·\s*sample/.test(mText), mText.slice(0, 300));
+check('metrics: health footnote marks cumulative counters',
+	mText.includes('Counters are cumulative since core start'), mText.slice(-300));
 check('metrics: overview shows process memory', mText.includes('42.5 MB'));
 const coreLabels = Array.from(mNode.querySelectorAll('.metric-grid')[0].querySelectorAll('.metric-card .metric-label'))
 	.map(n => n.textContent.trim());
@@ -666,7 +724,10 @@ check('metrics: overview shows per-instance cache hit rate cards',
 	mNode.textContent.includes('1,000') && mNode.textContent.includes('600 / 300') &&
 	mNode.textContent.includes('Cache hit rate'),
 	Array.from(mNode.querySelectorAll('.metric-grid .metric-panel-title')).map(n => n.textContent.trim()).join('|'));
-check('metrics: cache sub-badge points to the domain list', mNode.textContent.includes('See domains'));
+check('metrics: blocked-queries card states query-count basis, not a filter link',
+	mNode.textContent.includes('Blocked queries, not unique domains') &&
+	!mNode.textContent.includes('Filter ads / security blocks in the domain list') &&
+	!mNode.textContent.includes('See domains'));
 // Three-tier P1: the range selector must expose every core-legal window up to
 // 24h, and the data-scope note must state the per-panel time basis and the
 // 24h ceiling (so cumulative Prometheus counters are never read as windowed).
@@ -864,7 +925,7 @@ check('metrics: catalogue renders one card per family', catalogueCards.length >=
 const repeatCards = catalogueCards.filter(c => c.classList.contains('metric-card-repeat'));
 // The test host has no translation catalogues, so _() yields the msgid itself.
 check('metrics: catalogue highlights metrics already on other tabs', repeatCards.length > 0 &&
-	repeatCards.every(c => /Also on another tab/.test(c.textContent)),
+	repeatCards.every(c => /View on overview/.test(c.textContent)),
 	repeatCards.slice(0, 2).map(c => c.textContent));
 const serverCard = catalogueCards.find(c => /Total service requests/.test(c.textContent));
 check('metrics: server_request_total is flagged as shown elsewhere',
@@ -1015,6 +1076,22 @@ await sleep(250);
 const tierText = tierHost.textContent;
 check('metrics: CN requests are counted in the traffic split',
 	/CN 46\.2%/.test(tierText) && /Abroad 46\.2%/.test(tierText), tierText.slice(0, 240));
+check('metrics: deep observations are always visible (no collapsible details)',
+	!!tierHost.querySelector('.ox-details-head') && !tierHost.querySelector('details.ox-details') &&
+	!!tierHost.querySelector('.ox-details-body'), tierHost.querySelectorAll('details').length + ' details');
+const trafficPanel = Array.from(tierHost.querySelectorAll('.metric-panel'))
+	.find(p => /Traffic destination/.test(p.querySelector('.metric-panel-title')?.textContent || ''));
+const donutCentre = trafficPanel && trafficPanel.querySelector('.donut-center-value');
+check('metrics: traffic donut centre uses the exclusive region denominator',
+	!!donutCentre && donutCentre.textContent.trim() === '1,300',
+	donutCentre && donutCentre.textContent);
+const routingPanel = Array.from(tierHost.querySelectorAll('.metric-panel'))
+	.find(p => /Routing share \(exclusive\)/.test(p.querySelector('.metric-panel-title')?.textContent || ''));
+const routingLegend = routingPanel && routingPanel.querySelector('.stack-legend');
+check('metrics: routing share excludes cumulative Prometheus block subtraction',
+	!!routingPanel && !!routingLegend && !/Block\s*5\b/.test(routingLegend.textContent) &&
+	/Cumulative blocks \(not in window share\)/.test(routingPanel.textContent),
+	routingPanel && routingPanel.textContent.slice(0, 400));
 check('metrics: three ratio charts and the diagnostics panel render',
 	tierText.includes('Class request share') && tierText.includes('Cache share') &&
 	tierText.includes('Cache hit rate') && tierText.includes('Data fetch diagnostics'),
@@ -1121,6 +1198,142 @@ check('prewarm: combined Abroad domain view queries abroad + warm only',
 	abroadCallTags.includes('cache_abroad') && abroadCallTags.includes('cache_warm') &&
 	!abroadCallTags.includes('cache_cn') && !abroadCallTags.includes('cache_other'),
 	JSON.stringify(abroadCallTags));
+
+// P3-4 migration: when stats_summary returns a valid口径 document the browser
+// must render the SERVER numbers, not re-parse PROM_TEXT. Deliberately distinct
+// values (CN lookup 4242, Abroad 9999) cannot come from the local fixture, so
+// seeing them proves the backend口径 is authoritative.
+SUMMARY_FIXTURE = { ok: true, ts: 1,
+	tiers: [
+		{ tag: 'cache_cn', role: 'cn', lookup: 4242, fresh: 4000, stale: 0, miss: 242, entries: 4096, size: 8192, usedPct: 50, hitRate: 94.3 },
+		{ tag: 'cache_abroad', role: 'abroad', lookup: 9999, fresh: 8000, stale: 100, miss: 99, entries: 3072, size: 6144, usedPct: 50, hitRate: 81, members: [] }
+	],
+	region: { total: 4242,
+		abroad: { cache: 2000, req: 1000, total: 3000, share: 70.7, cachePct: 66.7, reqPct: 33.3 },
+		cn: { cache: 1000, req: 242, total: 1242, share: 29.3, cachePct: 80.5, reqPct: 19.5, geoReq: 242, learnedReq: 0 },
+		other: { total: 0, share: 0 },
+		found: { cnCache: 1000, cnRequest: 242, abroadCache: 2000, abroadRequest: 1000, other: 0 } },
+	counters: {
+		totals: { serverRequests: 0, queryTotal: 777777, lookup: 4242, hitFresh: 4000, hitStale: 0,
+			forwardQuery: 5555, incompleteAlias: 0, expired: 0, insert: 0, entries: 4096,
+			lazyStarted: 0, lazySuccess: 0, hostsHit: 0, hostsMiss: 0, reverseEntries: 0,
+			queryError: 0, serverFailed: 0, forwardError: 0, forwardTimeout: 0,
+			blackhole: 8895, reloadError: 0, cronError: 0, inflight: 0 },
+		blocked: { ads: 8888, sec: 7, total: 8895, recorded: 8895, prom: 0 },
+		upstreams: [ { name: 'mock-upstream', query: 5555, success: 5000,
+			error: 5, latencyCount: 5000, latencySumMs: 10000 } ] } };
+FOUR_TIER = false; THREE_TIER = false;   // single legacy cache locally; summary overrides it
+const sData = await metricsView.load();
+const sNode = metricsView.render(sData);
+const sHost = document.createElement('div'); sHost.appendChild(sNode); document.body.appendChild(sHost);
+const sOverview = Array.from(sHost.querySelectorAll('li[data-tab] a')).find(a => a.textContent.trim() === 'Overview');
+if (sOverview) sOverview.click();
+await sleep(250);
+const sText = sHost.textContent;
+check('stats_summary: browser renders backend cache口径 (CN lookup 4242, Abroad 9999)',
+	sText.includes('4,242') && sText.includes('9,999'),
+	sText.slice(sText.indexOf('Cache statistics'), sText.indexOf('Cache statistics') + 400));
+// O6: the Counter / blocking / upstream panels must consume the same document
+// instead of recomputing口径 from PROM_TEXT.
+check('stats_summary: browser renders backend counters (777777 queries, 8895 blocked, mock upstream 5555)',
+	sText.includes('777,777') && sText.includes('8,895') && sText.includes('mock-upstream') && sText.includes('5,555'),
+	sText.slice(0, 500));
+const sDonut = Array.from(sHost.querySelectorAll('.metric-panel'))
+	.find(p => /Traffic destination/.test(p.querySelector('.metric-panel-title')?.textContent || ''))
+	?.querySelector('.donut-center-value');
+check('stats_summary: donut centre uses the backend region denominator',
+	!!sDonut && sDonut.textContent.trim() === '4,242', sDonut && sDonut.textContent);
+SUMMARY_FIXTURE = null;
+
+// ------------------------------------------------------------- Ace YAML editor
+const cfgPanel = await L.require('view.oxidns.parts.config');
+const cfgData = await cfgPanel.load();
+const cfgNode = cfgPanel.render(cfgData);
+document.getElementById('view').appendChild(cfgNode);
+await sleep(400);
+const cfgTa = document.getElementById('oxidns-config-content');
+const aceHost = cfgTa?.nextElementSibling;
+const aceEd = cfgTa?._cmeditor;
+const aceScripts = Array.from(document.head.querySelectorAll('script[crossorigin="anonymous"]'))
+	.map(s => s.src.split('/').pop().split('?')[0]);
+check('config: vendored Ace mounts in YAML mode with crossorigin scripts',
+	!!aceHost && aceHost.classList.contains('oxidns-ace-host') &&
+	cfgTa.style.display === 'none' &&
+	aceEd?.session?.getMode()?.$id === 'ace/mode/yaml' &&
+	[ 'ace.js', 'mode-yaml.js', 'theme-clouds.js', 'theme-clouds_midnight.js', 'ext-searchbox.js' ]
+		.every(f => aceScripts.includes(f)),
+	`host=${aceHost?.className} mode=${aceEd?.session?.getMode()?.$id} scripts=${aceScripts.join(',')}`);
+check('config: Ace YAML worker URL is versioned',
+	!!window.ace?.config?.moduleUrl('ace/mode/yaml_worker', 'worker')?.includes('worker-yaml.js?v='),
+	window.ace?.config?.moduleUrl('ace/mode/yaml_worker', 'worker'));
+check('config: Ace full-document search box is mounted for Ctrl+F / Ctrl+H',
+	!!aceEd?._oxidnsSearchBox && typeof window.ace?.require === 'function' &&
+	!!window.ace.require('ace/ext/searchbox'),
+	`searchBox=${!!aceEd?._oxidnsSearchBox} ext=${typeof window.ace?.require === 'function' ? !!window.ace.require('ace/ext/searchbox') : false}`);
+if (aceEd) {
+	const lines = aceEd.getValue().split('\n');
+	const tailNeedle = (lines[lines.length - 3] || '').trim();
+	aceEd.moveCursorTo(0, 0);
+	aceEd.clearSelection();
+	aceEd.renderer.scrollToRow(0);
+	const found = tailNeedle ? aceEd.find(tailNeedle, { wrap: true, skipCurrent: false }) : null;
+	check('config: Ace finds text outside the visible viewport',
+		!!found && found.row >= Math.floor(lines.length / 2),
+		`rows=${lines.length} needle=${JSON.stringify(tailNeedle)} found=${JSON.stringify(found)}`);
+	aceEd.clearSelection();
+	aceEd.moveCursorTo(0, 0);
+
+	aceEd.session.insert({ row: 0, column: 0 }, '# edited\n');
+	check('config: Ace edits sync back to textarea', cfgTa.value.startsWith('# edited\n'),
+		JSON.stringify(cfgTa.value.slice(0, 30)));
+	document.documentElement.setAttribute('data-darkmode', 'true');
+	await sleep(60);
+	check('config: Ace theme follows LuCI dark mode',
+		aceEd.getTheme() === 'ace/theme/clouds_midnight' &&
+		aceEd.container.classList.contains('oxidns-ace-dark'), aceEd.getTheme());
+	document.documentElement.removeAttribute('data-darkmode');
+}
+
+// -------------------------------------------------------- diagnostics probes
+const logsView = await L.require('view.oxidns.logs');
+const logsData = await logsView.load();
+const logsNode = logsView.render(logsData);
+const logsHost = document.createElement('div'); logsHost.appendChild(logsNode); document.body.appendChild(logsHost);
+await sleep(50);
+
+check('probes: flat two-column form + action bar replaces double-card split',
+	!!document.getElementById('core-probe')?.classList.contains('oxidns-cp__heading') &&
+	!!document.getElementById('upstream-probe')?.classList.contains('oxidns-cp__heading') &&
+	logsHost.querySelectorAll('.oxidns-cp__grid, .oxidns-cp__panel--side').length === 0 &&
+	logsHost.querySelectorAll('.oxidns-cp__form > .oxidns-cp__group > .oxidns-cp__fields').length === 5 &&
+	logsHost.querySelectorAll('.oxidns-cp__actions .oxidns-cp__meta').length === 2 &&
+	logsHost.querySelectorAll('.oxidns-cp__results').length === 2,
+	`groups=${logsHost.querySelectorAll('.oxidns-cp__form > .oxidns-cp__group > .oxidns-cp__fields').length}`);
+
+calls.length = 0;
+const coreQname = document.getElementById('oxidns-core-qname');
+coreQname.value = 'core-enter.test';
+coreQname.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+await sleep(80);
+check('probes: Enter in core probe fields runs core probe',
+	calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'core_probe' && c[2].qname === 'core-enter.test'),
+	JSON.stringify(calls.filter(c => c[1] === 'core_probe')));
+
+calls.length = 0;
+const upQname = document.getElementById('oxidns-upstream-qname');
+upQname.value = 'up-enter.test';
+upQname.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+await sleep(80);
+check('probes: Enter in upstream probe fields runs upstream probe',
+	calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'upstream_probe' && c[2].qname === 'up-enter.test'),
+	JSON.stringify(calls.filter(c => c[1] === 'upstream_probe')));
+
+calls.length = 0;
+const composing = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+Object.defineProperty(composing, 'isComposing', { value: true });
+upQname.dispatchEvent(composing);
+await sleep(30);
+check('probes: composing Enter does not trigger probe', !calls.some(c => c[1] === 'upstream_probe'));
 
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

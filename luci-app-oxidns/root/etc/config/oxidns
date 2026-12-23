@@ -7,11 +7,9 @@ config settings 'main'
 	option persist_core '1'
 	option github_token ''
 	option download_proxy ''
-	# 旧版 API 密码：仅供旧装兼容回退，不再提供迁移入口。
-	# 新安装请到 Settings -> API credentials 生成凭据，写入
-	# /etc/oxidns/api-auth.env（0600），这里保持为空。
-	# 配置里写 ${OXIDNS_API_PASS} 时由脚本注入环境；留空 = fail closed。
-	option api_pass ''
+	# 内置 WebUI / 管理 API 的 Basic Auth 凭据只存放在
+	# /etc/oxidns/api-auth.env（0600），UCI 不保存任何口令。
+	# 请到 Settings -> WebUI credentials 生成 / 查看 / 轮换。
 	# S2: core_upload_install is disabled by default. Installing an arbitrary
 	# uploaded executable as root is only permitted after an administrator
 	# explicitly sets this to '1' and grants the separate ACL group
@@ -24,13 +22,16 @@ config settings 'main'
 
 # Section ID must be 'prewarm', not 'main': rpcd/init.d read these via
 # `uci get oxidns.prewarm.*`. Reusing the 'main' ID collides with the
-# settings section above and makes `uci get oxidns.main.api_pass` return
-# empty, which breaks ${OXIDNS_API_PASS} expansion in the UI check.
+# settings section above and makes `uci get oxidns.prewarm.*` return empty.
 config prewarm 'prewarm'
 	option enabled '1'
 	# 阶段二动态预热（Warm Keeper）独立开关：关闭后阶段一固定域名预热照常运行。
 	# 未设置时回退到 enabled，兼容旧配置。
 	option warm_keeper '1'
+	# 预热池每日重建：init.d 在 /etc/crontabs/root 注册一条带标记的
+	# 04:00 cron 调用 warm-keeper --rebuild（flush + 全量重暖，清掉长 TTL
+	# 污染记录）。关闭后 cron 行会被移除。未设置时跟随 warm_keeper。
+	option rebuild_cron '1'
 	# protocol / server / port 留空 = 全部跟随 config.yaml 里 udp_server/tcp_server
 	# 的 listen；protocol 默认 auto（先 UDP，整轮无应答才改 TCP 重试）。
 	# 只有在需要覆盖核心监听时才显式填写。旧版本写死 udp/127.0.0.1/5333，

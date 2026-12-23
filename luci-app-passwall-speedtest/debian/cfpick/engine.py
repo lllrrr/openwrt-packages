@@ -73,6 +73,8 @@ class Engine:
         # 节点完成时已提前归档历史/写 DDNS 的节点名（收尾 _commit 跳过，避免重复）。
         self.early_committed = set()
         self._early_ddns_reports = []
+        # 复测阈值命中的节点（保留旧结果、不参与本次复测），写入任务日志明细。
+        self.threshold_kept = []
         # Diagnostic for the last download attempt (curl rc / HTTP code /
         # bytes / average speed) so a failed IP's log line says why.  The
         # download stage is serial, so one slot is enough.
@@ -262,9 +264,15 @@ class Engine:
         return out
 
     def _current_best_ip(self, node):
-        """The IP this node currently publishes (best row of result.csv)."""
-        rows = self._node_result_rows(node)
-        return rows[0].ip if rows else ""
+        """The IP this node currently publishes (best row of result.csv).
+
+        按节点所属 IP 列表的地址族过滤：IPv4 节点忽略结果里残留的 IPv6 行
+        （反之亦然），避免跨族 IP 被当成当前最优一直沿用。
+        """
+        for row in self._node_result_rows(node):
+            if iplists.node_ip_allowed(self.cfg, node, row.ip):
+                return row.ip
+        return ""
 
     def _previous_row(self, node, ip):
         """Build a zero-speed row for ``ip`` from result.csv, if present."""
@@ -1135,6 +1143,80 @@ class Engine:
             count = max(self.cfg["download_count"], len(reps) + 1)
         return merged, min(count, len(merged))
 
+    def _download_endpoints(self, node):
+        """Return ``(url, fallback_url)`` for this node's download test."""
+        cf_url = self.cfg["download_url"]
+        effective_url = (node.get("download_url") or "").strip() or cf_url
+        if effective_url.startswith("https://speed.cloudflare.com/__down"):
+            url = self._ookla_state_url(node) or self._probe_ookla(node) or cf_url
+            # 探测用的 2MB 文件只负责选点；正式测速固定用 4.47MB 文件（窗口更长）。
+            url = re.sub(r"/random\d+x\d+\.jpg$", "/random1500x1500.jpg", url)
+            fallback_url = cf_url
+        else:
+            url = effective_url
+            fallback_url = ""
+        return url, fallback_url
+
+    def _retest_threshold_gate(self, nodes):
+        """复测阈值：先下载实测每个节点当前最优 IP；超过阈值的节点沿用上次结果。
+
+        返回仍需复测的节点列表；超过阈值的节点记入 ``self.threshold_kept``。
+        """
+        threshold = float(self.cfg.get("retest_threshold", 0) or 0)
+        if (threshold <= 0 or self.mode != "retest" or self.refresh
+                or not self.dl_enabled):
+            return nodes
+        remaining = []
+        self.threshold_kept = []
+        for node in nodes:
+            if self.hard_stop:
+                remaining.append(node)
+                continue
+            rows = [row for row in self._node_result_rows(node)
+                    if iplists.node_ip_allowed(self.cfg, node, row.ip)]
+            cur_ip = rows[0].ip if rows else ""
+            if not cur_ip:
+                remaining.append(node)
+                continue
+            url, fallback_url = self._download_endpoints(node)
+            tag = "thr-%s-%d" % (node.get("slot", 0),
+                                 int(time.time() * 1000) % 100000)
+            speed = self._download_one(node, cur_ip, tag, url)
+            if speed <= 0 and fallback_url and url != fallback_url:
+                speed = self._download_one(node, cur_ip, tag + "-cf", fallback_url)
+            self.log.log("复测阈值 [%s]：当前最优 IP %s 实测 %.2f MB/s（阈值 %.2f MB/s）" % (
+                node["name"], cur_ip, speed, threshold))
+            if speed > threshold:
+                old = rows[0]
+                self.log.log("复测阈值 [%s]：超过阈值，跳过本次复测，沿用上次结果" % node["name"])
+                self.threshold_kept.append({
+                    "node": node["name"],
+                    "node_id": str(node.get("id") or ""),
+                    "ip": cur_ip,
+                    "latency": round(old.latency, 2),
+                    "speed": round(old.speed, 2),
+                    "status": "ok",
+                    "method": "keep",
+                })
+                continue
+            remaining.append(node)
+        return remaining
+
+    def _threshold_all_kept_result(self):
+        """全部节点都因复测阈值跳过：保留上次结果，任务按成功收尾。"""
+        self.task_details = list(self.threshold_kept)
+        best = max(self.threshold_kept,
+                   key=lambda item: (item.get("speed", 0), -item.get("latency", 0)),
+                   default=None)
+        if best:
+            self.task_summary = {
+                "node": best["node"], "ip": best["ip"],
+                "latency": best["latency"], "speed": best["speed"],
+            }
+        self.task_ddns = "沿用"
+        self.log.log("复测阈值：全部节点当前最优 IP 均超过阈值，本次不复测（沿用上次结果）")
+        return 0
+
     def _download_phase(self, node, rows):
         """Download-test the node's best IPs.
 
@@ -1158,17 +1240,8 @@ class Engine:
         detail_by_ip = {}
         # 下载源优先级：节点自定义 > 全局自定义 > Ookla > 内置 CF。
         # 只有使用内置 CF 默认源时才走 Ookla 选点；自定义 URL 直接使用、不回退。
-        cf_url = self.cfg["download_url"]
-        effective_url = (node.get("download_url") or "").strip() or cf_url
-        # 内置 CF 默认源（含任意 bytes 参数）才走 Ookla 选点；其余视为自定义直用。
-        if effective_url.startswith("https://speed.cloudflare.com/__down"):
-            url = self._ookla_state_url(node) or self._probe_ookla(node) or cf_url
-            # 探测用的 2MB 文件只负责选点；正式测速固定用 4.47MB 文件（窗口更长）。
-            url = re.sub(r"/random\d+x\d+\.jpg$", "/random1500x1500.jpg", url)
-            fallback_url = cf_url
-        else:
-            url = effective_url
-            fallback_url = ""
+        url, fallback_url = self._download_endpoints(node)
+        if not fallback_url:
             self.log.log("下载测速 [%s] 使用自定义下载 URL: %s" % (node["name"], url))
         if slot_mode:
             self.log.log("下载测速 [%s] 开始：先测 %d 个（当前最优 + 各机房代表）；"
@@ -1588,6 +1661,12 @@ class Engine:
             nodes = self._nodes()
             self._assign_ports(nodes)
             lock.write_state(phase="latency", core_type=self.core_type)
+            # 复测阈值：复测前先下载实测每个节点当前最优 IP，超过阈值的节点
+            # 不再复测（沿用上次结果）；全部跳过则本次直接成功结束。
+            if self.mode == "retest" and not self.refresh:
+                nodes = self._retest_threshold_gate(nodes)
+                if not nodes:
+                    return self._threshold_all_kept_result()
             candidates = iplists.select(cfg, nodes, self.mode, self.log,
                                         refresh=self.refresh)
             # Shell parity: classify candidate ASNs in the background while
@@ -1632,6 +1711,9 @@ class Engine:
                         failed_nodes = self._download_stage(nodes, rows_by_node)
                         self._retest_download_failures(failed_nodes, rows_by_node)
                         ok = self._commit(nodes, rows_by_node)
+                        if self.threshold_kept:
+                            self.task_details = (list(self.threshold_kept)
+                                                 + list(self.task_details or []))
                     finally:
                         lock.release_commit()
             finally:

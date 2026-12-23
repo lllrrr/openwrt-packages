@@ -1,0 +1,45 @@
+/* Container chrome for the vendored Ace editor; Ace themes supply colours. */
+.oxidns-ace-host {
+	border: 1px solid #d8dee4;
+	border-radius: 6px;
+	overflow: hidden;
+	font-family: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo,
+	             "DejaVu Sans Mono", "Liberation Mono",
+	             "Sarasa Mono SC", "Sarasa Term SC", "Noto Sans Mono CJK SC",
+	             "Source Han Mono SC", monospace;
+}
+
+.oxidns-ace-host.oxidns-ace-dark {
+	border-color: #30363d;
+}
+
+/* ext-searchbox injects its own light-themed stylesheet; align the search bar
+   with the dark LuCI theme so Ctrl+F / Ctrl+H remain legible. */
+.oxidns-ace-host.oxidns-ace-dark .ace_search {
+	background-color: #1f242c;
+	color: #c9d1d9;
+	border: 1px solid #30363d;
+}
+
+.oxidns-ace-host.oxidns-ace-dark .ace_search_field,
+.oxidns-ace-host.oxidns-ace-dark .ace_searchbtn,
+.oxidns-ace-host.oxidns-ace-dark .ace_button {
+	background-color: #161b22;
+	color: #c9d1d9;
+	border: 1px solid #30363d;
+}
+
+.oxidns-ace-host.oxidns-ace-dark .ace_searchbtn:hover,
+.oxidns-ace-host.oxidns-ace-dark .ace_button:hover {
+	background-color: #30363d;
+}
+
+.oxidns-ace-host.oxidns-ace-dark .ace_search .ace_search_options a {
+	color: #8b949e;
+}
+
+/* Match the rest of the LuCI form controls when the textarea fallback is used. */
+.oxidns-ace-fallback {
+	font-family: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+	font-size: 12.5px;
+}

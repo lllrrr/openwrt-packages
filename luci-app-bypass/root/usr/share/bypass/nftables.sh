@@ -241,11 +241,11 @@ nft_start() {
 	# Sets shared with BypassCore (filled at runtime). Keep router-local
 	# addresses in a set as well so management traffic is never intercepted.
 	local sets local_elements="" local6_elements="" local_ip wan_elements="" wan_elements_line="" dev
-	for local_ip in $(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1); do
+	for local_ip in $(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u); do
 		local_elements="${local_elements:+$local_elements, }$local_ip"
 	done
 	[ -n "$local_elements" ] || local_elements=127.0.0.1
-	for local_ip in $(ip -o -6 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1); do
+	for local_ip in $(ip -o -6 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u); do
 		local6_elements="${local6_elements:+$local6_elements, }$local_ip"
 	done
 	[ -n "$local6_elements" ] || local6_elements=::1
@@ -610,7 +610,7 @@ EOF
 		log 0 "bypass_vps6 population failed; node-server redirection exemption may be incomplete."
 	direct_dns=$(get_direct_dns_ipv4)
 	[ -n "$direct_dns" ] || direct_dns=223.5.5.5
-	for ip in $direct_dns; do
+	for ip in $(printf '%s\n' "$direct_dns" | tr ' ' '\n' | awk 'NF' | head -n 32); do
 		printf '%s\n' "$ip" >> "$dns4_file"
 	done
 	if nft_import_elements bypass_dns "$dns4_file"; then
@@ -693,14 +693,70 @@ nft_gen_include() {
 	}
 }
 
+# Refresh runtime-derived nftables sets (WAN devices, router-local addresses,
+# domestic DNS whitelist, and LAN prefixes) in place after network events.
+nft_refresh_runtime_sets() {
+	local dev wan_elements="" local_ip local_elements="" local6_elements=""
+	local direct_dns dns_elements="" lan_device lan4_file lan6_file rc
+	local rules="$TMP_PATH2/nft-runtime-refresh.$$"
+	$NFT list set inet ${NFT_TABLE} bypass_wan >/dev/null 2>&1 || return 1
+	mkdir -p "$TMP_PATH2" || return 1
+	for dev in $(nft_default_route_devices); do
+		wan_elements="${wan_elements:+$wan_elements, }\"$dev\""
+	done
+	for local_ip in $(ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u); do
+		local_elements="${local_elements:+$local_elements, }$local_ip"
+	done
+	[ -n "$local_elements" ] || local_elements=127.0.0.1
+	for local_ip in $(ip -o -6 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | sort -u); do
+		local6_elements="${local6_elements:+$local6_elements, }$local_ip"
+	done
+	[ -n "$local6_elements" ] || local6_elements=::1
+	direct_dns=$(get_direct_dns_ipv4)
+	[ -n "$direct_dns" ] || direct_dns=223.5.5.5
+	for local_ip in $(printf '%s\n' "$direct_dns" | tr ' ' '\n' | awk 'NF' | head -n 32); do
+		dns_elements="${dns_elements:+$dns_elements, }$local_ip"
+	done
+	{
+		printf 'flush set inet %s bypass_wan\n' "$NFT_TABLE"
+		[ -n "$wan_elements" ] && \
+			printf 'add element inet %s bypass_wan { %s }\n' "$NFT_TABLE" "$wan_elements"
+		printf 'flush set inet %s bypass_local\n' "$NFT_TABLE"
+		printf 'add element inet %s bypass_local { %s }\n' "$NFT_TABLE" "$local_elements"
+		printf 'flush set inet %s bypass_local6\n' "$NFT_TABLE"
+		printf 'add element inet %s bypass_local6 { %s }\n' "$NFT_TABLE" "$local6_elements"
+		printf 'flush set inet %s bypass_dns\n' "$NFT_TABLE"
+		[ -n "$dns_elements" ] && \
+			printf 'add element inet %s bypass_dns { %s }\n' "$NFT_TABLE" "$dns_elements"
+	} > "$rules"
+	$NFT -f "$rules" 2>>"$LOG_FILE"
+	rc=$?
+	rm -f "$rules"
+	[ "$rc" = "0" ] || return "$rc"
+
+	network_flush_cache 2>/dev/null
+	network_get_device lan_device lan 2>/dev/null
+	if [ -n "$lan_device" ]; then
+		lan4_file="$TMP_PATH2/lan-refresh-ip4.$$"
+		lan6_file="$TMP_PATH2/lan-refresh-ip6.$$"
+		ip -o -4 addr show dev "$lan_device" 2>/dev/null | awk '{print $4}' > "$lan4_file"
+		ip -o -6 addr show dev "$lan_device" 2>/dev/null | awk '{print $4}' > "$lan6_file"
+		[ -s "$lan4_file" ] && nft_import_elements bypass_direct "$lan4_file"
+		[ -s "$lan6_file" ] && nft_import_elements bypass_direct6 "$lan6_file"
+		rm -f "$lan4_file" "$lan6_file"
+	fi
+	return 0
+}
+
 # Cheap WAN runtime refresh on hotplug ifup/ifupdate (no full restart).
 nft_update_wan_sets() {
 	[ -z "$NFT" ] && return 0
 	nft_lock || { log 0 "Could not acquire the nftables operation lock for WAN refresh."; return 1; }
-	# Reconcile ingress devices as well as WAN addresses. In particular, fw4 may
-	# have rebuilt the table during ifdown, when no default route was visible.
-	if ! nft_refresh_wan_device_set; then
-		log 0 "Could not refresh WAN interface exemptions after a network event."
+	# Reconcile ingress devices, router-local addresses, domestic DNS whitelist,
+	# and LAN prefixes. In particular, fw4 may have rebuilt the table while an
+	# interface was down, or DHCP/PPPoE/PD renewal may have changed addresses.
+	if ! nft_refresh_runtime_sets; then
+		log 0 "Could not refresh runtime nftables sets after a network event."
 		nft_unlock
 		return 1
 	fi

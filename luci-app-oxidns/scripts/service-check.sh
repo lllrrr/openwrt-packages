@@ -20,6 +20,7 @@ export REPO_DIR SERVICE_TEST_DIR
 # loader. Point the fixtures at the repository copy so the tests exercise the
 # same code path as a device instead of silently losing load_api_credentials.
 export OXIDNS_AUTH_LIB="$REPO_DIR/root/usr/libexec/oxidns-auth"
+export OXIDNS_RPCD_LIB_DIR="$REPO_DIR/root/usr/libexec/rpcd/oxidns-lib"
 # The init script now bootstraps a credential pair before procd starts; keep
 # the fixture entirely inside the test dir so no host /etc/oxidns is touched.
 export OXIDNS_AUTH_FILE="$SERVICE_TEST_DIR/api-auth.env"
@@ -253,6 +254,8 @@ PREWARM_DIR="$SERVICE_TEST_DIR/prewarm"
 PREWARM_FILE="$PREWARM_DIR/prewarm.txt"
 PREWARM_DEFAULT_FILE="$REPO_DIR/root/usr/share/oxidns/prewarm.default.txt"
 OXIDNS_CONFIG="$SERVICE_TEST_DIR/listen.yaml"
+OXIDNS_CONFIG_LIB="$REPO_DIR/root/usr/libexec/oxidns-config-lib"
+OXIDNS_RPCD_LIB_DIR="$REPO_DIR/root/usr/libexec/rpcd/oxidns-lib"
 . "$REPO_DIR/root/usr/libexec/rpcd/luci.oxidns" >/dev/null
 OXIDNS_BIN="$SERVICE_TEST_DIR/oxidns"
 TMP_ROOT="$SERVICE_TEST_DIR"

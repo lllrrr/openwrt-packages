@@ -120,13 +120,9 @@ var STYLES_CSS = [
 	'.oxidns-ui .ox-traffic .stack-legend{flex-direction:column;gap:10px;margin-top:0}',
 	'.oxidns-ui .ox-insights{margin-top:12px}',
 	'.oxidns-ui .ox-details{border:1px solid var(--ox-line);border-radius:9px;background:var(--ox-surface);margin-top:14px;overflow:hidden}',
-	'.oxidns-ui .ox-details>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:9px;padding:12px 16px;' +
-		'font-size:12.5px;font-weight:600;color:var(--ox-ink);user-select:none}',
-	'.oxidns-ui .ox-details>summary::-webkit-details-marker{display:none}',
-	'.oxidns-ui .ox-details>summary:hover{background:rgba(61,217,196,.04)}',
-	'.oxidns-ui .ox-details>summary .ox-chev{transition:transform .2s;color:var(--ox-faint)}',
-	'.oxidns-ui .ox-details[open]>summary .ox-chev{transform:rotate(90deg)}',
-	'.oxidns-ui .ox-details>summary .metric-note{margin:0 0 0 auto;font-weight:400}',
+	'.oxidns-ui .ox-details-head{display:flex;align-items:center;gap:9px;padding:12px 16px;' +
+		'font-size:12.5px;font-weight:600;color:var(--ox-ink)}',
+	'.oxidns-ui .ox-details-head .metric-note{margin:0 0 0 auto;font-weight:400}',
 	'.oxidns-ui .ox-details-body{border-top:1px solid var(--ox-line);padding:16px}',
 	'.oxidns-ui .ox-observed{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:4px}',
 	'.oxidns-ui .ox-observed .metric-card{flex:1 1 220px;min-height:0}',
@@ -155,7 +151,11 @@ var STYLES_CSS = [
 
 	/* ===== panels / charts ===== */
 	'.oxidns-ui .metric-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-top:12px}',
-	'.oxidns-ui .ox-ratio-panels{margin-top:12px}',
+	/* Three L1/L2/L3 donuts and the paired deep-dive tables use fixed column
+	 * counts: auto-fit otherwise produces orphan cards / empty grid tracks at
+	 * common router-UI widths (e.g. 2+1 donuts or 3 columns for 2 blocks). */
+	'.oxidns-ui .ox-ratio-panels{margin-top:12px;grid-template-columns:repeat(3,minmax(0,1fr))}',
+	'.oxidns-ui .ox-deep-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}',
 	'.oxidns-ui .ox-cache-card{display:flex;align-items:center;gap:12px;flex-wrap:wrap}',
 	'.oxidns-ui .ox-cache-card .metric-table{flex:1 1 190px}',
 	/* Prewarm pool: same card layout, a subtle amber edge marks it as the
@@ -164,7 +164,6 @@ var STYLES_CSS = [
 	'.oxidns-ui .ox-trend-pick>select{max-width:220px;margin-bottom:6px}',
 	'.oxidns-ui .oxidns-custom-range{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:10px}',
 	'.oxidns-ui .oxidns-custom-range .metric-note{color:#b94a48}',
-	'.oxidns-ui .metric-stack{display:flex;flex-direction:column;gap:12px;min-width:0}',
 	'.oxidns-ui .metric-panel{border:1px solid var(--ox-line);border-radius:9px;background:var(--ox-surface);padding:16px 18px}',
 	'.oxidns-ui .metric-panel-title{font-size:13px;font-weight:600;margin:0 0 4px;color:var(--ox-ink)}',
 	'.oxidns-ui .metric-note{font-size:11px;color:var(--ox-faint);margin-top:10px;line-height:1.6}',
@@ -277,25 +276,34 @@ var STYLES_CSS = [
 	'.oxidns-ui .oxidns-readonly-value{font-family:var(--ox-mono);font-size:12px;word-break:break-all;user-select:all;color:var(--ox-ink)}',
 	'.oxidns-ui .oxidns-copy-button{flex:0 0 auto;padding:.15rem .5rem;font-size:11px}',
 
-	/* ===== diagnostics upstream probe ===== */
-	'.oxidns-ui .oxidns-cp{--cp-accent:var(--ox-oxy);--cp-line:var(--ox-line);--cp-soft:var(--ox-surface);color:var(--ox-ink)}',
-	'.oxidns-ui .oxidns-cp__grid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(14rem,.85fr);gap:14px;align-items:start}',
-	'.oxidns-ui .oxidns-cp__panel{border:1px solid var(--ox-line);border-left:3px solid var(--ox-oxy);' +
-		'background:var(--ox-surface);padding:16px 18px;border-radius:0 8px 8px 0}',
-	'.oxidns-ui .oxidns-cp__panel--side{border-left-color:var(--ox-line)}',
-	'.oxidns-ui .oxidns-cp__group+.oxidns-cp__group{margin-top:16px;padding-top:16px;border-top:1px solid var(--ox-line)}',
-	'.oxidns-ui .oxidns-cp__group-title{font-size:13px;font-weight:600;margin:0 0 12px;line-height:1.3;color:var(--ox-ink)}',
-	'.oxidns-ui .oxidns-cp__fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}',
+	/* ===== diagnostics probes: flat single-card form + action bar ===== */
+	'.oxidns-ui .oxidns-cp__heading{margin:18px 0 4px;font-size:15px;font-weight:650;' +
+		'letter-spacing:-.01em;color:var(--ox-ink)}',
+	'.oxidns-ui .oxidns-cp__heading+.cbi-map-descr{margin:0 0 10px}',
+	'.oxidns-ui .oxidns-cp{--cp-accent:var(--ox-oxy);--cp-line:var(--ox-line);color:var(--ox-ink)}',
+	'.oxidns-ui .oxidns-cp__form{display:flex;flex-direction:column;gap:14px}',
+	'.oxidns-ui .oxidns-cp__group-title{font-size:11.5px;font-weight:650;margin:0 0 9px;' +
+		'line-height:1.3;color:var(--ox-mute)}',
+	'.oxidns-ui .oxidns-cp__group+.oxidns-cp__group{padding-top:14px;border-top:1px solid var(--ox-line)}',
+	'.oxidns-ui .oxidns-cp__fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}',
 	'.oxidns-ui .oxidns-cp__field{min-width:0}',
 	'.oxidns-ui .oxidns-cp__field--full{grid-column:1/-1}',
 	'.oxidns-ui .oxidns-cp__label{display:block;font-size:11.5px;font-weight:500;margin-bottom:5px;color:var(--ox-mute)}',
 	'.oxidns-ui .oxidns-cp__input{width:100%;box-sizing:border-box;font-variant-numeric:tabular-nums}',
 	'.oxidns-ui .oxidns-cp__input:focus{outline:2px solid var(--ox-oxy);outline-offset:1px}',
 	'.oxidns-ui .oxidns-cp__hint{display:block;margin-top:5px;font-size:10.5px;line-height:1.45;color:var(--ox-faint)}',
-	'.oxidns-ui .oxidns-cp__panel--side .btn{width:100%;margin-top:4px}',
-	'.oxidns-ui .oxidns-cp__meta{margin:16px 0 0;font-size:10.5px;line-height:1.55;color:var(--ox-faint)}',
-	'.oxidns-ui .oxidns-cp__status{min-height:1.4em;margin-top:16px;font-size:12px}',
-	'.oxidns-ui .oxidns-cp-modal-backdrop{position:fixed;inset:0;z-index:9999;background:rgba(4,8,16,.72);' +
+	'.oxidns-ui .oxidns-cp__actions{display:flex;align-items:center;justify-content:space-between;' +
+		'gap:14px;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--ox-line)}',
+	'.oxidns-ui .oxidns-cp__meta{margin:0;font-size:10.5px;line-height:1.55;color:var(--ox-faint);flex:1 1 20rem}',
+	'.oxidns-ui .oxidns-cp__actions .btn{flex:0 0 auto;min-width:9.5rem}',
+	'.oxidns-ui .oxidns-cp__status{min-height:1.4em;margin-top:14px;font-size:12px;color:var(--ox-mute)}',
+	'.oxidns-ui .oxidns-cp__results{overflow-x:auto;margin-top:10px;border:1px solid var(--ox-line);border-radius:8px}',
+	'.oxidns-ui .oxidns-cp__results .table{width:100%;min-width:58rem;margin:0}',
+	'.oxidns-ui .oxidns-cp__results .td{vertical-align:top;word-break:break-word}',
+	/* The backdrop is appended to document.body and carries both classes on
+	 * the same element, so it must match a compound selector, not a descendant
+	 * one; otherwise fixed positioning / centering / backdrop never apply. */
+	'.oxidns-ui.oxidns-cp-modal-backdrop{position:fixed;inset:0;z-index:9999;background:rgba(4,8,16,.72);' +
 		'display:flex;align-items:center;justify-content:center;padding:2vh 2vw}',
 	'.oxidns-ui .oxidns-cp-modal{width:min(76rem,100%);max-height:94vh;display:flex;flex-direction:column;' +
 		'background:var(--ox-surface);color:var(--ox-ink);border:1px solid var(--ox-line);border-radius:10px;' +
@@ -433,7 +441,8 @@ var STYLES_CSS = [
 
 	/* -- responsive ===== */
 	'@media (max-width:900px){' +
-		'.oxidns-ui .metric-panels,.oxidns-ui .oxidns-cp__grid,.oxidns-ui .oxidns-link-grid{grid-template-columns:1fr}' +
+		'.oxidns-ui .metric-panels,.oxidns-ui .ox-ratio-panels,.oxidns-ui .ox-deep-grid,' +
+		'.oxidns-ui .oxidns-link-grid{grid-template-columns:1fr}' +
 		'.oxidns-ui .oxidns-plugins{grid-template-columns:1fr}' +
 		'.oxidns-ui .region-splits{grid-template-columns:1fr}' +
 		'.oxidns-ui .oxidns-cp__fields{grid-template-columns:1fr}}',
@@ -442,9 +451,10 @@ var STYLES_CSS = [
 		'.oxidns-ui .all-metrics-search{max-width:100%}' +
 		'.oxidns-ui .domain-filters{align-items:stretch}' +
 		'.oxidns-ui .domain-filter{flex:1 1 100%}' +
-		'.oxidns-ui .oxidns-cp-modal-backdrop{padding:0}' +
+		'.oxidns-ui.oxidns-cp-modal-backdrop{padding:0}' +
 		'.oxidns-ui .oxidns-cp-modal{width:100%;height:100vh;max-height:100vh;border:0;border-radius:0}' +
-		'.oxidns-ui .oxidns-cp-modal__kv,.oxidns-ui .oxidns-kv{grid-template-columns:1fr;gap:.1rem}}',
+		'.oxidns-ui .oxidns-cp-modal__kv,.oxidns-ui .oxidns-kv{grid-template-columns:1fr;gap:.1rem}' +
+		'.oxidns-ui .oxidns-cp__actions .btn{width:100%}}',
 	'@media (prefers-reduced-motion:reduce){.oxidns-ui *{transition:none!important;animation:none!important}}'
 ].join('\n');
 

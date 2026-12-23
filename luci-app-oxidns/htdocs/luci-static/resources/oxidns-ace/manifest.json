@@ -1,0 +1,20 @@
+{
+  "version": "20261223b",
+  "library": "Ace Editor (ace-builds 1.45.2, src-min-noconflict)",
+  "license": "BSD-3-Clause",
+  "notes": [
+    "Prebuilt assets are vendored verbatim; no build step is required.",
+    "Asset version must match ASSET_VERSION in view/oxidns/cmeditor.js.",
+    "Hashes are sha384 values computed from the files shipped in this directory and are also embedded in cmeditor.js as integrity attributes.",
+    "If an asset fails to load (missing file or SRI mismatch), cmeditor.js falls back to the original textarea."
+  ],
+  "files": {
+    "ace.js": "sha384-yFIVH+Hs0mSBfPOms35Mea9z4rgsTORbiDmp261RcsdCJO5UporcOo/Owq7SqrZ8",
+    "mode-yaml.js": "sha384-Dr6jnWfrx6qwjpo3tseuLd1WiQwOEa29k2J5swt4sXFlEXJDCLAvC4ilOIdOjI75",
+    "worker-yaml.js": "sha384-2Wz/hMD/ZII7cmhv0iotc4Sdm0MscQPiGElhvW7++dyig8ZvSiwA2JY9Mu8kSnX5",
+    "ext-searchbox.js": "sha384-LRJtdX7s/2zXGXuVjTTV2HRBTxhSnH1RSz7octXy7QHaXSlmCvRe2esC66Ox4l8o",
+    "theme-clouds.js": "sha384-dsiRq/0XczOHvKNVeDLHN/0oe6uorVrTk7a/V1bYhpnBu1oYzreSUaryWtVB8zq/",
+    "theme-clouds_midnight.js": "sha384-ryb4/vEIyubBx8R3tuigESU4tPB9B8/3RqiVwHDrNywl+p1/deQeRUigi4m9weRs",
+    "oxidns-ace.css": "sha384-NcZqVYVtKVKxJC9tZr26rh+zEW45mRXxdUjvzoCu2c7aDz10Xwi1W/fW027dEFjW"
+  }
+}

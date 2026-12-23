@@ -18,18 +18,7 @@ NAIVE_TAG=naive
 # ------------------------------------------------------------------------------
 
 get_direct_dns() {
-	local DOMESTIC ISP_DNS
-	ISP_DNS=$(get_direct_dns_ipv4)
-	DOMESTIC=$(config_t_get global_dns domestic_dns auto)
-	case "$DOMESTIC" in
-		""|auto)
-			DOMESTIC_DNS=$(printf '%s' "$ISP_DNS" | tr ' ' '\n' | head -2 | tr '\n' ',' | sed 's/,$//')
-			[ -z "$DOMESTIC_DNS" ] && DOMESTIC_DNS=223.5.5.5
-			;;
-		*)
-			DOMESTIC_DNS=$DOMESTIC
-			;;
-	esac
+	DOMESTIC_DNS=$(resolve_domestic_dns)
 	return 0
 }
 
@@ -852,20 +841,13 @@ gen_bypasscore_config() {
 				json_add_domestic_policy_servers direct_shunt_dns "$DIRECT_SHUNT_DNS_RULES" || BYPASSCORE_CONFIG_ERROR=1
 
 				if [ -n "$DOMESTIC_DNS" ] && [ -n "$DNS_SPLIT_DOMAIN" ]; then
-					local _domestic_first
-					_domestic_first=$(printf '%s' "$DOMESTIC_DNS" | tr ',' ' ' | awk '{print $1}')
-					json_add_object ''
-						json_add_string address "$_domestic_first"
-						json_add_string tag domestic
-						json_add_string outboundTag direct
-						json_add_boolean skipFallback 1
-						json_add_boolean finalQuery 1
-						json_add_string queryStrategy "$DIRECT_DNS_QUERY_STRATEGY"
-						json_add_array domains
-							local _sd
-							for _sd in $(echo "$DNS_SPLIT_DOMAIN" | tr '\n' ' '); do [ -n "$_sd" ] && json_add_string '' "$_sd"; done
-						json_close_array
-					json_close_object
+					local _split_rules="$TMP_ACL_PATH/domestic-split-dns.rules" _sd
+					: > "$_split_rules"
+					for _sd in $(printf '%s' "$DNS_SPLIT_DOMAIN" | tr '\r\n' '  '); do
+						case "$_sd" in ''|'#'*) continue ;; esac
+						printf '%s\n' "$_sd" >> "$_split_rules"
+					done
+					json_add_domestic_policy_servers domestic "$_split_rules" || BYPASSCORE_CONFIG_ERROR=1
 				fi
 				if [ -n "$REMOTE_DNS" ] || [ -n "$REMOTE_DNS_DOH" ]; then
 					json_add_object ''
@@ -1121,6 +1103,7 @@ run_bypasscore_core() {
 	wait_for_listener bypasscore "$BYPASSCORE_DNS_PORT" tcp 5 "$log_file" || return 1
 	set_cache_var ACL_GLOBAL_redir_port "$REDIR_PORT"
 	set_cache_var BYPASSCORE_DNS_PORT "$BYPASSCORE_DNS_PORT"
+	set_cache_var ACTIVE_DOMESTIC_DNS "$DOMESTIC_DNS"
 	set_cache_var BYPASSCORE_CONTROL_SOCKET "$BYPASSCORE_CONTROL_SOCKET"
 	log 0 "BypassCore running as transparent core on tcp://0.0.0.0:%s (-run)." "$REDIR_PORT"
 	if [ "$REMOTE_DNS_DETOUR" = "remote" ]; then
@@ -1224,6 +1207,7 @@ run_dnsmasq_forward() {
 		server=/#/127.0.0.1#${BYPASSCORE_DNS_PORT}
 		no-resolv
 	EOF
+	chmod 644 "$include_file" 2>/dev/null
 	dnsmasq_bin=$(first_type /usr/sbin/dnsmasq dnsmasq)
 	if [ -n "$dnsmasq_bin" ] && [ -r "$generated" ]; then
 		dnsmasq_test_log="${TMP_ACL_PATH}/dnsmasq-test.log"
@@ -1485,6 +1469,7 @@ reload_core() {
 			return 2
 		fi
 		rm -f "$backup"
+		set_cache_var ACTIVE_DOMESTIC_DNS "$DOMESTIC_DNS"
 		set_cache_var RUNTIME_RESTART_SIGNATURE "$next_signature"
 		log 0 "BypassCore configuration reloaded transactionally: %s" "$response"
 		return 0

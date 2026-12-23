@@ -8,7 +8,25 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "%s of %s planned"
+msgstr ""
+
+msgid "%s of %s queries"
+msgstr ""
+
 msgid "- running"
+msgstr ""
+
+msgid "Cache entries refilled before expiry"
+msgstr ""
+
+msgid "DNS replies (answered)"
+msgstr ""
+
+msgid "Last warm pass time"
+msgstr ""
+
+msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
 msgstr ""
 
 msgid "domains - sampled"
@@ -42,9 +60,6 @@ msgid "/ total"
 msgstr ""
 
 msgid "Abroad total = abroad cache + abroad request"
-msgstr ""
-
-msgid "CN total = CN cache + CN request (geosite hit + learned)"
 msgstr ""
 
 msgid "Done"
@@ -89,9 +104,6 @@ msgstr ""
 msgid "· of total"
 msgstr ""
 
-msgid "· sample"
-msgstr ""
-
 msgid "Copied to clipboard."
 msgstr ""
 
@@ -123,9 +135,6 @@ msgid "%d lines"
 msgstr ""
 
 msgid "%d of %d lines"
-msgstr ""
-
-msgid "%s of %s queries, %s refreshed before expiry, at %s"
 msgstr ""
 
 msgid "%s pipeline mismatches"
@@ -161,9 +170,6 @@ msgstr ""
 msgid "24 hours"
 msgstr ""
 
-msgid "24h sample"
-msgstr ""
-
 msgid "5353"
 msgstr ""
 
@@ -191,9 +197,6 @@ msgstr ""
 msgid "API authentication failed"
 msgstr ""
 
-msgid "API credentials"
-msgstr ""
-
 msgid "Abroad"
 msgstr ""
 
@@ -207,9 +210,6 @@ msgid "Abroad request"
 msgstr ""
 
 msgid "Abroad total"
-msgstr ""
-
-msgid "Acceptance rate has no strict counterpart: consensus does not record which one was selected"
 msgstr ""
 
 msgid "Actions"
@@ -258,9 +258,6 @@ msgid "All types"
 msgstr ""
 
 msgid "Allow manually uploaded cores"
-msgstr ""
-
-msgid "Also on another tab"
 msgstr ""
 
 msgid "Always false"
@@ -323,9 +320,6 @@ msgstr ""
 msgid "Avg response"
 msgstr ""
 
-msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
-msgstr ""
-
 msgid "Binary path"
 msgstr ""
 
@@ -333,12 +327,6 @@ msgid "Block"
 msgstr ""
 
 msgid "Block (normal traffic)"
-msgstr ""
-
-msgid "Blocked domains"
-msgstr ""
-
-msgid "Blocks are normal traffic and are not highlighted; this area only alerts on non-zero upstream error/timeout and query errors."
 msgstr ""
 
 msgid "Bootstrap (optional)"
@@ -596,9 +584,6 @@ msgstr ""
 msgid "Count"
 msgstr ""
 
-msgid "Credential file removed."
-msgstr ""
-
 msgid "Credentials are configured"
 msgstr ""
 
@@ -642,9 +627,6 @@ msgid "DNS resolver errors / refresh"
 msgstr ""
 
 msgid "DNS resolver refresh latency"
-msgstr ""
-
-msgid "Deduplicated over 24h"
 msgstr ""
 
 msgid "Deep observations"
@@ -866,9 +848,6 @@ msgstr ""
 msgid "Failed to remove the OxiDNS core."
 msgstr ""
 
-msgid "Failed to remove the credential file."
-msgstr ""
-
 msgid "Failed to save prewarm settings"
 msgstr ""
 
@@ -894,9 +873,6 @@ msgid "Failure rate"
 msgstr ""
 
 msgid "Fallback"
-msgstr ""
-
-msgid "Filter ads / security blocks in the domain list"
 msgstr ""
 
 msgid "Filter changes are still loading; please wait before deleting"
@@ -936,9 +912,6 @@ msgid "Forwarder"
 msgstr ""
 
 msgid "Forwarding and upstream"
-msgstr ""
-
-msgid "Four instances combined"
 msgstr ""
 
 msgid "Generate credentials"
@@ -1040,9 +1013,6 @@ msgstr ""
 msgid "Last cycle"
 msgstr ""
 
-msgid "Last warm pass"
-msgstr ""
-
 msgid "Latency"
 msgstr ""
 
@@ -1053,9 +1023,6 @@ msgid "Lazy refresh started / success"
 msgstr ""
 
 msgid "Leave empty to probe every upstream in config.yaml."
-msgstr ""
-
-msgid "Legacy UCI value"
 msgstr ""
 
 msgid "Listening (UDP + TCP)"
@@ -1376,9 +1343,6 @@ msgstr ""
 msgid "Prewarm completed."
 msgstr ""
 
-msgid "Prewarm completed: answered %s/%s queries via %s."
-msgstr ""
-
 msgid "Prewarm failed"
 msgstr ""
 
@@ -1493,9 +1457,6 @@ msgstr ""
 msgid "Ready"
 msgstr ""
 
-msgid "Real-time"
-msgstr ""
-
 msgid "Recommendation"
 msgstr ""
 
@@ -1538,16 +1499,10 @@ msgstr ""
 msgid "Remove OxiDNS Core"
 msgstr ""
 
-msgid "Remove credentials"
-msgstr ""
-
 msgid "Remove from \""
 msgstr ""
 
 msgid "Remove the OxiDNS core binary and Web UI files."
-msgstr ""
-
-msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
 msgstr ""
 
 msgid "Removed"
@@ -1710,9 +1665,6 @@ msgid "Search metric name or Chinese label"
 msgstr ""
 
 msgid "Security block"
-msgstr ""
-
-msgid "See domains"
 msgstr ""
 
 msgid "Select a loopback or LAN address of this device."
@@ -2579,4 +2531,61 @@ msgid "Abroad caches (combined)"
 msgstr ""
 
 msgid "Prewarm pool: long stale window, rebuilt daily"
+msgstr ""
+
+msgid "Cache hit rate"
+msgstr ""
+
+msgid "Failed to rotate the WebUI credentials."
+msgstr ""
+
+msgid "Generate a new username and password for the built-in WebUI? The current pair stops working immediately."
+msgstr ""
+
+msgid "Rotate credentials"
+msgstr ""
+
+msgid "These Basic Auth credentials protect the built-in OxiDNS WebUI and its management API. They are kept in a root-only file, never in UCI. The LuCI login password is managed by OpenWrt."
+msgstr ""
+
+msgid "WebUI credentials"
+msgstr ""
+
+msgid "WebUI credentials rotated."
+msgstr ""
+
+msgid "Blocked queries"
+msgstr ""
+
+msgid "Blocked queries, not unique domains"
+msgstr ""
+
+msgid "CN total = CN cache + CN request (geosite hit + learned + Apple CN)"
+msgstr ""
+
+msgid "Deduplicated in selected range (up to 100)"
+msgstr ""
+
+msgid "Sample"
+msgstr ""
+
+msgid "Success rate = success / query per upstream (cumulative since core start)"
+msgstr ""
+
+msgid "View on overview"
+msgstr ""
+
+msgid "View records"
+msgstr ""
+
+msgid "Counters are cumulative since core start (in-flight is a live gauge); blocks are normal traffic and are not highlighted."
+msgstr ""
+
+msgid "Cumulative blocks (not in window share)"
+msgstr ""
+
+msgid "Press Enter in any field to run."
+msgstr ""
+
+msgid "Press Ctrl+F in the editor to search the entire YAML file; Ctrl+H for find and replace."
 msgstr ""

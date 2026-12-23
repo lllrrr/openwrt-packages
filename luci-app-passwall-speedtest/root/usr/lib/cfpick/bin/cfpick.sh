@@ -998,7 +998,7 @@ function list_section_numbers(){
 }
 
 function read_config(){
-    get_global_config "enabled" "custom_cron_enabled" "custom_cron" "tl" "tll" "tlr" "ip_source" "custom_ip_file" "custom_allip" "ip_online_url" "ip_online_regions" "node_test_node" "node_test_url" "node_test_count" "node_test_timeout" "node_test_probes" "node_test_threads" "download_test_enabled" "download_test_count" "download_test_size" "download_test_url" "download_test_time" "asn_slot_count" "subnet_fail_limit" "iterate_enabled" "iterate_minutes" "iterate_converge_count" "standalone_enabled" "standalone_core" "monitor_enabled" "monitor_interval" "monitor_failures" "netcheck_enabled" "netcheck_target"
+    get_global_config "enabled" "custom_cron_enabled" "custom_cron" "tl" "tll" "tlr" "ip_source" "custom_ip_file" "custom_allip" "ip_online_url" "ip_online_regions" "node_test_node" "node_test_url" "node_test_count" "node_test_timeout" "node_test_probes" "node_test_threads" "download_test_enabled" "download_test_count" "download_test_size" "download_test_url" "download_test_time" "retest_threshold" "asn_slot_count" "subnet_fail_limit" "iterate_enabled" "iterate_minutes" "iterate_converge_count" "standalone_enabled" "standalone_core" "monitor_enabled" "monitor_interval" "monitor_failures" "netcheck_enabled" "netcheck_target"
     get_servers_config "ssr_services" "ssr_enabled" "passwall_enabled" "passwall_services" "passwall2_enabled" "passwall2_services" "bypass_enabled" "bypass_services" "vssr_enabled" "vssr_services" "DNS_enabled" "AliDNS_ip_count" "HOST_enabled" "MosDNS_enabled" "MosDNS_ip_count" "openclash_restart" "AstraDNS_enabled" "AstraDNS_config" "AstraDNS_bin"
     # CM 备选 IP 列表（ip_list 命名段 list1..listN；默认 5 个，操作台可添加更多）
     IP_LIST_NUMS="$(list_section_numbers)"
@@ -1192,6 +1192,34 @@ retest_resolve_host() {
         /^Address( [0-9]+)?:/ && seen { print $NF }'
 }
 
+# 节点所属 IP 列表允许的地址族（用于复测候选与当前最优 IP 的跨族过滤）：
+# 列表勾了 V6 才允许 IPv6，列表含国家码/未限制才允许 IPv4；列表信息缺失时不过滤。
+# 参数: $1=nodeid $2=ip；返回 0 表示允许。
+retest_node_family() {
+    local _node="$1" _ip="$2" _n _regions _want6=0 _rest _is6=0
+    case "$_ip" in
+        *:*) _is6=1 ;;
+        *) _is6=0 ;;
+    esac
+    _n="$(resolve_node_list "$_node")"
+    if [ -z "$_n" ]; then
+        return 0
+    fi
+    eval "_regions=\${list${_n#list}_regions:-}"
+    if [ -z "$_regions" ]; then
+        return 0
+    fi
+    case " $(printf '%s' "$_regions" | tr '[:lower:]' '[:upper:]' | tr ',' ' ') " in
+        *" V6 "*) _want6=1 ;;
+    esac
+    _rest=$(printf '%s' "$_regions" | tr '[:lower:]' '[:upper:]' | sed 's/V6//g; s/[[:space:],]//g')
+    if [ "$_is6" = "1" ]; then
+        [ "$_want6" = "1" ]
+    else
+        [ -n "$_rest" ]
+    fi
+}
+
 # ── 复测现有最优 IP（retest 入口）─────────────────────────────
 # 不重新下载在线列表：候选 = 各节点当前 address + DDNS 域名当前解析的 IP
 # + 当前 result.csv 中该节点的行。用于对「已经优选出来的一小撮 IP」做一轮
@@ -1218,16 +1246,26 @@ build_retest_list_one() {
         ''|*[!0-9a-fA-F:.]*) ;;
         *) echo "$addr" >> "$tmp" ;;
     esac
-    # DDNS 节点：address 是域名，用域名当前解析出的 IP 当复测候选（即上次发布的 IP）
+    # DDNS 节点：address 是域名，用域名当前解析出的 IP 当复测候选（即上次发布的 IP）。
+    # 按节点列表的地址族过滤：IPv4 节点丢弃域名解析出的残留 AAAA，V6 节点丢弃 A。
     dom=$(nt_node_ddns_domain "$nodeid" 2>/dev/null)
     if [ -n "$dom" ] && [ "$(uci -q get cfpick.global.ddns_proxied 2>/dev/null)" != "1" ]; then
-        retest_resolve_host "$dom" >> "$tmp"
+        retest_resolve_host "$dom" 2>/dev/null | while IFS= read -r _rip; do
+            [ -n "$_rip" ] || continue
+            retest_node_family "$nodeid" "$_rip" && printf '%s\n' "$_rip"
+        done >> "$tmp"
     fi
     if [ -f "$IP_FILE" ] && [ -n "$remarks" ]; then
         sed -n '2,$p' "$IP_FILE" 2>/dev/null | grep -av '^#' | \
             awk -F, -v n="$remarks" -v id="$nodeid" \
                 'NF>=8 && $1!="" && ((NF>=9 && $9!="" && $9==id) || ((NF<9 || $9=="") && $8==n)) {print $1}' \
-            > "$rows" 2>/dev/null
+            > "${rows}.raw" 2>/dev/null
+        : > "$rows"
+        while IFS= read -r _rip; do
+            [ -n "$_rip" ] || continue
+            retest_node_family "$nodeid" "$_rip" && printf '%s\n' "$_rip" >> "$rows"
+        done < "${rows}.raw"
+        rm -f "${rows}.raw"
         # 复测也按机房控制：从上次结果（下载速度降序/延迟升序）里选出前 lim 个机房
         # （lim 复用「每节点候选数」设置，即 download_test_count）；IPv6/无 ASN 的
         # IP 按每个 IP 单独算一组。随后把这些机房的全部结果行加入复测候选。
@@ -2772,6 +2810,10 @@ nt_download_phase() {
     # 不在候选里），也排到最前/补一行，用真实吞吐决定去留。这样一次 448ms 的延迟
     # 抖动不会把稳定 5 MB/s 的 IP 换成一堆 0.26 MB/s 的备用 IP。
     _cur="$(monitor_result_ip "$_W")"
+    if [ -n "$_cur" ] && ! retest_node_family "$_W" "$_cur"; then
+        echolog "下载测速 [${_Wn}] 当前最优 IP ${_cur} 与节点地址族不匹配，忽略"
+        _cur=""
+    fi
     if [ -n "$_cur" ]; then
         _curline=$(awk -F, -v ip="$_cur" '$1==ip {print; exit}' "$_rows" 2>/dev/null)
         if [ -n "$_curline" ]; then
@@ -3014,9 +3056,15 @@ nt_download_worker() {
     [ -n "$(first_result_ip "$_rfile")" ] || \
         [ -n "$(monitor_result_ip "$_W")" ] || return 0
     _Wn="$(uci -q get "passwall.${_W}.remarks" 2>/dev/null)"; _Wn="${_Wn:-${_W}}"
-    # 下载源：Ookla 优先，CF __down 备用。缓存里没有（或节点配置已变）就现探一次；
-    # 探测失败不阻塞，直接用 CF。自定义下载 URL（全局或节点级）直接用，不探 Ookla。
-    local _ook _oaddr _cf _npdl _fb
+    nt_download_resolve_url "$_W" "$_port" "$_flag"
+    nt_download_phase "$_W" "$_rfile" "$_Wn" "${DL_TEST_COUNT:-5}" \
+        "$NT_DL_URL" "${DL_TEST_TIME:-10}" "$_port" "$_flag" "$NT_DL_FB"
+}
+
+# 解析节点的下载源：设置全局 NT_DL_URL（主源）与 NT_DL_FB（失败回退源，可空）。
+# Ookla 优先、CF __down 备用；自定义下载 URL 直接用、不探 Ookla。
+nt_download_resolve_url() {
+    local _W=$1 _port=$2 _flag=$3 _ook _oaddr _cf _npdl _fb
     eval "_npdl=\${node_ip_dl_${_W}:-}"
     if [ -n "$_npdl" ]; then
         _cf="$_npdl"; _ook=""
@@ -3033,7 +3081,6 @@ nt_download_worker() {
                 fi
                 ;;
             *)
-                # 自定义全局下载 URL：直接用，跳过 Ookla（与 Python 端一致）。
                 _ook=""
                 ;;
         esac
@@ -3046,8 +3093,88 @@ nt_download_worker() {
     else
         _ook="$_cf"; _fb=""
     fi
-    nt_download_phase "$_W" "$_rfile" "$_Wn" "${DL_TEST_COUNT:-5}" \
-        "$_ook" "${DL_TEST_TIME:-10}" "$_port" "$_flag" "$_fb"
+    NT_DL_URL="$_ook"
+    NT_DL_FB="$_fb"
+}
+
+# 复测阈值闸门：复测前先对每个待复测节点的「当前最优 IP」做一次下载实测；
+# 超过 RETEST_THRESHOLD（MB/s）的节点本次不再复测（沿用当前结果），并从
+# NODE_FILTER 中移除；其余节点继续正常复测。全部跳过时返回 0 并置
+# RETEST_THRESHOLD_SKIPPED=1（调用方直接结束本次任务，不写回/不改结果）。
+nt_retest_threshold_gate() {
+    local _w _seen="" _workers="" _cur _old _olat _ospd _spd _ti=0
+    local _skipped="" _lbl _total=0 _skip_n=0 _remain=""
+    [ "${RETEST_FROM_RESULT:-0}" = "1" ] || return 1
+    [ "${DL_TEST_ENABLED:-1}" = "1" ] || return 1
+    [ "$(awk -v b="${RETEST_THRESHOLD:-0}" 'BEGIN{print ((b+0)>0)?1:0}')" = "1" ] || return 1
+    read_node_ip_map
+    if [ "x${passwall_enabled:-0}" = "x1" ]; then
+        for _w in ${NODE_IP_WORKERS:-} ${passwall_services:-}; do
+            [ -n "$_w" ] || continue
+            node_selected "$_w" || continue
+            case " $_seen " in *" $_w "*) continue ;; esac
+            _seen="$_seen $_w"
+            _workers="${_workers}${_workers:+ }$_w"
+        done
+    fi
+    if [ -z "$_workers" ]; then
+        _w="${node_test_node:-}"
+        if [ -n "$_w" ] && node_selected "$_w"; then _workers="$_w"; fi
+    fi
+    [ -n "$_workers" ] || return 1
+    for _w in $_workers; do
+        _total=$((_total + 1))
+        _lbl="$(node_label "$_w")"
+        _cur="$(monitor_result_ip "$_w")"
+        if [ -n "$_cur" ] && ! retest_node_family "$_w" "$_cur"; then
+            echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 与节点地址族不匹配，忽略并继续复测"
+            _cur=""
+        fi
+        if [ -z "$_cur" ]; then
+            echolog "复测阈值 [${_lbl}]：无当前最优 IP，继续复测"
+            continue
+        fi
+        _ti=$((_ti + 1))
+        nt_download_resolve_url "$_w" "${PROBE_PORT_TASK:-18000}" "${NODE_TEST_FLAG_BASE}_thr${_ti}"
+        _spd=0
+        nt_download_one_ip "$_w" "$_cur" "$NT_DL_URL" "${DL_TEST_TIME:-10}" "${PROBE_PORT_TASK:-18000}" "${NODE_TEST_FLAG_BASE}_thr${_ti}_dl"
+        _spd="$NT_DL_SPEED"
+        if [ "$(awk -v s="$_spd" 'BEGIN{print ((s+0)>0)?1:0}')" != "1" ] && \
+           [ -n "$NT_DL_FB" ] && [ "$NT_DL_FB" != "$NT_DL_URL" ]; then
+            nt_download_one_ip "$_w" "$_cur" "$NT_DL_FB" "${DL_TEST_TIME:-10}" "${PROBE_PORT_TASK:-18000}" "${NODE_TEST_FLAG_BASE}_thr${_ti}_fb"
+            _spd="$NT_DL_SPEED"
+        fi
+        log_size_guard
+        if [ "$(awk -v a="$_spd" -v b="$RETEST_THRESHOLD" 'BEGIN{print ((a+0)>(b+0))?1:0}')" = "1" ]; then
+            _old=$(sed -n '2,$p' "$IP_FILE" 2>/dev/null | grep -av '^#' | \
+                awk -F, -v n="$_lbl" -v id="$_w" 'NF>=8 && $1!="" && ((NF>=9 && $9!="" && $9==id) || ((NF<9 || $9=="") && $8==n)) {print $5 "|" $6; exit}')
+            _olat="${_old%%|*}"; _ospd="${_old#*|}"
+            case "$_olat" in ''|*[!0-9.]*) _olat=0 ;; esac
+            case "$_ospd" in ''|*[!0-9.]*) _ospd=0 ;; esac
+            echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s > 阈值 ${RETEST_THRESHOLD} MB/s，跳过本次复测，沿用上次结果"
+            _tasklog_detail "$_w" "$_lbl" ok "$_cur" "$_olat" "$_ospd" "keep"
+            _skipped="${_skipped}${_skipped:+ }$_w"
+        else
+            echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s ≤ 阈值 ${RETEST_THRESHOLD} MB/s，继续复测"
+        fi
+    done
+    if [ -n "$_skipped" ]; then
+        for _w in $_workers; do
+            case " $_skipped " in
+                *" $_w "*) _skip_n=$((_skip_n + 1)) ;;
+                *) _remain="${_remain}${_remain:+ }$_w" ;;
+            esac
+        done
+        if [ -z "$_remain" ]; then
+            RETEST_THRESHOLD_SKIPPED=1
+            TASKLOG_DDNS_STATUS="沿用"
+            echolog "复测阈值：全部 ${_skip_n} 个节点的当前最优 IP 均超过阈值 ${RETEST_THRESHOLD} MB/s，本次不复测（沿用上次结果）"
+            return 0
+        fi
+        NODE_FILTER="$_remain"
+        echolog "复测阈值：${_skip_n} 个节点沿用当前结果；继续复测: ${_remain}"
+    fi
+    return 1
 }
 
 # ── 单节点完成即提交（历史 + DDNS）─────────────────────────────────
@@ -3580,6 +3707,12 @@ node_speed_test() {
     case "$DL_TEST_TIME" in ''|*[!0-9]*) DL_TEST_TIME=10 ;; esac
     [ "$DL_TEST_TIME" -ge 1 ] 2>/dev/null || DL_TEST_TIME=10
     [ "$DL_TEST_TIME" -le 60 ] 2>/dev/null || DL_TEST_TIME=60
+    # 复测阈值（MB/s）：复测时先对当前最优 IP 做一次下载实测，超过阈值就不再复测
+    # （沿用当前结果）；0 = 关闭（总是完整复测）。默认 10 MB/s。
+    RETEST_THRESHOLD=$(awk -v v="${retest_threshold:-10}" 'BEGIN{
+        if (v=="" || v+0 != v) v=10; if (v<0) v=0; if (v>100000) v=100000; print v }' 2>/dev/null)
+    [ -n "$RETEST_THRESHOLD" ] || RETEST_THRESHOLD=10
+    echolog "复测阈值：${RETEST_THRESHOLD} MB/s（0=关闭；复测先测当前最优 IP，超过阈值即沿用上次结果）"
     # 下载实测不在各 worker 内执行：等所有 worker 停止探测后，由主进程按 worker 顺序
     # 逐 IP 串行实测（nt_download_stage），避免下载与仍在探测的 worker 争抢 WAN 带宽。
 
@@ -3617,6 +3750,14 @@ node_speed_test() {
         # 复测失败；这类 worker 退回普通测速来源（在线源会重新下载列表），其余
         # worker 仍按复测的少量候选跑。
         read_node_ip_map
+        # 复测阈值：先测当前最优 IP，超过阈值的节点本次不再复测（沿用上次结果）；
+        # 全部跳过时直接结束本次任务，不写回、不改结果。
+        NODE_TEST_FLAG_BASE="node_test_$$"
+        alloc_probe_port_block
+        if nt_retest_threshold_gate; then
+            release_probe_port_block
+            return 0
+        fi
         build_retest_ip_lists "$count"
         # 复测候选很少，同步补全 ASN（约 1s），这样当前 IP 同机房的候选在探测时就能识别。
         asn_classify_files "$RUN_DIR"/retest_ips_*.txt
@@ -4563,8 +4704,16 @@ if [ -n "$ACTION" ] ;then
         else
             RETEST_FROM_RESULT=1
         fi
-        speed_test && ip_replace
-        _task_rc=$?
+        if speed_test; then
+            if [ "${RETEST_THRESHOLD_SKIPPED:-0}" = "1" ]; then
+                _task_rc=0
+            else
+                ip_replace
+                _task_rc=$?
+            fi
+        else
+            _task_rc=$?
+        fi
     elif [ "$ACTION" == "replace" ]; then
         # replace 只写回结果；断网时 DDNS 写不出去，与测速任务一致地挂起等待。
         if ! net_wait_online; then

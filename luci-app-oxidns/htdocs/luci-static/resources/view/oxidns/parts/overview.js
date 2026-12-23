@@ -257,7 +257,11 @@ function browserWebuiUrl(status) {
 }
 
 function webuiReady(status) {
-	return !!(status && status.webui && status.webui.installed && serviceRunning(status) && browserWebuiUrl(status));
+	/* A loopback-only listener cannot be reached from the browser that hosts
+	 * LuCI. Do not offer a clickable 127.0.0.1 link that always fails; keep
+	 * the button disabled and show the SSH-tunnel / LAN-listen hint instead. */
+	return !!(status && status.webui && status.webui.installed &&
+		serviceRunning(status) && !status.webui.local_only && browserWebuiUrl(status));
 }
 
 function webuiHint(status) {

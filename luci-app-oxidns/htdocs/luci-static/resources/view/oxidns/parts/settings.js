@@ -55,9 +55,9 @@ var callCredentialsReveal = rpc.declare({
 	expect: {}
 });
 
-var callCredentialsClear = rpc.declare({
+var callCredentialsRotate = rpc.declare({
 	object: 'luci.oxidns',
-	method: 'credentials_clear',
+	method: 'credentials_rotate',
 	expect: {}
 });
 
@@ -72,8 +72,8 @@ var BACKEND_ERRORS = {
 	settings_save_failed: _('Failed to save settings.'),
 	invalid_credentials: _('The username or password does not meet the requirements.'),
 	credentials_write_failed: _('Failed to write the credential file.'),
+	credentials_rotate_failed: _('Failed to rotate the WebUI credentials.'),
 	credentials_missing: _('No credential file is configured.'),
-	credentials_clear_failed: _('Failed to remove the credential file.'),
 	random_failed: _('Could not generate credentials.'),
 	rpc_unavailable: _('The LuCI backend is unavailable.')
 };
@@ -378,7 +378,7 @@ function applyCredentialStatus(result) {
 	var source = credentialNode('oxidns-cred-source');
 	if (source)
 		source.textContent = result.source === 'file' ? _('Root-only file')
-			: result.source === 'legacy' ? _('Legacy UCI value') : _('Not set');
+			: _('Not set');
 	var path = credentialNode('oxidns-cred-path');
 	if (path)
 		path.textContent = result.auth_file || '';
@@ -398,9 +398,9 @@ function applyCredentialStatus(result) {
 		warning.textContent = messages.join(' ');
 		warning.style.display = messages.length ? 'block' : 'none';
 	}
-	var clear = credentialNode('oxidns-cred-clear');
-	if (clear)
-		clear.disabled = !result.configured;
+	var rotate = credentialNode('oxidns-cred-rotate');
+	if (rotate)
+		rotate.disabled = !result.configured;
 }
 
 function setCredentialStatus(message, danger) {
@@ -519,22 +519,23 @@ function revealCredentials() {
 	});
 }
 
-function clearCredentials() {
+function rotateCredentials() {
 	return modal.confirm(_('OxiDNS'),
-		_('Remove the credential file? OxiDNS will fail closed until new credentials are set.'),
+		_('Generate a new username and password for the built-in WebUI? The current pair stops working immediately.'),
 		{ 'destructive': true }).then(function(ok) {
 		if (!ok)
 			return;
 
-		return Promise.resolve(callCredentialsClear()).then(function(result) {
+		return Promise.resolve(callCredentialsRotate()).then(function(result) {
 			if (!result || result.ok === false) {
-				setCredentialStatus(backendMessage(result, _('Failed to remove the credential file.')), true);
+				setCredentialStatus(backendMessage(result, _('Failed to rotate the WebUI credentials.')), true);
 				return;
 			}
-			setCredentialStatus(_('Credential file removed.'), false);
+			setCredentialStatus(_('WebUI credentials rotated.'), false);
 			applyCredentialStatus(result);
+			return revealCredentials();
 		}).catch(function(err) {
-			setCredentialStatus(backendMessage(err, _('Failed to remove the credential file.')), true);
+			setCredentialStatus(backendMessage(err, _('Failed to rotate the WebUI credentials.')), true);
 		});
 	});
 }
@@ -562,9 +563,9 @@ return baseclass.extend({
 		var credentials = data.credentials || {};
 
 		return styles.scope(E('div', { 'class': 'cbi-map' }, [
-			E('h3', { 'id': 'api-credentials' }, _('API credentials')),
+			E('h3', { 'id': 'api-credentials' }, _('WebUI credentials')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI.')),
+				_('These Basic Auth credentials protect the built-in OxiDNS WebUI and its management API. They are kept in a root-only file, never in UCI. The LuCI login password is managed by OpenWrt.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'table cbi-section-table' }, [
 					row(_('Status'), E('div', {
@@ -573,8 +574,7 @@ return baseclass.extend({
 					}, credentials.configured ? _('Credentials are configured') : _('No credentials configured'))),
 					row(_('Storage'), E('div', {}, [
 						E('div', { 'id': 'oxidns-cred-source' },
-							credentials.source === 'file' ? _('Root-only file')
-								: credentials.source === 'legacy' ? _('Legacy UCI value') : _('Not set')),
+							credentials.source === 'file' ? _('Root-only file') : _('Not set')),
 						E('div', { 'id': 'oxidns-cred-path', 'class': 'cbi-value-description' }, credentials.auth_file || '')
 					])),
 					row(_('Username'), E('div', {
@@ -600,12 +600,12 @@ return baseclass.extend({
 						'click': function(ev) { ev.preventDefault(); return revealCredentials(); }
 					}, _('View credentials')),
 					E('button', {
-						'id': 'oxidns-cred-clear',
+						'id': 'oxidns-cred-rotate',
 						'type': 'button',
 						'class': 'btn cbi-button cbi-button-negative',
 						'disabled': credentials.configured ? null : 'disabled',
-						'click': function(ev) { ev.preventDefault(); return clearCredentials(); }
-					}, _('Remove credentials'))
+						'click': function(ev) { ev.preventDefault(); return rotateCredentials(); }
+					}, _('Rotate credentials'))
 				]),
 				E('div', {
 					'id': 'oxidns-credentials-status',

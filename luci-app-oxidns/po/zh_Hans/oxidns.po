@@ -10,8 +10,26 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+msgid "%s of %s planned"
+msgstr "%s / %s（计划）"
+
+msgid "%s of %s queries"
+msgstr "%s / %s 个查询"
+
 msgid "- running"
 msgstr "· 运行中"
+
+msgid "Cache entries refilled before expiry"
+msgstr "到期前回填的缓存条目"
+
+msgid "DNS replies (answered)"
+msgstr "DNS 应答数（answered）"
+
+msgid "Last warm pass time"
+msgstr "上次预热时间"
+
+msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
+msgstr "预热完成：应答 %s/%s 个查询（协议 %s；仅统计 DNS 应答，不保证缓存已回填）。"
 
 msgid "domains - sampled"
 msgstr "个域名 · 采样"
@@ -45,9 +63,6 @@ msgstr "/ 共"
 
 msgid "Abroad total = abroad cache + abroad request"
 msgstr "国外 total = 国外缓存 + 国外请求"
-
-msgid "CN total = CN cache + CN request (geosite hit + learned)"
-msgstr "国内 total = 国内缓存 + 国内请求（geosite 命中 + 动态学习）"
 
 msgid "Done"
 msgstr "完成"
@@ -91,9 +106,6 @@ msgstr "· 安全"
 msgid "· of total"
 msgstr "· 占总量"
 
-msgid "· sample"
-msgstr "· 采样"
-
 msgid "Copied to clipboard."
 msgstr "已复制到剪贴板。"
 
@@ -126,9 +138,6 @@ msgstr "%d 行"
 
 msgid "%d of %d lines"
 msgstr "%d / %d 行"
-
-msgid "%s of %s queries, %s refreshed before expiry, at %s"
-msgstr "%s / %s 次查询，%s 次到期前刷新，时间 %s"
 
 msgid "%s pipeline mismatches"
 msgstr "%s 次管线响应错配"
@@ -163,9 +172,6 @@ msgstr "15 分钟"
 msgid "24 hours"
 msgstr "24 小时"
 
-msgid "24h sample"
-msgstr "近24h采样"
-
 msgid "5353"
 msgstr "5353"
 
@@ -193,9 +199,6 @@ msgstr "当前已配置 Token。输入新值可替换现有 Token。"
 msgid "API authentication failed"
 msgstr "API 鉴权失败"
 
-msgid "API credentials"
-msgstr "API 凭据"
-
 msgid "Abroad"
 msgstr "国外"
 
@@ -210,9 +213,6 @@ msgstr "国外请求"
 
 msgid "Abroad total"
 msgstr "国外 total"
-
-msgid "Acceptance rate has no strict counterpart: consensus does not record which one was selected"
-msgstr "采纳率无严格对应：consensus 不记录\"谁被选中\""
 
 msgid "Actions"
 msgstr "操作"
@@ -261,9 +261,6 @@ msgstr "全部类型"
 
 msgid "Allow manually uploaded cores"
 msgstr "允许手动上传内核"
-
-msgid "Also on another tab"
-msgstr "其他页已展示"
 
 msgid "Always false"
 msgstr "恒假"
@@ -325,9 +322,6 @@ msgstr "平均延迟"
 msgid "Avg response"
 msgstr "平均响应"
 
-msgid "Basic Auth credentials are kept in a root-only file and injected into OxiDNS at runtime. They are never written to UCI."
-msgstr "Basic Auth 凭据保存在仅 root 可读的文件中，并在运行时注入 OxiDNS，不会写入 UCI。"
-
 msgid "Binary path"
 msgstr "二进制路径"
 
@@ -336,12 +330,6 @@ msgstr "拦截"
 
 msgid "Block (normal traffic)"
 msgstr "拦截（正常业务）"
-
-msgid "Blocked domains"
-msgstr "拦截域名"
-
-msgid "Blocks are normal traffic and are not highlighted; this area only alerts on non-zero upstream error/timeout and query errors."
-msgstr "拦截属于正常业务，不高亮；此区仅上游 error/timeout 与查询错误非零时提示。"
 
 msgid "Bootstrap (optional)"
 msgstr "Bootstrap（可选）"
@@ -598,9 +586,6 @@ msgstr "无法刷新日志，请点击“刷新”重试。"
 msgid "Count"
 msgstr "次数"
 
-msgid "Credential file removed."
-msgstr "凭据文件已删除。"
-
 msgid "Credentials are configured"
 msgstr "凭据已配置"
 
@@ -645,9 +630,6 @@ msgstr "DNS 解析器错误 / 刷新"
 
 msgid "DNS resolver refresh latency"
 msgstr "DNS 解析器刷新延迟"
-
-msgid "Deduplicated over 24h"
-msgstr "近 24h 去重"
 
 msgid "Deep observations"
 msgstr "深入观测"
@@ -868,9 +850,6 @@ msgstr "读取插件配置失败"
 msgid "Failed to remove the OxiDNS core."
 msgstr "删除 OxiDNS 内核失败。"
 
-msgid "Failed to remove the credential file."
-msgstr "删除凭据文件失败。"
-
 msgid "Failed to save prewarm settings"
 msgstr "保存预热设置失败"
 
@@ -897,9 +876,6 @@ msgstr "失败率"
 
 msgid "Fallback"
 msgstr "回退"
-
-msgid "Filter ads / security blocks in the domain list"
-msgstr "在域名列表筛选广告 / 安全拦截"
 
 msgid "Filter changes are still loading; please wait before deleting"
 msgstr "筛选条件仍在加载中，请等待加载完成后再删除"
@@ -939,9 +915,6 @@ msgstr "转发器"
 
 msgid "Forwarding and upstream"
 msgstr "转发与上游"
-
-msgid "Four instances combined"
-msgstr "四实例合计"
 
 msgid "Generate credentials"
 msgstr "生成凭据"
@@ -1042,9 +1015,6 @@ msgstr "上次冷域名检查"
 msgid "Last cycle"
 msgstr "上一轮"
 
-msgid "Last warm pass"
-msgstr "上次预热"
-
 msgid "Latency"
 msgstr "耗时"
 
@@ -1056,9 +1026,6 @@ msgstr "懒刷新 started / success"
 
 msgid "Leave empty to probe every upstream in config.yaml."
 msgstr "留空则探测 config.yaml 中的全部上游。"
-
-msgid "Legacy UCI value"
-msgstr "旧版 UCI 值"
 
 msgid "Listening (UDP + TCP)"
 msgstr "监听中（UDP + TCP）"
@@ -1378,9 +1345,6 @@ msgstr "预热"
 msgid "Prewarm completed."
 msgstr "预热完成。"
 
-msgid "Prewarm completed: answered %s/%s queries via %s."
-msgstr "预热完成：应答 %s/%s 个查询（协议 %s）。"
-
 msgid "Prewarm failed"
 msgstr "预热失败"
 
@@ -1495,9 +1459,6 @@ msgstr "从 config.yaml 读取转发上游并逐个直接查询。"
 msgid "Ready"
 msgstr "就绪"
 
-msgid "Real-time"
-msgstr "实时"
-
 msgid "Recommendation"
 msgstr "建议"
 
@@ -1540,17 +1501,11 @@ msgstr "删除内核"
 msgid "Remove OxiDNS Core"
 msgstr "删除 OxiDNS 内核"
 
-msgid "Remove credentials"
-msgstr "删除凭据"
-
 msgid "Remove from \""
 msgstr "从「"
 
 msgid "Remove the OxiDNS core binary and Web UI files."
 msgstr "删除 OxiDNS 内核二进制和 Web UI 文件。"
-
-msgid "Remove the credential file? OxiDNS will fail closed until new credentials are set."
-msgstr "删除凭据文件？在设置新凭据前 OxiDNS 将拒绝启动。"
 
 msgid "Removed"
 msgstr "已移除"
@@ -1713,9 +1668,6 @@ msgstr "搜索指标原始名或中文标签"
 
 msgid "Security block"
 msgstr "安全拦截"
-
-msgid "See domains"
-msgstr "详见域名"
 
 msgid "Select a loopback or LAN address of this device."
 msgstr "请选择本机的回环地址或局域网地址。"
@@ -2582,3 +2534,60 @@ msgstr "国外缓存（合计）"
 
 msgid "Prewarm pool: long stale window, rebuilt daily"
 msgstr "预热专区：长陈旧窗口，每日全量重建"
+
+msgid "Cache hit rate"
+msgstr ""
+
+msgid "Failed to rotate the WebUI credentials."
+msgstr "轮换 WebUI 凭据失败。"
+
+msgid "Generate a new username and password for the built-in WebUI? The current pair stops working immediately."
+msgstr "为内置 WebUI 生成新的用户名和密码？当前凭据将立即失效。"
+
+msgid "Rotate credentials"
+msgstr "轮换凭据"
+
+msgid "These Basic Auth credentials protect the built-in OxiDNS WebUI and its management API. They are kept in a root-only file, never in UCI. The LuCI login password is managed by OpenWrt."
+msgstr "这些 Basic Auth 凭据用于保护 OxiDNS 内置 WebUI 及其管理 API。它们保存在仅 root 可读的文件中，不写入 UCI。LuCI 登录密码由 OpenWrt 管理。"
+
+msgid "WebUI credentials"
+msgstr "WebUI 凭据"
+
+msgid "WebUI credentials rotated."
+msgstr "WebUI 凭据已轮换。"
+
+msgid "Blocked queries"
+msgstr "拦截次数"
+
+msgid "Blocked queries, not unique domains"
+msgstr "按查询次数统计，非去重域名"
+
+msgid "CN total = CN cache + CN request (geosite hit + learned + Apple CN)"
+msgstr "国内总量 = 国内缓存 + 国内请求（geosite 命中 + 动态学习 + Apple 国内）"
+
+msgid "Deduplicated in selected range (up to 100)"
+msgstr "所选时间范围去重（最多 100）"
+
+msgid "Sample"
+msgstr "采样"
+
+msgid "Success rate = success / query per upstream (cumulative since core start)"
+msgstr "成功率 = 各上游 success / query（自核心启动以来累计）"
+
+msgid "View on overview"
+msgstr "在概览中查看"
+
+msgid "View records"
+msgstr "查看记录"
+
+msgid "Counters are cumulative since core start (in-flight is a live gauge); blocks are normal traffic and are not highlighted."
+msgstr "计数器为内核启动以来累计值（在途请求为实时值）；拦截属正常业务，不高亮告警。"
+
+msgid "Cumulative blocks (not in window share)"
+msgstr "累计拦截（不计入窗口占比）"
+
+msgid "Press Enter in any field to run."
+msgstr "在任意输入框按回车即可开始探测。"
+
+msgid "Press Ctrl+F in the editor to search the entire YAML file; Ctrl+H for find and replace."
+msgstr "在编辑器内按 Ctrl+F 全文查找 YAML；按 Ctrl+H 查找并替换。"

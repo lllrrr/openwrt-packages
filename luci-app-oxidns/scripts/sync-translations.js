@@ -85,8 +85,18 @@ function parsePo(text) {
 	const header = blocks.length ? blocks.shift() : null;
 	for (const block of blocks) {
 		const literal = /^msgid "((?:\\.|[^\\])*)"$/.exec(block.lines[0]);
-		if (literal)
-			block.msgid = literal[1];
+		if (literal) {
+			// PO stores a C-style escaped literal while collectRequired() returns
+			// decoded JS strings. Decode with the same JSON.parse rule check.sh
+			// uses, or any msgid containing \" or \\ would look stale and be dropped.
+			try {
+				block.msgid = JSON.parse(`"${literal[1]}"`);
+			}
+			catch (e) {
+				// Leave unparseable entries untouched (fail-safe: keep, never drop).
+				block.msgid = null;
+			}
+		}
 	}
 	return { header, entries: blocks };
 }
@@ -119,4 +129,7 @@ function main() {
 		console.log('nothing to do');
 }
 
-main();
+module.exports = { parsePo, collectRequired, stripStale };
+
+if (require.main === module)
+	main();

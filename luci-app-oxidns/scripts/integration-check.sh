@@ -119,6 +119,14 @@ assert_unsafe_upload_rejected() {
 # credential loader. Point them at the repository copy so fixtures exercise
 # the same code path as a device instead of losing load_api_credentials.
 export OXIDNS_AUTH_LIB="$PWD/root/usr/libexec/oxidns-auth"
+# C8 split rpcd into a loader plus domain libraries under oxidns-lib/. The
+# loader defaults to the installed path (/usr/libexec/rpcd/oxidns-lib), which
+# does not exist in a source checkout, so every rpcd call here returned
+# rpcd_lib_missing and set -e aborted the suite at the first `rpcd list`
+# assertion -- after printing a misleading "checks passed" line from
+# service-check.sh. Point the loader at the repository copy as
+# service-check.sh and check.sh already do.
+export OXIDNS_RPCD_LIB_DIR="$PWD/root/usr/libexec/rpcd/oxidns-lib"
 
 # Absolute-path validation resolves candidates with readlink -f and then matches
 # allowlists written in Linux terms (/etc, /var, /tmp). On macOS all three are
@@ -235,7 +243,7 @@ mkdir -p "$LOCK_TEST_DIR/luci-oxidns/core-operation.lock"
 printf '%s\n' "$$" > "$LOCK_TEST_DIR/luci-oxidns/core-operation.lock/pid"
 TMPDIR="$LOCK_TEST_DIR" root/usr/libexec/rpcd/luci.oxidns call core_reinstall | json_ok "v.ok === false && v.code === 'core_operation_busy'"
 rm -rf "$LOCK_TEST_DIR"
-node -e "const all=JSON.parse(require('fs').readFileSync('root/usr/share/rpcd/acl.d/luci-app-oxidns.json','utf8')); const acl=all['luci-app-oxidns']; const read=acl.read.ubus['luci.oxidns']; const write=acl.write.ubus['luci.oxidns']; const diag=all['luci-app-oxidns-diagnostics'].read.ubus['luci.oxidns']; if (!read.includes('config_validate') || write.includes('config_validate')) process.exit(1); for (const m of ['core_update_check','upstream_probe','core_probe','plugin_api_get']) { if (read.includes(m) || write.includes(m) || !diag.includes(m)) process.exit(1); } for (const m of ['status','config_read','settings_read','logs_recent','credentials_status']) { if (!read.includes(m)) process.exit(1); } for (const m of ['config_save','credentials_set','credentials_clear','prewarm_run']) { if (!write.includes(m)) process.exit(1); }"
+node -e "const all=JSON.parse(require('fs').readFileSync('root/usr/share/rpcd/acl.d/luci-app-oxidns.json','utf8')); const acl=all['luci-app-oxidns']; const read=acl.read.ubus['luci.oxidns']; const write=acl.write.ubus['luci.oxidns']; const diag=all['luci-app-oxidns-diagnostics'].read.ubus['luci.oxidns']; if (!read.includes('config_validate') || write.includes('config_validate')) process.exit(1); for (const m of ['core_update_check','upstream_probe','core_probe','plugin_api_get']) { if (read.includes(m) || write.includes(m) || !diag.includes(m)) process.exit(1); } for (const m of ['status','config_read','settings_read','logs_recent','credentials_status']) { if (!read.includes(m)) process.exit(1); } for (const m of ['config_save','credentials_set','credentials_rotate','prewarm_run']) { if (!write.includes(m)) process.exit(1); }"
 JSON_ESCAPED="$(printf '%s\n' 'listen: "127.0.0.1:9199"' | awk 'BEGIN { ORS = "" } { if (NR > 1) printf "\\n"; for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); if (c == "\\") printf "\\\\"; else if (c == "\"") printf "\\\""; else if (c == "\t") printf "\\t"; else if (c == "\r") printf "\\r"; else printf "%s", c; } }')"
 test "$JSON_ESCAPED" = 'listen: \"127.0.0.1:9199\"'
 PROGRESS_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-progress-test.XXXXXX")"
