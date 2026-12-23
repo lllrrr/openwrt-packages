@@ -1,0 +1,44 @@
+{
+	"admin/vpn/fastwg": {
+		"title": "FastWG",
+		"order": 35,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-fastwg" ]
+		}
+	},
+	"admin/vpn/fastwg/status": {
+		"title": "Overview & Status",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "fastwg/status"
+		}
+	},
+	"admin/vpn/fastwg/server": {
+		"title": "Server & Peers",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "fastwg/server"
+		}
+	},
+	"admin/vpn/fastwg/client": {
+		"title": "Client Import",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "fastwg/client"
+		}
+	},
+	"admin/vpn/fastwg/logs": {
+		"title": "Logs",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "fastwg/logs"
+		}
+	}
+}

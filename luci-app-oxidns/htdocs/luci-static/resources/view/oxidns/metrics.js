@@ -1281,7 +1281,8 @@ function buildTieredCacheCards(metrics, cacheTags, sizeById, tiers) {
 		], pct(hitRate), _('Hit rate'), { size: 112, stroke: 18 });
 		var cardClass = t.role === 'warm' ? 'ox-cache-card ox-warm-card' : 'ox-cache-card';
 		return chartPanel(name + " " + _('cache'), E('div', { 'class': cardClass }, [ donut, tbl ]),
-			t.role === 'warm' ? _('Prewarm pool: long stale window, rebuilt daily')
+			t.role === 'warm'
+				? _('Foreign prewarm pool (cache_warm); counted inside the Abroad tier, long stale window, rebuilt daily')
 				: _('Hit rate = (fresh+stale) / lookup, per instance'));
 	});
 	if (!cards.length) return null;

@@ -1,0 +1,938 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "FastWG"
+msgstr ""
+
+msgid "Server & Peers"
+msgstr ""
+
+msgid "Client Import"
+msgstr ""
+
+msgid "FastWG — WireGuard Server & Peers"
+msgstr ""
+
+msgid "Automates WireGuard key generation, LAN firewall zone binding, WAN UDP inbound rule, route_allowed_ips, and SNAT rules for hub-and-spoke + mobile/PC access."
+msgstr ""
+
+msgid "Warning: wireguard-tools (wg) is not detected on this router. Please install kmod-wireguard and wireguard-tools first."
+msgstr ""
+
+msgid "Server Configuration"
+msgstr ""
+
+msgid "Not Initialized"
+msgstr ""
+
+msgid "Interface Name"
+msgstr ""
+
+msgid "Automatically assigned to the lan firewall zone"
+msgstr ""
+
+msgid "UDP Listen Port"
+msgstr ""
+
+msgid "WAN inbound UDP rule is synced automatically"
+msgstr ""
+
+msgid "Tunnel Subnet (CIDR)"
+msgstr ""
+
+msgid "Notice: %s is not a private RFC1918 subnet (prefer 10.x.x.x, 172.16-31.x.x, or 192.168.x.x)."
+msgstr ""
+
+msgid "DDNS / Public Endpoint"
+msgstr ""
+
+msgid "DDNS domain or public IP"
+msgstr ""
+
+msgid "Local LAN Subnet(s)"
+msgstr ""
+
+msgid "Included in exported client AllowedIPs"
+msgstr ""
+
+msgid "MTU"
+msgstr ""
+
+msgid "Auto-manage SNAT for phone/PC access to remote LANs"
+msgstr ""
+
+msgid "Server Public Key: "
+msgstr ""
+
+msgid "Save & Sync Firewall"
+msgstr ""
+
+msgid "Initialize Server"
+msgstr ""
+
+msgid "Failed to initialize server"
+msgstr ""
+
+msgid "Server saved and firewall rules updated automatically"
+msgstr ""
+
+msgid "Remove Server"
+msgstr ""
+
+msgid "Reset Server Configuration?"
+msgstr ""
+
+msgid "This will remove the FastWG server interface, all managed peers, the WAN UDP rule, SNAT rules, and the lan zone binding."
+msgstr ""
+
+msgid "Server configuration removed"
+msgstr ""
+
+msgid "Failed to remove configuration"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Create & Export"
+msgstr ""
+
+msgid "Peers (%d)"
+msgstr ""
+
+msgid "Add Peer"
+msgstr ""
+
+msgid "Edit Peer"
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "Type"
+msgstr ""
+
+msgid "Tunnel IP"
+msgstr ""
+
+msgid "Remote LAN / Mode"
+msgstr ""
+
+msgid "Actions"
+msgstr ""
+
+msgid "No peers yet. Click \"Add Peer\" to create a remote router or phone/PC profile."
+msgstr ""
+
+msgid "Router"
+msgstr ""
+
+msgid "Phone / PC"
+msgstr ""
+
+msgid "Remote OpenWrt Router (Site-to-Site)"
+msgstr ""
+
+msgid "Phone / PC (WireGuard App)"
+msgstr ""
+
+msgid "Not set (paste return code)"
+msgstr ""
+
+msgid "Full Tunnel"
+msgstr ""
+
+msgid "Split Tunnel"
+msgstr ""
+
+msgid "Server LAN Only"
+msgstr ""
+
+msgid "Split tunnel — Server + all remote router LANs (Recommended)"
+msgstr ""
+
+msgid "Split tunnel — Server LAN only (avoid local subnet conflict)"
+msgstr ""
+
+msgid "Full tunnel — All traffic (0.0.0.0/0)"
+msgstr ""
+
+msgid "Export"
+msgstr ""
+
+msgid "Regen Key"
+msgstr ""
+
+msgid "New keypair generated"
+msgstr ""
+
+msgid "Failed to regenerate key"
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Delete peer \"%s\"?"
+msgstr ""
+
+msgid "Peer deleted"
+msgstr ""
+
+msgid "Delete failed"
+msgstr ""
+
+msgid "Peer Name"
+msgstr ""
+
+msgid "e.g. Parents-Router or iPhone"
+msgstr ""
+
+msgid "Peer Type"
+msgstr ""
+
+msgid "Tunnel IPv4"
+msgstr ""
+
+msgid "Auto-assign next free IP"
+msgstr ""
+
+msgid "Remote Router LAN Subnet(s)"
+msgstr ""
+
+msgid "e.g. 192.168.2.0/24 (optional, can fill via return code)"
+msgstr ""
+
+msgid "Comma-separated CIDRs. Leave blank if unknown — after importing on the remote router, paste its return code on this page."
+msgstr ""
+
+msgid "Client Routing Mode"
+msgstr ""
+
+msgid "Persistent Keepalive (seconds)"
+msgstr ""
+
+msgid "Peer name is required"
+msgstr ""
+
+msgid "Operation failed"
+msgstr ""
+
+msgid "Peer updated"
+msgstr ""
+
+msgid "Peer created"
+msgstr ""
+
+msgid "Export failed"
+msgstr ""
+
+msgid "Export Peer: %s"
+msgstr ""
+
+msgid "Mobile / Desktop QR Code"
+msgstr ""
+
+msgid "Scan with WireGuard app"
+msgstr ""
+
+msgid "QR code unavailable: %s"
+msgstr ""
+
+msgid "OpenWrt One-Click Pairing Code (Recommended for routers)"
+msgstr ""
+
+msgid "OpenWrt Pairing Code (Optional)"
+msgstr ""
+
+msgid "Copy Pairing Code"
+msgstr ""
+
+msgid "Standard WireGuard Config (.conf)"
+msgstr ""
+
+msgid "Copy .conf"
+msgstr ""
+
+msgid "Download .conf"
+msgstr ""
+
+msgid "Show QR Code"
+msgstr ""
+
+msgid "After importing on the client, you may optionally clear the client private key from this server for extra security (the tunnel keeps working)."
+msgstr ""
+
+msgid "Clear Private Key After Import"
+msgstr ""
+
+msgid "Client private key cleared from server"
+msgstr ""
+
+msgid "Failed to clear key"
+msgstr ""
+
+msgid "Apply Remote Router Return Code"
+msgstr ""
+
+msgid "Paste fastwg-ret1:... return code from a remote router to auto-fill its LAN subnet"
+msgstr ""
+
+msgid "Apply Return Code"
+msgstr ""
+
+msgid "Updated LAN subnet for %s: %s"
+msgstr ""
+
+msgid "Failed to apply return code"
+msgstr ""
+
+msgid "FastWG — Client One-Click Import"
+msgstr ""
+
+msgid "Paste a fastwg1: pairing code or upload/paste a standard WireGuard .conf file. The interface, peer, route_allowed_ips, keepalive, and lan firewall zone binding are all configured automatically."
+msgstr ""
+
+msgid "Note: This router already has an active FastWG Server configuration (%s). Importing a client config is normally done on the remote (spoke) router."
+msgstr ""
+
+msgid "Import Successful — Return Code for Server"
+msgstr ""
+
+msgid "Ready"
+msgstr ""
+
+msgid "If the main router did not know this router's LAN subnet yet, copy this short return code and paste it into \"Apply Remote Router Return Code\" on the main router."
+msgstr ""
+
+msgid "Copy Return Code"
+msgstr ""
+
+msgid "Import Pairing Code or .conf File"
+msgstr ""
+
+msgid "Local WireGuard Interface Name"
+msgstr ""
+
+msgid "Will be added automatically to the lan firewall zone"
+msgstr ""
+
+msgid "Detected Local LAN Subnet(s)"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "Included in the generated return code after import"
+msgstr ""
+
+msgid "Paste fastwg1:... pairing code OR WireGuard .conf text here"
+msgstr ""
+
+msgid "Valid Config"
+msgstr ""
+
+msgid "Unnamed Peer"
+msgstr ""
+
+msgid "Endpoint: %s:%d"
+msgstr ""
+
+msgid "Tunnel IP: %s | MTU: %d | Keepalive: %ds"
+msgstr ""
+
+msgid "AllowedIPs: %s"
+msgstr ""
+
+msgid "Load .conf File"
+msgstr ""
+
+msgid "Import & Apply Automatically"
+msgstr ""
+
+msgid "Import failed"
+msgstr ""
+
+msgid "Imported successfully and added to lan firewall zone"
+msgstr ""
+
+msgid "Current Client Configuration"
+msgstr ""
+
+msgid "Interface"
+msgstr ""
+
+msgid "Server Endpoint"
+msgstr ""
+
+msgid "Client Tunnel IP"
+msgstr ""
+
+msgid "AllowedIPs"
+msgstr ""
+
+msgid "Show Return Code"
+msgstr ""
+
+msgid "Return Code for Main Router"
+msgstr ""
+
+msgid "Paste this code into \"Apply Remote Router Return Code\" on the main router."
+msgstr ""
+
+msgid "Remove the FastWG client interface and lan zone binding?"
+msgstr ""
+
+msgid "Client configuration removed"
+msgstr ""
+
+msgid "Remove failed"
+msgstr ""
+
+msgid "Remove Client"
+msgstr ""
+
+msgid "WireGuard Interface (%s)"
+msgstr ""
+
+msgid "Configured"
+msgstr ""
+
+msgid "Missing"
+msgstr ""
+
+msgid "Bound to lan Firewall Zone"
+msgstr ""
+
+msgid "OK"
+msgstr ""
+
+msgid "WAN Inbound UDP Rule"
+msgstr ""
+
+msgid "Port Mismatch"
+msgstr ""
+
+msgid "SNAT Rule (Tunnel → Spoke LAN)"
+msgstr ""
+
+msgid "Tunnel Runtime State"
+msgstr ""
+
+msgid "Up"
+msgstr ""
+
+msgid "Down"
+msgstr ""
+
+msgid "Detected Issues:"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Firewall rules repaired"
+msgstr ""
+
+msgid "Repair failed"
+msgstr ""
+
+msgid "Peer"
+msgstr ""
+
+msgid "Endpoint"
+msgstr ""
+
+msgid "Allowed IPs"
+msgstr ""
+
+msgid "Transfer (Rx / Tx)"
+msgstr ""
+
+msgid "Never"
+msgstr ""
+
+msgid "%ds ago"
+msgstr ""
+
+msgid "%dm %ds ago"
+msgstr ""
+
+msgid "%dh %dm ago"
+msgstr ""
+
+msgid "%dd ago"
+msgstr ""
+
+msgid "Copied to clipboard"
+msgstr ""
+
+msgid "Copy failed, please select and copy manually"
+msgstr ""
+
+msgid "Invalid or corrupted pairing code"
+msgstr ""
+
+msgid "Invalid return code (expected fastwg-ret1:...)"
+msgstr ""
+
+msgid "Could not parse WireGuard config: missing PrivateKey, PublicKey, or Endpoint"
+msgstr ""
+
+msgid "Invalid Endpoint format"
+msgstr ""
+
+msgid "Invalid Endpoint format (expected host:port)"
+msgstr ""
+
+msgid "No IPv4 Address found in [Interface]"
+msgstr ""
+
+msgid "No IPv4 AllowedIPs found in [Peer]"
+msgstr ""
+
+msgid "Please paste a fastwg1: pairing code or WireGuard .conf content"
+msgstr ""
+
+msgid "%d active"
+msgstr ""
+
+msgid "%d blocked · %d offline"
+msgstr ""
+
+msgid "0 active"
+msgstr ""
+
+msgid "Allow"
+msgstr ""
+
+msgid "Allow %d"
+msgstr ""
+
+msgid "Allow access for %s"
+msgstr ""
+
+msgid "Allowed peer \"%s\" (routes & SNAT restored)"
+msgstr ""
+
+msgid "Auto Refresh Paused"
+msgstr ""
+
+msgid "Auto Refresh: 5s"
+msgstr ""
+
+msgid "Auto refresh paused"
+msgstr ""
+
+msgid "Best for a router with a public IP or DDNS. Opens the UDP port and exports one-click profiles for remote routers and phones."
+msgstr ""
+
+msgid "Blocked"
+msgstr ""
+
+msgid "Blocked peer \"%s\" (session dropped, keys preserved)"
+msgstr ""
+
+msgid "Click \"Repair Firewall\""
+msgstr ""
+
+msgid "Confirm Stop"
+msgstr ""
+
+msgid "Confirm Stop FastWG Service?"
+msgstr ""
+
+msgid "Connected"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Disabled (Stopped)"
+msgstr ""
+
+msgid "Firewall & System Details"
+msgstr ""
+
+msgid "Firewall Health"
+msgstr ""
+
+msgid "Interface: "
+msgstr ""
+
+msgid "Issue"
+msgstr ""
+
+msgid "Keepalive"
+msgstr ""
+
+msgid "Keepalive: %ds"
+msgstr ""
+
+msgid "Listen: "
+msgstr ""
+
+msgid "MTU: "
+msgstr ""
+
+msgid "Main Router (Server)"
+msgstr ""
+
+msgid "Main Router · Server"
+msgstr ""
+
+msgid "Manage Peers"
+msgstr ""
+
+msgid "No WireGuard tunnel is configured yet. Choose this router's role to automate keys, lan firewall zone binding, and port rules."
+msgstr ""
+
+msgid "No active SNAT rules (add/enable a remote router peer with LAN subnets to generate automatically)."
+msgstr ""
+
+msgid "No peers yet. Go to \"Server & Peers\" to add a remote router or phone/PC profile."
+msgstr ""
+
+msgid "Not set"
+msgstr ""
+
+msgid "Note: If you are currently accessing this router through the WireGuard tunnel, stopping the service will disconnect your session immediately."
+msgstr ""
+
+msgid "One-Click Import"
+msgstr ""
+
+msgid "Online"
+msgstr ""
+
+msgid "Peers"
+msgstr ""
+
+msgid "Overview & Status"
+msgstr ""
+
+msgid "Paste a fastwg1: pairing code or upload a .conf file to configure the tunnel and bind it to the lan zone automatically."
+msgstr ""
+
+msgid "Peer Connections & Access Control"
+msgstr ""
+
+msgid "PubKey: "
+msgstr ""
+
+msgid "Public Endpoint / Port"
+msgstr ""
+
+msgid "Recommended"
+msgstr ""
+
+msgid "Remote Router (Client)"
+msgstr ""
+
+msgid "Remote Router · Client"
+msgstr ""
+
+msgid "Repair Firewall"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Server Connection"
+msgstr ""
+
+msgid "Server Connection Status"
+msgstr ""
+
+msgid "Server: "
+msgstr ""
+
+msgid "Service Stopped"
+msgstr ""
+
+msgid "Service is stopped"
+msgstr ""
+
+msgid "Service stopped"
+msgstr ""
+
+msgid "Show auto-managed routes & SNAT rule details"
+msgstr ""
+
+msgid "Start Service"
+msgstr ""
+
+msgid "Status / Handshake"
+msgstr ""
+
+msgid "Stop Service"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Stopped (Config Preserved)"
+msgstr ""
+
+msgid "Stopped (Down)"
+msgstr ""
+
+msgid "Synced every 5 seconds"
+msgstr ""
+
+msgid "This will run ifdown %s and set disabled=1 (stays stopped after reboot). For server mode, Allow-FastWG-%s will also be disabled. All keys, settings, and peers are preserved."
+msgstr ""
+
+msgid "Toggling a peer takes effect immediately without dropping others"
+msgstr ""
+
+msgid "Total Transfer (Rx / Tx)"
+msgstr ""
+
+msgid "Tunnel IP: "
+msgstr ""
+
+msgid "Tunnel: "
+msgstr ""
+
+msgid "UDP %d · Closed while stopped"
+msgstr ""
+
+msgid "UDP %d · Rule issue"
+msgstr ""
+
+msgid "UDP %d · WAN allowed"
+msgstr ""
+
+msgid "FastWG service started and firewall rule enabled"
+msgstr ""
+
+msgid "FastWG service stopped (configuration preserved)"
+msgstr ""
+
+msgid "FastWG — Overview & Status"
+msgstr ""
+
+msgid "Waiting"
+msgstr ""
+
+msgid "Welcome to FastWG"
+msgstr ""
+
+msgid "lan zone · rules · tunnel"
+msgstr ""
+
+msgid "Check SSH / firewall warnings"
+msgstr ""
+
+msgid "DirectInterface (%s)"
+msgstr ""
+
+msgid "Dropbear switched to Interface='lan' and restarted"
+msgstr ""
+
+msgid "Fix SSH Binding"
+msgstr ""
+
+msgid "OpenWrt 25.12 Dropbear is bound directly to br-lan (DirectInterface='lan', port %s), which rejects SSH connections arriving over WireGuard or 127.0.0.1. Switch to Interface='lan' to keep WAN closed while allowing WireGuard SSH."
+msgstr ""
+
+msgid "SSH over WireGuard (Dropbear)"
+msgstr ""
+
+msgid "1420 recommended (try 1380 for PPPoE issues)"
+msgstr ""
+
+msgid "Auto SNAT & routes"
+msgstr ""
+
+msgid "Auto WAN UDP rule"
+msgstr ""
+
+msgid "Auto-bind lan zone"
+msgstr ""
+
+msgid "Auto-manage SNAT rules"
+msgstr ""
+
+msgid "Automatically generates keys, binds lan zone, and creates WAN inbound UDP rule"
+msgstr ""
+
+msgid "Choose this router's role to automate WireGuard keys, lan firewall zone binding, and port rules."
+msgstr ""
+
+msgid "Configure Server"
+msgstr ""
+
+msgid "Default RFC1918 private subnet to avoid public IP conflicts"
+msgstr ""
+
+msgid "Dropbear SSH check"
+msgstr ""
+
+msgid "Firewall zone: "
+msgstr ""
+
+msgid "Import Configuration"
+msgstr ""
+
+msgid "%d lines"
+msgstr ""
+
+msgid "%s (auto-trimmed)"
+msgstr ""
+
+msgid "1000 lines (~140 KB)"
+msgstr ""
+
+msgid "300 lines (~40 KB)"
+msgstr ""
+
+msgid "500 lines (~70 KB, default)"
+msgstr ""
+
+msgid "Checks handshake every 60s"
+msgstr ""
+
+msgid "Clear Log"
+msgstr ""
+
+msgid "Clear FastWG standalone log (/tmp/fastwg.log)? System log is not affected."
+msgstr ""
+
+msgid "Copy"
+msgstr ""
+
+msgid "Current Log File"
+msgstr ""
+
+msgid "Download .log"
+msgstr ""
+
+msgid "Dropbear DirectInterface Warning:"
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Entries / Max Lines"
+msgstr ""
+
+msgid "Errors / Warnings"
+msgstr ""
+
+msgid "Fixed RAM path to protect router Flash"
+msgstr ""
+
+msgid "Interface is not in the lan firewall zone"
+msgstr ""
+
+msgid "Log Details"
+msgstr ""
+
+msgid "Log Storage & Monitor Settings"
+msgstr ""
+
+msgid "Log Storage Location"
+msgstr ""
+
+msgid "Log settings saved"
+msgstr ""
+
+msgid "Logs"
+msgstr ""
+
+msgid "Max Retained Lines (Auto Rotation)"
+msgstr ""
+
+msgid "Monitor Peer Status"
+msgstr ""
+
+msgid "Operations & errors only"
+msgstr ""
+
+msgid "Pause Refresh"
+msgstr ""
+
+msgid "Peer Link Monitor"
+msgstr ""
+
+msgid "Pure POSIX sh rotation — no extra logrotate package required; protects Flash lifespan."
+msgstr ""
+
+msgid "RAM Only · Fixed Path"
+msgstr ""
+
+msgid "Stored in RAM, cleared on reboot"
+msgstr ""
+
+msgid "RAM only — /tmp/fastwg.log (cleared on reboot)"
+msgstr ""
+
+msgid "Read-only system interface log"
+msgstr ""
+
+msgid "Record peer connect/disconnect"
+msgstr ""
+
+msgid "Resume Refresh"
+msgstr ""
+
+msgid "SNAT rule for tunnel-to-spoke-LAN access is missing"
+msgstr ""
+
+msgid "Save Log Settings"
+msgstr ""
+
+msgid "Source: "
+msgstr ""
+
+msgid "Standalone RAM log file records operations, errors, and peer link changes without wearing Flash; switch to view OpenWrt interface logs (logread) anytime."
+msgstr ""
+
+msgid "System Interface Log (logread)"
+msgstr ""
+
+msgid "WAN inbound UDP rule is disabled while service is running"
+msgstr ""
+
+msgid "WAN inbound UDP rule is missing"
+msgstr ""
+
+msgid "WAN inbound UDP rule port does not match server port"
+msgstr ""
+
+msgid "FastWG Log (fastwg.log)"
+msgstr ""
+
+msgid "FastWG events & state changes only"
+msgstr ""
+
+msgid "FastWG log cleared"
+msgstr ""
+
+msgid "FastWG standalone log only"
+msgstr ""
+
+msgid "FastWG — Runtime & Connection Logs"
+msgstr ""
+
+msgid "WireGuard interface is not currently up"
+msgstr ""
+
+msgid "%d entries (newest first)"
+msgstr ""
+
+msgid "No log entries yet"
+msgstr ""
+
+msgid "WireGuard network interface is missing"
+msgstr ""

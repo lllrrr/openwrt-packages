@@ -141,6 +141,8 @@ let RECORDER_TOP_FAIL = false;
 // mock returns {ok:true} and the frontend must fall back to local parsing.
 let SUMMARY_FIXTURE = null;
 
+let WARM_HEALTH_OVERRIDE = null;
+
 function ubusReply(obj, method, params) {
 	switch (`${obj}.${method}`) {
 	case 'session.access': return { access: true };
@@ -253,8 +255,8 @@ function ubusReply(obj, method, params) {
 		protocol: 'auto', server: '127.0.0.1', port: '5335', interval: '300',
 		listener_port: '5335', listener_server: '127.0.0.1', lazy_cache_ttl: '900',
 		content: 'github.com\n' };
-	case 'luci.oxidns.warm_keeper_status': return { ok: true, enabled: true, running: true,
-		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1, health_passes: 2,
+	case 'luci.oxidns.warm_keeper_status': return WARM_HEALTH_OVERRIDE || { ok: true, enabled: true, running: true,
+		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1, health_passes: 2, health_booting: 0,
 		active: 3, promoted: 2, heat_candidates: 5, last_warm_ok: 8, last_warm_total: 9,
 		last_preflush: 1, last_preflush_planned: 2, last_run: 1760000000,
 		last_stage: 'warm', last_reason: '',
@@ -262,6 +264,13 @@ function ubusReply(obj, method, params) {
 		last_expiry_state: 'COMPLETE',
 		promoted_domains: [ 'chatgpt.com', 'cloudflare.com' ],
 		top_heat: [ { name: 'chatgpt.com', heat: 6.1 } ] };
+	case 'luci.oxidns.prewarm_coverage': return { ok: true,
+		total: 5, covered: 3, stale_only: 1, missing: 1, partial: false,
+		by_instance: { cache_abroad: 0, cache_cn: 1, cache_other: 1, cache_warm: 2 },
+		domains: [
+			{ name: 'github.com', instances: 'cache_warm', types: 'A', entries: 1, stale_only: false },
+			{ name: 'npmjs.com', instances: 'cache_warm', types: 'A', entries: 1, stale_only: true }
+		] };
 	default: return { ok: true };
 	}
 }
@@ -451,13 +460,23 @@ check('prewarm: dynamic pool status rendered', /Dynamic warm keeper status/.test
 check('prewarm: switch and process state rendered', /Enabled \/ Running/.test(pwText), pwText);
 check('prewarm: health sub-checks rendered as pass/fail chips',
 	/local \u2713[\s\S]*TCP \u2713[\s\S]*UDP \u2713/.test(pwText), pwText);
-check('prewarm: healthy reason explains two consecutive rounds',
-	/consecutive rounds; current status is healthy/.test(pwText), pwText);
+check('prewarm: healthy reason explains boot-ready state',
+	/All three checks passed; warm pool published and first warm pass started/.test(pwText), pwText);
 check('prewarm: last cycle completed normally', /Completed normally/.test(pwText), pwText);
 check('prewarm: last cold-domain check rendered', /2026-12-17 \/ 2/.test(pwText), pwText);
 check('prewarm: promoted domains shown in status', /chatgpt\.com/.test(pwText));
 const pwStatusCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'warm_keeper_status');
 check('prewarm: warm_keeper_status RPC issued once', pwStatusCalls.length === 1, String(pwStatusCalls.length));
+check('prewarm: load carries coverage', pwData && pwData.coverage && pwData.coverage.total === 5,
+	JSON.stringify(pwData && pwData.coverage));
+check('prewarm: coverage panel renders actual cache state',
+	/Prewarm coverage \(actual cache state\)/.test(pwText) &&
+	/Fresh in cache[\s\S]*3/.test(pwText) && /cache_warm[\s\S]*2/.test(pwText), pwText);
+check('prewarm: CN/local pruning action rendered',
+	/Check & remove CN\/local domains/.test(pwText) &&
+	/CN \/ local domains are excluded automatically/.test(pwText), pwText);
+const pwCovCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'prewarm_coverage');
+check('prewarm: prewarm_coverage RPC issued once', pwCovCalls.length === 1, String(pwCovCalls.length));
 // The old sessionStorage notice path was dead code (nothing ever wrote the
 // key) and was removed. In-place reload now passes flash_notice directly into
 // render via reloadView(); verify that path still surfaces the notice.
@@ -471,6 +490,86 @@ check('prewarm: flash notice rendered from load result',
 pwFlashNode.remove();
 // Remove only this panel; leave the settings panel DOM for the helpers below.
 pwNode.remove();
+
+// A single-flight busy heartbeat is a transient wait, not a completed cycle.
+{
+	WARM_HEALTH_OVERRIDE = { ok: true, enabled: true, running: true,
+		health: 'READY', health_local: 1, health_tcp: 1, health_udp: 1,
+		health_passes: 1, health_booting: 0, active: 0, promoted: 0,
+		heat_candidates: 0, last_warm_ok: 0, last_warm_total: 0,
+		last_preflush: 0, last_preflush_planned: 0, last_run: 1798023866,
+		last_stage: 'lock', last_reason: 'busy',
+		last_expiry_date: '', last_expiry_dropped: 0,
+		promoted_domains: [], top_heat: [] };
+	const busyNode = pwPanel.render(await pwPanel.load());
+	const busyText = busyNode.textContent;
+	check('prewarm: busy heartbeat reads as waiting, not completed',
+		/Waiting for another prewarm pass to finish/.test(busyText) &&
+		!/Completed normally/.test(busyText), busyText);
+	busyNode.remove();
+	WARM_HEALTH_OVERRIDE = null;
+}
+
+// Boot health polling: render with CHECKING, drive the poll callback until
+// READY, and assert polling stops permanently once all three probes pass.
+{
+	const bootStatus = { ok: true, enabled: true, running: true,
+		health: 'CHECKING', health_local: 1, health_tcp: 1, health_udp: 0,
+		health_passes: 0, health_booting: 1, active: 0, promoted: 0,
+		heat_candidates: 0, last_warm_ok: 0, last_warm_total: 0,
+		last_preflush: 0, last_preflush_planned: 0, last_run: 0,
+		last_stage: 'health', last_reason: 'gate_down',
+		last_expiry_date: '', last_expiry_dropped: 0,
+		promoted_domains: [], top_heat: [] };
+	WARM_HEALTH_OVERRIDE = bootStatus;
+	const realSetInterval = window.setInterval;
+	const realClearInterval = window.clearInterval;
+	const realSetTimeout = window.setTimeout;
+	let pollFn = null, pollId = 0, stopped = 0, deferred = [];
+	window.setInterval = (fn) => { pollFn = fn; return ++pollId; };
+	window.clearInterval = (id) => { if (id === pollId) { stopped++; pollFn = null; } };
+	window.setTimeout = (fn) => { deferred.push(fn); return 1; };
+	try {
+		const beforePoll = calls.length;
+		const bootData = await pwPanel.load();
+		const bootNode = pwPanel.render(bootData);
+		document.getElementById('view').appendChild(bootNode);
+		check('prewarm: checking state starts health polling',
+			!!pollFn && /Checking/.test(bootNode.textContent), bootNode.textContent);
+		await pollFn();
+		await sleep(20);
+		check('prewarm: polling continues while health is not ready',
+			!!pollFn && stopped === 0, `stopped=${stopped}`);
+		WARM_HEALTH_OVERRIDE = Object.assign({}, bootStatus, {
+			health: 'READY', health_udp: 1, health_passes: 1, health_booting: 0,
+			last_stage: 'warm', last_reason: ''
+		});
+		await pollFn();
+		await sleep(20);
+		check('prewarm: READY stops health polling', stopped === 1 && pollFn === null,
+			`stopped=${stopped} timer=${!!pollFn}`);
+		const panel = document.getElementById('oxidns-warm-status-panel');
+		check('prewarm: status panel updated in place to READY',
+			!!panel && /Ready/.test(panel.textContent) &&
+			/All three checks passed/.test(panel.textContent),
+			panel && panel.textContent);
+		const pollCalls = calls.slice(beforePoll).filter(c => c[1] === 'warm_keeper_status');
+		check('prewarm: warm_keeper_status polled exactly once per tick',
+			pollCalls.length === 3, String(pollCalls.length));
+		for (const fn of deferred) fn();
+		await sleep(20);
+		const covCalls = calls.slice(beforePoll).filter(c => c[1] === 'prewarm_coverage');
+		check('prewarm: coverage refreshed once after readiness',
+			covCalls.length === 2, String(covCalls.length));
+		bootNode.remove();
+	}
+	finally {
+		window.setInterval = realSetInterval;
+		window.clearInterval = realClearInterval;
+		window.setTimeout = realSetTimeout;
+		WARM_HEALTH_OVERRIDE = null;
+	}
+}
 
 // ------------------------------------------------------------ helpers
 function revealOf(input) {
@@ -701,6 +800,33 @@ check('metrics: curated KPI cards keep the task-first order',
 	coreLabels[0] === 'Query total' && coreLabels[1] === 'Cache hit' &&
 	coreLabels[3] === 'Total blocked' && coreLabels[4] === 'Failure rate',
 	JSON.stringify(coreLabels));
+// Overview cards used to mix several skins (9px/8px radii, drop shadows,
+// coloured left edge bars on KPI cards only, a surface-2 background on region
+// splits). All card-like elements must now resolve to one flat LuCI-native
+// surface: theme background, 1px border, 4px radius, no custom shadow.
+const CARD_SELS = [ '.metric-card', '.metric-panel', '.ox-statusbar',
+	'.ox-details', '.region-split', '.oxidns-link-box' ];
+const cardStyles = CARD_SELS.map(s => {
+	const el = mNode.querySelector(s);
+	return el ? window.getComputedStyle(el) : null;
+});
+const surfaceSig = s => [ s.borderTopWidth, s.borderTopStyle, s.borderRadius,
+	s.boxShadow, s.backgroundColor ].join('|');
+const cardSigs = cardStyles.filter(Boolean).map(surfaceSig);
+const detailsHead = mNode.querySelector('.ox-details-head');
+const detailsBody = mNode.querySelector('.ox-details-body');
+check('metrics: overview cards share one LuCI-native card surface',
+	cardStyles.every(Boolean) && cardSigs.every(v => v === cardSigs[0]) &&
+	/^1px\|solid\|4px\|none\|/.test(cardSigs[0]) &&
+	!!detailsHead && !!detailsBody &&
+	detailsHead.style.padding === '' && detailsBody.style.padding === '' &&
+	window.getComputedStyle(detailsHead).paddingTop === '14px' &&
+	window.getComputedStyle(detailsBody).paddingTop === '14px',
+	cardSigs.join(' ; '));
+const oxStyles = document.getElementById('oxidns-view-styles')?.textContent || '';
+check('metrics: card stylesheet drops custom shadows and coloured edge stripes',
+	!!oxStyles && !/\.metric-card:before/.test(oxStyles) &&
+	!/box-shadow:var\(--ox-shadow\)/.test(oxStyles));
 // Upstream and cache were merged into the Overview tab. No separate tabs.
 check('metrics: upstream/cache/health are not standalone tabs',
 	!Array.from(document.querySelectorAll('#view li[data-tab] a'))
@@ -1171,6 +1297,9 @@ const fourText = fourHost.textContent;
 check('prewarm: dedicated prewarm cache card renders with its own numbers',
 	/Prewarm cache/.test(fourText) && fourText.includes('400') && /97\.5%/.test(fourText),
 	fourText.slice(fourText.indexOf('Prewarm'), fourText.indexOf('Prewarm') + 220));
+check('prewarm: prewarm card states its Abroad-tier inclusion',
+	/counted inside the Abroad tier/.test(fourText),
+	fourText.slice(fourText.indexOf('Foreign prewarm pool'), fourText.indexOf('Foreign prewarm pool') + 180));
 check('prewarm: abroad numbers stay identical to the pre-split total (600+400=1000)',
 	fourText.includes('1,000') && /68\.0%|69\.0%/.test(fourText),
 	fourText.slice(fourText.indexOf('Abroad'), fourText.indexOf('Abroad') + 260));
@@ -1278,7 +1407,7 @@ if (aceEd) {
 	aceEd.renderer.scrollToRow(0);
 	const found = tailNeedle ? aceEd.find(tailNeedle, { wrap: true, skipCurrent: false }) : null;
 	check('config: Ace finds text outside the visible viewport',
-		!!found && found.row >= Math.floor(lines.length / 2),
+		!!found && found.start.row >= Math.floor(lines.length / 2),
 		`rows=${lines.length} needle=${JSON.stringify(tailNeedle)} found=${JSON.stringify(found)}`);
 	aceEd.clearSelection();
 	aceEd.moveCursorTo(0, 0);

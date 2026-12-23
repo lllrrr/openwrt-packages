@@ -1,0 +1,44 @@
+{
+	"admin/vpn/fastovpn": {
+		"title": "FastOVPN",
+		"order": 36,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-fastovpn" ]
+		}
+	},
+	"admin/vpn/fastovpn/status": {
+		"title": "Overview & Status",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "fastovpn/status"
+		}
+	},
+	"admin/vpn/fastovpn/server": {
+		"title": "Server & Peers",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "fastovpn/server"
+		}
+	},
+	"admin/vpn/fastovpn/client": {
+		"title": "Client Import",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "fastovpn/client"
+		}
+	},
+	"admin/vpn/fastovpn/logs": {
+		"title": "Logs",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "fastovpn/logs"
+		}
+	}
+}

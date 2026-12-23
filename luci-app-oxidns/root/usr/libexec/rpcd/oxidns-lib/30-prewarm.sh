@@ -210,7 +210,7 @@ emit_warm_keeper_status() {
 	WKSD_STATE_DIR="${OXIDNS_WK_STATE_DIR:-/var/lib/oxidns/warm-keeper}"
 	WKSD_HEALTH="$(cat "$WKSD_STATE_DIR/health.state" 2>/dev/null || printf 'DOWN')"
 	case "$WKSD_HEALTH" in
-		READY|DEGRADED|DOWN) ;;
+		READY|DEGRADED|DOWN|CHECKING) ;;
 		*) WKSD_HEALTH=DOWN ;;
 	esac
 	# UCI switch and procd instance state are shown separately: a process may be
@@ -235,14 +235,15 @@ emit_warm_keeper_status() {
 			WKSD_RUNNING=1; break
 		fi
 	done
-	# Health sub-checks are written by the keeper on every cycle.
-	WKSD_LOCAL=0; WKSD_TCP=0; WKSD_UDP=0; WKSD_PASSES=0
+	# Health sub-checks are written by the keeper on every probe/cycle.
+	WKSD_LOCAL=0; WKSD_TCP=0; WKSD_UDP=0; WKSD_PASSES=0; WKSD_BOOTING=0
 	if [ -r "$WKSD_STATE_DIR/health.detail" ]; then
 		WKSD_HD="$(cat "$WKSD_STATE_DIR/health.detail" 2>/dev/null)"
 		case "$WKSD_HD" in *local=1*) WKSD_LOCAL=1 ;; esac
 		case "$WKSD_HD" in *tcp=1*) WKSD_TCP=1 ;; esac
 		case "$WKSD_HD" in *udp=1*) WKSD_UDP=1 ;; esac
 		WKSD_PASSES="$(printf '%s' "$WKSD_HD" | sed -n 's/.*passes=\([0-9][0-9]*\).*/\1/p' | head -1)"
+		case "$WKSD_HD" in *boot=1*) WKSD_BOOTING=1 ;; esac
 	fi
 	case "$WKSD_PASSES" in ''|*[!0-9]*) WKSD_PASSES=0 ;; esac
 	# Last cold-expiry run: date<TAB>dropped<TAB>ok.
@@ -260,8 +261,14 @@ emit_warm_keeper_status() {
 	WKSD_ACTIVE=0; WKSD_PROMOTED=0; WKSD_HEAT=0
 	[ -f "$WKSD_STATE_DIR/active.txt" ] && \
 		WKSD_ACTIVE="$(wc -l < "$WKSD_STATE_DIR/active.txt" 2>/dev/null | awk '{print $1+0}')"
+	# Count the same validated domain lines that promoted_domains samples, so
+	# the numeric count can never disagree with the displayed domain list.
 	[ -f "$WKSD_STATE_DIR/promoted.txt" ] && \
-		WKSD_PROMOTED="$(wc -l < "$WKSD_STATE_DIR/promoted.txt" 2>/dev/null | awk '{print $1+0}')"
+		WKSD_PROMOTED="$(awk '
+			{ sub(/\r$/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+			  if ($0 == "" || substr($0,1,1) == "#") next
+			  if ($0 ~ /^[A-Za-z0-9._-]+$/) n++ }
+			END { print n+0 }' "$WKSD_STATE_DIR/promoted.txt")"
 	[ -f "$WKSD_STATE_DIR/heat.tsv" ] && \
 		WKSD_HEAT="$(wc -l < "$WKSD_STATE_DIR/heat.tsv" 2>/dev/null | awk '{print $1+0}')"
 
@@ -314,8 +321,8 @@ emit_warm_keeper_status() {
 	printf '"enabled":%s,"running":%s' "$WKSD_ENABLED" "$WKSD_RUNNING"
 	printf ',"health":'
 	json_string "$WKSD_HEALTH"
-	printf ',"health_local":%s,"health_tcp":%s,"health_udp":%s,"health_passes":%s' \
-		"$WKSD_LOCAL" "$WKSD_TCP" "$WKSD_UDP" "$WKSD_PASSES"
+	printf ',"health_local":%s,"health_tcp":%s,"health_udp":%s,"health_passes":%s,"health_booting":%s' \
+		"$WKSD_LOCAL" "$WKSD_TCP" "$WKSD_UDP" "$WKSD_PASSES" "$WKSD_BOOTING"
 	printf ',"active":%s,"promoted":%s,"heat_candidates":%s' \
 		"${WKSD_ACTIVE:-0}" "${WKSD_PROMOTED:-0}" "${WKSD_HEAT:-0}"
 	printf ',"last_warm_ok":%s,"last_warm_total":%s,"last_preflush":%s,"last_preflush_planned":%s,"last_run":%s' \
@@ -488,6 +495,26 @@ emit_prewarm_save() {
 		json_error "prewarm_write_failed" "cannot write prewarm list"
 		return 1
 	fi
+	# Prune CN / local_domains entries that seq_resolve routes ahead of
+	# prewarm_pool: they resolve instantaneously and need no warming. Uses only
+	# existing recorder verdicts (no dig), so saving stays fast; a core API
+	# failure keeps the submitted list intact instead of blocking the save.
+	SAVE_PRUNED=0
+	SAVE_PRUNED_JSON=''
+	if command -v curl >/dev/null 2>&1; then
+		SAVE_KEPT="$(mktemp "$PREWARM_DIR/.prewarm.kept.XXXXXX" 2>/dev/null || true)"
+		SAVE_REM="$(mktemp "$PREWARM_DIR/.prewarm.rem.XXXXXX" 2>/dev/null || true)"
+		if [ -n "$SAVE_KEPT" ] && [ -n "$SAVE_REM" ]; then
+			SAVE_SUM="$(prewarm_scan_list "$TMP_FILE" "$SAVE_KEPT" "$SAVE_REM" 0)"
+			set -- $SAVE_SUM
+			SAVE_PRUNED="${2:-0}"
+			if [ "$SAVE_PRUNED" -gt 0 ]; then
+				SAVE_PRUNED_JSON="$(awk '{ printf "%s\"%s\"", (n++ ? "," : ""), $0; if (n>=100) exit }' "$SAVE_REM")"
+				mv -f "$SAVE_KEPT" "$TMP_FILE" 2>/dev/null || true
+			fi
+			rm -f "$SAVE_KEPT" "$SAVE_REM"
+		fi
+	fi
 	LINE_COUNT="$(wc -l < "$TMP_FILE" 2>/dev/null | awk '{ print $1 + 0 }')"
 	if [ "$LINE_COUNT" -gt "$PREWARM_MAX_LINES" ]; then
 		rm -f "$TMP_FILE"
@@ -547,7 +574,351 @@ emit_prewarm_save() {
 	json_string "$PORT_VALUE"
 	printf ',"interval":'
 	json_string "$INTERVAL_VALUE"
+	printf ',"pruned":%s,"pruned_domains":[%s]}\n' "$SAVE_PRUNED" "$SAVE_PRUNED_JSON"
+}
+
+# Verdict from one recorder record detail's steps[].tag list. Mirrors every
+# tag seq_resolve can emit so the prewarm list can be pruned to foreign-only
+# domains: CN / local / blocked / internal resolve instantaneously and need no
+# warming; cache_warm is a slice of the Abroad tier.
+#   0 = remove: CN, local_domains, blocked or internal hop
+#   1 = keep: explicit abroad verdict
+#   2 = unknown: no authoritative verdict yet
+prewarm_verdict_from_detail() {
+	dv="$1"
+	[ -n "$dv" ] || return 2
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_blocked"\|"tag"[[:space:]]*:[[:space:]]*"log_security"\|"tag"[[:space:]]*:[[:space:]]*"log_no_wanted"\|"tag"[[:space:]]*:[[:space:]]*"log_internal"\|"tag"[[:space:]]*:[[:space:]]*"log_local"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_internal"'; then
+		return 0
+	fi
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_cn_geo_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cn_learned_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cn_apple_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn_all"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn_learned"\|"tag"[[:space:]]*:[[:space:]]*"log_outbound2cn"'; then
+		return 0
+	fi
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_abroad_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_abroad"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_abroad_req"'; then
+		return 1
+	fi
+	return 2
+}
+
+# Look up the newest recorder verdict for a domain. $2=1 issues ONE dig to the
+# configured listener first when no verdict exists, so a newly added domain is
+# classified through the exact same seq_resolve path it will be warmed through.
+# Returns 0 = remove (CN/local), 1 = keep (abroad/unknown), 2 = core API error.
+prewarm_classify_domain() {
+	name="$1"
+	probe="${2:-0}"
+	PC_FQDN="$name."
+	if [ "$probe" = "1" ] && command -v dig >/dev/null 2>&1; then
+		dig +time=2 +tries=1 @"$PREWARM_SERVER" -p "$PREWARM_PORT" A "$name" >/dev/null 2>&1 || true
+	fi
+	PC_REC=""
+	PC_ID=""
+	# Redirect stdout: metrics_core_get writes a JSON error there on failure,
+	# which would corrupt the caller's command substitution (PS_SUMMARY).
+	if metrics_core_get '/api/plugins/recorder_main/records' "limit=1&qname_exact=$PC_FQDN" >/dev/null 2>&1; then
+		PC_REC="$METRICS_BODY_FILE"
+		PC_ID="$(awk '{ if (match($0, /"id"[[:space:]]*:[[:space:]]*[0-9]+/)) {
+			s = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); print s; exit } }' "$PC_REC")"
+	else
+		PC_REC=""
+	fi
+	metrics_body_cleanup
+	if [ -z "$PC_ID" ]; then
+		# A recorder API failure is different from "no record yet": fail closed
+		# on the classification (don't silently delete user domains).
+		[ -z "$PC_REC" ] && return 2
+		return 1
+	fi
+	if ! metrics_core_get "/api/plugins/recorder_main/records/$PC_ID" >/dev/null 2>&1; then
+		metrics_body_cleanup
+		return 2
+	fi
+	PC_DETAIL="$(cat "$METRICS_BODY_FILE" 2>/dev/null || true)"
+	metrics_body_cleanup
+	prewarm_verdict_from_detail "$PC_DETAIL"
+	PC_RC=$?
+	# An unknown verdict after a classification dig can still mean the recorder
+	# had not persisted the record yet; never delete on an ambiguous verdict.
+	[ "$PC_RC" -eq 2 ] && return 1
+	return "$PC_RC"
+}
+
+# Scan a prewarm list line by line, preserving comments and order.
+# Writes $2 = surviving list content, $3 = removed domain names (one per line).
+# Prints "total removed unknown api_errors" to stdout.
+prewarm_scan_list() {
+	src="$1"
+	kept_file="$2"
+	removed_file="$3"
+	probe="${4:-0}"
+	: > "$kept_file"
+	: > "$removed_file"
+	PS_TOTAL=0; PS_REMOVED=0; PS_UNKNOWN=0; PS_ERRORS=0
+	PS_SEEN_FILE="$(mktemp "$TMP_ROOT/oxidns-ps-seen.XXXXXX" 2>/dev/null || true)"
+	[ -n "$PS_SEEN_FILE" ] || { printf '0 0 0 1\n'; return 0; }
+	: > "$PS_SEEN_FILE"
+	while IFS= read -r PS_LINE || [ -n "$PS_LINE" ]; do
+		PS_RAW="$PS_LINE"
+		sub=$(printf '%s' "$PS_RAW" | sed 's/\r$//')
+		PS_TRIM="$(printf '%s' "$sub" | awk '{ gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print }')"
+		if [ -z "$PS_TRIM" ] || [ "$(printf '%s' "$PS_TRIM" | cut -c1)" = "#" ] || \
+		   ! printf '%s' "$PS_TRIM" | grep -q '^[A-Za-z0-9._-]\+$' || \
+		   case "$PS_TRIM" in -*|.*|*..*) true ;; *) false ;; esac; then
+			printf '%s\n' "$PS_RAW" >> "$kept_file"
+			continue
+		fi
+		PS_NAME="$(printf '%s' "$PS_TRIM" | tr 'A-Z' 'a-z' | sed 's/\.$//')"
+		[ -n "$PS_NAME" ] || continue
+		if grep -qxF "$PS_NAME" "$PS_SEEN_FILE"; then
+			continue
+		fi
+		printf '%s\n' "$PS_NAME" >> "$PS_SEEN_FILE"
+		PS_TOTAL=$((PS_TOTAL + 1))
+		prewarm_classify_domain "$PS_NAME" "$probe"
+		PS_RC=$?
+		case "$PS_RC" in
+			0)
+				PS_REMOVED=$((PS_REMOVED + 1))
+				printf '%s\n' "$PS_NAME" >> "$removed_file"
+				;;
+			2)
+				PS_UNKNOWN=$((PS_UNKNOWN + 1))
+				PS_ERRORS=$((PS_ERRORS + 1))
+				printf '%s\n' "$PS_RAW" >> "$kept_file"
+				;;
+			1)
+				PS_UNKNOWN=$((PS_UNKNOWN + 1))
+				printf '%s\n' "$PS_RAW" >> "$kept_file"
+				;;
+		esac
+	done < "$src"
+	rm -f "$PS_SEEN_FILE"
+	printf '%s %s %s %s\n' "$PS_TOTAL" "$PS_REMOVED" "$PS_UNKNOWN" "$PS_ERRORS"
+}
+
+# Read-only audit: report CN / local_domains entries in the prewarm list that
+# seq_resolve would route ahead of prewarm_pool (and therefore never warm into
+# cache_warm). probe=1 issues one dig per unknown name to classify new entries.
+emit_prewarm_audit() {
+	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
+	load_settings
+	load_prewarm_settings
+	PS_SRC="$(prewarm_content_path)"
+	if [ -z "$PS_SRC" ]; then
+		printf '{"ok":true,"total":0,"removed":0,"kept":0,"unknown":0,"api_errors":0,"removed_domains":[]}\n'
+		return 0
+	fi
+	PS_KEPT="$(mktemp "$TMP_ROOT/oxidns-ps-kept.XXXXXX" 2>/dev/null || true)"
+	PS_REM="$(mktemp "$TMP_ROOT/oxidns-ps-rem.XXXXXX" 2>/dev/null || true)"
+	[ -n "$PS_KEPT" ] && [ -n "$PS_REM" ] || {
+		rm -f "$PS_KEPT" "$PS_REM"; json_error "temp_unavailable" "cannot create temporary files"; return 1;
+	}
+	PS_SUMMARY="$(prewarm_scan_list "$PS_SRC" "$PS_KEPT" "$PS_REM" 1)"
+	set -- $PS_SUMMARY
+	PS_TOTAL="${1:-0}"; PS_REMOVED="${2:-0}"; PS_UNKNOWN="${3:-0}"; PS_ERRORS="${4:-0}"
+	PS_JSON=''
+	if [ -s "$PS_REM" ]; then
+		PS_JSON="$(awk '{ printf "%s\"%s\"", (n++ ? "," : ""), $0; if (n>=100) exit }' "$PS_REM")"
+	fi
+	rm -f "$PS_KEPT" "$PS_REM"
+	printf '{"ok":true,"total":%s,"removed":%s,"kept":%s,"unknown":%s,"api_errors":%s,"removed_domains":[%s]}\n' \
+		"$PS_TOTAL" "$PS_REMOVED" "$((PS_TOTAL - PS_REMOVED))" "$PS_UNKNOWN" "$PS_ERRORS" "$PS_JSON"
+}
+
+# Remove CN / local_domains entries from the fixed prewarm list and commit the
+# pruned list atomically (backup + rollback on write failure). UCI settings are
+# untouched; only prewarm.txt content changes.
+emit_prewarm_prune() {
+	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
+	load_settings
+	load_prewarm_settings
+	PS_SRC="$(prewarm_content_path)"
+	if [ -z "$PS_SRC" ]; then
+		printf '{"ok":true,"removed":0,"kept":0,"removed_domains":[],"content":""}\n'
+		return 0
+	fi
+	PS_KEPT="$(mktemp "$TMP_ROOT/oxidns-ps-kept.XXXXXX" 2>/dev/null || true)"
+	PS_REM="$(mktemp "$TMP_ROOT/oxidns-ps-rem.XXXXXX" 2>/dev/null || true)"
+	[ -n "$PS_KEPT" ] && [ -n "$PS_REM" ] || {
+		rm -f "$PS_KEPT" "$PS_REM"; json_error "temp_unavailable" "cannot create temporary files"; return 1;
+	}
+	PS_SUMMARY="$(prewarm_scan_list "$PS_SRC" "$PS_KEPT" "$PS_REM" 1)"
+	set -- $PS_SUMMARY
+	PS_TOTAL="${1:-0}"; PS_REMOVED="${2:-0}"
+	PS_JSON=''
+	if [ -s "$PS_REM" ]; then
+		PS_JSON="$(awk '{ printf "%s\"%s\"", (n++ ? "," : ""), $0; if (n>=100) exit }' "$PS_REM")"
+	fi
+	if [ "$PS_REMOVED" -gt 0 ]; then
+		# Write back to the active prewarm.txt; when it does not exist yet and
+		# the bundled default list was read instead, create prewarm.txt so the
+		# read-only /usr/share default is never modified.
+		PS_TARGET="$PREWARM_FILE"
+		if [ -f "$PS_SRC" ] && [ ! -L "$PS_SRC" ] && [ -w "$PS_SRC" ] && \
+		   [ "$PS_SRC" != "$PREWARM_DEFAULT_FILE" ]; then
+			PS_TARGET="$PS_SRC"
+		fi
+		mkdir -p "$(dirname "$PS_TARGET")" 2>/dev/null || true
+		PS_BACKUP=""
+		if [ -f "$PS_TARGET" ] && [ ! -L "$PS_TARGET" ]; then
+			PS_BACKUP="$(mktemp "$PREWARM_DIR/.prewarm.bak.XXXXXX" 2>/dev/null || true)"
+			if [ -n "$PS_BACKUP" ] && ! { cp "$PS_TARGET" "$PS_BACKUP" 2>/dev/null && \
+			   chmod 600 "$PS_BACKUP" 2>/dev/null; }; then
+				rm -f "$PS_KEPT" "$PS_REM" "$PS_BACKUP"
+				json_error "prewarm_save_failed" "cannot back up the current prewarm list"
+				return 1
+			fi
+		fi
+		if ! chmod 600 "$PS_KEPT" 2>/dev/null || ! mv -f "$PS_KEPT" "$PS_TARGET" 2>/dev/null; then
+			[ -n "$PS_BACKUP" ] && mv -f "$PS_BACKUP" "$PS_TARGET" 2>/dev/null
+			rm -f "$PS_KEPT" "$PS_REM"
+			json_error "prewarm_save_failed" "cannot write the pruned prewarm list"
+			return 1
+		fi
+		rm -f "$PS_BACKUP"
+	fi
+	PS_CONTENT="$(cat "${PS_TARGET:-$PS_SRC}" 2>/dev/null || true)"
+	rm -f "$PS_KEPT" "$PS_REM"
+	printf '{"ok":true,"total":%s,"removed":%s,"kept":%s,"removed_domains":[%s],"content":' \
+		"$PS_TOTAL" "$PS_REMOVED" "$((PS_TOTAL - PS_REMOVED))" "$PS_JSON"
+	json_string "$PS_CONTENT"
 	printf '}\n'
+}
+
+# Real coverage of the prewarm domain set across ALL cache instances. The
+# "Prewarm" metrics card only shows cache_warm (the foreign warm-pool slice);
+# this RPC intersects the fixed list + active warm pool with live cache entries
+# so the UI can report actual warming regardless of routing class. Bounded
+# pagination (25 pages x 200 entries per instance) keeps the RPC fail-closed
+# and fast; a failed instance sets partial=true rather than fabricating zero.
+emit_prewarm_coverage() {
+	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
+	load_settings
+	load_prewarm_settings
+	PC_DIR="$(mktemp -d "$TMP_ROOT/oxidns-pwcov.XXXXXX" 2>/dev/null || true)"
+	[ -n "$PC_DIR" ] || { json_error "temp_unavailable" "cannot create temporary directory"; return 1; }
+	PC_DOM="$PC_DIR/domains"
+	PC_HITS="$PC_DIR/hits"
+	: > "$PC_DOM"
+	: > "$PC_HITS"
+	PC_SRC="$(prewarm_content_path)"
+	PC_ACTIVE="${OXIDNS_WK_STATE_DIR:-/var/lib/oxidns/warm-keeper}/active.txt"
+	{
+		[ -n "$PC_SRC" ] && cat "$PC_SRC" 2>/dev/null || true
+		cat "$PC_ACTIVE" 2>/dev/null || true
+	} | awk '{
+		sub(/\r$/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+		if ($0 == "" || substr($0, 1, 1) == "#") next
+		if ($0 !~ /^[A-Za-z0-9._-]+$/) next
+		if (substr($0, 1, 1) == "-" || substr($0, 1, 1) == ".") next
+		if (index($0, "..") > 0) next
+		d = tolower($0); sub(/\.$/, "", d)
+		if (d != "") print d
+	}' | sort -u | head -n 1024 > "$PC_DOM"
+
+	PC_TAGS="$(awk '
+		{ sub(/(^|[ \t])#.*$/, "")
+		  if (match($0, /^[[:space:]]*-?[[:space:]]*tag:[[:space:]]*["\x27]?cache_[A-Za-z0-9_-]+/)) {
+		    s = substr($0, RSTART, RLENGTH)
+		    sub(/.*tag:[[:space:]]*/, "", s); gsub(/["\x27]/, "", s)
+		    print s
+		  }
+		}' "$CONFIG_PATH" 2>/dev/null | sort -u | tr '\n' ' ')"
+	[ -n "$PC_TAGS" ] || PC_TAGS='cache_abroad cache_cn cache_other cache_warm '
+	PC_PARTIAL=0
+	PC_API_OK=0
+	for PC_TAG in $PC_TAGS; do
+		PC_CURSOR=""; PC_PAGE=0
+		while [ "$PC_PAGE" -lt 25 ]; do
+			PC_PAGE=$((PC_PAGE + 1))
+			PC_Q="limit=200"
+			[ -n "$PC_CURSOR" ] && PC_Q="$PC_Q&cursor=$PC_CURSOR"
+			if ! metrics_core_get "/api/plugins/$PC_TAG/entries" "$PC_Q" >/dev/null 2>&1; then
+				metrics_body_cleanup
+				PC_PARTIAL=1
+				break
+			fi
+			PC_API_OK=1
+			awk -v ctag="$PC_TAG" -v domfile="$PC_DOM" '
+				function str(s, key,   pat, seg) {
+					pat = "\"" key "\"[[:space:]]*:[[:space:]]*\""
+					if (!match(s, pat)) return ""
+					seg = substr(s, RSTART + RLENGTH)
+					if (!match(seg, /^[^"]*/)) return ""
+					return substr(seg, RSTART, RLENGTH)
+				}
+				BEGIN { while ((getline d < domfile) > 0) want[tolower(d)] = 1; close(domfile) }
+				{
+					n = split($0, parts, /\{/)
+					for (i = 2; i <= n; i++) {
+						blk = parts[i]
+						dom = str(blk, "domain"); if (dom == "") continue
+						dom = tolower(dom); sub(/\.$/, "", dom)
+						if (!(dom in want)) continue
+						stale = (blk ~ /"stale"[[:space:]]*:[[:space:]]*true/) ? 1 : 0
+						rt = str(blk, "record_type")
+						print dom "\t" ctag "\t" stale "\t" rt
+					}
+				}' "$METRICS_BODY_FILE" >> "$PC_HITS"
+			PC_NEXT="$(sed -n 's/.*"next_cursor"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$METRICS_BODY_FILE" | head -1)"
+			PC_CNT="$(grep -o '"domain"[[:space:]]*:' "$METRICS_BODY_FILE" | wc -l | tr -d ' ')"
+			metrics_body_cleanup
+			[ -n "$PC_NEXT" ] && [ "${PC_CNT:-0}" -ge 200 ] || break
+			PC_CURSOR="$PC_NEXT"
+		done
+	done
+	if [ "$PC_API_OK" -eq 0 ]; then
+		rm -rf "$PC_DIR"
+		json_error "api_unavailable" "core API is unavailable for cache coverage"
+		return 1
+	fi
+
+	awk -v domfile="$PC_DOM" -v tags="$PC_TAGS" -v partial="$PC_PARTIAL" '
+		BEGIN {
+			while ((getline d < domfile) > 0) { if (!(d in seen)) { seen[d] = 1; order[++nd] = d } }
+			close(domfile)
+			nt = split(tags, tl, /[ \t]+/)
+			for (i = 1; i <= nt; i++) if (tl[i] != "") tlist[++ntags] = tl[i]
+		}
+		{
+			d = $1; t = $2; s = $3; rt = $4
+			if (!(d in seen)) next
+			ecnt[d]++
+			inst[d, t] = 1
+			if (s == 1) staled[d] = 1; else fresh[d] = 1
+			key = t "\t" d
+			if (!(key in tagdom)) { tagdom[key] = 1; tagdoms[t]++ }
+			if (rt != "" && !((d "\t" rt) in rtypes)) { rtypes[d "\t" rt] = 1; rtlist[d] = (rtlist[d] == "" ? rt : rtlist[d] "," rt) }
+		}
+		END {
+			cov = 0; so = 0; miss = 0
+			for (i = 1; i <= nd; i++) {
+				d = order[i]
+				if (fresh[d]) cov++
+				else if (staled[d]) so++
+				else miss++
+			}
+			printf "{\"ok\":true,\"total\":%d,\"covered\":%d,\"stale_only\":%d,\"missing\":%d,\"partial\":%s,\"by_instance\":{",
+				nd, cov, so, miss, (partial == "1" ? "true" : "false")
+			for (i = 1; i <= ntags; i++) {
+				t = tlist[i]
+				printf "%s\"%s\":%d", (i > 1 ? "," : ""), t, (tagdoms[t] + 0)
+			}
+			printf "},\"domains\":["
+			shown = 0
+			for (i = 1; i <= nd && shown < 20; i++) {
+				d = order[i]
+				insts = ""; types = ""
+				for (j = 1; j <= ntags; j++) {
+					t = tlist[j]
+					if ((d, t) in inst) insts = (insts == "" ? t : insts "," t)
+				}
+				types = (rtlist[d] == "" ? "" : rtlist[d])
+				printf "%s{\"name\":\"%s\",\"instances\":\"%s\",\"types\":\"%s\",\"entries\":%d,\"stale_only\":%s}", \
+					(shown++ ? "," : ""), d, insts, types, (ecnt[d] + 0), (fresh[d] ? "false" : "true")
+			}
+			printf "]}\n"
+		}' "$PC_HITS"
+	rm -rf "$PC_DIR"
 }
 
 emit_prewarm_run() {
@@ -559,6 +930,17 @@ emit_prewarm_run() {
 	# an empty reply or a generic failure. dig is the only DNS client used by
 	# the prewarmer; it comes from the hard bind-dig package dependency.
 	require_commands mktemp awk sort wc find logger dig || return 1
+	# Sync prewarm_pool with the core's own classification before warming.
+	# Without this, a manual Run now while the warm keeper is disabled (or
+	# before its first cycle) warms foreign domains into cache_abroad, which the
+	# Prewarm metrics card (cache_warm) does not count. Failure is non-fatal:
+	# warming still proceeds with the pool currently installed in the core.
+	WARM_KEEPER_BIN="${OXIDNS_WARM_KEEPER_BIN:-/usr/libexec/oxidns-warm-keeper}"
+	if [ -x "$WARM_KEEPER_BIN" ]; then
+		if ! WK_PUBLISH_OUT="$("$WARM_KEEPER_BIN" --publish 2>&1)"; then
+			logger -t luci-oxidns "prewarm_run: warm pool publish failed; continuing with current routing: $WK_PUBLISH_OUT" 2>/dev/null || true
+		fi
+	fi
 	if ! PREWARM_OUTPUT="$("$PREWARM_BIN" --once 2>&1)"; then
 		case "$PREWARM_OUTPUT" in
 			*dependency_missing*)

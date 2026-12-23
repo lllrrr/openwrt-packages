@@ -1,0 +1,9 @@
+#!/bin/sh
+
+chmod 0755 /etc/init.d/simplemesh /usr/bin/simplemesh-apply 2>/dev/null
+/etc/init.d/simplemesh enable
+/etc/init.d/simplemesh start >/dev/null 2>&1 || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+rm -rf /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
+
+exit 0

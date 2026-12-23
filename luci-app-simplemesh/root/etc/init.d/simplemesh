@@ -1,0 +1,29 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	if [ -n "$SIMPLEMESH_FORCE" ]; then
+		/usr/bin/simplemesh-apply --force
+	else
+		/usr/bin/simplemesh-apply
+	fi
+}
+
+reload_service() {
+	/usr/bin/simplemesh-apply
+}
+
+stop_service() {
+	/usr/bin/simplemesh-apply --clean
+}
+
+restart() {
+	SIMPLEMESH_FORCE=1 start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "simplemesh" "wireless"
+}

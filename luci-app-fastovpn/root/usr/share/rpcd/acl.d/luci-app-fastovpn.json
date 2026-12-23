@@ -1,0 +1,35 @@
+{
+	"luci-app-fastovpn": {
+		"description": "Grant access to FastOVPN OpenVPN pairing manager",
+		"read": {
+			"ubus": {
+				"fastovpn": [
+					"get_overview",
+					"export_peer",
+					"get_logs"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"fastovpn": [
+					"init_server",
+					"set_service_state",
+					"add_peer",
+					"update_peer",
+					"set_peer_enabled",
+					"delete_peer",
+					"wipe_peer_key",
+					"regen_peer_key",
+					"import_client",
+					"apply_return_code",
+					"repair_firewall",
+					"fix_dropbear_direct",
+					"remove_config",
+					"set_log_settings",
+					"clear_logs"
+				]
+			}
+		}
+	}
+}

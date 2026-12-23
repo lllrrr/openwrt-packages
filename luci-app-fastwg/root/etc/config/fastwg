@@ -1,0 +1,2 @@
+config fastwg 'global'
+	option version '1'

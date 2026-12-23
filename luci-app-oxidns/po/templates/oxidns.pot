@@ -881,9 +881,6 @@ msgstr ""
 msgid "Firmware pinned release"
 msgstr ""
 
-msgid "First round fully passed (%s of 2); waiting for the second round"
-msgstr ""
-
 msgid "Flush all cache entries?"
 msgstr ""
 
@@ -1115,9 +1112,6 @@ msgstr ""
 msgid "Negative cache"
 msgstr ""
 
-msgid "Neither external probe passed; waiting for TCP or UDP"
-msgstr ""
-
 msgid "Never"
 msgstr ""
 
@@ -1209,12 +1203,6 @@ msgid "Observation"
 msgstr ""
 
 msgid "Observe"
-msgstr ""
-
-msgid "One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately."
-msgstr ""
-
-msgid "One or more checks failed; two consecutive full rounds are required for healthy"
 msgstr ""
 
 msgid "One rule per line, e.g. example.com or full:foo.bar"
@@ -1961,16 +1949,10 @@ msgstr ""
 msgid "This plugin has no manually runnable jobs"
 msgstr ""
 
-msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy."
-msgstr ""
-
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr ""
 
 msgid "This record has no execution path"
-msgstr ""
-
-msgid "Three checks passed in two consecutive rounds; current status is healthy"
 msgstr ""
 
 msgid "Time"
@@ -2530,9 +2512,6 @@ msgstr ""
 msgid "Abroad caches (combined)"
 msgstr ""
 
-msgid "Prewarm pool: long stale window, rebuilt daily"
-msgstr ""
-
 msgid "Cache hit rate"
 msgstr ""
 
@@ -2588,4 +2567,97 @@ msgid "Press Enter in any field to run."
 msgstr ""
 
 msgid "Press Ctrl+F in the editor to search the entire YAML file; Ctrl+H for find and replace."
+msgstr ""
+
+msgid "Check & remove CN/local domains"
+msgstr ""
+
+msgid "Checking prewarm list against CN/local routing..."
+msgstr ""
+
+msgid "Counts domains from the fixed list and active warm pool across all cache instances, not only cache_warm. cache_warm is the foreign prewarm slice and is included in the Abroad cache totals."
+msgstr ""
+
+msgid "Failed to check the prewarm list"
+msgstr ""
+
+msgid "Failed to prune the prewarm list"
+msgstr ""
+
+msgid "Foreign prewarm pool (cache_warm); counted inside the Abroad tier, long stale window, rebuilt daily"
+msgstr ""
+
+msgid "Fresh in cache"
+msgstr ""
+
+msgid "Not cached"
+msgstr ""
+
+msgid "One domain per line. Blank lines and lines starting with # are ignored. CN / local domains are excluded automatically (they resolve instantly and need no warming), so this list stays foreign-only. Changes apply on the next pass; use Run now to apply immediately."
+msgstr ""
+
+msgid "Prewarm coverage (actual cache state)"
+msgstr ""
+
+msgid "Prewarm domains"
+msgstr ""
+
+msgid "Prewarm list is clean: no CN/local domains found."
+msgstr ""
+
+msgid "Removed %s CN/local domain(s) from the prewarm list: %s."
+msgstr ""
+
+msgid "Removed %s CN/local domain(s) that do not need prewarming: %s."
+msgstr ""
+
+msgid "Some cache instances could not be read; counts are partial."
+msgstr ""
+
+msgid "Stale only"
+msgstr ""
+
+msgid "The OxiDNS core API is unavailable; classification could not be verified."
+msgstr ""
+
+msgid "curl is not installed on this device."
+msgstr ""
+
+msgid "not cached"
+msgstr ""
+
+msgid "stale only"
+msgstr ""
+
+msgid "All three checks passed; warm pool published and first warm pass started"
+msgstr ""
+
+msgid "Checking"
+msgstr ""
+
+msgid "Health checks all passed; the first warm pass has started."
+msgstr ""
+
+msgid "Local resolver not answering yet; retrying every 5s, warming starts once all checks pass"
+msgstr ""
+
+msgid "Neither external probe passed; retrying until TCP or UDP answers"
+msgstr ""
+
+msgid "One or more checks failed; all three must pass to start warming"
+msgstr ""
+
+msgid "Some checks passed; retrying every 5s until all three pass, then the first warm pass starts automatically"
+msgstr ""
+
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP every 5s until all three pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
+msgstr ""
+
+msgid "Single-flight lock"
+msgstr ""
+
+msgid "Waiting for another prewarm pass"
+msgstr ""
+
+msgid "Waiting for another prewarm pass to finish"
 msgstr ""

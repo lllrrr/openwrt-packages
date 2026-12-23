@@ -210,6 +210,48 @@ wait_for_network() {
 	return 1
 }
 
+# Wait for the warm keeper's boot health gate before the very first fixed-list
+# pass. The keeper publishes prewarm_pool BEFORE writing health.state=READY,
+# so READY proves the pool is installed and this pass will land in cache_warm
+# rather than cache_abroad. Disabled (rc=2) when the keeper is off or absent,
+# and bounded by GATE_TIMEOUT so an unreachable probe never blocks prewarming.
+PREWARM_WAIT_POOL="${PREWARM_WAIT_POOL:-1}"
+WARM_KEEPER_BIN="${OXIDNS_WARM_KEEPER_BIN:-/usr/libexec/oxidns-warm-keeper}"
+WARM_KEEPER_STATE_DIR="${OXIDNS_WK_STATE_DIR:-/var/lib/oxidns/warm-keeper}"
+case "$PREWARM_WAIT_POOL" in 0|1) ;; *) PREWARM_WAIT_POOL=1 ;; esac
+
+keeper_process_running() {
+	for _kp in /proc/[0-9]*; do
+		[ -r "$_kp/cmdline" ] || continue
+		tr '\0' '\n' < "$_kp/cmdline" 2>/dev/null | \
+			awk -v want="$WARM_KEEPER_BIN" '$0 == want { f = 1 } END { exit !f }' && return 0
+	done
+	return 1
+}
+
+wait_for_warm_pool() {
+	[ "$PREWARM_WAIT_POOL" = "1" ] || return 2
+	[ -x "$WARM_KEEPER_BIN" ] || return 2
+	command -v uci >/dev/null 2>&1 || return 2
+	_wk_enabled="$(uci -q get oxidns.prewarm.warm_keeper 2>/dev/null || true)"
+	[ -n "$_wk_enabled" ] || _wk_enabled="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
+	[ "$_wk_enabled" = "1" ] || return 2
+	keeper_process_running || return 2
+	_wk_health_file="$WARM_KEEPER_STATE_DIR/health.state"
+	_wk_start="$(date +%s 2>/dev/null || printf '0')"
+	while :; do
+		if [ "$(cat "$_wk_health_file" 2>/dev/null || true)" = "READY" ]; then
+			log "warm pool gate passed; keeper health is READY"
+			return 0
+		fi
+		_wk_now="$(date +%s 2>/dev/null || printf '0')"
+		[ $(($_wk_now - _wk_start)) -ge "$GATE_TIMEOUT" ] && break
+		sleep "$GATE_POLL"
+	done
+	log "warm pool gate timed out after ${GATE_TIMEOUT}s; running with current routing"
+	return 1
+}
+
 # The OxiDNS core's own config decides which port actually answers. The old
 # hardcoded default (5333) did not match the config.yaml shipped in the image
 # (listen ":5335"), so every warm pass hit a closed port while still exiting 0.
@@ -594,6 +636,12 @@ while :; do
 				# behaviour exactly, run the first pass ungated.
 				;;
 		esac
+		# Keep the first fixed-list pass behind the keeper's boot health gate
+		# so prewarm_pool is published first. Gate failures are non-fatal:
+		# phase-1 still runs with whatever routing is active.
+		if [ "$GATE_RC" != "1" ]; then
+			wait_for_warm_pool || true
+		fi
 	fi
 
 	# --- original scheduling: DUE / NEXT_RUN logic untouched ---

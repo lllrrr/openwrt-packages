@@ -1,0 +1,19 @@
+{
+	"luci-app-simplemesh": {
+		"description": "Grant access to Simple Mesh Wi-Fi Roaming (802.11k/v/r) configuration and status",
+		"read": {
+			"uci": [ "simplemesh", "wireless" ],
+			"file": {
+				"/usr/bin/simplemesh-apply": [ "exec" ],
+				"/usr/bin/simplemesh-apply *": [ "exec" ]
+			}
+		},
+		"write": {
+			"uci": [ "simplemesh" ],
+			"file": {
+				"/usr/bin/simplemesh-apply": [ "exec" ],
+				"/usr/bin/simplemesh-apply *": [ "exec" ]
+			}
+		}
+	}
+}

@@ -1,0 +1,13 @@
+{
+	"admin/network/simplemesh": {
+		"title": "简单Mesh",
+		"order": 25,
+		"action": {
+			"type": "view",
+			"path": "simplemesh"
+		},
+		"depends": {
+			"acl": [ "luci-app-simplemesh" ]
+		}
+	}
+}

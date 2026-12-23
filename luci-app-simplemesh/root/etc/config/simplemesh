@@ -1,0 +1,7 @@
+config simplemesh 'global'
+	option enabled '0'
+	option ieee80211r '1'
+	option r_5g_only '0'
+	option ft_over_ds '0'
+	option ieee80211k '1'
+	option ieee80211v '1'

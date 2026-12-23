@@ -1,0 +1,960 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "FastOVPN"
+msgstr ""
+
+msgid "Overview & Status"
+msgstr ""
+
+msgid "Server & Peers"
+msgstr ""
+
+msgid "Client Import"
+msgstr ""
+
+msgid "Logs"
+msgstr ""
+
+msgid "Invalid or corrupted pairing code"
+msgstr ""
+
+msgid "Missing inline PEM blocks (<ca>, <cert>, <key>, or <tls-crypt>) in .ovpn file"
+msgstr ""
+
+msgid "Could not parse valid remote host/port from .ovpn config"
+msgstr ""
+
+msgid "Please paste an fastovpn1: pairing code or OpenVPN .ovpn profile"
+msgstr ""
+
+msgid "Pairing code does not contain an inline .ovpn profile"
+msgstr ""
+
+msgid "Offline"
+msgstr ""
+
+msgid "Up %ds"
+msgstr ""
+
+msgid "Up %dm %ds"
+msgstr ""
+
+msgid "Up %dh %dm"
+msgstr ""
+
+msgid "Up %dd"
+msgstr ""
+
+msgid "Copied to clipboard"
+msgstr ""
+
+msgid "Copy failed, please select and copy manually"
+msgstr ""
+
+msgid "Allow access for %s"
+msgstr ""
+
+msgid "Allowed peer \"%s\" (CCD & routes restored)"
+msgstr ""
+
+msgid "Blocked peer \"%s\" (session dropped, certificate preserved)"
+msgstr ""
+
+msgid "Operation failed"
+msgstr ""
+
+msgid "Blocked"
+msgstr ""
+
+msgid "Service Stopped"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Invalid return code (expected fastovpn-ret1:...)"
+msgstr ""
+
+msgid "FastOVPN — Client One-Click Import"
+msgstr ""
+
+msgid "Upload/paste a single-file .ovpn profile or an fastovpn1: pairing code. The TUN interface, sanitized client.conf, certificates, and lan firewall zone binding are all configured automatically."
+msgstr ""
+
+msgid "Note: This router already has an active FastOVPN Server configuration (%s). Importing a client config is normally done on the remote (spoke) router."
+msgstr ""
+
+msgid "Import Successful — Return Code for Server"
+msgstr ""
+
+msgid "If the main router did not know this router's LAN subnet yet, copy this short return code and paste it into \"Apply Remote Router Return Code\" on the main router."
+msgstr ""
+
+msgid "Ready"
+msgstr ""
+
+msgid "Copy Return Code"
+msgstr ""
+
+msgid "Paste fastovpn1:... pairing code OR single-file .ovpn content here"
+msgstr ""
+
+msgid "Valid .ovpn Profile"
+msgstr ""
+
+msgid "Unnamed Peer"
+msgstr ""
+
+msgid "Endpoint: %s %s:%d"
+msgstr ""
+
+msgid "Peer ID: %s | Tunnel IP: %s"
+msgstr ""
+
+msgid "from cert CN"
+msgstr ""
+
+msgid "assigned by server"
+msgstr ""
+
+msgid "Routes: %s"
+msgstr ""
+
+msgid "Full Tunnel (redirect-gateway def1)"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Import Pairing Code or .ovpn File"
+msgstr ""
+
+msgid "Local TUN Interface Name"
+msgstr ""
+
+msgid "Will be added automatically to the lan firewall zone"
+msgstr ""
+
+msgid "Detected Local LAN Subnet(s)"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "Included in the generated return code after import"
+msgstr ""
+
+msgid "Auto-bind lan zone"
+msgstr ""
+
+msgid "Load .ovpn File"
+msgstr ""
+
+msgid "Import failed"
+msgstr ""
+
+msgid "Imported successfully and added to lan firewall zone"
+msgstr ""
+
+msgid "Import & Apply Automatically"
+msgstr ""
+
+msgid "Current Client Configuration"
+msgstr ""
+
+msgid "Interface"
+msgstr ""
+
+msgid "Server Endpoint"
+msgstr ""
+
+msgid "Peer ID (CN)"
+msgstr ""
+
+msgid "Routes"
+msgstr ""
+
+msgid "Full Tunnel"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Stopped (Config Preserved)"
+msgstr ""
+
+msgid "Return Code for Main Router"
+msgstr ""
+
+msgid "Paste this code into \"Apply Remote Router Return Code\" on the main router."
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Show Return Code"
+msgstr ""
+
+msgid "Remove Client"
+msgstr ""
+
+msgid "Remove the FastOVPN client configuration, certificates, and lan zone binding?"
+msgstr ""
+
+msgid "Client configuration removed"
+msgstr ""
+
+msgid "Remove failed"
+msgstr ""
+
+msgid "FastOVPN — Runtime & Connection Logs"
+msgstr ""
+
+msgid "Standalone RAM log file records operations, errors, and peer link changes without wearing Flash; switch to view OpenWrt OpenVPN logs (logread) anytime."
+msgstr ""
+
+msgid "Auto Refresh: 5s"
+msgstr ""
+
+msgid "Auto Refresh Paused"
+msgstr ""
+
+msgid "Pause Refresh"
+msgstr ""
+
+msgid "Resume Refresh"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Current Log File"
+msgstr ""
+
+msgid "Stored in RAM, cleared on reboot"
+msgstr ""
+
+msgid "Entries / Max Lines"
+msgstr ""
+
+msgid "%s (auto-trimmed)"
+msgstr ""
+
+msgid "Errors / Warnings"
+msgstr ""
+
+msgid "FastOVPN standalone log only"
+msgstr ""
+
+msgid "Peer Link Monitor"
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Checks status every 30s"
+msgstr ""
+
+msgid "Operations & errors only"
+msgstr ""
+
+msgid "300 lines (~40 KB)"
+msgstr ""
+
+msgid "500 lines (~70 KB, default)"
+msgstr ""
+
+msgid "1000 lines (~140 KB)"
+msgstr ""
+
+msgid "%d lines"
+msgstr ""
+
+msgid "Record peer connect/disconnect"
+msgstr ""
+
+msgid "Log Storage & Monitor Settings"
+msgstr ""
+
+msgid "Log Storage Location"
+msgstr ""
+
+msgid "Fixed RAM path to protect router Flash"
+msgstr ""
+
+msgid "RAM only — /tmp/fastovpn.log (cleared on reboot)"
+msgstr ""
+
+msgid "Max Retained Lines (Auto Rotation)"
+msgstr ""
+
+msgid "Monitor Peer Status"
+msgstr ""
+
+msgid "Pure POSIX sh rotation — no extra logrotate package required; protects Flash lifespan."
+msgstr ""
+
+msgid "Log settings saved"
+msgstr ""
+
+msgid "Save Log Settings"
+msgstr ""
+
+msgid "RAM Only · Fixed Path"
+msgstr ""
+
+msgid "No log entries yet"
+msgstr ""
+
+msgid "Copy"
+msgstr ""
+
+msgid "Download .log"
+msgstr ""
+
+msgid "Clear Log"
+msgstr ""
+
+msgid "Clear FastOVPN standalone log (/tmp/fastovpn.log)? System log is not affected."
+msgstr ""
+
+msgid "FastOVPN log cleared"
+msgstr ""
+
+msgid "Log Details"
+msgstr ""
+
+msgid "%d entries (newest first)"
+msgstr ""
+
+msgid "Source: "
+msgstr ""
+
+msgid "FastOVPN events & state changes only"
+msgstr ""
+
+msgid "Read-only OpenVPN/system log"
+msgstr ""
+
+msgid "FastOVPN Log (fastovpn.log)"
+msgstr ""
+
+msgid "System Interface Log (logread)"
+msgstr ""
+
+msgid "Export failed"
+msgstr ""
+
+msgid "OpenWrt One-Click Pairing Code (Recommended for routers)"
+msgstr ""
+
+msgid "Copy Pairing Code"
+msgstr ""
+
+msgid "Single-File OpenVPN Profile (.ovpn) — Import into OpenVPN Connect"
+msgstr ""
+
+msgid "Standard Single-File OpenVPN Profile (.ovpn)"
+msgstr ""
+
+msgid "Copy .ovpn"
+msgstr ""
+
+msgid "Download .ovpn"
+msgstr ""
+
+msgid "After importing on the client, you may optionally clear the client private key from this server for extra security (the tunnel keeps working)."
+msgstr ""
+
+msgid "Client private key cleared from server"
+msgstr ""
+
+msgid "Failed to clear key"
+msgstr ""
+
+msgid "Clear Private Key After Import"
+msgstr ""
+
+msgid "Export Peer: %s"
+msgstr ""
+
+msgid "e.g. Office-Router or iPhone"
+msgstr ""
+
+msgid "Remote OpenWrt Router (Site-to-Site)"
+msgstr ""
+
+msgid "Phone / PC (OpenVPN Connect)"
+msgstr ""
+
+msgid "Auto-assign next free IP"
+msgstr ""
+
+msgid "e.g. 192.168.2.0/24 (optional, can fill via return code)"
+msgstr ""
+
+msgid "Split tunnel — Server + all remote router LANs (Recommended)"
+msgstr ""
+
+msgid "Split tunnel — Server LAN only (avoid local subnet conflict)"
+msgstr ""
+
+msgid "Full tunnel — All traffic (redirect-gateway def1)"
+msgstr ""
+
+msgid "Remote Router LAN Subnet(s)"
+msgstr ""
+
+msgid "Comma-separated CIDRs. Automatically written to both server.conf (route) and CCD (iroute). Leave blank if unknown and paste the return code later."
+msgstr ""
+
+msgid "Client Routing Mode"
+msgstr ""
+
+msgid "Edit Peer"
+msgstr ""
+
+msgid "Add Peer"
+msgstr ""
+
+msgid "Peer Name"
+msgstr ""
+
+msgid "Peer Type"
+msgstr ""
+
+msgid "Fixed Tunnel IPv4"
+msgstr ""
+
+msgid "Peer name is required"
+msgstr ""
+
+msgid "Peer updated"
+msgstr ""
+
+msgid "Peer created and certificate signed"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Create & Export"
+msgstr ""
+
+msgid "FastOVPN — OpenVPN Server & Peers"
+msgstr ""
+
+msgid "Automates ECDSA (prime256v1) PKI, tls-crypt, native CRL revocation, CCD routing, LAN firewall zone binding, WAN TCP/UDP rule, and SNAT."
+msgstr ""
+
+msgid "Warning: openvpn-openssl is not detected on this router. Please install openvpn-openssl first."
+msgstr ""
+
+msgid "Warning: openssl-util is not detected on this router. Please install openssl-util first."
+msgstr ""
+
+msgid "TCP (tcp-server) — Better firewall traversal"
+msgstr ""
+
+msgid "UDP — Lower latency & higher throughput"
+msgstr ""
+
+msgid "DDNS domain or public IP"
+msgstr ""
+
+msgid "Optional, e.g. 1.1.1.1, 8.8.8.8 (for full tunnel)"
+msgstr ""
+
+msgid "Auto-manage SNAT rules"
+msgstr ""
+
+msgid "Allow client-to-client traffic"
+msgstr ""
+
+msgid "Notice: %s is not a private RFC1918 subnet."
+msgstr ""
+
+msgid "Default 10.77.77.0/24 (avoids FastWG 10.66.66.0/24)"
+msgstr ""
+
+msgid "Server Configuration"
+msgstr ""
+
+msgid "TUN Interface Name"
+msgstr ""
+
+msgid "Automatically assigned to the lan firewall zone"
+msgstr ""
+
+msgid "Protocol"
+msgstr ""
+
+msgid "TCP 443 can traverse restrictive networks"
+msgstr ""
+
+msgid "Listen Port"
+msgstr ""
+
+msgid "Default 1194 (try 443 if blocked by ISP/firewall)"
+msgstr ""
+
+msgid "Tunnel Subnet (CIDR)"
+msgstr ""
+
+msgid "DDNS / Public Endpoint"
+msgstr ""
+
+msgid "Local LAN Subnet(s)"
+msgstr ""
+
+msgid "Included in exported .ovpn route directives"
+msgstr ""
+
+msgid "Keepalive Interval (s)"
+msgstr ""
+
+msgid "Ping interval (default 10s)"
+msgstr ""
+
+msgid "Keepalive Timeout (s)"
+msgstr ""
+
+msgid "Reconnect timeout (default 60s)"
+msgstr ""
+
+msgid "Full-Tunnel DNS (Optional)"
+msgstr ""
+
+msgid "Pushed only to full-tunnel mobile clients"
+msgstr ""
+
+msgid "Ensures phones/PCs reach remote router LANs without asymmetric routing"
+msgstr ""
+
+msgid "Client-to-Client Routing"
+msgstr ""
+
+msgid "Allow phones and remote routers to communicate directly through the hub"
+msgstr ""
+
+msgid "CA SHA256: "
+msgstr ""
+
+msgid "Expires: %s"
+msgstr ""
+
+msgid "Not Initialized"
+msgstr ""
+
+msgid "Firewall zone: "
+msgstr ""
+
+msgid "Generates ECDSA P-256 CA/Server cert + tls-crypt + CRL (no easy-rsa needed)"
+msgstr ""
+
+msgid "Reset Server Configuration?"
+msgstr ""
+
+msgid "This will remove the FastOVPN server config, all managed peers, CCD files, WAN inbound rule, SNAT rules, and the lan zone binding."
+msgstr ""
+
+msgid "Remove Server"
+msgstr ""
+
+msgid "Server configuration removed"
+msgstr ""
+
+msgid "Failed to remove configuration"
+msgstr ""
+
+msgid "Failed to initialize server"
+msgstr ""
+
+msgid "Server saved and firewall rules updated automatically"
+msgstr ""
+
+msgid "Save & Sync Firewall"
+msgstr ""
+
+msgid "Initialize Server"
+msgstr ""
+
+msgid "Allow"
+msgstr ""
+
+msgid "Name / CN"
+msgstr ""
+
+msgid "Type"
+msgstr ""
+
+msgid "Tunnel IP"
+msgstr ""
+
+msgid "Remote LAN / Mode"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Actions"
+msgstr ""
+
+msgid "No peers yet. Click \"Add Peer\" to create a remote router or phone/PC profile."
+msgstr ""
+
+msgid "Not set (paste return code)"
+msgstr ""
+
+msgid "Split Tunnel"
+msgstr ""
+
+msgid "Server LAN Only"
+msgstr ""
+
+msgid "Router"
+msgstr ""
+
+msgid "Phone / PC"
+msgstr ""
+
+msgid "Export .ovpn"
+msgstr ""
+
+msgid "New certificate issued (old cert revoked)"
+msgstr ""
+
+msgid "Failed to re-issue certificate"
+msgstr ""
+
+msgid "Re-issue Cert"
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "Delete Peer"
+msgstr ""
+
+msgid "Delete peer \"%s\", remove its CCD entry, and revoke its certificate in CRL?"
+msgstr ""
+
+msgid "Delete & Revoke"
+msgstr ""
+
+msgid "Peer deleted and certificate revoked"
+msgstr ""
+
+msgid "Delete failed"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Paste fastovpn-ret1:... return code from a remote router to auto-fill its LAN subnet"
+msgstr ""
+
+msgid "Peers (%d)"
+msgstr ""
+
+msgid "Apply Remote Router Return Code"
+msgstr ""
+
+msgid "Updated LAN subnet for %s: %s"
+msgstr ""
+
+msgid "Failed to apply return code"
+msgstr ""
+
+msgid "Apply Return Code"
+msgstr ""
+
+msgid "FastOVPN service started and firewall rule enabled"
+msgstr ""
+
+msgid "FastOVPN service stopped (configuration preserved)"
+msgstr ""
+
+msgid "Confirm Stop FastOVPN Service?"
+msgstr ""
+
+msgid "This will stop the OpenVPN process for %s and disable Allow-FastOVPN-%s (stays stopped after reboot). All certificates, settings, and peers are preserved."
+msgstr ""
+
+msgid "Confirm Stop"
+msgstr ""
+
+msgid "Note: If you are currently accessing this router through the OpenVPN tunnel, stopping the service will disconnect your session immediately."
+msgstr ""
+
+msgid "Welcome to FastOVPN"
+msgstr ""
+
+msgid "No OpenVPN tunnel is configured yet. Choose this router's role to automate ECDSA PKI, lan firewall zone binding, and TCP/UDP port rules."
+msgstr ""
+
+msgid "Recommended"
+msgstr ""
+
+msgid "Main Router (Server)"
+msgstr ""
+
+msgid "Best for a router with a public IP or DDNS. Opens TCP/UDP port, generates ECDSA CA/certs with tls-crypt & CRL, and exports single-file .ovpn profiles."
+msgstr ""
+
+msgid "Configure Server"
+msgstr ""
+
+msgid "One-Click Import"
+msgstr ""
+
+msgid "Remote Router (Client)"
+msgstr ""
+
+msgid "Upload/paste a single-file .ovpn profile or fastovpn1: pairing code to configure the tunnel and bind it to the lan zone automatically."
+msgstr ""
+
+msgid "Import Configuration"
+msgstr ""
+
+msgid "ECDSA P-256 + tls-crypt"
+msgstr ""
+
+msgid "Native CRL + ccd-exclusive"
+msgstr ""
+
+msgid "Auto WAN TCP/UDP rule"
+msgstr ""
+
+msgid "Dropbear SSH check"
+msgstr ""
+
+msgid "FastOVPN — Overview & Status"
+msgstr ""
+
+msgid "Choose this router's role to automate OpenVPN ECDSA PKI, lan firewall zone binding, and port rules."
+msgstr ""
+
+msgid "Interface: "
+msgstr ""
+
+msgid "Tunnel: "
+msgstr ""
+
+msgid "Listen: "
+msgstr ""
+
+msgid "Cipher: "
+msgstr ""
+
+msgid "Tunnel IP: "
+msgstr ""
+
+msgid "Server: "
+msgstr ""
+
+msgid "Main Router · Server"
+msgstr ""
+
+msgid "Remote Router · Client"
+msgstr ""
+
+msgid "Stop Service"
+msgstr ""
+
+msgid "Start Service"
+msgstr ""
+
+msgid "Firewall rules repaired"
+msgstr ""
+
+msgid "Repair failed"
+msgstr ""
+
+msgid "Repair Firewall"
+msgstr ""
+
+msgid "Peers"
+msgstr ""
+
+msgid "Online"
+msgstr ""
+
+msgid "%d blocked · %d offline"
+msgstr ""
+
+msgid "Server Connection"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Down"
+msgstr ""
+
+msgid "Service is stopped"
+msgstr ""
+
+msgid "Total Transfer (Rx / Tx)"
+msgstr ""
+
+msgid "Synced every 5 seconds"
+msgstr ""
+
+msgid "Auto refresh paused"
+msgstr ""
+
+msgid "Service stopped"
+msgstr ""
+
+msgid "Public Endpoint / Port"
+msgstr ""
+
+msgid "Not set"
+msgstr ""
+
+msgid "%s %d · Closed while stopped"
+msgstr ""
+
+msgid "%s %d · WAN allowed"
+msgstr ""
+
+msgid "%s %d · Rule issue"
+msgstr ""
+
+msgid "Protocol: %s"
+msgstr ""
+
+msgid "Firewall Health"
+msgstr ""
+
+msgid "OK"
+msgstr ""
+
+msgid "Issue"
+msgstr ""
+
+msgid "lan zone · rules · tunnel"
+msgstr ""
+
+msgid "Check SSH / firewall warnings"
+msgstr ""
+
+msgid "Click \"Repair Firewall\""
+msgstr ""
+
+msgid "TUN Interface (%s)"
+msgstr ""
+
+msgid "Configured"
+msgstr ""
+
+msgid "Missing"
+msgstr ""
+
+msgid "Bound to lan Firewall Zone"
+msgstr ""
+
+msgid "Protocol Mismatch"
+msgstr ""
+
+msgid "Port Mismatch"
+msgstr ""
+
+msgid "Disabled (Stopped)"
+msgstr ""
+
+msgid "Allow %s %d"
+msgstr ""
+
+msgid "WAN Inbound Rule"
+msgstr ""
+
+msgid "SNAT Rule (Tunnel → Spoke LAN)"
+msgstr ""
+
+msgid "0 active"
+msgstr ""
+
+msgid "%d active"
+msgstr ""
+
+msgid "Listen Port Check"
+msgstr ""
+
+msgid "In use: %s"
+msgstr ""
+
+msgid "OpenVPN Process"
+msgstr ""
+
+msgid "SSH over OpenVPN (Dropbear)"
+msgstr ""
+
+msgid "DirectInterface (%s)"
+msgstr ""
+
+msgid "Dropbear DirectInterface Warning:"
+msgstr ""
+
+msgid "OpenWrt 25.12 Dropbear is bound directly to br-lan (DirectInterface='lan', port %s), which rejects SSH connections arriving over OpenVPN. Switch to Interface='lan' to keep WAN closed while allowing OpenVPN SSH."
+msgstr ""
+
+msgid "Dropbear switched to Interface='lan' and restarted"
+msgstr ""
+
+msgid "Fix SSH Binding"
+msgstr ""
+
+msgid "Detected Issues:"
+msgstr ""
+
+msgid "Show auto-managed routes & SNAT rule details"
+msgstr ""
+
+msgid "No active SNAT rules (add/enable a remote router peer with LAN subnets to generate automatically)."
+msgstr ""
+
+msgid "Firewall & System Details"
+msgstr ""
+
+msgid "Peer"
+msgstr ""
+
+msgid "Real Endpoint"
+msgstr ""
+
+msgid "Status / Uptime"
+msgstr ""
+
+msgid "Transfer (Rx / Tx)"
+msgstr ""
+
+msgid "Cipher"
+msgstr ""
+
+msgid "No peers yet. Go to \"Server & Peers\" to add a remote router or phone/PC profile."
+msgstr ""
+
+msgid "Peer Connections & Access Control"
+msgstr ""
+
+msgid "Disabling updates CCD & kicks the session immediately"
+msgstr ""
+
+msgid "Manage Peers"
+msgstr ""
+
+msgid "Full Tunnel (0.0.0.0/0)"
+msgstr ""
+
+msgid "Server Connection Status"
+msgstr ""
+
+
+msgid "Listen port appears to be in use: %s"
+msgstr ""

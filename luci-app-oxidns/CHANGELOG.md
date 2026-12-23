@@ -30,7 +30,83 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
-## [Unreleased]
+## [0.3.12] - 2026-12-23
+
+### Fixed
+
+- Warm keeper boot single-flight: when the shared prewarm lock is held by
+  phase-1 or a manual pass, `run_cycle` now returns a distinct busy code and
+  the main loop retries every 5s (up to 12 attempts) instead of sleeping a
+  full `INTERVAL` (5 min) with an empty active pool. The boot fixed-list
+  one-shot pass is only consumed by a completed cycle and retries if it
+  itself hits the lock, so boot warming is not silently skipped. `health.detail`
+  clears `boot=1` once `READY`.
+- Warm keeper `build_active`: an `api_setup` failure now writes a
+  `build/api_auth` heartbeat and fails the cycle instead of clearing
+  `active.txt` and reporting a normal completion; discovery/build failures
+  likewise return a failure code so the boot one-shot pass is not consumed.
+- Warm keeper status: `promoted` now counts the same validated domain lines
+  sampled by `promoted_domains`, removing the "48 promoted / none shown"
+  contradiction. The UI renders `lock/busy` as "Waiting for another prewarm
+  pass to finish" rather than "Completed normally".
+
+## [0.3.11] - 2026-12-23
+
+### Changed
+
+- Warm keeper boot health: replaced the "probe once, sleep INTERVAL (5 min),
+  require two consecutive full passes" startup path with a 5s boot polling loop.
+  The keeper now retries local/TCP/UDP until all three pass once, publishes
+  `prewarm_pool` before marking `READY`, and immediately starts the first warm
+  pass plus a one-shot fixed-list pass. If health drops during a scheduled
+  cycle it returns to fast polling instead of sleeping a full interval.
+- Phase-1 prewarm: the first fixed-list pass of a daemon now waits for the
+  keeper's `READY` state (bounded by `GATE_TIMEOUT`) so `prewarm_pool` is
+  installed first and boot entries land in `cache_warm` rather than
+  `cache_abroad`. Disabled/timeout paths remain non-blocking.
+- UI: the dynamic warm keeper status shows `Checking` with per-probe pass/fail
+  chips and boot retry wording; the prewarm page polls `warm_keeper_status`
+  every 3s while booting and stops permanently once `READY`, refreshing the
+  coverage panel once after readiness.
+
+### Fixed
+
+- Warm keeper: create the state directory before the boot health loop writes
+  `health.state`, so a fresh `/var` after boot no longer loses the probe status.
+
+## [0.3.10] - 2026-12-23
+
+### Changed
+
+- Prewarm: the fixed prewarm list is now pruned to foreign-only domains.
+  `prewarm_save` filters out CN / local_domains entries using the core's own
+  routing verdict, and a new "Check & remove CN/local domains" action audits
+  the existing list (one classification dig for unknown names) and removes
+  confirmed CN/local entries. `publish_pool()` applies the same filter before
+  publishing `prewarm_pool`, and `Run now` syncs the pool first so a manual
+  pass lands foreign domains in `cache_warm` even when the warm keeper is
+  disabled. `cache_warm` remains a slice of the Abroad tier totals.
+- UI: the "Prewarm" cache card now states that it counts `cache_warm` inside
+  the Abroad tier; the prewarm page adds a "Prewarm coverage (actual cache
+  state)" panel reporting the fixed list + active pool across all cache
+  instances (fresh / stale-only / missing, per-instance domain counts).
+
+### Added
+
+- RPC: `prewarm_audit` (read-only classification check), `prewarm_prune`
+  (atomic list pruning with backup/rollback), `prewarm_coverage` (live cache
+  coverage across all cache instances).
+
+## [0.3.9] - 2026-12-23
+
+### Changed
+
+- UI: unified every card-like surface in the Metrics overview (KPI cards,
+  observation cards, status strip, chart panels, region splits, link boxes,
+  details box and form sections) onto a single LuCI-native flat surface —
+  theme background, 1px theme border, 4px radius, 14px/16px padding, no custom
+  drop shadows or coloured edge stripes. Badges and segmented controls follow
+  the same theme-bound tokens, including LuCI dark mode.
 
 ### Fixed
 

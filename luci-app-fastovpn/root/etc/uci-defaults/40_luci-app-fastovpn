@@ -1,0 +1,18 @@
+#!/bin/sh
+
+[ -f /etc/config/fastovpn ] && chmod 600 /etc/config/fastovpn
+[ -x /usr/libexec/rpcd/fastovpn ] || chmod 755 /usr/libexec/rpcd/fastovpn
+[ -x /usr/libexec/fastovpn/monitor.sh ] || chmod 755 /usr/libexec/fastovpn/monitor.sh
+[ -x /etc/init.d/fastovpn ] || chmod 755 /etc/init.d/fastovpn
+[ -x /etc/hotplug.d/iface/95-fastovpn ] || chmod 755 /etc/hotplug.d/iface/95-fastovpn
+
+if [ -x /etc/init.d/fastovpn ]; then
+	/etc/init.d/fastovpn enable >/dev/null 2>&1 || true
+	/etc/init.d/fastovpn start >/dev/null 2>&1 || true
+fi
+
+# Clear LuCI index cache so the new menu entry appears immediately
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*.json
+rm -rf /tmp/luci-modulecache
+
+exit 0

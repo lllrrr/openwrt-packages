@@ -25,6 +25,24 @@ var callWarmKeeperStatus = rpc.declare({
 	expect: {}
 });
 
+var callPrewarmCoverage = rpc.declare({
+	object: 'luci.oxidns',
+	method: 'prewarm_coverage',
+	expect: {}
+});
+
+var callPrewarmAudit = rpc.declare({
+	object: 'luci.oxidns',
+	method: 'prewarm_audit',
+	expect: {}
+});
+
+var callPrewarmPrune = rpc.declare({
+	object: 'luci.oxidns',
+	method: 'prewarm_prune',
+	expect: {}
+});
+
 var PREWARM_RUN_RPC = { object: 'luci.oxidns', method: 'prewarm_run' };
 /* A full --once pass is synchronous in rpcd: up to 200 list entries x 3
  * record types, 4 workers, 2s query timeout and a UDP->TCP retry can take
@@ -45,6 +63,8 @@ var BACKEND_ERRORS = {
 	prewarm_save_failed: _('The prewarm settings cannot be committed.'),
 	uci_unavailable: _('The UCI command is not available.'),
 	prewarm_failed: _('The prewarm operation failed.'),
+	api_unavailable: _('The OxiDNS core API is unavailable; classification could not be verified.'),
+	curl_missing: _('curl is not installed on this device.'),
 	rpc_unavailable: _('The LuCI backend is unavailable.')
 };
 
@@ -207,9 +227,16 @@ function savePrewarm() {
 			setStatus(backendMessage(result, _('Failed to save prewarm settings')), true);
 			return;
 		}
+		var notice = _('Prewarm settings saved.');
+		var pruned = (result && typeof result.pruned === 'number') ? result.pruned : 0;
+		var prunedDomains = (result && Array.isArray(result.pruned_domains)) ? result.pruned_domains : [];
+		if (pruned > 0) {
+			notice += ' ' + _('Removed %s CN/local domain(s) that do not need prewarming: %s.')
+				.format(pruned, prunedDomains.join(', '));
+		}
 		/* 保存已完成（RPC 是同步提交 UCI + 清单）。原地重载面板以反映刚写入的值；
 		 * 成功提示由 reloadView 经 flash_notice 传入，无需跨页面存储。 */
-		reloadView(_('Prewarm settings saved.'));
+		reloadView(notice);
 	}).catch(function(err) {
 		modal.hide();
 		setStatus(backendMessage(err, _('Failed to save prewarm settings')), true);
@@ -275,6 +302,36 @@ function runPrewarm() {
 	});
 }
 
+/* One-off classification: cn_all / local_domains are evaluated ahead of
+ * prewarm_pool in seq_resolve and resolve instantaneously, so they never need
+ * warming. Audit first using the core's own routing verdict (one dig per
+ * unknown name), then remove the confirmed CN/local entries. */
+function auditAndPrune() {
+	modal.busy(_('OxiDNS'), _('Checking prewarm list against CN/local routing...'));
+	return Promise.resolve(callPrewarmAudit()).then(function(audit) {
+		if (!audit || audit.ok === false)
+			throw audit || new Error('prewarm audit failed');
+		if (!audit.removed || audit.removed <= 0) {
+			modal.hide();
+			setStatus(_('Prewarm list is clean: no CN/local domains found.'), false);
+			return;
+		}
+		return Promise.resolve(callPrewarmPrune()).then(function(result) {
+			modal.hide();
+			if (!result || result.ok === false) {
+				setStatus(backendMessage(result, _('Failed to prune the prewarm list')), true);
+				return;
+			}
+			var names = (result.removed_domains || audit.removed_domains || []).join(', ');
+			reloadView(_('Removed %s CN/local domain(s) from the prewarm list: %s.')
+				.format(result.removed, names));
+		});
+	}).catch(function(err) {
+		modal.hide();
+		setStatus(backendMessage(err, _('Failed to check the prewarm list')), true);
+	});
+}
+
 function protocolLabel(protocol) {
 	switch (protocol) {
 		case 'udp': return 'UDP';
@@ -296,6 +353,7 @@ function intervalWarning(interval, lazyTtl) {
 
 var WARM_HEALTH_LABELS = {
 	READY: _('Ready'),
+	CHECKING: _('Checking'),
 	DEGRADED: _('Degraded'),
 	DOWN: _('Not ready')
 };
@@ -303,7 +361,7 @@ var WARM_HEALTH_LABELS = {
 function warmHealthClass(health) {
 	if (health === 'READY')
 		return 'metric-badge badge-good';
-	if (health === 'DEGRADED')
+	if (health === 'CHECKING' || health === 'DEGRADED')
 		return 'metric-badge badge-warn';
 	return 'metric-badge badge-bad';
 }
@@ -318,28 +376,32 @@ function healthChip(name, ok) {
 	}, name + ' ' + (ok ? '\u2713' : '\u2717'));
 }
 
-/* Explain the health badge in words. The state machine is:
- *   - DOWN      local resolver probe failed (core not answering)
- *   - DEGRADED  first full pass, or only part of local/TCP/UDP is up
- *   - READY     two consecutive full passes
- * `passes` is the consecutive full-pass count from the keeper. */
+/* Explain the health badge in words. After a restart the keeper polls
+ * local/TCP/UDP every 5s and does NOT run a warm cycle until all three pass;
+ * the first full pass publishes prewarm_pool and starts the first warm pass.
+ *   - CHECKING  boot polling in progress; the UI polls until READY
+ *   - DOWN      local resolver probe failed (core not answering yet)
+ *   - DEGRADED  only part of local/TCP/UDP is up
+ *   - READY     all three checks passed, warming active */
 function warmHealthReason(status) {
 	function flag(v) { return v === true || v === 1; }
 	var health = (status && status.health) || 'DOWN';
 	var local = flag(status && status.health_local);
 	var tcp = flag(status && status.health_tcp);
 	var udp = flag(status && status.health_udp);
-	var passes = parseInt(status && status.health_passes, 10) || 0;
+	var booting = flag(status && status.health_booting) || health === 'CHECKING';
 
 	if (health === 'READY')
-		return _('Three checks passed in two consecutive rounds; current status is healthy');
+		return _('All three checks passed; warm pool published and first warm pass started');
 	if (!local)
-		return _('Local resolver probe failed; warming is paused');
+		return booting
+			? _('Local resolver not answering yet; retrying every 5s, warming starts once all checks pass')
+			: _('Local resolver probe failed; warming is paused');
 	if (local && !tcp && !udp)
-		return _('Neither external probe passed; waiting for TCP or UDP');
-	if (passes >= 1 && tcp && udp)
-		return _('First round fully passed (%s of 2); waiting for the second round').format(passes);
-	return _('One or more checks failed; two consecutive full rounds are required for healthy');
+		return _('Neither external probe passed; retrying until TCP or UDP answers');
+	return booting
+		? _('Some checks passed; retrying every 5s until all three pass, then the first warm pass starts automatically')
+		: _('One or more checks failed; all three must pass to start warming');
 }
 
 function lastRunText(ts) {
@@ -359,6 +421,7 @@ function warmStageLabel(stage) {
 		case 'discover': return _('Discovery');
 		case 'build': return _('Pool build');
 		case 'warm': return _('Warming');
+		case 'lock': return _('Single-flight lock');
 		default: return _('Unknown');
 	}
 }
@@ -371,6 +434,7 @@ function warmReasonLabel(reason) {
 		case 'discover_failed': return _('Discovery failed');
 		case 'build_failed': return _('Pool build failed');
 		case 'warm_failed': return _('Warming failed');
+		case 'busy': return _('Waiting for another prewarm pass');
 		default: return _('Unknown error');
 	}
 }
@@ -383,6 +447,9 @@ function warmCycleText(status) {
 	var reason = (status && status.last_reason) || '';
 	if (stage === 'warm' && !reason)
 		return _('Completed normally');
+	/* A busy single-flight heartbeat is a transient wait, not a failure. */
+	if (stage === 'lock' && reason === 'busy')
+		return _('Waiting for another prewarm pass to finish');
 	return _('Stopped at %s: %s').format(warmStageLabel(stage), warmReasonLabel(reason));
 }
 
@@ -421,7 +488,7 @@ function warmKeeperStatusPanel(status) {
 		}).join(', ')
 		: _('none yet');
 
-	return E('div', { 'class': 'oxidns-warm-status cbi-section' }, [
+	return E('div', { 'id': 'oxidns-warm-status-panel', 'class': 'oxidns-warm-status cbi-section' }, [
 		E('h3', {}, _('Dynamic warm keeper status')),
 		E('div', { 'class': 'table cbi-section-table' }, [
 			row(_('Switch / process'),
@@ -457,8 +524,111 @@ function warmKeeperStatusPanel(status) {
 			row(_('Hottest candidates'), E('span', { 'class': 'oxidns-mono-input' }, heatText))
 		]),
 		description('oxidns-warm-status-description',
-			_('This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action. Health: a failed local probe is not ready; a partial pass is degraded; two consecutive full passes are healthy.'))
+			_('This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP every 5s until all three pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action.'))
 	]);
+}
+
+/* Coverage of the prewarm domain set across ALL cache instances. Unlike the
+ * "Prewarm" metrics card (cache_warm only), this reflects actual cached state
+ * even for domains that a custom config routes elsewhere; cache_warm is a
+ * foreign slice and still counts inside the Abroad tier totals. */
+function prewarmCoveragePanel(coverage) {
+	if (!coverage || coverage.ok === false)
+		return null;
+	var total = parseInt(coverage.total, 10) || 0;
+	var covered = parseInt(coverage.covered, 10) || 0;
+	var staleOnly = parseInt(coverage.stale_only, 10) || 0;
+	var missing = parseInt(coverage.missing, 10) || 0;
+	var byInstance = coverage.by_instance || {};
+	var domains = Array.isArray(coverage.domains) ? coverage.domains : [];
+	var instanceRows = Object.keys(byInstance).sort().map(function(tag) {
+		return row(tag, E('span', { 'class': 'oxidns-mono-input' }, String(byInstance[tag])));
+	});
+	var samples = domains.slice(0, 10).map(function(d) {
+		return row(d.name, E('span', { 'class': 'oxidns-mono-input' },
+			(d.instances || _('not cached')) + (d.stale_only ? ' · ' + _('stale only') : '') +
+			(d.entries ? ' · ' + d.entries + ' ' + _('entries') : '')));
+	});
+	var children = [
+		E('h3', {}, _('Prewarm coverage (actual cache state)')),
+		E('div', { 'class': 'table cbi-section-table' }, [
+			row(_('Prewarm domains'), String(total)),
+			row(_('Fresh in cache'), String(covered)),
+			row(_('Stale only'), String(staleOnly)),
+			row(_('Not cached'), String(missing))
+		].concat(instanceRows))
+	];
+	if (samples.length)
+		children.push(E('div', { 'class': 'table cbi-section-table' }, samples));
+	if (coverage.partial)
+		children.push(E('div', { 'class': 'alert-message info' },
+			_('Some cache instances could not be read; counts are partial.')));
+	children.push(description('oxidns-coverage-description',
+		_('Counts domains from the fixed list and active warm pool across all cache instances, not only cache_warm. cache_warm is the foreign prewarm slice and is included in the Abroad cache totals.')));
+	return E('div', { 'id': 'oxidns-prewarm-coverage-panel', 'class': 'oxidns-warm-status cbi-section' }, children);
+}
+
+/* After a restart, poll warm_keeper_status until all three health probes pass
+ * (READY), then stop permanently. Only the status panel is swapped in place so
+ * the user's edits in the prewarm list are never overwritten. */
+var HEALTH_POLL_MS = 3000;
+var healthPollTimer = null;
+var healthPollBusy = false;
+
+function stopHealthPolling() {
+	if (healthPollTimer !== null) {
+		clearInterval(healthPollTimer);
+		healthPollTimer = null;
+	}
+}
+
+function replacePanel(id, node) {
+	var old = document.getElementById(id);
+	if (old && old.parentNode && node)
+		old.parentNode.replaceChild(node, old);
+}
+
+function refreshCoverageOnce() {
+	return Promise.resolve(callPrewarmCoverage()).then(function(coverage) {
+		replacePanel('oxidns-prewarm-coverage-panel', prewarmCoveragePanel(coverage));
+	}).catch(function() {
+		return null;
+	});
+}
+
+function pollHealthUntilReady() {
+	if (healthPollBusy)
+		return;
+	healthPollBusy = true;
+	Promise.resolve(callWarmKeeperStatus()).then(function(status) {
+		if (!status)
+			return;
+		replacePanel('oxidns-warm-status-panel', warmKeeperStatusPanel(status));
+		if (status.health === 'READY') {
+			stopHealthPolling();
+			setStatus(_('Health checks all passed; the first warm pass has started.'), false);
+			/* The first warm pass is still filling cache_warm; refresh the
+			 * coverage table once shortly after readiness (not a poll). */
+			setTimeout(refreshCoverageOnce, 8000);
+		}
+		else if (status.enabled === 0 || status.running === 0)
+			stopHealthPolling();
+	}, function() {
+		/* Transient ubus/RPC failure: keep polling until READY. */
+	}).then(function() {
+		healthPollBusy = false;
+	});
+}
+
+function maybeStartHealthPolling(status) {
+	stopHealthPolling();
+	if (!status)
+		return;
+	var on = status.enabled === true || status.enabled === 1;
+	var running = status.running === true || status.running === 1;
+	if (on && running && status.health !== 'READY') {
+		healthPollTimer = setInterval(pollHealthUntilReady, HEALTH_POLL_MS);
+	}
 }
 
 return baseclass.extend({
@@ -471,10 +641,14 @@ return baseclass.extend({
 			}),
 			Promise.resolve(callWarmKeeperStatus()).catch(function() {
 				return null;
+			}),
+			Promise.resolve(callPrewarmCoverage()).catch(function() {
+				return null;
 			})
 		]).then(function(results) {
 			var settings = results[0] || {};
 			settings.warm_status = results[1];
+			settings.coverage = results[2];
 			return settings;
 		});
 	},
@@ -536,7 +710,7 @@ return baseclass.extend({
 					row(_('Prewarm list'), E('div', {}, [
 						listTextarea(settings.content),
 						description('oxidns-prewarm-content-description',
-							_('One domain per line. Blank lines and lines starting with # are ignored. Changes apply on the next pass; use Run now to apply immediately.'))
+							_('One domain per line. Blank lines and lines starting with # are ignored. CN / local domains are excluded automatically (they resolve instantly and need no warming), so this list stays foreign-only. Changes apply on the next pass; use Run now to apply immediately.'))
 					])),
 					row(_('Current target'), E('div', {}, [
 						E('strong', {}, _('Target: %s → %s:%s').format(
@@ -583,6 +757,7 @@ return baseclass.extend({
 					])
 				]),
 				warmKeeperStatusPanel(settings.warm_status),
+				prewarmCoveragePanel(settings.coverage),
 				E('div', { 'class': 'cbi-button-row' }, [
 					E('button', {
 						'type': 'button',
@@ -600,7 +775,16 @@ return baseclass.extend({
 							ev.preventDefault();
 							return runPrewarm();
 						}
-					}, _('Run now'))
+					}, _('Run now')),
+					' ',
+					E('button', {
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-neutral',
+						'click': function(ev) {
+							ev.preventDefault();
+							return auditAndPrune();
+						}
+					}, _('Check & remove CN/local domains'))
 				]),
 				E('div', {
 					'id': 'oxidns-prewarm-status',
@@ -610,6 +794,7 @@ return baseclass.extend({
 			])
 		]));
 		viewHandle.root = viewRoot;
+		maybeStartHealthPolling(settings.warm_status);
 		return viewRoot;
 	},
 

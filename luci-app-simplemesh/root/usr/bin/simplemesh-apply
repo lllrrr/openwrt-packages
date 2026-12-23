@@ -1,0 +1,303 @@
+#!/bin/sh
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+CHANGED=0
+FORCE=0
+CLEAN=0
+
+calc_md() {
+	printf '%s' "$1" | md5sum | cut -c1-4
+}
+
+uci_set_if_diff() {
+	local key="$1"
+	local val="$2"
+	local cur
+	cur="$(uci -q get "$key")"
+	if [ "$cur" != "$val" ]; then
+		uci set "$key=$val"
+		CHANGED=1
+	fi
+}
+
+uci_del_if_exists() {
+	local key="$1"
+	if uci -q get "$key" >/dev/null 2>&1; then
+		uci -q delete "$key"
+		CHANGED=1
+	fi
+}
+
+get_device_band() {
+	local dev="$1"
+	local band hwmode channel
+
+	[ -n "$dev" ] || {
+		echo "unknown"
+		return
+	}
+
+	band="$(uci -q get "wireless.$dev.band")"
+	case "$band" in
+		2g|5g|6g)
+			echo "$band"
+			return
+			;;
+	esac
+
+	hwmode="$(uci -q get "wireless.$dev.hwmode")"
+	case "$hwmode" in
+		*a*)
+			echo "5g"
+			return
+			;;
+		*b*|*g*)
+			echo "2g"
+			return
+			;;
+	esac
+
+	channel="$(uci -q get "wireless.$dev.channel")"
+	case "$channel" in
+		''|*[!0-9]*)
+			echo "unknown"
+			;;
+		*)
+			if [ "$channel" -ge 1 ] && [ "$channel" -le 14 ]; then
+				echo "2g"
+			elif [ "$channel" -ge 32 ]; then
+				echo "5g"
+			else
+				echo "unknown"
+			fi
+			;;
+	esac
+}
+
+supports_11r_enc() {
+	case "$1" in
+		''|none|owe*|wep*)
+			return 1
+			;;
+		*)
+			return 0
+			;;
+	esac
+}
+
+clean_11r() {
+	local sec="$1"
+	uci_del_if_exists "wireless.$sec.ieee80211r"
+	uci_del_if_exists "wireless.$sec.mobility_domain"
+	uci_del_if_exists "wireless.$sec.ft_over_ds"
+	uci_del_if_exists "wireless.$sec.ft_psk_generate_local"
+}
+
+clean_11k() {
+	local sec="$1"
+	uci_del_if_exists "wireless.$sec.ieee80211k"
+	uci_del_if_exists "wireless.$sec.rrm_neighbor_report"
+	uci_del_if_exists "wireless.$sec.rrm_beacon_report"
+}
+
+clean_11v() {
+	local sec="$1"
+	uci_del_if_exists "wireless.$sec.ieee80211v"
+	uci_del_if_exists "wireless.$sec.bss_transition"
+	uci_del_if_exists "wireless.$sec.wnm_sleep_mode"
+	uci_del_if_exists "wireless.$sec.time_advertisement"
+}
+
+detect_wpad() {
+	local pkgs="" pkg
+	WPAD_TYPE="missing"
+	WPAD_PKG=""
+
+	if command -v opkg >/dev/null 2>&1; then
+		pkgs="$(opkg list-installed 2>/dev/null | awk '{print $1}')"
+	fi
+
+	if [ -z "$pkgs" ] && [ -r /usr/lib/opkg/status ]; then
+		pkgs="$(awk '/^Package: /{print $2}' /usr/lib/opkg/status 2>/dev/null)"
+	fi
+
+	if [ -z "$pkgs" ] && command -v apk >/dev/null 2>&1; then
+		pkgs="$(apk info 2>/dev/null)"
+	fi
+
+	for pkg in $pkgs; do
+		case "$pkg" in
+			wpad|wpad-openssl|wpad-mbedtls|wpad-wolfssl|wpad-mesh-*|hostapd|hostapd-openssl|hostapd-mbedtls|hostapd-wolfssl)
+				WPAD_TYPE="full"
+				WPAD_PKG="$pkg"
+				return
+				;;
+		esac
+	done
+
+	for pkg in $pkgs; do
+		case "$pkg" in
+			wpad-basic*|wpad-mini*|hostapd-basic*|hostapd-mini*)
+				WPAD_TYPE="basic"
+				WPAD_PKG="$pkg"
+				return
+				;;
+		esac
+	done
+}
+
+status_iface_cb() {
+	local sec="$1"
+	local mode disabled ssid device encryption band dev_disabled md
+	local r_val k_val v_val cur_md sup_11r
+
+	config_get mode "$sec" mode
+	[ "$mode" = "ap" ] || return
+
+	config_get disabled "$sec" disabled "0"
+	[ "$disabled" = "1" ] && return
+
+	config_get ssid "$sec" ssid
+	[ -n "$ssid" ] || return
+
+	config_get device "$sec" device
+	config_get encryption "$sec" encryption "none"
+	band="$(get_device_band "$device")"
+
+	dev_disabled="$(uci -q get "wireless.$device.disabled")"
+	md="$(calc_md "$ssid")"
+
+	config_get r_val "$sec" ieee80211r "0"
+	config_get k_val "$sec" ieee80211k "0"
+	config_get v_val "$sec" ieee80211v "0"
+	config_get cur_md "$sec" mobility_domain ""
+
+	json_add_object ""
+	json_add_string "section" "$sec"
+	json_add_string "device" "$device"
+	json_add_string "band" "$band"
+	if [ "$dev_disabled" = "1" ]; then
+		json_add_boolean "device_disabled" 1
+	else
+		json_add_boolean "device_disabled" 0
+	fi
+	json_add_string "ssid" "$ssid"
+	json_add_string "encryption" "$encryption"
+	if supports_11r_enc "$encryption"; then
+		sup_11r=1
+	else
+		sup_11r=0
+	fi
+	json_add_boolean "supports_11r" "$sup_11r"
+	json_add_string "mobility_domain" "$md"
+	[ "$r_val" = "1" ] && json_add_boolean "active_11r" 1 || json_add_boolean "active_11r" 0
+	[ "$k_val" = "1" ] && json_add_boolean "active_11k" 1 || json_add_boolean "active_11k" 0
+	[ "$v_val" = "1" ] && json_add_boolean "active_11v" 1 || json_add_boolean "active_11v" 0
+	json_add_string "current_md" "$cur_md"
+	json_close_object
+}
+
+cmd_status() {
+	detect_wpad
+	json_init
+	json_add_string "wpad_type" "$WPAD_TYPE"
+	json_add_string "wpad_pkg" "$WPAD_PKG"
+	json_add_array "interfaces"
+	config_load wireless
+	config_foreach status_iface_cb wifi-iface
+	json_close_array
+	json_dump
+}
+
+apply_iface_cb() {
+	local sec="$1"
+	local mode disabled ssid device encryption band md
+
+	config_get mode "$sec" mode
+	[ "$mode" = "ap" ] || return
+
+	if [ "$CLEAN" = "1" ] || [ "$CFG_ENABLED" != "1" ]; then
+		clean_11r "$sec"
+		clean_11k "$sec"
+		clean_11v "$sec"
+		return
+	fi
+
+	config_get disabled "$sec" disabled "0"
+	config_get ssid "$sec" ssid
+	if [ "$disabled" = "1" ] || [ -z "$ssid" ]; then
+		return
+	fi
+
+	config_get device "$sec" device
+	config_get encryption "$sec" encryption "none"
+	band="$(get_device_band "$device")"
+	md="$(calc_md "$ssid")"
+
+	if [ "$CFG_11R" = "1" ] && supports_11r_enc "$encryption" && ! { [ "$CFG_R_5G_ONLY" = "1" ] && [ "$band" = "2g" ]; }; then
+		uci_set_if_diff "wireless.$sec.ieee80211r" "1"
+		uci_set_if_diff "wireless.$sec.mobility_domain" "$md"
+		uci_set_if_diff "wireless.$sec.ft_over_ds" "$CFG_FT_OVER_DS"
+		uci_set_if_diff "wireless.$sec.ft_psk_generate_local" "1"
+	else
+		clean_11r "$sec"
+	fi
+
+	if [ "$CFG_11K" = "1" ]; then
+		uci_set_if_diff "wireless.$sec.ieee80211k" "1"
+		uci_set_if_diff "wireless.$sec.rrm_neighbor_report" "1"
+		uci_set_if_diff "wireless.$sec.rrm_beacon_report" "1"
+	else
+		clean_11k "$sec"
+	fi
+
+	if [ "$CFG_11V" = "1" ]; then
+		uci_set_if_diff "wireless.$sec.ieee80211v" "1"
+		uci_set_if_diff "wireless.$sec.bss_transition" "1"
+		uci_set_if_diff "wireless.$sec.wnm_sleep_mode" "1"
+		uci_set_if_diff "wireless.$sec.time_advertisement" "2"
+	else
+		clean_11v "$sec"
+	fi
+}
+
+cmd_apply() {
+	config_load simplemesh
+	config_get CFG_ENABLED global enabled "0"
+	config_get CFG_11R global ieee80211r "1"
+	config_get CFG_R_5G_ONLY global r_5g_only "0"
+	config_get CFG_FT_OVER_DS global ft_over_ds "0"
+	config_get CFG_11K global ieee80211k "1"
+	config_get CFG_11V global ieee80211v "1"
+
+	config_load wireless
+	config_foreach apply_iface_cb wifi-iface
+
+	if [ "$CHANGED" = "1" ] || [ "$FORCE" = "1" ]; then
+		uci commit wireless
+		wifi reload >/dev/null 2>&1
+	fi
+}
+
+case "$1" in
+	status)
+		cmd_status
+		exit 0
+		;;
+	--clean|clean)
+		CLEAN=1
+		;;
+	--force|force)
+		FORCE=1
+		;;
+	"")
+		;;
+	*)
+		echo "Usage: $0 [status|--force|--clean]" >&2
+		exit 1
+		;;
+esac
+
+cmd_apply

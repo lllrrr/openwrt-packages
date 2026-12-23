@@ -1,0 +1,55 @@
+#!/bin/sh /etc/rc.common
+# Copyright (C) 2026 COFFEELB
+# SPDX-License-Identifier: GPL-3.0-only
+
+START=95
+STOP=10
+USE_PROCD=1
+
+FOVPN_DIR="${FOVPN_DIR:-/etc/fastovpn}"
+MON_PROG=/usr/libexec/fastovpn/monitor.sh
+
+start_service() {
+	local srv_iface cli_iface role="" conf="" en="" mon_en
+	srv_iface="$(uci -q get fastovpn.server.iface 2>/dev/null || true)"
+	cli_iface="$(uci -q get fastovpn.client.iface 2>/dev/null || true)"
+
+	if [ -n "$srv_iface" ]; then
+		role="server"
+		en="$(uci -q get fastovpn.server.enabled 2>/dev/null || echo 1)"
+		conf="${FOVPN_DIR}/server.conf"
+	elif [ -n "$cli_iface" ]; then
+		role="client"
+		en="$(uci -q get fastovpn.client.enabled 2>/dev/null || echo 1)"
+		conf="${FOVPN_DIR}/client.conf"
+	fi
+
+	if [ -n "$role" ] && [ "$en" != "0" ] && [ -s "$conf" ] && command -v openvpn >/dev/null 2>&1; then
+		mkdir -p /var/run
+		rm -f /var/run/fastovpn.sock 2>/dev/null || true
+		procd_open_instance "fastovpn-${role}"
+		procd_set_param command openvpn --config "$conf"
+		procd_set_param file "$conf"
+		procd_set_param respawn 3600 5 5
+		procd_set_param stdout 0
+		procd_set_param stderr 0
+		procd_close_instance
+	fi
+
+	mon_en="$(uci -q get fastovpn.global.log_monitor 2>/dev/null || echo 1)"
+	if [ "$mon_en" != "0" ] && [ -x "$MON_PROG" ]; then
+		procd_open_instance "fastovpn-monitor"
+		procd_set_param command "$MON_PROG"
+		procd_set_param respawn 3600 5 5
+		procd_close_instance
+	fi
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "fastovpn"
+}

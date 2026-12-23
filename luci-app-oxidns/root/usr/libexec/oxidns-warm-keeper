@@ -75,6 +75,9 @@ QUERY_TIMEOUT="${WK_QUERY_TIMEOUT:-2}"
 QUERY_RETRIES="${WK_QUERY_RETRIES:-1}"
 WORKERS="${WK_WORKERS:-4}"
 INTERVAL="${WK_INTERVAL:-300}"
+# Boot health polling: until all three probes pass, retry quickly instead of
+# sleeping a full INTERVAL (5 min) after the first probe raced the core boot.
+HEALTH_POLL_INTERVAL="${WK_HEALTH_POLL:-5}"
 LISTENER_PORT="${WK_LISTENER_PORT:-}"    # empty = detect from config.yaml
 PREFLUSH_TTL_FRAC="${WK_PREFLUSH_FRAC:-80}"  # refresh when remaining TTL <= 80% of lifetime
 LAZY_TTL="${WK_LAZY_TTL:-}"               # empty = detect from config.yaml
@@ -123,6 +126,7 @@ QUERY_TIMEOUT="$(sanitize_wk_int "$QUERY_TIMEOUT" 2 1 30)"
 QUERY_RETRIES="$(sanitize_wk_int "$QUERY_RETRIES" 1 0 5)"
 WORKERS="$(sanitize_wk_int "$WORKERS" 4 1 32)"
 INTERVAL="$(sanitize_wk_int "$INTERVAL" 300 5 86400)"
+HEALTH_POLL_INTERVAL="$(sanitize_wk_int "$HEALTH_POLL_INTERVAL" 5 5 60)"
 HEAT_HISTORY_DAYS="$(sanitize_wk_int "$HEAT_HISTORY_DAYS" 30 1 3650)"
 [ "$HEAT_HISTORY_DAYS" -ge "$PROMOTE_HOT_DAYS" ] || HEAT_HISTORY_DAYS="$PROMOTE_HOT_DAYS"
 PREFLUSH_TTL_FRAC="$(sanitize_wk_int "$PREFLUSH_TTL_FRAC" 80 1 99)"
@@ -227,7 +231,7 @@ api_setup() {
 		API_ADDR="http://127.0.0.1:9199"
 	fi
 	# Any fixture mode short-circuits credential loading so offline tests run.
-	{ [ -n "${WK_FIXTURE_RECORDS:-}" ] || [ -n "${WK_FIXTURE_CACHE:-}" ] || [ -n "${WK_FIXTURE_DETAIL:-}" ]; } && return 0
+	{ [ -n "${WK_FIXTURE_RECORDS:-}" ] || [ -n "${WK_FIXTURE_CACHE:-}" ] || [ -n "${WK_FIXTURE_DETAIL:-}" ] || [ -n "${WK_FIXTURE_VERDICTS:-}" ]; } && return 0
 	[ -n "$CURL_AUTH_FILE" ] && return 0  # reuse the same auth context within a cycle
 	[ -r "$AUTH_LIB" ] || return 1
 	. "$AUTH_LIB" 2>/dev/null || return 1
@@ -310,22 +314,61 @@ api_flush() {  # $1 = cache tag
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
 
+# Keep only fixed-list domains that seq_resolve would route to the abroad
+# branch (i.e. NOT local_domains / cn_all / blocked / internal). Domestic names
+# in prewarm.txt are already answered from cache_cn/cache_other because seq_resolve
+# checks cn_all BEFORE prewarm_pool; publishing them only wastes pool slots and
+# makes the cache_warm ("Prewarm") metrics card disagree with the actual warming.
+# Uses classify_recent() (recorder verdict, no extra dig, cached in verdict.cache):
+#   0 = domestic/blocked/internal -> exclude
+#   1 = explicit abroad           -> include
+#   2 = unknown                   -> include, because seq_resolve's fallback for
+#       an unclassified name is cache_abroad, so keeping it matches the core.
+fixed_pool_routable() {
+	src="$1"
+	[ -s "$src" ] || return 0
+	# Offline verdict fixture: name<TAB>0(domestic)|1(abroad)|2(unknown).
+	if [ -z "${WK_FIXTURE_VERDICTS:-}" ] || [ ! -r "$WK_FIXTURE_VERDICTS" ]; then
+		api_setup || { cat "$src"; return 0; }
+	fi
+	awk '{ sub(/\r$/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+		if ($0 == "" || substr($0, 1, 1) == "#") next
+		if ($0 ~ /^[A-Za-z0-9._-]+$/) print tolower($0) }' "$src" | sort -u | while IFS= read -r name; do
+		[ -n "$name" ] || continue
+		if [ -n "${WK_FIXTURE_VERDICTS:-}" ] && [ -r "$WK_FIXTURE_VERDICTS" ]; then
+			fv="$(awk -F'\t' -v n="$name" '$1 == n { print $2; exit }' "$WK_FIXTURE_VERDICTS")"
+			case "$fv" in
+				0) continue ;;
+				1|2) printf '%s\n' "$name"; continue ;;
+			esac
+		fi
+		classify_recent "$name"
+		rc=$?
+		[ "$rc" -eq 0 ] && continue
+		printf '%s\n' "$name"
+	done
+	verdict_cache_commit
+}
+
 # Publish the warm pool membership to the prewarm_pool dynamic_domain_set
 # provider (POST /api/plugins/<tag>/rules, the same endpoint the LuCI plugins
-# page uses). The union of the fixed phase-1 list and this cycle's active set
-# is exactly the set of domains the warmers keep re-resolving; seq_resolve
-# routes those to the isolated cache_warm instance. In fixture mode this is a
-# no-op (recorded to WK_POOL_LOG) so offline tests can assert the payload.
+# page uses). The union of the fixed phase-1 list (filtered to routable foreign
+# domains) and this cycle's active set is exactly the set of domains the warmers
+# keep re-resolving; seq_resolve routes those to the isolated cache_warm instance.
+# In fixture mode this is a no-op (recorded to WK_POOL_LOG) so offline tests can
+# assert the payload.
 publish_pool() {
 	[ -n "${WK_POOL_LOG:-}" ] && {
 		cat "$ACTIVE_FILE" "$FIXED_POOL_FILE" 2>/dev/null | sort -u >> "$WK_POOL_LOG"
 		return 0
 	}
-	[ -n "$CURL_AUTH_FILE" ] || return 1
+	[ -n "$CURL_AUTH_FILE" ] || [ -n "${WK_POOL_OUT:-}" ] || return 1
 	pool_file="$(mktemp "$TMP_ROOT/wk-pool.XXXXXX" 2>/dev/null)" || return 1
+	fixed_src="$FIXED_POOL_FILE"
+	[ -s "$fixed_src" ] || fixed_src="$FIXED_POOL_DEFAULT"
 	{
-		cat "$FIXED_POOL_FILE" "$ACTIVE_FILE" 2>/dev/null || true
-		[ -s "$FIXED_POOL_FILE" ] || cat "$FIXED_POOL_DEFAULT" 2>/dev/null || true
+		fixed_pool_routable "$fixed_src"
+		cat "$ACTIVE_FILE" 2>/dev/null || true
 	} | sort -u | grep -E '^[A-Za-z0-9._-]+$' | head -n "${POOL_PUBLISH_LIMIT:-4096}" > "$pool_file"
 	# No members (fresh install before the first cycle) still clears the set:
 	# a stale pool from a previous run must not keep routing to cache_warm.
@@ -338,6 +381,12 @@ publish_pool() {
 		body="$body\"$name\""
 	done < "$pool_file"
 	body="$body]}"
+	# Offline hook: dump the exact published payload without touching the core.
+	if [ -n "${WK_POOL_OUT:-}" ]; then
+		cp "$pool_file" "$WK_POOL_OUT" 2>/dev/null || { rm -f "$pool_file"; return 1; }
+		rm -f "$pool_file"
+		return 0
+	fi
 	rm -f "$pool_file"
 	out="$(curl -sS -X POST -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
 		-H 'Content-Type: application/json' --data-binary "$body" \
@@ -711,14 +760,15 @@ detail_verdict() {
 	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_blocked"\|"tag"[[:space:]]*:[[:space:]]*"log_security"\|"tag"[[:space:]]*:[[:space:]]*"log_no_wanted"\|"tag"[[:space:]]*:[[:space:]]*"log_internal"\|"tag"[[:space:]]*:[[:space:]]*"log_local"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_internal"'; then
 		return 0
 	fi
-	# Domestic verdicts.
-	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_cn_geo_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cn_learned_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn"\|"tag"[[:space:]]*:[[:space:]]*"log_outbound2cn"'; then
+	# Domestic verdicts. Mirror every CN/local tag the current seq_resolve can
+	# emit, including the direct-CN Apple branch and the per-reason CN caches.
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_cn_geo_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cn_learned_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cn_apple_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn_all"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_cn_learned"\|"tag"[[:space:]]*:[[:space:]]*"log_outbound2cn"'; then
 		return 0
 	fi
 	# Only an explicit abroad verdict makes a domain warmable. The old rule
 	# (anything without a cn tag == abroad) let ads-blocked and untagged names
 	# through; fail closed instead.
-	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_abroad_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_abroad"'; then
+	if printf '%s' "$dv" | grep -q '"tag"[[:space:]]*:[[:space:]]*"log_abroad_req"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_abroad"\|"tag"[[:space:]]*:[[:space:]]*"log_cache_abroad_req"'; then
 		return 1
 	fi
 	return 2
@@ -994,7 +1044,8 @@ build_active() {
 		log "build_active: API auth unavailable, skipping this cycle (foreign-only policy)"
 		: > "$ACTIVE_FILE"
 		rm -f "$ACTIVE_FILE.tmp"
-		return 0
+		write_cycle_heartbeat "build" "api_auth"
+		return 1
 	}
 	awk -v promo="$PROMOTED_FILE" '
 		FILENAME == promo { p[$0]=1; next }
@@ -1023,7 +1074,10 @@ build_active() {
 }
 
 # ---------------------------------------------------------------------------
-# M6 health gate, three-state with two consecutive OK required for READY.
+# M6 boot health gate. After a restart the keeper polls this every
+# HEALTH_POLL_INTERVAL (5s) and does NOT run a warm cycle until all three
+# probes pass once. No two-round latch: the first full pass publishes the pool
+# and starts the first warm pass immediately, so boot warming is deterministic.
 # ---------------------------------------------------------------------------
 health_check() {
 	state="DOWN"
@@ -1060,10 +1114,10 @@ health_check() {
 			done
 		fi
 	fi
-	# READY requires two consecutive full passes. Deriving it from
-	# "prev == READY" was a latch that could never be entered from DOWN or
-	# DEGRADED, so a healthy node stayed at "degraded" forever. Use an explicit
-	# consecutive-full-pass counter instead; any non-full pass resets it.
+	# One full pass is enough: the boot loop keeps polling every 5s until
+	# local/TCP/UDP all pass, then immediately publishes the pool and starts
+	# warming. A consecutive counter is kept for observability only; any
+	# non-full pass resets it back to 0.
 	prev_passes=0
 	if [ -r "$HEALTH_DETAIL_FILE" ]; then
 		prev_passes="$(sed -n 's/.*passes=\([0-9][0-9]*\).*/\1/p' "$HEALTH_DETAIL_FILE" 2>/dev/null | head -1)"
@@ -1072,13 +1126,17 @@ health_check() {
 	all_ok=0
 	[ "$local_ok" = 1 ] && [ "$tcp_ok" = 1 ] && [ "$udp_ok" = 1 ] && all_ok=1
 	if [ "$all_ok" = 1 ]; then passes=$((prev_passes + 1)); else passes=0; fi
-	if [ "$passes" -ge 2 ]; then state="READY"
+	if [ "$passes" -ge 1 ]; then state="READY"
 	elif [ "$all_ok" = 1 ] || { [ "$local_ok" = 1 ] && { [ "$tcp_ok" = 1 ] || [ "$udp_ok" = 1 ]; }; }; then state="DEGRADED"
 	else state="DOWN"; fi
+	# While the boot loop is still probing, expose CHECKING instead of a
+	# scary "not ready / paused" badge: the UI polls until READY.
+	boot_flag="${BOOTSTRAPPING:-0}"
+	if [ "$boot_flag" = "1" ] && [ "$state" != "READY" ]; then state="CHECKING"; fi
 	write_state "$HEALTH_FILE" "$state" || true
-	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes" || true
-	log "health=$state (local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes)"
-	[ "$state" != "DOWN" ]
+	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes boot=$boot_flag" || true
+	log "health=$state (local=$local_ok tcp=$tcp_ok udp=$udp_ok passes=$passes boot=$boot_flag)"
+	[ "$state" = "READY" ]
 }
 
 # ---------------------------------------------------------------------------
@@ -1359,13 +1417,14 @@ warm_active() {
 # Single-flight wrapper (audit fix P1-3): a keeper cycle, a phase-1 pass and
 # the daily rebuild all warm the same listener; concurrent execution doubles
 # upstream queries and races on the state files. Busy -> skip this cycle and
-# leave a heartbeat so the status panel shows why.
+# leave a heartbeat so the status panel shows why. Return codes:
+#   0 = a full cycle ran, 1 = cycle failed, 2 = single-flight lock busy
 run_cycle() {
 	ensure_state_dir || { log "cannot init state dir"; return 1; }
 	if ! prewarm_lock_acquire "warm-keeper-cycle"; then
 		log "single-flight: another prewarm pass is running; skipping this cycle"
 		write_cycle_heartbeat "lock" "busy"
-		return 0
+		return 2
 	fi
 	run_cycle_locked
 	rc=$?
@@ -1377,17 +1436,18 @@ run_cycle_locked() {
 	FAIL_REASON=""
 	trim_stamps
 	health_check || {
-		log "health gate not ready; skip"
+		log "health gate not ready; switch back to fast boot polling"
+		BOOTSTRAP_RETRY=1
 		write_cycle_heartbeat "health" "gate_down"; return 0;
 	}
 	discover || {
 		log "discovery failed; skip"
-		write_cycle_heartbeat "discover" "${FAIL_REASON:-discover_failed}"; return 0;
+		write_cycle_heartbeat "discover" "${FAIL_REASON:-discover_failed}"; return 1;
 	}
 	observe_expiry || { log "expiry check failed; continue"; }
 	build_active || {
 		log "build active failed"
-		write_cycle_heartbeat "build" "${FAIL_REASON:-build_failed}"; return 0;
+		write_cycle_heartbeat "build" "${FAIL_REASON:-build_failed}"; return 1;
 	}
 	# Membership first, then warm: the digs of this cycle must already route
 	# through cache_warm, otherwise this cycle refreshes entries that land in
@@ -1444,6 +1504,20 @@ case "${1:-}" in
 			rc=1
 		fi
 		exit $rc ;;
+	--publish)  # Sync prewarm_pool from the fixed list + active pool without
+	            # running a warm cycle. Used by LuCI's Run now so a manual pass
+	            # lands foreign domains in cache_warm even if the keeper daemon
+	            # is disabled or has not completed its first cycle yet.
+	            ensure_state_dir || exit 1
+	            if ! api_setup; then
+		            log "publish: api_setup failed"
+		            api_cleanup
+		            exit 1
+	            fi
+	            publish_pool; rc=$?
+	            verdict_cache_commit
+	            api_cleanup
+	            exit $rc ;;
 	--rebuild)  rebuild_warm_pool; exit $? ;;
 	--discover) ensure_state_dir && discover; exit $? ;;
 	--health)   ensure_state_dir && health_check; exit $? ;;
@@ -1481,17 +1555,84 @@ load_keeper_settings() {
 	fi
 }
 
+ensure_state_dir || { log "cannot init state dir"; exit 1; }
+PREWARM_BIN="${OXIDNS_PREWARM_BIN:-/usr/libexec/oxidns-prewarm}"
+BOOTSTRAPPING=1
+FIRST_PASS_DONE=0
+BOOTSTRAP_RETRY=0
+BUSY_RETRIES=0
+HEALTH_NEXT=0
 NEXT_RUN=0
 while :; do
 	load_keeper_settings
 	if [ "$ENABLED" != "1" ]; then
-		# Reset the due time so re-enabling triggers a cycle on the next poll.
+		# Reset due times so re-enabling triggers a boot check on the next poll.
 		NEXT_RUN=0
+		HEALTH_NEXT=0
+	elif [ "$BOOTSTRAPPING" = "1" ]; then
+		# Boot health loop: probe local/TCP/UDP every HEALTH_POLL_INTERVAL and
+		# do not start any warming until ALL three pass. No INTERVAL sleep here.
+		NOW="$(date +%s 2>/dev/null || printf '0')"
+		if [ "$NOW" -ge "$HEALTH_NEXT" ]; then
+			BOOTSTRAP_RETRY=0
+			if health_check; then
+				# Publish the warm pool BEFORE declaring READY: phase-1's
+				# first pass waits for health.state=READY and must find
+				# prewarm_pool installed so its domains land in cache_warm.
+				if api_setup; then
+					publish_pool || log "boot: initial publish_pool failed; cycle will retry"
+					api_cleanup
+				fi
+				BOOTSTRAPPING=0
+				# health_check wrote boot=1 while still in the boot loop;
+				# clear it now so a READY keeper never reports health_booting=1.
+				HEALTH_DETAIL="$(cat "$HEALTH_DETAIL_FILE" 2>/dev/null || true)"
+				write_state "$HEALTH_DETAIL_FILE" \
+					"$(printf '%s' "$HEALTH_DETAIL" | sed 's/boot=1/boot=0/')" || true
+				NEXT_RUN=0
+				log "boot health ready; starting first warm pass"
+			fi
+			HEALTH_NEXT=$((NOW + HEALTH_POLL_INTERVAL))
+		fi
 	else
 		NOW="$(date +%s 2>/dev/null || printf '0')"
 		if [ "$NOW" -ge "$NEXT_RUN" ]; then
-			run_cycle || true
-			NEXT_RUN=$((NOW + INTERVAL))
+			BOOTSTRAP_RETRY=0
+			run_cycle; cr=$?
+			if [ "$BOOTSTRAP_RETRY" = "1" ]; then
+				# Health dropped during a scheduled cycle: return to the fast
+				# boot polling loop instead of sleeping INTERVAL.
+				BUSY_RETRIES=0
+				BOOTSTRAPPING=1
+				HEALTH_NEXT=0
+				NEXT_RUN=0
+			elif [ "$cr" = "2" ]; then
+				# Single-flight lock held by phase-1 or a manual pass. Retry
+				# shortly (main loop sleeps 5s) so the first keeper cycle is
+				# not delayed by a full INTERVAL (5 min). Bound the fast
+				# retries so a long-held lock eventually falls back to
+				# INTERVAL instead of spinning forever.
+				BUSY_RETRIES=$((BUSY_RETRIES + 1))
+				if [ "$BUSY_RETRIES" -le 12 ]; then
+					NEXT_RUN=0
+				else
+					NEXT_RUN=$((NOW + INTERVAL))
+				fi
+			else
+				BUSY_RETRIES=0
+				# Only a completed cycle may trigger phase-1's fixed-list
+				# one-shot pass; a busy/failed cycle must not consume it.
+				# If --once itself is busy, keep FIRST_PASS_DONE=0 so the
+				# next cycle retries rather than silently skipping boot warm-up.
+				if [ "$cr" = "0" ] && [ "$FIRST_PASS_DONE" = "0" ] && [ -x "$PREWARM_BIN" ]; then
+					if "$PREWARM_BIN" --once >/dev/null 2>&1; then
+						FIRST_PASS_DONE=1
+					else
+						log "boot: phase-1 first pass unavailable or busy; will retry next cycle"
+					fi
+				fi
+				NEXT_RUN=$((NOW + INTERVAL))
+			fi
 		fi
 	fi
 	sleep 5

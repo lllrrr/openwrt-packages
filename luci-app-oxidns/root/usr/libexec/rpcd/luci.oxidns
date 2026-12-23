@@ -149,6 +149,9 @@ case "${1:-}" in
 		printf '"prewarm_read":{},'
 			printf '"prewarm_save":{"enabled":"boolean","warm_keeper":"boolean","protocol":"string","server":"string","port":"number","interval":"number","content":"string"},'
 			printf '"prewarm_run":{},'
+			printf '"prewarm_audit":{},'
+			printf '"prewarm_prune":{},'
+			printf '"prewarm_coverage":{},'
 			printf '"warm_keeper_status":{},'
 			printf '"service_start":{},'
 		printf '"service_stop":{},'
@@ -215,6 +218,15 @@ case "${1:-}" in
 				;;
 			prewarm_run)
 				emit_prewarm_run
+				;;
+			prewarm_audit)
+				emit_prewarm_audit
+				;;
+			prewarm_prune)
+				emit_prewarm_prune
+				;;
+			prewarm_coverage)
+				emit_prewarm_coverage
 				;;
 			warm_keeper_status)
 				emit_warm_keeper_status
