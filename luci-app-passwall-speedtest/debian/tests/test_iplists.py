@@ -297,6 +297,24 @@ class RetestFallbackTests(unittest.TestCase):
         self.assertEqual(chosen.per_node["A"], ["5.6.7.8", "9.9.9.9"])
         self.assertEqual(chosen.per_node["B"], ["3.3.3.3", "4.4.4.4"])
 
+    def test_retest_limits_to_top_download_count_datacenters(self):
+        self.cfg["download_count"] = 2
+        nodes = [self.node("A", "9.0.0.1")]
+        rows = [
+            types.SimpleNamespace(node="A", ip="1.1.1.1"),
+            types.SimpleNamespace(node="A", ip="1.1.1.2"),
+            types.SimpleNamespace(node="A", ip="2.2.2.2"),
+            types.SimpleNamespace(node="A", ip="3.3.3.3"),
+        ]
+        asn_map = {"1.1.1.1": "AS1", "1.1.1.2": "AS1",
+                   "2.2.2.2": "AS2", "3.3.3.3": "AS3"}
+        with mock.patch("cfpick.iplists.asn.lookup",
+                        side_effect=lambda ip: {"asn": asn_map[ip]}):
+            chosen = self.select(nodes, rows)
+        self.assertEqual(chosen.per_node["A"],
+                         ["9.0.0.1", "1.1.1.1", "1.1.1.2", "2.2.2.2"])
+        self.assertTrue(any("按机房取 top-2" in line for line in self.log.lines))
+
     def test_refresh_uses_normal_list_in_retest_mode(self):
         nodes = [self.node("A", "2.2.2.2")]
         rows = [types.SimpleNamespace(node="A", ip="1.1.1.1")]

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List
 
-from . import paths, result, tasklog
+from . import asn, paths, result, tasklog
 
 ONLINE_V4 = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)#([A-Za-z0-9]+)$")
 # IPv6 用方括号：`[2606:4700::1]:443#US`；端口可省略（默认 443）。
@@ -353,8 +353,23 @@ def node_latency_max(cfg, node):
         return 0
 
 
+def _retest_asn_key(ip):
+    """机房归组键：ASN；IPv6/未解析到 ASN 时按 IP 单独分组。"""
+    try:
+        info = asn.lookup(ip)
+    except Exception:
+        info = None
+    aid = (info or {}).get("asn", "") or ""
+    return aid if aid else "ip:" + ip
+
+
 def retest_candidates(cfg, nodes, logger):
     rows, _ = result.read_result()
+    try:
+        limit = int(cfg.get("download_count", 5) or 5)
+    except (TypeError, ValueError):
+        limit = 5
+    limit = max(1, min(limit, 10))
     per_node = {}
     for node in nodes:
         ips = []
@@ -364,14 +379,31 @@ def retest_candidates(cfg, nodes, logger):
             ips.append(server)
         except ValueError:
             pass
-        for row in rows:
-            if row.node == node["name"]:
+        node_rows = [
+            row for row in rows
+            if row.node == node["name"] or (
+                getattr(row, "node_id", "") and node.get("id")
+                and getattr(row, "node_id", "") == node.get("id"))
+        ]
+        # 复测也按机房控制：从上次结果（速度降序/延迟升序）选出前 limit 个机房
+        # （复用 download_count 设置），把这些机房的全部结果行加入复测候选。
+        keys = []
+        for row in node_rows:
+            key = _retest_asn_key(row.ip)
+            if key not in keys:
+                if len(keys) >= limit:
+                    break
+                keys.append(key)
+        for row in node_rows:
+            if _retest_asn_key(row.ip) in keys and row.ip:
                 ips.append(row.ip)
         deduped = []
         for ip in ips:
             if ip and ip not in deduped:
                 deduped.append(ip)
         per_node[node["name"]] = deduped[:cfg["test_count"]]
+        logger.log("复测名单 [%s]：从上次结果按机房取 top-%d，候选 %d 个" % (
+            node["name"], limit, len(per_node[node["name"]])))
     total = sum(len(value) for value in per_node.values())
     logger.log("复测模式：候选来自现有 result.csv / 节点原始地址（不重新下载在线列表），共 %d 个" % total)
     return CandidateSet(source="retest", per_node=per_node, limit=cfg["test_count"])

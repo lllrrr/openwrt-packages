@@ -1204,7 +1204,11 @@ build_retest_list_one() {
     # 命令的所有 RHS 再赋值，${nodeid} 此时还未定义（set -u 下直接报 unbound variable）。
     local nodeid="$1" maxn="$2"
     local out="${RUN_DIR}/retest_ips_${nodeid}.txt"
-    local remarks addr dom tmp="${out}.tmp"
+    local remarks addr dom tmp="${out}.tmp" rows="${out}.rows" keys=" " key
+    local lim="${DL_TEST_COUNT:-5}" _kcount=0 _rip _ra _cnt
+    case "$lim" in ''|*[!0-9]*) lim=5 ;; esac
+    [ "$lim" -ge 1 ] 2>/dev/null || lim=5
+    [ "$lim" -le 10 ] 2>/dev/null || lim=10
     remarks=$(uci -q get "passwall.${nodeid}.remarks" 2>/dev/null)
     remarks="${remarks//,/ }"
     addr=$(uci -q get "passwall.${nodeid}.address" 2>/dev/null)
@@ -1222,10 +1226,33 @@ build_retest_list_one() {
     if [ -f "$IP_FILE" ] && [ -n "$remarks" ]; then
         sed -n '2,$p' "$IP_FILE" 2>/dev/null | grep -av '^#' | \
             awk -F, -v n="$remarks" -v id="$nodeid" \
-                'NF>=8 && $1!="" && ((NF>=9 && $9!="" && $9==id) || ((NF<9 || $9=="") && $8==n)) {print $1}' >> "$tmp"
+                'NF>=8 && $1!="" && ((NF>=9 && $9!="" && $9==id) || ((NF<9 || $9=="") && $8==n)) {print $1}' \
+            > "$rows" 2>/dev/null
+        # 复测也按机房控制：从上次结果（下载速度降序/延迟升序）里选出前 lim 个机房
+        # （lim 复用「每节点候选数」设置，即 download_test_count）；IPv6/无 ASN 的
+        # IP 按每个 IP 单独算一组。随后把这些机房的全部结果行加入复测候选。
+        while IFS= read -r _rip; do
+            [ -n "$_rip" ] || continue
+            _ra="$(asn_of_ip "$_rip")"
+            [ -n "$_ra" ] || _ra="ip:$_rip"
+            case "$keys" in *" $_ra "*) continue ;; esac
+            [ "$_kcount" -ge "$lim" ] && break
+            keys="${keys}${_ra} "
+            _kcount=$((_kcount + 1))
+        done < "$rows"
+        while IFS= read -r _rip; do
+            [ -n "$_rip" ] || continue
+            _ra="$(asn_of_ip "$_rip")"
+            [ -n "$_ra" ] || _ra="ip:$_rip"
+            case "$keys" in *" $_ra "*) echo "$_rip" >> "$tmp" ;; esac
+        done < "$rows"
+        rm -f "$rows"
     fi
     awk '!seen[$0]++' "$tmp" | head -n "$maxn" > "$out"
     rm -f "$tmp"
+    _cnt=$(grep -c . "$out" 2>/dev/null)
+    case "$_cnt" in ''|*[!0-9]*) _cnt=0 ;; esac
+    echolog "复测名单 [$(node_label "$nodeid")]：从上次结果按机房取 top-${lim}，候选 ${_cnt} 个（${_kcount} 个机房）"
     [ -s "$out" ]
 }
 
