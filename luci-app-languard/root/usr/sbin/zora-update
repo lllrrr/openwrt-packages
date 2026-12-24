@@ -152,7 +152,8 @@ printf '%s  %s\n' "$DIGEST" "zora-${VER}.tar.gz" > "$SHA_FILE"
 set_status "staging" 65 "Extracting and validating release"
 EXTRACT="$WORK/extract"
 mkdir -p "$EXTRACT"
-tar -xzf "$TAR_FILE" -C "$EXTRACT" || fail "Failed to extract archive"
+# BusyBox tar -o skips restoring archive uid/gid (avoids non-root ownership from build hosts)
+tar -xzof "$TAR_FILE" -C "$EXTRACT" || fail "Failed to extract archive"
 
 STAGE_DIR=""
 if [ -d "$EXTRACT/zora-${VER}/root" ]; then
@@ -197,22 +198,22 @@ for jf in "$STAGE_ROOT/etc/zora/"*.json; do
 	fi
 done
 
-(cd "$STAGE_ROOT" && tar -cf - .) | (cd / && tar -xf -) \
+(cd "$STAGE_ROOT" && tar -cf - .) | (cd / && tar -xof -) \
 	|| fail "Failed to install zora-core files"
 
 if [ -d "$STAGE_DIR/luci-theme-zora" ]; then
 	if [ -d "$STAGE_DIR/luci-theme-zora/root" ]; then
-		(cd "$STAGE_DIR/luci-theme-zora/root" && tar -cf - .) | (cd / && tar -xf -) \
+		(cd "$STAGE_DIR/luci-theme-zora/root" && tar -cf - .) | (cd / && tar -xof -) \
 			|| fail "Failed to install theme root files"
 	fi
 	if [ -d "$STAGE_DIR/luci-theme-zora/htdocs" ]; then
 		mkdir -p /www
-		(cd "$STAGE_DIR/luci-theme-zora/htdocs" && tar -cf - .) | (cd /www && tar -xf -) \
+		(cd "$STAGE_DIR/luci-theme-zora/htdocs" && tar -cf - .) | (cd /www && tar -xof -) \
 			|| fail "Failed to install theme web assets"
 	fi
 	if [ -d "$STAGE_DIR/luci-theme-zora/ucode" ]; then
 		mkdir -p /usr/share/ucode/luci
-		(cd "$STAGE_DIR/luci-theme-zora/ucode" && tar -cf - .) | (cd /usr/share/ucode/luci && tar -xf -) \
+		(cd "$STAGE_DIR/luci-theme-zora/ucode" && tar -cf - .) | (cd /usr/share/ucode/luci && tar -xof -) \
 			|| fail "Failed to install theme ucode templates"
 	fi
 fi
@@ -241,6 +242,22 @@ done
 chmod 644 /www/luci-static/resources/menu-zora.js 2>/dev/null || true
 chmod 644 /usr/share/luci/menu.d/luci-theme-zora.json 2>/dev/null || true
 chmod 644 /usr/share/rpcd/acl.d/luci-theme-zora.json 2>/dev/null || true
+chmod 755 /etc/uci-defaults/30_luci-theme-zora 2>/dev/null || true
+
+chown -R root:root \
+	/www/luci-static/zora \
+	/www/luci-static/resources/menu-zora.js \
+	/www/luci-static/resources/view/zora \
+	/www/luci-static/resources/zora \
+	/usr/share/ucode/luci/template/themes/zora \
+	/usr/lib/lua/zora \
+	/usr/libexec/rpcd/zora.core 2>/dev/null || true
+
+if [ -d "$STAGE_DIR/luci-theme-zora" ] && command -v uci >/dev/null 2>&1; then
+	uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
+	uci -q set luci.themes.Zora='/luci-static/zora'
+	uci -q commit luci
+fi
 
 mkdir -p /etc/zora
 printf '%s\n' "$VER" > /etc/zora/version

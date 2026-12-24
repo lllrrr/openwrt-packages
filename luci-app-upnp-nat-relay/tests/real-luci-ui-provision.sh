@@ -33,6 +33,9 @@ RELEASE="$(sed -n 's/^PKG_RELEASE:=//p' "$PKG/Makefile" | head -n1)"
 docker exec "$CONTAINER" sh -c "
 	set -eu
 	chmod +x /usr/bin/upnp-nat-relay /usr/libexec/rpcd/upnp_nat_relay /etc/init.d/upnp_nat_relay
+	chmod -R a+rX /www/luci-static/resources/upnp-nat-relay \
+		/www/luci-static/resources/view/upnp-nat-relay \
+		/usr/share/rpcd/acl.d/luci-app-upnp-nat-relay.json
 	sed -i 's|@PKG_VERSION@|$VERSION|g; s|@PKG_FULL_VERSION@|$VERSION-r$RELEASE|g' \
 		/usr/bin/upnp-nat-relay /usr/libexec/rpcd/upnp_nat_relay \
 		/www/luci-static/resources/upnp-nat-relay/utils.js

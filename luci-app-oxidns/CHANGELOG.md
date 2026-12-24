@@ -30,6 +30,51 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [Unreleased]
+
+### Fixed
+
+- Warm keeper core API calls (`api_get`, `api_delete_entry`, `api_flush`) now
+  capture `%{http_code}` through a shared `api_curl` transport and return 0
+  only on 2xx. Previously `curl -sS` returned 0 on HTTP 401/404/500, so a
+  failed `--rebuild` flush still printed "flushed" and warmed into an
+  uncleared cache, a failed preflush delete still ran dig against a fresh old
+  entry, and a failed recorder page could overwrite `heat.tsv` with an empty
+  snapshot. Failures now log the status and leave previous state intact;
+  added 401/500 fixture tests for all three paths.
+- Prewarm single-flight lock reclaims a lock whose pid is valid but whose
+  process is dead immediately, instead of waiting up to 30 minutes on the
+  acquire epoch. Only a missing/invalid pid uses a short grace window
+  (`PREWARM_LOCK_PID_GRACE`, default 30s) to protect a concurrent acquirer;
+  `pid` is published with `noclobber` (O_EXCL) and re-checked before removal
+  to close the mkdir/pid race. Added dead-pid and race regression tests.
+- `settings_save` now reports `restart_required` and `restart_required_fields`
+  when `config_path`, `working_dir` or `log_syslog` changes. UCI-only writes
+  never updated the running procd instance (`-c`/`-d`, stdout/stderr), yet the
+  UI only showed "Settings saved." The settings page now warns that a restart
+  is required and exposes a one-click "Restart to apply" action backed by the
+  existing `service_restart` RPC.
+- `prewarm_save` immediately syncs the single tagged 04:00 `--rebuild` line in
+  `/etc/crontabs/root` according to `enabled`, `warm_keeper` and
+  `rebuild_cron`, instead of waiting for the next init.d start/restart;
+  `--rebuild` now also checks the UCI switches before flushing `cache_warm`, so
+  a stale cron entry cannot warm a disabled pool.
+- Core upload trust root now uses every published architecture's pinned release
+  archive (`core.targets.<arch>.sha256`) in addition to the optional
+  `binary_sha256` (currently x86_64 only). Previously only `binary_sha256` was
+  checked, so uploads always failed with `upload_pin_mismatch` on aarch64,
+  i386, armv7 and armv6 even for the exact pinned official archive, while x86_64
+  could only restore a byte-identical binary. READMEs and the Core page now
+  state the real boundary: uploads can only restore the exact pinned official
+  core, and MIPS/armv5 cannot install a core through this app. Added an offline
+  upload-pin matrix test covering all five targets and unpinned architectures.
+- Startup gate failure now schedules one delayed retry of the skipped first
+  prewarm pass (`GATE_RETRY_DELAY`, default 30s) and waits for the warm keeper
+  pool before retrying. Previously `interval=0` (run once) set `NEXT_RUN` about
+  a year ahead after the gate timed out, leaving the whole boot with zero
+  prewarming until the service restarted. Added a fake-clock loop regression
+  test for `interval=0` + gate timeout.
+
 ## [0.3.14] - 2026-12-23
 
 ### Fixed

@@ -816,7 +816,9 @@ emit_settings_read() {
 	json_bool "$PROXY_SET"
 	printf ',"github_token_set":'
 	json_bool "$TOKEN_SET"
-	printf '}\n'
+	# Optional trailing JSON fields, used by settings_save to report whether
+	# the running procd instance must be restarted to pick up the new values.
+	printf '%s}\n' "${1:-}"
 }
 
 settings_value() {
@@ -871,6 +873,11 @@ emit_settings_save() {
 		return 1
 	fi
 	load_settings
+	# Snapshot the values the running procd instance was started with. UCI
+	# changes alone do not alter -c/-d or stdout/stderr of an active service.
+	OLD_CONFIG_PATH="$CONFIG_PATH"
+	OLD_WORKING_DIR="$WORKING_DIR"
+	OLD_LOG_SYSLOG="$LOG_SYSLOG"
 
 	if ! REPOSITORY_VALUE="$(settings_value core_repository "$INPUT")" ||
 		! BUNDLE_VALUE="$(settings_value core_bundle "$INPUT")" ||
@@ -956,7 +963,18 @@ emit_settings_save() {
 		json_error "settings_save_failed" "failed to commit oxidns settings"
 		return 1
 	fi
-	emit_settings_read
+	# Report which runtime-sensitive fields changed so the UI can tell the
+	# operator to restart OxiDNS instead of claiming the new values are live.
+	SETTINGS_RESTART_FIELDS=''
+	[ "$CONFIG_VALUE" = "$OLD_CONFIG_PATH" ] || \
+		SETTINGS_RESTART_FIELDS="${SETTINGS_RESTART_FIELDS:+$SETTINGS_RESTART_FIELDS,}\"config_path\""
+	[ "$WORKING_VALUE" = "$OLD_WORKING_DIR" ] || \
+		SETTINGS_RESTART_FIELDS="${SETTINGS_RESTART_FIELDS:+$SETTINGS_RESTART_FIELDS,}\"working_dir\""
+	[ "$LOG_SYSLOG_VALUE" = "$OLD_LOG_SYSLOG" ] || \
+		SETTINGS_RESTART_FIELDS="${SETTINGS_RESTART_FIELDS:+$SETTINGS_RESTART_FIELDS,}\"log_syslog\""
+	SETTINGS_RESTART_REQUIRED=0
+	[ -z "$SETTINGS_RESTART_FIELDS" ] || SETTINGS_RESTART_REQUIRED=1
+	emit_settings_read ",\"restart_required\":$(json_bool "$SETTINGS_RESTART_REQUIRED"),\"restart_required_fields\":[$SETTINGS_RESTART_FIELDS]"
 }
 
 # C1: shared JSON string decoder for the no-jsonfilter fallback. Handles the

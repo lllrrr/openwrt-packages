@@ -1187,8 +1187,8 @@ msgstr "已安装代理软件但未运行"
 msgid "Proxy software is installed, but its service is not running."
 msgstr "已安装代理软件，但服务未运行。"
 
-msgid "Read-only probe of installed proxy software and its runtime prerouting rules. The relay never modifies proxy configuration."
-msgstr "只读检查已安装的代理软件及其运行时 prerouting 规则；relay 不会修改代理配置。"
+msgid "Read-only check of installed proxy software and whether it may intercept inbound mappings (supports 7 common packages; only OpenClash can confirm an exemption). The relay never modifies proxy configuration."
+msgstr "只读检查已安装的代理软件以及是否会拦截入站映射（支持 7 种常见代理，仅 OpenClash 可确认放行）；不会修改代理配置。"
 
 msgid "Reading installed proxy software and the live prerouting ruleset"
 msgstr "正在读取已安装的代理软件和实时 prerouting 规则"
@@ -1255,3 +1255,141 @@ msgstr "代理兼容性检查失败"
 
 msgid "relay DNAT table not installed"
 msgstr "relay DNAT 表未安装"
+
+msgid "Unable to verify the applied configuration. Reload and try again."
+msgstr "无法确认已应用的配置。请刷新页面后重试。"
+
+msgid "Run Setup Wizard"
+msgstr "运行设置向导"
+
+msgid "Network and downstream router settings are saved. Run the wizard again if your network changes."
+msgstr "网络和下游路由器设置已保存。网络变化后可重新运行向导。"
+
+msgid "Choose the interface facing the downstream router, confirm its IP and gateway, and set the allowed external ports."
+msgstr "选择连接下游路由器的接口，确认接口 IP 与网关，并设置允许的外部端口范围。"
+
+msgid "Open Setup Wizard"
+msgstr "打开设置向导"
+
+msgid "Waiting for the first sync"
+msgstr "等待首次同步"
+
+msgid "The service is starting and will sync mappings automatically."
+msgstr "服务正在启动，稍后会自动同步映射。"
+
+msgid "Service is running"
+msgstr "服务运行中"
+
+msgid "The service is running in dry-run mode."
+msgstr "服务正在试运行模式下运行。"
+
+msgid "The service is running and the latest sync completed successfully."
+msgstr "服务运行中，最近一次同步已成功完成。"
+
+msgid "The last sync needs attention"
+msgstr "最近一次同步需要处理"
+
+msgid "Some DNAT rules failed; existing rules were preserved. Check Logs and sync again."
+msgstr "部分 DNAT 规则写入失败，原有规则已保留。请查看日志后重新同步。"
+
+msgid "Check Logs for the failure reason, adjust the configuration or network, then start or sync again."
+msgstr "查看日志中的失败原因，调整配置或网络后重新启动或同步。"
+
+msgid "Open Logs"
+msgstr "查看日志"
+
+msgid "Start the service"
+msgstr "启动服务"
+
+msgid "After the setup wizard is complete, start the service to read and relay mappings."
+msgstr "完成设置向导后，启动服务以读取并中继映射。"
+
+msgid "The service is running and waiting for a sync result."
+msgstr "服务运行中，正在等待同步结果。"
+
+msgid "Verify synced mappings"
+msgstr "确认已同步映射"
+
+msgid "After the service starts and syncs, check the mapping and external reachability here."
+msgstr "服务启动并同步后，在这里确认映射和外网可达性。"
+
+msgid "Open Mappings"
+msgstr "查看映射表"
+
+msgid "Dry run mode is enabled"
+msgstr "已启用试运行模式"
+
+msgid "Dry run only reads and filters mappings without creating DNAT rules. Turn it off in Settings, then sync again."
+msgstr "试运行模式只读取和筛选映射，不会创建 DNAT 规则。请到设置中关闭后重新同步。"
+
+msgid "Open Settings"
+msgstr "打开设置"
+
+msgid "Fix the sync problem first, then check the synced mappings here."
+msgstr "请先解决同步问题，再在这里查看已同步映射。"
+
+msgid "Mappings are synced"
+msgstr "映射已同步"
+
+msgid "%d mapping(s) are synced and %d rejected. Verify external access from the downstream device."
+msgstr "已同步 %d 条映射，拒绝 %d 条。请从下游设备验证外网访问。"
+
+msgid "%d mapping(s) are synced. Verify external access from the downstream device."
+msgstr "已同步 %d 条映射。请从下游设备验证外网访问。"
+
+msgid "No mappings synced yet"
+msgstr "暂无可同步映射"
+
+msgid "The last sync succeeded, but the downstream router reported no relayed mappings. Confirm UPnP is enabled there and a mapping exists, then run Sync Now."
+msgstr "最近一次同步成功，但下游路由器没有上报可中继的映射。请确认下游已开启 UPnP 并存在映射，然后点击立即同步。"
+
+msgid "After the first sync completes, check the synced mapping count here."
+msgstr "首次同步完成后，可在这里查看已同步映射数量。"
+
+msgid "All set"
+msgstr "全部完成"
+
+msgid "Next step"
+msgstr "下一步"
+
+msgid "Please wait"
+msgstr "请稍候"
+
+msgid "In progress"
+msgstr "进行中"
+
+msgid "Needs attention"
+msgstr "需要处理"
+
+msgid "Done"
+msgstr "已完成"
+
+msgid "To do"
+msgstr "待完成"
+
+msgid "Hide guide"
+msgstr "收起引导"
+
+msgid "Saving..."
+msgstr "保存中..."
+
+msgid "Unable to save guide state: %s"
+msgstr "无法保存引导状态：%s"
+
+msgid "Start here"
+msgstr "从这里开始"
+
+msgid "You do not need to understand every option. Follow the highlighted step to set up and verify the relay."
+msgstr "不需要先理解所有选项。按高亮标出的下一步操作，即可完成设置并验证中继。"
+
+msgid "Beginner guide"
+msgstr "新手引导"
+
+msgid "Show the setup guide again on Overview and Settings."
+msgstr "在概览和设置页重新显示设置引导。"
+
+msgid "New to UPnP NAT Relay? Run the setup wizard first to match your downstream router and upstream WAN. This page is for later adjustments."
+msgstr "首次使用 UPnP NAT 中继？建议先运行设置向导，匹配下游路由器和上游 WAN。本页用于后续微调。"
+
+msgid "Show beginner guide again"
+msgstr "重新显示新手引导"

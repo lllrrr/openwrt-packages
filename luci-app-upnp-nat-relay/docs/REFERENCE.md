@@ -303,6 +303,7 @@ package/luci-app-upnp-nat-relay/
 3. 守护进程按配置间隔自动同步 UPnP 映射
 4. 同步结果写入状态文件 `/tmp/upnp_nat_relay/`
 5. 日志写入 `/tmp/upnp_nat_relay/upnp-nat-relay.log`
+6. 网络检测结果持久化保存在 `/etc/upnp_nat_relay/network_cache.json`，配置未变化时跨页面和重启复用
 
 ## UCI 配置参考
 

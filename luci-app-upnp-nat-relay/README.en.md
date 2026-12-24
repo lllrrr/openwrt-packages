@@ -3,7 +3,7 @@
 [简体中文](README.md) · **English**
 
 <!-- release-version:start -->
-Current version: [v1.3.17-3](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
+Current version: [v1.3.18-1](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.18-1)
 <!-- release-version:end -->
 
 Relay UPnP port mappings from a downstream router through its upstream OpenWrt router using a dedicated nftables DNAT chain.
@@ -17,10 +17,10 @@ The upstream router needs firewall4 / nftables and access to the downstream rout
 OpenWrt 25.12.x uses APK, 24.10.x uses IPK, and 23.05.x support is experimental. Download the matching package and checksums from [Releases](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases). For APK, use the [signed Yun feed](https://github.com/hello-yunshu/yun-openwrt-packages/blob/main/docs/INSTALL.md) or follow the release instructions. Remove the old `luci-app-upnp-bridge-relay` package before migrating.
 
 <!-- release-download:start -->
-- [Release page](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
-- IPK: [luci-app-upnp-nat-relay_1.3.17-r3_all.ipk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay_1.3.17-r3_all.ipk)
-- APK: [luci-app-upnp-nat-relay-1.3.17-r3.apk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay-1.3.17-r3.apk)
-- Checksums: [sha256sums.txt](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/sha256sums.txt)
+- [Release page](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.18-1)
+- IPK: [luci-app-upnp-nat-relay_1.3.18-r1_all.ipk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.18-1/luci-app-upnp-nat-relay_1.3.18-r1_all.ipk)
+- APK: [luci-app-upnp-nat-relay-1.3.18-r1.apk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.18-1/luci-app-upnp-nat-relay-1.3.18-r1.apk)
+- Checksums: [sha256sums.txt](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.18-1/sha256sums.txt)
 <!-- release-download:end -->
 
 ## Get started

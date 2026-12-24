@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-upnp-nat-relay
 PKG_VERSION:=$(shell cat $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../../VERSION)
-PKG_RELEASE:=5
+PKG_RELEASE:=1
 
 PKG_MAINTAINER:=yunshu
 PKG_LICENSE:=GPL-3.0
@@ -95,6 +95,10 @@ define Package/luci-app-upnp-nat-relay/postinst
 	done; \
 	uci -q commit upnp_nat_relay 2>/dev/null || true; \
 	rm -rf /etc/upnp_nat_relay/cache/openclash_* /tmp/upnp_nat_relay/openclash_* /tmp/upnp_nat_relay/log_state/openclash_* 2>/dev/null || true; \
+	if [ -f /tmp/upnp_nat_relay/network_cache.json ]; then \
+		[ -f /etc/upnp_nat_relay/network_cache.json ] || mv /tmp/upnp_nat_relay/network_cache.json /etc/upnp_nat_relay/network_cache.json 2>/dev/null || true; \
+		rm -f /tmp/upnp_nat_relay/network_cache.json 2>/dev/null || true; \
+	fi; \
 	[ -x /etc/init.d/upnp_nat_relay ] && /etc/init.d/upnp_nat_relay enable 2>/dev/null; \
 	uci -q get luci.languages.zh_cn >/dev/null || uci -q set luci.languages.zh_cn='简体中文'; \
 	uci -q commit luci; \

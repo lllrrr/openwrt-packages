@@ -209,11 +209,13 @@ function makeForm() {
 		return node;
 	};
 
-	Map.prototype.render = function() {
-		const mapEl = E('div', { 'class': 'cbi-map' }, [
-			E('h2', { 'name': 'content' }, this.title),
-			E('div', { 'class': 'cbi-map-descr' }, this.desc)
-		]);
+	Map.prototype.renderContents = function() {
+		const mapEl = (this.root ??= E('div', { 'class': 'cbi-map' }));
+
+		/* Like the real map, re-rendering replaces every child of the root. */
+		mapEl.children = [];
+		mapEl.appendChild(E('h2', { 'name': 'content' }, this.title));
+		mapEl.appendChild(E('div', { 'class': 'cbi-map-descr' }, this.desc));
 
 		for (const section of this.sections) {
 			const sectionEl = E('div', { 'class': 'cbi-section' }, [ E('h3', {}, section.title) ]);
@@ -238,6 +240,10 @@ function makeForm() {
 		}
 
 		return new Sync(mapEl);
+	};
+
+	Map.prototype.render = function() {
+		return this.renderContents();
 	};
 
 	function ListValue(name, title, desc) { Option.call(this, 'ListValue', name, title, desc); }
@@ -428,6 +434,18 @@ const fullconeCell = nftFullcone.page.children[0].children[2].children[1].childr
 eq(fullconeCell.children, [ 'FULLCONENAT (nftables)' ],
 	'status card understands the runtime full-cone mode names');
 
+/* --- Save & Apply re-renders the map without dropping the status card ----- */
+
+const saved = render(stockFeatures, stockStatus, 'flow_offloading');
+
+saved.map.renderContents();
+
+eq(saved.page.children[0].children[2].attrs['class'], 'cbi-section turboacc-status',
+	'status card stays visible when Save & Apply re-renders the form');
+eq(saved.page.children[0].children[3].attrs['class'], 'cbi-section',
+	'acceleration section remains after the status card');
+
+
 /* --- MediaTek: HNAT, WED and nftables full-cone --------------------------- */
 
 const mediaTekFeatures = {
@@ -442,7 +460,12 @@ const mediaTekFeatures = {
 };
 
 const mediaTek = render(mediaTekFeatures,
-	{ engine: 'mediatek_hnat', hw: false, fullcone: '1', cca: 'bbr' }, 'mediatek_hnat');
+	{ engine: 'mediatek_hnat', hw: true, fullcone: '1', cca: 'bbr' }, 'mediatek_hnat');
+
+const mediaTekHwCell =
+	mediaTek.page.children[0].children[2].children[1].children[0].children[1].children[1];
+eq(mediaTekHwCell.children, [ 'Enabled' ],
+	'MediaTek HNAT reports hardware offload as enabled');
 
 eq(mediaTek.map.sections.length, 3, 'MediaTek system shows the full-cone section');
 eq(mediaTek.map.sections.map(function(s) { return s.title; }),
@@ -527,6 +550,16 @@ eq(values(readyOption), [ 'disabled', 'qca_nss_ecm' ],
 	'the QCA engine is offered once the tier starts ECM');
 ok(!/wired tier/.test(readyOption.values[1].desc),
 	'the full tier adds no warning to the engine description');
+
+/* --- hardware offload is inherent to vendor hardware engines -------------- */
+
+const qcaHardware = render(readyFeatures,
+	{ engine: 'qca_nss_ecm', hw: true, cca: 'cubic' }, 'qca_nss_ecm');
+const qcaHardwareHwCell =
+	qcaHardware.page.children[0].children[2].children[1].children[0].children[1].children[1];
+
+eq(qcaHardwareHwCell.children, [ 'Enabled' ],
+	'QCA NSS ECM reports hardware offload as enabled');
 
 /* --- engines without sub-options leave room below the section ------------- */
 

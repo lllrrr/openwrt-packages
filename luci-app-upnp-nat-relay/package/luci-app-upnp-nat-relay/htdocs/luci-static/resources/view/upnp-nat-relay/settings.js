@@ -6,6 +6,7 @@
 'require form';
 'require uci';
 'require upnp-nat-relay/utils as utils';
+'require upnp-nat-relay.onboarding as onboarding';
 
 var callStatus = rpc.declare({
 	object: 'upnp_nat_relay',
@@ -382,21 +383,30 @@ return view.extend({
 			uci.load('upnp_nat_relay').catch(utils.loadFailed('settings')),
 			utils.rpcWithRetry(function() { return callProxyCompat(); }).catch(function(error) {
 				return { _error: error };
-			})
+			}),
+			onboarding.readState()
 		]).then(function(results) {
 			if (results[0] && results[0]._loadError)
 				return results[0];
-			return results[1];
+			return {
+				proxy: results[1],
+				guide: results[2] || { seen: [], setupDone: false, replay: false }
+			};
 		});
 	},
 
-	render: function(proxyResult) {
+	render: function(data) {
 		utils.loadSharedCSS();
-		if (proxyResult && proxyResult._loadError)
+		if (data && data._loadError)
 			return E('div', { 'class': 'cbi-map' }, [
 				E('h2', { 'name': 'content' }, _('Settings')),
-				utils.errorPanel(_('Unable to load configuration'), _('Retry the page; if it keeps failing, check the service log.'), proxyResult._loadError)
+				utils.errorPanel(_('Unable to load configuration'), _('Retry the page; if it keeps failing, check the service log.'), data._loadError)
 			]);
+		var proxyResult = data && data.proxy ? data.proxy : null;
+		var guideState = data && data.guide ? data.guide : { seen: [], setupDone: false, replay: false };
+		var canPersistGuide = !(typeof L !== 'undefined' && L.hasViewPermission && L.hasViewPermission() === false);
+		var seenGuides = onboarding.parseSeen(guideState.seen);
+		var basicGuideSeen = onboarding.isSeen(seenGuides, onboarding.BASIC_GUIDE_ID);
 		var m, s, o;
 
 		m = new form.Map('upnp_nat_relay', _('Settings'));
@@ -430,6 +440,12 @@ return view.extend({
 		o.placeholder = '3';
 		o.rmempty = false;
 
+		if (basicGuideSeen && canPersistGuide) {
+			o = s.option(form.DummyValue, '_guide_reset', _('Beginner guide'),
+				_('Show the setup guide again on Overview and Settings.'));
+			o.cfgvalue = function() { return ''; };
+		}
+
 		s = m.section(form.TypedSection, 'service', _('Automation'));
 		s.anonymous = true;
 
@@ -442,7 +458,7 @@ return view.extend({
 		s.anonymous = true;
 
 		o = s.option(form.DummyValue, '_proxy_compat', _('Compatibility status'),
-			_('Read-only probe of installed proxy software and its runtime prerouting rules. The relay never modifies proxy configuration.'));
+			_('Read-only check of installed proxy software and whether it may intercept inbound mappings (supports 7 common packages; only OpenClash can confirm an exemption). The relay never modifies proxy configuration.'));
 		o.cfgvalue = function() { return ''; };
 
 		s = m.section(form.TypedSection, 'service', _('Logging'));
@@ -457,6 +473,55 @@ return view.extend({
 		o.default = 'info';
 		o.rmempty = false;
 
+		var guideDismissButton = !basicGuideSeen ? E('button', {
+			'type': 'button',
+			'class': 'cbi-button',
+			'data-ubr-guide-dismiss': '1'
+		}, [ _('Hide guide') ]) : null;
+		if (guideDismissButton) {
+			if (!canPersistGuide)
+				guideDismissButton.disabled = true;
+			guideDismissButton.addEventListener('click', function() {
+				if (!canPersistGuide || guideDismissButton.disabled)
+					return;
+				utils.setBusy(guideDismissButton, _('Saving...'));
+				onboarding.markSeen(onboarding.BASIC_GUIDE_ID, seenGuides).then(function() {
+					window.location.reload();
+				}).catch(function(error) {
+					utils.resetBusy(guideDismissButton);
+					ui.addNotification(null, E('p', _('Unable to save guide state: %s').format(error && error.message ? error.message : error)), 'error');
+				});
+			});
+		}
+		var guideCard = !basicGuideSeen ? E('div', { 'class': 'cbi-section ubr-guide', 'data-ubr-guide': 'settings' }, [
+			E('div', { 'class': 'ubr-guide-head' }, [
+				E('h3', {}, [ _('Beginner guide') ]),
+				guideDismissButton
+			]),
+			E('p', { 'class': 'ubr-guide-intro' }, [ _('New to UPnP NAT Relay? Run the setup wizard first to match your downstream router and upstream WAN. This page is for later adjustments.') ]),
+			E('div', { 'class': 'ubr-guide-next-actions' }, [
+				E('a', { 'class': 'btn cbi-button cbi-button-action', 'href': utils.pageUrl('wizard') }, [ _('Open Setup Wizard') ])
+			])
+		]) : null;
+		var resetGuideButton = basicGuideSeen && canPersistGuide ? E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-action',
+			'data-ubr-guide-reset': '1'
+		}, [ _('Show beginner guide again') ]) : null;
+		if (resetGuideButton) {
+			resetGuideButton.addEventListener('click', function() {
+				if (resetGuideButton.disabled)
+					return;
+				utils.setBusy(resetGuideButton, _('Saving...'));
+				onboarding.resetSeen(onboarding.BASIC_GUIDE_ID, seenGuides).then(function() {
+					window.location.reload();
+				}).catch(function(error) {
+					utils.resetBusy(resetGuideButton);
+					ui.addNotification(null, E('p', _('Unable to save guide state: %s').format(error && error.message ? error.message : error)), 'error');
+				});
+			});
+		}
+
 		return m.render().then(function(rendered) {
 			var widget = buildProxyCompatibilityStatus(proxyResult);
 			var row = rendered && rendered.querySelector
@@ -465,7 +530,23 @@ return view.extend({
 				: null;
 			var field = row && row.querySelector ? row.querySelector('.cbi-value-field') : null;
 			if (field)
-				field.appendChild(widget.node);
+				field.insertBefore(widget.node, field.firstChild);
+			if (guideCard) {
+				var firstSection = rendered && rendered.querySelector ? rendered.querySelector('.cbi-section') : null;
+				if (firstSection && firstSection.parentNode)
+					firstSection.parentNode.insertBefore(guideCard, firstSection);
+				else if (rendered)
+					rendered.appendChild(guideCard);
+			}
+			if (resetGuideButton) {
+				var resetRow = rendered && rendered.querySelector
+					? (rendered.querySelector('.cbi-value[data-name="_guide_reset"]') ||
+						rendered.querySelector('[id*="cbi-upnp_nat_relay-main-_guide_reset"]'))
+					: null;
+				var resetField = resetRow && resetRow.querySelector ? resetRow.querySelector('.cbi-value-field') : null;
+				if (resetField)
+					resetField.insertBefore(resetGuideButton, resetField.firstChild);
+			}
 			return utils.renderWithFooter(rendered, utils.FOOTER_OPTIONS);
 		});
 	},

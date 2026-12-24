@@ -6,10 +6,15 @@
 #   - 没有缓存 → {"cached":0,...}
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-RELAY="$ROOT/package/luci-app-upnp-nat-relay/root/usr/bin/upnp-nat-relay"
+root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+RELAY="$root/package/luci-app-upnp-nat-relay/root/usr/bin/upnp-nat-relay"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
+
+grep -q '^NETWORK_CACHE_FILE="${RESOURCES_DIR}/network_cache.json"$' "$RELAY" || {
+	echo 'FAIL: 网络检测缓存必须保存在持久化的 /etc/upnp_nat_relay 下' >&2
+	exit 1
+}
 
 NETWORK_CACHE_FILE="$TMP/network_cache.json"
 export NETWORK_CACHE_FILE

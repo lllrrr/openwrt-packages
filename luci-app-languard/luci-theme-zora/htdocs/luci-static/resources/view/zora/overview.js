@@ -70,6 +70,45 @@ function copyText(txt, label) {
 	}
 }
 
+function dismissDynamicOverlay(el) {
+	if (!el || el.getAttribute('data-zora-closing') === '1') return;
+	el.setAttribute('data-zora-closing', '1');
+	el.removeAttribute('id');
+	el.classList.remove('is-open');
+	setTimeout(function() {
+		if (el.parentNode) el.parentNode.removeChild(el);
+	}, 180);
+}
+
+function positionAnchoredPopover(pop, anchor, fallbackW, fallbackH) {
+	if (window.innerWidth <= 760 || !anchor) {
+		pop.style.setProperty('--zora-pop-origin', 'bottom center');
+		return;
+	}
+	var r = anchor.getBoundingClientRect();
+	var popW = pop.offsetWidth || Math.min(fallbackW || 340, window.innerWidth - 24);
+	var popH = pop.offsetHeight || (fallbackH || 320);
+	var left = Math.min(window.innerWidth - popW - 12, Math.max(12, r.right - popW));
+	var top = r.bottom + 8;
+	var originY = 'top';
+	if (top + popH > window.innerHeight - 12) {
+		var aboveTop = r.top - popH - 8;
+		if (aboveTop >= 12) {
+			top = aboveTop;
+			originY = 'bottom';
+		} else {
+			top = Math.max(12, window.innerHeight - popH - 12);
+			if ((top + popH / 2) < (r.top + r.height / 2)) originY = 'bottom';
+		}
+	}
+	pop.style.left = Math.round(left) + 'px';
+	pop.style.top = Math.round(top) + 'px';
+	var anchorCx = r.left + r.width / 2;
+	var relX = anchorCx - left;
+	var originX = relX < popW * 0.38 ? 'left' : (relX > popW * 0.62 ? 'right' : 'center');
+	pop.style.setProperty('--zora-pop-origin', originY + ' ' + originX);
+}
+
 function fmtOrbHwInfo(gw) {
 	gw = gw || {};
 	var cpuRaw = String(gw.cpu_model || '').trim();
@@ -786,6 +825,7 @@ return view.extend({
 
 			var curW = cfg.w;
 			var curH = cfg.h;
+			var changed = false;
 
 			var snapWidth = function(pxW) {
 				var estCols = Math.max(1, Math.round((pxW + 14) / (colUnit + 14)));
@@ -816,7 +856,8 @@ return view.extend({
 				if (nw !== curW || nh !== curH) {
 					curW = nw;
 					curH = nh;
-					self.updateCardSize(cfg.id, nw, nh, false);
+					changed = true;
+					self.updateCardSize(cfg.id, nw, nh, false, true);
 					hud.textContent = Ltxt(nw + '列 × ' + nh + '行', nw + 'c × ' + nh + 'r');
 				}
 			};
@@ -829,7 +870,10 @@ return view.extend({
 				if (hud.parentNode) hud.parentNode.removeChild(hud);
 				card.classList.remove('is-resizing');
 				card.setAttribute('draggable', self.editMode ? 'true' : 'false');
-				zrpc.saveBentoLayout(self.layout);
+				if (changed) {
+					zrpc.saveBentoLayout(self.layout);
+					self.updateWidget(cfg.id);
+				}
 			};
 
 			handle.addEventListener('pointermove', onMove);
@@ -876,7 +920,7 @@ return view.extend({
 		});
 	},
 
-	updateCardSize: function(id, w, h, persist) {
+	updateCardSize: function(id, w, h, persist, skipRender) {
 		var cfg = this.getWidgetCfg(id);
 		if (!cfg) return;
 		cfg.w = w;
@@ -896,7 +940,7 @@ return view.extend({
 			});
 		}
 		if (persist) zrpc.saveBentoLayout(this.layout);
-		this.updateWidget(id);
+		if (!skipRender) this.updateWidget(id);
 	},
 
 	swapWidgets: function(idA, idB) {
@@ -972,11 +1016,18 @@ return view.extend({
 			E('div', { 'id': 'zora-wdg-list', 'class': 'switch-list' })
 		]);
 		host.appendChild(drawer);
+		if (window.ZoraShell && window.ZoraShell.bindSheetSwipe) {
+			window.ZoraShell.bindSheetSwipe(drawer, function() { self.closeWidgetDrawer(true); });
+		}
 		this.widgetDrawerEl = drawer;
 	},
 
 	openWidgetDrawer: function() {
 		if (!this.widgetDrawerEl) return;
+		if (window.ZoraShell && window.ZoraShell.bindSheetSwipe) {
+			var self = this;
+			window.ZoraShell.bindSheetSwipe(this.widgetDrawerEl, function() { self.closeWidgetDrawer(true); });
+		}
 		if (window.ZoraShell) window.ZoraShell.closeOverlays();
 		else {
 			this.closeInspector(false);
@@ -1234,6 +1285,12 @@ return view.extend({
 						});
 						listEl.addEventListener('keydown', function(ev) {
 							if (ev.key !== 'Enter' && ev.key !== ' ') return;
+							var limBtn = ev.target && ev.target.closest ? ev.target.closest('[data-limit-ip], [data-limit-mac]') : null;
+							if (limBtn) {
+								ev.preventDefault();
+								self.openInspector(limBtn.getAttribute('data-limit-ip') || '', limBtn.getAttribute('data-limit-mac') || '', true);
+								return;
+							}
 							var card = ev.target && ev.target.closest ? ev.target.closest('[data-open-ip], [data-open-mac]') : null;
 							if (card) {
 								ev.preventDefault();
@@ -1513,8 +1570,7 @@ return view.extend({
 			return E('div', { 'class': 'bento-inner' }, [
 				E('div', { 'class': 'card-head' }, [
 					E('div', { 'class': 'card-head-left' }, [
-						E('h2', { 'class': 'card-title' }, meta.title),
-						E('span', { 'class': 'badge-pill is-warn', 'id': 'zora-ev-pending-badge', 'hidden': 'hidden' }, '0 ' + Ltxt('待审', 'Pending'))
+						E('h2', { 'class': 'card-title' }, meta.title)
 					]),
 					E('div', { 'class': 'card-head-right' }, [
 						E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-ev-tabs' }, [
@@ -1957,7 +2013,6 @@ return view.extend({
 			var kind = zrpc.guessDevKind(d);
 			var tot = d.total;
 			var proxy = honkOn ? d.proxy : 0;
-			var proxyShare = tot > 0 ? Math.round(proxy * 100 / tot) : 0;
 			var liveBps = d.dn_bps + d.up_bps;
 			var directLive = d.direct_dn_bps + d.direct_up_bps;
 			var proxyLive = honkOn ? (d.proxy_dn_bps + d.proxy_up_bps) : 0;
@@ -1974,16 +2029,12 @@ return view.extend({
 			var hasRule = !!(r && r.enabled !== false && ((r.down_mbps || 0) > 0 || (r.up_mbps || 0) > 0 || (r.ct_limit || 0) > 0));
 			var statusPill = '';
 			if (d.blocked) {
-				statusPill = '<span class="flow-status-pill is-blocked"><span class="pill-mini-dot"></span>' + Ltxt('已断网', 'Blocked') + '</span>';
+				statusPill = '<button type="button" class="flow-status-pill is-blocked" style="cursor:pointer;" data-open-ip="' + esc(d.ip) + '" data-open-mac="' + esc(d.mac) + '" title="' + esc(Ltxt('点击打开设备详情解除断网', 'Click to inspect & unblock')) + '"><span class="pill-mini-dot"></span>' + Ltxt('已断网', 'Blocked') + '</button>';
 			} else if (hasRule) {
 				var limTxt = (r.down_mbps || 0) > 0 ? (Ltxt('下', 'Dn ') + r.down_mbps + 'M') : ((r.up_mbps || 0) > 0 ? (Ltxt('上', 'Up ') + r.up_mbps + 'M') : ('CT ' + r.ct_limit));
 				statusPill = '<button type="button" class="flow-status-pill is-limit-glass" data-limit-ip="' + esc(d.ip) + '" data-limit-mac="' + esc(d.mac) + '"><span class="pill-mini-dot"></span>' + Ltxt('限速 ', 'Limit ') + esc(limTxt) + '</button>';
 			} else if (d.is_new) {
-				statusPill = '<span class="flow-status-pill is-new"><span class="pill-mini-dot"></span>' + Ltxt('待准入', 'Pending') + '</span>';
-			} else if (honkOn && proxy > 0) {
-				statusPill = '<span class="flow-status-pill is-proxy"><span class="pill-mini-dot"></span>' + Ltxt('代理 ', 'Proxy ') + proxyShare + '%</span>';
-			} else {
-				statusPill = '<span class="flow-status-pill"><span class="pill-mini-dot"></span>' + Ltxt('纯直连', 'Direct') + '</span>';
+				statusPill = '<button type="button" class="flow-status-pill is-new" style="cursor:pointer;" data-open-ip="' + esc(d.ip) + '" data-open-mac="' + esc(d.mac) + '" title="' + esc(Ltxt('点击打开设备详情审核准入', 'Click to inspect & review device')) + '"><span class="pill-mini-dot"></span>' + Ltxt('待准入', 'Pending') + '</button>';
 			}
 
 			var rateHtml = liveBps > 0
@@ -2456,17 +2507,6 @@ return view.extend({
 		var arp24h = Number(d.arp_24h || 0);
 		var realipOk = (ir.realip_ok !== false);
 
-		var pendBadge = this.byId('zora-ev-pending-badge');
-		if (pendBadge) {
-			if (pending.length > 0) {
-				pendBadge.hidden = false;
-				pendBadge.className = 'badge-pill is-warn tabular';
-				pendBadge.textContent = pending.length + ' ' + Ltxt('待审', 'Pending');
-			} else {
-				pendBadge.hidden = true;
-			}
-		}
-
 		var defaultTab = pending.length > 0 ? 'pending' : 'audit';
 		var activeTab = this._eventsTabPicked ? (this.eventsTab || defaultTab) : defaultTab;
 		this.eventsTab = activeTab;
@@ -2555,9 +2595,10 @@ return view.extend({
 
 			var blocksHtml = recentBlocks.length
 				? '<div class="zora-audit-list">' + recentBlocks.slice(0, 8).map(function(b) {
-					return '<div class="zora-audit-row">' +
+					var blockTip = [b.ip || '', b.user || '', b.note || '', b.cc || '', b.source || 'manual'].filter(Boolean).join(' · ');
+					return '<div class="zora-audit-row" title="' + esc(blockTip) + '">' +
 						(b.cc ? '<span class="badge-pill mono">' + esc(b.cc) + '</span>' : '<span class="badge-pill mono">--</span>') +
-						'<span class="mono zora-audit-ip" title="' + esc(b.note || '') + '">' + esc(b.ip || '-') + '</span>' +
+						'<span class="mono zora-audit-ip" title="' + esc(blockTip) + '">' + esc(b.ip || '-') + '</span>' +
 						'<span class="badge-pill ' + (b.source === 'auto' ? 'is-danger' : '') + '">' + esc(b.source || 'manual') + '</span>' +
 						'<span class="zora-audit-time mono">' + fmtTime(b.ts) + '</span>' +
 					'</div>';
@@ -2572,9 +2613,10 @@ return view.extend({
 				(logs.length ? logs.map(function(e) {
 					var ok = e.result === 'success';
 					var fail = e.result === 'failure';
-					return '<div class="zora-audit-row">' +
+					var auditTip = [e.ip || '', e.user || '', e.note || e.detail || e.msg || ''].filter(Boolean).join(' · ') || (e.kind || 'log');
+					return '<div class="zora-audit-row" title="' + esc(auditTip) + '">' +
 						'<span class="badge-pill ' + (ok ? 'is-ok' : (fail ? 'is-danger' : '')) + '">' + esc(e.kind || 'log') + '</span>' +
-						'<span class="mono zora-audit-ip">' + esc(e.ip || e.user || '-') + '</span>' +
+						'<span class="mono zora-audit-ip" title="' + esc(auditTip) + '">' + esc(e.ip || e.user || '-') + '</span>' +
 						'<span class="zora-audit-time mono">' + fmtTime(e.ts) + '</span>' +
 					'</div>';
 				}).join('') : '<div class="white-event-card"><div class="event-title">' + Ltxt('24h 安全防线平稳', '24h Security Nominal') + '</div><div class="event-sub" style="color:var(--ink-muted);opacity:1;">' + Ltxt('在线设备 ', 'Online ') + (d.devices_online || 0) + ' / ' + (d.devices_total || 0) + ' · ' + Ltxt('待审新设备 ', 'Pending ') + pending.length + '</div></div>') +
@@ -2704,6 +2746,9 @@ return view.extend({
 			E('div', { 'id': 'zora-insp-body', 'style': 'display:flex;flex-direction:column;gap:12px;flex:1;' })
 		]);
 		host.appendChild(drawer);
+		if (window.ZoraShell && window.ZoraShell.bindSheetSwipe) {
+			window.ZoraShell.bindSheetSwipe(drawer, function() { self.closeInspector(true); });
+		}
 		this.drawerEl = drawer;
 	},
 
@@ -2790,6 +2835,10 @@ return view.extend({
 		}
 		var dev = this.findDevice(ip, mac, fallbackDev);
 		if (!dev || !this.drawerEl) return;
+		if (window.ZoraShell && window.ZoraShell.bindSheetSwipe) {
+			var selfSwipe = this;
+			window.ZoraShell.bindSheetSwipe(this.drawerEl, function() { selfSwipe.closeInspector(true); });
+		}
 
 		if (window.ZoraShell) window.ZoraShell.closeOverlays();
 		else {
@@ -3073,6 +3122,7 @@ return view.extend({
 		var old = document.getElementById('zora-trend-drawer');
 		if (old) old.remove();
 
+		var self = this;
 		var host = document.getElementById('zora-overlays-root') || document.body;
 		var drawer = E('aside', {
 			'class': 'glass-drawer glass-overlay-panel zora-trend-drawer',
@@ -3083,12 +3133,19 @@ return view.extend({
 			E('div', { 'id': 'zora-td-content', 'class': 'zora-td-content' })
 		]);
 		host.appendChild(drawer);
+		if (window.ZoraShell && window.ZoraShell.bindSheetSwipe) {
+			window.ZoraShell.bindSheetSwipe(drawer, function() { self.closeTrendDrawer(true); });
+		}
 		this.trendDrawerEl = drawer;
 	},
 
 	openTrendDrawer: function(idx) {
 		var st = this._trendState;
 		if (!st || !st.pts || !st.pts.length || !this.trendDrawerEl) return;
+		if (window.ZoraShell && window.ZoraShell.bindSheetSwipe) {
+			var selfSwipe = this;
+			window.ZoraShell.bindSheetSwipe(this.trendDrawerEl, function() { selfSwipe.closeTrendDrawer(true); });
+		}
 
 		var clampedIdx = Math.max(0, Math.min(st.pts.length - 1, Number(idx) || 0));
 		var item = st.pts[clampedIdx];
@@ -3372,7 +3429,7 @@ return view.extend({
 	   ====================================================================== */
 	closeRangePopover: function(alsoCloseScrim) {
 		var pop = document.getElementById('zora-range-popover');
-		if (pop) pop.remove();
+		if (pop) dismissDynamicOverlay(pop);
 		if (alsoCloseScrim) {
 			var scrim = document.getElementById('zora-scrim');
 			if (scrim) scrim.classList.remove('is-open');
@@ -3390,20 +3447,18 @@ return view.extend({
 		if (window.ZoraShell) window.ZoraShell.closeOverlays();
 
 		var self = this;
+		var overlays = document.getElementById('zora-overlays-root') || document.body;
+		overlays.querySelectorAll('.zora-range-popover[data-zora-closing="1"]').forEach(function(el) {
+			if (el.parentNode) el.parentNode.removeChild(el);
+		});
+
 		var pop = E('div', {
 			'id': 'zora-range-popover',
-			'class': 'glass-popover zora-range-popover glass-overlay-panel is-open',
+			'class': 'glass-popover zora-range-popover glass-overlay-panel',
 			'role': 'dialog',
 			'aria-modal': 'true',
 			'aria-label': Ltxt('选择时间范围', 'Select Time Range')
 		});
-
-		if (window.innerWidth > 760 && anchor) {
-			var r = anchor.getBoundingClientRect();
-			var popW = Math.min(390, window.innerWidth - 24);
-			pop.style.left = Math.min(window.innerWidth - popW - 12, Math.max(12, r.right - popW)) + 'px';
-			pop.style.top = Math.min(window.innerHeight - 380, Math.max(12, r.bottom + 8)) + 'px';
-		}
 
 		var pad2 = function(n) { return (n < 10 ? '0' : '') + n; };
 		var toLocalInputVal = function(dt) {
@@ -3447,11 +3502,19 @@ return view.extend({
 				'</div>' +
 			'</div>';
 
-		var overlays = document.getElementById('zora-overlays-root') || document.body;
 		var scrim = document.getElementById('zora-scrim');
 		if (scrim) scrim.classList.add('is-open');
 		document.body.classList.add('zora-overlay-lock');
 		overlays.appendChild(pop);
+		positionAnchoredPopover(pop, anchor, 390, 340);
+		if (window.ZoraShell && window.ZoraShell.bindSheetSwipe) {
+			window.ZoraShell.bindSheetSwipe(pop, function() {
+				if (window.ZoraShell) window.ZoraShell.closeOverlays();
+				else self.closeRangePopover(true);
+			});
+		}
+		void pop.offsetWidth;
+		pop.classList.add('is-open');
 
 		pop.querySelector('#zora-range-pop-close').addEventListener('click', function() {
 			if (window.ZoraShell) window.ZoraShell.closeOverlays();
@@ -3504,7 +3567,7 @@ return view.extend({
 		if (existing) {
 			if (window.ZoraShell) window.ZoraShell.closeOverlays();
 			else {
-				existing.remove();
+				dismissDynamicOverlay(existing);
 				var sEl = document.getElementById('zora-scrim');
 				if (sEl) sEl.classList.remove('is-open');
 				document.body.classList.remove('zora-overlay-lock');
@@ -3512,13 +3575,18 @@ return view.extend({
 			return;
 		}
 		if (window.ZoraShell) window.ZoraShell.closeOverlays();
+
+		var overlays = document.getElementById('zora-overlays-root') || document.body;
+		overlays.querySelectorAll('[data-zora-popover="svc"][data-zora-closing="1"]').forEach(function(el) {
+			if (el.parentNode) el.parentNode.removeChild(el);
+		});
+
 		var svcs = (this.health && Array.isArray(this.health.services)) ? this.health.services : [];
-		var pop = E('div', { 'id': 'zora-svc-popover', 'class': 'glass-popover glass-overlay-panel is-open' });
-		if (window.innerWidth > 760) {
-			var r = anchor.getBoundingClientRect();
-			pop.style.left = Math.min(window.innerWidth - 354, Math.max(14, r.right - 340)) + 'px';
-			pop.style.top = Math.min(window.innerHeight - 360, r.bottom + 8) + 'px';
-		}
+		var pop = E('div', {
+			'id': 'zora-svc-popover',
+			'class': 'glass-popover glass-overlay-panel',
+			'data-zora-popover': 'svc'
+		});
 
 		pop.innerHTML =
 			'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
@@ -3534,15 +3602,18 @@ return view.extend({
 				}).join('') : '<div style="font-size:12px;color:var(--ink-muted);">' + esc(Ltxt('无服务数据', 'No service data')) + '</div>') +
 			'</div>';
 
-		var overlays = document.getElementById('zora-overlays-root') || document.body;
 		var scrim = document.getElementById('zora-scrim');
 		if (scrim) scrim.classList.add('is-open');
 		document.body.classList.add('zora-overlay-lock');
 		overlays.appendChild(pop);
+		positionAnchoredPopover(pop, anchor, 340, 320);
+		void pop.offsetWidth;
+		pop.classList.add('is-open');
+
 		pop.querySelector('#zora-svc-pop-close').addEventListener('click', function() {
 			if (window.ZoraShell) window.ZoraShell.closeOverlays();
 			else {
-				pop.remove();
+				dismissDynamicOverlay(pop);
 				var sEl = document.getElementById('zora-scrim');
 				if (sEl) sEl.classList.remove('is-open');
 				document.body.classList.remove('zora-overlay-lock');
@@ -3722,7 +3793,7 @@ return view.extend({
 			} else {
 				self.closeRangePopover(false);
 				var svcPop = document.getElementById('zora-svc-popover');
-				if (svcPop) svcPop.remove();
+				if (svcPop) dismissDynamicOverlay(svcPop);
 			}
 			self.mountWidgetDrawer();
 			self.mountDeviceDrawer();

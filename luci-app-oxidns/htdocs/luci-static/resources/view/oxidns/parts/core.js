@@ -826,7 +826,7 @@ return baseclass.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Actions')),
 				E('div', { 'class': 'cbi-section-descr' },
-					_('LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary, check for new releases and update the core in place.')),
+					_('LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary matching the firmware pin, check for new releases and update the core in place.')),
 				E('div', {
 					'id': 'oxidns-core-actions',
 					'class': 'cbi-button-row oxidns-button-row'

@@ -536,10 +536,10 @@ return baseclass.extend({
 							'</svg>' +
 							'<span class="zora-lc-wm is-dn" aria-hidden="true">' + (en ? '↓ DOWNLOAD' : '↓ 下行') + '</span>' +
 							'<span class="zora-lc-wm is-up" aria-hidden="true">' + (en ? '↑ UPLOAD' : '↑ 上行') + '</span>' +
-							'<span class="zora-lc-edge-dot is-dn" id="zora-lc-edge-dn" aria-hidden="true"></span>' +
-							'<span class="zora-lc-edge-dot is-up" id="zora-lc-edge-up" aria-hidden="true"></span>' +
-							'<span class="zora-lc-hover-dot is-dn" id="zora-lc-hover-dot-dn" aria-hidden="true"></span>' +
-							'<span class="zora-lc-hover-dot is-up" id="zora-lc-hover-dot-up" aria-hidden="true"></span>' +
+							'<span class="zora-lc-edge-dot is-dn" id="zora-lc-edge-dn" style="left:0;top:0;" aria-hidden="true"></span>' +
+							'<span class="zora-lc-edge-dot is-up" id="zora-lc-edge-up" style="left:0;top:0;" aria-hidden="true"></span>' +
+							'<span class="zora-lc-hover-dot is-dn" id="zora-lc-hover-dot-dn" style="left:0;top:0;" aria-hidden="true"></span>' +
+							'<span class="zora-lc-hover-dot is-up" id="zora-lc-hover-dot-up" style="left:0;top:0;" aria-hidden="true"></span>' +
 						'</div>' +
 						'<div class="zora-lc-xaxis mono tabular" id="zora-lc-xaxis"></div>' +
 					'</div>' +
@@ -620,9 +620,17 @@ return baseclass.extend({
 			'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-up)"></span>' + proxyLbl + ' ↑ ' + fmtRate(last.pu) + '</span>';
 	},
 
+	_positionDot: function(dot, xSvg, ySvg, stageW, stageH) {
+		if (!dot || stageW <= 0 || stageH <= 0) return;
+		var xPx = (xSvg / SVG_W) * stageW;
+		var yPx = (ySvg / SVG_H) * stageH;
+		dot.style.transform = 'translate3d(' + xPx.toFixed(1) + 'px,' + yPx.toFixed(1) + 'px,0) translate(-50%,-50%)';
+	},
+
 	_applyHover: function(hoverIdx) {
 		var ov = this.ov;
 		var ps = this._plotState;
+		var stageEl = byId(ov, 'zora-lc-stage');
 		var hoverLine = byId(ov, 'zora-lc-hover-line');
 		var dotDn = byId(ov, 'zora-lc-hover-dot-dn');
 		var dotUp = byId(ov, 'zora-lc-hover-dot-up');
@@ -640,9 +648,9 @@ return baseclass.extend({
 		}
 
 		var pt = ps.pts[hoverIdx];
-		var xPct = (pt.x / SVG_W) * 100;
-		var dnPct = (pt.dnY / SVG_H) * 100;
-		var upPct = (pt.upY / SVG_H) * 100;
+		var stageW = stageEl ? stageEl.clientWidth : 0;
+		var stageH = stageEl ? stageEl.clientHeight : 0;
+		var canPos = stageW > 0 && stageH > 0;
 
 		if (hoverLine) {
 			hoverLine.setAttribute('x1', pt.x.toFixed(2));
@@ -650,14 +658,20 @@ return baseclass.extend({
 			hoverLine.classList.add('is-visible');
 		}
 		if (dotDn) {
-			dotDn.style.left = xPct.toFixed(2) + '%';
-			dotDn.style.top = dnPct.toFixed(2) + '%';
-			dotDn.classList.add('is-visible');
+			if (canPos) {
+				this._positionDot(dotDn, pt.x, pt.dnY, stageW, stageH);
+				dotDn.classList.add('is-visible');
+			} else {
+				dotDn.classList.remove('is-visible');
+			}
 		}
 		if (dotUp) {
-			dotUp.style.left = xPct.toFixed(2) + '%';
-			dotUp.style.top = upPct.toFixed(2) + '%';
-			dotUp.classList.add('is-visible');
+			if (canPos) {
+				this._positionDot(dotUp, pt.x, pt.upY, stageW, stageH);
+				dotUp.classList.add('is-visible');
+			} else {
+				dotUp.classList.remove('is-visible');
+			}
 		}
 	},
 
@@ -851,23 +865,24 @@ return baseclass.extend({
 		if (elUpInnerLine) elUpInnerLine.setAttribute('d', upInnerPath.stroke);
 
 		var last = pts[n - 1];
+		var stageEl = byId(ov, 'zora-lc-stage');
+		var stageW = stageEl ? stageEl.clientWidth : 0;
+		var stageH = stageEl ? stageEl.clientHeight : 0;
 		var edgeDn = byId(ov, 'zora-lc-edge-dn');
 		var edgeUp = byId(ov, 'zora-lc-edge-up');
-		var showLiveDots = !this.paused && n > 0;
+		var showLiveDots = !this.paused && n > 0 && stageW > 0 && stageH > 0;
 
 		if (edgeDn) {
 			edgeDn.classList.toggle('is-visible', showLiveDots);
 			if (showLiveDots) {
-				edgeDn.style.left = ((last.x / SVG_W) * 100).toFixed(2) + '%';
-				edgeDn.style.top = ((last.dnY / SVG_H) * 100).toFixed(2) + '%';
+				this._positionDot(edgeDn, last.x, last.dnY, stageW, stageH);
 				edgeDn.style.background = dnOuterStroke;
 			}
 		}
 		if (edgeUp) {
 			edgeUp.classList.toggle('is-visible', showLiveDots);
 			if (showLiveDots) {
-				edgeUp.style.left = ((last.x / SVG_W) * 100).toFixed(2) + '%';
-				edgeUp.style.top = ((last.upY / SVG_H) * 100).toFixed(2) + '%';
+				this._positionDot(edgeUp, last.x, last.upY, stageW, stageH);
 				edgeUp.style.background = upOuterStroke;
 			}
 		}

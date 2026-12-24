@@ -54,6 +54,13 @@ if [ -d "$THEME" ]; then
 	chmod 644 /www/luci-static/resources/menu-zora.js 2>/dev/null || true
 	chmod 644 /usr/share/luci/menu.d/luci-theme-zora.json 2>/dev/null || true
 	chmod 644 /usr/share/rpcd/acl.d/luci-theme-zora.json 2>/dev/null || true
+	chmod 755 /etc/uci-defaults/30_luci-theme-zora 2>/dev/null || true
+	if command -v uci >/dev/null 2>&1; then
+		echo "==> registering LuCI theme"
+		uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
+		uci -q set luci.themes.Zora='/luci-static/zora'
+		uci -q commit luci
+	fi
 fi
 
 echo "==> preparing state directory"

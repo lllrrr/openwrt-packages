@@ -873,10 +873,10 @@ function refreshTip(){
   if (isLine){
     if (rows.length < 2){ tip.style.display = 'none'; return; }
     var r = rows[idx];
-    var db = (idx > 0) ? (r[3] - rows[idx-1][3]) : 0;
-    var ub = (idx > 0) ? (r[4] - rows[idx-1][4]) : 0;
-    if (db < 0) db = 0;
-    if (ub < 0) ub = 0;
+    // 与 applyStats() 保持同一口径：计数器归零（WAN 重连/重启）时按当前值算增量，
+    // 不能直接丢弃负值，否则 tooltip 流量与顶部卡片对不上。
+    var db = (idx > 0) ? ((r[3] >= rows[idx-1][3]) ? (r[3] - rows[idx-1][3]) : r[3]) : 0;
+    var ub = (idx > 0) ? ((r[4] >= rows[idx-1][4]) ? (r[4] - rows[idx-1][4]) : r[4]) : 0;
     var title = '0:00';
     if (mode === '3min'){
       var secAgo = Math.round(180 * (1 - idx/(rows.length-1)));

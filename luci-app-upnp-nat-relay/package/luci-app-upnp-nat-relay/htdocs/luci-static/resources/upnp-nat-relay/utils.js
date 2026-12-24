@@ -1,19 +1,42 @@
 'use strict';
 'require uci';
+'require rpc';
 'require baseclass';
 
 var FOOTER_VERSION = '@PKG_FULL_VERSION@';
+
+var callApplyUci = rpc.declare({ object: 'uci', method: 'apply', params: [ 'timeout', 'rollback' ], reject: true });
+var callConfirmUci = rpc.declare({ object: 'uci', method: 'confirm', reject: true });
 
 var FOOTER_OPTIONS = {
 	project: _('UPnP NAT Relay'),
 	repoUrl: 'https://github.com/hello-yunshu/luci-app-upnp-nat-relay'
 };
 
+/* Build a full LuCI URL for a page in this app. Relative hrefs break when
+ * Overview is opened through the parent menu alias URL without /overview. */
+function pageUrl(page) {
+	return L.url('admin/services/upnp_nat_relay/' + page);
+}
+
 function safeApply() {
-	return uci.apply().catch(function(e) {
+	/* Confirm right after apply: several views reload shortly after a save,
+	 * which cancels LuCI's delayed confirm timer and lets the change roll
+	 * back after the rollback timeout. */
+	return callApplyUci(30, true).then(function(code) {
+		if (code === 5)
+			return false;
+		if (code !== 0)
+			throw new Error(_('Unable to verify the applied configuration. Reload and try again.'));
+		return callConfirmUci().then(function(confirmCode) {
+			if (confirmCode !== 0)
+				throw new Error(_('Unable to verify the applied configuration. Reload and try again.'));
+			return true;
+		});
+	}, function(e) {
 		var message = e && e.message ? e.message : String(e);
 		if (e === 5 || /\bubus code 5\b/.test(message) || /No data|未收到数据/.test(message))
-			return;
+			return false;
 		throw e;
 	});
 }
@@ -152,7 +175,7 @@ function loadSharedCSS() {
 		var link = E('link', {
 			'id': 'upnp-shared-css',
 			'rel': 'stylesheet',
-			'href': L.resource('upnp-nat-relay/upnp-nat-relay.css') + '?v=@PKG_FULL_VERSION@&ui=footer-pm-match-6'
+			'href': L.resource('upnp-nat-relay/upnp-nat-relay.css') + '?v=@PKG_FULL_VERSION@&ui=footer-pm-match-7'
 		});
 		document.head.appendChild(link);
 	}
@@ -250,6 +273,7 @@ function renderWithFooter(rendered, options) {
 }
 
 return baseclass.extend({
+	pageUrl: pageUrl,
 	safeApply: safeApply,
 	setBusy: setBusy,
 	resetBusy: resetBusy,

@@ -6,6 +6,7 @@
 'require form';
 'require network';
 'require upnp-nat-relay/utils as utils';
+'require upnp-nat-relay.onboarding as onboarding';
 
 var callStatus = rpc.declare({
 	object: 'upnp_nat_relay',
@@ -1005,6 +1006,7 @@ return view.extend({
 		uci.set('upnp_nat_relay', 'main', 'upstream_wan_if', self.wizardData.upstream_wan_if);
 		uci.set('upnp_nat_relay', 'main', 'allowed_external_ports', self.wizardData.allowed_external_ports);
 		uci.set('upnp_nat_relay', 'main', 'enabled', self.wizardData.enabled);
+		onboarding.setSetupDone();
 
 		return utils.rpcWithRetry(function() { return uci.save(); })
 			.then(function() {

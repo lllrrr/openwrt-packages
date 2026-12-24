@@ -594,6 +594,8 @@ EXTRA_1_DONE=0
 EXTRA_2_DONE=0
 GATE_DONE=0            # gate has been evaluated for this process
 GATE_SUPPRESS_DUE=0    # one-shot: skip the DUE pass in the gate-failure turn
+GATE_RETRY_DUE=0       # one delayed retry of the skipped first pass
+GATE_RETRY_AT=0
 while :; do
 	load_settings
 	NOW="$(date +%s 2>/dev/null || printf '0')"
@@ -623,13 +625,16 @@ while :; do
 				;;
 			1)
 				# gate timed out: skip only THIS DUE pass and suppress the two
-				# extra passes (they would just repeat 150 timeouts). Periodic
-				# INTERVAL scheduling stays intact as a safety net. SUPPRESS is
-				# one-shot: a later interval change still fires normally.
+				# extra passes (they would just repeat 150 timeouts). Schedule
+				# one delayed retry instead: with interval=0 there is no
+				# periodic tick, so waiting for INTERVAL would leave this
+				# entire boot without prewarming until the service restarts.
 				GATE_SUPPRESS_DUE=1
 				EXTRA_1_DONE=1
 				EXTRA_2_DONE=1
-				log "startup gate failed; first pass and +20/+40 skipped, waiting for INTERVAL"
+				GATE_RETRY_DUE=1
+				GATE_RETRY_AT=$((NOW + GATE_RETRY_DELAY))
+				log "startup gate failed; first pass and +20/+40 skipped, retrying once in ${GATE_RETRY_DELAY}s"
 				;;
 			2)
 				# gate disabled or unusable (no curl): preserve the original
@@ -645,12 +650,20 @@ while :; do
 	fi
 
 	# --- original scheduling: DUE / NEXT_RUN logic untouched ---
-	if [ "$ENABLED" = "1" ] && { [ "$DUE" = "1" ] || [ "$NOW" -ge "$NEXT_RUN" ]; }; then
+	if [ "$ENABLED" = "1" ] && { [ "$DUE" = "1" ] || [ "$NOW" -ge "$NEXT_RUN" ] ||
+		{ [ "$GATE_RETRY_DUE" = "1" ] && [ "$NOW" -ge "$GATE_RETRY_AT" ]; }; }; then
 		# One-shot suppression set by a failed gate: skip only this turn's
-		# DUE pass, then clear it. Periodic INTERVAL passes and later interval
-		# changes are never suppressed.
+		# DUE pass, then clear it. The delayed retry is handled below and is
+		# independent of INTERVAL (which may be 0 = run once). Periodic
+		# INTERVAL passes and later interval changes are never suppressed.
 		if [ "$GATE_SUPPRESS_DUE" = "1" ]; then
 			GATE_SUPPRESS_DUE=0
+		elif [ "$GATE_RETRY_DUE" = "1" ] && [ "$NOW" -ge "$GATE_RETRY_AT" ]; then
+			GATE_RETRY_DUE=0
+			wait_for_warm_pool || true
+			NOW="$(date +%s 2>/dev/null || printf '0')"
+			log "startup gate delayed retry"
+			run_pass || true
 		else
 			run_pass || true
 		fi

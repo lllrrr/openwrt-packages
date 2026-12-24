@@ -374,6 +374,58 @@ EOF
 	! grep -q 'rm -f /usr/bin/oxidns' "$REMOVE_PREFLIGHT_DIR/luci-oxidns/core-progress.log"
 	! grep -q 'rm -rf /usr/share/oxidns/webui' "$REMOVE_PREFLIGHT_DIR/luci-oxidns/core-progress.log"
 	rm -rf "$REMOVE_PREFLIGHT_DIR"
+
+	# settings_save must report when the running procd instance needs a restart
+	# (UCI-only writes do not change -c/-d or stdout/stderr of a live service).
+	printf '%s' '{"log_syslog":"1"}' |
+		PATH="$FAKE_UCI_DIR:$PATH" FAKE_UCI_STATE="$FAKE_UCI_STATE" root/usr/libexec/rpcd/luci.oxidns call settings_save |
+		json_ok "v.ok === true && v.restart_required === false && v.restart_required_fields.length === 0"
+	printf '%s' '{"log_syslog":"0"}' |
+		PATH="$FAKE_UCI_DIR:$PATH" FAKE_UCI_STATE="$FAKE_UCI_STATE" root/usr/libexec/rpcd/luci.oxidns call settings_save |
+		json_ok "v.ok === true && v.restart_required === true && v.restart_required_fields.indexOf('log_syslog') !== -1"
+	printf '%s' '{"log_syslog":"0"}' |
+		PATH="$FAKE_UCI_DIR:$PATH" FAKE_UCI_STATE="$FAKE_UCI_STATE" root/usr/libexec/rpcd/luci.oxidns call settings_save |
+		json_ok "v.ok === true && v.restart_required === false"
+	printf '%s' '{"config_path":"/etc/oxidns/custom.yaml","log_syslog":"0"}' |
+		PATH="$FAKE_UCI_DIR:$PATH" FAKE_UCI_STATE="$FAKE_UCI_STATE" root/usr/libexec/rpcd/luci.oxidns call settings_save |
+		json_ok "v.ok === true && v.restart_required === true && v.restart_required_fields.join(',') === 'config_path'"
+	printf '%s' '{"config_path":"/etc/oxidns/custom.yaml","working_dir":"/var/lib/oxidns","log_syslog":"0"}' |
+		PATH="$FAKE_UCI_DIR:$PATH" FAKE_UCI_STATE="$FAKE_UCI_STATE" root/usr/libexec/rpcd/luci.oxidns call settings_save |
+		json_ok "v.ok === true && v.restart_required === true && v.restart_required_fields.join(',') === 'working_dir'"
+
+	# prewarm_save must immediately sync the single tagged 04:00 cron line
+	# instead of waiting for the next init.d start/restart.
+	CRON_T="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-cron-sync.XXXXXX")"
+	printf '#!/bin/sh\nexit 0\n' > "$CRON_T/keeper"
+	chmod 755 "$CRON_T/keeper"
+	printf '0 1 * * * unrelated-job\n' > "$CRON_T/root"
+	cat > "$FAKE_UCI_STATE" <<'EOF'
+oxidns.prewarm=prewarm
+oxidns.prewarm.enabled=1
+oxidns.prewarm.warm_keeper=1
+oxidns.prewarm.rebuild_cron=1
+EOF
+	CRON_ENV="PATH=$FAKE_UCI_DIR:$PATH FAKE_UCI_STATE=$FAKE_UCI_STATE OXIDNS_REBUILD_CRON_DIR=$CRON_T OXIDNS_WARM_KEEPER_BIN=$CRON_T/keeper PREWARM_DIR=$CRON_T"
+	printf '%s' '{"enabled":true,"warm_keeper":true,"protocol":"auto","server":"","port":0,"interval":"300","content":""}' |
+		env $CRON_ENV sh -c 'exec root/usr/libexec/rpcd/luci.oxidns call prewarm_save' |
+		json_ok "v.ok === true && v.cron_synced === 1 && v.warm_keeper === true"
+	grep -qF "$CRON_T/keeper --rebuild # luci-app-oxidns warm-rebuild" "$CRON_T/root" || \
+		{ echo "prewarm cron: enabling warm_keeper did not register rebuild line" >&2; exit 1; }
+	grep -qF 'unrelated-job' "$CRON_T/root" || \
+		{ echo "prewarm cron: unrelated crontab line lost" >&2; exit 1; }
+	printf '%s' '{"enabled":true,"warm_keeper":false,"protocol":"auto","server":"","port":0,"interval":"300","content":""}' |
+		env $CRON_ENV sh -c 'exec root/usr/libexec/rpcd/luci.oxidns call prewarm_save' |
+		json_ok "v.ok === true && v.cron_synced === 1 && v.warm_keeper === false"
+	! grep -qF 'luci-app-oxidns warm-rebuild' "$CRON_T/root" || \
+		{ echo "prewarm cron: disabling warm_keeper left rebuild line behind" >&2; exit 1; }
+	grep -qF 'unrelated-job' "$CRON_T/root" || \
+		{ echo "prewarm cron: unrelated crontab line lost on disable" >&2; exit 1; }
+	printf '%s' '{"enabled":true,"warm_keeper":true,"protocol":"auto","server":"","port":0,"interval":"300","content":""}' |
+		env $CRON_ENV sh -c 'exec root/usr/libexec/rpcd/luci.oxidns call prewarm_save' |
+		json_ok "v.ok === true && v.cron_synced === 1"
+	[ "$(grep -cF 'luci-app-oxidns warm-rebuild' "$CRON_T/root")" = "1" ] || \
+		{ echo "prewarm cron: rebuild line duplicated" >&2; exit 1; }
+	rm -rf "$CRON_T"
 	rm -rf "$FAKE_UCI_DIR"
 else
 	echo "skipping settings/canonicalisation cases: /etc or /var is a symlink on this host"

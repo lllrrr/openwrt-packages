@@ -1448,6 +1448,11 @@ local function build_proxymap(caps)
 		end
 	end
 
+	local group_now = {}
+	if info and info.engine ~= "none" and proxy_mod.fetch_group_now then
+		group_now = proxy_mod.fetch_group_now(info) or {}
+	end
+
 	local cand_names = {}
 	local seen_names = {}
 	local function add_cand(name)
@@ -1605,6 +1610,7 @@ local function build_proxymap(caps)
 		realip_ok = ir.realip_ok and true or false,
 		egress_nodes = egress_nodes,
 		egress_regions = egress_regions,
+		group_now = group_now,
 		direct_egress = {
 			active_flows = active_direct_flows,
 			cn_ms = hub.cn_ms,
@@ -1618,6 +1624,41 @@ end
 
 function M.proxymap()
 	return build_proxymap(M.capabilities(false))
+end
+
+function M.proxyselect(group_name, node_name)
+	if type(group_name) ~= "string" or type(node_name) ~= "string" then
+		return err("invalid group or node")
+	end
+	local gname = trim(group_name)
+	local nname = trim(node_name)
+	if gname == "" or #gname > 128 or gname:find("[\r\n%z]") then
+		return err("invalid group")
+	end
+	if nname == "" or #nname > 128 or nname:find("[\r\n%z]") then
+		return err("invalid node")
+	end
+	local proxy_mod = get_proxy()
+	local info = proxy_mod.detect(false)
+	if not info or info.engine == "none" then
+		return err("未检测到 Honk / OpenClash / sing-box 代理内核")
+	end
+	if not proxy_mod.select_node then
+		return err("proxy engine does not support node selection")
+	end
+	local ok_sel, msg = proxy_mod.select_node(info, gname, nname)
+	if not ok_sel then
+		return err(tostring(msg or "select failed"))
+	end
+	if proxy_mod.invalidate_meta then
+		proxy_mod.invalidate_meta()
+	end
+	return ok({
+		group = gname,
+		node = nname,
+		engine = info.engine,
+		message = msg or "ok",
+	})
 end
 
 -- ---------- 7. Module #6: DNS Radar & Passive Learning ----------

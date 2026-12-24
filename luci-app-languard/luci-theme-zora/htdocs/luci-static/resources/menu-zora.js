@@ -891,6 +891,11 @@ return baseclass.extend({
 
 		this.syncStudioUI();
 
+		var menuDrawer = document.getElementById('zora-menu-drawer');
+		if (menuDrawer) this.bindSheetSwipe(menuDrawer, function() { self.closeOverlays(); });
+		var studioModal = document.getElementById('zora-studio-modal');
+		if (studioModal) this.bindSheetSwipe(studioModal, function() { self.closeOverlays(); });
+
 		window.ZoraShell = {
 			openCommandPalette: function() { self.openCommandPalette(); },
 			openMenuDrawer: function() { self.openMenuDrawer(); },
@@ -900,6 +905,7 @@ return baseclass.extend({
 			syncLangButton: function() { self.syncLangButton(); },
 			syncShellLocale: function() { self.syncShellLocale(); },
 			closeOverlays: function() { self.closeOverlays(); },
+			bindSheetSwipe: function(sheetEl, onClose) { self.bindSheetSwipe(sheetEl, onClose); },
 			navigateZoraTab: function(tab) { self.navigateZoraSubView(tab); },
 			showToast: function(msg, tone) { self.showToast(msg, tone); },
 			getThemePref: function() { return self.getThemePref(); },
@@ -910,6 +916,68 @@ return baseclass.extend({
 			syncStudioUI: function() { self.syncStudioUI(); },
 			syncThemeButton: function() { self.syncThemeButton(); }
 		};
+	},
+
+	bindSheetSwipe: function(sheetEl, onClose) {
+		if (!sheetEl || typeof onClose !== 'function') return;
+		if (sheetEl.getAttribute('data-zora-swipe-bound') === '1') return;
+		sheetEl.setAttribute('data-zora-swipe-bound', '1');
+
+		sheetEl.addEventListener('pointerdown', function(ev) {
+			if (window.innerWidth > 760) return;
+			if (!sheetEl.classList.contains('is-open')) return;
+			if (ev.button && ev.button !== 0) return;
+			var grabber = ev.target && ev.target.closest ? ev.target.closest('.sheet-grabber') : null;
+			if (!grabber) return;
+
+			ev.preventDefault();
+			var pointerId = ev.pointerId;
+			var startY = ev.clientY;
+			var startT = Date.now();
+			var dragging = true;
+
+			try { sheetEl.setPointerCapture(pointerId); } catch (e) {}
+			sheetEl.style.transition = 'none';
+
+			var onMove = function(me) {
+				if (!dragging || me.pointerId !== pointerId) return;
+				var rawDy = me.clientY - startY;
+				var dy = rawDy >= 0 ? rawDy : (rawDy / (1 + Math.abs(rawDy) / 48));
+				sheetEl.style.transform = 'translateY(' + dy.toFixed(1) + 'px)';
+			};
+
+			var onEnd = function(ue) {
+				if (!dragging || ue.pointerId !== pointerId) return;
+				dragging = false;
+				try { sheetEl.releasePointerCapture(pointerId); } catch (e) {}
+				sheetEl.removeEventListener('pointermove', onMove);
+				sheetEl.removeEventListener('pointerup', onEnd);
+				sheetEl.removeEventListener('pointercancel', onEnd);
+
+				var rawDy = ue.clientY - startY;
+				var dt = Math.max(1, Date.now() - startT);
+				var velocity = rawDy / dt;
+				var shouldClose = ue.type !== 'pointercancel' && (rawDy > 88 || (rawDy > 18 && velocity > 0.11));
+
+				sheetEl.style.transition = '';
+				sheetEl.style.transform = '';
+				if (shouldClose) onClose();
+			};
+
+			sheetEl.addEventListener('pointermove', onMove);
+			sheetEl.addEventListener('pointerup', onEnd);
+			sheetEl.addEventListener('pointercancel', onEnd);
+		});
+	},
+
+	dismissDynamicOverlay: function(el) {
+		if (!el || el.getAttribute('data-zora-closing') === '1') return;
+		el.setAttribute('data-zora-closing', '1');
+		el.removeAttribute('id');
+		el.classList.remove('is-open');
+		setTimeout(function() {
+			if (el.parentNode) el.parentNode.removeChild(el);
+		}, 180);
 	},
 
 	renderMenuDrawerBody: function() {
@@ -1340,14 +1408,21 @@ return baseclass.extend({
 		var rangePop = document.getElementById('zora-range-popover');
 		var wgModal = document.getElementById('zora-wg-modal');
 		var updModal = document.getElementById('zora-update-modal');
-		if (scrim) scrim.classList.remove('is-open');
+		if (scrim) {
+			var wasInstant = scrim.classList.contains('is-instant');
+			scrim.classList.remove('is-open');
+			if (wasInstant) {
+				void scrim.offsetWidth;
+				scrim.classList.remove('is-instant');
+			}
+		}
 		if (cmd) cmd.hidden = true;
 		if (menu) menu.classList.remove('is-open');
 		if (studio) studio.classList.remove('is-open');
-		if (pop) pop.remove();
-		if (rangePop) rangePop.remove();
+		if (pop) this.dismissDynamicOverlay(pop);
+		if (rangePop) this.dismissDynamicOverlay(rangePop);
 		if (wgModal) wgModal.remove();
-		if (updModal) updModal.remove();
+		if (updModal) this.dismissDynamicOverlay(updModal);
 		document.body.classList.remove('zora-overlay-lock');
 		window.dispatchEvent(new CustomEvent('zora:overlays-close'));
 	},
@@ -1368,21 +1443,31 @@ return baseclass.extend({
 		}
 		this.closeOverlays();
 
+		var self = this;
 		var root = document.getElementById('zora-overlays-root') || document.body;
+		root.querySelectorAll('.zora-upd-modal[data-zora-closing="1"]').forEach(function(el) {
+			if (el.parentNode) el.parentNode.removeChild(el);
+		});
+
 		var modal = E('div', {
 			'id': 'zora-update-modal',
-			'class': 'glass-modal glass-overlay-panel zora-upd-modal is-open',
+			'class': 'glass-modal glass-overlay-panel zora-upd-modal',
 			'role': 'dialog',
 			'aria-modal': 'true',
 			'aria-label': T('update.modal_title')
 		});
 		root.appendChild(modal);
+		this.renderUpdateModal();
+		this.bindSheetSwipe(modal, function() { self.closeOverlays(); });
+		modal.style.setProperty('--zora-pop-origin', window.innerWidth <= 760 ? 'bottom center' : 'center center');
 
 		var scrim = document.getElementById('zora-scrim');
 		if (scrim) scrim.classList.add('is-open');
 		document.body.classList.add('zora-overlay-lock');
 
-		this.renderUpdateModal();
+		void modal.offsetWidth;
+		modal.classList.add('is-open');
+
 		if (!this.updateInfo && !this._updApplying && !this._updChecking) {
 			this.refreshUpdateCheck(false);
 		}
@@ -1734,7 +1819,10 @@ return baseclass.extend({
 
 		var scrim = document.getElementById('zora-scrim');
 		var inp = document.getElementById('zora-cmd-input');
-		if (scrim) scrim.classList.add('is-open');
+		if (scrim) {
+			scrim.classList.add('is-instant');
+			scrim.classList.add('is-open');
+		}
 		if (cmd) cmd.hidden = false;
 		document.body.classList.add('zora-overlay-lock');
 		if (inp) {

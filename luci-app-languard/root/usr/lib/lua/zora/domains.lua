@@ -80,8 +80,12 @@ function M.render_hosts()
 		os.remove(tmp)
 		return false
 	end
-	-- rpcd 的 umask 很严,dnsmasq 以非特权身份跑,读不到权限过紧的文件 (420 = 0644)
-	fs.chmod(tmp, 420)
+	-- rpcd 的 umask 很严,dnsmasq 以非特权身份跑,读不到权限过紧的文件
+	-- nixio.fs.chmod 按八进制解析参数,必须传字符串 "644"(传数字 420 会得到 0420)
+	local okm, r = pcall(fs.chmod, tmp, "644")
+	if not okm or not r then
+		os.execute("chmod 644 " .. shq(tmp) .. " >/dev/null 2>&1")
+	end
 	if not os.rename(tmp, path) then
 		os.remove(tmp)
 		return false

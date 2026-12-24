@@ -70,7 +70,7 @@ lib.eq(acl.write.uci, [ 'meshassistant' ], 'write UCI grant');
 
 const mk = lib.read('Makefile');
 
-lib.ok(/^PKG_VERSION:=3\.0\.2$/m.test(mk), 'version is 3.0.2');
+lib.ok(/^PKG_VERSION:=3\.0\.3$/m.test(mk), 'version is 3.0.3');
 lib.ok(/^PKG_RELEASE:=1$/m.test(mk), 'release is 1');
 lib.ok(/^define Package\/luci-app-meshassistant\/postrm$/m.test(mk),
 	'uninstall hook is defined');
@@ -131,6 +131,12 @@ lib.ok(/^if \[ "\$1" = "peer" \]; then$/m.test(script),
 	'script has a peer branch');
 lib.ok(/^if \[ "\$1" = "linkinfo" \]; then$/m.test(script),
 	'script has a linkinfo branch');
+lib.ok(/^if \[ "\$1" = "health" \]; then$/m.test(script),
+	'script has a health branch');
+lib.ok(/^if \[ "\$1" = "ensure-wired-mac" \]; then$/m.test(script),
+	'script has a wired MAC re-assert branch');
+lib.ok(/health_state_update/.test(script),
+	'the daemon records mesh health transitions');
 lib.ok(/^if \[ "\$1" = "clients" \]; then$/m.test(script),
 	'script has a clients branch');
 lib.ok(/^if \[ "\$1" = "roaming" \]; then$/m.test(script),
@@ -191,6 +197,8 @@ lib.ok(init.includes('rm -f /tmp/meshassistant_names'),
 	'stopping the service removes the announced client names');
 lib.ok(init.includes('/etc/meshassistant/shell/meshassistant.sh attach-external-backhaul'),
 	'boot re-attaches the external wired-backhaul port');
+lib.ok(init.includes('/etc/meshassistant/shell/meshassistant.sh ensure-wired-mac'),
+	'boot re-asserts the assigned wired-backhaul MAC');
 
 const uciDefaultsMode = fs.statSync(
 	path.join(lib.ROOT, 'root/etc/uci-defaults/luci-meshassistant')).mode;

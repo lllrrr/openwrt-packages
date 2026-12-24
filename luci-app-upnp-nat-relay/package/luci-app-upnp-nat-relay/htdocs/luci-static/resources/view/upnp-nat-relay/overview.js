@@ -5,6 +5,7 @@
 'require uci';
 'require form';
 'require upnp-nat-relay/utils as utils';
+'require upnp-nat-relay.onboarding as onboarding';
 
 var callStatus = rpc.declare({
 	object: 'upnp_nat_relay',
@@ -100,6 +101,17 @@ function syncNow(button) {
 	});
 }
 
+function startService(button) {
+	utils.setBusy(button, _('Loading...'));
+	return callServiceStart().then(utils.requireSuccess).then(function() {
+		ui.addNotification(null, E('p', _('Service started. Waiting for first sync...')), 'info');
+		return waitReadyAndReload();
+	}).catch(function(e) {
+		ui.addNotification(null, E('p', _('Failed to start service:') + ' ' + e.message), 'error');
+		utils.resetBusy(button);
+	});
+}
+
 function makeNftBadge(status) {
 	if (status === 'present') {
 		return E('span', { 'class': 'label success' }, '\u2714 ' + _('Present'));
@@ -144,11 +156,13 @@ return view.extend({
 		return Promise.all([
 			callStatus(),
 			uci.load('upnp_nat_relay'),
-			utils.rpcWithRetry(function() { return callProxyCompat(); }).catch(function() { return null; })
+			utils.rpcWithRetry(function() { return callProxyCompat(); }).catch(function() { return null; }),
+			onboarding.readState()
 		]).then(function(results) {
 			var status = results[0] || {};
 			status._proxyCompatCurrent = results[2] && results[2].proxyCompatibilityCurrent
 				? results[2].proxyCompatibilityCurrent : null;
+			status._guide = results[3] || { seen: [], setupDone: false, replay: false };
 			return status;
 		}).catch(utils.loadFailed('overview'));
 	},
@@ -177,19 +191,233 @@ return view.extend({
 		container.appendChild(E('h2', { 'name': 'content' }, _('Overview')));
 
 		var isStarting = running && lastResult === 'starting';
+		var guideState = status._guide || { seen: [], setupDone: false, replay: false };
+		var canPersistGuide = !(typeof L !== 'undefined' && L.hasViewPermission && L.hasViewPermission() === false);
+		var seenGuides = onboarding.parseSeen(guideState.seen);
+		var basicGuideSeen = onboarding.isSeen(seenGuides, onboarding.BASIC_GUIDE_ID);
+		var dryRun = uci.get('upnp_nat_relay', 'main', 'dry_run') === '1';
+		var lastSyncKnown = lastSync && lastSync !== '-';
+		var setupDone = guideState.setupDone || running || lastSyncKnown ||
+			(lastResult !== '-' && lastResult !== '' && lastResult !== 'unknown' && lastResult !== 'stopped');
+		var syncSucceeded = typeof lastResult === 'string' && lastResult.indexOf('success') === 0 && failureCount === 0;
+		var isDryRunResult = typeof lastResult === 'string' && lastResult.indexOf('dry_run') >= 0;
+		var syncFailed = lastResult === 'failed' || failureCount > 0 || lastResult === 'partial';
+
+		var guideStartButton = function() {
+			var button = E('button', {
+				'type': 'button',
+				'class': 'cbi-button cbi-button-apply',
+				'data-ubr-guide-start': '1'
+			}, [ _('Start') ]);
+			button.addEventListener('click', function() {
+				if (!button.disabled)
+					startService(button);
+			});
+			return button;
+		};
+
+		var step1 = setupDone ? {
+			state: 'done',
+			title: _('Run Setup Wizard'),
+			text: _('Network and downstream router settings are saved. Run the wizard again if your network changes.')
+		} : {
+			state: 'action',
+			title: _('Run Setup Wizard'),
+			text: _('Choose the interface facing the downstream router, confirm its IP and gateway, and set the allowed external ports.'),
+			action: { href: utils.pageUrl('wizard'), label: _('Open Setup Wizard') }
+		};
+
+		var step2;
+		if (running && isStarting) {
+			step2 = {
+				state: 'working',
+				title: _('Waiting for the first sync'),
+				text: _('The service is starting and will sync mappings automatically.')
+			};
+		} else if (running && syncSucceeded) {
+			step2 = {
+				state: 'done',
+				title: _('Service is running'),
+				text: isDryRunResult
+					? _('The service is running in dry-run mode.')
+					: _('The service is running and the latest sync completed successfully.')
+			};
+		} else if (syncFailed) {
+			step2 = {
+				state: 'blocked',
+				title: _('The last sync needs attention'),
+				text: lastResult === 'partial'
+					? _('Some DNAT rules failed; existing rules were preserved. Check Logs and sync again.')
+					: _('Check Logs for the failure reason, adjust the configuration or network, then start or sync again.'),
+				action: { href: utils.pageUrl('diagnostics'), label: _('Open Logs') }
+			};
+		} else if (!running) {
+			step2 = {
+				state: 'action',
+				title: _('Start the service'),
+				text: _('After the setup wizard is complete, start the service to read and relay mappings.'),
+				actionNode: guideStartButton()
+			};
+		} else {
+			step2 = {
+				state: 'working',
+				title: _('Waiting for the first sync'),
+				text: _('The service is running and waiting for a sync result.')
+			};
+		}
+
+		var step3;
+		if (!running) {
+			step3 = {
+				state: 'waiting',
+				title: _('Verify synced mappings'),
+				text: _('After the service starts and syncs, check the mapping and external reachability here.'),
+				action: { href: utils.pageUrl('mappings'), label: _('Open Mappings') }
+			};
+		} else if (dryRun || isDryRunResult) {
+			step3 = {
+				state: 'action',
+				title: _('Dry run mode is enabled'),
+				text: _('Dry run only reads and filters mappings without creating DNAT rules. Turn it off in Settings, then sync again.'),
+				action: { href: utils.pageUrl('settings'), label: _('Open Settings') }
+			};
+		} else if (syncFailed) {
+			step3 = {
+				state: 'waiting',
+				title: _('Verify synced mappings'),
+				text: _('Fix the sync problem first, then check the synced mappings here.'),
+				action: { href: utils.pageUrl('mappings'), label: _('Open Mappings') }
+			};
+		} else if (syncSucceeded && acceptedCount > 0) {
+			step3 = {
+				state: 'done',
+				title: _('Mappings are synced'),
+				text: rejectedCount > 0
+					? _('%d mapping(s) are synced and %d rejected. Verify external access from the downstream device.').format(acceptedCount, rejectedCount)
+					: _('%d mapping(s) are synced. Verify external access from the downstream device.').format(acceptedCount),
+				action: { href: utils.pageUrl('mappings'), label: _('Open Mappings') }
+			};
+		} else if (syncSucceeded) {
+			step3 = {
+				state: 'action',
+				title: _('No mappings synced yet'),
+				text: _('The last sync succeeded, but the downstream router reported no relayed mappings. Confirm UPnP is enabled there and a mapping exists, then run Sync Now.'),
+				action: { href: utils.pageUrl('mappings'), label: _('Open Mappings') }
+			};
+		} else {
+			step3 = {
+				state: 'waiting',
+				title: _('Verify synced mappings'),
+				text: _('After the first sync completes, check the synced mapping count here.'),
+				action: { href: utils.pageUrl('mappings'), label: _('Open Mappings') }
+			};
+		}
+
+		var replayGuide = !!guideState.replay;
+		var guideComplete = step1.state === 'done' && step2.state === 'done' && step3.state === 'done';
+		var guideVisible = replayGuide || (!basicGuideSeen && !(guideComplete && canPersistGuide));
+
+		if (!replayGuide && !basicGuideSeen && guideComplete && canPersistGuide) {
+			onboarding.markSeen(onboarding.BASIC_GUIDE_ID, seenGuides).catch(function(error) {
+				console.error('upnp-nat-relay: onboarding state save failed', error);
+			});
+		}
+
+		var guideNext = step1.state !== 'done' ? step1 : (step2.state !== 'done' ? step2 : step3);
+		var guideNextKicker = {
+			done: _('All set'),
+			action: _('Next step'),
+			waiting: _('Please wait'),
+			working: _('In progress'),
+			blocked: _('Needs attention')
+		}[guideNext.state] || _('Please wait');
+		var guideBadge = function(state) {
+			if (state === 'done')
+				return { text: _('Done'), cls: 'success' };
+			if (state === 'action')
+				return { text: _('Next step'), cls: 'warning' };
+			if (state === 'working')
+				return { text: _('In progress'), cls: 'warning' };
+			if (state === 'blocked')
+				return { text: _('Needs attention'), cls: 'important' };
+			return { text: _('To do'), cls: '' };
+		};
+		var renderGuideStep = function(number, step) {
+			var badge = guideBadge(step.state);
+			return E('li', { 'class': 'ubr-guide-step ubr-guide-step--' + step.state, 'data-ubr-guide-step': String(number) }, [
+				E('div', { 'class': 'ubr-guide-step-head' }, [
+					E('span', { 'class': 'ubr-guide-step-number', 'aria-hidden': 'true' }, [ String(number) ]),
+					E('strong', {}, [ step.title ]),
+					E('span', { 'class': 'label ' + badge.cls }, [ badge.text ])
+				]),
+				E('p', { 'class': 'ubr-guide-step-text' }, [ step.text ])
+			]);
+		};
+		var guideDismissButton = E('button', {
+			'type': 'button',
+			'class': 'cbi-button',
+			'data-ubr-guide-dismiss': '1'
+		}, [ _('Hide guide') ]);
+		if (!canPersistGuide)
+			guideDismissButton.disabled = true;
+		guideDismissButton.addEventListener('click', function() {
+			if (!canPersistGuide || guideDismissButton.disabled)
+				return;
+			utils.setBusy(guideDismissButton, _('Saving...'));
+			onboarding.markSeen(onboarding.BASIC_GUIDE_ID, seenGuides).then(function() {
+				window.location.reload();
+			}).catch(function(error) {
+				utils.resetBusy(guideDismissButton);
+				ui.addNotification(null, E('p', _('Unable to save guide state: %s').format(error && error.message ? error.message : error)), 'error');
+			});
+		});
+
+		var guideNextChildren = [
+			E('div', { 'class': 'ubr-guide-next-kicker' }, [ guideNextKicker ]),
+			E('h3', {}, [ guideNext.title ]),
+			E('p', {}, [ guideNext.text ])
+		];
+		var guideNextAction = guideNext.actionNode || (guideNext.action
+			? E('a', {
+				'class': 'btn cbi-button' + (guideNext.state === 'action' ? ' cbi-button-action' : ''),
+				'href': guideNext.action.href
+			}, [ guideNext.action.label ])
+			: null);
+		if (guideNextAction)
+			guideNextChildren.push(E('div', { 'class': 'ubr-guide-next-actions' }, [ guideNextAction ]));
+
+		var guideCard = !guideVisible ? null : E('div', { 'class': 'cbi-section ubr-guide', 'data-ubr-guide': 'overview' }, [
+			E('div', { 'class': 'ubr-guide-head' }, [
+				E('h3', {}, [ _('Start here') ]),
+				guideDismissButton
+			]),
+			E('p', { 'class': 'ubr-guide-intro' }, [ _('You do not need to understand every option. Follow the highlighted step to set up and verify the relay.') ]),
+			E('div', { 'class': 'ubr-guide-next ubr-guide-next--' + guideNext.state, 'role': 'status', 'aria-live': 'polite' }, guideNextChildren),
+			E('ol', { 'class': 'ubr-guide-steps' }, [
+				renderGuideStep(1, step1),
+				renderGuideStep(2, step2),
+				renderGuideStep(3, step3)
+			])
+		]);
+
+		var bannerTitle = isStarting ? _('Service Starting') : (running ? _('Service Running') : _('Service Stopped'));
+		var bannerText = isStarting ?
+			_('UPnP NAT Relay is starting up. Waiting for first sync...') :
+			(running ?
+				_('UPnP NAT Relay is active and syncing mappings.') :
+				_('UPnP NAT Relay is not running. Click Start to begin.'));
+		var bannerChildren = [
+			guideVisible ? E('strong', {}, [ bannerTitle ]) : E('h3', {}, [ bannerTitle ])
+		];
+		if (!guideVisible)
+			bannerChildren.push(E('p', {}, [ bannerText ]));
 		var banner = E('div', {
 			'class': 'cbi-section alert-message ' + (running ? 'success' : 'warning'),
 			'role': 'status'
-		}, [
-			E('h3', {},
-				isStarting ? _('Service Starting') : (running ? _('Service Running') : _('Service Stopped'))),
-			E('p', {}, isStarting ?
-				_('UPnP NAT Relay is starting up. Waiting for first sync...') :
-				(running ?
-					_('UPnP NAT Relay is active and syncing mappings.') :
-					_('UPnP NAT Relay is not running. Click Start to begin.')))
-		]);
+		}, bannerChildren);
 		container.appendChild(banner);
+		if (guideCard)
+			container.appendChild(guideCard);
 
 		if (isStarting) {
 			utils.waitForServiceReady(callStatus, {
@@ -236,15 +464,7 @@ return view.extend({
 			btnGroup.appendChild(E('button', {
 				'class': 'cbi-button cbi-button-apply',
 				'click': function() {
-					var btn = this;
-					utils.setBusy(btn, _('Loading...'));
-					return callServiceStart().then(utils.requireSuccess).then(function() {
-						ui.addNotification(null, E('p', _('Service started. Waiting for first sync...')), 'info');
-						return waitReadyAndReload();
-					}).catch(function(e) {
-						ui.addNotification(null, E('p', _('Failed to start service:') + ' ' + e.message), 'error');
-						utils.resetBusy(btn);
-					});
+					return startService(this);
 				}
 			}, '\u25B6 ' + _('Start')));
 		}

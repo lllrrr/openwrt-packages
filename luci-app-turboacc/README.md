@@ -48,6 +48,9 @@ opkg remove luci-app-turboacc   # 24.10
 apk del luci-app-turboacc       # 25.12
 ```
 
+卸载会删除 `/etc/config/turboacc`，并重启 `rpcd` 使当前 LuCI 登录会话失效；
+浏览器下一次请求会回到登录页。版本升级不会删除配置。
+
 ### 从源码编译
 
 ```sh

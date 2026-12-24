@@ -5,6 +5,7 @@
 'require ui';
 'require rpc';
 'require nginx-manager/utils as utils';
+'require nginx-manager/onboarding as onboarding';
 
 var callStatus = rpc.declare({
 	object: 'nginx_manager',
@@ -15,6 +16,12 @@ var callStatus = rpc.declare({
 var callTestConfig = rpc.declare({
 	object: 'nginx_manager',
 	method: 'test_config',
+	expect: {}
+});
+
+var callListSites = rpc.declare({
+	object: 'nginx_manager',
+	method: 'list_sites',
 	expect: {}
 });
 
@@ -82,74 +89,348 @@ function reloadSoon(ms) {
 
 return view.extend({
 	load: function() {
-		return callStatus().catch(function(err) {
-			console.error('nginx-manager: status load failed', err);
-			return { _loadError: err };
-		});
+		return Promise.all([
+			callStatus().catch(function(err) {
+				console.error('nginx-manager: status load failed', err);
+				return { _loadError: err };
+			}),
+			callListSites().catch(function(err) {
+				console.error('nginx-manager: sites load failed', err);
+				return { _loadError: err };
+			}),
+			onboarding.readState()
+		]);
 	},
 
 	render: function(data) {
-		var status = data || {};
+		var status = (data && data[0]) || {};
+		var sitesData = (data && data[1]) || {};
+		var guideState = (data && data[2]) || {};
+		var seenGuides = onboarding.parseSeen(guideState);
+		var replayGuide = !!guideState.replay;
+		var statusError = !!status._loadError;
+		var sitesError = !!(sitesData && sitesData._loadError);
+		var sites = (sitesData && Array.isArray(sitesData.sites)) ? sitesData.sites : [];
+		var enabledSites = sites.filter(function(site) { return site.enabled === '1'; });
+		var siteCount = sites.length;
+		var enabledCount = enabledSites.length;
 		var running = status.running === '1';
+		var testLines = String(status.last_test_result || '').split('\n');
+		var testFirst = (testLines[0] || '').trim();
+		var configTestPassed = testFirst.indexOf('pass') === 0;
+		var configTestFailed = testFirst.indexOf('fail') === 0;
 
 		var container = E('div', { 'class': 'cbi-map' });
 
 		utils.loadSharedCSS();
 
-		if (status._loadError) {
-			container.appendChild(E('h2', { 'name': 'content' }, _('Nginx Manager')));
+		function notifyError(error) {
+			ui.addNotification(null, E('p', {},
+				_('Error:') + ' ' + (error && error.message ? error.message : error)), 'error');
+		}
+
+		function retryGuideButton() {
+			var button = E('button', {
+				'class': 'btn cbi-button',
+				'type': 'button',
+				'data-nm-guide-retry': '1'
+			}, [ _('Retry') ]);
+			button.addEventListener('click', function() { window.location.reload(); });
+			return button;
+		}
+
+		function startGuideButton() {
+			var button = E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'type': 'button',
+				'data-nm-guide-start': '1'
+			}, [ _('Start Nginx') ]);
+			button.addEventListener('click', function() {
+				if (button.disabled)
+					return;
+				var original = button.textContent;
+				button.disabled = true;
+				button.textContent = _('Loading...');
+				callStartNginx().then(function(result) {
+					if (result && result.error)
+						throw new Error(result.detail || result.error);
+					window.location.reload();
+				}).catch(function(error) {
+					button.disabled = false;
+					button.textContent = original;
+					notifyError(error);
+				});
+			});
+			return button;
+		}
+
+		function testGuideButton() {
+			var button = E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'type': 'button',
+				'data-nm-guide-test': '1'
+			}, [ _('Test Config') ]);
+			button.addEventListener('click', function() {
+				if (button.disabled)
+					return;
+				var original = button.textContent;
+				button.disabled = true;
+				button.textContent = _('Loading...');
+				callTestConfig().then(function(result) {
+					button.disabled = false;
+					button.textContent = original;
+					var output = (result && result.output) || _('No output');
+					ui.showModal(_('Config Test Result'),
+						utils.testOutputModalBody(output).concat([
+							E('div', { 'class': 'right' }, [
+								E('button', {
+									'class': 'btn',
+									'click': function() {
+										ui.hideModal();
+										window.location.reload();
+									}
+								}, _('OK'))
+							])
+						]));
+				}).catch(function(error) {
+					button.disabled = false;
+					button.textContent = original;
+					notifyError(error);
+				});
+			});
+			return button;
+		}
+
+		var stepBadge = function(state) {
+			var map = {
+				done: [ _('Done'), 'success' ],
+				action: [ _('Needs your action'), 'warning' ],
+				waiting: [ _('Waiting'), '' ],
+				blocked: [ _('Needs your attention'), 'important' ]
+			};
+			return map[state] || map.waiting;
+		};
+
+		var step1;
+		if (statusError) {
+			step1 = {
+				state: 'action',
+				title: _('Check the Nginx service'),
+				text: _('Service status is unavailable. Retry to load it.'),
+				actionNode: retryGuideButton()
+			};
+		} else if (!running && configTestFailed) {
+			step1 = {
+				state: 'blocked',
+				title: _('Turn on Nginx'),
+				text: _('The last configuration test failed. Fix the error in Sites or Core Config, then test again.'),
+				actionNode: testGuideButton()
+			};
+		} else if (!running) {
+			step1 = {
+				state: 'action',
+				title: _('Turn on Nginx'),
+				text: _('Nginx is not running. Start the service before testing your first site.'),
+				actionNode: startGuideButton()
+			};
+		} else {
+			step1 = {
+				state: 'done',
+				title: _('Check the Nginx service'),
+				text: _('Nginx is running and ready to serve requests.')
+			};
+		}
+
+		var step2;
+		if (statusError) {
+			step2 = {
+				state: 'waiting',
+				title: _('Create and enable a site'),
+				text: _('Waiting for service status.')
+			};
+		} else if (sitesError) {
+			step2 = {
+				state: 'action',
+				title: _('Create and enable a site'),
+				text: _('Site list is unavailable. Retry to load it.'),
+				actionNode: retryGuideButton()
+			};
+		} else if (!siteCount) {
+			step2 = {
+				state: 'action',
+				title: _('Create the first site'),
+				text: _('Add a reverse proxy, static website, redirect, or custom server block. You only need one to start.'),
+				action: { href: L.url('admin/services/nginx-manager/sites'), label: _('Open Sites') }
+			};
+		} else if (!enabledCount) {
+			step2 = {
+				state: 'action',
+				title: _('Enable a site'),
+				text: _('You have sites, but none are enabled yet. Enable one in Sites so Nginx can serve it.'),
+				action: { href: L.url('admin/services/nginx-manager/sites'), label: _('Open Sites') }
+			};
+		} else {
+			step2 = {
+				state: 'done',
+				title: _('Create and enable a site'),
+				text: _('A site is created and enabled.')
+			};
+		}
+
+		var step3;
+		var step3Title = _('Test and apply the configuration');
+		if (statusError) {
+			step3 = { state: 'waiting', title: step3Title, text: _('Waiting for service status.') };
+		} else if (sitesError) {
+			step3 = { state: 'waiting', title: step3Title, text: _('Waiting for the site list.') };
+		} else if (!enabledCount) {
+			step3 = { state: 'waiting', title: step3Title, text: _('After a site is enabled, run a configuration test and reload Nginx.') };
+		} else if (configTestFailed) {
+			step3 = {
+				state: 'blocked',
+				title: step3Title,
+				text: _('The last configuration test failed. Fix the error in Sites or Core Config, then test again.'),
+				actionNode: testGuideButton()
+			};
+		} else if (!configTestPassed) {
+			step3 = {
+				state: 'action',
+				title: step3Title,
+				text: _('Run Test Config to verify the current configuration before using the site.'),
+				actionNode: testGuideButton()
+			};
+		} else if (!running) {
+			step3 = { state: 'waiting', title: step3Title, text: _('The configuration test passed. Start Nginx from the first step.') };
+		} else {
+			step3 = { state: 'done', title: step3Title, text: _('The configuration test passed and Nginx is running with an enabled site.') };
+		}
+
+		var basicGuideSeen = onboarding.isSeen(seenGuides, onboarding.BASIC_GUIDE_ID);
+		var canPersistGuide = onboarding.canPersistGuide();
+		var guideComplete = step1.state == 'done' && step2.state == 'done' && step3.state == 'done';
+		var guideVisible = replayGuide || (!basicGuideSeen && !(guideComplete && canPersistGuide));
+
+		if (!replayGuide && !basicGuideSeen && guideComplete && canPersistGuide) {
+			onboarding.markSeen(onboarding.BASIC_GUIDE_ID, seenGuides).catch(function(error) {
+				console.error('nginx-manager: onboarding state save failed', error);
+			});
+		}
+
+		var guideNext = (function() {
+			if (step1.state == 'action' || step1.state == 'blocked' || step1.state == 'waiting')
+				return step1;
+			if (step2.state == 'action' || step2.state == 'blocked')
+				return step2;
+			if (step3.state == 'done')
+				return {
+					state: 'done',
+					title: _('Everything is ready'),
+					text: _('Nginx is running and your first site passed the configuration test. You can add HTTPS certificates or more sites later.')
+				};
+			return step3;
+		})();
+		var guideNextKicker = {
+			done: _('All set'),
+			action: _('Next step'),
+			blocked: _('Needs your attention'),
+			waiting: _('Please wait')
+		}[guideNext.state] || _('Please wait');
+		var nextActionNode = guideNext.actionNode || (guideNext.action
+			? E('a', {
+				'class': 'btn cbi-button' + (guideNext.state == 'action' ? ' cbi-button-action' : ''),
+				'href': guideNext.action.href
+			}, [ guideNext.action.label ])
+			: null);
+		var guideNextChildren = [
+			E('div', { 'class': 'nm-guide-next-kicker' }, [ guideNextKicker ]),
+			E('h3', {}, [ guideNext.title ]),
+			E('p', {}, [ guideNext.text ])
+		];
+		if (nextActionNode)
+			guideNextChildren.push(E('div', { 'class': 'nm-guide-next-actions' }, [ nextActionNode ]));
+
+		var renderGuideStep = function(number, step) {
+			var badge = stepBadge(step.state);
+			return E('li', { 'class': 'nm-guide-step nm-guide-step--' + step.state, 'data-nm-guide-step': String(number) }, [
+				E('div', { 'class': 'nm-guide-step-head' }, [
+					E('span', { 'class': 'nm-guide-step-number', 'aria-hidden': 'true' }, [ String(number) ]),
+					E('strong', {}, [ step.title ]),
+					E('span', { 'class': 'label' + (badge[1] ? ' ' + badge[1] : '') }, [ badge[0] ])
+				]),
+				E('p', { 'class': 'nm-guide-step-text' }, [ step.text ])
+			]);
+		};
+		var guideCard = !guideVisible ? null : E('div', { 'class': 'cbi-section nm-guide', 'data-nm-guide': 'overview' }, [
+			E('div', { 'class': 'nm-guide-head' }, [
+				E('h3', {}, [ _('Start here') ]),
+				onboarding.createDismissButton(seenGuides)
+			]),
+			E('p', { 'class': 'nm-guide-intro' }, [ _('Follow the highlighted step. You only need one site to get started; HTTPS certificates are optional and can be added later.') ]),
+			E('div', { 'class': 'nm-guide-next nm-guide-next--' + guideNext.state, 'role': 'status', 'aria-live': 'polite' }, guideNextChildren),
+			E('ol', { 'class': 'nm-guide-steps' }, [
+				renderGuideStep(1, step1),
+				renderGuideStep(2, step2),
+				renderGuideStep(3, step3)
+			])
+		]);
+
+		container.appendChild(E('h2', { 'name': 'content' }, _('Nginx Manager')));
+
+		if (statusError) {
+			if (guideCard)
+				container.appendChild(guideCard);
 			container.appendChild(utils.errorPanel(_('Unable to load status'), _('Retry the page; if it keeps failing, check the service log.'), status._loadError));
 			return utils.appendFooter(container, utils.FOOTER_OPTIONS);
 		}
-
-		container.appendChild(E('h2', { 'name': 'content' }, _('Nginx Manager')));
 
 		/* Status Banner */
 		var banner = E('div', {
 			'class': 'cbi-section alert-message ' + (running ? 'success' : 'warning')
 		});
-		banner.appendChild(E('h3', {},
-			running ? _('Nginx is running') : _('Nginx is stopped')));
-		banner.appendChild(E('p', {},
-			running ? _('Nginx service is active and serving requests.')
-				: _('Nginx service is not running. Click Start or Reload to begin.')));
+		if (guideVisible) {
+			banner.appendChild(E('strong', {},
+				running ? _('Nginx is running') : _('Nginx is stopped')));
+		} else {
+			banner.appendChild(E('h3', {},
+				running ? _('Nginx is running') : _('Nginx is stopped')));
+			banner.appendChild(E('p', {},
+				running ? _('Nginx service is active and serving requests.')
+					: _('Nginx service is not running. Click Start or Reload to begin.')));
+		}
 		container.appendChild(banner);
+		if (guideCard)
+			container.appendChild(guideCard);
 
 		/* Stats Grid */
 		var statsGrid = E('div', { 'class': 'nm-stats-grid' });
 
 		var managedCount = parseInt(status.managed_sites) || 0;
 		statsGrid.appendChild(E('div', { 'class': 'cbi-section nm-stat-card' }, [
-			E('div', { 'class': 'nm-stat-value' + (managedCount > 0 ? ' green' : '') }, String(managedCount)),
+			E('div', { 'class': 'nm-stat-value' }, String(managedCount)),
 			E('div', { 'class': 'nm-stat-label' }, _('Managed Sites'))
 		]));
 
 		var nonManagedCount = parseInt(status.non_managed_configs) || 0;
 		var nonManagedNames = (status.non_managed_names || '').split(',').filter(Boolean);
-		var nonManagedValueAttrs = { 'class': 'nm-stat-value' + (nonManagedCount > 0 ? ' orange' : '') };
-		if (nonManagedCount > 0 && nonManagedNames.length > 0) {
-			nonManagedValueAttrs['title'] = nonManagedNames.join(', ');
-		}
-		var nonManagedChildren = [
-			E('div', nonManagedValueAttrs, String(nonManagedCount)),
-			E('div', { 'class': 'nm-stat-label' }, _('Non-Managed Configs'))
-		];
-		statsGrid.appendChild(E('div', { 'class': 'cbi-section nm-stat-card' }, nonManagedChildren));
+
+		var certValueEl = E('div', { 'class': 'nm-stat-value' }, '-');
+		statsGrid.appendChild(E('div', { 'class': 'cbi-section nm-stat-card' }, [
+			certValueEl,
+			E('div', { 'class': 'nm-stat-label' }, _('Certificate Expiry'))
+		]));
 
 		var sslLabel = status.ssl_module === '1' ? _('Enabled') : _('Disabled');
-		var sslClass = status.ssl_module === '1' ? 'nm-stat-value green' : 'nm-stat-value orange';
 		statsGrid.appendChild(E('div', { 'class': 'cbi-section nm-stat-card' }, [
-			E('div', { 'class': sslClass }, sslLabel),
+			E('div', { 'class': 'nm-stat-value' }, sslLabel),
 			E('div', { 'class': 'nm-stat-label' }, _('SSL Module'))
 		]));
 
 		var testLines = (status.last_test_result || '').split('\n');
 		var testResultRaw = testLines[0];
 		var testTime = (testLines[1] || '').trim();
-		var testResult = !testResultRaw || testResultRaw === 'unknown' ? _('Unknown') : testResultRaw;
-		var testClass = (!testResultRaw || testResultRaw === 'unknown') ? 'nm-stat-value' :
-			(testResultRaw.indexOf('pass') === 0 ? 'nm-stat-value green' : 'nm-stat-value red');
-		var testValueEl = E('div', { 'class': testClass }, testResult);
+		var testResult = !testResultRaw || testResultRaw === 'unknown' ? _('Unknown') :
+			(testResultRaw.indexOf('pass') === 0 ? _('Pass') : _('Fail'));
+		var testValueEl = E('div', { 'class': 'nm-stat-value' }, testResult);
 		if (testTime)
 			testValueEl.setAttribute('title', testTime);
 		statsGrid.appendChild(E('div', { 'class': 'cbi-section nm-stat-card' }, [
@@ -214,8 +495,8 @@ return view.extend({
 					resetBusy(btn);
 					/* Reflect the fresh result without a page reload */
 					var passed = result && (result.success === '1' || result.success === 1 || result.success === true);
-					testValueEl.textContent = passed ? 'pass' : 'fail';
-					testValueEl.className = 'nm-stat-value ' + (passed ? 'green' : 'red');
+					testValueEl.textContent = passed ? _('Pass') : _('Fail');
+					testValueEl.className = 'nm-stat-value';
 					testValueEl.removeAttribute('title');
 
 					var output = (result && result.output) || _('No output');
@@ -272,6 +553,16 @@ return view.extend({
 			E('td', { 'class': 'td' }, !status.last_reload || status.last_reload === 'unknown' ? _('Unknown') : status.last_reload)
 		]));
 
+		if (nonManagedCount > 0) {
+			var nonManagedText = String(nonManagedCount);
+			if (nonManagedNames.length)
+				nonManagedText += ' (' + nonManagedNames.join(', ') + ')';
+			infoTable.appendChild(E('tr', { 'class': 'tr' }, [
+				E('th', { 'class': 'th', 'scope': 'row' }, _('Non-Managed Configs')),
+				E('td', { 'class': 'td' }, nonManagedText)
+			]));
+		}
+
 		infoSection.appendChild(infoTable);
 		container.appendChild(infoSection);
 
@@ -322,11 +613,34 @@ return view.extend({
 			while (certHost.firstChild)
 				certHost.removeChild(certHost.firstChild);
 
-			certExpiry = certExpiry || { certificates: [] };
-			if (!certExpiry.certificates || !certExpiry.certificates.length)
+			certValueEl.removeAttribute('title');
+			if (!certExpiry) {
+				certValueEl.textContent = _('Unknown');
 				return;
+			}
 
-			var expiring = certExpiry.certificates.filter(function(c) {
+			var certificates = certExpiry.certificates || [];
+			var dated = certificates.filter(function(c) {
+				return c.days_remaining !== undefined && !isNaN(parseInt(c.days_remaining));
+			});
+			if (!dated.length) {
+				certValueEl.textContent = _('None');
+				return;
+			}
+
+			function daysText(days) {
+				return days < 0 ? _('Expired') : _('%d days').replace('%d', days);
+			}
+
+			var nearest = dated.reduce(function(a, b) {
+				return parseInt(b.days_remaining) < parseInt(a.days_remaining) ? b : a;
+			});
+			certValueEl.textContent = daysText(parseInt(nearest.days_remaining));
+			certValueEl.setAttribute('title', dated.map(function(c) {
+				return c.name + ': ' + daysText(parseInt(c.days_remaining));
+			}).join(', '));
+
+			var expiring = certificates.filter(function(c) {
 				return c.days_remaining !== undefined && parseInt(c.days_remaining) < 30;
 			});
 			if (!expiring.length)
@@ -363,7 +677,7 @@ return view.extend({
 				renderEnvTable({});
 			});
 			callCheckCertExpiry().then(renderCertExpiry).catch(function() {
-				renderCertExpiry({ certificates: [] });
+				renderCertExpiry(null);
 			});
 		}, 0);
 

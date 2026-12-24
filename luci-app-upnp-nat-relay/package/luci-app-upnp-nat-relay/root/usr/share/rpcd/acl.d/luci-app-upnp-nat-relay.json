@@ -3,7 +3,8 @@
 		"description": "Grant access to UPnP NAT Relay",
 		"read": {
 			"ubus": {
-				"upnp_nat_relay": [ "status", "refresh-env", "check-env", "check-network", "network-cache", "dry-run", "proxy-compat", "read-log", "version" ]
+				"upnp_nat_relay": [ "status", "refresh-env", "check-env", "check-network", "network-cache", "dry-run", "proxy-compat", "read-log", "version" ],
+				"uci": [ "changes", "get" ]
 			},
 			"uci": [ "upnp_nat_relay" ],
 			"file": [ "/tmp/upnp_nat_relay/*" ]
@@ -11,7 +12,8 @@
 		"write": {
 			"ubus": {
 				"upnp_nat_relay": [ "sync-now", "clear", "clear-log", "start", "stop", "restart", "setup-interface", "fix-zone", "remove-openclash-rule", "rollback" ],
-				"luci": [ "setInitAction" ]
+				"luci": [ "setInitAction" ],
+				"uci": [ "add", "apply", "confirm", "delete", "order", "rename", "set" ]
 			},
 			"uci": [ "upnp_nat_relay" ]
 		}

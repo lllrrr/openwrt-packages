@@ -1073,7 +1073,7 @@ msgstr ""
 msgid "LuCI backend"
 msgstr ""
 
-msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary, check for new releases and update the core in place."
+msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary matching the firmware pin, check for new releases and update the core in place."
 msgstr ""
 
 msgid "Manually trigger \""
@@ -2663,4 +2663,25 @@ msgid "Waiting for another prewarm pass"
 msgstr ""
 
 msgid "Waiting for another prewarm pass to finish"
+msgstr ""
+
+msgid "Install the OxiDNS core before restarting the service."
+msgstr ""
+
+msgid "The OxiDNS init script is not available."
+msgstr ""
+
+msgid "Failed to restart the OxiDNS service."
+msgstr ""
+
+msgid "Settings saved. Restart OxiDNS to apply the changed config path, working directory or log setting."
+msgstr ""
+
+msgid "Restart to apply"
+msgstr ""
+
+msgid "Restarting OxiDNS..."
+msgstr ""
+
+msgid "OxiDNS restarted; the new settings are now active."
 msgstr ""

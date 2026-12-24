@@ -48,3 +48,8 @@ config deny_ports 'default'
 
 config backend 'upnpc'
 	option timeout '10'
+
+config guide 'onboarding'
+	option seen ''
+	option setup '0'
+	option replay '0'

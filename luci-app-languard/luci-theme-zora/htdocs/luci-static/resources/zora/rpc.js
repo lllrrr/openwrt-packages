@@ -139,6 +139,7 @@ var callDomainHits = rpc.declare({ object: 'zora.core', method: 'domainhits', pa
 var callSigList = rpc.declare({ object: 'zora.core', method: 'siglist', params: ['name'] });
 
 var callProxyBudgetSet = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'proxybudgetset', params: ['payload'] }));
+var callProxySelect = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'proxyselect', params: ['group', 'node'] }));
 var callAutoDirectAct = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'autodirectact', params: ['action', 'target'] }));
 var callGroupAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'groupadd', params: ['name', 'macs'] }));
 var callGroupDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'groupdel', params: ['id'] }));
@@ -711,6 +712,7 @@ return baseclass.extend({
 	callDomainHits: callDomainHits,
 	callSigList: callSigList,
 	callProxyBudgetSet: callProxyBudgetSet,
+	callProxySelect: callProxySelect,
 	callAutoDirectAct: callAutoDirectAct,
 	callGroupAdd: callGroupAdd,
 	callGroupDel: callGroupDel,

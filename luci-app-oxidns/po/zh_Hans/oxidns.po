@@ -1075,8 +1075,8 @@ msgstr "回环地址或本机的私有地址。除非监听口绑定到了特定
 msgid "LuCI backend"
 msgstr "LuCI 后端"
 
-msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary, check for new releases and update the core in place."
-msgstr "LuCI 可以下载官方 OxiDNS release archive、安装上传的 .tar.gz archive 或单个 oxidns 二进制，还可以检查新版本并就地更新内核。"
+msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary matching the firmware pin, check for new releases and update the core in place."
+msgstr "LuCI 可以下载官方 OxiDNS release archive、安装与固件 pin 一致的上传 .tar.gz archive 或单个 oxidns 二进制，还可以检查新版本并就地更新内核。"
 
 msgid "Manually trigger \""
 msgstr "将手动触发「"
@@ -2666,3 +2666,24 @@ msgstr "等待其他预热任务"
 
 msgid "Waiting for another prewarm pass to finish"
 msgstr "等待其他预热任务完成"
+
+msgid "Install the OxiDNS core before restarting the service."
+msgstr "请先安装 OxiDNS 内核，再重启服务。"
+
+msgid "The OxiDNS init script is not available."
+msgstr "OxiDNS 启动脚本不可用。"
+
+msgid "Failed to restart the OxiDNS service."
+msgstr "重启 OxiDNS 服务失败。"
+
+msgid "Settings saved. Restart OxiDNS to apply the changed config path, working directory or log setting."
+msgstr "设置已保存。请重启 OxiDNS，使更改后的配置路径、工作目录或日志设置生效。"
+
+msgid "Restart to apply"
+msgstr "重启以生效"
+
+msgid "Restarting OxiDNS..."
+msgstr "正在重启 OxiDNS..."
+
+msgid "OxiDNS restarted; the new settings are now active."
+msgstr "OxiDNS 已重启，新设置现已生效。"

@@ -1169,8 +1169,8 @@ msgstr "Proxy software installed but not running"
 msgid "Proxy software is installed, but its service is not running."
 msgstr "Proxy software is installed, but its service is not running."
 
-msgid "Read-only probe of installed proxy software and its runtime prerouting rules. The relay never modifies proxy configuration."
-msgstr "Read-only probe of installed proxy software and its runtime prerouting rules. The relay never modifies proxy configuration."
+msgid "Read-only check of installed proxy software and whether it may intercept inbound mappings (supports 7 common packages; only OpenClash can confirm an exemption). The relay never modifies proxy configuration."
+msgstr "Read-only check of installed proxy software and whether it may intercept inbound mappings (supports 7 common packages; only OpenClash can confirm an exemption). The relay never modifies proxy configuration."
 
 msgid "Reading installed proxy software and the live prerouting ruleset"
 msgstr "Reading installed proxy software and the live prerouting ruleset"
@@ -1255,3 +1255,141 @@ msgstr "Technical details"
 
 msgid "Project"
 msgstr "Project"
+
+msgid "Unable to verify the applied configuration. Reload and try again."
+msgstr "Unable to verify the applied configuration. Reload and try again."
+
+msgid "Run Setup Wizard"
+msgstr "Run Setup Wizard"
+
+msgid "Network and downstream router settings are saved. Run the wizard again if your network changes."
+msgstr "Network and downstream router settings are saved. Run the wizard again if your network changes."
+
+msgid "Choose the interface facing the downstream router, confirm its IP and gateway, and set the allowed external ports."
+msgstr "Choose the interface facing the downstream router, confirm its IP and gateway, and set the allowed external ports."
+
+msgid "Open Setup Wizard"
+msgstr "Open Setup Wizard"
+
+msgid "Waiting for the first sync"
+msgstr "Waiting for the first sync"
+
+msgid "The service is starting and will sync mappings automatically."
+msgstr "The service is starting and will sync mappings automatically."
+
+msgid "Service is running"
+msgstr "Service is running"
+
+msgid "The service is running in dry-run mode."
+msgstr "The service is running in dry-run mode."
+
+msgid "The service is running and the latest sync completed successfully."
+msgstr "The service is running and the latest sync completed successfully."
+
+msgid "The last sync needs attention"
+msgstr "The last sync needs attention"
+
+msgid "Some DNAT rules failed; existing rules were preserved. Check Logs and sync again."
+msgstr "Some DNAT rules failed; existing rules were preserved. Check Logs and sync again."
+
+msgid "Check Logs for the failure reason, adjust the configuration or network, then start or sync again."
+msgstr "Check Logs for the failure reason, adjust the configuration or network, then start or sync again."
+
+msgid "Open Logs"
+msgstr "Open Logs"
+
+msgid "Start the service"
+msgstr "Start the service"
+
+msgid "After the setup wizard is complete, start the service to read and relay mappings."
+msgstr "After the setup wizard is complete, start the service to read and relay mappings."
+
+msgid "The service is running and waiting for a sync result."
+msgstr "The service is running and waiting for a sync result."
+
+msgid "Verify synced mappings"
+msgstr "Verify synced mappings"
+
+msgid "After the service starts and syncs, check the mapping and external reachability here."
+msgstr "After the service starts and syncs, check the mapping and external reachability here."
+
+msgid "Open Mappings"
+msgstr "Open Mappings"
+
+msgid "Dry run mode is enabled"
+msgstr "Dry run mode is enabled"
+
+msgid "Dry run only reads and filters mappings without creating DNAT rules. Turn it off in Settings, then sync again."
+msgstr "Dry run only reads and filters mappings without creating DNAT rules. Turn it off in Settings, then sync again."
+
+msgid "Open Settings"
+msgstr "Open Settings"
+
+msgid "Fix the sync problem first, then check the synced mappings here."
+msgstr "Fix the sync problem first, then check the synced mappings here."
+
+msgid "Mappings are synced"
+msgstr "Mappings are synced"
+
+msgid "%d mapping(s) are synced and %d rejected. Verify external access from the downstream device."
+msgstr "%d mapping(s) are synced and %d rejected. Verify external access from the downstream device."
+
+msgid "%d mapping(s) are synced. Verify external access from the downstream device."
+msgstr "%d mapping(s) are synced. Verify external access from the downstream device."
+
+msgid "No mappings synced yet"
+msgstr "No mappings synced yet"
+
+msgid "The last sync succeeded, but the downstream router reported no relayed mappings. Confirm UPnP is enabled there and a mapping exists, then run Sync Now."
+msgstr "The last sync succeeded, but the downstream router reported no relayed mappings. Confirm UPnP is enabled there and a mapping exists, then run Sync Now."
+
+msgid "After the first sync completes, check the synced mapping count here."
+msgstr "After the first sync completes, check the synced mapping count here."
+
+msgid "All set"
+msgstr "All set"
+
+msgid "Next step"
+msgstr "Next step"
+
+msgid "Please wait"
+msgstr "Please wait"
+
+msgid "In progress"
+msgstr "In progress"
+
+msgid "Needs attention"
+msgstr "Needs attention"
+
+msgid "Done"
+msgstr "Done"
+
+msgid "To do"
+msgstr "To do"
+
+msgid "Hide guide"
+msgstr "Hide guide"
+
+msgid "Saving..."
+msgstr "Saving..."
+
+msgid "Unable to save guide state: %s"
+msgstr "Unable to save guide state: %s"
+
+msgid "Start here"
+msgstr "Start here"
+
+msgid "You do not need to understand every option. Follow the highlighted step to set up and verify the relay."
+msgstr "You do not need to understand every option. Follow the highlighted step to set up and verify the relay."
+
+msgid "Beginner guide"
+msgstr "Beginner guide"
+
+msgid "Show the setup guide again on Overview and Settings."
+msgstr "Show the setup guide again on Overview and Settings."
+
+msgid "New to UPnP NAT Relay? Run the setup wizard first to match your downstream router and upstream WAN. This page is for later adjustments."
+msgstr "New to UPnP NAT Relay? Run the setup wizard first to match your downstream router and upstream WAN. This page is for later adjustments."
+
+msgid "Show beginner guide again"
+msgstr "Show beginner guide again"

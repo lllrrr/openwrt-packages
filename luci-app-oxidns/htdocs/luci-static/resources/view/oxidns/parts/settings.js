@@ -30,6 +30,12 @@ var callSettingsSave = rpc.declare({
 	expect: {}
 });
 
+var callServiceRestart = rpc.declare({
+	object: 'luci.oxidns',
+	method: 'service_restart',
+	expect: {}
+});
+
 var callCredentialsStatus = rpc.declare({
 	object: 'luci.oxidns',
 	method: 'credentials_status',
@@ -70,6 +76,9 @@ var BACKEND_ERRORS = {
 	invalid_persist_core: _('The persistent storage setting is invalid.'),
 	invalid_allow_core_upload: _('The core upload setting is invalid.'),
 	settings_save_failed: _('Failed to save settings.'),
+	core_not_installed: _('Install the OxiDNS core before restarting the service.'),
+	service_unavailable: _('The OxiDNS init script is not available.'),
+	service_failed: _('Failed to restart the OxiDNS service.'),
 	invalid_credentials: _('The username or password does not meet the requirements.'),
 	credentials_write_failed: _('Failed to write the credential file.'),
 	credentials_rotate_failed: _('Failed to rotate the WebUI credentials.'),
@@ -328,7 +337,15 @@ function saveSettings() {
 			setStatus(backendMessage(result, _('Failed to save settings')), true);
 			return;
 		}
-		setStatus(_('Settings saved.'), false);
+		/* UCI-only writes do not change the running procd instance. Show a
+		 * restart action whenever runtime-sensitive values changed. */
+		var needsRestart = result.restart_required === true;
+		var applyBtn = document.getElementById('oxidns-settings-restart');
+		if (applyBtn)
+			applyBtn.style.display = needsRestart ? 'inline-block' : 'none';
+		setStatus(needsRestart
+			? _('Settings saved. Restart OxiDNS to apply the changed config path, working directory or log setting.')
+			: _('Settings saved.'), false);
 		var logSyslog = document.getElementById('oxidns-setting-log-syslog');
 		if (logSyslog)
 			logSyslog.checked = result.log_syslog !== false;
@@ -358,6 +375,24 @@ function saveSettings() {
 	}).catch(function(err) {
 		modal.hide();
 		setStatus(backendMessage(err, _('Failed to save settings')), true);
+	});
+}
+
+function restartSettings() {
+	modal.busy(_('OxiDNS'), _('Restarting OxiDNS...'));
+	return Promise.resolve(callServiceRestart()).then(function(result) {
+		modal.hide();
+		if (!result || result.ok === false) {
+			setStatus(backendMessage(result, _('Failed to restart the OxiDNS service.')), true);
+			return;
+		}
+		var applyBtn = document.getElementById('oxidns-settings-restart');
+		if (applyBtn)
+			applyBtn.style.display = 'none';
+		setStatus(_('OxiDNS restarted; the new settings are now active.'), false);
+	}).catch(function(err) {
+		modal.hide();
+		setStatus(backendMessage(err, _('Failed to restart the OxiDNS service.')), true);
 	});
 }
 
@@ -671,7 +706,17 @@ return baseclass.extend({
 							ev.preventDefault();
 							return saveSettings();
 						}
-					}, _('Save Settings'))
+					}, _('Save Settings')),
+					E('button', {
+						'id': 'oxidns-settings-restart',
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-positive',
+						'style': 'display: none;',
+						'click': function(ev) {
+							ev.preventDefault();
+							return restartSettings();
+						}
+					}, _('Restart to apply'))
 				]),
 				E('div', {
 					'id': 'oxidns-settings-status',

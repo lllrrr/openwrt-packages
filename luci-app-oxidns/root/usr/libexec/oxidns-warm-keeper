@@ -266,7 +266,40 @@ api_setup() {
 	return 0
 }
 
-api_get() {  # $1 = path with query string; writes body to stdout
+# Shared core API transport. Plain `curl -sS` exits 0 even on HTTP 401/404/500,
+# which used to make callers treat an error JSON body as a valid page or a
+# successful flush/delete. Capture %{http_code} via a body buffer and return 0
+# ONLY on 2xx; the body reaches stdout only when the status is 2xx.
+# WK_API_FIXTURE_STATUS simulates an HTTP status for offline fixture tests.
+WK_API_FIXTURE_STATUS="${WK_API_FIXTURE_STATUS:-}"
+api_check_fixture_status() {  # $1 = endpoint label
+	[ -n "$WK_API_FIXTURE_STATUS" ] || return 0
+	case "$WK_API_FIXTURE_STATUS" in
+		2??) return 0 ;;
+		*) log "api: HTTP $WK_API_FIXTURE_STATUS for $1"; return 1 ;;
+	esac
+}
+
+api_curl() {  # $1 = path; remaining args = extra curl flags; stdout = body on 2xx
+	api_path="$1"; shift
+	api_tmp="$(mktemp "$TMP_ROOT/wk-api.XXXXXX" 2>/dev/null || true)"
+	[ -n "$api_tmp" ] || { log "api: cannot allocate response buffer for $api_path"; return 1; }
+	api_code="$(curl -sS -o "$api_tmp" -w '%{http_code}' -K "$CURL_AUTH_FILE" \
+		--connect-timeout 2 --max-time 8 "$@" "$API_ADDR$api_path" 2>/dev/null)" || {
+		rm -f "$api_tmp"
+		log "api: request failed for $api_path"
+		return 1
+	}
+	case "$api_code" in
+		2??) cat "$api_tmp"; api_rc=0 ;;
+		*)   log "api: HTTP $api_code for $api_path"; api_rc=1 ;;
+	esac
+	rm -f "$api_tmp"
+	return $api_rc
+}
+
+api_get() {  # $1 = path with query string; writes body to stdout on 2xx only
+	api_check_fixture_status "GET $1" || return 1
 	# Test hooks: canned responses so the discovery/M4 logic is unit-testable
 	# without a live resolver.
 	if [ -n "${WK_FIXTURE_RECORDS:-}" ] && [ -r "$WK_FIXTURE_RECORDS" ]; then
@@ -279,8 +312,7 @@ api_get() {  # $1 = path with query string; writes body to stdout
 		case "$1" in */records/[0-9]*) cat "$WK_FIXTURE_DETAIL"; return 0 ;; esac
 	fi
 	[ -n "$CURL_AUTH_FILE" ] || return 1
-	curl -sS -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
-		"$API_ADDR$1" 2>/dev/null
+	api_curl "$1"
 }
 
 # Delete one cache entry by its base64url id, forcing a cold re-resolve on the
@@ -295,13 +327,13 @@ api_delete_entry() {  # $1 = "tag:id" (new) or plain id (legacy)
 	# the request path or inject query parameters.
 	case "$id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
 	case "$tag" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	api_check_fixture_status "DELETE /api/plugins/$tag/entries/$id" || return 1
 	if [ -n "${WK_DELETE_LOG:-}" ]; then
 		printf '%s\n' "$spec" >> "$WK_DELETE_LOG"
 		return 0
 	fi
 	[ -n "$CURL_AUTH_FILE" ] || return 1
-	curl -sS -X DELETE -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
-		"$API_ADDR/api/plugins/$tag/entries/$id" 2>/dev/null
+	api_curl "/api/plugins/$tag/entries/$id" -X DELETE
 }
 
 # Flush an entire cache instance via core's GET /api/plugins/<tag>/flush.
@@ -312,13 +344,13 @@ api_delete_entry() {  # $1 = "tag:id" (new) or plain id (legacy)
 api_flush() {  # $1 = cache tag
 	tag="$1"
 	case "$tag" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	api_check_fixture_status "GET /api/plugins/$tag/flush" || return 1
 	if [ -n "${WK_FLUSH_LOG:-}" ]; then
 		printf '%s\n' "$tag" >> "$WK_FLUSH_LOG"
 		return 0
 	fi
 	[ -n "$CURL_AUTH_FILE" ] || return 1
-	curl -sS -K "$CURL_AUTH_FILE" --connect-timeout 2 --max-time 8 \
-		"$API_ADDR/api/plugins/$tag/flush" 2>/dev/null
+	api_curl "/api/plugins/$tag/flush"
 }
 
 api_cleanup() { [ -n "$CURL_AUTH_FILE" ] && rm -f "$CURL_AUTH_FILE" 2>/dev/null; CURL_AUTH_FILE=""; }
@@ -1561,7 +1593,22 @@ run_cycle_locked() {
 # republished by publish_pool each cycle). Registered by init.d as a daily
 # 04:00 cron job when oxidns.prewarm.rebuild_cron is enabled (default on).
 # NOT called from the main loop.
+# Gate --rebuild (including the daily cron entry) on the UCI switches. A stale
+# crontab line must never flush cache_warm after the warm pool is disabled.
+# When uci is unavailable (offline tests / minimal image), allow manual use.
+rebuild_switch_allowed() {
+	command -v uci >/dev/null 2>&1 || return 0
+	local en wk
+	en="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || true)"
+	wk="$(uci -q get oxidns.prewarm.warm_keeper 2>/dev/null || true)"
+	[ "$en" != "0" ] && [ "$wk" != "0" ]
+}
+
 rebuild_warm_pool() {
+	if ! rebuild_switch_allowed; then
+		log "rebuild: warm pool disabled in UCI; skipping"
+		return 0
+	fi
 	ensure_state_dir || return 1
 	# The rebuild flushes the whole pool: running it while another prewarm
 	# pass is mid-flight would have that pass re-fill entries the flush just

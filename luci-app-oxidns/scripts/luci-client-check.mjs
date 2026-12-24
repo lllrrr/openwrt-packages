@@ -142,6 +142,7 @@ let RECORDER_TOP_FAIL = false;
 let SUMMARY_FIXTURE = null;
 
 let WARM_HEALTH_OVERRIDE = null;
+let SETTINGS_RESTART_REQUIRED = false;
 
 function ubusReply(obj, method, params) {
 	switch (`${obj}.${method}`) {
@@ -152,7 +153,12 @@ function ubusReply(obj, method, params) {
 	case 'luci.oxidns.credentials_status': return credentials;
 	case 'luci.oxidns.credentials_generate': return GENERATED;
 	case 'luci.oxidns.credentials_reveal': return GENERATED;
-	case 'luci.oxidns.settings_save': return Object.assign({}, settings, { download_proxy_set: true, github_token_set: true });
+	case 'luci.oxidns.settings_save': return Object.assign({}, settings, {
+		download_proxy_set: true, github_token_set: true,
+		restart_required: SETTINGS_RESTART_REQUIRED,
+		restart_required_fields: SETTINGS_RESTART_REQUIRED ? ['log_syslog'] : []
+	});
+	case 'luci.oxidns.service_restart': return { ok: true, action: 'restart' };
 	case 'luci.oxidns.recorder_stats':
 		if (RECORDER_TOP_FAIL && params && params.kind === 'plugins')
 			return { ok: false, code: 'api_auth', message: 'core API rejected credentials' };
@@ -684,6 +690,38 @@ if (proxy) {
 		check('proxy is cleared after a save', proxy.value === '', proxy.value);
 		check('proxy placeholder refreshed after a save',
 			/A proxy is currently configured/.test(proxy.placeholder), proxy.placeholder);
+	}
+}
+
+// UCI-only settings_save must warn when runtime-sensitive values changed and
+// offer a one-click service restart rather than claiming the change is live.
+{
+	const saveBtn = Array.from(document.querySelectorAll('button'))
+		.find(b => b.textContent.trim() === 'Save Settings');
+	const applyBtn = document.getElementById('oxidns-settings-restart');
+	const statusNode = document.getElementById('oxidns-settings-status');
+	check('restart-to-apply button rendered', !!applyBtn);
+	check('restart action hidden when no runtime field changed',
+		!!applyBtn && applyBtn.style.display === 'none', applyBtn && applyBtn.style.display);
+	if (saveBtn && applyBtn) {
+		const before = calls.filter(c => c[1] === 'settings_save').length;
+		SETTINGS_RESTART_REQUIRED = true;
+		saveBtn.click();
+		await waitFor(() => calls.filter(c => c[1] === 'settings_save').length > before);
+		await sleep(300);
+		check('settings_save warns that a restart is required',
+			/Restart OxiDNS to apply/.test(statusNode.textContent), statusNode.textContent);
+		check('restart-to-apply button revealed', applyBtn.style.display !== 'none', applyBtn.style.display);
+		const restartBefore = calls.filter(c => c[1] === 'service_restart').length;
+		applyBtn.click();
+		await waitFor(() => calls.filter(c => c[1] === 'service_restart').length > restartBefore);
+		await sleep(300);
+		check('restart-to-apply calls service_restart',
+			calls.some(c => c[1] === 'service_restart'));
+		check('restart action hidden after success', applyBtn.style.display === 'none', applyBtn.style.display);
+		check('restart success status shown',
+			/new settings are now active/.test(statusNode.textContent), statusNode.textContent);
+		SETTINGS_RESTART_REQUIRED = false;
 	}
 }
 

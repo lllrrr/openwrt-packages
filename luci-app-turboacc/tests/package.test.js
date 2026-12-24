@@ -44,6 +44,28 @@ ok(/^# call BuildPackage - OpenWrt buildroot signature$/m.test(makefile),
 	'Makefile carries the BuildPackage marker the metadata scanner greps for');
 ok(!/firewall3|iptables|ip6tables/.test(makefile), 'Makefile does not mention firewall3/iptables');
 
+const postrmMatch = makefile.match(/define Package\/luci-app-turboacc\/postrm\n([\s\S]*?)\nendef/);
+const postrm = postrmMatch ? postrmMatch[1] : '';
+
+ok(postrmMatch != null, 'Makefile defines a post-deinstall hook');
+ok(makefile.indexOf('define Package/luci-app-turboacc/postrm') <
+	makefile.indexOf('include $(TOPDIR)/feeds/luci/luci.mk'),
+	'postrm is defined before luci.mk is included');
+ok(postrm.includes('case "$$1" in *upgrade*) exit 0 ;; esac'),
+	'postrm leaves the configuration alone during upgrades');
+ok(postrm.includes('[ -n "$${IPKG_INSTROOT}" ] && exit 0'),
+	'postrm skips image and extroot builds');
+ok(postrm.indexOf('rm -f /etc/config/turboacc') >
+	postrm.indexOf('IPKG_INSTROOT'),
+	'postrm removes /etc/config/turboacc on a real system only');
+ok(postrm.includes('/tmp/luci-indexcache'), 'postrm clears the LuCI index cache');
+ok(postrm.includes('/tmp/luci-modulecache'), 'postrm clears the LuCI module cache');
+ok(postrm.includes('/etc/init.d/ucitrack restart'), 'postrm refreshes ucitrack triggers');
+ok(/setsid[^\n]*sleep 2; \/etc\/init\.d\/rpcd restart[^\n]*&/.test(postrm),
+	'postrm restarts rpcd after a delay so the uninstall call can finish');
+ok(/\( sleep 2; \/etc\/init\.d\/rpcd restart \)[^\n]*&/.test(postrm),
+	'postrm has a fallback detached rpcd restart');
+
 const init = read('root/etc/init.d/turboacc');
 ok(/^START=90$/m.test(init), 'init script starts late');
 ok(!/^USE_PROCD=/m.test(init), 'init script is not procd (ucitrack reload trigger)');

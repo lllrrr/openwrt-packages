@@ -3,7 +3,7 @@
 **简体中文** · [English](README.en.md)
 
 <!-- release-version:start -->
-当前版本：[v1.3.17-3](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
+当前版本：[v1.3.18-1](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.18-1)
 <!-- release-version:end -->
 
 将下游路由器的 UPnP 端口映射中继到上游 OpenWrt，适用于双路由器组网。插件过滤映射后，在独立的 nftables 链中同步 DNAT 规则。
@@ -25,10 +25,10 @@
 从 [Releases](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases) 下载匹配的包并核对 `sha256sums.txt`。IPK 使用 `opkg install ./luci-app-upnp-nat-relay_*.ipk`。APK 优先使用[签名软件源](https://github.com/hello-yunshu/yun-openwrt-packages/blob/main/docs/INSTALL.md)，直接安装 APK 时请按 Release 说明操作。
 
 <!-- release-download:start -->
-- [Release 页面](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.17-3)
-- IPK：[luci-app-upnp-nat-relay_1.3.17-r3_all.ipk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay_1.3.17-r3_all.ipk)
-- APK：[luci-app-upnp-nat-relay-1.3.17-r3.apk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/luci-app-upnp-nat-relay-1.3.17-r3.apk)
-- 校验：[sha256sums.txt](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.17-3/sha256sums.txt)
+- [Release 页面](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/tag/v1.3.18-1)
+- IPK：[luci-app-upnp-nat-relay_1.3.18-r1_all.ipk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.18-1/luci-app-upnp-nat-relay_1.3.18-r1_all.ipk)
+- APK：[luci-app-upnp-nat-relay-1.3.18-r1.apk](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.18-1/luci-app-upnp-nat-relay-1.3.18-r1.apk)
+- 校验：[sha256sums.txt](https://github.com/hello-yunshu/luci-app-upnp-nat-relay/releases/download/v1.3.18-1/sha256sums.txt)
 <!-- release-download:end -->
 
 从旧包 `luci-app-upnp-bridge-relay` 迁移时，先卸载旧包。新包安装时会迁移旧 UCI 配置。

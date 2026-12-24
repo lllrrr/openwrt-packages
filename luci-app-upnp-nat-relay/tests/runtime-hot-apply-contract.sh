@@ -62,6 +62,7 @@ done
 grep -q "method: 'proxy-compat'" "$SETTINGS" || { echo 'FAIL: Settings does not read the proxy compatibility RPC' >&2; exit 1; }
 grep -q "method: 'remove-openclash-rule'" "$SETTINGS" || { echo 'FAIL: Settings lost the legacy cleanup RPC' >&2; exit 1; }
 grep -q 'ubr-proxy-compat-status' "$SETTINGS" || { echo 'FAIL: Settings has no proxy compatibility status card' >&2; exit 1; }
+grep -q 'insertBefore(widget.node, field.firstChild)' "$SETTINGS" || { echo 'FAIL: proxy compatibility card must render above its description' >&2; exit 1; }
 grep -q 'Proxy compatibility' "$SETTINGS" || { echo 'FAIL: Settings has no proxy compatibility section' >&2; exit 1; }
 grep -q 'proxy-compat' "$ACL" || { echo 'FAIL: ACL does not allow proxy-compat' >&2; exit 1; }
 grep -q 'do_proxy_compat' "$RELAY" || { echo 'FAIL: backend proxy compatibility probe is missing' >&2; exit 1; }

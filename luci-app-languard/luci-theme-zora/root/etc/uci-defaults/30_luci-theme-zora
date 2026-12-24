@@ -1,0 +1,6 @@
+#!/bin/sh
+uci -q batch <<-EOF >/dev/null
+	set luci.themes.Zora=/luci-static/zora
+	commit luci
+EOF
+exit 0

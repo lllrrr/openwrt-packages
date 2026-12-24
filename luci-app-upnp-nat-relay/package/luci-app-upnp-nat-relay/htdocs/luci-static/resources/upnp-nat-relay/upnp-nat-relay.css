@@ -171,6 +171,59 @@
 	#view .ubr-proxy-compat-fact-value { overflow-wrap: anywhere; }
 }
 
+/* ===== Beginner guide ===== */
+#maincontent .ubr-guide-head {
+	display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+	gap: .75rem; margin-bottom: .5rem;
+}
+#maincontent .ubr-guide-head > h3 { margin: 0; }
+#maincontent .ubr-guide-intro { margin: 0 0 1rem; }
+#maincontent .ubr-guide-next {
+	display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; justify-items: start;
+	margin: 0 0 1.25rem; padding: 1rem 1.25rem;
+	border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+	border-inline-start: 4px solid var(--ubr-guide-tone, var(--brand, var(--main-color, #2f7df6)));
+	border-radius: .5rem;
+	background: color-mix(in srgb, currentColor 4%, transparent);
+}
+#maincontent .ubr-guide-next--done { --ubr-guide-tone: var(--success-color, #2e8b57); }
+#maincontent .ubr-guide-next--action { --ubr-guide-tone: #c97a00; }
+#maincontent .ubr-guide-next--waiting { --ubr-guide-tone: color-mix(in srgb, currentColor 35%, transparent); }
+#maincontent .ubr-guide-next--working { --ubr-guide-tone: var(--brand, var(--main-color, #2563eb)); }
+#maincontent .ubr-guide-next--blocked { --ubr-guide-tone: var(--danger-color, var(--error-color, #c94a4a)); }
+#maincontent .ubr-guide-next :is(h3, p) { margin: 0; }
+#maincontent .ubr-guide-next-kicker {
+	font-size: .82em; font-weight: 700; letter-spacing: .04em; opacity: .72;
+}
+#maincontent .ubr-guide-next-actions {
+	display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: .25rem;
+}
+#maincontent .ubr-guide > .ubr-guide-next-actions { margin: .75rem 0 0; }
+#maincontent .ubr-guide-steps {
+	display: grid; gap: .75rem; margin: 0; padding: 0; list-style: none;
+}
+#maincontent .ubr-guide-step {
+	display: grid; gap: .35rem; padding-top: .75rem;
+	border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+#maincontent .ubr-guide-step:first-child { padding-top: 0; border-top: 0; }
+#maincontent .ubr-guide-step-head {
+	display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
+}
+#maincontent .ubr-guide-step-number {
+	display: inline-flex; align-items: center; justify-content: center;
+	width: 1.65rem; height: 1.65rem; flex: 0 0 auto;
+	border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+	border-radius: 50%;
+	background: color-mix(in srgb, currentColor 4%, transparent);
+	font-weight: 700; line-height: 1;
+}
+#maincontent .ubr-guide-step-text { margin: 0; }
+@media (max-width: 600px) {
+	#maincontent .ubr-guide-next { padding: .9rem 1rem; }
+	#maincontent .ubr-guide-next-actions .btn { max-width: 100%; white-space: normal; }
+}
+
 /* Shared Yunshu OpenWrt plugin footer. Keep this block identical across
  * sibling LuCI plugins so every page shows the same version bar. */
 .ys-tool-footer {

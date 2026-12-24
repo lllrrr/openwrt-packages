@@ -44,10 +44,23 @@ define Package/luci-theme-zora/install
 		$(INSTALL_DIR) $(1)/usr/share/ucode/luci; \
 		$(CP) $(CURDIR)/ucode/. $(1)/usr/share/ucode/luci/; \
 	fi
+	if [ -d $(1)/etc/uci-defaults ]; then \
+		chmod 755 $(1)/etc/uci-defaults/*; \
+	fi
 	find $(1)/www $(1)/usr/share/ucode/luci $(1)/usr/share/luci $(1)/usr/share/rpcd \
 		-type d -exec chmod 755 {} + 2>/dev/null || true
 	find $(1)/www $(1)/usr/share/ucode/luci $(1)/usr/share/luci $(1)/usr/share/rpcd \
 		-type f -exec chmod 644 {} + 2>/dev/null || true
+endef
+
+define Package/luci-theme-zora/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || {
+	uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
+	uci -q set luci.themes.Zora='/luci-static/zora'
+	uci -q commit luci
+}
+exit 0
 endef
 
 define Package/luci-theme-zora/prerm
@@ -55,8 +68,9 @@ define Package/luci-theme-zora/prerm
 [ -n "$${IPKG_INSTROOT}" ] || {
 	if [ "$$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/zora" ]; then
 		uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
-		uci -q commit luci
 	fi
+	uci -q delete luci.themes.Zora
+	uci -q commit luci
 }
 exit 0
 endef

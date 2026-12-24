@@ -953,6 +953,124 @@ netdev_master() {
     printf '%s\n' "${master##*/}"
 }
 
+# MAC address of a netdev as read from sysfs, lower case.  A missing sysfs
+# entry or an invalid value is treated as unknown, so callers can skip checks
+# instead of rejecting a port in environments that do not expose it.
+netdev_mac() {
+    local mac
+    mac=$(cat "$MESHASSISTANT_SYS_CLASS_NET/$1/address" 2>/dev/null \
+        | tr 'A-F' 'a-f' | tr -d '\r\n')
+    case "$mac" in
+        [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;;
+        *) return 1 ;;
+    esac
+    printf '%s\n' "$mac"
+}
+
+# Derive a stable locally administered unicast MAC from a conflicting one.
+# The local bit is set, the multicast bit cleared, and the last octet flipped
+# so the result cannot equal the bridge MAC or the original port MAC.
+local_admin_mac_from() {
+    local mac="$1" first last new_first new_last
+    first=${mac%%:*}
+    last=${mac##*:}
+    new_first=$(printf '%02x' $(( (0x$first & 0xfc) | 0x02 )))
+    new_last=$(printf '%02x' $(( (0x$last ^ 0x01) & 0xff )))
+    printf '%s:%s:%s:%s:%s:%s\n' "$new_first" \
+        "$(printf '%s' "$mac" | cut -d: -f2)" \
+        "$(printf '%s' "$mac" | cut -d: -f3)" \
+        "$(printf '%s' "$mac" | cut -d: -f4)" \
+        "$(printf '%s' "$mac" | cut -d: -f5)" \
+        "$new_last"
+}
+
+# Return "<desired> <original>" when a wired backhaul port shares the LAN
+# bridge MAC (or already carries the MAC previously assigned to it).  Callers
+# store the result in meshassistant so the assignment survives a reapply and
+# can be reverted when the port is released.
+wired_backhaul_mac_plan() {
+    local port="$1" port_mac bridge bridge_mac stored orig
+    port_mac=$(netdev_mac "$port") || return 0
+    bridge=$(lan_bridge_name) || return 0
+    bridge_mac=$(netdev_mac "$bridge") || return 0
+
+    stored=$(uci -q get meshassistant.config.wired_backhaul_mac)
+    case "$stored" in
+        [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;;
+        *) stored='' ;;
+    esac
+
+    if [ "$port_mac" = "$bridge_mac" ]; then
+        if [ -z "$stored" ] || [ "$stored" = "$bridge_mac" ]; then
+            stored=$(local_admin_mac_from "$bridge_mac")
+            orig=$port_mac
+        else
+            orig=$(uci -q get meshassistant.config.wired_backhaul_orig_mac)
+            [ -n "$orig" ] || orig=$port_mac
+        fi
+        printf '%s %s\n' "$stored" "$orig"
+    elif [ -n "$stored" ] && [ "$port_mac" = "$stored" ]; then
+        orig=$(uci -q get meshassistant.config.wired_backhaul_orig_mac)
+        printf '%s %s\n' "$stored" "${orig:--}"
+    fi
+}
+
+prepare_wired_backhaul_mac() {
+    local port="$1" plan desired orig
+
+    plan=$(wired_backhaul_mac_plan "$port")
+    if [ -z "$plan" ]; then
+        uci -q del meshassistant.config.wired_backhaul_mac
+        uci -q del meshassistant.config.wired_backhaul_orig_mac
+        return 0
+    fi
+
+    desired=${plan%% *}
+    orig=${plan#* }
+    uci set meshassistant.config.wired_backhaul_mac="$desired"
+    [ "$orig" = '-' ] || uci set meshassistant.config.wired_backhaul_orig_mac="$orig"
+    echo "Wired backhaul port '$port' shares the LAN bridge MAC; using $desired."
+}
+
+# Apply the assigned hardif MAC after the network reload.  netifd receives the
+# same value through network.mesh_wired.macaddr; this also covers drivers or
+# protocol handlers that ignore that option, without touching the port when it
+# already has the right address.
+apply_wired_backhaul_mac() {
+    local port desired current
+
+    port=$(uci -q get network.mesh_wired.device)
+    [ -n "$port" ] || port=$(uci -q get meshassistant.config.wired_backhaul_external_dev)
+    [ -n "$port" ] || return 0
+    desired=$(uci -q get meshassistant.config.wired_backhaul_mac)
+    [ -n "$desired" ] || return 0
+    [ -d "$MESHASSISTANT_SYS_CLASS_NET/$port" ] || return 0
+    current=$(netdev_mac "$port") || return 0
+    [ "$current" = "$desired" ] && return 0
+
+    if ip link set dev "$port" address "$desired" 2>/dev/null; then
+        echo "Applied wired backhaul MAC $desired to '$port'."
+    fi
+    return 0
+}
+
+restore_wired_backhaul_mac() {
+    local port="$1" orig desired current
+
+    [ -n "$port" ] || return 0
+    orig=$(uci -q get meshassistant.config.wired_backhaul_orig_mac)
+    [ -n "$orig" ] || return 0
+    desired=$(uci -q get meshassistant.config.wired_backhaul_mac)
+    current=$(netdev_mac "$port") || return 0
+    if [ -n "$desired" ] && [ "$current" != "$desired" ]; then
+        return 0
+    fi
+    if ip link set dev "$port" address "$orig" 2>/dev/null; then
+        echo "Restored original MAC $orig on wired backhaul port '$port'."
+    fi
+    return 0
+}
+
 # Ethernet ports the board declares as LAN members.  board.json is generated
 # by board.d at first boot; on the SBE1V1K it lists eth0 even though the
 # firmware keeps eth0 out of br-lan's UCI port list.  Older board.d builds
@@ -1055,6 +1173,7 @@ remove_wired_backhaul() {
             batctl meshif bat0 interface -M del "$external" 2>/dev/null ||
                 ip link set dev "$external" nomaster 2>/dev/null
         fi
+        restore_wired_backhaul_mac "$external"
         if [ "$(uci -q get meshassistant.config.wired_backhaul_external_restore)" = 1 ]; then
             bridge=$(lan_bridge_name)
             if [ -n "$bridge" ]; then
@@ -1068,9 +1187,12 @@ remove_wired_backhaul() {
     fi
 
     if [ "$restore" = 1 ] && [ -n "$port" ]; then
+        restore_wired_backhaul_mac "$port"
         bridge_add_port "$port"
     fi
 
+    uci -q del meshassistant.config.wired_backhaul_mac
+    uci -q del meshassistant.config.wired_backhaul_orig_mac
     uci -q del meshassistant.config.wired_backhaul_bridge_removed
     uci -q del meshassistant.config.wired_backhaul_restore_port
 }
@@ -1153,6 +1275,7 @@ apply_wired_backhaul() {
                         uci -q del meshassistant.config.wired_backhaul_external_restore
                     fi
                 fi
+                prepare_wired_backhaul_mac "$port"
                 echo "Wired backhaul enabled on '$port' (attached outside netifd)."
                 return 0
             fi
@@ -1163,7 +1286,13 @@ apply_wired_backhaul() {
     uci set network.mesh_wired.proto='batadv_hardif'
     uci set network.mesh_wired.master='bat0'
     uci set network.mesh_wired.device="$port"
-    uci set network.mesh_wired.mtu='1500'
+    uci set network.mesh_wired.mtu='1532'
+    prepare_wired_backhaul_mac "$port"
+    if [ -n "$(uci -q get meshassistant.config.wired_backhaul_mac)" ]; then
+        uci set network.mesh_wired.macaddr="$(uci -q get meshassistant.config.wired_backhaul_mac)"
+    else
+        uci -q del network.mesh_wired.macaddr
+    fi
     # Without a link there is no rate to pin to; keep the previous override.
     if speed=$(wired_link_speed "$port"); then
         uci set network.mesh_wired.throughput_override="${speed}mbit"
@@ -1177,7 +1306,7 @@ apply_wired_backhaul() {
 # it is enslaved to bat0.  batman-adv adds/removes the hardif without opening
 # or closing the netdev, so the RTL8261N PHY is not suspended.
 apply_external_backhaul() {
-    local port bridge speed i
+    local port bridge speed i desired current
 
     port=$(uci -q get meshassistant.config.wired_backhaul_external_dev)
     [ -n "$port" ] || return 0
@@ -1194,6 +1323,16 @@ apply_external_backhaul() {
     if [ ! -d "$MESHASSISTANT_SYS_CLASS_NET/bat0" ]; then
         echo "Warning: bat0 is not up; '$port' was not attached to the wired backhaul."
         return 1
+    fi
+
+    desired=$(uci -q get meshassistant.config.wired_backhaul_mac)
+    if [ -n "$desired" ]; then
+        current=$(netdev_mac "$port") || current=''
+        if [ "$current" != "$desired" ]; then
+            if ip link set dev "$port" address "$desired" 2>/dev/null; then
+                echo "Applied wired backhaul MAC $desired to '$port'."
+            fi
+        fi
     fi
 
     [ "$(netdev_master "$port")" = bat0 ] && return 0
@@ -2749,6 +2888,7 @@ apply_mesh_config() {
     # here; a failure only loses the wired path, so it does not abort.
     log_note "Phase: attaching the external wired backhaul port"
     apply_external_backhaul
+    apply_wired_backhaul_mac
 
     # DAWN reads the hostapd BSS list, so it is (re)started only after the
     # wireless configuration above is live.
@@ -3346,6 +3486,7 @@ daemon_meshassistant() {
         announce_names
         prune_peers
         prune_names
+        health_state_update
         sleep "$MESHASSISTANT_ANNOUNCE_INTERVAL" &
         wait $!
     done
@@ -3438,6 +3579,144 @@ link_info() {
                     /^[[:space:]]*signal:/ { print "peer " iface " " mac " " $2 }
                 '
         done
+}
+
+# Read-only Mesh health snapshot:
+#   health status=<ok|degraded|critical|stopped> issues=<csv|->
+#          bat0=<present|missing|absent> bat0_in_bridge=<1|0>
+#          hardif_count=<n> hardifs=<csv|-> neighbors=<n>
+#          originators=<n> plinks=<n> loop_warnings=<n|unknown>
+#
+# This intentionally only inspects the local state.  It never reloads the
+# network or restarts wireless; the daemon logs transitions so a problem is
+# visible in the run log without creating a recovery loop while a bridge loop
+# is still present.
+mesh_health_info() {
+    local br issues status bat0_state bridge_state hardifs hardif_list hardif_count
+    local neighbor_count originator_count plink_count wireless_count loop_warnings
+    local iface have_iw dump count
+
+    issues=''
+    if [ "$(uci -q get meshassistant.config.running)" != 1 ]; then
+        printf 'health status=stopped issues=- bat0=absent bat0_in_bridge=0 hardif_count=0 hardifs=- neighbors=0 originators=0 plinks=0 loop_warnings=-\n'
+        return 0
+    fi
+
+    br=$(lan_bridge_section >/dev/null 2>&1 && lan_bridge_name)
+    if [ -d "$MESHASSISTANT_SYS_CLASS_NET/bat0" ]; then
+        bat0_state=present
+    else
+        bat0_state=missing
+        issues=bat0_missing
+    fi
+
+    if [ -n "$br" ] && [ "$bat0_state" = present ] &&
+       [ "$(netdev_master bat0)" = "$br" ]; then
+        bridge_state=1
+    else
+        bridge_state=0
+        [ "$bat0_state" = present ] && issues="${issues:+$issues,}bat0_not_in_bridge"
+    fi
+
+    hardifs=$(batctl meshif bat0 interface 2>/dev/null \
+        | sed -n 's/^\([^:]*\):.*/\1/p' \
+        | awk '{ gsub(/^[ \t]+|[ \t]+$/, ""); if ($0 != "") print }')
+    hardif_count=$(printf '%s\n' "$hardifs" | grep -c .)
+    hardif_list=$(printf '%s\n' "$hardifs" \
+        | awk 'NF { out = (out == "" ? $0 : out "," $0) } END { print (out == "" ? "-" : out) }')
+    if [ "$hardif_count" -eq 0 ]; then
+        issues="${issues:+$issues,}no_hardif"
+    fi
+
+    neighbor_count=$(batctl meshif bat0 neighbors 2>/dev/null | awk '
+        {
+            for (i = 1; i <= 2; i++)
+                if ($i ~ /^[0-9a-fA-F][0-9a-fA-F]:/) { n++; break }
+        }
+        END { print n + 0 }')
+    [ "$neighbor_count" -gt 0 ] || issues="${issues:+$issues,}no_neighbor"
+
+    originator_count=$(batctl meshif bat0 originators 2>/dev/null | awk '
+        {
+            for (i = 1; i <= 2; i++)
+                if ($i ~ /^[0-9a-fA-F][0-9a-fA-F]:/) { n++; break }
+        }
+        END { print n + 0 }')
+    [ "$originator_count" -gt 0 ] || issues="${issues:+$issues,}no_originator"
+
+    have_iw=0
+    command -v iw >/dev/null 2>&1 && have_iw=1
+    wireless_count=0
+    plink_count=0
+    if [ "$have_iw" = 1 ]; then
+        for iface in $hardifs; do
+            [ -e "$MESHASSISTANT_SYS_CLASS_NET/$iface/phy80211" ] || continue
+            wireless_count=$((wireless_count + 1))
+            count=$(iw dev "$iface" station dump 2>/dev/null \
+                | grep -c 'mesh plink:.*ESTAB')
+            plink_count=$((plink_count + count))
+        done
+    fi
+    if [ "$have_iw" = 1 ] && [ "$wireless_count" -gt 0 ] && [ "$plink_count" -eq 0 ]; then
+        issues="${issues:+$issues,}no_plink"
+    fi
+
+    loop_warnings=unknown
+    if command -v dmesg >/dev/null 2>&1; then
+        if dump=$(dmesg 2>/dev/null | tail -n 200); then
+            if [ -n "$dump" ]; then
+                loop_warnings=$(printf '%s\n' "$dump" \
+                    | grep -c 'received packet on .* with own address as source address')
+                case "$loop_warnings" in
+                    ''|*[!0-9]*) loop_warnings=unknown ;;
+                    *) [ "$loop_warnings" -gt 0 ] && issues="${issues:+$issues,}bridge_loop" ;;
+                esac
+            fi
+        fi
+    fi
+
+    case ",$issues," in
+        *,bat0_missing,*|*,bat0_not_in_bridge,*|*,no_hardif,*) status=critical ;;
+        ,,) status=ok ;;
+        *) status=degraded ;;
+    esac
+    [ -n "$issues" ] || issues=-
+
+    printf 'health status=%s issues=%s bat0=%s bat0_in_bridge=%s hardif_count=%s hardifs=%s neighbors=%s originators=%s plinks=%s loop_warnings=%s\n' \
+        "$status" "$issues" "$bat0_state" "$bridge_state" "$hardif_count" \
+        "$hardif_list" "$neighbor_count" "$originator_count" "$plink_count" \
+        "$loop_warnings"
+}
+
+# Log only transitions, so the daemon cannot fill the run log when a check
+# stays unhealthy for a long time.
+health_state_update() {
+    local report status issues state_file prev current
+
+    report=$(mesh_health_info)
+    status=$(printf '%s\n' "$report" \
+        | sed -n 's/.* status=\([^ ]*\).*/\1/p')
+    issues=$(printf '%s\n' "$report" \
+        | sed -n 's/.* issues=\([^ ]*\).*/\1/p')
+    [ -n "$status" ] || return 0
+
+    state_file=${MESHASSISTANT_HEALTH_STATE:-/tmp/meshassistant_health.state}
+    current="$status $issues"
+    prev=$(cat "$state_file" 2>/dev/null)
+    [ "$current" = "$prev" ] && return 0
+
+    case "$status" in
+        stopped) ;;
+        ok)
+            # A healthy start with no previous state is not a recovery.
+            case "$prev" in
+                ''|stopped*) ;;
+                *) log_append "Mesh health check: recovered ($report)" ;;
+            esac
+            ;;
+        *) log_append "Mesh health check: $report" ;;
+    esac
+    printf '%s\n' "$current" > "$state_file" 2>/dev/null || :
 }
 
 # Devices attached to this router, one line each for the "Connected Devices"
@@ -4151,6 +4430,14 @@ if [ "$1" = "attach-external-backhaul" ]; then
     exit 0
 fi
 
+# Re-assert the dedicated MAC of a wired-backhaul port whose original MAC
+# collided with the LAN bridge.  Called after an apply and from the boot hook;
+# a no-op when the port already has the assigned address.
+if [ "$1" = "ensure-wired-mac" ]; then
+    apply_wired_backhaul_mac
+    exit 0
+fi
+
 if [ "$1" = "daemon" ]; then
     daemon_meshassistant
     exit 0
@@ -4168,6 +4455,11 @@ fi
 
 if [ "$1" = "clients" ]; then
     client_info
+    exit 0
+fi
+
+if [ "$1" = "health" ]; then
+    mesh_health_info
     exit 0
 fi
 

@@ -37,7 +37,7 @@ OpenWrt 上的 OxiDNS 管理插件。安装后 `服务 -> OxiDNS` 提供内核�
 
 ### 安全边界
 
-- **内核上传默认关闭**：需在 `配置 -> 设置` 勾选 `允许手动上传内核`，且登录用户具备 `luci-app-oxidns-core-upload` ACL 组权限（root 默认具备）。上传二进制必须与 `/usr/share/oxidns/runtime-pins.json` 中对应架构的 `sha256` 与 `binary_sha256` 一致；缺少 pin 时拒绝安装（fail closed）。
+- **内核上传默认关闭**：需在 `配置 -> 设置` 勾选 `允许手动上传内核`，且登录用户具备 `luci-app-oxidns-core-upload` ACL 组权限（root 默认具备）。上传文件必须与 `/usr/share/oxidns/runtime-pins.json` 中**本机架构**的信任根一致：官方 release `.tar.gz` 归档匹配 `core.targets.<arch>.sha256`（5 个发布架构均有），或单二进制匹配 `core.targets.<arch>.binary_sha256`（仅发布了二进制摘要的架构有，目前为 x86_64）；缺少匹配 pin 时拒绝安装（fail closed）。因此上传通道只能还原固件 pin 定的官方内核，不能安装任意或自编译内核。
 - **Geo 数据校验**：core 将 `.dat` 与同发布的 `.sha256sum` 下载到 `/var/lib/oxidns/geo-staging`，`oxidns-geo-verify` 校验通过后才原子替换 `/usr/share/v2ray` 中的文件；下载或校验失败保留旧文件。
 - **ACL 分组**（`/usr/share/rpcd/acl.d/luci-app-oxidns.json`）：`luci-app-oxidns` 为本地读写；`luci-app-oxidns-diagnostics` 为会出网或读取核心缓存的只读方法（`core_update_check`、`upstream_probe`、`core_probe`、`plugin_api_get`）；`luci-app-oxidns-core-upload` 为内核上传。root 默认拥有全部组；受限账号如需完整探测或插件缓存明细，需额外授予 diagnostics 读权限。
 
@@ -136,7 +136,7 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-硬依赖：`oxidns-core`、`v2ray-geoip` / `v2ray-geosite`、`bind-dig`、`coreutils-stat`（精简镜像可回退 `ls -ld`）、`luci-base`、`rpcd`、`jsonfilter`、`uclient-fetch`、`ca-bundle`。产物在 `bin/packages/<架构>/`。支持 x86_64、aarch64、i386 与 ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 eabihf 内核。MIPS / armv5 等未发布 musl 内核的架构有运行时识别但无发布资产，`Core` 页的安装/升级会返回 `unsupported_target`；此类架构需走下面的快速打包，再从 `Core` 页上传适配内核。
+硬依赖：`oxidns-core`、`v2ray-geoip` / `v2ray-geosite`、`bind-dig`、`coreutils-stat`（精简镜像可回退 `ls -ld`）、`luci-base`、`rpcd`、`jsonfilter`、`uclient-fetch`、`ca-bundle`。产物在 `bin/packages/<架构>/`。支持 x86_64、aarch64、i386 与 ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 eabihf 内核。MIPS / armv5 等未发布 musl 内核的架构有运行时识别但无发布资产、也无 `runtime-pins.json` pin，`Core` 页的安装/升级返回 `unsupported_target`，上传返回 `upload_pin_mismatch`（fail closed）；此类架构无法通过本插件安装内核，需要固件侧自带对应架构的 `oxidns-core` 与 pin，或使用上述 5 个受支持架构的设备。
 
 ### 快速打包
 

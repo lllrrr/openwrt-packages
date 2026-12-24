@@ -1608,6 +1608,132 @@ echo "wired_ext_switch_restore_ip=$(grep -c '^ip link set dev eth0 master br-lan
 unset -f ip batctl jsonfilter
 unset MESHASSISTANT_BOARD_JSON TEST_BOARD_DEVICES
 
+# 20f. A wired-backhaul port that shares the LAN bridge MAC gets a stable
+#      locally administered address, kept across a reapply and restored when
+#      the port is released.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/lan3"
+printf '00:58:28:22:67:f9\n' >"$MESHASSISTANT_SYS_CLASS_NET/br-lan/address"
+printf '00:58:28:22:67:f9\n' >"$MESHASSISTANT_SYS_CLASS_NET/lan3/address"
+printf '2500\n' >"$MESHASSISTANT_SYS_CLASS_NET/lan3/speed"
+uci set meshassistant.config.wired_backhaul=lan3
+create_batman_network >/dev/null
+echo "wired_mac_conflict=$(get_or_unset network.mesh_wired.macaddr)"
+echo "wired_mac_stored=$(get_or_unset meshassistant.config.wired_backhaul_mac)"
+echo "wired_mac_orig=$(get_or_unset meshassistant.config.wired_backhaul_orig_mac)"
+create_batman_network >/dev/null
+echo "wired_mac_reapply=$(get_or_unset network.mesh_wired.macaddr)"
+
+# Once the assigned address is live the stored original must survive.
+printf '02:58:28:22:67:f8\n' >"$MESHASSISTANT_SYS_CLASS_NET/lan3/address"
+create_batman_network >/dev/null
+echo "wired_mac_keep=$(get_or_unset network.mesh_wired.macaddr)"
+echo "wired_mac_keep_orig=$(get_or_unset meshassistant.config.wired_backhaul_orig_mac)"
+
+# A port whose MAC differs from the bridge keeps its own address.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/lan3"
+printf '00:58:28:22:67:00\n' >"$MESHASSISTANT_SYS_CLASS_NET/br-lan/address"
+printf '00:58:28:22:67:01\n' >"$MESHASSISTANT_SYS_CLASS_NET/lan3/address"
+uci set meshassistant.config.wired_backhaul=lan3
+create_batman_network >/dev/null
+echo "wired_mac_clear=$(get_or_unset network.mesh_wired.macaddr)"
+echo "wired_mac_clear_stored=$(get_or_unset meshassistant.config.wired_backhaul_mac)"
+
+# An external wired port sharing the bridge MAC gets the same treatment.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/bat0" \
+	"$MESHASSISTANT_SYS_CLASS_NET/eth0"
+ln -sfn ../br-lan "$MESHASSISTANT_SYS_CLASS_NET/eth0/master"
+printf '00:58:28:22:67:f9\n' >"$MESHASSISTANT_SYS_CLASS_NET/br-lan/address"
+printf '00:58:28:22:67:f9\n' >"$MESHASSISTANT_SYS_CLASS_NET/eth0/address"
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+TEST_BOARD_DEVICES='eth0'
+jsonfilter() {
+	local expr=""
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+			-e) expr="$2"; shift 2 ;;
+			*) shift ;;
+		esac
+	done
+	case "$expr" in
+		'@.network.lan.devices[*]')
+			[ -n "$TEST_BOARD_DEVICES" ] && printf '%s\n' $TEST_BOARD_DEVICES ;;
+	esac
+}
+: >"$TEST_INITD_STATE/cmd.log"
+ip() {
+	printf 'ip %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"
+	case "$*" in
+		*"address 02:58:28:22:67:f8")
+			printf '02:58:28:22:67:f8\n' >"$MESHASSISTANT_SYS_CLASS_NET/eth0/address"
+			;;
+		*"nomaster") rm -f "$MESHASSISTANT_SYS_CLASS_NET/eth0/master" ;;
+	esac
+	return 0
+}
+batctl() {
+	printf 'batctl %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"
+	case "$*" in
+		"meshif bat0 interface -M add eth0")
+			ln -sfn ../bat0 "$MESHASSISTANT_SYS_CLASS_NET/eth0/master" ;;
+	esac
+	return 0
+}
+uci set meshassistant.config.wired_backhaul=eth0
+create_batman_network >/dev/null
+echo "wired_ext_mac_iface=$(get_or_unset network.mesh_wired)"
+echo "wired_ext_mac_stored=$(get_or_unset meshassistant.config.wired_backhaul_mac)"
+echo "wired_ext_mac_orig=$(get_or_unset meshassistant.config.wired_backhaul_orig_mac)"
+apply_external_backhaul
+echo "wired_ext_mac_applied=$(grep -c '^ip link set dev eth0 address 02:58:28:22:67:f8$' "$TEST_INITD_STATE/cmd.log")"
+echo "wired_ext_mac_master=$(netdev_master eth0)"
+unset -f ip batctl jsonfilter
+unset MESHASSISTANT_BOARD_JSON TEST_BOARD_DEVICES
+
+# 20g. The assigned MAC is applied after the reload and restored on release.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/lan3"
+printf '00:58:28:22:67:f9\n' >"$MESHASSISTANT_SYS_CLASS_NET/br-lan/address"
+printf '00:58:28:22:67:f9\n' >"$MESHASSISTANT_SYS_CLASS_NET/lan3/address"
+uci set network.mesh_wired=interface
+uci set network.mesh_wired.proto=batadv_hardif
+uci set network.mesh_wired.master=bat0
+uci set network.mesh_wired.device=lan3
+uci set meshassistant.config.wired_backhaul=lan3
+uci set meshassistant.config.wired_backhaul_bridge_removed=1
+uci set meshassistant.config.wired_backhaul_restore_port=lan3
+uci set meshassistant.config.wired_backhaul_mac=02:58:28:22:67:f8
+uci set meshassistant.config.wired_backhaul_orig_mac=00:58:28:22:67:f9
+: >"$TEST_INITD_STATE/cmd.log"
+ip() {
+	printf 'ip %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"
+	case "$*" in
+		*"address 02:58:28:22:67:f8")
+			printf '02:58:28:22:67:f8\n' >"$MESHASSISTANT_SYS_CLASS_NET/lan3/address"
+			;;
+		*"address 00:58:28:22:67:f9")
+			printf '00:58:28:22:67:f9\n' >"$MESHASSISTANT_SYS_CLASS_NET/lan3/address"
+			;;
+	esac
+	return 0
+}
+apply_wired_backhaul_mac
+echo "wired_mac_applied=$(grep -c '^ip link set dev lan3 address 02:58:28:22:67:f8$' "$TEST_INITD_STATE/cmd.log")"
+: >"$TEST_INITD_STATE/cmd.log"
+apply_wired_backhaul_mac
+echo "wired_mac_applied_again=$(wc -l <"$TEST_INITD_STATE/cmd.log" | tr -d ' ')"
+: >"$TEST_INITD_STATE/cmd.log"
+uci set meshassistant.config.wired_backhaul=none
+create_batman_network >/dev/null
+echo "wired_mac_restore_ip=$(grep -c '^ip link set dev lan3 address 00:58:28:22:67:f9$' "$TEST_INITD_STATE/cmd.log")"
+echo "wired_mac_restore_current=$(cat "$MESHASSISTANT_SYS_CLASS_NET/lan3/address" | tr -d '\n')"
+echo "wired_mac_restore_stored=$(get_or_unset meshassistant.config.wired_backhaul_mac)"
+echo "wired_mac_restore_orig=$(get_or_unset meshassistant.config.wired_backhaul_orig_mac)"
+unset -f ip
+
 # 21. link_info reports the hardif frequency and the peer signal.  A wired
 #     hardif has neither, and iw failures must not add output.
 batctl() {
@@ -1671,6 +1797,105 @@ echo "link_local_role=$(link_info | awk '$1 == "local" { print $5 }')"
 uci del meshassistant.config.role
 echo "link_local_default_role=$(link_info | awk '$1 == "local" { print $5 }')"
 unset -f cat
+
+# 21b. The mesh health snapshot is local and read-only.  It reports the bat0
+#      bridge membership, hardifs, neighbors, originators, wireless plinks and
+#      bridge loop warnings without changing the configuration.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/bat0" \
+	"$MESHASSISTANT_SYS_CLASS_NET/mesh_radio2/phy80211"
+ln -sfn ../br-lan "$MESHASSISTANT_SYS_CLASS_NET/bat0/master"
+uci set meshassistant.config.running=1
+HEALTH_DMESG=clean
+HEALTH_NO_PLINK=0
+HEALTH_NO_NEIGHBOR=0
+HEALTH_NO_ORIG=0
+HEALTH_NO_HARDIF=0
+batctl() {
+	case "$*" in
+		"meshif bat0 interface")
+			[ "$HEALTH_NO_HARDIF" = 1 ] ||
+				printf 'mesh_radio2: active\n' ;;
+		"meshif bat0 neighbors")
+			[ "$HEALTH_NO_NEIGHBOR" = 1 ] ||
+				printf 'aa:bb:cc:dd:ee:ff 2.0 dBm\n' ;;
+		"meshif bat0 originators")
+			[ "$HEALTH_NO_ORIG" = 1 ] ||
+				printf 'aa:bb:cc:dd:ee:ff 1.00\n' ;;
+		*) return 1 ;;
+	esac
+}
+iw() {
+	case "$*" in
+		"dev mesh_radio2 station dump")
+			if [ "$HEALTH_NO_PLINK" = 1 ]; then
+				printf '\tmesh plink:\tHOLD\n'
+			else
+				printf '\tmesh plink:\tESTAB\n'
+			fi
+			;;
+		*) return 1 ;;
+	esac
+}
+dmesg() {
+	[ "$HEALTH_DMESG" = loop ] &&
+		printf 'br-lan: received packet on bat0 with own address as source address (addr:00:58:28:22:67:f9)\n'
+	printf 'kernel: ready\n'
+}
+echo "health_ok=$(mesh_health_info)"
+HEALTH_DMESG=loop
+echo "health_loop=$(mesh_health_info)"
+HEALTH_DMESG=clean
+HEALTH_NO_PLINK=1
+echo "health_plink=$(mesh_health_info)"
+HEALTH_NO_PLINK=0
+HEALTH_NO_NEIGHBOR=1
+echo "health_neighbor=$(mesh_health_info)"
+HEALTH_NO_NEIGHBOR=0
+rm -f "$MESHASSISTANT_SYS_CLASS_NET/bat0/master"
+echo "health_bridge=$(mesh_health_info)"
+rm -rf "$MESHASSISTANT_SYS_CLASS_NET/bat0"
+HEALTH_NO_HARDIF=1
+echo "health_missing=$(mesh_health_info)"
+uci del meshassistant.config.running
+echo "health_stopped=$(mesh_health_info)"
+
+# 21c. The daemon logs only transitions, and a healthy start is not logged as
+#      a recovery.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/bat0" \
+	"$MESHASSISTANT_SYS_CLASS_NET/mesh_radio2/phy80211"
+ln -sfn ../br-lan "$MESHASSISTANT_SYS_CLASS_NET/bat0/master"
+uci set meshassistant.config.running=1
+HEALTH_DMESG=clean
+HEALTH_NO_PLINK=0
+HEALTH_NO_NEIGHBOR=0
+HEALTH_NO_ORIG=0
+HEALTH_NO_HARDIF=0
+MESHASSISTANT_LOG="$TEST_INITD_STATE/health.log"
+: >"$MESHASSISTANT_LOG"
+MESHASSISTANT_HEALTH_STATE="$TEST_INITD_STATE/health.state"
+rm -f "$MESHASSISTANT_HEALTH_STATE"
+health_state_update
+echo "health_log_first=$(wc -l <"$MESHASSISTANT_LOG" | tr -d ' ')"
+echo "health_state_first=$(cat "$MESHASSISTANT_HEALTH_STATE")"
+health_state_update
+echo "health_log_repeat=$(wc -l <"$MESHASSISTANT_LOG" | tr -d ' ')"
+HEALTH_DMESG=loop
+health_state_update
+health_state_update
+echo "health_log_degraded=$(wc -l <"$MESHASSISTANT_LOG" | tr -d ' ')"
+echo "health_log_degraded_line=$(tail -n 1 "$MESHASSISTANT_LOG" | cut -d' ' -f3- | sed 's/ health status=degraded.*/ health status=degraded/')"
+HEALTH_DMESG=clean
+health_state_update
+echo "health_log_recovered=$(wc -l <"$MESHASSISTANT_LOG" | tr -d ' ')"
+echo "health_log_recovered_line=$(tail -n 1 "$MESHASSISTANT_LOG" | cut -d' ' -f3- | sed 's/ (health .*//')"
+uci del meshassistant.config.running
+health_state_update
+echo "health_log_stopped=$(wc -l <"$MESHASSISTANT_LOG" | tr -d ' ')"
+unset -f batctl iw dmesg
+unset HEALTH_DMESG HEALTH_NO_PLINK HEALTH_NO_NEIGHBOR HEALTH_NO_ORIG HEALTH_NO_HARDIF
+unset MESHASSISTANT_HEALTH_STATE
 
 # The clear-log action empties the run log while keeping the file readable.
 printf 'old run log\n' > "$TEST_INITD_STATE/run.log"
@@ -3236,7 +3461,7 @@ function run() {
 	lib.eq(values.wired_proto, 'batadv_hardif', 'wired backhaul uses batadv_hardif');
 	lib.eq(values.wired_master, 'bat0', 'wired backhaul joins bat0');
 	lib.eq(values.wired_device, 'lan3', 'wired backhaul uses the selected port');
-	lib.eq(values.wired_mtu, '1500', 'wired backhaul keeps a standard MTU');
+	lib.eq(values.wired_mtu, '1532', 'wired backhaul uses a 1532 MTU');
 	lib.eq(values.wired_override, '10000mbit',
 		'wired backhaul overrides throughput with the port speed');
 	lib.eq(values.wired_override_unknown, 'UNSET',
@@ -3370,6 +3595,83 @@ function run() {
 		'switching to a bridge port creates the netifd hardif');
 	lib.eq(values.wired_ext_switch_restore_ip, '1',
 		'switching to a bridge port returns the external port to the bridge');
+
+	lib.eq(values.wired_mac_conflict, '02:58:28:22:67:f8',
+		'a wired port sharing the bridge MAC gets a locally administered MAC');
+	lib.eq(values.wired_mac_stored, '02:58:28:22:67:f8',
+		'the assigned wired MAC is recorded for later applies');
+	lib.eq(values.wired_mac_orig, '00:58:28:22:67:f9',
+		'the original wired MAC is recorded for release');
+	lib.eq(values.wired_mac_reapply, '02:58:28:22:67:f8',
+		'reapplying keeps the assigned wired MAC stable');
+	lib.eq(values.wired_mac_keep, '02:58:28:22:67:f8',
+		'reapplying after the MAC was applied keeps it');
+	lib.eq(values.wired_mac_keep_orig, '00:58:28:22:67:f9',
+		'reapplying after the MAC was applied keeps the original');
+	lib.eq(values.wired_mac_clear, 'UNSET',
+		'a wired port with its own MAC gets no MAC override');
+	lib.eq(values.wired_mac_clear_stored, 'UNSET',
+		'a wired port with its own MAC records no override');
+	lib.eq(values.wired_ext_mac_iface, 'UNSET',
+		'an external port keeps using no netifd interface');
+	lib.eq(values.wired_ext_mac_stored, '02:58:28:22:67:f8',
+		'an external port sharing the bridge MAC gets an assigned MAC');
+	lib.eq(values.wired_ext_mac_orig, '00:58:28:22:67:f9',
+		'the external port original MAC is recorded');
+	lib.eq(values.wired_ext_mac_applied, '1',
+		'the external port MAC is applied before attachment');
+	lib.eq(values.wired_ext_mac_master, 'bat0',
+		'the external port is still attached to bat0');
+	lib.eq(values.wired_mac_applied, '1',
+		'the assigned wired MAC is applied to the hardif port');
+	lib.eq(values.wired_mac_applied_again, '0',
+		'an already matching wired MAC is not applied again');
+	lib.eq(values.wired_mac_restore_ip, '1',
+		'releasing the wired port restores its original MAC');
+	lib.eq(values.wired_mac_restore_current, '00:58:28:22:67:f9',
+		'the port ends up with its original MAC after release');
+	lib.eq(values.wired_mac_restore_stored, 'UNSET',
+		'releasing the wired port clears the assigned MAC');
+	lib.eq(values.wired_mac_restore_orig, 'UNSET',
+		'releasing the wired port clears the original MAC');
+
+	lib.eq(values.health_ok,
+		'health status=ok issues=- bat0=present bat0_in_bridge=1 hardif_count=1 hardifs=mesh_radio2 neighbors=1 originators=1 plinks=1 loop_warnings=0',
+		'a healthy mesh reports no issues');
+	lib.eq(values.health_loop,
+		'health status=degraded issues=bridge_loop bat0=present bat0_in_bridge=1 hardif_count=1 hardifs=mesh_radio2 neighbors=1 originators=1 plinks=1 loop_warnings=1',
+		'a bridge own-address warning is reported as a loop issue');
+	lib.eq(values.health_plink,
+		'health status=degraded issues=no_plink bat0=present bat0_in_bridge=1 hardif_count=1 hardifs=mesh_radio2 neighbors=1 originators=1 plinks=0 loop_warnings=0',
+		'a wireless hardif without an established plink is reported');
+	lib.eq(values.health_neighbor,
+		'health status=degraded issues=no_neighbor bat0=present bat0_in_bridge=1 hardif_count=1 hardifs=mesh_radio2 neighbors=0 originators=1 plinks=1 loop_warnings=0',
+		'a missing batman neighbor is reported');
+	lib.eq(values.health_bridge,
+		'health status=critical issues=bat0_not_in_bridge bat0=present bat0_in_bridge=0 hardif_count=1 hardifs=mesh_radio2 neighbors=1 originators=1 plinks=1 loop_warnings=0',
+		'a bat0 missing from the LAN bridge is critical');
+	lib.eq(values.health_missing,
+		'health status=critical issues=bat0_missing,no_hardif bat0=missing bat0_in_bridge=0 hardif_count=0 hardifs=- neighbors=1 originators=1 plinks=0 loop_warnings=0',
+		'a missing bat0 with no hardifs is critical');
+	lib.eq(values.health_stopped,
+		'health status=stopped issues=- bat0=absent bat0_in_bridge=0 hardif_count=0 hardifs=- neighbors=0 originators=0 plinks=0 loop_warnings=-',
+		'a stopped mesh reports stopped instead of failing checks');
+	lib.eq(values.health_log_first, '0',
+		'a healthy start writes no health log entry');
+	lib.eq(values.health_state_first, 'ok -',
+		'the first healthy check records its state');
+	lib.eq(values.health_log_repeat, '0',
+		'an unchanged healthy check writes no entry');
+	lib.eq(values.health_log_degraded, '1',
+		'entering a degraded state is logged once');
+	lib.eq(values.health_log_degraded_line, 'Mesh health check: health status=degraded',
+		'the degraded log entry includes the failing status');
+	lib.eq(values.health_log_recovered, '2',
+		'recovering from a problem is logged');
+	lib.eq(values.health_log_recovered_line, 'Mesh health check: recovered',
+		'the recovery entry is marked as recovered');
+	lib.eq(values.health_log_stopped, '2',
+		'stopping the mesh writes no recovery log entry');
 
 	lib.eq(values.link_iface, '2437', 'link info reports the radio frequency');
 	lib.eq(values.link_channel, '6', 'link info reports the radio channel');

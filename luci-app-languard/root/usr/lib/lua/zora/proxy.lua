@@ -60,6 +60,18 @@ function M.setup(deps)
 	_honk_meta_cache = nil
 end
 
+function M.invalidate_meta()
+	_honk_meta_cache = nil
+	_health_cache = nil
+end
+
+local function url_encode(str)
+	return (tostring(str or ""):gsub("([^%w%-%_%.%~])", function(c)
+		return string.format("%%%02X", string.byte(c))
+	end))
+end
+M.url_encode = url_encode
+
 local function http_code(url, secret, timeout)
 	local hdr = ""
 	if secret and secret ~= "" then
@@ -87,6 +99,32 @@ local function fetch_json(url, secret, timeout)
 	local ok_, doc = pcall(jsonc.parse, raw)
 	if ok_ and type(doc) == "table" then return doc end
 	return nil
+end
+
+local function put_json(url, secret, body_tbl, timeout)
+	local pid = tostring(nixio.getpid())
+	local body_tmp = "/tmp/zora-proxy-req." .. pid .. ".json"
+	local out_tmp = "/tmp/zora-proxy-resp." .. pid .. ".txt"
+	local code_tmp = "/tmp/zora-proxy-code." .. pid .. ".txt"
+	local payload = jsonc.stringify(body_tbl) or "{}"
+	local bf = io.open(body_tmp, "w")
+	if not bf then return "000", "write temp request failed" end
+	bf:write(payload)
+	bf:close()
+
+	local hdr = "-H 'Content-Type: application/json' "
+	if secret and secret ~= "" then
+		hdr = hdr .. "-H " .. shq("Authorization: Bearer " .. secret) .. " "
+	end
+	os.execute(string.format(
+		"curl -s -m %d -X PUT %s--data-binary @%s %s -o %s -w '%%{http_code}' > %s 2>/dev/null",
+		tonumber(timeout) or 3, hdr, shq(body_tmp), shq(url), shq(out_tmp), shq(code_tmp)))
+	local code = trim(read_all(code_tmp) or ""):match("^(%d%d%d)$") or "000"
+	local resp = trim(read_all(out_tmp) or "")
+	os.remove(body_tmp)
+	os.remove(out_tmp)
+	os.remove(code_tmp)
+	return code, resp
 end
 
 local function port_listening_9090()
@@ -292,9 +330,9 @@ local function check_is_final(outbound, rule)
 	return false
 end
 
-local function load_honk_meta(info)
+local function load_honk_meta(info, force)
 	local now = os.time()
-	if not D.read_all and _honk_meta_cache
+	if not force and not D.read_all and _honk_meta_cache
 		and (now - (_honk_meta_cache.ts or 0)) >= 0
 		and (now - (_honk_meta_cache.ts or 0)) < HONK_META_TTL then
 		return _honk_meta_cache
@@ -302,6 +340,8 @@ local function load_honk_meta(info)
 
 	local node_by_id = {}
 	local node_by_name = {}
+	local node_id_by_name = {}
+	local node_id_by_lower = {}
 	local group_by_id = {}
 	local group_by_name = {}
 	local group_by_lower = {}
@@ -314,6 +354,8 @@ local function load_honk_meta(info)
 				local name = tostring(n.name)
 				node_by_id[id] = name
 				node_by_name[name] = name
+				node_id_by_name[name] = id
+				node_id_by_lower[name:lower()] = id
 			end
 		end
 	end
@@ -336,6 +378,8 @@ local function load_honk_meta(info)
 		ts = now,
 		node_by_id = node_by_id,
 		node_by_name = node_by_name,
+		node_id_by_name = node_id_by_name,
+		node_id_by_lower = node_id_by_lower,
 		group_by_id = group_by_id,
 		group_by_name = group_by_name,
 		group_by_lower = group_by_lower,
@@ -699,6 +743,160 @@ function M.fetch_nodes_health(info)
 		nodes = nodes,
 	}
 	return by_name, nodes
+end
+
+function M.fetch_group_now(info)
+	info = info or M.detect(false)
+	if not info or info.engine == "none" then return {} end
+
+	local out = {}
+	if info.engine == "honk" and info.api and info.api ~= "" then
+		local meta = load_honk_meta(info, false)
+		for gname, g in pairs(meta.group_by_name) do
+			if type(g) == "table" and type(g.selection) == "table" then
+				local sel_id = g.selection.tcp_member_id or g.selection.udp_member_id
+				if sel_id and tostring(sel_id) ~= "" then
+					local sid = tostring(sel_id)
+					local leaf = resolve_honk_member(meta, sid, "tcp", 0, {})
+					if leaf ~= "" then
+						out[gname] = leaf
+					elseif type(meta.group_by_id[sid]) == "table" and meta.group_by_id[sid].name then
+						out[gname] = tostring(meta.group_by_id[sid].name)
+					end
+				end
+			end
+		end
+		return out
+	end
+
+	if info.clash_api and info.clash_api ~= "" then
+		local cdoc = fetch_json(info.clash_api .. "/proxies", info.secret, 2)
+		if type(cdoc) == "table" and type(cdoc.proxies) == "table" then
+			local proxies = cdoc.proxies
+			local function resolve_clash_now(name, depth, seen)
+				if not name or name == "" or depth > 8 or seen[name] then return "" end
+				seen[name] = true
+				local p = proxies[name]
+				if type(p) == "table" and p.now and tostring(p.now) ~= "" then
+					local nxt = tostring(p.now)
+					local leaf = resolve_clash_now(nxt, depth + 1, seen)
+					return leaf ~= "" and leaf or nxt
+				end
+				return name
+			end
+			for gname, p in pairs(proxies) do
+				if type(p) == "table" and p.now and tostring(p.now) ~= "" then
+					local gn = tostring(gname)
+					local first = tostring(p.now)
+					local leaf = resolve_clash_now(first, 0, { [gn] = true })
+					out[gn] = leaf ~= "" and leaf or first
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function parse_api_error(resp, code)
+	if resp and resp ~= "" then
+		local ok_, doc = pcall(jsonc.parse, resp)
+		if ok_ and type(doc) == "table" then
+			local m = doc.error or doc.message
+			if type(m) == "table" and m.message then m = m.message end
+			if type(m) == "string" and m ~= "" then return m end
+		end
+		if #resp <= 160 then return resp end
+	end
+	return "HTTP " .. tostring(code or "000")
+end
+
+local function select_via_clash(clash_api, secret, gname, nname)
+	local url = clash_api .. "/proxies/" .. url_encode(gname)
+	local code, resp = put_json(url, secret, { name = nname }, 3)
+	if code == "200" or code == "204" then
+		M.invalidate_meta()
+		return true, "ok"
+	end
+	return false, parse_api_error(resp, code)
+end
+
+function M.select_node(info, group_name, node_name)
+	if type(group_name) ~= "string" or type(node_name) ~= "string" then
+		return false, "invalid group or node"
+	end
+	local gname = trim(group_name)
+	local nname = trim(node_name)
+	if gname == "" or #gname > 128 or gname:find("[\r\n%z]") then
+		return false, "invalid group"
+	end
+	if nname == "" or #nname > 128 or nname:find("[\r\n%z]") then
+		return false, "invalid node"
+	end
+
+	info = info or M.detect(false)
+	if not info or info.engine == "none" then
+		return false, "proxy engine not running"
+	end
+
+	if info.engine == "honk" then
+		if info.api and info.api ~= "" then
+			local meta = load_honk_meta(info, true)
+			local grp = meta.group_by_name[gname] or meta.group_by_lower[gname:lower()]
+			if not grp or not grp.id then
+				if info.clash_api and info.clash_api ~= "" then
+					return select_via_clash(info.clash_api, info.secret, gname, nname)
+				end
+				return false, "group not found: " .. gname
+			end
+			local gid = tostring(grp.id)
+			local member_id = meta.node_id_by_name[nname] or meta.node_id_by_lower[nname:lower()]
+			if not member_id then
+				local ng = meta.group_by_name[nname] or meta.group_by_lower[nname:lower()]
+				if ng and ng.id then
+					member_id = tostring(ng.id)
+				end
+			end
+			if not member_id then
+				local gdetail = fetch_json(info.api .. "/api/v1/groups/" .. url_encode(gid), info.secret, 2)
+				if type(gdetail) == "table" and type(gdetail.members) == "table" then
+					local nlow = nname:lower()
+					for _, mem in ipairs(gdetail.members) do
+						if type(mem) == "table" and mem.id and mem.name then
+							local mn = tostring(mem.name)
+							if mn == nname or mn:lower() == nlow then
+								member_id = tostring(mem.id)
+								break
+							end
+						end
+					end
+				end
+			end
+			if not member_id or member_id == "" then
+				if info.clash_api and info.clash_api ~= "" then
+					return select_via_clash(info.clash_api, info.secret, gname, nname)
+				end
+				return false, "node not found: " .. nname
+			end
+			local url = info.api .. "/api/v1/groups/" .. url_encode(gid) .. "/selection"
+			local code, resp = put_json(url, info.secret, { member_id = member_id, network = "both" }, 3)
+			if code == "200" or code == "204" then
+				M.invalidate_meta()
+				return true, "ok"
+			end
+			if code == "000" and info.clash_api and info.clash_api ~= "" then
+				return select_via_clash(info.clash_api, info.secret, gname, nname)
+			end
+			return false, parse_api_error(resp, code)
+		elseif info.clash_api and info.clash_api ~= "" then
+			return select_via_clash(info.clash_api, info.secret, gname, nname)
+		end
+		return false, "honk api unavailable"
+	end
+
+	if info.clash_api and info.clash_api ~= "" then
+		return select_via_clash(info.clash_api, info.secret, gname, nname)
+	end
+	return false, "clash api unavailable"
 end
 
 return M

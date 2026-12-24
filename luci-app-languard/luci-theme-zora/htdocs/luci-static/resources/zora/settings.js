@@ -1230,7 +1230,7 @@ return baseclass.extend({
 										(f.last_error ? '<span class="badge-pill is-danger" title="' + esc(f.last_error) + '">' + esc(L('拉取失败', 'Fetch error')) + '</span>' : '') +
 										(f.truncated ? '<span class="badge-pill is-warn">' + esc(L('已截断', 'Truncated')) + ' ' + (f.imported || 0) + '/' + (f.total || 0) + '</span>' : '') +
 									'</div>' +
-									'<div class="zora-feed-sub mono">' + esc(f.url || '') + ' · ' + esc(L('上次刷新', 'Last refresh')) + ': ' + (f.last ? fmtTime(f.last) : esc(L('从未', 'Never'))) + '</div>' +
+									'<div class="zora-feed-sub mono" title="' + esc(f.url || '') + '">' + esc(f.url || '') + ' · ' + esc(L('上次刷新', 'Last refresh')) + ': ' + (f.last ? fmtTime(f.last) : esc(L('从未', 'Never'))) + '</div>' +
 								'</div>' +
 								'<div class="zora-feed-controls">' +
 									'<select class="zora-select" data-feed-iv="' + esc(f.id) + '">' +
@@ -1674,7 +1674,7 @@ return baseclass.extend({
 							'<label class="zora-field"><span>MTU</span><input type="number" class="zora-input mono" id="zora-wg-mtu" value="' + esc(d.mtu != null ? d.mtu : '') + '" placeholder="' + esc(L('默认', 'Default')) + '"></label>' +
 						'</div>' +
 						'<div class="switch-row">' +
-							'<div class="switch-info"><span class="switch-title">' + esc(L('服务端公钥', 'Server Public Key')) + '</span><span class="switch-desc mono" style="word-break:break-all;">' + esc(d.server_public_key || '-') + '</span></div>' +
+							'<div class="switch-info"><span class="switch-title">' + esc(L('服务端公钥', 'Server Public Key')) + '</span><span class="switch-desc mono"' + (d.server_public_key ? (' data-wg-copy-pk="' + esc(d.server_public_key) + '" title="' + esc(d.server_public_key + ' · ' + L('点击复制公钥', 'Click to copy public key')) + '" role="button" tabindex="0" style="word-break:break-all;cursor:pointer;"') : ' style="word-break:break-all;"') + '>' + esc(d.server_public_key || '-') + '</span></div>' +
 							'<button type="button" class="btn-tactile" id="zora-wg-save-cfg">' + esc(L('保存参数', 'Save Config')) + '</button>' +
 						'</div>' +
 					'</div>' +
@@ -1707,7 +1707,11 @@ return baseclass.extend({
 											'<button type="button" class="btn-ghost is-danger-txt" data-wg-del="' + esc(pk) + '">' + esc(L('删除', 'Delete')) + '</button>' +
 										'</div>' +
 									'</div>' +
-									'<div class="zora-muted-note mono">' + esc(L('公钥', 'Key')) + ': ' + esc(shortPk) + ' · AllowedIPs: ' + esc((p.allowed_ips || []).join(', ')) + '</div>' +
+									'<div class="zora-muted-note mono">' + esc(L('公钥', 'Key')) + ': ' +
+										(pk
+											? ('<span data-wg-copy-pk="' + esc(pk) + '" title="' + esc(pk + ' · ' + L('点击复制公钥', 'Click to copy public key')) + '" role="button" tabindex="0" style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + esc(shortPk) + '</span>')
+											: '-') +
+										' · AllowedIPs: ' + esc((p.allowed_ips || []).join(', ')) + '</div>' +
 									'<div class="zora-wg-inline-edit" data-wg-edit-box="' + esc(pk) + '" hidden></div>' +
 								'</div>';
 							}).join('') : '<div class="zora-muted-note" style="padding:16px;text-align:center;">' + esc(L('暂无客户端 Peer', 'No WireGuard peers configured')) + '</div>') +
@@ -1715,6 +1719,44 @@ return baseclass.extend({
 					'</div>' +
 				'</article>' +
 			'</div>';
+
+		var copyPkText = function(text) {
+			if (!text) return;
+			var fallback = function() {
+				var ta = document.createElement('textarea');
+				ta.value = text;
+				ta.setAttribute('readonly', '');
+				ta.style.position = 'fixed';
+				ta.style.top = '-9999px';
+				ta.style.left = '-9999px';
+				document.body.appendChild(ta);
+				ta.select();
+				var ok = false;
+				try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+				document.body.removeChild(ta);
+				toast(ok ? L('已复制公钥', 'Public key copied') : L('复制失败，请手动复制', 'Copy failed, please copy manually'), ok ? 'ok' : 'warn');
+			};
+			if (navigator.clipboard && navigator.clipboard.writeText) {
+				navigator.clipboard.writeText(text).then(function() {
+					toast(L('已复制公钥', 'Public key copied'), 'ok');
+				}).catch(fallback);
+			} else {
+				fallback();
+			}
+		};
+
+		this.bodyEl.querySelectorAll('[data-wg-copy-pk]').forEach(function(el) {
+			var trigger = function() {
+				copyPkText(el.getAttribute('data-wg-copy-pk'));
+			};
+			el.addEventListener('click', trigger);
+			el.addEventListener('keydown', function(ev) {
+				if (ev.key === 'Enter' || ev.key === ' ') {
+					ev.preventDefault();
+					trigger();
+				}
+			});
+		});
 
 		this.bodyEl.querySelectorAll('[data-wg-svc]').forEach(function(btn) {
 			btn.addEventListener('click', function() {
@@ -1889,7 +1931,7 @@ return baseclass.extend({
 		var old = document.getElementById('zora-wg-modal');
 		if (old) old.remove();
 
-		var modal = E('div', { 'class': 'glass-modal glass-overlay-panel is-open', 'id': 'zora-wg-modal', 'role': 'dialog', 'aria-modal': 'true' }, [
+		var modal = E('div', { 'class': 'glass-modal glass-overlay-panel', 'id': 'zora-wg-modal', 'role': 'dialog', 'aria-modal': 'true' }, [
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;' }, [
 				E('div', {}, [
@@ -1916,6 +1958,8 @@ return baseclass.extend({
 		if (scrim) scrim.classList.add('is-open');
 		document.body.classList.add('zora-overlay-lock');
 		host.appendChild(modal);
+		void modal.offsetWidth;
+		modal.classList.add('is-open');
 
 		if (!isTemplate)
 			zrpc.renderQrInto(document.getElementById('zora-wg-modal-qr'), confText);
@@ -2083,7 +2127,7 @@ return baseclass.extend({
 									'<div class="zora-compact-main">' +
 										'<span class="badge-pill ' + (c.enabled ? 'is-ok' : '') + '">' + esc(c.type) + '</span>' +
 										'<strong>' + esc(zrpc.stripEmoji(c.name) || '') + '</strong>' +
-										'<span class="zora-muted-note mono">' + esc(String(tgt).slice(0, 42)) + '</span>' +
+										'<span class="zora-muted-note mono" title="' + esc(String(tgt)) + '" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;display:inline-block;vertical-align:bottom;">' + esc(String(tgt)) + '</span>' +
 									'</div>' +
 									'<div class="zora-compact-actions">' +
 										'<button type="button" class="btn-ghost" data-nt-test="' + esc(c.id) + '">' + esc(L('测试', 'Test')) + '</button>' +

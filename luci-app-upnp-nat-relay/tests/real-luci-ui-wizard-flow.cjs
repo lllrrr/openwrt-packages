@@ -216,11 +216,12 @@ async function runFlow(page, theme, viewport, takeScreenshots) {
 		const values = persisted.split('\n');
 		const expected = ['eth-ui-gate', '192.0.2.10', '192.0.2.1', '192.0.2.0/24', '198.51.100.2', 'wan-ui-gate', '40000-40100', '0'];
 		const pending = shell('uci changes upnp_nat_relay');
-		if (JSON.stringify(values) !== JSON.stringify(expected) || pending)
-			throw new Error('Safe-mode UCI save mismatch: ' + JSON.stringify({ values, pending }));
+		const setupDone = shell('uci -q get upnp_nat_relay.onboarding.setup || true');
+		if (JSON.stringify(values) !== JSON.stringify(expected) || pending || setupDone !== '1')
+			throw new Error('Safe-mode UCI save mismatch: ' + JSON.stringify({ values, pending, setupDone }));
 		await page.screenshot({ path: path.join(output, `safe-save-${language}-success.png`), fullPage: true, animations: 'disabled' });
 		report.safeSave = {
-			result: 'PASS', values, serviceEnabled: false,
+			result: 'PASS', values, serviceEnabled: false, setupDone,
 			baselineConfigSha, finalConfigSha: shell('sha256sum /etc/config/upnp_nat_relay'),
 			isolatedContainerWillBeRemoved: true, screenshot: `safe-save-${language}-success.png`
 		};
@@ -234,7 +235,7 @@ async function runFlow(page, theme, viewport, takeScreenshots) {
 		if (page) await page.close().catch(() => {});
 		await browser.close();
 	}
-	const expectedRows = selectedThemes.length * viewports.length * 10;
+	const expectedRows = selectedThemes.length * viewports.length * 9;
 	const pass = report.rows.filter(row => row.result === 'PASS').length;
 	console.log('WIZARD_FLOW_MATRIX ' + JSON.stringify({ themeSet, themes: selectedThemes.map(theme => theme.id), total: report.rows.length, expected: expectedRows, pass, fail: report.errors.length, safeSave: report.safeSave }));
 	if (report.rows.length !== expectedRows || report.errors.length || report.safeSave?.result !== 'PASS') process.exitCode = 1;

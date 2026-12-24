@@ -363,7 +363,7 @@ return view.extend({
 		};
 
 		var hasNetCheckData = function() {
-			if (!netCheckData || netCheckData.cached !== 1)
+			if (!netCheckData || netCheckData.cached !== 1 || !(netCheckData.updated_at_epoch > 0))
 				return false;
 			var cfg = function(option) {
 				return uci.get('upnp_nat_relay', 'main', option);
@@ -381,14 +381,10 @@ return view.extend({
 			return value === 1 || value === '1' || value === 'ok' || value === true;
 		};
 
-		/* 结果在多少秒内算“够新”：够新就不再自动检测，反复打开页面、多标签页
-		 * 都直接复用刚测过的结果。手动点「检测」不受这个限制，永远强制重测。 */
-		var AUTO_DETECT_MAX_AGE = 15;
+		/* 检测结果持久化保存在路由器上；只要配置快照仍然匹配就直接复用，
+		 * 不按时间反复自动探测。手动点「检测」始终强制重测。 */
 		var autoDetectIsFresh = function() {
-			if (!hasNetCheckData())
-				return false;
-			var age = netCheckData.age;
-			return typeof age === 'number' && age >= 0 && age < AUTO_DETECT_MAX_AGE;
+			return hasNetCheckData();
 		};
 
 		var pendingStatus = function() {
@@ -865,8 +861,8 @@ return view.extend({
 		};
 
 		/* 打开页面自动跑一次检测：状态区直接出结果，用户不用先点“检测”才看到信息。
-		 * 但结果够新（15 秒内）就直接复用，反复打开/刷新页面、多标签页不会一直重复探测；
-		 * 没有缓存或缓存对不上当前配置时才显示“检测中”并重新测。 */
+		 * 检测结果持久化在路由器上；配置快照没变就直接复用，反复打开/刷新页面、
+		 * 多标签页或重启后都不会重复探测；没有缓存或快照对不上当前配置时才重新测。 */
 		var skipAutoDetect = autoDetectIsFresh();
 		if (!skipAutoDetect)
 			detecting = true;

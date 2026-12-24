@@ -9,8 +9,11 @@ echo "==> stopping service"
 pkill -f '/usr/sbin/zora-dnslearn' >/dev/null 2>&1 || true
 
 echo "==> restoring LuCI theme & dispatcher"
-if [ "$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/zora" ]; then
-	uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
+if command -v uci >/dev/null 2>&1; then
+	if [ "$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/zora" ]; then
+		uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
+	fi
+	uci -q delete luci.themes.Zora
 	uci -q commit luci
 fi
 if [ -f /usr/share/ucode/luci/dispatcher.uc.zora-orig ]; then
@@ -24,6 +27,7 @@ rm -f  /usr/libexec/zora-realip
 rm -f  /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update
 rm -f  /www/cgi-bin/zora-upload
 rm -f  /etc/init.d/zora-watch
+rm -f  /etc/uci-defaults/30_luci-theme-zora
 rm -rf /usr/lib/lua/zora
 rm -f  /usr/share/rpcd/acl.d/zora-core.json
 rm -f  /usr/share/rpcd/acl.d/luci-theme-zora.json

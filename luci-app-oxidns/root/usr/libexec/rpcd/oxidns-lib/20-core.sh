@@ -1341,12 +1341,16 @@ validate_uploaded_binary() {
 
 # T2: an uploaded core is executed as root. When the firmware ships a runtime
 # pin with core.binary_sha256, the unpacked ELF must match it byte-for-byte.
-# A plain SHA256 of an arbitrary upload is not a signature, but it does bind
-# execution to the firmware's fixed, supplier-controlled trust root instead of
-# trusting whatever the operator happened to upload. No pin => fail closed for
-# upload (the opt-in allow_core_upload alone is not sufficient).
+# Format-2 manifests also pin the exact release archive (core.targets.<key>.sha256)
+# for every published architecture, so an archive upload whose bytes match that
+# target's pinned archive is an equally strong, supplier-controlled trust root
+# on targets where no standalone binary digest is published. Only archives that
+# already passed validate_safe_archive reach this check. No pin => fail closed
+# for upload (the opt-in allow_core_upload alone is not sufficient).
 validate_uploaded_core_pin() {
 	BIN="$1"
+	PIN_ARCHIVE_PATH="${2:-}"
+	PIN_UPLOAD_KIND="${3:-binary}"
 	UPLOAD_BIN_SHA="$(sha256_file "$BIN" 2>/dev/null || true)"
 	if ! valid_sha256 "$UPLOAD_BIN_SHA"; then
 		syslog_service_event "BLOCKED core upload: cannot compute binary sha256"
@@ -1358,16 +1362,21 @@ validate_uploaded_core_pin() {
 		return 1
 	fi
 	PIN_BIN_SHA="$(runtime_pin_core_field binary_sha256 "$UPLOAD_TARGET" || true)"
-	if ! valid_sha256 "$PIN_BIN_SHA"; then
-		syslog_service_event "BLOCKED core upload: no firmware binary pin for target $UPLOAD_TARGET (sha=$UPLOAD_BIN_SHA)"
-		return 1
+	if valid_sha256 "$PIN_BIN_SHA" && [ "$UPLOAD_BIN_SHA" = "$PIN_BIN_SHA" ]; then
+		syslog_service_event "core upload accepted: binary sha256 $UPLOAD_BIN_SHA matches firmware pin"
+		return 0
 	fi
-	if [ "$UPLOAD_BIN_SHA" != "$PIN_BIN_SHA" ]; then
-		syslog_service_event "BLOCKED core upload: binary sha256 $UPLOAD_BIN_SHA != pin $PIN_BIN_SHA"
-		return 1
+	if [ "$PIN_UPLOAD_KIND" = "archive" ] && valid_upload_path "$PIN_ARCHIVE_PATH"; then
+		UPLOAD_ARCHIVE_SHA="$(sha256_file "$PIN_ARCHIVE_PATH" 2>/dev/null || true)"
+		PIN_ARCHIVE_SHA="$(runtime_pin_core_field sha256 "$UPLOAD_TARGET" || true)"
+		if valid_sha256 "$UPLOAD_ARCHIVE_SHA" && valid_sha256 "$PIN_ARCHIVE_SHA" &&
+			[ "$UPLOAD_ARCHIVE_SHA" = "$PIN_ARCHIVE_SHA" ]; then
+			syslog_service_event "core upload accepted: archive sha256 $UPLOAD_ARCHIVE_SHA matches firmware pin for $UPLOAD_TARGET"
+			return 0
+		fi
 	fi
-	syslog_service_event "core upload accepted: binary sha256 $UPLOAD_BIN_SHA matches firmware pin"
-	return 0
+	syslog_service_event "BLOCKED core upload: binary sha256 $UPLOAD_BIN_SHA does not match firmware pin for target $UPLOAD_TARGET"
+	return 1
 }
 
 # Optional plain-text metadata inside an uploaded archive. Absent/invalid
@@ -1412,7 +1421,7 @@ install_uploaded_core_from_unpack() {
 
 	# T2: root executes this binary after install. Require it to match the
 	# firmware's supplier-controlled pin before any files are replaced.
-	if ! validate_uploaded_core_pin "$UNPACK_DIR/oxidns"; then
+	if ! validate_uploaded_core_pin "$UNPACK_DIR/oxidns" "${3:-}" "$UPLOAD_KIND"; then
 		upload_core_error "upload_pin_mismatch" "uploaded core does not match the firmware runtime pin; install aborted" "verify_runtime_pin" "pins=$RUNTIME_PINS_FILE"
 		return 1
 	fi
@@ -1593,7 +1602,7 @@ emit_core_upload_install_locked() {
 			return 1
 		fi
 		rm -f "$TAR_OUT"
-		install_uploaded_core_from_unpack "archive" "$UNPACK_DIR"
+		install_uploaded_core_from_unpack "archive" "$UNPACK_DIR" "$UPLOAD_PATH"
 		return $?
 	fi
 
@@ -1602,7 +1611,7 @@ emit_core_upload_install_locked() {
 		upload_core_error "upload_copy_failed" "cannot stage the uploaded binary" "validate_uploaded_core" "path=$UPLOAD_PATH"
 		return 1
 	fi
-	install_uploaded_core_from_unpack "binary" "$UNPACK_DIR"
+	install_uploaded_core_from_unpack "binary" "$UNPACK_DIR" "$UPLOAD_PATH"
 }
 
 emit_core_upload_install() {

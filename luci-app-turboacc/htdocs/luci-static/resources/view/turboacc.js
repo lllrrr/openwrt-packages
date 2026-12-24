@@ -136,8 +136,16 @@ return view.extend({
 			E('span', { 'class': 'turboacc-engine' }, [ engineText ])
 		]);
 
+		/*
+		 * flow_offloading can run in software, while QCA NSS ECM and
+		 * MediaTek HNAT are hardware engines. Other software classifiers have
+		 * no separate hardware offload state to report.
+		 */
+		var hwApplies = engine === 'flow_offloading' ||
+			engine === 'qca_nss_ecm' || engine === 'mediatek_hnat';
+
 		dom.content(card.cells.hw,
-			engine === 'flow_offloading' ? (status.hw ? _('Enabled') : _('Disabled')) : '—');
+			hwApplies ? (status && status.hw ? _('Enabled') : _('Disabled')) : '—');
 
 		dom.content(card.cells.fullcone, fullconeTitle(status && status.fullcone));
 
@@ -270,13 +278,28 @@ return view.extend({
 
 		this.updateStatusCard(card, status);
 
-		return map.render().then(L.bind(function(node) {
-			poll.add(L.bind(function() {
-				return L.resolveDefault(callStatus(), {}).then(L.bind(function(latest) {
-					this.updateStatusCard(card, latest || {});
-				}, this));
-			}, this), 5);
+		/*
+		 * The disabled and QCA NSS ECM engines expose no sub-options, leaving
+		 * the acceleration section flush against the next one.
+		 */
+		var updateSpacing = function(node) {
+			var frame = node.querySelector('#cbi-turboacc-config-fastpath');
+			var accel = frame != null ? frame.closest('.cbi-section') : null;
 
+			if (accel == null)
+				return;
+
+			var widget = option.getUIElement('config');
+			var engine = widget != null ? widget.getValue() : null;
+
+			if (Array.isArray(engine))
+				engine = engine[0];
+
+			accel.classList.toggle('turboacc-sparse',
+				engine == 'disabled' || engine == 'qca_nss_ecm');
+		};
+
+		var insertCard = function(node) {
 			/*
 			 * The map renders its title and description as the first children of
 			 * its root node, so the status card goes right after them to keep the
@@ -289,28 +312,39 @@ return view.extend({
 			else
 				node.appendChild(card.node);
 
-			/*
-			 * The disabled and QCA NSS ECM engines expose no sub-options, leaving
-			 * the acceleration section flush against the next one.
-			 */
-			var frame = node.querySelector('#cbi-turboacc-config-fastpath');
-			var accel = frame != null ? frame.closest('.cbi-section') : null;
+			updateSpacing(node);
 
-			if (accel != null) {
-				var updateSpacing = function() {
-					var widget = option.getUIElement('config');
-					var engine = widget != null ? widget.getValue() : null;
+			return node;
+		};
 
-					if (Array.isArray(engine))
-						engine = engine[0];
+		/*
+		 * Saving or resetting the map re-renders its contents from the form
+		 * tree, which does not include the status card. Re-insert the card
+		 * after every render so it stays visible while Save & Apply runs.
+		 */
+		var renderMapContents = map.renderContents;
 
-					accel.classList.toggle('turboacc-sparse',
-						engine == 'disabled' || engine == 'qca_nss_ecm');
-				};
+		if (typeof renderMapContents == 'function') {
+			var renderMap = renderMapContents.bind(map);
 
-				node.addEventListener('widget-change', updateSpacing);
-				updateSpacing();
-			}
+			map.renderContents = function() {
+				return renderMap().then(insertCard);
+			};
+		}
+
+		return map.render().then(L.bind(function(node) {
+			if (typeof renderMapContents != 'function')
+				insertCard(node);
+
+			node.addEventListener('widget-change', function() {
+				updateSpacing(node);
+			});
+
+			poll.add(L.bind(function() {
+				return L.resolveDefault(callStatus(), {}).then(L.bind(function(latest) {
+					this.updateStatusCard(card, latest || {});
+				}, this));
+			}, this), 5);
 
 			return E('div', { 'class': 'turboacc-page' }, [ node ]);
 		}, this));

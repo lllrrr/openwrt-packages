@@ -757,19 +757,23 @@ return baseclass.extend({
 			var appName = stripEmoji(f.app) || f.app || '';
 			var appEl = appName
 				? '<span class="badge-pill is-accent">' + esc(appName) + '</span>'
-				: '<button type="button" class="badge-pill zora-lf-uncls" data-lf-classify="' + idx + '" title="' + (en ? 'Classify into AppID database' : '点击归类进应用特征库') + '">' + (en ? 'Unclassified' : '未归类') + '</button>';
+				: '<span class="badge-pill" style="color:var(--ink-muted);">' + (en ? 'Unclassified' : '未归类') + '</span>';
+			var dstSubHtml = (dom && f.dst_ip)
+				? '<span class="mono zora-muted-note" title="' + esc(dstAddr) + '">' + esc(dstAddr) + '</span>'
+				: '';
 
 			return '<div class="zora-lf-row">' +
 				'<div class="zora-lf-line1">' +
 					'<span class="zora-lf-dev" title="' + esc(f.src_ip + ':' + (f.src_port || 0)) + '">' + esc(devLabel) + '</span>' +
 					'<span class="zora-lf-arrow">' + SVG_ARROW_RIGHT + '</span>' +
-					'<span class="zora-lf-target mono" title="' + esc(dstAddr + (dom ? (' (' + dom + ')') : '')) + '">' + esc(targetMain) + '</span>' +
+					'<span class="zora-lf-target mono" title="' + esc(dom ? (dom + ' (' + dstAddr + ')') : dstAddr) + '">' + esc(targetMain) + '</span>' +
 					appEl +
 				'</div>' +
 				'<div class="zora-lf-line2">' +
 					'<div class="zora-lf-meta tabular">' +
 						'<span class="badge-pill mono">' + esc(proto) + '</span>' +
 						routePill +
+						dstSubHtml +
 						'<span class="mono zora-muted-note">' + fmtBytes(f.bytes || 0) + (en ? (' (↓' + fmtBytes(f.dn || 0) + ' / ↑' + fmtBytes(f.up || 0) + ')') : (' (下' + fmtBytes(f.dn || 0) + ' / 上' + fmtBytes(f.up || 0) + ')')) + '</span>' +
 					'</div>' +
 					'<div class="zora-lf-acts">' +
@@ -995,12 +999,14 @@ return baseclass.extend({
 			} else {
 				bodyHtml = '<div class="zora-dr-list">' + samples.map(function(s) {
 					var appLabel = stripEmoji(s.app) || s.app || '';
+					var host = String(s.host || '').trim();
 					return '<div class="zora-dr-row">' +
-						'<span class="mono zora-dr-host" title="' + esc(s.host) + '">' + esc(s.host || '-') + '</span>' +
+						'<span class="mono zora-dr-host" title="' + esc(host) + '">' + esc(host || '-') + '</span>' +
 						'<span class="zora-lf-arrow">' + SVG_ARROW_RIGHT + '</span>' +
 						'<span class="mono zora-dr-ip">' + esc(s.ip || '-') + '</span>' +
 						(appLabel ? '<span class="badge-pill is-accent">' + esc(appLabel) + '</span>' : '') +
 						'<span class="zora-audit-time mono">' + fmtClockShort(s.ts) + '</span>' +
+						(host ? '<button type="button" class="btn-ghost is-danger-txt" data-dr-block="' + esc(host) + '" style="padding:2px 7px;font-size:11px;min-height:22px;flex-shrink:0;" title="' + esc(en ? ('Block ' + host) : ('拦截域名 ' + host)) + '">' + (en ? 'Block' : '拦截') + '</button>' : '') +
 					'</div>';
 				}).join('') + '</div>';
 			}
@@ -1048,6 +1054,26 @@ return baseclass.extend({
 		box.innerHTML = statusStrip + bodyHtml;
 
 		var self2 = this;
+		box.querySelectorAll('[data-dr-block]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var dom = btn.getAttribute('data-dr-block');
+				if (!dom) return;
+				btn.disabled = true;
+				zrpc.callDomainAdd(dom).then(function() {
+					toast((en ? 'Blocked domain ' : '已拦截域名 ') + dom, 'ok');
+					return safeCall(zrpc.callDnsRadar());
+				}).then(function(res) {
+					if (res && res.success !== false) {
+						self2.data.dns_radar = res;
+						self2.updateDnsRadar();
+					}
+				}).catch(function(err) {
+					btn.disabled = false;
+					toast((en ? 'Block domain failed: ' : '拦截域名失败: ') + (err.message || ''), 'danger');
+				});
+			});
+		});
+
 		var onBtn = ov.byId('zora-dr-log-on');
 		if (onBtn) {
 			onBtn.addEventListener('click', function() {
@@ -1269,6 +1295,9 @@ return baseclass.extend({
 		]);
 		host.appendChild(drawer);
 		this.groupDrawerEl = drawer;
+		if (window.ZoraShell && typeof window.ZoraShell.bindSheetSwipe === 'function') {
+			window.ZoraShell.bindSheetSwipe(drawer, function() { self.closeAllOverlays(true); });
+		}
 	},
 
 	openGroupDrawer: function(grp) {

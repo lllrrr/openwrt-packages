@@ -96,7 +96,8 @@ async function capture(page, theme, route, width, height, view) {
 		metrics = await page.evaluate(({ media, routeId }) => {
 			const root = document.documentElement, main = document.querySelector('#maincontent');
 			const overviewStatsGrid = routeId === 'overview' && main ? main.querySelector('.ubr-stats-grid') : null;
-			const overviewStatusBanner = overviewStatsGrid && overviewStatsGrid.previousElementSibling;
+			const overviewStatusBanner = routeId === 'overview' && main ? main.querySelector('.alert-message[role="status"]') : null;
+			const overviewBannerText = overviewStatusBanner ? overviewStatusBanner.innerText.trim() : '';
 			const overviewFirstStatValue = overviewStatsGrid && overviewStatsGrid.querySelector('.ubr-stat-value');
 			const overviewStatLabels = overviewStatsGrid ? Array.from(overviewStatsGrid.querySelectorAll('.ubr-stat-label')) : [];
 			const overviewLastStatLabel = overviewStatLabels.length ? overviewStatLabels[overviewStatLabels.length - 1] : null;
@@ -147,7 +148,7 @@ async function capture(page, theme, route, width, height, view) {
 			const footerMark = footer && footer.querySelector('.ys-tool-footer-mark');
 			const footerSocial = footer && footer.querySelector('.ys-tool-footer-link.github');
 			const footerLabel = footerSocial && footerSocial.querySelector('.ys-tool-footer-link-label');
-			const footerCssFresh = assets.some(src => src.includes('upnp-nat-relay.css') && src.includes('ui=footer-pm-match-1'));
+			const footerCssFresh = assets.some(src => src.includes('upnp-nat-relay.css') && src.includes('ui=footer-pm-match-7'));
 			const footerMarkHeight = footerMark ? footerMark.getBoundingClientRect().height : null;
 			const footerSocialRect = footerSocial && footerSocial.getBoundingClientRect();
 			const footerLabelRect = footerLabel && footerLabel.getBoundingClientRect();
@@ -183,6 +184,7 @@ async function capture(page, theme, route, width, height, view) {
 				wizardProgressRows,
 				dependencyHeading,
 				overviewControlGap,
+				overviewBannerText,
 				overviewStatsVisibleTopGap,
 				overviewStatsVisibleBottomGap,
 				overviewStatsVisibleGapDelta,
@@ -208,6 +210,7 @@ async function capture(page, theme, route, width, height, view) {
 		if (metrics.overflow) failures.push('horizontal-overflow');
 		if (metrics.duplicateTableLabels) failures.push('duplicate-mobile-table-labels');
 		if (route && route.id === 'overview' && !metrics.dependencyHeading) failures.push('dependency-status-heading-missing');
+		if (route && route.id === 'overview' && /\bnull\b/.test(metrics.overviewBannerText)) failures.push('literal-null-in-overview-banner');
 		if (metrics.truncation.length) failures.push('truncated-non-dropdown-text');
 		if (metrics.darkMode !== theme.dark) failures.push('theme-dark-mode-mismatch');
 		if (metrics.tabMenu.active.some(x => !x.visible)) failures.push('active-tab-outside-visible-strip');

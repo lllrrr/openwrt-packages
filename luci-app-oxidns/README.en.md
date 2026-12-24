@@ -37,7 +37,7 @@ The UI has four workspaces, with navigation in the LuCI sidebar:
 
 ### Security boundaries
 
-- **Core uploads are disabled by default**: enable them in `Configuration -> Settings` and grant the logged-in user the `luci-app-oxidns-core-upload` ACL group (root has it by default). An uploaded binary must match the per-architecture `sha256` and `binary_sha256` in `/usr/share/oxidns/runtime-pins.json`; upload is refused (fail closed) without a matching pin.
+- **Core uploads are disabled by default**: enable them in `Configuration -> Settings` and grant the logged-in user the `luci-app-oxidns-core-upload` ACL group (root has it by default). The upload must match the firmware trust root for the **device's own architecture** in `/usr/share/oxidns/runtime-pins.json`: an official release `.tar.gz` matches `core.targets.<arch>.sha256` (present for all 5 published targets), or a single binary matches `core.targets.<arch>.binary_sha256` (only where upstream publishes a binary digest, currently x86_64). Upload is refused (fail closed) without a matching pin, so this path can only restore the exact pinned official core, never an arbitrary or self-built binary.
 - **Geo verification**: the core stages each `.dat` file together with the same release's `.sha256sum` in `/var/lib/oxidns/geo-staging`; `oxidns-geo-verify` atomically installs it into `/usr/share/v2ray` only when the digest matches, leaving the installed files untouched on failure.
 - **ACL groups** (`/usr/share/rpcd/acl.d/luci-app-oxidns.json`): `luci-app-oxidns` covers local reads and writes; `luci-app-oxidns-diagnostics` covers outbound or core-cache-reading reads (`core_update_check`, `upstream_probe`, `core_probe`, `plugin_api_get`); `luci-app-oxidns-core-upload` covers core upload. Root has all groups by default; grant diagnostics read access to restricted accounts that need full probes or plugin cache details.
 
@@ -136,7 +136,7 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-Hard dependencies: `oxidns-core`, `v2ray-geoip` / `v2ray-geosite`, `bind-dig`, `coreutils-stat` (falls back to `ls -ld` on stripped images), `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch`, `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`. Supported targets: x86_64, aarch64, i386 and ARM hard-float (cortex maps to armv7, others to armv6); soft-float ARM cannot use the published eabihf core. Architectures without a published musl core (such as MIPS or armv5) are recognized at runtime but have no release asset: installing or upgrading the core from the `Core` page returns `unsupported_target`. Use the quick-packaging path below and upload a suitable core from the `Core` page on those devices.
+Hard dependencies: `oxidns-core`, `v2ray-geoip` / `v2ray-geosite`, `bind-dig`, `coreutils-stat` (falls back to `ls -ld` on stripped images), `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch`, `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`. Supported targets: x86_64, aarch64, i386 and ARM hard-float (cortex maps to armv7, others to armv6); soft-float ARM cannot use the published eabihf core. Architectures without a published musl core (such as MIPS or armv5) are recognized at runtime but have neither a release asset nor a `runtime-pins.json` pin: installing or upgrading the core from the `Core` page returns `unsupported_target`, and upload returns `upload_pin_mismatch` (fail closed). Such devices cannot install a core through this app; the firmware must supply a matching `oxidns-core` and pin, or use one of the 5 supported architectures.
 
 ### Quick packaging
 

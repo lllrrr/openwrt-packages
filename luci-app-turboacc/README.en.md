@@ -52,6 +52,10 @@ opkg remove luci-app-turboacc   # 24.10
 apk del luci-app-turboacc       # 25.12
 ```
 
+Removing the package deletes `/etc/config/turboacc` and restarts `rpcd`, which invalidates
+the current LuCI login session; the browser's next request lands on the login page.
+Version upgrades keep the configuration.
+
 ### Build from source
 
 ```sh

@@ -13,7 +13,7 @@
 | 路由根 | `admin/services/upnp_nat_relay` — overview / wizard / settings / network / security / mappings / diagnostics |
 | 视图 | `package/luci-app-upnp-nat-relay/htdocs/luci-static/resources/view/upnp-nat-relay/*.js` |
 | 共享 CSS | `package/luci-app-upnp-nat-relay/htdocs/luci-static/resources/upnp-nat-relay/upnp-nat-relay.css` |
-| 注入与缓存键 | `upnp-nat-relay/utils.js`：`L.resource('upnp-nat-relay/upnp-nat-relay.css') + '?v=@PKG_FULL_VERSION@&ui=footer-pm-match-1'` —— 改 CSS 需递增 `ui=` 后缀 |
+| 注入与缓存键 | `upnp-nat-relay/utils.js`：`L.resource('upnp-nat-relay/upnp-nat-relay.css') + '?v=@PKG_FULL_VERSION@&ui=footer-pm-match-7'` —— 改 CSS 需递增 `ui=` 后缀 |
 | i18n | `package/luci-app-upnp-nat-relay/po/{zh_Hans,en,templates}` |
 | UI 门禁 | `tests/real-luci-ui-visual.cjs`、`tests/real-luci-ui-wizard-mode.cjs`、`tests/real-luci-ui-wizard-flow.cjs`；`.github/workflows/real-luci-ui.yml`；矩阵参数与复现步骤见 `docs/UI_MATRIX_RUNBOOK.md` |
 | 构建 | `.github/workflows/release.yml`（手动触发时显式传 `publish=false`） |

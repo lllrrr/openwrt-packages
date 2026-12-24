@@ -580,6 +580,28 @@ function pointOnQuadArc(p1, c, p2, t) {
 	];
 }
 
+var NON_SELECTABLE_GROUPS = {
+	'direct': true,
+	'reject': true,
+	'reject-drop': true,
+	'pass': true,
+	'compatible': true,
+	'block': true,
+	'dns-out': true
+};
+
+function getSelectableGroups(groups) {
+	var seen = {};
+	var out = [];
+	asArr(groups).forEach(function(g) {
+		var raw = String(g || '').trim();
+		if (!raw || NON_SELECTABLE_GROUPS[raw.toLowerCase()] || seen[raw]) return;
+		seen[raw] = true;
+		out.push(raw);
+	});
+	return out;
+}
+
 function normalizeProxyModel(raw) {
 	raw = (raw && typeof raw === 'object') ? raw : {};
 	var rawNodes = asArr(raw.egress_nodes);
@@ -593,9 +615,11 @@ function normalizeProxyModel(raw) {
 		}
 		return true;
 	}).map(function(n) {
+		var rawName = String((n && (n.raw_name || n.name)) || '');
 		var cc = String((n && n.cc) || '').trim().toUpperCase();
-		if (!cc || cc === 'UN') cc = inferClientNodeCC(n && n.name);
+		if (!cc || cc === 'UN') cc = inferClientNodeCC(rawName);
 		return Object.assign({}, n || {}, {
+			raw_name: rawName,
 			cc: cc || 'UN',
 			groups: asArr(n && n.groups),
 			top_hosts: asArr(n && n.top_hosts),
@@ -830,6 +854,9 @@ return baseclass.extend({
 		]);
 		host.appendChild(drawer);
 		this.drawerEl = drawer;
+		if (window.ZoraShell && typeof window.ZoraShell.bindSheetSwipe === 'function') {
+			window.ZoraShell.bindSheetSwipe(drawer, function() { self.closeOverlays(true); });
+		}
 
 		if (!this._boundCloseEvt) {
 			this._boundCloseEvt = true;
@@ -1516,12 +1543,33 @@ return baseclass.extend({
 		} else {
 			var kind = (this.ledgerTab === 'groups') ? 'group' : 'node';
 			var items = (kind === 'group') ? groups : nodes;
+			var nodeGroupsByName = {};
+			var groupNodesByName = {};
+			var pushNodeGroup = function(rawNode, rawGrp) {
+				if (!rawNode || !rawGrp) return;
+				if (!nodeGroupsByName[rawNode]) nodeGroupsByName[rawNode] = [];
+				if (nodeGroupsByName[rawNode].indexOf(rawGrp) === -1) nodeGroupsByName[rawNode].push(rawGrp);
+				if (!groupNodesByName[rawGrp]) groupNodesByName[rawGrp] = [];
+				if (groupNodesByName[rawGrp].indexOf(rawNode) === -1) groupNodesByName[rawGrp].push(rawNode);
+			};
+			if (model && Array.isArray(model.egress_nodes)) {
+				model.egress_nodes.forEach(function(enode) {
+					var rn = enode.raw_name || enode.name;
+					getSelectableGroups(enode.groups).forEach(function(g) { pushNodeGroup(rn, g); });
+				});
+			}
+			hosts.forEach(function(h) {
+				if (h && h.node && h.group) {
+					getSelectableGroups([h.group]).forEach(function(g) { pushNodeGroup(h.node, g); });
+				}
+			});
 			if (!items.length) {
 				listHtml = '<div class="clients-empty">' + (en ? ('No ' + (kind === 'group' ? 'group' : 'node') + ' traffic stats') : ('暂无' + (kind === 'group' ? '策略组' : '节点') + '流量统计')) + '</div>';
 			} else {
 				var maxE = Math.max(1, Number(items[0].effective_bytes || items[0].bytes || 1));
 				listHtml = '<div class="zora-pl-list">' + items.slice(0, 30).map(function(item, idx) {
-					var cleanName = stripEmoji(item.name) || item.name || '-';
+					var rawItemName = String(item.raw_name || item.name || '');
+					var cleanName = stripEmoji(rawItemName) || rawItemName || '-';
 					var mult = Number(item.mult || 1);
 					var limGb = Number(item.limit_gb || 0);
 					var eff = Number(item.effective_bytes || item.bytes || 0);
@@ -1537,9 +1585,34 @@ return baseclass.extend({
 						? ((en ? 'Quota ' : '配额 ') + Math.round(quotaRatio * 100) + '% / ' + limGb + ' GB')
 						: (en ? 'Set multiplier / quota' : '点击设置倍率/配额');
 
+					var selGroups = (kind === 'node') ? getSelectableGroups(item.groups && item.groups.length ? item.groups : nodeGroupsByName[rawItemName]) : [];
+					var grpLeafNodes = (kind === 'group' && getSelectableGroups([rawItemName]).length) ? asArr(groupNodesByName[rawItemName]) : [];
+					var switchBtnHtml = '';
+					var switchPickerHtml = '';
+					if (kind === 'node' && selGroups.length) {
+						switchBtnHtml = '<button type="button" class="micro-pill zora-pm-mini-btn is-live" data-pmd-select-node="' + idx + '" title="' + esc(en ? 'Switch active proxy node' : '将策略组切换至此节点') + '">' + (en ? 'Use Node' : '切换节点') + '</button>';
+						if (selGroups.length > 1) {
+							switchPickerHtml = '<div class="zora-pm-node-groups" data-pmd-ledger-picker="' + idx + '" hidden style="padding-top:4px;border-top:1px dashed var(--hairline);">' +
+								'<span class="zora-muted-note" style="font-size:10.5px;">' + (en ? 'Switch group:' : '选择策略组:') + '</span>' +
+								selGroups.map(function(g) {
+									return '<button type="button" class="micro-pill" data-pmd-pick-group="' + esc(g) + '" data-pmd-pick-node="' + esc(rawItemName) + '">' + esc(stripEmoji(g) || g) + '</button>';
+								}).join('') +
+							'</div>';
+						}
+					} else if (kind === 'group' && grpLeafNodes.length) {
+						switchBtnHtml = '<button type="button" class="micro-pill zora-pm-mini-btn is-live" data-pmd-select-group="' + idx + '" title="' + esc(en ? 'Switch active node for this group' : '为此策略组切换叶节点') + '">' + (en ? 'Use Node' : '切换节点') + '</button>';
+						switchPickerHtml = '<div class="zora-pm-node-groups" data-pmd-ledger-picker="' + idx + '" hidden style="padding-top:4px;border-top:1px dashed var(--hairline);">' +
+							'<span class="zora-muted-note" style="font-size:10.5px;">' + (en ? 'Select node:' : '选择叶节点:') + '</span>' +
+							grpLeafNodes.slice(0, 16).map(function(rn) {
+								return '<button type="button" class="micro-pill" data-pmd-pick-group="' + esc(rawItemName) + '" data-pmd-pick-node="' + esc(rn) + '">' + esc(stripEmoji(rn) || rn) + '</button>';
+							}).join('') +
+						'</div>';
+					}
+
 					return '<div class="zora-pl-row" role="button" tabindex="0" data-pm-ledger-kind="' + kind + '" data-pm-ledger-idx="' + idx + '">' +
 						'<div class="zora-pl-row-top">' +
 							'<span class="zora-pl-name">' + esc(cleanName) + '</span>' +
+							switchBtnHtml +
 							'<span class="' + multCls + '">' + esc(String(mult)) + 'x</span>' +
 							'<span class="zora-pl-bytes mono tabular">' + fmtBytes(eff) + '</span>' +
 							'<span class="client-chevron" aria-hidden="true">' + SVG_CHEVRON + '</span>' +
@@ -1548,6 +1621,7 @@ return baseclass.extend({
 							'<div class="zora-app-track" style="flex:1;"><div class="zora-app-fill" style="width:' + pct + '%;background:' + barColor + '"></div></div>' +
 							'<span class="zora-muted-note tabular">' + (en ? 'Raw ' : '原始 ') + fmtBytes(raw) + ' · ' + esc(quotaTxt) + '</span>' +
 						'</div>' +
+						switchPickerHtml +
 					'</div>';
 				}).join('') + '</div>';
 			}
@@ -1562,6 +1636,46 @@ return baseclass.extend({
 			});
 		});
 
+		body.querySelectorAll('[data-pmd-select-node]').forEach(function(btn) {
+			btn.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				var idx = Number(btn.getAttribute('data-pmd-select-node'));
+				var item = nodes[idx];
+				if (!item) return;
+				var rawName = String(item.raw_name || item.name || '');
+				var selGroups = getSelectableGroups(item.groups && item.groups.length ? item.groups : (nodeGroupsByName && nodeGroupsByName[rawName]));
+				if (!selGroups.length) return;
+				if (selGroups.length === 1) {
+					self.selectProxyNode(selGroups[0], rawName, btn, null);
+				} else {
+					var picker = body.querySelector('[data-pmd-ledger-picker="' + idx + '"]');
+					if (picker) picker.hidden = !picker.hidden;
+				}
+			});
+		});
+
+		body.querySelectorAll('[data-pmd-select-group]').forEach(function(btn) {
+			btn.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				var idx = btn.getAttribute('data-pmd-select-group');
+				var picker = body.querySelector('[data-pmd-ledger-picker="' + idx + '"]');
+				if (picker) picker.hidden = !picker.hidden;
+			});
+		});
+
+		body.querySelectorAll('[data-pmd-ledger-picker]').forEach(function(picker) {
+			picker.addEventListener('click', function(ev) { ev.stopPropagation(); });
+		});
+
+		body.querySelectorAll('[data-pmd-pick-group]').forEach(function(btn) {
+			btn.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				var g = btn.getAttribute('data-pmd-pick-group');
+				var rn = btn.getAttribute('data-pmd-pick-node');
+				self.selectProxyNode(g, rn, btn, null);
+			});
+		});
+
 		body.querySelectorAll('[data-pm-ledger-idx]').forEach(function(row) {
 			var openFn = function() {
 				var k = row.getAttribute('data-pm-ledger-kind');
@@ -1571,11 +1685,41 @@ return baseclass.extend({
 			};
 			row.addEventListener('click', openFn);
 			row.addEventListener('keydown', function(ev) {
+				if (ev.target && ev.target !== row && ev.target.closest && ev.target.closest('button')) return;
 				if (ev.key === 'Enter' || ev.key === ' ') {
 					ev.preventDefault();
 					openFn();
 				}
 			});
+		});
+	},
+
+	selectProxyNode: function(groupName, rawNodeName, triggerBtn, reopenCtx) {
+		var self = this;
+		var en = zi18n.isEn();
+		if (!groupName || !rawNodeName) return;
+		if (triggerBtn) triggerBtn.disabled = true;
+		var grpDisp = stripEmoji(groupName) || groupName;
+		var nodeDisp = stripEmoji(rawNodeName) || rawNodeName;
+		zrpc.callProxySelect(groupName, rawNodeName).then(function() {
+			toast(en
+				? ('Switched ' + grpDisp + ' to ' + nodeDisp)
+				: ('已将 ' + grpDisp + ' 切换至 ' + nodeDisp), 'ok');
+			return Promise.all([
+				safeCall(zrpc.callProxyMap()),
+				safeCall(zrpc.callProxyLedger())
+			]);
+		}).then(function(res) {
+			if (res && res[0] && res[0].success !== false) self.data = res[0];
+			if (res && res[1] && res[1].success !== false) self.ledgerData = res[1];
+			if (reopenCtx && reopenCtx.kind && self.drawerEl && self.drawerEl.classList.contains('is-open')) {
+				self.openRegionDrawer(reopenCtx.kind, reopenCtx.key);
+			} else {
+				self.render();
+			}
+		}).catch(function(err) {
+			if (triggerBtn) triggerBtn.disabled = false;
+			toast((en ? 'Switch failed: ' : '切换节点失败: ') + (err && err.message ? err.message : ''), 'danger');
 		});
 	},
 
@@ -1722,10 +1866,12 @@ return baseclass.extend({
 				: ('代理出口地区 · ' + regNodes.length + ' 个叶节点 · ' + model.engine_label);
 
 			var nodeCards = regNodes.map(function(n, nIdx) {
-				var cleanName = stripEmoji(n.name) || n.name;
+				var rawName = n.raw_name || n.name;
+				var cleanName = stripEmoji(rawName) || rawName;
 				var latTxt = n.latency_ms != null ? (n.latency_ms + ' ms') : (en ? 'Untested' : '未测速');
 				var nHosts = asArr(n.top_hosts);
-				var ln = ledgerNodeByName[n.name] || {};
+				var selGroups = getSelectableGroups(n.groups);
+				var ln = ledgerNodeByName[rawName] || {};
 				var mult = Number(ln.mult != null ? ln.mult : (n.mult != null ? n.mult : 1));
 				var limGb = Number(ln.limit_gb || 0);
 				var effBytes = Number(ln.effective_bytes != null ? ln.effective_bytes : (n.effective_bytes || n.total_bytes || 0));
@@ -1734,14 +1880,26 @@ return baseclass.extend({
 				var effTxt = (effBytes && effBytes !== n.total_bytes)
 					? ((en ? ' · Eff ' : ' · 折算 ') + fmtBytes(effBytes))
 					: '';
+				var selectBtnHtml = selGroups.length
+					? ('<button type="button" class="micro-pill zora-pm-mini-btn is-live" data-pmd-select-node="' + nIdx + '" title="' + esc(en ? 'Switch active proxy node' : '将策略组切换至此节点') + '">' + (en ? 'Use Node' : '切换节点') + '</button>')
+					: '';
+				var selectPickerHtml = selGroups.length > 1
+					? ('<div class="zora-pm-node-groups" data-pmd-select-picker="' + nIdx + '" hidden style="padding-top:4px;border-top:1px dashed var(--hairline);">' +
+						'<span class="zora-muted-note" style="font-size:10.5px;">' + (en ? 'Switch group:' : '选择策略组:') + '</span>' +
+						selGroups.map(function(g) {
+							return '<button type="button" class="micro-pill" data-pmd-pick-group="' + esc(g) + '" data-pmd-pick-node="' + esc(rawName) + '">' + esc(stripEmoji(g) || g) + '</button>';
+						}).join('') +
+					'</div>')
+					: '';
 				return '<div class="zora-pm-node-card">' +
 					'<div class="zora-pm-node-head">' +
-						'<strong class="zora-pm-node-name">' + esc(cleanName) + '</strong>' +
+						'<strong class="zora-pm-node-name" title="' + esc(rawName) + '">' + esc(cleanName) + '</strong>' +
 						'<div class="zora-pm-node-badges">' +
 							(n.protocol ? '<span class="badge-pill">' + esc(n.protocol) + '</span>' : '') +
 							'<span class="badge-pill ' + latTone(n.latency_ms) + '">' + esc(latTxt) + '</span>' +
 							multBadge +
 							quotaBadge +
+							selectBtnHtml +
 							'<button type="button" class="micro-pill zora-pm-mini-btn" data-pmd-node-budget="' + nIdx + '" title="' + (en ? 'Set multiplier & monthly quota' : '设置节点倍率与月度配额') + '">' + (en ? 'Quota' : '倍率/配额') + '</button>' +
 						'</div>' +
 					'</div>' +
@@ -1755,6 +1913,7 @@ return baseclass.extend({
 							n.groups.map(function(g) { return '<span class="micro-pill">' + esc(stripEmoji(g) || g) + '</span>'; }).join('') +
 						'</div>'
 					) : '') +
+					selectPickerHtml +
 					(nHosts.length ? (
 						'<div class="zora-pm-host-list">' +
 							nHosts.slice(0, 3).map(function(h) {
@@ -1782,13 +1941,39 @@ return baseclass.extend({
 					}).join('') : '<div class="zora-muted-note">' + (en ? 'No domain records' : '暂无域名下钻记录') + '</div>') +
 				'</div>';
 
+			bodyEl.querySelectorAll('[data-pmd-select-node]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var idx = Number(btn.getAttribute('data-pmd-select-node'));
+					var n = regNodes[idx];
+					if (!n) return;
+					var rawName = n.raw_name || n.name;
+					var selGroups = getSelectableGroups(n.groups);
+					if (!selGroups.length) return;
+					if (selGroups.length === 1) {
+						self.selectProxyNode(selGroups[0], rawName, btn, { kind: 'egress', key: cc });
+					} else {
+						var picker = bodyEl.querySelector('[data-pmd-select-picker="' + idx + '"]');
+						if (picker) picker.hidden = !picker.hidden;
+					}
+				});
+			});
+
+			bodyEl.querySelectorAll('[data-pmd-pick-group]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var g = btn.getAttribute('data-pmd-pick-group');
+					var rn = btn.getAttribute('data-pmd-pick-node');
+					self.selectProxyNode(g, rn, btn, { kind: 'egress', key: cc });
+				});
+			});
+
 			bodyEl.querySelectorAll('[data-pmd-node-budget]').forEach(function(btn) {
 				btn.addEventListener('click', function() {
 					var n = regNodes[Number(btn.getAttribute('data-pmd-node-budget'))];
 					if (!n) return;
-					var ln = ledgerNodeByName[n.name] || {};
+					var rawName = n.raw_name || n.name;
+					var ln = ledgerNodeByName[rawName] || {};
 					self.openLedgerDrawer('node', {
-						name: n.name,
+						name: rawName,
 						bytes: ln.bytes != null ? ln.bytes : n.total_bytes,
 						effective_bytes: ln.effective_bytes != null ? ln.effective_bytes : (n.effective_bytes || n.total_bytes),
 						mult: ln.mult != null ? ln.mult : n.mult,

@@ -682,7 +682,15 @@ function status() {
 	if (result.engine == null && wanted == 'qca_nss_ecm' && !nss_ecm_ready())
 		result.deferred = 'qca_nss_ecm';
 
-	if (result.engine == 'flow_offloading') {
+	if (result.engine == 'qca_nss_ecm' || result.engine == 'mediatek_hnat') {
+		/*
+		 * Vendor hardware engines only forward through their offload path;
+		 * unlike firewall4 flow offloading there is no software fallback
+		 * toggle to read, so a running engine means hardware offload is on.
+		 */
+		result.hw = true;
+	}
+	else if (result.engine == 'flow_offloading') {
 		let cursor = uci.cursor();
 
 		// The firewall value alone can outlive a TurboACC config change; both

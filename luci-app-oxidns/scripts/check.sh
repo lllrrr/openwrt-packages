@@ -339,6 +339,12 @@ grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-generated-pa
 grep -q 'function readOnlyValue(' "$SETTINGS"
 grep -q 'oxidns-readonly-value' "$SETTINGS"
 grep -q 'copyValueButton(' "$SETTINGS"
+# settings_save is UCI-only; the UI must surface restart_required and offer a
+# one-click service restart instead of claiming the running instance changed.
+grep -q 'restart_required' "$SETTINGS"
+grep -q "method: 'service_restart'" "$SETTINGS"
+grep -q 'oxidns-settings-restart' "$SETTINGS"
+grep -q 'restart_required_fields' root/usr/libexec/rpcd/oxidns-lib/10-config.sh
 # 上面这些只能证明函数名和类名还在：输入框可能仍是 type=text，显示按钮可能落在
 # .control-group 外面，保存后 proxy 可能被改回明文。用真实 LuCI 客户端渲染面板、
 # 打开两个凭据弹窗并真的点按钮，断言运行时 DOM。退出码 2 表示缺 jsdom/LUCI_RES，
@@ -1363,6 +1369,14 @@ grep -q "option rebuild_cron '1'" root/etc/config/oxidns || {
 # stop_service must retire the job, and start_service must sync it.
 grep -q 'stop_service()' "$INITD" || { echo "rebuild cron: stop_service hook missing" >&2; exit 1; }
 grep -q 'sync_rebuild_cron' "$INITD" || { echo "rebuild cron: start sync call missing" >&2; exit 1; }
+# prewarm_save must also refresh the tagged line immediately on switch changes,
+# and --rebuild must double-check the UCI switches before flushing cache_warm.
+grep -q 'sync_prewarm_rebuild_cron' root/usr/libexec/rpcd/oxidns-lib/30-prewarm.sh || \
+	{ echo "rebuild cron: prewarm_save sync missing" >&2; exit 1; }
+grep -q 'REBUILD_CRON_MARKER' root/usr/libexec/rpcd/oxidns-lib/30-prewarm.sh || \
+	{ echo "rebuild cron: shared marker missing in prewarm_save" >&2; exit 1; }
+grep -q 'rebuild_switch_allowed' root/usr/libexec/oxidns-warm-keeper || \
+	{ echo "rebuild cron: --rebuild UCI gate missing" >&2; exit 1; }
 # ---- Single-flight lock across all prewarm paths (audit fix P1-3) ----------
 LOCKLIB=root/usr/libexec/oxidns-prewarm-lock
 for pat in 'prewarm_lock_acquire()' 'prewarm_lock_release()' 'prewarm_lock_steal()' 'PREWARM_LOCK_DIR'; do
@@ -1388,6 +1402,50 @@ if LOCK_DIR_TEST="$LOCKT/lock" sh -c '
 	: # pass
 else
 	echo "prewarm lock: acquire/busy/release cycle broken" >&2; exit 1
+fi
+# Dead-pid reclamation (blocker): valid pid + kill -0 failure must be stolen
+# immediately even when PREWARM_LOCK_MAX_AGE is set to the legacy 1800s.
+if LOCK_DIR_TEST="$LOCKT/dead" sh -c '
+	. root/usr/libexec/oxidns-prewarm-lock
+	PREWARM_LOCK_DIR="$LOCK_DIR_TEST"
+	PREWARM_LOCK_MAX_AGE=1800
+	(sleep 30) & dp=$!
+	kill "$dp" 2>/dev/null || true
+	wait "$dp" 2>/dev/null || true
+	mkdir -p "$PREWARM_LOCK_DIR"
+	printf "%s\ndead\n%s\n" "$dp" "$(date +%s)" > "$PREWARM_LOCK_DIR/pid"
+	if prewarm_lock_pid_is_alive "$dp"; then exit 1; fi
+	prewarm_lock_acquire "rescuer" || exit 1
+	[ "$(prewarm_lock_read_field 1)" = "$$" ] || exit 1
+	prewarm_lock_release
+' 2>/dev/null; then
+	: # pass
+else
+	echo "prewarm lock: dead pid must be reclaimed immediately" >&2; exit 1
+fi
+# Live pid still blocks; missing/invalid pid uses only a short grace window;
+# a bare mkdir/pid race is reclaimed rather than blocking warming.
+if LOCK_DIR_TEST="$LOCKT/race" sh -c '
+	. root/usr/libexec/oxidns-prewarm-lock
+	PREWARM_LOCK_DIR="$LOCK_DIR_TEST"
+	mkdir -p "$PREWARM_LOCK_DIR"
+	printf "%s\nlive\n%s\n" "$$" "$(date +%s)" > "$PREWARM_LOCK_DIR/pid"
+	prewarm_lock_acquire "other" && exit 1
+	# Missing pid + fresh epoch: short grace protects a concurrent writer.
+	printf "\nempty\n%s\n" "$(date +%s)" > "$PREWARM_LOCK_DIR/pid"
+	prewarm_lock_acquire "other" && exit 1
+	# Missing pid + stale epoch: reclaim.
+	printf "\nempty\n%s\n" "$(( $(date +%s) - 120 ))" > "$PREWARM_LOCK_DIR/pid"
+	prewarm_lock_acquire "rescuer" || exit 1
+	prewarm_lock_release
+	# No pid file at all (crash between mkdir and pid write): reclaim.
+	mkdir -p "$PREWARM_LOCK_DIR"
+	prewarm_lock_acquire "rescuer" || exit 1
+	prewarm_lock_release
+' 2>/dev/null; then
+	: # pass
+else
+	echo "prewarm lock: live/missing-pid grace or mkdir race broken" >&2; exit 1
 fi
 rm -rf "$LOCKT"
 # ---- Shared YAML derivation library (audit fix O1) -------------------------
@@ -1935,6 +1993,147 @@ grep -q '^new.test$' "$WK_I/state/promoted.txt" || \
 	{ echo "warm keeper control case: unstamped query should reset cold days" >&2; exit 1; }
 rm -rf "$WK_I"
 
+# ---- Core API HTTP status checks (blocker: 401/404/500 must fail) -----------
+grep -qF '%{http_code}' "$WK" || \
+	{ echo "warm keeper: api_curl must capture %{http_code}" >&2; exit 1; }
+[ "$(grep -c 'api_curl "' "$WK")" -ge 3 ] || \
+	{ echo "warm keeper: api_get/delete/flush must all use api_curl" >&2; exit 1; }
+API_T="$(mktemp -d)"
+mkdir -p "$API_T/bin" "$API_T/state"
+cat > "$API_T/bin/curl" <<'EOF'
+#!/bin/sh
+out=""; method="GET"; url=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-o) out="$2"; shift 2 ;;
+		-w) shift 2 ;;
+		-X) method="$2"; shift 2 ;;
+		*) url="$1"; shift ;;
+	esac
+done
+case "$url" in
+	*/flush) body="${MOCK_BODY:-{}}"; code="${MOCK_FLUSH_STATUS:-200}" ;;
+	*/entries/*) body="${MOCK_BODY:-{}}"; code="${MOCK_DELETE_STATUS:-200}" ;;
+	*/records\?*|*/records/[0-9]*) body="${MOCK_RECORDS_BODY:-$MOCK_BODY}"; code="${MOCK_GET_STATUS:-200}" ;;
+	*/entries\?*) body="${MOCK_ENTRIES_BODY:-$MOCK_BODY}"; code="${MOCK_GET_STATUS:-200}" ;;
+	*) body="${MOCK_BODY:-{}}"; code="${MOCK_GET_STATUS:-200}" ;;
+esac
+[ -z "$out" ] || printf '%s' "$body" > "$out" 2>/dev/null
+printf '%s' "$code"
+printf '%s %s %s\n' "$method" "$code" "$url" >> "$MOCK_CURL_LOG"
+EOF
+cat > "$API_T/bin/logger" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$MOCK_LOG_FILE"
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$API_T/bin/dig"
+cat > "$API_T/bin/uci" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = "-q" ] && shift
+case "${2:-}" in
+	oxidns.prewarm.enabled) printf '%s\n' "${MOCK_UCI_ENABLED:-1}" ;;
+	oxidns.prewarm.warm_keeper) printf '%s\n' "${MOCK_UCI_WARM_KEEPER:-1}" ;;
+	*) exit 1 ;;
+esac
+EOF
+chmod +x "$API_T/bin/curl" "$API_T/bin/logger" "$API_T/bin/dig" "$API_T/bin/uci"
+printf 'load_api_credentials() { AUTH_FILE_SAFE=1; API_USER=t; API_PASS=t; }\n' > "$API_T/auth-lib"
+: > "$API_T/log"; : > "$API_T/curl.log"
+api_wk() {
+	WK_STATE_DIR="$API_T/state" WK_API_ADDR="http://127.0.0.1:9199" \
+		OXIDNS_AUTH_LIB="$API_T/auth-lib" PATH="$API_T/bin:$PATH" \
+		MOCK_LOG_FILE="$API_T/log" MOCK_CURL_LOG="$API_T/curl.log" "$@"
+}
+# api_flush: HTTP 401/500 must abort --rebuild without printing "flushed".
+for code in 401 500; do
+	: > "$API_T/log"; : > "$API_T/curl.log"
+	if api_wk env MOCK_FLUSH_STATUS="$code" sh "$WK" --rebuild >/dev/null 2>&1; then
+		echo "warm keeper API: HTTP $code flush must fail" >&2; exit 1
+	fi
+	grep -q "HTTP $code" "$API_T/log" || \
+		{ echo "warm keeper API: HTTP $code flush not logged" >&2; exit 1; }
+	if grep -q 'flushed cache_warm' "$API_T/log"; then
+		echo "warm keeper API: HTTP $code flush must not be reported as flushed" >&2; exit 1
+	fi
+	grep -q '/api/plugins/cache_warm/flush' "$API_T/curl.log" || \
+		{ echo "warm keeper API: flush request missing" >&2; exit 1; }
+done
+: > "$API_T/log"
+api_wk env MOCK_FLUSH_STATUS=200 sh "$WK" --rebuild >/dev/null 2>&1 || \
+	{ echo "warm keeper API: HTTP 200 flush must succeed" >&2; exit 1; }
+grep -q 'flushed cache_warm' "$API_T/log" || \
+	{ echo "warm keeper API: HTTP 200 flush must be reported" >&2; exit 1; }
+# api_get: HTTP 401/500 must fail discover and keep the previous heat.tsv.
+NOW_API="$(date +%s)"
+printf 'keep.test\t10\t0\t0\t1\t%s\n' "$NOW_API" > "$API_T/state/heat.tsv"
+for code in 401 500; do
+	: > "$API_T/log"
+	if api_wk env MOCK_GET_STATUS="$code" MOCK_RECORDS_BODY='{"error":"unauthorized"}' \
+		sh "$WK" --discover >/dev/null 2>&1; then
+		echo "warm keeper API: HTTP $code discover must fail" >&2; exit 1
+	fi
+	grep -q "HTTP $code" "$API_T/log" || \
+		{ echo "warm keeper API: HTTP $code discover not logged" >&2; exit 1; }
+	grep -q '^keep.test' "$API_T/state/heat.tsv" || \
+		{ echo "warm keeper API: HTTP $code discover must preserve heat.tsv" >&2; exit 1; }
+done
+NOW_MS=$((NOW_API * 1000))
+api_wk env MOCK_GET_STATUS=200 \
+	MOCK_RECORDS_BODY="{\"ok\":true,\"next_cursor\":\"\",\"records\":[{\"id\":1,\"created_at_ms\":$NOW_MS,\"questions_json\":[{\"name\":\"new.test.\",\"qtype\":\"A\"}]}]}" \
+	sh "$WK" --discover >/dev/null 2>&1 || \
+	{ echo "warm keeper API: HTTP 200 discover must succeed" >&2; exit 1; }
+# 2xx lets discover run normally (the foreign-only verdict filter may still
+# drop unknown names, but the stale snapshot must be replaced, not preserved).
+if grep -q '^keep.test' "$API_T/state/heat.tsv"; then
+	echo "warm keeper API: HTTP 200 discover did not rebuild heat.tsv" >&2; exit 1
+fi
+# api_delete_entry: HTTP 500 must abort preflush (so dig cannot refresh a
+# still-fresh old cache entry); HTTP 200 must complete it.
+printf 'preflush.test\n' > "$API_T/state/active.txt"
+printf 'preflush.test\t10\t3\t0\t3\t%s\n' "$NOW_API" > "$API_T/state/heat.tsv"
+ENTRIES_BODY='{"ok":true,"entries":[{"id":"P1","domain":"preflush.test","record_type":"A","ttl":1925,"remaining_ttl":300,"fresh":true,"stale":false}],"next_cursor":""}'
+: > "$API_T/log"; : > "$API_T/curl.log"
+api_wk env MOCK_GET_STATUS=200 MOCK_DELETE_STATUS=500 MOCK_ENTRIES_BODY="$ENTRIES_BODY" \
+	sh "$WK" --once >/dev/null 2>&1 || true
+grep -q 'HTTP 500' "$API_T/log" || \
+	{ echo "warm keeper API: HTTP 500 delete not logged" >&2; exit 1; }
+grep -q 'DELETE 500 .*/entries/' "$API_T/curl.log" || \
+	{ echo "warm keeper API: DELETE request missing" >&2; exit 1; }
+grep -q 'preflush planned=1 done=0' "$API_T/log" || \
+	{ echo "warm keeper API: preflush must be skipped on HTTP 500 delete" >&2; exit 1; }
+: > "$API_T/log"; : > "$API_T/curl.log"
+api_wk env MOCK_GET_STATUS=200 MOCK_DELETE_STATUS=200 MOCK_ENTRIES_BODY="$ENTRIES_BODY" \
+	sh "$WK" --once >/dev/null 2>&1 || true
+grep -q 'preflush planned=1 done=1' "$API_T/log" || \
+	{ echo "warm keeper API: preflush must complete on HTTP 200 delete" >&2; exit 1; }
+# Fixture status hook: 401/500 short-circuits even the WK_*_LOG no-op paths.
+: > "$API_T/flushes"; : > "$API_T/log"
+if WK_API_FIXTURE_STATUS=500 WK_FLUSH_LOG="$API_T/flushes" WK_STATE_DIR="$API_T/state" \
+	sh "$WK" --rebuild >/dev/null 2>&1; then
+	echo "warm keeper API: fixture status 500 must fail" >&2; exit 1
+fi
+[ ! -s "$API_T/flushes" ] || \
+	{ echo "warm keeper API: fixture status 500 must not mark flush done" >&2; exit 1; }
+# --rebuild (including a stale cron entry) must check the UCI switches before
+# flushing cache_warm; disabled -> no flush request, skipped cleanly.
+for gate in 'MOCK_UCI_ENABLED=0 MOCK_UCI_WARM_KEEPER=1' 'MOCK_UCI_ENABLED=1 MOCK_UCI_WARM_KEEPER=0'; do
+	: > "$API_T/log"; : > "$API_T/curl.log"
+	api_wk env $gate sh "$WK" --rebuild >/dev/null 2>&1 || \
+		{ echo "warm keeper rebuild: disabled gate must skip cleanly: $gate" >&2; exit 1; }
+	if grep -q '/api/plugins/cache_warm/flush' "$API_T/curl.log"; then
+		echo "warm keeper rebuild: disabled gate still flushed cache_warm: $gate" >&2; exit 1
+	fi
+	grep -q 'warm pool disabled in UCI' "$API_T/log" || \
+		{ echo "warm keeper rebuild: disabled gate not logged: $gate" >&2; exit 1; }
+done
+: > "$API_T/log"; : > "$API_T/curl.log"
+api_wk env MOCK_UCI_ENABLED=1 MOCK_UCI_WARM_KEEPER=1 MOCK_FLUSH_STATUS=200 \
+	sh "$WK" --rebuild >/dev/null 2>&1 || \
+	{ echo "warm keeper rebuild: enabled gate must allow flush" >&2; exit 1; }
+grep -q '/api/plugins/cache_warm/flush' "$API_T/curl.log" || \
+	{ echo "warm keeper rebuild: enabled gate did not flush" >&2; exit 1; }
+rm -rf "$API_T"
+
 # warm_keeper_status: read-only rpcd snapshot must render valid JSON from the
 # on-disk state, and must degrade to a zero/DOWN snapshot on a fresh install.
 WK_S=$(mktemp -d "${TMPDIR:-/tmp}/wk-status.XXXXXX") || exit 1
@@ -1993,6 +2192,39 @@ rm -rf "$WK_S" "$WK_EMPTY"
 
 rm -rf "$WK_T"
 echo "ok   warm keeper phase-2 offline tests"
+# [startup gate delayed retry] With interval=0 there is no periodic tick, so a
+# gate timeout used to set NEXT_RUN ~1 year ahead and leave the whole boot with
+# zero prewarming until the service restarted. Drive the real main loop with a
+# fake clock and assert that exactly one retry lands GATE_RETRY_DELAY seconds
+# later, then stops.
+PW_LOOP_T="$(mktemp -d "${TMPDIR:-/tmp}/prewarm-gate-loop.XXXXXX")" || exit 1
+echo 1000 > "$PW_LOOP_T/now"
+echo 0 > "$PW_LOOP_T/ticks"
+cat > "$PW_LOOP_T/stubs.sh" <<EOF
+date() { cat "$PW_LOOP_T/now"; }
+sleep() {
+	n="\$(cat "$PW_LOOP_T/ticks")"; n=\$((n+1)); echo "\$n" > "$PW_LOOP_T/ticks"
+	[ "\$n" -le 12 ] || exit 77
+	c="\$(cat "$PW_LOOP_T/now")"; echo \$((c + \${1:-5})) > "$PW_LOOP_T/now"
+}
+log() { printf "%s\n" "\$*" >> "$PW_LOOP_T/log"; }
+load_settings() { ENABLED=1; INTERVAL=0; }
+wait_for_network() { return "\$FAKE_GATE_RC"; }
+wait_for_warm_pool() { return 2; }
+run_pass() { printf "%s\n" "\$(cat "$PW_LOOP_T/now")" >> "$PW_LOOP_T/runs"; return 0; }
+GATE_RETRY_DELAY=30
+FAKE_GATE_RC=1
+EOF
+sed -n '/^LAST_INTERVAL=""/,$p' root/usr/libexec/oxidns-prewarm > "$PW_LOOP_T/loop.sh"
+PW_LOOP_RC=0
+( set +e -u; . "$PW_LOOP_T/stubs.sh"; . "$PW_LOOP_T/loop.sh" ) || PW_LOOP_RC=$?
+if [ "$PW_LOOP_RC" -ne 77 ] || [ "$(cat "$PW_LOOP_T/runs" 2>/dev/null || true)" != "1030" ]; then
+	echo "prewarm gate delayed retry failed (rc=$PW_LOOP_RC, runs=$(cat "$PW_LOOP_T/runs" 2>/dev/null || true))" >&2
+	rm -rf "$PW_LOOP_T"
+	exit 1
+fi
+rm -rf "$PW_LOOP_T"
+echo "ok   startup gate delayed retry (interval=0)"
 # [regression guards] Three defects that only showed up on a real device.
 # 1) version_sort() compared in the wrong direction, so `version_sort | tail -n 1`
 #    picked the OLDEST rules tag whenever `sort -V` was unavailable (busybox).
@@ -2692,6 +2924,68 @@ if ('sha256' in core || 'binary_sha256' in core)
   throw new Error('core.sha256/binary_sha256 moved under core.targets in format 2');
 NODE
 fi
+# [core upload trust root] All five published targets have an archive pin;
+# binary_sha256 is optional (currently x86_64 only). The upload path must
+# therefore accept an exact pinned archive on every published target while
+# failing closed for raw binaries without a binary pin and for unpinned
+# architectures. README must not promise unreachable MIPS/armv5 uploads.
+if grep -q '上传适配内核\|upload a suitable core' README.md README.en.md; then
+	echo "README must not promise core uploads on architectures without a pin" >&2
+	exit 1
+fi
+PIN_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-upload-pin.XXXXXX")" || exit 1
+PIN_TEST_RC=0
+FAKE_BIN_PATH="$PIN_TEST_DIR/bin" FAKE_ARCH_PATH="$PIN_TEST_DIR/archive" \
+PIN_TEST_DIR="$PIN_TEST_DIR" sh -eu -c '
+RUNTIME_PINS_FILE=root/usr/share/oxidns/runtime-pins.json
+export RUNTIME_PINS_FILE
+set +u
+. root/usr/libexec/rpcd/oxidns-lib/00-common.sh
+. root/usr/libexec/rpcd/oxidns-lib/20-core.sh
+set -u
+syslog_service_event() { :; }
+runtime_pin_get() {
+	node -e "
+		const fs=require(\"fs\");
+		const p=JSON.parse(fs.readFileSync(process.env.RUNTIME_PINS_FILE,\"utf8\"));
+		let v=p;
+		for (const k of process.argv[1].replace(/^@\\./,\"\").split(\".\")) v = v && v[k];
+		if (v===undefined || v===null || typeof v===\"object\") process.exit(1);
+		process.stdout.write(String(v));
+	" "$1"
+}
+sha256_file() {
+	if [ "$1" = "$FAKE_BIN_PATH" ]; then printf "%s\n" "$FAKE_BIN_SHA"
+	else printf "%s\n" "$FAKE_ARCH_SHA"; fi
+}
+valid_upload_path() { [ -f "$1" ]; }
+detect_rust_target() { printf "%s\n" "$FAKE_TARGET"; }
+: > "$FAKE_BIN_PATH"; : > "$FAKE_ARCH_PATH"
+expect() {
+	label="$1"; want="$2"; shift 2
+	if validate_uploaded_core_pin "$@"; then got=0; else got=1; fi
+	if [ "$got" != "$want" ]; then
+		echo "upload pin regression failed: $label (want=$want got=$got)" >&2
+		exit 1
+	fi
+}
+X86_BIN="$(node -e "console.log(require(\"./$RUNTIME_PINS_FILE\").core.targets.x86_64.binary_sha256)")"
+ARM_ARCH="$(node -e "console.log(require(\"./$RUNTIME_PINS_FILE\").core.targets.aarch64.sha256)")"
+OTHER="$(node -e "console.log(String.fromCharCode(97).repeat(64))")"
+FAKE_TARGET=x86_64-unknown-linux-musl FAKE_BIN_SHA="$X86_BIN" FAKE_ARCH_SHA="$OTHER" \
+	expect "x86_64 binary pin" 0 "$FAKE_BIN_PATH" "$FAKE_ARCH_PATH" archive
+FAKE_TARGET=aarch64-unknown-linux-musl FAKE_BIN_SHA="$OTHER" FAKE_ARCH_SHA="$ARM_ARCH" \
+	expect "aarch64 pinned archive" 0 "$FAKE_BIN_PATH" "$FAKE_ARCH_PATH" archive
+FAKE_TARGET=aarch64-unknown-linux-musl FAKE_BIN_SHA="$OTHER" FAKE_ARCH_SHA="$ARM_ARCH" \
+	expect "aarch64 raw binary without binary pin" 1 "$FAKE_BIN_PATH" "" binary
+FAKE_TARGET=aarch64-unknown-linux-musl FAKE_BIN_SHA="$OTHER" FAKE_ARCH_SHA="$OTHER" \
+	expect "aarch64 mismatched archive" 1 "$FAKE_BIN_PATH" "$FAKE_ARCH_PATH" archive
+FAKE_TARGET=mips-unknown-linux-musl FAKE_BIN_SHA="$OTHER" FAKE_ARCH_SHA="$ARM_ARCH" \
+	expect "unpinned architecture" 1 "$FAKE_BIN_PATH" "$FAKE_ARCH_PATH" archive
+echo "core upload pin matrix: ok"
+' || PIN_TEST_RC=1
+rm -rf "$PIN_TEST_DIR"
+[ "$PIN_TEST_RC" -eq 0 ] || exit 1
 # [geo follows releases/latest] Geo data is a data channel, not an executable.
 # The shipped config uses GitHub's /releases/latest/download/ pointers: GitHub
 # redirects them to the newest published release at fetch time. There is no

@@ -372,6 +372,42 @@ prewarm_save_apply() {
 	return 0
 }
 
+# Keep the single tagged daily-rebuild line in sync with prewarm_save. init.d
+# manages the same marker on start/stop; busybox crond re-reads the crontab on
+# mtime change, so no cron restart is needed. Paths are overridable for tests.
+PREWARM_REBUILD_CRON_MARKER='# luci-app-oxidns warm-rebuild'
+sync_prewarm_rebuild_cron() {
+	local cron_dir="${OXIDNS_REBUILD_CRON_DIR:-/etc/crontabs}"
+	local cron_file="${OXIDNS_REBUILD_CRON_FILE:-$cron_dir/root}"
+	local keeper_bin="${OXIDNS_WARM_KEEPER_BIN:-/usr/libexec/oxidns-warm-keeper}"
+	local rebuild_cron=""
+	[ -d "$cron_dir" ] || return 0
+	mkdir -p "$cron_dir" 2>/dev/null || return 0
+	if command -v uci >/dev/null 2>&1; then
+		rebuild_cron="$(uci -q get oxidns.prewarm.rebuild_cron 2>/dev/null || true)"
+	fi
+	case "$rebuild_cron" in
+		0|1) ;;
+		*) rebuild_cron="$WARM_KEEPER_VALUE" ;;
+	esac
+	tmp="$(mktemp "${TMPDIR:-/tmp}/oxidns-cron.XXXXXX" 2>/dev/null)" || return 1
+	grep -v "$PREWARM_REBUILD_CRON_MARKER" "$cron_file" > "$tmp" 2>/dev/null || true
+	if [ "$ENABLED_VALUE" = "1" ] && [ "$WARM_KEEPER_VALUE" = "1" ] && \
+		[ "$rebuild_cron" = "1" ] && [ -x "$keeper_bin" ]; then
+		printf '0 4 * * * %s --rebuild %s\n' \
+			"$keeper_bin" "$PREWARM_REBUILD_CRON_MARKER" >> "$tmp" 2>/dev/null || {
+			rm -f "$tmp"
+			return 1
+		}
+	fi
+	if [ -s "$tmp" ] || [ ! -s "$cron_file" ]; then
+		mv -f "$tmp" "$cron_file" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	else
+		rm -f "$tmp"
+	fi
+	return 0
+}
+
 emit_prewarm_save() {
 	INPUT="$(cat)"
 	if ! command -v uci >/dev/null 2>&1; then
@@ -555,6 +591,8 @@ emit_prewarm_save() {
 		return 1
 	fi
 	[ -n "$PREWARM_BACKUP" ] && rm -f "$PREWARM_BACKUP" 2>/dev/null || true
+	PREWARM_CRON_SYNCED=1
+	sync_prewarm_rebuild_cron || PREWARM_CRON_SYNCED=0
 
 	# Reply with the effective target: a cleared field resolves to the listener
 	# derived from config.yaml, so the UI can show exactly what will be used.
@@ -575,7 +613,8 @@ emit_prewarm_save() {
 	json_string "$PORT_VALUE"
 	printf ',"interval":'
 	json_string "$INTERVAL_VALUE"
-	printf ',"pruned":%s,"pruned_domains":[%s]}\n' "$SAVE_PRUNED" "$SAVE_PRUNED_JSON"
+	printf ',"pruned":%s,"pruned_domains":[%s],"cron_synced":%s}\n' \
+		"$SAVE_PRUNED" "$SAVE_PRUNED_JSON" "$PREWARM_CRON_SYNCED"
 }
 
 # Verdict from one recorder record detail's steps[].tag list. Mirrors every

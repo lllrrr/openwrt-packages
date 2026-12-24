@@ -325,6 +325,103 @@ check("honk resolves leaf node recursively from group selection when chain is em
 check("honk marks D1rect -> direct node as is_direct=true",
 	ok_hc and type(h_norm) == "table" and h_norm[3] and h_norm[3].is_direct == true)
 
+-- 5c. proxy url_encode, fetch_group_now & select_node (Clash API + Honk native API)
+do
+	check("proxy url_encode preserves unreserved chars",
+		proxym.url_encode("Proxy-1_a.b~") == "Proxy-1_a.b~")
+	check("proxy url_encode encodes spaces, slashes, and UTF-8 bytes",
+		proxym.url_encode("My Group/HK") == "My%20Group%2FHK"
+		and proxym.url_encode("节点 01") == "%E8%8A%82%E7%82%B9%2001")
+
+	local s_nil = proxym.select_node({ engine = "openclash", clash_api = "http://127.0.0.1:9090" }, "", "HK-01")
+	local s_badn = proxym.select_node({ engine = "openclash", clash_api = "http://127.0.0.1:9090" }, "Proxy", "bad\nnode")
+	local s_none = proxym.select_node({ engine = "none" }, "Proxy", "HK-01")
+	check("proxy select_node rejects empty group, control chars, and engine=none",
+		s_nil == false and s_badn == false and s_none == false)
+
+	-- Clash API PUT /proxies/<encoded_group> with {"name": node_name}
+	local cap_cmd, cap_body = "", ""
+	local mock_code, mock_resp = "204", ""
+	proxym.setup({
+		read_all = function(p)
+			if p:find("zora-proxy-code.", 1, true) then return mock_code end
+			if p:find("zora-proxy-resp.", 1, true) then return mock_resp end
+			return ""
+		end
+	})
+	os.execute = function(cmd)
+		cap_cmd = tostring(cmd or "")
+		local bf = cap_cmd:match("%-%-data%-binary%s+@'([^']+)'")
+		if bf then
+			local fh = io.open(bf, "r")
+			if fh then cap_body = fh:read("*a") or ""; fh:close() end
+		end
+		return 0
+	end
+	local ok_cl, cl_ok, cl_msg = pcall(proxym.select_node,
+		{ engine = "openclash", clash_api = "http://127.0.0.1:9090", secret = "tok123" },
+		"My Group/1", "HK-01")
+	local cap_cmd1, cap_body1 = cap_cmd, cap_body
+	mock_code, mock_resp = "400", '{"message":"Selector update error"}'
+	local ok_cl2, cl_fail, cl_err = pcall(proxym.select_node,
+		{ engine = "singbox", clash_api = "http://127.0.0.1:9090", secret = "" },
+		"Proxy", "MissingNode")
+	os.execute = orig_exec
+	proxym.setup({})
+	local parsed_cl_body = jsonc.parse(cap_body1)
+	check("proxy select_node sends Clash API PUT with encoded group & JSON body",
+		ok_cl and cl_ok == true and cl_msg == "ok"
+		and cap_cmd1:find("-X PUT", 1, true) ~= nil
+		and cap_cmd1:find("/proxies/My%20Group%2F1", 1, true) ~= nil
+		and cap_cmd1:find("Authorization: Bearer tok123", 1, true) ~= nil
+		and type(parsed_cl_body) == "table" and parsed_cl_body.name == "HK-01")
+	check("proxy select_node surfaces Clash API 400 error message",
+		ok_cl2 and cl_fail == false and cl_err == "Selector update error")
+
+	-- Honk native API PUT /api/v1/groups/<group_id>/selection with {"member_id": ..., "network": "both"}
+	local h_cmd, h_body = "", ""
+	local h_idx = 0
+	local h_fetches = { honk_nodes_sample, honk_groups_sample }
+	proxym.setup({
+		read_all = function(p)
+			if p:find("zora-proxy-code.", 1, true) then return "200" end
+			if p:find("zora-proxy-resp.", 1, true) then return "{}" end
+			h_idx = h_idx + 1
+			return h_fetches[h_idx] or ""
+		end
+	})
+	os.execute = function(cmd)
+		local s = tostring(cmd or "")
+		if s:find("-X PUT", 1, true) then
+			h_cmd = s
+			local bf = s:match("%-%-data%-binary%s+@'([^']+)'")
+			if bf then
+				local fh = io.open(bf, "r")
+				if fh then h_body = fh:read("*a") or ""; fh:close() end
+			end
+		end
+		return 0
+	end
+	local ok_hk, hk_ok, hk_msg = pcall(proxym.select_node,
+		{ engine = "honk", api = "http://127.0.0.1:9527", clash_api = "", secret = "hsec" },
+		"Polaris", "🇸🇬 新加坡01")
+	-- Also test fetch_group_now resolving nested group Google -> Polaris -> acck_tyo
+	h_idx = 0
+	local ok_gn, gnow = pcall(proxym.fetch_group_now,
+		{ engine = "honk", api = "http://127.0.0.1:9527", clash_api = "", secret = "hsec" })
+	os.execute = orig_exec
+	proxym.setup({})
+	local parsed_hk_body = jsonc.parse(h_body)
+	check("proxy select_node sends Honk native PUT /api/v1/groups/{id}/selection",
+		ok_hk and hk_ok == true and hk_msg == "ok"
+		and h_cmd:find("/api/v1/groups/g-polaris/selection", 1, true) ~= nil
+		and type(parsed_hk_body) == "table" and parsed_hk_body.member_id == "n-sg"
+		and parsed_hk_body.network == "both")
+	check("proxy fetch_group_now resolves Honk group_now recursively",
+		ok_gn and type(gnow) == "table" and gnow["Polaris"] == "acck_tyo"
+		and gnow["Google"] == "acck_tyo" and gnow["auto"] == "🇸🇬 新加坡01")
+end
+
 -- ---------- 6. zora.modules ----------
 local mod_appstats_f = tmpdir .. "/mod_appstats.json"
 jsonm.save(mod_appstats_f, {
@@ -362,6 +459,12 @@ modm.setup({
 		detect = function() return mock_engine end,
 		fetch_connections = function() return {} end,
 		probe_proxy_latency = function() return nil end,
+		fetch_group_now = function() return { Proxy = "HK-01" } end,
+		select_node = function(info, g, n)
+			if g == "FailGrp" then return false, "rejected" end
+			return true, "ok"
+		end,
+		invalidate_meta = function() end,
 	},
 })
 
@@ -392,6 +495,24 @@ for _, n in ipairs((pl1 and pl1.nodes) or {}) do
 end
 check("modules proxyledger computes effective_bytes == bytes * 2",
 	hk_node ~= nil and hk_node.bytes == 5000 and hk_node.effective_bytes == hk_node.bytes * 2 and hk_node.limit_gb == 100)
+
+do
+	local ps_bad1 = modm.proxyselect("", "HK-01")
+	local ps_bad2 = modm.proxyselect("Proxy", "bad\rnode")
+	local ps_fail = modm.proxyselect("FailGrp", "HK-01")
+	local ps_ok = modm.proxyselect("Proxy", "HK-01")
+	check("modules proxyselect validates inputs & propagates engine result",
+		ps_bad1 and ps_bad1.success == false
+		and ps_bad2 and ps_bad2.success == false
+		and ps_fail and ps_fail.success == false and ps_fail.error == "rejected"
+		and ps_ok and ps_ok.success == true and ps_ok.group == "Proxy" and ps_ok.node == "HK-01" and ps_ok.engine == "openclash")
+	local saved_eng = mock_engine
+	mock_engine = { engine = "none", label = "未启用" }
+	local ps_none = modm.proxyselect("Proxy", "HK-01")
+	mock_engine = saved_eng
+	check("modules proxyselect fails cleanly when engine=none",
+		ps_none and ps_none.success == false)
+end
 
 -- 6b. Bug 1: pseudo-node detection & GB byte-unit false-positive rejection
 check("is_info_pseudo_node flags Traffic: 64.75 GB / 200 GB", modm.is_info_pseudo_node("Traffic: 64.75 GB / 200 GB") == true)
