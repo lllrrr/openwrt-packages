@@ -1,0 +1,17 @@
+{
+	"luci-app-crossdesk-server": {
+		"description": "Grant UCI and RPCD access for luci-app-crossdesk-server",
+		"read": {
+			"ubus": {
+				"luci.crossdesk": [ "status", "diagnose", "get_root_ca" ]
+			},
+			"uci": [ "crossdesk" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.crossdesk": [ "sync_ip", "reload_certs", "restart" ]
+			},
+			"uci": [ "crossdesk" ]
+		}
+	}
+}

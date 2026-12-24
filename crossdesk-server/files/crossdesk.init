@@ -1,0 +1,750 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+STOP=15
+USE_PROCD=1
+
+EXTRA_COMMANDS="reload_coturn reload_certs"
+EXTRA_HELP="	reload_coturn	Refresh external IP and reload coturn only (when public_host is set)
+	reload_certs	Validate updated TLS certificates and reload coturn via SIGUSR2"
+
+PROG="/usr/bin/crossdesk_server"
+IP_SYNC_SCRIPT="/usr/share/crossdesk/crossdesk-ip-sync.sh"
+CERT_SCRIPT="/usr/share/crossdesk/generate-certs.sh"
+RUN_DIR="/var/run/crossdesk"
+STATE_IP_FILE="${RUN_DIR}/external_ip"
+COTURN_CERT_DIR="${RUN_DIR}/coturn-certs"
+COTURN_CONF="${RUN_DIR}/turnserver.conf"
+CRON_FILE="/etc/crontabs/root"
+CRON_TAG="# openwrt-crossdesk-server"
+
+TURNSERVER_HELP_CACHE=""
+RESOLVED_CERT=""
+RESOLVED_KEY=""
+RUN_USER="root"
+RUN_GROUP="root"
+
+log_info() {
+	logger -t crossdesk -p daemon.info "$*"
+}
+
+log_warn() {
+	logger -t crossdesk -p daemon.warn "$*"
+}
+
+log_err() {
+	logger -t crossdesk -p daemon.err "$*"
+}
+
+generate_secret_if_empty() {
+	section="$1"
+	option="$2"
+	val=""
+	config_get val "$section" "$option" ""
+	if [ -n "$val" ]; then
+		printf '%s' "$val"
+		return 0
+	fi
+	if ! command -v openssl >/dev/null 2>&1; then
+		log_err "openssl CLI missing; cannot auto-generate ${section}.${option}"
+		return 1
+	fi
+	val="$(openssl rand -hex 32)"
+	uci set "crossdesk.${section}.${option}=${val}"
+	uci commit crossdesk
+	log_info "Generated and saved crossdesk.${section}.${option}"
+	printf '%s' "$val"
+}
+
+load_turnserver_help() {
+	if [ -z "$TURNSERVER_HELP_CACHE" ] && command -v turnserver >/dev/null 2>&1; then
+		TURNSERVER_HELP_CACHE="$(turnserver --syslog --help 2>&1 || true)"
+	fi
+}
+
+turnserver_supports() {
+	flag="$1"
+	load_turnserver_help
+	printf '%s\n' "$TURNSERVER_HELP_CACHE" | grep -q -E "(^|[[:space:],])${flag}([[:space:]=,\[]|$)"
+}
+
+resolve_lan_ip() {
+	ip=""
+	if [ -r /lib/functions/network.sh ]; then
+		. /lib/functions/network.sh
+		network_flush_cache
+		network_get_ipaddr ip lan || ip=""
+	fi
+	if [ -z "${ip:-}" ]; then
+		ip="$(uci -q get network.lan.ipaddr 2>/dev/null | cut -d/ -f1 || true)"
+	fi
+	printf '%s' "${ip:-}"
+}
+
+resolve_run_identity() {
+	req_user="$1"
+	req_group="$2"
+	RUN_USER="root"
+	RUN_GROUP="root"
+
+	if [ -n "$req_user" ] && id "$req_user" >/dev/null 2>&1; then
+		RUN_USER="$req_user"
+	elif id nobody >/dev/null 2>&1; then
+		RUN_USER="nobody"
+	fi
+
+	if [ -n "$req_group" ] && grep -q "^${req_group}:" /etc/group 2>/dev/null; then
+		RUN_GROUP="$req_group"
+	elif [ "$RUN_USER" != "root" ]; then
+		if grep -q "^nogroup:" /etc/group 2>/dev/null; then
+			RUN_GROUP="nogroup"
+		else
+			RUN_GROUP="$(id -gn "$RUN_USER" 2>/dev/null || printf 'root')"
+		fi
+	fi
+}
+
+verify_cert_pair() {
+	cert_file="$1"
+	key_file="$2"
+	[ -f "$cert_file" ] && [ -s "$cert_file" ] && [ -f "$key_file" ] && [ -s "$key_file" ] || return 1
+	if command -v openssl >/dev/null 2>&1; then
+		cert_pub="$(openssl x509 -in "$cert_file" -noout -pubkey 2>/dev/null)" || return 1
+		key_pub="$(openssl pkey -in "$key_file" -pubout 2>/dev/null)" || return 1
+		[ -n "$cert_pub" ] && [ "$cert_pub" = "$key_pub" ] || return 1
+	fi
+	return 0
+}
+
+prepare_certs() {
+	cert_mode="$1"
+	data_dir="$2"
+	tls_cert="$3"
+	tls_key="$4"
+	primary_host="$5"
+	san_ips="$6"
+	san_domains="$7"
+
+	certs_dir="${data_dir}/certs"
+	mkdir -p "$certs_dir"
+
+	if [ "$cert_mode" = "custom" ]; then
+		if ! verify_cert_pair "$tls_cert" "$tls_key"; then
+			log_err "cert_mode=custom requires matching readable tls_cert (${tls_cert}) and tls_key (${tls_key})"
+			return 1
+		fi
+		RESOLVED_CERT="$tls_cert"
+		RESOLVED_KEY="$tls_key"
+		return 0
+	fi
+
+	RESOLVED_CERT="${certs_dir}/api.crossdesk.cn_bundle.crt"
+	RESOLVED_KEY="${certs_dir}/api.crossdesk.cn.key"
+
+	need_gen=0
+	if [ ! -s "$RESOLVED_CERT" ] || [ ! -s "$RESOLVED_KEY" ]; then
+		need_gen=1
+	elif command -v openssl >/dev/null 2>&1; then
+		# Regenerate automatically if expired or expiring within 30 days
+		if ! openssl x509 -in "$RESOLVED_CERT" -checkend 2592000 -noout >/dev/null 2>&1; then
+			log_warn "Self-signed certificate is expired or expiring soon; regenerating"
+			need_gen=1
+		elif ! verify_cert_pair "$RESOLVED_CERT" "$RESOLVED_KEY"; then
+			log_warn "Self-signed certificate and key do not match; regenerating"
+			need_gen=1
+		fi
+	fi
+
+	if [ "$need_gen" -eq 1 ]; then
+		if [ -z "$primary_host" ]; then
+			log_err "Cannot auto-generate self-signed certificates: set public_host or external_ip or cert_san_ips"
+			return 1
+		fi
+		log_info "Generating self-signed certificates in ${certs_dir} for ${primary_host}"
+		"$CERT_SCRIPT" "$primary_host" "$certs_dir" "$san_ips" "$san_domains" || return 1
+	fi
+	return 0
+}
+
+prepare_coturn_certs() {
+	src_cert="$1"
+	src_key="$2"
+	run_group="$3"
+
+	verify_cert_pair "$src_cert" "$src_key" || {
+		log_err "Certificate/key pair validation failed for coturn"
+		return 1
+	}
+
+	mkdir -p "$COTURN_CERT_DIR"
+	chown "root:${run_group}" "$COTURN_CERT_DIR" 2>/dev/null || true
+	chmod 0750 "$COTURN_CERT_DIR"
+
+	tmp_cert="${COTURN_CERT_DIR}/.bundle.crt.tmp"
+	tmp_key="${COTURN_CERT_DIR}/.server.key.tmp"
+	cp "$src_cert" "$tmp_cert"
+	cp "$src_key" "$tmp_key"
+	chown "root:${run_group}" "$tmp_cert" "$tmp_key" 2>/dev/null || true
+	chmod 0644 "$tmp_cert"
+	chmod 0640 "$tmp_key"
+	mv -f "$tmp_cert" "${COTURN_CERT_DIR}/bundle.crt"
+	mv -f "$tmp_key" "${COTURN_CERT_DIR}/server.key"
+}
+
+write_coturn_conf() {
+	tmp_conf="${COTURN_CONF}.tmp"
+	umask 027
+	{
+		printf 'listening-port=%s\n' "$coturn_port"
+		printf 'listening-ip=%s\n' "$listening_ip"
+		printf 'relay-ip=%s\n' "$relay_ip"
+		if [ -n "$external_ip" ]; then
+			if [ "$external_ip" = "$relay_ip" ]; then
+				printf 'external-ip=%s\n' "$external_ip"
+			else
+				printf 'external-ip=%s/%s\n' "$external_ip" "$relay_ip"
+			fi
+		fi
+		printf 'min-port=%s\n' "$min_port"
+		printf 'max-port=%s\n' "$max_port"
+		printf 'fingerprint\n'
+		printf 'use-auth-secret\n'
+		printf 'static-auth-secret=%s\n' "$auth_secret"
+		printf 'realm=%s\n' "$realm"
+		printf 'cert=%s/bundle.crt\n' "$COTURN_CERT_DIR"
+		printf 'pkey=%s/server.key\n' "$COTURN_CERT_DIR"
+		printf 'log-file=%s/coturn/turn.log\n' "$log_dir"
+
+		if [ "$dtls" -eq 0 ] && turnserver_supports "--no-dtls"; then
+			printf 'no-dtls\n'
+		fi
+		if [ -n "$stateless_nonce_secret" ]; then
+			printf 'stateless-nonce-secret=%s\n' "$stateless_nonce_secret"
+		fi
+		if turnserver_supports "--no-stdout-log"; then
+			printf 'no-stdout-log\n'
+		fi
+		if turnserver_supports "--log-min-level"; then
+			printf 'log-min-level=%s\n' "$log_level"
+		fi
+		if turnserver_supports "--new-log-timestamp"; then
+			printf 'new-log-timestamp\n'
+		fi
+		if turnserver_supports "--no-multicast-peers"; then
+			printf 'no-multicast-peers\n'
+		fi
+		if turnserver_supports "--no-cli"; then
+			printf 'no-cli\n'
+		fi
+
+		if [ "$deny_private_peers" -eq 1 ]; then
+			cat <<'EOF'
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.0.2.0-192.0.2.255
+denied-peer-ip=192.88.99.0-192.88.99.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=198.51.100.0-198.51.100.255
+denied-peer-ip=203.0.113.0-203.0.113.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+EOF
+		fi
+
+		if [ "${user_quota:-0}" -gt 0 ] 2>/dev/null; then
+			printf 'user-quota=%s\n' "$user_quota"
+		fi
+		if [ "${total_quota:-0}" -gt 0 ] 2>/dev/null; then
+			printf 'total-quota=%s\n' "$total_quota"
+		fi
+	} > "$tmp_conf"
+	chown "root:${RUN_GROUP}" "$tmp_conf" 2>/dev/null || true
+	chmod 0640 "$tmp_conf"
+	mv -f "$tmp_conf" "$COTURN_CONF"
+}
+
+append_signal_firewall() {
+	fw_zone="$1"
+	server_port="$2"
+
+	procd_open_data
+	json_add_array firewall
+
+	json_add_object ""
+	json_add_string type rule
+	json_add_string name "CrossDesk-Signal"
+	json_add_string src "$fw_zone"
+	json_add_string proto tcp
+	json_add_string dest_port "$server_port"
+	json_add_string target ACCEPT
+	json_close_object
+
+	json_close_array
+	procd_close_data
+}
+
+append_coturn_firewall() {
+	fw_zone="$1"
+	coturn_port="$2"
+	min_port="$3"
+	max_port="$4"
+
+	procd_open_data
+	json_add_array firewall
+
+	json_add_object ""
+	json_add_string type rule
+	json_add_string name "CrossDesk-TURN-TCP"
+	json_add_string src "$fw_zone"
+	json_add_string proto tcp
+	json_add_string dest_port "$coturn_port"
+	json_add_string target ACCEPT
+	json_close_object
+
+	json_add_object ""
+	json_add_string type rule
+	json_add_string name "CrossDesk-TURN-UDP"
+	json_add_string src "$fw_zone"
+	json_add_string proto udp
+	json_add_string dest_port "$coturn_port"
+	json_add_string target ACCEPT
+	json_close_object
+
+	json_add_object ""
+	json_add_string type rule
+	json_add_string name "CrossDesk-TURN-Relay"
+	json_add_string src "$fw_zone"
+	json_add_string proto udp
+	json_add_string dest_port "${min_port}-${max_port}"
+	json_add_string target ACCEPT
+	json_close_object
+
+	json_close_array
+	procd_close_data
+}
+
+sync_cron_jobs() {
+	want_enable="${1:-0}"
+	ip_interval="${2:-5}"
+	cert_reload="${3:-1}"
+	cron_dir="$(dirname "$CRON_FILE")"
+	tmp_cron="${CRON_FILE}.tmp.$$"
+
+	mkdir -p "$cron_dir" 2>/dev/null || return 0
+
+	old_umask="$(umask)"
+	umask 077
+	if [ -f "$CRON_FILE" ]; then
+		if ! awk -v tag="$CRON_TAG" -v sync_cmd="$IP_SYNC_SCRIPT" '
+			index($0, tag) > 0 && $0 !~ /^[[:space:]]*#/ { next }
+			$0 ~ "^\\*/[0-9]+[[:space:]]+\\*[[:space:]]+\\*[[:space:]]+\\*[[:space:]]+\\*[[:space:]]+" && index($0, sync_cmd " --sync") > 0 { next }
+			$0 ~ "^20[[:space:]]+3[[:space:]]+\\*[[:space:]]+\\*[[:space:]]+\\*[[:space:]]+/etc/init\\.d/crossdesk[[:space:]]+reload_certs([[:space:]]|$)" { next }
+			{ print }
+		' "$CRON_FILE" > "$tmp_cron"; then
+			rm -f "$tmp_cron"
+			umask "$old_umask"
+			log_err "Failed to read ${CRON_FILE}; skipping cron update"
+			return 1
+		fi
+	else
+		: > "$tmp_cron"
+	fi
+
+	if [ "$want_enable" -eq 1 ]; then
+		case "$ip_interval" in
+			''|*[!0-9]*) ip_interval=5 ;;
+			*)
+				ip_interval="$(printf '%s' "$ip_interval" | sed 's/^0*\([0-9]\)/\1/')"
+				[ -n "$ip_interval" ] || ip_interval=0
+				;;
+		esac
+		if [ "$ip_interval" -gt 0 ]; then
+			# Normalize to clean divisors of 60m or 24h so cron execution matches the configured period.
+			case "$ip_interval" in
+				1|2|3|4|5|6|10|12|15|20|30)
+					printf '*/%s * * * * %s --sync >/dev/null 2>&1 %s\n' \
+						"$ip_interval" "$IP_SYNC_SCRIPT" "$CRON_TAG" >> "$tmp_cron"
+					;;
+				60)
+					printf '0 * * * * %s --sync >/dev/null 2>&1 %s\n' \
+						"$IP_SYNC_SCRIPT" "$CRON_TAG" >> "$tmp_cron"
+					;;
+				120|180|240|360|480|720)
+					hours=$((ip_interval / 60))
+					printf '0 */%s * * * %s --sync >/dev/null 2>&1 %s\n' \
+						"$hours" "$IP_SYNC_SCRIPT" "$CRON_TAG" >> "$tmp_cron"
+					;;
+				1440)
+					printf '0 0 * * * %s --sync >/dev/null 2>&1 %s\n' \
+						"$IP_SYNC_SCRIPT" "$CRON_TAG" >> "$tmp_cron"
+					;;
+				*)
+					if [ "$ip_interval" -lt 60 ]; then
+						printf '*/5 * * * * %s --sync >/dev/null 2>&1 %s\n' \
+							"$IP_SYNC_SCRIPT" "$CRON_TAG" >> "$tmp_cron"
+					else
+						printf '0 * * * * %s --sync >/dev/null 2>&1 %s\n' \
+							"$IP_SYNC_SCRIPT" "$CRON_TAG" >> "$tmp_cron"
+					fi
+					;;
+			esac
+		fi
+		if [ "${cert_reload:-0}" -eq 1 ]; then
+			printf '20 3 * * * /etc/init.d/crossdesk reload_certs >/dev/null 2>&1 %s\n' \
+				"$CRON_TAG" >> "$tmp_cron"
+		fi
+	fi
+
+	if [ ! -f "$CRON_FILE" ] || ! cmp -s "$tmp_cron" "$CRON_FILE"; then
+		chmod 0600 "$tmp_cron" 2>/dev/null || true
+		mv -f "$tmp_cron" "$CRON_FILE"
+		if [ -x /etc/init.d/cron ]; then
+			/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+		fi
+		log_info "Updated CrossDesk managed cron entries in ${CRON_FILE}"
+	else
+		rm -f "$tmp_cron"
+	fi
+	umask "$old_umask"
+}
+
+start_service() {
+	config_load crossdesk
+
+	local enabled data_dir log_dir server_port admin_web_dir
+	local admin_username admin_password public_host cert_mode
+	local tls_cert tls_key cert_san_ips cert_san_domains
+	local nofile max_connections max_handshakes
+	local handshake_source_concurrency handshake_source_per_minute
+	local auth_workers auth_queue_capacity auth_source_capacity
+	local auth_source_per_minute auth_timeout_seconds announcement_interval_ms
+	local log_retention_days offline_retention_days retention_interval_seconds
+	local ice_servers firewall_enable firewall_zone
+	local cron_ip_sync_interval cron_cert_reload
+
+	config_get_bool enabled main enabled 0
+	if [ "$enabled" -ne 1 ]; then
+		sync_cron_jobs 0
+		return 0
+	fi
+
+	config_get cron_ip_sync_interval main cron_ip_sync_interval "5"
+	config_get_bool cron_cert_reload main cron_cert_reload 1
+	if [ -z "${CROSSDESK_SKIP_CRON_SYNC:-}" ]; then
+		sync_cron_jobs 1 "$cron_ip_sync_interval" "$cron_cert_reload"
+	fi
+
+	config_get data_dir main data_dir "/opt/crossdesk"
+	config_get log_dir main log_dir "${data_dir}/log"
+	config_get server_port main server_port "9099"
+	config_get admin_web_dir main admin_web_dir "/usr/share/crossdesk/admin"
+	config_get admin_username main admin_username ""
+	config_get admin_password main admin_password ""
+	config_get public_host main public_host ""
+	config_get cert_mode main cert_mode "selfsigned"
+	config_get tls_cert main tls_cert ""
+	config_get tls_key main tls_key ""
+	config_get cert_san_ips main cert_san_ips ""
+	config_get cert_san_domains main cert_san_domains ""
+
+	config_get nofile main nofile "8192"
+	config_get max_connections main max_connections "512"
+	config_get max_handshakes main max_handshakes "32"
+	config_get handshake_source_concurrency main handshake_source_concurrency "8"
+	config_get handshake_source_per_minute main handshake_source_per_minute "60"
+	config_get auth_workers main auth_workers "2"
+	config_get auth_queue_capacity main auth_queue_capacity "512"
+	config_get auth_source_capacity main auth_source_capacity "64"
+	config_get auth_source_per_minute main auth_source_per_minute "60"
+	config_get auth_timeout_seconds main auth_timeout_seconds "300"
+	config_get announcement_interval_ms main announcement_interval_ms "250"
+	config_get log_retention_days main log_retention_days "14"
+	config_get offline_retention_days main offline_retention_days "90"
+	config_get retention_interval_seconds main retention_interval_seconds "3600"
+	config_get ice_servers main ice_servers ""
+	config_get_bool firewall_enable main firewall_enable 1
+	config_get firewall_zone main firewall_zone "wan"
+
+	local coturn_enabled coturn_port min_port max_port listening_ip relay_ip
+	local realm auth_secret stateless_nonce_secret credential_ttl_seconds
+	local dtls deny_private_peers user_quota total_quota
+	local log_level proc_user proc_group coturn_nofile
+
+	config_get_bool coturn_enabled coturn enabled 1
+	config_get coturn_port coturn port "3478"
+	config_get min_port coturn min_port "50000"
+	config_get max_port coturn max_port "60000"
+	config_get listening_ip coturn listening_ip ""
+	config_get relay_ip coturn relay_ip ""
+	config_get realm coturn realm "crossdesk"
+	config_get credential_ttl_seconds coturn credential_ttl_seconds "3600"
+	config_get_bool dtls coturn dtls 1
+	config_get_bool deny_private_peers coturn deny_private_peers 1
+	config_get user_quota coturn user_quota "32"
+	config_get total_quota coturn total_quota "256"
+	config_get log_level coturn log_level "warning"
+	config_get proc_user coturn proc_user "turnserver"
+	config_get proc_group coturn proc_group "turnserver"
+	config_get coturn_nofile coturn nofile "32768"
+
+	mkdir -p "$RUN_DIR" "$data_dir" "${data_dir}/db" "${data_dir}/certs" "$log_dir"
+	chmod 0755 "$RUN_DIR"
+
+	local external_ip="${CROSSDESK_SYNCED_EXTERNAL_IP:-}"
+	if [ -z "$external_ip" ]; then
+		external_ip="$("$IP_SYNC_SCRIPT" --print 2>/dev/null || true)"
+	fi
+	if [ -n "$external_ip" ]; then
+		printf '%s\n' "$external_ip" > "${STATE_IP_FILE}.tmp"
+		mv -f "${STATE_IP_FILE}.tmp" "$STATE_IP_FILE"
+	fi
+
+	if [ -z "$listening_ip" ]; then
+		listening_ip="$(resolve_lan_ip)"
+	fi
+	if [ -z "$relay_ip" ]; then
+		relay_ip="$listening_ip"
+	fi
+
+	local coturn_ready=0
+	if [ "$coturn_enabled" -eq 1 ]; then
+		if ! command -v turnserver >/dev/null 2>&1; then
+			log_err "turnserver binary not found; install 'coturn' or disable crossdesk.coturn.enabled"
+		elif [ -z "$listening_ip" ]; then
+			log_err "Could not determine coturn listening_ip; set crossdesk.coturn.listening_ip"
+		else
+			coturn_ready=1
+		fi
+	fi
+
+	auth_secret=""
+	stateless_nonce_secret=""
+	if [ "$coturn_ready" -eq 1 ] || [ -n "$ice_servers" ]; then
+		auth_secret="$(generate_secret_if_empty coturn auth_secret)" || return 1
+	fi
+
+	local primary_host san_ips_combined
+	primary_host="$public_host"
+	[ -n "$primary_host" ] || primary_host="$external_ip"
+	[ -n "$primary_host" ] || primary_host="$listening_ip"
+	san_ips_combined="$cert_san_ips"
+	if [ -n "$listening_ip" ]; then
+		if [ -z "$san_ips_combined" ]; then
+			san_ips_combined="$listening_ip"
+		else
+			san_ips_combined="${san_ips_combined},${listening_ip}"
+		fi
+	fi
+
+	prepare_certs "$cert_mode" "$data_dir" "$tls_cert" "$tls_key" \
+		"$primary_host" "$san_ips_combined" "$cert_san_domains" || return 1
+
+	# Instance 1: CrossDesk Signaling Server
+	procd_open_instance server
+	procd_set_param command "$PROG" "$server_port"
+	procd_set_param env \
+		"CROSSDESK_DATA_DIR=${data_dir}" \
+		"CROSSDESK_LOG_DIR=${log_dir}" \
+		"CROSSDESK_ADMIN_WEB_DIR=${admin_web_dir}" \
+		"CROSSDESK_SERVER_PORT=${server_port}" \
+		"CROSSDESK_MAX_CONNECTIONS=${max_connections}" \
+		"CROSSDESK_MAX_HANDSHAKES=${max_handshakes}" \
+		"CROSSDESK_HANDSHAKE_SOURCE_CONCURRENCY=${handshake_source_concurrency}" \
+		"CROSSDESK_HANDSHAKE_SOURCE_PER_MINUTE=${handshake_source_per_minute}" \
+		"CROSSDESK_AUTH_WORKERS=${auth_workers}" \
+		"CROSSDESK_AUTH_QUEUE_CAPACITY=${auth_queue_capacity}" \
+		"CROSSDESK_AUTH_SOURCE_CAPACITY=${auth_source_capacity}" \
+		"CROSSDESK_AUTH_SOURCE_PER_MINUTE=${auth_source_per_minute}" \
+		"CROSSDESK_AUTH_TIMEOUT_SECONDS=${auth_timeout_seconds}" \
+		"CROSSDESK_ANNOUNCEMENT_INTERVAL_MS=${announcement_interval_ms}" \
+		"CROSSDESK_LOG_RETENTION_DAYS=${log_retention_days}" \
+		"CROSSDESK_OFFLINE_RETENTION_DAYS=${offline_retention_days}" \
+		"CROSSDESK_RETENTION_INTERVAL_SECONDS=${retention_interval_seconds}" \
+		"COTURN_PORT=${coturn_port}" \
+		"COTURN_CREDENTIAL_TTL_SECONDS=${credential_ttl_seconds}"
+
+	if [ -n "$auth_secret" ]; then
+		procd_append_param env "COTURN_AUTH_SECRET=${auth_secret}"
+	fi
+
+	if [ "$cert_mode" = "custom" ]; then
+		procd_append_param env \
+			"CROSSDESK_TLS_CERT_FILE=${RESOLVED_CERT}" \
+			"CROSSDESK_TLS_KEY_FILE=${RESOLVED_KEY}"
+	fi
+
+	if [ "$coturn_ready" -eq 0 ] && [ -z "$ice_servers" ]; then
+		# Local coturn disabled/unavailable and no external ICE list set: issue empty ICE array
+		procd_append_param env "CROSSDESK_ICE_SERVERS=[]"
+	elif [ -n "$ice_servers" ]; then
+		procd_append_param env "CROSSDESK_ICE_SERVERS=${ice_servers}"
+	fi
+
+	# Keeping EXTERNAL_IP out of signaling env when public_host is set ensures
+	# procd does NOT restart crossdesk_server when WAN IP changes and reload_coturn runs.
+	if [ -n "$public_host" ]; then
+		procd_append_param env "COTURN_PUBLIC_HOST=${public_host}"
+	elif [ -n "$external_ip" ]; then
+		procd_append_param env "EXTERNAL_IP=${external_ip}"
+	fi
+
+	if [ -n "$admin_username" ] && [ -n "$admin_password" ]; then
+		procd_append_param env \
+			"ADMIN_USERNAME=${admin_username}" \
+			"ADMIN_PASSWORD=${admin_password}"
+	fi
+
+	procd_set_param limits nofile="${nofile} ${nofile}"
+	procd_set_param term_timeout 15
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+
+	if [ "$firewall_enable" -eq 1 ]; then
+		append_signal_firewall "$firewall_zone" "$server_port"
+	fi
+	procd_close_instance
+
+	# Instance 2: Coturn TURN/STUN Server (runs directly as unprivileged user via procd)
+	if [ "$coturn_ready" -eq 1 ]; then
+		resolve_run_identity "$proc_user" "$proc_group"
+		prepare_coturn_certs "$RESOLVED_CERT" "$RESOLVED_KEY" "$RUN_GROUP" || return 1
+
+		mkdir -p "${log_dir}/coturn"
+		chown "${RUN_USER}:${RUN_GROUP}" "${log_dir}/coturn" 2>/dev/null || true
+		chmod 0750 "${log_dir}/coturn"
+
+		if turnserver_supports "--stateless-nonce-secret"; then
+			stateless_nonce_secret="$(generate_secret_if_empty coturn stateless_nonce_secret)" || true
+		fi
+		write_coturn_conf
+
+		procd_open_instance coturn
+		procd_set_param command /usr/bin/turnserver -c "$COTURN_CONF"
+		procd_set_param file "$COTURN_CONF"
+		if [ "$RUN_USER" != "root" ]; then
+			procd_set_param user "$RUN_USER"
+			if [ -n "$RUN_GROUP" ] && [ "$RUN_GROUP" != "root" ]; then
+				procd_set_param group "$RUN_GROUP"
+			fi
+		fi
+		procd_set_param limits nofile="${coturn_nofile} ${coturn_nofile}"
+		procd_set_param respawn 3600 5 5
+		procd_set_param stdout 0
+		procd_set_param stderr 1
+		if [ "$firewall_enable" -eq 1 ]; then
+			append_coturn_firewall "$firewall_zone" "$coturn_port" "$min_port" "$max_port"
+		fi
+		procd_close_instance
+	fi
+}
+
+service_triggers() {
+	procd_add_reload_trigger "crossdesk"
+}
+
+stop_service() {
+	sync_cron_jobs 0
+}
+
+reload_service() {
+	log_info "Reloading CrossDesk procd service configuration"
+	rc_procd start_service "$@"
+}
+
+reload_coturn() {
+	if command -v ubus >/dev/null 2>&1; then
+		svc_json="$(ubus call service list '{"name":"crossdesk"}' 2>/dev/null || true)"
+		if [ -z "$svc_json" ] || [ "$svc_json" = "{}" ]; then
+			log_info "CrossDesk service is not running; skipping reload_coturn"
+			return 0
+		fi
+	fi
+	if [ -n "${1:-}" ]; then
+		CROSSDESK_SYNCED_EXTERNAL_IP="$1"
+		export CROSSDESK_SYNCED_EXTERNAL_IP
+	fi
+	CROSSDESK_SKIP_CRON_SYNC=1
+	export CROSSDESK_SKIP_CRON_SYNC
+	log_info "Refreshing procd instances for external IP update"
+	rc_procd start_service
+}
+
+reload_certs() {
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		svc_json="$(ubus call service list '{"name":"crossdesk"}' 2>/dev/null || true)"
+		turn_r="$(printf '%s' "$svc_json" | jsonfilter -e '@.crossdesk.instances.coturn.running' 2>/dev/null || true)"
+		if [ "$turn_r" != "true" ]; then
+			return 0
+		fi
+	fi
+	config_load crossdesk
+	local enabled data_dir cert_mode tls_cert tls_key proc_user proc_group
+	config_get_bool enabled main enabled 0
+	[ "$enabled" -eq 1 ] || return 0
+	config_get data_dir main data_dir "/opt/crossdesk"
+	config_get cert_mode main cert_mode "selfsigned"
+	config_get tls_cert main tls_cert ""
+	config_get tls_key main tls_key ""
+	config_get proc_user coturn proc_user "turnserver"
+	config_get proc_group coturn proc_group "turnserver"
+
+	local cert_path key_path
+	if [ "$cert_mode" = "custom" ]; then
+		cert_path="$tls_cert"
+		key_path="$tls_key"
+	else
+		cert_path="${data_dir}/certs/api.crossdesk.cn_bundle.crt"
+		key_path="${data_dir}/certs/api.crossdesk.cn.key"
+	fi
+
+	resolve_run_identity "$proc_user" "$proc_group"
+	prepare_coturn_certs "$cert_path" "$key_path" "$RUN_GROUP" || return 1
+
+	if command -v ubus >/dev/null 2>&1; then
+		ubus call service signal '{"name":"crossdesk","instance":"coturn","signal":12}' >/dev/null 2>&1 || true
+		log_info "Updated coturn certificates and sent SIGUSR2"
+	fi
+}
+
+status_service() {
+	if ! command -v ubus >/dev/null 2>&1; then
+		echo "ubus not available"
+		return 1
+	fi
+	svc_json="$(ubus call service list '{"name":"crossdesk"}' 2>/dev/null || true)"
+	if [ -z "$svc_json" ] || [ "$svc_json" = "{}" ]; then
+		echo "crossdesk: stopped (not registered in procd)"
+		return 3
+	fi
+
+	cached_ip="(unset)"
+	if [ -r "$STATE_IP_FILE" ]; then
+		cached_ip="$(cat "$STATE_IP_FILE" 2>/dev/null || printf '(unset)')"
+	fi
+
+	echo "CrossDesk runtime status (cached external_ip: ${cached_ip}):"
+	if command -v jsonfilter >/dev/null 2>&1; then
+		for inst in server coturn; do
+			running="$(printf '%s' "$svc_json" | jsonfilter -e "@.crossdesk.instances.${inst}.running" 2>/dev/null || true)"
+			pid="$(printf '%s' "$svc_json" | jsonfilter -e "@.crossdesk.instances.${inst}.pid" 2>/dev/null || true)"
+			if [ "$running" = "true" ]; then
+				echo "  ${inst}: running (pid ${pid:-unknown})"
+			elif [ -n "$running" ]; then
+				echo "  ${inst}: stopped (running=${running})"
+			else
+				echo "  ${inst}: not configured"
+			fi
+		done
+	else
+		printf '%s\n' "$svc_json"
+	fi
+}

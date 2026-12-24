@@ -259,7 +259,7 @@ return baseclass.extend({
 		var self = Object.create(this);
 		self.opts = opts || {};
 		self.section = normalizeSection(opts && opts.section);
-		self.currentVersion = '3.1.1';
+		self.currentVersion = '3.2.0';
 		self.cache = {
 			devices: [],
 			apps: [],
@@ -353,7 +353,7 @@ return baseclass.extend({
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', 'id': 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.1.1') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', 'id': 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.2.0') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', {
@@ -2312,7 +2312,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '3.1.1';
+		var curVer = upd.current || this.currentVersion || '3.2.0';
 		var canUpdate = !!(upd.has_update && upd.latest);
 
 		var n = s.notify || {};

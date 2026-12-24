@@ -108,14 +108,17 @@ TAR_URL="https://github.com/rheatin/zora/releases/download/v${VER}/zora-${VER}.t
 SHA_URL="https://github.com/rheatin/zora/releases/download/v${VER}/zora-${VER}.tar.gz.sha256"
 
 if [ -s "$CHECK_CACHE" ] && command -v lua >/dev/null 2>&1; then
-	_urls=$(lua -e '
+	_urls=$(ZORA_CACHE="$CHECK_CACHE" ZORA_VER="$VER" lua -e '
 		local ok, j = pcall(require, "luci.jsonc")
 		if not ok then return end
-		local f = io.open(arg[1], "r")
+		local cache = os.getenv("ZORA_CACHE")
+		local ver = os.getenv("ZORA_VER")
+		if not cache or cache == "" then return end
+		local f = io.open(cache, "r")
 		if not f then return end
 		local d = j.parse(f:read("*a") or "")
 		f:close()
-		if type(d) == "table" and d.latest == arg[2] then
+		if type(d) == "table" and d.latest == ver then
 			if type(d.tarball_url) == "string" and d.tarball_url:match("^https://") then
 				print("T:" .. d.tarball_url)
 			end
@@ -123,7 +126,7 @@ if [ -s "$CHECK_CACHE" ] && command -v lua >/dev/null 2>&1; then
 				print("S:" .. d.sha_url)
 			end
 		end
-	' "$CHECK_CACHE" "$VER" 2>/dev/null || true)
+	' < /dev/null 2>/dev/null || true)
 	_t=$(printf '%s\n' "$_urls" | sed -n 's/^T://p' | head -n 1)
 	_s=$(printf '%s\n' "$_urls" | sed -n 's/^S://p' | head -n 1)
 	[ -n "$_t" ] && TAR_URL="$_t"
@@ -176,12 +179,18 @@ if [ "$(head -n 1 "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" | tr -cd '\r' | w
 fi
 
 if command -v lua >/dev/null 2>&1; then
-	lua -e 'assert(loadfile(arg[1]))' "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" >/dev/null 2>&1 \
-		|| fail "Lua syntax check failed for zora.core"
+	_lua_err=$(ZORA_CHK="$STAGE_DIR/root/usr/libexec/rpcd/zora.core" \
+		lua -e 'assert(loadfile(os.getenv("ZORA_CHK")))' < /dev/null 2>&1) || {
+		[ -n "$_lua_err" ] && printf '%s\n' "$_lua_err" >&2
+		fail "Lua syntax check failed for zora.core"
+	}
 	for lf in "$STAGE_DIR/root/usr/lib/lua/zora/"*.lua; do
 		[ -f "$lf" ] || continue
-		lua -e 'assert(loadfile(arg[1]))' "$lf" >/dev/null 2>&1 \
-			|| fail "Lua syntax check failed for $(basename "$lf")"
+		_lua_err=$(ZORA_CHK="$lf" \
+			lua -e 'assert(loadfile(os.getenv("ZORA_CHK")))' < /dev/null 2>&1) || {
+			[ -n "$_lua_err" ] && printf '%s\n' "$_lua_err" >&2
+			fail "Lua syntax check failed for $(basename "$lf")"
+		}
 	done
 fi
 

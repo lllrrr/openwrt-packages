@@ -1450,7 +1450,7 @@ return view.extend({
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono', 'id': 'zora-orb-ver', 'style': 'font-size:11.5px;color:var(--ink-muted);font-weight:500;white-space:nowrap;' }, 'v3.1.1'),
+							E('span', { 'class': 'mono', 'id': 'zora-orb-ver', 'style': 'font-size:11.5px;color:var(--ink-muted);font-weight:500;white-space:nowrap;' }, 'v3.2.0'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							orbUpdPill,
 							E('span', { 'id': 'zora-orb-status-pill', 'style': 'display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;color:var(--ok);white-space:nowrap;' }, T('common.healthy')),
@@ -2172,7 +2172,7 @@ return view.extend({
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		if (title) title.textContent = (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway');
 
-		var curVer = (this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.1.1';
+		var curVer = (this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.2.0';
 		if (verEl) verEl.textContent = 'v' + curVer;
 		if (updPill) {
 			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
