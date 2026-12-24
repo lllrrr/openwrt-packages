@@ -29,7 +29,7 @@ Two supported build paths must keep working:
 - Frontend pages must call system operations through the rpcd backend. Do not perform shell/system actions directly in LuCI JavaScript.
 - The configuration page is an Ace YAML editor with a textarea fallback. It may edit any part of the OxiDNS config, but must validate through the rpcd backend before saving.
 - DNS hijack changes must only touch firewall sections tagged `oxidns-dns-hijack` and must set `family=any` so IPv6 :53 is covered.
-- Geo data is written only by the core `download` executor in `config.full.yaml`: latest pointers, no SHA-256 pin, atomic replace and previous file kept on failure. `startup_if_missing` must stay off so a cold boot cannot abort the core.
+- Geo data is downloaded by the core `download` executor in `config.full.yaml` from rolling `latest` pointers (no hardcoded SHA-256 pin): each `.dat` is staged together with the upstream-published `.sha256sum` from the same release, then `/usr/libexec/oxidns-geo-verify` verifies the pair and atomically installs it into `/usr/share/v2ray`, keeping the previous good file on mismatch or failure. `startup_if_missing` must stay off so a cold boot cannot abort the core.
 - GitHub tokens and other secrets must not be echoed to UI, logs, or RPC error messages.
 - Support both OpenWrt package systems: `opkg` / `ipk` and `apk`. Package install, upgrade, removal, validation and LuCI Software upload must stay compatible with both.
 

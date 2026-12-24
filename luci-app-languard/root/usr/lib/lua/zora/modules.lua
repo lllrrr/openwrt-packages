@@ -459,20 +459,77 @@ local function is_final_group_name(g)
 	return gl == "final" or gl == "match"
 end
 
+local function autodir_dry_path()
+	return D.AUTODIR_DRY or PATHS.AUTODIR_DRY
+end
+
+local function is_autodirect_running()
+	if D.autodirect_running then
+		return D.autodirect_running() and true or false
+	end
+	-- Scan /proc directly so BusyBox ash shell scripts are detected reliably without spawning a subshell
+	local it = fs.dir("/proc")
+	if it then
+		for entry in it do
+			if entry:match("^%d+$") then
+				local f = io.open("/proc/" .. entry .. "/cmdline", "r")
+				if f then
+					local cmd = f:read("*a") or ""
+					f:close()
+					if cmd:find("zora-autodirect", 1, true) then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+	return trim(sys.exec("pidof zora-autodirect 2>/dev/null") or "") ~= ""
+end
+
+local function read_autodirect_cfg(sd)
+	local cfg = load_json_map(sd .. "/autodirect.json", function() return {} end)
+	if type(cfg) ~= "table" then cfg = {} end
+	local hr = tonumber(cfg.run_hour)
+	if not hr or hr < 0 or hr > 23 then
+		hr = 2
+	else
+		hr = math.floor(hr)
+	end
+	return cfg, (cfg.enabled == true), hr
+end
+
+local function read_autodirect_dry()
+	local dry_path = autodir_dry_path()
+	local st = fs.stat(dry_path)
+	local mtime = (type(st) == "table" and tonumber(st.mtime)) or 0
+	return {
+		running = is_autodirect_running(),
+		ts = mtime,
+		log = tail_lines(dry_path, 20),
+	}
+end
+
 local function build_autodirectview(caps)
+	local sd = sdir()
+	local _, ad_enabled, ad_hour = read_autodirect_cfg(sd)
+	local dry_info = read_autodirect_dry()
+
 	if not caps.proxy_active then
 		return ok({
 			available = false,
 			writable = false,
 			engine = "none",
 			reason = "未检测到 Honk / OpenClash / sing-box 代理内核，暂无兜底分流数据",
+			enabled = ad_enabled,
+			run_hour = ad_hour,
+			dry_run = dry_info,
 			candidates = {},
 			priorities = {},
 			last_run = {},
 		})
 	end
 
-	local sd = sdir()
 	local fw = load_json_map(sd .. "/final_seen.json", function() return { seen = {}, pending = {} } end)
 	fw.seen = type(fw.seen) == "table" and fw.seen or {}
 	fw.pending = type(fw.pending) == "table" and fw.pending or {}
@@ -544,6 +601,9 @@ local function build_autodirectview(caps)
 		engine = caps.proxy_engine,
 		engine_label = caps.proxy_label,
 		reason = caps.autodirect_reason or "",
+		enabled = ad_enabled,
+		run_hour = ad_hour,
+		dry_run = dry_info,
 		candidates = candidates,
 		priorities = pri_list,
 		last_run = {
@@ -562,12 +622,61 @@ end
 function M.autodirectact(action, target)
 	action = tostring(action or "")
 	if action ~= "prioritize" and action ~= "unprioritize"
-		and action ~= "ignore" and action ~= "dry_run" then
+		and action ~= "ignore" and action ~= "dry_run"
+		and action ~= "set_enabled" and action ~= "set_hour" then
 		return err("invalid action")
 	end
 
-	local caps = M.capabilities(false)
 	local sd = sdir()
+
+	if action == "set_enabled" then
+		local v = trim(tostring(target or "")):lower()
+		local en
+		if v == "1" or v == "true" then
+			en = true
+		elseif v == "0" or v == "false" then
+			en = false
+		else
+			return err("invalid enabled value")
+		end
+		local cpath = sd .. "/autodirect.json"
+		local lk = jsonm.lock(cpath, 5)
+		if not lk then return err("busy") end
+		local cfg = load_json_map(cpath, function()
+			return { enabled = false, run_hour = 2, max_new = 40, retest_max = 10, retry_days = 7, tls_max = 5, probe_timeout = 12 }
+		end)
+		if type(cfg) ~= "table" then cfg = {} end
+		cfg.enabled = en
+		local saved = save_json_map(cpath, cfg)
+		jsonm.unlock(lk)
+		if not saved then return err("cannot save autodirect config") end
+		return ok({ ok = true, action = "set_enabled", enabled = en })
+	end
+
+	if action == "set_hour" then
+		local raw_h = trim(tostring(target or ""))
+		if not raw_h:match("^%d+$") then
+			return err("invalid run_hour")
+		end
+		local hr = tonumber(raw_h)
+		if not hr or hr < 0 or hr > 23 then
+			return err("run_hour must be 0..23")
+		end
+		local cpath = sd .. "/autodirect.json"
+		local lk = jsonm.lock(cpath, 5)
+		if not lk then return err("busy") end
+		local cfg = load_json_map(cpath, function()
+			return { enabled = false, run_hour = 2, max_new = 40, retest_max = 10, retry_days = 7, tls_max = 5, probe_timeout = 12 }
+		end)
+		if type(cfg) ~= "table" then cfg = {} end
+		cfg.run_hour = hr
+		local saved = save_json_map(cpath, cfg)
+		jsonm.unlock(lk)
+		if not saved then return err("cannot save autodirect config") end
+		return ok({ ok = true, action = "set_hour", run_hour = hr })
+	end
+
+	local caps = M.capabilities(false)
 
 	if action == "prioritize" or action == "unprioritize" then
 		if not caps.autodirect then
@@ -644,7 +753,7 @@ function M.autodirectact(action, target)
 	end
 	os.execute(string.format(
 		"nice -n 19 /usr/sbin/zora-autodirect dry > %s 2>&1 &",
-		shq(PATHS.AUTODIR_DRY)))
+		shq(autodir_dry_path())))
 	return ok({ started = true })
 end
 
@@ -688,8 +797,11 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 			local sip = c.src_ip or ""
 			if sip ~= "" and sip ~= r_ip and sip:sub(1, #prefix) == prefix then
 				local dom = c.domain or ""
-				if dom == "" and c.dst_ip ~= "" and type(dns_ips[c.dst_ip]) == "table" then
+				if dom == "" and c.dst_ip and c.dst_ip ~= "" and type(dns_ips[c.dst_ip]) == "table" then
 					dom = dns_ips[c.dst_ip].h or ""
+				end
+				if dom == "" and c.dst_ip and c.dst_ip ~= "" and D.ip_alias then
+					dom = D.ip_alias(apps, c.dst_ip) or ""
 				end
 				local app_name = classify_high(apps, c.network, c.dst_port, c.dst_ip, dom)
 				local dv = dev_by_ip[sip]
@@ -758,6 +870,9 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 							if not seen_4t[k4] then
 								seen_4t[k4] = true
 								local dom = (type(dns_ips[rem_ip]) == "table" and dns_ips[rem_ip].h) or ""
+								if dom == "" and D.ip_alias then
+									dom = D.ip_alias(apps, rem_ip) or ""
+								end
 								local app_name = classify_high(apps, proto, rport, rem_ip, dom)
 								local dv = dev_by_ip[lan_ip]
 								local up_b = is_in and b2 or b1

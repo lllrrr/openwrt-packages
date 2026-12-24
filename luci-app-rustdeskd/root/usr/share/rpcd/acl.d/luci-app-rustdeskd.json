@@ -7,9 +7,11 @@
             ],
             "ubus": {
                 "luci.rustdeskd": [
+                    "get_overview",
                     "get_status",
                     "get_public_key",
-                    "get_version"
+                    "get_version",
+                    "get_update_status"
                 ],
                 "log": [
                     "read"
@@ -47,15 +49,14 @@
             "ubus": {
                 "luci.rustdeskd": [
                     "service_action",
+                    "toggle_component",
+                    "toggle_firewall",
                     "regenerate_key",
                     "update_core",
                     "create_backup",
                     "restore_backup"
                 ]
             },
-            "cgi-io": [
-                "exec"
-            ],
             "file": {
                 "/etc/init.d/rustdeskd start": [
                     "exec"

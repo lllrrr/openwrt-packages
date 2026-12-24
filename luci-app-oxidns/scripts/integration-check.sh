@@ -375,6 +375,21 @@ EOF
 	! grep -q 'rm -rf /usr/share/oxidns/webui' "$REMOVE_PREFLIGHT_DIR/luci-oxidns/core-progress.log"
 	rm -rf "$REMOVE_PREFLIGHT_DIR"
 
+	# The core_remove preflight above intentionally left working_dir=/var to
+	# exercise unsafe_working_dir; on Linux settings_save resets omitted fields
+	# to their defaults (/var/lib/oxidns), so that stale value would pollute
+	# restart_required_fields. Reset to a settled, canonical state before
+	# asserting restart detection one field at a time.
+	cat > "$FAKE_UCI_STATE" <<'EOF'
+oxidns.main.core_repository=svenshi/oxidns
+oxidns.main.core_bundle=full
+oxidns.main.config_path=/etc/oxidns/config.yaml
+oxidns.main.working_dir=/var/lib/oxidns
+oxidns.main.log_syslog=1
+oxidns.main.download_proxy=
+oxidns.main.github_token=
+EOF
+
 	# settings_save must report when the running procd instance needs a restart
 	# (UCI-only writes do not change -c/-d or stdout/stderr of a live service).
 	printf '%s' '{"log_syslog":"1"}' |
@@ -389,7 +404,7 @@ EOF
 	printf '%s' '{"config_path":"/etc/oxidns/custom.yaml","log_syslog":"0"}' |
 		PATH="$FAKE_UCI_DIR:$PATH" FAKE_UCI_STATE="$FAKE_UCI_STATE" root/usr/libexec/rpcd/luci.oxidns call settings_save |
 		json_ok "v.ok === true && v.restart_required === true && v.restart_required_fields.join(',') === 'config_path'"
-	printf '%s' '{"config_path":"/etc/oxidns/custom.yaml","working_dir":"/var/lib/oxidns","log_syslog":"0"}' |
+	printf '%s' '{"config_path":"/etc/oxidns/custom.yaml","working_dir":"/opt/oxidns-restart-test","log_syslog":"0"}' |
 		PATH="$FAKE_UCI_DIR:$PATH" FAKE_UCI_STATE="$FAKE_UCI_STATE" root/usr/libexec/rpcd/luci.oxidns call settings_save |
 		json_ok "v.ok === true && v.restart_required === true && v.restart_required_fields.join(',') === 'working_dir'"
 

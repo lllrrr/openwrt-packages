@@ -1,6 +1,6 @@
 {
     "admin/services/rustdeskd": {
-        "title": "RustDesk Server",
+        "title": "RustDeskd",
         "order": 60,
         "action": {
             "type": "view",

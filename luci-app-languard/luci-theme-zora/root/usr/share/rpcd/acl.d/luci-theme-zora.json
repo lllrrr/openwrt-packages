@@ -6,6 +6,7 @@
 				"zora.core": [
 					"dashboard",
 					"trafficlive",
+					"devicetraffic",
 					"syshealth",
 					"selfcheck",
 					"list",
@@ -49,7 +50,8 @@
 					"devicetimeline",
 					"updatecheck",
 					"updatestatus",
-					"wallpaperget"
+					"wallpaperget",
+					"evloglist"
 				],
 				"system": [
 					"board",
@@ -128,7 +130,10 @@
 					"sigadd",
 					"sigdel",
 					"updateapply",
-					"wallpaperrefresh"
+					"wallpaperrefresh",
+					"logclear",
+					"evlogclear",
+					"evlogdebug"
 				]
 			},
 			"uci": [

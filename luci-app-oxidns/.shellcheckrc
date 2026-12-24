@@ -1,0 +1,25 @@
+# ShellCheck baseline for OpenWrt/BusyBox sh plus offline fixture scripts.
+# All real errors and high-value warnings remain enabled; the disables below
+# cover deliberate BusyBox idioms and fixture scaffolding (eval-driven stubs,
+# intentionally unconstrained word splitting for URL/target lists, etc.).
+disable=SC1007   # CDPATH= cd ... env-scoped assignment
+disable=SC1090   # runtime library paths are variables (OXIDNS_RPCD_LIB_DIR etc.)
+disable=SC1091   # runtime library paths resolved at install time
+disable=SC2004   # arithmetic style
+disable=SC2012   # ls used in offline fixtures
+disable=SC2015   # A && B || C flow idiom
+disable=SC2016   # single-quoted awk programs
+disable=SC2018   # tr character class in fixtures
+disable=SC2019   # tr character class in fixtures
+disable=SC2034   # fixture variables consumed via eval or exported to stubs
+disable=SC2086   # intentional word splitting of URL/target lists
+disable=SC2097   # loop variable scoping in fixtures
+disable=SC2098   # loop variable scoping in fixtures
+disable=SC2129   # grouped redirect style in fixtures
+disable=SC2153   # fixture variable names resolve via eval
+disable=SC2154   # fixture variables resolve via eval
+disable=SC2221   # POSIX case pattern overlap false positives
+disable=SC2222   # POSIX case pattern overlap false positives
+disable=SC2251   # ! in non-interactive scripts
+disable=SC2329   # fixture helper functions invoked indirectly
+disable=SC3043   # local is supported by BusyBox ash

@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # /usr/libexec/oxidns-prewarm-lock — single-flight lock for prewarm paths.
 #
 # Audit fix P1-3: three independent execution paths could warm the same
@@ -14,11 +15,13 @@
 #
 # A lock with a valid pid whose process is verifiably dead (kill -0 fails) is
 # reclaimed IMMEDIATELY — a crashed pass must not block warming for 30 minutes.
-# Only a missing/malformed pid field (e.g. a crash between mkdir and writing
-# pid) uses a short grace window (PREWARM_LOCK_PID_GRACE) so a concurrently
-# acquiring process is not robbed of its freshly created lock. The pid file is
-# published with noclobber (O_EXCL), which never overwrites an existing pid
-# and needs no hard-link support, closing the mkdir/pid race.
+# Only a legacy/partial pid file with a fresh epoch uses a short grace window
+# (PREWARM_LOCK_PID_GRACE) so a concurrently acquiring process is not robbed of
+# its freshly created lock. To close the mkdir -> pid publication window, the
+# complete pid payload is prepared in a claim file BEFORE mkdir and published
+# with a single atomic link (hard-link failing that to an O_EXCL copy), so no
+# acquirer can ever observe a half-written pid. Steal/release commit with
+# rmdir, which fails if another acquirer took over the directory.
 #
 # Follows the oxidns-auth pattern on purpose: a sourced shared library, env
 # overridable for offline tests, and a fail-open default in the caller so a
@@ -31,6 +34,11 @@
 
 PREWARM_LOCK_DIR="${PREWARM_LOCK_DIR:-/var/lib/oxidns/prewarm.lock}"
 PREWARM_LOCK_PID_GRACE="${PREWARM_LOCK_PID_GRACE:-30}"  # short grace for missing/invalid pid
+# A live PID can be recycled by the kernel after the original owner died, so
+# `kill -0` alone can keep a stale lock busy forever. A lock older than this
+# ceiling is reclaimable even when its PID is alive (normal passes finish well
+# within this window).
+PREWARM_LOCK_STALE_AGE="${PREWARM_LOCK_STALE_AGE:-3600}"
 # Deprecated alias kept for callers that still set it; dead-pid reclamation
 # never waits for this value.
 PREWARM_LOCK_MAX_AGE="${PREWARM_LOCK_MAX_AGE:-$PREWARM_LOCK_PID_GRACE}"
@@ -52,21 +60,41 @@ prewarm_lock_read_field() {  # $1 = line number
 	sed -n "${1}p" "$PREWARM_LOCK_DIR/pid" 2>/dev/null || true
 }
 
+# Remove an EMPTY lock directory as the atomic commit point of a steal/release.
+# rmdir fails if another acquirer published a pid in the meantime. Some
+# sandboxed hosts deny rmdir(2) even on empty directories; there, rename the
+# empty dir aside (atomic) before deleting the renamed copy.
+prewarm_lock_remove_dir() {
+	rmdir "$1" 2>/dev/null && return 0
+	[ -z "$(ls -A "$1" 2>/dev/null)" ] || return 1
+	trash="$1.stale.$$.$(date +%s 2>/dev/null || printf '0')"
+	mv "$1" "$trash" 2>/dev/null || return 1
+	rm -rf "$trash" 2>/dev/null || true
+	return 0
+}
+
 # Steal a lock that is provably not held. Returns 1 when the lock must be
 # treated as busy.
 prewarm_lock_steal() {
 	pid="$(prewarm_lock_read_field 1)"
-	# A concurrent acquirer may have created the directory but not yet linked
-	# its pid file; give that write a brief moment to land.
-	if [ -z "$pid" ]; then
-		sleep 1 2>/dev/null || true
-		pid="$(prewarm_lock_read_field 1)"
-	fi
 	prewarm_lock_pid_is_alive "$pid"
 	case "$?" in
-		0) return 1 ;;  # live owner: busy
+		0)
+			# Live PID: normally busy, but reclaim a stale epoch whose PID
+			# may have been recycled by the kernel long after the owner died.
+			epoch="$(prewarm_lock_read_field 3)"
+			case "$epoch" in ''|*[!0-9]*) epoch=0 ;; esac
+			[ "$epoch" -gt 0 ] || return 1
+			now="$(date +%s 2>/dev/null || printf '0')"
+			age=$((now - epoch))
+			[ "$age" -lt 0 ] && age=0
+			[ "$age" -lt "$PREWARM_LOCK_STALE_AGE" ] && return 1
+			;;
 		2) ;;           # verified dead owner: reclaim immediately, no grace
-		*)              # missing/malformed pid: short grace only
+		*)              # missing/malformed pid
+			# A freshly created lock always carries a complete pid (see
+			# prewarm_lock_acquire), so an empty/absent pid is an orphan.
+			# Only a legacy writer's fresh epoch still gets the short grace.
 			epoch="$(prewarm_lock_read_field 3)"
 			case "$epoch" in ''|*[!0-9]*) epoch=0 ;; esac
 			if [ "$epoch" -gt 0 ]; then
@@ -74,19 +102,16 @@ prewarm_lock_steal() {
 				age=$((now - epoch))
 				[ "$age" -lt 0 ] && age=0
 				[ "$age" -lt "$PREWARM_LOCK_PID_GRACE" ] && return 1
-			else
-				# Neither pid nor epoch: half-written fresh lock or corrupt
-				# orphan. One last brief wait for pid to appear, then reclaim.
-				sleep 1 2>/dev/null || true
-				pid="$(prewarm_lock_read_field 1)"
-				prewarm_lock_pid_is_alive "$pid" && return 1
 			fi
 			;;
 	esac
-	# Do not wipe a directory another acquirer has already taken over.
+	# Do not remove a directory another acquirer has already taken over.
 	cur="$(prewarm_lock_read_field 1)"
 	[ "$cur" = "$pid" ] || return 1
-	rm -rf "$PREWARM_LOCK_DIR" 2>/dev/null || true
+	rm -f "$PREWARM_LOCK_DIR/pid" 2>/dev/null || true
+	# Empty-dir removal is the atomic commit point: it fails if a claim
+	# appeared in the meantime, so this steal can never delete a new owner.
+	prewarm_lock_remove_dir "$PREWARM_LOCK_DIR" || return 1
 	return 0
 }
 
@@ -94,29 +119,48 @@ prewarm_lock_acquire() {  # $1 = owner label
 	[ -n "$PREWARM_LOCK_DIR" ] || return 0
 	mkdir -p "${PREWARM_LOCK_DIR%/*}" 2>/dev/null || true
 	label="${1:-prewarm}"
+	epoch="$(date +%s 2>/dev/null || printf '0')"
+	# Prepare the complete pid payload BEFORE taking the directory so the
+	# mkdir -> pid window is one atomic namespace operation, not a subshell +
+	# open + write that a competing acquirer can preempt.
+	claim="${PREWARM_LOCK_DIR}.claim.$$.${epoch}"
+	if ! ( set -C; printf '%s\n%s\n%s\n' "$$" "$label" "$epoch" > "$claim" ) 2>/dev/null; then
+		if command -v mktemp >/dev/null 2>&1; then
+			claim="$(mktemp "${PREWARM_LOCK_DIR}.claim.XXXXXX" 2>/dev/null)" || return 1
+			printf '%s\n%s\n%s\n' "$$" "$label" "$epoch" > "$claim" 2>/dev/null || return 1
+		else
+			return 1
+		fi
+	fi
 	attempt=0
 	while [ "$attempt" -lt 3 ]; do
 		if mkdir "$PREWARM_LOCK_DIR" 2>/dev/null; then
-			# Publish pid with noclobber (O_EXCL): fails instead of
-			# overwriting an existing pid, so a steal/mkdir race cannot
-			# produce two owners, and no hard-link support is required.
-			if ( set -C; printf '%s\n%s\n%s\n' "$$" "$label" \
-				"$(date +%s 2>/dev/null || printf '0')" > "$PREWARM_LOCK_DIR/pid" ) 2>/dev/null; then
-				return 0
+			# link(2) publishes the complete pid atomically and fails if a
+			# pid already exists; on filesystems without hard links, the
+			# O_EXCL fallback still refuses to overwrite another owner.
+			if ln "$claim" "$PREWARM_LOCK_DIR/pid" 2>/dev/null ||
+				( set -C; cat "$claim" > "$PREWARM_LOCK_DIR/pid" ) 2>/dev/null; then
+				if [ "$(prewarm_lock_read_field 1)" = "$$" ]; then
+					rm -f "$claim" 2>/dev/null || true
+					return 0
+				fi
 			fi
 			# Another acquirer took over the directory: do not wipe it.
+			rm -f "$claim" 2>/dev/null || true
 			return 1
 		fi
-		prewarm_lock_steal || return 1
+		prewarm_lock_steal || break
 		attempt=$((attempt + 1))
 	done
+	rm -f "$claim" 2>/dev/null || true
 	return 1
 }
 
 prewarm_lock_release() {
 	[ -d "$PREWARM_LOCK_DIR" ] || return 0
 	if [ "$(prewarm_lock_read_field 1)" = "$$" ]; then
-		rm -rf "$PREWARM_LOCK_DIR" 2>/dev/null || true
+		rm -f "$PREWARM_LOCK_DIR/pid" 2>/dev/null || true
+		prewarm_lock_remove_dir "$PREWARM_LOCK_DIR" || true
 	fi
 	return 0
 }

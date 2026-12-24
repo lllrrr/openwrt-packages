@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Common helpers: credentials bridge, JSON, progress, locks, UCI, settings (C8)
 # load_api_credentials() (from oxidns-auth) only fills API_USER / API_PASS.
 # Every rpcd method that calls the core API must resolve these into
@@ -321,7 +322,7 @@ rotate_progress_file_if_needed() {
 }
 
 progress_timestamp() {
-	date '+%H:%M:%S' 2>/dev/null || printf '--:--:--'
+	date '+%H:%M:%S' 2>/dev/null || printf '%s' '--:--:--'
 }
 
 core_progress_log() {
@@ -563,8 +564,8 @@ load_settings() {
 	# [API credentials] init.d injects these into the procd service. rpcd is a
 	# separate daemon, so its children (oxidns check, core install) need the
 	# same values. Precedence: root-only credential file, then already-exported
-	# env, then legacy UCI password. Empty/absent stays unset on purpose:
-	# oxidns must fail closed instead of running with a weak password.
+	# env. Empty/absent stays unset on purpose: oxidns must fail closed instead
+	# of running with a weak password.
 	resolve_api_credentials
 	# Only export non-empty values: an exported-but-empty variable would be
 	# seen as "defined" by oxidns and yield an empty credential.

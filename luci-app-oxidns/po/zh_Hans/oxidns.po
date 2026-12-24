@@ -19,17 +19,41 @@ msgstr "%s / %s 个查询"
 msgid "- running"
 msgstr "· 运行中"
 
+msgid "Another prewarm pass is already running; try again after it finishes."
+msgstr "另一个预热任务正在运行，请待其结束后重试。"
+
 msgid "Cache entries refilled before expiry"
 msgstr "到期前回填的缓存条目"
 
 msgid "DNS replies (answered)"
 msgstr "DNS 应答数（answered）"
 
+msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
+msgstr "劫持规则已生效，但 OxiDNS 仅在目标端口监听一个协议，另一协议的局域网 DNS 可能失败。"
+
 msgid "Last warm pass time"
 msgstr "上次预热时间"
 
 msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
 msgstr "预热完成：应答 %s/%s 个查询（协议 %s；仅统计 DNS 应答，不保证缓存已回填）。"
+
+msgid "The dynamic warm keeper flag must be true or false."
+msgstr "动态热域名开关必须为 true 或 false。"
+
+msgid "The prewarm enabled flag must be true or false."
+msgstr "预热开关必须为 true 或 false。"
+
+msgid "The prewarm helper is not installed on this device."
+msgstr "此设备未安装预热辅助程序。"
+
+msgid "The prewarm pass failed."
+msgstr "预热执行失败。"
+msgid "These credentials are now active. Copy them before closing this dialog."
+msgstr "这些凭据现已生效，请在关闭此对话框前复制保存。"
+
+msgid "WebUI credentials generated and activated."
+msgstr "WebUI 凭据已生成并生效。"
+
 
 msgid "domains - sampled"
 msgstr "个域名 · 采样"
@@ -114,9 +138,6 @@ msgstr "复制凭据"
 
 msgid "Copy failed; select the values manually."
 msgstr "复制失败，请手动选择并复制。"
-
-msgid "Generated credentials were discarded without saving. Generate new credentials."
-msgstr "生成的凭据未保存已丢弃，请重新生成。"
 
 msgid "The OxiDNS core was restarted to apply the credentials."
 msgstr "已重启 OxiDNS 核心以应用新凭据。"
@@ -588,9 +609,6 @@ msgstr "次数"
 
 msgid "Credentials are configured"
 msgstr "凭据已配置"
-
-msgid "Credentials saved."
-msgstr "凭据已保存。"
 
 msgid "Cumulative"
 msgstr "累计"
@@ -1120,6 +1138,9 @@ msgstr "从未"
 msgid "Never ran"
 msgstr "从未运行"
 
+msgid "New credentials"
+msgstr "新凭据"
+
 msgid "No"
 msgstr "否"
 
@@ -1585,8 +1606,17 @@ msgstr "规则已删除"
 msgid "Rules unavailable:"
 msgstr "规则不可用："
 
-msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
-msgstr "规则已写入，但防火墙重载失败。规则会在下次重载防火墙或重启后生效。"
+msgid "The DNS hijack settings were saved, but the firewall reload failed. The redirect rules are not active yet."
+msgstr "DNS 劫持设置已保存，但防火墙重载失败，重定向规则尚未生效。"
+
+msgid "Rules were written, but the firewall reload failed. The DNS hijack rules are NOT active yet."
+msgstr "规则已写入，但防火墙重载失败，DNS 劫持规则尚未生效。"
+
+msgid "Rules not applied - firewall reload failed"
+msgstr "规则未生效 - 防火墙重载失败"
+
+msgid "Retry firewall reload"
+msgstr "重试重载防火墙"
 
 msgid "Run core probe"
 msgstr "运行内核探测"
@@ -1624,14 +1654,8 @@ msgstr "保存并重启会写盘并应用配置，尽可能原地重载内核。
 msgid "Save Settings"
 msgstr "保存设置"
 
-msgid "Save credentials"
-msgstr "保存凭据"
-
 msgid "Save prewarm settings"
 msgstr "保存预热设置"
-
-msgid "Save these credentials now"
-msgstr "立即保存这组凭据"
 
 msgid "Save writes config.yaml only; the running core keeps its current configuration."
 msgstr "保存仅写入 config.yaml，运行中的内核仍使用当前配置。"
@@ -1932,9 +1956,6 @@ msgstr "下面的数值可能因为这些错误而显示为 0，并不代表实�
 
 msgid "The working directory is invalid."
 msgstr "工作目录无效。"
-
-msgid "They are shown once. Copy them before closing this dialog."
-msgstr "仅显示一次。关闭窗口前请复制。"
 
 msgid "This cannot be undone."
 msgstr "此操作无法撤销。"
@@ -2278,6 +2299,9 @@ msgstr "恒真：所有引用都被强制为真，于是任何应答都不会被
 msgid "Answer completeness matcher"
 msgstr "应答完整性匹配器"
 
+msgid "Answer count"
+msgstr "应答条数"
+
 msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
 msgstr "检查应答里是否真的含有请求类型（A / AAAA）的记录。仅有 CNAME、NODATA 或 SERVFAIL 都算「没有目标记录」。它只做观测，从不改动应答；一旦落空，配置会记录一条「应答缺目标记录」日志。"
 
@@ -2513,9 +2537,6 @@ msgstr "（合计）"
 
 msgid "Abroad caches (combined)"
 msgstr "国外缓存（合计）"
-
-msgid "Cache hit rate"
-msgstr ""
 
 msgid "Failed to rotate the WebUI credentials."
 msgstr "轮换 WebUI 凭据失败。"

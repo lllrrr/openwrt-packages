@@ -1,1 +1,1 @@
-{"enabled":true,"max_new":40,"retest_max":10,"retry_days":7,"tls_max":5,"probe_timeout":12,"exclude":["sffyn.com"]}
+{"enabled":false,"run_hour":2,"max_new":40,"retest_max":10,"retry_days":7,"tls_max":5,"probe_timeout":12,"exclude":["sffyn.com"]}

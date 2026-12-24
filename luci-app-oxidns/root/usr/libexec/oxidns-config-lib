@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # /usr/libexec/oxidns-config-lib — shared config.yaml derivation (audit fix O1).
 #
 # ONE implementation of the listener / lazy-cache detection that rpcd,

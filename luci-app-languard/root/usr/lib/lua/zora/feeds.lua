@@ -187,9 +187,12 @@ local function geosite_categories(data)
 						if t3 == 1 and w3 == 0 then dtype = v3
 						elseif t3 == 2 and w3 == 2 then dval = v3 end
 					end
-					-- 仅保留 root domain (2) 与 full domain (3), 跳过 plain 子串 (0) 与 regex (1)
+					-- 仅保留含点号的 root domain (2) 与 full domain (3), 跳过 plain 子串 (0)、regex (1) 及无点号裸词
 					if dval and (dtype == 2 or dtype == 3) then
-						domains[#domains + 1] = dval:lower()
+						local dv = dval:lower():gsub("^%.+", ""):gsub("%.+$", "")
+						if dv:find(".", 1, true) then
+							domains[#domains + 1] = dv
+						end
 					end
 				end
 			end
@@ -197,6 +200,39 @@ local function geosite_categories(data)
 		end
 	end
 	return out
+end
+
+local function is_routing_geosite(lc)
+	return lc:match("^geolocation") ~= nil
+		or lc:match("^category") ~= nil
+		or lc:match("^tld") ~= nil
+		or lc:match("%-tld$") ~= nil
+		or lc == "cn" or lc == "china-list" or lc == "direct" or lc == "proxy" or lc == "private"
+		or lc == "gfw" or lc == "greatfire"
+		or lc == "google-registry-tld" or lc == "connectivity-check" or lc == "win-spy"
+end
+
+local function append_manual_sigs(dst, src)
+	dst.sigs = dst.sigs or {}
+	local seen_sig = {}
+	for i, s in ipairs(dst.sigs) do
+		local k = (s.host or ""):lower() .. "|" .. (s.proto or "") .. "|"
+			.. (s.dport or "") .. "|" .. (s.dict or "") .. "|" .. (s.ip or "")
+		seen_sig[k] = i
+	end
+	for _, s in ipairs(src.sigs or {}) do
+		if s.manual == true or (s.ip and s.ip ~= "") then
+			local k = (s.host or ""):lower() .. "|" .. (s.proto or "") .. "|"
+				.. (s.dport or "") .. "|" .. (s.dict or "") .. "|" .. (s.ip or "")
+			local pos = seen_sig[k]
+			if not pos then
+				dst.sigs[#dst.sigs + 1] = s
+				seen_sig[k] = #dst.sigs
+			elseif s.manual then
+				dst.sigs[pos].manual = true
+			end
+		end
+	end
 end
 
 local function merge_geosite(fd, cats)
@@ -223,51 +259,104 @@ local function merge_geosite(fd, cats)
 	local seen_app = {}
 	for code, domains in pairs(cats) do
 		local lc = code:lower()
-		local routing = lc:match("^geolocation") ~= nil
-			or lc:match("^category") ~= nil
-			or lc:match("^tld") ~= nil
-			or lc == "cn" or lc == "direct" or lc == "proxy" or lc == "private"
-			or lc == "gfw" or lc == "greatfire"
+		local routing = is_routing_geosite(lc)
 		if routing then
 			skipped = skipped + 1
 		else
 			local generic = (code == code:upper() and #domains > 50) or #domains > 300
-			local ex = by_name[lc] or alias_to_app[lc]
+			local ex = alias_to_app[lc] or by_name[lc]
 			if ex then
 				-- 不修改 curated 应用或手动应用的签名,仅更新 feed 拥有的条目
 				if ex.curated or not ex.feed then
 					skipped = skipped + 1
 				else
 					local sigs = {}
+					local seen_sig = {}
 					for _, dom in ipairs(domains) do
-						sigs[#sigs + 1] = { proto = "tcp", dport = "", host = dom, dict = "" }
+						local dv = tostring(dom or ""):lower():gsub("^%.+", ""):gsub("%.+$", "")
+						if dv:find(".", 1, true) then
+							local k = dv .. "|tcp|||"
+							if not seen_sig[k] then
+								sigs[#sigs + 1] = { proto = "tcp", dport = "", host = dv, dict = "" }
+								seen_sig[k] = #sigs
+							end
+						end
 					end
-					ex.sigs = sigs
-					ex.feed = fid
-					ex.generic = generic
-					seen_app[ex] = true
-					updated = updated + 1
+					-- 保留用户在 feed 应用上手工添加的分类/IP 签名,避免每日 geosite 刷新覆盖
+					for _, s in ipairs(ex.sigs or {}) do
+						if s.manual == true or (s.ip and s.ip ~= "") then
+							local k = (s.host or ""):lower() .. "|" .. (s.proto or "") .. "|"
+								.. (s.dport or "") .. "|" .. (s.dict or "") .. "|" .. (s.ip or "")
+							local pos = seen_sig[k]
+							if not pos then
+								sigs[#sigs + 1] = s
+								seen_sig[k] = #sigs
+							elseif s.manual then
+								sigs[pos].manual = true
+							end
+						end
+					end
+					if #sigs > 0 then
+						ex.sigs = sigs
+						ex.feed = fid
+						ex.generic = generic
+						seen_app[ex] = true
+						updated = updated + 1
+					else
+						skipped = skipped + 1
+					end
 				end
 			else
 				local sigs = {}
+				local seen_sig = {}
 				for _, dom in ipairs(domains) do
-					sigs[#sigs + 1] = { proto = "tcp", dport = "", host = dom, dict = "" }
+					local dv = tostring(dom or ""):lower():gsub("^%.+", ""):gsub("%.+$", "")
+					if dv:find(".", 1, true) then
+						local k = dv .. "|tcp|||"
+						if not seen_sig[k] then
+							sigs[#sigs + 1] = { proto = "tcp", dport = "", host = dv, dict = "" }
+							seen_sig[k] = #sigs
+						end
+					end
 				end
-				d.seq = d.seq + 1
-				local app = { id = d.seq, name = code, class = fd.cls or "other",
-				              sigs = sigs, feed = fid, generic = generic }
-				d.apps[#d.apps + 1] = app
-				by_name[lc] = app
-				seen_app[app] = true
-				made = made + 1
+				if #sigs > 0 then
+					d.seq = d.seq + 1
+					local app = { id = d.seq, name = code, class = fd.cls or "other",
+					              sigs = sigs, feed = fid, generic = generic }
+					d.apps[#d.apps + 1] = app
+					by_name[lc] = app
+					seen_app[app] = true
+					made = made + 1
+				else
+					skipped = skipped + 1
+				end
 			end
 		end
 	end
-	-- 移除本次 geosite.dat 中已消失的本订阅自有分类
+	-- 移除本次 geosite.dat 中已消失、已列入路由跳过清单、或已归入 curated 预设别名的本订阅自有分类
 	local keep = {}
 	for _, a in ipairs(d.apps) do
-		if tostring(a.feed or "") == fid and not seen_app[a] then
-			-- pruned
+		local lc_name = (a.name or ""):lower()
+		local aliased_target = alias_to_app[lc_name]
+		local should_prune = tostring(a.feed or "") == fid and not a.curated
+			and (not seen_app[a] or is_routing_geosite(lc_name) or (aliased_target ~= nil and aliased_target ~= a))
+		if should_prune then
+			-- 保留用户在被裁剪 feed 应用上手工添加的签名或 IP 签名
+			if aliased_target and aliased_target ~= a then
+				append_manual_sigs(aliased_target, a)
+			else
+				local man_sigs = {}
+				for _, s in ipairs(a.sigs or {}) do
+					if s.manual == true or (s.ip and s.ip ~= "") then
+						man_sigs[#man_sigs + 1] = s
+					end
+				end
+				if #man_sigs > 0 then
+					a.sigs = man_sigs
+					a.feed = nil
+					keep[#keep + 1] = a
+				end
+			end
 		else
 			keep[#keep + 1] = a
 		end
@@ -610,6 +699,7 @@ M.feed_skip = feed_skip
 M.parse_domain_list = parse_domain_list
 M.merge_app_feed = merge_app_feed
 M.geosite_categories = geosite_categories
+M.is_routing_geosite = is_routing_geosite
 M.merge_geosite = merge_geosite
 M.load_feeds = load_feeds
 M.fetch_feed = fetch_feed

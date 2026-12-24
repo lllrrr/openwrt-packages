@@ -212,7 +212,30 @@ var DICT = {
 		'settings.wg': 'WireGuard',
 		'settings.wg_full': 'WireGuard 节点',
 		'settings.system': '系统',
-		'settings.system_full': '通知、自检与备份'
+		'settings.system_full': '通知、自检与备份',
+		'settings.logs': '日志',
+		'settings.logs_full': '事件、登录与调试日志',
+
+		// Event Logs
+		'logs.title': '日志中心',
+		'logs.desc': '系统事件、登录审计、操作记录与调试日志',
+		'logs.debug_on': 'Debug: 开',
+		'logs.debug_off': 'Debug: 关',
+		'logs.auto_on': '自动刷新 5s',
+		'logs.auto_off': '自动刷新',
+		'logs.export': '导出',
+		'logs.clear': '清空',
+		'logs.search': '过滤事件、IP、用户、关键字...',
+		'logs.empty': '当前筛选条件下暂无日志',
+		'logs.loading': '正在加载事件日志...',
+		'logs.src_all': '全部',
+		'logs.src_auth': '登录',
+		'logs.src_action': '操作',
+		'logs.src_daemon': '守护',
+		'logs.src_system': '系统',
+		'logs.confirm_clear': '确认清空全部事件日志？',
+		'logs.cleared': '事件日志已清空',
+		'logs.exported': '已导出 {count} 条日志'
 	},
 
 	en: {
@@ -423,7 +446,30 @@ var DICT = {
 		'settings.wg': 'WireGuard',
 		'settings.wg_full': 'WireGuard Endpoints',
 		'settings.system': 'System',
-		'settings.system_full': 'Selfcheck, Alerts & Backup'
+		'settings.system_full': 'Selfcheck, Alerts & Backup',
+		'settings.logs': 'Logs',
+		'settings.logs_full': 'Events, Auth & Debug Logs',
+
+		// Event Logs
+		'logs.title': 'Logs',
+		'logs.desc': 'Events, authentication, audit actions, and debug logs',
+		'logs.debug_on': 'Debug: On',
+		'logs.debug_off': 'Debug: Off',
+		'logs.auto_on': 'Auto 5s',
+		'logs.auto_off': 'Auto',
+		'logs.export': 'Export',
+		'logs.clear': 'Clear',
+		'logs.search': 'Filter event, IP, user, keyword...',
+		'logs.empty': 'No matching log entries',
+		'logs.loading': 'Loading event logs...',
+		'logs.src_all': 'All',
+		'logs.src_auth': 'Auth',
+		'logs.src_action': 'Action',
+		'logs.src_daemon': 'Daemon',
+		'logs.src_system': 'System',
+		'logs.confirm_clear': 'Clear all event logs?',
+		'logs.cleared': 'Event logs cleared',
+		'logs.exported': 'Exported {count} log entries'
 	}
 };
 
@@ -435,43 +481,80 @@ function normalizeLang(lang) {
 	return null;
 }
 
-function getLang() {
-	try {
-		var saved = normalizeLang(localStorage.getItem(STORAGE_KEY));
-		if (saved) return saved;
-	} catch (e) {}
+function normalizeLangPref(v) {
+	if (!v) return 'auto';
+	var s = String(v).trim().toLowerCase();
+	if (s === 'auto') return 'auto';
+	return normalizeLang(s) || 'auto';
+}
 
-	if (typeof document !== 'undefined' && document.documentElement) {
-		var attr = normalizeLang(document.documentElement.getAttribute('data-zora-lang'));
-		if (attr) return attr;
+function resolveSystemLang() {
+	var raw = '';
+	if (typeof document !== 'undefined') {
+		if (document.documentElement) {
+			raw = String(document.documentElement.getAttribute('data-luci-lang') || '').trim();
+		}
+		if ((!raw || raw.toLowerCase() === 'auto') && document.body && document.body.className) {
+			var m = String(document.body.className).match(/\blang_([a-z0-9_-]+)/i);
+			if (m && m[1]) raw = m[1].trim();
+		}
 	}
-
+	if ((!raw || raw.toLowerCase() === 'auto') && typeof window !== 'undefined' && window.L && window.L.env && window.L.env.lang) {
+		raw = String(window.L.env.lang).trim();
+	}
+	if (raw && raw.toLowerCase() !== 'auto') {
+		return /^zh/i.test(raw) ? 'zh' : 'en';
+	}
 	if (typeof navigator !== 'undefined') {
-		var nav = String(navigator.language || navigator.userLanguage || '').toLowerCase();
-		return nav.indexOf('zh') === 0 ? 'zh' : 'en';
+		var nav = String(navigator.language || navigator.userLanguage || '').trim();
+		if (nav) return /^zh/i.test(nav) ? 'zh' : 'en';
 	}
 	return 'zh';
 }
 
-function applyDomLang(lang) {
+function getLangPref() {
+	try {
+		var saved = localStorage.getItem(STORAGE_KEY);
+		if (saved != null && saved !== '') return normalizeLangPref(saved);
+	} catch (e) {}
+
 	if (typeof document !== 'undefined' && document.documentElement) {
-		document.documentElement.setAttribute('data-zora-lang', lang);
-		document.documentElement.lang = (lang === 'en' ? 'en' : 'zh-CN');
+		var attr = document.documentElement.getAttribute('data-zora-lang-pref');
+		if (attr) return normalizeLangPref(attr);
+	}
+
+	return 'auto';
+}
+
+function getLang() {
+	var pref = getLangPref();
+	if (pref === 'zh' || pref === 'en') return pref;
+	return resolveSystemLang();
+}
+
+function applyDomLang(resolved, pref) {
+	var r = (resolved === 'en') ? 'en' : 'zh';
+	var p = normalizeLangPref(pref != null ? pref : getLangPref());
+	if (typeof document !== 'undefined' && document.documentElement) {
+		document.documentElement.setAttribute('data-zora-lang-pref', p);
+		document.documentElement.setAttribute('data-zora-lang', r);
+		document.documentElement.lang = (r === 'en' ? 'en' : 'zh-CN');
 	}
 }
 
-function setLang(lang, skipEvent) {
-	var norm = normalizeLang(lang) || 'zh';
+function setLang(v, skipEvent) {
+	var pref = normalizeLangPref(v);
+	var resolved = (pref === 'auto') ? resolveSystemLang() : pref;
 	try {
-		localStorage.setItem(STORAGE_KEY, norm);
+		localStorage.setItem(STORAGE_KEY, pref);
 	} catch (e) {}
-	applyDomLang(norm);
+	applyDomLang(resolved, pref);
 	if (!skipEvent && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
 		try {
-			window.dispatchEvent(new CustomEvent('zora:lang-changed', { detail: { lang: norm } }));
+			window.dispatchEvent(new CustomEvent('zora:lang-changed', { detail: { lang: resolved, pref: pref } }));
 		} catch (e) {}
 	}
-	return norm;
+	return resolved;
 }
 
 function toggleLang() {
@@ -498,11 +581,15 @@ function t(key, vars) {
 	return str;
 }
 
-applyDomLang(getLang());
+applyDomLang(getLang(), getLangPref());
 
 var api = {
 	STORAGE_KEY: STORAGE_KEY,
 	DICT: DICT,
+	normalizeLangPref: normalizeLangPref,
+	resolveSystemLang: resolveSystemLang,
+	getLangPref: getLangPref,
+	setLangPref: setLang,
 	getLang: getLang,
 	setLang: setLang,
 	toggleLang: toggleLang,

@@ -147,7 +147,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # App only; install the core later from LuCI
-./scripts/build-luci-package.sh 0.3.14 dist
+./scripts/build-luci-package.sh 0.4.2 dist
 
 # App with embedded core (pick the asset for your CPU)
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -155,7 +155,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.3.14 dist-embedded \
+./scripts/build-luci-package.sh 0.4.2 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -182,16 +182,34 @@ One-command release (local validation → commit and push `main` → push the `v
 
 ```sh
 ./scripts/release-trigger.sh            # next patch version, e.g. 0.3.7 -> 0.3.8
-./scripts/release-trigger.sh 0.4.0      # or an explicit version
+./scripts/release-trigger.sh 0.4.2      # or an explicit version
 ./scripts/release-trigger.sh --dry-run  # show the plan only
 ```
 
-You can also run the `Standalone release` workflow manually in Actions: choose the `main` branch and enter a version matching `PKG_VERSION` in the root `Makefile`. Published tags are immutable; historical tag mappings are in [CHANGELOG.md](CHANGELOG.md). To rehearse core verification locally:
+You can also run the `Standalone release` workflow manually in Actions: choose the `main` branch and enter a version matching `PKG_VERSION` in the root `Makefile`. The manual `Release` workflow requires a single artifact lineage: `source` (quick packages built from this repo) or `buddy` (byte-identical firmware-built apks from `buddy-latest`, with a strict version match); the two are never mixed in one tag. Published tags are immutable; historical tag mappings are in [CHANGELOG.md](CHANGELOG.md). To rehearse core verification locally:
 
 ```sh
 sh scripts/fetch-core-assets.sh dist-core
 (cd dist-core && sha256sum -c SHA256SUMS.core)
 ```
+
+## Local validation
+
+Dev tooling is pinned in `package.json` / `package-lock.json` (test and lint
+only; the packaged firmware files contain no npm runtime dependencies):
+
+```sh
+npm ci                 # install pinned jsdom / eslint
+npm test               # unified entry: lint + node:test + architecture/service/integration/package checks
+npm run lint           # ShellCheck + ESLint
+npm run test:unit      # node:test unit suite only
+```
+
+Browser assertions run against a real LuCI client tree pinned by
+`.luci-res.lock` in CI; locally set `LUCI_RES` to
+`modules/luci-base/htdocs/luci-static/resources` before `npm test` (or
+`npm run test:client`). Without it the DOM checks are skipped and all other
+checks still run.
 
 ## Persistence and upgrades
 

@@ -55,7 +55,6 @@ var retryCount = 0;
 var progressState = { generation: 0, timer: null, failures: 0 };
 var progressSession = null;
 var progressPaused = false;
-var activeOperation = null;
 
 function isAttached(node) {
 	return !!(node && document.body && typeof document.body.contains === 'function' && document.body.contains(node));
@@ -571,7 +570,6 @@ function runCoreAction(label, desc, args, timeout) {
 			cancelReject({ code: 'operation_cancelled' });
 	});
 	var progress = startCoreProgressPolling(nodes.log);
-	activeOperation = progress.token;
 
 	var cancelPromise = new Promise(function(resolve, reject) {
 		cancelReject = reject;
@@ -614,10 +612,6 @@ function runCoreAction(label, desc, args, timeout) {
 			setCoreProgressFinished(nodes, _('Core operation failed'), renderCoreError(errorResult));
 			return false;
 		});
-	}).then(function(ok) {
-		if (activeOperation === progress.token)
-			activeOperation = null;
-		return ok;
 	});
 }
 

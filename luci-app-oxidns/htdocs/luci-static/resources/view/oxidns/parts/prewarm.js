@@ -5,6 +5,7 @@
 'require ui';
 'require view.oxidns.modal as modal';
 'require view.oxidns.styles as styles';
+'require view.oxidns.tabs as tabs';
 
 var callPrewarmRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -31,18 +32,7 @@ var callPrewarmCoverage = rpc.declare({
 	expect: {}
 });
 
-var callPrewarmAudit = rpc.declare({
-	object: 'luci.oxidns',
-	method: 'prewarm_audit',
-	expect: {}
-});
-
-var callPrewarmPrune = rpc.declare({
-	object: 'luci.oxidns',
-	method: 'prewarm_prune',
-	expect: {}
-});
-
+var PREWARM_PRUNE_RPC = { object: 'luci.oxidns', method: 'prewarm_prune' };
 var PREWARM_RUN_RPC = { object: 'luci.oxidns', method: 'prewarm_run' };
 /* A full --once pass is synchronous in rpcd: up to 200 list entries x 3
  * record types, 4 workers, 2s query timeout and a UDP->TCP retry can take
@@ -62,6 +52,11 @@ var BACKEND_ERRORS = {
 	prewarm_write_failed: _('The prewarm list cannot be written.'),
 	prewarm_save_failed: _('The prewarm settings cannot be committed.'),
 	uci_unavailable: _('The UCI command is not available.'),
+	invalid_prewarm_enabled: _('The prewarm enabled flag must be true or false.'),
+	invalid_warm_keeper: _('The dynamic warm keeper flag must be true or false.'),
+	prewarm_busy: _('Another prewarm pass is already running; try again after it finishes.'),
+	prewarm_run_failed: _('The prewarm pass failed.'),
+	prewarm_unavailable: _('The prewarm helper is not installed on this device.'),
 	prewarm_failed: _('The prewarm operation failed.'),
 	api_unavailable: _('The OxiDNS core API is unavailable; classification could not be verified.'),
 	curl_missing: _('curl is not installed on this device.'),
@@ -176,7 +171,7 @@ function callLongRpc(desc, seconds) {
 	});
 }
 
-function numericField(id, fallback, min, max) {
+function numericField(id, min, max) {
 	var raw = String(field(id) || '').trim();
 	if (!/^[0-9]+$/.test(raw)) {
 		setStatus(_('Enter a number between %d and %d.').format(min, max), true);
@@ -197,11 +192,11 @@ function savePrewarm() {
 	 * port=0 表示跟随 config.yaml；protocol=auto、server='' 同理。 */
 	var enabled = checked('oxidns-prewarm-enabled');
 	var warmKeeper = checked('oxidns-prewarm-warm-keeper');
-	var port = numericField('oxidns-prewarm-port', 0, 0, 65535);
+	var port = numericField('oxidns-prewarm-port', 0, 65535);
 	if (port === null)
 		return Promise.resolve();
 
-	var interval = numericField('oxidns-prewarm-interval', 300, 0, 86400);
+	var interval = numericField('oxidns-prewarm-interval', 0, 86400);
 	if (interval === null)
 		return Promise.resolve();
 	/* The backend accepts 0 (once) or 60..86400. Reject 1..59 here so the
@@ -304,28 +299,25 @@ function runPrewarm() {
 
 /* One-off classification: cn_all / local_domains are evaluated ahead of
  * prewarm_pool in seq_resolve and resolve instantaneously, so they never need
- * warming. Audit first using the core's own routing verdict (one dig per
- * unknown name), then remove the confirmed CN/local entries. */
+ * warming. `prewarm_prune` already performs the core-verdict classification
+ * with one dig per unknown name and commits the survivors; doing a separate
+ * `prewarm_audit` pass first doubled the dig work and could exceed the default
+ * RPC timeout. Use the long-timeout RPC for the single prune pass. */
 function auditAndPrune() {
 	modal.busy(_('OxiDNS'), _('Checking prewarm list against CN/local routing...'));
-	return Promise.resolve(callPrewarmAudit()).then(function(audit) {
-		if (!audit || audit.ok === false)
-			throw audit || new Error('prewarm audit failed');
-		if (!audit.removed || audit.removed <= 0) {
-			modal.hide();
+	return callLongRpc(PREWARM_PRUNE_RPC, PREWARM_RUN_TIMEOUT_SECONDS).then(function(result) {
+		modal.hide();
+		if (!result || result.ok === false) {
+			setStatus(backendMessage(result, _('Failed to prune the prewarm list')), true);
+			return;
+		}
+		if (!result.removed || result.removed <= 0) {
 			setStatus(_('Prewarm list is clean: no CN/local domains found.'), false);
 			return;
 		}
-		return Promise.resolve(callPrewarmPrune()).then(function(result) {
-			modal.hide();
-			if (!result || result.ok === false) {
-				setStatus(backendMessage(result, _('Failed to prune the prewarm list')), true);
-				return;
-			}
-			var names = (result.removed_domains || audit.removed_domains || []).join(', ');
-			reloadView(_('Removed %s CN/local domain(s) from the prewarm list: %s.')
-				.format(result.removed, names));
-		});
+		var names = (result.removed_domains || []).join(', ');
+		reloadView(_('Removed %s CN/local domain(s) from the prewarm list: %s.')
+			.format(result.removed, names));
 	}).catch(function(err) {
 		modal.hide();
 		setStatus(backendMessage(err, _('Failed to check the prewarm list')), true);
@@ -580,12 +572,42 @@ function prewarmCoveragePanel(coverage) {
 var HEALTH_POLL_MS = 3000;
 var healthPollTimer = null;
 var healthPollBusy = false;
+var coverageTimer = null;
+var pollViewRoot = null;
+var pollActive = true;
+var lastWarmStatus = null;
+var unwatchActivation = null;
+var detachObserver = null;
+
+function isAttached(node) {
+	return !!(node && document.body && typeof document.body.contains === 'function' &&
+		document.body.contains(node));
+}
 
 function stopHealthPolling() {
 	if (healthPollTimer !== null) {
 		clearInterval(healthPollTimer);
 		healthPollTimer = null;
 	}
+	if (coverageTimer !== null) {
+		clearTimeout(coverageTimer);
+		coverageTimer = null;
+	}
+}
+
+function disposeHealthPolling() {
+	stopHealthPolling();
+	pollActive = false;
+	lastWarmStatus = null;
+	if (unwatchActivation) {
+		unwatchActivation();
+		unwatchActivation = null;
+	}
+	if (detachObserver) {
+		detachObserver.disconnect();
+		detachObserver = null;
+	}
+	pollViewRoot = null;
 }
 
 function replacePanel(id, node) {
@@ -595,27 +617,40 @@ function replacePanel(id, node) {
 }
 
 function refreshCoverageOnce() {
+	coverageTimer = null;
+	if (!pollActive || !isAttached(pollViewRoot))
+		return Promise.resolve(null);
 	return Promise.resolve(callPrewarmCoverage()).then(function(coverage) {
+		if (!pollActive || !isAttached(pollViewRoot))
+			return null;
 		replacePanel('oxidns-prewarm-coverage-panel', prewarmCoveragePanel(coverage));
+		return coverage;
 	}).catch(function() {
 		return null;
 	});
 }
 
 function pollHealthUntilReady() {
-	if (healthPollBusy)
+	if (healthPollBusy || !pollActive || !isAttached(pollViewRoot)) {
+		stopHealthPolling();
 		return;
+	}
 	healthPollBusy = true;
 	Promise.resolve(callWarmKeeperStatus()).then(function(status) {
+		if (!pollActive || !isAttached(pollViewRoot)) {
+			stopHealthPolling();
+			return;
+		}
 		if (!status)
 			return;
+		lastWarmStatus = status;
 		replacePanel('oxidns-warm-status-panel', warmKeeperStatusPanel(status));
 		if (status.health === 'READY') {
 			stopHealthPolling();
 			setStatus(_('Health checks all passed; the first warm pass has started.'), false);
 			/* The first warm pass is still filling cache_warm; refresh the
 			 * coverage table once shortly after readiness (not a poll). */
-			setTimeout(refreshCoverageOnce, 8000);
+			coverageTimer = setTimeout(refreshCoverageOnce, 8000);
 		}
 		else if (status.enabled === 0 || status.running === 0)
 			stopHealthPolling();
@@ -628,7 +663,8 @@ function pollHealthUntilReady() {
 
 function maybeStartHealthPolling(status) {
 	stopHealthPolling();
-	if (!status)
+	lastWarmStatus = status || null;
+	if (!status || !pollActive || !isAttached(pollViewRoot))
 		return;
 	var on = status.enabled === true || status.enabled === 1;
 	var running = status.running === true || status.running === 1;
@@ -799,8 +835,39 @@ return baseclass.extend({
 				}, settings.flash_notice || '')
 			])
 		]));
+		/* Dispose the previous render's timers/observers before reusing the
+		 * module-level poll state (reloadView re-renders in place). */
+		disposeHealthPolling();
 		viewHandle.root = viewRoot;
-		maybeStartHealthPolling(settings.warm_status);
+		pollViewRoot = viewRoot;
+		pollActive = true;
+		/* LuCI inserts the returned root only after render() completes. */
+		window.setTimeout(function() {
+			if (pollViewRoot !== viewRoot || !isAttached(viewRoot))
+				return;
+			unwatchActivation = tabs.watchActivation(viewRoot, function onActivate() {
+				if (pollViewRoot !== viewRoot)
+					return;
+				pollActive = true;
+				maybeStartHealthPolling(lastWarmStatus);
+			}, function onInactive() {
+				if (pollViewRoot !== viewRoot)
+					return;
+				pollActive = false;
+				stopHealthPolling();
+			});
+			/* LuCI does not call a dispose hook on navigation; the pane can
+			 * stay hidden in the DOM, so watch for actual detachment too. */
+			var viewHost = document.getElementById('view');
+			if (viewHost && typeof MutationObserver === 'function') {
+				detachObserver = new MutationObserver(function() {
+					if (!isAttached(viewRoot))
+						disposeHealthPolling();
+				});
+				detachObserver.observe(viewHost, { 'childList': true });
+			}
+			maybeStartHealthPolling(settings.warm_status);
+		}, 0);
 		return viewRoot;
 	},
 

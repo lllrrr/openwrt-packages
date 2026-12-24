@@ -1,5 +1,3 @@
-
-
 'use strict';
 'require view';
 'require form';
@@ -10,28 +8,22 @@
 'require poll';
 
 /*
- * Constants - only frontend-relevant values
+ * Constants
  */
 const CONSTANTS = {
-	// Default ports (used in placeholders)
 	HBBS_DEFAULT_PORT: '21116',
 	HBBR_DEFAULT_PORT: '21117',
-
-	// Polling interval (seconds)
-	POLL_INTERVAL: 3,
-
-	// Colors for status display
-	COLORS: {
-		SUCCESS: 'green',
-		ERROR: 'red',
-		MUTED: 'gray',
-		INFO: '#888'
-	}
+	POLL_INTERVAL: 3
 };
 
 /*
  * RPC declarations
  */
+const callGetOverview = rpc.declare({
+	object: 'luci.rustdeskd',
+	method: 'get_overview'
+});
+
 const callGetStatus = rpc.declare({
 	object: 'luci.rustdeskd',
 	method: 'get_status'
@@ -54,7 +46,13 @@ const callRegenerateKey = rpc.declare({
 
 const callUpdateCore = rpc.declare({
 	object: 'luci.rustdeskd',
-	method: 'update_core'
+	method: 'update_core',
+	params: ['target']
+});
+
+const callGetUpdateStatus = rpc.declare({
+	object: 'luci.rustdeskd',
+	method: 'get_update_status'
 });
 
 const callCreateBackup = rpc.declare({
@@ -74,6 +72,1126 @@ const callServiceAction = rpc.declare({
 	params: ['action']
 });
 
+const callToggleComponent = rpc.declare({
+	object: 'luci.rustdeskd',
+	method: 'toggle_component',
+	params: ['component', 'action']
+});
+
+const callToggleFirewall = rpc.declare({
+	object: 'luci.rustdeskd',
+	method: 'toggle_firewall',
+	params: ['enabled']
+});
+
+/*
+ * Scoped stylesheet following luci-frontend-design-spec.md
+ */
+const VIEW_CSS = `
+/* Page Title & Inline Service Badge */
+#cbi-rustdeskd h2.rustdeskd-page-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin: 0 0 6px 0 !important;
+	padding: 0 !important;
+	border: none !important;
+	font-size: 20px;
+	font-weight: 700;
+	color: var(--text-color-high);
+}
+
+.rustdeskd-page-descr {
+	margin: 0 0 16px 0 !important;
+	font-size: 13px;
+	color: var(--text-color-medium);
+}
+
+/* Segmented Control Navigation Tabs (Bootstrap 23.05 + 25.12+ Light/Dark) */
+#cbi-rustdeskd .cbi-tabmenu,
+#maincontent ul.tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 4px;
+	margin: 0 0 16px 0 !important;
+	border-radius: 8px;
+	background: var(--background-color-medium);
+	background: color-mix(in srgb, var(--background-color-low) 60%, var(--background-color-high));
+	border: 1px solid var(--border-color-low);
+	background-image: none;
+	background-size: auto;
+	list-style: none;
+}
+
+#cbi-rustdeskd .cbi-tabmenu > li,
+#maincontent ul.tabs > li {
+	height: auto !important;
+	max-width: none;
+	margin: 0 !important;
+	border-radius: 6px;
+	border: 1px solid transparent;
+	background: transparent;
+	background-image: none;
+	color: var(--text-color-medium);
+	transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+#cbi-rustdeskd .cbi-tabmenu > li > a,
+#maincontent ul.tabs > li > a {
+	display: block;
+	padding: 6px 14px;
+	line-height: 1.4;
+	font-size: 13.5px;
+	font-weight: 500;
+	border-radius: 6px;
+	background: transparent;
+	color: inherit;
+	text-decoration: none;
+}
+
+#cbi-rustdeskd .cbi-tabmenu > li.cbi-tab-disabled:hover,
+#maincontent ul.tabs > li:not(.active):hover {
+	background: var(--background-color-high);
+	background-image: none;
+	color: var(--primary-color-high);
+}
+
+#cbi-rustdeskd .cbi-tabmenu > li.cbi-tab:not(.cbi-tab-disabled),
+#maincontent ul.tabs > li.active {
+	background: var(--background-color-high);
+	background-image: none;
+	border-color: var(--border-color-low);
+	color: var(--primary-color-high);
+	font-weight: 600;
+	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+/* Transparent map container so outer boxes define layout */
+#cbi-rustdeskd,
+#cbi-rustdeskd .cbi-section {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	padding: 0;
+	margin: 0;
+}
+
+/* Outer Dashboard Panels */
+.rustdeskd-outer-box {
+	border-radius: 10px;
+	border: 1px solid var(--border-color-low);
+	background: var(--background-color-medium);
+	background: color-mix(in srgb, var(--background-color-low) 60%, var(--background-color-high));
+	padding: 18px 20px;
+	margin: 0 0 16px 0;
+	box-sizing: border-box;
+}
+
+#rustdeskd_status_panel,
+.rustdeskd-title-box {
+	background: var(--background-color-high);
+	border: 1px solid var(--border-color-low);
+	padding: 20px 24px;
+	box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+
+.rustdeskd-title-box .rustdeskd-page-descr {
+	margin: 0 !important;
+}
+
+/* Header Bar & Toolbar */
+.rustdeskd-header-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-bottom: 14px;
+}
+
+.rustdeskd-header-left {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.rustdeskd-header-bar h3 {
+	margin: 0 !important;
+	padding: 0 !important;
+	border: none !important;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--text-color-high);
+}
+
+.rustdeskd-ver-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	font-weight: 600;
+	font-family: var(--font-mono, monospace);
+	color: var(--text-color-medium);
+	background: var(--background-color-low);
+	border: 1px solid var(--border-color-low);
+}
+
+.rustdeskd-toolbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.rustdeskd-toolbar .btn[disabled] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+/* 4-Column Summary Grid (Fixed 4 columns on desktop >860px) */
+.rustdeskd-summary-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.rustdeskd-card {
+	min-height: 92px;
+	padding: 14px 16px;
+	border-radius: 8px;
+	border: 1px solid var(--border-color-medium);
+	background: var(--background-color-high);
+	box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	box-sizing: border-box;
+}
+
+.rustdeskd-card-ok {
+	border-color: rgba(var(--success-color-high-rgb), 0.32);
+	border-color: color-mix(in srgb, var(--success-color-high) 35%, var(--border-color-low));
+	background: var(--background-color-high);
+	background: color-mix(in srgb, var(--success-color-high) 5%, var(--background-color-high));
+}
+
+.rustdeskd-card-info {
+	border-color: rgba(59, 130, 246, 0.32);
+	border-color: color-mix(in srgb, var(--primary-color-high) 35%, var(--border-color-low));
+	background: var(--background-color-high);
+	background: color-mix(in srgb, var(--primary-color-high) 4%, var(--background-color-high));
+}
+
+.rustdeskd-card-warn {
+	border-color: rgba(245, 158, 11, 0.42);
+	border-color: color-mix(in srgb, var(--warn-color-high, #f59e0b) 45%, var(--border-color-low));
+	background: var(--background-color-high);
+	background: color-mix(in srgb, var(--warn-color-high, #f59e0b) 7%, var(--background-color-high));
+}
+
+.rustdeskd-card-err {
+	border-color: rgba(var(--error-color-high-rgb), 0.32);
+	border-color: color-mix(in srgb, var(--error-color-high) 35%, var(--border-color-low));
+	background: var(--background-color-high);
+	background: color-mix(in srgb, var(--error-color-high) 5.5%, var(--background-color-high));
+}
+
+.rustdeskd-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.rustdeskd-card-title {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--text-color-medium);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.rustdeskd-card-body {
+	flex: 1 1 auto;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.rustdeskd-card-main {
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.35;
+	margin: 2px 0;
+	color: var(--text-color-high);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.rustdeskd-card-main-service {
+	font-weight: 700;
+	text-align: left;
+}
+
+.rustdeskd-card-sub {
+	font-size: 12px;
+	line-height: 24px;
+	color: var(--text-color-medium);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.rustdeskd-card-sub-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 24px;
+}
+
+.rustdeskd-card-sub-row .rustdeskd-card-sub {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.rustdeskd-card-btn {
+	flex-shrink: 0;
+	padding: 2px 10px !important;
+	font-size: 12px !important;
+	line-height: 1.4 !important;
+	height: auto !important;
+	min-height: 24px !important;
+}
+
+.rustdeskd-card-btn[disabled] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+/* Status Dots & Pills */
+.rustdeskd-dot {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	font-weight: 600;
+	line-height: 1.4;
+	white-space: nowrap;
+	border: 1px solid transparent;
+}
+
+#maincontent h2.rustdeskd-page-title .rustdeskd-dot {
+	font-size: 12px;
+	padding: 3px 10px;
+}
+
+.rustdeskd-dot::before {
+	content: '';
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	flex-shrink: 0;
+}
+
+.rustdeskd-dot-ok {
+	color: var(--success-color-low);
+	background: rgba(var(--success-color-high-rgb), 0.12);
+}
+
+.rustdeskd-dot-info {
+	color: var(--primary-color-low);
+	background: rgba(59, 130, 246, 0.12);
+	background: color-mix(in srgb, var(--primary-color-high) 12%, transparent);
+}
+
+.rustdeskd-dot-warn {
+	color: var(--text-color-high);
+	background: rgba(245, 158, 11, 0.18);
+	background: color-mix(in srgb, var(--warn-color-high, #f59e0b) 22%, transparent);
+	border-color: rgba(245, 158, 11, 0.35);
+	border-color: color-mix(in srgb, var(--warn-color-high, #f59e0b) 35%, transparent);
+}
+
+.rustdeskd-dot-warn::before {
+	background: var(--warn-color-high, #f59e0b);
+}
+
+.rustdeskd-dot-err {
+	color: var(--error-color-low);
+	background: rgba(var(--error-color-high-rgb), 0.12);
+}
+
+.rustdeskd-dot-muted {
+	color: var(--text-color-medium);
+	background: var(--background-color-low);
+	border-color: var(--border-color-low);
+}
+
+:root[data-darkmode="true"] .rustdeskd-dot-ok,
+:root[data-darkmode="true"] .rustdeskd-tag-ok {
+	color: var(--success-color-high);
+}
+
+:root[data-darkmode="true"] .rustdeskd-dot-info,
+:root[data-darkmode="true"] .rustdeskd-tag-info {
+	color: var(--primary-color-high);
+}
+
+:root[data-darkmode="true"] .rustdeskd-dot-warn,
+:root[data-darkmode="true"] .rustdeskd-tag-warn {
+	color: var(--warn-color-low);
+}
+
+:root[data-darkmode="true"] .rustdeskd-dot-err,
+:root[data-darkmode="true"] .rustdeskd-tag-err {
+	color: var(--error-color-high);
+}
+
+/* Status Tags inside Tables */
+.rustdeskd-tag {
+	display: inline-block;
+	padding: 2px 9px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	font-weight: 600;
+	line-height: 1.4;
+	white-space: nowrap;
+}
+
+.rustdeskd-tag-ok {
+	color: var(--success-color-low);
+	background: rgba(var(--success-color-high-rgb), 0.12);
+}
+
+.rustdeskd-tag-info {
+	color: var(--primary-color-low);
+	background: rgba(59, 130, 246, 0.12);
+	background: color-mix(in srgb, var(--primary-color-high) 12%, transparent);
+}
+
+.rustdeskd-tag-warn {
+	color: var(--text-color-high);
+	background: rgba(245, 158, 11, 0.18);
+	background: color-mix(in srgb, var(--warn-color-high) 22%, transparent);
+}
+
+.rustdeskd-tag-err {
+	color: var(--error-color-low);
+	background: rgba(var(--error-color-high-rgb), 0.12);
+}
+
+.rustdeskd-tag-muted {
+	color: var(--text-color-medium);
+	background: var(--background-color-low);
+}
+
+/* Callout / Notice & Status Banner */
+.rustdeskd-banner {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-top: 14px;
+	padding: 10px 14px;
+	border-radius: 8px;
+	border: 1px solid var(--border-color-low);
+	background: var(--background-color-low);
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--text-color-high);
+}
+
+.rustdeskd-banner::before {
+	content: '';
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	flex-shrink: 0;
+	background: var(--text-color-medium);
+}
+
+.rustdeskd-banner-ok {
+	border-color: rgba(var(--success-color-high-rgb), 0.30);
+	border-color: color-mix(in srgb, var(--success-color-high) 30%, var(--border-color-low));
+	background: rgba(var(--success-color-high-rgb), 0.06);
+	background: color-mix(in srgb, var(--success-color-high) 6%, var(--background-color-high));
+}
+
+.rustdeskd-banner-ok::before {
+	background: var(--success-color-high);
+}
+
+.rustdeskd-banner-warn {
+	border-color: rgba(245, 158, 11, 0.38);
+	border-color: color-mix(in srgb, var(--warn-color-high, #f59e0b) 40%, var(--border-color-low));
+	background: rgba(245, 158, 11, 0.08);
+	background: color-mix(in srgb, var(--warn-color-high, #f59e0b) 8%, var(--background-color-high));
+}
+
+.rustdeskd-banner-warn::before {
+	background: var(--warn-color-high, #f59e0b);
+}
+
+.rustdeskd-banner-err {
+	border-color: rgba(var(--error-color-high-rgb), 0.35);
+	border-color: color-mix(in srgb, var(--error-color-high) 38%, var(--border-color-low));
+	background: rgba(var(--error-color-high-rgb), 0.08);
+	background: color-mix(in srgb, var(--error-color-high) 8%, var(--background-color-high));
+}
+
+.rustdeskd-banner-err::before {
+	background: var(--error-color-high);
+}
+
+.rustdeskd-note {
+	margin-top: 12px;
+	padding: 8px 12px;
+	border-radius: 4px;
+	border: 1px solid var(--border-color-low);
+	border-left: 3px solid var(--warn-color-high);
+	background: var(--background-color-high);
+	background: color-mix(in srgb, var(--warn-color-high) 8%, var(--background-color-high));
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--text-color-high);
+}
+
+.rustdeskd-note-info {
+	border-left-color: var(--primary-color-high);
+	background: color-mix(in srgb, var(--primary-color-high) 8%, var(--background-color-high));
+}
+
+.rustdeskd-note-err {
+	border-left-color: var(--error-color-high);
+	background: rgba(var(--error-color-high-rgb), 0.08);
+}
+
+/* Detached Tab-Header Table Pattern */
+.rustdeskd-panel-group + .rustdeskd-panel-group {
+	margin-top: 18px;
+}
+
+.rustdeskd-panel-head {
+	display: inline-flex;
+	min-width: 176px;
+	height: 36px;
+	box-sizing: border-box;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin: 0 0 8px 0 !important;
+	padding: 0 14px;
+	border: 1px solid var(--border-color-medium);
+	border-color: color-mix(in srgb, var(--primary-color-high) 24%, var(--border-color-medium));
+	border-radius: 8px;
+	background: var(--background-color-high);
+	background: color-mix(in srgb, var(--primary-color-high) 7%, var(--background-color-high));
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--primary-color-low);
+	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+:root[data-darkmode="true"] .rustdeskd-panel-head {
+	color: var(--primary-color-high);
+}
+
+.rustdeskd-count-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--background-color-high);
+	border: 1px solid var(--border-color-low);
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--text-color-medium);
+}
+
+.rustdeskd-panel-body {
+	border-radius: 8px;
+	border: 1px solid var(--border-color-medium);
+	background: var(--background-color-high);
+	overflow-x: auto;
+	overflow-y: hidden;
+	box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.rustdeskd-panel-body .table {
+	width: 100%;
+	margin: 0 !important;
+	border: none !important;
+	border-collapse: collapse;
+}
+
+.rustdeskd-panel-body .table .tr.table-titles {
+	background: var(--background-color-medium);
+	background: color-mix(in srgb, var(--background-color-low) 40%, var(--background-color-high));
+}
+
+.rustdeskd-panel-body .table .th {
+	font-size: 11.5px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	color: var(--text-color-medium);
+	white-space: nowrap;
+	padding: 10px 14px;
+	border-top: none !important;
+	border-bottom: 1px solid var(--border-color-low);
+}
+
+.rustdeskd-panel-body .table .tr:not(.table-titles) {
+	background: transparent;
+	transition: background 0.12s ease;
+}
+
+.rustdeskd-panel-body .table .tr:not(.table-titles):hover {
+	background: color-mix(in srgb, var(--primary-color-high) 3%, transparent);
+}
+
+.rustdeskd-panel-body .table .td {
+	padding: 11px 14px;
+	border-top: none !important;
+	border-bottom: 1px solid var(--border-color-low);
+	color: var(--text-color-high);
+	vertical-align: middle;
+	white-space: nowrap;
+}
+
+.rustdeskd-panel-body .table .tr:last-child .td {
+	border-bottom: none;
+}
+
+.rustdeskd-panel-body .table .th.cbi-section-actions,
+.rustdeskd-panel-body .table .td.cbi-section-actions {
+	width: 1%;
+	white-space: nowrap;
+	text-align: right;
+}
+
+.rustdeskd-actions-wrap {
+	display: inline-flex;
+	flex-wrap: nowrap;
+	gap: 6px;
+	justify-content: flex-end;
+}
+
+.rustdeskd-actions-wrap .btn[disabled] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+/* Public Key Box inside Panel Body */
+.rustdeskd-key-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 12px;
+	padding: 14px 16px;
+}
+
+.rustdeskd-key-code {
+	flex: 1 1 280px;
+	min-width: 0;
+	padding: 8px 12px;
+	border-radius: 6px;
+	border: 1px solid var(--border-color-low);
+	background: var(--background-color-low);
+	font-family: var(--font-mono, monospace);
+	font-size: 12px;
+	color: var(--text-color-high);
+	word-break: break-all;
+}
+
+.rustdeskd-key-actions {
+	display: inline-flex;
+	flex-wrap: nowrap;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+.rustdeskd-panel-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px;
+	padding: 10px 14px;
+	border-top: 1px solid var(--border-color-low);
+	background: var(--background-color-medium);
+	background: color-mix(in srgb, var(--background-color-low) 40%, var(--background-color-high));
+}
+
+.rustdeskd-panel-footer-info {
+	flex: 1 1 260px;
+	min-width: 0;
+	font-size: 12px;
+	color: var(--text-color-medium);
+}
+
+.rustdeskd-panel-footer-info .rustdeskd-note {
+	margin-top: 6px;
+}
+
+.rustdeskd-boot-inline {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+/* Lightweight Floating Toast (replaces huge OpenWrt native top banners) */
+.rustdeskd-toast-wrap {
+	position: fixed;
+	top: 18px;
+	right: 20px;
+	z-index: 9999;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-width: 360px;
+	pointer-events: none;
+}
+
+.rustdeskd-toast {
+	pointer-events: auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 10px 14px;
+	border-radius: 8px;
+	border: 1px solid var(--border-color-medium);
+	background: var(--background-color-high);
+	color: var(--text-color-high);
+	font-size: 13px;
+	line-height: 1.45;
+	box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+	animation: rustdeskd-toast-in 0.18s ease-out;
+}
+
+.rustdeskd-toast-ok {
+	border-color: rgba(var(--success-color-high-rgb), 0.4);
+	border-left: 3px solid var(--success-color-high);
+}
+
+.rustdeskd-toast-info {
+	border-color: color-mix(in srgb, var(--primary-color-high) 40%, var(--border-color-medium));
+	border-left: 3px solid var(--primary-color-high);
+}
+
+.rustdeskd-toast-warn {
+	border-color: color-mix(in srgb, var(--warn-color-high, #f59e0b) 45%, var(--border-color-medium));
+	border-left: 3px solid var(--warn-color-high, #f59e0b);
+}
+
+.rustdeskd-toast-err {
+	border-color: rgba(var(--error-color-high-rgb), 0.45);
+	border-left: 3px solid var(--error-color-high);
+}
+
+.rustdeskd-toast-close {
+	background: transparent;
+	border: none;
+	color: var(--text-color-medium);
+	cursor: pointer;
+	font-size: 15px;
+	line-height: 1;
+	padding: 0 2px;
+}
+
+@keyframes rustdeskd-toast-in {
+	from { opacity: 0; transform: translateY(-6px); }
+	to { opacity: 1; transform: translateY(0); }
+}
+
+.rustdeskd-mono {
+	font-family: var(--font-mono, monospace);
+	font-size: 12px;
+}
+
+/* Ensure inactive LuCI tab panes collapse to 0px with no residual box/margin */
+#cbi-rustdeskd [data-tab-title]:not([data-tab-active="true"]) {
+	height: 0 !important;
+	min-height: 0 !important;
+	padding: 0 !important;
+	margin: 0 !important;
+	border: none !important;
+	overflow: hidden !important;
+}
+
+/* Configuration Form Tabs (hbbs / hbbr / backup) */
+#cbi-rustdeskd div[data-tab="general"] > .cbi-value,
+#cbi-rustdeskd div[data-tab="backup"] > .cbi-value,
+#cbi-rustdeskd div[data-tab="log"] > .cbi-value {
+	margin: 0 !important;
+	padding: 0 !important;
+	border: none !important;
+	background: transparent !important;
+	display: block;
+}
+
+#cbi-rustdeskd div[data-tab="general"] > .cbi-value > label.cbi-value-title,
+#cbi-rustdeskd div[data-tab="backup"] > .cbi-value > label.cbi-value-title,
+#cbi-rustdeskd div[data-tab="log"] > .cbi-value > label.cbi-value-title {
+	display: none;
+}
+
+#cbi-rustdeskd div[data-tab="general"] > .cbi-value > .cbi-value-field,
+#cbi-rustdeskd div[data-tab="backup"] > .cbi-value > .cbi-value-field,
+#cbi-rustdeskd div[data-tab="log"] > .cbi-value > .cbi-value-field {
+	width: 100%;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+
+.rustdeskd-backup-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 14px;
+	padding: 16px 18px;
+	border-bottom: 1px solid var(--border-color-low);
+	transition: background 0.12s ease;
+}
+
+.rustdeskd-backup-row:last-child {
+	border-bottom: none;
+}
+
+.rustdeskd-backup-row:hover {
+	background: color-mix(in srgb, var(--primary-color-high) 2.5%, transparent);
+}
+
+.rustdeskd-backup-info {
+	flex: 1 1 300px;
+	min-width: 0;
+}
+
+.rustdeskd-backup-title {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--text-color-high);
+	margin-bottom: 4px;
+}
+
+.rustdeskd-backup-desc {
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--text-color-medium);
+}
+
+.rustdeskd-backup-action {
+	flex-shrink: 0;
+}
+
+.rustdeskd-form-body > .cbi-value {
+	margin: 0 !important;
+	padding: 13px 16px;
+	border-bottom: 1px solid var(--border-color-low);
+	background: transparent;
+	transition: background 0.12s ease;
+}
+
+.rustdeskd-form-body > .cbi-value:last-child {
+	border-bottom: none;
+}
+
+.rustdeskd-form-body > .cbi-value:hover {
+	background: color-mix(in srgb, var(--primary-color-high) 2.5%, transparent);
+}
+
+.rustdeskd-form-body .cbi-value-title {
+	font-weight: 500;
+	color: var(--text-color-high);
+}
+
+.rustdeskd-form-body .cbi-value-description {
+	margin-top: 4px;
+	font-size: 12px;
+	color: var(--text-color-medium);
+}
+
+.rustdeskd-form-body input[type="text"],
+.rustdeskd-form-body input[type="password"],
+.rustdeskd-form-body select {
+	width: 100%;
+	max-width: 460px;
+	border-radius: 6px;
+	box-sizing: border-box;
+}
+
+.rustdeskd-form-body .cbi-dynlist {
+	max-width: 460px;
+}
+
+#cbi-rustdeskd .cbi-page-actions {
+	margin: 14px 0 0 0;
+	padding: 12px 16px;
+	border-radius: 10px;
+	border: 1px solid var(--border-color-low);
+	background: var(--background-color-medium);
+	background: color-mix(in srgb, var(--background-color-low) 60%, var(--background-color-high));
+}
+
+/* Log Viewer Tab (logread.js spec) */
+.rustdeskd-log-panel {
+	border-radius: 8px;
+	border: 1px solid var(--border-color-medium);
+	background: var(--background-color-high);
+	box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+	overflow: hidden;
+}
+
+.rustdeskd-log-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px;
+	padding: 12px 16px;
+	border-bottom: 1px solid var(--border-color-low);
+	background: var(--background-color-medium);
+	background: color-mix(in srgb, var(--background-color-low) 40%, var(--background-color-high));
+}
+
+.rustdeskd-log-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--text-color-high);
+}
+
+.rustdeskd-log-toolbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.rustdeskd-log-toolbar select,
+.rustdeskd-log-toolbar input[type="search"] {
+	height: 30px;
+	padding: 4px 8px;
+	font-size: 12.5px;
+	border-radius: 6px;
+	border: 1px solid var(--border-color-medium);
+	background: var(--background-color-high);
+	color: var(--text-color-high);
+	box-sizing: border-box;
+}
+
+.rustdeskd-log-toolbar input[type="search"] {
+	width: 190px;
+}
+
+.rustdeskd-log-body {
+	padding: 12px 16px 16px 16px;
+}
+
+#rustdesk_syslog {
+	width: 100%;
+	height: 500px;
+	box-sizing: border-box;
+	padding: 12px;
+	border-radius: 6px;
+	border: 1px solid var(--border-color-low);
+	background: var(--background-color-low);
+	color: var(--text-color-high);
+	font-family: var(--font-mono, monospace);
+	font-size: 12px;
+	line-height: 1.5;
+	white-space: pre;
+	overflow: auto;
+	resize: vertical;
+}
+
+/* Tablet Breakpoint */
+@media screen and (max-width: 860px) {
+	.rustdeskd-summary-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+	}
+}
+
+/* Mobile Breakpoint (Phone Landscape & Portrait) */
+@media screen and (max-width: 768px), screen and (max-device-width: 600px) {
+	#cbi-rustdeskd input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]),
+	#cbi-rustdeskd select {
+		font-size: 16px !important;
+		min-height: 36px;
+		box-sizing: border-box;
+	}
+
+	#cbi-rustdeskd .btn,
+	#cbi-rustdeskd button {
+		min-height: 34px;
+	}
+
+	#cbi-rustdeskd .cbi-tabmenu > li,
+	#maincontent ul.tabs > li {
+		flex: 1 1 auto;
+		text-align: center;
+	}
+
+	.rustdeskd-outer-box {
+		padding: 14px 12px;
+	}
+
+	.rustdeskd-toolbar {
+		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px;
+	}
+
+	.rustdeskd-toolbar .btn {
+		width: 100%;
+		box-sizing: border-box;
+	}
+
+	.rustdeskd-toolbar .rustdeskd-boot-inline {
+		grid-column: 1 / -1;
+		justify-content: space-between;
+	}
+
+	.rustdeskd-panel-footer .btn {
+		width: 100%;
+	}
+
+	.rustdeskd-panel-head {
+		font-size: 13px;
+	}
+
+	/* Card-based responsive table */
+	.rustdeskd-panel-body .table .tr.table-titles {
+		display: none !important;
+	}
+
+	.rustdeskd-panel-body .table,
+	.rustdeskd-panel-body .table .tr,
+	.rustdeskd-panel-body .table .td {
+		display: block;
+		width: 100%;
+		box-sizing: border-box;
+	}
+
+	.rustdeskd-panel-body .table .tr:not(.table-titles) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px 12px;
+		padding: 12px 14px;
+		border-bottom: 1px solid var(--border-color-low);
+	}
+
+	.rustdeskd-panel-body .table .tr:not(.table-titles):last-child {
+		border-bottom: none;
+	}
+
+	.rustdeskd-panel-body .table .td {
+		flex: 1 1 calc(50% - 10px);
+		padding: 0;
+		border: none !important;
+		white-space: normal;
+		word-break: break-word;
+	}
+
+	.rustdeskd-panel-body .table .td[data-title]::before {
+		content: attr(data-title);
+		display: block;
+		font-size: 11px;
+		font-weight: 600;
+		color: var(--text-color-medium);
+		margin-bottom: 3px;
+	}
+
+	.rustdeskd-panel-body .table .td.cbi-section-actions {
+		flex: 1 1 100%;
+		width: 100%;
+		text-align: left;
+		padding-top: 8px;
+		border-top: 1px dashed var(--border-color-low) !important;
+	}
+
+	.rustdeskd-actions-wrap {
+		width: 100%;
+	}
+
+	.rustdeskd-actions-wrap .btn {
+		flex: 1 1 auto;
+	}
+
+	/* Stack form values cleanly */
+	#cbi-rustdeskd .cbi-value {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	#cbi-rustdeskd .cbi-value > label.cbi-value-title {
+		text-align: left;
+		width: 100%;
+		float: none;
+		padding: 0 0 6px 0;
+	}
+
+	#cbi-rustdeskd .cbi-value > .cbi-value-field {
+		width: 100%;
+		margin-left: 0;
+	}
+
+	.rustdeskd-log-toolbar {
+		width: 100%;
+	}
+
+	.rustdeskd-log-toolbar select,
+	.rustdeskd-log-toolbar input[type="search"] {
+		flex: 1 1 140px;
+		width: auto;
+	}
+}
+
+/* Narrow Phone Breakpoint */
+@media screen and (max-width: 520px) {
+	.rustdeskd-summary-grid {
+		grid-template-columns: 1fr;
+	}
+
+	.rustdeskd-card-main {
+		font-size: 14px;
+	}
+
+	.rustdeskd-panel-body .table .td {
+		flex: 1 1 100%;
+	}
+
+	.rustdeskd-key-actions {
+		width: 100%;
+	}
+
+	.rustdeskd-key-actions .btn {
+		flex: 1 1 auto;
+	}
+}
+`;
+
 /*
  * Helper functions
  */
@@ -81,30 +1199,14 @@ function handleAction(action) {
 	return fs.exec_direct('/etc/init.d/rustdeskd', [action]);
 }
 
-
-/**
- * Shell metacharacters regex - prevents command injection
- */
 const SHELL_METACHARS = /[;&|$`(){}[\]<>'"\\!]/;
 
-/**
- * Validates a safe string value (no shell metacharacters)
- * Used for URL and path validation
- * @param {string} value - The value to check
- * @returns {boolean|string} True if safe, error message if not
- */
 function containsShellMetachars(value) {
 	if (SHELL_METACHARS.test(value))
 		return _('Invalid characters detected');
 	return true;
 }
 
-/**
- * Validates a key string (alphanumeric and base64 characters only)
- * @param {string} section_id - The section ID
- * @param {string} value - The key value
- * @returns {boolean|string} True if valid, error message if invalid
- */
 function validateKey(section_id, value) {
 	if (!value || value.length === 0)
 		return true;
@@ -113,12 +1215,6 @@ function validateKey(section_id, value) {
 	return true;
 }
 
-/**
- * Validates a URL (must start with http:// or https://)
- * @param {string} section_id - The section ID
- * @param {string} value - The URL value
- * @returns {boolean|string} True if valid, error message if invalid
- */
 function validateURL(section_id, value) {
 	if (!value || value.length === 0)
 		return true;
@@ -130,93 +1226,295 @@ function validateURL(section_id, value) {
 	return true;
 }
 
-
-/**
- * Creates a status indicator HTML string
- * @param {boolean} isActive - Whether the status is active/good
- * @param {string} activeText - Text to show when active
- * @param {string} inactiveText - Text to show when inactive
- * @param {string} [suffix] - Optional suffix to append
- * @returns {string} HTML string
- */
-function createStatusIndicator(isActive, activeText, inactiveText, suffix) {
-	const color = isActive ? CONSTANTS.COLORS.SUCCESS : CONSTANTS.COLORS.ERROR;
-	const symbol = isActive ? '●' : '○';
-	const text = isActive ? activeText : inactiveText;
-	let html = '<span style="color:' + color + '">' + symbol + ' ' + text + '</span>';
-
-	if (suffix) {
-		html += ' <small style="color:' + CONSTANTS.COLORS.INFO + '">' + suffix + '</small>';
-	}
-
-	return html;
+function makeDot(variant, text) {
+	return E('span', { 'class': 'rustdeskd-dot rustdeskd-dot-' + variant }, text);
 }
 
-/**
- * Creates a checkmark status indicator
- * @param {boolean} isActive - Whether the status is active/good
- * @param {string} activeText - Text to show when active
- * @param {string} inactiveText - Text to show when inactive
- * @returns {string} HTML string
- */
-function createCheckIndicator(isActive, activeText, inactiveText) {
-	const color = isActive ? CONSTANTS.COLORS.SUCCESS : CONSTANTS.COLORS.MUTED;
-	const symbol = isActive ? '✓' : '✗';
-	const text = isActive ? activeText : inactiveText;
-	return '<span style="color:' + color + '">' + symbol + ' ' + text + '</span>';
+function makeTag(variant, text) {
+	return E('span', { 'class': 'rustdeskd-tag rustdeskd-tag-' + variant }, text);
 }
 
-// Track if key exists globally for button state
-let keyExistsGlobal = false;
-// Track if any server is enabled in config
-let anyServerEnabledGlobal = false;
-// Track boot enabled state
-let bootEnabledGlobal = false;
-
-let updateAllStatusGlobal = null;
-
-function handleUpdateCore(ev) {
-	if (!confirm(_('This will download and install the official RustDesk server core. It may take a minute or two. Continue?'))) {
-		return;
+function setNodeContent(el, child) {
+	if (!el) return;
+	while (el.firstChild) {
+		el.removeChild(el.firstChild);
 	}
-	
-	const btn = document.getElementById('download_core_btn');
-	let originalText = '';
-	if (btn) {
-		originalText = btn.textContent;
-		btn.disabled = true;
-		btn.textContent = _('Downloading...');
+	if (child !== null && child !== undefined) {
+		el.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
 	}
+}
 
-	L.resolveDefault(callUpdateCore(), {}).then((res) => {
-		if (res && res.success) {
-			ui.addTimeLimitedNotification(null, E('p', _('Core downloaded and installed successfully!')), 5000, 'notice');
+function setCardTone(cardEl, tone) {
+	if (!cardEl) return;
+	cardEl.className = 'rustdeskd-card' + (tone ? ' rustdeskd-card-' + tone : '');
+}
+
+function cleanVersionText(verStr, prefix) {
+	if (!verStr) return '';
+	return verStr.replace(new RegExp('^' + prefix + '\\s*', 'i'), '').trim();
+}
+
+function showToast(message, variant, durationMs) {
+	const tone = variant || 'info';
+	const ttl = durationMs || (tone === 'err' ? 8000 : 5000);
+
+	// Route plugin notices into the unified health/status banner when Overview tab is active
+	const banner = getEl('rustdeskd_health_banner');
+	const textEl = getEl('rustdeskd_health_text');
+	const overviewPane = banner ? banner.closest('[data-tab="general"]') : null;
+	const isOverviewActive = !!(overviewPane && overviewPane.getAttribute('data-tab-active') === 'true');
+
+	if (banner && textEl && isOverviewActive) {
+		const bannerTone = (tone === 'err') ? 'err' : ((tone === 'warn') ? 'warn' : 'ok');
+		activeBannerNotice = { message: message, tone: bannerTone };
+		if (activeBannerTimer) {
+			clearTimeout(activeBannerTimer);
+		}
+		banner.className = 'rustdeskd-banner rustdeskd-banner-' + bannerTone;
+		textEl.textContent = message;
+		activeBannerTimer = setTimeout(() => {
+			activeBannerNotice = null;
+			activeBannerTimer = null;
 			if (typeof updateAllStatusGlobal === 'function') {
 				updateAllStatusGlobal();
 			}
+		}, ttl);
+		return;
+	}
+
+	// Fallback to lightweight floating toast when user is on another tab (e.g. Backup & Restore)
+	let container = document.getElementById('rustdeskd_toast_wrap');
+	if (!container) {
+		container = E('div', { 'class': 'rustdeskd-toast-wrap', 'id': 'rustdeskd_toast_wrap' });
+		document.body.appendChild(container);
+	}
+	const toast = E('div', { 'class': 'rustdeskd-toast rustdeskd-toast-' + tone }, [
+		E('span', {}, message),
+		E('button', {
+			'class': 'rustdeskd-toast-close',
+			'type': 'button',
+			'click': () => { if (toast.parentNode) toast.parentNode.removeChild(toast); }
+		}, '×')
+	]);
+	container.appendChild(toast);
+	setTimeout(() => {
+		if (toast.parentNode) toast.parentNode.removeChild(toast);
+	}, ttl);
+}
+
+/*
+ * Global view state
+ */
+let keyExistsGlobal = false;
+let anyServerEnabledGlobal = false;
+let bootEnabledGlobal = false;
+
+let updateAllStatusGlobal = null;
+let renderedRootGlobal = null;
+let cachedVersionInfoGlobal = null;
+let lastStatusGlobal = {};
+let versionFetchPending = true;
+let latestVersionRetries = 0;
+let fetchLogsGlobal = null;
+let isUpdatingCore = false;
+let updatingTargetGlobal = 'all';
+let updateRequestInFlight = false;
+let updateStatusTimer = null;
+let componentToggleInFlight = { hbbs: false, hbbr: false };
+let componentRunningState = { hbbs: false, hbbr: false };
+let firewallToggleInFlight = false;
+let wanFirewallOpenGlobal = false;
+let bootToggleInFlight = false;
+let activeBannerNotice = null;
+let activeBannerTimer = null;
+
+function getEl(id) {
+	return document.getElementById(id) || (renderedRootGlobal ? renderedRootGlobal.querySelector('#' + id) : null);
+}
+
+function setUpdateButtonState(updating, statusText, isError, target) {
+	const hbbsBtn = getEl('update_hbbs_btn');
+	const hbbrBtn = getEl('update_hbbr_btn');
+	const statusEl = getEl('download_core_status');
+	const activeTarget = target || updatingTargetGlobal || 'all';
+
+	[
+		{ el: hbbsBtn, name: 'hbbs' },
+		{ el: hbbrBtn, name: 'hbbr' }
+	].forEach(({ el, name }) => {
+		if (!el) return;
+		if (updating) {
+			el.disabled = true;
+			el.textContent = (activeTarget === 'all' || activeTarget === name) ? _('Downloading...') : _('Version Update');
 		} else {
+			el.disabled = false;
+			el.textContent = _('Version Update');
+		}
+	});
+
+	if (statusEl) {
+		if ((updating || isError) && statusText) {
+			statusEl.className = 'rustdeskd-note ' + (isError ? 'rustdeskd-note-err' : 'rustdeskd-note-info');
+			statusEl.textContent = statusText;
+			statusEl.style.display = 'block';
+		} else {
+			statusEl.textContent = '';
+			statusEl.style.display = 'none';
+		}
+	}
+}
+
+function scheduleUpdateStatusPoll() {
+	if (updateStatusTimer) return;
+	updateStatusTimer = setTimeout(() => {
+		updateStatusTimer = null;
+		if (!isUpdatingCore || (!getEl('update_hbbs_btn') && !getEl('update_hbbr_btn'))) {
+			isUpdatingCore = false;
+			return;
+		}
+		L.resolveDefault(callGetUpdateStatus(), {}).then((res) => {
+			handleUpdateStatusResult(res);
+		}).catch(() => {
+			if (isUpdatingCore) {
+				scheduleUpdateStatusPoll();
+			}
+		});
+	}, 1500);
+}
+
+function handleUpdateStatusResult(res) {
+	if (!res || !res.state) return;
+
+	if (res.target) {
+		updatingTargetGlobal = res.target;
+	}
+
+	if (res.state === 'running') {
+		isUpdatingCore = true;
+		setUpdateButtonState(true, res.last_line || _('Downloading...'), false, updatingTargetGlobal);
+		scheduleUpdateStatusPoll();
+		return;
+	}
+
+	if (!isUpdatingCore) {
+		return;
+	}
+
+	isUpdatingCore = false;
+	if (updateStatusTimer) {
+		clearTimeout(updateStatusTimer);
+		updateStatusTimer = null;
+	}
+
+	if (res.state === 'success') {
+		setUpdateButtonState(false, '', false, updatingTargetGlobal);
+		showToast(_('Core downloaded and installed successfully!'), 'ok');
+		versionFetchPending = true;
+		latestVersionRetries = 0;
+		if (typeof updateAllStatusGlobal === 'function') {
+			updateAllStatusGlobal();
+		}
+	} else if (res.state === 'error') {
+		const errorOutput = res.last_line || res.output || _('Unknown error');
+		setUpdateButtonState(false, _('Failed to update core: ') + errorOutput, true, updatingTargetGlobal);
+		showToast(_('Failed to update core: ') + errorOutput, 'err');
+	}
+}
+
+function handleUpdateCore(target) {
+	if (isUpdatingCore || updateRequestInFlight) {
+		return;
+	}
+	if (!confirm(_('This will download and install the official RustDesk server core. It may take a minute or two. Continue?'))) {
+		return;
+	}
+
+	const comp = target || 'all';
+	updatingTargetGlobal = comp;
+	isUpdatingCore = true;
+	updateRequestInFlight = true;
+	setUpdateButtonState(true, _('Downloading...'), false, comp);
+
+	L.resolveDefault(callUpdateCore(comp), {}).then((res) => {
+		updateRequestInFlight = false;
+		if (res && res.success) {
+			handleUpdateStatusResult({ state: 'running', target: res.target || comp, last_line: '' });
+		} else {
+			isUpdatingCore = false;
 			const errorOutput = (res && res.output) ? res.output : _('Unknown error');
-			ui.addNotification(null, E('p', _('Failed to update core: ') + errorOutput), 'error');
+			setUpdateButtonState(false, _('Failed to update core: ') + errorOutput, true, comp);
+			showToast(_('Failed to update core: ') + errorOutput, 'err');
 		}
 	}).catch((e) => {
-		ui.addNotification(null, E('p', _('Failed to execute update: ') + e.message), 'error');
+		updateRequestInFlight = false;
+		isUpdatingCore = false;
+		setUpdateButtonState(false, _('Failed to execute update: ') + e.message, true, comp);
+		showToast(_('Failed to execute update: ') + e.message, 'err');
+	});
+}
+
+function handleToggleComponent(component, ev) {
+	if (componentToggleInFlight[component]) {
+		return;
+	}
+	const btn = ev.currentTarget;
+	const action = componentRunningState[component] ? 'stop' : 'start';
+	componentToggleInFlight[component] = true;
+	btn.disabled = true;
+	btn.textContent = _('Processing...');
+
+	L.resolveDefault(callToggleComponent(component, action), {}).then((res) => {
+		if (res && res.success) {
+			uci.unload('rustdeskd');
+			return uci.load('rustdeskd').then(() => {
+				if (typeof updateAllStatusGlobal === 'function') {
+					return updateAllStatusGlobal();
+				}
+			});
+		} else {
+			const errMsg = (res && (res.error || res.message)) ? (res.error || res.message) : _('Unknown error');
+			showToast(_('Failed: ') + errMsg, 'err');
+		}
+	}).catch((err) => {
+		showToast(_('Error: ') + err.message, 'err');
 	}).finally(() => {
-		if (btn) {
-			btn.disabled = false;
-			btn.textContent = originalText;
+		componentToggleInFlight[component] = false;
+		if (typeof updateAllStatusGlobal === 'function') {
+			updateAllStatusGlobal();
 		}
 	});
 }
 
+function handleToggleFirewall(ev) {
+	if (firewallToggleInFlight) {
+		return;
+	}
+	const btn = ev.currentTarget;
+	const targetEnabled = wanFirewallOpenGlobal ? '0' : '1';
+	firewallToggleInFlight = true;
+	btn.disabled = true;
+	btn.textContent = _('Processing...');
 
-
-
-
-
-
+	L.resolveDefault(callToggleFirewall(targetEnabled), {}).then((res) => {
+		if (res && res.success) {
+			wanFirewallOpenGlobal = !!res.wan_firewall_open;
+			showToast(wanFirewallOpenGlobal ? _('WAN Open') : _('LAN Only'), wanFirewallOpenGlobal ? 'warn' : 'ok');
+		} else {
+			const errMsg = (res && res.error) ? res.error : _('Unknown error');
+			showToast(_('Failed: ') + errMsg, 'err');
+		}
+	}).catch((err) => {
+		showToast(_('Error: ') + err.message, 'err');
+	}).finally(() => {
+		firewallToggleInFlight = false;
+		if (typeof updateAllStatusGlobal === 'function') {
+			updateAllStatusGlobal();
+		}
+	});
+}
 
 function handleCreateBackup(ev) {
-	const btn = document.getElementById('download_backup_btn');
+	const btn = (ev && ev.currentTarget) ? ev.currentTarget : document.getElementById('download_backup_btn');
 	let originalText = '';
 	if (btn) {
 		originalText = btn.textContent;
@@ -225,18 +1523,19 @@ function handleCreateBackup(ev) {
 	}
 	L.resolveDefault(callCreateBackup(), {}).then((res) => {
 		if (res && res.success && res.data) {
+			const cleanB64 = res.data.replace(/\s+/g, '');
 			const a = document.createElement('a');
-			a.href = 'data:application/gzip;base64,' + res.data;
+			a.href = 'data:application/gzip;base64,' + cleanB64;
 			a.download = 'rustdesk_backup.tar.gz';
 			document.body.appendChild(a);
 			a.click();
 			document.body.removeChild(a);
-			ui.addTimeLimitedNotification(null, E('p', _('Backup downloaded successfully')), 5000, 'notice');
+			showToast(_('Backup downloaded successfully'), 'ok');
 		} else {
-			ui.addTimeLimitedNotification(null, E('p', _('Failed to create backup')), 5000, 'error');
+			showToast(_('Failed to create backup'), 'err');
 		}
 	}).catch((err) => {
-		ui.addTimeLimitedNotification(null, E('p', _('Error: ') + err.message), 5000, 'error');
+		showToast(_('Error: ') + err.message, 'err');
 	}).finally(() => {
 		if (btn) {
 			btn.disabled = false;
@@ -245,453 +1544,732 @@ function handleCreateBackup(ev) {
 	});
 }
 
-
 return view.extend({
-	render() {
+	load() {
+		return Promise.all([
+			uci.load('rustdeskd'),
+			L.resolveDefault(callGetOverview(), null)
+		]);
+	},
+
+	render(loadData) {
+		const initialOverview = (loadData && loadData[1]) ? loadData[1] : null;
 		let m, s, o;
 
-		m = new form.Map('rustdeskd', _('RustDesk Server'),
+		m = new form.Map('rustdeskd', _('RustDeskd'),
 			_('Remote Desktop Software Server configuration.') + ' ' +
-			'<a href="https://github.com/rustdesk/rustdesk" target="_blank">' + _('Client') + '</a>');
+			'<a href="https://github.com/rustdesk/rustdesk" target="_blank" rel="noopener">' + _('Client') + '</a>');
 
-		/*
-			Firewall Notice
-		*/
-		s = m.section(form.NamedSection, 'firewall_info');
-		s.render = () => E('div', { 'class': 'alert-message notice' }, [
-			E('h4', {}, _('Firewall Configuration Required')),
-			E('p', {}, _('Required ports (when using default settings): TCP 21115-21119, UDP 21116.')),
-			E('p', {}, _('Configure in Network → Firewall → Traffic Rules.'))
-		]);
-
-		
-		/*
-			Main Section with Tabs
-		*/
 		s = m.section(form.TypedSection, 'rustdeskd');
 		s.anonymous = true;
 		s.addremove = false;
 
-		s.tab('general', _('General'));
+		s.tab('general', _('Overview'));
 		s.tab('hbbs', _('ID Server (hbbs)'));
 		s.tab('hbbr', _('Relay Server (hbbr)'));
 		s.tab('backup', _('Backup & Restore'));
 		s.tab('log', _('Log'));
 
-		/* General Settings (Custom UI) */
+		/* General Tab (Overview Dashboard Pattern) */
 		o = s.taboption('general', form.DummyValue, '_custom_status');
 		o.render = function() {
-			return E('div', [
+			return E('div', { 'class': 'rustdeskd-overview' }, [
+				E('style', {}, VIEW_CSS),
 
-				E('h3', { 'style': 'margin-top: 20px;' }, _('Core Management')),
+				/* Title Box: standalone header region */
+				E('div', { 'class': 'rustdeskd-outer-box rustdeskd-title-box', 'id': 'rustdeskd_title_slot' }),
 
-				// Action Button & Description (Above)
-				E('div', { 'style': 'margin-top: 10px; margin-bottom: 16px;' }, [
-					E('div', { 'style': 'margin-bottom: 8px;' }, [
-						E('button', {
-							'class': 'btn cbi-button cbi-button-action',
-							'id': 'download_core_btn',
-							'style': 'min-width: 200px; font-weight: bold; color: #28a745; border-color: #28a745; background-color: transparent;',
-							'click': handleUpdateCore
-						}, _('Download / Update Core'))
-					]),
-					E('div', { 'class': 'cbi-value-description', 'style': 'opacity: 0.8; font-size: 0.9em; margin-top: 2px;' }, [
-						E('em', {}, [
-							_('Download and install the official RustDesk server core binaries for your OpenWrt architecture.')
-						])
-					])
-				]),
-
-				// Binary Information Table (Below)
-				E('table', { 'class': 'table cbi-section-table', 'id': 'binary_table', 'style': 'table-layout: fixed; width: 100%; margin-bottom: 25px;' }, [
-					E('tr', { 'class': 'tr table-titles' }, [
-						E('th', { 'class': 'th', 'style': 'width: 30%;' }, _('Component')),
-						E('th', { 'class': 'th', 'style': 'width: 25%;' }, _('Current Version')),
-						E('th', { 'class': 'th', 'style': 'width: 22%;' }, _('Latest Version')),
-						E('th', { 'class': 'th', 'style': 'width: 23%;' }, _('Architecture'))
-					]),
-					E('tr', { 'class': 'tr', 'id': 'binary_hbbs_row' }, [
-						E('td', { 'class': 'td' }, _('HBBS (ID Server)')),
-						E('td', { 'class': 'td', 'id': 'core_hbbs_info' }, '-'),
-						E('td', { 'class': 'td', 'id': 'core_hbbs_latest' }, '-'),
-						E('td', { 'class': 'td', 'id': 'core_arch_badge' }, '-')
-					]),
-					E('tr', { 'class': 'tr', 'id': 'binary_hbbr_row' }, [
-						E('td', { 'class': 'td' }, _('HBBR (Relay Server)')),
-						E('td', { 'class': 'td', 'id': 'core_hbbr_info' }, '-'),
-						E('td', { 'class': 'td', 'id': 'core_hbbr_latest' }, '-'),
-						E('td', { 'class': 'td', 'id': 'core_arch_badge_hbbr' }, '-')
-					])
-				]),
-
-				// Service Status Title
-				E('h3', _('Service Status')),
-				// Status Table for HBBS and HBBR
-				E('table', { 'class': 'table cbi-section-table', 'id': 'status_table', 'style': 'table-layout: fixed; width: 100%;' }, [
-					E('tr', { 'class': 'tr table-titles' }, [
-						E('th', { 'class': 'th', 'style': 'width: 30%;' }, _('Component')),
-						E('th', { 'class': 'th', 'style': 'width: 25%;' }, _('Service Status')),
-						E('th', { 'class': 'th', 'style': 'width: 22%;' }, _('Binary')),
-						E('th', { 'class': 'th', 'style': 'width: 23%;' }, _('Enabled'))
-					]),
-					E('tr', { 'class': 'tr', 'id': 'hbbs_row' }, [
-						E('td', { 'class': 'td' }, _('HBBS (ID Server)')),
-						E('td', { 'class': 'td', 'id': 'hbbs_status' }, '-'),
-						E('td', { 'class': 'td', 'id': 'hbbs_binary' }, '-'),
-						E('td', { 'class': 'td', 'id': 'hbbs_enabled' }, '-')
-					]),
-					E('tr', { 'class': 'tr', 'id': 'hbbr_row' }, [
-						E('td', { 'class': 'td' }, _('HBBR (Relay Server)')),
-						E('td', { 'class': 'td', 'id': 'hbbr_status' }, '-'),
-						E('td', { 'class': 'td', 'id': 'hbbr_binary' }, '-'),
-						E('td', { 'class': 'td', 'id': 'hbbr_enabled' }, '-')
-					])
-				]),
-
-				E('hr', { 'style': 'margin: 20px 0; border: 0; border-top: 1px solid #eee;' }),
-
-				E('div', { 'style': 'margin-left: 0; padding-left: 0;' }, [
-					// Row 1: Public Key
-					E('div', { 'style': 'display: flex; align-items: center; margin-bottom: 20px;' }, [
-						E('div', { 'style': 'flex: 0 0 130px; text-align: left; padding-right: 20px; font-weight: bold; color: #0066cc;' }, _('Public Key')),
-						E('div', { 'style': 'display: flex; align-items: center; gap: 8px;' }, [
-							E('div', { 'id': 'public_key', 'style': 'width: 380px; word-break: break-all; background: #f5f5f5; padding: 5px 10px; border: 1px solid #ddd; border-radius: 4px; font-family: monospace; color: #333;' }, '-'),
+				/* Outer Box 1: Unified Overview White Panel (SecBox style) */
+				E('div', { 'class': 'rustdeskd-outer-box', 'id': 'rustdeskd_status_panel' }, [
+					E('div', { 'class': 'rustdeskd-header-bar' }, [
+						E('div', { 'class': 'rustdeskd-header-left' }, [
+							E('h3', {}, _('Service Status')),
+							E('span', { 'class': 'rustdeskd-ver-pill', 'id': 'boot_status' }, '-')
+						]),
+						E('div', { 'class': 'rustdeskd-toolbar' }, [
 							E('button', {
-								'class': 'btn cbi-button',
-								'style': 'color: #1890ff; border: 1px solid #1890ff; background: transparent; white-space: nowrap;',
-								'click': () => {
-									const pk = document.getElementById('public_key').innerText;
-									if(pk && pk !== '-') {
-										navigator.clipboard.writeText(pk).then(() => {
-											ui.addTimeLimitedNotification(null, E('p', _('Copied to clipboard')), 2000, 'notice');
-										});
-									}
-								}
-							}, _('Copy')),
-							E('button', {
-								'class': 'btn cbi-button',
-								'id': 'regenerate_key_btn',
-								'disabled': true,
-								'style': 'color: #f5222d; border: 1px solid #f5222d; background: transparent; white-space: nowrap;',
-								'title': _('Regenerate the key pair (requires existing key)'),
-								'click': (ev) => {
-									if (!keyExistsGlobal) {
-										ui.addTimeLimitedNotification(null, E('p', _('Cannot regenerate: No public key exists yet.') + ' ' + _('Start the service first to generate the initial key.')), 5000, 'warning');
-										return;
-									}
-									if (!confirm(_('This will regenerate the key pair and restart the service.') + ' ' + _('All existing clients will need to be reconfigured.') + ' ' + _('Continue?'))) {
-										return;
-									}
-									ev.target.disabled = true;
-									ev.target.textContent = _('Regenerating...');
-	
-									L.resolveDefault(callRegenerateKey(), {}).then((res) => {
-										if (res && res.success) {
-											ui.addTimeLimitedNotification(null, E('p', _('Keys deleted. Starting service to generate new keys...')), 5000, 'notice');
-											return new Promise((resolve) => {
-												setTimeout(resolve, 1000);
-											}).then(() => L.resolveDefault(callServiceAction('start'), {}));
-										} else {
-											ui.addTimeLimitedNotification(null, E('p', _('Key regeneration failed: ') + (res.message || 'Could not delete keys')), 5000, 'error');
-											throw new Error('Regeneration failed');
-										}
-									}).then((startRes) => {
-										if (startRes && startRes.success) {
-											ui.addTimeLimitedNotification(null, E('p', _('Service started with new key')), 5000, 'notice');
-										} else if (startRes) {
-											ui.addTimeLimitedNotification(null, E('p', _('Service start may have failed. Check status above.')), 5000, 'warning');
-										}
-									}).catch((err) => {
-										if (err.message !== 'Regeneration failed') {
-											ui.addTimeLimitedNotification(null, E('p', _('Error: ') + err.message), 5000, 'error');
-										}
-									}).finally(() => {
-										const btn = document.getElementById('regenerate_key_btn');
-										if (btn) {
-											btn.disabled = !keyExistsGlobal;
-											btn.textContent = _('Regenerate Key');
-										}
-									});
-								}
-							}, _('Regenerate Key'))
-						])
-					]),
-	
-					// Row 2: Start at Boot
-					E('div', { 'style': 'display: flex; align-items: center; margin-bottom: 20px;' }, [
-						E('div', { 'style': 'flex: 0 0 130px; text-align: left; padding-right: 20px; font-weight: bold; color: #0066cc;' }, _('Start at Boot')),
-						E('div', { 'style': 'display: flex; align-items: center; gap: 8px;' }, [
-							E('span', { 'id': 'boot_status', 'style': 'font-weight: bold;' }, '-'),
-							E('button', {
-								'class': 'btn cbi-button',
+								'class': 'btn cbi-button cbi-button-neutral',
 								'id': 'enable_boot_btn',
-								'style': 'color: #1890ff; border: 1px solid #1890ff; background: transparent; white-space: nowrap;',
 								'click': (ev) => {
+									if (bootToggleInFlight) return;
+									const btn = ev.currentTarget;
 									const action = bootEnabledGlobal ? 'disable' : 'enable';
-									ev.target.disabled = true;
-									ev.target.textContent = _('Processing...');
-	
+									bootToggleInFlight = true;
+									btn.disabled = true;
+									btn.textContent = _('Processing...');
+
 									L.resolveDefault(callServiceAction(action), {}).then((res) => {
 										if (res && res.success) {
 											bootEnabledGlobal = !bootEnabledGlobal;
-											ui.addTimeLimitedNotification(null, E('p',
-												bootEnabledGlobal ? _('Service enabled at boot') : _('Service disabled at boot')
-											), 5000, 'notice');
+											const bootStatusEl = getEl('boot_status');
+											if (bootStatusEl) {
+												bootStatusEl.textContent = _('Start at Boot') + ': ' + (bootEnabledGlobal ? _('Enabled') : _('Disabled'));
+											}
+											showToast(bootEnabledGlobal ? _('Service enabled at boot') : _('Service disabled at boot'), 'ok');
 										} else {
 											const errMsg = res.error || res.message || (res.exit_code !== undefined ? 'Exit code: ' + res.exit_code : JSON.stringify(res));
-											ui.addTimeLimitedNotification(null, E('p', _('Failed: ') + errMsg), 5000, 'error');
+											showToast(_('Failed: ') + errMsg, 'err');
 										}
 									}).catch((err) => {
-										ui.addTimeLimitedNotification(null, E('p', _('Error: ') + err.message), 5000, 'error');
+										showToast(_('Error: ') + err.message, 'err');
 									}).finally(() => {
-										const btn = document.getElementById('enable_boot_btn');
-										const statusEl = document.getElementById('boot_status');
-										if (btn) {
-											btn.disabled = false;
-											btn.textContent = bootEnabledGlobal ? _('Disable') : _('Enable');
-										}
-										if (statusEl) {
-											statusEl.innerHTML = createCheckIndicator(bootEnabledGlobal, _('Enabled'), _('Disabled'));
+										bootToggleInFlight = false;
+										btn.disabled = false;
+										btn.textContent = bootEnabledGlobal ? _('Disable Boot') : _('Enable Boot');
+										if (typeof updateAllStatusGlobal === 'function') {
+											updateAllStatusGlobal();
 										}
 									});
 								}
-							}, _('Loading...'))
+							}, _('Enable Boot')),
+							E('button', {
+								'class': 'btn cbi-button cbi-button-positive',
+								'id': 'start_btn',
+								'disabled': true,
+								'title': _('Enable ID Server or Relay Server first'),
+								'click': (ev) => {
+									if (!anyServerEnabledGlobal) {
+										showToast(_('Cannot start service: Enable the ID Server or Relay Server in the configuration first.'), 'err');
+										return;
+									}
+									const btn = ev.currentTarget;
+									btn.disabled = true;
+									handleAction('start').then(() => {
+										if (typeof updateAllStatusGlobal === 'function') updateAllStatusGlobal();
+									}).catch((err) => {
+										showToast(_('Failed to start service: ') + err.message, 'err');
+									}).finally(() => {
+										btn.disabled = !anyServerEnabledGlobal;
+									});
+								}
+							}, _('Start All')),
+							E('button', {
+								'class': 'btn cbi-button cbi-button-negative',
+								'id': 'stop_btn',
+								'style': 'display: none;',
+								'click': (ev) => {
+									const btn = ev.currentTarget;
+									btn.disabled = true;
+									handleAction('stop').then(() => {
+										if (typeof updateAllStatusGlobal === 'function') updateAllStatusGlobal();
+									}).catch((err) => {
+										showToast(_('Failed to stop service: ') + err.message, 'err');
+									}).finally(() => {
+										btn.disabled = false;
+									});
+								}
+							}, _('Stop All')),
+							E('button', {
+								'class': 'btn cbi-button cbi-button-neutral',
+								'id': 'restart_btn',
+								'style': 'display: none;',
+								'click': (ev) => {
+									const btn = ev.currentTarget;
+									btn.disabled = true;
+									handleAction('restart').then(() => {
+										if (typeof updateAllStatusGlobal === 'function') updateAllStatusGlobal();
+									}).catch((err) => {
+										showToast(_('Failed to restart service: ') + err.message, 'err');
+									}).finally(() => {
+										btn.disabled = false;
+									});
+								}
+							}, _('Restart'))
 						])
 					]),
-	
-					// Row 3: Service Control
-					E('div', { 'style': 'display: flex; align-items: flex-start; margin-bottom: 20px;' }, [
-						E('div', { 'style': 'flex: 0 0 130px; text-align: left; padding-right: 20px; font-weight: bold; color: #0066cc; margin-top: 6px;' }, _('Service Control')),
-						E('div', { 'style': 'display: flex; flex-direction: column; gap: 8px;' }, [
-							E('div', { 'style': 'display: flex; align-items: center; gap: 8px;' }, [
-								E('button', {
-									'class': 'btn cbi-button',
-									'id': 'start_btn',
-									'disabled': true,
-									'style': 'color: #1890ff; border: 1px solid #1890ff; background: transparent; min-width: 60px;',
-									'title': _('Enable ID Server or Relay Server first'),
-									'click': (ev) => {
-										if (!anyServerEnabledGlobal) {
-											ui.addTimeLimitedNotification(null, E('p', _('Cannot start service: Enable the ID Server or Relay Server in the configuration first.') + ' ' + _('Check "Enable ID Server" or "Enable Relay Server" below and click "Save & Apply".')), 5000, 'error');
-											return;
-										}
-	
-										ev.target.disabled = true;
-										handleAction('start').then(() => {
-											ev.target.disabled = !anyServerEnabledGlobal;
-										}).catch((err) => {
-											ui.addTimeLimitedNotification(null, E('p', _('Failed to start service: ') + err.message), 5000, 'error');
-											ev.target.disabled = !anyServerEnabledGlobal;
-										});
-									}
-								}, _('Start')),
-								E('button', {
-									'class': 'btn cbi-button',
-									'style': 'color: #f5222d; border: 1px solid #f5222d; background: transparent; min-width: 60px;',
-									'click': (ev) => {
-										ev.target.disabled = true;
-										handleAction('stop').then(() => {
-											ev.target.disabled = false;
-										}).catch((err) => {
-											ui.addTimeLimitedNotification(null, E('p', _('Failed to stop service: ') + err.message), 5000, 'error');
-											ev.target.disabled = false;
-										});
-									}
-								}, _('Stop')),
-								E('button', {
-									'class': 'btn cbi-button',
-									'style': 'color: #1890ff; border: 1px solid #1890ff; background: transparent; min-width: 60px;',
-									'click': (ev) => {
-										ev.target.disabled = true;
-										handleAction('restart').then(() => {
-											ev.target.disabled = false;
-										}).catch((err) => {
-											ui.addTimeLimitedNotification(null, E('p', _('Failed to restart service: ') + err.message), 5000, 'error');
-											ev.target.disabled = false;
-										});
-									}
-								}, _('Restart'))
+
+					/* 4-Column Summary Cards */
+					E('div', { 'class': 'rustdeskd-summary-grid' }, [
+						E('div', { 'class': 'rustdeskd-card', 'id': 'card_hbbs' }, [
+							E('div', { 'class': 'rustdeskd-card-head' }, [
+								E('span', { 'class': 'rustdeskd-card-title', 'id': 'card_hbbs_ver' }, '-'),
+								E('span', { 'id': 'card_hbbs_dot' }, makeDot('muted', '-'))
 							]),
-							// Info message about Start requirement
-							E('div', {
-								'class': 'cbi-value-description',
-								'style': 'color: #666; font-size: 0.9em; margin-top: 4px;'
-							}, [
-								E('em', {}, [
-									_('Start will only work if at least "Enable ID Server" or "Enable Relay Server" is checked in the Configuration section below.')
+							E('div', { 'class': 'rustdeskd-card-body' }, [
+								E('div', { 'class': 'rustdeskd-card-main rustdeskd-card-main-service', 'id': 'card_hbbs_main' }, _('HBBS (ID Server)')),
+								E('div', { 'class': 'rustdeskd-card-sub-row' }, [
+									E('div', { 'class': 'rustdeskd-card-sub', 'id': 'card_hbbs_sub' }, '-'),
+									E('button', {
+										'class': 'btn cbi-button cbi-button-positive rustdeskd-card-btn',
+										'id': 'card_hbbs_toggle_btn',
+										'click': (ev) => handleToggleComponent('hbbs', ev)
+									}, _('Start'))
+								])
+							])
+						]),
+						E('div', { 'class': 'rustdeskd-card', 'id': 'card_hbbr' }, [
+							E('div', { 'class': 'rustdeskd-card-head' }, [
+								E('span', { 'class': 'rustdeskd-card-title', 'id': 'card_hbbr_ver' }, '-'),
+								E('span', { 'id': 'card_hbbr_dot' }, makeDot('muted', '-'))
+							]),
+							E('div', { 'class': 'rustdeskd-card-body' }, [
+								E('div', { 'class': 'rustdeskd-card-main rustdeskd-card-main-service', 'id': 'card_hbbr_main' }, _('HBBR (Relay Server)')),
+								E('div', { 'class': 'rustdeskd-card-sub-row' }, [
+									E('div', { 'class': 'rustdeskd-card-sub', 'id': 'card_hbbr_sub' }, '-'),
+									E('button', {
+										'class': 'btn cbi-button cbi-button-positive rustdeskd-card-btn',
+										'id': 'card_hbbr_toggle_btn',
+										'click': (ev) => handleToggleComponent('hbbr', ev)
+									}, _('Start'))
+								])
+							])
+						]),
+						E('div', { 'class': 'rustdeskd-card', 'id': 'card_peers' }, [
+							E('div', { 'class': 'rustdeskd-card-head' }, [
+								E('span', { 'class': 'rustdeskd-card-title' }, _('Device Database')),
+								E('span', { 'id': 'card_peers_dot' }, makeDot('muted', '-'))
+							]),
+							E('div', { 'class': 'rustdeskd-card-body' }, [
+								E('div', { 'class': 'rustdeskd-card-main', 'id': 'card_peers_main' }, '-'),
+								E('div', { 'class': 'rustdeskd-card-sub', 'id': 'card_peers_sub' }, 'db_v2.sqlite3')
+							])
+						]),
+						E('div', { 'class': 'rustdeskd-card', 'id': 'card_firewall' }, [
+							E('div', { 'class': 'rustdeskd-card-head' }, [
+								E('span', { 'class': 'rustdeskd-card-title' }, _('WAN Firewall')),
+								E('span', { 'id': 'card_fw_dot' }, makeDot('muted', '-'))
+							]),
+							E('div', { 'class': 'rustdeskd-card-body' }, [
+								E('div', { 'class': 'rustdeskd-card-main', 'id': 'card_fw_main' }, '-'),
+								E('div', { 'class': 'rustdeskd-card-sub-row' }, [
+									E('div', { 'class': 'rustdeskd-card-sub', 'id': 'card_fw_sub' }, 'TCP/UDP 21116'),
+									E('button', {
+										'class': 'btn cbi-button cbi-button-neutral rustdeskd-card-btn',
+										'id': 'card_fw_toggle_btn',
+										'click': handleToggleFirewall
+									}, _('LAN Service'))
+								])
+							])
+						])
+					]),
+
+					/* Dynamic Health / Status Banner */
+					E('div', { 'class': 'rustdeskd-banner', 'id': 'rustdeskd_health_banner' }, [
+						E('span', { 'id': 'rustdeskd_health_text' }, _('Collecting data...'))
+					])
+				]),
+
+				/* Outer Box 2: Detached Tab-Header Tables & Public Key Panel */
+				E('div', { 'class': 'rustdeskd-outer-box rustdeskd-tables-box' }, [
+					E('div', { 'class': 'rustdeskd-panel-group' }, [
+						E('div', { 'class': 'rustdeskd-panel-head' }, [
+							E('span', {}, _('Component Update')),
+							E('span', { 'class': 'rustdeskd-count-pill' }, '2')
+						]),
+						E('div', { 'class': 'rustdeskd-panel-body' }, [
+							E('table', { 'class': 'table', 'id': 'status_table' }, [
+								E('tr', { 'class': 'tr table-titles' }, [
+									E('th', { 'class': 'th' }, _('Component')),
+									E('th', { 'class': 'th' }, _('Service Status')),
+									E('th', { 'class': 'th' }, _('Current Version')),
+									E('th', { 'class': 'th' }, _('Latest Version')),
+									E('th', { 'class': 'th' }, _('Architecture')),
+									E('th', { 'class': 'th cbi-section-actions' }, _('Action'))
+								]),
+								E('tr', { 'class': 'tr', 'id': 'hbbs_row' }, [
+									E('td', { 'class': 'td', 'data-title': _('Component') }, _('HBBS (ID Server)')),
+									E('td', { 'class': 'td', 'data-title': _('Service Status'), 'id': 'hbbs_status' }, '-'),
+									E('td', { 'class': 'td rustdeskd-mono', 'data-title': _('Current Version'), 'id': 'core_hbbs_info' }, '-'),
+									E('td', { 'class': 'td rustdeskd-mono', 'data-title': _('Latest Version'), 'id': 'core_hbbs_latest' }, '-'),
+									E('td', { 'class': 'td rustdeskd-mono', 'data-title': _('Architecture'), 'id': 'core_arch_badge' }, '-'),
+									E('td', { 'class': 'td cbi-section-actions', 'data-title': _('Action') }, [
+										E('div', { 'class': 'rustdeskd-actions-wrap' }, [
+											E('button', {
+												'class': 'btn cbi-button cbi-button-action',
+												'id': 'update_hbbs_btn',
+												'click': () => handleUpdateCore('hbbs')
+											}, _('Version Update'))
+										])
+									])
+								]),
+								E('tr', { 'class': 'tr', 'id': 'hbbr_row' }, [
+									E('td', { 'class': 'td', 'data-title': _('Component') }, _('HBBR (Relay Server)')),
+									E('td', { 'class': 'td', 'data-title': _('Service Status'), 'id': 'hbbr_status' }, '-'),
+									E('td', { 'class': 'td rustdeskd-mono', 'data-title': _('Current Version'), 'id': 'core_hbbr_info' }, '-'),
+									E('td', { 'class': 'td rustdeskd-mono', 'data-title': _('Latest Version'), 'id': 'core_hbbr_latest' }, '-'),
+									E('td', { 'class': 'td rustdeskd-mono', 'data-title': _('Architecture'), 'id': 'core_arch_badge_hbbr' }, '-'),
+									E('td', { 'class': 'td cbi-section-actions', 'data-title': _('Action') }, [
+										E('div', { 'class': 'rustdeskd-actions-wrap' }, [
+											E('button', {
+												'class': 'btn cbi-button cbi-button-action',
+												'id': 'update_hbbr_btn',
+												'click': () => handleUpdateCore('hbbr')
+											}, _('Version Update'))
+										])
+									])
+								])
+							]),
+							E('div', { 'class': 'rustdeskd-panel-footer' }, [
+								E('div', { 'class': 'rustdeskd-panel-footer-info' }, [
+									E('span', {}, _('Download and install the official RustDesk server core binaries for your OpenWrt architecture.')),
+									E('div', {
+										'id': 'download_core_status',
+										'class': 'rustdeskd-note rustdeskd-note-info',
+										'style': 'display: none;'
+									})
+								])
+							])
+						])
+					]),
+
+					E('div', { 'class': 'rustdeskd-panel-group' }, [
+						E('div', { 'class': 'rustdeskd-panel-head' }, [
+							E('span', {}, _('Public Key'))
+						]),
+						E('div', { 'class': 'rustdeskd-panel-body' }, [
+							E('div', { 'class': 'rustdeskd-key-row' }, [
+								E('div', { 'class': 'rustdeskd-key-code', 'id': 'public_key' }, '-'),
+								E('div', { 'class': 'rustdeskd-key-actions' }, [
+									E('button', {
+										'class': 'btn cbi-button cbi-button-neutral',
+										'click': () => {
+											const pkEl = getEl('public_key');
+											const pk = pkEl ? pkEl.textContent : '';
+											if (keyExistsGlobal && pk && pk !== '-') {
+												navigator.clipboard.writeText(pk).then(() => {
+													showToast(_('Copied to clipboard'), 'ok', 2000);
+												});
+											}
+										}
+									}, _('Copy')),
+									E('button', {
+										'class': 'btn cbi-button cbi-button-negative',
+										'id': 'regenerate_key_btn',
+										'disabled': true,
+										'title': _('Regenerate the key pair (requires existing key)'),
+										'click': (ev) => {
+											if (!keyExistsGlobal) {
+												showToast(_('Cannot regenerate: No public key exists yet.'), 'warn');
+												return;
+											}
+											if (!confirm(_('This will regenerate the key pair and restart the service.') + ' ' + _('All existing clients will need to be reconfigured.') + ' ' + _('Continue?'))) {
+												return;
+											}
+											const btn = ev.currentTarget;
+											btn.disabled = true;
+											btn.textContent = _('Regenerating...');
+
+											L.resolveDefault(callRegenerateKey(), {}).then((res) => {
+												if (res && res.success) {
+													showToast(_('Keys deleted. Starting service to generate new keys...'), 'info');
+													return new Promise((resolve) => setTimeout(resolve, 1000))
+														.then(() => L.resolveDefault(callServiceAction('start'), {}));
+												} else {
+													showToast(_('Key regeneration failed: ') + (res.message || 'Could not delete keys'), 'err');
+													throw new Error('Regeneration failed');
+												}
+											}).then((startRes) => {
+												if (startRes && startRes.success) {
+													showToast(_('Service started with new key'), 'ok');
+												} else if (startRes) {
+													showToast(_('Service start may have failed. Check status above.'), 'warn');
+												}
+												if (typeof updateAllStatusGlobal === 'function') {
+													updateAllStatusGlobal();
+												}
+											}).catch((err) => {
+												if (err.message !== 'Regeneration failed') {
+													showToast(_('Error: ') + err.message, 'err');
+												}
+											}).finally(() => {
+												const b = getEl('regenerate_key_btn');
+												if (b) {
+													b.disabled = !keyExistsGlobal;
+													b.textContent = _('Regenerate Key');
+												}
+											});
+										}
+									}, _('Regenerate Key'))
 								])
 							])
 						])
 					])
-				]),
-
-				E('hr', { 'style': 'margin: 20px 0; border: 0; border-top: 1px solid #eee;' })
-
+				])
 			]);
 		};
 
 		/*
 			Polling and status updates
 		*/
-		function updateAllStatus() {
-			return Promise.all([
-				L.resolveDefault(callGetStatus(), {}),
-				L.resolveDefault(callGetPublicKey(), {}),
-				L.resolveDefault(callGetVersion(), {}),
-				uci.load('rustdeskd')
-			]).then(([status = {}, keyInfo = {}, verInfo = {}]) => {
+		function applyVersionInfo(verInfo = {}, status = {}) {
+			let archText = '-';
+			if (verInfo.arch) {
+				archText = verInfo.arch;
+				if (verInfo.target_arch && verInfo.target_arch !== 'unknown') {
+					archText += ' (' + verInfo.target_arch + ')';
+				}
+			}
+			const archBadgeEl = getEl('core_arch_badge');
+			if (archBadgeEl) archBadgeEl.textContent = archText;
+			const archBadgeHbbrEl = getEl('core_arch_badge_hbbr');
+			if (archBadgeHbbrEl) archBadgeHbbrEl.textContent = archText;
 
-				// Update Binary Information Table (Architecture & Versions)
-				let archText = '-';
-				if (verInfo.arch) {
-					archText = verInfo.arch;
-					if (verInfo.target_arch && verInfo.target_arch !== 'unknown') {
-						archText += ' (' + verInfo.target_arch + ')';
+			const latestVer = verInfo.latest_version || '-';
+			const hbbsLatestEl = getEl('core_hbbs_latest');
+			if (hbbsLatestEl) hbbsLatestEl.textContent = latestVer;
+			const hbbrLatestEl = getEl('core_hbbr_latest');
+			if (hbbrLatestEl) hbbrLatestEl.textContent = latestVer;
+
+			const hbbsInstalled = !!(verInfo.hbbs_exists || status.hbbs_exists);
+			const hbbrInstalled = !!(verInfo.hbbr_exists || status.hbbr_exists);
+			const hbbsVer = cleanVersionText(verInfo.hbbs_version, 'hbbs');
+			const hbbrVer = cleanVersionText(verInfo.hbbr_version, 'hbbr');
+
+			const hbbsInfoEl = getEl('core_hbbs_info');
+			if (hbbsInfoEl) {
+				setNodeContent(hbbsInfoEl, hbbsInstalled
+					? makeTag('ok', hbbsVer || _('Installed'))
+					: makeTag('err', _('Not Installed')));
+			}
+
+			const hbbrInfoEl = getEl('core_hbbr_info');
+			if (hbbrInfoEl) {
+				setNodeContent(hbbrInfoEl, hbbrInstalled
+					? makeTag('ok', hbbrVer || _('Installed'))
+					: makeTag('err', _('Not Installed')));
+			}
+
+			// Summary Card 1 & 2 top-left version label (service name stays bold & centered in card-main)
+			const cardHbbsVer = getEl('card_hbbs_ver');
+			if (cardHbbsVer) {
+				cardHbbsVer.textContent = hbbsInstalled ? (hbbsVer ? 'v' + hbbsVer : _('Installed')) : _('Not Installed');
+			}
+			const cardHbbrVer = getEl('card_hbbr_ver');
+			if (cardHbbrVer) {
+				cardHbbrVer.textContent = hbbrInstalled ? (hbbrVer ? 'v' + hbbrVer : _('Installed')) : _('Not Installed');
+			}
+
+			// Per-row update button styling (primary when missing/update available, neutral when up to date)
+			if (!isUpdatingCore) {
+				const hbbsBtn = getEl('update_hbbs_btn');
+				if (hbbsBtn) {
+					const hbbsUpToDate = hbbsInstalled && latestVer !== '-' && hbbsVer === latestVer;
+					hbbsBtn.className = 'btn cbi-button ' + (hbbsUpToDate ? 'cbi-button-neutral' : 'cbi-button-action');
+				}
+				const hbbrBtn = getEl('update_hbbr_btn');
+				if (hbbrBtn) {
+					const hbbrUpToDate = hbbrInstalled && latestVer !== '-' && hbbrVer === latestVer;
+					hbbrBtn.className = 'btn cbi-button ' + (hbbrUpToDate ? 'cbi-button-neutral' : 'cbi-button-action');
+				}
+			}
+
+			if (lastStatusGlobal && typeof lastStatusGlobal.hbbs_exists !== 'undefined') {
+				updateHealthBanner(lastStatusGlobal, verInfo);
+			}
+		}
+
+		function updateHealthBanner(status, verInfo) {
+			const banner = getEl('rustdeskd_health_banner');
+			const textEl = getEl('rustdeskd_health_text');
+			if (!banner || !textEl) return;
+
+			if (activeBannerNotice) {
+				banner.className = 'rustdeskd-banner rustdeskd-banner-' + activeBannerNotice.tone;
+				textEl.textContent = activeBannerNotice.message;
+				return;
+			}
+
+			const sections = uci.sections('rustdeskd', 'rustdeskd');
+			const hbbsEnabled = !!(sections && sections.length > 0 && sections[0].enabled == '1');
+			const hbbrEnabled = !!(sections && sections.length > 0 && sections[0].enabled_relay == '1');
+			const hbbsRunning = !!status.hbbs_pid;
+			const hbbrRunning = !!status.hbbr_pid;
+			const hbbsExists = !!status.hbbs_exists;
+			const hbbrExists = !!status.hbbr_exists;
+			const wanOpen = !!status.wan_firewall_open;
+			const peerCount = typeof status.peer_count === 'number' ? status.peer_count : 0;
+
+			const v = verInfo || cachedVersionInfoGlobal || {};
+			const hbbsVer = cleanVersionText(v.hbbs_version, 'hbbs');
+			const hbbrVer = cleanVersionText(v.hbbr_version, 'hbbr');
+			const latestVer = v.latest_version || '';
+			const curVer = hbbsVer || hbbrVer || '-';
+
+			// Red: critical issues
+			if (!hbbsExists && !hbbrExists) {
+				banner.className = 'rustdeskd-banner rustdeskd-banner-err';
+				textEl.textContent = _('Critical: Core binaries (hbbs/hbbr) are not installed. Download them in Component Update below.');
+				return;
+			}
+			if ((hbbsEnabled && !hbbsRunning) || (hbbrEnabled && !hbbrRunning)) {
+				const downList = [];
+				if (hbbsEnabled && !hbbsRunning) downList.push('HBBS');
+				if (hbbrEnabled && !hbbrRunning) downList.push('HBBR');
+				banner.className = 'rustdeskd-banner rustdeskd-banner-err';
+				textEl.textContent = _('Service Error: %s enabled in config but not running. Check configuration or logs.').format(downList.join(', '));
+				return;
+			}
+			if (!hbbsRunning && !hbbrRunning) {
+				banner.className = 'rustdeskd-banner rustdeskd-banner-err';
+				textEl.textContent = _('Service Stopped: Both HBBS and HBBR are stopped. Start them from the cards above.');
+				return;
+			}
+
+			// Orange: running with degraded or attention-needed conditions
+			const warnings = [];
+			if (hbbsRunning && !hbbrRunning) {
+				warnings.push(_('HBBR relay is not running'));
+			} else if (!hbbsRunning && hbbrRunning) {
+				warnings.push(_('HBBS ID server is not running'));
+			}
+			if (!wanOpen) {
+				warnings.push(_('WAN firewall is closed (LAN only, TCP 21115-21119 / UDP 21116)'));
+			}
+			if (!keyExistsGlobal) {
+				warnings.push(_('Public key not generated yet'));
+			}
+			if (latestVer && ((hbbsVer && hbbsVer !== latestVer) || (hbbrVer && hbbrVer !== latestVer))) {
+				warnings.push(_('Core update available (%s)').format(latestVer));
+			}
+
+			if (warnings.length > 0) {
+				banner.className = 'rustdeskd-banner rustdeskd-banner-warn';
+				textEl.textContent = _('Degraded: Running (%s, %d devices) — %s.').format(
+					curVer !== '-' ? 'v' + curVer : _('Installed'),
+					peerCount,
+					warnings.join('; ')
+				);
+				return;
+			}
+
+			// Green: healthy and running normally
+			banner.className = 'rustdeskd-banner rustdeskd-banner-ok';
+			textEl.textContent = _('Healthy: Running normally (core %s, %d registered terminals).').format(
+				curVer !== '-' ? 'v' + curVer : _('Installed'),
+				peerCount
+			);
+		}
+
+		function refreshVersionInfo() {
+			const shouldFetchVersion = versionFetchPending || (cachedVersionInfoGlobal && !cachedVersionInfoGlobal.latest_version && latestVersionRetries < 3);
+			if (!shouldFetchVersion) {
+				if (cachedVersionInfoGlobal) {
+					applyVersionInfo(cachedVersionInfoGlobal, lastStatusGlobal);
+				}
+				return Promise.resolve();
+			}
+
+			return L.resolveDefault(callGetVersion(), {}).then((verInfo = {}) => {
+				if (verInfo && verInfo.arch) {
+					cachedVersionInfoGlobal = verInfo;
+					versionFetchPending = false;
+					if (!verInfo.latest_version) {
+						latestVersionRetries++;
 					}
 				}
-				const archBadgeEl = document.getElementById('core_arch_badge');
-				if (archBadgeEl) archBadgeEl.textContent = archText;
-				const archBadgeHbbrEl = document.getElementById('core_arch_badge_hbbr');
-				if (archBadgeHbbrEl) archBadgeHbbrEl.textContent = archText;
+				applyVersionInfo(verInfo, lastStatusGlobal);
+			});
+		}
 
-				const latestVer = verInfo.latest_version || '-';
-				const hbbsLatestEl = document.getElementById('core_hbbs_latest');
-				if (hbbsLatestEl) hbbsLatestEl.textContent = latestVer;
-				const hbbrLatestEl = document.getElementById('core_hbbr_latest');
-				if (hbbrLatestEl) hbbrLatestEl.textContent = latestVer;
+		function updatePageTitleBadge(anyRunning) {
+			const h2 = (renderedRootGlobal ? renderedRootGlobal.querySelector('h2') : null) || document.querySelector('#maincontent h2');
+			if (!h2) return;
+			h2.classList.add('rustdeskd-page-title');
+			let badge = document.getElementById('rustdeskd_service_badge');
+			if (!badge) {
+				badge = E('span', { 'id': 'rustdeskd_service_badge' });
+				h2.appendChild(badge);
+			}
+			setNodeContent(badge, anyRunning
+				? makeDot('ok', _('Running'))
+				: makeDot('err', _('Stopped')));
+		}
 
-				const hbbsInfoEl = document.getElementById('core_hbbs_info');
-				if (hbbsInfoEl) {
-					if (verInfo.hbbs_exists || status.hbbs_exists) {
-						let verText = verInfo.hbbs_version ? verInfo.hbbs_version.replace(/^hbbs\s*/i, '') : _('Installed');
-						hbbsInfoEl.innerHTML = createStatusIndicator(true, verText, _('Not Installed'));
-					} else {
-						hbbsInfoEl.innerHTML = createStatusIndicator(false, _('Installed'), _('Not Installed'));
-					}
+		function applyOverviewData(overview) {
+			if (!overview) return;
+			const status = overview.status || {};
+			const keyInfo = overview.key_info || {};
+			const verInfo = overview.ver_info || {};
+			const updateStatus = overview.update_status || null;
+
+			lastStatusGlobal = status;
+			if (verInfo && verInfo.arch) {
+				cachedVersionInfoGlobal = verInfo;
+				versionFetchPending = false;
+				if (!verInfo.latest_version) {
+					latestVersionRetries++;
 				}
+			}
+			if (updateStatus && !updateRequestInFlight) {
+				handleUpdateStatusResult(updateStatus);
+			}
 
-				const hbbrInfoEl = document.getElementById('core_hbbr_info');
-				if (hbbrInfoEl) {
-					if (verInfo.hbbr_exists || status.hbbr_exists) {
-						let verText = verInfo.hbbr_version ? verInfo.hbbr_version.replace(/^hbbr\s*/i, '') : _('Installed');
-						hbbrInfoEl.innerHTML = createStatusIndicator(true, verText, _('Not Installed'));
-					} else {
-						hbbrInfoEl.innerHTML = createStatusIndicator(false, _('Installed'), _('Not Installed'));
-					}
+			applyVersionInfo(verInfo, status);
+
+			const sections = uci.sections('rustdeskd', 'rustdeskd');
+			let hbbsEnabled = false;
+			let hbbrEnabled = false;
+			if (sections && sections.length > 0) {
+				hbbsEnabled = (sections[0].enabled == '1');
+				hbbrEnabled = (sections[0].enabled_relay == '1');
+			}
+
+			const hbbsRunning = !!status.hbbs_pid;
+			const hbbrRunning = !!status.hbbr_pid;
+			componentRunningState.hbbs = hbbsRunning;
+			componentRunningState.hbbr = hbbrRunning;
+			updatePageTitleBadge(hbbsRunning || hbbrRunning);
+
+			// Summary Card 1: HBBS
+			setCardTone(getEl('card_hbbs'), hbbsRunning ? 'ok' : (hbbsEnabled ? 'err' : ''));
+			setNodeContent(getEl('card_hbbs_dot'), hbbsRunning
+				? makeDot('ok', _('Running'))
+				: makeDot(hbbsEnabled ? 'err' : 'muted', _('Stopped')));
+			const cardHbbsSub = getEl('card_hbbs_sub');
+			if (cardHbbsSub) {
+				cardHbbsSub.textContent = hbbsRunning
+					? ('PID: ' + status.hbbs_pid)
+					: (!status.hbbs_exists ? _('Not Installed') : (hbbsEnabled ? _('Enabled') : _('Disabled')));
+			}
+			const cardHbbsBtn = getEl('card_hbbs_toggle_btn');
+			if (cardHbbsBtn && !componentToggleInFlight.hbbs) {
+				cardHbbsBtn.className = 'btn cbi-button rustdeskd-card-btn ' + (hbbsRunning ? 'cbi-button-negative' : 'cbi-button-positive');
+				cardHbbsBtn.textContent = hbbsRunning ? _('Stop') : _('Start');
+				cardHbbsBtn.disabled = !hbbsRunning && !status.hbbs_exists;
+			}
+
+			// Summary Card 2: HBBR
+			setCardTone(getEl('card_hbbr'), hbbrRunning ? 'ok' : (hbbrEnabled ? 'err' : ''));
+			setNodeContent(getEl('card_hbbr_dot'), hbbrRunning
+				? makeDot('ok', _('Running'))
+				: makeDot(hbbrEnabled ? 'err' : 'muted', _('Stopped')));
+			const cardHbbrSub = getEl('card_hbbr_sub');
+			if (cardHbbrSub) {
+				cardHbbrSub.textContent = hbbrRunning
+					? ('PID: ' + status.hbbr_pid)
+					: (!status.hbbr_exists ? _('Not Installed') : (hbbrEnabled ? _('Enabled') : _('Disabled')));
+			}
+			const cardHbbrBtn = getEl('card_hbbr_toggle_btn');
+			if (cardHbbrBtn && !componentToggleInFlight.hbbr) {
+				cardHbbrBtn.className = 'btn cbi-button rustdeskd-card-btn ' + (hbbrRunning ? 'cbi-button-negative' : 'cbi-button-positive');
+				cardHbbrBtn.textContent = hbbrRunning ? _('Stop') : _('Start');
+				cardHbbrBtn.disabled = !hbbrRunning && !status.hbbr_exists;
+			}
+
+			// Table cells: HBBS & HBBR status
+			setNodeContent(getEl('hbbs_status'), hbbsRunning
+				? makeTag('ok', _('Running') + ' (PID: ' + status.hbbs_pid + ')')
+				: makeTag('err', _('Stopped')));
+
+			setNodeContent(getEl('hbbr_status'), hbbrRunning
+				? makeTag('ok', _('Running') + ' (PID: ' + status.hbbr_pid + ')')
+				: makeTag('err', _('Stopped')));
+
+			// Public Key
+			keyExistsGlobal = !!(keyInfo.key_exists && keyInfo.public_key);
+			const keyEl = getEl('public_key');
+			const regenBtn = getEl('regenerate_key_btn');
+			if (keyEl) {
+				if (keyExistsGlobal) {
+					keyEl.textContent = keyInfo.public_key;
+				} else {
+					setNodeContent(keyEl, E('em', {}, _('Not generated yet')));
 				}
+			}
+			if (regenBtn) {
+				regenBtn.disabled = !keyExistsGlobal;
+				regenBtn.title = keyExistsGlobal
+					? _('Regenerate the key pair (will restart service)')
+					: _('Start the service first to generate the initial key');
+			}
 
-				// Get enabled status from UCI
-				const sections = uci.sections('rustdeskd', 'rustdeskd');
-				let hbbsEnabled = false;
-				let hbbrEnabled = false;
-				if (sections && sections.length > 0) {
-					hbbsEnabled = (sections[0].enabled == '1');
-					hbbrEnabled = (sections[0].enabled_relay == '1');
-				}
+			// Summary Card 3: Device Database (Registered Peers)
+			const dbExists = !!status.db_exists;
+			const peerCount = typeof status.peer_count === 'number' ? status.peer_count : 0;
+			const dbSizeKB = status.db_size ? Math.max(1, Math.round(status.db_size / 1024)) : 0;
+			setCardTone(getEl('card_peers'), dbExists ? 'info' : '');
+			setNodeContent(getEl('card_peers_dot'), dbExists
+				? makeDot('ok', _('Normal'))
+				: makeDot('muted', _('Uninitialized')));
 
-				// HBBS Status (Service Status column)
-				const hbbsStatusEl = document.getElementById('hbbs_status');
-				if (hbbsStatusEl) {
-					let suffix = '';
-					if (status.hbbs_pid) {
-						suffix = '(PID: ' + status.hbbs_pid + ')';
-						if (verInfo.hbbs_version) suffix += ' [' + verInfo.hbbs_version + ']';
-					}
-					hbbsStatusEl.innerHTML = createStatusIndicator(
-						!!status.hbbs_pid, _('Running'), _('Stopped'), suffix
-					);
-				}
+			const cardPeersMain = getEl('card_peers_main');
+			if (cardPeersMain) {
+				cardPeersMain.textContent = dbExists ? _('%d Devices').format(peerCount) : '-';
+			}
+			const cardPeersSub = getEl('card_peers_sub');
+			if (cardPeersSub) {
+				cardPeersSub.textContent = dbExists ? ('db_v2.sqlite3 · ' + dbSizeKB + ' KB') : _('Not generated yet');
+			}
 
-				// HBBS Binary column
-				const hbbsBinaryEl = document.getElementById('hbbs_binary');
-				if (hbbsBinaryEl) {
-					hbbsBinaryEl.innerHTML = createCheckIndicator(status.hbbs_exists, _('Found'), _('Not Found'));
-				}
+			// Summary Card 4: WAN Firewall Status
+			wanFirewallOpenGlobal = !!status.wan_firewall_open;
+			setCardTone(getEl('card_firewall'), wanFirewallOpenGlobal ? 'warn' : 'ok');
+			setNodeContent(getEl('card_fw_dot'), wanFirewallOpenGlobal
+				? makeDot('warn', _('WAN Open'))
+				: makeDot('ok', _('LAN Only')));
 
-				// HBBS Enabled column
-				const hbbsEnabledEl = document.getElementById('hbbs_enabled');
-				if (hbbsEnabledEl) {
-					hbbsEnabledEl.innerHTML = createCheckIndicator(hbbsEnabled, _('Enabled'), _('Disabled'));
-				}
+			const cardFwMain = getEl('card_fw_main');
+			if (cardFwMain) {
+				cardFwMain.textContent = wanFirewallOpenGlobal ? '21115-21119' : _('Internal');
+			}
 
-				// HBBR Status (Service Status column)
-				const hbbrStatusEl = document.getElementById('hbbr_status');
-				if (hbbrStatusEl) {
-					let suffix = '';
-					if (status.hbbr_pid) {
-						suffix = '(PID: ' + status.hbbr_pid + ')';
-						if (verInfo.hbbr_version) suffix += ' [' + verInfo.hbbr_version + ']';
-					}
-					hbbrStatusEl.innerHTML = createStatusIndicator(
-						!!status.hbbr_pid, _('Running'), _('Stopped'), suffix
-					);
-				}
+			const cardFwBtn = getEl('card_fw_toggle_btn');
+			if (cardFwBtn && !firewallToggleInFlight) {
+				cardFwBtn.className = 'btn cbi-button rustdeskd-card-btn ' + (wanFirewallOpenGlobal ? 'cbi-button-negative' : 'cbi-button-action');
+				cardFwBtn.textContent = wanFirewallOpenGlobal ? _('Public Service') : _('LAN Service');
+				cardFwBtn.disabled = false;
+			}
 
-				// HBBR Binary column
-				const hbbrBinaryEl = document.getElementById('hbbr_binary');
-				if (hbbrBinaryEl) {
-					hbbrBinaryEl.innerHTML = createCheckIndicator(status.hbbr_exists, _('Found'), _('Not Found'));
-				}
-
-				// HBBR Enabled column
-				const hbbrEnabledEl = document.getElementById('hbbr_enabled');
-				if (hbbrEnabledEl) {
-					hbbrEnabledEl.innerHTML = createCheckIndicator(hbbrEnabled, _('Enabled'), _('Disabled'));
-				}
-
-				// Public Key - update global state
-				keyExistsGlobal = !!(keyInfo.key_exists && keyInfo.public_key);
-
-				const keyEl = document.getElementById('public_key');
-				const regenBtn = document.getElementById('regenerate_key_btn');
-
-				if (keyEl) {
-					if (keyInfo.key_exists && keyInfo.public_key) {
-						keyEl.textContent = keyInfo.public_key;
-					} else {
-						keyEl.innerHTML = '<em style="color:' + CONSTANTS.COLORS.MUTED + '">' + _('Not generated yet') + '</em>';
-					}
-				}
-
-				// Update regenerate button state
-				if (regenBtn) {
-					regenBtn.disabled = !keyExistsGlobal;
-					if (!keyExistsGlobal) {
-						regenBtn.title = _('Start the service first to generate the initial key');
-					} else {
-						regenBtn.title = _('Regenerate the key pair (will restart service)');
-					}
-				}
-
-				// Update Start button state based on config
-				anyServerEnabledGlobal = hbbsEnabled || hbbrEnabled;
-				const startBtn = document.getElementById('start_btn');
-				if (startBtn) {
-					startBtn.disabled = !anyServerEnabledGlobal;
-					if (!anyServerEnabledGlobal) {
-						startBtn.title = _('Enable ID Server or Relay Server in Configuration first');
-					} else {
-						startBtn.title = _('Start the service');
-					}
-				}
-
-				// Update boot enabled status
+			// Boot status in header toolbar (neutral pill so it doesn't compete with service running badge)
+			if (!bootToggleInFlight) {
 				bootEnabledGlobal = status.boot_enabled || false;
-				const bootStatusEl = document.getElementById('boot_status');
-				const bootBtn = document.getElementById('enable_boot_btn');
+				const bootStatusEl = getEl('boot_status');
 				if (bootStatusEl) {
-					bootStatusEl.innerHTML = createCheckIndicator(bootEnabledGlobal, _('Enabled'), _('Disabled'));
+					bootStatusEl.textContent = _('Start at Boot') + ': ' + (bootEnabledGlobal ? _('Enabled') : _('Disabled'));
 				}
+
+				const bootBtn = getEl('enable_boot_btn');
 				if (bootBtn) {
-					bootBtn.textContent = bootEnabledGlobal ? _('Disable') : _('Enable');
+					bootBtn.disabled = false;
+					bootBtn.textContent = bootEnabledGlobal ? _('Disable Boot') : _('Enable Boot');
 				}
+			}
+
+			// Dynamic Service Control buttons (avoid showing Start + Stop simultaneously)
+			anyServerEnabledGlobal = hbbsEnabled || hbbrEnabled;
+			const anyRunning = hbbsRunning || hbbrRunning;
+			const startBtn = getEl('start_btn');
+			const stopBtn = getEl('stop_btn');
+			const restartBtn = getEl('restart_btn');
+			if (startBtn) {
+				startBtn.style.display = anyRunning ? 'none' : '';
+				startBtn.disabled = !anyServerEnabledGlobal;
+				startBtn.title = anyServerEnabledGlobal
+					? _('Start the service')
+					: _('Enable ID Server or Relay Server in Configuration first');
+			}
+			if (stopBtn) {
+				stopBtn.style.display = anyRunning ? '' : 'none';
+			}
+			if (restartBtn) {
+				restartBtn.style.display = anyRunning ? '' : 'none';
+			}
+
+			updateHealthBanner(status, verInfo);
+		}
+
+		function updateAllStatus() {
+			return L.resolveDefault(callGetOverview(), null).then((overview) => {
+				if (overview) {
+					applyOverviewData(overview);
+					return;
+				}
+				return Promise.all([
+					L.resolveDefault(callGetStatus(), {}),
+					L.resolveDefault(callGetPublicKey(), {}),
+					refreshVersionInfo()
+				]).then(([status = {}, keyInfo = {}]) => {
+					applyOverviewData({
+						status: status,
+						key_info: keyInfo,
+						ver_info: cachedVersionInfoGlobal || {},
+						update_status: null
+					});
+				});
 			});
 		}
 
 		updateAllStatusGlobal = updateAllStatus;
-		poll.add(updateAllStatus, CONSTANTS.POLL_INTERVAL);
-
-		
 
 		/* HBBS Settings */
 		o = s.taboption('hbbs', form.Flag, 'enabled', _('Enable'));
@@ -733,7 +2311,6 @@ return view.extend({
 		o.description = _('Sets the download URL of RustDesk software for clients');
 		o.validate = validateURL;
 
-		/* HBBS Settings - Environment Variables */
 		o = s.taboption('hbbs', form.Flag, 'server_env_always_use_relay', _('ALWAYS_USE_RELAY'));
 		o.description = _('Force all connections to use relay servers');
 		o.default = o.disabled;
@@ -761,7 +2338,6 @@ return view.extend({
 		o.description = _('Only allow clients with the same key. If empty, uses auto-generated key');
 		o.validate = validateKey;
 
-		/* HBBR Settings - Environment Variables */
 		o = s.taboption('hbbr', form.ListValue, 'relay_env_rust_log', _('RUST_LOG'));
 		o.description = _('Logging level for the relay server');
 		o.value('', _('Default'));
@@ -795,115 +2371,314 @@ return view.extend({
 		o.datatype = 'uinteger';
 		o.description = _('Start check time for connection downgrade');
 
-		
 		/* Backup & Restore Tab */
-		o = s.taboption('backup', form.Button, 'dl_backup', _('Download backup'), _('Download an archive containing your RustDesk public/private keys, device lists, address books, and configurations.'));
-		o.inputstyle = 'action important';
-		o.inputtitle = _('Generate archive');
-		o.onclick = handleCreateBackup;
-
-		o = s.taboption('backup', form.Button, 'restore_backup', _('Restore backup'), _('Restore your RustDesk data from a previously downloaded .tar.gz backup archive.') + ' ' + _('This will overwrite current data and restart the service.'));
-		o.inputstyle = 'action important';
-		o.inputtitle = _('Upload archive...');
-		o.onclick = function(ev) {
-			ev.preventDefault();
-			var fileInput = document.createElement('input');
-			fileInput.type = 'file';
-			fileInput.accept = '.tar.gz';
-			fileInput.style.display = 'none';
-			
-			fileInput.onchange = function(e) {
-				if (e.target.files.length > 0) {
-					var file = e.target.files[0];
-					if (!confirm(_('This will overwrite your existing RustDesk data and restart the service. Are you sure?'))) {
-						return;
-					}
-
-					var btn = ev.target;
-					var originalText = btn.textContent;
-					btn.disabled = true;
-					btn.textContent = _('Restoring...');
-
-					var reader = new FileReader();
-					reader.onload = function(evt) {
-						var data = evt.target.result;
-						var commaIndex = data.indexOf(',');
-						if (commaIndex > -1) {
-							data = data.substring(commaIndex + 1);
-						}
-						L.resolveDefault(callRestoreBackup(data), {}).then(function(res) {
-							if (res && res.code === 0) {
-								ui.addTimeLimitedNotification(null, E('p', _('Restore successful. Service restarted.')), 5000, 'success');
-							} else {
-								ui.addTimeLimitedNotification(null, E('p', _('Restore failed: ') + (res ? res.stderr : 'Unknown error')), 5000, 'error');
-							}
-						}).catch(function(err) {
-							ui.addTimeLimitedNotification(null, E('p', _('Restore request failed: ') + err.message), 5000, 'error');
-						}).finally(function() {
-							btn.disabled = false;
-							btn.textContent = originalText;
-						});
-					};
-					reader.readAsDataURL(file);
-				}
-			};
-			document.body.appendChild(fileInput);
-			fileInput.click();
-			document.body.removeChild(fileInput);
-		};
-
-		/* Log Tab */
-		o = s.taboption('log', form.DummyValue, '_syslog');
+		o = s.taboption('backup', form.DummyValue, '_backup_panel');
 		o.render = function() {
-			var logTextarea = E('textarea', {
-				'id': 'rustdesk_syslog',
-				'style': 'width: 100%; min-height: 400px; padding: 10px; font-family: monospace; background: #f8f9fa; color: #333; border: 1px solid #ccc; border-radius: 4px; resize: vertical;',
-				'readonly': 'readonly'
-			}, _('Collecting data...'));
+			return E('div', { 'class': 'rustdeskd-outer-box' }, [
+				E('div', { 'class': 'rustdeskd-panel-group' }, [
+					E('div', { 'class': 'rustdeskd-panel-head' }, [
+						E('span', {}, _('Backup & Restore')),
+						E('span', { 'class': 'rustdeskd-count-pill' }, '2')
+					]),
+					E('div', { 'class': 'rustdeskd-panel-body' }, [
+						E('div', { 'class': 'rustdeskd-backup-row' }, [
+							E('div', { 'class': 'rustdeskd-backup-info' }, [
+								E('div', { 'class': 'rustdeskd-backup-title' }, _('Download backup')),
+								E('div', { 'class': 'rustdeskd-backup-desc' },
+									_('Download an archive containing your RustDesk public/private keys, device lists, address books, and configurations.'))
+							]),
+							E('div', { 'class': 'rustdeskd-backup-action' }, [
+								E('button', {
+									'class': 'btn cbi-button cbi-button-action',
+									'id': 'download_backup_btn',
+									'click': (ev) => {
+										ev.preventDefault();
+										handleCreateBackup(ev);
+									}
+								}, _('Generate archive'))
+							])
+						]),
+						E('div', { 'class': 'rustdeskd-backup-row' }, [
+							E('div', { 'class': 'rustdeskd-backup-info' }, [
+								E('div', { 'class': 'rustdeskd-backup-title' }, _('Restore backup')),
+								E('div', { 'class': 'rustdeskd-backup-desc' },
+									_('Restore your RustDesk data from a previously downloaded .tar.gz backup archive.') + ' ' +
+									_('This will overwrite current data and restart the service.'))
+							]),
+							E('div', { 'class': 'rustdeskd-backup-action' }, [
+								E('button', {
+									'class': 'btn cbi-button cbi-button-negative',
+									'id': 'restore_backup_btn',
+									'click': (ev) => {
+										ev.preventDefault();
+										const fileInput = document.createElement('input');
+										fileInput.type = 'file';
+										fileInput.accept = '.tar.gz';
+										fileInput.style.display = 'none';
 
-			var scrollBtn = E('button', {
-				'class': 'btn cbi-button',
-				'style': 'margin-top: 10px;',
-				'click': function(ev) {
-					ev.preventDefault();
-					if (logTextarea) {
-						logTextarea.scrollTop = logTextarea.scrollHeight;
-					}
-				}
-			}, _('Scroll to bottom'));
+										fileInput.onchange = function(e) {
+											if (e.target.files.length > 0) {
+												const file = e.target.files[0];
+												if (!confirm(_('This will overwrite your existing RustDesk data and restart the service. Are you sure?'))) {
+													return;
+												}
 
-			poll.add(function() {
-				return fs.exec_direct('/sbin/logread', ['-e', 'rustdesk']).then(function(res) {
-					if (logTextarea) {
-						var isScrolledToBottom = logTextarea.scrollHeight - logTextarea.clientHeight <= logTextarea.scrollTop + 20;
-						
-						var lines = res ? res.trim().split(/\r?\n/) : [];
-						if (lines.length > 500) {
-							lines = lines.slice(-500);
-						}
-						var text = lines.join('\n');
-						
-						if (text !== logTextarea.value) {
-							logTextarea.value = text || _('No log entries found.');
-							if (isScrolledToBottom) {
-								logTextarea.scrollTop = logTextarea.scrollHeight;
-							}
-						}
-					}
-				}).catch(function(err) {
-					if (logTextarea && !logTextarea.value.includes('Error')) {
-						logTextarea.value = _('Failed to load log data: ') + err.message;
-					}
-				});
-			}, CONSTANTS.POLL_INTERVAL);
+												const btn = ev.currentTarget;
+												const originalText = btn.textContent;
+												btn.disabled = true;
+												btn.textContent = _('Restoring...');
 
-			return E('div', { 'style': 'width: 100%;' }, [
-				logTextarea,
-				E('div', { 'style': 'text-align: right;' }, [ scrollBtn ])
+												const reader = new FileReader();
+												reader.onload = function(evt) {
+													let data = evt.target.result;
+													const commaIndex = data.indexOf(',');
+													if (commaIndex > -1) {
+														data = data.substring(commaIndex + 1);
+													}
+													L.resolveDefault(callRestoreBackup(data), {}).then(function(res) {
+														if (res && (res.success || res.code === 0)) {
+															showToast(_('Restore successful. Service restarted.'), 'ok');
+															uci.unload('rustdeskd');
+															uci.load('rustdeskd').then(function() {
+																if (typeof updateAllStatusGlobal === 'function') {
+																	updateAllStatusGlobal();
+																}
+															});
+														} else {
+															showToast(_('Restore failed: ') + (res && (res.error || res.stderr) ? (res.error || res.stderr) : _('Unknown error')), 'err');
+														}
+													}).catch(function(err) {
+														showToast(_('Restore request failed: ') + err.message, 'err');
+													}).finally(function() {
+														btn.disabled = false;
+														btn.textContent = originalText;
+													});
+												};
+												reader.readAsDataURL(file);
+											}
+										};
+										document.body.appendChild(fileInput);
+										fileInput.click();
+										document.body.removeChild(fileInput);
+									}
+								}, _('Upload archive...'))
+							])
+						])
+					])
+				])
 			]);
 		};
 
-		return m.render();
+		/* Log Tab (logread.js spec) */
+		o = s.taboption('log', form.DummyValue, '_syslog');
+		o.render = function() {
+			let rawLogLines = [];
 
+			const logCountPill = E('span', { 'class': 'rustdeskd-count-pill', 'id': 'log_count_pill' }, '0');
+
+			const levelSelect = E('select', { 'id': 'log_level_filter' }, [
+				E('option', { 'value': '' }, _('Default')),
+				E('option', { 'value': 'error' }, _('Error')),
+				E('option', { 'value': 'warn' }, _('Warning')),
+				E('option', { 'value': 'info' }, _('Info')),
+				E('option', { 'value': 'debug' }, _('Debug')),
+				E('option', { 'value': 'trace' }, _('Trace'))
+			]);
+
+			const searchInput = E('input', {
+				'type': 'search',
+				'id': 'log_search_input',
+				'placeholder': _('Search logs...')
+			});
+
+			const logTextarea = E('textarea', {
+				'id': 'rustdesk_syslog',
+				'readonly': 'readonly'
+			}, _('Collecting data...'));
+
+			function matchLogLevel(line, level) {
+				if (!level) return true;
+				const tagEnd = line.indexOf(']: ');
+				const header = tagEnd >= 0 ? line.slice(0, tagEnd) : '';
+				const body = tagEnd >= 0 ? line.slice(tagEnd + 3) : line;
+
+				if (level === 'error') return /\berror\b/i.test(body) || /\.err\b/i.test(header);
+				if (level === 'warn') return /\bwarn(?:ing)?\b/i.test(body) || /\.warn\b/i.test(header);
+				if (level === 'info') return /\binfo\b/i.test(body);
+				if (level === 'debug') return /\bdebug\b/i.test(body) || /\.debug\b/i.test(header);
+				if (level === 'trace') return /\btrace\b/i.test(body);
+				return true;
+			}
+
+			function renderFilteredLogs(forceStickBottom) {
+				const level = levelSelect.value;
+				const kw = (searchInput.value || '').trim().toLowerCase();
+				const isAtBottom = forceStickBottom || (logTextarea.scrollHeight - logTextarea.clientHeight <= logTextarea.scrollTop + 24);
+
+				const filtered = rawLogLines.filter((line) => {
+					if (!matchLogLevel(line, level)) return false;
+					if (kw && !line.toLowerCase().includes(kw)) return false;
+					return true;
+				});
+
+				logCountPill.textContent = String(filtered.length);
+				const text = filtered.join('\n') || _('No log entries found.');
+				if (text !== logTextarea.value) {
+					logTextarea.value = text;
+					if (isAtBottom) {
+						logTextarea.scrollTop = logTextarea.scrollHeight;
+					}
+				}
+			}
+
+			function isLogTabActive() {
+				if (!logTextarea) return false;
+				const pane = logTextarea.closest('[data-tab="log"]');
+				return !!(pane && pane.getAttribute('data-tab-active') === 'true');
+			}
+
+			function fetchLogs(force) {
+				if (!force && !isLogTabActive()) {
+					return Promise.resolve();
+				}
+				return fs.exec_direct('/sbin/logread', ['-e', 'rustdesk']).then((res) => {
+					let lines = res ? res.trim().split(/\r?\n/).filter((l) => l.length > 0) : [];
+					if (lines.length > 500) {
+						lines = lines.slice(-500);
+					}
+					rawLogLines = lines;
+					renderFilteredLogs(false);
+				}).catch((err) => {
+					if (logTextarea) {
+						logTextarea.value = _('Failed to load log data: ') + err.message;
+					}
+				});
+			}
+
+			levelSelect.addEventListener('change', () => renderFilteredLogs(false));
+			searchInput.addEventListener('input', () => renderFilteredLogs(false));
+
+			fetchLogsGlobal = fetchLogs;
+			poll.add(() => fetchLogs(false), CONSTANTS.POLL_INTERVAL);
+
+			return E('div', { 'class': 'rustdeskd-outer-box' }, [
+				E('div', { 'class': 'rustdeskd-log-panel' }, [
+					E('div', { 'class': 'rustdeskd-log-head' }, [
+						E('div', { 'class': 'rustdeskd-log-title' }, [
+							E('span', {}, _('RustDesk Server Log')),
+							logCountPill
+						]),
+						E('div', { 'class': 'rustdeskd-log-toolbar' }, [
+							levelSelect,
+							searchInput,
+							E('button', {
+								'class': 'btn cbi-button cbi-button-neutral',
+								'click': (ev) => {
+									ev.preventDefault();
+									fetchLogs(true);
+								}
+							}, _('Refresh')),
+							E('button', {
+								'class': 'btn cbi-button cbi-button-neutral',
+								'click': (ev) => {
+									ev.preventDefault();
+									logTextarea.scrollTop = 0;
+								}
+							}, _('Scroll to top')),
+							E('button', {
+								'class': 'btn cbi-button cbi-button-action',
+								'click': (ev) => {
+									ev.preventDefault();
+									logTextarea.scrollTop = logTextarea.scrollHeight;
+								}
+							}, _('Scroll to bottom'))
+						])
+					]),
+					E('div', { 'class': 'rustdeskd-log-body' }, [
+						logTextarea
+					])
+				])
+			]);
+		};
+
+		return m.render().then((node) => {
+			renderedRootGlobal = node;
+
+			/* Move h2 + description inside Overview card so the tab bar sits at the very top while keeping menu.nextElementSibling === group intact for LuCI ui.tabs */
+			const h2 = node.querySelector('h2');
+			const descr = node.querySelector('.cbi-map-descr');
+			const titleSlot = node.querySelector('#rustdeskd_title_slot');
+
+			if (titleSlot) {
+				if (h2) {
+					h2.classList.add('rustdeskd-page-title');
+					titleSlot.appendChild(h2);
+				}
+				if (descr) {
+					descr.classList.add('rustdeskd-page-descr');
+					titleSlot.appendChild(descr);
+				}
+			}
+
+			const tabMeta = [
+				{ id: 'hbbs', title: _('ID Server (hbbs)') },
+				{ id: 'hbbr', title: _('Relay Server (hbbr)') }
+			];
+			tabMeta.forEach(({ id, title }) => {
+				const pane = node.querySelector('div[data-tab="' + id + '"]');
+				if (!pane || pane.querySelector('.rustdeskd-form-body')) return;
+
+				const children = Array.from(pane.children);
+				const count = children.filter((el) => el.classList && el.classList.contains('cbi-value')).length;
+
+				const head = E('div', { 'class': 'rustdeskd-panel-head' }, [
+					E('span', {}, title),
+					E('span', { 'class': 'rustdeskd-count-pill' }, String(count))
+				]);
+
+				const body = E('div', { 'class': 'rustdeskd-panel-body rustdeskd-form-body' });
+				children.forEach((child) => body.appendChild(child));
+
+				pane.appendChild(E('div', { 'class': 'rustdeskd-outer-box' }, [
+					head,
+					body
+				]));
+			});
+
+			function syncPageActionsVisibility(tabName) {
+				const actions = node.querySelector('.cbi-page-actions');
+				if (!actions) return;
+				const isConfigTab = (tabName === 'hbbs' || tabName === 'hbbr');
+				actions.style.display = isConfigTab ? '' : 'none';
+			}
+
+			node.addEventListener('cbi-tab-active', (ev) => {
+				const tabName = ev.detail && ev.detail.tab;
+				if (tabName) {
+					syncPageActionsVisibility(tabName);
+					if (tabName === 'log' && typeof fetchLogsGlobal === 'function') {
+						setTimeout(() => fetchLogsGlobal(false), 50);
+					}
+				}
+			}, true);
+
+			const activePane = node.querySelector('[data-tab][data-tab-active="true"]');
+			syncPageActionsVisibility(activePane ? activePane.getAttribute('data-tab') : 'general');
+
+			/* Hydrate overview synchronously from load() data so first paint has zero '-' flicker */
+			if (initialOverview) {
+				applyOverviewData(initialOverview);
+			}
+
+			let skipFirstPoll = !!initialOverview;
+			poll.add(() => {
+				if (skipFirstPoll) {
+					skipFirstPoll = false;
+					return Promise.resolve();
+				}
+				return updateAllStatus();
+			}, CONSTANTS.POLL_INTERVAL);
+			return node;
+		});
 	}
 });

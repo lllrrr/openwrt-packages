@@ -127,6 +127,7 @@ var callModulesSnapshot = rpc.declare({ object: 'zora.core', method: 'modules_sn
 var callProxyLedger = rpc.declare({ object: 'zora.core', method: 'proxyledger' });
 var callProxyMap = rpc.declare({ object: 'zora.core', method: 'proxymap' });
 var callDeviceTimeline = rpc.declare({ object: 'zora.core', method: 'devicetimeline' });
+var callDeviceTraffic = rpc.declare({ object: 'zora.core', method: 'devicetraffic', params: ['ip', 'day'] });
 var callAutoDirectView = rpc.declare({ object: 'zora.core', method: 'autodirectview' });
 var callLiveFlows = rpc.declare({ object: 'zora.core', method: 'liveflows', params: ['limit', 'mode', 'ip'] });
 var callWanPulse = rpc.declare({ object: 'zora.core', method: 'wanpulse' });
@@ -150,7 +151,7 @@ var callPortAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'portad
 var callPortDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'portdel', params: ['id'] }));
 var callPortToggle = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'porttoggle', params: ['id', 'enabled'] }));
 var callDomainToggleLog = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'domaintogglelog', params: ['on_'] }));
-var callSigAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigadd', params: ['name', 'proto', 'dport', 'host'] }));
+var callSigAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigadd', params: ['name', 'proto', 'dport', 'host', 'ip'] }));
 var callSigDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigdel', params: ['name', 'idx'] }));
 
 var callUpdateCheck = rpc.declare({ object: 'zora.core', method: 'updatecheck', params: ['force'] });
@@ -158,6 +159,10 @@ var callUpdateStatus = rpc.declare({ object: 'zora.core', method: 'updatestatus'
 var callUpdateApply = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'updateapply', params: ['version'] }));
 var callWallpaperGet = rpc.declare({ object: 'zora.core', method: 'wallpaperget' });
 var callWallpaperRefresh = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'wallpaperrefresh', params: ['force'] }));
+
+var callEvLogList = rpc.declare({ object: 'zora.core', method: 'evloglist', params: ['level', 'source', 'q', 'limit'] });
+var callEvLogClear = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'evlogclear', params: [] }));
+var callEvLogDebug = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'evlogdebug', params: ['enabled'] }));
 
 var BENTO_STORAGE_KEY = 'zora_bento_v5';
 var BENTO_PREV_STORAGE_KEY = 'zora_bento_v4';
@@ -336,14 +341,14 @@ function appHue(name) {
 }
 
 var AVATAR_PALETTE = [
-	'#2563EB',
-	'#0D9488',
-	'#475569',
-	'#0284C7',
-	'#D97706',
-	'#059669',
-	'#334155',
-	'#1E40AF'
+	'#4B6B8A',
+	'#3F7A77',
+	'#5A6577',
+	'#4D748E',
+	'#7B6B5A',
+	'#4A7562',
+	'#645E78',
+	'#475569'
 ];
 
 function buildWgTemplate(d, peer, endpoint) {
@@ -701,6 +706,7 @@ return baseclass.extend({
 	callProxyLedger: callProxyLedger,
 	callProxyMap: callProxyMap,
 	callDeviceTimeline: callDeviceTimeline,
+	callDeviceTraffic: callDeviceTraffic,
 	callAutoDirectView: callAutoDirectView,
 	callLiveFlows: callLiveFlows,
 	callWanPulse: callWanPulse,
@@ -730,15 +736,22 @@ return baseclass.extend({
 	callUpdateApply: callUpdateApply,
 	callWallpaperGet: callWallpaperGet,
 	callWallpaperRefresh: callWallpaperRefresh,
+	callEvLogList: callEvLogList,
+	callEvLogClear: callEvLogClear,
+	callEvLogDebug: callEvLogDebug,
 
 	i18n: zi18n,
 	t: zi18n.t,
 	isEn: zi18n.isEn,
 	getLang: zi18n.getLang,
-	setLang: function(lang, skipRemote) {
-		var norm = zi18n.setLang(lang);
-		if (!skipRemote) syncRemotePrefs({ lang: norm });
-		return norm;
+	getLangPref: zi18n.getLangPref,
+	setLang: function(v, skipRemote) {
+		var pref = (typeof zi18n.normalizeLangPref === 'function')
+			? zi18n.normalizeLangPref(v)
+			: ((v === 'zh' || v === 'en' || v === 'auto') ? v : 'auto');
+		var resolved = zi18n.setLang(pref);
+		if (!skipRemote) syncRemotePrefs({ lang: pref });
+		return resolved;
 	},
 
 	BENTO_STORAGE_KEY: BENTO_STORAGE_KEY,

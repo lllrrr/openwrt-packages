@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Download, version pins, core install/update/upload/remove (C8)
 read_error_detail_file() {
 	DETAIL_FILE="$1"

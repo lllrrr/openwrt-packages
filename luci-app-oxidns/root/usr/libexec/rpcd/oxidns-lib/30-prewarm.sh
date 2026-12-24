@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Prewarm, warm-keeper status, DNS hijack (C8)
 detect_listener_port() {
 	LP_CFG="${OXIDNS_CONFIG:-}"
@@ -287,8 +288,8 @@ emit_warm_keeper_status() {
 		# them before emitting into JSON so a corrupted file cannot break it.
 		WKSD_LAST_STAGE="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"stage"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 		WKSD_LAST_REASON="$(printf '%s' "$WKSD_METRICS" | sed -n 's/.*"reason"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
-		case "$WKSD_LAST_STAGE" in warm|health|discover|build) ;; *) WKSD_LAST_STAGE='' ;; esac
-		case "$WKSD_LAST_REASON" in gate_down|api_auth|recorder_partial|discover_failed|build_failed|warm_failed|'') ;; *) WKSD_LAST_REASON='' ;; esac
+		case "$WKSD_LAST_STAGE" in warm|health|discover|build|lock) ;; *) WKSD_LAST_STAGE='' ;; esac
+		case "$WKSD_LAST_REASON" in gate_down|api_auth|recorder_partial|discover_failed|build_failed|warm_failed|busy|'') ;; *) WKSD_LAST_REASON='' ;; esac
 	fi
 	for WKSD_V in WKSD_LAST_OK WKSD_LAST_TOTAL WKSD_LAST_PREFLUSH WKSD_LAST_PLANNED WKSD_LAST_TS; do
 		case "$(eval "printf '%s' \"\$$WKSD_V\"")" in
@@ -511,82 +512,93 @@ emit_prewarm_save() {
 		return 1
 	fi
 
-	CONTENT_BYTES="$(printf '%s' "$CONTENT_VALUE" | wc -c 2>/dev/null || printf '0')"
-	if [ "$CONTENT_BYTES" -gt "$PREWARM_MAX_BYTES" ]; then
-		json_error "prewarm_list_too_large" "prewarm list exceeds ${PREWARM_MAX_BYTES} bytes"
-		return 1
-	fi
-
-	if ! mkdir -p "$PREWARM_DIR" 2>/dev/null; then
-		json_error "prewarm_dir_unavailable" "cannot create $PREWARM_DIR"
-		return 1
-	fi
-	TMP_FILE="$(mktemp "$PREWARM_DIR/.prewarm.txt.XXXXXX" 2>/dev/null)" || {
-		json_error "mktemp_unavailable" "cannot create a temporary prewarm file"
-		return 1
-	}
-	chmod 600 "$TMP_FILE" 2>/dev/null || true
-	if ! printf '%s' "$CONTENT_VALUE" | tr -d '\r' | \
-		awk 'BEGIN { ORS = "\n" } { print }' > "$TMP_FILE"; then
-		rm -f "$TMP_FILE"
-		json_error "prewarm_write_failed" "cannot write prewarm list"
-		return 1
-	fi
-	# Prune CN / local_domains entries that seq_resolve routes ahead of
-	# prewarm_pool: they resolve instantaneously and need no warming. Uses only
-	# existing recorder verdicts (no dig), so saving stays fast; a core API
-	# failure keeps the submitted list intact instead of blocking the save.
+	# An absent `content` key keeps the existing prewarm.txt intact, matching
+	# the other optional fields above. Only an explicit content value (including
+	# an empty string, which means "clear the list") installs a new list.
 	SAVE_PRUNED=0
 	SAVE_PRUNED_JSON=''
-	if command -v curl >/dev/null 2>&1; then
-		SAVE_KEPT="$(mktemp "$PREWARM_DIR/.prewarm.kept.XXXXXX" 2>/dev/null || true)"
-		SAVE_REM="$(mktemp "$PREWARM_DIR/.prewarm.rem.XXXXXX" 2>/dev/null || true)"
-		if [ -n "$SAVE_KEPT" ] && [ -n "$SAVE_REM" ]; then
-			SAVE_SUM="$(prewarm_scan_list "$TMP_FILE" "$SAVE_KEPT" "$SAVE_REM" 0)"
-			set -- $SAVE_SUM
-			SAVE_PRUNED="${2:-0}"
-			if [ "$SAVE_PRUNED" -gt 0 ]; then
-				SAVE_PRUNED_JSON="$(awk '{ printf "%s\"%s\"", (n++ ? "," : ""), $0; if (n>=100) exit }' "$SAVE_REM")"
-				mv -f "$SAVE_KEPT" "$TMP_FILE" 2>/dev/null || true
-			fi
-			rm -f "$SAVE_KEPT" "$SAVE_REM"
-		fi
-	fi
-	LINE_COUNT="$(wc -l < "$TMP_FILE" 2>/dev/null | awk '{ print $1 + 0 }')"
-	if [ "$LINE_COUNT" -gt "$PREWARM_MAX_LINES" ]; then
-		rm -f "$TMP_FILE"
-		json_error "prewarm_list_too_long" "prewarm list exceeds ${PREWARM_MAX_LINES} lines"
-		return 1
-	fi
-
-	# Install the list first and roll it back if the UCI commit fails. The
-	# previous order committed UCI first, so a failed mv left settings and
-	# domain list out of sync with no way to undo the committed UCI change.
 	PREWARM_BACKUP=""
-	if [ -e "$PREWARM_FILE" ] && [ ! -L "$PREWARM_FILE" ]; then
-		PREWARM_BACKUP="$(mktemp "$PREWARM_DIR/.prewarm.bak.XXXXXX" 2>/dev/null)" || {
-			PREWARM_BACKUP=""
-			rm -f "$TMP_FILE"
-			json_error "prewarm_save_failed" "cannot back up the current prewarm list"
+	CONTENT_INSTALLED=0
+	if input_has_key content "$INPUT"; then
+		CONTENT_BYTES="$(printf '%s' "$CONTENT_VALUE" | wc -c 2>/dev/null || printf '0')"
+		if [ "$CONTENT_BYTES" -gt "$PREWARM_MAX_BYTES" ]; then
+			json_error "prewarm_list_too_large" "prewarm list exceeds ${PREWARM_MAX_BYTES} bytes"
+			return 1
+		fi
+
+		if ! mkdir -p "$PREWARM_DIR" 2>/dev/null; then
+			json_error "prewarm_dir_unavailable" "cannot create $PREWARM_DIR"
+			return 1
+		fi
+		TMP_FILE="$(mktemp "$PREWARM_DIR/.prewarm.txt.XXXXXX" 2>/dev/null)" || {
+			json_error "mktemp_unavailable" "cannot create a temporary prewarm file"
 			return 1
 		}
-		if ! cp "$PREWARM_FILE" "$PREWARM_BACKUP" 2>/dev/null || 			! chmod 600 "$PREWARM_BACKUP" 2>/dev/null; then
-			rm -f "$TMP_FILE" "$PREWARM_BACKUP"
-			json_error "prewarm_save_failed" "cannot back up the current prewarm list"
+		chmod 600 "$TMP_FILE" 2>/dev/null || true
+		if ! printf '%s' "$CONTENT_VALUE" | tr -d '\r' | \
+			awk 'BEGIN { ORS = "\n" } { print }' > "$TMP_FILE"; then
+			rm -f "$TMP_FILE"
+			json_error "prewarm_write_failed" "cannot write prewarm list"
 			return 1
 		fi
-	fi
-	if ! chmod 600 "$TMP_FILE" 2>/dev/null || ! mv -f "$TMP_FILE" "$PREWARM_FILE"; then
-		rm -f "$TMP_FILE" "$PREWARM_BACKUP"
-		json_error "prewarm_save_failed" "cannot install the prewarm list"
-		return 1
+		# Prune CN / local_domains entries that seq_resolve routes ahead of
+		# prewarm_pool: they resolve instantaneously and need no warming. Uses
+		# only existing recorder verdicts (no dig), so saving stays fast; a core
+		# API failure keeps the submitted list intact instead of blocking save.
+		if command -v curl >/dev/null 2>&1; then
+			SAVE_KEPT="$(mktemp "$PREWARM_DIR/.prewarm.kept.XXXXXX" 2>/dev/null || true)"
+			SAVE_REM="$(mktemp "$PREWARM_DIR/.prewarm.rem.XXXXXX" 2>/dev/null || true)"
+			if [ -n "$SAVE_KEPT" ] && [ -n "$SAVE_REM" ]; then
+				SAVE_SUM="$(prewarm_scan_list "$TMP_FILE" "$SAVE_KEPT" "$SAVE_REM" 0)"
+				set -- $SAVE_SUM
+				SAVE_PRUNED="${2:-0}"
+				if [ "$SAVE_PRUNED" -gt 0 ]; then
+					SAVE_PRUNED_JSON="$(awk '{ printf "%s\"%s\"", (n++ ? "," : ""), $0; if (n>=100) exit }' "$SAVE_REM")"
+					mv -f "$SAVE_KEPT" "$TMP_FILE" 2>/dev/null || true
+				fi
+				rm -f "$SAVE_KEPT" "$SAVE_REM"
+			fi
+		fi
+		LINE_COUNT="$(wc -l < "$TMP_FILE" 2>/dev/null | awk '{ print $1 + 0 }')"
+		if [ "$LINE_COUNT" -gt "$PREWARM_MAX_LINES" ]; then
+			rm -f "$TMP_FILE"
+			json_error "prewarm_list_too_long" "prewarm list exceeds ${PREWARM_MAX_LINES} lines"
+			return 1
+		fi
+
+		# Install the list first and roll it back if the UCI commit fails. The
+		# previous order committed UCI first, so a failed mv left settings and
+		# domain list out of sync with no way to undo the committed change.
+		if [ -e "$PREWARM_FILE" ] && [ ! -L "$PREWARM_FILE" ]; then
+			PREWARM_BACKUP="$(mktemp "$PREWARM_DIR/.prewarm.bak.XXXXXX" 2>/dev/null)" || {
+				PREWARM_BACKUP=""
+				rm -f "$TMP_FILE"
+				json_error "prewarm_save_failed" "cannot back up the current prewarm list"
+				return 1
+			}
+			if ! cp "$PREWARM_FILE" "$PREWARM_BACKUP" 2>/dev/null || \
+				! chmod 600 "$PREWARM_BACKUP" 2>/dev/null; then
+				rm -f "$TMP_FILE" "$PREWARM_BACKUP"
+				json_error "prewarm_save_failed" "cannot back up the current prewarm list"
+				return 1
+			fi
+		fi
+		if ! chmod 600 "$TMP_FILE" 2>/dev/null || ! mv -f "$TMP_FILE" "$PREWARM_FILE"; then
+			rm -f "$TMP_FILE" "$PREWARM_BACKUP"
+			json_error "prewarm_save_failed" "cannot install the prewarm list"
+			return 1
+		fi
+		CONTENT_INSTALLED=1
 	fi
 	if ! uci_transaction oxidns prewarm_save_apply; then
-		if [ -n "$PREWARM_BACKUP" ]; then
-			mv -f "$PREWARM_BACKUP" "$PREWARM_FILE" 2>/dev/null || rm -f "$PREWARM_BACKUP"
-		else
-			rm -f "$PREWARM_FILE" 2>/dev/null || true
+		if [ "$CONTENT_INSTALLED" = "1" ]; then
+			if [ -n "$PREWARM_BACKUP" ]; then
+				mv -f "$PREWARM_BACKUP" "$PREWARM_FILE" 2>/dev/null || rm -f "$PREWARM_BACKUP"
+			else
+				rm -f "$PREWARM_FILE" 2>/dev/null || true
+			fi
 		fi
+		[ -z "$PREWARM_BACKUP" ] || rm -f "$PREWARM_BACKUP" 2>/dev/null || true
 		json_error "prewarm_save_failed" "cannot commit prewarm settings"
 		return 1
 	fi
@@ -1058,6 +1070,25 @@ hijack_firewall_reload() {
 	return 1
 }
 
+# Best-effort check of the LIVE nftables ruleset so a failed fw4 reload stays
+# visibly "not applied" even after a page refresh (hijack_get has no RELOADED
+# argument). Only fires when nft can read the ruleset and UCI declares enabled
+# redirect sections; an unavailable/unreadable nft is treated as unknown rather
+# than producing a false alarm on non-nft systems.
+hijack_firewall_applied() {
+	command -v nft >/dev/null 2>&1 || return 0
+	nft_rs="$(nft list ruleset 2>/dev/null)" || return 0
+	# Check only rules carrying our mark, then verify the effective target
+	# ports appear in them: a stale ruleset with an old port keeps the mark
+	# but does not enforce the current UCI redirect.
+	hj_rules="$(printf '%s\n' "$nft_rs" | grep -F "$HIJACK_MARK")" || return 1
+	for hj_port in $DNS_UDP_PORT $DNS_TCP_PORT; do
+		[ -n "$hj_port" ] || continue
+		printf '%s\n' "$hj_rules" | grep -Fq ":$hj_port" || return 1
+	done
+	return 0
+}
+
 # Emit the status fields (caller wraps in {"ok":true,...}).
 emit_hijack_status() {
 	RELOADED="${1:-}"
@@ -1078,7 +1109,10 @@ emit_hijack_status() {
 	SECT_JSON="${SECT_JSON%,}"
 	UDP_JSON="null"; [ -n "$DNS_UDP_PORT" ] && UDP_JSON="$DNS_UDP_PORT"
 	TCP_JSON="null"; [ -n "$DNS_TCP_PORT" ] && TCP_JSON="$DNS_TCP_PORT"
-	WARN_JSON="null"; [ "$RELOADED" = "0" ] && WARN_JSON='"firewall_reload_failed"'
+	WARN_JSON="null"
+	if [ "$RELOADED" = "0" ] || { [ "$ENABLED" = "1" ] && ! hijack_firewall_applied; }; then
+		WARN_JSON='"firewall_reload_failed"'
+	fi
 	case "${HIJACK_PORT_MODE:-auto}" in
 		manual) MODE_JSON='"manual"' ;;
 		*) MODE_JSON='"auto"' ;;
@@ -1215,13 +1249,24 @@ emit_hijack_save() {
 		json_error "hijack_save_failed" "failed to commit hijack settings"
 		return 1
 	fi
-	# A reload failure is reported explicitly in the warn field; the UCI state
-	# is still valid and can be applied by a later firewall restart.
-	RELOADED=1
-	hijack_firewall_reload || RELOADED=0
-	printf '{"ok":true,'
+	# UCI is committed, but without a successful fw4 reload the live firewall
+	# does not enforce the redirect. Report ok:false (with saved:true plus the
+	# status fields) so the UI cannot present a reassuring "Enabled" success;
+	# the user can retry the reload without re-entering settings.
+	if hijack_firewall_reload; then
+		RELOADED=1
+		printf '{"ok":true,'
+		emit_hijack_status "$RELOADED"
+		printf '\n'
+		return 0
+	fi
+	RELOADED=0
+	printf '{"ok":false,"code":"firewall_reload_failed","message":'
+	json_string "DNS hijack settings were saved, but the firewall reload failed; the redirect rules are not active yet."
+	printf ',"saved":true,'
 	emit_hijack_status "$RELOADED"
 	printf '\n'
+	return 1
 }
 
 # ===== API credentials (root-only file, no plaintext in UCI) =====

@@ -117,9 +117,11 @@ gate_local_dns() {
 		"$GATE_PROBE_NAME" A >/dev/null 2>&1
 }
 
-# One HTTP probe (tries each URL in GATE_PROBE_URLS until one answers).
-# 2xx/3xx/4xx all mean the proxy path answered: generate_204 returns 204
-# normally, but any HTTP response proves the dae export is alive.
+# One HTTP probe (tries each URL in GATE_PROBE_URLS until one succeeds).
+# Only 2xx counts as a working route: 3xx (captive-portal redirect), 4xx
+# (portal/blocked request) and 5xx can all be answered by an intercepting
+# middlebox without any usable foreign path. generate_204 returns 204 on the
+# real route; a custom endpoint may return 200.
 # Returns 0 = ready, 1 = not ready, 2 = curl missing (gate unusable).
 gate_probe() {
 	command -v curl >/dev/null 2>&1 || return 2
@@ -128,7 +130,7 @@ gate_probe() {
 		GATE_CODE="$(curl -sS -I -o /dev/null -w '%{http_code}' \
 			--connect-timeout 3 --max-time 6 "$GATE_TRY_URL" 2>/dev/null || printf '000')"
 		case "$GATE_CODE" in
-			2??|3??|4??) return 0 ;;
+			2??) return 0 ;;
 		esac
 	done
 	return 1

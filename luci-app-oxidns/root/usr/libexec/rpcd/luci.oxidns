@@ -169,7 +169,7 @@ case "${1:-}" in
 		printf '"logs_recent":{"limit":"number"},'
 		printf '"logs_core":{"limit":"number"},'
 		printf '"credentials_status":{},'
-		printf '"credentials_generate":{},'
+		printf '"credentials_generate":{"apply":"boolean"},'
 		printf '"credentials_set":{"username":"string","password":"string"},'
 		printf '"credentials_reveal":{},'
 		printf '"credentials_rotate":{},'

@@ -1,0 +1,24 @@
+{
+  "name": "luci-app-oxidns",
+  "private": true,
+  "description": "LuCI frontend, rpcd backend and validation tooling for OxiDNS on OpenWrt",
+  "license": "GPL-3.0-or-later AND BSD-3-Clause",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "bash scripts/test.sh",
+    "test:unit": "node --test test/*.test.mjs",
+    "test:client": "node scripts/luci-client-check.mjs",
+    "lint": "npm run lint:sh && npm run lint:js",
+    "lint:sh": "bash scripts/lint-shell.sh",
+    "lint:js": "eslint htdocs/luci-static/resources/view/oxidns"
+  },
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "jsdom": "31.3.0"
+  },
+  "oxidns": {
+    "luciClientCommit": "a3a5e96149f527eebdb40e7ef50d7f78ce27e2f2"
+  }
+}

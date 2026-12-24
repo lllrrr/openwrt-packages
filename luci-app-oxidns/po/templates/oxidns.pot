@@ -17,10 +17,16 @@ msgstr ""
 msgid "- running"
 msgstr ""
 
+msgid "Another prewarm pass is already running; try again after it finishes."
+msgstr ""
+
 msgid "Cache entries refilled before expiry"
 msgstr ""
 
 msgid "DNS replies (answered)"
+msgstr ""
+
+msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
 msgstr ""
 
 msgid "Last warm pass time"
@@ -28,6 +34,24 @@ msgstr ""
 
 msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
 msgstr ""
+
+msgid "The dynamic warm keeper flag must be true or false."
+msgstr ""
+
+msgid "The prewarm enabled flag must be true or false."
+msgstr ""
+
+msgid "The prewarm helper is not installed on this device."
+msgstr ""
+
+msgid "The prewarm pass failed."
+msgstr ""
+msgid "These credentials are now active. Copy them before closing this dialog."
+msgstr ""
+
+msgid "WebUI credentials generated and activated."
+msgstr ""
+
 
 msgid "domains - sampled"
 msgstr ""
@@ -111,9 +135,6 @@ msgid "Copy credentials"
 msgstr ""
 
 msgid "Copy failed; select the values manually."
-msgstr ""
-
-msgid "Generated credentials were discarded without saving. Generate new credentials."
 msgstr ""
 
 msgid "The OxiDNS core was restarted to apply the credentials."
@@ -585,9 +606,6 @@ msgid "Count"
 msgstr ""
 
 msgid "Credentials are configured"
-msgstr ""
-
-msgid "Credentials saved."
 msgstr ""
 
 msgid "Cumulative"
@@ -1118,6 +1136,9 @@ msgstr ""
 msgid "Never ran"
 msgstr ""
 
+msgid "New credentials"
+msgstr ""
+
 msgid "No"
 msgstr ""
 
@@ -1583,7 +1604,16 @@ msgstr ""
 msgid "Rules unavailable:"
 msgstr ""
 
-msgid "Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot."
+msgid "The DNS hijack settings were saved, but the firewall reload failed. The redirect rules are not active yet."
+msgstr ""
+
+msgid "Rules were written, but the firewall reload failed. The DNS hijack rules are NOT active yet."
+msgstr ""
+
+msgid "Rules not applied - firewall reload failed"
+msgstr ""
+
+msgid "Retry firewall reload"
 msgstr ""
 
 msgid "Run core probe"
@@ -1622,13 +1652,7 @@ msgstr ""
 msgid "Save Settings"
 msgstr ""
 
-msgid "Save credentials"
-msgstr ""
-
 msgid "Save prewarm settings"
-msgstr ""
-
-msgid "Save these credentials now"
 msgstr ""
 
 msgid "Save writes config.yaml only; the running core keeps its current configuration."
@@ -1929,9 +1953,6 @@ msgid "The values below may be zero because of these failures, not because there
 msgstr ""
 
 msgid "The working directory is invalid."
-msgstr ""
-
-msgid "They are shown once. Copy them before closing this dialog."
 msgstr ""
 
 msgid "This cannot be undone."
@@ -2276,6 +2297,9 @@ msgstr ""
 msgid "Answer completeness matcher"
 msgstr ""
 
+msgid "Answer count"
+msgstr ""
+
 msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
 msgstr ""
 
@@ -2510,9 +2534,6 @@ msgid "(combined)"
 msgstr ""
 
 msgid "Abroad caches (combined)"
-msgstr ""
-
-msgid "Cache hit rate"
 msgstr ""
 
 msgid "Failed to rotate the WebUI credentials."

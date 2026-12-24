@@ -1,7 +1,6 @@
 'use strict';
 'require baseclass';
 'require rpc';
-'require view.oxidns.modal as modal';
 
 /*
  * Structured query records tab.

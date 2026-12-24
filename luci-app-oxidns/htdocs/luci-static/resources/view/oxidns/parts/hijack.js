@@ -40,6 +40,7 @@ var BACKEND_ERRORS = {
 	no_dns_listen: _('No usable DNS listener port was found.'),
 	hijack_save_failed: _('Failed to save the DNS hijack settings.'),
 	hijack_write_failed: _('Failed to write the firewall redirect.'),
+	firewall_reload_failed: _('The DNS hijack settings were saved, but the firewall reload failed. The redirect rules are not active yet.'),
 	uci_unavailable: _('The UCI command is not available.')
 };
 
@@ -211,8 +212,24 @@ function statusBadge(text, good) {
 	}, text);
 }
 
+function reloadFailed(hijack) {
+	return !!(hijack && (hijack.warn === 'firewall_reload_failed' || hijack.reloaded === 0));
+}
+
 function hijackStatusBadge(hijack) {
-	return hijack && hijack.enabled ? statusBadge(_('Enabled'), true) : statusBadge(_('Disabled'), false);
+	if (reloadFailed(hijack))
+		return statusBadge(_('Rules not applied - firewall reload failed'), false);
+	if (hijack && hijack.enabled) {
+		/* A green "Enabled" badge contradicts a stopped/partial listener row
+		 * after a page refresh; reflect the live listener in the headline too. */
+		var state = hijack.listening && hijack.listening.state;
+		if (state === 'not_listening')
+			return statusBadge(_('Enabled') + ' · ' + _('Not listening - LAN DNS may fail'), false);
+		if (state === 'partial')
+			return statusBadge(_('Enabled') + ' · ' + _('Partial (one protocol)'), false);
+		return statusBadge(_('Enabled'), true);
+	}
+	return statusBadge(_('Disabled'), false);
 }
 
 /* Live listener status reads /proc/net on the backend, so a saved-but-not-
@@ -305,6 +322,30 @@ function setHijackStatus(message, danger) {
 		return;
 	node.textContent = message || '';
 	node.className = danger ? 'alert-message error' : 'alert-message info';
+	if (danger)
+		node.setAttribute('role', 'alert');
+	else
+		node.removeAttribute('role');
+}
+
+/* Prominent, persistent banner at the top of the Status section. Unlike the
+ * bottom action status it is not overwritten by polling, and its Retry button
+ * re-commits the saved UCI and retries the fw4 reload without re-entering
+ * settings. */
+function showReloadWarning(active) {
+	var node = document.getElementById('oxidns-hijack-reload-warning');
+	if (node)
+		node.style.display = active ? 'block' : 'none';
+}
+
+function retryFirewallReload() {
+	/* Retry only the last saved UCI state: if the operator has unsaved edits,
+	 * re-committing the live form here would silently apply them too. */
+	if (dirty) {
+		clearDirty();
+		applyHijackState(hijackState, true);
+	}
+	return saveHijack();
 }
 
 /*
@@ -314,7 +355,9 @@ function setHijackStatus(message, danger) {
 function applyHijackState(hijack, force) {
 	hijack = hijack || {};
 
-	if (!force && !dirty) {
+	/* Polling passes force=false so unsaved edits are never clobbered;
+	 * Apply / Cancel / retry pass force=true to restore the saved state. */
+	if (force || !dirty) {
 		var box = document.getElementById('oxidns-hijack-enabled');
 		if (box)
 			box.checked = !!hijack.enabled;
@@ -345,9 +388,11 @@ function applyHijackState(hijack, force) {
 				: _('The port is read from config.yaml automatically.');
 	}
 
+	setNodeContent(document.getElementById('oxidns-hijack-status-badge'), hijackStatusBadge(hijack));
 	setNodeContent(document.getElementById('oxidns-hijack-ports'), hijackPortText(hijack));
 	setNodeContent(document.getElementById('oxidns-hijack-sections'), (hijack.sections || []).join(', '));
 	setNodeContent(document.getElementById('oxidns-hijack-listener'), listenerBadge(hijack));
+	showReloadWarning(reloadFailed(hijack));
 }
 
 function refreshHijack() {
@@ -438,7 +483,10 @@ function saveHijack() {
 	/* RPC list 声明 port 为 number；auto 模式传 0，后端只在 manual 时使用它 */
 	return Promise.resolve(callHijackSave(enabled, mode, portNumber)).then(function(result) {
 		modal.hide();
-		if (!result || result.ok === false) {
+		/* A failed fw4 reload is an ok:false response, but UCI was committed:
+		 * update the form to the saved state and keep an unmistakable alert
+		 * instead of presenting the green "Enabled" success state. */
+		if (!result || (result.ok === false && !(result.saved && reloadFailed(result)))) {
 			setHijackStatus(backendMessage(result, _('Failed to apply DNS hijack')), true);
 			return refreshHijack().catch(function() {});
 		}
@@ -447,12 +495,17 @@ function saveHijack() {
 		applyHijackState(result, true);
 		clearDirty();
 
-		if (result.warn === 'firewall_reload_failed') {
-			setHijackStatus(_('Rules were written, but the firewall reload failed. The rules take effect on the next firewall reload or reboot.'), true);
+		if (reloadFailed(result)) {
+			setHijackStatus(BACKEND_ERRORS.firewall_reload_failed, true);
 			return;
 		}
-		if (result.enabled && result.listening && result.listening.state === 'not_listening') {
+		var listenState = result.enabled && result.listening && result.listening.state;
+		if (listenState === 'not_listening') {
 			setHijackStatus(_('Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started.'), true);
+			return;
+		}
+		if (listenState === 'partial') {
+			setHijackStatus(_('Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail.'), true);
 			return;
 		}
 		setHijackStatus(result.enabled
@@ -516,8 +569,25 @@ return baseclass.extend({
 					'aria-live': 'polite',
 					'style': 'display: none;'
 				}, _('You have unsaved changes. Remote updates are paused until you Apply or Cancel.')),
+				E('div', {
+					'id': 'oxidns-hijack-reload-warning',
+					'class': 'alert-message error oxidns-section-gap',
+					'role': 'alert',
+					'style': reloadFailed(hijack) ? 'display: block;' : 'display: none;'
+				}, [
+					E('div', {}, _('Rules were written, but the firewall reload failed. The DNS hijack rules are NOT active yet.')),
+					E('button', {
+						'id': 'oxidns-hijack-reload-retry',
+						'type': 'button',
+						'class': 'btn cbi-button cbi-button-positive oxidns-section-gap-sm',
+						'click': function(ev) {
+							ev.preventDefault();
+							return retryFirewallReload();
+						}
+					}, _('Retry firewall reload'))
+				]),
 				E('div', { 'class': 'table cbi-section-table' }, [
-					renderRow(_('Status'), hijackStatusBadge(hijack)),
+					renderRow(_('Status'), hijackStatusBadge(hijack), 'oxidns-hijack-status-badge'),
 					renderRow(_('DNS listener'), '-', 'oxidns-hijack-listener'),
 					renderRow(_('Target ports'), '-', 'oxidns-hijack-ports'),
 					renderRow(_('Active firewall sections'), '-', 'oxidns-hijack-sections')

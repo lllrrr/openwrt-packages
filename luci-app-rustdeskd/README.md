@@ -1,14 +1,28 @@
 # luci-app-rustdeskd
 
-[English](README.md) | [中文](README_zh.md)
+**luci-app-rustdeskd** is a modern OpenWrt LuCI web interface for managing a self-hosted **RustDesk Server** (`hbbs` ID/Rendezvous server and `hbbr` Relay server).
 
-**luci-app-rustdeskd** is a web interface for OpenWrt routers to manage your own **RustDesk Remote Desktop Server** (an open-source alternative to TeamViewer). By installing this plugin, you can easily turn your router into a private, self-hosted remote control server.
+## Features
 
-## Core Features
-
-- **One-Click Core Installer**: No need for complex terminal commands. Download and update the official RustDesk server core (`hbbs` and `hbbr`) directly from the web UI.
-- **Data Backup & Restore**: Fully integrates with OpenWrt's backup system. Easily backup and restore your encryption keys and database with a single click.
-- **Visual Configuration**: Manage ports, keys, and view real-time service logs directly from the LuCI interface.
+- **Overview Dashboard**:
+  - Real-time status cards for **HBBS** and **HBBR** with independent one-click Start / Stop controls.
+  - **Device Database** summary displaying registered terminal count (`db_v2.sqlite3`).
+  - **WAN Firewall** quick toggle (`TCP 21115-21119`, `UDP 21116`) with LAN-only / WAN-open status indicator.
+  - Unified three-state health & notification banner (healthy, degraded warning, critical error).
+  - Boot autostart toggle and global Start / Stop / Restart controls.
+- **Non-Blocking Core Management**:
+  - Check installed vs. latest upstream `rustdesk/rustdesk-server` version and router architecture.
+  - Background asynchronous download and per-component update (`hbbs` / `hbbr`) with timeout protection so slow networks never freeze the LuCI UI.
+  - Automatic build-time pre-packaging for `x86_64` (`amd64`), `aarch64` (`arm64v8`), `arm` (`armv7`), and `i386`, with graceful fallback if offline during compilation.
+- **Full Server Configuration**:
+  - Dedicated **ID Server (`hbbs`)** and **Relay Server (`hbbr`)** tabs covering ports, keys, relay/rendezvous servers, LAN mask, UDP buffer, bandwidth limits, downgrade thresholds, and `RUST_LOG` levels.
+  - Public key viewer with one-click copy and key pair regeneration.
+- **Backup & Restore**:
+  - Export and restore `/etc/rustdesk` (keys and `db_v2.sqlite3`) and `/etc/config/rustdeskd` as a `.tar.gz` archive, integrated with OpenWrt `sysupgrade` (`keep.d`).
+- **Log Viewer**:
+  - Filtered syslog viewer for RustDesk services with log-level filtering (`Error`, `Warning`, `Info`, `Debug`, `Trace`), keyword search, and auto-scroll.
+- **Multi-Language Support**:
+  - Standard OpenWrt LuCI i18n (`po`/`lmo`) synced with system language settings.
 
 ## Compilation (OpenWrt SDK)
 
@@ -30,6 +44,10 @@ make menuconfig
 # Compile the package
 make package/luci-app-rustdeskd/compile V=s
 ```
+
+## License
+
+Apache-2.0
 
 ## Acknowledgements
 

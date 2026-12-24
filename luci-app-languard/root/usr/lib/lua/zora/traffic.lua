@@ -40,6 +40,7 @@ local ALERT_CFG_FILE = "/etc/zora/alert_cfg.json"
 local CPU_STAT_FILE  = "/tmp/zora-cpu-stat"
 local WAN_PULSE_FILE = "/tmp/zora-wan-pulse.json"
 local WAN_PULSE_ALT  = "/tmp/zora-wanpulse.json"
+local STUN_CACHE     = "/tmp/zora-stun-cache.json"
 
 local _hist_mem = nil
 local _gw_static = nil
@@ -183,8 +184,10 @@ end
 
 local function load_hist()
 	if _hist_mem then return _hist_mem end
-	local h = load_json(HIST_TMP, function()
-		return load_json(HIST_FILE, function()
+	local htmp = D.HIST_TMP or HIST_TMP
+	local hfile = D.HIST_FILE or HIST_FILE
+	local h = load_json(htmp, function()
+		return load_json(hfile, function()
 			return { hours = {}, days = {}, updated = 0 }
 		end)
 	end)
@@ -994,6 +997,152 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 	}
 end
 
+local function norm_ip4(s)
+	if type(s) ~= "string" then return nil end
+	s = trim(s)
+	local a, b, c, d = s:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	if not (a and b and c and d) or a > 255 or b > 255 or c > 255 or d > 255 then
+		return nil
+	end
+	return string.format("%d.%d.%d.%d", a, b, c, d)
+end
+
+-- ---- RPC: 单设备历史流量按需明细 (近 30 天日级 + 近 168 小时小时级) ----
+function M.devicetraffic(ip, day)
+	local norm_ip = norm_ip4(ip)
+	if not norm_ip then
+		return {
+			ok = false,
+			success = false,
+			error = "invalid ip",
+			days = {},
+			hours = {},
+			available_days = {},
+			hourly_days = {},
+		}
+	end
+
+	local day_filter = ""
+	if type(day) == "string" then
+		local d = trim(day)
+		if d:match("^%d%d%d%d%-%d%d%-%d%d$") then
+			day_filter = d
+		end
+	end
+
+	local now = (D.now_fn and D.now_fn()) or os.time()
+	local today = os.date("%Y-%m-%d", now)
+	local now_hour = os.date("%H", now)
+
+	_hist_mem = nil
+	local hist = load_hist()
+	local live = load_json(D.LIVE_FILE or LIVE_FILE, function() return nil end)
+	local has_live = type(live) == "table" and (
+		(tonumber(live.ts) or 0) > 0
+		or (type(live.bps) == "table" and live.bps[norm_ip] ~= nil)
+		or (type(live.conns) == "table" and live.conns[norm_ip] ~= nil)
+	)
+
+	-- 1) 每日明细 (最多 30 天, 按 YYYY-MM-DD 降序)
+	local dkeys = {}
+	local has_today_key = false
+	for k in pairs(hist.days or {}) do
+		if type(k) == "string" and k:match("^%d%d%d%d%-%d%d%-%d%d$") then
+			dkeys[#dkeys + 1] = k
+			if k == today then has_today_key = true end
+		end
+	end
+	if not has_today_key and has_live then
+		dkeys[#dkeys + 1] = today
+	end
+	table.sort(dkeys, function(a, b) return a > b end)
+
+	local days = {}
+	for _, dkey in ipairs(dkeys) do
+		local b = hist.days and hist.days[dkey]
+		local arr = (type(b) == "table" and type(b.dev) == "table") and b.dev[norm_ip] or nil
+		local du = arr and (tonumber(arr[1]) or 0) or 0
+		local dd = arr and (tonumber(arr[2]) or 0) or 0
+		local pu = arr and (tonumber(arr[3]) or 0) or 0
+		local pd = arr and (tonumber(arr[4]) or 0) or 0
+		local tot = du + dd + pu + pd
+		if tot > 0 or dkey == today then
+			days[#days + 1] = {
+				day = dkey,
+				du = du, dd = dd, pu = pu, pd = pd,
+				direct = du + dd, proxy = pu + pd,
+				up = du + pu, dn = dd + pd,
+				total = tot,
+			}
+			if #days >= 30 then break end
+		end
+	end
+
+	-- 2) 小时明细 (最多 168 小时, 按 "YYYY-MM-DD HH" 升序) & 小时粒度覆盖日期
+	local hkeys = {}
+	for k in pairs(hist.hours or {}) do
+		if type(k) == "string" and k:match("^%d%d%d%d%-%d%d%-%d%d %d%d$") then
+			hkeys[#hkeys + 1] = k
+		end
+	end
+	table.sort(hkeys)
+
+	local h_start = (#hkeys > 168) and (#hkeys - 167) or 1
+	local avail_set = {}
+	local hours = {}
+	for i = h_start, #hkeys do
+		local hkey = hkeys[i]
+		local hday = hkey:sub(1, 10)
+		avail_set[hday] = true
+		if day_filter == "" or hday == day_filter then
+			local hb = hist.hours[hkey]
+			if type(hb) == "table" then
+				local arr = type(hb.dev) == "table" and hb.dev[norm_ip] or nil
+				local du = arr and (tonumber(arr[1]) or 0) or 0
+				local dd = arr and (tonumber(arr[2]) or 0) or 0
+				local pu = arr and (tonumber(arr[3]) or 0) or 0
+				local pd = arr and (tonumber(arr[4]) or 0) or 0
+				local tot = du + dd + pu + pd
+				if tot > 0 or day_filter ~= "" then
+					hours[#hours + 1] = {
+						key = hkey,
+						day = hday,
+						hour = hkey:sub(12, 13),
+						du = du, dd = dd, pu = pu, pd = pd,
+						direct = du + dd, proxy = pu + pd,
+						up = du + pu, dn = dd + pd,
+						total = tot,
+					}
+				end
+			end
+		end
+	end
+
+	local available_days = {}
+	local hourly_days = {}
+	for dk in pairs(avail_set) do
+		available_days[#available_days + 1] = dk
+	end
+	table.sort(available_days, function(a, b) return a > b end)
+	for i, dk in ipairs(available_days) do hourly_days[i] = dk end
+
+	return {
+		ok = true,
+		success = true,
+		ip = norm_ip,
+		day = day_filter,
+		today = today,
+		now_hour = now_hour,
+		retention = { days = 30, hours = 168 },
+		days = days,
+		hours = hours,
+		available_days = available_days,
+		hourly_days = hourly_days,
+	}
+end
+
 -- ---- RPC: 限速与连接数保护 CRUD ----
 function M.limitlist()
 	local cfg = load_limits()
@@ -1725,6 +1874,9 @@ function M.syshealth()
 		svc("zorawatch", "Zora Watcher", "p=$(awk '{print $1}' /var/run/zora-watch.pid 2>/dev/null); [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo \"$p\""),
 	}
 
+	local st = load_json(D.STUN_CACHE or STUN_CACHE, function() return nil end)
+	local stun_cached = (type(st) == "table" and type(st.verdict) == "string" and st.verdict ~= "") and st or nil
+
 	return {
 		success = true,
 		ts = now,
@@ -1778,6 +1930,7 @@ function M.syshealth()
 				proxy_ms = latest.proxy_ms,
 				dns_ms = latest.dns_ms,
 			} or nil,
+			stun = stun_cached,
 		},
 		services = services,
 		qos = {
@@ -1790,17 +1943,58 @@ end
 
 -- ---- RPC: 一键 Fullcone STUN 自检 ----
 function M.stuncheck()
-	local py = [[
+	local now_pre = (D.now_fn and D.now_fn()) or os.time()
+	local wp = load_json(WAN_PULSE_FILE, function()
+		return load_json(WAN_PULSE_ALT, function() return nil end)
+	end)
+	local wp_ts = wp and (tonumber(wp.ts) or 0) or 0
+	local wp_fresh = (wp ~= nil and (now_pre - wp_ts) <= 600)
+	local wan_dev = detect_wan_dev(wp)
+	local wan_ip = ""
+	if wan_dev ~= "" then
+		local ip_out = sys.exec("ip -4 addr show dev " .. shq(wan_dev) .. " 2>/dev/null") or ""
+		wan_ip = ip_out:match("inet%s+(%d+%.%d+%.%d+%.%d+)") or ""
+	end
+	if wan_ip == "" and wp_fresh and type(wp.wan_ip) == "string" and wp.wan_ip ~= "" then
+		wan_ip = wp.wan_ip
+	end
+
+	local py = [=[
 import socket, struct, os, json
+
+def is_public_ipv4(ip):
+    if not ip:
+        return False
+    try:
+        p = [int(x) for x in ip.split(".")]
+        if len(p) != 4 or any(x < 0 or x > 255 for x in p):
+            return False
+        a, b = p[0], p[1]
+        if a in (0, 10, 127) or a >= 224:
+            return False
+        if a == 172 and 16 <= b <= 31:
+            return False
+        if a == 192 and b == 168:
+            return False
+        if a == 169 and b == 254:
+            return False
+        if a == 100 and 64 <= b <= 127:
+            return False
+        return True
+    except Exception:
+        return False
 
 servers = [
     ("stun.chat.bilibili.com", 3478, "CN"),
-    ("stun.hitv.com", 3478, "CN"),
     ("stun.miwifi.com", 3478, "CN"),
+    ("stun.douyucdn.cn", 18000, "CN"),
     ("stun.voipbuster.com", 3478, "INTL"),
-    ("stun.easyvoip.com", 3478, "INTL"),
+    ("stun.cloudflare.com", 3478, "INTL"),
     ("stun.l.google.com", 19302, "INTL"),
 ]
+
+wan_ip = os.environ.get("ZORA_WAN_IP", "").strip()
+wan_is_pub = is_public_ipv4(wan_ip)
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.settimeout(2.2)
@@ -1808,11 +2002,9 @@ sock.bind(("0.0.0.0", 0))
 local_port = sock.getsockname()[1]
 
 results = []
-ports = set()
-ips = set()
 
 for host, port, region in servers:
-    rec = {"server": f"{host}:{port}", "region": region, "ok": False, "mapped": "", "ip": "", "port": 0, "error": ""}
+    rec = {"server": f"{host}:{port}", "region": region, "ok": False, "mapped": "", "ip": "", "port": 0, "proxied": False, "error": ""}
     try:
         txid = os.urandom(12)
         req = struct.pack("!HHI12s", 0x0001, 0, 0x2112A442, txid)
@@ -1828,13 +2020,11 @@ for host, port, region in servers:
                     mp = struct.unpack("!H", val[2:4])[0] ^ 0x2112
                     mip = socket.inet_ntoa(bytes(b ^ c for b, c in zip(val[4:8], struct.pack("!I", 0x2112A442))))
                     rec.update(ok=True, mapped=f"{mip}:{mp}", ip=mip, port=mp)
-                    ports.add(mp); ips.add(mip)
                     break
                 elif atype == 0x0001 and alen >= 8 and val[1] == 0x01:
                     mp = struct.unpack("!H", val[2:4])[0]
                     mip = socket.inet_ntoa(val[4:8])
                     rec.update(ok=True, mapped=f"{mip}:{mp}", ip=mip, port=mp)
-                    ports.add(mp); ips.add(mip)
                     break
                 off += 4 + ((alen + 3) & ~3)
             if not rec["ok"]:
@@ -1844,26 +2034,86 @@ for host, port, region in servers:
     results.append(rec)
 
 sock.close()
-ok_cnt = sum(1 for r in results if r["ok"])
-fullcone = (ok_cnt >= 2 and len(ports) == 1 and len(ips) == 1)
-if ok_cnt < 2:
-    verdict = "inconclusive"
-elif fullcone:
-    verdict = "EIM / Fullcone consistent"
+
+# Filter out STUN probes intercepted by a transparent proxy (e.g. honk) so
+# proxy egress IP/port does not trigger a false Symmetric NAT verdict.
+ok_res = [r for r in results if r["ok"]]
+all_ports = {r["port"] for r in ok_res}
+all_ips = {r["ip"] for r in ok_res}
+cn_res = [r for r in ok_res if r["region"] == "CN"]
+intl_res = [r for r in ok_res if r["region"] == "INTL"]
+cn_ok = len(cn_res)
+intl_ok = len(intl_res)
+cn_ports = {r["port"] for r in cn_res}
+cn_ips = {r["ip"] for r in cn_res}
+intl_ports = {r["port"] for r in intl_res}
+intl_ips = {r["ip"] for r in intl_res}
+
+if wan_is_pub:
+    for r in ok_res:
+        if r["ip"] and r["ip"] != wan_ip:
+            r["proxied"] = True
 else:
-    verdict = f"Symmetric / divergent ({len(ports)} ports)"
+    ip_counts = {}
+    for r in ok_res:
+        if r["ip"]:
+            ip_counts[r["ip"]] = ip_counts.get(r["ip"], 0) + 1
+    if ip_counts:
+        maj_ip, maj_cnt = max(ip_counts.items(), key=lambda kv: kv[1])
+        if maj_cnt >= 2:
+            outliers = [r for r in ok_res if r["ip"] != maj_ip]
+            if len(outliers) == 1 and outliers[0]["region"] == "INTL":
+                outliers[0]["proxied"] = True
+
+direct_ok = [r for r in results if r["ok"] and not r.get("proxied")]
+direct_cn = [r for r in direct_ok if r["region"] == "CN"]
+proxied_cnt = sum(1 for r in results if r["ok"] and r.get("proxied"))
+intl_diverged = bool(intl_ok > 0 and cn_ok > 0 and (intl_ips != cn_ips or intl_ports != cn_ports))
+
+# Judge NAT type on direct WAN endpoints (excluding proxied replies). Prefer
+# direct CN endpoints when >=2 reply so proxy-routed or TPROXY-redialed INTL
+# probes (e.g. Google/Cloudflare via honk/OpenClash) never cause false Symmetric verdicts.
+if len(direct_cn) >= 2:
+    judge_set = direct_cn
+    judge_ports = {r["port"] for r in judge_set}
+    judge_ips = {r["ip"] for r in judge_set}
+    fullcone = (len(judge_ports) == 1 and len(judge_ips) == 1)
+    ok_flag = True
+    verdict = "EIM / Fullcone consistent" if fullcone else f"Symmetric / divergent ({len(judge_ports)} direct ports)"
+elif len(direct_ok) >= 2:
+    judge_set = direct_ok
+    judge_ports = {r["port"] for r in judge_set}
+    judge_ips = {r["ip"] for r in judge_set}
+    fullcone = (len(judge_ports) == 1 and len(judge_ips) == 1)
+    ok_flag = True
+    verdict = "EIM / Fullcone consistent" if fullcone else f"Symmetric / divergent ({len(judge_ports)} direct ports)"
+else:
+    judge_ports = {r["port"] for r in direct_ok}
+    judge_ips = {r["ip"] for r in direct_ok}
+    fullcone = False
+    ok_flag = False
+    verdict = "inconclusive"
 
 print(json.dumps({
     "success": True,
     "local_port": local_port,
-    "ok": ok_cnt >= 2,
+    "wan_ip": wan_ip,
+    "ok": ok_flag,
     "fullcone": fullcone,
     "verdict": verdict,
-    "unique_ports": len(ports),
-    "unique_ips": len(ips),
+    "unique_ports": len(judge_ports),
+    "unique_ips": len(judge_ips),
+    "all_unique_ports": len(all_ports),
+    "all_unique_ips": len(all_ips),
+    "cn_ok": cn_ok,
+    "intl_ok": intl_ok,
+    "intl_diverged": intl_diverged,
+    "ok_count": len(direct_ok),
+    "total_count": len([r for r in results if not r.get("proxied")]),
+    "proxied_count": proxied_cnt,
     "results": results,
 }))
-]]
+]=]
 	local pid = tostring(nixio.getpid())
 	local tmp = "/tmp/zora-stun." .. pid .. ".py"
 	local out_f = "/tmp/zora-stun." .. pid .. ".out"
@@ -1872,19 +2122,65 @@ print(json.dumps({
 	f:write(py)
 	f:close()
 	os.remove(out_f)
-	os.execute("python3 " .. shq(tmp) .. " > " .. shq(out_f) .. " 2>/dev/null")
+	os.execute("ZORA_WAN_IP=" .. shq(wan_ip) .. " python3 " .. shq(tmp) .. " > " .. shq(out_f) .. " 2>/dev/null")
 	local rf = io.open(out_f, "r")
 	local raw = rf and rf:read("*a") or ""
 	if rf then rf:close() end
 	os.remove(tmp)
 	os.remove(out_f)
 	local ok, doc = pcall(jsonc.parse, raw)
-	if ok and type(doc) == "table" then return doc end
+	if ok and type(doc) == "table" then
+		if doc.success then
+			local now = (D.now_fn and D.now_fn()) or os.time()
+			local res = type(doc.results) == "table" and doc.results or {}
+			local ok_cnt, total_cnt, proxied_cnt, cn_cnt, intl_cnt = 0, 0, 0, 0, 0
+			for i = 1, #res do
+				if type(res[i]) == "table" then
+					if res[i].ok then
+						if res[i].region == "CN" then
+							cn_cnt = cn_cnt + 1
+						elseif res[i].region == "INTL" then
+							intl_cnt = intl_cnt + 1
+						end
+					end
+					if res[i].proxied then
+						if res[i].ok then proxied_cnt = proxied_cnt + 1 end
+					else
+						total_cnt = total_cnt + 1
+						if res[i].ok then ok_cnt = ok_cnt + 1 end
+					end
+				end
+			end
+			if doc.ok_count == nil then doc.ok_count = ok_cnt end
+			if doc.total_count == nil then doc.total_count = total_cnt end
+			if doc.proxied_count == nil then doc.proxied_count = proxied_cnt end
+			if doc.cn_ok == nil then doc.cn_ok = cn_cnt end
+			if doc.intl_ok == nil then doc.intl_ok = intl_cnt end
+			doc.ts = now
+			save_json(D.STUN_CACHE or STUN_CACHE, {
+				ts = now,
+				ok = doc.ok == true,
+				fullcone = doc.fullcone == true,
+				verdict = doc.verdict,
+				unique_ports = tonumber(doc.unique_ports) or 0,
+				unique_ips = tonumber(doc.unique_ips) or 0,
+				ok_count = tonumber(doc.ok_count) or ok_cnt,
+				total_count = tonumber(doc.total_count) or total_cnt,
+				proxied_count = tonumber(doc.proxied_count) or proxied_cnt,
+				cn_ok = tonumber(doc.cn_ok) or cn_cnt,
+				intl_ok = tonumber(doc.intl_ok) or intl_cnt,
+				intl_diverged = doc.intl_diverged == true,
+				local_port = tonumber(doc.local_port) or 0,
+			})
+		end
+		return doc
+	end
 	return D.err("stun probe failed")
 end
 
 function M.setup(deps)
 	D = deps or {}
+	_hist_mem = nil
 end
 
 return M

@@ -13,9 +13,10 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 - **`PKG_RELEASE`** is the OpenWrt package revision inside a semver (`-rN`). It
   increments for packaging-only fixes and is never used to name a release tag.
 - **One tag namespace from 0.3.0 onward**: `vX.Y.Z` (e.g. `v0.3.0`). The
-  `standalone-release` workflow owns tag-triggered releases; the legacy
-  `release.yml` mirror is manual-dispatch only so the two workflows cannot
-  publish the same tag twice.
+  `standalone-release` workflow owns tag-triggered releases; manual
+  `release.yml` publishes exactly one selected lineage (`source` quick
+  packages or `buddy` firmware apks) so the two workflows cannot publish the
+  same tag twice and quick/buddy artifacts are never mixed.
 - **Historical tags are immutable archives**: old `standalone-v*`,
   `v0.2.0-r16`, `v0.2.0-r19-pre`, `v1.x` / `v2.0.0`, `rules-v*`, `backup/*`
   and `buddy-latest` tags are kept as read-only history and must not be
@@ -30,9 +31,87 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
-## [Unreleased]
+## [0.4.2] - 2026-12-24
 
 ### Fixed
+- WebUI credentials: unify clipboard copying behind one `copyText()` helper that falls back to `execCommand('copy')` on plain-HTTP router pages (where `navigator.clipboard` is unavailable) and reports the real outcome; fixes "Copy failed; select the values manually." on Generate credentials.
+
+### Changed
+- WebUI credentials: `credentials_generate` now accepts `apply=true` to generate, write and activate a fresh pair atomically in one call, returning the plaintext once. The Settings tab uses this one-step issuance flow and a single read-only credential dialog shared by Generate, Rotate and View, removing the misleading preview/save two-step flow and editable password fields. `credentials_generate` without `apply` and `credentials_set` remain available as the preview/custom-pair API.
+
+## [0.4.1] - 2026-12-24
+
+### Fixed
+- Prewarm: `warm_keeper_status` now passes through the `lock` / `busy` heartbeat tokens so the status panel reports "Waiting for another prewarm pass to finish" instead of "Completed normally".
+- Prewarm: `prewarm_save` no longer wipes `/etc/oxidns/prewarm.txt` when the optional `content` argument is omitted; an explicit empty string still clears the list.
+- Prewarm: "Check & remove CN/local domains" uses the long-timeout single-pass `prewarm_prune` RPC instead of auditing and pruning separately (halving the per-domain `dig` work and avoiding default RPC timeouts); `prewarm_busy`, `prewarm_run_failed`, `prewarm_unavailable`, `invalid_prewarm_enabled` and `invalid_warm_keeper` are now mapped to readable UI errors.
+- Prewarm lock: a live PID whose lock epoch is older than `PREWARM_LOCK_STALE_AGE` (3600s) is reclaimable, closing the PID-recycling stuck-lock window.
+- Metrics: Live refresh re-derives cache tags from the config-derived tags so removed cache instances disappear; `stats_summary` uses one rolling cache file keyed by window instead of creating a file per minute bucket and returns its own computed document even if a concurrent caller replaces the cache file; the cache table column is now labelled "Answer count".
+- DNS hijack: the headline status badge reflects `not_listening` / `partial` listener state; reload retry replays only the saved UCI state; `applyHijackState(force=true)` now correctly restores form controls on Cancel and retry; `hijack_firewall_applied` verifies live nft rules carry the current target port, not just the rule mark.
+
+## [0.4.0] - 2026-12-24
+
+### Fixed
+
+- `AGENTS.md` now documents the actual Geo integrity path (rolling `latest`
+  pointers with same-release `.sha256sum` verified by `oxidns-geo-verify` before
+  atomic install) instead of the stale "no SHA-256 pin" wording.
+- `Makefile` postinst no longer exits 0 silently when moving
+  `/etc/init.d/oxidns.apk-new` fails: it reports the failure to stderr and
+  continues with the `sysupgrade.conf` / `keep.d` / core-relink migrations.
+- Removed dead code and unused parameters: the never-called `host.cleanup` hook
+  in `buildAnalysis()`, `activeOperation` in `parts/core.js`, the unused `modal`
+  require in `parts/records.js`, `stats` in `buildFetchDiagnostics()` and
+  `fallback` in `numericField()`.
+- Prewarm panel's 3s boot health poll and 8s post-READY coverage refresh now
+  stop on `cbi-tab-inactive` (via `tabs.watchActivation`) and when the view
+  detaches from the DOM, instead of polling a hidden pane forever. Both
+  callbacks and `maybeStartHealthPolling()` check `document.body.contains()`
+  before issuing RPCs or replacing panels, and in-place re-renders dispose the
+  previous render's timers/observers.
+- Manual `release.yml` no longer mixes source-built quick `.ipk`/`.apk`
+  packages with firmware-built `buddy-latest` apks in one tag. A required
+  `provenance` choice (`source` default, or `buddy`) selects exactly one
+  lineage; the `buddy` path verifies `SHA256SUMS.buddy` coverage and requires
+  the main apk to match the requested `PKG_VERSION` so a stale rolling
+  `buddy-latest` cannot be published under a new version tag.
+- `gate_probe()` (`oxidns-prewarm`) and `health_check()` (`oxidns-warm-keeper`)
+  now accept only HTTP 2xx. Previously 3xx/4xx counted as "reachable", so a
+  captive portal or block page could satisfy the boot health gate and start
+  warming with no usable foreign route.
+- `hijack_save` now returns `ok:false` with `code:"firewall_reload_failed"`,
+  `saved:true`, `reloaded:0` and status fields when `fw4 reload` fails, instead
+  of reporting `ok:true`. The UI shows a top-level `role="alert"` banner with
+  a "Retry firewall reload" button, replaces the green Enabled badge with a
+  "Rules not applied" warning, and `hijack_get` keeps that warning visible
+  across refreshes via a best-effort live nftables rule check.
+- Metrics view now clears its 30s `Live` timer in `host.cleanup` and also when
+  the view node is detached from the DOM, instead of polling after the user
+  leaves Metrics (0.2.1 leftover). Added `isAttached()` guards at the
+  `refreshRange()`/`onRange()` entry points, disconnects the detach observer on
+  cleanup, and pauses/resumes Live polling on `cbi-tab-inactive` /
+  `cbi-tab-active` so hidden Metrics sub-tabs do not keep issuing ~10 rpcd
+  calls every 30s. Added client-side timer assertions for all three paths.
+- `scripts/check.sh` keeps every node-dependent assertion (including
+  `fetch-core-assets.sh --manifest`, the upload pin matrix and `node --check`)
+  inside the `HAVE_NODE` guard so minimal hosts reach the designed exit code 2
+  instead of aborting with exit code 1 on a missing `node`.
+- `scripts/check.sh` no longer uses BusyBox-unsupported `grep --exclude` or
+  `--include`; both guards now walk files with portable `grep -rl | grep -v`
+  and `find -exec grep`.
+- Removed stale comments/docs: the legacy UCI password precedence note in
+  `00-common.sh`, the claim that `release.yml` owns publication in `ci.yml`
+  (tag releases are owned by `standalone-release.yml`), and the duplicated
+  refresh-plan comment block in `oxidns-warm-keeper`.
+- Removed the duplicate `Cache hit rate` msgid from `oxidns.pot` and
+  `zh_Hans/oxidns.po`, which made `msgfmt --check` fail on Linux hosts with
+  gettext installed (the single translated entry is kept).
+- Added regression assertions locking in `input_value()`'s JSON escape
+  decoding on hosts without `jsonfilter`, and README's precise "archive
+  `sha256` OR binary `binary_sha256`" upload trust-root wording. Verified on
+  BusyBox awk, where `decode_json_escapes` now forces `LC_ALL=C` so `\uXXXX`
+  emits raw UTF-8 bytes instead of double-encoded Latin-1 characters.
+
 
 - Warm keeper core API calls (`api_get`, `api_delete_entry`, `api_flush`) now
   capture `%{http_code}` through a shared `api_curl` transport and return 0
@@ -45,9 +124,11 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 - Prewarm single-flight lock reclaims a lock whose pid is valid but whose
   process is dead immediately, instead of waiting up to 30 minutes on the
   acquire epoch. Only a missing/invalid pid uses a short grace window
-  (`PREWARM_LOCK_PID_GRACE`, default 30s) to protect a concurrent acquirer;
-  `pid` is published with `noclobber` (O_EXCL) and re-checked before removal
-  to close the mkdir/pid race. Added dead-pid and race regression tests.
+  (`PREWARM_LOCK_PID_GRACE`, default 30s) to protect a legacy concurrent
+  writer. The complete pid payload is prepared in a claim file before `mkdir`
+  and published with one atomic `link`/O_EXCL copy; steal and release remove
+  the empty directory with `rmdir` as the commit point, closing the
+  mkdir/pid preemption window. Added dead-pid and race regression tests.
 - `settings_save` now reports `restart_required` and `restart_required_fields`
   when `config_path`, `working_dir` or `log_syslog` changes. UCI-only writes
   never updated the running procd instance (`-c`/`-d`, stdout/stderr), yet the
@@ -74,6 +155,20 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
   a year ahead after the gate timed out, leaving the whole boot with zero
   prewarming until the service restarted. Added a fake-clock loop regression
   test for `interval=0` + gate timeout.
+
+### Added
+
+- Standard dev tooling entry points: `package.json` / `package-lock.json` pin
+  `jsdom` and `eslint` (dev-only, zero npm runtime dependencies), `.luci-res.lock`
+  pins the LuCI client commit shared by CI and local runs, and `scripts/test.sh`
+  (`npm test`) is the single validation entry used by both CI and the release
+  workflow.
+- ShellCheck (`.shellcheckrc` + `scripts/lint-shell.sh`) and ESLint
+  (`eslint.config.mjs`, with per-file LuCI `require` globals) gates, plus a
+  `node:test` unit suite under `test/` covering runtime pins, version/i18n
+  consistency, config invariants and release workflow contracts. All 26 shell
+  scripts and LuCI view modules pass; fixed the two dead variables found by
+  ESLint and one POSIX `printf` portability issue found by ShellCheck.
 
 ## [0.3.14] - 2026-12-23
 

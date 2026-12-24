@@ -174,7 +174,7 @@ write_state() {  # $1 = path, $2 = content
 # discover / build_active left the status panel showing "Never" — masking a
 # keeper that was running but stuck. stage=reason codes are fixed ASCII tokens
 # (safe in JSON); the UI translates them. reason is set by the failing stage.
-write_cycle_heartbeat() {  # $1 = stage (warm|health|discover|build), $2 = reason code
+write_cycle_heartbeat() {  # $1 = stage (warm|health|discover|build|lock), $2 = reason code
 	hb_stage="${1:-warm}"; hb_reason="${2:-}"
 	hb_ts="$(date +%s 2>/dev/null || printf '0')"
 	hb_active="$(wc -l < "$ACTIVE_FILE" 2>/dev/null | tr -d '[:space:]')"
@@ -1224,8 +1224,10 @@ health_check() {
 			for url in $HEALTH_TCP_URLS; do
 				[ -n "$url" ] || continue
 				code="$(curl -sS -I -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 6 \
-					"$url" 2>/dev/null)"
-				case "$code" in 2??|3??|4??) tcp_ok=1; break ;; esac
+					"$url" 2>/dev/null || printf '000')"
+				# Only 2xx proves a usable route. 3xx/4xx are typical captive
+				# portal or block-page responses and must not mark health READY.
+				case "$code" in 2??) tcp_ok=1; break ;; esac
 			done
 		fi
 		udp_ok=0
@@ -1347,10 +1349,6 @@ ttl_tier() {
 # Hybrid policy: TTL < lazy_cache_ttl leaves a valid fresh cache untouched and
 # refreshes only after it turns stale; TTL >= lazy_cache_ttl has no stale phase
 # and needs the pre-expiry delete to avoid a cold gap.
-# Build the refresh plan. One line per query, five tab-separated fields:
-#   priority  qtype  domain  action  id
-# action = "dig" (stale/missing; no cache is deleted) | "preflush" (fresh AND
-# no stale window because TTL >= lazy_cache_ttl, so delete near expiry first).
 # Single-pass join (audit fix O(N^2) -> O(N)): heat, the per-instance lazy map
 # and the cache index load into awk hashes ONCE; every active domain|qtype
 # resolves by hash lookup instead of forking one awk scan per entry (3N forks

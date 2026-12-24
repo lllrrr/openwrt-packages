@@ -212,6 +212,24 @@ main() {
 				WP_LAST=$_wp_now
 				run_lowprio ubus -S call zora.core wallpaperrefresh '{}' >/dev/null 2>&1
 			fi
+			# Once-daily AutoDirect patrol when explicitly enabled in /etc/zora/autodirect.json
+			if [ -x /usr/sbin/zora-autodirect ] && [ -f /etc/zora/autodirect.json ] \
+				&& grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' /etc/zora/autodirect.json 2>/dev/null; then
+				_ad_hr=$(sed -n 's/.*"run_hour"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' /etc/zora/autodirect.json 2>/dev/null | head -n1)
+				case "$_ad_hr" in ''|*[!0-9]*) _ad_hr=2 ;; esac
+				case "$_ad_hr" in 0[0-9]) _ad_hr=${_ad_hr#0} ;; esac
+				if [ "$_ad_hr" -lt 0 ] 2>/dev/null || [ "$_ad_hr" -gt 23 ] 2>/dev/null; then _ad_hr=2; fi
+				_ad_now_hr=$(date +%H)
+				case "$_ad_now_hr" in 0[0-9]) _ad_now_hr=${_ad_now_hr#0} ;; esac
+				if [ "$_ad_now_hr" = "$_ad_hr" ]; then
+					_ad_today=$(date +%Y-%m-%d)
+					_ad_prev=$(cat /tmp/zora-autodirect-lastday 2>/dev/null)
+					if [ "$_ad_prev" != "$_ad_today" ]; then
+						printf '%s\n' "$_ad_today" > /tmp/zora-autodirect-lastday 2>/dev/null
+						nice -n 19 /usr/sbin/zora-autodirect run >/dev/null 2>&1 &
+					fi
+				fi
+			fi
 			sleep 55
 		done
 	) &

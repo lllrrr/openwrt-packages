@@ -174,10 +174,19 @@ Zora 是一套面向 OpenWrt 24.10+ 与 25.12+ 的解耦式路由器控制台与
 |---|---|---|
 | `appearance` | **外观** · Appearance | 主题模式（自动 / 浅色 / 深色）、Bing 每日壁纸 / 纯色切换、中英语言、轮询间隔（1s / 2s / 5s）、Theme Fallback 一键切回 `luci-theme-bootstrap` |
 | `guard` | **防护** · Guard | 登录防爆破阈值与封禁 TTL、受信任反代白名单、手工 IP/CIDR 与域名拦截、MAC 白名单、定时宵禁与端口规则 |
-| `feeds` | **订阅** · Feeds | 外部 IP/CIDR 黑名单订阅增删、刷新间隔调节、手动增量对账（不重载防火墙）与本地规则文件上传 |
+| `feeds` | **订阅** · Feeds | 外部 IP/CIDR、Dnsmasq 域名、应用特征与 Geosite 规则包订阅增删、刷新间隔调节、手动增量对账（不重载防火墙）与本地规则文件上传 |
 | `qos` | **流控** · QoS | 每应用/每终端 DSCP 标色规则、游戏 UDP 低延迟优先（自动纳入低延迟队列）与 `inet zora_tag` 规则即时核验 |
 | `wg` | **WireGuard** · WireGuard | `wg-home`（`sing-box`）监听端口/网段/MTU 调整、Peer 密钥签发、AllowedIPs 编辑、配置导出与离线 SVG 二维码 |
 | `system` | **系统** · System | Bark / Telegram / Webhook 多通道通知与冷却配置、14 项健康自检与一键修复、STUN/NAT 类型检测、配置导入导出与 SHA-256 在线热更新 |
+
+#### 订阅源（Feeds）支持链接、后缀与文件格式说明
+
+| 规则类型 | 支持链接与大小限制 | 常见后缀 | 语法格式、上限与注意事项 |
+|---|---|---|---|
+| **IP 列表** (`ip`) | `http://` / `https://`（≤32 MB，禁止私网/本地地址）<br />或本地上传（≤16 MB，上传目录总配额 32 MB） | `.txt` / `.list` / `.cidr` / `.ipset` | 每行 IPv4/IPv6 或 CIDR（空格/逗号/分号分隔，自动跳过 `#` 与 `//` 注释）；单条上限 `20,000`（带防腰斩保护），增量对账进 `inet zora_block` |
+| **域名列表** (`domain`) | `http://` / `https://`（≤32 MB）<br />或本地上传（≤16 MB） | `.txt` / `.list` / `.hosts` | 支持**纯域名**（`ad.example.com`）或 **Hosts 格式**（`0.0.0.0 ad.example.com`，自动忽略 IP 与 `#`/`//` 注释）；⚠️ 不支持 Adblock（`\|\|...^`）或 Dnsmasq（`address=/.../`）语法；全局上限 `20,000` 条，写入 `/tmp/hosts/` 后 `SIGHUP` 热加载 |
+| **应用特征** (`app`) | `http://` / `https://`（≤32 MB）<br />或本地上传（≤16 MB） | `.txt` / `.list` | 每行一条域名，支持 `domain:` / `full:` 前缀与 `@cn` 属性标签，自动忽略 `#` 注释与 `include:`/`regexp:`；以「订阅名称」作为归类应用名（不限条目数） |
+| **Geosite 域名包** (`geosite`) | `http://` / `https://`（≤32 MB，超时 120s）<br />或本地上传（≤16 MB，超过请用远程 URL） | `.dat`（V2Ray Protobuf） | 标准 V2Ray `GeoSiteList` 二进制 `.dat` 包；自动剔除路由/TLD 污染类与无点裸词，且保留全部 101 项内置预设与手工归类规则 |
 
 #### 全局快捷交互
 

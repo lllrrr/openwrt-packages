@@ -219,7 +219,7 @@ return baseclass.extend({
 			E('div', { 'class': 'card-head' }, [
 				E('div', { 'class': 'card-head-left' }, [
 					E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.device_timeline.title')),
-					E('span', { 'class': 'badge-pill is-ok', 'id': 'zora-dt-online-badge' }, en ? '0 Online' : '0 在线')
+					E('span', { 'class': 'tabular', 'id': 'zora-dt-online-badge', 'style': 'display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--ok);white-space:nowrap;' }, en ? '0 Online' : '0 在线')
 				]),
 				E('div', { 'class': 'card-head-right' }, [
 					kindBtn,
@@ -324,8 +324,9 @@ return baseclass.extend({
 			if (snap.summary.steady > 0) {
 				txt += ' · ' + snap.summary.steady + (en ? ' Steady' : ' 常驻');
 			}
-			badge.textContent = txt;
-			badge.className = 'badge-pill' + (snap.summary.online > 0 ? ' is-ok' : '');
+			badge.className = 'tabular';
+			badge.style.color = snap.summary.online > 0 ? 'var(--ok)' : 'var(--ink-muted)';
+			badge.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex-shrink:0;"></span><span>' + esc(txt) + '</span>';
 		}
 
 		var kindBtn = byId(ov, 'zora-dt-kind-btn');
@@ -482,7 +483,7 @@ return baseclass.extend({
 				'<div class="zora-ut-day">' +
 					'<span class="zora-ut-day-lbl">' + esc(sec.label) + '</span>' +
 					'<span class="zora-ut-day-rule" aria-hidden="true"></span>' +
-					'<span class="zora-ut-day-cnt tabular">' + sec.items.length + '</span>' +
+					'<span class="tabular" style="font-size:11px;font-weight:500;color:var(--ink-muted);padding:0 2px;">' + sec.items.length + '</span>' +
 				'</div>'
 			);
 			html.push('<div class="zora-ut-group">');
@@ -494,7 +495,7 @@ return baseclass.extend({
 				var isOff = item.kind === 'offline';
 				var cat = guessCategory(item.name, item.vendor);
 				var relTxt = item.inferred ? (en ? '~Hourly' : '约整点') : fmtRelAge(item.ts, snap.ts, en);
-				var pillTxt = isOff ? (en ? 'Disconnected' : '已离线') : (en ? 'Connected' : '已上线');
+				var pillTxt = isOff ? (en ? 'Left' : '已离线') : (en ? 'Joined' : '已上线');
 				var durTxt = '';
 				if (isOff) {
 					durTxt = item.duration_s >= 60
@@ -517,13 +518,13 @@ return baseclass.extend({
 							'<span class="zora-ut-dot ' + (isOff ? 'is-offline' : 'is-online') + '"></span>' +
 						'</div>' +
 						'<div class="zora-ut-main">' +
-							'<span class="zora-ut-ico">' + categorySvg(cat, 15) + '</span>' +
+							'<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex-shrink:0;color:var(--ink-muted);opacity:0.85;">' + categorySvg(cat, 14) + '</span>' +
 							'<div class="zora-ut-ident">' +
 								'<span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' +
 								(item.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(item.ip) + '</span>') : '') +
 							'</div>' +
 							'<div class="zora-ut-meta">' +
-								'<span class="zora-ut-pill ' + (isOff ? 'is-offline' : 'is-online') + '">' + pillTxt + '</span>' +
+								'<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;white-space:nowrap;color:' + (isOff ? 'var(--ink-muted)' : 'var(--ok)') + ';"><span style="width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0;"></span>' + esc(pillTxt) + '</span>' +
 								'<span class="zora-ut-dur tabular">' + esc(durTxt) + '</span>' +
 							'</div>' +
 						'</div>' +
@@ -583,7 +584,7 @@ return baseclass.extend({
 				'<div class="zora-ut-day">' +
 					'<span class="zora-ut-day-lbl">' + esc(sec.label) + '</span>' +
 					'<span class="zora-ut-day-rule" aria-hidden="true"></span>' +
-					'<span class="zora-ut-day-cnt tabular">' + sec.evCount + '</span>' +
+					'<span class="tabular" style="font-size:11px;font-weight:500;color:var(--ink-muted);padding:0 2px;">' + sec.evCount + '</span>' +
 				'</div>'
 			);
 			html.push('<div class="zora-ut-group">');
@@ -611,12 +612,12 @@ return baseclass.extend({
 					miniRows[m] =
 						'<div class="zora-ut-mini-row ' + (isOff ? 'is-offline' : 'is-online') + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(evItem)) + '">' +
 							'<span class="zora-ut-mini-dot ' + (isOff ? 'is-offline' : 'is-online') + '" aria-hidden="true"></span>' +
-							'<span class="zora-ut-ico is-sm">' + categorySvg(cat, 13) + '</span>' +
+							'<span style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex-shrink:0;color:var(--ink-muted);opacity:0.85;">' + categorySvg(cat, 13) + '</span>' +
 							'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' +
 							(evItem.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(evItem.ip) + '</span>') : '') +
 							'<span class="zora-ut-mini-right">' +
 								'<span class="zora-ut-mini-ts mono tabular">' + esc(fmtClockHMS(evItem.ts)) + '</span>' +
-								'<span class="zora-ut-pill ' + (isOff ? 'is-offline' : 'is-online') + '">' + (isOff ? (en ? 'Disconnected' : '已离线') : (en ? 'Connected' : '已上线')) + '</span>' +
+								'<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;white-space:nowrap;color:' + (isOff ? 'var(--ink-muted)' : 'var(--ok)') + ';"><span style="width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0;"></span>' + esc(isOff ? (en ? 'Left' : '已离线') : (en ? 'Joined' : '已上线')) + '</span>' +
 								'<span class="zora-ut-dur tabular">' + esc(durTxt) + '</span>' +
 							'</span>' +
 						'</div>';

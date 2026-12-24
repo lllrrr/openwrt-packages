@@ -4,7 +4,7 @@
 -- so apps do not steal each other's traffic.
 
 return {
-	version = 3,
+	version = 5,
 	presets = {
 		-- Social & Community
 		{
@@ -118,7 +118,7 @@ return {
 		{
 			name = "Facebook",
 			class = "social",
-			aliases = { "facebook" },
+			aliases = { "facebook", "messenger" },
 			hosts = { "facebook.com", "fbcdn.net", "messenger.com" },
 		},
 		{
@@ -148,11 +148,15 @@ return {
 		{
 			name = "哔哩哔哩",
 			class = "video",
-			aliases = { "bilibili", "bilibili-cdn", "bilibili2" },
+			aliases = { "bilibili", "bilibili-cdn", "bilibili2", "bilibili-game" },
 			hosts = {
-				"bilibili.com", "bilivideo.com", "bilivideo.cn", "hdslb.com",
+				"bilibili.com", "bilivideo.com", "bilivideo.cn", "bilivideo.net",
+				"hdslb.com", "hdslb.net", "hdslb.org",
 				"biliapi.net", "biliapi.com", "biliimg.com", "b23.tv",
 				"acgvideo.com", "biligame.com",
+				"szbdyd.com", "mcdn.bilivideo.cn", "edge.mountaintoys.cn",
+				"mountaintoys.cn", "kuiniuca.com", "gala.convection.cn",
+				"toshiba-zxcv.com",
 			},
 		},
 		{
@@ -170,7 +174,7 @@ return {
 		{
 			name = "爱奇艺",
 			class = "video",
-			aliases = { "iqiyi" },
+			aliases = { "iqiyi", "gitv" },
 			hosts = { "iqiyi.com", "iqiyipic.com", "71.am", "qy.net", "gitv.tv" },
 		},
 		{
@@ -212,7 +216,7 @@ return {
 		{
 			name = "Disney+",
 			class = "video",
-			aliases = { "disney" },
+			aliases = { "disney", "bamtech" },
 			hosts = { "disneyplus.com", "bamgrid.com", "dssott.com" },
 		},
 		{
@@ -224,7 +228,7 @@ return {
 		{
 			name = "Apple TV+",
 			class = "video",
-			aliases = { "appletv", "apple-tv" },
+			aliases = { "appletv", "apple-tv", "apple-tvplus" },
 			hosts = { "tv.apple.com", "hls.itunes.apple.com" },
 		},
 		{
@@ -336,7 +340,7 @@ return {
 		{
 			name = "QQ音乐",
 			class = "music",
-			aliases = { "qqmusic", "kugou", "kuwo" },
+			aliases = { "qqmusic", "kugou", "kuwo", "tencent-tme" },
 			hosts = { "y.qq.com", "qqmusic.qq.com", "stream.qqmusic.qq.com", "kg.qq.com", "kugou.com", "kuwo.cn" },
 		},
 		{
@@ -369,12 +373,18 @@ return {
 			aliases = { "spotify" },
 			hosts = { "spotify.com", "scdn.co", "spotifycdn.com", "pscdn.co" },
 		},
+		{
+			name = "番茄小说",
+			class = "music",
+			aliases = { "fqnovel" },
+			hosts = { "fqnovel.com", "fqnovelpic.com", "qznovelvod.com", "changdunovel.com" },
+		},
 
 		-- Work & Collaboration
 		{
 			name = "飞书",
 			class = "work",
-			aliases = { "feishu", "lark" },
+			aliases = { "feishu", "lark", "lark-global" },
 			hosts = { "feishu.cn", "feishucdn.com", "larksuite.com", "larkoffice.com", "larksuitecdn.com" },
 		},
 		{
@@ -411,7 +421,7 @@ return {
 			name = "Slack",
 			class = "work",
 			aliases = { "slack" },
-			hosts = { "slack.com", "slack-edge.com", "slack-imgs.com" },
+			hosts = { "slack.com", "slack-edge.com", "slack-imgs.com", "slackb.com" },
 		},
 		{
 			name = "Zoom",
@@ -423,7 +433,7 @@ return {
 			name = "Webex",
 			class = "work",
 			aliases = { "webex" },
-			hosts = { "webex.com" },
+			hosts = { "webex.com", "wbx2.com" },
 		},
 
 		-- AI Assistants
@@ -442,8 +452,12 @@ return {
 		{
 			name = "Gemini",
 			class = "ai",
-			aliases = { "google-gemini", "gemini" },
-			hosts = { "gemini.google.com", "bard.google.com", "generativelanguage.googleapis.com", "aistudio.google.com" },
+			aliases = { "google-gemini", "gemini", "google-deepmind" },
+			hosts = {
+				"gemini.google.com", "bard.google.com", "generativelanguage.googleapis.com",
+				"aistudio.google.com", "ai.studio", "aicode.googleapis.com",
+				"daily-cloudcode-pa.googleapis.com", "robinfrontend-pa.googleapis.com",
+			},
 		},
 		{
 			name = "DeepSeek",
@@ -454,7 +468,7 @@ return {
 		{
 			name = "豆包",
 			class = "ai",
-			aliases = { "doubao" },
+			aliases = { "doubao", "bytedance-ai-!cn", "cici" },
 			hosts = { "doubao.com", "coze.cn", "coze.com" },
 		},
 		{
@@ -493,6 +507,12 @@ return {
 			aliases = { "github-copilot", "copilot" },
 			hosts = { "githubcopilot.com", "copilot-proxy.githubusercontent.com" },
 		},
+		{
+			name = "HuggingFace",
+			class = "ai",
+			aliases = { "huggingface" },
+			hosts = { "hf.co", "huggingface.co", "hf.space" },
+		},
 
 		-- Cloud & Downloads
 		{
@@ -504,7 +524,7 @@ return {
 		{
 			name = "阿里云盘",
 			class = "cloud",
-			aliases = { "aliyundrive", "alipan" },
+			aliases = { "aliyundrive", "alipan", "aliyun-drive" },
 			hosts = { "alipan.com", "aliyundrive.com", "aliyundrive.net" },
 		},
 		{
@@ -534,7 +554,7 @@ return {
 		{
 			name = "iCloud",
 			class = "cloud",
-			aliases = { "icloud" },
+			aliases = { "icloud", "icloudprivaterelay" },
 			hosts = { "icloud.com", "icloud-content.com", "apple-cloudkit.com" },
 		},
 		{
@@ -548,6 +568,15 @@ return {
 			class = "cloud",
 			aliases = { "dropbox" },
 			hosts = { "dropbox.com", "dropboxusercontent.com" },
+		},
+		{
+			name = "HomeLab / NAS",
+			class = "cloud",
+			aliases = { "qnap", "homeassistant" },
+			hosts = {
+				"myqnapcloud.io", "qnap.com", "home-assistant.io", "nabucasa.com",
+				"hacs.xyz", "immich.cloud", "meethue.com", "tplinkcloud.com.cn",
+			},
 		},
 
 		-- Games
@@ -568,7 +597,7 @@ return {
 		{
 			name = "米哈游/原神/崩铁",
 			class = "game",
-			aliases = { "mihoyo", "hoyoverse", "yuanshen" },
+			aliases = { "mihoyo", "hoyoverse", "yuanshen", "mihoyo-cn" },
 			hosts = { "mihoyo.com", "hoyoverse.com", "yuanshen.com", "bhsr.com", "bh3.com", "hoyolab.com" },
 		},
 		{
@@ -581,7 +610,10 @@ return {
 			name = "Steam",
 			class = "game",
 			aliases = { "steam" },
-			hosts = { "steampowered.com", "steamcommunity.com", "steamstatic.com", "steamserver.net", "steamcontent.com", "valvesoftware.com" },
+			hosts = {
+				"steampowered.com", "steamcommunity.com", "steamstatic.com",
+				"steamserver.net", "steamcontent.com", "valvesoftware.com", "clngaa.com",
+			},
 		},
 		{
 			name = "Xbox",
@@ -619,7 +651,7 @@ return {
 			name = "Docker",
 			class = "dev",
 			aliases = { "docker" },
-			hosts = { "docker.com", "docker.io", "dockerhub.com" },
+			hosts = { "docker.com", "docker.io", "dockerhub.com", "quay.io" },
 		},
 		{
 			name = "Homebrew",
@@ -632,8 +664,9 @@ return {
 			class = "dev",
 			aliases = { "apple-update" },
 			hosts = {
-				"swscan.apple.com", "swcdn.apple.com", "mesu.apple.com",
+				"swscan.apple.com", "swcdn.apple.com", "swdist.apple.com", "mesu.apple.com",
 				"updates-http.cdn-apple.com", "updates.cdn-apple.com",
+				"mensura.cdn-apple.com", "courier.push.apple.com", "radar-api.apple.com",
 				"gg.apple.com", "gs.apple.com",
 			},
 		},

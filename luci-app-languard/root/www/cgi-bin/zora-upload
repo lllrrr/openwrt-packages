@@ -42,18 +42,18 @@ dir=/etc/zora/uploads
 mkdir -p "$dir"
 out="$dir/$name"
 
-# Limit 8 MB per file and 32 MB total directory usage
-if [ -n "${CONTENT_LENGTH:-}" ] && [ "$CONTENT_LENGTH" -gt 8388608 ] 2>/dev/null; then
+# Limit 16 MB per file and 32 MB total directory usage
+if [ -n "${CONTENT_LENGTH:-}" ] && [ "$CONTENT_LENGTH" -gt 16777216 ] 2>/dev/null; then
 	reject "413 Payload Too Large" "too large"
 fi
 
 tmp=$(mktemp "$dir/.tmp.XXXXXX") || reject "500 Internal Server Error" "mktemp failed"
 trap 'rm -f "$tmp"' EXIT INT TERM
 
-head -c 8388609 > "$tmp" 2>/dev/null
+head -c 16777217 > "$tmp" 2>/dev/null
 sz=$(wc -c < "$tmp" 2>/dev/null | tr -d ' ')
 case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
-if [ "$sz" -gt 8388608 ]; then
+if [ "$sz" -gt 16777216 ]; then
 	reject "413 Payload Too Large" "too large"
 fi
 

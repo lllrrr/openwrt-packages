@@ -759,6 +759,70 @@ function latTone(ms) {
 	return 'is-danger';
 }
 
+function estimateLabelBox(cand, s) {
+	var fs = cand.fontSize;
+	var txt = String(cand.text || '');
+	var w = 0;
+	for (var i = 0; i < txt.length; i++) {
+		w += (txt.charCodeAt(i) > 255) ? (fs * 1.0) : (fs * 0.62);
+	}
+	w = Math.max(fs * 2, w);
+	var padX = 3.5 * s;
+	var padY = 2.5 * s;
+	var left, right;
+	if (cand.anchor === 'end') {
+		left = cand.x - w - padX;
+		right = cand.x + padX;
+	} else if (cand.anchor === 'middle') {
+		left = cand.x - w / 2 - padX;
+		right = cand.x + w / 2 + padX;
+	} else {
+		left = cand.x - padX;
+		right = cand.x + w + padX;
+	}
+	return {
+		left: left,
+		right: right,
+		top: cand.y - fs * 0.92 - padY,
+		bottom: cand.y + fs * 0.35 + padY
+	};
+}
+
+function boxesOverlap(a, b) {
+	return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+}
+
+/* Sort region labels by importance and skip overlapping static text while keeping circle pins interactive. */
+function cullLabelCandidates(candidates, s) {
+	candidates.sort(function(a, b) {
+		return (b.priority || 0) - (a.priority || 0);
+	});
+	var placed = [];
+	var out = [];
+	for (var i = 0; i < candidates.length; i++) {
+		var c = candidates[i];
+		var box = estimateLabelBox(c, s);
+		var hit = false;
+		if (!c.force) {
+			for (var j = 0; j < placed.length; j++) {
+				if (boxesOverlap(box, placed[j])) {
+					hit = true;
+					break;
+				}
+			}
+		}
+		if (!hit) {
+			placed.push(box);
+			out.push(
+				'<text class="zora-pm-label ' + c.cls + '" x="' + c.x.toFixed(1) + '" y="' + c.y.toFixed(1) + '" text-anchor="' + c.anchor + '" font-size="' + c.fontSize.toFixed(1) + '">' +
+					esc(c.text) +
+				'</text>'
+			);
+		}
+	}
+	return out;
+}
+
 /* ==========================================================================
    3. MODULE CONTROLLER
    ========================================================================== */
@@ -960,7 +1024,7 @@ return baseclass.extend({
 		var arcsSvg = [];
 		var flowArcsSvg = [];
 		var nodesSvg = [];
-		var labelsSvg = [];
+		var labelCandidates = [];
 		var pinMeta = {};
 
 		// --- 1) Proxy Egress Arcs & Region Pins ---
@@ -1011,14 +1075,25 @@ return baseclass.extend({
 					'</g>'
 				);
 
-				if (isAct || idx < 6 || isApac || isSel) {
+				if (isAct || idx < 10 || isApac || isSel) {
 					var off = LABEL_OFFSETS[r.cc] || [8, -5, 'start'];
-					var lx = (pt[0] + off[0] * s).toFixed(1);
-					var ly = (pt[1] + off[1] * s).toFixed(1);
+					var latBonus = r.min_latency_ms != null ? Math.max(0, 300 - Math.min(300, r.min_latency_ms)) : 0;
+					var prio = (isSel ? 900000 : (isAct ? 200000 : 10000)) +
+						r.active_flows * 1500 +
+						Math.log10(1 + (r.total_bytes || 0)) * 80 +
+						r.node_count * 40 +
+						latBonus * 0.5;
 					var lblTxt = r.cc + (r.min_latency_ms != null ? (' · ' + r.min_latency_ms + 'ms') : (' · ' + r.node_count));
-					labelsSvg.push(
-						'<text class="zora-pm-label is-egress" x="' + lx + '" y="' + ly + '" text-anchor="' + off[2] + '" font-size="' + (8.5 * s).toFixed(1) + '">' + esc(lblTxt) + '</text>'
-					);
+					labelCandidates.push({
+						x: pt[0] + off[0] * s,
+						y: pt[1] + off[1] * s,
+						anchor: off[2],
+						fontSize: 8.5 * s,
+						text: lblTxt,
+						cls: 'is-egress',
+						priority: prio,
+						force: isSel
+					});
 				}
 			}, this);
 
@@ -1072,11 +1147,16 @@ return baseclass.extend({
 
 				if (dr.cc === hubGeo.cc || isAct || isSel) {
 					var offD = DIRECT_LABEL_OFFSETS[dr.cc] || [-7, 11, 'end'];
-					labelsSvg.push(
-						'<text class="zora-pm-label is-direct" x="' + (pt[0] + offD[0] * s).toFixed(1) + '" y="' + (pt[1] + offD[1] * s).toFixed(1) + '" text-anchor="' + offD[2] + '" font-size="' + (8.2 * s).toFixed(1) + '">' +
-							esc(dr.cc + (en ? ' Direct ' : ' 直连 ') + dr.active_flows) +
-						'</text>'
-					);
+					labelCandidates.push({
+						x: pt[0] + offD[0] * s,
+						y: pt[1] + offD[1] * s,
+						anchor: offD[2],
+						fontSize: 8.2 * s,
+						text: dr.cc + (en ? ' Direct ' : ' 直连 ') + dr.active_flows,
+						cls: 'is-direct',
+						priority: (isSel ? 890000 : (dr.cc === hubGeo.cc ? 150000 : 80000)) + dr.active_flows * 400,
+						force: isSel
+					});
 				}
 			}, this);
 		}
@@ -1124,9 +1204,16 @@ return baseclass.extend({
 						'<circle class="zora-pm-dot" cx="' + tpPt[0] + '" cy="' + tpPt[1] + '" r="' + (4.2 * s).toFixed(1) + '" />' +
 					'</g>'
 				);
-				labelsSvg.push(
-					'<text class="zora-pm-label is-ingress" x="' + (tpPt[0] - 6 * s).toFixed(1) + '" y="' + (tpPt[1] + 12 * s).toFixed(1) + '" text-anchor="end" font-size="' + (8.2 * s).toFixed(1) + '">' + esc(tpLabel) + '</text>'
-				);
+				labelCandidates.push({
+					x: tpPt[0] - 6 * s,
+					y: tpPt[1] + 12 * s,
+					anchor: 'end',
+					fontSize: 8.2 * s,
+					text: tpLabel,
+					cls: 'is-ingress',
+					priority: tpSel ? 910000 : 500000,
+					force: tpSel
+				});
 			}
 
 			// 3b) WireGuard Home Tunnel
@@ -1163,9 +1250,16 @@ return baseclass.extend({
 						'<circle class="zora-pm-dot" cx="' + wgPt[0] + '" cy="' + wgPt[1] + '" r="' + (4.0 * s).toFixed(1) + '" />' +
 					'</g>'
 				);
-				labelsSvg.push(
-					'<text class="zora-pm-label is-wg" x="' + (wgPt[0] - 6 * s).toFixed(1) + '" y="' + (wgPt[1] - 7 * s).toFixed(1) + '" text-anchor="end" font-size="' + (8.2 * s).toFixed(1) + '">' + esc(wgLbl) + '</text>'
-				);
+				labelCandidates.push({
+					x: wgPt[0] - 6 * s,
+					y: wgPt[1] - 7 * s,
+					anchor: 'end',
+					fontSize: 8.2 * s,
+					text: wgLbl,
+					cls: 'is-wg',
+					priority: wgSel ? 910000 : 490000,
+					force: wgSel
+				});
 			}
 
 			// 3c) 24h Blocked / Attack Origins
@@ -1223,9 +1317,16 @@ return baseclass.extend({
 
 				if (this.mode === 'ingress' || isSel) {
 					var offA = LABEL_OFFSETS[cc] || [7, -4, 'start'];
-					labelsSvg.push(
-						'<text class="zora-pm-label is-attack" x="' + (pt[0] + offA[0] * s).toFixed(1) + '" y="' + (pt[1] + offA[1] * s).toFixed(1) + '" text-anchor="' + offA[2] + '" font-size="' + (8.0 * s).toFixed(1) + '">' + esc(cc + ' · ' + cnt) + '</text>'
-					);
+					labelCandidates.push({
+						x: pt[0] + offA[0] * s,
+						y: pt[1] + offA[1] * s,
+						anchor: offA[2],
+						fontSize: 8.0 * s,
+						text: cc + ' · ' + cnt,
+						cls: 'is-attack',
+						priority: (isSel ? 880000 : 50000) + cnt * 10,
+						force: isSel
+					});
 				}
 			}, this);
 		}
@@ -1249,11 +1350,17 @@ return baseclass.extend({
 				'<circle class="zora-pm-hub-ring" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (7.5 * s).toFixed(1) + '" stroke-width="' + (1.5 * s).toFixed(2) + '" />' +
 				'<circle class="zora-pm-hub-core" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (4.2 * s).toFixed(1) + '" />' +
 			'</g>';
-		labelsSvg.push(
-			'<text class="zora-pm-label is-hub" x="' + (hubPx[0] + 9 * s).toFixed(1) + '" y="' + (hubPx[1] + 3 * s).toFixed(1) + '" text-anchor="start" font-size="' + (8.8 * s).toFixed(1) + '">' +
-				esc(hub.city || hub.province || (en ? 'Gateway' : '家庭路由')) +
-			'</text>'
-		);
+		labelCandidates.push({
+			x: hubPx[0] + 9 * s,
+			y: hubPx[1] + 3 * s,
+			anchor: 'start',
+			fontSize: 8.8 * s,
+			text: hub.city || hub.province || (en ? 'Gateway' : '家庭路由'),
+			cls: 'is-hub',
+			priority: 1000000,
+			force: true
+		});
+		var labelsSvg = cullLabelCandidates(labelCandidates, s);
 
 		var svgHtml =
 			'<svg class="zora-pm-svg" viewBox="' + viewBox + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + (en ? 'Zora Network Topology Map' : 'Zora 代理出入口拓扑地图') + '">' +
@@ -1284,8 +1391,8 @@ return baseclass.extend({
 					'<div class="zora-pm-pill-top">' +
 						'<span class="zora-pm-pill-label">' + (en ? 'Gateway' : '网关') + '</span>' +
 						'<span class="zora-pm-pill-acts">' +
-							'<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pm-wan-mask-btn" title="' + (en ? 'Toggle WAN IP mask' : '切换 WAN IP 脱敏') + '">' + (this.maskWanIp ? (en ? 'Show' : '显示') : (en ? 'Mask' : '脱敏')) + '</button>' +
-							(hub.wan_ip ? '<button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pm-wan-copy-btn" title="' + (en ? 'Copy WAN IP' : '复制 WAN IP') + '">' + (en ? 'Copy' : '复制') + '</button>' : '') +
+							'<button type="button" id="zora-pm-wan-mask-btn" style="border:none;background:transparent;padding:0 3px;font-size:11px;font-weight:500;color:var(--ink-muted);cursor:pointer;line-height:1.2;" title="' + (en ? 'Toggle WAN IP mask' : '切换 WAN IP 脱敏') + '">' + (this.maskWanIp ? (en ? 'Show' : '显示') : (en ? 'Mask' : '脱敏')) + '</button>' +
+							(hub.wan_ip ? '<span style="opacity:0.35;font-size:10px;">·</span><button type="button" id="zora-pm-wan-copy-btn" style="border:none;background:transparent;padding:0 3px;font-size:11px;font-weight:500;color:var(--accent);cursor:pointer;line-height:1.2;" title="' + (en ? 'Copy WAN IP' : '复制 WAN IP') + '">' + (en ? 'Copy' : '复制') + '</button>' : '') +
 						'</span>' +
 					'</div>' +
 					'<div class="zora-pm-pill-val mono">' + esc(wanShow) + '</div>' +
@@ -1336,7 +1443,7 @@ return baseclass.extend({
 			var isSel = !!(this.selected && this.selected.kind === 'egress' && this.selected.key === r.cc);
 			chips.push(
 				'<button type="button" class="zora-pm-chip is-egress' + (r.active_flows > 0 ? ' is-live' : '') + (isSel ? ' is-selected' : '') + '" data-pm-open-kind="egress" data-pm-open-key="' + esc(r.cc) + '">' +
-					'<span class="zora-pm-cc-badge">' + esc(r.cc) + '</span>' +
+					'<span class="mono" style="font-weight:700;color:var(--ink-primary);letter-spacing:0.02em;">' + esc(r.cc) + '</span>' +
 					'<span class="mono zora-pm-chip-meta">' + r.node_count + (r.min_latency_ms != null ? (' · ' + r.min_latency_ms + 'ms') : '') + '</span>' +
 				'</button>'
 			);

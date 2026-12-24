@@ -14,7 +14,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang="zh" data-zora-wallpaper="bing">
+<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="bing">
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
@@ -22,12 +22,20 @@
 			(function() {
 				try {
 					var r = document.documentElement;
-					var lang = localStorage.getItem('zora_lang');
-					if (lang !== 'zh' && lang !== 'en') {
-						lang = ((navigator.language || navigator.userLanguage || '').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en';
-					}
-					r.setAttribute('data-zora-lang', lang);
-					r.lang = (lang === 'en' ? 'en' : 'zh-CN');
+					var resolveSystemLang = function() {
+						var luciLang = String(r.getAttribute('data-luci-lang') || '').trim();
+						if (luciLang && luciLang.toLowerCase() !== 'auto') {
+							return /^zh/i.test(luciLang) ? 'zh' : 'en';
+						}
+						var nav = String(navigator.language || navigator.userLanguage || '').trim();
+						return /^zh/i.test(nav) ? 'zh' : 'en';
+					};
+					var savedLang = localStorage.getItem('zora_lang');
+					var langPref = (savedLang === 'zh' || savedLang === 'en') ? savedLang : 'auto';
+					var resolvedLang = (langPref === 'auto') ? resolveSystemLang() : langPref;
+					r.setAttribute('data-zora-lang-pref', langPref);
+					r.setAttribute('data-zora-lang', resolvedLang);
+					r.lang = (resolvedLang === 'en' ? 'en' : 'zh-CN');
 
 					var wp = localStorage.getItem('zora_wallpaper');
 					if (wp !== 'bing' && wp !== 'solid') wp = 'bing';
@@ -55,7 +63,7 @@
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 		<meta name="darkreader-lock">
-		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.1.2">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.1.12">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -64,7 +72,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=3.1.2"></script>
+		<script src="{{ resource }}/cbi.js?v=3.1.12"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">

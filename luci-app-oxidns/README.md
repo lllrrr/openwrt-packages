@@ -147,7 +147,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # 只打插件，内核到页面安装
-./scripts/build-luci-package.sh 0.3.14 dist
+./scripts/build-luci-package.sh 0.4.2 dist
 
 # 内置内核（按路由器架构选 release 资产），先下载再校验
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -155,7 +155,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.3.14 dist-embedded \
+./scripts/build-luci-package.sh 0.4.2 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -182,16 +182,29 @@ Release 中的 `.apk` 是 OpenWrt 25.12 的原生 ADB 格式（文件头 `ADBd`�
 
 ```sh
 ./scripts/release-trigger.sh            # 自动 patch+1，例如 0.3.7 -> 0.3.8
-./scripts/release-trigger.sh 0.4.0      # 或指定版本号
+./scripts/release-trigger.sh 0.4.2      # 或指定版本号
 ./scripts/release-trigger.sh --dry-run  # 只查看计划
 ```
 
-也可在 Actions 页面手动运行 `Standalone release`：分支选 `main`，输入与 `Makefile` 的 `PKG_VERSION` 一致的版本号。已发布 tag 不可覆盖；历史 tag 映射见 [CHANGELOG.md](CHANGELOG.md)。本地演练核心校验：
+也可在 Actions 页面手动运行 `Standalone release`：分支选 `main`，输入与 `Makefile` 的 `PKG_VERSION` 一致的版本号。手动 `Release` 工作流必须选择单一谱系：`source`（本仓库源码 quick 包）或 `buddy`（与固件逐字节一致的 `buddy-latest` apk，且版本必须匹配），不会把两种来源混进同一 tag。已发布 tag 不可覆盖；历史 tag 映射见 [CHANGELOG.md](CHANGELOG.md)。本地演练核心校验：
 
 ```sh
 sh scripts/fetch-core-assets.sh dist-core
 (cd dist-core && sha256sum -c SHA256SUMS.core)
 ```
+
+## 本地校验
+
+开发依赖在 `package.json` / `package-lock.json` 中固定（仅测试与 lint 工具，固件包不含任何 npm 运行依赖）：
+
+```sh
+npm ci                 # 安装固定版本的 jsdom / eslint
+npm test               # 统一入口：lint + node:test + 架构/服务/集成/打包断言
+npm run lint           # ShellCheck + ESLint
+npm run test:unit      # 仅 node:test 单测
+```
+
+浏览器端断言需要一份真实 LuCI 客户端资源；CI 按 `.luci-res.lock` 中固定的 `openwrt/luci` commit 拉取，本地可设置 `LUCI_RES` 指向 `modules/luci-base/htdocs/luci-static/resources` 后运行 `npm test`（或 `npm run test:client`）。未设置时浏览器断言跳过，其余检查照常执行。
 
 ## 持久化与升级
 

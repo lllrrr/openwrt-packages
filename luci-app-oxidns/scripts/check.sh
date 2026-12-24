@@ -335,7 +335,8 @@ SETTINGS=htdocs/luci-static/resources/view/oxidns/parts/settings.js
 grep -q 'function passwordField(input)' "$SETTINGS"
 grep -q 'cbi-input-password' "$SETTINGS"
 grep -q 'cbi-button cbi-button-neutral' "$SETTINGS"
-grep -A1 "passwordField(E('input', {" "$SETTINGS" | grep -q 'oxidns-generated-password'
+grep -q 'function showCredentialsDialog(' "$SETTINGS"
+grep -q 'callCredentialsGenerate(true)' "$SETTINGS"
 grep -q 'function readOnlyValue(' "$SETTINGS"
 grep -q 'oxidns-readonly-value' "$SETTINGS"
 grep -q 'copyValueButton(' "$SETTINGS"
@@ -407,7 +408,9 @@ grep -q '"credentials_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q '"credentials_set"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 # Legacy UCI credential migration and the incoherent "remove credentials"
 # flow are removed from both sides; keep them gone.
-if grep -rq --exclude='check.sh' 'credentials_migrate' root htdocs scripts po; then
+# BusyBox grep has no --exclude; list files first and filter the path instead.
+if grep -rl 'credentials_migrate' root htdocs scripts po 2>/dev/null |
+	grep -qvE '(^|/)check\.sh$'; then
 	echo "credentials_migrate RPC must stay removed (frontend + backend)" >&2; exit 1
 fi
 # [Upstream probe] keep parser, RPC, ACL and both UI entry points wired.
@@ -430,10 +433,12 @@ PANELS=htdocs/luci-static/resources/view/oxidns/parts
 LOGS=htdocs/luci-static/resources/view/oxidns/logs.js
 test -s "$MODAL"
 for panel in "$PANELS"/*.js; do
-	grep -q 'require view\.oxidns\.modal as modal' "$panel" || {
-		echo "$panel: must require the shared modal helper" >&2
-		exit 1
-	}
+	if grep -Eq '\bmodal\.' "$panel"; then
+		grep -q 'require view\.oxidns\.modal as modal' "$panel" || {
+			echo "$panel: must require the shared modal helper" >&2
+			exit 1
+		}
+	fi
 done
 if grep -qE 'window\.confirm|ui\.showModal|ui\.hideModal|focusModal' "$PANELS"/*.js "$LOGS"; then
 	echo "panels must use view.oxidns.modal instead of raw or native dialogs" >&2
@@ -1379,14 +1384,31 @@ grep -q 'rebuild_switch_allowed' root/usr/libexec/oxidns-warm-keeper || \
 	{ echo "rebuild cron: --rebuild UCI gate missing" >&2; exit 1; }
 # ---- Single-flight lock across all prewarm paths (audit fix P1-3) ----------
 LOCKLIB=root/usr/libexec/oxidns-prewarm-lock
-for pat in 'prewarm_lock_acquire()' 'prewarm_lock_release()' 'prewarm_lock_steal()' 'PREWARM_LOCK_DIR'; do
+for pat in 'prewarm_lock_acquire()' 'prewarm_lock_release()' 'prewarm_lock_steal()' \
+	'prewarm_lock_remove_dir()' 'PREWARM_LOCK_DIR'; do
 	grep -q -- "$pat" "$LOCKLIB" || { echo "prewarm lock lib missing: $pat" >&2; exit 1; }
 done
+# The pid payload must be prepared in a claim file before mkdir and published
+# with one atomic link/O_EXCL copy, closing the mkdir -> pid preemption window.
+awk '/^prewarm_lock_acquire\(\)/{f=1} f{print} f&&/^}/{exit}' "$LOCKLIB" | \
+	awk 'index($0,"claim=") && !seen_claim { seen_claim=1 } index($0,"mkdir \"$PREWARM_LOCK_DIR\"") { seen_mkdir=1 } END { exit !(seen_claim && seen_mkdir) }' || \
+	{ echo "prewarm lock must prepare the claim before mkdir" >&2; exit 1; }
+awk '/^prewarm_lock_acquire\(\)/{f=1} f{print} f&&/^}/{exit}' "$LOCKLIB" | \
+	grep -q 'ln "\$claim" "\$PREWARM_LOCK_DIR/pid"' || \
+	{ echo "prewarm lock must publish pid atomically from the claim" >&2; exit 1; }
 grep -q 'PREWARM_LOCK_LIB' root/usr/libexec/oxidns-prewarm || { echo "phase-1 must source the lock lib" >&2; exit 1; }
 grep -q 'prewarm_lock_acquire "warm-keeper-cycle"' root/usr/libexec/oxidns-warm-keeper || { echo "keeper cycle must hold the lock" >&2; exit 1; }
 grep -q 'prewarm_lock_acquire "warm-keeper-rebuild"' root/usr/libexec/oxidns-warm-keeper || { echo "rebuild must hold the lock" >&2; exit 1; }
 grep -q 'prewarm_lock_busy' root/usr/libexec/oxidns-prewarm || { echo "--once must report busy" >&2; exit 1; }
 grep -q 'prewarm_busy' "$RPCD_SRC" || { echo "rpcd must map busy to an error" >&2; exit 1; }
+grep -q 'prewarm_busy:' htdocs/luci-static/resources/view/oxidns/parts/prewarm.js || \
+	{ echo "prewarm UI must map prewarm_busy to a readable message" >&2; exit 1; }
+grep -q 'callLongRpc(PREWARM_PRUNE_RPC' htdocs/luci-static/resources/view/oxidns/parts/prewarm.js || \
+	{ echo "check & prune must use the long-timeout RPC" >&2; exit 1; }
+grep -q 'resolveCacheTags(data.configTags' htdocs/luci-static/resources/view/oxidns/metrics.js || \
+	{ echo "Live refresh must re-derive cache tags from config, not accumulate them" >&2; exit 1; }
+grep -q 'SS_RESPONSE=' "$RPCD_LIB_DIR/40-observability.sh" || \
+	{ echo "stats_summary must return its own window document, not re-read the rolling cache" >&2; exit 1; }
 # Offline functional test: acquire -> second acquire busy -> release -> re-acquire.
 LOCKT="$(mktemp -d 2>/dev/null)"
 LOCKT="${LOCKT:-/tmp/oxidns-lock-test.$$}"
@@ -1394,6 +1416,8 @@ if LOCK_DIR_TEST="$LOCKT/lock" sh -c '
 	. root/usr/libexec/oxidns-prewarm-lock
 	PREWARM_LOCK_DIR="$LOCK_DIR_TEST"
 	prewarm_lock_acquire "a" || exit 1
+	[ "$(prewarm_lock_read_field 1)" = "$$" ] || exit 1
+	[ -z "$(ls -A "${PREWARM_LOCK_DIR%/*}" | grep '\.claim\.' || true)" ] || exit 1
 	prewarm_lock_acquire "b" && exit 1
 	prewarm_lock_release
 	prewarm_lock_acquire "c" || exit 1
@@ -1402,6 +1426,25 @@ if LOCK_DIR_TEST="$LOCKT/lock" sh -c '
 	: # pass
 else
 	echo "prewarm lock: acquire/busy/release cycle broken" >&2; exit 1
+fi
+# A recycled live PID must not block warming forever once the lock epoch is
+# far older than PREWARM_LOCK_STALE_AGE.
+if LOCK_DIR_TEST="$LOCKT/stale" sh -c '
+	. root/usr/libexec/oxidns-prewarm-lock
+	PREWARM_LOCK_DIR="$LOCK_DIR_TEST"
+	(sleep 30) & live=$!
+	mkdir -p "$PREWARM_LOCK_DIR"
+	printf "%s\nwarm-keeper-cycle\n%s\n" "$live" "$(date +%s)" > "$PREWARM_LOCK_DIR/pid"
+	PREWARM_LOCK_STALE_AGE=3600 prewarm_lock_acquire "rescuer" && exit 1
+	PREWARM_LOCK_STALE_AGE=0 prewarm_lock_acquire "rescuer" || exit 1
+	[ "$(prewarm_lock_read_field 1)" = "$$" ] || exit 1
+	prewarm_lock_release
+	kill "$live" 2>/dev/null || true
+	wait "$live" 2>/dev/null || true
+' 2>/dev/null; then
+	: # pass
+else
+	echo "prewarm lock: stale live pid reclamation broken" >&2; exit 1
 fi
 # Dead-pid reclamation (blocker): valid pid + kill -0 failure must be stolen
 # immediately even when PREWARM_LOCK_MAX_AGE is set to the legacy 1800s.
@@ -2162,6 +2205,13 @@ WK_STUCK_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_S" \
 	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"
 printf '%s' "$WK_STUCK_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["last_stage"]=="discover" and d["last_reason"]=="recorder_partial" and d["last_run"]==1797487300' || \
 	{ echo "warm keeper status: stuck stage not exposed: $WK_STUCK_JSON" >&2; exit 1; }
+# A single-flight busy heartbeat must survive the status whitelist so the UI
+# shows "Waiting for another prewarm pass to finish", not "Completed normally".
+printf '{"ok":0,"total":0,"health":"READY","active":1,"stage":"lock","reason":"busy","ts":1797487400}\n' > "$WK_S/metrics.json"
+WK_BUSY_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_S" \
+	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"
+printf '%s' "$WK_BUSY_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["last_stage"]=="lock" and d["last_reason"]=="busy" and d["last_run"]==1797487400' || \
+	{ echo "warm keeper status: lock/busy heartbeat was filtered out: $WK_BUSY_JSON" >&2; exit 1; }
 WK_EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/wk-status-empty.XXXXXX") || exit 1
 WK_E_JSON="$(printf '{}\n' | OXIDNS_WK_STATE_DIR="$WK_EMPTY" \
 	sh root/usr/libexec/rpcd/luci.oxidns call warm_keeper_status 2>/dev/null)"
@@ -2225,6 +2275,149 @@ if [ "$PW_LOOP_RC" -ne 77 ] || [ "$(cat "$PW_LOOP_T/runs" 2>/dev/null || true)" 
 fi
 rm -rf "$PW_LOOP_T"
 echo "ok   startup gate delayed retry (interval=0)"
+# [captive portal guard] HTTP probes must accept 2xx only. 3xx/4xx can be
+# answered by a captive portal or block page with no working foreign route,
+# so both gate_probe() (oxidns-prewarm) and health_check() (warm keeper) must
+# reject them instead of marking the boot health gate READY.
+CP_T="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-http-probe.XXXXXX")" || exit 1
+cat > "$CP_T/curl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$FAKE_HTTP_CODE"
+EOF
+chmod 755 "$CP_T/curl"
+awk '/^gate_probe\(\) \{/{f=1} f{print} f&&/^}/{exit}' root/usr/libexec/oxidns-prewarm > "$CP_T/gate.sh"
+awk '/^health_check\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$WK" > "$CP_T/health.sh"
+check_http_probe() {  # $1 = fake code, $2 = expected gate rc, $3 = expected READY (0/1)
+	FAKE_HTTP_CODE="$1" PATH="$CP_T:$PATH" GATE_PROBE_URLS="https://probe.test/generate_204" \
+		sh -eu -c '
+			. "$1"
+			gate_probe
+		' sh "$CP_T/gate.sh" && gate_rc=0 || gate_rc=$?
+	[ "$gate_rc" = "$2" ] || {
+		echo "gate_probe HTTP $1: expected rc=$2, got $gate_rc" >&2
+		rm -rf "$CP_T"
+		exit 1
+	}
+	wk_ready=1
+	FAKE_HTTP_CODE="$1" PATH="$CP_T:$PATH" \
+	HEALTH_TCP_URLS="https://probe.test/generate_204" HEALTH_UDP_TARGETS="" \
+	LISTENER_PORT=5335 WK_STATE_DIR="$CP_T/state" BOOTSTRAPPING=0 \
+	HEALTH_PROBE_NAME=oxidns-health.invalid \
+	WK_DIG_LOG="$CP_T/dig.log" HEALTH_DETAIL_FILE="$CP_T/detail" HEALTH_FILE="$CP_T/health" \
+		sh -eu -c '
+			keeper_dig() { return 0; }
+			health_probe_upstream() { return 0; }
+			write_state() { :; }
+			log() { :; }
+			. "$1"
+			health_check
+		' sh "$CP_T/health.sh" || wk_ready=0
+	[ "$wk_ready" = "$3" ] || {
+		echo "health_check HTTP $1: expected READY=$3, got $wk_ready" >&2
+		rm -rf "$CP_T"
+		exit 1
+	}
+}
+check_http_probe 204 0 1
+check_http_probe 200 0 1
+check_http_probe 302 1 0
+check_http_probe 403 1 0
+check_http_probe 404 1 0
+check_http_probe 500 1 0
+check_http_probe 000 1 0
+rm -rf "$CP_T"
+echo "ok   HTTP probes reject captive-portal 3xx/4xx"
+# [hijack reload failure] A fw4 reload failure must NOT be reported as ok:true
+# with a reassuring "Enabled" state: UCI is saved (saved:true) but the live
+# firewall is not enforcing the rules, so RPC returns ok:false with an explicit
+# firewall_reload_failed code and status fields for the prominent UI alert.
+# hijack_get also detects live rules missing via nft so the warning persists
+# across page refreshes.
+HJ_T="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-hijack-reload.XXXXXX")" || exit 1
+: > "$HJ_T/config.yaml"
+cat > "$HJ_T/stubs.sh" <<'EOF'
+FAKE_RELOAD_RC="${FAKE_RELOAD_RC:-1}"
+FAKE_NFT_RC="${FAKE_NFT_RC:-1}"
+HIJACK_MARK="oxidns-dns-hijack"
+FIREWALL_INIT="/etc/init.d/firewall"
+HIJACK_SECT_BOTH="oxidns_hijack_both"
+HIJACK_SECT_UDP="oxidns_hijack_udp"
+HIJACK_SECT_TCP="oxidns_hijack_tcp"
+HIJACK_PORT_MODE="auto"
+HIJACK_PORT=""
+CONFIG_PATH="$FAKE_CFG"
+json_string() { printf '"%s"' "$1"; }
+json_error() { printf '{"ok":false,"code":"%s","message":"%s"}\n' "$1" "$2"; }
+load_settings() { :; }
+input_bool() { case "$2" in *'"enabled":true'*|*'"enabled":1'*) printf '1' ;; *) printf '0' ;; esac; }
+input_value() { printf ''; }
+resolve_dns_ports() { DNS_UDP_PORT=5353; DNS_TCP_PORT=5353; }
+uci_transaction() { return 0; }
+hijack_firewall_reload() { return "$FAKE_RELOAD_RC"; }
+uci() {
+	[ "${1:-}" = "-q" ] && shift
+	[ "${1:-}" = "get" ] || return 1
+	case "$2" in
+		firewall.oxidns_hijack_both) return 0 ;;
+		firewall.oxidns_hijack_both.name) printf '%s\n' "$HIJACK_MARK" ;;
+		firewall.oxidns_hijack_both.family) printf 'any\n' ;;
+		*) return 1 ;;
+	esac
+}
+dns_port_listening_udp() { return 0; }
+dns_port_listening_tcp() { return 0; }
+hijack_port_of_listen() { printf '%s' "$1"; }
+nft() {
+	case "$FAKE_NFT_RC" in
+		0) printf 'table inet fw4 { chain dstnat { comment "oxidns-dns-hijack" dnat to :5353 } }\n' ;;
+		2) printf 'table inet fw4 { chain dstnat { } }\n' ;;
+		3) printf 'table inet fw4 { chain dstnat { comment "oxidns-dns-hijack" dnat to :5354 } }\n' ;;
+		*) return 1 ;;
+	esac
+}
+EOF
+for hj_fn in hijack_managed_sections hijack_family_covers_ipv6 hijack_firewall_applied \
+	emit_hijack_status emit_hijack_save emit_hijack_get; do
+	awk -v fn="$hj_fn" '$0 ~ "^" fn "\\(\\) \\{" { f=1 } f { print } f && /^}/ { exit }' \
+		"$RPCD_LIB_DIR/30-prewarm.sh" >> "$HJ_T/funcs.sh"
+done
+hj_call() {  # $1 = reload rc, $2 = nft rc, $3 = method
+	printf '%s' '{"enabled":true,"port_mode":"auto","port":0}' | \
+		FAKE_CFG="$HJ_T/config.yaml" FAKE_RELOAD_RC="$1" FAKE_NFT_RC="$2" \
+		sh -eu -c '. "$1"; . "$2"; "$3"' sh "$HJ_T/stubs.sh" "$HJ_T/funcs.sh" "$3"
+}
+HJ_FAIL="$(hj_call 1 2 emit_hijack_save)" && { echo "hijack_save: reload failure must not return ok:true" >&2; rm -rf "$HJ_T"; exit 1; }
+for pat in '"ok":false' '"code":"firewall_reload_failed"' '"saved":true' '"reloaded":0' \
+	'"warn":"firewall_reload_failed"' '"enabled":1'; do
+	printf '%s\n' "$HJ_FAIL" | grep -Fq -- "$pat" || {
+		echo "hijack_save reload failure missing: $pat" >&2
+		rm -rf "$HJ_T"
+		exit 1
+	}
+done
+HJ_OK="$(hj_call 0 0 emit_hijack_save)" || { echo "hijack_save: reload success failed" >&2; rm -rf "$HJ_T"; exit 1; }
+printf '%s\n' "$HJ_OK" | grep -Fq '"ok":true' || { echo "hijack_save: expected ok:true" >&2; rm -rf "$HJ_T"; exit 1; }
+printf '%s\n' "$HJ_OK" | grep -Fq '"warn":null' || { echo "hijack_save: expected warn:null" >&2; rm -rf "$HJ_T"; exit 1; }
+HJ_GET_PENDING="$(hj_call 0 2 emit_hijack_get)" || { echo "hijack_get: failed" >&2; rm -rf "$HJ_T"; exit 1; }
+printf '%s\n' "$HJ_GET_PENDING" | grep -Fq '"warn":"firewall_reload_failed"' || {
+	echo "hijack_get must warn when live nft rules miss the hijack mark" >&2
+	rm -rf "$HJ_T"
+	exit 1
+}
+HJ_GET_APPLIED="$(hj_call 0 0 emit_hijack_get)" || { echo "hijack_get: failed" >&2; rm -rf "$HJ_T"; exit 1; }
+printf '%s\n' "$HJ_GET_APPLIED" | grep -Fq '"warn":null' || {
+	echo "hijack_get must not warn when live nft rules include the hijack mark and target port" >&2
+	rm -rf "$HJ_T"
+	exit 1
+}
+HJ_GET_STALE="$(hj_call 0 3 emit_hijack_get)" || { echo "hijack_get: stale port check failed" >&2; rm -rf "$HJ_T"; exit 1; }
+printf '%s\n' "$HJ_GET_STALE" | grep -Fq '"warn":"firewall_reload_failed"' || {
+	echo "hijack_get must warn when live nft rules carry the mark but an old target port" >&2
+	rm -rf "$HJ_T"
+	exit 1
+}
+rm -rf "$HJ_T"
+echo "ok   hijack reload failure is explicit and persistent"
 # [regression guards] Three defects that only showed up on a real device.
 # 1) version_sort() compared in the wrong direction, so `version_sort | tail -n 1`
 #    picked the OLDEST rules tag whenever `sort -V` was unavailable (busybox).
@@ -2309,17 +2502,19 @@ grep -q 'fetch-core-assets.sh' .github/workflows/standalone-release.yml
 grep -qF "'v*.*.*'" .github/workflows/standalone-release.yml
 grep -q 'runtime-pins.json' scripts/fetch-core-assets.sh
 grep -q 'sha256sum -c SHA256SUMS.core' .github/workflows/standalone-release.yml
-# The offline manifest decoder must emit all five pinned targets with valid
-# 64-hex archive hashes (binary hash is optional per architecture).
-WK_CORE_MANIFEST="$(sh scripts/fetch-core-assets.sh --manifest)"
-[ "$(printf '%s\n' "$WK_CORE_MANIFEST" | grep -c .)" -ge 5 ] || {
-	echo "fetch-core-assets --manifest must decode >=5 core targets" >&2
-	exit 1
-}
-printf '%s\n' "$WK_CORE_MANIFEST" | awk -F '\t' '
-	$3 !~ /^[0-9a-f]{64}$/ { bad = 1 }
-	END { exit bad ? 0 : 1 }
-' && { echo "fetch-core-assets manifest has an invalid archive hash" >&2; exit 1; }
+# The offline manifest decoder uses node, so keep it inside HAVE_NODE to let
+# minimal hosts reach the intentional exit-2 at the end of this script.
+if [ "$HAVE_NODE" = 1 ]; then
+	WK_CORE_MANIFEST="$(sh scripts/fetch-core-assets.sh --manifest)"
+	[ "$(printf '%s\n' "$WK_CORE_MANIFEST" | grep -c .)" -ge 5 ] || {
+		echo "fetch-core-assets --manifest must decode >=5 core targets" >&2
+		exit 1
+	}
+	printf '%s\n' "$WK_CORE_MANIFEST" | awk -F '\t' '
+		$3 !~ /^[0-9a-f]{64}$/ { bad = 1 }
+		END { exit bad ? 0 : 1 }
+	' && { echo "fetch-core-assets manifest has an invalid archive hash" >&2; exit 1; }
+fi
 # [cache lookup removed] Keep the page and its RPC surface gone. A stale menu
 # entry or ACL method would leave a dead view in LuCI, so fail if any of them
 # ever comes back.
@@ -2341,7 +2536,8 @@ fi
 # directory *inside* the build directory. Copying "$(PKG_BUILD_DIR)/." into it
 # makes cp fail with "cannot copy a directory ... into itself", so install from
 # a subdirectory instead (this repo uses $(PKG_BUILD_DIR)/src).
-self_copy="$(grep -rnF --include=Makefile '$(PKG_BUILD_DIR)/.' . 2>/dev/null \
+# BusyBox grep has no --include; walk Makefiles with find instead.
+self_copy="$(find . -type f -name Makefile -exec grep -nF '$(PKG_BUILD_DIR)/.' {} + 2>/dev/null \
 	| grep -v ': *#' || true)"
 if [ -n "$self_copy" ]; then
 	echo 'Makefile copies $(PKG_BUILD_DIR)/. into the package dir: use a subdirectory such as $(PKG_BUILD_DIR)/src' >&2
@@ -2560,13 +2756,28 @@ OXIDNS_GEO_STAGING_DIR="$GEO_TEST_T/stage" OXIDNS_GEO_LIVE_DIR="$GEO_TEST_T/live
 	exit 1
 }
 echo "ok   Geo data SHA-256 integrity gate"
+# AGENTS.md must describe the same upstream-published .sha256sum integrity gate
+# as config.full.yaml + oxidns-geo-verify, not a stale "no SHA-256 pin" claim.
+if grep -qF 'no SHA-256 pin' AGENTS.md; then
+	echo "AGENTS.md must not claim Geo data has no SHA-256 verification" >&2
+	exit 1
+fi
+grep -qF 'oxidns-geo-verify' AGENTS.md || {
+	echo "AGENTS.md must document the oxidns-geo-verify integrity gate" >&2
+	exit 1
+}
 
 # [r22] apk protects /etc/init.d/*: without taking over the .apk-new copy, every
-# fix in the init script stays invisible on upgrade.
+# fix in the init script stays invisible on upgrade. A move failure must warn
+# and let the remaining postinst migrations run, not silently `exit 0`.
 grep -q '/etc/init.d/oxidns.apk-new' Makefile || {
 	echo "postinst must take over the protected init script (r22)" >&2
 	exit 1
 }
+if grep -nF 'mv -f /etc/init.d/oxidns.apk-new' Makefile | grep -q 'exit 0'; then
+	echo "postinst apk-new move failure must not skip remaining migrations with exit 0" >&2
+	exit 1
+fi
 
 # [r17] DNS hijack and the Ace editor must stay wired: consolidated
 # tabs + ACL methods + rpcd emitters + frontend panels. A missing piece leaves
@@ -2618,6 +2829,32 @@ grep -qF 'tag="v$VERSION"' .github/workflows/standalone-release.yml || {
 if grep -qE "^[[:space:]]+tags:" .github/workflows/release.yml; then
 	echo "release.yml must not trigger on tag pushes (collides with standalone-release.yml)" >&2
 	exit 1
+fi
+# Manual release must publish ONE lineage per tag, never a mix of source-built
+# quick packages and buddycompile firmware-built apks, and must reject a stale
+# rolling buddy-latest that does not match the requested version.
+RELEASE_WF=".github/workflows/release.yml"
+if grep -Eq 'cp apks/\*\.apk|cp "\$\{quick_files\[@\]\}"' "$RELEASE_WF"; then
+	echo "release.yml must not merge quick and buddy lineages in one dist" >&2
+	exit 1
+fi
+for pat in "type: choice" "default: 'source'" \
+	"steps.version.outputs.provenance == 'source'" \
+	"steps.version.outputs.provenance == 'buddy'" \
+	'expected="luci-app-oxidns-${pkg_version}-"' \
+	'[ "$apk_count" != "$sum_count" ]'; do
+	grep -Fq -- "$pat" "$RELEASE_WF" || {
+		echo "release.yml missing single-lineage guard: $pat" >&2
+		exit 1
+	}
+done
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+	for wf in .github/workflows/*.yml; do
+		python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], encoding="utf-8"))' "$wf" || {
+			echo "invalid workflow YAML: $wf" >&2
+			exit 1
+		}
+	done
 fi
 root_version_re="$(printf '%s' "$ROOT_VERSION" | sed 's/\./\\./g')"
 for readme in README.md README.en.md; do
@@ -2933,6 +3170,25 @@ if grep -q '上传适配内核\|upload a suitable core' README.md README.en.md; 
 	echo "README must not promise core uploads on architectures without a pin" >&2
 	exit 1
 fi
+# The upload trust root is EITHER the archive sha256 OR the binary_sha256;
+# README must not claim both digests are required at once.
+if grep -q 'sha256 与 binary_sha256\|sha256 and binary_sha256' README.md README.en.md; then
+	echo "README must describe the archive/binary pin as alternatives, not both" >&2
+	exit 1
+fi
+# no-jsonfilter fallback: input_value() must decode JSON string escapes.
+IV_T="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-input-value.XXXXXX")" || exit 1
+awk '/^decode_json_escapes\(\)/{f=1} f{print} f&&/^}/{exit}' "$RPCD_LIB_DIR/10-config.sh" > "$IV_T/lib.sh"
+awk '/^input_value\(\)/{f=1} f{print} f&&/^}/{exit}' "$RPCD_LIB_DIR/10-config.sh" >> "$IV_T/lib.sh"
+IV_GOT="$(PATH="/usr/bin:/bin" sh -c '. "$1"; input_value content "$2"' \
+	sh "$IV_T/lib.sh" '{"content":"line1\nline2\t\"q\"\\slash \u4e2d\u6587"}' 2>/dev/null)" || IV_GOT=''
+IV_WANT="$(printf 'line1\nline2\t"q"\\slash 中文')"
+rm -rf "$IV_T"
+[ "$IV_GOT" = "$IV_WANT" ] || {
+	echo "input_value: no-jsonfilter fallback must decode JSON escapes" >&2
+	exit 1
+}
+if [ "$HAVE_NODE" = 1 ]; then
 PIN_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-upload-pin.XXXXXX")" || exit 1
 PIN_TEST_RC=0
 FAKE_BIN_PATH="$PIN_TEST_DIR/bin" FAKE_ARCH_PATH="$PIN_TEST_DIR/archive" \
@@ -2986,6 +3242,7 @@ echo "core upload pin matrix: ok"
 ' || PIN_TEST_RC=1
 rm -rf "$PIN_TEST_DIR"
 [ "$PIN_TEST_RC" -eq 0 ] || exit 1
+fi
 # [geo follows releases/latest] Geo data is a data channel, not an executable.
 # The shipped config uses GitHub's /releases/latest/download/ pointers: GitHub
 # redirects them to the newest published release at fetch time. There is no
@@ -3327,9 +3584,11 @@ if grep -qF "confirmMutate(_('Flush all cache entries?')" "$PLUGINS_JS"; then
 	echo "plugins.js still duplicates the cache-clear action" >&2
 	exit 1
 fi
-for JS in "$METRICS" "$PLUGINS_JS" "$STYLES"; do
-	node --check "$JS" || { echo "JS syntax error: $JS" >&2; exit 1; }
-done
+if [ "$HAVE_NODE" = 1 ]; then
+	for JS in "$METRICS" "$PLUGINS_JS" "$STYLES"; do
+		node --check "$JS" || { echo "JS syntax error: $JS" >&2; exit 1; }
+	done
+fi
 
 # ---- OxiDNS Console: unified application shell contract ----
 # The four independent pages are now workspaces inside one product shell.
@@ -3369,7 +3628,9 @@ for DEAD in 'ox-shell-top' 'ox-shell-status' 'ox-shell-footer' 'ox-shell-brand';
 		exit 1
 	fi
 done
-node --check "$SHELL" || { echo "JS syntax error: $SHELL" >&2; exit 1; }
+if [ "$HAVE_NODE" = 1 ]; then
+	node --check "$SHELL" || { echo "JS syntax error: $SHELL" >&2; exit 1; }
+fi
 
 # [high] metrics_query_build must percent-encode each byte. The previous
 # implementation fed a character to printf "%02X", which awk coerced to 0 and
@@ -3452,6 +3713,12 @@ fi
 # M3/M4/M5/M6/M7: credential rotation, unified API base URL, repo slug, log path,
 # hijack marker guard.
 grep -q 'credentials_rotate' "$RPCD_SRC"
+grep -q 'input_bool apply "\$INPUT"' "$RPCD_SRC" || \
+	{ echo "credentials_generate must support atomic apply=true issuance" >&2; exit 1; }
+grep -qF "params: ['apply']" htdocs/luci-static/resources/view/oxidns/parts/settings.js || \
+	{ echo "settings UI must request atomic credential issuance" >&2; exit 1; }
+grep -qF 'function legacyCopy()' htdocs/luci-static/resources/view/oxidns/parts/settings.js || \
+	{ echo "credential copy must fall back to execCommand on HTTP pages" >&2; exit 1; }
 grep -q '^core_api_base_url()' "$RPCD_SRC"
 grep -q '^valid_repo_slug()' "$RPCD_SRC"
 grep -q '/tmp/oxidns\*.log' "$RPCD_SRC"
@@ -3548,7 +3815,7 @@ unset _dlib _dup
 # during development and would wipe /etc/oxidns/config.yaml on a real box).
 SS_T="$(mktemp -d)"
 python3 - "$SS_T" "$RPCD_LIB_DIR" <<'PY' || { echo "stats_summary: aggregation口径 regression" >&2; rm -rf "$SS_T"; exit 1; }
-import sys, os, json, subprocess
+import sys, os, json, subprocess, re
 t, lib = sys.argv[1:]
 prom = os.path.join(t, 'prom.txt'); cfg = os.path.join(t, 'cfg.yaml'); stats = os.path.join(t, 'stats.json')
 open(prom, 'w').write('\n'.join([
@@ -3719,7 +3986,92 @@ for bad in ({'since_ms': win_since}, {'since_ms': win_until, 'until_ms': win_sin
                        capture_output=True, timeout=20)
     assert p.returncode != 0 and json.loads(p.stdout).get('code') == 'invalid_range', (bad, p.stdout)
 assert len([u for u in open(urls).read().splitlines() if u.strip()]) == 4
+# One rolling cache file, invalidated by a window change (no /tmp leak).
+roll_dir = os.path.join(t, 'rollcache')
+os.makedirs(roll_dir, exist_ok=True)
+roll_env = dict(live_env, TMPDIR=roll_dir, OXIDNS_NO_SUMMARY_CACHE='0',
+                OXIDNS_FIXTURE_METRICS=prom, OXIDNS_FIXTURE_STATS=stats,
+                OXIDNS_FIXTURE_CONFIG=cfg)
+w1 = (1797480000000, 1797483600000)
+w2 = (1797400000000, 1797403600000)
+json.loads(subprocess.check_output(loader, input=json.dumps({'since_ms': w1[0], 'until_ms': w1[1]}),
+                                   text=True, env=roll_env, timeout=20))
+files = os.listdir(roll_dir)
+assert files == ['oxidns-stats-summary.json'], files
+first = json.loads(open(os.path.join(roll_dir, files[0])).read())
+assert first['window'] == f'{w1[0]//60000}:{w1[1]//60000}', first
+json.loads(subprocess.check_output(loader, input=json.dumps({'since_ms': w2[0], 'until_ms': w2[1]}),
+                                   text=True, env=roll_env, timeout=20))
+assert os.listdir(roll_dir) == ['oxidns-stats-summary.json'], os.listdir(roll_dir)
+second = json.loads(open(os.path.join(roll_dir, 'oxidns-stats-summary.json')).read())
+assert second['window'] != first['window'], (first, second)
 print('stats_summary aggregation: ok')
+
+# prewarm_save: an absent `content` key must preserve the existing domain
+# list, while an explicit empty string clears it.
+def _extract(fn, src):
+    m = re.search(r'^' + re.escape(fn) + r'\(\) \{.*?^\}', src, re.M | re.S)
+    assert m, 'missing function ' + fn
+    return m.group(0)
+pw_dir = os.path.join(t, 'pw-preserve')
+os.makedirs(pw_dir, exist_ok=True)
+pw_file = os.path.join(pw_dir, 'prewarm.txt')
+open(pw_file, 'w').write('example.com\ngithub.com\n')
+pw_script = '\n'.join(
+    [open(os.path.join(lib, '00-common.sh')).read()] +
+    [_extract(fn, open(os.path.join(lib, '10-config.sh')).read())
+     for fn in ('decode_json_escapes', 'input_value', 'input_has_key')] +
+    ['config_detect_listener_port(){ return 1; }',
+     'config_detect_listener_server(){ return 1; }',
+     'config_detect_lazy_cache_ttl(){ return 1; }'] +
+    [_extract(fn, open(os.path.join(lib, '30-prewarm.sh')).read())
+     for fn in ('load_prewarm_settings', 'prewarm_input_number', 'prewarm_input_content',
+                'prewarm_content_path', 'prewarm_save_apply', 'sync_prewarm_rebuild_cron',
+                'emit_prewarm_save')] +
+    ['load_settings(){ :; }', 'uci_transaction(){ return 0; }', 'is_private_ipv4(){ return 0; }',
+     'prewarm_scan_list(){ printf "0 0 0 0\\n"; }', 'emit_prewarm_save'])
+pw_sh = os.path.join(t, 'pw-save.sh')
+open(pw_sh, 'w').write(pw_script)
+pw_bin = os.path.join(t, 'pw-bin')
+os.makedirs(pw_bin, exist_ok=True)
+open(os.path.join(pw_bin, 'uci'), 'w').write('#!/bin/sh\nexit 0\n')
+os.chmod(os.path.join(pw_bin, 'uci'), 0o755)
+pw_env = dict(os.environ, PATH=pw_bin + ':' + os.environ['PATH'], TMP_ROOT=t,
+              PREWARM_DIR=pw_dir, PREWARM_DEFAULT_FILE=os.path.join(t, 'none.txt'))
+r1 = json.loads(subprocess.check_output(['sh', pw_sh], input='{}',
+                                        text=True, env=pw_env, timeout=20))
+assert r1['ok'] and open(pw_file).read() == 'example.com\ngithub.com\n', open(pw_file).read()
+r2 = json.loads(subprocess.check_output(['sh', pw_sh], input='{"content":""}',
+                                        text=True, env=pw_env, timeout=20))
+assert r2['ok'] and open(pw_file).read() == '', open(pw_file).read()
+print('prewarm_save content preservation: ok')
+
+# credentials_generate: preview by default, atomic write+restart on apply=true.
+cg_dir = os.path.join(t, 'cred-issue')
+os.makedirs(cg_dir, exist_ok=True)
+cg_file = os.path.join(cg_dir, 'api-auth.env')
+cg_sh = os.path.join(t, 'cred-gen.sh')
+cg_src = '\n'.join(
+    [open(os.path.join(exec_dir, 'libexec', 'oxidns-auth')).read(),
+     open(os.path.join(lib, '00-common.sh')).read()] +
+    [_extract(fn, open(os.path.join(lib, '10-config.sh')).read())
+     for fn in ('decode_json_escapes', 'input_value', 'input_has_key', 'input_bool')] +
+    [_extract(fn, open(os.path.join(lib, '40-observability.sh')).read())
+     for fn in ('credentials_random_secret', 'credentials_random_user',
+                'credentials_write_file', 'emit_credentials_generate')] +
+    ['CRED_RESTART_STATUS=not_running',
+     'credentials_restart_core(){ return 0; }',
+     'emit_credentials_generate'])
+open(cg_sh, 'w').write(cg_src)
+cg_env = dict(os.environ, TMP_ROOT=t, OXIDNS_AUTH_FILE=cg_file)
+preview = json.loads(subprocess.check_output(['sh', cg_sh], input='{}',
+                                             text=True, env=cg_env, timeout=20))
+assert preview['ok'] and preview['username'] and preview['password'] and not os.path.exists(cg_file), preview
+issued = json.loads(subprocess.check_output(['sh', cg_sh], input='{"apply":true}',
+                                            text=True, env=cg_env, timeout=20))
+assert issued['ok'] and issued['username'] and issued['password'] and os.path.exists(cg_file), issued
+assert issued['password'] in open(cg_file).read(), open(cg_file).read()
+print('credentials_generate apply=true: ok')
 PY
 SS_RC=$?
 rm -rf "$SS_T"

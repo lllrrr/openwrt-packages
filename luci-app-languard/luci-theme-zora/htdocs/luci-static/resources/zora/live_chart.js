@@ -9,11 +9,43 @@ var fmtBytes = zrpc.fmtBytes;
 
 var MAX_SAMPLES = 90;
 var SVG_W = 540;
+var SVG_PAD_R = 12;
+var SVG_PLOT_W = SVG_W - SVG_PAD_R;
 var SVG_H = 180;
 var SVG_MID_Y = 90;
 var SVG_PAD_Y = 6;
 var SVG_MIN_Y = 4;
 var SVG_MAX_Y = 176;
+
+function fmtAxisRate(bytesPerSec) {
+	var v = Number(bytesPerSec) || 0;
+	if (v <= 0) return '0';
+	if (v < 1024) return Math.round(v) + 'B';
+	if (v < 1024 * 1024) {
+		var kb = v / 1024;
+		return (kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace(/\.0$/, '')) + 'K';
+	}
+	if (v < 1024 * 1024 * 1024) {
+		var mb = v / (1024 * 1024);
+		return (mb >= 100 ? Math.round(mb) : mb.toFixed(1)) + 'M';
+	}
+	return (v / (1024 * 1024 * 1024)).toFixed(1) + 'G';
+}
+
+function fmtRateCompact(bytesPerSec) {
+	var v = Number(bytesPerSec) || 0;
+	if (v <= 0) return '0B';
+	if (v < 1024) return Math.round(v) + 'B';
+	if (v < 1024 * 1024) {
+		var kb = v / 1024;
+		return (kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace(/\.0$/, '')) + 'K';
+	}
+	if (v < 1024 * 1024 * 1024) {
+		var mb = v / (1024 * 1024);
+		return (mb >= 100 ? Math.round(mb) : (mb >= 10 ? mb.toFixed(1) : mb.toFixed(2))) + 'M';
+	}
+	return (v / (1024 * 1024 * 1024)).toFixed(2) + 'G';
+}
 
 var SVG_PAUSE_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
 var SVG_PLAY_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
@@ -103,8 +135,8 @@ function buildMonotonePaths(xs, ys, midY, minY, maxY) {
 		var yStr = y0.toFixed(2);
 		var midStr = midY.toFixed(2);
 		return {
-			stroke: 'M0,' + yStr + ' L' + SVG_W + ',' + yStr,
-			area: 'M0,' + midStr + ' L0,' + yStr + ' L' + SVG_W + ',' + yStr + ' L' + SVG_W + ',' + midStr + ' Z'
+			stroke: 'M0,' + yStr + ' L' + SVG_PLOT_W + ',' + yStr,
+			area: 'M0,' + midStr + ' L0,' + yStr + ' L' + SVG_PLOT_W + ',' + yStr + ' L' + SVG_PLOT_W + ',' + midStr + ' Z'
 		};
 	}
 
@@ -426,7 +458,7 @@ return baseclass.extend({
 		var halfH = SVG_MID_Y - SVG_PAD_Y;
 		for (var j = 0; j < n; j++) {
 			var p = pts[j];
-			p.x = (n === 1) ? SVG_W : (j / (n - 1)) * SVG_W;
+			p.x = (n === 1) ? SVG_PLOT_W : (j / (n - 1)) * SVG_PLOT_W;
 			p.dnY = clampY(SVG_MID_Y - Math.min(1, p.dnOuter / scaleDn) * halfH, SVG_MIN_Y, SVG_MID_Y);
 			p.dnInnerY = clampY(SVG_MID_Y - Math.min(1, p.dnInner / scaleDn) * halfH, SVG_MIN_Y, SVG_MID_Y);
 			p.upY = clampY(SVG_MID_Y + Math.min(1, p.upOuter / scaleUp) * halfH, SVG_MID_Y, SVG_MAX_Y);
@@ -461,8 +493,8 @@ return baseclass.extend({
 		this._renderedLang = lang;
 
 		var wrapCls = 'zora-lc-wrap is-h' + h + (w <= 4 ? ' is-w4' : (w >= 12 ? ' is-w12' : ''));
-		var yaxisMidTop = h >= 2 ? '<span id="zora-lc-y-dn-mid">+0 B/s</span>' : '';
-		var yaxisMidBot = h >= 2 ? '<span id="zora-lc-y-up-mid">↑ 0 B/s</span>' : '';
+		var yaxisMidTop = h >= 2 ? '<span id="zora-lc-y-dn-mid" style="white-space:nowrap;">0</span>' : '';
+		var yaxisMidBot = h >= 2 ? '<span id="zora-lc-y-up-mid" style="white-space:nowrap;">0</span>' : '';
 
 		box.innerHTML =
 			'<div class="' + wrapCls + '" id="zora-lc-wrap" data-h="' + h + '" data-w="' + w + '">' +
@@ -491,11 +523,11 @@ return baseclass.extend({
 				'<div class="zora-lc-detail tabular" id="zora-lc-detail"></div>' +
 				'<div class="zora-lc-plot">' +
 					'<div class="zora-lc-yaxis mono tabular" id="zora-lc-yaxis">' +
-						'<span id="zora-lc-y-dn-max">+1.0 KB/s</span>' +
+						'<span id="zora-lc-y-dn-max" style="white-space:nowrap;">1.0K</span>' +
 						yaxisMidTop +
-						'<span class="is-zero">0 B/s</span>' +
+						'<span class="is-zero" style="white-space:nowrap;">0</span>' +
 						yaxisMidBot +
-						'<span id="zora-lc-y-up-max">↑ 1.0 KB/s</span>' +
+						'<span id="zora-lc-y-up-max" style="white-space:nowrap;">1.0K</span>' +
 					'</div>' +
 					'<div class="zora-lc-stage-col">' +
 						'<div class="zora-lc-stage" id="zora-lc-stage" style="height:' + stageH + 'px;">' +
@@ -559,7 +591,8 @@ return baseclass.extend({
 			if (!ps || !ps.pts || !ps.pts.length) return;
 			var rect = stage.getBoundingClientRect();
 			if (!rect || rect.width <= 0) return;
-			var ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+			var plotPx = rect.width * (SVG_PLOT_W / SVG_W);
+			var ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, plotPx)));
 			var n = ps.pts.length;
 			var idx = n <= 1 ? 0 : Math.round(ratio * (n - 1));
 			if (idx !== self._hoverIdx) {
@@ -697,18 +730,21 @@ return baseclass.extend({
 		if (dnSubEl) {
 			if (mode === '4way' || mode === 'total') {
 				dnSubEl.textContent = en
+					? ('Dir ' + fmtRateCompact(last.dd) + ' · Prx ' + fmtRateCompact(last.pd))
+					: ('直连 ' + fmtRateCompact(last.dd) + ' · 代理 ' + fmtRateCompact(last.pd));
+				dnSubEl.title = en
 					? ('Direct ' + fmtRate(last.dd) + ' · Proxy ' + fmtRate(last.pd))
 					: ('直连 ' + fmtRate(last.dd) + ' · 代理 ' + fmtRate(last.pd));
 			} else if (mode === 'proxy') {
 				var pDnShare = last.totDn > 0 ? Math.round((last.pd / last.totDn) * 100) : 0;
 				dnSubEl.textContent = en
-					? (pDnShare + '% of down · Peak ' + fmtRate(ps.peakDn))
-					: ('占总下行 ' + pDnShare + '% · 峰值 ' + fmtRate(ps.peakDn));
+					? (pDnShare + '% · Peak ' + fmtRateCompact(ps.peakDn))
+					: ('占 ' + pDnShare + '% · 峰 ' + fmtRateCompact(ps.peakDn));
 			} else {
 				var dDnShare = last.totDn > 0 ? Math.round((last.dd / last.totDn) * 100) : 0;
 				dnSubEl.textContent = en
-					? (dDnShare + '% of down · Peak ' + fmtRate(ps.peakDn))
-					: ('占总下行 ' + dDnShare + '% · 峰值 ' + fmtRate(ps.peakDn));
+					? (dDnShare + '% · Peak ' + fmtRateCompact(ps.peakDn))
+					: ('占 ' + dDnShare + '% · 峰 ' + fmtRateCompact(ps.peakDn));
 			}
 		}
 
@@ -716,26 +752,32 @@ return baseclass.extend({
 		if (upSubEl) {
 			if (mode === '4way' || mode === 'total') {
 				upSubEl.textContent = en
+					? ('Dir ' + fmtRateCompact(last.du) + ' · Prx ' + fmtRateCompact(last.pu))
+					: ('直连 ' + fmtRateCompact(last.du) + ' · 代理 ' + fmtRateCompact(last.pu));
+				upSubEl.title = en
 					? ('Direct ' + fmtRate(last.du) + ' · Proxy ' + fmtRate(last.pu))
 					: ('直连 ' + fmtRate(last.du) + ' · 代理 ' + fmtRate(last.pu));
 			} else if (mode === 'proxy') {
 				var pUpShare = last.totUp > 0 ? Math.round((last.pu / last.totUp) * 100) : 0;
 				upSubEl.textContent = en
-					? (pUpShare + '% of up · Peak ' + fmtRate(ps.peakUp))
-					: ('占总上行 ' + pUpShare + '% · 峰值 ' + fmtRate(ps.peakUp));
+					? (pUpShare + '% · Peak ' + fmtRateCompact(ps.peakUp))
+					: ('占 ' + pUpShare + '% · 峰 ' + fmtRateCompact(ps.peakUp));
 			} else {
 				var dUpShare = last.totUp > 0 ? Math.round((last.du / last.totUp) * 100) : 0;
 				upSubEl.textContent = en
-					? (dUpShare + '% of up · Peak ' + fmtRate(ps.peakUp))
-					: ('占总上行 ' + dUpShare + '% · 峰值 ' + fmtRate(ps.peakUp));
+					? (dUpShare + '% · Peak ' + fmtRateCompact(ps.peakUp))
+					: ('占 ' + dUpShare + '% · 峰 ' + fmtRateCompact(ps.peakUp));
 			}
 		}
 
-		if (peakEl) peakEl.textContent = '↓ ' + fmtRate(ps.peakDn) + ' / ↑ ' + fmtRate(ps.peakUp);
+		if (peakEl) {
+			peakEl.textContent = '↓' + fmtRateCompact(ps.peakDn) + ' ↑' + fmtRateCompact(ps.peakUp);
+			peakEl.title = '↓ ' + fmtRate(ps.peakDn) + ' / ↑ ' + fmtRate(ps.peakUp);
+		}
 		if (peakSubEl) {
 			peakSubEl.textContent = en
-				? ((this.scaleMode === 'sym' ? 'Sym ' : 'Split ') + fmtRate(ps.scaleDn))
-				: ((this.scaleMode === 'sym' ? '对称量程 ' : '独立量程 ') + fmtRate(ps.scaleDn));
+				? ((this.scaleMode === 'sym' ? 'Sym ' : 'Split ') + fmtAxisRate(ps.scaleDn))
+				: ((this.scaleMode === 'sym' ? '对称 ' : '独立 ') + fmtAxisRate(ps.scaleDn));
 		}
 
 		var totSplit = ps.sumProxy + ps.sumDirect;
@@ -751,25 +793,29 @@ return baseclass.extend({
 				directPct = 100 - proxyPct;
 			}
 		}
+		var hasSplitTraffic = (totSplit > 0 || (last.totDn + last.totUp) > 0);
 		if (splitEl) {
-			splitEl.textContent = (totSplit > 0 || (last.totDn + last.totUp) > 0)
-				? (en ? ('Proxy ' + proxyPct + '% · Direct ' + directPct + '%') : ('代理 ' + proxyPct + '% · 直连 ' + directPct + '%'))
-				: (en ? 'No traffic' : '暂无流量');
+			splitEl.textContent = hasSplitTraffic
+				? (proxyPct + '% / ' + directPct + '%')
+				: (en ? 'Idle' : '暂无流量');
+			splitEl.title = hasSplitTraffic
+				? (en ? (proxyPct + '% Proxy · ' + directPct + '% Direct') : (proxyPct + '% 代理 · ' + directPct + '% 直连'))
+				: '';
 		}
 		if (splitSubEl) {
-			splitSubEl.textContent = en
-				? ('Live ' + fmtRate(last.totDn + last.totUp) + ' · ' + pts.length + ' pts')
-				: ('实时 ' + fmtRate(last.totDn + last.totUp) + ' · ' + pts.length + ' 采样');
+			splitSubEl.textContent = hasSplitTraffic
+				? (en ? (proxyPct + '% Proxy · ' + directPct + '% Direct') : (proxyPct + '% 代理 · ' + directPct + '% 直连'))
+				: (en ? (pts.length + ' pts') : (pts.length + ' 采样'));
 		}
 
 		var yDnMax = byId(ov, 'zora-lc-y-dn-max');
 		var yDnMid = byId(ov, 'zora-lc-y-dn-mid');
 		var yUpMid = byId(ov, 'zora-lc-y-up-mid');
 		var yUpMax = byId(ov, 'zora-lc-y-up-max');
-		if (yDnMax) yDnMax.textContent = '+' + fmtRate(ps.scaleDn);
-		if (yDnMid) yDnMid.textContent = '+' + fmtRate(ps.scaleDn / 2);
-		if (yUpMid) yUpMid.textContent = '↑ ' + fmtRate(ps.scaleUp / 2);
-		if (yUpMax) yUpMax.textContent = '↑ ' + fmtRate(ps.scaleUp);
+		if (yDnMax) yDnMax.textContent = fmtAxisRate(ps.scaleDn);
+		if (yDnMid) yDnMid.textContent = fmtAxisRate(ps.scaleDn / 2);
+		if (yUpMid) yUpMid.textContent = fmtAxisRate(ps.scaleUp / 2);
+		if (yUpMax) yUpMax.textContent = fmtAxisRate(ps.scaleUp);
 
 		var xaxisEl = byId(ov, 'zora-lc-xaxis');
 		if (xaxisEl) {

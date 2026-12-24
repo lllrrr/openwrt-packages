@@ -143,6 +143,10 @@ let SUMMARY_FIXTURE = null;
 
 let WARM_HEALTH_OVERRIDE = null;
 let SETTINGS_RESTART_REQUIRED = false;
+let HIJACK_GET_FIXTURE = null;
+let HIJACK_SAVE_FIXTURE = null;
+let HIJACK_SAVE_CALLS = [];
+let CRED_GENERATE_CALLS = [];
 
 function ubusReply(obj, method, params) {
 	switch (`${obj}.${method}`) {
@@ -151,7 +155,9 @@ function ubusReply(obj, method, params) {
 	case 'luci.getFeatures': return {};
 	case 'luci.oxidns.settings_read': return settings;
 	case 'luci.oxidns.credentials_status': return credentials;
-	case 'luci.oxidns.credentials_generate': return GENERATED;
+	case 'luci.oxidns.credentials_generate':
+		CRED_GENERATE_CALLS.push(params);
+		return GENERATED;
 	case 'luci.oxidns.credentials_reveal': return GENERATED;
 	case 'luci.oxidns.settings_save': return Object.assign({}, settings, {
 		download_proxy_set: true, github_token_set: true,
@@ -159,6 +165,16 @@ function ubusReply(obj, method, params) {
 		restart_required_fields: SETTINGS_RESTART_REQUIRED ? ['log_syslog'] : []
 	});
 	case 'luci.oxidns.service_restart': return { ok: true, action: 'restart' };
+	case 'luci.oxidns.hijack_get': return HIJACK_GET_FIXTURE || { ok: true,
+		enabled: true, port_mode: 'auto', udp_port: 5353, tcp_port: 5353,
+		manual_port: null, sections: ['oxidns_hijack_both'], reloaded: null, warn: null,
+		listening: { udp: true, tcp: true, state: 'listening' } };
+	case 'luci.oxidns.hijack_save':
+		HIJACK_SAVE_CALLS.push(params);
+		return HIJACK_SAVE_FIXTURE || HIJACK_GET_FIXTURE || { ok: true,
+		enabled: true, port_mode: 'auto', udp_port: 5353, tcp_port: 5353,
+		manual_port: null, sections: ['oxidns_hijack_both'], reloaded: 1, warn: null,
+		listening: { udp: true, tcp: true, state: 'listening' } };
 	case 'luci.oxidns.recorder_stats':
 		if (RECORDER_TOP_FAIL && params && params.kind === 'plugins')
 			return { ok: false, code: 'api_auth', message: 'core API rejected credentials' };
@@ -581,6 +597,8 @@ pwNode.remove();
 		const bootData = await pwPanel.load();
 		const bootNode = pwPanel.render(bootData);
 		document.getElementById('view').appendChild(bootNode);
+		/* render() defers watch/start until the node is in the DOM. */
+		for (const fn of deferred.splice(0)) fn();
 		check('prewarm: checking state starts health polling',
 			!!pollFn && /Checking/.test(bootNode.textContent), bootNode.textContent);
 		check('prewarm: failed health chips use red class',
@@ -618,6 +636,87 @@ pwNode.remove();
 		window.setInterval = realSetInterval;
 		window.clearInterval = realClearInterval;
 		window.setTimeout = realSetTimeout;
+		WARM_HEALTH_OVERRIDE = null;
+	}
+}
+
+// Hidden LuCI panes stay in the DOM, so the 3s health poll and the 8s
+// coverage refresh must stop on cbi-tab-inactive / actual detachment.
+{
+	const checking = { ok: true, enabled: true, running: true,
+		health: 'CHECKING', health_local: 1, health_tcp: 1, health_udp: 0, health_upstream: 0,
+		health_passes: 0, health_booting: 1, active: 0, promoted: 0,
+		heat_candidates: 0, last_warm_ok: 0, last_warm_total: 0,
+		last_preflush: 0, last_preflush_planned: 0, last_run: 0,
+		last_stage: 'health', last_reason: 'gate_down',
+		last_expiry_date: '', last_expiry_dropped: 0,
+		promoted_domains: [], top_heat: [] };
+	const realSetInterval = window.setInterval;
+	const realClearInterval = window.clearInterval;
+	const realSetTimeout = window.setTimeout;
+	const realClearTimeout = window.clearTimeout;
+	let pollFn = null, pollId = 0, pollStopped = 0;
+	let covFn = null, covId = 0, covStopped = 0;
+	window.setInterval = (fn) => { pollFn = fn; return ++pollId; };
+	window.clearInterval = (id) => {
+		if (id === pollId) { pollStopped++; pollFn = null; }
+		return realClearInterval(id);
+	};
+	window.setTimeout = (fn, ms) => {
+		if (ms === 8000) { covFn = fn; return ++covId; }
+		return realSetTimeout(fn, ms);
+	};
+	window.clearTimeout = (id) => {
+		if (id === covId) { covStopped++; covFn = null; }
+		return realClearTimeout(id);
+	};
+	try {
+		WARM_HEALTH_OVERRIDE = checking;
+		const pane = document.createElement('div');
+		pane.setAttribute('data-tab', 'prewarm');
+		pane.setAttribute('data-tab-active', 'true');
+		document.getElementById('view').appendChild(pane);
+		const node = pwPanel.render(await pwPanel.load());
+		pane.appendChild(node);
+		await sleep(25);
+		check('prewarm: active pane starts the 3s health poll', !!pollFn, `timer=${!!pollFn}`);
+		pane.dispatchEvent(new window.CustomEvent('cbi-tab-inactive', { bubbles: true }));
+		check('prewarm: inactive pane stops the 3s health poll', pollStopped === 1 && !pollFn,
+			`stopped=${pollStopped} timer=${!!pollFn}`);
+		pane.dispatchEvent(new window.CustomEvent('cbi-tab-active', { bubbles: true }));
+		check('prewarm: active pane resumes the 3s health poll', !!pollFn && pollStopped === 1,
+			`stopped=${pollStopped} timer=${!!pollFn}`);
+		pane.remove();
+		await sleep(25);
+		check('prewarm: detaching the pane stops health polling', pollStopped === 2 && !pollFn,
+			`stopped=${pollStopped} timer=${!!pollFn}`);
+		const pane2 = document.createElement('div');
+		pane2.setAttribute('data-tab', 'prewarm');
+		pane2.setAttribute('data-tab-active', 'true');
+		document.getElementById('view').appendChild(pane2);
+		pane2.appendChild(pwPanel.render(await pwPanel.load()));
+		await sleep(25);
+		check('prewarm: fresh render restarts health polling', !!pollFn,
+			`timer=${!!pollFn}`);
+		WARM_HEALTH_OVERRIDE = Object.assign({}, checking, {
+			health: 'READY', health_udp: 1, health_upstream: 1, health_passes: 1, health_booting: 0,
+			last_stage: 'warm', last_reason: ''
+		});
+		await pollFn();
+		await sleep(20);
+		check('prewarm: READY stops polling and schedules the 8s coverage refresh',
+			pollStopped === 3 && !pollFn && !!covFn,
+			`stopped=${pollStopped} coverage=${!!covFn}`);
+		pane2.dispatchEvent(new window.CustomEvent('cbi-tab-inactive', { bubbles: true }));
+		check('prewarm: inactive pane cancels the pending 8s coverage timer',
+			covStopped === 1 && !covFn, `coverageStopped=${covStopped}`);
+		pane2.remove();
+		await sleep(25);
+	} finally {
+		window.setInterval = realSetInterval;
+		window.clearInterval = realClearInterval;
+		window.setTimeout = realSetTimeout;
+		window.clearTimeout = realClearTimeout;
 		WARM_HEALTH_OVERRIDE = null;
 	}
 }
@@ -753,19 +852,41 @@ async function openDialog(btn, title) {
 const genBtn = buttonByText('Generate credentials');
 check('generate credentials button rendered', !!genBtn);
 if (genBtn) {
-	const m = await openDialog(genBtn, 'Save these credentials now');
-	check('generate dialog opened', !!m);
+	const m = await openDialog(genBtn, 'New credentials');
+	check('generate dialog opened with active credentials', !!m);
+	const lastGen = CRED_GENERATE_CALLS[CRED_GENERATE_CALLS.length - 1];
+	check('generate issues credentials atomically with apply=true',
+		!!lastGen && lastGen.apply === true, lastGen && JSON.stringify(lastGen));
 	const genButtons = m ? Array.from(m.querySelectorAll('button')).map(b => b.textContent.trim()) : [];
-	check('generate dialog puts cancel before save',
-		genButtons.indexOf('Cancel') >= 0 && genButtons.indexOf('Cancel') < genButtons.indexOf('Save credentials'),
+	check('generate dialog offers Close and Copy credentials without two-step save',
+		genButtons.indexOf('Close') >= 0 && genButtons.indexOf('Copy credentials') >= 0 &&
+		genButtons.indexOf('Save credentials') === -1,
 		genButtons.join(' | '));
-	const genPw = m && m.querySelector('#oxidns-generated-password');
-	check('generated password input rendered', !!genPw);
-	if (genPw) {
-		assertMaskedRow('generated password', genPw, GENERATED.password);
-		const genUser = m.querySelector('#oxidns-generated-user');
-		check('generated username stays plain text', !!genUser && genUser.type === 'text',
-			genUser && genUser.type);
+	const genValues = m ? Array.from(m.querySelectorAll('.oxidns-readonly-value')).map(n => n.textContent.trim()) : [];
+	check('generated credentials are read-only selectable text',
+		genValues.includes(GENERATED.username) && genValues.includes(GENERATED.password),
+		genValues.join(' | '));
+	check('generated credentials dialog contains no input controls',
+		!!m && m.querySelectorAll('input').length === 0,
+		m && m.querySelectorAll('input').length);
+	// Plain-HTTP router pages have no navigator.clipboard; the shared copy
+	// helper must fall back to execCommand and report success honestly.
+	const origClipboard = navigator.clipboard;
+	const origExec = document.execCommand;
+	try {
+		Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+		document.execCommand = () => true;
+		const copyBtn = Array.from(m.querySelectorAll('button'))
+			.find(b => b.textContent.trim() === 'Copy credentials');
+		if (copyBtn) copyBtn.click();
+		await sleep(30);
+		const status = m && m.querySelector('#oxidns-credentials-copy-status');
+		check('copy credentials falls back to execCommand on HTTP pages',
+			!!status && status.textContent.trim() === 'Copied to clipboard.',
+			status && status.textContent);
+	} finally {
+		Object.defineProperty(navigator, 'clipboard', { value: origClipboard, configurable: true });
+		document.execCommand = origExec;
 	}
 	ui.hideModal();
 	await sleep(100);
@@ -958,6 +1079,64 @@ check('metrics: Active clients table lists recorder clients, not "No data"',
 	!!activeClientsBox && /192\.168\.1\.20/.test(activeClientsBox.textContent) &&
 	!/No data/.test(activeClientsBox.textContent),
 	activeClientsBox && activeClientsBox.textContent);
+
+// The Live range starts a 30s timer. Leaving the view must clear it: a
+// 0.2.1 leftover kept polling detached DOM after navigating away.
+{
+	const realSetInterval = window.setInterval;
+	const realClearInterval = window.clearInterval;
+	let liveId = 0, liveFn = null, stopped = 0;
+	window.setInterval = (fn, ms) => {
+		if (ms === 30000) { liveFn = fn; return ++liveId; }
+		return realSetInterval(fn, ms);
+	};
+	window.clearInterval = (id) => {
+		if (id === liveId) { stopped++; liveFn = null; }
+		return realClearInterval(id);
+	};
+	try {
+		const liveBtn = Array.from(mNode.querySelectorAll('.oxidns-range-bar button'))
+			.find(b => /Live 30s/.test(b.textContent));
+		check('metrics: range bar offers Live 30s', !!liveBtn);
+		if (liveBtn) liveBtn.click();
+		check('metrics: Live range starts the 30s timer', !!liveFn && stopped === 0);
+		const shellNode = mNode.querySelector('.ox-shell');
+		check('metrics: view root exposes cleanup', !!(shellNode && typeof shellNode.cleanup === 'function'));
+		if (shellNode && typeof shellNode.cleanup === 'function')
+			shellNode.cleanup();
+		check('metrics: host.cleanup clears the Live timer', stopped === 1 && liveFn === null,
+			`stopped=${stopped} timer=${!!liveFn}`);
+		liveFn = null;
+		if (liveBtn) liveBtn.click();
+		check('metrics: Live timer can be restarted after cleanup', !!liveFn);
+		/* Switching Metrics sub-tabs pauses/resumes Live polling. */
+		const tabPane = mNode.querySelector('.oxidns-tab-group');
+		if (tabPane) tabPane.dispatchEvent(new window.CustomEvent('cbi-tab-inactive', { bubbles: true }));
+		check('metrics: inactive tab pauses the Live timer', stopped === 2 && liveFn === null,
+			`stopped=${stopped} timer=${!!liveFn}`);
+		if (tabPane) tabPane.dispatchEvent(new window.CustomEvent('cbi-tab-active', { bubbles: true }));
+		check('metrics: active tab resumes the Live timer', !!liveFn && stopped === 2,
+			`stopped=${stopped} timer=${!!liveFn}`);
+		const liveCallback = liveFn;
+		const detached = mNode.querySelector('.ox-shell');
+		if (detached && detached.parentNode) detached.parentNode.removeChild(detached);
+		await sleep(20);
+		check('metrics: detaching the view clears the Live timer', stopped === 3 && liveFn === null,
+			`stopped=${stopped} timer=${!!liveFn}`);
+		/* A queued timer callback firing after detach must not issue ~10 rpcd
+		 * calls or resurrect the interval (isAttached guard at entry). */
+		calls.length = 0;
+		if (liveCallback) liveCallback();
+		check('metrics: detached Live callback is a no-op',
+			liveFn === null && !calls.some(c => c[0] === 'luci.oxidns'),
+			`timer=${!!liveFn} calls=${calls.length}`);
+		if (detached) mNode.appendChild(detached);
+	}
+	finally {
+		window.setInterval = realSetInterval;
+		window.clearInterval = realClearInterval;
+	}
+}
 
 // Domains tab ("域名分析"): one analysis page with a segmented control —
 // stats / cache / records. The former standalone Records tab is now the
@@ -1546,6 +1725,100 @@ Object.defineProperty(composing, 'isComposing', { value: true });
 upQname.dispatchEvent(composing);
 await sleep(30);
 check('probes: composing Enter does not trigger probe', !calls.some(c => c[1] === 'upstream_probe'));
+
+// ------------------------------------------------------------ DNS hijack
+// fw4 reload failure must be an unmistakable alert with a retry action, not a
+// green "Enabled" badge and a quiet ok:true success note.
+const hijackPending = {
+	ok: false, code: 'firewall_reload_failed', saved: true,
+	message: 'DNS hijack settings were saved, but the firewall reload failed; the redirect rules are not active yet.',
+	enabled: true, port_mode: 'auto', udp_port: 5353, tcp_port: 5353,
+	manual_port: null, sections: ['oxidns_hijack_both'], reloaded: 0,
+	warn: 'firewall_reload_failed',
+	listening: { udp: true, tcp: true, state: 'listening' }
+};
+HIJACK_GET_FIXTURE = hijackPending;
+HIJACK_SAVE_FIXTURE = hijackPending;
+const hijackPanel = await L.require('view.oxidns.parts.hijack');
+const hijackData = await hijackPanel.load();
+const hijackNode = hijackPanel.render(hijackData);
+const hijackHost = document.createElement('div');
+hijackHost.appendChild(hijackNode);
+document.body.appendChild(hijackHost);
+await sleep(50);
+const reloadBanner = document.getElementById('oxidns-hijack-reload-warning');
+check('hijack: reload failure shows top-level alert banner and retry button',
+	!!reloadBanner && reloadBanner.style.display === 'block' &&
+	reloadBanner.getAttribute('role') === 'alert' &&
+	!!document.getElementById('oxidns-hijack-reload-retry'),
+	reloadBanner && `display=${reloadBanner.style.display} role=${reloadBanner.getAttribute('role')}`);
+check('hijack: status badge warns rules are not applied instead of Enabled',
+	!/^Enabled$/.test((document.getElementById('oxidns-hijack-status-badge')?.textContent || '').trim()) &&
+	/not applied/i.test(document.getElementById('oxidns-hijack-status-badge')?.textContent || ''),
+	document.getElementById('oxidns-hijack-status-badge')?.textContent);
+
+const applyBtn = document.getElementById('oxidns-hijack-apply');
+applyBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+await sleep(50);
+const hijackStatus = document.getElementById('oxidns-hijack-status');
+check('hijack: ok:false reload failure renders prominent error status',
+	!!hijackStatus && hijackStatus.className.indexOf('error') !== -1 &&
+	hijackStatus.getAttribute('role') === 'alert' &&
+	/not active yet/i.test(hijackStatus.textContent || ''),
+	hijackStatus && `${hijackStatus.className} role=${hijackStatus.getAttribute('role')} text=${hijackStatus.textContent}`);
+
+HIJACK_GET_FIXTURE = Object.assign({}, hijackPending, {
+	ok: true, reloaded: 1, warn: null, code: undefined
+});
+HIJACK_SAVE_FIXTURE = HIJACK_GET_FIXTURE;
+document.getElementById('oxidns-hijack-reload-retry')
+	.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+await sleep(50);
+check('hijack: retry clears the reload warning once fw4 succeeds',
+	document.getElementById('oxidns-hijack-reload-warning')?.style.display === 'none' &&
+	/Enabled/.test(document.getElementById('oxidns-hijack-status-badge')?.textContent || ''),
+	`banner=${document.getElementById('oxidns-hijack-reload-warning')?.style.display} badge=${document.getElementById('oxidns-hijack-status-badge')?.textContent}`);
+
+// A saved-but-stopped listener must not present a green "Enabled" headline
+// badge after a page refresh, and retrying a reload must replay the saved UCI
+// state rather than silently applying unsaved form edits.
+hijackHost.remove();
+HIJACK_GET_FIXTURE = Object.assign({}, hijackPending, {
+	ok: true, reloaded: 1, warn: null, code: undefined, enabled: true,
+	listening: { udp: false, tcp: false, state: 'not_listening' }
+});
+HIJACK_SAVE_FIXTURE = HIJACK_GET_FIXTURE;
+const notListenData = await hijackPanel.load();
+const notListenHost = document.createElement('div');
+notListenHost.appendChild(hijackPanel.render(notListenData));
+document.body.appendChild(notListenHost);
+await sleep(50);
+const notListenBadge = document.getElementById('oxidns-hijack-status-badge');
+check('hijack: headline badge reflects not_listening instead of green Enabled',
+	!!notListenBadge && !notListenBadge.classList.contains('label-success') &&
+	/Not listening/i.test(notListenBadge.textContent || ''),
+	notListenBadge && `${notListenBadge.className} ${notListenBadge.textContent}`);
+const enabledBox = document.getElementById('oxidns-hijack-enabled');
+enabledBox.checked = false;
+enabledBox.dispatchEvent(new window.Event('change', { bubbles: true }));
+HIJACK_SAVE_CALLS.length = 0;
+document.getElementById('oxidns-hijack-reload-retry')
+	.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+await sleep(50);
+const lastSave = HIJACK_SAVE_CALLS[HIJACK_SAVE_CALLS.length - 1];
+check('hijack: retry replays saved state instead of unsaved form edits',
+	!!lastSave && lastSave.enabled === true && enabledBox.checked === true,
+	lastSave && JSON.stringify(lastSave));
+enabledBox.checked = false;
+enabledBox.dispatchEvent(new window.Event('change', { bubbles: true }));
+document.getElementById('oxidns-hijack-cancel')
+	.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+await sleep(20);
+check('hijack: cancel restores saved checkbox state', enabledBox.checked === true,
+	`checked=${enabledBox.checked}`);
+notListenHost.remove();
+HIJACK_GET_FIXTURE = null;
+HIJACK_SAVE_FIXTURE = null;
 
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

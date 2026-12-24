@@ -966,7 +966,6 @@ function buildTrendPanel(timeseries) {
 function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 	var cacheTags = (extra && extra.cacheTags) || [];
 	var sizeById = (extra && extra.cacheSizes) || null;
-	var proc = system.process || null;
 	var summary = (extra && extra.summary) || null;
 	var sampleTotal = stats.query_total || 0;
 	/* recorder query_total is sample-capped; the core Prometheus counter is the
@@ -1127,7 +1126,7 @@ function buildOverview(stats, metrics, system, latency, timeseries, extra) {
 			buildTieredCacheCards(metrics, cacheTags, sizeById, tiers) || buildCache(metrics, summary),
 			E('div', { 'class': 'metric-panels ox-deep-grid' }, [
 				buildUpstream(metrics, summary),
-				buildFetchDiagnostics(stats, region, rawTiers)
+				buildFetchDiagnostics(region, rawTiers)
 			]),
 			buildHealth(metrics, summary),
 			buildDataSourceNote()
@@ -1465,7 +1464,7 @@ function buildRatioMatrix(region, tiers) {
 /* Surface the actual tag names and counts used by each dashboard number. When
  * a class is missing, this panel tells the user whether the recorder reported
  * no matching tag (config/router side) or the frontend ignored a renamed tag. */
-function buildFetchDiagnostics(stats, region, tiers) {
+function buildFetchDiagnostics(region, tiers) {
 	var table = E('table', { 'class': 'table metric-table' }, [
 		E('tr', {}, [ E('th', {}, _('Classification')), E('th', {}, _('Tag names used')),
 			E('th', {}, _('Count')), E('th', {}, _('Source')) ])
@@ -1864,7 +1863,7 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 			E('th', {}, _('Domain')),
 			allTags.length > 1 ? E('th', {}, _('Cache instance')) : null,
 			E('th', {}, _('Type')), E('th', {}, _('Status')), E('th', {}, 'RCODE'),
-			E('th', {}, _('Answer')), E('th', {}, _('Freshness')), E('th', {}, _('Remaining TTL')),
+			E('th', {}, _('Answer count')), E('th', {}, _('Freshness')), E('th', {}, _('Remaining TTL')),
 			E('th', {}, _('Last access')), E('th', {}, '')
 		].filter(Boolean)));
 		visibleEntries().forEach(function(e) {
@@ -2168,9 +2167,7 @@ function buildDomainPanel(rangeState, initialView, cacheTags) {
 			if (!groups[t]) groups[t] = [];
 			groups[t].push(e.id);
 		});
-		var ids = visible.map(function(e) { return e.id; })
-			.filter(function(id) { return id != null; }).join(',');
-		if (clientFiltered && !ids) {
+		if (clientFiltered && !visible.length) {
 			summary.textContent = _('The current filter matches nothing; no entries to delete');
 			return;
 		}
@@ -2378,12 +2375,6 @@ function buildAnalysis(opts) {
 	};
 	onRecordFilter._host = host;
 	EVENTS.recordFilter = onRecordFilter;
-	host.cleanup = function() {
-		if (EVENTS.recordFilter === onRecordFilter)
-			EVENTS.recordFilter = previousFilterHandler;
-		if (recordsView && recordsView.dispose)
-			recordsView.dispose();
-	};
 	host.appendChild(seg);
 	host.appendChild(rangeBarHost);
 	host.appendChild(body);
@@ -2446,15 +2437,6 @@ function parseCacheSizes(content) {
 		if (sz && /^cache/.test(current)) sizes[current] = parseInt(sz[1], 10);
 	}
 	return sizes;
-}
-
-/* Legacy single-tag accessor kept for callers not yet migrated. */
-function parseCacheTag(content) {
-	var tags = parseCacheTags(content);
-	var preferred = ['cache_cn', 'cache_abroad', 'cache_other'];
-	for (var i = 0; i < preferred.length; i++)
-		if (tags.indexOf(preferred[i]) >= 0) return preferred[i];
-	return tags[0];
 }
 
 /* The config file is the primary source, but a config that failed to load (or
@@ -2528,7 +2510,7 @@ return view.extend({
 		var range = data.rangeState.get();
 		return Promise.all([
 			fetchRange(data, range, errors),
-			settled(callSnapshot({}), 'metrics', errors),
+			settled(callSnapshot(), 'metrics', errors),
 			settled(callStatus(), 'status', errors),
 			settled(callConfigRead(), 'config', errors),
 			settled(callSummary(range.since, range.until), 'stats_summary', errors)
@@ -2546,7 +2528,10 @@ return view.extend({
 				data.cacheSizes = parseCacheSizes(cfg.content);
 			}
 			/* Merge config and live Prometheus tags: if config_read failed or
-			 * the deployed file uses a new tag name, instances still show up. */
+			 * the deployed file uses a new tag name, instances still show up.
+			 * Keep the config-derived tags so Live refreshes drop instances
+			 * removed from config.yaml instead of accumulating stale ones. */
+			data.configTags = configTags;
 			data.cacheTags = resolveCacheTags(configTags, data.metrics);
 			data.cacheTag = data.cacheTags[0];
 			data.rangeState.cacheTag = data.cacheTag;
@@ -2570,19 +2555,34 @@ return view.extend({
 		var bannerHost = E('div', {});
 		var rangeSeq = 0;
 		var liveTimer = null;
+		var detachObserver = null;
+		function isAttached(node) {
+			return !!(node && document.body && typeof document.body.contains === 'function' &&
+				document.body.contains(node));
+		}
+		function clearLive() {
+			if (liveTimer) {
+				window.clearInterval(liveTimer);
+				liveTimer = null;
+			}
+		}
 		function refreshRange() {
+			if (!isAttached(host)) {
+				stopLive();
+				return;
+			}
 			var token = ++rangeSeq;
 			var errors = [];
 			var range = data.rangeState.get();
 			Promise.all([
 				fetchRange(data, range, errors),
-				settled(callSnapshot({}), 'metrics', errors),
+				settled(callSnapshot(), 'metrics', errors),
 				settled(callSummary(range.since, range.until), 'stats_summary', errors)
 			]).then(function(r) {
 				if (token !== rangeSeq) return; /* a newer range superseded this one */
 				if (r[1]) data.metrics = parsePrometheusReply(r[1]);
 				data.summary = summaryFromReply(r[2]);
-				data.cacheTags = resolveCacheTags(data.cacheTags, data.metrics);
+				data.cacheTags = resolveCacheTags(data.configTags || [], data.metrics);
 				data.rangeState.cacheTags = data.cacheTags;
 				data.errors = errors;
 				DOM.content(bannerHost, errorBanner(data.errors || []) || '');
@@ -2591,11 +2591,10 @@ return view.extend({
 			});
 		}
 		function onRange(key) {
+			if (!isAttached(host))
+				return;
 			data.rangeState.key = key;
-			if (liveTimer) {
-				window.clearInterval(liveTimer);
-				liveTimer = null;
-			}
+			clearLive();
 			if (key === 'live')
 				liveTimer = window.setInterval(refreshRange, 30000);
 			refreshRange();
@@ -2638,7 +2637,51 @@ return view.extend({
 				return buildAllMetrics(data.metrics, catalogueState);
 			} }
 		]);
-		return shell.wrap('metrics', [ bannerHost, content ]);
+		var host = shell.wrap('metrics', [ bannerHost, content ]);
+		/* tabs.build() dispatches cbi-tab-inactive/active on its panes; those
+		 * events bubble to host. Pause Live polling while a Metrics sub-tab is
+		 * inactive and resume it when returning, instead of firing ~10 rpcd
+		 * calls every 30s into a hidden panel. */
+		function onTabInactive() {
+			clearLive();
+			rangeSeq++;
+		}
+		function onTabActive() {
+			if (isAttached(host) && data.rangeState.key === 'live' && !liveTimer)
+				liveTimer = window.setInterval(refreshRange, 30000);
+		}
+		function stopLive() {
+			clearLive();
+			/* Invalidate in-flight range refreshes from this render. */
+			rangeSeq++;
+			if (EVENTS.recordFilter === onRecordFilterState)
+				EVENTS.recordFilter = null;
+		}
+		function dispose() {
+			stopLive();
+			host.removeEventListener('cbi-tab-inactive', onTabInactive);
+			host.removeEventListener('cbi-tab-active', onTabActive);
+			if (detachObserver) {
+				detachObserver.disconnect();
+				detachObserver = null;
+			}
+		}
+		host.addEventListener('cbi-tab-inactive', onTabInactive);
+		host.addEventListener('cbi-tab-active', onTabActive);
+		host.cleanup = stopLive;
+		/* LuCI does not call host.cleanup on navigation by itself. Watch the
+		 * view container so leaving Metrics stops the 30s Live timer instead
+		 * of polling detached DOM forever (0.2.1 leftover). host.cleanup()
+		 * stays reusable; only an actual detach disposes the observers. */
+		var viewHost = document.getElementById('view');
+		if (viewHost && typeof MutationObserver === 'function') {
+			detachObserver = new MutationObserver(function() {
+				if (!isAttached(host))
+					dispose();
+			});
+			detachObserver.observe(viewHost, { 'childList': true });
+		}
+		return host;
 	},
 	handleSaveApply: null,
 	handleSave: null,
