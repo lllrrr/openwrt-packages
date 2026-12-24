@@ -74,6 +74,8 @@ DEFAULT_CONFIG = {
     # 每轮收敛后剩余候选 ≤ 此数量即保存结果、该节点提前结束。
     # 与 download_count 相互独立：下载实测仍按自己的候选数执行。
     "iterate_converge_count": 5,
+    # 任务日志（tasklog.tsv）按天保留的天数；超过天数的旧记录在下次写入时清理。
+    "tasklog_retention_days": 30,
     # 成功后监测：worker 取得有效结果后，派生一个后台进程每分钟复测一次这个
     # 成功结果的延迟；连续 failures 次失败即触发该 worker 的复测（默认 3 次）。节点填了
     # DDNS 域名时测域名（解析到发布 IP）。worker 被下一次任务占用时监测退出。
@@ -448,6 +450,8 @@ def normalize(data):
     cfg["iterate_minutes"] = _as_int(cfg.get("iterate_minutes"), 30, 1, 10080)
     cfg["iterate_converge_count"] = _as_int(
         cfg.get("iterate_converge_count"), 5, 1, 3000)
+    cfg["tasklog_retention_days"] = _as_int(
+        cfg.get("tasklog_retention_days"), 30, 1, 3650)
 
     monitor = data.get("monitor") if isinstance(data, dict) and isinstance(data.get("monitor"), dict) else {}
     cfg["monitor"] = {

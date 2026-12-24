@@ -35,6 +35,8 @@ config global 'global'
 	# 迭代收敛阈值：每轮收敛后剩余候选 ≤ N 个即保存结果、该节点提前结束。
 	# 独立于 download_test_count（下载实测候选数），两者互不覆盖。
 	option iterate_converge_count '5'
+	# 任务日志按天保留的天数；超过天数的旧记录在下次写入时清理。
+	option tasklog_retention_days '30'
 	# 成功后监测：worker 取得有效结果后派生后台进程，每 monitor_interval 秒
 	# 复测一次这个成功结果的延迟（有 DDNS 域名的节点测域名）；连续
 	# monitor_failures 次失败即触发该 worker 的复测（先快速复测：凑够下载候选

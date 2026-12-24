@@ -22,8 +22,8 @@
 #
 # 指数退避（wd_backoff=1 时启用）：
 #   连续检测异常时，检测间隔按 2 倍递增，达到 wd_interval_max 后封顶；
-#   例如基础间隔 60s、上限 960s 时，等待序列为
-#     60 → 120 → 240 → 480 → 960 → 960 → ...
+#   例如基础间隔 15s、上限 480s 时，等待序列为
+#     15 → 30 → 60 → 120 → 240 → 480 → 480 → ...
 #   一旦检测恢复正常，间隔立即复位到基础间隔 wd_interval。
 ###############################################################################
 
@@ -80,12 +80,14 @@ while true; do
 	[ -z "$clibin" ] && clibin=/usr/bin/vnt-cli
 
 	interval="$(uci -q get vnt1.@vnt-cli[0].wd_interval)"
-	case "$interval" in ''|*[!0-9]*) interval=60 ;; esac
-	[ "$interval" -lt 10 ] && interval=10
+	case "$interval" in ''|*[!0-9]*) interval=15 ;; esac
+	[ "$interval" -lt 15 ] && interval=15
+	[ "$interval" -gt 120 ] && interval=120
 
 	# 指数退避：上限与开关
 	interval_max="$(uci -q get vnt1.@vnt-cli[0].wd_interval_max)"
-	case "$interval_max" in ''|*[!0-9]*) interval_max=960 ;; esac
+	case "$interval_max" in ''|*[!0-9]*) interval_max=480 ;; esac
+	[ "$interval_max" -gt 480 ] && interval_max=480
 	[ "$interval_max" -lt "$interval" ] && interval_max="$interval"
 
 	backoff="$(uci -q get vnt1.@vnt-cli[0].wd_backoff)"
@@ -112,7 +114,9 @@ while true; do
 	[ "$threshold" -lt 1 ] && threshold=1
 
 	cooldown="$(uci -q get vnt1.@vnt-cli[0].wd_cooldown)"
-	case "$cooldown" in ''|*[!0-9]*) cooldown=30 ;; esac
+	case "$cooldown" in ''|*[!0-9]*) cooldown=3 ;; esac
+	[ "$cooldown" -lt 3 ] && cooldown=3
+	[ "$cooldown" -gt 10 ] && cooldown=10
 
 	# 计算本轮检测间隔：启用退避时按连续异常轮数指数递增
 	wait_sec="$(calc_interval "$backoff_level")"

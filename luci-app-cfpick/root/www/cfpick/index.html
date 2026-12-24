@@ -322,6 +322,14 @@
       </div>
 
       <div class="card">
+        <div class="card-head"><h2>日志</h2></div>
+        <div class="grid three">
+          <label>任务日志保留天数 <input id="tasklog_retention_days" type="number" min="1" max="3650" step="1" title="任务日志按天保留，超过天数的旧记录在下次写入时清理"></label>
+        </div>
+        <p class="muted">任务日志（每次测速开始/结束、特殊事件）按天保留，默认 30 天；超过天数的记录在下次写入任务日志时自动清理。</p>
+      </div>
+
+      <div class="card">
         <div class="card-head">
           <h2>定时任务</h2>
           <div class="card-actions">
@@ -433,6 +441,11 @@
         <div class="card-head">
           <h2>今日运行日志（每日一个文件，最多保留 10 天）</h2>
           <div class="card-actions">
+            <select id="log-level" title="按级别筛选运行日志；WARN/ERROR 分别读取单独持久化的日志文件">
+              <option value="">全部级别</option>
+              <option value="WARN">仅 WARN</option>
+              <option value="ERROR">仅 ERROR</option>
+            </select>
             <label class="check inline"><input id="log-follow" type="checkbox" checked> 自动滚动</label>
             <label class="check inline"><input id="log-autorefresh" type="checkbox" checked> 每 2 秒刷新</label>
             <button type="button" class="btn small" id="btn-log-reload">重新加载</button>

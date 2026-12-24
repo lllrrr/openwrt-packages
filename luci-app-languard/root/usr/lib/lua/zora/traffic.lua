@@ -8,7 +8,7 @@
 --      - 代理流量: 复用 honk_poll 已拉取的 /api/v1/connections 响应 (limit=1000)
 --      - 同时记录物理 pppoe-wan rx_bytes/tx_bytes 增量作为基准对比，验证统计覆盖率
 --   2) 零闪存磨损 + 跨 rpcd 进程无状态一致性:
---      - 2 秒采样状态与速率、capped、flush 时间戳全部保存在 /tmp (tmpfs)
+--      - 1 秒采样状态与速率、capped、flush 时间戳全部保存在 /tmp (tmpfs)
 --      - 仅在 tick() (约每分钟) 原子刷盘到 /etc/zora/traffic_history.json
 --   3) 与 fw4 / zora_block / zora_tag / QoSmate 完全隔离:
 --      - 限速与连接数保护独立写在 table inet zora_limit
@@ -402,7 +402,7 @@ function M.apply_limits(now, force, capped_override)
 	return sys.call("nft -f " .. shq(LIMIT_NFT) .. " >/dev/null 2>&1") == 0
 end
 
--- ---- 双源采样主入口 (由 honkpoll 每 2 秒调用，带 flock 防并发竞争) ----
+-- ---- 双源采样主入口 (由 honkpoll 每 1 秒调用，带 flock 防并发竞争) ----
 function M.poll(now, honk_doc)
 	return with_lock(function()
 	_hist_mem = nil -- 每次持锁重读最新 tmpfs，避免跨 rpcd 进程陈旧缓存
@@ -414,7 +414,7 @@ function M.poll(now, honk_doc)
 	local ring = (type(live) == "table" and type(live.ring) == "table") and live.ring or {}
 	local capped = type(live.capped) == "table" and live.capped or {}
 	local gap = (live.ts and live.ts > 0) and (now - live.ts) or 999999
-	local dt = (gap >= 1 and gap <= 30) and gap or 2
+	local dt = (gap >= 1 and gap <= 30) and gap or 1
 	local warmup_start = tonumber(live.warmup_ts) or 0
 	if gap > 120 then warmup_start = now end
 	local in_warmup = (warmup_start > 0 and (now - warmup_start) < 8)
@@ -619,7 +619,7 @@ function M.poll(now, honk_doc)
 		else
 			ring[#ring + 1] = sample
 		end
-		while #ring > 90 do
+		while #ring > 180 do
 			table.remove(ring, 1)
 		end
 	end

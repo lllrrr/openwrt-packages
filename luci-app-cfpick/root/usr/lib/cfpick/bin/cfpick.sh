@@ -82,15 +82,40 @@ function get_servers_config(){
     done
 }
 
-echolog() {
+# WARN / ERROR 级别的运行日志额外持久化到单独文件（与 tasklog 同在 /etc/cfpick，
+# 单文件按大小滚动，超 1MB 时当前文件改名为 .1 后重新开始）。
+WARN_LOG_FILE='/etc/cfpick/warn.log'
+ERROR_LOG_FILE='/etc/cfpick/error.log'
+LOG_LEVEL_MAX=1048576
+
+_append_level_log(){
+    local _f="$1" _line="$2"
+    mkdir -p "$(dirname "$_f")" 2>/dev/null
+    echo -e "$_line" >>"$_f" 2>/dev/null
+    [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt "$LOG_LEVEL_MAX" ] && \
+        mv -f "$_f" "${_f}.1" 2>/dev/null
+    return 0
+}
+
+echolog_lvl() {
+    local _lvl="$1"; shift
     local d="$(date "+%Y-%m-%d %H:%M:%S")"
+    local _line="$d: [$_lvl] $*"
     log_day_guard
-    echo -e "$d: $*"
+    echo -e "$_line"
     # monitor 拉起的复测链等后台进程会把 stdout 直接 >> 当日日志；此时上面一行
     # 已经落盘，再追加一次会让整段日志每行重复。stdout 与日志文件是同一个文件
     # 时只写一次（/proc 不可用时 -ef 为假，退回原来的双写行为）。
-    [ /proc/self/fd/1 -ef "$LOG_FILE" ] || echo -e "$d: $*" >>"$LOG_FILE"
+    [ /proc/self/fd/1 -ef "$LOG_FILE" ] || echo -e "$_line" >>"$LOG_FILE"
+    case "$_lvl" in
+        WARN) _append_level_log "$WARN_LOG_FILE" "$_line" ;;
+        ERROR) _append_level_log "$ERROR_LOG_FILE" "$_line" ;;
+    esac
 }
+
+echolog() { echolog_lvl INFO "$@"; }
+echolog_warn() { echolog_lvl WARN "$@"; }
+echolog_error() { echolog_lvl ERROR "$@"; }
 
 # ── 按 worker 的运行锁 ────────────────────────────────────────────────
 # 任务勾选哪些 worker，就只锁哪些；没勾选（= 全部）或 replace 额外锁 __all__，
@@ -121,12 +146,12 @@ lock_take() {
             case "$_started" in ''|*[!0-9]*) _started=0 ;; esac
             _now="$(date +%s)"
             if [ "$_started" -gt 0 ] && [ $((_now - _started)) -gt "$_cap" ]; then
-                echolog "锁 ${_dir##*/} 已持有 $((_now - _started))s 超过上限 ${_cap}s（PID ${_pid} 疑似僵死），接管"
+                echolog_warn "锁 ${_dir##*/} 已持有 $((_now - _started))s 超过上限 ${_cap}s（PID ${_pid} 疑似僵死），接管"
             else
                 return 1
             fi
         else
-            echolog "锁 ${_dir##*/} 为残留（PID ${_pid:-未知} 已不存在），接管"
+            echolog_warn "锁 ${_dir##*/} 为残留（PID ${_pid:-未知} 已不存在），接管"
         fi
         rm -rf "$_dir"
         _tries=$((_tries + 1))
@@ -152,7 +177,7 @@ worker_locks_acquire() {
             WORKER_LOCKS_ACQUIRED="$WORKER_LOCKS_ACQUIRED $_id"
             ACQUIRED_WORKERS="$ACQUIRED_WORKERS $_id"
         else
-            echolog "worker ${_id} 正在被另一个任务使用，本次跳过该 worker（任务里的其余 worker 继续）"
+            echolog_warn "worker ${_id} 正在被另一个任务使用，本次跳过该 worker（任务里的其余 worker 继续）"
         fi
     done
     WORKER_LOCKS_ACQUIRED="${WORKER_LOCKS_ACQUIRED# }"
@@ -190,21 +215,21 @@ commit_lock_acquire() {
             case "$_started" in ''|*[!0-9]*) _started=0 ;; esac
             _now="$(date +%s)"
             if [ "$_started" -gt 0 ] && [ $((_now - _started)) -gt "$LOCK_CAP" ]; then
-                echolog "下载锁已持有 $((_now - _started))s 超过上限（PID ${_pid} 疑似僵死），接管"
+                echolog_warn "下载锁已持有 $((_now - _started))s 超过上限（PID ${_pid} 疑似僵死），接管"
             else
                 _waited=$((_waited + 1))
                 if [ $((_waited % 30)) -eq 0 ]; then
                     echolog "等待其他任务完成下载/写回（已等待 ${_waited}s，PID ${_pid}）"
                 fi
                 [ "$_waited" -ge 14400 ] && {
-                    echolog "等待下载锁超过 4 小时，本次放弃"
+                    echolog_warn "等待下载锁超过 4 小时，本次放弃"
                     return 1
                 }
                 sleep 1
                 continue
             fi
         else
-            echolog "下载锁为残留（PID ${_pid:-未知} 已不存在），接管"
+            echolog_warn "下载锁为残留（PID ${_pid:-未知} 已不存在），接管"
         fi
         rm -rf "$COMMIT_LOCK_DIR"
     done
@@ -237,7 +262,7 @@ nt_maybe_passwall_reload() {
     [ -f "$NT_RELOAD_PENDING" ] || return 0
     nt_other_runs_active && return 0
     rm -f "$NT_RELOAD_PENDING" 2>/dev/null
-    /etc/init.d/passwall restart >/dev/null 2>&1 || echolog "警告：passwall restart 失败，配置可能未实时生效"
+    /etc/init.d/passwall restart >/dev/null 2>&1 || echolog_warn "警告：passwall restart 失败，配置可能未实时生效"
 }
 
 nt_request_passwall_reload() {
@@ -414,7 +439,7 @@ core_pause_wait() {
         return 0
     fi
     if [ "$CORE_PAUSE_LOGGED" = "0" ]; then
-        echolog "内核不可用（PID ${_owner}），暂停探测，等待恢复..." >/dev/null
+        echolog_warn "内核不可用（PID ${_owner}），暂停探测，等待恢复..." >/dev/null
         CORE_PAUSE_LOGGED=1
     fi
     while [ -f "$_pause" ]; do
@@ -446,11 +471,11 @@ unregister_run() {
 }
 
 run_session_create() {
-    mkdir -p "$RESULT_DIR" 2>/dev/null || { echolog "无法创建 $RESULT_DIR，本次跳过"; return 1; }
+    mkdir -p "$RESULT_DIR" 2>/dev/null || { echolog_error "无法创建 $RESULT_DIR，本次跳过"; return 1; }
     RUN_DIR="$RESULT_DIR/run.$$"
     rm -rf "$RUN_DIR" 2>/dev/null
     if ! mkdir -p "$RUN_DIR" 2>/dev/null; then
-        echolog "创建会话目录 $RUN_DIR 失败，本次跳过"
+        echolog_error "创建会话目录 $RUN_DIR 失败，本次跳过"
         RUN_DIR=""
         return 1
     fi
@@ -802,7 +827,7 @@ net_wait_online() {
     net_offline_cached || return 0
     if [ "$NT_NET_LOGGED" = "0" ]; then
         NT_NET_LOGGED=1
-        echolog "稳定参考 ${NETCHECK_HOST} 无响应，判定本机断网，挂起等待网络恢复"
+        echolog_error "稳定参考 ${NETCHECK_HOST} 无响应，判定本机断网，挂起等待网络恢复"
         _tasklog_write event net_wait info "" "" "" "" "" \
             "本机断网（稳定参考 ${NETCHECK_HOST} 无响应），任务挂起等待网络恢复"
     fi
@@ -872,7 +897,7 @@ monitor_worker() {
             *) NETCHECK_HOST="${netcheck_target:-223.5.5.5}" ;;
         esac
         if net_offline_cached; then
-            echolog "监测 [$(node_label "$_node")] 稳定参考 ${NETCHECK_HOST} 无响应，判定本机断网，本轮跳过"
+            echolog_error "监测 [$(node_label "$_node")] 稳定参考 ${NETCHECK_HOST} 无响应，判定本机断网，本轮跳过"
             monitor_wait_interval "$_node" "$_iv" || break
             continue
         fi
@@ -907,9 +932,9 @@ monitor_worker() {
             _result_ip="$(monitor_result_ip "$_node")"
             if [ -n "$_result_ip" ] && [ "$_ip" != "$_result_ip" ]; then
                 if [ -z "$_ip" ]; then
-                    echolog "监测 [$(node_label "$_node")] ${_domain} 暂未解析，先测已发布的最优 IP ${_result_ip}"
+                    echolog_warn "监测 [$(node_label "$_node")] ${_domain} 暂未解析，先测已发布的最优 IP ${_result_ip}"
                 else
-                    echolog "监测 [$(node_label "$_node")] ${_domain} 解析为 ${_ip}，与最新结果 ${_result_ip} 不一致，先测已发布的最优 IP"
+                    echolog_warn "监测 [$(node_label "$_node")] ${_domain} 解析为 ${_ip}，与最新结果 ${_result_ip} 不一致，先测已发布的最优 IP"
                 fi
                 _ip="$_result_ip"
             fi
@@ -933,7 +958,7 @@ monitor_worker() {
         _lat=0
         if [ -z "$_ip" ]; then
             _ok=0
-            echolog "监测 [$(node_label "$_node")] ${_target} 域名无解析"
+            echolog_warn "监测 [$(node_label "$_node")] ${_target} 域名无解析"
         elif [ -d "$COMMIT_LOCK_DIR" ] && lock_owner_alive "$COMMIT_LOCK_DIR"; then
             echolog "监测 [$(node_label "$_node")] 其他任务正在下载实测，本轮跳过"
         elif ! core_pause_wait; then
@@ -954,17 +979,17 @@ monitor_worker() {
         elif [ "$_ok" = "0" ]; then
             # 探测失败后再复核一次本机联网：网络可能在探测途中掉线。
             if net_offline_cached; then
-                echolog "监测 [$(node_label "$_node")] ${_target} 失败，但稳定参考 ${NETCHECK_HOST} 也无响应，判定本机断网，本轮不计失败"
+                echolog_error "监测 [$(node_label "$_node")] ${_target} 失败，但稳定参考 ${NETCHECK_HOST} 也无响应，判定本机断网，本轮不计失败"
             else
                 _fails=$((_fails + 1))
                 monitor_write_state "$_node" "$_target" "$_ip" 0 0 "$_fails"
-                echolog "监测 [$(node_label "$_node")] ${_target} 失败（连续 ${_fails}/${_max} 次）"
+                echolog_warn "监测 [$(node_label "$_node")] ${_target} 失败（连续 ${_fails}/${_max} 次）"
                 _tasklog_write event monitor_fail info "" "" "" "" "" \
                     "监测 $(node_label "$_node") 失败（连续 ${_fails}/${_max} 次）"
                 if [ "$_fails" -ge "$_max" ]; then
                     _tasklog_write event monitor_retest info "" "" "" "" "" \
                         "监测 $(node_label "$_node") 连续 ${_fails} 次失败，触发该 worker 复测"
-                    echolog "监测 [$(node_label "$_node")] 连续 ${_max} 次失败，触发快速复测 + 正常复测"
+                    echolog_warn "监测 [$(node_label "$_node")] 连续 ${_max} 次失败，触发快速复测 + 正常复测"
                     # 两遍复测都失败（没有产出新结果）时再来第三轮：改用普通测速
                     # 候选刷新 IP 列表；否则正常复测成功后直接结束。
                     (
@@ -973,7 +998,7 @@ monitor_worker() {
                         "$SCRIPT_DIR/cfpick.sh" retest --node="$_node" \
                             </dev/null >>"$LOG_FILE" 2>&1
                         if [ $? -ne 0 ]; then
-                            echolog "监测 [$(node_label "$_node")] 两轮复测均无新结果，第三轮改为普通测速候选"
+                            echolog_warn "监测 [$(node_label "$_node")] 两轮复测均无新结果，第三轮改为普通测速候选"
                             "$SCRIPT_DIR/cfpick.sh" retest --refresh --node="$_node" \
                                 </dev/null >>"$LOG_FILE" 2>&1
                         fi
@@ -998,7 +1023,7 @@ function list_section_numbers(){
 }
 
 function read_config(){
-    get_global_config "enabled" "custom_cron_enabled" "custom_cron" "tl" "tll" "tlr" "ip_source" "custom_ip_file" "custom_allip" "ip_online_url" "ip_online_regions" "node_test_node" "node_test_url" "node_test_count" "node_test_timeout" "node_test_probes" "node_test_threads" "download_test_enabled" "download_test_count" "download_test_size" "download_test_url" "download_test_time" "retest_threshold" "asn_slot_count" "subnet_fail_limit" "iterate_enabled" "iterate_minutes" "iterate_converge_count" "standalone_enabled" "standalone_core" "monitor_enabled" "monitor_interval" "monitor_failures" "netcheck_enabled" "netcheck_target"
+    get_global_config "enabled" "custom_cron_enabled" "custom_cron" "tl" "tll" "tlr" "ip_source" "custom_ip_file" "custom_allip" "ip_online_url" "ip_online_regions" "node_test_node" "node_test_url" "node_test_count" "node_test_timeout" "node_test_probes" "node_test_threads" "download_test_enabled" "download_test_count" "download_test_size" "download_test_url" "download_test_time" "retest_threshold" "asn_slot_count" "subnet_fail_limit" "iterate_enabled" "iterate_minutes" "iterate_converge_count" "tasklog_retention_days" "standalone_enabled" "standalone_core" "monitor_enabled" "monitor_interval" "monitor_failures" "netcheck_enabled" "netcheck_target"
     get_servers_config "ssr_services" "ssr_enabled" "passwall_enabled" "passwall_services" "passwall2_enabled" "passwall2_services" "bypass_enabled" "bypass_services" "vssr_enabled" "vssr_services" "DNS_enabled" "AliDNS_ip_count" "HOST_enabled" "MosDNS_enabled" "MosDNS_ip_count" "openclash_restart" "AstraDNS_enabled" "AstraDNS_config" "AstraDNS_bin"
     # CM 备选 IP 列表（ip_list 命名段 list1..listN；默认 5 个，操作台可添加更多）
     IP_LIST_NUMS="$(list_section_numbers)"
@@ -1107,7 +1132,7 @@ function node_label(){
 
 # ── 每日运行日志 ───────────────────────────────────────────────────
 # 每天一个 /tmp/cfpick-YYYYMMDD.log，/tmp/cfpick.log 软链到当天文件；最多保留
-# 10 个每日文件。任务日志 (/etc/cfpick/tasklog.tsv) 不受影响，保持全部。
+# 10 个每日文件。任务日志 (/etc/cfpick/tasklog.tsv) 另外按天保留 30 天。
 function ensure_daily_log(){
     local _today _f _count _n
     _today="$(date +%Y%m%d)"
@@ -1152,7 +1177,7 @@ function log_size_guard(){
     # 每日一个文件：超过 20MB 时清空当日日志，而不是再滚一个 .1 文件。
     [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 20971520 ] && {
         : > "$LOG_FILE"
-        echolog "当日日志超过 20MB，已清空当日日志"
+        echolog_warn "当日日志超过 20MB，已清空当日日志"
     }
     return 0
 }
@@ -1332,7 +1357,7 @@ function append_persistent_history(){
         fi
         echolog "已归档本次各节点最优到 $HISTORY_DIR/history.csv"
     else
-        echolog "警告：$HISTORY_DIR 不可写，本次结果未持久归档"
+        echolog_warn "警告：$HISTORY_DIR 不可写，本次结果未持久归档"
     fi
 }
 
@@ -1344,7 +1369,7 @@ function append_persistent_history(){
 # status = ok/fail/abnormal，method = writeback/ddns/-。
 # 写文件失败只影响这条记录，不能影响测速本身。
 TASKLOG_FILE="$HISTORY_DIR/tasklog.tsv"
-TASKLOG_MAX_LINES=400
+TASKLOG_RETENTION_DAYS=30
 TASKLOG_DDNS_STATUS="-"
 TASKLOG_DETAILS=""
 TASKLOG_DETAIL_IDS=""
@@ -1366,12 +1391,35 @@ _tasklog_write(){
         "$(_tasklog_clean "$_spd")" "$(_tasklog_clean "$_ddns")" \
         "$(_tasklog_clean "$_msg")" "$(_tasklog_clean "$_details")" \
         >> "$TASKLOG_FILE" 2>/dev/null
-    _lines=$(wc -l < "$TASKLOG_FILE" 2>/dev/null)
-    case "$_lines" in ''|*[!0-9]*) return 0 ;; esac
-    if [ "$_lines" -gt "$TASKLOG_MAX_LINES" ]; then
-        tail -n "$TASKLOG_MAX_LINES" "$TASKLOG_FILE" > "${TASKLOG_FILE}.new" 2>/dev/null && \
-            mv -f "${TASKLOG_FILE}.new" "$TASKLOG_FILE" 2>/dev/null
+    _tasklog_prune
+}
+
+# 按天保留：删除时间列早于 30 天前的行；没有超期行时不重写文件。
+_tasklog_prune(){
+    local _cut _rc _days="${tasklog_retention_days:-$TASKLOG_RETENTION_DAYS}"
+    [ -f "$TASKLOG_FILE" ] || return 0
+    case "$_days" in ''|*[!0-9]*) _days="$TASKLOG_RETENTION_DAYS" ;; esac
+    [ "$_days" -ge 1 ] 2>/dev/null || _days="$TASKLOG_RETENTION_DAYS"
+    _cut=$(date -d "@$(( $(date +%s) - _days * 86400 ))" +%Y-%m-%d 2>/dev/null)
+    [ -n "$_cut" ] || return 0
+    awk -v cut="$_cut" '
+        {
+            d = substr($0, 1, 10)
+            if (d ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && d < cut) {
+                changed = 1
+                next
+            }
+            print
+        }
+        END { exit changed ? 2 : 0 }
+    ' "$TASKLOG_FILE" > "${TASKLOG_FILE}.new" 2>/dev/null
+    _rc=$?
+    if [ "$_rc" -eq 2 ]; then
+        mv -f "${TASKLOG_FILE}.new" "$TASKLOG_FILE" 2>/dev/null
+    else
+        rm -f "${TASKLOG_FILE}.new" 2>/dev/null
     fi
+    return 0
 }
 
 # 追加一个节点的本次结果。$1=worker id $2=显示名 $3=ok/fail/abnormal
@@ -1591,29 +1639,29 @@ function fetch_online_raw(){
     local out="${RUN_DIR}/ip_online_raw.txt"
     local parsed="${RUN_DIR}/ip_online_parsed.txt"
     local all_tmp="${RUN_DIR}/ip_online_all.tmp"
-    : > "$all_tmp" || { echolog "创建在线 IP 临时文件失败"; return 1; }
+    : > "$all_tmp" || { echolog_warn "创建在线 IP 临时文件失败"; return 1; }
 
     local src tmp ok i n fetched=0
     for src in $src_list; do
         case "$src" in
             http://*|https://*) ;;
-            *) echolog "忽略非法在线源地址: $src"; continue ;;
+            *) echolog_warn "忽略非法在线源地址: $src"; continue ;;
         esac
-        tmp="$(mktemp "${RUN_DIR}/ip_online.XXXXXX")" || { echolog "创建临时文件失败，跳过: $src"; continue; }
+        tmp="$(mktemp "${RUN_DIR}/ip_online.XXXXXX")" || { echolog_warn "创建临时文件失败，跳过: $src"; continue; }
         echolog "下载在线 IP 列表: $src"
         ok=0
         for i in 1 2 3; do
             if curl -fsSL --max-time "$timeout" -o "$tmp" "$src" 2>/dev/null; then ok=1; break; fi
-            [ "$i" = 3 ] || echolog "下载失败(第 $i 次),重试..."
+            [ "$i" = 3 ] || echolog_warn "下载失败(第 $i 次),重试..."
         done
         if [ "$ok" != "1" ]; then
-            echolog "下载失败(重试 3 次)，跳过该源: $src"
+            echolog_warn "下载失败(重试 3 次)，跳过该源: $src"
             rm -f "$tmp"; continue
         fi
         n=$(parse_online_line < "$tmp" | wc -l | tr -d ' ')
         case "$n" in ''|*[!0-9]*) n=0 ;; esac
         if [ "$n" -eq 0 ]; then
-            echolog "源无有效 IP:PORT#CC 行，跳过: $src"
+            echolog_warn "源无有效 IP:PORT#CC 行，跳过: $src"
             rm -f "$tmp"; continue
         fi
         parse_online_line < "$tmp" >> "$all_tmp"
@@ -1623,7 +1671,7 @@ function fetch_online_raw(){
     done
 
     if [ "$fetched" -eq 0 ]; then
-        echolog "在线 IP 列表全部下载失败或为空: $src_list"
+        echolog_error "在线 IP 列表全部下载失败或为空: $src_list"
         rm -f "$all_tmp"; return 1
     fi
 
@@ -1641,7 +1689,7 @@ function fetch_online_raw(){
     local lines full_lines
     lines=$(wc -l < "${out}.tmp" | tr -d ' ')
     if [ "$lines" -lt "$min_lines" ]; then
-        echolog "在线 :443 IP 行数偏少 ($lines < $min_lines)，继续使用"
+        echolog_warn "在线 :443 IP 行数偏少 ($lines < $min_lines)，继续使用"
     fi
 
     mkdir -p "$RESULT_DIR"
@@ -2010,7 +2058,7 @@ function build_ip_list_file(){
     [ "$_port" -ge 1 ] 2>/dev/null && [ "$_port" -le 65535 ] 2>/dev/null || _port=443
     local out="${RUN_DIR}/ip_list_${n}.txt"
     local full="${ONLINE_RAW_FULL:-}"
-    [ -n "$full" ] && [ -f "$full" ] || { echolog "在线原始(带国家码)文件缺失，无法过滤 list${n}"; return 1; }
+    [ -n "$full" ] && [ -f "$full" ] || { echolog_warn "在线原始(带国家码)文件缺失，无法过滤 list${n}"; return 1; }
 
     local re="" want6=0 _regions_uc
     if [ -n "$regions" ]; then
@@ -2046,7 +2094,7 @@ function select_ip_file(){
             if [ -n "${custom_ip_file:-}" ]; then
                 echo "$custom_ip_file"
             else
-                echolog "Custom IP list file is empty, fallback to built-in IPv4 list" >/dev/null
+                echolog_warn "Custom IP list file is empty, fallback to built-in IPv4 list" >/dev/null
                 echo "$IPV4_TXT"
             fi
             ;;
@@ -2054,7 +2102,7 @@ function select_ip_file(){
             echo "$IPV4_TXT"
             ;;
         *)
-            echolog "Unknown IP list source: ${ip_source}, fallback to built-in IPv4 list" >/dev/null
+            echolog_warn "Unknown IP list source: ${ip_source}, fallback to built-in IPv4 list" >/dev/null
             echo "$IPV4_TXT"
             ;;
     esac
@@ -2063,7 +2111,7 @@ function select_ip_file(){
 function speed_test(){
     # 会话目录由运行锁建立（run_lock_acquire）；此处只做防御性检查，
     # 避免 RUN_DIR 为空时中间状态落到根目录下。
-    [ -n "$RUN_DIR" ] || { echolog "内部错误：未持有运行锁就调用 speed_test，中止"; return 1; }
+    [ -n "$RUN_DIR" ] || { echolog_error "内部错误：未持有运行锁就调用 speed_test，中止"; return 1; }
     # 任务触发时间：任务日志和下载明细共用，worker 子 shell 继承。
     NT_RUN_STARTED="$(date '+%Y-%m-%d %H:%M:%S')"
     # 另一个任务正在下载实测时，先别开始探测/拉候选，避免抢带宽把对方测速测偏。
@@ -2081,8 +2129,8 @@ function speed_test(){
     # 候选来源（RETEST_FROM_RESULT）与调度方式（单轮 / 限时迭代）相互独立：
     # 复测同样可以按 iterate_enabled 进入各节点收敛循环，候选取自 retest_ips_<node>.txt。
     if [ "${iterate_enabled:-0}" = "1" ] && [ "${QUICK_RETEST:-0}" != "1" ]; then
-        case "${iterate_minutes:-}" in ''|*[!0-9]*) echolog "迭代测速时长无效，中止"; return 1 ;; esac
-        [ "${iterate_minutes}" -ge 1 ] 2>/dev/null || { echolog "迭代测速时长须 ≥1 分钟，中止"; return 1; }
+        case "${iterate_minutes:-}" in ''|*[!0-9]*) echolog_error "迭代测速时长无效，中止"; return 1 ;; esac
+        [ "${iterate_minutes}" -ge 1 ] 2>/dev/null || { echolog_error "迭代测速时长须 ≥1 分钟，中止"; return 1; }
         [ "${RETEST_FROM_RESULT:-0}" = "1" ] && \
             echolog "════ 复测现有最优 IP（候选来自 result.csv / 节点当前 address / DDNS 域名解析，限时迭代，不重新下载在线列表）════"
         iterate_speed_test
@@ -2144,8 +2192,8 @@ NT_SNAPSHOT_REAPPLIED=0
 # 测前快照 /etc/config/passwall，测后还原以抹掉 passwall 在测速中途新增的异常节点段
 # （passwall 自身 restart/订阅刷新会偶发重建自带 socks 节点；脚本无法控制，靠整份快照兜底）。
 nt_snapshot() {
-    NT_SNAP_FILE="$(mktemp "${RUN_DIR}/passwall_snap.XXXXXX")" || { echolog "创建 passwall 快照失败"; NT_SNAP_FILE=""; return 1; }
-    cp /etc/config/passwall "${NT_SNAP_FILE}" 2>/dev/null || { echolog "快照 /etc/config/passwall 失败"; rm -f "${NT_SNAP_FILE}"; NT_SNAP_FILE=""; return 1; }
+    NT_SNAP_FILE="$(mktemp "${RUN_DIR}/passwall_snap.XXXXXX")" || { echolog_warn "创建 passwall 快照失败"; NT_SNAP_FILE=""; return 1; }
+    cp /etc/config/passwall "${NT_SNAP_FILE}" 2>/dev/null || { echolog_warn "快照 /etc/config/passwall 失败"; rm -f "${NT_SNAP_FILE}"; NT_SNAP_FILE=""; return 1; }
 }
 
 # 把 node→IP 映射写进 /etc/config/passwall：只改映射里出现的节点，其余行原样输出。
@@ -2157,7 +2205,7 @@ nt_write_address_map() {
     # 直写文件前丢掉残留 session delta，否则之后的 uci commit 会把陈旧 address 刷回来。
     uci -q revert passwall 2>/dev/null
     rm -f /etc/config/.cfpick.* 2>/dev/null
-    _tmp="$(mktemp /etc/config/.cfpick.XXXXXX)" || { echolog "创建配置临时文件失败"; return 1; }
+    _tmp="$(mktemp /etc/config/.cfpick.XXXXXX)" || { echolog_warn "创建配置临时文件失败"; return 1; }
     _um="$(umask)"; umask 077
     busybox awk 'BEGIN{q=sprintf("%c",39)}
         NR==FNR { ip[$1]=$2; next }
@@ -2180,7 +2228,7 @@ nt_write_address_map() {
     chmod 600 "$_tmp" 2>/dev/null
     if [ ! -s "$_tmp" ] || ! mv -f "$_tmp" /etc/config/passwall 2>/dev/null; then
         rm -f "$_tmp"
-        echolog "警告：写回 /etc/config/passwall 失败"
+        echolog_warn "警告：写回 /etc/config/passwall 失败"
         return 1
     fi
     return 0
@@ -2224,7 +2272,7 @@ nt_rollback() {
         echolog "已回滚本次 worker 的 passwall address（其余 worker 不动）"
         nt_request_passwall_reload
     else
-        echolog "警告：回滚本次 worker 的 address 失败"
+        echolog_warn "警告：回滚本次 worker 的 address 失败"
     fi
 }
 
@@ -2242,7 +2290,7 @@ nt_apply_best_addresses() {
     local _rf="$1"
     local _mw _ip _edits _mismatch="" _count=0
     NT_NO_PASSWALL_RESTART=0
-    _edits="$(mktemp "${RUN_DIR}/node_test_edits.XXXXXX")" || { echolog "创建写回清单失败"; return 1; }
+    _edits="$(mktemp "${RUN_DIR}/node_test_edits.XXXXXX")" || { echolog_warn "创建写回清单失败"; return 1; }
     # 守护：被测 worker 须仍在当前 passwall 配置里（防订阅更新重排后把 address 写进空段）。
     # 用当前文件而不是测前快照判断——并发任务可能已经改过其他节点。
     if [ -s "$_rf" ]; then
@@ -2252,7 +2300,7 @@ nt_apply_best_addresses() {
                 printf '%s\t%s\n' "$_mw" "$_ip" >> "$_edits"
                 _count=$((_count + 1))
             else
-                echolog "worker ${_mw} 在 passwall 配置中已不存在，跳过写回"
+                echolog_warn "worker ${_mw} 在 passwall 配置中已不存在，跳过写回"
             fi
         done < "$_rf"
     fi
@@ -2268,7 +2316,7 @@ nt_apply_best_addresses() {
     if ! nt_write_address_map "$_edits"; then
         nt_lock_release
         rm -f "$_edits"
-        echolog "警告：写回 /etc/config/passwall 失败，配置保持测前状态"
+        echolog_warn "警告：写回 /etc/config/passwall 失败，配置保持测前状态"
         return 1
     fi
     NT_SNAPSHOT_REAPPLIED=1
@@ -2278,7 +2326,7 @@ nt_apply_best_addresses() {
         [ "$(uci -q get passwall.${_mw}.address 2>/dev/null)" = "$_ip" ] || _mismatch="$_mismatch $_mw"
     done < "$_edits"
     if [ -n "$_mismatch" ]; then
-        echolog "警告：worker${_mismatch} 的 address 未按预期落盘，改用 uci 逐节点补写"
+        echolog_warn "警告：worker${_mismatch} 的 address 未按预期落盘，改用 uci 逐节点补写"
         while read -r _mw _ip; do
             case " $_mismatch " in *" $_mw "*) uci set passwall.${_mw}.address="${_ip}" ;; esac
         done < "$_edits"
@@ -2324,7 +2372,7 @@ nt_lock_acquire() {
         fi
         _i=$((_i + 1))
         if [ "$_i" -ge 30 ]; then
-            echolog "警告：uci 串行锁等待超 30s，强制接管（疑有 worker 僵死）"
+            echolog_warn "警告：uci 串行锁等待超 30s，强制接管（疑有 worker 僵死）"
             rm -rf "${NT_LOCKDIR}" 2>/dev/null
             mkdir "${NT_LOCKDIR}" 2>/dev/null
             echo "$$" > "${NT_LOCKDIR}/pid" 2>/dev/null
@@ -2355,7 +2403,7 @@ nt_start_node_socks() {
         _newport=$(probe_free_port "$_port")
         case "$_newport" in ''|*[!0-9]*) _newport="$_port" ;; esac
         if [ "$_newport" != "$_port" ]; then
-            echolog "探测端口 ${_port} 已被占用，改用 ${_newport}" >/dev/null
+            echolog_warn "探测端口 ${_port} 已被占用，改用 ${_newport}" >/dev/null
             _port=$_newport
         fi
     fi
@@ -2364,14 +2412,14 @@ nt_start_node_socks() {
     # cfpick core start 内部会等内核真正监听端口，失败返回非 0。
     if ! /usr/bin/cfpick core start --node "$_W" --ip "$_ip" --port "$_port" \
          --core "${standalone_core:-xray}" --flag "$_flag" >>"$LOG_FILE" 2>&1; then
-        echolog "独立内核启动失败（节点 ${_W}，端口 ${_port}，内核 ${standalone_core:-xray}）：$(core_log_tail "$_flag")" >/dev/null
+        echolog_warn "独立内核启动失败（节点 ${_W}，端口 ${_port}，内核 ${standalone_core:-xray}）：$(core_log_tail "$_flag")" >/dev/null
         /usr/bin/cfpick core stop --flag "$_flag" >/dev/null 2>&1
         return 1
     fi
     # 旧版 Python CLI 的 core start 只确认进程拉起；这里再等到端口真正监听，
     # bind 失败/内核秒退会明确报错并换端口重试。
     if ! probe_wait_port "$_port" 6; then
-        echolog "独立内核未监听端口 ${_port}（节点 ${_W}）：$(core_log_tail "$_flag")" >/dev/null
+        echolog_warn "独立内核未监听端口 ${_port}（节点 ${_W}）：$(core_log_tail "$_flag")" >/dev/null
         /usr/bin/cfpick core stop --flag "$_flag" >/dev/null 2>&1
         return 1
     fi
@@ -2394,7 +2442,7 @@ nt_start_core_with_retry() {
             return 0
         fi
         if [ "$_rc" -eq 2 ]; then
-            echolog "节点 ${_W} 与内核不兼容或内核未安装，跳过该节点（换端口无意义）" >/dev/null
+            echolog_warn "节点 ${_W} 与内核不兼容或内核未安装，跳过该节点（换端口无意义）" >/dev/null
             return 2
         fi
         core_pause_set "$_W" "$_port" >/dev/null
@@ -2406,7 +2454,7 @@ nt_start_core_with_retry() {
             3) _delay=8 ;;
             *) _delay=15 ;;
         esac
-        echolog "内核不可用（节点 ${_W}），${_delay}s 后换端口 ${_port} 重试（第 ${_attempt} 次）" >/dev/null
+        echolog_warn "内核不可用（节点 ${_W}），${_delay}s 后换端口 ${_port} 重试（第 ${_attempt} 次）" >/dev/null
         if [ -n "${RUN_DIR:-}" ] && [ -f "${RUN_DIR}/.nt_stop" ]; then
             core_pause_clear >/dev/null
             return 1
@@ -2624,7 +2672,7 @@ nt_probe_ookla_endpoint() {
     _list="/tmp/ookla_list_${_flag}.xml"
     rm -f "$_list"
     if ! nt_start_core_with_retry "$_W" "$_addr" "$_port" "$_flag"; then
-        echolog "Ookla 探测：节点 ${_W} 内核启动失败"
+        echolog_warn "Ookla 探测：节点 ${_W} 内核启动失败"
         return 1
     fi
     _port="${NT_STARTED_PORT:-$_port}"
@@ -2634,14 +2682,14 @@ nt_probe_ookla_endpoint() {
     _colo=$(printf '%s\n' "$_trace" | sed -n 's/^colo=//p')
     _loc=$(printf '%s\n' "$_trace" | sed -n 's/^loc=//p')
     if [ -z "$_eip" ]; then
-        echolog "Ookla 探测：节点 ${_W} 无法经代理访问 trace"
+        echolog_warn "Ookla 探测：节点 ${_W} 无法经代理访问 trace"
         /usr/bin/cfpick core stop --flag "$_flag" >/dev/null 2>&1
         return 1
     fi
     curl -sL -x "socks5h://127.0.0.1:${_port}" --max-time 15 \
         "https://www.speedtest.net/speedtest-servers-static.php" -o "$_list" 2>/dev/null
     if [ ! -s "$_list" ]; then
-        echolog "Ookla 探测：节点 ${_W} 取服务器列表失败"
+        echolog_warn "Ookla 探测：节点 ${_W} 取服务器列表失败"
         /usr/bin/cfpick core stop --flag "$_flag" >/dev/null 2>&1
         return 1
     fi
@@ -2672,7 +2720,7 @@ nt_probe_ookla_endpoint() {
     /usr/bin/cfpick core stop --flag "$_flag" >/dev/null 2>&1
     rm -f "$_list"
     if [ -z "$_best" ]; then
-        echolog "Ookla 探测：节点 ${_W} 无可用服务器（出口 ${_eip} ${_colo}）"
+        echolog_warn "Ookla 探测：节点 ${_W} 无可用服务器（出口 ${_eip} ${_colo}）"
         return 1
     fi
     _now=$(date +%s)
@@ -2722,10 +2770,10 @@ nt_download_one_ip() {
     [ -s "$_cfg" ] || _cfg="/tmp/etc/passwall/${_flag}.yaml"
     if [ ! -s "$_cfg" ]; then
         _verify=0; _verr="config-missing"
-        echolog "下载测速校验失败：内核配置 ${_cfg} 不存在（未生成配置），跳过该 IP"
+        echolog_warn "下载测速校验失败：内核配置 ${_cfg} 不存在（未生成配置），跳过该 IP"
     elif ! grep -qF -- "$_ip" "$_cfg" 2>/dev/null; then
         _verify=0; _verr="config-ip-mismatch"
-        echolog "下载测速校验失败：内核配置未指向候选 IP ${_ip}，跳过该 IP"
+        echolog_warn "下载测速校验失败：内核配置未指向候选 IP ${_ip}，跳过该 IP"
     fi
     # 就绪轮询（curl rc 7 = SOCKS 尚未就绪）+ 一次下载测速。--max-time 截断时 curl 返回 28，
     # 但已下载字节数与平均速度仍然有效，故 0 / 28 都接受（前提是 HTTP 2xx 且确实收到数据）。
@@ -2763,7 +2811,7 @@ nt_download_one_ip() {
     # 与 --max-time 截断同码）。此时这段低速不能当有效速度，直接判失败。
     if [ "$_rc" = "28" ] && \
         [ "$(awk -v s="${_bps:-0}" -v lim="$DL_FAST_FAIL_BPS" 'BEGIN{print ((s+0) < (lim+0)) ? 1 : 0}')" = "1" ]; then
-        echolog "下载测速快速死亡：${_ip} 平均 ${_bps:-0} 字节/秒（低于 ${DL_FAST_FAIL_BPS} 字节/秒 持续 ${DL_FAST_FAIL_TIME}s），已下载 ${_bytes:-0} 字节，判失败"
+        echolog_warn "下载测速快速死亡：${_ip} 平均 ${_bps:-0} 字节/秒（低于 ${DL_FAST_FAIL_BPS} 字节/秒 持续 ${DL_FAST_FAIL_TIME}s），已下载 ${_bytes:-0} 字节，判失败"
         NT_DL_SPEED=0
         return 0
     fi
@@ -2811,7 +2859,7 @@ nt_download_phase() {
     # 抖动不会把稳定 5 MB/s 的 IP 换成一堆 0.26 MB/s 的备用 IP。
     _cur="$(monitor_result_ip "$_W")"
     if [ -n "$_cur" ] && ! retest_node_family "$_W" "$_cur"; then
-        echolog "下载测速 [${_Wn}] 当前最优 IP ${_cur} 与节点地址族不匹配，忽略"
+        echolog_warn "下载测速 [${_Wn}] 当前最优 IP ${_cur} 与节点地址族不匹配，忽略"
         _cur=""
     fi
     if [ -n "$_cur" ]; then
@@ -2898,7 +2946,7 @@ nt_download_phase() {
                 nt_download_one_ip "$_W" "$_ip" "$_fb" "$_tmo" "$_port" "${_flag}_${_i}_fb"
                 _spd="$NT_DL_SPEED"
                 if [ "$(awk -v s="$_spd" 'BEGIN{print ((s+0)>0)?1:0}')" = "1" ]; then
-                    echolog "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} Ookla 失败，已回退备用源"
+                    echolog_warn "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} Ookla 失败，已回退备用源"
                 fi
             fi
             log_size_guard
@@ -2911,7 +2959,7 @@ nt_download_phase() {
                 echolog "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} 速度 ${_spd} MB/s [保留]"
             else
                 _failed=$((_failed + 1))
-                echolog "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
+                echolog_warn "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
             fi
             # 记录本轮下载明细（供概览页任务日志）：IP、延迟、丢包、速度、ASN/机房、结果。
             _dllat=$(printf '%s' "$_line" | cut -d, -f5)
@@ -2967,7 +3015,7 @@ nt_download_phase() {
                     nt_download_one_ip "$_W" "$_ip" "$_fb" "$_tmo" "$_port" "${_flag}_${_i}_fb"
                     _spd="$NT_DL_SPEED"
                     if [ "$(awk -v s="$_spd" 'BEGIN{print ((s+0)>0)?1:0}')" = "1" ]; then
-                        echolog "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} Ookla 失败，已回退备用源"
+                        echolog_warn "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} Ookla 失败，已回退备用源"
                     fi
                 fi
                 log_size_guard
@@ -2980,7 +3028,7 @@ nt_download_phase() {
                     echolog "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} 速度 ${_spd} MB/s [保留]"
                 else
                     _failed=$((_failed + 1))
-                    echolog "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
+                    echolog_warn "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
                 fi
                 _dllat=$(printf '%s' "$_line" | cut -d, -f5)
                 _dlloss=$(printf '%s' "$_line" | cut -d, -f4)
@@ -3040,7 +3088,7 @@ nt_download_phase() {
         echolog "下载测速 [${_Wn}] 完成：成功 ${_tested}/${_cnt}，失败 ${_failed}，最优 ${_best_ip} ${_best_spd} MB/s${_best_label:+（$_best_label）}"
     else
         rm -f "$_out" "${_rfile}.dlok"
-        echolog "下载测速 [${_Wn}] 未取得任何有效速度（测试 URL 可能经该节点不可达），该节点本轮不视为有效结果"
+        echolog_warn "下载测速 [${_Wn}] 未取得任何有效速度（测试 URL 可能经该节点不可达），该节点本轮不视为有效结果"
         NT_DL_FAILED=1
     fi
     return 0
@@ -3127,7 +3175,7 @@ nt_retest_threshold_gate() {
         _lbl="$(node_label "$_w")"
         _cur="$(monitor_result_ip "$_w")"
         if [ -n "$_cur" ] && ! retest_node_family "$_w" "$_cur"; then
-            echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 与节点地址族不匹配，忽略并继续复测"
+            echolog_warn "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 与节点地址族不匹配，忽略并继续复测"
             _cur=""
         fi
         if [ -z "$_cur" ]; then
@@ -3249,7 +3297,7 @@ nt_node_early_commit() {
             echo ok >> "${RUN_DIR}/early_ddns_status"
         else
             echo fail >> "${RUN_DIR}/early_ddns_status"
-            echolog "警告：提前 DDNS 写入 [${_nm}] 失败（不影响测速结果）"
+            echolog_warn "警告：提前 DDNS 写入 [${_nm}] 失败（不影响测速结果）"
         fi
     fi
     printf '%s\n' "$_W" >> "${RUN_DIR}/early_committed_ids"
@@ -3307,7 +3355,7 @@ nt_retest_failed_worker() {
         "$(node_latency_max "$_W")"
     if [ -z "$(first_result_ip "$_tmp")" ]; then
         rm -f "$_tmp" "${_tmp}.fresh"
-        echolog "复测 [${_W}] 没有通过延迟筛选的 IP，保留上一轮结果"
+        echolog_warn "复测 [${_W}] 没有通过延迟筛选的 IP，保留上一轮结果"
         return 0
     fi
     _wn="$(uci -q get "passwall.${_W}.remarks" 2>/dev/null)"; _wn="${_wn:-${_W}}"
@@ -3323,7 +3371,7 @@ nt_retest_failed_worker() {
         nt_node_early_commit "$_W" "$_rfile"
     else
         rm -f "$_tmp" "${_tmp}.fresh" "${_tmp}.dlok"
-        echolog "复测 [${_wn}] 下载仍全部失败，保留上一轮结果"
+        echolog_warn "复测 [${_wn}] 下载仍全部失败，保留上一轮结果"
     fi
     return 0
 }
@@ -3359,7 +3407,7 @@ nt_download_stage() {
         fi
         # 提前下载全部失败：不再重复下载，交给下面的下载失败复测链。
         if [ -f "${_rfile}.pwdlfail" ]; then
-            echolog "下载实测 [$(node_label "$_W")] 提前实测全部失败，稍后复测"
+            echolog_warn "下载实测 [$(node_label "$_W")] 提前实测全部失败，稍后复测"
             _failed="$_failed ${_i}:${_W}:${_orig}"
             rm -f "${_rfile}.pwdlfail"
             continue
@@ -3379,7 +3427,7 @@ nt_download_stage() {
             echolog "用户已停止，跳过下载失败节点的复测"
             return 0
         fi
-        echolog "下载全部失败的 worker:${_failed}；其他 worker 下载结束后各复测一轮"
+        echolog_warn "下载全部失败的 worker:${_failed}；其他 worker 下载结束后各复测一轮"
         _failed_labels=""
         for _item in $_failed; do
             _rest=${_item#*:}
@@ -3434,7 +3482,7 @@ node_test_worker() {
             _skip="$(nt_probe_skip_reason "$_flag" "$_ip" "$_cur")"
         fi
         if [ -n "$_skip" ]; then
-            echolog "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
+            echolog_warn "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
             continue
         fi
         _out=$(nt_probe_one_ip "$_W" "$_ip" "$_purl" "$_tmo" "$_probes" "$_port" "$_flag" "$_tcap" "$_cur" "$_cur_asn")
@@ -3465,7 +3513,11 @@ node_test_worker() {
         fi
         local _st
         _st=$([ "$_keep" = "1" ] && echo "保留" || echo "丢弃")
-        echolog "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
+        if [ "$_keep" = "1" ]; then
+            echolog "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
+        else
+            echolog_warn "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
+        fi
         # 快速复测：凑够下载候选数（download_test_count）即停止延迟探测。
         if [ "${QUICK_STOP_AFTER:-0}" -gt 0 ] 2>/dev/null && \
            [ "$_kept" -ge "${QUICK_STOP_AFTER:-0}" ] 2>/dev/null; then
@@ -3596,7 +3648,7 @@ node_iterate_worker() {
                 _skip="$(nt_probe_skip_reason "${_flag}_p${_pass}" "$_ip" "$_cur")"
             fi
             if [ -n "$_skip" ]; then
-                echolog "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
+                echolog_warn "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
                 continue
             fi
             _out=$(nt_probe_one_ip "$_W" "$_ip" "$_purl" "$_tmo" "$_probes" "$_port" "${_flag}_p${_pass}" "$_tcap" "$_cur" "$_cur_asn")
@@ -3611,7 +3663,11 @@ node_iterate_worker() {
             }
             local _st
             _st=$([ "$_keep" = "1" ] && echo "保留" || echo "丢弃")
-            echolog "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
+            if [ "$_keep" = "1" ]; then
+                echolog "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
+            else
+                echolog_warn "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
+            fi
         done
         # 本轮通过集原子落盘：有数据才覆盖结果文件并收缩候选；全挂则保留上一轮结果并退出。
         # 本轮若被停止/到点截断（只测了部分候选），未测到的 IP 沿用上一轮结果 —— 否则
@@ -3657,7 +3713,7 @@ node_iterate_worker() {
             fi
         else
             rm -f "$_passfile"
-            echolog "迭代 [${_Wn}] 第 ${_pass} 轮全部失败，保留第 $((_pass - 1)) 轮结果，该节点提前结束"
+            echolog_warn "迭代 [${_Wn}] 第 ${_pass} 轮全部失败，保留第 $((_pass - 1)) 轮结果，该节点提前结束"
             break
         fi
         [ "$(wc -l < "$_cand" | tr -d ' ')" -eq 0 ] && break
@@ -3668,7 +3724,7 @@ node_iterate_worker() {
         rm -f "${_rfile}.prev" 2>/dev/null
     elif [ -f "${_rfile}.prev" ]; then
         mv -f "${_rfile}.prev" "$_rfile"
-        echolog "迭代 [${_Wn}] 本会话无通过 IP，沿用上一会话结果"
+        echolog_warn "迭代 [${_Wn}] 本会话无通过 IP，沿用上一会话结果"
     fi
     # 迭代收敛后的下载实测：多 worker 并行时本 worker 提前做（commit 锁串行），
     # 不等其它节点到点；单节点/复测仍由主进程统一做。
@@ -3687,7 +3743,7 @@ node_iterate_worker() {
 node_speed_test() {
     # 测速与 PassWall 运行时脱钩：只读取 /etc/config/passwall 里的节点链接/类型/
     # address（节点来源），探测和下载全部走独立内核；PassWall 只在写回最优 IP 时使用。
-    [ -f /etc/config/passwall ] || { echolog "缺少 /etc/config/passwall，无法读取节点配置"; return 1; }
+    [ -f /etc/config/passwall ] || { echolog_error "缺少 /etc/config/passwall，无法读取节点配置"; return 1; }
 
     mkdir -p "$RESULT_DIR"
     # 默认由主进程统一下载；多 worker 并行分支会置 1，让每个 worker 跑完就提前下载。
@@ -3811,7 +3867,7 @@ node_speed_test() {
         _sparse="${_sparse# }"
 
         if [ -n "$_sparse" ]; then
-            echolog "复测候选不足 2 个的 worker: ${_sparse}；改为普通测速并重新拉取列表 IP"
+            echolog_warn "复测候选不足 2 个的 worker: ${_sparse}；改为普通测速并重新拉取列表 IP"
             _sparse_labels=""
             for _w in $_sparse; do
                 _sparse_labels="${_sparse_labels}${_sparse_labels:+、}$(node_label "$_w")"
@@ -3838,17 +3894,17 @@ node_speed_test() {
                     _before=$(grep -cvE '^[[:space:]]*#|^[[:space:]]*$' "$_rf" 2>/dev/null)
                     case "$_before" in ''|*[!0-9]*) _before=0 ;; esac
                     grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$_src" | head -n "$count" > "$_rf"
-                    echolog "worker [$_w] 复测只有 ${_before} 个候选，已改用普通测速候选（$(grep -cvE '^[[:space:]]*#|^[[:space:]]*$' "$_rf") 个）"
+                    echolog_warn "worker [$_w] 复测只有 ${_before} 个候选，已改用普通测速候选（$(grep -cvE '^[[:space:]]*#|^[[:space:]]*$' "$_rf") 个）"
                 done
             else
                 selected_ip_file="$(select_ip_file)"
-                [ -f "$selected_ip_file" ] || { echolog "候选 IP 列表文件不存在: $selected_ip_file"; return 1; }
+                [ -f "$selected_ip_file" ] || { echolog_error "候选 IP 列表文件不存在: $selected_ip_file"; return 1; }
                 for _w in $_sparse; do
                     _rf="${RUN_DIR}/retest_ips_${_w}.txt"
                     _before=$(grep -cvE '^[[:space:]]*#|^[[:space:]]*$' "$_rf" 2>/dev/null)
                     case "$_before" in ''|*[!0-9]*) _before=0 ;; esac
                     grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$selected_ip_file" | head -n "$count" > "$_rf"
-                    echolog "worker [$_w] 复测只有 ${_before} 个候选，已改用普通测速候选（$(grep -cvE '^[[:space:]]*#|^[[:space:]]*$' "$_rf") 个）"
+                    echolog_warn "worker [$_w] 复测只有 ${_before} 个候选，已改用普通测速候选（$(grep -cvE '^[[:space:]]*#|^[[:space:]]*$' "$_rf") 个）"
                 done
             fi
             # sparse 回退把候选换成了完整列表：后台补全 ASN，不阻塞探测。
@@ -3862,7 +3918,7 @@ node_speed_test() {
             node_selected "$_w" || continue
             [ -s "${RUN_DIR}/retest_ips_${_w}.txt" ] && { _any=1; break; }
         done
-        [ "$_any" = "1" ] || { echolog "复测模式：没有可复测的候选 IP（result.csv 为空、节点 address 不是 IP 且 DDNS 域名无可解析记录），中止"; return 1; }
+        [ "$_any" = "1" ] || { echolog_error "复测模式：没有可复测的候选 IP（result.csv 为空、节点 address 不是 IP 且 DDNS 域名无可解析记录），中止"; return 1; }
         echolog "复测模式：候选来自现有 result.csv / 各节点当前 address / DDNS 域名解析，每节点最多 ${count} 个"
         ip_source_mode="retest"
     elif [ "${ip_source:-}" = "online" ]; then
@@ -3880,7 +3936,7 @@ node_speed_test() {
         ip_source_mode="online"
     else
         selected_ip_file="$(select_ip_file)"
-        [ -f "$selected_ip_file" ] || { echolog "候选 IP 列表文件不存在: $selected_ip_file"; return 1; }
+        [ -f "$selected_ip_file" ] || { echolog_error "候选 IP 列表文件不存在: $selected_ip_file"; return 1; }
         asn_classify_files "$selected_ip_file" >>"$LOG_FILE" 2>&1 &
         ip_source_mode="file"
     fi
@@ -3933,26 +3989,26 @@ node_speed_test() {
     if [ -n "$workers_raw" ]; then
         # ── 多节点并行路径 ──
         # 校验每个 worker，建 idx→node→origaddr 映射文件
-        NT_ORIG_FILE="$(mktemp "${RUN_DIR}/node_test_orig.XXXXXX")" || { echolog "创建 worker 映射文件失败"; return 1; }
+        NT_ORIG_FILE="$(mktemp "${RUN_DIR}/node_test_orig.XXXXXX")" || { echolog_error "创建 worker 映射文件失败"; return 1; }
         # uci staging（/tmp/.uci/passwall）是跨进程共享的，并发任务必须共用一把锁。
         NT_LOCKDIR="$RESULT_DIR/.uci.lock"
         local valid_workers="" widx=0
         for _w in $workers_raw; do
             local wt wa
             wt=$(uci -q get "passwall.${_w}.type" | tr 'A-Z' 'a-z')
-            [ -n "$wt" ] || { echolog "worker 节点 $_w 不存在或无 type，跳过"; continue; }
+            [ -n "$wt" ] || { echolog_warn "worker 节点 $_w 不存在或无 type，跳过"; continue; }
             if [ "$wt" = "socks" ]; then
-                echolog "worker 节点 $_w 是 SOCKS 类型，跳过（其 address 即 SOCKS 服务器，替换为 CF IP 会失效）"
+                echolog_warn "worker 节点 $_w 是 SOCKS 类型，跳过（其 address 即 SOCKS 服务器，替换为 CF IP 会失效）"
                 continue
             fi
             wa=$(uci -q get "passwall.${_w}.address")
-            [ -n "$wa" ] || { echolog "worker 节点 $_w 未配置 address，跳过"; continue; }
+            [ -n "$wa" ] || { echolog_warn "worker 节点 $_w 未配置 address，跳过"; continue; }
             widx=$((widx + 1))
             printf '%s\t%s\t%s\n' "$widx" "$_w" "$wa" >> "$NT_ORIG_FILE"
             valid_workers="$valid_workers $_w"
         done
         if [ -z "$valid_workers" ]; then
-            echolog "第三方设置里的 passwall 节点均不可用，回退单节点串行"
+            echolog_warn "第三方设置里的 passwall 节点均不可用，回退单节点串行"
             rm -f "$NT_ORIG_FILE"; NT_ORIG_FILE=""
         else
             echolog "开始走节点测速（多节点并行: ${widx} 个 worker, 每IP探测 ${probes} 次, 超时 ${timeout}s, 并发上限 ${threads}）"
@@ -3984,8 +4040,8 @@ node_speed_test() {
                     rm -f "${_rfile}.done" "${_rfile}.end" "${_rfile}.pass" "${_rfile}.probed" 2>/dev/null
                     # 端口按任务领取的端口段分配：PROBE_PORT_TASK + idx - 1（每 worker 固定端口，复用于其所有 IP；避开临时端口段）
                     _port=$((PROBE_PORT_TASK + launched - 1))
-                    _wips=$(get_worker_ips "$_w") || { echolog "worker 节点 $_w 候选 IP 不可用，跳过"; continue; }
-                    [ "$(echo "$_wips" | grep -c .)" -gt 0 ] || { echolog "worker 节点 $_w 候选 IP 为空，跳过"; continue; }
+                    _wips=$(get_worker_ips "$_w") || { echolog_warn "worker 节点 $_w 候选 IP 不可用，跳过"; continue; }
+                    [ "$(echo "$_wips" | grep -c .)" -gt 0 ] || { echolog_warn "worker 节点 $_w 候选 IP 为空，跳过"; continue; }
                     node_iterate_worker "$launched" "$_w" "$_rfile" "$_wips" "$probe_url" "$timeout" "$probes" "$_port" "${NODE_TEST_FLAG_BASE}_$launched" "$NT_ITER_DEADLINE" \
                         "$(node_latency_max "$_w")" &
                     printf '%s\n' "$!" > "${RUN_DIR}/worker_pid_${_w}" 2>/dev/null
@@ -4013,10 +4069,10 @@ node_speed_test() {
                     # 端口按任务领取的端口段分配：PROBE_PORT_TASK + idx - 1（每 worker 固定端口，复用于其所有 IP；避开临时端口段）
                     _port=$((PROBE_PORT_TASK + launched - 1))
                     # 按 worker 取其对应 CM IP 列表（在线模式 per-worker；非在线模式共享 selected_ip_file）
-                    _wips=$(get_worker_ips "$_w") || { echolog "worker 节点 $_w 候选 IP 不可用，跳过"; continue; }
+                    _wips=$(get_worker_ips "$_w") || { echolog_warn "worker 节点 $_w 候选 IP 不可用，跳过"; continue; }
                     _wtot=$(echo "$_wips" | grep -c .)
-                    [ "$_wtot" -gt 0 ] || { echolog "worker 节点 $_w 候选 IP 为空，跳过"; continue; }
-                    [ "$_wtot" -lt "$count" ] && echolog "worker 节点 $_w 候选 IP $_wtot < $count（其 CM 列表偏小）"
+                    [ "$_wtot" -gt 0 ] || { echolog_warn "worker 节点 $_w 候选 IP 为空，跳过"; continue; }
+                    [ "$_wtot" -lt "$count" ] && echolog_warn "worker 节点 $_w 候选 IP $_wtot < $count（其 CM 列表偏小）"
                     node_test_worker "$launched" "$_w" "" "$_rfile" "$_wips" "$probe_url" "$timeout" "$probes" "$_port" "${NODE_TEST_FLAG_BASE}_$launched" \
                         "$(node_latency_max "$_w")" &
                     printf '%s\n' "$!" > "${RUN_DIR}/worker_pid_${_w}" 2>/dev/null
@@ -4056,7 +4112,7 @@ node_speed_test() {
             # 排队期间也算「提交阶段」，停止按钮不会强杀，等它完成自己的下载。
             : > "${RUN_DIR}/.nt_committing" 2>/dev/null
             if ! commit_lock_acquire; then
-                echolog "未拿到下载锁，本次放弃（保留上一次结果）"
+                echolog_warn "未拿到下载锁，本次放弃（保留上一次结果）"
                 rm -f "${RUN_DIR}/.nt_stop" 2>/dev/null
                 trap node_test_cleanup EXIT INT TERM
                 node_test_cleanup; trap - EXIT INT TERM
@@ -4102,9 +4158,9 @@ node_speed_test() {
                         echolog "走节点测速完成 [${mwname}]，最优 IP ${mwbest}$(asn_suffix "$mwbest") 待写回 passwall 节点"
                     fi
                 elif [ -n "$mwbest" ]; then
-                    echolog "走节点测速 [${mwname}] 本次未产出新结果，沿用上一次结果（不重写 address）"
+                    echolog_warn "走节点测速 [${mwname}] 本次未产出新结果，沿用上一次结果（不重写 address）"
                 else
-                    echolog "走节点测速 [${mwname}] 结果为空，保留原 address"
+                    echolog_warn "走节点测速 [${mwname}] 结果为空，保留原 address"
                 fi
                 # 迭代模式：收尾段逐节点打出该节点最终轮（最近一次落盘）的完整测速结果——
                 # worker 无论提前收敛还是跑到时限退出，此处统一按「节点名一行 + 逐行结果」汇总
@@ -4141,9 +4197,9 @@ node_speed_test() {
             # 让监测链进入第三轮“刷新候选”的正常测试。
             if [ "$_any_fresh" != "1" ]; then
                 if [ "${QUICK_RETEST:-0}" = "1" ]; then
-                    echolog "快速复测没有产出可提交的结果，保留原 result.csv 候选名单"
+                    echolog_warn "快速复测没有产出可提交的结果，保留原 result.csv 候选名单"
                 else
-                    echolog "本次没有产出可提交的结果（延迟或下载全部失败），清除本次 worker 的旧结果"
+                    echolog_warn "本次没有产出可提交的结果（延迟或下载全部失败），清除本次 worker 的旧结果"
                     clear_result_workers "$NODE_TESTED_WORKERS"
                 fi
                 rm -f "$merged" "$reapply"
@@ -4155,7 +4211,7 @@ node_speed_test() {
             # 降序（下载最快的节点排前面），未测/速度 0 的行按延迟升序排在后面
             sort_result "$merged"
             if [ -z "$(first_result_ip "$merged")" ]; then
-                echolog "走节点测速所有 worker 结果均为空，保留上一次结果"
+                echolog_warn "走节点测速所有 worker 结果均为空，保留上一次结果"
                 rm -f "$merged" "$reapply"
                 trap node_test_cleanup EXIT INT TERM   # 先复原信号，回滚路径照旧
                 node_test_cleanup; trap - EXIT INT TERM
@@ -4192,7 +4248,7 @@ node_speed_test() {
                     nt_request_passwall_reload
                 fi
             else
-                echolog "警告：最优 IP 未写入 passwall 配置，收尾按测前配置回滚"
+                echolog_warn "警告：最优 IP 未写入 passwall 配置，收尾按测前配置回滚"
             fi
             # DDNS：配置了 ddns_domain 的节点，最优 IP 写到 Cloudflare DNS；这些节点
             # 已在上面排除出 passwall 写回清单。节点完成时已提前写过的这里跳过；
@@ -4213,7 +4269,7 @@ node_speed_test() {
                         [ "$_early_ddns_fail" -eq 0 ] && TASKLOG_DDNS_STATUS="已写入"
                     else
                         TASKLOG_DDNS_STATUS="有节点失败"
-                        echolog "警告：DDNS 有节点未完成（明细见上，不影响测速结果）"
+                        echolog_warn "警告：DDNS 有节点未完成（明细见上，不影响测速结果）"
                     fi
                 else
                     echolog "DDNS：参与本次的节点均已在完成时提前更新，无需重复写入"
@@ -4226,7 +4282,7 @@ node_speed_test() {
             if [ "${QUICK_RETEST:-0}" = "1" ]; then
                 echolog "快速复测：不写入 result.csv，保留原候选名单供随后的正常复测使用"
             elif ! merge_run_result "$merged" "$NODE_TESTED_WORKERS"; then
-                echolog "警告：合并 result.csv 失败，保留上一次结果"
+                echolog_warn "警告：合并 result.csv 失败，保留上一次结果"
             fi
             rm -f "$merged" "${merged}.rest"
             bestip=$(first_result_ip "$IP_FILE")
@@ -4249,19 +4305,19 @@ node_speed_test() {
     # 定时任务按节点过滤时，回退的单节点也必须落在所选范围内，否则宁可不跑，
     # 也不能悄悄改测一个用户没选的节点。
     if [ -n "$NODE_FILTER" ] && ! node_selected "$NODE_TEST_NODE"; then
-        echolog "所选节点没有可用的 worker（单节点回退 ${NODE_TEST_NODE:-未配置} 不在所选范围），本次跳过"
+        echolog_warn "所选节点没有可用的 worker（单节点回退 ${NODE_TEST_NODE:-未配置} 不在所选范围），本次跳过"
         return 1
     fi
-    [ -n "${NODE_TEST_NODE}" ] || { echolog "未选择 passwall 节点，无法走节点测速"; return 1; }
+    [ -n "${NODE_TEST_NODE}" ] || { echolog_error "未选择 passwall 节点，无法走节点测速"; return 1; }
     local node_type
     node_type=$(uci -q get "passwall.${NODE_TEST_NODE}.type" | tr 'A-Z' 'a-z')
-    [ -n "${node_type}" ] || { echolog "passwall 节点 ${NODE_TEST_NODE} 不存在或无 type"; return 1; }
+    [ -n "${node_type}" ] || { echolog_error "passwall 节点 ${NODE_TEST_NODE} 不存在或无 type"; return 1; }
     if [ "${node_type}" = "socks" ]; then
-        echolog "走节点测速不支持 SOCKS 类型的 passwall 节点（其 address 即 SOCKS 服务器，替换为 CF IP 会失效），请选择一个 CF-CDN 前置的代理节点"
+        echolog_error "走节点测速不支持 SOCKS 类型的 passwall 节点（其 address 即 SOCKS 服务器，替换为 CF IP 会失效），请选择一个 CF-CDN 前置的代理节点"
         return 1
     fi
     NODE_TEST_ORIG_ADDR=$(uci -q get "passwall.${NODE_TEST_NODE}.address")
-    [ -n "${NODE_TEST_ORIG_ADDR}" ] || { echolog "passwall 节点 ${NODE_TEST_NODE} 未配置 address"; return 1; }
+    [ -n "${NODE_TEST_ORIG_ADDR}" ] || { echolog_error "passwall 节点 ${NODE_TEST_NODE} 未配置 address"; return 1; }
 
     # 测前快照 /etc/config/passwall：测后还原以抹掉 passwall 测速中途新增的异常节点段
 
@@ -4271,9 +4327,9 @@ node_speed_test() {
 
     # 单节点候选 IP（按其 node_ip 指派或默认列表；非在线模式共享 selected_ip_file）
     local ip_list total
-    ip_list=$(get_worker_ips "${NODE_TEST_NODE}") || { echolog "passwall 节点 ${NODE_TEST_NODE} 候选 IP 不可用"; return 1; }
+    ip_list=$(get_worker_ips "${NODE_TEST_NODE}") || { echolog_error "passwall 节点 ${NODE_TEST_NODE} 候选 IP 不可用"; return 1; }
     total=$(echo "$ip_list" | grep -c .)
-    [ "$total" -gt 0 ] || { echolog "passwall 节点 ${NODE_TEST_NODE} 候选 IP 列表为空"; return 1; }
+    [ "$total" -gt 0 ] || { echolog_error "passwall 节点 ${NODE_TEST_NODE} 候选 IP 列表为空"; return 1; }
     [ "$total" -lt "$count" ] && echolog "节点 ${NODE_TEST_NODE} 候选 IP $total < $count（其 CM 列表偏小）"
     NODE_TESTED_WORKERS="${NODE_TEST_NODE}"
 
@@ -4301,7 +4357,7 @@ node_speed_test() {
     # 排队期间也算提交阶段，停止不会强杀，仍会完成本次候选的下载。
     : > "${RUN_DIR}/.nt_committing" 2>/dev/null
     if ! commit_lock_acquire; then
-        echolog "未拿到下载锁，本次放弃（保留上一次结果）"
+        echolog_warn "未拿到下载锁，本次放弃（保留上一次结果）"
         rm -f "$_dmap" "$result_tmp"
         trap node_test_cleanup EXIT INT TERM
         node_test_cleanup; trap - EXIT INT TERM
@@ -4332,7 +4388,7 @@ node_speed_test() {
         local _dname
         _dname="$(node_label "$NODE_TEST_NODE")"
         _tasklog_detail "$NODE_TEST_NODE" "$_dname" fail "" 0 0 "-"
-        echolog "本次没有产出可提交的结果（延迟或下载全部失败），清除该节点旧结果"
+        echolog_warn "本次没有产出可提交的结果（延迟或下载全部失败），清除该节点旧结果"
         clear_result_workers "$NODE_TESTED_WORKERS"
         rm -f "$result_tmp" "${result_tmp}.fresh" "${result_tmp}.dlok"
         trap node_test_cleanup EXIT INT TERM
@@ -4343,7 +4399,7 @@ node_speed_test() {
         local _dname
         _dname="$(node_label "$NODE_TEST_NODE")"
         _tasklog_detail "$NODE_TEST_NODE" "$_dname" fail "" 0 0 "-"
-        echolog "走节点测速结果 IP 数量为 0，整份回滚并保留上一次结果"
+        echolog_warn "走节点测速结果 IP 数量为 0，整份回滚并保留上一次结果"
         rm -f "$result_tmp"
         trap node_test_cleanup EXIT INT TERM   # 先复原信号，回滚路径照旧
         node_test_cleanup; trap - EXIT INT TERM
@@ -4386,7 +4442,7 @@ node_speed_test() {
         [ "$_ddns_node" = "1" ] || \
             echolog "走节点测速完成，最优 IP ${bestip}$(asn_suffix "$bestip") 已写入 passwall 节点 ${NODE_TEST_NODE}（已清理测速期间 passwall 新增的异常节点）"
     else
-        echolog "警告：最优 IP 未写入 passwall 配置，收尾按测前配置回滚"
+        echolog_warn "警告：最优 IP 未写入 passwall 配置，收尾按测前配置回滚"
     fi
     rm -f "$_reapply"
     if [ "$(uci -q get cfpick.global.ddns_enabled 2>/dev/null)" = "1" ]; then
@@ -4395,12 +4451,12 @@ node_speed_test() {
             TASKLOG_DDNS_STATUS="已写入"
         else
             TASKLOG_DDNS_STATUS="有节点失败"
-            echolog "警告：DDNS 有节点未完成（明细见上，不影响测速结果）"
+            echolog_warn "警告：DDNS 有节点未完成（明细见上，不影响测速结果）"
         fi
     fi
     [ "$RUN_IS_FULL" = "1" ] && rotate_result_files
     if ! merge_run_result "$result_tmp" "$NODE_TESTED_WORKERS"; then
-        echolog "警告：合并 result.csv 失败，保留上一次结果"
+        echolog_warn "警告：合并 result.csv 失败，保留上一次结果"
     fi
     rm -f "$result_tmp"
     rm -f "${RUN_DIR}/.nt_committing" 2>/dev/null
@@ -4417,7 +4473,7 @@ function ip_replace(){
     # 获取最快 IP（从合并后的 result.csv 中获取第一个 IP）
     bestip=$(first_result_ip "$IP_FILE")
     if [[ -z "${bestip}" ]]; then
-        echolog "走节点测速结果 IP 数量为 0,跳过下面步骤..."
+        echolog_warn "走节点测速结果 IP 数量为 0,跳过下面步骤..."
     else
         host_ip
         mosdns_ip
@@ -4500,14 +4556,14 @@ function astra_dns_ip() {
         astra_bin="${AstraDNS_bin:-/usr/bin/astra-dns}"
 
         if [ ! -x ${SCRIPT_DIR}/astra-dns.sh ]; then
-            echolog "astra-dns 写入失败: ${SCRIPT_DIR}/astra-dns.sh 不存在"
+            echolog_error "astra-dns 写入失败: ${SCRIPT_DIR}/astra-dns.sh 不存在"
             return 1
         fi
 
         if ${SCRIPT_DIR}/astra-dns.sh --result-csv "$IP_FILE" --config "$astra_config" --bin "$astra_bin" >>$LOG_FILE 2>&1; then
             echolog "astra-dns 写入完成，配置文件: $astra_config"
         else
-            echolog "astra-dns 写入失败，请检查配置文件路径、二进制路径和 YAML 格式"
+            echolog_error "astra-dns 写入失败，请检查配置文件路径、二进制路径和 YAML 格式"
             return 1
         fi
     fi
@@ -4589,7 +4645,7 @@ function alidns_ip(){
             esac
 
             if [ -z "$bestips" ]; then
-                echolog "阿里云DNS写入失败: 未找到可写入IP"
+                echolog_error "阿里云DNS写入失败: 未找到可写入IP"
                 return
             fi
 
@@ -4598,7 +4654,7 @@ function alidns_ip(){
                 if ${SCRIPT_DIR}/aliddns.sh "$app_key" "$app_secret" "$main_domain" "$sub" "$line" "$bestip_is_ipv6" $bestips; then
                     echolog "更新域名${sub}阿里云DNS完成，已写入IP: $bestips"
                 else
-                    echolog "更新域名${sub}阿里云DNS失败，请检查上方阿里云API错误信息"
+                    echolog_error "更新域名${sub}阿里云DNS失败，请检查上方阿里云API错误信息"
                 fi
                 sleep 1s
             done
@@ -4678,7 +4734,7 @@ if [ -n "$ACTION" ] ;then
         _requested_filter="$NODE_FILTER"
         RUN_WORKERS="$(run_worker_ids)"
         if [ -z "$RUN_WORKERS" ]; then
-            echolog "没有可用的待测 worker（检查「节点」页配置和任务选择的节点），本次跳过"
+            echolog_error "没有可用的待测 worker（检查「节点」页配置和任务选择的节点），本次跳过"
             exit 1
         fi
         # 逐个抢 worker：被别的任务占用的只跳过它自己，任务里其余 worker 继续。

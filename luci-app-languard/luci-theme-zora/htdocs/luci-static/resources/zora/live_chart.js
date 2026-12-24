@@ -7,7 +7,7 @@ var esc = zrpc.esc;
 var fmtRate = zrpc.fmtRate;
 var fmtBytes = zrpc.fmtBytes;
 
-var MAX_SAMPLES = 90;
+var MAX_SAMPLES = 180;
 var SVG_W = 540;
 var SVG_PAD_R = 12;
 var SVG_PLOT_W = SVG_W - SVG_PAD_R;
@@ -350,7 +350,7 @@ return baseclass.extend({
 
 		var sum = trafficRes.summary;
 		if (sum && typeof sum === 'object') {
-			var sumTs = Math.floor(Number(trafficRes.ts) || Number(trafficRes.sample_ts) || (Date.now() / 1000));
+			var sumTs = Math.floor(Number(trafficRes.sample_ts) || Number(trafficRes.ts) || (Date.now() / 1000));
 			if (sumTs > 0) {
 				upsert({
 					ts: sumTs,

@@ -250,7 +250,7 @@ sudo cfpick update-core --type all      # 两个都装
 | 节点 | 分享链接、名称、启用开关、每节点的 CM 列表指派、每节点的 DDNS 域名、解析状态 |
 | IP 列表 | 在线 CM 列表的启用/名称/国家码（含 V6）/端口（默认五个，可添加列表；名称不可重复） |
 | 设置 | 候选来源、延迟与丢包阈值、探测参数、下载实测、限时迭代、定时任务、DDNS、已设置任务（相关任务可编辑）、内核路径/DNS、Web 监听与访问令牌 |
-| 日志 | 增量拉取运行日志，2 秒自动刷新，自动滚动，下载日志 |
+| 日志 | 增量拉取运行日志（级别标签着色，可按 全部 / 仅 WARN / 仅 ERROR 筛选），2 秒自动刷新，自动滚动，下载日志 |
 | 内核 | 选择当前内核（mihomo / Xray），分别查看版本/路径/来源，按卡片安装或升级（可填版本标签），设置每个内核的自定义二进制路径；底部「程序更新」可在线拉取代码并重启 Web |
 
 ### 访问令牌
@@ -311,6 +311,7 @@ cfpick serve              # 前台启动 Web（--listen 0.0.0.0 --port 8787）
 | `download_count` | `5` | 每节点下载候选数（1–10）；当前最优 IP 与各机房代表优先，机房代表放不下时按需略超此值（`asn_slot_count` > 0 时为阶段 1 名额，阶段 2 另补测 top-5 机房其余通过 IP） |
 | `asn_slot_count` | `3` | 每机房延迟通过名额（0–10，0 = 不限制）：每个 ASN 最多保留多少个通过延迟的 IP，收满后跳过该机房剩余候选；下载阶段先测当前最优 + 每机房代表，再按代表实测速度取 top-5 机房补测其余通过 IP；当前最优 IP/每机房首个成功 IP/当前最优同机房例外仍生效并占用名额 |
 | `subnet_fail_limit` | `5` | 同网段连续失败淘汰（0–50，0 = 关闭）：同一 IPv4 /24 网段连续 N 个 IP 延迟不过就跳过该网段剩余候选 |
+| `tasklog_retention_days` | `30` | 任务日志按天保留天数（1–3650），超过天数的旧记录在下次写入任务日志时清理 |
 | `retest_threshold` | `10` | 复测阈值（MB/s，0 = 关闭）：复测前先对当前最优 IP 做一次下载实测，超过阈值即沿用上次结果、不再复测 |
 | `download_size` | `999999` | **Cloudflare 回退**源的大小（字节，16384–999999）。主源是自动探测的 Ookla 测速点（固定 4.47 MB），Ookla 失败时才回退到 `speed.cloudflare.com/__down?bytes=N` |
 | `download_time` | `10` | 单 IP 下载时限（秒），截断部分仍按已下载字节算平均速度 |
@@ -351,7 +352,9 @@ cfpick serve              # 前台启动 Web（--listen 0.0.0.0 --port 8787）
 | `/var/lib/cfpick/asn-prefixes.tsv` | ASN 网段缓存（CIDR / ASN / 国家码），随包 seed 在 `/opt/cfpick/data/` |
 | `/var/lib/cfpick/providers.tsv` | ASN 机房名学习表（ASN / 名称），新 ASN 运行时补查后追加 |
 | `/var/lib/cfpick/last.log` | 最近一次完整运行日志 |
-| `/var/log/cfpick/speedtest.log` | 运行日志；每次运行开始时滚动为 `.1`…`.5` |
+| `/var/log/cfpick/speedtest-YYYY-MM-DD.log` | 运行日志（按天，最多保留 10 天）；每行带 `[INFO]`/`[WARN]`/`[ERROR]` 级别标签 |
+| `/var/log/cfpick/speedtest-warn.log` | `WARN` 级别运行日志单独持久化（单文件，超 1MB 滚动为 `.1`） |
+| `/var/log/cfpick/speedtest-error.log` | `ERROR` 级别运行日志单独持久化（单文件，超 1MB 滚动为 `.1`） |
 | `/var/lib/cfpick/core/mihomo` / `core/xray` | 两个托管内核二进制（可分别升级） |
 | `/var/lib/cfpick/core/mihomo.version` / `xray.version` | 当前安装的版本标签 |
 | `/var/log/cfpick/mihomo.log` / `xray.log` | 内核输出（排查节点握手/证书问题） |

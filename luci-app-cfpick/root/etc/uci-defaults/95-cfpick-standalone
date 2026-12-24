@@ -13,6 +13,7 @@ set_default() {
 set_default standalone_enabled 0
 set_default standalone_core xray
 set_default iterate_converge_count 5
+set_default tasklog_retention_days 30
 set_default asn_slot_count 3
 set_default subnet_fail_limit 5
 set_default retest_threshold 10

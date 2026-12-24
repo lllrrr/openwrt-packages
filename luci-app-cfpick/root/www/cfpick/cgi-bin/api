@@ -23,7 +23,7 @@ const GLOBAL_KEYS = [
 	'download_test_url', 'download_test_count', 'download_test_size', 'download_test_time',
 	'retest_threshold',
 	'asn_slot_count', 'subnet_fail_limit',
-	'iterate_enabled', 'iterate_minutes', 'iterate_converge_count',
+	'iterate_enabled', 'iterate_minutes', 'iterate_converge_count', 'tasklog_retention_days',
 	'monitor_enabled', 'monitor_interval', 'monitor_failures',
 	'netcheck_enabled', 'netcheck_target',
 	'custom_cron_enabled', 'custom_cron',
@@ -960,6 +960,7 @@ function save_config(req) {
 		iterate_enabled: to_bool(input.iterate_enabled),
 		iterate_minutes: to_int(input.iterate_minutes, 30, 1, 10080),
 		iterate_converge_count: to_int(input.iterate_converge_count, 5, 1, 3000),
+		tasklog_retention_days: to_int(input.tasklog_retention_days, 30, 1, 3650),
 		monitor_enabled: to_bool(input.monitor_enabled),
 		monitor_interval: to_int(input.monitor_interval, 60, 10, 3600),
 		monitor_failures: to_int(input.monitor_failures, 3, 1, 10),
@@ -1284,6 +1285,8 @@ function dispatch(req) {
 		// older cached page must not silently clear existing --node flags.
 		if (body.nodes != null)
 			args.nodes = nodes_text(body.nodes);
+		if (body.weeks != null)
+			args.weeks = to_int(body.weeks, 0, 0, 52);
 
 		send(req, ubus_call('api_task_save', args));
 	}
@@ -1305,6 +1308,8 @@ function dispatch(req) {
 
 		if (body.nodes != null)
 			args.nodes = nodes_text(body.nodes);
+		if (body.weeks != null)
+			args.weeks = to_int(body.weeks, 0, 0, 52);
 
 		send(req, ubus_call('api_task_add', args));
 	}
@@ -1397,7 +1402,8 @@ function dispatch(req) {
 	}
 	else if (action == 'log') {
 		send(req, ubus_call('api_log', {
-			pos: int(req.message.params.pos || 0)
+			pos: int(req.message.params.pos || 0),
+			level: uc(req.message.params.level || '')
 		}));
 	}
 	else if (action == 'start' || action == 'retest' || action == 'stop' || action == 'interrupt') {

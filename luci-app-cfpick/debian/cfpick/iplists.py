@@ -243,11 +243,11 @@ def fetch_online(value, logger, timeout=30, retries=3):
             except (urllib.error.URLError, OSError) as exc:
                 last_error = str(exc)
             if attempt < retries:
-                logger.log("下载失败(第 %d 次): %s,重试..." % (attempt, last_error))
+                logger.warn("下载失败(第 %d 次): %s,重试..." % (attempt, last_error))
 
         parsed = _parse_online_text(text) if text.strip() else []
         if not parsed:
-            logger.log("在线源无有效条目，跳过: %s（%s）" % (url, last_error or "空响应"))
+            logger.warn("在线源无有效条目，跳过: %s（%s）" % (url, last_error or "空响应"))
             continue
         added = 0
         for item in parsed:
@@ -260,11 +260,11 @@ def fetch_online(value, logger, timeout=30, retries=3):
     if entries:
         entries_443 = {ip for ip, port, _ in entries if port == 443}
         if len(entries_443) < MIN_ONLINE_LINES:
-            logger.log("在线 IP 行数偏少 (%d < %d)，继续使用" % (len(entries_443), MIN_ONLINE_LINES))
+            logger.warn("在线 IP 行数偏少 (%d < %d)，继续使用" % (len(entries_443), MIN_ONLINE_LINES))
 
     if not entries:
         if paths.ONLINE_CACHE.exists():
-            logger.log("回退到上次缓存的在线 IP 列表: %s" % paths.ONLINE_CACHE)
+            logger.warn("回退到上次缓存的在线 IP 列表: %s" % paths.ONLINE_CACHE)
             cached = []
             for line in paths.ONLINE_CACHE.read_text(encoding="utf-8", errors="replace").splitlines():
                 parsed = parse_online_line(line)
@@ -460,7 +460,7 @@ def select(cfg, nodes, mode, logger, refresh=False):
     if not sparse:
         return candidates
 
-    logger.log("复测候选不足 2 个的 worker: %s；改为普通测速并重新拉取列表 IP" % (
+    logger.warn("复测候选不足 2 个的 worker: %s；改为普通测速并重新拉取列表 IP" % (
         "、".join(node["name"] for node in sparse)))
     tasklog.event(
         "candidate_refresh",
@@ -472,7 +472,7 @@ def select(cfg, nodes, mode, logger, refresh=False):
         before = len(candidates.per_node.get(name, []))
         # 普通测速可能是共享列表（内置/自定义文件），用 for_node 统一取。
         candidates.per_node[name] = list(normal.for_node(name))
-        logger.log("worker [%s] 复测只有 %d 个候选，已改用普通测速候选（%d 个）" % (
+        logger.warn("worker [%s] 复测只有 %d 个候选，已改用普通测速候选（%d 个）" % (
             name, before, len(candidates.per_node[name])))
 
     if not any(candidates.per_node.values()):

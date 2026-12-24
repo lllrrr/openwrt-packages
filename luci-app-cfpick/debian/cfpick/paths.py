@@ -51,6 +51,9 @@ ONLINE_CACHE = STATE_DIR / "online_raw.txt"
 # 运行日志按天分文件（speedtest-YYYY-MM-DD.log）；speedtest.log 仅作旧路径保留。
 RUN_LOG_PREFIX = "speedtest"
 RUN_LOG = LOG_DIR / "speedtest.log"
+# WARN / ERROR run-log lines are also persisted to single size-capped files.
+RUN_WARN_LOG = LOG_DIR / "speedtest-warn.log"
+RUN_ERROR_LOG = LOG_DIR / "speedtest-error.log"
 SPAWN_LOG = LOG_DIR / "spawn.log"
 CORE_UPDATE_LOG = LOG_DIR / "core-update.log"
 DDNS_LOG = LOG_DIR / "ddns.log"

@@ -232,6 +232,7 @@ function index()
         entry({"admin", "vpn", "vnt1", "vnt_cmd"}, call("vnt_cmd")).leaf = true
 end
 
+
 function act_status()
 	local e = {}
 	local sys  = require "luci.sys"
@@ -409,8 +410,15 @@ function vnt_info()
   info = info:gsub("Local addr", "WAN口IP")
   info = info:gsub("Ignored subnets", "<font color='#FF0000'><em><b><br>冲突子网(服务端已忽略)：</em></b></font>")
 
+  -- 本机设备ID：由启动脚本按本机 LAN 网卡 MAC 自动生成并写入 uci（形如 mac-aabbccddeeff），
+  -- 页面不再提供修改入口，改由“本机设备信息”里只读展示，显示在“设备名称”的下一行
+  local devid = luci.sys.exec("uci -q get vnt1.@vnt-cli[0].desvice_id 2>/dev/null"):gsub("%s+", "")
+  if devid ~= "" then
+    info = info:gsub("(Name[^\r\n]*\n)", "%1" .. "设备ID：" .. devid .. "<font color='#999999'>（自动生成）</font>\n", 1)
+  end
+
   luci.http.prepare_content("application/json")
-  luci.http.write_json({ info = info })
+  luci.http.write_json({ info = info, devid = devid })
 end
 
 function vnt_all()

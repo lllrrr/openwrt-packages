@@ -38,6 +38,28 @@ detect_lan_cidr() {
 	fi
 }
 
+# 探测本机 LAN 网卡的 MAC 地址，输出形如 aabbccddeeff（12 位小写十六进制、去掉分隔符）
+# 优先读取 lan 接口当前实际 MAC；接口尚未就绪时退回 uci 中 network.lan.macaddr 的配置值；
+# 都取不到时输出空字符串，由调用方决定是否回退到手工填写的设备ID
+detect_lan_mac() {
+	local dev mac
+	dev="$(uci -q get network.lan.device)"
+	[ -z "$dev" ] && dev="$(uci -q get network.lan.ifname)"
+	[ -z "$dev" ] && dev="br-lan"
+	dev="${dev%% *}"
+	mac="$(cat "/sys/class/net/$dev/address" 2>/dev/null)"
+	if [ -z "$mac" ] && [ "$dev" != "br-lan" ]; then
+		mac="$(cat "/sys/class/net/br-lan/address" 2>/dev/null)"
+	fi
+	[ -z "$mac" ] && mac="$(uci -q get network.lan.macaddr)"
+	mac="$(echo "$mac" | tr -d ':' | tr 'A-Z' 'a-z' | tr -d ' \r\n')"
+	if [ "${#mac}" -eq 12 ] && [ -z "${mac//[0-9a-f]/}" ]; then
+		echo "$mac"
+	else
+		echo ""
+	fi
+}
+
 # 读取“已安装包”的版本号（带 release）：
 #   opkg 系统（24.10 及更早）形如 1.2.16-10
 #   apk 系统（25.12 起）形如 1.2.16-r10
@@ -78,7 +100,10 @@ start_vntcli() {
                  uci -q commit vnt1
                  return 1
 		fi
-                chmod +x "$clibin"
+                # 仅在缺少可执行位时才 chmod：程序被编进固件只读层时，
+                # 对只读层文件执行 chmod 会触发 overlayfs 把整个程序复制进可写层
+                # （本例 vnt-cli 约 3.4MB，白占闪存），已有可执行位时应跳过。
+                [ -x "$clibin" ] || chmod +x "$clibin"
                 ver="$($clibin -h 2>/dev/null | grep version | awk -F ':' '{print $2}' | tr -d ' \r')"
                 pkgver="$(get_pkg_version vnt-cli)"
                 [ ! -z "$ver" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : ${clibin}当前版本号-${ver}${pkgver:+（安装包版本-${pkgver}）} " >>/tmp/vnt1-cli.log
@@ -90,8 +115,19 @@ start_vntcli() {
                     rm -f /tmp/vnt1.tag
                 fi
                 pgrep -f vnt1_check | xargs kill -9 >/dev/null 2>&1
-                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill >/dev/null 2>&1
-                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+                # 结束残留的客户端进程：按“程序名精确匹配”（pidof），不要用 ps|grep。
+                # ps|grep 'vnt-cli' 会把调用方自身也匹配进来——安装 vnt-cli 软件包时
+                # opkg 执行的钩子进程名为 /usr/lib/opkg/info/vnt-cli.postinst，
+                # 同样含有 “vnt-cli”，于是 postinst 被自己发出的 SIGTERM 杀掉，
+                # opkg 便报 “Child killed by signal 15 / postinst returned -1”。
+                local pids
+                pids="$(pidof vnt-cli 2>/dev/null)"
+                if [ -n "$pids" ]; then
+                    kill $pids >/dev/null 2>&1
+                    sleep 1
+                    pids="$(pidof vnt-cli 2>/dev/null)"
+                    [ -n "$pids" ] && kill -9 $pids >/dev/null 2>&1
+                fi
 		local token mode ipaddr mtu desvice_id localadd log comp local_dev
 		local peeradd desvice_name vntshost stunhost mapping disable_stats
 		local punch client_port key forward serverw vntdns allow_wg
@@ -100,6 +136,20 @@ start_vntcli() {
 		config_get token "$cfg" 'token'
                 config_get vntdns "$cfg" 'vntdns'
                 config_get desvice_id "$cfg" 'desvice_id'
+                # 设备ID 固定为本机 LAN 网卡的 MAC（形如 mac-aabbccddeeff），写回 uci 后长期固定、
+                # 各设备天然不重复；页面已取消手工填写入口，这里始终按 MAC 生成。
+                lan_mac="$(detect_lan_mac)"
+                if [ -n "$lan_mac" ] ; then
+                  devid_mac="mac-${lan_mac}"
+                  if [ "$desvice_id" != "$devid_mac" ] ; then
+                    echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 按本机LAN网卡MAC自动生成设备ID：${devid_mac}（原设备ID：${desvice_id:-无}）" >>/tmp/vnt1-cli.log
+                    uci -q set vnt1.@vnt-cli[0].desvice_id="$devid_mac"
+                    uci -q commit vnt1
+                  fi
+                  desvice_id="$devid_mac"
+                else
+                  echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 未能探测到本机LAN网卡MAC，沿用配置中的设备ID：${desvice_id:-无}" >>/tmp/vnt1-cli.log
+                fi
                 config_get desvice_name "$cfg" 'desvice_name'
                 config_get vntshost "$cfg" 'vntshost'
                 config_get local_dev "$cfg" 'local_dev'
@@ -203,6 +253,31 @@ EOF
                     procd_append_param command -i "$peeraddr"
                    done
                    fi
+                fi
+
+                # 自动应用其他节点上报的子网路由：默认开启（不向客户端传任何参数）；
+                # 关闭时告知客户端不要自动接收服务端下发的其他节点子网路由
+                # （此时本机只路由上面 -i 手动设置的对端网段）
+                config_get_bool auto_peer_route "$cfg" 'auto_peer_route' '1'
+                if [ "$auto_peer_route" != "1" ] ; then
+                  # 仅当程序支持该参数时才传，避免旧版 vnt-cli 因未知参数启动失败
+                  if "$clibin" -h 2>&1 | grep -q -- "--no-peer-route" ; then
+                    procd_append_param command --no-peer-route
+                  else
+                    echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 当前程序不支持 --no-peer-route（需用带该参数的新版 vnt-cli），本次仍按“自动应用其他节点上报的子网路由”运行" >>/tmp/vnt1-cli.log
+                  fi
+                fi
+
+                # 客户端对等中继：默认开启（不向客户端传任何参数）；
+                # 关闭时告知客户端不再为其他节点转发数据
+                config_get_bool client_relay "$cfg" 'client_relay' '1'
+                if [ "$client_relay" != "1" ] ; then
+                  # 仅当程序支持该参数时才传，避免旧版 vnt-cli 因未知参数启动失败
+                  if "$clibin" -h 2>&1 | grep -q -- "--no-client-relay" ; then
+                    procd_append_param command --no-client-relay
+                  else
+                    echo "$(date '+%Y-%m-%d %H:%M:%S') vnt-cli : 当前程序不支持 --no-client-relay（需用带该参数的新版 vnt-cli），本次仍按开启“客户端对等中继”运行" >>/tmp/vnt1-cli.log
+                  fi
                 fi
 
                 if [ ! -z "$localadd" ] ; then
@@ -401,9 +476,16 @@ start_vnts() {
                  uci -q commit vnt1
                  return 1
 		fi
-               chmod +x "$vntsbin"
-                ps | grep 'vnts' | grep -v grep | awk '{print $1}' | xargs kill >/dev/null 2>&1
-                ps | grep 'vnts' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+               [ -x "$vntsbin" ] || chmod +x "$vntsbin"
+                # 同上：用 pidof 按程序名精确匹配，避免 ps|grep 把调用方自己一起匹配杀掉。
+                local spids
+                spids="$(pidof vnts 2>/dev/null)"
+                if [ -n "$spids" ]; then
+                    kill $spids >/dev/null 2>&1
+                    sleep 1
+                    spids="$(pidof vnts 2>/dev/null)"
+                    [ -n "$spids" ] && kill -9 $spids >/dev/null 2>&1
+                fi
 		local server_port white_Token subnet servern_netmask logs sfinger web_port webuser webpass web web_wan
 		config_get server_port "$cfg" 'server_port'
 		config_get white_Token "$cfg" 'white_Token'
@@ -529,8 +611,16 @@ stop_cli() {
                 pgrep -f vnt1_check | xargs kill -9 >/dev/null 2>&1
                 pgrep -f vnt1-watchdog | xargs kill -9 >/dev/null 2>&1
                 rm -f /tmp/vnt1_check
-                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill >/dev/null 2>&1
-                ps | grep 'vnt-cli' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+                # 停止时同样按程序名精确匹配：restart 会先走 stop_cli，
+                # 用 ps|grep 'vnt-cli' 会把 opkg 正在执行的 vnt-cli.postinst 一并杀掉。
+                local cpid
+                cpid="$(pidof vnt-cli 2>/dev/null)"
+                if [ -n "$cpid" ]; then
+                    kill $cpid >/dev/null 2>&1
+                    sleep 1
+                    cpid="$(pidof vnt-cli 2>/dev/null)"
+                    [ -n "$cpid" ] && kill -9 $cpid >/dev/null 2>&1
+                fi
                 uci -q delete network.VNT
                 uci -q delete firewall.vntzone
 	        uci -q delete firewall.vntfwlan
@@ -547,7 +637,9 @@ stop_cli() {
 }
 stop_vnts() {
 	        local cfg="$1"
-                ps | grep 'vnts' | grep -v grep | awk '{print $1}' | xargs kill -9 >/dev/null 2>&1
+                local scpid
+                scpid="$(pidof vnts 2>/dev/null)"
+                [ -n "$scpid" ] && kill -9 $scpid >/dev/null 2>&1
 		uci -q delete firewall.vnts
                 uci -q delete firewall.vntsweb
                 [ -n "$(uci changes firewall)" ] && uci commit firewall && /etc/init.d/firewall reload >/dev/null 2>&1
@@ -566,7 +658,8 @@ migrate_check_to_watchdog() {
 	old_time="$(uci -q get vnt1.@vnt-cli[0].checktime)"
 	case "$old_time" in ''|*[!0-9]*) old_time=2 ;; esac
 	old_sec=$((old_time * 60))
-	[ "$old_sec" -lt 10 ] && old_sec=10
+	[ "$old_sec" -lt 15 ] && old_sec=15
+	[ "$old_sec" -gt 120 ] && old_sec=120
 	cur="$(uci -q show vnt1.@vnt-cli[0].wd_target 2>/dev/null | awk -F"'" '{print $2}' | tr '\n' ' ')"
 	if [ -z "$cur" ] && [ -n "$old_ips" ]; then
 		for ip in $old_ips; do
@@ -576,9 +669,9 @@ migrate_check_to_watchdog() {
 	fi
 	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_interval)" ] && uci -q set vnt1.@vnt-cli[0].wd_interval="$old_sec"
 	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_threshold)" ] && uci -q set vnt1.@vnt-cli[0].wd_threshold='2'
-	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_cooldown)" ] && uci -q set vnt1.@vnt-cli[0].wd_cooldown='30'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_cooldown)" ] && uci -q set vnt1.@vnt-cli[0].wd_cooldown='3'
 	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_backoff)" ] && uci -q set vnt1.@vnt-cli[0].wd_backoff='1'
-	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_interval_max)" ] && uci -q set vnt1.@vnt-cli[0].wd_interval_max='960'
+	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_interval_max)" ] && uci -q set vnt1.@vnt-cli[0].wd_interval_max='480'
 	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_ping_count)" ] && uci -q set vnt1.@vnt-cli[0].wd_ping_count='2'
 	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_ping_timeout)" ] && uci -q set vnt1.@vnt-cli[0].wd_ping_timeout='4'
 	[ -z "$(uci -q get vnt1.@vnt-cli[0].wd_ping_netcheck)" ] && uci -q set vnt1.@vnt-cli[0].wd_ping_netcheck='1'

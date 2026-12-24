@@ -170,12 +170,12 @@ class Engine:
             try:
                 parsed = links.parse_link(item.get("link", ""))
             except (links.LinkError, ValueError) as exc:
-                self.log.log("节点 %s 链接无效，跳过: %s" % (item.get("name") or "?", exc))
+                self.log.warn("节点 %s 链接无效，跳过: %s" % (item.get("name") or "?", exc))
                 continue
             try:
                 core.validate_proxy(parsed.proxy, self.core_type)
             except core.CoreError as exc:
-                self.log.log("节点 %s 与当前内核不兼容，跳过: %s" % (item.get("name") or parsed.name, exc))
+                self.log.warn("节点 %s 与当前内核不兼容，跳过: %s" % (item.get("name") or parsed.name, exc))
                 continue
             name = (item.get("name") or parsed.name or "node").strip()
             if any(existing["name"] == name for existing in nodes):
@@ -202,7 +202,7 @@ class Engine:
             available = {node["name"] for node in nodes}
             missing = [name for name in self.node_names if name not in available]
             if missing:
-                self.log.log("所选节点不存在、未启用或与内核不兼容，已跳过: %s"
+                self.log.warn("所选节点不存在、未启用或与内核不兼容，已跳过: %s"
                              % "、".join(missing))
             nodes = [node for node in nodes if node["name"] in self.node_names]
             # Renumber slots so SOCKS ports and work directories stay dense.
@@ -309,7 +309,7 @@ class Engine:
             try:
                 asn.backfill_ips(ips, max_workers=8)
             except Exception as exc:  # background thread: never crash the run
-                self.log.log("ASN 分类后台任务异常: %s" % exc)
+                self.log.warn("ASN 分类后台任务异常: %s" % exc)
 
         threading.Thread(target=classify, name="asn-prewarm", daemon=True).start()
 
@@ -419,7 +419,7 @@ class Engine:
                 except OSError:
                     pass
             error = "内核启动失败（端口 %d）：%s" % (port, error or "未知错误")
-            self.log.log(error)
+            self.log.error(error)
             with self._core_recover_lock:
                 # Another worker may have recovered while we waited for the
                 # lock; just retry the start instead of declaring a new outage.
@@ -434,7 +434,7 @@ class Engine:
                             node["name"], port))
                 attempt += 1
                 delay = min(30, 2 ** min(attempt, 4))
-                self.log.log("全局暂停探测：%ds 后换端口重试内核" % delay)
+                self.log.warn("全局暂停探测：%ds 后换端口重试内核" % delay)
                 if not self._wait_or_stop(delay):
                     raise EngineError("已收到终止信号，停止等待内核")
 
@@ -515,7 +515,7 @@ class Engine:
                 process, config_path, port = self._start_candidate_core(
                     node, address, tag)
             except (core.CoreError, EngineError) as exc:
-                self.log.log("Ookla 探测：节点 %s 内核启动失败: %s" % (node["name"], exc))
+                self.log.warn("Ookla 探测：节点 %s 内核启动失败: %s" % (node["name"], exc))
                 return ""
             rc, trace = self._curl([
                 self.curl, "-x", "socks5h://127.0.0.1:%d" % port,
@@ -530,14 +530,14 @@ class Engine:
             colo = meta.get("colo", "")
             loc = meta.get("loc", "")
             if rc != 0 or not exit_ip:
-                self.log.log("Ookla 探测：节点 %s 无法经代理访问 trace" % node["name"])
+                self.log.warn("Ookla 探测：节点 %s 无法经代理访问 trace" % node["name"])
                 return ""
             rc, xml = self._curl([
                 self.curl, "-x", "socks5h://127.0.0.1:%d" % port,
                 "-sL", "--max-time", "15",
                 "https://www.speedtest.net/speedtest-servers-static.php"], 25)
             if rc != 0 or "<server" not in xml:
-                self.log.log("Ookla 探测：节点 %s 取服务器列表失败" % node["name"])
+                self.log.warn("Ookla 探测：节点 %s 取服务器列表失败" % node["name"])
                 return ""
             servers = re.findall(r'url="([^"]+)"[^>]*?cc="([A-Z]{2})"', xml)
             same = [url for url, cc in servers if cc == loc][:3]
@@ -565,7 +565,7 @@ class Engine:
                 if best_ttfb is None or ttfb < best_ttfb:
                     best, best_ttfb = probe_url, ttfb
             if not best:
-                self.log.log("Ookla 探测：节点 %s 无可用服务器（出口 %s %s）" % (
+                self.log.warn("Ookla 探测：节点 %s 无可用服务器（出口 %s %s）" % (
                     node["name"], exit_ip, colo))
                 return ""
             self._ookla_state_put(node, exit_ip, colo, best)
@@ -612,7 +612,7 @@ class Engine:
                 process, config_path, port = self._start_candidate_core(
                     node, ip, tag)
             except (core.CoreError, EngineError) as exc:
-                self.log.log("核心启动失败: %s" % exc)
+                self.log.error("核心启动失败: %s" % exc)
                 return 0, 0, 0, 1.0, 0.0, "核心启动失败"
 
             done = 0
@@ -778,7 +778,7 @@ class Engine:
                     node, ip, tag)
             except (core.CoreError, EngineError) as exc:
                 self._dl_diag = "core-start-failed"
-                self.log.log("下载测速核心启动失败: %s" % exc)
+                self.log.error("下载测速核心启动失败: %s" % exc)
                 return 0.0
 
             args = [
@@ -828,7 +828,7 @@ class Engine:
             if size < 16384:
                 return 0.0
             if rc == 28 and speed < DL_FAST_FAIL_BPS:
-                self.log.log("下载测速快速死亡：%s 平均 %.0f 字节/秒（低于 %d 字节/秒 持续 %ds），已下载 %.0f 字节，判失败" % (
+                self.log.warn("下载测速快速死亡：%s 平均 %.0f 字节/秒（低于 %d 字节/秒 持续 %ds），已下载 %.0f 字节，判失败" % (
                     ip, speed, DL_FAST_FAIL_BPS, DL_FAST_FAIL_TIME, size))
                 return 0.0
             # curl 的 speed_download 把 TCP/TLS 握手和 TTFB 也算进分母，小文件会被
@@ -855,7 +855,7 @@ class Engine:
         ips = candidates.for_node(node["name"], node["ip_list"])
         total = len(ips)
         if not total:
-            self.log.log("worker [%s] 候选 IP 为空，跳过" % node["name"])
+            self.log.warn("worker [%s] 候选 IP 为空，跳过" % node["name"])
             return rows
         # 已发布的最优 IP 与每个机房的第一个成功 IP 不受阈值过滤：前者可能正好
         # 抖动超标，后者保证每个机房都有代表进入下载实测（与 shell 版一致）。
@@ -878,7 +878,7 @@ class Engine:
             skip = self._probe_skip_reason(ip, current_ip, asn_id,
                                            asn_passes, subnet_fails)
             if skip:
-                self.log.log("进度: 走节点测速 [%s] %d/%d (%d%%) - %s [跳过: %s]" % (
+                self.log.warn("进度: 走节点测速 [%s] %d/%d (%d%%) - %s [跳过: %s]" % (
                     node["name"], index, total, index * 100 // total, ip, skip))
                 continue
             probed = index
@@ -896,7 +896,7 @@ class Engine:
                 status = "保留" + ("（%s）" % reason if reason else "")
             else:
                 status = "丢弃: %s" % reason if reason else "丢弃"
-            self.log.log("进度: 走节点测速 [%s] %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
+            (self.log.log if keep else self.log.warn)("进度: 走节点测速 [%s] %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
                 node["name"], index, total, index * 100 // total, ip, avg, loss,
                 status))
             if stop_after and len(rows) >= stop_after:
@@ -910,7 +910,7 @@ class Engine:
             self.fresh_nodes.add(node["name"])
         if not rows and responded and probed:
             latency_max = iplists.node_latency_max(self.cfg, node)
-            self.log.log(
+            self.log.warn(
                 "worker [%s] 已测 %d 个候选全部被阈值过滤，未保留任何 IP；"
                 "探测成功者的延迟范围 %.0f–%.0fms，当前阈值：延迟上限 %s、下限 %s、丢包上限 %.2f。"
                 "若节点本身延迟较高，请到「设置」或「IP 列表」把延迟上限调大或设为 0（不限）后重测。" % (
@@ -968,7 +968,7 @@ class Engine:
                 skip = self._probe_skip_reason(ip, current_ip, asn_id,
                                                asn_passes, subnet_fails)
                 if skip:
-                    self.log.log("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s [跳过: %s]" % (
+                    self.log.warn("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s [跳过: %s]" % (
                         name, round_no, index, total, index * 100 // total, ip, skip))
                     continue
                 keep, sent, recv, loss, avg, reason = self._probe_ip(
@@ -983,7 +983,7 @@ class Engine:
                     status = "保留" + ("（%s）" % reason if reason else "")
                 else:
                     status = "丢弃: %s" % reason if reason else "丢弃"
-                self.log.log("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
+                (self.log.log if keep else self.log.warn)("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
                     name, round_no, index, total, index * 100 // total, ip, avg, loss,
                     status))
 
@@ -1011,13 +1011,13 @@ class Engine:
                 if not ips:
                     break
             else:
-                self.log.log("迭代 [%s] 第 %d 轮全部失败，保留第 %d 轮结果，该节点提前结束" % (
+                self.log.warn("迭代 [%s] 第 %d 轮全部失败，保留第 %d 轮结果，该节点提前结束" % (
                     name, round_no, round_no - 1))
                 break
 
         self.iterate_rounds[name] = round_no
         if not passed_any:
-            self.log.log("迭代 [%s] 本会话无通过 IP，沿用上一次结果" % name)
+            self.log.warn("迭代 [%s] 本会话无通过 IP，沿用上一次结果" % name)
             current = previous
         return result.sort_rows(current, "latency")
 
@@ -1291,7 +1291,7 @@ class Engine:
                 if speed <= 0 and fallback_url and url != fallback_url:
                     speed = self._download_one(node, row.ip, tag + "-cf", fallback_url)
                     if speed > 0:
-                        self.log.log("下载测速 [%s] %s%d/%d - %s Ookla 失败，已回退 CF" % (
+                        self.log.warn("下载测速 [%s] %s%d/%d - %s Ookla 失败，已回退 CF" % (
                             node["name"], label, index, len(stage_rows), row.ip))
                 detail = {
                     "node": node["name"],
@@ -1312,7 +1312,7 @@ class Engine:
                         node["name"], label, index, len(stage_rows), row.ip, speed))
                 else:
                     diag = ("（%s）" % self._dl_diag) if self._dl_diag else ""
-                    self.log.log("下载测速 [%s] %s%d/%d - %s 下载失败 [丢弃]%s" % (
+                    self.log.warn("下载测速 [%s] %s%d/%d - %s 下载失败 [丢弃]%s" % (
                         node["name"], label, index, len(stage_rows), row.ip, diag))
 
         run_stage(stage1, "")
@@ -1351,7 +1351,7 @@ class Engine:
             self.log.log("下载测速 [%s] 完成：成功 %d/%d，最优 %s %.2f MB/s" % (
                 node["name"], len(kept), total_tested, best.ip, best.speed))
             return out, len(kept), details
-        self.log.log("下载测速 [%s] 未取得任何有效速度，该节点本轮不视为有效结果" % node["name"])
+        self.log.warn("下载测速 [%s] 未取得任何有效速度，该节点本轮不视为有效结果" % node["name"])
         return ordered, 0, details
 
     def _early_commit_node(self, node, rows):
@@ -1380,7 +1380,7 @@ class Engine:
                     "enabled": True, "provider": "cloudflare", "at": when,
                     "ok": False, "nodes": [], "error": str(exc),
                 }
-                self.log.log("DDNS 写入异常: %s" % exc)
+                self.log.warn("DDNS 写入异常: %s" % exc)
             self._early_ddns_reports.append(report)
             self.log.log("提前写入 DDNS [%s]：节点已完成，立即更新 DNS" % name)
         self.early_committed.add(name)
@@ -1457,7 +1457,7 @@ class Engine:
         if self.stop_source == "user":
             self.log.log("用户已停止，跳过下载失败节点的复测")
             return
-        self.log.log("下载全部失败的节点: %s；其他节点下载结束后各复测一轮" % (
+        self.log.warn("下载全部失败的节点: %s；其他节点下载结束后各复测一轮" % (
             "、".join(node["name"] for node in nodes)))
         tasklog.event(
             "download_retest",
@@ -1466,7 +1466,7 @@ class Engine:
         try:
             candidates = iplists.retest_candidates(self.cfg, nodes, self.log)
         except iplists.IpListError as exc:
-            self.log.log("下载失败节点无法复测: %s" % exc)
+            self.log.warn("下载失败节点无法复测: %s" % exc)
             return
 
         stage_started = result.now_text()
@@ -1485,7 +1485,7 @@ class Engine:
             finally:
                 self.stop_event = original_event
             if not rows:
-                self.log.log("复测 [%s] 没有通过延迟筛选的 IP，保留上一轮结果" % name)
+                self.log.warn("复测 [%s] 没有通过延迟筛选的 IP，保留上一轮结果" % name)
                 continue
             rows, kept, details = self._download_phase(node, rows)
             all_details.extend(details)
@@ -1495,7 +1495,7 @@ class Engine:
                     name, kept))
                 self._early_commit_node(node, rows)
             else:
-                self.log.log("复测 [%s] 下载仍全部失败，保留上一轮结果" % name)
+                self.log.warn("复测 [%s] 下载仍全部失败，保留上一轮结果" % name)
         if all_details:
             asn.enrich_rows(all_details, learn=True, max_workers=8)
             result.append_downloads(all_details, stage_started, result.now_text())
@@ -1527,7 +1527,7 @@ class Engine:
                 # The node produced no usable result this session (latency or
                 # every download failed).  Drop its old rows below so the next
                 # retest cannot pick the dead IPs again.
-                self.log.log("走节点测速 [%s] 本轮无可提交结果（延迟/下载全部失败），"
+                self.log.warn("走节点测速 [%s] 本轮无可提交结果（延迟/下载全部失败），"
                              "清除该节点旧结果" % name)
                 continue
             if rows:
@@ -1536,7 +1536,7 @@ class Engine:
                 suffix = " %.2f MB/s" % best.speed if best.speed > 0 else ""
                 self.log.log("走节点测速完成 [%s]，最优 IP %s%s" % (name, best.ip, suffix))
             else:
-                self.log.log("走节点测速 [%s] 结果为空，清除该节点旧结果" % name)
+                self.log.warn("走节点测速 [%s] 结果为空，清除该节点旧结果" % name)
                 continue
             if self._iterate_mode() and rows:
                 self._iterate_summary(node, rows)
@@ -1555,7 +1555,7 @@ class Engine:
                 # The quick pass only owns a temporary candidate array.  Keep
                 # the original result.csv so the following normal retest can
                 # still use the full candidate list.
-                self.log.log("快速复测没有产出可提交的结果，保留原 result.csv 候选名单")
+                self.log.warn("快速复测没有产出可提交的结果，保留原 result.csv 候选名单")
             else:
                 # Nothing usable this run: remove the tested nodes' old rows
                 # (keep other nodes), do not publish them to DDNS, and fail the
@@ -1565,7 +1565,7 @@ class Engine:
                 result.write_result(paths.RESULT_FILE, combined, when)
                 if self.cfg.get("export", {}).get("json", True):
                     result.export_json(combined, when)
-                self.log.log("本次没有产出可提交的结果，已清除本次 worker 的旧结果")
+                self.log.warn("本次没有产出可提交的结果，已清除本次 worker 的旧结果")
             lock.write_state(phase="failed", error="本次没有产出可提交的结果")
             self.task_details = [
                 {"node": name, "status": "abnormal", "method": "-"}
@@ -1623,7 +1623,7 @@ class Engine:
                         "enabled": True, "provider": "cloudflare", "at": when,
                         "ok": False, "nodes": [], "error": str(exc),
                     })
-                    self.log.log("DDNS 写入异常: %s" % exc)
+                    self.log.warn("DDNS 写入异常: %s" % exc)
             ddns_report = self._merge_ddns_reports(reports)
 
         best = combined[0]
@@ -1730,7 +1730,7 @@ class Engine:
                     if self.hard_stop:
                         self.log.log("已中断：跳过下载实测与写回，沿用上次结果")
                     else:
-                        self.log.log("未拿到下载锁，本次放弃（保留上一次结果）")
+                        self.log.warn("未拿到下载锁，本次放弃（保留上一次结果）")
                     ok = False
                 else:
                     try:
@@ -1783,7 +1783,8 @@ def run(mode="start", node_names=None, quick=False, refresh=False):
                   if str(name).strip()]
     cfg = config.load()
     paths.ensure_dirs()
-    logger = Logger(paths.run_log_path())
+    logger = Logger(paths.run_log_path(), warn_path=paths.RUN_WARN_LOG,
+                    error_path=paths.RUN_ERROR_LOG)
 
     enabled = [node for node in cfg.get("nodes", [])
                if node.get("enabled", True)]
@@ -1791,7 +1792,7 @@ def run(mode="start", node_names=None, quick=False, refresh=False):
     if node_names:
         missing = [name for name in node_names if name not in enabled_names]
         if missing:
-            logger.log("所选节点不存在或未启用，已忽略: %s" % "、".join(missing))
+            logger.warn("所选节点不存在或未启用，已忽略: %s" % "、".join(missing))
         requested = [name for name in enabled_names if name in node_names]
     else:
         requested = list(enabled_names)
@@ -1805,7 +1806,7 @@ def run(mode="start", node_names=None, quick=False, refresh=False):
         return 1
 
     if not shutil.which("curl") and not Path(core.find_curl()).exists():
-        logger.log("未找到 curl，请先安装（Debian: apt install curl；OpenWrt: opkg install curl）")
+        logger.error("未找到 curl，请先安装（Debian: apt install curl；OpenWrt: opkg install curl）")
         logger.persist(paths.LAST_LOG)
         return 1
 
@@ -1872,8 +1873,8 @@ def run(mode="start", node_names=None, quick=False, refresh=False):
         ok = engine.execute() == 0
     except Exception as exc:  # keep the previous result on any engine failure
         error_text = str(exc)
-        logger.log("测速失败: %s" % exc)
-        logger.log(traceback.format_exc())
+        logger.error("测速失败: %s" % exc)
+        logger.error(traceback.format_exc())
         lock.write_state(phase="failed", error=str(exc))
     finally:
         engine.stop_all_cores()
@@ -1921,5 +1922,5 @@ def run(mode="start", node_names=None, quick=False, refresh=False):
         try:
             monitor.spawn_successful(engine.task_details, logger)
         except Exception as exc:
-            logger.log("启动后台监测失败: %s" % exc)
+            logger.warn("启动后台监测失败: %s" % exc)
     return 0 if ok else 1

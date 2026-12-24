@@ -32,6 +32,9 @@
 		coreTimer: 0,
 		tab: 'overview',
 		logPos: 0,
+		logLevel: '',
+		logBuf: '',
+		logBytes: 0,
 		logSubtab: 'runlog',
 		lastRunning: false,
 		pollTimer: 0,
@@ -1740,8 +1743,9 @@
 	const SCHEDULE_MODES = [
 		['hourly', '每小时'],
 		['half-hourly', '每 30 分钟'],
-		['6h', '每 6 小时'],
-		['12h', '每 12 小时'],
+		['hours', '每 N 小时'],
+		['days', '每 N 天'],
+		['weeks', '每 N 周'],
 		['daily', '每天'],
 		['weekly', '每周'],
 		['monthly', '每月'],
@@ -1779,7 +1783,61 @@
 		return /^\d+$/.test(value) ? String(parseInt(value, 10)) : null;
 	}
 
-	function detectSchedule(expression) {
+	// 每 N 小时 + 时/分锚点：按 cron 小时字段语义生成实际触发的小时列表。
+	// N 整除 24 时按起止时刻循环取模（真正等间隔）；否则按 cron 原生 H/N 前进。
+	function hoursFor(start, step) {
+		const out = [];
+		if (step >= 24) return [start];
+		if (24 % step === 0) {
+			for (let k = 0; k < 24 / step; k++) {
+				const h = (start + k * step) % 24;
+				if (!out.includes(h)) out.push(h);
+			}
+		} else {
+			for (let h = start; h < 24; h += step) out.push(h);
+		}
+		return out.sort((a, b) => a - b);
+	}
+
+	function hoursField(start, step) {
+		if (step === 1) return '*';
+		if (start === 0) return '*/' + step;
+		return hoursFor(start, step).join(',');
+	}
+
+	function detectHoursField(field) {
+		let start = 0;
+		let step = null;
+		let match = /^\*\/(\d+)$/.exec(field);
+		if (match) {
+			step = parseInt(match[1], 10);
+		} else if ((match = /^(\d+)\/(\d+)$/.exec(field))) {
+			start = parseInt(match[1], 10);
+			step = parseInt(match[2], 10);
+		} else if (field.indexOf(',') >= 0) {
+			const values = field.split(',').map(cronNumber);
+			if (values.some((value) => value == null)) return null;
+			const sorted = values.map((value) => parseInt(value, 10)).sort((a, b) => a - b);
+			if (sorted.some((value) => value > 23)) return null;
+			for (let n = 1; n <= 23; n++) {
+				if (hoursFor(sorted[0], n).join(',') === sorted.join(','))
+					return { n: n, hour: sorted[0] };
+			}
+			return null;
+		} else {
+			return null;
+		}
+		if (!(step >= 1 && step <= 23)) return null;
+		return { n: step, hour: start === 0 ? 0 : start };
+	}
+
+	function weekGuardOf(command) {
+		const match = String(command || '').match(
+			/^\[ \$\(\( \$\(date \+\\%s\) \/ 604800 \\% (\d+) \)\) -eq 0 \] && /);
+		return match ? parseInt(match[1], 10) : 0;
+	}
+
+	function detectSchedule(expression, weeks) {
 		const parsed = cronPartsOf(expression);
 		const parts = parsed.parts;
 		if (parsed.alias) return { mode: 'custom', raw: parsed.alias };
@@ -1792,13 +1850,31 @@
 
 		if (parts[0] === '0' && parts[1] === '*' && dailyTail) return { mode: 'hourly' };
 		if (parts[0] === '*/30' && parts[1] === '*' && dailyTail) return { mode: 'half-hourly' };
-		if (parts[0] === '0' && parts[1] === '*/6' && dailyTail) return { mode: '6h' };
-		if (parts[0] === '0' && parts[1] === '*/12' && dailyTail) return { mode: '12h' };
+		if (minute != null && dailyTail) {
+			const everyHours = detectHoursField(parts[1]);
+			if (everyHours && !(everyHours.n === 1 && parts[1] === '*')) {
+				const anchor = parseInt(everyHours.hour, 10);
+				const minuteValue = parseInt(minute, 10);
+				if (!(everyHours.n === 1 && anchor === 0 && minuteValue === 0))
+					return { mode: 'hours', n: everyHours.n,
+						hour: String(anchor), minute: String(minuteValue) };
+			}
+		}
 		if (minute != null && hour != null && dailyTail)
 			return { mode: 'daily', minute: minute, hour: hour };
-		if (minute != null && hour != null && parts[2] === '*' && parts[3] === '*' && weekday != null)
-			return { mode: 'weekly', minute: minute, hour: hour,
-				weekday: weekday === '7' ? '0' : weekday };
+		if (minute != null && hour != null && parts[3] === '*' && parts[4] === '*') {
+			const daysMatch = /^\*\/(\d+)$/.exec(parts[2]);
+			if (daysMatch)
+				return { mode: 'days', n: parseInt(daysMatch[1], 10),
+					minute: minute, hour: hour };
+		}
+		if (minute != null && hour != null && parts[2] === '*' && parts[3] === '*' && weekday != null) {
+			const weekValue = weekday === '7' ? '0' : weekday;
+			if (parseInt(weeks || 0, 10) > 1)
+				return { mode: 'weeks', n: parseInt(weeks, 10), minute: minute,
+					hour: hour, weekday: weekValue };
+			return { mode: 'weekly', minute: minute, hour: hour, weekday: weekValue };
+		}
 		if (minute != null && hour != null && day != null && parts[3] === '*' && parts[4] === '*')
 			return { mode: 'monthly', minute: minute, hour: hour, day: day };
 		return { mode: 'custom', raw: parts.join(' ') };
@@ -1812,8 +1888,7 @@
 		switch (detected.mode) {
 		case 'hourly': return '每小时';
 		case 'half-hourly': return '每 30 分钟';
-		case '6h': return '每 6 小时';
-		case '12h': return '每 12 小时';
+		case 'hours': return '每 ' + detected.n + ' 小时 ' + clock(detected.hour, detected.minute);
 		case 'daily': return '每天 ' + clock(detected.hour, detected.minute);
 		case 'weekly': {
 			const week = ['日', '一', '二', '三', '四', '五', '六'];
@@ -1853,8 +1928,8 @@
 		return match ? { prefix: match[1], mode: match[2], suffix: match[3] } : null;
 	}
 
-	function buildScheduleEditor(expression) {
-		const detected = detectSchedule(expression);
+	function buildScheduleEditor(expression, weeks) {
+		const detected = detectSchedule(expression, weeks);
 		const editor = document.createElement('span');
 		editor.className = 'schedule-editor';
 
@@ -1867,6 +1942,16 @@
 			mode.appendChild(option);
 		});
 		mode.value = detected.mode;
+
+		const every = document.createElement('input');
+		every.type = 'number';
+		every.className = 'sched-every';
+		every.min = '1';
+		every.max = '23';
+		every.step = '1';
+		every.title = '间隔数值';
+		every.value = detected.n || (detected.mode === 'weeks' ? 2 :
+			(detected.mode === 'days' ? 2 : 6));
 
 		const time = document.createElement('input');
 		time.type = 'time';
@@ -1900,6 +1985,7 @@
 		custom.value = detected.raw || normalizeCronText(expression).trim() || '0 3 * * *';
 
 		editor.appendChild(mode);
+		editor.appendChild(every);
 		editor.appendChild(time);
 		editor.appendChild(weekday);
 		editor.appendChild(day);
@@ -1907,26 +1993,48 @@
 
 		function sync() {
 			const value = mode.value;
-			time.classList.toggle('hidden', value !== 'daily' && value !== 'weekly' && value !== 'monthly');
-			weekday.classList.toggle('hidden', value !== 'weekly');
+			const interval = value === 'hours' || value === 'days' || value === 'weeks';
+			every.classList.toggle('hidden', !interval);
+			every.max = value === 'hours' ? '23' : (value === 'days' ? '31' : '52');
+			every.title = value === 'hours' ? '每隔多少小时执行一次（1–23）' :
+				(value === 'days' ? '每隔多少天执行一次（1–31）' :
+					'每隔多少周执行一次（1–52）');
+			time.classList.toggle('hidden', value !== 'hours' && value !== 'days' &&
+				value !== 'weeks' && value !== 'daily' &&
+				value !== 'weekly' && value !== 'monthly');
+			weekday.classList.toggle('hidden', value !== 'weekly' && value !== 'weeks');
 			day.classList.toggle('hidden', value !== 'monthly');
 			custom.classList.toggle('hidden', value !== 'custom');
 		}
 		mode.addEventListener('change', sync);
 		sync();
 
+		editor._weeksValue = function () {
+			if (mode.value === 'custom') return null;
+			if (mode.value === 'weeks')
+				return Math.max(2, Math.min(52, parseInt(every.value, 10) || 2));
+			return 1;
+		};
 		editor._scheduleValue = function () {
 			const selected = mode.value;
 			if (selected === 'hourly') return '0 * * * *';
 			if (selected === 'half-hourly') return '*/30 * * * *';
-			if (selected === '6h') return '0 */6 * * *';
-			if (selected === '12h') return '0 */12 * * *';
 			if (selected === 'custom')
 				return normalizeCronText(custom.value).trim() || '0 3 * * *';
 
 			const clock = String(time.value || '03:00').split(':');
 			const hour = parseInt(clock[0], 10) || 0;
 			const minute = parseInt(clock[1], 10) || 0;
+			if (selected === 'hours') {
+				const step = Math.max(1, Math.min(23, parseInt(every.value, 10) || 1));
+				return minute + ' ' + hoursField(hour, step) + ' * * *';
+			}
+			if (selected === 'days') {
+				const step = Math.max(1, Math.min(31, parseInt(every.value, 10) || 1));
+				return minute + ' ' + hour + ' ' + (step === 1 ? '*' : '*/' + step) + ' * *';
+			}
+			if (selected === 'weeks')
+				return minute + ' ' + hour + ' * * ' + (weekday.value || '1');
 			if (selected === 'weekly')
 				return minute + ' ' + hour + ' * * ' + (weekday.value || '1');
 			if (selected === 'monthly')
@@ -1942,6 +2050,7 @@
 		const editor = buildScheduleEditor(expression || '0 3 * * *');
 		host.replaceChildren(editor);
 		host._scheduleValue = editor._scheduleValue;
+		host._weeksValue = editor._weeksValue;
 	}
 
 	// Scheduled runs are limited by worker; the workers configured on the 节点
@@ -2025,7 +2134,7 @@
 		host._nodeValues = picker._nodeValues;
 	}
 
-	async function saveCronTask(entry, schedule, enabled, mode, nodes) {
+	async function saveCronTask(entry, schedule, enabled, mode, nodes, weeks) {
 		const body = {
 			source: entry.source,
 			line: entry.line,
@@ -2036,6 +2145,7 @@
 		// null/undefined keeps the command's existing --node flags untouched;
 		// an empty array explicitly clears them (= all nodes).
 		if (nodes != null) body.nodes = nodes;
+		if (weeks != null) body.weeks = weeks;
 		try {
 			// 写操作的 RPC 返回的是原始 ubus 信封（entries），不是翻译后的
 			// {tasks} 结构；直接赋给 state.tasks 会把表格渲染成空。重新读取
@@ -2068,6 +2178,7 @@
 	async function addCronTask() {
 		const host = $('#cron-add-schedule');
 		const schedule = host && typeof host._scheduleValue === 'function' ? host._scheduleValue() : '';
+		const weeks = host && typeof host._weeksValue === 'function' ? host._weeksValue() : null;
 		const modeNode = $('#cron-add-mode');
 		const nodeHost = $('#cron-add-nodes');
 		const nodes = nodeHost && typeof nodeHost._nodeValues === 'function'
@@ -2077,13 +2188,15 @@
 			return;
 		}
 		try {
+			const body = {
+				schedule: schedule,
+				mode: modeNode ? modeNode.value : 'retest',
+				nodes: nodes,
+			};
+			if (weeks != null) body.weeks = weeks;
 			await api('/api/cron/task/add', {
 				method: 'POST',
-				body: {
-					schedule: schedule,
-					mode: modeNode ? modeNode.value : 'retest',
-					nodes: nodes,
-				},
+				body: body,
 			});
 			await refreshCronTasks();
 			toast('定时任务已添加');
@@ -2118,7 +2231,8 @@
 			tr.appendChild(enabledCell);
 
 			const scheduleCell = document.createElement('td');
-			const schedule = buildScheduleEditor(entry.schedule || '0 3 * * *');
+			const schedule = buildScheduleEditor(entry.schedule || '0 3 * * *',
+			weekGuardOf(entry.command));
 			schedule.querySelectorAll('select, input').forEach((node) => {
 				node.disabled = !writable;
 			});
@@ -2178,7 +2292,8 @@
 				save.addEventListener('click', () => saveCronTask(
 					entry, schedule._scheduleValue(), enabled.checked,
 					taskSelect ? taskSelect.value : '',
-					nodePicker ? nodePicker._nodeValues() : null));
+					nodePicker ? nodePicker._nodeValues() : null,
+					typeof schedule._weeksValue === 'function' ? schedule._weeksValue() : null));
 				const remove = document.createElement('button');
 				remove.type = 'button';
 				remove.className = 'btn small danger';
@@ -2412,6 +2527,7 @@
 		check('iterate_enabled', g.iterate_enabled);
 		set('iterate_minutes', g.iterate_minutes);
 		set('iterate_converge_count', g.iterate_converge_count);
+		set('tasklog_retention_days', g.tasklog_retention_days === '' || g.tasklog_retention_days == null ? 30 : g.tasklog_retention_days);
 		check('monitor_enabled', g.monitor_enabled);
 		set('monitor_interval', g.monitor_interval);
 		set('monitor_failures', g.monitor_failures);
@@ -2495,6 +2611,7 @@
 				iterate_enabled: check('iterate_enabled'),
 				iterate_minutes: integer('iterate_minutes', 30, 1, 10080),
 				iterate_converge_count: integer('iterate_converge_count', 5, 1, 3000),
+				tasklog_retention_days: integer('tasklog_retention_days', 30, 1, 3650),
 				monitor_enabled: check('monitor_enabled'),
 				monitor_interval: integer('monitor_interval', 60, 10, 3600),
 				monitor_failures: integer('monitor_failures', 3, 1, 10),
@@ -2880,24 +2997,51 @@
 		return state.logChain;
 	}
 
+	const LOG_LEVEL_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}: \[(INFO|WARN|ERROR)\]/;
+
+	function appendLogText(view, content) {
+		const text = (state.logBuf || '') + content;
+		const lines = text.split('\n');
+		state.logBuf = lines.pop() || '';
+		const frag = document.createDocumentFragment();
+		lines.forEach((line) => {
+			const m = LOG_LEVEL_RE.exec(line);
+			const level = m ? m[1] : 'INFO';
+			const span = document.createElement('span');
+			span.className = 'log-line ' + (level === 'WARN' ? 'log-warn' :
+				(level === 'ERROR' ? 'log-error' : 'log-info'));
+			span.textContent = line + '\n';
+			frag.appendChild(span);
+			state.logBytes += line.length + 1;
+		});
+		view.appendChild(frag);
+		while (state.logBytes > 2 * 1024 * 1024 && view.firstChild) {
+			state.logBytes -= (view.firstChild.textContent || '').length;
+			view.removeChild(view.firstChild);
+		}
+	}
+
 	async function reloadLogNow(reset) {
 		const view = $('#log-view');
 		if (!view) return;
 		if (reset) {
 			state.logPos = 0;
-			view.textContent = '';
+			state.logBuf = '';
+			state.logBytes = 0;
+			view.replaceChildren();
 		}
 		try {
-			const chunk = await api('/api/log?pos=' + state.logPos);
+			const level = state.logLevel || '';
+			const chunk = await api('/api/log?pos=' + state.logPos +
+				(level ? '&level=' + encodeURIComponent(level) : ''));
 			if (chunk.content) {
-				view.textContent += chunk.content;
+				appendLogText(view, chunk.content);
 				state.logPos = chunk.pos || 0;
-				if (view.textContent.length > 2 * 1024 * 1024)
-					view.textContent = view.textContent.slice(-2 * 1024 * 1024);
 				if ($('#log-follow').checked)
 					view.scrollTop = view.scrollHeight;
 			}
 			setText('log-meta', '已读取 ' + state.logPos + ' 字节' +
+				(level ? ' · 仅 ' + level : '') +
 				(state.status && state.status.running ? ' · 测速运行中' : ''));
 		} catch (e) {
 			/* ignore */
@@ -3559,6 +3703,11 @@
 			if (tab) setLogSubtab(tab.dataset.subtab);
 		});
 		$('#btn-log-reload').addEventListener('click', () => reloadLog(true));
+		const logLevel = $('#log-level');
+		if (logLevel) logLevel.addEventListener('change', () => {
+			state.logLevel = logLevel.value;
+			reloadLog(true);
+		});
 		$('#btn-tasklog-reload').addEventListener('click', refreshTaskLog);
 		$('#dl-log').addEventListener('click', (event) => {
 			event.preventDefault();

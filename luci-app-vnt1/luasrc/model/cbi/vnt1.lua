@@ -68,6 +68,11 @@ btncq.write = function()
   os.execute("/etc/init.d/vnt1 restart ")
 end
 
+
+vntshost = s:taboption("general", Value, "vntshost", translate("vnts服务器地址"),
+	translate("相同的服务器，相同token的设备才会组成一个局域网<br>协议支持使用tcp://和ws://和wss://,默认为udp://"))
+vntshost.placeholder = "tcp://域名:端口"
+
 token = s:taboption("general", Value, "token", translate("Token"),
 	translate("这是必填项！一个虚拟局域网的标识，连接同一服务器时，使用相同token的客户端设备才会组成一个局域网（这是 -k 参数）"))
 token.optional = false
@@ -93,7 +98,7 @@ switch.write = function(self, section, value)
 end
 
 mode = s:taboption("general",ListValue, "mode", translate("接口模式"),
-	translate("动态分配将由服务器随机分配一个未使用的ip地址，重启程序可能导致ip变化，建议手动指定ip并指定设备ID"))
+	translate("动态分配：由服务器自动分配一个未使用的 IP，重启程序可能导致 IP 变化；手动指定：固定占用一个 IP，此时设备 ID 是该设备的固定身份，不能单独修改"))
 mode:value("dhcp",translate("动态分配"))
 mode:value("static",translate("手动指定"))
 
@@ -104,10 +109,6 @@ ipaddr.datatype = "ip4addr"
 ipaddr.placeholder = "10.26.0.5"
 ipaddr:depends("mode", "static")
 
-desvice_id = s:taboption("general",Value, "desvice_id", translate("设备ID"),
-	translate("每台设备的唯一标识，注意不要重复，每个vnt-cli客户端的设备ID不能相同"))
-desvice_id.placeholder = "5"
-
 localadd = s:taboption("general",DynamicList, "localadd", translate("本地网段"),
 	translate("每个vnt-cli客户端的内网lan网段不能相同，例如本机lanIP为192.168.1.1则填 192.168.1.0/24 ") .. auto_now_desc)
 localadd.placeholder = "192.168.1.0/24"
@@ -116,6 +117,11 @@ auto_lan = s:taboption("general",Flag, "auto_lan", translate("自动填报本机
 	translate("默认开启：每次启动自动读取本机 LAN 网段并作为本地网段上报，各设备局域网地址不同时刷同一固件即可自动组网；若与组网内其他设备的 LAN 网段相同会发生冲突，可关闭本项或修改 LAN 地址"))
 auto_lan.default = "1"
 auto_lan.rmempty = false
+
+auto_peer_route = s:taboption("general",Flag, "auto_peer_route", translate("自动应用其他节点上报的子网路由"),
+	translate("默认开启：每次收到服务端下发的设备列表后，自动把其他节点上报的 LAN 网段加入本机系统路由（形如 ip route add <网段> via <对端虚拟IP> dev vnt-tun），无需手工填写即可访问对端局域网；如不想自动接收服务端下发的其他节点子网路由，可关闭本项，关闭后将只路由下方手动设置的对端网段（如有）"))
+auto_peer_route.default = "1"
+auto_peer_route.rmempty = false
 -- 注意：不要覆盖 cfgvalue。
 -- LuCI 的 CBI 选项对象只把选项名存在 self.option（没有 self.cfg 字段），
 -- 原先写的 self.map:get(section, self.cfg) 实际等于 self.map:get(section, nil)，
@@ -143,10 +149,6 @@ log.rmempty = false
 clibin = s:taboption("privacy", Value, "clibin", translate("vnt-cli程序路径"),
 	translate("自定义vnt-cli的存放路径，请填写完整的路径及名称"))
 clibin.placeholder = "/usr/bin/vnt-cli"
-
-vntshost = s:taboption("privacy", Value, "vntshost", translate("vnts服务器地址"),
-	translate("相同的服务器，相同token的设备才会组成一个局域网<br>协议支持使用tcp://和ws://和wss://,默认为udp://"))
-vntshost.placeholder = "tcp://域名:端口"
 
 vntdns = s:taboption("privacy",DynamicList, "vntdns", translate("DNS服务器"),
 	translate("指定DNS服务器地址,可使用多个dns,不指定时使用系统解析"))
@@ -176,6 +178,11 @@ relay = s:taboption("privacy",ListValue, "relay", translate("传输模式"),
 relay:value("自动")
 relay:value("转发")
 relay:value("P2P")
+
+client_relay = s:taboption("privacy",Flag, "client_relay", translate("客户端对等中继"),
+	translate("默认开启：允许本机作为中继节点，为网络中其他节点转发数据，可提升全网连通性（类似中继节点），但会增加本机的流量与负载；关闭后本机不再为其他节点转发数据，只收发与本机相关的数据"))
+client_relay.default = "1"
+client_relay.rmempty = false
 
 client_port = s:taboption("privacy", Value, "client_port", translate("本地监听端口"),
 	translate("取值0~65535，指定本地监听的端口组，多个端口使用英文逗号分隔,多个端口可以分摊流量，增加并发，tcp会监听端口组的第一个端口，用于tcp直连<br>例1：12345,12346,12347 表示udp监听12345、12346、12347这三个端口，tcp监听12345端口<br>例2：0,0 表示udp监听两个未使用的端口，tcp监听一个未使用的端口"))
@@ -294,11 +301,11 @@ wd_method:value("both", translate("两者兼顾"))
 wd_method.default = "status"
 wd_method:depends("watchdog", "1")
 
-wd_interval = s:taboption("watchdog",ListValue, "wd_interval", translate("检测间隔 (秒)"))
-for _, wdt in ipairs({30, 60, 90, 120, 180, 300, 600}) do
-	wd_interval:value(wdt)
-end
-wd_interval.default = "60"
+wd_interval = s:taboption("watchdog",Value, "wd_interval", translate("检测间隔 (秒)"),
+	translate("范围 15-120 秒，默认 15。间隔越短，服务端重启后发现掉线并重连越快，但会略微增加设备负载"))
+wd_interval.datatype = "range(15,120)"
+wd_interval.rmempty = false
+wd_interval.default = "15"
 wd_interval:depends("watchdog", "1")
 
 wd_threshold = s:taboption("watchdog",ListValue, "wd_threshold", translate("连续失败次数"),
@@ -309,26 +316,25 @@ end
 wd_threshold.default = "2"
 wd_threshold:depends("watchdog", "1")
 
-wd_cooldown = s:taboption("watchdog",ListValue, "wd_cooldown", translate("重启后冷却 (秒)"),
-	translate("重启客户端后等待一段时间再继续检测，给重新连接留出时间"))
-for _, wdt in ipairs({15, 30, 60, 120}) do
-	wd_cooldown:value(wdt)
-end
-wd_cooldown.default = "30"
+wd_cooldown = s:taboption("watchdog",Value, "wd_cooldown", translate("重启后冷却 (秒)"),
+	translate("重启客户端后等待一段时间再继续检测，给重新连接留出时间。范围 3-10 秒，默认 3"))
+wd_cooldown.datatype = "range(3,10)"
+wd_cooldown.rmempty = false
+wd_cooldown.default = "3"
 wd_cooldown:depends("watchdog", "1")
 
 wd_backoff = s:taboption("watchdog",Flag, "wd_backoff", translate("指数退避"),
-	translate("启用后，连续检测异常时检测间隔按 2 倍递增，达到“退避上限”后封顶；连接恢复正常后立即复位为基础间隔。例如基础间隔 60 秒、上限 960 秒时，间隔依次为 60 → 120 → 240 → 480 → 960 秒"))
+	translate("启用后，连续检测异常时检测间隔按 2 倍递增，达到“退避上限”后封顶；连接恢复正常后立即复位为基础间隔。例如基础间隔 15 秒、上限 480 秒时，间隔依次为 15 → 30 → 60 → 120 → 240 → 480 秒"))
 wd_backoff.rmempty = false
 wd_backoff.default = "1"
 wd_backoff:depends("watchdog", "1")
 
 wd_interval_max = s:taboption("watchdog",ListValue, "wd_interval_max", translate("退避上限 (秒)"),
 	translate("指数退避时检测间隔的最大值，达到该值后不再增大"))
-for _, wdt in ipairs({120, 240, 480, 960, 1800, 3600}) do
+for _, wdt in ipairs({30, 60, 120, 240, 480}) do
 	wd_interval_max:value(wdt)
 end
-wd_interval_max.default = "960"
+wd_interval_max.default = "480"
 wd_interval_max:depends("watchdog", "1")
 wd_interval_max:depends("wd_backoff", "1")
 
@@ -364,162 +370,27 @@ wd_ping_netcheck.default = "1"
 wd_ping_netcheck:depends("wd_method", "ping")
 wd_ping_netcheck:depends("wd_method", "both")
 
-cmdmode = s:taboption("infos",ListValue, "cmdmode", translate(""))
-cmdmode:value("原版")
-cmdmode:value("表格式")
-
 local process_status = luci.sys.exec("ps | grep vnt-cli | grep -v grep")
 
 vnt_info = s:taboption("infos", Button, "vnt_info" )
 vnt_info.rawhtml = true
-vnt_info:depends("cmdmode", "表格式")
 vnt_info.template = "vnt1/vnt_info"
-
-btn1 = s:taboption("infos", Button, "btn1")
-btn1.inputtitle = translate("本机设备信息")
-btn1.description = translate("点击按钮刷新，查看当前设备信息")
-btn1.inputstyle = "apply"
-btn1:depends("cmdmode", "原版")
-btn1.write = function()
-if process_status ~= "" then
-   luci.sys.call("$(uci -q get vnt1.@vnt-cli[0].clibin) --info >/tmp/vnt1-cli_info")
-else
-    luci.sys.call("echo '错误：程序未运行！请启动程序后重新点击刷新' >/tmp/vnt1-cli_info")
-end
-end
-
-btn1info = s:taboption("infos", DummyValue, "btn1info")
-btn1info.rawhtml = true
-btn1info:depends("cmdmode", "原版")
-btn1info.cfgvalue = function(self, section)
-    local content = nixio.fs.readfile("/tmp/vnt1-cli_info") or ""
-    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
-end
 
 vnt_all = s:taboption("infos", Button, "vnt_all" )
 vnt_all.rawhtml = true
-vnt_all:depends("cmdmode", "表格式")
 vnt_all.template = "vnt1/vnt_all"
-
-btn2 = s:taboption("infos", Button, "btn2")
-btn2.inputtitle = translate("所有设备信息")
-btn2.description = translate("点击按钮刷新，查看所有设备详细信息")
-btn2.inputstyle = "apply"
-btn2:depends("cmdmode", "原版")
-btn2.write = function()
-if process_status ~= "" then
-    luci.sys.call("$(uci -q get vnt1.@vnt-cli[0].clibin) --all >/tmp/vnt1-cli_all")
-else
-    luci.sys.call("echo '错误：程序未运行！请启动程序后重新点击刷新' >/tmp/vnt1-cli_all")
-end
-end
-
-btn2all = s:taboption("infos", DummyValue, "btn2all")
-btn2all.rawhtml = true
-btn2all:depends("cmdmode", "原版")
-btn2all.cfgvalue = function(self, section)
-    local content = nixio.fs.readfile("/tmp/vnt1-cli_all") or ""
-    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
-end
 
 vnt_list = s:taboption("infos", Button, "vnt_list" )
 vnt_list.rawhtml = true
-vnt_list:depends("cmdmode", "表格式")
 vnt_list.template = "vnt1/vnt_list"
-
-btn3 = s:taboption("infos", Button, "btn3")
-btn3.inputtitle = translate("所有设备列表")
-btn3.description = translate("点击按钮刷新，查看所有设备列表")
-btn3.inputstyle = "apply"
-btn3:depends("cmdmode", "原版")
-btn3.write = function()
-if process_status ~= "" then
-    luci.sys.call("$(uci -q get vnt1.@vnt-cli[0].clibin) --list >/tmp/vnt1-cli_list")
-else
-    luci.sys.call("echo '错误：程序未运行！请启动程序后重新点击刷新' >/tmp/vnt1-cli_list")
-end
-end
-
-btn3list = s:taboption("infos", DummyValue, "btn3list")
-btn3list.rawhtml = true
-btn3list:depends("cmdmode", "原版")
-btn3list.cfgvalue = function(self, section)
-    local content = nixio.fs.readfile("/tmp/vnt1-cli_list") or ""
-    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
-end
 
 vnt_route = s:taboption("infos", Button, "vnt_route" )
 vnt_route.rawhtml = true
-vnt_route:depends("cmdmode", "表格式")
 vnt_route.template = "vnt1/vnt_route"
-
-btn4 = s:taboption("infos", Button, "btn4")
-btn4.inputtitle = translate("路由转发信息")
-btn4.description = translate("点击按钮刷新，查看本机路由转发路径")
-btn4.inputstyle = "apply"
-btn4:depends("cmdmode", "原版")
-btn4.write = function()
-if process_status ~= "" then
-    luci.sys.call("$(uci -q get vnt1.@vnt-cli[0].clibin) --route >/tmp/vnt1-cli_route")
-else
-    luci.sys.call("echo '错误：程序未运行！请启动程序后重新点击刷新' >/tmp/vnt1-cli_route")
-end
-end
-
-btn4route = s:taboption("infos", DummyValue, "btn4route")
-btn4route.rawhtml = true
-btn4route:depends("cmdmode", "原版")
-btn4route.cfgvalue = function(self, section)
-    local content = nixio.fs.readfile("/tmp/vnt1-cli_route") or ""
-    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
-end
-
-btnchart = s:taboption("infos", Button, "btnchart")
-btnchart.inputtitle = translate("设备流量统计")
-btnchart.description = translate("点击按钮刷新，查看所有设备流量统计")
-btnchart.inputstyle = "apply"
-btnchart:depends({ cmdmode = "原版", disable_stats = "1" })
-btnchart.write = function()
-if process_status ~= "" then
-    luci.sys.call("$(uci -q get vnt1.@vnt-cli[0].clibin) --chart_a >/tmp/vnt1-cli_chart")
-else
-    luci.sys.call("echo '错误：程序未运行！请启动程序后重新点击刷新' >/tmp/vnt1-cli_chart")
-end
-end
-
-btn4chart = s:taboption("infos", DummyValue, "btn4chart")
-btn4chart.rawhtml = true
-btn4chart:depends("cmdmode", "原版")
-btn4chart.cfgvalue = function(self, section)
-    local content = nixio.fs.readfile("/tmp/vnt1-cli_chart") or ""
-    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
-end
 
 vnt_cmd = s:taboption("infos", Button, "vnt_cmd" )
 vnt_cmd.rawhtml = true
-vnt_cmd:depends("cmdmode", "表格式")
 vnt_cmd.template = "vnt1/vnt_cmd"
-
-btn5 = s:taboption("infos", Button, "btn5")
-btn5.inputtitle = translate("本机启动参数")
-btn5.description = translate("点击按钮刷新，查看本机完整启动参数")
-btn5.inputstyle = "apply"
-btn5:depends("cmdmode", "原版")
-btn5.write = function()
-if process_status ~= "" then
-    luci.sys.call("echo $(cat /proc/$(pidof vnt-cli)/cmdline | awk '{print $1}') >/tmp/vnt1-cli_cmd")
-else
-    luci.sys.call("echo '错误：程序未运行！请启动程序后重新点击刷新' >/tmp/vnt1-cli_cmd")
-end
-end
-
-btn5cmd = s:taboption("infos", DummyValue, "btn5cmd")
-btn5cmd.rawhtml = true
-btn5cmd:depends("cmdmode", "原版")
-btn5cmd.cfgvalue = function(self, section)
-    local content = nixio.fs.readfile("/tmp/vnt1-cli_cmd") or ""
-    return string.format("<pre>%s</pre>", luci.xml.pcdata(content))
-end
 
 -- vnts
 s = m:section(TypedSection, "vnts", translate("vnts服务器设置"))

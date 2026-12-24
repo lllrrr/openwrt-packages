@@ -198,7 +198,6 @@ cp -f "$SRC/root/etc/config/vnt1"              "$FILES/etc/config/vnt1"
 cp -f "$SRC/root/etc/init.d/vnt1"              "$FILES/etc/init.d/vnt1"
 cp -f "$SRC/root/etc/uci-defaults/luci-vnt1"   "$FILES/etc/uci-defaults/luci-vnt1"
 cp -f "$SRC/root/usr/bin/vnt1-watchdog"        "$FILES/usr/bin/vnt1-watchdog"
-
 chmod 644 "$FILES/etc/config/vnt1" \
           "$FILES/usr/lib/lua/luci/controller/vnt1.lua" \
           "$FILES/usr/lib/lua/luci/model/cbi/vnt1.lua" \
@@ -226,12 +225,11 @@ POSTINST="$WORK/post-install.sh"
 cat > "$POSTINST" <<'EOS'
 #!/bin/sh
 [ -n "$IPKG_INSTROOT" ] && exit 0
-chmod +x /etc/init.d/vnt1
-chmod +x /usr/bin/vnt1-watchdog
+[ -x /etc/init.d/vnt1 ] || chmod +x /etc/init.d/vnt1
+[ -x /usr/bin/vnt1-watchdog ] || chmod +x /usr/bin/vnt1-watchdog
 if [ -f /tmp/vnt1_backup ] ; then
   echo "发现vnt备份配置文件/tmp/vnt1_backup，开始恢复到/etc/config/vnt1"
   mv -f /tmp/vnt1_backup /etc/config/vnt1
-  echo "请前往 VPN - VNT 界面进行重启插件"
 fi
 # 执行 uci-defaults，注册 ucitrack 并清理缓存
 if [ -x /etc/uci-defaults/luci-vnt1 ]; then
@@ -240,6 +238,11 @@ if [ -x /etc/uci-defaults/luci-vnt1 ]; then
 fi
 rm -f /tmp/luci-indexcache.* 2>/dev/null
 rm -rf /tmp/luci-modulecache 2>/dev/null
+# 插件升级会替换 /etc/init.d/vnt1 与看门狗脚本，正在运行的实例仍是旧脚本拉起的，
+# 这里主动重启一次，避免“插件升级了、必须手工点重启才生效”。
+if [ -x /etc/init.d/vnt1 ] && [ "$(uci -q get vnt1.@vnt-cli[0].enabled)" = "1" ]; then
+	/etc/init.d/vnt1 restart >/dev/null 2>&1
+fi
 exit 0
 EOS
 

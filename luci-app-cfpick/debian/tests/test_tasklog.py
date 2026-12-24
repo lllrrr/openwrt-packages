@@ -71,18 +71,49 @@ class TaskLogTests(unittest.TestCase):
         self.assertEqual(entries[0]["message"], "a b c")
         self.assertEqual(entries[0]["mode"], "download_retest")
 
-    def test_trim_keeps_last_lines(self):
-        original = tasklog.MAX_LINES
-        tasklog.MAX_LINES = 3
-        try:
-            for index in range(6):
-                tasklog.event("all_filtered", "event %d" % index, path=self.path)
-        finally:
-            tasklog.MAX_LINES = original
-        lines = self.path.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(len(lines), 3)
+    def test_prune_drops_entries_older_than_retention_days(self):
+        import time
+        now = time.time()
+        old_day = time.strftime("%Y-%m-%d", time.localtime(now - 31 * 86400))
+        recent_day = time.strftime("%Y-%m-%d", time.localtime(now - 2 * 86400))
+        from unittest import mock
+        self.path.write_text(
+            "%s 01:02:03\tevent\told\tinfo\t\t\t\t\t\t老记录\n"
+            "%s 01:02:03\tevent\trecent\tinfo\t\t\t\t\t\t新记录\n"
+            % (old_day, recent_day),
+            encoding="utf-8")
+        with mock.patch.object(tasklog, "_configured_days", return_value=30):
+            tasklog.event("all_filtered", "now", path=self.path)
         entries = tasklog.parse(path=self.path)
-        self.assertEqual(entries[0]["message"], "event 5")
+        self.assertEqual([entry["message"] for entry in entries],
+                         ["now", "新记录"])
+
+    def test_prune_uses_configured_days(self):
+        import time
+        from unittest import mock
+
+        now = time.time()
+        old_day = time.strftime("%Y-%m-%d", time.localtime(now - 6 * 86400))
+        recent_day = time.strftime("%Y-%m-%d", time.localtime(now - 2 * 86400))
+        self.path.write_text(
+            "%s 01:02:03\tevent\told\tinfo\t\t\t\t\t\t老记录\n"
+            "%s 01:02:03\tevent\trecent\tinfo\t\t\t\t\t\t新记录\n"
+            % (old_day, recent_day),
+            encoding="utf-8")
+        with mock.patch.object(tasklog, "_configured_days", return_value=5):
+            tasklog.event("all_filtered", "now", path=self.path)
+        entries = tasklog.parse(path=self.path)
+        self.assertEqual([entry["message"] for entry in entries],
+                         ["now", "新记录"])
+
+    def test_prune_keeps_undated_lines(self):
+        from unittest import mock
+        self.path.write_text("legacy line without date\n", encoding="utf-8")
+        with mock.patch.object(tasklog, "_configured_days", return_value=30):
+            tasklog.event("all_filtered", "now", path=self.path)
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[0], "legacy line without date")
+        self.assertEqual(len(lines), 2)
 
     def test_ddns_label(self):
         self.assertEqual(tasklog.ddns_label({

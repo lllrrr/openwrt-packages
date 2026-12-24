@@ -44,7 +44,7 @@ var DICT = {
 		'card.proxy_map.desc': '路由器 WAN、反代/WireGuard 节点、全球代理流向与节点倍率账本',
 		'card.device_timeline.desc': '按 15 分钟粒度记录全网终端过去 24 小时的在线、活跃与离线变更',
 		'card.trend.desc': '按日、周、月或自定义区间统计直连与代理堆叠流量趋势',
-		'card.wan_pulse.desc': '国内基准延迟、DNS 耗时、代理解析延迟、抖动峰值与 QoS 1:11 丢包',
+		'card.wan_pulse.desc': '宽带延迟、DNS 耗时、代理解析延迟、抖动峰值与 QoS 1:11 丢包',
 		'card.apps.desc': '今日或 7 天应用识别流量排行、占比及 DSCP 标记状态',
 		'card.live_flows.desc': '实时四元组连接列表，支持冻结快照、拦截域名/IP 或添加应用特征',
 		'card.autodirect.desc': '捕获落入 Final 兜底组的疑似直连域名，支持加入直连优先或忽略',
@@ -235,7 +235,24 @@ var DICT = {
 		'logs.src_system': '系统',
 		'logs.confirm_clear': '确认清空全部事件日志？',
 		'logs.cleared': '事件日志已清空',
-		'logs.exported': '已导出 {count} 条日志'
+		'logs.exported': '已导出 {count} 条日志',
+
+		// WAN Latency (wan_pulse)
+		'wp.leg_cn': '宽带',
+		'wp.leg_dns': 'DNS 耗时',
+		'wp.leg_proxy': '代理',
+		'wp.leg_loss': '丢包',
+		'wp.dist_cn': '宽带延迟',
+		'wp.dist_cn_stat': '最小/均/P95',
+		'wp.dist_dns': 'DNS 均/峰',
+		'wp.dist_proxy': '代理 均/峰',
+		'wp.dist_drops': '12m 丢包增量',
+		'wp.grade_stable': '稳定',
+		'wp.grade_jitter': '波动',
+		'wp.grade_degraded': '降级',
+		'wp.no_ip_changes': '暂无 IP 变更',
+		'wp.ip_rotated': '{kind} {time}',
+		'wp.avg_guide': '均值 {val} ms'
 	},
 
 	en: {
@@ -278,7 +295,7 @@ var DICT = {
 		'card.proxy_map.desc': 'WAN egress, reverse proxy/WireGuard endpoints, global flow map, and node ledger',
 		'card.device_timeline.desc': '15-minute resolution log of client online, active, and offline transitions over 24h',
 		'card.trend.desc': 'Stacked direct and proxy traffic totals across daily, weekly, monthly, or custom ranges',
-		'card.wan_pulse.desc': 'Domestic RTT, DNS latency, proxy resolve time, jitter peak, and QoS 1:11 drop counter',
+		'card.wan_pulse.desc': 'WAN Ping, DNS latency, proxy resolve time, jitter peak, and QoS 1:11 drop counter',
 		'card.apps.desc': 'Today and 7-day AppID traffic ranking, share bars, and DSCP marking status',
 		'card.live_flows.desc': 'Live 4-tuple connection list with snapshot freeze, domain/IP blocking, and AppID tagging',
 		'card.autodirect.desc': 'Captures likely domestic domains hitting the Final fallback for direct promotion or ignore',
@@ -469,7 +486,24 @@ var DICT = {
 		'logs.src_system': 'System',
 		'logs.confirm_clear': 'Clear all event logs?',
 		'logs.cleared': 'Event logs cleared',
-		'logs.exported': 'Exported {count} log entries'
+		'logs.exported': 'Exported {count} log entries',
+
+		// WAN Latency (wan_pulse)
+		'wp.leg_cn': 'WAN Ping',
+		'wp.leg_dns': 'DNS',
+		'wp.leg_proxy': 'Proxy',
+		'wp.leg_loss': 'Loss',
+		'wp.dist_cn': 'WAN Ping',
+		'wp.dist_cn_stat': 'Min/Avg/P95',
+		'wp.dist_dns': 'DNS Avg/Max',
+		'wp.dist_proxy': 'Proxy Avg/Max',
+		'wp.dist_drops': '12m ΔDrops',
+		'wp.grade_stable': 'Stable',
+		'wp.grade_jitter': 'Jitter',
+		'wp.grade_degraded': 'Degraded',
+		'wp.no_ip_changes': 'No IP changes',
+		'wp.ip_rotated': '{kind} @ {time}',
+		'wp.avg_guide': 'Avg {val} ms'
 	}
 };
 

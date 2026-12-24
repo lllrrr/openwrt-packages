@@ -11,6 +11,7 @@
 			var tb = document.getElementById('<%=self.option%>-status');
 			if (tb) {
            rv.info = rv.info.replace(/Name:/g, "<font color='#0000FF'><em><b>设备名称：</em></b></font>")
+                   .replace(/设备ID：/g, "<font color='#0000FF'><em><b>设备ID：</em></b></font>")
                    .replace(/虚拟IP:/g, "<font color='#0000FF'><em><b><br>虚拟IP：</em></b></font>")
                    .replace(/虚拟网关:/g, "<font color='#0000FF'><em><b><br>虚拟网关：</em></b></font>")
                    .replace(/虚拟网络掩码:/g, "<font color='#0000FF'><em><b><br>虚拟网络掩码：</em></b></font>")

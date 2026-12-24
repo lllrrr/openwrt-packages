@@ -81,7 +81,6 @@ cp -f "$SRC/root/etc/config/vnt1"            "$DST/root/etc/config/vnt1"
 cp -f "$SRC/root/etc/init.d/vnt1"            "$DST/root/etc/init.d/vnt1"
 cp -f "$SRC/root/etc/uci-defaults/luci-vnt1" "$DST/root/etc/uci-defaults/luci-vnt1"
 cp -f "$SRC/root/usr/bin/vnt1-watchdog"      "$DST/root/usr/bin/vnt1-watchdog"
-
 # 权限固定：数据文件 644，可执行脚本 755
 chmod 644 "$DST/Makefile" "$DST/README.md" \
           "$DST/luasrc/controller/vnt1.lua" \

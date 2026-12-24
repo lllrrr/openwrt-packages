@@ -530,8 +530,13 @@ class Handler(BaseHTTPRequestHandler):
                 pos = int((query.get("pos") or ["0"])[0])
             except ValueError:
                 pos = 0
+            level = str((query.get("level") or [""])[0]).upper()
+            target = {
+                "WARN": paths.RUN_WARN_LOG,
+                "ERROR": paths.RUN_ERROR_LOG,
+            }.get(level) or paths.run_log_path()
             tail = 262144 if pos == 0 else 0
-            self._send_json(read_chunk(paths.run_log_path(), pos, first_tail=tail))
+            self._send_json(read_chunk(target, pos, first_tail=tail))
         elif route == "/api/cron":
             self._send_json(cron.list_tasks())
         elif route == "/api/ddns":
@@ -833,9 +838,15 @@ class Handler(BaseHTTPRequestHandler):
         # ``nodes`` is only sent by the UI for tasks that support a selection;
         # an absent key means "leave the command's node flags untouched".
         nodes = body.get("nodes") if "nodes" in body else None
+        weeks = body.get("weeks") if "weeks" in body else None
         try:
             if nodes is not None and not isinstance(nodes, list):
                 raise cron.CronError("nodes 必须是节点名称数组")
+            if weeks is not None:
+                try:
+                    weeks = int(weeks)
+                except (TypeError, ValueError):
+                    raise cron.CronError("weeks 必须是整数")
             if action == "save":
                 enabled = body.get("enabled", True)
                 if isinstance(enabled, str):
@@ -845,13 +856,13 @@ class Handler(BaseHTTPRequestHandler):
                     body.get("schedule", ""),
                     enabled=bool(enabled),
                     mode=body.get("mode", "") or "",
-                    nodes=nodes)
+                    nodes=nodes, weeks=weeks)
             elif action == "delete":
                 cron.delete_task(body.get("line", ""))
             else:
                 cron.add_task(body.get("schedule", ""),
                               body.get("mode", "") or "retest",
-                              nodes=nodes)
+                              nodes=nodes, weeks=weeks)
         except cron.CronError as exc:
             self._send_error(400, str(exc))
             return
@@ -941,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
                     "enabled": True, "provider": "cloudflare", "at": when,
                     "ok": False, "nodes": [], "error": str(exc),
                 }
-                logger.log("DDNS 写入异常: %s" % exc)
+                logger.error("DDNS 写入异常: %s" % exc)
             lock.write_state(ddns=report)
         finally:
             _ddns_lock.release()
@@ -998,7 +1009,7 @@ class Handler(BaseHTTPRequestHandler):
                     "error": str(exc),
                     "finished_at": int(time.time()),
                 })
-                logger.log("内核更新失败: %s" % exc)
+                logger.error("内核更新失败: %s" % exc)
 
         threading.Thread(target=worker, name="core-update", daemon=True).start()
         self._send_json({

@@ -7,10 +7,18 @@ import time
 from pathlib import Path
 
 
+LEVELS = ("INFO", "WARN", "ERROR")
+# WARN/ERROR files are single, persistent files capped by size; when full the
+# current file moves to ``.1`` (one backup) and a fresh file starts.
+LEVEL_LOG_MAX = 1024 * 1024
+
+
 class Logger:
-    def __init__(self, path, echo=True):
+    def __init__(self, path, echo=True, warn_path=None, error_path=None):
         self.path = Path(path)
         self.echo = echo
+        self.warn_path = Path(warn_path) if warn_path else None
+        self.error_path = Path(error_path) if error_path else None
         # RLock: a signal handler running in the main thread may log while the
         # main thread already holds the lock.
         self._lock = threading.RLock()
@@ -21,8 +29,12 @@ class Logger:
         if not self.path.exists():
             self.path.touch()
 
-    def log(self, message):
-        line = "%s: %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    def log(self, message, level="INFO"):
+        level = str(level or "INFO").upper()
+        if level not in LEVELS:
+            level = "INFO"
+        line = "%s: [%s] %s" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), level, message)
         with self._lock:
             try:
                 with open(self.path, "a", encoding="utf-8", errors="replace") as handle:
@@ -30,9 +42,30 @@ class Logger:
                     handle.flush()
             except OSError:
                 pass
+            if level == "WARN" and self.warn_path:
+                self._append_level(self.warn_path, line)
+            elif level == "ERROR" and self.error_path:
+                self._append_level(self.error_path, line)
             if self.echo:
                 print(line, flush=True)
         return line
+
+    def warn(self, message):
+        return self.log(message, level="WARN")
+
+    def error(self, message):
+        return self.log(message, level="ERROR")
+
+    def _append_level(self, target, line):
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "a", encoding="utf-8", errors="replace") as handle:
+                handle.write(line + "\n")
+                handle.flush()
+            if target.stat().st_size > LEVEL_LOG_MAX:
+                os.replace(target, str(target) + ".1")
+        except OSError:
+            pass
 
     def rotate(self, keep=5):
         """Archive the current log to .1 ... .keep before a run."""

@@ -221,6 +221,36 @@ def _user_task(line):
     raise CronError("任务已被修改，请刷新后重试")
 
 
+# 「每 N 周」守卫：单条 cron 表达不了 N 周间隔，把周数判断放在命令前，
+# 仅当 epoch 周数能被 N 整除时执行。crontab 里 % 必须写成 \%。
+_WEEK_GUARD_RE = re.compile(
+    r"^\[ \$\(\( \$\(date \+\\%s\) / 604800 \\% (\d+) \)\) -eq 0 \] && (.*)$")
+
+
+def week_guard(command):
+    """Return the every-N-weeks guard value of a task command (0 = none)."""
+    match = _WEEK_GUARD_RE.match(command or "")
+    return int(match.group(1)) if match else 0
+
+
+def strip_week_guard(command):
+    match = _WEEK_GUARD_RE.match(command or "")
+    return match.group(2) if match else (command or "")
+
+
+def apply_week_guard(command, weeks):
+    base = strip_week_guard(command)
+    try:
+        value = int(weeks)
+    except (TypeError, ValueError):
+        value = 0
+    if value < 2:
+        return base
+    value = min(value, 52)
+    return ("[ $(( $(date +\\%s) / 604800 \\% " + str(value) +
+            " )) -eq 0 ] && " + base)
+
+
 _MODE_RE = re.compile(
     r"^(.*?\bcfpick(?:\.sh)?)(\s+)run\s+(start|retest|test|replace)\b(.*)$")
 _NODE_EQ_RE = re.compile(r"\s*--node=(?:'[^']*'|\"[^\"]*\"|\S+)")
@@ -271,7 +301,7 @@ def _replace_mode(command, mode):
     return match.group(1) + match.group(2) + "run " + mode + match.group(4)
 
 
-def save_task(line, schedule, enabled=True, mode="", nodes=None):
+def save_task(line, schedule, enabled=True, mode="", nodes=None, weeks=None):
     lines, index, entry = _user_task(line)
     schedule = normalize_schedule(schedule)
     if not valid_schedule(schedule):
@@ -282,6 +312,8 @@ def save_task(line, schedule, enabled=True, mode="", nodes=None):
         command = _replace_mode(command, mode)
     if nodes is not None:
         command = _replace_nodes(command, nodes)
+    if weeks is not None:
+        command = apply_week_guard(command, weeks)
 
     updated = schedule + " " + command
     if not enabled:
@@ -371,7 +403,7 @@ def prune_nodes(changed, renames=None):
     return report
 
 
-def add_task(schedule, mode="retest", nodes=None):
+def add_task(schedule, mode="retest", nodes=None, weeks=None):
     _writable_required()
     if mode not in RUN_MODES:
         raise CronError("不支持的任务类型")
@@ -379,7 +411,10 @@ def add_task(schedule, mode="retest", nodes=None):
     if not valid_schedule(schedule):
         raise CronError("计划必须是合法的五段 cron 表达式或 @reboot 等简写")
 
-    line = schedule + " " + cli_command() + " run " + mode + node_flags(nodes)
+    command = cli_command() + " run " + mode + node_flags(nodes)
+    if weeks is not None:
+        command = apply_week_guard(command, weeks)
+    line = schedule + " " + command
     lines = _read_crontab().splitlines()
     while lines and not lines[-1].strip():
         lines.pop()

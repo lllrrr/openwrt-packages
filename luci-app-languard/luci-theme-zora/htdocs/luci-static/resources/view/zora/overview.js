@@ -249,10 +249,12 @@ return view.extend({
 		this._slowReqSeq = 0;
 		this._appsReqSeq = 0;
 		this._trendDrawerSeq = 0;
-		this._pollInFlight = false;
-		this._fetchPromise = null;
-		this._queuedFullRefresh = false;
-		this._queuedPromise = null;
+		this._fastInFlight = false;
+		this._fastPromise = null;
+		this._slowInFlight = false;
+		this._slowPromise = null;
+		this._queuedSlowRefresh = false;
+		this._queuedSlowPromise = null;
 		this.clientsFilter = 'all';
 		this.clientsSort = 'total_desc';
 		this.clientsQuery = '';
@@ -402,109 +404,118 @@ return view.extend({
 		return null;
 	},
 
-	fetchAllDashboardData: function(forceSlow) {
+	fetchFastTraffic: function() {
 		var self = this;
-		if (this._fetchPromise) {
-			if (forceSlow) {
-				this._queuedFullRefresh = true;
-				if (!this._queuedPromise) {
-					this._queuedPromise = this._fetchPromise.then(function() {
-						self._queuedPromise = null;
-						if (self._queuedFullRefresh) {
-							self._queuedFullRefresh = false;
-							return self.fetchAllDashboardData(true);
-						}
-					}, function() {
-						self._queuedPromise = null;
-						if (self._queuedFullRefresh) {
-							self._queuedFullRefresh = false;
-							return self.fetchAllDashboardData(true);
-						}
-					});
-				}
-				return this._queuedPromise;
-			}
-			return this._fetchPromise;
-		}
-
-		var now = Date.now();
-		var needSlow = !!forceSlow || (now - this.lastSlowFetch >= 10000);
-		var isHistorical = (this.trafficRange === 'yesterday' || this.trafficRange === 'custom');
-		if (!needSlow && isHistorical) {
-			return Promise.resolve({ didSlow: false, skipped: true });
-		}
+		if (this._fastPromise)
+			return this._fastPromise;
 
 		var cs = (this.trafficRange === 'custom') ? (this.customStart || '') : '';
 		var ce = (this.trafficRange === 'custom') ? (this.customEnd || '') : '';
 		var reqSeq = ++this._trafficReqSeq;
-		var slowSeq = this._slowReqSeq;
-		this._pollInFlight = true;
+		this._fastInFlight = true;
 
-		var jobs = [
-			safeCall(zrpc.callTrafficLive(this.trafficRange, '', cs, ce))
-		];
-
-		var dashIdx = -1, healthIdx = -1, invIdx = -1;
-		var appsIdx = -1, qosListIdx = -1, logsIdx = -1, tagIdx = -1;
-		var snapIdx = -1, snapWants = [];
-
-		if (needSlow) {
-			this.lastSlowFetch = now;
-			slowSeq = ++this._slowReqSeq;
-
-			dashIdx = jobs.length;
-			jobs.push(safeCall(zrpc.callDashboard()));
-			healthIdx = jobs.length;
-			jobs.push(safeCall(zrpc.callSysHealth()));
-			invIdx = jobs.length;
-			jobs.push(safeCall(zrpc.callList('0')));
-
-			var modIds = ['wan_pulse', 'autodirect', 'live_flows', 'dns_radar', 'groups_curfew', 'proxy_map', 'device_timeline'];
-			modIds.forEach(function(mid) {
-				if (self.isWidgetVisible(mid)) {
-					if (mid === 'live_flows' && self.zwidgets && self.zwidgets.flowsFrozen) return;
-					snapWants.push(mid);
-				}
-			});
-			if (this.isWidgetVisible('proxy_map')) {
-				snapWants.push('proxy_ledger');
-			}
-			if (this.isWidgetVisible('events')) {
-				snapWants.push('ingress_radar');
-				logsIdx = jobs.length;
-				jobs.push(safeCall(zrpc.callLogList('12')));
-			}
-
-			snapIdx = jobs.length;
-			if (snapWants.length > 0) {
-				jobs.push(safeCall(zrpc.callModulesSnapshot(snapWants.join(','))));
-			} else {
-				jobs.push(safeCall(zrpc.callCapabilities()));
-			}
-
-			if (this.isWidgetVisible('apps')) {
-				appsIdx = jobs.length;
-				jobs.push(safeCall(zrpc.callAppStats(this.appsRange)));
-				qosListIdx = jobs.length;
-				jobs.push(safeCall(zrpc.callQosList()));
-			}
-			if (this.isWidgetVisible('qos')) {
-				tagIdx = jobs.length;
-				jobs.push(safeCall(zrpc.callTagView()));
-			}
-		}
-
-		this._fetchPromise = Promise.all(jobs).then(function(res) {
-			self._pollInFlight = false;
-			self._fetchPromise = null;
+		this._fastPromise = safeCall(zrpc.callTrafficLive(this.trafficRange, '', cs, ce)).then(function(res) {
+			self._fastInFlight = false;
+			self._fastPromise = null;
 			if (reqSeq === self._trafficReqSeq) {
-				self.trafficClients = res[0] || {};
+				self.trafficClients = res || {};
 				self.trafficTrend = self.trafficClients;
 				if (self.zlivechart && self.trafficRange !== 'yesterday' && self.trafficRange !== 'custom') {
 					self.zlivechart.ingestTraffic(self.trafficClients);
 				}
 			}
-			if (needSlow && slowSeq === self._slowReqSeq) {
+			return true;
+		}, function(err) {
+			self._fastInFlight = false;
+			self._fastPromise = null;
+			throw err;
+		});
+
+		return this._fastPromise;
+	},
+
+	fetchSlowDashboard: function(forceSlow) {
+		var self = this;
+		if (this._slowPromise) {
+			if (forceSlow) {
+				this._queuedSlowRefresh = true;
+				if (!this._queuedSlowPromise) {
+					this._queuedSlowPromise = this._slowPromise.then(function() {
+						self._queuedSlowPromise = null;
+						if (self._queuedSlowRefresh) {
+							self._queuedSlowRefresh = false;
+							return self.fetchSlowDashboard(true);
+						}
+						return false;
+					}, function() {
+						self._queuedSlowPromise = null;
+						if (self._queuedSlowRefresh) {
+							self._queuedSlowRefresh = false;
+							return self.fetchSlowDashboard(true);
+						}
+						return false;
+					});
+				}
+				return this._queuedSlowPromise;
+			}
+			return this._slowPromise;
+		}
+
+		var now = Date.now();
+		this.lastSlowFetch = now;
+		var slowSeq = ++this._slowReqSeq;
+		this._slowInFlight = true;
+
+		var jobs = [];
+		var dashIdx = -1, healthIdx = -1, invIdx = -1;
+		var appsIdx = -1, qosListIdx = -1, logsIdx = -1, tagIdx = -1;
+		var snapIdx = -1, snapWants = [];
+
+		dashIdx = jobs.length;
+		jobs.push(safeCall(zrpc.callDashboard()));
+		healthIdx = jobs.length;
+		jobs.push(safeCall(zrpc.callSysHealth()));
+		invIdx = jobs.length;
+		jobs.push(safeCall(zrpc.callList('0')));
+
+		var modIds = ['wan_pulse', 'autodirect', 'live_flows', 'dns_radar', 'groups_curfew', 'proxy_map', 'device_timeline'];
+		modIds.forEach(function(mid) {
+			if (self.isWidgetVisible(mid)) {
+				if (mid === 'live_flows' && self.zwidgets && self.zwidgets.flowsFrozen) return;
+				snapWants.push(mid);
+			}
+		});
+		if (this.isWidgetVisible('proxy_map')) {
+			snapWants.push('proxy_ledger');
+		}
+		if (this.isWidgetVisible('events')) {
+			snapWants.push('ingress_radar');
+			logsIdx = jobs.length;
+			jobs.push(safeCall(zrpc.callLogList('12')));
+		}
+
+		snapIdx = jobs.length;
+		if (snapWants.length > 0) {
+			jobs.push(safeCall(zrpc.callModulesSnapshot(snapWants.join(','))));
+		} else {
+			jobs.push(safeCall(zrpc.callCapabilities()));
+		}
+
+		if (this.isWidgetVisible('apps')) {
+			appsIdx = jobs.length;
+			jobs.push(safeCall(zrpc.callAppStats(this.appsRange)));
+			qosListIdx = jobs.length;
+			jobs.push(safeCall(zrpc.callQosList()));
+		}
+		if (this.isWidgetVisible('qos')) {
+			tagIdx = jobs.length;
+			jobs.push(safeCall(zrpc.callTagView()));
+		}
+
+		this._slowPromise = Promise.all(jobs).then(function(res) {
+			self._slowInFlight = false;
+			self._slowPromise = null;
+			if (slowSeq === self._slowReqSeq) {
 				self.selfcheck = {};
 				if (dashIdx >= 0) self.dash = res[dashIdx] || {};
 				if (healthIdx >= 0) self.health = res[healthIdx] || {};
@@ -527,14 +538,46 @@ return view.extend({
 				if (logsIdx >= 0) self.logEntries = (res[logsIdx] && res[logsIdx].entries) || [];
 				if (tagIdx >= 0) self.tagData = res[tagIdx] || {};
 			}
-			return { didSlow: needSlow };
+			return true;
 		}, function(err) {
-			self._pollInFlight = false;
-			self._fetchPromise = null;
+			self._slowInFlight = false;
+			self._slowPromise = null;
 			throw err;
 		});
 
-		return this._fetchPromise;
+		return this._slowPromise;
+	},
+
+	fetchAllDashboardData: function(forceSlow) {
+		var self = this;
+		if (forceSlow) {
+			return Promise.all([
+				this.fetchFastTraffic(),
+				this.fetchSlowDashboard(true)
+			]).then(function() {
+				return { didSlow: true };
+			});
+		}
+
+		var now = Date.now();
+		var needSlow = (now - this.lastSlowFetch >= 10000);
+		var isHistorical = (this.trafficRange === 'yesterday' || this.trafficRange === 'custom');
+
+		if (needSlow && !this._slowInFlight) {
+			this.fetchSlowDashboard(false).then(function(updated) {
+				if (updated && self.surface === 'dashboard') {
+					self.updateAllWidgets(true);
+				}
+			}).catch(function() {});
+		}
+
+		if (isHistorical || this._fastInFlight) {
+			return Promise.resolve({ didSlow: false, skipped: true });
+		}
+
+		return this.fetchFastTraffic().then(function() {
+			return { didSlow: false };
+		});
 	},
 
 	render: function() {
@@ -596,7 +639,7 @@ return view.extend({
 		if (!this._pollAdded) {
 			this._pollAdded = true;
 			this._pollFn = function() {
-				if (self.surface !== 'dashboard' || self.livePaused || document.hidden || self._pollInFlight)
+				if (self.surface !== 'dashboard' || self.livePaused || document.hidden)
 					return Promise.resolve();
 				self.pollTick = (self.pollTick + 1) % Math.max(1, self.pollSec);
 				if (self.pollTick !== 0)

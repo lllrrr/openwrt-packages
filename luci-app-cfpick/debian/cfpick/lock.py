@@ -93,12 +93,12 @@ def _take_lock(path, cap, log, label):
             started = _lock_started(path)
             age = int(time.time()) - started if started else 0
             if started and age > cap:
-                log.log("%s 的锁已持有 %ds 超过上限 %ds（PID %s 疑似僵死），接管" % (
+                log.warn("%s 的锁已持有 %ds 超过上限 %ds（PID %s 疑似僵死），接管" % (
                     label, age, cap, pid))
             else:
                 return False
         else:
-            log.log("%s 的锁为残留（PID %s 已不存在），接管" % (label, pid or "未知"))
+            log.warn("%s 的锁为残留（PID %s 已不存在），接管" % (label, pid or "未知"))
 
         shutil.rmtree(path, ignore_errors=True)
         attempts += 1
@@ -165,7 +165,7 @@ class RunLock:
             if name and name not in requested:
                 requested.append(name)
         if not requested:
-            self.log.log("没有可用的待测节点，本次跳过")
+            self.log.warn("没有可用的待测节点，本次跳过")
             return False
 
         cap = iterate_minutes * 60 + 1800 if iterate else 43200
@@ -179,10 +179,10 @@ class RunLock:
                     pass
                 acquired.append(name)
             else:
-                self.log.log("节点 %s 正在被另一个任务使用，本次跳过该节点（其余节点继续）" % name)
+                self.log.warn("节点 %s 正在被另一个任务使用，本次跳过该节点（其余节点继续）" % name)
 
         if not acquired:
-            self.log.log("所选节点都在使用，本次跳过")
+            self.log.warn("所选节点都在使用，本次跳过")
             return False
 
         self.node_names = acquired
@@ -269,18 +269,18 @@ def acquire_commit(logger, timeout=COMMIT_WAIT_SECONDS, should_stop=None):
             started = _lock_started(COMMIT_LOCK_DIR)
             age = int(time.time()) - started if started else 0
             if started and age > 43200:
-                logger.log("下载锁已持有 %ds（PID %s 疑似僵死），接管" % (age, pid))
+                logger.warn("下载锁已持有 %ds（PID %s 疑似僵死），接管" % (age, pid))
             else:
                 waited += 1
                 if waited % 30 == 0:
                     logger.log("等待其他任务完成下载/写回（已等待 %ds，PID %s）" % (waited, pid))
                 if waited >= timeout:
-                    logger.log("等待下载锁超过 %d 秒，本次放弃" % timeout)
+                    logger.warn("等待下载锁超过 %d 秒，本次放弃" % timeout)
                     return False
                 time.sleep(1)
                 continue
         else:
-            logger.log("下载锁为残留（PID %s 已不存在），接管" % (pid or "未知"))
+            logger.warn("下载锁为残留（PID %s 已不存在），接管" % (pid or "未知"))
         shutil.rmtree(COMMIT_LOCK_DIR, ignore_errors=True)
 
 

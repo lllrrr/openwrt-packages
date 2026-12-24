@@ -161,12 +161,61 @@ main() {
 	echo "$$ $LRPID" > "$PIDFILE"
 	rmdir "$LOCKDIR" 2>/dev/null
 
-	# 2s live traffic & honk poller
+	# 1.00s drift-compensated fixed-cadence live traffic & honk poller
 	(
 		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
+		_sleep_mode=int
+		if sleep 0.01 >/dev/null 2>&1; then
+			_sleep_mode=frac
+		elif command -v usleep >/dev/null 2>&1; then
+			_sleep_mode=usleep
+		elif command -v ucode >/dev/null 2>&1 && ucode -e 'sleep(1)' >/dev/null 2>&1; then
+			_sleep_mode=ucode
+		elif command -v lua >/dev/null 2>&1 && lua -e 'require("nixio").nanosleep(0,1000000)' >/dev/null 2>&1; then
+			_sleep_mode=lua
+		fi
+		_next=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
 		while :; do
 			run_lowprio ubus -S call zora.core honkpoll >/dev/null 2>&1
-			sleep 2
+			_now=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
+			case "$_now" in
+				''|*[!0-9]*) _rem=100; _next="" ;;
+				*)
+					case "$_next" in
+						''|*[!0-9]*) _next=$((_now + 100)) ;;
+						*) _next=$((_next + 100)) ;;
+					esac
+					_rem=$((_next - _now))
+					if [ "$_rem" -lt 10 ]; then
+						_rem=10
+						_next=$((_now + 10))
+					elif [ "$_rem" -gt 100 ]; then
+						_rem=100
+						_next=$((_now + 100))
+					fi
+					;;
+			esac
+			case "$_sleep_mode" in
+				frac)
+					if [ "$_rem" -ge 100 ]; then
+						sleep 1.00
+					else
+						sleep "$(printf '0.%02d' "$_rem")"
+					fi
+					;;
+				usleep)
+					if [ "$_rem" -ge 100 ]; then sleep 1; else usleep $((_rem * 10000)); fi
+					;;
+				ucode)
+					if [ "$_rem" -ge 100 ]; then sleep 1; else ucode -e "sleep($((_rem * 10)))"; fi
+					;;
+				lua)
+					if [ "$_rem" -ge 100 ]; then sleep 1; else lua -e "require('nixio').nanosleep(0,$((_rem * 10000000)))"; fi
+					;;
+				*)
+					sleep 1
+					;;
+			esac
 		done
 	) &
 	POLLPID=$!

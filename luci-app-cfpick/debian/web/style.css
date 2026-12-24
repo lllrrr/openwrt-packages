@@ -184,16 +184,18 @@ table.data td.ip { font-family: var(--mono); }
 .cron-table td.cron-command { white-space: normal; word-break: break-all; min-width: 260px; }
 .cron-table td.cron-raw { color: var(--muted); white-space: pre-wrap; word-break: break-all; }
 .cron-table td { vertical-align: middle; }
-.cron-table td .schedule-editor { flex-wrap: nowrap; min-width: 206px; }
+.cron-table td .schedule-editor { flex-wrap: nowrap; min-width: 280px; }
 .cron-table .row-actions { display: flex; gap: 6px; }
 .schedule-host { display: block; }
-.schedule-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.schedule-editor { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; min-width: 0; }
+.schedule-host .schedule-editor { flex-wrap: nowrap; }
 .schedule-editor select, .schedule-editor input {
   width: auto; min-height: 32px; padding: 5px 8px; font-size: 0.8rem;
 }
-.schedule-editor .sched-mode { min-width: 108px; }
-.schedule-editor .sched-time { min-width: 92px; }
-.schedule-editor .sched-weekday { min-width: 72px; }
+.schedule-editor .sched-mode { min-width: 104px; }
+.schedule-editor .sched-every { width: 58px; min-width: 58px; }
+.schedule-editor .sched-time { min-width: 88px; }
+.schedule-editor .sched-weekday { min-width: 68px; }
 .schedule-editor .sched-day { width: 70px; min-width: 70px; }
 .schedule-editor .sched-custom { flex: 1; min-width: 160px; font-family: var(--mono); }
 .task-add { margin-top: 12px; align-items: end; }
@@ -343,6 +345,8 @@ textarea { resize: vertical; font-family: var(--mono); font-size: 0.78rem; }
 @media (prefers-color-scheme: light) {
   .log-view { background: #121820; color: #d5e0ec; }
 }
+.log-view .log-warn { color: #e0a340; }
+.log-view .log-error { color: #ff6b5e; }
 
 .kv { display: grid; grid-template-columns: 100px 1fr; gap: 8px 16px; margin: 0 0 14px; }
 .kv dt { color: var(--muted); font-size: 0.8rem; }

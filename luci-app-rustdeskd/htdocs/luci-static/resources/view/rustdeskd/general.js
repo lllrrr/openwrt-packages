@@ -6,6 +6,7 @@
 'require uci';
 'require rpc';
 'require poll';
+'require session';
 
 /*
  * Constants
@@ -1546,6 +1547,21 @@ function handleCreateBackup(ev) {
 
 return view.extend({
 	load() {
+		const navEntry = (window.performance && performance.getEntriesByType)
+			? performance.getEntriesByType('navigation')[0]
+			: null;
+		const isReload = !!(navEntry && navEntry.type === 'reload');
+		let fromSamePage = false;
+		if (document.referrer) {
+			try {
+				fromSamePage = (new URL(document.referrer).pathname === window.location.pathname);
+			} catch (e) {}
+		}
+
+		if (!isReload && !fromSamePage) {
+			session.setLocalData('tab', null);
+		}
+
 		return Promise.all([
 			uci.load('rustdeskd'),
 			L.resolveDefault(callGetOverview(), null)

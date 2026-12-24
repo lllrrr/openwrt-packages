@@ -23,7 +23,7 @@ from . import paths
 
 FIELDS = 11       # fields written per line (11th is the per-node details)
 MIN_FIELDS = 10   # older files have no details column; keep reading them
-MAX_LINES = 400
+RETENTION_DAYS = 30   # keep entries from the last 30 days (by timestamp column)
 # Worker threads may report events concurrently; serialize append + trim so a
 # trim cannot rewrite the file while another line is being appended.
 _lock = threading.Lock()
@@ -67,20 +67,47 @@ def _write(record, path=None):
                 handle.write("\t".join(record) + "\n")
         except OSError:
             return record
-        _trim(target)
+        _prune(target)
     return record
 
 
-def _trim(target):
+def _is_day(text):
+    return (len(text) == 10 and text[4] == "-" and text[7] == "-"
+            and text.replace("-", "").isdigit())
+
+
+def _configured_days():
+    try:
+        from . import config
+        days = int(config.load().get("tasklog_retention_days") or RETENTION_DAYS)
+        return days if days > 0 else RETENTION_DAYS
+    except Exception:
+        return RETENTION_DAYS
+
+
+def _prune(target, days=None):
+    """Drop entries older than ``days`` (default from config, else 30)."""
     try:
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return
-    if len(lines) <= MAX_LINES:
+    days = _configured_days() if days is None else days
+    cutoff = time.strftime(
+        "%Y-%m-%d", time.localtime(time.time() - days * 86400))
+    kept = []
+    changed = False
+    for line in lines:
+        stamp = line[:10]
+        if _is_day(stamp) and stamp < cutoff:
+            changed = True
+            continue
+        kept.append(line)
+    if not changed:
         return
     tmp = Path(str(target) + ".tmp")
     try:
-        tmp.write_text("\n".join(lines[-MAX_LINES:]) + "\n", encoding="utf-8")
+        tmp.write_text("\n".join(kept) + ("\n" if kept else ""),
+                       encoding="utf-8")
         os.replace(tmp, target)
     except OSError:
         try:

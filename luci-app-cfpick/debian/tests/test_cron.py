@@ -245,6 +245,43 @@ class TaskWriteTests(unittest.TestCase):
         self.assertTrue(self.written.rstrip().endswith(
             "15 6 * * * %s run replace" % cron.cli_command()))
 
+    def test_add_every_weeks_guard(self):
+        first, second = self._patches()
+        with first, second:
+            cron.add_task("0 17 * * 1", "start", weeks=2)
+        line = self.written.rstrip().splitlines()[-1]
+        self.assertTrue(line.startswith("0 17 * * 1 [ $(( $(date +\\%s) "))
+        self.assertIn("604800 \\% 2 )) -eq 0 ] && ", line)
+        self.assertIn("%s run start" % cron.cli_command(), line)
+        self.assertEqual(cron.week_guard(line[len("0 17 * * 1 "):]), 2)
+
+    def test_save_sets_and_clears_every_weeks_guard(self):
+        first, second = self._patches()
+        with first, second:
+            cron.save_task(self.lines[3], "0 17 * * 1", enabled=True,
+                           weeks=2)
+        guarded = self.written.splitlines()[3]
+        self.assertIn("604800 \\% 2 )) -eq 0 ] && /usr/local/bin/cfpick run retest",
+                      guarded)
+        self.lines[3] = guarded
+        third, fourth = self._patches()
+        with third, fourth:
+            cron.save_task(self.lines[3], "0 17 * * 1", enabled=True,
+                           weeks=1)
+        self.assertEqual(self.written.splitlines()[3],
+                         "0 17 * * 1 /usr/local/bin/cfpick run retest")
+
+    def test_mode_change_keeps_existing_week_guard(self):
+        guard = ("[ $(( $(date +\\%s) / 604800 \\% 3 )) -eq 0 ] && ")
+        self.lines[3] = "0 17 * * 1 " + guard + "/usr/local/bin/cfpick run retest"
+        first, second = self._patches()
+        with first, second:
+            cron.save_task(self.lines[3], "0 17 * * 1", enabled=True,
+                           mode="test")
+        self.assertEqual(
+            self.written.splitlines()[3],
+            "0 17 * * 1 " + guard + "/usr/local/bin/cfpick run test")
+
     def test_add_appends_start_task(self):
         # The panel offers start for every added task, so the crontab manager
         # must accept it alongside retest/test/replace.

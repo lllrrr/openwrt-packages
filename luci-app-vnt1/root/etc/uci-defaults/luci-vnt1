@@ -1,12 +1,30 @@
 #!/bin/sh
 
+# ---- 兼容旧配置：vnt_forward 的写法 ----
+# “访问控制”在页面上是多选控件，只认空格分隔的单个字符串；
+# 旧版出厂配置把它写成了多行 uci 列表（list vnt_forward ...），
+# 列表形式下页面读不出勾选项（表现为只剩一项、其余选项丢失），
+# 客户端据此生成防火墙转发规则时也会漏项。这里统一合并为字符串；
+# 若完全缺少该项则补默认三项，避免一条转发规则都不建。
+if uci -q get vnt1.@vnt-cli[0] >/dev/null 2>&1; then
+	vfwd_list="$(uci -q export vnt1 2>/dev/null | sed -n "s/^	list vnt_forward '\(.*\)'$/\1/p" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+	if [ -n "$vfwd_list" ]; then
+		uci -q delete vnt1.@vnt-cli[0].vnt_forward
+		uci -q set vnt1.@vnt-cli[0].vnt_forward="$vfwd_list"
+		uci -q commit vnt1
+	elif [ -z "$(uci -q get vnt1.@vnt-cli[0].vnt_forward 2>/dev/null)" ]; then
+		uci -q set vnt1.@vnt-cli[0].vnt_forward='vntfwlan vntfwwan lanfwvnt'
+		uci -q commit vnt1
+	fi
+fi
+
 uci -q batch <<-EOF >/dev/null
 	delete ucitrack.@vnt1[-1]
 	add ucitrack vnt1
 	set ucitrack.@vnt1[-1].init=vnt1
 	commit ucitrack
 EOF
-chmod +x /etc/init.d/vnt1
-chmod +x /usr/bin/vnt1-watchdog
+[ -x /etc/init.d/vnt1 ] || chmod +x /etc/init.d/vnt1
+[ -x /usr/bin/vnt1-watchdog ] || chmod +x /usr/bin/vnt1-watchdog
 rm -rf /tmp/luci-indexcache /tmp/luci-modulecache
 exit 0

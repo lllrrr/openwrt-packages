@@ -124,7 +124,7 @@ def wait_online(cfg, logger=None, stop=None):
     if not _logged_offline:
         _logged_offline = True
         if logger:
-            logger.log("稳定参考 %s 无响应，判定本机断网，挂起等待网络恢复" % host)
+            logger.error("稳定参考 %s 无响应，判定本机断网，挂起等待网络恢复" % host)
     while offline(cfg):
         if stop is not None and stop():
             if logger:

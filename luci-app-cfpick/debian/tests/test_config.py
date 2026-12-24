@@ -16,6 +16,7 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(cfg["asn_slot_count"], 3)
         self.assertEqual(cfg["subnet_fail_limit"], 5)
         self.assertEqual(cfg["iterate_converge_count"], 5)
+        self.assertEqual(cfg["tasklog_retention_days"], 30)
         # 延迟含节点自身 RTT，默认不设上限，避免远端节点全被丢弃。
         self.assertEqual(cfg["latency_max"], 0)
         self.assertEqual(len(cfg["ip_lists"]), 5)
@@ -30,6 +31,7 @@ class NormalizeTests(unittest.TestCase):
             "asn_slot_count": 99,
             "subnet_fail_limit": -3,
             "iterate_converge_count": 999,
+            "tasklog_retention_days": 0,
             "test_count": 0,
             "loss_max": 5,
             "web": {"port": 99999},
@@ -40,6 +42,7 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(cfg["subnet_fail_limit"], 0)
         # Convergence threshold is independent of download_count and capped at 3000.
         self.assertEqual(cfg["iterate_converge_count"], 999)
+        self.assertEqual(cfg["tasklog_retention_days"], 1)
         self.assertEqual(cfg["test_count"], 1)
         self.assertEqual(cfg["loss_max"], 1.0)
         self.assertEqual(cfg["web"]["port"], 65535)

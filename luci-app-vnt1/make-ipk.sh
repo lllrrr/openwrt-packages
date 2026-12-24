@@ -107,7 +107,6 @@ cp -f "$SRC/root/etc/config/vnt1"              "$DATA/etc/config/vnt1"
 cp -f "$SRC/root/etc/init.d/vnt1"              "$DATA/etc/init.d/vnt1"
 cp -f "$SRC/root/etc/uci-defaults/luci-vnt1"   "$DATA/etc/uci-defaults/luci-vnt1"
 cp -f "$SRC/root/usr/bin/vnt1-watchdog"        "$DATA/usr/bin/vnt1-watchdog"
-
 # ---- 权限：数据文件 644，可执行脚本 755 ----
 chmod 644 "$DATA/usr/lib/lua/luci/controller/vnt1.lua" \
           "$DATA/usr/lib/lua/luci/model/cbi/vnt1.lua" \
@@ -150,7 +149,7 @@ Installed-Size: $isize
 Description: $TITLE
  在 LuCI 中配置并运行 vnt 客户端（vnt-cli）与服务端（vnts），并在客户端侧提供看门狗：
  定时读取 vnt-cli 的连接状态，发现服务端重启后客户端卡在 Connecting 状态时自动重启客户端
- 恢复连接；支持连接状态、ping、两者兼顾三种检测方式，支持指数退避（60→120→240→480→960 秒封顶）。
+ 恢复连接；支持连接状态、ping、两者兼顾三种检测方式，支持指数退避（15→30→60→120→240→480 秒封顶）。
 EOF
 
 # postinst：内容与 Makefile 中的 Package/$(PKG_NAME)/postinst 一致，
@@ -159,12 +158,11 @@ EOF
 cat > "$CTRL/postinst" <<'EOF'
 #!/bin/sh
 [ -n "$IPKG_INSTROOT" ] && exit 0
-chmod +x /etc/init.d/vnt1
-chmod +x /usr/bin/vnt1-watchdog
+[ -x /etc/init.d/vnt1 ] || chmod +x /etc/init.d/vnt1
+[ -x /usr/bin/vnt1-watchdog ] || chmod +x /usr/bin/vnt1-watchdog
 if [ -f /tmp/vnt1_backup ] ; then
   echo "发现vnt备份配置文件/tmp/vnt1_backup，开始恢复到/etc/config/vnt1"
   mv -f /tmp/vnt1_backup /etc/config/vnt1
-  echo "请前往 VPN - VNT 界面进行重启插件"
 fi
 # 首次安装时执行 uci-defaults（登记 ucitrack、清理 LuCI 缓存），执行后按惯例删除
 if [ -x /etc/uci-defaults/luci-vnt1 ]; then
@@ -173,6 +171,17 @@ if [ -x /etc/uci-defaults/luci-vnt1 ]; then
 fi
 rm -f /tmp/luci-indexcache.* 2>/dev/null
 rm -rf /tmp/luci-modulecache 2>/dev/null
+# 插件升级会替换 /etc/init.d/vnt1 与看门狗脚本，正在运行的实例仍是旧脚本拉起的，
+# 这里主动重启一次，避免“插件升级了、必须手工点重启才生效”。
+# 重启放到后台并延迟执行，不同步等待：钩子同步等待期间可能被安装前端或安装超时
+# 机制发送 SIGTERM，opkg 便报 “Child killed by signal 15 / ...postinst returned -1”。
+if [ -x /etc/init.d/vnt1 ] && [ "$(uci -q get vnt1.@vnt-cli[0].enabled)" = "1" ]; then
+	if command -v setsid >/dev/null 2>&1; then
+		setsid sh -c 'sleep 3; /etc/init.d/vnt1 restart' >/dev/null 2>&1 &
+	else
+		( sleep 3; /etc/init.d/vnt1 restart ) >/dev/null 2>&1 &
+	fi
+fi
 exit 0
 EOF
 chmod 755 "$CTRL/postinst"

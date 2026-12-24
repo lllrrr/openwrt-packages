@@ -4,6 +4,8 @@ const fs = require('fs');
 const uci = require('uci');
 
 const LOG_FILE = '/tmp/cfpick.log';
+const WARN_LOG_FILE = '/etc/cfpick/warn.log';
+const ERROR_LOG_FILE = '/etc/cfpick/error.log';
 const RESULT_DIR = '/tmp/cfpick';
 const RESULT_FILE = RESULT_DIR + '/result.csv';
 const RUN_PID_FILE = RESULT_DIR + '/current_run';
@@ -422,7 +424,13 @@ function interrupt() {
 
 // 每日一个运行日志：优先读当天的 /tmp/cfpick-YYYYMMDD.log；
 // 当天文件不存在时回退到兼容软链 /tmp/cfpick.log。
-function current_log_file() {
+function current_log_file(level) {
+	if (level == 'WARN')
+		return WARN_LOG_FILE;
+
+	if (level == 'ERROR')
+		return ERROR_LOG_FILE;
+
 	let out = command_output('date +%Y%m%d');
 	let day = trim((out && out.stdout) || '');
 
@@ -435,7 +443,8 @@ function current_log_file() {
 
 function get_log(req) {
 	let pos = int(req.args.pos || 0);
-	let chunk = read_file_chunk(current_log_file(), pos, (pos == 0) ? 262144 : 0);
+	let level = uc(req.args.level || '');
+	let chunk = read_file_chunk(current_log_file(level), pos, (pos == 0) ? 262144 : 0);
 
 	// 原样返回整行（含 [节点] / [保留] 等方括号段）——此前把 [..] 替换成换行
 	// 会把节点 ID 和保留/丢弃标签从日志页吞掉，无法按节点核对轮次。
@@ -1253,7 +1262,9 @@ function api_log_data(req) {
 	if (pos < 0)
 		pos = 0;
 
-	return get_log({ args: { pos: pos } });
+	let level = (req && req.args && req.args.level) ? uc(req.args.level) : '';
+
+	return get_log({ args: { pos: pos, level: level } });
 }
 
 // Whitespace tokenizer.  ucode's split() is string/regex based; this keeps the
@@ -1345,14 +1356,46 @@ function cron_node_flags(nodes) {
 }
 
 // Rewrite just the node selection, keeping paths and redirections byte-for-byte.
+// 「每 N 周」守卫：单条 cron 表达不了 N 周间隔，把周数判断放在命令前，
+// 仅当 epoch 周数能被 N 整除时执行。crontab 里 % 必须写成 \%。
+function cron_week_guard(command) {
+	let m = match(command, /^\[ \$\(\( \$\(date \+\\%s\) \/ 604800 \\% ([0-9]+) \)\) -eq 0 \] && (.*)$/);
+
+	return m ? int(m[1]) : 0;
+}
+
+function cron_strip_week_guard(command) {
+	let m = match(command, /^\[ \$\(\( \$\(date \+\\%s\) \/ 604800 \\% ([0-9]+) \)\) -eq 0 \] && (.*)$/);
+
+	return m ? m[2] : command;
+}
+
+function cron_apply_week_guard(command, weeks) {
+	let base = cron_strip_week_guard(command);
+	let value = int(weeks || 0);
+
+	if (value < 2)
+		return base;
+	if (value > 52)
+		value = 52;
+
+	return '[ $(( $(date +\\%s) / 604800 \\% ' + value + ' )) -eq 0 ] && ' + base;
+}
+
 function cron_set_nodes(command, nodes) {
-	return trim(replace(command, /[ \t]+--node=[^ \t]*/g, '')) +
+	let guard = cron_week_guard(command);
+	let base = cron_strip_week_guard(command);
+	let out = trim(replace(base, /[ \t]+--node=[^ \t]*/g, '')) +
 		cron_node_flags(nodes);
+
+	return guard > 1 ? cron_apply_week_guard(out, guard) : out;
 }
 
 function cron_is_run_command(command) {
 	// POSIX ERE (ucode): no "(?:...)" non-capturing groups.
-	return match(command, /^\S*cfpick(\.sh)?[ \t]+(start|retest|test|replace)([ \t]|$)/) != null;
+	let base = cron_strip_week_guard(command);
+
+	return match(base, /^\S*cfpick(\.sh)?[ \t]+(start|retest|test|replace)([ \t]|$)/) != null;
 }
 
 // A task belongs to this plugin when its command references the run script,
@@ -1578,7 +1621,8 @@ function api_task_save_data(req) {
 	let task = cron_task_entry(req);
 	let schedule = cron_normalize_schedule(task.args.schedule);
 	let enabled = ('' + (task.args.enabled ?? '1')) != '0';
-	let command = task.entry.command;
+	let existingWeeks = cron_week_guard(task.entry.command);
+	let command = cron_strip_week_guard(task.entry.command);
 	let mode = trim('' + (task.args.mode ?? ''));
 
 	if (!cron_valid_schedule(schedule))
@@ -1603,6 +1647,11 @@ function api_task_save_data(req) {
 	// field out keeps whatever the task already had.
 	if (task.args.nodes != null && cron_is_run_command(command))
 		command = cron_set_nodes(command, task.args.nodes);
+
+	let weeks = (task.args.weeks != null) ? int(task.args.weeks) : existingWeeks;
+
+	if (task.args.weeks != null || existingWeeks > 1)
+		command = cron_apply_week_guard(command, weeks);
 
 	let line = schedule + ' ' + command;
 
@@ -1655,6 +1704,9 @@ function api_task_add_data(req) {
 
 	if (args.nodes != null && cron_is_run_command(command))
 		command = cron_set_nodes(command, args.nodes);
+
+	if (args.weeks != null)
+		command = cron_apply_week_guard(command, args.weeks);
 
 	let line = schedule + ' ' + command;
 

@@ -316,7 +316,7 @@ def _check(cfg, name, target, logger):
     if error:
         return False, 0.0, error
     if target.get("dns_pending"):
-        logger.log("监测 [%s] 域名解析未跟上最新结果，先测已发布 IP %s" % (
+        logger.warn("监测 [%s] 域名解析未跟上最新结果，先测已发布 IP %s" % (
             name, target.get("ip") or ""))
     try:
         binary, core_type = core.ensure_core(cfg)
@@ -389,7 +389,7 @@ def spawn(name, logger=None):
             [sys.executable, "-m", "cfpick", "monitor", "--node", name], logger)
     except OSError as exc:
         if logger:
-            logger.log("无法启动节点 %s 的后台监测: %s" % (name, exc))
+            logger.warn("无法启动节点 %s 的后台监测: %s" % (name, exc))
         return False
     if logger:
         logger.log("节点 %s 已成功后监测启动（PID %d，每 %ds 复测一次）" % (
@@ -417,7 +417,7 @@ def _spawn_retest(name, logger):
         process = _spawn_detached(
             [sys.executable, "-m", "cfpick", "monitor-retest", "--node", name], logger)
     except OSError as exc:
-        logger.log("监测触发复测失败 [%s]: %s" % (name, exc))
+        logger.warn("监测触发复测失败 [%s]: %s" % (name, exc))
         return False
     logger.log("已触发节点 %s 的快速复测 + 正常复测（PID %d）" % (name, process.pid))
     return True
@@ -512,7 +512,7 @@ def watch(name):
             # 参考地址（netcheck_target，默认阿里 DNS）不响应时本轮直接跳过，
             # 不探测、不计失败，恢复后照常监视。
             if netcheck.offline(cfg):
-                logger.log("监测 [%s] 稳定参考 %s 无响应，判定本机断网，本轮跳过" % (
+                logger.error("监测 [%s] 稳定参考 %s 无响应，判定本机断网，本轮跳过" % (
                     name, netcheck.target(cfg)))
                 logger.size_guard()
                 if not _sleep(settings["interval"], name):
@@ -526,7 +526,7 @@ def watch(name):
                 # 探测失败但参考地址也不通：网络可能在探测途中掉线，本轮不计
                 # 失败（保持上一次状态显示），避免断网期间触发整条复测链。
                 if not ok and netcheck.offline(cfg):
-                    logger.log("监测 [%s] %s 失败，但稳定参考 %s 也无响应，"
+                    logger.error("监测 [%s] %s 失败，但稳定参考 %s 也无响应，"
                                "判定本机断网，本轮不计失败" % (
                                    name, target.get("label") or name,
                                    netcheck.target(cfg)))
@@ -539,7 +539,7 @@ def watch(name):
                         logger.log("监测 [%s] %s 延迟 %.2fms [正常]" % (
                             name, label, latency))
                     else:
-                        logger.log("监测 [%s] %s 失败（连续 %d/%d 次）%s" % (
+                        logger.warn("监测 [%s] %s 失败（连续 %d/%d 次）%s" % (
                             name, label, failures, settings["failures"],
                             (": " + detail) if detail else ""))
                         tasklog.event(
@@ -562,7 +562,7 @@ def watch(name):
     except SystemExit:
         raise
     except Exception as exc:  # a monitor bug must not leave a stale lock
-        logger.log("监测 [%s] 异常退出: %s" % (name, exc))
+        logger.error("监测 [%s] 异常退出: %s" % (name, exc))
     finally:
         _Current.engine = None
         if old_term is not None:

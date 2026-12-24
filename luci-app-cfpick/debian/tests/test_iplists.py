@@ -168,8 +168,14 @@ class _Log:
     def __init__(self):
         self.lines = []
 
-    def log(self, message):
+    def log(self, message, level="INFO"):
         self.lines.append(str(message))
+
+    def warn(self, message):
+        self.log(message, level="WARN")
+
+    def error(self, message):
+        self.log(message, level="ERROR")
 
 
 class MultiSourceTests(unittest.TestCase):
