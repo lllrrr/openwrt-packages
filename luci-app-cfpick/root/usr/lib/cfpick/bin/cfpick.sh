@@ -2770,10 +2770,10 @@ nt_download_one_ip() {
     [ -s "$_cfg" ] || _cfg="/tmp/etc/passwall/${_flag}.yaml"
     if [ ! -s "$_cfg" ]; then
         _verify=0; _verr="config-missing"
-        echolog_warn "下载测速校验失败：内核配置 ${_cfg} 不存在（未生成配置），跳过该 IP"
+        echolog "下载测速校验失败：内核配置 ${_cfg} 不存在（未生成配置），跳过该 IP"
     elif ! grep -qF -- "$_ip" "$_cfg" 2>/dev/null; then
         _verify=0; _verr="config-ip-mismatch"
-        echolog_warn "下载测速校验失败：内核配置未指向候选 IP ${_ip}，跳过该 IP"
+        echolog "下载测速校验失败：内核配置未指向候选 IP ${_ip}，跳过该 IP"
     fi
     # 就绪轮询（curl rc 7 = SOCKS 尚未就绪）+ 一次下载测速。--max-time 截断时 curl 返回 28，
     # 但已下载字节数与平均速度仍然有效，故 0 / 28 都接受（前提是 HTTP 2xx 且确实收到数据）。
@@ -2811,7 +2811,7 @@ nt_download_one_ip() {
     # 与 --max-time 截断同码）。此时这段低速不能当有效速度，直接判失败。
     if [ "$_rc" = "28" ] && \
         [ "$(awk -v s="${_bps:-0}" -v lim="$DL_FAST_FAIL_BPS" 'BEGIN{print ((s+0) < (lim+0)) ? 1 : 0}')" = "1" ]; then
-        echolog_warn "下载测速快速死亡：${_ip} 平均 ${_bps:-0} 字节/秒（低于 ${DL_FAST_FAIL_BPS} 字节/秒 持续 ${DL_FAST_FAIL_TIME}s），已下载 ${_bytes:-0} 字节，判失败"
+        echolog "下载测速快速死亡：${_ip} 平均 ${_bps:-0} 字节/秒（低于 ${DL_FAST_FAIL_BPS} 字节/秒 持续 ${DL_FAST_FAIL_TIME}s），已下载 ${_bytes:-0} 字节，判失败"
         NT_DL_SPEED=0
         return 0
     fi
@@ -2959,7 +2959,7 @@ nt_download_phase() {
                 echolog "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} 速度 ${_spd} MB/s [保留]"
             else
                 _failed=$((_failed + 1))
-                echolog_warn "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
+                echolog "下载测速 [${_Wn}] ${_i}/${_cnt} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
             fi
             # 记录本轮下载明细（供概览页任务日志）：IP、延迟、丢包、速度、ASN/机房、结果。
             _dllat=$(printf '%s' "$_line" | cut -d, -f5)
@@ -3028,7 +3028,7 @@ nt_download_phase() {
                     echolog "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} 速度 ${_spd} MB/s [保留]"
                 else
                     _failed=$((_failed + 1))
-                    echolog_warn "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
+                    echolog "下载测速 [${_Wn}] 补测 ${_j}/${_cnt2} - ${_ip} 下载失败 [丢弃]${NT_DL_DIAG:+（${NT_DL_DIAG}）}"
                 fi
                 _dllat=$(printf '%s' "$_line" | cut -d, -f5)
                 _dlloss=$(printf '%s' "$_line" | cut -d, -f4)
@@ -3482,7 +3482,7 @@ node_test_worker() {
             _skip="$(nt_probe_skip_reason "$_flag" "$_ip" "$_cur")"
         fi
         if [ -n "$_skip" ]; then
-            echolog_warn "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
+            echolog "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
             continue
         fi
         _out=$(nt_probe_one_ip "$_W" "$_ip" "$_purl" "$_tmo" "$_probes" "$_port" "$_flag" "$_tcap" "$_cur" "$_cur_asn")
@@ -3513,11 +3513,7 @@ node_test_worker() {
         fi
         local _st
         _st=$([ "$_keep" = "1" ] && echo "保留" || echo "丢弃")
-        if [ "$_keep" = "1" ]; then
-            echolog "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
-        else
-            echolog_warn "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
-        fi
+        echolog "进度: 走节点测速 [${_Wn}] ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
         # 快速复测：凑够下载候选数（download_test_count）即停止延迟探测。
         if [ "${QUICK_STOP_AFTER:-0}" -gt 0 ] 2>/dev/null && \
            [ "$_kept" -ge "${QUICK_STOP_AFTER:-0}" ] 2>/dev/null; then
@@ -3648,7 +3644,7 @@ node_iterate_worker() {
                 _skip="$(nt_probe_skip_reason "${_flag}_p${_pass}" "$_ip" "$_cur")"
             fi
             if [ -n "$_skip" ]; then
-                echolog_warn "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
+                echolog "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} [跳过: ${_skip}]"
                 continue
             fi
             _out=$(nt_probe_one_ip "$_W" "$_ip" "$_purl" "$_tmo" "$_probes" "$_port" "${_flag}_p${_pass}" "$_tcap" "$_cur" "$_cur_asn")
@@ -3663,11 +3659,7 @@ node_iterate_worker() {
             }
             local _st
             _st=$([ "$_keep" = "1" ] && echo "保留" || echo "丢弃")
-            if [ "$_keep" = "1" ]; then
-                echolog "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
-            else
-                echolog_warn "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
-            fi
+            echolog "迭代: [${_Wn}] 第 ${_pass} 轮 ${_idx2}/${_total} ($((_idx2*100/_total))%) - ${_ip} 延迟 ${_avg}ms 丢包 ${_loss} [${_st}]"
         done
         # 本轮通过集原子落盘：有数据才覆盖结果文件并收缩候选；全挂则保留上一轮结果并退出。
         # 本轮若被停止/到点截断（只测了部分候选），未测到的 IP 沿用上一轮结果 —— 否则

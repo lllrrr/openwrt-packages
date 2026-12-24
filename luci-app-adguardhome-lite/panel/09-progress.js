@@ -97,8 +97,10 @@
 	}
 
 	function showProgress(text) {
-		var wrap = $('agh-progress-wrap');
-		if (wrap) wrap.hidden = false;
+		var modal = $('agh-core-progress-modal');
+		if (modal) modal.hidden = false;
+		var closeBtn = $('agh-progress-close');
+		if (closeBtn) closeBtn.hidden = true;
 		var log = $('agh-progress-log');
 		if (log && text) log.textContent = text;
 		var stateEl = $('agh-progress-state');
@@ -107,9 +109,14 @@
 	}
 
 	function hideProgress() {
-		var wrap = $('agh-progress-wrap');
-		if (wrap) wrap.hidden = true;
+		var modal = $('agh-core-progress-modal');
+		if (modal) modal.hidden = true;
 		updateProgressBar('', true, false);
+	}
+
+	function closeProgress() {
+		if (state.updateTimer) return;
+		hideProgress();
 	}
 
 	function startProgressPoll() {
@@ -121,6 +128,7 @@
 
 		async function tick() {
 			ticks++;
+			var closeBtn = $('agh-progress-close');
 			try {
 				var d = await apiGet(U.coreProgress);
 				var log = $('agh-progress-log');
@@ -142,9 +150,9 @@
 					state.busy = false;
 					if (stateEl) stateEl.textContent = d.code === 0 ? '完成' : ('失败（错误码 ' + d.code + '）');
 					updateProgressBar('', false, d.code === 0);
+					if (closeBtn) closeBtn.hidden = false;
 					refreshStatus(true);
 					showToast(d.code === 0 ? '内核安装/更新完成' : '安装失败，请查看日志', d.code === 0 ? 'ok' : 'bad');
-					if (d.code === 0) setTimeout(hideProgress, 3000);
 					return;
 				}
 				if (ticks < 8) {
@@ -154,11 +162,13 @@
 					state.updateTimer = null;
 					state.busy = false;
 					if (stateEl) stateEl.textContent = '未检测到任务';
+					if (closeBtn) closeBtn.hidden = false;
 					showToast('未能启动安装任务，请查看运行日志', 'bad');
 				}
 			} catch (err) {
 				state.updateTimer = null;
 				state.busy = false;
+				if (closeBtn) closeBtn.hidden = false;
 				handleApiError(err);
 			}
 		}

@@ -51,11 +51,31 @@ preset_entry() {
 EOF
 }
 
+# 按 UCI preset_source 决定首次写入的预置订阅地址（jsdelivr / github / auto）。
+# 与 preset.lua 的默认源策略保持一致：auto、jsdelivr 走 jsDelivr 主入口；
+# github 在配置了反代时优先走反代（raw.githubusercontent.com 国内多数线路不通）。
+resolve_preset_base() {
+    case "$preset_source" in
+        github)
+            case "$github_proxy" in
+                ghproxy.net|gh-proxy.org|ghproxy.cc|ghproxy.com)
+                    echo "https://${github_proxy}/https://raw.githubusercontent.com/Ozero-top/AdguardHome-Rrules/dist"
+                    return 0
+                    ;;
+            esac
+            echo "https://raw.githubusercontent.com/Ozero-top/AdguardHome-Rrules/dist"
+            ;;
+        *)
+            echo "https://cdn.jsdelivr.net/gh/Ozero-top/AdguardHome-Rrules@dist"
+            ;;
+    esac
+}
+
 # 生成对应档位的预置订阅条目；内存偏小时只保留安全防护与跟踪统计
 preset_filters() {
     _tier="$1"
     _low="$2"
-    _base="https://cdn.jsdelivr.net/gh/Ozero-top/AdguardHome-Rrules@dist"
+    _base="$preset_base_url"
     preset_entry "$_tier/security" "AGH 安全防护" 601
     if [ "$_low" = "1" ]; then
         preset_entry "$_tier/tracking" "AGH 跟踪统计" 604
@@ -93,6 +113,12 @@ chmod 600 "$configpath" 2>/dev/null
 # 内存不足 384MB 时只写安全防护与跟踪统计 2 个，优先保证路由器可用内存）
 preset_tier=$(detect_mem_tier)
 preset_low=$(detect_mem_low)
+preset_base_url=$(resolve_preset_base)
+# 模板自带的默认白名单订阅也跟随所选下载源（与 preset.lua 的迁移逻辑一致）
+if [ "$preset_base_url" != "https://cdn.jsdelivr.net/gh/Ozero-top/AdguardHome-Rrules@dist" ]; then
+    sed -i "s#https://cdn.jsdelivr.net/gh/Ozero-top/AdguardHome-Rrules@dist#${preset_base_url}#g" "$configpath" \
+        || fail_bootstrap "更新白名单下载地址失败。"
+fi
 preset_block="$configpath.preset.$$"
 preset_tmp="$configpath.tmp.$$"
 preset_filters "$preset_tier" "$preset_low" > "$preset_block" || fail_bootstrap "生成预置规则条目失败。"

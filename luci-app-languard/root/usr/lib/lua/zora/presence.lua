@@ -101,6 +101,24 @@ local function is_valid_ipv4(ip)
 	return a <= 255 and b <= 255 and c <= 255 and d <= 255
 end
 
+local function load_names()
+	local raw = nil
+	if D.load_names then
+		raw = D.load_names()
+	else
+		raw = load_json_map(D.NAME_FILE or (sdir() .. "/names.json"), function() return {} end)
+	end
+	if type(raw) ~= "table" then return {} end
+	local out = {}
+	for k, v in pairs(raw) do
+		local nm = norm_mac(k)
+		if nm and type(v) == "string" and v ~= "" then
+			out[nm] = v
+		end
+	end
+	return out
+end
+
 -- Fast parallel L2 reachability probe (<= ~1.2s total for up to 12 IPs) so
 -- quiet wired hosts whose Linux neigh entry aged to STALE never flap offline.
 local function default_probe_l2_batch(ips)
@@ -241,7 +259,7 @@ local function push_event(doc, ev)
 	sort_and_trim_events(doc)
 end
 
-local function ensure_dev(doc, mac, dv, neigh, known_entry, now)
+local function ensure_dev(doc, mac, dv, neigh, known_entry, now, custom_name)
 	local d = doc.devs[mac]
 	if type(d) ~= "table" then
 		local k_first = (type(known_entry) == "table" and tonumber(known_entry.first)) or 0
@@ -267,7 +285,8 @@ local function ensure_dev(doc, mac, dv, neigh, known_entry, now)
 	local ip = (dv and dv.ip and dv.ip ~= "" and dv.ip)
 		or (neigh and neigh.ip and neigh.ip ~= "" and neigh.ip)
 		or d.ip or ""
-	local name = (dv and dv.host and dv.host ~= "" and dv.host)
+	local name = (custom_name and custom_name ~= "" and custom_name)
+		or (dv and dv.host and dv.host ~= "" and dv.host)
 		or (d.name and d.name ~= "" and d.name)
 		or ""
 	local vendor = (dv and dv.vendor and dv.vendor ~= "" and dv.vendor)
@@ -474,6 +493,7 @@ local function sample_unlocked(now)
 	end
 
 	local dev_list = (D.collect_devices_lite and D.collect_devices_lite()) or {}
+	local names = load_names()
 	local known = load_json_map(known_file(), function() return {} end)
 	local live = load_json_map(live_file(), function() return nil end)
 	local hist = load_hist()
@@ -541,7 +561,7 @@ local function sample_unlocked(now)
 	for _, mac in ipairs(mac_list) do
 		local dv = dev_by_mac[mac]
 		local neigh = neigh_by_mac[mac]
-		local d = ensure_dev(doc, mac, dv, neigh, known[mac], now)
+		local d = ensure_dev(doc, mac, dv, neigh, known[mac], now, names[mac])
 		local ip = d.ip or ""
 
 		local conns = (ip ~= "" and tonumber(live_conns[ip])) or 0
@@ -708,6 +728,66 @@ function M.sample(now_override)
 	return res
 end
 
+function M.ip_to_mac()
+	local doc = load_json_map(p_tmp(), function() return nil end)
+	if not doc or type(doc.devs) ~= "table" then
+		doc = load_json_map(p_file(), function() return nil end)
+	end
+	local out = {}
+	local best_ts = {}
+	if type(doc) == "table" and type(doc.devs) == "table" then
+		for mac, d in pairs(doc.devs) do
+			local nm = norm_mac(mac)
+			if nm and type(d) == "table" and type(d.ip) == "string" and d.ip ~= "" then
+				local ts = math.max(
+					tonumber(d.last_seen) or 0,
+					tonumber(d.online_since) or 0,
+					tonumber(d.first_seen) or 0
+				)
+				if best_ts[d.ip] == nil or ts > best_ts[d.ip] or (ts == best_ts[d.ip] and nm < out[d.ip]) then
+					best_ts[d.ip] = ts
+					out[d.ip] = nm
+				end
+			end
+		end
+	end
+	return out
+end
+
+function M.update_name(mac, name)
+	local nm = norm_mac(mac)
+	if not nm then return false end
+	name = trim(name)
+	local lk = jsonm.lock(p_tmp(), 2)
+	local ok_run, res = pcall(function()
+		local doc = load_json_map(p_tmp(), function() return nil end)
+		if not doc or type(doc.devs) ~= "table" then
+			doc = load_json_map(p_file(), function() return nil end)
+		end
+		if type(doc) ~= "table" or type(doc.devs) ~= "table" then return false end
+		local changed = false
+		for k, d in pairs(doc.devs) do
+			if norm_mac(k) == nm and type(d) == "table" then
+				d.name = name
+				changed = true
+			end
+		end
+		for _, ev in ipairs(doc.events or {}) do
+			if type(ev) == "table" and norm_mac(ev.mac) == nm then
+				ev.name = name
+				changed = true
+			end
+		end
+		if changed then
+			return save_json_map(p_tmp(), doc)
+		end
+		return false
+	end)
+	if lk then jsonm.unlock(lk) end
+	if not ok_run then return false end
+	return res == true
+end
+
 function M.view(now_override)
 	local now = tonumber(now_override) or now_ts()
 	local doc = load_json_map(p_tmp(), function() return nil end)
@@ -719,6 +799,7 @@ function M.view(now_override)
 		doc = { devs = {}, events = {} }
 	end
 
+	local names = load_names()
 	local dev_list = (D.collect_devices_lite and D.collect_devices_lite()) or {}
 	local dev_by_mac = {}
 	for _, dv in ipairs(dev_list) do
@@ -762,9 +843,11 @@ function M.view(now_override)
 			local emac = norm_mac(ev.mac) or tostring(ev.mac or "")
 			local dev_d = doc.devs and doc.devs[emac]
 			local dv = dev_by_mac[emac]
-			local ename = (dv and dv.host and dv.host ~= "" and dv.host)
+			local custom = (emac ~= "" and names[emac] and names[emac] ~= "" and names[emac]) or nil
+			local ename = custom
+				or (dv and dv.host and dv.host ~= "" and dv.host)
 				or (dev_d and dev_d.name and dev_d.name ~= "" and dev_d.name)
-				or ev.name or ""
+				or (ev.name and ev.name ~= "" and ev.name) or ""
 			local evendor = (dv and dv.vendor and dv.vendor ~= "" and dv.vendor)
 				or (dev_d and dev_d.vendor and dev_d.vendor ~= "" and dev_d.vendor)
 				or ev.vendor or ""
@@ -808,7 +891,9 @@ function M.view(now_override)
 		if nm and type(d) == "table" then
 			local dv = dev_by_mac[nm]
 			local ip = (dv and dv.ip and dv.ip ~= "" and dv.ip) or (d.ip or "")
-			local name = (dv and dv.host and dv.host ~= "" and dv.host)
+			local custom = (names[nm] and names[nm] ~= "" and names[nm]) or nil
+			local name = custom
+				or (dv and dv.host and dv.host ~= "" and dv.host)
 				or (d.name and d.name ~= "" and d.name) or ""
 			local vendor = (dv and dv.vendor and dv.vendor ~= "" and dv.vendor)
 				or (d.vendor and d.vendor ~= "" and d.vendor) or ""

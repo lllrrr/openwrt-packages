@@ -1394,3 +1394,9 @@ msgstr "New to UPnP NAT Relay? Run the setup wizard first to match your downstre
 
 msgid "Show beginner guide again"
 msgstr "Show beginner guide again"
+
+msgid "Setup is saved. This page is for later adjustments; return to Overview to check service status and mappings."
+msgstr ""
+
+msgid "Back to overview"
+msgstr ""

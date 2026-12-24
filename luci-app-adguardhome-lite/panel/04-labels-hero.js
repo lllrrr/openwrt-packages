@@ -7,7 +7,6 @@
 	function modeLabel(mode, flavor) {
 		if (mode === 'takeover') return '接管 53 端口';
 		if (mode === 'passwall') return (flavor === '2' ? 'PassWall2' : 'PassWall') + ' 前置';
-		if (mode === 'openclash') return 'Clash 串联（已下线）';
 		if (mode === 'clashfirst') return 'Clash 前置（Clash → AGH → 真实 DNS）';
 		if (mode === 'none') return '仅面板（不接管 DNS）';
 		return 'DNSMasq 上游';
@@ -36,7 +35,6 @@
 		if (d.dns_mode === 'passwall') {
 			return '客户端 → 53 AGH → ' + (d.passwall_dns_port || '11400') + ' PassWall DNS → 分流';
 		}
-		if (d.dns_mode === 'openclash') return '客户端 → 53 DNSMasq → 5333 AGH → ' + cdp + ' Clash DNS';
 		if (d.dns_mode === 'clashfirst') return '客户端 → Clash 劫持 → ' + cdp + ' Clash DNS → 5335 AGH → 真实 DNS';
 		if (d.dns_mode === 'none') return '不接管 DNS，仅保留管理面板';
 		return '客户端 → 53 DNSMasq → 5333 AGH → 自动选择上游';

@@ -280,9 +280,6 @@ textarea:disabled {
 	font-weight: 600;
 	color: var(--agh-strong);
 }
-.agh-form-grid-tight {
-	gap: 10px 16px;
-}
 .agh-form-actions {
 	display: flex;
 	align-items: center;

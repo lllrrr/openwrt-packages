@@ -828,7 +828,7 @@ class Engine:
             if size < 16384:
                 return 0.0
             if rc == 28 and speed < DL_FAST_FAIL_BPS:
-                self.log.warn("下载测速快速死亡：%s 平均 %.0f 字节/秒（低于 %d 字节/秒 持续 %ds），已下载 %.0f 字节，判失败" % (
+                self.log.log("下载测速快速死亡：%s 平均 %.0f 字节/秒（低于 %d 字节/秒 持续 %ds），已下载 %.0f 字节，判失败" % (
                     ip, speed, DL_FAST_FAIL_BPS, DL_FAST_FAIL_TIME, size))
                 return 0.0
             # curl 的 speed_download 把 TCP/TLS 握手和 TTFB 也算进分母，小文件会被
@@ -878,7 +878,7 @@ class Engine:
             skip = self._probe_skip_reason(ip, current_ip, asn_id,
                                            asn_passes, subnet_fails)
             if skip:
-                self.log.warn("进度: 走节点测速 [%s] %d/%d (%d%%) - %s [跳过: %s]" % (
+                self.log.log("进度: 走节点测速 [%s] %d/%d (%d%%) - %s [跳过: %s]" % (
                     node["name"], index, total, index * 100 // total, ip, skip))
                 continue
             probed = index
@@ -896,7 +896,7 @@ class Engine:
                 status = "保留" + ("（%s）" % reason if reason else "")
             else:
                 status = "丢弃: %s" % reason if reason else "丢弃"
-            (self.log.log if keep else self.log.warn)("进度: 走节点测速 [%s] %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
+            self.log.log("进度: 走节点测速 [%s] %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
                 node["name"], index, total, index * 100 // total, ip, avg, loss,
                 status))
             if stop_after and len(rows) >= stop_after:
@@ -968,7 +968,7 @@ class Engine:
                 skip = self._probe_skip_reason(ip, current_ip, asn_id,
                                                asn_passes, subnet_fails)
                 if skip:
-                    self.log.warn("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s [跳过: %s]" % (
+                    self.log.log("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s [跳过: %s]" % (
                         name, round_no, index, total, index * 100 // total, ip, skip))
                     continue
                 keep, sent, recv, loss, avg, reason = self._probe_ip(
@@ -983,7 +983,7 @@ class Engine:
                     status = "保留" + ("（%s）" % reason if reason else "")
                 else:
                     status = "丢弃: %s" % reason if reason else "丢弃"
-                (self.log.log if keep else self.log.warn)("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
+                self.log.log("迭代: [%s] 第 %d 轮 %d/%d (%d%%) - %s 延迟 %.2fms 丢包 %.2f [%s]" % (
                     name, round_no, index, total, index * 100 // total, ip, avg, loss,
                     status))
 
@@ -1312,7 +1312,7 @@ class Engine:
                         node["name"], label, index, len(stage_rows), row.ip, speed))
                 else:
                     diag = ("（%s）" % self._dl_diag) if self._dl_diag else ""
-                    self.log.warn("下载测速 [%s] %s%d/%d - %s 下载失败 [丢弃]%s" % (
+                    self.log.log("下载测速 [%s] %s%d/%d - %s 下载失败 [丢弃]%s" % (
                         node["name"], label, index, len(stage_rows), row.ip, diag))
 
         run_stage(stage1, "")

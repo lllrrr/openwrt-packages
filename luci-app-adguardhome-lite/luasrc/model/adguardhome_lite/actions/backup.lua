@@ -281,6 +281,19 @@ function M.backup_import(ctx)
                         whitelist = f.whitelist == true
                     })
                     if ctx.agh_api("/control/filtering/add_url", "POST", body) == "200" then
+                        -- AGH 新增订阅默认启用，导出时已停用的列表要再置回停用
+                        if f.enabled == false then
+                            ctx.agh_api("/control/filtering/set_url", "POST", jsonc.stringify({
+                                url = f.url,
+                                whitelist = f.whitelist == true,
+                                data = {
+                                    name = f.name or f.url,
+                                    url = f.url,
+                                    enabled = false,
+                                    whitelist = f.whitelist == true
+                                }
+                            }))
+                        end
                         restored_filters = restored_filters + 1
                     end
                 end

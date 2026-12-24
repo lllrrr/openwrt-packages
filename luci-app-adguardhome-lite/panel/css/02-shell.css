@@ -178,20 +178,6 @@ html.agh-layout-fluid .agh-app {
 	cursor: progress;
 }
 
-.agh-core-badge {
-	display: inline-flex;
-	align-items: center;
-	height: 24px;
-	padding: 0 9px;
-	border: 1px solid var(--agh-border);
-	border-radius: var(--agh-radius-xs);
-	background: var(--agh-surface-2);
-	font-family: var(--agh-mono);
-	font-size: 12px;
-	color: var(--agh-muted);
-	white-space: nowrap;
-}
-
 .agh-update-tip {
 	height: 26px;
 	padding: 0 11px;
@@ -272,11 +258,6 @@ html.agh-layout-fluid #agh-layout-toggle .agh-ico-compress {
 	background: var(--agh-warning-soft);
 	color: var(--agh-warning);
 	border-color: var(--agh-warning);
-}
-.agh-pill-bad {
-	background: var(--agh-danger-soft);
-	color: var(--agh-danger);
-	border-color: var(--agh-danger);
 }
 .agh-pill-muted {
 	background: var(--agh-surface-2);
@@ -470,9 +451,6 @@ a.agh-badge:hover {
 	background: var(--agh-warning-soft);
 	color: var(--agh-warning);
 	line-height: 1.65;
-}
-.agh-stats-notice {
-	color: var(--agh-muted);
 }
 .agh-stats-alert {
 	margin-top: 8px;

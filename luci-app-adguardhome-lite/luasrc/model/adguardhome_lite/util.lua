@@ -48,8 +48,6 @@ local function valid_ipv6(addr)
     return colons == 7
 end
 
-M.valid_ipv6 = valid_ipv6
-
 function M.valid_client_spec(spec)
     local addr, bits = spec:match("^([^/]+)/(%d+)$")
     if addr then
@@ -126,6 +124,34 @@ end
 -- 缓存里的版本可能带 v 前缀或空白，统一后再比较
 function M.clean_tag(v)
     return (tostring(v or ""):gsub("%s+", ""):gsub("^[vV]", ""))
+end
+
+-- 包管理器版本可能带默认发行号：VERSION=1.3.18 构建为 1.3.18-1，而 Release 标签是 1.3.18。
+-- 仅当去掉末尾 -1 后的版本确实存在于发布列表中时才归一，避免误改 1.3.13-1 这类本身即标签的版本。
+function M.plugin_release_version(current, versions, latest)
+    local cur = M.clean_tag(current)
+    if cur == "" then
+        return ""
+    end
+    local known = {}
+    for _, v in ipairs(M.split_words(versions)) do
+        local tag = M.clean_tag(v)
+        if tag ~= "" then
+            known[tag] = true
+        end
+    end
+    local top = M.clean_tag(latest)
+    if top ~= "" then
+        known[top] = true
+    end
+    if known[cur] then
+        return cur
+    end
+    local base = cur:match("^(.*)%-1$")
+    if base and base ~= "" and known[base] then
+        return base
+    end
+    return cur
 end
 
 -- 配置文件内容校验和：用于保存前比对，防止并发编辑互相覆盖。

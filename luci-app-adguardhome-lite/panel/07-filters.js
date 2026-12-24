@@ -231,7 +231,8 @@
 			}
 			var intervalSel = $('agh-filter-interval');
 			if (intervalSel && d.interval) intervalSel.value = String(d.interval);
-			setMsg(msg, '', '');
+			// 静默刷新（失败后回读状态）不能清掉刚显示的错误提示
+			if (!silent) setMsg(msg, '', '');
 		} catch (err) {
 			var trimBoxErr = document.querySelector('.agh-memory-trim');
 			if (trimBoxErr) trimBoxErr.classList.remove('is-loading');

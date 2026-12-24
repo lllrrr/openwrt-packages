@@ -55,6 +55,9 @@ msgstr "打开 AGH 面板"
 msgid "Plugin Update"
 msgstr "插件更新"
 
+msgid "Install Progress"
+msgstr "安装进度"
+
 msgid "Preparing..."
 msgstr "准备中..."
 

@@ -11,6 +11,10 @@
 				if (menu) menu.hidden = true;
 			}
 		}
+		var clients = $('agh-set-bypass-clients');
+		if (clients) clients.disabled = !takeover;
+		var clientsGroup = $('agh-bypass-clients-group');
+		if (clientsGroup) clientsGroup.classList.toggle('is-locked', !takeover);
 		var note = $('agh-bypass-note');
 		if (note) note.style.display = takeover ? 'none' : '';
 

@@ -2122,7 +2122,7 @@ return {
 
 		api_log: api(function(req) {
 			return api_log_data(req);
-		}, { pos: 0 }),
+		}, { pos: 0, level: '' }),
 
 		api_tasks: api(function() {
 			return api_tasks_data();
@@ -2133,7 +2133,7 @@ return {
 		// be introduced through these methods.
 		api_task_save: api(function(req) {
 			return api_task_save_data(req);
-		}, { source: '', line: '', schedule: '', enabled: '', mode: '', nodes: '' }),
+		}, { source: '', line: '', schedule: '', enabled: '', mode: '', nodes: '', weeks: '' }),
 
 		api_task_delete: api(function(req) {
 			return api_task_delete_data(req);
@@ -2141,7 +2141,7 @@ return {
 
 		api_task_add: api(function(req) {
 			return api_task_add_data(req);
-		}, { source: '', schedule: '', command: '', nodes: '' }),
+		}, { source: '', schedule: '', command: '', nodes: '', weeks: '' }),
 
 		api_task_prune: api(function(req) {
 			return api_task_prune_data(req);

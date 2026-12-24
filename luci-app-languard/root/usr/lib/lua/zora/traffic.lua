@@ -232,13 +232,13 @@ end
 
 -- ---- 限速与连接数保护规则 ----
 local function load_limits()
-	local cfg = load_json(LIMIT_FILE, function() return { rules = {} } end)
+	local cfg = load_json(D.LIMIT_FILE or LIMIT_FILE, function() return { rules = {} } end)
 	if type(cfg.rules) ~= "table" then cfg.rules = {} end
 	return cfg
 end
 
 local function save_limits(cfg)
-	return save_json(LIMIT_FILE, cfg)
+	return save_json(D.LIMIT_FILE or LIMIT_FILE, cfg)
 end
 
 local function hm_to_min(s)
@@ -722,13 +722,77 @@ local function norm_hour_key(s)
 	return nil, nil
 end
 
+local function norm_mac(m)
+	if type(m) ~= "string" then return nil end
+	m = trim(m):lower():gsub("%-", ":")
+	if not m:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then return nil end
+	if m == "00:00:00:00:00:00" then return nil end
+	return m
+end
+
+local function load_names()
+	local raw = nil
+	if D.load_names then
+		raw = D.load_names()
+	else
+		raw = load_json(D.NAME_FILE or "/etc/zora/names.json", function() return {} end)
+	end
+	if type(raw) ~= "table" then return {} end
+	local out = {}
+	for k, v in pairs(raw) do
+		local nm = norm_mac(k)
+		if nm and type(v) == "string" and v ~= "" then
+			out[nm] = v
+		end
+	end
+	return out
+end
+
+local function load_offline_ip_to_mac()
+	local map = {}
+	local pmap = nil
+	if D.ip_to_mac then
+		local ok_p, res = pcall(D.ip_to_mac)
+		if ok_p and type(res) == "table" then pmap = res end
+	else
+		local ok_req, prsm = pcall(require, "zora.presence")
+		if ok_req and type(prsm) == "table" and prsm.ip_to_mac then
+			local ok_p, res = pcall(prsm.ip_to_mac)
+			if ok_p and type(res) == "table" then pmap = res end
+		end
+	end
+	if type(pmap) == "table" then
+		for ip, mac in pairs(pmap) do
+			local nm = norm_mac(mac)
+			if type(ip) == "string" and ip ~= "" and nm then
+				map[ip] = nm
+			end
+		end
+	end
+	local known = load_json(D.KNOWN_FILE or "/etc/zora/known_devices.json", function() return {} end)
+	if type(known) == "table" then
+		for mac, v in pairs(known) do
+			local nm = norm_mac(mac)
+			if nm and type(v) == "table" then
+				local kip = (type(v.ip) == "string" and v.ip ~= "" and v.ip)
+					or (type(v.last_ip) == "string" and v.last_ip ~= "" and v.last_ip)
+					or nil
+				if kip and not map[kip] then
+					map[kip] = nm
+				end
+			end
+		end
+	end
+	return map
+end
+
 function M.trafficlive(range, day_sel, start_at, end_at)
 	range = tostring(range or "today")
 	day_sel = tostring(day_sel or ""):match("^(%d%d%d%d%-%d%d%-%d%d)$") or ""
 	start_at = tostring(start_at or "")
 	end_at = tostring(end_at or "")
-	local now = os.time()
-	local live = load_json(LIVE_FILE, function() return { ts = 0, bps = {}, conns = {}, capped = {} } end)
+	local now = (D.now_fn and D.now_fn()) or os.time()
+	local live = load_json(D.LIVE_FILE or LIVE_FILE, function() return { ts = 0, bps = {}, conns = {}, capped = {} } end)
 	_hist_mem = nil
 	local hist = load_hist()
 	local lcfg = load_limits()
@@ -738,11 +802,13 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 		if r.ip then rule_by_ip[r.ip] = r end
 	end
 
+	local names = load_names()
+	local ip_to_mac = load_offline_ip_to_mac()
 	local by_ip_dev = {}
 	local dev_list = (D.collect_devices_lite and D.collect_devices_lite())
 		or (D.collect_devices and D.collect_devices()) or {}
 	for _, d in ipairs(dev_list) do
-		if d.ip then by_ip_dev[d.ip] = d end
+		if d.ip and d.ip ~= "" then by_ip_dev[d.ip] = d end
 	end
 
 	-- 1) 每日总流量列表 (近 30 天, 倒序)
@@ -925,10 +991,19 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 		if up_bps + dn_bps > 0 or c_cnt > 0 or (dev and dev.online) then
 			active_hosts = active_hosts + 1
 		end
+		local raw_mac = (dev and dev.mac and dev.mac ~= "" and dev.mac)
+			or (r and r.mac and r.mac ~= "" and r.mac)
+			or ip_to_mac[ip] or ""
+		local mac = norm_mac(raw_mac) or raw_mac
+		local custom = (mac ~= "" and names[mac] and names[mac] ~= "" and names[mac]) or nil
+		local name = custom
+			or (dev and ((dev.host and dev.host ~= "" and dev.host) or (dev.vendor and dev.vendor ~= "" and dev.vendor)))
+			or (r and r.note and r.note ~= "" and r.note)
+			or ""
 		rows[#rows + 1] = {
 			ip = ip,
-			mac = (dev and dev.mac) or (r and r.mac) or "",
-			name = (dev and (dev.host or dev.vendor)) or (r and r.note) or "",
+			mac = mac,
+			name = name,
 			online = dev and dev.online or (c_cnt > 0),
 			blocked = dev and dev.blocked or false,
 			direct_up = a[1], direct_dn = a[2],

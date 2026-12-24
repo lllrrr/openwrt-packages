@@ -54,6 +54,8 @@
 		var select = $('agh-plugin-version-input');
 		var target = (select && select.value) || latest;
 		var otherVersion = !!(target && latest && target !== latest);
+		var start = $('agh-plugin-update-start');
+		if (start) start.textContent = (target && p.current && target === p.current) ? '强制更新' : '开始更新';
 
 		var link = $('agh-plugin-update-notes-link');
 		if (link) {
@@ -114,7 +116,7 @@
 		if (summary) {
 			summary.textContent = (p.update && p.latest)
 				? '当前 v' + (p.current || '未知') + ' → 最新 v' + p.latest + '；也可从下拉框选择其它版本回退'
-				: '当前 v' + (p.current || '未知') + '，已是最新版本；可从下拉框选择其它版本重装或回退';
+				: '当前 v' + (p.current || '未知') + '，已是最新版本；可强制更新当前版本，或从下拉框选择其它版本重装/回退';
 		}
 		fillPluginVersions(p);
 		syncPluginNotes();
@@ -141,6 +143,14 @@
 	function hidePluginProgress() {
 		var card = $('agh-plugin-progress-modal');
 		if (card) card.hidden = true;
+	}
+
+	// 仅在轮询结束或已显示关闭按钮时允许关闭，避免隐藏仍在进行的进度
+	function closePluginProgress() {
+		if (state.pluginTimer) return;
+		var dismiss = $('agh-plugin-update-dismiss');
+		if (dismiss && dismiss.hidden) return;
+		hidePluginProgress();
 	}
 
 	function setPluginProgress(log, running, done) {
@@ -210,7 +220,10 @@
 			}
 		}).catch(function (err) {
 			state.pluginUpdating = false;
+			state.pluginMiss = 0;
 			if (state.status) updatePluginVersion(state.status);
+			// 轮询异常时同样把关闭入口放出来，否则进度弹窗会滞留且无法关闭
+			showPluginDismiss(true);
 			handleApiError(err);
 		});
 	}
@@ -227,12 +240,12 @@
 			showToast('版本号格式不正确，例如 1.3.5', 'bad');
 			return;
 		}
-		// 目标不是最新版（回退或重装当前版本）时，后端需要 force 才允许
-		var force = !state.pluginLatest || target !== state.pluginLatest;
+		// 目标不是最新版（回退），或就是当前版本（同版本强制重装）时，后端需要 force 才允许
 		var current = p.current || '';
+		var force = !state.pluginLatest || target !== state.pluginLatest || target === current;
 		if (force) {
-			var tip = target === current ? '将重装 v' + target : '将回退到 v' + target + '（当前 v' + current + '）';
-			if (!(await aghConfirm(tip + '。\n\n回退会先备份配置，可能遇到配置结构变化。'))) {
+			var tip = target === current ? '将强制更新（重装）v' + target : '将回退到 v' + target + '（当前 v' + current + '）';
+			if (!(await aghConfirm(tip + '。\n\n会先备份配置，可能遇到配置结构变化。'))) {
 				return;
 			}
 		} else if (!(await aghConfirm('更新到 v' + target + '？\n\n更新过程中 AdGuard Home 会重启，DNS 可能短暂中断。'))) {

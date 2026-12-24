@@ -355,7 +355,7 @@ return view.extend({
 		};
 		var guideDismissButton = E('button', {
 			'type': 'button',
-			'class': 'cbi-button',
+			'class': 'btn cbi-button',
 			'data-ubr-guide-dismiss': '1'
 		}, [ _('Hide guide') ]);
 		if (!canPersistGuide)

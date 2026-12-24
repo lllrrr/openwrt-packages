@@ -10,6 +10,7 @@ local M = {}
 
 local version_newer = util.version_newer
 local clean_tag = util.clean_tag
+local plugin_release_version = util.plugin_release_version
 
 function M.core_version(binpath)
     if not fs.access(binpath, "x") then
@@ -175,7 +176,7 @@ function M.plugin_update_info()
     local notes = cache:match("notes<<EOF\n(.-)\nEOF") or ""
     local failed = cache:match("failed=1") ~= nil
     -- 插件 Release 都是正式版，不比内核的正式版 / 预发布版通道，直接比版本号
-    local current = M.plugin_version()
+    local current = plugin_release_version(M.plugin_version(), versions, latest)
 
     -- 拿到结果才缓存一天；失败后等 10 分钟再重试，避免离线时随每次状态轮询重复请求
     local ttl = failed and env.TTL.update_fail or ((latest ~= "") and env.TTL.update_ok or env.TTL.update_pending)
@@ -202,6 +203,8 @@ function M.plugin_update_info()
     end
 
     local newer = version_newer(latest, current)
+    -- 当前已是最新版时也返回最新版说明，供强制更新/重装弹窗展示
+    local same_latest = latest ~= "" and current == latest
 
     local url = env.RELEASE_URL
     if latest ~= "" then
@@ -214,8 +217,8 @@ function M.plugin_update_info()
         versions = versions,
         update = newer,
         url = url,
-        -- 仅在确实有新版本时返回；内容已由检查脚本限制在 12KB 内，可包含多个版本的说明
-        notes = newer and notes or ""
+        -- 有新版本或当前就是最新版（强制重装）时返回更新说明
+        notes = (newer or same_latest) and notes or ""
     }
 end
 

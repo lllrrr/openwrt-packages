@@ -69,8 +69,13 @@ collect_notes() {
 
     _want=""
     if [ -n "$_cur" ] && printf '%s\n' "$_tags" | grep -Fqx "$_cur"; then
-        # 只取比当前版本新的条目（atom 新到旧，遇到当前版本即停止）
-        _want=$(printf '%s\n' "$_tags" | awk -v cur="$_cur" '$0 == cur { exit } { print }')
+        if [ "$_cur" = "$_top" ]; then
+            # 当前已是最新版：保留最新版自己的说明，供强制更新/重装弹窗展示
+            _want="$_top"
+        else
+            # 只取比当前版本新的条目（atom 新到旧，遇到当前版本即停止）
+            _want=$(printf '%s\n' "$_tags" | awk -v cur="$_cur" '$0 == cur { exit } { print }')
+        fi
     elif [ -n "$_cur" ]; then
         # 当前版本比 atom 里最老的还旧（或不在最近 10 条内），atom 里的都算新版本
         _want="$_tags"

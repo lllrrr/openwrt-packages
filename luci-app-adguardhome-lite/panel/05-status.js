@@ -51,14 +51,6 @@
 				}
 			}
 		}
-		if (d.dns_mode === 'openclash' && d.openclash_hijack_port &&
-			d.openclash_hijack_port !== '53' && d.openclash_hijack_port !== String(d.dns_port)) {
-			alerts.push('Clash 把 53 直接劫持到 ' + d.openclash_hijack_port +
-				'，查询不经过 DNSMasq，AdGuard Home 被绕过。请改用「Clash 前置」。');
-		}
-		if (d.dns_mode === 'openclash' && !d.openclash_running) {
-			alerts.push('Clash 内核未运行，AdGuard Home 的上游 ' + (d.clash_dns_port || '7874') + ' 不可用，DNS 会解析失败。');
-		}
 		if (d.dns_mode === 'clashfirst') {
 			if (!d.openclash_running) {
 				alerts.push('Clash 内核未运行，前置链路无法生效。');
@@ -98,7 +90,6 @@
 			case 'takeover': return '接管 53';
 			case 'passwall': return 'PassWall 前置';
 			case 'upstream': return 'DNSMasq 上游';
-			case 'openclash': return 'Clash 已接管';
 			case 'clashfirst': return 'Clash 前置';
 			case 'none': return '仅面板模式';
 			default: return modeLabel(d && d.dns_mode, d && d.passwall_flavor);

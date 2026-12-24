@@ -189,6 +189,8 @@ function M.interval_days(value, default)
     end
     if unit == "h" then
         return math.max(1, math.floor(n / 24 + 0.5))
+    elseif unit == "m" then
+        return math.max(1, math.floor(n / 1440 + 0.5))
     elseif unit == "s" then
         return math.max(1, math.floor(n / 86400 + 0.5))
     end

@@ -44,15 +44,6 @@
 .agh-details[open] summary::before {
 	content: '−';
 }
-.agh-details .agh-details-body {
-	padding: 0 0 11px 23px;
-	font-size: 12px;
-	line-height: 1.7;
-	color: var(--agh-muted-2);
-}
-.agh-details .agh-details-body .agh-tips {
-	margin-top: 6px;
-}
 
 /* ========== 页脚 ========== */
 .agh-footer {

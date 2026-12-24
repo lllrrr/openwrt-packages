@@ -519,7 +519,6 @@ return 'http://' + host + ':' + (port || 13800) + '/';
 function modeLabel(mode, flavor) {
 if (mode === 'takeover') return '接管 53 端口';
 if (mode === 'passwall') return (flavor === '2' ? 'PassWall2' : 'PassWall') + ' 前置';
-if (mode === 'openclash') return 'Clash 串联（已下线）';
 if (mode === 'clashfirst') return 'Clash 前置（Clash → AGH → 真实 DNS）';
 if (mode === 'none') return '仅面板（不接管 DNS）';
 return 'DNSMasq 上游';
@@ -545,7 +544,6 @@ return '客户端 → 53 AGH → 1745 DNSMasq → ' + tail;
 if (d.dns_mode === 'passwall') {
 return '客户端 → 53 AGH → ' + (d.passwall_dns_port || '11400') + ' PassWall DNS → 分流';
 }
-if (d.dns_mode === 'openclash') return '客户端 → 53 DNSMasq → 5333 AGH → ' + cdp + ' Clash DNS';
 if (d.dns_mode === 'clashfirst') return '客户端 → Clash 劫持 → ' + cdp + ' Clash DNS → 5335 AGH → 真实 DNS';
 if (d.dns_mode === 'none') return '不接管 DNS，仅保留管理面板';
 return '客户端 → 53 DNSMasq → 5333 AGH → 自动选择上游';
@@ -674,14 +672,6 @@ alerts.push('AdGuard Home 上游未指向当前 PassWall DNS 端口（' + pswPor
 }
 }
 }
-if (d.dns_mode === 'openclash' && d.openclash_hijack_port &&
-d.openclash_hijack_port !== '53' && d.openclash_hijack_port !== String(d.dns_port)) {
-alerts.push('Clash 把 53 直接劫持到 ' + d.openclash_hijack_port +
-'，查询不经过 DNSMasq，AdGuard Home 被绕过。请改用「Clash 前置」。');
-}
-if (d.dns_mode === 'openclash' && !d.openclash_running) {
-alerts.push('Clash 内核未运行，AdGuard Home 的上游 ' + (d.clash_dns_port || '7874') + ' 不可用，DNS 会解析失败。');
-}
 if (d.dns_mode === 'clashfirst') {
 if (!d.openclash_running) {
 alerts.push('Clash 内核未运行，前置链路无法生效。');
@@ -716,7 +706,6 @@ switch (d && d.dns_mode) {
 case 'takeover': return '接管 53';
 case 'passwall': return 'PassWall 前置';
 case 'upstream': return 'DNSMasq 上游';
-case 'openclash': return 'Clash 已接管';
 case 'clashfirst': return 'Clash 前置';
 case 'none': return '仅面板模式';
 default: return modeLabel(d && d.dns_mode, d && d.passwall_flavor);
@@ -1447,7 +1436,7 @@ srcSel.title = '预置订阅从哪个源下载；自动会先测速再挑可用�
 }
 var intervalSel = $('agh-filter-interval');
 if (intervalSel && d.interval) intervalSel.value = String(d.interval);
-setMsg(msg, '', '');
+if (!silent) setMsg(msg, '', '');
 } catch (err) {
 var trimBoxErr = document.querySelector('.agh-memory-trim');
 if (trimBoxErr) trimBoxErr.classList.remove('is-loading');
@@ -1861,8 +1850,10 @@ bar.classList.remove('is-indeterminate');
 if (fill) fill.style.width = Math.max(2, Math.min(100, pct)) + '%';
 }
 function showProgress(text) {
-var wrap = $('agh-progress-wrap');
-if (wrap) wrap.hidden = false;
+var modal = $('agh-core-progress-modal');
+if (modal) modal.hidden = false;
+var closeBtn = $('agh-progress-close');
+if (closeBtn) closeBtn.hidden = true;
 var log = $('agh-progress-log');
 if (log && text) log.textContent = text;
 var stateEl = $('agh-progress-state');
@@ -1870,9 +1861,13 @@ if (stateEl) stateEl.textContent = '';
 updateProgressBar('', true, false);
 }
 function hideProgress() {
-var wrap = $('agh-progress-wrap');
-if (wrap) wrap.hidden = true;
+var modal = $('agh-core-progress-modal');
+if (modal) modal.hidden = true;
 updateProgressBar('', true, false);
+}
+function closeProgress() {
+if (state.updateTimer) return;
+hideProgress();
 }
 function startProgressPoll() {
 if (state.updateTimer) return;
@@ -1882,6 +1877,7 @@ state.busy = true;
 state.updateStart = Date.now();
 async function tick() {
 ticks++;
+var closeBtn = $('agh-progress-close');
 try {
 var d = await apiGet(U.coreProgress);
 var log = $('agh-progress-log');
@@ -1903,9 +1899,9 @@ state.updateTimer = null;
 state.busy = false;
 if (stateEl) stateEl.textContent = d.code === 0 ? '完成' : ('失败（错误码 ' + d.code + '）');
 updateProgressBar('', false, d.code === 0);
+if (closeBtn) closeBtn.hidden = false;
 refreshStatus(true);
 showToast(d.code === 0 ? '内核安装/更新完成' : '安装失败，请查看日志', d.code === 0 ? 'ok' : 'bad');
-if (d.code === 0) setTimeout(hideProgress, 3000);
 return;
 }
 if (ticks < 8) {
@@ -1915,11 +1911,13 @@ state.updateTimer = setTimeout(tick, 1500);
 state.updateTimer = null;
 state.busy = false;
 if (stateEl) stateEl.textContent = '未检测到任务';
+if (closeBtn) closeBtn.hidden = false;
 showToast('未能启动安装任务，请查看运行日志', 'bad');
 }
 } catch (err) {
 state.updateTimer = null;
 state.busy = false;
+if (closeBtn) closeBtn.hidden = false;
 handleApiError(err);
 }
 }
@@ -1997,6 +1995,8 @@ var notes = String(p.notes || '').trim();
 var select = $('agh-plugin-version-input');
 var target = (select && select.value) || latest;
 var otherVersion = !!(target && latest && target !== latest);
+var start = $('agh-plugin-update-start');
+if (start) start.textContent = (target && p.current && target === p.current) ? '强制更新' : '开始更新';
 var link = $('agh-plugin-update-notes-link');
 if (link) {
 if (state.pluginUrl) link.href = state.pluginUrl;
@@ -2049,7 +2049,7 @@ var summary = $('agh-plugin-update-summary');
 if (summary) {
 summary.textContent = (p.update && p.latest)
 ? '当前 v' + (p.current || '未知') + ' → 最新 v' + p.latest + '；也可从下拉框选择其它版本回退'
-: '当前 v' + (p.current || '未知') + '，已是最新版本；可从下拉框选择其它版本重装或回退';
+: '当前 v' + (p.current || '未知') + '，已是最新版本；可强制更新当前版本，或从下拉框选择其它版本重装/回退';
 }
 fillPluginVersions(p);
 syncPluginNotes();
@@ -2072,6 +2072,12 @@ showPluginDismiss(false);
 function hidePluginProgress() {
 var card = $('agh-plugin-progress-modal');
 if (card) card.hidden = true;
+}
+function closePluginProgress() {
+if (state.pluginTimer) return;
+var dismiss = $('agh-plugin-update-dismiss');
+if (dismiss && dismiss.hidden) return;
+hidePluginProgress();
 }
 function setPluginProgress(log, running, done) {
 var bar = $('agh-plugin-update-bar');
@@ -2136,7 +2142,9 @@ showToast('未能启动更新任务，请查看运行日志', 'bad');
 }
 }).catch(function (err) {
 state.pluginUpdating = false;
+state.pluginMiss = 0;
 if (state.status) updatePluginVersion(state.status);
+showPluginDismiss(true);
 handleApiError(err);
 });
 }
@@ -2152,11 +2160,11 @@ if (!/^\d+\.\d+\.\d+[\w.-]*$/.test(target)) {
 showToast('版本号格式不正确，例如 1.3.5', 'bad');
 return;
 }
-var force = !state.pluginLatest || target !== state.pluginLatest;
 var current = p.current || '';
+var force = !state.pluginLatest || target !== state.pluginLatest || target === current;
 if (force) {
-var tip = target === current ? '将重装 v' + target : '将回退到 v' + target + '（当前 v' + current + '）';
-if (!(await aghConfirm(tip + '。\n\n回退会先备份配置，可能遇到配置结构变化。'))) {
+var tip = target === current ? '将强制更新（重装）v' + target : '将回退到 v' + target + '（当前 v' + current + '）';
+if (!(await aghConfirm(tip + '。\n\n会先备份配置，可能遇到配置结构变化。'))) {
 return;
 }
 } else if (!(await aghConfirm('更新到 v' + target + '？\n\n更新过程中 AdGuard Home 会重启，DNS 可能短暂中断。'))) {
@@ -2348,6 +2356,10 @@ var menu = $('agh-bypass-iface-menu');
 if (menu) menu.hidden = true;
 }
 }
+var clients = $('agh-set-bypass-clients');
+if (clients) clients.disabled = !takeover;
+var clientsGroup = $('agh-bypass-clients-group');
+if (clientsGroup) clientsGroup.classList.toggle('is-locked', !takeover);
 var note = $('agh-bypass-note');
 if (note) note.style.display = takeover ? 'none' : '';
 var clashOption = document.querySelector('#agh-set-dns-mode option[value="clashfirst"]');
@@ -2922,6 +2934,12 @@ var selftest = $('agh-selftest-modal');
 if (e.key === 'Escape' && selftest && !selftest.hidden) closeSelftestModal();
 });
 if ($('agh-install-btn')) $('agh-install-btn').onclick = installCore;
+if ($('agh-progress-close')) $('agh-progress-close').onclick = closeProgress;
+if ($('agh-core-progress-mask')) $('agh-core-progress-mask').onclick = closeProgress;
+document.addEventListener('keydown', function (e) {
+var coreModal = $('agh-core-progress-modal');
+if (e.key === 'Escape' && coreModal && !coreModal.hidden) closeProgress();
+});
 if ($('agh-enable-btn')) $('agh-enable-btn').onclick = function () {
 postService('bootstrap', '将启动 AdGuard Home 并接管路由器 DNS。确定继续？');
 };
@@ -2951,10 +2969,16 @@ if ($('agh-plugin-update-mask')) $('agh-plugin-update-mask').onclick = closePlug
 if ($('agh-plugin-update-start')) $('agh-plugin-update-start').onclick = startPluginUpdate;
 if ($('agh-plugin-version-input')) $('agh-plugin-version-input').onchange = syncPluginNotes;
 if ($('agh-plugin-update-dismiss')) $('agh-plugin-update-dismiss').onclick = hidePluginProgress;
+if ($('agh-plugin-progress-mask')) $('agh-plugin-progress-mask').onclick = closePluginProgress;
 document.addEventListener('keydown', function (e) {
 if (e.key !== 'Escape') return;
 var modal = $('agh-plugin-update-modal');
-if (modal && !modal.hidden) closePluginUpdateModal();
+if (modal && !modal.hidden) {
+closePluginUpdateModal();
+return;
+}
+var progress = $('agh-plugin-progress-modal');
+if (progress && !progress.hidden) closePluginProgress();
 });
 bindFilterSwitch('agh-filter-enabled', 'filtering');
 bindParentalSwitch();

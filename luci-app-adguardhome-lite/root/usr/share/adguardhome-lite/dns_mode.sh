@@ -711,14 +711,6 @@ mode_is_applied() {
             # 收回 53 的规则优先级必须高于 PassWall，规则缺失就重新应用
             agh_nft_supported && { agh_nft_rule_present || return 1; }
             ;;
-        openclash)
-            openclash_forward_present || return 1
-            grep -q "^  port: $dnsport$" "$configpath" || return 1
-            # DNSMasq 永远保持 53，绝不跟随劫持端口（避免与 Clash 的 7874 抢端口）
-            _dp="$(get_uci dhcp.@dnsmasq[0].port)"
-            [ -n "$_dp" ] || _dp="53"
-            [ "$_dp" = "53" ] || return 1
-            ;;
         clashfirst)
             grep -q "^  port: $dnsport$" "$configpath" || return 1
             [ "$(dnsmasq_port)" = "53" ] || return 1
@@ -737,7 +729,6 @@ mode_name() {
     case "$dns_mode" in
         takeover) echo "接管 53 端口模式（DNSMasq 移至 1745）" ;;
         passwall) echo "PassWall 前置模式（AGH 53 → PassWall DNS 分流）" ;;
-        openclash) echo "Clash 串联模式（已下线）" ;;
         clashfirst) echo "Clash 前置模式（Clash 7874 → AdGuard Home 5335 → 真实 DNS）" ;;
         none) echo "仅面板模式（不接管 DNS）" ;;
         *) echo "DNSMasq 上游模式（AdGuard Home 监听 5333）" ;;
@@ -815,13 +806,8 @@ apply_mode() {
     fi
 
     # 先恢复原始状态，再基于原始状态应用新模式，保证来回切换不叠加。
-    # Clash 串联模式不长期接管 DNSMasq 设置，因此不保存/恢复原始值。
-    if [ "$dns_mode" = "openclash" ]; then
-        [ "$mode_applied" = "openclash" ] || restore_original
-    else
-        restore_original
-        save_original
-    fi
+    restore_original
+    save_original
 
     # 端口写入失败时立即取消接管，避免 DNSMasq 与 AdGuard Home 端口不一致导致断网
     if ! patch_agh_port; then
@@ -914,7 +900,6 @@ sync_agh_upstream() {
 
     case "$dns_mode" in
         takeover) _up="127.0.0.1:1745" ;;
-        openclash) _up="127.0.0.1:$clash_dns_port" ;;
         clashfirst)
             _up="$(dns_crypto_url)"
             [ -n "$_up" ] || _up="$(detect_real_upstream_dns)"

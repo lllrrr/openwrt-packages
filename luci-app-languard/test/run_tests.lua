@@ -1979,6 +1979,170 @@ end)()
 	end
 end)()
 
+-- ---------- 14. Offline device rename resolution (presence + trafficlive + zora.core) ----------
+;(function()
+	local trm = require "zora.traffic"
+	local off_dir = tmpdir .. "/offline_rename"
+	os.execute("mkdir -p " .. off_dir .. " 2>/dev/null")
+	local off_ptmp = off_dir .. "/zora-presence.json"
+	local off_pfile = off_dir .. "/presence.json"
+	local off_live = off_dir .. "/zora-traffic-live.json"
+	local off_hist = off_dir .. "/zora-traffic-hist.json"
+	local off_known = off_dir .. "/known_devices.json"
+	local off_names = off_dir .. "/names.json"
+	local off_limits = off_dir .. "/limits.json"
+	local off_now = os.time({ year = 2026, month = 6, day = 15, hour = 15, min = 0, sec = 0 })
+
+	-- Seed checkpoint only (no tmp file yet) to test p_file fallback & most-recent-MAC tie break
+	jsonm.save(off_pfile, {
+		created_ts = off_now - 7200,
+		last_sample = off_now - 10,
+		last_flush = off_now - 10,
+		backfilled_at = off_now - 7200,
+		hist_events_backfilled = off_now - 7200,
+		devs = {
+			["aa:bb:cc:dd:ee:09"] = {
+				mac = "aa:bb:cc:dd:ee:09", ip = "192.168.1.100", name = "OldOwner", vendor = "V0",
+				online = false, last_seen = off_now - 3600, first_seen = off_now - 7200, slots = {},
+			},
+			["aa:bb:cc:dd:ee:10"] = {
+				mac = "aa:bb:cc:dd:ee:10", ip = "192.168.1.100", name = "", vendor = "Generic",
+				online = false, offline_since = off_now - 600, last_seen = off_now - 600, first_seen = off_now - 7200, slots = {},
+			},
+			["aa:bb:cc:dd:ee:11"] = {
+				mac = "aa:bb:cc:dd:ee:11", ip = "", name = "NoIP", vendor = "",
+				online = false, last_seen = off_now - 300, first_seen = off_now - 7200, slots = {},
+			},
+			["aa:bb:cc:dd:ee:12"] = {
+				mac = "aa:bb:cc:dd:ee:12", ip = "192.168.1.102", name = "", vendor = "",
+				online = false, last_seen = off_now - 200, first_seen = off_now - 7200, slots = {},
+			},
+		},
+		events = {
+			{ ts = off_now - 600, kind = "offline", mac = "aa:bb:cc:dd:ee:10", ip = "192.168.1.100", name = "", vendor = "Generic", duration_s = 1200, inferred = false },
+			{ ts = off_now - 900, kind = "offline", mac = "aa:bb:cc:dd:ee:09", ip = "192.168.1.100", name = "OldOwner", vendor = "V0", duration_s = 300, inferred = false },
+		},
+	})
+	jsonm.save(off_names, {
+		["AA:BB:CC:DD:EE:10"] = "ENICS",
+		["aa:bb:cc:dd:ee:20"] = "KnownBox",
+	})
+	jsonm.save(off_known, {
+		["aa:bb:cc:dd:ee:20"] = { first = off_now - 86400, last_ip = "192.168.1.101" },
+	})
+	jsonm.save(off_live, { ts = off_now, dt = 2, bps = {}, conns = {}, capped = {} })
+	jsonm.save(off_limits, { rules = {} })
+	jsonm.save(off_hist, {
+		updated = off_now,
+		days = {
+			["2026-06-15"] = {
+				du = 300, dd = 600, pu = 0, pd = 0,
+				dev = {
+					["192.168.1.100"] = { 100, 200, 0, 0 },
+					["192.168.1.101"] = { 100, 200, 0, 0 },
+					["192.168.1.102"] = { 100, 200, 0, 0 },
+				},
+			},
+		},
+		hours = {},
+	})
+
+	presm.setup({
+		STATE_DIR = off_dir,
+		PRESENCE_TMP = off_ptmp,
+		PRESENCE_FILE = off_pfile,
+		LIVE_FILE = off_live,
+		HIST_TMP = off_hist,
+		HIST_FILE = off_hist,
+		KNOWN_FILE = off_known,
+		NAME_FILE = off_names,
+		collect_devices_lite = function() return {} end,
+		load_names = function() return jsonm.load(off_names, function() return {} end) end,
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		read_all = deps.read_all,
+		trim = deps.trim,
+		ok = deps.ok,
+		err = deps.err,
+		now_fn = function() return off_now end,
+	})
+
+	-- 14a. presence.ip_to_mac falls back to checkpoint, selects most-recently-seen MAC per IP, skips empty IP
+	local ipmap = presm.ip_to_mac()
+	check("presence.ip_to_mac selects most-recently-seen MAC per IP from fallback checkpoint",
+		ipmap["192.168.1.100"] == "aa:bb:cc:dd:ee:10"
+		and ipmap["192.168.1.102"] == "aa:bb:cc:dd:ee:12"
+		and ipmap[""] == nil)
+
+	-- 14b. presence.update_name atomically updates dev + matching events in PRESENCE_TMP
+	local upd_ok = presm.update_name("AA-BB-CC-DD-EE-10", "  ENICS  ")
+	local updated_doc = jsonm.load(off_ptmp, function() return nil end)
+	check("presence.update_name updates dev and matching event names in tmp presence doc",
+		upd_ok == true and type(updated_doc) == "table"
+		and updated_doc.devs["aa:bb:cc:dd:ee:10"].name == "ENICS"
+		and updated_doc.events[1].name == "ENICS"
+		and updated_doc.events[2].name == "OldOwner")
+
+	-- 14c. presence.view prioritizes custom names[mac] for offline devices & events even if doc/dev name is stale
+	updated_doc.devs["aa:bb:cc:dd:ee:10"].name = "StaleDocName"
+	updated_doc.events[1].name = "StaleEventName"
+	jsonm.save(off_ptmp, updated_doc)
+	local pv_off = presm.view(off_now)
+	local found_dev, found_ev = nil, nil
+	for _, dv in ipairs(pv_off.devices or {}) do
+		if dv.mac == "aa:bb:cc:dd:ee:10" then found_dev = dv end
+	end
+	for _, ev in ipairs(pv_off.events or {}) do
+		if ev.mac == "aa:bb:cc:dd:ee:10" then found_ev = ev end
+	end
+	check("presence.view applies names[mac] with highest priority to offline devices and events",
+		found_dev ~= nil and found_dev.name == "ENICS" and found_dev.online == false
+		and found_ev ~= nil and found_ev.name == "ENICS")
+
+	-- 14d. traffic.trafficlive resolves custom name for offline device even when collect_devices_lite() is empty
+	trm.setup({
+		HIST_TMP = off_hist,
+		HIST_FILE = off_hist,
+		LIVE_FILE = off_live,
+		LIMIT_FILE = off_limits,
+		KNOWN_FILE = off_known,
+		NAME_FILE = off_names,
+		collect_devices_lite = function()
+			-- Empty for .100 and .101 (offline), and empty-string fields for .102 (tests Lua "" truthiness!)
+			return {
+				{ ip = "192.168.1.102", mac = "", host = "", vendor = "EmptyHostVendor", online = false, blocked = false },
+			}
+		end,
+		load_names = function() return jsonm.load(off_names, function() return {} end) end,
+		ip_to_mac = function() return presm.ip_to_mac() end,
+		now_fn = function() return off_now end,
+	})
+	local tl_off = trm.trafficlive("today")
+	local row_by_ip = {}
+	for _, r in ipairs(tl_off.devices or {}) do row_by_ip[r.ip] = r end
+	check("traffic.trafficlive resolves offline custom name via presence.ip_to_mac + names.json",
+		row_by_ip["192.168.1.100"] ~= nil
+		and row_by_ip["192.168.1.100"].mac == "aa:bb:cc:dd:ee:10"
+		and row_by_ip["192.168.1.100"].name == "ENICS")
+	check("traffic.trafficlive resolves offline custom name via known_devices last_ip fallback",
+		row_by_ip["192.168.1.101"] ~= nil
+		and row_by_ip["192.168.1.101"].mac == "aa:bb:cc:dd:ee:20"
+		and row_by_ip["192.168.1.101"].name == "KnownBox")
+	check("traffic.trafficlive treats empty mac/host strings as absent (Lua '' truthiness)",
+		row_by_ip["192.168.1.102"] ~= nil
+		and row_by_ip["192.168.1.102"].mac == "aa:bb:cc:dd:ee:12"
+		and row_by_ip["192.168.1.102"].name == "EmptyHostVendor")
+
+	-- 14e. zora.core rename invalidates /tmp/zora-devmeta.json & syncs presence.update_name
+	local core_src = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+	local ren_s = core_src:find("function methods.rename(", 1, true)
+	local ren_e = ren_s and core_src:find("function methods.sync(", ren_s, true)
+	local ren_body = (ren_s and ren_e) and core_src:sub(ren_s, ren_e - 1) or ""
+	check("zora.core methods.rename invalidates /tmp/zora-devmeta.json and calls presence.update_name",
+		ren_body:find('fs%.unlink%("/tmp/zora%-devmeta%.json"%)') ~= nil
+		and ren_body:find("IDX%.presence%.update_name") ~= nil)
+end)()
+
 os.execute("rm -rf " .. tmpdir .. " 2>/dev/null")
 
 print(string.format("\n%d passed, %d failed", pass, fail))

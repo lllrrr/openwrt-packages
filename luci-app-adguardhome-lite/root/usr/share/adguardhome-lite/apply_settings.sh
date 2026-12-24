@@ -97,7 +97,6 @@ if [ -s "$configpath" ]; then
     if [ "$_custom_up_applied" = "0" ]; then
         case "$dns_mode" in
             takeover) _target_up="127.0.0.1:1745" ;;
-            openclash) _target_up="127.0.0.1:$clash_dns_port" ;;
             clashfirst)
                 if [ -n "$_crypto_up" ]; then
                     _target_up="$_crypto_up"

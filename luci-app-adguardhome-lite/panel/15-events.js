@@ -55,6 +55,12 @@
 			if (e.key === 'Escape' && selftest && !selftest.hidden) closeSelftestModal();
 		});
 		if ($('agh-install-btn')) $('agh-install-btn').onclick = installCore;
+		if ($('agh-progress-close')) $('agh-progress-close').onclick = closeProgress;
+		if ($('agh-core-progress-mask')) $('agh-core-progress-mask').onclick = closeProgress;
+		document.addEventListener('keydown', function (e) {
+			var coreModal = $('agh-core-progress-modal');
+			if (e.key === 'Escape' && coreModal && !coreModal.hidden) closeProgress();
+		});
 		if ($('agh-enable-btn')) $('agh-enable-btn').onclick = function () {
 			postService('bootstrap', '将启动 AdGuard Home 并接管路由器 DNS。确定继续？');
 		};
@@ -85,10 +91,16 @@
 		if ($('agh-plugin-update-start')) $('agh-plugin-update-start').onclick = startPluginUpdate;
 		if ($('agh-plugin-version-input')) $('agh-plugin-version-input').onchange = syncPluginNotes;
 		if ($('agh-plugin-update-dismiss')) $('agh-plugin-update-dismiss').onclick = hidePluginProgress;
+		if ($('agh-plugin-progress-mask')) $('agh-plugin-progress-mask').onclick = closePluginProgress;
 		document.addEventListener('keydown', function (e) {
 			if (e.key !== 'Escape') return;
 			var modal = $('agh-plugin-update-modal');
-			if (modal && !modal.hidden) closePluginUpdateModal();
+			if (modal && !modal.hidden) {
+				closePluginUpdateModal();
+				return;
+			}
+			var progress = $('agh-plugin-progress-modal');
+			if (progress && !progress.hidden) closePluginProgress();
 		});
 
 		bindFilterSwitch('agh-filter-enabled', 'filtering');

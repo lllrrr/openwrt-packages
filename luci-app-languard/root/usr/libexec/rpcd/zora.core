@@ -3373,9 +3373,15 @@ do
 	local ok_tr, trm = pcall(require, "zora.traffic")
 	if ok_tr and trm then
 		trm.setup({
+			KNOWN_FILE = KNOWN_FILE,
+			NAME_FILE = NAME_FILE,
 			lan_prefix = function() return lan_prefix() end,
 			collect_devices = function() return collect_devices() end,
 			collect_devices_lite = function() return IDX.collect_devices_lite() end,
+			load_names = function() return load_names() end,
+			ip_to_mac = function()
+				return IDX.presence and IDX.presence.ip_to_mac and IDX.presence.ip_to_mac() or {}
+			end,
 			geo_lookup = function(ip) return IDX.geo_lookup and IDX.geo_lookup(ip) or nil end,
 			notify_event = function(...) return notify_event(...) end,
 			read_all = function(p) return read_all(p) end,
@@ -4586,6 +4592,10 @@ function methods.rename(mac, name)
 	end)
 	if r == nil then return err("cannot write state") end
 	if not remember_name(mac, name) then return err("cannot write names") end
+	fs.unlink("/tmp/zora-devmeta.json")
+	if IDX.presence and IDX.presence.update_name then
+		pcall(IDX.presence.update_name, mac, name)
+	end
 	return ok({})
 end
 
@@ -5691,7 +5701,9 @@ do
 		prsm.setup({
 			STATE_DIR = STATE_DIR,
 			KNOWN_FILE = KNOWN_FILE,
+			NAME_FILE = NAME_FILE,
 			collect_devices_lite = function() return IDX.collect_devices_lite() end,
+			load_names = function() return load_names() end,
 			load_json_map = load_json_map,
 			save_json_map = save_json_map,
 			read_all = read_all,

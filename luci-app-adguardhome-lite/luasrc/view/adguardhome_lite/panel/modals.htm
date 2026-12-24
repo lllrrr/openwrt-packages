@@ -24,7 +24,7 @@
 			<span>目标版本</span>
 			<select id="agh-plugin-version-input" class="agh-select"></select>
 		</div>
-		<p class="agh-hint">下拉列表为 GitHub Releases 中的全部版本：选最新版为更新，选旧版本为回退；同版本为重装。回退会先备份配置，可能遇到配置结构变化。</p>
+		<p class="agh-hint">下拉列表为 GitHub Releases 中的全部版本：选最新版为更新，选旧版本为回退；选择当前版本为强制更新（重装）。回退会先备份配置，可能遇到配置结构变化。</p>
 		<p class="agh-hint">通用模式直接更新插件文件，跨固件通用；安装包模式更快，但需要对应固件的 ipk/apk。更新会重启 AdGuard Home，DNS 会短暂中断。</p>
 		<div class="agh-modal-actions">
 			<button type="button" class="agh-btn agh-btn-secondary" id="agh-plugin-update-cancel"><%:Cancel%></button>
@@ -34,7 +34,7 @@
 </div>
 
 <div class="agh-modal" id="agh-plugin-progress-modal" hidden>
-	<div class="agh-modal-mask"></div>
+	<div class="agh-modal-mask" id="agh-plugin-progress-mask"></div>
 	<div class="agh-modal-body" role="dialog" aria-modal="true" aria-labelledby="agh-plugin-progress-title">
 		<div class="agh-card-head">
 			<h3 id="agh-plugin-progress-title"><%:Plugin Update%></h3>
@@ -45,6 +45,28 @@
 		</div>
 		<div class="agh-progress-bar is-indeterminate" id="agh-plugin-update-bar"><i></i></div>
 		<pre class="agh-log agh-mt-8" id="agh-plugin-update-log"></pre>
+	</div>
+</div>
+
+<div class="agh-modal" id="agh-core-progress-modal" hidden>
+	<div class="agh-modal-mask" id="agh-core-progress-mask"></div>
+	<div class="agh-modal-body" role="dialog" aria-modal="true" aria-labelledby="agh-core-progress-title">
+		<div class="agh-card-head">
+			<div class="agh-card-head-left">
+				<div>
+					<div class="agh-kicker-row">
+						<span class="agh-kicker">CORE · INSTALL</span>
+					</div>
+					<h3 id="agh-core-progress-title"><%:Install Progress%></h3>
+				</div>
+			</div>
+			<span class="agh-inline">
+				<span id="agh-progress-state" class="agh-hint"></span>
+				<button type="button" class="agh-mini-btn" id="agh-progress-close" hidden><%:Close%></button>
+			</span>
+		</div>
+		<div class="agh-progress-bar is-indeterminate" id="agh-progress-bar"><i></i></div>
+		<pre id="agh-progress-log" class="agh-log agh-mt-8"></pre>
 	</div>
 </div>
 

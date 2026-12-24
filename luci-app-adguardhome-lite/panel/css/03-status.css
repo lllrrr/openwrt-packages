@@ -94,22 +94,6 @@ html.agh-dark .agh-card.agh-card-stats {
 }
 
 /* ========== 进度 ========== */
-.agh-progress-wrap {
-	margin-top: 12px;
-	padding: 11px 13px;
-	border: 1px solid var(--agh-border);
-	border-radius: var(--agh-radius-sm);
-	background: var(--agh-surface-2);
-}
-.agh-progress-head {
-	display: flex;
-	justify-content: space-between;
-	gap: 10px;
-	margin-bottom: 7px;
-	font-size: 12px;
-	font-weight: 600;
-	color: var(--agh-strong);
-}
 .agh-progress-bar {
 	position: relative;
 	height: 6px;

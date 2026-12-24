@@ -72,10 +72,12 @@
 	height: 30px;
 }
 /* 更新进度弹窗：日志较长，单独加宽并限制日志高度 */
-#agh-plugin-progress-modal .agh-modal-body {
+#agh-plugin-progress-modal .agh-modal-body,
+#agh-core-progress-modal .agh-modal-body {
 	width: min(720px, calc(100vw - 32px));
 }
-#agh-plugin-progress-modal .agh-log {
+#agh-plugin-progress-modal .agh-log,
+#agh-core-progress-modal .agh-log {
 	max-height: 46vh;
 }
 .agh-modal-actions {

@@ -406,7 +406,12 @@ return view.extend({
 		var guideState = data && data.guide ? data.guide : { seen: [], setupDone: false, replay: false };
 		var canPersistGuide = !(typeof L !== 'undefined' && L.hasViewPermission && L.hasViewPermission() === false);
 		var seenGuides = onboarding.parseSeen(guideState.seen);
+		var replayGuide = !!guideState.replay;
 		var basicGuideSeen = onboarding.isSeen(seenGuides, onboarding.BASIC_GUIDE_ID);
+		var settingsGuideSeen = onboarding.isSeen(seenGuides, onboarding.SETTINGS_GUIDE_ID);
+		var settingsGuideVisible = !settingsGuideSeen && (replayGuide || !basicGuideSeen);
+		var setupDone = !!guideState.setupDone ||
+			!!(uci.get('upnp_nat_relay', 'main', 'bind_ifname') || uci.get('upnp_nat_relay', 'main', 'upstream_wan_if'));
 		var m, s, o;
 
 		m = new form.Map('upnp_nat_relay', _('Settings'));
@@ -440,7 +445,7 @@ return view.extend({
 		o.placeholder = '3';
 		o.rmempty = false;
 
-		if (basicGuideSeen && canPersistGuide) {
+		if (onboarding.hasDismissedGuide(seenGuides) && canPersistGuide) {
 			o = s.option(form.DummyValue, '_guide_reset', _('Beginner guide'),
 				_('Show the setup guide again on Overview and Settings.'));
 			o.cfgvalue = function() { return ''; };
@@ -473,11 +478,11 @@ return view.extend({
 		o.default = 'info';
 		o.rmempty = false;
 
-		var guideDismissButton = !basicGuideSeen ? E('button', {
+		var guideDismissButton = !settingsGuideVisible ? null : E('button', {
 			'type': 'button',
-			'class': 'cbi-button',
+			'class': 'btn cbi-button',
 			'data-ubr-guide-dismiss': '1'
-		}, [ _('Hide guide') ]) : null;
+		}, [ _('Hide guide') ]);
 		if (guideDismissButton) {
 			if (!canPersistGuide)
 				guideDismissButton.disabled = true;
@@ -485,7 +490,7 @@ return view.extend({
 				if (!canPersistGuide || guideDismissButton.disabled)
 					return;
 				utils.setBusy(guideDismissButton, _('Saving...'));
-				onboarding.markSeen(onboarding.BASIC_GUIDE_ID, seenGuides).then(function() {
+				onboarding.markSeen(onboarding.SETTINGS_GUIDE_ID, seenGuides, { preserveReplay: true, replay: replayGuide }).then(function() {
 					window.location.reload();
 				}).catch(function(error) {
 					utils.resetBusy(guideDismissButton);
@@ -493,17 +498,22 @@ return view.extend({
 				});
 			});
 		}
-		var guideCard = !basicGuideSeen ? E('div', { 'class': 'cbi-section ubr-guide', 'data-ubr-guide': 'settings' }, [
+		var guideCard = !settingsGuideVisible ? null : E('div', { 'class': 'cbi-section ubr-guide', 'data-ubr-guide': 'settings' }, [
 			E('div', { 'class': 'ubr-guide-head' }, [
 				E('h3', {}, [ _('Beginner guide') ]),
 				guideDismissButton
 			]),
-			E('p', { 'class': 'ubr-guide-intro' }, [ _('New to UPnP NAT Relay? Run the setup wizard first to match your downstream router and upstream WAN. This page is for later adjustments.') ]),
-			E('div', { 'class': 'ubr-guide-next-actions' }, [
+			E('p', { 'class': 'ubr-guide-intro' }, [ setupDone
+				? _('Setup is saved. This page is for later adjustments; return to Overview to check service status and mappings.')
+				: _('New to UPnP NAT Relay? Run the setup wizard first to match your downstream router and upstream WAN. This page is for later adjustments.') ]),
+			E('div', { 'class': 'ubr-guide-next-actions' }, setupDone ? [
+				E('a', { 'class': 'btn cbi-button cbi-button-action', 'href': utils.pageUrl('overview') }, [ _('Back to overview') ]),
+				E('a', { 'class': 'btn cbi-button', 'href': utils.pageUrl('wizard') }, [ _('Open Setup Wizard') ])
+			] : [
 				E('a', { 'class': 'btn cbi-button cbi-button-action', 'href': utils.pageUrl('wizard') }, [ _('Open Setup Wizard') ])
 			])
-		]) : null;
-		var resetGuideButton = basicGuideSeen && canPersistGuide ? E('button', {
+		]);
+		var resetGuideButton = onboarding.hasDismissedGuide(seenGuides) && canPersistGuide ? E('button', {
 			'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
 			'data-ubr-guide-reset': '1'
@@ -514,7 +524,7 @@ return view.extend({
 					return;
 				utils.setBusy(resetGuideButton, _('Saving...'));
 				onboarding.resetSeen(onboarding.BASIC_GUIDE_ID, seenGuides).then(function() {
-					window.location.reload();
+					window.location.href = utils.pageUrl('overview');
 				}).catch(function(error) {
 					utils.resetBusy(resetGuideButton);
 					ui.addNotification(null, E('p', _('Unable to save guide state: %s').format(error && error.message ? error.message : error)), 'error');

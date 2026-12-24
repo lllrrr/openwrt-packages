@@ -72,6 +72,7 @@ load_conf() {
     config_get workdir "main" workdir "/etc/AdGuardHome"
     config_get channel "main" channel "stable"
     config_get github_proxy "main" github_proxy "ghproxy.net"
+    config_get preset_source "main" preset_source "auto"
     config_get adminuser "main" adminuser "admin"
     # 兜底值与模板内置哈希（admin123）对应，仅在老配置缺字段时命中
     config_get adminpass "main" adminpass "admin123"
