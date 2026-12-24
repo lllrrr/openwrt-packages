@@ -1,16 +1,17 @@
 		{% if (!blank_page): %}
 			</div>
 
-			<footer class="zora-footer">
+			<footer class="zora-footer" role="contentinfo">
 				<span class="zora-footer-meta">
-					<span id="zora-footer-ver">Zora v3.2.0</span> ·
-					<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">
-						{{ entityencode(version.luciname ?? '', true) }} ({{ entityencode(version.luciversion ?? '', true) }})</a>
-					/
-					<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">
-						{{ entityencode(version.distname ?? '', true) }} {{ entityencode(version.distversion ?? '', true) }} ({{ entityencode(version.distrevision ?? '', true) }})</a>
+					<span class="zora-footer-dot" aria-hidden="true"></span>
+					<span id="zora-footer-ver">Zora 3.2.0</span>
+					<span class="zora-footer-sep" aria-hidden="true">·</span>
+					<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer" title="{{ entityencode((version.distname ?? '') + ' ' + (version.distversion ?? '') + ' (' + (version.distrevision ?? '') + ')', true) }}">{{ entityencode(version.distname ?? 'OpenWrt', true) }} {{ entityencode(version.distversion ?? '', true) }}</a>
+					<span class="zora-footer-sep" aria-hidden="true">·</span>
+					<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer" title="{{ entityencode((version.luciname ?? '') + ' (' + (version.luciversion ?? '') + ')', true) }}">LuCI</a>
 					{% if (lua_active): %}
-						/ {{ _('Lua compatibility mode active') }}
+						<span class="zora-footer-sep" aria-hidden="true">·</span>
+						<span>{{ _('Lua') }}</span>
 					{% endif %}
 				</span>
 				<ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul>
