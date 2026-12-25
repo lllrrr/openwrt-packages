@@ -60,6 +60,10 @@ if [ -s "$configpath" ]; then
     chmod 600 "$configpath" 2>/dev/null
     yaml_set_scalar "$configpath" "address" "$webaddr:$webport"
     yaml_set_scalar "$configpath" "port" "$dnsport"
+    # 日志总开关：关闭后同步关闭 AGH 查询日志和运行日志
+    if ! apply_logs_conf "$configpath" "$logs_enabled"; then
+        log_event warn logs_config_apply_failed "同步日志开关到 AdGuardHome.yaml 失败，请检查 querylog / log 区块。"
+    fi
 
     # 只调整插件自己写入的上游；用户自定义的上游保持不变，
     # 也不再写死公共 DNS（DNSMasq 上游模式按实际环境选择 Clash / WAN DNS）。

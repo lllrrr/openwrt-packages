@@ -90,6 +90,7 @@
 
 	var state = {
 		status: null,
+		logsEnabled: !(window.AGH && window.AGH.logsEnabled === false),
 		settings: null,
 		filters: [],
 		yamlLoaded: false,

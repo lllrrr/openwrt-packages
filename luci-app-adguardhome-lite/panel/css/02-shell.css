@@ -234,7 +234,7 @@ html.agh-layout-fluid #agh-layout-toggle .agh-ico-compress {
 	display: block;
 }
 
-/* 顶栏里的状态胶囊与面板入口 */
+/* 状态胶囊与面板入口 */
 .agh-pill {
 	display: inline-flex;
 	align-items: center;

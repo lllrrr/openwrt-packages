@@ -83,6 +83,7 @@ function M.status(ctx)
         version = core_version(binpath),
         running = service_running(binpath),
         enabled = is_enabled(),
+        logs_enabled = cfg("logs_enabled", "1") ~= "0",
         dns_mode = dns_mode,
         dns_port = dnsport,
         web_port = webport,
@@ -154,8 +155,10 @@ function M.status(ctx)
                 data.parental_enabled = false
                 data.parental_auto_disabled = true
                 parental_service.invalidate(sys, RUN)
-                parental_service.log(sys, "warn", "parental_auto_disabled",
-                    "无法连接 AdGuard 家长控制服务（family.adguard-dns.com），已自动关闭家长控制以避免断网。")
+                if cfg("logs_enabled", "1") ~= "0" then
+                    parental_service.log(sys, "warn", "parental_auto_disabled",
+                        "无法连接 AdGuard 家长控制服务（family.adguard-dns.com），已自动关闭家长控制以避免断网。")
+                end
             end
         end
     end

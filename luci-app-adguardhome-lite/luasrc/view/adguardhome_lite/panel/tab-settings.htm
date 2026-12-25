@@ -18,15 +18,27 @@
 				</div>
 				<form id="agh-settings-form" class="agh-form" autocomplete="off">
 					<div class="agh-form-grid agh-grid-compact agh-grid-svc">
-						<div class="agh-field agh-field-switch agh-span-full">
-							<div>
-							<div class="agh-label-row"><label for="agh-set-enabled">启用 AdGuard Home</label><span class="agh-hint">开启后启动服务；关闭后停止服务并恢复 DNSMasq 原始设置。</span></div>
+						<div class="agh-cache-switch-row agh-span-full">
+							<div class="agh-field agh-field-switch">
+								<div>
+									<div class="agh-label-row"><label for="agh-set-enabled">启用 AdGuard Home</label><span class="agh-hint">开启后启动服务；关闭后停止服务并恢复 DNSMasq 原始设置。</span></div>
+								</div>
+								<span class="agh-switch-state" data-for="agh-set-enabled">已关闭</span>
+								<label class="agh-switch">
+									<input type="checkbox" id="agh-set-enabled">
+									<span></span>
+								</label>
 							</div>
-							<span class="agh-switch-state" data-for="agh-set-enabled">已关闭</span>
-							<label class="agh-switch">
-								<input type="checkbox" id="agh-set-enabled">
-								<span></span>
-							</label>
+							<div class="agh-field agh-field-switch">
+								<div>
+									<div class="agh-label-row"><label for="agh-set-logs-enabled">启用日志</label><span class="agh-hint">关闭后不再记录查询日志和运行日志，并隐藏日志页。</span></div>
+								</div>
+								<span class="agh-switch-state" data-for="agh-set-logs-enabled">已关闭</span>
+								<label class="agh-switch">
+									<input type="checkbox" id="agh-set-logs-enabled">
+									<span></span>
+								</label>
+							</div>
 						</div>
 
 						<div class="agh-field agh-span-full">

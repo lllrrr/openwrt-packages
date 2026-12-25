@@ -61,6 +61,8 @@
 			state.settings = d;
 			var enabled = $('agh-set-enabled');
 			if (enabled) enabled.checked = !!d.enabled;
+			var logsEnabled = $('agh-set-logs-enabled');
+			if (logsEnabled) logsEnabled.checked = d.logs_enabled !== false;
 			setSelectValue('agh-set-dns-mode', d.dns_mode);
 			var port = $('agh-set-webport');
 			if (port) port.value = d.webport;
@@ -237,11 +239,14 @@
 			bypass_ifaces: pickedBypassIfaces(),
 			bypass_clients: $('agh-set-bypass-clients') ? $('agh-set-bypass-clients').value.trim() : ''
 		};
+		var logsEl = $('agh-set-logs-enabled');
+		if (logsEl) data.logs_enabled = logsEl.checked ? '1' : '0';
 
 		if (btn) btn.disabled = true;
 		setMsg(msgEl, '正在保存并应用设置...', '');
 		try {
 			await apiPost(U.settingsSave, data);
+			if (data.logs_enabled !== undefined) applyLogsEnabled(data.logs_enabled === '1');
 			// 保存成功后以 uci 为准：清掉本地临时选择，避免刷新时旧值把新配置顶回去
 			clearLayoutPin();
 			setMsg(msgEl, '设置已保存，正在应用...', 'ok');

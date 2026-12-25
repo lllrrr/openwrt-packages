@@ -16,6 +16,16 @@ fi
 # 统一日志：级别 + 原因码 + 说明，供面板按级别/原因过滤
 # 用法：log_event info dns_applied "说明" / log_event error config_check_failed "说明"
 log_event() {
+    # 日志总开关关闭时，不再写系统日志，也不再向动作日志输出
+    if [ "${logs_enabled:-1}" = "0" ]; then
+        return 0
+    fi
+    # init.d 停止钩子等路径不会先调用 load_conf，这里直接回读 UCI 兜底
+    if [ -z "${logs_enabled:-}" ] && command -v uci >/dev/null 2>&1; then
+        if [ "$(uci -q get "$CONF.main.logs_enabled" 2>/dev/null || true)" = "0" ]; then
+            return 0
+        fi
+    fi
     _lev="$1"
     _reason="$2"
     shift 2
@@ -60,6 +70,11 @@ load_conf() {
     fi
 
     config_get enabled "main" enabled "0"
+    config_get logs_enabled "main" logs_enabled "1"
+    case "$logs_enabled" in
+        0|1) ;;
+        *) logs_enabled="1" ;;
+    esac
     config_get dns_mode "main" dns_mode "takeover"
     config_get webport "main" webport "13800"
     config_get webaddr "main" webaddr "0.0.0.0"
@@ -921,6 +936,47 @@ yaml_set_scalar() {
         return 1
     }
     yaml_commit_tmp "$_file" "$_file.tmp.$$"
+}
+
+# 修改 YAML 顶格区块下某个两空格缩进的标量，例如 querylog.enabled。
+# 只在目标区块内匹配，避免像 yaml_set_scalar 那样误改其它区块的同名 enabled。
+yaml_set_section_scalar() {
+    _file="$1"
+    _section="$2"
+    _key="$3"
+    _value="$4"
+    [ -f "$_file" ] || return 1
+
+    awk -v sec="$_section" -v k="$_key" -v v="$_value" '
+        $0 ~ ("^" sec ":[[:space:]]*$") { in_sec = 1; found = 1; print; next }
+        in_sec && /^[^[:space:]#]/ { in_sec = 0 }
+        in_sec && !replaced && $0 ~ ("^[[:space:]]+" k ":[[:space:]]*") {
+            match($0, /^[[:space:]]+/)
+            print substr($0, RSTART, RLENGTH) k ": " v
+            replaced = 1
+            next
+        }
+        { print }
+        END { if (!found || !replaced) exit 1 }
+    ' "$_file" > "$_file.tmp.$$" || {
+        rm -f "$_file.tmp.$$" 2>/dev/null
+        return 1
+    }
+    yaml_commit_tmp "$_file" "$_file.tmp.$$"
+}
+
+# 日志总开关（UCI main.logs_enabled）：同步到 AdGuard Home 配置。
+# 关闭后 AGH 不记录查询日志（querylog.enabled）和运行日志（log.enabled）。
+apply_logs_conf() {
+    _al_file="$1"
+    _al_enabled="${2:-${logs_enabled:-1}}"
+    case "$_al_enabled" in
+        0) _al_bool="false" ;;
+        *) _al_bool="true" ;;
+    esac
+    yaml_set_section_scalar "$_al_file" "querylog" "enabled" "$_al_bool" || return 1
+    yaml_set_section_scalar "$_al_file" "log" "enabled" "$_al_bool" || return 1
+    return 0
 }
 
 # 替换 YAML 中某个两空格缩进的列表（列表项为四空格 "- "）

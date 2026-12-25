@@ -654,6 +654,11 @@ function M.querylog_get(ctx)
     http.header("Cache-Control", "no-store")
     http.prepare_content("application/json")
 
+    if ctx.cfg("logs_enabled", "1") == "0" then
+        http.write_json({ ok = false, error = "日志功能已关闭。" })
+        return
+    end
+
     local limit = tonumber(http.formvalue("limit") or "50") or 50
     if limit < 1 then
         limit = 50

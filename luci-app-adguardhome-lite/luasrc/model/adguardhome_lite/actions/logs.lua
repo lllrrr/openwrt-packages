@@ -5,6 +5,12 @@ local M = {}
 
 function M.logs(ctx)
     local fs, http, sys, RUN = ctx.fs, ctx.http, ctx.sys, ctx.RUN
+    if ctx.cfg("logs_enabled", "1") == "0" then
+        http.header("Cache-Control", "no-store")
+        http.prepare_content("text/plain; charset=utf-8")
+        http.write("日志功能已关闭。\n")
+        return
+    end
     local state_value = ctx.state_value
     local level = (http.formvalue("level") or ""):lower()
     local syslog = sys.exec("logread 2>/dev/null | grep -i 'adguard' | tail -n 300") or ""

@@ -108,6 +108,7 @@ mkdir -p "$workdir" "$(dirname "$configpath")" 2>/dev/null
 log_msg "正在从内置模板生成首次配置..."
 cp -f "$TEMPLATE" "$configpath" || fail_bootstrap "复制默认配置模板失败。"
 chmod 600 "$configpath" 2>/dev/null
+apply_logs_conf "$configpath" "$logs_enabled" || fail_bootstrap "同步日志开关到配置文件失败。"
 
 # 按设备内存写入预置规则（512MB 用 4 个列表，1GB 用 5 个，2GB 及以上用 6 个；
 # 内存不足 384MB 时只写安全防护与跟踪统计 2 个，优先保证路由器可用内存）

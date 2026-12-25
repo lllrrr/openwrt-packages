@@ -16,6 +16,7 @@
 	}
 
 	function switchLogTab(name) {
+		if (state.logsEnabled === false) return;
 		var valid = ['sys', 'query'];
 		if (valid.indexOf(name) < 0) name = 'sys';
 		var tabs = document.querySelectorAll('#agh-logs-tabs .agh-subtab');
@@ -45,9 +46,29 @@
 	window.addEventListener('resize', moveTabIndicator);
 	window.addEventListener('load', moveTabIndicator);
 
+	// 日志总开关：同步导航栏日志项和日志面板显隐；关闭时若正在看日志页则切回概览
+	function applyLogsEnabled(on) {
+		on = on !== false;
+		if (state.logsEnabled === on) return;
+		state.logsEnabled = on;
+		var app = document.querySelector('.agh-app');
+		if (app) app.classList.toggle('agh-logs-off', !on);
+		if (!on) {
+			try {
+				if (window.sessionStorage.getItem('agh-tab') === 'logs') window.sessionStorage.setItem('agh-tab', 'overview');
+			} catch (e) {}
+			var panel = $('agh-tab-logs');
+			if (panel && panel.classList.contains('is-active')) switchTab('overview');
+			else moveTabIndicator();
+		} else {
+			moveTabIndicator();
+		}
+	}
+
 	function switchTab(name, updateHash) {
 		var valid = ['overview', 'settings', 'filters', 'advanced', 'logs', 'guide'];
 		if (valid.indexOf(name) < 0) name = 'overview';
+		if (name === 'logs' && state.logsEnabled === false) name = 'overview';
 
 		var tabs = document.querySelectorAll('.agh-tab');
 		for (var i = 0; i < tabs.length; i++) {

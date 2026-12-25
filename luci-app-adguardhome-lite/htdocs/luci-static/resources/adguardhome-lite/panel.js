@@ -75,6 +75,7 @@ var DOH_DOMAINS = [
 var DOH_RULES = DOH_DOMAINS.map(function (d) { return '||' + d + '^'; });
 var state = {
 status: null,
+logsEnabled: !(window.AGH && window.AGH.logsEnabled === false),
 settings: null,
 filters: [],
 yamlLoaded: false,
@@ -734,17 +735,7 @@ function updateOverview(d) {
 var busy = d.update_running || d.action_running;
 var actName = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
 var mode = d.dns_mode || 'none';
-var svcText = busy ? (d.update_running ? '内核安装中' : actName) : (d.running ? '服务运行中' : (d.enabled ? '已启用（未运行）' : '服务已停止'));
 var svcKind = busy ? 'warn' : (d.running ? 'ok' : (d.enabled ? 'warn' : 'bad'));
-var headSvc = $('agh-head-service');
-if (headSvc) headSvc.textContent = svcText;
-setDot($('agh-head-service-dot'), svcKind);
-var headDns = $('agh-head-dns');
-if (headDns) headDns.textContent = (mode === 'none' ? '仅面板模式' : (d.running ? 'DNS · ' + shortModeLabel(d) : 'DNS 未接管'));
-setDot($('agh-head-dns-dot'), d.running && mode !== 'none' ? 'ok' : (mode === 'none' ? '' : 'warn'));
-var headCore = $('agh-head-core');
-if (headCore) headCore.textContent = d.core ? '内核 ' + (d.version || '未知') : '内核未安装';
-setDot($('agh-head-core-dot'), d.core ? 'ok' : 'warn');
 var title = busy ? '正在应用配置…'
 : (d.running ? (mode === 'none' ? '面板模式运行中' : 'DNS 过滤已开启')
 : (d.enabled ? '服务已启用，尚未运行' : '服务已停止'));
@@ -981,6 +972,7 @@ async function refreshStatus(silent) {
 try {
 var d = await apiGet(U.status);
 state.status = d;
+if (d) applyLogsEnabled(d.logs_enabled !== false);
 renderStatus();
 if (d && d.stats) renderStats(d.stats, d);
 if (d.action_running && !state.busy) {
@@ -1712,6 +1704,7 @@ if (append) el.insertAdjacentHTML('beforeend', html);
 else el.innerHTML = html;
 }
 async function loadQueryPage(index) {
+if (state.logsEnabled === false) return;
 var list = $('agh-querylog-list');
 var info = $('agh-querylog-pageinfo');
 var prev = $('agh-querylog-prev');
@@ -2402,6 +2395,8 @@ if (d && d.ok === false) throw new Error(d.error || '读取设置失败');
 state.settings = d;
 var enabled = $('agh-set-enabled');
 if (enabled) enabled.checked = !!d.enabled;
+var logsEnabled = $('agh-set-logs-enabled');
+if (logsEnabled) logsEnabled.checked = d.logs_enabled !== false;
 setSelectValue('agh-set-dns-mode', d.dns_mode);
 var port = $('agh-set-webport');
 if (port) port.value = d.webport;
@@ -2571,10 +2566,13 @@ upstream_custom: upItems.join(' '),
 bypass_ifaces: pickedBypassIfaces(),
 bypass_clients: $('agh-set-bypass-clients') ? $('agh-set-bypass-clients').value.trim() : ''
 };
+var logsEl = $('agh-set-logs-enabled');
+if (logsEl) data.logs_enabled = logsEl.checked ? '1' : '0';
 if (btn) btn.disabled = true;
 setMsg(msgEl, '正在保存并应用设置...', '');
 try {
 await apiPost(U.settingsSave, data);
+if (data.logs_enabled !== undefined) applyLogsEnabled(data.logs_enabled === '1');
 clearLayoutPin();
 setMsg(msgEl, '设置已保存，正在应用...', 'ok');
 showToast('设置已保存，正在重启服务...', 'ok');
@@ -2692,6 +2690,7 @@ handleApiError(err, msgEl);
 fileEl.click();
 }
 async function loadLogs() {
+if (state.logsEnabled === false) return;
 var box = $('agh-log-box');
 if (!box) return;
 try {
@@ -2831,6 +2830,7 @@ if (svcGroup) svcGroup.style.display = name === 'svc' ? '' : 'none';
 state.settingsSubtab = name;
 }
 function switchLogTab(name) {
+if (state.logsEnabled === false) return;
 var valid = ['sys', 'query'];
 if (valid.indexOf(name) < 0) name = 'sys';
 var tabs = document.querySelectorAll('#agh-logs-tabs .agh-subtab');
@@ -2856,9 +2856,27 @@ bar.style.transform = 'translateX(' + (active.offsetLeft + inset) + 'px)';
 }
 window.addEventListener('resize', moveTabIndicator);
 window.addEventListener('load', moveTabIndicator);
+function applyLogsEnabled(on) {
+on = on !== false;
+if (state.logsEnabled === on) return;
+state.logsEnabled = on;
+var app = document.querySelector('.agh-app');
+if (app) app.classList.toggle('agh-logs-off', !on);
+if (!on) {
+try {
+if (window.sessionStorage.getItem('agh-tab') === 'logs') window.sessionStorage.setItem('agh-tab', 'overview');
+} catch (e) {}
+var panel = $('agh-tab-logs');
+if (panel && panel.classList.contains('is-active')) switchTab('overview');
+else moveTabIndicator();
+} else {
+moveTabIndicator();
+}
+}
 function switchTab(name, updateHash) {
 var valid = ['overview', 'settings', 'filters', 'advanced', 'logs', 'guide'];
 if (valid.indexOf(name) < 0) name = 'overview';
+if (name === 'logs' && state.logsEnabled === false) name = 'overview';
 var tabs = document.querySelectorAll('.agh-tab');
 for (var i = 0; i < tabs.length; i++) {
 tabs[i].classList.toggle('is-active', tabs[i].getAttribute('data-tab') === name);

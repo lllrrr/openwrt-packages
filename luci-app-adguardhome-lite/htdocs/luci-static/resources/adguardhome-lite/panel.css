@@ -1284,6 +1284,13 @@ border-right: 1px solid var(--agh-border);
 .agh-cache-switch-row > .agh-field-switch:last-child {
 padding: 10px 14px;
 }
+.agh-grid-svc > .agh-cache-switch-row .agh-label-row {
+display: block;
+}
+.agh-grid-svc > .agh-cache-switch-row .agh-label-row .agh-hint {
+display: block;
+margin-top: 3px;
+}
 .agh-switch-state {
 font-size: 11.5px;
 color: var(--agh-muted);
@@ -1534,6 +1541,10 @@ background: var(--agh-tab-active-bg);
 border-color: var(--agh-primary);
 color: var(--agh-primary);
 font-weight: 700;
+}
+.agh-logs-off .agh-tab[data-tab='logs'],
+.agh-logs-off #agh-tab-logs {
+display: none !important;
 }
 .agh-subtabs {
 display: flex;
@@ -2510,27 +2521,6 @@ color: var(--agh-warning);
 font-size: 10.5px;
 font-weight: 600;
 cursor: pointer;
-white-space: nowrap;
-}
-.agh-health {
-display: flex;
-align-items: center;
-gap: 6px;
-flex-wrap: wrap;
-min-width: 0;
-order: 2;
-}
-.agh-health-item {
-display: inline-flex;
-align-items: center;
-gap: 6px;
-height: 26px;
-padding: 0 10px;
-border: 1px solid var(--agh-border);
-border-radius: 7px;
-background: var(--agh-surface);
-font-size: 11px;
-color: var(--agh-text);
 white-space: nowrap;
 }
 .agh-topbar-actions {
@@ -3729,9 +3719,6 @@ visibility: visible;
 transform: translate(-50%, 0);
 }
 @media (max-width: 1120px) {
-.agh-health {
-display: none;
-}
 .agh-overview-grid {
 grid-template-columns: minmax(0, 1fr);
 }

@@ -57,6 +57,7 @@
 	}
 
 	async function loadQueryPage(index) {
+		if (state.logsEnabled === false) return;
 		var list = $('agh-querylog-list');
 		var info = $('agh-querylog-pageinfo');
 		var prev = $('agh-querylog-prev');

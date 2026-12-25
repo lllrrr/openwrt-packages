@@ -123,20 +123,8 @@
 		var actName = { restart: '重启中', apply: '应用设置中', set_password: '修改密码中' }[d.action_name] || '处理中';
 		var mode = d.dns_mode || 'none';
 
-		// 顶栏三枚状态胶囊
-		var svcText = busy ? (d.update_running ? '内核安装中' : actName) : (d.running ? '服务运行中' : (d.enabled ? '已启用（未运行）' : '服务已停止'));
+		// 服务状态在概览与「服务控制」卡展示，顶栏不再重复
 		var svcKind = busy ? 'warn' : (d.running ? 'ok' : (d.enabled ? 'warn' : 'bad'));
-		var headSvc = $('agh-head-service');
-		if (headSvc) headSvc.textContent = svcText;
-		setDot($('agh-head-service-dot'), svcKind);
-
-		var headDns = $('agh-head-dns');
-		if (headDns) headDns.textContent = (mode === 'none' ? '仅面板模式' : (d.running ? 'DNS · ' + shortModeLabel(d) : 'DNS 未接管'));
-		setDot($('agh-head-dns-dot'), d.running && mode !== 'none' ? 'ok' : (mode === 'none' ? '' : 'warn'));
-
-		var headCore = $('agh-head-core');
-		if (headCore) headCore.textContent = d.core ? '内核 ' + (d.version || '未知') : '内核未安装';
-		setDot($('agh-head-core-dot'), d.core ? 'ok' : 'warn');
 
 		// Hero 标题与链路
 		var title = busy ? '正在应用配置…'

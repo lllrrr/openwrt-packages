@@ -1,4 +1,10 @@
 /* ========== 子页签 ========== */
+/* 日志总开关关闭：导航栏日志项和日志面板一起隐藏 */
+.agh-logs-off .agh-tab[data-tab='logs'],
+.agh-logs-off #agh-tab-logs {
+	display: none !important;
+}
+
 /* 参考稿的二级页签：选中项淡绿底块 + 绿字，底部一条绿线压在分隔线上 */
 .agh-subtabs {
 	display: flex;

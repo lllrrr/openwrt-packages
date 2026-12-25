@@ -83,6 +83,7 @@ function M.settings_get(ctx)
     http.write_json({
         ok = true,
         enabled = is_enabled(),
+        logs_enabled = cfg("logs_enabled", "1") ~= "0",
         dns_mode = mode,
         webport = tonumber(cfg("webport", "13800")) or 13800,
         webaddr = cfg("webaddr", "0.0.0.0"),
@@ -145,6 +146,11 @@ function M.settings_save(ctx)
     end
 
     local enabled = http.formvalue("enabled") or "0"
+    -- 日志总开关：手机 App 等旧客户端不传时保持原值
+    local logs_enabled = http.formvalue("logs_enabled")
+    if logs_enabled == nil then
+        logs_enabled = uci:get(CONF, "main", "logs_enabled") or "1"
+    end
     local mode = http.formvalue("dns_mode") or "takeover"
     local webport = http.formvalue("webport") or "13800"
     local binpath = http.formvalue("binpath") or "/usr/bin/AdGuardHome/AdGuardHome"
@@ -229,6 +235,10 @@ function M.settings_save(ctx)
 
     if enabled ~= "0" and enabled ~= "1" then
         json_error("启用状态参数不正确。", nil, "invalid_enabled")
+        return
+    end
+    if logs_enabled ~= "0" and logs_enabled ~= "1" then
+        json_error("日志开关参数不正确。", nil, "invalid_logs_toggle")
         return
     end
 
@@ -351,6 +361,7 @@ function M.settings_save(ctx)
 
     local prev_channel = uci:get(CONF, "main", "channel") or ""
     uci:set(CONF, "main", "enabled", enabled)
+    uci:set(CONF, "main", "logs_enabled", logs_enabled)
     uci:set(CONF, "main", "dns_mode", mode)
     uci:set(CONF, "main", "webport", tostring(port))
     if webaddr then

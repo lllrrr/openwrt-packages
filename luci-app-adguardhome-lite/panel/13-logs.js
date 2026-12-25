@@ -91,6 +91,7 @@
 	}
 
 	async function loadLogs() {
+		if (state.logsEnabled === false) return;
 		var box = $('agh-log-box');
 		if (!box) return;
 		try {

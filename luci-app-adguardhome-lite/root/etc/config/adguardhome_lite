@@ -5,6 +5,9 @@ config adguardhome_lite 'main'
 	# 是否启用：1=开机自启并立即运行；0=停止服务并恢复系统原始 DNS 设置
 	option enabled '0'
 
+	# 日志总开关：1=记录查询日志和运行日志；0=关闭两者并从导航栏隐藏日志页
+	option logs_enabled '1'
+
 	# DNS 接管方式：
 	#   takeover   = 接管 53 端口（默认，DNSMasq 移到 1745，与默认配置的 53 端口一致）
 	#   passwall   = PassWall 前置（AdGuard Home 占 53，上游指向 PassWall DNS，

@@ -485,6 +485,14 @@ textarea:disabled {
 .agh-cache-switch-row > .agh-field-switch:last-child {
 	padding: 10px 14px;
 }
+/* 运行与接管双开关：说明固定排到标签下方，与左侧开关保持相同布局 */
+.agh-grid-svc > .agh-cache-switch-row .agh-label-row {
+	display: block;
+}
+.agh-grid-svc > .agh-cache-switch-row .agh-label-row .agh-hint {
+	display: block;
+	margin-top: 3px;
+}
 
 .agh-switch-state {
 	font-size: 11.5px;

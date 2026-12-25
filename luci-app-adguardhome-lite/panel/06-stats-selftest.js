@@ -86,6 +86,7 @@
 		try {
 			var d = await apiGet(U.status);
 			state.status = d;
+			if (d) applyLogsEnabled(d.logs_enabled !== false);
 			renderStatus();
 			if (d && d.stats) renderStats(d.stats, d);
 			if (d.action_running && !state.busy) {

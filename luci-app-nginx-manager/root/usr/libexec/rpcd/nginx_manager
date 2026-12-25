@@ -11,6 +11,16 @@ BACKUP_DIR=""
 NGINX_MANAGER_GEN="/usr/sbin/nginx-manager-gen"
 NGINX_CONF_PATH=""
 ACME_CHALLENGE_DIR="/var/run/acme/challenge"
+# Deliberately outside MANAGED_DIR: nginx-manager-gen rewrites the managed tree
+# on every apply and would delete this temporary server block mid-validation,
+# causing HTTP-01 to fail whenever another site is saved during issuance. The
+# name sorts before luci-manager.conf so the challenge block wins port 80 for
+# its server_name.
+ACME_CHALLENGE_CONF="${ACME_CHALLENGE_CONF:-/etc/nginx/conf.d/luci-manager-acme-challenge.conf}"
+# Present while a webroot validation is running; generation only removes the
+# challenge config when this marker is absent (crashed/rebooted run).
+ACME_CHALLENGE_ACTIVE_MARKER="${ACME_CHALLENGE_ACTIVE_MARKER:-/var/run/nginx-manager-acme.active}"
+NGINX_CONF_FILES="${NGINX_CONF_FILES:-/etc/nginx/uci.conf.template /etc/nginx/nginx.conf}"
 ACME_RUN_TIMEOUT=900
 ACME_RUN_POLL_INTERVAL=2
 
@@ -245,6 +255,20 @@ run_apply_or_error() {
 	return 0
 }
 
+_acme_challenge_mark_active() {
+	mkdir -p "$(dirname "${ACME_CHALLENGE_ACTIVE_MARKER}")" || return 1
+	: > "${ACME_CHALLENGE_ACTIVE_MARKER}"
+}
+
+_acme_challenge_clear() {
+	rm -f "${ACME_CHALLENGE_CONF}"
+	rm -f "${ACME_CHALLENGE_ACTIVE_MARKER}"
+}
+
+_acme_reload_nginx() {
+	/etc/init.d/nginx reload 2>&1
+}
+
 prepare_acme_challenge_config() {
 	local cert_id="$1"
 	local domain="$2"
@@ -267,7 +291,15 @@ prepare_acme_challenge_config() {
 		return 1
 	}
 
-	challenge_conf="${MANAGED_DIR}/sites/00-acme-challenge-${cert_id}.conf"
+	challenge_conf="${ACME_CHALLENGE_CONF}"
+	mkdir -p "$(dirname "${challenge_conf}")" || {
+		echo "failed to create $(dirname "${challenge_conf}")"
+		return 1
+	}
+	_acme_challenge_mark_active || {
+		echo "failed to mark ACME challenge active"
+		return 1
+	}
 	cat > "${challenge_conf}" <<EOF
 # Generated temporarily by luci-app-nginx-manager for ACME HTTP-01 validation.
 server {
@@ -285,16 +317,21 @@ server {
     }
 }
 EOF
+	if [ ! -s "${challenge_conf}" ]; then
+		_acme_challenge_clear
+		echo "failed to write ${challenge_conf}"
+		return 1
+	fi
 
 	detect_nginx_conf
 	test_output="$(nginx -t -c "${NGINX_CONF_PATH}" 2>&1)" || {
-		rm -f "${challenge_conf}"
+		_acme_challenge_clear
 		echo "${test_output}"
 		return 1
 	}
 
-	reload_output="$(/etc/init.d/nginx reload 2>&1)" || {
-		rm -f "${challenge_conf}"
+	reload_output="$(_acme_reload_nginx)" || {
+		_acme_challenge_clear
 		echo "${reload_output}"
 		return 1
 	}
@@ -303,15 +340,13 @@ EOF
 }
 
 cleanup_acme_challenge_config() {
-	local cert_id="$1"
-	local challenge_conf
-
 	load_global_config
-	challenge_conf="${MANAGED_DIR}/sites/00-acme-challenge-${cert_id}.conf"
-	rm -f "${challenge_conf}"
+	_acme_challenge_clear
+	# Older versions kept the temporary block inside the managed tree.
+	rm -f "${MANAGED_DIR}/sites/00-acme-challenge-${1}.conf"
 
 	detect_nginx_conf
-	nginx -t -c "${NGINX_CONF_PATH}" >/dev/null 2>&1 && /etc/init.d/nginx reload >/dev/null 2>&1
+	nginx -t -c "${NGINX_CONF_PATH}" >/dev/null 2>&1 && _acme_reload_nginx >/dev/null 2>&1
 }
 
 get_cert_expiry() {
@@ -582,7 +617,20 @@ handle_set_site() {
 		redirect)
 			[ -n "${redirect_target}" ] || { json_init; json_add_string "error" "redirect_target is required"; json_dump; return; }
 			;;
+		custom)
+			[ -n "${custom_server_block}" ] || { json_init; json_add_string "error" "custom_server_block is required"; json_dump; return; }
+			;;
 	esac
+
+	# A site can only reference an existing certificate section. Without this
+	# check a typo or stale id generates ssl_certificate paths that do not exist
+	# and only fail later as a raw nginx -t error.
+	if [ -n "${ssl_cert}" ]; then
+		validate_uci_id "${ssl_cert}" || { json_init; json_add_string "error" "invalid ssl_cert"; json_dump; return; }
+		local ssl_cert_type
+		ssl_cert_type="$(uci -q get "nginx_manager.${ssl_cert}")" || ssl_cert_type=""
+		[ "${ssl_cert_type}" = "cert" ] || { json_init; json_add_string "error" "ssl_cert not found"; json_dump; return; }
+	fi
 
 	case "${proxy_type}" in
 		http|grpc|websocket|"") ;;
@@ -617,6 +665,15 @@ handle_set_site() {
 		case "${proxy_pass}" in
 			http://*|https://*|unix:*|grpc://*|grpcs://*) ;;
 			*) { json_init; json_add_string "error" "invalid proxy_pass"; json_dump; return; } ;;
+		esac
+	fi
+
+	# gRPC sites emit `grpc_pass <proxy_pass>`; nginx requires a grpc:// or
+	# grpcs:// scheme there and rejects http:// with an emerg at apply time.
+	if [ "${mode}" = "reverse_proxy" ] && [ "${proxy_type}" = "grpc" ] && [ -n "${proxy_pass}" ]; then
+		case "${proxy_pass}" in
+			grpc://*|grpcs://*) ;;
+			*) { json_init; json_add_string "error" "invalid proxy_pass: gRPC sites require a grpc:// or grpcs:// backend"; json_dump; return; } ;;
 		esac
 	fi
 
@@ -1018,6 +1075,29 @@ handle_set_cert() {
 		json_init; json_add_string "error" "name conflicts with an existing ${_existing_type} (resolved to ${cert_id})"; json_dump; return
 	fi
 
+	# Values below are written verbatim into ssl_certificate directives. Reject
+	# unknown certificate types and paths that could terminate or inject a
+	# directive; paths must be absolute single tokens.
+	if [ -n "${type}" ]; then
+		case "${type}" in
+			manual|acme|self_signed) ;;
+			*) { json_init; json_add_string "error" "invalid certificate type"; json_dump; return; } ;;
+		esac
+	fi
+	local checked_path
+	for checked_path in "${cert_path}" "${key_path}"; do
+		[ -n "${checked_path}" ] || continue
+		validate_single_line_value "${checked_path}" || { json_init; json_add_string "error" "invalid certificate path"; json_dump; return; }
+		printf '%s' "${checked_path}" | grep -q '[[:space:]]' && { json_init; json_add_string "error" "invalid certificate path"; json_dump; return; }
+		case "${checked_path}" in
+			/*) ;;
+			*) { json_init; json_add_string "error" "certificate path must be absolute"; json_dump; return; } ;;
+		esac
+	done
+	if [ -n "${domain}" ]; then
+		validate_domain "${domain}" || { json_init; json_add_string "error" "invalid domain"; json_dump; return; }
+	fi
+
 	uci set "nginx_manager.${cert_id}=cert"
 	[ -n "${name}" ] && uci set "nginx_manager.${cert_id}.name=${name}"
 	[ -n "${type}" ] && uci set "nginx_manager.${cert_id}.type=${type}"
@@ -1147,6 +1227,9 @@ handle_upload_cert() {
 	cert_id="${_RESOLVED_CERT_ID}"
 	[ -z "${cert_content}" ] && { json_init; json_add_string "error" "missing cert_content"; json_dump; return; }
 	[ -z "${key_content}" ] && { json_init; json_add_string "error" "missing key_content"; json_dump; return; }
+	if [ -n "${domain}" ]; then
+		validate_domain "${domain}" || { json_init; json_add_string "error" "invalid domain"; json_dump; return; }
+	fi
 
 	load_global_config
 
@@ -1184,6 +1267,7 @@ handle_issue_self_signed() {
 	resolve_new_cert_id "${cert_name}" || { json_init; json_add_string "error" "${_RESOLVE_CERT_ID_ERROR}"; json_dump; return; }
 	cert_id="${_RESOLVED_CERT_ID}"
 	[ -z "${domain}" ] && { json_init; json_add_string "error" "missing domain"; json_dump; return; }
+	validate_domain "${domain}" || { json_init; json_add_string "error" "invalid domain"; json_dump; return; }
 
 	load_global_config
 
@@ -1746,20 +1830,86 @@ _read_nginx_directive() {
 
 	local value=""
 	if [ -n "${_NGINX_T_CACHE}" ]; then
-		# Search for the directive in http{} top-level context only.
-		# These directives appear with minimal indentation (0-4 spaces) inside http{},
-		# while server{} and location{} directives have deeper indentation (8+ spaces).
-		value="$(printf '%s\n' "${_NGINX_T_CACHE}" | \
-			grep -E "^[[:space:]]{0,4}${directive}[[:space:]]+" | head -1 | \
-			sed "s/.*${directive}[[:space:]]*//; s/[[:space:]]*;.*//")"
+		# Only accept directives in the http{} top level (depth 1).
+		# `nginx -T` prints the main file first, then every included file after
+		# its closing brace. Each "# configuration file" section is therefore
+		# tracked separately: the main file starts at depth 0, included files at
+		# depth 1 (their common parent is http{}). A plain indentation window
+		# used to pick up per-site server{} lines such as error_log or access_log
+		# when no global value existed.
+		value="$(printf '%s\n' "${_NGINX_T_CACHE}" | awk -v d="${directive}" '
+			BEGIN { depth = 0; seen_file = 0; in_scope = 1 }
+			{
+				line = $0
+				if (substr(line, 1, 20) == "# configuration file") {
+					path = line
+					sub(/^# configuration file /, "", path)
+					sub(/:$/, "", path)
+					if (seen_file) {
+						depth = 1
+						in_scope = (path ~ /\/00-global\.conf$/) ? 1 : 0
+					} else {
+						depth = 0
+						in_scope = 1
+						seen_file = 1
+					}
+					next
+				}
+				if (!in_scope)
+					next
+				if (substr(line, 1, 1) != "#") {
+					probe = line
+					gsub(/"[^"]*"/, "\"\"", probe)
+					rest = probe
+					sub(/^[ \t]+/, "", rest)
+					if (depth == 1 && rest ~ ("^" d "[ \t]+")) {
+						sub("^" d "[ \t]+", "", rest)
+						sub(/[ \t]*;.*$/, "", rest)
+						print rest
+						exit
+					}
+				}
+				counted = line
+				sub(/#.*/, "", counted)
+				gsub(/"[^"]*"/, "\"\"", counted)
+				n = gsub(/\{/, "", counted)
+				depth += n
+				n = gsub(/\}/, "", counted)
+				depth -= n
+				if (depth < 0)
+					depth = 0
+			}')"
 	fi
 
-	# Fallback: search main config files if nginx -T didn't work
+	# Fallback when nginx -T produced nothing: read the main template files.
 	if [ -z "${value}" ]; then
-		local conf_files="/etc/nginx/uci.conf.template /etc/nginx/nginx.conf"
+		local conf_files="${NGINX_CONF_FILES}"
 		for conf_file in ${conf_files}; do
 			[ -f "${conf_file}" ] || continue
-			value="$(grep -E "^[[:space:]]*${directive}[[:space:]]+" "${conf_file}" 2>/dev/null | head -1 | sed "s/.*${directive}[[:space:]]*//; s/[[:space:]]*;.*//")"
+			value="$(awk -v d="${directive}" '
+				BEGIN { depth = 0 }
+				{
+					line = $0
+					if (substr(line, 1, 1) != "#") {
+						probe = line
+						rest = probe
+						sub(/^[ \t]+/, "", rest)
+						if (depth == 1 && rest ~ ("^" d "[ \t]+")) {
+							sub("^" d "[ \t]+", "", rest)
+							sub(/[ \t]*;.*$/, "", rest)
+							print rest
+							exit
+						}
+					}
+					counted = line
+					sub(/#.*/, "", counted)
+					n = gsub(/\{/, "", counted)
+					depth += n
+					n = gsub(/\}/, "", counted)
+					depth -= n
+					if (depth < 0)
+						depth = 0
+				}' "${conf_file}" 2>/dev/null)"
 			[ -n "${value}" ] && break
 		done
 	fi

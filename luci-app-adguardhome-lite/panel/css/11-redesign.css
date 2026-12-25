@@ -187,27 +187,6 @@ html.agh-layout-fluid .agh-app {
 	cursor: pointer;
 	white-space: nowrap;
 }
-.agh-health {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-	min-width: 0;
-	order: 2;
-}
-.agh-health-item {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	height: 26px;
-	padding: 0 10px;
-	border: 1px solid var(--agh-border);
-	border-radius: 7px;
-	background: var(--agh-surface);
-	font-size: 11px;
-	color: var(--agh-text);
-	white-space: nowrap;
-}
 .agh-topbar-actions {
 	display: flex;
 	align-items: center;
@@ -1467,9 +1446,6 @@ textarea {
 
 /* ========== 响应式 ========== */
 @media (max-width: 1120px) {
-	.agh-health {
-		display: none;
-	}
 	.agh-overview-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}

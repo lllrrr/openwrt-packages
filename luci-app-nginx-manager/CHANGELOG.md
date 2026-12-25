@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.8.15-r6
+
+- ACME HTTP-01 recovery: the temporary challenge config is now paired with an
+  active marker (`/var/run/nginx-manager-acme.active`). `generate_all` removes
+  a leftover challenge config when the marker is absent (crash/SIGKILL/reboot),
+  and prepare/cleanup/error paths clear both the config and the marker, so a
+  stale challenge block can no longer keep port 80 returning 404 for its domain.
+- UI and interaction fixes:
+  - "Add Site" now asks for the required minimal fields for the selected type
+    (domain plus backend address / root / redirect target / custom server
+    block). Previously Create sent empty fields that `set_site` rejected, so
+    creating a site from the list page always failed.
+  - Site save errors distinguish an apply failure (`Apply failed: <detail>`)
+    from validation errors instead of always showing "Configuration test
+    failed".
+  - The HTTP→HTTPS redirect option explains that it needs a certificate and
+    that only one redirect is generated per domain and port.
+  - Core config validates `large_client_header_buffers` in the form before
+    submitting.
+- Tests: ACME stale cleanup/active preservation, port-80 redirect conflict in
+  reverse site order, `_read_nginx_directive` template fallback, and ACME
+  prepare success/failure paths.
+
+## 1.8.15-r5
+
+- Audit pass for config/validation issues in the same class as the 1KB header
+  buffer bug:
+  - `set_site` rejects an `ssl_cert` that does not reference an existing `cert`
+    section (previously generated `ssl_certificate` paths to missing files and
+    only failed later with a raw `nginx -t` error).
+  - `set_site` rejects `proxy_type=grpc` with an `http(s)://` backend; nginx
+    requires `grpc://` or `grpcs://` for `grpc_pass`.
+  - `set_site` requires a non-empty `custom_server_block` for `mode=custom`
+    instead of failing at apply time.
+  - `set_cert` validates the certificate type (`manual|acme|self_signed`),
+    requires absolute single-line paths without whitespace or directive
+    characters, and validates `domain`; `issue_self_signed` and `upload_cert`
+    validate their `domain` as well.
+  - Global HTTP→HTTPS redirect blocks no longer duplicate a real site that
+    already listens on the same `server_name` and port (checked against all
+    enabled sites, independent of iteration order).
+  - `large_client_header_buffers` rejects a zero buffer size and accepts a bare
+    byte size (`<count> <bytes>`), still falling back to `4 8k` with a warning
+    on invalid input.
+  - `_read_nginx_directive` now parses `nginx -T` per configuration file and
+    reads only the main config's `http{}` top level and the managed
+    `00-global.conf`, so per-site `error_log`/`access_log` lines or unrelated
+    `conf.d` files (e.g. `log.conf`) no longer leak into the global core config
+    when a global value is absent.
+  - ACME HTTP-01 challenge server block is written to
+    `/etc/nginx/conf.d/luci-manager-acme-challenge.conf` instead of the managed
+    tree, so a concurrent `generate`/apply cannot delete it mid-validation;
+    cleanup removes both the new file and legacy in-tree copies.
+- Tests: cover the new validations, the port-80 redirect conflict, zero/raw
+  header buffer values, depth-aware directive reading and ACME cleanup.
+
 ## 1.8.15-r4
 
 - Global config: manage `large_client_header_buffers` (default `4 8k`) and
