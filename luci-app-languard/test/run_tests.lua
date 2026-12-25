@@ -859,7 +859,7 @@ check("presence marks disconnected QNAP offline cleanly after 2 consecutive L2 p
 	and qnap_off == 1)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
-check("zora.version returns 3.3.0", verm == "3.3.0")
+check("zora.version returns 3.4.0", verm == "3.4.0")
 check("compare_semver equal without/with v",
 	sysm.compare_semver("3.1.0", "3.1.0") == 0
 	and sysm.compare_semver("v3.1.0", "3.1.0") == 0
@@ -880,19 +880,19 @@ sysm.setup({
 	deps = { read_all = deps.read_all, load_json_map = deps.load_json_map, save_json_map = deps.save_json_map },
 })
 check("current_version falls back to zora.version when version file missing",
-	sysm.current_version() == "3.3.0")
+	sysm.current_version() == "3.4.0")
 local vf = io.open(ver_f, "w")
 if vf then vf:write("  3.2.1 \n"); vf:close() end
 check("current_version reads and trims version file",
 	sysm.current_version() == "3.2.1")
 local vf2 = io.open(ver_f, "w")
 if vf2 then vf2:write("   \n"); vf2:close() end
-check("current_version falls back to 3.3.0 when version file is blank",
-	sysm.current_version() == "3.3.0")
+check("current_version falls back to 3.4.0 when version file is blank",
+	sysm.current_version() == "3.4.0")
 
 local ust_idle = sysm.updatestatus()
 check("updatestatus returns idle + current when status file absent",
-	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.3.0")
+	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.4.0")
 
 local bad_tag1 = sysm.updateapply("3.2.0; rm -rf /")
 local bad_tag2 = sysm.updateapply("$(id)")
@@ -917,9 +917,9 @@ sysm.setup({
 	},
 })
 os.execute = function() return 0 end
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.4.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.5.0\n"
 local ok_u1, u1 = pcall(sysm.updatecheck, true)
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.3.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.4.0\n"
 local ok_u2, u2 = pcall(sysm.updatecheck, true)
 mock_red_line = "302 https://github.com/rheatin/zora/releases\n"
 local ok_u3, u3 = pcall(sysm.updatecheck, true)
@@ -928,12 +928,12 @@ local ok_u4, u4 = pcall(sysm.updatecheck, true)
 os.execute = orig_exec
 check("updatecheck 403 falls back to redirect & detects newer version",
 	ok_u1 and u1 and u1.status == "update_available" and u1.has_update == true
-	and u1.latest == "3.4.0" and u1.tag_name == "v3.4.0"
-	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.4.0"
-	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.4.0/zora-3.4.0.tar.gz"
-	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.4.0/zora-3.4.0.tar.gz.sha256")
+	and u1.latest == "3.5.0" and u1.tag_name == "v3.5.0"
+	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.5.0"
+	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.5.0/zora-3.5.0.tar.gz"
+	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.5.0/zora-3.5.0.tar.gz.sha256")
 check("updatecheck 403 redirect same version reports up_to_date",
-	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.3.0")
+	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.4.0")
 check("updatecheck 403 redirect to /releases reports no_release",
 	ok_u3 and u3 and u3.status == "no_release" and u3.has_update == false)
 check("updatecheck 403 with unreachable redirect reports offline HTTP 403",

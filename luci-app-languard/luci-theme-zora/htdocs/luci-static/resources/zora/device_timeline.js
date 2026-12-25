@@ -178,7 +178,7 @@ return baseclass.extend({
 			E('div', { 'class': 'card-head' }, [
 				E('div', { 'class': 'card-head-left' }, [
 					E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.device_timeline.title')),
-					E('span', { 'class': 'tabular', 'id': 'zora-dt-online-badge', 'style': 'display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--ok);white-space:nowrap;' }, en ? '0 Online' : '0 在线')
+					E('span', { 'class': 'zora-card-status tabular', 'id': 'zora-dt-online-badge', 'style': 'color:var(--ok);' }, en ? '0 Online' : '0 在线')
 				]),
 				E('div', { 'class': 'card-head-right' }, [
 					kindBtn,
@@ -301,9 +301,9 @@ return baseclass.extend({
 				if (snap.summary.steady > 0) {
 					txt += ' · ' + snap.summary.steady + (en ? ' Steady' : ' 常驻');
 				}
-				badge.className = 'tabular';
+				badge.className = 'zora-card-status tabular';
 				badge.style.color = snap.summary.online > 0 ? 'var(--ok)' : 'var(--ink-muted)';
-				badge.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex-shrink:0;"></span><span>' + esc(txt) + '</span>';
+				badge.innerHTML = '<span class="zora-status-dot"></span><span>' + esc(txt) + '</span>';
 				this._lastBadgeSig = badgeSig;
 			}
 		}
@@ -504,7 +504,7 @@ return baseclass.extend({
 								(item.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(item.ip) + '</span>') : '') +
 							'</div>' +
 							'<div class="zora-ut-meta">' +
-								'<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;white-space:nowrap;color:' + (isOff ? 'var(--ink-muted)' : 'var(--ok)') + ';"><span style="width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0;"></span>' + esc(pillTxt) + '</span>' +
+								'<span class="zora-card-status" style="gap:4px;font-weight:500;color:' + (isOff ? 'var(--ink-muted)' : 'var(--ok)') + ';"><span class="zora-status-dot"></span>' + esc(pillTxt) + '</span>' +
 								'<span class="zora-ut-dur tabular">' + esc(durTxt) + '</span>' +
 							'</div>' +
 						'</div>' +
@@ -596,7 +596,7 @@ return baseclass.extend({
 							(evItem.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(evItem.ip) + '</span>') : '') +
 							'<span class="zora-ut-mini-right">' +
 								'<span class="zora-ut-mini-ts mono tabular">' + esc(fmtClockHMS(evItem.ts)) + '</span>' +
-								'<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;white-space:nowrap;color:' + (isOff ? 'var(--ink-muted)' : 'var(--ok)') + ';"><span style="width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0;"></span>' + esc(isOff ? (en ? 'Left' : '已离线') : (en ? 'Joined' : '已上线')) + '</span>' +
+								'<span class="zora-card-status" style="gap:4px;font-weight:500;color:' + (isOff ? 'var(--ink-muted)' : 'var(--ok)') + ';"><span class="zora-status-dot"></span>' + esc(isOff ? (en ? 'Left' : '已离线') : (en ? 'Joined' : '已上线')) + '</span>' +
 								'<span class="zora-ut-dur tabular">' + esc(durTxt) + '</span>' +
 							'</span>' +
 						'</div>';

@@ -22,15 +22,23 @@
 			(function() {
 				try {
 					var r = document.documentElement;
+					var luciLang = String(r.getAttribute('data-luci-lang') || '').trim();
+					var lastLuciLang = localStorage.getItem('zora_last_luci_lang') || '';
+					var savedLang = localStorage.getItem('zora_lang');
+					if (luciLang && luciLang.toLowerCase() !== 'auto') {
+						if (lastLuciLang && lastLuciLang.toLowerCase() !== luciLang.toLowerCase()) {
+							savedLang = /^zh/i.test(luciLang) ? 'zh' : 'en';
+							localStorage.setItem('zora_lang', savedLang);
+						}
+						localStorage.setItem('zora_last_luci_lang', luciLang);
+					}
 					var resolveSystemLang = function() {
-						var luciLang = String(r.getAttribute('data-luci-lang') || '').trim();
 						if (luciLang && luciLang.toLowerCase() !== 'auto') {
 							return /^zh/i.test(luciLang) ? 'zh' : 'en';
 						}
 						var nav = String(navigator.language || navigator.userLanguage || '').trim();
 						return /^zh/i.test(nav) ? 'zh' : 'en';
 					};
-					var savedLang = localStorage.getItem('zora_lang');
 					var langPref = (savedLang === 'zh' || savedLang === 'en') ? savedLang : 'auto';
 					var resolvedLang = (langPref === 'auto') ? resolveSystemLang() : langPref;
 					r.setAttribute('data-zora-lang-pref', langPref);
@@ -63,7 +71,7 @@
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 		<meta name="darkreader-lock">
-		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.3.0">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.4.0">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -72,7 +80,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=3.3.0"></script>
+		<script src="{{ resource }}/cbi.js?v=3.4.0"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">
@@ -99,7 +107,7 @@
 						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
 					</button>
 
-					<button type="button" class="tactile-pill zora-tool-btn zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English)" aria-label="Switch Language">中 / EN</button>
+					<button type="button" class="tactile-pill zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English)" aria-label="Switch Language">中 / EN</button>
 
 					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (自动 / 浅色 / 深色)" aria-label="切换主题外观">
 						<span class="zora-theme-ico" id="zora-theme-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></span>

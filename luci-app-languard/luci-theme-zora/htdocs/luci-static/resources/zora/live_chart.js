@@ -75,21 +75,150 @@ function prefersReducedMotion() {
 	return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
+function isElInView(el) {
+	if (!el) return true;
+	var card = el._zoraCard;
+	if (!card || !card.isConnected) {
+		card = (el.closest && el.closest('.bento-card')) || null;
+		el._zoraCard = card;
+	}
+	return card ? (card._zoraInView !== false) : true;
+}
+
+function setAttrIf(el, k, v) {
+	if (!el) return;
+	var s = String(v == null ? '' : v);
+	if (el.getAttribute(k) !== s) el.setAttribute(k, s);
+}
+
+function setTextIf(el, v) {
+	if (!el) return;
+	var s = String(v == null ? '' : v);
+	if (s === '') {
+		if (el.textContent !== '') el.textContent = '';
+		return;
+	}
+	if (el.childNodes.length === 1 && el.firstChild.nodeType === 3) {
+		if (el.firstChild.nodeValue !== s) el.firstChild.nodeValue = s;
+	} else if (el.textContent !== s) {
+		el.textContent = s;
+	}
+}
+
+function setClassIf(el, v) {
+	if (!el) return;
+	var s = String(v == null ? '' : v);
+	if (el.className !== s) el.className = s;
+}
+
+function setStyleIf(el, prop, v) {
+	if (!el) return;
+	var s = String(v == null ? '' : v);
+	if (el.style[prop] !== s) el.style[prop] = s;
+}
+
+function setTitleIf(el, v) {
+	if (!el) return;
+	var s = String(v == null ? '' : v);
+	if (el.title !== s) el.title = s;
+}
+
+function readFastText(el) {
+	if (!el) return '';
+	if (el.childNodes.length === 1 && el.firstChild.nodeType === 3) return el.firstChild.nodeValue;
+	return el.textContent;
+}
+
+var activeTweens = new Map();
+var tweenRafId = 0;
+var tweenLastTick = 0;
+
+function stopTweenLoopIfEmpty() {
+	if (activeTweens.size === 0 && tweenRafId) {
+		cancelAnimationFrame(tweenRafId);
+		tweenRafId = 0;
+		tweenLastTick = 0;
+	}
+}
+
+function runTweenFrame(now) {
+	tweenRafId = 0;
+	if (activeTweens.size === 0) {
+		tweenLastTick = 0;
+		return;
+	}
+	if (tweenLastTick && (now - tweenLastTick) < 32) {
+		tweenRafId = requestAnimationFrame(runTweenFrame);
+		return;
+	}
+	tweenLastTick = now;
+	var hidden = !!document.hidden;
+	activeTweens.forEach(function(item, el) {
+		if (!item.store || item.store[item.key] !== item.state) {
+			activeTweens.delete(el);
+			return;
+		}
+		if (hidden || !el.isConnected || !isElInView(el)) {
+			item.state.cur = item.to;
+			activeTweens.delete(el);
+			if (el.isConnected) {
+				var snapStr = String(item.fmt(item.to));
+				if (snapStr !== item.lastText) {
+					setTextIf(el, snapStr);
+					item.lastText = snapStr;
+				}
+			}
+			return;
+		}
+		if (!item.start) item.start = now;
+		var t = Math.min(1, Math.max(0, (now - item.start) / item.dur));
+		var eased = 1 - Math.pow(1 - t, 3);
+		var val = (t >= 1) ? item.to : (item.from + (item.to - item.from) * eased);
+		item.state.cur = val;
+		var str = String(item.fmt(val));
+		if (str !== item.lastText) {
+			setTextIf(el, str);
+			item.lastText = str;
+		}
+		if (t >= 1) {
+			item.state.cur = item.to;
+			activeTweens.delete(el);
+		}
+	});
+	if (activeTweens.size > 0) {
+		tweenRafId = requestAnimationFrame(runTweenFrame);
+	} else {
+		tweenLastTick = 0;
+	}
+}
+
 function cancelTween(store, key) {
 	if (!store || !store[key]) return;
-	if (store[key].raf) cancelAnimationFrame(store[key].raf);
+	var prev = store[key];
+	if (prev.el) {
+		var act = activeTweens.get(prev.el);
+		if (act && act.store === store && act.key === key) {
+			activeTweens.delete(prev.el);
+		}
+	}
 	delete store[key];
+	stopTweenLoopIfEmpty();
 }
 
 function cancelAllTweens(store) {
 	if (!store) return;
 	var keys = Object.keys(store);
 	for (var i = 0; i < keys.length; i++) {
-		if (store[keys[i]] && store[keys[i]].raf) {
-			cancelAnimationFrame(store[keys[i]].raf);
+		var prev = store[keys[i]];
+		if (prev && prev.el) {
+			var act = activeTweens.get(prev.el);
+			if (act && act.store === store && act.key === keys[i]) {
+				activeTweens.delete(prev.el);
+			}
 		}
 		delete store[keys[i]];
 	}
+	stopTweenLoopIfEmpty();
 }
 
 function tweenNum(store, key, el, targetVal, fmtFn, durMs) {
@@ -97,48 +226,41 @@ function tweenNum(store, key, el, targetVal, fmtFn, durMs) {
 	var target = Number(targetVal);
 	if (!isFinite(target)) target = 0;
 	var prev = store[key];
-	if (prev && prev.raf) {
-		cancelAnimationFrame(prev.raf);
-		prev.raf = 0;
+	if (prev && prev.el && prev.el !== el) {
+		var oldAct = activeTweens.get(prev.el);
+		if (oldAct && oldAct.store === store && oldAct.key === key) {
+			activeTweens.delete(prev.el);
+		}
 	}
-	if (!prev || typeof prev.cur !== 'number' || prev.el !== el ||
-		prefersReducedMotion() || document.hidden || Math.abs(target - prev.cur) < 1e-6) {
-		store[key] = { cur: target, raf: 0, el: el };
-		var immediateTxt = String(fmtFn(target));
-		if (el.textContent !== immediateTxt) el.textContent = immediateTxt;
+	var startVal = (prev && typeof prev.cur === 'number' && prev.el === el) ? prev.cur : NaN;
+	var finalStr = String(fmtFn(target));
+	var curText = readFastText(el);
+	if (!prev || !isFinite(startVal) || prefersReducedMotion() || document.hidden ||
+		!el.isConnected || !isElInView(el) || Math.abs(target - startVal) < 0.01 || curText === finalStr) {
+		activeTweens.delete(el);
+		stopTweenLoopIfEmpty();
+		store[key] = { cur: target, el: el };
+		if (curText !== finalStr) setTextIf(el, finalStr);
 		return;
 	}
-	var from = prev.cur;
-	var dur = (typeof durMs === 'number' && durMs > 0) ? durMs : 260;
+	var dur = (typeof durMs === 'number' && durMs > 0) ? Math.min(durMs, 240) : 240;
 	var start = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
-	var state = { cur: from, raf: 0, el: el };
+	var state = { cur: startVal, el: el };
 	store[key] = state;
-	var step = function(now) {
-		if (store[key] !== state) return;
-		if (document.hidden || !el.isConnected) {
-			state.cur = target;
-			state.raf = 0;
-			if (el.isConnected) {
-				var snapTxt = String(fmtFn(target));
-				if (el.textContent !== snapTxt) el.textContent = snapTxt;
-			}
-			return;
-		}
-		if (!start) start = now;
-		var t = Math.min(1, Math.max(0, (now - start) / dur));
-		var eased = 1 - Math.pow(1 - t, 3);
-		var val = (t >= 1) ? target : (from + (target - from) * eased);
-		state.cur = val;
-		var txt = String(fmtFn(val));
-		if (el.textContent !== txt) el.textContent = txt;
-		if (t < 1) {
-			state.raf = requestAnimationFrame(step);
-		} else {
-			state.cur = target;
-			state.raf = 0;
-		}
-	};
-	state.raf = requestAnimationFrame(step);
+	activeTweens.set(el, {
+		store: store,
+		key: key,
+		state: state,
+		from: startVal,
+		to: target,
+		start: start,
+		dur: dur,
+		fmt: fmtFn,
+		lastText: curText
+	});
+	if (!tweenRafId) {
+		tweenRafId = requestAnimationFrame(runTweenFrame);
+	}
 }
 
 function normalizeSample(raw) {
@@ -289,12 +411,54 @@ return baseclass.extend({
 		inst._renderedLang = null;
 		inst._lastHoverDetailSig = '';
 		inst._lastPauseBtnSig = '';
+		inst._emptyLoadingSig = '';
+		inst._dirtyRender = false;
+		inst._inViewCard = null;
+		inst._onInView = null;
+		inst._onResize = null;
 		inst._tweens = {};
 		return inst;
 	},
 
+	_bindViewportListener: function(box) {
+		var self = this;
+		var card = (box && box.closest) ? box.closest('.bento-card') : null;
+		if (card && this._inViewCard !== card) {
+			if (this._inViewCard && this._onInView) {
+				this._inViewCard.removeEventListener('zora:in-view', this._onInView);
+			}
+			this._inViewCard = card;
+			this._onInView = function() {
+				if (self._dirtyRender) {
+					self._dirtyRender = false;
+					self.render(false);
+				}
+			};
+			card.addEventListener('zora:in-view', this._onInView);
+		}
+		if (!this._onResize) {
+			this._onResize = function() {
+				var curBox = byId(self.ov, 'zora-live-chart-body');
+				if (curBox && self._dirtyRender && !document.hidden && isElInView(curBox)) {
+					self._dirtyRender = false;
+					self.render(false);
+				}
+			};
+			window.addEventListener('resize', this._onResize);
+		}
+	},
+
 	destroy: function() {
 		cancelAllTweens(this._tweens);
+		if (this._inViewCard && this._onInView) {
+			this._inViewCard.removeEventListener('zora:in-view', this._onInView);
+		}
+		this._inViewCard = null;
+		this._onInView = null;
+		if (this._onResize) {
+			window.removeEventListener('resize', this._onResize);
+			this._onResize = null;
+		}
 	},
 
 	buildShell: function(cfg, meta) {
@@ -370,8 +534,8 @@ return baseclass.extend({
 
 		var scaleBtn = byId(ov, 'zora-lc-scale-btn');
 		if (scaleBtn) {
-			scaleBtn.textContent = (this.scaleMode === 'sym') ? (en ? 'Sym' : '对称') : (en ? 'Split' : '独立');
-			scaleBtn.title = en ? 'Toggle symmetric or split axis scaling' : '切换对称或独立纵轴缩放';
+			setTextIf(scaleBtn, (this.scaleMode === 'sym') ? (en ? 'Sym' : '对称') : (en ? 'Split' : '独立'));
+			setTitleIf(scaleBtn, en ? 'Toggle symmetric or split axis scaling' : '切换对称或独立纵轴缩放');
 			scaleBtn.classList.toggle('is-active', this.scaleMode === 'split');
 		}
 
@@ -379,7 +543,7 @@ return baseclass.extend({
 		if (pauseBtn) {
 			pauseBtn.classList.toggle('is-live', !this.paused);
 			pauseBtn.classList.toggle('is-active', this.paused);
-			pauseBtn.title = en ? 'Pause or resume live sampling' : '暂停或恢复实时波形采样';
+			setTitleIf(pauseBtn, en ? 'Pause or resume live sampling' : '暂停或恢复实时波形采样');
 			var pauseSig = (this.paused ? '1' : '0') + '|' + (en ? 'en' : 'zh');
 			if (this._lastPauseBtnSig !== pauseSig || !pauseBtn.childNodes.length) {
 				pauseBtn.innerHTML = this.paused
@@ -400,7 +564,7 @@ return baseclass.extend({
 			};
 			modeEl.querySelectorAll('[data-lc-mode]').forEach(function(btn) {
 				var k = btn.getAttribute('data-lc-mode');
-				if (modeLabels[k]) btn.textContent = modeLabels[k];
+				if (modeLabels[k]) setTextIf(btn, modeLabels[k]);
 				btn.classList.toggle('is-active', k === self.mode);
 			});
 		}
@@ -740,14 +904,14 @@ return baseclass.extend({
 		if (!dot || stageW <= 0 || stageH <= 0) return;
 		var xPx = (xSvg / SVG_W) * stageW;
 		var yPx = (ySvg / SVG_H) * stageH;
-		dot.style.transform = 'translate3d(' + xPx.toFixed(1) + 'px,' + yPx.toFixed(1) + 'px,0) translate(-50%,-50%)';
+		setStyleIf(dot, 'transform', 'translate3d(' + xPx.toFixed(1) + 'px,' + yPx.toFixed(1) + 'px,0) translate(-50%,-50%)');
 	},
 
 	_patchLiveDetail: function(detailEl) {
 		var ps = this._plotState;
 		if (!ps || !ps.pts || !ps.pts.length) {
-			if (detailEl.textContent) detailEl.textContent = '';
-			detailEl.removeAttribute('data-detail-mode');
+			setTextIf(detailEl, '');
+			if (detailEl.hasAttribute('data-detail-mode')) detailEl.removeAttribute('data-detail-mode');
 			return;
 		}
 		var pts = ps.pts;
@@ -775,12 +939,11 @@ return baseclass.extend({
 		var spanTxt = en
 			? ('Last ' + spanMins + 'm (' + pts.length + ' pts)')
 			: ('最近 ' + spanMins + ' 分钟 (' + pts.length + ' 采样)');
-		var spanEl = detailEl.querySelector('[data-dt="span"]');
-		if (spanEl && spanEl.textContent !== spanTxt) spanEl.textContent = spanTxt;
-		tweenNum(this._tweens, 'dt-dd', detailEl.querySelector('[data-dt="dd"]'), last.dd, fmtRate, 260);
-		tweenNum(this._tweens, 'dt-pd', detailEl.querySelector('[data-dt="pd"]'), last.pd, fmtRate, 260);
-		tweenNum(this._tweens, 'dt-du', detailEl.querySelector('[data-dt="du"]'), last.du, fmtRate, 260);
-		tweenNum(this._tweens, 'dt-pu', detailEl.querySelector('[data-dt="pu"]'), last.pu, fmtRate, 260);
+		setTextIf(detailEl.querySelector('[data-dt="span"]'), spanTxt);
+		tweenNum(this._tweens, 'dt-dd', detailEl.querySelector('[data-dt="dd"]'), last.dd, fmtRate, 240);
+		tweenNum(this._tweens, 'dt-pd', detailEl.querySelector('[data-dt="pd"]'), last.pd, fmtRate, 240);
+		tweenNum(this._tweens, 'dt-du', detailEl.querySelector('[data-dt="du"]'), last.du, fmtRate, 240);
+		tweenNum(this._tweens, 'dt-pu', detailEl.querySelector('[data-dt="pu"]'), last.pu, fmtRate, 240);
 	},
 
 	_applyHover: function(hoverIdx) {
@@ -824,8 +987,9 @@ return baseclass.extend({
 		var canPos = stageW > 0 && stageH > 0;
 
 		if (hoverLine) {
-			hoverLine.setAttribute('x1', pt.x.toFixed(2));
-			hoverLine.setAttribute('x2', pt.x.toFixed(2));
+			var xStr = pt.x.toFixed(2);
+			setAttrIf(hoverLine, 'x1', xStr);
+			setAttrIf(hoverLine, 'x2', xStr);
 			hoverLine.classList.add('is-visible');
 		}
 		if (dotDn) {
@@ -864,7 +1028,7 @@ return baseclass.extend({
 		var splitEl = byId(ov, 'zora-lc-kpi-split');
 		var splitSubEl = byId(ov, 'zora-lc-kpi-split-sub');
 
-		if (dnEl) tweenNum(this._tweens, 'kpi-dn', dnEl, curDn, fmtRate, 260);
+		if (dnEl) tweenNum(this._tweens, 'kpi-dn', dnEl, curDn, fmtRate, 240);
 		if (dnSubEl) {
 			var dnSubSig = (mode === '4way' || mode === 'total' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
 			if (mode === '4way' || mode === 'total') {
@@ -872,23 +1036,23 @@ return baseclass.extend({
 					dnSubEl.innerHTML = (en ? 'Dir ' : '直连 ') + '<span class="tabular" data-k="dd"></span> · ' + (en ? 'Prx ' : '代理 ') + '<span class="tabular" data-k="pd"></span>';
 					dnSubEl.setAttribute('data-sub-sig', dnSubSig);
 				}
-				tweenNum(this._tweens, 'kpi-dn-dd', dnSubEl.querySelector('[data-k="dd"]'), last.dd, fmtRateCompact, 260);
-				tweenNum(this._tweens, 'kpi-dn-pd', dnSubEl.querySelector('[data-k="pd"]'), last.pd, fmtRateCompact, 260);
-				dnSubEl.title = en
+				tweenNum(this._tweens, 'kpi-dn-dd', dnSubEl.querySelector('[data-k="dd"]'), last.dd, fmtRateCompact, 240);
+				tweenNum(this._tweens, 'kpi-dn-pd', dnSubEl.querySelector('[data-k="pd"]'), last.pd, fmtRateCompact, 240);
+				setTitleIf(dnSubEl, en
 					? ('Direct ' + fmtRate(last.dd) + ' · Proxy ' + fmtRate(last.pd))
-					: ('直连 ' + fmtRate(last.dd) + ' · 代理 ' + fmtRate(last.pd));
+					: ('直连 ' + fmtRate(last.dd) + ' · 代理 ' + fmtRate(last.pd)));
 			} else {
 				var dnShare = last.totDn > 0 ? Math.round(((mode === 'proxy' ? last.pd : last.dd) / last.totDn) * 100) : 0;
 				if (dnSubEl.getAttribute('data-sub-sig') !== dnSubSig) {
 					dnSubEl.innerHTML = (en ? '' : '占 ') + '<span class="tabular" data-k="sh"></span>% · ' + (en ? 'Peak ' : '峰 ') + '<span class="tabular" data-k="pk"></span>';
 					dnSubEl.setAttribute('data-sub-sig', dnSubSig);
 				}
-				tweenNum(this._tweens, 'kpi-dn-sh', dnSubEl.querySelector('[data-k="sh"]'), dnShare, Math.round, 260);
-				tweenNum(this._tweens, 'kpi-dn-pk', dnSubEl.querySelector('[data-k="pk"]'), ps.peakDn, fmtRateCompact, 260);
+				tweenNum(this._tweens, 'kpi-dn-sh', dnSubEl.querySelector('[data-k="sh"]'), dnShare, Math.round, 240);
+				tweenNum(this._tweens, 'kpi-dn-pk', dnSubEl.querySelector('[data-k="pk"]'), ps.peakDn, fmtRateCompact, 240);
 			}
 		}
 
-		if (upEl) tweenNum(this._tweens, 'kpi-up', upEl, curUp, fmtRate, 260);
+		if (upEl) tweenNum(this._tweens, 'kpi-up', upEl, curUp, fmtRate, 240);
 		if (upSubEl) {
 			var upSubSig = (mode === '4way' || mode === 'total' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
 			if (mode === '4way' || mode === 'total') {
@@ -896,19 +1060,19 @@ return baseclass.extend({
 					upSubEl.innerHTML = (en ? 'Dir ' : '直连 ') + '<span class="tabular" data-k="du"></span> · ' + (en ? 'Prx ' : '代理 ') + '<span class="tabular" data-k="pu"></span>';
 					upSubEl.setAttribute('data-sub-sig', upSubSig);
 				}
-				tweenNum(this._tweens, 'kpi-up-du', upSubEl.querySelector('[data-k="du"]'), last.du, fmtRateCompact, 260);
-				tweenNum(this._tweens, 'kpi-up-pu', upSubEl.querySelector('[data-k="pu"]'), last.pu, fmtRateCompact, 260);
-				upSubEl.title = en
+				tweenNum(this._tweens, 'kpi-up-du', upSubEl.querySelector('[data-k="du"]'), last.du, fmtRateCompact, 240);
+				tweenNum(this._tweens, 'kpi-up-pu', upSubEl.querySelector('[data-k="pu"]'), last.pu, fmtRateCompact, 240);
+				setTitleIf(upSubEl, en
 					? ('Direct ' + fmtRate(last.du) + ' · Proxy ' + fmtRate(last.pu))
-					: ('直连 ' + fmtRate(last.du) + ' · 代理 ' + fmtRate(last.pu));
+					: ('直连 ' + fmtRate(last.du) + ' · 代理 ' + fmtRate(last.pu)));
 			} else {
 				var upShare = last.totUp > 0 ? Math.round(((mode === 'proxy' ? last.pu : last.du) / last.totUp) * 100) : 0;
 				if (upSubEl.getAttribute('data-sub-sig') !== upSubSig) {
 					upSubEl.innerHTML = (en ? '' : '占 ') + '<span class="tabular" data-k="sh"></span>% · ' + (en ? 'Peak ' : '峰 ') + '<span class="tabular" data-k="pk"></span>';
 					upSubEl.setAttribute('data-sub-sig', upSubSig);
 				}
-				tweenNum(this._tweens, 'kpi-up-sh', upSubEl.querySelector('[data-k="sh"]'), upShare, Math.round, 260);
-				tweenNum(this._tweens, 'kpi-up-pk', upSubEl.querySelector('[data-k="pk"]'), ps.peakUp, fmtRateCompact, 260);
+				tweenNum(this._tweens, 'kpi-up-sh', upSubEl.querySelector('[data-k="sh"]'), upShare, Math.round, 240);
+				tweenNum(this._tweens, 'kpi-up-pk', upSubEl.querySelector('[data-k="pk"]'), ps.peakUp, fmtRateCompact, 240);
 			}
 		}
 
@@ -917,15 +1081,15 @@ return baseclass.extend({
 				peakEl.innerHTML = '↓<span class="tabular" data-k="pk-dn"></span> ↑<span class="tabular" data-k="pk-up"></span>';
 				peakEl.setAttribute('data-pk-init', '1');
 			}
-			tweenNum(this._tweens, 'kpi-pk-dn', peakEl.querySelector('[data-k="pk-dn"]'), ps.peakDn, fmtRateCompact, 260);
-			tweenNum(this._tweens, 'kpi-pk-up', peakEl.querySelector('[data-k="pk-up"]'), ps.peakUp, fmtRateCompact, 260);
-			peakEl.title = '↓ ' + fmtRate(ps.peakDn) + ' / ↑ ' + fmtRate(ps.peakUp);
+			tweenNum(this._tweens, 'kpi-pk-dn', peakEl.querySelector('[data-k="pk-dn"]'), ps.peakDn, fmtRateCompact, 240);
+			tweenNum(this._tweens, 'kpi-pk-up', peakEl.querySelector('[data-k="pk-up"]'), ps.peakUp, fmtRateCompact, 240);
+			setTitleIf(peakEl, '↓ ' + fmtRate(ps.peakDn) + ' / ↑ ' + fmtRate(ps.peakUp));
 		}
 		if (peakSubEl) {
 			var peakSubTxt = en
 				? ((this.scaleMode === 'sym' ? 'Sym ' : 'Split ') + fmtAxisRate(ps.scaleDn))
 				: ((this.scaleMode === 'sym' ? '对称 ' : '独立 ') + fmtAxisRate(ps.scaleDn));
-			if (peakSubEl.textContent !== peakSubTxt) peakSubEl.textContent = peakSubTxt;
+			setTextIf(peakSubEl, peakSubTxt);
 		}
 
 		var totSplit = ps.sumProxy + ps.sumDirect;
@@ -947,35 +1111,30 @@ return baseclass.extend({
 				tweenNum(this._tweens, 'kpi-split', splitEl, proxyPct, function(v) {
 					var p = Math.max(0, Math.min(100, Math.round(v)));
 					return p + '% / ' + (100 - p) + '%';
-				}, 260);
+				}, 240);
 			} else {
 				cancelTween(this._tweens, 'kpi-split');
-				var idleSplitTxt = en ? 'Idle' : '暂无流量';
-				if (splitEl.textContent !== idleSplitTxt) splitEl.textContent = idleSplitTxt;
+				setTextIf(splitEl, en ? 'Idle' : '暂无流量');
 			}
-			splitEl.title = hasSplitTraffic
+			setTitleIf(splitEl, hasSplitTraffic
 				? (en ? (proxyPct + '% Proxy · ' + directPct + '% Direct') : (proxyPct + '% 代理 · ' + directPct + '% 直连'))
-				: '';
+				: '');
 		}
 		if (splitSubEl) {
 			var splitSubTxt = hasSplitTraffic
 				? (en ? (proxyPct + '% Proxy · ' + directPct + '% Direct') : (proxyPct + '% 代理 · ' + directPct + '% 直连'))
 				: (en ? (pts.length + ' pts') : (pts.length + ' 采样'));
-			if (splitSubEl.textContent !== splitSubTxt) splitSubEl.textContent = splitSubTxt;
+			setTextIf(splitSubEl, splitSubTxt);
 		}
 
 		var yDnMax = byId(ov, 'zora-lc-y-dn-max');
 		var yDnMid = byId(ov, 'zora-lc-y-dn-mid');
 		var yUpMid = byId(ov, 'zora-lc-y-up-mid');
 		var yUpMax = byId(ov, 'zora-lc-y-up-max');
-		var yDnMaxTxt = fmtAxisRate(ps.scaleDn);
-		var yDnMidTxt = fmtAxisRate(ps.scaleDn / 2);
-		var yUpMidTxt = fmtAxisRate(ps.scaleUp / 2);
-		var yUpMaxTxt = fmtAxisRate(ps.scaleUp);
-		if (yDnMax && yDnMax.textContent !== yDnMaxTxt) yDnMax.textContent = yDnMaxTxt;
-		if (yDnMid && yDnMid.textContent !== yDnMidTxt) yDnMid.textContent = yDnMidTxt;
-		if (yUpMid && yUpMid.textContent !== yUpMidTxt) yUpMid.textContent = yUpMidTxt;
-		if (yUpMax && yUpMax.textContent !== yUpMaxTxt) yUpMax.textContent = yUpMaxTxt;
+		setTextIf(yDnMax, fmtAxisRate(ps.scaleDn));
+		setTextIf(yDnMid, fmtAxisRate(ps.scaleDn / 2));
+		setTextIf(yUpMid, fmtAxisRate(ps.scaleUp / 2));
+		setTextIf(yUpMax, fmtAxisRate(ps.scaleUp));
 
 		var xaxisEl = byId(ov, 'zora-lc-xaxis');
 		if (xaxisEl) {
@@ -1002,9 +1161,8 @@ return baseclass.extend({
 			}
 			for (var xi = 0; xi < xLabels.length; xi++) {
 				var sp = xaxisEl.children[xi];
-				var wantCls = (xi === xLabels.length - 1) ? 'is-now' : '';
-				if (sp.className !== wantCls) sp.className = wantCls;
-				if (sp.textContent !== xLabels[xi]) sp.textContent = xLabels[xi];
+				setClassIf(sp, (xi === xLabels.length - 1) ? 'is-now' : '');
+				setTextIf(sp, xLabels[xi]);
 			}
 		}
 	},
@@ -1054,27 +1212,19 @@ return baseclass.extend({
 		var elUpInnerArea = byId(ov, 'zora-lc-up-inner-area');
 		var elUpInnerLine = byId(ov, 'zora-lc-up-inner-line');
 
-		if (elDnOuterArea) {
-			elDnOuterArea.setAttribute('d', dnOuterPath.area);
-			elDnOuterArea.setAttribute('fill', dnOuterFill);
-		}
-		if (elDnOuterLine) {
-			elDnOuterLine.setAttribute('d', dnOuterPath.stroke);
-			elDnOuterLine.setAttribute('stroke', dnOuterStroke);
-		}
-		if (elDnInnerArea) elDnInnerArea.setAttribute('d', dnInnerPath.area);
-		if (elDnInnerLine) elDnInnerLine.setAttribute('d', dnInnerPath.stroke);
+		setAttrIf(elDnOuterArea, 'd', dnOuterPath.area);
+		setAttrIf(elDnOuterArea, 'fill', dnOuterFill);
+		setAttrIf(elDnOuterLine, 'd', dnOuterPath.stroke);
+		setAttrIf(elDnOuterLine, 'stroke', dnOuterStroke);
+		setAttrIf(elDnInnerArea, 'd', dnInnerPath.area);
+		setAttrIf(elDnInnerLine, 'd', dnInnerPath.stroke);
 
-		if (elUpOuterArea) {
-			elUpOuterArea.setAttribute('d', upOuterPath.area);
-			elUpOuterArea.setAttribute('fill', upOuterFill);
-		}
-		if (elUpOuterLine) {
-			elUpOuterLine.setAttribute('d', upOuterPath.stroke);
-			elUpOuterLine.setAttribute('stroke', upOuterStroke);
-		}
-		if (elUpInnerArea) elUpInnerArea.setAttribute('d', upInnerPath.area);
-		if (elUpInnerLine) elUpInnerLine.setAttribute('d', upInnerPath.stroke);
+		setAttrIf(elUpOuterArea, 'd', upOuterPath.area);
+		setAttrIf(elUpOuterArea, 'fill', upOuterFill);
+		setAttrIf(elUpOuterLine, 'd', upOuterPath.stroke);
+		setAttrIf(elUpOuterLine, 'stroke', upOuterStroke);
+		setAttrIf(elUpInnerArea, 'd', upInnerPath.area);
+		setAttrIf(elUpInnerLine, 'd', upInnerPath.stroke);
 
 		var last = pts[n - 1];
 		var stageEl = byId(ov, 'zora-lc-stage');
@@ -1088,14 +1238,14 @@ return baseclass.extend({
 			edgeDn.classList.toggle('is-visible', showLiveDots);
 			if (showLiveDots) {
 				this._positionDot(edgeDn, last.x, last.dnY, stageW, stageH);
-				edgeDn.style.background = dnOuterStroke;
+				setStyleIf(edgeDn, 'background', dnOuterStroke);
 			}
 		}
 		if (edgeUp) {
 			edgeUp.classList.toggle('is-visible', showLiveDots);
 			if (showLiveDots) {
 				this._positionDot(edgeUp, last.x, last.upY, stageW, stageH);
-				edgeUp.style.background = upOuterStroke;
+				setStyleIf(edgeUp, 'background', upOuterStroke);
 			}
 		}
 	},
@@ -1104,6 +1254,15 @@ return baseclass.extend({
 		var ov = this.ov;
 		var box = byId(ov, 'zora-live-chart-body');
 		if (!box) return;
+
+		this._bindViewportListener(box);
+
+		if (document.hidden || !isElInView(box)) {
+			this._dirtyRender = true;
+			cancelAllTweens(this._tweens);
+			return;
+		}
+		this._dirtyRender = false;
 
 		this._syncHeader();
 
@@ -1114,9 +1273,14 @@ return baseclass.extend({
 			this._renderedH = null;
 			this._renderedW = null;
 			this._renderedLang = null;
-			box.innerHTML = '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>';
+			var emptySig = zi18n.getLang();
+			if (this._emptyLoadingSig !== emptySig || !box.firstElementChild) {
+				this._emptyLoadingSig = emptySig;
+				box.innerHTML = '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>';
+			}
 			return;
 		}
+		this._emptyLoadingSig = '';
 
 		var stageEl = byId(ov, 'zora-lc-stage');
 		if (isFastTick && (this._hoverIdx !== null || (stageEl && stageEl.matches && stageEl.matches(':hover')))) {

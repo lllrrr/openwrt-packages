@@ -935,7 +935,52 @@ return baseclass.extend({
 		inst._lastLedgerTab = '';
 		inst._pinMeta = {};
 		inst._model = null;
+		inst._selfObserver = null;
+		inst._observedCard = null;
 		return inst;
+	},
+
+	destroy: function() {
+		this.stopCameraAnim();
+		if (this._selfObserver) {
+			try { this._selfObserver.disconnect(); } catch (e) {}
+			this._selfObserver = null;
+		}
+		this._observedCard = null;
+	},
+
+	ensureViewportObserver: function(body) {
+		var card = (body && body.closest) ? (body.closest('.bento-widget-proxy_map') || body.closest('.bento-card')) : null;
+		if (!card) return;
+		if (card._zoraObserved || card._zoraInView !== undefined) {
+			if (this._selfObserver) {
+				try { this._selfObserver.disconnect(); } catch (e) {}
+				this._selfObserver = null;
+				this._observedCard = null;
+			}
+			return;
+		}
+		if (typeof IntersectionObserver !== 'function') {
+			card._zoraInView = true;
+			card.classList.add('is-in-view');
+			return;
+		}
+		if (this._observedCard === card && this._selfObserver) return;
+		if (this._selfObserver) {
+			try { this._selfObserver.disconnect(); } catch (e) {}
+			this._selfObserver = null;
+		}
+		this._observedCard = card;
+		this._selfObserver = new IntersectionObserver(function(entries) {
+			for (var i = 0; i < entries.length; i++) {
+				var entry = entries[i];
+				var target = entry.target;
+				var inView = !!entry.isIntersecting;
+				target._zoraInView = inView;
+				target.classList.toggle('is-in-view', inView);
+			}
+		}, { rootMargin: '80px 0px', threshold: 0.01 });
+		this._selfObserver.observe(card);
 	},
 
 	getPresetViewport: function(name) {
@@ -1134,12 +1179,12 @@ return baseclass.extend({
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
 				E('div', { 'style': 'min-width:0;' }, [
-					E('div', { 'style': 'font-size:16px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;', 'id': 'zora-pmd-title' }, '-'),
-					E('div', { 'class': 'mono', 'style': 'font-size:11.5px;color:var(--ink-muted);', 'id': 'zora-pmd-sub' }, '-')
+					E('div', { 'class': 'zora-overlay-title', 'style': 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;', 'id': 'zora-pmd-title' }, '-'),
+					E('div', { 'class': 'zora-overlay-sub mono', 'id': 'zora-pmd-sub' }, '-')
 				]),
 				E('button', {
 					'type': 'button',
-					'class': 'btn-ghost',
+					'class': 'btn-ghost is-sm',
 					'id': 'zora-pmd-close',
 					'click': function() { self.closeOverlays(true); }
 				}, zi18n.t('common.close'))
@@ -1181,6 +1226,19 @@ return baseclass.extend({
 	},
 
 	syncHeader: function(model) {
+		var setTxt = function(el, txt) {
+			if (!el) return;
+			var s = String(txt == null ? '' : txt);
+			if (s === '') {
+				if (el.textContent !== '') el.textContent = '';
+				return;
+			}
+			if (el.childNodes.length === 1 && el.firstChild.nodeType === 3) {
+				if (el.firstChild.nodeValue !== s) el.firstChild.nodeValue = s;
+			} else if (el.textContent !== s) {
+				el.textContent = s;
+			}
+		};
 		var en = zi18n.isEn();
 		var engEl = byId(this.ov, 'zora-pm-engine-badge');
 		if (engEl) {
@@ -1189,8 +1247,9 @@ return baseclass.extend({
 				: (ld && ld.available ? (ld.engine_label || ld.engine || 'Proxy')
 					: (ld && ld.available === false ? (en ? 'Disabled' : '未启用') : 'Proxy'));
 			var isOff = (model && model.engine === 'none') || (!model && ld && ld.available === false);
-			engEl.textContent = lbl;
-			engEl.className = 'badge-pill ' + (isOff ? 'is-warn' : 'is-accent');
+			setTxt(engEl, lbl);
+			var engCls = 'badge-pill ' + (isOff ? 'is-warn' : 'is-accent');
+			if (engEl.className !== engCls) engEl.className = engCls;
 		}
 		var modesEl = byId(this.ov, 'zora-pm-modes');
 		if (modesEl) {
@@ -1203,25 +1262,28 @@ return baseclass.extend({
 			};
 			modesEl.querySelectorAll('[data-pm-mode]').forEach(function(b) {
 				var k = b.getAttribute('data-pm-mode');
-				if (modeLabels[k]) b.textContent = modeLabels[k];
+				if (modeLabels[k]) setTxt(b, modeLabels[k]);
 				b.classList.toggle('is-active', k === self.mode);
 			});
 		}
 		var zoomBtn = byId(this.ov, 'zora-pm-zoom-btn');
 		if (zoomBtn) {
-			zoomBtn.hidden = (this.mode === 'ledger');
+			var hideZoom = (this.mode === 'ledger');
+			if (zoomBtn.hidden !== hideZoom) zoomBtn.hidden = hideZoom;
 			var isApac = this.zoom === 'apac';
-			zoomBtn.textContent = isApac ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球');
-			zoomBtn.title = en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口';
+			setTxt(zoomBtn, isApac ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球'));
+			var zTitle = en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口';
+			if (zoomBtn.title !== zTitle) zoomBtn.title = zTitle;
 			zoomBtn.classList.toggle('is-live', isApac);
 		}
 		var closeBtn = document.getElementById('zora-pmd-close');
-		if (closeBtn) closeBtn.textContent = zi18n.t('common.close');
+		if (closeBtn) setTxt(closeBtn, zi18n.t('common.close'));
 	},
 
 	render: function() {
 		var body = byId(this.ov, 'zora-proxy-map-body');
 		if (!body) return;
+		this.ensureViewportObserver(body);
 		var lang = zi18n.getLang();
 		var en = (lang === 'en');
 
@@ -1426,7 +1488,17 @@ return baseclass.extend({
 		if (mountedStage && structSig === this._lastStructSig) {
 			this._pinMeta = pinMeta;
 			var setTxt = function(el, txt) {
-				if (el && el.textContent !== txt) el.textContent = txt;
+				if (!el) return;
+				var s = String(txt == null ? '' : txt);
+				if (s === '') {
+					if (el.textContent !== '') el.textContent = '';
+					return;
+				}
+				if (el.childNodes.length === 1 && el.firstChild.nodeType === 3) {
+					if (el.firstChild.nodeValue !== s) el.firstChild.nodeValue = s;
+				} else if (el.textContent !== s) {
+					el.textContent = s;
+				}
 			};
 			setTxt(body.querySelector('#zora-pm-wan-mask-btn'), this.maskWanIp ? (en ? 'Show' : '显示') : (en ? 'Mask' : '脱敏'));
 			setTxt(body.querySelector('.zora-pm-pill.is-hub .zora-pm-pill-val'), wanShow);
@@ -1869,8 +1941,8 @@ return baseclass.extend({
 					'<div class="zora-pm-pill-top">' +
 						'<span class="zora-pm-pill-label">' + (en ? 'Gateway' : '网关') + '</span>' +
 						'<span class="zora-pm-pill-acts">' +
-							'<button type="button" id="zora-pm-wan-mask-btn" style="border:none;background:transparent;padding:0 3px;font-size:11px;font-weight:500;color:var(--ink-muted);cursor:pointer;line-height:1.2;" title="' + (en ? 'Toggle WAN IP mask' : '切换 WAN IP 脱敏') + '">' + (this.maskWanIp ? (en ? 'Show' : '显示') : (en ? 'Mask' : '脱敏')) + '</button>' +
-							(hub.wan_ip ? '<span style="opacity:0.35;font-size:10px;">·</span><button type="button" id="zora-pm-wan-copy-btn" style="border:none;background:transparent;padding:0 3px;font-size:11px;font-weight:500;color:var(--accent);cursor:pointer;line-height:1.2;" title="' + (en ? 'Copy WAN IP' : '复制 WAN IP') + '">' + (en ? 'Copy' : '复制') + '</button>' : '') +
+							'<button type="button" class="btn-ghost is-xs is-bare" id="zora-pm-wan-mask-btn" title="' + (en ? 'Toggle WAN IP mask' : '切换 WAN IP 脱敏') + '">' + (this.maskWanIp ? (en ? 'Show' : '显示') : (en ? 'Mask' : '脱敏')) + '</button>' +
+							(hub.wan_ip ? '<span style="opacity:0.35;font-size:10px;">·</span><button type="button" class="btn-ghost is-xs is-bare is-accent-txt" id="zora-pm-wan-copy-btn" title="' + (en ? 'Copy WAN IP' : '复制 WAN IP') + '">' + (en ? 'Copy' : '复制') + '</button>' : '') +
 						'</span>' +
 					'</div>' +
 					'<div class="zora-pm-pill-val mono">' + esc(wanShow) + '</div>' +
@@ -2494,7 +2566,7 @@ return baseclass.extend({
 							switchPickerHtml = '<div class="zora-pm-node-groups" data-pmd-ledger-picker="' + idx + '" hidden style="padding-top:4px;border-top:1px dashed var(--hairline);">' +
 								'<span class="zora-muted-note" style="font-size:10.5px;">' + (en ? 'Switch group:' : '选择策略组:') + '</span>' +
 								selGroups.map(function(g) {
-									return '<button type="button" class="micro-pill" data-pmd-pick-group="' + esc(g) + '" data-pmd-pick-node="' + esc(rawItemName) + '">' + esc(stripEmoji(g) || g) + '</button>';
+									return '<button type="button" class="micro-pill is-xs" data-pmd-pick-group="' + esc(g) + '" data-pmd-pick-node="' + esc(rawItemName) + '">' + esc(stripEmoji(g) || g) + '</button>';
 								}).join('') +
 							'</div>';
 						}
@@ -2503,7 +2575,7 @@ return baseclass.extend({
 						switchPickerHtml = '<div class="zora-pm-node-groups" data-pmd-ledger-picker="' + idx + '" hidden style="padding-top:4px;border-top:1px dashed var(--hairline);">' +
 							'<span class="zora-muted-note" style="font-size:10.5px;">' + (en ? 'Select node:' : '选择叶节点:') + '</span>' +
 							grpLeafNodes.slice(0, 16).map(function(rn) {
-								return '<button type="button" class="micro-pill" data-pmd-pick-group="' + esc(rawItemName) + '" data-pmd-pick-node="' + esc(rn) + '">' + esc(stripEmoji(rn) || rn) + '</button>';
+								return '<button type="button" class="micro-pill is-xs" data-pmd-pick-group="' + esc(rawItemName) + '" data-pmd-pick-node="' + esc(rn) + '">' + esc(stripEmoji(rn) || rn) + '</button>';
 							}).join('') +
 						'</div>';
 					}
@@ -2666,7 +2738,7 @@ return baseclass.extend({
 				'</div>' +
 				'<div class="zora-day-pills">' +
 					[0.5, 1, 1.5, 2, 3, 5].map(function(m) {
-						return '<button type="button" class="micro-pill' + (multVal === m ? ' is-live' : '') + '" data-ld-mult="' + m + '">' + m + 'x</button>';
+						return '<button type="button" class="micro-pill is-xs' + (multVal === m ? ' is-live' : '') + '" data-ld-mult="' + m + '">' + m + 'x</button>';
 					}).join('') +
 				'</div>' +
 				'<div style="display:flex;justify-content:flex-end;">' +
@@ -2795,7 +2867,7 @@ return baseclass.extend({
 					? ('<div class="zora-pm-node-groups" data-pmd-select-picker="' + nIdx + '" hidden style="padding-top:4px;border-top:1px dashed var(--hairline);">' +
 						'<span class="zora-muted-note" style="font-size:10.5px;">' + (en ? 'Switch group:' : '选择策略组:') + '</span>' +
 						selGroups.map(function(g) {
-							return '<button type="button" class="micro-pill" data-pmd-pick-group="' + esc(g) + '" data-pmd-pick-node="' + esc(rawName) + '">' + esc(stripEmoji(g) || g) + '</button>';
+							return '<button type="button" class="micro-pill is-xs" data-pmd-pick-group="' + esc(g) + '" data-pmd-pick-node="' + esc(rawName) + '">' + esc(stripEmoji(g) || g) + '</button>';
 						}).join('') +
 					'</div>')
 					: '';
@@ -2972,7 +3044,7 @@ return baseclass.extend({
 						'<span class="zora-muted-note">IPv4</span>' +
 						'<span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;">' +
 							esc(hub.wan_ip || '--') +
-							(hub.wan_ip ? '<button type="button" class="micro-pill" id="zora-pmd-copy-v4">' + zi18n.t('common.copy') + '</button>' : '') +
+							(hub.wan_ip ? '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v4">' + zi18n.t('common.copy') + '</button>' : '') +
 						'</span>' +
 					'</div>' +
 					(hub.wan_ip6 ? (
@@ -2980,7 +3052,7 @@ return baseclass.extend({
 							'<span class="zora-muted-note">IPv6</span>' +
 							'<span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;max-width:75%;overflow:hidden;text-overflow:ellipsis;">' +
 								esc(hub.wan_ip6) +
-								'<button type="button" class="micro-pill" id="zora-pmd-copy-v6">' + zi18n.t('common.copy') + '</button>' +
+								'<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v6">' + zi18n.t('common.copy') + '</button>' +
 							'</span>' +
 						'</div>'
 					) : '') +

@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require rpc';
+'require uci';
 'require ui';
 'require zora.i18n as zi18n';
 
@@ -627,6 +628,38 @@ function setWallpaperMode(mode, skipRemote) {
 	return m;
 }
 
+function syncLuciLang(pref) {
+	var p = (pref === 'zh' || pref === 'en' || pref === 'auto') ? pref : 'auto';
+	var recordLastLuciLang = function(target) {
+		try {
+			if (target === 'zh_cn') localStorage.setItem('zora_last_luci_lang', 'zh-cn');
+			else if (target === 'zh_tw') localStorage.setItem('zora_last_luci_lang', 'zh-tw');
+			else if (target === 'en') localStorage.setItem('zora_last_luci_lang', 'en');
+			else localStorage.removeItem('zora_last_luci_lang');
+		} catch (e) {}
+	};
+	if (!uci || typeof uci.load !== 'function') {
+		return Promise.resolve(false);
+	}
+	return uci.load('luci').then(function() {
+		var cur = String(uci.get('luci', 'main', 'lang') || '').trim();
+		var target = (p === 'auto') ? 'auto' : (p === 'en' ? 'en' : (cur === 'zh_tw' ? 'zh_tw' : 'zh_cn'));
+		if (cur === target) {
+			recordLastLuciLang(target);
+			return false;
+		}
+		uci.set('luci', 'main', 'lang', target);
+		return Promise.resolve(uci.save()).then(function() {
+			return uci.apply();
+		}).then(function() {
+			recordLastLuciLang(target);
+			return true;
+		});
+	}).catch(function() {
+		return false;
+	});
+}
+
 return baseclass.extend({
 	callList: callList,
 	callKnownList: callKnownList,
@@ -755,13 +788,17 @@ return baseclass.extend({
 	isEn: zi18n.isEn,
 	getLang: zi18n.getLang,
 	getLangPref: zi18n.getLangPref,
+	syncLuciLang: syncLuciLang,
 	setLang: function(v, skipRemote) {
 		var pref = (typeof zi18n.normalizeLangPref === 'function')
 			? zi18n.normalizeLangPref(v)
 			: ((v === 'zh' || v === 'en' || v === 'auto') ? v : 'auto');
-		var resolved = zi18n.setLang(pref);
-		if (!skipRemote) syncRemotePrefs({ lang: pref });
-		return resolved;
+		zi18n.setLang(pref);
+		if (!skipRemote) {
+			syncRemotePrefs({ lang: pref });
+			return syncLuciLang(pref);
+		}
+		return Promise.resolve(false);
 	},
 
 	BENTO_STORAGE_KEY: BENTO_STORAGE_KEY,

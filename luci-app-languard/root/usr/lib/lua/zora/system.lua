@@ -321,7 +321,7 @@ function M.current_version()
 		local v = trim(modv)
 		if v ~= "" then return v end
 	end
-	return "3.3.0"
+	return "3.4.0"
 end
 
 local function utf8_trunc(s, maxb)
@@ -397,6 +397,16 @@ local function extract_markdown_body(html)
 	block = block:gsub("</[lL][iI]%s*>", "\n")
 	block = block:gsub("</[hH][1-6]%s*>", "\n")
 	block = block:gsub("</[dD][iI][vV]%s*>", "\n")
+	block = block:gsub("<[hH][1-4][^>]*>[ \t\n]*", "\n### ")
+	block = block:gsub("<[cC][oO][dD][eE]>", "`")
+	block = block:gsub("<[cC][oO][dD][eE]%s[^>]*>", "`")
+	block = block:gsub("</[cC][oO][dD][eE]%s*>", "`")
+	block = block:gsub("<[sS][tT][rR][oO][nN][gG]>", "**")
+	block = block:gsub("<[sS][tT][rR][oO][nN][gG]%s[^>]*>", "**")
+	block = block:gsub("</[sS][tT][rR][oO][nN][gG]%s*>", "**")
+	block = block:gsub("<[bB]>", "**")
+	block = block:gsub("<[bB]%s[^>]*>", "**")
+	block = block:gsub("</[bB]%s*>", "**")
 	block = block:gsub("<[lL][iI]>[ \t\n]*", "\n- ")
 	block = block:gsub("<[lL][iI]%s[^>]*>[ \t\n]*", "\n- ")
 	block = block:gsub("<[^>]+>", "")
@@ -425,7 +435,7 @@ local function extract_markdown_body(html)
 		lines[#lines] = nil
 	end
 
-	return utf8_trunc(table.concat(lines, "\n"), 1500)
+	return utf8_trunc(table.concat(lines, "\n"), 4000)
 end
 
 local function fetch_release_notes(html_url, pid)
@@ -601,7 +611,7 @@ function M.updatecheck(force)
 	local latest = tag:gsub("^[vV]", "")
 	local published_at = type(doc.published_at) == "string" and doc.published_at or ""
 	local html_url = type(doc.html_url) == "string" and doc.html_url or ""
-	local body = utf8_trunc(type(doc.body) == "string" and doc.body or "", 1500)
+	local body = utf8_trunc(type(doc.body) == "string" and doc.body or "", 4000)
 
 	local want_tar = "zora-" .. latest .. ".tar.gz"
 	local want_sha = want_tar .. ".sha256"

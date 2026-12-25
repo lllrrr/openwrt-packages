@@ -36,6 +36,175 @@ function escHtml(s) {
 		.replace(/'/g, '&#39;');
 }
 
+function syncLuciLangDirect(pref) {
+	var p = (pref === 'zh' || pref === 'en' || pref === 'auto') ? pref : 'auto';
+	var recordLastLuciLang = function(target) {
+		try {
+			if (target === 'zh_cn') localStorage.setItem('zora_last_luci_lang', 'zh-cn');
+			else if (target === 'zh_tw') localStorage.setItem('zora_last_luci_lang', 'zh-tw');
+			else if (target === 'en') localStorage.setItem('zora_last_luci_lang', 'en');
+			else localStorage.removeItem('zora_last_luci_lang');
+		} catch (e) {}
+	};
+	if (!uci || typeof uci.load !== 'function') {
+		return Promise.resolve(false);
+	}
+	return uci.load('luci').then(function() {
+		var cur = String(uci.get('luci', 'main', 'lang') || '').trim();
+		var target = (p === 'auto') ? 'auto' : (p === 'en' ? 'en' : (cur === 'zh_tw' ? 'zh_tw' : 'zh_cn'));
+		if (cur === target) {
+			recordLastLuciLang(target);
+			return false;
+		}
+		uci.set('luci', 'main', 'lang', target);
+		return Promise.resolve(uci.save()).then(function() {
+			return uci.apply();
+		}).then(function() {
+			recordLastLuciLang(target);
+			return true;
+		});
+	}).catch(function() {
+		return false;
+	});
+}
+
+function renderMarkdown(md) {
+	var raw = String(md == null ? '' : md).replace(/\u0000/g, '').replace(/\r\n?/g, '\n');
+	if (!raw.trim()) return '';
+
+	var formatEmphasis = function(text) {
+		return text
+			.replace(/\*\*([^\s*](?:(?!\*\*)[^\n])*?[^\s*]|[^\s*])\*\*/g, '<strong>$1</strong>')
+			.replace(/(^|[^*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)/g, '$1<em>$2</em>');
+	};
+
+	var formatInline = function(escapedLine) {
+		var codeSlots = [];
+		var s = escapedLine.replace(/`([^`\n]+)`/g, function(_, code) {
+			var idx = codeSlots.length;
+			codeSlots.push('<code>' + code + '</code>');
+			return '\u0000ZC' + idx + '\u0000';
+		});
+
+		var linkSlots = [];
+		s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function(m, label, url) {
+			if (!/^https?:\/\//i.test(url) || /&(?:quot|#39|lt|gt);/i.test(url)) {
+				return m;
+			}
+			var idx = linkSlots.length;
+			linkSlots.push('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + formatEmphasis(label) + '</a>');
+			return '\u0000ZL' + idx + '\u0000';
+		});
+
+		s = formatEmphasis(s);
+		s = s.replace(/\u0000ZL(\d+)\u0000/g, function(_, idx) { return linkSlots[Number(idx)] || ''; });
+		s = s.replace(/\u0000ZC(\d+)\u0000/g, function(_, idx) { return codeSlots[Number(idx)] || ''; });
+		return s;
+	};
+
+	var lines = escHtml(raw).split('\n');
+	var out = [];
+	var i = 0;
+
+	var isBlockStart = function(line) {
+		return /^\s*```/.test(line) ||
+			/^\s*#{1,6}\s+/.test(line) ||
+			/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line) ||
+			/^\s*&gt;(?:\s|$)/.test(line) ||
+			/^\s*[-*•]\s+/.test(line) ||
+			/^\s*\d+\.\s+/.test(line);
+	};
+
+	while (i < lines.length) {
+		var line = lines[i];
+
+		if (/^\s*$/.test(line)) {
+			i++;
+			continue;
+		}
+
+		// Fenced code block
+		if (/^\s*```([a-zA-Z0-9_+-]*)\s*$/.test(line)) {
+			i++;
+			var codeLines = [];
+			while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+				codeLines.push(lines[i]);
+				i++;
+			}
+			if (i < lines.length) i++;
+			out.push('<pre><code>' + codeLines.join('\n') + '</code></pre>');
+			continue;
+		}
+
+		// Horizontal rule
+		if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)) {
+			out.push('<hr>');
+			i++;
+			continue;
+		}
+
+		// Heading (#..####)
+		var hMatch = line.match(/^\s*(#{1,6})\s+(.+?)\s*#*$/);
+		if (hMatch) {
+			var tag = hMatch[1].length <= 2 ? 'h3' : 'h4';
+			out.push('<' + tag + '>' + formatInline(hMatch[2]) + '</' + tag + '>');
+			i++;
+			continue;
+		}
+
+		// Blockquote
+		if (/^\s*&gt;(?:\s|$)/.test(line)) {
+			var qLines = [];
+			while (i < lines.length) {
+				var qm = lines[i].match(/^\s*&gt;(?:\s?(.*))?$/);
+				if (!qm) break;
+				qLines.push(formatInline(qm[1] || ''));
+				i++;
+			}
+			out.push('<blockquote>' + qLines.join('<br>') + '</blockquote>');
+			continue;
+		}
+
+		// Unordered list
+		if (/^\s*[-*•]\s+/.test(line)) {
+			var ulItems = [];
+			while (i < lines.length) {
+				var um = lines[i].match(/^\s*[-*•]\s+(.+)$/);
+				if (!um) break;
+				ulItems.push('<li>' + formatInline(um[1]) + '</li>');
+				i++;
+			}
+			out.push('<ul>' + ulItems.join('') + '</ul>');
+			continue;
+		}
+
+		// Ordered list
+		if (/^\s*\d+\.\s+/.test(line)) {
+			var olItems = [];
+			while (i < lines.length) {
+				var om = lines[i].match(/^\s*\d+\.\s+(.+)$/);
+				if (!om) break;
+				olItems.push('<li>' + formatInline(om[1]) + '</li>');
+				i++;
+			}
+			out.push('<ol>' + olItems.join('') + '</ol>');
+			continue;
+		}
+
+		// Paragraph
+		var pLines = [];
+		while (i < lines.length && !/^\s*$/.test(lines[i]) && !isBlockStart(lines[i])) {
+			pLines.push(formatInline(lines[i].trim()));
+			i++;
+		}
+		if (pLines.length) {
+			out.push('<p>' + pLines.join('<br>') + '</p>');
+		}
+	}
+
+	return out.join('');
+}
+
 function getZoraTabs() {
 	return [
 		{ id: 'dashboard',           label: T('nav.dashboard'),                                      kbd: 'Overview', search: 'zora dashboard overview bento 总览 仪表盘' },
@@ -50,6 +219,73 @@ function getZoraTabs() {
 	];
 }
 
+function initAutoHideScrollbars() {
+	if (window.__zoraScrollInit) return;
+	window.__zoraScrollInit = true;
+
+	var timers = new WeakMap();
+	var heldEls = new Set();
+	var lastUserScrollAt = 0;
+	var pointerDown = false;
+	var SCROLL_KEYS = {
+		ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1,
+		PageUp: 1, PageDown: 1, Home: 1, End: 1, ' ': 1, Spacebar: 1
+	};
+
+	var scheduleHide = function(el) {
+		var prev = timers.get(el);
+		if (prev) clearTimeout(prev);
+		timers.set(el, setTimeout(function() {
+			timers.delete(el);
+			if (pointerDown) {
+				heldEls.add(el);
+				return;
+			}
+			el.classList.remove('is-scrolling');
+		}, 850));
+	};
+
+	var markIntent = function() {
+		lastUserScrollAt = Date.now();
+	};
+	var onPointerDown = function() {
+		pointerDown = true;
+		lastUserScrollAt = Date.now();
+	};
+	var onPointerUp = function() {
+		if (!pointerDown) return;
+		pointerDown = false;
+		if (heldEls.size) {
+			heldEls.forEach(function(el) {
+				scheduleHide(el);
+			});
+			heldEls.clear();
+		}
+	};
+	var onKeyDown = function(e) {
+		if (SCROLL_KEYS[e.key]) lastUserScrollAt = Date.now();
+	};
+
+	window.addEventListener('wheel', markIntent, { passive: true });
+	window.addEventListener('touchmove', markIntent, { passive: true });
+	window.addEventListener('pointerdown', onPointerDown, { passive: true });
+	window.addEventListener('pointerup', onPointerUp, { passive: true });
+	window.addEventListener('pointercancel', onPointerUp, { passive: true });
+	window.addEventListener('blur', onPointerUp, { passive: true });
+	window.addEventListener('keydown', onKeyDown, { passive: true });
+
+	var onScroll = function(e) {
+		var el = (e.target === document || e.target === document.body) ? document.documentElement : e.target;
+		if (!el || el.nodeType !== 1) return;
+		if (!el.classList.contains('is-scrolling') && !pointerDown && (Date.now() - lastUserScrollAt > 1200)) return;
+		if (!el.classList.contains('is-scrolling')) el.classList.add('is-scrolling');
+		heldEls.delete(el);
+		scheduleHide(el);
+	};
+
+	document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+}
+
 return baseclass.extend({
 	__init__: function() {
 		this.routes = [];
@@ -62,7 +298,7 @@ return baseclass.extend({
 		this.tipWarmTimer = 0;
 		this.tipIsWarm = false;
 		this.openCatEl = null;
-		this.zoraVersion = '3.3.0';
+		this.zoraVersion = '3.4.0';
 		this.updateInfo = null;
 		this._updPollTimer = 0;
 		this._updApplying = false;
@@ -70,12 +306,25 @@ return baseclass.extend({
 		this._updTargetVer = '';
 		this._updChecking = false;
 		this._autoUpdScheduled = false;
+		this._langSwitching = false;
+
+		var syncPageVisibility = function() {
+			if (document.documentElement) {
+				document.documentElement.classList.toggle('zora-page-hidden', !!document.hidden);
+			}
+		};
+		syncPageVisibility();
+		if (!window.__zoraVisInit) {
+			window.__zoraVisInit = true;
+			document.addEventListener('visibilitychange', syncPageVisibility);
+		}
 
 		this.bindTopbar();
 		this.mountOverlays();
 		this.mountDock();
 		this.syncShellLocale();
 		this.bindGlobalShortcuts();
+		initAutoHideScrollbars();
 		this.scheduleAutoUpdateCheck();
 
 		var self = this;
@@ -443,15 +692,7 @@ return baseclass.extend({
 		}
 		if (btnLang) {
 			btnLang.addEventListener('click', function() {
-				var cur = (zi18n && zi18n.getLang) ? zi18n.getLang() : (isEn() ? 'en' : 'zh');
-				var next = (cur === 'zh') ? 'en' : 'zh';
-				if (zrpc && typeof zrpc.setLang === 'function') {
-					zrpc.setLang(next);
-				} else if (zi18n && zi18n.setLang) {
-					zi18n.setLang(next);
-					try { callZoraPrefsSet(JSON.stringify({ lang: next })).catch(function() {}); } catch (e) {}
-				}
-				self.showToast(next === 'en' ? 'Language switched to English' : '界面语言已切换为中文');
+				self.toggleLanguage(btnLang);
 			});
 		}
 		if (btnUpd) {
@@ -602,7 +843,7 @@ return baseclass.extend({
 		var mark = E('a', {
 			'class': 'zora-mark',
 			'href': zoraUrl,
-			'data-tip': 'Zora v' + (this.zoraVersion || '3.3.0') + ' · OpenWrt 25.12',
+			'data-tip': 'Zora v' + (this.zoraVersion || '3.4.0') + ' · OpenWrt 25.12',
 			'data-dock-route': 'mark',
 			'click': function(ev) {
 				if (self.isZoraRoute()) {
@@ -772,7 +1013,7 @@ return baseclass.extend({
 						'<div class="zora-menu-drawer-title" id="zora-menu-drawer-title">' + escHtml(T('cmd.menu_title')) + '</div>' +
 						'<div class="zora-menu-drawer-sub" id="zora-menu-drawer-sub">' + escHtml(T('cmd.menu_sub')) + '</div>' +
 					'</div>' +
-					'<button type="button" class="btn-ghost" id="zora-menu-close">' + escHtml(T('common.close')) + '</button>' +
+					'<button type="button" class="btn-ghost is-sm" id="zora-menu-close">' + escHtml(T('common.close')) + '</button>' +
 				'</div>' +
 				'<div class="zora-menu-search-wrap">' +
 					'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" style="color:var(--ink-muted);flex-shrink:0;"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
@@ -786,14 +1027,14 @@ return baseclass.extend({
 				'<div class="sheet-grabber" aria-hidden="true"></div>' +
 				'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">' +
 					'<div>' +
-						'<div id="zora-studio-title" style="font-size:16px;font-weight:700;letter-spacing:-0.02em;">' + escHtml(T('studio.appearance_title')) + '</div>' +
-						'<div id="zora-studio-sub" style="font-size:12px;color:var(--ink-muted);">Zora v' + escHtml(this.zoraVersion || '3.3.0') + ' · Light / Dark / Auto</div>' +
+						'<div id="zora-studio-title" class="zora-overlay-title">' + escHtml(T('studio.appearance_title')) + '</div>' +
+						'<div id="zora-studio-sub" class="zora-overlay-sub">Zora v' + escHtml(this.zoraVersion || '3.4.0') + ' · Light / Dark / Auto</div>' +
 					'</div>' +
-					'<button type="button" class="btn-ghost" id="zora-studio-close">' + escHtml(T('common.close')) + '</button>' +
+					'<button type="button" class="btn-ghost is-sm" id="zora-studio-close">' + escHtml(T('common.close')) + '</button>' +
 				'</div>' +
 				'<div style="display:flex;flex-direction:column;gap:14px;">' +
 					'<div>' +
-						'<div id="zora-studio-lbl-theme" style="font-size:12px;font-weight:600;margin-bottom:6px;color:var(--ink-secondary);">' + escHtml(T('studio.theme_mode')) + '</div>' +
+						'<div id="zora-studio-lbl-theme" class="zora-sec-label" style="margin-bottom:6px;">' + escHtml(T('studio.theme_mode')) + '</div>' +
 						'<div class="seg-control">' +
 							'<button type="button" class="seg-btn" data-zora-set-pref="light">' + escHtml(T('nav.theme_light')) + '</button>' +
 							'<button type="button" class="seg-btn" data-zora-set-pref="dark">' + escHtml(T('nav.theme_dark')) + '</button>' +
@@ -801,14 +1042,14 @@ return baseclass.extend({
 						'</div>' +
 					'</div>' +
 					'<div>' +
-						'<div id="zora-studio-lbl-wallpaper" style="font-size:12px;font-weight:600;margin-bottom:6px;color:var(--ink-secondary);">' + escHtml(T('wallpaper.label')) + '</div>' +
+						'<div id="zora-studio-lbl-wallpaper" class="zora-sec-label" style="margin-bottom:6px;">' + escHtml(T('wallpaper.label')) + '</div>' +
 						'<div class="seg-control">' +
 							'<button type="button" class="seg-btn" data-zora-set-wallpaper="bing">' + escHtml(T('wallpaper.bing')) + '</button>' +
 							'<button type="button" class="seg-btn" data-zora-set-wallpaper="solid">' + escHtml(T('wallpaper.solid')) + '</button>' +
 						'</div>' +
 					'</div>' +
 					'<div>' +
-						'<div id="zora-studio-lbl-poll" style="font-size:12px;font-weight:600;margin-bottom:6px;color:var(--ink-secondary);">' + escHtml(T('studio.poll_interval')) + '</div>' +
+						'<div id="zora-studio-lbl-poll" class="zora-sec-label" style="margin-bottom:6px;">' + escHtml(T('studio.poll_interval')) + '</div>' +
 						'<div class="seg-control">' +
 							'<button type="button" class="seg-btn" data-zora-set-poll="1">1s</button>' +
 							'<button type="button" class="seg-btn" data-zora-set-poll="2">2s</button>' +
@@ -926,7 +1167,8 @@ return baseclass.extend({
 			setWallpaperPref: function(m) { self.setWallpaperPref(m); },
 			setMode: function(m) { self.setThemePref(m); },
 			syncStudioUI: function() { self.syncStudioUI(); },
-			syncThemeButton: function() { self.syncThemeButton(); }
+			syncThemeButton: function() { self.syncThemeButton(); },
+			renderMarkdown: renderMarkdown
 		};
 	},
 
@@ -1107,7 +1349,7 @@ return baseclass.extend({
 		});
 
 		if (!shownGroups) {
-			grid.appendChild(E('div', { 'style': 'padding:24px;text-align:center;color:var(--ink-muted);font-size:13px;' }, T('cmd.empty')));
+			grid.appendChild(E('div', { 'class': 'zora-empty' }, T('cmd.empty')));
 		}
 	},
 
@@ -1172,6 +1414,37 @@ return baseclass.extend({
 		if (lbl) lbl.textContent = p === 'light' ? T('nav.theme_light') : (p === 'dark' ? T('nav.theme_dark') : T('nav.theme_auto'));
 	},
 
+	renderMarkdown: renderMarkdown,
+
+	toggleLanguage: function(btnEl) {
+		var self = this;
+		var isZora = this.isZoraRoute();
+		if (!isZora && this._langSwitching) return;
+
+		var cur = (zi18n && zi18n.getLang) ? zi18n.getLang() : (isEn() ? 'en' : 'zh');
+		var next = (cur === 'zh') ? 'en' : 'zh';
+		var syncPromise;
+
+		if (zrpc && typeof zrpc.setLang === 'function') {
+			syncPromise = Promise.resolve(zrpc.setLang(next));
+		} else {
+			if (zi18n && zi18n.setLang) zi18n.setLang(next);
+			try { callZoraPrefsSet(JSON.stringify({ lang: next })).catch(function() {}); } catch (e) {}
+			syncPromise = syncLuciLangDirect(next);
+		}
+
+		if (!isZora) {
+			this._langSwitching = true;
+			if (btnEl) btnEl.disabled = true;
+			self.showToast(next === 'en' ? 'Switching language…' : '切换语言中…');
+			syncPromise.catch(function() {}).then(function() {
+				window.location.reload();
+			});
+		} else {
+			self.showToast(next === 'en' ? 'Language switched to English' : '界面语言已切换为中文');
+		}
+	},
+
 	syncLangButton: function() {
 		var btn = document.getElementById('zora-btn-lang-toggle');
 		if (!btn) return;
@@ -1229,7 +1502,7 @@ return baseclass.extend({
 		var dockRoot = document.getElementById('zora-dock-root');
 		if (dockRoot) {
 			var dockMap = {
-				mark: 'Zora v' + (this.zoraVersion || '3.3.0') + ' · OpenWrt 25.12',
+				mark: 'Zora v' + (this.zoraVersion || '3.4.0') + ' · OpenWrt 25.12',
 				dashboard: T('dock.overview'),
 				edit: T('dock.layout'),
 				network: Ltxt('网络接口', 'Network'),
@@ -1276,7 +1549,7 @@ return baseclass.extend({
 			if (el) el.textContent = val;
 		};
 		setText('zora-studio-title', T('studio.appearance_title'));
-		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.3.0') + ' · Light / Dark / Auto');
+		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.4.0') + ' · Light / Dark / Auto');
 		setText('zora-studio-close', T('common.close'));
 		setText('zora-studio-lbl-theme', T('studio.theme_mode'));
 		setText('zora-studio-lbl-wallpaper', T('wallpaper.label'));
@@ -1487,8 +1760,8 @@ return baseclass.extend({
 		}).catch(function(err) {
 			self._updChecking = false;
 			self.updateInfo = self.updateInfo || {
-				current: self.zoraVersion || '3.3.0',
-				latest: self.zoraVersion || '3.3.0',
+				current: self.zoraVersion || '3.4.0',
+				latest: self.zoraVersion || '3.4.0',
 				has_update: false,
 				status: 'offline',
 				error: (err && err.message) || Ltxt('检查更新失败', 'Update check failed')
@@ -1516,7 +1789,7 @@ return baseclass.extend({
 
 		var self = this;
 		var info = this.updateInfo || {};
-		var curVer = info.current || this.zoraVersion || '3.3.0';
+		var curVer = info.current || this.zoraVersion || '3.4.0';
 		var hasUpd = !!(info.has_update && info.latest);
 		var latestVer = info.latest || curVer;
 		var st = this._updLastStatus;
@@ -1551,12 +1824,14 @@ return baseclass.extend({
 			var linkIconSvg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>';
 			var notesInner = '';
 			var showNotesHead = false;
+			var isMdNotes = false;
 
 			if (this._updChecking) {
 				notesInner = escHtml(T('update.checking'));
 			} else if (bodyStr) {
 				showNotesHead = true;
-				notesInner = escHtml(bodyStr);
+				isMdNotes = true;
+				notesInner = self.renderMarkdown(bodyStr);
 			} else if (info.status === 'offline') {
 				notesInner = escHtml(Ltxt('无法连接 GitHub 发布服务：', 'Unable to reach release service: ') + (info.error || 'offline'));
 			} else if (info.status === 'no_release') {
@@ -1584,15 +1859,15 @@ return baseclass.extend({
 
 			var notesHeadHtml = showNotesHead
 				? ('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:-6px;">' +
-					'<span style="font-size:11.5px;font-weight:600;color:var(--ink-secondary);">' + escHtml(T('update.release_notes')) + '</span>' +
+					'<span class="zora-sec-label">' + escHtml(T('update.release_notes')) + '</span>' +
 					(bodyStr ? ('<a href="' + escHtml(releaseUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--accent);text-decoration:none;">GitHub ' + linkIconSvg + '</a>') : '') +
 				'</div>')
 				: '';
 
 			bodyHtml =
 				notesHeadHtml +
-				'<div class="zora-upd-notes">' + notesInner + '</div>' +
-				(hasUpd ? '<div style="font-size:11.5px;color:var(--ink-muted);">' + escHtml(T('update.confirm_hint')) + '</div>' : '');
+				'<div class="zora-upd-notes' + (isMdNotes ? ' zora-md' : '') + '">' + notesInner + '</div>' +
+				(hasUpd ? '<div class="zora-muted-note">' + escHtml(T('update.confirm_hint')) + '</div>' : '');
 		}
 
 		var actionsHtml = '<button type="button" class="btn-ghost" id="zora-upd-close-btn"' + (this._updApplying ? ' disabled' : '') + '>' + escHtml(T('common.close')) + '</button>';
@@ -1644,7 +1919,7 @@ return baseclass.extend({
 			state: 'starting',
 			progress: 5,
 			target: ver,
-			current: this.zoraVersion || '3.3.0',
+			current: this.zoraVersion || '3.4.0',
 			message: Ltxt('正在启动更新...', 'Starting update')
 		};
 		this.renderUpdateModal();
@@ -1748,15 +2023,7 @@ return baseclass.extend({
 				kbd: 'Lang',
 				search: 'language lang zh en english chinese 语言 切换',
 				run: function() {
-					var cur = (zi18n && zi18n.getLang) ? zi18n.getLang() : (isEn() ? 'en' : 'zh');
-					var next = (cur === 'zh') ? 'en' : 'zh';
-					if (zrpc && typeof zrpc.setLang === 'function') {
-						zrpc.setLang(next);
-					} else if (zi18n && zi18n.setLang) {
-						zi18n.setLang(next);
-						try { callZoraPrefsSet(JSON.stringify({ lang: next })).catch(function() {}); } catch (e) {}
-					}
-					self.showToast(next === 'en' ? 'Language switched to English' : '界面语言已切换为中文');
+					self.toggleLanguage();
 				}
 			},
 			{
@@ -1782,7 +2049,7 @@ return baseclass.extend({
 			},
 			{
 				group: actGroup,
-				title: T('update.check') + ' (v' + (this.zoraVersion || '3.3.0') + ')',
+				title: T('update.check') + ' (v' + (this.zoraVersion || '3.4.0') + ')',
 				kbd: 'Update',
 				search: 'update upgrade version hot update check 更新 升级 版本',
 				run: function() { self.openUpdateModal(self.updateInfo); }
@@ -1865,7 +2132,7 @@ return baseclass.extend({
 		box.innerHTML = '';
 
 		if (!this.cmdFiltered.length) {
-			box.appendChild(E('div', { 'style': 'padding:18px;text-align:center;color:var(--ink-muted);font-size:12.5px;' }, T('cmd.empty')));
+			box.appendChild(E('div', { 'class': 'zora-empty' }, T('cmd.empty')));
 			return;
 		}
 
