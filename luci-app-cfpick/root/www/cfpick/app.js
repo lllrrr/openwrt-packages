@@ -2399,7 +2399,6 @@
 		],
 		download_url: [
 			['', 'Cloudflare 默认（按下载大小）'],
-			['https://cachefly.cachefly.net/10mb.test', 'Cachefly 10MB'],
 			['https://proof.ovh.net/files/10Mb.dat', 'OVH 10MB'],
 			['https://speed.hetzner.de/10MB.bin', 'Hetzner 10MB'],
 			['http://127.0.0.1:18088/cfdown.bin', 'LOCAL'],

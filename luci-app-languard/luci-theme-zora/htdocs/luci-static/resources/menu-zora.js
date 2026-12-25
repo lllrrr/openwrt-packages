@@ -76,7 +76,6 @@ return baseclass.extend({
 		this.mountDock();
 		this.syncShellLocale();
 		this.bindGlobalShortcuts();
-		this.bindLiquidGlassSheen();
 		this.scheduleAutoUpdateCheck();
 
 		var self = this;
@@ -1926,36 +1925,6 @@ return baseclass.extend({
 				}
 			}
 		});
-	},
-
-	bindLiquidGlassSheen: function() {
-		if (!window.matchMedia) return;
-		if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-
-		var selector = '.zora-topbar, .zora-bottom-dock, .bento-card, .glass-modal';
-		var pending = null;
-		var rafId = 0;
-
-		var flush = function() {
-			rafId = 0;
-			if (!pending) return;
-			var el = pending.el;
-			var rect = el.getBoundingClientRect();
-			if (rect.width > 0 && rect.height > 0) {
-				el.style.setProperty('--lg-x', ((pending.x - rect.left) / rect.width * 100).toFixed(1) + '%');
-				el.style.setProperty('--lg-y', ((pending.y - rect.top) / rect.height * 100).toFixed(1) + '%');
-			}
-			pending = null;
-		};
-
-		document.addEventListener('pointermove', function(ev) {
-			if (ev.pointerType && ev.pointerType !== 'mouse') return;
-			var el = ev.target && ev.target.closest ? ev.target.closest(selector) : null;
-			if (!el) return;
-			pending = { el: el, x: ev.clientX, y: ev.clientY };
-			if (!rafId) rafId = requestAnimationFrame(flush);
-		}, { passive: true });
 	},
 
 	showToast: function(msg, tone) {

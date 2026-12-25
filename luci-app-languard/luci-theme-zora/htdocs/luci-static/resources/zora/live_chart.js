@@ -71,6 +71,76 @@ function nonNeg(v) {
 	return (isFinite(n) && n > 0) ? n : 0;
 }
 
+function prefersReducedMotion() {
+	return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function cancelTween(store, key) {
+	if (!store || !store[key]) return;
+	if (store[key].raf) cancelAnimationFrame(store[key].raf);
+	delete store[key];
+}
+
+function cancelAllTweens(store) {
+	if (!store) return;
+	var keys = Object.keys(store);
+	for (var i = 0; i < keys.length; i++) {
+		if (store[keys[i]] && store[keys[i]].raf) {
+			cancelAnimationFrame(store[keys[i]].raf);
+		}
+		delete store[keys[i]];
+	}
+}
+
+function tweenNum(store, key, el, targetVal, fmtFn, durMs) {
+	if (!el || !store) return;
+	var target = Number(targetVal);
+	if (!isFinite(target)) target = 0;
+	var prev = store[key];
+	if (prev && prev.raf) {
+		cancelAnimationFrame(prev.raf);
+		prev.raf = 0;
+	}
+	if (!prev || typeof prev.cur !== 'number' || prev.el !== el ||
+		prefersReducedMotion() || document.hidden || Math.abs(target - prev.cur) < 1e-6) {
+		store[key] = { cur: target, raf: 0, el: el };
+		var immediateTxt = String(fmtFn(target));
+		if (el.textContent !== immediateTxt) el.textContent = immediateTxt;
+		return;
+	}
+	var from = prev.cur;
+	var dur = (typeof durMs === 'number' && durMs > 0) ? durMs : 260;
+	var start = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
+	var state = { cur: from, raf: 0, el: el };
+	store[key] = state;
+	var step = function(now) {
+		if (store[key] !== state) return;
+		if (document.hidden || !el.isConnected) {
+			state.cur = target;
+			state.raf = 0;
+			if (el.isConnected) {
+				var snapTxt = String(fmtFn(target));
+				if (el.textContent !== snapTxt) el.textContent = snapTxt;
+			}
+			return;
+		}
+		if (!start) start = now;
+		var t = Math.min(1, Math.max(0, (now - start) / dur));
+		var eased = 1 - Math.pow(1 - t, 3);
+		var val = (t >= 1) ? target : (from + (target - from) * eased);
+		state.cur = val;
+		var txt = String(fmtFn(val));
+		if (el.textContent !== txt) el.textContent = txt;
+		if (t < 1) {
+			state.raf = requestAnimationFrame(step);
+		} else {
+			state.cur = target;
+			state.raf = 0;
+		}
+	};
+	state.raf = requestAnimationFrame(step);
+}
+
 function normalizeSample(raw) {
 	if (!raw || typeof raw !== 'object') return null;
 	var ts = Math.floor(Number(raw.ts) || 0);
@@ -217,7 +287,14 @@ return baseclass.extend({
 		inst._renderedH = null;
 		inst._renderedW = null;
 		inst._renderedLang = null;
+		inst._lastHoverDetailSig = '';
+		inst._lastPauseBtnSig = '';
+		inst._tweens = {};
 		return inst;
+	},
+
+	destroy: function() {
+		cancelAllTweens(this._tweens);
 	},
 
 	buildShell: function(cfg, meta) {
@@ -303,9 +380,13 @@ return baseclass.extend({
 			pauseBtn.classList.toggle('is-live', !this.paused);
 			pauseBtn.classList.toggle('is-active', this.paused);
 			pauseBtn.title = en ? 'Pause or resume live sampling' : '暂停或恢复实时波形采样';
-			pauseBtn.innerHTML = this.paused
-				? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '暂停') + '</span>')
-				: ('<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
+			var pauseSig = (this.paused ? '1' : '0') + '|' + (en ? 'en' : 'zh');
+			if (this._lastPauseBtnSig !== pauseSig || !pauseBtn.childNodes.length) {
+				pauseBtn.innerHTML = this.paused
+					? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '暂停') + '</span>')
+					: ('<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
+				this._lastPauseBtnSig = pauseSig;
+			}
 		}
 
 		var modeEl = byId(ov, 'zora-lc-modes');
@@ -491,6 +572,8 @@ return baseclass.extend({
 		this._renderedH = h;
 		this._renderedW = w;
 		this._renderedLang = lang;
+		this._lastHoverDetailSig = '';
+		cancelAllTweens(this._tweens);
 
 		var wrapCls = 'zora-lc-wrap is-h' + h + (w <= 4 ? ' is-w4' : (w >= 12 ? ' is-w12' : ''));
 		var yaxisMidTop = h >= 2 ? '<span id="zora-lc-y-dn-mid" style="white-space:nowrap;">0</span>' : '';
@@ -501,23 +584,23 @@ return baseclass.extend({
 				'<div class="zora-lc-kpis tabular" id="zora-lc-kpis">' +
 					'<div class="zora-lc-kpi is-dn">' +
 						'<span class="zora-kpi-lbl">↓ ' + (en ? 'Download' : '下行') + '</span>' +
-						'<strong class="zora-kpi-val is-dn" id="zora-lc-kpi-dn">0 B/s</strong>' +
-						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-dn-sub">-</span>' +
+						'<strong class="zora-kpi-val is-dn tabular" id="zora-lc-kpi-dn">0 B/s</strong>' +
+						'<span class="zora-lc-kpi-sub tabular" id="zora-lc-kpi-dn-sub">-</span>' +
 					'</div>' +
 					'<div class="zora-lc-kpi is-up">' +
 						'<span class="zora-kpi-lbl">↑ ' + (en ? 'Upload' : '上行') + '</span>' +
-						'<strong class="zora-kpi-val is-up" id="zora-lc-kpi-up">0 B/s</strong>' +
-						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-up-sub">-</span>' +
+						'<strong class="zora-kpi-val is-up tabular" id="zora-lc-kpi-up">0 B/s</strong>' +
+						'<span class="zora-lc-kpi-sub tabular" id="zora-lc-kpi-up-sub">-</span>' +
 					'</div>' +
 					'<div class="zora-lc-kpi">' +
 						'<span class="zora-kpi-lbl">' + (en ? 'Peak' : '峰值') + ' ↓ / ↑</span>' +
-						'<strong class="zora-kpi-val" id="zora-lc-kpi-peak">-</strong>' +
-						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-peak-sub">' + (en ? 'Window peak' : '窗口峰值') + '</span>' +
+						'<strong class="zora-kpi-val tabular" id="zora-lc-kpi-peak">-</strong>' +
+						'<span class="zora-lc-kpi-sub tabular" id="zora-lc-kpi-peak-sub">' + (en ? 'Window peak' : '窗口峰值') + '</span>' +
 					'</div>' +
 					'<div class="zora-lc-kpi">' +
 						'<span class="zora-kpi-lbl">' + (en ? 'Split' : '分流') + '</span>' +
-						'<strong class="zora-kpi-val" id="zora-lc-kpi-split">-</strong>' +
-						'<span class="zora-lc-kpi-sub" id="zora-lc-kpi-split-sub">-</span>' +
+						'<strong class="zora-kpi-val tabular" id="zora-lc-kpi-split">-</strong>' +
+						'<span class="zora-lc-kpi-sub tabular" id="zora-lc-kpi-split-sub">-</span>' +
 					'</div>' +
 				'</div>' +
 				'<div class="zora-lc-detail tabular" id="zora-lc-detail"></div>' +
@@ -660,6 +743,46 @@ return baseclass.extend({
 		dot.style.transform = 'translate3d(' + xPx.toFixed(1) + 'px,' + yPx.toFixed(1) + 'px,0) translate(-50%,-50%)';
 	},
 
+	_patchLiveDetail: function(detailEl) {
+		var ps = this._plotState;
+		if (!ps || !ps.pts || !ps.pts.length) {
+			if (detailEl.textContent) detailEl.textContent = '';
+			detailEl.removeAttribute('data-detail-mode');
+			return;
+		}
+		var pts = ps.pts;
+		var last = pts[pts.length - 1];
+		var en = zi18n.isEn();
+		var modeSig = 'live:' + (this.paused ? '1' : '0') + ':' + (en ? 'en' : 'zh');
+		if (detailEl.getAttribute('data-detail-mode') !== modeSig) {
+			var directLbl = en ? 'Direct' : '直连';
+			var proxyLbl = en ? 'Proxy' : '代理';
+			var stateLbl = this.paused ? (en ? 'Paused' : '暂停') : (en ? 'Live' : '实时');
+			var badgeCls = this.paused ? 'zlc-d-badge is-paused' : 'zlc-d-badge is-live';
+			detailEl.innerHTML =
+				'<span class="' + badgeCls + '">' + stateLbl + '</span>' +
+				'<span class="zlc-d-span" data-dt="span"></span>' +
+				'<span class="ztd-sep">·</span>' +
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span>' + directLbl + ' ↓ <span class="tabular" data-dt="dd"></span></span>' +
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-down)"></span>' + proxyLbl + ' ↓ <span class="tabular" data-dt="pd"></span></span>' +
+				'<span class="ztd-sep">·</span>' +
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-up)"></span>' + directLbl + ' ↑ <span class="tabular" data-dt="du"></span></span>' +
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--proxy-up)"></span>' + proxyLbl + ' ↑ <span class="tabular" data-dt="pu"></span></span>';
+			detailEl.setAttribute('data-detail-mode', modeSig);
+		}
+		var spanSec = pts.length > 1 ? Math.max(0, last.ts - pts[0].ts) : 0;
+		var spanMins = spanSec >= 240 ? Math.round(spanSec / 60) : 3;
+		var spanTxt = en
+			? ('Last ' + spanMins + 'm (' + pts.length + ' pts)')
+			: ('最近 ' + spanMins + ' 分钟 (' + pts.length + ' 采样)');
+		var spanEl = detailEl.querySelector('[data-dt="span"]');
+		if (spanEl && spanEl.textContent !== spanTxt) spanEl.textContent = spanTxt;
+		tweenNum(this._tweens, 'dt-dd', detailEl.querySelector('[data-dt="dd"]'), last.dd, fmtRate, 260);
+		tweenNum(this._tweens, 'dt-pd', detailEl.querySelector('[data-dt="pd"]'), last.pd, fmtRate, 260);
+		tweenNum(this._tweens, 'dt-du', detailEl.querySelector('[data-dt="du"]'), last.du, fmtRate, 260);
+		tweenNum(this._tweens, 'dt-pu', detailEl.querySelector('[data-dt="pu"]'), last.pu, fmtRate, 260);
+	},
+
 	_applyHover: function(hoverIdx) {
 		var ov = this.ov;
 		var ps = this._plotState;
@@ -670,7 +793,22 @@ return baseclass.extend({
 		var detailEl = byId(ov, 'zora-lc-detail');
 
 		if (detailEl) {
-			detailEl.innerHTML = this._renderDetailHtml(hoverIdx);
+			if (hoverIdx != null && ps && ps.pts && ps.pts[hoverIdx]) {
+				var hPt = ps.pts[hoverIdx];
+				var detailSig = hoverIdx + '|' + hPt.ts + '|' + ps.mode + '|' + zi18n.getLang();
+				if (this._lastHoverDetailSig !== detailSig) {
+					cancelTween(this._tweens, 'dt-dd');
+					cancelTween(this._tweens, 'dt-pd');
+					cancelTween(this._tweens, 'dt-du');
+					cancelTween(this._tweens, 'dt-pu');
+					detailEl.removeAttribute('data-detail-mode');
+					detailEl.innerHTML = this._renderDetailHtml(hoverIdx);
+					this._lastHoverDetailSig = detailSig;
+				}
+			} else {
+				this._lastHoverDetailSig = '';
+				this._patchLiveDetail(detailEl);
+			}
 		}
 
 		if (hoverIdx == null || !ps || !ps.pts || !ps.pts[hoverIdx]) {
@@ -726,58 +864,68 @@ return baseclass.extend({
 		var splitEl = byId(ov, 'zora-lc-kpi-split');
 		var splitSubEl = byId(ov, 'zora-lc-kpi-split-sub');
 
-		if (dnEl) dnEl.textContent = fmtRate(curDn);
+		if (dnEl) tweenNum(this._tweens, 'kpi-dn', dnEl, curDn, fmtRate, 260);
 		if (dnSubEl) {
+			var dnSubSig = (mode === '4way' || mode === 'total' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
 			if (mode === '4way' || mode === 'total') {
-				dnSubEl.textContent = en
-					? ('Dir ' + fmtRateCompact(last.dd) + ' · Prx ' + fmtRateCompact(last.pd))
-					: ('直连 ' + fmtRateCompact(last.dd) + ' · 代理 ' + fmtRateCompact(last.pd));
+				if (dnSubEl.getAttribute('data-sub-sig') !== dnSubSig) {
+					dnSubEl.innerHTML = (en ? 'Dir ' : '直连 ') + '<span class="tabular" data-k="dd"></span> · ' + (en ? 'Prx ' : '代理 ') + '<span class="tabular" data-k="pd"></span>';
+					dnSubEl.setAttribute('data-sub-sig', dnSubSig);
+				}
+				tweenNum(this._tweens, 'kpi-dn-dd', dnSubEl.querySelector('[data-k="dd"]'), last.dd, fmtRateCompact, 260);
+				tweenNum(this._tweens, 'kpi-dn-pd', dnSubEl.querySelector('[data-k="pd"]'), last.pd, fmtRateCompact, 260);
 				dnSubEl.title = en
 					? ('Direct ' + fmtRate(last.dd) + ' · Proxy ' + fmtRate(last.pd))
 					: ('直连 ' + fmtRate(last.dd) + ' · 代理 ' + fmtRate(last.pd));
-			} else if (mode === 'proxy') {
-				var pDnShare = last.totDn > 0 ? Math.round((last.pd / last.totDn) * 100) : 0;
-				dnSubEl.textContent = en
-					? (pDnShare + '% · Peak ' + fmtRateCompact(ps.peakDn))
-					: ('占 ' + pDnShare + '% · 峰 ' + fmtRateCompact(ps.peakDn));
 			} else {
-				var dDnShare = last.totDn > 0 ? Math.round((last.dd / last.totDn) * 100) : 0;
-				dnSubEl.textContent = en
-					? (dDnShare + '% · Peak ' + fmtRateCompact(ps.peakDn))
-					: ('占 ' + dDnShare + '% · 峰 ' + fmtRateCompact(ps.peakDn));
+				var dnShare = last.totDn > 0 ? Math.round(((mode === 'proxy' ? last.pd : last.dd) / last.totDn) * 100) : 0;
+				if (dnSubEl.getAttribute('data-sub-sig') !== dnSubSig) {
+					dnSubEl.innerHTML = (en ? '' : '占 ') + '<span class="tabular" data-k="sh"></span>% · ' + (en ? 'Peak ' : '峰 ') + '<span class="tabular" data-k="pk"></span>';
+					dnSubEl.setAttribute('data-sub-sig', dnSubSig);
+				}
+				tweenNum(this._tweens, 'kpi-dn-sh', dnSubEl.querySelector('[data-k="sh"]'), dnShare, Math.round, 260);
+				tweenNum(this._tweens, 'kpi-dn-pk', dnSubEl.querySelector('[data-k="pk"]'), ps.peakDn, fmtRateCompact, 260);
 			}
 		}
 
-		if (upEl) upEl.textContent = fmtRate(curUp);
+		if (upEl) tweenNum(this._tweens, 'kpi-up', upEl, curUp, fmtRate, 260);
 		if (upSubEl) {
+			var upSubSig = (mode === '4way' || mode === 'total' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
 			if (mode === '4way' || mode === 'total') {
-				upSubEl.textContent = en
-					? ('Dir ' + fmtRateCompact(last.du) + ' · Prx ' + fmtRateCompact(last.pu))
-					: ('直连 ' + fmtRateCompact(last.du) + ' · 代理 ' + fmtRateCompact(last.pu));
+				if (upSubEl.getAttribute('data-sub-sig') !== upSubSig) {
+					upSubEl.innerHTML = (en ? 'Dir ' : '直连 ') + '<span class="tabular" data-k="du"></span> · ' + (en ? 'Prx ' : '代理 ') + '<span class="tabular" data-k="pu"></span>';
+					upSubEl.setAttribute('data-sub-sig', upSubSig);
+				}
+				tweenNum(this._tweens, 'kpi-up-du', upSubEl.querySelector('[data-k="du"]'), last.du, fmtRateCompact, 260);
+				tweenNum(this._tweens, 'kpi-up-pu', upSubEl.querySelector('[data-k="pu"]'), last.pu, fmtRateCompact, 260);
 				upSubEl.title = en
 					? ('Direct ' + fmtRate(last.du) + ' · Proxy ' + fmtRate(last.pu))
 					: ('直连 ' + fmtRate(last.du) + ' · 代理 ' + fmtRate(last.pu));
-			} else if (mode === 'proxy') {
-				var pUpShare = last.totUp > 0 ? Math.round((last.pu / last.totUp) * 100) : 0;
-				upSubEl.textContent = en
-					? (pUpShare + '% · Peak ' + fmtRateCompact(ps.peakUp))
-					: ('占 ' + pUpShare + '% · 峰 ' + fmtRateCompact(ps.peakUp));
 			} else {
-				var dUpShare = last.totUp > 0 ? Math.round((last.du / last.totUp) * 100) : 0;
-				upSubEl.textContent = en
-					? (dUpShare + '% · Peak ' + fmtRateCompact(ps.peakUp))
-					: ('占 ' + dUpShare + '% · 峰 ' + fmtRateCompact(ps.peakUp));
+				var upShare = last.totUp > 0 ? Math.round(((mode === 'proxy' ? last.pu : last.du) / last.totUp) * 100) : 0;
+				if (upSubEl.getAttribute('data-sub-sig') !== upSubSig) {
+					upSubEl.innerHTML = (en ? '' : '占 ') + '<span class="tabular" data-k="sh"></span>% · ' + (en ? 'Peak ' : '峰 ') + '<span class="tabular" data-k="pk"></span>';
+					upSubEl.setAttribute('data-sub-sig', upSubSig);
+				}
+				tweenNum(this._tweens, 'kpi-up-sh', upSubEl.querySelector('[data-k="sh"]'), upShare, Math.round, 260);
+				tweenNum(this._tweens, 'kpi-up-pk', upSubEl.querySelector('[data-k="pk"]'), ps.peakUp, fmtRateCompact, 260);
 			}
 		}
 
 		if (peakEl) {
-			peakEl.textContent = '↓' + fmtRateCompact(ps.peakDn) + ' ↑' + fmtRateCompact(ps.peakUp);
+			if (peakEl.getAttribute('data-pk-init') !== '1') {
+				peakEl.innerHTML = '↓<span class="tabular" data-k="pk-dn"></span> ↑<span class="tabular" data-k="pk-up"></span>';
+				peakEl.setAttribute('data-pk-init', '1');
+			}
+			tweenNum(this._tweens, 'kpi-pk-dn', peakEl.querySelector('[data-k="pk-dn"]'), ps.peakDn, fmtRateCompact, 260);
+			tweenNum(this._tweens, 'kpi-pk-up', peakEl.querySelector('[data-k="pk-up"]'), ps.peakUp, fmtRateCompact, 260);
 			peakEl.title = '↓ ' + fmtRate(ps.peakDn) + ' / ↑ ' + fmtRate(ps.peakUp);
 		}
 		if (peakSubEl) {
-			peakSubEl.textContent = en
+			var peakSubTxt = en
 				? ((this.scaleMode === 'sym' ? 'Sym ' : 'Split ') + fmtAxisRate(ps.scaleDn))
 				: ((this.scaleMode === 'sym' ? '对称 ' : '独立 ') + fmtAxisRate(ps.scaleDn));
+			if (peakSubEl.textContent !== peakSubTxt) peakSubEl.textContent = peakSubTxt;
 		}
 
 		var totSplit = ps.sumProxy + ps.sumDirect;
@@ -795,27 +943,39 @@ return baseclass.extend({
 		}
 		var hasSplitTraffic = (totSplit > 0 || (last.totDn + last.totUp) > 0);
 		if (splitEl) {
-			splitEl.textContent = hasSplitTraffic
-				? (proxyPct + '% / ' + directPct + '%')
-				: (en ? 'Idle' : '暂无流量');
+			if (hasSplitTraffic) {
+				tweenNum(this._tweens, 'kpi-split', splitEl, proxyPct, function(v) {
+					var p = Math.max(0, Math.min(100, Math.round(v)));
+					return p + '% / ' + (100 - p) + '%';
+				}, 260);
+			} else {
+				cancelTween(this._tweens, 'kpi-split');
+				var idleSplitTxt = en ? 'Idle' : '暂无流量';
+				if (splitEl.textContent !== idleSplitTxt) splitEl.textContent = idleSplitTxt;
+			}
 			splitEl.title = hasSplitTraffic
 				? (en ? (proxyPct + '% Proxy · ' + directPct + '% Direct') : (proxyPct + '% 代理 · ' + directPct + '% 直连'))
 				: '';
 		}
 		if (splitSubEl) {
-			splitSubEl.textContent = hasSplitTraffic
+			var splitSubTxt = hasSplitTraffic
 				? (en ? (proxyPct + '% Proxy · ' + directPct + '% Direct') : (proxyPct + '% 代理 · ' + directPct + '% 直连'))
 				: (en ? (pts.length + ' pts') : (pts.length + ' 采样'));
+			if (splitSubEl.textContent !== splitSubTxt) splitSubEl.textContent = splitSubTxt;
 		}
 
 		var yDnMax = byId(ov, 'zora-lc-y-dn-max');
 		var yDnMid = byId(ov, 'zora-lc-y-dn-mid');
 		var yUpMid = byId(ov, 'zora-lc-y-up-mid');
 		var yUpMax = byId(ov, 'zora-lc-y-up-max');
-		if (yDnMax) yDnMax.textContent = fmtAxisRate(ps.scaleDn);
-		if (yDnMid) yDnMid.textContent = fmtAxisRate(ps.scaleDn / 2);
-		if (yUpMid) yUpMid.textContent = fmtAxisRate(ps.scaleUp / 2);
-		if (yUpMax) yUpMax.textContent = fmtAxisRate(ps.scaleUp);
+		var yDnMaxTxt = fmtAxisRate(ps.scaleDn);
+		var yDnMidTxt = fmtAxisRate(ps.scaleDn / 2);
+		var yUpMidTxt = fmtAxisRate(ps.scaleUp / 2);
+		var yUpMaxTxt = fmtAxisRate(ps.scaleUp);
+		if (yDnMax && yDnMax.textContent !== yDnMaxTxt) yDnMax.textContent = yDnMaxTxt;
+		if (yDnMid && yDnMid.textContent !== yDnMidTxt) yDnMid.textContent = yDnMidTxt;
+		if (yUpMid && yUpMid.textContent !== yUpMidTxt) yUpMid.textContent = yUpMidTxt;
+		if (yUpMax && yUpMax.textContent !== yUpMaxTxt) yUpMax.textContent = yUpMaxTxt;
 
 		var xaxisEl = byId(ov, 'zora-lc-xaxis');
 		if (xaxisEl) {
@@ -824,21 +984,27 @@ return baseclass.extend({
 			var firstTs = pts[0].ts;
 			var midTs = pts[Math.floor((n - 1) / 2)].ts;
 			var lastLabel = this.paused ? fmtClockFull(last.ts) : (en ? 'Now' : '现在');
+			var xLabels;
 
 			if (isNarrow || n < 5) {
-				xaxisEl.innerHTML =
-					'<span>' + esc(fmtClockFull(firstTs)) + '</span>' +
-					'<span>' + esc(fmtClockFull(midTs)) + '</span>' +
-					'<span class="is-now">' + esc(lastLabel) + '</span>';
+				xLabels = [fmtClockFull(firstTs), fmtClockFull(midTs), lastLabel];
 			} else {
 				var q1Ts = pts[Math.floor((n - 1) * 0.25)].ts;
 				var q3Ts = pts[Math.floor((n - 1) * 0.75)].ts;
-				xaxisEl.innerHTML =
-					'<span>' + esc(fmtClockFull(firstTs)) + '</span>' +
-					'<span>' + esc(fmtClockFull(q1Ts)) + '</span>' +
-					'<span>' + esc(fmtClockFull(midTs)) + '</span>' +
-					'<span>' + esc(fmtClockFull(q3Ts)) + '</span>' +
-					'<span class="is-now">' + esc(lastLabel) + '</span>';
+				xLabels = [fmtClockFull(firstTs), fmtClockFull(q1Ts), fmtClockFull(midTs), fmtClockFull(q3Ts), lastLabel];
+			}
+
+			while (xaxisEl.children.length > xLabels.length) {
+				xaxisEl.removeChild(xaxisEl.lastElementChild);
+			}
+			while (xaxisEl.children.length < xLabels.length) {
+				xaxisEl.appendChild(document.createElement('span'));
+			}
+			for (var xi = 0; xi < xLabels.length; xi++) {
+				var sp = xaxisEl.children[xi];
+				var wantCls = (xi === xLabels.length - 1) ? 'is-now' : '';
+				if (sp.className !== wantCls) sp.className = wantCls;
+				if (sp.textContent !== xLabels[xi]) sp.textContent = xLabels[xi];
 			}
 		}
 	},
@@ -942,6 +1108,7 @@ return baseclass.extend({
 		this._syncHeader();
 
 		if (!this.ring.length) {
+			cancelAllTweens(this._tweens);
 			this._plotState = null;
 			this._hoverIdx = null;
 			this._renderedH = null;

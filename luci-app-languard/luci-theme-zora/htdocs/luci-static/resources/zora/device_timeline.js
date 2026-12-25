@@ -129,6 +129,8 @@ return baseclass.extend({
 		inst._cfg = { w: 6, h: 2 };
 		inst._renderedKey = '';
 		inst._renderedLang = null;
+		inst._lastRenderSig = '';
+		inst._lastBadgeSig = '';
 		inst._eventRefs = [];
 		inst._shellMounted = false;
 		return inst;
@@ -289,16 +291,21 @@ return baseclass.extend({
 
 	_syncHeader: function(snap) {
 		var ov = this.ov;
-		var en = zi18n.isEn();
+		var lang = zi18n.getLang();
+		var en = (lang === 'en');
 		var badge = byId(ov, 'zora-dt-online-badge');
 		if (badge && snap) {
-			var txt = snap.summary.online + (en ? ' Online' : ' 在线');
-			if (snap.summary.steady > 0) {
-				txt += ' · ' + snap.summary.steady + (en ? ' Steady' : ' 常驻');
+			var badgeSig = snap.summary.online + '|' + snap.summary.steady + '|' + lang;
+			if (this._lastBadgeSig !== badgeSig || !badge.childNodes.length) {
+				var txt = snap.summary.online + (en ? ' Online' : ' 在线');
+				if (snap.summary.steady > 0) {
+					txt += ' · ' + snap.summary.steady + (en ? ' Steady' : ' 常驻');
+				}
+				badge.className = 'tabular';
+				badge.style.color = snap.summary.online > 0 ? 'var(--ok)' : 'var(--ink-muted)';
+				badge.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex-shrink:0;"></span><span>' + esc(txt) + '</span>';
+				this._lastBadgeSig = badgeSig;
 			}
-			badge.className = 'tabular';
-			badge.style.color = snap.summary.online > 0 ? 'var(--ok)' : 'var(--ink-muted)';
-			badge.innerHTML = '<span style="width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex-shrink:0;"></span><span>' + esc(txt) + '</span>';
 		}
 
 		var kindBtn = byId(ov, 'zora-dt-kind-btn');
@@ -623,15 +630,20 @@ return baseclass.extend({
 		var ov = this.ov;
 		var box = byId(ov, 'zora-device-timeline-body');
 		if (!box) return;
-		var en = zi18n.isEn();
+		var lang = zi18n.getLang();
+		var en = (lang === 'en');
 
 		if (!this.data) {
 			this._shellMounted = false;
 			this._renderedLang = null;
+			this._lastRenderSig = '';
+			if (box._dtLoadingLang === lang && box.childNodes.length > 0) return;
 			this._syncHeader(null);
 			box.innerHTML = '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>';
+			box._dtLoadingLang = lang;
 			return;
 		}
+		box._dtLoadingLang = '';
 
 		this._ensureScaffold(box);
 
@@ -640,15 +652,45 @@ return baseclass.extend({
 		var scrollEl = box.querySelector('#zora-dt-scroll');
 		if (!wrapEl || !statsEl || !scrollEl) return;
 
-		var renderKey = this.mode + '|' + this.kindFilter + '|' + this.searchQuery;
-		var prevScrollTop = (this._renderedKey === renderKey) ? scrollEl.scrollTop : 0;
-
 		var snap = this._computeSnapshot();
-		this._syncHeader(snap);
-
 		var cfg = this._getCfg();
 		var w = Number(cfg && cfg.w) || 6;
 		var h = Number(cfg && cfg.h) || 2;
+		var ev0 = snap.events[0] || null;
+		var iconParts = [];
+		var iconLim = Math.min(snap.events.length, 80);
+		for (var ii = 0; ii < iconLim; ii++) {
+			var ie = snap.events[ii];
+			iconParts.push(ie.mac + ':' + (ie.name || '') + ':' + (ie.ip || '') + ':' + (ie.icon || '') + ':' + (ie.device_type || ''));
+		}
+		var iconSig = iconParts.join(',');
+		var sig = [
+			this.mode,
+			this.kindFilter,
+			this.searchQuery,
+			lang,
+			w,
+			h,
+			snap.summary.online,
+			snap.summary.steady,
+			snap.joins24,
+			snap.leaves24,
+			snap.events.length,
+			ev0 ? ev0.ts : 0,
+			ev0 ? ev0.kind : '',
+			Math.floor((snap.ts || 0) / 60),
+			iconSig
+		].join('|');
+
+		if (sig === this._lastRenderSig && scrollEl.childNodes.length > 0) {
+			return;
+		}
+
+		var renderKey = this.mode + '|' + this.kindFilter + '|' + this.searchQuery;
+		var prevScrollTop = (this._renderedKey === renderKey) ? scrollEl.scrollTop : 0;
+
+		this._syncHeader(snap);
+
 		wrapEl.className = 'zora-ut-wrap is-h' + h + (w <= 4 ? ' is-w4' : (w >= 12 ? ' is-w12' : ''));
 		wrapEl.setAttribute('data-h', String(h));
 		wrapEl.setAttribute('data-w', String(w));
@@ -699,6 +741,7 @@ return baseclass.extend({
 			scrollEl.innerHTML = this._renderBucketSections(filtered, snap, bSec);
 		}
 
+		this._lastRenderSig = sig;
 		this._renderedKey = renderKey;
 		if (prevScrollTop > 0) {
 			scrollEl.scrollTop = prevScrollTop;

@@ -894,7 +894,7 @@ function cullLabelCandidates(candidates, s) {
 		if (!hit) {
 			placed.push(box);
 			out.push(
-				'<text class="zora-pm-label ' + c.cls + '" x="' + c.x.toFixed(1) + '" y="' + c.y.toFixed(1) + '" text-anchor="' + c.anchor + '" font-size="' + c.fontSize.toFixed(1) + '">' +
+				'<text class="zora-pm-label ' + c.cls + '"' + (c.id ? (' data-pm-label-id="' + esc(c.id) + '"') : '') + ' x="' + c.x.toFixed(1) + '" y="' + c.y.toFixed(1) + '" text-anchor="' + c.anchor + '" font-size="' + c.fontSize.toFixed(1) + '">' +
 					esc(c.text) +
 				'</text>'
 			);
@@ -929,6 +929,12 @@ return baseclass.extend({
 		inst.selected = null;
 		inst.drawerEl = null;
 		inst._boundCloseEvt = false;
+		inst._lastRenderSig = '';
+		inst._lastStructSig = '';
+		inst._lastLedgerSig = '';
+		inst._lastLedgerTab = '';
+		inst._pinMeta = {};
+		inst._model = null;
 		return inst;
 	},
 
@@ -1216,10 +1222,13 @@ return baseclass.extend({
 	render: function() {
 		var body = byId(this.ov, 'zora-proxy-map-body');
 		if (!body) return;
-		var en = zi18n.isEn();
+		var lang = zi18n.getLang();
+		var en = (lang === 'en');
 
 		if (this.mode === 'ledger') {
 			this.stopCameraAnim();
+			this._lastRenderSig = '';
+			this._lastStructSig = '';
 			var lModel = this.data ? normalizeProxyModel(this.data) : null;
 			this.syncHeader(lModel);
 			this.renderLedger(body, lModel);
@@ -1233,18 +1242,21 @@ return baseclass.extend({
 		}
 
 		if (!this.data) {
+			var loadSig = 'loading:' + lang + ':' + this.mode + ':' + this.zoom;
+			this._lastStructSig = '';
+			this._lastLedgerSig = '';
+			if (this._lastRenderSig === loadSig && body.childNodes.length > 0) return;
 			this.syncHeader(null);
 			body.innerHTML = '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>';
+			this._lastRenderSig = loadSig;
 			return;
 		}
 
 		var model = normalizeProxyModel(this.data);
-		this.syncHeader(model);
 
 		if (!this.vp) this.vp = this.getPresetViewport(this.zoom);
-		var s = viewportScale(this.vp);
-		var isZoomed = this.vp.w < 760;
-		var viewBox = formatViewBox(this.vp);
+		var vpKey = this.vp.x.toFixed(1) + ',' + this.vp.y.toFixed(1) + ',' + this.vp.w.toFixed(1) + ',' + this.vp.h.toFixed(1);
+		var selKey = this.selected ? (this.selected.kind + ':' + this.selected.key) : '';
 
 		var hub = model.hub || {};
 		var hubGeo = resolveHubGeo(hub);
@@ -1253,6 +1265,223 @@ return baseclass.extend({
 		var showEgress = (this.mode === 'all' || this.mode === 'egress');
 		var showIngress = (this.mode === 'all' || this.mode === 'ingress');
 		var atkLimit = (this.mode === 'ingress') ? 8 : 5;
+		var tp0 = model.trusted_proxies[0] || {};
+		var tpCC = String(tp0.cc || '').trim().toUpperCase();
+		var atkList = model.attack_countries.slice(0, atkLimit);
+
+		var renderSig = [
+			this.mode, this.zoom, lang,
+			this.maskWanIp ? 1 : 0, selKey,
+			this.customZoom ? 1 : 0, this.boxZoomMode ? 1 : 0, vpKey,
+			model.engine, model.engine_label,
+			hub.wan_up ? 1 : 0, hub.wan_ip || '', hub.city || '', hub.province || '', hub.cc || '', hub.isp || '',
+			hub.cn_ms != null ? hub.cn_ms : '', hub.proxy_ms != null ? hub.proxy_ms : '',
+			hub.dns_ms != null ? hub.dns_ms : '', hub.loss_pct || 0,
+			model.active_proxy_flows, model.active_direct_flows, model.total_proxy_bytes, model.egress_nodes.length,
+			model.egress_regions.map(function(r) {
+				return r.cc + ':' + r.node_count + ':' + r.active_flows + ':' + r.total_bytes + ':' + (r.min_latency_ms != null ? r.min_latency_ms : '');
+			}).join(','),
+			model.direct_egress.active_flows,
+			model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms : '',
+			model.direct_egress.regions.map(function(dr) {
+				return dr.cc + ':' + dr.active_flows + ':' + dr.sample_hosts.slice(0, 2).join('/');
+			}).join(','),
+			model.fail_24h, model.auto_24h, model.realip_ok ? 1 : 0, model.lucky ? 1 : 0,
+			model.trusted_proxies.length, tp0.ip || '', tpCC, tp0.isp || '',
+			model.wg.available ? 1 : 0, model.wg.running ? 1 : 0, model.wg.listening ? 1 : 0,
+			model.wg.peer_count, model.wg.listen_port || 0, model.wg.endpoint_host || '',
+			atkList.map(function(a) { return (a && a.cc ? String(a.cc).toUpperCase() : '') + ':' + (Number(a && a.count) || 0); }).join(',')
+		].join('|');
+
+		// Dirty Fingerprint Skip: zero DOM writes when state is unchanged
+		var mountedStage = body.querySelector('#zora-pm-stage');
+		if (renderSig === this._lastRenderSig && mountedStage) {
+			return;
+		}
+
+		this.syncHeader(model);
+		this._model = model;
+		this._lastLedgerSig = '';
+
+		// Build pinMeta & telemetry strings once (shared by both in-place patch and full rebuild)
+		var pinMeta = {};
+		var labelTextMap = {};
+		var wanShow = hub.wan_ip ? (this.maskWanIp ? maskIp(hub.wan_ip) : hub.wan_ip) : '--';
+		var wgStatusTxt = !model.wg.available
+			? (en ? 'WG Off' : 'WG 未启用')
+			: (model.wg.running ? ('WG ' + model.wg.peer_count + ' peers') : (en ? 'WG Stopped' : 'WG 已停'));
+		var luckyTxt = model.lucky
+			? (en ? 'Lucky Proxy' : 'Lucky 反代')
+			: ((en ? 'Proxy ' : '反代 ') + model.trusted_proxies.length);
+
+		if (showEgress) {
+			model.egress_regions.forEach(function(r) {
+				var info = getCCInfo(r.cc);
+				var pinId = 'egress:' + r.cc;
+				pinMeta[pinId] = {
+					cc: r.cc,
+					title: info.label,
+					subtitle: en ? ('Proxy Egress · ' + r.node_count + ' nodes') : ('代理出口 · ' + r.node_count + ' 节点'),
+					rows: [
+						[en ? 'Active Flows' : '活跃连接', en ? String(r.active_flows) : (String(r.active_flows) + ' 条')],
+						[en ? 'Min Latency' : '最低延迟', r.min_latency_ms != null ? (r.min_latency_ms + ' ms') : (en ? 'Unknown' : '未知')],
+						[en ? 'Total Traffic' : '累计流量', fmtBytes(r.total_bytes)]
+					]
+				};
+				labelTextMap[pinId] = r.cc + (r.min_latency_ms != null ? (' · ' + r.min_latency_ms + 'ms') : (' · ' + r.node_count));
+			});
+			model.direct_egress.regions.forEach(function(dr) {
+				var info = getCCInfo(dr.cc);
+				var pinId = 'direct:' + dr.cc;
+				pinMeta[pinId] = {
+					cc: dr.cc,
+					title: info.label,
+					subtitle: en ? 'Direct Egress' : '直连分流出口',
+					rows: [
+						[en ? 'Active Direct' : '活跃直连', en ? String(dr.active_flows) : (String(dr.active_flows) + ' 条')],
+						[en ? 'Domestic RTT' : '国内延迟', model.direct_egress.cn_ms != null ? (model.direct_egress.cn_ms + ' ms') : '--'],
+						[en ? 'Sample Hosts' : '样本目标', dr.sample_hosts.length ? dr.sample_hosts.slice(0, 2).join(', ') : (en ? 'None' : '无')]
+					]
+				};
+				labelTextMap[pinId] = dr.cc + (en ? ' Direct ' : ' 直连 ') + dr.active_flows;
+			});
+		}
+		if (showIngress) {
+			if (model.trusted_proxies.length > 0 || model.lucky) {
+				pinMeta['ingress:proxy'] = {
+					title: model.lucky ? (en ? 'Lucky Reverse Proxy' : 'Lucky 反向代理') : (en ? 'Trusted Reverse Proxy' : '受信任反向代理'),
+					subtitle: model.realip_ok ? (en ? 'Real-IP Passthrough OK' : 'Real-IP 透传正常') : (en ? 'Real-IP Unpatched' : 'Real-IP 未补丁'),
+					rows: [
+						[en ? 'Trusted Nodes' : '受信任节点', en ? String(model.trusted_proxies.length) : (String(model.trusted_proxies.length) + ' 个')],
+						[en ? 'Address' : '代表地址', tp0.ip ? (this.maskWanIp ? maskIp(tp0.ip) : tp0.ip) : (model.lucky ? '127.0.0.1:1443' : '--')],
+						[en ? 'ISP' : '所属运营商', tp0.isp || (model.lucky ? (en ? 'Local Reverse Proxy' : '本机逆向代理') : '--')]
+					]
+				};
+				labelTextMap['ingress:proxy'] = model.lucky
+					? (en ? 'Proxy · Lucky' : '反代 · Lucky')
+					: ((en ? 'Proxy · ' : '反代 · ') + model.trusted_proxies.length);
+			}
+			if (model.wg.available && (model.wg.running || model.wg.listening || model.wg.peer_count > 0)) {
+				var wgLive0 = model.wg.running && model.wg.listening;
+				pinMeta['ingress:wg'] = {
+					title: en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道',
+					subtitle: wgLive0 ? (en ? 'Listening · Ready' : '监听中 · 远端接入就绪') : (model.wg.running ? (en ? 'Running' : '运行中') : (en ? 'Stopped' : '已停用')),
+					rows: [
+						[en ? 'Peers' : '对端设备', en ? String(model.wg.peer_count) : (String(model.wg.peer_count) + ' 台')],
+						[en ? 'Listen Port' : '监听端口', model.wg.listen_port ? String(model.wg.listen_port) : '--'],
+						[en ? 'Endpoint' : '出口域名', model.wg.endpoint_host || '--']
+					]
+				};
+				labelTextMap['ingress:wg'] = 'WG · ' + model.wg.peer_count + (en ? ' peers' : ' 节点');
+			}
+			atkList.forEach(function(ac) {
+				if (!ac || !ac.cc) return;
+				var cc = String(ac.cc).toUpperCase();
+				var info = getCCInfo(cc);
+				var cnt = Number(ac.count) || 0;
+				var atkId = 'attack:' + cc;
+				pinMeta[atkId] = {
+					cc: cc,
+					title: info.label,
+					subtitle: en ? '24h Blocked Origins' : '24h 入侵拦截源',
+					rows: [
+						[en ? 'Failed / Blocked' : '失败/拦截次数', en ? String(cnt) : (String(cnt) + ' 次')],
+						[en ? '24h Auto-Ban' : '24h 自动封禁', String(model.auto_24h) + ' IP'],
+						[en ? 'Status' : '防御状态', en ? 'Dropped at WAN' : '已在网关外沿拦截']
+					]
+				};
+				labelTextMap[atkId] = cc + ' · ' + cnt;
+			});
+		}
+		pinMeta['hub:hub'] = {
+			title: (en ? 'Gateway · ' : '家庭路由 · ') + hubGeo.place,
+			subtitle: (hub.wan_up ? (en ? 'WAN Online' : 'WAN 在线') : (en ? 'WAN Offline' : 'WAN 离线')) + (hub.isp ? (' · ' + hub.isp) : ''),
+			rows: [
+				['WAN IPv4', wanShow],
+				['CN / Proxy', (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--')],
+				[en ? 'Loss / DNS' : '丢包 / DNS', (hub.loss_pct || 0) + '% / ' + (hub.dns_ms != null ? hub.dns_ms + 'ms' : '--')]
+			]
+		};
+
+		var hubSubTxt = (hub.isp || hubGeo.place) + ' · CN ' + (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + ' · ' + wgStatusTxt + ' · ' + luckyTxt;
+		var egressValTxt = en ? (model.egress_regions.length + ' regions / ' + model.egress_nodes.length + ' nodes') : (model.egress_regions.length + ' 地区 / ' + model.egress_nodes.length + ' 节点');
+		var egressSubTxt = en ? (model.active_proxy_flows + ' active · ' + fmtBytes(model.total_proxy_bytes)) : (model.active_proxy_flows + ' 活跃流 · ' + fmtBytes(model.total_proxy_bytes));
+		var directValTxt = en ? (model.active_direct_flows + ' active') : (model.active_direct_flows + ' 活跃直连');
+		var directSubTxt = en ? (model.direct_egress.regions.length + ' regions · CN ' + (model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms + 'ms' : '--')) : (model.direct_egress.regions.length + ' 目的地区 · CN ' + (model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms + 'ms' : '--'));
+		var atkValTxt = en ? ('24h Ban ' + model.auto_24h + ' / Fail ' + model.fail_24h) : ('24h 拦截 ' + model.auto_24h + ' / 失败 ' + model.fail_24h);
+		var atkSubTxt = model.attack_countries.length ? ((en ? 'Top: ' : 'Top 源: ') + model.attack_countries.slice(0, 3).map(function(a) { return a.cc; }).join(', ')) : (en ? 'No attack spikes in 24h' : '过去 24h 无高频入侵');
+
+		var structSig = [
+			this.mode, lang, vpKey, selKey,
+			this.customZoom ? 1 : 0, this.boxZoomMode ? 1 : 0,
+			hubPx[0], hubPx[1], hubGeo.cc, hub.city || hub.province || '', hub.wan_ip ? 1 : 0,
+			showEgress ? model.egress_regions.map(function(r) { return r.cc + ':' + (r.active_flows > 0 ? 1 : 0); }).join(',') : '',
+			showEgress ? model.direct_egress.regions.map(function(dr) { return dr.cc + ':' + (dr.active_flows > 0 ? 1 : 0); }).join(',') : '',
+			(model.trusted_proxies.length > 0 || model.lucky) ? ('1:' + tpCC + ':' + (model.lucky ? 1 : 0)) : '0',
+			model.wg.available ? ('1:' + ((model.wg.running || model.wg.listening || model.wg.peer_count > 0) ? 1 : 0) + ':' + ((model.wg.running && model.wg.listening) ? 1 : 0)) : '0',
+			showIngress ? atkList.map(function(ac) { return ac && ac.cc ? String(ac.cc).toUpperCase() : ''; }).join(',') : ''
+		].join('|');
+
+		// Zero-Animation-Restart Map Patching: preserve <svg>, arc animations, hover tooltip, and scroll
+		if (mountedStage && structSig === this._lastStructSig) {
+			this._pinMeta = pinMeta;
+			var setTxt = function(el, txt) {
+				if (el && el.textContent !== txt) el.textContent = txt;
+			};
+			setTxt(body.querySelector('#zora-pm-wan-mask-btn'), this.maskWanIp ? (en ? 'Show' : '显示') : (en ? 'Mask' : '脱敏'));
+			setTxt(body.querySelector('.zora-pm-pill.is-hub .zora-pm-pill-val'), wanShow);
+			setTxt(body.querySelector('.zora-pm-pill.is-hub .zora-pm-pill-sub'), hubSubTxt);
+			setTxt(body.querySelector('.zora-pm-pill.is-egress .zora-pm-pill-val'), egressValTxt);
+			setTxt(body.querySelector('.zora-pm-pill.is-egress .zora-pm-pill-sub'), egressSubTxt);
+			setTxt(body.querySelector('.zora-pm-pill.is-direct .zora-pm-pill-val'), directValTxt);
+			setTxt(body.querySelector('.zora-pm-pill.is-direct .zora-pm-pill-sub'), directSubTxt);
+			setTxt(body.querySelector('.zora-pm-pill.is-attack .zora-pm-pill-val'), atkValTxt);
+			setTxt(body.querySelector('.zora-pm-pill.is-attack .zora-pm-pill-sub'), atkSubTxt);
+
+			var chipsEl = body.querySelector('#zora-pm-chips');
+			if (chipsEl) {
+				var proxyChipLbl = chipsEl.querySelector('[data-pm-open-kind="ingress"][data-pm-open-key="proxy"] span:last-child');
+				if (proxyChipLbl) {
+					setTxt(proxyChipLbl, model.lucky ? (en ? 'Lucky Proxy' : 'Lucky 反代') : ((en ? 'Proxy ×' : '反代 ×') + model.trusted_proxies.length));
+				}
+				var wgChipLbl = chipsEl.querySelector('[data-pm-open-kind="ingress"][data-pm-open-key="wg"] span:last-child');
+				if (wgChipLbl) {
+					setTxt(wgChipLbl, 'WG · ' + model.wg.peer_count);
+				}
+				var egressByCC = {};
+				model.egress_regions.forEach(function(r) { egressByCC[r.cc] = r; });
+				chipsEl.querySelectorAll('[data-pm-open-kind="egress"]').forEach(function(btn) {
+					var cc = btn.getAttribute('data-pm-open-key');
+					var r = cc ? egressByCC[cc] : null;
+					if (!r) return;
+					setTxt(btn.querySelector('.zora-pm-chip-meta'), r.node_count + (r.min_latency_ms != null ? (' · ' + r.min_latency_ms + 'ms') : ''));
+				});
+				var directByCC = {};
+				model.direct_egress.regions.forEach(function(dr) { directByCC[dr.cc] = dr; });
+				chipsEl.querySelectorAll('[data-pm-open-kind="direct"]').forEach(function(btn) {
+					var cc = btn.getAttribute('data-pm-open-key');
+					var dr = cc ? directByCC[cc] : null;
+					if (!dr) return;
+					setTxt(btn.querySelector('.zora-pm-chip-meta'), String(dr.active_flows));
+				});
+			}
+
+			mountedStage.querySelectorAll('[data-pm-label-id]').forEach(function(lblEl) {
+				var lid = lblEl.getAttribute('data-pm-label-id');
+				if (lid && labelTextMap[lid] != null) setTxt(lblEl, labelTextMap[lid]);
+			});
+
+			this._lastRenderSig = renderSig;
+			return;
+		}
+
+		var prevChips = body.querySelector('#zora-pm-chips');
+		var prevChipsScrollLeft = prevChips ? prevChips.scrollLeft : 0;
+		var prevBodyScrollTop = body.scrollTop || 0;
+
+		var s = viewportScale(this.vp);
+		var isZoomed = this.vp.w < 760;
+		var viewBox = formatViewBox(this.vp);
 
 		// Pre-compute deterministic micro-separation (spiderfy) for stacked same-CC layers
 		var ccSlots = {};
@@ -1268,14 +1497,12 @@ return baseclass.extend({
 			});
 		}
 		if (showIngress) {
-			model.attack_countries.slice(0, atkLimit).forEach(function(ac) {
+			atkList.forEach(function(ac) {
 				if (ac && ac.cc) registerCCSlot(String(ac.cc).toUpperCase(), 'attack');
 			});
 			if (model.trusted_proxies.length > 0) {
-				var tp0Pre = model.trusted_proxies[0] || {};
-				var tpCCPre = String(tp0Pre.cc || '').trim().toUpperCase();
-				if (tpCCPre && tpCCPre !== hubGeo.cc && CC_COORDS[tpCCPre]) {
-					registerCCSlot(tpCCPre, 'proxy');
+				if (tpCC && tpCC !== hubGeo.cc && CC_COORDS[tpCC]) {
+					registerCCSlot(tpCC, 'proxy');
 				}
 			}
 		}
@@ -1307,7 +1534,6 @@ return baseclass.extend({
 		var arcHitsSvg = [];
 		var nodesSvg = [];
 		var labelCandidates = [];
-		var pinMeta = {};
 		var arcHitSw = (11 * s).toFixed(2);
 
 		// --- 1) Proxy Egress Arcs & Region Pins ---
@@ -1343,17 +1569,6 @@ return baseclass.extend({
 				if (isSel) rad += 1.0 * s;
 				var hitRad = Math.max(10 * s, rad + 5 * s);
 
-				pinMeta[pinId] = {
-					cc: r.cc,
-					title: info.label,
-					subtitle: en ? ('Proxy Egress · ' + r.node_count + ' nodes') : ('代理出口 · ' + r.node_count + ' 节点'),
-					rows: [
-						[en ? 'Active Flows' : '活跃连接', en ? String(r.active_flows) : (String(r.active_flows) + ' 条')],
-						[en ? 'Min Latency' : '最低延迟', r.min_latency_ms != null ? (r.min_latency_ms + ' ms') : (en ? 'Unknown' : '未知')],
-						[en ? 'Total Traffic' : '累计流量', fmtBytes(r.total_bytes)]
-					]
-				};
-
 				nodesSvg.push(
 					'<g class="zora-pm-node is-egress' + (isAct ? ' is-active' : '') + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="egress" data-pm-cc="' + esc(r.cc) + '" data-pm-key="' + esc(r.cc) + '" data-pm-id="' + esc(pinId) + '" ' +
@@ -1372,13 +1587,13 @@ return baseclass.extend({
 						Math.log10(1 + (r.total_bytes || 0)) * 80 +
 						r.node_count * 40 +
 						latBonus * 0.5;
-					var lblTxt = r.cc + (r.min_latency_ms != null ? (' · ' + r.min_latency_ms + 'ms') : (' · ' + r.node_count));
 					labelCandidates.push({
+						id: pinId,
 						x: pt[0] + off[0] * s,
 						y: pt[1] + off[1] * s,
 						anchor: off[2],
 						fontSize: 8.5 * s,
-						text: lblTxt,
+						text: labelTextMap[pinId],
 						cls: 'is-egress',
 						priority: prio,
 						force: isSel
@@ -1420,17 +1635,6 @@ return baseclass.extend({
 				var rad = (isAct ? 4.1 : 3.2) * s + (isSel ? 0.9 * s : 0);
 				var hitRad = Math.max(10 * s, rad + 5 * s);
 
-				pinMeta[pinId] = {
-					cc: dr.cc,
-					title: info.label,
-					subtitle: en ? 'Direct Egress' : '直连分流出口',
-					rows: [
-						[en ? 'Active Direct' : '活跃直连', en ? String(dr.active_flows) : (String(dr.active_flows) + ' 条')],
-						[en ? 'Domestic RTT' : '国内延迟', model.direct_egress.cn_ms != null ? (model.direct_egress.cn_ms + ' ms') : '--'],
-						[en ? 'Sample Hosts' : '样本目标', dr.sample_hosts.length ? dr.sample_hosts.slice(0, 2).join(', ') : (en ? 'None' : '无')]
-					]
-				};
-
 				nodesSvg.push(
 					'<g class="zora-pm-node is-direct' + (isAct ? ' is-active' : '') + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="direct" data-pm-cc="' + esc(dr.cc) + '" data-pm-key="' + esc(dr.cc) + '" data-pm-id="' + esc(pinId) + '" ' +
@@ -1443,11 +1647,12 @@ return baseclass.extend({
 				if (dr.cc === hubGeo.cc || isAct || isZoomed || isSel) {
 					var offD = DIRECT_LABEL_OFFSETS[dr.cc] || [-7, 11, 'end'];
 					labelCandidates.push({
+						id: pinId,
 						x: pt[0] + offD[0] * s,
 						y: pt[1] + offD[1] * s,
 						anchor: offD[2],
 						fontSize: 8.2 * s,
-						text: dr.cc + (en ? ' Direct ' : ' 直连 ') + dr.active_flows,
+						text: labelTextMap[pinId],
 						cls: 'is-direct',
 						priority: (isSel ? 890000 : (dr.cc === hubGeo.cc ? 150000 : 80000)) + dr.active_flows * 400,
 						force: isSel
@@ -1460,8 +1665,6 @@ return baseclass.extend({
 		if (showIngress) {
 			// 3a) Trusted Reverse Proxy / Lucky
 			if (model.trusted_proxies.length > 0 || model.lucky) {
-				var tp0 = model.trusted_proxies[0] || {};
-				var tpCC = String(tp0.cc || '').trim().toUpperCase();
 				var tpPt;
 				if (tpCC && tpCC !== hubGeo.cc && CC_COORDS[tpCC]) {
 					tpPt = projectLonLat(CC_COORDS[tpCC][0], CC_COORDS[tpCC][1]);
@@ -1479,21 +1682,8 @@ return baseclass.extend({
 				arcHitsSvg.push('<path class="zora-pm-arc-hit" d="' + tpArc.d + '" data-pm-kind="ingress" data-pm-key="proxy" data-pm-id="' + tpId + '" stroke="transparent" stroke-width="' + arcHitSw + '" fill="none" />');
 
 				var tpSel = !!(this.selected && this.selected.kind === 'ingress' && this.selected.key === 'proxy');
-				var tpLabel = model.lucky
-					? (en ? 'Proxy · Lucky' : '反代 · Lucky')
-					: ((en ? 'Proxy · ' : '反代 · ') + model.trusted_proxies.length);
 				var tpRad = 4.2 * s;
 				var tpHitRad = Math.max(10 * s, tpRad + 5 * s);
-
-				pinMeta[tpId] = {
-					title: model.lucky ? (en ? 'Lucky Reverse Proxy' : 'Lucky 反向代理') : (en ? 'Trusted Reverse Proxy' : '受信任反向代理'),
-					subtitle: model.realip_ok ? (en ? 'Real-IP Passthrough OK' : 'Real-IP 透传正常') : (en ? 'Real-IP Unpatched' : 'Real-IP 未补丁'),
-					rows: [
-						[en ? 'Trusted Nodes' : '受信任节点', en ? String(model.trusted_proxies.length) : (String(model.trusted_proxies.length) + ' 个')],
-						[en ? 'Address' : '代表地址', tp0.ip ? (this.maskWanIp ? maskIp(tp0.ip) : tp0.ip) : (model.lucky ? '127.0.0.1:1443' : '--')],
-						[en ? 'ISP' : '所属运营商', tp0.isp || (model.lucky ? (en ? 'Local Reverse Proxy' : '本机逆向代理') : '--')]
-					]
-				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-ingress is-active' + (tpSel ? ' is-selected' : '') + '" ' +
@@ -1505,11 +1695,12 @@ return baseclass.extend({
 					'</g>'
 				);
 				labelCandidates.push({
+					id: tpId,
 					x: tpPt[0] - 6 * s,
 					y: tpPt[1] + 12 * s,
 					anchor: 'end',
 					fontSize: 8.2 * s,
-					text: tpLabel,
+					text: labelTextMap[tpId],
 					cls: 'is-ingress',
 					priority: tpSel ? 910000 : 500000,
 					force: tpSel
@@ -1532,19 +1723,8 @@ return baseclass.extend({
 				arcHitsSvg.push('<path class="zora-pm-arc-hit" d="' + wgArc.d + '" data-pm-kind="ingress" data-pm-key="wg" data-pm-id="' + wgId + '" stroke="transparent" stroke-width="' + arcHitSw + '" fill="none" />');
 
 				var wgSel = !!(this.selected && this.selected.kind === 'ingress' && this.selected.key === 'wg');
-				var wgLbl = 'WG · ' + model.wg.peer_count + (en ? ' peers' : ' 节点');
 				var wgRad = 4.0 * s;
 				var wgHitRad = Math.max(10 * s, wgRad + 5 * s);
-
-				pinMeta[wgId] = {
-					title: en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道',
-					subtitle: wgLive ? (en ? 'Listening · Ready' : '监听中 · 远端接入就绪') : (model.wg.running ? (en ? 'Running' : '运行中') : (en ? 'Stopped' : '已停用')),
-					rows: [
-						[en ? 'Peers' : '对端设备', en ? String(model.wg.peer_count) : (String(model.wg.peer_count) + ' 台')],
-						[en ? 'Listen Port' : '监听端口', model.wg.listen_port ? String(model.wg.listen_port) : '--'],
-						[en ? 'Endpoint' : '出口域名', model.wg.endpoint_host || '--']
-					]
-				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-wg' + (wgLive ? ' is-active' : '') + (wgSel ? ' is-selected' : '') + '" ' +
@@ -1555,11 +1735,12 @@ return baseclass.extend({
 					'</g>'
 				);
 				labelCandidates.push({
+					id: wgId,
 					x: wgPt[0] - 6 * s,
 					y: wgPt[1] - 7 * s,
 					anchor: 'end',
 					fontSize: 8.2 * s,
-					text: wgLbl,
+					text: labelTextMap[wgId],
 					cls: 'is-wg',
 					priority: wgSel ? 910000 : 490000,
 					force: wgSel
@@ -1567,7 +1748,7 @@ return baseclass.extend({
 			}
 
 			// 3c) 24h Blocked / Attack Origins
-			model.attack_countries.slice(0, atkLimit).forEach(function(ac) {
+			atkList.forEach(function(ac) {
 				if (!ac || !ac.cc) return;
 				var cc = String(ac.cc).toUpperCase();
 				var info = getCCInfo(cc);
@@ -1605,16 +1786,6 @@ return baseclass.extend({
 				var cnt = Number(ac.count) || 0;
 				var atkRad = (3.2 + Math.min(1.6, Math.log10(1 + cnt) * 0.8)) * s;
 				var atkHitRad = Math.max(10 * s, atkRad + 5 * s);
-				pinMeta[atkId] = {
-					cc: cc,
-					title: info.label,
-					subtitle: en ? '24h Blocked Origins' : '24h 入侵拦截源',
-					rows: [
-						[en ? 'Failed / Blocked' : '失败/拦截次数', en ? String(cnt) : (String(cnt) + ' 次')],
-						[en ? '24h Auto-Ban' : '24h 自动封禁', String(model.auto_24h) + ' IP'],
-						[en ? 'Status' : '防御状态', en ? 'Dropped at WAN' : '已在网关外沿拦截']
-					]
-				};
 
 				nodesSvg.push(
 					'<g class="zora-pm-node is-attack' + (isSel ? ' is-selected' : '') + '" ' +
@@ -1628,11 +1799,12 @@ return baseclass.extend({
 				if (this.mode === 'ingress' || isZoomed || isSel) {
 					var offA = LABEL_OFFSETS[cc] || [7, -4, 'start'];
 					labelCandidates.push({
+						id: atkId,
 						x: pt[0] + offA[0] * s,
 						y: pt[1] + offA[1] * s,
 						anchor: offA[2],
 						fontSize: 8.0 * s,
-						text: cc + ' · ' + cnt,
+						text: labelTextMap[atkId],
 						cls: 'is-attack',
 						priority: (isSel ? 880000 : 50000) + cnt * 10,
 						force: isSel
@@ -1643,17 +1815,6 @@ return baseclass.extend({
 
 		// --- 4) Home Router Hub Beacon ---
 		var hubSel = !!(this.selected && (this.selected.kind === 'hub' || this.selected.kind === 'ingress'));
-		var wanShow = hub.wan_ip ? (this.maskWanIp ? maskIp(hub.wan_ip) : hub.wan_ip) : '--';
-		pinMeta['hub:hub'] = {
-			title: (en ? 'Gateway · ' : '家庭路由 · ') + hubGeo.place,
-			subtitle: (hub.wan_up ? (en ? 'WAN Online' : 'WAN 在线') : (en ? 'WAN Offline' : 'WAN 离线')) + (hub.isp ? (' · ' + hub.isp) : ''),
-			rows: [
-				['WAN IPv4', wanShow],
-				['CN / Proxy', (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--')],
-				[en ? 'Loss / DNS' : '丢包 / DNS', (hub.loss_pct || 0) + '% / ' + (hub.dns_ms != null ? hub.dns_ms + 'ms' : '--')]
-			]
-		};
-
 		var hubSvg =
 			'<g class="zora-pm-hub' + (hubSel ? ' is-selected' : '') + '" data-pm-kind="hub" data-pm-key="hub" data-pm-id="hub:hub" tabindex="0" role="button" aria-label="' + (en ? 'Gateway' : '家庭路由网关') + '">' +
 				'<circle class="zora-pm-hit" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (12 * s).toFixed(1) + '" fill="transparent" />' +
@@ -1702,12 +1863,6 @@ return baseclass.extend({
 			'</div>';
 
 		// --- 5) 4-Pill Telemetry Strip ---
-		var wgStatusTxt = !model.wg.available
-			? (en ? 'WG Off' : 'WG 未启用')
-			: (model.wg.running ? ('WG ' + model.wg.peer_count + ' peers') : (en ? 'WG Stopped' : 'WG 已停'));
-		var luckyTxt = model.lucky
-			? (en ? 'Lucky Proxy' : 'Lucky 反代')
-			: ((en ? 'Proxy ' : '反代 ') + model.trusted_proxies.length);
 		var stripHtml =
 			'<div class="zora-pm-strip">' +
 				'<div class="zora-pm-pill is-hub">' +
@@ -1719,22 +1874,22 @@ return baseclass.extend({
 						'</span>' +
 					'</div>' +
 					'<div class="zora-pm-pill-val mono">' + esc(wanShow) + '</div>' +
-					'<div class="zora-pm-pill-sub">' + esc((hub.isp || hubGeo.place) + ' · CN ' + (hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + ' · ' + wgStatusTxt + ' · ' + luckyTxt) + '</div>' +
+					'<div class="zora-pm-pill-sub">' + esc(hubSubTxt) + '</div>' +
 				'</div>' +
 				'<div class="zora-pm-pill is-egress">' +
 					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">' + (en ? 'Proxy Egress' : '代理出口') + '</span></div>' +
-					'<div class="zora-pm-pill-val tabular">' + (en ? (model.egress_regions.length + ' regions / ' + model.egress_nodes.length + ' nodes') : (model.egress_regions.length + ' 地区 / ' + model.egress_nodes.length + ' 节点')) + '</div>' +
-					'<div class="zora-pm-pill-sub tabular">' + (en ? (model.active_proxy_flows + ' active · ' + fmtBytes(model.total_proxy_bytes)) : (model.active_proxy_flows + ' 活跃流 · ' + fmtBytes(model.total_proxy_bytes))) + '</div>' +
+					'<div class="zora-pm-pill-val tabular">' + esc(egressValTxt) + '</div>' +
+					'<div class="zora-pm-pill-sub tabular">' + esc(egressSubTxt) + '</div>' +
 				'</div>' +
 				'<div class="zora-pm-pill is-direct">' +
 					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">' + (en ? 'Direct' : '直连') + '</span></div>' +
-					'<div class="zora-pm-pill-val tabular">' + (en ? (model.active_direct_flows + ' active') : (model.active_direct_flows + ' 活跃直连')) + '</div>' +
-					'<div class="zora-pm-pill-sub tabular">' + (en ? (model.direct_egress.regions.length + ' regions · CN ' + (model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms + 'ms' : '--')) : (model.direct_egress.regions.length + ' 目的地区 · CN ' + (model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms + 'ms' : '--'))) + '</div>' +
+					'<div class="zora-pm-pill-val tabular">' + esc(directValTxt) + '</div>' +
+					'<div class="zora-pm-pill-sub tabular">' + esc(directSubTxt) + '</div>' +
 				'</div>' +
 				'<button type="button" class="zora-pm-pill is-attack" data-pm-open-kind="ingress" data-pm-open-key="attack">' +
 					'<div class="zora-pm-pill-top"><span class="zora-pm-pill-label">' + (en ? 'Blocked' : '拦截') + '</span></div>' +
-					'<div class="zora-pm-pill-val tabular">' + (en ? ('24h Ban ' + model.auto_24h + ' / Fail ' + model.fail_24h) : ('24h 拦截 ' + model.auto_24h + ' / 失败 ' + model.fail_24h)) + '</div>' +
-					'<div class="zora-pm-pill-sub">' + (model.attack_countries.length ? ((en ? 'Top: ' : 'Top 源: ') + model.attack_countries.slice(0, 3).map(function(a) { return a.cc; }).join(', ')) : (en ? 'No attack spikes in 24h' : '过去 24h 无高频入侵')) + '</div>' +
+					'<div class="zora-pm-pill-val tabular">' + esc(atkValTxt) + '</div>' +
+					'<div class="zora-pm-pill-sub">' + esc(atkSubTxt) + '</div>' +
 				'</button>' +
 			'</div>';
 
@@ -1795,10 +1950,21 @@ return baseclass.extend({
 				'<div class="zora-pm-chips" id="zora-pm-chips">' + chips.join('') + '</div>' +
 			'</div>';
 
-		this.bindStageEvents(body, model, pinMeta);
+		if (prevChipsScrollLeft > 0) {
+			var newChips = body.querySelector('#zora-pm-chips');
+			if (newChips) newChips.scrollLeft = prevChipsScrollLeft;
+		}
+		if (prevBodyScrollTop > 0) {
+			body.scrollTop = prevBodyScrollTop;
+		}
+
+		this._pinMeta = pinMeta;
+		this._lastStructSig = structSig;
+		this._lastRenderSig = renderSig;
+		this.bindStageEvents(body);
 	},
 
-	bindStageEvents: function(body, model, pinMeta) {
+	bindStageEvents: function(body) {
 		var self = this;
 		var stage = body.querySelector('#zora-pm-stage') || byId(this.ov, 'zora-pm-stage');
 		var svg = stage ? stage.querySelector('.zora-pm-svg') : null;
@@ -1814,17 +1980,18 @@ return baseclass.extend({
 			});
 		}
 		var copyBtn = body.querySelector('#zora-pm-wan-copy-btn') || byId(this.ov, 'zora-pm-wan-copy-btn');
-		if (copyBtn && model.hub && model.hub.wan_ip) {
+		if (copyBtn) {
 			copyBtn.addEventListener('click', function(ev) {
 				ev.stopPropagation();
-				copyText(model.hub.wan_ip, 'WAN IP');
+				var curWanIp = self._model && self._model.hub && self._model.hub.wan_ip;
+				if (curWanIp) copyText(curWanIp, 'WAN IP');
 			});
 		}
 
 		function showTip(el, clientX, clientY) {
 			if (!stage || !tooltip || self._gestureActive) return;
 			var pid = el.getAttribute('data-pm-id');
-			var meta = pid ? pinMeta[pid] : null;
+			var meta = (pid && self._pinMeta) ? self._pinMeta[pid] : null;
 			if (!meta) return;
 
 			tooltip.innerHTML =
@@ -1895,28 +2062,31 @@ return baseclass.extend({
 				setArcHover(pid, false);
 				hideTip();
 			});
-			el.addEventListener('focus', function() {
-				setArcHover(pid, true);
-				showTip(el, null, null);
-			});
-			el.addEventListener('blur', function() {
-				setArcHover(pid, false);
-				hideTip();
-			});
 			el.addEventListener('click', function() {
 				if (self._didDrag || self.boxZoomMode) return;
 				setArcHover(pid, false);
 				hideTip();
 				self.openRegionDrawer(kind, key);
 			});
-			el.addEventListener('keydown', function(ev) {
-				if (ev.key === 'Enter' || ev.key === ' ') {
-					ev.preventDefault();
+			// Guard focus/blur/keydown behind tabindex so Blink never treats .zora-pm-arc-hit <path> as focusable
+			if (el.hasAttribute('tabindex')) {
+				el.addEventListener('focus', function() {
+					setArcHover(pid, true);
+					showTip(el, null, null);
+				});
+				el.addEventListener('blur', function() {
 					setArcHover(pid, false);
 					hideTip();
-					self.openRegionDrawer(kind, key);
-				}
-			});
+				});
+				el.addEventListener('keydown', function(ev) {
+					if (ev.key === 'Enter' || ev.key === ' ') {
+						ev.preventDefault();
+						setArcHover(pid, false);
+						hideTip();
+						self.openRegionDrawer(kind, key);
+					}
+				});
+			}
 		});
 
 		body.querySelectorAll('[data-pm-open-kind]').forEach(function(btn) {
@@ -2140,26 +2310,41 @@ return baseclass.extend({
 
 	renderLedger: function(body, model) {
 		var self = this;
-		var en = zi18n.isEn();
+		var lang = zi18n.getLang();
+		var en = (lang === 'en');
 		var d = this.ledgerData;
 		if (!d) {
+			var emptySig = (model && model.engine === 'none') ? ('inactive-none:' + lang) : ('loading:' + lang);
+			if (this._lastLedgerSig === emptySig && body.childNodes.length > 0) return;
 			if (model && model.engine === 'none') {
 				body.innerHTML = '<div class="zora-inactive-card">' +
 					'<div class="zora-inactive-title">' + (en ? 'Proxy Ledger Inactive' : '代理账本未激活') + '</div>' +
 					'<div class="zora-inactive-reason">' + (en ? 'No Honk / OpenClash / sing-box engine detected' : '未检测到 Honk / OpenClash / sing-box 代理内核，无法采集代理节点与出口组消耗') + '</div>' +
 				'</div>';
-				return;
+			} else {
+				body.innerHTML = '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>';
 			}
-			body.innerHTML = '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>';
+			this._lastLedgerSig = emptySig;
 			return;
 		}
 
 		if (d.available === false) {
+			var offSig = 'inactive:' + lang + ':' + (d.reason || '');
+			if (this._lastLedgerSig === offSig && body.childNodes.length > 0) return;
 			body.innerHTML = '<div class="zora-inactive-card">' +
 				'<div class="zora-inactive-title">' + (en ? 'Proxy Ledger Inactive' : '代理账本未激活') + '</div>' +
 				'<div class="zora-inactive-reason">' + esc(d.reason || (en ? 'No proxy engine detected' : '未检测到代理内核')) + '</div>' +
 			'</div>';
+			this._lastLedgerSig = offSig;
 			return;
+		}
+
+		// Do not clobber an open node/group switcher dropdown during periodic polling
+		if (this._lastLedgerTab === this.ledgerTab) {
+			var pickers = body.querySelectorAll('[data-pmd-ledger-picker]');
+			for (var pk = 0; pk < pickers.length; pk++) {
+				if (!pickers[pk].hidden) return;
+			}
 		}
 
 		var nodes = asArr(d.nodes);
@@ -2180,6 +2365,56 @@ return baseclass.extend({
 				quotaWarnings++;
 			}
 		});
+
+		var nodeGroupsByName = {};
+		var groupNodesByName = {};
+		var pushNodeGroup = function(rawNode, rawGrp) {
+			if (!rawNode || !rawGrp) return;
+			if (!nodeGroupsByName[rawNode]) nodeGroupsByName[rawNode] = [];
+			if (nodeGroupsByName[rawNode].indexOf(rawGrp) === -1) nodeGroupsByName[rawNode].push(rawGrp);
+			if (!groupNodesByName[rawGrp]) groupNodesByName[rawGrp] = [];
+			if (groupNodesByName[rawGrp].indexOf(rawNode) === -1) groupNodesByName[rawGrp].push(rawNode);
+		};
+		if (model && Array.isArray(model.egress_nodes)) {
+			model.egress_nodes.forEach(function(enode) {
+				var rn = enode.raw_name || enode.name;
+				getSelectableGroups(enode.groups).forEach(function(g) { pushNodeGroup(rn, g); });
+			});
+		}
+		hosts.forEach(function(h) {
+			if (h && h.node && h.group) {
+				getSelectableGroups([h.group]).forEach(function(g) { pushNodeGroup(h.node, g); });
+			}
+		});
+
+		var activeListSig = '';
+		if (this.ledgerTab === 'hosts') {
+			activeListSig = hosts.slice(0, 25).map(function(h) {
+				return (h.host || '') + '~' + (Number(h.bytes) || 0) + '~' + (h.node || '') + '~' + (h.group || '');
+			}).join(',');
+		} else {
+			var sigKind = (this.ledgerTab === 'groups') ? 'group' : 'node';
+			var sigItems = (sigKind === 'group') ? groups : nodes;
+			activeListSig = sigItems.slice(0, 30).map(function(item) {
+				var rn = String(item.raw_name || item.name || '');
+				var opts = (sigKind === 'node')
+					? getSelectableGroups(item.groups && item.groups.length ? item.groups : nodeGroupsByName[rn]).join('/')
+					: (getSelectableGroups([rn]).length ? asArr(groupNodesByName[rn]).slice(0, 16).join('/') : '');
+				return rn + '~' + (Number(item.bytes) || 0) + '~' + (Number(item.effective_bytes) || 0) + '~' + (Number(item.mult) || 1) + '~' + (Number(item.limit_gb) || 0) + '~' + opts;
+			}).join(',');
+		}
+
+		var ledgerSig = [
+			lang, this.ledgerTab, nodes.length, groups.length, hosts.length,
+			sumRaw, sumEff, quotaWarnings, activeListSig
+		].join('|');
+
+		var existingWrap = body.querySelector('.zora-pm-ledger-wrap');
+		if (ledgerSig === this._lastLedgerSig && existingWrap) {
+			return;
+		}
+		var prevWrapScrollTop = (existingWrap && this._lastLedgerTab === this.ledgerTab) ? (existingWrap.scrollTop || 0) : 0;
+		var prevBodyScrollTop = (this._lastLedgerTab === this.ledgerTab) ? (body.scrollTop || 0) : 0;
 
 		var filterBar =
 			'<div class="zora-pm-ledger-bar">' +
@@ -2227,26 +2462,6 @@ return baseclass.extend({
 		} else {
 			var kind = (this.ledgerTab === 'groups') ? 'group' : 'node';
 			var items = (kind === 'group') ? groups : nodes;
-			var nodeGroupsByName = {};
-			var groupNodesByName = {};
-			var pushNodeGroup = function(rawNode, rawGrp) {
-				if (!rawNode || !rawGrp) return;
-				if (!nodeGroupsByName[rawNode]) nodeGroupsByName[rawNode] = [];
-				if (nodeGroupsByName[rawNode].indexOf(rawGrp) === -1) nodeGroupsByName[rawNode].push(rawGrp);
-				if (!groupNodesByName[rawGrp]) groupNodesByName[rawGrp] = [];
-				if (groupNodesByName[rawGrp].indexOf(rawNode) === -1) groupNodesByName[rawGrp].push(rawNode);
-			};
-			if (model && Array.isArray(model.egress_nodes)) {
-				model.egress_nodes.forEach(function(enode) {
-					var rn = enode.raw_name || enode.name;
-					getSelectableGroups(enode.groups).forEach(function(g) { pushNodeGroup(rn, g); });
-				});
-			}
-			hosts.forEach(function(h) {
-				if (h && h.node && h.group) {
-					getSelectableGroups([h.group]).forEach(function(g) { pushNodeGroup(h.node, g); });
-				}
-			});
 			if (!items.length) {
 				listHtml = '<div class="clients-empty">' + (en ? ('No ' + (kind === 'group' ? 'group' : 'node') + ' traffic stats') : ('暂无' + (kind === 'group' ? '策略组' : '节点') + '流量统计')) + '</div>';
 			} else {
@@ -2312,6 +2527,15 @@ return baseclass.extend({
 		}
 
 		body.innerHTML = '<div class="zora-pm-ledger-wrap">' + filterBar + summaryHtml + listHtml + '</div>';
+		this._lastLedgerSig = ledgerSig;
+		this._lastLedgerTab = this.ledgerTab;
+		if (prevWrapScrollTop > 0) {
+			var newWrap = body.querySelector('.zora-pm-ledger-wrap');
+			if (newWrap) newWrap.scrollTop = prevWrapScrollTop;
+		}
+		if (prevBodyScrollTop > 0) {
+			body.scrollTop = prevBodyScrollTop;
+		}
 
 		body.querySelectorAll('[data-pm-ltab]').forEach(function(btn) {
 			btn.addEventListener('click', function() {

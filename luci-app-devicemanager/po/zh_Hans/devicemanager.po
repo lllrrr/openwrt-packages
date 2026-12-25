@@ -1,0 +1,187 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Project-Id-Version: luci-app-devicemanager\n"
+"PO-Revision-Date: 2025-01-01 00:00+0800\n"
+"Last-Translator: \n"
+"Language-Team: Chinese\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Connected Devices"
+msgstr "设备管理"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Client Management Settings"
+msgstr "设备管理设置"
+
+msgid "Note: Restart the service if the page does not display correctly after changing network settings."
+msgstr "如果设置网络后显示不正常，请重启服务。"
+
+msgid "General Settings"
+msgstr "基本设置"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Enable or disable the client status monitoring service."
+msgstr "启用或禁用客户端状态监控服务。"
+
+msgid "Refresh Interval (seconds)"
+msgstr "刷新间隔（秒）"
+
+msgid "How often to scan all clients. Default: 30 seconds."
+msgstr "扫描客户端的频率。默认：30秒。"
+
+msgid "LAN Interface"
+msgstr "局域网接口"
+
+msgid "Network interface to scan for clients. Usually br-lan."
+msgstr "扫描客户端的网络接口。通常为br-lan。"
+
+msgid "Total Devices"
+msgstr "设备总数"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Allowed"
+msgstr "允许联网"
+
+msgid "Blocked"
+msgstr "禁止联网"
+
+msgid "Ethernet"
+msgstr "有线"
+
+msgid "Search hostname, IP, MAC..."
+msgstr "搜索主机名、IP、MAC……"
+
+msgid "Filter:"
+msgstr "筛选："
+
+msgid "All NCS"
+msgstr "在线状态"
+
+msgid "All ACL"
+msgstr "联网控制"
+
+msgid "All NCT"
+msgstr "连接类型"
+
+msgid "Auto refresh"
+msgstr "自动刷新"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Hostname"
+msgstr "主机名"
+
+msgid "MAC"
+msgstr "MAC地址"
+
+msgid "IP"
+msgstr "IP地址"
+
+msgid "Duration"
+msgstr "持续时间"
+
+msgid "NCT"
+msgstr "连接类型"
+
+msgid "ACL"
+msgstr "联网控制"
+
+msgid "SPEED"
+msgstr "实时网速"
+
+msgid "Click to toggle"
+msgstr "点击进行修改"
+
+msgid "Client data cleared"
+msgstr "客户端数据已清除"
+
+msgid "No clients found. Waiting..."
+msgstr "未发现客户端"
+
+msgid "Wireless"
+msgstr "无线"
+
+msgid "Reset"
+msgstr "重置"
+
+msgid "Click to edit"
+msgstr "点击编辑"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Enter hostname"
+msgstr "输入主机名"
+
+msgid "Schedule"
+msgstr "时段设置"
+
+msgid "Full time"
+msgstr "全时段"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "Time window"
+msgstr "时段"
+
+msgid "None"
+msgstr "无"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Reset to full time"
+msgstr "恢复全时段"
+
+msgid "Monday"
+msgstr "周一"
+
+msgid "Tuesday"
+msgstr "周二"
+
+msgid "Wednesday"
+msgstr "周三"
+
+msgid "Thursday"
+msgstr "周四"
+
+msgid "Friday"
+msgstr "周五"
+
+msgid "Saturday"
+msgstr "周六"
+
+msgid "Sunday"
+msgstr "周日"
+
+msgid "Currently Allowed: the window is allow time, blocked outside."
+msgstr "当前为允许联网：时段内允许，时段外禁止。"
+
+msgid "Currently Blocked: the window is block time, allowed outside."
+msgstr "当前为禁止联网：时段内禁止，时段外允许。"
+
+msgid "Speed Refresh Interval (seconds)"
+msgstr "网速刷新间隔（秒）"
+
+msgid "How often to refresh the real-time speed column. Default: 2 seconds."
+msgstr "实时网速列的刷新频率。默认：2秒。"

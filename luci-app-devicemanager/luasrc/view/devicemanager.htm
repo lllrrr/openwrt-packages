@@ -1,0 +1,981 @@
+﻿<%+header%>
+
+<style>
+:root {
+  --dm-surface: #fff;
+  --dm-surface-h: #f8faff;
+  --dm-thead-bg: #f8f9fb;
+  --dm-text: #1a1a2e;
+  --dm-text-2: #555;
+  --dm-text-3: #888;
+  --dm-text-ph: #aaa;
+  --dm-border: #eee;
+  --dm-border-lt: #f0f0f0;
+  --dm-divider: #ddd;
+  --dm-green-bg: #e8f5e9;  --dm-green: #2e7d32;
+  --dm-red-bg: #ffebee;    --dm-red: #c62828;
+  --dm-blue-bg: #e3f2fd;   --dm-blue: #1565c0;
+  --dm-orange-bg: #fff3e0; --dm-orange: #e65100;
+  --dm-purple-bg: #f3e5f5; --dm-purple: #7b1fa2;
+  --dm-teal-bg: #e0f2f1;   --dm-teal: #00695c;
+  --dm-off-bg: #f5f5f5;    --dm-off: #999;
+  --dm-shadow: 0 2px 12px rgba(0,0,0,.06);
+  --dm-pri: #1565c0;
+  --dm-pri-h: #0d47a1;
+  --dm-rst: #c62828;
+  --dm-rst-h: #b71c1c;
+  --dm-tog-bg: #ddd;
+  --dm-tog-on: #1565c0;
+}
+
+.dark, body.dark, html.dark, [data-theme="dark"] {
+  --dm-surface: #1e1e32; --dm-surface-h: #28284a;
+  --dm-thead-bg: #1a1a2e; --dm-text: #e4e4f0; --dm-text-2: #a0a0b8;
+  --dm-text-3: #707088; --dm-text-ph: #505068;
+  --dm-border: #333350; --dm-border-lt: #2a2a44; --dm-divider: #383858;
+  --dm-green-bg: #0d3318;  --dm-green: #66bb6a;
+  --dm-red-bg: #3a1515;    --dm-red: #ef5350;
+  --dm-blue-bg: #0d1f3a;   --dm-blue: #64b5f6;
+  --dm-orange-bg: #3a2800; --dm-orange: #ffb74d;
+  --dm-purple-bg: #2a1030; --dm-purple: #ce93d8;
+  --dm-teal-bg: #002a25;   --dm-teal: #4db6ac;
+  --dm-off-bg: #252540;    --dm-off: #707088;
+  --dm-shadow: 0 2px 16px rgba(0,0,0,.35);
+  --dm-pri: #64b5f6; --dm-pri-h: #90caf9;
+  --dm-rst: #ef5350; --dm-rst-h: #e57373;
+  --dm-tog-bg: #383858; --dm-tog-on: #64b5f6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not([data-theme="light"]) {
+    --dm-surface: #1e1e32; --dm-surface-h: #28284a;
+    --dm-thead-bg: #1a1a2e; --dm-text: #e4e4f0; --dm-text-2: #a0a0b8;
+    --dm-text-3: #707088; --dm-text-ph: #505068;
+    --dm-border: #333350; --dm-border-lt: #2a2a44; --dm-divider: #383858;
+    --dm-green-bg: #0d3318;  --dm-green: #66bb6a;
+    --dm-red-bg: #3a1515;    --dm-red: #ef5350;
+    --dm-blue-bg: #0d1f3a;   --dm-blue: #64b5f6;
+    --dm-orange-bg: #3a2800; --dm-orange: #ffb74d;
+    --dm-purple-bg: #2a1030; --dm-purple: #ce93d8;
+    --dm-teal-bg: #002a25;   --dm-teal: #4db6ac;
+    --dm-off-bg: #252540;    --dm-off: #707088;
+    --dm-shadow: 0 2px 16px rgba(0,0,0,.35);
+    --dm-pri: #64b5f6; --dm-pri-h: #90caf9;
+    --dm-rst: #ef5350; --dm-rst-h: #e57373;
+    --dm-tog-bg: #383858; --dm-tog-on: #64b5f6;
+  }
+}
+
+* { box-sizing: border-box; }
+.dm-wrap { width: 100%; max-width: none; }
+.dm-table-wrap::-webkit-scrollbar { height: 6px; }
+.dm-table-wrap::-webkit-scrollbar-thumb { background: #ccc; border-radius: 3px; }
+.dm-table-wrap::-webkit-scrollbar-track { background: #f0f0f0; }
+
+.dm-cards { display: flex; gap: 26px; margin-bottom: 10px; flex-wrap: nowrap; justify-content: space-between; }
+.dm-card {
+  flex: 1 1 0;
+  max-width: none;
+  background: var(--dm-surface); border-radius: 12px;
+  padding: 6px 6px; box-shadow: var(--dm-shadow);
+  display: flex; align-items: center; gap: 24px;
+}
+.dm-card-icon {
+  width: 30px; height: 30px; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 28px; flex-shrink: 0;
+}
+.dm-card-icon.green  { background: var(--dm-green-bg);  color: var(--dm-green); }
+.dm-card-icon.red    { background: var(--dm-red-bg);    color: var(--dm-red); }
+.dm-card-icon.blue   { background: var(--dm-blue-bg);   color: var(--dm-blue); }
+.dm-card-icon.orange { background: var(--dm-orange-bg); color: var(--dm-orange); }
+.dm-card-icon.purple { background: var(--dm-purple-bg); color: var(--dm-purple); }
+.dm-card-icon.teal   { background: var(--dm-teal-bg);   color: var(--dm-teal); }
+.dm-card-num { font-size: 22px; font-weight: 700; line-height: 1; color: var(--dm-text); }
+.dm-card-label { font-size: 13px; color: var(--dm-text-3); margin-top: 4px; }
+
+.dm-wrap .dm-toolbar .dm-search,
+.dm-wrap .dm-toolbar .dm-filter {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+.dm-wrap .dm-toolbar .dm-btn-base,
+#dm-reset, #dm-refresh {
+  height: auto !important;
+  min-height: 0 !important;
+  line-height: normal !important;
+}
+#dm-reset, #dm-refresh {
+  padding: 2px 6px !important;
+  font-size: 12px !important;
+}
+
+.dm-search {
+  flex: 1;
+  width: 240px;
+  padding: 1px 6px; border: 1px solid var(--dm-divider); border-radius: 8px;
+  font-size: 12px; outline: none;
+  background: var(--dm-surface); color: var(--dm-text);
+  transition: border-color .2s, box-shadow .2s;
+}
+.dm-search::placeholder { color: var(--dm-text-ph); }
+.dm-search:focus { border-color: var(--dm-pri); box-shadow: 0 0 0 3px rgba(21,101,192,.1); }
+
+.dm-filter {
+  padding: 1px 6px; border: 1px solid var(--dm-divider); border-radius: 8px;
+  font-size: 12px; background: var(--dm-surface); color: var(--dm-text);
+  cursor: pointer; outline: none;
+}
+#dm-filter, #dm-acl-filter, #dm-nct-filter {
+  width: 80px !important; max-width: 80px !important; min-width: 0 !important;
+  -webkit-appearance: none; -moz-appearance: none; appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23555'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  padding-right: 18px !important;
+}
+.dm-filter-label { font-size: 12px; }
+.dm-toolbar { display: flex; align-items: center; justify-content: flex-start; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+.cbi-tabmenu, ul.tabs { display: none !important; }
+.dm-page-tabs { display: flex; align-items: center; gap: 4px; margin-left: auto;
+  background: var(--dm-surface); border-radius: 8px; padding: 2px; box-shadow: var(--dm-shadow); }
+.dm-page-tabs a { padding: 2px 10px; border-radius: 6px; font-size: 12px; line-height: normal;
+  color: var(--dm-text-3); text-decoration: none; white-space: nowrap; }
+.dm-page-tabs a.active { background: #222; color: #fff; }
+.dm-toolbar-left { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; }
+.dm-btn-base {
+  padding: 2px 6px; border: none; border-radius: 8px;
+  font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 3px;
+  transition: background .2s;
+}
+.dm-btn-base:active { transform: scale(.97); }
+.dm-btn-base svg { width: 16px; height: 12px; transition: transform .4s; }
+.dm-btn-base.loading svg { animation: spin .8s linear infinite; }
+.dm-refresh-btn { background: var(--dm-pri); color: #fff; }
+.dm-refresh-btn:hover { background: var(--dm-pri-h); }
+.dm-reset-btn { background: var(--dm-rst); color: #fff; }
+.dm-reset-btn:hover { background: var(--dm-rst-h); }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.dm-table-wrap {
+  background: var(--dm-surface); border-radius: 12px;
+  box-shadow: var(--dm-shadow); overflow: hidden;
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+}
+.dm-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.dm-table thead { background: var(--dm-thead-bg); }
+.dm-table th {
+  padding: 10px 6px; text-align: left; font-weight: 600; color: var(--dm-text-3);
+  font-size: 12px; text-transform: uppercase; letter-spacing: .5px;
+  border-bottom: 1px solid var(--dm-border);
+  cursor: pointer; user-select: none; white-space: nowrap;
+}
+.dm-table th:hover { color: var(--dm-pri); }
+.dm-table th .sort-arrow { display: inline-block; margin-left: 4px; opacity: .3; font-size: 10px; }
+.dm-table th.sorted .sort-arrow { opacity: 1; color: var(--dm-pri); }
+.dm-table td { padding: 5px 6px; line-height: 1.35; border-bottom: 1px solid var(--dm-border-lt); vertical-align: middle; color: var(--dm-text); }
+.dm-table tr:last-child td { border-bottom: none; }
+.dm-table tr:hover { background: var(--dm-surface-h); }
+
+.dm-badge { display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 10px; border-radius: 20px;
+  font-size: 12px; font-weight: 500;
+  white-space: nowrap;
+ }
+.dm-badge.online  { background: var(--dm-green-bg); color: var(--dm-green); }
+.dm-badge.offline { background: var(--dm-off-bg);  color: var(--dm-off); }
+.dm-badge-dot { width: 7px; height: 7px; border-radius: 50%; }
+.dm-badge.online .dm-badge-dot  { background: var(--dm-green); animation: pulse-dot 2s ease-in-out infinite; }
+.dm-badge.offline .dm-badge-dot { background: var(--dm-off); }
+.dm-status-wrap { display: inline-block; width: 66px; text-align: center; }
+.dm-offline-time { font-size: 11px; color: var(--dm-off); margin-top: 1px; white-space: nowrap; }
+.dm-ip-sub { font-size: 11px; color: var(--dm-off); margin-top: 1px; white-space: nowrap; }
+.dm-speed { white-space: nowrap; }
+.dm-speed-up-line { margin-left: 10px; }
+.dm-sched-btn { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 20px;
+  font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  background: var(--dm-off-bg); color: var(--dm-text); border: 1px solid var(--dm-border-lt); }
+.dm-sched-btn.custom { background: var(--dm-green-bg); color: var(--dm-green); }
+.dm-modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 999;
+  display: none; align-items: center; justify-content: center; }
+.dm-modal-mask.open { display: flex; }
+.dm-modal { background: var(--dm-surface); color: var(--dm-text); border-radius: 12px;
+  padding: 20px; width: 430px; max-width: 94vw; box-shadow: 0 8px 32px rgba(0,0,0,.3); }
+.dm-modal h3 { margin: 0 0 4px; font-size: 16px; }
+.dm-modal .dm-modal-note { font-size: 12px; color: var(--dm-off); margin-bottom: 14px; }
+.dm-sched-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.dm-sched-row .dm-sched-day { width: 44px; font-size: 13px; }
+.dm-sched-row select, .dm-sched-row input[type="time"] {
+  background: var(--dm-surface); color: var(--dm-text);
+  border: 1px solid var(--dm-border-lt); border-radius: 6px; padding: 4px 6px; font-size: 13px; }
+.dm-sched-row input[type="time"]:disabled { opacity: .35; }
+.dm-modal-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+.dm-modal-btns button { padding: 6px 16px; border-radius: 8px; border: 1px solid var(--dm-border-lt);
+  background: var(--dm-surface); color: var(--dm-text); cursor: pointer; font-size: 13px; }
+.dm-modal-btns .dm-btn-primary { background: var(--dm-pri); color: #fff; border-color: var(--dm-pri); }
+.dm-modal-btns .dm-btn-reset { margin-right: auto; }
+@keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+.dm-acl {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 10px; border-radius: 20px; font-size: 12px;
+  font-weight: 500; cursor: pointer; transition: all .2s; user-select: none;
+  white-space: nowrap;
+}
+.dm-acl.allowed { background: var(--dm-green-bg); color: var(--dm-green); }
+.dm-acl.allowed:hover { background: var(--dm-red-bg); color: var(--dm-red); }
+.dm-acl.blocked { background: var(--dm-red-bg); color: var(--dm-red); }
+.dm-acl.blocked:hover { background: var(--dm-green-bg); color: var(--dm-green); }
+.dm-acl.loading { opacity: .5; pointer-events: none; }
+
+.dm-nct {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 10px; border-radius: 20px; font-size: 12px;
+  font-weight: 500; white-space: nowrap;
+}
+.dm-nct.ethernet { background: var(--dm-teal-bg); color: var(--dm-teal); }
+.dm-nct.wireless { background: var(--dm-purple-bg); color: var(--dm-purple); }
+
+.dm-mono { font-family: 'SF Mono','Cascadia Code','Consolas',monospace; font-size: 13px; color: var(--dm-text-2); }
+.dm-mac { font-family: 'SF Mono','Cascadia Code','Consolas',monospace; font-size: 13px; color: var(--dm-text-2); letter-spacing: .3px; }
+.dm-hostname { font-weight: 500; color: var(--dm-text); cursor: pointer; }
+.dm-hostname:hover { color: var(--dm-pri); }
+.dm-hostname.editing { cursor: default; }
+.dm-hostname.editing:hover { color: var(--dm-text); }
+.dm-custom-mark {
+  font-size: 11px; color: var(--dm-pri); margin-left: 3px;
+  cursor: help; opacity: .7;
+}
+.dm-hostname-input {
+  padding: 3px 8px; border: 1px solid var(--dm-pri); border-radius: 4px;
+  font-size: 13px; font-weight: 500; outline: none;
+  background: var(--dm-surface); color: var(--dm-text);
+  width: 100%; max-width: 200px;
+  box-shadow: 0 0 0 2px rgba(21,101,192,.15);
+}
+.dm-duration { font-variant-numeric: tabular-nums; color: var(--dm-text-2); }
+.dm-empty { text-align: center; padding: 80px 20px; color: var(--dm-text-ph); }
+.dm-empty-icon { font-size: 48px; margin-bottom: 12px; }
+.dm-empty-text { font-size: 15px; }
+
+.dm-speed {
+  font-family: 'SF Mono','Cascadia Code','Consolas',monospace;
+  font-size: 13px; font-variant-numeric: tabular-nums;
+  white-space: nowrap; text-align: left;
+}
+.dm-speed-down { color: var(--dm-green); }
+.dm-speed-up   { color: var(--dm-blue); }
+.dm-speed-zero { color: var(--dm-text-ph); }
+
+.dm-auto { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dm-text-3); }
+.dm-toggle { position: relative; width: 36px; height: 20px; cursor: pointer; }
+.dm-toggle input { display: none; }
+.dm-toggle-track { position: absolute; inset: 0; background: var(--dm-tog-bg); border-radius: 10px; transition: background .2s; }
+.dm-toggle input:checked + .dm-toggle-track { background: var(--dm-tog-on); }
+.dm-toggle-track::after {
+  content: ''; position: absolute; width: 16px; height: 16px;
+  background: #fff; border-radius: 50%; top: 2px; left: 2px;
+  transition: transform .2s; box-shadow: 0 1px 3px rgba(0,0,0,.2);
+}
+.dm-toggle input:checked + .dm-toggle-track::after { transform: translateX(16px); }
+.dm-actions { display: flex; align-items: center; gap: 12px; }
+.dm-toast {
+  position: fixed; bottom: 24px; right: 24px;
+  padding: 12px 20px; border-radius: 8px;
+  font-size: 14px; font-weight: 500; color: #fff;
+  opacity: 0; transform: translateY(10px);
+  transition: all .3s; pointer-events: none; z-index: 9999;
+  max-width: calc(100vw - 48px); word-break: break-all;
+}
+.dm-toast.show { opacity: 1; transform: translateY(0); }
+.dm-toast.success { background: var(--dm-green); }
+.dm-toast.error { background: var(--dm-red); }
+
+/* Mobile cell labels — hidden on desktop */
+.dm-cell-label { display: none; }
+
+@media (max-width: 1150px) {
+  .dm-wrap { padding: 0 12px; }
+  .dm-cards { display: grid; grid-template-columns: repeat(3, 120px); justify-content: space-between; row-gap: 10px; margin-bottom: 16px; }
+  .dm-card { max-width: none; padding: 6px; gap: 6px; border-radius: 8px; }
+  .dm-card-icon { width: 42px; height: 42px; border-radius: 10px; }
+  .dm-card-num { font-size: 22px; }
+  .dm-card-label { font-size: 12px; }
+
+  .dm-toolbar { flex-direction: column; align-items: stretch; }
+  .dm-toolbar-left { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+  .dm-actions { justify-content: flex-start; width: 100%; }
+  .dm-page-tabs { align-self: flex-end; }
+
+  .dm-search { flex: 1; width: 0; max-width: 240px; padding: 1px 2px; font-size: 12px; border-radius: 4px; }
+  .dm-filter { padding: 1px 2px; font-size: 12px; border-radius: 8px; }
+  .dm-filter-label { font-size: 12px; }
+
+  .dm-table-wrap { overflow-x: visible; background: transparent; box-shadow: none; border-radius: 0; }
+  .dm-table thead { display: none; }
+  .dm-table, .dm-table tbody, .dm-table tr, .dm-table td { display: block; }
+  .dm-badge { font-size: 10px; }
+  .dm-nct { font-size: 10px; }
+  .dm-acl { font-size: 10px; }
+
+  .dm-table tr {
+    background: var(--dm-surface);
+    border-radius: 10px;
+    margin-bottom: 6px;
+    padding: 8px 12px;
+    box-shadow: var(--dm-shadow);
+    display: grid;
+    grid-template-columns: repeat(16, 1fr);
+    gap: 4px 8px;
+    align-items: center;
+  }
+  .dm-table tr:hover { background: var(--dm-surface-h); }
+  .dm-table td { border-bottom: none; padding: 2px 0; }
+
+  /* Row 1: Status, NCT, ↓Speed, ↑Speed, ACL */
+  .dm-table td:nth-child(1) { grid-column: 1 / 4;   grid-row: 1; justify-self: start; }
+  .dm-table td:nth-child(5) { grid-column: 4 / 7;   grid-row: 1; justify-self: center; }
+  .dm-table td:nth-child(6) { grid-column: 7 / 12;  grid-row: 1; justify-self: center; }
+  .dm-table td:nth-child(7) { grid-column: 12 / 17; grid-row: 1; justify-self: end; }
+
+  /* Row 2: Hostname */
+  .dm-table td:nth-child(2) {
+    grid-column: 1 / 17; grid-row: 2;
+    margin-top: 3px; padding-top: 8px;
+    border-top: 1px solid var(--dm-border-lt);
+  }
+
+  /* Row 3: MAC+IP, Duration */
+  .dm-table td:nth-child(3) { grid-column: 1 / 10;  grid-row: 3; }
+  .dm-table td:nth-child(4) { grid-column: 10 / 17; grid-row: 3; }
+
+  /* Row 4: Schedule */
+  .dm-table td:nth-child(8) { grid-column: 1 / 17;  grid-row: 4; justify-self: start; }
+
+  /* Hide labels: Status, NCT, ACL */
+  .dm-table td:nth-child(1) .dm-cell-label,
+  .dm-table td:nth-child(5) .dm-cell-label,
+  .dm-table td:nth-child(7) .dm-cell-label { display: none !important; }
+  .dm-mono, .dm-mac { white-space: nowrap; }
+  .dm-cell-label { display: inline; font-size: 11px; color: var(--dm-text-3); font-weight: 500; text-transform: uppercase; letter-spacing: .3px; margin-right: 4px; }
+  .dm-hostname-input { max-width: 100%; }
+  .dm-empty { padding: 40px 16px; }
+  .dm-empty-icon { font-size: 32px; margin-bottom: 8px; }
+  .dm-empty-text { font-size: 13px; }
+  .dm-toast { left: 16px; right: 16px; bottom: 16px; text-align: center; }
+}
+
+@media (max-width: 480px) {
+  .dm-wrap { padding: 0 8px; min-width: 320px; }
+  .dm-cards { gap: 14px; grid-template-columns: 1fr 1fr 1fr; }
+  .dm-card { padding: 6px; gap: 6px; border-radius: 8px; }
+  .dm-card-icon { width: 36px; height: 36px; font-size: 18px; border-radius: 6px; }
+  .dm-card-num { font-size: 16px; }
+  .dm-card-label { font-size: 10px; }
+  #dm-search { font-size: 9px !important; }
+  .dm-search { flex: 1; min-width: 60px; padding: 1px 6px; font-size: 9px; border-radius: 4px; }
+  #dm-filter, #dm-acl-filter, #dm-nct-filter { font-size: 9px !important; width: 62px !important; }
+  .dm-filter { padding: 1px 2px; font-size: 9px; border-radius: 4px; }
+  .dm-filter-label, .dm-auto { font-size: 9px; }
+  .dm-toggle { position: relative; width: 32px; height: 17px; cursor: pointer; }
+  .dm-toggle-track::after { content: ''; width: 12px; height: 12px; }
+  .dm-toggle input:checked + .dm-toggle-track::after { transform: translateX(14px); }
+  #dm-reset, #dm-refresh { padding: 1px 6px !important; font-size: 10px !important; }
+  .dm-btn-base { padding: 1px 6px; font-size: 10px;  gap: 2px; }
+  .dm-btn-base svg { width: 8px; height: 10px; transition: transform .4s; }
+  .dm-table tr { padding: 6px 6px; gap: 5px 5px; }
+  .dm-badge, .dm-acl, .dm-nct { font-size: 10px; padding: 3px 3px; }
+  .dm-hostname, .dm-mono, .dm-mac, .dm-duration , .dm-speed { font-size: 10px; }
+}
+
+</style>
+
+<div class="dm-wrap">
+
+  <div class="dm-cards">
+    <div class="dm-card">
+      <div class="dm-card-icon blue">📱</div>
+      <div class="dm-card-body">
+        <div class="dm-card-num" id="dm-total">0</div>
+        <div class="dm-card-label"><%:Total Devices%></div>
+      </div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-card-icon purple">📶</div>
+      <div class="dm-card-body">
+        <div class="dm-card-num" id="dm-wireless">0</div>
+        <div class="dm-card-label"><%:Wireless%></div>
+      </div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-card-icon teal">🔌</div>
+      <div class="dm-card-body">
+        <div class="dm-card-num" id="dm-ethernet">0</div>
+        <div class="dm-card-label"><%:Ethernet%></div>
+      </div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-card-icon green">✅</div>
+      <div class="dm-card-body">
+        <div class="dm-card-num" id="dm-online">0</div>
+        <div class="dm-card-label"><%:Online%></div>
+      </div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-card-icon red">⭕</div>
+      <div class="dm-card-body">
+        <div class="dm-card-num" id="dm-offline">0</div>
+        <div class="dm-card-label"><%:Offline%></div>
+      </div>
+    </div>
+    <div class="dm-card">
+      <div class="dm-card-icon orange">🚫</div>
+      <div class="dm-card-body">
+        <div class="dm-card-num" id="dm-blocked">0</div>
+        <div class="dm-card-label"><%:Blocked%></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dm-toolbar">
+    <div class="dm-toolbar-left">
+      <input class="dm-search" id="dm-search" type="text" placeholder="<%:Search hostname, IP, MAC...%>">
+      <span class="dm-filter-label"><%:Filter:%></span>
+      <select class="dm-filter" id="dm-filter">
+        <option value="all"><%:All NCS%></option>
+        <option value="online"><%:Online%></option>
+        <option value="offline"><%:Offline%></option>
+      </select>
+      <select class="dm-filter" id="dm-acl-filter">
+        <option value="all"><%:All ACL%></option>
+        <option value="Allowed"><%:Allowed%></option>
+        <option value="Blocked"><%:Blocked%></option>
+      </select>
+      <select class="dm-filter" id="dm-nct-filter">
+        <option value="all"><%:All NCT%></option>
+        <option value="Wireless"><%:Wireless%></option>
+        <option value="Ethernet"><%:Ethernet%></option>
+      </select>
+    </div>
+    <div class="dm-actions">
+      <label class="dm-auto">
+        <%:Auto refresh%>
+        <div class="dm-toggle">
+          <input type="checkbox" id="dm-autorefresh" checked>
+          <div class="dm-toggle-track"></div>
+        </div>
+      </label>
+      <button class="dm-btn-base dm-reset-btn" id="dm-reset" onclick="dmReset()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          <line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>
+        </svg>
+        <%:Reset%>
+      </button>
+      <button class="dm-btn-base dm-refresh-btn" id="dm-refresh" onclick="dmFetch()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 4v6h-6"/><path d="M1 20v-6h6"/>
+          <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
+        </svg>
+        <%:Refresh%>
+      </button>
+    </div>
+    <div class="dm-page-tabs">
+      <a class="active" href="<%=url("admin/services/devicemanager/status")%>"><%:Status%></a>
+      <a href="<%=url("admin/services/devicemanager/settings")%>"><%:Settings%></a>
+    </div>
+  </div>
+
+  <div class="dm-table-wrap">
+    <table class="dm-table">
+      <thead>
+        <tr>
+          <th data-col="status" class="sorted"><%:Status%> <span class="sort-arrow">▼</span></th>
+          <th data-col="hostname"><%:Hostname%> <span class="sort-arrow">▼</span></th>
+          <th data-col="mac"><%:MAC%> <span class="sort-arrow">▼</span></th>
+          <th data-col="duration"><%:Duration%> <span class="sort-arrow">▼</span></th>
+          <th data-col="nct"><%:NCT%> <span class="sort-arrow">▼</span></th>
+          <th><%:SPEED%></th>
+          <th data-col="acl"><%:ACL%> <span class="sort-arrow">▼</span></th>
+          <th><%:Schedule%></th>
+        </tr>
+      </thead>
+      <tbody id="dm-body">
+      </tbody>
+    </table>
+    <div class="dm-empty" id="dm-empty" style="display:none;">
+      <div class="dm-empty-icon">📡</div>
+      <div class="dm-empty-text"><%:No clients found. Waiting...%></div>
+    </div>
+  </div>
+</div>
+
+<div class="dm-modal-mask" id="dm-sched-mask">
+  <div class="dm-modal">
+    <h3><%:Schedule%> · <span id="dm-sched-title"></span></h3>
+    <div class="dm-modal-note" id="dm-sched-note"></div>
+    <div id="dm-sched-rows"></div>
+    <div class="dm-modal-btns">
+      <button class="dm-btn-reset" id="dm-sched-reset"><%:Reset to full time%></button>
+      <button id="dm-sched-cancel"><%:Cancel%></button>
+      <button class="dm-btn-primary" id="dm-sched-save"><%:Save%></button>
+    </div>
+  </div>
+</div>
+
+<div class="dm-toast" id="dm-toast"></div>
+
+<script>
+(function() {
+  var allClients = [];
+  var speedData = {};
+  var sortCol = 'status';
+  var sortAsc = true;
+  var timer = null;
+  var speedTimer = null;
+  var checkIntervalMs = 30000;
+  var speedIntervalMs = 2000;
+  var lastMtime = -1;
+
+  function escapeHtml(s) {
+    var d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  function escapeAttr(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  function getCsrfToken() {
+    var m = location.href.match(/[?&]token=([^&]+)/);
+    if (m) return decodeURIComponent(m[1]);
+    m = document.cookie.match(/(?:^|;\s*)sysauth=([^;]*)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  function dmPost(url, data, callback) {
+    var params = ['token=' + encodeURIComponent(getCsrfToken())];
+    for (var key in data) {
+      if (data.hasOwnProperty(key)) {
+        params.push(encodeURIComponent(key) + '=' + encodeURIComponent(data[key]));
+      }
+    }
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState !== 4) return;
+      try { callback(JSON.parse(xhr.responseText)); }
+      catch(e) { callback({ ok: false, error: 'parse error' }); }
+    }
+    xhr.send(params.join('&'));
+  }
+
+  function showToast(msg, type) {
+    var t = document.getElementById('dm-toast');
+    t.textContent = msg;
+    t.className = 'dm-toast ' + (type || 'success') + ' show';
+    setTimeout(function() { t.className = 'dm-toast'; }, 2500);
+  }
+
+  function parseDuration(str) {
+    var t = 0, m;
+    m = str.match(/(\d+)d/); if (m) t += parseInt(m[1]) * 86400;
+    m = str.match(/(\d+)h/); if (m) t += parseInt(m[1]) * 3600;
+    m = str.match(/(\d+)m/); if (m) t += parseInt(m[1]) * 60;
+    m = str.match(/(\d+)s/); if (m) t += parseInt(m[1]);
+    return t;
+  }
+
+  function isWirelessNct(nct) {
+    return nct && nct !== 'Ethernet' && nct !== '—' && nct !== '' && nct !== '-';
+  }
+
+  function fmtOfflineTime(since) {
+    if (!since) return '';
+    var d = new Date(since * 1000);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function fmtSpeed(bps) {
+    if (!bps || bps <= 0) return '-';
+    if (bps < 1024) return bps + 'B/s';
+    if (bps < 1048576) return (bps / 1024).toFixed(1) + 'KB/s';
+    if (bps < 1073741824) return (bps / 1048576).toFixed(1) + 'MB/s';
+    return (bps / 1073741824).toFixed(2) + 'GB/s';
+  }
+
+  function getVal(c, col) {
+    switch (col) {
+      case 'status':     return c.status === 'online' ? 0 : 1;
+      case 'hostname':   return (c.hostname || '').toLowerCase();
+      case 'mac':        return c.mac.toLowerCase();
+      case 'ipv4':       return c.ipv4;
+      case 'duration':   return parseDuration(c.duration);
+      case 'nct':        return isWirelessNct(c.nct) ? 1 : 0;
+      case 'acl':        return c.acl === 'Blocked' ? 0 : 1;
+      case 'speed_down': return (speedData[c.mac] || {}).rx || 0;
+      case 'speed_up':   return (speedData[c.mac] || {}).tx || 0;
+      default: return '';
+    }
+  }
+
+  function sortClients() {
+    allClients.sort(function(a, b) {
+      var va = getVal(a, sortCol), vb = getVal(b, sortCol);
+      if (typeof va === 'number') return sortAsc ? va - vb : vb - va;
+      if (va < vb) return sortAsc ? -1 : 1;
+      if (va > vb) return sortAsc ? 1 : -1;
+      return 0;
+    });
+  }
+
+  function toggleAcl(mac, el) {
+    if (el.classList.contains('loading')) return;
+    el.classList.add('loading');
+    dmPost('<%=url("admin/services/devicemanager/toggle_acl")%>', { mac: mac }, function(resp) {
+      el.classList.remove('loading');
+      if (resp && resp.ok) {
+        showToast(resp.blocked ? mac + ' → <%:Blocked%>' : mac + ' → <%:Allowed%>', 'success');
+        dmFetch();
+      } else {
+        showToast('Error: ' + ((resp && resp.error) || 'request failed'), 'error');
+      }
+    });
+  }
+
+  function saveHostname(mac, hostname, callback) {
+    dmPost('<%=url("admin/services/devicemanager/save_hostname")%>', {
+      mac: mac,
+      hostname: hostname
+    }, function(resp) {
+      if (resp && resp.ok) {
+        showToast(mac + (hostname ? ' → ' + hostname : ' → <%:Delete%>'), 'success');
+      } else {
+        showToast('Error: ' + ((resp && resp.error) || 'request failed'), 'error');
+      }
+      if (callback) callback();
+    });
+  }
+
+  function startHostnameEdit(cell) {
+    if (cell.classList.contains('editing')) return;
+    cell.classList.add('editing');
+    var mac = cell.getAttribute('data-mac');
+    var currentName = cell.getAttribute('data-name');
+    var origName = cell.getAttribute('data-orig') || '';
+    var textSpan = cell.querySelector('.dm-hostname-text');
+    if (!textSpan) { cell.classList.remove('editing'); return; }
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'dm-hostname-input';
+    input.value = currentName;
+    input.maxLength = 64;
+    input.placeholder = origName || '<%:Enter hostname%>';
+    textSpan.style.display = 'none';
+    cell.appendChild(input);
+    input.focus();
+    input.select();
+    var done = false;
+    function finish() {
+      if (done) return; done = true;
+      cell.classList.remove('editing');
+      if (input.parentNode) input.parentNode.removeChild(input);
+      textSpan.style.display = '';
+    }
+    input.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var val = input.value.trim();
+        finish();
+        if (val !== currentName) saveHostname(mac, val, function() { dmFetch(); });
+      }
+      if (e.key === 'Escape') { e.preventDefault(); finish(); }
+    });
+    input.addEventListener('blur', function() { setTimeout(finish, 150); });
+  }
+
+
+  var DM_DAYS = ['<%:Monday%>', '<%:Tuesday%>', '<%:Wednesday%>', '<%:Thursday%>', '<%:Friday%>', '<%:Saturday%>', '<%:Sunday%>'];
+  var schedMac = null;
+
+  function parseSchedule(s) {
+    var map = {};
+    (s || '').split(',').forEach(function(part) {
+      var m = part.match(/^([1-7]):(.+)$/);
+      if (m) map[m[1]] = m[2];
+    });
+    return map;
+  }
+
+  function openSchedule(mac, acl, schedule, name) {
+    schedMac = mac;
+    document.getElementById('dm-sched-title').textContent = name + ' (' + mac + ')';
+    document.getElementById('dm-sched-note').textContent = acl === 'Blocked'
+      ? '<%:Currently Blocked: the window is block time, allowed outside.%>'
+      : '<%:Currently Allowed: the window is allow time, blocked outside.%>';
+    var map = parseSchedule(schedule);
+    var html = '';
+    for (var d = 1; d <= 7; d++) {
+      var rule = map[d] || 'full';
+      var mode = (rule === 'full' || rule === 'none') ? rule : 'window';
+      var start = '08:00', end = '22:00';
+      if (mode === 'window') { var p = rule.split('-'); start = p[0]; end = p[1]; }
+      html += '<div class="dm-sched-row" data-day="' + d + '">';
+      html += '<span class="dm-sched-day">' + DM_DAYS[d - 1] + '</span>';
+      html += '<select class="dm-sched-mode">';
+      html += '<option value="full"' + (mode === 'full' ? ' selected' : '') + '><%:Full time%></option>';
+      html += '<option value="window"' + (mode === 'window' ? ' selected' : '') + '><%:Time window%></option>';
+      html += '<option value="none"' + (mode === 'none' ? ' selected' : '') + '><%:None%></option>';
+      html += '</select>';
+      html += '<input type="time" class="dm-sched-start" value="' + start + '"' + (mode !== 'window' ? ' disabled' : '') + '>';
+      html += '<span>-</span>';
+      html += '<input type="time" class="dm-sched-end" value="' + end + '"' + (mode !== 'window' ? ' disabled' : '') + '>';
+      html += '</div>';
+    }
+    document.getElementById('dm-sched-rows').innerHTML = html;
+    var rows = document.querySelectorAll('#dm-sched-rows .dm-sched-row');
+    rows.forEach(function(row) {
+      row.querySelector('.dm-sched-mode').addEventListener('change', function() {
+        var dis = this.value !== 'window';
+        row.querySelector('.dm-sched-start').disabled = dis;
+        row.querySelector('.dm-sched-end').disabled = dis;
+      });
+    });
+    document.getElementById('dm-sched-mask').classList.add('open');
+  }
+
+  function closeSchedule() {
+    document.getElementById('dm-sched-mask').classList.remove('open');
+    schedMac = null;
+  }
+
+  function saveSchedule(schedule) {
+    if (!schedMac) return;
+    dmPost('<%=url("admin/services/devicemanager/save_schedule")%>',
+      { mac: schedMac, schedule: schedule },
+      function(resp) { closeSchedule(); dmFetch(); });
+  }
+
+  function render() {
+    var search    = document.getElementById('dm-search').value.toLowerCase();
+    var filter    = document.getElementById('dm-filter').value;
+    var aclFilter = document.getElementById('dm-acl-filter').value;
+    var nctFilter = document.getElementById('dm-nct-filter').value;
+    var tbody     = document.getElementById('dm-body');
+    var empty     = document.getElementById('dm-empty');
+
+    sortClients();
+
+    var html = '', shown = 0;
+    for (var i = 0; i < allClients.length; i++) {
+      var c = allClients[i];
+      if (filter !== 'all' && c.status !== filter) continue;
+      if (aclFilter !== 'all' && c.acl !== aclFilter) continue;
+      if (nctFilter !== 'all') {
+        if (nctFilter === 'Ethernet' && c.nct !== 'Ethernet') continue;
+        if (nctFilter === 'Wireless' && c.nct === 'Ethernet') continue;
+      }
+      if (search && (c.hostname + c.mac + c.ipv4 + (c.nct || '')).toLowerCase().indexOf(search) === -1) continue;
+
+      var sc = c.status === 'online' ? 'online' : 'offline';
+      var sl = c.status === 'online' ? '<%:Online%>' : '<%:Offline%>';
+      var ac = c.acl === 'Blocked' ? 'blocked' : 'allowed';
+      var al = c.acl === 'Blocked' ? '<%:Blocked%>' : '<%:Allowed%>';
+      var isWl = isWirelessNct(c.nct);
+      var nc = isWl ? 'wireless' : 'ethernet';
+      var nl = isWl ? c.nct : '<%:Ethernet%>';
+      var hostDisplay = escapeHtml(c.hostname);
+      var customMark = c.custom ? ' <span class="dm-custom-mark">&#9998;</span>' : '';
+      var sp = speedData[c.mac] || { rx: 0, tx: 0 };
+
+      html += '<tr data-mac="' + escapeAttr(c.mac) + '">';
+      html += '<td><div class="dm-status-wrap"><span class="dm-badge ' + sc + '"><span class="dm-badge-dot"></span>' + sl + '</span>';
+      if (c.status === 'offline' && c.since) html += '<div class="dm-offline-time">' + fmtOfflineTime(c.since) + '</div>';
+      html += '</div></td>';
+      html += '<td class="dm-hostname" data-mac="' + escapeAttr(c.mac) + '" data-name="' + escapeAttr(c.hostname) + '" data-orig="' + escapeAttr(c.orig_hostname || '') + '" title="<%:Click to edit%>">';
+      html += '<span class="dm-cell-label"><%:Hostname%>:</span>';
+      html += '<span class="dm-hostname-text">' + hostDisplay + customMark + '</span>';
+      html += '</td>';
+      html += '<td class="dm-mac"><span class="dm-cell-label"><%:MAC%>:</span>' + escapeHtml(c.mac);
+      html += '<div class="dm-ip-sub">' + (c.status === 'offline' ? '-' : escapeHtml(c.ipv4 || '-')) + '</div></td>';
+      html += '<td class="dm-duration"><span class="dm-cell-label"><%:Duration%>:</span>' + escapeHtml(c.duration) + '</td>';
+      html += '<td><span class="dm-cell-label"><%:NCT%>:</span>' + ('<span class="dm-nct ' + nc + '">' + escapeHtml(nl) + '</span>') + '</td>';
+      html += '<td class="dm-speed">↓ <span class="dm-speed-val">' + fmtSpeed(sp.rx) + '</span>';
+      html += '<span class="dm-speed-up-line">↑ <span class="dm-speed-val">' + fmtSpeed(sp.tx) + '</span></span></td>';
+      html += '<td><span class="dm-cell-label"><%:ACL%>:</span><span class="dm-acl ' + ac + '" data-mac="' + escapeAttr(c.mac) + '" title="<%:Click to toggle%>">' + al + '</span></td>';
+      var schedCustom = c.schedule && c.schedule !== '';
+      html += '<td><span class="dm-sched-btn' + (schedCustom ? ' custom' : '') + '" data-mac="' + escapeAttr(c.mac) + '" data-acl="' + c.acl + '" data-schedule="' + escapeAttr(c.schedule || '') + '" data-name="' + escapeAttr(c.hostname) + '">' + (schedCustom ? '<%:Custom%>' : '<%:Full time%>') + '</span></td>';
+      html += '</tr>';
+      shown++;
+    }
+
+    tbody.innerHTML = html;
+    empty.style.display = shown === 0 ? 'block' : 'none';
+
+    var total = allClients.length, online = 0, blocked = 0, wireless = 0, ethernet = 0;
+    for (var j = 0; j < total; j++) {
+      if (allClients[j].status === 'online') online++;
+      if (allClients[j].acl === 'Blocked') blocked++;
+      if (isWirelessNct(allClients[j].nct)) wireless++; else ethernet++;
+    }
+    document.getElementById('dm-total').textContent     = total;
+    document.getElementById('dm-online').textContent    = online;
+    document.getElementById('dm-offline').textContent   = total - online;
+    document.getElementById('dm-blocked').textContent   = blocked;
+    document.getElementById('dm-wireless').textContent  = wireless;
+    document.getElementById('dm-ethernet').textContent  = ethernet;
+  }
+
+  function renderSpeed() {
+    var rows = document.querySelectorAll('#dm-body tr[data-mac]');
+    for (var i = 0; i < rows.length; i++) {
+      var mac = rows[i].getAttribute('data-mac');
+      var sp = speedData[mac];
+      var cells = rows[i].getElementsByClassName('dm-speed-val');
+      if (cells.length >= 2) {
+        cells[0].textContent = sp ? fmtSpeed(sp.rx) : '—';
+        cells[1].textContent = sp ? fmtSpeed(sp.tx) : '—';
+      }
+    }
+  }
+
+  function dmFetch() {
+    var btn = document.getElementById('dm-refresh');
+    btn.classList.add('loading');
+    XHR.get('<%=url("admin/services/devicemanager/data")%>', null, function(x, data) {
+      btn.classList.remove('loading');
+      if (data) {
+        allClients = data.clients || [];
+        if (data.interval && data.interval * 1000 !== checkIntervalMs) {
+          checkIntervalMs = data.interval * 1000;
+          if (timer) startTimer();
+        }
+        if (data.speed_interval && data.speed_interval * 1000 !== speedIntervalMs) {
+          speedIntervalMs = data.speed_interval * 1000;
+          if (speedTimer) startSpeedTimer();
+        }
+        render();
+      }
+    });
+  }
+  window.dmFetch = dmFetch;
+
+  function dmSpeed() {
+    XHR.get('<%=url("admin/services/devicemanager/speed")%>?_=' + Date.now(), null, function(x, data) {
+      if (data && data.clients) {
+        speedData = data.clients;
+        if (allClients.length > 0) renderSpeed();
+      }
+    });
+  }
+
+  function dmReset() {
+    var btn = document.getElementById('dm-reset');
+    if (btn.classList.contains('loading')) return;
+    btn.classList.add('loading');
+    dmPost('<%=url("admin/services/devicemanager/reset")%>', {}, function(resp) {
+      btn.classList.remove('loading');
+      if (resp && resp.ok) {
+        showToast('<%:Client data cleared%>', 'success');
+        speedData = {};
+        dmFetch();
+      } else {
+        showToast('Error: ' + ((resp && resp.error) || 'request failed'), 'error');
+      }
+    });
+  }
+  window.dmReset = dmReset;
+
+  function dmCheck() {
+    XHR.get('<%=url("admin/services/devicemanager/mtime")%>?_=' + Date.now(), null, function(x, data) {
+      if (data && typeof data.mtime !== 'undefined') {
+        if (lastMtime === -1 || data.mtime !== lastMtime) {
+          lastMtime = data.mtime;
+          dmFetch();
+        }
+      }
+    });
+  }
+
+  document.getElementById('dm-body').addEventListener('click', function(e) {
+    var aclEl = e.target.closest('.dm-acl');
+    if (aclEl) {
+      if (!aclEl.classList.contains('loading')) toggleAcl(aclEl.getAttribute('data-mac'), aclEl);
+      return;
+    }
+    var schedEl = e.target.closest('.dm-sched-btn');
+    if (schedEl) {
+      openSchedule(schedEl.getAttribute('data-mac'), schedEl.getAttribute('data-acl'),
+        schedEl.getAttribute('data-schedule'), schedEl.getAttribute('data-name'));
+      return;
+    }
+    var hostEl = e.target.closest('.dm-hostname');
+    if (hostEl && !hostEl.classList.contains('editing')) startHostnameEdit(hostEl);
+  });
+
+  document.getElementById('dm-sched-cancel').addEventListener('click', closeSchedule);
+  document.getElementById('dm-sched-mask').addEventListener('click', function(e) {
+    if (e.target === this) closeSchedule();
+  });
+  document.getElementById('dm-sched-reset').addEventListener('click', function() { saveSchedule(''); });
+  document.getElementById('dm-sched-save').addEventListener('click', function() {
+    var parts = [];
+    document.querySelectorAll('#dm-sched-rows .dm-sched-row').forEach(function(row) {
+      var day = row.getAttribute('data-day');
+      var mode = row.querySelector('.dm-sched-mode').value;
+      if (mode === 'window') {
+        var s = row.querySelector('.dm-sched-start').value || '08:00';
+        var e = row.querySelector('.dm-sched-end').value || '22:00';
+        parts.push(day + ':' + s + '-' + e);
+      } else {
+        parts.push(day + ':' + mode);
+      }
+    });
+    saveSchedule(parts.join(','));
+  });
+
+  var ths = document.querySelectorAll('.dm-table th[data-col]');
+  for (var k = 0; k < ths.length; k++) {
+    ths[k].addEventListener('click', (function(th) {
+      return function() {
+        var col = th.getAttribute('data-col');
+        if (sortCol === col) { sortAsc = !sortAsc; }
+        else { sortCol = col; sortAsc = true; }
+        for (var m = 0; m < ths.length; m++) {
+          ths[m].classList.remove('sorted');
+          ths[m].querySelector('.sort-arrow').textContent = '▼';
+        }
+        th.classList.add('sorted');
+        th.querySelector('.sort-arrow').textContent = sortAsc ? '▲' : '▼';
+        render();
+      };
+    })(ths[k]));
+  }
+
+  document.getElementById('dm-search').addEventListener('input', render);
+  document.getElementById('dm-filter').addEventListener('change', render);
+  document.getElementById('dm-acl-filter').addEventListener('change', render);
+  document.getElementById('dm-nct-filter').addEventListener('change', render);
+
+  function startTimer() { stopTimer(); timer = setInterval(dmCheck, checkIntervalMs); }
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+  function startSpeedTimer() { stopSpeedTimer(); speedTimer = setInterval(dmSpeed, speedIntervalMs); }
+  function stopSpeedTimer() { if (speedTimer) { clearInterval(speedTimer); speedTimer = null; } }
+
+  document.getElementById('dm-autorefresh').addEventListener('change', function() {
+    if (this.checked) { startTimer(); startSpeedTimer(); }
+    else { stopTimer(); stopSpeedTimer(); }
+  });
+
+  dmCheck();
+  dmSpeed();
+  startTimer();
+  startSpeedTimer();
+})();
+</script>
+
+<%+footer%>
