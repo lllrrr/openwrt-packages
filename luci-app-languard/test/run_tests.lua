@@ -3048,6 +3048,216 @@ end)()
 		and acl_has_write("./luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json", "deviceiconset"))
 end)()
 
+-- ---------- 18. zora.devapps concrete endpoints tracking & appendpoints RPC ----------
+;(function()
+	local devapps = require "zora.devapps"
+	local ep_dir = tmpdir .. "/devapps_ep_test"
+	os.execute("mkdir -p " .. ep_dir .. " 2>/dev/null")
+	local ep_tmp = ep_dir .. "/zora-devapps.json"
+	local ep_ckpt = ep_dir .. "/devapps.json"
+	local ep_dests = ep_dir .. "/zora-app-dests.json"
+	local ep_appstat = ep_dir .. "/appstats.json"
+	local ep_known = ep_dir .. "/known_devices.json"
+	local ep_qos = ep_dir .. "/app_qos.json"
+
+	jsonm.save(ep_appstat, { day = "2026-06-20", apps = {}, dev = {} })
+	jsonm.save(ep_known, {
+		["aa:bb:cc:dd:ee:21"] = { last_ip = "192.168.1.113" },
+		["aa:bb:cc:dd:ee:22"] = { last_ip = "192.168.1.114" },
+		["aa:bb:cc:dd:ee:23"] = { last_ip = "192.168.1.115" },
+	})
+	jsonm.save(ep_qos, { seq = 0, rules = {} })
+
+	devapps.setup({
+		jsonm = jsonm,
+		DEVAPPS_TMP = ep_tmp,
+		DEVAPPS_FILE = ep_ckpt,
+		DESTS_TMP = ep_dests,
+		APPSTAT_FILE = ep_appstat,
+		KNOWN_FILE = ep_known,
+		load_names = function()
+			return {
+				["aa:bb:cc:dd:ee:21"] = "MacBook-Pro",
+				["aa:bb:cc:dd:ee:22"] = "iPhone-16",
+				["aa:bb:cc:dd:ee:23"] = "iPad-Air",
+			}
+		end,
+		ip_to_mac = function()
+			return {
+				["192.168.1.113"] = "aa:bb:cc:dd:ee:21",
+				["192.168.1.114"] = "aa:bb:cc:dd:ee:22",
+				["192.168.1.115"] = "aa:bb:cc:dd:ee:23",
+			}
+		end,
+		collect_devices_lite = function() return {} end,
+		load_qos = function() return jsonm.load(ep_qos, function() return { seq = 0, rules = {} } end) end,
+		ok = deps.ok,
+		err = deps.err,
+	})
+
+	local t0 = os.time({ year = 2026, month = 6, day = 20, hour = 10, min = 0, sec = 0 })
+
+	-- 18a. Entries without host/dst_ip do NOT create dests_file (zero extra IO), but record in devapps
+	devapps.record_batch(t0, {
+		{ ip = "192.168.1.115", app = "GitHub", bytes = 9000 },
+	})
+	check("devapps.record_batch does not write dests_file when entries lack host/dst_ip",
+		nfs.stat(ep_dests) == nil)
+
+	-- 18b. Entries with host/dst_ip/mode/outbound populate tmpfs dests_file, merge multiple IPs (MRU, cap 6)
+	devapps.record_batch(t0 + 10, {
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 10000, host = "API.GitHub.COM.", dst_ip = "140.82.113.1", mode = "proxy", outbound = "Proxy" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 2000,  host = "api.github.com",  dst_ip = "140.82.113.2", mode = "direct", outbound = "direct" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 3000,  host = "api.github.com",  dst_ip = "140.82.113.3", mode = "proxy", outbound = "HK-Auto" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 1000,  host = "api.github.com",  dst_ip = "140.82.113.4", mode = "proxy", outbound = "HK-Auto" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 1000,  host = "api.github.com",  dst_ip = "140.82.113.5", mode = "proxy", outbound = "HK-Auto" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 1000,  host = "api.github.com",  dst_ip = "140.82.113.6", mode = "proxy", outbound = "HK-Auto" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 1000,  host = "api.github.com",  dst_ip = "140.82.113.7", mode = "proxy", outbound = "HK-Auto" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 1000,  host = "api.github.com",  dst_ip = "140.82.113.2", mode = "proxy", outbound = "HK-Auto" },
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 5000,  host = "",                dst_ip = "140.82.121.4", mode = "direct", outbound = "direct" },
+		{ ip = "192.168.1.114", app = "GitHub", bytes = 25000, host = "api.github.com",  dst_ip = "140.82.113.9", mode = "proxy", outbound = "JP-Node" },
+		{ ip = "192.168.1.114", app = "GitHub", bytes = 4000,  host = "raw.githubusercontent.com", dst_ip = "185.199.108.133", mode = "proxy", outbound = "JP-Node" },
+	})
+
+	local ddoc = jsonm.load(ep_dests, function() return nil end)
+	local rec_api = ddoc and ddoc.devs and ddoc.devs["192.168.1.113"] and ddoc.devs["192.168.1.113"].GitHub and ddoc.devs["192.168.1.113"].GitHub["api.github.com"]
+	local rec_ip  = ddoc and ddoc.devs and ddoc.devs["192.168.1.113"] and ddoc.devs["192.168.1.113"].GitHub and ddoc.devs["192.168.1.113"].GitHub["140.82.121.4"]
+	check("devapps.record_batch populates tmpfs dests with lowercase key, d/p split, MRU 6-IP cap, and IP-only entry",
+		type(ddoc) == "table" and ddoc.v == 1 and ddoc.day == "2026-06-20"
+		and type(rec_api) == "table" and rec_api.h == "api.github.com"
+		and rec_api.d == 2000 and rec_api.p == 18000 and rec_api.n == 8 and rec_api.g == "HK-Auto"
+		and type(rec_api.ips) == "table" and #rec_api.ips == 6 and rec_api.ips[1] == "140.82.113.2"
+		and type(rec_ip) == "table" and rec_ip.h == "" and rec_ip.d == 5000 and rec_ip.p == 0 and rec_ip.ips[1] == "140.82.121.4")
+
+	-- 18c. Device x App query (by IP and by MAC-only) + active 30s window
+	local big_sigs, big_learned = {}, {}
+	for i = 1, 40 do
+		big_sigs[i] = "s" .. i .. ".github.com"
+		big_learned[i] = "140.82.1." .. i
+	end
+	local dv_ep = devapps.endpoints("GitHub", "192.168.1.113", "", t0 + 25, {
+		sigs = big_sigs, learned_ips = big_learned, app_class = "dev", app_display = "GitHub",
+	})
+	local dv_mac = devapps.endpoints("GitHub", "", "AA:BB:CC:DD:EE:21", t0 + 50, {})
+	check("devapps.endpoints per-(device, app) returns sorted endpoints, active<=30s, MAC lookup, and 30-item meta caps",
+		dv_ep and dv_ep.success == true and dv_ep.ip == "192.168.1.113" and dv_ep.mac == "aa:bb:cc:dd:ee:21"
+		and dv_ep.total_bytes == 25000 and dv_ep.direct_bytes == 7000 and dv_ep.proxy_bytes == 18000
+		and #dv_ep.endpoints == 2 and dv_ep.endpoints[1].key == "api.github.com" and dv_ep.endpoints[1].active == true
+		and dv_ep.endpoints[2].key == "140.82.121.4" and dv_ep.endpoints[2].host == ""
+		and #dv_ep.devices == 0 and #dv_ep.sigs == 30 and #dv_ep.learned_ips == 30
+		and dv_mac and dv_mac.ip == "192.168.1.113" and #dv_mac.endpoints == 2 and dv_mac.endpoints[1].active == false)
+
+	-- 18d. Global App rollup merges endpoints across devices & builds devices array from dests + devapps
+	local gl_ep = devapps.endpoints("GitHub", "", "", t0 + 20, { sigs = { "github.com" }, learned_ips = { "140.82.113.1" } })
+	local gl_devs = {}
+	for _, dv in ipairs(gl_ep.devices or {}) do gl_devs[dv.ip] = dv end
+	check("devapps.endpoints global rollup merges endpoints (dev_count=2, ips union<=6) and merges devapps devices",
+		gl_ep and gl_ep.success == true and gl_ep.ip == ""
+		and gl_ep.total_bytes == 54000 and gl_ep.direct_bytes == 7000 and gl_ep.proxy_bytes == 47000
+		and #gl_ep.endpoints == 3
+		and gl_ep.endpoints[1].key == "api.github.com" and gl_ep.endpoints[1].bytes == 45000
+		and gl_ep.endpoints[1].dev_count == 2 and #gl_ep.endpoints[1].ips <= 6
+		and #gl_ep.devices == 3
+		and gl_ep.devices[1].ip == "192.168.1.114" and gl_ep.devices[1].name == "iPhone-16" and gl_ep.devices[1].bytes == 29000
+		and gl_ep.devices[2].ip == "192.168.1.113" and gl_ep.devices[2].name == "MacBook-Pro" and gl_ep.devices[2].bytes == 25000
+		and gl_devs["192.168.1.115"] ~= nil and gl_devs["192.168.1.115"].name == "iPad-Air" and gl_devs["192.168.1.115"].bytes == 9000)
+
+	-- 18e. Top-20 eviction (>24 entries): keeps top 20 by bytes + preserves recent (now - t <= 300) up to 24
+	local ev_batch = {}
+	for i = 1, 24 do
+		ev_batch[#ev_batch + 1] = {
+			ip = "192.168.1.113", app = "EvictApp", bytes = i * 1000,
+			host = string.format("h%02d.example.com", i), dst_ip = "10.0.0." .. i, mode = "direct",
+		}
+	end
+	devapps.record_batch(t0, ev_batch)
+	-- 600s later add 1 tiny fresh destination -> triggers >24 eviction: old h01..h04 evicted, top 20 (h05..h24) + fresh tiny kept = 21
+	devapps.record_batch(t0 + 600, {
+		{ ip = "192.168.1.113", app = "EvictApp", bytes = 100, host = "fresh.example.com", dst_ip = "10.0.1.1", mode = "direct" },
+	})
+	local ev_res = devapps.endpoints("EvictApp", "192.168.1.113", "", t0 + 605, {})
+	local ev_keys = {}
+	for _, ep in ipairs(ev_res.endpoints or {}) do ev_keys[ep.key] = true end
+	check("devapps Top-20 eviction drops old low-byte entries (>300s) while keeping top 20 and recent entry",
+		#ev_res.endpoints == 21 and ev_keys["h24.example.com"] == true and ev_keys["h05.example.com"] == true
+		and ev_keys["fresh.example.com"] == true and ev_keys["h01.example.com"] == nil and ev_keys["h04.example.com"] == nil)
+
+	-- 18f. Day rollover auto-clears dests_file
+	local t_next = os.time({ year = 2026, month = 6, day = 21, hour = 0, min = 5, sec = 0 })
+	devapps.record_batch(t_next, {
+		{ ip = "192.168.1.113", app = "GitHub", bytes = 500, host = "gist.github.com", dst_ip = "140.82.113.8", mode = "proxy", outbound = "Proxy" },
+	})
+	local rolled = devapps.endpoints("GitHub", "", "", t_next + 5, {})
+	check("devapps dests auto-clears on day rollover",
+		#rolled.endpoints == 1 and rolled.endpoints[1].key == "gist.github.com" and rolled.total_bytes == 500)
+
+	-- 18g. Registration in zora.core list + HANDLERS + both ACL read lists
+	local list_out2 = ""
+	local p_list2 = io.popen("lua ./root/usr/libexec/rpcd/zora.core list </dev/null 2>/dev/null", "r")
+	if p_list2 then list_out2 = p_list2:read("*a") or ""; p_list2:close() end
+	local list_tbl2 = jsonc.parse(list_out2)
+	check("appendpoints is registered in zora.core list with app, ip, mac args",
+		type(list_tbl2) == "table" and type(list_tbl2.appendpoints) == "table"
+		and list_tbl2.appendpoints.app == "" and list_tbl2.appendpoints.ip == "" and list_tbl2.appendpoints.mac == "")
+
+	local function acl_has_read(path, method)
+		local raw_acl = deps.read_all(path) or ""
+		local parsed = jsonc.parse(raw_acl)
+		if type(parsed) ~= "table" then return false end
+		for _, v in pairs(parsed) do
+			local arr = type(v) == "table" and v.read and v.read.ubus and v.read.ubus["zora.core"]
+			if type(arr) == "table" then
+				for _, m in ipairs(arr) do
+					if m == method then return true end
+				end
+			end
+		end
+		return false
+	end
+	check("appendpoints is granted in both zora-core.json and luci-theme-zora.json ACL read lists",
+		acl_has_read("./root/usr/share/rpcd/acl.d/zora-core.json", "appendpoints")
+		and acl_has_read("./luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json", "appendpoints"))
+
+	-- 18h. Extract and test real methods.appendpoints() from zora.core with nil optional fields
+	local core_src2 = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+	local ae_start = core_src2:find("function methods.appendpoints(", 1, true)
+	local ae_end = core_src2:find("\n-- jsonc renders empty tables", ae_start or 1, true)
+	if ae_start and ae_end then
+		local ae_chunk = [[
+			local deps_arg = ...
+			local methods = {}
+			local IDX = {
+				devapps = deps_arg.devapps,
+				collect_devices_lite = function()
+					return { { ip = "192.168.1.113", mac = "aa:bb:cc:dd:ee:21", host = "MacBook-Pro" } }
+				end,
+			}
+			local trim = deps_arg.trim
+			local normalize_mac = deps_arg.normalize_mac
+			local err = deps_arg.err
+			local load_apps = function()
+				return { apps = { { name = "GitHub", class = "dev", sigs = { { host = "github.com" }, { ip = "140.82.113.0/24" } } } } }
+			end
+			local load_appips = function()
+				return { GitHub = { "140.82.113.8" } }
+			end
+		]] .. core_src2:sub(ae_start, ae_end) .. "\nreturn methods.appendpoints\n"
+		local ae_loader, ae_err = loadstring(ae_chunk, "zora_appendpoints_harness")
+		check("zora.core methods.appendpoints compiles and handles nil fields safely",
+			ae_loader ~= nil and ae_err == nil)
+		if ae_loader then
+			local fn = ae_loader({ devapps = devapps, trim = deps.trim, normalize_mac = netm.normalize_mac, err = deps.err })
+			local r_nil = fn(nil, nil, nil)
+			local r_ok = fn("github", nil, nil)
+			check("zora.core methods.appendpoints rejects nil app and resolves sigs/learned_ips on case-insensitive match",
+				r_nil and r_nil.success == false
+				and r_ok and r_ok.success == true and r_ok.app == "GitHub"
+				and #r_ok.sigs == 2 and r_ok.sigs[1] == "github.com" and r_ok.sigs[2] == "140.82.113.0/24"
+				and #r_ok.learned_ips == 1 and r_ok.learned_ips[1] == "140.82.113.8")
+		end
+	end
+end)()
+
 os.execute("rm -rf " .. tmpdir .. " 2>/dev/null")
 
 print(string.format("\n%d passed, %d failed", pass, fail))

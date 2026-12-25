@@ -15,6 +15,16 @@ local KEEP_DAYS        = 7    -- rolling 7-day retention
 local ACTIVE_NOW_SEC   = 90   -- "Now Active" recency window
 local MAX_HOSTS_LINE   = 50   -- keep honk domain(...) lines compact
 
+-- Tmpfs-only concrete destination tracking limits (NEVER checkpointed to flash)
+local MAX_DESTS_PER_APP = 24
+local KEEP_TOP_DESTS    = 20
+local DEST_RECENT_SEC   = 300
+local MAX_DEST_IPS      = 6
+local MAX_DEST_DEVS     = 80
+local MAX_GLOBAL_DESTS  = 60
+local DEST_ACTIVE_SEC   = 30
+local MAX_META_LIST     = 30
+
 function M.setup(deps)
 	D = deps or {}
 end
@@ -199,6 +209,10 @@ local function tmp_path()
 	return D.DEVAPPS_TMP or "/tmp/zora-devapps.json"
 end
 
+local function dests_path()
+	return D.DESTS_TMP or D.DEVAPPS_DESTS_TMP or "/tmp/zora-app-dests.json"
+end
+
 local function ckpt_path()
 	return D.DEVAPPS_FILE or "/etc/zora/devapps.json"
 end
@@ -351,6 +365,209 @@ local function prune_days(days_tbl, now)
 	end
 end
 
+local function push_mru_ip(list, ip, limit)
+	if type(ip) ~= "string" or ip == "" then return type(list) == "table" and list or {} end
+	limit = limit or MAX_DEST_IPS
+	local out = { ip }
+	if type(list) == "table" then
+		for i = 1, #list do
+			local v = list[i]
+			if type(v) == "string" and v ~= "" and v ~= ip then
+				out[#out + 1] = v
+				if #out >= limit then break end
+			end
+		end
+	end
+	return out
+end
+
+local function norm_dest_entry(raw_host, raw_ip)
+	local h = trim(raw_host):lower():gsub("%.+$", "")
+	local ip = trim(raw_ip)
+	if h ~= "" and h:match("^%d+%.%d+%.%d+%.%d+$") then
+		if ip == "" then ip = h end
+		h = ""
+	end
+	if h ~= "" and h == ip then
+		h = ""
+	end
+	local key = (h ~= "") and h or ip
+	if key == "" then return nil, "", "" end
+	return key, h, ip
+end
+
+local function prune_app_dests(epmap, now)
+	local items = {}
+	for k, rec in pairs(epmap) do
+		if type(rec) == "table" then
+			local tot = (tonumber(rec.d) or 0) + (tonumber(rec.p) or 0)
+			local lt = tonumber(rec.t) or 0
+			items[#items + 1] = { k = k, tot = tot, t = lt }
+		end
+	end
+	if #items <= MAX_DESTS_PER_APP then return end
+	table.sort(items, function(a, b)
+		if a.tot ~= b.tot then return a.tot > b.tot end
+		if a.t ~= b.t then return a.t > b.t end
+		return a.k < b.k
+	end)
+	local keep = {}
+	local kept_n = 0
+	for i = 1, math.min(KEEP_TOP_DESTS, #items) do
+		keep[items[i].k] = true
+		kept_n = kept_n + 1
+	end
+	local recent = {}
+	for i = KEEP_TOP_DESTS + 1, #items do
+		if (now - items[i].t) <= DEST_RECENT_SEC then
+			recent[#recent + 1] = items[i]
+		end
+	end
+	if #recent > 1 then
+		table.sort(recent, function(a, b)
+			if a.t ~= b.t then return a.t > b.t end
+			if a.tot ~= b.tot then return a.tot > b.tot end
+			return a.k < b.k
+		end)
+	end
+	for i = 1, #recent do
+		if kept_n >= MAX_DESTS_PER_APP then break end
+		keep[recent[i].k] = true
+		kept_n = kept_n + 1
+	end
+	for k in pairs(epmap) do
+		if not keep[k] then epmap[k] = nil end
+	end
+end
+
+local function prune_dest_devs(devs)
+	local list = {}
+	for dip, amap in pairs(devs) do
+		local max_t = 0
+		if type(amap) == "table" then
+			for _, epmap in pairs(amap) do
+				if type(epmap) == "table" then
+					for _, rec in pairs(epmap) do
+						if type(rec) == "table" then
+							local rt = tonumber(rec.t) or 0
+							if rt > max_t then max_t = rt end
+						end
+					end
+				end
+			end
+		end
+		list[#list + 1] = { ip = dip, t = max_t }
+	end
+	if #list <= MAX_DEST_DEVS then return end
+	table.sort(list, function(a, b)
+		if a.t ~= b.t then return a.t < b.t end
+		return a.ip < b.ip
+	end)
+	for i = 1, #list - MAX_DEST_DEVS do
+		devs[list[i].ip] = nil
+	end
+end
+
+-- Record concrete per-(device, app) destination domains/IPs strictly on tmpfs (zero flash wear).
+local function record_dests(now, entries)
+	local has_any = false
+	for _, e in ipairs(entries) do
+		if type(e) == "table" then
+			local bytes = tonumber(e.bytes) or 0
+			local app = trim(e.app)
+			local ip = trim(e.ip)
+			if bytes > 0 and app ~= "" and ip ~= "" then
+				if norm_dest_entry(e.host, e.dst_ip) then
+					has_any = true
+					break
+				end
+			end
+		end
+	end
+	if not has_any then return 0 end
+
+	local j = jm()
+	local day = os.date("%Y-%m-%d", now)
+	local ddoc = j.load(dests_path(), function() return nil end)
+	if type(ddoc) ~= "table" or ddoc.day ~= day or type(ddoc.devs) ~= "table" then
+		ddoc = { v = 1, day = day, updated = now, devs = {} }
+	end
+
+	local touched_apps = {}
+	local count = 0
+	for _, e in ipairs(entries) do
+		if type(e) == "table" then
+			local bytes = tonumber(e.bytes) or 0
+			local app = trim(e.app)
+			local ip = trim(e.ip)
+			if bytes > 0 and app ~= "" and ip ~= "" then
+				local key, h, dst_ip = norm_dest_entry(e.host, e.dst_ip)
+				if key then
+					local amap = ddoc.devs[ip]
+					if type(amap) ~= "table" then
+						amap = {}
+						ddoc.devs[ip] = amap
+					end
+					local epmap = amap[app]
+					if type(epmap) ~= "table" then
+						epmap = {}
+						amap[app] = epmap
+					end
+					local rec = epmap[key]
+					if type(rec) ~= "table" then
+						rec = { h = h, ips = {}, d = 0, p = 0, n = 0, t = 0 }
+						epmap[key] = rec
+					end
+					if h ~= "" and (type(rec.h) ~= "string" or rec.h == "") then
+						rec.h = h
+					end
+					if dst_ip ~= "" then
+						rec.ips = push_mru_ip(rec.ips, dst_ip, MAX_DEST_IPS)
+					elseif type(rec.ips) ~= "table" then
+						rec.ips = {}
+					end
+					local ob = trim(e.outbound)
+					local mode = trim(e.mode):lower()
+					local is_proxy
+					if mode == "proxy" then
+						is_proxy = true
+					elseif mode == "direct" then
+						is_proxy = false
+					else
+						is_proxy = (ob ~= "" and ob:lower() ~= "direct" and ob:lower() ~= "block")
+					end
+					if is_proxy then
+						rec.p = (tonumber(rec.p) or 0) + bytes
+					else
+						rec.d = (tonumber(rec.d) or 0) + bytes
+					end
+					rec.n = (tonumber(rec.n) or 0) + 1
+					if now > (tonumber(rec.t) or 0) then
+						rec.t = now
+					end
+					if ob ~= "" and ob:lower() ~= "direct" and ob:lower() ~= "block" then
+						rec.g = ob
+					end
+					touched_apps[ip .. "\0" .. app] = epmap
+					count = count + 1
+				end
+			end
+		end
+	end
+
+	if count == 0 then return 0 end
+
+	for _, epmap in pairs(touched_apps) do
+		prune_app_dests(epmap, now)
+	end
+	prune_dest_devs(ddoc.devs)
+	ddoc.v = 1
+	ddoc.day = day
+	ddoc.updated = now
+	j.save(dests_path(), ddoc)
+	return count
+end
+
 local function record_batch_unlocked(now, entries)
 	local j = jm()
 	local doc = load_doc()
@@ -448,6 +665,7 @@ local function record_batch_unlocked(now, entries)
 		j.save(ckpt_path(), doc)
 	end
 	j.save(tmp_path(), doc)
+	record_dests(now, entries)
 	return recorded
 end
 
@@ -756,6 +974,316 @@ function M.view(ip, mac, range, now_override)
 		active_now = active_now,
 		apps = apps_out,
 		hours = hours_out,
+	}
+	if D.ok then return D.ok(res) end
+	return res
+end
+
+local function find_app_bucket(amap, app_name, app_lc)
+	if type(amap) ~= "table" then return nil end
+	if type(amap[app_name]) == "table" then return amap[app_name] end
+	for k, v in pairs(amap) do
+		if type(k) == "string" and k:lower() == app_lc and type(v) == "table" then
+			return v
+		end
+	end
+	return nil
+end
+
+local function copy_capped(list, limit)
+	local out = {}
+	if type(list) == "table" then
+		for i = 1, math.min(limit, #list) do
+			if list[i] ~= nil then
+				out[#out + 1] = list[i]
+			end
+		end
+	end
+	return out
+end
+
+local function resolve_dev_name(ip, mac, names_norm, meta_names, dev_by_mac, dev_by_ip)
+	if type(meta_names) == "table" then
+		if mac ~= "" and type(meta_names[mac]) == "string" and meta_names[mac] ~= "" then
+			return meta_names[mac]
+		end
+		if ip ~= "" and type(meta_names[ip]) == "string" and meta_names[ip] ~= "" then
+			return meta_names[ip]
+		end
+	end
+	if mac ~= "" and type(names_norm[mac]) == "string" and names_norm[mac] ~= "" then
+		return names_norm[mac]
+	end
+	local dv = (mac ~= "" and dev_by_mac[mac]) or (ip ~= "" and dev_by_ip[ip]) or nil
+	if type(dv) == "table" then
+		if type(dv.name) == "string" and dv.name ~= "" then return dv.name end
+		if type(dv.host) == "string" and dv.host ~= "" then return dv.host end
+		if type(dv.vendor) == "string" and dv.vendor ~= "" then return dv.vendor end
+	end
+	return (ip ~= "" and ip) or mac
+end
+
+-- Query concrete observed endpoints (domains & IPs) for an app, either for one device
+-- (Device x App view when filter_ip or filter_mac is provided) or rolled up globally across
+-- all devices (Global App view, including per-device breakdown).
+function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
+	local cname = trim(app_name)
+	if cname == "" then
+		if D.err then return D.err("missing app") end
+		return { success = false, error = "missing app" }
+	end
+
+	local now = tonumber(now_override) or now_ts()
+	meta = (type(meta) == "table") and meta or {}
+	local req_ip = trim(filter_ip)
+	local req_mac = norm_mac(filter_mac) or ""
+
+	local ip_to_mac, mac_to_ip, dev_by_mac, dev_by_ip = build_ip_mac_lookup()
+	if type(meta.ips_by_mac) == "table" then
+		for m, ip in pairs(meta.ips_by_mac) do
+			local nm = norm_mac(m)
+			local nip = trim(ip)
+			if nm and nip ~= "" then
+				if not mac_to_ip[nm] then mac_to_ip[nm] = nip end
+				if not ip_to_mac[nip] then ip_to_mac[nip] = nm end
+			end
+		end
+	end
+
+	local names_norm = load_names_norm()
+	local doc = load_doc()
+	local today = os.date("%Y-%m-%d", now)
+
+	local resolved_ip = req_ip
+	local resolved_mac = req_mac
+	if resolved_mac == "" and resolved_ip ~= "" then
+		resolved_mac = ip_to_mac[resolved_ip] or ""
+	end
+	if resolved_ip == "" and resolved_mac ~= "" then
+		resolved_ip = mac_to_ip[resolved_mac] or ""
+	end
+	if resolved_ip == "" and resolved_mac ~= "" then
+		local best_day = ""
+		for dk, dmap in pairs(doc.days or {}) do
+			if type(dmap) == "table" and dk >= best_day and type(dmap[resolved_mac]) == "table" then
+				local dip = trim(dmap[resolved_mac].ip)
+				if dip ~= "" then
+					resolved_ip = dip
+					best_day = dk
+				end
+			end
+		end
+	end
+
+	local ddoc = jm().load(dests_path(), function() return nil end)
+	local devs_map = (type(ddoc) == "table" and ddoc.day == today and type(ddoc.devs) == "table") and ddoc.devs or {}
+	local app_lc = cname:lower()
+
+	local endpoints_out = {}
+	local devices_out = {}
+	local total_direct, total_proxy = 0, 0
+	local is_device_view = (resolved_ip ~= "" or req_mac ~= "")
+
+	if is_device_view then
+		local epmap = (resolved_ip ~= "") and find_app_bucket(devs_map[resolved_ip], cname, app_lc) or nil
+		if type(epmap) == "table" then
+			for key, rec in pairs(epmap) do
+				if type(rec) == "table" then
+					local db = tonumber(rec.d) or 0
+					local pb = tonumber(rec.p) or 0
+					local tot = db + pb
+					local lt = tonumber(rec.t) or 0
+					total_direct = total_direct + db
+					total_proxy = total_proxy + pb
+					local ips = {}
+					if type(rec.ips) == "table" then
+						for i = 1, math.min(MAX_DEST_IPS, #rec.ips) do
+							if type(rec.ips[i]) == "string" and rec.ips[i] ~= "" then
+								ips[#ips + 1] = rec.ips[i]
+							end
+						end
+					end
+					endpoints_out[#endpoints_out + 1] = {
+						key = key,
+						host = type(rec.h) == "string" and rec.h or "",
+						ips = ips,
+						bytes = tot,
+						direct_bytes = db,
+						proxy_bytes = pb,
+						hits = tonumber(rec.n) or 0,
+						last_ts = lt,
+						active = (lt > 0 and (now - lt) <= DEST_ACTIVE_SEC),
+						outbound = type(rec.g) == "string" and rec.g or "",
+						dev_count = 1,
+					}
+				end
+			end
+		end
+		table.sort(endpoints_out, function(a, b)
+			if a.bytes ~= b.bytes then return a.bytes > b.bytes end
+			if a.last_ts ~= b.last_ts then return a.last_ts > b.last_ts end
+			return a.key < b.key
+		end)
+	else
+		local ep_agg = {}
+		local dev_agg = {}
+
+		for dip, amap in pairs(devs_map) do
+			local epmap = find_app_bucket(amap, cname, app_lc)
+			if type(epmap) == "table" then
+				local dr = dev_agg[dip]
+				if not dr then
+					dr = { ip = dip, mac = ip_to_mac[dip] or "", bytes = 0, direct_bytes = 0, proxy_bytes = 0, endpoints_count = 0, last_ts = 0 }
+					dev_agg[dip] = dr
+				end
+				for key, rec in pairs(epmap) do
+					if type(rec) == "table" then
+						local db = tonumber(rec.d) or 0
+						local pb = tonumber(rec.p) or 0
+						local lt = tonumber(rec.t) or 0
+						local hits = tonumber(rec.n) or 0
+						local h = type(rec.h) == "string" and rec.h or ""
+						local ob = type(rec.g) == "string" and rec.g or ""
+
+						dr.direct_bytes = dr.direct_bytes + db
+						dr.proxy_bytes = dr.proxy_bytes + pb
+						dr.bytes = dr.bytes + db + pb
+						dr.endpoints_count = dr.endpoints_count + 1
+						if lt > dr.last_ts then dr.last_ts = lt end
+
+						local cur = ep_agg[key]
+						if not cur then
+							cur = {
+								key = key, host = h, ips = {}, ip_seen = {},
+								d = 0, p = 0, n = 0, t = 0, g = "", dev_count = 0,
+							}
+							ep_agg[key] = cur
+						end
+						if cur.host == "" and h ~= "" then cur.host = h end
+						cur.d = cur.d + db
+						cur.p = cur.p + pb
+						cur.n = cur.n + hits
+						cur.dev_count = cur.dev_count + 1
+						if lt >= cur.t then
+							cur.t = lt
+							if ob ~= "" then cur.g = ob end
+						elseif cur.g == "" and ob ~= "" then
+							cur.g = ob
+						end
+						if type(rec.ips) == "table" then
+							for i = 1, #rec.ips do
+								local rip = rec.ips[i]
+								if type(rip) == "string" and rip ~= "" and not cur.ip_seen[rip] and #cur.ips < MAX_DEST_IPS then
+									cur.ip_seen[rip] = true
+									cur.ips[#cur.ips + 1] = rip
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		-- Merge today's /tmp/zora-devapps.json so every device that used the app today appears
+		local today_map = (type(doc.days) == "table") and doc.days[today] or nil
+		if type(today_map) == "table" then
+			for dkey, drec in pairs(today_map) do
+				if type(drec) == "table" then
+					local arow = find_app_bucket(drec.apps, cname, app_lc)
+					local ab = type(arow) == "table" and (tonumber(arow.b) or 0) or 0
+					if ab > 0 then
+						local dip = trim(drec.ip)
+						local dmac = norm_mac(drec.mac) or norm_mac(dkey) or ""
+						if dip == "" and dmac ~= "" then dip = mac_to_ip[dmac] or "" end
+						if dmac == "" and dip ~= "" then dmac = ip_to_mac[dip] or "" end
+						local akey = (dip ~= "") and dip or dmac
+						if akey ~= "" then
+							local dr = dev_agg[akey]
+							local alast = tonumber(arow.last) or 0
+							if not dr then
+								dev_agg[akey] = {
+									ip = dip,
+									mac = dmac,
+									bytes = ab,
+									direct_bytes = 0,
+									proxy_bytes = 0,
+									endpoints_count = 0,
+									last_ts = alast,
+								}
+							else
+								if dr.mac == "" and dmac ~= "" then dr.mac = dmac end
+								if ab > dr.bytes then dr.bytes = ab end
+								if alast > dr.last_ts then dr.last_ts = alast end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		for _, cur in pairs(ep_agg) do
+			total_direct = total_direct + cur.d
+			total_proxy = total_proxy + cur.p
+			endpoints_out[#endpoints_out + 1] = {
+				key = cur.key,
+				host = cur.host,
+				ips = cur.ips,
+				bytes = cur.d + cur.p,
+				direct_bytes = cur.d,
+				proxy_bytes = cur.p,
+				hits = cur.n,
+				last_ts = cur.t,
+				active = (cur.t > 0 and (now - cur.t) <= DEST_ACTIVE_SEC),
+				outbound = cur.g,
+				dev_count = cur.dev_count,
+			}
+		end
+		table.sort(endpoints_out, function(a, b)
+			if a.bytes ~= b.bytes then return a.bytes > b.bytes end
+			if a.last_ts ~= b.last_ts then return a.last_ts > b.last_ts end
+			return a.key < b.key
+		end)
+		if #endpoints_out > MAX_GLOBAL_DESTS then
+			local trimmed = {}
+			for i = 1, MAX_GLOBAL_DESTS do trimmed[i] = endpoints_out[i] end
+			endpoints_out = trimmed
+		end
+
+		for _, dr in pairs(dev_agg) do
+			local dmac = dr.mac ~= "" and dr.mac or (dr.ip ~= "" and ip_to_mac[dr.ip]) or ""
+			devices_out[#devices_out + 1] = {
+				ip = dr.ip,
+				mac = dmac,
+				name = resolve_dev_name(dr.ip, dmac, names_norm, meta.names, dev_by_mac, dev_by_ip),
+				bytes = dr.bytes,
+				direct_bytes = dr.direct_bytes,
+				proxy_bytes = dr.proxy_bytes,
+				endpoints_count = dr.endpoints_count,
+				last_ts = dr.last_ts,
+				active = (dr.last_ts > 0 and (now - dr.last_ts) <= DEST_ACTIVE_SEC),
+			}
+		end
+		table.sort(devices_out, function(a, b)
+			if a.bytes ~= b.bytes then return a.bytes > b.bytes end
+			if a.last_ts ~= b.last_ts then return a.last_ts > b.last_ts end
+			return a.ip < b.ip
+		end)
+	end
+
+	local res = {
+		success = true,
+		app = cname,
+		app_class = type(meta.app_class) == "string" and meta.app_class or "",
+		app_display = (type(meta.app_display) == "string" and meta.app_display ~= "") and meta.app_display or cname,
+		ip = resolved_ip,
+		mac = resolved_mac,
+		total_bytes = total_direct + total_proxy,
+		direct_bytes = total_direct,
+		proxy_bytes = total_proxy,
+		endpoints = endpoints_out,
+		devices = devices_out,
+		sigs = copy_capped(meta.sigs, MAX_META_LIST),
+		learned_ips = copy_capped(meta.learned_ips, MAX_META_LIST),
 	}
 	if D.ok then return D.ok(res) end
 	return res

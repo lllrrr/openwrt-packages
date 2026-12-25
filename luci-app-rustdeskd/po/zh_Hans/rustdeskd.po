@@ -1,725 +1,785 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-06-05 19:01+0000\n"
-"Last-Translator: 大王叫我来巡山 <hamburger2048@users.noreply.hosted.weblate.org>\n"
+"PO-Revision-Date: 2026-12-25 11:58+0800\n"
+"Last-Translator: permails <logo@permails.com>\n"
 "Language-Team: Chinese (Simplified Han script) <https://hosted.weblate.org/projects/openwrt/luciapplicationsrustdeskd/zh_Hans/>\n"
 "Language: zh_Hans\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
-"X-Generator: Weblate 2026.6\n"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2187
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2399
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2430
 msgid "%d Devices"
 msgstr "%d 台设备"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2314
-msgid "ALWAYS_USE_RELAY"
-msgstr "始终使用中继"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2500
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2557
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2736
+msgid "Access Key"
+msgstr "访问密钥"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1767
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1775
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1791
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1956
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1964
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1980
 msgid "Action"
 msgstr "操作"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2292
-msgid "Additional rendezvous servers. Add one server per entry (hostname or hostname:port)"
-msgstr "额外的交会服务器。每行输入一个服务器（主机名或主机名:端口）"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2514
+msgid "Additional ID Servers"
+msgstr "备选 ID 服务器"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1845
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2056
 msgid "All existing clients will need to be reconfigured."
 msgstr "所有现有客户端都需要重新配置。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1766
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1774
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1790
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1929
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2421
+msgid "Allow WAN"
+msgstr "允许公网"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1955
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1963
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1979
 msgid "Architecture"
 msgstr "系统架构"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1570
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2380
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2608
+msgid "Archive"
+msgstr "归档导出"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1843
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2601
 msgid "Backup & Restore"
 msgstr "备份与恢复"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1533
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2725
+msgid "Backup Contents"
+msgstr "备份内容"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1791
 msgid "Backup downloaded successfully"
 msgstr "备份下载成功"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2358
-msgid "Bandwidth limit per single connection in MB/s (0 = default)"
-msgstr "单条连接的带宽限制，单位 MB/s（0 为默认）"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2651
+msgid "Backup file is too large (max 12 MB)."
+msgstr "备份文件过大（最大支持 12 MB）。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1842
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2940
+msgid "Bandwidth & Logging"
+msgstr "带宽限制与日志"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2918
+msgid "Basic & Network"
+msgstr "基础与监听"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2935
+msgid "Basic Settings"
+msgstr "基础设置"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2531
+msgid "Bytes (0 = system default)"
+msgstr "单位为字节（0 表示使用系统默认值）"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2053
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2383
 msgid "Cannot regenerate: No public key exists yet."
 msgstr "无法重新生成：尚不存在公钥。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1632
-msgid "Cannot start service: Enable the ID Server or Relay Server in the configuration first."
-msgstr "无法启动服务：请先在配置中启用 ID 服务器或中继服务器。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2049
+msgid "Cannot regenerate: Start the ID Server first."
+msgstr "无法重新生成：请先启动 ID 注册服务器。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1561
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2505
+msgid "CIDR format, used to detect LAN connections"
+msgstr "CIDR 格式，用于判定客户端是否来自局域网"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1834
 msgid "Client"
 msgstr "客户端"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1748
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2497
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2928
+msgid "Client & Runtime"
+msgstr "客户端与运行参数"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2523
+msgid "Client Download URL"
+msgstr "客户端下载地址"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2421
+msgid "Close WAN"
+msgstr "关闭公网"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1937
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2781
 msgid "Collecting data..."
 msgstr "正在收集数据..."
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1762
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1770
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1786
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1951
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1959
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1975
 msgid "Component"
 msgstr "组件"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1756
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1945
 msgid "Component Update"
 msgstr "更新组件"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1845
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2533
+msgid "Config Serial"
+msgstr "配置版本号"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2929
+msgid "Configure client download URL, UDP buffer, config serial, and log level."
+msgstr "设置客户端分发地址、缓冲区大小、配置版本与日志级别。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2919
+msgid "Configure listening port, access key, and LAN subnet matching."
+msgstr "配置监听端口、访问密钥与局域网判定网段。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2936
+msgid "Configure relay listening port and access key."
+msgstr "配置中继服务监听端口与访问密钥。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2945
+msgid "Connection Downgrade"
+msgstr "连接降级策略"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2056
 msgid "Continue?"
 msgstr "确认继续？"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1830
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2941
+msgid "Control per-connection speed, bandwidth caps, and log verbosity."
+msgstr "限制单连接速率、总体带宽上限与运行日志级别。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2020
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2031
 msgid "Copied to clipboard"
 msgstr "已复制到剪贴板"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1834
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2038
 msgid "Copy"
 msgstr "复制"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1411
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1701
 msgid "Core downloaded and installed successfully!"
 msgstr "核心下载并安装成功！"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2022
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2221
 msgid "Core update available (%s)"
 msgstr "发现新版本核心（%s）"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1522
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1780
 msgid "Creating Backup..."
 msgstr "正在创建备份..."
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1991
-msgid "Critical: Core binaries (hbbs/hbbr) are not installed. Download them in Component Update below."
-msgstr "严重异常：核心文件（hbbs/hbbr）尚未安装，请先在下方「更新组件」中下载。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2190
+msgid "Critical: Core binaries are not installed. Download them in Component Update below."
+msgstr "严重异常：核心组件尚未安装，请先在下方「更新组件」中下载。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1764
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1772
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1788
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1953
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1961
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1977
 msgid "Current Version"
 msgstr "当前版本"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2370
-msgid "DOWNGRADE_START_CHECK"
-msgstr "降级检测启动时间"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2525
+msgid "Custom download link shown in clients"
+msgstr "向客户端下发的自定义软件下载链接"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2366
-msgid "DOWNGRADE_THRESHOLD"
-msgstr "降级阈值"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2324
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2347
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2484
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2543
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2581
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2768
 msgid "Debug"
 msgstr "调试"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2320
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2343
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2480
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2539
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2577
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2764
 msgid "Default"
 msgstr "默认"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2288
-msgid "Default relay servers. Add one server per entry (hostname or hostname:port)"
-msgstr "默认中继服务器。每行输入一个服务器（主机名或主机名:端口）"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2498
+msgid "Default: 21116"
+msgstr "默认端口 21116"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2027
-msgid "Degraded: Running (%s, %d devices) — %s."
-msgstr "运行中（存在异常）：当前核心 %s，共 %d 台远程终端 — %s。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2555
+msgid "Default: 21117"
+msgstr "默认端口 21117"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2296
-msgid "Determine if the connection comes from LAN. Use CIDR notation."
-msgstr "判断连接是否来自局域网。使用 CIDR 格式（如 192.168.1.0/24）。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2226
+msgid "Degraded: Running (%s, %d devices): %s."
+msgstr "运行中（存在异常）：当前核心 %s，共 %d 台终端：%s。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1719
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2733
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2738
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2743
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2748
+msgid "Description"
+msgstr "说明"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1908
 msgid "Device Database"
 msgstr "设备数据库"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1618
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2224
-msgid "Disable Boot"
-msgstr "禁用自启"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2741
+msgid "Device Records"
+msgstr "设备记录"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1606
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2122
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2140
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2218
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2342
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2354
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2434
 msgid "Disabled"
 msgstr "已禁用"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2388
-msgid "Download an archive containing your RustDesk public/private keys, device lists, address books, and configurations."
-msgstr "下载包含您的 RustDesk 公钥/私钥、设备列表、地址簿及相关配置的归档文件。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2590
+msgid "Downgrade Check Delay"
+msgstr "降级检测延迟"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1804
-msgid "Download and install the official RustDesk server core binaries for your OpenWrt architecture."
-msgstr "为您当前的 OpenWrt 架构下载并安装官方 RustDesk 服务器核心文件。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2571
+msgid "Downgrade Speed Limit"
+msgstr "降级后限速"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2386
-msgid "Download backup"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2585
+msgid "Downgrade Threshold"
+msgstr "降级触发阈值"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1993
+msgid "Download and install the official server core binaries for your router architecture."
+msgstr "为当前设备架构下载并安装官方服务端核心组件。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2620
+msgid "Download Backup"
 msgstr "下载备份"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1348
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1394
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1436
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1638
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1684
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1726
 msgid "Downloading..."
 msgstr "正在下载..."
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2275
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2329
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2491
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2548
 msgid "Enable"
 msgstr "启用"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1618
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1624
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2224
-msgid "Enable Boot"
-msgstr "启用自启"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1629
-msgid "Enable ID Server or Relay Server first"
-msgstr "请先启用 ID 服务器或中继服务器"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2239
-msgid "Enable ID Server or Relay Server in Configuration first"
-msgstr "请先在“配置”中启用 ID 服务器或中继服务器"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1606
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2122
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2140
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2218
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2342
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2354
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2433
 msgid "Enabled"
 msgstr "已启用"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2321
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2344
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2481
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2738
+msgid "Encryption key pair for client authentication"
+msgstr "用于客户端接入认证的加密密钥对"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2540
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2578
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2765
 msgid "Error"
 msgstr "错误"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1479
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1507
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1538
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1614
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1872
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1609
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1765
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1796
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2072
 msgid "Error: "
 msgstr "错误："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1535
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2607
+msgid "Export Backup"
+msgstr "导出备份"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2611
+msgid "Export server keys, registered devices, and configuration into a backup archive."
+msgstr "将服务密钥、已注册设备与服务端配置打包导出到本地。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1793
 msgid "Failed to create backup"
 msgstr "创建备份失败"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1451
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1452
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1741
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1742
 msgid "Failed to execute update: "
 msgstr "执行更新失败："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2553
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2837
 msgid "Failed to load log data: "
 msgstr "加载日志数据失败："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1672
-msgid "Failed to restart service: "
-msgstr "重启服务失败："
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2661
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2682
+msgid "Failed to read selected file."
+msgstr "读取所选文件失败。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1640
-msgid "Failed to start service: "
-msgstr "启动服务失败："
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1656
-msgid "Failed to stop service: "
-msgstr "停止服务失败："
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1419
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1420
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1445
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1446
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1709
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1710
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1735
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1736
 msgid "Failed to update core: "
 msgstr "更新核心失败："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1476
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1504
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1611
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1606
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1762
 msgid "Failed: "
 msgstr "失败："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2315
-msgid "Force all connections to use relay servers"
-msgstr "强制所有连接使用中继服务器"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2519
+msgid "Force Relay"
+msgstr "强制使用中继"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2398
-msgid "Generate archive"
-msgstr "生成归档"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2427
+msgid "Generated"
+msgstr "已生成"
 
 #: applications/luci-app-rustdeskd/root/usr/share/rpcd/acl.d/luci-app-rustdeskd.json:3
 msgid "Grant access to RustDesk Server configuration"
-msgstr "授予 RustDesk 服务器配置的访问权限"
+msgstr "授予远程桌面服务配置的访问权限"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1706
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1786
-msgid "HBBR (Relay Server)"
-msgstr "HBBR (中继服务器)"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2011
-msgid "HBBR relay is not running"
-msgstr "HBBR 中继服务未运行"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1689
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1770
-msgid "HBBS (ID Server)"
-msgstr "HBBS (ID/注册服务器)"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2013
-msgid "HBBS ID server is not running"
-msgstr "HBBS 注册服务未运行"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2037
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2236
 msgid "Healthy: Running normally (core %s, %d registered terminals)."
 msgstr "运行正常：当前核心版本 %s，共 %d 台远程终端。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1568
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2624
-msgid "ID Server (hbbs)"
-msgstr "ID 服务器 (hbbs)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2511
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2516
+msgid "Hostname or host:port, one per entry"
+msgstr "填写主机名或「主机名:端口」，每项一条"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2323
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2346
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2483
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1841
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1892
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1959
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2195
+msgid "ID Server"
+msgstr "ID 注册服务器"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2748
+msgid "ID server and relay server parameters"
+msgstr "ID 注册服务器与中继服务器配置参数"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2212
+msgid "ID server is not running"
+msgstr "ID 注册服务未运行"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2536
+msgid "Increment to push updated settings to clients"
+msgstr "递增此序号以通知客户端同步新配置"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2542
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2580
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2767
 msgid "Info"
 msgstr "信息"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1921
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1928
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1935
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1939
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2028
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2038
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2403
+msgid "Initialized"
+msgstr "已初始化"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2448
+msgid "Install ID Server or Relay Server binary first"
+msgstr "请先安装 ID 服务器或中继服务器核心文件"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2120
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2127
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2134
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2138
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2227
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2237
 msgid "Installed"
 msgstr "已安装"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2203
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2415
 msgid "Internal"
 msgstr "仅内网"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1206
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2666
+msgid "Invalid backup archive: file is not a valid gzip archive."
+msgstr "无效的备份归档：文件不是有效的 gzip 压缩包。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2647
+msgid "Invalid backup file: file is empty."
+msgstr "无效的备份文件：文件内容为空。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1397
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1416
 msgid "Invalid characters detected"
 msgstr "检测到无效字符"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1214
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1405
 msgid "Invalid characters."
 msgstr "无效字符。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2283
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2337
-msgid "Key (-k, --key)"
-msgstr "秘钥 (-k, --key)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2655
+msgid "Invalid file format. Please select a .tar.gz or .tgz backup archive."
+msgstr "文件格式不受支持，请选择 .tar.gz 或 .tgz 格式的备份文件。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1858
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2731
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2736
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2741
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2746
+msgid "Item"
+msgstr "项目"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2069
 msgid "Key regeneration failed: "
-msgstr "重新生成秘钥失败："
+msgstr "重新生成密钥失败："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1854
-msgid "Keys deleted. Starting service to generate new keys..."
-msgstr "秘钥已删除。正在启动服务以生成新秘钥..."
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2295
-msgid "LAN Mask (--mask)"
-msgstr "局域网掩码 (--mask)"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1501
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2199
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1759
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2411
 msgid "LAN Only"
-msgstr "仅对局域网"
+msgstr "仅限局域网"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1740
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2209
-msgid "LAN Service"
-msgstr "内网服务中"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2504
+msgid "LAN Subnet Mask"
+msgstr "局域网网段"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2351
-msgid "LIMIT_SPEED"
-msgstr "限速"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1765
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1773
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1789
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1954
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1962
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1978
 msgid "Latest Version"
 msgstr "最新版本"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1571
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2501
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2558
+msgid "Leave blank to use the auto-generated key"
+msgstr "留空则使用系统自动生成的密钥"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2495
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2552
+msgid "Listening Port"
+msgstr "监听端口"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1844
 msgid "Log"
 msgstr "日志"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2319
-msgid "Logging level for the ID server"
-msgstr "ID 服务器的日志级别"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2538
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2576
+msgid "Log Level"
+msgstr "日志级别"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2342
-msgid "Logging level for the relay server"
-msgstr "中继服务器的日志级别"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2568
+msgid "Mb/s across all connections (leave blank for server default)"
+msgstr "全局总带宽上限（Mb/s），留空使用服务端默认值"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2525
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2573
+msgid "Mb/s after connection downgrade (leave blank for server default)"
+msgstr "触发降级后的单连接速率上限（Mb/s），留空使用服务端默认值"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2563
+msgid "Mb/s per connection (leave blank for server default)"
+msgstr "单连接带宽上限（Mb/s），留空使用服务端默认值"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1426
+msgid "Must be a decimal between 0 and 1 (e.g. 0.66)"
+msgstr "必须是 0 到 1 之间的小数（例如 0.66）"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1429
+msgid "Must be greater than 0 and at most 1 (e.g. 0.66)"
+msgstr "必须大于 0 且不超过 1（例如 0.66）"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2809
 msgid "No log entries found."
 msgstr "未找到日志条目。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2182
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2394
 msgid "Normal"
 msgstr "正常"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1922
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1929
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1935
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1939
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2122
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2140
-msgid "Not Installed"
-msgstr "未安装"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2166
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2191
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2374
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2403
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2428
 msgid "Not generated yet"
 msgstr "尚未生成"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2284
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2338
-msgid "Only allow clients with the same key. If empty, uses auto-generated key"
-msgstr "仅允许拥有相同秘钥的客户端。如果为空，则使用自动生成的秘钥"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2121
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2128
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2134
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2138
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2342
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2354
+msgid "Not Installed"
+msgstr "未安装"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1214
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1405
 msgid "Only alphanumeric and base64 characters (+/=) allowed."
 msgstr "仅允许字母数字和 base64 字符 (+/=)。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1567
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1840
 msgid "Overview"
 msgstr "概览"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2278
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2332
-msgid "Port (-p, --port)"
-msgstr "端口 (-p, --port)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2626
+msgid "Overwrite"
+msgstr "覆盖恢复"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1464
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1496
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1599
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1595
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1754
 msgid "Processing..."
 msgstr "正在处理..."
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1817
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2006
 msgid "Public Key"
 msgstr "公钥"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2209
-msgid "Public Service"
-msgstr "公网服务中"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2019
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2218
 msgid "Public key not generated yet"
 msgstr "公钥尚未生成"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2318
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2341
-msgid "RUST_LOG"
-msgstr "Rust 日志级别 (RUST_LOG)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2588
+msgid "Ratio of single-connection bandwidth (0 to 1, default 0.66)"
+msgstr "占单连接带宽的比例（0–1 之间小数，默认 0.66）"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2580
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2864
 msgid "Refresh"
 msgstr "刷新"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1878
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1882
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2075
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2081
 msgid "Regenerate Key"
-msgstr "重新生成秘钥"
+msgstr "重新生成密钥"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1839
-msgid "Regenerate the key pair (requires existing key)"
-msgstr "重新生成密钥对（需要现有的秘钥）"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2172
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2385
 msgid "Regenerate the key pair (will restart service)"
 msgstr "重新生成密钥对（将重启服务）"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1850
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2062
 msgid "Regenerating..."
 msgstr "正在重新生成..."
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1569
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2625
-msgid "Relay Server (hbbr)"
-msgstr "中继服务器 (hbbr)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2743
+msgid "Registered remote terminals and peer list"
+msgstr "已注册的远程终端与设备列表"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2287
-msgid "Relay Servers (-r, --relay-servers)"
-msgstr "中继服务器 (-r, --relay-servers)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2923
+msgid "Relay & Cluster"
+msgstr "中继与集群"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1560
-msgid "Remote Desktop Software Server configuration."
-msgstr "远程桌面软件服务器配置。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1842
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1902
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1975
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2196
+msgid "Relay Server"
+msgstr "中继服务器"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2291
-msgid "Rendezvous Servers (-R, --rendezvous-servers)"
-msgstr "交会服务器 (-R, --rendezvous-servers)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2210
+msgid "Relay server is not running"
+msgstr "中继服务未运行"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1677
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2509
+msgid "Relay Servers"
+msgstr "中继服务器"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1832
+msgid "Remote Desktop Server"
+msgstr "远程桌面服务"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1880
 msgid "Restart"
 msgstr "重启"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2403
-msgid "Restore backup"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2625
+msgid "Restore Backup"
 msgstr "恢复备份"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2448
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2701
 msgid "Restore failed: "
 msgstr "恢复失败："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2451
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2704
 msgid "Restore request failed: "
 msgstr "恢复请求失败："
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2440
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2692
 msgid "Restore successful. Service restarted."
 msgstr "恢复成功。服务已重启。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2405
-msgid "Restore your RustDesk data from a previously downloaded .tar.gz backup archive."
-msgstr "从之前下载的 .tar.gz 备份归档中恢复您的 RustDesk 数据。"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2429
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2676
 msgid "Restoring..."
 msgstr "正在恢复..."
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2074
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2116
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2134
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2151
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2155
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2520
+msgid "Route all remote sessions through relay servers"
+msgstr "强制所有远程连接均经由中继服务器转发"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2273
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2336
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2348
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2359
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2363
 msgid "Running"
 msgstr "运行中"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2568
-msgid "RustDesk Server Log"
-msgstr "RustDesk 服务器日志"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1559
 #: applications/luci-app-rustdeskd/root/usr/share/luci/menu.d/luci-app-rustdeskd.json:3
 msgid "RustDeskd"
-msgstr "RustDesk服务"
+msgstr "远程桌面服务"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2356
-msgid "SINGLE_BANDWIDTH"
-msgstr "单连接带宽"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2594
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2878
 msgid "Scroll to bottom"
 msgstr "滚动到底部"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2587
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2871
 msgid "Scroll to top"
 msgstr "滚动到顶部"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2491
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2775
 msgid "Search logs..."
 msgstr "搜索日志..."
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2305
-msgid "Serial Number (-s, --serial)"
-msgstr "序列号 (-s, --serial)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2593
+msgid "Seconds before evaluating downgrade (default 1800)"
+msgstr "建立连接多少秒后开始检测平均速率（默认 1800 秒）"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1999
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2718
+msgid "Select Archive..."
+msgstr "选择备份文件..."
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1833
+msgid "Self-hosted remote desktop server configuration."
+msgstr "自建远程桌面服务端配置。"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2852
+msgid "Server Log"
+msgstr "服务日志"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2746
+msgid "Service Config"
+msgstr "服务配置"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2198
 msgid "Service Error: %s enabled in config but not running. Check configuration or logs."
 msgstr "服务异常：%s 已启用但进程未运行，请检查配置或查看日志。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1586
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1763
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1771
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1787
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2066
+msgid "Service started with new key"
+msgstr "服务已随新密钥启动"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1859
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1952
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1960
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1976
 msgid "Service Status"
 msgstr "服务状态"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2004
-msgid "Service Stopped: Both HBBS and HBBR are stopped. Start them from the cards above."
-msgstr "服务未运行：ID 与中继服务均已停止，可在上方卡片点击「启动」。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2203
+msgid "Service Stopped: Both ID and Relay servers are stopped. Click \"Start Service\" above to start."
+msgstr "服务未运行：ID 与中继服务均已停止，可点击上方「启动服务」启动。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1608
-msgid "Service disabled at boot"
-msgstr "服务已禁用开机自启"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2946
+msgid "Set thresholds for automatic bitrate downgrade on congested links."
+msgstr "在网络受限时自动降低传输码率的触发阈值与检测延迟。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1608
-msgid "Service enabled at boot"
-msgstr "服务已开启开机自启"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2561
+msgid "Single Connection Bandwidth"
+msgstr "单连接带宽上限"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1865
-msgid "Service start may have failed. Check status above."
-msgstr "服务启动可能失败。请检查上方状态。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2924
+msgid "Specify relay servers, fallback ID servers, and relay routing policy."
+msgstr "指定关联的中继服务器、备选节点及强制中继策略。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1863
-msgid "Service started with new key"
-msgstr "服务已随新秘钥启动"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2303
-msgid "Sets UDP receive buffer size (0 = system default)"
-msgstr "设置 UDP 接收缓冲区大小（0 为系统默认）"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2308
-msgid "Sets configure update serial number"
-msgstr "设置配置更新序列号"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2311
-msgid "Sets the download URL of RustDesk software for clients"
-msgstr "设置客户端 RustDesk 软件的下载 URL"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2281
-msgid "Sets the listening port for the ID/Rendezvous server"
-msgstr "设置 ID/交会服务器的监听端口"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2335
-msgid "Sets the listening port for the relay server"
-msgstr "设置中继服务器的监听端口"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2310
-msgid "Software Download URL (-u, --software-url)"
-msgstr "软件下载 URL (-u, --software-url)"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2353
-msgid "Speed limit per connection in Mb/s (0 = default)"
-msgstr "每个连接的限速，单位 Mb/s（0 为默认）"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1696
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1713
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2127
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2145
-msgid "Start"
-msgstr "启动"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1645
-msgid "Start All"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1868
+msgid "Start Service"
 msgstr "启动服务"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1606
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2218
-msgid "Start at Boot"
-msgstr "开机自启"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2372
-msgid "Start check time for connection downgrade"
-msgstr "连接降级的启动检查时间"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2238
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1866
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2447
 msgid "Start the service"
 msgstr "启动服务"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2173
-msgid "Start the service first to generate the initial key"
-msgstr "请先启动服务以生成初始秘钥"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2043
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2381
+msgid "Start the service first to regenerate keys"
+msgstr "请先启动服务后再重新生成密钥"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2127
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2145
-msgid "Stop"
-msgstr "停止"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2732
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2737
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2742
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2747
+msgid "Status"
+msgstr "状态"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1661
-msgid "Stop All"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1874
+msgid "Stop Service"
 msgstr "停止服务"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2075
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2117
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2135
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2152
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2156
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2274
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2337
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2349
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2360
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2364
 msgid "Stopped"
 msgstr "已停止"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2361
-msgid "TOTAL_BANDWIDTH"
-msgstr "总带宽"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1428
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1718
 msgid "This will download and install the official RustDesk server core. It may take a minute or two. Continue?"
 msgstr "这将下载并安装官方 RustDesk 服务器核心。可能需要一两分钟。确认继续？"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2406
-msgid "This will overwrite current data and restart the service."
-msgstr "这将会覆盖当前数据并重新启动服务。"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2670
+msgid "This will overwrite your existing server data and restart the service. Are you sure?"
+msgstr "这将覆盖现有的服务端数据并重启服务，是否继续？"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2422
-msgid "This will overwrite your existing RustDesk data and restart the service. Are you sure?"
-msgstr "这将覆盖您现有的 RustDesk 数据并重启服务。您确定吗？"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1845
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2056
 msgid "This will regenerate the key pair and restart the service."
 msgstr "这将重新生成密钥对并重启服务。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2368
-msgid "Threshold for connection downgrade"
-msgstr "连接降级的阈值"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2566
+msgid "Total Bandwidth Limit"
+msgstr "总带宽上限"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2363
-msgid "Total bandwidth limit in MB/s (0 = default)"
-msgstr "总带宽限制，单位 MB/s（0 为默认）"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2325
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2348
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2485
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2544
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2582
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2769
 msgid "Trace"
 msgstr "追踪"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2300
-msgid "UDP Recv Buffer (-M, --rmem)"
-msgstr "UDP 接收缓冲区 (-M, --rmem)"
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2528
+msgid "UDP Receive Buffer"
+msgstr "UDP 接收缓冲区"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1225
-msgid "URL must start with http:// or https://"
-msgstr "URL 必须以 http:// 或 https:// 开头"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2183
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2395
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2431
 msgid "Uninitialized"
 msgstr "未初始化"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1418
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1444
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1475
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1503
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2448
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1605
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1708
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1734
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1761
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2068
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2701
 msgid "Unknown error"
 msgstr "未知错误"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2464
-msgid "Upload archive..."
-msgstr "上传归档..."
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2629
+msgid "Upload a backup archive to restore server data and automatically restart the service."
+msgstr "上传备份归档文件以恢复服务端数据，完成后将自动重启服务。"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1348
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1351
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1781
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1797
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1418
+msgid "URL must start with http:// or https://"
+msgstr "URL 必须以 http:// 或 https:// 开头"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1638
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1641
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1970
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1986
 msgid "Version Update"
 msgstr "版本更新"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1729
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1918
 msgid "WAN Firewall"
-msgstr "对外防火墙"
+msgstr "公网访问"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1501
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2198
-msgid "WAN Open"
-msgstr "对广域网开启"
-
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2016
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2215
 msgid "WAN firewall is closed (LAN only, TCP 21115-21119 / UDP 21116)"
-msgstr "公网防火墙未开启（仅限内网，需放行 TCP 21115-21119 / UDP 21116）"
+msgstr "公网访问未开启（仅限局域网，需放行 TCP 21115-21119 / UDP 21116）"
 
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2322
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2345
-#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2482
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:1759
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2410
+msgid "WAN Open"
+msgstr "公网开放"
+
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2541
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2579
+#: applications/luci-app-rustdeskd/htdocs/luci-static/resources/view/rustdeskd/general.js:2766
 msgid "Warning"
 msgstr "警告"

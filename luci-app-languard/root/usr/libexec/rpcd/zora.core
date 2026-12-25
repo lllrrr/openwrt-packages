@@ -162,6 +162,7 @@ if arg[1] == "list" then
 		evlogclear       = {},
 		evlogdebug       = { enabled = "" },
 		devapps          = { ip = "", mac = "", range = "" },
+		appendpoints     = { app = "", ip = "", mac = "" },
 	})
 	s2 = s2:gsub(':%[%]', ':{}')
 	io.write(s2)
@@ -2014,7 +2015,12 @@ local function collect_app_stats(now)
 			if app and conf == "high" then
 				learn_app_ip(app.name, remote_ip)
 				record(st, app.name, dev_ip, delta, conf)
-				devapps_batch[#devapps_batch + 1] = { ip = dev_ip, app = app.name, bytes = delta }
+				devapps_batch[#devapps_batch + 1] = {
+					ip = dev_ip, app = app.name, bytes = delta,
+					host = host or "", dst_ip = remote_ip or "",
+					mode = (ob == "direct" or (type(ob) == "string" and ob:lower() == "direct")) and "direct" or "proxy",
+					outbound = ob or "",
+				}
 				counted = counted + delta
 			end
 		end
@@ -2058,7 +2064,11 @@ local function collect_app_stats(now)
 					if app and conf == "high" then
 						learn_app_ip(app.name, remote_ip)
 						record(st, app.name, dev_ip, delta, conf)
-						devapps_batch[#devapps_batch + 1] = { ip = dev_ip, app = app.name, bytes = delta }
+						devapps_batch[#devapps_batch + 1] = {
+							ip = dev_ip, app = app.name, bytes = delta,
+							host = host or "", dst_ip = remote_ip or "",
+							mode = "direct", outbound = "direct",
+						}
 						counted = counted + delta
 					end
 				end
@@ -5932,6 +5942,7 @@ do
 			KNOWN_FILE = KNOWN_FILE,
 			DEVAPPS_TMP = "/tmp/zora-devapps.json",
 			DEVAPPS_FILE = STATE_DIR .. "/devapps.json",
+			DESTS_TMP = "/tmp/zora-app-dests.json",
 			ok = ok,
 			err = err,
 		})
@@ -6024,6 +6035,88 @@ end
 function methods.wanpulsesample()
 	if IDX.presence and IDX.presence.sample then pcall(IDX.presence.sample, os.time()) end
 	return IDX.modules.wanpulse_sample()
+end
+
+function methods.appendpoints(app_name, ip, mac)
+	if not IDX.devapps or not IDX.devapps.endpoints then
+		return err("devapps module missing")
+	end
+	local cname = trim(tostring(app_name or ""))
+	if cname == "" then return err("missing app") end
+	local app_lc = cname:lower()
+	local apps_doc = load_apps()
+	local matched_app
+	for _, a in ipairs((type(apps_doc) == "table" and apps_doc.apps) or {}) do
+		if type(a) == "table" and type(a.name) == "string" then
+			if a.name == cname then
+				matched_app = a
+				break
+			elseif not matched_app and a.name:lower() == app_lc then
+				matched_app = a
+			end
+		end
+	end
+	local sigs_out, seen_sig = {}, {}
+	if matched_app and type(matched_app.sigs) == "table" then
+		for _, sg in ipairs(matched_app.sigs) do
+			if #sigs_out >= 30 then break end
+			if type(sg) == "table" then
+				local val = trim(tostring(sg.host or ""))
+				if val == "" then val = trim(tostring(sg.ip or "")) end
+				local dp = trim(tostring(sg.dport or ""))
+				if val == "" and dp ~= "" then
+					local pr = trim(tostring(sg.proto or ""))
+					val = (pr ~= "" and (pr .. ":") or "") .. dp
+				end
+				if val ~= "" and not seen_sig[val] then
+					seen_sig[val] = true
+					sigs_out[#sigs_out + 1] = val
+				end
+			end
+		end
+	end
+	local appips = load_appips()
+	local raw_ips = (type(appips) == "table") and (appips[cname] or (matched_app and appips[matched_app.name])) or nil
+	if not raw_ips and type(appips) == "table" then
+		for k, v in pairs(appips) do
+			if type(k) == "string" and k:lower() == app_lc and type(v) == "table" then
+				raw_ips = v
+				break
+			end
+		end
+	end
+	local learned_out = {}
+	if type(raw_ips) == "table" then
+		for i = 1, math.min(30, #raw_ips) do
+			if type(raw_ips[i]) == "string" and raw_ips[i] ~= "" then
+				learned_out[#learned_out + 1] = raw_ips[i]
+			end
+		end
+	end
+	local devs = IDX.collect_devices_lite and IDX.collect_devices_lite() or {}
+	local names_map, ips_by_mac = {}, {}
+	for _, dv in ipairs(devs) do
+		if type(dv) == "table" then
+			local dm = normalize_mac(dv.mac)
+			local dip = trim(tostring(dv.ip or ""))
+			local dname = trim(tostring(dv.name or ""))
+			if dname == "" then dname = trim(tostring(dv.host or "")) end
+			if dm and dip ~= "" then ips_by_mac[dm] = dip end
+			if dname ~= "" then
+				if dm then names_map[dm] = dname end
+				if dip ~= "" then names_map[dip] = dname end
+			end
+		end
+	end
+	local canon_app = (matched_app and matched_app.name) or cname
+	return IDX.devapps.endpoints(canon_app, ip, mac, os.time(), {
+		names = names_map,
+		ips_by_mac = ips_by_mac,
+		sigs = sigs_out,
+		learned_ips = learned_out,
+		app_class = (matched_app and matched_app.class) or "",
+		app_display = canon_app,
+	})
 end
 
 -- jsonc renders empty tables as [] and cannot distinguish them from empty
@@ -6202,6 +6295,7 @@ local HANDLERS = {
 	proxyselect        = { f = function() return IDX.modules.proxyselect(req.group, req.node) end, audit = "action" },
 	devicetimeline     = { f = function() return IDX.presence and IDX.presence.view() or err("presence module missing") end, arrays = { "devices", "slots", "events" } },
 	devapps            = { f = function() return IDX.devapps and IDX.devapps.view(req.ip, req.mac, req.range) or err("devapps module missing") end, arrays = { "apps", "hours", "active_now" } },
+	appendpoints       = { f = function() return methods.appendpoints(req.app, req.ip, req.mac) end, arrays = { "endpoints", "devices", "sigs", "learned_ips", "ips" } },
 	updatecheck        = { f = function() return methods.updatecheck(req.force) end },
 	updateapply        = { f = function() return methods.updateapply(req.version) end, audit = "action" },
 	updatestatus       = { f = function() return methods.updatestatus() end },

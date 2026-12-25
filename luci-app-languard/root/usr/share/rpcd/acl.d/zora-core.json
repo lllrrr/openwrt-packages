@@ -59,7 +59,8 @@
 					"updatestatus",
 					"wallpaperget",
 					"evloglist",
-					"devapps"
+					"devapps",
+					"appendpoints"
 				]
 			}
 		},

@@ -2,7 +2,8 @@
 'use strict';
 
 import { popen, access, readfile, writefile, stat, unlink, open } from 'fs';
-import { process_list, init_enabled, init_action } from 'luci.sys';
+import { init_enabled, init_action } from 'luci.sys';
+import { connect } from 'ubus';
 import { cursor } from 'uci';
 
 const BIN_DIR = '/usr/bin';
@@ -25,18 +26,36 @@ function shellquote(s) {
 	return `'${replace(s, "'", "'\\''")}'`;
 }
 
-// Get PIDs of hbbs and hbbr in a single process_list() pass
+// Check whether a pidfile points to a live process matching bin_name
+function readLivePidFromFile(pidfile, bin_name) {
+	let raw = readfile(pidfile);
+	let pid = raw ? trim(raw) : '';
+	if (!pid || !match(pid, /^[0-9]+$/)) return null;
+	let cmdline = readfile('/proc/' + pid + '/cmdline');
+	if (!cmdline) return null;
+	let cmd = replace(cmdline, /\x00/g, ' ');
+	return match(cmd, bin_name == 'hbbs' ? /(^|\/)hbbs(\s|$)/ : /(^|\/)hbbr(\s|$)/) ? pid : null;
+}
+
+// Get PIDs of hbbs and hbbr via procd ubus (~1ms) with pidfile fallback, avoiding slow ps fork
 function getServicePids() {
 	let pids = { hbbs: null, hbbr: null };
-	for (let proc in process_list()) {
-		let cmd = proc.COMMAND || '';
-		if (!pids.hbbs && match(cmd, /(^|\/)hbbs(\s|$)/)) {
-			pids.hbbs = proc.PID;
-		} else if (!pids.hbbr && match(cmd, /(^|\/)hbbr(\s|$)/)) {
-			pids.hbbr = proc.PID;
+	let u = connect();
+	if (u) {
+		let res = u.call('service', 'list', { name: 'rustdeskd' });
+		u.disconnect();
+		let insts = (res && res.rustdeskd && res.rustdeskd.instances) ? res.rustdeskd.instances : null;
+		if (insts) {
+			if (insts.hbbs && insts.hbbs.running && insts.hbbs.pid != null) {
+				pids.hbbs = '' + insts.hbbs.pid;
+			}
+			if (insts.hbbr && insts.hbbr.running && insts.hbbr.pid != null) {
+				pids.hbbr = '' + insts.hbbr.pid;
+			}
 		}
-		if (pids.hbbs && pids.hbbr) break;
 	}
+	if (!pids.hbbs) pids.hbbs = readLivePidFromFile('/var/run/hbbs.pid', 'hbbs');
+	if (!pids.hbbr) pids.hbbr = readLivePidFromFile('/var/run/hbbr.pid', 'hbbr');
 	return pids;
 }
 
@@ -267,14 +286,33 @@ function getPeerInfo() {
 	return info;
 }
 
+// Read rustdeskd UCI section and enable flags
+function getRustdeskdConfig() {
+	let ctx = cursor();
+	let sec_name = null;
+	let enabled = '0';
+	let enabled_relay = '0';
+	ctx.foreach('rustdeskd', 'rustdeskd', function(s) {
+		if (!sec_name) {
+			sec_name = s['.name'];
+			enabled = s.enabled || '0';
+			enabled_relay = s.enabled_relay || '0';
+		}
+	});
+	return { ctx, sec_name, enabled, enabled_relay };
+}
+
 function buildStatus() {
 	let boot_enabled = init_enabled('rustdeskd');
 	let pids = getServicePids();
 	let peer_info = getPeerInfo();
+	let cfg = getRustdeskdConfig();
 
 	return {
 		hbbs_pid: pids.hbbs,
 		hbbr_pid: pids.hbbr,
+		hbbs_enabled: (cfg.enabled == '1'),
+		hbbr_enabled: (cfg.enabled_relay == '1'),
 		hbbs_exists: fileExists(BIN_DIR + '/hbbs'),
 		hbbr_exists: fileExists(BIN_DIR + '/hbbr'),
 		boot_enabled: boot_enabled,
@@ -373,6 +411,14 @@ function buildUpdateStatus() {
 	};
 }
 
+// Keep init.d boot symlink aligned with component enable flags
+function syncBootFromConfig() {
+	let cfg = getRustdeskdConfig();
+	let any_enabled = (cfg.enabled == '1' || cfg.enabled_relay == '1');
+	init_action('rustdeskd', any_enabled ? 'enable' : 'disable');
+	return any_enabled;
+}
+
 const methods = {
 	get_overview: {
 		call: function() {
@@ -407,7 +453,7 @@ const methods = {
 			}
 
 			// Validate action - whitelist approach
-			const valid_actions = ['start', 'stop', 'restart', 'reload', 'enable', 'disable'];
+			const valid_actions = ['start', 'stop', 'restart', 'reload'];
 			if (index(valid_actions, action) < 0) {
 				return {
 					success: false,
@@ -415,68 +461,43 @@ const methods = {
 				};
 			}
 
-			// Use luci.sys.init_action() for service control
-			let result = init_action('rustdeskd', action);
-
-			return {
-				success: (result === 0),
-				action: action,
-				exit_code: result
-			};
-		}
-	},
-
-	toggle_component: {
-		args: { component: 'component', action: 'action' },
-		call: function(req) {
-			let component = (req && req.args && req.args.component) ? req.args.component : '';
-			let action = (req && req.args && req.args.action) ? req.args.action : '';
-
-			if (component != 'hbbs' && component != 'hbbr') {
-				return { success: false, error: 'Invalid component' };
-			}
-			if (action != 'start' && action != 'stop') {
-				return { success: false, error: 'Invalid action' };
-			}
-			if (action == 'start' && !fileExists(BIN_DIR + '/' + component)) {
-				return { success: false, error: 'Binary not found: ' + component };
-			}
-
-			let ctx = cursor();
-			let sec_name = null;
-			let cur_enabled = '0';
-			let cur_enabled_relay = '0';
-			ctx.foreach('rustdeskd', 'rustdeskd', function(s) {
-				if (!sec_name) {
-					sec_name = s['.name'];
-					cur_enabled = s.enabled || '0';
-					cur_enabled_relay = s.enabled_relay || '0';
+			let result = 0;
+			if (action == 'start') {
+				let cfg = getRustdeskdConfig();
+				if (!cfg.sec_name) {
+					return { success: false, error: 'Configuration section not found' };
 				}
-			});
-
-			if (!sec_name) {
-				return { success: false, error: 'Configuration section not found' };
-			}
-
-			let val = (action == 'start') ? '1' : '0';
-			let opt_name = (component == 'hbbs') ? 'enabled' : 'enabled_relay';
-			ctx.set('rustdeskd', sec_name, opt_name, val);
-			ctx.commit('rustdeskd');
-
-			if (component == 'hbbs') {
-				cur_enabled = val;
+				let has_hbbs = fileExists(BIN_DIR + '/hbbs');
+				let has_hbbr = fileExists(BIN_DIR + '/hbbr');
+				if (!has_hbbs && !has_hbbr) {
+					return { success: false, error: 'Core binaries not found' };
+				}
+				if (cfg.enabled != '1' && cfg.enabled_relay != '1') {
+					if (has_hbbs) cfg.ctx.set('rustdeskd', cfg.sec_name, 'enabled', '1');
+					if (has_hbbr) cfg.ctx.set('rustdeskd', cfg.sec_name, 'enabled_relay', '1');
+					cfg.ctx.commit('rustdeskd');
+				}
+				init_action('rustdeskd', 'enable');
+				result = init_action('rustdeskd', 'restart');
+			} else if (action == 'stop') {
+				let cfg = getRustdeskdConfig();
+				if (cfg.sec_name) {
+					cfg.ctx.set('rustdeskd', cfg.sec_name, 'enabled', '0');
+					cfg.ctx.set('rustdeskd', cfg.sec_name, 'enabled_relay', '0');
+					cfg.ctx.commit('rustdeskd');
+				}
+				init_action('rustdeskd', 'disable');
+				result = init_action('rustdeskd', 'stop');
+			} else if (action == 'restart' || action == 'reload') {
+				syncBootFromConfig();
+				result = init_action('rustdeskd', action);
 			} else {
-				cur_enabled_relay = val;
+				result = init_action('rustdeskd', action);
 			}
-
-			let init_act = (cur_enabled == '1' || cur_enabled_relay == '1') ? 'restart' : 'stop';
-			let result = init_action('rustdeskd', init_act);
 
 			return {
 				success: (result === 0),
-				component: component,
 				action: action,
-				enabled: (val == '1'),
 				exit_code: result
 			};
 		}
@@ -543,28 +564,49 @@ const methods = {
 		call: function() {
 			let key_priv = KEY_DIR + '/id_ed25519';
 			let key_pub = KEY_DIR + '/id_ed25519.pub';
+			let pids = getServicePids();
+			let cfg = getRustdeskdConfig();
 
-			// Step 1: Stop the service first so keys are not in use
-			// init_action is synchronous - waits for service to fully stop
+			if (!pids.hbbs) {
+				return {
+					success: false,
+					error: 'ID Server must be running to regenerate keys.'
+				};
+			}
+
+			// Step 1: Stop running processes without modifying UCI or boot autostart
 			init_action('rustdeskd', 'stop');
 
-			// Step 2: Remove existing keys
-			let priv_deleted = safeUnlink(key_priv);
-			let pub_deleted = safeUnlink(key_pub);
+			// Step 2: Remove existing key pair
+			safeUnlink(key_priv);
+			safeUnlink(key_pub);
 
-			// Verify keys are deleted
-			let keys_deleted = !fileExists(key_priv) && !fileExists(key_pub);
+			if (fileExists(key_priv) || fileExists(key_pub)) {
+				if (cfg.enabled == '1' || cfg.enabled_relay == '1') {
+					init_action('rustdeskd', 'start');
+				}
+				return {
+					success: false,
+					error: 'Failed to delete existing keys'
+				};
+			}
 
-			// The UI will call restart to regenerate the keys
-			// hbbs automatically generates new keys on startup if they don't exist
+			// Step 3: Start service so hbbs generates a fresh key pair
+			let start_rc = init_action('rustdeskd', 'start');
+			let new_pub = null;
+			for (let i = 0; i < 20; i++) {
+				if (fileExists(key_pub)) {
+					new_pub = readFileContent(key_pub);
+					if (new_pub && length(new_pub) > 0) break;
+				}
+				sleep(100);
+			}
 
 			return {
-				success: keys_deleted,
-				keys_deleted: keys_deleted,
-				priv_deleted: priv_deleted,
-				pub_deleted: pub_deleted,
+				success: (start_rc === 0 && new_pub != null && length(new_pub) > 0),
+				public_key: new_pub,
 				key_path: key_pub,
-				message: keys_deleted ? 'Keys deleted. Restart service to generate new keys.' : 'Failed to delete keys'
+				restarted: (start_rc === 0)
 			};
 		}
 	},
@@ -640,18 +682,21 @@ const methods = {
 		call: function() {
 			let tmp_tar = '/tmp/rustdesk_backup.tar.gz';
 			safeUnlink(tmp_tar);
-			
+
 			// Package /etc/rustdesk and /etc/config/rustdeskd
-			// Make sure /etc/rustdesk exists before tar so it doesn't fail
 			execCommand('mkdir', '-p /etc/rustdesk');
-			let tar_res = execCommand('tar', '-czf ' + tmp_tar + ' -C / etc/rustdesk/ etc/config/rustdeskd');
-			
-			// Encode to base64
-			let b64 = execCommand('base64', tmp_tar);
+			let tar_rc = 1;
+			let pp = popen('tar -czf ' + tmp_tar + ' -C / etc/rustdesk/ etc/config/rustdeskd 2>/dev/null', 'r');
+			if (pp) {
+				pp.read('all');
+				tar_rc = pp.close();
+			}
+
+			let b64 = (tar_rc === 0) ? execCommand('base64', tmp_tar) : null;
 			safeUnlink(tmp_tar);
-			
+
 			return {
-				success: (b64 != null),
+				success: (tar_rc === 0 && b64 != null),
 				data: b64
 			};
 		}
@@ -660,96 +705,188 @@ const methods = {
 	restore_backup: {
 		args: { data: 'data' },
 		call: function(req) {
-			if (!req || !req.args || !req.args.data) {
+			if (!req || !req.args || type(req.args.data) != 'string' || length(req.args.data) == 0) {
 				return { success: false, error: 'No data provided' };
 			}
 			if (length(req.args.data) > 16777216) {
 				return { success: false, error: 'Backup payload too large' };
 			}
-			
+			if (!match(req.args.data, /^[A-Za-z0-9+\/=\r\n]+$/)) {
+				return { success: false, error: 'Invalid backup format' };
+			}
+
 			let tmp_b64 = '/tmp/rustdesk_restore.b64';
 			let tmp_tar = '/tmp/rustdesk_restore.tar.gz';
 			let extract_dir = '/tmp/rustdesk_extract';
-			
+
 			let fs = require('fs');
+			safeUnlink(tmp_b64);
+			safeUnlink(tmp_tar);
+			execCommand('rm', '-rf ' + extract_dir);
+
 			let f = fs.open(tmp_b64, 'w');
 			if (!f) return { success: false, error: 'Failed to create temp file' };
 			f.write(req.args.data);
 			f.close();
-			
-			// Decode base64
-			execCommand('base64', '-d ' + tmp_b64 + ' > ' + tmp_tar);
-			
+
+			// Decode base64 and verify exit status
+			let b64_rc = 1;
+			let b64_pp = popen('base64 -d ' + tmp_b64 + ' > ' + tmp_tar + ' 2>/dev/null', 'r');
+			if (b64_pp) {
+				b64_pp.read('all');
+				b64_rc = b64_pp.close();
+			}
+
 			let exit_code = 1;
-			if (fileExists(tmp_tar)) {
-				// Validate archive member paths before extraction (prevent path traversal)
-				let list_out = execCommand('tar', '-tzf ' + tmp_tar + ' 2>/dev/null');
+			let tar_st = stat(tmp_tar);
+			if (b64_rc !== 0 || !tar_st || tar_st.size < 4) {
+				exit_code = 2;
+			} else {
+				// Verify gzip magic header (0x1f 0x8b)
+				let tf = fs.open(tmp_tar, 'r');
+				let hdr = tf ? tf.read(2) : null;
+				if (tf) tf.close();
+				if (!hdr || length(hdr) < 2 || ord(hdr, 0) !== 0x1f || ord(hdr, 1) !== 0x8b) {
+					exit_code = 2;
+				}
+			}
+
+			if (exit_code === 1) {
+				// Validate archive member types, sizes, and paths before extraction
+				let list_out = execCommand('tar', '-tvzf ' + tmp_tar + ' 2>/dev/null');
 				let safe_archive = false;
 				if (list_out) {
 					safe_archive = true;
+					let entry_count = 0;
+					let total_bytes = 0;
+					let has_valid_member = false;
+
 					for (let entry in split(list_out, '\n')) {
-						let p = trim(entry);
-						if (length(p) == 0) continue;
+						let line = trim(entry);
+						if (length(line) == 0) continue;
+
+						entry_count++;
+						if (entry_count > 200) {
+							safe_archive = false;
+							break;
+						}
+
+						let m = match(line, /^([a-z-])\S+\s+\S+\s+([0-9]+)\s+\S+\s+\S+\s+(.+)$/);
+						if (!m) {
+							safe_archive = false;
+							break;
+						}
+
+						let ftype = m[1];
+						let fsize = +m[2];
+						let p = trim(m[3]);
+
+						// Allow only regular files and directories (block symlinks, hardlinks, devices, fifos)
+						if (ftype != '-' && ftype != 'd') {
+							safe_archive = false;
+							break;
+						}
+
+						total_bytes += fsize;
+						if (total_bytes > 33554432) {
+							safe_archive = false;
+							break;
+						}
+
 						let norm = replace(p, /^\.\//, '');
-						if (substr(p, 0, 1) == '/' || index(p, '..') >= 0) {
+						if (substr(p, 0, 1) == '/' || index(p, '..') >= 0 || index(p, '\\') >= 0) {
 							safe_archive = false;
 							break;
 						}
-						if (index(norm, 'etc/rustdesk') !== 0 && norm != 'etc/config/rustdeskd') {
+						if (norm != 'etc/rustdesk' && index(norm, 'etc/rustdesk/') !== 0 && norm != 'etc/config/rustdeskd') {
 							safe_archive = false;
 							break;
 						}
+						has_valid_member = true;
+					}
+
+					if (!has_valid_member) {
+						safe_archive = false;
 					}
 				}
 
 				if (!safe_archive) {
 					exit_code = 2;
 				} else {
-					// Clean and create extract dir
-					execCommand('rm', '-rf ' + extract_dir);
 					execCommand('mkdir', '-p ' + extract_dir);
-					
+
 					// Extract to temp dir, check exit code
-					let pp = popen('tar -xzf ' + tmp_tar + ' -C ' + extract_dir, 'r');
+					let pp = popen('tar -xzf ' + tmp_tar + ' -C ' + extract_dir + ' 2>/dev/null', 'r');
 					if (pp) {
 						pp.read('all');
 						exit_code = pp.close();
 					}
-					
+
 					if (exit_code === 0) {
 						let dir_st = fs.lstat(extract_dir + '/etc/rustdesk');
 						let cfg_st = fs.lstat(extract_dir + '/etc/config/rustdeskd');
 						let has_dir = dir_st && dir_st.type == 'directory';
 						let has_cfg = cfg_st && cfg_st.type == 'file';
 
-						if (has_dir || has_cfg) {
+						// Double-check no symlinks exist inside extracted directory
+						if (has_dir) {
+							let entries = fs.lsdir(extract_dir + '/etc/rustdesk') || [];
+							for (let name in entries) {
+								let est = fs.lstat(extract_dir + '/etc/rustdesk/' + name);
+								if (!est || (est.type != 'file' && est.type != 'directory')) {
+									has_dir = false;
+									exit_code = 2;
+									break;
+								}
+							}
+						}
+
+						// Validate extracted UCI config file before replacing live config
+						if (has_cfg) {
+							let cfg_raw = readfile(extract_dir + '/etc/config/rustdeskd');
+							if (!cfg_raw || cfg_st.size > 65536 || index(cfg_raw, '\x00') >= 0 || !match(cfg_raw, /config\s+rustdeskd/)) {
+								has_cfg = false;
+								exit_code = 2;
+							}
+						}
+
+						if (exit_code === 0 && (has_dir || has_cfg)) {
 							init_action('rustdeskd', 'stop');
 							if (has_dir) {
 								execCommand('rm', '-rf /etc/rustdesk');
 								execCommand('mv', extract_dir + '/etc/rustdesk /etc/rustdesk');
+								execCommand('chmod', '700 /etc/rustdesk');
+								if (fileExists('/etc/rustdesk/id_ed25519')) {
+									execCommand('chmod', '600 /etc/rustdesk/id_ed25519');
+								}
+								if (fileExists('/etc/rustdesk/id_ed25519.pub')) {
+									execCommand('chmod', '644 /etc/rustdesk/id_ed25519.pub');
+								}
 							}
 							if (has_cfg) {
 								execCommand('mv', extract_dir + '/etc/config/rustdeskd /etc/config/rustdeskd');
+								execCommand('chmod', '644 /etc/config/rustdeskd');
 							}
-							init_action('rustdeskd', 'start');
+							let any_enabled = syncBootFromConfig();
+							init_action('rustdeskd', any_enabled ? 'start' : 'stop');
 						} else {
 							exit_code = 2; // Invalid structure
 						}
 					}
 				}
 			}
-			
+
 			// Cleanup
 			safeUnlink(tmp_b64);
 			safeUnlink(tmp_tar);
 			execCommand('rm', '-rf ' + extract_dir);
-			
+
 			if (exit_code === 0) {
 				return { success: true };
 			} else if (exit_code === 2) {
 				return { success: false, error: 'Invalid backup format' };
 			}
-			
+
 			return { success: false, error: 'Extraction failed or corrupted file' };
 		}
 	}

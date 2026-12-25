@@ -1,17 +1,14 @@
 {
 	"admin/services/crossdesk-server": {
+		"title": "CrossDesk 服务器",
+		"order": 60,
 		"action": {
-			"path": "crossdesk-server",
-			"type": "view"
+			"type": "view",
+			"path": "crossdesk-server"
 		},
 		"depends": {
-			"acl": [
-				"luci-app-crossdesk-server"
-			],
-			"uci": {
-				"crossdesk-server": true
-			}
-		},
-		"title": "CrossDesk Server"
+			"acl": [ "luci-app-crossdesk-server" ],
+			"uci": { "crossdesk": true }
+		}
 	}
 }

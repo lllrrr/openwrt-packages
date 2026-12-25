@@ -52,11 +52,16 @@ start_hbbs() {
 	local relay_servers_csv="${server_relay_servers// /,}"
 	local rendezvous_servers_csv="${server_rendezvous_servers// /,}"
 
-	# Build command arguments
-	local cmd_args="${server_port:+ -p $server_port}${relay_servers_csv:+ -r $relay_servers_csv}${server_key:+ -k $server_key}${rendezvous_servers_csv:+ -R $rendezvous_servers_csv}${server_mask:+ --mask $server_mask}${server_rmem:+ -M $server_rmem}${server_serial:+ -s $server_serial}${server_software_url:+ -u $server_software_url}"
-
 	procd_open_instance hbbs
-	procd_set_param command "$PROG_HBBS" $cmd_args
+	procd_set_param command "$PROG_HBBS"
+	[ -n "$server_port" ] && procd_append_param command -p "$server_port"
+	[ -n "$relay_servers_csv" ] && procd_append_param command -r "$relay_servers_csv"
+	[ -n "$server_key" ] && procd_append_param command -k "$server_key"
+	[ -n "$rendezvous_servers_csv" ] && procd_append_param command -R "$rendezvous_servers_csv"
+	[ -n "$server_mask" ] && procd_append_param command --mask "$server_mask"
+	[ -n "$server_rmem" ] && procd_append_param command -M "$server_rmem"
+	[ -n "$server_serial" ] && procd_append_param command -s "$server_serial"
+	[ -n "$server_software_url" ] && procd_append_param command -u "$server_software_url"
 
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
@@ -78,11 +83,10 @@ start_hbbr() {
 		return 1
 	}
 
-	# Build command arguments
-	local cmd_args="${relay_port:+ -p $relay_port}${relay_key:+ -k $relay_key}"
-
 	procd_open_instance hbbr
-	procd_set_param command "$PROG_HBBR" $cmd_args
+	procd_set_param command "$PROG_HBBR"
+	[ -n "$relay_port" ] && procd_append_param command -p "$relay_port"
+	[ -n "$relay_key" ] && procd_append_param command -k "$relay_key"
 
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
@@ -124,6 +128,15 @@ service_triggers() {
 }
 
 reload_service() {
+	config_load "$NAME"
+	config_foreach get_config "$NAME"
+
+	if [ "$enabled" = "1" ] || [ "$enabled_relay" = "1" ]; then
+		enable >/dev/null 2>&1
+	else
+		disable >/dev/null 2>&1
+	fi
+
 	stop
 	start
 }

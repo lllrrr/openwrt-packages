@@ -324,7 +324,39 @@ var DICT = {
 		'icon.grp.apple': 'Apple 设备',
 		'icon.grp.homelab': '服务器与服务',
 		'icon.grp.media': '网络与影音',
-		'icon.grp.iot': '全屋智能'
+		'icon.grp.iot': '全屋智能',
+
+		// App & Device×App Endpoints Inspector
+		'ep.tab_devices': '设备',
+		'ep.tab_endpoints': '域名与 IP',
+		'ep.back': '返回',
+		'ep.live': '活跃',
+		'ep.direct': '直连',
+		'ep.proxy': '代理',
+		'ep.mix': '混合',
+		'ep.hits': '{n} 次',
+		'ep.copy': '复制',
+		'ep.copied': '已复制',
+		'ep.block': '拦截',
+		'ep.allow': '放行',
+		'ep.empty': '今日暂无域名命中记录（有新流量后约 10 秒自动采集）',
+		'ep.ref_title': '规则签名与已学习 IP',
+		'ep.ref_sigs': '规则签名',
+		'ep.ref_ips': '已学习 IP',
+		'ep.dev_detail': '设备详情',
+		'ep.total': '总流量',
+		'ep.count': '命中目标',
+		'ep.ep_count': '{n} 个目标',
+		'ep.load_failed': '端点数据加载失败',
+		'ep.dev_list_empty': '今日暂无设备使用该应用',
+		'ep.toast_blocked': '已拦截域名 {domain}',
+		'ep.toast_block_failed': '拦截域名失败: {msg}',
+
+		// Topology Map Zoom & Pan Controls
+		'pm.zoom_in': '放大',
+		'pm.zoom_out': '缩小',
+		'pm.box_zoom': '框选局部放大（或按住 Shift 拖框）',
+		'pm.reset_view': '重置视口'
 	},
 
 	en: {
@@ -647,7 +679,39 @@ var DICT = {
 		'icon.grp.apple': 'Apple',
 		'icon.grp.homelab': 'Homelab & Services',
 		'icon.grp.media': 'Network & Media',
-		'icon.grp.iot': 'Smart Home & IoT'
+		'icon.grp.iot': 'Smart Home & IoT',
+
+		// App & Device×App Endpoints Inspector
+		'ep.tab_devices': 'Devices',
+		'ep.tab_endpoints': 'Domains & IPs',
+		'ep.back': 'Back',
+		'ep.live': 'Live',
+		'ep.direct': 'Direct',
+		'ep.proxy': 'Proxy',
+		'ep.mix': 'Mix',
+		'ep.hits': '{n} hits',
+		'ep.copy': 'Copy',
+		'ep.copied': 'Copied',
+		'ep.block': 'Block',
+		'ep.allow': 'Allow',
+		'ep.empty': 'No endpoints captured yet today (updates every 10s)',
+		'ep.ref_title': 'Signatures & Learned IPs',
+		'ep.ref_sigs': 'Signatures',
+		'ep.ref_ips': 'Learned IPs',
+		'ep.dev_detail': 'Device Overview',
+		'ep.total': 'Total',
+		'ep.count': 'Targets',
+		'ep.ep_count': '{n} targets',
+		'ep.load_failed': 'Failed to load endpoints',
+		'ep.dev_list_empty': 'No devices used this app today',
+		'ep.toast_blocked': 'Blocked domain {domain}',
+		'ep.toast_block_failed': 'Block domain failed: {msg}',
+
+		// Topology Map Zoom & Pan Controls
+		'pm.zoom_in': 'Zoom in',
+		'pm.zoom_out': 'Zoom out',
+		'pm.box_zoom': 'Box zoom (or Shift+drag)',
+		'pm.reset_view': 'Reset view'
 	}
 };
 

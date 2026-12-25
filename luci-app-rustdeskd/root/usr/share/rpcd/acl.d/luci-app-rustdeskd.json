@@ -13,30 +13,11 @@
                     "get_version",
                     "get_update_status"
                 ],
-                "log": [
-                    "read"
-                ],
                 "file": [
-                    "stat",
                     "exec"
                 ]
             },
             "file": {
-                "/usr/bin/hbbs": [
-                    "read"
-                ],
-                "/usr/bin/hbbr": [
-                    "read"
-                ],
-                "/etc/rustdesk/id_ed25519.pub": [
-                    "read"
-                ],
-                "/etc/rustdesk/*": [
-                    "list"
-                ],
-                "/etc/rc.d/S98rustdeskd": [
-                    "read"
-                ],
                 "/sbin/logread -e rustdesk": [
                     "exec"
                 ]
@@ -49,32 +30,11 @@
             "ubus": {
                 "luci.rustdeskd": [
                     "service_action",
-                    "toggle_component",
                     "toggle_firewall",
                     "regenerate_key",
                     "update_core",
                     "create_backup",
                     "restore_backup"
-                ]
-            },
-            "file": {
-                "/etc/init.d/rustdeskd start": [
-                    "exec"
-                ],
-                "/etc/init.d/rustdeskd stop": [
-                    "exec"
-                ],
-                "/etc/init.d/rustdeskd restart": [
-                    "exec"
-                ],
-                "/etc/init.d/rustdeskd reload": [
-                    "exec"
-                ],
-                "/etc/init.d/rustdeskd enable": [
-                    "exec"
-                ],
-                "/etc/init.d/rustdeskd disable": [
-                    "exec"
                 ]
             }
         }

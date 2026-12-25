@@ -1,0 +1,23 @@
+#!/bin/sh
+
+[ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ] || exit 0
+
+is_true() {
+	case "${1:-}" in
+		1|on|true|yes|enabled) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+enabled="$(uci -q get crossdesk.main.enabled 2>/dev/null || true)"
+is_true "$enabled" || exit 0
+
+ip_mode="$(uci -q get crossdesk.main.external_ip_mode 2>/dev/null || true)"
+[ "$ip_mode" = "iface" ] || exit 0
+
+wan_iface="$(uci -q get crossdesk.main.wan_interface 2>/dev/null || true)"
+[ -n "$wan_iface" ] || wan_iface="wan"
+[ "$INTERFACE" = "$wan_iface" ] || exit 0
+
+logger -t crossdesk "Interface '${INTERFACE}' event '${ACTION}', checking external IP change"
+/usr/share/crossdesk/crossdesk-ip-sync.sh --sync &

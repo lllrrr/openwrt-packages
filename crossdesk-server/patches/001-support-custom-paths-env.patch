@@ -1,0 +1,107 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -8,6 +8,8 @@
+ #define _MAIN_H_
+ 
+ #include <cstdint>
++#include <cstdlib>
++#include <filesystem>
+ #include <iostream>
+ #include <stdexcept>
+ #include <string>
+@@ -17,6 +19,18 @@
+ 
+ namespace {
+ 
++std::string EnvNonEmpty(const char* name) {
++  const char* raw = std::getenv(name);
++  return (raw && *raw) ? std::string(raw) : std::string();
++}
++
++std::string TrimTrailingSlash(std::string path) {
++  while (path.size() > 1 && path.back() == '/') {
++    path.pop_back();
++  }
++  return path;
++}
++
+ uint16_t ParsePort(const std::string& port) {
+   size_t parsed_len = 0;
+   int value = 0;
+@@ -43,13 +57,51 @@
+   std::string certs_dir = "/var/lib/crossdesk/certs";
+   std::string db_path = "/var/lib/crossdesk/db/crossdesk-server.db";
+ 
++  const std::string data_dir =
++      TrimTrailingSlash(EnvNonEmpty("CROSSDESK_DATA_DIR"));
++  if (!data_dir.empty()) {
++    certs_dir = data_dir + "/certs";
++    db_path = data_dir + "/db/crossdesk-server.db";
++  }
++  const std::string certs_override =
++      TrimTrailingSlash(EnvNonEmpty("CROSSDESK_CERTS_DIR"));
++  if (!certs_override.empty()) {
++    certs_dir = certs_override;
++  }
++  const std::string db_override = EnvNonEmpty("CROSSDESK_DB_PATH");
++  if (!db_override.empty()) {
++    db_path = db_override;
++  }
++  const std::string log_override =
++      TrimTrailingSlash(EnvNonEmpty("CROSSDESK_LOG_DIR"));
++  if (!log_override.empty()) {
++    log_dir = log_override;
++  }
++
+   if (argc > 1) {
+     port = argv[1];
+   }
+ 
+-  InitLogger(log_dir);
+-
+   try {
++    std::error_code fs_ec;
++    const auto db_parent = std::filesystem::path(db_path).parent_path();
++    if (!db_parent.empty()) {
++      std::filesystem::create_directories(db_parent, fs_ec);
++      if (fs_ec) {
++        throw std::runtime_error("Failed to create db directory '" +
++                                 db_parent.string() + "': " + fs_ec.message());
++      }
++    }
++    if (EnvNonEmpty("CROSSDESK_TLS_CERT_FILE").empty() && !certs_dir.empty()) {
++      std::filesystem::create_directories(certs_dir, fs_ec);
++      if (fs_ec) {
++        throw std::runtime_error("Failed to create certs directory '" +
++                                 certs_dir + "': " + fs_ec.message());
++      }
++    }
++
++    InitLogger(log_dir);
++
+     SignalServer s(ParsePort(port), certs_dir, db_path);
+     s.Run();
+   } catch (std::exception& e) {
+--- a/src/signal_server.cpp
++++ b/src/signal_server.cpp
+@@ -294,8 +294,18 @@
+ }
+ 
+ void SignalServer::ReloadTlsContext() {
+-  const auto cert = certs_dir_ + "/api.crossdesk.cn_bundle.crt";
+-  const auto key = certs_dir_ + "/api.crossdesk.cn.key";
++  const auto cert_override = EnvString("CROSSDESK_TLS_CERT_FILE");
++  const auto key_override = EnvString("CROSSDESK_TLS_KEY_FILE");
++  if (cert_override.empty() != key_override.empty()) {
++    throw std::invalid_argument(
++        "CROSSDESK_TLS_CERT_FILE and CROSSDESK_TLS_KEY_FILE must both be set");
++  }
++  const auto cert = cert_override.empty()
++                        ? (certs_dir_ + "/api.crossdesk.cn_bundle.crt")
++                        : cert_override;
++  const auto key = key_override.empty()
++                       ? (certs_dir_ + "/api.crossdesk.cn.key")
++                       : key_override;
+   auto stamp = [](const std::string& path) {
+     return std::to_string(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(

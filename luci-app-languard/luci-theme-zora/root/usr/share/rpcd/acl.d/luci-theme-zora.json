@@ -51,7 +51,8 @@
 					"updatecheck",
 					"updatestatus",
 					"wallpaperget",
-					"evloglist"
+					"evloglist",
+					"appendpoints"
 				],
 				"system": [
 					"board",

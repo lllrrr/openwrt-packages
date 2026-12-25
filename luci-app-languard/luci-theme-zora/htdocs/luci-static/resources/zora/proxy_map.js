@@ -10,9 +10,89 @@ var stripEmoji = zrpc.stripEmoji;
 var toast = zrpc.toast;
 
 var SVG_CHEVRON = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+var SVG_ZOOM_IN = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+var SVG_ZOOM_OUT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+var SVG_BOX_ZOOM = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke-dasharray="3.5 2.5"/><path d="M12 9v6M9 12h6"/></svg>';
+var SVG_RESET_VIEW = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
 
+var MAP_W = 800;
+var MAP_H = 380;
+var MAP_ASPECT = MAP_W / MAP_H;
+var MIN_VP_W = 100;
+var MAX_VP_W = 800;
+var PRESET_GLOBAL = { x: 0, y: 0, w: 800, h: 380 };
+var PRESET_APAC = { x: 475, y: 68, w: 320, h: 176 };
 var VIEWBOX_GLOBAL = '0 0 800 380';
 var VIEWBOX_APAC = '475 68 320 176';
+
+function clampViewport(vp, preserveAspect) {
+	var w = Number(vp && vp.w);
+	if (!isFinite(w) || w <= 0) w = MAX_VP_W;
+	w = Math.max(MIN_VP_W, Math.min(MAX_VP_W, w));
+	var h;
+	if (preserveAspect === false && vp && isFinite(Number(vp.h)) && Number(vp.h) > 0) {
+		h = Math.max(MIN_VP_W / MAP_ASPECT, Math.min(MAP_H, Number(vp.h)));
+	} else {
+		h = w / MAP_ASPECT;
+	}
+	var x = Number(vp && vp.x);
+	var y = Number(vp && vp.y);
+	if (!isFinite(x)) x = 0;
+	if (!isFinite(y)) y = 0;
+	x = Math.max(0, Math.min(MAP_W - w, x));
+	y = Math.max(0, Math.min(MAP_H - h, y));
+	return {
+		x: Math.round(x * 100) / 100,
+		y: Math.round(y * 100) / 100,
+		w: Math.round(w * 100) / 100,
+		h: Math.round(h * 100) / 100
+	};
+}
+
+function formatViewBox(vp) {
+	return vp.x.toFixed(2) + ' ' + vp.y.toFixed(2) + ' ' + vp.w.toFixed(2) + ' ' + vp.h.toFixed(2);
+}
+
+function viewportScale(vp) {
+	var w = (vp && isFinite(vp.w) && vp.w > 0) ? vp.w : MAX_VP_W;
+	return Math.max(0.18, Math.min(1, w / MAX_VP_W));
+}
+
+function screenToSvg(svg, clientX, clientY) {
+	if (!svg) return null;
+	var ctm = svg.getScreenCTM && svg.getScreenCTM();
+	if (ctm && typeof ctm.inverse === 'function' && typeof svg.createSVGPoint === 'function') {
+		try {
+			var pt = svg.createSVGPoint();
+			pt.x = clientX;
+			pt.y = clientY;
+			var inv = pt.matrixTransform(ctm.inverse());
+			if (isFinite(inv.x) && isFinite(inv.y)) {
+				return { x: inv.x, y: inv.y };
+			}
+		} catch (e) {}
+	}
+	var rect = svg.getBoundingClientRect();
+	var vb = svg.viewBox && svg.viewBox.baseVal;
+	if (!rect.width || !rect.height || !vb || !vb.width || !vb.height) return null;
+	var scale = Math.min(rect.width / vb.width, rect.height / vb.height);
+	var drawW = vb.width * scale;
+	var drawH = vb.height * scale;
+	var offX = rect.left + (rect.width - drawW) / 2;
+	var offY = rect.top + (rect.height - drawH) / 2;
+	return {
+		x: vb.x + (clientX - offX) / scale,
+		y: vb.y + (clientY - offY) / scale
+	};
+}
+
+function prefersReducedMotion() {
+	try {
+		return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+	} catch (e) {
+		return false;
+	}
+}
 
 function asArr(v) {
 	return Array.isArray(v) ? v : [];
@@ -835,11 +915,152 @@ return baseclass.extend({
 		inst.ledgerTab = 'nodes';
 		inst.mode = 'all';
 		inst.zoom = 'global';
+		inst.vp = Object.assign({}, PRESET_GLOBAL);
+		inst.customZoom = false;
+		inst.boxZoomMode = false;
+		inst._didDrag = false;
+		inst._gestureActive = false;
+		inst._pendingRender = false;
+		inst._animRaf = 0;
+		inst._panRaf = 0;
+		inst._zoomRenderTimer = 0;
+		inst._boundKeyEvt = false;
 		inst.maskWanIp = false;
 		inst.selected = null;
 		inst.drawerEl = null;
 		inst._boundCloseEvt = false;
 		return inst;
+	},
+
+	getPresetViewport: function(name) {
+		return Object.assign({}, (name === 'apac') ? PRESET_APAC : PRESET_GLOBAL);
+	},
+
+	isAtActivePreset: function(vp) {
+		var p = this.getPresetViewport(this.zoom);
+		return Math.abs(vp.x - p.x) < 0.8 &&
+			Math.abs(vp.y - p.y) < 0.8 &&
+			Math.abs(vp.w - p.w) < 0.8 &&
+			Math.abs(vp.h - p.h) < 0.8;
+	},
+
+	stopCameraAnim: function() {
+		if (this._animRaf) {
+			cancelAnimationFrame(this._animRaf);
+			this._animRaf = 0;
+		}
+		if (this._panRaf) {
+			cancelAnimationFrame(this._panRaf);
+			this._panRaf = 0;
+		}
+		if (this._zoomRenderTimer) {
+			clearTimeout(this._zoomRenderTimer);
+			this._zoomRenderTimer = 0;
+		}
+	},
+
+	applyLiveViewport: function(stage, svg) {
+		if (!stage) stage = byId(this.ov, 'zora-pm-stage');
+		if (!svg && stage) svg = stage.querySelector('.zora-pm-svg');
+		if (svg) {
+			svg.setAttribute('viewBox', formatViewBox(this.vp));
+			svg.style.setProperty('--pm-s', viewportScale(this.vp).toFixed(3));
+		}
+		if (stage) {
+			var canPan = this.vp.w < 799 && !this.boxZoomMode;
+			stage.classList.toggle('is-pannable', canPan);
+			stage.classList.toggle('is-boxzoom', !!this.boxZoomMode);
+			var badge = stage.querySelector('#zora-pm-zoom-badge');
+			if (badge) {
+				badge.textContent = (MAP_W / this.vp.w).toFixed(1) + '×';
+				badge.hidden = !this.customZoom;
+			}
+			var resetBtn = stage.querySelector('[data-pm-ctrl="reset"]');
+			if (resetBtn) resetBtn.hidden = !this.customZoom;
+			var inBtn = stage.querySelector('[data-pm-ctrl="in"]');
+			if (inBtn) inBtn.disabled = (this.vp.w <= MIN_VP_W + 0.5);
+			var outBtn = stage.querySelector('[data-pm-ctrl="out"]');
+			if (outBtn) outBtn.disabled = (this.vp.w >= MAX_VP_W - 0.5);
+			var boxBtn = stage.querySelector('[data-pm-ctrl="box"]');
+			if (boxBtn) {
+				boxBtn.classList.toggle('is-active', !!this.boxZoomMode);
+				boxBtn.setAttribute('aria-pressed', this.boxZoomMode ? 'true' : 'false');
+			}
+		}
+	},
+
+	scheduleZoomRender: function(delayMs) {
+		var self = this;
+		if (this._zoomRenderTimer) clearTimeout(this._zoomRenderTimer);
+		this._zoomRenderTimer = setTimeout(function() {
+			self._zoomRenderTimer = 0;
+			if (!self._gestureActive && self.mode !== 'ledger') {
+				self.render();
+			}
+		}, delayMs || 120);
+	},
+
+	animateViewportTo: function(targetVp, opts) {
+		var self = this;
+		opts = opts || {};
+		var target = clampViewport(targetVp, opts.preserveAspect);
+		this.stopCameraAnim();
+		this.customZoom = (opts.customZoom != null) ? !!opts.customZoom : !this.isAtActivePreset(target);
+
+		var stage = byId(this.ov, 'zora-pm-stage');
+		var svg = stage ? stage.querySelector('.zora-pm-svg') : null;
+		if (!stage || !svg || prefersReducedMotion() || this.mode === 'ledger') {
+			this.vp = target;
+			this.render();
+			return;
+		}
+
+		var start = Object.assign({}, this.vp);
+		var dur = opts.duration || 220;
+		var t0 = performance.now();
+		var step = function(now) {
+			var t = Math.min(1, (now - t0) / dur);
+			var ease = 1 - Math.pow(1 - t, 3);
+			self.vp = {
+				x: start.x + (target.x - start.x) * ease,
+				y: start.y + (target.y - start.y) * ease,
+				w: start.w + (target.w - start.w) * ease,
+				h: start.h + (target.h - start.h) * ease
+			};
+			self.applyLiveViewport(stage, svg);
+			if (t < 1) {
+				self._animRaf = requestAnimationFrame(step);
+			} else {
+				self._animRaf = 0;
+				self.vp = target;
+				if (!self._gestureActive && self.mode !== 'ledger') {
+					self.render();
+				}
+			}
+		};
+		this._animRaf = requestAnimationFrame(step);
+	},
+
+	zoomByFactor: function(factor, anchorSvg, centerOnAnchor) {
+		var newW = Math.max(MIN_VP_W, Math.min(MAX_VP_W, this.vp.w / factor));
+		var newH = newW / MAP_ASPECT;
+		var x, y;
+		if (anchorSvg && centerOnAnchor) {
+			x = anchorSvg.x - newW / 2;
+			y = anchorSvg.y - newH / 2;
+		} else if (anchorSvg) {
+			var rx = (anchorSvg.x - this.vp.x) / this.vp.w;
+			var ry = (anchorSvg.y - this.vp.y) / this.vp.h;
+			x = anchorSvg.x - rx * newW;
+			y = anchorSvg.y - ry * newH;
+		} else {
+			var cx = this.vp.x + this.vp.w / 2;
+			var cy = this.vp.y + this.vp.h / 2;
+			x = cx - newW / 2;
+			y = cy - newH / 2;
+		}
+		var target = clampViewport({ x: x, y: y, w: newW, h: newH });
+		this.animateViewportTo(target, { customZoom: !this.isAtActivePreset(target) });
 	},
 
 	buildShell: function(cfg, meta) {
@@ -854,7 +1075,10 @@ return baseclass.extend({
 			'title': en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口',
 			'click': function() {
 				self.zoom = (self.zoom === 'global') ? 'apac' : 'global';
-				self.render();
+				self.customZoom = false;
+				self.boxZoomMode = false;
+				self.syncHeader(self.data ? normalizeProxyModel(self.data) : null);
+				self.animateViewportTo(self.getPresetViewport(self.zoom), { customZoom: false, preserveAspect: false });
 			}
 		}, this.zoom === 'apac' ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球'));
 
@@ -995,9 +1219,16 @@ return baseclass.extend({
 		var en = zi18n.isEn();
 
 		if (this.mode === 'ledger') {
+			this.stopCameraAnim();
 			var lModel = this.data ? normalizeProxyModel(this.data) : null;
 			this.syncHeader(lModel);
 			this.renderLedger(body, lModel);
+			return;
+		}
+
+		// Never tear down the SVG mid-pan or mid-box-select; defer until pointerup
+		if (this._gestureActive) {
+			this._pendingRender = true;
 			return;
 		}
 
@@ -1010,9 +1241,10 @@ return baseclass.extend({
 		var model = normalizeProxyModel(this.data);
 		this.syncHeader(model);
 
-		var isApac = this.zoom === 'apac';
-		var s = isApac ? 0.44 : 1; // scale SVG strokes, pin radii, and font sizes when zoomed in
-		var viewBox = isApac ? VIEWBOX_APAC : VIEWBOX_GLOBAL;
+		if (!this.vp) this.vp = this.getPresetViewport(this.zoom);
+		var s = viewportScale(this.vp);
+		var isZoomed = this.vp.w < 760;
+		var viewBox = formatViewBox(this.vp);
 
 		var hub = model.hub || {};
 		var hubGeo = resolveHubGeo(hub);
@@ -1020,12 +1252,63 @@ return baseclass.extend({
 
 		var showEgress = (this.mode === 'all' || this.mode === 'egress');
 		var showIngress = (this.mode === 'all' || this.mode === 'ingress');
+		var atkLimit = (this.mode === 'ingress') ? 8 : 5;
+
+		// Pre-compute deterministic micro-separation (spiderfy) for stacked same-CC layers
+		var ccSlots = {};
+		function registerCCSlot(cc, layer) {
+			if (!cc) return;
+			if (!ccSlots[cc]) ccSlots[cc] = [];
+			if (ccSlots[cc].indexOf(layer) === -1) ccSlots[cc].push(layer);
+		}
+		if (showEgress) {
+			model.egress_regions.forEach(function(r) { registerCCSlot(r.cc, 'egress'); });
+			model.direct_egress.regions.forEach(function(dr) {
+				if (dr.cc !== hubGeo.cc) registerCCSlot(dr.cc, 'direct');
+			});
+		}
+		if (showIngress) {
+			model.attack_countries.slice(0, atkLimit).forEach(function(ac) {
+				if (ac && ac.cc) registerCCSlot(String(ac.cc).toUpperCase(), 'attack');
+			});
+			if (model.trusted_proxies.length > 0) {
+				var tp0Pre = model.trusted_proxies[0] || {};
+				var tpCCPre = String(tp0Pre.cc || '').trim().toUpperCase();
+				if (tpCCPre && tpCCPre !== hubGeo.cc && CC_COORDS[tpCCPre]) {
+					registerCCSlot(tpCCPre, 'proxy');
+				}
+			}
+		}
+		function applySpiderfy(pt, cc, layer) {
+			var slots = ccSlots[cc];
+			if (!slots || slots.length < 2) return pt;
+			var slotIdx = slots.indexOf(layer);
+			if (slotIdx < 0) return pt;
+			var dx = 0;
+			var dy = 0;
+			if (slots.length === 2) {
+				var sign = slotIdx === 0 ? -1 : 1;
+				dx = sign * 3.2 * s;
+				dy = sign * 1.6 * s;
+			} else {
+				var angle = (-90 + slotIdx * (360 / slots.length)) * Math.PI / 180;
+				var radius = (slots.length === 3 ? 3.8 : 4.2) * s;
+				dx = Math.cos(angle) * radius;
+				dy = Math.sin(angle) * radius;
+			}
+			return [
+				Math.round((pt[0] + dx) * 10) / 10,
+				Math.round((pt[1] + dy) * 10) / 10
+			];
+		}
 
 		var arcsSvg = [];
 		var flowArcsSvg = [];
+		var arcHitsSvg = [];
 		var nodesSvg = [];
 		var labelCandidates = [];
 		var pinMeta = {};
+		var arcHitSw = (11 * s).toFixed(2);
 
 		// --- 1) Proxy Egress Arcs & Region Pins ---
 		if (showEgress) {
@@ -1036,24 +1319,29 @@ return baseclass.extend({
 				if (Math.abs(pt[0] - hubPx[0]) < 4 && Math.abs(pt[1] - hubPx[1]) < 4) {
 					pt = [Math.round((pt[0] + 14 * s) * 10) / 10, Math.round((pt[1] + 8 * s) * 10) / 10];
 				}
+				pt = applySpiderfy(pt, r.cc, 'egress');
 				var arc = buildArcGeometry(hubPx, pt);
 				var sw = Math.min(3.6, Math.max(1.4, 1.4 + Math.log10(1 + (r.total_bytes || 0) / 1048576) * 0.65 + (r.active_flows > 0 ? 0.4 : 0))) * s;
 				var isAct = r.active_flows > 0;
+				var pinId = 'egress:' + r.cc;
 
 				arcsSvg.push(
-					'<path class="zora-pm-arc is-egress' + (isAct ? ' is-active' : '') + '" d="' + arc.d + '" stroke-width="' + sw.toFixed(2) + '" />'
+					'<path class="zora-pm-arc is-egress' + (isAct ? ' is-active' : '') + '" data-pm-arc-id="' + esc(pinId) + '" d="' + arc.d + '" stroke-width="' + sw.toFixed(2) + '" />'
 				);
 				if (isAct) {
 					flowArcsSvg.push(
 						'<path class="zora-pm-arc-flow is-egress" d="' + arc.d + '" stroke-width="' + Math.max(1.2 * s, sw * 0.72).toFixed(2) + '" stroke-dasharray="' + (5 * s).toFixed(1) + ' ' + (11 * s).toFixed(1) + '" />'
 					);
 				}
+				arcHitsSvg.push(
+					'<path class="zora-pm-arc-hit" d="' + arc.d + '" data-pm-kind="egress" data-pm-cc="' + esc(r.cc) + '" data-pm-key="' + esc(r.cc) + '" data-pm-id="' + esc(pinId) + '" stroke="transparent" stroke-width="' + arcHitSw + '" fill="none" />'
+				);
 
-				var pinId = 'egress:' + r.cc;
 				var isSel = !!(this.selected && this.selected.kind === 'egress' && this.selected.key === r.cc);
 				var rad = (isAct ? 5.2 : 3.9) * s;
 				if (r.total_bytes > 1073741824) rad += 0.9 * s;
 				if (isSel) rad += 1.0 * s;
+				var hitRad = Math.max(10 * s, rad + 5 * s);
 
 				pinMeta[pinId] = {
 					cc: r.cc,
@@ -1070,12 +1358,13 @@ return baseclass.extend({
 					'<g class="zora-pm-node is-egress' + (isAct ? ' is-active' : '') + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="egress" data-pm-cc="' + esc(r.cc) + '" data-pm-key="' + esc(r.cc) + '" data-pm-id="' + esc(pinId) + '" ' +
 					'tabindex="0" role="button" aria-label="' + esc(info.label + (en ? ' Proxy Egress' : ' 代理出口')) + '">' +
+						'<circle class="zora-pm-hit" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + hitRad.toFixed(1) + '" fill="transparent" />' +
 						(isAct ? '<circle class="zora-pm-halo is-egress" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + (rad + 4.2 * s).toFixed(1) + '" />' : '') +
 						'<circle class="zora-pm-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + rad.toFixed(1) + '" />' +
 					'</g>'
 				);
 
-				if (isAct || idx < 10 || isApac || isSel) {
+				if (isAct || idx < 10 || isZoomed || isSel) {
 					var off = LABEL_OFFSETS[r.cc] || [8, -5, 'start'];
 					var latBonus = r.min_latency_ms != null ? Math.max(0, 300 - Math.min(300, r.min_latency_ms)) : 0;
 					var prio = (isSel ? 900000 : (isAct ? 200000 : 10000)) +
@@ -1108,23 +1397,28 @@ return baseclass.extend({
 					pt = projectLonLat(domLon, domLat);
 				} else {
 					pt = projectLonLat(info.lon, info.lat);
+					pt = applySpiderfy(pt, dr.cc, 'direct');
 				}
 				var arc = buildArcGeometry(hubPx, pt, -1);
 				var sw = Math.min(2.8, Math.max(1.3, 1.3 + Math.log10(1 + dr.active_flows) * 1.1)) * s;
 				var isAct = dr.active_flows > 0;
+				var pinId = 'direct:' + dr.cc;
 
 				arcsSvg.push(
-					'<path class="zora-pm-arc is-direct' + (isAct ? ' is-active' : '') + '" d="' + arc.d + '" stroke-width="' + sw.toFixed(2) + '" />'
+					'<path class="zora-pm-arc is-direct' + (isAct ? ' is-active' : '') + '" data-pm-arc-id="' + esc(pinId) + '" d="' + arc.d + '" stroke-width="' + sw.toFixed(2) + '" />'
 				);
 				if (isAct) {
 					flowArcsSvg.push(
 						'<path class="zora-pm-arc-flow is-direct" d="' + arc.d + '" stroke-width="' + Math.max(1.1 * s, sw * 0.72).toFixed(2) + '" stroke-dasharray="' + (4 * s).toFixed(1) + ' ' + (10 * s).toFixed(1) + '" />'
 					);
 				}
+				arcHitsSvg.push(
+					'<path class="zora-pm-arc-hit" d="' + arc.d + '" data-pm-kind="direct" data-pm-cc="' + esc(dr.cc) + '" data-pm-key="' + esc(dr.cc) + '" data-pm-id="' + esc(pinId) + '" stroke="transparent" stroke-width="' + arcHitSw + '" fill="none" />'
+				);
 
-				var pinId = 'direct:' + dr.cc;
 				var isSel = !!(this.selected && this.selected.kind === 'direct' && this.selected.key === dr.cc);
 				var rad = (isAct ? 4.1 : 3.2) * s + (isSel ? 0.9 * s : 0);
+				var hitRad = Math.max(10 * s, rad + 5 * s);
 
 				pinMeta[pinId] = {
 					cc: dr.cc,
@@ -1141,11 +1435,12 @@ return baseclass.extend({
 					'<g class="zora-pm-node is-direct' + (isAct ? ' is-active' : '') + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="direct" data-pm-cc="' + esc(dr.cc) + '" data-pm-key="' + esc(dr.cc) + '" data-pm-id="' + esc(pinId) + '" ' +
 					'tabindex="0" role="button" aria-label="' + esc(info.label + (en ? ' Direct Egress' : ' 直连出口')) + '">' +
+						'<circle class="zora-pm-hit" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + hitRad.toFixed(1) + '" fill="transparent" />' +
 						'<circle class="zora-pm-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + rad.toFixed(1) + '" />' +
 					'</g>'
 				);
 
-				if (dr.cc === hubGeo.cc || isAct || isSel) {
+				if (dr.cc === hubGeo.cc || isAct || isZoomed || isSel) {
 					var offD = DIRECT_LABEL_OFFSETS[dr.cc] || [-7, 11, 'end'];
 					labelCandidates.push({
 						x: pt[0] + offD[0] * s,
@@ -1170,6 +1465,7 @@ return baseclass.extend({
 				var tpPt;
 				if (tpCC && tpCC !== hubGeo.cc && CC_COORDS[tpCC]) {
 					tpPt = projectLonLat(CC_COORDS[tpCC][0], CC_COORDS[tpCC][1]);
+					tpPt = applySpiderfy(tpPt, tpCC, 'proxy');
 				} else {
 					tpPt = [
 						Math.round((hubPx[0] - 46 * s) * 10) / 10,
@@ -1177,14 +1473,17 @@ return baseclass.extend({
 					];
 				}
 				var tpArc = buildArcGeometry(tpPt, hubPx, -1);
-				arcsSvg.push('<path class="zora-pm-arc is-ingress is-active" d="' + tpArc.d + '" stroke-width="' + (1.8 * s).toFixed(2) + '" />');
-				flowArcsSvg.push('<path class="zora-pm-arc-flow is-ingress" d="' + tpArc.d + '" stroke-width="' + (1.3 * s).toFixed(2) + '" stroke-dasharray="' + (4.5 * s).toFixed(1) + ' ' + (9.5 * s).toFixed(1) + '" />');
-
 				var tpId = 'ingress:proxy';
+				arcsSvg.push('<path class="zora-pm-arc is-ingress is-active" data-pm-arc-id="' + tpId + '" d="' + tpArc.d + '" stroke-width="' + (1.8 * s).toFixed(2) + '" />');
+				flowArcsSvg.push('<path class="zora-pm-arc-flow is-ingress" d="' + tpArc.d + '" stroke-width="' + (1.3 * s).toFixed(2) + '" stroke-dasharray="' + (4.5 * s).toFixed(1) + ' ' + (9.5 * s).toFixed(1) + '" />');
+				arcHitsSvg.push('<path class="zora-pm-arc-hit" d="' + tpArc.d + '" data-pm-kind="ingress" data-pm-key="proxy" data-pm-id="' + tpId + '" stroke="transparent" stroke-width="' + arcHitSw + '" fill="none" />');
+
 				var tpSel = !!(this.selected && this.selected.kind === 'ingress' && this.selected.key === 'proxy');
 				var tpLabel = model.lucky
 					? (en ? 'Proxy · Lucky' : '反代 · Lucky')
 					: ((en ? 'Proxy · ' : '反代 · ') + model.trusted_proxies.length);
+				var tpRad = 4.2 * s;
+				var tpHitRad = Math.max(10 * s, tpRad + 5 * s);
 
 				pinMeta[tpId] = {
 					title: model.lucky ? (en ? 'Lucky Reverse Proxy' : 'Lucky 反向代理') : (en ? 'Trusted Reverse Proxy' : '受信任反向代理'),
@@ -1200,8 +1499,9 @@ return baseclass.extend({
 					'<g class="zora-pm-node is-ingress is-active' + (tpSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="ingress" data-pm-key="proxy" data-pm-id="' + tpId + '" ' +
 					'tabindex="0" role="button" aria-label="' + (en ? 'Reverse Proxy Ingress' : '反向代理入口') + '">' +
+						'<circle class="zora-pm-hit" cx="' + tpPt[0] + '" cy="' + tpPt[1] + '" r="' + tpHitRad.toFixed(1) + '" fill="transparent" />' +
 						'<circle class="zora-pm-halo is-ingress" cx="' + tpPt[0] + '" cy="' + tpPt[1] + '" r="' + (7.5 * s).toFixed(1) + '" />' +
-						'<circle class="zora-pm-dot" cx="' + tpPt[0] + '" cy="' + tpPt[1] + '" r="' + (4.2 * s).toFixed(1) + '" />' +
+						'<circle class="zora-pm-dot" cx="' + tpPt[0] + '" cy="' + tpPt[1] + '" r="' + tpRad.toFixed(1) + '" />' +
 					'</g>'
 				);
 				labelCandidates.push({
@@ -1224,14 +1524,17 @@ return baseclass.extend({
 				];
 				var wgArc = buildArcGeometry(wgPt, hubPx, 1);
 				var wgLive = model.wg.running && model.wg.listening;
-				arcsSvg.push('<path class="zora-pm-arc is-wg' + (wgLive ? ' is-active' : '') + '" d="' + wgArc.d + '" stroke-width="' + (1.7 * s).toFixed(2) + '" />');
+				var wgId = 'ingress:wg';
+				arcsSvg.push('<path class="zora-pm-arc is-wg' + (wgLive ? ' is-active' : '') + '" data-pm-arc-id="' + wgId + '" d="' + wgArc.d + '" stroke-width="' + (1.7 * s).toFixed(2) + '" />');
 				if (wgLive) {
 					flowArcsSvg.push('<path class="zora-pm-arc-flow is-wg" d="' + wgArc.d + '" stroke-width="' + (1.25 * s).toFixed(2) + '" stroke-dasharray="' + (4 * s).toFixed(1) + ' ' + (9 * s).toFixed(1) + '" />');
 				}
+				arcHitsSvg.push('<path class="zora-pm-arc-hit" d="' + wgArc.d + '" data-pm-kind="ingress" data-pm-key="wg" data-pm-id="' + wgId + '" stroke="transparent" stroke-width="' + arcHitSw + '" fill="none" />');
 
-				var wgId = 'ingress:wg';
 				var wgSel = !!(this.selected && this.selected.kind === 'ingress' && this.selected.key === 'wg');
 				var wgLbl = 'WG · ' + model.wg.peer_count + (en ? ' peers' : ' 节点');
+				var wgRad = 4.0 * s;
+				var wgHitRad = Math.max(10 * s, wgRad + 5 * s);
 
 				pinMeta[wgId] = {
 					title: en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道',
@@ -1247,7 +1550,8 @@ return baseclass.extend({
 					'<g class="zora-pm-node is-wg' + (wgLive ? ' is-active' : '') + (wgSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="ingress" data-pm-key="wg" data-pm-id="' + wgId + '" ' +
 					'tabindex="0" role="button" aria-label="' + (en ? 'WireGuard Tunnel Ingress' : 'WireGuard 隧道入口') + '">' +
-						'<circle class="zora-pm-dot" cx="' + wgPt[0] + '" cy="' + wgPt[1] + '" r="' + (4.0 * s).toFixed(1) + '" />' +
+						'<circle class="zora-pm-hit" cx="' + wgPt[0] + '" cy="' + wgPt[1] + '" r="' + wgHitRad.toFixed(1) + '" fill="transparent" />' +
+						'<circle class="zora-pm-dot" cx="' + wgPt[0] + '" cy="' + wgPt[1] + '" r="' + wgRad.toFixed(1) + '" />' +
 					'</g>'
 				);
 				labelCandidates.push({
@@ -1263,7 +1567,6 @@ return baseclass.extend({
 			}
 
 			// 3c) 24h Blocked / Attack Origins
-			var atkLimit = (this.mode === 'ingress') ? 8 : 5;
 			model.attack_countries.slice(0, atkLimit).forEach(function(ac) {
 				if (!ac || !ac.cc) return;
 				var cc = String(ac.cc).toUpperCase();
@@ -1272,6 +1575,7 @@ return baseclass.extend({
 				if (Math.abs(pt[0] - hubPx[0]) < 8 && Math.abs(pt[1] - hubPx[1]) < 8) {
 					pt = [Math.round((pt[0] + 22 * s) * 10) / 10, Math.round((pt[1] + 18 * s) * 10) / 10];
 				}
+				pt = applySpiderfy(pt, cc, 'attack');
 				var fullArc = buildArcGeometry(pt, hubPx);
 				// Terminate arc cleanly at a shield-block perimeter ~14px before reaching Hub
 				var stopT = Math.max(0.55, Math.min(0.92, 1 - (14 * s) / Math.max(18 * s, fullArc.dist)));
@@ -1279,9 +1583,13 @@ return baseclass.extend({
 				var segArc = buildArcGeometry(pt, endPt);
 				var isSel = !!(this.selected && this.selected.kind === 'attack' && this.selected.key === cc);
 				var op = (this.mode === 'ingress') ? '0.88' : '0.52';
+				var atkId = 'attack:' + cc;
 
 				arcsSvg.push(
-					'<path class="zora-pm-arc is-attack" d="' + segArc.d + '" stroke-width="' + (1.35 * s).toFixed(2) + '" stroke-dasharray="' + (3.5 * s).toFixed(1) + ' ' + (4.5 * s).toFixed(1) + '" style="opacity:' + op + ';" />'
+					'<path class="zora-pm-arc is-attack" data-pm-arc-id="' + esc(atkId) + '" d="' + segArc.d + '" stroke-width="' + (1.35 * s).toFixed(2) + '" stroke-dasharray="' + (3.5 * s).toFixed(1) + ' ' + (4.5 * s).toFixed(1) + '" style="opacity:' + op + ';" />'
+				);
+				arcHitsSvg.push(
+					'<path class="zora-pm-arc-hit" d="' + segArc.d + '" data-pm-kind="attack" data-pm-cc="' + esc(cc) + '" data-pm-key="' + esc(cc) + '" data-pm-id="' + esc(atkId) + '" stroke="transparent" stroke-width="' + arcHitSw + '" fill="none" />'
 				);
 
 				// Perpendicular shield-block tick at endPt
@@ -1294,8 +1602,9 @@ return baseclass.extend({
 					'<line class="zora-pm-shield-tick" x1="' + (endPt[0] - px).toFixed(1) + '" y1="' + (endPt[1] - py).toFixed(1) + '" x2="' + (endPt[0] + px).toFixed(1) + '" y2="' + (endPt[1] + py).toFixed(1) + '" stroke-width="' + (1.7 * s).toFixed(2) + '" style="opacity:' + op + ';" />'
 				);
 
-				var atkId = 'attack:' + cc;
 				var cnt = Number(ac.count) || 0;
+				var atkRad = (3.2 + Math.min(1.6, Math.log10(1 + cnt) * 0.8)) * s;
+				var atkHitRad = Math.max(10 * s, atkRad + 5 * s);
 				pinMeta[atkId] = {
 					cc: cc,
 					title: info.label,
@@ -1311,11 +1620,12 @@ return baseclass.extend({
 					'<g class="zora-pm-node is-attack' + (isSel ? ' is-selected' : '') + '" ' +
 					'data-pm-kind="attack" data-pm-cc="' + esc(cc) + '" data-pm-key="' + esc(cc) + '" data-pm-id="' + esc(atkId) + '" ' +
 					'tabindex="0" role="button" aria-label="' + esc(info.label + (en ? ' Attack Origin' : ' 攻击源')) + '">' +
-						'<circle class="zora-pm-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + ((3.2 + Math.min(1.6, Math.log10(1 + cnt) * 0.8)) * s).toFixed(1) + '" />' +
+						'<circle class="zora-pm-hit" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + atkHitRad.toFixed(1) + '" fill="transparent" />' +
+						'<circle class="zora-pm-dot" cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + atkRad.toFixed(1) + '" />' +
 					'</g>'
 				);
 
-				if (this.mode === 'ingress' || isSel) {
+				if (this.mode === 'ingress' || isZoomed || isSel) {
 					var offA = LABEL_OFFSETS[cc] || [7, -4, 'start'];
 					labelCandidates.push({
 						x: pt[0] + offA[0] * s,
@@ -1346,6 +1656,7 @@ return baseclass.extend({
 
 		var hubSvg =
 			'<g class="zora-pm-hub' + (hubSel ? ' is-selected' : '') + '" data-pm-kind="hub" data-pm-key="hub" data-pm-id="hub:hub" tabindex="0" role="button" aria-label="' + (en ? 'Gateway' : '家庭路由网关') + '">' +
+				'<circle class="zora-pm-hit" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (12 * s).toFixed(1) + '" fill="transparent" />' +
 				'<circle class="zora-pm-hub-pulse" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (12 * s).toFixed(1) + '" />' +
 				'<circle class="zora-pm-hub-ring" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (7.5 * s).toFixed(1) + '" stroke-width="' + (1.5 * s).toFixed(2) + '" />' +
 				'<circle class="zora-pm-hub-core" cx="' + hubPx[0] + '" cy="' + hubPx[1] + '" r="' + (4.2 * s).toFixed(1) + '" />' +
@@ -1363,7 +1674,7 @@ return baseclass.extend({
 		var labelsSvg = cullLabelCandidates(labelCandidates, s);
 
 		var svgHtml =
-			'<svg class="zora-pm-svg" viewBox="' + viewBox + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + (en ? 'Zora Network Topology Map' : 'Zora 代理出入口拓扑地图') + '">' +
+			'<svg class="zora-pm-svg" viewBox="' + viewBox + '" style="--pm-s:' + s.toFixed(3) + ';" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + (en ? 'Zora Network Topology Map' : 'Zora 代理出入口拓扑地图') + '">' +
 				'<defs>' +
 					'<pattern id="zora-pm-dots" width="5" height="5" patternUnits="userSpaceOnUse">' +
 						'<circle cx="2.5" cy="2.5" r="0.85" class="zora-pm-dot-pat" />' +
@@ -1374,9 +1685,21 @@ return baseclass.extend({
 				'<path class="zora-pm-land-dots" d="' + LAND_PATH_D + '" fill="url(#zora-pm-dots)" />' +
 				'<g class="zora-pm-arcs-layer">' + arcsSvg.join('') + '</g>' +
 				'<g class="zora-pm-flows-layer">' + flowArcsSvg.join('') + '</g>' +
+				'<g class="zora-pm-arc-hits-layer">' + arcHitsSvg.join('') + '</g>' +
 				'<g class="zora-pm-nodes-layer">' + nodesSvg.join('') + hubSvg + '</g>' +
 				'<g class="zora-pm-labels-layer">' + labelsSvg.join('') + '</g>' +
 			'</svg>';
+
+		var zoomReadout = (MAP_W / this.vp.w).toFixed(1) + '×';
+		var stageCls = 'zora-pm-stage' + (this.boxZoomMode ? ' is-boxzoom' : (this.vp.w < 799 ? ' is-pannable' : ''));
+		var controlsHtml =
+			'<div class="zora-pm-controls" id="zora-pm-controls" role="toolbar" aria-label="' + esc(en ? 'Map zoom controls' : '地图缩放控制') + '">' +
+				'<span class="zora-pm-zoom-badge mono tabular" id="zora-pm-zoom-badge"' + (this.customZoom ? '' : ' hidden') + '>' + esc(zoomReadout) + '</span>' +
+				'<button type="button" class="zora-pm-ctrl-btn" data-pm-ctrl="in" title="' + esc(zi18n.t('pm.zoom_in')) + '" aria-label="' + esc(zi18n.t('pm.zoom_in')) + '"' + (this.vp.w <= MIN_VP_W + 0.5 ? ' disabled' : '') + '>' + SVG_ZOOM_IN + '</button>' +
+				'<button type="button" class="zora-pm-ctrl-btn" data-pm-ctrl="out" title="' + esc(zi18n.t('pm.zoom_out')) + '" aria-label="' + esc(zi18n.t('pm.zoom_out')) + '"' + (this.vp.w >= MAX_VP_W - 0.5 ? ' disabled' : '') + '>' + SVG_ZOOM_OUT + '</button>' +
+				'<button type="button" class="zora-pm-ctrl-btn' + (this.boxZoomMode ? ' is-active' : '') + '" data-pm-ctrl="box" aria-pressed="' + (this.boxZoomMode ? 'true' : 'false') + '" title="' + esc(zi18n.t('pm.box_zoom')) + '" aria-label="' + esc(zi18n.t('pm.box_zoom')) + '">' + SVG_BOX_ZOOM + '</button>' +
+				'<button type="button" class="zora-pm-ctrl-btn" data-pm-ctrl="reset" title="' + esc(zi18n.t('pm.reset_view')) + '" aria-label="' + esc(zi18n.t('pm.reset_view')) + '"' + (this.customZoom ? '' : ' hidden') + '>' + SVG_RESET_VIEW + '</button>' +
+			'</div>';
 
 		// --- 5) 4-Pill Telemetry Strip ---
 		var wgStatusTxt = !model.wg.available
@@ -1462,8 +1785,10 @@ return baseclass.extend({
 
 		body.innerHTML =
 			'<div class="zora-pm-wrap">' +
-				'<div class="zora-pm-stage" id="zora-pm-stage">' +
+				'<div class="' + stageCls + '" id="zora-pm-stage">' +
 					svgHtml +
+					'<div class="zora-pm-box" id="zora-pm-box" hidden></div>' +
+					controlsHtml +
 					'<div class="zora-pm-tooltip" id="zora-pm-tooltip" hidden></div>' +
 				'</div>' +
 				stripHtml +
@@ -1476,6 +1801,8 @@ return baseclass.extend({
 	bindStageEvents: function(body, model, pinMeta) {
 		var self = this;
 		var stage = body.querySelector('#zora-pm-stage') || byId(this.ov, 'zora-pm-stage');
+		var svg = stage ? stage.querySelector('.zora-pm-svg') : null;
+		var boxEl = stage ? stage.querySelector('#zora-pm-box') : null;
 		var tooltip = body.querySelector('#zora-pm-tooltip') || byId(this.ov, 'zora-pm-tooltip');
 
 		var maskBtn = body.querySelector('#zora-pm-wan-mask-btn') || byId(this.ov, 'zora-pm-wan-mask-btn');
@@ -1495,7 +1822,7 @@ return baseclass.extend({
 		}
 
 		function showTip(el, clientX, clientY) {
-			if (!stage || !tooltip) return;
+			if (!stage || !tooltip || self._gestureActive) return;
 			var pid = el.getAttribute('data-pm-id');
 			var meta = pid ? pinMeta[pid] : null;
 			if (!meta) return;
@@ -1531,21 +1858,61 @@ return baseclass.extend({
 			if (tooltip) tooltip.hidden = true;
 		}
 
+		function setArcHover(pid, on) {
+			if (!svg || !pid) return;
+			var arcs = svg.querySelectorAll('.zora-pm-arc');
+			for (var i = 0; i < arcs.length; i++) {
+				if (arcs[i].getAttribute('data-pm-arc-id') === pid) {
+					var arcEl = arcs[i];
+					arcEl.classList.toggle('is-arc-hover', !!on);
+					var baseSw = arcEl.getAttribute('data-base-sw');
+					if (!baseSw) {
+						baseSw = arcEl.getAttribute('stroke-width') || '1.6';
+						arcEl.setAttribute('data-base-sw', baseSw);
+					}
+					var n = Number(baseSw);
+					if (isFinite(n) && n > 0) {
+						arcEl.setAttribute('stroke-width', (on ? n * 1.38 : n).toFixed(2));
+					}
+				}
+			}
+		}
+
 		body.querySelectorAll('[data-pm-kind]').forEach(function(el) {
 			var kind = el.getAttribute('data-pm-kind');
 			var key = el.getAttribute('data-pm-key') || el.getAttribute('data-pm-cc') || '';
-			el.addEventListener('mouseenter', function(ev) { showTip(el, ev.clientX, ev.clientY); });
-			el.addEventListener('mousemove', function(ev) { showTip(el, ev.clientX, ev.clientY); });
-			el.addEventListener('mouseleave', hideTip);
-			el.addEventListener('focus', function() { showTip(el, null, null); });
-			el.addEventListener('blur', hideTip);
+			var pid = el.getAttribute('data-pm-id') || '';
+			el.addEventListener('mouseenter', function(ev) {
+				if (self._gestureActive) return;
+				setArcHover(pid, true);
+				showTip(el, ev.clientX, ev.clientY);
+			});
+			el.addEventListener('mousemove', function(ev) {
+				if (self._gestureActive) return;
+				showTip(el, ev.clientX, ev.clientY);
+			});
+			el.addEventListener('mouseleave', function() {
+				setArcHover(pid, false);
+				hideTip();
+			});
+			el.addEventListener('focus', function() {
+				setArcHover(pid, true);
+				showTip(el, null, null);
+			});
+			el.addEventListener('blur', function() {
+				setArcHover(pid, false);
+				hideTip();
+			});
 			el.addEventListener('click', function() {
+				if (self._didDrag || self.boxZoomMode) return;
+				setArcHover(pid, false);
 				hideTip();
 				self.openRegionDrawer(kind, key);
 			});
 			el.addEventListener('keydown', function(ev) {
 				if (ev.key === 'Enter' || ev.key === ' ') {
 					ev.preventDefault();
+					setArcHover(pid, false);
 					hideTip();
 					self.openRegionDrawer(kind, key);
 				}
@@ -1559,6 +1926,216 @@ return baseclass.extend({
 				self.openRegionDrawer(k, key);
 			});
 		});
+
+		// Floating Liquid Glass Map Controls Pill
+		if (stage) {
+			var ctrlWrap = stage.querySelector('#zora-pm-controls');
+			if (ctrlWrap) {
+				ctrlWrap.addEventListener('pointerdown', function(ev) { ev.stopPropagation(); });
+				ctrlWrap.addEventListener('dblclick', function(ev) { ev.stopPropagation(); });
+				ctrlWrap.querySelectorAll('[data-pm-ctrl]').forEach(function(btn) {
+					btn.addEventListener('click', function(ev) {
+						ev.stopPropagation();
+						var act = btn.getAttribute('data-pm-ctrl');
+						if (act === 'in') {
+							self.zoomByFactor(1.55);
+						} else if (act === 'out') {
+							self.zoomByFactor(1 / 1.55);
+						} else if (act === 'box') {
+							self.boxZoomMode = !self.boxZoomMode;
+							self.applyLiveViewport(stage, svg);
+						} else if (act === 'reset') {
+							self.customZoom = false;
+							self.boxZoomMode = false;
+							self.animateViewportTo(self.getPresetViewport(self.zoom), { customZoom: false, preserveAspect: false });
+						}
+					});
+				});
+			}
+
+			// Pinch / Cmd or Ctrl + Wheel Zoom (plain wheel passes straight through to page scroll)
+			stage.addEventListener('wheel', function(ev) {
+				if (!ev.ctrlKey && !ev.metaKey) return;
+				if (!svg) return;
+				ev.preventDefault();
+				self.stopCameraAnim();
+				hideTip();
+
+				var anchor = screenToSvg(svg, ev.clientX, ev.clientY);
+				if (!anchor) return;
+				var dy = Number(ev.deltaY) || 0;
+				if (ev.deltaMode === 1) dy *= 16;
+				dy = Math.max(-120, Math.min(120, dy));
+				var factor = Math.exp(dy * 0.008);
+				var newW = Math.max(MIN_VP_W, Math.min(MAX_VP_W, self.vp.w * factor));
+				var newH = newW / MAP_ASPECT;
+				var rx = (anchor.x - self.vp.x) / self.vp.w;
+				var ry = (anchor.y - self.vp.y) / self.vp.h;
+				var nextVp = clampViewport({
+					x: anchor.x - rx * newW,
+					y: anchor.y - ry * newH,
+					w: newW,
+					h: newH
+				});
+				self.vp = nextVp;
+				self.customZoom = !self.isAtActivePreset(nextVp);
+				if (!self._panRaf) {
+					self._panRaf = requestAnimationFrame(function() {
+						self._panRaf = 0;
+						self.applyLiveViewport(stage, svg);
+					});
+				}
+				self.scheduleZoomRender(120);
+			}, { passive: false });
+
+			// Double-Click empty map space to Zoom In 1.8x centered at cursor
+			stage.addEventListener('dblclick', function(ev) {
+				if (!svg) return;
+				if (ev.target && ev.target.closest && (ev.target.closest('.zora-pm-controls') || ev.target.closest('[data-pm-kind]'))) {
+					return;
+				}
+				var anchor = screenToSvg(svg, ev.clientX, ev.clientY);
+				if (!anchor) return;
+				hideTip();
+				self.zoomByFactor(1.8, anchor, true);
+			});
+
+			// Box-Select Zoom (armed or Shift+drag) & Drag-to-Pan (when zoomed in)
+			stage.addEventListener('pointerdown', function(ev) {
+				if (ev.button !== 0 || !svg) return;
+				if (ev.target && ev.target.closest && ev.target.closest('.zora-pm-controls')) return;
+
+				var isBox = !!(self.boxZoomMode || ev.shiftKey);
+				var isPan = !isBox && self.vp.w < 799;
+				if (!isBox && !isPan) return;
+
+				if (isBox) ev.preventDefault();
+
+				var startX = ev.clientX;
+				var startY = ev.clientY;
+				var startVp = Object.assign({}, self.vp);
+				var startCtm = svg.getScreenCTM && svg.getScreenCTM();
+				var scaleX = (startCtm && startCtm.a) ? startCtm.a : 1;
+				var scaleY = (startCtm && startCtm.d) ? startCtm.d : 1;
+				var stageRect = stage.getBoundingClientRect();
+				var moved = false;
+				var curX = startX;
+				var curY = startY;
+
+				function onMove(me) {
+					curX = me.clientX;
+					curY = me.clientY;
+					var dist = Math.hypot(curX - startX, curY - startY);
+					if (!moved) {
+						if (dist < 5) return;
+						moved = true;
+						self._didDrag = true;
+						self._gestureActive = true;
+						self.stopCameraAnim();
+						hideTip();
+						if (isPan) stage.classList.add('is-panning');
+					}
+
+					if (isBox && boxEl) {
+						var x0 = Math.max(0, Math.min(stageRect.width, Math.min(startX, curX) - stageRect.left));
+						var y0 = Math.max(0, Math.min(stageRect.height, Math.min(startY, curY) - stageRect.top));
+						var x1 = Math.max(0, Math.min(stageRect.width, Math.max(startX, curX) - stageRect.left));
+						var y1 = Math.max(0, Math.min(stageRect.height, Math.max(startY, curY) - stageRect.top));
+						boxEl.hidden = false;
+						boxEl.style.left = x0.toFixed(1) + 'px';
+						boxEl.style.top = y0.toFixed(1) + 'px';
+						boxEl.style.width = Math.max(0, x1 - x0).toFixed(1) + 'px';
+						boxEl.style.height = Math.max(0, y1 - y0).toFixed(1) + 'px';
+					} else if (isPan) {
+						var dxSvg = (curX - startX) / scaleX;
+						var dySvg = (curY - startY) / scaleY;
+						var nextVp = clampViewport({
+							x: startVp.x - dxSvg,
+							y: startVp.y - dySvg,
+							w: startVp.w,
+							h: startVp.h
+						}, false);
+						self.vp = nextVp;
+						self.customZoom = !self.isAtActivePreset(nextVp);
+						if (!self._panRaf) {
+							self._panRaf = requestAnimationFrame(function() {
+								self._panRaf = 0;
+								self.applyLiveViewport(stage, svg);
+							});
+						}
+					}
+				}
+
+				function onEnd(ue) {
+					window.removeEventListener('pointermove', onMove);
+					window.removeEventListener('pointerup', onEnd);
+					window.removeEventListener('pointercancel', onEnd);
+
+					stage.classList.remove('is-panning');
+					self._gestureActive = false;
+
+					var zoomedByBox = false;
+					if (isBox && boxEl) {
+						boxEl.hidden = true;
+						if (moved && ue.type !== 'pointercancel') {
+							var bx0 = Math.max(stageRect.left, Math.min(stageRect.right, Math.min(startX, curX)));
+							var by0 = Math.max(stageRect.top, Math.min(stageRect.bottom, Math.min(startY, curY)));
+							var bx1 = Math.max(stageRect.left, Math.min(stageRect.right, Math.max(startX, curX)));
+							var by1 = Math.max(stageRect.top, Math.min(stageRect.bottom, Math.max(startY, curY)));
+							if ((bx1 - bx0) >= 12 && (by1 - by0) >= 12) {
+								var p0 = screenToSvg(svg, bx0, by0);
+								var p1 = screenToSvg(svg, bx1, by1);
+								if (p0 && p1) {
+									var sx0 = Math.min(p0.x, p1.x);
+									var sx1 = Math.max(p0.x, p1.x);
+									var sy0 = Math.min(p0.y, p1.y);
+									var sy1 = Math.max(p0.y, p1.y);
+									var bw = Math.max(1, sx1 - sx0);
+									var bh = Math.max(1, sy1 - sy0);
+									var cx = (sx0 + sx1) / 2;
+									var cy = (sy0 + sy1) / 2;
+									var targetW = (bw / bh > MAP_ASPECT) ? bw : (bh * MAP_ASPECT);
+									targetW = Math.max(MIN_VP_W, Math.min(MAX_VP_W, targetW));
+									var targetH = targetW / MAP_ASPECT;
+									var targetVp = clampViewport({
+										x: cx - targetW / 2,
+										y: cy - targetH / 2,
+										w: targetW,
+										h: targetH
+									});
+									self.boxZoomMode = false;
+									self.applyLiveViewport(stage, svg);
+									self.animateViewportTo(targetVp, { customZoom: !self.isAtActivePreset(targetVp) });
+									zoomedByBox = true;
+								}
+							}
+						}
+					}
+
+					if (moved) {
+						setTimeout(function() { self._didDrag = false; }, 0);
+					}
+					if (!zoomedByBox && self._pendingRender) {
+						self._pendingRender = false;
+						self.render();
+					}
+				}
+
+				window.addEventListener('pointermove', onMove);
+				window.addEventListener('pointerup', onEnd);
+				window.addEventListener('pointercancel', onEnd);
+			});
+
+			if (!this._boundKeyEvt) {
+				this._boundKeyEvt = true;
+				window.addEventListener('keydown', function(ev) {
+					if (ev.key === 'Escape' && self.boxZoomMode) {
+						self.boxZoomMode = false;
+						self.applyLiveViewport();
+					}
+				});
+			}
+		}
 	},
 
 	renderLedger: function(body, model) {
