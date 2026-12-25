@@ -70,7 +70,7 @@ lib.eq(acl.write.uci, [ 'meshassistant' ], 'write UCI grant');
 
 const mk = lib.read('Makefile');
 
-lib.ok(/^PKG_VERSION:=3\.0\.3$/m.test(mk), 'version is 3.0.3');
+lib.ok(/^PKG_VERSION:=3\.0\.4$/m.test(mk), 'version is 3.0.4');
 lib.ok(/^PKG_RELEASE:=1$/m.test(mk), 'release is 1');
 lib.ok(/^define Package\/luci-app-meshassistant\/postrm$/m.test(mk),
 	'uninstall hook is defined');
@@ -208,6 +208,18 @@ const view = lib.read(viewPath);
 const colorRe = /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(|(?:^|[;{\s])(?:color|background(?:-color)?)\s*:/m;
 
 lib.ok(!colorRe.test(view), 'view contains no hardcoded colors');
+
+/*
+ * The desktop 36rem minimum for the Connected Devices table has a higher
+ * specificity than the generic phone reset, so the phone card layout must
+ * reset that table explicitly or it overflows the viewport.
+ */
+const css = lib.read('htdocs/luci-static/resources/view/meshassistant/meshassistant.css');
+const mobileCss = css.slice(css.indexOf('@media screen and (max-width: 900px)'));
+
+lib.ok(mobileCss.length > 0, 'stylesheet has a phone breakpoint');
+lib.ok(/\.meshassistant-status-scroll\s+\.meshassistant-status-table\.meshassistant-clients-table[^{]*\{[^}]*min-width:\s*0\s*;/.test(mobileCss),
+	'phone cards reset the Connected Devices table min-width');
 
 const workflow = lib.read('.github/workflows/build.yml');
 

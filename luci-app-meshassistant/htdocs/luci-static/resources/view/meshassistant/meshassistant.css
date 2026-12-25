@@ -421,6 +421,16 @@ html.dark .meshassistant-state-standby {
 		min-width: 0;
 	}
 
+	/*
+	 * The desktop 36rem minimum below the Mesh Status table uses an extra
+	 * class, so the generic reset above does not override it.  Reset it here
+	 * as well or the Connected Devices table stays 576px wide and its right
+	 * side is clipped on a phone.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-clients-table {
+		min-width: 0;
+	}
+
 	.meshassistant-status-scroll .meshassistant-status-table.table > .tr.table-titles {
 		display: none;
 	}

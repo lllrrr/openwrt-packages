@@ -497,6 +497,7 @@ function loadView(opts) {
 		modals: [],
 		calls: [],
 		rpcCalls: [],
+		networkGetWifiDevices: 0,
 		reads: [],
 		writes: [],
 		saveApply: null,
@@ -518,7 +519,19 @@ function loadView(opts) {
 				return (opts.networkSections || []).filter(function(s) {
 					return !type || s['.type'] === type;
 				});
-			return opts.wirelessSections || [];
+			/*
+			 * Real LuCI reads wifi-device sections from UCI.  Most tests
+			 * describe their radios with the simpler `devices` list, so mirror
+			 * those into wifi-device sections when no explicit list is given.
+			 */
+			const wireless = opts.wirelessSections != null
+				? opts.wirelessSections
+				: (opts.devices || []).map(function(dev) {
+					return { '.name': dev.getName(), '.type': 'wifi-device' };
+				});
+			return wireless.filter(function(s) {
+				return !type || !s['.type'] || s['.type'] === type;
+			});
 		},
 		get(config, section, option) {
 			const values = (opts.uciValues || {})[config] || {};
@@ -544,6 +557,31 @@ function loadView(opts) {
 
 			if (opts.execReject)
 				return Promise.reject(new Error('exec denied'));
+
+			/*
+			 * The view reads the page-load status reports in one pageinfo
+			 * invocation.  Compose its marked sections from the per-action
+			 * fixtures the tests still set, so tests keep describing one
+			 * report at a time.
+			 */
+			if (command === '/etc/meshassistant/shell/meshassistant.sh' &&
+			    args && args[0] === 'pageinfo') {
+				let stdout = '';
+				const sections = [ 'linkinfo', 'capabilities', 'clients', 'roaming', 'log' ];
+
+				for (const section of sections) {
+					const key = [ command, section ].join(' ');
+					const reply = opts.execReplies && opts.execReplies[key] !== undefined
+						? opts.execReplies[key]
+						: (opts.execReply || { code: 0, stdout: '' });
+
+					const code = (reply && reply.code) || 0;
+					stdout += '\x1epage:' + section + ':' + code + '\x1e\n' +
+						((reply && reply.stdout) || '');
+				}
+
+				return Promise.resolve({ code: 0, stdout });
+			}
 
 			if (opts.execReplies) {
 				const key = [ command ].concat(args || []).join(' ');
@@ -586,6 +624,7 @@ function loadView(opts) {
 
 	const network = {
 		getWifiDevices() {
+			registry.networkGetWifiDevices++;
 			if (opts.networkReject)
 				return Promise.reject(new Error('rpc denied'));
 			return Promise.resolve(opts.devices || []);
@@ -599,8 +638,20 @@ function loadView(opts) {
 
 	const rpc = {
 		declare(spec) {
-			return function(iface) {
-				registry.rpcCalls.push({ spec, interface: iface });
+			return function(...args) {
+				registry.rpcCalls.push({ spec, interface: args[0] });
+
+				/*
+				 * The view declares its own unbatched file RPCs so the
+				 * status reads do not serialize in LuCI's request queue.
+				 * Route them through the same fs stub the rest of the
+				 * tests use so they keep observing the file operations.
+				 */
+				if (spec.object === 'file' && spec.method === 'exec')
+					return fsStub.exec(args[0], args[1], args[2]);
+
+				if (spec.object === 'file' && spec.method === 'read')
+					return fsStub.read(args[0]).then(function(data) { return { data }; });
 
 				if (spec.object === 'iwinfo') {
 					const lists = (opts.iwinfo || {})[spec.method] || [];
@@ -609,7 +660,27 @@ function loadView(opts) {
 					 * rpc.declare() unwraps the key named in `expect`, so these
 					 * calls resolve to the array itself, not { results: [...] }.
 					 */
-					return Promise.resolve(Array.isArray(lists) ? lists : (lists[iface] || []));
+					return Promise.resolve(Array.isArray(lists) ? lists : (lists[args[0]] || []));
+				}
+
+				if (spec.object === 'luci-rpc' && spec.method === 'getWirelessDevices') {
+					if (opts.wirelessReject)
+						return Promise.reject(new Error('rpc denied'));
+
+					if (opts.wirelessDevices != null)
+						return Promise.resolve(opts.wirelessDevices);
+
+					const states = {};
+					for (const dev of (opts.devices || [])) {
+						states[dev.getName()] = {
+							up: true,
+							iwinfo: {
+								hardware: { name: 'Test Radio' },
+								hwmodes_text: 'ax'
+							}
+						};
+					}
+					return Promise.resolve(states);
 				}
 
 				if (spec.object === 'luci-rpc' && spec.method === 'getBoardJSON') {
@@ -937,10 +1008,10 @@ async function run() {
 			'the per-radio SSID hides while the radio is not selected');
 
 		lib.eq(o.wifi_radio.values, [
-			['radio0', 'Radio Zero Controller (radio0)'],
-			['radio1', 'Radio One Controller (radio1)']
-		], 'wifi_radio choices come from network API');
-		lib.eq(o.apRadio.values, o.wifi_radio.values, 'apRadio choices come from network API');
+			['radio0', 'Test Radio 802.11ax Wireless Controller (radio0)'],
+			['radio1', 'Test Radio 802.11ax Wireless Controller (radio1)']
+		], 'wifi_radio choices use the iwinfo controller description');
+		lib.eq(o.apRadio.values, o.wifi_radio.values, 'apRadio choices mirror wifi_radio');
 
 		lib.eq(o.wired_backhaul.__kind, 'ListValue', 'wired_backhaul is a ListValue');
 		lib.eq(o.wired_backhaul.default, 'none', 'wired_backhaul default');
@@ -1143,12 +1214,35 @@ async function run() {
 			object: 'network.interface',
 			method: 'status',
 			params: [ 'interface' ],
-			expect: {}
-		}, 'LAN status comes from network.interface status');
+			expect: {},
+			nobatch: true
+		}, 'LAN status comes from an unbatched network.interface status');
 		lib.eq(lanCalls[0].interface, 'lan', 'LAN status targets the lan interface');
-		lib.ok(t.registry.rpcCalls.some(c =>
-			c.spec.object === 'luci-rpc' && c.spec.method === 'getBoardJSON'),
+		const boardCalls = t.registry.rpcCalls.filter(c =>
+			c.spec.object === 'luci-rpc' && c.spec.method === 'getBoardJSON');
+		lib.ok(boardCalls.length > 0,
 			'the board description is read through luci-rpc getBoardJSON');
+		lib.ok(boardCalls.every(c => c.spec.nobatch === true),
+			'getBoardJSON bypasses the LuCI request batch');
+
+		const fileSpecs = new Map();
+		for (const call of t.registry.rpcCalls) {
+			if (call.spec.object === 'file')
+				fileSpecs.set(call.spec.method, call.spec);
+		}
+		lib.ok(fileSpecs.has('exec') && fileSpecs.has('read'),
+			'the view reads status files through its own file RPC declarations');
+		lib.ok(Array.from(fileSpecs.values()).every(s => s.nobatch === true),
+			'file status RPCs bypass the LuCI request batch');
+
+		const wirelessCalls = t.registry.rpcCalls.filter(c =>
+			c.spec.object === 'luci-rpc' && c.spec.method === 'getWirelessDevices');
+		lib.eq(wirelessCalls.length, 1,
+			'radio descriptions come from one getWirelessDevices RPC');
+		lib.ok(wirelessCalls[0].spec.nobatch === true,
+			'getWirelessDevices bypasses the LuCI request batch');
+		lib.eq(t.registry.networkGetWifiDevices, 0,
+			'loading radios does not initialize the whole LuCI network state');
 
 		lib.eq(depsOf(o._btn_apmode), [['role', '^(off|client)$']],
 			'AP mode button depends on role');
@@ -1195,8 +1289,12 @@ async function run() {
 			'view reads the peer announcement and board files');
 		lib.ok(t.registry.calls.some(function(call) {
 			return call.command === '/etc/meshassistant/shell/meshassistant.sh' &&
-				call.args[0] === 'log';
-		}), 'view reads the run log through the log action');
+				call.args[0] === 'pageinfo';
+		}), 'view loads all status reports through the combined page probe');
+		lib.ok(!t.registry.calls.some(function(call) {
+			return call.command === '/etc/meshassistant/shell/meshassistant.sh' &&
+				['linkinfo', 'capabilities', 'clients', 'roaming', 'log'].indexOf(call.args[0]) !== -1;
+		}), 'initial load does not start separate status scripts');
 
 		await o._btn_reapply.onclick({});
 		const callsBeforeConfirm = t.registry.calls.length;
@@ -1232,7 +1330,7 @@ async function run() {
 			{ command: '/etc/meshassistant/shell/meshassistant.sh', args: ['--detach', 'dumbap'] }
 		], 'buttons use exact detach arguments');
 		lib.ok(t.registry.calls.some(c => c.command === '/etc/meshassistant/shell/meshassistant.sh' &&
-			c.args[0] === 'linkinfo'), 'view requests frequency and signal data');
+			c.args[0] === 'pageinfo'), 'view reads status through the page probe');
 		lib.eq(t.registry.notifications.length, 2, 'two success notifications');
 	}
 
@@ -2032,7 +2130,7 @@ async function run() {
 
 	{
 		const t = loadView({
-			networkReject: true,
+			wirelessReject: true,
 			wirelessSections: [{ '.name': 'radio9' }],
 			execReply: { code: 0, stdout: '' }
 		});
@@ -2245,6 +2343,14 @@ async function run() {
 		const root = await t.view.render();
 
 		const o = t.registry.options;
+
+		const iwinfoCalls = t.registry.rpcCalls.filter(c =>
+			c.spec.object === 'iwinfo' &&
+			(c.spec.method === 'freqlist' || c.spec.method === 'countrylist'));
+		lib.ok(iwinfoCalls.length > 0,
+			'the spectrum tab reads the iwinfo frequency and country lists');
+		lib.ok(iwinfoCalls.every(c => c.spec.nobatch === true),
+			'iwinfo lists bypass the LuCI request batch so the per-radio probes run concurrently');
 
 		const spectrumPane = root.querySelector('[data-tab-title][data-tab="spectrum"]');
 		const tabMenu = spectrumPane.querySelector('.meshassistant-spectrum-tabmenu');
@@ -2768,9 +2874,15 @@ async function run() {
 		};
 
 		before = t.registry.calls.length;
+		const fileRpcBefore = t.registry.rpcCalls.filter(
+			c => c.spec.object === 'file').length;
 		await t.registry.timers[0].fn();
 
 		const refreshCalls = t.registry.calls.slice(before);
+		const fileRpcAfter = t.registry.rpcCalls.filter(
+			c => c.spec.object === 'file').length;
+		lib.eq(fileRpcAfter - fileRpcBefore, 6,
+			'the refresh reads its six files through the unbatched file RPCs');
 
 		lib.ok(refreshCalls.some(function(call) {
 			return call.command === '/usr/sbin/batctl' && call.args.join(' ') === 'n';

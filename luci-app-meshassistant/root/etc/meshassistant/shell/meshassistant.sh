@@ -1828,6 +1828,59 @@ process_radios() {
     return "$rc"
 }
 
+# Static wpad and wifi-stack probe results only change when the installed
+# binaries or stack files change, but probing them costs a few hostapd
+# startups and binary scans on every page load.  Cache the six static answers
+# in /tmp and invalidate them when any probed file is newer than the cache.
+# Explicit probe overrides always bypass the cache so tests and callers stay
+# in control.
+feature_cache_file() {
+    printf '%s' "${MESHASSISTANT_FEATURE_CACHE:-/tmp/meshassistant_features.cache}"
+}
+
+feature_cache_signature() {
+    local files="${MESHASSISTANT_FEATURE_FILES:-/usr/sbin/wpad /usr/sbin/hostapd /usr/share/ucode/wifi/ap.uc /usr/share/ucode/wifi/iface.uc /lib/netifd/hostapd.sh /lib/netifd/netifd-wireless.sh /lib/netifd/wireless.uc}"
+    local f out=""
+
+    for f in $files; do
+        [ -e "$f" ] && out="$out $f"
+    done
+    printf '%s' "${out# }"
+}
+
+feature_cache_usable() {
+    local cache="$1" version files signature f
+
+    [ -s "$cache" ] || return 1
+    version=$(sed -n '1s/^version=//p' "$cache" 2>/dev/null)
+    [ "$version" = 1 ] || return 1
+    files=$(sed -n '2s/^files=//p' "$cache" 2>/dev/null)
+    signature=$(feature_cache_signature)
+    [ "$files" = "$signature" ] || return 1
+    for f in $signature; do
+        [ "$f" -nt "$cache" ] && return 1
+    done
+    return 0
+}
+
+feature_overrides_set() {
+    [ -n "${MESHASSISTANT_WNM_OK:-}${MESHASSISTANT_HOSTAPD_FEATURES:-}${MESHASSISTANT_SAE_COMPAT_OK:-}${MESHASSISTANT_MLO_OK:-}" ]
+}
+
+# Search a binary for an exact NUL-terminated string.  strings(1) extracts
+# printable runs in one pass; the busybox tr scan is kept as a fallback for
+# systems where the strings applet is not installed.
+binary_has_string() {
+    local bin="$1" needle="$2"
+
+    [ -f "$bin" ] || return 1
+    if command -v strings >/dev/null 2>&1; then
+        strings "$bin" 2>/dev/null | grep -Fqx "$needle"
+    else
+        tr '\0' '\n' <"$bin" 2>/dev/null | grep -Fqx "$needle"
+    fi
+}
+
 # 802.11v (BSS Transition Management) is compiled into hostapd only with
 # CONFIG_WNM_AP.  The full wpad builds and the wpad-mesh variants have it;
 # wpad-basic, wpad-mini and hostapd-mini do not.  The basic builds still
@@ -1843,7 +1896,7 @@ wnm_supported() {
     local bin
     for bin in /usr/sbin/wpad /usr/sbin/hostapd; do
         [ -f "$bin" ] || continue
-        if tr '\0' '\n' <"$bin" 2>/dev/null | grep -qx 'bss_transition'; then
+        if binary_has_string "$bin" bss_transition; then
             MESHASSISTANT_WNM_OK=1
             break
         fi
@@ -1924,7 +1977,7 @@ sae_compat_supported() {
 
     for f in /usr/sbin/wpad /usr/sbin/hostapd; do
         [ -f "$f" ] || continue
-        if tr '\0' '\n' <"$f" 2>/dev/null | grep -qx 'rsn_override_key_mgmt'; then
+        if binary_has_string "$f" rsn_override_key_mgmt; then
             return 0
         fi
     done
@@ -1992,14 +2045,64 @@ roaming_report() {
 capabilities() {
     local kvr=0 wnm=0 dawn=0 dawn_running=0 restarts=""
     local sae=0 eap=0 owe=0 sae_compat=0 mlo=0 ft=0 ft_over_ds=0
+    local cache="" cached=0 key val tmp overrides=0
+    local probe out first second candidate have_running=0
 
     [ "$(uci -q get meshassistant.config.kvr)" = 1 ] && kvr=1
-    wnm_supported && wnm=1
-    hostapd_feature sae && sae=1
-    hostapd_feature eap && eap=1
-    hostapd_feature owe && owe=1
-    sae_compat_supported && sae_compat=1
-    mlo_supported && mlo=1
+    feature_overrides_set && overrides=1
+
+    if [ "$overrides" = 0 ]; then
+        cache=$(feature_cache_file)
+        if feature_cache_usable "$cache"; then
+            local c_wnm="" c_sae="" c_eap="" c_owe="" c_compat="" c_mlo=""
+            while IFS='=' read -r key val; do
+                case "$key" in
+                    wnm) c_wnm=$val ;;
+                    sae) c_sae=$val ;;
+                    eap) c_eap=$val ;;
+                    owe) c_owe=$val ;;
+                    sae_compat) c_compat=$val ;;
+                    mlo) c_mlo=$val ;;
+                esac
+            done < "$cache"
+            if [ -n "$c_wnm" ] && [ -n "$c_sae" ] && [ -n "$c_eap" ] &&
+               [ -n "$c_owe" ] && [ -n "$c_compat" ] && [ -n "$c_mlo" ]; then
+                wnm=$c_wnm
+                sae=$c_sae
+                eap=$c_eap
+                owe=$c_owe
+                sae_compat=$c_compat
+                mlo=$c_mlo
+                cached=1
+            fi
+        fi
+    fi
+
+    if [ "$cached" = 0 ]; then
+        wnm_supported && wnm=1
+        hostapd_feature sae && sae=1
+        hostapd_feature eap && eap=1
+        hostapd_feature owe && owe=1
+        sae_compat_supported && sae_compat=1
+        mlo_supported && mlo=1
+
+        if [ "$overrides" = 0 ]; then
+            [ -n "$cache" ] || cache=$(feature_cache_file)
+            tmp=$(mktemp "${cache}.XXXXXX" 2>/dev/null) || tmp=""
+            if [ -n "$tmp" ]; then
+                if {
+                    printf 'version=1\n'
+                    printf 'files=%s\n' "$(feature_cache_signature)"
+                    printf 'wnm=%s\nsae=%s\neap=%s\nowe=%s\nsae_compat=%s\nmlo=%s\n' \
+                        "$wnm" "$sae" "$eap" "$owe" "$sae_compat" "$mlo"
+                } > "$tmp" 2>/dev/null; then
+                    mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp"
+                else
+                    rm -f "$tmp"
+                fi
+            fi
+        fi
+    fi
     [ "$(uci -q get meshassistant.config.ft)" != 0 ] && ft=1
     [ "$(uci -q get meshassistant.config.ft_over_ds)" = 1 ] && ft_over_ds=1
     if [ -x /etc/init.d/dawn ]; then
@@ -2007,12 +2110,45 @@ capabilities() {
         # An installed but stopped service steers nothing, so the status
         # page has to see that state.  The procd respawn count travels with
         # it: a DAWN that crashes keeps looking "running" between respawns,
-        # and only a rising count reveals the loop.
-        if /etc/init.d/dawn status >/dev/null 2>&1; then
-            dawn_running=1
-            restarts=$(ubus call service list '{"name":"dawn"}' 2>/dev/null |
-                jsonfilter -e '@.dawn.instances.instance1.respawn_count' 2>/dev/null)
+        # and only a rising count reveals the loop.  Asking procd once for
+        # both values avoids running the init script on the page-load path.
+        probe=$(ubus call service list '{"name":"dawn"}' 2>/dev/null) || probe=''
+        first=''
+        second=''
+        if [ -n "$probe" ]; then
+            out=$(printf '%s\n' "$probe" | jsonfilter \
+                -e '@.dawn.instances.instance1.running' \
+                -e '@.dawn.instances.instance1.respawn_count' 2>/dev/null)
+            first=${out%%$'\n'*}
+            case "$out" in
+                *$'\n'*) second=${out#*$'\n'}; second=${second%%$'\n'*} ;;
+            esac
         fi
+        case "$first" in
+            true)
+                dawn_running=1
+                have_running=1
+                case "$second" in
+                    ''|*[!0-9]*) ;;
+                    *) candidate=$second ;;
+                esac
+                ;;
+            false)
+                dawn_running=0
+                have_running=1
+                ;;
+            *)
+                case "$first" in
+                    ''|*[!0-9]*) ;;
+                    *) candidate=$first ;;
+                esac
+                ;;
+        esac
+        if [ "$have_running" = 0 ] &&
+           /etc/init.d/dawn status >/dev/null 2>&1; then
+            dawn_running=1
+        fi
+        [ "$dawn_running" = 1 ] && restarts=$candidate
     fi
 
     printf 'kvr=%s\nwnm=%s\ndawn=%s\ndawn_running=%s\n' \
@@ -4239,7 +4375,7 @@ backup_create() {
 #   name<TAB>created<TAB>hostname<TAB>lan_ip<TAB>role
 backup_list() {
     local dir="$MESHASSISTANT_BACKUP_DIR" file manifest
-    local name created hostname ip role
+    local name created hostname ip role key val
 
     [ -d "$dir" ] || return 0
 
@@ -4249,11 +4385,19 @@ backup_list() {
         manifest=$(tar -xOf "$file" manifest 2>/dev/null) || manifest=''
         [ -n "$manifest" ] || continue
 
-        name=$(basename "$file")
-        created=$(printf '%s\n' "$manifest" | sed -n 's/^created=//p' | head -n 1)
-        hostname=$(printf '%s\n' "$manifest" | sed -n 's/^hostname=//p' | head -n 1)
-        ip=$(printf '%s\n' "$manifest" | sed -n 's/^lan_ip=//p' | head -n 1)
-        role=$(printf '%s\n' "$manifest" | sed -n 's/^role=//p' | head -n 1)
+        name=${file##*/}
+        created=''
+        hostname=''
+        ip=''
+        role=''
+        while IFS='=' read -r key val; do
+            case "$key" in
+                created) [ -n "$created" ] || created=$val ;;
+                hostname) [ -n "$hostname" ] || hostname=$val ;;
+                lan_ip) [ -n "$ip" ] || ip=$val ;;
+                role) [ -n "$role" ] || role=$val ;;
+            esac
+        done <<< "$manifest"
 
         printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$created" "$hostname" "$ip" "$role"
     done
@@ -4417,6 +4561,49 @@ backup_clear() {
     echo "Deleted $count backup(s)."
 }
 
+# Bundle the read-only page-load reports into one process tree.  The view
+# issues these five probes together; running each as its own shell process
+# made the parser run five times and was the largest cost of opening the page.
+# The reports run in parallel subshells and their captured output is emitted
+# in a fixed order, separated by a control-character marker.
+page_info() {
+    local tmp section code
+    local sections="linkinfo capabilities clients roaming log"
+
+    tmp=$(mktemp -d /tmp/meshassistant-page.XXXXXX 2>/dev/null) || {
+        link_info
+        capabilities
+        client_info
+        roaming_report
+        show_log_tail
+        return 0
+    }
+
+    ( link_info >"$tmp/linkinfo" 2>/dev/null
+      printf '%s\n' "$?" >"$tmp/linkinfo.status" ) &
+    ( capabilities >"$tmp/capabilities" 2>/dev/null
+      printf '%s\n' "$?" >"$tmp/capabilities.status" ) &
+    ( client_info >"$tmp/clients" 2>/dev/null
+      printf '%s\n' "$?" >"$tmp/clients.status" ) &
+    ( roaming_report >"$tmp/roaming" 2>/dev/null
+      printf '%s\n' "$?" >"$tmp/roaming.status" ) &
+    ( show_log_tail >"$tmp/log" 2>/dev/null
+      printf '%s\n' "$?" >"$tmp/log.status" ) &
+    wait
+
+    for section in $sections; do
+        code=$(cat "$tmp/$section.status" 2>/dev/null)
+        case "$code" in
+            ''|*[!0-9]*) code=0 ;;
+        esac
+        printf '\036page:%s:%s\036\n' "$section" "$code"
+        cat "$tmp/$section" 2>/dev/null
+    done
+
+    rm -rf "$tmp"
+    return 0
+}
+
 if [ "$1" = "ensure-lan-bridge" ]; then
     ensure_lan_bridge_membership
     exit 0
@@ -4445,6 +4632,11 @@ fi
 
 if [ "$1" = "peer" ]; then
     record_peer
+    exit 0
+fi
+
+if [ "$1" = "pageinfo" ]; then
+    page_info
     exit 0
 fi
 

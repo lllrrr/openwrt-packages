@@ -1039,6 +1039,28 @@ jsonfilter() {
 echo "caps_dawn_restarts=$(capabilities | tr '\n' '|')"
 unset -f ubus jsonfilter
 
+# procd reports the instance state and the respawn count in one call; the
+# init script status does not need to be consulted when procd answers.
+ubus() {
+    printf '{"dawn":{"instances":{"instance1":{"running":true,"respawn_count":3}}}}\n'
+}
+jsonfilter() {
+    cat >/dev/null
+    printf 'true\n3\n'
+}
+rm -f "$TEST_INITD_STATE/dawn.running"
+echo "caps_dawn_ubus_running=$(capabilities | tr '\n' '|')"
+: > "$TEST_INITD_STATE/dawn.running"
+ubus() {
+    printf '{"dawn":{"instances":{"instance1":{"running":false,"respawn_count":3}}}}\n'
+}
+jsonfilter() {
+    cat >/dev/null
+    printf 'false\n3\n'
+}
+echo "caps_dawn_ubus_stopped=$(capabilities | tr '\n' '|')"
+unset -f ubus jsonfilter
+
 # The respawn count is omitted when procd cannot report it.
 ubus() { return 127; }
 jsonfilter() { return 127; }
@@ -1057,6 +1079,68 @@ echo "caps_ft_off=$(capabilities | tr '\n' '|')"
 reset_cfg
 uci set meshassistant.config.ft_over_ds=1
 echo "caps_ft_ds=$(capabilities | tr '\n' '|')"
+
+# 4h6a. The binary feature probe matches whole NUL-terminated strings and
+#       falls back to the old tr scan when strings is unavailable.
+probe_dir="$TEST_INITD_STATE/probe"
+mkdir -p "$probe_dir"
+printf 'head\\0bss_transition\\0tail\\n' > "$probe_dir/wnm"
+printf 'head\\0bss_transition_request_tx\\0tail\\n' > "$probe_dir/wnm-sub"
+printf 'head\\0rsn_override_key_mgmt\\0tail\\n' > "$probe_dir/compat"
+binary_has_string "$probe_dir/wnm" bss_transition
+echo "probe_exact=$?"
+binary_has_string "$probe_dir/wnm-sub" bss_transition
+echo "probe_substring=$?"
+binary_has_string "$probe_dir/compat" rsn_override_key_mgmt
+echo "probe_compat=$?"
+binary_has_string "$probe_dir/missing" bss_transition
+echo "probe_missing=$?"
+probe_path="$probe_dir/path"
+mkdir -p "$probe_path"
+ln -sf "$(command -v tr)" "$probe_path/tr"
+ln -sf "$(command -v grep)" "$probe_path/grep"
+( PATH="$probe_path" binary_has_string "$probe_dir/wnm" bss_transition )
+echo "probe_fallback_exact=$?"
+( PATH="$probe_path" binary_has_string "$probe_dir/wnm-sub" bss_transition )
+echo "probe_fallback_substring=$?"
+
+# 4h6b. The static wpad/stack probes are cached between page loads keyed by
+#       the probed files, while explicit probe overrides still win.
+(
+	unset MESHASSISTANT_WNM_OK MESHASSISTANT_HOSTAPD_FEATURES \
+		MESHASSISTANT_SAE_COMPAT_OK MESHASSISTANT_MLO_OK
+	export MESHASSISTANT_FEATURE_CACHE="$TEST_INITD_STATE/features.cache"
+	rm -f "$MESHASSISTANT_FEATURE_CACHE"
+	first=$(capabilities | sed -n 's/^wnm=//p')
+	if [ "$first" = 1 ]; then
+		wnm_supported() { return 1; }
+	else
+		wnm_supported() { return 0; }
+	fi
+	second=$(capabilities | sed -n 's/^wnm=//p')
+	echo "feature_cache_exists=$([ -s "$MESHASSISTANT_FEATURE_CACHE" ] && echo yes || echo no)"
+	echo "feature_cache_hit=$([ "$first" = "$second" ] && echo yes || echo no)"
+	if [ "$first" = 1 ]; then
+		bypass=$(MESHASSISTANT_WNM_OK=0 capabilities | sed -n 's/^wnm=//p')
+	else
+		bypass=$(MESHASSISTANT_WNM_OK=1 capabilities | sed -n 's/^wnm=//p')
+	fi
+	echo "feature_cache_bypass=$([ "$bypass" != "$first" ] && echo yes || echo no)"
+
+	sigfile="$TEST_INITD_STATE/feature.sig"
+	: > "$sigfile"
+	export MESHASSISTANT_FEATURE_FILES="$sigfile"
+	rm -f "$MESHASSISTANT_FEATURE_CACHE"
+	first2=$(capabilities | sed -n 's/^wnm=//p')
+	if [ "$first2" = 1 ]; then
+		wnm_supported() { return 1; }
+	else
+		wnm_supported() { return 0; }
+	fi
+	touch -d '+5 seconds' "$sigfile"
+	third=$(capabilities | sed -n 's/^wnm=//p')
+	echo "feature_cache_invalidated=$([ "$third" != "$first2" ] && echo yes || echo no)"
+)
 
 # 4h7. The roaming report lists hostapd's transition counters per BSS, one
 #      line per interface, so the view can tell steering actually happens.
@@ -2508,9 +2592,22 @@ for i in $(seq -w 1 25); do
 done
 created=$(backup_create | sed -n 's/^Created backup: //p')
 echo "backup_created_exists=$( [ -f "$created" ] && echo yes || echo no )"
+echo "backup_created_name=$(basename "$created")"
 echo "backup_count=$(find "$MESHASSISTANT_BACKUP_DIR" -maxdepth 1 -name '*.tar' | wc -l | tr -d ' ')"
 echo "backup_oldest_kept=$( [ -e "$MESHASSISTANT_BACKUP_DIR/20240101-000007.tar" ] && echo yes || echo no )"
 echo "backup_oldest_gone=$( [ -e "$MESHASSISTANT_BACKUP_DIR/20240101-000001.tar" ] && echo no || echo yes )"
+backup_list > "$TEST_INITD_STATE/backup.list"
+echo "backup_list_name=$(awk -F '\t' -v n="$(basename "$created")" '$1 == n { print $1 }' "$TEST_INITD_STATE/backup.list")"
+echo "backup_list_fields=$(awk -F '\t' -v n="$(basename "$created")" '$1 == n { print NF }' "$TEST_INITD_STATE/backup.list")"
+echo "backup_list_role=$(awk -F '\t' -v n="$(basename "$created")" '$1 == n { print $5 }' "$TEST_INITD_STATE/backup.list")"
+echo "backup_list_created_ok=$(awk -F '\t' -v n="$(basename "$created")" '$1 == n && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ { print "yes" }' "$TEST_INITD_STATE/backup.list")"
+echo "backup_list_empty_skipped=$(grep -c '^20240101-' "$TEST_INITD_STATE/backup.list")"
+rm -f "$TEST_INITD_STATE/backup.sed"
+(
+    sed() { printf 'x\n' >> "$TEST_INITD_STATE/backup.sed"; command sed "$@"; }
+    backup_list >/dev/null
+)
+echo "backup_list_sed_calls=$( [ -e "$TEST_INITD_STATE/backup.sed" ] && wc -l < "$TEST_INITD_STATE/backup.sed" | tr -d ' ' || echo 0 )"
 
 # 44. linkinfo reports whether the applied mesh is running, so the status page
 #     can tell "turned off" from "unreadable".
@@ -2670,6 +2767,27 @@ echo "logtail_bad=$(tail -n +2 "$TEST_INITD_STATE/tail.out" | grep -cv '^line [0
 echo "logtail_bytes=$(wc -c < "$TEST_INITD_STATE/tail.out" | tr -d ' ')"
 rm -f "$MESHASSISTANT_LOG"
 echo "logtail_missing=$(show_log_tail; echo $?)"
+
+
+# 52b. The page-load probe runs the read-only status reports in one script
+#      invocation, with markers separating each report so the view can split
+#      them without paying for five shell startups.
+reset_cfg
+uci set meshassistant.config.running=1
+MESHASSISTANT_LOG="$TEST_INITD_STATE/page.log"
+printf 'page-probe-log\\n' > "$MESHASSISTANT_LOG"
+page_out=$(page_info)
+page_flat=$(printf '%s\\n' "$page_out" | tr '\\036' '\\n')
+echo "pageinfo_sections=$(printf '%s\\n' "$page_flat" | sed -n 's/^page://p' | tr '\\n' ',')"
+echo "pageinfo_link=$(printf '%s\\n' "$page_flat" | grep -c '^state active=1$')"
+echo "pageinfo_log=$(printf '%s\\n' "$page_flat" | grep -c '^page-probe-log$')"
+client_info_saved=$(declare -f client_info)
+client_info() { printf 'broken\n'; return 7; }
+page_fail_flat=$(page_info | tr '\\036' '\\n')
+echo "pageinfo_client_code=$(printf '%s\\n' "$page_fail_flat" | sed -n 's/^page:clients://p')"
+eval "$client_info_saved"
+echo "pageinfo_client_restored=$(type -t client_info)"
+rm -f "$MESHASSISTANT_LOG"
 
 # 53. The placeholder-BSSID repair restarts the wifi only for a plugin AP that
 #     still runs the ath12k placeholder address on the shell wifi stack.  A
@@ -3243,6 +3361,12 @@ function run() {
 	lib.eq(values.caps_dawn_restarts,
 		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|dawn_restarts=7|',
 		'a running DAWN reports its procd respawn count');
+	lib.eq(values.caps_dawn_ubus_running,
+		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|dawn_restarts=3|',
+		'procd reports a running DAWN and its respawn count in one probe');
+	lib.eq(values.caps_dawn_ubus_stopped,
+		'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
+		'procd reports a stopped DAWN even when the init state is stale');
 	lib.eq(values.caps_dawn_restarts_unknown,
 		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
 		'the respawn count is omitted when procd cannot report it');
@@ -3254,6 +3378,28 @@ function run() {
 	lib.eq(values.caps_ft_ds,
 		'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=1|',
 		'the probe reports the over-the-DS fast transition mode');
+
+	lib.eq(values.feature_cache_exists, 'yes',
+		'the static feature probe result is cached in /tmp');
+	lib.eq(values.feature_cache_hit, 'yes',
+		'a cached feature probe skips the binary scan');
+	lib.eq(values.feature_cache_bypass, 'yes',
+		'explicit feature overrides bypass the cache');
+	lib.eq(values.feature_cache_invalidated, 'yes',
+		'a changed wpad or wifi stack file invalidates the cache');
+
+	lib.eq(values.probe_exact, '0',
+		'the binary probe matches an exact NUL-separated feature string');
+	lib.eq(values.probe_substring, '1',
+		'the binary probe rejects a feature name inside a longer string');
+	lib.eq(values.probe_compat, '0',
+		'the binary probe matches the SAE compatibility feature string');
+	lib.eq(values.probe_missing, '1',
+		'the binary probe fails on a missing binary');
+	lib.eq(values.probe_fallback_exact, '0',
+		'the binary probe falls back to tr when strings is unavailable');
+	lib.eq(values.probe_fallback_substring, '1',
+		'the tr fallback still matches whole strings only');
 
 	lib.eq(values.roaming_report,
 		'bss phy0.0-ap0 2462 40 26 3|bss phy0.1-ap0 5180 - - -|',
@@ -4015,6 +4161,18 @@ function run() {
 		'the newest archive beyond the retention limit is kept');
 	lib.eq(values.backup_oldest_gone, 'yes',
 		'the oldest archive beyond the retention limit is removed');
+	lib.eq(values.backup_list_name, values.backup_created_name,
+		'backup list includes the newly created archive');
+	lib.eq(values.backup_list_fields, '5',
+		'backup list prints the five manifest fields');
+	lib.eq(values.backup_list_role, 'server',
+		'backup list reports the role recorded in the manifest');
+	lib.eq(values.backup_list_created_ok, 'yes',
+		'backup list reports the timestamp from the manifest');
+	lib.eq(values.backup_list_empty_skipped, '0',
+		'backup list ignores archives without a manifest');
+	lib.eq(values.backup_list_sed_calls, '0',
+		'backup list parses manifests without spawning sed per archive');
 
 	lib.eq(values.linkinfo_stopped, '0', 'linkinfo reports a stopped mesh');
 	lib.eq(values.linkinfo_running, '1', 'linkinfo reports a running mesh');
@@ -4036,6 +4194,17 @@ function run() {
 	lib.eq(values.logtail_bytes, '65544',
 		'the tail stays inside the rpcd exec reply limit');
 	lib.eq(values.logtail_missing, '0', 'a missing run log is not an error');
+	lib.eq(values.pageinfo_sections,
+		'linkinfo:0,capabilities:0,clients:0,roaming:0,log:0,',
+		'the page probe prints every report in a stable order');
+	lib.eq(values.pageinfo_link, '1',
+		'the page probe includes the link report');
+	lib.eq(values.pageinfo_log, '1',
+		'the page probe includes the run log tail');
+	lib.eq(values.pageinfo_client_code, '7',
+		'the page probe carries each report exit status');
+	lib.eq(values.pageinfo_client_restored, 'function',
+		'the page probe status test leaves client_info restored');
 
 	lib.eq(values.repair_mlo_calls, '0',
 		'the ucode wifi stack applies the address itself and is never restarted');

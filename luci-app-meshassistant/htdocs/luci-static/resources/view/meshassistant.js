@@ -4,7 +4,6 @@
 'require ui';
 'require fs';
 'require rpc';
-'require network';
 'require meshassistant.utils as utils';
 
 document.querySelector('head').appendChild(E('link', {
@@ -35,25 +34,155 @@ const STATUS_REFRESH_INTERVAL = 10000;
  */
 const CLIENTS_REFRESH_INTERVAL = 60000;
 
+/*
+ * LuCI queues RPC calls issued in the same tick into one batch request, and
+ * rpcd executes the entries of such a batch one after another.  The page read
+ * is several independent, read-only probes (the status scripts, batctl, the
+ * peer file, LAN state and the board description), some of which take a few
+ * hundred milliseconds each.  Without nobatch they would serialize behind
+ * each other and keep the "Loading view..." placeholder up for seconds.
+ * Passing nobatch sends each probe as its own request so rpcd can run them
+ * concurrently.
+ */
+const callFileExec = rpc.declare({
+	object: 'file',
+	method: 'exec',
+	params: [ 'command', 'params', 'env' ],
+	nobatch: true
+});
+
+const callFileRead = rpc.declare({
+	object: 'file',
+	method: 'read',
+	params: [ 'path' ],
+	nobatch: true
+});
+
+const RPC_ERROR_NAMES = [
+	null,
+	'InvalidCommandError',
+	'InvalidArgumentError',
+	'MethodNotFoundError',
+	'NotFoundError',
+	'NoDataError',
+	'PermissionError',
+	'TimeoutError',
+	'UnsupportedError'
+];
+
+/*
+ * Match fs.exec()/fs.read()'s reply handling for the unbatched file RPCs
+ * above.  rpc.declare() without reject/expect returns the raw ubus result,
+ * including the numeric error status; turn those into the same named errors
+ * LuCI's fs module raises, so callers keep seeing the familiar failures.
+ */
+function handleFileReply(reply, expect) {
+	if (typeof reply === 'number' && reply !== 0) {
+		const err = new Error(rpc.getStatusText
+			? rpc.getStatusText(reply)
+			: 'File RPC failed');
+		err.name = RPC_ERROR_NAMES[reply] || 'Error';
+		throw err;
+	}
+
+	const type = Object.prototype.toString;
+
+	for (const key in expect) {
+		if (reply != null && key !== '')
+			reply = reply[key];
+		if (reply == null || type.call(reply) !== type.call(expect[key])) {
+			const err = new Error('Unexpected reply data format');
+			err.name = 'TypeError';
+			throw err;
+		}
+		break;
+	}
+
+	return reply;
+}
+
+function execUnbatched(command, params, env) {
+	if (!Array.isArray(params))
+		params = null;
+	if (env == null || typeof env !== 'object' || Array.isArray(env))
+		env = null;
+
+	return callFileExec(command, params, env).then(function(reply) {
+		return handleFileReply(reply, { '': {} });
+	});
+}
+
+function readUnbatched(path) {
+	return callFileRead(path).then(function(reply) {
+		return handleFileReply(reply, { data: '' });
+	});
+}
+
+/*
+ * The pageinfo action prints all the read-only status reports in one shell
+ * invocation, separated by a control-character marker:
+ *   \036page:<name>:<exit code>\036\n<report output>
+ * Split it back into the fs.exec-shaped replies the parsers already expect.
+ */
+function parsePageInfo(reply) {
+	if (!reply || typeof reply.stdout !== 'string') {
+		return {
+			linkinfo: null,
+			capabilities: null,
+			clients: null,
+			roaming: null,
+			log: null
+		};
+	}
+
+	const names = {
+		linkinfo: { code: 0, stdout: '' },
+		capabilities: { code: 0, stdout: '' },
+		clients: { code: 0, stdout: '' },
+		roaming: { code: 0, stdout: '' },
+		log: { code: 0, stdout: '' }
+	};
+	const parts = reply.stdout.split('\x1e');
+
+	for (let i = 1; i + 1 < parts.length; i += 2) {
+		const match = /^page:([a-z]+):([0-9]+)$/.exec(parts[i]);
+
+		if (!match || !(match[1] in names))
+			continue;
+
+		let text = parts[i + 1];
+
+		if (text.charAt(0) === '\n')
+			text = text.slice(1);
+
+		names[match[1]] = { code: Number(match[2]), stdout: text };
+	}
+
+	return names;
+}
+
 const callLanStatus = rpc.declare({
 	object: 'network.interface',
 	method: 'status',
 	params: [ 'interface' ],
-	expect: { }
+	expect: { },
+	nobatch: true
 });
 
 const callFreqList = rpc.declare({
 	object: 'iwinfo',
 	method: 'freqlist',
 	params: [ 'device' ],
-	expect: { results: [] }
+	expect: { results: [] },
+	nobatch: true
 });
 
 const callCountryList = rpc.declare({
 	object: 'iwinfo',
 	method: 'countrylist',
 	params: [ 'device' ],
-	expect: { results: [] }
+	expect: { results: [] },
+	nobatch: true
 });
 
 /*
@@ -65,7 +194,22 @@ const callCountryList = rpc.declare({
 const callGetBoardJSON = rpc.declare({
 	object: 'luci-rpc',
 	method: 'getBoardJSON',
-	expect: { '': {} }
+	expect: { '': {} },
+	nobatch: true
+});
+
+/*
+ * Reading the radio list through network.getWifiDevices() pulls in LuCI's
+ * network module and its multi-request initNetworkState() batch; on this
+ * page that batch duplicates work and holds up the radios dropdown.  The
+ * radio state itself is one read-only rpc call, and the labels below mirror
+ * LuCI's WifiDevice.getI18n() formatting.
+ */
+const callGetWirelessDevices = rpc.declare({
+	object: 'luci-rpc',
+	method: 'getWirelessDevices',
+	expect: { '': {} },
+	nobatch: true
 });
 
 const BAND_NAMES = {
@@ -210,11 +354,27 @@ function validSpectrumPair(band, mode, width) {
 	}
 }
 
-function radioOptions(devices) {
+function radioLabel(name, state) {
+	const iwinfo = state && state.iwinfo || {};
+	const hardware = iwinfo.hardware;
+	let type = hardware && typeof hardware === 'object' ? hardware.name : null;
+	const modes = iwinfo.hwmodes_text;
+
+	if (iwinfo.type === 'wl')
+		type = 'Broadcom';
+
+	return (type || 'Generic') + ' ' +
+		(modes ? '802.11' + modes : 'unknown') +
+		' Wireless Controller (' + name + ')';
+}
+
+function radioOptions(names, states) {
 	const choices = [];
 
-	for (const dev of devices)
-		choices.push([ dev.getName(), dev.getI18n() || dev.getName() ]);
+	for (const name of names) {
+		const state = states && states[name];
+		choices.push([ name, state ? radioLabel(name, state) : name ]);
+	}
 
 	return choices;
 }
@@ -949,13 +1109,13 @@ function renderStatus(status, capabilities, dawnUnstable) {
  */
 function readMeshStatus() {
 	return Promise.all([
-		fs.exec(BATCTL, [ 'n' ]).catch(() => null),
-		fs.read(PEERS_FILE).catch(() => ''),
-		fs.exec(SCRIPT, [ 'linkinfo' ]).catch(() => null),
-		fs.exec(BATCTL, [ 'o' ]).catch(() => null),
-		fs.exec(SCRIPT, [ 'roaming' ]).catch(() => null),
+		execUnbatched(SCRIPT, [ 'linkinfo' ]).catch(() => null),
+		execUnbatched(SCRIPT, [ 'roaming' ]).catch(() => null),
+		execUnbatched(BATCTL, [ 'n' ]).catch(() => null),
+		execUnbatched(BATCTL, [ 'o' ]).catch(() => null),
+		readUnbatched(PEERS_FILE).catch(() => ''),
 		callLanStatus('lan').catch(() => null)
-	]).then(function([ reply, peers, linkReply, originatorReply, roamingReply, lanStatus ]) {
+	]).then(function([ linkReply, roamingReply, reply, originatorReply, peers, lanStatus ]) {
 		const status = utils.parseStatus(reply, peers, linkReply, originatorReply);
 
 		status.roaming = utils.parseRoaming(roamingReply);
@@ -966,7 +1126,7 @@ function readMeshStatus() {
 }
 
 function readClients() {
-	return fs.exec(SCRIPT, [ 'clients' ])
+	return execUnbatched(SCRIPT, [ 'clients' ])
 		.catch(() => null)
 		.then(function(reply) {
 			return utils.parseClients(reply);
@@ -1179,38 +1339,68 @@ return view.extend({
 	lanDefaults: { ipaddr: '', netmask: '', gateway: '', dns: '' },
 
 	load() {
+		let radioNames;
+		let freqPromise;
+
 		return Promise.all([
 			uci.load('meshassistant'),
 			uci.load('wireless'),
 			uci.load('network')
 		]).then(() => {
+			radioNames = uci.sections('wireless', 'wifi-device').map(function(s) {
+				return s['.name'];
+			});
+			const banded = radioNames
+				.map(function(radio) { return [ radio, radioBand(radio) ]; })
+				.filter(function(entry) { return BAND_NAMES[entry[1]] != null; })
+				.map(function(entry) { return entry[0]; });
+			freqPromise = banded.length
+				? Promise.all([
+					Promise.all(banded.map(function(radio) {
+						return callFreqList(radio).catch(function() {
+							return [];
+						});
+					})),
+					callCountryList(banded[0]).catch(function() {
+						return [];
+					})
+				])
+				: Promise.resolve([ [], [] ]);
+
+			/*
+			 * Start the slow probes first so they occupy the browser's
+			 * parallel connections immediately; the quick reads fill in
+			 * behind them.
+			 */
 			return Promise.all([
-				network.getWifiDevices().catch(() => []),
-				fs.exec(BATCTL, [ 'n' ]).catch(() => null),
-				callLanStatus('lan').catch(() => null),
-				fs.read(PEERS_FILE).catch(() => ''),
-				fs.exec(SCRIPT, [ 'linkinfo' ]).catch(() => null),
 				/*
-				 * Read the log through the script: rpcd's file read refuses a
-				 * file above 1 MiB (UnsupportedError), and one run whose wifi
-				 * restart prints the iw usage text grows the log past that.
-				 * The "log" action returns the end of the file instead.
+				 * Read all status reports in one script invocation.  Five
+				 * separate shell startups serialized on the router CPU and
+				 * kept the loading placeholder up for seconds.
 				 */
-				fs.exec(SCRIPT, [ 'log' ]).catch(() => null),
-				fs.exec(BATCTL, [ 'o' ]).catch(() => null),
-				fs.exec(SCRIPT, [ 'capabilities' ]).catch(() => null),
-				fs.exec(SCRIPT, [ 'clients' ]).catch(() => null),
-				fs.exec(SCRIPT, [ 'roaming' ]).catch(() => null),
+				execUnbatched(SCRIPT, [ 'pageinfo' ]).catch(() => null),
+				execUnbatched(BATCTL, [ 'n' ]).catch(() => null),
+				execUnbatched(BATCTL, [ 'o' ]).catch(() => null),
+				readUnbatched(PEERS_FILE).catch(() => ''),
+				callLanStatus('lan').catch(() => null),
 				callGetBoardJSON().catch(function() {
-					return fs.read('/etc/board.json').catch(function() { return ''; });
-				})
+					return readUnbatched('/etc/board.json').catch(function() { return ''; });
+				}),
+				callGetWirelessDevices().catch(() => null),
+				freqPromise
 			]);
-		}).then(([ devices, reply, lanStatus, peers, linkReply, logText, originatorReply, capsReply, clientsReply, roamingReply, boardJson ]) => {
-			this.radios = devices.length
-				? radioOptions(devices)
-				: uci.sections('wireless', 'wifi-device').map(function(s) {
-					return [ s['.name'], s['.name'] ];
-				});
+		}).then(([ pageReply, reply, originatorReply, peers, lanStatus, boardJson, radioStates ]) => {
+			const reports = parsePageInfo(pageReply);
+			const linkReply = reports.linkinfo;
+			const capsReply = reports.capabilities;
+			const clientsReply = reports.clients;
+			const roamingReply = reports.roaming;
+			const logText = reports.log;
+
+			if (!radioNames.length && radioStates)
+				radioNames.push(...Object.keys(radioStates));
+
+			this.radios = radioOptions(radioNames, radioStates);
 
 			/* The dropdowns and the spectrum tabs all list the radios in this order. */
 			this.radios.sort(compareRadios);
@@ -1252,31 +1442,10 @@ return view.extend({
 			this.logText = (logText && logText.stdout) || '';
 			this.lanDefaults = utils.lanDefaults(lanStatus, uci.get('network', 'lan') || {});
 
-			/*
-			 * The channel and country lists come from iwinfo.  Only radios
-			 * with a known band are queried; a radio without band data has
-			 * no meaningful spectrum section anyway.
-			 */
-			const banded = this.radios
-				.map(function(choice) { return choice[0]; })
-				.filter(function(radio) { return BAND_NAMES[radioBand(radio)] != null; });
-
 			this.freqList = [];
 			this.countryList = [];
 
-			if (banded.length === 0)
-				return;
-
-			return Promise.all([
-				Promise.all(banded.map(function(radio) {
-					return callFreqList(radio).catch(function() {
-						return [];
-					});
-				})),
-				callCountryList(banded[0]).catch(function() {
-					return [];
-				})
-			]).then(([ lists, countries ]) => {
+			return freqPromise.then(([ lists, countries ]) => {
 				const seen = {};
 
 				for (const list of lists) {
@@ -2190,7 +2359,7 @@ return view.extend({
 				 * runs on the same timer as the status read. */
 				return Promise.all([
 					readMeshStatus(),
-					fs.exec(SCRIPT, [ 'capabilities' ]).catch(() => null)
+					execUnbatched(SCRIPT, [ 'capabilities' ]).catch(() => null)
 				]).then(([ next, capsReply ]) => {
 					const previous = this.status;
 					const caps = parseCapabilities(capsReply);
