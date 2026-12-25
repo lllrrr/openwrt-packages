@@ -1,0 +1,5 @@
+config settings 'main'
+	option poll_interval '10'
+	option offline_grace '45'
+	option max_history '2000'
+	option collection_mode 'full'

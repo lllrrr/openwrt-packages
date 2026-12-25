@@ -69,6 +69,7 @@
 					"fix",
 					"trafficreset",
 					"rename",
+					"deviceiconset",
 					"block",
 					"unblock",
 					"unblock_all",

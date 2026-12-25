@@ -538,6 +538,13 @@ do
 		and type(ad2.dry_run.log) == "table" and #ad2.dry_run.log == 20
 		and ad2.dry_run.log[1] == "dry line 6" and ad2.dry_run.log[20] == "dry line 25")
 	modm.autodirectact("set_enabled", "0")
+	check("modules _is_autodirect_cmdline matches real zora-autodirect invocations and ignores log-file args",
+		modm._is_autodirect_cmdline("/bin/sh\0/usr/sbin/zora-autodirect\0dry\0") == true
+		and modm._is_autodirect_cmdline("/usr/sbin/zora-autodirect\0run\0") == true
+		and modm._is_autodirect_cmdline("busybox\0sh\0/usr/sbin/zora-autodirect\0dry\0") == true
+		and modm._is_autodirect_cmdline("grep\0-rnE\0foo\0/tmp/zora-autodirect-dry.log\0") == false
+		and modm._is_autodirect_cmdline("ash\0-c\0cat /tmp/zora-autodirect-dry.log\0") == false
+		and modm._is_autodirect_cmdline("") == false)
 end
 local bset = modm.proxybudgetset('{"kind":"node","name":"HK-01","mult":2,"limit_gb":100}')
 check("modules proxybudgetset persists node budget",
@@ -2892,6 +2899,153 @@ end)()
 		and core_src:find("IDX.parse_neigh_state = function", 1, true) ~= nil)
 	check("presence.lua uses arping -w 2 for DTIM wake margin",
 		pres_src:find("arping -q -I br-lan -f -c 2 -w 2", 1, true) ~= nil)
+end)()
+
+-- ---------- 17. Device type classification (guess_type) & manual icon override (deviceiconset) ----------
+;(function()
+	local core_src = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+
+	-- 17a. Extract and test real guess_type() from zora.core
+	local gt_start = core_src:find("local function guess_type(", 1, true)
+	local gt_end = core_src:find("\n-- ============================================================\n-- Whitelist,", gt_start or 1, true)
+	check("zora.core guess_type block located for harness", gt_start ~= nil and gt_end ~= nil and gt_end > gt_start)
+	if gt_start and gt_end then
+		local gt_chunk = core_src:sub(gt_start, gt_end) .. "\nreturn guess_type\n"
+		local gt_loader, gt_err = loadstring(gt_chunk, "zora_guess_type_harness")
+		check("zora.core guess_type compiles cleanly", gt_loader ~= nil and gt_err == nil)
+		if gt_loader then
+			local gt = gt_loader()
+			check("guess_type classifies PVE-SmartPlug as iot (NOT server)",
+				gt("PVE-SmartPlug", "Espressif") == "iot"
+				and gt("PVE-SmartPlug", "Proxmox") == "iot"
+				and gt("PVE-Switch", "") == "iot"
+				and gt("TP-Link-Plug", "TP-Link") == "iot"
+				and gt("Smart-Outlet", "") == "iot")
+			check("guess_type classifies Apple-Shufang/Woshi/Keting as apple (NOT iot via 'fan')",
+				gt("Apple-Shufang", "Apple") == "apple"
+				and gt("Apple-Shufang", "") == "apple"
+				and gt("Apple-Woshi", "Apple") == "apple"
+				and gt("Apple-Keting", "Apple") == "apple")
+			check("guess_type still matches real fans via word boundary / explicit compounds",
+				gt("zhimi.fan.za5", "Xiaomi") == "iot"
+				and gt("StandingFan", "Xiaomi") == "iot"
+				and gt("AirFan", "") == "iot")
+			check("guess_type classifies HomePod as speaker",
+				gt("HomePod-Mini", "Apple") == "speaker")
+			check("guess_type classifies Chars-Air, Mac, MacBook, iMac as computer",
+				gt("Chars-Air", "Apple") == "computer"
+				and gt("Mac", "Apple") == "computer"
+				and gt("mac", "") == "computer"
+				and gt("MacBook-Pro", "Apple") == "computer"
+				and gt("iMac", "Apple") == "computer")
+			check("guess_type classifies Docker 02:42: MAC prefix as server",
+				gt("", "", "02:42:ac:11:00:02") == "server"
+				and gt("a1b2c3d4", "", "02:42:AC:11:00:09") == "server")
+			check("guess_type classifies tp-link, asus, rt-ac, be6500 as network",
+				gt("TP-Link-XDR5480", "") == "network"
+				and gt("ASUS-RT-AC68U", "") == "network"
+				and gt("RT-AC86U", "") == "network"
+				and gt("BE6500", "Xiaomi") == "network")
+			check("guess_type classifies qnap-ups and word-bounded ups as server without false positive on backups",
+				gt("QNAP-UPS", "") == "server"
+				and gt("APC-UPS", "") == "server"
+				and gt("backups", "") == "unknown")
+			check("guess_type preserves Nintendo Switch as console and respects custom alias over raw host",
+				gt("Nintendo-Switch", "Nintendo") == "console"
+				and gt("Switch", "Nintendo") == "console"
+				and gt("PVE-SmartPlug", "Proxmox", "aa:bb:cc:dd:ee:ff", "pve") == "iot"
+				and gt("书房设备", "Apple", "aa:bb:cc:dd:ee:ff", "MacBook-Pro") == "computer")
+		end
+	end
+
+	-- 17b. Extract and test real methods.deviceiconset() from zora.core
+	local di_start = core_src:find("function methods.deviceiconset(", 1, true)
+	local di_end = core_src:find("\n-- Called from the init script at boot:", di_start or 1, true)
+	check("zora.core deviceiconset block located for harness", di_start ~= nil and di_end ~= nil and di_end > di_start)
+	if di_start and di_end then
+		local icons_path = tmpdir .. "/device_icons.json"
+		local unlinked = {}
+		local di_chunk = [[
+			local deps_arg = ...
+			local methods = {}
+			local IDX = { dev_icons_file = deps_arg.icons_path }
+			local normalize_mac = deps_arg.normalize_mac
+			local lock_acquire = deps_arg.lock_acquire
+			local lock_release = deps_arg.lock_release
+			local load_json_map = deps_arg.load_json_map
+			local save_json_map = deps_arg.save_json_map
+			local fs = { unlink = function(p) deps_arg.unlinked[#deps_arg.unlinked + 1] = p end }
+			local ok = deps_arg.ok
+			local err = deps_arg.err
+		]] .. core_src:sub(di_start, di_end) .. "\nreturn methods.deviceiconset\n"
+		local di_loader, di_err = loadstring(di_chunk, "zora_deviceiconset_harness")
+		check("zora.core deviceiconset compiles cleanly", di_loader ~= nil and di_err == nil)
+		if di_loader then
+			local set_icon = di_loader({
+				icons_path = icons_path,
+				normalize_mac = netm.normalize_mac,
+				lock_acquire = jsonm.lock,
+				lock_release = jsonm.unlock,
+				load_json_map = jsonm.load,
+				save_json_map = jsonm.save,
+				unlinked = unlinked,
+				ok = deps.ok,
+				err = deps.err,
+			})
+			local r_bad_mac = set_icon("not-a-mac", "homepod")
+			check("deviceiconset rejects invalid MAC",
+				r_bad_mac and r_bad_mac.success == false and r_bad_mac.error == "invalid mac")
+			local r_bad_ic1 = set_icon("aa:bb:cc:dd:ee:01", "HomePod")
+			local r_bad_ic2 = set_icon("aa:bb:cc:dd:ee:01", "-bad")
+			local r_bad_ic3 = set_icon("aa:bb:cc:dd:ee:01", "../evil")
+			local r_bad_ic4 = set_icon("aa:bb:cc:dd:ee:01", string.rep("a", 33))
+			check("deviceiconset rejects uppercase, leading dash, traversal, and >32-char icons",
+				r_bad_ic1.success == false and r_bad_ic2.success == false
+				and r_bad_ic3.success == false and r_bad_ic4.success == false)
+			local r_set = set_icon("AA-BB-CC-DD-EE-01", "homepod_mini-1")
+			local doc_set = jsonm.load(icons_path, function() return {} end)
+			check("deviceiconset normalizes MAC, persists icon, and invalidates /tmp/zora-devmeta.json",
+				r_set and r_set.success == true
+				and r_set.mac == "aa:bb:cc:dd:ee:01" and r_set.icon == "homepod_mini-1"
+				and doc_set["aa:bb:cc:dd:ee:01"] == "homepod_mini-1"
+				and unlinked[#unlinked] == "/tmp/zora-devmeta.json")
+			local r_clr = set_icon("aa:bb:cc:dd:ee:01", "")
+			local doc_clr = jsonm.load(icons_path, function() return {} end)
+			check("deviceiconset clears override when icon is empty string",
+				r_clr and r_clr.success == true and r_clr.icon == ""
+				and doc_clr["aa:bb:cc:dd:ee:01"] == nil)
+		end
+	end
+
+	-- 17c. Registration in zora.core list/HANDLERS, collect_devices(_lite), and both ACL files
+	local list_out = ""
+	local p_list = io.popen("lua ./root/usr/libexec/rpcd/zora.core list </dev/null 2>/dev/null", "r")
+	if p_list then list_out = p_list:read("*a") or ""; p_list:close() end
+	local list_tbl = jsonc.parse(list_out)
+	check("deviceiconset is registered in zora.core list with mac and icon args",
+		type(list_tbl) == "table" and type(list_tbl.deviceiconset) == "table"
+		and list_tbl.deviceiconset.mac == "" and list_tbl.deviceiconset.icon == "")
+	check("zora.core wires IDX.dev_icons_file, HANDLERS.deviceiconset, and icon on collect_devices(_lite)",
+		core_src:find('IDX.dev_icons_file = STATE_DIR .. "/device_icons.json"', 1, true) ~= nil
+		and core_src:find("deviceiconset      = { f = function() return methods.deviceiconset(req.mac, req.icon) end", 1, true) ~= nil)
+
+	local function acl_has_write(path, method)
+		local raw_acl = deps.read_all(path) or ""
+		local parsed = jsonc.parse(raw_acl)
+		if type(parsed) ~= "table" then return false end
+		for _, v in pairs(parsed) do
+			local arr = type(v) == "table" and v.write and v.write.ubus and v.write.ubus["zora.core"]
+			if type(arr) == "table" then
+				for _, m in ipairs(arr) do
+					if m == method then return true end
+				end
+			end
+		end
+		return false
+	end
+	check("deviceiconset is granted in both zora-core.json and luci-theme-zora.json ACL write lists",
+		acl_has_write("./root/usr/share/rpcd/acl.d/zora-core.json", "deviceiconset")
+		and acl_has_write("./luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json", "deviceiconset"))
 end)()
 
 os.execute("rm -rf " .. tmpdir .. " 2>/dev/null")

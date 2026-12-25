@@ -488,7 +488,7 @@ msgstr ""
 msgid "Configuration reloaded from the device."
 msgstr ""
 
-msgid "Configuration saved and the core reloaded in place."
+msgid "Configuration saved, but the core API did not become ready after the restart."
 msgstr ""
 
 msgid "Configuration saved and the service restarted."
@@ -1658,7 +1658,7 @@ msgstr ""
 msgid "Save writes config.yaml only; the running core keeps its current configuration."
 msgstr ""
 
-msgid "Saving and restarting service..."
+msgid "Saving configuration and restarting OxiDNS; waiting for the new process to be ready..."
 msgstr ""
 
 msgid "Saving configuration..."

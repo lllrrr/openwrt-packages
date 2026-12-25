@@ -31,6 +31,11 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.4.3] - 2026-12-25
+
+### Fixed
+- Config: "Save & Restart" now performs a real process restart via init (`stop_service_and_wait` + `$INIT start`) and waits until the new core process serves `/api/health` with the configured credentials, instead of an in-place `/api/reload` that left startup-only settings such as `log.level` inactive until a second hard restart. `service_reload` remains the separate in-place reload RPC.
+
 ## [0.4.2] - 2026-12-24
 
 ### Fixed

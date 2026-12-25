@@ -351,6 +351,56 @@ export function cidr_overlap(a, b) {
 	return int(ip4_int(split(a, '/')[0]) / block) == int(ip4_int(split(b, '/')[0]) / block);
 }
 
+// outer 是否完整包含 inner（同族、outer 前缀更短且网络位一致）
+export function cidr_contains(outer, inner) {
+	if (type(outer) != 'string' || type(inner) != 'string')
+		return false;
+	let o6 = index(outer, ':') >= 0, i6 = index(inner, ':') >= 0;
+	if (o6 != i6)
+		return false;
+	if (o6) {
+		if (!valid_cidr6(outer) || !valid_cidr6(inner))
+			return false;
+		let po = int(split(outer, '/')[1]), pi = int(split(inner, '/')[1]);
+		if (po > pi)
+			return false;
+		return hex_prefix_equal(v6_hex128(outer), v6_hex128(inner), po);
+	}
+	if (!valid_cidr4(outer) || !valid_cidr4(inner))
+		return false;
+	let po = int(split(outer, '/')[1]), pi = int(split(inner, '/')[1]);
+	if (po > pi)
+		return false;
+	let block = 1;
+	for (let i = 0; i < 32 - po; i++)
+		block *= 2;
+	return int(ip4_int(split(cidr4_net(outer), '/')[0]) / block) ==
+		int(ip4_int(split(cidr4_net(inner), '/')[0]) / block);
+}
+
+// 需要额外维护路由的网段：allowed_ips 中不在隧道网段内的部分（隧道内主机由接口网段路由覆盖）
+export function peer_route_cidrs(allowed, tunnel) {
+	let out = [];
+	for (let a in as_list(allowed)) {
+		a = trim('' + a);
+		if (!valid_cidr4(a) && !valid_cidr6(a))
+			continue;
+		let inside = false;
+		for (let t in as_list(tunnel)) {
+			if (cidr_contains(trim('' + t), a)) {
+				inside = true;
+				break;
+			}
+		}
+		if (inside)
+			continue;
+		let net = valid_cidr4(a) ? cidr4_net(a) : a;
+		if (length(net))
+			push(out, net);
+	}
+	return uniq(out);
+}
+
 export function subnets_conflict(lista, listb) {
 	for (let a in as_list(lista)) {
 		for (let b in as_list(listb)) {

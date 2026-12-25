@@ -1,5 +1,6 @@
 """Host-side regression tests. No router services or host configuration are touched."""
 import base64
+import itertools
 import json
 import os
 from pathlib import Path
@@ -587,22 +588,25 @@ function makePage(status = {}, readonly = false) {
         result = subprocess.run([node, '-e', script, str(path)], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_wireguard_firewall_keeps_dhcp_broadcast_direct(self):
+    def firewall_chains(self, mode, ipv6, wg, dns, ports='1:65535'):
         nft = source('nftables.sh').split('# Dispatch.')[0]
-        self.run_shell(nft + r'''
+        config = f'mode={mode} ipv6={ipv6} wg={wg} dns={dns} ports={ports}'
+        self.run_shell(nft + '\n' + config + r'''
 INCLUDE_FILE="$TMP_PATH/include"
 NFT=nft_fake
 nft_fake() { return 0; }
-REDIR_PORT=1041 TCP_PROXY_WAY=tproxy TCP_REDIR_PORTS=1:65535
-TCP_NO_REDIR_PORTS=disable UDP_NO_REDIR_PORTS=disable
-CLIENT_PROXY=1 PROXY_IPV6=1 DNS_REDIRECT=1 ENABLE_GEOVIEW_IP=0
+REDIR_PORT=1041 TCP_PROXY_WAY=$mode TCP_REDIR_PORTS=$ports
+TCP_NO_REDIR_PORTS=22 UDP_NO_REDIR_PORTS=123
+CLIENT_PROXY=1 PROXY_IPV6=$ipv6 DNS_REDIRECT=$dns ENABLE_GEOVIEW_IP=0
 ACCEPT_ICMP=0
 mkdir -p "$TMP_PATH2"
-echo wg > "$TMP_PATH/selected_wireguard_nodes"
+: > "$TMP_PATH/selected_wireguard_nodes"
+[ "$wg" = 1 ] && echo wg > "$TMP_PATH/selected_wireguard_nodes"
 : > "$TMP_PATH/selected_nodes"
 nft_apply() { printf '%s' "$1" > "$TMP_PATH/generated.nft"; }
 nft_gen_include() { return 0; }
-ip() { return 0; }
+# Repeated starts remove owned policy rules until ip reports none left.
+ip() { case "$*" in *"rule del"*) return 1 ;; esac; return 0; }
 network_flush_cache() { :; }
 network_get_device() { :; }
 get_wan_ips() { :; }
@@ -610,9 +614,59 @@ get_direct_dns_ipv4() { echo 223.5.5.5; }
 nft_start || exit 1
 ''')
         rules = (self.state / 'generated.nft').read_text()
-        self.assertIn('255.255.255.255 udp sport 68 udp dport 67 accept', rules)
-        self.assertIn('meta nfproto != ipv4 accept', rules)
-        self.assertIn('meta nfproto != ipv6 accept', rules)
+        return dict(re.findall(r'chain (\w+) \{(.*?)\n\s*\}', rules, re.S))
+
+    def test_firewall_protocol_and_dns_paths(self):
+        for mode, ipv6, wg, dns in itertools.product(('redirect', 'tproxy'), (0, 1), (0, 1), (0, 1)):
+            with self.subTest(mode=mode, ipv6=ipv6, wg=wg, dns=dns):
+                chains = self.firewall_chains(mode, ipv6, wg, dns)
+                tcp = mode == 'tproxy' or bool(ipv6)
+                self.assertEqual('tcp_guard6' in chains, not ipv6)
+                self.assertEqual('udp_guard' in chains, not wg)
+                self.assertEqual('udp_guard6' in chains, bool(wg and not ipv6))
+                for name in ('tcp_guard6', 'udp_guard', 'udp_guard6'):
+                    if name in chains:
+                        self.assertIn('counter drop', chains[name])
+                        self.assertEqual('dport 53 accept' in chains[name], bool(dns))
+
+                nat = chains.get('prerouting', '')
+                self.assertEqual('redirect to :1041' in nat, not tcp)
+                self.assertEqual('redirect to :53' in nat, bool(dns))
+                self.assertEqual('@bypass_dns' in nat, not dns and not tcp)
+                if dns:
+                    self.assertLess(nat.index('@bypass_local'), nat.index('redirect to :53'))
+                    self.assertLess(nat.index('redirect to :53'), nat.index('@bypass_direct'))
+                elif not tcp:
+                    self.assertLess(nat.index('tcp dport 53 ip daddr @bypass_dns'), nat.index('redirect to :1041'))
+
+                self.assertEqual('tproxy_prerouting' in chains, bool(tcp or wg))
+                self.assertEqual('tproxy_prerouting6' in chains, bool(ipv6))
+                proto = '{ tcp, udp }' if tcp and wg else 'tcp' if tcp else 'udp'
+                for family, name in ((4, 'tproxy_prerouting'), (6, 'tproxy_prerouting6')):
+                    if name not in chains:
+                        continue
+                    chain = chains[name]
+                    self.assertIn(f'meta nfproto != ipv{family} accept', chain)
+                    self.assertEqual(chain.count('meta nfproto'), 1)
+                    self.assertLess(chain.index(f'meta l4proto != {proto} accept'), chain.index('@'))
+                    self.assertLess(chain.index('@bypass_wan'), chain.index('@bypass_local'))
+                    self.assertLess(chain.index('iif lo'), chain.index('@bypass_direct'))
+                    self.assertEqual('255.255.255.255 udp sport 68 udp dport 67 accept' in chain,
+                                     bool(wg and family == 4))
+                    self.assertEqual('th dport 53 accept' in chain, bool(dns))
+                    self.assertEqual('@bypass_dns' in chain, family == 4 and not dns)
+                    if family == 4 and not dns:
+                        self.assertIn('th dport 53 ip daddr @bypass_dns accept', chain)
+                    self.assertEqual('tcp dport { 22 } accept' in chain, tcp)
+                    self.assertEqual('udp dport { 123 } accept' in chain, bool(wg))
+                    self.assertEqual(chain.count('meta mark set meta mark | 0x10000 accept'), tcp + wg)
+
+    def test_firewall_dual_stack_udp_only(self):
+        chains = self.firewall_chains('tproxy', 1, 1, 1, ports='disable')
+        for name in ('tproxy_prerouting', 'tproxy_prerouting6'):
+            self.assertIn('meta l4proto != udp accept', chains[name])
+            self.assertNotIn('tcp dport', chains[name])
+            self.assertIn('meta l4proto udp tproxy', chains[name])
 
     def test_restore_archive_rejects_links_and_extra_members(self):
         for link in [True, False]:

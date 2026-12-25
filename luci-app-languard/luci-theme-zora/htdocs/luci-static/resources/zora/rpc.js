@@ -19,6 +19,7 @@ var callList = rpc.declare({ object: 'zora.core', method: 'list', params: ['prob
 var callKnownList = rpc.declare({ object: 'zora.core', method: 'knownlist' });
 var callKnownAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'knownadd', params: ['mac'] }));
 var callRename = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'rename', params: ['mac', 'name'] }));
+var callDeviceIconSet = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'deviceiconset', params: ['mac', 'icon'] }));
 var callBlock = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'block', params: ['mac', 'host', 'ip', 'source', 'minutes'] }));
 var callUnblock = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'unblock', params: ['mac'] }));
 var callUnblockAll = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'unblock_all', params: ['confirm'] }));
@@ -630,6 +631,7 @@ return baseclass.extend({
 	callKnownList: callKnownList,
 	callKnownAdd: callKnownAdd,
 	callRename: callRename,
+	callDeviceIconSet: callDeviceIconSet,
 	callBlock: callBlock,
 	callUnblock: callUnblock,
 	callUnblockAll: callUnblockAll,

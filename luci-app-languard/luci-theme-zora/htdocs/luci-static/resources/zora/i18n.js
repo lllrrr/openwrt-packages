@@ -315,7 +315,16 @@ var DICT = {
 		'dom.toast_allowed': '已放行域名 {domain}',
 		'dom.toast_allow_failed': '放行域名失败: {msg}',
 		'dom.toast_allow_removed': '已移出放行白名单 {domain}',
-		'dom.toast_allow_del_failed': '移出放行失败: {msg}'
+		'dom.toast_allow_del_failed': '移出放行失败: {msg}',
+
+		// Device & App Icon Picker
+		'icon.change': '更换图标',
+		'icon.auto': '自动识别',
+		'icon.saved': '图标已更新',
+		'icon.grp.apple': 'Apple 设备',
+		'icon.grp.homelab': '服务器与服务',
+		'icon.grp.media': '网络与影音',
+		'icon.grp.iot': '全屋智能'
 	},
 
 	en: {
@@ -629,7 +638,16 @@ var DICT = {
 		'dom.toast_allowed': 'Allowed domain {domain}',
 		'dom.toast_allow_failed': 'Allow domain failed: {msg}',
 		'dom.toast_allow_removed': 'Removed {domain} from allowlist',
-		'dom.toast_allow_del_failed': 'Remove from allowlist failed: {msg}'
+		'dom.toast_allow_del_failed': 'Remove from allowlist failed: {msg}',
+
+		// Device & App Icon Picker
+		'icon.change': 'Change icon',
+		'icon.auto': 'Auto-detect',
+		'icon.saved': 'Icon updated',
+		'icon.grp.apple': 'Apple',
+		'icon.grp.homelab': 'Homelab & Services',
+		'icon.grp.media': 'Network & Media',
+		'icon.grp.iot': 'Smart Home & IoT'
 	}
 };
 

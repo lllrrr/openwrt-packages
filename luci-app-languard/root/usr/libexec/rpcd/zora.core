@@ -14,6 +14,7 @@ if arg[1] == "list" then
 		unblock     = { mac = "" },
 		unblock_all = { confirm = "" },
 		rename      = { mac = "", name = "" },
+		deviceiconset = { mac = "", icon = "" },
 		sync        = {},
 		iplist      = { limit = "", cat = "" },
 		proxylist   = {},
@@ -214,6 +215,7 @@ local NEIGH_CMD = "ip -4 neigh show dev br-lan 2>/dev/null"
 
 local methods = {}
 local IDX = {}
+IDX.dev_icons_file = STATE_DIR .. "/device_icons.json"
 local _known_cache
 local ok, err, read_all
 local load_ipstate, save_ipstate
@@ -470,27 +472,66 @@ local function first_seen_of(mac)
 	return nil, true
 end
 
-local function guess_type(host, vendor)
-	local h = (host or ""):lower()
+local function guess_type(host, vendor, mac, alt_host)
 	local v = (vendor or ""):lower()
-	local function has(s) return h:find(s, 1, true) ~= nil end
 
-	if has("iphone") then return "phone" end
-	if has("ipad") then return "tablet" end
-	if has("watch") then return "wearable" end
-	if has("macbook") or has("mac-") or has("imac") then return "computer" end
-	if has("tv") or has("roku") or has("firestick") or has("chromecast") then return "tv" end
-	if has("camera") or has("cam") or has("doorbell") or has("frigate") then return "camera" end
-	if has("homepod") or has("sonos") or has("speaker") or has("echo") then return "speaker" end
-	if has("printer") then return "printer" end
-	if has("switch") or has("nintendo") or has("xbox") or has("playstation") then return "console" end
-	if has("router") or has("ap-") or has("ac68") or has("be6500") then return "network" end
-	if has("nas") or has("qnap") or has("synology") or has("pve") or has("docker") or has("server") then return "server" end
-	if has("airpurifier") or has("purifier") or has("fan") or has("light") or has("yeelight")
-		or has("airfresh") or has("feeder") or has("dishwasher") or has("fryer") or has("cooker")
-		or has("heater") or has("ac-") or has("plug") or has("ups") or has("ecoflow") then
-		return "iot"
+	local function classify_host(raw)
+		local h = (raw or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+		if h == "" then return nil end
+		local function has(s) return h:find(s, 1, true) ~= nil end
+		local function has_word(s) return h:find("%f[%a]" .. s .. "%f[%A]") ~= nil end
+
+		if has("iphone") then return "phone" end
+		if has("ipad") then return "tablet" end
+		if has("watch") then return "wearable" end
+		if has("macbook") or h:find("%f[%a]mac%-") or has("imac") or has("chars-air")
+			or has("macmini") or has("macstudio") or has("macpro") or h == "mac" then
+			return "computer"
+		end
+		if has("homepod") or has("sonos") or has("speaker") or has("echo") then return "speaker" end
+		if has("camera") or has("webcam") or has("ipcam") or has("cctv")
+			or has_word("cam") or has("doorbell") or has("frigate") then
+			return "camera"
+		end
+		if has("tv") or has("roku") or has("firestick") or has("chromecast") then return "tv" end
+		if has("printer") then return "printer" end
+		if has("nintendo") or has("xbox") or has("playstation") then return "console" end
+		-- Smart plugs/outlets before network/server so PVE-SmartPlug or TP-Link-Plug -> iot
+		if has("plug") or has("socket") or has("outlet")
+			or has("smartswitch") or has("smart-switch") or has("smart_switch") then
+			return "iot"
+		end
+		if has("router") or h:find("%f[%a]ap%-") or has("ac68") or has("be6500")
+			or has("tp-link") or has("tplink") or has("asus")
+			or has("rt-ac") or has("rt-ax") or has("rt-be") then
+			return "network"
+		end
+		-- Smart switch before pve/proxmox/server (unless Nintendo Switch)
+		if has("switch") and not v:find("nintendo") then return "iot" end
+		if has("nas") or has("qnap") or has("synology") or has("pve")
+			or has("proxmox") or has("docker") or has("server") or has_word("ups") then
+			return "server"
+		end
+		if has("airpurifier") or has("purifier") or has_word("fan")
+			or has("standingfan") or has("airfan") or has("smartfan")
+			or has("light") or has("yeelight") or has("airfresh") or has("feeder")
+			or has("dishwasher") or has("fryer") or has("cooker")
+			or has("heater") or h:find("%f[%a]ac%-") or has("ecoflow") then
+			return "iot"
+		end
+		if has("apple") then return "apple" end
+		return nil
 	end
+
+	local t = classify_host(host)
+	if t then return t end
+	if alt_host and alt_host ~= host then
+		t = classify_host(alt_host)
+		if t then return t end
+	end
+
+	local m = (mac or ""):lower():gsub("-", ":")
+	if m:sub(1, 6) == "02:42:" then return "server" end
 
 	if v:find("espressif") or v:find("tuya") or v:find("lumi") or v:find("aqara") then return "iot" end
 	if v:find("apple") then return "apple" end
@@ -499,6 +540,7 @@ local function guess_type(host, vendor)
 		or v:find("qemu") or v:find("hyper-v") then return "server" end
 	if v:find("tp-link") or v:find("asus") or v:find("ubiquiti") or v:find("netgear")
 		or v:find("huawei") or v:find("mediatek") or v:find("broadcom") then return "network" end
+	if v:find("nintendo") then return "console" end
 	if v:find("intel") or v:find("realtek") or v:find("msi") then return "computer" end
 	return "unknown"
 end
@@ -3632,6 +3674,7 @@ end
 collect_devices = function()
 	local state = load_state()
 	local names = load_names()
+	local dev_icons = load_json_map(IDX.dev_icons_file, function() return {} end)
 	local leases = parse_leases()
 	local neigh, neigh_live = IDX.parse_neigh_state()
 	local statics = parse_static_hosts()
@@ -3657,6 +3700,9 @@ collect_devices = function()
 			local e = seen[mac]
 			e.ip = e.ip or ip
 			e.host = e.host or host
+			if e.device_type == "unknown" and host and host ~= "" then
+				e.device_type = guess_type(e.host, e.vendor, mac, host)
+			end
 			if pres_online and pres_online[mac] ~= nil then
 				e.online = pres_online[mac]
 			else
@@ -3666,21 +3712,23 @@ collect_devices = function()
 		end
 		local st = state[mac]
 		local _fs, _fsa = first_seen_of(mac)
+		local custom_name = (st and st.host) or names[mac]
+		local raw_host = (statics[mac] and statics[mac].host) or (leases[mac] and leases[mac].host) or host
+		local vend = vendor_cached(mac)
 		local e = {
 			mac = mac,
 			ip = ip,
-			host = (st and st.host) or names[mac] or host,
+			host = custom_name or host,
 			online = eff_online,
 			blocked = state[mac] ~= nil,
 			blocked_at = state[mac] and state[mac].since or nil,
 			blocked_until = state[mac] and state[mac]["expires"] or nil,
 			block_source = state[mac] and state[mac].source or nil,
 			trusted = wl_has(mac),
-			vendor = vendor_cached(mac),
+			vendor = vend,
 			local_mac = is_local_mac(mac),
-			device_type = guess_type(
-				(statics[mac] and statics[mac].host) or (leases[mac] and leases[mac].host) or names[mac],
-				vendor_cached(mac)),
+			device_type = guess_type(custom_name or raw_host, vend, mac, raw_host),
+			icon = (type(dev_icons[mac]) == "string" and dev_icons[mac]) or "",
 			first_seen = _fs, first_assumed = _fsa,
 			is_new = (function()
 				local known = _known_cache
@@ -3784,6 +3832,7 @@ IDX.collect_devices_lite = function()
 	end
 	local state = load_state()
 	local names = load_names()
+	local dev_icons = load_json_map(IDX.dev_icons_file, function() return {} end)
 	local leases = parse_leases()
 	local aliases = load_aliases()
 	local known = _known_cache or load_json_map(KNOWN_FILE, function() return {} end)
@@ -3817,6 +3866,9 @@ IDX.collect_devices_lite = function()
 			local e = seen[mac]
 			e.ip = e.ip or ip
 			e.host = e.host or host
+			if e.device_type == "unknown" and host and host ~= "" then
+				e.device_type = guess_type(e.host, e.vendor, mac, host)
+			end
 			if pres_online and pres_online[mac] ~= nil then
 				e.online = pres_online[mac]
 			else
@@ -3825,13 +3877,18 @@ IDX.collect_devices_lite = function()
 			return
 		end
 		local st = state[mac]
+		local custom_name = (st and st.host) or names[mac]
+		local raw_host = (leases[mac] and leases[mac].host) or host
+		local vend = vendor_cached(mac)
 		local e = {
 			mac = mac,
 			ip = ip,
-			host = (st and st.host) or names[mac] or host,
+			host = custom_name or host,
 			online = eff_online,
 			blocked = st ~= nil,
-			vendor = vendor_cached(mac),
+			vendor = vend,
+			device_type = guess_type(custom_name or raw_host, vend, mac, raw_host),
+			icon = (type(dev_icons[mac]) == "string" and dev_icons[mac]) or "",
 			is_new = not known[mac],
 		}
 		seen[mac] = e
@@ -4710,6 +4767,30 @@ function methods.rename(mac, name)
 		pcall(IDX.presence.update_name, mac, name)
 	end
 	return ok({})
+end
+
+function methods.deviceiconset(mac, icon)
+	mac = normalize_mac(mac)
+	if not mac then return err("invalid mac") end
+	if icon == nil then icon = "" end
+	if type(icon) ~= "string" then return err("invalid icon") end
+	if icon ~= "" then
+		if #icon > 32 or not icon:match("^[a-z0-9][a-z0-9_%-]*$") then
+			return err("invalid icon")
+		end
+	end
+	local lk = lock_acquire(IDX.dev_icons_file, 2)
+	local icons = load_json_map(IDX.dev_icons_file, function() return {} end)
+	if icon == "" then
+		icons[mac] = nil
+	else
+		icons[mac] = icon
+	end
+	local saved = save_json_map(IDX.dev_icons_file, icons)
+	lock_release(lk)
+	if not saved then return err("cannot write device icons") end
+	fs.unlink("/tmp/zora-devmeta.json")
+	return ok({ mac = mac, icon = icon })
 end
 
 -- Called from the init script at boot: rules may be missing after a reboot
@@ -5982,6 +6063,7 @@ local HANDLERS = {
 	unblock            = { f = function() return methods.unblock(req.mac) end, audit = "action" },
 	unblock_all        = { f = function() return methods.unblock_all(req.confirm) end, audit = "action" },
 	rename             = { f = function() return methods.rename(req.mac, req.name) end, audit = "action" },
+	deviceiconset      = { f = function() return methods.deviceiconset(req.mac, req.icon) end, audit = "action" },
 	sync               = { f = function() return methods.sync() end, audit = "action" },
 	iplist             = { f = function() return methods.iplist(req.limit, req.cat) end, arrays = { "ips" } },
 	ipadd              = { f = function() return methods.ipadd(req.ip, req.note, req.source, req.fast, req.evidence) end, audit = "action" },

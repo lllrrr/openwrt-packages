@@ -9,6 +9,7 @@
 'require zora.live_chart as zlivechart';
 'require zora.proxy_map as zproxymap';
 'require zora.device_timeline as zdevtimeline';
+'require zora.icons as zicons';
 
 var esc = zrpc.esc;
 var safeCall = zrpc.safeCall;
@@ -137,6 +138,7 @@ var SVG_CLOSE_X = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" s
 var SVG_SHIELD_OK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>';
 var SVG_CLOCK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>';
 var SVG_GATEWAY_HOST = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 13V7a2 2 0 0 1 2-2M18 13V7a2 2 0 0 0-2-2M12 13V4"/><circle cx="6.5" cy="16.5" r="0.8" fill="currentColor"/><circle cx="10.5" cy="16.5" r="0.8" fill="currentColor"/><path d="M15 16.5h3.5"/></svg>';
+var SVG_EDIT_PEN = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
 
 function parseSchedule(sched, schedStr) {
 	if (sched && typeof sched === 'object' && sched.start && (sched.stop || sched.end)) {
@@ -354,6 +356,8 @@ return view.extend({
 		this.health = {};
 		this.selfcheck = {};
 		this.devInv = [];
+		this.devInvByMac = {};
+		this.devInvByIp = {};
 		this.appStats = {};
 		this.qosRules = [];
 		this.logEntries = [];
@@ -598,7 +602,10 @@ return view.extend({
 				self.selfcheck = {};
 				if (dashIdx >= 0) self.dash = res[dashIdx] || {};
 				if (healthIdx >= 0) self.health = res[healthIdx] || {};
-				if (invIdx >= 0) self.devInv = (res[invIdx] && res[invIdx].devices) || [];
+				if (invIdx >= 0) {
+					self.devInv = (res[invIdx] && res[invIdx].devices) || [];
+					self.rebuildDevInvIndex();
+				}
 				if (snapIdx >= 0) {
 					var snapRes = res[snapIdx] || {};
 					if (snapWants.length > 0) {
@@ -2092,7 +2099,10 @@ return view.extend({
 				ip: ip,
 				mac: mac,
 				rawHost: rawHost,
+				host: rawHost,
 				vendor: vendor,
+				device_type: (inv && inv.device_type) || d.device_type || '',
+				icon: (inv && inv.icon != null) ? inv.icon : (d.icon || ''),
 				name: name,
 				online: online,
 				blocked: blocked,
@@ -2131,7 +2141,10 @@ return view.extend({
 				ip: ip,
 				mac: mac,
 				rawHost: rawHost,
+				host: rawHost,
 				vendor: vendor,
+				device_type: d.device_type || '',
+				icon: d.icon || '',
 				name: rawHost || vendor || ip || mac,
 				online: d.online !== false,
 				blocked: !!d.blocked,
@@ -2199,12 +2212,9 @@ return view.extend({
 			if (mv > maxDim) maxDim = mv;
 		}
 
-		var avatarPalette = zrpc.AVATAR_PALETTE;
-
 		var rangeTag = this.getRangeLabel();
 
-		listEl.innerHTML = shown.map(function(d, idx) {
-			var kind = zrpc.guessDevKind(d);
+		listEl.innerHTML = shown.map(function(d) {
 			var tot = d.total;
 			var proxy = honkOn ? d.proxy : 0;
 			var liveBps = d.dn_bps + d.up_bps;
@@ -2249,7 +2259,7 @@ return view.extend({
 
 			return '<div class="client-card' + (isOffline ? ' is-offline' : '') + '" role="button" tabindex="0" title="' + esc(fullTip) + '" data-open-ip="' + esc(d.ip) + '" data-open-mac="' + esc(d.mac) + '" data-total="' + d.total + '" data-direct="' + d.direct + '" data-proxy="' + proxy + '" data-live="' + liveBps + '">' +
 				'<div class="client-id">' +
-					'<span class="dev-avatar is-hero" style="background:' + avatarPalette[idx % avatarPalette.length] + '">' + zrpc.devIconSVG(kind) + '</span>' +
+					zicons.deviceBadgeHTML(self.devInfoFor(d), 32, 'is-hero') +
 					'<div class="client-id-text">' +
 						'<span class="client-name">' + esc(dispName) + '</span>' +
 						'<span class="client-sub mono tabular">' + subCompact + '</span>' +
@@ -2692,7 +2702,6 @@ return view.extend({
 		var box = this.byId('zora-apps-body');
 		if (!box) return;
 		var self = this;
-		var palette = zrpc.AVATAR_PALETTE;
 
 		if (this.appsViewMode === 'device') {
 			var devs = (this.appStats && Array.isArray(this.appStats.dev)) ? this.appStats.dev : [];
@@ -2702,16 +2711,15 @@ return view.extend({
 			}
 			var topDevs = devs.slice(0, 20);
 			var maxDevBytes = Math.max(1, topDevs[0].bytes || 1);
-			box.innerHTML = '<div class="zora-app-list">' + topDevs.map(function(d, idx) {
+			box.innerHTML = '<div class="zora-app-list">' + topDevs.map(function(d) {
 				var dispName = zrpc.stripEmoji(d.name) || d.ip || d.mac || '-';
 				var subIp = (d.ip && dispName !== d.ip) ? d.ip : '';
-				var badgeBg = palette[idx % palette.length];
 				var pct = Math.max(4, Math.round((d.bytes || 0) * 100 / maxDevBytes));
 				var topApps = Array.isArray(d.apps) ? d.apps.slice(0, 3) : [];
-				var kind = zrpc.guessDevKind({ name: dispName, ip: d.ip });
+				var devInfo = self.devInfoFor(d);
 				return '<div class="zora-apps-dev-card" role="button" tabindex="0" data-dev-ip="' + esc(d.ip || '') + '" data-dev-mac="' + esc(d.mac || '') + '" data-dev-name="' + esc(dispName) + '" data-dev-vendor="' + esc(d.vendor || '') + '">' +
 					'<div class="zora-app-row">' +
-						'<span class="zora-app-badge" style="background:' + badgeBg + '">' + zrpc.devIconSVG(kind) + '</span>' +
+						zicons.deviceBadgeHTML(devInfo, 30) +
 						'<div class="zora-app-mid">' +
 							'<div class="zora-app-top">' +
 								'<span class="zora-app-name">' + esc(dispName) + '</span>' +
@@ -2722,9 +2730,10 @@ return view.extend({
 						'</div>' +
 					'</div>' +
 					(topApps.length ? (
-						'<div class="zora-apps-chips">' + topApps.map(function(ap, ai) {
-							var aDisp = formatAppName(ap.name) || ap.name;
-							return '<span class="zora-apps-chip"><span class="zora-da-dot" style="background:' + DA_PALETTE[ai % 5] + '"></span><span>' + esc(aDisp) + '</span><span class="mono tabular">' + fmtBytesCompact(ap.bytes || 0) + '</span></span>';
+						'<div class="zora-apps-chips">' + topApps.map(function(ap) {
+							var rawApp = ap.app || ap.name || '';
+							var aDisp = formatAppName(rawApp) || rawApp;
+							return '<span class="zora-apps-chip">' + zicons.appBadgeHTML(rawApp, ap.class || '', 16, 'is-micro') + '<span>' + esc(aDisp) + '</span><span class="mono tabular">' + fmtBytesCompact(ap.bytes || 0) + '</span></span>';
 						}).join('') + '</div>'
 					) : '') +
 				'</div>';
@@ -2764,12 +2773,10 @@ return view.extend({
 		var top = apps.slice(0, 20);
 		var maxBytes = Math.max(1, top[0].bytes || 1);
 
-		box.innerHTML = '<div class="zora-app-list">' + top.map(function(a, idx) {
+		box.innerHTML = '<div class="zora-app-list">' + top.map(function(a) {
 			var dispName = formatAppName(a.name) || a.name;
-			var badgeBg = palette[idx % palette.length];
 			var barColor = proxySet[a.name] ? 'var(--proxy-down)' : 'var(--accent)';
 			var pct = Math.max(4, Math.round((a.bytes || 0) * 100 / maxBytes));
-			var letter = esc((dispName || '?').slice(0, 1).toUpperCase());
 			var dscpTag = dscpByApp[a.name] || '';
 			var appDevs = Array.isArray(perApp[a.name]) ? perApp[a.name] : [];
 			var isOpen = !!self._appsExpanded[a.name];
@@ -2782,6 +2789,7 @@ return view.extend({
 						var dn = zrpc.stripEmoji(d.name) || d.ip || d.mac || '-';
 						var share = Math.round((Number(d.bytes) || 0) * 100 / appTotal);
 						return '<div class="zora-apps-dev-row" role="button" tabindex="0" data-dev-ip="' + esc(d.ip || '') + '" data-dev-mac="' + esc(d.mac || '') + '" data-dev-name="' + esc(dn) + '">' +
+							zicons.deviceBadgeHTML(self.devInfoFor(d), 18, 'is-micro') +
 							'<span class="zora-apps-dev-name">' + esc(dn) + '</span>' +
 							((d.ip && dn !== d.ip) ? '<span class="zora-apps-sub mono">' + esc(d.ip) + '</span>' : '') +
 							'<span class="zora-apps-dev-meta mono tabular">' + fmtBytes(d.bytes || 0) + ' · ' + share + '%</span>' +
@@ -2793,7 +2801,7 @@ return view.extend({
 
 			return '<div class="zora-app-item' + (isOpen ? ' is-expanded' : '') + '">' +
 				'<div class="zora-app-row is-clickable" role="button" tabindex="0" aria-expanded="' + String(isOpen) + '" data-expand-app="' + esc(a.name) + '">' +
-					'<span class="zora-app-badge" style="background:' + badgeBg + '">' + letter + '</span>' +
+					zicons.appBadgeHTML(a.name, a.class || '', 30) +
 					'<div class="zora-app-mid">' +
 						'<div class="zora-app-top">' +
 							'<span class="zora-app-name">' + esc(dispName) + '</span>' +
@@ -3136,6 +3144,7 @@ return view.extend({
 							var sObj = parseSchedule(r.schedule, r.schedule_str);
 							var actNow = r.active_now !== false;
 							var target = (formatAppName(r.app) || r.app || Ltxt('整机', 'Device')) + (r.ip ? (' · ' + r.ip) : '');
+							var appIco = r.app ? zicons.appBadgeHTML(r.app, '', 18, 'is-micro') : '';
 							var stPill = sObj
 								? ('<span class="badge-pill ' + (actNow ? 'is-danger' : 'is-warn') + ' tabular">' + esc(T(actNow ? 'da.sched_blocking' : 'da.sched_waiting')) + '</span>')
 								: ('<span class="badge-pill is-danger mono">BLOCK</span>');
@@ -3144,6 +3153,7 @@ return view.extend({
 								: ('<span class="zora-muted-note">' + esc(T('da.sched_always')) + '</span>');
 							return '<div class="zora-audit-row">' +
 								stPill +
+								appIco +
 								'<span class="mono zora-audit-ip">' + esc(target) + '</span>' +
 								schedPill +
 							'</div>';
@@ -3156,6 +3166,34 @@ return view.extend({
 	/* ======================================================================
 	   DEVICE INSPECTOR DRAWER (#zora-device-drawer) WITH RENAME, LIMIT & BLOCK
 	   ====================================================================== */
+	rebuildDevInvIndex: function() {
+		var byMac = {};
+		var byIp = {};
+		(this.devInv || []).forEach(function(x) {
+			if (!x) return;
+			if (x.mac) byMac[String(x.mac).toLowerCase()] = x;
+			if (x.ip) byIp[x.ip] = x;
+		});
+		this.devInvByMac = byMac;
+		this.devInvByIp = byIp;
+	},
+
+	devInfoFor: function(d) {
+		var src = (d && typeof d === 'object') ? d : {};
+		var macL = src.mac ? String(src.mac).toLowerCase() : '';
+		var inv = (macL && this.devInvByMac && this.devInvByMac[macL]) ||
+			(src.ip && this.devInvByIp && this.devInvByIp[src.ip]) || null;
+		return {
+			name: src.name || (inv && inv.host) || src.host || src.rawHost || '',
+			host: src.host || src.rawHost || (inv && inv.host) || '',
+			vendor: src.vendor || (inv && inv.vendor) || '',
+			device_type: (inv && inv.device_type) || src.device_type || '',
+			icon: (inv && inv.icon != null) ? inv.icon : (src.icon || ''),
+			mac: src.mac || (inv && inv.mac) || '',
+			ip: src.ip || (inv && inv.ip) || ''
+		};
+	},
+
 	mountDeviceDrawer: function() {
 		var old = document.getElementById('zora-device-drawer');
 		if (old) old.remove();
@@ -3164,12 +3202,36 @@ return view.extend({
 		var host = document.getElementById('zora-overlays-root') || document.body;
 		var drawer = E('aside', { 'class': 'glass-drawer glass-overlay-panel', 'id': 'zora-device-drawer', 'aria-label': Ltxt('设备详情与策略控制', 'Client Inspector & Policy') }, [
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
-			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
-				E('div', {}, [
-					E('div', { 'style': 'font-size:16px;font-weight:700;', 'id': 'zora-insp-name' }, '-'),
-					E('div', { 'class': 'mono', 'style': 'font-size:12px;color:var(--ink-muted);', 'id': 'zora-insp-meta' }, '-')
+			E('div', { 'class': 'zora-insp-head-wrap' }, [
+				E('div', { 'class': 'zora-insp-head' }, [
+					E('div', { 'class': 'zora-insp-head-left' }, [
+						E('button', {
+							'type': 'button',
+							'class': 'zora-insp-icon-btn',
+							'id': 'zora-insp-icon-btn',
+							'title': T('icon.change'),
+							'aria-label': T('icon.change'),
+							'aria-expanded': 'false',
+							'aria-haspopup': 'true',
+							'click': function(ev) {
+								ev.stopPropagation();
+								self.toggleIconPicker();
+							}
+						}),
+						E('div', { 'class': 'zora-insp-head-text' }, [
+							E('div', { 'style': 'font-size:16px;font-weight:700;', 'id': 'zora-insp-name' }, '-'),
+							E('div', { 'class': 'mono', 'style': 'font-size:12px;color:var(--ink-muted);', 'id': 'zora-insp-meta' }, '-')
+						])
+					]),
+					E('button', { 'type': 'button', 'class': 'btn-ghost', 'id': 'zora-insp-close', 'click': function() { self.closeInspector(true); } }, T('common.close'))
 				]),
-				E('button', { 'type': 'button', 'class': 'btn-ghost', 'id': 'zora-insp-close', 'click': function() { self.closeInspector(true); } }, T('common.close'))
+				E('div', {
+					'id': 'zora-icon-picker',
+					'class': 'zora-icon-picker',
+					'role': 'dialog',
+					'aria-label': T('icon.change'),
+					'hidden': ''
+				})
 			]),
 			E('div', { 'id': 'zora-insp-body', 'style': 'display:flex;flex-direction:column;gap:12px;flex:1;' })
 		]);
@@ -3178,6 +3240,191 @@ return view.extend({
 			window.ZoraShell.bindSheetSwipe(drawer, function() { self.closeInspector(true); });
 		}
 		this.drawerEl = drawer;
+	},
+
+	renderInspectorIconBtn: function(dev) {
+		var btn = document.getElementById('zora-insp-icon-btn');
+		if (!btn) return;
+		var info = this.devInfoFor(dev);
+		var canPick = !!(info && info.mac);
+		btn.disabled = !canPick;
+		btn.title = canPick ? T('icon.change') : (info.name || '');
+		btn.setAttribute('aria-label', canPick ? T('icon.change') : (info.name || ''));
+		btn.innerHTML = '';
+		btn.appendChild(zicons.deviceBadgeEl(info, 36, 'is-insp'));
+		if (canPick) {
+			var pen = document.createElement('span');
+			pen.className = 'zora-insp-icon-edit';
+			pen.setAttribute('aria-hidden', 'true');
+			pen.innerHTML = SVG_EDIT_PEN;
+			btn.appendChild(pen);
+		}
+	},
+
+	closeIconPicker: function() {
+		var picker = document.getElementById('zora-icon-picker');
+		var btn = document.getElementById('zora-insp-icon-btn');
+		if (picker) picker.hidden = true;
+		if (btn) btn.setAttribute('aria-expanded', 'false');
+		if (this._iconPickerOutHandler) {
+			document.removeEventListener('click', this._iconPickerOutHandler, true);
+			this._iconPickerOutHandler = null;
+		}
+		if (this._iconPickerEscHandler) {
+			document.removeEventListener('keydown', this._iconPickerEscHandler, true);
+			this._iconPickerEscHandler = null;
+		}
+	},
+
+	toggleIconPicker: function() {
+		var picker = document.getElementById('zora-icon-picker');
+		var btn = document.getElementById('zora-insp-icon-btn');
+		if (!picker || !btn || btn.disabled) return;
+		if (!picker.hidden) {
+			this.closeIconPicker();
+			return;
+		}
+		var mac = this.activeDrawerMac || '';
+		if (!mac) return;
+
+		var dev = this.findDevice(this.activeDrawerIp, mac, this._activeInspDev);
+		var info = this.devInfoFor(dev || { ip: this.activeDrawerIp, mac: mac });
+		var currentOverride = String(info.icon || '');
+		var autoInfo = {
+			name: info.name,
+			host: info.host,
+			vendor: info.vendor,
+			device_type: info.device_type,
+			mac: info.mac,
+			ip: info.ip,
+			icon: ''
+		};
+		var autoKey = zicons.resolveDeviceKey(autoInfo);
+		var autoMeta = zicons.getDeviceIcon(autoKey);
+		var groups = zicons.listDeviceIcons();
+
+		var html =
+			'<button type="button" class="zora-ipick-auto' + (!currentOverride ? ' is-active' : '') + '" data-ico-key="">' +
+				zicons.deviceBadgeHTML(autoInfo, 24, 'is-sm') +
+				'<span class="zora-ipick-auto-lbl">' + esc(T('icon.auto')) + '</span>' +
+				'<span class="zora-ipick-auto-sub">' + esc(autoMeta.label) + '</span>' +
+			'</button>';
+
+		groups.forEach(function(g) {
+			var gTitle = T('icon.grp.' + g.group);
+			if (gTitle === ('icon.grp.' + g.group)) gTitle = isEn() ? g.label : g.labelZh;
+			html += '<div class="zora-ipick-sec">' +
+				'<div class="zora-ipick-sec-title">' + esc(gTitle) + '</div>' +
+				'<div class="zora-ipick-grid">' +
+					g.items.map(function(it) {
+						var active = (currentOverride === it.key);
+						return '<button type="button" class="zora-ipick-tile' + (active ? ' is-active' : '') + '" data-ico-key="' + esc(it.key) + '" title="' + esc(it.label) + '" aria-label="' + esc(it.label) + '">' +
+							zicons.deviceBadgeHTML({ icon: it.key, name: it.label }, 28) +
+							'<span class="zora-ipick-lbl">' + esc(it.label) + '</span>' +
+						'</button>';
+					}).join('') +
+				'</div>' +
+			'</div>';
+		});
+
+		picker.innerHTML = html;
+		picker.hidden = false;
+		btn.setAttribute('aria-expanded', 'true');
+
+		var self = this;
+		picker.querySelectorAll('[data-ico-key]').forEach(function(tile) {
+			tile.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				var key = tile.getAttribute('data-ico-key') || '';
+				self.applyDeviceIcon(mac, key);
+			});
+		});
+
+		this._iconPickerOutHandler = function(ev) {
+			if (!picker.contains(ev.target) && !btn.contains(ev.target)) {
+				self.closeIconPicker();
+			}
+		};
+		this._iconPickerEscHandler = function(ev) {
+			if (ev.key === 'Escape') {
+				ev.stopPropagation();
+				self.closeIconPicker();
+				btn.focus();
+			}
+		};
+		document.addEventListener('click', this._iconPickerOutHandler, true);
+		document.addEventListener('keydown', this._iconPickerEscHandler, true);
+	},
+
+	_setLocalDeviceIcon: function(mac, key) {
+		var ml = String(mac || '').toLowerCase();
+		if (!ml) return '';
+		var prev = '';
+		var found = false;
+		if (!Array.isArray(this.devInv)) this.devInv = [];
+		for (var i = 0; i < this.devInv.length; i++) {
+			var item = this.devInv[i];
+			if (item && item.mac && String(item.mac).toLowerCase() === ml) {
+				prev = item.icon || '';
+				item.icon = key;
+				found = true;
+			}
+		}
+		if (!found) {
+			var base = this._activeInspDev || {};
+			this.devInv.push({
+				mac: ml,
+				ip: base.ip || this.activeDrawerIp || '',
+				host: base.rawHost || base.host || base.name || '',
+				vendor: base.vendor || '',
+				device_type: base.device_type || '',
+				icon: key
+			});
+		}
+		var tDevs = (this.trafficClients && Array.isArray(this.trafficClients.devices)) ? this.trafficClients.devices : [];
+		for (var j = 0; j < tDevs.length; j++) {
+			if (tDevs[j] && tDevs[j].mac && String(tDevs[j].mac).toLowerCase() === ml) {
+				tDevs[j].icon = key;
+			}
+		}
+		if (this._activeInspDev && String(this._activeInspDev.mac || '').toLowerCase() === ml) {
+			this._activeInspDev.icon = key;
+		}
+		this.rebuildDevInvIndex();
+		return prev;
+	},
+
+	_rerenderDeviceIconSurfaces: function() {
+		if (this.activeDrawerIp || this.activeDrawerMac) {
+			var curDev = this.findDevice(this.activeDrawerIp, this.activeDrawerMac, this._activeInspDev);
+			if (curDev) this.renderInspectorIconBtn(curDev);
+		}
+		if (this.isWidgetVisible('clients')) this.updateClientsWidget(false);
+		if (this.isWidgetVisible('device_timeline') && this.zdevtimeline) this.zdevtimeline.render();
+		if (this.isWidgetVisible('apps')) this.updateAppsCard();
+		if (this.isWidgetVisible('live_flows') && this.zwidgets && typeof this.zwidgets.renderLiveFlows === 'function') {
+			this.zwidgets.renderLiveFlows();
+		}
+	},
+
+	applyDeviceIcon: function(mac, key) {
+		var self = this;
+		var prevIcon = this._setLocalDeviceIcon(mac, key);
+		this.closeIconPicker();
+		this._rerenderDeviceIconSurfaces();
+
+		zrpc.callDeviceIconSet(mac, key).then(function(res) {
+			var confirmed = (res && typeof res.icon === 'string') ? res.icon : key;
+			if (confirmed !== key) {
+				self._setLocalDeviceIcon(mac, confirmed);
+				self._rerenderDeviceIconSurfaces();
+			}
+			toast(T('icon.saved'), 'ok');
+		}).catch(function(err) {
+			self._setLocalDeviceIcon(mac, prevIcon);
+			self._rerenderDeviceIconSurfaces();
+			toast(Ltxt('图标保存失败: ', 'Icon update failed: ') + (err && err.message ? err.message : ''), 'danger');
+		});
 	},
 
 	findDevice: function(ip, mac, fallbackDev) {
@@ -3202,7 +3449,10 @@ return view.extend({
 				ip: fallbackDev.ip || targetIp || '',
 				mac: fallbackDev.mac || mac || '',
 				rawHost: fallbackDev.rawHost || fallbackDev.host || '',
+				host: fallbackDev.rawHost || fallbackDev.host || '',
 				vendor: fallbackDev.vendor || '',
+				device_type: fallbackDev.device_type || '',
+				icon: fallbackDev.icon || '',
 				name: fallbackDev.name || fallbackDev.host || fallbackDev.vendor || fallbackDev.ip || fallbackDev.mac || '',
 				blocked: !!fallbackDev.blocked,
 				is_new: !!fallbackDev.is_new,
@@ -3221,7 +3471,10 @@ return view.extend({
 				ip: inv.ip || targetIp || '',
 				mac: inv.mac || mac || '',
 				rawHost: inv.host || '',
+				host: inv.host || '',
 				vendor: inv.vendor || '',
+				device_type: inv.device_type || '',
+				icon: inv.icon || '',
 				name: inv.host || inv.vendor || inv.ip || inv.mac || '',
 				blocked: !!inv.blocked,
 				is_new: !!inv.is_new,
@@ -3241,7 +3494,10 @@ return view.extend({
 			ip: raw.ip || (inv && inv.ip) || '',
 			mac: raw.mac || (inv && inv.mac) || mac || '',
 			rawHost: rawHost,
+			host: rawHost,
 			vendor: vendor,
+			device_type: (inv && inv.device_type) || raw.device_type || '',
+			icon: (inv && inv.icon != null) ? inv.icon : (raw.icon || ''),
 			name: rawHost || vendor || raw.name || '',
 			blocked: !!(raw.blocked || (inv && inv.blocked)),
 			is_new: !!(inv && inv.is_new),
@@ -3279,8 +3535,10 @@ return view.extend({
 			if (this.zproxymap) this.zproxymap.closeOverlays(false);
 		}
 
+		this.closeIconPicker();
 		this.activeDrawerIp = dev.ip || '';
 		this.activeDrawerMac = dev.mac || '';
+		this._activeInspDev = dev;
 		this._inspHistToken = (this._inspHistToken || 0) + 1;
 		this._inspAppsToken = (this._inspAppsToken || 0) + 1;
 		var histToken = this._inspHistToken;
@@ -3300,6 +3558,7 @@ return view.extend({
 		var dispTitle = zrpc.stripEmoji(dev.name) || dev.ip || dev.mac;
 		document.getElementById('zora-insp-name').textContent = dispTitle;
 		document.getElementById('zora-insp-meta').textContent = (dev.ip || Ltxt('无 IP', 'No IP')) + (dev.mac ? (' · ' + dev.mac) : '');
+		this.renderInspectorIconBtn(dev);
 
 		var bwPresets = [
 			{ v: 0,   l: Ltxt('不限 0', 'Unlimited') },
@@ -3661,7 +3920,7 @@ return view.extend({
 					'<span class="zora-da-active-lbl"><span class="zora-da-live-dot"></span>' + esc(T('da.now_active')) + '</span>' +
 					'<div class="zora-da-active-pills">' +
 						activeNow.slice(0, 6).map(function(n) {
-							return '<span class="zora-da-live-pill">' + esc(formatAppName(n) || n) + '</span>';
+							return '<span class="zora-da-live-pill">' + zicons.appBadgeHTML(n, '', 14, 'is-micro') + '<span>' + esc(formatAppName(n) || n) + '</span></span>';
 						}).join('') +
 					'</div>' +
 				'</div>';
@@ -3773,7 +4032,6 @@ return view.extend({
 				: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 			listHtml = '<div class="zora-da-list">' + rawApps.map(function(a) {
 				var disp = formatAppName(a.name) || a.name;
-				var dotColor = colorByApp[a.name] || DA_PALETTE[5];
 				var lastStr = fmtHHMM(a.last_ts);
 				var canAct = !!resolvedIp;
 				var isBlk = !!a.blocked && a.rule_id != null;
@@ -3853,7 +4111,7 @@ return view.extend({
 
 				return '<div class="zora-da-item">' +
 					'<div class="zora-da-row' + rowTone + '">' +
-						'<span class="zora-da-dot" style="background:' + dotColor + '"></span>' +
+						zicons.appBadgeHTML(a.name, a.class || '', 20, 'is-sm') +
 						'<div class="zora-da-row-mid">' +
 							'<div class="zora-da-row-top">' +
 								'<span class="zora-da-row-name">' + esc(disp) + '</span>' +
@@ -4463,10 +4721,12 @@ return view.extend({
 	},
 
 	closeInspector: function(alsoCloseScrim) {
+		this.closeIconPicker();
 		this._inspHistToken = (this._inspHistToken || 0) + 1;
 		this._inspAppsToken = (this._inspAppsToken || 0) + 1;
 		this.activeDrawerIp = null;
 		this.activeDrawerMac = null;
+		this._activeInspDev = null;
 		if (this.drawerEl) this.drawerEl.classList.remove('is-open');
 		if (alsoCloseScrim) {
 			var scrim = document.getElementById('zora-scrim');
@@ -4634,8 +4894,11 @@ return view.extend({
 			devs.push({
 				ip: ip,
 				mac: mac,
+				host: rawHost,
+				vendor: vendor,
+				device_type: (inv && inv.device_type) || d.device_type || '',
+				icon: (inv && inv.icon != null) ? inv.icon : (d.icon || ''),
 				name: name,
-				kind: zrpc.guessDevKind({ name: name, host: rawHost, ip: ip }),
 				total: tot,
 				direct: directTot,
 				proxy: proxyTot,
@@ -4669,8 +4932,7 @@ return view.extend({
 
 		var maxDevTotal = Math.max(1, devs.reduce(function(m, d) { return Math.max(m, d.total); }, 0));
 		var shareBase = Math.max(1, devSumTotal || bucketTotal);
-
-		var avatarPalette = zrpc.AVATAR_PALETTE;
+		var self = this;
 
 		var kpiHtml =
 			'<div class="ztd-kpi-grid tabular">' +
@@ -4719,7 +4981,7 @@ return view.extend({
 
 			return '<div class="ztd-dev-row" role="button" tabindex="0" data-td-idx="' + i + '" data-td-ip="' + esc(d.ip) + '" data-td-mac="' + esc(d.mac) + '">' +
 				'<div class="ztd-dev-top">' +
-					'<span class="dev-avatar" style="background:' + avatarPalette[i % avatarPalette.length] + '">' + zrpc.devIconSVG(d.kind) + '</span>' +
+					zicons.deviceBadgeHTML(self.devInfoFor(d), 28) +
 					'<div class="ztd-dev-id">' +
 						'<span class="ztd-dev-name">' + esc(d.name) + '</span>' +
 						'<span class="ztd-dev-ip mono">' + esc(d.ip || d.mac || '-') + '</span>' +

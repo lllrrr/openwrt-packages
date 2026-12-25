@@ -490,8 +490,8 @@ msgstr "配置已更改"
 msgid "Configuration reloaded from the device."
 msgstr "已从设备重新加载配置。"
 
-msgid "Configuration saved and the core reloaded in place."
-msgstr "配置已保存，内核已原地重载。"
+msgid "Configuration saved, but the core API did not become ready after the restart."
+msgstr "配置已保存，但重启后核心 API 未就绪。"
 
 msgid "Configuration saved and the service restarted."
 msgstr "配置已保存，服务已重启。"
@@ -1660,8 +1660,8 @@ msgstr "保存预热设置"
 msgid "Save writes config.yaml only; the running core keeps its current configuration."
 msgstr "保存仅写入 config.yaml，运行中的内核仍使用当前配置。"
 
-msgid "Saving and restarting service..."
-msgstr "正在保存并重启服务..."
+msgid "Saving configuration and restarting OxiDNS; waiting for the new process to be ready..."
+msgstr "正在保存配置并重启 OxiDNS，等待新进程就绪……"
 
 msgid "Saving configuration..."
 msgstr "正在保存配置..."

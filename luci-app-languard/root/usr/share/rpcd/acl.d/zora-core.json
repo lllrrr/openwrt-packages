@@ -70,6 +70,7 @@
 					"unblock",
 					"unblock_all",
 					"rename",
+					"deviceiconset",
 					"ipadd",
 					"ipdel",
 					"ipflush",

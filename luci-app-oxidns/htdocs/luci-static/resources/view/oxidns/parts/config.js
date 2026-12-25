@@ -45,6 +45,7 @@ var BACKEND_ERRORS = {
 	mktemp_unavailable: _('A temporary file could not be created.'),
 	service_unavailable: _('The OxiDNS service is not available.'),
 	service_restart_failed: _('Configuration saved, but the service restart failed.'),
+	core_api_not_ready: _('Configuration saved, but the core API did not become ready after the restart.'),
 	reload_failed: _('Configuration saved, but the core rejected the reload.'),
 	invalid_json: _('The request could not be parsed. Please retry the save.'),
 	rpc_unavailable: _('The LuCI backend is unavailable.')
@@ -181,8 +182,6 @@ function markSaved(result) {
 
 function saveMessage(result) {
 	switch (result && result.restart) {
-	case 'reloaded':
-		return _('Configuration saved and the core reloaded in place.');
 	case 'restarted':
 		return _('Configuration saved and the service restarted.');
 	default:
@@ -426,7 +425,7 @@ function validateYaml() {
 }
 
 function saveYaml(restart) {
-	return runConfigCall(restart ? _('Saving and restarting service...') : _('Saving configuration...'), callConfigSave, [
+	return runConfigCall(restart ? _('Saving configuration and restarting OxiDNS; waiting for the new process to be ready...') : _('Saving configuration...'), callConfigSave, [
 		textareaValue(),
 		configState.mtime,
 		restart

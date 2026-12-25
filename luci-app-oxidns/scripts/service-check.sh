@@ -152,9 +152,9 @@ case "$*" in
 	*) echo "unexpected date invocation: $*" >&2; exit 1 ;;
 esac
 EOF
-# curl double for the in-process reload path. Unknown cases refuse the
-# connection, so the existing config_save tests keep exercising the
-# init-restart fallback rather than silently depending on a live core.
+# curl double for the in-process reload path and the post-restart readiness
+# probe (/api/health). Unknown cases refuse the connection, so the existing
+# config_save tests never silently depend on a live core.
 cat > "$SERVICE_TEST_DIR/bin/curl" <<'EOF'
 #!/bin/sh
 set -eu
@@ -172,6 +172,12 @@ for arg in "$@"; do
 done
 url="$prev"
 case "$url" in
+	*/api/health)
+		case "${SERVICE_TEST_CASE:-}" in
+			api_not_ready|reload_failed) exit 7 ;;
+			*) printf '200\n'; exit 0 ;;
+		esac
+		;;
 	*/api/reload|*/api/reload/status) ;;
 	*) echo "unexpected curl URL: $url" >&2; exit 7 ;;
 esac
@@ -436,13 +442,14 @@ reset_service_case reload_failed 0
 assert_result 'v.ok === false && v.status === "error" && v.detail.includes("bad config")'
 ! grep -qx stop "$SERVICE_TEST_DIR/events"
 
-# A saved file whose apply step failed must still report the new mtime so the
+# A saved file whose hard restart did not bring the core API up must report
+# core_api_not_ready while still returning the new mtime (saved:true) so the
 # UI can refresh its baseline instead of raising a false device conflict.
-reset_service_case reload_failed 0
+reset_service_case api_not_ready 0
 if run_service_case config; then
-	printf 'reload_failed config_save unexpectedly succeeded\n' >&2
+	printf 'api_not_ready config_save unexpectedly succeeded\n' >&2
 	exit 1
 fi
-assert_result 'v.ok === false && v.code === "reload_failed" && v.saved === true && typeof v.mtime === "string"'
+assert_result 'v.ok === false && v.code === "core_api_not_ready" && v.saved === true && typeof v.mtime === "string"'
 
 printf 'Service restart, reload and prewarm checks passed\n'

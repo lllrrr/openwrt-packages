@@ -179,5 +179,23 @@ eq(lib.next_free_port([
 	{ sec: { listen_port: '51821' } }
 ]), '51822', 'next_free_port 递增');
 
+// ---- cidr_contains / peer_route_cidrs（单 peer 增量下发时的路由维护）----
+ok(lib.cidr_contains('10.8.0.1/24', '10.8.0.5/32'), 'cidr_contains v4 主机在网段内');
+ok(!lib.cidr_contains('10.8.0.1/24', '10.9.0.0/24'), 'cidr_contains v4 跨网段');
+ok(lib.cidr_contains('10.8.0.0/16', '10.8.9.0/24'), 'cidr_contains v4 大网段含子网');
+ok(!lib.cidr_contains('10.8.0.0/24', '10.8.0.0/16'), 'cidr_contains 前缀更长的网段不包含更短的');
+ok(lib.cidr_contains('fd00:8::1/64', 'fd00:8::5/128'), 'cidr_contains v6 主机在网段内');
+ok(!lib.cidr_contains('fd00:8::1/64', 'fd00:9::/64'), 'cidr_contains v6 跨网段');
+ok(!lib.cidr_contains('10.8.0.1/24', 'fd00:8::/64'), 'cidr_contains 跨协议族');
+
+eq(lib.peer_route_cidrs([ '10.8.0.2/32' ], [ '10.8.0.1/24' ]), [], 'peer_route_cidrs 隧道内地址不需要路由');
+eq(lib.peer_route_cidrs([ '10.8.0.2/32', '192.168.10.0/24' ], [ '10.8.0.1/24' ]),
+	[ '192.168.10.0/24' ], 'peer_route_cidrs 仅返回对端子网');
+eq(lib.peer_route_cidrs([ '10.8.0.2/32', 'fd00:8::2/128', 'fd00:10::/64' ], [ '10.8.0.1/24', 'fd00:8::1/64' ]),
+	[ 'fd00:10::/64' ], 'peer_route_cidrs 双栈只返回隧道外网段');
+eq(lib.peer_route_cidrs([ '192.168.10.7/24' ], [ '10.8.0.1/24' ]), [ '192.168.10.0/24' ],
+	'peer_route_cidrs 路由归一化为网段');
+eq(lib.peer_route_cidrs([], [ '10.8.0.1/24' ]), [], 'peer_route_cidrs 空输入');
+
 printf('\n%d 项通过，%d 项失败\n', pass, fail);
 exit(fail > 0 ? 1 : 0);

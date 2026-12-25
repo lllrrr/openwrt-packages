@@ -920,12 +920,27 @@ for RL_GUARD in 'service_reload' '"service_reload":{}'; do
 		exit 1
 	}
 done
-awk '/^emit_config_save_locked\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
-	"$RPCD_SRC" | grep -qF 'core_api_reload' || {
-	echo "config_save must prefer the in-process reload" >&2
+CS_FN="$(awk '/^emit_config_save_locked\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$RPCD_SRC")"
+for CS_STEP in 'run_init_action "$INIT" restart' 'wait_for_core_api_ready' \
+	'"core_api_not_ready"' '"restarted"'; do
+	printf '%s\n' "$CS_FN" | grep -qF -- "$CS_STEP" || {
+		echo "config_save hard restart lost step: $CS_STEP" >&2
+		exit 1
+	}
+done
+if printf '%s\n' "$CS_FN" | grep -qF 'core_api_reload'; then
+	echo "config_save must hard-restart, not in-process reload (log.level is startup-only)" >&2
 	exit 1
-}
-echo "ok   in-process reload via core API"
+fi
+WCR_FN="$(awk '/^wait_for_core_api_ready\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$RPCD_SRC")"
+for WCR_STEP in 'api/health' 'chmod 600 "$WAIT_API_AUTH"' '2??)' \
+	'WAIT_API_TRY" -lt 20'; do
+	printf '%s\n' "$WCR_FN" | grep -qF -- "$WCR_STEP" || {
+		echo "wait_for_core_api_ready lost step: $WCR_STEP" >&2
+		exit 1
+	}
+done
+echo "ok   in-process reload via core API; config_save hard-restarts and waits for readiness"
 if grep -q 'credentials_set.*api_pass' "$RPCD_SRC"; then
 	echo "credentials_set must never write the password back into UCI" >&2
 	exit 1
@@ -4072,6 +4087,44 @@ issued = json.loads(subprocess.check_output(['sh', cg_sh], input='{"apply":true}
 assert issued['ok'] and issued['username'] and issued['password'] and os.path.exists(cg_file), issued
 assert issued['password'] in open(cg_file).read(), open(cg_file).read()
 print('credentials_generate apply=true: ok')
+
+# config_save(restart=true): must hard-restart via init and wait for the new
+# core process to serve the API. Startup-only settings such as log.level are
+# not applied by the core's in-place /api/reload.
+cs_dir = os.path.join(t, 'config-save-restart')
+os.makedirs(cs_dir, exist_ok=True)
+cs_cfg = os.path.join(cs_dir, 'config.yaml')
+cs_init = os.path.join(cs_dir, 'init')
+cs_action_log = os.path.join(cs_dir, 'init-action.log')
+cs_ready_log = os.path.join(cs_dir, 'ready.log')
+open(cs_init, 'w').write('#!/bin/sh\nexit 0\n')
+os.chmod(cs_init, 0o755)
+cs_sh = os.path.join(t, 'config-save-restart.sh')
+cs_src = '\n'.join(
+    [open(os.path.join(lib, '00-common.sh')).read()] +
+    [_extract(fn, open(os.path.join(lib, '10-config.sh')).read())
+     for fn in ('decode_json_escapes', 'input_value', 'input_has_key', 'input_bool',
+                'json_body_valid', 'config_fingerprint', 'stat_mtime',
+                'emit_config_save_locked')] +
+    ['read_error_detail_file(){ cat "$1" 2>/dev/null; }',
+     'load_settings(){ CONFIG_PATH="' + cs_cfg + '"; WORKING_DIR="' + cs_dir + '"; '
+     'MAX_JSON_FILE_BYTES=262144; OXIDNS_BIN="' + cs_init + '"; }',
+     'init_script(){ printf "%s\\n" "' + cs_init + '"; }',
+     'validate_config_file(){ printf "configuration is valid\\n"; }',
+     'emit_bootstrap_warnings_json(){ printf "[]"; }',
+     'run_init_action(){ printf "%s\\n" "$2" >> "' + cs_action_log + '"; }',
+     'wait_for_core_api_ready(){ printf "ready\\n" >> "' + cs_ready_log + '"; }',
+     'emit_config_save_locked'])
+open(cs_sh, 'w').write(cs_src)
+cs_env = dict(os.environ, TMP_ROOT=t)
+cs_req = json.dumps({'content': 'log:\n  level: debug\n', 'restart': True})
+cs_res = json.loads(subprocess.check_output(['sh', cs_sh], input=cs_req,
+                                            text=True, env=cs_env, timeout=20))
+assert cs_res['ok'] and cs_res['restart'] == 'restarted', cs_res
+assert open(cs_cfg).read() == 'log:\n  level: debug', open(cs_cfg).read()
+assert open(cs_action_log).read().strip() == 'restart', open(cs_action_log).read()
+assert open(cs_ready_log).read().strip() == 'ready', open(cs_ready_log).read()
+print('config_save hard restart + readiness wait: ok')
 PY
 SS_RC=$?
 rm -rf "$SS_T"

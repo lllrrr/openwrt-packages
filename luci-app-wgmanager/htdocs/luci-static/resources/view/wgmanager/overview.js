@@ -320,7 +320,7 @@ return view.extend({
 			var qr = E('div', { 'style': 'display:inline-block;background:#fff;padding:8px' });
 			qr.innerHTML = uqr.renderSVG(conf, { pixelSize: 4 });
 			var pre = E('pre', {
-				'style': 'white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240px;overflow:auto;background:#f5f5f5;padding:8px'
+				'style': 'white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:240px;overflow:auto;padding:8px'
 			}, [ conf ]);
 			var dl = E('button', {
 				'class': 'btn cbi-button', 'style': 'margin-right:8px',

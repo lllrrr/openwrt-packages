@@ -21,8 +21,25 @@ import {
 	snat_sync, apply_firewall, fw_section, fw_digest
 } from './wgmanager_fw.uc';
 import {
+	apply_add, apply_update, apply_remove
+} from './wgmanager_apply.uc';
+import {
 	respond, fail, pkg_version, read_args
 } from './wgmanager_rpc.uc';
+
+
+// 运行态下发：优先单 peer 增量（不影响其他在线客户端），未运行或失败时才 ifup
+function apply_runtime(iface, op, pub, allowed, old_allowed, psk) {
+	let ok;
+	if (op == 'remove')
+		ok = apply_remove(iface, pub, old_allowed);
+	else if (length(join(',', as_list(old_allowed))))
+		ok = apply_update(iface, pub, allowed, old_allowed, psk);
+	else
+		ok = apply_add(iface, pub, allowed, psk);
+	if (!ok)
+		run('ifup ' + iface.name);
+}
 
 
 function build_client_conf(c, iface_name, pub) {
@@ -124,7 +141,8 @@ export function rpc_add_client(args) {
 
 	c.set(NET, sid, 'description', name);
 	c.set(NET, sid, 'public_key', pub);
-	c.set(NET, sid, 'allowed_ips', peer_allowed(ip, ip6, remote));
+	let allowed = peer_allowed(ip, ip6, remote);
+	c.set(NET, sid, 'allowed_ips', allowed);
 	c.set(NET, sid, 'route_allowed_ips', '1');
 	c.set(NET, sid, 'persistent_keepalive', '25');
 	if (length(psk))
@@ -150,7 +168,7 @@ export function rpc_add_client(args) {
 
 	c.commit(NET);
 	c.commit(META);
-	run('ifup ' + iface.name);
+	apply_runtime(iface, 'add', pub, allowed, [], psk);
 
 	respond({
 		ok: true,
@@ -173,6 +191,7 @@ export function rpc_del_client(args) {
 	let p = peer_of(c, iface.name, pub);
 	if (p == null)
 		fail('客户端不存在');
+	let old_allowed = p.sec.allowed_ips ? p.sec.allowed_ips : [];
 	c.delete(NET, p.name);
 	let s = secret_of(c, iface.name, pub);
 	if (s != null) {
@@ -182,7 +201,7 @@ export function rpc_del_client(args) {
 	}
 	c.commit(NET);
 	c.commit(META);
-	run('ifup ' + iface.name);
+	apply_runtime(iface, 'remove', pub, [], old_allowed, '');
 	respond({ ok: true });
 }
 
@@ -204,9 +223,14 @@ export function rpc_toggle_client(args) {
 		if (exp > 0 && exp <= now_ts())
 			fail('客户端已到期，请先延长有效期再启用');
 	}
+	let allowed = p.sec.allowed_ips ? p.sec.allowed_ips : [];
+	let psk = p.sec.preshared_key ? p.sec.preshared_key : '';
 	c.set(NET, p.name, 'disabled', disabled ? '1' : '');
 	c.commit(NET);
-	run('ifup ' + iface.name);
+	if (disabled)
+		apply_runtime(iface, 'remove', pub, [], allowed, '');
+	else
+		apply_runtime(iface, 'add', pub, allowed, [], psk);
 	respond({ ok: true });
 }
 
@@ -264,7 +288,9 @@ export function rpc_update_client(args) {
 		c.set(META, s.name, 'name', name);
 	}
 	let hosts = client_hosts(p, s);
-	c.set(NET, p.name, 'allowed_ips', peer_allowed(hosts.host4, hosts.host6, remote));
+	let old_allowed = p.sec.allowed_ips ? p.sec.allowed_ips : [];
+	let allowed = peer_allowed(hosts.host4, hosts.host6, remote);
+	c.set(NET, p.name, 'allowed_ips', allowed);
 	c.set(NET, p.name, 'route_allowed_ips', '1');
 	c.set(META, s.name, 'interface', iface.name);
 	c.set(META, s.name, 'client_allowed_ips', ips);
@@ -279,8 +305,13 @@ export function rpc_update_client(args) {
 	c.commit(NET);
 	c.commit(META);
 
-	// allowed_ips 可能变化（客户端侧子网），需要重配接口才能下发路由
-	run('ifup ' + iface.name);
+	// 已禁用/已到期的客户端不能重新加回运行态；其余走单 peer 增量下发
+	let off = p.sec.disabled == '1' || (expires > 0 && expires <= now);
+	if (off)
+		apply_runtime(iface, 'remove', pub, [], old_allowed, '');
+	else
+		apply_runtime(iface, 'update', pub, allowed, old_allowed,
+			p.sec.preshared_key ? p.sec.preshared_key : '');
 
 	respond({ ok: true, config: build_client_conf(c, iface.name, pub) });
 }
@@ -302,6 +333,7 @@ export function rpc_enforce_expiry(args) {
 	let dirty = [];
 	for (let iface in ifaces) {
 		let hit = 0;
+		let items = [];
 		for (let sname, s in load_all(c, META)) {
 			if (type(s) != 'object' || s['.type'] != 'client')
 				continue;
@@ -316,17 +348,29 @@ export function rpc_enforce_expiry(args) {
 			if (p == null || p.sec.disabled == '1')
 				continue;
 			c.set(NET, p.name, 'disabled', '1');
+			push(items, { pub: pub, allowed: p.sec.allowed_ips ? p.sec.allowed_ips : [] });
 			hit++;
 		}
 		if (hit) {
 			changed += hit;
-			push(dirty, iface.name);
+			push(dirty, { name: iface.name, items: items });
 		}
 	}
 	if (changed) {
 		c.commit(NET);
-		for (let n in dirty)
-			run('ifup ' + n);
+		for (let d in dirty) {
+			let iface = iface_section(c, d.name);
+			let fallback = iface == null;
+			if (iface != null) {
+				for (let it in d.items) {
+					// 单 peer 移除，避免一次性 ifup 踢掉所有在线客户端
+					if (!apply_remove(iface, it.pub, it.allowed))
+						fallback = true;
+				}
+			}
+			if (fallback)
+				run('ifup ' + d.name);
+		}
 	}
 	respond({ ok: true, changed: changed });
 }
@@ -415,7 +459,8 @@ export function rpc_import_client(args) {
 		fail('写入客户端失败');
 	c.set(NET, sid, 'description', name);
 	c.set(NET, sid, 'public_key', pub);
-	c.set(NET, sid, 'allowed_ips', peer_allowed(ip, ip6, remote));
+	let peer_ips = peer_allowed(ip, ip6, remote);
+	c.set(NET, sid, 'allowed_ips', peer_ips);
 	c.set(NET, sid, 'route_allowed_ips', '1');
 	c.set(NET, sid, 'persistent_keepalive', '25');
 	if (length(psk))
@@ -439,7 +484,7 @@ export function rpc_import_client(args) {
 
 	c.commit(NET);
 	c.commit(META);
-	run('ifup ' + iface.name);
+	apply_runtime(iface, 'add', pub, peer_ips, [], psk);
 
 	respond({
 		ok: true,

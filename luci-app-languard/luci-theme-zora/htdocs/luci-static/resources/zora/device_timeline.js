@@ -2,6 +2,7 @@
 'require baseclass';
 'require zora.rpc as zrpc';
 'require zora.i18n as zi18n';
+'require zora.icons as zicons';
 
 var esc = zrpc.esc;
 var fmtTime = zrpc.fmtTime;
@@ -104,50 +105,6 @@ function devDisplayName(item) {
 	if (!item) return fallback;
 	var clean = stripEmoji(item.name || item.host || '');
 	return clean || item.ip || item.mac || fallback;
-}
-
-function guessCategory(name, vendor) {
-	var s = (String(name || '') + ' ' + String(vendor || '')).toLowerCase();
-	if (/watch|garmin|band/.test(s)) return 'watch';
-	if (/ipad|tablet|matepad/.test(s)) return 'tablet';
-	if (/iphone|android|pixel|xiaomi|redmi|oppo|vivo|oneplus|huawei|phone|mobile|galaxy/.test(s)) return 'phone';
-	if (/macbook|laptop|thinkpad|notebook|mbp|mba|surface/.test(s)) return 'laptop';
-	if (/imac|mac mini|mac studio|mac pro|desktop|workstation|\bpc\b/.test(s)) return 'desktop';
-	if (/appletv|apple tv|bravia|chromecast|shield|roku|projector|\btv\b/.test(s)) return 'tv';
-	if (/router|unifi|ubiquiti|openwrt|mesh|nas|synology|qnap|pve|server|docker|homelab|raspberry|\bpi\b/.test(s)) return 'server';
-	if (/esp|tuya|yeelight|aqara|mijia|camera|cam|printer|epson|brother|homekit|echo|homepod|sonos|switch|plug|sensor|robot|vacuum/.test(s)) return 'iot';
-	if (/apple/.test(s)) return 'phone';
-	return 'generic';
-}
-
-function categorySvg(cat, size) {
-	var sz = size || 15;
-	var head = '<svg width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
-	if (cat === 'phone') {
-		return head + '<rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="11" y1="18.5" x2="13" y2="18.5"/></svg>';
-	}
-	if (cat === 'watch') {
-		return head + '<rect x="7" y="6" width="10" height="12" rx="2.5"/><path d="M9 6V3h6v3M9 18v3h6v-3"/></svg>';
-	}
-	if (cat === 'tablet') {
-		return head + '<rect x="4" y="3" width="16" height="18" rx="2"/><line x1="11" y1="17.5" x2="13" y2="17.5"/></svg>';
-	}
-	if (cat === 'laptop') {
-		return head + '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>';
-	}
-	if (cat === 'desktop') {
-		return head + '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
-	}
-	if (cat === 'tv') {
-		return head + '<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M17 2l-5 4-5-4"/></svg>';
-	}
-	if (cat === 'server') {
-		return head + '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg>';
-	}
-	if (cat === 'iot') {
-		return head + '<path d="M12 3a6 6 0 0 1 6 6c0 2.3-1.2 4-2.3 5.1-.5.6-.7 1.2-.7 1.9v1H9v-1c0-.7-.2-1.3-.7-1.9C7.2 13 6 11.3 6 9a6 6 0 0 1 6-6z"/><line x1="9.5" y1="20" x2="14.5" y2="20"/></svg>';
-	}
-	return head + '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="12" cy="12" r="2.5"/></svg>';
 }
 
 function formatEventTitle(ev) {
@@ -266,6 +223,16 @@ return baseclass.extend({
 			if (dev.always_online) steadyCount++;
 		}
 
+		var invByMac = {};
+		var invByIp = {};
+		var invList = (this.ov && Array.isArray(this.ov.devInv)) ? this.ov.devInv : [];
+		for (var ii = 0; ii < invList.length; ii++) {
+			var invItem = invList[ii];
+			if (!invItem) continue;
+			if (invItem.mac) invByMac[String(invItem.mac).toLowerCase()] = invItem;
+			if (invItem.ip) invByIp[invItem.ip] = invItem;
+		}
+
 		var events = [];
 		var joins24 = 0;
 		var leaves24 = 0;
@@ -274,6 +241,8 @@ return baseclass.extend({
 			if (!ev || typeof ev !== 'object') continue;
 			var emac = String(ev.mac || '').toLowerCase();
 			var refDev = emac ? devByMac[emac] : null;
+			var eip = ev.ip || (refDev && refDev.ip) || '';
+			var inv = (emac && invByMac[emac]) || (eip && invByIp[eip]) || null;
 			var kind = (ev.kind === 'offline') ? 'offline' : 'online';
 			if (kind === 'online') joins24++;
 			else leaves24++;
@@ -281,9 +250,12 @@ return baseclass.extend({
 				ts: Number(ev.ts) || 0,
 				kind: kind,
 				mac: emac,
-				ip: ev.ip || (refDev && refDev.ip) || '',
-				name: ev.name || (refDev && refDev.name) || '',
-				vendor: ev.vendor || (refDev && refDev.vendor) || '',
+				ip: eip || (inv && inv.ip) || '',
+				name: ev.name || (refDev && refDev.name) || (inv && inv.host) || '',
+				host: ev.host || (refDev && refDev.host) || (inv && inv.host) || '',
+				vendor: ev.vendor || (refDev && refDev.vendor) || (inv && inv.vendor) || '',
+				device_type: (inv && inv.device_type) || ev.device_type || (refDev && refDev.device_type) || '',
+				icon: (inv && inv.icon != null) ? inv.icon : (ev.icon || (refDev && refDev.icon) || ''),
 				duration_s: Number(ev.duration_s) || 0,
 				inferred: !!ev.inferred,
 				_dev: refDev || null
@@ -357,9 +329,11 @@ return baseclass.extend({
 		var fallback = {
 			ip: ev.ip || d.ip || '',
 			mac: ev.mac || d.mac || '',
-			host: ev.name || d.name || '',
+			host: ev.host || ev.name || d.name || '',
 			name: devDisplayName(ev),
 			vendor: ev.vendor || d.vendor || '',
+			device_type: ev.device_type || d.device_type || '',
+			icon: ev.icon || d.icon || '',
 			blocked: !!d.blocked,
 			dn_bps: Number(d.dn_bps) || 0,
 			up_bps: Number(d.up_bps) || 0,
@@ -493,7 +467,6 @@ return baseclass.extend({
 				this._eventRefs.push(item);
 
 				var isOff = item.kind === 'offline';
-				var cat = guessCategory(item.name, item.vendor);
 				var relTxt = item.inferred ? (en ? '~Hourly' : '约整点') : fmtRelAge(item.ts, snap.ts, en);
 				var pillTxt = isOff ? (en ? 'Left' : '已离线') : (en ? 'Joined' : '已上线');
 				var durTxt = '';
@@ -518,7 +491,7 @@ return baseclass.extend({
 							'<span class="zora-ut-dot ' + (isOff ? 'is-offline' : 'is-online') + '"></span>' +
 						'</div>' +
 						'<div class="zora-ut-main">' +
-							'<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex-shrink:0;color:var(--ink-muted);opacity:0.85;">' + categorySvg(cat, 14) + '</span>' +
+							zicons.deviceBadgeHTML(item, 18, 'is-micro') +
 							'<div class="zora-ut-ident">' +
 								'<span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' +
 								(item.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(item.ip) + '</span>') : '') +
@@ -604,7 +577,6 @@ return baseclass.extend({
 					var evIdx = this._eventRefs.length;
 					this._eventRefs.push(evItem);
 					var isOff = evItem.kind === 'offline';
-					var cat = guessCategory(evItem.name, evItem.vendor);
 					var durTxt = isOff
 						? (evItem.duration_s >= 60 ? ((en ? 'Online ' : '在线 ') + fmtDurCN(evItem.duration_s)) : (en ? 'Brief session' : '短暂连接'))
 						: (evItem.duration_s >= 60 ? (en ? ('Reconnected after ' + fmtDurCN(evItem.duration_s)) : ('离线 ' + fmtDurCN(evItem.duration_s) + ' 后重连')) : (en ? 'New session' : '刚刚接入'));
@@ -612,7 +584,7 @@ return baseclass.extend({
 					miniRows[m] =
 						'<div class="zora-ut-mini-row ' + (isOff ? 'is-offline' : 'is-online') + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(evItem)) + '">' +
 							'<span class="zora-ut-mini-dot ' + (isOff ? 'is-offline' : 'is-online') + '" aria-hidden="true"></span>' +
-							'<span style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex-shrink:0;color:var(--ink-muted);opacity:0.85;">' + categorySvg(cat, 13) + '</span>' +
+							zicons.deviceBadgeHTML(evItem, 16, 'is-micro') +
 							'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' +
 							(evItem.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(evItem.ip) + '</span>') : '') +
 							'<span class="zora-ut-mini-right">' +

@@ -1506,6 +1506,58 @@ core_api_reload() {
 	return 0
 }
 
+# Wait until a freshly restarted core process actually serves its management
+# API with the configured credentials. A hard restart returns as soon as procd
+# accepts the start command; without this gate an immediately following UI
+# request (e.g. the Metrics tab) hits api_unavailable while the new process is
+# still binding its listen address. Sets WAIT_API_DETAIL on failure.
+wait_for_core_api_ready() {
+	WAIT_API_DETAIL=""
+	command -v curl >/dev/null 2>&1 || {
+		WAIT_API_DETAIL="curl is not installed on the router"; return 1;
+	}
+	WAIT_API_BASE="$(core_api_base_url)"
+	resolve_api_credentials
+	if [ "$AUTH_FILE_SAFE" != "1" ] || [ -z "$OXIDNS_API_USER" ] || [ -z "$OXIDNS_API_PASS" ]; then
+		WAIT_API_DETAIL="core API credentials are unavailable"
+		return 1
+	fi
+
+	WAIT_API_AUTH="$(mktemp "$TMP_ROOT/oxidns-ready-auth.XXXXXX")" || {
+		WAIT_API_DETAIL="cannot create a temporary auth file"; return 1
+	}
+	chmod 600 "$WAIT_API_AUTH" 2>/dev/null || true
+	WAIT_API_U="$(printf '%s' "$OXIDNS_API_USER" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	WAIT_API_P="$(printf '%s' "$OXIDNS_API_PASS" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	printf 'user = "%s:%s"\n' "$WAIT_API_U" "$WAIT_API_P" > "$WAIT_API_AUTH"
+
+	CORE_API_CLEANUP_FILES="$WAIT_API_AUTH"
+	trap 'rm -f $CORE_API_CLEANUP_FILES' EXIT
+	trap 'rm -f $CORE_API_CLEANUP_FILES; exit 129' HUP
+	trap 'rm -f $CORE_API_CLEANUP_FILES; exit 130' INT
+	trap 'rm -f $CORE_API_CLEANUP_FILES; exit 143' TERM
+
+	WAIT_API_CODE="none"
+	WAIT_API_TRY=0
+	while [ "$WAIT_API_TRY" -lt 20 ]; do
+		WAIT_API_TRY=$((WAIT_API_TRY + 1))
+		WAIT_API_CODE="$(curl -sS -K "$WAIT_API_AUTH" --connect-timeout 2 --max-time 3 \
+			-o /dev/null -w '%{http_code}' "$WAIT_API_BASE/api/health" 2>/dev/null || true)"
+		case "$WAIT_API_CODE" in
+			2??)
+				rm -f "$WAIT_API_AUTH"
+				trap - EXIT HUP INT TERM
+				return 0
+				;;
+		esac
+		[ "$WAIT_API_TRY" -lt 20 ] && sleep 1
+	done
+	rm -f "$WAIT_API_AUTH"
+	trap - EXIT HUP INT TERM
+	WAIT_API_DETAIL="the core API at $WAIT_API_BASE is not ready (HTTP ${WAIT_API_CODE:-none} after ${WAIT_API_TRY}s)"
+	return 1
+}
+
 emit_service_reload() {
 	load_settings
 	if core_api_reload; then
@@ -1631,43 +1683,36 @@ emit_config_save_locked() {
 	fi
 
 	RESTART_STATUS="not_requested"
-	RELOAD_DETAIL=""
 	MESSAGE="configuration saved"
 	if [ "$RESTART" = "1" ]; then
-		# Prefer the core's in-process reload: it swaps the runtime without
-		# dropping DNS traffic. Only fall back to a full init restart when the
-		# core API is genuinely unavailable (old core, no curl, not listening).
-		if core_api_reload; then
-			RESTART_STATUS="reloaded"
-			MESSAGE="configuration saved and core reloaded in place (no service restart)"
-		elif [ "$AR_STATUS" = "unavailable" ]; then
-			RELOAD_DETAIL="$AR_DETAIL"
-			INIT="$(init_script)"
-			SERVICE_OUT="$(mktemp "$TMP_ROOT/oxidns-service.XXXXXX")" || {
-				json_saved_error "mktemp_unavailable" "configuration saved, but cannot create a temporary service output file"
-				return 1
-			}
-			if [ ! -x "$INIT" ]; then
-				rm -f "$SERVICE_OUT"
-				json_saved_error "service_unavailable" "configuration saved, but init script was not found"
-				return 1
-			fi
-			if run_init_action "$INIT" restart >"$SERVICE_OUT" 2>&1; then
-				RESTART_STATUS="restarted"
-				MESSAGE="configuration saved and service restarted (in-place reload unavailable: $RELOAD_DETAIL)"
-			else
-				MSG="$(read_error_detail_file "$SERVICE_OUT" 2>/dev/null || true)"
-				rm -f "$SERVICE_OUT"
-				json_saved_error "service_restart_failed" "configuration saved, but service restart failed: ${MSG:-service restart failed}" "$MSG"
-				return 1
-			fi
-			rm -f "$SERVICE_OUT"
-		else
-			# The API answered but the reload itself failed. Do not silently
-			# restart: the operator needs to know the new config was rejected.
-			json_saved_error "reload_failed" "configuration saved, but the core rejected the reload: $AR_DETAIL" "$AR_DETAIL"
+		# "Save & Restart" must be a real process restart: startup-only
+		# settings such as log.level and api.http.listen are not applied by the
+		# core's in-place /api/reload. Mirror the built-in WebUI sequence: save
+		# to disk (above), stop/start via init, wait for the new process to
+		# serve the API, then let the UI reload its state. In-place reload
+		# remains available as the separate service_reload RPC.
+		INIT="$(init_script)"
+		if [ ! -x "$INIT" ]; then
+			json_saved_error "service_unavailable" "configuration saved, but init script was not found"
 			return 1
 		fi
+		SERVICE_OUT="$(mktemp "$TMP_ROOT/oxidns-service.XXXXXX")" || {
+			json_saved_error "mktemp_unavailable" "configuration saved, but cannot create a temporary service output file"
+			return 1
+		}
+		if ! run_init_action "$INIT" restart >"$SERVICE_OUT" 2>&1; then
+			MSG="$(read_error_detail_file "$SERVICE_OUT" 2>/dev/null || true)"
+			rm -f "$SERVICE_OUT"
+			json_saved_error "service_restart_failed" "configuration saved, but service restart failed: ${MSG:-service restart failed}" "$MSG"
+			return 1
+		fi
+		rm -f "$SERVICE_OUT"
+		if ! wait_for_core_api_ready; then
+			json_saved_error "core_api_not_ready" "configuration saved and service restarted, but the core API did not become ready: $WAIT_API_DETAIL" "$WAIT_API_DETAIL"
+			return 1
+		fi
+		RESTART_STATUS="restarted"
+		MESSAGE="configuration saved and service restarted"
 	fi
 
 	printf '{"ok":true,"path":'

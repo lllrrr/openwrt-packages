@@ -463,11 +463,36 @@ local function autodir_dry_path()
 	return D.AUTODIR_DRY or PATHS.AUTODIR_DRY
 end
 
+function M._is_autodirect_cmdline(cmd)
+	if type(cmd) ~= "string" or cmd == "" then return false end
+	local argv = {}
+	for part in cmd:gmatch("([^%z]+)") do
+		argv[#argv + 1] = part
+		if #argv >= 3 then break end
+	end
+	local a1, a2, a3 = argv[1] or "", argv[2] or "", argv[3] or ""
+	local function is_bin(s)
+		return s == "/usr/sbin/zora-autodirect" or s == "zora-autodirect"
+			or s:match("/zora%-autodirect$") ~= nil
+	end
+	if is_bin(a1) then return true end
+	if (a1 == "/bin/sh" or a1 == "sh" or a1 == "/bin/ash" or a1 == "ash"
+		or a1 == "/bin/dash" or a1 == "dash" or a1 == "/bin/bash" or a1 == "bash")
+		and is_bin(a2) then
+		return true
+	end
+	if (a1 == "/bin/busybox" or a1 == "busybox")
+		and (a2 == "sh" or a2 == "ash") and is_bin(a3) then
+		return true
+	end
+	return false
+end
+
 local function is_autodirect_running()
 	if D.autodirect_running then
 		return D.autodirect_running() and true or false
 	end
-	-- Scan /proc directly so BusyBox ash shell scripts are detected reliably without spawning a subshell
+	-- Match executable / shell-script argv only so unrelated commands referencing /tmp/zora-autodirect-dry.log never false-positive
 	local it = fs.dir("/proc")
 	if it then
 		for entry in it do
@@ -476,7 +501,7 @@ local function is_autodirect_running()
 				if f then
 					local cmd = f:read("*a") or ""
 					f:close()
-					if cmd:find("zora-autodirect", 1, true) then
+					if M._is_autodirect_cmdline(cmd) then
 						return true
 					end
 				end

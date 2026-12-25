@@ -321,7 +321,7 @@ EOF
 		log 0 "Direct DNS/GeoIP NFTSets are informational; ordered traffic decisions remain inside BypassCore."
 	fi
 
-	local nat_chain="" tcp_guard6_chain="" udp_guard_chain="" mangle_chain="" mangle6_chain="" tcp_redirect_rule="" icmp_redirect_rule="" dns_redirect_rule="" dns_tproxy_bypass="" tcp_no_redir_rule="" udp_no_redir_rule=""
+	local nat_chain="" tcp_guard6_chain="" udp_guard_chain="" mangle_chain="" mangle6_chain="" tcp_redirect_rule="" icmp_redirect_rule="" dns_redirect_rule="" dns_nat_bypass="" tcp_no_redir_rule="" udp_no_redir_rule=""
 	# REDIRECT mode uses NAT PREROUTING for TCP. ICMP hijacking is implemented
 	# in the same NAT base chain and makes the router answer matching IPv4 pings,
 	# matching Passwall2's nftables behavior without sending ICMP to BypassCore.
@@ -345,7 +345,9 @@ EOF
 		# validated BypassCore DNS listener. WAN and router-local input are exempted
 		# before this rule.
 		dns_redirect_rule="meta l4proto { tcp, udp } th dport 53 redirect to :53"
-		dns_tproxy_bypass="meta l4proto { tcp, udp } th dport 53 accept"
+	elif [ -n "$tcp_redirect_rule" ]; then
+		# Only TCP can be redirected here when DNS interception is off.
+		dns_nat_bypass="tcp dport 53 ip daddr @bypass_dns accept"
 	fi
 	# Without a selected WireGuard outbound, NaiveProxy's lack of UDP support
 	# keeps the strict fail-closed guard. With WireGuard, UDP is sent to the
@@ -409,13 +411,13 @@ EOF
 	fi
 	if [ -n "$tcp_redirect_rule" ] || [ -n "$icmp_redirect_rule" ] || [ -n "$dns_redirect_rule" ]; then
 		nat_chain="chain prerouting { type nat hook prerouting priority -100; policy accept;
-			ip daddr @bypass_local accept
 			${wan_accept}
 			iif lo accept
+			ip daddr @bypass_local accept
 			${dns_redirect_rule}
+			${dns_nat_bypass}
 			${direct_accept}
-			ip daddr @bypass_dns meta l4proto { tcp, udp } th dport 53 accept
-			${tcp_no_redir_rule}
+			${tcp_redirect_rule:+$tcp_no_redir_rule}
 			${tcp_redirect_rule}
 			${icmp_redirect_rule}
 		}"
@@ -424,40 +426,60 @@ EOF
 	# whenever a WireGuard node is active.
 	local tcp_tproxy_rule="" udp_tproxy_rule="" tcp6_tproxy_rule="" udp6_tproxy_rule=""
 	if [ "$CLIENT_PROXY" = "1" ] && [ "$mode" = "tproxy" ] && [ -n "$tcp_expr" ]; then
-		tcp_tproxy_rule="meta nfproto ipv4 meta l4proto tcp tcp dport { ${tcp_expr} } tproxy ip to 127.0.0.1:${REDIR_PORT} meta mark set meta mark | 0x10000 accept"
+		tcp_tproxy_rule="meta l4proto tcp tcp dport { ${tcp_expr} } tproxy ip to 127.0.0.1:${REDIR_PORT} meta mark set meta mark | 0x10000 accept"
 		[ "$PROXY_IPV6" = "1" ] && \
 			tcp6_tproxy_rule="meta l4proto tcp tcp dport { ${tcp_expr} } tproxy ip6 to [::1]:${REDIR_PORT} meta mark set meta mark | 0x10000 accept"
 	fi
 	if [ "$CLIENT_PROXY" = "1" ] && [ "$wireguard_active" = "1" ]; then
-		udp_tproxy_rule="meta nfproto ipv4 meta l4proto udp tproxy ip to 127.0.0.1:${REDIR_PORT} meta mark set meta mark | 0x10000 accept"
+		udp_tproxy_rule="meta l4proto udp tproxy ip to 127.0.0.1:${REDIR_PORT} meta mark set meta mark | 0x10000 accept"
 		[ "$PROXY_IPV6" = "1" ] && \
 			udp6_tproxy_rule="meta l4proto udp tproxy ip6 to [::1]:${REDIR_PORT} meta mark set meta mark | 0x10000 accept"
 	fi
 	if [ -n "$tcp_tproxy_rule$udp_tproxy_rule" ]; then
+		# Both families have the same active transports. Skip unrelated packets
+		# before any named set lookup, including TCP in REDIRECT + WireGuard mode.
+		local proto_guard dhcp_bypass="" dns4_bypass="" dns6_bypass=""
+		if [ -z "$tcp_tproxy_rule" ]; then
+			proto_guard="meta l4proto != udp accept"
+		elif [ -z "$udp_tproxy_rule" ]; then
+			proto_guard="meta l4proto != tcp accept"
+		else
+			proto_guard="meta l4proto != { tcp, udp } accept"
+		fi
+		[ -n "$udp_tproxy_rule" ] && dhcp_bypass="ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept"
+		# The protocol guard limits th to TCP/UDP. With DNS interception,
+		# leave all port-53 traffic for the later NAT hook.
+		if [ "$DNS_REDIRECT" = "1" ]; then
+			dns4_bypass="th dport 53 accept"
+			dns6_bypass="$dns4_bypass"
+		else
+			dns4_bypass="th dport 53 ip daddr @bypass_dns accept"
+		fi
 		mangle_chain="chain tproxy_prerouting { type filter hook prerouting priority mangle; policy accept;
 			meta nfproto != ipv4 accept
-			ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept
-			ip daddr @bypass_local accept
-			${direct_accept}
-			ip daddr @bypass_dns meta l4proto { tcp, udp } th dport 53 accept
+			${proto_guard}
 			${wan_accept}
 			iif lo accept
-			${dns_tproxy_bypass}
-			${tcp_no_redir_rule}
-			${udp_no_redir_rule}
+			${dhcp_bypass}
+			${dns4_bypass}
+			ip daddr @bypass_local accept
+			${direct_accept}
+			${tcp_tproxy_rule:+$tcp_no_redir_rule}
+			${udp_tproxy_rule:+$udp_no_redir_rule}
 			${tcp_tproxy_rule}
 			${udp_tproxy_rule}
 		}"
 		if [ "$PROXY_IPV6" = "1" ] && [ -n "$tcp6_tproxy_rule$udp6_tproxy_rule" ]; then
 			mangle6_chain="chain tproxy_prerouting6 { type filter hook prerouting priority mangle; policy accept;
 				meta nfproto != ipv6 accept
-				ip6 daddr @bypass_local6 accept
-				${direct6_accept}
+				${proto_guard}
 				${wan_accept}
 				iif lo accept
-				${dns_tproxy_bypass}
-				${tcp_no_redir_rule}
-				${udp_no_redir_rule}
+				${dns6_bypass}
+				ip6 daddr @bypass_local6 accept
+				${direct6_accept}
+				${tcp6_tproxy_rule:+$tcp_no_redir_rule}
+				${udp6_tproxy_rule:+$udp_no_redir_rule}
 				${tcp6_tproxy_rule}
 				${udp6_tproxy_rule}
 			}"
