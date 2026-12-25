@@ -1,15 +1,20 @@
-# SPDX-License-Identifier: Apache-2.0
-#
-# Copyright (C) 2025 ImmortalWrt.org
-
 include $(TOPDIR)/rules.mk
 
-LUCI_TITLE:=LuCI support for RustDesk Server
-LUCI_DEPENDS:=+rustdesk-server
+PKG_VERSION:=20260313
+PKG_RELEASE:=1
+PKG_NAME:=luci-app-rustdesk-server
+PKG_MAINTAINER:=Guilherme Cardoso <luminoso@gmail.com>
 
+LUCI_TITLE:=LuCI support for RustDesk Server
+LUCI_DEPENDS:=+luci-base +rpcd +rpcd-mod-ucode
+LUCI_PKGARCH:=all
 PKG_LICENSE:=Apache-2.0
-PKG_MAINTAINER:=Tianling Shen <cnsztl@immortalwrt.org>
+
+define Package/$(PKG_NAME)/conffiles
+/etc/config/rustdesk-server
+endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
 
 # call BuildPackage - OpenWrt buildroot signature
+$(eval $(call BuildPackage,$(PKG_NAME)))

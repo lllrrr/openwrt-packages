@@ -27,13 +27,11 @@ define Package/$(PKG_NAME)/conffiles
 /etc/config/rustdeskd
 endef
 
-include $(TOPDIR)/feeds/luci/luci.mk
-
 RUSTDESK_ZIP:=$(DL_DIR)/rustdesk-server-$(RUSTDESK_SERVER_VERSION)-linux-$(RUSTDESK_ARCH).zip
 RUSTDESK_URL:=https://github.com/rustdesk/rustdesk-server/releases/download/$(RUSTDESK_SERVER_VERSION)/rustdesk-server-linux-$(RUSTDESK_ARCH).zip
 
 ifneq ($(RUSTDESK_ARCH),)
-define Build/Prepare/$(LUCI_NAME)
+define Build/Prepare/$(PKG_NAME)
 	if [ ! -s "$(RUSTDESK_ZIP)" ]; then \
 		echo "Attempting to download RustDesk server $(RUSTDESK_SERVER_VERSION) ($(RUSTDESK_ARCH))..." >&2; \
 		mkdir -p "$(DL_DIR)"; \
@@ -65,5 +63,7 @@ define Build/Prepare/$(LUCI_NAME)
 	fi
 endef
 endif
+
+include $(TOPDIR)/feeds/luci/luci.mk
 
 # call BuildPackage - OpenWrt buildroot signature

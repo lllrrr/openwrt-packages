@@ -237,6 +237,21 @@ end
 
 -- ---------- 2. Module #1: Proxy Quota & Node Ledger ----------
 
+local NON_PROXY_OB = {
+	[""] = true,
+	direct = true,
+	d1rect = true,
+	autodirect = true,
+	block = true,
+	reject = true,
+	dns = true,
+	pass = true,
+}
+
+local function is_non_proxy_ob(name)
+	return NON_PROXY_OB[tostring(name or ""):lower()] == true
+end
+
 local function budget_file()
 	return sdir() .. "/proxy_budget.json"
 end
@@ -269,12 +284,70 @@ local function top_key(m)
 	return best_k
 end
 
-local function build_proxyledger(caps)
+local function fetch_active_proxy_entities(caps)
+	local ag, an = {}, {}
+	if not caps or not caps.proxy_active then return ag, an, false, false end
+	local pm = get_proxy()
+	local info = pm.detect and pm.detect(false) or nil
+	if not info or info.engine == "none" then return ag, an, false, false end
+
+	local gnow_leaves = {}
+	if pm.fetch_group_now then
+		local ok_g, gnow = pcall(pm.fetch_group_now, info)
+		if ok_g and type(gnow) == "table" then
+			for gname, leaf in pairs(gnow) do
+				local gs = tostring(gname or "")
+				if gs ~= "" and not is_non_proxy_ob(gs) then
+					ag[gs] = true
+				end
+				local ls = tostring(leaf or "")
+				if ls ~= "" and not is_non_proxy_ob(ls) then
+					gnow_leaves[ls] = true
+				end
+			end
+		end
+	end
+	if pm.fetch_nodes_health then
+		local ok_n, by_name = pcall(pm.fetch_nodes_health, info)
+		if ok_n and type(by_name) == "table" then
+			for nname in pairs(by_name) do
+				local ns = tostring(nname or "")
+				if ns ~= "" and not is_non_proxy_ob(ns) then
+					an[ns] = true
+				end
+			end
+		end
+	end
+	for ls in pairs(gnow_leaves) do
+		if not ag[ls] then
+			an[ls] = true
+		end
+	end
+	return ag, an, (next(ag) ~= nil), (next(an) ~= nil)
+end
+
+local function normalize_ledger_range(range)
+	local r = trim(tostring(range or "")):lower()
+	if r == "today" or r == "yesterday" or r == "7d" or r == "month" or r == "total" then
+		return r
+	end
+	return "total"
+end
+
+local function build_proxyledger(caps, range, show_stale)
+	local rng = normalize_ledger_range(range)
+	local include_stale = (show_stale == true or show_stale == "1" or show_stale == 1 or show_stale == "true")
+
 	if not caps.proxy_active then
 		return ok({
 			available = false,
 			engine = "none",
 			reason = "未检测到 Honk / OpenClash / sing-box 代理内核，无法采集代理节点与出口组消耗",
+			range = rng,
+			show_stale = include_stale,
+			stale_groups = 0,
+			stale_nodes = 0,
+			stale_count = 0,
 			groups = {},
 			nodes = {},
 			hosts = {},
@@ -285,30 +358,134 @@ local function build_proxyledger(caps)
 	local appstat_path = D.APPSTAT_FILE or (sdir() .. "/appstats.json")
 	local st = load_json_map(appstat_path, function() return {} end)
 	local budgets = load_budgets()
+	local active_g, active_n, has_live_g, has_live_n = fetch_active_proxy_entities(caps)
+
+	-- Count stale / non-proxy entries across the lifetime store so user can prune with 1 click
+	local all_g_keys, all_n_keys = {}, {}
+	for k in pairs(st.proxy or {}) do all_g_keys[k] = true end
+	for k in pairs(st.node or {}) do all_n_keys[k] = true end
+	for _, pd in pairs(st.pdays or {}) do
+		if type(pd) == "table" then
+			for k in pairs(pd.g or {}) do all_g_keys[k] = true end
+			for k in pairs(pd.n or {}) do all_n_keys[k] = true end
+		end
+	end
+	for k in pairs(budgets.groups or {}) do all_g_keys[k] = true end
+	for k in pairs(budgets.nodes or {}) do all_n_keys[k] = true end
+
+	local stale_groups, stale_nodes = 0, 0
+	for k in pairs(all_g_keys) do
+		if is_non_proxy_ob(k) or (has_live_g and not active_g[k]) then
+			stale_groups = stale_groups + 1
+		end
+	end
+	for k in pairs(all_n_keys) do
+		if is_non_proxy_ob(k) or (has_live_n and not active_n[k]) then
+			stale_nodes = stale_nodes + 1
+		end
+	end
+
+	-- Select data source for requested range
+	local g_map, n_map, ph_map
+	if rng == "total" then
+		g_map = type(st.proxy) == "table" and st.proxy or {}
+		n_map = type(st.node) == "table" and st.node or {}
+		ph_map = type(st.ph) == "table" and st.ph or {}
+	else
+		g_map, n_map, ph_map = {}, {}, {}
+		local now = (D.now_fn and D.now_fn()) or os.time()
+		local today = os.date("%Y-%m-%d", now)
+		local yesterday = os.date("%Y-%m-%d", now - 86400)
+		local month_pfx = os.date("%Y-%m-", now)
+		local days_7d = {}
+		if rng == "7d" then
+			for i = 0, 6 do
+				days_7d[os.date("%Y-%m-%d", now - i * 86400)] = true
+			end
+		end
+		for d, pd in pairs(st.pdays or {}) do
+			if type(d) == "string" and type(pd) == "table" then
+				local match = (rng == "today" and d == today)
+					or (rng == "yesterday" and d == yesterday)
+					or (rng == "7d" and days_7d[d] == true)
+					or (rng == "month" and d:sub(1, 8) == month_pfx)
+				if match then
+					for g, v in pairs(pd.g or {}) do
+						g_map[g] = (g_map[g] or 0) + (tonumber(v) or 0)
+					end
+					for n, v in pairs(pd.n or {}) do
+						n_map[n] = (n_map[n] or 0) + (tonumber(v) or 0)
+					end
+					for host, e0 in pairs(pd.h or {}) do
+						if type(e0) == "table" then
+							local dst = ph_map[host]
+							if not dst then
+								dst = { b = 0, g = {}, n = {} }
+								ph_map[host] = dst
+							end
+							local hb = tonumber(e0.b) or 0
+							dst.b = dst.b + hb
+							if type(e0.g) == "table" then
+								for g, gb in pairs(e0.g) do
+									dst.g[g] = (dst.g[g] or 0) + (tonumber(gb) or 0)
+								end
+							elseif type(e0.g) == "string" and e0.g ~= "" then
+								dst.g[e0.g] = (dst.g[e0.g] or 0) + hb
+							end
+							if type(e0.n) == "table" then
+								for n, nb in pairs(e0.n) do
+									dst.n[n] = (dst.n[n] or 0) + (tonumber(nb) or 0)
+								end
+							elseif type(e0.n) == "string" and e0.n ~= "" then
+								dst.n[e0.n] = (dst.n[e0.n] or 0) + hb
+							end
+						end
+					end
+				end
+			end
+		end
+	end
 
 	local group_hosts, node_hosts, hosts_list = {}, {}, {}
-	for host, e0 in pairs(st.ph or {}) do
+	for host, e0 in pairs(ph_map) do
 		if type(e0) == "table" then
 			local hb = tonumber(e0.b) or 0
-			local gmap = type(e0.g) == "table" and e0.g
+			local raw_g = type(e0.g) == "table" and e0.g
 				or (type(e0.g) == "string" and e0.g ~= "" and { [e0.g] = hb } or {})
-			local nmap = type(e0.n) == "table" and e0.n
+			local raw_n = type(e0.n) == "table" and e0.n
 				or (type(e0.n) == "string" and e0.n ~= "" and { [e0.n] = hb } or {})
 
-			for g, gb in pairs(gmap) do
-				group_hosts[g] = group_hosts[g] or {}
-				group_hosts[g][host] = (group_hosts[g][host] or 0) + (tonumber(gb) or 0)
+			local clean_g, clean_n = {}, {}
+			local clean_g_sum, has_raw_g = 0, false
+			for g, gb in pairs(raw_g) do
+				has_raw_g = true
+				if not is_non_proxy_ob(g) then
+					local v = tonumber(gb) or 0
+					if v > 0 then
+						clean_g[g] = v
+						clean_g_sum = clean_g_sum + v
+						group_hosts[g] = group_hosts[g] or {}
+						group_hosts[g][host] = (group_hosts[g][host] or 0) + v
+					end
+				end
 			end
-			for n, nb in pairs(nmap) do
-				node_hosts[n] = node_hosts[n] or {}
-				node_hosts[n][host] = (node_hosts[n][host] or 0) + (tonumber(nb) or 0)
+			for n, nb in pairs(raw_n) do
+				if not is_non_proxy_ob(n) then
+					local v = tonumber(nb) or 0
+					if v > 0 then
+						clean_n[n] = v
+						node_hosts[n] = node_hosts[n] or {}
+						node_hosts[n][host] = (node_hosts[n][host] or 0) + v
+					end
+				end
 			end
-			if hb > 0 then
+			local eff_hb = has_raw_g and clean_g_sum or hb
+			if eff_hb > 0 then
 				hosts_list[#hosts_list + 1] = {
 					host = host,
-					bytes = hb,
-					group = top_key(gmap),
-					node = top_key(nmap),
+					bytes = eff_hb,
+					group = top_key(clean_g),
+					node = top_key(clean_n),
 				}
 			end
 		end
@@ -319,19 +496,25 @@ local function build_proxyledger(caps)
 	for i = 1, math.min(30, #hosts_list) do top_hosts[i] = hosts_list[i] end
 
 	local groups = {}
-	for name, raw_b in pairs(st.proxy or {}) do
-		local bytes = tonumber(raw_b) or 0
-		local cfg = budgets.groups[name]
-		local mult = (type(cfg) == "table" and tonumber(cfg.mult)) or 1
-		local limit_gb = (type(cfg) == "table" and tonumber(cfg.limit_gb)) or 0
-		groups[#groups + 1] = {
-			name = name,
-			bytes = bytes,
-			mult = mult,
-			effective_bytes = math.floor(bytes * mult),
-			limit_gb = limit_gb,
-			top_hosts = top_host_list(group_hosts[name], 5),
-		}
+	for name, raw_b in pairs(g_map) do
+		if not is_non_proxy_ob(name) then
+			local bytes = tonumber(raw_b) or 0
+			local is_act = (not has_live_g) or (active_g[name] == true)
+			if include_stale or is_act then
+				local cfg = budgets.groups[name]
+				local mult = (type(cfg) == "table" and tonumber(cfg.mult)) or 1
+				local limit_gb = (type(cfg) == "table" and tonumber(cfg.limit_gb)) or 0
+				groups[#groups + 1] = {
+					name = name,
+					bytes = bytes,
+					mult = mult,
+					effective_bytes = math.floor(bytes * mult),
+					limit_gb = limit_gb,
+					active = is_act,
+					top_hosts = top_host_list(group_hosts[name], 5),
+				}
+			end
+		end
 	end
 	table.sort(groups, function(a, b)
 		if a.effective_bytes ~= b.effective_bytes then return a.effective_bytes > b.effective_bytes end
@@ -339,19 +522,25 @@ local function build_proxyledger(caps)
 	end)
 
 	local nodes = {}
-	for name, raw_b in pairs(st.node or {}) do
-		local bytes = tonumber(raw_b) or 0
-		local cfg = budgets.nodes[name]
-		local mult = (type(cfg) == "table" and tonumber(cfg.mult)) or 1
-		local limit_gb = (type(cfg) == "table" and tonumber(cfg.limit_gb)) or 0
-		nodes[#nodes + 1] = {
-			name = name,
-			bytes = bytes,
-			mult = mult,
-			effective_bytes = math.floor(bytes * mult),
-			limit_gb = limit_gb,
-			top_hosts = top_host_list(node_hosts[name], 5),
-		}
+	for name, raw_b in pairs(n_map) do
+		if not is_non_proxy_ob(name) then
+			local bytes = tonumber(raw_b) or 0
+			local is_act = (not has_live_n) or (active_n[name] == true)
+			if include_stale or is_act then
+				local cfg = budgets.nodes[name]
+				local mult = (type(cfg) == "table" and tonumber(cfg.mult)) or 1
+				local limit_gb = (type(cfg) == "table" and tonumber(cfg.limit_gb)) or 0
+				nodes[#nodes + 1] = {
+					name = name,
+					bytes = bytes,
+					mult = mult,
+					effective_bytes = math.floor(bytes * mult),
+					limit_gb = limit_gb,
+					active = is_act,
+					top_hosts = top_host_list(node_hosts[name], 5),
+				}
+			end
+		end
 	end
 	table.sort(nodes, function(a, b)
 		if a.effective_bytes ~= b.effective_bytes then return a.effective_bytes > b.effective_bytes end
@@ -362,6 +551,11 @@ local function build_proxyledger(caps)
 		available = true,
 		engine = caps.proxy_engine,
 		engine_label = caps.proxy_label,
+		range = rng,
+		show_stale = include_stale,
+		stale_groups = stale_groups,
+		stale_nodes = stale_nodes,
+		stale_count = stale_groups + stale_nodes,
 		groups = groups,
 		nodes = nodes,
 		hosts = top_hosts,
@@ -369,8 +563,144 @@ local function build_proxyledger(caps)
 	})
 end
 
-function M.proxyledger()
-	return build_proxyledger(M.capabilities(false))
+function M.proxyledger(range, show_stale)
+	return build_proxyledger(M.capabilities(false), range, show_stale)
+end
+
+function M.proxyledgerprune(mode)
+	mode = trim(tostring(mode or "")):lower()
+	if mode ~= "stale" and mode ~= "all" then
+		return err("mode must be stale or all")
+	end
+
+	local appstat_path = D.APPSTAT_FILE or (sdir() .. "/appstats.json")
+	local lk = jsonm.lock(appstat_path, 5)
+	if not lk then return err("busy") end
+
+	local st = load_json_map(appstat_path, function() return {} end)
+	local removed_groups, removed_nodes, removed_hosts, removed_budgets = 0, 0, 0, 0
+
+	if mode == "all" then
+		for _ in pairs(st.proxy or {}) do removed_groups = removed_groups + 1 end
+		for _ in pairs(st.node or {}) do removed_nodes = removed_nodes + 1 end
+		for _ in pairs(st.ph or {}) do removed_hosts = removed_hosts + 1 end
+		st.proxy = {}
+		st.node = {}
+		st.ph = {}
+		st.pdays = {}
+		local saved = save_json_map(appstat_path, st)
+		jsonm.unlock(lk)
+		if not saved then return err("cannot save appstats") end
+		return ok({
+			ok = true,
+			mode = "all",
+			removed = removed_groups + removed_nodes,
+			removed_groups = removed_groups,
+			removed_nodes = removed_nodes,
+			removed_hosts = removed_hosts,
+		})
+	end
+
+	-- mode == "stale": remove non-proxy outbounds and any group/node not active in live engine
+	local caps = M.capabilities(false)
+	local active_g, active_n, has_live_g, has_live_n = fetch_active_proxy_entities(caps)
+	local function stale_g(k)
+		return is_non_proxy_ob(k) or (has_live_g and not active_g[k])
+	end
+	local function stale_n(k)
+		return is_non_proxy_ob(k) or (has_live_n and not active_n[k])
+	end
+
+	local function prune_ph_map(ph_tbl)
+		if type(ph_tbl) ~= "table" then return end
+		local rm_h = {}
+		for host, e in pairs(ph_tbl) do
+			if type(e) == "table" then
+				if type(e.g) == "table" then
+					local rm = {}
+					for g in pairs(e.g) do if stale_g(g) then rm[#rm + 1] = g end end
+					for _, g in ipairs(rm) do e.g[g] = nil end
+				elseif type(e.g) == "string" and stale_g(e.g) then
+					e.g = {}
+				end
+				if type(e.n) == "table" then
+					local rm = {}
+					for n in pairs(e.n) do if stale_n(n) then rm[#rm + 1] = n end end
+					for _, n in ipairs(rm) do e.n[n] = nil end
+				elseif type(e.n) == "string" and stale_n(e.n) then
+					e.n = {}
+				end
+				local g_empty = (type(e.g) ~= "table") or (next(e.g) == nil)
+				local n_empty = (type(e.n) ~= "table") or (next(e.n) == nil)
+				if g_empty and n_empty then
+					rm_h[#rm_h + 1] = host
+				end
+			end
+		end
+		for _, host in ipairs(rm_h) do
+			ph_tbl[host] = nil
+			removed_hosts = removed_hosts + 1
+		end
+	end
+
+	if type(st.proxy) == "table" then
+		local rm = {}
+		for g in pairs(st.proxy) do if stale_g(g) then rm[#rm + 1] = g end end
+		for _, g in ipairs(rm) do st.proxy[g] = nil; removed_groups = removed_groups + 1 end
+	end
+	if type(st.node) == "table" then
+		local rm = {}
+		for n in pairs(st.node) do if stale_n(n) then rm[#rm + 1] = n end end
+		for _, n in ipairs(rm) do st.node[n] = nil; removed_nodes = removed_nodes + 1 end
+	end
+	prune_ph_map(st.ph)
+
+	if type(st.pdays) == "table" then
+		for _, pd in pairs(st.pdays) do
+			if type(pd) == "table" then
+				if type(pd.g) == "table" then
+					local rm = {}
+					for g in pairs(pd.g) do if stale_g(g) then rm[#rm + 1] = g end end
+					for _, g in ipairs(rm) do pd.g[g] = nil end
+				end
+				if type(pd.n) == "table" then
+					local rm = {}
+					for n in pairs(pd.n) do if stale_n(n) then rm[#rm + 1] = n end end
+					for _, n in ipairs(rm) do pd.n[n] = nil end
+				end
+				prune_ph_map(pd.h)
+			end
+		end
+	end
+
+	local saved = save_json_map(appstat_path, st)
+	jsonm.unlock(lk)
+	if not saved then return err("cannot save appstats") end
+
+	-- Also prune stale entries in proxy_budget.json
+	local bpath = budget_file()
+	local blk = jsonm.lock(bpath, 5)
+	if blk then
+		local b = load_budgets()
+		local bdirty = false
+		local rmg, rmn = {}, {}
+		for g in pairs(b.groups) do if stale_g(g) then rmg[#rmg + 1] = g end end
+		for n in pairs(b.nodes) do if stale_n(n) then rmn[#rmn + 1] = n end end
+		for _, g in ipairs(rmg) do b.groups[g] = nil; removed_budgets = removed_budgets + 1; bdirty = true end
+		for _, n in ipairs(rmn) do b.nodes[n] = nil; removed_budgets = removed_budgets + 1; bdirty = true end
+		if bdirty then save_json_map(bpath, b) end
+		jsonm.unlock(blk)
+	end
+
+	return ok({
+		ok = true,
+		mode = "stale",
+		removed = removed_groups + removed_nodes,
+		removed_groups = removed_groups,
+		removed_nodes = removed_nodes,
+		removed_hosts = removed_hosts,
+		removed_budgets = removed_budgets,
+	})
 end
 
 function M.proxybudgetset(payload)
@@ -1939,6 +2269,342 @@ function M.modules_snapshot(wants_csv)
 		capabilities = caps,
 		modules = out,
 	})
+end
+
+-- ---------- 9. Unified Storage & Data Management ----------
+
+local function storage_paths()
+	local sd = sdir()
+	local td = D.TMP_DIR or "/tmp"
+	local appstat_path = D.APPSTAT_FILE or (sd .. "/appstats.json")
+	return {
+		sd = sd,
+		td = td,
+		appstat = appstat_path,
+		appips = D.APPIPS_FILE or (sd .. "/app_ips.json"),
+		traffic_flash = {
+			D.HIST_FILE or (sd .. "/traffic_history.json"),
+			D.MINS_FILE or (sd .. "/traffic_mins.json"),
+		},
+		traffic_tmpfs = {
+			D.LIVE_FILE or (td .. "/zora-traffic-live.json"),
+			D.HIST_TMP or (td .. "/zora-traffic-hist.json"),
+			D.MINS_TMP or (td .. "/zora-traffic-mins.json"),
+			D.MINCUR_TMP or (td .. "/zora-traffic-mincur.json"),
+			td .. "/zora-traffic-honk.json",
+			td .. "/zora-traffic-ct.json",
+			td .. "/zora-traffic-wan.json",
+			td .. "/zora-ct-app.json",
+			td .. "/zora-traffic-flush.ts",
+		},
+		presence_flash = { D.PRESENCE_FILE or (sd .. "/presence.json") },
+		presence_tmpfs = { D.PRESENCE_TMP or (td .. "/zora-presence.json") },
+		devapps_flash = { D.DEVAPPS_FILE or (sd .. "/devapps.json") },
+		devapps_tmpfs = {
+			D.DEVAPPS_TMP or (td .. "/zora-devapps.json"),
+			D.DESTS_TMP or (td .. "/zora-app-dests.json"),
+		},
+		loginlog_flash = {
+			D.LOGIN_LOG or (sd .. "/login.log"),
+			sd .. "/block-audit.log",
+		},
+		evlog_tmpfs = { D.EVLOG_FILE or (td .. "/zora-events.log") },
+		legacy_flash = {
+			sd .. "/fakeip.json",
+			sd .. "/ct_seen.json",
+			sd .. "/honk_pending.json",
+			sd .. "/honk_seen.json",
+		},
+	}
+end
+
+local function stat_file_bytes(path)
+	local st = fs.stat(path)
+	if type(st) == "table" then
+		return tonumber(st.size) or 0, true
+	end
+	return 0, false
+end
+
+local function sum_path_list(paths, seen_set)
+	local total = 0
+	local files = {}
+	for _, p in ipairs(paths or {}) do
+		local sz, exists = stat_file_bytes(p)
+		if exists then
+			total = total + sz
+			files[#files + 1] = p
+			if seen_set and seen_set[p] == nil then
+				seen_set[p] = sz
+			end
+		end
+	end
+	return total, files
+end
+
+local function merge_file_lists(a, b)
+	local out = {}
+	for _, p in ipairs(a or {}) do out[#out + 1] = p end
+	for _, p in ipairs(b or {}) do out[#out + 1] = p end
+	return out
+end
+
+local function count_keys(t)
+	if type(t) ~= "table" then return 0 end
+	local n = 0
+	for _ in pairs(t) do n = n + 1 end
+	return n
+end
+
+function M.storagestatus()
+	local sp = storage_paths()
+	local seen_flash, seen_tmpfs = {}, {}
+	local items = {}
+
+	-- 1. traffic
+	local tr_f, tr_ff = sum_path_list(sp.traffic_flash, seen_flash)
+	local tr_t, tr_tf = sum_path_list(sp.traffic_tmpfs, seen_tmpfs)
+	items[#items + 1] = {
+		id = "traffic",
+		location = "flash+tmpfs",
+		flash_bytes = tr_f,
+		tmpfs_bytes = tr_t,
+		bytes = tr_f + tr_t,
+		retention = "3m(1s) · 7d(1m) · 30d(1h) · 90d(1d)",
+		cleanable = true,
+		files = merge_file_lists(tr_ff, tr_tf),
+	}
+
+	-- 2. proxyledger (embedded inside appstats.json; do not double-count in flash_total_bytes)
+	local st_app = load_json_map(sp.appstat, function() return {} end)
+	local pl_counts = {
+		groups = count_keys(st_app.proxy),
+		nodes = count_keys(st_app.node),
+		hosts = count_keys(st_app.ph),
+		days = count_keys(st_app.pdays),
+	}
+	local pl_est = 0
+	if pl_counts.groups + pl_counts.nodes + pl_counts.hosts + pl_counts.days > 0 then
+		local ok_enc, enc = pcall(jsonc.stringify, {
+			proxy = st_app.proxy or {},
+			node = st_app.node or {},
+			ph = st_app.ph or {},
+			pdays = st_app.pdays or {},
+		})
+		if ok_enc and type(enc) == "string" then pl_est = #enc end
+	end
+	local _, appstat_exists = stat_file_bytes(sp.appstat)
+	items[#items + 1] = {
+		id = "proxyledger",
+		location = "flash",
+		flash_bytes = pl_est,
+		tmpfs_bytes = 0,
+		bytes = pl_est,
+		counts = pl_counts,
+		retention = "35d daily + total",
+		cleanable = true,
+		files = appstat_exists and { sp.appstat } or {},
+	}
+
+	-- 3. appstats
+	local as_f, as_ff = sum_path_list({ sp.appstat, sp.appips }, seen_flash)
+	items[#items + 1] = {
+		id = "appstats",
+		location = "flash",
+		flash_bytes = as_f,
+		tmpfs_bytes = 0,
+		bytes = as_f,
+		retention = "7d rolling",
+		cleanable = true,
+		files = as_ff,
+	}
+
+	-- 4. presence
+	local pr_f, pr_ff = sum_path_list(sp.presence_flash, seen_flash)
+	local pr_t, pr_tf = sum_path_list(sp.presence_tmpfs, seen_tmpfs)
+	items[#items + 1] = {
+		id = "presence",
+		location = "flash+tmpfs",
+		flash_bytes = pr_f,
+		tmpfs_bytes = pr_t,
+		bytes = pr_f + pr_t,
+		retention = "25h slots · 300 events · 7d offline",
+		cleanable = true,
+		files = merge_file_lists(pr_ff, pr_tf),
+	}
+
+	-- 5. devapps
+	local da_f, da_ff = sum_path_list(sp.devapps_flash, seen_flash)
+	local da_t, da_tf = sum_path_list(sp.devapps_tmpfs, seen_tmpfs)
+	items[#items + 1] = {
+		id = "devapps",
+		location = "flash+tmpfs",
+		flash_bytes = da_f,
+		tmpfs_bytes = da_t,
+		bytes = da_f + da_t,
+		retention = "7d rolling",
+		cleanable = true,
+		files = merge_file_lists(da_ff, da_tf),
+	}
+
+	-- 6. loginlog
+	local ll_f, ll_ff = sum_path_list(sp.loginlog_flash, seen_flash)
+	items[#items + 1] = {
+		id = "loginlog",
+		location = "flash",
+		flash_bytes = ll_f,
+		tmpfs_bytes = 0,
+		bytes = ll_f,
+		retention = "rolling ≤256KB",
+		cleanable = true,
+		files = ll_ff,
+	}
+
+	-- 7. evlog
+	local ev_t, ev_tf = sum_path_list(sp.evlog_tmpfs, seen_tmpfs)
+	items[#items + 1] = {
+		id = "evlog",
+		location = "tmpfs",
+		flash_bytes = 0,
+		tmpfs_bytes = ev_t,
+		bytes = ev_t,
+		retention = "800–1000 lines / 256KB",
+		cleanable = true,
+		files = ev_tf,
+	}
+
+	-- 8. legacy (only included when obsolete remnants exist with > 0 bytes)
+	local lg_f, lg_ff = sum_path_list(sp.legacy_flash, seen_flash)
+	if lg_f > 0 then
+		items[#items + 1] = {
+			id = "legacy",
+			location = "flash",
+			flash_bytes = lg_f,
+			tmpfs_bytes = 0,
+			bytes = lg_f,
+			retention = "obsolete",
+			cleanable = true,
+			files = lg_ff,
+		}
+	end
+
+	local flash_total, tmpfs_total = 0, 0
+	for _, sz in pairs(seen_flash) do flash_total = flash_total + sz end
+	for _, sz in pairs(seen_tmpfs) do tmpfs_total = tmpfs_total + sz end
+
+	return ok({
+		ok = true,
+		flash_total_bytes = flash_total,
+		tmpfs_total_bytes = tmpfs_total,
+		items = items,
+	})
+end
+
+function M.storageclean(target, confirm)
+	if tostring(confirm or "") ~= "yes" then
+		return err("confirmation required: confirm=yes")
+	end
+	target = trim(tostring(target or "")):lower()
+	local sp = storage_paths()
+
+	local function remove_list(paths)
+		local freed = 0
+		for _, p in ipairs(paths or {}) do
+			local sz, exists = stat_file_bytes(p)
+			if exists then
+				os.remove(p)
+				freed = freed + sz
+			end
+		end
+		return freed
+	end
+
+	if target == "traffic" then
+		local b1 = (sum_path_list(sp.traffic_flash) or 0) + (sum_path_list(sp.traffic_tmpfs) or 0)
+		if D.traffic_reset then
+			local r = D.traffic_reset()
+			if type(r) == "table" and (r.success == false or r.ok == false) then
+				return r
+			end
+		else
+			remove_list(sp.traffic_flash)
+			remove_list(sp.traffic_tmpfs)
+		end
+		local b2 = (sum_path_list(sp.traffic_flash) or 0) + (sum_path_list(sp.traffic_tmpfs) or 0)
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = math.max(0, b1 - b2) })
+
+	elseif target == "proxyledger" then
+		local b1 = stat_file_bytes(sp.appstat)
+		local r = M.proxyledgerprune("all")
+		if type(r) == "table" and (r.success == false or r.ok == false) then
+			return r
+		end
+		local b2 = stat_file_bytes(sp.appstat)
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = math.max(0, b1 - b2) })
+
+	elseif target == "appstats" then
+		local b1 = stat_file_bytes(sp.appstat) + stat_file_bytes(sp.appips)
+		local lk = jsonm.lock(sp.appstat, 5)
+		if not lk then return err("busy") end
+		local st = load_json_map(sp.appstat, function() return {} end)
+		-- Preserve proxy ledger fields (proxy, node, ph, pdays); reset app counters only
+		st.apps = {}
+		st.dev = {}
+		st.low = nil
+		st.hist = {}
+		local saved = save_json_map(sp.appstat, st)
+		jsonm.unlock(lk)
+		if not saved then return err("cannot save appstats") end
+		save_json_map(sp.appips, {})
+		if D.invalidate_idx then pcall(D.invalidate_idx) end
+		local b2 = stat_file_bytes(sp.appstat) + stat_file_bytes(sp.appips)
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = math.max(0, b1 - b2) })
+
+	elseif target == "presence" then
+		local freed = remove_list(sp.presence_tmpfs) + remove_list(sp.presence_flash)
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = freed })
+
+	elseif target == "devapps" then
+		local freed = remove_list(sp.devapps_tmpfs) + remove_list(sp.devapps_flash)
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = freed })
+
+	elseif target == "loginlog" then
+		local freed = 0
+		for _, p in ipairs(sp.loginlog_flash) do
+			local sz, exists = stat_file_bytes(p)
+			if exists then
+				local f = io.open(p, "w")
+				if f then f:close() end
+				freed = freed + sz
+			end
+		end
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = freed })
+
+	elseif target == "evlog" then
+		local b1 = sum_path_list(sp.evlog_tmpfs) or 0
+		if D.evlog_clear then
+			local r = D.evlog_clear()
+			if type(r) == "table" and (r.success == false or r.ok == false) then
+				return r
+			end
+		else
+			for _, p in ipairs(sp.evlog_tmpfs) do
+				local _, exists = stat_file_bytes(p)
+				if exists then
+					local f = io.open(p, "w")
+					if f then f:close() end
+				end
+			end
+		end
+		local b2 = sum_path_list(sp.evlog_tmpfs) or 0
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = math.max(0, b1 - b2) })
+
+	elseif target == "legacy" then
+		local freed = remove_list(sp.legacy_flash)
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = freed })
+	end
+
+	return err("invalid target: " .. target)
 end
 
 return M

@@ -31,6 +31,13 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.5.0] - 2026-12-25
+
+### Changed
+- Statistics: replace the former Metrics view entirely with a consolidated five-block statistics page (routing share, upstream success rate, per-cache detail + total, abroad-to-CN & dynamic learning, routing share trend), with no in-page navigation. Menu title is now "Statistics" (统计); the `oxidns/metrics` route is kept for existing bookmarks.
+- Statistics: time windows are 30 min / 1 hour / 4 hours (default 1 hour), with three trend slices per window to keep router load low.
+- Statistics: privacy-chain queries are excluded from all blocks, while their Quad9 upstream requests are folded into `quad9_dot_abroad` so upstream totals stay complete; `cache_warm` is shown as its own row under the Abroad group without double counting.
+
 ## [0.4.3] - 2026-12-25
 
 ### Fixed

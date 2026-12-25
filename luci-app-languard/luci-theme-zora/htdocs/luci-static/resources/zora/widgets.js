@@ -224,7 +224,7 @@ return baseclass.extend({
 				'id': 'zora-lf-refresh',
 				'title': en ? 'Refresh flows' : '刷新连接',
 				'aria-label': en ? 'Refresh flows' : '刷新连接',
-				'click': function() { self.refreshLiveFlows(false, true); }
+				'click': function() { self.refreshLiveFlows(false, true, lfRefBtn); }
 			});
 			lfRefBtn.innerHTML = SVG_REFRESH;
 
@@ -355,7 +355,11 @@ return baseclass.extend({
 	   ====================================================================== */
 	refreshWanPulse: function(btn) {
 		var self = this;
-		if (btn) btn.disabled = true;
+		var startTs = Date.now();
+		if (btn) {
+			btn.disabled = true;
+			btn.classList.add('is-spinning');
+		}
 		safeCall(zrpc.callWanPulse()).then(function(res) {
 			if (res && res.success !== false) {
 				self.data.wan_pulse = res;
@@ -363,7 +367,18 @@ return baseclass.extend({
 				toast(zi18n.isEn() ? 'WAN latency refreshed' : 'WAN 延迟已刷新', 'ok');
 			}
 		}).finally(function() {
-			if (btn) btn.disabled = false;
+			if (!btn) return;
+			var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+			var wait = reduced ? 0 : Math.max(0, 350 - (Date.now() - startTs));
+			if (wait > 0) {
+				setTimeout(function() {
+					btn.classList.remove('is-spinning');
+					btn.disabled = false;
+				}, wait);
+			} else {
+				btn.classList.remove('is-spinning');
+				btn.disabled = false;
+			}
 		});
 	},
 
@@ -1084,16 +1099,34 @@ return baseclass.extend({
 	/* ======================================================================
 	   4. LIVE FLOWS
 	   ====================================================================== */
-	refreshLiveFlows: function(silent, force) {
+	refreshLiveFlows: function(silent, force, btn) {
 		var self = this;
 		var seq = ++this._flowsSeq;
 		var mode = this.flowsMode || 'all';
+		var startTs = Date.now();
+		if (btn) {
+			btn.disabled = true;
+			btn.classList.add('is-spinning');
+		}
 		return safeCall(zrpc.callLiveFlows('30', mode, '')).then(function(res) {
 			if (seq !== self._flowsSeq) return;
 			if (res && res.success !== false) {
 				self.data.live_flows = res;
 				self.updateLiveFlows(!!force);
 				if (!silent) toast(zi18n.isEn() ? 'Flows refreshed' : '连接已刷新', 'ok');
+			}
+		}).finally(function() {
+			if (!btn) return;
+			var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+			var wait = reduced ? 0 : Math.max(0, 350 - (Date.now() - startTs));
+			if (wait > 0) {
+				setTimeout(function() {
+					btn.classList.remove('is-spinning');
+					btn.disabled = false;
+				}, wait);
+			} else {
+				btn.classList.remove('is-spinning');
+				btn.disabled = false;
 			}
 		});
 	},
@@ -1433,6 +1466,7 @@ return baseclass.extend({
 			var isOpen = false;
 			var activeIdx = -1;
 			var currentItems = [];
+			var closeTimer = null;
 
 			function findExactApp(raw) {
 				var k = String(raw || '').trim().toLowerCase();
@@ -1525,7 +1559,22 @@ return baseclass.extend({
 			function closeList() {
 				isOpen = false;
 				activeIdx = -1;
-				if (listEl) listEl.hidden = true;
+				if (closeTimer) {
+					clearTimeout(closeTimer);
+					closeTimer = null;
+				}
+				if (listEl) {
+					listEl.classList.remove('is-open');
+					var prefersReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+					if (prefersReduced) {
+						listEl.hidden = true;
+					} else if (!listEl.hidden) {
+						closeTimer = setTimeout(function() {
+							closeTimer = null;
+							if (!isOpen && listEl) listEl.hidden = true;
+						}, 150);
+					}
+				}
 				if (appInp) {
 					appInp.setAttribute('aria-expanded', 'false');
 					appInp.removeAttribute('aria-activedescendant');
@@ -1595,8 +1644,15 @@ return baseclass.extend({
 
 				listEl.innerHTML = rowsHtml;
 				if (shouldOpen) {
+					var wasOpen = isOpen && !listEl.hidden && listEl.classList.contains('is-open');
 					isOpen = true;
+					if (closeTimer) {
+						clearTimeout(closeTimer);
+						closeTimer = null;
+					}
 					listEl.hidden = false;
+					if (!wasOpen) void listEl.offsetWidth;
+					listEl.classList.add('is-open');
 					appInp.setAttribute('aria-expanded', 'true');
 					if (activeIdx >= 0) appInp.setAttribute('aria-activedescendant', 'zora-cls-opt-' + activeIdx);
 					else appInp.removeAttribute('aria-activedescendant');

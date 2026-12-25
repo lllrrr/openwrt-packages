@@ -36,6 +36,10 @@ function escHtml(s) {
 		.replace(/'/g, '&#39;');
 }
 
+function prefersReducedMotion() {
+	return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
 function syncLuciLangDirect(pref) {
 	var p = (pref === 'zh' || pref === 'en' || pref === 'auto') ? pref : 'auto';
 	var recordLastLuciLang = function(target) {
@@ -219,18 +223,60 @@ function getZoraTabs() {
 	];
 }
 
+var _zoraSyncAllSegs = function() {};
+var _zoraEnhanceSelects = function() {};
+var _zoraSyncScrollFades = function() {};
+
 function initAutoHideScrollbars() {
-	if (window.__zoraScrollInit) return;
+	if (window.__zoraScrollInit) return _zoraSyncScrollFades;
 	window.__zoraScrollInit = true;
 
+	var SCROLL_FADE_SEL = '.bento-body, .zora-ut-scroll, .zora-dh-axis, .ztd-dev-list, .zora-scroll-table, .zora-evlog-list, .zora-gd-dev-list, .zora-ad-pri-wrap, .zora-menu-grid, .cmd-results, .zora-cls-combo-list, .zora-upd-notes, .zora-cselect-menu, .zora-check-grid';
 	var timers = new WeakMap();
 	var heldEls = new Set();
 	var lastUserScrollAt = 0;
 	var pointerDown = false;
+	var fadeRafId = 0;
+	var fadeResizeTimer = 0;
 	var SCROLL_KEYS = {
 		ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1,
 		PageUp: 1, PageDown: 1, Home: 1, End: 1, ' ': 1, Spacebar: 1
 	};
+
+	var updateScrollFade = function(el) {
+		if (!el || el.nodeType !== 1 || !el.matches || !el.matches(SCROLL_FADE_SEL)) return;
+		var maxS = el.scrollHeight - el.clientHeight;
+		var canUp = maxS > 4 && el.scrollTop > 3;
+		var canDown = maxS > 4 && (el.scrollTop + el.clientHeight) < (el.scrollHeight - 3);
+		if (el.classList.contains('has-scroll-top') !== canUp) {
+			el.classList.toggle('has-scroll-top', canUp);
+		}
+		if (el.classList.contains('has-scroll-bottom') !== canDown) {
+			el.classList.toggle('has-scroll-bottom', canDown);
+		}
+	};
+
+	var syncAllScrollFades = function(root) {
+		var scope = (root && root.querySelectorAll) ? root : document;
+		if (scope.nodeType === 1 && scope.matches && scope.matches(SCROLL_FADE_SEL)) {
+			updateScrollFade(scope);
+		}
+		var list = scope.querySelectorAll(SCROLL_FADE_SEL);
+		for (var i = 0; i < list.length; i++) {
+			updateScrollFade(list[i]);
+		}
+	};
+
+	var scheduleScrollFadeSync = function() {
+		if (fadeRafId) return;
+		fadeRafId = requestAnimationFrame(function() {
+			fadeRafId = 0;
+			syncAllScrollFades();
+		});
+	};
+
+	_zoraSyncScrollFades = syncAllScrollFades;
+	if (window.ZoraShell) window.ZoraShell.syncScrollFades = syncAllScrollFades;
 
 	var scheduleHide = function(el) {
 		var prev = timers.get(el);
@@ -277,6 +323,7 @@ function initAutoHideScrollbars() {
 	var onScroll = function(e) {
 		var el = (e.target === document || e.target === document.body) ? document.documentElement : e.target;
 		if (!el || el.nodeType !== 1) return;
+		updateScrollFade(el);
 		if (!el.classList.contains('is-scrolling') && !pointerDown && (Date.now() - lastUserScrollAt > 1200)) return;
 		if (!el.classList.contains('is-scrolling')) el.classList.add('is-scrolling');
 		heldEls.delete(el);
@@ -284,6 +331,695 @@ function initAutoHideScrollbars() {
 	};
 
 	document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+
+	// Initial pass + resize + DOM subtree updates for newly rendered lists
+	syncAllScrollFades();
+	scheduleScrollFadeSync();
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', scheduleScrollFadeSync, { once: true });
+	}
+	window.addEventListener('resize', function() {
+		clearTimeout(fadeResizeTimer);
+		fadeResizeTimer = setTimeout(scheduleScrollFadeSync, 90);
+	}, { passive: true });
+	window.addEventListener('zora:lang-changed', scheduleScrollFadeSync);
+	if (document.fonts && document.fonts.ready) {
+		document.fonts.ready.then(scheduleScrollFadeSync).catch(function() {});
+	}
+	if (typeof MutationObserver === 'function' && document.body) {
+		var fadeMo = new MutationObserver(function(mutations) {
+			for (var i = 0; i < mutations.length; i++) {
+				var m = mutations[i];
+				var mt = m.target;
+				if (mt && mt.nodeType === 1) {
+					if (mt.id === 'zora-toast-stack' || mt.id === 'zora-tooltip') continue;
+					if ((mt.matches && mt.matches(SCROLL_FADE_SEL)) || (mt.closest && mt.closest(SCROLL_FADE_SEL))) {
+						scheduleScrollFadeSync();
+						return;
+					}
+				}
+				var added = m.addedNodes;
+				if (added && added.length) {
+					for (var j = 0; j < added.length; j++) {
+						var n = added[j];
+						if (!n || n.nodeType !== 1) continue;
+						if (n.classList.contains('seg-thumb') || n.classList.contains('zora-toast')) continue;
+						if ((n.matches && n.matches(SCROLL_FADE_SEL)) || (n.firstElementChild && n.querySelector && n.querySelector(SCROLL_FADE_SEL))) {
+							scheduleScrollFadeSync();
+							return;
+						}
+					}
+				}
+			}
+		});
+		fadeMo.observe(document.body, { childList: true, subtree: true });
+	}
+
+	return syncAllScrollFades;
+}
+
+function initSegSlider() {
+	if (window.__zoraSegInit) return _zoraSyncAllSegs;
+	window.__zoraSegInit = true;
+
+	var SEG_SELECTOR = '.seg-control, .zora-dh-seg, .zora-settings-pills';
+	var pending = new Map();
+	var rafId = 0;
+	var resizeTimer = 0;
+	var observed = (typeof WeakSet === 'function') ? new WeakSet() : null;
+	var ro = null;
+
+	var scheduleSeg = function(ctrl, instant, forceInstant) {
+		if (!ctrl || ctrl.nodeType !== 1) return;
+		var prev = pending.get(ctrl);
+		if (prev === undefined) {
+			pending.set(ctrl, !!instant);
+		} else if (prev === false) {
+			// Keep queued smooth glide unless an explicit/major resize forces instant snap
+			if (instant && forceInstant) pending.set(ctrl, true);
+		} else if (!instant) {
+			pending.set(ctrl, false);
+		}
+		if (!rafId) {
+			rafId = requestAnimationFrame(function() {
+				rafId = 0;
+				var batch = [];
+				pending.forEach(function(inst, el) {
+					batch.push([el, inst]);
+				});
+				pending.clear();
+				for (var i = 0; i < batch.length; i++) {
+					syncSeg(batch[i][0], batch[i][1]);
+				}
+			});
+		}
+	};
+
+	if (typeof ResizeObserver === 'function') {
+		ro = new ResizeObserver(function(entries) {
+			for (var i = 0; i < entries.length; i++) {
+				var entry = entries[i];
+				var el = entry.target;
+				if (!el || !el.isConnected) continue;
+				var newW = Math.round(el.offsetWidth || (entry.contentRect ? entry.contentRect.width : 0) || 0);
+				var prevW = (typeof el._zoraLastBoxW === 'number' && el._zoraLastBoxW > 0) ? el._zoraLastBoxW : newW;
+				el._zoraLastBoxW = newW;
+				var isMajor = newW > 0 && Math.abs(newW - prevW) > 6;
+				scheduleSeg(el, isMajor, isMajor);
+			}
+		});
+	}
+
+	var observeResize = function(ctrl) {
+		if (!ro || !observed || !ctrl) return;
+		if (observed.has(ctrl)) return;
+		observed.add(ctrl);
+		ctrl._zoraLastBoxW = Math.round(ctrl.offsetWidth || 0);
+		try { ro.observe(ctrl); } catch (e) {}
+	};
+
+	function syncSeg(ctrl, instant) {
+		if (!ctrl || ctrl.nodeType !== 1) return;
+		observeResize(ctrl);
+
+		var active = ctrl.querySelector(':scope > .seg-btn.is-active, :scope > .zora-dh-seg-btn.is-active, :scope > .zora-ws-tab.is-active');
+		var thumb = ctrl.querySelector(':scope > .seg-thumb');
+
+		if (ctrl.offsetWidth === 0 || !active) {
+			if (thumb) thumb.style.opacity = '0';
+			if (ctrl.offsetWidth === 0) ctrl._zoraThumbReady = false;
+			return;
+		}
+
+		if (!thumb) {
+			thumb = document.createElement('span');
+			thumb.className = 'seg-thumb';
+			thumb.setAttribute('aria-hidden', 'true');
+			ctrl.insertBefore(thumb, ctrl.firstChild);
+		}
+		if (!ctrl.classList.contains('has-thumb')) {
+			ctrl.classList.add('has-thumb');
+		}
+
+		var x = Math.round(active.offsetLeft);
+		var w = Math.round(active.offsetWidth);
+		if (w <= 0) return;
+
+		ctrl._zoraLastBoxW = Math.round(ctrl.offsetWidth || 0);
+
+		if (ctrl._zoraThumbReady && ctrl._zoraThumbX === x && ctrl._zoraThumbW === w && thumb.style.opacity === '1') {
+			return;
+		}
+
+		if (!ctrl._zoraThumbReady || instant === true) {
+			thumb.classList.add('is-no-anim');
+			thumb.style.opacity = '1';
+			thumb.style.width = w + 'px';
+			thumb.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+			void thumb.offsetWidth;
+			thumb.classList.remove('is-no-anim');
+			ctrl._zoraThumbReady = true;
+			ctrl._zoraThumbX = x;
+			ctrl._zoraThumbW = w;
+			return;
+		}
+
+		thumb.style.opacity = '1';
+		thumb.style.width = w + 'px';
+		thumb.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+		ctrl._zoraThumbX = x;
+		ctrl._zoraThumbW = w;
+	}
+
+	function syncAllSegs(instant) {
+		var list = document.querySelectorAll(SEG_SELECTOR);
+		for (var i = 0; i < list.length; i++) {
+			syncSeg(list[i], !!instant);
+		}
+	}
+
+	_zoraSyncAllSegs = syncAllSegs;
+	if (window.ZoraShell) window.ZoraShell.syncSegControls = syncAllSegs;
+
+	// Initial pass + next-frame pass for async mounted cards
+	syncAllSegs(true);
+	requestAnimationFrame(function() { syncAllSegs(true); });
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', function() { syncAllSegs(true); }, { once: true });
+	}
+
+	// Capture-phase click catches synchronous .is-active toggles with smooth glide
+	document.addEventListener('click', function(ev) {
+		var t = ev.target;
+		if (!t || !t.closest) return;
+		var ctrl = t.closest(SEG_SELECTOR);
+		if (ctrl) {
+			scheduleSeg(ctrl, false);
+		}
+	}, true);
+
+	// Observe class toggles on segment buttons & dynamically inserted segment controls
+	if (typeof MutationObserver === 'function' && document.body) {
+		var mo = new MutationObserver(function(mutations) {
+			for (var i = 0; i < mutations.length; i++) {
+				var m = mutations[i];
+				if (m.type === 'attributes') {
+					var target = m.target;
+					if (!target || target.nodeType !== 1) continue;
+					if (target.classList.contains('seg-thumb')) continue;
+					if (target.classList.contains('seg-btn') || target.classList.contains('zora-dh-seg-btn') || target.classList.contains('zora-ws-tab')) {
+						var parent = target.parentElement;
+						if (parent && (parent.classList.contains('seg-control') || parent.classList.contains('zora-dh-seg') || parent.classList.contains('zora-settings-pills'))) {
+							scheduleSeg(parent, false);
+						}
+					}
+				} else if (m.type === 'childList' && m.addedNodes && m.addedNodes.length) {
+					var mt = m.target;
+					var parentIsSeg = mt && mt.nodeType === 1 && (mt.classList.contains('seg-control') || mt.classList.contains('zora-dh-seg') || mt.classList.contains('zora-settings-pills'));
+					for (var j = 0; j < m.addedNodes.length; j++) {
+						var node = m.addedNodes[j];
+						if (!node || node.nodeType !== 1) continue;
+						if (node.classList.contains('seg-thumb')) continue;
+						if (parentIsSeg) {
+							scheduleSeg(mt, true);
+							continue;
+						}
+						if (node.matches && node.matches(SEG_SELECTOR)) {
+							scheduleSeg(node, true);
+						} else if (node.firstElementChild && node.querySelectorAll) {
+							var found = node.querySelectorAll(SEG_SELECTOR);
+							for (var k = 0; k < found.length; k++) {
+								scheduleSeg(found[k], true);
+							}
+						}
+					}
+				}
+			}
+		});
+		mo.observe(document.body, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			attributeFilter: ['class']
+		});
+	}
+
+	window.addEventListener('resize', function() {
+		clearTimeout(resizeTimer);
+		resizeTimer = setTimeout(function() { syncAllSegs(true); }, 80);
+	}, { passive: true });
+
+	window.addEventListener('zora:lang-changed', function() {
+		requestAnimationFrame(function() { syncAllSegs(true); });
+	});
+
+	if (document.fonts && document.fonts.ready) {
+		document.fonts.ready.then(function() { syncAllSegs(true); }).catch(function() {});
+	}
+
+	return syncAllSegs;
+}
+
+function initZoraSelects() {
+	if (window.__zoraCSelectInit) return _zoraEnhanceSelects;
+	window.__zoraCSelectInit = true;
+
+	var SELECT_SELECTOR = 'select.zora-sort-select, select.zora-select';
+	var CHEVRON_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+	var CHECK_SVG = '<svg class="zora-cselect-check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+
+	var nativeValDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+	var nativeIdxDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+	var nativeDisDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'disabled');
+
+	var openState = null;
+
+	function closeOpenMenu(returnFocus) {
+		if (!openState) return;
+		var st = openState;
+		openState = null;
+		st.trigger.setAttribute('aria-expanded', 'false');
+		st.trigger.classList.remove('is-open');
+		st.menu.classList.remove('is-open');
+		var menuEl = st.menu;
+		var closeDelay = prefersReducedMotion() ? 0 : 190;
+		if (closeDelay === 0) {
+			if (menuEl.parentNode) menuEl.parentNode.removeChild(menuEl);
+		} else {
+			setTimeout(function() {
+				if (menuEl.parentNode) menuEl.parentNode.removeChild(menuEl);
+			}, closeDelay);
+		}
+		if (returnFocus && st.trigger && typeof st.trigger.focus === 'function') {
+			try { st.trigger.focus(); } catch (e) {}
+		}
+	}
+
+	function setFocusedOption(idx, scrollIntoView) {
+		if (!openState) return;
+		var opts = openState.menu.querySelectorAll('.zora-cselect-opt');
+		if (!opts.length) return;
+		var clamped = Math.max(0, Math.min(opts.length - 1, idx));
+		openState.focusedIdx = clamped;
+		for (var i = 0; i < opts.length; i++) {
+			opts[i].classList.toggle('is-focused', i === clamped);
+		}
+		if (scrollIntoView && opts[clamped] && opts[clamped].scrollIntoView) {
+			try { opts[clamped].scrollIntoView({ block: 'nearest' }); } catch (e) {}
+		}
+	}
+
+	function moveFocus(delta) {
+		if (!openState) return;
+		var opts = openState.sel.options;
+		var len = opts.length;
+		if (!len) return;
+		var cur = openState.focusedIdx;
+		for (var step = 1; step <= len; step++) {
+			var next = (cur + delta * step + len * step) % len;
+			if (!opts[next].disabled) {
+				setFocusedOption(next, true);
+				return;
+			}
+		}
+	}
+
+	function commitSelection(sel, idx, syncTrigger) {
+		var opts = sel.options;
+		if (idx < 0 || idx >= opts.length || opts[idx].disabled) return;
+		var prevIdx = nativeIdxDesc && nativeIdxDesc.get ? nativeIdxDesc.get.call(sel) : sel.selectedIndex;
+		if (nativeIdxDesc && nativeIdxDesc.set) nativeIdxDesc.set.call(sel, idx);
+		else sel.selectedIndex = idx;
+		syncTrigger();
+		closeOpenMenu(true);
+		if (prevIdx !== idx) {
+			sel.dispatchEvent(new Event('change', { bubbles: true }));
+		}
+	}
+
+	function openMenuFor(sel, trigger, isPill, syncTrigger) {
+		if (sel.disabled) return;
+		if (openState && openState.sel === sel) {
+			closeOpenMenu(false);
+			return;
+		}
+		closeOpenMenu(false);
+
+		var menu = document.createElement('div');
+		menu.className = 'zora-cselect-menu';
+		menu.setAttribute('role', 'listbox');
+		var ariaLbl = sel.getAttribute('aria-label');
+		if (ariaLbl) menu.setAttribute('aria-label', ariaLbl);
+
+		var opts = sel.options;
+		var curIdx = nativeIdxDesc && nativeIdxDesc.get ? nativeIdxDesc.get.call(sel) : sel.selectedIndex;
+
+		for (var i = 0; i < opts.length; i++) {
+			(function(idx) {
+				var opt = opts[idx];
+				var isSel = (idx === curIdx);
+				var btn = document.createElement('button');
+				btn.type = 'button';
+				btn.className = 'zora-cselect-opt' + (isSel ? ' is-selected' : '');
+				btn.setAttribute('role', 'option');
+				btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
+				btn.setAttribute('data-idx', String(idx));
+				if (opt.disabled) {
+					btn.disabled = true;
+					btn.setAttribute('aria-disabled', 'true');
+				}
+
+				var txtSpan = document.createElement('span');
+				txtSpan.className = 'zora-cselect-opt-lbl';
+				txtSpan.textContent = String(opt.textContent || opt.label || opt.value || '').trim();
+				btn.appendChild(txtSpan);
+				btn.insertAdjacentHTML('beforeend', CHECK_SVG);
+
+				btn.addEventListener('pointerenter', function() {
+					if (openState && openState.menu === menu && !opt.disabled) {
+						setFocusedOption(idx, false);
+					}
+				});
+				btn.addEventListener('click', function(ev) {
+					ev.preventDefault();
+					ev.stopPropagation();
+					commitSelection(sel, idx, syncTrigger);
+				});
+				menu.appendChild(btn);
+			})(i);
+		}
+
+		document.body.appendChild(menu);
+
+		var rect = trigger.getBoundingClientRect();
+		var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+		var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+		var minW = Math.max(rect.width, isPill ? 148 : rect.width);
+		menu.style.minWidth = Math.round(minW) + 'px';
+		menu.style.maxWidth = Math.max(180, vw - 16) + 'px';
+
+		var menuW = Math.max(minW, menu.offsetWidth || minW);
+		var menuH = menu.offsetHeight || Math.min(280, menu.scrollHeight || 200);
+		var left = Math.max(8, Math.min(rect.left, vw - menuW - 8));
+		var spaceBelow = vh - rect.bottom;
+		var spaceAbove = rect.top;
+		var openAbove = (spaceBelow < menuH + 12) && (spaceAbove > spaceBelow);
+		var top;
+
+		if (openAbove) {
+			menu.classList.add('is-above');
+			var availAbove = Math.max(100, spaceAbove - 14);
+			if (menuH > availAbove) {
+				menu.style.maxHeight = Math.round(availAbove) + 'px';
+				menuH = availAbove;
+			}
+			top = Math.max(8, rect.top - menuH - 6);
+		} else {
+			var availBelow = Math.max(100, spaceBelow - 14);
+			if (menuH > availBelow) {
+				menu.style.maxHeight = Math.round(availBelow) + 'px';
+			}
+			top = rect.bottom + 6;
+		}
+
+		menu.style.left = Math.round(left) + 'px';
+		menu.style.top = Math.round(top) + 'px';
+
+		trigger.setAttribute('aria-expanded', 'true');
+		trigger.classList.add('is-open');
+
+		var initialFocus = (curIdx >= 0 && curIdx < opts.length) ? curIdx : 0;
+		openState = {
+			sel: sel,
+			trigger: trigger,
+			menu: menu,
+			focusedIdx: initialFocus,
+			syncTrigger: syncTrigger,
+			isPill: isPill
+		};
+		setFocusedOption(initialFocus, false);
+
+		requestAnimationFrame(function() {
+			if (openState && openState.menu === menu) {
+				menu.classList.add('is-open');
+				var selBtn = menu.querySelector('.zora-cselect-opt.is-selected');
+				if (selBtn && selBtn.scrollIntoView) {
+					try { selBtn.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+				}
+			}
+		});
+	}
+
+	function enhanceSelect(sel) {
+		if (!sel || sel.tagName !== 'SELECT' || sel._zoraCSelect || !sel.parentNode) return;
+
+		var isPill = sel.classList.contains('zora-sort-select');
+		var isBlock = !isPill || (sel.style && sel.style.width === '100%');
+
+		var wrap = document.createElement('span');
+		wrap.className = 'zora-cselect-wrap' + (isBlock ? ' is-block' : '');
+
+		var trigger = document.createElement('button');
+		trigger.type = 'button';
+		trigger.className = isPill
+			? 'micro-pill zora-cselect-trigger is-pill'
+			: 'zora-cselect-trigger is-form';
+		trigger.setAttribute('aria-haspopup', 'listbox');
+		trigger.setAttribute('aria-expanded', 'false');
+
+		var lblSpan = document.createElement('span');
+		lblSpan.className = 'zora-cselect-lbl';
+		var chevSpan = document.createElement('span');
+		chevSpan.className = 'zora-cselect-chevron';
+		chevSpan.setAttribute('aria-hidden', 'true');
+		chevSpan.innerHTML = CHEVRON_SVG;
+		trigger.appendChild(lblSpan);
+		trigger.appendChild(chevSpan);
+
+		// Insert trigger before native select so ancestor <label> clicks activate trigger
+		sel.parentNode.insertBefore(wrap, sel);
+		wrap.appendChild(trigger);
+		wrap.appendChild(sel);
+
+		sel.classList.add('zora-native-select-hidden');
+		sel.tabIndex = -1;
+		sel.setAttribute('aria-hidden', 'true');
+
+		var syncTrigger = function() {
+			var opts = sel.options;
+			var idx = nativeIdxDesc && nativeIdxDesc.get ? nativeIdxDesc.get.call(sel) : sel.selectedIndex;
+			var opt = (idx >= 0 && idx < opts.length) ? opts[idx] : null;
+			if (!opt && opts.length) {
+				var curVal = nativeValDesc && nativeValDesc.get ? nativeValDesc.get.call(sel) : '';
+				for (var i = 0; i < opts.length; i++) {
+					if (opts[i].value === curVal) {
+						opt = opts[i];
+						break;
+					}
+				}
+				if (!opt) opt = opts[0];
+			}
+			var txt = opt ? String(opt.textContent || opt.label || opt.value || '').trim() : '';
+			if (lblSpan.textContent !== txt) lblSpan.textContent = txt;
+
+			var aLbl = sel.getAttribute('aria-label');
+			if (aLbl) trigger.setAttribute('aria-label', aLbl);
+			var ttl = sel.getAttribute('title');
+			if (ttl) trigger.setAttribute('title', ttl);
+
+			var isDis = !!(nativeDisDesc && nativeDisDesc.get ? nativeDisDesc.get.call(sel) : sel.disabled);
+			if (trigger.disabled !== isDis) trigger.disabled = isDis;
+			if (isDis && openState && openState.sel === sel) {
+				closeOpenMenu(false);
+			}
+		};
+
+		// Intercept programmatic .value / .selectedIndex / .disabled mutations
+		if (nativeValDesc && nativeValDesc.get && nativeValDesc.set) {
+			try {
+				Object.defineProperty(sel, 'value', {
+					configurable: true,
+					get: function() { return nativeValDesc.get.call(this); },
+					set: function(v) {
+						nativeValDesc.set.call(this, v);
+						syncTrigger();
+					}
+				});
+			} catch (e) {}
+		}
+		if (nativeIdxDesc && nativeIdxDesc.get && nativeIdxDesc.set) {
+			try {
+				Object.defineProperty(sel, 'selectedIndex', {
+					configurable: true,
+					get: function() { return nativeIdxDesc.get.call(this); },
+					set: function(v) {
+						nativeIdxDesc.set.call(this, v);
+						syncTrigger();
+					}
+				});
+			} catch (e) {}
+		}
+		if (nativeDisDesc && nativeDisDesc.get && nativeDisDesc.set) {
+			try {
+				Object.defineProperty(sel, 'disabled', {
+					configurable: true,
+					get: function() { return nativeDisDesc.get.call(this); },
+					set: function(v) {
+						nativeDisDesc.set.call(this, v);
+						syncTrigger();
+					}
+				});
+			} catch (e) {}
+		}
+
+		sel.addEventListener('change', syncTrigger);
+
+		if (typeof MutationObserver === 'function') {
+			var optMo = new MutationObserver(function() {
+				syncTrigger();
+			});
+			optMo.observe(sel, {
+				childList: true,
+				subtree: true,
+				characterData: true,
+				attributes: true,
+				attributeFilter: ['disabled', 'label', 'selected', 'aria-label', 'title']
+			});
+		}
+
+		trigger.addEventListener('click', function(ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			openMenuFor(sel, trigger, isPill, syncTrigger);
+		});
+
+		trigger.addEventListener('keydown', function(ev) {
+			if (openState && openState.sel === sel) return;
+			if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === ' ') {
+				ev.preventDefault();
+				openMenuFor(sel, trigger, isPill, syncTrigger);
+			}
+		});
+
+		sel._zoraCSelect = {
+			wrap: wrap,
+			trigger: trigger,
+			sync: syncTrigger
+		};
+
+		syncTrigger();
+	}
+
+	function enhanceSelectsIn(root) {
+		var scope = (root && root.querySelectorAll) ? root : document;
+		if (scope.nodeType === 1 && scope.tagName === 'SELECT' && scope.matches && scope.matches(SELECT_SELECTOR)) {
+			enhanceSelect(scope);
+			return;
+		}
+		var list = scope.querySelectorAll(SELECT_SELECTOR);
+		for (var i = 0; i < list.length; i++) {
+			enhanceSelect(list[i]);
+		}
+	}
+
+	_zoraEnhanceSelects = enhanceSelectsIn;
+	if (window.ZoraShell) window.ZoraShell.enhanceSelects = enhanceSelectsIn;
+
+	// Global keyboard & dismissal handlers while a select menu is open
+	document.addEventListener('keydown', function(ev) {
+		if (!openState) return;
+		if (!openState.sel.isConnected) {
+			closeOpenMenu(false);
+			return;
+		}
+		if (ev.key === 'ArrowDown') {
+			ev.preventDefault();
+			moveFocus(1);
+		} else if (ev.key === 'ArrowUp') {
+			ev.preventDefault();
+			moveFocus(-1);
+		} else if (ev.key === 'Home') {
+			ev.preventDefault();
+			var opts = openState.sel.options;
+			for (var i = 0; i < opts.length; i++) {
+				if (!opts[i].disabled) { setFocusedOption(i, true); break; }
+			}
+		} else if (ev.key === 'End') {
+			ev.preventDefault();
+			var eOpts = openState.sel.options;
+			for (var j = eOpts.length - 1; j >= 0; j--) {
+				if (!eOpts[j].disabled) { setFocusedOption(j, true); break; }
+			}
+		} else if (ev.key === 'Enter' || ev.key === ' ') {
+			ev.preventDefault();
+			commitSelection(openState.sel, openState.focusedIdx, openState.syncTrigger);
+		} else if (ev.key === 'Escape') {
+			ev.preventDefault();
+			ev.stopPropagation();
+			closeOpenMenu(true);
+		} else if (ev.key === 'Tab') {
+			closeOpenMenu(true);
+		}
+	}, true);
+
+	document.addEventListener('pointerdown', function(ev) {
+		if (!openState) return;
+		var t = ev.target;
+		if (openState.menu.contains(t) || openState.trigger.contains(t)) return;
+		closeOpenMenu(false);
+	}, true);
+
+	window.addEventListener('resize', function() {
+		if (openState) closeOpenMenu(false);
+	}, { passive: true });
+
+	document.addEventListener('scroll', function(ev) {
+		if (!openState) return;
+		if (ev.target && openState.menu.contains(ev.target)) return;
+		closeOpenMenu(false);
+	}, { capture: true, passive: true });
+
+	window.addEventListener('zora:overlays-close', function() {
+		if (openState) closeOpenMenu(false);
+	});
+
+	window.addEventListener('zora:lang-changed', function() {
+		requestAnimationFrame(function() {
+			var list = document.querySelectorAll(SELECT_SELECTOR);
+			for (var i = 0; i < list.length; i++) {
+				if (list[i]._zoraCSelect) list[i]._zoraCSelect.sync();
+				else enhanceSelect(list[i]);
+			}
+		});
+	});
+
+	// Initial pass + automatic upgrade for dynamically rendered Dashboard / Settings views
+	enhanceSelectsIn(document);
+	requestAnimationFrame(function() { enhanceSelectsIn(document); });
+
+	if (typeof MutationObserver === 'function' && document.body) {
+		var selMo = new MutationObserver(function(mutations) {
+			for (var i = 0; i < mutations.length; i++) {
+				var added = mutations[i].addedNodes;
+				if (!added || !added.length) continue;
+				for (var j = 0; j < added.length; j++) {
+					var n = added[j];
+					if (!n || n.nodeType !== 1) continue;
+					if (n.classList.contains('zora-cselect-wrap') || n.classList.contains('zora-cselect-menu') || n.classList.contains('seg-thumb')) continue;
+					if (n.tagName === 'SELECT') {
+						if (n.classList.contains('zora-sort-select') || n.classList.contains('zora-select')) {
+							enhanceSelect(n);
+						}
+					} else if (n.firstElementChild && n.querySelectorAll) {
+						enhanceSelectsIn(n);
+					}
+				}
+			}
+		});
+		selMo.observe(document.body, { childList: true, subtree: true });
+	}
+
+	return enhanceSelectsIn;
 }
 
 return baseclass.extend({
@@ -298,7 +1034,8 @@ return baseclass.extend({
 		this.tipWarmTimer = 0;
 		this.tipIsWarm = false;
 		this.openCatEl = null;
-		this.zoraVersion = '3.4.0';
+		this._cmdHideTimer = 0;
+		this.zoraVersion = '3.5.0';
 		this.updateInfo = null;
 		this._updPollTimer = 0;
 		this._updApplying = false;
@@ -325,6 +1062,8 @@ return baseclass.extend({
 		this.syncShellLocale();
 		this.bindGlobalShortcuts();
 		initAutoHideScrollbars();
+		initSegSlider();
+		initZoraSelects();
 		this.scheduleAutoUpdateCheck();
 
 		var self = this;
@@ -528,7 +1267,13 @@ return baseclass.extend({
 				clearTimeout(closeTimer);
 				if (self.openCatEl && self.openCatEl !== itemWrap)
 					self.closeCatDropdown(self.openCatEl);
+				if (menu._zoraHideTimer) {
+					clearTimeout(menu._zoraHideTimer);
+					menu._zoraHideTimer = 0;
+				}
 				menu.hidden = false;
+				void menu.offsetWidth;
+				menu.classList.add('is-open');
 				itemWrap.classList.add('is-open');
 				btn.setAttribute('aria-expanded', 'true');
 				self.openCatEl = itemWrap;
@@ -578,9 +1323,24 @@ return baseclass.extend({
 			return;
 		var menu = target.querySelector('.zora-cat-dropdown');
 		var btn = target.querySelector('.zora-nav-cat-btn');
-		if (menu) menu.hidden = true;
 		if (btn) btn.setAttribute('aria-expanded', 'false');
 		target.classList.remove('is-open');
+		if (menu) {
+			if (menu._zoraHideTimer) {
+				clearTimeout(menu._zoraHideTimer);
+				menu._zoraHideTimer = 0;
+			}
+			menu.classList.remove('is-open');
+			var delay = prefersReducedMotion() ? 0 : 140;
+			if (delay === 0) {
+				menu.hidden = true;
+			} else {
+				menu._zoraHideTimer = setTimeout(function() {
+					menu._zoraHideTimer = 0;
+					if (!menu.classList.contains('is-open')) menu.hidden = true;
+				}, delay);
+			}
+		}
 		if (this.openCatEl === target)
 			this.openCatEl = null;
 	},
@@ -843,7 +1603,7 @@ return baseclass.extend({
 		var mark = E('a', {
 			'class': 'zora-mark',
 			'href': zoraUrl,
-			'data-tip': 'Zora v' + (this.zoraVersion || '3.4.0') + ' · OpenWrt 25.12',
+			'data-tip': 'Zora v' + (this.zoraVersion || '3.5.0') + ' · OpenWrt 25.12',
 			'data-dock-route': 'mark',
 			'click': function(ev) {
 				if (self.isZoraRoute()) {
@@ -1028,7 +1788,7 @@ return baseclass.extend({
 				'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">' +
 					'<div>' +
 						'<div id="zora-studio-title" class="zora-overlay-title">' + escHtml(T('studio.appearance_title')) + '</div>' +
-						'<div id="zora-studio-sub" class="zora-overlay-sub">Zora v' + escHtml(this.zoraVersion || '3.4.0') + ' · Light / Dark / Auto</div>' +
+						'<div id="zora-studio-sub" class="zora-overlay-sub">Zora v' + escHtml(this.zoraVersion || '3.5.0') + ' · Light / Dark / Auto</div>' +
 					'</div>' +
 					'<button type="button" class="btn-ghost is-sm" id="zora-studio-close">' + escHtml(T('common.close')) + '</button>' +
 				'</div>' +
@@ -1158,6 +1918,7 @@ return baseclass.extend({
 			syncLangButton: function() { self.syncLangButton(); },
 			syncShellLocale: function() { self.syncShellLocale(); },
 			closeOverlays: function() { self.closeOverlays(); },
+			dismissDynamicOverlay: function(el) { self.dismissDynamicOverlay(el); },
 			bindSheetSwipe: function(sheetEl, onClose) { self.bindSheetSwipe(sheetEl, onClose); },
 			navigateZoraTab: function(tab) { self.navigateZoraSubView(tab); },
 			showToast: function(msg, tone) { self.showToast(msg, tone); },
@@ -1168,6 +1929,9 @@ return baseclass.extend({
 			setMode: function(m) { self.setThemePref(m); },
 			syncStudioUI: function() { self.syncStudioUI(); },
 			syncThemeButton: function() { self.syncThemeButton(); },
+			syncSegControls: function(instant) { _zoraSyncAllSegs(instant); },
+			syncScrollFades: function(root) { _zoraSyncScrollFades(root); },
+			enhanceSelects: function(root) { _zoraEnhanceSelects(root); },
 			renderMarkdown: renderMarkdown
 		};
 	},
@@ -1229,9 +1993,14 @@ return baseclass.extend({
 		el.setAttribute('data-zora-closing', '1');
 		el.removeAttribute('id');
 		el.classList.remove('is-open');
-		setTimeout(function() {
+		var delay = prefersReducedMotion() ? 0 : 190;
+		if (delay === 0) {
 			if (el.parentNode) el.parentNode.removeChild(el);
-		}, 180);
+		} else {
+			setTimeout(function() {
+				if (el.parentNode) el.parentNode.removeChild(el);
+			}, delay);
+		}
 	},
 
 	renderMenuDrawerBody: function() {
@@ -1502,7 +2271,7 @@ return baseclass.extend({
 		var dockRoot = document.getElementById('zora-dock-root');
 		if (dockRoot) {
 			var dockMap = {
-				mark: 'Zora v' + (this.zoraVersion || '3.4.0') + ' · OpenWrt 25.12',
+				mark: 'Zora v' + (this.zoraVersion || '3.5.0') + ' · OpenWrt 25.12',
 				dashboard: T('dock.overview'),
 				edit: T('dock.layout'),
 				network: Ltxt('网络接口', 'Network'),
@@ -1528,7 +2297,7 @@ return baseclass.extend({
 			cmdClose.setAttribute('aria-label', T('cmd.close'));
 		}
 		var cmdPal = document.getElementById('zora-cmd-palette');
-		if (cmdPal && !cmdPal.hidden) {
+		if (cmdPal && !cmdPal.hidden && cmdPal.classList.contains('is-open')) {
 			this.filterCommands(cmdInput ? cmdInput.value : '');
 		}
 
@@ -1549,7 +2318,7 @@ return baseclass.extend({
 			if (el) el.textContent = val;
 		};
 		setText('zora-studio-title', T('studio.appearance_title'));
-		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.4.0') + ' · Light / Dark / Auto');
+		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.5.0') + ' · Light / Dark / Auto');
 		setText('zora-studio-close', T('common.close'));
 		setText('zora-studio-lbl-theme', T('studio.theme_mode'));
 		setText('zora-studio-lbl-wallpaper', T('wallpaper.label'));
@@ -1671,6 +2440,7 @@ return baseclass.extend({
 	},
 
 	closeOverlays: function() {
+		var self = this;
 		this.closeCatDropdown();
 		this.stopUpdatePoll();
 		var scrim = document.getElementById('zora-scrim');
@@ -1682,19 +2452,30 @@ return baseclass.extend({
 		var wgModal = document.getElementById('zora-wg-modal');
 		var updModal = document.getElementById('zora-update-modal');
 		if (scrim) {
-			var wasInstant = scrim.classList.contains('is-instant');
+			scrim.classList.remove('is-instant');
 			scrim.classList.remove('is-open');
-			if (wasInstant) {
-				void scrim.offsetWidth;
-				scrim.classList.remove('is-instant');
+		}
+		if (cmd) {
+			clearTimeout(this._cmdHideTimer);
+			this._cmdHideTimer = 0;
+			if (cmd.classList.contains('is-open') || !cmd.hidden) {
+				cmd.classList.remove('is-open');
+				var cmdDelay = prefersReducedMotion() ? 0 : 150;
+				if (cmdDelay === 0) {
+					cmd.hidden = true;
+				} else {
+					this._cmdHideTimer = setTimeout(function() {
+						self._cmdHideTimer = 0;
+						if (!cmd.classList.contains('is-open')) cmd.hidden = true;
+					}, cmdDelay);
+				}
 			}
 		}
-		if (cmd) cmd.hidden = true;
 		if (menu) menu.classList.remove('is-open');
 		if (studio) studio.classList.remove('is-open');
 		if (pop) this.dismissDynamicOverlay(pop);
 		if (rangePop) this.dismissDynamicOverlay(rangePop);
-		if (wgModal) wgModal.remove();
+		if (wgModal) this.dismissDynamicOverlay(wgModal);
 		if (updModal) this.dismissDynamicOverlay(updModal);
 		document.body.classList.remove('zora-overlay-lock');
 		this.syncActiveNav();
@@ -1760,8 +2541,8 @@ return baseclass.extend({
 		}).catch(function(err) {
 			self._updChecking = false;
 			self.updateInfo = self.updateInfo || {
-				current: self.zoraVersion || '3.4.0',
-				latest: self.zoraVersion || '3.4.0',
+				current: self.zoraVersion || '3.5.0',
+				latest: self.zoraVersion || '3.5.0',
 				has_update: false,
 				status: 'offline',
 				error: (err && err.message) || Ltxt('检查更新失败', 'Update check failed')
@@ -1789,7 +2570,7 @@ return baseclass.extend({
 
 		var self = this;
 		var info = this.updateInfo || {};
-		var curVer = info.current || this.zoraVersion || '3.4.0';
+		var curVer = info.current || this.zoraVersion || '3.5.0';
 		var hasUpd = !!(info.has_update && info.latest);
 		var latestVer = info.latest || curVer;
 		var st = this._updLastStatus;
@@ -1919,7 +2700,7 @@ return baseclass.extend({
 			state: 'starting',
 			progress: 5,
 			target: ver,
-			current: this.zoraVersion || '3.4.0',
+			current: this.zoraVersion || '3.5.0',
 			message: Ltxt('正在启动更新...', 'Starting update')
 		};
 		this.renderUpdateModal();
@@ -2049,7 +2830,7 @@ return baseclass.extend({
 			},
 			{
 				group: actGroup,
-				title: T('update.check') + ' (v' + (this.zoraVersion || '3.4.0') + ')',
+				title: T('update.check') + ' (v' + (this.zoraVersion || '3.5.0') + ')',
 				kbd: 'Update',
 				search: 'update upgrade version hot update check 更新 升级 版本',
 				run: function() { self.openUpdateModal(self.updateInfo); }
@@ -2086,7 +2867,7 @@ return baseclass.extend({
 
 	openCommandPalette: function() {
 		var cmd = document.getElementById('zora-cmd-palette');
-		var wasOpen = cmd && !cmd.hidden;
+		var wasOpen = cmd && cmd.classList.contains('is-open');
 		this.closeOverlays();
 		if (wasOpen)
 			return;
@@ -2094,10 +2875,16 @@ return baseclass.extend({
 		var scrim = document.getElementById('zora-scrim');
 		var inp = document.getElementById('zora-cmd-input');
 		if (scrim) {
-			scrim.classList.add('is-instant');
+			scrim.classList.remove('is-instant');
 			scrim.classList.add('is-open');
 		}
-		if (cmd) cmd.hidden = false;
+		if (cmd) {
+			clearTimeout(this._cmdHideTimer);
+			this._cmdHideTimer = 0;
+			cmd.hidden = false;
+			void cmd.offsetWidth;
+			cmd.classList.add('is-open');
+		}
 		document.body.classList.add('zora-overlay-lock');
 		if (inp) {
 			inp.value = '';
@@ -2171,7 +2958,7 @@ return baseclass.extend({
 				return;
 			}
 			var cmd = document.getElementById('zora-cmd-palette');
-			if (cmd && !cmd.hidden) {
+			if (cmd && !cmd.hidden && cmd.classList.contains('is-open')) {
 				if (e.key === 'ArrowDown') {
 					e.preventDefault();
 					self.cmdSel = (self.cmdSel + 1) % Math.max(1, self.cmdFiltered.length);
@@ -2198,8 +2985,31 @@ return baseclass.extend({
 		var stack = document.getElementById('zora-toast-stack');
 		if (!stack)
 			return;
-		while (stack.children.length >= 4) {
-			stack.removeChild(stack.firstElementChild);
+		var leaveDelay = prefersReducedMotion() ? 0 : 170;
+		var dismissDelay = prefersReducedMotion() ? 0 : 220;
+		var activeToasts = [];
+		for (var i = 0; i < stack.children.length; i++) {
+			var child = stack.children[i];
+			if (!child.classList.contains('is-leaving')) activeToasts.push(child);
+		}
+		var evictIdx = 0;
+		while (activeToasts.length - evictIdx >= 4) {
+			var old = activeToasts[evictIdx++];
+			if (old._zoraDismissTimer) {
+				clearTimeout(old._zoraDismissTimer);
+				old._zoraDismissTimer = 0;
+			}
+			old.classList.remove('is-shown');
+			old.classList.add('is-leaving');
+			if (leaveDelay === 0) {
+				if (old.parentNode) old.parentNode.removeChild(old);
+			} else {
+				(function(node) {
+					setTimeout(function() {
+						if (node.parentNode) node.parentNode.removeChild(node);
+					}, leaveDelay);
+				})(old);
+			}
 		}
 		var color = tone === 'ok' ? 'var(--ok)' : tone === 'warn' ? 'var(--warn)' : tone === 'danger' ? 'var(--danger)' : 'var(--accent)';
 		var el = E('div', { 'class': 'zora-toast' }, [
@@ -2207,10 +3017,20 @@ return baseclass.extend({
 			E('span', {}, String(msg || ''))
 		]);
 		stack.appendChild(el);
-		requestAnimationFrame(function() { el.classList.add('is-shown'); });
-		setTimeout(function() {
+		void el.offsetWidth;
+		el.classList.add('is-shown');
+		el._zoraDismissTimer = setTimeout(function() {
+			el._zoraDismissTimer = 0;
+			if (el.classList.contains('is-leaving')) return;
 			el.classList.remove('is-shown');
-			setTimeout(function() { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
+			el.classList.add('is-leaving');
+			if (dismissDelay === 0) {
+				if (el.parentNode) el.parentNode.removeChild(el);
+			} else {
+				setTimeout(function() {
+					if (el.parentNode) el.parentNode.removeChild(el);
+				}, dismissDelay);
+			}
 		}, 2800);
 	}
 });

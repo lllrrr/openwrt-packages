@@ -42,6 +42,16 @@ local WAN_PULSE_FILE = "/tmp/zora-wan-pulse.json"
 local WAN_PULSE_ALT  = "/tmp/zora-wanpulse.json"
 local STUN_CACHE     = "/tmp/zora-stun-cache.json"
 
+local RRD = {
+	MINS_TMP       = "/tmp/zora-traffic-mins.json",
+	MINCUR_TMP     = "/tmp/zora-traffic-mincur.json",
+	MINS_FILE      = "/etc/zora/traffic_mins.json",
+	MINS_MAX       = 10080, -- 7 days of 1m buckets
+	MINS_FLUSH_SEC = 900,   -- 15 min flash checkpoint
+	HOURS_MAX      = 720,   -- 30 days of 1h buckets
+	DAYS_MAX       = 90,    -- 90 days of 1d buckets
+}
+
 local _hist_mem = nil
 local _gw_static = nil
 local _df_cache = nil
@@ -91,7 +101,7 @@ local function save_json(path, tbl)
 end
 
 local function with_lock(fn, retry)
-	local fd = nixio.open(LOCK_FILE, "w+")
+	local fd = nixio.open(D.LOCK_FILE or LOCK_FILE, "w+")
 	if not fd then return nil end
 	local locked = fd:lock("tlock")
 	if not locked and retry then
@@ -217,6 +227,109 @@ local function add_bucket(bucket, ip, dup_u, dup_d, pup_u, pup_d)
 	d[2] = d[2] + dup_d
 	d[3] = d[3] + pup_u
 	d[4] = d[4] + pup_d
+end
+
+function RRD.load_mins()
+	local mtmp = D.MINS_TMP or RRD.MINS_TMP
+	local mfile = D.MINS_FILE or RRD.MINS_FILE
+	local doc = load_json(mtmp, function()
+		return load_json(mfile, function()
+			return { v = 1, last_flush = 0, pts = {} }
+		end)
+	end)
+	if type(doc) ~= "table" then doc = { v = 1, last_flush = 0, pts = {} } end
+	if type(doc.pts) ~= "table" then
+		doc.pts = {}
+		if type(doc.m) == "table" then
+			local ks = {}
+			for k in pairs(doc.m) do
+				local n = tonumber(k)
+				if n then ks[#ks + 1] = n end
+			end
+			table.sort(ks)
+			for _, t in ipairs(ks) do
+				local v = doc.m[tostring(t)] or doc.m[t]
+				if type(v) == "table" then
+					doc.pts[#doc.pts + 1] = {
+						math.floor(t / 60) * 60,
+						tonumber(v[1]) or 0, tonumber(v[2]) or 0,
+						tonumber(v[3]) or 0, tonumber(v[4]) or 0,
+					}
+				end
+			end
+			doc.m = nil
+		end
+	end
+	doc.v = 1
+	doc.last_flush = tonumber(doc.last_flush) or 0
+	return doc
+end
+
+function RRD.upsert_min(pts, min_ts, dd, du, pd, pu)
+	min_ts = math.floor((tonumber(min_ts) or 0) / 60) * 60
+	dd, du = tonumber(dd) or 0, tonumber(du) or 0
+	pd, pu = tonumber(pd) or 0, tonumber(pu) or 0
+	local n = #pts
+	if n == 0 or (tonumber(pts[n][1]) or 0) < min_ts then
+		pts[n + 1] = { min_ts, dd, du, pd, pu }
+	elseif (tonumber(pts[n][1]) or 0) == min_ts then
+		local p = pts[n]
+		p[2] = (tonumber(p[2]) or 0) + dd
+		p[3] = (tonumber(p[3]) or 0) + du
+		p[4] = (tonumber(p[4]) or 0) + pd
+		p[5] = (tonumber(p[5]) or 0) + pu
+	else
+		local found = false
+		for i = n - 1, 1, -1 do
+			local ti = tonumber(pts[i][1]) or 0
+			if ti == min_ts then
+				local p = pts[i]
+				p[2] = (tonumber(p[2]) or 0) + dd
+				p[3] = (tonumber(p[3]) or 0) + du
+				p[4] = (tonumber(p[4]) or 0) + pd
+				p[5] = (tonumber(p[5]) or 0) + pu
+				found = true
+				break
+			elseif ti < min_ts then
+				table.insert(pts, i + 1, { min_ts, dd, du, pd, pu })
+				found = true
+				break
+			end
+		end
+		if not found then
+			table.insert(pts, 1, { min_ts, dd, du, pd, pu })
+		end
+	end
+	local excess = #pts - RRD.MINS_MAX
+	if excess > 0 then
+		local trimmed = {}
+		for i = excess + 1, #pts do
+			trimmed[#trimmed + 1] = pts[i]
+		end
+		return trimmed
+	end
+	return pts
+end
+
+function RRD.load_mins_merged()
+	local doc = RRD.load_mins()
+	local mcur = load_json(D.MINCUR_TMP or RRD.MINCUR_TMP, function() return nil end)
+	if type(mcur) == "table" and tonumber(mcur.t) then
+		doc.pts = RRD.upsert_min(doc.pts, tonumber(mcur.t), mcur.dd, mcur.du, mcur.pd, mcur.pu)
+	end
+	return doc
+end
+
+function RRD.parse_day_ts(dstr)
+	local y, mo, dy = tostring(dstr or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+	if not y then return nil end
+	return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(dy), hour = 0, min = 0, sec = 0 })
+end
+
+function RRD.parse_hour_ts(hstr)
+	local y, mo, dy, hr = tostring(hstr or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)%s+(%d%d)$")
+	if not y then return nil end
+	return os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(dy), hour = tonumber(hr), min = 0, sec = 0 })
 end
 
 -- ---- 精确判定 honk 连接是否走代理 ----
@@ -410,7 +523,7 @@ function M.poll(now, honk_doc)
 	local r_ip, prefix = get_lan_info(now)
 	local mac2ip = arp_mac_to_ip()
 
-	local live = load_json(LIVE_FILE, function() return { ts = 0, bps = {}, capped = {} } end)
+	local live = load_json(D.LIVE_FILE or LIVE_FILE, function() return { ts = 0, bps = {}, capped = {} } end)
 	local ring = (type(live) == "table" and type(live.ring) == "table") and live.ring or {}
 	local capped = type(live.capped) == "table" and live.capped or {}
 	local gap = (live.ts and live.ts > 0) and (now - live.ts) or 999999
@@ -570,7 +683,7 @@ function M.poll(now, honk_doc)
 	end
 	save_json(WAN_CT_FILE, { rx = wan_rx, tx = wan_tx, ts = now })
 
-	-- 4) 更新内存历史桶 (小时 168 槽 + 天 30 槽)
+	-- 4) 更新内存历史桶 (分钟 10080 槽 + 小时 720 槽 + 天 90 槽)
 	local hist = load_hist()
 	local hkey = os.date("%Y-%m-%d %H", now)
 	local dkey = os.date("%Y-%m-%d", now)
@@ -586,9 +699,14 @@ function M.poll(now, honk_doc)
 
 	local bps = {}
 	local tot_du, tot_dd, tot_pu, tot_pd = 0, 0, 0, 0
+	local raw_du, raw_dd, raw_pu, raw_pd = 0, 0, 0, 0
 	for ip, d in pairs(delta) do
 		add_bucket(hb, ip, d[1], d[2], d[3], d[4])
 		add_bucket(db, ip, d[1], d[2], d[3], d[4])
+		raw_du = raw_du + d[1]
+		raw_dd = raw_dd + d[2]
+		raw_pu = raw_pu + d[3]
+		raw_pd = raw_pd + d[4]
 		local du_r = math.floor(d[1] / dt)
 		local dd_r = math.floor(d[2] / dt)
 		local pu_r = math.floor(d[3] / dt)
@@ -622,11 +740,32 @@ function M.poll(now, honk_doc)
 		while #ring > 180 do
 			table.remove(ring, 1)
 		end
+
+		-- 1m rollup: accumulate exact poll byte deltas in tiny tmpfs mincur;
+		-- roll into MINS_TMP once per minute so 2s poll stays O(1)
+		local min_ts = math.floor(now / 60) * 60
+		local mcur_path = D.MINCUR_TMP or RRD.MINCUR_TMP
+		local mtmp_path = D.MINS_TMP or RRD.MINS_TMP
+		local mcur = load_json(mcur_path, function() return nil end)
+		if type(mcur) == "table" and tonumber(mcur.t) and tonumber(mcur.t) ~= min_ts then
+			local mdoc = RRD.load_mins()
+			mdoc.pts = RRD.upsert_min(mdoc.pts, tonumber(mcur.t), mcur.dd, mcur.du, mcur.pd, mcur.pu)
+			save_json(mtmp_path, mdoc)
+			mcur = { t = min_ts, dd = raw_dd, du = raw_du, pd = raw_pd, pu = raw_pu }
+		elseif type(mcur) == "table" and tonumber(mcur.t) == min_ts then
+			mcur.dd = (tonumber(mcur.dd) or 0) + raw_dd
+			mcur.du = (tonumber(mcur.du) or 0) + raw_du
+			mcur.pd = (tonumber(mcur.pd) or 0) + raw_pd
+			mcur.pu = (tonumber(mcur.pu) or 0) + raw_pu
+		else
+			mcur = { t = min_ts, dd = raw_dd, du = raw_du, pd = raw_pd, pu = raw_pu }
+		end
+		save_json(mcur_path, mcur)
 	end
-	prune_ring(hist.hours, 168)
-	prune_ring(hist.days, 30)
+	prune_ring(hist.hours, RRD.HOURS_MAX)
+	prune_ring(hist.days, RRD.DAYS_MAX)
 	hist.updated = now
-	save_json(HIST_TMP, hist)
+	save_json(D.HIST_TMP or HIST_TMP, hist)
 
 	-- 5) 软连接数上限迟滞保护 (状态持久化在 LIVE_FILE.capped)
 	local lcfg = load_limits()
@@ -654,7 +793,7 @@ function M.poll(now, honk_doc)
 	end
 	if cap_changed then M.apply_limits(now, true, capped) end
 
-	save_json(LIVE_FILE, {
+	save_json(D.LIVE_FILE or LIVE_FILE, {
 		ts = now,
 		dt = dt,
 		warmup_ts = warmup_start,
@@ -669,18 +808,48 @@ end
 
 function M.flush(now)
 	now = now or os.time()
-	local last_flush = read_num(FLUSH_TS_FILE) or 0
+	local fts = D.FLUSH_TS_FILE or FLUSH_TS_FILE
+	local last_flush = read_num(fts) or 0
 	if now - last_flush >= 50 then
 		with_lock(function()
 			_hist_mem = nil
-			if save_json(HIST_FILE, load_hist()) then
-				local tmp = FLUSH_TS_FILE .. "." .. tostring(nixio.getpid()) .. ".tmp"
+			if save_json(D.HIST_FILE or HIST_FILE, load_hist()) then
+				local tmp = fts .. "." .. tostring(nixio.getpid()) .. ".tmp"
 				local f = io.open(tmp, "w")
 				if f then
 					f:write(tostring(now))
 					f:close()
-					os.rename(tmp, FLUSH_TS_FILE)
+					os.rename(tmp, fts)
 				end
+			end
+
+			-- Flush uncommitted mincur into tmpfs MINS_TMP; checkpoint flash MINS_FILE every 900s
+			local mcur_path = D.MINCUR_TMP or RRD.MINCUR_TMP
+			local mtmp_path = D.MINS_TMP or RRD.MINS_TMP
+			local mfile_path = D.MINS_FILE or RRD.MINS_FILE
+			local mdoc = RRD.load_mins()
+			local mcur = load_json(mcur_path, function() return nil end)
+			local m_dirty = false
+			if type(mcur) == "table" and tonumber(mcur.t) then
+				local dsum = (tonumber(mcur.dd) or 0) + (tonumber(mcur.du) or 0)
+					+ (tonumber(mcur.pd) or 0) + (tonumber(mcur.pu) or 0)
+				if dsum > 0 or #mdoc.pts == 0 or (tonumber(mdoc.pts[#mdoc.pts][1]) or 0) < tonumber(mcur.t) then
+					mdoc.pts = RRD.upsert_min(mdoc.pts, tonumber(mcur.t), mcur.dd, mcur.du, mcur.pd, mcur.pu)
+					mcur.dd, mcur.du, mcur.pd, mcur.pu = 0, 0, 0, 0
+					save_json(mcur_path, mcur)
+					m_dirty = true
+				end
+			end
+			local need_ckpt = (#mdoc.pts > 0) and (now - (tonumber(mdoc.last_flush) or 0) >= RRD.MINS_FLUSH_SEC)
+			if need_ckpt then
+				mdoc.last_flush = now
+				m_dirty = true
+			end
+			if m_dirty then
+				save_json(mtmp_path, mdoc)
+			end
+			if need_ckpt then
+				save_json(mfile_path, mdoc)
 			end
 		end, true)
 	end
@@ -700,16 +869,279 @@ end
 function M.trafficreset()
 	return with_lock(function()
 		_hist_mem = { hours = {}, days = {}, updated = os.time() }
-		save_json(HIST_TMP, _hist_mem)
-		save_json(HIST_FILE, _hist_mem)
+		save_json(D.HIST_TMP or HIST_TMP, _hist_mem)
+		save_json(D.HIST_FILE or HIST_FILE, _hist_mem)
+		os.remove(D.MINS_TMP or RRD.MINS_TMP)
+		os.remove(D.MINCUR_TMP or RRD.MINCUR_TMP)
+		os.remove(D.MINS_FILE or RRD.MINS_FILE)
 		os.remove(HONK_CT_FILE)
 		os.remove(NF_CT_FILE)
 		os.remove(CT_APP_FILE)
 		os.remove(WAN_CT_FILE)
-		os.remove(LIVE_FILE)
-		os.remove(FLUSH_TS_FILE)
-		return D.ok({ reset = true })
-	end, true) or D.err("busy, retry")
+		os.remove(D.LIVE_FILE or LIVE_FILE)
+		os.remove(D.FLUSH_TS_FILE or FLUSH_TS_FILE)
+		return D.ok and D.ok({ reset = true }) or { ok = true, success = true, reset = true }
+	end, true) or (D.err and D.err("busy, retry") or { ok = false, success = false, error = "busy, retry" })
+end
+M.reset = M.trafficreset
+
+-- ---- RPC: Multi-Resolution RRD Traffic Series ----
+-- Bucket contract: dd/du/pd/pu are ALWAYS total bytes in that bucket across every tier,
+-- so rate_bps = bytes / step_sec uniformly for 1s, 1m, 1h, 1d and downsampled buckets.
+function M.series(args, start_ts_arg, end_ts_arg, max_points_arg)
+	local span, raw_s, raw_e, raw_max
+	if type(args) == "table" then
+		span = args.span
+		raw_s = args.start_ts
+		raw_e = args.end_ts
+		raw_max = args.max_points
+	else
+		span = args
+		raw_s = start_ts_arg
+		raw_e = end_ts_arg
+		raw_max = max_points_arg
+	end
+
+	local now = (D.now_fn and D.now_fn()) or os.time()
+	span = trim(span or ""):lower()
+
+	local max_pts = tonumber(raw_max) or 180
+	if max_pts < 30 then max_pts = 30
+	elseif max_pts > 360 then max_pts = 360
+	else max_pts = math.floor(max_pts) end
+
+	local rs, re = tonumber(raw_s), tonumber(raw_e)
+	local has_custom = (rs ~= nil and re ~= nil and re > rs)
+	local s_ts, e_ts
+	if has_custom then
+		s_ts = math.floor(rs)
+		e_ts = math.floor(re)
+		if e_ts - s_ts < 180 then
+			s_ts = e_ts - 180
+		end
+	else
+		if span == "1h" then
+			s_ts, e_ts = now - 3600, now
+		elseif span == "24h" then
+			s_ts, e_ts = now - 86400, now
+		elseif span == "7d" then
+			s_ts, e_ts = now - 7 * 86400, now
+		elseif span == "30d" then
+			s_ts, e_ts = now - 30 * 86400, now
+		elseif span == "90d" then
+			s_ts, e_ts = now - 90 * 86400, now
+		else
+			span = "3m"
+			s_ts, e_ts = now - 180, now
+		end
+	end
+
+	local live = load_json(D.LIVE_FILE or LIVE_FILE, function() return {} end)
+	local ring = (type(live) == "table" and type(live.ring) == "table") and live.ring or {}
+	local ring_min_ts = nil
+	for i = 1, #ring do
+		local t = type(ring[i]) == "table" and tonumber(ring[i].ts) or nil
+		if t and (not ring_min_ts or t < ring_min_ts) then ring_min_ts = t end
+	end
+
+	local mdoc = RRD.load_mins_merged()
+	local mpts = mdoc.pts or {}
+	_hist_mem = nil
+	local hist = load_hist()
+
+	-- Compute earliest available timestamp across all tiers
+	local earliest = nil
+	local function consider_ts(t)
+		if t and (not earliest or t < earliest) then earliest = t end
+	end
+	consider_ts(ring_min_ts)
+	if #mpts > 0 then consider_ts(tonumber(mpts[1][1])) end
+	local has_hours_overlap = false
+	for hk in pairs(hist.hours or {}) do
+		local ht = RRD.parse_hour_ts(hk)
+		consider_ts(ht)
+		if ht and ht + 3600 >= s_ts and ht <= e_ts then
+			has_hours_overlap = true
+		end
+	end
+	local has_days_overlap = false
+	for dk in pairs(hist.days or {}) do
+		local dt = RRD.parse_day_ts(dk)
+		consider_ts(dt)
+		if dt and dt + 86400 >= s_ts and dt <= e_ts then
+			has_days_overlap = true
+		end
+	end
+	if not earliest then earliest = s_ts end
+
+	local m_start = math.floor(s_ts / 60) * 60
+	local m_end = math.floor(e_ts / 60) * 60
+	local has_mins_overlap = false
+	for i = 1, #mpts do
+		local t = tonumber(mpts[i][1]) or 0
+		if t >= m_start and t <= m_end then
+			has_mins_overlap = true
+			break
+		elseif t > m_end then
+			break
+		end
+	end
+
+	local dur = e_ts - s_ts
+	local res, base_step
+	if (not has_custom and span == "3m")
+		or (dur <= 600 and ring_min_ts ~= nil and s_ts >= ring_min_ts - 5) then
+		res, base_step = "1s", 1
+	elseif (not has_custom and (span == "1h" or span == "24h"))
+		or (dur <= 48 * 3600 and s_ts >= now - 7 * 86400 - 60 and has_mins_overlap) then
+		res, base_step = "1m", 60
+	elseif dur <= 31 * 86400 and (has_hours_overlap or not has_days_overlap) then
+		res, base_step = "1h", 3600
+	else
+		res, base_step = "1d", 86400
+	end
+
+	local pts = {}
+	if res == "1s" then
+		for i = 1, #ring do
+			local p = ring[i]
+			if type(p) == "table" then
+				local t = tonumber(p.ts)
+				if t and t >= s_ts and t <= e_ts then
+					pts[#pts + 1] = {
+						t = t,
+						dd = tonumber(p.dd) or 0,
+						du = tonumber(p.du) or 0,
+						pd = tonumber(p.pd) or 0,
+						pu = tonumber(p.pu) or 0,
+					}
+				end
+			end
+		end
+		table.sort(pts, function(a, b) return a.t < b.t end)
+	elseif res == "1m" then
+		local by_t = {}
+		local m_min_ts = (#mpts > 0) and tonumber(mpts[1][1]) or nil
+		local m_min_hr = m_min_ts and (math.floor(m_min_ts / 3600) * 3600) or (m_end + 3600)
+		for i = 1, #mpts do
+			local p = mpts[i]
+			local t = tonumber(p[1]) or 0
+			if t >= m_start and t <= m_end then
+				by_t[t] = p
+			elseif t > m_end then
+				break
+			end
+		end
+		local hours = (type(hist.hours) == "table") and hist.hours or {}
+		local t = m_start
+		while t <= m_end do
+			local p = by_t[t]
+			if p then
+				pts[#pts + 1] = {
+					t = t,
+					dd = tonumber(p[2]) or 0,
+					du = tonumber(p[3]) or 0,
+					pd = tonumber(p[4]) or 0,
+					pu = tonumber(p[5]) or 0,
+				}
+			elseif t < m_min_hr then
+				local h = hours[os.date("%Y-%m-%d %H", t)]
+				pts[#pts + 1] = {
+					t = t,
+					dd = h and math.floor((tonumber(h.dd) or 0) / 60) or 0,
+					du = h and math.floor((tonumber(h.du) or 0) / 60) or 0,
+					pd = h and math.floor((tonumber(h.pd) or 0) / 60) or 0,
+					pu = h and math.floor((tonumber(h.pu) or 0) / 60) or 0,
+				}
+			else
+				pts[#pts + 1] = { t = t, dd = 0, du = 0, pd = 0, pu = 0 }
+			end
+			t = t + 60
+		end
+	elseif res == "1h" then
+		local tm_s = os.date("*t", s_ts)
+		local h_start = os.time({ year = tm_s.year, month = tm_s.month, day = tm_s.day, hour = tm_s.hour, min = 0, sec = 0 })
+		local tm_e = os.date("*t", e_ts)
+		local h_end = os.time({ year = tm_e.year, month = tm_e.month, day = tm_e.day, hour = tm_e.hour, min = 0, sec = 0 })
+		local t = h_start
+		while t <= h_end do
+			local b = hist.hours[os.date("%Y-%m-%d %H", t)]
+			pts[#pts + 1] = {
+				t = t,
+				dd = b and (tonumber(b.dd) or 0) or 0,
+				du = b and (tonumber(b.du) or 0) or 0,
+				pd = b and (tonumber(b.pd) or 0) or 0,
+				pu = b and (tonumber(b.pu) or 0) or 0,
+			}
+			t = t + 3600
+		end
+	else
+		local tm_s = os.date("*t", s_ts)
+		local tm_e = os.date("*t", e_ts)
+		local d_end = os.time({ year = tm_e.year, month = tm_e.month, day = tm_e.day, hour = 0, min = 0, sec = 0 })
+		local day_i = 0
+		while true do
+			local t = os.time({ year = tm_s.year, month = tm_s.month, day = tm_s.day + day_i, hour = 0, min = 0, sec = 0 })
+			if t > d_end then break end
+			local b = hist.days[os.date("%Y-%m-%d", t)]
+			pts[#pts + 1] = {
+				t = t,
+				dd = b and (tonumber(b.dd) or 0) or 0,
+				du = b and (tonumber(b.du) or 0) or 0,
+				pd = b and (tonumber(b.pd) or 0) or 0,
+				pu = b and (tonumber(b.pu) or 0) or 0,
+			}
+			day_i = day_i + 1
+		end
+	end
+
+	local step_sec = base_step
+	if #pts > max_pts then
+		local k = math.ceil(#pts / max_pts)
+		local ds = {}
+		local i = 1
+		while i <= #pts do
+			local j = math.min(#pts, i + k - 1)
+			local dd, du, pd, pu = 0, 0, 0, 0
+			for m = i, j do
+				local p = pts[m]
+				dd = dd + p.dd
+				du = du + p.du
+				pd = pd + p.pd
+				pu = pu + p.pu
+			end
+			ds[#ds + 1] = { t = pts[i].t, dd = dd, du = du, pd = pd, pu = pu }
+			i = j + 1
+		end
+		pts = ds
+		step_sec = base_step * k
+	end
+
+	local totals = { dd = 0, du = 0, pd = 0, pu = 0 }
+	local peak_bps = 0
+	for i = 1, #pts do
+		local p = pts[i]
+		totals.dd = totals.dd + p.dd
+		totals.du = totals.du + p.du
+		totals.pd = totals.pd + p.pd
+		totals.pu = totals.pu + p.pu
+		local rate = math.floor((p.dd + p.du + p.pd + p.pu) / step_sec)
+		if rate > peak_bps then peak_bps = rate end
+	end
+
+	return {
+		ok = true,
+		success = true,
+		resolution = res,
+		step_sec = step_sec,
+		start_ts = s_ts,
+		end_ts = e_ts,
+		min_ts = earliest,
+		max_ts = now,
+		points = pts,
+		totals = totals,
+		peak_bps = peak_bps,
+	}
 end
 
 -- ---- RPC: 4 维精确流量 + 每日总计 + 每设备每日明细 ----

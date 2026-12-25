@@ -911,444 +911,71 @@ if (revealBtn) {
 	await sleep(100);
 }
 
-// ------------------------------------------------------------------ metrics
-// Three defects hid behind "every panel shows 0", none of them visible to a
-// grep or to a hand-fed JSON body:
-//   1. rpc.declare() with an array `params` binds arguments by position;
-//      passing an object nested it under the first key, so rpcd saw
-//      kind={...} and no time window and answered invalid_query.
-//   2. expect: { body: '' } unwraps the field, the promise resolves to the
-//      body string; reading res.body returned nothing.
-//   3. status never carried uptime/CPU/RSS, so those cards were always zero.
-// Drive the page through the real LuCI client and assert what the browser
-// sends and what it renders.
+// ------------------------------------------------------------------ statistics
+// The consolidated statistics view replaces the former metrics tabs:
+// five summary blocks, three windows (30m/1h/4h), no in-page navigation.
 calls.length = 0;
 const metricsView = await L.require('view.oxidns.metrics');
-check('metrics: view module loaded', !!metricsView && typeof metricsView.load === 'function');
-const viewReady = await waitFor(() => document.querySelector('#view .metric-card'), 8000);
-check('metrics: LuCI rendered the view', viewReady === true);
-
-const statsCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_stats');
-const wire = statsCalls.map(c => JSON.stringify(c[2])).join(' ');
-const STATS_KINDS = [ 'plugins', 'latency', 'timeseries', 'top_clients', 'qtype', 'rcode', 'top_qnames' ];
-const seenKinds = statsCalls.filter(c => STATS_KINDS.includes(c[2] && c[2].kind)).map(c => c[2].kind);
-check('metrics: seven recorder stats channels issued', statsCalls.length === STATS_KINDS.length &&
-	STATS_KINDS.every(k => seenKinds.includes(k)), seenKinds.join(','));
-check('metrics: recorder kind is a flat string', statsCalls.length > 0 &&
-	statsCalls.every(c => typeof c[2].kind === 'string'), wire);
-check('metrics: recorder time window is sent as integers', statsCalls.length > 0 &&
-	statsCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) && c[2].since_ms < c[2].until_ms), wire);
-check('metrics: optional bucket/buckets/limit stay scalar', statsCalls.every(c =>
-	[ 'bucket', 'buckets', 'limit' ].every(k => c[2][k] === undefined || [ 'string', 'number' ].includes(typeof c[2][k]))), wire);
-const summaryCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'stats_summary');
-check('metrics: stats_summary receives the selected window', summaryCalls.length > 0 &&
-	summaryCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) &&
-		c[2].since_ms < c[2].until_ms && c[2].until_ms - c[2].since_ms <= 86400000),
-	JSON.stringify(summaryCalls.map(c => c[2])));
-check('metrics: stats_summary and recorder stats use the same window', summaryCalls.length > 0 &&
-	statsCalls.length > 0 && statsCalls[0][2].since_ms === summaryCalls[0][2].since_ms &&
-	statsCalls[0][2].until_ms === summaryCalls[0][2].until_ms,
-	JSON.stringify([statsCalls[0] && statsCalls[0][2], summaryCalls[0] && summaryCalls[0][2]]));
-
-// Tabs other than the first render lazily on activation (view.oxidns.tabs).
-async function openTab(label) {
-	const link = Array.from(document.querySelectorAll('#view li[data-tab] a'))
-		.find(a => a.textContent.trim() === label);
-	if (link) link.click();
-	await sleep(150);
-	return !!link;
-}
-
-const parsed = await metricsView.load();
-check('metrics: query total parsed from recorder', parsed.stats.query_total === 4321, String(parsed.stats.query_total));
-check('metrics: latency parsed from recorder', parsed.latency.avg_ms === 12.5, String(parsed.latency.avg_ms));
-check('metrics: clients parsed from recorder', (parsed.clients.rows || []).length === 1);
-check('metrics: prometheus counters parsed', (parsed.metrics.server_request_total || []).length === 1 &&
-	parsed.metrics.server_request_total[0].value === 4321, JSON.stringify(parsed.metrics.server_request_total));
-check('metrics: upstream label parsed', (parsed.metrics.forward_upstream_query_total || [])[0]?.labels.upstream === '223.5.5.5',
-	JSON.stringify(parsed.metrics.forward_upstream_query_total));
-check('metrics: process uptime from status', parsed.system.process && parsed.system.process.uptime_ms === 3600000,
-	JSON.stringify(parsed.system.process));
-check('metrics: no channel failed', (parsed.errors || []).length === 0, JSON.stringify(parsed.errors));
-
+check('statistics: view module loaded', !!metricsView && typeof metricsView.load === 'function');
+const viewReady = await waitFor(() => document.querySelector('#view .metric-section'), 8000);
+check('statistics: LuCI rendered the view', viewReady === true);
 const mNode = document.getElementById('view');
-check('metrics: no failure banner', !mNode.querySelector('.alert-message'),
-	mNode.querySelector('.alert-message') && mNode.querySelector('.alert-message').textContent);
 const mText = mNode.textContent;
-function metricCard(label) {
-	return Array.from(mNode.querySelectorAll('.metric-card'))
-		.find(c => c.querySelector('.metric-label')?.textContent.trim() === label);
-}
-const blockedCard = metricCard('Total blocked');
-check('metrics: blocked total survives a missing recorder row',
-	!!blockedCard && /5/.test(blockedCard.textContent) && /Ads\s*2/.test(blockedCard.textContent) &&
-	/Security\s*3/.test(blockedCard.textContent), blockedCard && blockedCard.textContent);
-check('metrics: overview shows the cumulative query total', mText.includes('65,536'));
-check('metrics: query total is labelled with its cumulative caliber', /Cumulative basis/.test(mText));
-check('metrics: overview shows the average latency', mText.includes('12.5 ms'));
-check('metrics: overview shows the cache hit rate', mText.includes('90.0%'));
-check('metrics: overview shows the core version', mText.includes('v1.7.1'));
-const cacheHitCard = metricCard('Cache hit');
-check('metrics: cache hit card states cumulative caliber and fresh/stale detail',
-	!!cacheHitCard && cacheHitCard.textContent.includes('Cumulative') &&
-	/Fresh\s*[\d,]+/.test(cacheHitCard.textContent) && /Stale\s*[\d,]+/.test(cacheHitCard.textContent),
-	cacheHitCard && cacheHitCard.textContent);
-check('metrics: cumulative query total subtitle does not mix sample count',
-	!/Cumulative basis\s*·\s*sample/.test(mText), mText.slice(0, 300));
-check('metrics: health footnote marks cumulative counters',
-	mText.includes('Counters are cumulative since core start'), mText.slice(-300));
-check('metrics: overview shows process memory', mText.includes('42.5 MB'));
-const coreLabels = Array.from(mNode.querySelectorAll('.metric-grid')[0].querySelectorAll('.metric-card .metric-label'))
-	.map(n => n.textContent.trim());
-check('metrics: curated KPI cards keep the task-first order',
-	coreLabels[0] === 'Query total' && coreLabels[1] === 'Cache hit' &&
-	coreLabels[3] === 'Total blocked' && coreLabels[4] === 'Failure rate',
-	JSON.stringify(coreLabels));
-// Overview cards used to mix several skins (9px/8px radii, drop shadows,
-// coloured left edge bars on KPI cards only, a surface-2 background on region
-// splits). All card-like elements must now resolve to one flat LuCI-native
-// surface: theme background, 1px border, 4px radius, no custom shadow.
-const CARD_SELS = [ '.metric-card', '.metric-panel', '.ox-statusbar',
-	'.ox-details', '.region-split', '.oxidns-link-box' ];
-const cardStyles = CARD_SELS.map(s => {
-	const el = mNode.querySelector(s);
-	return el ? window.getComputedStyle(el) : null;
-});
-const surfaceSig = s => [ s.borderTopWidth, s.borderTopStyle, s.borderRadius,
-	s.boxShadow, s.backgroundColor ].join('|');
-const cardSigs = cardStyles.filter(Boolean).map(surfaceSig);
-const detailsHead = mNode.querySelector('.ox-details-head');
-const detailsBody = mNode.querySelector('.ox-details-body');
-check('metrics: overview cards share one LuCI-native card surface',
-	cardStyles.every(Boolean) && cardSigs.every(v => v === cardSigs[0]) &&
-	/^1px\|solid\|4px\|none\|/.test(cardSigs[0]) &&
-	!!detailsHead && !!detailsBody &&
-	detailsHead.style.padding === '' && detailsBody.style.padding === '' &&
-	window.getComputedStyle(detailsHead).paddingTop === '14px' &&
-	window.getComputedStyle(detailsBody).paddingTop === '14px',
-	cardSigs.join(' ; '));
-const oxStyles = document.getElementById('oxidns-view-styles')?.textContent || '';
-check('metrics: card stylesheet drops custom shadows and coloured edge stripes',
-	!!oxStyles && !/\.metric-card:before/.test(oxStyles) &&
-	!/box-shadow:var\(--ox-shadow\)/.test(oxStyles));
-// Upstream and cache were merged into the Overview tab. No separate tabs.
-check('metrics: upstream/cache/health are not standalone tabs',
-	!Array.from(document.querySelectorAll('#view li[data-tab] a'))
-		.some(a => ['Upstream', 'Cache', 'Health'].includes(a.textContent.trim())));
-// The standalone "Query" probe tab duplicated the diagnostics core probe and
-// became a Plugins tab; navigation is single (no in-page duplicate workspace bar).
-check('metrics: query tab replaced by plugins tab',
-	!!Array.from(document.querySelectorAll('#view li[data-tab] a'))
-		.find(a => a.textContent.trim() === 'Plugins') &&
-	!Array.from(document.querySelectorAll('#view li[data-tab] a'))
-		.some(a => a.textContent.trim() === 'Query'));
-check('shell: no duplicate workspace navigation bar',
-	!document.querySelector('#view .ox-shell-nav'));
-check('metrics: overview lists the configured upstream', mNode.textContent.includes('223.5.5.5'));
-// Three-tier refactor: the old single "1,000 / 600 / 300" line became a
-// per-instance card with each counter on its own row. With the legacy
-// single-cache mock config it must still show the real aggregate numbers
-// (fallback path), and name the cache hit rate explicitly.
-check('metrics: overview shows per-instance cache hit rate cards',
-	mNode.textContent.includes('cache_main cache') &&
-	mNode.textContent.includes('1,000') && mNode.textContent.includes('600 / 300') &&
-	mNode.textContent.includes('Cache hit rate'),
-	Array.from(mNode.querySelectorAll('.metric-grid .metric-panel-title')).map(n => n.textContent.trim()).join('|'));
-check('metrics: blocked-queries card states query-count basis, not a filter link',
-	mNode.textContent.includes('Blocked queries, not unique domains') &&
-	!mNode.textContent.includes('Filter ads / security blocks in the domain list') &&
-	!mNode.textContent.includes('See domains'));
-// Three-tier P1: the range selector must expose every core-legal window up to
-// 24h, and the data-scope note must state the per-panel time basis and the
-// 24h ceiling (so cumulative Prometheus counters are never read as windowed).
-check('metrics: range selector offers 5m..24h core-legal windows',
-	['5 min', '15 min', '30 min', '1 hour', '3 hours', '6 hours', '12 hours', '24 hours']
-		.every(l => mNode.textContent.includes(l)));
-check('metrics: data-scope note states cumulative vs windowed and 24h limit',
-	mNode.textContent.includes('Statistics scope and limits') &&
-	mNode.textContent.includes('Cumulative since core start') &&
-	mNode.textContent.includes('Selected range') &&
-	/24 hours/.test(mNode.textContent));
-// The Active clients table reads the recorder top_clients channel. It used to
-// read a non-existent data.top_clients key and render "No data" even though
-// the recorder returned client rows (the KPI card used the right key, masking
-// the mismatch). Assert the rendered table shows the recorded client.
-const activeClientsBox = Array.from(mNode.querySelectorAll('.oxidns-link-box'))
-	.find(b => /Active clients/.test(b.querySelector('.metric-panel-title')?.textContent || ''));
-check('metrics: Active clients table lists recorder clients, not "No data"',
-	!!activeClientsBox && /192\.168\.1\.20/.test(activeClientsBox.textContent) &&
-	!/No data/.test(activeClientsBox.textContent),
-	activeClientsBox && activeClientsBox.textContent);
-
-// The Live range starts a 30s timer. Leaving the view must clear it: a
-// 0.2.1 leftover kept polling detached DOM after navigating away.
-{
-	const realSetInterval = window.setInterval;
-	const realClearInterval = window.clearInterval;
-	let liveId = 0, liveFn = null, stopped = 0;
-	window.setInterval = (fn, ms) => {
-		if (ms === 30000) { liveFn = fn; return ++liveId; }
-		return realSetInterval(fn, ms);
-	};
-	window.clearInterval = (id) => {
-		if (id === liveId) { stopped++; liveFn = null; }
-		return realClearInterval(id);
-	};
-	try {
-		const liveBtn = Array.from(mNode.querySelectorAll('.oxidns-range-bar button'))
-			.find(b => /Live 30s/.test(b.textContent));
-		check('metrics: range bar offers Live 30s', !!liveBtn);
-		if (liveBtn) liveBtn.click();
-		check('metrics: Live range starts the 30s timer', !!liveFn && stopped === 0);
-		const shellNode = mNode.querySelector('.ox-shell');
-		check('metrics: view root exposes cleanup', !!(shellNode && typeof shellNode.cleanup === 'function'));
-		if (shellNode && typeof shellNode.cleanup === 'function')
-			shellNode.cleanup();
-		check('metrics: host.cleanup clears the Live timer', stopped === 1 && liveFn === null,
-			`stopped=${stopped} timer=${!!liveFn}`);
-		liveFn = null;
-		if (liveBtn) liveBtn.click();
-		check('metrics: Live timer can be restarted after cleanup', !!liveFn);
-		/* Switching Metrics sub-tabs pauses/resumes Live polling. */
-		const tabPane = mNode.querySelector('.oxidns-tab-group');
-		if (tabPane) tabPane.dispatchEvent(new window.CustomEvent('cbi-tab-inactive', { bubbles: true }));
-		check('metrics: inactive tab pauses the Live timer', stopped === 2 && liveFn === null,
-			`stopped=${stopped} timer=${!!liveFn}`);
-		if (tabPane) tabPane.dispatchEvent(new window.CustomEvent('cbi-tab-active', { bubbles: true }));
-		check('metrics: active tab resumes the Live timer', !!liveFn && stopped === 2,
-			`stopped=${stopped} timer=${!!liveFn}`);
-		const liveCallback = liveFn;
-		const detached = mNode.querySelector('.ox-shell');
-		if (detached && detached.parentNode) detached.parentNode.removeChild(detached);
-		await sleep(20);
-		check('metrics: detaching the view clears the Live timer', stopped === 3 && liveFn === null,
-			`stopped=${stopped} timer=${!!liveFn}`);
-		/* A queued timer callback firing after detach must not issue ~10 rpcd
-		 * calls or resurrect the interval (isAttached guard at entry). */
-		calls.length = 0;
-		if (liveCallback) liveCallback();
-		check('metrics: detached Live callback is a no-op',
-			liveFn === null && !calls.some(c => c[0] === 'luci.oxidns'),
-			`timer=${!!liveFn} calls=${calls.length}`);
-		if (detached) mNode.appendChild(detached);
-	}
-	finally {
-		window.setInterval = realSetInterval;
-		window.clearInterval = realClearInterval;
-	}
-}
-
-// Domains tab ("域名分析"): one analysis page with a segmented control —
-// stats / cache / records. The former standalone Records tab is now the
-// "records" segment and renders lazily on first activation. Every data, RPC
-// and interaction contract below is preserved; only the entry point moved.
-calls.length = 0;
-check('metrics: domains tab opened', await openTab('Domains'));
-const domainsPane = () => document.querySelector('#view [data-tab="domains"][data-tab-active="true"]');
-const seg = id => domainsPane()?.querySelector('.ox-seg button[data-seg="' + id + '"]');
-check('metrics: domains tab exposes the three analysis segments',
-	!!seg('stats') && !!seg('cache') && !!seg('records'));
-const analysisPanel = () => domainsPane()?.querySelector('.ox-analysis-body > .domain-panel, .ox-analysis-body > .domain-panel-host > .domain-panel');
-
-// Default segment is "stats": a single top_qnames aggregation, no detail fan-out.
-const statsReady = await waitFor(() => /domains/.test((analysisPanel()?.querySelector(':scope > .metric-note') || {}).textContent || ''), 60000);
-check('metrics: query-statistics segment finished loading', statsReady === true);
-const qnameCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_stats' && c[2].kind === 'top_qnames');
-check('metrics: statistics view is one top_qnames request', qnameCalls.length === 1,
-	JSON.stringify(qnameCalls.map(c => c[2])));
-check('metrics: statistics view does not fan out details',
-	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_record_detail'));
-check('metrics: statistics view does not preload cache entries',
-	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'plugin_api_get' && c[2].action === 'cache_entries'),
-	JSON.stringify(calls.filter(c => c[1] === 'plugin_api_get')));
-check('metrics: statistics view lists a queried name', (analysisPanel() || document).textContent.includes('baidu.com'));
-const duplicateViewSelector = analysisPanel() && Array.from(analysisPanel().querySelectorAll('select'))
-	.find(s => Array.from(s.options || []).some(o => o.value === 'stats'));
-check('metrics: no duplicate in-page domain view selector', !duplicateViewSelector);
-const statsAdv = analysisPanel() && analysisPanel().querySelector('details.ox-adv');
-check('metrics: cache-only filters hidden in statistics view',
-	!!statsAdv && statsAdv.style.display === 'none', statsAdv && statsAdv.style.display);
-
-// Query stats now opens the same detail drawer as cache entries. Rows are
-// not inline expanders; clicking one fetches a single representative record
-// on demand and shows its recorded execution path.
-check('metrics: stats column is labelled 分流标记',
-	/Routing marker/.test((analysisPanel() || document).textContent));
-check('metrics: no inline split-expander rows remain',
-	!analysisPanel() || !analysisPanel().querySelector('tr.ox-split-row'));
-check('metrics: query-stats view has a range selector',
-	!!domainsPane()?.querySelector('.ox-analysis-range .ox-rangebar'));
-const statsRow = analysisPanel() && Array.from(analysisPanel().querySelectorAll('tr.oxidns-clickable'))
-	.find(tr => /baidu\.com/.test(tr.textContent));
-check('metrics: stats domain rows are clickable', !!statsRow);
-calls.length = 0;
-if (statsRow) statsRow.click();
-const statsDetailReady = await waitFor(() => {
-	const m = modal();
-	return !!m && /Query details|查询详情/.test(m.textContent) &&
-		/log_abroad_req|load failed|加载失败/.test(m.textContent);
-}, 10000);
-check('metrics: clicking a stats domain opens the detail drawer', statsDetailReady === true);
-const statsDetailCalls = calls.filter(c => c[0] === 'luci.oxidns' &&
-	(c[1] === 'recorder_record_detail' || c[1] === 'recorder_records'));
-check('metrics: stats detail fetches one historical record on demand',
-	statsDetailCalls.length >= 1 && statsDetailCalls.length <= 2,
-	JSON.stringify(statsDetailCalls.map(c => c[1])));
-const statsDetail = statsDetailReady ? modal() : null;
-const statsDetailText = statsDetail ? statsDetail.textContent : '';
-const sAbroad = statsDetailText.indexOf('log_abroad_req');
-const sOutbound = statsDetailText.indexOf('log_outbound2cn');
-check('metrics: stats detail shows the recorded ordered routing path',
-	sAbroad >= 0 && sOutbound > sAbroad, statsDetailText.slice(0, 300));
-const statsBadge = statsDetail && statsDetail.querySelector('.route-badge');
-check('metrics: stats detail shows the winning category badge',
-	!!statsBadge && statsBadge.textContent.includes('Outbound-to-CN'),
-	statsBadge && statsBadge.textContent);
-ui.hideModal();
-await sleep(100);
-
-// Cache segment: a single cache_entries request, never a detail fan-out.
-calls.length = 0;
-const cacheSeg = seg('cache');
-check('metrics: cache segment opened', !!cacheSeg);
-if (cacheSeg) cacheSeg.click();
+for (const title of [
+	'01 Routing share (exclusive)',
+	'02 Upstream stats (success rate)',
+	'03 Cache statistics by instance',
+	'04 Abroad-to-CN & dynamic learning',
+	'05 Routing share over time'
+])
+	check('statistics: block present: ' + title, mText.includes(title));
+const winBtns = Array.from(mNode.querySelectorAll('.window-bar .segmented button'));
+check('statistics: exactly three time windows', winBtns.length === 3 &&
+	winBtns.map(b => b.textContent.trim()).join('|') === '30 min|1 hour|4 hours',
+	winBtns.map(b => b.textContent.trim()).join('|'));
+check('statistics: no in-page navigation', !mNode.querySelector('li[data-tab], .ox-viewsel'));
+const summaryCalls = calls.filter(c => c[1] === 'stats_summary');
+const statsCalls = calls.filter(c => c[1] === 'recorder_stats');
+check('statistics: one main summary plus three trend slices', summaryCalls.length === 4 &&
+	summaryCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) &&
+		c[2].since_ms < c[2].until_ms && c[2].until_ms - c[2].since_ms <= 14400000),
+	JSON.stringify(summaryCalls.map(c => c[2])));
+check('statistics: recorder_stats only requests plugins in the same window',
+	statsCalls.length === 1 && statsCalls[0][2].kind === 'plugins' &&
+	statsCalls[0][2].since_ms === summaryCalls[0][2].since_ms &&
+	statsCalls[0][2].until_ms === summaryCalls[0][2].until_ms,
+	JSON.stringify(statsCalls.map(c => c[2])));
+winBtns[2].click();
 await sleep(150);
-const cacheAdv = analysisPanel() && analysisPanel().querySelector('details.ox-adv');
-check('metrics: cache filters visible in cache view',
-	!!cacheAdv && cacheAdv.style.display !== 'none', cacheAdv && cacheAdv.style.display);
-const cacheReady = await waitFor(() => /cache entries|Cache empty/.test((analysisPanel()?.querySelector(':scope > .metric-note') || {}).textContent || ''), 60000);
-check('metrics: cache segment finished loading', cacheReady === true);
-const cacheCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'plugin_api_get' && c[2].action === 'cache_entries');
-check('metrics: cache view is a single cache_entries request',
-	cacheCalls.length === 1 && cacheCalls[0][2].tag === 'cache_main' && cacheCalls[0][2].limit === 100,
-	JSON.stringify(cacheCalls.map(c => c[2])));
-check('metrics: cache view lists a cached name', (analysisPanel() || document).textContent.includes('baidu.com'));
-check('metrics: cache table has a freshness column',
-	/Freshness|新鲜度/.test((analysisPanel() || document).textContent));
-check('metrics: cache rows show a fresh/stale badge',
-	!!analysisPanel() && /Fresh|Stale|新鲜|陈旧/.test(analysisPanel().textContent));
-check('metrics: cache view never fans out record details',
-	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_record_detail'));
-
-// Records segment: server-side cursor paging and the on-demand detail drawer.
-calls.length = 0;
-const recordsSeg = seg('records');
-check('metrics: records segment opened', !!recordsSeg);
-if (recordsSeg) recordsSeg.click();
-await sleep(150);
-const recordsPane = () => domainsPane()?.querySelector('.ox-analysis-records .domain-panel');
-const recordsReady = await waitFor(() =>
-	!/Loading/.test((recordsPane()?.querySelector(':scope > .metric-note') || {}).textContent || ''), 60000);
-check('metrics: records segment finished loading', recordsReady === true);
-const recordsCall = calls.find(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_records');
-check('metrics: records are requested with a bounded page size',
-	!!recordsCall && recordsCall[2].limit === 100 && recordsCall[2].qname === '' && recordsCall[2].client_ip === '',
-	JSON.stringify(recordsCall && recordsCall[2]));
-const moreBtn = recordsPane() && Array.from(recordsPane().querySelectorAll('button'))
-	.find(b => b.textContent.trim() === 'Load more');
-if (moreBtn) moreBtn.click();
-await sleep(200);
-const pageCalls = calls.filter(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_records');
-check('metrics: cursor walk stops when the recorder has no next page',
-	pageCalls.length === 2 && !pageCalls[0][2].cursor && !!pageCalls[1][2].cursor &&
-	pageCalls.every(c => c[2].limit === 100), JSON.stringify(pageCalls.map(c => c[2])));
-check('metrics: records segment lists a queried name', (recordsPane() || document.body).textContent.includes('baidu.com'));
-check('metrics: detail is lazy, not one request per row',
-	!calls.some(c => c[0] === 'luci.oxidns' && c[1] === 'recorder_record_detail'));
-const recordRow = Array.from((recordsPane() || document.body).querySelectorAll('.domain-table tr'))
-	.find(tr => /baidu\.com/.test(tr.textContent));
-if (recordRow) recordRow.click();
-const detailReady = await waitFor(() => {
-	const m = modal();
-	return !!m && (m.querySelector('h4') || {}).textContent?.trim() === 'Query details' &&
-		/baidu\.com|load failed/.test(m.textContent);
-}, 10000);
-const detailModal = detailReady ? modal() : null;
-check('metrics: record row opens the execution-path drawer', !!detailModal,
-	detailModal && (detailModal.querySelector('h4') || {}).textContent);
-if (detailModal) {
-	const detailText = detailModal.textContent;
-	const abroadAt = detailText.indexOf('log_abroad_req');
-	const outboundAt = detailText.indexOf('log_outbound2cn');
-	check('metrics: detail loads the clicked record', detailText.includes('baidu.com'),
-		detailText.slice(0, 300));
-	check('metrics: detail keeps the full ordered routing path',
-		abroadAt >= 0 && outboundAt > abroadAt, detailText.slice(0, 300));
-	const detailBadge = detailModal.querySelector('.route-badge');
-	check('metrics: detail header shows the same category badge',
-		!!detailBadge && detailBadge.textContent.includes('Outbound-to-CN'),
-		detailBadge && detailBadge.textContent);
-
-	// Clicking the backdrop (outside .modal) must dismiss the dialog, not just
-	// Esc — the shared modal module owns this so every dialog benefits.
-	const overlayForClick = document.getElementById('modal_overlay');
-	check('modal: overlay is present for backdrop dismissal', !!overlayForClick);
-	if (overlayForClick) {
-		const md = new window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
-		overlayForClick.dispatchEvent(md);
-		await sleep(100);
-	}
-	check('modal: backdrop click dismisses the dialog',
-		!document.body.classList.contains('modal-overlay-active'));
-	ui.hideModal();
-	await sleep(100);
-}
-
-// Last tab: flat metric catalogue. Tabs render lazily on activation, so
-// inspect the live view after activating rather than a fresh render() (which
-// starts again at the first tab and would leave the catalogue unmounted).
-check('metrics: all-metrics tab opened', await openTab('All Metrics'));
-const catReady = await waitFor(() => !!document.querySelector('#view .all-metrics .metric-card'), 5000);
-check('metrics: all-metrics tab rendered its cards', catReady === true);
-const catNode = mNode;
-const catText = catNode.textContent;
-check('metrics: catalogue lists the grouped metric families',
-	/Core KPIs/.test(catText) && /Forwarding and upstream/.test(catText) && /Cache and local answers/.test(catText) &&
-	/Health sentinel/.test(catText) && /System basics/.test(catText), catText.slice(0, 200));
-check('metrics: catalogue shows a search box',
-	!!catNode.querySelector('.all-metrics-search'));
-const catalogueCards = Array.from(catNode.querySelectorAll('.all-metrics .metric-card'));
-check('metrics: catalogue renders one card per family', catalogueCards.length >= 30,
-	String(catalogueCards.length));
-const repeatCards = catalogueCards.filter(c => c.classList.contains('metric-card-repeat'));
-// The test host has no translation catalogues, so _() yields the msgid itself.
-check('metrics: catalogue highlights metrics already on other tabs', repeatCards.length > 0 &&
-	repeatCards.every(c => /View on overview/.test(c.textContent)),
-	repeatCards.slice(0, 2).map(c => c.textContent));
-const serverCard = catalogueCards.find(c => /Total service requests/.test(c.textContent));
-check('metrics: server_request_total is flagged as shown elsewhere',
-	!!serverCard && serverCard.classList.contains('metric-card-repeat'),
-	serverCard && serverCard.textContent);
-const fold = catNode.querySelector('.metric-fold');
-check('metrics: system basics are collapsed by default', !!fold && !fold.open);
-
-// An rpcd-side failure travels as { ok: false, code, message } inside the body.
-// It must become a banner, never a page of zeros that looks like "no traffic".
+const wideSummary = calls.filter(c => c[1] === 'stats_summary')
+	.find(c => c[2].until_ms - c[2].since_ms === 14400000);
+check('statistics: selecting 4 hours sends a 4h window', !!wideSummary,
+	JSON.stringify(calls.filter(c => c[1] === 'stats_summary').slice(-4).map(c => c[2])));
+// Privacy-chain Quad9 upstreams are folded into the abroad upstream so totals
+// stay complete without ever displaying privacy-chain queries themselves.
+SUMMARY_FIXTURE = { ok: true, body: JSON.stringify({ ok: true,
+	tiers: [], region: { total: 100, abroad: { total: 60, share: 60, cache: 30 },
+		cn: { total: 30, share: 30, cache: 20 }, other: { total: 10, share: 10, cache: 0 } },
+	counters: { totals: { forwardQuery: 100 }, upstreams: [
+		{ name: 'quad9_dot_1', query: 40, success: 40, error: 0, latencyCount: 40, latencySumMs: 400 },
+		{ name: 'quad9_dot_abroad', query: 60, success: 59, error: 1, latencyCount: 60, latencySumMs: 600 },
+		{ name: 'google_dot', query: 30, success: 30, error: 0, latencyCount: 30, latencySumMs: 900 }
+	] } }) };
+const foldedData = await metricsView.load();
+const foldedNode = metricsView.render(foldedData);
+const foldedText = foldedNode.textContent;
+check('statistics: privacy Quad9 chain folded into abroad upstream',
+	foldedText.includes('quad9_dot_abroad') && !foldedText.includes('quad9_dot_1') &&
+	foldedText.includes('100'), foldedText.slice(0, 400));
+SUMMARY_FIXTURE = null;
+// An rpcd-side failure must be reported, never shown as a page of zeros.
 RECORDER_FAIL = true;
 const failedData = await metricsView.load();
 RECORDER_FAIL = false;
-const failedNode = metricsView.render(failedData);
-const banner = failedNode.querySelector('.alert-message');
-check('metrics: rpcd ok:false raises the failure banner', !!banner && /invalid_query/.test(banner.textContent),
-	banner && banner.textContent);
-check('metrics: failed channel names its cause', (failedData.errors || []).some(e => /^plugins: /.test(e)),
+check('statistics: rpcd failure is reported to the caller',
+	(failedData.errors || []).some(e => /^stats_plugins: invalid_query/.test(e)),
 	JSON.stringify(failedData.errors));
 
-// The exact case reported after flashing firmware: authenticated core, proxy
-// returns top-level api_auth, page must say api_auth — not "empty response".
-RECORDER_TOP_FAIL = true;
-const authFailData = await metricsView.load();
-RECORDER_TOP_FAIL = false;
-const authFailNode = metricsView.render(authFailData);
-const authBanner = authFailNode.querySelector('.alert-message');
-check('metrics: top-level api_auth is shown verbatim', !!authBanner && /api_auth/.test(authBanner.textContent),
-	authBanner && authBanner.textContent);
-check('metrics: top-level failure is not mislabelled as empty',
-	!authBanner || !/empty or unparseable/.test(authBanner.textContent),
-	authBanner && authBanner.textContent);
-check('metrics: top-level failure names its channel',
-	(authFailData.errors || []).some(e => /^plugins: api_auth/.test(e)),
-	JSON.stringify(authFailData.errors));
 
 // ---- Review fixes: rcode badge, status options, cursor end, cache exact ----
 const recordsPanel = await L.require('view.oxidns.parts.records');
@@ -1370,271 +997,6 @@ check('records: status labels are localisable msgids',
 	statusLabels.includes('Error') && statusLabels.includes('Has response') &&
 	statusLabels.includes('No response') && !statusLabels.includes('all'), statusLabels.join('|'));
 recNode.remove();
-
-// plugins: rules "Load more" must disappear when next_cursor is "" (the
-// recorder mock returns "" for page 2). Open the dynamic rules block.
-await openTab('Plugins');
-const plugReady = await waitFor(() => !!document.querySelector('#view .oxidns-plugins'), 5000);
-check('plugins: control panel rendered', plugReady === true);
-const loadMoreBtns = Array.from(document.querySelectorAll('#view .oxidns-plugins button'))
-	.filter(b => b.textContent.trim() === 'Load more');
-check('plugins: no Load more after empty cursor', loadMoreBtns.length === 0,
-	String(loadMoreBtns.length));
-
-// Plugins page must read in Chinese: action names match what the button does,
-// and the matcher explains itself. No stale "Run now / 立即预热" wording.
-const pluginText = document.querySelector('#view .oxidns-plugins').textContent;
-const pluginBtns = Array.from(document.querySelectorAll('#view .oxidns-plugins button'))
-	.map(b => b.textContent.trim());
-check('plugins: cron button says Run once, not Run now',
-	pluginBtns.includes('Run once') && !pluginBtns.includes('Run now'),
-	JSON.stringify(pluginBtns));
-check('plugins: download button names replace, not bare Download',
-	pluginBtns.includes('Download and replace')
-	&& !pluginBtns.some(t => t === 'Download'), JSON.stringify(pluginBtns));
-check('plugins: matcher explains what it does',
-	pluginText.includes('What this matcher does')
-	&& pluginText.includes('no wanted answer'),
-	String(pluginText.includes('What this matcher does')));
-check('plugins: matcher explains always-true / always-false',
-	pluginText.includes('Always true: every reference is forced to true')
-	&& pluginText.includes('Always false: every reference is forced to false'),
-	String(pluginText.includes('Always true: every reference is forced to true')));
-check('plugins: panel titles are Chinese (scheduled jobs / matcher)',
-	pluginText.includes('Scheduled jobs') && pluginText.includes('Answer completeness matcher'),
-	String(pluginText.includes('Answer completeness matcher')));
-
-// Cache/domain row click must put the FQDN in qname_exact (the core treats it
-// as the exact name, SQL `name_lc = ?`), NOT qname=<fqdn>&qname_exact=true.
-// The latter made every exact lookup return zero records.
-const cacheCallsBefore = calls.filter(c => c[1] === 'recorder_records').length;
-await openTab('Domains');
-const cacheRowReady = await waitFor(() => {
-	const t = document.querySelector('#view .ox-analysis .domain-table');
-	return !!t && Array.from(t.querySelectorAll('td.domain-name')).length > 0;
-}, 5000);
-check('metrics: cache entries row rendered', cacheRowReady === true);
-const cacheRow = document.querySelector('#view .ox-analysis tr.oxidns-clickable');
-if (cacheRow) cacheRow.click();
-await sleep(200);
-const exactCalls = calls.filter(c => c[1] === 'recorder_records').slice(cacheCallsBefore);
-const exactWire = JSON.stringify(exactCalls.map(c => c[2]));
-const exactArg = exactCalls.length ? exactCalls[exactCalls.length - 1][2] : null;
-check('metrics: exact detail uses qname_exact=<FQDN>, not qname+flag',
-	!!exactArg && exactArg.qname_exact === 'baidu.com.' && !exactArg.qname && exactArg.qname_exact !== 'true',
-	exactWire.slice(0, 300));
-
-// Three-tier deployment: both the config and the live Prometheus labels must
-// drive the UI. The regression this guards against is a class disappearing
-// from every panel because one tag spelling was hard-coded.
-THREE_TIER = true;
-RECORDER.plugins = { ok: true, query_total: 1300, stats: [
-	{ kind: 'executor', tag: 'log_cache_cn', executed: 400, query_total: 400 },
-	{ kind: 'executor', tag: 'log_cn_geo_req', executed: 200, query_total: 200 },
-	{ kind: 'executor', tag: 'log_cache_abroad', executed: 300, query_total: 300 },
-	{ kind: 'executor', tag: 'log_abroad_req', executed: 300, query_total: 300 },
-	{ kind: 'executor', tag: 'log_internal', executed: 100, query_total: 100 }
-] };
-PROM_TEXT = PROM + '\n' + [
-	'cache_lookup_total{plugin_tag="cache_cn"} 1000',
-	'cache_hit_total{plugin_tag="cache_cn",kind="fresh"} 800',
-	'cache_hit_total{plugin_tag="cache_cn",kind="stale"} 100',
-	'cache_miss_total{plugin_tag="cache_cn"} 100',
-	'cache_entry_count{plugin_tag="cache_cn"} 4096',
-	'cache_lookup_total{plugin_tag="cache_abroad"} 600',
-	'cache_hit_total{plugin_tag="cache_abroad",kind="fresh"} 300',
-	'cache_entry_count{plugin_tag="cache_abroad"} 2048',
-	'cache_lookup_total{plugin_tag="cache_other"} 200',
-	'cache_hit_total{plugin_tag="cache_other",kind="fresh"} 100',
-	'cache_entry_count{plugin_tag="cache_other"} 512'
-].join('\n');
-const tierData = await metricsView.load();
-check('metrics: three cache instances discovered from config and metrics',
-	(tierData.cacheTags || []).join(',') === 'cache_cn,cache_abroad,cache_other',
-	JSON.stringify(tierData.cacheTags));
-const tierNode = metricsView.render(tierData);
-const tierHost = document.createElement('div');
-tierHost.id = 'tiered-view';
-tierHost.appendChild(tierNode);
-document.body.appendChild(tierHost);
-const tierOverview = Array.from(tierHost.querySelectorAll('li[data-tab] a'))
-	.find(a => a.textContent.trim() === 'Overview');
-if (tierOverview) tierOverview.click();
-await sleep(250);
-const tierText = tierHost.textContent;
-check('metrics: CN requests are counted in the traffic split',
-	/CN 46\.2%/.test(tierText) && /Abroad 46\.2%/.test(tierText), tierText.slice(0, 240));
-check('metrics: deep observations are always visible (no collapsible details)',
-	!!tierHost.querySelector('.ox-details-head') && !tierHost.querySelector('details.ox-details') &&
-	!!tierHost.querySelector('.ox-details-body'), tierHost.querySelectorAll('details').length + ' details');
-const trafficPanel = Array.from(tierHost.querySelectorAll('.metric-panel'))
-	.find(p => /Traffic destination/.test(p.querySelector('.metric-panel-title')?.textContent || ''));
-const donutCentre = trafficPanel && trafficPanel.querySelector('.donut-center-value');
-check('metrics: traffic donut centre uses the exclusive region denominator',
-	!!donutCentre && donutCentre.textContent.trim() === '1,300',
-	donutCentre && donutCentre.textContent);
-const routingPanel = Array.from(tierHost.querySelectorAll('.metric-panel'))
-	.find(p => /Routing share \(exclusive\)/.test(p.querySelector('.metric-panel-title')?.textContent || ''));
-const routingLegend = routingPanel && routingPanel.querySelector('.stack-legend');
-check('metrics: routing share excludes cumulative Prometheus block subtraction',
-	!!routingPanel && !!routingLegend && !/Block\s*5\b/.test(routingLegend.textContent) &&
-	/Cumulative blocks \(not in window share\)/.test(routingPanel.textContent),
-	routingPanel && routingPanel.textContent.slice(0, 400));
-check('metrics: three ratio charts and the diagnostics panel render',
-	tierText.includes('Class request share') && tierText.includes('Cache share') &&
-	tierText.includes('Cache hit rate') && tierText.includes('Data fetch diagnostics'),
-	tierText.slice(0, 400));
-check('metrics: ratio matrix separates hit rate from cache share',
-	tierText.includes('Cache statistics by class') && tierText.includes('Upstream share') &&
-	tierText.includes('Class request share'), tierText.slice(0, 400));
-check('metrics: range bar offers live mode and a custom window',
-	tierText.includes('Live 30s') && !!tierHost.querySelector('input[type="datetime-local"]'));
-const tierDonuts = tierHost.querySelectorAll('.metric-donut');
-check('metrics: donut charts are actually drawn', tierDonuts.length >= 6,
-	String(tierDonuts.length));
-
-// Domain panel: the aggregate cache view must query every instance so a CN
-// entry is never hidden by the legacy pin to cache_main/cache_cn.
-calls.length = 0;
-const segCache = Array.from(tierHost.querySelectorAll('.ox-seg button'))
-	.find(b => b.textContent.trim() === 'Cache entries');
-if (segCache) segCache.click();
-await sleep(250);
-const cacheSelect = tierHost.querySelector('.domain-filters select');
-check('metrics: cache instance selector includes All caches',
-	!!cacheSelect && Array.from(cacheSelect.options || []).some(o => o.value === '__all__'),
-	cacheSelect && cacheSelect.innerHTML);
-if (cacheSelect) {
-	cacheSelect.value = '__all__';
-	cacheSelect.dispatchEvent(new window.Event('change'));
-	await sleep(300);
-}
-const entryCalls = calls.filter(c => c[1] === 'plugin_api_get' && c[2].action === 'cache_entries');
-const entryTags = entryCalls.map(c => c[2].tag);
-check('metrics: aggregate cache view queries all three instances',
-	[ 'cache_cn', 'cache_abroad', 'cache_other' ].every(t => entryTags.includes(t)),
-	JSON.stringify(entryTags.slice(-6)));
-
-// ----------------------------------------------------------------------------
-// Prewarm pool (fourth cache instance) — 2026-12-21. cache_warm is a SLICE of
-// Abroad: the abroad card/matrix must show the combined total (abroad + warm)
-// so it matches the pre-split numbers, while a dedicated prewarm card shows
-// cache_warm alone. Recorder tags are unchanged (no log_cache_warm), so L1/L2
-// traffic figures must stay identical to the three-tier case.
-FOUR_TIER = true;
-PROM_TEXT = PROM + '\n' + [
-	'cache_lookup_total{plugin_tag="cache_cn"} 1000',
-	'cache_hit_total{plugin_tag="cache_cn",kind="fresh"} 800',
-	'cache_hit_total{plugin_tag="cache_cn",kind="stale"} 100',
-	'cache_miss_total{plugin_tag="cache_cn"} 100',
-	'cache_entry_count{plugin_tag="cache_cn"} 4096',
-	'cache_lookup_total{plugin_tag="cache_abroad"} 600',
-	'cache_hit_total{plugin_tag="cache_abroad",kind="fresh"} 300',
-	'cache_entry_count{plugin_tag="cache_abroad"} 2048',
-	'cache_lookup_total{plugin_tag="cache_warm"} 400',
-	'cache_hit_total{plugin_tag="cache_warm",kind="fresh"} 380',
-	'cache_hit_total{plugin_tag="cache_warm",kind="stale"} 10',
-	'cache_miss_total{plugin_tag="cache_warm"} 10',
-	'cache_entry_count{plugin_tag="cache_warm"} 1024',
-	'cache_lookup_total{plugin_tag="cache_other"} 200',
-	'cache_hit_total{plugin_tag="cache_other",kind="fresh"} 100',
-	'cache_entry_count{plugin_tag="cache_other"} 512'
-].join('\n');
-const fourData = await metricsView.load();
-check('prewarm: four cache instances discovered',
-	(fourData.cacheTags || []).join(',') === 'cache_cn,cache_abroad,cache_other,cache_warm',
-	JSON.stringify(fourData.cacheTags));
-const fourNode = metricsView.render(fourData);
-const fourHost = document.createElement('div');
-fourHost.id = 'four-tier-view';
-fourHost.appendChild(fourNode);
-document.body.appendChild(fourHost);
-const fourOverview = Array.from(fourHost.querySelectorAll('li[data-tab] a'))
-	.find(a => a.textContent.trim() === 'Overview');
-if (fourOverview) fourOverview.click();
-await sleep(250);
-const fourText = fourHost.textContent;
-// Abroad combined lookup = 600 + 400 = 1,000; hits fresh 300+380=680, stale 10.
-// The dedicated prewarm card shows cache_warm alone: 400 lookups, 390 hits.
-check('prewarm: dedicated prewarm cache card renders with its own numbers',
-	/Prewarm cache/.test(fourText) && fourText.includes('400') && /97\.5%/.test(fourText),
-	fourText.slice(fourText.indexOf('Prewarm'), fourText.indexOf('Prewarm') + 220));
-check('prewarm: prewarm card states its Abroad-tier inclusion',
-	/counted inside the Abroad tier/.test(fourText),
-	fourText.slice(fourText.indexOf('Foreign prewarm pool'), fourText.indexOf('Foreign prewarm pool') + 180));
-check('prewarm: abroad numbers stay identical to the pre-split total (600+400=1000)',
-	fourText.includes('1,000') && /68\.0%|69\.0%/.test(fourText),
-	fourText.slice(fourText.indexOf('Abroad'), fourText.indexOf('Abroad') + 260));
-check('prewarm: diagnostics lists cache_warm lookup separately',
-	fourText.includes('Lookup count cache_warm'), fourText.slice(-400));
-// Domain panel: a combined Abroad view and the standalone cache_warm option.
-calls.length = 0;
-const fourDomainsTab = Array.from(fourHost.querySelectorAll('li[data-tab] a'))
-	.find(a => a.textContent.trim() === 'Domains');
-if (fourDomainsTab) fourDomainsTab.click();
-await sleep(250);
-const fourSel = fourHost.querySelector('.domain-filters select');
-check('prewarm: domain selector offers combined Abroad view and cache_warm',
-	!!fourSel && Array.from(fourSel.options || []).some(o => o.value === '__abroad__') &&
-	Array.from(fourSel.options || []).some(o => o.value === 'cache_warm'),
-	fourSel && fourSel.innerHTML);
-if (fourSel) {
-	fourSel.value = '__abroad__';
-	fourSel.dispatchEvent(new window.Event('change'));
-	await sleep(300);
-}
-const abroadCallTags = calls.filter(c => c[1] === 'plugin_api_get' && c[2].action === 'cache_entries')
-	.map(c => c[2].tag);
-check('prewarm: combined Abroad domain view queries abroad + warm only',
-	abroadCallTags.includes('cache_abroad') && abroadCallTags.includes('cache_warm') &&
-	!abroadCallTags.includes('cache_cn') && !abroadCallTags.includes('cache_other'),
-	JSON.stringify(abroadCallTags));
-
-// P3-4 migration: when stats_summary returns a valid口径 document the browser
-// must render the SERVER numbers, not re-parse PROM_TEXT. Deliberately distinct
-// values (CN lookup 4242, Abroad 9999) cannot come from the local fixture, so
-// seeing them proves the backend口径 is authoritative.
-SUMMARY_FIXTURE = { ok: true, ts: 1,
-	tiers: [
-		{ tag: 'cache_cn', role: 'cn', lookup: 4242, fresh: 4000, stale: 0, miss: 242, entries: 4096, size: 8192, usedPct: 50, hitRate: 94.3 },
-		{ tag: 'cache_abroad', role: 'abroad', lookup: 9999, fresh: 8000, stale: 100, miss: 99, entries: 3072, size: 6144, usedPct: 50, hitRate: 81, members: [] }
-	],
-	region: { total: 4242,
-		abroad: { cache: 2000, req: 1000, total: 3000, share: 70.7, cachePct: 66.7, reqPct: 33.3 },
-		cn: { cache: 1000, req: 242, total: 1242, share: 29.3, cachePct: 80.5, reqPct: 19.5, geoReq: 242, learnedReq: 0 },
-		other: { total: 0, share: 0 },
-		found: { cnCache: 1000, cnRequest: 242, abroadCache: 2000, abroadRequest: 1000, other: 0 } },
-	counters: {
-		totals: { serverRequests: 0, queryTotal: 777777, lookup: 4242, hitFresh: 4000, hitStale: 0,
-			forwardQuery: 5555, incompleteAlias: 0, expired: 0, insert: 0, entries: 4096,
-			lazyStarted: 0, lazySuccess: 0, hostsHit: 0, hostsMiss: 0, reverseEntries: 0,
-			queryError: 0, serverFailed: 0, forwardError: 0, forwardTimeout: 0,
-			blackhole: 8895, reloadError: 0, cronError: 0, inflight: 0 },
-		blocked: { ads: 8888, sec: 7, total: 8895, recorded: 8895, prom: 0 },
-		upstreams: [ { name: 'mock-upstream', query: 5555, success: 5000,
-			error: 5, latencyCount: 5000, latencySumMs: 10000 } ] } };
-FOUR_TIER = false; THREE_TIER = false;   // single legacy cache locally; summary overrides it
-const sData = await metricsView.load();
-const sNode = metricsView.render(sData);
-const sHost = document.createElement('div'); sHost.appendChild(sNode); document.body.appendChild(sHost);
-const sOverview = Array.from(sHost.querySelectorAll('li[data-tab] a')).find(a => a.textContent.trim() === 'Overview');
-if (sOverview) sOverview.click();
-await sleep(250);
-const sText = sHost.textContent;
-check('stats_summary: browser renders backend cache口径 (CN lookup 4242, Abroad 9999)',
-	sText.includes('4,242') && sText.includes('9,999'),
-	sText.slice(sText.indexOf('Cache statistics'), sText.indexOf('Cache statistics') + 400));
-// O6: the Counter / blocking / upstream panels must consume the same document
-// instead of recomputing口径 from PROM_TEXT.
-check('stats_summary: browser renders backend counters (777777 queries, 8895 blocked, mock upstream 5555)',
-	sText.includes('777,777') && sText.includes('8,895') && sText.includes('mock-upstream') && sText.includes('5,555'),
-	sText.slice(0, 500));
-const sDonut = Array.from(sHost.querySelectorAll('.metric-panel'))
-	.find(p => /Traffic destination/.test(p.querySelector('.metric-panel-title')?.textContent || ''))
-	?.querySelector('.donut-center-value');
-check('stats_summary: donut centre uses the backend region denominator',
-	!!sDonut && sDonut.textContent.trim() === '4,242', sDonut && sDonut.textContent);
-SUMMARY_FIXTURE = null;
 
 // ------------------------------------------------------------- Ace YAML editor
 const cfgPanel = await L.require('view.oxidns.parts.config');

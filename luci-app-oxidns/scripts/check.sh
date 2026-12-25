@@ -260,41 +260,27 @@ if grep -qE 'pidof oxidns|pgrep -x oxidns' "$RPCD_SRC"; then
 	echo "error: process discovery must not use pidof/pgrep, only /proc" >&2
 	exit 1
 fi
-# [Metrics] blocked totals must survive a missing recorder row, and the
-# outbound2cn stage must outrank the earlier abroad log in domain filtering.
-grep -q 'blackhole_block_total' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q "'log_outbound2cn': _('Outbound-to-CN')" htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'callDetail(id)' htdocs/luci-static/resources/view/oxidns/metrics.js
-# [DNS analysis tabs] records stay server-driven and connected to the detail
-# drawer and runtime rule action; no per-row detail N+1. The former standalone
-# "query" tab duplicated the diagnostics core probe and is now a plugins tab.
-grep -q "id: 'records'" htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q "id: 'plugins'" htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'recordsPanel.render' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'pluginsPanel.render' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'oxidns-record-filter' htdocs/luci-static/resources/view/oxidns/metrics.js
+# [Statistics view] five summary blocks, three time windows, no in-page nav.
+STATS='htdocs/luci-static/resources/view/oxidns/metrics.js'
+for S_TOKEN in "key: '30m', label: _('30 min')" "key: '1h',  label: _('1 hour')" \
+	"key: '4h',  label: _('4 hours')" "01 Routing share (exclusive)" \
+	"02 Upstream stats (success rate)" "03 Cache statistics by instance" \
+	"04 Abroad-to-CN & dynamic learning" "05 Routing share over time" \
+	"tag: 'log_cn_apple_req'" "'quad9_dot_1': 'quad9_dot_abroad'" \
+	"callSummary(range.since, range.until)" \
+	"callStats('plugins', range.since, range.until)" \
+	"shell.wrap('metrics', host)"; do
+	grep -qF "$S_TOKEN" "$STATS" || { echo "statistics view missing: $S_TOKEN" >&2; exit 1; }
+done
+if grep -qE "key: '(10m|15m|24h)'|setView\(|ox-viewsel" "$STATS"; then
+	echo "statistics view still carries old metrics navigation or windows" >&2
+	exit 1
+fi
 grep -q 'addRuleDialog' htdocs/luci-static/resources/view/oxidns/parts/plugins.js
-grep -q 'failureRate' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'function downloadCsv' htdocs/luci-static/resources/view/oxidns/parts/records.js
-# Domain rows open the same detail drawer as cache rows. The drawer fetches
-# one representative record on demand; the aggregate table never fans out.
-grep -q "showRecordDetail({ 'qname': r.key, 'exact': true })" htdocs/luci-static/resources/view/oxidns/metrics.js
-if grep -q 'function loadDomainSample' htdocs/luci-static/resources/view/oxidns/metrics.js; then
-	echo 'metrics.js still has the removed inline split-marker loader' >&2
-	exit 1
-fi
-grep -q 'function routingSteps' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'function routeBadges' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'function setView(id)' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'more.style.display = cacheView' htdocs/luci-static/resources/view/oxidns/metrics.js
-if grep -q 'ox-viewsel' htdocs/luci-static/resources/view/oxidns/metrics.js; then
-	echo "metrics.js still renders a duplicate in-page view selector" >&2
-	exit 1
-fi
-grep -q "tag: 'log_outbound2cn', name: _('Outbound-to-CN')" htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q '.oxidns-ui .route-badge{' htdocs/luci-static/resources/view/oxidns/styles.js
-if grep -q 'ox-split-title' htdocs/luci-static/resources/view/oxidns/metrics.js htdocs/luci-static/resources/view/oxidns/styles.js; then
-	echo 'ox-split-title markup/style must stay removed with inline expansion' >&2
+if grep -q 'ox-split-title' htdocs/luci-static/resources/view/oxidns/styles.js; then
+	echo 'ox-split-title style must stay removed' >&2
 	exit 1
 fi
 grep -q 'core_probe' "$RPCD_SRC"
@@ -303,15 +289,6 @@ grep -q 'core_probe' "$RPCD_SRC"
 grep -q 'cache_delete_filter' "$RPCD_SRC"
 grep -q 'missing_filter' "$RPCD_SRC"
 grep -q 'answer_ip' "$RPCD_SRC"
-grep -q 'cache_delete_filter' htdocs/luci-static/resources/view/oxidns/metrics.js
-# [Metrics catalogue] last tab must reuse the Prometheus snapshot only, mark
-# families already shown on earlier tabs, and keep system basics collapsed.
-grep -q 'function buildAllMetrics' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q "id: 'all-metrics'" htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'var SHOWN_METRICS' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'metric-card-repeat' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'collapsed: true' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'network_resolver_refresh_latency_ms_total' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'metric-card-repeat' htdocs/luci-static/resources/view/oxidns/styles.js
 # Boot self-heal: missing/unsafe/incomplete credential files must be
 # regenerated before procd builds the env, otherwise a fresh firmware with an
@@ -1345,12 +1322,10 @@ for pat in \
 done
 METJ=htdocs/luci-static/resources/view/oxidns/metrics.js
 for pat in \
-	"if (/warm/i.test(tag)) return 'warm'" \
-	'function logicalTiers(tiers)' \
-	'hasWarmTier(tiers)' \
-	"value': '__abroad__'" \
-	'ox-warm-card'; do
-	grep -qF -- "$pat" "$METJ" || { echo "warm pool: frontend missing: $pat" >&2; exit 1; }
+	"if (role === 'warm') return _('Abroad / prewarm')" \
+	"tiers[i].role === 'warm'" \
+	"abLookup ? abCachePct * num(t.lookup) / abLookup : 0"; do
+	grep -qF -- "$pat" "$METJ" || { echo "warm pool: statistics view missing: $pat" >&2; exit 1; }
 done
 # Per-tag lazy must distinguish cache_warm (86700) from the other instances.
 python3 - <<'PY' || { echo "warm pool: per-tag lazy parser broken" >&2; exit 1; }
@@ -1420,8 +1395,6 @@ grep -q 'prewarm_busy:' htdocs/luci-static/resources/view/oxidns/parts/prewarm.j
 	{ echo "prewarm UI must map prewarm_busy to a readable message" >&2; exit 1; }
 grep -q 'callLongRpc(PREWARM_PRUNE_RPC' htdocs/luci-static/resources/view/oxidns/parts/prewarm.js || \
 	{ echo "check & prune must use the long-timeout RPC" >&2; exit 1; }
-grep -q 'resolveCacheTags(data.configTags' htdocs/luci-static/resources/view/oxidns/metrics.js || \
-	{ echo "Live refresh must re-derive cache tags from config, not accumulate them" >&2; exit 1; }
 grep -q 'SS_RESPONSE=' "$RPCD_LIB_DIR/40-observability.sh" || \
 	{ echo "stats_summary must return its own window document, not re-read the rolling cache" >&2; exit 1; }
 # Offline functional test: acquire -> second acquire busy -> release -> re-acquire.
@@ -3475,37 +3448,21 @@ if printf '%s\n' "$AL_FN" | grep -qE "awk '"; then
 	exit 1
 fi
 
-# [Region aggregation] The overview regroups the exclusive routing tags into
-# three totals (abroad / domestic / other) as donut charts. Each total shows a
-# count and a share of the overall total; abroad/domestic further split into
-# cache vs request percentages summing to 100. Other is derived by subtraction.
+# [Statistics view] exclusive routing tags include Apple direct; privacy-chain
+# Quad9 upstreams fold into the abroad upstream; cache_warm is not double-counted.
 METRICS='htdocs/luci-static/resources/view/oxidns/metrics.js'
-for REGION_STEP in 'function regionShares(stats, total)' \
-	"statTags(stats, CLASS_TAGS.abroadCache)" "statTags(stats, CLASS_TAGS.abroadRequest)" \
-	"statTags(stats, CLASS_TAGS.cnCache)" "statTags(stats, CLASS_TAGS.cnRequest)" \
-	"statTag(stats, 'log_cn_geo_req')" \
-	"statTag(stats, 'log_cn_learned_req')" \
-	'var cnReq       = statTags(stats, CLASS_TAGS.cnRequest)' \
-	'var otherTotal  = otherTags || Math.max(0, total - abroadTotal - cnTotal)' \
-	'cachePct: t ? cache / t * 100 : 0' 'reqPct: t ? req / t * 100 : 0' \
-	'function svgDonut(slices, centerValue, centerSub, opts)' \
-	'function splitBlock(title, sup, r, cacheColor, reqColor)' \
-	"splitBlock(_('Abroad total'), '1', region.abroad, 3, 4)" \
-	"splitBlock(_('CN total'), '2', region.cn, 2, 1)" \
-	'Abroad total = abroad cache + abroad request' \
-	'CN total = CN cache + CN request (geosite hit + learned + Apple CN)' \
-	'Other total = block + security block + local answer + internal group + internal cache (explicit tags; subtraction fallback)'; do
-	grep -qF "$REGION_STEP" "$METRICS" || {
-		echo "metrics.js lost region-aggregation step: $REGION_STEP" >&2
+for STAT_STEP in \
+	"tag: 'log_cn_apple_req'" \
+	"'quad9_dot_1': 'quad9_dot_abroad'" \
+	"'quad9_dot_2': 'quad9_dot_abroad'" \
+	"function foldUpstreams(list)" \
+	"function svgDonut(slices, centerValue, centerSub)" \
+	"abLookup ? abCachePct * num(t.lookup) / abLookup : 0"; do
+	grep -qF "$STAT_STEP" "$METRICS" || {
+		echo "statistics view lost aggregation step: $STAT_STEP" >&2
 		exit 1
 	}
 done
-# Health cards render "A / B" counter pairs; the badge must inspect every
-# counter instead of parseFloat() on the formatted string (which saw only A).
-grep -qF 'var bad = values.some(function(v) { return Number(v) > 0; })' "$METRICS" || {
-	echo "metrics.js health badges lost multi-counter check" >&2
-	exit 1
-}
 # Donut stroke classes and layout must exist in the shared stylesheet, scoped
 # under the design-system root so the skin cannot leak into the LuCI theme.
 STYLES='htdocs/luci-static/resources/view/oxidns/styles.js'
@@ -3528,22 +3485,8 @@ for DEEP_CSS in '.oxidns-ui .ox-ratio-panels{margin-top:12px;grid-template-colum
 		exit 1
 	}
 done
-grep -qF "'class': 'metric-panels ox-deep-grid'" "$METRICS" || {
-	echo "metrics.js lost the balanced deep-observations grid" >&2
-	exit 1
-}
-if grep -qF 'metric-stack' "$METRICS"; then
-	echo "metrics.js regressed to nested metric-stack in deep observations" >&2
-	exit 1
-fi
-# Deep observations must be always visible, not wrapped in a collapsible details.
-grep -qF "'class': 'ox-details-head'" "$METRICS" || {
-	echo "metrics.js lost the always-visible deep-observations header" >&2
-	exit 1
-}
-if grep -qF "E('details', { 'class': 'ox-details'" "$METRICS" || \
-   grep -qF '.oxidns-ui .ox-details>summary' "$STYLES"; then
-	echo "deep observations still has a collapsible details wrapper" >&2
+if grep -qF '.oxidns-ui .ox-details>summary' "$STYLES"; then
+	echo "styles.js still has a collapsible details wrapper" >&2
 	exit 1
 fi
 # Design tokens and the scope function must be present. Tokens now bind to
@@ -3577,24 +3520,11 @@ for METHOD in plugin_api_get plugin_api_mutate; do
 done
 python3 -m json.tool "$ACL" >/dev/null || { echo "ACL JSON invalid" >&2; exit 1; }
 
-# The domains tab must stay single-request per view: cache_entries by default,
-# top_qnames for stats. The old 400-detail N+1 classifier must never return.
-for TOKEN in "callPluginGet('cache_entries'" "callStats('top_qnames'" \
-	'function showRecordDetail(' "_('Execution path (')" 'oxidns-steps'; do
-	grep -qF "$TOKEN" "$METRICS" || { echo "metrics.js missing fast-view contract: $TOKEN" >&2; exit 1; }
-done
-if grep -qE 'LIMIT = 400|CONCURRENCY = 6|classifyRecords' "$METRICS"; then
-	echo "metrics.js regressed to per-domain detail N+1" >&2
-	exit 1
-fi
 PLUGINS_JS='htdocs/luci-static/resources/view/oxidns/parts/plugins.js'
 [ -f "$PLUGINS_JS" ] || { echo "missing plugins runtime panel" >&2; exit 1; }
 for TOKEN in 'plugin_api_get' 'plugin_api_mutate' 'cron_run' 'rules_clear'; do
 	grep -qF "$TOKEN" "$PLUGINS_JS" || { echo "plugins.js missing $TOKEN" >&2; exit 1; }
 done
-# Cache clearing lives in one place only: the Domains > Cache view. The plugin
-# runtime panel must not duplicate a second clear-cache entry point.
-grep -qF 'cache_flush' "$METRICS"
 if grep -qF "confirmMutate(_('Flush all cache entries?')" "$PLUGINS_JS"; then
 	echo "plugins.js still duplicates the cache-clear action" >&2
 	exit 1
@@ -3701,9 +3631,6 @@ fi
 # [full-review 2026-12] regression guards for the repository-wide audit.
 # H1: pending reloads are replayed even when the in-flight response was
 # superseded. The final .then must not early-return before clearing busy.
-grep -q 'var current = token === state.cacheSeq;' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'if (pending) runCache(pending, ++state.cacheSeq);' htdocs/luci-static/resources/view/oxidns/metrics.js
-grep -q 'runStats(++state.statsSeq)' htdocs/luci-static/resources/view/oxidns/metrics.js
 grep -q 'var current = token === state.loadSeq;' htdocs/luci-static/resources/view/oxidns/parts/records.js
 # H2: settings_read must never echo the download proxy (it may embed user:pass).
 awk '/^emit_settings_read\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$RPCD_SRC" |

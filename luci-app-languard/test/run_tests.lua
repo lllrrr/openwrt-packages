@@ -859,7 +859,7 @@ check("presence marks disconnected QNAP offline cleanly after 2 consecutive L2 p
 	and qnap_off == 1)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
-check("zora.version returns 3.4.0", verm == "3.4.0")
+check("zora.version returns 3.5.0", verm == "3.5.0")
 check("compare_semver equal without/with v",
 	sysm.compare_semver("3.1.0", "3.1.0") == 0
 	and sysm.compare_semver("v3.1.0", "3.1.0") == 0
@@ -880,19 +880,19 @@ sysm.setup({
 	deps = { read_all = deps.read_all, load_json_map = deps.load_json_map, save_json_map = deps.save_json_map },
 })
 check("current_version falls back to zora.version when version file missing",
-	sysm.current_version() == "3.4.0")
+	sysm.current_version() == "3.5.0")
 local vf = io.open(ver_f, "w")
 if vf then vf:write("  3.2.1 \n"); vf:close() end
 check("current_version reads and trims version file",
 	sysm.current_version() == "3.2.1")
 local vf2 = io.open(ver_f, "w")
 if vf2 then vf2:write("   \n"); vf2:close() end
-check("current_version falls back to 3.4.0 when version file is blank",
-	sysm.current_version() == "3.4.0")
+check("current_version falls back to 3.5.0 when version file is blank",
+	sysm.current_version() == "3.5.0")
 
 local ust_idle = sysm.updatestatus()
 check("updatestatus returns idle + current when status file absent",
-	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.4.0")
+	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.5.0")
 
 local bad_tag1 = sysm.updateapply("3.2.0; rm -rf /")
 local bad_tag2 = sysm.updateapply("$(id)")
@@ -917,9 +917,9 @@ sysm.setup({
 	},
 })
 os.execute = function() return 0 end
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.5.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.6.0\n"
 local ok_u1, u1 = pcall(sysm.updatecheck, true)
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.4.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.5.0\n"
 local ok_u2, u2 = pcall(sysm.updatecheck, true)
 mock_red_line = "302 https://github.com/rheatin/zora/releases\n"
 local ok_u3, u3 = pcall(sysm.updatecheck, true)
@@ -928,12 +928,12 @@ local ok_u4, u4 = pcall(sysm.updatecheck, true)
 os.execute = orig_exec
 check("updatecheck 403 falls back to redirect & detects newer version",
 	ok_u1 and u1 and u1.status == "update_available" and u1.has_update == true
-	and u1.latest == "3.5.0" and u1.tag_name == "v3.5.0"
-	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.5.0"
-	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.5.0/zora-3.5.0.tar.gz"
-	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.5.0/zora-3.5.0.tar.gz.sha256")
+	and u1.latest == "3.6.0" and u1.tag_name == "v3.6.0"
+	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.6.0"
+	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.6.0/zora-3.6.0.tar.gz"
+	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.6.0/zora-3.6.0.tar.gz.sha256")
 check("updatecheck 403 redirect same version reports up_to_date",
-	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.4.0")
+	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.5.0")
 check("updatecheck 403 redirect to /releases reports no_release",
 	ok_u3 and u3 and u3.status == "no_release" and u3.has_update == false)
 check("updatecheck 403 with unreachable redirect reports offline HTTP 403",
@@ -1594,6 +1594,102 @@ end
 			local ac_prio = classify_fn(prio_apps, "tcp", 443, "114.94.64.6", "appleconnect.apple.com")
 			check("classify_flow suffix_match beats bare idx.label (appleconnect.apple.com -> APPLE-CN over 'apple')",
 				ac_prio ~= nil and ac_prio.name == "APPLE-CN")
+
+			-- 11f. Two-tier IDX.appip_lookup + IDX.is_learnable_app_ip hygiene guard
+			check("IDX.is_learnable_app_ip accepts routable public IPv4 addresses",
+				IDX_t.is_learnable_app_ip("123.125.103.173") == true
+				and IDX_t.is_learnable_app_ip("140.82.113.4") == true
+				and IDX_t.is_learnable_app_ip("100.63.0.1") == true
+				and IDX_t.is_learnable_app_ip("172.15.0.1") == true
+				and IDX_t.is_learnable_app_ip("172.32.0.1") == true
+				and IDX_t.is_learnable_app_ip("198.20.0.1") == true)
+			check("IDX.is_learnable_app_ip rejects private, loopback, fake-IP, CGNAT, multicast, non-IPv4, and public DNS",
+				IDX_t.is_learnable_app_ip("") == false
+				and IDX_t.is_learnable_app_ip(nil) == false
+				and IDX_t.is_learnable_app_ip("2001:db8::1") == false
+				and IDX_t.is_learnable_app_ip("1.2.3.256") == false
+				and IDX_t.is_learnable_app_ip("0.0.0.0") == false
+				and IDX_t.is_learnable_app_ip("127.0.0.1") == false
+				and IDX_t.is_learnable_app_ip("10.0.0.1") == false
+				and IDX_t.is_learnable_app_ip("192.168.1.50") == false
+				and IDX_t.is_learnable_app_ip("172.16.0.1") == false
+				and IDX_t.is_learnable_app_ip("172.31.255.254") == false
+				and IDX_t.is_learnable_app_ip("169.254.1.1") == false
+				and IDX_t.is_learnable_app_ip("100.64.0.1") == false
+				and IDX_t.is_learnable_app_ip("100.127.255.1") == false
+				and IDX_t.is_learnable_app_ip("198.18.0.1") == false
+				and IDX_t.is_learnable_app_ip("198.19.255.1") == false
+				and IDX_t.is_learnable_app_ip("224.0.0.1") == false
+				and IDX_t.is_learnable_app_ip("1.1.1.1") == false
+				and IDX_t.is_learnable_app_ip("1.0.0.1") == false
+				and IDX_t.is_learnable_app_ip("8.8.8.8") == false
+				and IDX_t.is_learnable_app_ip("8.8.4.4") == false
+				and IDX_t.is_learnable_app_ip("9.9.9.9") == false
+				and IDX_t.is_learnable_app_ip("149.112.112.112") == false
+				and IDX_t.is_learnable_app_ip("223.5.5.5") == false
+				and IDX_t.is_learnable_app_ip("223.6.6.6") == false
+				and IDX_t.is_learnable_app_ip("119.29.29.29") == false
+				and IDX_t.is_learnable_app_ip("114.114.114.114") == false
+				and IDX_t.is_learnable_app_ip("180.76.76.76") == false)
+
+			local tier_apps = {
+				seq = 4,
+				apps = {
+					{ id = 1, name = "CuratedApp", class = "other", curated = true, generic = false, sigs = { { host = "curated.example" } } },
+					{ id = 2, name = "XIAOMI", class = "other", feed = "16", generic = true, sigs = { { host = "mi.com" } } },
+					{ id = 3, name = "CLOUDFLARE", class = "other", feed = "16", generic = true, sigs = { { host = "cloudflare.com" } } },
+					{ id = 4, name = "APPLE", class = "other", feed = "16", generic = true, sigs = { { host = "apple.com" } } },
+				},
+			}
+			IDX_t.appips = {
+				CuratedApp = { "203.0.113.10", "1.1.1.1", "198.18.0.1", "192.168.1.50" },
+				XIAOMI = { "123.125.103.173", "123.125.103.173", "203.0.113.10" },
+				CLOUDFLARE = { "104.16.1.1" },
+				APPLE = { "104.16.1.1" },
+			}
+			IDX_t.appip_rev = nil
+			IDX_t.appip_rev_gen = nil
+			IDX_t.appip_src = nil
+
+			local t1_hit = IDX_t.appip_lookup(tier_apps, "203.0.113.10")
+			local t1_cls, t1_conf = classify_fn(tier_apps, "tcp", 443, "203.0.113.10", "")
+			check("IDX.appip_lookup Tier 1 non-generic learned IP beats Tier 2 generic",
+				t1_hit ~= nil and t1_hit.name == "CuratedApp"
+				and t1_cls ~= nil and t1_cls.name == "CuratedApp" and t1_conf == "high")
+
+			local t2_hit = IDX_t.appip_lookup(tier_apps, "123.125.103.173")
+			local t2_cls, t2_conf = classify_fn(tier_apps, "tcp", 443, "123.125.103.173", "")
+			check("IDX.appip_lookup Tier 2 resolves unambiguous single-owner generic IP (XIAOMI 123.125.103.173)",
+				t2_hit ~= nil and t2_hit.name == "XIAOMI"
+				and t2_cls ~= nil and t2_cls.name == "XIAOMI" and t2_conf == "high")
+
+			local t2_amb = IDX_t.appip_lookup(tier_apps, "104.16.1.1")
+			local t2_amb_cls = classify_fn(tier_apps, "tcp", 443, "104.16.1.1", "")
+			check("IDX.appip_lookup Tier 2 returns nil for ambiguous IP claimed by two generic apps",
+				t2_amb == nil and t2_amb_cls == nil)
+
+			check("IDX.appip_lookup ignores polluted IPs (1.1.1.1, 198.18.0.1, 192.168.1.50)",
+				IDX_t.appip_lookup(tier_apps, "1.1.1.1") == nil
+				and IDX_t.appip_lookup(tier_apps, "198.18.0.1") == nil
+				and IDX_t.appip_lookup(tier_apps, "192.168.1.50") == nil
+				and classify_fn(tier_apps, "tcp", 443, "1.1.1.1", "") == nil
+				and classify_fn(tier_apps, "tcp", 443, "198.18.0.1", "") == nil
+				and classify_fn(tier_apps, "tcp", 443, "192.168.1.50", "") == nil)
+
+			-- Reset synthetic appips before subsequent liveflows checks
+			IDX_t.appips = {}
+			IDX_t.appip_rev = nil
+			IDX_t.appip_rev_gen = nil
+			IDX_t.appip_src = nil
+
+			check("zora.core learn_app_ip guards with IDX.is_learnable_app_ip",
+				core_src:find("if not app or not IDX.is_learnable_app_ip(ip) then return end", 1, true) ~= nil)
+			local dl_fn, dl_err = loadfile("./root/usr/sbin/zora-dnslearn")
+			local dl_src = deps.read_all("./root/usr/sbin/zora-dnslearn") or ""
+			check("zora-dnslearn compiles cleanly with 24h TTL and startup cache hydration",
+				dl_fn ~= nil and dl_err == nil
+				and dl_src:find("local TTL_SEC = 86400", 1, true) ~= nil
+				and dl_src:find("hydrate_cache(last_flush)", 1, true) ~= nil)
 
 			-- End-to-end check with modules.liveflows using ip_alias + classify_flow
 			local orig_eng = mock_engine
@@ -3256,6 +3352,377 @@ end)()
 				and #r_ok.learned_ips == 1 and r_ok.learned_ips[1] == "140.82.113.8")
 		end
 	end
+end)()
+
+-- ---------- 19. RRD traffic.series + Proxy Ledger daily/stale/prune + Storage status/clean ----------
+;(function()
+	local trm = require "zora.traffic"
+	local rrd_dir = tmpdir .. "/rrd_test"
+	os.execute("mkdir -p " .. rrd_dir .. " 2>/dev/null")
+	local rrd_now = os.time({ year = 2026, month = 6, day = 15, hour = 14, min = 30, sec = 0 })
+	local rrd_live = rrd_dir .. "/live.json"
+	local rrd_hist = rrd_dir .. "/hist.json"
+	local rrd_mins = rrd_dir .. "/mins.json"
+	local rrd_mincur = rrd_dir .. "/mincur.json"
+	local rrd_mins_ckpt = rrd_dir .. "/traffic_mins.json"
+	local rrd_lock = rrd_dir .. "/traffic.lock"
+
+	-- Seed 1s ring covering [rrd_now - 180 .. rrd_now]
+	local ring = {}
+	for i = 180, 0, -2 do
+		ring[#ring + 1] = { ts = rrd_now - i, dd = 100, du = 50, pd = 200, pu = 25, dn = 300, up = 75 }
+	end
+	jsonm.save(rrd_live, { ts = rrd_now, dt = 2, bps = {}, conns = {}, capped = {}, ring = ring })
+
+	-- Seed 1m mins covering last 24h (sample buckets) + current minute in mincur
+	local mpts = {}
+	local cur_min = math.floor(rrd_now / 60) * 60
+	for i = 1440, 1, -1 do
+		local mt = cur_min - i * 60
+		mpts[#mpts + 1] = { mt, 600, 300, 1200, 150 }
+	end
+	jsonm.save(rrd_mins, { v = 1, last_flush = rrd_now - 100, pts = mpts })
+	jsonm.save(rrd_mincur, { t = cur_min, dd = 1000, du = 500, pd = 2000, pu = 250 })
+
+	-- Seed 1h hours (7d + 30d) and 1d days (60d)
+	local hours_tbl, days_tbl = {}, {}
+	for h = 0, 720 do
+		local hk = os.date("%Y-%m-%d %H", rrd_now - h * 3600)
+		hours_tbl[hk] = { dd = 36000, du = 18000, pd = 72000, pu = 9000 }
+	end
+	for d = 0, 59 do
+		local dk = os.date("%Y-%m-%d", rrd_now - d * 86400)
+		days_tbl[dk] = { dd = 864000, du = 432000, pd = 1728000, pu = 216000 }
+	end
+	jsonm.save(rrd_hist, { updated = rrd_now, hours = hours_tbl, days = days_tbl })
+
+	trm.setup({
+		LIVE_FILE = rrd_live,
+		HIST_TMP = rrd_hist,
+		HIST_FILE = rrd_hist,
+		MINS_TMP = rrd_mins,
+		MINCUR_TMP = rrd_mincur,
+		MINS_FILE = rrd_mins_ckpt,
+		LOCK_FILE = rrd_lock,
+		now_fn = function() return rrd_now end,
+		ok = deps.ok,
+		err = deps.err,
+	})
+
+	-- 19a. Tier selection & downsampling
+	local s3m = trm.series({ span = "3m" })
+	check("traffic.series span=3m selects 1s tier with step_sec=1 and exact totals",
+		s3m and s3m.ok == true and s3m.resolution == "1s" and s3m.step_sec == 1
+		and #s3m.points == #ring and s3m.totals.dd == #ring * 100 and s3m.peak_bps == 375)
+
+	local s1h = trm.series({ span = "1h" })
+	check("traffic.series span=1h selects 1m tier, merges live mincur, step_sec=60",
+		s1h and s1h.ok == true and s1h.resolution == "1m" and s1h.step_sec == 60
+		and #s1h.points == 61
+		and s1h.points[#s1h.points].t == cur_min and s1h.points[#s1h.points].dd == 1000
+		and s1h.totals.dd == 60 * 600 + 1000)
+
+	local s24h = trm.series({ span = "24h", max_points = 120 })
+	check("traffic.series span=24h selects 1m tier and downsamples <= max_points preserving totals",
+		s24h and s24h.ok == true and s24h.resolution == "1m"
+		and #s24h.points <= 120 and s24h.step_sec > 60 and (s24h.step_sec % 60 == 0)
+		and s24h.totals.dd == 1440 * 600 + 1000)
+
+	local scust_past = trm.series({ start_ts = rrd_now - 3600, end_ts = rrd_now - 3420 })
+	check("traffic.series custom 3m window in past selects 1m tier",
+		scust_past and scust_past.ok == true and scust_past.resolution == "1m" and scust_past.step_sec == 60
+		and #scust_past.points == 4)
+
+	local scust_live = trm.series({ start_ts = rrd_now - 120, end_ts = rrd_now })
+	check("traffic.series custom window covered by live ring selects 1s tier and clamps min span to 180s",
+		scust_live and scust_live.ok == true and scust_live.resolution == "1s"
+		and (scust_live.end_ts - scust_live.start_ts) == 180)
+
+	local s7d = trm.series({ span = "7d" })
+	check("traffic.series span=7d selects 1h tier with <= 180 points",
+		s7d and s7d.ok == true and s7d.resolution == "1h" and s7d.step_sec == 3600 and #s7d.points <= 180)
+
+	local s30d = trm.series({ span = "30d", max_points = 90 })
+	check("traffic.series span=30d selects 1h tier and downsamples <= max_points",
+		s30d and s30d.ok == true and s30d.resolution == "1h"
+		and #s30d.points <= 90 and s30d.step_sec >= 3600 and (s30d.step_sec % 3600 == 0))
+
+	local s60d = trm.series({ start_ts = rrd_now - 50 * 86400, end_ts = rrd_now })
+	check("traffic.series >31d window selects 1d tier with step_sec=86400",
+		s60d and s60d.ok == true and s60d.resolution == "1d" and s60d.step_sec == 86400 and #s60d.points == 51)
+
+	-- Fallback to 1d on 30d when hist.hours is empty but hist.days exists
+	jsonm.save(rrd_hist, { updated = rrd_now, hours = {}, days = days_tbl })
+	local s30d_d = trm.series({ span = "30d" })
+	check("traffic.series span=30d falls back to 1d when hist.hours absent",
+		s30d_d and s30d_d.ok == true and s30d_d.resolution == "1d" and s30d_d.step_sec == 86400)
+
+	-- traffic.reset wipes mins + mincur + mins checkpoint
+	jsonm.save(rrd_mins_ckpt, { v = 1, last_flush = rrd_now, pts = mpts })
+	local r_rst = trm.reset()
+	check("traffic.reset wipes mins tmpfs, mincur, and flash checkpoint",
+		r_rst and r_rst.success == true
+		and nfs.stat(rrd_mins) == nil and nfs.stat(rrd_mincur) == nil and nfs.stat(rrd_mins_ckpt) == nil)
+	trm.setup({})
+
+	-- 19b. Proxy ledger daily buckets, AutoDirect/D1rect exclusion, stale filter & prune
+	local pl_dir = tmpdir .. "/pl_test"
+	os.execute("mkdir -p " .. pl_dir .. " 2>/dev/null")
+	local pl_appstat = pl_dir .. "/appstats.json"
+	local pl_now = os.time({ year = 2026, month = 6, day = 15, hour = 12, min = 0, sec = 0 })
+	local d_today = os.date("%Y-%m-%d", pl_now)
+	local d_yday = os.date("%Y-%m-%d", pl_now - 86400)
+	local d_5d = os.date("%Y-%m-%d", pl_now - 5 * 86400)
+	local d_10d = os.date("%Y-%m-%d", pl_now - 10 * 86400)
+	local d_prev_m = "2026-05-20"
+
+	jsonm.save(pl_appstat, {
+		day = d_today,
+		apps = { YouTube = 9999 },
+		dev = { ["192.168.1.10"] = { YouTube = 9999 } },
+		hist = { [d_yday] = { apps = { YouTube = 1111 }, dev = {} } },
+		proxy = {
+			["Proxy"] = 10000,
+			["OldGroup"] = 4000,
+			["AutoDirect"] = 8888,
+			["D1rect"] = 7777,
+			["direct"] = 6666,
+		},
+		node = {
+			["HK-01"] = 10000,
+			["DeadNode"] = 4000,
+			["direct"] = 5000,
+		},
+		ph = {
+			["yt.example.com"] = { b = 10000, g = { ["Proxy"] = 10000 }, n = { ["HK-01"] = 10000 } },
+			["old.example.com"] = { b = 4000, g = { ["OldGroup"] = 4000 }, n = { ["DeadNode"] = 4000 } },
+			["cn.example.cn"] = { b = 8888, g = { ["AutoDirect"] = 8888 }, n = { ["direct"] = 8888 } },
+		},
+		pdays = {
+			[d_today] = {
+				g = { ["Proxy"] = 1000, ["AutoDirect"] = 500, ["OldGroup"] = 100 },
+				n = { ["HK-01"] = 1000, ["DeadNode"] = 100 },
+				h = { ["yt.example.com"] = { b = 1000, g = { ["Proxy"] = 1000 }, n = { ["HK-01"] = 1000 } } },
+			},
+			[d_yday] = {
+				g = { ["Proxy"] = 2000, ["D1rect"] = 300 },
+				n = { ["HK-01"] = 2000 },
+				h = { ["yt.example.com"] = { b = 2000, g = { ["Proxy"] = 2000 }, n = { ["HK-01"] = 2000 } } },
+			},
+			[d_5d] = {
+				g = { ["Proxy"] = 3000 },
+				n = { ["HK-01"] = 3000 },
+				h = {},
+			},
+			[d_10d] = {
+				g = { ["Proxy"] = 4000 },
+				n = { ["HK-01"] = 4000 },
+				h = {},
+			},
+			[d_prev_m] = {
+				g = { ["Proxy"] = 9000 },
+				n = { ["HK-01"] = 9000 },
+				h = {},
+			},
+		},
+	})
+	jsonm.save(pl_dir .. "/proxy_budget.json", {
+		groups = { ["Proxy"] = { mult = 1, limit_gb = 50 }, ["OldGroup"] = { mult = 2, limit_gb = 10 } },
+		nodes = { ["HK-01"] = { mult = 1.5, limit_gb = 100 }, ["DeadNode"] = { mult = 1, limit_gb = 5 } },
+	})
+
+	local pl_eng = { engine = "honk", label = "Honk" }
+	modm.setup({
+		STATE_DIR = pl_dir,
+		TMP_DIR = pl_dir .. "/tmp",
+		APPSTAT_FILE = pl_appstat,
+		APPIPS_FILE = pl_dir .. "/app_ips.json",
+		LOGIN_LOG = pl_dir .. "/login.log",
+		EVLOG_FILE = pl_dir .. "/tmp/zora-events.log",
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		read_all = deps.read_all,
+		trim = deps.trim,
+		shq = jsonm.shq,
+		ok = deps.ok,
+		err = deps.err,
+		now_fn = function() return pl_now end,
+		proxy = {
+			detect = function() return pl_eng end,
+			fetch_group_now = function() return { Proxy = "HK-01" } end,
+			fetch_nodes_health = function() return { ["HK-01"] = { latency_ms = 30 } }, { { name = "HK-01" } } end,
+		},
+	})
+
+	local function by_name(arr)
+		local m = {}
+		for _, it in ipairs(arr or {}) do m[it.name] = it end
+		return m
+	end
+
+	local r_today = modm.proxyledger("today", "")
+	local r_yday = modm.proxyledger("yesterday", "")
+	local r_7d = modm.proxyledger("7d", "")
+	local r_month = modm.proxyledger("month", "")
+	local r_tot_hide = modm.proxyledger("total", "")
+	local r_tot_show = modm.proxyledger("total", "1")
+
+	local g_today = by_name(r_today.groups)
+	local g_yday = by_name(r_yday.groups)
+	local g_7d = by_name(r_7d.groups)
+	local g_month = by_name(r_month.groups)
+	local g_hide = by_name(r_tot_hide.groups)
+	local g_show = by_name(r_tot_show.groups)
+	local n_show = by_name(r_tot_show.nodes)
+
+	check("proxyledger aggregates today/yesterday/7d/month/total daily buckets accurately",
+		g_today["Proxy"] and g_today["Proxy"].bytes == 1000
+		and g_yday["Proxy"] and g_yday["Proxy"].bytes == 2000
+		and g_7d["Proxy"] and g_7d["Proxy"].bytes == 6000
+		and g_month["Proxy"] and g_month["Proxy"].bytes == 10000
+		and g_hide["Proxy"] and g_hide["Proxy"].bytes == 10000)
+
+	check("proxyledger strips AutoDirect/D1rect/direct from groups, nodes & hosts",
+		g_show["AutoDirect"] == nil and g_show["D1rect"] == nil and g_show["direct"] == nil
+		and n_show["direct"] == nil
+		and g_today["AutoDirect"] == nil and g_yday["D1rect"] == nil)
+
+	check("proxyledger filters stale policies when show_stale~=1 and annotates active when show_stale=1",
+		g_hide["OldGroup"] == nil and g_hide["Proxy"].active == true
+		and r_tot_hide.stale_groups >= 1 and r_tot_hide.stale_nodes >= 1 and r_tot_hide.stale_count >= 2
+		and g_show["OldGroup"] ~= nil and g_show["OldGroup"].active == false
+		and n_show["DeadNode"] ~= nil and n_show["DeadNode"].active == false)
+
+	local pr_bad = modm.proxyledgerprune("invalid")
+	local pr_stale = modm.proxyledgerprune("stale")
+	local st_after_stale = jsonm.load(pl_appstat, function() return {} end)
+	local b_after_stale = jsonm.load(pl_dir .. "/proxy_budget.json", function() return {} end)
+	check("proxyledgerprune stale removes non-proxy & stale policies from appstats + budgets while keeping active",
+		pr_bad and pr_bad.success == false
+		and pr_stale and pr_stale.ok == true
+		and st_after_stale.proxy["Proxy"] == 10000
+		and st_after_stale.proxy["OldGroup"] == nil and st_after_stale.proxy["AutoDirect"] == nil and st_after_stale.proxy["D1rect"] == nil
+		and st_after_stale.node["HK-01"] == 10000 and st_after_stale.node["DeadNode"] == nil
+		and st_after_stale.pdays[d_today].g["OldGroup"] == nil and st_after_stale.pdays[d_today].g["AutoDirect"] == nil
+		and b_after_stale.groups["OldGroup"] == nil and b_after_stale.groups["Proxy"] ~= nil
+		and b_after_stale.nodes["DeadNode"] == nil and b_after_stale.nodes["HK-01"] ~= nil
+		and st_after_stale.apps["YouTube"] == 9999)
+
+	local pr_all = modm.proxyledgerprune("all")
+	local st_after_all = jsonm.load(pl_appstat, function() return {} end)
+	check("proxyledgerprune all clears proxy/node/ph/pdays while preserving apps/dev/hist",
+		pr_all and pr_all.ok == true
+		and next(st_after_all.proxy) == nil and next(st_after_all.node) == nil
+		and next(st_after_all.ph) == nil and next(st_after_all.pdays) == nil
+		and st_after_all.apps["YouTube"] == 9999 and st_after_all.hist[d_yday] ~= nil)
+
+	-- 19c. storagestatus & storageclean (confirm guard, legacy cleanup, selective preservation)
+	local st_dir = tmpdir .. "/storage_test"
+	local st_tmp = st_dir .. "/tmp"
+	os.execute("mkdir -p " .. st_tmp .. " 2>/dev/null")
+	local function write_str(p, s)
+		local fh = io.open(p, "w")
+		if fh then fh:write(s); fh:close() end
+	end
+	jsonm.save(st_dir .. "/appstats.json", {
+		day = d_today,
+		apps = { YouTube = 5000 },
+		dev = { ["192.168.1.10"] = { YouTube = 5000 } },
+		hist = { [d_yday] = { apps = { YouTube = 200 } } },
+		proxy = { ["Proxy"] = 12345 },
+		node = { ["HK-01"] = 12345 },
+		ph = { ["api.test"] = { b = 12345, g = { ["Proxy"] = 12345 }, n = { ["HK-01"] = 12345 } } },
+		pdays = { [d_today] = { g = { ["Proxy"] = 12345 }, n = { ["HK-01"] = 12345 }, h = {} } },
+	})
+	write_str(st_dir .. "/app_ips.json", '{"YouTube":["1.2.3.4"]}')
+	write_str(st_dir .. "/traffic_history.json", '{"hours":{},"days":{}}')
+	write_str(st_dir .. "/traffic_mins.json", '{"v":1,"pts":[]}')
+	write_str(st_tmp .. "/zora-traffic-live.json", '{"ts":1}')
+	write_str(st_dir .. "/presence.json", '{"devs":{}}')
+	write_str(st_tmp .. "/zora-presence.json", '{"devs":{}}')
+	write_str(st_dir .. "/devapps.json", '{"days":{}}')
+	write_str(st_tmp .. "/zora-devapps.json", '{"days":{}}')
+	write_str(st_tmp .. "/zora-app-dests.json", '{"d":{}}')
+	write_str(st_dir .. "/login.log", "1|ssh|success|1.2.3.4|root|ok\n")
+	write_str(st_dir .. "/block-audit.log", "2026-06-15\tblock\taa:bb:cc:dd:ee:01\n")
+	write_str(st_tmp .. "/zora-events.log", '{"ts":1,"msg":"hi"}\n')
+	write_str(st_dir .. "/fakeip.json", '{"old":1}')
+	write_str(st_dir .. "/honk_seen.json", '{"old":2}')
+
+	modm.setup({
+		STATE_DIR = st_dir,
+		TMP_DIR = st_tmp,
+		APPSTAT_FILE = st_dir .. "/appstats.json",
+		APPIPS_FILE = st_dir .. "/app_ips.json",
+		LOGIN_LOG = st_dir .. "/login.log",
+		EVLOG_FILE = st_tmp .. "/zora-events.log",
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		read_all = deps.read_all,
+		trim = deps.trim,
+		shq = jsonm.shq,
+		ok = deps.ok,
+		err = deps.err,
+	})
+
+	local ss1 = modm.storagestatus()
+	local ss_by_id = {}
+	for _, it in ipairs((ss1 and ss1.items) or {}) do ss_by_id[it.id] = it end
+	check("storagestatus returns all 8 datasets including legacy when obsolete remnants exist",
+		ss1 and ss1.ok == true and ss1.flash_total_bytes > 0 and ss1.tmpfs_total_bytes > 0
+		and ss_by_id.traffic and ss_by_id.proxyledger and ss_by_id.appstats
+		and ss_by_id.presence and ss_by_id.devapps and ss_by_id.loginlog
+		and ss_by_id.evlog and ss_by_id.evlog.location == "tmpfs"
+		and ss_by_id.legacy and ss_by_id.legacy.bytes > 0 and #ss_by_id.legacy.files == 2)
+
+	local sc_no1 = modm.storageclean("legacy", "")
+	local sc_no2 = modm.storageclean("legacy", "true")
+	check("storageclean rejects calls when confirm ~= 'yes' without deleting files",
+		sc_no1 and sc_no1.success == false and sc_no2 and sc_no2.success == false
+		and nfs.stat(st_dir .. "/fakeip.json") ~= nil)
+
+	local sc_leg = modm.storageclean("legacy", "yes")
+	local ss2 = modm.storagestatus()
+	local has_leg2 = false
+	for _, it in ipairs((ss2 and ss2.items) or {}) do if it.id == "legacy" then has_leg2 = true end end
+	check("storageclean legacy deletes obsolete files and storagestatus omits legacy afterward",
+		sc_leg and sc_leg.ok == true and sc_leg.cleaned == true and sc_leg.freed_bytes > 0
+		and nfs.stat(st_dir .. "/fakeip.json") == nil and nfs.stat(st_dir .. "/honk_seen.json") == nil
+		and has_leg2 == false)
+
+	local sc_as = modm.storageclean("appstats", "yes")
+	local st_as = jsonm.load(st_dir .. "/appstats.json", function() return {} end)
+	check("storageclean appstats clears apps/dev/hist while preserving proxy/node/ph/pdays",
+		sc_as and sc_as.ok == true
+		and next(st_as.apps) == nil and next(st_as.dev) == nil and next(st_as.hist) == nil
+		and st_as.proxy["Proxy"] == 12345 and st_as.node["HK-01"] == 12345)
+
+	local sc_pres = modm.storageclean("presence", "yes")
+	local sc_da = modm.storageclean("devapps", "yes")
+	local sc_ll = modm.storageclean("loginlog", "yes")
+	local sc_ev = modm.storageclean("evlog", "yes")
+	local sc_tr = modm.storageclean("traffic", "yes")
+	local sc_bad = modm.storageclean("unknown_target", "yes")
+	check("storageclean handles presence, devapps, loginlog, evlog, traffic & rejects unknown target",
+		sc_pres.ok == true and nfs.stat(st_dir .. "/presence.json") == nil and nfs.stat(st_tmp .. "/zora-presence.json") == nil
+		and sc_da.ok == true and nfs.stat(st_dir .. "/devapps.json") == nil and nfs.stat(st_tmp .. "/zora-app-dests.json") == nil
+		and sc_ll.ok == true and (nfs.stat(st_dir .. "/login.log", "size") or -1) == 0
+		and sc_ev.ok == true and (nfs.stat(st_tmp .. "/zora-events.log", "size") or -1) == 0
+		and sc_tr.ok == true and nfs.stat(st_dir .. "/traffic_mins.json") == nil
+		and sc_bad and sc_bad.success == false)
+
+	-- 19d. Verify new RPCs are registered in zora.core list
+	local list_out3 = ""
+	local p_list3 = io.popen("lua ./root/usr/libexec/rpcd/zora.core list </dev/null 2>/dev/null", "r")
+	if p_list3 then list_out3 = p_list3:read("*a") or ""; p_list3:close() end
+	local list_tbl3 = jsonc.parse(list_out3)
+	check("zora.core list registers trafficseries, proxyledger args, proxyledgerprune, storagestatus, storageclean",
+		type(list_tbl3) == "table"
+		and type(list_tbl3.trafficseries) == "table" and list_tbl3.trafficseries.span == "" and list_tbl3.trafficseries.max_points == ""
+		and type(list_tbl3.proxyledger) == "table" and list_tbl3.proxyledger.range == "" and list_tbl3.proxyledger.show_stale == ""
+		and type(list_tbl3.proxyledgerprune) == "table" and list_tbl3.proxyledgerprune.mode == ""
+		and type(list_tbl3.storagestatus) == "table"
+		and type(list_tbl3.storageclean) == "table" and list_tbl3.storageclean.target == "" and list_tbl3.storageclean.confirm == "")
 end)()
 
 os.execute("rm -rf " .. tmpdir .. " 2>/dev/null")

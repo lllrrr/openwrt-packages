@@ -913,6 +913,7 @@ return baseclass.extend({
 		inst.data = null;
 		inst.ledgerData = null;
 		inst.ledgerTab = 'nodes';
+		inst.ledgerRange = 'today';
 		inst.mode = 'all';
 		inst.zoom = 'global';
 		inst.vp = Object.assign({}, PRESET_GLOBAL);
@@ -933,6 +934,10 @@ return baseclass.extend({
 		inst._lastStructSig = '';
 		inst._lastLedgerSig = '';
 		inst._lastLedgerTab = '';
+		inst._lastLedgerRange = '';
+		inst._ledgerReqSeq = 0;
+		inst._ledgerLoading = false;
+		inst._ledgerPruning = false;
 		inst._pinMeta = {};
 		inst._model = null;
 		inst._selfObserver = null;
@@ -1145,7 +1150,11 @@ return baseclass.extend({
 				'data-pm-mode': o.k,
 				'click': function() {
 					self.mode = o.k;
-					self.render();
+					if (o.k === 'ledger' && (!self.ledgerData || String(self.ledgerData.range || 'total') !== (self.ledgerRange || 'today'))) {
+						self.fetchLedgerRange(self.ledgerRange || 'today');
+					} else {
+						self.render();
+					}
 				}
 			}, o.l);
 		}));
@@ -1222,7 +1231,41 @@ return baseclass.extend({
 
 	ingestLedger: function(ledgerData) {
 		if (!ledgerData || typeof ledgerData !== 'object') return;
+		var incomingRange = String(ledgerData.range || 'total');
+		if (this.ledgerRange && incomingRange !== this.ledgerRange) {
+			if (this.mode === 'ledger' && !this._ledgerLoading) {
+				this.fetchLedgerRange(this.ledgerRange, { silent: true });
+			}
+			return;
+		}
 		this.ledgerData = ledgerData;
+	},
+
+	fetchLedgerRange: function(range, opts) {
+		var self = this;
+		var targetRange = range || this.ledgerRange || 'today';
+		var silent = !!(opts && opts.silent);
+		var seq = ++this._ledgerReqSeq;
+		this._ledgerLoading = true;
+		if (!silent) {
+			this._lastLedgerSig = '';
+			this.render();
+		}
+		return safeCall(zrpc.callProxyLedger(targetRange)).then(function(res) {
+			if (seq !== self._ledgerReqSeq) return;
+			self._ledgerLoading = false;
+			if (res && res.success !== false && res.ok !== false &&
+				(Array.isArray(res.nodes) || Array.isArray(res.groups) || res.available === false)) {
+				self.ledgerData = res;
+			}
+			self._lastLedgerSig = '';
+			self.render();
+		}).catch(function() {
+			if (seq !== self._ledgerReqSeq) return;
+			self._ledgerLoading = false;
+			self._lastLedgerSig = '';
+			self.render();
+		});
 	},
 
 	syncHeader: function(model) {
@@ -2412,7 +2455,7 @@ return baseclass.extend({
 		}
 
 		// Do not clobber an open node/group switcher dropdown during periodic polling
-		if (this._lastLedgerTab === this.ledgerTab) {
+		if (this._lastLedgerTab === this.ledgerTab && this._lastLedgerRange === this.ledgerRange) {
 			var pickers = body.querySelectorAll('[data-pmd-ledger-picker]');
 			for (var pk = 0; pk < pickers.length; pk++) {
 				if (!pickers[pk].hidden) return;
@@ -2422,6 +2465,7 @@ return baseclass.extend({
 		var nodes = asArr(d.nodes);
 		var groups = asArr(d.groups);
 		var hosts = asArr(d.hosts);
+		var staleCount = Math.max(0, Number(d.stale_count) || 0);
 
 		var basis = nodes.length ? nodes : groups;
 		var sumRaw = 0;
@@ -2469,15 +2513,17 @@ return baseclass.extend({
 			var sigItems = (sigKind === 'group') ? groups : nodes;
 			activeListSig = sigItems.slice(0, 30).map(function(item) {
 				var rn = String(item.raw_name || item.name || '');
-				var opts = (sigKind === 'node')
+				var isActive = (item.active === false) ? 0 : 1;
+				var opts = (isActive && sigKind === 'node')
 					? getSelectableGroups(item.groups && item.groups.length ? item.groups : nodeGroupsByName[rn]).join('/')
-					: (getSelectableGroups([rn]).length ? asArr(groupNodesByName[rn]).slice(0, 16).join('/') : '');
-				return rn + '~' + (Number(item.bytes) || 0) + '~' + (Number(item.effective_bytes) || 0) + '~' + (Number(item.mult) || 1) + '~' + (Number(item.limit_gb) || 0) + '~' + opts;
+					: ((isActive && getSelectableGroups([rn]).length) ? asArr(groupNodesByName[rn]).slice(0, 16).join('/') : '');
+				return rn + '~' + isActive + '~' + (Number(item.bytes) || 0) + '~' + (Number(item.effective_bytes) || 0) + '~' + (Number(item.mult) || 1) + '~' + (Number(item.limit_gb) || 0) + '~' + opts;
 			}).join(',');
 		}
 
 		var ledgerSig = [
-			lang, this.ledgerTab, nodes.length, groups.length, hosts.length,
+			lang, this.ledgerTab, this.ledgerRange, this._ledgerLoading ? 1 : 0, staleCount,
+			nodes.length, groups.length, hosts.length,
 			sumRaw, sumEff, quotaWarnings, activeListSig
 		].join('|');
 
@@ -2485,21 +2531,42 @@ return baseclass.extend({
 		if (ledgerSig === this._lastLedgerSig && existingWrap) {
 			return;
 		}
-		var prevWrapScrollTop = (existingWrap && this._lastLedgerTab === this.ledgerTab) ? (existingWrap.scrollTop || 0) : 0;
-		var prevBodyScrollTop = (this._lastLedgerTab === this.ledgerTab) ? (body.scrollTop || 0) : 0;
+		var sameView = (this._lastLedgerTab === this.ledgerTab && this._lastLedgerRange === this.ledgerRange);
+		var prevWrapScrollTop = (existingWrap && sameView) ? (existingWrap.scrollTop || 0) : 0;
+		var prevBodyScrollTop = sameView ? (body.scrollTop || 0) : 0;
 
+		var tabSpecs = [
+			{ k: 'nodes',  l: (en ? 'Nodes (' : '节点 (') + nodes.length + ')' },
+			{ k: 'groups', l: (en ? 'Groups (' : '策略组 (') + groups.length + ')' },
+			{ k: 'hosts',  l: (en ? 'Domains (' : '域名 (') + hosts.length + ')' }
+		];
+		var rangeSpecs = [
+			{ k: 'today',     l: en ? 'Today' : '今天' },
+			{ k: 'yesterday', l: en ? 'Yesterday' : '昨天' },
+			{ k: '7d',        l: en ? '7d' : '7天' },
+			{ k: 'month',     l: en ? 'Month' : '本月' },
+			{ k: 'total',     l: en ? 'All' : '总计' }
+		];
+		var pruneTxt = en ? ('Prune ' + staleCount + ' Stale') : ('清理 ' + staleCount + ' 条失效');
+		var noteTxt = en ? 'Click node or group to set multiplier & quota' : '点击节点或策略组设置倍率与月度配额';
 		var filterBar =
 			'<div class="zora-pm-ledger-bar">' +
-				'<div class="seg-control zora-mini-seg" id="zora-pm-ledger-tabs">' +
-					[
-						{ k: 'nodes',  l: (en ? 'Nodes (' : '节点 (') + nodes.length + ')' },
-						{ k: 'groups', l: (en ? 'Groups (' : '策略组 (') + groups.length + ')' },
-						{ k: 'hosts',  l: (en ? 'Domains (' : '域名 (') + hosts.length + ')' }
-					].map(function(o) {
-						return '<button type="button" class="seg-btn' + (self.ledgerTab === o.k ? ' is-active' : '') + '" data-pm-ltab="' + o.k + '">' + o.l + '</button>';
-					}).join('') +
+				'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">' +
+					'<div class="seg-control zora-mini-seg" id="zora-pm-ledger-tabs">' +
+						tabSpecs.map(function(o) {
+							return '<button type="button" class="seg-btn' + (self.ledgerTab === o.k ? ' is-active' : '') + '" data-pm-ltab="' + o.k + '">' + o.l + '</button>';
+						}).join('') +
+					'</div>' +
+					'<div class="seg-control zora-mini-seg" id="zora-pm-ledger-range">' +
+						rangeSpecs.map(function(o) {
+							return '<button type="button" class="seg-btn' + (self.ledgerRange === o.k ? ' is-active' : '') + '" data-pm-lrange="' + o.k + '">' + o.l + '</button>';
+						}).join('') +
+					'</div>' +
 				'</div>' +
-				'<span class="zora-muted-note">' + (en ? 'Click node or group to set multiplier & quota' : '点击节点或策略组设置倍率与月度配额') + '</span>' +
+				'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">' +
+					'<button type="button" class="btn-ghost is-xs" id="zora-pm-ledger-prune"' + (staleCount > 0 ? '' : ' hidden') + ' style="display:' + (staleCount > 0 ? 'inline-flex' : 'none') + ';" title="' + esc(en ? 'Remove stale nodes/groups no longer in active proxy config' : '清理当前代理配置中已不存在的失效节点与策略组记录') + '">' + esc(pruneTxt) + '</button>' +
+					'<span class="zora-muted-note" id="zora-pm-ledger-note">' + noteTxt + '</span>' +
+				'</div>' +
 			'</div>';
 
 		var summaryHtml =
@@ -2556,8 +2623,9 @@ return baseclass.extend({
 						? ((en ? 'Quota ' : '配额 ') + Math.round(quotaRatio * 100) + '% / ' + limGb + ' GB')
 						: (en ? 'Set multiplier / quota' : '点击设置倍率/配额');
 
-					var selGroups = (kind === 'node') ? getSelectableGroups(item.groups && item.groups.length ? item.groups : nodeGroupsByName[rawItemName]) : [];
-					var grpLeafNodes = (kind === 'group' && getSelectableGroups([rawItemName]).length) ? asArr(groupNodesByName[rawItemName]) : [];
+					var isInactive = (item.active === false);
+					var selGroups = (!isInactive && kind === 'node') ? getSelectableGroups(item.groups && item.groups.length ? item.groups : nodeGroupsByName[rawItemName]) : [];
+					var grpLeafNodes = (!isInactive && kind === 'group' && getSelectableGroups([rawItemName]).length) ? asArr(groupNodesByName[rawItemName]) : [];
 					var switchBtnHtml = '';
 					var switchPickerHtml = '';
 					if (kind === 'node' && selGroups.length) {
@@ -2579,17 +2647,21 @@ return baseclass.extend({
 							}).join('') +
 						'</div>';
 					}
+					var inactiveBadgeHtml = isInactive
+						? '<span class="badge-pill" style="opacity:0.72;font-size:10px;padding:0 5px;">' + (en ? 'Inactive' : '已失效') + '</span>'
+						: '';
 
-					return '<div class="zora-pl-row" role="button" tabindex="0" data-pm-ledger-kind="' + kind + '" data-pm-ledger-idx="' + idx + '">' +
+					return '<div class="zora-pl-row' + (isInactive ? ' is-inactive' : '') + '" role="button" tabindex="0" data-pm-ledger-kind="' + kind + '" data-pm-ledger-idx="' + idx + '"' + (isInactive ? ' style="opacity:0.72;"' : '') + '>' +
 						'<div class="zora-pl-row-top">' +
 							'<span class="zora-pl-name">' + esc(cleanName) + '</span>' +
+							inactiveBadgeHtml +
 							switchBtnHtml +
 							'<span class="' + multCls + '">' + esc(String(mult)) + 'x</span>' +
 							'<span class="zora-pl-bytes mono tabular">' + fmtBytes(eff) + '</span>' +
 							'<span class="client-chevron" aria-hidden="true">' + SVG_CHEVRON + '</span>' +
 						'</div>' +
 						'<div class="zora-pl-row-bot">' +
-							'<div class="zora-app-track" style="flex:1;"><div class="zora-app-fill" style="width:' + pct + '%;background:' + barColor + '"></div></div>' +
+							'<div class="zora-app-track" style="flex:1;"><div class="zora-app-fill" style="width:' + pct + '%;background:' + (isInactive ? 'var(--ink-muted)' : barColor) + '"></div></div>' +
 							'<span class="zora-muted-note tabular">' + (en ? 'Raw ' : '原始 ') + fmtBytes(raw) + ' · ' + esc(quotaTxt) + '</span>' +
 						'</div>' +
 						switchPickerHtml +
@@ -2598,25 +2670,113 @@ return baseclass.extend({
 			}
 		}
 
-		body.innerHTML = '<div class="zora-pm-ledger-wrap">' + filterBar + summaryHtml + listHtml + '</div>';
+		var existingTabs = existingWrap ? existingWrap.querySelector('#zora-pm-ledger-tabs') : null;
+		var existingRange = existingWrap ? existingWrap.querySelector('#zora-pm-ledger-range') : null;
+		var contentEl = existingWrap ? existingWrap.querySelector('.zora-pm-ledger-content') : null;
+		if (existingTabs && existingRange && contentEl) {
+			var tabLabelByKey = {};
+			tabSpecs.forEach(function(o) { tabLabelByKey[o.k] = o.l; });
+			existingTabs.querySelectorAll('[data-pm-ltab]').forEach(function(btn) {
+				var k = btn.getAttribute('data-pm-ltab');
+				if (tabLabelByKey[k] && btn.textContent !== tabLabelByKey[k]) {
+					btn.textContent = tabLabelByKey[k];
+				}
+				btn.classList.toggle('is-active', self.ledgerTab === k);
+			});
+			var rangeLabelByKey = {};
+			rangeSpecs.forEach(function(o) { rangeLabelByKey[o.k] = o.l; });
+			existingRange.querySelectorAll('[data-pm-lrange]').forEach(function(btn) {
+				var k = btn.getAttribute('data-pm-lrange');
+				if (rangeLabelByKey[k] && btn.textContent !== rangeLabelByKey[k]) {
+					btn.textContent = rangeLabelByKey[k];
+				}
+				btn.classList.toggle('is-active', self.ledgerRange === k);
+			});
+			var existingPrune = existingWrap.querySelector('#zora-pm-ledger-prune');
+			if (existingPrune) {
+				existingPrune.hidden = !(staleCount > 0);
+				existingPrune.style.display = staleCount > 0 ? 'inline-flex' : 'none';
+				if (existingPrune.textContent !== pruneTxt) existingPrune.textContent = pruneTxt;
+				existingPrune.disabled = !!self._ledgerPruning;
+			}
+			var noteEl = existingWrap.querySelector('#zora-pm-ledger-note');
+			if (noteEl && noteEl.textContent !== noteTxt) noteEl.textContent = noteTxt;
+			contentEl.style.opacity = self._ledgerLoading ? '0.65' : '';
+			contentEl.innerHTML = summaryHtml + listHtml;
+			if (!sameView) {
+				existingWrap.scrollTop = 0;
+				body.scrollTop = 0;
+			}
+		} else {
+			body.innerHTML =
+				'<div class="zora-pm-ledger-wrap">' +
+					filterBar +
+					'<div class="zora-pm-ledger-content" style="display:flex;flex-direction:column;gap:8px;min-width:0;transition:opacity 120ms ease;' + (self._ledgerLoading ? 'opacity:0.65;' : '') + '">' +
+						summaryHtml + listHtml +
+					'</div>' +
+				'</div>';
+			var newWrap = body.querySelector('.zora-pm-ledger-wrap');
+			var tabsEl = body.querySelector('#zora-pm-ledger-tabs');
+			var rangeEl = body.querySelector('#zora-pm-ledger-range');
+			var pruneBtn = body.querySelector('#zora-pm-ledger-prune');
+			contentEl = body.querySelector('.zora-pm-ledger-content');
+			if (prevWrapScrollTop > 0 && newWrap) newWrap.scrollTop = prevWrapScrollTop;
+			if (prevBodyScrollTop > 0) body.scrollTop = prevBodyScrollTop;
+			if (tabsEl) {
+				tabsEl.querySelectorAll('[data-pm-ltab]').forEach(function(btn) {
+					btn.addEventListener('click', function() {
+						var nextTab = btn.getAttribute('data-pm-ltab') || 'nodes';
+						if (self.ledgerTab === nextTab) return;
+						self.ledgerTab = nextTab;
+						tabsEl.querySelectorAll('[data-pm-ltab]').forEach(function(b) {
+							b.classList.toggle('is-active', b === btn);
+						});
+						self.render();
+					});
+				});
+			}
+			if (rangeEl) {
+				rangeEl.querySelectorAll('[data-pm-lrange]').forEach(function(btn) {
+					btn.addEventListener('click', function() {
+						var nextRange = btn.getAttribute('data-pm-lrange') || 'today';
+						if (self.ledgerRange === nextRange) return;
+						self.ledgerRange = nextRange;
+						rangeEl.querySelectorAll('[data-pm-lrange]').forEach(function(b) {
+							b.classList.toggle('is-active', b === btn);
+						});
+						self.fetchLedgerRange(nextRange);
+					});
+				});
+			}
+			if (pruneBtn) {
+				pruneBtn.addEventListener('click', function() {
+					if (self._ledgerPruning) return;
+					var curEn = zi18n.isEn();
+					self._ledgerPruning = true;
+					pruneBtn.disabled = true;
+					zrpc.callProxyLedgerPrune('stale').then(function(res) {
+						var removed = (res && res.removed != null) ? (Number(res.removed) || 0) : ((Number(res && res.removed_groups) || 0) + (Number(res && res.removed_nodes) || 0));
+						toast(curEn
+							? ('Pruned ' + removed + ' stale ledger ' + (removed === 1 ? 'entry' : 'entries'))
+							: ('已清理 ' + removed + ' 条失效代理记录'), 'ok');
+						return self.fetchLedgerRange(self.ledgerRange, { silent: true });
+					}).catch(function(err) {
+						toast((curEn ? 'Prune failed: ' : '清理失败: ') + (err && err.message ? err.message : ''), 'danger');
+					}).then(function() {
+						self._ledgerPruning = false;
+						var curBtn = body.querySelector('#zora-pm-ledger-prune');
+						if (curBtn) curBtn.disabled = false;
+					});
+				});
+			}
+		}
 		this._lastLedgerSig = ledgerSig;
 		this._lastLedgerTab = this.ledgerTab;
-		if (prevWrapScrollTop > 0) {
-			var newWrap = body.querySelector('.zora-pm-ledger-wrap');
-			if (newWrap) newWrap.scrollTop = prevWrapScrollTop;
-		}
-		if (prevBodyScrollTop > 0) {
-			body.scrollTop = prevBodyScrollTop;
-		}
+		this._lastLedgerRange = this.ledgerRange;
 
-		body.querySelectorAll('[data-pm-ltab]').forEach(function(btn) {
-			btn.addEventListener('click', function() {
-				self.ledgerTab = btn.getAttribute('data-pm-ltab') || 'nodes';
-				self.render();
-			});
-		});
+		if (!contentEl) return;
 
-		body.querySelectorAll('[data-pmd-select-node]').forEach(function(btn) {
+		contentEl.querySelectorAll('[data-pmd-select-node]').forEach(function(btn) {
 			btn.addEventListener('click', function(ev) {
 				ev.stopPropagation();
 				var idx = Number(btn.getAttribute('data-pmd-select-node'));
@@ -2628,26 +2788,26 @@ return baseclass.extend({
 				if (selGroups.length === 1) {
 					self.selectProxyNode(selGroups[0], rawName, btn, null);
 				} else {
-					var picker = body.querySelector('[data-pmd-ledger-picker="' + idx + '"]');
+					var picker = contentEl.querySelector('[data-pmd-ledger-picker="' + idx + '"]');
 					if (picker) picker.hidden = !picker.hidden;
 				}
 			});
 		});
 
-		body.querySelectorAll('[data-pmd-select-group]').forEach(function(btn) {
+		contentEl.querySelectorAll('[data-pmd-select-group]').forEach(function(btn) {
 			btn.addEventListener('click', function(ev) {
 				ev.stopPropagation();
 				var idx = btn.getAttribute('data-pmd-select-group');
-				var picker = body.querySelector('[data-pmd-ledger-picker="' + idx + '"]');
+				var picker = contentEl.querySelector('[data-pmd-ledger-picker="' + idx + '"]');
 				if (picker) picker.hidden = !picker.hidden;
 			});
 		});
 
-		body.querySelectorAll('[data-pmd-ledger-picker]').forEach(function(picker) {
+		contentEl.querySelectorAll('[data-pmd-ledger-picker]').forEach(function(picker) {
 			picker.addEventListener('click', function(ev) { ev.stopPropagation(); });
 		});
 
-		body.querySelectorAll('[data-pmd-pick-group]').forEach(function(btn) {
+		contentEl.querySelectorAll('[data-pmd-pick-group]').forEach(function(btn) {
 			btn.addEventListener('click', function(ev) {
 				ev.stopPropagation();
 				var g = btn.getAttribute('data-pmd-pick-group');
@@ -2656,7 +2816,7 @@ return baseclass.extend({
 			});
 		});
 
-		body.querySelectorAll('[data-pm-ledger-idx]').forEach(function(row) {
+		contentEl.querySelectorAll('[data-pm-ledger-idx]').forEach(function(row) {
 			var openFn = function() {
 				var k = row.getAttribute('data-pm-ledger-kind');
 				var i = Number(row.getAttribute('data-pm-ledger-idx'));
@@ -2687,7 +2847,7 @@ return baseclass.extend({
 				: ('已将 ' + grpDisp + ' 切换至 ' + nodeDisp), 'ok');
 			return Promise.all([
 				safeCall(zrpc.callProxyMap()),
-				safeCall(zrpc.callProxyLedger())
+				safeCall(zrpc.callProxyLedger(self.ledgerRange || 'today'))
 			]);
 		}).then(function(res) {
 			if (res && res[0] && res[0].success !== false) self.data = res[0];
@@ -2786,7 +2946,7 @@ return baseclass.extend({
 				toast(en ? ('Updated quota for ' + cleanName) : ('已更新 ' + cleanName + ' 倍率与配额'), 'ok');
 				self.closeOverlays(true);
 				return Promise.all([
-					safeCall(zrpc.callProxyLedger()),
+					safeCall(zrpc.callProxyLedger(self.ledgerRange || 'today')),
 					safeCall(zrpc.callProxyMap())
 				]);
 			}).then(function(res) {

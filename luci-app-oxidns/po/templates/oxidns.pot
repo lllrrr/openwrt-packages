@@ -16,24 +16,123 @@ msgstr ""
 
 msgid "- running"
 msgstr ""
+msgid "01 Routing share (exclusive)"
+msgstr ""
+
+msgid "02 Upstream stats (success rate)"
+msgstr ""
+
+msgid "03 Cache statistics by instance"
+msgstr ""
+
+msgid "04 Abroad-to-CN & dynamic learning"
+msgstr ""
+
+msgid "05 Routing share over time"
+msgstr ""
+
+msgid "4 hours"
+msgstr ""
+
+msgid "Abroad / CN / Other by time bucket"
+msgstr ""
+
+msgid "Abroad / prewarm"
+msgstr ""
+
+msgid "Abroad forwarder (incl. Quad9)"
+msgstr ""
+
+msgid "All percentages state their own denominator. Cumulative metrics and window samples are never mixed."
+msgstr ""
+
 
 msgid "Another prewarm pass is already running; try again after it finishes."
 msgstr ""
+msgid "Blocked"
+msgstr ""
+
+msgid "CN request (Apple direct)"
+msgstr ""
+
 
 msgid "Cache entries refilled before expiry"
 msgstr ""
+msgid "Cache statistics (detail + total)"
+msgstr ""
+
+msgid "Computed by segmented stats_summary queries; no core changes required."
+msgstr ""
+
 
 msgid "DNS replies (answered)"
 msgstr ""
+msgid "Domestic forwarder"
+msgstr ""
+
+msgid "Foreign replies rechecked domestically in this window"
+msgstr ""
+
+msgid "Fresh hit rate"
+msgstr ""
+
 
 msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
 msgstr ""
+msgid "Hit rate (incl. stale)"
+msgstr ""
+
+msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
+msgstr ""
+
+msgid "Internal"
+msgstr ""
+
+msgid "Internal forwarder"
+msgstr ""
+
 
 msgid "Last warm pass time"
 msgstr ""
+msgid "Learned-domain hits"
+msgstr ""
+
+msgid "Mutually exclusive; Other = blocked / local / internal. Abroad includes all Quad9 traffic."
+msgstr ""
+
+msgid "Outbound-to-CN triggered"
+msgstr ""
+
 
 msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
 msgstr ""
+msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
+msgstr ""
+
+msgid "Requests served directly via learned CN domains"
+msgstr ""
+
+msgid "Role"
+msgstr ""
+
+msgid "Routing share trend"
+msgstr ""
+
+msgid "Selected recorder window, max 10,000 / 24h"
+msgstr ""
+
+msgid "Stale share of hits"
+msgstr ""
+
+msgid "Statistics"
+msgstr ""
+
+msgid "Success / query per upstream"
+msgstr ""
+
+msgid "Success rate = upstream success / upstream query. Quad9 chain folded into abroad."
+msgstr ""
+
 
 msgid "The dynamic warm keeper flag must be true or false."
 msgstr ""
@@ -48,54 +147,30 @@ msgid "The prewarm pass failed."
 msgstr ""
 msgid "These credentials are now active. Copy them before closing this dialog."
 msgstr ""
+msgid "Total requests"
+msgstr ""
+
+msgid "Upstream stats"
+msgstr ""
+
 
 msgid "WebUI credentials generated and activated."
 msgstr ""
 
 
-msgid "domains - sampled"
-msgstr ""
-
-msgid "entries; use \"Load more\" then re-filter)"
-msgstr ""
-
-msgid "show expired"
-msgstr ""
-
-msgid "time-bucket samples"
-msgstr ""
-
-msgid "(Type/status/expired only filter the loaded"
-msgstr ""
-
 msgid "(click any row to view its execution path)"
-msgstr ""
-
-msgid "(truncated)"
-msgstr ""
-
-msgid "/ loaded"
-msgstr ""
-
-msgid "/ outbound-to-CN"
 msgstr ""
 
 msgid "/ total"
 msgstr ""
 
-msgid "Abroad total = abroad cache + abroad request"
-msgstr ""
-
 msgid "Done"
 msgstr ""
-
-msgid "cache entries"
+msgid "Weighted upstream success"
 msgstr ""
+
 
 msgid "entries"
-msgstr ""
-
-msgid "entries; total"
 msgstr ""
 
 msgid "failed:"
@@ -105,9 +180,6 @@ msgid "items"
 msgstr ""
 
 msgid "once; the schedule is unchanged."
-msgstr ""
-
-msgid "queries"
 msgstr ""
 
 msgid "records"
@@ -120,12 +192,6 @@ msgid "to \""
 msgstr ""
 
 msgid "to runtime domain set \""
-msgstr ""
-
-msgid "· Security"
-msgstr ""
-
-msgid "· of total"
 msgstr ""
 
 msgid "Copied to clipboard."
@@ -185,19 +251,7 @@ msgstr ""
 msgid "127.0.0.1 (local listener)"
 msgstr ""
 
-msgid "15 min"
-msgstr ""
-
-msgid "24 hours"
-msgstr ""
-
 msgid "5353"
-msgstr ""
-
-msgid "6 hours"
-msgstr ""
-
-msgid "A delete is already in progress; please wait"
 msgstr ""
 
 msgid "A new OxiDNS core release is available."
@@ -221,25 +275,16 @@ msgstr ""
 msgid "Abroad"
 msgstr ""
 
-msgid "Abroad IP in geoip:cn, re-queried"
-msgstr ""
-
 msgid "Abroad cache"
 msgstr ""
 
 msgid "Abroad request"
 msgstr ""
 
-msgid "Abroad total"
-msgstr ""
-
 msgid "Actions"
 msgstr ""
 
 msgid "Active / promoted / candidates"
-msgstr ""
-
-msgid "Active clients"
 msgstr ""
 
 msgid "Active firewall sections"
@@ -254,22 +299,10 @@ msgstr ""
 msgid "Add rule"
 msgstr ""
 
-msgid "Additional"
-msgstr ""
-
-msgid "Ads"
-msgstr ""
-
 msgid "Advanced: manual target"
 msgstr ""
 
 msgid "All"
-msgstr ""
-
-msgid "All Metrics"
-msgstr ""
-
-msgid "All raw counters exported by the core are shown here (cumulative since process start) for troubleshooting."
 msgstr ""
 
 msgid "All statuses"
@@ -293,18 +326,6 @@ msgstr ""
 msgid "Answer IP"
 msgstr ""
 
-msgid "Answer IP (exact)"
-msgstr ""
-
-msgid "Any"
-msgstr ""
-
-msgid "Applied filters: domain \"%s\", answer IP \"%s\", type \"%s\", status \"%s\", expired \"%s\"."
-msgstr ""
-
-msgid "Applied filters: domain contains \"%s\", answer IP \"%s\"."
-msgstr ""
-
 msgid "Applies when probing config.yaml upstreams."
 msgstr ""
 
@@ -323,9 +344,6 @@ msgstr ""
 msgid "Archive"
 msgstr ""
 
-msgid "Authority"
-msgstr ""
-
 msgid "Auto (UDP first, TCP if no answer)"
 msgstr ""
 
@@ -338,16 +356,7 @@ msgstr ""
 msgid "Avg latency"
 msgstr ""
 
-msgid "Avg response"
-msgstr ""
-
 msgid "Binary path"
-msgstr ""
-
-msgid "Block"
-msgstr ""
-
-msgid "Block (normal traffic)"
 msgstr ""
 
 msgid "Bootstrap (optional)"
@@ -371,49 +380,10 @@ msgstr ""
 msgid "CN request (learned)"
 msgstr ""
 
-msgid "CN total"
-msgstr ""
-
 msgid "Cache"
 msgstr ""
 
-msgid "Cache and local answers"
-msgstr ""
-
-msgid "Cache and local resolution"
-msgstr ""
-
-msgid "Cache empty"
-msgstr ""
-
-msgid "Cache entries"
-msgstr ""
-
-msgid "Cache entries load failed:"
-msgstr ""
-
-msgid "Cache entry count"
-msgstr ""
-
-msgid "Cache expiry / insert / entries"
-msgstr ""
-
-msgid "Cache find / hit / miss"
-msgstr ""
-
-msgid "Cache hit"
-msgstr ""
-
-msgid "Cache hit details"
-msgstr ""
-
-msgid "Cache lazy refresh"
-msgstr ""
-
 msgid "Cache management (browse / delete by domain / flush) is unified under Metrics - Domains - Cache entries"
-msgstr ""
-
-msgid "Cache skips (reason)"
 msgstr ""
 
 msgid "Cancel"
@@ -453,9 +423,6 @@ msgid "Client"
 msgstr ""
 
 msgid "Client IP fragment"
-msgstr ""
-
-msgid "Clients"
 msgstr ""
 
 msgid "Close"
@@ -524,16 +491,10 @@ msgstr ""
 msgid "Core"
 msgstr ""
 
-msgid "Core KPIs"
-msgstr ""
-
 msgid "Core Status"
 msgstr ""
 
 msgid "Core bundle"
-msgstr ""
-
-msgid "Core metrics"
 msgstr ""
 
 msgid "Core operation completed."
@@ -602,16 +563,7 @@ msgstr ""
 msgid "Could not refresh logs. Use Refresh to try again."
 msgstr ""
 
-msgid "Count"
-msgstr ""
-
 msgid "Credentials are configured"
-msgstr ""
-
-msgid "Cumulative"
-msgstr ""
-
-msgid "Cumulative basis"
 msgstr ""
 
 msgid "Current credentials"
@@ -638,40 +590,10 @@ msgstr ""
 msgid "DNS listener"
 msgstr ""
 
-msgid "DNS resolver cache hit / miss"
-msgstr ""
-
-msgid "DNS resolver errors / refresh"
-msgstr ""
-
-msgid "DNS resolver refresh latency"
-msgstr ""
-
-msgid "Deep observations"
-msgstr ""
-
 msgid "Degraded"
 msgstr ""
 
-msgid "Delete"
-msgstr ""
-
-msgid "Delete by filter"
-msgstr ""
-
-msgid "Delete by filter failed:"
-msgstr ""
-
 msgid "Delete configuration file"
-msgstr ""
-
-msgid "Delete failed:"
-msgstr ""
-
-msgid "Delete filtered cache from plugin \"%s\"?"
-msgstr ""
-
-msgid "Delete filtered cache?"
 msgstr ""
 
 msgid "Delete listed rules"
@@ -681,12 +603,6 @@ msgid "Delete rules?"
 msgstr ""
 
 msgid "Delete working directory"
-msgstr ""
-
-msgid "Deleted"
-msgstr ""
-
-msgid "Deleting..."
 msgstr ""
 
 msgid "Derived from config.yaml automatically. Override only in Advanced below."
@@ -725,16 +641,10 @@ msgstr ""
 msgid "Discovery failed"
 msgstr ""
 
-msgid "Distribution:"
-msgstr ""
-
 msgid "Domain"
 msgstr ""
 
 msgid "Domain contains"
-msgstr ""
-
-msgid "Domains"
 msgstr ""
 
 msgid "Download"
@@ -785,9 +695,6 @@ msgstr ""
 msgid "Enter a domain name and choose A or AAAA."
 msgstr ""
 
-msgid "Enter a domain, answer IP or select a type/status filter before deleting"
-msgstr ""
-
 msgid "Enter a number between %d and %d."
 msgstr ""
 
@@ -812,31 +719,10 @@ msgstr ""
 msgid "Example: http://127.0.0.1:7890"
 msgstr ""
 
-msgid "Exclude expired"
-msgstr ""
-
-msgid "Exclusive routing - each query falls into one class; Other = block / local / internal"
-msgstr ""
-
-msgid "Execution path ("
-msgstr ""
-
-msgid "Expired"
-msgstr ""
-
-msgid "Expiry / insert / entry count"
-msgstr ""
-
 msgid "Export CSV"
 msgstr ""
 
 msgid "Exported the loaded"
-msgstr ""
-
-msgid "Extra observations"
-msgstr ""
-
-msgid "Extra observations excluded from share: missing wanted answer"
 msgstr ""
 
 msgid "Failed"
@@ -887,25 +773,10 @@ msgstr ""
 msgid "Failed to write the firewall redirect."
 msgstr ""
 
-msgid "Failure rate"
-msgstr ""
-
 msgid "Fallback"
 msgstr ""
 
-msgid "Filter changes are still loading; please wait before deleting"
-msgstr ""
-
 msgid "Firmware pinned release"
-msgstr ""
-
-msgid "Flush all cache entries?"
-msgstr ""
-
-msgid "Flush cache"
-msgstr ""
-
-msgid "Flush failed:"
 msgstr ""
 
 msgid "Follow config (%s)"
@@ -914,28 +785,16 @@ msgstr ""
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
 msgstr ""
 
-msgid "Forward latency total / count"
-msgstr ""
-
 msgid "Forwarded requests"
 msgstr ""
 
-msgid "Forwarded requests / success"
-msgstr ""
-
 msgid "Forwarder"
-msgstr ""
-
-msgid "Forwarding and upstream"
 msgstr ""
 
 msgid "Generate credentials"
 msgstr ""
 
 msgid "GitHub token"
-msgstr ""
-
-msgid "Has failures"
 msgstr ""
 
 msgid "Has response"
@@ -953,9 +812,6 @@ msgstr ""
 msgid "Health gate not ready"
 msgstr ""
 
-msgid "Health sentinel - non-zero means alert"
-msgstr ""
-
 msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
 msgstr ""
 
@@ -963,12 +819,6 @@ msgid "Hot reload"
 msgstr ""
 
 msgid "Hottest candidates"
-msgstr ""
-
-msgid "In-flight requests"
-msgstr ""
-
-msgid "Include expired"
 msgstr ""
 
 msgid "Incomplete CNAME selected"
@@ -1019,9 +869,6 @@ msgstr ""
 msgid "LAN address"
 msgstr ""
 
-msgid "Last access"
-msgstr ""
-
 msgid "Last cold-domain check"
 msgstr ""
 
@@ -1032,9 +879,6 @@ msgid "Latency"
 msgstr ""
 
 msgid "Latest version"
-msgstr ""
-
-msgid "Lazy refresh started / success"
 msgstr ""
 
 msgid "Leave empty to probe every upstream in config.yaml."
@@ -1064,9 +908,6 @@ msgstr ""
 msgid "Loading plugin list..."
 msgstr ""
 
-msgid "Loading query details..."
-msgstr ""
-
 msgid "Loading rules..."
 msgstr ""
 
@@ -1080,9 +921,6 @@ msgid "Local answer"
 msgstr ""
 
 msgid "Local resolver probe failed; warming is paused"
-msgstr ""
-
-msgid "Lookup / fresh / stale hits"
 msgstr ""
 
 msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
@@ -1101,33 +939,6 @@ msgid "Matcher mode unavailable:"
 msgstr ""
 
 msgid "Max upstreams"
-msgstr ""
-
-msgid "Metric not exported"
-msgstr ""
-
-msgid "Metrics"
-msgstr ""
-
-msgid "Metrics data could not be loaded"
-msgstr ""
-
-msgid "Metrics marked \"visible on overview\" can be viewed with context on the overview page."
-msgstr ""
-
-msgid "Missing wanted answer"
-msgstr ""
-
-msgid "Mode: delete all server-side matching entries, including not-yet-loaded ones."
-msgstr ""
-
-msgid "Mode: delete only the %s currently visible, loaded entries."
-msgstr ""
-
-msgid "More filters and cache management"
-msgstr ""
-
-msgid "Negative cache"
 msgstr ""
 
 msgid "Never"
@@ -1163,13 +974,7 @@ msgstr ""
 msgid "No dynamic_domain_set plugin in the current config; cannot add a domain rule here."
 msgstr ""
 
-msgid "No matching cache entries"
-msgstr ""
-
 msgid "No matching query records"
-msgstr ""
-
-msgid "No query records found for this domain"
 msgstr ""
 
 msgid "No response"
@@ -1187,16 +992,7 @@ msgstr ""
 msgid "No usable DNS listener port was found."
 msgstr ""
 
-msgid "Non-failure"
-msgstr ""
-
-msgid "Non-zero"
-msgstr ""
-
 msgid "Normal"
-msgstr ""
-
-msgid "Normal traffic"
 msgstr ""
 
 msgid "Not applicable"
@@ -1223,9 +1019,6 @@ msgstr ""
 msgid "Observation"
 msgstr ""
 
-msgid "Observe"
-msgstr ""
-
 msgid "One rule per line, e.g. example.com or full:foo.bar"
 msgstr ""
 
@@ -1250,19 +1043,10 @@ msgstr ""
 msgid "Other"
 msgstr ""
 
-msgid "Other total"
-msgstr ""
-
 msgid "Outbound profile (optional)"
 msgstr ""
 
-msgid "Outbound-to-CN"
-msgstr ""
-
 msgid "Overrides config.yaml for this run."
-msgstr ""
-
-msgid "Overview"
 msgstr ""
 
 msgid "OxiDNS"
@@ -1328,9 +1112,6 @@ msgstr ""
 msgid "Plugin control"
 msgstr ""
 
-msgid "Plugins"
-msgstr ""
-
 msgid "Pool build"
 msgstr ""
 
@@ -1338,9 +1119,6 @@ msgid "Pool build failed"
 msgstr ""
 
 msgid "Port"
-msgstr ""
-
-msgid "Positive cache"
 msgstr ""
 
 msgid "Prepare download"
@@ -1397,49 +1175,19 @@ msgstr ""
 msgid "Query"
 msgstr ""
 
-msgid "Query details"
-msgstr ""
-
-msgid "Query details -"
-msgstr ""
-
-msgid "Query details load failed:"
-msgstr ""
-
 msgid "Query error"
-msgstr ""
-
-msgid "Query error / no response"
-msgstr ""
-
-msgid "Query latency total / count"
 msgstr ""
 
 msgid "Query recorder incomplete (API unreachable)"
 msgstr ""
 
-msgid "Query stats"
-msgstr ""
-
-msgid "Query stats load failed:"
-msgstr ""
-
 msgid "Query timeout"
-msgstr ""
-
-msgid "Query total"
-msgstr ""
-
-msgid "Query volume trend"
 msgstr ""
 
 msgid "RCODE, e.g. NoError"
 msgstr ""
 
 msgid "RCode"
-msgstr ""
-
-msgid "Range"
 msgstr ""
 
 msgid "Raw dig output"
@@ -1469,12 +1217,6 @@ msgstr ""
 msgid "Recommendation"
 msgstr ""
 
-msgid "Record ID"
-msgstr ""
-
-msgid "Records"
-msgstr ""
-
 msgid "Records load failed:"
 msgstr ""
 
@@ -1494,9 +1236,6 @@ msgid "Reload from device replaces the editor content with the file on the devic
 msgstr ""
 
 msgid "Reload only the selected provider memory snapshot; other data sources are unaffected."
-msgstr ""
-
-msgid "Remaining TTL"
 msgstr ""
 
 msgid "Remove"
@@ -1532,9 +1271,6 @@ msgstr ""
 msgid "Repository"
 msgstr ""
 
-msgid "Request"
-msgstr ""
-
 msgid "Requests"
 msgstr ""
 
@@ -1565,25 +1301,7 @@ msgstr ""
 msgid "Reveal/hide password"
 msgstr ""
 
-msgid "Reverse lookup PTR hit / miss"
-msgstr ""
-
-msgid "Reverse lookup cache_entries"
-msgstr ""
-
-msgid "Reverse lookup insert / entries"
-msgstr ""
-
 msgid "Root-only file"
-msgstr ""
-
-msgid "Routing composition - upstream - cache - health - special observations"
-msgstr ""
-
-msgid "Routing marker"
-msgstr ""
-
-msgid "Routing share (exclusive)"
 msgstr ""
 
 msgid "Rows"
@@ -1670,12 +1388,6 @@ msgstr ""
 msgid "Saving settings..."
 msgstr ""
 
-msgid "Search by domain"
-msgstr ""
-
-msgid "Search metric name or Chinese label"
-msgstr ""
-
 msgid "Security block"
 msgstr ""
 
@@ -1703,18 +1415,6 @@ msgstr ""
 msgid "Service action failed"
 msgstr ""
 
-msgid "Service cumulative"
-msgstr ""
-
-msgid "Service failures"
-msgstr ""
-
-msgid "Service in-flight"
-msgstr ""
-
-msgid "Service latency total / count"
-msgstr ""
-
 msgid "Service status"
 msgstr ""
 
@@ -1722,12 +1422,6 @@ msgid "Settings"
 msgstr ""
 
 msgid "Settings saved."
-msgstr ""
-
-msgid "Share"
-msgstr ""
-
-msgid "Showing"
 msgstr ""
 
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
@@ -1752,9 +1446,6 @@ msgid "State"
 msgstr ""
 
 msgid "Status"
-msgstr ""
-
-msgid "Still incomplete after consensus decision"
 msgstr ""
 
 msgid "Stop"
@@ -1782,9 +1473,6 @@ msgid "Supported"
 msgstr ""
 
 msgid "Switch / process"
-msgstr ""
-
-msgid "System basics (always 0 / infrastructure)"
 msgstr ""
 
 msgid "TCP"
@@ -1863,9 +1551,6 @@ msgid "The core upload setting is invalid."
 msgstr ""
 
 msgid "The credential file has unsafe permissions. It was ignored."
-msgstr ""
-
-msgid "The current filter matches nothing; no entries to delete"
 msgstr ""
 
 msgid "The hijack port must be a number between 1 and 65535."
@@ -1949,16 +1634,7 @@ msgstr ""
 msgid "The username or password does not meet the requirements."
 msgstr ""
 
-msgid "The values below may be zero because of these failures, not because there is no traffic."
-msgstr ""
-
 msgid "The working directory is invalid."
-msgstr ""
-
-msgid "This cannot be undone."
-msgstr ""
-
-msgid "This clears every cached entry in “%s”; later queries will reach the upstream again."
 msgstr ""
 
 msgid "This page shows plugin status only; go to Metrics for cache operations."
@@ -1973,40 +1649,13 @@ msgstr ""
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr ""
 
-msgid "This record has no execution path"
-msgstr ""
-
 msgid "Time"
 msgstr ""
 
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr ""
 
-msgid "Too many entries selected (%s); narrow the filter to at most 500"
-msgstr ""
-
-msgid "Too many entries; narrow the filter to at most 500"
-msgstr ""
-
-msgid "Top domains"
-msgstr ""
-
 msgid "Total"
-msgstr ""
-
-msgid "Total blocked"
-msgstr ""
-
-msgid "Total completed responses"
-msgstr ""
-
-msgid "Total composition (exclusive detail aggregation)"
-msgstr ""
-
-msgid "Total controlled responses"
-msgstr ""
-
-msgid "Total service requests"
 msgstr ""
 
 msgid "Traffic destination"
@@ -2037,9 +1686,6 @@ msgid "Unable to query OxiDNS status"
 msgstr ""
 
 msgid "Unavailable"
-msgstr ""
-
-msgid "Unclassified"
 msgstr ""
 
 msgid "Unknown"
@@ -2084,18 +1730,6 @@ msgstr ""
 msgid "Upstream address"
 msgstr ""
 
-msgid "Upstream error / timeout"
-msgstr ""
-
-msgid "Upstream errors / timeouts"
-msgstr ""
-
-msgid "Upstream latency total / count"
-msgstr ""
-
-msgid "Upstream pool refresh / latency"
-msgstr ""
-
 msgid "Upstream probe"
 msgstr ""
 
@@ -2103,12 +1737,6 @@ msgid "Upstream probe details"
 msgstr ""
 
 msgid "Upstream probe failed"
-msgstr ""
-
-msgid "Upstream requests / success"
-msgstr ""
-
-msgid "Upstream stats (Prometheus-driven)"
 msgstr ""
 
 msgid "Use a manual port"
@@ -2145,9 +1773,6 @@ msgid "Version"
 msgstr ""
 
 msgid "View credentials"
-msgstr ""
-
-msgid "View path"
 msgstr ""
 
 msgid "Waiting for command output..."
@@ -2192,15 +1817,6 @@ msgstr ""
 msgid "You have unsaved changes. Remote updates are paused until you Apply or Cancel."
 msgstr ""
 
-msgid "cron execution errors"
-msgstr ""
-
-msgid "cron jobs run / skipped"
-msgstr ""
-
-msgid "empty or unparseable response"
-msgstr ""
-
 msgid "fail"
 msgstr ""
 
@@ -2208,12 +1824,6 @@ msgid "from config.yaml"
 msgstr ""
 
 msgid "full"
-msgstr ""
-
-msgid "hosts hit / miss"
-msgstr ""
-
-msgid "hosts miss / hit"
 msgstr ""
 
 msgid "logread"
@@ -2228,28 +1838,10 @@ msgstr ""
 msgid "none yet"
 msgstr ""
 
-msgid "of total"
-msgstr ""
-
 msgid "pass"
 msgstr ""
 
 msgid "port %s (TCP/UDP)"
-msgstr ""
-
-msgid "provider reload count"
-msgstr ""
-
-msgid "provider reload errors"
-msgstr ""
-
-msgid "reload / cron errors"
-msgstr ""
-
-msgid "request failed"
-msgstr ""
-
-msgid "skip=1 (incomplete_answer): incomplete answers are not cached"
 msgstr ""
 
 msgid "standard"
@@ -2259,24 +1851,6 @@ msgid "unknown error"
 msgstr ""
 
 msgid "unsupported"
-msgstr ""
-
-msgid "(click a domain to view its recorded execution path)"
-msgstr ""
-
-msgid "Click to view details"
-msgstr ""
-
-msgid "Fresh"
-msgstr ""
-
-msgid "Freshness"
-msgstr ""
-
-msgid "Stale"
-msgstr ""
-
-msgid "View query details"
 msgstr ""
 
 msgid "Restored to"
@@ -2295,9 +1869,6 @@ msgid "Always true: every reference is forced to true, so no reply is ever logge
 msgstr ""
 
 msgid "Answer completeness matcher"
-msgstr ""
-
-msgid "Answer count"
 msgstr ""
 
 msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
@@ -2341,9 +1912,6 @@ msgstr ""
 
 msgid "What this matcher does"
 msgstr ""
-msgid "Cache hit rate"
-msgstr ""
-
 msgid "Capacity used"
 msgstr ""
 
@@ -2353,187 +1921,19 @@ msgstr ""
 msgid "Evictions"
 msgstr ""
 
-msgid "Fresh / stale hits"
-msgstr ""
-
-msgid "Hit rate = (fresh+stale) / lookup, per instance"
-msgstr ""
-
-msgid "Lookup"
-msgstr ""
-
 msgid "Miss"
-msgstr ""
-
-msgid "cache"
-msgstr ""
-
-msgid "not provided by core"
-msgstr ""
-
-msgid "5 min"
 msgstr ""
 
 msgid "30 min"
 msgstr ""
 
-msgid "3 hours"
-msgstr ""
-
-msgid "12 hours"
-msgstr ""
-
-msgid "Statistics scope and limits"
-msgstr ""
-
-msgid "Panel"
-msgstr ""
-
-msgid "Time basis"
-msgstr ""
-
-msgid "Data source"
-msgstr ""
-
 msgid "Cumulative since core start"
-msgstr ""
-
-msgid "Prometheus counter; not affected by the range selector"
-msgstr ""
-
-msgid "Prometheus counter (fresh+stale / lookup), per cache instance"
-msgstr ""
-
-msgid "Selected range"
-msgstr ""
-
-msgid "Core time buckets; last bucket may be incomplete"
-msgstr ""
-
-msgid "Selected range (<= 24h)"
-msgstr ""
-
-msgid "Recorder 10k rolling sample; core rejects windows over 24h"
-msgstr ""
-
-msgid "Live snapshot"
-msgstr ""
-
-msgid "Current cache contents; not a time series"
-msgstr ""
-
-msgid "(aggregated view: first 100 entries per cache instance)"
-msgstr ""
-
-msgid "(cumulative)"
-msgstr ""
-
-msgid "(recorder sample)"
-msgstr ""
-
-msgid "Aggregated over the selected range; the last bucket may be incomplete. The recorder timeseries has no class dimension."
-msgstr ""
-
-msgid "All caches"
-msgstr ""
-
-msgid "Apply range"
-msgstr ""
-
-msgid "CN request"
 msgstr ""
 
 msgid "Cache instance"
 msgstr ""
 
 msgid "Cache share"
-msgstr ""
-
-msgid "Cache statistics by class"
-msgstr ""
-
-msgid "Class request share"
-msgstr ""
-
-msgid "Classification"
-msgstr ""
-
-msgid "Core accepts at most 24 hours; shorten the range."
-msgstr ""
-
-msgid "Core stats accept at most 24 hours and records are retained 2 days; custom ranges are limited to 24 hours."
-msgstr ""
-
-msgid "Counts above are the exact values the charts use; no fallback or invented data is added."
-msgstr ""
-
-msgid "Data fetch diagnostics"
-msgstr ""
-
-msgid "Denominator: all requests in the selected recorder window (max 10k samples)"
-msgstr ""
-
-msgid "Denominator: all requests in the selected recorder window; not a cache hit rate"
-msgstr ""
-
-msgid "Denominator: cache_lookup_total per instance, cumulative since core start"
-msgstr ""
-
-msgid "Enter a valid start and end time."
-msgstr ""
-
-msgid "Fresh / stale"
-msgstr ""
-
-msgid "Fresh hit"
-msgstr ""
-
-msgid "Hit rate"
-msgstr ""
-
-msgid "Hit rate: hits / lookups (cumulative); cache share: cache hits / class requests (recorder sample); class share: class requests / all requests (recorder sample)"
-msgstr ""
-
-msgid "Live 30s"
-msgstr ""
-
-msgid "No recorder class tags were found in this window; check the query_summary tags in the active config."
-msgstr ""
-
-msgid "Not hit"
-msgstr ""
-
-msgid "Other total = block + security block + local answer + internal group + internal cache (explicit tags; subtraction fallback)"
-msgstr ""
-
-msgid "Prometheus cumulative"
-msgstr ""
-
-msgid "Source"
-msgstr ""
-
-msgid "Stale hit"
-msgstr ""
-
-msgid "Tag names used"
-msgstr ""
-
-msgid "Upstream request"
-msgstr ""
-
-msgid "Upstream share"
-msgstr ""
-
-msgid "recorder sample"
-msgstr ""
-
-msgid "Lookup count"
-msgstr ""
-
-msgid "(combined)"
-msgstr ""
-
-msgid "Abroad caches (combined)"
 msgstr ""
 
 msgid "Failed to rotate the WebUI credentials."
@@ -2552,36 +1952,6 @@ msgid "WebUI credentials"
 msgstr ""
 
 msgid "WebUI credentials rotated."
-msgstr ""
-
-msgid "Blocked queries"
-msgstr ""
-
-msgid "Blocked queries, not unique domains"
-msgstr ""
-
-msgid "CN total = CN cache + CN request (geosite hit + learned + Apple CN)"
-msgstr ""
-
-msgid "Deduplicated in selected range (up to 100)"
-msgstr ""
-
-msgid "Sample"
-msgstr ""
-
-msgid "Success rate = success / query per upstream (cumulative since core start)"
-msgstr ""
-
-msgid "View on overview"
-msgstr ""
-
-msgid "View records"
-msgstr ""
-
-msgid "Counters are cumulative since core start (in-flight is a live gauge); blocks are normal traffic and are not highlighted."
-msgstr ""
-
-msgid "Cumulative blocks (not in window share)"
 msgstr ""
 
 msgid "Press Enter in any field to run."
@@ -2603,9 +1973,6 @@ msgid "Failed to check the prewarm list"
 msgstr ""
 
 msgid "Failed to prune the prewarm list"
-msgstr ""
-
-msgid "Foreign prewarm pool (cache_warm); counted inside the Abroad tier, long stale window, rebuilt daily"
 msgstr ""
 
 msgid "Fresh in cache"

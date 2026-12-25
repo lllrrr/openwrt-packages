@@ -98,6 +98,7 @@ if arg[1] == "list" then
 		expire      = {},
 		honkpoll    = {},
 		trafficlive = { range = "", day = "", start_at = "", end_at = "" },
+		trafficseries = { span = "", start_ts = "", end_ts = "", max_points = "" },
 		devicetraffic = { ip = "", day = "" },
 		trafficreset = {},
 		limitlist   = {},
@@ -141,8 +142,11 @@ if arg[1] == "list" then
 		wgkeygen    = {},
 		capabilities     = {},
 		modules_snapshot = { wants = "" },
-		proxyledger      = {},
+		proxyledger      = { range = "", show_stale = "" },
+		proxyledgerprune = { mode = "" },
 		proxybudgetset   = { payload = "" },
+		storagestatus    = {},
+		storageclean     = { target = "", confirm = "" },
 		autodirectview   = {},
 		autodirectact    = { action = "", target = "" },
 		liveflows        = { limit = "", mode = "", ip = "" },
@@ -1383,16 +1387,48 @@ function IDX.ip_alias(apps, ip)
 	return ""
 end
 
+IDX.PUBLIC_DNS_IPS = {
+	["1.1.1.1"] = true, ["1.0.0.1"] = true,
+	["8.8.8.8"] = true, ["8.8.4.4"] = true,
+	["9.9.9.9"] = true, ["149.112.112.112"] = true,
+	["223.5.5.5"] = true, ["223.6.6.6"] = true,
+	["119.29.29.29"] = true, ["114.114.114.114"] = true,
+	["180.76.76.76"] = true,
+}
+
+-- Reject non-routable, fake-IP, private, and public-DNS addresses so learned
+-- app IPs never pollute /etc/zora/app_ips.json or hijack unrelated flows.
+function IDX.is_learnable_app_ip(ip)
+	if type(ip) ~= "string" or ip == "" then return false end
+	if IDX.PUBLIC_DNS_IPS[ip] then return false end
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	if not a or a > 255 or b > 255 or c > 255 or d > 255 then return false end
+	if a == 0 or a == 10 or a == 127 or a >= 224 then return false end
+	if a == 192 and b == 168 then return false end
+	if a == 172 and b >= 16 and b <= 31 then return false end
+	if a == 169 and b == 254 then return false end
+	if a == 100 and b >= 64 and b <= 127 then return false end
+	if a == 198 and (b == 18 or b == 19) then return false end
+	return true
+end
+
 function IDX.appip_lookup(apps, ip)
-	if not ip or ip == "" then return nil end
+	if not apps or not IDX.is_learnable_app_ip(ip) then return nil end
 	if not IDX.appips then
 		IDX.appips = load_json_map(APPIPS_FILE, function() return {} end)
 		IDX.appip_rev = nil
+		IDX.appip_rev_gen = nil
 	end
-	if not IDX.appip_rev or IDX.appip_src ~= apps then
+	if not IDX.appip_rev or not IDX.appip_rev_gen or IDX.appip_src ~= apps then
 		local order = {}
+		local generics = {}
 		for _, a in ipairs(apps.apps or {}) do
-			if not a.generic then order[#order + 1] = a end
+			if a.generic then
+				generics[#generics + 1] = a
+			else
+				order[#order + 1] = a
+			end
 		end
 		table.sort(order, function(x, y)
 			local tx = (x.curated or (not x.generic and not x.feed)) and 0 or 1
@@ -1400,16 +1436,35 @@ function IDX.appip_lookup(apps, ip)
 			if tx ~= ty then return tx < ty end
 			return #(x.sigs or {}) < #(y.sigs or {})
 		end)
+		-- Tier 1: non-generic apps ordered by specificity
 		local rev = {}
 		for _, a in ipairs(order) do
 			for _, learned_ip in ipairs(IDX.appips[a.name] or {}) do
-				if not rev[learned_ip] then rev[learned_ip] = a end
+				if IDX.is_learnable_app_ip(learned_ip) and not rev[learned_ip] then
+					rev[learned_ip] = a
+				end
+			end
+		end
+		-- Tier 2: generic apps only for unambiguous single-owner IPs not in Tier 1;
+		-- collisions across two generic apps are marked false so shared CDNs return nil.
+		local rev_gen = {}
+		for _, a in ipairs(generics) do
+			for _, learned_ip in ipairs(IDX.appips[a.name] or {}) do
+				if IDX.is_learnable_app_ip(learned_ip) and not rev[learned_ip] then
+					local prev = rev_gen[learned_ip]
+					if prev == nil then
+						rev_gen[learned_ip] = a
+					elseif prev ~= a then
+						rev_gen[learned_ip] = false
+					end
+				end
 			end
 		end
 		IDX.appip_rev = rev
+		IDX.appip_rev_gen = rev_gen
 		IDX.appip_src = apps
 	end
-	return IDX.appip_rev[ip]
+	return IDX.appip_rev[ip] or (IDX.appip_rev_gen[ip] or nil)
 end
 
 function IDX.suffix_match(idx, host)
@@ -1924,6 +1979,15 @@ IDX.openclash_poll = function(now)
 	return IDX.clash_poll(now, IDX.proxy and IDX.proxy.detect(false))
 end
 
+IDX.NON_PROXY_OB = {
+	[""] = true, direct = true, d1rect = true, autodirect = true,
+	block = true, reject = true, dns = true, pass = true,
+}
+
+function IDX.is_non_proxy_ob(ob)
+	return IDX.NON_PROXY_OB[tostring(ob or ""):lower()] == true
+end
+
 local function collect_app_stats(now)
 	-- 原子弹出 pending,避免在归集过程中丢掉 2s 轮询的新增流量
 	local drain_path = HONK_PENDING .. ".drain." .. tostring(nixio.getpid())
@@ -1966,6 +2030,7 @@ local function collect_app_stats(now)
 	local counted = 0
 	local proxy_dirty = false
 	local devapps_batch = {}
+	local group_now_loaded, group_now_map = false, nil
 
 	for _, f in pairs(flows) do
 		local delta = (f.up or 0) + (f.dn or 0)
@@ -1986,11 +2051,25 @@ local function collect_app_stats(now)
 			-- 出口组:honk 直接给 outbound(组名或 direct/block),
 			-- chain 是 root-first 的路径,末位才是真正出线的叶节点
 			local ob = f.outbound
-			if ob and ob ~= "" and ob ~= "direct" and ob ~= "block" then
+			if ob and not IDX.is_non_proxy_ob(ob) then
 				st.proxy = st.proxy or {}
 				st.proxy[ob] = (st.proxy[ob] or 0) + delta
 				proxy_dirty = true
 				local leaf = f.chain and f.chain[#f.chain]
+				if not leaf and IDX.proxy and IDX.proxy.fetch_group_now then
+					if not group_now_loaded then
+						group_now_loaded = true
+						local ok_g, gm = pcall(function()
+							local info = IDX.proxy.detect and IDX.proxy.detect(false)
+							return info and IDX.proxy.fetch_group_now(info) or nil
+						end)
+						if ok_g and type(gm) == "table" then group_now_map = gm end
+					end
+					if group_now_map and group_now_map[ob] and group_now_map[ob] ~= "" then
+						leaf = group_now_map[ob]
+					end
+				end
+				if leaf and IDX.is_non_proxy_ob(leaf) then leaf = nil end
 				if leaf then
 					st.node = st.node or {}
 					st.node[leaf] = (st.node[leaf] or 0) + delta
@@ -1999,13 +2078,35 @@ local function collect_app_stats(now)
 				if host and host ~= "" then
 					st.ph = st.ph or {}
 					local e = st.ph[host]
-					if not e or type(e.n) ~= "table" then
+					if not e or type(e.n) ~= "table" or type(e.g) ~= "table" then
 						e = { b = 0, n = {}, g = {} }
 						st.ph[host] = e
 					end
 					e.b = (e.b or 0) + delta
 					if leaf then e.n[leaf] = (e.n[leaf] or 0) + delta end
 					e.g[ob] = (e.g[ob] or 0) + delta
+				end
+				-- 每日代理账本分桶 (rolling 35d, 单日 host 上限 300)
+				st.pdays = type(st.pdays) == "table" and st.pdays or {}
+				local pd = st.pdays[today]
+				if type(pd) ~= "table" then
+					pd = { g = {}, n = {}, h = {} }
+					st.pdays[today] = pd
+				end
+				if type(pd.g) ~= "table" then pd.g = {} end
+				if type(pd.n) ~= "table" then pd.n = {} end
+				if type(pd.h) ~= "table" then pd.h = {} end
+				pd.g[ob] = (pd.g[ob] or 0) + delta
+				if leaf then pd.n[leaf] = (pd.n[leaf] or 0) + delta end
+				if host and host ~= "" then
+					local pe = pd.h[host]
+					if type(pe) ~= "table" or type(pe.n) ~= "table" or type(pe.g) ~= "table" then
+						pe = { b = 0, n = {}, g = {} }
+						pd.h[host] = pe
+					end
+					pe.b = (pe.b or 0) + delta
+					if leaf then pe.n[leaf] = (pe.n[leaf] or 0) + delta end
+					pe.g[ob] = (pe.g[ob] or 0) + delta
 				end
 			end
 			-- 端口取自 dst 的尾部;honk 没有单独给 dport 字段
@@ -2018,7 +2119,7 @@ local function collect_app_stats(now)
 				devapps_batch[#devapps_batch + 1] = {
 					ip = dev_ip, app = app.name, bytes = delta,
 					host = host or "", dst_ip = remote_ip or "",
-					mode = (ob == "direct" or (type(ob) == "string" and ob:lower() == "direct")) and "direct" or "proxy",
+					mode = IDX.is_non_proxy_ob(ob) and "direct" or "proxy",
 					outbound = ob or "",
 				}
 				counted = counted + delta
@@ -2041,6 +2142,37 @@ local function collect_app_stats(now)
 				kept_ph[ph_list[i].k] = st.ph[ph_list[i].k]
 			end
 			st.ph = kept_ph
+			proxy_dirty = true
+		end
+	end
+
+	-- 限制 st.pdays 当日 host 数量 (>400 裁至 top 300) 并按 35 天滚存
+	if type(st.pdays) == "table" then
+		local cur_pd = st.pdays[today]
+		if type(cur_pd) == "table" and type(cur_pd.h) == "table" then
+			local hn = 0
+			for _ in pairs(cur_pd.h) do hn = hn + 1 end
+			if hn > 400 then
+				local hlist = {}
+				for k, v in pairs(cur_pd.h) do
+					hlist[#hlist + 1] = { k = k, b = (type(v) == "table" and tonumber(v.b)) or 0 }
+				end
+				table.sort(hlist, function(a, b) return a.b > b.b end)
+				local kept_h = {}
+				for i = 1, math.min(300, #hlist) do
+					kept_h[hlist[i].k] = cur_pd.h[hlist[i].k]
+				end
+				cur_pd.h = kept_h
+				proxy_dirty = true
+			end
+		end
+		local pd_keys = {}
+		for d in pairs(st.pdays) do pd_keys[#pd_keys + 1] = d end
+		if #pd_keys > 35 then
+			table.sort(pd_keys)
+			for i = 1, #pd_keys - 35 do
+				st.pdays[pd_keys[i]] = nil
+			end
 			proxy_dirty = true
 		end
 	end
@@ -2084,7 +2216,7 @@ local function collect_app_stats(now)
 	end
 	if IDX.appips_dirty then
 		save_json_map(APPIPS_FILE, IDX.appips)
-		IDX.appips, IDX.appips_dirty, IDX.appip_rev = nil, nil, nil
+		IDX.appips, IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen = nil, nil, nil, nil
 	end
 	return { bytes = counted, apps = (function()
 		local c = 0
@@ -2129,7 +2261,7 @@ end
 local _qos_dirty = false
 
 learn_app_ip = function(app, ip)
-	if not app or not ip or ip == "" then return end
+	if not app or not IDX.is_learnable_app_ip(ip) then return end
 	-- hundreds of flows can each name a new address in one tick; reading and
 	-- rewriting the file per call turned a 170 ms tick into 900 ms
 	local d = IDX.appips
@@ -2142,6 +2274,7 @@ learn_app_ip = function(app, ip)
 	d[app] = list
 	IDX.appips_dirty = true
 	IDX.appip_rev = nil
+	IDX.appip_rev_gen = nil
 	_qos_dirty = true
 end
 
@@ -3411,7 +3544,7 @@ appm.setup({
 		return IDX.presence and IDX.presence.ip_to_mac and IDX.presence.ip_to_mac() or {}
 	end,
 	is_trusted_proxy = function(v) return is_trusted_proxy(v) end,
-	invalidate_appips = function() IDX.appips = nil; IDX.appip_rev = nil end,
+	invalidate_appips = function() IDX.appips = nil; IDX.appip_rev = nil; IDX.appip_rev_gen = nil end,
 	invalidate_idx = function() IDX.cache = nil; IDX.src = nil end,
 	learn_app_ip = function(app, ip)
 		learn_app_ip(app, ip)
@@ -3419,6 +3552,7 @@ appm.setup({
 			save_json_map(APPIPS_FILE, IDX.appips)
 			IDX.appips_dirty = nil
 			IDX.appip_rev = nil
+			IDX.appip_rev_gen = nil
 		end
 	end,
 	load_apps = function() return load_apps() end,
@@ -3491,6 +3625,7 @@ do
 		})
 		IDX.traffic = trm
 		methods.trafficlive = trm.trafficlive
+		methods.trafficseries = trm.series
 		methods.devicetraffic = trm.devicetraffic
 		methods.trafficreset = trm.trafficreset
 		methods.limitlist   = trm.limitlist
@@ -5438,7 +5573,7 @@ function methods.tick(now)
 	pcall(IDX.dep_watch, now)
 	if IDX.appips_dirty then
 		save_json_map(APPIPS_FILE, IDX.appips)
-		IDX.appips, IDX.appips_dirty, IDX.appip_rev = nil, nil, nil
+		IDX.appips, IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen = nil, nil, nil, nil
 	end
 	local sched_changed = false
 	if IDX.devapps and IDX.devapps.schedule_signature then
@@ -5952,6 +6087,7 @@ do
 	IDX.modules.setup({
 		STATE_DIR = STATE_DIR,
 		APPSTAT_FILE = APPSTAT_FILE,
+		APPIPS_FILE = APPIPS_FILE,
 		LOGIN_LOG = LOG_FILE,
 		PENDING_FILE = PENDING_FILE,
 		DOMAIN_FILE = DOMAIN_FILE,
@@ -5970,6 +6106,9 @@ do
 		trusted_proxies = function() return (methods.proxylist() or {}).proxies or {} end,
 		wg_status = function() return wgm and wgm.get and wgm.get() or nil end,
 		presence_view = function() return IDX.presence and IDX.presence.view() or err("presence module missing") end,
+		traffic_reset = function() return IDX.traffic and IDX.traffic.trafficreset and IDX.traffic.trafficreset() or err("traffic module missing") end,
+		evlog_clear = function() return IDX.evlog and IDX.evlog.clear and IDX.evlog.clear() or err("evlog module missing") end,
+		invalidate_idx = function() IDX.appips, IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen = nil, nil, nil, nil end,
 		read_all = read_all,
 		trim = trim,
 		shq = shq,
@@ -6222,6 +6361,7 @@ local HANDLERS = {
 	prefsset           = { f = function() return methods.prefsset(req.payload) end, audit = "action", redact = { payload = true, token = true, password = true, private_key = true } },
 	honkpoll           = { f = function() return methods.honkpoll() end, audit = "daemon" },
 	trafficlive        = { f = function() return methods.trafficlive and methods.trafficlive(req.range, req.day, req.start_at, req.end_at) or err("traffic module missing") end, arrays = { "devices", "series", "daily", "live_ring" } },
+	trafficseries      = { f = function() return methods.trafficseries and methods.trafficseries({ span = req.span, start_ts = req.start_ts, end_ts = req.end_ts, max_points = req.max_points }) or err("traffic module missing") end, arrays = { "points" } },
 	devicetraffic      = { f = function() return methods.devicetraffic and methods.devicetraffic(req.ip, req.day) or err("traffic module missing") end, arrays = { "days", "hours", "available_days", "hourly_days" } },
 	trafficreset       = { f = function() return methods.trafficreset and methods.trafficreset() or err("traffic module missing") end, audit = "action" },
 	limitlist          = { f = function() return methods.limitlist and methods.limitlist() or err("traffic module missing") end, arrays = { "rules" } },
@@ -6282,8 +6422,11 @@ local HANDLERS = {
 	wgkeygen           = { f = function() return methods.wgkeygen() end, audit = "action", redact = { private_key = true } },
 	capabilities       = { f = function() return IDX.modules.capabilities(false) end },
 	modules_snapshot   = { f = function() return IDX.modules.modules_snapshot(req.wants) end, arrays = { "devices", "slots", "events", "addresses", "peers", "allowed_ips", "candidates", "priorities", "log" } },
-	proxyledger        = { f = function() return IDX.modules.proxyledger() end, arrays = { "groups", "nodes", "hosts" } },
+	proxyledger        = { f = function() return IDX.modules.proxyledger(req.range, req.show_stale) end, arrays = { "groups", "nodes", "hosts" } },
+	proxyledgerprune   = { f = function() return IDX.modules.proxyledgerprune(req.mode) end, audit = "action" },
 	proxybudgetset     = { f = function() return IDX.modules.proxybudgetset(req.payload) end, audit = "action", redact = { payload = true } },
+	storagestatus      = { f = function() return IDX.modules.storagestatus() end, arrays = { "items", "files" } },
+	storageclean       = { f = function() return IDX.modules.storageclean(req.target, req.confirm) end, audit = "action" },
 	autodirectview     = { f = function() return IDX.modules.autodirectview() end, arrays = { "candidates", "priorities", "log" } },
 	autodirectact      = { f = function() return IDX.modules.autodirectact(req.action, req.target) end, audit = "action" },
 	liveflows          = { f = function() return IDX.modules.liveflows(req.limit, req.mode, req.ip) end, arrays = { "flows" } },

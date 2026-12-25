@@ -8,7 +8,7 @@
 function unwrapWrite(fn) {
 	return function() {
 		return fn.apply(null, arguments).then(function(res) {
-			if (!res || res.success === false) {
+			if (!res || res.success === false || res.ok === false) {
 				return Promise.reject(new Error((res && res.error) || (zi18n.isEn() ? 'Operation rejected or failed' : '操作被拒绝或执行失败')));
 			}
 			return res;
@@ -27,6 +27,7 @@ var callUnblockAll = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'unb
 
 var callDashboard = rpc.declare({ object: 'zora.core', method: 'dashboard' });
 var callTrafficLive = rpc.declare({ object: 'zora.core', method: 'trafficlive', params: ['range', 'day', 'start_at', 'end_at'] });
+var callTrafficSeries = rpc.declare({ object: 'zora.core', method: 'trafficseries', params: ['span', 'start_ts', 'end_ts', 'max_points'] });
 var callTrafficReset = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'trafficreset' }));
 var callSysHealth = rpc.declare({ object: 'zora.core', method: 'syshealth' });
 var callSelfCheck = rpc.declare({ object: 'zora.core', method: 'selfcheck' });
@@ -130,7 +131,8 @@ var callAppSeed = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'appsee
 
 var callCapabilities = rpc.declare({ object: 'zora.core', method: 'capabilities' });
 var callModulesSnapshot = rpc.declare({ object: 'zora.core', method: 'modules_snapshot', params: ['wants'] });
-var callProxyLedger = rpc.declare({ object: 'zora.core', method: 'proxyledger' });
+var callProxyLedger = rpc.declare({ object: 'zora.core', method: 'proxyledger', params: ['range', 'show_stale'] });
+var callProxyLedgerPrune = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'proxyledgerprune', params: ['mode'] }));
 var callProxyMap = rpc.declare({ object: 'zora.core', method: 'proxymap' });
 var callDeviceTimeline = rpc.declare({ object: 'zora.core', method: 'devicetimeline' });
 var callDeviceTraffic = rpc.declare({ object: 'zora.core', method: 'devicetraffic', params: ['ip', 'day'] });
@@ -169,6 +171,9 @@ var callWallpaperRefresh = unwrapWrite(rpc.declare({ object: 'zora.core', method
 var callEvLogList = rpc.declare({ object: 'zora.core', method: 'evloglist', params: ['level', 'source', 'q', 'limit'] });
 var callEvLogClear = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'evlogclear', params: [] }));
 var callEvLogDebug = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'evlogdebug', params: ['enabled'] }));
+
+var callStorageStatus = rpc.declare({ object: 'zora.core', method: 'storagestatus' });
+var callStorageClean = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'storageclean', params: ['target', 'confirm'] }));
 
 var BENTO_STORAGE_KEY = 'zora_bento_v5';
 var BENTO_PREV_STORAGE_KEY = 'zora_bento_v4';
@@ -671,6 +676,7 @@ return baseclass.extend({
 	callUnblockAll: callUnblockAll,
 	callDashboard: callDashboard,
 	callTrafficLive: callTrafficLive,
+	callTrafficSeries: callTrafficSeries,
 	callTrafficReset: callTrafficReset,
 	callSysHealth: callSysHealth,
 	callSelfCheck: callSelfCheck,
@@ -747,6 +753,7 @@ return baseclass.extend({
 	callCapabilities: callCapabilities,
 	callModulesSnapshot: callModulesSnapshot,
 	callProxyLedger: callProxyLedger,
+	callProxyLedgerPrune: callProxyLedgerPrune,
 	callProxyMap: callProxyMap,
 	callDeviceTimeline: callDeviceTimeline,
 	callDeviceTraffic: callDeviceTraffic,
@@ -782,6 +789,8 @@ return baseclass.extend({
 	callEvLogList: callEvLogList,
 	callEvLogClear: callEvLogClear,
 	callEvLogDebug: callEvLogDebug,
+	callStorageStatus: callStorageStatus,
+	callStorageClean: callStorageClean,
 
 	i18n: zi18n,
 	t: zi18n.t,

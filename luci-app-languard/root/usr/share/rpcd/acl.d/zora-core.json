@@ -60,7 +60,9 @@
 					"wallpaperget",
 					"evloglist",
 					"devapps",
-					"appendpoints"
+					"appendpoints",
+					"trafficseries",
+					"storagestatus"
 				]
 			}
 		},
@@ -151,7 +153,9 @@
 					"updateapply",
 					"wallpaperrefresh",
 					"evlogclear",
-					"evlogdebug"
+					"evlogdebug",
+					"proxyledgerprune",
+					"storageclean"
 				]
 			}
 		}

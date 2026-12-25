@@ -18,24 +18,123 @@ msgstr "%s / %s 个查询"
 
 msgid "- running"
 msgstr "· 运行中"
+msgid "01 Routing share (exclusive)"
+msgstr "01 分流占比（互斥）"
+
+msgid "02 Upstream stats (success rate)"
+msgstr "02 上游统计（成功率）"
+
+msgid "03 Cache statistics by instance"
+msgstr "03 分类缓存统计（明细 + 合计）"
+
+msgid "04 Abroad-to-CN & dynamic learning"
+msgstr "04 转内销与学习"
+
+msgid "05 Routing share over time"
+msgstr "05 分流趋势"
+
+msgid "4 hours"
+msgstr "4 小时"
+
+msgid "Abroad / CN / Other by time bucket"
+msgstr "按时间桶显示的国外 / 国内 / 其他占比"
+
+msgid "Abroad / prewarm"
+msgstr "国外 · 预热专区"
+
+msgid "Abroad forwarder (incl. Quad9)"
+msgstr "国外转发器（含 Quad9 全链路）"
+
+msgid "All percentages state their own denominator. Cumulative metrics and window samples are never mixed."
+msgstr "所有百分比均标注分母；累计指标与所选时间段的样本不混算。"
+
 
 msgid "Another prewarm pass is already running; try again after it finishes."
 msgstr "另一个预热任务正在运行，请待其结束后重试。"
+msgid "Blocked"
+msgstr "拦截"
+
+msgid "CN request (Apple direct)"
+msgstr "国内请求·Apple直连名单"
+
 
 msgid "Cache entries refilled before expiry"
 msgstr "到期前回填的缓存条目"
+msgid "Cache statistics (detail + total)"
+msgstr "按缓存实例逐项展示（含合计）"
+
+msgid "Computed by segmented stats_summary queries; no core changes required."
+msgstr "由分段统计查询拼接得出，无需改动内核。"
+
 
 msgid "DNS replies (answered)"
 msgstr "DNS 应答数（answered）"
+msgid "Domestic forwarder"
+msgstr "国内转发器"
+
+msgid "Foreign replies rechecked domestically in this window"
+msgstr "所选时间段内，国外应答回查国内的次数"
+
+msgid "Fresh hit rate"
+msgstr "新鲜命中率"
+
 
 msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
 msgstr "劫持规则已生效，但 OxiDNS 仅在目标端口监听一个协议，另一协议的局域网 DNS 可能失败。"
+msgid "Hit rate (incl. stale)"
+msgstr "命中率（含陈旧命中）"
+
+msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
+msgstr "命中率 / 新鲜命中率 / 陈旧占比以 cache_lookup_total 为分母（自核心启动累计）；缓存占比以所选时间段的查询样本为分母。"
+
+msgid "Internal"
+msgstr "内网"
+
+msgid "Internal forwarder"
+msgstr "内网上游"
+
 
 msgid "Last warm pass time"
 msgstr "上次预热时间"
+msgid "Learned-domain hits"
+msgstr "动态学习命中"
+
+msgid "Mutually exclusive; Other = blocked / local / internal. Abroad includes all Quad9 traffic."
+msgstr "各类互斥；其他 = 拦截 / 本地应答 / 内网。国外包含全部 Quad9 流量，保证总量完整。"
+
+msgid "Outbound-to-CN triggered"
+msgstr "出口转内销触发"
+
 
 msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
 msgstr "预热完成：应答 %s/%s 个查询（协议 %s；仅统计 DNS 应答，不保证缓存已回填）。"
+msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
+msgstr "隐私链路查询不展示；其 Quad9 上游请求已并入国外统计，保证总量完整。"
+
+msgid "Requests served directly via learned CN domains"
+msgstr "所选时间段内，由动态学习的国内域名直接命中的次数"
+
+msgid "Role"
+msgstr "归属"
+
+msgid "Routing share trend"
+msgstr "分流占比趋势"
+
+msgid "Selected recorder window, max 10,000 / 24h"
+msgstr "所选时间段的查询样本（上限 10,000 条 / 24 小时）"
+
+msgid "Stale share of hits"
+msgstr "陈旧占命中"
+
+msgid "Statistics"
+msgstr "统计"
+
+msgid "Success / query per upstream"
+msgstr "按上游请求数加权的成功率"
+
+msgid "Success rate = upstream success / upstream query. Quad9 chain folded into abroad."
+msgstr "成功率 = 上游成功 ÷ 上游查询；Quad9 全链路已并入国外上游统计。"
+
 
 msgid "The dynamic warm keeper flag must be true or false."
 msgstr "动态热域名开关必须为 true 或 false。"
@@ -50,55 +149,31 @@ msgid "The prewarm pass failed."
 msgstr "预热执行失败。"
 msgid "These credentials are now active. Copy them before closing this dialog."
 msgstr "这些凭据现已生效，请在关闭此对话框前复制保存。"
+msgid "Total requests"
+msgstr "总请求数"
+
+msgid "Upstream stats"
+msgstr "逐上游成功率与延迟"
+
 
 msgid "WebUI credentials generated and activated."
 msgstr "WebUI 凭据已生成并生效。"
 
 
-msgid "domains - sampled"
-msgstr "个域名 · 采样"
-
-msgid "entries; use \"Load more\" then re-filter)"
-msgstr "条，需“加载更多”后重筛）"
-
-msgid "show expired"
-msgstr "显示已到期"
-
-msgid "time-bucket samples"
-msgstr "时间桶样本"
-
-msgid "(Type/status/expired only filter the loaded"
-msgstr "（类型/状态/过期仅筛选已加载的"
-
 msgid "(click any row to view its execution path)"
 msgstr "（点击任意行查看执行路径）"
-
-msgid "(truncated)"
-msgstr "（已截断）"
-
-msgid "/ loaded"
-msgstr "/ 已加载"
-
-msgid "/ outbound-to-CN"
-msgstr "/ 出口转内销"
 
 msgid "/ total"
 msgstr "/ 共"
 
-msgid "Abroad total = abroad cache + abroad request"
-msgstr "国外 total = 国外缓存 + 国外请求"
-
 msgid "Done"
 msgstr "完成"
+msgid "Weighted upstream success"
+msgstr "上游平均成功率"
 
-msgid "cache entries"
-msgstr "条缓存条目"
 
 msgid "entries"
 msgstr "条"
-
-msgid "entries; total"
-msgstr "条；共"
 
 msgid "failed:"
 msgstr "失败："
@@ -108,9 +183,6 @@ msgstr "项"
 
 msgid "once; the schedule is unchanged."
 msgstr "」的一次执行；不影响定时任务计划。"
-
-msgid "queries"
-msgstr "条查询"
 
 msgid "records"
 msgstr "条记录"
@@ -123,12 +195,6 @@ msgstr "」强制为「"
 
 msgid "to runtime domain set \""
 msgstr "」加入运行时动态域名集「"
-
-msgid "· Security"
-msgstr "· 安全"
-
-msgid "· of total"
-msgstr "· 占总量"
 
 msgid "Copied to clipboard."
 msgstr "已复制到剪贴板。"
@@ -187,20 +253,8 @@ msgstr "1 小时"
 msgid "127.0.0.1 (local listener)"
 msgstr "127.0.0.1（本机监听）"
 
-msgid "15 min"
-msgstr "15 分钟"
-
-msgid "24 hours"
-msgstr "24 小时"
-
 msgid "5353"
 msgstr "5353"
-
-msgid "6 hours"
-msgstr "6 小时"
-
-msgid "A delete is already in progress; please wait"
-msgstr "已有删除操作正在进行，请稍候"
 
 msgid "A new OxiDNS core release is available."
 msgstr "有新的 OxiDNS 内核版本可用。"
@@ -223,26 +277,17 @@ msgstr "API 鉴权失败"
 msgid "Abroad"
 msgstr "国外"
 
-msgid "Abroad IP in geoip:cn, re-queried"
-msgstr "国外 IP 落 geoip:cn 后重查"
-
 msgid "Abroad cache"
 msgstr "国外缓存"
 
 msgid "Abroad request"
 msgstr "国外请求"
 
-msgid "Abroad total"
-msgstr "国外 total"
-
 msgid "Actions"
 msgstr "操作"
 
 msgid "Active / promoted / candidates"
 msgstr "活跃 / 已晋升 / 候选"
-
-msgid "Active clients"
-msgstr "活跃客户端"
 
 msgid "Active firewall sections"
 msgstr "生效的防火墙规则段"
@@ -256,23 +301,11 @@ msgstr "添加域名规则？"
 msgid "Add rule"
 msgstr "加规则"
 
-msgid "Additional"
-msgstr "附加 Additional"
-
-msgid "Ads"
-msgstr "广告"
-
 msgid "Advanced: manual target"
 msgstr "高级：手动指定目标"
 
 msgid "All"
 msgstr "全部"
-
-msgid "All Metrics"
-msgstr "全部指标"
-
-msgid "All raw counters exported by the core are shown here (cumulative since process start) for troubleshooting."
-msgstr "这里展示核心导出的全部原始计数器（进程启动以来累计），面向排查。"
 
 msgid "All statuses"
 msgstr "全部状态"
@@ -295,18 +328,6 @@ msgstr "应答"
 msgid "Answer IP"
 msgstr "应答 IP"
 
-msgid "Answer IP (exact)"
-msgstr "应答 IP（精确）"
-
-msgid "Any"
-msgstr "不限"
-
-msgid "Applied filters: domain \"%s\", answer IP \"%s\", type \"%s\", status \"%s\", expired \"%s\"."
-msgstr "已应用筛选：域名“%s”、应答 IP“%s”、类型“%s”、状态“%s”、到期项“%s”。"
-
-msgid "Applied filters: domain contains \"%s\", answer IP \"%s\"."
-msgstr "已应用筛选：域名包含“%s”、应答 IP“%s”。"
-
 msgid "Applies when probing config.yaml upstreams."
 msgstr "仅在探测 config.yaml 中的上游时生效。"
 
@@ -325,9 +346,6 @@ msgstr "正在执行服务操作..."
 msgid "Archive"
 msgstr "压缩包"
 
-msgid "Authority"
-msgstr "授权 Authority"
-
 msgid "Auto (UDP first, TCP if no answer)"
 msgstr "自动（先 UDP，无应答再 TCP）"
 
@@ -340,17 +358,8 @@ msgstr "可用"
 msgid "Avg latency"
 msgstr "平均延迟"
 
-msgid "Avg response"
-msgstr "平均响应"
-
 msgid "Binary path"
 msgstr "二进制路径"
-
-msgid "Block"
-msgstr "拦截"
-
-msgid "Block (normal traffic)"
-msgstr "拦截（正常业务）"
 
 msgid "Bootstrap (optional)"
 msgstr "Bootstrap（可选）"
@@ -373,50 +382,11 @@ msgstr "国内请求·geosite命中"
 msgid "CN request (learned)"
 msgstr "国内请求·动态学习"
 
-msgid "CN total"
-msgstr "国内 total"
-
 msgid "Cache"
 msgstr "缓存"
 
-msgid "Cache and local answers"
-msgstr "缓存与本地应答"
-
-msgid "Cache and local resolution"
-msgstr "缓存与本地解析"
-
-msgid "Cache empty"
-msgstr "缓存为空"
-
-msgid "Cache entries"
-msgstr "缓存条目"
-
-msgid "Cache entries load failed:"
-msgstr "缓存条目加载失败："
-
-msgid "Cache entry count"
-msgstr "缓存条目数"
-
-msgid "Cache expiry / insert / entries"
-msgstr "缓存过期 / 插入 / 条目"
-
-msgid "Cache find / hit / miss"
-msgstr "缓存查找 / 命中 / 未命中"
-
-msgid "Cache hit"
-msgstr "缓存命中"
-
-msgid "Cache hit details"
-msgstr "缓存命中明细"
-
-msgid "Cache lazy refresh"
-msgstr "缓存懒刷新"
-
 msgid "Cache management (browse / delete by domain / flush) is unified under Metrics - Domains - Cache entries"
 msgstr "缓存管理（浏览 / 按域名删除 / 清空）已统一到「指标 → 域名 → 缓存条目」"
-
-msgid "Cache skips (reason)"
-msgstr "缓存跳过（reason）"
 
 msgid "Cancel"
 msgstr "取消"
@@ -456,9 +426,6 @@ msgstr "客户端"
 
 msgid "Client IP fragment"
 msgstr "客户端 IP 片段"
-
-msgid "Clients"
-msgstr "客户端数"
 
 msgid "Close"
 msgstr "关闭"
@@ -526,17 +493,11 @@ msgstr "复制"
 msgid "Core"
 msgstr "内核"
 
-msgid "Core KPIs"
-msgstr "核心 KPI"
-
 msgid "Core Status"
 msgstr "内核状态"
 
 msgid "Core bundle"
 msgstr "内核 bundle"
-
-msgid "Core metrics"
-msgstr "核心指标"
 
 msgid "Core operation completed."
 msgstr "内核操作已完成。"
@@ -604,17 +565,8 @@ msgstr "无法刷新日志，正在重试..."
 msgid "Could not refresh logs. Use Refresh to try again."
 msgstr "无法刷新日志，请点击“刷新”重试。"
 
-msgid "Count"
-msgstr "次数"
-
 msgid "Credentials are configured"
 msgstr "凭据已配置"
-
-msgid "Cumulative"
-msgstr "累计"
-
-msgid "Cumulative basis"
-msgstr "累计口径"
 
 msgid "Current credentials"
 msgstr "当前凭据"
@@ -640,41 +592,11 @@ msgstr "DNS 劫持已开启。局域网 53 端口的请求会被重定向到 Oxi
 msgid "DNS listener"
 msgstr "DNS 监听器"
 
-msgid "DNS resolver cache hit / miss"
-msgstr "DNS 解析器缓存命中 / 未命中"
-
-msgid "DNS resolver errors / refresh"
-msgstr "DNS 解析器错误 / 刷新"
-
-msgid "DNS resolver refresh latency"
-msgstr "DNS 解析器刷新延迟"
-
-msgid "Deep observations"
-msgstr "深入观测"
-
 msgid "Degraded"
 msgstr "降级"
 
-msgid "Delete"
-msgstr "删除"
-
-msgid "Delete by filter"
-msgstr "按筛选删除"
-
-msgid "Delete by filter failed:"
-msgstr "按筛选删除失败："
-
 msgid "Delete configuration file"
 msgstr "删除配置文件"
-
-msgid "Delete failed:"
-msgstr "删除失败："
-
-msgid "Delete filtered cache from plugin \"%s\"?"
-msgstr "从插件“%s”删除筛选出的缓存？"
-
-msgid "Delete filtered cache?"
-msgstr "按筛选删除缓存？"
 
 msgid "Delete listed rules"
 msgstr "删除所列规则"
@@ -684,12 +606,6 @@ msgstr "删除规则？"
 
 msgid "Delete working directory"
 msgstr "删除工作目录"
-
-msgid "Deleted"
-msgstr "已删除"
-
-msgid "Deleting..."
-msgstr "删除中…"
 
 msgid "Derived from config.yaml automatically. Override only in Advanced below."
 msgstr "自动从 config.yaml 推导。如需覆盖，仅在下方“高级”中修改。"
@@ -727,17 +643,11 @@ msgstr "域名发现"
 msgid "Discovery failed"
 msgstr "域名发现失败"
 
-msgid "Distribution:"
-msgstr "分布："
-
 msgid "Domain"
 msgstr "域名"
 
 msgid "Domain contains"
 msgstr "域名包含"
-
-msgid "Domains"
-msgstr "域名"
 
 msgid "Download"
 msgstr "下载"
@@ -787,9 +697,6 @@ msgstr "加密上游主机 %s 未配置拨号地址（dial_addr）或 Bootstrap 
 msgid "Enter a domain name and choose A or AAAA."
 msgstr "请输入域名并选择 A 或 AAAA。"
 
-msgid "Enter a domain, answer IP or select a type/status filter before deleting"
-msgstr "请先填写域名、应答 IP 或选择类型/状态筛选，再删除"
-
 msgid "Enter a number between %d and %d."
 msgstr "请输入 %d 到 %d 之间的数字。"
 
@@ -814,32 +721,11 @@ msgstr "出错"
 msgid "Example: http://127.0.0.1:7890"
 msgstr "示例：http://127.0.0.1:7890"
 
-msgid "Exclude expired"
-msgstr "不含已到期"
-
-msgid "Exclusive routing - each query falls into one class; Other = block / local / internal"
-msgstr "互斥分流 · 每个查询只落入一类；其他 = 拦截 / 本地 / 内网"
-
-msgid "Execution path ("
-msgstr "执行路径 ("
-
-msgid "Expired"
-msgstr "已过期"
-
-msgid "Expiry / insert / entry count"
-msgstr "过期 / 插入 / 条目数"
-
 msgid "Export CSV"
 msgstr "导出 CSV"
 
 msgid "Exported the loaded"
 msgstr "已导出当前加载的"
-
-msgid "Extra observations"
-msgstr "附加观测"
-
-msgid "Extra observations excluded from share: missing wanted answer"
-msgstr "附加观测不进占比：应答缺目标记录"
 
 msgid "Failed"
 msgstr "失败"
@@ -889,26 +775,11 @@ msgstr "写入凭据文件失败。"
 msgid "Failed to write the firewall redirect."
 msgstr "写入防火墙重定向规则失败。"
 
-msgid "Failure rate"
-msgstr "失败率"
-
 msgid "Fallback"
 msgstr "回退"
 
-msgid "Filter changes are still loading; please wait before deleting"
-msgstr "筛选条件仍在加载中，请等待加载完成后再删除"
-
 msgid "Firmware pinned release"
 msgstr "固件固定版本"
-
-msgid "Flush all cache entries?"
-msgstr "清空全部缓存？"
-
-msgid "Flush cache"
-msgstr "清空缓存"
-
-msgid "Flush failed:"
-msgstr "清空失败："
 
 msgid "Follow config (%s)"
 msgstr "跟随配置（%s）"
@@ -916,29 +787,17 @@ msgstr "跟随配置（%s）"
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
 msgstr "格式：http://主机:端口、https://主机:端口、socks5://主机:端口 或 socks5h://主机:端口。需要认证时使用 http://用户:密码@主机:端口。"
 
-msgid "Forward latency total / count"
-msgstr "转发延迟累计 / 计数"
-
 msgid "Forwarded requests"
 msgstr "转发请求"
 
-msgid "Forwarded requests / success"
-msgstr "转发请求 / 成功"
-
 msgid "Forwarder"
 msgstr "转发器"
-
-msgid "Forwarding and upstream"
-msgstr "转发与上游"
 
 msgid "Generate credentials"
 msgstr "生成凭据"
 
 msgid "GitHub token"
 msgstr "GitHub Token"
-
-msgid "Has failures"
-msgstr "有失败"
 
 msgid "Has response"
 msgstr "有应答"
@@ -955,9 +814,6 @@ msgstr "健康检查"
 msgid "Health gate not ready"
 msgstr "健康检查未通过"
 
-msgid "Health sentinel - non-zero means alert"
-msgstr "健康哨兵 · 非零即提示"
-
 msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
 msgstr "劫持规则已生效，但 OxiDNS 未在目标端口监听。在服务启动前，局域网 DNS 解析可能失败。"
 
@@ -966,12 +822,6 @@ msgstr "热重载"
 
 msgid "Hottest candidates"
 msgstr "最热候选"
-
-msgid "In-flight requests"
-msgstr "在途请求"
-
-msgid "Include expired"
-msgstr "含已到期"
 
 msgid "Incomplete CNAME selected"
 msgstr "CNAME 不完整选中"
@@ -1021,9 +871,6 @@ msgstr "关键词（qname、域名、文本...）"
 msgid "LAN address"
 msgstr "局域网地址"
 
-msgid "Last access"
-msgstr "最近访问"
-
 msgid "Last cold-domain check"
 msgstr "上次冷域名检查"
 
@@ -1035,9 +882,6 @@ msgstr "耗时"
 
 msgid "Latest version"
 msgstr "最新版本"
-
-msgid "Lazy refresh started / success"
-msgstr "懒刷新 started / success"
 
 msgid "Leave empty to probe every upstream in config.yaml."
 msgstr "留空则探测 config.yaml 中的全部上游。"
@@ -1066,9 +910,6 @@ msgstr "读取匹配模式…"
 msgid "Loading plugin list..."
 msgstr "加载插件清单…"
 
-msgid "Loading query details..."
-msgstr "加载查询详情…"
-
 msgid "Loading rules..."
 msgstr "读取规则…"
 
@@ -1083,9 +924,6 @@ msgstr "本地应答"
 
 msgid "Local resolver probe failed; warming is paused"
 msgstr "本地解析探测失败，预热已暂停"
-
-msgid "Lookup / fresh / stale hits"
-msgstr "查找 / 命中 fresh / stale"
 
 msgid "Loopback or a private address of this device. Leave on Follow config unless the listener is bound to a specific address."
 msgstr "回环地址或本机的私有地址。除非监听口绑定到了特定地址，否则保持“跟随配置”。"
@@ -1104,33 +942,6 @@ msgstr "匹配模式不可用："
 
 msgid "Max upstreams"
 msgstr "上游数量上限"
-
-msgid "Metric not exported"
-msgstr "指标未导出"
-
-msgid "Metrics"
-msgstr "指标"
-
-msgid "Metrics data could not be loaded"
-msgstr "指标数据加载失败"
-
-msgid "Metrics marked \"visible on overview\" can be viewed with context on the overview page."
-msgstr "带「总览可见」标记的指标可在概览中结合上下文查看。"
-
-msgid "Missing wanted answer"
-msgstr "应答缺目标记录"
-
-msgid "Mode: delete all server-side matching entries, including not-yet-loaded ones."
-msgstr "模式：删除服务端所有匹配条目，包括尚未加载的条目。"
-
-msgid "Mode: delete only the %s currently visible, loaded entries."
-msgstr "模式：仅删除当前可见的 %s 条已加载条目。"
-
-msgid "More filters and cache management"
-msgstr "更多筛选与缓存管理"
-
-msgid "Negative cache"
-msgstr "负缓存"
 
 msgid "Never"
 msgstr "从未"
@@ -1165,14 +976,8 @@ msgstr "暂无数据"
 msgid "No dynamic_domain_set plugin in the current config; cannot add a domain rule here."
 msgstr "当前配置中没有 dynamic_domain_set 插件，无法一键添加域名规则。"
 
-msgid "No matching cache entries"
-msgstr "没有匹配的缓存条目"
-
 msgid "No matching query records"
 msgstr "没有匹配的查询记录"
-
-msgid "No query records found for this domain"
-msgstr "未找到该域名的查询记录"
 
 msgid "No response"
 msgstr "无应答"
@@ -1189,17 +994,8 @@ msgstr "config.yaml 中未找到上游服务器。"
 msgid "No usable DNS listener port was found."
 msgstr "未找到可用的 DNS 监听端口。"
 
-msgid "Non-failure"
-msgstr "非故障"
-
-msgid "Non-zero"
-msgstr "非零"
-
 msgid "Normal"
 msgstr "正常"
-
-msgid "Normal traffic"
-msgstr "正常业务"
 
 msgid "Not applicable"
 msgstr "不适用"
@@ -1225,9 +1021,6 @@ msgstr "未设置"
 msgid "Observation"
 msgstr "观测"
 
-msgid "Observe"
-msgstr "观察"
-
 msgid "One rule per line, e.g. example.com or full:foo.bar"
 msgstr "每行一条规则，例如 example.com 或 full:foo.bar"
 
@@ -1252,20 +1045,11 @@ msgstr "可选。保存后不会再显示 Token。"
 msgid "Other"
 msgstr "其他"
 
-msgid "Other total"
-msgstr "其他 total"
-
 msgid "Outbound profile (optional)"
 msgstr "出站配置（可选）"
 
-msgid "Outbound-to-CN"
-msgstr "出口转内销"
-
 msgid "Overrides config.yaml for this run."
 msgstr "本次运行覆盖 config.yaml 中的对应值。"
-
-msgid "Overview"
-msgstr "概览"
 
 msgid "OxiDNS"
 msgstr "OxiDNS"
@@ -1330,9 +1114,6 @@ msgstr "插件"
 msgid "Plugin control"
 msgstr "插件控制"
 
-msgid "Plugins"
-msgstr "插件"
-
 msgid "Pool build"
 msgstr "构建预热池"
 
@@ -1341,9 +1122,6 @@ msgstr "预热池构建失败"
 
 msgid "Port"
 msgstr "端口"
-
-msgid "Positive cache"
-msgstr "正缓存"
 
 msgid "Prepare download"
 msgstr "准备下载"
@@ -1399,50 +1177,20 @@ msgstr "查询类型"
 msgid "Query"
 msgstr "查询"
 
-msgid "Query details"
-msgstr "查询详情"
-
-msgid "Query details -"
-msgstr "查询详情 ·"
-
-msgid "Query details load failed:"
-msgstr "查询详情加载失败："
-
 msgid "Query error"
 msgstr "查询错误"
-
-msgid "Query error / no response"
-msgstr "查询错误 / 无响应"
-
-msgid "Query latency total / count"
-msgstr "查询延迟累计 / 计数"
 
 msgid "Query recorder incomplete (API unreachable)"
 msgstr "查询记录不完整（API 不可达）"
 
-msgid "Query stats"
-msgstr "查询统计"
-
-msgid "Query stats load failed:"
-msgstr "查询统计加载失败："
-
 msgid "Query timeout"
 msgstr "查询超时"
-
-msgid "Query total"
-msgstr "查询总量"
-
-msgid "Query volume trend"
-msgstr "查询量趋势"
 
 msgid "RCODE, e.g. NoError"
 msgstr "RCODE，如 NoError"
 
 msgid "RCode"
 msgstr "响应码"
-
-msgid "Range"
-msgstr "统计范围"
 
 msgid "Raw dig output"
 msgstr "dig 原始输出"
@@ -1471,12 +1219,6 @@ msgstr "就绪"
 msgid "Recommendation"
 msgstr "建议"
 
-msgid "Record ID"
-msgstr "记录 ID"
-
-msgid "Records"
-msgstr "解析记录"
-
 msgid "Records load failed:"
 msgstr "记录加载失败："
 
@@ -1497,9 +1239,6 @@ msgstr "从设备重新加载会用设备上的文件覆盖编辑器内容。"
 
 msgid "Reload only the selected provider memory snapshot; other data sources are unaffected."
 msgstr "只重载选中 provider 的内存快照，不影响其他数据源。"
-
-msgid "Remaining TTL"
-msgstr "剩余 TTL"
 
 msgid "Remove"
 msgstr "移除"
@@ -1534,9 +1273,6 @@ msgstr "同时给出串行与管线结论、应答 IP、响应码、延迟和内
 msgid "Repository"
 msgstr "仓库"
 
-msgid "Request"
-msgstr "请求"
-
 msgid "Requests"
 msgstr "请求数"
 
@@ -1567,26 +1303,8 @@ msgstr "继续"
 msgid "Reveal/hide password"
 msgstr "显示/隐藏密码"
 
-msgid "Reverse lookup PTR hit / miss"
-msgstr "反向查找 PTR 命中 / 未命中"
-
-msgid "Reverse lookup cache_entries"
-msgstr "反向查找 cache_entries"
-
-msgid "Reverse lookup insert / entries"
-msgstr "反向查找插入 / 条目"
-
 msgid "Root-only file"
 msgstr "仅 root 可读文件"
-
-msgid "Routing composition - upstream - cache - health - special observations"
-msgstr "分流构成 · 上游 · 缓存 · 健康 · 特殊观测"
-
-msgid "Routing marker"
-msgstr "分流标记"
-
-msgid "Routing share (exclusive)"
-msgstr "分流占比（互斥）"
 
 msgid "Rows"
 msgstr "行数"
@@ -1672,12 +1390,6 @@ msgstr "正在保存预热设置..."
 msgid "Saving settings..."
 msgstr "正在保存设置..."
 
-msgid "Search by domain"
-msgstr "按域名搜索"
-
-msgid "Search metric name or Chinese label"
-msgstr "搜索指标原始名或中文标签"
-
 msgid "Security block"
 msgstr "安全拦截"
 
@@ -1705,18 +1417,6 @@ msgstr "服务操作已完成。"
 msgid "Service action failed"
 msgstr "服务操作失败"
 
-msgid "Service cumulative"
-msgstr "服务累计"
-
-msgid "Service failures"
-msgstr "服务失败"
-
-msgid "Service in-flight"
-msgstr "服务在途"
-
-msgid "Service latency total / count"
-msgstr "服务延迟累计 / 计数"
-
 msgid "Service status"
 msgstr "服务状态"
 
@@ -1725,12 +1425,6 @@ msgstr "设置"
 
 msgid "Settings saved."
 msgstr "设置已保存。"
-
-msgid "Share"
-msgstr "占比"
-
-msgid "Showing"
-msgstr "显示"
 
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
 msgstr "下方有手动指定的字段，其余跟随 config.yaml。"
@@ -1755,9 +1449,6 @@ msgstr "状态"
 
 msgid "Status"
 msgstr "状态"
-
-msgid "Still incomplete after consensus decision"
-msgstr "consensus 裁决后仍不完整"
 
 msgid "Stop"
 msgstr "停止"
@@ -1785,9 +1476,6 @@ msgstr "支持"
 
 msgid "Switch / process"
 msgstr "开关 / 进程"
-
-msgid "System basics (always 0 / infrastructure)"
-msgstr "系统基础（恒 0 / 基础设施层）"
 
 msgid "TCP"
 msgstr "TCP"
@@ -1866,9 +1554,6 @@ msgstr "内核上传设置无效。"
 
 msgid "The credential file has unsafe permissions. It was ignored."
 msgstr "凭据文件权限不安全，已被忽略。"
-
-msgid "The current filter matches nothing; no entries to delete"
-msgstr "当前筛选结果为空，没有可删除的条目"
 
 msgid "The hijack port must be a number between 1 and 65535."
 msgstr "劫持端口必须是 1 到 65535 之间的数字。"
@@ -1951,17 +1636,8 @@ msgstr "上游地址、连接地址、Bootstrap 或出站配置无效。"
 msgid "The username or password does not meet the requirements."
 msgstr "用户名或密码不符合要求。"
 
-msgid "The values below may be zero because of these failures, not because there is no traffic."
-msgstr "下面的数值可能因为这些错误而显示为 0，并不代表实际没有流量。"
-
 msgid "The working directory is invalid."
 msgstr "工作目录无效。"
-
-msgid "This cannot be undone."
-msgstr "此操作无法撤销。"
-
-msgid "This clears every cached entry in “%s”; later queries will reach the upstream again."
-msgstr "将清空「%s」的所有缓存条目，后续查询会重新访问上游。"
 
 msgid "This page shows plugin status only; go to Metrics for cache operations."
 msgstr "本页仅展示插件状态，缓存操作请前往指标页。"
@@ -1975,41 +1651,14 @@ msgstr "该插件未注册可手动运行的任务"
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr "该端口与 OxiDNS 监听口（%s）不一致。查询到这里不会被应答，预热无效。"
 
-msgid "This record has no execution path"
-msgstr "该记录未附带执行路径"
-
 msgid "Time"
 msgstr "时间"
 
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr "使用 dial_addr %s 超时；已去掉钉住的 IP 重试。"
 
-msgid "Too many entries selected (%s); narrow the filter to at most 500"
-msgstr "选中条目过多（%s 条）；请缩小筛选范围至最多 500 条"
-
-msgid "Too many entries; narrow the filter to at most 500"
-msgstr "条目过多；请缩小筛选范围至最多 500 条"
-
-msgid "Top domains"
-msgstr "热门域名"
-
 msgid "Total"
 msgstr "总量"
-
-msgid "Total blocked"
-msgstr "拦截总计"
-
-msgid "Total completed responses"
-msgstr "完成响应总数"
-
-msgid "Total composition (exclusive detail aggregation)"
-msgstr "总量构成（互斥明细聚合）"
-
-msgid "Total controlled responses"
-msgstr "受控响应总数"
-
-msgid "Total service requests"
-msgstr "服务请求总数"
 
 msgid "Traffic destination"
 msgstr "流量去向"
@@ -2040,9 +1689,6 @@ msgstr "无法查询 OxiDNS 状态"
 
 msgid "Unavailable"
 msgstr "不可用"
-
-msgid "Unclassified"
-msgstr "未归类"
 
 msgid "Unknown"
 msgstr "未知"
@@ -2086,18 +1732,6 @@ msgstr "上游"
 msgid "Upstream address"
 msgstr "上游地址"
 
-msgid "Upstream error / timeout"
-msgstr "上游 error / timeout"
-
-msgid "Upstream errors / timeouts"
-msgstr "上游错误 / 超时"
-
-msgid "Upstream latency total / count"
-msgstr "上游延迟累计 / 计数"
-
-msgid "Upstream pool refresh / latency"
-msgstr "上游池刷新 / 刷新延迟"
-
 msgid "Upstream probe"
 msgstr "上游探测"
 
@@ -2106,12 +1740,6 @@ msgstr "上游探测详情"
 
 msgid "Upstream probe failed"
 msgstr "上游探测失败"
-
-msgid "Upstream requests / success"
-msgstr "上游请求 / 成功"
-
-msgid "Upstream stats (Prometheus-driven)"
-msgstr "上游统计（Prometheus 驱动）"
 
 msgid "Use a manual port"
 msgstr "手动指定端口"
@@ -2148,9 +1776,6 @@ msgstr "版本"
 
 msgid "View credentials"
 msgstr "查看凭据"
-
-msgid "View path"
-msgstr "查看路径"
 
 msgid "Waiting for command output..."
 msgstr "正在等待命令输出..."
@@ -2194,15 +1819,6 @@ msgstr "编辑器中有本地修改。从设备重新加载会丢弃这些修改
 msgid "You have unsaved changes. Remote updates are paused until you Apply or Cancel."
 msgstr "存在未保存的更改。点击“应用”或“取消”之前，暂停接收远程更新。"
 
-msgid "cron execution errors"
-msgstr "cron 执行错误"
-
-msgid "cron jobs run / skipped"
-msgstr "cron 任务运行 / 跳过"
-
-msgid "empty or unparseable response"
-msgstr "空响应或响应无法解析"
-
 msgid "fail"
 msgstr "未通过"
 
@@ -2211,12 +1827,6 @@ msgstr "来自 config.yaml"
 
 msgid "full"
 msgstr "完整"
-
-msgid "hosts hit / miss"
-msgstr "hosts 命中 / 未命中"
-
-msgid "hosts miss / hit"
-msgstr "hosts 未命中 / 命中"
 
 msgid "logread"
 msgstr "logread"
@@ -2230,29 +1840,11 @@ msgstr "精简"
 msgid "none yet"
 msgstr "暂无"
 
-msgid "of total"
-msgstr "占总量"
-
 msgid "pass"
 msgstr "通过"
 
 msgid "port %s (TCP/UDP)"
 msgstr "端口 %s（TCP/UDP）"
-
-msgid "provider reload count"
-msgstr "provider reload 次数"
-
-msgid "provider reload errors"
-msgstr "provider reload 错误"
-
-msgid "reload / cron errors"
-msgstr "reload / cron 错误"
-
-msgid "request failed"
-msgstr "请求失败"
-
-msgid "skip=1 (incomplete_answer): incomplete answers are not cached"
-msgstr "skip=1（incomplete_answer）：不完整应答不写入缓存"
 
 msgid "standard"
 msgstr "标准"
@@ -2262,24 +1854,6 @@ msgstr "未知错误"
 
 msgid "unsupported"
 msgstr "不支持"
-
-msgid "(click a domain to view its recorded execution path)"
-msgstr "（点击域名查看其记录的执行路径）"
-
-msgid "Click to view details"
-msgstr "点击查看详细信息"
-
-msgid "Fresh"
-msgstr "新鲜"
-
-msgid "Freshness"
-msgstr "新鲜度"
-
-msgid "Stale"
-msgstr "陈旧"
-
-msgid "View query details"
-msgstr "查看查询详情"
 
 msgid "Restored to"
 msgstr "已恢复为"
@@ -2298,9 +1872,6 @@ msgstr "恒真：所有引用都被强制为真，于是任何应答都不会被
 
 msgid "Answer completeness matcher"
 msgstr "应答完整性匹配器"
-
-msgid "Answer count"
-msgstr "应答条数"
 
 msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
 msgstr "检查应答里是否真的含有请求类型（A / AAAA）的记录。仅有 CNAME、NODATA 或 SERVFAIL 都算「没有目标记录」。它只做观测，从不改动应答；一旦落空，配置会记录一条「应答缺目标记录」日志。"
@@ -2343,9 +1914,6 @@ msgstr "已触发任务"
 
 msgid "What this matcher does"
 msgstr "此匹配器的作用"
-msgid "Cache hit rate"
-msgstr "缓存命中率"
-
 msgid "Capacity used"
 msgstr "容量使用率"
 
@@ -2355,188 +1923,20 @@ msgstr "条目数 / 容量"
 msgid "Evictions"
 msgstr "淘汰次数"
 
-msgid "Fresh / stale hits"
-msgstr "新鲜 / 陈旧命中"
-
-msgid "Hit rate = (fresh+stale) / lookup, per instance"
-msgstr "命中率 =（新鲜+陈旧）/ 查询，按实例"
-
-msgid "Lookup"
-msgstr "查询次数"
-
 msgid "Miss"
 msgstr "未命中"
-
-msgid "cache"
-msgstr "缓存"
-
-msgid "not provided by core"
-msgstr "核心未提供"
-
-msgid "5 min"
-msgstr "5 分钟"
 
 msgid "30 min"
 msgstr "30 分钟"
 
-msgid "3 hours"
-msgstr "3 小时"
-
-msgid "12 hours"
-msgstr "12 小时"
-
-msgid "Statistics scope and limits"
-msgstr "统计口径与限制"
-
-msgid "Panel"
-msgstr "面板"
-
-msgid "Time basis"
-msgstr "时间基准"
-
-msgid "Data source"
-msgstr "数据来源"
-
 msgid "Cumulative since core start"
 msgstr "自核心启动以来累计"
-
-msgid "Prometheus counter; not affected by the range selector"
-msgstr "Prometheus 计数器；不受时间选择器影响"
-
-msgid "Prometheus counter (fresh+stale / lookup), per cache instance"
-msgstr "Prometheus 计数器（新鲜+陈旧 / 查询），按缓存实例"
-
-msgid "Selected range"
-msgstr "所选时间范围"
-
-msgid "Core time buckets; last bucket may be incomplete"
-msgstr "核心时间桶；最后一个桶可能不完整"
-
-msgid "Selected range (<= 24h)"
-msgstr "所选时间范围（≤ 24 小时）"
-
-msgid "Recorder 10k rolling sample; core rejects windows over 24h"
-msgstr "记录器 1 万条滚动采样；核心拒绝超过 24 小时的窗口"
-
-msgid "Live snapshot"
-msgstr "实时快照"
-
-msgid "Current cache contents; not a time series"
-msgstr "当前缓存内容；非时间序列"
-
-msgid "(aggregated view: first 100 entries per cache instance)"
-msgstr "（汇总视图：每个缓存实例前 100 条）"
-
-msgid "(cumulative)"
-msgstr "（累计）"
-
-msgid "(recorder sample)"
-msgstr "（记录器采样）"
-
-msgid "Aggregated over the selected range; the last bucket may be incomplete. The recorder timeseries has no class dimension."
-msgstr "按所选范围聚合；最后一个时间桶可能不完整。记录器时序不含分类维度。"
-
-msgid "All caches"
-msgstr "全部缓存"
-
-msgid "Apply range"
-msgstr "应用范围"
-
-msgid "CN request"
-msgstr "国内请求"
 
 msgid "Cache instance"
 msgstr "缓存实例"
 
 msgid "Cache share"
 msgstr "缓存占比"
-
-msgid "Cache statistics by class"
-msgstr "分类缓存统计"
-
-msgid "Class request share"
-msgstr "分类请求占比"
-
-msgid "Classification"
-msgstr "分类"
-
-msgid "Core accepts at most 24 hours; shorten the range."
-msgstr "核心最多支持 24 小时，请缩短范围。"
-
-msgid "Core stats accept at most 24 hours and records are retained 2 days; custom ranges are limited to 24 hours."
-msgstr "核心统计最多支持 24 小时，记录保留 2 天；自定义范围同样限制在 24 小时内。"
-
-msgid "Counts above are the exact values the charts use; no fallback or invented data is added."
-msgstr "上表数值即图表实际取值；未使用兜底或虚构数据。"
-
-msgid "Data fetch diagnostics"
-msgstr "取数诊断"
-
-msgid "Denominator: all requests in the selected recorder window (max 10k samples)"
-msgstr "分母：所选记录器窗口内的全部请求（最多 1 万条采样）"
-
-msgid "Denominator: all requests in the selected recorder window; not a cache hit rate"
-msgstr "分母：所选记录器窗口内的全部请求；不是缓存命中率"
-
-msgid "Denominator: cache_lookup_total per instance, cumulative since core start"
-msgstr "分母：各实例 cache_lookup_total，自核心启动累计"
-
-msgid "Enter a valid start and end time."
-msgstr "请输入有效的起止时间。"
-
-msgid "Fresh / stale"
-msgstr "新鲜 / 陈旧"
-
-msgid "Fresh hit"
-msgstr "新鲜命中"
-
-msgid "Hit rate"
-msgstr "命中率"
-
-msgid "Hit rate: hits / lookups (cumulative); cache share: cache hits / class requests (recorder sample); class share: class requests / all requests (recorder sample)"
-msgstr "命中率＝命中数/查询数（累计）；缓存占比＝缓存命中/分类请求（记录器采样）；分类占比＝分类请求/全部请求（记录器采样）"
-
-msgid "Live 30s"
-msgstr "实时 30 秒"
-
-msgid "No recorder class tags were found in this window; check the query_summary tags in the active config."
-msgstr "该窗口未发现记录器分类标签；请检查当前配置中的 query_summary 标签。"
-
-msgid "Not hit"
-msgstr "未命中"
-
-msgid "Other total = block + security block + local answer + internal group + internal cache (explicit tags; subtraction fallback)"
-msgstr "其他总量＝拦截 + 安全拦截 + 本地应答 + 内网组 + 内网缓存（优先显式标签，缺失时按差值兜底）"
-
-msgid "Prometheus cumulative"
-msgstr "Prometheus 累计"
-
-msgid "Source"
-msgstr "数据源"
-
-msgid "Stale hit"
-msgstr "陈旧命中"
-
-msgid "Tag names used"
-msgstr "实际使用的标签"
-
-msgid "Upstream request"
-msgstr "上游请求"
-
-msgid "Upstream share"
-msgstr "上游占比"
-
-msgid "recorder sample"
-msgstr "记录器采样"
-
-msgid "Lookup count"
-msgstr "查询次数"
-
-msgid "(combined)"
-msgstr "（合计）"
-
-msgid "Abroad caches (combined)"
-msgstr "国外缓存（合计）"
 
 msgid "Failed to rotate the WebUI credentials."
 msgstr "轮换 WebUI 凭据失败。"
@@ -2555,36 +1955,6 @@ msgstr "WebUI 凭据"
 
 msgid "WebUI credentials rotated."
 msgstr "WebUI 凭据已轮换。"
-
-msgid "Blocked queries"
-msgstr "拦截次数"
-
-msgid "Blocked queries, not unique domains"
-msgstr "按查询次数统计，非去重域名"
-
-msgid "CN total = CN cache + CN request (geosite hit + learned + Apple CN)"
-msgstr "国内总量 = 国内缓存 + 国内请求（geosite 命中 + 动态学习 + Apple 国内）"
-
-msgid "Deduplicated in selected range (up to 100)"
-msgstr "所选时间范围去重（最多 100）"
-
-msgid "Sample"
-msgstr "采样"
-
-msgid "Success rate = success / query per upstream (cumulative since core start)"
-msgstr "成功率 = 各上游 success / query（自核心启动以来累计）"
-
-msgid "View on overview"
-msgstr "在概览中查看"
-
-msgid "View records"
-msgstr "查看记录"
-
-msgid "Counters are cumulative since core start (in-flight is a live gauge); blocks are normal traffic and are not highlighted."
-msgstr "计数器为内核启动以来累计值（在途请求为实时值）；拦截属正常业务，不高亮告警。"
-
-msgid "Cumulative blocks (not in window share)"
-msgstr "累计拦截（不计入窗口占比）"
 
 msgid "Press Enter in any field to run."
 msgstr "在任意输入框按回车即可开始探测。"
@@ -2606,9 +1976,6 @@ msgstr "预热列表检测失败"
 
 msgid "Failed to prune the prewarm list"
 msgstr "剔除 CN/本地域名失败"
-
-msgid "Foreign prewarm pool (cache_warm); counted inside the Abroad tier, long stale window, rebuilt daily"
-msgstr "国外预热池（cache_warm）；计入国外缓存汇总，长 stale 窗口，每日重建"
 
 msgid "Fresh in cache"
 msgstr "缓存中有效"

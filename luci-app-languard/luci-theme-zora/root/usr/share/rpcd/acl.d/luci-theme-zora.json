@@ -52,7 +52,10 @@
 					"updatestatus",
 					"wallpaperget",
 					"evloglist",
-					"appendpoints"
+					"appendpoints",
+					"trafficseries",
+					"storagestatus",
+					"devapps"
 				],
 				"system": [
 					"board",
@@ -137,7 +140,9 @@
 					"wallpaperrefresh",
 					"logclear",
 					"evlogclear",
-					"evlogdebug"
+					"evlogdebug",
+					"proxyledgerprune",
+					"storageclean"
 				]
 			},
 			"uci": [

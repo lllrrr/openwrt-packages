@@ -9,7 +9,7 @@ local dnslearn = require "zora.dnslearn"
 
 local OUT_FILE = "/tmp/zora-dns-ips.json"
 local MAX_ENTRIES = 4096
-local TTL_SEC = 7200
+local TTL_SEC = 86400
 local FLUSH_SEC = 3
 
 if os.execute("command -v tcpdump >/dev/null 2>&1") ~= 0 then
@@ -47,6 +47,33 @@ local function prune_cache(now)
 	end
 	count = #items - drop_n
 end
+
+-- Hydrate existing tmpfs cache on startup so daemon restarts do not wipe
+-- DNS->IP mappings for long-lived IoT / Home Assistant TCP sockets.
+local function hydrate_cache(now)
+	local f = io.open(OUT_FILE, "r")
+	if not f then return end
+	local raw = f:read("*a")
+	f:close()
+	if not raw or raw == "" then return end
+	local ok, parsed = pcall(jsonc.parse, raw)
+	if not ok or type(parsed) ~= "table" then return end
+	for ip, e in pairs(parsed) do
+		if type(ip) == "string" and ip ~= "" and type(e) == "table" then
+			local h = type(e.h) == "string" and e.h or nil
+			local t = tonumber(e.t)
+			if h and h ~= "" and t and (now - t) <= TTL_SEC then
+				map[ip] = { h = h, t = t }
+				count = count + 1
+			end
+		end
+	end
+	if count > MAX_ENTRIES then
+		prune_cache(now)
+	end
+end
+
+hydrate_cache(last_flush)
 
 local function flush_map(now)
 	if not dirty then return end
