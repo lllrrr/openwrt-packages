@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-cloudflare-ip
 include $(PKG_MAKEFILE_DIR)package-version.mk
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_MAINTAINER:=yunshu
 PKG_LICENSE:=GPL-3.0
 
@@ -16,7 +16,14 @@ define Package/luci-app-cloudflare-ip
   # uhttpd is only used by the optional LAN Result Publisher. Do not install a
   # second web server on nginx/lighttpd systems; the publisher fails closed and
   # reports a missing runtime when it is enabled without uhttpd.
-  DEPENDS:=+luci-base +bash +flock +curl +tar +ucode +ucode-mod-fs +ca-bundle +ca-certificates +cloudflare-ip-mark-exec
+  # Transitional upgrade dependency: releases <= r4 run /etc/init.d/cf_ip stop
+# from prerm-pkg, and their runtime helpers require the legacy JSON helper.
+# opkg removes auto-installed orphan dependencies before running that old
+# prerm, so keep it present for the r<=4 -> r6 upgrade path and through the
+# 0.0.x patch releases before the next 0.1 version. Runtime code no longer
+# calls it; remove it in the next 0.1 release after deciding how direct r<=4
+# upgrades are handled.
+DEPENDS:=+luci-base +bash +flock +curl +tar +ucode +ucode-mod-fs +ca-bundle +ca-certificates +jq +cloudflare-ip-mark-exec
   PKGARCH:=all
 endef
 

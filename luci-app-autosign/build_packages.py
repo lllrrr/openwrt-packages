@@ -16,7 +16,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.join(BASE_DIR, "root")
 DIST_DIR = os.path.join(BASE_DIR, "dist")
 CURRENT_TIME = int(time.time())
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PKG_RELEASE = "1"
 MAINTAINER = "shamisen-dev"
 REPO_URL = "https://github.com/shamisen-dev/luci-app-autosign"
@@ -36,6 +36,7 @@ chmod +x /usr/share/autosign/autosign.sh
 /etc/init.d/autosign enable
 /etc/init.d/autosign reload
 rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
+/etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart 2>/dev/null
 exit 0
 """
 
@@ -48,6 +49,7 @@ exit 0
 POSTRM = """#!/bin/sh
 rm -f /var/log/autosign.log /tmp/autosign_status.txt
 rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
+/etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart 2>/dev/null
 exit 0
 """
 

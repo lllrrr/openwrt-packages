@@ -2358,6 +2358,7 @@ end
 
 function M.storagestatus()
 	local sp = storage_paths()
+	local pol = jsonm.load_storage_policy(D.STATE_DIR)
 	local seen_flash, seen_tmpfs = {}, {}
 	local items = {}
 
@@ -2370,7 +2371,8 @@ function M.storagestatus()
 		flash_bytes = tr_f,
 		tmpfs_bytes = tr_t,
 		bytes = tr_f + tr_t,
-		retention = "3m(1s) · 7d(1m) · 30d(1h) · 90d(1d)",
+		retention = string.format("3m(1s) · %dd(1m) · %dd(1h) · %dd(1d)",
+			pol.traffic_1m_days, pol.traffic_1h_days, pol.traffic_1d_days),
 		cleanable = true,
 		files = merge_file_lists(tr_ff, tr_tf),
 	}
@@ -2401,7 +2403,7 @@ function M.storagestatus()
 		tmpfs_bytes = 0,
 		bytes = pl_est,
 		counts = pl_counts,
-		retention = "35d daily + total",
+		retention = string.format("%dd daily + total", pol.ledger_days),
 		cleanable = true,
 		files = appstat_exists and { sp.appstat } or {},
 	}
@@ -2414,7 +2416,7 @@ function M.storagestatus()
 		flash_bytes = as_f,
 		tmpfs_bytes = 0,
 		bytes = as_f,
-		retention = "7d rolling",
+		retention = string.format("%dd rolling", pol.app_days),
 		cleanable = true,
 		files = as_ff,
 	}
@@ -2428,7 +2430,7 @@ function M.storagestatus()
 		flash_bytes = pr_f,
 		tmpfs_bytes = pr_t,
 		bytes = pr_f + pr_t,
-		retention = "25h slots · 300 events · 7d offline",
+		retention = string.format("25h slots · 300 events · %dd offline", pol.presence_days),
 		cleanable = true,
 		files = merge_file_lists(pr_ff, pr_tf),
 	}
@@ -2442,7 +2444,7 @@ function M.storagestatus()
 		flash_bytes = da_f,
 		tmpfs_bytes = da_t,
 		bytes = da_f + da_t,
-		retention = "7d rolling",
+		retention = string.format("%dd rolling", pol.app_days),
 		cleanable = true,
 		files = merge_file_lists(da_ff, da_tf),
 	}
@@ -2455,7 +2457,7 @@ function M.storagestatus()
 		flash_bytes = ll_f,
 		tmpfs_bytes = 0,
 		bytes = ll_f,
-		retention = "rolling ≤256KB",
+		retention = string.format("rolling ≤%dKB", pol.log_max_kb),
 		cleanable = true,
 		files = ll_ff,
 	}
@@ -2468,7 +2470,7 @@ function M.storagestatus()
 		flash_bytes = 0,
 		tmpfs_bytes = ev_t,
 		bytes = ev_t,
-		retention = "800–1000 lines / 256KB",
+		retention = string.format("%d–%d lines / %dKB", pol.evlog_max_lines, pol.evlog_max_lines + 200, pol.log_max_kb),
 		cleanable = true,
 		files = ev_tf,
 	}
@@ -2496,8 +2498,123 @@ function M.storagestatus()
 		ok = true,
 		flash_total_bytes = flash_total,
 		tmpfs_total_bytes = tmpfs_total,
+		policy = pol,
 		items = items,
 	})
+end
+
+local function trim_text_log_cap(path, max_lines, max_bytes)
+	if not path or path == "" then return true end
+	local st = fs.stat(path)
+	local sz = st and (tonumber(st.size) or 0) or 0
+	if sz <= max_bytes then return true end
+	local fh = io.open(path, "r")
+	if not fh then return true end
+	local lines = {}
+	for line in fh:lines() do
+		if line ~= "" then lines[#lines + 1] = line end
+	end
+	fh:close()
+	local keep = jsonm.trim_lines_to_limits(lines, max_lines, max_bytes)
+	local tmp = path .. "." .. tostring(nixio.getpid()) .. ".tmp"
+	local w = io.open(tmp, "w")
+	if not w then return false end
+	local okw = w:write(table.concat(keep, "\n"), "\n")
+	local okc = w:close()
+	if okw and okc ~= false then
+		if not os.rename(tmp, path) then
+			os.remove(tmp)
+			return false
+		end
+		return true
+	end
+	os.remove(tmp)
+	return false
+end
+
+function M.storagepolicyset(payload)
+	local raw = payload
+	if type(raw) == "string" then
+		if raw == "" or #raw > 4096 then return err("invalid payload") end
+		local ok_p, parsed = pcall(jsonc.parse, raw)
+		if not ok_p or type(parsed) ~= "table" then return err("invalid json payload") end
+		raw = parsed
+	end
+	if type(raw) ~= "table" or #raw > 0 then return err("payload must be object") end
+
+	local cur = jsonm.load_storage_policy(D.STATE_DIR)
+	local merged = {}
+	for k, v in pairs(cur) do merged[k] = v end
+	for k, v in pairs(raw) do
+		if jsonm.STORAGE_POLICY_DEFAULTS[k] == nil then
+			return err("unknown policy field: " .. tostring(k))
+		end
+		local n = tonumber(v)
+		if not n or n ~= n or n == math.huge or n == -math.huge then
+			return err("invalid value for " .. tostring(k))
+		end
+		merged[k] = n
+	end
+
+	local pol, serr = jsonm.save_storage_policy(D.STATE_DIR, merged)
+	if not pol then return err(serr or "save failed") end
+
+	-- Immediately enforce tighter limits across all governed datasets
+	local warnings = {}
+	if D.traffic_apply_policy then
+		local ok_t, res_t = pcall(D.traffic_apply_policy)
+		if not ok_t or res_t == false then warnings[#warnings + 1] = "traffic" end
+	end
+	local sp = storage_paths()
+	local lk = jsonm.lock(sp.appstat, 3)
+	if lk then
+		local st = load_json_map(sp.appstat, function() return nil end)
+		if type(st) == "table" then
+			local ch = false
+			if type(st.pdays) == "table" then
+				local keys = {}
+				for d in pairs(st.pdays) do keys[#keys + 1] = d end
+				if #keys > pol.ledger_days then
+					table.sort(keys)
+					for i = 1, #keys - pol.ledger_days do st.pdays[keys[i]] = nil end
+					ch = true
+				end
+			end
+			if type(st.hist) == "table" then
+				local hkeys = {}
+				for d in pairs(st.hist) do hkeys[#hkeys + 1] = d end
+				if #hkeys > pol.app_days then
+					table.sort(hkeys)
+					for i = 1, #hkeys - pol.app_days do st.hist[hkeys[i]] = nil end
+					ch = true
+				end
+			end
+			if ch then
+				if save_json_map(sp.appstat, st) == false then
+					warnings[#warnings + 1] = "appstat"
+				end
+			end
+		end
+		jsonm.unlock(lk)
+	end
+	if D.devapps_apply_policy then
+		local ok_da, res_da = pcall(D.devapps_apply_policy)
+		if not ok_da or res_da == false then warnings[#warnings + 1] = "devapps" end
+	end
+	if D.presence_apply_policy then
+		local ok_pr, res_pr = pcall(D.presence_apply_policy)
+		if not ok_pr or res_pr == false then warnings[#warnings + 1] = "presence" end
+	end
+	if D.evlog_apply_policy then
+		local ok_ev, res_ev = pcall(D.evlog_apply_policy)
+		if not ok_ev or res_ev == false then warnings[#warnings + 1] = "evlog" end
+	end
+	local cap_b = pol.log_max_kb * 1024
+	if not trim_text_log_cap(sp.loginlog_flash and sp.loginlog_flash[1], 5000, cap_b) then warnings[#warnings + 1] = "login_log" end
+	if not trim_text_log_cap(sp.loginlog_flash and sp.loginlog_flash[2], 1000, cap_b) then warnings[#warnings + 1] = "audit_log" end
+
+	local status = M.storagestatus()
+	return ok({ ok = true, policy = pol, storage = status, warnings = #warnings > 0 and warnings or nil })
 end
 
 function M.storageclean(target, confirm)

@@ -29,6 +29,10 @@ local BING_CACHE = "/tmp/zora-bing.json"
 local BING_API_URL = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=zh-CN"
 local BING_TTL = 6 * 3600
 local BING_MIN_BYTES = 20000
+local CUSTOM_WP_IMG = "/www/luci-static/zora/custom-wallpaper.jpg"
+local CUSTOM_WP_TMP = "/tmp/zora-custom-wp.b64"
+local CUSTOM_WP_MAX_BYTES = 2 * 1024 * 1024
+local CUSTOM_WP_MAX_B64 = 2800000
 
 local VALID_DSCP = {
 	cs5 = true, ef = true, cs4 = true, af41 = true,
@@ -321,7 +325,7 @@ function M.current_version()
 		local v = trim(modv)
 		if v ~= "" then return v end
 	end
-	return "3.5.0"
+	return "3.6.0"
 end
 
 local function utf8_trunc(s, maxb)
@@ -737,8 +741,62 @@ local function bing_paths()
 		cfg.bing_cache or BING_CACHE
 end
 
+local function custom_wp_paths()
+	return cfg.custom_wp_img or CUSTOM_WP_IMG,
+		cfg.custom_wp_tmp or CUSTOM_WP_TMP
+end
+
+local B64_MAP = {}
+do
+	local chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for i = 1, #chars do
+		B64_MAP[chars:sub(i, i)] = i - 1
+	end
+end
+
+local function b64_decode(str)
+	if type(str) ~= "string" or str == "" then return nil end
+	local clean = str:gsub("[%s\r\n]+", "")
+	if clean == "" or clean:find("[^A-Za-z0-9+/=]") then return nil end
+	if nixio and nixio.bin and type(nixio.bin.b64decode) == "function" then
+		local okd, dec = pcall(nixio.bin.b64decode, clean)
+		if okd and type(dec) == "string" then return dec end
+	end
+	-- Pure Lua 5.1 fallback (no bitwise operators) for host unit tests
+	local out = {}
+	local n = #clean
+	if n % 4 ~= 0 then return nil end
+	local i = 1
+	while i <= n do
+		local c1, c2, c3, c4 = clean:sub(i, i), clean:sub(i + 1, i + 1), clean:sub(i + 2, i + 2), clean:sub(i + 3, i + 3)
+		local v1, v2 = B64_MAP[c1], B64_MAP[c2]
+		if not v1 or not v2 then return nil end
+		local v3 = (c3 == "=") and 0 or B64_MAP[c3]
+		local v4 = (c4 == "=") and 0 or B64_MAP[c4]
+		if not v3 or not v4 then return nil end
+		local trip = v1 * 262144 + v2 * 4096 + v3 * 64 + v4
+		local b1 = math.floor(trip / 65536) % 256
+		local b2 = math.floor(trip / 256) % 256
+		local b3 = trip % 256
+		out[#out + 1] = string.char(b1)
+		if c3 ~= "=" then out[#out + 1] = string.char(b2) end
+		if c4 ~= "=" then out[#out + 1] = string.char(b3) end
+		i = i + 4
+	end
+	return table.concat(out)
+end
+
+local function valid_image_magic(raw)
+	if type(raw) ~= "string" or #raw < 16 then return false end
+	if raw:sub(1, 2) == "\255\216" then return true end                 -- JPEG
+	if raw:sub(1, 8) == "\137PNG\r\n\26\n" then return true end       -- PNG
+	if raw:sub(1, 4) == "RIFF" and raw:sub(9, 12) == "WEBP" then return true end
+	return false
+end
+
 function M.wallpaper_get()
 	local img_path, meta_path, cache_path = bing_paths()
+	local custom_img = custom_wp_paths()
 	local meta = load_json(cache_path, function() return nil end)
 	if type(meta) ~= "table" then
 		meta = load_json(meta_path, function() return {} end)
@@ -746,6 +804,9 @@ function M.wallpaper_get()
 	if type(meta) ~= "table" then meta = {} end
 	local ready = bing_file_ready(img_path)
 	local sd = (type(meta.startdate) == "string" and meta.startdate ~= "") and meta.startdate or ""
+	local cstat = fs.stat(custom_img)
+	local custom_ready = (type(cstat) == "table" and (tonumber(cstat.size) or 0) > 100) or false
+	local custom_ts = custom_ready and (tonumber(cstat.mtime) or 1) or 0
 	return ok({
 		ready = ready,
 		url = ready and ("/luci-static/zora/bing-daily.jpg?d=" .. (sd ~= "" and sd or "1")) or "",
@@ -753,7 +814,83 @@ function M.wallpaper_get()
 		copyright = type(meta.copyright) == "string" and meta.copyright or "",
 		startdate = sd,
 		ts = tonumber(meta.ts) or 0,
+		custom_ready = custom_ready,
+		custom_url = custom_ready and ("/luci-static/zora/custom-wallpaper.jpg?t=" .. tostring(custom_ts)) or "",
+		custom_size = custom_ready and (tonumber(cstat.size) or 0) or 0,
 	})
+end
+
+function M.wallpaper_upload(action, data, seq)
+	local custom_img, custom_tmp = custom_wp_paths()
+	local act = trim(action)
+	if act == "clear" then
+		os.remove(custom_tmp)
+		os.remove(custom_img)
+		return ok({ custom_ready = false, custom_url = "", custom_size = 0 })
+	end
+	if act == "start" or act == "chunk" then
+		local clean = tostring(data or ""):gsub("[%s\r\n]+", "")
+		if clean:find("[^A-Za-z0-9+/=]") then
+			os.remove(custom_tmp)
+			return err("invalid base64 data")
+		end
+		if act == "start" then
+			if #clean > CUSTOM_WP_MAX_B64 then
+				return err("wallpaper too large")
+			end
+			local f = io.open(custom_tmp, "wb")
+			if not f then return err("cannot open temp file") end
+			if #clean > 0 then f:write(clean) end
+			f:close()
+			return ok({ accepted = #clean, total = #clean })
+		else
+			local st = fs.stat(custom_tmp)
+			local cur = (type(st) == "table" and tonumber(st.size)) or -1
+			if cur < 0 then return err("upload session missing") end
+			if cur + #clean > CUSTOM_WP_MAX_B64 then
+				os.remove(custom_tmp)
+				return err("wallpaper too large")
+			end
+			local f = io.open(custom_tmp, "ab")
+			if not f then return err("cannot append temp file") end
+			if #clean > 0 then f:write(clean) end
+			f:close()
+			return ok({ accepted = #clean, total = cur + #clean })
+		end
+	elseif act == "commit" then
+		local b64 = read_file(custom_tmp) or ""
+		os.remove(custom_tmp)
+		if b64 == "" then return err("empty upload") end
+		local raw = b64_decode(b64)
+		if not raw or #raw <= 100 or #raw > CUSTOM_WP_MAX_BYTES then
+			return err("invalid wallpaper size")
+		end
+		if not valid_image_magic(raw) then
+			return err("unsupported image format")
+		end
+		local img_dir = custom_img:match("^(.+)/[^/]+$")
+		if img_dir and img_dir ~= "" and fs.mkdirr then
+			pcall(fs.mkdirr, img_dir)
+		end
+		local tmp_out = custom_img .. ".tmp." .. tostring(nixio.getpid())
+		local f = io.open(tmp_out, "wb")
+		if not f then return err("cannot write wallpaper") end
+		f:write(raw)
+		f:close()
+		chmod_644(tmp_out)
+		if not os.rename(tmp_out, custom_img) then
+			os.remove(tmp_out)
+			return err("cannot install custom wallpaper")
+		end
+		chmod_644(custom_img)
+		local now = os.time()
+		return ok({
+			custom_ready = true,
+			custom_url = "/luci-static/zora/custom-wallpaper.jpg?t=" .. tostring(now),
+			custom_size = #raw,
+		})
+	end
+	return err("invalid upload action")
 end
 
 function M.wallpaper_refresh(force)

@@ -326,7 +326,7 @@ function M.prefsget()
 	return D.ok({ prefs = p })
 end
 
-local PREF_KEYS = { bento = true, poll_sec = true, sort = true, trend_mode = true, theme_mode = true, lang = true, wallpaper = true }
+local PREF_KEYS = { bento = true, poll_sec = true, sort = true, trend_mode = true, theme_mode = true, lang = true, wallpaper = true, wallpaper_url = true }
 
 function M.prefsset(payload)
 	if not payload or type(payload) ~= "string" or payload == "" or #payload > 32768 then
@@ -356,8 +356,19 @@ function M.prefsset(payload)
 				end
 				clean[k] = v
 			elseif k == "wallpaper" then
-				if v ~= "bing" and v ~= "solid" then
+				if v ~= "bing" and v ~= "solid" and v ~= "custom" then
 					return D.err("invalid wallpaper")
+				end
+				clean[k] = v
+			elseif k == "wallpaper_url" then
+				if type(v) ~= "string" or #v > 512 then
+					return D.err("invalid wallpaper_url")
+				end
+				if v ~= "" then
+					if (not v:match("^https?://") and not v:match("^/luci%-static/"))
+						or v:find('[%s%c"\'()\<>]') then
+						return D.err("invalid wallpaper_url")
+					end
 				end
 				clean[k] = v
 			else
@@ -382,11 +393,16 @@ function M.applist()
 	local st = D.load_json_map(D.APPSTAT_FILE, function() return { day = "", apps = {} } end)
 	local out = {}
 	for _, a in ipairs(d.apps) do
+		local mcnt = 0
+		for _, sig in ipairs(a.sigs or {}) do
+			if sig.manual then mcnt = mcnt + 1 end
+		end
 		out[#out + 1] = { id = a.id, name = a.name, class = a.class,
 		                  curated = a.curated or false,
 		                  custom = (not a.curated and not a.feed and not a.generic) or false,
 		                  generic = a.generic or false,
 		                  sigs = #(a.sigs or {}),
+		                  manual = mcnt,
 		                  bytes = (st.apps or {})[a.name] or 0 }
 	end
 	table.sort(out, function(x, y) return (x.bytes or 0) > (y.bytes or 0) end)
@@ -732,18 +748,26 @@ function M.sigdel(name, idx)
 	return D.err("no such app")
 end
 
-function M.appdel(id)
+function M.appdel(id, confirm)
+	if tostring(confirm or "") ~= "yes" then
+		return D.err("confirmation required: confirm=yes")
+	end
 	local d = D.load_apps()
-	local keep, found, del_name = {}, false, nil
+	local keep, found, del_name, blocked = {}, false, nil, false
 	for _, a in ipairs(d.apps) do
 		if tostring(a.id) == tostring(id) then
 			found = true
-			del_name = a.name
+			if a.curated or a.feed or a.generic then
+				blocked = true
+			else
+				del_name = a.name
+			end
 		else
 			keep[#keep + 1] = a
 		end
 	end
 	if not found then return D.err("no such app") end
+	if blocked then return D.err("cannot delete built-in app") end
 	d.apps = keep
 	D.save_apps(d)
 
@@ -767,6 +791,35 @@ function M.appdel(id)
 				D.save_json_map(D.APPIPS_FILE, ips)
 				if D.invalidate_appips then D.invalidate_appips() end
 			end
+		end
+		if D.APPSTAT_FILE then
+			local lk = jsonm.lock(D.APPSTAT_FILE, 2)
+			local st = D.load_json_map(D.APPSTAT_FILE, function() return nil end)
+			if type(st) == "table" then
+				local sch = false
+				if type(st.apps) == "table" and st.apps[del_name] ~= nil then
+					st.apps[del_name] = nil
+					sch = true
+				end
+				if type(st.dev) == "table" then
+					for _, dm in pairs(st.dev) do
+						if type(dm) == "table" and dm[del_name] ~= nil then
+							dm[del_name] = nil
+							sch = true
+						end
+					end
+				end
+				if type(st.hist) == "table" then
+					for _, hb in pairs(st.hist) do
+						if type(hb) == "table" and type(hb.apps) == "table" and hb.apps[del_name] ~= nil then
+							hb.apps[del_name] = nil
+							sch = true
+						end
+					end
+				end
+				if sch then D.save_json_map(D.APPSTAT_FILE, st) end
+			end
+			if lk then jsonm.unlock(lk) end
 		end
 	end
 

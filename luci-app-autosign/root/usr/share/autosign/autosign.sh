@@ -10,8 +10,151 @@ CONFIG_NAME="autosign"
 log() {
 	local timestamp=$(date "+%Y-%m-%d %H:%M:%S")
 	local msg="[$timestamp] $1"
+	mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null
 	echo "$msg"
 	echo "$msg" >> "$LOG_FILE"
+}
+
+sanitize_utf8() {
+	tr -d '\000' | LC_ALL=C awk '
+	BEGIN {
+		for (i = 1; i <= 255; i++) {
+			ord[sprintf("%c", i)] = i
+		}
+	}
+	{
+		s = $0
+		n = length(s)
+		out = ""
+		i = 1
+		while (i <= n) {
+			b1 = ord[substr(s, i, 1)]
+			if (b1 == 9 || (b1 >= 32 && b1 <= 126)) {
+				out = out substr(s, i, 1)
+				i++
+			} else if (b1 >= 194 && b1 <= 223 && i + 1 <= n) {
+				b2 = ord[substr(s, i + 1, 1)]
+				if (b2 >= 128 && b2 <= 191) {
+					out = out substr(s, i, 2)
+					i += 2
+				} else {
+					i++
+				}
+			} else if (b1 >= 224 && b1 <= 239 && i + 2 <= n) {
+				b2 = ord[substr(s, i + 1, 1)]
+				b3 = ord[substr(s, i + 2, 1)]
+				if (((b1 == 224 && b2 >= 160 && b2 <= 191) ||
+				     (b1 == 237 && b2 >= 128 && b2 <= 159) ||
+				     (b1 != 224 && b1 != 237 && b2 >= 128 && b2 <= 191)) &&
+				    (b3 >= 128 && b3 <= 191)) {
+					out = out substr(s, i, 3)
+					i += 3
+				} else {
+					i++
+				}
+			} else if (b1 >= 240 && b1 <= 244 && i + 3 <= n) {
+				b2 = ord[substr(s, i + 1, 1)]
+				b3 = ord[substr(s, i + 2, 1)]
+				b4 = ord[substr(s, i + 3, 1)]
+				if (((b1 == 240 && b2 >= 144 && b2 <= 191) ||
+				     (b1 == 244 && b2 >= 128 && b2 <= 143) ||
+				     (b1 >= 241 && b1 <= 243 && b2 >= 128 && b2 <= 191)) &&
+				    (b3 >= 128 && b3 <= 191) && (b4 >= 128 && b4 <= 191)) {
+					out = out substr(s, i, 4)
+					i += 4
+				} else {
+					i++
+				}
+			} else {
+				i++
+			}
+		}
+		print out
+	}'
+}
+
+sanitize_snippet() {
+	local max_bytes="${1:-200}"
+	head -c 1024 | tr -d '\000' | tr '\r\n\t' '   ' | LC_ALL=C awk -v maxb="$max_bytes" '
+	BEGIN {
+		for (i = 1; i <= 255; i++) {
+			ord[sprintf("%c", i)] = i
+		}
+		out = ""
+		out_len = 0
+		valid_bytes = 0
+		invalid_bytes = 0
+	}
+	{
+		s = $0
+		n = length(s)
+		i = 1
+		while (i <= n && out_len < maxb) {
+			b1 = ord[substr(s, i, 1)]
+			if (b1 >= 32 && b1 <= 126) {
+				if (out_len + 1 > maxb) break
+				out = out substr(s, i, 1)
+				out_len += 1
+				valid_bytes += 1
+				i++
+			} else if (b1 >= 194 && b1 <= 223 && i + 1 <= n) {
+				b2 = ord[substr(s, i + 1, 1)]
+				if (b2 >= 128 && b2 <= 191) {
+					if (out_len + 2 > maxb) break
+					out = out substr(s, i, 2)
+					out_len += 2
+					valid_bytes += 2
+					i += 2
+				} else {
+					invalid_bytes++
+					i++
+				}
+			} else if (b1 >= 224 && b1 <= 239 && i + 2 <= n) {
+				b2 = ord[substr(s, i + 1, 1)]
+				b3 = ord[substr(s, i + 2, 1)]
+				if (((b1 == 224 && b2 >= 160 && b2 <= 191) ||
+				     (b1 == 237 && b2 >= 128 && b2 <= 159) ||
+				     (b1 != 224 && b1 != 237 && b2 >= 128 && b2 <= 191)) &&
+				    (b3 >= 128 && b3 <= 191)) {
+					if (out_len + 3 > maxb) break
+					out = out substr(s, i, 3)
+					out_len += 3
+					valid_bytes += 3
+					i += 3
+				} else {
+					invalid_bytes++
+					i++
+				}
+			} else if (b1 >= 240 && b1 <= 244 && i + 3 <= n) {
+				b2 = ord[substr(s, i + 1, 1)]
+				b3 = ord[substr(s, i + 2, 1)]
+				b4 = ord[substr(s, i + 3, 1)]
+				if (((b1 == 240 && b2 >= 144 && b2 <= 191) ||
+				     (b1 == 244 && b2 >= 128 && b2 <= 143) ||
+				     (b1 >= 241 && b1 <= 243 && b2 >= 128 && b2 <= 191)) &&
+				    (b3 >= 128 && b3 <= 191) && (b4 >= 128 && b4 <= 191)) {
+					if (out_len + 4 > maxb) break
+					out = out substr(s, i, 4)
+					out_len += 4
+					valid_bytes += 4
+					i += 4
+				} else {
+					invalid_bytes++
+					i++
+				}
+			} else {
+				invalid_bytes++
+				i++
+			}
+		}
+	}
+	END {
+		if (invalid_bytes > 0 && invalid_bytes * 2 > valid_bytes) {
+			print "[非文本或非 UTF-8 响应，已省略]"
+		} else if (out_len > 0) {
+			print out
+		}
+	}'
 }
 
 rotate_log() {
@@ -161,11 +304,11 @@ execute_http_task() {
 
 		local exit_code=0
 		local http_code=""
-		local resp_body=""
 		local tmp_base="/tmp/autosign_req.$$"
 		local tmp_cfg="${tmp_base}.cfg"
 		local tmp_body="${tmp_base}.body"
 		local tmp_resp="${tmp_base}.resp"
+		local tmp_err="${tmp_base}.err"
 
 		if [ "$has_curl" -eq 1 ]; then
 			{
@@ -202,27 +345,19 @@ execute_http_task() {
 			if [ "$method" = "POST" ] || [ "$method" = "PUT" ]; then
 				if [ -n "$data" ]; then
 					printf '%s' "$data" > "$tmp_body"
-					http_code=$(curl -K "$tmp_cfg" --data-binary "@$tmp_body" -o "$tmp_resp" -w '%{http_code}' 2>"${tmp_base}.err")
+					http_code=$(curl -K "$tmp_cfg" --data-binary "@$tmp_body" -o "$tmp_resp" -w '%{http_code}' 2>"$tmp_err")
 					exit_code=$?
 				else
-					http_code=$(curl -K "$tmp_cfg" -o "$tmp_resp" -w '%{http_code}' 2>"${tmp_base}.err")
+					http_code=$(curl -K "$tmp_cfg" -o "$tmp_resp" -w '%{http_code}' 2>"$tmp_err")
 					exit_code=$?
 				fi
 			else
-				http_code=$(curl -K "$tmp_cfg" -o "$tmp_resp" -w '%{http_code}' 2>"${tmp_base}.err")
+				http_code=$(curl -K "$tmp_cfg" -o "$tmp_resp" -w '%{http_code}' 2>"$tmp_err")
 				exit_code=$?
 			fi
-
-			if [ -f "$tmp_resp" ]; then
-				resp_body=$(cat "$tmp_resp" 2>/dev/null)
-			fi
-			if [ "$exit_code" -ne 0 ] && [ -s "${tmp_base}.err" ]; then
-				resp_body=$(cat "${tmp_base}.err" 2>/dev/null)
-			fi
-			rm -f "$tmp_cfg" "$tmp_body" "$tmp_resp" "${tmp_base}.err"
 		else
 			# 无 curl 时回退到 wget，使用位置参数避免 eval
-			set -- -q -O - --no-check-certificate --timeout=30
+			set -- -q -O "$tmp_resp" --no-check-certificate --timeout=30
 
 			if [ -n "$cookie" ]; then
 				set -- "$@" --header "Cookie: $cookie"
@@ -248,7 +383,7 @@ execute_http_task() {
 				set -- "$@" --post-data "$data"
 			fi
 
-			resp_body=$(wget "$@" "$url" 2>&1)
+			wget "$@" "$url" 2>"$tmp_err"
 			exit_code=$?
 			if [ "$exit_code" -eq 0 ]; then
 				http_code=200
@@ -257,19 +392,32 @@ execute_http_task() {
 			fi
 		fi
 
-		local body_snippet=$(printf '%s' "$resp_body" | head -c 200 | tr '\r\n' ' ')
+		# 部分服务端即使未发送 Accept-Encoding 仍会返回 gzip 压缩体，自动解压
+		if [ "$exit_code" -eq 0 ] && [ -s "$tmp_resp" ] && command -v gzip >/dev/null 2>&1; then
+			if gzip -t "$tmp_resp" 2>/dev/null; then
+				gzip -dc "$tmp_resp" > "${tmp_resp}.dec" 2>/dev/null && mv "${tmp_resp}.dec" "$tmp_resp"
+			fi
+		fi
+
+		local body_snippet=""
+		if [ "$exit_code" -ne 0 ] && [ -s "$tmp_err" ]; then
+			body_snippet=$(sanitize_snippet 200 < "$tmp_err")
+		elif [ -s "$tmp_resp" ]; then
+			body_snippet=$(sanitize_snippet 200 < "$tmp_resp")
+		fi
 
 		if [ "$exit_code" -eq 0 ] && [ -n "$http_code" ]; then
-			if [ -n "$fail_keyword" ] && printf '%s' "$resp_body" | grep -qF "$fail_keyword"; then
+			if [ -n "$fail_keyword" ] && [ -f "$tmp_resp" ] && grep -qF -- "$fail_keyword" "$tmp_resp" 2>/dev/null; then
 				log "[$name] 命中失效关键词，疑似 Cookie 已过期 (HTTP $http_code)"
 				[ -n "$body_snippet" ] && log "[$name] 响应: $body_snippet"
+				rm -f "$tmp_cfg" "$tmp_body" "$tmp_resp" "${tmp_resp}.dec" "$tmp_err"
 				status_code=2
 				break
 			fi
 
 			local is_keyword_matched=1
 			if [ -n "$match_keyword" ]; then
-				if ! printf '%s' "$resp_body" | grep -qF "$match_keyword"; then
+				if [ ! -f "$tmp_resp" ] || ! grep -qF -- "$match_keyword" "$tmp_resp" 2>/dev/null; then
 					is_keyword_matched=0
 				fi
 			fi
@@ -277,6 +425,7 @@ execute_http_task() {
 			if [ "$http_code" -ge 200 ] && [ "$http_code" -lt 400 ] && [ "$is_keyword_matched" -eq 1 ]; then
 				log "[$name] 成功 (HTTP $http_code)"
 				[ -n "$body_snippet" ] && log "[$name] 响应: $body_snippet"
+				rm -f "$tmp_cfg" "$tmp_body" "$tmp_resp" "${tmp_resp}.dec" "$tmp_err"
 				status_code=0
 				break
 			else
@@ -287,6 +436,8 @@ execute_http_task() {
 			log "[$name] 请求异常 (exit=$exit_code, HTTP=$http_code)"
 			[ -n "$body_snippet" ] && log "[$name] 错误: $body_snippet"
 		fi
+
+		rm -f "$tmp_cfg" "$tmp_body" "$tmp_resp" "${tmp_resp}.dec" "$tmp_err"
 
 		if [ "$attempt" -lt "$retry_count" ]; then
 			log "[$name] $retry_interval 秒后重试"
@@ -311,14 +462,15 @@ execute_script_task() {
 	log "[$name] 执行脚本"
 	local script_out=$(sh -c "$script_cmd" 2>&1)
 	local exit_code=$?
+	local out_snippet=$(printf '%s' "$script_out" | sanitize_snippet 500)
 
 	if [ "$exit_code" -eq 0 ]; then
 		log "[$name] 脚本执行成功"
-		[ -n "$script_out" ] && log "[$name] 输出: $script_out"
+		[ -n "$out_snippet" ] && log "[$name] 输出: $out_snippet"
 		return 0
 	else
 		log "[$name] 脚本执行失败 (exit=$exit_code)"
-		[ -n "$script_out" ] && log "[$name] 输出: $script_out"
+		[ -n "$out_snippet" ] && log "[$name] 输出: $out_snippet"
 		return 1
 	fi
 }
@@ -505,12 +657,18 @@ case "$1" in
 	testnotify)
 		do_testnotify
 		;;
+	readlog)
+		if [ -f "$LOG_FILE" ]; then
+			sanitize_utf8 < "$LOG_FILE"
+		fi
+		;;
 	clearlog)
+		mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null
 		: > "$LOG_FILE"
 		log "日志已清空"
 		;;
 	*)
-		echo "Usage: $0 {run [task_id|all] [force]|testnotify|clearlog}"
+		echo "Usage: $0 {run [task_id|all] [force]|testnotify|readlog|clearlog}"
 		exit 1
 		;;
 esac

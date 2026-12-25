@@ -322,11 +322,30 @@ function formatStatusEl(entry) {
 	]);
 }
 
+function readLog() {
+	return fs.read('/var/log/autosign.log').then(function(content) {
+		if (content && content.trim()) {
+			return content;
+		}
+		return fs.exec('/usr/share/autosign/autosign.sh', ['readlog']).then(function(res) {
+			return (res && res.stdout) ? res.stdout : (content || '');
+		}).catch(function() {
+			return content || '';
+		});
+	}).catch(function() {
+		return fs.exec('/usr/share/autosign/autosign.sh', ['readlog']).then(function(res) {
+			return (res && res.stdout) ? res.stdout : '';
+		}).catch(function() {
+			return '';
+		});
+	});
+}
+
 return view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('autosign'),
-			fs.read('/var/log/autosign.log').catch(function() { return ''; }),
+			readLog(),
 			fs.read('/tmp/autosign_status.txt').catch(function() { return ''; })
 		]);
 	},
@@ -347,7 +366,7 @@ return view.extend({
 
 		var refreshStatusAndLog = function() {
 			return Promise.all([
-				fs.read('/var/log/autosign.log').catch(function() { return ''; }),
+				readLog(),
 				fs.read('/tmp/autosign_status.txt').catch(function() { return ''; })
 			]).then(function(res) {
 				log_box.textContent = res[0] || '暂无日志。';

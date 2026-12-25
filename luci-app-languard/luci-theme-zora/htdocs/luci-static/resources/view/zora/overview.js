@@ -653,11 +653,18 @@ return view.extend({
 			}
 		}
 
-		if (remotePrefs.wallpaper === 'bing' || remotePrefs.wallpaper === 'solid') {
+		if (remotePrefs.wallpaper === 'bing' || remotePrefs.wallpaper === 'solid' || remotePrefs.wallpaper === 'custom') {
 			var hasLocalWp = false;
 			try { hasLocalWp = !!localStorage.getItem('zora_wallpaper'); } catch (e) {}
 			if (!hasLocalWp) {
 				zrpc.setWallpaperMode(remotePrefs.wallpaper, true);
+			}
+		}
+		if (typeof remotePrefs.wallpaper_url === 'string' && typeof zrpc.setCustomWallpaperUrl === 'function') {
+			var hasLocalWpUrl = false;
+			try { hasLocalWpUrl = !!localStorage.getItem('zora_wallpaper_url'); } catch (e) {}
+			if (!hasLocalWpUrl && remotePrefs.wallpaper_url) {
+				zrpc.setCustomWallpaperUrl(remotePrefs.wallpaper_url, true);
 			}
 		}
 
@@ -1011,8 +1018,13 @@ return view.extend({
 		if (!this._wallpaperLoaded) {
 			this._wallpaperLoaded = true;
 			zrpc.safeCall(zrpc.callWallpaperGet()).then(function(res) {
-				if (res && res.ready && res.url) {
+				if (!res || typeof res !== 'object') return;
+				if (res.ready && res.url) {
+					document.documentElement.style.setProperty('--zora-bing-url', "url('" + res.url + "')");
 					document.documentElement.style.setProperty('--zora-wallpaper-url', "url('" + res.url + "')");
+				}
+				if (res.custom_ready && res.custom_url && !(typeof zrpc.getCustomWallpaperUrl === 'function' && zrpc.getCustomWallpaperUrl())) {
+					document.documentElement.style.setProperty('--zora-custom-wallpaper-url', "url('" + res.custom_url + "')");
 				}
 			});
 		}
@@ -1900,7 +1912,7 @@ return view.extend({
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v3.5.0'),
+							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v3.6.0'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							orbUpdPill,
 							E('span', { 'class': 'zora-card-status', 'id': 'zora-orb-status-pill', 'style': 'color:var(--ok);' }, [
@@ -3049,7 +3061,7 @@ return view.extend({
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(title, (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
 
-		var curVer = (this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.5.0';
+		var curVer = (this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.6.0';
 		setTextIf(verEl, 'v' + curVer);
 		if (updPill) {
 			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {

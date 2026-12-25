@@ -231,7 +231,7 @@ function initAutoHideScrollbars() {
 	if (window.__zoraScrollInit) return _zoraSyncScrollFades;
 	window.__zoraScrollInit = true;
 
-	var SCROLL_FADE_SEL = '.bento-body, .zora-ut-scroll, .zora-dh-axis, .ztd-dev-list, .zora-scroll-table, .zora-evlog-list, .zora-gd-dev-list, .zora-ad-pri-wrap, .zora-menu-grid, .cmd-results, .zora-cls-combo-list, .zora-upd-notes, .zora-cselect-menu, .zora-check-grid';
+	var SCROLL_FADE_SEL = '.bento-body, .zora-ut-scroll, .zora-dh-axis, .ztd-dev-list, .zora-scroll-table, .zora-evlog-list, .zora-gd-dev-list, .zora-ad-pri-wrap, .zora-menu-grid, .cmd-results, .zora-cls-combo-list, .zora-upd-notes, .zora-cselect-menu, .zora-cselect-list, .zora-check-grid, .zora-sig-list';
 	var timers = new WeakMap();
 	var heldEls = new Set();
 	var lastUserScrollAt = 0;
@@ -347,14 +347,24 @@ function initAutoHideScrollbars() {
 		document.fonts.ready.then(scheduleScrollFadeSync).catch(function() {});
 	}
 	if (typeof MutationObserver === 'function' && document.body) {
+		var fadeThrottleTimer = 0;
+		var queueFadeSync = function() {
+			if (fadeThrottleTimer) return;
+			fadeThrottleTimer = setTimeout(function() {
+				fadeThrottleTimer = 0;
+				scheduleScrollFadeSync();
+			}, 140);
+		};
 		var fadeMo = new MutationObserver(function(mutations) {
+			if (fadeThrottleTimer) return;
 			for (var i = 0; i < mutations.length; i++) {
 				var m = mutations[i];
 				var mt = m.target;
 				if (mt && mt.nodeType === 1) {
-					if (mt.id === 'zora-toast-stack' || mt.id === 'zora-tooltip') continue;
+					var tag = mt.tagName;
+					if (tag === 'SVG' || tag === 'G' || tag === 'PATH' || mt.id === 'zora-toast-stack' || mt.id === 'zora-tooltip') continue;
 					if ((mt.matches && mt.matches(SCROLL_FADE_SEL)) || (mt.closest && mt.closest(SCROLL_FADE_SEL))) {
-						scheduleScrollFadeSync();
+						queueFadeSync();
 						return;
 					}
 				}
@@ -363,9 +373,9 @@ function initAutoHideScrollbars() {
 					for (var j = 0; j < added.length; j++) {
 						var n = added[j];
 						if (!n || n.nodeType !== 1) continue;
-						if (n.classList.contains('seg-thumb') || n.classList.contains('zora-toast')) continue;
+						if (n.tagName === 'SVG' || n.classList.contains('seg-thumb') || n.classList.contains('zora-toast')) continue;
 						if ((n.matches && n.matches(SCROLL_FADE_SEL)) || (n.firstElementChild && n.querySelector && n.querySelector(SCROLL_FADE_SEL))) {
-							scheduleScrollFadeSync();
+							queueFadeSync();
 							return;
 						}
 					}
@@ -382,7 +392,7 @@ function initSegSlider() {
 	if (window.__zoraSegInit) return _zoraSyncAllSegs;
 	window.__zoraSegInit = true;
 
-	var SEG_SELECTOR = '.seg-control, .zora-dh-seg, .zora-settings-pills';
+	var SEG_SELECTOR = '.seg-control, .zora-dh-seg, .zora-settings-pills, #maincontent ul.cbi-tabmenu, #modal_overlay > .modal ul.cbi-tabmenu';
 	var pending = new Map();
 	var rafId = 0;
 	var resizeTimer = 0;
@@ -440,9 +450,13 @@ function initSegSlider() {
 
 	function syncSeg(ctrl, instant) {
 		if (!ctrl || ctrl.nodeType !== 1) return;
+		var isCbiTab = ctrl.classList && ctrl.classList.contains('cbi-tabmenu');
+		if (isCbiTab && ctrl.closest && ctrl.closest('.oc')) return;
 		observeResize(ctrl);
 
-		var active = ctrl.querySelector(':scope > .seg-btn.is-active, :scope > .zora-dh-seg-btn.is-active, :scope > .zora-ws-tab.is-active');
+		var active = isCbiTab
+			? ctrl.querySelector(':scope > li.cbi-tab, :scope > li.active')
+			: ctrl.querySelector(':scope > .seg-btn.is-active, :scope > .zora-dh-seg-btn.is-active, :scope > .zora-ws-tab.is-active');
 		var thumb = ctrl.querySelector(':scope > .seg-thumb');
 
 		if (ctrl.offsetWidth === 0 || !active) {
@@ -462,33 +476,42 @@ function initSegSlider() {
 		}
 
 		var x = Math.round(active.offsetLeft);
+		var y = isCbiTab ? Math.round(active.offsetTop) : 0;
 		var w = Math.round(active.offsetWidth);
+		var h = isCbiTab ? Math.round(active.offsetHeight) : 0;
 		if (w <= 0) return;
 
 		ctrl._zoraLastBoxW = Math.round(ctrl.offsetWidth || 0);
 
-		if (ctrl._zoraThumbReady && ctrl._zoraThumbX === x && ctrl._zoraThumbW === w && thumb.style.opacity === '1') {
+		if (ctrl._zoraThumbReady && ctrl._zoraThumbX === x && ctrl._zoraThumbY === y && ctrl._zoraThumbW === w && ctrl._zoraThumbH === h && thumb.style.opacity === '1') {
 			return;
 		}
 
+		var tf = isCbiTab ? ('translate3d(' + x + 'px, ' + y + 'px, 0)') : ('translate3d(' + x + 'px, 0, 0)');
 		if (!ctrl._zoraThumbReady || instant === true) {
 			thumb.classList.add('is-no-anim');
 			thumb.style.opacity = '1';
 			thumb.style.width = w + 'px';
-			thumb.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+			if (isCbiTab && h > 0) thumb.style.height = h + 'px';
+			thumb.style.transform = tf;
 			void thumb.offsetWidth;
 			thumb.classList.remove('is-no-anim');
 			ctrl._zoraThumbReady = true;
 			ctrl._zoraThumbX = x;
+			ctrl._zoraThumbY = y;
 			ctrl._zoraThumbW = w;
+			ctrl._zoraThumbH = h;
 			return;
 		}
 
 		thumb.style.opacity = '1';
 		thumb.style.width = w + 'px';
-		thumb.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+		if (isCbiTab && h > 0) thumb.style.height = h + 'px';
+		thumb.style.transform = tf;
 		ctrl._zoraThumbX = x;
+		ctrl._zoraThumbY = y;
 		ctrl._zoraThumbW = w;
+		ctrl._zoraThumbH = h;
 	}
 
 	function syncAllSegs(instant) {
@@ -527,15 +550,15 @@ function initSegSlider() {
 					var target = m.target;
 					if (!target || target.nodeType !== 1) continue;
 					if (target.classList.contains('seg-thumb')) continue;
-					if (target.classList.contains('seg-btn') || target.classList.contains('zora-dh-seg-btn') || target.classList.contains('zora-ws-tab')) {
+					if (target.classList.contains('seg-btn') || target.classList.contains('zora-dh-seg-btn') || target.classList.contains('zora-ws-tab') || target.tagName === 'LI') {
 						var parent = target.parentElement;
-						if (parent && (parent.classList.contains('seg-control') || parent.classList.contains('zora-dh-seg') || parent.classList.contains('zora-settings-pills'))) {
+						if (parent && (parent.classList.contains('seg-control') || parent.classList.contains('zora-dh-seg') || parent.classList.contains('zora-settings-pills') || parent.classList.contains('cbi-tabmenu'))) {
 							scheduleSeg(parent, false);
 						}
 					}
 				} else if (m.type === 'childList' && m.addedNodes && m.addedNodes.length) {
 					var mt = m.target;
-					var parentIsSeg = mt && mt.nodeType === 1 && (mt.classList.contains('seg-control') || mt.classList.contains('zora-dh-seg') || mt.classList.contains('zora-settings-pills'));
+					var parentIsSeg = mt && mt.nodeType === 1 && (mt.classList.contains('seg-control') || mt.classList.contains('zora-dh-seg') || mt.classList.contains('zora-settings-pills') || mt.classList.contains('cbi-tabmenu'));
 					for (var j = 0; j < m.addedNodes.length; j++) {
 						var node = m.addedNodes[j];
 						if (!node || node.nodeType !== 1) continue;
@@ -584,9 +607,11 @@ function initZoraSelects() {
 	if (window.__zoraCSelectInit) return _zoraEnhanceSelects;
 	window.__zoraCSelectInit = true;
 
-	var SELECT_SELECTOR = 'select.zora-sort-select, select.zora-select';
+	var SELECT_SELECTOR = 'select.zora-sort-select, select.zora-select, #maincontent select:not([multiple]):not([size]), #modal_overlay > .modal select:not([multiple]):not([size])';
+	var SEARCH_MIN_OPTS = 8;
 	var CHEVRON_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
 	var CHECK_SVG = '<svg class="zora-cselect-check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+	var SEARCH_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 
 	var nativeValDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
 	var nativeIdxDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
@@ -615,33 +640,49 @@ function initZoraSelects() {
 		}
 	}
 
+	function getVisibleEnabledButtons() {
+		if (!openState) return [];
+		var btns = openState.listEl.querySelectorAll('.zora-cselect-opt');
+		var out = [];
+		for (var i = 0; i < btns.length; i++) {
+			if (!btns[i].hidden && !btns[i].disabled) out.push(btns[i]);
+		}
+		return out;
+	}
+
 	function setFocusedOption(idx, scrollIntoView) {
 		if (!openState) return;
-		var opts = openState.menu.querySelectorAll('.zora-cselect-opt');
-		if (!opts.length) return;
-		var clamped = Math.max(0, Math.min(opts.length - 1, idx));
-		openState.focusedIdx = clamped;
-		for (var i = 0; i < opts.length; i++) {
-			opts[i].classList.toggle('is-focused', i === clamped);
+		var btns = openState.listEl.querySelectorAll('.zora-cselect-opt');
+		if (!btns.length) return;
+		var targetBtn = null;
+		for (var i = 0; i < btns.length; i++) {
+			var bIdx = Number(btns[i].getAttribute('data-idx'));
+			var isMatch = (bIdx === idx && !btns[i].hidden && !btns[i].disabled);
+			btns[i].classList.toggle('is-focused', isMatch);
+			if (isMatch) targetBtn = btns[i];
 		}
-		if (scrollIntoView && opts[clamped] && opts[clamped].scrollIntoView) {
-			try { opts[clamped].scrollIntoView({ block: 'nearest' }); } catch (e) {}
+		openState.focusedIdx = targetBtn ? idx : -1;
+		if (scrollIntoView && targetBtn && targetBtn.scrollIntoView) {
+			try { targetBtn.scrollIntoView({ block: 'nearest' }); } catch (e) {}
 		}
 	}
 
 	function moveFocus(delta) {
 		if (!openState) return;
-		var opts = openState.sel.options;
-		var len = opts.length;
-		if (!len) return;
-		var cur = openState.focusedIdx;
-		for (var step = 1; step <= len; step++) {
-			var next = (cur + delta * step + len * step) % len;
-			if (!opts[next].disabled) {
-				setFocusedOption(next, true);
-				return;
+		var vis = getVisibleEnabledButtons();
+		if (!vis.length) {
+			openState.focusedIdx = -1;
+			return;
+		}
+		var pos = -1;
+		for (var i = 0; i < vis.length; i++) {
+			if (Number(vis[i].getAttribute('data-idx')) === openState.focusedIdx) {
+				pos = i;
+				break;
 			}
 		}
+		var nextPos = pos < 0 ? (delta > 0 ? 0 : vis.length - 1) : ((pos + delta + vis.length) % vis.length);
+		setFocusedOption(Number(vis[nextPos].getAttribute('data-idx')), true);
 	}
 
 	function commitSelection(sel, idx, syncTrigger) {
@@ -667,13 +708,58 @@ function initZoraSelects() {
 
 		var menu = document.createElement('div');
 		menu.className = 'zora-cselect-menu';
-		menu.setAttribute('role', 'listbox');
 		var ariaLbl = sel.getAttribute('aria-label');
-		if (ariaLbl) menu.setAttribute('aria-label', ariaLbl);
 
 		var opts = sel.options;
 		var curIdx = nativeIdxDesc && nativeIdxDesc.get ? nativeIdxDesc.get.call(sel) : sel.selectedIndex;
+		var searchAttr = sel.getAttribute('data-searchable');
+		var searchable = (searchAttr === 'true') || (searchAttr !== 'false' && opts.length >= SEARCH_MIN_OPTS);
 
+		var searchInput = null;
+		var searchCount = null;
+		var searchClear = null;
+		var emptyEl = null;
+
+		if (searchable) {
+			var sWrap = document.createElement('div');
+			sWrap.className = 'zora-cselect-search-wrap';
+			var sIco = document.createElement('span');
+			sIco.className = 'zora-cselect-search-ico';
+			sIco.setAttribute('aria-hidden', 'true');
+			sIco.innerHTML = SEARCH_SVG;
+
+			searchInput = document.createElement('input');
+			searchInput.type = 'text';
+			searchInput.className = 'zora-cselect-search-input';
+			searchInput.autocomplete = 'off';
+			searchInput.spellcheck = false;
+			searchInput.placeholder = Ltxt('搜索选项…', 'Search options...');
+			searchInput.setAttribute('aria-label', Ltxt('搜索选项', 'Search options'));
+
+			searchCount = document.createElement('span');
+			searchCount.className = 'zora-cselect-search-count';
+			searchCount.textContent = String(opts.length);
+
+			searchClear = document.createElement('button');
+			searchClear.type = 'button';
+			searchClear.className = 'zora-cselect-search-clear';
+			searchClear.hidden = true;
+			searchClear.setAttribute('aria-label', Ltxt('清空搜索', 'Clear search'));
+			searchClear.innerHTML = '&times;';
+
+			sWrap.appendChild(sIco);
+			sWrap.appendChild(searchInput);
+			sWrap.appendChild(searchCount);
+			sWrap.appendChild(searchClear);
+			menu.appendChild(sWrap);
+		}
+
+		var listEl = document.createElement('div');
+		listEl.className = 'zora-cselect-list';
+		listEl.setAttribute('role', 'listbox');
+		if (ariaLbl) listEl.setAttribute('aria-label', ariaLbl);
+
+		var optBtns = [];
 		for (var i = 0; i < opts.length; i++) {
 			(function(idx) {
 				var opt = opts[idx];
@@ -684,6 +770,8 @@ function initZoraSelects() {
 				btn.setAttribute('role', 'option');
 				btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
 				btn.setAttribute('data-idx', String(idx));
+				var txt = String(opt.textContent || opt.label || opt.value || '').trim();
+				btn._zoraSearchKey = (txt + ' ' + String(opt.value || '')).toLowerCase();
 				if (opt.disabled) {
 					btn.disabled = true;
 					btn.setAttribute('aria-disabled', 'true');
@@ -691,12 +779,12 @@ function initZoraSelects() {
 
 				var txtSpan = document.createElement('span');
 				txtSpan.className = 'zora-cselect-opt-lbl';
-				txtSpan.textContent = String(opt.textContent || opt.label || opt.value || '').trim();
+				txtSpan.textContent = txt;
 				btn.appendChild(txtSpan);
 				btn.insertAdjacentHTML('beforeend', CHECK_SVG);
 
 				btn.addEventListener('pointerenter', function() {
-					if (openState && openState.menu === menu && !opt.disabled) {
+					if (openState && openState.menu === menu && !opt.disabled && !btn.hidden) {
 						setFocusedOption(idx, false);
 					}
 				});
@@ -705,21 +793,70 @@ function initZoraSelects() {
 					ev.stopPropagation();
 					commitSelection(sel, idx, syncTrigger);
 				});
-				menu.appendChild(btn);
+				optBtns.push(btn);
+				listEl.appendChild(btn);
 			})(i);
 		}
 
+		if (searchable) {
+			emptyEl = document.createElement('div');
+			emptyEl.className = 'zora-cselect-empty';
+			emptyEl.hidden = true;
+			emptyEl.textContent = Ltxt('无匹配选项', 'No matching options');
+			listEl.appendChild(emptyEl);
+
+			var applyFilter = function(raw) {
+				var q = String(raw || '').trim().toLowerCase();
+				var tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+				var shown = 0;
+				var firstVisIdx = -1;
+				var keepFocused = false;
+				for (var k = 0; k < optBtns.length; k++) {
+					var b = optBtns[k];
+					var ok = true;
+					for (var t = 0; t < tokens.length; t++) {
+						if (b._zoraSearchKey.indexOf(tokens[t]) === -1) { ok = false; break; }
+					}
+					b.hidden = !ok;
+					if (ok) {
+						shown++;
+						if (!b.disabled) {
+							var bi = Number(b.getAttribute('data-idx'));
+							if (firstVisIdx < 0) firstVisIdx = bi;
+							if (openState && openState.focusedIdx === bi) keepFocused = true;
+						}
+					}
+				}
+				if (searchClear) searchClear.hidden = !q;
+				if (searchCount) searchCount.textContent = q ? (shown + '/' + optBtns.length) : String(optBtns.length);
+				if (emptyEl) emptyEl.hidden = shown > 0;
+				if (openState && openState.menu === menu) {
+					if (!keepFocused) setFocusedOption(firstVisIdx, false);
+				}
+			};
+
+			searchInput.addEventListener('input', function() { applyFilter(searchInput.value); });
+			searchClear.addEventListener('click', function(ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				searchInput.value = '';
+				applyFilter('');
+				try { searchInput.focus({ preventScroll: true }); } catch (e) {}
+			});
+		}
+
+		menu.appendChild(listEl);
 		document.body.appendChild(menu);
 
 		var rect = trigger.getBoundingClientRect();
 		var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
 		var vh = window.innerHeight || document.documentElement.clientHeight || 768;
-		var minW = Math.max(rect.width, isPill ? 148 : rect.width);
+		var minW = Math.max(rect.width, searchable ? 210 : (isPill ? 148 : rect.width));
 		menu.style.minWidth = Math.round(minW) + 'px';
 		menu.style.maxWidth = Math.max(180, vw - 16) + 'px';
 
 		var menuW = Math.max(minW, menu.offsetWidth || minW);
-		var menuH = menu.offsetHeight || Math.min(280, menu.scrollHeight || 200);
+		var menuH = menu.offsetHeight || Math.min(310, menu.scrollHeight || 200);
 		var left = Math.max(8, Math.min(rect.left, vw - menuW - 8));
 		var spaceBelow = vh - rect.bottom;
 		var spaceAbove = rect.top;
@@ -728,14 +865,14 @@ function initZoraSelects() {
 
 		if (openAbove) {
 			menu.classList.add('is-above');
-			var availAbove = Math.max(100, spaceAbove - 14);
+			var availAbove = Math.max(120, spaceAbove - 14);
 			if (menuH > availAbove) {
 				menu.style.maxHeight = Math.round(availAbove) + 'px';
 				menuH = availAbove;
 			}
 			top = Math.max(8, rect.top - menuH - 6);
 		} else {
-			var availBelow = Math.max(100, spaceBelow - 14);
+			var availBelow = Math.max(120, spaceBelow - 14);
 			if (menuH > availBelow) {
 				menu.style.maxHeight = Math.round(availBelow) + 'px';
 			}
@@ -748,11 +885,13 @@ function initZoraSelects() {
 		trigger.setAttribute('aria-expanded', 'true');
 		trigger.classList.add('is-open');
 
-		var initialFocus = (curIdx >= 0 && curIdx < opts.length) ? curIdx : 0;
+		var initialFocus = (curIdx >= 0 && curIdx < opts.length && !opts[curIdx].disabled) ? curIdx : 0;
 		openState = {
 			sel: sel,
 			trigger: trigger,
 			menu: menu,
+			listEl: listEl,
+			searchInput: searchInput,
 			focusedIdx: initialFocus,
 			syncTrigger: syncTrigger,
 			isPill: isPill
@@ -762,9 +901,12 @@ function initZoraSelects() {
 		requestAnimationFrame(function() {
 			if (openState && openState.menu === menu) {
 				menu.classList.add('is-open');
-				var selBtn = menu.querySelector('.zora-cselect-opt.is-selected');
+				var selBtn = listEl.querySelector('.zora-cselect-opt.is-selected');
 				if (selBtn && selBtn.scrollIntoView) {
 					try { selBtn.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+				}
+				if (searchInput && window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+					try { searchInput.focus({ preventScroll: true }); } catch (e) {}
 				}
 			}
 		});
@@ -772,12 +914,35 @@ function initZoraSelects() {
 
 	function enhanceSelect(sel) {
 		if (!sel || sel.tagName !== 'SELECT' || sel._zoraCSelect || !sel.parentNode) return;
+		if (sel.multiple || (sel.size && Number(sel.size) > 1)) return;
+		if (sel.hasAttribute('data-zora-native')) return;
+		if (sel.hidden || (sel.style && sel.style.display === 'none')) return;
+		if (sel.closest && (sel.closest('.oc') || sel.closest('.cbi-dropdown') || sel.closest('[data-zora-no-enhance]'))) return;
 
 		var isPill = sel.classList.contains('zora-sort-select');
-		var isBlock = !isPill || (sel.style && sel.style.width === '100%');
+		var isCbi = !isPill && !sel.classList.contains('zora-select');
+		var isBlock = false;
+		if (!isPill) {
+			if (sel.style && sel.style.width === '100%') {
+				isBlock = true;
+			} else if (sel.classList.contains('zora-select')) {
+				isBlock = true;
+			} else if (sel.parentElement) {
+				var par = sel.parentElement;
+				var inFormField = !!(par.classList.contains('cbi-value-field') || par.classList.contains('zora-field') || par.classList.contains('zora-inline-form') || par.tagName === 'TD' || par.classList.contains('td'));
+				var hasInlineSiblings = false;
+				for (var si = 0; si < par.childNodes.length; si++) {
+					var sn = par.childNodes[si];
+					if (sn === sel) continue;
+					if (sn.nodeType === 3 && sn.nodeValue && sn.nodeValue.trim()) { hasInlineSiblings = true; break; }
+					if (sn.nodeType === 1 && (sn.tagName === 'LABEL' || sn.tagName === 'INPUT' || sn.tagName === 'SPAN' || sn.tagName === 'BUTTON' || sn.tagName === 'SELECT')) { hasInlineSiblings = true; break; }
+				}
+				isBlock = inFormField && !hasInlineSiblings;
+			}
+		}
 
 		var wrap = document.createElement('span');
-		wrap.className = 'zora-cselect-wrap' + (isBlock ? ' is-block' : '');
+		wrap.className = 'zora-cselect-wrap' + (isBlock ? ' is-block' : '') + (isCbi ? ' is-cbi' : '');
 
 		var trigger = document.createElement('button');
 		trigger.type = 'button';
@@ -786,6 +951,15 @@ function initZoraSelects() {
 			: 'zora-cselect-trigger is-form';
 		trigger.setAttribute('aria-haspopup', 'listbox');
 		trigger.setAttribute('aria-expanded', 'false');
+		if (sel.id) {
+			try {
+				var assocLbl = document.querySelector('label[for="' + sel.id.replace(/"/g, '\"') + '"]');
+				if (assocLbl) {
+					if (!assocLbl.id) assocLbl.id = 'zora-lbl-' + sel.id;
+					trigger.setAttribute('aria-labelledby', assocLbl.id);
+				}
+			} catch (e) {}
+		}
 
 		var lblSpan = document.createElement('span');
 		lblSpan.className = 'zora-cselect-lbl';
@@ -894,6 +1068,7 @@ function initZoraSelects() {
 		});
 
 		trigger.addEventListener('keydown', function(ev) {
+			if (ev.defaultPrevented) return;
 			if (openState && openState.sel === sel) return;
 			if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === ' ') {
 				ev.preventDefault();
@@ -932,31 +1107,37 @@ function initZoraSelects() {
 			closeOpenMenu(false);
 			return;
 		}
+		var inSearch = !!(openState.searchInput && ev.target === openState.searchInput);
 		if (ev.key === 'ArrowDown') {
 			ev.preventDefault();
 			moveFocus(1);
 		} else if (ev.key === 'ArrowUp') {
 			ev.preventDefault();
 			moveFocus(-1);
-		} else if (ev.key === 'Home') {
+		} else if (ev.key === 'Home' && !inSearch) {
 			ev.preventDefault();
-			var opts = openState.sel.options;
-			for (var i = 0; i < opts.length; i++) {
-				if (!opts[i].disabled) { setFocusedOption(i, true); break; }
+			var visH = getVisibleEnabledButtons();
+			if (visH.length) setFocusedOption(Number(visH[0].getAttribute('data-idx')), true);
+		} else if (ev.key === 'End' && !inSearch) {
+			ev.preventDefault();
+			var visE = getVisibleEnabledButtons();
+			if (visE.length) setFocusedOption(Number(visE[visE.length - 1].getAttribute('data-idx')), true);
+		} else if (ev.key === 'Enter' || (ev.key === ' ' && !inSearch)) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+			if (openState.focusedIdx >= 0) {
+				commitSelection(openState.sel, openState.focusedIdx, openState.syncTrigger);
 			}
-		} else if (ev.key === 'End') {
-			ev.preventDefault();
-			var eOpts = openState.sel.options;
-			for (var j = eOpts.length - 1; j >= 0; j--) {
-				if (!eOpts[j].disabled) { setFocusedOption(j, true); break; }
-			}
-		} else if (ev.key === 'Enter' || ev.key === ' ') {
-			ev.preventDefault();
-			commitSelection(openState.sel, openState.focusedIdx, openState.syncTrigger);
 		} else if (ev.key === 'Escape') {
 			ev.preventDefault();
 			ev.stopPropagation();
-			closeOpenMenu(true);
+			if (inSearch && openState.searchInput.value) {
+				openState.searchInput.value = '';
+				openState.searchInput.dispatchEvent(new Event('input'));
+			} else {
+				closeOpenMenu(true);
+			}
 		} else if (ev.key === 'Tab') {
 			closeOpenMenu(true);
 		}
@@ -993,33 +1174,288 @@ function initZoraSelects() {
 		});
 	});
 
-	// Initial pass + automatic upgrade for dynamically rendered Dashboard / Settings views
+	// Initial pass + automatic upgrade for dynamically rendered Dashboard / Settings / LuCI CBI views
 	enhanceSelectsIn(document);
 	requestAnimationFrame(function() { enhanceSelectsIn(document); });
 
 	if (typeof MutationObserver === 'function' && document.body) {
+		var SKIP_SEL_SUBTREE = '.active-clients-list, .zora-flow-list, .zora-chart-wrap, .zora-timeline, .zora-pm-wrap, #zora-toast-stack, #zora-tooltip';
+		var pendingSelNodes = [];
+		var selRaf = 0;
+		var flushSelQueue = function() {
+			selRaf = 0;
+			var batch = pendingSelNodes;
+			pendingSelNodes = [];
+			for (var i = 0; i < batch.length; i++) {
+				var node = batch[i];
+				if (!node || !node.isConnected) continue;
+				if (node.tagName === 'SELECT') {
+					if (node.matches && node.matches(SELECT_SELECTOR)) enhanceSelect(node);
+				} else {
+					enhanceSelectsIn(node);
+				}
+			}
+		};
 		var selMo = new MutationObserver(function(mutations) {
 			for (var i = 0; i < mutations.length; i++) {
+				var mt = mutations[i].target;
+				if (mt && mt.nodeType === 1) {
+					var mtag = mt.tagName;
+					if (mtag === 'SVG' || mtag === 'G' || (mt.closest && mt.closest(SKIP_SEL_SUBTREE))) continue;
+				}
 				var added = mutations[i].addedNodes;
 				if (!added || !added.length) continue;
 				for (var j = 0; j < added.length; j++) {
 					var n = added[j];
 					if (!n || n.nodeType !== 1) continue;
-					if (n.classList.contains('zora-cselect-wrap') || n.classList.contains('zora-cselect-menu') || n.classList.contains('seg-thumb')) continue;
-					if (n.tagName === 'SELECT') {
-						if (n.classList.contains('zora-sort-select') || n.classList.contains('zora-select')) {
-							enhanceSelect(n);
-						}
-					} else if (n.firstElementChild && n.querySelectorAll) {
-						enhanceSelectsIn(n);
+					if (n.tagName === 'SVG' || n.tagName === 'CANVAS' || n.classList.contains('zora-cselect-wrap') || n.classList.contains('zora-cselect-menu') || n.classList.contains('seg-thumb')) continue;
+					if (n.tagName === 'SELECT' || (n.firstElementChild && n.querySelectorAll)) {
+						pendingSelNodes.push(n);
 					}
 				}
+			}
+			if (pendingSelNodes.length && !selRaf) {
+				selRaf = requestAnimationFrame(flushSelQueue);
 			}
 		});
 		selMo.observe(document.body, { childList: true, subtree: true });
 	}
 
 	return enhanceSelectsIn;
+}
+
+function initCbiDropdownSearch() {
+	if (window.__zoraCbiDdSearchInit) return;
+	window.__zoraCbiDdSearchInit = true;
+
+	var MIN_ITEMS = 8;
+	var SEARCH_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+
+	function getRealItems(ul) {
+		var out = [];
+		for (var i = 0; i < ul.children.length; i++) {
+			var li = ul.children[i];
+			if (li.tagName !== 'LI') continue;
+			if (li.classList.contains('zora-dd-search-item') || li.classList.contains('zora-dd-empty-item')) continue;
+			if (li.hasAttribute('unselectable')) continue;
+			if (li.querySelector('input.create-item-input')) continue;
+			out.push(li);
+		}
+		return out;
+	}
+
+	function cleanupDropdown(dd) {
+		var ul = dd.querySelector(':scope > ul.dropdown');
+		if (!ul) return;
+		var sItem = ul.querySelector(':scope > li.zora-dd-search-item');
+		if (sItem && sItem.parentNode) sItem.parentNode.removeChild(sItem);
+		var eItem = ul.querySelector(':scope > li.zora-dd-empty-item');
+		if (eItem && eItem.parentNode) eItem.parentNode.removeChild(eItem);
+		var hidden = ul.querySelectorAll(':scope > li.zora-dd-filtered-out');
+		for (var i = 0; i < hidden.length; i++) hidden[i].classList.remove('zora-dd-filtered-out');
+	}
+
+	function attachDropdown(dd) {
+		if (!dd || dd.nodeType !== 1 || !dd.classList.contains('cbi-dropdown')) return;
+		if (dd.closest && dd.closest('.oc')) return;
+		if (!dd.hasAttribute('open')) {
+			cleanupDropdown(dd);
+			return;
+		}
+		var ul = dd.querySelector(':scope > ul.dropdown');
+		if (!ul) return;
+		if (ul.querySelector(':scope > li.zora-dd-search-item')) return;
+		var items = getRealItems(ul);
+		// Guard against LuCI ui.js computing tiny/0px maxHeight inside nested scroll parents
+		requestAnimationFrame(function() {
+			requestAnimationFrame(function() {
+				if (!dd.hasAttribute('open')) return;
+				var mh = parseFloat(ul.style.maxHeight);
+				if (!isNaN(mh) && mh < 48) {
+					var r = dd.getBoundingClientRect();
+					var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+					var spaceBelow = vh - r.bottom - 16;
+					var avail = Math.max(140, Math.min(310, spaceBelow > 140 ? spaceBelow : 180));
+					ul.style.maxHeight = Math.round(avail) + 'px';
+				}
+			});
+		});
+		if (items.length < MIN_ITEMS) return;
+
+		var sLi = document.createElement('li');
+		sLi.className = 'zora-dd-search-item';
+		sLi.setAttribute('unselectable', '');
+
+		var ico = document.createElement('span');
+		ico.className = 'zora-cselect-search-ico';
+		ico.setAttribute('aria-hidden', 'true');
+		ico.innerHTML = SEARCH_SVG;
+
+		var inp = document.createElement('input');
+		inp.type = 'text';
+		inp.className = 'zora-dd-search-input';
+		inp.autocomplete = 'off';
+		inp.spellcheck = false;
+		inp.placeholder = Ltxt('搜索选项…', 'Search options...');
+		inp.setAttribute('aria-label', Ltxt('搜索选项', 'Search options'));
+
+		var cnt = document.createElement('span');
+		cnt.className = 'zora-cselect-search-count';
+		cnt.textContent = String(items.length);
+
+		var clr = document.createElement('button');
+		clr.type = 'button';
+		clr.className = 'zora-cselect-search-clear';
+		clr.hidden = true;
+		clr.setAttribute('aria-label', Ltxt('清空搜索', 'Clear search'));
+		clr.innerHTML = '&times;';
+
+		sLi.appendChild(ico);
+		sLi.appendChild(inp);
+		sLi.appendChild(cnt);
+		sLi.appendChild(clr);
+
+		var eLi = document.createElement('li');
+		eLi.className = 'zora-dd-empty-item';
+		eLi.setAttribute('unselectable', '');
+		eLi.hidden = true;
+		eLi.textContent = Ltxt('无匹配选项', 'No matching options');
+
+		['mousedown', 'pointerdown', 'click'].forEach(function(evName) {
+			sLi.addEventListener(evName, function(ev) {
+				ev.stopPropagation();
+			});
+		});
+
+		var activeIdx = -1;
+		var getSelectableVisible = function() {
+			var out = [];
+			for (var i = 0; i < items.length; i++) {
+				var li = items[i];
+				if (li.classList.contains('zora-dd-filtered-out')) continue;
+				if (li.hasAttribute('unselectable') || li.hasAttribute('placeholder') || li.hasAttribute('disabled')) continue;
+				out.push(li);
+			}
+			return out;
+		};
+		var setActiveRow = function(nextIdx, scroll) {
+			var vis = getSelectableVisible();
+			for (var i = 0; i < items.length; i++) items[i].classList.remove('is-kbd-active');
+			if (!vis.length) { activeIdx = -1; return; }
+			if (nextIdx < 0) nextIdx = vis.length - 1;
+			if (nextIdx >= vis.length) nextIdx = 0;
+			activeIdx = nextIdx;
+			vis[activeIdx].classList.add('is-kbd-active');
+			if (scroll && vis[activeIdx].scrollIntoView) {
+				try { vis[activeIdx].scrollIntoView({ block: 'nearest' }); } catch (e) {}
+			}
+		};
+
+		var runFilter = function() {
+			var q = String(inp.value || '').trim().toLowerCase();
+			var tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+			var shown = 0;
+			for (var i = 0; i < items.length; i++) {
+				var li = items[i];
+				var key = li._zoraDdKey;
+				if (!key) {
+					key = ((li.textContent || '') + ' ' + (li.getAttribute('data-value') || '')).toLowerCase();
+					li._zoraDdKey = key;
+				}
+				var ok = true;
+				for (var t = 0; t < tokens.length; t++) {
+					if (key.indexOf(tokens[t]) === -1) { ok = false; break; }
+				}
+				li.classList.toggle('zora-dd-filtered-out', !ok);
+				if (ok) shown++;
+			}
+			clr.hidden = !q;
+			cnt.textContent = q ? (shown + '/' + items.length) : String(items.length);
+			eLi.hidden = shown > 0;
+			setActiveRow(shown > 0 ? 0 : -1, false);
+		};
+
+		inp.addEventListener('input', runFilter);
+		inp.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Escape') {
+				if (inp.value) {
+					ev.preventDefault();
+					ev.stopPropagation();
+					inp.value = '';
+					runFilter();
+				}
+				return;
+			}
+			if (ev.key === 'ArrowDown') {
+				ev.preventDefault();
+				ev.stopPropagation();
+				setActiveRow(activeIdx + 1, true);
+				return;
+			}
+			if (ev.key === 'ArrowUp') {
+				ev.preventDefault();
+				ev.stopPropagation();
+				setActiveRow(activeIdx - 1, true);
+				return;
+			}
+			if (ev.key === 'Home') {
+				ev.preventDefault();
+				ev.stopPropagation();
+				setActiveRow(0, true);
+				return;
+			}
+			if (ev.key === 'End') {
+				ev.preventDefault();
+				ev.stopPropagation();
+				var visEnd = getSelectableVisible();
+				setActiveRow(visEnd.length - 1, true);
+				return;
+			}
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				ev.stopPropagation();
+				var vis = getSelectableVisible();
+				var pick = (activeIdx >= 0 && vis[activeIdx]) ? vis[activeIdx] : vis[0];
+				if (pick) pick.click();
+				return;
+			}
+			ev.stopPropagation();
+		});
+		clr.addEventListener('click', function(ev) {
+			ev.preventDefault();
+			ev.stopPropagation();
+			inp.value = '';
+			runFilter();
+			try { inp.focus({ preventScroll: true }); } catch (e) {}
+		});
+
+		ul.insertBefore(sLi, ul.firstChild);
+		ul.appendChild(eLi);
+
+		if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+			requestAnimationFrame(function() {
+				if (dd.hasAttribute('open')) {
+					try { inp.focus({ preventScroll: true }); } catch (e) {}
+				}
+			});
+		}
+	}
+
+	if (typeof MutationObserver === 'function' && document.body) {
+		var ddMo = new MutationObserver(function(mutations) {
+			for (var i = 0; i < mutations.length; i++) {
+				var t = mutations[i].target;
+				if (t && t.nodeType === 1 && t.classList.contains('cbi-dropdown')) {
+					attachDropdown(t);
+				}
+			}
+		});
+		ddMo.observe(document.body, {
+			subtree: true,
+			attributes: true,
+			attributeFilter: ['open']
+		});
+	}
 }
 
 return baseclass.extend({
@@ -1035,7 +1471,7 @@ return baseclass.extend({
 		this.tipIsWarm = false;
 		this.openCatEl = null;
 		this._cmdHideTimer = 0;
-		this.zoraVersion = '3.5.0';
+		this.zoraVersion = '3.6.0';
 		this.updateInfo = null;
 		this._updPollTimer = 0;
 		this._updApplying = false;
@@ -1064,6 +1500,7 @@ return baseclass.extend({
 		initAutoHideScrollbars();
 		initSegSlider();
 		initZoraSelects();
+		initCbiDropdownSearch();
 		this.scheduleAutoUpdateCheck();
 
 		var self = this;
@@ -1603,7 +2040,7 @@ return baseclass.extend({
 		var mark = E('a', {
 			'class': 'zora-mark',
 			'href': zoraUrl,
-			'data-tip': 'Zora v' + (this.zoraVersion || '3.5.0') + ' · OpenWrt 25.12',
+			'data-tip': 'Zora v' + (this.zoraVersion || '3.6.0') + ' · OpenWrt 25.12',
 			'data-dock-route': 'mark',
 			'click': function(ev) {
 				if (self.isZoraRoute()) {
@@ -1788,7 +2225,7 @@ return baseclass.extend({
 				'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">' +
 					'<div>' +
 						'<div id="zora-studio-title" class="zora-overlay-title">' + escHtml(T('studio.appearance_title')) + '</div>' +
-						'<div id="zora-studio-sub" class="zora-overlay-sub">Zora v' + escHtml(this.zoraVersion || '3.5.0') + ' · Light / Dark / Auto</div>' +
+						'<div id="zora-studio-sub" class="zora-overlay-sub">Zora v' + escHtml(this.zoraVersion || '3.6.0') + ' · Light / Dark / Auto</div>' +
 					'</div>' +
 					'<button type="button" class="btn-ghost is-sm" id="zora-studio-close">' + escHtml(T('common.close')) + '</button>' +
 				'</div>' +
@@ -1804,8 +2241,9 @@ return baseclass.extend({
 					'<div>' +
 						'<div id="zora-studio-lbl-wallpaper" class="zora-sec-label" style="margin-bottom:6px;">' + escHtml(T('wallpaper.label')) + '</div>' +
 						'<div class="seg-control">' +
-							'<button type="button" class="seg-btn" data-zora-set-wallpaper="bing">' + escHtml(T('wallpaper.bing')) + '</button>' +
 							'<button type="button" class="seg-btn" data-zora-set-wallpaper="solid">' + escHtml(T('wallpaper.solid')) + '</button>' +
+							'<button type="button" class="seg-btn" data-zora-set-wallpaper="bing">' + escHtml(T('wallpaper.bing')) + '</button>' +
+							'<button type="button" class="seg-btn" data-zora-set-wallpaper="custom">' + escHtml(T('wallpaper.custom')) + '</button>' +
 						'</div>' +
 					'</div>' +
 					'<div>' +
@@ -1857,9 +2295,12 @@ return baseclass.extend({
 			btn.addEventListener('click', function() {
 				var m = btn.getAttribute('data-zora-set-wallpaper');
 				self.setWallpaperPref(m);
-				self.showToast(m === 'solid'
+				var msg = (m === 'solid')
 					? Ltxt('已切换至纯净画布', 'Switched to Solid canvas')
-					: Ltxt('已切换至必应每日壁纸', 'Switched to Bing Daily wallpaper'), 'ok');
+					: (m === 'custom'
+						? Ltxt('已切换至自定义壁纸（可在「设置 → 外观与语言」上传图片）', 'Switched to Custom wallpaper (upload in Settings → Appearance)')
+						: Ltxt('已切换至必应每日壁纸', 'Switched to Bing Daily wallpaper'));
+				self.showToast(msg, 'ok');
 			});
 		});
 
@@ -1922,6 +2363,7 @@ return baseclass.extend({
 			bindSheetSwipe: function(sheetEl, onClose) { self.bindSheetSwipe(sheetEl, onClose); },
 			navigateZoraTab: function(tab) { self.navigateZoraSubView(tab); },
 			showToast: function(msg, tone) { self.showToast(msg, tone); },
+			confirm: function(opts) { return self.openConfirm(opts); },
 			getThemePref: function() { return self.getThemePref(); },
 			setThemePref: function(p) { self.setThemePref(p); },
 			getWallpaperPref: function() { return self.getWallpaperPref(); },
@@ -2271,7 +2713,7 @@ return baseclass.extend({
 		var dockRoot = document.getElementById('zora-dock-root');
 		if (dockRoot) {
 			var dockMap = {
-				mark: 'Zora v' + (this.zoraVersion || '3.5.0') + ' · OpenWrt 25.12',
+				mark: 'Zora v' + (this.zoraVersion || '3.6.0') + ' · OpenWrt 25.12',
 				dashboard: T('dock.overview'),
 				edit: T('dock.layout'),
 				network: Ltxt('网络接口', 'Network'),
@@ -2318,7 +2760,7 @@ return baseclass.extend({
 			if (el) el.textContent = val;
 		};
 		setText('zora-studio-title', T('studio.appearance_title'));
-		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.5.0') + ' · Light / Dark / Auto');
+		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.6.0') + ' · Light / Dark / Auto');
 		setText('zora-studio-close', T('common.close'));
 		setText('zora-studio-lbl-theme', T('studio.theme_mode'));
 		setText('zora-studio-lbl-wallpaper', T('wallpaper.label'));
@@ -2341,10 +2783,12 @@ return baseclass.extend({
 		if (prefDark) prefDark.textContent = T('nav.theme_dark');
 		var prefAuto = document.querySelector('[data-zora-set-pref="auto"]');
 		if (prefAuto) prefAuto.textContent = T('nav.theme_auto');
-		var wpBing = document.querySelector('[data-zora-set-wallpaper="bing"]');
-		if (wpBing) wpBing.textContent = T('wallpaper.bing');
 		var wpSolid = document.querySelector('[data-zora-set-wallpaper="solid"]');
 		if (wpSolid) wpSolid.textContent = T('wallpaper.solid');
+		var wpBing = document.querySelector('[data-zora-set-wallpaper="bing"]');
+		if (wpBing) wpBing.textContent = T('wallpaper.bing');
+		var wpCustom = document.querySelector('[data-zora-set-wallpaper="custom"]');
+		if (wpCustom) wpCustom.textContent = T('wallpaper.custom');
 
 		if (document.getElementById('zora-update-modal')) {
 			this.renderUpdateModal();
@@ -2374,16 +2818,16 @@ return baseclass.extend({
 
 	getWallpaperPref: function() {
 		var attr = document.documentElement.getAttribute('data-zora-wallpaper');
-		if (attr === 'bing' || attr === 'solid') return attr;
+		if (attr === 'solid' || attr === 'bing' || attr === 'custom') return attr;
 		try {
 			var ls = localStorage.getItem('zora_wallpaper');
-			if (ls === 'bing' || ls === 'solid') return ls;
+			if (ls === 'solid' || ls === 'bing' || ls === 'custom') return ls;
 		} catch (e) {}
-		return 'bing';
+		return 'solid';
 	},
 
 	setWallpaperPref: function(mode) {
-		var m = (mode === 'solid') ? 'solid' : 'bing';
+		var m = (mode === 'bing' || mode === 'custom' || mode === 'solid') ? mode : 'solid';
 		try { localStorage.setItem('zora_wallpaper', m); } catch (e) {}
 		document.documentElement.setAttribute('data-zora-wallpaper', m);
 		try { callZoraPrefsSet(JSON.stringify({ wallpaper: m })).catch(function() {}); } catch (e) {}
@@ -2443,6 +2887,10 @@ return baseclass.extend({
 		var self = this;
 		this.closeCatDropdown();
 		this.stopUpdatePoll();
+		var cfmBd = document.getElementById('zora-confirm-backdrop');
+		if (cfmBd && typeof cfmBd._resolve === 'function') {
+			try { cfmBd._resolve(false); } catch (e) {}
+		}
 		var scrim = document.getElementById('zora-scrim');
 		var cmd = document.getElementById('zora-cmd-palette');
 		var menu = document.getElementById('zora-menu-drawer');
@@ -2541,8 +2989,8 @@ return baseclass.extend({
 		}).catch(function(err) {
 			self._updChecking = false;
 			self.updateInfo = self.updateInfo || {
-				current: self.zoraVersion || '3.5.0',
-				latest: self.zoraVersion || '3.5.0',
+				current: self.zoraVersion || '3.6.0',
+				latest: self.zoraVersion || '3.6.0',
 				has_update: false,
 				status: 'offline',
 				error: (err && err.message) || Ltxt('检查更新失败', 'Update check failed')
@@ -2570,7 +3018,7 @@ return baseclass.extend({
 
 		var self = this;
 		var info = this.updateInfo || {};
-		var curVer = info.current || this.zoraVersion || '3.5.0';
+		var curVer = info.current || this.zoraVersion || '3.6.0';
 		var hasUpd = !!(info.has_update && info.latest);
 		var latestVer = info.latest || curVer;
 		var st = this._updLastStatus;
@@ -2700,7 +3148,7 @@ return baseclass.extend({
 			state: 'starting',
 			progress: 5,
 			target: ver,
-			current: this.zoraVersion || '3.5.0',
+			current: this.zoraVersion || '3.6.0',
 			message: Ltxt('正在启动更新...', 'Starting update')
 		};
 		this.renderUpdateModal();
@@ -2830,7 +3278,7 @@ return baseclass.extend({
 			},
 			{
 				group: actGroup,
-				title: T('update.check') + ' (v' + (this.zoraVersion || '3.5.0') + ')',
+				title: T('update.check') + ' (v' + (this.zoraVersion || '3.6.0') + ')',
 				kbd: 'Update',
 				search: 'update upgrade version hot update check 更新 升级 版本',
 				run: function() { self.openUpdateModal(self.updateInfo); }
@@ -2945,15 +3393,158 @@ return baseclass.extend({
 		});
 	},
 
+
+	openConfirm: function(opts) {
+		var o = (typeof opts === 'string') ? { message: opts } : (opts || {});
+		var isEn = (zi18n && typeof zi18n.isEn === 'function') ? zi18n.isEn() : false;
+		var title = o.title || (isEn ? 'Confirm Action' : '确认操作');
+		var message = o.message || '';
+		var confirmText = o.confirmText || (o.danger ? (isEn ? 'Confirm' : '确认执行') : (isEn ? 'OK' : '确定'));
+		var cancelText = o.cancelText || (isEn ? 'Cancel' : '取消');
+		var danger = (o.danger !== false);
+		var prevFocus = document.activeElement;
+
+		var existing = document.getElementById('zora-confirm-backdrop');
+		if (existing && existing._resolve) {
+			try { existing._resolve(false); } catch (e) {}
+		}
+
+		return new Promise(function(resolve) {
+			var settled = false;
+			var bd = document.createElement('div');
+			bd.id = 'zora-confirm-backdrop';
+			bd.className = 'zora-confirm-backdrop';
+			bd.setAttribute('role', 'dialog');
+			bd.setAttribute('aria-modal', 'true');
+			bd.setAttribute('aria-labelledby', 'zora-confirm-title');
+			bd.setAttribute('aria-describedby', 'zora-confirm-msg');
+			bd.innerHTML =
+				'<div class="zora-confirm-dialog glass-overlay-panel">' +
+					'<h3 class="zora-confirm-title" id="zora-confirm-title">' + escHtml(title) + '</h3>' +
+					'<p class="zora-confirm-msg" id="zora-confirm-msg">' + escHtml(message) + '</p>' +
+					'<div class="zora-confirm-acts">' +
+						'<button type="button" class="btn-ghost is-sm" data-zconfirm="cancel">' + escHtml(cancelText) + '</button>' +
+						'<button type="button" class="btn-tactile is-sm ' + (danger ? 'is-danger' : 'is-primary') + '" data-zconfirm="ok">' + escHtml(confirmText) + '</button>' +
+					'</div>' +
+				'</div>';
+
+			var hadScrollLock = document.body.classList.contains('zora-overlay-lock');
+			document.body.classList.add('zora-overlay-lock');
+
+			function finish(val) {
+				if (settled) return;
+				settled = true;
+				document.removeEventListener('keydown', onKey, true);
+				if (!hadScrollLock) document.body.classList.remove('zora-overlay-lock');
+				bd.classList.remove('is-open');
+				setTimeout(function() {
+					if (bd.parentNode) bd.parentNode.removeChild(bd);
+					if (prevFocus && typeof prevFocus.focus === 'function') {
+						try { prevFocus.focus(); } catch (e) {}
+					}
+				}, 180);
+				resolve(!!val);
+			}
+			bd._resolve = finish;
+
+			var cBtn = bd.querySelector('[data-zconfirm="cancel"]');
+			var oBtn = bd.querySelector('[data-zconfirm="ok"]');
+
+			function onKey(e) {
+				if (e.key === 'Escape') {
+					e.preventDefault();
+					e.stopPropagation();
+					finish(false);
+				} else if (e.key === 'Tab') {
+					var focusables = [cBtn, oBtn].filter(Boolean);
+					if (focusables.length >= 2) {
+						e.preventDefault();
+						var idx = focusables.indexOf(document.activeElement);
+						var next = e.shiftKey
+							? focusables[(idx <= 0 ? focusables.length - 1 : idx - 1)]
+							: focusables[(idx + 1) % focusables.length];
+						try { next.focus(); } catch (err) {}
+					}
+				} else if (e.key === 'Enter') {
+					var act = document.activeElement;
+					if (act && act.getAttribute && act.getAttribute('data-zconfirm') === 'cancel') return;
+					if (danger && act !== oBtn) return;
+					e.preventDefault();
+					e.stopPropagation();
+					finish(true);
+				}
+			}
+
+			bd.addEventListener('click', function(ev) {
+				if (ev.target === bd) finish(false);
+			});
+			if (cBtn) cBtn.addEventListener('click', function() { finish(false); });
+			if (oBtn) oBtn.addEventListener('click', function() { finish(true); });
+			document.addEventListener('keydown', onKey, true);
+			document.body.appendChild(bd);
+			requestAnimationFrame(function() {
+				bd.classList.add('is-open');
+				var initFocus = danger ? (cBtn || oBtn) : (oBtn || cBtn);
+				if (initFocus) {
+					try { initFocus.focus(); } catch (e) {}
+				}
+			});
+		});
+	},
+
 	bindGlobalShortcuts: function() {
 		var self = this;
+		if (!document._zoraCopyBound) {
+			document._zoraCopyBound = true;
+			document.addEventListener('click', function(ev) {
+				var el = ev.target && ev.target.closest && ev.target.closest('#zora-orb-wan-ip, #zora-wp-wan-ip, .zora-copyable');
+				if (!el) return;
+				var txt = (el.getAttribute('data-copy') || el.textContent || '').trim();
+				if (!txt || txt === '-' || txt === '—') return;
+				var en = (zi18n && typeof zi18n.isEn === 'function') ? zi18n.isEn() : false;
+				var done = function() { self.showToast((en ? 'Copied ' : '已复制 ') + txt, 'ok'); };
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(txt).then(done).catch(function() {});
+				} else {
+					try {
+						var ta = document.createElement('textarea');
+						ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+						document.body.appendChild(ta); ta.select(); document.execCommand('copy');
+						document.body.removeChild(ta); done();
+					} catch (err) {}
+				}
+			});
+		}
 		document.addEventListener('keydown', function(e) {
+			if (document.getElementById('zora-confirm-backdrop')) return;
 			if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
 				e.preventDefault();
 				self.openCommandPalette();
 				return;
 			}
+			if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+				var tag = (e.target && e.target.tagName || '').toLowerCase();
+				if (tag !== 'input' && tag !== 'textarea' && tag !== 'select' && !(e.target && e.target.isContentEditable)) {
+					var sBtn = document.getElementById('zora-cl-search-btn');
+					var sInp = document.getElementById('zora-cl-search');
+					if (sInp && sInp.offsetParent !== null) {
+						e.preventDefault();
+						sInp.focus();
+						return;
+					} else if (sBtn) {
+						e.preventDefault();
+						sBtn.click();
+						return;
+					}
+				}
+			}
 			if (e.key === 'Escape') {
+				var clInp = document.getElementById('zora-cl-search');
+				if (clInp && document.activeElement === clInp) {
+					var clBtn = document.getElementById('zora-cl-search-btn');
+					if (clBtn) clBtn.click();
+					return;
+				}
 				self.closeOverlays();
 				return;
 			}

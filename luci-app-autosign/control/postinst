@@ -5,5 +5,6 @@
 	/etc/init.d/autosign enable
 	/etc/init.d/autosign reload
 	rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
+	/etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart 2>/dev/null
 	exit 0
 }

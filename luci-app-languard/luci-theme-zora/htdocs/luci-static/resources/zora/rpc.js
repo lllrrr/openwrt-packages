@@ -167,13 +167,16 @@ var callUpdateStatus = rpc.declare({ object: 'zora.core', method: 'updatestatus'
 var callUpdateApply = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'updateapply', params: ['version'] }));
 var callWallpaperGet = rpc.declare({ object: 'zora.core', method: 'wallpaperget' });
 var callWallpaperRefresh = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'wallpaperrefresh', params: ['force'] }));
+var callWallpaperUpload = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'wallpaperupload', params: ['action', 'data', 'seq'] }));
 
 var callEvLogList = rpc.declare({ object: 'zora.core', method: 'evloglist', params: ['level', 'source', 'q', 'limit'] });
 var callEvLogClear = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'evlogclear', params: [] }));
 var callEvLogDebug = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'evlogdebug', params: ['enabled'] }));
 
+var callAppDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'appdel', params: ['id', 'confirm'] }));
 var callStorageStatus = rpc.declare({ object: 'zora.core', method: 'storagestatus' });
 var callStorageClean = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'storageclean', params: ['target', 'confirm'] }));
+var callStoragePolicySet = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'storagepolicyset', params: ['payload'] }));
 
 var BENTO_STORAGE_KEY = 'zora_bento_v5';
 var BENTO_PREV_STORAGE_KEY = 'zora_bento_v4';
@@ -610,16 +613,26 @@ function setPollIntervalSec(sec, skipRemote) {
 	return v;
 }
 
+var WALLPAPER_URL_STORAGE_KEY = 'zora_wallpaper_url';
+
+function isSafeWallpaperUrl(u) {
+	return typeof u === 'string' && u.length <= 512 && /^(https?:\/\/|\/luci-static\/)[^\s"'()\\<>]+$/.test(u);
+}
+
 function getWallpaperMode() {
 	try {
 		var m = localStorage.getItem(WALLPAPER_STORAGE_KEY);
-		if (m === 'solid' || m === 'bing') return m;
+		if (m === 'solid' || m === 'bing' || m === 'custom') return m;
 	} catch (e) {}
-	return 'bing';
+	if (typeof document !== 'undefined' && document.documentElement) {
+		var attr = document.documentElement.getAttribute('data-zora-wallpaper');
+		if (attr === 'solid' || attr === 'bing' || attr === 'custom') return attr;
+	}
+	return 'solid';
 }
 
 function setWallpaperMode(mode, skipRemote) {
-	var m = (mode === 'solid') ? 'solid' : 'bing';
+	var m = (mode === 'bing' || mode === 'custom' || mode === 'solid') ? mode : 'solid';
 	try { localStorage.setItem(WALLPAPER_STORAGE_KEY, m); } catch (e) {}
 	if (typeof document !== 'undefined' && document.documentElement) {
 		document.documentElement.setAttribute('data-zora-wallpaper', m);
@@ -631,6 +644,51 @@ function setWallpaperMode(mode, skipRemote) {
 	}
 	if (!skipRemote) syncRemotePrefs({ wallpaper: m });
 	return m;
+}
+
+function getCustomWallpaperUrl() {
+	try {
+		var u = localStorage.getItem(WALLPAPER_URL_STORAGE_KEY) || '';
+		if (isSafeWallpaperUrl(u)) return u;
+	} catch (e) {}
+	return '';
+}
+
+function setCustomWallpaperUrl(url, skipRemote) {
+	var u = String(url || '').trim();
+	if (u !== '' && !isSafeWallpaperUrl(u)) return '';
+	try {
+		if (u) localStorage.setItem(WALLPAPER_URL_STORAGE_KEY, u);
+		else localStorage.removeItem(WALLPAPER_URL_STORAGE_KEY);
+	} catch (e) {}
+	if (typeof document !== 'undefined' && document.documentElement) {
+		if (u) {
+			document.documentElement.style.setProperty('--zora-custom-wallpaper-url', "url('" + u + "')");
+		} else {
+			document.documentElement.style.removeProperty('--zora-custom-wallpaper-url');
+		}
+	}
+	if (!skipRemote) syncRemotePrefs({ wallpaper_url: u });
+	return u;
+}
+
+function uploadCustomWallpaper(base64Str) {
+	var clean = String(base64Str || '').replace(/[\s\r\n]+/g, '');
+	if (!clean) return Promise.reject(new Error('empty image'));
+	var CHUNK = 28000; // safely below ubus 64KB blobmsg limit
+	var parts = [];
+	for (var i = 0; i < clean.length; i += CHUNK) {
+		parts.push(clean.slice(i, i + CHUNK));
+	}
+	var p = callWallpaperUpload('start', parts[0], 0);
+	for (var j = 1; j < parts.length; j++) {
+		(function(idx, data) {
+			p = p.then(function() { return callWallpaperUpload('chunk', data, idx); });
+		})(j, parts[j]);
+	}
+	return p.then(function() {
+		return callWallpaperUpload('commit', '', parts.length);
+	});
 }
 
 function syncLuciLang(pref) {
@@ -786,11 +844,15 @@ return baseclass.extend({
 	callUpdateApply: callUpdateApply,
 	callWallpaperGet: callWallpaperGet,
 	callWallpaperRefresh: callWallpaperRefresh,
+	callWallpaperUpload: callWallpaperUpload,
+	uploadCustomWallpaper: uploadCustomWallpaper,
 	callEvLogList: callEvLogList,
 	callEvLogClear: callEvLogClear,
 	callEvLogDebug: callEvLogDebug,
+	callAppDel: callAppDel,
 	callStorageStatus: callStorageStatus,
 	callStorageClean: callStorageClean,
+	callStoragePolicySet: callStoragePolicySet,
 
 	i18n: zi18n,
 	t: zi18n.t,
@@ -844,5 +906,8 @@ return baseclass.extend({
 	getPollIntervalSec: getPollIntervalSec,
 	setPollIntervalSec: setPollIntervalSec,
 	getWallpaperMode: getWallpaperMode,
-	setWallpaperMode: setWallpaperMode
+	setWallpaperMode: setWallpaperMode,
+	getCustomWallpaperUrl: getCustomWallpaperUrl,
+	setCustomWallpaperUrl: setCustomWallpaperUrl,
+	isSafeWallpaperUrl: isSafeWallpaperUrl
 });

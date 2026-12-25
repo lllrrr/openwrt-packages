@@ -8,6 +8,8 @@
 local jsonc = require "luci.jsonc"
 local fs = require "nixio.fs"
 local nixio = require "nixio"
+local ok_jm, jsonm = pcall(require, "zora.json")
+if not ok_jm then jsonm = nil end
 
 local M = {}
 local D = {}
@@ -64,16 +66,28 @@ local function debug_flag()
 	return D.DEBUG_FLAG or DEFAULT_DEBUG_FLAG
 end
 
+local function ev_policy()
+	if jsonm and jsonm.load_storage_policy then
+		return jsonm.load_storage_policy(sdir())
+	end
+	return nil
+end
+
 local function max_lines()
-	return tonumber(D.MAX_LINES) or DEFAULT_MAX_LINES
+	if D.MAX_LINES ~= nil then return tonumber(D.MAX_LINES) or DEFAULT_MAX_LINES end
+	local p = ev_policy()
+	return (p and p.evlog_max_lines) or DEFAULT_MAX_LINES
 end
 
 local function trim_lines()
-	return tonumber(D.TRIM_LINES) or DEFAULT_TRIM_LINES
+	if D.TRIM_LINES ~= nil then return tonumber(D.TRIM_LINES) or DEFAULT_TRIM_LINES end
+	return max_lines() + 200
 end
 
 local function trim_bytes()
-	return tonumber(D.TRIM_BYTES) or DEFAULT_TRIM_BYTES
+	if D.TRIM_BYTES ~= nil then return tonumber(D.TRIM_BYTES) or DEFAULT_TRIM_BYTES end
+	local p = ev_policy()
+	return ((p and p.log_max_kb) or 256) * 1024
 end
 
 local function now_ts()
@@ -217,7 +231,7 @@ local function with_lock(path, fn)
 	return res
 end
 
-local function trim_ring_unlocked(path)
+local function trim_ring_unlocked(path, force)
 	local fmod = get_fs()
 	local size = 0
 	if fmod and fmod.stat then
@@ -229,14 +243,17 @@ local function trim_ring_unlocked(path)
 			probe:close()
 		end
 	end
-	local t_lines = trim_lines()
-	local t_bytes = trim_bytes()
-	-- Minimum JSONL line is ~60 bytes; skip reading until size could exceed thresholds.
-	if size < t_bytes and size < (t_lines * 40) then
-		return
+	if size == 0 then return true end
+	local keep_n = max_lines()
+	local t_lines = force and keep_n or trim_lines()
+	local cap_bytes = trim_bytes()
+	-- 15% hysteresis on append path avoids rewriting on every single line near cap
+	local trig_bytes = force and cap_bytes or math.floor(cap_bytes * 1.15)
+	if not force and size < trig_bytes and size < (t_lines * 40) then
+		return true
 	end
 	local fh = io.open(path, "r")
-	if not fh then return end
+	if not fh then return true end
 	local lines = {}
 	for line in fh:lines() do
 		if line ~= "" then
@@ -244,29 +261,44 @@ local function trim_ring_unlocked(path)
 		end
 	end
 	fh:close()
-	if #lines < t_lines and size < t_bytes then
-		return
+	if (not force and #lines < t_lines and size < trig_bytes)
+		or (force and #lines <= keep_n and size <= cap_bytes) then
+		return true
 	end
-	local keep_n = max_lines()
-	local start_i = math.max(1, #lines - keep_n + 1)
-	local keep = {}
-	for i = start_i, #lines do
-		keep[#keep + 1] = lines[i]
+	local keep
+	if jsonm and jsonm.trim_lines_to_limits then
+		keep = jsonm.trim_lines_to_limits(lines, keep_n, cap_bytes)
+	else
+		local start_i = math.max(1, #lines - keep_n + 1)
+		keep = {}
+		for i = start_i, #lines do keep[#keep + 1] = lines[i] end
+	end
+	if #keep == #lines then
+		return true
 	end
 	local nx = get_nixio()
 	local pid = (nx and nx.getpid) and nx.getpid() or 0
 	local tmp = path .. "." .. tostring(pid) .. ".tmp"
 	local w = io.open(tmp, "w")
-	if not w then return end
+	if not w then return false end
 	local okw = w:write(table.concat(keep, "\n"), "\n")
 	local okc = w:close()
 	if okw and okc ~= false then
 		if not os.rename(tmp, path) then
 			os.remove(tmp)
+			return false
 		end
+		return true
 	else
 		os.remove(tmp)
+		return false
 	end
+end
+
+function M.apply_storage_policy()
+	return with_lock(function()
+		return trim_ring_unlocked(log_path(), true)
+	end)
 end
 
 function M.append(level, source, event, msg, meta, ts_override)

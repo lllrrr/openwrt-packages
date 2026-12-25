@@ -859,7 +859,7 @@ check("presence marks disconnected QNAP offline cleanly after 2 consecutive L2 p
 	and qnap_off == 1)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
-check("zora.version returns 3.5.0", verm == "3.5.0")
+check("zora.version returns 3.6.0", verm == "3.6.0")
 check("compare_semver equal without/with v",
 	sysm.compare_semver("3.1.0", "3.1.0") == 0
 	and sysm.compare_semver("v3.1.0", "3.1.0") == 0
@@ -880,19 +880,19 @@ sysm.setup({
 	deps = { read_all = deps.read_all, load_json_map = deps.load_json_map, save_json_map = deps.save_json_map },
 })
 check("current_version falls back to zora.version when version file missing",
-	sysm.current_version() == "3.5.0")
+	sysm.current_version() == "3.6.0")
 local vf = io.open(ver_f, "w")
 if vf then vf:write("  3.2.1 \n"); vf:close() end
 check("current_version reads and trims version file",
 	sysm.current_version() == "3.2.1")
 local vf2 = io.open(ver_f, "w")
 if vf2 then vf2:write("   \n"); vf2:close() end
-check("current_version falls back to 3.5.0 when version file is blank",
-	sysm.current_version() == "3.5.0")
+check("current_version falls back to 3.6.0 when version file is blank",
+	sysm.current_version() == "3.6.0")
 
 local ust_idle = sysm.updatestatus()
 check("updatestatus returns idle + current when status file absent",
-	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.5.0")
+	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.6.0")
 
 local bad_tag1 = sysm.updateapply("3.2.0; rm -rf /")
 local bad_tag2 = sysm.updateapply("$(id)")
@@ -917,9 +917,9 @@ sysm.setup({
 	},
 })
 os.execute = function() return 0 end
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.6.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.7.0\n"
 local ok_u1, u1 = pcall(sysm.updatecheck, true)
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.5.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.6.0\n"
 local ok_u2, u2 = pcall(sysm.updatecheck, true)
 mock_red_line = "302 https://github.com/rheatin/zora/releases\n"
 local ok_u3, u3 = pcall(sysm.updatecheck, true)
@@ -928,12 +928,12 @@ local ok_u4, u4 = pcall(sysm.updatecheck, true)
 os.execute = orig_exec
 check("updatecheck 403 falls back to redirect & detects newer version",
 	ok_u1 and u1 and u1.status == "update_available" and u1.has_update == true
-	and u1.latest == "3.6.0" and u1.tag_name == "v3.6.0"
-	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.6.0"
-	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.6.0/zora-3.6.0.tar.gz"
-	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.6.0/zora-3.6.0.tar.gz.sha256")
+	and u1.latest == "3.7.0" and u1.tag_name == "v3.7.0"
+	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.7.0"
+	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.7.0/zora-3.7.0.tar.gz"
+	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.7.0/zora-3.7.0.tar.gz.sha256")
 check("updatecheck 403 redirect same version reports up_to_date",
-	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.5.0")
+	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.6.0")
 check("updatecheck 403 redirect to /releases reports no_release",
 	ok_u3 and u3 and u3.status == "no_release" and u3.has_update == false)
 check("updatecheck 403 with unreachable redirect reports offline HTTP 403",
@@ -3722,7 +3722,170 @@ end)()
 		and type(list_tbl3.proxyledger) == "table" and list_tbl3.proxyledger.range == "" and list_tbl3.proxyledger.show_stale == ""
 		and type(list_tbl3.proxyledgerprune) == "table" and list_tbl3.proxyledgerprune.mode == ""
 		and type(list_tbl3.storagestatus) == "table"
-		and type(list_tbl3.storageclean) == "table" and list_tbl3.storageclean.target == "" and list_tbl3.storageclean.confirm == "")
+		and type(list_tbl3.storageclean) == "table" and list_tbl3.storageclean.target == "" and list_tbl3.storageclean.confirm == ""
+		and type(list_tbl3.storagepolicyset) == "table" and list_tbl3.storagepolicyset.payload == ""
+		and type(list_tbl3.appdel) == "table" and list_tbl3.appdel.id == "" and list_tbl3.appdel.confirm == ""
+		and type(list_tbl3.wallpaperupload) == "table" and list_tbl3.wallpaperupload.action == "")
+end)()
+
+
+-- 20. v3.6.0: Storage Retention Policy, Log Byte-Cap, Custom App Delete Guard, and Custom Wallpaper
+;(function()
+	local vdir = tmpdir .. "/v351"
+	os.execute("mkdir -p " .. vdir)
+
+	-- 20a. Storage policy clamping, bounds, save & same-second cache invalidation
+	local c1 = jsonm.clamp_storage_policy({
+		traffic_1m_days = 999, traffic_1h_days = 1, traffic_1d_days = 730,
+		ledger_days = 180, app_days = 180, presence_days = 0,
+		log_max_kb = 16384, evlog_max_lines = 50000
+	})
+	check("clamp_storage_policy enforces generous x86 bounds (up to 730d / 16384KB)",
+		c1.traffic_1m_days == 90 and c1.traffic_1h_days == 7 and c1.traffic_1d_days == 730
+		and c1.ledger_days == 180 and c1.app_days == 180 and c1.presence_days == 1
+		and c1.log_max_kb == 16384 and c1.evlog_max_lines == 20000)
+
+	local sp1 = jsonm.save_storage_policy(vdir, { traffic_1d_days = 365, log_max_kb = 2048 })
+	local lp1 = jsonm.load_storage_policy(vdir)
+	local sp2 = jsonm.save_storage_policy(vdir, { traffic_1d_days = 730, log_max_kb = 64 })
+	local lp2 = jsonm.load_storage_policy(vdir)
+	check("save/load_storage_policy persists and invalidates same-second cache",
+		sp1 and lp1.traffic_1d_days == 365 and lp1.log_max_kb == 2048
+		and sp2 and lp2.traffic_1d_days == 730 and lp2.log_max_kb == 64)
+
+	-- 20b. trim_lines_to_limits enforces BOTH line count and byte cap
+	local big_lines = {}
+	for i = 1, 200 do
+		big_lines[i] = string.format("%04d:%s", i, string.rep("X", 500))
+	end
+	local kept = jsonm.trim_lines_to_limits(big_lines, 150, 10 * 1024)
+	local total_b = 0
+	for _, ln in ipairs(kept) do total_b = total_b + #ln + 1 end
+	check("trim_lines_to_limits caps bytes <= 10KB while keeping newest entries",
+		#kept > 0 and #kept <= 25 and total_b <= 10 * 1024 and kept[#kept] == big_lines[200])
+
+	-- 20c. modules.storagepolicyset validation + immediate trimming
+	local modm = require "zora.modules"
+	local sdir = vdir .. "/st"
+	local stmp = vdir .. "/tmp"
+	os.execute("mkdir -p " .. sdir .. " " .. stmp)
+	local pdays = {}
+	local hist = {}
+	for d = 1, 20 do
+		local dk = string.format("2026-01-%02d", d)
+		pdays[dk] = { ["HK"] = d * 100 }
+		hist[dk] = { apps = { Test = d * 10 } }
+	end
+	jsonm.save(sdir .. "/appstats.json", { day = "2026-01-21", apps = {}, dev = {}, pdays = pdays, hist = hist })
+	local lg = io.open(sdir .. "/login.log", "w")
+	for i = 1, 300 do lg:write("1700000000|login|ok|192.168.1.2|root|" .. string.rep("L", 400) .. "\n") end
+	lg:close()
+	modm.setup({
+		STATE_DIR = sdir,
+		APPSTAT_FILE = sdir .. "/appstats.json",
+		LOGIN_LOG = sdir .. "/login.log",
+		HIST_FILE = sdir .. "/traffic_hist.json",
+		HIST_TMP = stmp .. "/zora-traffic-hist.json",
+		MINS_FILE = sdir .. "/traffic_mins.json",
+		MINS_TMP = stmp .. "/zora-traffic-mins.json",
+		LIVE_TMP = stmp .. "/zora-traffic-live.json",
+		PRESENCE_FILE = sdir .. "/presence.json",
+		PRESENCE_TMP = stmp .. "/zora-presence.json",
+		DEVAPPS_FILE = sdir .. "/devapps.json",
+		DEVAPPS_TMP = stmp .. "/zora-devapps.json",
+		DESTS_TMP = stmp .. "/zora-app-dests.json",
+		EVLOG_FILE = stmp .. "/zora-events.log",
+		load_json_map = function(p, fn) return jsonm.load(p, fn) end,
+		save_json_map = function(p, d) return jsonm.save(p, d) end,
+		ok = function(d) d = d or {}; d.success = true; return d end,
+		err = function(m) return { success = false, error = m } end,
+	})
+	local bad_arr = modm.storagepolicyset("[1,2,3]")
+	local bad_unk = modm.storagepolicyset('{"unknown_key":5}')
+	local bad_nan = modm.storagepolicyset('{"traffic_1d_days":"abc"}')
+	check("storagepolicyset rejects array, unknown field, and non-numeric value",
+		bad_arr and bad_arr.success == false
+		and bad_unk and bad_unk.success == false
+		and bad_nan and bad_nan.success == false)
+
+	local good_sp = modm.storagepolicyset('{"ledger_days":7,"app_days":3,"log_max_kb":64}')
+	local st_after = jsonm.load(sdir .. "/appstats.json", function() return {} end)
+	local pcnt, hcnt = 0, 0
+	for _ in pairs(st_after.pdays or {}) do pcnt = pcnt + 1 end
+	for _ in pairs(st_after.hist or {}) do hcnt = hcnt + 1 end
+	local nfs2 = require "nixio.fs"
+	local lsz_after = (nfs2.stat(sdir .. "/login.log", "size") or 999999)
+	check("storagepolicyset immediately trims appstats pdays, hist, and oversized login.log",
+		good_sp and good_sp.ok == true and pcnt == 7 and hcnt == 3 and lsz_after <= 64 * 1024)
+
+	-- 20d. apps.appdel protects built-in apps, requires confirm=yes, cleans appstats, applist reports manual count
+	local apdb = {
+		apps = {
+			{ id = 1, name = "BuiltInApp", class = "web", curated = true, sigs = { { host = "a.com" } } },
+			{ id = 2, name = "CustomApp", class = "custom", sigs = { { host = "custom.test", manual = true } } },
+		}
+	}
+	local ap_stat_f = vdir .. "/appstat_del.json"
+	jsonm.save(ap_stat_f, { day = "2026-01-01", apps = { BuiltInApp = 100, CustomApp = 500 }, dev = { ["192.168.1.9"] = { CustomApp = 500 } }, hist = { ["2025-12-31"] = { apps = { CustomApp = 300 } } } })
+	appsm.setup({
+		load_apps = function() return apdb end,
+		save_apps = function(d) apdb = d end,
+		APPSTAT_FILE = ap_stat_f,
+		PREFS_FILE = vdir .. "/ui_prefs.json",
+		load_json_map = function(p, fn) return jsonm.load(p, fn) end,
+		save_json_map = function(p, d) return jsonm.save(p, d) end,
+		ok = function(d) d = d or {}; d.success = true; return d end,
+		err = function(m) return { success = false, error = m } end,
+	})
+	local al = appsm.applist()
+	local cust_row = nil
+	for _, r in ipairs(al.apps or {}) do if r.name == "CustomApp" then cust_row = r end end
+	local del_noconf = appsm.appdel("2", "")
+	local del_builtin = appsm.appdel("1", "yes")
+	local del_ok = appsm.appdel("2", "yes")
+	local st_clean = jsonm.load(ap_stat_f, function() return {} end)
+	check("appdel enforces confirm=yes, blocks built-in app, deletes custom app & scrubs stats, applist counts manual",
+		cust_row and cust_row.custom == true and cust_row.manual == 1
+		and del_noconf and del_noconf.success == false
+		and del_builtin and del_builtin.success == false
+		and del_ok and del_ok.success == true and #apdb.apps == 1
+		and st_clean.apps.CustomApp == nil and st_clean.dev["192.168.1.9"].CustomApp == nil
+		and st_clean.hist["2025-12-31"].apps.CustomApp == nil)
+
+	-- 20e. prefsset accepts wallpaper=custom & valid wallpaper_url, rejects unsafe URL
+	local p_wpc = appsm.prefsset('{"wallpaper":"custom","wallpaper_url":"https://example.com/bg.jpg"}')
+	local p_wpbad1 = appsm.prefsset('{"wallpaper_url":"javascript:alert(1)"}')
+	local p_wpbad2 = appsm.prefsset('{"wallpaper_url":"https://example.com/a)b.jpg"}')
+	check("prefsset validates wallpaper=custom and safe wallpaper_url",
+		p_wpc and p_wpc.success == true and p_wpc.prefs.wallpaper == "custom" and p_wpc.prefs.wallpaper_url == "https://example.com/bg.jpg"
+		and p_wpbad1 and p_wpbad1.success == false
+		and p_wpbad2 and p_wpbad2.success == false)
+
+	-- 20f. system.wallpaper_upload chunked JPEG upload, magic-byte check, and clear
+	local cwp_img = vdir .. "/custom-wallpaper.jpg"
+	local cwp_tmp = vdir .. "/custom-wallpaper.b64"
+	sysm.setup({
+		bing_img = vdir .. "/bing-daily.jpg",
+		bing_meta = vdir .. "/bing.json",
+		bing_cache = vdir .. "/zora-bing.json",
+		custom_wp_img = cwp_img,
+		custom_wp_tmp = cwp_tmp,
+	})
+	local fake_jpg_b64 = "/9j/" .. string.rep("AAAA", 40)
+	local u_s = sysm.wallpaper_upload("start", fake_jpg_b64:sub(1, 60), 0)
+	local u_c = sysm.wallpaper_upload("chunk", fake_jpg_b64:sub(61), 1)
+	local u_ok = sysm.wallpaper_upload("commit", "", 2)
+	local wg1 = sysm.wallpaper_get()
+	local bad_s = sysm.wallpaper_upload("start", string.rep("AAAA", 40), 0)
+	local bad_commit = sysm.wallpaper_upload("commit", "", 1)
+	local u_clr = sysm.wallpaper_upload("clear", "", 0)
+	local wg2 = sysm.wallpaper_get()
+	check("wallpaper_upload supports chunked JPEG upload, rejects non-image magic, and clears cleanly",
+		u_s and u_s.success == true and u_c and u_c.success == true
+		and u_ok and u_ok.success == true and u_ok.custom_ready == true and u_ok.custom_size > 100
+		and wg1 and wg1.custom_ready == true and wg1.custom_url:find("custom-wallpaper.jpg", 1, true) ~= nil
+		and bad_s and bad_s.success == true and bad_commit and bad_commit.success == false
+		and u_clr and u_clr.success == true and wg2 and wg2.custom_ready == false)
 end)()
 
 os.execute("rm -rf " .. tmpdir .. " 2>/dev/null")

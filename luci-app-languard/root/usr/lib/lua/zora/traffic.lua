@@ -300,7 +300,9 @@ function RRD.upsert_min(pts, min_ts, dd, du, pd, pu)
 			table.insert(pts, 1, { min_ts, dd, du, pd, pu })
 		end
 	end
-	local excess = #pts - RRD.MINS_MAX
+	local pol = jsonm.load_storage_policy(D.STATE_DIR)
+	local max_mins = (pol and pol.traffic_1m_days or 7) * 1440
+	local excess = #pts - max_mins
 	if excess > 0 then
 		local trimmed = {}
 		for i = excess + 1, #pts do
@@ -762,8 +764,9 @@ function M.poll(now, honk_doc)
 		end
 		save_json(mcur_path, mcur)
 	end
-	prune_ring(hist.hours, RRD.HOURS_MAX)
-	prune_ring(hist.days, RRD.DAYS_MAX)
+	local sp_pol = jsonm.load_storage_policy(D.STATE_DIR)
+	prune_ring(hist.hours, (sp_pol and sp_pol.traffic_1h_days or 30) * 24)
+	prune_ring(hist.days, (sp_pol and sp_pol.traffic_1d_days or 90))
 	hist.updated = now
 	save_json(D.HIST_TMP or HIST_TMP, hist)
 
@@ -863,6 +866,32 @@ function M.pop_ct_app()
 		local d = load_json(CT_APP_FILE, function() return {} end)
 		os.remove(CT_APP_FILE)
 		return d
+	end, true)
+end
+
+function M.apply_storage_policy()
+	return with_lock(function()
+		local pol = jsonm.load_storage_policy(D.STATE_DIR)
+		local max_mins = (pol and pol.traffic_1m_days or 7) * 1440
+		local max_hours = (pol and pol.traffic_1h_days or 30) * 24
+		local max_days = (pol and pol.traffic_1d_days or 90)
+		local hist = load_hist()
+		prune_ring(hist.hours, max_hours)
+		prune_ring(hist.days, max_days)
+		local ok1 = save_json(D.HIST_TMP or HIST_TMP, hist)
+		local ok2 = save_json(D.HIST_FILE or HIST_FILE, hist)
+		local mdoc = RRD.load_mins()
+		local ok3, ok4 = true, true
+		if type(mdoc.pts) == "table" and #mdoc.pts > max_mins then
+			local trimmed = {}
+			for i = (#mdoc.pts - max_mins) + 1, #mdoc.pts do
+				trimmed[#trimmed + 1] = mdoc.pts[i]
+			end
+			mdoc.pts = trimmed
+			ok3 = save_json(D.MINS_TMP or RRD.MINS_TMP, mdoc)
+			ok4 = save_json(D.MINS_FILE or RRD.MINS_FILE, mdoc)
+		end
+		return (ok1 ~= false) and (ok2 ~= false) and (ok3 ~= false) and (ok4 ~= false)
 	end, true)
 end
 

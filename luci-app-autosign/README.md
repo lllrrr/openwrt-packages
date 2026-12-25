@@ -30,14 +30,14 @@ OpenWrt 定时自动签到 LuCI 插件。纯 Shell + UCI + LuCI JS 实现，不�
 ### 方式一：SSH 一键安装
 
 ```sh
-wget -O /tmp/luci-app-autosign.run https://github.com/shamisen-dev/luci-app-autosign/releases/download/v1.1.0/luci-app-autosign-1.1.0.run && sh /tmp/luci-app-autosign.run install && rm -f /tmp/luci-app-autosign.run
+wget -O /tmp/luci-app-autosign.run https://github.com/shamisen-dev/luci-app-autosign/releases/download/v1.1.1/luci-app-autosign-1.1.1.run && sh /tmp/luci-app-autosign.run install && rm -f /tmp/luci-app-autosign.run
 ```
 
 > 如路由器访问 GitHub 较慢，可手动下载后再上传安装。
 
 ### 方式二：iStore 网页上传安装
 
-1. 从 [Releases](https://github.com/shamisen-dev/luci-app-autosign/releases) 下载 `luci-app-autosign-1.1.0.run`。
+1. 从 [Releases](https://github.com/shamisen-dev/luci-app-autosign/releases) 下载 `luci-app-autosign-1.1.1.run`。
 2. 进入路由器后台，打开 **iStore** -> **手动安装**，上传该文件并安装。
 3. 刷新页面后，在左侧 **服务** -> **定时签到** 中配置。
 
@@ -66,7 +66,7 @@ make package/luci-app-autosign/compile V=s
 使用安装包卸载：
 
 ```sh
-sh luci-app-autosign-1.1.0.run uninstall
+sh luci-app-autosign-1.1.1.run uninstall
 ```
 
 或者手动清理：

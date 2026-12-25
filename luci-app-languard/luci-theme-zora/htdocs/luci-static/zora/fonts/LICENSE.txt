@@ -1,0 +1,14 @@
+Zora Bundled CJK UI Font Subset (zora-cjk-400.woff2, zora-cjk-500.woff2)
+
+Source: HarmonyOS Sans SC (Regular 400 / Medium 500)
+Copyright (c) Huawei Device Co., Ltd.
+License: HarmonyOS Sans Font License
+https://developer.huawei.com/consumer/cn/design/resource/
+
+Redistribution & Modification Notice:
+- HarmonyOS Sans fonts are licensed free of charge for both commercial and
+  non-commercial use and redistribution under the HarmonyOS Sans Font License.
+- These two WOFF2 files are size-optimized Unicode subsets (GB2312 Level-1
+  common Simplified Chinese + Zora UI characters) built for OpenWrt flash
+  budgets (~976 KB total) and served only as a fallback when native macOS/iOS
+  PingFang SC is unavailable (e.g. Windows / Linux desktops).

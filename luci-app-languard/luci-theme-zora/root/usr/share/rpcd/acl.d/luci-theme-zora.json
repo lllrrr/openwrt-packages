@@ -142,7 +142,10 @@
 					"evlogclear",
 					"evlogdebug",
 					"proxyledgerprune",
-					"storageclean"
+					"storageclean",
+					"storagepolicyset",
+					"appdel",
+					"wallpaperupload"
 				]
 			},
 			"uci": [

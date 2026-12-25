@@ -5,16 +5,52 @@
 
 {%
 	import { getuid, getspnam } from 'luci.core';
+	import * as fs from 'fs';
 
 	const boardinfo = ubus.call('system', 'board');
 	const req_key = join('-', ctx.dispatch_path ?? ctx.request_path);
 	const is_zora = (req_key == 'admin-zora' || req_key == 'admin');
 
+	let srv_wp = 'solid';
+	let srv_wp_url = '';
+	let srv_bing_url = '';
+	try {
+		const pr = fs.readfile('/etc/zora/ui_prefs.json');
+		if (pr) {
+			const pj = json(pr);
+			if (type(pj) == 'object') {
+				if (pj.wallpaper == 'solid' || pj.wallpaper == 'bing' || pj.wallpaper == 'custom')
+					srv_wp = pj.wallpaper;
+				if (type(pj.wallpaper_url) == 'string' && match(pj.wallpaper_url, /^(https?:\/\/|\/luci-static\/)[^\s"'()\\<>]+$/))
+					srv_wp_url = pj.wallpaper_url;
+			}
+		}
+	} catch (e) {}
+	if (!srv_wp_url) {
+		try {
+			const cst = fs.stat('/www/luci-static/zora/custom-wallpaper.jpg');
+			if (cst && cst.size > 100)
+				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
+		} catch (e) {}
+	}
+	try {
+		const br = fs.readfile('/etc/zora/bing.json');
+		if (br) {
+			const bj = json(br);
+			if (type(bj) == 'object' && type(bj.startdate) == 'string' && match(bj.startdate, /^[0-9]+$/))
+				srv_bing_url = `/luci-static/zora/bing-daily.jpg?d=${bj.startdate}`;
+		}
+	} catch (e) {}
+	let wp_style_parts = [];
+	if (srv_bing_url) push(wp_style_parts, `--zora-bing-url:url('${srv_bing_url}')`);
+	if (srv_wp_url) push(wp_style_parts, `--zora-custom-wallpaper-url:url('${srv_wp_url}')`);
+	const wp_inline_style = join(';', wp_style_parts);
+
 	http.prepare_content('text/html; charset=UTF-8');
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="bing">
+<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
@@ -45,9 +81,15 @@
 					r.setAttribute('data-zora-lang', resolvedLang);
 					r.lang = (resolvedLang === 'en' ? 'en' : 'zh-CN');
 
+					var srvWp = r.getAttribute('data-zora-wallpaper');
+					if (srvWp !== 'solid' && srvWp !== 'bing' && srvWp !== 'custom') srvWp = 'solid';
 					var wp = localStorage.getItem('zora_wallpaper');
-					if (wp !== 'bing' && wp !== 'solid') wp = 'bing';
+					if (wp !== 'solid' && wp !== 'bing' && wp !== 'custom') wp = srvWp;
 					r.setAttribute('data-zora-wallpaper', wp);
+					var savedWpUrl = localStorage.getItem('zora_wallpaper_url');
+					if (savedWpUrl && /^(https?:\/\/|\/luci-static\/)[^\s"'()\\<>]+$/.test(savedWpUrl)) {
+						r.style.setProperty('--zora-custom-wallpaper-url', "url('" + savedWpUrl + "')");
+					}
 
 					var pref = localStorage.getItem('zora_theme_pref') || localStorage.getItem('zora_mode') || 'auto';
 					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
@@ -71,7 +113,7 @@
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 		<meta name="darkreader-lock">
-		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.4.1">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.6.0">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -80,7 +122,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=3.5.0"></script>
+		<script src="{{ resource }}/cbi.js?v=3.6.0"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">

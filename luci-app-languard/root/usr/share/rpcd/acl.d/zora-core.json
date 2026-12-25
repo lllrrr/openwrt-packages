@@ -155,7 +155,9 @@
 					"evlogclear",
 					"evlogdebug",
 					"proxyledgerprune",
-					"storageclean"
+					"storageclean",
+					"storagepolicyset",
+					"wallpaperupload"
 				]
 			}
 		}

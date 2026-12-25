@@ -5,6 +5,8 @@
 -- checkpointed atomically at most once every 900s to prevent flash wear.
 
 local netm = require "zora.net"
+local ok_jm, jsonm = pcall(require, "zora.json")
+if not ok_jm then jsonm = nil end
 
 local M = {}
 local D = {}
@@ -347,8 +349,16 @@ local function merge_dev_bucket(dst, src)
 	end
 end
 
+local function effective_keep_days()
+	local jm = D.jsonm or jsonm
+	local sdir = D.STATE_DIR or (type(D.DEVAPPS_FILE) == "string" and D.DEVAPPS_FILE:match("^(.+)/[^/]+$")) or "/etc/zora"
+	local pol = jm and jm.load_storage_policy and jm.load_storage_policy(sdir) or nil
+	return (pol and pol.app_days) or KEEP_DAYS
+end
+
 local function prune_days(days_tbl, now)
-	local cutoff = os.date("%Y-%m-%d", now - (KEEP_DAYS - 1) * 86400)
+	local kd = effective_keep_days()
+	local cutoff = os.date("%Y-%m-%d", now - (kd - 1) * 86400)
 	local keys = {}
 	for dk in pairs(days_tbl) do
 		if dk < cutoff then
@@ -357,9 +367,9 @@ local function prune_days(days_tbl, now)
 			keys[#keys + 1] = dk
 		end
 	end
-	if #keys > KEEP_DAYS then
+	if #keys > kd then
 		table.sort(keys)
-		for i = 1, #keys - KEEP_DAYS do
+		for i = 1, #keys - kd do
 			days_tbl[keys[i]] = nil
 		end
 	end
@@ -742,7 +752,8 @@ function M.view(ip, mac, range, now_override)
 	-- Determine day keys for selected range
 	local today = os.date("%Y-%m-%d", now)
 	local yday = os.date("%Y-%m-%d", now - 86400)
-	local week_cutoff = os.date("%Y-%m-%d", now - (KEEP_DAYS - 1) * 86400)
+	local week_span = math.min(KEEP_DAYS, effective_keep_days())
+	local week_cutoff = os.date("%Y-%m-%d", now - (week_span - 1) * 86400)
 	local target_days = {}
 	if range == "yesterday" then
 		target_days[1] = yday
@@ -1421,6 +1432,22 @@ function M.render_honk_routing(qos_doc, app_ips, apps_doc, is_trusted_fn, truste
 	end
 	out[#out + 1] = "}"
 	return table.concat(out, "\n") .. "\n", #dip_list, #block_lines
+end
+
+function M.apply_storage_policy()
+	local jm = D.jsonm or jsonm
+	local tmp_p = D.DEVAPPS_TMP or "/tmp/zora-devapps.json"
+	local lk = jm and jm.lock and jm.lock(tmp_p, 2) or nil
+	local ok_run, res = pcall(function()
+		local doc = load_doc()
+		if type(doc) == "table" and type(doc.days) == "table" then
+			prune_days(doc.days, now_ts())
+			save_doc(doc, true)
+		end
+		return true
+	end)
+	if lk and jm and jm.unlock then jm.unlock(lk) end
+	return ok_run and res ~= false
 end
 
 return M

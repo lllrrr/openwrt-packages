@@ -513,6 +513,8 @@ local function sample_unlocked(now)
 	for ip, mac in pairs(neigh_by_ip) do
 		if not dev_by_ip[ip] then dev_by_ip[ip] = mac end
 	end
+	local pol_p = jsonm.load_storage_policy and jsonm.load_storage_policy(D.STATE_DIR) or nil
+	local prune_dev_age = ((pol_p and pol_p.presence_days) or 7) * 86400
 	for mac, d in pairs(doc.devs) do
 		local nm = norm_mac(mac)
 		if nm and type(d) == "table" and d.ip and d.ip ~= "" and not dev_by_ip[d.ip] then
@@ -704,7 +706,7 @@ local function sample_unlocked(now)
 		for _, k in ipairs(rm_keys) do d.slots[k] = nil end
 
 		if not dev_by_mac[mac] and not neigh and d.online ~= true
-			and next(d.slots) == nil and (now - (tonumber(d.last_seen) or 0)) > PRUNE_DEV_AGE then
+			and next(d.slots) == nil and (now - (tonumber(d.last_seen) or 0)) > prune_dev_age then
 			doc.devs[mac] = nil
 		end
 	end
@@ -725,6 +727,33 @@ function M.sample(now_override)
 	if lk then jsonm.unlock(lk) end
 	if not ok_run then return nil, res end
 	return res
+end
+
+function M.apply_storage_policy()
+	local now = now_ts()
+	local pol_p = jsonm.load_storage_policy and jsonm.load_storage_policy(D.STATE_DIR) or nil
+	local prune_dev_age = ((pol_p and pol_p.presence_days) or 7) * 86400
+	local lk = jsonm.lock(p_tmp(), 2)
+	local ok_run, res = pcall(function()
+		local doc = load_doc()
+		local changed = false
+		for mac, d in pairs(doc.devs or {}) do
+			if type(d) == "table" and d.online ~= true then
+				local age = now - (tonumber(d.last_seen) or 0)
+				if age > prune_dev_age then
+					doc.devs[mac] = nil
+					changed = true
+				end
+			end
+		end
+		if changed then
+			save_json_map(p_tmp(), doc)
+			save_json_map(p_file(), doc)
+		end
+		return true
+	end)
+	if lk then jsonm.unlock(lk) end
+	return ok_run and res ~= false
 end
 
 function M.ip_to_mac()

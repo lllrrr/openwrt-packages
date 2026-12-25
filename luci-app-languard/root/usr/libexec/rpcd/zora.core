@@ -59,7 +59,7 @@ if arg[1] == "list" then
 		qosdel      = { id = "" },
 		appstats    = { range = "" },
 		appimport   = { text = "" },
-		appdel      = { id = "" },
+		appdel      = { id = "", confirm = "" },
 		siglist     = { name = "" },
 		sigadd      = { name = "", proto = "", dport = "", host = "", ip = "" },
 		sigdel      = { name = "", idx = "" },
@@ -147,6 +147,7 @@ if arg[1] == "list" then
 		proxybudgetset   = { payload = "" },
 		storagestatus    = {},
 		storageclean     = { target = "", confirm = "" },
+		storagepolicyset = { payload = "" },
 		autodirectview   = {},
 		autodirectact    = { action = "", target = "" },
 		liveflows        = { limit = "", mode = "", ip = "" },
@@ -162,6 +163,7 @@ if arg[1] == "list" then
 		updatestatus     = {},
 		wallpaperget     = {},
 		wallpaperrefresh = { force = "" },
+		wallpaperupload  = { action = "", data = "", seq = 0 },
 		evloglist        = { level = "", source = "", q = "", limit = "" },
 		evlogclear       = {},
 		evlogdebug       = { enabled = "" },
@@ -1247,12 +1249,12 @@ IDX.audit = function(kind, mac, ip, note)
 	local probe = io.open(path, "r")
 	local size = 0
 	if probe then size = probe:seek("end") or 0; probe:close() end
-	if size > 262144 then
+	local cap = ((jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).log_max_kb) or 256) * 1024
+	if size > math.floor(cap * 1.15) then
 		local all = read_all(path) or ""
 		local lines = {}
 		for line in all:gmatch("[^\n]+") do lines[#lines + 1] = line end
-		local keep = {}
-		for i = math.max(1, #lines - 1000), #lines do keep[#keep + 1] = lines[i] end
+		local keep = jsonm.trim_lines_to_limits(lines, 1000, cap)
 		local tmp = path .. "." .. tostring(nixio.getpid()) .. ".tmp"
 		local w = io.open(tmp, "w")
 		if w then
@@ -2020,10 +2022,11 @@ local function collect_app_stats(now)
 		if st.day and st.day ~= "" and st.apps then
 			st.hist[st.day] = { apps = st.apps, dev = st.dev, low = st.low }
 		end
+		local app_keep = (jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).app_days) or 7
 		local days = {}
 		for d in pairs(st.hist) do days[#days + 1] = d end
 		table.sort(days)
-		for i = 1, #days - 7 do st.hist[days[i]] = nil end
+		for i = 1, #days - app_keep do st.hist[days[i]] = nil end
 		st.day, st.apps, st.dev, st.low = today, {}, {}, nil
 	end
 
@@ -2168,9 +2171,10 @@ local function collect_app_stats(now)
 		end
 		local pd_keys = {}
 		for d in pairs(st.pdays) do pd_keys[#pd_keys + 1] = d end
-		if #pd_keys > 35 then
+		local keep_pd = (jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).ledger_days) or 35
+		if #pd_keys > keep_pd then
 			table.sort(pd_keys)
-			for i = 1, #pd_keys - 35 do
+			for i = 1, #pd_keys - keep_pd do
 				st.pdays[pd_keys[i]] = nil
 			end
 			proxy_dirty = true
@@ -3448,6 +3452,7 @@ methods.updateapply = sysm.updateapply
 methods.updatestatus = sysm.updatestatus
 methods.wallpaperget = sysm.wallpaper_get
 methods.wallpaperrefresh = sysm.wallpaper_refresh
+methods.wallpaperupload = sysm.wallpaper_upload
 
 -- 通知通道
 ntfm = require "zora.notify"
@@ -4262,29 +4267,28 @@ local function log_append(epoch, kind, result, ip, user, detail)
 	}, "|") .. "\n")
 	f:close()
 
-	-- trim with hysteresis
-	local count = 0
-	local r = io.open(LOG_FILE, "r")
-	if r then
-		for _ in r:lines() do count = count + 1 end
-		r:close()
-	end
-	if count > LOG_MAX + 500 then
-		local keep = {}
-		local i = 0
+	-- trim with hysteresis enforcing both line count and byte cap
+	local lprobe = io.open(LOG_FILE, "r")
+	local lsize = 0
+	if lprobe then lsize = lprobe:seek("end") or 0; lprobe:close() end
+	local lcap = ((jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).log_max_kb) or 256) * 1024
+	if lsize > math.floor(lcap * 1.15) or lsize > (LOG_MAX + 500) * 32 then
+		local lines = {}
 		local r2 = io.open(LOG_FILE, "r")
 		if r2 then
 			for line in r2:lines() do
-				i = i + 1
-				if i > count - LOG_MAX then keep[#keep + 1] = line end
+				if line ~= "" then lines[#lines + 1] = line end
 			end
 			r2:close()
 		end
-		local tmp = LOG_FILE .. "." .. tostring(nixio.getpid()) .. ".tmp"
-		local w = io.open(tmp, "w")
-		if w then
-			w:write(table.concat(keep, "\n") .. "\n")
-			if w:close() ~= false then os.rename(tmp, LOG_FILE) else os.remove(tmp) end
+		if #lines > LOG_MAX + 500 or lsize > math.floor(lcap * 1.15) then
+			local keep = jsonm.trim_lines_to_limits(lines, LOG_MAX, lcap)
+			local tmp = LOG_FILE .. "." .. tostring(nixio.getpid()) .. ".tmp"
+			local w = io.open(tmp, "w")
+			if w then
+				w:write(table.concat(keep, "\n") .. "\n")
+				if w:close() ~= false then os.rename(tmp, LOG_FILE) else os.remove(tmp) end
+			end
 		end
 	end
 	return true
@@ -6066,6 +6070,7 @@ do
 	local ok_da, dam = pcall(require, "zora.devapps")
 	if ok_da and dam then
 		dam.setup({
+			STATE_DIR = STATE_DIR,
 			jsonm = jsonm,
 			load_names = function() return load_names() end,
 			ip_to_mac = function()
@@ -6107,6 +6112,10 @@ do
 		wg_status = function() return wgm and wgm.get and wgm.get() or nil end,
 		presence_view = function() return IDX.presence and IDX.presence.view() or err("presence module missing") end,
 		traffic_reset = function() return IDX.traffic and IDX.traffic.trafficreset and IDX.traffic.trafficreset() or err("traffic module missing") end,
+		traffic_apply_policy = function() return IDX.traffic and IDX.traffic.apply_storage_policy and IDX.traffic.apply_storage_policy() end,
+		devapps_apply_policy = function() return IDX.devapps and IDX.devapps.apply_storage_policy and IDX.devapps.apply_storage_policy() end,
+		presence_apply_policy = function() return IDX.presence and IDX.presence.apply_storage_policy and IDX.presence.apply_storage_policy() end,
+		evlog_apply_policy = function() return IDX.evlog and IDX.evlog.apply_storage_policy and IDX.evlog.apply_storage_policy() end,
 		evlog_clear = function() return IDX.evlog and IDX.evlog.clear and IDX.evlog.clear() or err("evlog module missing") end,
 		invalidate_idx = function() IDX.appips, IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen = nil, nil, nil, nil end,
 		read_all = read_all,
@@ -6389,7 +6398,7 @@ local HANDLERS = {
 	siglist            = { f = function() return methods.siglist(req.name) end, arrays = { "sigs" } },
 	sigadd             = { f = function() return methods.sigadd(req.name, req.proto, req.dport, req.host, req.ip) end, audit = "action" },
 	sigdel             = { f = function() return methods.sigdel(req.name, req.idx) end, audit = "action" },
-	appdel             = { f = function() return methods.appdel(req.id) end, audit = "action" },
+	appdel             = { f = function() return methods.appdel(req.id, req.confirm) end, audit = "action" },
 	appreset           = { f = function() return methods.appreset(req.confirm) end, audit = "action" },
 	devmerge           = { f = function() return methods.devmerge(req.mac, req.into) end, audit = "action" },
 	devunmerge         = { f = function() return methods.devunmerge(req.mac) end, audit = "action" },
@@ -6427,6 +6436,7 @@ local HANDLERS = {
 	proxybudgetset     = { f = function() return IDX.modules.proxybudgetset(req.payload) end, audit = "action", redact = { payload = true } },
 	storagestatus      = { f = function() return IDX.modules.storagestatus() end, arrays = { "items", "files" } },
 	storageclean       = { f = function() return IDX.modules.storageclean(req.target, req.confirm) end, audit = "action" },
+	storagepolicyset   = { f = function() return IDX.modules.storagepolicyset(req.payload) end, audit = "action", redact = { payload = true } },
 	autodirectview     = { f = function() return IDX.modules.autodirectview() end, arrays = { "candidates", "priorities", "log" } },
 	autodirectact      = { f = function() return IDX.modules.autodirectact(req.action, req.target) end, audit = "action" },
 	liveflows          = { f = function() return IDX.modules.liveflows(req.limit, req.mode, req.ip) end, arrays = { "flows" } },
@@ -6444,6 +6454,7 @@ local HANDLERS = {
 	updatestatus       = { f = function() return methods.updatestatus() end },
 	wallpaperget       = { f = function() return methods.wallpaperget() end },
 	wallpaperrefresh   = { f = function() return methods.wallpaperrefresh(req.force) end, audit = "action" },
+	wallpaperupload    = { f = function() return methods.wallpaperupload(req.action, req.data, req.seq) end, audit = "action", redact = { data = true } },
 }
 
 

@@ -1277,9 +1277,9 @@ return baseclass.extend({
 							'<span class="mono zora-muted-note tabular" style="flex-shrink:0;" title="' + esc(bytesTip) + '">' + fmtBytes(f.bytes || 0) + '</span>' +
 						'</div>' +
 						'<div class="zora-lf-acts" style="gap:2px;flex-shrink:0;">' +
-							'<button type="button" class="btn-ghost is-xs is-bare" data-lf-classify="' + idx + '">' + (en ? 'Classify' : '归类') + '</button>' +
-							'<button type="button" class="btn-ghost is-xs is-bare" data-lf-blockdom="' + idx + '"' + (!dom ? (' disabled title="' + (en ? 'Raw IP flow has no domain' : '纯 IP 流无域名可屏蔽') + '"') : '') + '>' + (en ? 'Block Host' : '屏蔽域名') + '</button>' +
-							'<button type="button" class="btn-ghost is-xs is-bare is-danger-txt" data-lf-blockip="' + idx + '"' + (!f.dst_ip ? ' disabled' : '') + '>' + (en ? 'Block IP' : '封禁 IP') + '</button>' +
+							'<button type="button" class="btn-ghost is-xs is-bare" data-lf-classify="' + idx + '" title="' + (en ? 'Map this host/IP to an application' : '将该域名或 IP 归类到指定应用') + '">' + (en ? 'Classify' : '归类') + '</button>' +
+							'<button type="button" class="btn-ghost is-xs is-bare" data-lf-blockdom="' + idx + '"' + (!dom ? (' disabled title="' + (en ? 'Pure IP flow — no hostname to block' : '纯 IP 连接，无域名可屏蔽') + '"') : (' title="' + (en ? 'Add hostname to Dnsmasq blocklist (undo in Settings → Guard → Domains)' : '将该域名加入 Dnsmasq 拦截表（可在 设置 → 防护 → 域名拦截 中取消）') + '"')) + '>' + (en ? 'Block Host' : '屏蔽域名') + '</button>' +
+							'<button type="button" class="btn-ghost is-xs is-bare is-danger-txt" data-lf-blockip="' + idx + '"' + (!f.dst_ip ? (' disabled title="' + (en ? 'No destination IP' : '无目标 IP') + '"') : (' title="' + (en ? 'Block destination IP in nftables (undo in Settings → Guard)' : '在 nftables 中封禁该目标 IP（可在 设置 → 防护 中解封）') + '"')) + '>' + (en ? 'Block IP' : '封禁 IP') + '</button>' +
 						'</div>' +
 					'</div>' +
 				'</div>';
@@ -1302,7 +1302,7 @@ return baseclass.extend({
 				if (!f || !f.domain) return;
 				btn.disabled = true;
 				zrpc.callDomainAdd(f.domain).then(function() {
-					toast((en ? 'Blocked domain ' : '已屏蔽域名 ') + f.domain, 'ok');
+					toast(en ? ('Blocked domain ' + f.domain + ' (undo in Settings → Guard)') : ('已屏蔽域名 ' + f.domain + '（可在 设置 → 防护 → 域名拦截 取消）'), 'ok');
 				}).catch(function(err) {
 					btn.disabled = false;
 					toast((en ? 'Block domain failed: ' : '屏蔽域名失败: ') + (err.message || ''), 'danger');
@@ -1317,7 +1317,7 @@ return baseclass.extend({
 				btn.disabled = true;
 				var note = 'liveflow:' + (f.domain || f.dst_ip);
 				zrpc.callIpAdd(f.dst_ip, note, 'manual', '1', '').then(function() {
-					toast((en ? 'Blocked IP ' : '已封禁 IP ') + f.dst_ip, 'ok');
+					toast(en ? ('Blocked IP ' + f.dst_ip + ' (undo in Settings → Guard)') : ('已封禁 IP ' + f.dst_ip + '（可在 设置 → 防护 中解封）'), 'ok');
 				}).catch(function(err) {
 					btn.disabled = false;
 					toast((en ? 'Block IP failed: ' : '封禁 IP 失败: ') + (err.message || ''), 'danger');
@@ -2147,9 +2147,10 @@ return baseclass.extend({
 						statusBadge +
 					'</div>' +
 					'<div class="zora-gc-acts">' +
-						'<button type="button" class="micro-pill is-xs" data-gc-curfew="' + esc(String(g.id)) + '" data-gc-mins="30"' + (!macs.length ? ' disabled' : '') + '>' + (en ? '30m' : '30分') + '</button>' +
-						'<button type="button" class="micro-pill is-xs" data-gc-curfew="' + esc(String(g.id)) + '" data-gc-mins="120"' + (!macs.length ? ' disabled' : '') + '>' + (en ? '2h' : '2小时') + '</button>' +
-						'<button type="button" class="micro-pill is-xs" data-gc-curfew="' + esc(String(g.id)) + '" data-gc-mins="morning"' + (!macs.length ? ' disabled' : '') + '>' + (en ? 'Until 7am' : '至明早') + '</button>' +
+						'<span class="zora-gc-curfew-lbl" title="' + (en ? 'Temporarily block WAN internet for all devices in this group' : '对该分组内所有终端执行一键临时断网，到期自动恢复') + '">' + (en ? 'Curfew' : '断网宵禁') + '</span>' +
+						'<button type="button" class="micro-pill is-xs" data-gc-curfew="' + esc(String(g.id)) + '" data-gc-mins="30"' + (!macs.length ? ' disabled title="' + (en ? 'No devices in group' : '分组内暂无终端') + '"' : ' title="' + (en ? 'Block group internet for 30 minutes (auto-unblocks)' : '将该组终端临时断网 30 分钟，到期自动恢复') + '"') + '>' + (en ? '30m' : '30分') + '</button>' +
+						'<button type="button" class="micro-pill is-xs" data-gc-curfew="' + esc(String(g.id)) + '" data-gc-mins="120"' + (!macs.length ? ' disabled title="' + (en ? 'No devices in group' : '分组内暂无终端') + '"' : ' title="' + (en ? 'Block group internet for 2 hours (auto-unblocks)' : '将该组终端临时断网 2 小时，到期自动恢复') + '"') + '>' + (en ? '2h' : '2小时') + '</button>' +
+						'<button type="button" class="micro-pill is-xs" data-gc-curfew="' + esc(String(g.id)) + '" data-gc-mins="morning"' + (!macs.length ? ' disabled title="' + (en ? 'No devices in group' : '分组内暂无终端') + '"' : ' title="' + (en ? 'Block group internet until 07:00 tomorrow (auto-unblocks)' : '将该组终端断网至次日 07:00，到期自动恢复') + '"') + '>' + (en ? 'Until 7am' : '至明早') + '</button>' +
 						(blockedMacs.length > 0
 							? '<button type="button" class="micro-pill is-xs is-live" data-gc-release="' + esc(String(g.id)) + '">' + (en ? 'Release' : '解除') + '</button>'
 							: '') +
