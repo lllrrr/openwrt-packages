@@ -1715,8 +1715,9 @@ return baseclass.extend({
 					'</div>' +
 					(domRank.length ? '<div class="zora-dr-list">' + domRank.map(function(item) {
 						return '<div class="zora-audit-row">' +
-							'<span class="mono zora-audit-ip">' + esc(item.domain) + '</span>' +
+							'<span class="mono zora-audit-ip" title="' + esc(item.domain) + '">' + esc(item.domain) + '</span>' +
 							'<span class="badge-pill is-danger tabular">' + item.count + (en ? ' hits' : ' 次') + '</span>' +
+							'<button type="button" class="btn-ghost is-ok-txt" data-dr-allow="' + esc(item.domain) + '" style="padding:2px 6px;font-size:11px;min-height:22px;flex-shrink:0;border-color:transparent;background:transparent;" title="' + esc(zi18n.t('dom.allow_title', { domain: item.domain })) + '">' + esc(zi18n.t('dom.allow')) + '</button>' +
 						'</div>';
 					}).join('') + '</div>' : '<div class="clients-empty">' + (en ? 'Query log enabled; no blocklist hits yet' : '已开启日志，近期暂无黑名单域名命中') + '</div>') +
 					(topClients.length ? (
@@ -1750,6 +1751,26 @@ return baseclass.extend({
 				}).catch(function(err) {
 					btn.disabled = false;
 					toast((en ? 'Block domain failed: ' : '拦截域名失败: ') + (err.message || ''), 'danger');
+				});
+			});
+		});
+
+		box.querySelectorAll('[data-dr-allow]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var dom = btn.getAttribute('data-dr-allow');
+				if (!dom) return;
+				btn.disabled = true;
+				zrpc.callDomainAllow(dom, 'unblocked from hits').then(function() {
+					toast(zi18n.t('dom.toast_allowed', { domain: dom }), 'ok');
+					return safeCall(zrpc.callDnsRadar());
+				}).then(function(res) {
+					if (res && res.success !== false) {
+						self2.data.dns_radar = res;
+						self2.updateDnsRadar();
+					}
+				}).catch(function(err) {
+					btn.disabled = false;
+					toast(zi18n.t('dom.toast_allow_failed', { msg: (err && err.message) || '' }), 'danger');
 				});
 			});
 		});

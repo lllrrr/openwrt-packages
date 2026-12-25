@@ -89,6 +89,8 @@
 					"ipflush",
 					"domainadd",
 					"domaindel",
+					"domainallow",
+					"domainallowdel",
 					"domaintoggle",
 					"wladd",
 					"wldel",

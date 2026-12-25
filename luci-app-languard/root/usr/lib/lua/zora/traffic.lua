@@ -988,7 +988,8 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 		tot_pu = tot_pu + a[3]; tot_pd = tot_pd + a[4]
 		tot_du_bps = tot_du_bps + du_b; tot_dd_bps = tot_dd_bps + dd_b
 		tot_pu_bps = tot_pu_bps + pu_b; tot_pd_bps = tot_pd_bps + pd_b
-		if up_bps + dn_bps > 0 or c_cnt > 0 or (dev and dev.online) then
+		local is_online = (dev and dev.online == true) or ((up_bps + dn_bps) > 0)
+		if is_online then
 			active_hosts = active_hosts + 1
 		end
 		local raw_mac = (dev and dev.mac and dev.mac ~= "" and dev.mac)
@@ -1004,7 +1005,7 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 			ip = ip,
 			mac = mac,
 			name = name,
-			online = dev and dev.online or (c_cnt > 0),
+			online = is_online,
 			blocked = dev and dev.blocked or false,
 			direct_up = a[1], direct_dn = a[2],
 			proxy_up = a[3], proxy_dn = a[4],

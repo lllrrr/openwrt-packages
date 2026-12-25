@@ -58,7 +58,8 @@
 					"updatecheck",
 					"updatestatus",
 					"wallpaperget",
-					"evloglist"
+					"evloglist",
+					"devapps"
 				]
 			}
 		},
@@ -109,6 +110,8 @@
 					"proxydel",
 					"domainadd",
 					"domaindel",
+					"domainallow",
+					"domainallowdel",
 					"domaintoggle",
 					"devmerge",
 					"devunmerge",

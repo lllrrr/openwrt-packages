@@ -453,19 +453,22 @@ end
 
 local function merge_feed_domains(fd, wanted, now)
 	local d = D.load_domains()
+	d.names = type(d.names) == "table" and d.names or {}
+	local allow = type(d.allow) == "table" and d.allow or {}
 	local id = tostring(fd.id)
 	local changed = 0
 	for name, meta in pairs(d.names) do
-		if tostring(meta.feed or "") == id and not wanted[name] then
+		if tostring(meta.feed or "") == id and (not wanted[name] or allow[name]) then
 			d.names[name] = nil
 			changed = changed + 1
 		end
 	end
 	local dom_cnt = 0
 	for _ in pairs(d.names) do dom_cnt = dom_cnt + 1 end
+	local max_dom = D.MAX_DOMAINS or 20000
 	for name in pairs(wanted or {}) do
-		if d.names[name] == nil then
-			if dom_cnt >= D.MAX_DOMAINS then break end
+		if d.names[name] == nil and not allow[name] then
+			if dom_cnt >= max_dom then break end
 			d.names[name] = { since = now, source = "feed", feed = id,
 			                  note = "feed: " .. fd.name }
 			dom_cnt = dom_cnt + 1

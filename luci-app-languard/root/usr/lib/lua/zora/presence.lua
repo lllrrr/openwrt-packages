@@ -119,8 +119,8 @@ local function load_names()
 	return out
 end
 
--- Fast parallel L2 reachability probe (<= ~1.2s total for up to 12 IPs) so
--- quiet wired hosts whose Linux neigh entry aged to STALE never flap offline.
+-- Fast parallel L2 reachability probe (<= ~2.2s total for up to 12 IPs) so
+-- quiet wired hosts and sleeping mobile devices (DTIM wake) never flap offline.
 local function default_probe_l2_batch(ips)
 	local valid, seen = {}, {}
 	for _, ip in ipairs(ips or {}) do
@@ -138,7 +138,7 @@ local function default_probe_l2_batch(ips)
 		local qip = jsonm.shq(ip)
 		local qout = jsonm.shq(out)
 		lines[#lines + 1] = string.format(
-			"( (arping -q -I br-lan -f -c 2 -w 1 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
+			"( (arping -q -I br-lan -f -c 2 -w 2 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
 			qip, qip, qip, qout
 		)
 	end
@@ -531,7 +531,6 @@ local function sample_unlocked(now)
 	local cur_hkey = os.date("%Y-%m-%d %H", now)
 	local live_fresh = (type(live) == "table" and (now - (tonumber(live.ts) or 0)) <= 120)
 	local live_bps = (live_fresh and type(live.bps) == "table") and live.bps or {}
-	local live_conns = (live_fresh and type(live.conns) == "table") and live.conns or {}
 	local live_dt = math.max(1, (live_fresh and tonumber(live.dt)) or 2)
 	local cur_hb = (type(hist.hours) == "table"
 		and type(hist.hours[cur_hkey]) == "table"
@@ -564,7 +563,6 @@ local function sample_unlocked(now)
 		local d = ensure_dev(doc, mac, dv, neigh, known[mac], now, names[mac])
 		local ip = d.ip or ""
 
-		local conns = (ip ~= "" and tonumber(live_conns[ip])) or 0
 		local b = (ip ~= "" and type(live_bps[ip]) == "table") and live_bps[ip] or nil
 		local bps_total = b and ((tonumber(b.du) or 0) + (tonumber(b.dd) or 0)
 			+ (tonumber(b.pu) or 0) + (tonumber(b.pd) or 0)) or 0
@@ -585,9 +583,10 @@ local function sample_unlocked(now)
 			d.last_hb_bytes = h_bytes
 		end
 
+		-- Do not treat bare conntrack count (conns > 0) as liveness: idle TCP
+		-- sockets (e.g. APNs :5223) linger up to 3600s after a client leaves Wi-Fi.
 		local seen_now = (neigh and neigh.live == true)
 			or (is_cold_init and neigh and neigh.stale == true)
-			or (conns > 0)
 			or (bps_total > 0)
 			or (h_delta > 0)
 		local active_traffic = (bps_total * live_dt > 1024)

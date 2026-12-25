@@ -44,8 +44,9 @@ var callPanic = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'panic', 
 
 var callAppList = rpc.declare({ object: 'zora.core', method: 'applist' });
 var callAppStats = rpc.declare({ object: 'zora.core', method: 'appstats', params: ['range'] });
+var callDevApps = rpc.declare({ object: 'zora.core', method: 'devapps', params: ['ip', 'mac', 'range'] });
 var callQosList = rpc.declare({ object: 'zora.core', method: 'qoslist' });
-var callQosAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'qosadd', params: ['ip', 'app', 'dscp'] }));
+var callQosAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'qosadd', params: ['ip', 'app', 'dscp', 'schedule'] }));
 var callQosDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'qosdel', params: ['id'] }));
 var callGameQosGet = rpc.declare({ object: 'zora.core', method: 'gameqosget' });
 var callGameQosSet = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'gameqosset', params: ['enabled', 'devices', 'extra_ports', 'interval'] }));
@@ -71,9 +72,11 @@ var callIpAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'ipadd', 
 var callIpDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'ipdel', params: ['ip'] }));
 var callIpFlush = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'ipflush', params: ['confirm'] }));
 
-var callDomainList = rpc.declare({ object: 'zora.core', method: 'domainlist' });
+var callDomainList = rpc.declare({ object: 'zora.core', method: 'domainlist', params: ['q'] });
 var callDomainAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'domainadd', params: ['name'] }));
 var callDomainDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'domaindel', params: ['name'] }));
+var callDomainAllow = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'domainallow', params: ['name', 'note'] }));
+var callDomainAllowDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'domainallowdel', params: ['name'] }));
 var callDomainToggle = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'domaintoggle', params: ['on_'] }));
 
 var callWlList = rpc.declare({ object: 'zora.core', method: 'wllist' });
@@ -644,6 +647,7 @@ return baseclass.extend({
 	callPanic: callPanic,
 	callAppList: callAppList,
 	callAppStats: callAppStats,
+	callDevApps: callDevApps,
 	callQosList: callQosList,
 	callQosAdd: callQosAdd,
 	callQosDel: callQosDel,
@@ -666,6 +670,8 @@ return baseclass.extend({
 	callDomainList: callDomainList,
 	callDomainAdd: callDomainAdd,
 	callDomainDel: callDomainDel,
+	callDomainAllow: callDomainAllow,
+	callDomainAllowDel: callDomainAllowDel,
 	callDomainToggle: callDomainToggle,
 	callWlList: callWlList,
 	callWlAdd: callWlAdd,

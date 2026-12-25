@@ -259,7 +259,7 @@ return baseclass.extend({
 		var self = Object.create(this);
 		self.opts = opts || {};
 		self.section = normalizeSection(opts && opts.section);
-		self.currentVersion = '3.2.0';
+		self.currentVersion = '3.3.0';
 		self.cache = {
 			devices: [],
 			apps: [],
@@ -353,7 +353,7 @@ return baseclass.extend({
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', 'id': 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.2.0') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', 'id': 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.3.0') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', {
@@ -707,7 +707,7 @@ return baseclass.extend({
 			safeCall(zrpc.callAutoGet()),
 			safeCall(zrpc.callProxyList()),
 			safeCall(zrpc.callIpList('500', this.guardIpCat)),
-			safeCall(zrpc.callDomainList()),
+			safeCall(zrpc.callDomainList(this.guardDomQuery || '')),
 			safeCall(zrpc.callWlList()),
 			safeCall(zrpc.callSchedList()),
 			safeCall(zrpc.callList('0')),
@@ -737,7 +737,8 @@ return baseclass.extend({
 		var ips = (g.ipsRes && g.ipsRes.ips) || [];
 		var ipTotal = (g.ipsRes && g.ipsRes.count) || ips.length;
 		var domRes = g.domainsRes || {};
-		var domains = domRes.domains || [];
+		var domains = domRes.items || domRes.domains || [];
+		var domAllow = domRes.allow || [];
 		var wlMacs = (g.wlRes && g.wlRes.macs) || [];
 		var scheds = g.scheds || [];
 		var devs = g.devices || [];
@@ -838,6 +839,18 @@ return baseclass.extend({
 							'<input type="text" class="zora-input" id="zora-g-dom-filter" value="' + esc(self.guardDomQuery || '') + '" placeholder="' + esc(L('搜索已屏蔽域名…', 'Search blocked domains...')) + '">' +
 							'<div class="zora-chip-list zora-chip-scroll" id="zora-g-dom-list">' +
 								self.renderDomainChipsHtml(domains, self.guardDomQuery || '') +
+							'</div>' +
+							'<div class="zora-divider"></div>' +
+							'<div>' +
+								'<div class="zora-field-label">' + esc(zi18n.t('dom.allowlist_title')) + ' (' + (domRes.allow_count != null ? domRes.allow_count : domAllow.length) + ')</div>' +
+								'<p class="zora-muted-note" style="margin:2px 0 8px;">' + esc(zi18n.t('dom.allowlist_hint')) + '</p>' +
+								'<div class="zora-inline-form">' +
+									'<input type="text" class="zora-input mono" id="zora-g-dom-allow-val" placeholder="' + esc(zi18n.t('dom.allow_placeholder')) + '">' +
+									'<button type="button" class="btn-tactile" id="zora-g-dom-allow-add">+ ' + esc(zi18n.t('dom.allow_add')) + '</button>' +
+								'</div>' +
+								'<div class="zora-chip-list zora-chip-scroll" id="zora-g-dom-allow-list" style="margin-top:8px;">' +
+									self.renderDomainAllowChipsHtml(domAllow) +
+								'</div>' +
 							'</div>' +
 						'</div>' +
 					'</article>' +
@@ -988,6 +1001,21 @@ return baseclass.extend({
 		var closeSvg = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 		return filtered.slice(0, 180).map(function(d) {
 			return '<span class="zora-chip mono">' + esc(d.domain) + '<button type="button" class="zora-chip-x" data-del-dom="' + esc(d.domain) + '" aria-label="' + esc(L('移除', 'Remove')) + '">' + closeSvg + '</button></span>';
+		}).join('');
+	},
+
+	renderDomainAllowChipsHtml: function(allowList) {
+		var list = Array.isArray(allowList) ? allowList : [];
+		if (!list.length)
+			return '<span class="zora-muted-note">' + esc(zi18n.t('dom.allow_empty')) + '</span>';
+		var closeSvg = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+		return list.map(function(item) {
+			var name = (item && (item.name || item.domain)) || '';
+			var note = (item && item.note) ? String(item.note) : '';
+			return '<span class="zora-chip is-allow mono"' + (note ? (' title="' + esc(note) + '"') : '') + '>' +
+				esc(name) +
+				'<button type="button" class="zora-chip-x" data-del-dom-allow="' + esc(name) + '" aria-label="' + esc(L('移除', 'Remove')) + '">' + closeSvg + '</button>' +
+			'</span>';
 		}).join('');
 	},
 
@@ -1240,8 +1268,59 @@ return baseclass.extend({
 		}
 		if (domFilter && domListBox) {
 			domFilter.addEventListener('input', function() {
-				self.guardDomQuery = domFilter.value || '';
-				domListBox.innerHTML = self.renderDomainChipsHtml(curDomains, self.guardDomQuery);
+				var q = domFilter.value || '';
+				self.guardDomQuery = q;
+				if (self._guardDomTimer) clearTimeout(self._guardDomTimer);
+				var reqSeq = (self._guardDomSeq || 0) + 1;
+				self._guardDomSeq = reqSeq;
+				self._guardDomTimer = setTimeout(function() {
+					self._guardDomTimer = null;
+					safeCall(zrpc.callDomainList(q.trim())).then(function(res) {
+						if (self.section !== 'guard' || self._guardDomSeq !== reqSeq) return;
+						curDomains = (res && (res.items || res.domains)) || [];
+						if (self.guardData) self.guardData.domainsRes = res || {};
+						var box = document.getElementById('zora-g-dom-list');
+						if (box) box.innerHTML = self.renderDomainChipsHtml(curDomains, q);
+					});
+				}, 250);
+			});
+		}
+
+		var domAllowVal = document.getElementById('zora-g-dom-allow-val');
+		var domAllowAdd = document.getElementById('zora-g-dom-allow-add');
+		var submitDomAllow = function() {
+			var d = (domAllowVal && domAllowVal.value || '').trim();
+			if (!d || !domAllowAdd) return;
+			domAllowAdd.disabled = true;
+			zrpc.callDomainAllow(d, '').then(function() {
+				toast(zi18n.t('dom.toast_allowed', { domain: d }), 'ok');
+				self.renderGuard();
+			}).catch(function(e) {
+				domAllowAdd.disabled = false;
+				toast(zi18n.t('dom.toast_allow_failed', { msg: (e && e.message) || '' }), 'danger');
+			});
+		};
+		if (domAllowAdd) domAllowAdd.addEventListener('click', submitDomAllow);
+		if (domAllowVal) {
+			domAllowVal.addEventListener('keydown', function(ev) {
+				if (ev.key === 'Enter') { ev.preventDefault(); submitDomAllow(); }
+			});
+		}
+
+		var domAllowListBox = document.getElementById('zora-g-dom-allow-list');
+		if (domAllowListBox) {
+			domAllowListBox.addEventListener('click', function(ev) {
+				var btn = ev.target && ev.target.closest ? ev.target.closest('[data-del-dom-allow]') : null;
+				if (!btn) return;
+				var d = btn.getAttribute('data-del-dom-allow');
+				btn.disabled = true;
+				zrpc.callDomainAllowDel(d).then(function() {
+					toast(zi18n.t('dom.toast_allow_removed', { domain: d }), 'ok');
+					self.renderGuard();
+				}).catch(function(e) {
+					btn.disabled = false;
+					toast(zi18n.t('dom.toast_allow_del_failed', { msg: (e && e.message) || '' }), 'danger');
+				});
 			});
 		}
 
@@ -2312,7 +2391,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '3.2.0';
+		var curVer = upd.current || this.currentVersion || '3.3.0';
 		var canUpdate = !!(upd.has_update && upd.latest);
 
 		var n = s.notify || {};

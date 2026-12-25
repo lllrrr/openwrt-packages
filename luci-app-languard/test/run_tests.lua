@@ -852,7 +852,7 @@ check("presence marks disconnected QNAP offline cleanly after 2 consecutive L2 p
 	and qnap_off == 1)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
-check("zora.version returns 3.2.0", verm == "3.2.0")
+check("zora.version returns 3.3.0", verm == "3.3.0")
 check("compare_semver equal without/with v",
 	sysm.compare_semver("3.1.0", "3.1.0") == 0
 	and sysm.compare_semver("v3.1.0", "3.1.0") == 0
@@ -873,19 +873,19 @@ sysm.setup({
 	deps = { read_all = deps.read_all, load_json_map = deps.load_json_map, save_json_map = deps.save_json_map },
 })
 check("current_version falls back to zora.version when version file missing",
-	sysm.current_version() == "3.2.0")
+	sysm.current_version() == "3.3.0")
 local vf = io.open(ver_f, "w")
 if vf then vf:write("  3.2.1 \n"); vf:close() end
 check("current_version reads and trims version file",
 	sysm.current_version() == "3.2.1")
 local vf2 = io.open(ver_f, "w")
 if vf2 then vf2:write("   \n"); vf2:close() end
-check("current_version falls back to 3.2.0 when version file is blank",
-	sysm.current_version() == "3.2.0")
+check("current_version falls back to 3.3.0 when version file is blank",
+	sysm.current_version() == "3.3.0")
 
 local ust_idle = sysm.updatestatus()
 check("updatestatus returns idle + current when status file absent",
-	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.2.0")
+	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.3.0")
 
 local bad_tag1 = sysm.updateapply("3.2.0; rm -rf /")
 local bad_tag2 = sysm.updateapply("$(id)")
@@ -910,9 +910,9 @@ sysm.setup({
 	},
 })
 os.execute = function() return 0 end
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.3.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.4.0\n"
 local ok_u1, u1 = pcall(sysm.updatecheck, true)
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.2.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.3.0\n"
 local ok_u2, u2 = pcall(sysm.updatecheck, true)
 mock_red_line = "302 https://github.com/rheatin/zora/releases\n"
 local ok_u3, u3 = pcall(sysm.updatecheck, true)
@@ -921,12 +921,12 @@ local ok_u4, u4 = pcall(sysm.updatecheck, true)
 os.execute = orig_exec
 check("updatecheck 403 falls back to redirect & detects newer version",
 	ok_u1 and u1 and u1.status == "update_available" and u1.has_update == true
-	and u1.latest == "3.3.0" and u1.tag_name == "v3.3.0"
-	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.3.0"
-	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.3.0/zora-3.3.0.tar.gz"
-	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.3.0/zora-3.3.0.tar.gz.sha256")
+	and u1.latest == "3.4.0" and u1.tag_name == "v3.4.0"
+	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.4.0"
+	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.4.0/zora-3.4.0.tar.gz"
+	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.4.0/zora-3.4.0.tar.gz.sha256")
 check("updatecheck 403 redirect same version reports up_to_date",
-	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.2.0")
+	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.3.0")
 check("updatecheck 403 redirect to /releases reports no_release",
 	ok_u3 and u3 and u3.status == "no_release" and u3.has_update == false)
 check("updatecheck 403 with unreachable redirect reports offline HTTP 403",
@@ -1065,6 +1065,117 @@ do
 		ok_r3 == true and ino3 == ino1
 		and body_m3:find("0.0.0.0", 1, true) == nil
 		and body_l3:find("0.0.0.0", 1, true) == nil)
+
+	-- 9b. Persistent Domain Allowlist (feed-refresh-proof + server-side search + override semantics)
+	local lsys = require "luci.sys"
+	local orig_sys_call = lsys.call
+	local hup_calls = 0
+	lsys.call = function(cmd)
+		if type(cmd) == "string" and cmd:find("kill -HUP", 1, true) then
+			hup_calls = hup_calls + 1
+		end
+		return 0
+	end
+	local ok_al_test, al_err = pcall(function()
+		local feedm_al = require "zora.feeds"
+		jsonm.save(dom_file, {
+			enabled = true,
+			names = {
+				["t.co"] = { since = 100, source = "feed", feed = "19", note = "feed: Peter Lowe" },
+				["ads.doubleclick.net"] = { since = 200, source = "feed", feed = "19", note = "feed: Peter Lowe" },
+				["tracker.t.co.example.org"] = { since = 300, source = "manual" },
+			},
+		})
+		-- Server-side search before allowing t.co (exact match ranks first even with newer substring matches)
+		local l_pre = domm.list("T.CO")
+		check("domains.list(q) performs case-insensitive substring search and ranks exact match first",
+			l_pre and l_pre.success == true and l_pre.count == 3
+			and type(l_pre.items) == "table" and #l_pre.items == 2
+			and l_pre.items[1] and l_pre.items[1].domain == "t.co"
+			and type(l_pre.allow) == "table" and l_pre.allow_count == 0)
+
+		-- allow_add removes t.co from names, persists in allow, omits from hosts, and HUPs dnsmasq
+		local r_al = domm.allow_add("  T.CO. ", "Twitter")
+		local body_al = deps.read_all(dom_hosts) or ""
+		local body_al_live = deps.read_all(live_hosts) or ""
+		local st_al = domm.load()
+		check("domains.allow_add removes t.co from names, stores in allow, and omits from hosts",
+			r_al and r_al.success == true and r_al.name == "t.co"
+			and r_al.removed_block == true and r_al.count == 2 and r_al.allow_count == 1
+			and st_al.names["t.co"] == nil and st_al.allow["t.co"] ~= nil and st_al.allow["t.co"].note == "Twitter"
+			and body_al:find("0.0.0.0 t.co\n", 1, true) == nil
+			and body_al:find("0.0.0.0 ads.doubleclick.net\n", 1, true) ~= nil
+			and body_al_live:find("0.0.0.0 t.co\n", 1, true) == nil
+			and hup_calls >= 1)
+
+		-- Defensive write_hosts: even if names still had t.co alongside allow, render_hosts skips it
+		st_al.names["t.co"] = { since = 999, source = "feed", feed = "19" }
+		domm.save(st_al)
+		domm.render_hosts()
+		local body_def = deps.read_all(dom_hosts) or ""
+		check("domains.render_hosts skips any domain present in allow even if present in names",
+			body_def:find("0.0.0.0 t.co\n", 1, true) == nil
+			and body_def:find(":: t.co\n", 1, true) == nil)
+		st_al.names["t.co"] = nil
+		domm.save(st_al)
+
+		-- feeds.merge_feed_domains skips t.co while still adding other feed domains
+		feedm_al.setup({
+			MAX_DOMAINS = 20000,
+			load_domains = function() return domm.load() end,
+			save_domains = function(doc) return domm.save(doc) end,
+		})
+		local changed = feedm_al.merge_feed_domains(
+			{ id = 19, name = "Peter Lowe Ad Servers" },
+			{ ["t.co"] = true, ["ads.doubleclick.net"] = true, ["new-ad.example.net"] = true },
+			500
+		)
+		local st_after_feed = domm.load()
+		check("feeds.merge_feed_domains skips allowed t.co while adding other feed domains",
+			changed == 1
+			and st_after_feed.names["t.co"] == nil
+			and st_after_feed.names["new-ad.example.net"] ~= nil
+			and st_after_feed.allow["t.co"] ~= nil)
+
+		-- domains.list("t.co") shows t.co in allow and NOT in items
+		local l_post = domm.list("t.co")
+		local found_exact_tco_in_items = false
+		for _, it in ipairs(l_post.items or {}) do
+			if it.domain == "t.co" then found_exact_tco_in_items = true end
+		end
+		check("domains.list returns allow & allow_count and omits allowed t.co from items",
+			l_post and l_post.allow_count == 1
+			and type(l_post.allow) == "table" and #l_post.allow == 1
+			and l_post.allow[1].name == "t.co" and l_post.allow[1].note == "Twitter"
+			and found_exact_tco_in_items == false)
+
+		-- allow_del removes t.co from allow
+		local r_del = domm.allow_del("t.co")
+		local st_del = domm.load()
+		check("domains.allow_del removes domain from allow",
+			r_del and r_del.success == true and r_del.name == "t.co" and r_del.allow_count == 0
+			and st_del.allow["t.co"] == nil)
+
+		-- Explicit domains.add("t.co") clears prior allow so manual block wins
+		domm.allow_add("t.co", "temp")
+		local r_blk = domm.add("t.co")
+		local st_blk = domm.load()
+		local body_blk = deps.read_all(dom_hosts) or ""
+		check("domains.add clears allow so explicit manual block wins",
+			r_blk and r_blk.success == true
+			and st_blk.allow["t.co"] == nil
+			and st_blk.names["t.co"] ~= nil
+			and body_blk:find("0.0.0.0 t.co\n", 1, true) ~= nil)
+
+		-- Rejects invalid domain token
+		local r_bad = domm.allow_add("not_a_domain")
+		check("domains.allow_add rejects invalid domain tokens",
+			r_bad and r_bad.success == false)
+	end)
+	lsys.call = orig_sys_call
+	if not ok_al_test then
+		check("domains allowlist test block ran without error: " .. tostring(al_err), false)
+	end
 end
 
 -- ---------- 10. zora.traffic.devicetraffic ----------
@@ -2141,6 +2252,646 @@ end)()
 	check("zora.core methods.rename invalidates /tmp/zora-devmeta.json and calls presence.update_name",
 		ren_body:find('fs%.unlink%("/tmp/zora%-devmeta%.json"%)') ~= nil
 		and ren_body:find("IDX%.presence%.update_name") ~= nil)
+end)()
+
+-- ---------- 15. zora.devapps (per-device Screen-Time usage + dual-plane honk blocking) ----------
+;(function()
+	local devapps = require "zora.devapps"
+	local da_dir = tmpdir .. "/devapps_test"
+	os.execute("mkdir -p " .. da_dir .. " 2>/dev/null")
+	local da_tmp = da_dir .. "/zora-devapps.json"
+	local da_ckpt = da_dir .. "/devapps.json"
+	local da_appstat = da_dir .. "/appstats.json"
+	local da_known = da_dir .. "/known_devices.json"
+	local da_qos = {
+		seq = 3,
+		rules = {
+			{ id = 11, ip = "192.168.1.100", app = "YouTube", action = "block" },
+			{ id = 12, ip = "192.168.1.100", app = "Bilibili", action = "dscp", dscp = "af41" },
+			{ id = 13, ip = "", app = "TikTok", action = "block" },
+		},
+	}
+
+	local t_base = os.time({ year = 2026, month = 6, day = 15, hour = 14, min = 10, sec = 10 })
+	local cur_now = t_base
+
+	devapps.setup({
+		jsonm = jsonm,
+		DEVAPPS_TMP = da_tmp,
+		DEVAPPS_FILE = da_ckpt,
+		APPSTAT_FILE = da_appstat,
+		KNOWN_FILE = da_known,
+		collect_devices_lite = function() return {} end, -- offline device test
+		ip_to_mac = function() return { ["192.168.1.100"] = "aa:bb:cc:dd:ee:10" } end,
+		load_names = function() return { ["AA:BB:CC:DD:EE:10"] = "ENICS" } end,
+		load_qos = function() return da_qos end,
+		now_fn = function() return cur_now end,
+		ok = deps.ok,
+		err = deps.err,
+	})
+
+	-- 15a. Heartbeat filter (< 6144 B in a minute does NOT count an active minute)
+	devapps.record_batch(t_base, {
+		{ ip = "192.168.1.100", app = "YouTube", bytes = 3000 },
+		{ ip = "192.168.1.100", app = "BackgroundPing", bytes = 2048 },
+	})
+	local v1 = devapps.view("192.168.1.100", "", "today", t_base + 5)
+	local by_app1 = {}
+	for _, a in ipairs(v1.apps or {}) do by_app1[a.name] = a end
+	check("devapps 6KB/min heartbeat filter ignores <6144B for active minutes",
+		v1 and v1.success == true
+		and by_app1["YouTube"] and by_app1["YouTube"].bytes == 3000 and by_app1["YouTube"].mins == 0
+		and by_app1["BackgroundPing"] and by_app1["BackgroundPing"].mins == 0)
+
+	-- 15b. Crossing 6144B in same minute counts exactly 1 minute; extra bytes in same minute deduped
+	devapps.record_batch(t_base + 15, {
+		{ ip = "192.168.1.100", app = "YouTube", bytes = 3144 }, -- 3000 + 3144 == 6144
+	})
+	devapps.record_batch(t_base + 30, {
+		{ ip = "192.168.1.100", app = "YouTube", bytes = 50000 }, -- still minute 14:10 -> must NOT add 2nd min
+	})
+	local v2 = devapps.view("192.168.1.100", "", "today", t_base + 35)
+	local by_app2 = {}
+	for _, a in ipairs(v2.apps or {}) do by_app2[a.name] = a end
+	check("devapps counts 1 active minute at 6144B and deduplicates within the same minute",
+		by_app2["YouTube"] and by_app2["YouTube"].bytes == 56144 and by_app2["YouTube"].mins == 1)
+
+	-- 15c. Next minute + another hour (15:05) + 900s checkpoint
+	local t_min2 = t_base + 60 -- 14:11:10
+	devapps.record_batch(t_min2, {
+		{ ip = "192.168.1.100", app = "YouTube", bytes = 7000 },
+		{ ip = "192.168.1.100", app = "Bilibili", bytes = 12000 },
+	})
+	local t_hr15 = t_base + 3300 -- 15:05:10 (>= 900s later -> triggers checkpoint)
+	devapps.record_batch(t_hr15, {
+		{ ip = "192.168.1.100", app = "Bilibili", bytes = 25000 },
+	})
+	local ckpt_doc = jsonm.load(da_ckpt, function() return nil end)
+	check("devapps checkpoints atomically to persistent file after 900s",
+		type(ckpt_doc) == "table" and tonumber(ckpt_doc.last_ckpt) == t_hr15)
+
+	-- 15d. appstats.json byte floor merge + offline names.json + active_now + qos join + 24h array
+	jsonm.save(da_appstat, {
+		day = "2026-06-15",
+		apps = { YouTube = 200000, TikTok = 90000 },
+		dev = {
+			["192.168.1.100"] = {
+				YouTube = 200000, -- higher than devapps (63144) -> floor lifts to 200000
+				TikTok = 90000,   -- absent in devapps -> appears immediately from appstats floor
+			},
+		},
+		hist = {
+			["2026-06-14"] = {
+				apps = { YouTube = 40000 },
+				dev = { ["192.168.1.100"] = { YouTube = 40000 } },
+			},
+		},
+	})
+
+	local v3 = devapps.view("192.168.1.100", "", "today", t_hr15 + 30)
+	local by_app3 = {}
+	for _, a in ipairs(v3.apps or {}) do by_app3[a.name] = a end
+	check("devapps.view resolves offline custom name ENICS via ip_to_mac + names.json",
+		v3.ip == "192.168.1.100" and v3.mac == "aa:bb:cc:dd:ee:10" and v3.name == "ENICS")
+	check("devapps.view merges appstats byte floor and preserves active minutes",
+		by_app3["YouTube"] and by_app3["YouTube"].bytes == 200000 and by_app3["YouTube"].mins == 2
+		and by_app3["TikTok"] and by_app3["TikTok"].bytes == 90000 and by_app3["TikTok"].mins == 0
+		and by_app3["Bilibili"] and by_app3["Bilibili"].bytes == 37000 and by_app3["Bilibili"].mins == 2)
+	check("devapps.view marks active_now within 90s and excludes older apps",
+		by_app3["Bilibili"].active == true and by_app3["YouTube"].active == false
+		and #v3.active_now == 1 and v3.active_now[1] == "Bilibili")
+	check("devapps.view joins qos.json blocked, dscp, rule_id, and global_blocked",
+		by_app3["YouTube"].blocked == true and by_app3["YouTube"].rule_id == 11
+		and by_app3["Bilibili"].blocked == false and by_app3["Bilibili"].dscp == "af41" and by_app3["Bilibili"].rule_id == 12
+		and by_app3["TikTok"].blocked == false and by_app3["TikTok"].global_blocked == true)
+	check("devapps.view returns 24 hourly buckets with accurate 14h and 15h totals",
+		type(v3.hours) == "table" and #v3.hours == 24
+		and v3.hours[1].hour == "00" and v3.hours[24].hour == "23"
+		and v3.hours[15].hour == "14" and v3.hours[15].total_bytes == 77192 and v3.hours[15].total_mins == 3
+		and v3.hours[16].hour == "15" and v3.hours[16].total_bytes == 25000 and v3.hours[16].total_mins == 1)
+
+	local v_yday = devapps.view("", "AA:BB:CC:DD:EE:10", "yesterday", t_hr15 + 30)
+	check("devapps.view supports MAC-only lookup and yesterday appstats floor",
+		v_yday.ip == "192.168.1.100" and v_yday.name == "ENICS" and v_yday.total_bytes == 40000)
+
+	-- 15e. Rolling 7-day pruning
+	for d_off = 1, 9 do
+		local ts = t_base + d_off * 86400
+		devapps.record_batch(ts, { { ip = "192.168.1.100", app = "YouTube", bytes = 8000 } })
+	end
+	local pruned_doc = jsonm.load(da_tmp, function() return {} end)
+	local day_cnt = 0
+	for _ in pairs(pruned_doc.days or {}) do day_cnt = day_cnt + 1 end
+	check("devapps prunes rolling history to at most 7 days",
+		day_cnt == 7 and pruned_doc.days["2026-06-15"] == nil and pruned_doc.days["2026-06-24"] ~= nil)
+
+	-- 15f. apps.appstats resolves offline custom name ENICS in dev[] and per_app[], and qosadd blocks trusted proxy
+	appsm.setup({
+		APPSTAT_FILE = da_appstat,
+		APPIPS_FILE = appips_f,
+		PREFS_FILE = prefs_f,
+		QOS_FILE = qos_f,
+		KNOWN_FILE = da_known,
+		QOS_LEVELS = deps.QOS_LEVELS,
+		load_apps = deps.load_apps,
+		save_apps = deps.save_apps,
+		load_appips = deps.load_appips,
+		load_qos = deps.load_qos,
+		apply_qos = deps.apply_qos,
+		collect_devices = function() return {} end,
+		collect_devices_lite = function() return {} end,
+		load_names = function() return { ["AA:BB:CC:DD:EE:10"] = "ENICS" } end,
+		ip_to_mac = function() return { ["192.168.1.100"] = "aa:bb:cc:dd:ee:10" } end,
+		is_trusted_proxy = function(ip) return ip == "192.168.1.5" end,
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		normalize_ip = netm.normalize_ip,
+		trim = deps.trim,
+		sig_usable = deps.sig_usable,
+		ok = deps.ok,
+		err = deps.err,
+	})
+	local as_res = appsm.appstats("week")
+	check("apps.appstats resolves offline custom name ENICS in dev[] and per_app[]",
+		as_res and #as_res.dev == 1 and as_res.dev[1].name == "ENICS" and as_res.dev[1].mac == "aa:bb:cc:dd:ee:10"
+		and as_res.per_app["YouTube"] and as_res.per_app["YouTube"][1].name == "ENICS")
+	local tp_blk = appsm.qosadd("192.168.1.5", "YouTube", "block")
+	check("apps.qosadd refuses to block a trusted proxy IP",
+		tp_blk and tp_blk.success == false)
+
+	-- 15g. Dual-plane honk zora.dae routing renderer + trusted_proxies protection
+	local sample_apps = {
+		apps = {
+			{
+				name = "YouTube",
+				sigs = {
+					{ host = "youtube.com" },
+					{ host = "googlevideo.com" },
+					{ host = "bad host; inject" }, -- must be filtered out
+					{ host = "1.2.3.4" },          -- IP must be filtered out
+					{ host = "nodot" },            -- single label must be filtered out
+				},
+			},
+			{ name = "TikTok", sigs = { { host = "tiktok.com" }, { host = "tiktokcdn.com" } } },
+			{ name = "GameA", sigs = { { host = "gamea.example.com" } } },
+		},
+	}
+	local sample_qos = {
+		rules = {
+			{ id = 1, ip = "192.168.1.100", app = "YouTube", action = "block" },
+			{ id = 2, ip = "192.168.1.5", app = "YouTube", action = "block" },     -- trusted proxy: MUST skip
+			{ id = 3, ip = "192.168.1.0/24", app = "YouTube", action = "block" },  -- CIDR contains trusted proxy .5: MUST skip
+			{ id = 4, ip = "", app = "TikTok", action = "block" },
+			{ id = 5, ip = "", app = "GameA", action = "dscp", dscp = "ef" },
+		},
+	}
+	local sample_ips = { GameA = { "203.0.113.10", "198.18.0.5" } }
+	local tmap = { ["192.168.1.5"] = true }
+	local dae_body, dip_n, blk_n = devapps.render_honk_routing(
+		sample_qos, sample_ips, sample_apps,
+		function(ip) return tmap[ip] == true end,
+		tmap
+	)
+	local pos_blk = dae_body:find("sip(192.168.1.100) && domain(suffix: googlevideo.com, suffix: youtube.com) -> block", 1, true)
+	local pos_glb = dae_body:find("domain(suffix: tiktok.com, suffix: tiktokcdn.com) -> block", 1, true)
+	local pos_dip = dae_body:find("dip(203.0.113.10) && !dport(53) -> direct(must)", 1, true)
+	check("devapps.render_honk_routing emits per-device & global block rules before direct bypass",
+		dip_n == 1 and blk_n == 2
+		and pos_blk ~= nil and pos_glb ~= nil and pos_dip ~= nil
+		and pos_blk < pos_dip and pos_glb < pos_dip)
+	check("devapps.render_honk_routing never blocks trusted proxy IP or CIDR containing it and filters invalid hosts",
+		dae_body:find("192.168.1.5", 1, true) == nil
+		and dae_body:find("192.168.1.0/24", 1, true) == nil
+		and dae_body:find("inject", 1, true) == nil
+		and dae_body:find("1.2.3.4", 1, true) == nil
+		and dae_body:find("nodot", 1, true) == nil
+		and dae_body:find("198.18.0.5", 1, true) == nil)
+
+	local empty_dae, e_dip, e_blk = devapps.render_honk_routing({ rules = {} }, sample_ips, sample_apps, nil, {})
+	check("devapps.render_honk_routing reconciles cleanly to empty template when all rules removed",
+		e_dip == 0 and e_blk == 0 and empty_dae:find("no per-app QoS addresses learned yet", 1, true) ~= nil)
+end)()
+
+-- ---------- 16. Scheduled per-device per-app blocking (Phase 2) ----------
+;(function()
+	local devapps = require "zora.devapps"
+
+	-- 16a. normalize_schedule & format_schedule
+	local s_nil, e_nil = devapps.normalize_schedule(nil)
+	local s_emp, e_emp = devapps.normalize_schedule("")
+	local s_alw, e_alw = devapps.normalize_schedule("always")
+	check("devapps.normalize_schedule returns nil (no err) for nil, empty, and 'always'",
+		s_nil == nil and e_nil == nil
+		and s_emp == nil and e_emp == nil
+		and s_alw == nil and e_alw == nil
+		and devapps.format_schedule(nil) == "")
+
+	local s_def, e_def = devapps.normalize_schedule("09:00-17:00")
+	check("devapps.normalize_schedule defaults days to 1..7 and formats canonically",
+		e_def == nil and type(s_def) == "table"
+		and s_def.start == "09:00" and s_def.stop == "17:00" and #s_def.days == 7
+		and devapps.format_schedule(s_def) == "09:00-17:00@1,2,3,4,5,6,7")
+
+	local s_ov, e_ov = devapps.normalize_schedule("22:00-07:00@5,1,3,2,4,1")
+	check("devapps.normalize_schedule deduplicates & sorts days for overnight window",
+		e_ov == nil and type(s_ov) == "table"
+		and s_ov.start == "22:00" and s_ov.stop == "07:00"
+		and devapps.format_schedule(s_ov) == "22:00-07:00@1,2,3,4,5")
+
+	local s_tbl, e_tbl = devapps.normalize_schedule({ start = "21:30", ["end"] = "06:45", days = { 7, 6, 6 } })
+	check("devapps.normalize_schedule accepts table with 'end' alias",
+		e_tbl == nil and type(s_tbl) == "table"
+		and devapps.format_schedule(s_tbl) == "21:30-06:45@6,7")
+
+	local b1, eb1 = devapps.normalize_schedule("10:00-10:00")
+	local b2, eb2 = devapps.normalize_schedule("25:00-07:00")
+	local b3, eb3 = devapps.normalize_schedule("22:00-07:60")
+	local b4, eb4 = devapps.normalize_schedule("22:00-07:00@0,8")
+	local b5, eb5 = devapps.normalize_schedule("22:00-07:00@")
+	local b6, eb6 = devapps.normalize_schedule("not-a-schedule")
+	check("devapps.normalize_schedule rejects start==stop, bad times, and bad days",
+		b1 == nil and eb1 ~= nil
+		and b2 == nil and eb2 ~= nil
+		and b3 == nil and eb3 ~= nil
+		and b4 == nil and eb4 ~= nil
+		and b5 == nil and eb5 ~= nil
+		and b6 == nil and eb6 ~= nil)
+
+	-- 16b. is_schedule_active: same-day [start, stop) and overnight Mon-Fri wrap
+	-- 2026-06-15 is Monday (wday=2 -> iso_wday=1); 16=Tue, 19=Fri, 20=Sat, 21=Sun
+	local function mk_ts(day, h, m)
+		return os.time({ year = 2026, month = 6, day = day, hour = h, min = m, sec = 0 })
+	end
+	local sch_day = devapps.normalize_schedule("09:00-17:00@1,2,3,4,5")
+	check("devapps.is_schedule_active handles same-day inclusive start / exclusive end",
+		devapps.is_schedule_active(nil, mk_ts(15, 12, 0)) == true
+		and devapps.is_schedule_active(sch_day, mk_ts(15, 8, 59)) == false
+		and devapps.is_schedule_active(sch_day, mk_ts(15, 9, 0)) == true
+		and devapps.is_schedule_active(sch_day, mk_ts(15, 16, 59)) == true
+		and devapps.is_schedule_active(sch_day, mk_ts(15, 17, 0)) == false
+		and devapps.is_schedule_active(sch_day, mk_ts(20, 12, 0)) == false)
+
+	local sch_night = devapps.normalize_schedule("22:00-07:00@1,2,3,4,5")
+	check("devapps.is_schedule_active handles overnight Mon-Fri wrap accurately",
+		devapps.is_schedule_active(sch_night, mk_ts(15, 21, 59)) == false -- Mon 21:59
+		and devapps.is_schedule_active(sch_night, mk_ts(15, 23, 30)) == true  -- Mon 23:30
+		and devapps.is_schedule_active(sch_night, mk_ts(16, 1, 30)) == true   -- Tue 01:30 (Mon wrap)
+		and devapps.is_schedule_active(sch_night, mk_ts(16, 7, 0)) == false   -- Tue 07:00 (exclusive)
+		and devapps.is_schedule_active(sch_night, mk_ts(20, 1, 30)) == true   -- Sat 01:30 (Fri wrap!)
+		and devapps.is_schedule_active(sch_night, mk_ts(20, 23, 30)) == false -- Sat 23:30
+		and devapps.is_schedule_active(sch_night, mk_ts(21, 1, 30)) == false  -- Sun 01:30
+		and devapps.is_schedule_active(sch_night, mk_ts(15, 1, 30)) == false) -- Mon 01:30 (Sun not in days)
+
+	-- 16c. render_honk_routing omits inactive scheduled blocks & emits active ones
+	local s_apps = {
+		apps = {
+			{ name = "YouTube", sigs = { { host = "youtube.com" } } },
+			{ name = "TikTok", sigs = { { host = "tiktok.com" } } },
+		},
+	}
+	local s_qos = {
+		rules = {
+			{ id = 21, ip = "192.168.1.100", app = "YouTube", action = "block", schedule = sch_night },
+			{ id = 22, ip = "192.168.1.100", app = "TikTok", action = "block" }, -- always active
+		},
+	}
+	local dae_wait, _, blk_wait = devapps.render_honk_routing(s_qos, {}, s_apps, nil, {}, mk_ts(15, 14, 0))
+	local dae_act, _, blk_act = devapps.render_honk_routing(s_qos, {}, s_apps, nil, {}, mk_ts(15, 23, 30))
+	check("devapps.render_honk_routing omits inactive scheduled block and emits active one",
+		blk_wait == 1
+		and dae_wait:find("youtube.com", 1, true) == nil
+		and dae_wait:find("tiktok.com", 1, true) ~= nil
+		and blk_act == 2
+		and dae_act:find("sip(192.168.1.100) && domain(suffix: youtube.com) -> block", 1, true) ~= nil
+		and dae_act:find("sip(192.168.1.100) && domain(suffix: tiktok.com) -> block", 1, true) ~= nil)
+
+	-- 16d. schedule_signature deterministic transition detection across boundaries
+	local sig_rules = {
+		rules = {
+			{ id = 30, ip = "192.168.1.100", app = "YouTube", action = "block", schedule = sch_night },
+			{ id = 10, ip = "192.168.1.100", app = "Bilibili", action = "block", schedule = sch_day },
+			{ id = 20, ip = "192.168.1.100", app = "TikTok", action = "block" }, -- always -> omitted from sig
+		},
+	}
+	local sig_before = devapps.schedule_signature(sig_rules, mk_ts(15, 21, 59))
+	local sig_after  = devapps.schedule_signature(sig_rules, mk_ts(15, 22, 0))
+	local sig_day    = devapps.schedule_signature(sig_rules.rules, mk_ts(15, 10, 0))
+	local sig_empty  = devapps.schedule_signature({ rules = { { id = 1, app = "TikTok", action = "block" } } }, mk_ts(15, 10, 0))
+	check("devapps.schedule_signature detects transitions deterministically across window boundaries",
+		sig_before == "10:0,30:0"
+		and sig_after == "10:0,30:1"
+		and sig_day == "10:1,30:0"
+		and sig_before ~= sig_after
+		and sig_empty == "")
+
+	-- 16e. apps.qosadd in-place schedule update & apps.qoslist active_now + devapps.view schedule fields
+	local p2_dir = tmpdir .. "/devapps_p2"
+	os.execute("mkdir -p " .. p2_dir .. " 2>/dev/null")
+	local p2_qos_f = p2_dir .. "/qos.json"
+	local p2_now = mk_ts(15, 14, 0) -- Mon 14:00 (outside 22:00-07:00)
+	local p2_applied = 0
+	jsonm.save(p2_qos_f, { seq = 0, rules = {} })
+
+	appsm.setup({
+		APPSTAT_FILE = p2_dir .. "/appstats.json",
+		APPIPS_FILE = p2_dir .. "/appips.json",
+		PREFS_FILE = p2_dir .. "/prefs.json",
+		QOS_FILE = p2_qos_f,
+		KNOWN_FILE = p2_dir .. "/known.json",
+		QOS_LEVELS = deps.QOS_LEVELS,
+		load_apps = deps.load_apps,
+		save_apps = deps.save_apps,
+		load_appips = function() return {} end,
+		load_qos = function() return jsonm.load(p2_qos_f, function() return { seq = 0, rules = {} } end) end,
+		apply_qos = function() p2_applied = p2_applied + 1; return true end,
+		normalize_schedule = devapps.normalize_schedule,
+		format_schedule = devapps.format_schedule,
+		is_schedule_active = devapps.is_schedule_active,
+		now_fn = function() return p2_now end,
+		collect_devices = function() return {} end,
+		collect_devices_lite = function() return {} end,
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		normalize_ip = netm.normalize_ip,
+		trim = deps.trim,
+		sig_usable = deps.sig_usable,
+		ok = deps.ok,
+		err = deps.err,
+	})
+
+	local bad_add = appsm.qosadd("192.168.1.100", "YouTube", "block", "22:00-22:00")
+	check("apps.qosadd rejects invalid schedule on block rule",
+		bad_add and bad_add.success == false)
+
+	local r_add1 = appsm.qosadd("192.168.1.100", "YouTube", "block", "22:00-07:00@1,2,3,4,5")
+	local ql1 = appsm.qoslist()
+	check("apps.qosadd creates scheduled block rule and qoslist reports active_now=false outside window",
+		r_add1 and r_add1.success == true and r_add1.id == 1
+		and r_add1.schedule_str == "22:00-07:00@1,2,3,4,5"
+		and ql1 and #ql1.rules == 1
+		and ql1.rules[1].schedule_str == "22:00-07:00@1,2,3,4,5"
+		and ql1.rules[1].active_now == false)
+
+	p2_now = mk_ts(15, 23, 30) -- Mon 23:30 (inside 22:00-07:00)
+	local ql2 = appsm.qoslist()
+	check("apps.qoslist reports active_now=true inside scheduled window",
+		ql2 and #ql2.rules == 1 and ql2.rules[1].active_now == true)
+
+	local r_upd = appsm.qosadd("192.168.1.100", "YouTube", "block", "09:00-17:00@1,2,3,4,5")
+	local ql3 = appsm.qoslist()
+	check("apps.qosadd updates existing block rule schedule in place without duplicating",
+		r_upd and r_upd.success == true and r_upd.id == 1 and r_upd.updated == true
+		and ql3 and #ql3.rules == 1
+		and ql3.rules[1].id == 1
+		and ql3.rules[1].schedule_str == "09:00-17:00@1,2,3,4,5"
+		and ql3.rules[1].active_now == false)
+
+	local r_alw = appsm.qosadd("192.168.1.100", "YouTube", "block", "always")
+	local ql4 = appsm.qoslist()
+	check("apps.qosadd clears schedule back to always when passed 'always'",
+		r_alw and r_alw.success == true and r_alw.id == 1 and r_alw.schedule_str == ""
+		and ql4 and #ql4.rules == 1
+		and ql4.rules[1].schedule == nil and ql4.rules[1].schedule_str == ""
+		and ql4.rules[1].active_now == true and p2_applied == 3)
+
+	-- Verify devapps.view exposes schedule, schedule_str, and block_active
+	appsm.qosadd("192.168.1.100", "YouTube", "block", "22:00-07:00@1,2,3,4,5")
+	devapps.setup({
+		jsonm = jsonm,
+		DEVAPPS_TMP = p2_dir .. "/zora-devapps.json",
+		DEVAPPS_FILE = p2_dir .. "/devapps.json",
+		APPSTAT_FILE = p2_dir .. "/appstats.json",
+		KNOWN_FILE = p2_dir .. "/known.json",
+		collect_devices_lite = function() return {} end,
+		ip_to_mac = function() return { ["192.168.1.100"] = "aa:bb:cc:dd:ee:10" } end,
+		load_names = function() return {} end,
+		load_qos = function() return jsonm.load(p2_qos_f, function() return { seq = 0, rules = {} } end) end,
+		ok = deps.ok,
+		err = deps.err,
+	})
+	local vw_wait = devapps.view("192.168.1.100", "", "today", mk_ts(15, 14, 0))
+	local vw_act  = devapps.view("192.168.1.100", "", "today", mk_ts(15, 23, 30))
+	check("devapps.view exposes schedule, schedule_str, and block_active accurately",
+		vw_wait and #vw_wait.apps == 1
+		and vw_wait.apps[1].blocked == true
+		and vw_wait.apps[1].schedule_str == "22:00-07:00@1,2,3,4,5"
+		and vw_wait.apps[1].block_active == false
+		and vw_act and #vw_act.apps == 1
+		and vw_act.apps[1].block_active == true)
+end)()
+
+-- ---------- 16. Presence & trafficlive zombie-conntrack / ARP-0x0 accuracy ----------
+;(function()
+	local trm = require "zora.traffic"
+	local z_dir = tmpdir .. "/zombie_presence"
+	os.execute("mkdir -p " .. z_dir .. " 2>/dev/null")
+	local z_ptmp = z_dir .. "/zora-presence.json"
+	local z_pfile = z_dir .. "/presence.json"
+	local z_live = z_dir .. "/zora-traffic-live.json"
+	local z_hist = z_dir .. "/zora-traffic-hist.json"
+	local z_known = z_dir .. "/known_devices.json"
+	local z_limits = z_dir .. "/limits.json"
+	local z_names = z_dir .. "/names.json"
+
+	local z_now = 1766500000
+	local z_day = os.date("%Y-%m-%d", z_now)
+	local z_hkey = os.date("%Y-%m-%d %H", z_now)
+
+	jsonm.save(z_known, {
+		["aa:bb:cc:dd:ee:91"] = { first = z_now - 7200, assumed = false },
+		["aa:bb:cc:dd:ee:92"] = { first = z_now - 7200, assumed = false },
+		["aa:bb:cc:dd:ee:93"] = { first = z_now - 7200, assumed = false },
+		["aa:bb:cc:dd:ee:94"] = { first = z_now - 7200, assumed = false },
+	})
+	jsonm.save(z_hist, {
+		hours = {
+			[z_hkey] = {
+				du = 1000, dd = 1000, pu = 0, pd = 0,
+				dev = {
+					["192.168.1.192"] = { 500, 500, 0, 0 },
+					["192.168.1.193"] = { 500, 500, 0, 0 },
+				},
+			},
+		},
+		days = {
+			[z_day] = {
+				du = 1000, dd = 1000, pu = 0, pd = 0,
+				dev = {
+					["192.168.1.192"] = { 500, 500, 0, 0 },
+					["192.168.1.193"] = { 500, 500, 0, 0 },
+				},
+			},
+		},
+	})
+	jsonm.save(z_limits, { rules = {} })
+	jsonm.save(z_names, {})
+
+	-- Initial live file: all 4 devices start online (REACHABLE)
+	local function write_live(ts, bps_map, conns_map)
+		jsonm.save(z_live, { ts = ts, dt = 2, bps = bps_map, conns = conns_map })
+	end
+	write_live(z_now, {
+		["192.168.1.192"] = { du = 0, dd = 0, pu = 0, pd = 0 },
+		["192.168.1.193"] = { du = 100, dd = 200, pu = 0, pd = 0 },
+	}, {
+		["192.168.1.192"] = 5, -- zombie APNs :5223 TCP conntrack with 0 B/s
+		["192.168.1.193"] = 2,
+	})
+
+	local z_devs = {
+		{ mac = "aa:bb:cc:dd:ee:91", ip = "192.168.1.192", host = "ZombiePhone", vendor = "Apple", blocked = false },
+		{ mac = "aa:bb:cc:dd:ee:92", ip = "192.168.1.193", host = "ActiveBps",   vendor = "Apple", blocked = false },
+		{ mac = "aa:bb:cc:dd:ee:93", ip = "192.168.1.194", host = "ReachablePC", vendor = "Intel", blocked = false },
+		{ mac = "aa:bb:cc:dd:ee:94", ip = "192.168.1.195", host = "ArpingBox",   vendor = "Dell",  blocked = false },
+	}
+	local z_neigh = "192.168.1.192 lladdr aa:bb:cc:dd:ee:91 REACHABLE\n"
+		.. "192.168.1.193 lladdr aa:bb:cc:dd:ee:92 REACHABLE\n"
+		.. "192.168.1.194 lladdr aa:bb:cc:dd:ee:93 REACHABLE\n"
+		.. "192.168.1.195 lladdr aa:bb:cc:dd:ee:94 REACHABLE\n"
+	local z_l2_alive = { ["192.168.1.195"] = true }
+	local z_l2_probed = {}
+
+	presm.setup({
+		STATE_DIR = z_dir,
+		PRESENCE_TMP = z_ptmp,
+		PRESENCE_FILE = z_pfile,
+		LIVE_FILE = z_live,
+		HIST_TMP = z_hist,
+		HIST_FILE = z_hist,
+		KNOWN_FILE = z_known,
+		collect_devices_lite = function() return z_devs end,
+		read_neigh = function() return z_neigh end,
+		probe_l2_batch = function(ips)
+			local out = {}
+			for _, ip in ipairs(ips or {}) do
+				z_l2_probed[ip] = (z_l2_probed[ip] or 0) + 1
+				if z_l2_alive[ip] then out[ip] = true end
+			end
+			return out
+		end,
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		read_all = deps.read_all,
+		trim = deps.trim,
+		ok = deps.ok,
+		err = deps.err,
+		now_fn = function() return z_now end,
+	})
+
+	-- Cold sample: all 4 online
+	presm.sample(z_now)
+
+	-- .192 walks out of Wi-Fi: STALE/FAILED neigh, 0 B/s, h_delta=0, but conns=5 lingers!
+	-- .193 has STALE neigh but bps > 0 (must stay online)
+	-- .194 has REACHABLE neigh, 0 B/s (must stay online)
+	-- .195 has STALE neigh, 0 B/s, but responds to arping L2 probe (must stay online)
+	z_neigh = "192.168.1.192 lladdr aa:bb:cc:dd:ee:91 STALE\n"
+		.. "192.168.1.193 lladdr aa:bb:cc:dd:ee:92 STALE\n"
+		.. "192.168.1.194 lladdr aa:bb:cc:dd:ee:93 REACHABLE\n"
+		.. "192.168.1.195 lladdr aa:bb:cc:dd:ee:94 STALE\n"
+
+	-- +95s (past 90s grace): 1st L2 probe miss for .192, L2 probe pass for .195
+	z_now = z_now + 95
+	write_live(z_now, {
+		["192.168.1.192"] = { du = 0, dd = 0, pu = 0, pd = 0 },
+		["192.168.1.193"] = { du = 128, dd = 256, pu = 0, pd = 0 },
+	}, {
+		["192.168.1.192"] = 5,
+		["192.168.1.193"] = 2,
+	})
+	presm.sample(z_now)
+
+	-- +110s: .192 neigh turns FAILED, still conns=5 and 0 B/s -> 2nd L2 probe miss => offline
+	z_neigh = "192.168.1.192 lladdr aa:bb:cc:dd:ee:91 FAILED\n"
+		.. "192.168.1.193 lladdr aa:bb:cc:dd:ee:92 STALE\n"
+		.. "192.168.1.194 lladdr aa:bb:cc:dd:ee:93 REACHABLE\n"
+		.. "192.168.1.195 lladdr aa:bb:cc:dd:ee:94 STALE\n"
+	z_now = z_now + 15
+	write_live(z_now, {
+		["192.168.1.192"] = { du = 0, dd = 0, pu = 0, pd = 0 },
+		["192.168.1.193"] = { du = 128, dd = 256, pu = 0, pd = 0 },
+	}, {
+		["192.168.1.192"] = 5,
+		["192.168.1.193"] = 2,
+	})
+	presm.sample(z_now)
+
+	local pv_z = presm.view(z_now)
+	local zm = {}
+	for _, dv in ipairs(pv_z.devices or {}) do zm[dv.mac] = dv end
+
+	check("presence does NOT keep zombie-conntrack (conns>0, bps=0, STALE/FAILED) device online",
+		zm["aa:bb:cc:dd:ee:91"] ~= nil
+		and zm["aa:bb:cc:dd:ee:91"].online == false
+		and (z_l2_probed["192.168.1.192"] or 0) == 2)
+	check("presence keeps device online via bps>0, neigh.live=true, or arping L2 success",
+		zm["aa:bb:cc:dd:ee:92"] and zm["aa:bb:cc:dd:ee:92"].online == true
+		and zm["aa:bb:cc:dd:ee:93"] and zm["aa:bb:cc:dd:ee:93"].online == true
+		and zm["aa:bb:cc:dd:ee:94"] and zm["aa:bb:cc:dd:ee:94"].online == true
+		and (z_l2_probed["192.168.1.195"] or 0) >= 1)
+
+	-- 16b. trafficlive does NOT mark dev.online=false client online solely from conns>0 with 0 B/s
+	trm.setup({
+		HIST_TMP = z_hist,
+		HIST_FILE = z_hist,
+		LIVE_FILE = z_live,
+		LIMIT_FILE = z_limits,
+		KNOWN_FILE = z_known,
+		NAME_FILE = z_names,
+		collect_devices_lite = function()
+			return {
+				{ ip = "192.168.1.192", mac = "aa:bb:cc:dd:ee:91", host = "ZombiePhone", vendor = "Apple", online = false, blocked = false },
+				{ ip = "192.168.1.193", mac = "aa:bb:cc:dd:ee:92", host = "ActiveBps",   vendor = "Apple", online = false, blocked = false },
+				{ ip = "192.168.1.194", mac = "aa:bb:cc:dd:ee:93", host = "ReachablePC", vendor = "Intel", online = true,  blocked = false },
+			}
+		end,
+		load_names = function() return {} end,
+		ip_to_mac = function() return presm.ip_to_mac() end,
+		now_fn = function() return z_now end,
+	})
+	-- Add .194 to hist so it appears in trafficlive rows
+	jsonm.save(z_hist, {
+		hours = {
+			[z_hkey] = {
+				du = 1500, dd = 1500, pu = 0, pd = 0,
+				dev = {
+					["192.168.1.192"] = { 500, 500, 0, 0 },
+					["192.168.1.193"] = { 500, 500, 0, 0 },
+					["192.168.1.194"] = { 500, 500, 0, 0 },
+				},
+			},
+		},
+		days = {
+			[z_day] = {
+				du = 1500, dd = 1500, pu = 0, pd = 0,
+				dev = {
+					["192.168.1.192"] = { 500, 500, 0, 0 },
+					["192.168.1.193"] = { 500, 500, 0, 0 },
+					["192.168.1.194"] = { 500, 500, 0, 0 },
+				},
+			},
+		},
+	})
+	local tl_z = trm.trafficlive("today")
+	local zrow = {}
+	for _, r in ipairs(tl_z.devices or {}) do zrow[r.ip] = r end
+	check("trafficlive keeps dev.online=false client offline even when conns>0 at 0 B/s",
+		zrow["192.168.1.192"] ~= nil
+		and zrow["192.168.1.192"].conns == 5
+		and zrow["192.168.1.192"].online == false
+		and zrow["192.168.1.193"] ~= nil and zrow["192.168.1.193"].online == true
+		and zrow["192.168.1.194"] ~= nil and zrow["192.168.1.194"].online == true
+		and tl_z.summary and tl_z.summary.active_hosts == 2)
+
+	-- 16c. Structural verification for ARP Flags=0x0 filter, IDX.read_presence_online, and arping -w 2
+	local core_src = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+	local pres_src = deps.read_all("./root/usr/lib/lua/zora/presence.lua") or ""
+	check("zora.core skips /proc/net/arp Flags==0x0 and uses IDX.read_presence_online",
+		core_src:find('flags ~= "0x0"', 1, true) ~= nil
+		and core_src:find("IDX.read_presence_online = function", 1, true) ~= nil
+		and core_src:find("IDX.parse_neigh_state = function", 1, true) ~= nil)
+	check("presence.lua uses arping -w 2 for DTIM wake margin",
+		pres_src:find("arping -q -I br-lan -f -c 2 -w 2", 1, true) ~= nil)
 end)()
 
 os.execute("rm -rf " .. tmpdir .. " 2>/dev/null")

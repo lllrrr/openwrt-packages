@@ -177,6 +177,8 @@
         每个 worker 对应一个 PassWall 节点，测速时经该节点探测候选 Cloudflare IP。
         「IP 列表」留空使用第一个启用的列表；填写「DDNS 域名」的 worker 只把最优 IP 写到 Cloudflare DNS，
         留空则照旧写回 PassWall 节点。没有 worker 时使用下面的「单节点测速」。
+        探测 / 下载 URL 与「设置」页共用同一套下拉预设，选「留空 = 全局…」沿用全局设置，
+        选「自定义…」输入后回车会存为复用项。
       </p>
       <div class="grid">
         <label>单节点测速（无 worker 时使用） <select id="cfg-test-node"></select></label>
@@ -184,7 +186,7 @@
       <div class="table-wrap">
         <table class="data nodes-table workers-table">
           <thead>
-            <tr><th>PassWall 节点</th><th>CM IP 列表</th><th>DDNS 域名</th><th>探测 URL</th><th>下载 URL</th><th>操作</th></tr>
+            <tr><th>PassWall 节点</th><th>CM IP 列表</th><th>DDNS 域名</th><th>探测 URL（留空=全局）</th><th>下载 URL（留空=全局）</th><th>操作</th></tr>
           </thead>
           <tbody id="cfg-workers-body"></tbody>
         </table>

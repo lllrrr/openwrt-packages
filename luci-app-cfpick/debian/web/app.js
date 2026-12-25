@@ -1058,23 +1058,13 @@
 			tr.appendChild(ddnsCell);
 
 			const probeCell = document.createElement('td');
-			const probeUrl = document.createElement('input');
-			probeUrl.type = 'text';
-			probeUrl.value = node.probe_url || '';
-			probeUrl.placeholder = '留空 = 全局探测 URL';
-			probeUrl.spellcheck = false;
-			probeUrl.addEventListener('input', () => { node.probe_url = probeUrl.value; });
-			probeCell.appendChild(probeUrl);
+			probeCell.appendChild(nodeUrlEditor('probe_url', node.probe_url || '',
+				(v) => { node.probe_url = v; }));
 			tr.appendChild(probeCell);
 
 			const dlCell = document.createElement('td');
-			const dlInput = document.createElement('input');
-			dlInput.type = 'text';
-			dlInput.value = node.download_url || '';
-			dlInput.placeholder = '留空 = 全局下载 URL';
-			dlInput.spellcheck = false;
-			dlInput.addEventListener('input', () => { node.download_url = dlInput.value; });
-			dlCell.appendChild(dlInput);
+			dlCell.appendChild(nodeUrlEditor('download_url', node.download_url || '',
+				(v) => { node.download_url = v; }));
 			tr.appendChild(dlCell);
 
 			const statusCell = document.createElement('td');
@@ -2132,6 +2122,105 @@
 		if (!sel) return '';
 		if (sel.value === URL_CUSTOM) return custom ? (custom.value || '').trim() : '';
 		return sel.value || '';
+	}
+
+	// 节点行内的探测/下载 URL 下拉：与「设置」页的全局下拉共用同一套预设和复用项，
+	// 首项「留空 = 全局…」表示沿用全局设置；末项「自定义…」回车后存为复用项。
+	function nodeUrlEditor(kind, value, onChange) {
+		const wrap = document.createElement('div');
+		wrap.className = 'node-url';
+
+		const emptyLabel = kind === 'probe_url' ? '留空 = 全局探测 URL' : '留空 = 全局下载 URL';
+		const sel = document.createElement('select');
+		sel.dataset.nodeUrl = kind;
+
+		// 全局预设里的空值（Cloudflare 默认）在节点下行内已由「留空 = 全局…」表达。
+		const presetList = (URL_PRESETS[kind] || []).filter((pair) => pair[0] !== '');
+		const presetVals = presetList.map((pair) => pair[0]);
+		const presetOption = urlMakeOption('', emptyLabel);
+		const customOption = document.createElement('option');
+		customOption.value = URL_CUSTOM;
+		customOption.textContent = '自定义…';
+
+		const rebuild = () => {
+			sel.replaceChildren();
+			sel.appendChild(presetOption);
+			presetList.forEach(([v, l]) => sel.appendChild(urlMakeOption(v, l)));
+			urlCustomList(kind).forEach((v) => {
+				if (!v || presetVals.indexOf(v) >= 0) return;
+				sel.appendChild(urlMakeOption(v, urlLabel(v)));
+			});
+			sel.appendChild(customOption);
+		};
+		rebuild();
+
+		const setValue = (v) => {
+			v = v || '';
+			let exists = false;
+			for (const o of sel.options) if (o.value === v) { exists = true; break; }
+			if (!exists && v !== '' && v !== URL_CUSTOM)
+				sel.insertBefore(urlMakeOption(v, urlLabel(v)), sel.lastElementChild);
+			sel.value = v;
+		};
+		let current = (value || '').trim();
+		setValue(current);
+
+		const custom = document.createElement('input');
+		custom.type = 'text';
+		custom.className = 'hidden';
+		custom.spellcheck = false;
+		custom.placeholder = '输入 URL 回车保存为复用项';
+
+		const commitCustom = (notify) => {
+			const v = (custom.value || '').trim();
+			custom.classList.add('hidden');
+			custom.value = '';
+			if (!v || v === URL_CUSTOM) {
+				sel.value = current;
+				return;
+			}
+			const list = urlCustomList(kind);
+			if (list.indexOf(v) < 0) { list.push(v); urlCustomSave(kind, list); }
+			// 同类下拉都补上这个复用项，避免下次点开找不回。
+			$$('select[data-node-url="' + kind + '"]').forEach((other) => {
+				let exists = false;
+				for (const o of other.options) if (o.value === v) { exists = true; break; }
+				if (!exists) other.insertBefore(urlMakeOption(v, urlLabel(v)), other.lastElementChild);
+			});
+			current = v;
+			sel.value = v;
+			onChange(v);
+			if (notify) toast('已保存为复用项');
+		};
+
+		sel.addEventListener('change', () => {
+			if (sel.value === URL_CUSTOM) {
+				custom.classList.remove('hidden');
+				custom.value = '';
+				custom.focus();
+				return;
+			}
+			custom.classList.add('hidden');
+			custom.value = '';
+			current = sel.value || '';
+			onChange(current);
+		});
+		custom.addEventListener('keydown', (e) => {
+			if (e.key === 'Enter') { e.preventDefault(); commitCustom(true); }
+			else if (e.key === 'Escape') {
+				custom.classList.add('hidden');
+				custom.value = '';
+				sel.value = current;
+			}
+		});
+		// 点开下拉就会失焦：把已输入的 URL 静默存下来，避免选了「自定义…」却没按回车就丢。
+		custom.addEventListener('blur', () => {
+			if (!custom.classList.contains('hidden')) commitCustom(false);
+		});
+
+		wrap.appendChild(sel);
+		wrap.appendChild(custom);
+		return wrap;
 	}
 
 	function fillSettings(cfg) {

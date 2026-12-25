@@ -62,7 +62,7 @@ return baseclass.extend({
 		this.tipWarmTimer = 0;
 		this.tipIsWarm = false;
 		this.openCatEl = null;
-		this.zoraVersion = '3.2.0';
+		this.zoraVersion = '3.3.0';
 		this.updateInfo = null;
 		this._updPollTimer = 0;
 		this._updApplying = false;
@@ -603,7 +603,7 @@ return baseclass.extend({
 		var mark = E('a', {
 			'class': 'zora-mark',
 			'href': zoraUrl,
-			'data-tip': 'Zora v' + (this.zoraVersion || '3.2.0') + ' · OpenWrt 25.12',
+			'data-tip': 'Zora v' + (this.zoraVersion || '3.3.0') + ' · OpenWrt 25.12',
 			'data-dock-route': 'mark',
 			'click': function(ev) {
 				if (self.isZoraRoute()) {
@@ -788,7 +788,7 @@ return baseclass.extend({
 				'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">' +
 					'<div>' +
 						'<div id="zora-studio-title" style="font-size:16px;font-weight:700;letter-spacing:-0.02em;">' + escHtml(T('studio.appearance_title')) + '</div>' +
-						'<div id="zora-studio-sub" style="font-size:12px;color:var(--ink-muted);">Zora v' + escHtml(this.zoraVersion || '3.2.0') + ' · Light / Dark / Auto</div>' +
+						'<div id="zora-studio-sub" style="font-size:12px;color:var(--ink-muted);">Zora v' + escHtml(this.zoraVersion || '3.3.0') + ' · Light / Dark / Auto</div>' +
 					'</div>' +
 					'<button type="button" class="btn-ghost" id="zora-studio-close">' + escHtml(T('common.close')) + '</button>' +
 				'</div>' +
@@ -1230,7 +1230,7 @@ return baseclass.extend({
 		var dockRoot = document.getElementById('zora-dock-root');
 		if (dockRoot) {
 			var dockMap = {
-				mark: 'Zora v' + (this.zoraVersion || '3.2.0') + ' · OpenWrt 25.12',
+				mark: 'Zora v' + (this.zoraVersion || '3.3.0') + ' · OpenWrt 25.12',
 				dashboard: T('dock.overview'),
 				edit: T('dock.layout'),
 				network: Ltxt('网络接口', 'Network'),
@@ -1277,7 +1277,7 @@ return baseclass.extend({
 			if (el) el.textContent = val;
 		};
 		setText('zora-studio-title', T('studio.appearance_title'));
-		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.2.0') + ' · Light / Dark / Auto');
+		setText('zora-studio-sub', 'Zora v' + (this.zoraVersion || '3.3.0') + ' · Light / Dark / Auto');
 		setText('zora-studio-close', T('common.close'));
 		setText('zora-studio-lbl-theme', T('studio.theme_mode'));
 		setText('zora-studio-lbl-wallpaper', T('wallpaper.label'));
@@ -1488,8 +1488,8 @@ return baseclass.extend({
 		}).catch(function(err) {
 			self._updChecking = false;
 			self.updateInfo = self.updateInfo || {
-				current: self.zoraVersion || '3.2.0',
-				latest: self.zoraVersion || '3.2.0',
+				current: self.zoraVersion || '3.3.0',
+				latest: self.zoraVersion || '3.3.0',
 				has_update: false,
 				status: 'offline',
 				error: (err && err.message) || Ltxt('检查更新失败', 'Update check failed')
@@ -1517,7 +1517,7 @@ return baseclass.extend({
 
 		var self = this;
 		var info = this.updateInfo || {};
-		var curVer = info.current || this.zoraVersion || '3.2.0';
+		var curVer = info.current || this.zoraVersion || '3.3.0';
 		var hasUpd = !!(info.has_update && info.latest);
 		var latestVer = info.latest || curVer;
 		var st = this._updLastStatus;
@@ -1645,7 +1645,7 @@ return baseclass.extend({
 			state: 'starting',
 			progress: 5,
 			target: ver,
-			current: this.zoraVersion || '3.2.0',
+			current: this.zoraVersion || '3.3.0',
 			message: Ltxt('正在启动更新...', 'Starting update')
 		};
 		this.renderUpdateModal();
@@ -1783,7 +1783,7 @@ return baseclass.extend({
 			},
 			{
 				group: actGroup,
-				title: T('update.check') + ' (v' + (this.zoraVersion || '3.2.0') + ')',
+				title: T('update.check') + ' (v' + (this.zoraVersion || '3.3.0') + ')',
 				kbd: 'Update',
 				search: 'update upgrade version hot update check 更新 升级 版本',
 				run: function() { self.openUpdateModal(self.updateInfo); }
