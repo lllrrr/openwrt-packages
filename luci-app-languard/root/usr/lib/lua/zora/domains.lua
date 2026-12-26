@@ -13,7 +13,47 @@ local jsonm = require "zora.json"
 local M = {}
 
 local D = {}
-M.MAX_DOMAINS = 20000
+local MAX_MANUAL_DOMAINS = 5000
+
+-- Scale domain capacity to router RAM so 2 GB boxes hold full AdGuard lists without starving 128 MB devices.
+function M.adaptive_max_domains(meminfo_path)
+	local kb = nil
+	if type(meminfo_path) == "number" then
+		kb = meminfo_path
+	else
+		local p = (type(meminfo_path) == "string" and meminfo_path ~= "") and meminfo_path or "/proc/meminfo"
+		local fh = io.open(p, "r")
+		if fh then
+			for line in fh:lines() do
+				local m = line:match("^MemTotal:%s*(%d+)")
+				if m then kb = tonumber(m); break end
+			end
+			fh:close()
+		end
+	end
+	if not kb then return 30000 end
+	if kb < 262144 then return 15000 end
+	if kb < 524288 then return 30000 end
+	if kb < 1048576 then return 60000 end
+	return 150000
+end
+
+M.MAX_DOMAINS = M.adaptive_max_domains()
+
+local function max_domains()
+	return tonumber(D.MAX_DOMAINS) or M.MAX_DOMAINS
+end
+M.max_domains = max_domains
+
+-- Normalize both compact feed entries (string/number feed id) and legacy/manual table entries.
+function M.entry_meta(v)
+	local tv = type(v)
+	if tv == "table" then return v end
+	if tv == "string" or tv == "number" then
+		return { source = "feed", feed = tostring(v), since = 0, note = "" }
+	end
+	return {}
+end
 local HITS_CACHE_FILE = "/tmp/zora-dnshits-cache.json"
 local HITS_CURSOR_FILE = "/tmp/zora-dnshits-cursor.json"
 local HITS_CACHE_TTL = 3
@@ -124,11 +164,11 @@ local function resolve_block_attr(d, ldom, feed_names, sf_ok, skipped_parent)
 		if not rule then return nil end
 		if skipped_parent and skipped_parent[rule] then return nil end
 	end
-	local meta = d.names[rule]
-	local source = (type(meta) == "table" and meta.source) or "manual"
-	local feed_id = (type(meta) == "table" and meta.feed ~= nil) and tostring(meta.feed) or ""
+	local meta = M.entry_meta(d.names[rule])
+	local source = meta.source or "manual"
+	local feed_id = (meta.feed ~= nil) and tostring(meta.feed) or ""
 	local feed_name = (feed_id ~= "" and feed_names and feed_names[feed_id]) or ""
-	local note = (type(meta) == "table" and type(meta.note) == "string") and meta.note or ""
+	local note = (type(meta.note) == "string") and meta.note or ""
 	local blocked_by
 	if source == "feed" then
 		if feed_name ~= "" then
@@ -560,9 +600,10 @@ function M.adguard_status()
 	local d = M.load()
 	local now = now_ts()
 	local cnt, allow_cnt, manual_cnt, feed_cnt = 0, 0, 0, 0
-	for _, meta in pairs(d.names) do
+	for _, raw in pairs(d.names) do
 		cnt = cnt + 1
-		if type(meta) == "table" and meta.source == "feed" then
+		local meta = M.entry_meta(raw)
+		if meta.source == "feed" then
 			feed_cnt = feed_cnt + 1
 		else
 			manual_cnt = manual_cnt + 1
@@ -593,7 +634,7 @@ function M.adguard_status()
 		skipped_parent = skipped_parent,
 		serversfile_conflict = topo.serversfile_conflict,
 		upstream_available = (topo.upstream ~= ""),
-		max_domains = M.MAX_DOMAINS,
+		max_domains = max_domains(),
 		log_enabled = dns_logging(),
 		topology = topo,
 	})
@@ -1033,43 +1074,91 @@ function M.togglelog(on_)
 	return ok({ enabled = on })
 end
 
-function M.list(q)
+function M.list(q, limit)
 	local d = M.load()
 	local now = now_ts()
 	local query = trim(q):lower()
+	local lim = tonumber(limit) or 500
+	if lim < 1 then lim = 500 elseif lim > 2000 then lim = 2000 end
 	local total = 0
-	local matched = {}
-	for name, meta in pairs(d.names) do
-		total = total + 1
-		if query == "" or name:lower():find(query, 1, true) then
-			local m = type(meta) == "table" and meta or {}
-			local is_allowed = M.match_suffix(d.allow, name) ~= nil
-			matched[#matched + 1] = {
-				domain = name, since = m.since, note = m.note,
-				source = m.source or "manual", feed = m.feed,
-				allowed = is_allowed,
-				shadowed = is_allowed,
-			}
-		end
+	local matched_cnt = 0
+
+	local function build_row(name, m)
+		local is_allowed = M.match_suffix(d.allow, name) ~= nil
+		return {
+			domain = name, since = m.since, note = m.note,
+			source = m.source or "manual", feed = m.feed,
+			allowed = is_allowed,
+			shadowed = is_allowed,
+		}
 	end
-	if query ~= "" then
-		local dot_q = "." .. query
-		local function rank(dom)
-			local ld = dom:lower()
-			if ld == query then return 0 end
-			if #ld > #dot_q and ld:sub(-#dot_q) == dot_q then return 1 end
-			return 2
-		end
-		table.sort(matched, function(a, b)
-			local ra, rb = rank(a.domain), rank(b.domain)
-			if ra ~= rb then return ra < rb end
-			return (a.since or 0) > (b.since or 0)
-		end)
-	else
-		table.sort(matched, function(a, b) return (a.since or 0) > (b.since or 0) end)
-	end
+
 	local out = {}
-	for i = 1, math.min(#matched, 500) do out[i] = matched[i] end
+	if query == "" then
+		local man_rows, feed_rows = {}, {}
+		for name, raw in pairs(d.names) do
+			total = total + 1
+			matched_cnt = matched_cnt + 1
+			local m = M.entry_meta(raw)
+			if (m.source or "manual") ~= "feed" then
+				man_rows[#man_rows + 1] = build_row(name, m)
+			elseif #feed_rows < lim then
+				feed_rows[#feed_rows + 1] = build_row(name, m)
+			end
+		end
+		table.sort(man_rows, function(a, b) return (a.since or 0) > (b.since or 0) end)
+		table.sort(feed_rows, function(a, b) return (a.since or 0) > (b.since or 0) end)
+		for i = 1, #man_rows do
+			if #out >= lim then break end
+			out[#out + 1] = man_rows[i]
+		end
+		for i = 1, #feed_rows do
+			if #out >= lim then break end
+			out[#out + 1] = feed_rows[i]
+		end
+	else
+		local dot_q = "." .. query
+		local r0, r1_man, r1_feed, r2_man, r2_feed = {}, {}, {}, {}, {}
+		for name, raw in pairs(d.names) do
+			total = total + 1
+			local ld = name:lower()
+			if ld:find(query, 1, true) then
+				matched_cnt = matched_cnt + 1
+				local rk = 2
+				if ld == query then rk = 0
+				elseif #ld > #dot_q and ld:sub(-#dot_q) == dot_q then rk = 1 end
+				local m = M.entry_meta(raw)
+				local is_feed = (m.source == "feed")
+				if rk == 0 then
+					r0[#r0 + 1] = build_row(name, m)
+				elseif rk == 1 then
+					if not is_feed then
+						r1_man[#r1_man + 1] = build_row(name, m)
+					elseif #r1_feed < lim then
+						r1_feed[#r1_feed + 1] = build_row(name, m)
+					end
+				else
+					if not is_feed then
+						r2_man[#r2_man + 1] = build_row(name, m)
+					elseif #r2_feed < lim then
+						r2_feed[#r2_feed + 1] = build_row(name, m)
+					end
+				end
+			end
+		end
+		local by_since = function(a, b) return (a.since or 0) > (b.since or 0) end
+		table.sort(r1_man, by_since)
+		table.sort(r1_feed, by_since)
+		table.sort(r2_man, by_since)
+		table.sort(r2_feed, by_since)
+		for _, bucket in ipairs({ r0, r1_man, r1_feed, r2_man, r2_feed }) do
+			for i = 1, #bucket do
+				if #out >= lim then break end
+				out[#out + 1] = bucket[i]
+			end
+			if #out >= lim then break end
+		end
+	end
 
 	local allow_list = {}
 	for name, meta in pairs(d.allow) do
@@ -1083,9 +1172,9 @@ function M.list(q)
 		success = true, running = true, enabled = d.enabled,
 		paused = (pu > 0 and pu > now),
 		paused_until = (pu > 0 and pu > now) and pu or 0,
-		count = total, matched = #matched, domains = out, items = out,
+		count = total, matched = matched_cnt, domains = out, items = out,
 		allow = allow_list, allow_count = #allow_list,
-		max_domains = M.MAX_DOMAINS,
+		max_domains = max_domains(),
 		file = hosts_path(),
 		servers_file = servers_path(),
 	}
@@ -1098,16 +1187,22 @@ function M.add(name, note)
 		local d = M.load()
 		local cleared_allow = d.allow[norm] ~= nil
 		if cleared_allow then d.allow[norm] = nil end
-		if d.names[norm] then
+		if d.names[norm] ~= nil then
 			if cleared_allow then
 				M.save(d)
 				M.apply()
 			end
 			return ok({ domain = norm, duplicate = true })
 		end
-		local cnt = 0
-		for _ in pairs(d.names) do cnt = cnt + 1 end
-		if cnt >= M.MAX_DOMAINS then return err("domain list is full") end
+		-- Manual headroom: feeds filling max_domains() must never lock out manual rules.
+		local manual_cnt = 0
+		for _, raw in pairs(d.names) do
+			local m = M.entry_meta(raw)
+			if (m.source or "manual") ~= "feed" then
+				manual_cnt = manual_cnt + 1
+			end
+		end
+		if manual_cnt >= MAX_MANUAL_DOMAINS then return err("domain list is full") end
 		local clean_note = (type(note) == "string" and trim(note) ~= "") and trim(note) or nil
 		d.names[norm] = { since = now_ts(), source = "manual", note = clean_note }
 		M.save(d)
@@ -1120,7 +1215,7 @@ function M.del(name)
 	local norm = normalize_domain(name)
 	return with_lock(function()
 		local d = M.load()
-		if not d.names[norm] then return err("not in the list") end
+		if d.names[norm] == nil then return err("not in the list") end
 		d.names[norm] = nil
 		M.save(d)
 		M.apply()
@@ -1137,9 +1232,10 @@ function M.allow_add(name, note)
 		local clean_note = (type(note) == "string" and trim(note) ~= "") and trim(note) or nil
 		d.allow[norm] = { since = now_ts(), note = clean_note }
 		local had_block = false
-		if d.names[norm] then
+		if d.names[norm] ~= nil then
 			had_block = true
-			if (d.names[norm].source or "manual") ~= "feed" then
+			local m = M.entry_meta(d.names[norm])
+			if (m.source or "manual") ~= "feed" then
 				d.names[norm] = nil
 			end
 		end

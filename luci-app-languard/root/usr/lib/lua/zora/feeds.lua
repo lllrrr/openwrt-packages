@@ -17,6 +17,16 @@ function M.setup(deps)
 	D = deps or {}
 end
 
+local function entry_meta(v)
+	if D.entry_meta then return D.entry_meta(v) end
+	local tv = type(v)
+	if tv == "table" then return v end
+	if tv == "string" or tv == "number" then
+		return { source = "feed", feed = tostring(v), since = 0, note = "" }
+	end
+	return {}
+end
+
 local function load_jmap(path, shape)
 	if D.load_json_map then return D.load_json_map(path, shape) end
 	return jsonm.load(path, shape)
@@ -208,7 +218,7 @@ local function is_routing_geosite(lc)
 		or lc:match("^tld") ~= nil
 		or lc:match("%-tld$") ~= nil
 		or lc == "cn" or lc == "china-list" or lc == "direct" or lc == "proxy" or lc == "private"
-		or lc == "gfw" or lc == "greatfire"
+		or lc == "gfw" or lc:match("^greatfire") ~= nil
 		or lc == "google-registry-tld" or lc == "connectivity-check" or lc == "win-spy"
 end
 
@@ -270,13 +280,22 @@ local function merge_geosite(fd, cats)
 				if ex.curated or not ex.feed then
 					skipped = skipped + 1
 				else
+					local excl_set = {}
+					if type(ex.excluded) == "table" then
+						for _, ek in ipairs(ex.excluded) do
+							if type(ek) == "string" then
+								local nk = ek:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+								if nk ~= "" then excl_set[nk] = true end
+							end
+						end
+					end
 					local sigs = {}
 					local seen_sig = {}
 					for _, dom in ipairs(domains) do
 						local dv = tostring(dom or ""):lower():gsub("^%.+", ""):gsub("%.+$", "")
 						if dv:find(".", 1, true) then
 							local k = dv .. "|tcp|||"
-							if not seen_sig[k] then
+							if not excl_set[k] and not excl_set[dv] and not seen_sig[k] then
 								sigs[#sigs + 1] = { proto = "tcp", dport = "", host = dv, dict = "" }
 								seen_sig[k] = #sigs
 							end
@@ -296,7 +315,7 @@ local function merge_geosite(fd, cats)
 							end
 						end
 					end
-					if #sigs > 0 then
+					if #sigs > 0 or next(excl_set) ~= nil then
 						ex.sigs = sigs
 						ex.feed = fid
 						ex.generic = generic
@@ -474,19 +493,23 @@ local function fetch_feed(fd, ips, now)
 
 	local is_dom_kind = ((fd.kind or "ip") == "domain")
 	local max_dom = D.MAX_DOMAINS or 20000
-	local wanted, dn, dn_allow = {}, {}, {}
-	local n, dn_n, dn_allow_n, skipped = 0, 0, 0, 0
+	local wanted, dn, dn_allow, overflow_seen = {}, {}, {}, {}
+	local n, dn_n, dn_allow_n, skipped, raw_total = 0, 0, 0, 0, 0
 	local truncated, dom_truncated = false, false
 
 	for line in raw:gmatch("[^\r\n]+") do
 		if is_dom_kind then
 			local kind, dom = parse_adblock_line(line)
-			if kind == "block" and dom and not dn[dom] then
-				if dn_n < max_dom then
-					dn[dom] = true
-					dn_n = dn_n + 1
-				else
-					dom_truncated = true
+			if kind == "block" and dom then
+				if not dn[dom] and not overflow_seen[dom] then
+					raw_total = raw_total + 1
+					if dn_n < max_dom then
+						dn[dom] = true
+						dn_n = dn_n + 1
+					else
+						overflow_seen[dom] = true
+						dom_truncated = true
+					end
 				end
 			elseif kind == "allow" and dom and not dn_allow[dom] then
 				if dn_allow_n < 2000 then
@@ -512,11 +535,13 @@ local function fetch_feed(fd, ips, now)
 					n = n + 1
 				elseif (fd.kind or "ip") ~= "ip" and not norm then
 					local dtok = tok:lower():gsub("^%*?%.?", ""):gsub("%.$", "")
-					if D.is_domain_token(dtok) and not dn[dtok] then
+					if D.is_domain_token(dtok) and not dn[dtok] and not overflow_seen[dtok] then
+						raw_total = raw_total + 1
 						if dn_n < max_dom then
 							dn[dtok] = true
 							dn_n = dn_n + 1
 						else
+							overflow_seen[dtok] = true
 							dom_truncated = true
 						end
 					end
@@ -538,7 +563,8 @@ local function fetch_feed(fd, ips, now)
 	if is_dom_kind or dn_n > 0 then
 		local doms = D.load_domains()
 		local prev_dom = 0
-		for _, meta in pairs(doms.names or {}) do
+		for _, raw_meta in pairs(doms.names or {}) do
+			local meta = entry_meta(raw_meta)
 			if tostring(meta.feed or "") == tostring(fd.id) then prev_dom = prev_dom + 1 end
 		end
 		if prev_dom > 100 and dn_n < prev_dom / 2 then
@@ -563,7 +589,7 @@ local function fetch_feed(fd, ips, now)
 
 	fd.last = now
 	fd.last_count = is_dom_kind and dn_n or #added
-	fd.last_total = is_dom_kind and dn_n or n
+	fd.last_total = is_dom_kind and raw_total or n
 	fd.last_skipped = is_dom_kind and skipped or 0
 	fd.last_allow = is_dom_kind and dn_allow_n or 0
 	fd.last_truncated = truncated or dom_truncated
@@ -603,7 +629,9 @@ local function merge_feed_domains(fd, wanted, now, feed_allow)
 		d.allow = type(d.allow) == "table" and d.allow or {}
 		local id = tostring(fd.id)
 		local changed = 0
-		for name, meta in pairs(d.names) do
+		local compacted = false
+		for name, raw_meta in pairs(d.names) do
+			local meta = entry_meta(raw_meta)
 			if tostring(meta.feed or "") == id and not (wanted and wanted[name]) then
 				d.names[name] = nil
 				changed = changed + 1
@@ -618,10 +646,13 @@ local function merge_feed_domains(fd, wanted, now, feed_allow)
 		for _, name in ipairs(wkeys) do
 			if d.names[name] == nil then
 				if dom_cnt >= max_dom then break end
-				d.names[name] = { since = now, source = "feed", feed = id,
-				                  note = "feed: " .. fd.name }
+				-- Compact feed entry: store feed id string instead of a 101-byte object.
+				d.names[name] = id
 				dom_cnt = dom_cnt + 1
 				changed = changed + 1
+			elseif type(d.names[name]) == "table" and tostring(d.names[name].feed or "") == id then
+				d.names[name] = id
+				compacted = true
 			end
 		end
 		-- Sync feed-provided @@||allow^ exceptions tagged with feed id
@@ -640,7 +671,7 @@ local function merge_feed_domains(fd, wanted, now, feed_allow)
 				changed = changed + 1
 			end
 		end
-		if changed > 0 then D.save_domains(d) end
+		if changed > 0 or compacted then D.save_domains(d) end
 		return changed
 	end)
 	if res == nil then return 0, lerr end
@@ -708,16 +739,32 @@ function M.feedlist()
 	local dom_counts = {}
 	if D.load_domains then
 		local doms = D.load_domains()
-		for _, meta in pairs((doms and doms.names) or {}) do
-			local id = type(meta) == "table" and tostring(meta.feed or "") or ""
+		for _, raw_meta in pairs((doms and doms.names) or {}) do
+			local meta = entry_meta(raw_meta)
+			local id = tostring(meta.feed or "")
 			if id ~= "" then dom_counts[id] = (dom_counts[id] or 0) + 1 end
+		end
+	end
+	local app_counts = {}
+	if D.load_apps then
+		local apps = D.load_apps()
+		for _, a in ipairs((apps and apps.apps) or {}) do
+			local id = tostring(a.feed or "")
+			if id ~= "" then app_counts[id] = (app_counts[id] or 0) + 1 end
 		end
 	end
 	local out = {}
 	for _, fd in ipairs(f.feeds) do
 		local fid = tostring(fd.id)
 		local kind = fd.kind or "ip"
-		local imp = (kind == "domain") and (dom_counts[fid] or 0) or (counts[fid] or 0)
+		local imp
+		if kind == "domain" then
+			imp = dom_counts[fid] or 0
+		elseif kind == "geosite" or kind == "app" then
+			imp = app_counts[fid] or tonumber(fd.last_count) or 0
+		else
+			imp = counts[fid] or 0
+		end
 		out[#out + 1] = { id = fd.id, name = fd.name, url = fd.url,
 		                  enabled = fd.enabled ~= false, imported = imp,
 		                  last = fd.last, last_count = fd.last_count,
@@ -772,8 +819,9 @@ function M.feeddel(id)
 	local dchanged, derr = with_dom_lock(function()
 		local doms = D.load_domains()
 		local ch = 0
-		for name, meta in pairs(doms.names or {}) do
-			if type(meta) == "table" and tostring(meta.feed or "") == tostring(id) then
+		for name, raw_meta in pairs(doms.names or {}) do
+			local meta = entry_meta(raw_meta)
+			if tostring(meta.feed or "") == tostring(id) then
 				doms.names[name] = nil
 				ch = ch + 1
 			end
@@ -888,10 +936,12 @@ function M.feedrefresh(id)
 	D.render_rules(D.load_state())
 	D.apply_ip_delta(delta)
 	if dch > 0 then D.apply_domains() end
+	local max_dom = D.MAX_DOMAINS or 20000
 	return { success = true, running = true, added = #delta.added,
 	         removed = #delta.removed, total = delta.total, domains = dch,
 	         skipped = delta.skipped or 0,
-	         truncated = delta.truncated, cap = D.MAX_FEED_IPS }
+	         truncated = delta.truncated,
+	         cap = ((fd.kind or "ip") == "domain") and max_dom or D.MAX_FEED_IPS }
 end
 
 function M.feedset(id, interval)

@@ -16,6 +16,7 @@ local PATHS = {
 	CAPS_CACHE   = "/tmp/zora-caps-cache.json",
 	DNS_IPS      = "/tmp/zora-dns-ips.json",
 	WAN_PULSE    = "/tmp/zora-wan-pulse.json",
+	WAN_TARGET   = "/tmp/zora-wan-target.json",
 	LAN_CACHE    = "/tmp/zora-lan.json",
 	AUTODIR_DRY  = "/tmp/zora-autodirect-dry.log",
 }
@@ -837,6 +838,10 @@ local function is_autodirect_running()
 		return D.autodirect_running() and true or false
 	end
 	-- Match executable / shell-script argv only so unrelated commands referencing /tmp/zora-autodirect-dry.log never false-positive
+	local lock_pid = trim(read_all("/var/run/zora-autodirect.lock/pid") or "")
+	if lock_pid:match("^%d+$") and fs.access("/proc/" .. lock_pid) then
+		return true
+	end
 	local it = fs.dir("/proc")
 	if it then
 		for entry in it do
@@ -856,16 +861,69 @@ local function is_autodirect_running()
 	return trim(sys.exec("pidof zora-autodirect 2>/dev/null") or "") ~= ""
 end
 
-local function read_autodirect_cfg(sd)
-	local cfg = load_json_map(sd .. "/autodirect.json", function() return {} end)
-	if type(cfg) ~= "table" then cfg = {} end
-	local hr = tonumber(cfg.run_hour)
-	if not hr or hr < 0 or hr > 23 then
-		hr = 2
-	else
-		hr = math.floor(hr)
+local function chmod_644(path)
+	-- nixio.fs.chmod parses mode strings as octal; numeric 420 would set 0420
+	local okc, r = pcall(fs.chmod, path, "644")
+	if not okc or not r then
+		os.execute("chmod 644 " .. shq(path) .. " >/dev/null 2>&1")
 	end
-	return cfg, (cfg.enabled == true), hr
+end
+
+local function clamp_int(v, lo, hi, def)
+	local n = is_finite_num(v)
+	if not n then return def end
+	n = math.floor(n)
+	if n < lo then return lo end
+	if n > hi then return hi end
+	return n
+end
+
+local function clamp_num(v, lo, hi, def)
+	local n = is_finite_num(v)
+	if not n then return def end
+	if n < lo then return lo end
+	if n > hi then return hi end
+	return n
+end
+
+local function norm_autodirect_exclude(v)
+	local out, seen = {}, {}
+	if type(v) ~= "table" then return out end
+	for _, item in ipairs(v) do
+		if type(item) == "string" then
+			local s = trim(item):lower()
+			if s ~= "" and #s <= 128
+				and s:find(".", 1, true)
+				and not s:find("..", 1, true)
+				and s:match("^[%w%.%-]+$")
+				and s:match("^[%w]") and s:match("[%w]$")
+				and not seen[s] then
+				seen[s] = true
+				out[#out + 1] = s
+			end
+		end
+	end
+	return out
+end
+
+local function norm_autodirect_cfg(raw)
+	if type(raw) ~= "table" then raw = {} end
+	return {
+		enabled       = (raw.enabled == true),
+		run_hour      = clamp_int(raw.run_hour, 0, 23, 2),
+		max_new       = clamp_int(raw.max_new, 1, 200, 40),
+		retest_max    = clamp_int(raw.retest_max, 0, 100, 10),
+		retry_days    = clamp_int(raw.retry_days, 1, 90, 7),
+		tls_max       = clamp_num(raw.tls_max, 0.5, 30, 5),
+		probe_timeout = clamp_int(raw.probe_timeout, 3, 60, 12),
+		exclude       = norm_autodirect_exclude(raw.exclude),
+	}
+end
+
+local function read_autodirect_cfg(sd)
+	local raw = load_json_map(sd .. "/autodirect.json", function() return {} end)
+	local cfg = norm_autodirect_cfg(raw)
+	return cfg, cfg.enabled, cfg.run_hour
 end
 
 local function read_autodirect_dry()
@@ -881,7 +939,7 @@ end
 
 local function build_autodirectview(caps)
 	local sd = sdir()
-	local _, ad_enabled, ad_hour = read_autodirect_cfg(sd)
+	local ad_cfg, ad_enabled, ad_hour = read_autodirect_cfg(sd)
 	local dry_info = read_autodirect_dry()
 
 	if not caps.proxy_active then
@@ -892,6 +950,7 @@ local function build_autodirectview(caps)
 			reason = "未检测到 Honk / OpenClash / sing-box 代理内核，暂无兜底分流数据",
 			enabled = ad_enabled,
 			run_hour = ad_hour,
+			config = ad_cfg,
 			dry_run = dry_info,
 			candidates = {},
 			priorities = {},
@@ -972,6 +1031,7 @@ local function build_autodirectview(caps)
 		reason = caps.autodirect_reason or "",
 		enabled = ad_enabled,
 		run_hour = ad_hour,
+		config = ad_cfg,
 		dry_run = dry_info,
 		candidates = candidates,
 		priorities = pri_list,
@@ -992,11 +1052,92 @@ function M.autodirectact(action, target)
 	action = tostring(action or "")
 	if action ~= "prioritize" and action ~= "unprioritize"
 		and action ~= "ignore" and action ~= "dry_run"
-		and action ~= "set_enabled" and action ~= "set_hour" then
+		and action ~= "run"
+		and action ~= "set_enabled" and action ~= "set_hour"
+		and action ~= "set_config" then
 		return err("invalid action")
 	end
 
 	local sd = sdir()
+
+	if action == "set_config" then
+		local p = target
+		if type(p) == "string" then
+			if p == "" or #p > 8192 then return err("invalid config payload") end
+			local okp, parsed = pcall(jsonc.parse, p)
+			if not okp or type(parsed) ~= "table" then
+				return err("invalid JSON")
+			end
+			p = parsed
+		end
+		if type(p) ~= "table" then
+			return err("invalid config payload")
+		end
+		local cpath = sd .. "/autodirect.json"
+		local lk = jsonm.lock(cpath, 5)
+		if not lk then return err("busy") end
+		local raw = load_json_map(cpath, function() return {} end)
+		if type(raw) ~= "table" then raw = {} end
+
+		if p.enabled ~= nil then
+			if type(p.enabled) == "boolean" then
+				raw.enabled = p.enabled
+			elseif p.enabled == 1 or p.enabled == "1" or p.enabled == "true" then
+				raw.enabled = true
+			elseif p.enabled == 0 or p.enabled == "0" or p.enabled == "false" then
+				raw.enabled = false
+			else
+				jsonm.unlock(lk)
+				return err("invalid enabled value")
+			end
+		end
+		if p.run_hour ~= nil then
+			local v = is_finite_num(p.run_hour)
+			if not v then jsonm.unlock(lk); return err("invalid run_hour") end
+			raw.run_hour = clamp_int(v, 0, 23, 2)
+		end
+		if p.max_new ~= nil then
+			local v = is_finite_num(p.max_new)
+			if not v then jsonm.unlock(lk); return err("invalid max_new") end
+			raw.max_new = clamp_int(v, 1, 200, 40)
+		end
+		if p.retest_max ~= nil then
+			local v = is_finite_num(p.retest_max)
+			if not v then jsonm.unlock(lk); return err("invalid retest_max") end
+			raw.retest_max = clamp_int(v, 0, 100, 10)
+		end
+		if p.retry_days ~= nil then
+			local v = is_finite_num(p.retry_days)
+			if not v then jsonm.unlock(lk); return err("invalid retry_days") end
+			raw.retry_days = clamp_int(v, 1, 90, 7)
+		end
+		if p.tls_max ~= nil then
+			local v = is_finite_num(p.tls_max)
+			if not v then jsonm.unlock(lk); return err("invalid tls_max") end
+			raw.tls_max = clamp_num(v, 0.5, 30, 5)
+		end
+		if p.probe_timeout ~= nil then
+			local v = is_finite_num(p.probe_timeout)
+			if not v then jsonm.unlock(lk); return err("invalid probe_timeout") end
+			raw.probe_timeout = clamp_int(v, 3, 60, 12)
+		end
+		if p.exclude ~= nil then
+			if type(p.exclude) ~= "table" then
+				jsonm.unlock(lk)
+				return err("invalid exclude list")
+			end
+			raw.exclude = norm_autodirect_exclude(p.exclude)
+		end
+
+		local cfg = norm_autodirect_cfg(raw)
+		for k, v in pairs(cfg) do raw[k] = v end
+
+		local saved = save_json_map(cpath, raw)
+		if saved then chmod_644(cpath) end
+		jsonm.unlock(lk)
+		if not saved then return err("cannot save autodirect config") end
+		return ok({ config = cfg, enabled = cfg.enabled, run_hour = cfg.run_hour })
+	end
 
 	if action == "set_enabled" then
 		local v = trim(tostring(target or "")):lower()
@@ -1017,6 +1158,7 @@ function M.autodirectact(action, target)
 		if type(cfg) ~= "table" then cfg = {} end
 		cfg.enabled = en
 		local saved = save_json_map(cpath, cfg)
+		if saved then chmod_644(cpath) end
 		jsonm.unlock(lk)
 		if not saved then return err("cannot save autodirect config") end
 		return ok({ ok = true, action = "set_enabled", enabled = en })
@@ -1040,6 +1182,7 @@ function M.autodirectact(action, target)
 		if type(cfg) ~= "table" then cfg = {} end
 		cfg.run_hour = hr
 		local saved = save_json_map(cpath, cfg)
+		if saved then chmod_644(cpath) end
 		jsonm.unlock(lk)
 		if not saved then return err("cannot save autodirect config") end
 		return ok({ ok = true, action = "set_hour", run_hour = hr })
@@ -1114,6 +1257,19 @@ function M.autodirectact(action, target)
 		jsonm.unlock(lk)
 		if not saved then return err("cannot save final_seen") end
 		return ok({ action = "ignore", target = target })
+	end
+
+	if action == "run" then
+		if not caps.autodirect then
+			return err(caps.autodirect_reason ~= "" and caps.autodirect_reason or "AutoDirect 不可用")
+		end
+		if is_autodirect_running() then
+			return err("AutoDirect 正在运行中，请稍候")
+		end
+		os.execute(string.format(
+			"nice -n 19 /usr/sbin/zora-autodirect run >> %s 2>&1 &",
+			shq(sd .. "/autodirect.log")))
+		return ok({ started = true })
 	end
 
 	-- dry_run
@@ -1313,7 +1469,133 @@ local function ubus_iface_status(name)
 	return nil
 end
 
-local function probe_local_dns_ms(seed)
+local function is_valid_nonloopback_ipv4(ip)
+	if type(ip) ~= "string" or ip == "" then return false end
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	if not a or not b or not c or not d then return false end
+	if a > 255 or b > 255 or c > 255 or d > 255 then return false end
+	if a == 127 or a == 0 then return false end
+	return true
+end
+
+local function parse_honk_upstream_dns(raw)
+	if type(raw) ~= "string" or raw == "" then return nil end
+	local lines = {}
+	for line in (raw .. "\n"):gmatch("([^\n]*)\n") do
+		lines[#lines + 1] = (line:gsub("#.*$", ""))
+	end
+	local clean = table.concat(lines, "\n")
+	local depth, dns_depth, up_depth = 0, nil, nil
+	for seg, br in clean:gmatch("([^{}]*)([{}]?)") do
+		if seg == "" and br == "" then break end
+		if up_depth ~= nil then
+			for ip in seg:gmatch("udp://(%d+%.%d+%.%d+%.%d+):53") do
+				if is_valid_nonloopback_ipv4(ip) then return ip end
+			end
+		end
+		if br == "{" then
+			depth = depth + 1
+			if dns_depth == nil and (seg:match("^%s*dns%s*$") or seg:match("[%s;]dns%s*$")) then
+				dns_depth = depth
+			elseif dns_depth ~= nil and up_depth == nil
+				and (seg:match("^%s*upstream%s*$") or seg:match("[%s;]upstream%s*$")) then
+				up_depth = depth
+			end
+		elseif br == "}" then
+			if up_depth ~= nil and depth == up_depth then up_depth = nil end
+			if dns_depth ~= nil and depth == dns_depth then dns_depth = nil end
+			if depth > 0 then depth = depth - 1 end
+		end
+	end
+	return nil
+end
+
+local function parse_resolv_dns(raw)
+	if type(raw) ~= "string" or raw == "" then return nil end
+	for line in raw:gmatch("[^\n]+") do
+		local clean = (line:gsub("#.*$", ""))
+		local ip = clean:match("^%s*nameserver%s+(%d+%.%d+%.%d+%.%d+)%s*$")
+		if ip and is_valid_nonloopback_ipv4(ip) then
+			return ip
+		end
+	end
+	return nil
+end
+
+function M.discover_upstream_dns(opts)
+	opts = type(opts) == "table" and opts or {}
+	local honk_cfg = opts.honk_config or D.HONK_CONFIG or "/etc/honk/config.dae"
+	local resolv_auto = opts.resolv_auto or D.RESOLV_AUTO or "/tmp/resolv.conf.d/resolv.conf.auto"
+	local resolv_conf = opts.resolv_conf or D.RESOLV_CONF or "/etc/resolv.conf"
+
+	local ip = parse_honk_upstream_dns(read_all(honk_cfg))
+	if ip then return ip end
+	ip = parse_resolv_dns(read_all(resolv_auto))
+	if ip then return ip end
+	ip = parse_resolv_dns(read_all(resolv_conf))
+	if ip then return ip end
+	return "223.5.5.5"
+end
+
+local function discover_wan_gateway(wan_st)
+	if type(wan_st) == "table" then
+		local v4 = wan_st["ipv4-address"]
+		if type(v4) == "table" and type(v4[1]) == "table" then
+			local ptp = tostring(v4[1].ptpaddress or "")
+			if is_valid_nonloopback_ipv4(ptp) then return ptp end
+		end
+		local routes = wan_st.route
+		if type(routes) == "table" then
+			for _, rt in ipairs(routes) do
+				if type(rt) == "table" and tostring(rt.target or "") == "0.0.0.0"
+					and (tonumber(rt.mask) or -1) == 0 then
+					local nh = tostring(rt.nexthop or "")
+					if is_valid_nonloopback_ipv4(nh) then return nh end
+				end
+			end
+		end
+	end
+	local out = sys.exec("ip -4 route show default 2>/dev/null") or ""
+	local gw = out:match("default%s+via%s+(%d+%.%d+%.%d+%.%d+)")
+	if gw and is_valid_nonloopback_ipv4(gw) then return gw end
+	return nil
+end
+
+local function ping_responds(ip)
+	if not is_valid_nonloopback_ipv4(ip) then return false end
+	local out = sys.exec("ping -c 1 -W 1 " .. shq(ip) .. " 2>/dev/null") or ""
+	return out:match("time=([%d%.]+)") ~= nil
+end
+
+local function discover_wan_target(isp_dns, wan_st, now)
+	now = tonumber(now) or os.time()
+	local cache_path = D.WAN_TARGET_FILE or PATHS.WAN_TARGET
+	local gw_ip = discover_wan_gateway(wan_st)
+	local cached = load_json_map(cache_path, function() return nil end)
+	if type(cached) == "table"
+		and is_valid_nonloopback_ipv4(cached.ip)
+		and type(cached.label) == "string" and cached.label ~= ""
+		and (now - (tonumber(cached.ts) or 0)) >= 0
+		and (now - (tonumber(cached.ts) or 0)) < 600 then
+		-- Re-probe if PPPoE re-dialed to a different BRAS gateway IP
+		if cached.label ~= "WAN GW" or not gw_ip or gw_ip == cached.ip then
+			return cached.ip, cached.label
+		end
+	end
+
+	local ip, label = "223.5.5.5", "Public"
+	if gw_ip and ping_responds(gw_ip) then
+		ip, label = gw_ip, "WAN GW"
+	elseif isp_dns and isp_dns ~= "" and isp_dns ~= "223.5.5.5" and ping_responds(isp_dns) then
+		ip, label = isp_dns, "ISP DNS"
+	end
+	save_json_map(cache_path, { ip = ip, label = label, ts = now })
+	return ip, label
+end
+
+local function probe_local_dns_ms(seed, target_ip)
+	local dst = (type(target_ip) == "string" and target_ip ~= "") and target_ip or "127.0.0.1"
 	local ok_s, sock = pcall(nixio.socket, "inet", "dgram")
 	if not ok_s or not sock then return nil end
 
@@ -1329,7 +1611,7 @@ local function probe_local_dns_ms(seed)
 	local ok_run = pcall(function()
 		pcall(function() sock:setsockopt("socket", "rcvtimeo", 1, 0) end)
 		local s1, us1 = nixio.gettimeofday()
-		local sent = sock:sendto(pkt, "127.0.0.1", 53)
+		local sent = sock:sendto(pkt, dst, 53)
 		if not sent then return end
 
 		local ready = true
@@ -1424,18 +1706,25 @@ function M.wanpulse_sample()
 		end
 	end
 
-	local ping_out = sys.exec("ping -c 1 -W 2 223.5.5.5 2>/dev/null") or ""
+	local isp_dns = M.discover_upstream_dns()
+	local wan_target, wan_target_label = discover_wan_target(isp_dns, wan_st, now)
+	local ping_out = sys.exec("ping -c 1 -W 2 " .. shq(wan_target) .. " 2>/dev/null") or ""
 	local ping_ms = ping_out:match("time=([%d%.]+)")
 	local cn_ms = ping_ms and (math.floor((tonumber(ping_ms) or 0) * 10 + 0.5) / 10) or nil
 	local cn_loss = cn_ms and 0 or 1
 
-	local dns_ms = probe_local_dns_ms(now)
+	local dns_ms = probe_local_dns_ms(now, isp_dns)
 
-	local proxy_ms = nil
+	local proxy_ms, proxy_target = nil, ""
 	if caps.proxy_active then
 		local p = get_proxy().detect(false)
-		local pms = get_proxy().probe_proxy_latency(p)
+		local pms, psrc = get_proxy().probe_proxy_latency(p)
 		proxy_ms = pms
+		if type(psrc) == "string" and psrc ~= "" then
+			proxy_target = psrc
+		elseif type(psrc) == "table" and type(psrc.node) == "string" and psrc.node ~= "" then
+			proxy_target = psrc.node
+		end
 	end
 
 	local q11_drops = nil
@@ -1483,6 +1772,10 @@ function M.wanpulse_sample()
 	doc.wan_uptime = wan_uptime
 	doc.wan_ip = wan_ip
 	doc.wan_ip6 = wan_ip6
+	doc.wan_target = wan_target
+	doc.wan_target_label = wan_target_label
+	doc.dns_target = isp_dns .. ":53"
+	doc.proxy_target = proxy_target
 	doc.jitter_ms = jitter_ms
 	doc.loss_pct = loss_pct
 	doc.latest = sample
@@ -1495,6 +1788,16 @@ local function build_wanpulse(caps)
 	local doc = load_json_map(PATHS.WAN_PULSE, function() return nil end)
 	if not doc or type(doc.samples) ~= "table" or #doc.samples == 0 then
 		doc = M.wanpulse_sample()
+	end
+	if not doc.wan_target or doc.wan_target == "" then
+		doc.wan_target = "223.5.5.5"
+		doc.wan_target_label = doc.wan_target_label or "Public"
+	end
+	if not doc.dns_target or doc.dns_target == "" then
+		doc.dns_target = M.discover_upstream_dns() .. ":53"
+	end
+	if doc.proxy_target == nil then
+		doc.proxy_target = ""
 	end
 	doc.proxy_active = caps.proxy_active and true or false
 	doc.proxy_label = caps.proxy_label
@@ -1589,13 +1892,14 @@ function M.ingressradar()
 					note = meta.note or "",
 					source = meta.source or "manual",
 					ts = ts,
+					expires = meta.expires,
 				}
 			end
 		end
 	end
 	table.sort(block_arr, function(a, b) return a.ts > b.ts end)
 	local recent_blocks = {}
-	for i = 1, math.min(15, #block_arr) do
+	for i = 1, math.min(50, #block_arr) do
 		local b = block_arr[i]
 		b.cc = geo_country(b.ip)
 		recent_blocks[i] = b

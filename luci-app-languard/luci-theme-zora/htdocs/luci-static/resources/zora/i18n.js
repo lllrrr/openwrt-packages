@@ -34,7 +34,7 @@ var DICT = {
 		'card.autodirect.badge': 'AutoDirect',
 		'card.events.badge': '准入 · 拦截 · 审计',
 		'card.dns_radar.badge': 'Dnsmasq · 学习池',
-		'card.groups_curfew.badge': '分组 · 宵禁',
+		'card.groups_curfew.badge': '分组管控',
 		'card.qos.badge': 'HFSC · CAKE',
 
 		// 14 Card Descriptions (1-line factual, no buzzwords)
@@ -50,7 +50,7 @@ var DICT = {
 		'card.autodirect.desc': '捕获落入 Final 兜底组的疑似直连域名，支持加入直连优先或忽略',
 		'card.events.desc': '内核集合同步状态、新设备准入收件箱、24h 攻击来源与拦截审计日志',
 		'card.dns_radar.desc': '拦截域名命中排行、被动 DNS 国内解析样本与 DNSSEC 状态',
-		'card.groups_curfew.desc': '按分组管理终端，支持定时断网宵禁与端口管控模板',
+		'card.groups_curfew.desc': '按分组管控终端，支持永久断网、定时断网策略与端口模板',
 		'card.qos.desc': '5 级 HFSC/CAKE 队列统计、活跃流 DSCP 分布与直连标记命中明细',
 
 		// Navigation & Topbar
@@ -400,7 +400,7 @@ var DICT = {
 		'card.autodirect.badge': 'AutoDirect',
 		'card.events.badge': 'Sync · Inbox · Audit',
 		'card.dns_radar.badge': 'Dnsmasq · Pool',
-		'card.groups_curfew.badge': 'Policy · Timer',
+		'card.groups_curfew.badge': 'Device Groups',
 		'card.qos.badge': 'HFSC · CAKE',
 
 		// 14 Card Descriptions (1-line factual, no buzzwords)
@@ -416,7 +416,7 @@ var DICT = {
 		'card.autodirect.desc': 'Captures likely domestic domains hitting the Final fallback for direct promotion or ignore',
 		'card.events.desc': 'Kernel set sync status, unknown device inbox, 24h attack sources, and block audit log',
 		'card.dns_radar.desc': 'Blocked domain hit ranking, passive domestic DNS samples, and DNSSEC status',
-		'card.groups_curfew.desc': 'Device grouping with scheduled curfew timers and port restriction templates',
+		'card.groups_curfew.desc': 'Manage device groups with permanent block, scheduled block profiles, and port rules',
 		'card.qos.desc': '5-tier HFSC/CAKE queue stats, active DSCP distribution, and direct marking hits',
 
 		// Navigation & Topbar

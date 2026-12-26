@@ -149,7 +149,6 @@ case "${1:-}" in
 		printf '"prewarm_read":{},'
 			printf '"prewarm_save":{"enabled":"boolean","warm_keeper":"boolean","protocol":"string","server":"string","port":"number","interval":"number","content":"string"},'
 			printf '"prewarm_run":{},'
-			printf '"prewarm_audit":{},'
 			printf '"prewarm_prune":{},'
 			printf '"prewarm_coverage":{},'
 			printf '"warm_keeper_status":{},'
@@ -161,7 +160,7 @@ case "${1:-}" in
 		printf '"service_disable":{},'
 		printf '"config_read":{},'
 		printf '"config_validate":{"content":"string"},'
-		printf '"config_save":{"content":"string","base_mtime":"string","restart":"boolean"},'
+		printf '"config_save":{"content":"string","base_mtime":"string","restart":"boolean","reload":"boolean"},'
 		printf '"settings_read":{},'
 		printf '"settings_save":{"core_repository":"string","core_bundle":"string","config_path":"string","working_dir":"string","download_proxy":"string","github_token":"string","clear_download_proxy":"boolean","clear_github_token":"boolean","log_syslog":"string","persist_core":"string","allow_core_upload":"string"},'
 		printf '"hijack_get":{},'
@@ -175,11 +174,9 @@ case "${1:-}" in
 		printf '"credentials_rotate":{},'
 		printf '"upstream_probe":{"qname":"string","qtype":"string"},'
 		printf '"core_probe":{"qname":"string","qtype":"string","addr":"string","dial_addr":"string","bootstrap":"string","outbound":"string","timeout":"string","limit":"number"},'
-		printf '"metrics_snapshot":{},'
 		printf '"stats_summary":{"since_ms":"number","until_ms":"number"},'
 		printf '"recorder_stats":{"kind":"string","since_ms":"number","until_ms":"number","bucket":"string","buckets":"number","limit":"number"},'
 		printf '"recorder_records":{"limit":"number","cursor":"string","since_ms":"number","until_ms":"number","qname":"string","qtype":"string","rcode":"string","status":"string","qname_exact":"string","client_ip":"string"},'
-		printf '"recorder_record_detail":{"id":"number"},'
 		printf '"plugin_api_get":{"action":"string","tag":"string","sub":"string","cursor":"string","limit":"number","qname":"string","answer_ip":"string","record_type":"string","status":"string","include_expired":"string"},'
 		printf '"plugin_api_mutate":{"action":"string","tag":"string","sub":"string","mode":"string","index":"number","rules_text":"string","qname":"string","answer_ip":"string","ids":"string"}'
 		printf '}\n'
@@ -218,9 +215,6 @@ case "${1:-}" in
 				;;
 			prewarm_run)
 				emit_prewarm_run
-				;;
-			prewarm_audit)
-				emit_prewarm_audit
 				;;
 			prewarm_prune)
 				emit_prewarm_prune
@@ -297,9 +291,6 @@ case "${1:-}" in
 			core_probe)
 				emit_core_probe
 				;;
-			metrics_snapshot)
-				emit_metrics_snapshot
-				;;
 			stats_summary)
 				emit_stats_summary
 				;;
@@ -308,9 +299,6 @@ case "${1:-}" in
 				;;
 			recorder_records)
 				emit_recorder_records
-				;;
-			recorder_record_detail)
-				emit_recorder_record_detail
 				;;
 			plugin_api_get)
 				emit_plugin_api get

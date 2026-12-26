@@ -373,42 +373,6 @@ prewarm_save_apply() {
 	return 0
 }
 
-# Keep the single tagged daily-rebuild line in sync with prewarm_save. init.d
-# manages the same marker on start/stop; busybox crond re-reads the crontab on
-# mtime change, so no cron restart is needed. Paths are overridable for tests.
-PREWARM_REBUILD_CRON_MARKER='# luci-app-oxidns warm-rebuild'
-sync_prewarm_rebuild_cron() {
-	local cron_dir="${OXIDNS_REBUILD_CRON_DIR:-/etc/crontabs}"
-	local cron_file="${OXIDNS_REBUILD_CRON_FILE:-$cron_dir/root}"
-	local keeper_bin="${OXIDNS_WARM_KEEPER_BIN:-/usr/libexec/oxidns-warm-keeper}"
-	local rebuild_cron=""
-	[ -d "$cron_dir" ] || return 0
-	mkdir -p "$cron_dir" 2>/dev/null || return 0
-	if command -v uci >/dev/null 2>&1; then
-		rebuild_cron="$(uci -q get oxidns.prewarm.rebuild_cron 2>/dev/null || true)"
-	fi
-	case "$rebuild_cron" in
-		0|1) ;;
-		*) rebuild_cron="$WARM_KEEPER_VALUE" ;;
-	esac
-	tmp="$(mktemp "${TMPDIR:-/tmp}/oxidns-cron.XXXXXX" 2>/dev/null)" || return 1
-	grep -v "$PREWARM_REBUILD_CRON_MARKER" "$cron_file" > "$tmp" 2>/dev/null || true
-	if [ "$ENABLED_VALUE" = "1" ] && [ "$WARM_KEEPER_VALUE" = "1" ] && \
-		[ "$rebuild_cron" = "1" ] && [ -x "$keeper_bin" ]; then
-		printf '0 4 * * * %s --rebuild %s\n' \
-			"$keeper_bin" "$PREWARM_REBUILD_CRON_MARKER" >> "$tmp" 2>/dev/null || {
-			rm -f "$tmp"
-			return 1
-		}
-	fi
-	if [ -s "$tmp" ] || [ ! -s "$cron_file" ]; then
-		mv -f "$tmp" "$cron_file" 2>/dev/null || { rm -f "$tmp"; return 1; }
-	else
-		rm -f "$tmp"
-	fi
-	return 0
-}
-
 emit_prewarm_save() {
 	INPUT="$(cat)"
 	if ! command -v uci >/dev/null 2>&1; then
@@ -603,8 +567,23 @@ emit_prewarm_save() {
 		return 1
 	fi
 	[ -n "$PREWARM_BACKUP" ] && rm -f "$PREWARM_BACKUP" 2>/dev/null || true
+	# Share init.d's single tagged-cron helper under the same directory lock.
 	PREWARM_CRON_SYNCED=1
-	sync_prewarm_rebuild_cron || PREWARM_CRON_SYNCED=0
+	PREWARM_CRON_SWITCH="$WARM_KEEPER_VALUE"
+	if command -v uci >/dev/null 2>&1; then
+		PREWARM_CRON_SWITCH="$(uci -q get oxidns.prewarm.rebuild_cron 2>/dev/null || true)"
+	fi
+	case "$PREWARM_CRON_SWITCH" in
+		0|1) ;;
+		*) PREWARM_CRON_SWITCH="$WARM_KEEPER_VALUE" ;;
+	esac
+	PREWARM_CRON_ENABLED=0
+	if [ "$ENABLED_VALUE" = "1" ] && [ "$WARM_KEEPER_VALUE" = "1" ] && \
+		[ "$PREWARM_CRON_SWITCH" = "1" ]; then
+		PREWARM_CRON_ENABLED=1
+	fi
+	sync_warm_rebuild_cron "$PREWARM_CRON_ENABLED" \
+		"${OXIDNS_WARM_KEEPER_BIN:-/usr/libexec/oxidns-warm-keeper}" || PREWARM_CRON_SYNCED=0
 
 	# Reply with the effective target: a cleared field resolves to the listener
 	# derived from config.yaml, so the UI can show exactly what will be used.
@@ -750,32 +729,6 @@ prewarm_scan_list() {
 # Read-only audit: report CN / local_domains entries in the prewarm list that
 # seq_resolve would route ahead of prewarm_pool (and therefore never warm into
 # cache_warm). probe=1 issues one dig per unknown name to classify new entries.
-emit_prewarm_audit() {
-	command -v curl >/dev/null 2>&1 || { json_error "curl_missing" "curl is not installed"; return 1; }
-	load_settings
-	load_prewarm_settings
-	PS_SRC="$(prewarm_content_path)"
-	if [ -z "$PS_SRC" ]; then
-		printf '{"ok":true,"total":0,"removed":0,"kept":0,"unknown":0,"api_errors":0,"removed_domains":[]}\n'
-		return 0
-	fi
-	PS_KEPT="$(mktemp "$TMP_ROOT/oxidns-ps-kept.XXXXXX" 2>/dev/null || true)"
-	PS_REM="$(mktemp "$TMP_ROOT/oxidns-ps-rem.XXXXXX" 2>/dev/null || true)"
-	[ -n "$PS_KEPT" ] && [ -n "$PS_REM" ] || {
-		rm -f "$PS_KEPT" "$PS_REM"; json_error "temp_unavailable" "cannot create temporary files"; return 1;
-	}
-	PS_SUMMARY="$(prewarm_scan_list "$PS_SRC" "$PS_KEPT" "$PS_REM" 1)"
-	set -- $PS_SUMMARY
-	PS_TOTAL="${1:-0}"; PS_REMOVED="${2:-0}"; PS_UNKNOWN="${3:-0}"; PS_ERRORS="${4:-0}"
-	PS_JSON=''
-	if [ -s "$PS_REM" ]; then
-		PS_JSON="$(awk '{ printf "%s\"%s\"", (n++ ? "," : ""), $0; if (n>=100) exit }' "$PS_REM")"
-	fi
-	rm -f "$PS_KEPT" "$PS_REM"
-	printf '{"ok":true,"total":%s,"removed":%s,"kept":%s,"unknown":%s,"api_errors":%s,"removed_domains":[%s]}\n' \
-		"$PS_TOTAL" "$PS_REMOVED" "$((PS_TOTAL - PS_REMOVED))" "$PS_UNKNOWN" "$PS_ERRORS" "$PS_JSON"
-}
-
 # Remove CN / local_domains entries from the fixed prewarm list and commit the
 # pruned list atomically (backup + rollback on write failure). UCI settings are
 # untouched; only prewarm.txt content changes.

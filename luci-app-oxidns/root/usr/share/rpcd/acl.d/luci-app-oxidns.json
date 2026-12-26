@@ -16,11 +16,9 @@
 					"warm_keeper_status",
 					"hijack_get",
 					"credentials_status",
-					"metrics_snapshot",
 					"stats_summary",
 					"recorder_stats",
-					"recorder_records",
-					"recorder_record_detail"
+					"recorder_records"
 				]
 			}
 		},
@@ -40,7 +38,6 @@
 					"config_save",
 					"settings_save",
 					"prewarm_save",
-					"prewarm_audit",
 					"prewarm_prune",
 					"prewarm_run",
 					"hijack_save",

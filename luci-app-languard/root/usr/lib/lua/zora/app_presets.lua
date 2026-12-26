@@ -4,7 +4,7 @@
 -- so apps do not steal each other's traffic.
 
 return {
-	version = 5,
+	version = 6,
 	presets = {
 		-- Social & Community
 		{
@@ -576,6 +576,17 @@ return {
 			hosts = {
 				"myqnapcloud.io", "qnap.com", "home-assistant.io", "nabucasa.com",
 				"hacs.xyz", "immich.cloud", "meethue.com", "tplinkcloud.com.cn",
+			},
+		},
+		{
+			name = "Cloudflare",
+			class = "cloud",
+			aliases = { "cloudflare", "cloudflare-cn", "cloudflare-ipfs" },
+			hosts = {
+				"one.one.one.one", "one.one.one", "cloudflare-dns.com", "dns.cloudflare.com",
+				"cloudflare.com", "cloudflarewarp.com", "cloudflarestatus.com",
+				"dash.cloudflare.com", "time.cloudflare.com",
+				"workers.dev", "pages.dev", "r2.cloudflarestorage.com",
 			},
 		},
 

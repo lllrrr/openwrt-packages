@@ -859,7 +859,7 @@ check("presence marks disconnected QNAP offline cleanly after 2 consecutive L2 p
 	and qnap_off == 1)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
-check("zora.version returns 3.6.1", verm == "3.6.1")
+check("zora.version returns 3.7.0", verm == "3.7.0")
 check("compare_semver equal without/with v",
 	sysm.compare_semver("3.1.0", "3.1.0") == 0
 	and sysm.compare_semver("v3.1.0", "3.1.0") == 0
@@ -880,19 +880,19 @@ sysm.setup({
 	deps = { read_all = deps.read_all, load_json_map = deps.load_json_map, save_json_map = deps.save_json_map },
 })
 check("current_version falls back to zora.version when version file missing",
-	sysm.current_version() == "3.6.1")
+	sysm.current_version() == "3.7.0")
 local vf = io.open(ver_f, "w")
 if vf then vf:write("  3.2.1 \n"); vf:close() end
 check("current_version reads and trims version file",
 	sysm.current_version() == "3.2.1")
 local vf2 = io.open(ver_f, "w")
 if vf2 then vf2:write("   \n"); vf2:close() end
-check("current_version falls back to 3.6.1 when version file is blank",
-	sysm.current_version() == "3.6.1")
+check("current_version falls back to 3.7.0 when version file is blank",
+	sysm.current_version() == "3.7.0")
 
 local ust_idle = sysm.updatestatus()
 check("updatestatus returns idle + current when status file absent",
-	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.6.1")
+	ust_idle and ust_idle.success == true and ust_idle.state == "idle" and ust_idle.current == "3.7.0")
 
 local bad_tag1 = sysm.updateapply("3.2.0; rm -rf /")
 local bad_tag2 = sysm.updateapply("$(id)")
@@ -917,9 +917,9 @@ sysm.setup({
 	},
 })
 os.execute = function() return 0 end
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.7.0\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.8.0\n"
 local ok_u1, u1 = pcall(sysm.updatecheck, true)
-mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.6.1\n"
+mock_red_line = "302 https://github.com/rheatin/zora/releases/tag/v3.7.0\n"
 local ok_u2, u2 = pcall(sysm.updatecheck, true)
 mock_red_line = "302 https://github.com/rheatin/zora/releases\n"
 local ok_u3, u3 = pcall(sysm.updatecheck, true)
@@ -928,12 +928,12 @@ local ok_u4, u4 = pcall(sysm.updatecheck, true)
 os.execute = orig_exec
 check("updatecheck 403 falls back to redirect & detects newer version",
 	ok_u1 and u1 and u1.status == "update_available" and u1.has_update == true
-	and u1.latest == "3.7.0" and u1.tag_name == "v3.7.0"
-	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.7.0"
-	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.7.0/zora-3.7.0.tar.gz"
-	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.7.0/zora-3.7.0.tar.gz.sha256")
+	and u1.latest == "3.8.0" and u1.tag_name == "v3.8.0"
+	and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.8.0"
+	and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.8.0/zora-3.8.0.tar.gz"
+	and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.8.0/zora-3.8.0.tar.gz.sha256")
 check("updatecheck 403 redirect same version reports up_to_date",
-	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.6.1")
+	ok_u2 and u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.7.0")
 check("updatecheck 403 redirect to /releases reports no_release",
 	ok_u3 and u3 and u3.status == "no_release" and u3.has_update == false)
 check("updatecheck 403 with unreachable redirect reports offline HTTP 403",
@@ -1141,8 +1141,9 @@ do
 		local st_after_feed = domm.load()
 		check("feeds.merge_feed_domains shadows allowed t.co while adding other feed domains",
 			changed == 2
-			and st_after_feed.names["t.co"] ~= nil and st_after_feed.names["t.co"].source == "feed"
-			and st_after_feed.names["new-ad.example.net"] ~= nil
+			and st_after_feed.names["t.co"] == "19"
+			and domm.entry_meta(st_after_feed.names["t.co"]).source == "feed"
+			and st_after_feed.names["new-ad.example.net"] == "19"
 			and st_after_feed.allow["t.co"] ~= nil)
 
 		-- domains.list("t.co") shows t.co in allow and marks shadowed entry in items
@@ -1833,10 +1834,21 @@ end
 					and feedm.is_routing_geosite("custom-tld") == true
 					and feedm.is_routing_geosite("apple-cn") == false)
 
-				-- Seed all curated presets (v5, 101 presets), then add legacy feed twins to verify merge_geosite pruning
+				-- Seed all curated presets (v6, 102 presets), then add legacy feed twins to verify merge_geosite pruning
 				appsm.seed_presets(curated_db, false)
-				check("app_presets bumped to version 5 with 101 curated presets",
-					presetsm.version == 5 and #presetsm.presets == 101 and curated_db.preset_ver == 5)
+				local cf_preset = nil
+				local cf_has_1111 = false
+				for _, p in ipairs(presetsm.presets or {}) do
+					if p.name == "Cloudflare" then
+						cf_preset = p
+						for _, h in ipairs(p.hosts or {}) do
+							if h == "one.one.one.one" then cf_has_1111 = true end
+						end
+					end
+				end
+				check("app_presets bumped to version 6 with 102 curated presets including Cloudflare (one.one.one.one)",
+					presetsm.version == 6 and #presetsm.presets == 102 and curated_db.preset_ver == 6
+					and cf_preset ~= nil and cf_has_1111 == true)
 
 				curated_db.seq = curated_db.seq + 1
 				curated_db.apps[#curated_db.apps + 1] = {
@@ -2168,9 +2180,9 @@ end)()
 			check("tagview parser formats unknown dscp as hex 0x%02x",
 				top_flows[6].dscp == 3 and top_flows[6].dscp_name == "0x03" and top_flows[6].bytes == 250)
 
-			-- 13b. Top-12 cap and descending sort on 16 marked flows
+			-- 13b. Top-30 cap and descending sort on 34 marked flows
 			local many = {}
-			for i = 1, 16 do
+			for i = 1, 34 do
 				local b_up = i * 100
 				local b_dn = i * 50
 				local mk = (i % 2 == 0) and 174 or 138 -- ef or af11
@@ -2178,7 +2190,7 @@ end)()
 					"ipv4     2 tcp      6 60 ESTABLISHED src=192.168.1.%d dst=198.51.100.%d sport=40000 dport=443 packets=2 bytes=%d src=198.51.100.%d dst=192.168.1.%d sport=443 dport=40000 packets=2 bytes=%d mark=%d zone=0 use=2",
 					10 + i, i, b_up, i, 10 + i, b_dn, mk)
 			end
-			-- Add one cs0 line with huge bytes to prove it never enters top 12
+			-- Add one cs0 line with huge bytes to prove it never enters top 30
 			many[#many + 1] = "ipv4     2 tcp      6 60 ESTABLISHED src=192.168.1.2 dst=198.51.100.99 sport=40000 dport=443 packets=99 bytes=9999999 src=198.51.100.99 dst=192.168.1.2 sport=443 dport=40000 packets=99 bytes=9999999 mark=128 zone=0 use=2"
 			local big_text = table.concat(many, "\n")
 			local _, big_total, big_top, big_marked = parse_ct(big_text:gmatch("[^\n]+"), "192.168.1.", {}, nil)
@@ -2186,10 +2198,46 @@ end)()
 			for i = 2, #big_top do
 				if big_top[i - 1].bytes < big_top[i].bytes then desc_ok = false end
 			end
-			check("tagview parser caps marked_flows at top 12 sorted descending while tracking full marked_total",
-				big_total == 17 and big_marked == 16 and #big_top == 12
-				and desc_ok and big_top[1].bytes == 2400 and big_top[1].dst == "198.51.100.16"
-				and big_top[12].bytes == 750 and big_top[12].dst == "198.51.100.5")
+			check("tagview parser caps marked_flows at top 30 sorted descending while tracking full marked_total",
+				big_total == 35 and big_marked == 34 and #big_top == 30
+				and desc_ok and big_top[1].bytes == 5100 and big_top[1].dst == "198.51.100.34"
+				and big_top[30].bytes == 750 and big_top[30].dst == "198.51.100.5")
+
+			-- 13c. Inbound WAN DNAT, inbound-to-router WAN, outbound LAN->WAN, router-originated WAN DNS, and DDNS guard
+			local nat_dns = {
+				["112.19.242.77"] = { h = "p210-imap.mail.icloud.com.cn", t = 1700000000 },
+				["116.147.152.53"] = { h = "termix.ofchar.online", t = 1700000000 },
+			}
+			local nat_wan_ips = { ["116.147.152.53"] = true }
+			local nat_sample = table.concat({
+				-- 1) Outbound LAN->WAN (SNAT reply dst is router WAN IP)
+				"ipv4     2 tcp      6 432000 ESTABLISHED src=192.168.1.113 dst=112.19.242.77 sport=54320 dport=993 packets=10 bytes=3000 src=112.19.242.77 dst=116.147.152.53 sport=993 dport=54320 packets=12 bytes=2000 [ASSURED] mark=174 zone=0 use=2",
+				-- 2) Inbound WAN DNAT P2P flow (orig dst is router WAN IP, reply src is LAN client 192.168.1.90)
+				"ipv4     2 udp      17 150 src=142.215.164.105 dst=116.147.152.53 sport=6882 dport=34567 packets=20 bytes=2000 src=192.168.1.90 dst=142.215.164.105 sport=34567 dport=6882 packets=18 bytes=2000 [ASSURED] mark=138 zone=0 use=2",
+				-- 3) Inbound-to-router WAN flow (no LAN side, orig dst is router WAN IP)
+				"ipv4     2 tcp      6 120 ESTABLISHED src=8.8.8.8 dst=116.147.152.53 sport=54321 dport=1443 packets=8 bytes=1500 src=116.147.152.53 dst=8.8.8.8 sport=1443 dport=54321 packets=8 bytes=1500 [ASSURED] mark=168 zone=0 use=2",
+				-- 4) Router-originated outbound WAN DNS flow
+				"ipv4     2 udp      17 20 src=116.147.152.53 dst=221.6.4.66 sport=45123 dport=53 packets=2 bytes=1000 src=221.6.4.66 dst=116.147.152.53 sport=53 dport=45123 packets=2 bytes=1000 [ASSURED] mark=174 zone=0 use=2",
+				-- 5) LAN flow targeting router WAN IP must never resolve router DDNS via dns_ips
+				"ipv4     2 tcp      6 60 ESTABLISHED src=192.168.1.50 dst=116.147.152.53 sport=51234 dport=1443 packets=4 bytes=500 src=116.147.152.53 dst=192.168.1.50 sport=1443 dport=51234 packets=4 bytes=500 [ASSURED] mark=138 zone=0 use=2",
+			}, "\n")
+			local _, nat_total, nat_top, nat_marked = parse_ct(nat_sample:gmatch("[^\n]+"), "192.168.1.", nat_dns, mock_apps, nat_wan_ips)
+			check("tagview NAT regression parses all 5 flows", nat_total == 5 and nat_marked == 5 and #nat_top == 5)
+			check("tagview outbound LAN->WAN resolves remote IP, dport 993, and domain",
+				nat_top[1].src == "192.168.1.113" and nat_top[1].dst == "112.19.242.77"
+				and nat_top[1].dport == 993 and nat_top[1].domain == "p210-imap.mail.icloud.com.cn")
+			check("tagview inbound WAN DNAT P2P resolves remote peer 142.215.164.105:6882 and skips router DDNS",
+				nat_top[2].src == "192.168.1.90" and nat_top[2].dst == "142.215.164.105"
+				and nat_top[2].dport == 6882 and nat_top[2].domain ~= "termix.ofchar.online" and nat_top[2].domain == "")
+			check("tagview inbound-to-router WAN resolves remote peer 8.8.8.8:1443 and skips router DDNS",
+				nat_top[3].src == "116.147.152.53" and nat_top[3].dst == "8.8.8.8"
+				and nat_top[3].dport == 1443 and nat_top[3].domain == "dns.google" and nat_top[3].domain ~= "termix.ofchar.online")
+			check("tagview router-originated WAN DNS resolves remote IP 221.6.4.66:53",
+				nat_top[4].src == "116.147.152.53" and nat_top[4].dst == "221.6.4.66"
+				and nat_top[4].dport == 53)
+			check("tagview never resolves router WAN IP via dns_ips DDNS",
+				nat_top[5].src == "192.168.1.50" and nat_top[5].dst == "116.147.152.53"
+				and nat_top[5].dport == 1443 and nat_top[5].domain == "")
 		end
 	end
 end)()
@@ -3730,7 +3778,7 @@ end)()
 end)()
 
 
--- 20. v3.6.1: Storage Retention Policy, Log Byte-Cap, Custom App Delete Guard, and Custom Wallpaper
+-- 20. v3.7.0: Storage Retention Policy, Log Byte-Cap, Custom App Delete Guard, and Custom Wallpaper
 ;(function()
 	local vdir = tmpdir .. "/v351"
 	os.execute("mkdir -p " .. vdir)
@@ -4560,7 +4608,771 @@ end)()
 		type(list_tbl) == "table" and type(list_tbl.gameqosset) == "table" and list_tbl.gameqosset.dry_run == "")
 end)()
 
--- ---------- 22. PR #11 regressions: dnshits tmpfs flush, attribution, series alignment, feedlist & QoS/AppID gating ----------
+-- ---------- 22. AppID 4-layer suffix priority, excluded tombstones, sigrestore & greatfire cleanup ----------
+;(function()
+	local appsm = require "zora.apps"
+	local feedm = require "zora.feeds"
+	local core_src = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+
+	-- 22a. Strict 4-layer suffix matching (IDX.build + IDX.suffix_match + classify_flow)
+	local s_pos = core_src:find("local function port_in(", 1, true)
+	local e_pos = core_src:find("local function lan_prefix(", 1, true)
+	local chunk = [[
+		local netm = require "zora.net"
+		local cidr_match = netm.cidr_match
+		local APPIPS_FILE = ""
+		local function load_json_map(_, def) return def() end
+		local IDX = {}
+	]] .. core_src:sub(s_pos, e_pos - 1) .. "\nreturn IDX, classify_flow\n"
+	local loader, lerr = loadstring(chunk, "zora_4layer_harness")
+	check("4-layer suffix harness compiles cleanly", loader ~= nil and lerr == nil)
+	if loader then
+		local IDX_4, classify_4 = loader()
+
+		-- Layer 0 (manual=true) beats Layer 1 (curated), Layer 2 (feed), Layer 3 (generic) even with shorter parent domain
+		local db_man = {
+			seq = 4,
+			apps = {
+				{
+					id = 1, name = "ManualOverride", class = "other", feed = "16", generic = true,
+					sigs = { { proto = "", dport = "", host = "claude.ai", dict = "", manual = true } },
+				},
+				{
+					id = 2, name = "CuratedClaude", class = "ai", curated = true, generic = false,
+					sigs = { { proto = "", dport = "", host = "downloads.claude.ai", dict = "" } },
+				},
+				{
+					id = 3, name = "FeedClaude", class = "other", feed = "16", generic = false,
+					sigs = { { proto = "tcp", dport = "", host = "downloads.claude.ai", dict = "" } },
+				},
+				{
+					id = 4, name = "GenericUmbrella", class = "other", feed = "16", generic = true,
+					sigs = { { proto = "tcp", dport = "", host = "downloads.claude.ai", dict = "" } },
+				},
+			},
+		}
+		local built_man = IDX_4.build(db_man)
+		local sm_man = IDX_4.suffix_match(built_man, "downloads.claude.ai")
+		local cf_man, conf_man = classify_4(db_man, "tcp", 443, "1.2.3.4", "downloads.claude.ai")
+		check("Layer 0 manual rule (claude.ai) beats Layer 1/2/3 longer exact subdomain (downloads.claude.ai)",
+			sm_man ~= nil and sm_man.name == "ManualOverride"
+			and cf_man ~= nil and cf_man.name == "ManualOverride" and conf_man == "high")
+
+		-- Layer 1 (curated Claude with claude.ai) beats Layer 2/3 longer subdomain (downloads.claude.ai)
+		local db_cur = {
+			seq = 3,
+			apps = {
+				{
+					id = 1, name = "Claude", class = "ai", curated = true, generic = false,
+					sigs = { { proto = "", dport = "", host = "claude.ai", dict = "" } },
+				},
+				{
+					id = 2, name = "FeedSub", class = "other", feed = "16", generic = false,
+					sigs = { { proto = "tcp", dport = "", host = "api.claude.ai", dict = "" } },
+				},
+				{
+					id = 3, name = "GenericFeed", class = "other", feed = "16", generic = true,
+					sigs = { { proto = "tcp", dport = "", host = "downloads.claude.ai", dict = "" } },
+				},
+			},
+		}
+		local built_cur = IDX_4.build(db_cur)
+		local sm_cur1 = IDX_4.suffix_match(built_cur, "downloads.claude.ai")
+		local sm_cur2 = IDX_4.suffix_match(built_cur, "api.claude.ai")
+		local cf_cur1 = classify_4(db_cur, "tcp", 443, "1.2.3.4", "downloads.claude.ai")
+		check("Layer 1 curated (claude.ai) beats Layer 2/3 feed longer subdomains (downloads/api.claude.ai)",
+			sm_cur1 ~= nil and sm_cur1.name == "Claude"
+			and sm_cur2 ~= nil and sm_cur2.name == "Claude"
+			and cf_cur1 ~= nil and cf_cur1.name == "Claude")
+
+		-- Same-layer longest-suffix wins (curated Gemini vs curated GoogleApis)
+		local db_same = {
+			seq = 2,
+			apps = {
+				{
+					id = 1, name = "GoogleApis", class = "cloud", curated = true, generic = false,
+					sigs = { { proto = "", dport = "", host = "googleapis.com", dict = "" } },
+				},
+				{
+					id = 2, name = "Gemini", class = "ai", curated = true, generic = false,
+					sigs = { { proto = "", dport = "", host = "generativelanguage.googleapis.com", dict = "" } },
+				},
+			},
+		}
+		local cf_gem = classify_4(db_same, "tcp", 443, "1.2.3.4", "v1beta.generativelanguage.googleapis.com")
+		local cf_gap = classify_4(db_same, "tcp", 443, "1.2.3.4", "storage.googleapis.com")
+		check("Same-layer longest-suffix wins (Gemini generativelanguage.googleapis.com over googleapis.com)",
+			cf_gem ~= nil and cf_gem.name == "Gemini"
+			and cf_gap ~= nil and cf_gap.name == "GoogleApis")
+
+		-- label_manual strictly beats non-manual label
+		local db_lbl = {
+			seq = 2,
+			apps = {
+				{
+					id = 1, name = "CuratedLabel", class = "other", curated = true, generic = false,
+					sigs = { { proto = "", dport = "", host = "mycorp", dict = "" } },
+				},
+				{
+					id = 2, name = "ManualLabel", class = "other", feed = "16", generic = true,
+					sigs = { { proto = "", dport = "", host = "mycorp", dict = "", manual = true } },
+				},
+			},
+		}
+		local cf_lbl = classify_4(db_lbl, "tcp", 443, "1.2.3.4", "portal.mycorp.example")
+		check("label_manual strictly beats non-manual label",
+			cf_lbl ~= nil and cf_lbl.name == "ManualLabel")
+	end
+
+	-- 22b. Persistent excluded tombstones, sigdel / sigadd / sigrestore & greatfire-* pruning
+	local ex_dir = tmpdir .. "/appid_excl"
+	os.execute("mkdir -p " .. ex_dir .. " 2>/dev/null")
+	local ex_db = {
+		seq = 3,
+		apps = {
+			{
+				id = 1, name = "CUSTOMFEED", class = "other", feed = "16", generic = false,
+				sigs = {
+					{ proto = "tcp", dport = "", host = "drop.feed.example", dict = "" },
+					{ proto = "tcp", dport = "", host = "keep.feed.example", dict = "" },
+				},
+			},
+			{
+				id = 2, name = "GREATFIRE-ANALYZER", class = "other", feed = "16", generic = false,
+				sigs = {
+					{ proto = "tcp", dport = "", host = "one.one.one.one", dict = "" },
+					{ proto = "tcp", dport = "", host = "downloads.claude.ai", dict = "" },
+				},
+			},
+			{
+				id = 3, name = "GREATFIRE-MANUAL", class = "other", feed = "16", generic = false,
+				sigs = {
+					{ proto = "tcp", dport = "", host = "custom.gf.example", dict = "", manual = true },
+				},
+			},
+		},
+	}
+	local ex_inv = 0
+	appsm.setup({
+		APPSTAT_FILE = ex_dir .. "/appstats.json",
+		APPIPS_FILE = ex_dir .. "/appips.json",
+		PREFS_FILE = ex_dir .. "/prefs.json",
+		QOS_FILE = ex_dir .. "/qos.json",
+		QOS_LEVELS = deps.QOS_LEVELS,
+		load_apps = function() return ex_db end,
+		save_apps = function(d) ex_db = d; return true end,
+		load_appips = deps.load_appips,
+		load_qos = deps.load_qos,
+		apply_qos = deps.apply_qos,
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		normalize_ip = netm.normalize_ip,
+		is_private_ip = netm.is_private_ip,
+		learn_app_ip = function() end,
+		invalidate_idx = function() ex_inv = ex_inv + 1 end,
+		trim = deps.trim,
+		sig_usable = deps.sig_usable,
+		ok = deps.ok,
+		err = deps.err,
+	})
+	feedm.setup({
+		load_apps = function() return ex_db end,
+		save_apps = function(d) ex_db = d; return true end,
+	})
+
+	check("feeds.is_routing_geosite matches greatfire-analyzer and greatfire*",
+		feedm.is_routing_geosite("greatfire-analyzer") == true
+		and feedm.is_routing_geosite("greatfire") == true
+		and feedm.is_routing_geosite("greatfire-test") == true)
+
+	appsm.seed_presets(ex_db, false)
+	local function find_app(name)
+		for _, a in ipairs(ex_db.apps or {}) do
+			if a.name == name then return a end
+		end
+		return nil
+	end
+	local function find_sig_idx(app, host)
+		for i, sg in ipairs((app and app.sigs) or {}) do
+			if sg.host == host then return i end
+		end
+		return nil
+	end
+	local function has_excl(app, key)
+		for _, ek in ipairs((app and app.excluded) or {}) do
+			if ek == key then return true end
+		end
+		return false
+	end
+
+	check("seed_presets prunes feed-owned non-curated GREATFIRE-ANALYZER (0 manual rules) while keeping manual twin",
+		find_app("GREATFIRE-ANALYZER") == nil
+		and find_app("GREATFIRE-MANUAL") ~= nil
+		and find_app("Cloudflare") ~= nil
+		and find_sig_idx(find_app("Cloudflare"), "one.one.one.one") ~= nil)
+
+	-- sigdel on curated non-manual rule records excluded tombstone; seed_presets does not resurrect it
+	local cf_app = find_app("Cloudflare")
+	local idx_1111 = find_sig_idx(cf_app, "one.one.one.one")
+	local del_cf = appsm.sigdel("Cloudflare", idx_1111)
+	appsm.seed_presets(ex_db, false)
+	local cf_after_seed = find_app("Cloudflare")
+	local sl_cf = appsm.siglist("Cloudflare")
+	check("sigdel on curated non-manual rule records excluded tombstone and survives seed_presets",
+		del_cf and del_cf.success == true and del_cf.excluded_count == 1
+		and has_excl(cf_after_seed, "one.one.one.one") == true
+		and find_sig_idx(cf_after_seed, "one.one.one.one") == nil
+		and sl_cf and type(sl_cf.excluded) == "table" and sl_cf.excluded[1] == "one.one.one.one")
+
+	-- sigdel on feed non-manual rule records excluded tombstone; merge_geosite does not resurrect it
+	local feed_app = find_app("CUSTOMFEED")
+	local idx_drop = find_sig_idx(feed_app, "drop.feed.example")
+	local del_feed = appsm.sigdel("CUSTOMFEED", idx_drop)
+	feedm.merge_geosite({ id = 16, cls = "other" }, {
+		["CUSTOMFEED"] = { "drop.feed.example", "keep.feed.example", "added.feed.example" },
+	})
+	local feed_after = find_app("CUSTOMFEED")
+	check("sigdel on feed non-manual rule records excluded tombstone and survives merge_geosite",
+		del_feed and del_feed.success == true and del_feed.excluded_count == 1
+		and has_excl(feed_after, "drop.feed.example") == true
+		and find_sig_idx(feed_after, "drop.feed.example") == nil
+		and find_sig_idx(feed_after, "keep.feed.example") ~= nil
+		and find_sig_idx(feed_after, "added.feed.example") ~= nil)
+
+	-- sigdel on manual=true rule does NOT add to excluded
+	local add_man = appsm.sigadd("Cloudflare", "", "", "manual-temp.cloudflare.test", "")
+	local idx_man = find_sig_idx(find_app("Cloudflare"), "manual-temp.cloudflare.test")
+	local del_man = appsm.sigdel("Cloudflare", idx_man)
+	check("sigdel on manual=true rule does NOT add tombstone to excluded",
+		add_man and add_man.success == true
+		and del_man and del_man.success == true
+		and has_excl(find_app("Cloudflare"), "manual-temp.cloudflare.test") == false
+		and has_excl(find_app("Cloudflare"), "one.one.one.one") == true)
+
+	-- sigadd of a previously excluded rule clears it from excluded
+	local readd_1111 = appsm.sigadd("Cloudflare", "", "", "one.one.one.one", "")
+	check("sigadd of previously excluded rule clears tombstone from excluded",
+		readd_1111 and readd_1111.success == true
+		and has_excl(find_app("Cloudflare"), "one.one.one.one") == false
+		and find_sig_idx(find_app("Cloudflare"), "one.one.one.one") ~= nil)
+
+	-- sigrestore(name) clears excluded and restores built-in preset rules immediately
+	local idx_wk = find_sig_idx(find_app("Cloudflare"), "workers.dev")
+	appsm.sigdel("Cloudflare", idx_wk)
+	local pre_restore_missing = (find_sig_idx(find_app("Cloudflare"), "workers.dev") == nil)
+		and has_excl(find_app("Cloudflare"), "workers.dev")
+	local rest_res = appsm.sigrestore("Cloudflare")
+	check("sigrestore clears excluded tombstones and restores built-in preset rules immediately",
+		pre_restore_missing == true
+		and rest_res and rest_res.success == true and rest_res.ok == true and rest_res.name == "Cloudflare"
+		and type(rest_res.excluded) == "table" and #rest_res.excluded == 0
+		and find_app("Cloudflare").excluded == nil
+		and find_sig_idx(find_app("Cloudflare"), "workers.dev") ~= nil)
+
+	-- 22c. ACL & RPC registration parity for sigrestore
+	local list_out = ""
+	local p_list = io.popen("lua ./root/usr/libexec/rpcd/zora.core list </dev/null 2>/dev/null", "r")
+	if p_list then list_out = p_list:read("*a") or ""; p_list:close() end
+	local list_tbl = jsonc.parse(list_out)
+	local function acl_has_write_22(path, method)
+		local parsed = jsonc.parse(deps.read_all(path) or "")
+		if type(parsed) ~= "table" then return false end
+		for _, v in pairs(parsed) do
+			local arr = type(v) == "table" and v.write and v.write.ubus and v.write.ubus["zora.core"]
+			if type(arr) == "table" then
+				for _, m in ipairs(arr) do
+					if m == method then return true end
+				end
+			end
+		end
+		return false
+	end
+	check("sigrestore registered in zora.core list and both ACL write lists",
+		type(list_tbl) == "table" and type(list_tbl.sigrestore) == "table" and list_tbl.sigrestore.name == ""
+		and acl_has_write_22("./root/usr/share/rpcd/acl.d/zora-core.json", "sigrestore")
+		and acl_has_write_22("./luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json", "sigrestore"))
+end)()
+
+-- ---------- 23. Group curfew: permanent block ("0"), timed ("30"), overnight ("") & batched reload ----------
+;(function()
+	local core_src = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+	local cf_s = core_src:find("function methods.curfew(", 1, true)
+	local cf_e = core_src:find("\n-- ---- port restrictions", cf_s or 1, true)
+	local ex_s = core_src:find("function methods.expire()", 1, true)
+	local ex_e = core_src:find("\n-- Called once a minute by the watcher:", ex_s or 1, true)
+	check("zora.core curfew & expire blocks located for harness",
+		cf_s ~= nil and cf_e ~= nil and cf_e > cf_s
+		and ex_s ~= nil and ex_e ~= nil and ex_e > ex_s)
+	if not (cf_s and cf_e and ex_s and ex_e) then return end
+
+	local chunk = [[
+		local d = ...
+		local methods = {}
+		local IDX = { audit = d.audit }
+		local devm = { update_state = d.update_state }
+		local fs = { unlink = d.unlink }
+		local RULE_FILE = "/tmp/zora-test-rule.nft"
+		local load_groups = d.load_groups
+		local parse_leases = d.parse_leases
+		local parse_static_hosts = d.parse_static_hosts
+		local collect_devices = d.collect_devices
+		local normalize_mac = d.normalize_mac
+		local wl_has = d.wl_has
+		local is_trusted_proxy = d.is_trusted_proxy
+		local render_rules = d.render_rules
+		local reload_firewall = d.reload_firewall
+		local load_ipstate = d.load_ipstate
+		local notify_event = d.notify_event
+		local ok = d.ok
+		local err = d.err
+	]] .. core_src:sub(cf_s, cf_e) .. "\n" .. core_src:sub(ex_s, ex_e) .. "\nreturn methods\n"
+
+	local loader, lerr = loadstring(chunk, "zora_curfew_harness")
+	check("zora.core curfew & expire harness compiles cleanly under Lua 5.1",
+		loader ~= nil and lerr == nil)
+	if not loader then return end
+
+	local state_map = {}
+	local render_calls, reload_calls = 0, 0
+	local audits = {}
+	local unlinked = {}
+
+	local m = loader({
+		load_groups = function()
+			return {
+				groups = {
+					{
+						id = 1,
+						name = "Monitor",
+						macs = {
+							"AA-BB-CC-DD-EE-01",
+							"aa:bb:cc:dd:ee:02",
+							"aa:bb:cc:dd:ee:03", -- whitelisted
+							"aa:bb:cc:dd:ee:04", -- trusted proxy IP
+							"not-a-mac",
+						},
+					},
+				},
+			}
+		end,
+		parse_leases = function()
+			return {
+				["aa:bb:cc:dd:ee:01"] = { ip = "192.168.1.101", host = "cam-1" },
+				["aa:bb:cc:dd:ee:04"] = { ip = "192.168.1.250", host = "lucky-proxy" },
+			}
+		end,
+		parse_static_hosts = function()
+			return {}
+		end,
+		collect_devices = function()
+			return {
+				{ mac = "aa:bb:cc:dd:ee:02", ip = "192.168.1.102", host = "cam-2" },
+			}
+		end,
+		normalize_mac = netm.normalize_mac,
+		wl_has = function(mac) return mac == "aa:bb:cc:dd:ee:03" end,
+		is_trusted_proxy = function(ip) return ip == "192.168.1.250" end,
+		update_state = function(fn)
+			local r = fn(state_map)
+			if r == false then return false end
+			return true
+		end,
+		audit = function(act, mac, ip, detail)
+			audits[#audits + 1] = { act = act, mac = mac, ip = ip, detail = detail }
+		end,
+		render_rules = function()
+			render_calls = render_calls + 1
+			return true
+		end,
+		reload_firewall = function()
+			reload_calls = reload_calls + 1
+		end,
+		load_ipstate = function() return {} end,
+		unlink = function(p) unlinked[#unlinked + 1] = p end,
+		notify_event = function() end,
+		ok = deps.ok,
+		err = deps.err,
+	})
+
+	-- 23a. Permanent block via explicit "0"
+	local r_perm = m.curfew(1, "0")
+	local st1 = state_map["aa:bb:cc:dd:ee:01"]
+	local st2 = state_map["aa:bb:cc:dd:ee:02"]
+	check("curfew(gid, '0') permanently blocks non-whitelisted/non-proxy MACs in 1 batched reload",
+		r_perm and r_perm.success == true and r_perm.blocked == 2
+		and r_perm.minutes == 0 and r_perm.permanent == true
+		and render_calls == 1 and reload_calls == 1
+		and st1 ~= nil and st1.expires == nil and st1.source == "curfew" and st1.ip == "192.168.1.101" and st1.host == "cam-1"
+		and st2 ~= nil and st2.expires == nil and st2.source == "curfew" and st2.ip == "192.168.1.102" and st2.host == "cam-2"
+		and state_map["aa:bb:cc:dd:ee:03"] == nil
+		and state_map["aa:bb:cc:dd:ee:04"] == nil
+		and #audits == 2 and audits[1].detail == "curfew" and audits[2].detail == "curfew")
+
+	-- Permanent curfew entries survive methods.expire()
+	local r_exp1 = m.expire()
+	check("curfew(gid, '0') permanent blocks survive methods.expire()",
+		r_exp1 and r_exp1.success == true and type(r_exp1.expired) == "table" and #r_exp1.expired == 0
+		and state_map["aa:bb:cc:dd:ee:01"] ~= nil and state_map["aa:bb:cc:dd:ee:02"] ~= nil
+		and reload_calls == 1)
+
+	-- 23b. Timed block via "30"
+	local t_before = os.time()
+	local r_30 = m.curfew(1, "30")
+	local t_after = os.time()
+	local e1 = state_map["aa:bb:cc:dd:ee:01"] and state_map["aa:bb:cc:dd:ee:01"].expires
+	local e2 = state_map["aa:bb:cc:dd:ee:02"] and state_map["aa:bb:cc:dd:ee:02"].expires
+	check("curfew(gid, '30') sets expires > now, permanent == false, and batches reload once",
+		r_30 and r_30.success == true and r_30.blocked == 2
+		and r_30.minutes == 30 and r_30.permanent == false
+		and render_calls == 2 and reload_calls == 2
+		and type(e1) == "number" and e1 >= t_before + 1800 and e1 <= t_after + 1800
+		and type(e2) == "number" and e2 >= t_before + 1800 and e2 <= t_after + 1800
+		and audits[#audits].detail == "curfew (temporary)")
+
+	-- Backdated timed entries expire cleanly
+	state_map["aa:bb:cc:dd:ee:01"].expires = t_before - 10
+	state_map["aa:bb:cc:dd:ee:02"].expires = t_before - 10
+	local r_exp2 = m.expire()
+	check("timed curfew blocks are removed by methods.expire() once expired",
+		r_exp2 and r_exp2.success == true and #r_exp2.expired == 2
+		and state_map["aa:bb:cc:dd:ee:01"] == nil and state_map["aa:bb:cc:dd:ee:02"] == nil)
+
+	-- 23c. Empty string "" preserves backward-compatible overnight 08:00 fallback
+	local t_ov = os.time()
+	local r_empty = m.curfew(1, "")
+	local ov_exp = state_map["aa:bb:cc:dd:ee:01"] and state_map["aa:bb:cc:dd:ee:01"].expires
+	check("curfew(gid, '') preserves backward-compatible overnight 08:00 fallback",
+		r_empty and r_empty.success == true and r_empty.blocked == 2
+		and type(r_empty.minutes) == "number" and r_empty.minutes >= 5
+		and r_empty.permanent == false
+		and type(ov_exp) == "number" and ov_exp > t_ov)
+
+	-- 23d. Unknown group returns error without reloading firewall
+	local reloads_before_err = reload_calls
+	local r_missing = m.curfew(999, "0")
+	check("curfew on unknown group returns error without reloading firewall",
+		r_missing and r_missing.success == false and r_missing.error == "no such group"
+		and reload_calls == reloads_before_err)
+end)()
+
+-- ---------- 24. Reusable Time Profiles, group multi-select schedule binding & cascade delete ----------
+;(function()
+	local devm_mod = require "zora.devices"
+	local core_src = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+
+	-- Verify devices.load_groups normalizes missing schedules field to {}
+	local grp_file_24 = tmpdir .. "/groups_24.json"
+	local sched_file_24 = tmpdir .. "/schedule_24.json"
+	jsonm.save(grp_file_24, { seq = 1, groups = { { id = 1, name = "Legacy", macs = { "aa:bb:cc:dd:ee:01" } } } })
+	devm_mod.setup({ groups = grp_file_24, schedule = sched_file_24 })
+	local lg24 = devm_mod.load_groups()
+	check("devices.load_groups initializes missing grp.schedules to empty table",
+		type(lg24.groups) == "table" and #lg24.groups == 1
+		and type(lg24.groups[1].schedules) == "table" and #lg24.groups[1].schedules == 0)
+
+	-- Extract real sched helpers, group methods & schedule methods from zora.core
+	local sh_s = core_src:find("local function save_sched(sc)", 1, true)
+	local sh_e = core_src:find("\n-- ============================================================\n-- Notifications", sh_s or 1, true)
+	local gr_s = core_src:find("function split_macs(v)", 1, true)
+	local gr_e = core_src:find("\n-- Curfew:", gr_s or 1, true)
+	local sm_s = core_src:find("function methods.schedlist()", 1, true)
+	local sm_e = core_src:find("\n-- End-to-end probe:", sm_s or 1, true)
+	check("zora.core schedule & group blocks located for Section 24 harness",
+		sh_s ~= nil and sh_e ~= nil and sh_e > sh_s
+		and gr_s ~= nil and gr_e ~= nil and gr_e > gr_s
+		and sm_s ~= nil and sm_e ~= nil and sm_e > sm_s)
+	if not (sh_s and sh_e and gr_s and gr_e and sm_s and sm_e) then return end
+
+	local chunk = [[
+		local d = ...
+		local methods = {}
+		local IDX = {}
+		local devm = { update_state = d.update_state }
+		local fs = { unlink = d.unlink }
+		local RULE_FILE = "/tmp/zora-test-rule-24.nft"
+		local SCHED_FILE = d.SCHED_FILE
+		local GROUPS_FILE = d.GROUPS_FILE
+		local load_sched = d.load_sched
+		local load_groups = d.load_groups
+		local save_json_map = d.save_json_map
+		local parse_leases = d.parse_leases
+		local parse_static_hosts = d.parse_static_hosts
+		local collect_devices = d.collect_devices
+		local normalize_mac = d.normalize_mac
+		local wl_has = d.wl_has
+		local is_trusted_proxy = d.is_trusted_proxy
+		local render_rules = d.render_rules
+		local reload_firewall = d.reload_firewall
+		local load_ipstate = d.load_ipstate
+		local trim = d.trim
+		local ok = d.ok
+		local err = d.err
+	]] .. core_src:sub(sh_s, sh_e) .. "\n"
+	   .. core_src:sub(gr_s, gr_e) .. "\n"
+	   .. core_src:sub(sm_s, sm_e) .. "\nreturn methods, IDX\n"
+
+	local loader, lerr = loadstring(chunk, "zora_sched_profiles_harness")
+	check("zora.core schedule/group harness compiles cleanly under Lua 5.1",
+		loader ~= nil and lerr == nil)
+	if not loader then return end
+
+	-- Fresh state files for end-to-end persistence checks
+	jsonm.save(grp_file_24, { seq = 0, groups = {} })
+	jsonm.save(sched_file_24, { seq = 0, rules = {} })
+
+	local state_map = {
+		["aa:bb:cc:dd:ee:05"] = { since = 1000, source = "manual", host = "manual-box", ip = "192.168.1.105" },
+		["aa:bb:cc:dd:ee:06"] = { since = 1000, source = "curfew", host = "curfew-box", ip = "192.168.1.106" },
+	}
+	local render_calls, reload_calls = 0, 0
+	local m, idx24 = loader({
+		SCHED_FILE = sched_file_24,
+		GROUPS_FILE = grp_file_24,
+		load_sched = devm_mod.load_sched,
+		load_groups = devm_mod.load_groups,
+		save_json_map = jsonm.save,
+		parse_leases = function()
+			return {
+				["aa:bb:cc:dd:ee:01"] = { ip = "192.168.1.101", host = "kid-ipad" },
+				["aa:bb:cc:dd:ee:04"] = { ip = "192.168.1.250", host = "lucky-proxy" },
+			}
+		end,
+		parse_static_hosts = function() return {} end,
+		collect_devices = function()
+			return {
+				{ mac = "aa:bb:cc:dd:ee:02", ip = "192.168.1.102", host = "kid-switch" },
+			}
+		end,
+		normalize_mac = netm.normalize_mac,
+		wl_has = function(mac) return mac == "aa:bb:cc:dd:ee:03" end,
+		is_trusted_proxy = function(ip) return ip == "192.168.1.250" end,
+		update_state = function(fn)
+			local r = fn(state_map)
+			if r == false then return false end
+			return true
+		end,
+		render_rules = function() render_calls = render_calls + 1; return true end,
+		reload_firewall = function() reload_calls = reload_calls + 1 end,
+		load_ipstate = function() return {} end,
+		unlink = function() end,
+		trim = deps.trim,
+		ok = deps.ok,
+		err = deps.err,
+	})
+
+	-- 24a. schedadd("", ...) creates a reusable Time Profile template (mac == nil, is_template == true)
+	local r_tpl = m.schedadd("", "1,2,3,4,5", "23:00", "07:00", "Weeknight")
+	check("schedadd('', '1,2,3,4,5', '23:00', '07:00', 'Weeknight') creates reusable template",
+		r_tpl and r_tpl.success == true and type(r_tpl.id) == "number"
+		and type(r_tpl.rule) == "table"
+		and r_tpl.rule.mac == nil and r_tpl.rule.is_template == true
+		and r_tpl.rule.name == "Weeknight"
+		and type(r_tpl.rule.bound_groups) == "table" and #r_tpl.rule.bound_groups == 0)
+
+	-- Empty name on template defaults to "start-stop"
+	local now24 = os.time()
+	local t24 = os.date("*t", now24)
+	local wday24 = tonumber(os.date("%w", now24)) or 0
+	local cur_m = t24.hour * 60 + t24.min
+	local act_s_m = (cur_m - 60) % 1440
+	local act_e_m = (cur_m + 60) % 1440
+	local act_start = string.format("%02d:%02d", math.floor(act_s_m / 60), act_s_m % 60)
+	local act_stop  = string.format("%02d:%02d", math.floor(act_e_m / 60), act_e_m % 60)
+	local off_day = (wday24 + 2) % 7
+
+	local r_inact = m.schedadd(nil, tostring(off_day), "01:00", "02:00", "")
+	local r_act = m.schedadd("", "0,1,2,3,4,5,6", act_start, act_stop, "ActiveNow")
+	local sid1 = r_tpl.id
+	local sid_inact = r_inact.id
+	local sid_act = r_act.id
+	check("template with empty name defaults to 'start-stop' and active profile evaluates active=true",
+		r_inact and r_inact.success == true and r_inact.rule.name == "01:00-02:00"
+		and r_inact.rule.mac == nil and r_inact.rule.is_template == true and r_inact.rule.active == false
+		and r_act and r_act.success == true and r_act.rule.active == true)
+
+	-- 24b. Create group & bind multiple schedules via groupset(gid, nil, nil, { ... })
+	local ga = m.groupadd("Kids", {
+		"AA-BB-CC-DD-EE-01",
+		"aa:bb:cc:dd:ee:02",
+		"aa:bb:cc:dd:ee:03", -- whitelisted
+		"aa:bb:cc:dd:ee:04", -- trusted proxy IP
+		"aa:bb:cc:dd:ee:05", -- existing manual block
+		"aa:bb:cc:dd:ee:06", -- existing curfew block
+	})
+	local gid = ga.id
+	local gs1 = m.groupset(gid, nil, nil, { sid_inact, sid1, sid1, 0, -5, "bad" })
+	local gl1 = m.grouplist()
+	local sl1 = m.schedlist()
+	local bg_sid1, bg_inact
+	for _, r in ipairs(sl1.rules or {}) do
+		if r.id == sid1 then bg_sid1 = r.bound_groups end
+		if r.id == sid_inact then bg_inact = r.bound_groups end
+	end
+	check("groupset(gid, nil, nil, {sid2, sid1, dup, invalid}) saves sorted deduped schedules & exposes bound_groups",
+		gs1 and gs1.success == true
+		and gs1.name == "Kids" and gs1.count == 6
+		and #gs1.schedules == 2 and gs1.schedules[1] == sid1 and gs1.schedules[2] == sid_inact
+		and gl1 and #gl1.groups == 1 and #gl1.groups[1].schedules == 2
+		and type(bg_sid1) == "table" and bg_sid1[1] == "Kids"
+		and type(bg_inact) == "table" and bg_inact[1] == "Kids")
+
+	-- Updating only name/macs with schedules==nil preserves existing bound schedules
+	local gs_keep = m.groupset(gid, "Kids Devices", nil, nil)
+	check("groupset with schedules == nil preserves bound schedules and updates name",
+		gs_keep and gs_keep.success == true and gs_keep.name == "Kids Devices"
+		and #gs_keep.schedules == 2 and gs_keep.schedules[1] == sid1 and gs_keep.schedules[2] == sid_inact)
+
+	-- 24c. schedeval() blocks all group MACs when ANY bound profile is active,
+	-- skips wl_has & is_trusted_proxy, preserves manual/curfew blocks, and unblocks when inactive
+	local reloads_before = reload_calls
+	local gs_act = m.groupset(gid, nil, nil, { sid_inact, sid_act })
+	check("binding active profile triggers schedeval: blocks group MACs, skips whitelist/proxy, preserves manual/curfew",
+		gs_act and gs_act.success == true and reload_calls > reloads_before
+		and state_map["aa:bb:cc:dd:ee:01"] ~= nil and state_map["aa:bb:cc:dd:ee:01"].source == "schedule"
+		and state_map["aa:bb:cc:dd:ee:01"].ip == "192.168.1.101" and state_map["aa:bb:cc:dd:ee:01"].host == "kid-ipad"
+		and state_map["aa:bb:cc:dd:ee:02"] ~= nil and state_map["aa:bb:cc:dd:ee:02"].source == "schedule"
+		and state_map["aa:bb:cc:dd:ee:02"].ip == "192.168.1.102" and state_map["aa:bb:cc:dd:ee:02"].host == "kid-switch"
+		and state_map["aa:bb:cc:dd:ee:03"] == nil -- whitelisted skipped
+		and state_map["aa:bb:cc:dd:ee:04"] == nil -- trusted proxy skipped
+		and state_map["aa:bb:cc:dd:ee:05"] ~= nil and state_map["aa:bb:cc:dd:ee:05"].source == "manual"
+		and state_map["aa:bb:cc:dd:ee:06"] ~= nil and state_map["aa:bb:cc:dd:ee:06"].source == "curfew")
+
+	-- Disabling the active profile unblocks all "schedule" entries while preserving manual/curfew blocks
+	local tog_off = m.schedtoggle(sid_act, false)
+	check("schedeval unblocks all 'schedule' entries once bound profiles become inactive, preserving manual/curfew",
+		tog_off and tog_off.success == true
+		and state_map["aa:bb:cc:dd:ee:01"] == nil
+		and state_map["aa:bb:cc:dd:ee:02"] == nil
+		and state_map["aa:bb:cc:dd:ee:05"] ~= nil and state_map["aa:bb:cc:dd:ee:05"].source == "manual"
+		and state_map["aa:bb:cc:dd:ee:06"] ~= nil and state_map["aa:bb:cc:dd:ee:06"].source == "curfew")
+
+	-- 24d. scheddel(sid) cascades and prunes sid from every group's schedules in groups.json
+	m.schedtoggle(sid_act, true)
+	check("re-enabling active profile re-blocks group MACs",
+		state_map["aa:bb:cc:dd:ee:01"] ~= nil and state_map["aa:bb:cc:dd:ee:01"].source == "schedule")
+	local r_del = m.scheddel(sid_act)
+	local gl_after = devm_mod.load_groups()
+	local g_after = gl_after.groups and gl_after.groups[1] or nil
+	check("scheddel cascades: removes deleted sid from groups.json and unblocks schedule entries",
+		r_del and r_del.success == true
+		and g_after ~= nil and type(g_after.schedules) == "table"
+		and #g_after.schedules == 1 and g_after.schedules[1] == sid_inact
+		and state_map["aa:bb:cc:dd:ee:01"] == nil
+		and state_map["aa:bb:cc:dd:ee:02"] == nil)
+
+	-- 24e. groupset comma-string schedules ("2,1" -> {1, 2}), "" clears all, nil preserves
+	local gs_csv = m.groupset(gid, nil, nil, tostring(sid_inact) .. "," .. tostring(sid1))
+	check("groupset with comma-string schedules='2,1' binds sorted deduped IDs {sid1, sid_inact}",
+		gs_csv and gs_csv.success == true
+		and type(gs_csv.schedules) == "table" and #gs_csv.schedules == 2
+		and gs_csv.schedules[1] == sid1 and gs_csv.schedules[2] == sid_inact)
+
+	local gs_nil = m.groupset(gid, "Kids Preserved", nil, nil)
+	check("groupset with schedules=nil preserves existing comma-bound schedules",
+		gs_nil and gs_nil.success == true and gs_nil.name == "Kids Preserved"
+		and type(gs_nil.schedules) == "table" and #gs_nil.schedules == 2
+		and gs_nil.schedules[1] == sid1 and gs_nil.schedules[2] == sid_inact)
+
+	local gs_clr = m.groupset(gid, nil, nil, "")
+	local gl_clr = devm_mod.load_groups()
+	local g_clr = gl_clr.groups and gl_clr.groups[1] or nil
+	check("groupset with schedules='' clears bound schedules to {} and persists",
+		gs_clr and gs_clr.success == true
+		and type(gs_clr.schedules) == "table" and #gs_clr.schedules == 0
+		and g_clr ~= nil and type(g_clr.schedules) == "table" and #g_clr.schedules == 0)
+
+	-- Verify RPC schema in zora.core declares string params on groupadd & groupset
+	local list_s = core_src:find("groupadd     =", 1, true)
+	local list_e = core_src:find("curfew       =", list_s or 1, true)
+	local list_frag = (list_s and list_e) and core_src:sub(list_s, list_e) or ""
+	check("zora.core RPC list schema declares string macs/schedules on groupadd and groupset",
+		list_frag:find('groupadd     = { name = "", macs = "", schedules = "" }', 1, true) ~= nil
+		and list_frag:find('groupset     = { id = "", name = "", macs = "", schedules = "" }', 1, true) ~= nil)
+
+	-- 24f. modules.autodirectact("set_config", ...) & ("run") + autodirectview().config
+	local ad_dir = tmpdir .. "/ad24"
+	os.execute("mkdir -p " .. ad_dir)
+	local ad_cfg_f = ad_dir .. "/autodirect.json"
+	jsonm.save(ad_cfg_f, { source_id = "src-keep-42", enabled = false, run_hour = 2 })
+
+	local ad_engine = { engine = "honk", label = "Honk" }
+	local ad_running = false
+	modm.setup({
+		STATE_DIR = ad_dir,
+		APPSTAT_FILE = ad_dir .. "/appstats.json",
+		AUTODIR_DRY = ad_dir .. "/autodirect-dry.log",
+		autodirect_running = function() return ad_running end,
+		load_json_map = deps.load_json_map,
+		save_json_map = deps.save_json_map,
+		read_all = deps.read_all,
+		trim = deps.trim,
+		shq = jsonm.shq,
+		ok = deps.ok,
+		err = deps.err,
+		proxy = {
+			detect = function() return ad_engine end,
+			fetch_connections = function() return {} end,
+		},
+	})
+
+	local sc_bad = modm.autodirectact("set_config", "{bad json")
+	check("autodirectact set_config rejects invalid JSON",
+		sc_bad and sc_bad.success == false)
+
+	local sc_ok = modm.autodirectact("set_config", jsonc.stringify({
+		enabled = true,
+		run_hour = 29,        -- clamps to 23
+		max_new = 999,        -- clamps to 200
+		retest_max = -5,      -- clamps to 0
+		retry_days = 0,       -- clamps to 1
+		tls_max = 0.1,        -- clamps to 0.5
+		probe_timeout = 120,  -- clamps to 60
+		exclude = { " SFFYN.COM ", "foo-bar.example.cn", "sffyn.com", "nodot", "bad;rm -rf /", "a..b.com", ".leading.com" },
+	}))
+	local raw_saved = jsonm.load(ad_cfg_f, function() return {} end)
+	local adv = modm.autodirectview()
+	local c = adv and adv.config or nil
+	check("autodirectact set_config validates, clamps, preserves source_id, filters exclude & reflects in autodirectview().config",
+		sc_ok and sc_ok.success == true
+		and sc_ok.enabled == true and sc_ok.run_hour == 23
+		and raw_saved.source_id == "src-keep-42"
+		and type(c) == "table"
+		and adv.enabled == true and adv.run_hour == 23
+		and c.enabled == true and c.run_hour == 23
+		and c.max_new == 200 and c.retest_max == 0 and c.retry_days == 1
+		and c.tls_max == 0.5 and c.probe_timeout == 60
+		and type(c.exclude) == "table" and #c.exclude == 2
+		and c.exclude[1] == "sffyn.com" and c.exclude[2] == "foo-bar.example.cn")
+
+	-- Test manual run: requires caps.autodirect, rejects overlap, spawns when idle
+	local orig_exec24 = os.execute
+	local orig_access24 = nfs.access
+	local spawned_cmd = nil
+	os.execute = function(cmd) spawned_cmd = cmd; return 0 end
+	nfs.access = function(p)
+		if p == "/usr/sbin/zora-autodirect" then return true end
+		return orig_access24(p)
+	end
+
+	ad_engine = { engine = "none", label = "未启用" }
+	local r_unavail = modm.autodirectact("run", "")
+	ad_engine = { engine = "honk", label = "Honk" }
+	ad_running = true
+	local r_busy = modm.autodirectact("run", "")
+	ad_running = false
+	local r_start = modm.autodirectact("run", "")
+
+	os.execute = orig_exec24
+	nfs.access = orig_access24
+	check("autodirectact run enforces caps.autodirect, guards overlapping run, and spawns zora-autodirect run",
+		r_unavail and r_unavail.success == false
+		and r_busy and r_busy.success == false
+		and r_start and r_start.success == true and r_start.started == true
+		and type(spawned_cmd) == "string"
+		and spawned_cmd:find("/usr/sbin/zora-autodirect run >>", 1, true) ~= nil)
+end)()
+
+-- ---------- 25. PR #11 regressions: dnshits tmpfs flush, attribution, series alignment, feedlist & QoS/AppID gating ----------
 ;(function()
 	local rdir = tmpdir .. "/pr11_regressions"
 	os.execute("mkdir -p " .. rdir .. " 2>/dev/null")
@@ -5000,6 +5812,475 @@ end)()
 		and type(snap_opts_seen) == "table" and snap_opts_seen.skip_collect == true)
 
 	require("luci.sys").exec = orig_sys_exec
+end)()
+
+-- ---------- 25b. Adaptive MAX_DOMAINS, compact feed storage, timed IP blocks & long-range trafficlive ----------
+;(function()
+	local dm25 = require "zora.domains"
+	local fm25 = require "zora.feeds"
+	local tr25 = require "zora.traffic"
+	local mod25 = require "zora.modules"
+	local dir25 = tmpdir .. "/sec25"
+	os.execute("mkdir -p " .. dir25 .. " 2>/dev/null")
+
+	-- 25.1 Adaptive MAX_DOMAINS tier scaling (numeric kB & /proc/meminfo file)
+	check("domains.adaptive_max_domains scales cleanly across RAM tiers (<256M/<512M/<1G/>=1G)",
+		dm25.adaptive_max_domains(131072) == 15000
+		and dm25.adaptive_max_domains(262144) == 30000
+		and dm25.adaptive_max_domains(524288) == 60000
+		and dm25.adaptive_max_domains(1048576) == 150000
+		and dm25.adaptive_max_domains(2097152) == 150000)
+
+	local memf = dir25 .. "/meminfo"
+	local mfh = io.open(memf, "w")
+	mfh:write("MemTotal:        2048000 kB\nMemFree:         1024000 kB\n")
+	mfh:close()
+	check("domains.adaptive_max_domains parses MemTotal kB from meminfo file",
+		dm25.adaptive_max_domains(memf) == 150000)
+
+	-- 25.2 Compact feed storage + entry_meta + manual headroom invariant when feeds fill max_domains
+	local dom_f25 = dir25 .. "/domains.json"
+	local feeds_f25 = dir25 .. "/feeds.json"
+	local hosts_f25 = dir25 .. "/domainblock.hosts"
+	local sf_f25 = dir25 .. "/domainblock.servers"
+	local orig_call25 = require("luci.sys").call
+	require("luci.sys").call = function(cmd)
+		local out_p = type(cmd) == "string" and cmd:match("-o%s+'([^']+)'") or nil
+		if out_p then
+			local fh = io.open(out_p, "w")
+			if fh then
+				fh:write("! Synthetic AdGuard feed with 8 unique block domains + 2 dupes + 1 allow\n")
+				fh:write("||ad1.example.com^\n||ad2.example.com^\n||ad3.example.com^\n")
+				fh:write("||ad4.example.com^\n||ad5.example.com^\n||ad6.example.com^\n")
+				fh:write("||ad7.example.com^\n||ad8.example.com^\n")
+				fh:write("||ad1.example.com^\n||ad8.example.com^\n")
+				fh:write("@@||ok.example.com^\n")
+				fh:close()
+			end
+			return 0
+		end
+		return 0
+	end
+
+	dm25.setup({
+		STATE_DIR = dir25,
+		MAX_DOMAINS = 3,
+		domain_file = dom_f25,
+		hosts = hosts_f25,
+		servers_file = sf_f25,
+		live_hosts_dir = "",
+		feeds_file = feeds_f25,
+		upstream = "127.0.0.1#5399",
+		serversfile_ok = true,
+		load_json_map = function(p, fn) return jsonm.load(p, fn) end,
+		save_json_map = function(p, v) return jsonm.save(p, v) end,
+	})
+	fm25.setup({
+		FEEDS_FILE = feeds_f25,
+		IPSTATE_FILE = dir25 .. "/ipstate.json",
+		DOMAIN_FILE = dom_f25,
+		MAX_FEED_IPS = 20000,
+		MAX_DOMAINS = 3,
+		entry_meta = dm25.entry_meta,
+		with_domain_lock = dm25.with_lock,
+		is_domain_token = dm25.is_token,
+		normalize_ip = netm.normalize_ip,
+		is_trusted_proxy = function() return false end,
+		load_json_map = function(p, fn) return jsonm.load(p, fn) end,
+		save_json_map = function(p, v) return jsonm.save(p, v) end,
+		load_ipstate = function() return {} end,
+		save_ipstate = function() end,
+		load_domains = dm25.load,
+		save_domains = dm25.save,
+		apply_domains = function() end,
+		load_apps = function() return { seq = 0, apps = {} } end,
+		save_apps = function() end,
+		load_state = function() return {} end,
+		render_rules = function() end,
+		reload_firewall = function() end,
+		apply_ip_delta = function() end,
+		lock_acquire = function(p, t) return jsonm.lock(p, t) end,
+		lock_release = function(lk) return jsonm.unlock(lk) end,
+		shq = jsonm.shq,
+		read_all = deps.read_all,
+	})
+
+	local fadd25 = fm25.feedadd("BigAdList", "https://example.com/big-ad.txt", 86400, "domain")
+	local fid25 = fadd25 and fadd25.id
+	local fref25 = fm25.feedrefresh(fid25)
+	local fl25 = fm25.feedlist()
+	local frow25 = fl25 and fl25.feeds and fl25.feeds[1]
+	local dom_doc25 = dm25.load()
+	local compact_ok = true
+	local feed_stored = 0
+	for _, v in pairs(dom_doc25.names or {}) do
+		feed_stored = feed_stored + 1
+		if type(v) ~= "string" or v ~= tostring(fid25) then compact_ok = false end
+	end
+
+	check("feeds.feedrefresh reports true upstream last_total=8, imported=3, truncated=true, cap=MAX_DOMAINS(3)",
+		fref25 and fref25.success == true
+		and fref25.total == 8 and fref25.truncated == true and fref25.cap == 3
+		and frow25 ~= nil and frow25.total == 8 and frow25.last_count == 3 and frow25.imported == 3
+		and feed_stored == 3 and compact_ok == true)
+
+	-- Manual domainadd MUST succeed even though feeds filled max_domains (3/3)
+	local madd25 = dm25.add("manual-headroom.example.com", "manual override")
+	local ag25 = dm25.adguard_status()
+	local dlist25 = dm25.list("", 2)
+	local ddoc_after25 = dm25.load()
+	check("domains.add succeeds when feeds fill max_domains (manual headroom) and domains.list respects limit",
+		madd25 and madd25.success == true
+		and type(ddoc_after25.names["manual-headroom.example.com"]) == "table"
+		and ddoc_after25.names["manual-headroom.example.com"].source == "manual"
+		and ag25 and ag25.manual_count == 1 and ag25.feed_count == 3 and ag25.count == 4 and ag25.max_domains == 3
+		and dlist25 and dlist25.count == 4 and dlist25.matched == 4 and #dlist25.items == 2
+		and dlist25.items[1].domain == "manual-headroom.example.com"
+		and dlist25.items[2].source == "feed" and dlist25.items[2].feed == tostring(fid25))
+
+	-- allow_add keeps compact string feed entry shadowed; feeddel removes compact feed entries & keeps manual
+	local first_feed_dom = nil
+	for k, v in pairs(ddoc_after25.names) do
+		if type(v) == "string" then first_feed_dom = k; break end
+	end
+	local al25 = first_feed_dom and dm25.allow_add(first_feed_dom, "false positive")
+	local after_al25 = dm25.load()
+	local fdel25 = fm25.feeddel(fid25)
+	local after_del25 = dm25.load()
+	check("allow_add shadows compact feed entry and feeddel prunes compact feed entries while keeping manual",
+		al25 and al25.success == true and after_al25.names[first_feed_dom] == tostring(fid25)
+		and fdel25 and fdel25.success == true
+		and after_del25.names[first_feed_dom] == nil
+		and after_del25.names["manual-headroom.example.com"] ~= nil)
+
+	require("luci.sys").call = orig_call25
+
+	-- 25.3 Timed IP blocklist (minutes / expires) + iplist + expire() + ingressradar recent_blocks
+	local core_src25 = deps.read_all("./root/usr/libexec/rpcd/zora.core") or ""
+	local il_s = core_src25:find("function methods.iplist(", 1, true)
+	local il_e = core_src25:find("\nfunction methods.ipdel(", il_s or 1, true)
+	local ex_s25 = core_src25:find("function methods.expire()", 1, true)
+	local ex_e25 = core_src25:find("\n-- Called once a minute by the watcher:", ex_s25 or 1, true)
+	check("zora.core iplist/ipadd/expire blocks located for Section 25 harness",
+		il_s ~= nil and il_e ~= nil and il_e > il_s and ex_s25 ~= nil and ex_e25 ~= nil and ex_e25 > ex_s25)
+	if il_s and il_e and ex_s25 and ex_e25 then
+		local h25_src = [[
+			local d = ...
+			local methods = {}
+			local devm = { update_state = d.update_state }
+			local fs = { unlink = d.unlink }
+			local RULE_FILE = d.RULE_FILE
+			local IP_CATS = { "manual", "auto", "feed", "import", "other" }
+			local ip_category = function(meta) return (meta and meta.source) or "manual" end
+			local ip_counters = function() return {} end
+			local load_feeds = function() return { feeds = {} } end
+			local is_private_ip = function() return false end
+			local geo_lookup = function() return nil end
+			local normalize_ip = d.normalize_ip
+			local is_trusted_proxy = d.is_trusted_proxy
+			local load_ipstate = d.load_ipstate
+			local update_ipstate = d.update_ipstate
+			local load_state = d.load_state
+			local render_rules = d.render_rules
+			local reload_firewall = d.reload_firewall
+			local set_element_live = d.set_element_live
+			local notify_event = d.notify_event
+			local ok = d.ok
+			local err = d.err
+		]] .. core_src25:sub(il_s, il_e) .. "\n" .. core_src25:sub(ex_s25, ex_e25) .. "\nreturn methods\n"
+		local ld25, lerr25 = loadstring(h25_src, "zora_ip_ttl_harness")
+		check("zora.core timed IP block harness compiles under Lua 5.1", ld25 ~= nil and lerr25 == nil)
+		if ld25 then
+			local ip_file25 = dir25 .. "/blocked_ips.json"
+			local live_dels, render25, reload25 = {}, 0, 0
+			local m25 = ld25({
+				RULE_FILE = dir25 .. "/90-zora-block.nft",
+				normalize_ip = netm.normalize_ip,
+				is_trusted_proxy = function() return false end,
+				load_ipstate = function() return jsonm.load(ip_file25, function() return {} end) end,
+				update_ipstate = function(fn)
+					local st = jsonm.load(ip_file25, function() return {} end)
+					fn(st)
+					return jsonm.save(ip_file25, st)
+				end,
+				update_state = function(fn) fn({}); return false end,
+				load_state = function() return {} end,
+				render_rules = function() render25 = render25 + 1; return true end,
+				reload_firewall = function() reload25 = reload25 + 1 end,
+				set_element_live = function(ip, is_add)
+					if not is_add then live_dels[#live_dels + 1] = ip end
+					return true
+				end,
+				unlink = function() end,
+				notify_event = function() end,
+				ok = deps.ok,
+				err = deps.err,
+			})
+			local t_now25 = os.time()
+			local r_timed = m25.ipadd("203.0.113.55", "scanner", "manual", "1", "", "60")
+			local r_upd = m25.ipadd("203.0.113.55", "", "", "", "", "120")
+			local r_perm = m25.ipadd("203.0.113.66", "permanent", "manual", "1", "", "0")
+			local ipl25 = m25.iplist("100", "")
+			local by_ip25 = {}
+			for _, row in ipairs(ipl25.ips or {}) do by_ip25[row.ip] = row end
+			check("methods.ipadd writes/updates expires and methods.iplist exposes expires",
+				r_timed and r_timed.success == true and type(r_timed.expires) == "number"
+				and r_timed.expires >= t_now25 + 3590 and r_timed.expires <= t_now25 + 3610
+				and r_upd and r_upd.success == true and r_upd.updated == true
+				and r_upd.expires >= t_now25 + 7190 and r_upd.expires <= t_now25 + 7210
+				and r_perm and r_perm.success == true and r_perm.expires == nil
+				and by_ip25["203.0.113.55"] ~= nil and by_ip25["203.0.113.55"].expires == r_upd.expires
+				and by_ip25["203.0.113.66"] ~= nil and by_ip25["203.0.113.66"].expires == nil)
+
+			-- modules.ingressradar exposes expires on recent_blocks
+			mod25.setup({
+				STATE_DIR = dir25,
+				LOGIN_LOG = dir25 .. "/login.log",
+				PENDING_FILE = dir25 .. "/pending.json",
+				load_json_map = function(p, fn) return jsonm.load(p, fn) end,
+				save_json_map = function(p, v) return jsonm.save(p, v) end,
+				collect_devices_lite = function() return {} end,
+				geo_lookup = function() return nil end,
+				read_all = deps.read_all,
+				trim = deps.trim,
+				ok = deps.ok,
+				err = deps.err,
+			})
+			local ir25 = mod25.ingressradar()
+			local rb_55 = nil
+			for _, b in ipairs(ir25 and ir25.recent_blocks or {}) do
+				if b.ip == "203.0.113.55" then rb_55 = b end
+			end
+			check("modules.ingressradar recent_blocks includes expires for timed IP block",
+				rb_55 ~= nil and rb_55.expires == r_upd.expires)
+
+			-- Backdate .55 past now and verify methods.expire() removes .55 live while keeping permanent .66
+			local raw_ips25 = jsonm.load(ip_file25, function() return {} end)
+			raw_ips25["203.0.113.55"].expires = t_now25 - 15
+			jsonm.save(ip_file25, raw_ips25)
+			local renders_before = render25
+			local exp_res25 = m25.expire()
+			local after_exp25 = jsonm.load(ip_file25, function() return {} end)
+			check("methods.expire() auto-removes expired timed IP live and preserves permanent IP block",
+				exp_res25 and exp_res25.success == true
+				and #exp_res25.expired == 1 and exp_res25.expired[1] == "203.0.113.55"
+				and #live_dels == 1 and live_dels[1] == "203.0.113.55"
+				and render25 == renders_before + 1
+				and after_exp25["203.0.113.55"] == nil
+				and after_exp25["203.0.113.66"] ~= nil)
+		end
+	end
+
+	-- 25.4 Long-range & custom time window support in traffic.live / traffic.trafficlive / traffic.series
+	local t_now_tr = os.time({ year = 2026, month = 7, day = 15, hour = 14, min = 30, sec = 0 })
+	local hist_f25 = dir25 .. "/traffic_history.json"
+	local live_f25 = dir25 .. "/traffic_live.json"
+	local lim_f25 = dir25 .. "/limits.json"
+	local function day_key_offset(days_ago)
+		local tm = os.date("*t", t_now_tr)
+		local t = os.time({ year = tm.year, month = tm.month, day = tm.day - days_ago, hour = 12 })
+		return os.date("%Y-%m-%d", t), t
+	end
+	local d200 = day_key_offset(200)
+	local d150 = day_key_offset(150)
+	local d100 = day_key_offset(100)
+	local d10, t_d10 = day_key_offset(10)
+	local d5, t_d5 = day_key_offset(5)
+	local d0 = day_key_offset(0)
+	local h_base = os.time({ year = 2026, month = 7, day = 15, hour = 8, min = 0, sec = 0 })
+	local h_k1 = os.date("%Y-%m-%d %H", h_base)
+	local h_k2 = os.date("%Y-%m-%d %H", h_base + 3 * 3600)
+	jsonm.save(hist_f25, {
+		updated = t_now_tr,
+		days = {
+			[d200] = { du = 100, dd = 200, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 100, 200, 0, 0 } } },
+			[d150] = { du = 300, dd = 400, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 300, 400, 0, 0 } } },
+			[d100] = { du = 500, dd = 600, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 500, 600, 0, 0 } } },
+			[d10]  = { du = 700, dd = 800, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 700, 800, 0, 0 } } },
+			[d5]   = { du = 900, dd = 1000, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 900, 1000, 0, 0 } } },
+			[d0]   = { du = 50, dd = 50, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 50, 50, 0, 0 } } },
+		},
+		hours = {
+			[h_k1] = { du = 111, dd = 222, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 111, 222, 0, 0 } } },
+			[h_k2] = { du = 333, dd = 444, pu = 0, pd = 0, dev = { ["192.168.1.10"] = { 333, 444, 0, 0 } } },
+		},
+	})
+	jsonm.save(live_f25, { ts = t_now_tr, bps = {}, conns = {}, capped = {}, ring = {} })
+	jsonm.save(lim_f25, { rules = {} })
+	tr25.setup({
+		STATE_DIR = dir25,
+		HIST_TMP = dir25 .. "/hist_tmp.json",
+		HIST_FILE = hist_f25,
+		LIVE_FILE = live_f25,
+		LIMIT_FILE = lim_f25,
+		NAME_FILE = dir25 .. "/names.json",
+		KNOWN_FILE = dir25 .. "/known.json",
+		MINS_TMP = dir25 .. "/mins_tmp.json",
+		MINS_FILE = dir25 .. "/mins.json",
+		MINCUR_TMP = dir25 .. "/mincur_tmp.json",
+		now_fn = function() return t_now_tr end,
+		collect_devices_lite = function() return {} end,
+		ip_to_mac = function() return {} end,
+	})
+
+	local r90 = tr25.live("90d")
+	local r180 = tr25.live("180d")
+	local rall = tr25.live("all")
+	local rcust_d = tr25.live("custom", t_d10, t_d5)
+	local rcust_h = tr25.live("custom", h_base, h_base + 5 * 3600)
+	local s180 = tr25.series({ span = "180d", max_points = 200 })
+	local sall = tr25.series({ span = "all", max_points = 250 })
+
+	check("traffic.live supports 90d, 180d, all ranges with accurate day counts and totals",
+		r90 and r90.success == true and #r90.series == 90 and r90.summary.total_bytes == 3500
+		and r180 and r180.success == true and #r180.series == 180 and r180.summary.total_bytes == 5300
+		and rall and rall.success == true and #rall.series == 201 and rall.summary.total_bytes == 5600)
+
+	check("traffic.live('custom', start_ts, end_ts) supports both multi-day daily and short hourly windows",
+		rcust_d and rcust_d.success == true and #rcust_d.series == 6 and rcust_d.summary.total_bytes == 3400
+		and rcust_h and rcust_h.success == true and #rcust_h.series == 6 and rcust_h.summary.total_bytes == 1110)
+
+	check("traffic.series supports 180d and all spans",
+		s180 and s180.success == true and #s180.points >= 180
+		and sall and sall.success == true and #sall.points >= 200)
+
+	-- 25.5 Geosite AppID feedlist count, auto-discovered upstream DNS & real Honk node latency
+	local geo_feeds_f = dir25 .. "/geo_feeds.json"
+	jsonm.save(geo_feeds_f, {
+		seq = 2,
+		feeds = {
+			{ id = 1, name = "Geosite AppID", url = "https://example.com/geosite.dat", enabled = true, kind = "geosite", last_count = 1335 },
+			{ id = 2, name = "App Fallback", url = "https://example.com/apps.json", enabled = true, kind = "app", last_count = 42 },
+		},
+	})
+	fm25.setup({
+		FEEDS_FILE = geo_feeds_f,
+		load_json_map = function(p, fn) return jsonm.load(p, fn) end,
+		save_json_map = function(p, v) return jsonm.save(p, v) end,
+		load_ipstate = function() return {} end,
+		load_domains = function() return { names = {} } end,
+		load_apps = function()
+			return {
+				seq = 3,
+				apps = {
+					{ id = 1, name = "APPLE-CN", feed = "1", sigs = {} },
+					{ id = 2, name = "BILIBILI", feed = "1", sigs = {} },
+					{ id = 3, name = "ManualApp", sigs = {} },
+				},
+			}
+		end,
+	})
+	local gfl = fm25.feedlist()
+	local by_gname = {}
+	for _, r in ipairs((gfl and gfl.feeds) or {}) do by_gname[r.name] = r end
+	check("feeds.feedlist counts active apps in apps.json for kind=geosite/app instead of 0",
+		by_gname["Geosite AppID"] ~= nil and by_gname["Geosite AppID"].imported == 2
+		and by_gname["App Fallback"] ~= nil and by_gname["App Fallback"].imported == 42)
+
+	-- modules.discover_upstream_dns: Honk config.dae -> resolv.conf.auto -> 223.5.5.5
+	local honk_cfg25 = dir25 .. "/config.dae"
+	local res_auto25 = dir25 .. "/resolv.conf.auto"
+	local res_loop25 = dir25 .. "/resolv.loop"
+	local hf25 = io.open(honk_cfg25, "w")
+	hf25:write([[
+global { log_level: warn }
+dns {
+    bind: '127.0.0.1:5399'
+    upstream {
+        # isp_dns: 'udp://9.9.9.9:53' -> direct
+        local_loop: 'udp://127.0.0.1:53' -> direct
+        isp_dns: 'udp://221.6.4.66:53' -> direct
+        fast_dns: 'https://1.1.1.1/dns-query' -> proxy
+        isp_dns6: 'udp://[2408:8000:aaaa::]:53' -> direct
+    }
+}
+]])
+	hf25:close()
+	local rf25 = io.open(res_auto25, "w")
+	rf25:write("# Interface wan\nnameserver 127.0.0.1\nnameserver 2408:8000:aaaa::\nnameserver 58.240.57.33\n")
+	rf25:close()
+	local lf25 = io.open(res_loop25, "w")
+	lf25:write("nameserver 127.0.0.1\n")
+	lf25:close()
+
+	check("modules.discover_upstream_dns parses Honk config.dae udp://221.6.4.66:53, resolv.conf.auto, and 223.5.5.5 fallback",
+		mod25.discover_upstream_dns({ honk_config = honk_cfg25, resolv_auto = res_auto25, resolv_conf = res_loop25 }) == "221.6.4.66"
+		and mod25.discover_upstream_dns({ honk_config = dir25 .. "/missing.dae", resolv_auto = res_auto25, resolv_conf = res_loop25 }) == "58.240.57.33"
+		and mod25.discover_upstream_dns({ honk_config = dir25 .. "/missing.dae", resolv_auto = dir25 .. "/missing.auto", resolv_conf = res_loop25 }) == "223.5.5.5")
+
+	-- proxy.probe_proxy_latency: Honk native /api/v1/nodes + /api/v1/groups active selection & fallback
+	local pm25 = require "zora.proxy"
+	local mock_nodes25 = {
+		nodes = {
+			{ id = "n-blk", name = "block", protocol = "block", health = {} },
+			{ id = "n-dir", name = "direct", protocol = "direct", health = { { latency_ms = 1.0, state = "healthy" } } },
+			{ id = "n-hk1", name = "HK-01", protocol = "trojan", health = { { moving_avg_ms = 60.4, avg10_ms = 65.0, latency_ms = 70.0, state = "healthy" } } },
+			{ id = "n-jp1", name = "JP-01", protocol = "hysteria2", health = { { avg10_ms = 100.0, latency_ms = 120.0, state = "healthy" } } },
+			{ id = "n-us1", name = "US-01", protocol = "trojan", health = { { latency_ms = 300.0, state = "healthy" } } },
+			{ id = "n-bad", name = "BAD-01", protocol = "trojan", health = { { moving_avg_ms = 999.0, state = "unhealthy" } } },
+		},
+	}
+	local mock_groups25 = {
+		{ id = "g-hk", name = "hk", selection = { tcp_member_id = "n-hk1" } },
+		{ id = "g-auto", name = "auto", selection = { tcp_member_id = "g-jp" } },
+		{ id = "g-jp", name = "jp", selection = { tcp_member_id = "n-jp1" } },
+	}
+	pm25.setup({
+		fetch_json = function(url)
+			if url:find("/api/v1/nodes", 1, true) then return mock_nodes25 end
+			if url:find("/api/v1/groups", 1, true) then return mock_groups25 end
+			return nil
+		end,
+	})
+	local h_ms_multi, h_lbl_multi = pm25.probe_proxy_latency({ engine = "honk", api = "http://127.0.0.1:9527", clash_api = "" })
+	check("proxy.probe_proxy_latency averages active selected Honk nodes via moving_avg_ms/avg10_ms",
+		h_ms_multi == 80.2 and h_lbl_multi == "Honk nodes")
+
+	-- Single active selected node returns exact node name
+	mock_groups25 = { { id = "g-hk", name = "hk", selection = { tcp_member_id = "n-hk1" } } }
+	local h_ms_one, h_lbl_one = pm25.probe_proxy_latency({ engine = "honk", api = "http://127.0.0.1:9527", clash_api = "" })
+	check("proxy.probe_proxy_latency returns active node name when one Honk node is selected",
+		h_ms_one == 60.4 and h_lbl_one == "HK-01")
+
+	-- Empty group selections fall back to all healthy nodes (60.4 + 100.0 + 300.0) / 3 = 153.5
+	mock_groups25 = {}
+	local h_ms_all, h_lbl_all = pm25.probe_proxy_latency({ engine = "honk", api = "http://127.0.0.1:9527", clash_api = "" })
+	check("proxy.probe_proxy_latency falls back to all healthy Honk nodes when no group selection matches",
+		h_ms_all == 153.5 and h_lbl_all == "Honk nodes")
+	pm25.setup({})
+
+	-- devapps.reclassify_dest: retroactive re-bucketing across dests & devapps totals
+	local rc_dir = tmpdir .. "/devapps_reclassify"
+	os.execute("mkdir -p " .. rc_dir)
+	local devapps_rc = require "zora.devapps"
+	local t_rc = os.time({ year = 2026, month = 6, day = 20, hour = 16, min = 10, sec = 0 })
+	devapps_rc.setup({
+		STATE_DIR = rc_dir,
+		DEVAPPS_TMP = rc_dir .. "/zora-devapps.json",
+		DEVAPPS_FILE = rc_dir .. "/devapps.json",
+		DESTS_TMP = rc_dir .. "/zora-app-dests.json",
+		APPSTAT_FILE = rc_dir .. "/appstats.json",
+		KNOWN_FILE = rc_dir .. "/known.json",
+		now_fn = function() return t_rc end,
+		ip_to_mac = function() return { ["192.168.1.120"] = "aa:bb:cc:dd:ee:30" } end,
+	})
+	devapps_rc.record_batch(t_rc, {
+		{ ip = "192.168.1.120", app = "未识别", bytes = 12000, host = "foo.example.com", dst_ip = "203.0.113.10", mode = "proxy", outbound = "Proxy" },
+		{ ip = "192.168.1.120", app = "未识别", bytes = 4000,  host = "keep.other.net",  dst_ip = "203.0.113.20", mode = "direct", outbound = "direct" },
+	})
+	local rc_res = devapps_rc.reclassify_dest("MyApp", "foo.example.com", "")
+	local ep_new = devapps_rc.endpoints("MyApp", "192.168.1.120", "", t_rc + 5, {})
+	local ep_old = devapps_rc.endpoints("未识别", "192.168.1.120", "", t_rc + 5, {})
+	local vw_rc = devapps_rc.view("192.168.1.120", "", "today", t_rc + 5)
+	local vw_by_app = {}
+	for _, a in ipairs((vw_rc and vw_rc.apps) or {}) do vw_by_app[a.name] = a.bytes end
+	check("devapps.reclassify_dest moves matching endpoint out of 未识别 into MyApp and shifts bytes cleanly",
+		rc_res and rc_res.moved == 1 and rc_res.bytes == 12000
+		and rc_res.by_src and rc_res.by_src["未识别"] == 12000
+		and rc_res.by_dev and rc_res.by_dev["192.168.1.120"] and rc_res.by_dev["192.168.1.120"]["未识别"] == 12000
+		and ep_new and #ep_new.endpoints == 1 and ep_new.endpoints[1].key == "foo.example.com" and ep_new.total_bytes == 12000
+		and ep_old and #ep_old.endpoints == 1 and ep_old.endpoints[1].key == "keep.other.net" and ep_old.total_bytes == 4000
+		and vw_by_app["MyApp"] == 12000 and vw_by_app["未识别"] == 4000)
 end)()
 
 os.execute("rm -rf " .. tmpdir .. " 2>/dev/null")

@@ -99,6 +99,7 @@ function M.load_groups()
 	if type(g.groups) ~= "table" then g.groups = {} end
 	for _, grp in ipairs(g.groups) do
 		if type(grp.macs) ~= "table" then grp.macs = {} end
+		if type(grp.schedules) ~= "table" then grp.schedules = {} end
 	end
 	return g
 end

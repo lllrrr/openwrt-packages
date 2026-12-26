@@ -465,17 +465,6 @@ detect_rust_target() {
 # /proc is the single, universal path: pidof/pgrep are optional BusyBox applets
 # that are absent on some firmware builds, and cmdline adds nothing because a
 # process whose comm differs from oxidns is not the core we want to measure.
-find_core_pid() {
-	for FCP_DIR in /proc/[0-9]*; do
-		[ -r "$FCP_DIR/comm" ] || continue
-		IFS= read -r FCP_COMM < "$FCP_DIR/comm" 2>/dev/null || continue
-		[ "$FCP_COMM" = 'oxidns' ] || continue
-		printf '%s' "${FCP_DIR##*/}"
-		return
-	done
-	printf ''
-}
-
 # Process runtime for the status view. The core's /api/metrics exposes
 # forward/cache/server counters only, so uptime, CPU and RSS of the running
 # binary come from /proc. Linux accounts clock ticks in USER_HZ (100 on most
@@ -696,6 +685,18 @@ run_service() {
 	}
 	if run_init_action "$INIT" "$ACTION" >"$SERVICE_OUT" 2>&1; then
 		rm -f "$SERVICE_OUT"
+		case "$ACTION" in
+			start|restart)
+				# procd starts the core asynchronously; do not report success
+				# until the new process serves the management API, so the
+				# metrics/statistics page never hits api_unavailable.
+				if ! wait_for_core_api_ready; then
+					syslog_service_event "service $ACTION failed: core API not ready: $WAIT_API_DETAIL"
+					json_error "core_api_not_ready" "service $ACTION started but the core API is not ready: $WAIT_API_DETAIL"
+					return 1
+				fi
+				;;
+		esac
 		syslog_service_event "service $ACTION succeeded"
 		printf '{"ok":true,"action":'
 		json_string "$ACTION"
@@ -1610,8 +1611,19 @@ emit_config_save_locked() {
 	# restart is a JSON boolean. input_value only decodes strings, so a
 	# plain-awk backend without jsonfilter would silently drop "true" and
 	# turn "save and restart" into a save-only operation.
-	RESTART="$(input_bool restart "$INPUT")"
-	[ "$RESTART" = "1" ] || RESTART="$(input_bool reload "$INPUT")"
+	# Three apply modes: 0 = save only, 1 = hard restart (startup-only settings
+	# such as log.level), 2 = fast in-place core reload without dropping DNS.
+	# Accept both restart:"reload" (UI) and the legacy reload:true flag.
+	RESTART="$(input_value restart "$INPUT")"
+	case "$RESTART" in
+		1|true) RESTART=1 ;;
+		reload) RESTART=2 ;;
+		*)
+			RESTART="$(input_bool restart "$INPUT")"
+			[ "$RESTART" = "1" ] || RESTART="$(input_bool reload "$INPUT")"
+			[ "$RESTART" = "1" ] && RESTART=2
+			;;
+	esac
 
 	if [ -z "$CONTENT" ]; then
 		if ! json_body_valid "$INPUT"; then
@@ -1713,6 +1725,42 @@ emit_config_save_locked() {
 		fi
 		RESTART_STATUS="restarted"
 		MESSAGE="configuration saved and service restarted"
+	elif [ "$RESTART" = "2" ]; then
+		# "Save & Reload" swaps the runtime config in place without dropping
+		# DNS traffic; only fall back to a full restart when the core API
+		# itself is unavailable (old core, no curl, not listening).
+		if core_api_reload; then
+			RESTART_STATUS="reloaded"
+			MESSAGE="configuration saved and core reloaded in place"
+		elif [ "$AR_STATUS" = "unavailable" ]; then
+			INIT="$(init_script)"
+			if [ ! -x "$INIT" ]; then
+				json_saved_error "service_unavailable" "configuration saved, but init script was not found"
+				return 1
+			fi
+			SERVICE_OUT="$(mktemp "$TMP_ROOT/oxidns-service.XXXXXX")" || {
+				json_saved_error "mktemp_unavailable" "configuration saved, but cannot create a temporary service output file"
+				return 1
+			}
+			if ! run_init_action "$INIT" restart >"$SERVICE_OUT" 2>&1; then
+				MSG="$(read_error_detail_file "$SERVICE_OUT" 2>/dev/null || true)"
+				rm -f "$SERVICE_OUT"
+				json_saved_error "service_restart_failed" "configuration saved, but service restart failed: ${MSG:-service restart failed}" "$MSG"
+				return 1
+			fi
+			rm -f "$SERVICE_OUT"
+			if ! wait_for_core_api_ready; then
+				json_saved_error "core_api_not_ready" "configuration saved and service restarted, but the core API did not become ready: $WAIT_API_DETAIL" "$WAIT_API_DETAIL"
+				return 1
+			fi
+			RESTART_STATUS="restarted"
+			MESSAGE="configuration saved and service restarted (in-place reload unavailable: $AR_DETAIL)"
+		else
+			# The API answered but rejected the reload: do not silently
+			# restart, the operator needs to know the new config was rejected.
+			json_saved_error "reload_failed" "configuration saved, but the core rejected the reload: $AR_DETAIL" "$AR_DETAIL"
+			return 1
+		fi
 	fi
 
 	printf '{"ok":true,"path":'

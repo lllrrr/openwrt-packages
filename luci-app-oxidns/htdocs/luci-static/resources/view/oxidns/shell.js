@@ -25,28 +25,25 @@
  */
 
 /* Page heading copy, aligned with docs/ui-mockup/ (title + one-line brief).
- * Text is passed through _() so themes/translations can override it. */
+ * Titles reuse the menu.d msgids so the side menu and the page heading agree;
+ * every string is an explicit _() literal so the translation catalog covers it. */
 var PAGE_META = {
-	overview:     [ '总览', '一屏掌握 OxiDNS 的运行健康度：核心与服务状态、关键指标、预热与缓存概况、上游健康与最近异常。' ],
-	metrics:      [ '查询概览', '关键指标、查询趋势与流量构成。数据来自查询记录与内核 Prometheus 指标，口径见各卡片脚注。' ],
-	logs:         [ '诊断与日志', '上游探测、查询执行路径与实时日志，用于定位解析异常。' ],
-	config:       [ '配置管理', 'YAML 配置编辑、DNS 劫持、API 凭据与内核管理。' ],
-	core:         [ '内核管理', '安装、在线更新、修复与卸载 OxiDNS 内核，含 SHA256 校验。' ],
-	data:         [ '数据管理', 'Geo 数据与运行时数据文件的状态管理。' ],
-	settings:     [ '系统设置', '内核仓库、运行路径、代理与 API 凭据等低频系统设置。' ],
-	hijack:       [ 'DNS 劫持', '将指定网络的 DNS 查询劫持到 OxiDNS 处理。' ],
-	prewarm:      [ '域名预热', '固定域名清单与动态热域名发现（Warm Keeper）两套独立机制。' ]
+	overview: [ _('Runtime'), _('One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors.') ],
+	metrics:  [ _('Statistics'), _('Routing share, upstream success rate, cache statistics and abroad-to-CN learning, derived from query records and core metrics.') ],
+	logs:     [ _('Diagnostics'), _('Upstream probes, query execution path and live logs for resolving DNS issues.') ],
+	config:   [ _('Configuration'), _('YAML configuration editing, DNS hijack, API credentials and core management.') ],
+	core:     [ _('Core'), _('Install, update, repair and remove the OxiDNS core with SHA-256 verification.') ],
+	data:     [ _('Geo data'), _('Geo data and runtime data files.') ],
+	settings: [ _('Settings'), _('Core repository, runtime paths, proxy and API credentials.') ],
+	hijack:   [ _('DNS Hijack'), _('Redirect DNS queries from selected networks to OxiDNS.') ],
+	prewarm:  [ _('Prewarm'), _('Fixed domain list and dynamic warm keeper.') ]
 };
-
-function t(s) {
-	return (typeof _ === 'function') ? _(s) : s;
-}
 
 function buildPageHead(active) {
 	var meta = PAGE_META[active] || PAGE_META.overview;
 	return E('div', { 'class': 'ox-page-head' }, [
-		E('h1', {}, t(meta[0])),
-		E('p', {}, t(meta[1]))
+		E('h1', {}, meta[0]),
+		E('p', {}, meta[1])
 	]);
 }
 

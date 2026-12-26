@@ -6,6 +6,7 @@
 'require view.oxidns.modal as modal';
 'require view.oxidns.styles as styles';
 'require view.oxidns.tabs as tabs';
+'require view.oxidns.lifecycle as lifecycle';
 
 var callPrewarmRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -580,8 +581,7 @@ var unwatchActivation = null;
 var detachObserver = null;
 
 function isAttached(node) {
-	return !!(node && document.body && typeof document.body.contains === 'function' &&
-		document.body.contains(node));
+	return lifecycle.isAttached(node);
 }
 
 function stopHealthPolling() {

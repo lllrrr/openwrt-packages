@@ -187,7 +187,7 @@ plugins:
   - tag: prewarm_pool
     type: dynamic_domain_set
     args:
-      path: "/var/lib/oxidns/prewarm-pool.txt"
+      path: "/var/lib/oxidns/warm-keeper/promoted.txt"
       queue_size: 1024
       batch_size: 256
       flush_interval_ms: 200

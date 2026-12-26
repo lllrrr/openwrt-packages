@@ -153,11 +153,13 @@ define Package/oxidns-core/install
 	$(INSTALL_DIR) \
 		$(1)/etc/oxidns/core \
 		$(1)/usr/bin \
+		$(1)/usr/libexec \
 		$(1)/usr/share/oxidns
 
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/oxidns $(1)/etc/oxidns/core/oxidns
 	$(CP) $(PKG_BUILD_DIR)/webui $(1)/etc/oxidns/core/webui
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/config.yaml $(1)/etc/oxidns/config.yaml
+	$(INSTALL_BIN) $(CURDIR)/root/usr/libexec/oxidns-postinst-init $(1)/usr/libexec/oxidns-postinst-init
 
 	$(LN) /etc/oxidns/core/oxidns $(1)/usr/bin/oxidns
 	$(LN) /etc/oxidns/core/webui $(1)/usr/share/oxidns/webui
@@ -166,22 +168,10 @@ endef
 define Package/oxidns-core/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT:-}" ] && exit 0
-# Keep the core across firmware upgrades.
-if [ -f /etc/sysupgrade.conf ]; then
-	for entry in /etc/oxidns /etc/config/oxidns; do
-		grep -qxF "$$entry" /etc/sysupgrade.conf 2>/dev/null || \
-			echo "$$entry" >> /etc/sysupgrade.conf
-	done
-fi
-# Self-heal after a firmware upgrade: relink if the persistent copy survived.
-if [ -x /etc/oxidns/core/oxidns ] && [ ! -x /usr/bin/oxidns ]; then
-	mkdir -p /usr/bin
-	ln -sf /etc/oxidns/core/oxidns /usr/bin/oxidns
-fi
-if [ -d /etc/oxidns/core/webui ] && [ ! -d /usr/share/oxidns/webui ]; then
-	mkdir -p /usr/share/oxidns
-	ln -sfn /etc/oxidns/core/webui /usr/share/oxidns/webui
-fi
+# apk (25.12+) does not set IPKG_INSTROOT; see the main package postinst.
+[ -d /proc/1 ] || exit 0
+# Shared sysupgrade persistence + symlink self-heal (single source of truth).
+[ -x /usr/libexec/oxidns-postinst-init ] && /usr/libexec/oxidns-postinst-init
 exit 0
 endef
 

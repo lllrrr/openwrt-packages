@@ -54,16 +54,31 @@ msgid "Cache entries refilled before expiry"
 msgstr ""
 msgid "Cache statistics (detail + total)"
 msgstr ""
+msgid "Configuration saved and the core reloaded in place."
+msgstr ""
+
+msgid "Core repository, runtime paths, proxy and API credentials."
+msgstr ""
+
 
 msgid "DNS replies (answered)"
 msgstr ""
 msgid "Domestic forwarder"
 msgstr ""
+msgid "Fixed domain list and dynamic warm keeper."
+msgstr ""
+
 
 msgid "Foreign replies rechecked domestically in this window"
 msgstr ""
 
 msgid "Fresh hit rate"
+msgstr ""
+
+msgid "Geo data"
+msgstr ""
+
+msgid "Geo data and runtime data files."
 msgstr ""
 
 
@@ -74,6 +89,9 @@ msgstr ""
 
 msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
 msgstr ""
+msgid "Install, update, repair and remove the OxiDNS core with SHA-256 verification."
+msgstr ""
+
 
 msgid "Internal"
 msgstr ""
@@ -89,6 +107,9 @@ msgstr ""
 
 msgid "Mutually exclusive; Other = blocked / local / internal. Abroad includes all Quad9 traffic."
 msgstr ""
+msgid "One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors."
+msgstr ""
+
 
 msgid "Outbound-to-CN triggered"
 msgstr ""
@@ -98,12 +119,30 @@ msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; ca
 msgstr ""
 msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
 msgstr ""
+msgid "Redirect DNS queries from selected networks to OxiDNS."
+msgstr ""
+
 
 msgid "Requests served directly via learned CN domains"
 msgstr ""
 
 msgid "Role"
 msgstr ""
+msgid "Routing share, upstream success rate, cache statistics and abroad-to-CN learning, derived from query records and core metrics."
+msgstr ""
+
+msgid "Save & Reload"
+msgstr ""
+
+msgid "Save & Reload applies the config in place without restarting DNS; faster, but startup-only settings such as log.level need Save & Restart."
+msgstr ""
+
+msgid "Save & Restart fully restarts OxiDNS so startup-only settings such as log.level take effect."
+msgstr ""
+
+msgid "Saving configuration and reloading the core in place..."
+msgstr ""
+
 
 msgid "Selected recorder window, max 10,000 / 24h"
 msgstr ""
@@ -136,6 +175,9 @@ msgid "These credentials are now active. Copy them before closing this dialog."
 msgstr ""
 msgid "Total requests"
 msgstr ""
+msgid "Upstream probes, query execution path and live logs for resolving DNS issues."
+msgstr ""
+
 
 msgid "Upstream stats"
 msgstr ""
@@ -154,6 +196,9 @@ msgstr ""
 msgid "Done"
 msgstr ""
 msgid "Weighted upstream success"
+msgstr ""
+
+msgid "YAML configuration editing, DNS hijack, API credentials and core management."
 msgstr ""
 
 

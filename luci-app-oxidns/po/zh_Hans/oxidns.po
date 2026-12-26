@@ -56,17 +56,32 @@ msgid "Cache entries refilled before expiry"
 msgstr "到期前回填的缓存条目"
 msgid "Cache statistics (detail + total)"
 msgstr "按缓存实例逐项展示（含合计）"
+msgid "Configuration saved and the core reloaded in place."
+msgstr "配置已保存，内核已原地重载。"
+
+msgid "Core repository, runtime paths, proxy and API credentials."
+msgstr "内核仓库、运行路径、代理与 API 凭据等低频系统设置。"
+
 
 msgid "DNS replies (answered)"
 msgstr "DNS 应答数（answered）"
 msgid "Domestic forwarder"
 msgstr "国内转发器"
+msgid "Fixed domain list and dynamic warm keeper."
+msgstr "固定域名清单与动态热域名发现（Warm Keeper）两套独立机制。"
+
 
 msgid "Foreign replies rechecked domestically in this window"
 msgstr "所选时间段内，国外应答回查国内的次数"
 
 msgid "Fresh hit rate"
 msgstr "新鲜命中率"
+
+msgid "Geo data"
+msgstr "Geo 数据"
+
+msgid "Geo data and runtime data files."
+msgstr "Geo 数据与运行时数据文件的状态管理。"
 
 
 msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
@@ -76,6 +91,9 @@ msgstr "命中率（含陈旧命中）"
 
 msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
 msgstr "命中率 / 新鲜命中率 / 陈旧占比以 cache_lookup_total 为分母（自核心启动累计）；缓存占比以所选时间段的查询样本为分母。"
+msgid "Install, update, repair and remove the OxiDNS core with SHA-256 verification."
+msgstr "安装、在线更新、修复与卸载 OxiDNS 内核，含 SHA-256 校验。"
+
 
 msgid "Internal"
 msgstr "内网"
@@ -91,6 +109,9 @@ msgstr "动态学习命中"
 
 msgid "Mutually exclusive; Other = blocked / local / internal. Abroad includes all Quad9 traffic."
 msgstr "各类互斥；其他 = 拦截 / 本地应答 / 内网。国外包含全部 Quad9 流量，保证总量完整。"
+msgid "One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors."
+msgstr "一屏掌握 OxiDNS 的运行健康度：核心与服务状态、关键指标、预热与缓存概况、上游健康与最近异常。"
+
 
 msgid "Outbound-to-CN triggered"
 msgstr "出口转内销触发"
@@ -100,12 +121,30 @@ msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; ca
 msgstr "预热完成：应答 %s/%s 个查询（协议 %s；仅统计 DNS 应答，不保证缓存已回填）。"
 msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
 msgstr "隐私链路查询不展示；其 Quad9 上游请求已并入国外统计，保证总量完整。"
+msgid "Redirect DNS queries from selected networks to OxiDNS."
+msgstr "将指定网络的 DNS 查询劫持到 OxiDNS 处理。"
+
 
 msgid "Requests served directly via learned CN domains"
 msgstr "所选时间段内，由动态学习的国内域名直接命中的次数"
 
 msgid "Role"
 msgstr "归属"
+msgid "Routing share, upstream success rate, cache statistics and abroad-to-CN learning, derived from query records and core metrics."
+msgstr "分流占比、上游成功率、分类缓存统计与转内销学习，数据来自查询记录与内核指标。"
+
+msgid "Save & Reload"
+msgstr "保存并重载"
+
+msgid "Save & Reload applies the config in place without restarting DNS; faster, but startup-only settings such as log.level need Save & Restart."
+msgstr "保存并重载：内核原地生效，不中断 DNS，更快；但日志级别等启动期参数需要「保存并重启」。"
+
+msgid "Save & Restart fully restarts OxiDNS so startup-only settings such as log.level take effect."
+msgstr "保存并重启：完整重启 OxiDNS，使日志级别等启动期参数立即生效。"
+
+msgid "Saving configuration and reloading the core in place..."
+msgstr "正在保存配置并原地重载内核……"
+
 
 msgid "Selected recorder window, max 10,000 / 24h"
 msgstr "所选时间段的查询样本（上限 10,000 条 / 24 小时）"
@@ -138,6 +177,9 @@ msgid "These credentials are now active. Copy them before closing this dialog."
 msgstr "这些凭据现已生效，请在关闭此对话框前复制保存。"
 msgid "Total requests"
 msgstr "总请求数"
+msgid "Upstream probes, query execution path and live logs for resolving DNS issues."
+msgstr "上游探测、查询执行路径与实时日志，用于定位解析异常。"
+
 
 msgid "Upstream stats"
 msgstr "逐上游成功率与延迟"
@@ -157,6 +199,9 @@ msgid "Done"
 msgstr "完成"
 msgid "Weighted upstream success"
 msgstr "上游平均成功率"
+
+msgid "YAML configuration editing, DNS hijack, API credentials and core management."
+msgstr "YAML 配置编辑、DNS 劫持、API 凭据与内核管理。"
 
 
 msgid "entries"

@@ -132,6 +132,7 @@
 					"sample_save",
 					"sigadd",
 					"sigdel",
+					"sigrestore",
 					"domaintogglelog",
 					"tickset",
 					"importfile",

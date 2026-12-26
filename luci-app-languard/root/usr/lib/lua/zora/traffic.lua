@@ -959,6 +959,10 @@ function M.series(args, start_ts_arg, end_ts_arg, max_points_arg)
 			s_ts, e_ts = now - 30 * 86400, now
 		elseif span == "90d" then
 			s_ts, e_ts = now - 90 * 86400, now
+		elseif span == "180d" then
+			s_ts, e_ts = now - 180 * 86400, now
+		elseif span == "all" then
+			s_ts, e_ts = 0, now
 		else
 			span = "3m"
 			s_ts, e_ts = now - 180, now
@@ -1002,6 +1006,10 @@ function M.series(args, start_ts_arg, end_ts_arg, max_points_arg)
 		end
 	end
 	if not earliest then earliest = s_ts end
+	if not has_custom and span == "all" then
+		s_ts = (earliest and earliest > 0 and earliest < e_ts) and earliest or (e_ts - 86400)
+		if e_ts - s_ts < 180 then s_ts = e_ts - 180 end
+	end
 
 	local m_start = math.floor(s_ts / 60) * 60
 	local m_end = math.floor(e_ts / 60) * 60
@@ -1247,11 +1255,15 @@ local function load_offline_ip_to_mac()
 	return map
 end
 
-function M.trafficlive(range, day_sel, start_at, end_at)
+function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 	range = tostring(range or "today")
 	day_sel = tostring(day_sel or ""):match("^(%d%d%d%d%-%d%d%-%d%d)$") or ""
 	start_at = tostring(start_at or "")
 	end_at = tostring(end_at or "")
+	local s_ts = tonumber(start_ts)
+	local e_ts = tonumber(end_ts)
+	if not s_ts and start_at ~= "" then s_ts = tonumber(start_at) end
+	if not e_ts and end_at ~= "" then e_ts = tonumber(end_at) end
 	local now = (D.now_fn and D.now_fn()) or os.time()
 	local live = load_json(D.LIVE_FILE or LIVE_FILE, function() return { ts = 0, bps = {}, conns = {}, capped = {} } end)
 	_hist_mem = nil
@@ -1309,13 +1321,13 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 	end
 
 	local series = {}
-	local function push_pt(label, key, b)
+	local function push_pt(label, key, b, ts)
 		local du = b and (b.du or 0) or 0
 		local dd = b and (b.dd or 0) or 0
 		local pu = b and (b.pu or 0) or 0
 		local pd = b and (b.pd or 0) or 0
 		series[#series + 1] = {
-			label = label, key = key,
+			label = label, key = key, ts = ts,
 			du = du, dd = dd, pu = pu, pd = pd,
 			direct = du + dd, proxy = pu + pd,
 			up = du + pu, dn = dd + pd,
@@ -1329,12 +1341,17 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 		end
 	end
 	local function push_days_span(start_t, end_t)
-		local t = start_t
-		while t <= end_t do
+		local tm_s = os.date("*t", start_t)
+		local tm_e = os.date("*t", end_t)
+		local d_end = os.time({ year = tm_e.year, month = tm_e.month, day = tm_e.day, hour = 0, min = 0, sec = 0 })
+		local day_i = 0
+		while true do
+			local t = os.time({ year = tm_s.year, month = tm_s.month, day = tm_s.day + day_i, hour = 0, min = 0, sec = 0 })
+			if t > d_end then break end
 			local k = os.date("%Y-%m-%d", t)
 			merge_bucket(hist.days[k])
-			push_pt(os.date("%m-%d", t), k, hist.days[k])
-			t = t + 86400
+			push_pt(os.date("%m-%d", t), k, hist.days[k], t)
+			day_i = day_i + 1
 		end
 	end
 
@@ -1343,6 +1360,43 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 	if day_sel ~= "" then
 		range = "day"
 		push_day_hours(day_sel)
+	elseif range == "custom" and (s_ts or e_ts) then
+		e_ts = math.floor(e_ts or now)
+		s_ts = math.floor(s_ts or (e_ts - 86400))
+		if s_ts > e_ts then s_ts, e_ts = e_ts, s_ts end
+		local dur = e_ts - s_ts
+		local kf = os.date("%Y-%m-%d %H", s_ts)
+		local kt = os.date("%Y-%m-%d %H", e_ts)
+		local df, dt = kf:sub(1, 10), kt:sub(1, 10)
+		if dur <= 72 * 3600 then
+			local has_h, has_d = false, false
+			for hk in pairs(hist.hours or {}) do
+				if hk >= kf and hk <= kt then has_h = true; break end
+			end
+			if not has_h then
+				for dk in pairs(hist.days or {}) do
+					if dk >= df and dk <= dt then has_d = true; break end
+				end
+			end
+			if has_h or not has_d then
+				local tm_s = os.date("*t", s_ts)
+				local h_start = os.time({ year = tm_s.year, month = tm_s.month, day = tm_s.day, hour = tm_s.hour, min = 0, sec = 0 })
+				local tm_e = os.date("*t", e_ts)
+				local h_end = os.time({ year = tm_e.year, month = tm_e.month, day = tm_e.day, hour = tm_e.hour, min = 0, sec = 0 })
+				local t = h_start
+				while t <= h_end do
+					local k = os.date("%Y-%m-%d %H", t)
+					local b = hist.hours[k]
+					merge_bucket(b)
+					push_pt((df == dt) and os.date("%H", t) or os.date("%m-%d %H", t), k, b, t)
+					t = t + 3600
+				end
+			else
+				push_days_span(s_ts, e_ts)
+			end
+		else
+			push_days_span(s_ts, e_ts)
+		end
 	elseif range == "custom" and (start_at ~= "" or end_at ~= "") then
 		local h1, d1 = norm_hour_key(start_at)
 		local h2, d2 = norm_hour_key(end_at)
@@ -1392,13 +1446,23 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 			local k = os.date("%Y-%m-%d %H", t)
 			local b = hist.hours[k]
 			merge_bucket(b)
-			push_pt(os.date("%H", t), k, b)
+			push_pt(os.date("%H", t), k, b, t)
 		end
-	elseif range == "7d" or range == "30d" then
-		local ndays = (range == "7d") and 7 or 30
+	elseif range == "7d" or range == "30d" or range == "90d" or range == "180d" then
+		local ndays = tonumber(range:match("^(%d+)d$")) or 30
 		local tm = os.date("*t", now)
-		local today_t = os.time({ year = tm.year, month = tm.month, day = tm.day, hour = 0 })
-		push_days_span(today_t - (ndays - 1) * 86400, today_t)
+		local start_t = os.time({ year = tm.year, month = tm.month, day = tm.day - (ndays - 1), hour = 0, min = 0, sec = 0 })
+		local today_t = os.time({ year = tm.year, month = tm.month, day = tm.day, hour = 0, min = 0, sec = 0 })
+		push_days_span(start_t, today_t)
+	elseif range == "all" then
+		local tm = os.date("*t", now)
+		local today_t = os.time({ year = tm.year, month = tm.month, day = tm.day, hour = 0, min = 0, sec = 0 })
+		local oldest_t = today_t
+		if #dkeys > 0 then
+			local od = RRD.parse_day_ts(dkeys[#dkeys])
+			if od and od < oldest_t then oldest_t = od end
+		end
+		push_days_span(oldest_t, today_t)
 	end
 
 	-- 3) 预计算每台设备的每日明细 (最近 30 天)
@@ -1508,6 +1572,8 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 		day = day_sel,
 		start_at = start_at,
 		end_at = end_at,
+		start_ts = s_ts,
+		end_ts = e_ts,
 		ts = now,
 		sample_ts = live.ts or 0,
 		summary = {
@@ -1532,6 +1598,14 @@ function M.trafficlive(range, day_sel, start_at, end_at)
 		series = series,
 		live_ring = (not is_hist and type(live.ring) == "table") and live.ring or {},
 	}
+end
+
+function M.live(range, a2, a3, a4, a5, a6)
+	if (range == "custom" or tonumber(a2) ~= nil) and a4 == nil and a5 == nil and a6 == nil
+		and (tonumber(a2) ~= nil or tonumber(a3) ~= nil) then
+		return M.trafficlive(range, "", "", "", a2, a3)
+	end
+	return M.trafficlive(range, a2, a3, a4, a5, a6)
 end
 
 local function norm_ip4(s)

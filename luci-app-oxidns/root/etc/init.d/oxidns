@@ -7,6 +7,10 @@ STOP=10
 PROG="/usr/bin/oxidns"
 DEFAULT_CONFIG_PATH="/etc/oxidns/config.yaml"
 DEFAULT_WORKING_DIR="/var/lib/oxidns"
+DEFAULT_SERVICE_NAME="oxidns"
+DEFAULT_CORE_REPOSITORY="svenshi/oxidns"
+DEFAULT_CORE_BUNDLE="full"
+CORE_PROGRESS_DIR="${TMPDIR:-/tmp}/luci-oxidns"
 PERSIST_DIR="/etc/oxidns/core"
 PERSIST_BIN="$PERSIST_DIR/oxidns"
 PERSIST_WEBUI="$PERSIST_DIR/webui"
@@ -34,6 +38,10 @@ load_api_credentials() {
 }
 ensure_api_credentials() { return 0; }
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
+# Shared lock + crontab helpers (single source of truth with rpcd).
+COMMON_LIB="${OXIDNS_COMMON_LIB:-/usr/libexec/rpcd/oxidns-lib/00-common.sh}"
+sync_warm_rebuild_cron() { return 0; }
+[ -r "$COMMON_LIB" ] && . "$COMMON_LIB"
 # The rule subscriptions live in the geo data (category-ads-all / cn). Only
 # the operator's own allowlist stays in /etc/oxidns/rules, and the
 # dynamic_domain_set provider manages that file itself.
@@ -149,48 +157,6 @@ load_prewarm_settings() {
 		0|1) ;;
 		*) REBUILD_CRON_ENABLED="$WARM_KEEPER_ENABLED" ;;
 	esac
-}
-
-# --- Warm pool daily rebuild registration (audit fix P1-1) -------------------
-# Manage exactly ONE tagged line in /etc/crontabs/root; never touch any other
-# entry. busybox crond re-reads the crontab when its mtime changes, so no cron
-# restart is required. 04:00 was chosen as the documented low-traffic hour;
-# the marker suffix is a shell comment, so the line stays valid cron syntax.
-REBUILD_CRON_MARKER="# luci-app-oxidns warm-rebuild"
-
-rebuild_cron_line() {
-	printf '%s\n' "0 4 * * * $WARM_KEEPER_BIN --rebuild $REBUILD_CRON_MARKER"
-}
-
-remove_rebuild_cron() {
-	local cron_file="/etc/crontabs/root" tmp=""
-	[ -f "$cron_file" ] || return 0
-	grep -q "$REBUILD_CRON_MARKER" "$cron_file" 2>/dev/null || return 0
-	tmp="$(mktemp "${TMPDIR:-/tmp}/oxidns-cron.XXXXXX" 2>/dev/null)"
-	[ -n "$tmp" ] || return 0
-	grep -v "$REBUILD_CRON_MARKER" "$cron_file" > "$tmp" 2>/dev/null || true
-	if [ -s "$tmp" ] || [ ! -s "$cron_file" ]; then
-		mv -f "$tmp" "$cron_file" 2>/dev/null || rm -f "$tmp"
-	else
-		rm -f "$tmp"
-	fi
-	return 0
-}
-
-sync_rebuild_cron() {
-	[ -x "$WARM_KEEPER_BIN" ] || {
-		remove_rebuild_cron
-		return 0
-	}
-	remove_rebuild_cron
-	# Register only when phase 2 AND the rebuild switch are on. The keeper
-	# itself checks the health gate before doing anything, so an early-morning
-	# DOWN instance is a no-op, not a hazard.
-	if [ "$WARM_KEEPER_ENABLED" = "1" ] && [ "$REBUILD_CRON_ENABLED" = "1" ]; then
-		mkdir -p /etc/crontabs 2>/dev/null || return 0
-		rebuild_cron_line >> /etc/crontabs/root 2>/dev/null || true
-	fi
-	return 0
 }
 
 # Boot self-heal: the persistent copy of the core survives firmware upgrades
@@ -350,7 +316,14 @@ start_service() {
 	heal_prewarm_section_id
 	load_oxidns_settings
 	load_prewarm_settings
-	sync_rebuild_cron
+	# Register the 04:00 rebuild only when prewarm, warm keeper and the
+	# rebuild switch are all on; the keeper checks its health gate before
+	# doing anything, so an early-morning DOWN instance is a no-op.
+	cron_enabled=0
+	if [ "$WARM_KEEPER_ENABLED" = "1" ] && [ "$REBUILD_CRON_ENABLED" = "1" ]; then
+		cron_enabled=1
+	fi
+	sync_warm_rebuild_cron "$cron_enabled" "$WARM_KEEPER_BIN"
 	restore_core_links
 	check_rule_files
 	seed_prewarm_file
@@ -424,7 +397,7 @@ start_service() {
 # Stopping OxiDNS must also retire the daily rebuild job: the keeper is being
 # stopped, and a rebuild without the daemon's health gate is pointless anyway.
 stop_service() {
-	remove_rebuild_cron
+	sync_warm_rebuild_cron 0 "$WARM_KEEPER_BIN"
 	return 0
 }
 
@@ -434,15 +407,7 @@ stop_service() {
 # BusyBox pidof is an optional applet that many OpenWrt images omit; walk
 # /proc/*/comm instead so reload detection always has a PID to compare.
 oxidns_running_pid() {
-	local p comm
-	for p in /proc/[0-9]*; do
-		[ -r "$p/comm" ] || continue
-		comm="$(cat "$p/comm" 2>/dev/null || true)"
-		[ "$comm" = "oxidns" ] || continue
-		printf '%s\n' "${p#/proc/}"
-		return 0
-	done
-	return 1
+	find_core_pid
 }
 
 reload_service() {

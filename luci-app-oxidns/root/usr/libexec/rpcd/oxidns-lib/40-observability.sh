@@ -1228,14 +1228,6 @@ metrics_query_build() {
 }
 
 # metrics_snapshot: raw Prometheus text for the browser to parse.
-emit_metrics_snapshot() {
-	metrics_core_get "/api/metrics" "" || return 1
-	printf '{"ok":true,"text":'
-	json_body_file_string "$METRICS_BODY_FILE"
-	printf '}\n'
-	metrics_body_cleanup
-}
-
 # recorder_stats: proxy one stats endpoint with since/until bounds.
 # Enforced 24h window matches the core's own validation.
 emit_recorder_stats() {
@@ -1269,19 +1261,6 @@ emit_recorder_records() {
 
 # recorder_record_detail: single record including execution steps, used by
 # the domain list to classify each domain into its routing category.
-emit_recorder_record_detail() {
-	INPUT="$(cat)"
-	RD_ID="$(input_value id "$INPUT")"
-	case "$RD_ID" in
-		''|*[!0-9]*) json_error "invalid_query" "id must be a positive integer"; return 1 ;;
-	esac
-	metrics_core_get "/api/plugins/recorder_main/records/$RD_ID" "" || return 1
-	printf '{"ok":true,"body":'
-	json_body_file_string "$METRICS_BODY_FILE"
-	printf '}\n'
-	metrics_body_cleanup
-}
-
 # plugin_api: whitelisted runtime control over OxiDNS plugins.
 # $1 = get|mutate. Action -> (method, subpath, query, body) mapping is fully
 # decided here so the browser can never choose an arbitrary core URL or method.

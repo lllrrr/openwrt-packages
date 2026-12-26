@@ -325,7 +325,7 @@ function M.current_version()
 		local v = trim(modv)
 		if v ~= "" then return v end
 	end
-	return "3.6.1"
+	return "3.7.0"
 end
 
 local function utf8_trunc(s, maxb)

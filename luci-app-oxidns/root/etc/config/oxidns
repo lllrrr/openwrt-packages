@@ -17,8 +17,10 @@ config settings 'main'
 	# path; uploaded binaries are never executed during validation/reporting.
 	option allow_core_upload '0'
 	# Geo data is fetched by the core's download executor configured in
-	# config.yaml (releases/latest pointers, no SHA-256 pin) and refreshed
-	# by a cron job. There is no Geo UCI section or LuCI page any more.
+	# config.yaml (releases/latest pointers; no fixed core-version pin) and
+	# verified against the matching release's .sha256sum by
+	# oxidns-geo-verify before atomic installation. There is no Geo UCI
+	# section or LuCI page any more.
 
 # Section ID must be 'prewarm', not 'main': rpcd/init.d read these via
 # `uci get oxidns.prewarm.*`. Reusing the 'main' ID collides with the

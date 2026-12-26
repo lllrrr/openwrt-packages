@@ -431,6 +431,51 @@ release_core_lock() {
 	fi
 }
 
+# Single source of truth for the tagged daily warm-rebuild cron line.
+# init.d (start/stop) and rpcd prewarm_save both call this helper under the
+# same directory lock, so concurrent writes to the crontab cannot lose each
+# other's entry; busybox crond re-reads the crontab on mtime change.
+OXIDNS_REBUILD_CRON_MARKER='# luci-app-oxidns warm-rebuild'
+
+sync_warm_rebuild_cron() {
+	# $1 = enable flag (0|1), $2 = warm keeper binary, $3 = crontab file
+	local swrc_enable="$1" swrc_keeper="$2"
+	local swrc_cron_dir="${OXIDNS_REBUILD_CRON_DIR:-/etc/crontabs}"
+	local swrc_file="${3:-${OXIDNS_REBUILD_CRON_FILE:-$swrc_cron_dir/root}}"
+	local swrc_dir swrc_lock swrc_tmp
+	swrc_dir="$(dirname "$swrc_file")"
+	swrc_lock="${OXIDNS_REBUILD_CRON_LOCK_DIR:-${TMPDIR:-/tmp}/luci-oxidns/rebuild-cron.lock}"
+	[ -d "$swrc_dir" ] || mkdir -p "$swrc_dir" 2>/dev/null || return 1
+	mkdir -p "${swrc_lock%/*}" 2>/dev/null || return 1
+	acquire_dir_lock "$swrc_lock" || return 1
+	swrc_tmp="$(mktemp "${TMPDIR:-/tmp}/oxidns-cron.XXXXXX" 2>/dev/null)" || {
+		release_dir_lock "$swrc_lock"
+		return 1
+	}
+	if [ -f "$swrc_file" ]; then
+		grep -v -F "$OXIDNS_REBUILD_CRON_MARKER" "$swrc_file" > "$swrc_tmp" 2>/dev/null || true
+	fi
+	if [ "$swrc_enable" = "1" ] && [ -x "$swrc_keeper" ]; then
+		printf '0 4 * * * %s --rebuild %s\n' \
+			"$swrc_keeper" "$OXIDNS_REBUILD_CRON_MARKER" >> "$swrc_tmp" 2>/dev/null || {
+			rm -f "$swrc_tmp"
+			release_dir_lock "$swrc_lock"
+			return 1
+		}
+	fi
+	if [ -s "$swrc_tmp" ] || [ ! -s "$swrc_file" ]; then
+		mv -f "$swrc_tmp" "$swrc_file" 2>/dev/null || {
+			rm -f "$swrc_tmp"
+			release_dir_lock "$swrc_lock"
+			return 1
+		}
+	else
+		rm -f "$swrc_tmp"
+	fi
+	release_dir_lock "$swrc_lock"
+	return 0
+}
+
 # R6: one transaction wrapper for every UCI write path. The callback performs
 # only `uci set/delete` calls; commit/revert and the lock happen here.
 uci_transaction() {
@@ -584,20 +629,23 @@ init_script() {
 # Boot self-heal companion for rpcd: when the persistent copy of the core
 # exists (it survives firmware upgrades via /etc/sysupgrade.conf) but the
 # runtime symlinks are gone, recreate them so status/start just works.
-ensure_core_links() {
-	if [ -x "$PERSIST_BIN" ] && [ ! -x "$OXIDNS_BIN" ]; then
-		mkdir -p "$(dirname "$OXIDNS_BIN")" 2>/dev/null || true
-		ln -sf "$PERSIST_BIN" "$OXIDNS_BIN" 2>/dev/null || true
-	fi
-	if [ -d "$PERSIST_WEBUI" ] && [ ! -d "$WEBUI_DIR" ]; then
-		mkdir -p "$(dirname "$WEBUI_DIR")" 2>/dev/null || true
-		ln -sfn "$PERSIST_WEBUI" "$WEBUI_DIR" 2>/dev/null || true
-	fi
-}
-
 service_enabled() {
 	INIT="$(init_script)"
 	[ -x "$INIT" ] && "$INIT" enabled >/dev/null 2>&1
+}
+
+# Single /proc-based PID discovery for the core process: comm is the
+# executable name, so one walk of /proc/[0-9]*/comm is exact and needs no
+# pidof/pgrep applet. Shared by rpcd status, init.d and service_running().
+find_core_pid() {
+	for FCP_DIR in /proc/[0-9]*; do
+		[ -r "$FCP_DIR/comm" ] || continue
+		IFS= read -r FCP_COMM < "$FCP_DIR/comm" 2>/dev/null || continue
+		[ "$FCP_COMM" = 'oxidns' ] || continue
+		printf '%s' "${FCP_DIR##*/}"
+		return
+	done
+	printf ''
 }
 
 service_running() {

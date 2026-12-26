@@ -1,6 +1,7 @@
 'require baseclass';
 'require ui';
 'require view.oxidns.styles as styles';
+'require view.oxidns.lifecycle as lifecycle';
 
 /*
  * Shared tab container for the consolidated OxiDNS views.
@@ -21,7 +22,7 @@
 var activeHashHandler = null;
 
 function isAttached(node) {
-	return !!(node && document.body && typeof document.body.contains === 'function' && document.body.contains(node));
+	return lifecycle.isAttached(node);
 }
 
 function paneFor(node) {

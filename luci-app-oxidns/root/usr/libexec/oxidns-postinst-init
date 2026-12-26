@@ -1,0 +1,24 @@
+#!/bin/sh
+# Shared postinst initialisation for luci-app-oxidns and oxidns-core.
+# Keep the core binary, webui and configuration across firmware upgrades and
+# self-heal the runtime symlinks when only the persistent copy survived.
+KEEP_CONF=/etc/sysupgrade.conf
+[ -e "$KEEP_CONF" ] || : > "$KEEP_CONF" 2>/dev/null || KEEP_CONF=""
+if [ -n "$KEEP_CONF" ]; then
+	for entry in /etc/oxidns /etc/config/oxidns; do
+		grep -qxF "$entry" "$KEEP_CONF" 2>/dev/null || \
+			echo "$entry" >> "$KEEP_CONF"
+	done
+fi
+if [ -d /lib/upgrade/keep.d ]; then
+	printf '%s\n' /etc/oxidns /etc/config/oxidns > /lib/upgrade/keep.d/luci-app-oxidns 2>/dev/null || true
+fi
+if [ -x /etc/oxidns/core/oxidns ] && [ ! -x /usr/bin/oxidns ]; then
+	mkdir -p /usr/bin
+	ln -sf /etc/oxidns/core/oxidns /usr/bin/oxidns
+fi
+if [ -d /etc/oxidns/core/webui ] && [ ! -d /usr/share/oxidns/webui ]; then
+	mkdir -p /usr/share/oxidns
+	ln -sfn /etc/oxidns/core/webui /usr/share/oxidns/webui
+fi
+exit 0

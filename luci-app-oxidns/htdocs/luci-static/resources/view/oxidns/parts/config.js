@@ -5,6 +5,7 @@
 'require view.oxidns.modal as modal';
 'require view.oxidns.cmeditor as cmeditor';
 'require view.oxidns.styles as styles';
+'require view.oxidns.lifecycle as lifecycle';
 
 var callConfigRead = rpc.declare({
 	object: 'luci.oxidns',
@@ -28,7 +29,7 @@ var callConfigValidate = rpc.declare({
 var callConfigSave = rpc.declare({
 	object: 'luci.oxidns',
 	method: 'config_save',
-	params: [ 'content', 'base_mtime', 'restart' ],
+	params: [ 'content', 'base_mtime', 'restart', 'reload' ],
 	expect: {}
 });
 
@@ -52,73 +53,23 @@ var BACKEND_ERRORS = {
 };
 
 var configState = {};
-var viewRoot = null;
-var viewObserver = null;
-var cleanupTasks = [];
 var cleanupGeneration = 0;
 
 function isAttached(node) {
-	return !!(node && document.body && typeof document.body.contains === 'function' && document.body.contains(node));
+	return lifecycle.isAttached(node);
 }
 
-/* 清理任务按实例代次标记：旧实例的 observer 回调即使晚到，也只会执行
- * 自己那一代的任务，不会连同新实例刚注册的任务一起清掉。 */
 function beginRender() {
-	if (viewRoot && !isAttached(viewRoot))
-		runCleanup(cleanupGeneration);
-	cleanupGeneration++;
+	cleanupGeneration = lifecycle.beginRender();
+	return cleanupGeneration;
 }
 
 function addCleanup(fn) {
-	if (typeof fn !== 'function')
-		return;
-
-	for (var i = 0; i < cleanupTasks.length; i++) {
-		if (cleanupTasks[i].fn === fn && cleanupTasks[i].generation === cleanupGeneration)
-			return;
-	}
-	cleanupTasks.push({ 'fn': fn, 'generation': cleanupGeneration });
-}
-
-function runCleanup(generation) {
-	var matched = [];
-	var kept = [];
-
-	for (var i = 0; i < cleanupTasks.length; i++) {
-		if (generation == null || cleanupTasks[i].generation === generation)
-			matched.push(cleanupTasks[i]);
-		else
-			kept.push(cleanupTasks[i]);
-	}
-	cleanupTasks = kept;
-
-	for (var i = 0; i < matched.length; i++) {
-		try { matched[i].fn(); } catch (e) {}
-	}
+	lifecycle.addCleanup(fn);
 }
 
 function watchView(root) {
-	viewRoot = root || null;
-	var observedRoot = viewRoot;
-	var observedGeneration = cleanupGeneration;
-
-	if (viewObserver) {
-		try { viewObserver.disconnect(); } catch (e) {}
-		viewObserver = null;
-	}
-
-	var vp = document.getElementById('view');
-	if (!vp || typeof MutationObserver !== 'function')
-		return;
-
-	viewObserver = new MutationObserver(function() {
-		if (!isAttached(observedRoot)) {
-			try { viewObserver.disconnect(); } catch (e) {}
-			viewObserver = null;
-			runCleanup(observedGeneration);
-		}
-	});
-	viewObserver.observe(vp, { childList: true, subtree: false });
+	lifecycle.watchView(root);
 }
 
 function backendMessage(err, fallback) {
@@ -184,6 +135,8 @@ function saveMessage(result) {
 	switch (result && result.restart) {
 	case 'restarted':
 		return _('Configuration saved and the service restarted.');
+	case 'reloaded':
+		return _('Configuration saved and the core reloaded in place.');
 	default:
 		return _('Configuration saved.');
 	}
@@ -339,7 +292,7 @@ function refreshConfigMetadata() {
 	});
 }
 
-function showConflict(restart) {
+function showConflict(mode) {
 	var buttons = [
 		E('button', {
 			'type': 'button',
@@ -357,9 +310,9 @@ function showConflict(restart) {
 			'click': function(ev) {
 				ev.preventDefault();
 				modal.hide();
-				refreshConfigMetadata().then(function() {
-					return saveYaml(!!restart);
-				}).catch(function() {});
+					refreshConfigMetadata().then(function() {
+						return saveYaml(mode);
+					}).catch(function() {});
 			}
 		}, _('Reload and retry')),
 		' ',
@@ -424,11 +377,17 @@ function validateYaml() {
 	]);
 }
 
-function saveYaml(restart) {
-	return runConfigCall(restart ? _('Saving configuration and restarting OxiDNS; waiting for the new process to be ready...') : _('Saving configuration...'), callConfigSave, [
+function saveYaml(mode) {
+	var busy = _('Saving configuration...');
+	if (mode === 'reload')
+		busy = _('Saving configuration and reloading the core in place...');
+	else if (mode)
+		busy = _('Saving configuration and restarting OxiDNS; waiting for the new process to be ready...');
+	return runConfigCall(busy, callConfigSave, [
 		textareaValue(),
 		configState.mtime,
-		restart
+		mode === true,
+		mode === 'reload'
 	], function(result) {
 		markSaved(result);
 		/* Runtime plugin list is memoised in the Plugins panel; the config just
@@ -437,7 +396,7 @@ function saveYaml(restart) {
 			window.dispatchEvent(new CustomEvent('oxidns-config-changed'));
 		return saveMessage(result);
 	}, function() {
-		showConflict(!!restart);
+		showConflict(mode);
 	});
 }
 
@@ -544,7 +503,16 @@ return baseclass.extend({
 				E('button', {
 					'type': 'button',
 					'class': 'btn cbi-button cbi-button-action',
-					'title': _('Save & Restart writes the file and applies it, reloading the core in place when possible.'),
+					'title': _('Save & Reload applies the config in place without restarting DNS; faster, but startup-only settings such as log.level need Save & Restart.'),
+					'click': function(ev) {
+						ev.preventDefault();
+						return saveYaml('reload');
+					}
+				}, _('Save & Reload')),
+				E('button', {
+					'type': 'button',
+					'class': 'btn cbi-button cbi-button-action',
+					'title': _('Save & Restart fully restarts OxiDNS so startup-only settings such as log.level take effect.'),
 					'click': function(ev) {
 						ev.preventDefault();
 						return saveYaml(true);

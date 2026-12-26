@@ -4,6 +4,7 @@
 'require poll';
 'require view.oxidns.shell as shell';
 'require view.oxidns.styles as styles';
+'require view.oxidns.lifecycle as lifecycle';
 
 var callLogsRecent = rpc.declare({
 	object: 'luci.oxidns',
@@ -95,75 +96,27 @@ var FIELD_RES = {
 var viewRoot = null;
 var pollFn = null;
 var pollGeneration = null;
-var viewObserver = null;
-var cleanupTasks = [];
 var cleanupGeneration = 0;
 var retryTimer = null;
 var retryCount = 0;
 
 function isAttached(node) {
-	return !!(node && document.body && typeof document.body.contains === 'function' && document.body.contains(node));
+	return lifecycle.isAttached(node);
 }
 
-/* Cleanup is tagged with the render generation that registered it (same
- * pattern as the other panels). A late MutationObserver callback from an old
- * view therefore cannot run/clear the new view's poll registration. */
 function beginRender() {
-	if (viewRoot && !isAttached(viewRoot))
-		runCleanup(cleanupGeneration);
-	cleanupGeneration++;
+	cleanupGeneration = lifecycle.beginRender();
+	return cleanupGeneration;
 }
 
 function addCleanup(fn) {
-	if (typeof fn !== 'function')
-		return;
-	for (var i = 0; i < cleanupTasks.length; i++) {
-		if (cleanupTasks[i].fn === fn && cleanupTasks[i].generation === cleanupGeneration)
-			return;
-	}
-	cleanupTasks.push({ 'fn': fn, 'generation': cleanupGeneration });
+	lifecycle.addCleanup(fn);
 }
 
-function runCleanup(generation) {
-	var matched = [];
-	var kept = [];
-	for (var i = 0; i < cleanupTasks.length; i++) {
-		if (generation == null || cleanupTasks[i].generation === generation)
-			matched.push(cleanupTasks[i]);
-		else
-			kept.push(cleanupTasks[i]);
-	}
-	cleanupTasks = kept;
-
-	for (var i = 0; i < matched.length; i++) {
-		try { matched[i].fn(); } catch (e) {}
-	}
-}
 
 function watchView(root) {
 	viewRoot = root || null;
-	var observedRoot = viewRoot;
-	var observedGeneration = cleanupGeneration;
-
-	if (viewObserver) {
-		try { viewObserver.disconnect(); } catch (e) {}
-		viewObserver = null;
-	}
-
-	var vp = document.getElementById('view');
-	if (!vp || typeof MutationObserver !== 'function')
-		return;
-
-	var observer = new MutationObserver(function() {
-		if (!isAttached(observedRoot)) {
-			try { observer.disconnect(); } catch (e) {}
-			if (viewObserver === observer)
-				viewObserver = null;
-			runCleanup(observedGeneration);
-		}
-	});
-	viewObserver = observer;
-	observer.observe(vp, { childList: true, subtree: false });
+	lifecycle.watchView(root);
 }
 
 function unregisterPoll() {

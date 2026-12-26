@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require view.oxidns.lifecycle as lifecycle';
 
 /*
  * Ace Editor 包装器：把普通 <textarea> 换成带行号、折叠、全文查找替换、自动缩进
@@ -52,8 +53,8 @@ var DARK_CLASS = 'oxidns-ace-dark';
 var themeWatches = [];
 var cleanupObserver = null;
 
-function isAttached(el) {
-	return !!(el && document.body && typeof document.body.contains === 'function' && document.body.contains(el));
+function isAttached(node) {
+	return lifecycle.isAttached(node);
 }
 
 function setDarkClass(node, dark) {

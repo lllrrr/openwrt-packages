@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-oxidns
 # PKG_VERSION is the single user-visible semver for this project (C9).
 # It must match the newest entry in CHANGELOG.md and the vX.Y.Z release tag.
-PKG_VERSION:=0.5.2
+PKG_VERSION:=0.5.3
 # PKG_RELEASE is the OpenWrt package revision within that semver; it increments
 # only for packaging fixes, never for a new user-facing version.
 # r35: the rule subscriptions moved into the geo data, so the baseline package
@@ -70,31 +70,9 @@ if [ -f /etc/init.d/oxidns.apk-new ]; then
 		echo "luci-app-oxidns: failed to install /etc/init.d/oxidns.apk-new" >&2
 	fi
 fi
-# Keep the core binary, webui and configuration across firmware upgrades.
-# Create /etc/sysupgrade.conf when the image lacks it (older/custom builds)
-# instead of silently skipping persistence, and also register the paths in
-# /lib/upgrade/keep.d, which sysupgrade reads for every installed package.
-KEEP_CONF=/etc/sysupgrade.conf
-[ -e "$$KEEP_CONF" ] || : > "$$KEEP_CONF" 2>/dev/null || KEEP_CONF=""
-if [ -n "$$KEEP_CONF" ]; then
-	for entry in /etc/oxidns /etc/config/oxidns; do
-		grep -qxF "$$entry" "$$KEEP_CONF" 2>/dev/null || \
-			echo "$$entry" >> "$$KEEP_CONF"
-	done
-fi
-if [ -d /lib/upgrade/keep.d ]; then
-	printf '%s\n' /etc/oxidns /etc/config/oxidns > /lib/upgrade/keep.d/luci-app-oxidns 2>/dev/null || true
-fi
-# After a firmware upgrade the persistent core survives; just relink it so the
-# service starts again without re-downloading anything.
-if [ -x /etc/oxidns/core/oxidns ] && [ ! -x /usr/bin/oxidns ]; then
-	mkdir -p /usr/bin
-	ln -sf /etc/oxidns/core/oxidns /usr/bin/oxidns
-fi
-if [ -d /etc/oxidns/core/webui ] && [ ! -d /usr/share/oxidns/webui ]; then
-	mkdir -p /usr/share/oxidns
-	ln -sfn /etc/oxidns/core/webui /usr/share/oxidns/webui
-fi
+# Shared sysupgrade persistence + symlink self-heal (single source of truth
+# with oxidns-core; installed by both packages and by quick packages).
+[ -x /usr/libexec/oxidns-postinst-init ] && /usr/libexec/oxidns-postinst-init
 # Migrate the prewarm port: older builds pinned 5333 in uci while the shipped
 # config.yaml listens on 5335, so warming hit a closed port. Dropping the stale
 # value makes the port follow the listener again; any other explicit value is
@@ -162,6 +140,17 @@ define Package/luci-app-oxidns/postrm
 [ -d /proc/1 ] || exit 0
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
+# Retire system-level registrations created by postinst, while deliberately
+# preserving /etc/oxidns and /var/lib/oxidns user data for a reinstall.
+if [ -f /etc/sysupgrade.conf ]; then
+	KEEP_TMP="$$(mktemp /tmp/oxidns-sysupgrade.XXXXXX 2>/dev/null)" || KEEP_TMP=""
+	if [ -n "$$KEEP_TMP" ]; then
+		awk '$$0 != "/etc/oxidns" && $$0 != "/etc/config/oxidns"' \
+			/etc/sysupgrade.conf > "$$KEEP_TMP" &&
+			mv -f "$$KEEP_TMP" /etc/sysupgrade.conf || rm -f "$$KEEP_TMP"
+	fi
+fi
+rm -f /lib/upgrade/keep.d/luci-app-oxidns /etc/oxidns/.init-script.sha256 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 fi

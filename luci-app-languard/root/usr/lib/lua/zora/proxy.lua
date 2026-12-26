@@ -85,6 +85,7 @@ local function http_code(url, secret, timeout)
 end
 
 local function fetch_json(url, secret, timeout)
+	if D.fetch_json then return D.fetch_json(url, secret, timeout) end
 	local tmp = "/tmp/zora-proxy-fetch." .. tostring(nixio.getpid()) .. ".json"
 	local hdr = ""
 	if secret and secret ~= "" then
@@ -560,6 +561,95 @@ function M.probe_proxy_latency(info)
 		return nil, "未启用代理内核"
 	end
 
+	-- Honk native API exposes real per-node health RTT (moving_avg_ms / avg10_ms / latency_ms);
+	-- prefer active group selections so latency reflects real proxy egress rather than localhost API time.
+	if info.engine == "honk" and info.api and info.api ~= "" then
+		local ndoc = fetch_json(info.api .. "/api/v1/nodes", info.secret, 2)
+		local gdoc = fetch_json(info.api .. "/api/v1/groups", info.secret, 2)
+		if type(ndoc) == "table" and type(ndoc.nodes) == "table" then
+			local node_by_id = {}
+			local all_sum, all_cnt, all_first = 0, 0, ""
+			for _, n in ipairs(ndoc.nodes) do
+				if type(n) == "table" and n.name and n.name ~= "" then
+					local name = tostring(n.name)
+					local proto = n.protocol and tostring(n.protocol) or ""
+					if name ~= "block" and name ~= "direct"
+						and proto:lower() ~= "block" and proto:lower() ~= "direct" then
+						local lat, st = nil, ""
+						if type(n.health) == "table" and type(n.health[1]) == "table" then
+							local h1 = n.health[1]
+							local raw_ms = tonumber(h1.moving_avg_ms)
+								or tonumber(h1.avg10_ms)
+								or tonumber(h1.latency_ms)
+							if raw_ms and raw_ms > 0 then
+								lat = math.floor(raw_ms * 10 + 0.5) / 10
+							end
+							if h1.state ~= nil then st = tostring(h1.state):lower() end
+						end
+						local healthy = (lat ~= nil) and (st == "" or (st ~= "unhealthy" and st ~= "dead" and st ~= "down"))
+						if n.id and tostring(n.id) ~= "" then
+							node_by_id[tostring(n.id)] = { name = name, ms = lat, healthy = healthy }
+						end
+						if healthy then
+							all_sum = all_sum + lat
+							all_cnt = all_cnt + 1
+							if all_first == "" then all_first = name end
+						end
+					end
+				end
+			end
+
+			local group_by_id = {}
+			local glist = (type(gdoc) == "table" and (type(gdoc.groups) == "table" and gdoc.groups or gdoc)) or {}
+			for _, g in ipairs(glist) do
+				if type(g) == "table" and g.id and tostring(g.id) ~= "" then
+					group_by_id[tostring(g.id)] = g
+				end
+			end
+
+			local function resolve_leaf_id(id, depth, visited)
+				if not id or id == "" or depth > 8 or visited[id] then return nil end
+				visited[id] = true
+				if node_by_id[id] then return id end
+				local g = group_by_id[id]
+				if type(g) == "table" and type(g.selection) == "table" then
+					local nxt = g.selection.tcp_member_id or g.selection.udp_member_id
+					if nxt and tostring(nxt) ~= "" then
+						return resolve_leaf_id(tostring(nxt), depth + 1, visited)
+					end
+				end
+				return nil
+			end
+
+			local sel_sum, sel_cnt, sel_first, seen_sel = 0, 0, "", {}
+			for _, g in ipairs(glist) do
+				if type(g) == "table" and type(g.selection) == "table" then
+					local sid = g.selection.tcp_member_id or g.selection.udp_member_id
+					if sid and tostring(sid) ~= "" then
+						local leaf_id = resolve_leaf_id(tostring(sid), 0, {})
+						if leaf_id and not seen_sel[leaf_id] then
+							seen_sel[leaf_id] = true
+							local rec = node_by_id[leaf_id]
+							if rec and rec.healthy and rec.ms then
+								sel_sum = sel_sum + rec.ms
+								sel_cnt = sel_cnt + 1
+								if sel_first == "" then sel_first = rec.name end
+							end
+						end
+					end
+				end
+			end
+
+			if sel_cnt > 0 then
+				local avg = math.floor((sel_sum / sel_cnt) * 10 + 0.5) / 10
+				return avg, (sel_cnt == 1) and sel_first or "Honk nodes"
+			elseif all_cnt > 0 then
+				local avg = math.floor((all_sum / all_cnt) * 10 + 0.5) / 10
+				return avg, (all_cnt == 1) and all_first or "Honk nodes"
+			end
+		end
+	end
+
 	local target = (info.clash_api ~= "" and (info.clash_api .. "/proxies"))
 		or (info.api .. "/api/v1/groups")
 	local tmp = "/tmp/zora-proxy-lat." .. tostring(nixio.getpid()) .. ".json"
@@ -603,11 +693,11 @@ function M.probe_proxy_latency(info)
 	end
 
 	local avg_node_ms = node_cnt > 0 and (math.floor((node_sum / node_cnt) * 10 + 0.5) / 10) or nil
-	return avg_node_ms or api_ms, {
-		api_ms = api_ms,
-		node_ms = avg_node_ms,
-		node = active_node,
-	}
+	if avg_node_ms then
+		local label = (node_cnt == 1 and active_node ~= "") and active_node or "Proxy nodes"
+		return avg_node_ms, label
+	end
+	return api_ms, "Proxy API"
 end
 
 function M.fetch_nodes_health(info)

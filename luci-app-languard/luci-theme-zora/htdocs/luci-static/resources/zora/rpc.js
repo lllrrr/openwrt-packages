@@ -26,7 +26,13 @@ var callUnblock = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'unbloc
 var callUnblockAll = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'unblock_all', params: ['confirm'] }));
 
 var callDashboard = rpc.declare({ object: 'zora.core', method: 'dashboard' });
-var callTrafficLive = rpc.declare({ object: 'zora.core', method: 'trafficlive', params: ['range', 'day', 'start_at', 'end_at'] });
+var _callTrafficLive = rpc.declare({ object: 'zora.core', method: 'trafficlive', params: ['range', 'day', 'start_at', 'end_at', 'start_ts', 'end_ts'] });
+function callTrafficLive(range, a, b) {
+	if (arguments.length === 3 || (arguments.length === 2 && range !== 'day')) {
+		return _callTrafficLive(range, undefined, undefined, undefined, a, b);
+	}
+	return _callTrafficLive.apply(null, arguments);
+}
 var callTrafficSeries = rpc.declare({ object: 'zora.core', method: 'trafficseries', params: ['span', 'start_ts', 'end_ts', 'max_points'] });
 var callTrafficReset = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'trafficreset' }));
 var callSysHealth = rpc.declare({ object: 'zora.core', method: 'syshealth' });
@@ -72,7 +78,7 @@ var callProxyAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'proxy
 var callProxyDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'proxydel', params: ['ip'] }));
 
 var callIpList = rpc.declare({ object: 'zora.core', method: 'iplist', params: ['limit', 'cat'] });
-var callIpAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'ipadd', params: ['ip', 'note', 'source', 'fast', 'evidence'] }));
+var callIpAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'ipadd', params: ['ip', 'note', 'source', 'fast', 'evidence', 'minutes'] }));
 var callIpDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'ipdel', params: ['ip'] }));
 var callIpFlush = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'ipflush', params: ['confirm'] }));
 
@@ -152,7 +158,7 @@ var callProxySelect = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'pr
 var callAutoDirectAct = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'autodirectact', params: ['action', 'target'] }));
 var callGroupAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'groupadd', params: ['name', 'macs'] }));
 var callGroupDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'groupdel', params: ['id'] }));
-var callGroupSet = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'groupset', params: ['id', 'macs'] }));
+var callGroupSet = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'groupset', params: ['id', 'name', 'macs', 'schedules'] }));
 var callCurfew = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'curfew', params: ['id', 'minutes'] }));
 var callPortTemplate = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'porttemplate', params: ['macs', 'preset'] }));
 var callPortAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'portadd', params: ['mac', 'proto', 'port', 'note'] }));
@@ -161,6 +167,7 @@ var callPortToggle = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'por
 var callDomainToggleLog = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'domaintogglelog', params: ['on_'] }));
 var callSigAdd = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigadd', params: ['name', 'proto', 'dport', 'host', 'ip'] }));
 var callSigDel = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigdel', params: ['name', 'idx'] }));
+var callSigRestore = unwrapWrite(rpc.declare({ object: 'zora.core', method: 'sigrestore', params: ['name'] }));
 
 var callUpdateCheck = rpc.declare({ object: 'zora.core', method: 'updatecheck', params: ['force'] });
 var callUpdateStatus = rpc.declare({ object: 'zora.core', method: 'updatestatus' });
@@ -844,6 +851,7 @@ return baseclass.extend({
 	callDomainToggleLog: callDomainToggleLog,
 	callSigAdd: callSigAdd,
 	callSigDel: callSigDel,
+	callSigRestore: callSigRestore,
 	callUpdateCheck: callUpdateCheck,
 	callUpdateStatus: callUpdateStatus,
 	callUpdateApply: callUpdateApply,

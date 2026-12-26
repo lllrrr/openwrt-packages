@@ -690,6 +690,236 @@ function M.record_batch(now, entries)
 	return res
 end
 
+local function ip4_to_num(s)
+	local a, b, c, d = tostring(s or ""):match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	if a > 255 or b > 255 or c > 255 or d > 255 then return nil end
+	return ((a * 256 + b) * 256 + c) * 256 + d
+end
+
+local function make_ip_matcher(raw_ip)
+	local s = trim(raw_ip)
+	if s == "" then return nil end
+	local base, plen_s = s:match("^([^/]+)/(%d+)$")
+	if base and plen_s then
+		local base_n = ip4_to_num(base)
+		local plen = tonumber(plen_s)
+		if not base_n or not plen or plen < 0 or plen > 32 then return nil end
+		local block = 2 ^ (32 - plen)
+		local target_bucket = math.floor(base_n / block)
+		return function(cand)
+			local n = ip4_to_num(trim(cand))
+			return n ~= nil and math.floor(n / block) == target_bucket
+		end
+	end
+	if not ip4_to_num(s) then return nil end
+	return function(cand)
+		return trim(cand) == s
+	end
+end
+
+local function ips_array_contains(arr, match_fn)
+	if type(arr) ~= "table" or not match_fn then return false end
+	for i = 1, #arr do
+		if match_fn(arr[i]) then return true end
+	end
+	return false
+end
+
+local function merge_ips_dedup(base, extra, limit)
+	limit = limit or MAX_DEST_IPS
+	local seen, out = {}, {}
+	local function add_list(list)
+		if type(list) ~= "table" then return end
+		for i = 1, #list do
+			local v = list[i]
+			if type(v) == "string" and v ~= "" and not seen[v] then
+				seen[v] = true
+				out[#out + 1] = v
+				if #out >= limit then return end
+			end
+		end
+	end
+	add_list(base)
+	if #out < limit then add_list(extra) end
+	return out
+end
+
+-- Retroactively re-bucket observed destinations matching (host, ip) into target_app
+-- across /tmp/zora-app-dests.json and today's totals in /tmp/zora-devapps.json.
+function M.reclassify_dest(target_app, host, ip)
+	local tapp = trim(target_app)
+	local nhost = trim(host):lower():gsub("^%*%.", ""):gsub("^%.+", ""):gsub("%.+$", "")
+	local ip_match = make_ip_matcher(ip)
+	if tapp == "" or (nhost == "" and not ip_match) then
+		return { moved = 0, bytes = 0, by_src = {}, by_dev = {} }
+	end
+
+	local j = jm()
+	local moved_cnt = 0
+	local total_moved_bytes = 0
+	local moved_by_src = {}
+	local moved_by_dev = {}
+	local ddoc_day = ""
+
+	local function host_matches(rec_h)
+		if nhost == "" or type(rec_h) ~= "string" or rec_h == "" then return false end
+		local h = trim(rec_h):lower():gsub("%.+$", "")
+		if h == "" then return false end
+		return h == nhost or h:sub(-(#nhost + 1)) == "." .. nhost
+	end
+
+	local lk_d = j.lock(dests_path(), 2)
+	local ok_d, err_d = pcall(function()
+		local ddoc = j.load(dests_path(), function() return nil end)
+		if type(ddoc) ~= "table" or type(ddoc.devs) ~= "table" then return end
+		ddoc_day = type(ddoc.day) == "string" and ddoc.day or ""
+		for dev_ip, amap in pairs(ddoc.devs) do
+			if type(amap) == "table" then
+				local moves = {}
+				for src_app, epmap in pairs(amap) do
+					if src_app ~= tapp and type(epmap) == "table" then
+						for key, rec in pairs(epmap) do
+							if type(rec) == "table" then
+								local matched = host_matches(rec.h)
+								if not matched and ip_match then
+									matched = ip_match(key) or ip_match(rec.h) or ips_array_contains(rec.ips, ip_match)
+								end
+								if matched then
+									moves[#moves + 1] = { src_app = src_app, key = key, rec = rec }
+								end
+							end
+						end
+					end
+				end
+				if #moves > 0 then
+					local dst_ep = amap[tapp]
+					if type(dst_ep) ~= "table" then
+						dst_ep = {}
+						amap[tapp] = dst_ep
+					end
+					local touched_src = {}
+					for i = 1, #moves do
+						local mv = moves[i]
+						local src_app, key, rec = mv.src_app, mv.key, mv.rec
+						local db = tonumber(rec.d) or 0
+						local pb = tonumber(rec.p) or 0
+						local mb = db + pb
+						local cur = dst_ep[key]
+						if type(cur) ~= "table" then
+							dst_ep[key] = {
+								h = type(rec.h) == "string" and rec.h or "",
+								ips = merge_ips_dedup(rec.ips, nil, MAX_DEST_IPS),
+								d = db,
+								p = pb,
+								n = tonumber(rec.n) or 0,
+								t = tonumber(rec.t) or 0,
+								g = (type(rec.g) == "string" and rec.g ~= "") and rec.g or nil,
+							}
+						else
+							cur.d = (tonumber(cur.d) or 0) + db
+							cur.p = (tonumber(cur.p) or 0) + pb
+							cur.n = (tonumber(cur.n) or 0) + (tonumber(rec.n) or 0)
+							cur.t = math.max(tonumber(cur.t) or 0, tonumber(rec.t) or 0)
+							if (type(cur.h) ~= "string" or cur.h == "") and type(rec.h) == "string" and rec.h ~= "" then
+								cur.h = rec.h
+							end
+							if (type(cur.g) ~= "string" or cur.g == "") and type(rec.g) == "string" and rec.g ~= "" then
+								cur.g = rec.g
+							end
+							cur.ips = merge_ips_dedup(cur.ips, rec.ips, MAX_DEST_IPS)
+						end
+						amap[src_app][key] = nil
+						touched_src[src_app] = true
+						moved_cnt = moved_cnt + 1
+						total_moved_bytes = total_moved_bytes + mb
+						moved_by_src[src_app] = (moved_by_src[src_app] or 0) + mb
+						if not moved_by_dev[dev_ip] then moved_by_dev[dev_ip] = {} end
+						moved_by_dev[dev_ip][src_app] = (moved_by_dev[dev_ip][src_app] or 0) + mb
+					end
+					for src_app in pairs(touched_src) do
+						if type(amap[src_app]) == "table" and next(amap[src_app]) == nil then
+							amap[src_app] = nil
+						end
+					end
+				end
+			end
+		end
+		if moved_cnt > 0 then
+			ddoc.updated = now_ts()
+			j.save(dests_path(), ddoc)
+		end
+	end)
+	if lk_d then j.unlock(lk_d) end
+	if not ok_d then
+		return { moved = 0, bytes = 0, by_src = {}, by_dev = {}, error = tostring(err_d) }
+	end
+
+	if moved_cnt > 0 then
+		local lk_t = j.lock(tmp_path(), 2)
+		pcall(function()
+			local doc = load_doc()
+			local day = (ddoc_day ~= "" and type(doc.days[ddoc_day]) == "table") and ddoc_day or os.date("%Y-%m-%d", now_ts())
+			local day_map = doc.days and doc.days[day]
+			if type(day_map) ~= "table" then return end
+			local dev_dirty = false
+			for dev_ip, src_map in pairs(moved_by_dev) do
+				local matched_recs = {}
+				if type(day_map[dev_ip]) == "table" then
+					matched_recs[day_map[dev_ip]] = true
+				end
+				for _, drec in pairs(day_map) do
+					if type(drec) == "table" and drec.ip == dev_ip then
+						matched_recs[drec] = true
+					end
+				end
+				for drec in pairs(matched_recs) do
+					if type(drec.apps) ~= "table" then drec.apps = {} end
+					for src_app, mb in pairs(src_map) do
+						mb = tonumber(mb) or 0
+						if src_app ~= tapp and mb > 0 then
+							local srow = drec.apps[src_app]
+							local s_last, s_m = 0, 0
+							if type(srow) == "table" then
+								local cur_b = tonumber(srow.b) or 0
+								s_last = tonumber(srow.last) or 0
+								local next_b = cur_b - mb
+								if next_b <= 0 then
+									s_m = tonumber(srow.m) or 0
+									drec.apps[src_app] = nil
+								else
+									srow.b = next_b
+								end
+							end
+							local trow = drec.apps[tapp]
+							if type(trow) ~= "table" then
+								trow = { b = 0, m = 0, last = 0 }
+								drec.apps[tapp] = trow
+							end
+							trow.b = (tonumber(trow.b) or 0) + mb
+							if s_m > 0 then trow.m = (tonumber(trow.m) or 0) + s_m end
+							if s_last > (tonumber(trow.last) or 0) then trow.last = s_last end
+							dev_dirty = true
+						end
+					end
+				end
+			end
+			if dev_dirty then
+				j.save(tmp_path(), doc)
+			end
+		end)
+		if lk_t then j.unlock(lk_t) end
+	end
+
+	return {
+		moved = moved_cnt,
+		bytes = total_moved_bytes,
+		by_src = moved_by_src,
+		by_dev = moved_by_dev,
+	}
+end
+
 function M.view(ip, mac, range, now_override)
 	local now = tonumber(now_override) or now_ts()
 	if range ~= "yesterday" and range ~= "week" then

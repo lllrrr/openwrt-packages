@@ -147,6 +147,7 @@ let HIJACK_GET_FIXTURE = null;
 let HIJACK_SAVE_FIXTURE = null;
 let HIJACK_SAVE_CALLS = [];
 let CRED_GENERATE_CALLS = [];
+let CONFIG_SAVE_CALLS = [];
 
 function ubusReply(obj, method, params) {
 	switch (`${obj}.${method}`) {
@@ -165,6 +166,9 @@ function ubusReply(obj, method, params) {
 		restart_required_fields: SETTINGS_RESTART_REQUIRED ? ['log_syslog'] : []
 	});
 	case 'luci.oxidns.service_restart': return { ok: true, action: 'restart' };
+	case 'luci.oxidns.config_save':
+		CONFIG_SAVE_CALLS.push(params);
+		return { ok: true, mtime: 'saved-mtime', restart: params && params.reload ? 'reloaded' : 'restarted' };
 	case 'luci.oxidns.hijack_get': return HIJACK_GET_FIXTURE || { ok: true,
 		enabled: true, port_mode: 'auto', udp_port: 5353, tcp_port: 5353,
 		manual_port: null, sections: ['oxidns_hijack_both'], reloaded: null, warn: null,
@@ -1048,6 +1052,31 @@ if (aceEd) {
 		aceEd.getTheme() === 'ace/theme/clouds_midnight' &&
 		aceEd.container.classList.contains('oxidns-ace-dark'), aceEd.getTheme());
 	document.documentElement.removeAttribute('data-darkmode');
+}
+
+const cfgButtons = Array.from(cfgNode.querySelectorAll('button'));
+const reloadBtn = cfgButtons.find(b => b.textContent.trim() === 'Save & Reload');
+const restartBtn = cfgButtons.find(b => b.textContent.trim() === 'Save & Restart');
+check('config: Save & Reload and Save & Restart buttons rendered in order',
+	!!reloadBtn && !!restartBtn && cfgButtons.indexOf(reloadBtn) < cfgButtons.indexOf(restartBtn));
+if (reloadBtn && restartBtn) {
+	CONFIG_SAVE_CALLS.length = 0;
+	reloadBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+	await sleep(60);
+	const reloadCall = CONFIG_SAVE_CALLS[CONFIG_SAVE_CALLS.length - 1];
+	check('config: Save & Reload sends reload=true, restart=false',
+		!!reloadCall && reloadCall.reload === true && reloadCall.restart === false,
+		JSON.stringify(reloadCall));
+	check('config: Save & Reload reports in-place reload',
+		(reloadBtn.closest('.cbi-section')?.querySelector('#oxidns-config-status')?.textContent || '').includes('reloaded in place'),
+		reloadBtn.closest('.cbi-section')?.querySelector('#oxidns-config-status')?.textContent);
+	CONFIG_SAVE_CALLS.length = 0;
+	restartBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+	await sleep(60);
+	const restartCall = CONFIG_SAVE_CALLS[CONFIG_SAVE_CALLS.length - 1];
+	check('config: Save & Restart sends restart=true, reload=false',
+		!!restartCall && restartCall.restart === true && restartCall.reload === false,
+		JSON.stringify(restartCall));
 }
 
 // -------------------------------------------------------- diagnostics probes

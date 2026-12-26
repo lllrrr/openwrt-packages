@@ -111,6 +111,68 @@ local function dedup_sigs(sigs)
 	return clean
 end
 
+local function trim_lc(s)
+	return tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+end
+
+-- Canonical override key; host-only rules normalize to bare host so preset ("")
+-- and geosite ("tcp") signatures match each other across refreshes.
+local function sig_excl_key(sg)
+	if type(sg) ~= "table" then return "" end
+	local host = trim_lc(sg.host)
+	local proto = trim_lc(sg.proto)
+	local dport = trim_lc(sg.dport)
+	local dict = trim_lc(sg.dict)
+	local ip = trim_lc(sg.ip)
+	if host ~= "" and dport == "" and dict == "" and ip == "" then
+		return host
+	end
+	return host .. "|" .. proto .. "|" .. dport .. "|" .. dict .. "|" .. ip
+end
+
+local function excluded_to_set(arr)
+	local set = {}
+	if type(arr) == "table" then
+		for _, v in ipairs(arr) do
+			if type(v) == "string" then
+				local k = trim_lc(v)
+				if k ~= "" and k ~= "||||" then
+					set[k] = true
+				end
+			end
+		end
+	end
+	return set
+end
+
+local function set_to_excluded(set)
+	local out = {}
+	for k in pairs(set) do
+		out[#out + 1] = k
+	end
+	if #out == 0 then return nil end
+	table.sort(out)
+	return out
+end
+
+local function add_excluded(a, key)
+	local k = trim_lc(key)
+	if k == "" or k == "||||" then return end
+	local set = excluded_to_set(a.excluded)
+	set[k] = true
+	a.excluded = set_to_excluded(set)
+end
+
+local function remove_excluded(a, key)
+	local k = trim_lc(key)
+	if k == "" or type(a.excluded) ~= "table" then return end
+	local set = excluded_to_set(a.excluded)
+	if set[k] then
+		set[k] = nil
+		a.excluded = set_to_excluded(set)
+	end
+end
+
 local function migrate_count_map(tbl, rename_map)
 	if type(tbl) ~= "table" then return false end
 	local moves, changed = {}, false
@@ -167,6 +229,14 @@ function M.seed_presets(d, migrate_files)
 
 		if target then
 			target.sigs = target.sigs or {}
+			local excl_set = {}
+			for _, m in ipairs(matches) do
+				if type(m.excluded) == "table" then
+					for ek in pairs(excluded_to_set(m.excluded)) do
+						excl_set[ek] = true
+					end
+				end
+			end
 			for _, m in ipairs(matches) do
 				if m.name and m.name ~= preset.name then
 					rename_map[m.name] = preset.name
@@ -178,6 +248,16 @@ function M.seed_presets(d, migrate_files)
 					end
 				end
 			end
+			target.excluded = set_to_excluded(excl_set)
+			if next(excl_set) ~= nil then
+				local kept_sigs = {}
+				for _, sg in ipairs(target.sigs) do
+					if sg.manual or not excl_set[sig_excl_key(sg)] then
+						kept_sigs[#kept_sigs + 1] = sg
+					end
+				end
+				target.sigs = kept_sigs
+			end
 			for _, sg in ipairs(target.sigs) do
 				local h = sg.host and sg.host:lower() or ""
 				if h ~= "" and host_set[h] and (sg.dport or "") == "" and (sg.dict or "") == "" and (sg.ip or "") == "" then
@@ -185,11 +265,17 @@ function M.seed_presets(d, migrate_files)
 				end
 			end
 			for _, h in ipairs(preset.hosts or {}) do
-				target.sigs[#target.sigs + 1] = { proto = "", dport = "", host = h, dict = "" }
+				local cand = { proto = "", dport = "", host = h, dict = "" }
+				if not excl_set[sig_excl_key(cand)] then
+					target.sigs[#target.sigs + 1] = cand
+				end
 			end
 			if preset.class == "game" and type(preset.ports) == "table" then
 				for _, pt in ipairs(preset.ports) do
-					target.sigs[#target.sigs + 1] = { proto = pt.proto or "", dport = pt.dport or "", host = "", dict = "" }
+					local cand = { proto = pt.proto or "", dport = pt.dport or "", host = "", dict = "" }
+					if not excl_set[sig_excl_key(cand)] then
+						target.sigs[#target.sigs + 1] = cand
+					end
 				end
 			end
 			target.sigs = dedup_sigs(target.sigs)
@@ -221,6 +307,23 @@ function M.seed_presets(d, migrate_files)
 			}
 			d.apps[#d.apps + 1] = app
 			by_lc[preset.name:lower()] = { app }
+		end
+	end
+
+	-- Drop stale feed-owned greatfire-* censorship probe meta-lists if they carry no manual rules
+	for _, a in ipairs(d.apps) do
+		if not removed[a] and a.feed ~= nil and a.feed ~= "" and a.feed ~= false and not a.curated
+		   and (a.name or ""):lower():match("^greatfire") ~= nil then
+			local has_manual = false
+			for _, sg in ipairs(a.sigs or {}) do
+				if sg.manual == true then
+					has_manual = true
+					break
+				end
+			end
+			if not has_manual then
+				removed[a] = true
+			end
 		end
 	end
 
@@ -632,7 +735,7 @@ function M.siglist(name)
 				                  host = sig.host, ip = sig.ip or "", dict = sig.dict,
 				                  manual = sig.manual and true or nil }
 			end
-			return D.ok({ name = a.name, class = a.class, sigs = out })
+			return D.ok({ name = a.name, class = a.class, sigs = out, excluded = a.excluded or {} })
 		end
 	end
 	return D.err("no such app")
@@ -723,6 +826,11 @@ function M.sigadd(name, proto, dport, host, ip)
 			keep[#keep + 1] = sig
 		end
 		target.sigs = keep
+		remove_excluded(target, sig_excl_key(sig))
+		if nh ~= "" and ndp == "" and nip == "" then
+			remove_excluded(target, nh .. "|tcp|||")
+			remove_excluded(target, nh .. "||||")
+		end
 	end
 
 	D.save_apps(d)
@@ -730,7 +838,9 @@ function M.sigadd(name, proto, dport, host, ip)
 		D.learn_app_ip(target.name, nip)
 	end
 	if D.invalidate_idx then D.invalidate_idx() end
-	return D.ok({ count = #target.sigs, created = created, name = target.name })
+	local rc_res = D.reclassify_dest and D.reclassify_dest(target.name, nh, nip) or nil
+	return D.ok({ count = #target.sigs, created = created, name = target.name,
+	              reclassified = rc_res and rc_res.moved or 0 })
 end
 
 function M.sigdel(name, idx)
@@ -738,14 +848,43 @@ function M.sigdel(name, idx)
 	for _, a in ipairs(d.apps) do
 		if a.name == name then
 			idx = tonumber(idx)
-			if not idx or not a.sigs[idx] then return D.err("no such signature") end
+			if not idx or not a.sigs or not a.sigs[idx] then return D.err("no such signature") end
+			local sg = a.sigs[idx]
+			local is_feed = (a.feed ~= nil and a.feed ~= "" and a.feed ~= false)
+			if (a.curated or is_feed) and not sg.manual then
+				add_excluded(a, sig_excl_key(sg))
+			end
 			table.remove(a.sigs, idx)
 			D.save_apps(d)
 			if D.invalidate_idx then D.invalidate_idx() end
-			return D.ok({ count = #a.sigs })
+			return D.ok({ count = #a.sigs, excluded_count = #(a.excluded or {}) })
 		end
 	end
 	return D.err("no such app")
+end
+
+function M.sigrestore(name)
+	local cname = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if cname == "" then return D.err("no such app") end
+	local d = D.load_apps()
+	local target = nil
+	local cname_lc = cname:lower()
+	for _, a in ipairs(d.apps) do
+		if a.name == cname then
+			target = a
+			break
+		elseif not target and a.name and a.name:lower() == cname_lc then
+			target = a
+		end
+	end
+	if not target then return D.err("no such app") end
+	target.excluded = nil
+	if target.curated then
+		M.seed_presets(d, false)
+	end
+	D.save_apps(d)
+	if D.invalidate_idx then D.invalidate_idx() end
+	return D.ok({ ok = true, name = target.name, count = #(target.sigs or {}), excluded = {} })
 end
 
 function M.appdel(id, confirm)

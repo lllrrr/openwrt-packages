@@ -9,17 +9,52 @@ var fmtBytes = zrpc.fmtBytes;
 
 var MAX_SAMPLES = 180;
 var MIN_ZOOM_SEC = 180;
-var MAX_ZOOM_SEC = 30 * 86400;
+var MAX_ZOOM_SEC = 365 * 86400;
 var SERIES_REFRESH_MS = 15000;
 var SERIES_CACHE_TTL_SPAN = 8000;
 var SERIES_CACHE_TTL_ZOOM = 30000;
+var SCRUB_CACHE_TTL_MS = 5 * 60 * 1000;
+var SCRUB_FAIL_BACKOFF_MS = 30000;
+var SCRUB_MAX_SPAN_SEC = 180 * 86400;
+var SCRUB_SVG_W = 540;
+var SCRUB_SVG_H = 28;
 var SPAN_SECONDS = {
 	'3m': 180,
 	'1h': 3600,
 	'24h': 86400,
 	'7d': 7 * 86400,
-	'30d': 30 * 86400
+	'30d': 30 * 86400,
+	'90d': 90 * 86400,
+	'180d': 180 * 86400,
+	'all': 365 * 86400,
+	'custom': 14 * 86400
 };
+
+var SPAN_OPTIONS = [
+	{ k: '3m',     zh: '实时',         en: 'Live (3m)' },
+	{ k: '1h',     zh: '1 小时',       en: '1h' },
+	{ k: '24h',    zh: '24 小时',      en: '24h' },
+	{ k: '7d',     zh: '7 天',         en: '7d' },
+	{ k: '30d',    zh: '30 天',        en: '30d' },
+	{ k: '90d',    zh: '90 天',        en: '90d' },
+	{ k: '180d',   zh: '半年 (180天)', en: '180d' },
+	{ k: 'all',    zh: '全部历史',     en: 'All history' },
+	{ k: 'custom', zh: '自定义时间段…', en: 'Custom range…' }
+];
+
+function normalizeSpan(span) {
+	if (span === '3m' || span === '1h' || span === '24h' ||
+		span === '7d' || span === '30d' || span === '90d' ||
+		span === '180d' || span === 'all' || span === 'custom') {
+		return span;
+	}
+	return '3m';
+}
+
+function normalizeMode(mode) {
+	if (mode === '4way' || mode === 'proxy' || mode === 'direct') return mode;
+	return '4way';
+}
 var SVG_W = 540;
 var SVG_PAD_R = 12;
 var SVG_PLOT_W = SVG_W - SVG_PAD_R;
@@ -59,7 +94,14 @@ function fmtRateCompact(bytesPerSec) {
 	return (v / (1024 * 1024 * 1024)).toFixed(2) + 'G';
 }
 
+var SVG_PAUSE_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.2"/><rect x="14" y="4" width="5" height="16" rx="1.2"/></svg>';
 var SVG_PLAY_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+var SVG_SCALE_SYM = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="8 7 12 3 16 7"/><line x1="12" y1="3" x2="12" y2="9"/><polyline points="8 17 12 21 16 17"/><line x1="12" y1="21" x2="12" y2="15"/></svg>';
+var SVG_SCALE_SPLIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="2 2"/><polyline points="5 6 8 3 11 6"/><line x1="8" y1="3" x2="8" y2="10"/><polyline points="13 18 16 21 19 18"/><line x1="16" y1="21" x2="16" y2="14"/></svg>';
+var SVG_CHEVRON_LEFT = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
+var SVG_CHEVRON_RIGHT = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+var SVG_MINUS = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+var SVG_PLUS = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
 
 function byId(ov, id) {
 	if (ov && typeof ov.byId === 'function') return ov.byId(id);
@@ -89,6 +131,46 @@ function fmtDateOnly(ts) {
 	if (!n) return '--';
 	var d = new Date(n * 1000);
 	return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function fmtDateFull(ts) {
+	var n = Number(ts) || 0;
+	if (!n) return '--';
+	var d = new Date(n * 1000);
+	return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function fmtDateShortYear(ts) {
+	var n = Number(ts) || 0;
+	if (!n) return '--';
+	var d = new Date(n * 1000);
+	return String(d.getFullYear()).slice(-2) + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function fmtInputDate(d) {
+	return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function defaultCustomDates() {
+	var endDt = new Date();
+	var startDt = new Date(endDt.getTime() - 14 * 86400 * 1000);
+	return { from: fmtInputDate(startDt), to: fmtInputDate(endDt) };
+}
+
+function parseLocalDateStart(str) {
+	var m = String(str || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!m) return 0;
+	var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+	var ts = Math.floor(d.getTime() / 1000);
+	return isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+function parseLocalDateEnd(str) {
+	var m = String(str || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!m) return 0;
+	var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 0);
+	var ts = Math.floor(d.getTime() / 1000);
+	return isFinite(ts) && ts > 0 ? ts : 0;
 }
 
 function fmtDateHour(ts) {
@@ -123,12 +205,17 @@ function fmtAxisTime(ts, windowSec, resolution) {
 	if (resolution === '1s' || windowSec <= 600) return fmtClockFull(ts);
 	if (windowSec <= 86400) return fmtClockHM(ts);
 	if (windowSec <= 7 * 86400) return fmtDateHour(ts);
+	if (windowSec > 365 * 86400) return fmtDateShortYear(ts);
 	return fmtDateOnly(ts);
 }
 
 function fmtHoverTime(ts, resolution, isLive) {
 	if (!ts) return '--';
-	if (resolution === '1d') return fmtDateOnly(ts);
+	if (resolution === '1d') {
+		var curYr = (new Date()).getFullYear();
+		var dYr = (new Date(ts * 1000)).getFullYear();
+		return dYr !== curYr ? fmtDateFull(ts) : fmtDateOnly(ts);
+	}
 	if (resolution === '1h') return fmtDateHour(ts);
 	if (resolution === '1m') return fmtDateHM(ts);
 	if (isLive) return fmtClockFull(ts);
@@ -145,7 +232,20 @@ function fmtWindowRange(startTs, endTs, resolution) {
 	if ((endTs - startTs) <= 7 * 86400) {
 		return fmtDateHM(startTs) + ' – ' + fmtDateHM(endTs);
 	}
+	var aYr = (new Date(startTs * 1000)).getFullYear();
+	var bYr = (new Date(endTs * 1000)).getFullYear();
+	if (aYr !== bYr) {
+		return fmtDateFull(startTs) + ' – ' + fmtDateFull(endTs);
+	}
 	return fmtDateOnly(startTs) + ' – ' + fmtDateOnly(endTs);
+}
+
+function fmtScrubTick(ts, domainSec) {
+	if (!ts) return '--';
+	if (domainSec <= 3600) return fmtClockHM(ts);
+	if (domainSec <= 2 * 86400) return fmtDateHM(ts);
+	if (domainSec > 365 * 86400) return fmtDateShortYear(ts);
+	return fmtDateOnly(ts);
 }
 
 function fallbackStepForRes(res) {
@@ -156,12 +256,17 @@ function fallbackStepForRes(res) {
 }
 
 function spanDisplayLabel(span, en) {
-	if (span === '3m') return en ? 'Live' : '实时';
-	if (span === '1h') return '1h';
-	if (span === '24h') return '24h';
-	if (span === '7d') return en ? '7d' : '7天';
-	if (span === '30d') return en ? '30d' : '30天';
-	return String(span || '');
+	var sp = normalizeSpan(span);
+	if (sp === '3m') return en ? 'Live (3m)' : '实时';
+	if (sp === '1h') return en ? '1h' : '1 小时';
+	if (sp === '24h') return en ? '24h' : '24 小时';
+	if (sp === '7d') return en ? '7d' : '7 天';
+	if (sp === '30d') return en ? '30d' : '30 天';
+	if (sp === '90d') return en ? '90d' : '90 天';
+	if (sp === '180d') return en ? '180d' : '半年';
+	if (sp === 'all') return en ? 'All' : '全部历史';
+	if (sp === 'custom') return en ? 'Custom' : '自定义';
+	return String(sp || '');
 }
 
 function nonNeg(v) {
@@ -397,7 +502,7 @@ function normalizeSeriesResponse(res, fallbackSpan) {
 		var sp = String(fallbackSpan || '1h');
 		if (sp === '3m') resolution = '1s';
 		else if (sp === '1h' || sp === '24h') resolution = '1m';
-		else if (sp === '7d') resolution = '1h';
+		else if (sp === '7d' || sp === '30d') resolution = '1h';
 		else resolution = '1d';
 	}
 	var stepSec = Math.max(1, Number(res.step_sec) || fallbackStepForRes(resolution));
@@ -578,9 +683,14 @@ function buildMonotonePaths(xs, ys, midY, minY, maxY) {
 return baseclass.extend({
 	create: function(ov) {
 		var inst = Object.create(this);
+		var defCustom = defaultCustomDates();
 		inst.ov = ov || null;
 		inst.ring = [];
 		inst.span = '3m';
+		inst.customFrom = defCustom.from;
+		inst.customTo = defCustom.to;
+		inst.customRange = null;
+		inst._customBarOpen = false;
 		inst.zoomWindow = null;
 		inst.seriesData = null;
 		inst._seriesLoading = false;
@@ -591,6 +701,12 @@ return baseclass.extend({
 		inst._seriesCache = {};
 		inst._lastSeriesRenderSig = '';
 		inst._brushCleanup = null;
+		inst._scrubData = null;
+		inst._scrubLoading = false;
+		inst._scrubLastAttemptAt = 0;
+		inst._scrubCleanup = null;
+		inst._scrubSparkSig = '';
+		inst._scrubSelSig = '';
 		inst.mode = '4way';
 		inst.scaleMode = 'sym';
 		inst.paused = false;
@@ -603,6 +719,7 @@ return baseclass.extend({
 		inst._renderedLang = null;
 		inst._lastHoverDetailSig = '';
 		inst._lastPauseBtnSig = '';
+		inst._lastScaleBtnSig = '';
 		inst._emptyLoadingSig = '';
 		inst._dirtyRender = false;
 		inst._inViewCard = null;
@@ -613,7 +730,7 @@ return baseclass.extend({
 	},
 
 	_isLiveMode: function() {
-		return this.span === '3m' && !this.zoomWindow;
+		return normalizeSpan(this.span) === '3m' && !this.zoomWindow;
 	},
 
 	_bindViewportListener: function(box) {
@@ -654,6 +771,10 @@ return baseclass.extend({
 			this._brushCleanup();
 			this._brushCleanup = null;
 		}
+		if (this._scrubCleanup) {
+			this._scrubCleanup();
+			this._scrubCleanup = null;
+		}
 		if (this._inViewCard && this._onInView) {
 			this._inViewCard.removeEventListener('zora:in-view', this._onInView);
 		}
@@ -676,22 +797,37 @@ return baseclass.extend({
 		} else if (!this._isLiveMode() && sd && sd.endTs > sd.startTs) {
 			start = sd.startTs;
 			end = sd.endTs;
+		} else if (this.span === 'custom' && this.customRange && this.customRange.end > this.customRange.start) {
+			start = Math.floor(this.customRange.start);
+			end = Math.floor(this.customRange.end);
 		} else if (this._isLiveMode() && this.ring.length >= 2) {
 			start = this.ring[0].ts;
 			end = this.ring[this.ring.length - 1].ts;
 			if (end - start < MIN_ZOOM_SEC) start = end - MIN_ZOOM_SEC;
 		} else {
 			end = now;
-			start = now - (SPAN_SECONDS[this.span] || MIN_ZOOM_SEC);
+			start = now - (SPAN_SECONDS[normalizeSpan(this.span)] || MIN_ZOOM_SEC);
 		}
-		var minAllowed = (sd && sd.minTs > 0) ? Math.min(sd.minTs, now - MAX_ZOOM_SEC) : (now - MAX_ZOOM_SEC);
+		var minAllowed = now - MAX_ZOOM_SEC;
+		if (sd && sd.minTs > 0 && sd.minTs < minAllowed) minAllowed = sd.minTs;
+		if (this._scrubData && this._scrubData.minTs > 0 && this._scrubData.minTs < minAllowed) {
+			minAllowed = this._scrubData.minTs;
+		}
+		if (this.customRange && this.customRange.start > 0 && this.customRange.start < minAllowed) {
+			minAllowed = Math.floor(this.customRange.start);
+		}
 		var maxAllowed = (sd && sd.maxTs > 0) ? Math.max(now, sd.maxTs) : now;
+		if (this._scrubData && this._scrubData.maxTs > maxAllowed) {
+			maxAllowed = this._scrubData.maxTs;
+		}
 		return { start: start, end: end, now: now, minAllowed: minAllowed, maxAllowed: maxAllowed };
 	},
 
-	_setSpan: function(nextSpan) {
-		if (!SPAN_SECONDS[nextSpan]) nextSpan = '3m';
+	_setSpan: function(nextSpan, opts) {
+		nextSpan = normalizeSpan(nextSpan);
+		opts = opts || {};
 		this.span = nextSpan;
+		this._customBarOpen = (nextSpan === 'custom' && !!opts.fromDropdown);
 		this.zoomWindow = null;
 		this._hoverIdx = null;
 		this._seriesError = '';
@@ -704,13 +840,63 @@ return baseclass.extend({
 		if (nextSpan === '3m') {
 			this._seriesLoading = false;
 			this.render(false);
+		} else if (nextSpan === 'custom') {
+			this._applyCustomRange();
 		} else {
 			this._fetchSeries({ immediate: true });
 		}
 	},
 
+	_applyCustomRange: function() {
+		var ov = this.ov;
+		var en = zi18n.isEn();
+		var fromEl = byId(ov, 'zora-lc-from');
+		var toEl = byId(ov, 'zora-lc-to');
+		var fromStr = (fromEl && fromEl.value) ? fromEl.value : this.customFrom;
+		var toStr = (toEl && toEl.value) ? toEl.value : this.customTo;
+		if (!fromStr || !toStr) {
+			var def = defaultCustomDates();
+			if (!fromStr) fromStr = def.from;
+			if (!toStr) toStr = def.to;
+		}
+		var startTs = parseLocalDateStart(fromStr);
+		var rawEndTs = parseLocalDateEnd(toStr);
+		if (!startTs || !rawEndTs) {
+			if (zrpc && typeof zrpc.toast === 'function') {
+				zrpc.toast(en ? 'Select valid start and end dates' : '请选择有效的开始与结束日期', 'warn');
+			}
+			return;
+		}
+		if (rawEndTs < startTs) {
+			var swapStr = fromStr;
+			fromStr = toStr;
+			toStr = swapStr;
+			startTs = parseLocalDateStart(fromStr);
+			rawEndTs = parseLocalDateEnd(toStr);
+		}
+		this.customFrom = fromStr;
+		this.customTo = toStr;
+		if (fromEl && fromEl.value !== fromStr) fromEl.value = fromStr;
+		if (toEl && toEl.value !== toStr) toEl.value = toStr;
+
+		var now = Math.floor(Date.now() / 1000);
+		var endTs = (rawEndTs > now && now > startTs + MIN_ZOOM_SEC) ? now : rawEndTs;
+		if (endTs - startTs < MIN_ZOOM_SEC) endTs = startTs + MIN_ZOOM_SEC;
+
+		this.span = 'custom';
+		this._customBarOpen = true;
+		this.customRange = { start: startTs, end: endTs };
+		this.zoomWindow = null;
+		this._hoverIdx = null;
+		this._seriesError = '';
+		this._lastSeriesRenderSig = '';
+		this._syncHeader();
+		this._fetchSeries({ immediate: true, force: true });
+	},
+
 	_resetToLive: function() {
 		this.span = '3m';
+		this._customBarOpen = false;
 		this.zoomWindow = null;
 		this.paused = false;
 		this._hoverIdx = null;
@@ -726,9 +912,15 @@ return baseclass.extend({
 		this.render(false);
 	},
 
+	_enterZoomWindow: function(winStart, winEnd, opts) {
+		this._applyZoomWindow(winStart, winEnd, opts || { immediate: true });
+	},
+
 	_applyZoomWindow: function(startTs, endTs, opts) {
-		var now = Math.floor(Date.now() / 1000);
-		var minTs = now - MAX_ZOOM_SEC;
+		var b = this._getViewBounds();
+		var now = b.now;
+		var minTs = b.minAllowed;
+		var maxDur = Math.max(MAX_ZOOM_SEC, now - minTs);
 		var s = Number(startTs) || 0;
 		var e = Number(endTs) || 0;
 		if (e < s) {
@@ -742,11 +934,11 @@ return baseclass.extend({
 			s = mid - MIN_ZOOM_SEC * 0.5;
 			e = mid + MIN_ZOOM_SEC * 0.5;
 			dur = MIN_ZOOM_SEC;
-		} else if (dur > MAX_ZOOM_SEC) {
+		} else if (dur > maxDur) {
 			var midMax = (s + e) * 0.5;
-			s = midMax - MAX_ZOOM_SEC * 0.5;
-			e = midMax + MAX_ZOOM_SEC * 0.5;
-			dur = MAX_ZOOM_SEC;
+			s = midMax - maxDur * 0.5;
+			e = midMax + maxDur * 0.5;
+			dur = maxDur;
 		}
 		if (e > now) {
 			e = now;
@@ -760,6 +952,15 @@ return baseclass.extend({
 		e = Math.ceil(e);
 		if (e - s < MIN_ZOOM_SEC) s = Math.max(minTs, e - MIN_ZOOM_SEC);
 
+		this.span = 'custom';
+		this._customBarOpen = false;
+		this.customFrom = fmtInputDate(new Date(s * 1000));
+		this.customTo = fmtInputDate(new Date(e * 1000));
+		var fromEl = byId(this.ov, 'zora-lc-from');
+		var toEl = byId(this.ov, 'zora-lc-to');
+		if (fromEl && fromEl.value !== this.customFrom) fromEl.value = this.customFrom;
+		if (toEl && toEl.value !== this.customTo) toEl.value = this.customTo;
+
 		this.zoomWindow = { start: s, end: e };
 		this._hoverIdx = null;
 		this._seriesError = '';
@@ -770,9 +971,10 @@ return baseclass.extend({
 
 	_zoomAround: function(anchorTs, factor, anchorRatio, opts) {
 		var b = this._getViewBounds();
+		var maxDur = Math.max(MAX_ZOOM_SEC, b.now - b.minAllowed);
 		var curDur = Math.max(MIN_ZOOM_SEC, b.end - b.start);
 		var nextDur = Math.round(curDur * factor);
-		nextDur = Math.max(MIN_ZOOM_SEC, Math.min(MAX_ZOOM_SEC, nextDur));
+		nextDur = Math.max(MIN_ZOOM_SEC, Math.min(maxDur, nextDur));
 		var ratio = (typeof anchorRatio === 'number' && isFinite(anchorRatio))
 			? Math.max(0, Math.min(1, anchorRatio))
 			: 0.5;
@@ -792,7 +994,7 @@ return baseclass.extend({
 			nextEnd = b.now;
 			nextStart = nextEnd - curDur;
 		}
-		var minTs = b.now - MAX_ZOOM_SEC;
+		var minTs = b.minAllowed;
 		if (nextStart < minTs) {
 			nextStart = minTs;
 			nextEnd = Math.min(b.now, nextStart + curDur);
@@ -814,11 +1016,14 @@ return baseclass.extend({
 		var runFetch = function() {
 			if (self._isLiveMode()) return;
 			var zw = self.zoomWindow;
-			var reqSpan = zw ? 'custom' : self.span;
-			var startStr = zw ? String(Math.floor(zw.start)) : '';
-			var endStr = zw ? String(Math.floor(zw.end)) : '';
-			var cacheKey = zw ? ('z:' + startStr + ':' + endStr) : ('s:' + reqSpan);
-			var ttl = zw ? SERIES_CACHE_TTL_ZOOM : SERIES_CACHE_TTL_SPAN;
+			var cr = (!zw && self.span === 'custom') ? self.customRange : null;
+			var reqSpan = (zw || cr) ? 'custom' : self.span;
+			var startStr = zw ? String(Math.floor(zw.start)) : (cr ? String(Math.floor(cr.start)) : '');
+			var endStr = zw ? String(Math.floor(zw.end)) : (cr ? String(Math.floor(cr.end)) : '');
+			var cacheKey = zw
+				? ('z:' + startStr + ':' + endStr)
+				: (cr ? ('c:' + startStr + ':' + endStr) : ('s:' + reqSpan));
+			var ttl = (zw || cr) ? SERIES_CACHE_TTL_ZOOM : SERIES_CACHE_TTL_SPAN;
 			var cached = self._seriesCache[cacheKey];
 			var nowMs = Date.now();
 
@@ -840,17 +1045,9 @@ return baseclass.extend({
 				self.render(false);
 			}
 
-			zrpc.callTrafficSeries(reqSpan, startStr, endStr, '180').then(function(res) {
-				if (seq !== self._seriesReqSeq || self._isLiveMode()) return;
+			var commitSeries = function(norm) {
 				self._seriesLoading = false;
 				self._seriesLastFetchAt = Date.now();
-				if (!res || res.ok === false || res.success === false) {
-					self._seriesError = (res && res.error) || 'unavailable';
-					self._lastSeriesRenderSig = '';
-					self.render(false);
-					return;
-				}
-				var norm = normalizeSeriesResponse(res, reqSpan);
 				self.seriesData = norm;
 				self._seriesError = '';
 				self._seriesCache[cacheKey] = { ts: Date.now(), data: norm };
@@ -863,6 +1060,42 @@ return baseclass.extend({
 				}
 				self._lastSeriesRenderSig = '';
 				self.render(false);
+			};
+
+			zrpc.callTrafficSeries(reqSpan, startStr, endStr, '180').then(function(res) {
+				if (seq !== self._seriesReqSeq || self._isLiveMode()) return;
+				if (!res || res.ok === false || res.success === false) {
+					self._seriesLoading = false;
+					self._seriesLastFetchAt = Date.now();
+					self._seriesError = (res && res.error) || 'unavailable';
+					self._lastSeriesRenderSig = '';
+					self.render(false);
+					return;
+				}
+				var norm = normalizeSeriesResponse(res, reqSpan);
+				/* Fallback via custom bounds if backend trafficseries has not yet added 180d/all aliases */
+				if (!zw && !cr && (reqSpan === '180d' || reqSpan === 'all') &&
+					norm && norm.resolution === '1s' && (norm.endTs - norm.startTs) <= 600) {
+					var fbEnd = norm.maxTs > 0 ? norm.maxTs : Math.floor(Date.now() / 1000);
+					var fbStart = (reqSpan === '180d')
+						? (fbEnd - 180 * 86400)
+						: ((norm.minTs > 0 && (fbEnd - norm.minTs) > 600) ? norm.minTs : 0);
+					if (fbStart > 0 && (fbEnd - fbStart) > 600) {
+						zrpc.callTrafficSeries('custom', String(fbStart), String(fbEnd), '180').then(function(res2) {
+							if (seq !== self._seriesReqSeq || self._isLiveMode()) return;
+							if (!res2 || res2.ok === false || res2.success === false) {
+								commitSeries(norm);
+								return;
+							}
+							commitSeries(normalizeSeriesResponse(res2, reqSpan));
+						}).catch(function() {
+							if (seq !== self._seriesReqSeq || self._isLiveMode()) return;
+							commitSeries(norm);
+						});
+						return;
+					}
+				}
+				commitSeries(norm);
 			}).catch(function(err) {
 				if (seq !== self._seriesReqSeq || self._isLiveMode()) return;
 				self._seriesLoading = false;
@@ -893,30 +1126,29 @@ return baseclass.extend({
 		if (cfg) this._cfg = cfg;
 		meta = meta || {};
 		var en = zi18n.isEn();
+		this.span = normalizeSpan(this.span);
+		this.mode = normalizeMode(this.mode);
 
-		var spanSeg = E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-lc-span' }, [
-			{ k: '3m',  l: en ? 'Live' : '实时' },
-			{ k: '1h',  l: '1h' },
-			{ k: '24h', l: '24h' },
-			{ k: '7d',  l: en ? '7d' : '7天' },
-			{ k: '30d', l: en ? '30d' : '30天' }
-		].map(function(o) {
-			return E('button', {
-				'type': 'button',
-				'class': 'seg-btn' + (self.span === o.k && !self.zoomWindow ? ' is-active' : ''),
-				'data-lc-span': o.k,
-				'click': function() {
-					self._setSpan(o.k);
-				}
-			}, o.l);
+		var spanSel = E('select', {
+			'id': 'zora-lc-span-sel',
+			'class': 'zora-select is-xs',
+			'aria-label': en ? 'Time range' : '时间范围',
+			'title': en ? 'Select time range' : '选择时间范围',
+			'change': function(ev) {
+				self._setSpan(ev.target.value, { fromDropdown: true });
+			}
+		}, SPAN_OPTIONS.map(function(o) {
+			var opt = E('option', { 'value': o.k }, en ? o.en : o.zh);
+			if (self.span === o.k) opt.selected = true;
+			return opt;
 		}));
 
 		var pauseTip = self.paused
-			? (en ? 'Paused — click to resume live updates' : '已暂停，点击恢复实时刷新')
-			: (en ? 'Click to pause live updates' : '点击暂停实时刷新');
+			? (en ? 'Paused · Click to resume' : '已暂停 · 点击恢复')
+			: (en ? 'Live · Click to pause' : '实时刷新中 · 点击暂停');
 		var pauseBtn = E('button', {
 			'type': 'button',
-			'class': 'micro-pill ' + (self.paused ? 'is-paused' : 'is-live'),
+			'class': 'micro-pill zora-icon-pill ' + (self.paused ? 'is-paused' : 'is-live'),
 			'id': 'zora-lc-pause-btn',
 			'title': pauseTip,
 			'aria-label': pauseTip,
@@ -936,27 +1168,32 @@ return baseclass.extend({
 				}
 			}
 		});
-		pauseBtn.innerHTML = self.paused
-			? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '已暂停') + '</span>')
-			: ('<span class="zora-live-btn-dot zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
+		pauseBtn.innerHTML = self.paused ? SVG_PLAY_ICON : SVG_PAUSE_ICON;
 		self._lastPauseBtnSig = (self.paused ? '1' : '0') + '|' + (en ? 'en' : 'zh');
 
+		var isSplitScale = (self.scaleMode === 'split');
+		var scaleTip = isSplitScale
+			? (en ? 'Axis: Split independent (click for symmetric)' : '纵轴：独立刻度（点击切换对称刻度）')
+			: (en ? 'Axis: Symmetric mirror (click for split)' : '纵轴：对称刻度（点击切换独立刻度）');
 		var scaleBtn = E('button', {
 			'type': 'button',
-			'class': 'micro-pill',
+			'class': 'micro-pill zora-icon-pill' + (isSplitScale ? ' is-active' : ''),
 			'id': 'zora-lc-scale-btn',
-			'title': en ? 'Toggle symmetric or split axis scaling' : '切换对称或独立纵轴缩放',
+			'title': scaleTip,
+			'aria-label': scaleTip,
+			'aria-pressed': isSplitScale ? 'true' : 'false',
 			'click': function() {
 				self.scaleMode = (self.scaleMode === 'sym') ? 'split' : 'sym';
 				self._lastSeriesRenderSig = '';
 				self._syncHeader();
 				self.render(false);
 			}
-		}, en ? 'Sym' : '对称');
+		});
+		scaleBtn.innerHTML = isSplitScale ? SVG_SCALE_SPLIT : SVG_SCALE_SYM;
+		self._lastScaleBtnSig = self.scaleMode + '|' + (en ? 'en' : 'zh');
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-lc-modes' }, [
 			{ k: '4way',   l: en ? '4-Way' : '四路' },
-			{ k: 'total',  l: en ? 'Total' : '总计' },
 			{ k: 'proxy',  l: en ? 'Proxy' : '代理' },
 			{ k: 'direct', l: en ? 'Direct' : '直连' }
 		].map(function(o) {
@@ -965,7 +1202,7 @@ return baseclass.extend({
 				'class': 'seg-btn' + (self.mode === o.k ? ' is-active' : ''),
 				'data-lc-mode': o.k,
 				'click': function() {
-					self.mode = o.k;
+					self.mode = normalizeMode(o.k);
 					self._lastSeriesRenderSig = '';
 					self._syncHeader();
 					self.render(false);
@@ -973,18 +1210,62 @@ return baseclass.extend({
 			}, o.l);
 		}));
 
+		var onCustomKey = function(ev) {
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				self._applyCustomRange();
+			}
+		};
+		var fromInp = E('input', {
+			'type': 'date',
+			'id': 'zora-lc-from',
+			'class': 'zora-input is-xs mono',
+			'value': self.customFrom,
+			'aria-label': en ? 'Start date' : '开始日期',
+			'change': function(ev) { self.customFrom = ev.target.value || self.customFrom; },
+			'keydown': onCustomKey
+		});
+		var toInp = E('input', {
+			'type': 'date',
+			'id': 'zora-lc-to',
+			'class': 'zora-input is-xs mono',
+			'value': self.customTo,
+			'aria-label': en ? 'End date' : '结束日期',
+			'change': function(ev) { self.customTo = ev.target.value || self.customTo; },
+			'keydown': onCustomKey
+		});
+		var applyBtn = E('button', {
+			'type': 'button',
+			'class': 'micro-pill is-xs',
+			'id': 'zora-lc-custom-apply',
+			'click': function() { self._applyCustomRange(); }
+		}, en ? 'Apply' : '查看');
+		var showCustomInit = (self.span === 'custom' && !!self._customBarOpen);
+		var customBar = E('div', {
+			'class': 'zora-lc-custom-bar',
+			'id': 'zora-lc-custom-bar',
+			'style': 'display:' + (showCustomInit ? 'flex' : 'none') + ';align-items:center;gap:6px;flex-wrap:wrap;'
+		}, [
+			fromInp,
+			E('span', { 'class': 'zora-muted-note', 'aria-hidden': 'true' }, '–'),
+			toInp,
+			applyBtn
+		]);
+		customBar.hidden = !showCustomInit;
+
 		return E('div', { 'class': 'bento-inner' }, [
 			E('div', { 'class': 'card-head' }, [
 				E('div', { 'class': 'card-head-left' }, [
 					E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.live_chart.title'))
 				]),
 				E('div', { 'class': 'card-head-right' }, [
-					spanSeg,
+					spanSel,
 					modeSeg,
 					scaleBtn,
 					pauseBtn
 				])
 			]),
+			customBar,
 			E('div', { 'class': 'bento-body', 'id': 'zora-live-chart-body' })
 		]);
 	},
@@ -992,38 +1273,71 @@ return baseclass.extend({
 	_syncHeader: function() {
 		var ov = this.ov;
 		var en = zi18n.isEn();
+		this.span = normalizeSpan(this.span);
+		this.mode = normalizeMode(this.mode);
 		var isLive = this._isLiveMode();
 		var self = this;
 
-		var spanEl = byId(ov, 'zora-lc-span');
-		if (spanEl) {
-			var spanLabels = {
-				'3m':  en ? 'Live' : '实时',
-				'1h':  '1h',
-				'24h': '24h',
-				'7d':  en ? '7d' : '7天',
-				'30d': en ? '30d' : '30天'
-			};
-			spanEl.querySelectorAll('[data-lc-span]').forEach(function(btn) {
-				var k = btn.getAttribute('data-lc-span');
-				if (spanLabels[k]) setTextIf(btn, spanLabels[k]);
-				btn.classList.toggle('is-active', !self.zoomWindow && k === self.span);
-			});
+		var spanSel = byId(ov, 'zora-lc-span-sel');
+		if (spanSel) {
+			var selChanged = false;
+			for (var oi = 0; oi < SPAN_OPTIONS.length && oi < spanSel.options.length; oi++) {
+				var o = SPAN_OPTIONS[oi];
+				var lbl = en ? o.en : o.zh;
+				if (spanSel.options[oi].textContent !== lbl) {
+					spanSel.options[oi].textContent = lbl;
+					selChanged = true;
+				}
+			}
+			setAttrIf(spanSel, 'aria-label', en ? 'Time range' : '时间范围');
+			setTitleIf(spanSel, en ? 'Select time range' : '选择时间范围');
+			if (spanSel.value !== this.span) {
+				spanSel.value = this.span;
+				selChanged = true;
+			}
+			if (selChanged && spanSel._zoraCSelect && typeof spanSel._zoraCSelect.sync === 'function') {
+				spanSel._zoraCSelect.sync();
+			}
+		}
+
+		var customBar = byId(ov, 'zora-lc-custom-bar');
+		if (customBar) {
+			var showCustom = (this.span === 'custom' && !!this._customBarOpen);
+			if (customBar.hidden !== !showCustom) customBar.hidden = !showCustom;
+			setStyleIf(customBar, 'display', showCustom ? 'flex' : 'none');
+			var applyBtn = byId(ov, 'zora-lc-custom-apply');
+			if (applyBtn) setTextIf(applyBtn, en ? 'Apply' : '查看');
+			var fromEl = byId(ov, 'zora-lc-from');
+			if (fromEl) setAttrIf(fromEl, 'aria-label', en ? 'Start date' : '开始日期');
+			var toEl = byId(ov, 'zora-lc-to');
+			if (toEl) setAttrIf(toEl, 'aria-label', en ? 'End date' : '结束日期');
 		}
 
 		var scaleBtn = byId(ov, 'zora-lc-scale-btn');
 		if (scaleBtn) {
-			setTextIf(scaleBtn, (this.scaleMode === 'sym') ? (en ? 'Sym' : '对称') : (en ? 'Split' : '独立'));
-			setTitleIf(scaleBtn, en ? 'Toggle symmetric or split axis scaling' : '切换对称或独立纵轴缩放');
-			scaleBtn.classList.toggle('is-active', this.scaleMode === 'split');
+			var isSplit = (this.scaleMode === 'split');
+			var scaleTip = isSplit
+				? (en ? 'Axis: Split independent (click for symmetric)' : '纵轴：独立刻度（点击切换对称刻度）')
+				: (en ? 'Axis: Symmetric mirror (click for split)' : '纵轴：对称刻度（点击切换独立刻度）');
+			scaleBtn.classList.add('zora-icon-pill');
+			scaleBtn.classList.toggle('is-active', isSplit);
+			setTitleIf(scaleBtn, scaleTip);
+			setAttrIf(scaleBtn, 'aria-label', scaleTip);
+			setAttrIf(scaleBtn, 'aria-pressed', isSplit ? 'true' : 'false');
+			var scaleSig = this.scaleMode + '|' + (en ? 'en' : 'zh');
+			if (this._lastScaleBtnSig !== scaleSig || !scaleBtn.childNodes.length) {
+				scaleBtn.innerHTML = isSplit ? SVG_SCALE_SPLIT : SVG_SCALE_SYM;
+				this._lastScaleBtnSig = scaleSig;
+			}
 		}
 
 		var pauseBtn = byId(ov, 'zora-lc-pause-btn');
 		if (pauseBtn) {
 			if (pauseBtn.hidden !== !isLive) pauseBtn.hidden = !isLive;
 			var pauseTip = this.paused
-				? (en ? 'Paused — click to resume live updates' : '已暂停，点击恢复实时刷新')
-				: (en ? 'Click to pause live updates' : '点击暂停实时刷新');
+				? (en ? 'Paused · Click to resume' : '已暂停 · 点击恢复')
+				: (en ? 'Live · Click to pause' : '实时刷新中 · 点击暂停');
+			pauseBtn.classList.add('zora-icon-pill');
 			pauseBtn.classList.toggle('is-live', !this.paused);
 			pauseBtn.classList.toggle('is-paused', !!this.paused);
 			pauseBtn.classList.remove('is-active');
@@ -1032,9 +1346,7 @@ return baseclass.extend({
 			setAttrIf(pauseBtn, 'aria-pressed', this.paused ? 'true' : 'false');
 			var pauseSig = (this.paused ? '1' : '0') + '|' + (en ? 'en' : 'zh');
 			if (this._lastPauseBtnSig !== pauseSig || !pauseBtn.childNodes.length) {
-				pauseBtn.innerHTML = this.paused
-					? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '已暂停') + '</span>')
-					: ('<span class="zora-live-btn-dot zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
+				pauseBtn.innerHTML = this.paused ? SVG_PLAY_ICON : SVG_PAUSE_ICON;
 				this._lastPauseBtnSig = pauseSig;
 			}
 		}
@@ -1043,7 +1355,6 @@ return baseclass.extend({
 		if (modeEl) {
 			var modeLabels = {
 				'4way': en ? '4-Way' : '四路',
-				'total': en ? 'Total' : '总计',
 				'proxy': en ? 'Proxy' : '代理',
 				'direct': en ? 'Direct' : '直连'
 			};
@@ -1122,7 +1433,7 @@ return baseclass.extend({
 	},
 
 	_buildPoints: function() {
-		var mode = this.mode;
+		var mode = normalizeMode(this.mode);
 		var isLive = this._isLiveMode();
 		var sd = isLive ? null : this.seriesData;
 		var src = isLive ? this.ring : ((sd && Array.isArray(sd.points)) ? sd.points : []);
@@ -1161,9 +1472,6 @@ return baseclass.extend({
 				dnInner = s.dd;
 				upOuter = s.up;
 				upInner = s.du;
-			} else if (mode === 'total') {
-				dnOuter = s.dn;
-				upOuter = s.up;
 			} else if (mode === 'proxy') {
 				dnOuter = s.pd;
 				upOuter = s.pu;
@@ -1280,16 +1588,30 @@ return baseclass.extend({
 			this._brushCleanup();
 			this._brushCleanup = null;
 		}
+		if (this._scrubCleanup) {
+			this._scrubCleanup();
+			this._scrubCleanup = null;
+		}
 
 		this._renderedH = h;
 		this._renderedW = w;
 		this._renderedLang = lang;
 		this._lastHoverDetailSig = '';
+		this._scrubSparkSig = '';
+		this._scrubSelSig = '';
 		cancelAllTweens(this._tweens);
 
 		var wrapCls = 'zora-lc-wrap is-h' + h + (w <= 4 ? ' is-w4' : (w >= 12 ? ' is-w12' : ''));
 		var yaxisMidTop = h >= 2 ? '<span id="zora-lc-y-dn-mid" style="white-space:nowrap;">0</span>' : '';
 		var yaxisMidBot = h >= 2 ? '<span id="zora-lc-y-up-mid" style="white-space:nowrap;">0</span>' : '';
+		var zbBtnStyle = 'display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;min-width:24px;padding:0;line-height:0;';
+		var panLeftLbl = en ? 'Pan earlier (50%)' : '向前平移 50%';
+		var panRightLbl = en ? 'Pan later (50%)' : '向后平移 50%';
+		var zoomOutLbl = en ? 'Zoom out 2×' : '缩小 2×';
+		var zoomInLbl = en ? 'Zoom in 2×' : '放大 2×';
+		var scrubAria = en
+			? 'Historical timeline scrubber — click to jump or drag to brush a range'
+			: '历史时间轴标尺 — 点击跳转或拖拽框选任意时间段';
 
 		box.innerHTML =
 			'<div class="' + wrapCls + '" id="zora-lc-wrap" data-h="' + h + '" data-w="' + w + '">' +
@@ -1322,10 +1644,10 @@ return baseclass.extend({
 						'<span class="zlc-d-span" id="zora-lc-zb-hint" style="overflow:hidden;text-overflow:ellipsis;"></span>' +
 					'</div>' +
 					'<div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">' +
-						'<button type="button" class="btn-ghost is-xs" data-lc-zb="pan-left" title="' + (en ? 'Pan earlier (50%)' : '向前平移 50%') + '" style="min-width:24px;padding:0 6px;">‹</button>' +
-						'<button type="button" class="btn-ghost is-xs" data-lc-zb="pan-right" title="' + (en ? 'Pan later (50%)' : '向后平移 50%') + '" style="min-width:24px;padding:0 6px;">›</button>' +
-						'<button type="button" class="btn-ghost is-xs" data-lc-zb="zoom-out" title="' + (en ? 'Zoom out 2×' : '缩小 2×') + '" style="min-width:24px;padding:0 6px;">−</button>' +
-						'<button type="button" class="btn-ghost is-xs" data-lc-zb="zoom-in" title="' + (en ? 'Zoom in 2×' : '放大 2×') + '" style="min-width:24px;padding:0 6px;">+</button>' +
+						'<button type="button" class="btn-ghost is-xs" data-lc-zb="pan-left" title="' + esc(panLeftLbl) + '" aria-label="' + esc(panLeftLbl) + '" style="' + zbBtnStyle + '">' + SVG_CHEVRON_LEFT + '</button>' +
+						'<button type="button" class="btn-ghost is-xs" data-lc-zb="pan-right" title="' + esc(panRightLbl) + '" aria-label="' + esc(panRightLbl) + '" style="' + zbBtnStyle + '">' + SVG_CHEVRON_RIGHT + '</button>' +
+						'<button type="button" class="btn-ghost is-xs" data-lc-zb="zoom-out" title="' + esc(zoomOutLbl) + '" aria-label="' + esc(zoomOutLbl) + '" style="' + zbBtnStyle + '">' + SVG_MINUS + '</button>' +
+						'<button type="button" class="btn-ghost is-xs" data-lc-zb="zoom-in" title="' + esc(zoomInLbl) + '" aria-label="' + esc(zoomInLbl) + '" style="' + zbBtnStyle + '">' + SVG_PLUS + '</button>' +
 						'<button type="button" class="micro-pill is-xs is-live" data-lc-zb="live" title="' + (en ? 'Back to live 3m stream' : '一键返回 3 分钟实时波形') + '">' + (en ? 'Live' : '返回实时') + '</button>' +
 					'</div>' +
 				'</div>' +
@@ -1386,9 +1708,20 @@ return baseclass.extend({
 						'<div class="zora-lc-xaxis mono tabular" id="zora-lc-xaxis"></div>' +
 					'</div>' +
 				'</div>' +
+				'<div class="zora-lc-scrubber" id="zora-lc-scrubber" role="region" aria-label="' + esc(scrubAria) + '">' +
+					'<svg class="zora-lc-scrub-svg" id="zora-lc-scrub-svg" viewBox="0 0 ' + SCRUB_SVG_W + ' ' + SCRUB_SVG_H + '" preserveAspectRatio="none" aria-hidden="true">' +
+						'<path class="zora-lc-scrub-area" id="zora-lc-scrub-area" d="" fill="var(--accent)" fill-opacity="0.13"/>' +
+						'<path class="zora-lc-scrub-line" id="zora-lc-scrub-line" d="" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-opacity="0.46" vector-effect="non-scaling-stroke"/>' +
+					'</svg>' +
+					'<div class="zora-lc-scrub-sel" id="zora-lc-scrub-sel" hidden style="display:none;"></div>' +
+					'<div class="zora-lc-scrub-hover" id="zora-lc-scrub-hover" hidden style="display:none;"></div>' +
+					'<div class="zora-lc-scrub-ticks mono tabular" id="zora-lc-scrub-ticks"></div>' +
+					'<div class="zora-lc-scrub-tip mono tabular" id="zora-lc-scrub-tip" hidden style="display:none;"></div>' +
+				'</div>' +
 			'</div>';
 
 		this._bindStageEvents();
+		this._bindScrubberEvents();
 	},
 
 	_bindStageEvents: function() {
@@ -1550,7 +1883,11 @@ return baseclass.extend({
 
 		stage.addEventListener('dblclick', function() {
 			if (self.zoomWindow) {
-				self._setSpan(self.span);
+				if (self.span === 'custom' && !self._customBarOpen) {
+					self._resetToLive();
+				} else {
+					self._setSpan(self.span);
+				}
 			} else if (self.span !== '3m') {
 				self._resetToLive();
 			}
@@ -1577,6 +1914,412 @@ return baseclass.extend({
 				}
 			});
 		}
+	},
+
+	_ensureScrubData: function() {
+		var self = this;
+		var nowMs = Date.now();
+		if (this._scrubLoading) return;
+		if (this._scrubData && (nowMs - this._scrubData.fetchedAt) < SCRUB_CACHE_TTL_MS) return;
+		if (this._scrubLastAttemptAt && (nowMs - this._scrubLastAttemptAt) < SCRUB_FAIL_BACKOFF_MS) return;
+		if (!zrpc || typeof zrpc.callTrafficSeries !== 'function') return;
+
+		this._scrubLoading = true;
+		this._scrubLastAttemptAt = nowMs;
+
+		var commitScrub = function(norm) {
+			self._scrubLoading = false;
+			if (!norm) return;
+			norm.fetchedAt = Date.now();
+			self._scrubData = norm;
+			self._scrubSparkSig = '';
+			self._scrubSelSig = '';
+			if (byId(self.ov, 'zora-lc-scrubber')) {
+				self._updateScrubber(self._plotState);
+			}
+		};
+
+		zrpc.callTrafficSeries('all', '', '', '180').then(function(res) {
+			if (!res || res.ok === false || res.success === false) {
+				self._scrubLoading = false;
+				return;
+			}
+			var norm = normalizeSeriesResponse(res, 'all');
+			/* Fallback via custom bounds if backend trafficseries has not yet enabled the 'all' span alias */
+			if (norm && norm.resolution === '1s' && (norm.endTs - norm.startTs) <= 600) {
+				var fbEnd = norm.maxTs > 0 ? norm.maxTs : Math.floor(Date.now() / 1000);
+				var fbStart = (norm.minTs > 0 && (fbEnd - norm.minTs) > 600)
+					? Math.max(norm.minTs, fbEnd - SCRUB_MAX_SPAN_SEC)
+					: 0;
+				if (fbStart > 0 && (fbEnd - fbStart) > 600) {
+					zrpc.callTrafficSeries('custom', String(fbStart), String(fbEnd), '180').then(function(res2) {
+						if (!res2 || res2.ok === false || res2.success === false) {
+							commitScrub(norm);
+							return;
+						}
+						commitScrub(normalizeSeriesResponse(res2, 'all'));
+					}).catch(function() {
+						commitScrub(norm);
+					});
+					return;
+				}
+			}
+			commitScrub(norm);
+		}).catch(function() {
+			self._scrubLoading = false;
+		});
+	},
+
+	_getScrubModel: function() {
+		var now = Math.floor(Date.now() / 1000);
+		var src = this._scrubData;
+		var pts = (src && Array.isArray(src.points)) ? src.points : [];
+		var resolution = (src && src.resolution) || '1d';
+		var stepSec = (src && src.stepSec) || fallbackStepForRes(resolution);
+		var rawMin = (src && src.minTs > 0) ? src.minTs : ((src && src.startTs > 0) ? src.startTs : 0);
+		var rawMax = (src && src.maxTs > 0) ? src.maxTs : ((src && src.endTs > 0) ? src.endTs : 0);
+
+		/* Gracefully degrade to current seriesData or live ring if full history overview is unavailable or sparse */
+		if (pts.length < 2) {
+			var sd = this.seriesData;
+			if (sd && Array.isArray(sd.points) && sd.points.length >= 2) {
+				pts = sd.points;
+				resolution = sd.resolution || '1m';
+				stepSec = sd.stepSec || fallbackStepForRes(resolution);
+				rawMin = sd.minTs || sd.startTs || pts[0].ts;
+				rawMax = Math.max(now, sd.maxTs || sd.endTs || pts[pts.length - 1].ts);
+			} else if (this.ring && this.ring.length >= 1) {
+				pts = this.ring;
+				resolution = '1s';
+				stepSec = 1;
+				rawMin = pts[0].ts;
+				rawMax = Math.max(now, pts[pts.length - 1].ts);
+			}
+		}
+
+		var hasScrubOverview = !!(src && Array.isArray(src.points) && src.points.length >= 2);
+		var nowAnchor = hasScrubOverview ? (Math.floor(now / 60) * 60) : now;
+		var maxTs = Math.max(nowAnchor, rawMax || nowAnchor);
+		var minTs = rawMin || (pts.length ? pts[0].ts : (maxTs - MIN_ZOOM_SEC));
+		if (maxTs - minTs > SCRUB_MAX_SPAN_SEC) {
+			minTs = maxTs - SCRUB_MAX_SPAN_SEC;
+		}
+		if (this.zoomWindow && this.zoomWindow.start > 0 && this.zoomWindow.start < minTs) {
+			minTs = Math.floor(this.zoomWindow.start);
+		}
+		if (this.customRange && this.customRange.start > 0 && this.customRange.start < minTs) {
+			minTs = Math.floor(this.customRange.start);
+		}
+		if (maxTs - minTs < MIN_ZOOM_SEC) {
+			minTs = maxTs - MIN_ZOOM_SEC;
+		}
+
+		var filtered = [];
+		var maxRate = 0;
+		for (var i = 0; i < pts.length; i++) {
+			var p = pts[i];
+			if (!p || p.ts < minTs - stepSec || p.ts > maxTs + stepSec) continue;
+			var rate = nonNeg(p.dn) + nonNeg(p.up);
+			var bytes = nonNeg(p.dnB != null ? p.dnB : (p.dn * stepSec)) + nonNeg(p.upB != null ? p.upB : (p.up * stepSec));
+			if (rate > maxRate) maxRate = rate;
+			filtered.push({ ts: p.ts, rate: rate, bytes: bytes });
+		}
+
+		return {
+			minTs: minTs,
+			maxTs: maxTs,
+			domainSec: Math.max(MIN_ZOOM_SEC, maxTs - minTs),
+			resolution: resolution,
+			stepSec: Math.max(1, stepSec),
+			points: filtered,
+			maxRate: maxRate
+		};
+	},
+
+	_sumScrubBytes: function(model, winStart, winEnd) {
+		if (!model || !model.points || !model.points.length) return 0;
+		var pts = model.points;
+		var step = Math.max(1, model.stepSec || 1);
+		var total = 0;
+		for (var i = 0; i < pts.length; i++) {
+			var p = pts[i];
+			var bStart = p.ts;
+			var bEnd = p.ts + step;
+			if (bEnd <= winStart || bStart >= winEnd) continue;
+			var ovStart = Math.max(winStart, bStart);
+			var ovEnd = Math.min(winEnd, bEnd);
+			var frac = Math.max(0, Math.min(1, (ovEnd - ovStart) / step));
+			total += p.bytes * frac;
+		}
+		return Math.round(total);
+	},
+
+	_updateScrubber: function(ps) {
+		var ov = this.ov;
+		var scrubEl = byId(ov, 'zora-lc-scrubber');
+		if (!scrubEl) return;
+
+		var model = this._getScrubModel();
+		var en = zi18n.isEn();
+		var pts = model.points;
+		var n = pts.length;
+		var domainSec = model.domainSec;
+		var sparkSig = [
+			en ? 'en' : 'zh',
+			model.minTs, model.maxTs, n,
+			Math.round(model.maxRate),
+			n ? (pts[0].ts + ':' + pts[n - 1].ts) : '0'
+		].join('|');
+
+		if (this._scrubSparkSig !== sparkSig) {
+			this._scrubSparkSig = sparkSig;
+			var areaEl = byId(ov, 'zora-lc-scrub-area');
+			var lineEl = byId(ov, 'zora-lc-scrub-line');
+			var lineD = '';
+			var areaD = '';
+			var baseY = SCRUB_SVG_H - 2;
+			var topPad = 4;
+			var plotH = Math.max(4, baseY - topPad);
+			var peak = model.maxRate > 0 ? model.maxRate : 1;
+
+			if (n >= 2) {
+				var segs = new Array(n);
+				var firstX = 0;
+				var lastX = SCRUB_SVG_W;
+				for (var i = 0; i < n; i++) {
+					var rx = Math.max(0, Math.min(1, (pts[i].ts - model.minTs) / domainSec));
+					var x = rx * SCRUB_SVG_W;
+					var ry = Math.max(0, Math.min(1, pts[i].rate / peak));
+					var y = baseY - ry * plotH;
+					if (i === 0) firstX = x;
+					if (i === n - 1) lastX = x;
+					segs[i] = (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1);
+				}
+				lineD = segs.join(' ');
+				areaD = 'M' + firstX.toFixed(1) + ',' + baseY + ' L' + segs[0].slice(1) + ' ' + segs.slice(1).join(' ') + ' L' + lastX.toFixed(1) + ',' + baseY + ' Z';
+			} else if (n === 1) {
+				var y1 = baseY - (pts[0].rate > 0 ? plotH * 0.45 : 0);
+				lineD = 'M0,' + y1.toFixed(1) + ' L' + SCRUB_SVG_W + ',' + y1.toFixed(1);
+				areaD = 'M0,' + baseY + ' L0,' + y1.toFixed(1) + ' L' + SCRUB_SVG_W + ',' + y1.toFixed(1) + ' L' + SCRUB_SVG_W + ',' + baseY + ' Z';
+			}
+			setAttrIf(areaEl, 'd', areaD);
+			setAttrIf(lineEl, 'd', lineD);
+
+			var ticksEl = byId(ov, 'zora-lc-scrub-ticks');
+			if (ticksEl) {
+				var midTs = Math.round((model.minTs + model.maxTs) * 0.5);
+				var tickLabels = [
+					fmtScrubTick(model.minTs, domainSec),
+					fmtScrubTick(midTs, domainSec),
+					en ? 'Now' : '现在'
+				];
+				while (ticksEl.children.length > tickLabels.length) {
+					ticksEl.removeChild(ticksEl.lastElementChild);
+				}
+				while (ticksEl.children.length < tickLabels.length) {
+					ticksEl.appendChild(document.createElement('span'));
+				}
+				for (var ti = 0; ti < tickLabels.length; ti++) {
+					setTextIf(ticksEl.children[ti], tickLabels[ti]);
+				}
+			}
+		}
+
+		var selEl = byId(ov, 'zora-lc-scrub-sel');
+		if (selEl) {
+			var bounds = this._getViewBounds();
+			var actStart = (ps && ps.viewStart > 0) ? ps.viewStart : bounds.start;
+			var actEnd = (ps && ps.viewEnd > actStart) ? ps.viewEnd : bounds.end;
+			var cStart = Math.max(model.minTs, Math.min(model.maxTs, actStart));
+			var cEnd = Math.max(cStart, Math.min(model.maxTs, actEnd));
+			var rawLPct = ((cStart - model.minTs) / domainSec) * 100;
+			var rawWPct = ((cEnd - cStart) / domainSec) * 100;
+			var visWPct = Math.max(1.8, Math.min(100, rawWPct));
+			var visLPct = Math.max(0, Math.min(100 - visWPct, rawLPct));
+			var isLive = this._isLiveMode();
+			var selSig = visLPct.toFixed(2) + '|' + visWPct.toFixed(2) + '|' + (isLive ? '1' : '0');
+			if (this._scrubSelSig !== selSig) {
+				this._scrubSelSig = selSig;
+				selEl.hidden = false;
+				setStyleIf(selEl, 'display', '');
+				setStyleIf(selEl, 'left', visLPct.toFixed(2) + '%');
+				setStyleIf(selEl, 'width', visWPct.toFixed(2) + '%');
+				selEl.classList.toggle('is-live', isLive);
+			}
+		}
+	},
+
+	_bindScrubberEvents: function() {
+		var self = this;
+		var scrubEl = byId(this.ov, 'zora-lc-scrubber');
+		if (!scrubEl) return;
+
+		var hoverEl = byId(this.ov, 'zora-lc-scrub-hover');
+		var tipEl = byId(this.ov, 'zora-lc-scrub-tip');
+		var isDragging = false;
+
+		var computeSliceForRatio = function(model, ratio) {
+			var bounds = self._getViewBounds();
+			var sliceDur;
+			if (!self._isLiveMode()) {
+				var curDur = Math.max(MIN_ZOOM_SEC, bounds.end - bounds.start);
+				sliceDur = (curDur >= model.domainSec * 0.92)
+					? Math.min(86400, Math.max(MIN_ZOOM_SEC, Math.round(model.domainSec * 0.2)))
+					: curDur;
+			} else {
+				sliceDur = (model.domainSec <= 86400)
+					? Math.max(MIN_ZOOM_SEC, Math.round(model.domainSec * 0.25))
+					: 86400;
+			}
+			sliceDur = Math.max(MIN_ZOOM_SEC, Math.min(model.domainSec, sliceDur));
+			var centerTs = model.minTs + ratio * model.domainSec;
+			var winStart = Math.round(centerTs - sliceDur * 0.5);
+			var winEnd = winStart + sliceDur;
+			if (winStart < model.minTs) {
+				winStart = model.minTs;
+				winEnd = Math.min(model.maxTs, winStart + sliceDur);
+			}
+			if (winEnd > model.maxTs) {
+				winEnd = model.maxTs;
+				winStart = Math.max(model.minTs, winEnd - sliceDur);
+			}
+			return { start: winStart, end: winEnd };
+		};
+
+		var showPreview = function(model, winStart, winEnd, brushing) {
+			var rawLPct = ((winStart - model.minTs) / model.domainSec) * 100;
+			var rawWPct = ((winEnd - winStart) / model.domainSec) * 100;
+			var visWPct = Math.max(1.8, Math.min(100, rawWPct));
+			var visLPct = Math.max(0, Math.min(100 - visWPct, rawLPct));
+
+			if (hoverEl) {
+				hoverEl.hidden = false;
+				setStyleIf(hoverEl, 'display', '');
+				setStyleIf(hoverEl, 'left', visLPct.toFixed(2) + '%');
+				setStyleIf(hoverEl, 'width', visWPct.toFixed(2) + '%');
+				hoverEl.classList.toggle('is-brushing', !!brushing);
+			}
+			if (tipEl) {
+				var sliceBytes = self._sumScrubBytes(model, winStart, winEnd);
+				var rangeTxt = fmtWindowRange(winStart, winEnd, model.resolution);
+				setTextIf(tipEl, rangeTxt + ' · ' + fmtBytes(sliceBytes));
+				var midPct = Math.max(12, Math.min(88, visLPct + visWPct * 0.5));
+				tipEl.hidden = false;
+				setStyleIf(tipEl, 'display', '');
+				setStyleIf(tipEl, 'left', midPct.toFixed(1) + '%');
+			}
+		};
+
+		var hidePreview = function() {
+			if (hoverEl) {
+				hoverEl.hidden = true;
+				setStyleIf(hoverEl, 'display', 'none');
+				hoverEl.classList.remove('is-brushing');
+			}
+			if (tipEl) {
+				tipEl.hidden = true;
+				setStyleIf(tipEl, 'display', 'none');
+			}
+		};
+
+		scrubEl.addEventListener('pointermove', function(e) {
+			if (isDragging) return;
+			var rect = scrubEl.getBoundingClientRect();
+			if (!rect || rect.width <= 0) return;
+			var model = self._getScrubModel();
+			var ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+			var slice = computeSliceForRatio(model, ratio);
+			showPreview(model, slice.start, slice.end, false);
+		});
+
+		scrubEl.addEventListener('pointerleave', function() {
+			if (!isDragging) hidePreview();
+		});
+
+		scrubEl.addEventListener('pointercancel', function() {
+			if (!isDragging) hidePreview();
+		});
+
+		scrubEl.addEventListener('pointerdown', function(e) {
+			if (e.pointerType === 'mouse' && e.button !== 0) return;
+			var rect = scrubEl.getBoundingClientRect();
+			if (!rect || rect.width <= 0) return;
+			e.preventDefault();
+
+			var model = self._getScrubModel();
+			var startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+			var curX = startX;
+
+			if (self._scrubCleanup) {
+				self._scrubCleanup();
+				self._scrubCleanup = null;
+			}
+
+			var cleanup = function() {
+				isDragging = false;
+				window.removeEventListener('pointermove', onMove);
+				window.removeEventListener('pointerup', onUp);
+				window.removeEventListener('pointercancel', onCancel);
+				window.removeEventListener('keydown', onKey);
+				self._scrubCleanup = null;
+			};
+
+			var calcBrushBounds = function(ax, bx) {
+				var r0 = Math.min(ax, bx) / rect.width;
+				var r1 = Math.max(ax, bx) / rect.width;
+				var t0 = Math.floor(model.minTs + r0 * model.domainSec);
+				var t1 = Math.ceil(model.minTs + r1 * model.domainSec);
+				if (t1 - t0 < MIN_ZOOM_SEC) {
+					var mid = Math.round((t0 + t1) * 0.5);
+					t0 = Math.max(model.minTs, mid - Math.floor(MIN_ZOOM_SEC * 0.5));
+					t1 = Math.min(model.maxTs, t0 + MIN_ZOOM_SEC);
+					if (t1 - t0 < MIN_ZOOM_SEC) t0 = Math.max(model.minTs, t1 - MIN_ZOOM_SEC);
+				}
+				return { start: t0, end: t1 };
+			};
+
+			var onMove = function(ev) {
+				curX = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
+				if (Math.abs(curX - startX) >= 6) {
+					isDragging = true;
+					var br = calcBrushBounds(startX, curX);
+					showPreview(model, br.start, br.end, true);
+				}
+			};
+
+			var onUp = function(ev) {
+				curX = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
+				var wasDrag = isDragging || (Math.abs(curX - startX) >= 6);
+				cleanup();
+				hidePreview();
+				if (wasDrag) {
+					var br = calcBrushBounds(startX, curX);
+					self._enterZoomWindow(br.start, br.end);
+				} else {
+					var ratio = Math.max(0, Math.min(1, curX / rect.width));
+					var slice = computeSliceForRatio(model, ratio);
+					self._enterZoomWindow(slice.start, slice.end);
+				}
+			};
+
+			var onCancel = function() {
+				cleanup();
+				hidePreview();
+			};
+
+			var onKey = function(ev) {
+				if (ev.key === 'Escape') {
+					cleanup();
+					hidePreview();
+				}
+			};
+
+			self._scrubCleanup = cleanup;
+			window.addEventListener('pointermove', onMove);
+			window.addEventListener('pointerup', onUp);
+			window.addEventListener('pointercancel', onCancel);
+			window.addEventListener('keydown', onKey);
+		});
 	},
 
 	_updateZoombar: function(ps) {
@@ -1621,10 +2364,11 @@ return baseclass.extend({
 		var zoomInBtn = zoombar.querySelector('[data-lc-zb="zoom-in"]');
 		var liveBtn = zoombar.querySelector('[data-lc-zb="live"]');
 
-		var now = Math.floor(Date.now() / 1000);
-		if (panLeftBtn) panLeftBtn.disabled = (winStart <= (now - MAX_ZOOM_SEC) + 10);
+		var now = bounds.now;
+		var maxDur = Math.max(MAX_ZOOM_SEC, now - bounds.minAllowed);
+		if (panLeftBtn) panLeftBtn.disabled = (winStart <= bounds.minAllowed + 10);
 		if (panRightBtn) panRightBtn.disabled = (winEnd >= now - 10);
-		if (zoomOutBtn) zoomOutBtn.disabled = (winSec >= MAX_ZOOM_SEC - 10);
+		if (zoomOutBtn) zoomOutBtn.disabled = (winSec >= maxDur - 10);
 		if (zoomInBtn) zoomInBtn.disabled = (winSec <= MIN_ZOOM_SEC + 5);
 		if (liveBtn) setTextIf(liveBtn, en ? 'Live' : '返回实时');
 	},
@@ -1842,8 +2586,8 @@ return baseclass.extend({
 
 			if (dnEl) tweenNum(this._tweens, 'kpi-dn', dnEl, curDn, fmtRate, 240);
 			if (dnSubEl) {
-				var dnSubSig = 'live:' + (mode === '4way' || mode === 'total' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
-				if (mode === '4way' || mode === 'total') {
+				var dnSubSig = 'live:' + (mode === '4way' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
+				if (mode === '4way') {
 					if (dnSubEl.getAttribute('data-sub-sig') !== dnSubSig) {
 						dnSubEl.innerHTML = (en ? 'Dir ' : '直连 ') + '<span class="tabular" data-k="dd"></span> · ' + (en ? 'Prx ' : '代理 ') + '<span class="tabular" data-k="pd"></span>';
 						dnSubEl.setAttribute('data-sub-sig', dnSubSig);
@@ -1866,8 +2610,8 @@ return baseclass.extend({
 
 			if (upEl) tweenNum(this._tweens, 'kpi-up', upEl, curUp, fmtRate, 240);
 			if (upSubEl) {
-				var upSubSig = 'live:' + (mode === '4way' || mode === 'total' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
-				if (mode === '4way' || mode === 'total') {
+				var upSubSig = 'live:' + (mode === '4way' ? '4way' : 'single') + ':' + (en ? 'en' : 'zh');
+				if (mode === '4way') {
 					if (upSubEl.getAttribute('data-sub-sig') !== upSubSig) {
 						upSubEl.innerHTML = (en ? 'Dir ' : '直连 ') + '<span class="tabular" data-k="du"></span> · ' + (en ? 'Prx ' : '代理 ') + '<span class="tabular" data-k="pu"></span>';
 						upSubEl.setAttribute('data-sub-sig', upSubSig);
@@ -1908,7 +2652,7 @@ return baseclass.extend({
 			if (dnEl) setTextIf(dnEl, fmtBytes(shownDnB));
 			if (dnSubEl) {
 				dnSubEl.removeAttribute('data-sub-sig');
-				var dnHistSub = (mode === '4way' || mode === 'total')
+				var dnHistSub = (mode === '4way')
 					? ((en ? 'Dir ' : '直连 ') + fmtBytes(tot.dd) + ' · ' + (en ? 'Prx ' : '代理 ') + fmtBytes(tot.pd))
 					: ((totDnAll > 0 ? Math.round((shownDnB / totDnAll) * 100) : 0) + '% · ' + (en ? 'Avg ' : '均 ') + fmtRateCompact(shownDnB / Math.max(1, ps.windowSec)));
 				setTextIf(dnSubEl, dnHistSub);
@@ -1918,7 +2662,7 @@ return baseclass.extend({
 			if (upEl) setTextIf(upEl, fmtBytes(shownUpB));
 			if (upSubEl) {
 				upSubEl.removeAttribute('data-sub-sig');
-				var upHistSub = (mode === '4way' || mode === 'total')
+				var upHistSub = (mode === '4way')
 					? ((en ? 'Dir ' : '直连 ') + fmtBytes(tot.du) + ' · ' + (en ? 'Prx ' : '代理 ') + fmtBytes(tot.pu))
 					: ((totUpAll > 0 ? Math.round((shownUpB / totUpAll) * 100) : 0) + '% · ' + (en ? 'Avg ' : '均 ') + fmtRateCompact(shownUpB / Math.max(1, ps.windowSec)));
 				setTextIf(upSubEl, upHistSub);
@@ -1997,10 +2741,11 @@ return baseclass.extend({
 			var winSec = Math.max(1, endTs - firstTs);
 			var res = ps.resolution || '1s';
 			var lastLabel;
+			var nearNow = false;
 			if (isLive) {
 				lastLabel = this.paused ? fmtClockFull(endTs) : (en ? 'Now' : '现在');
 			} else {
-				var nearNow = !this.zoomWindow && Math.abs(Math.floor(Date.now() / 1000) - endTs) <= Math.max(120, ps.stepSec * 2);
+				nearNow = !this.zoomWindow && this.span !== 'custom' && Math.abs(Math.floor(Date.now() / 1000) - endTs) <= Math.max(120, ps.stepSec * 2);
 				lastLabel = nearNow ? (en ? 'Now' : '现在') : fmtAxisTime(endTs, winSec, res);
 			}
 			var xLabels;
@@ -2036,7 +2781,7 @@ return baseclass.extend({
 			}
 			for (var xi = 0; xi < xLabels.length; xi++) {
 				var sp = xaxisEl.children[xi];
-				setClassIf(sp, (xi === xLabels.length - 1 && (isLive || !this.zoomWindow)) ? 'is-now' : '');
+				setClassIf(sp, (xi === xLabels.length - 1 && (isLive || nearNow)) ? 'is-now' : '');
 				setTextIf(sp, xLabels[xi]);
 			}
 		}
@@ -2071,11 +2816,11 @@ return baseclass.extend({
 		var upOuterStroke = 'var(--proxy-up)';
 		var upOuterFill = 'url(#zora-lc-grad-up-outer)';
 
-		if (ps.mode === 'total' || ps.mode === 'direct') {
+		if (ps.mode === 'direct') {
 			dnOuterStroke = 'var(--direct-down)';
 			dnOuterFill = 'url(#zora-lc-grad-dn-direct)';
-			upOuterStroke = (ps.mode === 'direct') ? 'var(--direct-up)' : 'var(--proxy-up)';
-			upOuterFill = (ps.mode === 'direct') ? 'url(#zora-lc-grad-up-direct)' : 'url(#zora-lc-grad-up-outer)';
+			upOuterStroke = 'var(--direct-up)';
+			upOuterFill = 'url(#zora-lc-grad-up-direct)';
 		}
 
 		var elDnOuterArea = byId(ov, 'zora-lc-dn-outer-area');
@@ -2179,15 +2924,17 @@ return baseclass.extend({
 		this._emptyLoadingSig = '';
 
 		var cfg = this._getCfg();
+		this._ensureScrubData();
 
 		if (!isLive) {
-			/* In historical/zoomed mode, refresh gently on slow intervals if not custom-zoomed. */
-			if (!this.zoomWindow && !this._seriesLoading && (Date.now() - this._seriesLastFetchAt) >= SERIES_REFRESH_MS) {
+			/* In historical/zoomed mode, refresh gently on slow intervals if not custom-zoomed or fixed custom range. */
+			if (!this.zoomWindow && this.span !== 'custom' && !this._seriesLoading && (Date.now() - this._seriesLastFetchAt) >= SERIES_REFRESH_MS) {
 				this._fetchSeries({ silent: !!this.seriesData });
 			}
 			var sd = this.seriesData;
 			var seriesSig = [
 				zi18n.getLang(), cfg.w, cfg.h, this.span,
+				this.customRange ? (this.customRange.start + ':' + this.customRange.end) : '',
 				this.zoomWindow ? (this.zoomWindow.start + ':' + this.zoomWindow.end) : '',
 				this.mode, this.scaleMode,
 				this._seriesLoading ? 1 : 0, this._seriesError || '',
@@ -2205,6 +2952,7 @@ return baseclass.extend({
 			this._updateZoombar(seriesPs);
 			this._updateKpisAndAxes(seriesPs, cfg);
 			this._updateSvgPaths(seriesPs);
+			this._updateScrubber(seriesPs);
 			this._applyHover(this._hoverIdx);
 			this._lastSeriesRenderSig = seriesSig;
 			return;
@@ -2222,6 +2970,7 @@ return baseclass.extend({
 			this._updateZoombar(hoverPs);
 			this._updateKpisAndAxes(hoverPs, cfg);
 			this._updateSvgPaths(hoverPs);
+			this._updateScrubber(hoverPs);
 			this._applyHover(this._hoverIdx);
 			return;
 		}
@@ -2237,6 +2986,7 @@ return baseclass.extend({
 		this._updateZoombar(ps);
 		this._updateKpisAndAxes(ps, cfg);
 		this._updateSvgPaths(ps);
+		this._updateScrubber(ps);
 		this._applyHover(this._hoverIdx);
 	}
 });
