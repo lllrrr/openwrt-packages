@@ -120,9 +120,28 @@ esac
 
 printf '{"mode":"%s","from":%d,"to":%d,"data":[' "$MODE" "$FROM" "$TO"
 
+# 今天实时增量（字节），年视图当月与 30d/month 共用同一口径
+TODAY_BYTES=$(awk -F, -v s="$TODAY_TS" '
+	{
+		if ($1 < s) { pdb=$4; pub=$5; hb=1; next }
+		if (hb == 0) { pdb=$4; pub=$5; hb=1; n++; next }
+		tdn += ($4 >= pdb) ? ($4 - pdb) : $4
+		tup += ($5 >= pub) ? ($5 - pub) : $5
+		pdb=$4; pub=$5; n++
+	}
+	END { if (n > 0) printf "%.0f %.0f", tdn, tup }
+' "$FLASH/l3.dat")
+[ -z "$TODAY_BYTES" ] && TODAY_BYTES="0 0"
+TD_NOW=${TODAY_BYTES%% *}
+TU_NOW=${TODAY_BYTES##* }
+CUR_YM=$(date +%Y-%m)
+CUR_Y=${CUR_YM%%-*}
+CUR_M=${CUR_YM##*-}
+NOW_ELAPSED=$((NOW - TODAY_TS))
+
 if [ "$MODE" = "year" ]; then
-	# 年视图：已结束月份取 l5（永久月档）；当月（或 l5 尚无记录）实时汇总 l4 的日增量。
-	# 因此每天结束写入一条日记录后，当月柱子立即增长，不必等到月底。
+	# 年视图：已结束月份取 l5（永久月档）；当月实时汇总 l4 日增量 + 今天实时量。
+	# 第 6 列 = 该月实际有数据的秒数，与前 5 列的流量口径严格一致。
 	m=1
 	first=1
 	while [ "$m" -le 12 ]; do
@@ -134,17 +153,34 @@ if [ "$MODE" = "year" ]; then
 			nm=$(printf "%02d" $((m + 1)))
 			e=$(date -d "$Y-$nm-01 00:00:00" +%s)
 		fi
-		row=$(awk -F, -v s="$s" -v e="$e" '$1>=s && $1<e {d+=$4; u+=$5; n++} END{if(n) printf "%.0f,%.0f", d, u}' "$FLASH/l5.dat")
-		if [ -z "$row" ]; then
+		if [ "$Y" = "$CUR_Y" ] && [ "$ms" = "$CUR_M" ]; then
 			row=$(awk -F, -v s="$s" -v e="$e" '$1>=s && $1<e {d+=$4; u+=$5; n++} END{if(n) printf "%.0f,%.0f", d, u}' "$FLASH/l4.dat")
+		else
+			row=$(awk -F, -v s="$s" -v e="$e" '$1>=s && $1<e {d+=$4; u+=$5; n++} END{if(n) printf "%.0f,%.0f", d, u}' "$FLASH/l5.dat")
+			if [ -z "$row" ]; then
+				row=$(awk -F, -v s="$s" -v e="$e" '$1>=s && $1<e {d+=$4; u+=$5; n++} END{if(n) printf "%.0f,%.0f", d, u}' "$FLASH/l4.dat")
+			fi
 		fi
 		if [ -n "$row" ]; then
 			dv=${row%%,*}
 			uv=${row##*,}
+			# 第 6 列 = 该月实际有数据的秒数（按 l4 日档逐天统计，空天不计入）。
+			# 仅当 l4 已裁剪掉该月（历史月，只有 l5 月档）时退回整月秒数。
+			AC=$(awk -F, -v s="$s" -v e="$e" '$1>=s && $1<e {c++; if ($4+$5>0) n++} END{printf "%d %d", n*86400, c}' "$FLASH/l4.dat")
+			asec=${AC%% *}
+			acnt=${AC##* }
+			[ "$acnt" = "0" ] && asec=$((e - s))
+			if [ "$Y" = "$CUR_Y" ] && [ "$ms" = "$CUR_M" ] && [ "$((TD_NOW + TU_NOW))" -gt 0 ]; then
+				# 今天实时量并入当月，今天已过秒数并入有效时长
+				dv=$(awk -v a="$dv" -v b="$TD_NOW" 'BEGIN{printf "%.0f", a + b/1048576}')
+				uv=$(awk -v a="$uv" -v b="$TU_NOW" 'BEGIN{printf "%.0f", a + b/1048576}')
+				asec=$((asec + NOW_ELAPSED))
+			fi
 			if [ "$first" = "1" ]; then first=0; else printf ','; fi
-			printf '[%d,0,0,%.0f,%.0f]' "$s" \
+			printf '[%d,0,0,%.0f,%.0f,%d]' "$s" \
 				"$(awk -v x="$dv" 'BEGIN{printf "%.0f", x*1048576}')" \
-				"$(awk -v x="$uv" 'BEGIN{printf "%.0f", x*1048576}')"
+				"$(awk -v x="$uv" 'BEGIN{printf "%.0f", x*1048576}')" \
+				"$asec"
 		fi
 		m=$((m + 1))
 	done

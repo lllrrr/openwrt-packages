@@ -984,8 +984,8 @@ return view.extend({
 			modeEl = E('span', { 'class': 'wrtmimi-mode' }, [ modeLabel ]);
 		}
 
-		var portParts = [];
-		if (sum.clash_port) portParts.push(String(sum.clash_port));
+		var panelValue = sum.clash_port ? String(sum.clash_port) : '-';
+		var panelLabel = _('Panel Port');
 
 		/* The listeners that open a port are what a client connects to, so
 		 * each is its own entry, labelled by what it serves rather than by how
@@ -1028,15 +1028,32 @@ return view.extend({
 			return E('span', { 'title': hint }, String(ib.port));
 		};
 
+		/* The Panel Port follows the proxy listener it belongs with: it shares
+		 * the mixed listener's row, and when there is no mixed listener it
+		 * gets its own row after the listener rows. */
 		var listenerRows = [];
-		for (var li = 0; li < listeners.length; li += 2) {
-			var leftIb = listeners[li], rightIb = listeners[li + 1];
+		var otherListeners = [];
+		var panelPlaced = false;
+		for (var li = 0; li < listeners.length; li++) {
+			var lb = listeners[li];
+			if (!panelPlaced && lb.type === 'mixed') {
+				panelPlaced = true;
+				listenerRows.push(makeSplitRow(listenerLabel(lb), listenerValue(lb),
+					panelLabel, panelValue));
+			} else {
+				otherListeners.push(lb);
+			}
+		}
+		for (var oi = 0; oi < otherListeners.length; oi += 2) {
+			var leftIb = otherListeners[oi], rightIb = otherListeners[oi + 1];
 			if (rightIb)
 				listenerRows.push(makeSplitRow(listenerLabel(leftIb), listenerValue(leftIb),
 					listenerLabel(rightIb), listenerValue(rightIb)));
 			else
 				listenerRows.push(makeRow(listenerLabel(leftIb), listenerValue(leftIb)));
 		}
+		if (!panelPlaced)
+			listenerRows.push(makeRow(panelLabel, panelValue));
 
 		/* Uptime and memory describe the same process, so they share one row.
 		 * Both come from /proc on every poll, which is what makes a restart show
@@ -1069,8 +1086,7 @@ return view.extend({
 		var serviceCard = makeCard(makeHead(_('Overview'), statusBadge), [
 			E('div', { 'class': 'wrtmimi-kv-list' }, [
 				makeRow(_('Profile'), st.active_profile_name || _('None')),
-				makeSplitRow(_('Runtime Mode'), modeEl,
-					_('Panel Port'), portParts.length ? portParts.join(' · ') : '-')
+				makeRow(_('Runtime Mode'), modeEl)
 			].concat(listenerRows, [runtimeRow])),
 			E('div', { 'class': 'wrtmimi-card-foot is-actions-only' }, [
 				E('div', { 'class': 'wrtmimi-actions' }, [

@@ -41,6 +41,7 @@ button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px}
 .k{font-size:11px;color:var(--muted);margin-bottom:5px}
+.k .sub{font-size:10px;color:var(--muted2);font-weight:400}
 .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.55}
 .dn{color:var(--dn)} .up{color:var(--up)}
 .legend{display:flex;gap:16px;margin-bottom:6px;font-size:11px;color:var(--muted)}
@@ -109,7 +110,7 @@ svg{display:block;width:100%;height:250px}
       <div class="v up">↑ <span id="mUp">--</span></div>
     </div>
     <div class="card">
-      <div class="k">平均速率</div>
+      <div class="k">平均速率 <span id="aDays" class="sub"></span></div>
       <div class="v dn">↓ <span id="aDn">--</span></div>
       <div class="v up">↑ <span id="aUp">--</span></div>
     </div>
@@ -233,6 +234,7 @@ function prepBars(){
         if (bars[b].mkey === mi){
           bars[b].dn = r[3]/1e9;
           bars[b].up = r[4]/1e9;
+          bars[b].sec = (r.length > 5) ? r[5] : 0;   // 该月有数据的秒数（CGI 第 6 列）
           break;
         }
       }
@@ -353,6 +355,7 @@ function prepBars(){
 
 function applyStats(){
   var td=0, tu=0, span=1;
+  document.getElementById('aDays').textContent = '';
   var isLine = MODES[mode].type === 'line';
   var dnRates = [], upRates = [];
 
@@ -415,30 +418,48 @@ function applyStats(){
       dnRates.push(bars[j].dn);
       upRates.push(bars[j].up);
     }
-    // 平均速率的时间基准：
-    //   年 = 各月按 30 天估算；本月 = 月初到现在已过去的时间（不能拿整月天数，否则被稀释）
+    // 平均速率的时间基准：只累计「有数据」的天/月，关机的空档不计入分母。
+    // 已结束的天/月按完整时长，当前天/月只算到此刻，避免未满时段被稀释。
+    var nowS = Math.floor(Date.now()/1000);
+    var nowD = new Date();
+    span = 0;
     if (mode === 'year'){
-      // 当年按「1月1日到现在」算，往年按整年实际天数（含闰年）
-      if (year === new Date().getFullYear()){
-        var y0 = new Date(year, 0, 1);
-        span = Math.max(3600, Math.floor(Date.now()/1000) - Math.floor(y0.getTime()/1000));
-      } else {
-        span = ((new Date(year+1, 0, 1) - new Date(year, 0, 1)) / 1000) || (365 * 86400);
+      for (var yi=0; yi<bars.length; yi++){
+        if (bars[yi].sec){
+          span += Math.max(0, bars[yi].sec);   // CGI 按日档给出的实际有效秒数
+        } else if (bars[yi].dn + bars[yi].up > 0){
+          // 兼容旧版 CGI：没有第 6 列时退回按整月
+          var ms = Math.floor(new Date(year, yi, 1).getTime()/1000);
+          var me = (year === nowD.getFullYear() && yi === nowD.getMonth())
+            ? nowS : Math.floor(new Date(year, yi+1, 1).getTime()/1000);
+          span += Math.max(0, me - ms);
+        }
       }
     } else if (mode === 'month'){
-      if (monthOff === 0){
-        // 本月：按月初到现在已过的时间
-        var ms0 = new Date(); ms0.setDate(1); ms0.setHours(0, 0, 0, 0);
-        span = Math.max(3600, Math.floor(Date.now()/1000) - Math.floor(ms0.getTime()/1000));
-      } else {
-        span = bars.length * 86400;
+      var mb0 = new Date();
+      mb0.setDate(1); mb0.setMonth(mb0.getMonth() + monthOff);
+      var my = mb0.getFullYear(), mm = mb0.getMonth();
+      for (var mi=0; mi<bars.length; mi++){
+        if (bars[mi].dn + bars[mi].up <= 0) continue;
+        var ds = Math.floor(new Date(my, mm, mi+1).getTime()/1000);
+        var de = (monthOff === 0 && mi === nowD.getDate()-1)
+          ? nowS : ds + 86400;
+        span += Math.max(0, de - ds);
       }
     } else {
-      // 30d：30 个自然日槽铺到「今天」（含当天实时增量），分子覆盖 29 天 + 今天已过时间，
-      // 而首尾时间戳差只有 29 天，会按今天已过比例高估平均速率（最多约 3.4%）。
-      // 按首槽零点到现在算，与分子口径一致。
-      span = Math.max(86400, Math.floor(Date.now()/1000) - Math.floor(bars[0].t));
+      // 30d：30 个自然日槽铺到「今天」，与年/月一致只累计有数据的天，
+      // 已结束的天 86400s，今天按 00:00 到此刻。
+      for (var zi=0; zi<bars.length; zi++){
+        if (bars[zi].dn + bars[zi].up <= 0) continue;
+        var zs = Math.floor(bars[zi].t);
+        var ze = (zi === bars.length - 1) ? nowS : zs + 86400;
+        span += Math.max(0, ze - zs);
+      }
     }
+    span = Math.max(1, span);   // 全空数据时避免除 0
+    var days = Math.round(span / 86400);
+    document.getElementById('aDays').textContent = (td + tu > 0 && days > 0)
+      ? ('· ' + Math.max(1, days) + ' 天') : '';
   }
 
   document.getElementById('mDn').textContent = fmtB(td);
@@ -470,6 +491,7 @@ function applyStats(){
   document.getElementById('aUp').textContent = fmtR(tu*8/span/1e6);
 }
 function zeroOut(){
+  document.getElementById('aDays').textContent = '';
   document.getElementById('mDn').textContent = '--';
   document.getElementById('mUp').textContent = '--';
   document.getElementById('aDn').textContent = '--';
@@ -819,6 +841,10 @@ function emptyState(svg, W, H){
   }));
 }
 
+function isViewing(){
+  return !document.hidden && document.visibilityState === 'visible';
+}
+
 async function load(){
   var url = '/cgi-bin/traffic?mode='+mode;
   if (mode === 'year') url += '&y='+year;
@@ -836,12 +862,22 @@ async function load(){
 }
 
 var liveOn = true;
+var POLL = {'3min':1000, '1h':60000, '1d':300000, '30d':300000, 'month':1800000, 'year':3600000};
+var PHASE = {'3min':0, '1h':3000, '1d':7000, '30d':11000, 'month':17000, 'year':23000};
 
-function setAuto(){
-  if (timer){ clearInterval(timer); timer = null; }
-  if (!liveOn) return;
-  timer = setInterval(load, mode === '3min' ? 1000 : 15000);
+function setAuto(immediate){
+  if (timer){ clearTimeout(timer); timer = null; }
+  // 页面不可见时完全不请求、不重画；采集仍 1s 跑，切回来一次性拉全最新数据
+  if (!liveOn || !isViewing()) return;
+  // 各视图首次请求按固定相位错开，之后按各自周期轮询，避免多个标签页同时打 CGI
+  timer = setTimeout(function tick(){
+    load();
+    timer = setTimeout(tick, POLL[mode] || 300000);
+  }, immediate ? 0 : (PHASE[mode] || 0));
 }
+document.addEventListener('visibilitychange', function(){
+  setAuto(isViewing());   // 切回前台立即加载，切走立刻停表
+});
 
 var mouseCx = -1, mouseCy = -1;
 

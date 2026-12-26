@@ -290,7 +290,7 @@ function normalizeRuntimePaths(cfg) {
 const DEFAULT_UI_URL = 'https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip';
 const UI_ZIP = '/tmp/wrtmimi_ui.zip';
 const UI_TMP = '/tmp/wrtmimi_ui_extract';
-const UI_CDNS = [ 'https://ghfast.top/', 'https://gh-proxy.com/', 'https://gh-proxy.org/', 'https://ghproxy.net/' ];
+const UI_CDNS = [ 'https://gh-proxy.org/', 'https://v4.gh-proxy.org/', 'https://v6.gh-proxy.org/', 'https://cdn.gh-proxy.org/' ];
 
 /*
  * mihomo serves the dashboard from `external-ui` (relative to the home dir,

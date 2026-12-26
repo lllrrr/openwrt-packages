@@ -14,12 +14,12 @@
 
 REPO="OpenSourceVision/luci-app-wrtmimi"
 RELEASES_URL="https://github.com/${REPO}/releases"
-PLUGIN_MANAGER_REV="6"
+PLUGIN_MANAGER_REV="7"
 TASK_STATE="/tmp/wrtmimi_plugin_task.json"
 CHECK_FILE="/tmp/wrtmimi_plugin_check.json"
 TASK_LOG="/tmp/log/wrtmimi-tasks.log"
 PKG_DIR="/tmp/wrtmimi_plugin"
-DEFAULT_CDNS="https://ghfast.top/ https://gh-proxy.com/ https://gh-proxy.org/ https://ghproxy.net/ https://gh.llkk.cc/ https://ghproxy.cc/ https://mirror.ghproxy.com/ https://gh.ddlc.top/ https://v6.gh-proxy.com/ https://edgeone.gh-proxy.com/"
+DEFAULT_CDNS="https://gh-proxy.org/ https://v4.gh-proxy.org/ https://v6.gh-proxy.org/ https://cdn.gh-proxy.org/"
 
 log_task() {
 	mkdir -p /tmp/log
