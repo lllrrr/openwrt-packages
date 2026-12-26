@@ -499,13 +499,13 @@ return baseclass.extend({
 	buildShell: function(cfg, meta) {
 		var self = this, en = zi18n.isEn(), title = (meta && meta.title) ? meta.title : zi18n.t('card.proxy_map.title');
 		var zoomBtn = E('button', {
-			type: 'button', 'class': 'micro-pill', id: 'zora-pm-zoom-btn', title: en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口',
+			type: 'button', 'class': 'micro-pill' + (this.zoom === 'apac' ? ' is-active' : ''), id: 'zora-pm-zoom-btn', 'aria-pressed': this.zoom === 'apac' ? 'true' : 'false', title: en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口',
 			click: function() {
 				self.zoom = (self.zoom === 'global') ? 'apac' : 'global'; self.customZoom = false; self.boxZoomMode = false;
 				self.syncHeader(self.data ? normalizeProxyModel(self.data) : null);
 				self.animateViewportTo(self.getPresetViewport(self.zoom), { customZoom: false, preserveAspect: false });
 			}
-		}, this.zoom === 'apac' ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球'));
+		}, [E('span', { 'class': 'pill-mini-dot', 'aria-hidden': 'true' }), E('span', { id: 'zora-pm-zoom-lbl' }, this.zoom === 'apac' ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球'))]);
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', id: 'zora-pm-modes' }, [
 			{ k: 'all', l: en ? 'All' : '全景' }, { k: 'egress', l: en ? 'Egress' : '出口' },
@@ -604,10 +604,13 @@ return baseclass.extend({
 		if (zoomBtn) {
 			var hideZoom = (this.mode === 'ledger'), isApac = this.zoom === 'apac';
 			if (zoomBtn.hidden !== hideZoom) zoomBtn.hidden = hideZoom;
-			setTxt(zoomBtn, isApac ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球'));
+			var zLbl = zoomBtn.querySelector('#zora-pm-zoom-lbl');
+			if (zLbl) setTxt(zLbl, isApac ? (en ? 'APAC' : '亚太') : (en ? 'Global' : '全球'));
 			var zTitle = en ? 'Toggle Global / APAC viewport' : '切换全球 / 亚太视口';
 			if (zoomBtn.title !== zTitle) zoomBtn.title = zTitle;
-			zoomBtn.classList.toggle('is-live', isApac);
+			zoomBtn.classList.toggle('is-active', isApac);
+			zoomBtn.classList.remove('is-live');
+			zoomBtn.setAttribute('aria-pressed', isApac ? 'true' : 'false');
 		}
 		setTxt(document.getElementById('zora-pmd-close'), zi18n.t('common.close'));
 	},

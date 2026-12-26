@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zora-core
-PKG_VERSION:=3.8.2
+PKG_VERSION:=3.9.0
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0

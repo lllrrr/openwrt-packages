@@ -50,9 +50,6 @@
 				"file": [
 					"exec"
 				],
-				"uci": [
-					"commit"
-				],
 				"portweaver": [
 					"set_enabled",
 					"clear_frpc_logs",

@@ -9,10 +9,10 @@ var esc = dom.esc, byId = dom.byId, asArr = dom.asArr, pad2 = dom.pad2;
 var fmtClockHM = dom.fmtClockHM, fmtClockHMS = dom.fmtClockHMS;
 var fmtTime = zrpc.fmtTime, stripEmoji = zrpc.stripEmoji;
 
-var BUCKET_SECS = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600 };
+var BUCKET_SECS = { '5m': 300, '1h': 3600 };
 var MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var KIND_CYCLE = ['all', 'online', 'offline'];
-var MODE_LABELS = { exact: ['逐秒', 'Exact'], '1m': ['1分', '1m'], '5m': ['5分', '5m'], '15m': ['15分', '15m'], '1h': ['1时', '1h'] };
+var MODE_LABELS = { exact: ['逐秒', 'Exact'], '5m': ['5分', '5m'], '1h': ['1时', '1h'] };
 
 function kindLabel(k, en) { return k === 'online' ? (en ? 'Joined' : '上线') : (k === 'offline' ? (en ? 'Left' : '离线') : (en ? 'All' : '全部')); }
 function modeLabel(m, en) { return MODE_LABELS[m] ? MODE_LABELS[m][en ? 1 : 0] : m; }
@@ -114,7 +114,7 @@ return baseclass.extend({
 		}, [E('span', { 'class': 'pill-mini-dot', 'aria-hidden': 'true' }), E('span', { 'id': 'zora-dt-kind-lbl' }, kindLabel(this.kindFilter, en))]);
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-dt-modes' },
-			['exact', '1m', '5m', '15m', '1h'].map(function(k) {
+			['exact', '5m', '1h'].map(function(k) {
 				return E('button', {
 					'type': 'button', 'class': 'seg-btn' + (self.mode === k ? ' is-active' : ''), 'data-dt-mode': k,
 					'click': function() { if (self.mode !== k) { self.mode = k; self._syncHeader(); self.render(); } }

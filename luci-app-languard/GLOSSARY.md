@@ -18,7 +18,7 @@ Avoid floating docks, fixed sidebars, or stacked duplicate headers.
 
 ### Dashboard grid
 
-The 12-column responsive dashboard canvas containing 14 cards (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Groups`, and `QoS`), with 13 visible by default across 6 rows. Operators can reorder cards, resize spans (`4`, `6`, `8`, `12`) and heights (`1`, `2`, `3`), and toggle visibility in edit mode.
+The 12-column responsive dashboard canvas containing 14 cards (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Curfew`, and `QoS`), with 13 visible by default across 6 rows. Operators can reorder cards, resize spans (`4`, `6`, `8`, `12`) and heights (`1`, `2`, `3`), and toggle visibility in edit mode.
 
 Avoid hardcoded tables or fixed page layouts.
 

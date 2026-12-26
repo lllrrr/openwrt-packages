@@ -17,6 +17,9 @@ PKG_MAINTAINER:=LazuliKao
 
 # Zig is downloaded and managed by Build/Compile
 PKG_BUILD_PARALLEL:=1
+PKG_CONFIG_DEPENDS:= \
+	CONFIG_PORTWEAVER_FRPC_DASHBOARD \
+	CONFIG_PORTWEAVER_FRPS_DASHBOARD
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -30,26 +33,29 @@ ZIG_OPTIMIZE ?= small
 
 # Translate OpenWrt CPU names to Zig names and retain the target's FPU limits.
 CPU_TYPE := $(if $(CPU_TYPE),$(CPU_TYPE),$(call qstrip,$(CONFIG_CPU_TYPE)))
+CPU_BASE := $(word 1,$(subst +, ,$(CPU_TYPE)))
 CPU_SUBTYPE := $(if $(CPU_SUBTYPE),$(CPU_SUBTYPE),$(word 3,$(subst _, ,$(ARCH_PACKAGES))))
-ifeq ($(findstring -,$(CPU_TYPE)),)
-ZIG_CPU_NAME := $(subst -,_,$(CPU_TYPE))
-else
-ZIG_CPU_NAME := $(word 1,$(subst -, ,$(CPU_TYPE)))_$(word 1,$(subst _, ,$(word 2,$(subst -, ,$(CPU_TYPE)))))
-endif
+ZIG_CPU_NAME := $(subst -,_,$(CPU_BASE))
 ifneq ($(filter mips mipsel,$(ARCH)),)
-ZIG_CPU_NAME := $(if $(filter 4kec 24kc 74kc,$(CPU_TYPE)),mips32r2,mips32)
+ZIG_CPU_NAME := $(if $(filter 4kec 24kc 74kc,$(CPU_BASE)),mips32r2,mips32)
 ifeq ($(CONFIG_SOFT_FLOAT),y)
 ZIG_CPU_NAME := $(ZIG_CPU_NAME)+soft_float
 endif
 else ifeq ($(ARCH),arm)
-ifeq ($(findstring neon,$(CPU_SUBTYPE)),)
+ifeq ($(findstring neon,$(CPU_SUBTYPE)$(CPU_TYPE)),)
 ZIG_CPU_NAME := $(ZIG_CPU_NAME)-neon-d32
 endif
-ifeq ($(CPU_SUBTYPE),vfpv3-d16)
+ifneq ($(findstring vfpv3-d16,$(CPU_SUBTYPE)$(CPU_TYPE)),)
 ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp3d16
+else ifneq ($(findstring vfpv3,$(CPU_SUBTYPE)$(CPU_TYPE)),)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp3
+else ifneq ($(findstring vfpv4-d16,$(CPU_SUBTYPE)$(CPU_TYPE)),)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp4d16
+else ifneq ($(findstring vfpv4,$(CPU_SUBTYPE)$(CPU_TYPE)),)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp4
 endif
 endif
-ZIG_CPU := $(if $(filter mips mipsel,$(ARCH)),$(ZIG_CPU_NAME),$(if $(CPU_TYPE),$(ZIG_CPU_NAME),baseline))
+ZIG_CPU := $(if $(filter mips mipsel,$(ARCH)),$(ZIG_CPU_NAME),$(if $(CPU_BASE),$(ZIG_CPU_NAME),baseline))
 
 # Zig 0.17.1's bundled musl has no plain -musl entry for arm/mips/mipsel;
 # select the ABI from OpenWrt's float configuration.
@@ -76,6 +82,24 @@ define Package/portweaver/description
   Includes: frpc, frps, ddns, uci, ubus, nftables, wol.
 endef
 
+define Package/portweaver/config
+	if PACKAGE_portweaver
+		config PORTWEAVER_FRPC_DASHBOARD
+			bool "Embed FRPC Dashboard web assets"
+			default n
+
+		config PORTWEAVER_FRPS_DASHBOARD
+			bool "Embed FRPS Dashboard web assets"
+			default n
+	endif
+endef
+
+PORTWEAVER_DASHBOARD_FLAGS := \
+	-Dfrpc_dashboard=$(if $(CONFIG_PORTWEAVER_FRPC_DASHBOARD),true,false) \
+	-Dfrps_dashboard=$(if $(CONFIG_PORTWEAVER_FRPS_DASHBOARD),true,false) \
+	$(if $(FRPC_DASHBOARD_ZIP),-Dfrpc_dashboard_zip=$(FRPC_DASHBOARD_ZIP),) \
+	$(if $(FRPS_DASHBOARD_ZIP),-Dfrps_dashboard_zip=$(FRPS_DASHBOARD_ZIP),)
+
 # Macro: build one variant
 # $(1) = zig binary, $(2) = extra flags, $(3) = install prefix
 define BuildVariant
@@ -98,12 +122,12 @@ define Build/Compile
 		tar xf zig.tar.xz && \
 		$(call BuildVariant, \
 			$(PKG_BUILD_DIR)/zig-tmp/$(ZIG_DIST)/zig, \
-			-Duci=true -Dubus=true -Dfrpc=true -Dfrps=true -Dddns=true -Dnftables=true -Dwol=true, \
+			-Duci=true -Dubus=true -Dfrpc=true -Dfrps=true -Dddns=true -Dnftables=true -Dwol=true $(PORTWEAVER_DASHBOARD_FLAGS), \
 			$(PKG_INSTALL_DIR)); \
 	else \
 		$(call BuildVariant, \
 			$(ZIG), \
-			-Duci=true -Dubus=true -Dfrpc=true -Dfrps=true -Dddns=true -Dnftables=true -Dwol=true, \
+			-Duci=true -Dubus=true -Dfrpc=true -Dfrps=true -Dddns=true -Dnftables=true -Dwol=true $(PORTWEAVER_DASHBOARD_FLAGS), \
 			$(PKG_INSTALL_DIR)); \
 	fi
 endef

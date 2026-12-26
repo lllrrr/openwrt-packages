@@ -1635,6 +1635,22 @@ check('P6.6f data-zora-wallpaper="custom" does NOT hardcode a 404 default URL', 
 	}
 });
 
+check('P6.6g Zero + + HTML string-concat typos across Zora JS files', () => {
+	const offenders = [];
+	const re = /\+\s*\+\s*(['"`])/g;
+	for (const file of walkJsFiles(RESOURCES_DIR)) {
+		const rel = path.relative(RESOURCES_DIR, file).replace(/\\/g, '/');
+		const src = fs.readFileSync(file, 'utf8');
+		let m;
+		re.lastIndex = 0;
+		while ((m = re.exec(src))) {
+			const line = src.slice(0, m.index).split('\n').length;
+			offenders.push(`${rel}:${line}`);
+		}
+	}
+	assert.deepEqual(offenders, [], `+ + string-concat typo(s) found:\n  ${offenders.join('\n  ')}`);
+});
+
 // ============================================================================
 // Summary
 // ============================================================================

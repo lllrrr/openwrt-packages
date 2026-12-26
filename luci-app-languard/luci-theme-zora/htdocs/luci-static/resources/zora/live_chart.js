@@ -485,7 +485,7 @@ return baseclass.extend({
 		var self = this; if (cfg) this._cfg = cfg; meta = meta || {};
 		var en = zi18n.isEn(); this.span = normalizeSpan(this.span); this.mode = normalizeMode(this.mode);
 
-		var spanSel = E('select', { id: 'zora-lc-span-sel', 'class': 'zora-select is-xs', 'aria-label': en ? 'Time range' : '时间范围', title: en ? 'Select time range' : '选择时间范围', change: function(ev) { self._setSpan(ev.target.value, { fromDropdown: true }); } },
+		var spanSel = E('select', { id: 'zora-lc-span-sel', 'class': 'micro-pill zora-sort-select', 'aria-label': en ? 'Time range' : '时间范围', title: en ? 'Select time range' : '选择时间范围', change: function(ev) { self._setSpan(ev.target.value, { fromDropdown: true }); } },
 			SPAN_OPTIONS.map(function(o) { var opt = E('option', { value: o.k }, en ? o.en : o.zh); if (self.span === o.k) opt.selected = true; return opt; }));
 
 		var pauseTip = self.paused ? (en ? 'Paused · Click to resume' : '已暂停 · 点击恢复') : (en ? 'Live · Click to pause' : '实时刷新中 · 点击暂停');

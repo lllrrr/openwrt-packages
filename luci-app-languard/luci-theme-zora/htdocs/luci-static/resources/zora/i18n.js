@@ -8,9 +8,9 @@ var PAIRS = {
 	// 14 Card Titles
 	'card.clients.title': ['终端', 'Clients'],
 	'card.orb.title': ['网关', 'Gateway'],
-	'card.live_chart.title': ['实时流量', 'Real-Time'],
-	'card.proxy_map.title': ['出入口', 'Topology'],
-	'card.device_timeline.title': ['上下线', 'Activity'],
+	'card.live_chart.title': ['实时', 'Real-Time'],
+	'card.proxy_map.title': ['拓扑', 'Topology'],
+	'card.device_timeline.title': ['动态', 'Activity'],
 	'card.trend.title': ['历史', 'History'],
 	'card.wan_pulse.title': ['延迟', 'Latency'],
 	'card.apps.title': ['应用', 'Apps'],
@@ -18,7 +18,7 @@ var PAIRS = {
 	'card.autodirect.title': ['直连', 'Direct'],
 	'card.events.title': ['安全', 'Security'],
 	'card.dns_radar.title': ['域名', 'Domains'],
-	'card.groups_curfew.title': ['分组', 'Groups'],
+	'card.groups_curfew.title': ['宵禁', 'Curfew'],
 	'card.qos.title': ['队列', 'QoS'],
 
 	// 14 Card Badges
@@ -34,7 +34,7 @@ var PAIRS = {
 	'card.autodirect.badge': ['AutoDirect', 'AutoDirect'],
 	'card.events.badge': ['准入 · 拦截 · 审计', 'Sync · Inbox · Audit'],
 	'card.dns_radar.badge': ['Dnsmasq · 学习池', 'Dnsmasq · Pool'],
-	'card.groups_curfew.badge': ['分组管控', 'Device Groups'],
+	'card.groups_curfew.badge': ['分组 · 宵禁', 'Groups · Curfew'],
 	'card.qos.badge': ['HFSC · CAKE', 'HFSC · CAKE'],
 
 	// 14 Card Descriptions
@@ -50,7 +50,7 @@ var PAIRS = {
 	'card.autodirect.desc': ['捕获落入 Final 兜底组的疑似直连域名，支持加入直连优先或忽略', 'Captures likely domestic domains hitting the Final fallback for direct promotion or ignore'],
 	'card.events.desc': ['内核集合同步状态、新设备准入收件箱、24h 攻击来源与拦截审计日志', 'Kernel set sync status, unknown device inbox, 24h attack sources, and block audit log'],
 	'card.dns_radar.desc': ['拦截域名命中排行、被动 DNS 国内解析样本与 DNSSEC 状态', 'Blocked domain hit ranking, passive domestic DNS samples, and DNSSEC status'],
-	'card.groups_curfew.desc': ['按分组管控终端，支持永久断网、定时断网策略与端口模板', 'Manage device groups with permanent block, scheduled block profiles, and port rules'],
+	'card.groups_curfew.desc': ['按设备分组执行宵禁管控，支持永久断网、定时断网策略与端口模板', 'Enforce per-group curfews with permanent block, scheduled cutoff profiles, and port rules'],
 	'card.qos.desc': ['5 级 HFSC/CAKE 队列统计、活跃流 DSCP 分布与直连标记命中明细', '5-tier HFSC/CAKE queue stats, active DSCP distribution, and direct marking hits'],
 
 	// Navigation, Dock & Command Palette
@@ -112,7 +112,7 @@ var PAIRS = {
 	'common.disable': ['停用', 'Disable'],
 	'common.enabled': ['已启用', 'Enabled'],
 	'common.disabled': ['已停用', 'Disabled'],
-	'common.limited': ['已限速', 'Limited'],
+	'common.limited': ['限速', 'Limited'],
 	'common.edit': ['编辑', 'Edit'],
 	'common.total': ['总计', 'Total'],
 
@@ -178,10 +178,12 @@ var PAIRS = {
 	'settings.feeds_full': ['黑名单订阅源', 'Blocklist Feeds'],
 	'settings.qos': ['流控', 'QoS'],
 	'settings.qos_full': ['分流与 QoS 优先', 'Traffic Shaping & QoS'],
-	'settings.wg': ['WireGuard', 'WireGuard'],
-	'settings.wg_full': ['WireGuard 节点', 'WireGuard Endpoints'],
+	'settings.wg': ['隧道', 'Tunnel'],
+	'settings.wg_full': ['隧道与入站 (WireGuard)', 'Tunnels & Ingress (WireGuard)'],
+	'settings.notify': ['通知', 'Alerts'],
+	'settings.notify_full': ['通知、日报与自动巡检', 'Alerts, Digest & Auto-Direct'],
 	'settings.system': ['系统', 'System'],
-	'settings.system_full': ['通知、自检与备份', 'Selfcheck, Alerts & Backup'],
+	'settings.system_full': ['更新、自检、模块与存储', 'Updates, Selfcheck, Modules & Storage'],
 	'settings.logs': ['日志', 'Logs'],
 	'settings.logs_full': ['事件、登录与调试日志', 'Events, Auth & Debug Logs'],
 	'logs.title': ['日志中心', 'Logs'],
@@ -217,8 +219,8 @@ var PAIRS = {
 	'wp.grade_stable': ['稳定', 'Stable'],
 	'wp.grade_jitter': ['波动', 'Jitter'],
 	'wp.grade_degraded': ['降级', 'Degraded'],
-	'wp.no_ip_changes': ['暂无 IP 变更', 'No IP changes'],
-	'wp.ip_rotated': ['{kind} {time}', '{kind} @ {time}'],
+	'wp.no_ip_changes': ['IP 稳定', 'IP Stable'],
+	'wp.ip_rotated': ['上次换 IP {time}', 'IP changed {time}'],
 	'wp.avg_guide': ['均值 {val} ms', 'Avg {val} ms'],
 
 	// Device Inspector Tabs & Per-Device App Usage

@@ -8,6 +8,7 @@ CFG=/etc/zora/autodirect.json; STATE=/etc/zora/autodirect_state.json; LOG=/etc/z
 FINAL_SEEN=/etc/zora/final_seen.json; SECRET_FILE=/etc/zora/honk_secret.txt; PRI_FILE=/etc/zora/autodirect-priority.txt
 API=http://127.0.0.1:9527; GROUP=AutoDirect; LOCK=/var/run/zora-autodirect.lock
 MAX_NEW=40; RETEST_MAX=10; RETRY_DAYS=7; TLS_MAX=5; PROBE_TIMEOUT=12; SRC_ID=""; SECRET=""; SNEW=""; LOCK_HELD=0
+SUM_KEPT=0; SUM_DROPPED=0; SUM_ADDED=0; SUM_NEW_PROBED=0; SUM_SUSPECTS=0; SUM_FAILED=0; SUM_CONVICTED=0; SUM_DEFERRED=0; LAST_ERROR=""
 
 WORK=$(mktemp -d /tmp/zora-autodirect.XXXXXX) || exit 1
 cleanup() { rm -rf "$WORK"; [ "$LOCK_HELD" = "1" ] && { rm -f "$LOCK/pid" 2>/dev/null; rmdir "$LOCK" 2>/dev/null || true; }; }
@@ -23,6 +24,43 @@ acquire_lock() {
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 now_epoch() { date +%s; }
 sort_u() { sort -u "$1" > "$1.s" && mv "$1.s" "$1"; }
+notify_dispatch() {
+	local ev=$1 title=$2 body=$3
+	command -v lua >/dev/null 2>&1 || return 0
+	(
+		export ZORA_EV="$ev" ZORA_TITLE="$title" ZORA_BODY="$body"
+		nice -n 19 lua -e 'package.path="/usr/lib/lua/?.lua;/usr/lib/lua/?/init.lua;"..package.path; local ok,n=pcall(require,"zora.notify"); if not ok or type(n)~="table" then return end; n.setup({notify_file="/etc/zora/notify.json",state_dir="/etc/zora"}); pcall(n.event,os.getenv("ZORA_EV"),os.getenv("ZORA_TITLE"),os.getenv("ZORA_BODY"))'
+	) >/dev/null 2>&1 || true
+}
+persist_summary() {
+	local kept=${1:-0} dropped=${2:-0} added=${3:-0} new_probed=${4:-0} suspects=${5:-0} failed=${6:-0} convicted=${7:-0} deferred=${8:-0} err=${9:-}
+	case "$kept" in ''|*[!0-9]*) kept=0 ;; esac
+	case "$dropped" in ''|*[!0-9]*) dropped=0 ;; esac
+	case "$added" in ''|*[!0-9]*) added=0 ;; esac
+	case "$new_probed" in ''|*[!0-9]*) new_probed=0 ;; esac
+	case "$suspects" in ''|*[!0-9]*) suspects=0 ;; esac
+	case "$failed" in ''|*[!0-9]*) failed=0 ;; esac
+	case "$convicted" in ''|*[!0-9]*) convicted=0 ;; esac
+	case "$deferred" in ''|*[!0-9]*) deferred=0 ;; esac
+	local ts; ts=$(now_epoch)
+	[ -f "$STATE" ] || { mkdir -p "$(dirname "$STATE")"; echo '{"members":{},"rejected":{}}' > "$STATE"; }
+	jq --argjson ts "$ts" --argjson kept "$kept" --argjson dropped "$dropped" --argjson added "$added" \
+		--argjson new_probed "$new_probed" --argjson suspects "$suspects" --argjson failed "$failed" \
+		--argjson convicted "$convicted" --argjson deferred "$deferred" --arg error "$err" \
+		'.last_summary = {ts:$ts, kept:$kept, dropped:$dropped, added:$added, new_probed:$new_probed, suspects:$suspects, failed:$failed, convicted:$convicted, deferred:$deferred, error:$error}' \
+		"$STATE" > "$STATE.tmp.$$" 2>/dev/null && mv "$STATE.tmp.$$" "$STATE" || rm -f "$STATE.tmp.$$"
+}
+summary_text() {
+	local s="保留 ${SUM_KEPT:-0} · 新增 ${SUM_ADDED:-0} · 回退 ${SUM_DROPPED:-0} · 冷却 ${SUM_CONVICTED:-0} · 新探 ${SUM_NEW_PROBED:-0} · 复测 ${SUM_SUSPECTS:-0} · 失败 ${SUM_FAILED:-0} · 延后 ${SUM_DEFERRED:-0}"
+	[ -n "${LAST_ERROR:-}" ] && s="$s · 异常: $LAST_ERROR"
+	printf '%s' "$s"
+}
+notify_summary() {
+	local chg=$1 patrol=$2
+	local body; body=$(summary_text)
+	[ "$chg" = "1" ] && notify_dispatch "autodirect_change" "Auto-Direct 巡检变动" "$body"
+	[ "$patrol" = "1" ] && notify_dispatch "autodirect_patrol" "Auto-Direct 巡检完成" "$body"
+}
 log() {
 	if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 524288 ]; then
 		tail -c 262144 "$LOG" > "$LOG.tmp.$$" 2>/dev/null && mv "$LOG.tmp.$$" "$LOG"
@@ -92,7 +130,12 @@ put_source() {
 restore_source() {
 	log "WARN restoring pre-run honk source"
 	get_source "$WORK/etag-before-restore.txt" >/dev/null 2>&1 || true
-	put_source "$WORK/src-orig.txt" >/dev/null 2>&1 && log "WARN restore ok" || log "ERROR restore FAILED — check honk config manually"
+	if put_source "$WORK/src-orig.txt" >/dev/null 2>&1; then
+		log "WARN restore ok"
+	else
+		if [ -n "$LAST_ERROR" ]; then LAST_ERROR="$LAST_ERROR; restore FAILED"; else LAST_ERROR="restore FAILED"; fi
+		log "ERROR restore FAILED — check honk config manually"
+	fi
 }
 
 refresh_groups() { api "$API/api/v1/groups" > "$WORK/groups.json"; }
@@ -113,8 +156,12 @@ guard_ok() {
 }
 guard_or_abort() {
 	guard_ok && return 0
+	LAST_ERROR="selection guard failed at $1"
 	log "ERROR selection guard failed at $1: fixed=$(sel_name fixed) AI=$(sel_name AI) Google=$(sel_name Google) Final=$(sel_name Final) $GROUP=$(sel_name "$GROUP")"
-	restore_source; exit 4
+	restore_source
+	persist_summary "${SUM_KEPT:-0}" "${SUM_DROPPED:-0}" "${SUM_ADDED:-0}" "${SUM_NEW_PROBED:-0}" "${SUM_SUSPECTS:-0}" "${SUM_FAILED:-0}" "${SUM_CONVICTED:-0}" "${SUM_DEFERRED:-0}" "$LAST_ERROR"
+	notify_summary 1 0
+	exit 4
 }
 
 # ---- managed block & state ------------------------------------------------
@@ -128,22 +175,31 @@ write_block() {
 }
 require_group() {
 	grep -q "^    $GROUP {" "$WORK/src-cur.txt" && grep -q '# \[autodirect\]' "$WORK/src-cur.txt" && grep -q '# \[/autodirect\]' "$WORK/src-cur.txt" && return 0
-	log "ERROR $GROUP group or [autodirect]/[/autodirect] markers missing — run aborted"; return 1
+	LAST_ERROR="$GROUP group or [autodirect]/[/autodirect] markers missing — run aborted"
+	log "ERROR $LAST_ERROR"; return 1
 }
 state_init() { [ -f "$STATE" ] && jq -e . "$STATE" >/dev/null 2>&1 || echo '{"members":{},"rejected":{}}' > "$STATE"; SNEW=$WORK/state-new.json; cp "$STATE" "$SNEW"; }
 state_set() { jq "$@" "$SNEW" > "$WORK/state.json" 2>/dev/null && mv "$WORK/state.json" "$SNEW"; }
 state_commit() { mv "$SNEW" "$STATE"; }
 
 prepare_session() {
-	load_secret || { log "ERROR no honk secret at $SECRET_FILE"; return 1; }
+	load_secret || { LAST_ERROR="no honk secret at $SECRET_FILE"; log "ERROR $LAST_ERROR"; return 1; }
 	acquire_lock || { log "INFO another run holds the lock, skipping"; return 2; }
 	state_init
-	refresh_groups || { log "ERROR honk API unreachable"; return 1; }
-	guard_ok || { log "ERROR selections already abnormal — not touching anything"; return 3; }
-	get_source "$WORK/src-cur.txt" || { log "ERROR cannot read honk source"; return 1; }
+	refresh_groups || { LAST_ERROR="honk API unreachable"; log "ERROR $LAST_ERROR"; return 1; }
+	guard_ok || { LAST_ERROR="selections already abnormal — not touching anything"; log "ERROR $LAST_ERROR"; return 3; }
+	get_source "$WORK/src-cur.txt" || { LAST_ERROR="cannot read honk source"; log "ERROR $LAST_ERROR"; return 1; }
 	cp "$WORK/src-cur.txt" "$WORK/src-orig.txt"
 	require_group || return 1
 	block_members "$WORK/src-cur.txt" "$WORK/block.txt"
+}
+fail_run() {
+	LAST_ERROR="$1"
+	log "ERROR $LAST_ERROR"
+	restore_source
+	persist_summary "${SUM_KEPT:-0}" "${SUM_DROPPED:-0}" "${SUM_ADDED:-0}" "${SUM_NEW_PROBED:-0}" "${SUM_SUSPECTS:-0}" "${SUM_FAILED:-0}" "${SUM_CONVICTED:-0}" "${SUM_DEFERRED:-0}" "$LAST_ERROR"
+	notify_summary 1 0
+	return 1
 }
 
 # ---- probing & candidate collection ---------------------------------------
@@ -316,8 +372,16 @@ note_added() {
 
 run_batch() {
 	load_cfg; enabled || { log "INFO disabled in $CFG, skipping"; return 0; }
+	LAST_ERROR=""
+	SUM_KEPT=0; SUM_DROPPED=0; SUM_ADDED=0; SUM_NEW_PROBED=0; SUM_SUSPECTS=0; SUM_FAILED=0; SUM_CONVICTED=0; SUM_DEFERRED=0
 	local rc=0; prepare_session || rc=$?
-	[ "$rc" -eq 2 ] && return 0; [ "$rc" -ne 0 ] && return "$rc"
+	[ "$rc" -eq 2 ] && return 0
+	if [ "$rc" -ne 0 ]; then
+		LAST_ERROR=${LAST_ERROR:-"prepare failed (rc=$rc)"}
+		persist_summary 0 0 0 0 0 0 0 0 "$LAST_ERROR"
+		notify_summary 1 0
+		return "$rc"
+	fi
 	log "INFO run start (max_new=$MAX_NEW retry_days=$RETRY_DAYS tls_max=${TLS_MAX}s)"
 	log "INFO current members: $(grep -c . "$WORK/block.txt" 2>/dev/null || echo 0)"
 
@@ -343,9 +407,10 @@ run_batch() {
 			fi
 		fi
 	done < "$WORK/block.txt"
+	SUM_KEPT=$kept; SUM_DROPPED=$removed
 	if [ -s "$WORK/drops.txt" ]; then
 		block_minus "$WORK/drops.txt" "$WORK/block-new.txt"
-		apply_block "$WORK/block-new.txt" || { log "ERROR applying member drops"; restore_source; return 1; }
+		apply_block "$WORK/block-new.txt" || { fail_run "applying member drops"; return 1; }
 		log "INFO dropped $removed member(s) in one write"
 	fi
 
@@ -378,6 +443,7 @@ run_batch() {
 		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$val" "$rule" "$origin" "$cls" "$n" "$mrule" >> "$WORK/batch.tsv"
 		if [ "$cls" = "suspect" ]; then suspects=$((suspects + 1)); else tested=$((tested + 1)); fi
 	done < "$WORK/candidates.tsv"
+	SUM_NEW_PROBED=$tested; SUM_SUSPECTS=$suspects; SUM_DEFERRED=$deferred
 
 	[ "$tested" -ge "$MAX_NEW" ] && log "INFO max_new=$MAX_NEW selected, rest waits for tomorrow"
 	[ "$suspects" -gt 0 ] && log "INFO retesting $suspects suspect(s) from earlier nights"
@@ -386,7 +452,7 @@ run_batch() {
 		log "INFO batch: adding $batchn candidates in one write, then probing"
 		cut -f7 "$WORK/batch.tsv" | sed 's/^/    /; s/$/ -> '"$GROUP"'/' > "$WORK/batch-lines.txt"
 		cat "$WORK/block.txt" "$WORK/batch-lines.txt" > "$WORK/block-new.txt"
-		apply_block "$WORK/block-new.txt" || { log "ERROR batch add failed"; restore_source; return 1; }
+		apply_block "$WORK/block-new.txt" || { fail_run "batch add failed"; return 1; }
 		sleep 1; : > "$WORK/pass2.tsv"; : > "$WORK/batch-fail.txt"; : > "$WORK/pass-mrules.txt"
 		while IFS='	' read -r kind val rule origin cls n mrule; do
 			if probe_candidate "$kind" "$val" 1; then note_added "$mrule" "$rule" ""; added=$((added + 1))
@@ -403,18 +469,28 @@ run_batch() {
 				failed=$((failed + 1))
 			fi
 		done < "$WORK/pass2.tsv"
+		SUM_ADDED=$added; SUM_FAILED=$failed; SUM_CONVICTED=$convicted
 		if [ -s "$WORK/batch-fail.txt" ]; then
 			sort -u "$WORK/batch-fail.txt" > "$WORK/bf.txt"
 			grep -vxF -f "$WORK/pass-mrules.txt" "$WORK/bf.txt" > "$WORK/bf-keep.txt" || true
 			if [ -s "$WORK/bf-keep.txt" ]; then
 				block_minus "$WORK/bf-keep.txt" "$WORK/block-new.txt"
-				apply_block "$WORK/block-new.txt" || { log "ERROR batch cleanup failed"; restore_source; return 1; }
+				apply_block "$WORK/block-new.txt" || { fail_run "batch cleanup failed"; return 1; }
 				log "INFO batch: removed $failed failure(s) in one write"
 			fi
 		fi
 	fi
-	guard_or_abort "final"; state_set --argjson t "$(now_epoch)" '.updated = $t'; state_commit
+	guard_or_abort "final"
+	SUM_KEPT=$kept; SUM_DROPPED=$removed; SUM_ADDED=$added; SUM_NEW_PROBED=$tested; SUM_SUSPECTS=$suspects; SUM_FAILED=$failed; SUM_CONVICTED=$convicted; SUM_DEFERRED=$deferred; LAST_ERROR=""
+	local sum_ts; sum_ts=$(now_epoch)
+	state_set --argjson ts "$sum_ts" --argjson kept "$kept" --argjson dropped "$removed" --argjson added "$added" \
+		--argjson new_probed "$tested" --argjson suspects "$suspects" --argjson failed "$failed" \
+		--argjson convicted "$convicted" --argjson deferred "$deferred" --arg error "" \
+		'.last_summary = {ts:$ts, kept:$kept, dropped:$dropped, added:$added, new_probed:$new_probed, suspects:$suspects, failed:$failed, convicted:$convicted, deferred:$deferred, error:$error}'
+	state_set --argjson t "$(now_epoch)" '.updated = $t'; state_commit
 	log "INFO run done: members kept=$kept dropped=$removed; candidates new=$tested suspects=$suspects added=$added failed=$failed convicted=$convicted deferred=$deferred"
+	local chg=0; if [ "$added" -gt 0 ] || [ "$removed" -gt 0 ]; then chg=1; fi
+	notify_summary "$chg" "1"
 }
 
 do_migrate() {
@@ -442,7 +518,7 @@ do_migrate() {
 				via: (if ($t.via // "") != "" then $t.via elif $v != "" then $v else $e.via end)
 			}) | with_entries(select(.value != null))) else . end'
 	done < "$WORK/map.tsv"
-	apply_block "$WORK/newblock.txt" || { log "ERROR migrate write failed"; restore_source; return 1; }
+	apply_block "$WORK/newblock.txt" || { fail_run "migrate write failed"; return 1; }
 	state_set --argjson t "$(now_epoch)" '.updated = $t'; state_commit
 	log "INFO migrate done: $(grep -c . "$WORK/block.txt" 2>/dev/null || echo 0) members now in suffix form"
 }

@@ -18,6 +18,6 @@ Build `luci-theme-zora` as a hybrid OpenWrt 25.12 LuCI theme using native `ucode
 
 - Every CSS, JS, and `.ut` file runs directly on the router as authored, so CI and local deployments need no `npm`, `vite`, or bundler step.
 - `header.ut` resolves `zora_theme_pref` (`auto`, `light`, `dark`) before first paint via `data-zora-mode` and drives CSS custom properties in `cascade.css` for Light and Dark Themes with no flash of unstyled content.
-- `zora/i18n.js` switches all 14 card titles (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Groups`, `QoS`) and controls between `zh` and `en` at runtime and persists the choice in `localStorage` and `/etc/zora/ui_prefs.json`.
+- `zora/i18n.js` switches all 14 card titles (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Curfew`, `QoS`) and controls between `zh` and `en` at runtime and persists the choice in `localStorage` and `/etc/zora/ui_prefs.json`.
 - All charts (`live_chart.js`), world topology maps (`proxy_map.js`), timelines (`device_timeline.js`), and WireGuard QR codes (`qrcode.js`) render inline SVGs offline on LAN-only routers.
 - Stock OpenWrt views and third-party plugins run unmodified inside the Zora topbar and command palette shell, while `luci-theme-bootstrap` stays installed as the Theme Fallback.

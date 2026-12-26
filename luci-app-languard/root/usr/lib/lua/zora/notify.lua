@@ -11,7 +11,8 @@ local function ok(t) t = util.ok(t); t.running = true; return t end
 local err = util.err
 local function default()
 	return { seq = 0, channels = {}, events = { auto_block = true, new_device = true, expire = false,
-		final_fallback = true, dep_down = true, dep_up = true, daily_report = true, sys_alert = true, qos_alert = true } }
+		final_fallback = true, dep_down = true, dep_up = true, daily_report = true, sys_alert = true, qos_alert = true,
+		autodirect_change = true, autodirect_patrol = false } }
 end
 
 local function is_private_v4(a, b)
@@ -122,6 +123,7 @@ function M.load()
 	p.seq = tonumber(p.seq) or 0
 	if type(p.channels) ~= "table" then p.channels = {} end
 	if type(p.events) ~= "table" then p.events = {} end
+	for k, v in pairs(default().events) do if p.events[k] == nil then p.events[k] = v end end
 	return p
 end
 function M.save(n) return jsonm.save(D.notify_file or "/etc/zora/notify.json", n) end
@@ -152,18 +154,42 @@ function M.send(ch, event, title, body)
 	return false
 end
 
+local function channel_accepts(ch, event)
+	local ev = ch.events
+	if type(ev) ~= "table" then return true end
+	local any, hit = false, false
+	for k, v in pairs(ev) do
+		any = true
+		if type(k) == "number" then
+			if tostring(v) == tostring(event) then hit = true end
+		elseif k == event and (v == true or v == 1 or v == "1" or v == "true") then
+			hit = true
+		end
+	end
+	return (not any) or hit
+end
+
 function M.event(event, title, body)
 	local n, sent = M.load(), 0
 	if n.events[event] == false then return 0 end
-	for _, ch in ipairs(n.channels) do if M.send(ch, event, title, body) then sent = sent + 1 end end
+	for _, ch in ipairs(n.channels) do
+		if channel_accepts(ch, event) and M.send(ch, event, title, body) then sent = sent + 1 end
+	end
 	return sent
 end
 
 function M.get()
 	local n, out = M.load(), {}
 	for _, c in ipairs(n.channels) do
+		local ev_out = nil
+		if type(c.events) == "table" then
+			ev_out = {}
+			for _, v in ipairs(c.events) do ev_out[#ev_out + 1] = v end
+			if #ev_out == 0 then ev_out = nil end
+		end
 		out[#out + 1] = { id = c.id, type = c.type, name = c.name, enabled = c.enabled ~= false,
-			url = mask_url(c.url, c.type), token = c.token and "***" or "", chat = c.chat, has_token = (c.token ~= nil and c.token ~= "") }
+			url = mask_url(c.url, c.type), token = c.token and "***" or "", chat = c.chat,
+			has_token = (c.token ~= nil and c.token ~= ""), events = ev_out or {} }
 	end
 	return ok({ channels = out, events = n.events, event_names = D.events })
 end
@@ -223,6 +249,47 @@ function M.setevents(events)
 		M.save(n)
 	end
 	return ok({ events = n.events })
+end
+
+function M.setchannel(id, events)
+	local n = M.load()
+	local target = nil
+	for _, c in ipairs(n.channels) do if tostring(c.id) == tostring(id) then target = c; break end end
+	if not target then return err("no such channel") end
+	if events == nil or events == "" or events == "all" then
+		target.events = nil
+	else
+		local list = {}
+		if type(events) == "string" then
+			if events:sub(1, 1) == "[" then
+				local ok_p, parsed = pcall(jsonc.parse, events)
+				if not ok_p or type(parsed) ~= "table" then return err("invalid events filter") end
+				events = parsed
+			else
+				for v in events:gmatch("[%w_]+") do list[#list + 1] = v end
+			end
+		end
+		if type(events) == "table" then
+			for k, v in pairs(events) do
+				if type(k) == "number" then list[#list + 1] = tostring(v)
+				elseif v == true or v == 1 or v == "1" or v == "true" then list[#list + 1] = tostring(k) end
+			end
+		elseif type(events) ~= "string" then
+			return err("invalid events filter")
+		end
+		local allowed = {}
+		for k in pairs(default().events) do allowed[k] = true end
+		for _, e in ipairs(D.events or {}) do allowed[e] = true end
+		local seen, clean = {}, {}
+		for _, e in ipairs(list) do
+			if not allowed[e] then return err("unknown event: " .. tostring(e)) end
+			if not seen[e] then seen[e] = true; clean[#clean + 1] = e end
+		end
+		table.sort(clean)
+		target.events = (#clean > 0) and clean or nil
+	end
+	if not M.save(n) then return err("cannot write settings") end
+	return ok({ id = target.id, events = target.events or {} })
 end
 
 function M.test(id)

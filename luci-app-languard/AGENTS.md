@@ -71,7 +71,7 @@ Persistent state lives in `/etc/zora/*.json`, and `/etc/zora/version` holds the 
 
 - Zero-build theme shell in `ucode/template/themes/zora/{header,footer,sysauth}.ut` and flat Light and Dark token CSS in `htdocs/luci-static/zora/{cascade.css,logo.svg}`.
 - Vanilla JS LuCI `baseclass` modules under `htdocs/luci-static/resources/`: `menu-zora.js`, `view/zora/overview.js` (14 cards across 6 rows, 13 visible by default), and `zora/{rpc,i18n,widgets,live_chart,proxy_map,device_timeline,settings,qrcode}.js`.
-- Card titles use short 1-word English labels (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Groups`, `QoS`) and concise Chinese labels switched live by `zora/i18n.js`, persisted in `localStorage` and `/etc/zora/ui_prefs.json`.
+- Card titles use short 1-word English labels (`Clients`, `Gateway`, `Real-Time`, `Topology`, `Activity`, `History`, `Latency`, `Apps`, `Flows`, `Direct`, `Security`, `Domains`, `Curfew`, `QoS`) and concise Chinese labels switched live by `zora/i18n.js`, persisted in `localStorage` and `/etc/zora/ui_prefs.json`.
 - `luci-theme-bootstrap` remains installed as the Theme Fallback.
 
 ### Kernel nftables tables

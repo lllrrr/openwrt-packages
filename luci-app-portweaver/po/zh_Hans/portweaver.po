@@ -14,26 +14,26 @@ msgstr ""
 msgid " - "
 msgstr " - "
 
-msgid "Configuration saved and applied (generation %s)."
-msgstr "配置已保存并生效（配置代次 %s）。"
+msgid "Configuration reloaded (generation %s)."
+msgstr "配置已重载（配置代次 %s）。"
 
-msgid "Configuration saved and partially applied. Failed projects: %s; failed components: %s."
-msgstr "配置已保存，部分生效。失败项目数：%s；失败组件数：%s。"
+msgid "Configuration partially applied. Failed projects: %s; failed components: %s."
+msgstr "配置部分生效。失败项目数：%s；失败组件数：%s。"
 
-msgid "Configuration saved but rejected (%s). The previous configuration remains active."
-msgstr "配置已保存，但重载被拒绝（%s）。原配置仍在运行。"
+msgid "Reload rejected (%s). The previous configuration remains active."
+msgstr "重载被拒绝（%s）。原配置仍在运行。"
 
-msgid "Configuration saved. Timed out waiting for the reload result."
-msgstr "配置已保存。等待重载结果超时。"
+msgid "Timed out waiting for the reload result."
+msgstr "等待重载结果超时。"
 
-msgid "Configuration saved. The reload queue is full; try again later."
-msgstr "配置已保存。重载队列已满，请稍后重试。"
+msgid "The reload queue is full; try again later."
+msgstr "重载队列已满，请稍后重试。"
 
-msgid "Configuration saved. The reload result could not be confirmed."
-msgstr "配置已保存。无法确认重载结果。"
+msgid "The reload result could not be confirmed."
+msgstr "无法确认重载结果。"
 
-msgid "Configuration saved. Reload queued; completion is not confirmed."
-msgstr "配置已保存，重载请求已排队。尚未确认配置生效。"
+msgid "Reload queued; completion is not confirmed."
+msgstr "重载请求已排队，尚未确认完成。"
 
 msgid "Reload was not acknowledged"
 msgstr "未收到重载请求的确认"
@@ -924,8 +924,11 @@ msgstr "拒绝检测到的应用层协议不在允许列表中的连接。"
 msgid "Reload"
 msgstr "重新加载"
 
-msgid "Reload Config"
-msgstr "重新加载配置"
+msgid "Reload Committed Configuration"
+msgstr "重载已提交配置"
+
+msgid "Ask the running service to reload the committed configuration. Pending LuCI changes are not applied."
+msgstr "让运行中的服务重载已提交的配置。LuCI 中待应用的变更不会生效。"
 
 msgid "Remark"
 msgstr "备注"
@@ -938,6 +941,12 @@ msgstr "重启"
 
 msgid "Restart Service"
 msgstr "重启服务"
+
+msgid "Restart PortWeaver using the committed configuration. Pending LuCI changes are not applied."
+msgstr "使用已提交的配置重启 PortWeaver。LuCI 中待应用的变更不会生效。"
+
+msgid "Trusted root for external FRP and Rathole configuration files. Use Save & Apply after changing this path before using file editor actions."
+msgstr "外部 FRP 和 Rathole 配置文件的受信任根目录。修改此路径后，请先使用「保存并应用」，再操作文件编辑器。"
 
 msgid "Reuse Address"
 msgstr "地址复用"
@@ -963,9 +972,6 @@ msgstr "保存并应用"
 msgid "Save & Reload"
 msgstr "保存并重载"
 
-msgid "Save & Restart"
-msgstr "保存并重启"
-
 msgid "Service restarted successfully"
 msgstr "服务重启成功"
 
@@ -974,12 +980,6 @@ msgstr "配置已重载：%d 个项目已重启"
 
 msgid "Failed to reload config: %s"
 msgstr "重载配置失败：%s"
-
-msgid "Configuration saved successfully"
-msgstr "配置保存成功"
-
-msgid "Configuration reset successfully"
-msgstr "配置已重置"
 
 msgid "Search logs..."
 msgstr "搜索日志..."
@@ -1240,7 +1240,7 @@ msgstr "重试窗口必须至少等于重试间隔。"
 msgid "Retry window must be at least the wake delay."
 msgstr "重试窗口必须至少等于唤醒延迟。"
 
-msgid "Save and reload the changed WoL configuration before waking a target."
+msgid "Use Save & Apply for the changed WoL configuration before waking a target."
 msgstr "请先保存并重新加载已修改的 WoL 配置，再唤醒目标。"
 
 msgid "Select at least one protocol."
@@ -1365,3 +1365,15 @@ msgstr "未知模式"
 
 msgid "Unknown state"
 msgstr "未知状态"
+
+msgid "Enable Transport TLS"
+msgstr "启用传输 TLS"
+
+msgid "Use TLS for the connection to the FRP server (transport.tls.enable)"
+msgstr "连接到 FRP 服务端时使用传输层 TLS (transport.tls.enable)"
+
+msgid "Require Client TLS"
+msgstr "要求客户端使用 TLS"
+
+msgid "Only accept TLS-encrypted connections from FRP clients (transport.tls.force)"
+msgstr "仅接受使用 TLS 加密的 FRP 客户端连接 (transport.tls.force)"

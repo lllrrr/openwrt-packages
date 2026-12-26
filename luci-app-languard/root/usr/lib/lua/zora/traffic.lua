@@ -1358,11 +1358,122 @@ local function parse_tc_dir(iface, dir)
 	return out
 end
 
-local ALERT_DEF = { report_hour = 8, report_top = 3, ct_pct = 80, mem_avail_mb = 200, oom_enabled = true, sys_cooldown_min = 30, qos_check_down = true, qos_rt_drop_min = 1, qos_cooldown_min = 30 }
+local REPORT_SECTION_DEF = {
+	traffic = true, top_clients = true, autodirect = true, security = true,
+	dns_block = false, proxy_ledger = false, apps = false, health = false,
+}
+local REPORT_SECTION_KEYS = { "traffic", "top_clients", "autodirect", "security", "dns_block", "proxy_ledger", "apps", "health" }
+local ALERT_DEF = {
+	report_hour = 8, report_top = 3, report_days = { 1, 2, 3, 4, 5, 6, 7 }, report_mode = "always", report_format = "compact",
+	report_sections = { traffic = true, top_clients = true, autodirect = true, security = true,
+		dns_block = false, proxy_ledger = false, apps = false, health = false },
+	ct_pct = 80, mem_avail_mb = 200, oom_enabled = true, sys_cooldown_min = 30,
+	qos_check_down = true, qos_rt_drop_min = 1, qos_cooldown_min = 30,
+}
+
+local function clamp_num(v, lo, hi, fb)
+	local n = tonumber(v); if not n then return fb end
+	return math.max(lo, math.min(hi, math.floor(n)))
+end
+local function to_bool_val(v, fb)
+	if v == nil or v == "" then return fb end
+	if type(v) == "boolean" then return v end
+	if type(v) == "number" then return v ~= 0 end
+	local s = tostring(v):lower()
+	if s == "0" or s == "false" or s == "off" or s == "no" then return false end
+	return true
+end
+local function default_report_sections()
+	local t = {}; for k, v in pairs(REPORT_SECTION_DEF) do t[k] = v end; return t
+end
+local function default_report_days() return { 1, 2, 3, 4, 5, 6, 7 } end
+local function norm_report_days(raw)
+	if type(raw) == "string" then
+		local t = {}
+		for p in raw:gmatch("[^,;%s]+") do local n = tonumber(p); if n then t[#t + 1] = n end end
+		raw = t
+	end
+	if type(raw) ~= "table" then return default_report_days() end
+	local seen, out = {}, {}
+	for k, v in pairs(raw) do
+		local n = nil
+		if type(k) == "number" then n = tonumber(v)
+		elseif v == true or v == 1 or v == "1" or v == "true" then n = tonumber(k) end
+		if n then n = math.floor(n); if n == 0 then n = 7 end; if n >= 1 and n <= 7 and not seen[n] then seen[n] = true; out[#out + 1] = n end end
+	end
+	table.sort(out)
+	if #out == 0 then return default_report_days() end
+	return out
+end
+local function norm_report_sections(raw, base)
+	local out = default_report_sections()
+	if type(base) == "table" then
+		for _, k in ipairs(REPORT_SECTION_KEYS) do if base[k] ~= nil then out[k] = to_bool_val(base[k], out[k]) end end
+	end
+	if type(raw) == "table" then
+		for _, k in ipairs(REPORT_SECTION_KEYS) do if raw[k] ~= nil then out[k] = to_bool_val(raw[k], out[k]) end end
+	end
+	return out
+end
+local function norm_report_mode(v, fb)
+	local s = tostring(v or ""):lower()
+	if s == "anomaly_only" or s == "anomaly" then return "anomaly_only" end
+	if s == "always" or s == "daily" then return "always" end
+	return fb or "always"
+end
+local function norm_report_format(v, fb)
+	local s = tostring(v or ""):lower()
+	if s == "detailed" or s == "detail" then return "detailed" end
+	if s == "compact" then return "compact" end
+	return fb or "compact"
+end
+local function apply_report_opts(cfg, report_opts)
+	if report_opts == nil or report_opts == "" then return cfg, nil end
+	local p = report_opts
+	if type(p) == "string" then
+		local ok_p, parsed = pcall(jsonc.parse, p)
+		if not ok_p or type(parsed) ~= "table" then return nil, "invalid report_opts" end
+		p = parsed
+	end
+	if type(p) ~= "table" then return nil, "invalid report_opts" end
+	if p.report_days ~= nil then
+		if type(p.report_days) ~= "table" and type(p.report_days) ~= "string" then return nil, "invalid report_days" end
+		cfg.report_days = norm_report_days(p.report_days)
+	end
+	if p.report_mode ~= nil then
+		local m = tostring(p.report_mode):lower()
+		if m ~= "always" and m ~= "anomaly_only" and m ~= "anomaly" and m ~= "daily" then return nil, "invalid report_mode" end
+		cfg.report_mode = norm_report_mode(m, cfg.report_mode)
+	end
+	if p.report_format ~= nil then
+		local f = tostring(p.report_format):lower()
+		if f ~= "compact" and f ~= "detailed" and f ~= "detail" then return nil, "invalid report_format" end
+		cfg.report_format = norm_report_format(f, cfg.report_format)
+	end
+	if p.report_sections ~= nil then
+		if type(p.report_sections) ~= "table" then return nil, "invalid report_sections" end
+		cfg.report_sections = norm_report_sections(p.report_sections, cfg.report_sections)
+	end
+	if p.report_top ~= nil then cfg.report_top = clamp_num(p.report_top, 1, 10, cfg.report_top or 3) end
+	if p.report_hour ~= nil then cfg.report_hour = clamp_num(p.report_hour, 0, 23, cfg.report_hour or 8) end
+	return cfg, nil
+end
 
 local function load_alert_cfg()
 	local c = load_json(D.ALERT_CFG or P.ALERT_CFG, function() return {} end)
-	for k, v in pairs(ALERT_DEF) do if c[k] == nil then c[k] = v end end
+	c.report_hour = clamp_num(c.report_hour, 0, 23, ALERT_DEF.report_hour)
+	c.report_top = clamp_num(c.report_top, 1, 10, ALERT_DEF.report_top)
+	c.ct_pct = clamp_num(c.ct_pct, 10, 99, ALERT_DEF.ct_pct)
+	c.mem_avail_mb = clamp_num(c.mem_avail_mb, 32, 1500, ALERT_DEF.mem_avail_mb)
+	c.oom_enabled = to_bool_val(c.oom_enabled, ALERT_DEF.oom_enabled)
+	c.sys_cooldown_min = clamp_num(c.sys_cooldown_min, 1, 1440, ALERT_DEF.sys_cooldown_min)
+	c.qos_check_down = to_bool_val(c.qos_check_down, ALERT_DEF.qos_check_down)
+	c.qos_rt_drop_min = clamp_num(c.qos_rt_drop_min, 1, 100000, ALERT_DEF.qos_rt_drop_min)
+	c.qos_cooldown_min = clamp_num(c.qos_cooldown_min, 1, 1440, ALERT_DEF.qos_cooldown_min)
+	c.report_days = norm_report_days(c.report_days or ALERT_DEF.report_days)
+	c.report_mode = norm_report_mode(c.report_mode, ALERT_DEF.report_mode)
+	c.report_format = norm_report_format(c.report_format, ALERT_DEF.report_format)
+	c.report_sections = norm_report_sections(c.report_sections, ALERT_DEF.report_sections)
 	return c
 end
 
@@ -1371,16 +1482,19 @@ function M.alertcfgget()
 	return { success = true, config = load_alert_cfg(), last_report_day = (type(st.last_report_day) == "string" and st.last_report_day) or "" }
 end
 
-function M.alertcfgset(report_hour, report_top, ct_pct, mem_avail_mb, oom_enabled, sys_cooldown_min, qos_check_down, qos_rt_drop_min, qos_cooldown_min)
-	local function clamp(v, lo, hi, fb) local n = tonumber(v); if not n then return fb end return math.max(lo, math.min(hi, math.floor(n))) end
-	local function to_bool(v, fb) if v == nil or v == "" then return fb end return not (v == false or v == "false" or v == "0" or v == 0) end
-	local cfg = {
-		report_hour = clamp(report_hour, 0, 23, 8), report_top = clamp(report_top, 1, 10, 3),
-		ct_pct = clamp(ct_pct, 10, 99, 80), mem_avail_mb = clamp(mem_avail_mb, 32, 1500, 200),
-		oom_enabled = to_bool(oom_enabled, true), sys_cooldown_min = clamp(sys_cooldown_min, 1, 1440, 30),
-		qos_check_down = to_bool(qos_check_down, true), qos_rt_drop_min = clamp(qos_rt_drop_min, 1, 100000, 1),
-		qos_cooldown_min = clamp(qos_cooldown_min, 1, 1440, 30),
-	}
+function M.alertcfgset(report_hour, report_top, ct_pct, mem_avail_mb, oom_enabled, sys_cooldown_min, qos_check_down, qos_rt_drop_min, qos_cooldown_min, report_opts)
+	local cfg = load_alert_cfg()
+	cfg.report_hour = clamp_num(report_hour, 0, 23, cfg.report_hour or 8)
+	cfg.report_top = clamp_num(report_top, 1, 10, cfg.report_top or 3)
+	cfg.ct_pct = clamp_num(ct_pct, 10, 99, cfg.ct_pct or 80)
+	cfg.mem_avail_mb = clamp_num(mem_avail_mb, 32, 1500, cfg.mem_avail_mb or 200)
+	cfg.oom_enabled = to_bool_val(oom_enabled, cfg.oom_enabled ~= false)
+	cfg.sys_cooldown_min = clamp_num(sys_cooldown_min, 1, 1440, cfg.sys_cooldown_min or 30)
+	cfg.qos_check_down = to_bool_val(qos_check_down, cfg.qos_check_down ~= false)
+	cfg.qos_rt_drop_min = clamp_num(qos_rt_drop_min, 1, 100000, cfg.qos_rt_drop_min or 1)
+	cfg.qos_cooldown_min = clamp_num(qos_cooldown_min, 1, 1440, cfg.qos_cooldown_min or 30)
+	local applied, aerr = apply_report_opts(cfg, report_opts)
+	if not applied then return D.err(aerr) end
 	if not save_json(D.ALERT_CFG or P.ALERT_CFG, cfg) then return D.err("cannot save alert config") end
 	return D.ok({ config = cfg })
 end
@@ -1400,7 +1514,215 @@ local function first_nonempty(...)
 	return nil
 end
 
-local function build_daily_report(day_str, top_n)
+local function report_state_dir()
+	if type(D.STATE_DIR) == "string" and D.STATE_DIR ~= "" then return D.STATE_DIR end
+	local dir = tostring(D.HIST_FILE or P.HIST_FILE or ""):match("^(.+)/[^/]+$")
+	return dir or "/etc/zora"
+end
+local function day_epoch(day_str)
+	local y, m, d = tostring(day_str or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+	if not y then return nil end
+	return os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0, min = 0, sec = 0 })
+end
+
+local function report_autodirect_summary()
+	local st = load_json(D.AUTODIRECT_STATE or (report_state_dir() .. "/autodirect_state.json"), function() return {} end)
+	local s = st.last_summary
+	if type(s) == "table" then
+		return {
+			ts = tonumber(s.ts) or 0, kept = tonumber(s.kept) or 0, dropped = tonumber(s.dropped) or 0,
+			added = tonumber(s.added) or 0, new_probed = tonumber(s.new_probed) or 0,
+			suspects = tonumber(s.suspects) or 0, failed = tonumber(s.failed) or 0,
+			convicted = tonumber(s.convicted) or 0, deferred = tonumber(s.deferred) or 0,
+			error = tostring(s.error or ""),
+		}
+	end
+	local members, rejected = 0, 0
+	for _ in pairs(type(st.members) == "table" and st.members or {}) do members = members + 1 end
+	for _ in pairs(type(st.rejected) == "table" and st.rejected or {}) do rejected = rejected + 1 end
+	local upd = tonumber(st.updated) or 0
+	if upd > 0 or members > 0 or rejected > 0 then
+		return { ts = upd, kept = members, dropped = 0, added = 0, new_probed = 0,
+			suspects = 0, failed = 0, convicted = rejected, deferred = 0, error = "", fallback = true }
+	end
+	return nil
+end
+
+local function report_security_stats(day_str)
+	local out = { blocked = 0, unblocked = 0, new_devices = 0, login_fail = 0 }
+	local audit = read_raw(D.AUDIT_LOG or (report_state_dir() .. "/block-audit.log")) or ""
+	for line in audit:gmatch("[^\n]+") do
+		local ts, kind = line:match("^([^\t]*)\t([^\t]*)")
+		if ts and ts:sub(1, 10) == day_str then
+			if kind == "block" then out.blocked = out.blocked + 1
+			elseif kind == "unblock" then out.unblocked = out.unblocked + 1 end
+		end
+	end
+	local ds = day_epoch(day_str)
+	if ds then
+		local de = ds + 86400
+		local function count_new_devices()
+			local seen = {}
+			local paths = {
+				D.KNOWN_FILE or (report_state_dir() .. "/known_devices.json"),
+				D.PENDING_FILE or (report_state_dir() .. "/pending.json"),
+			}
+			for _, path in ipairs(paths) do
+				local t = load_json(path, function() return {} end)
+				for mac, v in pairs(type(t) == "table" and t or {}) do
+					if type(v) == "table" and v.assumed ~= true then
+						local first = tonumber(v.first)
+						if first and first >= ds and first < de then seen[tostring(mac):lower()] = true end
+					end
+				end
+			end
+			local n = 0
+			for _ in pairs(seen) do n = n + 1 end
+			return n
+		end
+		out.new_devices = count_new_devices()
+		local login = read_raw(D.LOGIN_LOG or (report_state_dir() .. "/login.log")) or ""
+		for line in login:gmatch("[^\n]+") do
+			local ts, result = line:match("^(%d+)|[^|]*|([^|]*)")
+			local n = tonumber(ts)
+			if n and result == "failure" and n >= ds and n < de then out.login_fail = out.login_fail + 1 end
+		end
+	end
+	return out
+end
+
+local function report_dns_stats(day_str)
+	local flash = D.DNSHITS_FILE or (report_state_dir() .. "/dnshits.json")
+	local tmp = D.DNSHITS_TMP_FILE or "/tmp/zora-dnshits.json"
+	local st = load_json(tmp, function() return nil end)
+	if type(st) ~= "table" or next(st) == nil then
+		local fst = load_json(flash, function() return nil end)
+		if type(fst) == "table" and next(fst) ~= nil then st = fst
+		elseif type(st) ~= "table" then st = {} end
+	end
+	if type(st) ~= "table" then st = {} end
+	local total, doms, ds = 0, {}, day_epoch(day_str)
+	local de = ds and (ds + 86400)
+	local used_hours = false
+	if ds and type(st.hours) == "table" then
+		for hk, hb in pairs(st.hours) do
+			local hn = tonumber(hk)
+			if hn and type(hb) == "table" then
+				local ts = hn * 3600
+				if ts >= ds and ts < de then
+					used_hours = true
+					total = total + (tonumber(hb.total) or 0)
+					for dm, cnt in pairs(type(hb.d) == "table" and hb.d or {}) do
+						doms[dm] = (doms[dm] or 0) + (tonumber(cnt) or 0)
+					end
+				end
+			end
+		end
+	end
+	if not used_hours and ds and type(st.recent) == "table" then
+		for _, rec in ipairs(st.recent) do
+			local rts = tonumber(rec.ts)
+			if rts and rts >= ds and rts < de then
+				total = total + 1
+				if rec.domain then doms[rec.domain] = (doms[rec.domain] or 0) + 1 end
+			end
+		end
+	end
+	local ranked = {}
+	for dm, cnt in pairs(doms) do ranked[#ranked + 1] = { domain = dm, count = cnt } end
+	table.sort(ranked, function(a, b)
+		if a.count ~= b.count then return a.count > b.count end
+		return tostring(a.domain) < tostring(b.domain)
+	end)
+	return total, ranked
+end
+
+local function report_proxy_stats(day_str)
+	local st = load_json(D.APPSTAT_FILE or (report_state_dir() .. "/appstats.json"), function() return {} end)
+	local pd = type(st.pdays) == "table" and st.pdays[day_str] or nil
+	local g, n = {}, {}
+	if type(pd) == "table" then g, n = pd.g, pd.n end
+	local skip = { direct = true, block = true, reject = true, autodirect = true, dns = true, pass = true, [""] = true }
+	local function ranked(map)
+		local arr = {}
+		for k, v in pairs(type(map) == "table" and map or {}) do
+			local b = tonumber(type(v) == "table" and v.b or v) or 0
+			if b > 0 and not skip[tostring(k):lower()] then arr[#arr + 1] = { name = tostring(k), bytes = b } end
+		end
+		table.sort(arr, function(a, b) if a.bytes ~= b.bytes then return a.bytes > b.bytes end; return a.name < b.name end)
+		return arr
+	end
+	return ranked(g), ranked(n)
+end
+
+local function report_apps_stats(day_str)
+	local st = load_json(D.APPSTAT_FILE or (report_state_dir() .. "/appstats.json"), function() return {} end)
+	local apps = nil
+	if st.day == day_str and type(st.apps) == "table" then apps = st.apps
+	elseif type(st.hist) == "table" and type(st.hist[day_str]) == "table" then apps = st.hist[day_str].apps end
+	local arr = {}
+	for k, v in pairs(type(apps) == "table" and apps or {}) do
+		local b = tonumber(v) or 0
+		if b > 0 then arr[#arr + 1] = { name = tostring(k), bytes = b } end
+	end
+	table.sort(arr, function(a, b) if a.bytes ~= b.bytes then return a.bytes > b.bytes end; return a.name < b.name end)
+	return arr
+end
+
+local function report_health_stats(day_str)
+	local out = { ct_pct = 0, mem_avail_mb = 0, oom = 0, qos_drops = 0, alerts = 0 }
+	local ok_h, h = pcall(M.syshealth)
+	if ok_h and type(h) == "table" then
+		out.ct_pct = tonumber(h.conntrack and h.conntrack.pct) or 0
+		out.mem_avail_mb = math.floor((tonumber(h.memory and h.memory.avail_kb) or 0) / 1024)
+		out.oom = tonumber(h.system and h.system.oom_count) or 0
+		if type(h.qos) == "table" then
+			local drops = 0
+			for _, c in ipairs(type(h.qos.up) == "table" and h.qos.up or {}) do if c.id == "1:11" then drops = drops + (tonumber(c.drops) or 0) end end
+			for _, c in ipairs(type(h.qos.down) == "table" and h.qos.down or {}) do if c.id == "1:11" then drops = drops + (tonumber(c.drops) or 0) end end
+			out.qos_drops = drops
+		end
+	end
+	local ast = load_json(D.ALERT_STATE or P.ALERT_STATE, function() return {} end)
+	local ds = day_epoch(day_str)
+	local de = ds and (ds + 86400)
+	local function in_day(ts)
+		local n = tonumber(ts); return n and ds and n >= ds and n < de
+	end
+	if in_day(ast.last_sys_at) then out.alerts = out.alerts + 1 end
+	if in_day(ast.last_qos_at) then out.alerts = out.alerts + 1 end
+	return out
+end
+
+local function report_has_anomaly(day_str, cfg, meta)
+	local sec = report_security_stats(day_str)
+	if sec.blocked > 0 or sec.new_devices > 0 then return true end
+	local ds = day_epoch(day_str)
+	local de = ds and (ds + 86400)
+	local sum = report_autodirect_summary()
+	if sum and ds then
+		local sts = tonumber(sum.ts) or 0
+		if sts >= ds and sts < ds + 2 * 86400 and (sum.dropped > 0 or (type(sum.error) == "string" and sum.error ~= "")) then return true end
+	end
+	local ast = load_json(D.ALERT_STATE or P.ALERT_STATE, function() return {} end)
+	local function in_day(ts) local n = tonumber(ts); return n and ds and n >= ds and n < de end
+	if in_day(ast.last_sys_at) or in_day(ast.last_qos_at) or in_day(ast.last_oom_at) then return true end
+	if meta and ds and tonumber(meta.total) then
+		local h = load_hist()
+		local prev_tot, n = 0, 0
+		for i = 1, 7 do
+			local b = h.days and h.days[os.date("%Y-%m-%d", ds - i * 86400)]
+			if type(b) == "table" then
+				local t = (b.du or 0) + (b.dd or 0) + (b.pu or 0) + (b.pd or 0)
+				if t > 0 then prev_tot = prev_tot + t; n = n + 1 end
+			end
+		end
+		if n >= 2 then local avg = prev_tot / n; if meta.total > avg * 2 then return true end end
+	end
+	return false
+end
+
+local function build_daily_report(day_str, top_n, opts)
 	S.hist_mem = nil
 	local b = (load_hist().days or {})[day_str]
 	if not b then return nil end
@@ -1409,6 +1731,17 @@ local function build_daily_report(day_str, top_n)
 	if tot <= 0 then return nil end
 	local dir, prx = du + dd, pu + pd
 	local d_pct = math.floor(dir * 100 / tot + 0.5)
+
+	local cfg = load_alert_cfg()
+	local o = {}
+	if type(opts) == "table" then o = opts
+	elseif type(opts) == "string" and opts ~= "" then
+		local ok_o, parsed = pcall(jsonc.parse, opts)
+		if ok_o and type(parsed) == "table" then o = parsed end
+	end
+	local fmt = norm_report_format(o.report_format or o.format, cfg.report_format or "compact")
+	local sections = norm_report_sections(o.report_sections or o.sections, cfg.report_sections)
+	local limit = math.max(1, math.min(10, math.floor(tonumber(top_n or o.report_top or cfg.report_top) or 3)))
 
 	local names, ip_to_mac = load_names(), load_offline_ip_to_mac()
 	local known_raw = load_json(D.KNOWN_FILE or "/etc/zora/known_devices.json", function() return {} end)
@@ -1455,46 +1788,161 @@ local function build_daily_report(day_str, top_n)
 		return tostring(a.ip) < tostring(c.ip)
 	end)
 
-	local lines = {
-		string.format("总流量: %s (入站 ↓%s / 出站 ↑%s)", fmt_bytes_short(tot), fmt_bytes_short(dd + pd), fmt_bytes_short(du + pu)),
-		string.format("直连: %s (%d%%) · 代理: %s (%d%%)", fmt_bytes_short(dir), d_pct, fmt_bytes_short(prx), 100 - d_pct),
-		string.format("WAN 基准: ↓%s / ↑%s", fmt_bytes_short(b.wrx or 0), fmt_bytes_short(b.wtx or 0)),
-	}
-	local limit = math.max(1, math.min(10, math.floor(tonumber(top_n) or 3)))
-	for i = 1, math.min(limit, #ranked) do
-		local r = ranked[i]
-		local who = (r.name ~= r.ip) and (r.name .. " (" .. r.ip .. ")") or r.ip
-		lines[#lines + 1] = string.format("#%d %s: %s [↓%s ↑%s]", i, who, fmt_bytes_short(r.tot), fmt_bytes_short(r.dn), fmt_bytes_short(r.up))
+	local lines, detailed = {}, fmt == "detailed"
+	local function add(s) if s and s ~= "" then lines[#lines + 1] = s end end
+	local function heading(s) if detailed then add("【" .. s .. "】") end end
+
+	local meta = { day = day_str, total = tot, direct = dir, proxy = prx, top = ranked, format = fmt, sections = sections }
+	if sections.traffic then
+		heading("流量总览")
+		add(string.format("总流量: %s (入站 ↓%s / 出站 ↑%s)", fmt_bytes_short(tot), fmt_bytes_short(dd + pd), fmt_bytes_short(du + pu)))
+		add(string.format("直连: %s (%d%%) · 代理: %s (%d%%)", fmt_bytes_short(dir), d_pct, fmt_bytes_short(prx), 100 - d_pct))
+		add(string.format("WAN 基准: ↓%s / ↑%s", fmt_bytes_short(b.wrx or 0), fmt_bytes_short(b.wtx or 0)))
+		if detailed then add(string.format("方向明细: 直连 ↓%s ↑%s · 代理 ↓%s ↑%s", fmt_bytes_short(dd), fmt_bytes_short(du), fmt_bytes_short(pd), fmt_bytes_short(pu))) end
 	end
-	return "每日流量日报 (" .. day_str .. ")", table.concat(lines, "\n"), {
-		day = day_str, total = tot, direct = dir, proxy = prx, top = ranked,
-	}
+	if sections.top_clients then
+		heading("Top 终端")
+		for i = 1, math.min(limit, #ranked) do
+			local r = ranked[i]
+			local who = (r.name ~= r.ip) and (r.name .. " (" .. r.ip .. ")") or r.ip
+			add(string.format("#%d %s: %s [↓%s ↑%s]", i, who, fmt_bytes_short(r.tot), fmt_bytes_short(r.dn), fmt_bytes_short(r.up)))
+		end
+	end
+	if sections.autodirect then
+		local sum = report_autodirect_summary()
+		heading("自动巡检")
+		if sum then
+			add(string.format("自动巡检: 保留 %d · 新增 %d · 回退 %d · 冷却 %d", sum.kept, sum.added, sum.dropped, sum.convicted))
+			if detailed then
+				add(string.format("探测明细: 新探 %d · 复测 %d · 失败 %d · 延后 %d", sum.new_probed, sum.suspects, sum.failed, sum.deferred))
+				if sum.error ~= "" then add("异常: " .. sum.error) end
+			elseif sum.error ~= "" then add("异常: " .. sum.error) end
+			meta.autodirect = sum
+		else
+			add("自动巡检: 暂无运行摘要")
+		end
+	end
+	if sections.security then
+		local sec = report_security_stats(day_str)
+		heading("安全与准入")
+		if detailed then
+			add(string.format("封禁: %d · 解封: %d", sec.blocked, sec.unblocked))
+			add(string.format("新设备接入: %d · 登录失败: %d", sec.new_devices, sec.login_fail))
+		else
+			local line = string.format("安全与准入: 封禁 %d · 新设备 %d", sec.blocked, sec.new_devices)
+			if sec.login_fail > 0 then line = line .. string.format(" · 登录失败 %d", sec.login_fail) end
+			add(line)
+		end
+		meta.security = sec
+	end
+	if sections.dns_block then
+		local total, ranked_doms = report_dns_stats(day_str)
+		heading("DNS 拦截")
+		if total > 0 then
+			if detailed then
+				add(string.format("DNS 拦截: 总计 %d 次", total))
+				for i = 1, math.min(limit, #ranked_doms) do add(string.format("#%d %s: %d", i, ranked_doms[i].domain, ranked_doms[i].count)) end
+			else
+				local tops = {}
+				for i = 1, math.min(limit, #ranked_doms) do tops[#tops + 1] = string.format("%s (%d)", ranked_doms[i].domain, ranked_doms[i].count) end
+				add(string.format("DNS 拦截: 总计 %d 次%s", total, #tops > 0 and (" · Top: " .. table.concat(tops, ", ")) or ""))
+			end
+		else
+			add("DNS 拦截: 暂无记录")
+		end
+		meta.dns_block = { total = total, top = ranked_doms }
+	end
+	if sections.proxy_ledger then
+		local groups, nodes = report_proxy_stats(day_str)
+		heading("代理账本")
+		if #groups > 0 or #nodes > 0 then
+			if detailed then
+				for i = 1, math.min(limit, #groups) do add(string.format("分流组 %s: %s", groups[i].name, fmt_bytes_short(groups[i].bytes))) end
+				for i = 1, math.min(limit, #nodes) do add(string.format("节点 %s: %s", nodes[i].name, fmt_bytes_short(nodes[i].bytes))) end
+			else
+				local parts = {}
+				for i = 1, math.min(limit, #groups) do parts[#parts + 1] = string.format("%s %s", groups[i].name, fmt_bytes_short(groups[i].bytes)) end
+				if #parts == 0 then for i = 1, math.min(limit, #nodes) do parts[#parts + 1] = string.format("%s %s", nodes[i].name, fmt_bytes_short(nodes[i].bytes)) end end
+				add("代理账本: " .. table.concat(parts, " · "))
+			end
+		else
+			add("代理账本: 暂无记录")
+		end
+		meta.proxy_ledger = { groups = groups, nodes = nodes }
+	end
+	if sections.apps then
+		local apps = report_apps_stats(day_str)
+		heading("应用统计")
+		if #apps > 0 then
+			if detailed then
+				for i = 1, math.min(limit, #apps) do add(string.format("#%d %s: %s", i, apps[i].name, fmt_bytes_short(apps[i].bytes))) end
+			else
+				local parts = {}
+				for i = 1, math.min(limit, #apps) do parts[#parts + 1] = string.format("#%d %s %s", i, apps[i].name, fmt_bytes_short(apps[i].bytes)) end
+				add("应用统计: " .. table.concat(parts, " · "))
+			end
+		else
+			add("应用统计: 暂无记录")
+		end
+		meta.apps = apps
+	end
+	if sections.health then
+		local health = report_health_stats(day_str)
+		heading("系统健康")
+		if detailed then
+			add(string.format("Conntrack: %.1f%% · 可用内存: %d MB · OOM: %d · QoS 1:11 丢包: %d", health.ct_pct, health.mem_avail_mb, health.oom, health.qos_drops))
+			if health.alerts > 0 then add(string.format("系统告警: %d", health.alerts)) end
+		else
+			local line = string.format("系统健康: CT %.1f%% · 可用内存 %d MB · OOM %d", health.ct_pct, health.mem_avail_mb, health.oom)
+			if health.alerts > 0 then line = line .. string.format(" · 告警 %d", health.alerts) end
+			add(line)
+		end
+		meta.health = health
+	end
+	if #lines == 0 then add("（未启用任何日报内容模块）") end
+	return "每日流量日报 (" .. day_str .. ")", table.concat(lines, "\n"), meta
 end
 
 M.build_daily_report = build_daily_report
 
-function M.dailyreporttest()
+local function build_report_preview(report_opts)
 	local now, cfg = now_ts(), load_alert_cfg()
+	local applied, aerr = apply_report_opts(cfg, report_opts)
+	if not applied then return nil, aerr end
 	local yday, today = os.date("%Y-%m-%d", now - 86400), os.date("%Y-%m-%d", now)
 	local target_day, preview = yday, false
-	local title, body = build_daily_report(yday, cfg.report_top)
+	local title, body, meta = build_daily_report(yday, cfg.report_top, cfg)
 	if not title then
 		target_day, preview = today, true
-		title, body = build_daily_report(today, cfg.report_top)
+		title, body, meta = build_daily_report(today, cfg.report_top, cfg)
 		if title then
 			title = "每日流量日报 (" .. today .. ") (今日实时预览 · 昨日暂无数据)"
 		else
 			title = "每日流量日报 (" .. today .. ") (今日实时预览 · 昨日暂无数据)"
 			body = "昨日与今日暂未采集到流量数据。"
+			meta = { day = today, total = 0, direct = 0, proxy = 0, top = {}, format = cfg.report_format, sections = cfg.report_sections }
 		end
 	end
+	return { title = title, body = body, meta = meta, day = target_day, preview = preview }, nil
+end
+
+function M.dailyreportpreview(report_opts)
+	local res, perr = build_report_preview(report_opts)
+	if not res then return D.err(perr or "cannot build report") end
+	local out = { success = true, title = res.title, body = res.body, meta = res.meta, day = res.day, preview = res.preview, sent = 0 }
+	return D.ok and D.ok(out) or out
+end
+
+function M.dailyreporttest()
+	local res, perr = build_report_preview(nil)
+	if not res then return D.err(perr or "cannot build report") end
 	local sent = 0
 	if D.notify_event then
-		local ok_n, n_sent = pcall(D.notify_event, "daily_report", title, body)
+		local ok_n, n_sent = pcall(D.notify_event, "daily_report", res.title, res.body)
 		if ok_n then sent = tonumber(n_sent) or 0 end
 	end
-	local res = { success = true, sent = sent, title = title, body = body, day = target_day, preview = preview }
-	return D.ok and D.ok(res) or res
+	local out = { success = true, sent = sent, title = res.title, body = res.body, meta = res.meta, day = res.day, preview = res.preview }
+	return D.ok and D.ok(out) or out
 end
 
 function M.check_alerts(now)
@@ -1503,10 +1951,15 @@ function M.check_alerts(now)
 	local cfg, st, dirty = load_alert_cfg(), load_json(D.ALERT_STATE or P.ALERT_STATE, function() return {} end), false
 
 	local tm, today = os.date("*t", now), os.date("%Y-%m-%d", now)
-	if st.last_report_day ~= today and tm.hour >= (tonumber(cfg.report_hour) or 8) then
+	local iso_day = ((tm.wday + 5) % 7) + 1
+	local day_selected = false
+	for _, d in ipairs(cfg.report_days or {}) do if tonumber(d) == iso_day then day_selected = true; break end end
+	if st.last_report_day ~= today and day_selected and tm.hour >= (tonumber(cfg.report_hour) or 8) then
 		local yday = os.date("%Y-%m-%d", now - 86400)
-		local title, body = build_daily_report(yday, cfg.report_top)
-		if title and body then pcall(D.notify_event, "daily_report", title, body) end
+		local title, body, meta = build_daily_report(yday, cfg.report_top, cfg)
+		local allow = true
+		if cfg.report_mode == "anomaly_only" then allow = report_has_anomaly(yday, cfg, meta) end
+		if title and body and allow then pcall(D.notify_event, "daily_report", title, body) end
 		st.last_report_day, dirty = today, true
 	end
 
@@ -1519,7 +1972,7 @@ function M.check_alerts(now)
 	local oom_last = trim(sys.exec("dmesg 2>/dev/null | grep -i 'Killed process' | tail -n 1") or "")
 	local oom_new = false
 	if st.last_oom == nil then st.last_oom, dirty = oom_last, true
-	elseif cfg.oom_enabled ~= false and oom_last ~= "" and oom_last ~= st.last_oom then oom_new, st.last_oom, dirty = true, oom_last, true end
+	elseif cfg.oom_enabled ~= false and oom_last ~= "" and oom_last ~= st.last_oom then oom_new, st.last_oom, st.last_oom_at, dirty = true, oom_last, now, true end
 	local ct_thr, mem_thr, sys_cd, sys_issues = tonumber(cfg.ct_pct) or 80, tonumber(cfg.mem_avail_mb) or 200, (tonumber(cfg.sys_cooldown_min) or 30) * 60, {}
 	if ct_pct >= ct_thr then sys_issues[#sys_issues + 1] = string.format("Conntrack 占用 %.1f%% (%d/%d ≥ %d%%)", ct_pct, ct_count, ct_max, ct_thr) end
 	if m_avail_mb > 0 and m_avail_mb < mem_thr then sys_issues[#sys_issues + 1] = string.format("可用内存仅 %d MB (< %d MB)", m_avail_mb, mem_thr) end
@@ -1787,6 +2240,30 @@ function M.syshealth()
 	local lucky_installed = (fs.access("/etc/init.d/lucky") ~= nil) or (fs.access("/usr/bin/lucky") ~= nil) or (fs.access("/usr/sbin/lucky") ~= nil)
 	local st = load_json(D.STUN_CACHE or P.STUN_CACHE, function() return nil end)
 
+	local function resolve_br_ports(dev)
+		if not dev or dev == "" then return {} end
+		local it = fs.dir("/sys/class/net/" .. dev .. "/brif")
+		if not it then return {} end
+		local ports = {}
+		for p in it do if p ~= "." and p ~= ".." then ports[#ports + 1] = p end end
+		table.sort(ports)
+		return ports
+	end
+	local wan_phys = trim(sys.exec("uci -q get network.wan.device 2>/dev/null") or "")
+	if wan_phys == "" or wan_phys:sub(1, 1) == "@" then wan_phys = wan_dev end
+	local wan_br = resolve_br_ports(wan_phys)
+	if #wan_br > 0 then wan_phys = wan_br[1] end
+	local lan_br = resolve_br_ports(lan_dev)
+	local lan_phys = (#lan_br == 1 and lan_br[1]) or (#lan_br > 1 and (lan_br[1] .. "+" .. (#lan_br - 1))) or lan_dev
+	local dnssec_proxy = false
+	local df = io.open("/etc/dnsmasq.conf", "r")
+	if df then
+		for line in df:lines() do
+			if line:match("^%s*proxy%-dnssec%s*$") or line:match("^%s*proxy%-dnssec%s*#") then dnssec_proxy = true; break end
+		end
+		df:close()
+	end
+
 	return {
 		success = true, ts = now, wan_dev = wan_dev, lan_dev = lan_dev,
 		conntrack = { count = ct_count, max = ct_max, pct = ct_max > 0 and math.floor(ct_count * 1000 / ct_max) / 10 or 0, drop = ct_drop, early_drop = ct_early, insert_failed = ct_insfail },
@@ -1795,10 +2272,12 @@ function M.syshealth()
 		gateway = {
 			hostname = gws.hostname, model = gws.model, arch = gws.arch, cpu_model = gws.cpu_model, cpu_cores = gws.cpu_cores,
 			openwrt_ver = gws.openwrt_ver, kernel = gws.kernel, cpu_pct = cpu_pct, temp_c = temp_c, uptime_s = up_s,
-			storage = storage, lan_dev = lan_dev, lan_ip = l_ip, lan_mac = l_mac, wan_dev = wan_dev, wan_up = wan_up, wan_ip = wan_ip, wan_ip6 = wan_ip6,
+			storage = storage, lan_dev = lan_dev, lan_phys = lan_phys, lan_ip = l_ip, lan_mac = l_mac,
+			wan_dev = wan_dev, wan_phys = wan_phys, wan_up = wan_up, wan_ip = wan_ip, wan_ip6 = wan_ip6,
 			wan_isp = wan_isp, wan_loc = wan_loc, wan_latency_ms = latest and (latest.cn_ms or latest.proxy_ms or latest.dns_ms) or nil,
 			wan_loss_pct = wp and tonumber(wp.loss_pct) or nil,
 			wan_latency = latest and { cn_ms = latest.cn_ms, proxy_ms = latest.proxy_ms, dns_ms = latest.dns_ms } or nil,
+			dnssec_proxy = dnssec_proxy,
 			stun = (type(st) == "table" and type(st.verdict) == "string" and st.verdict ~= "") and st or nil,
 		},
 		services = {

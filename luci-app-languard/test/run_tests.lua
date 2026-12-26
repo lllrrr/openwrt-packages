@@ -23,6 +23,7 @@ local trm      = require "zora.traffic"
 local devapps  = require "zora.devapps"
 local evm      = require "zora.evlog"
 local devm     = require "zora.devices"
+local ntfm     = require "zora.notify"
 
 local pass, fail = 0, 0
 local function check(name, cond)
@@ -773,7 +774,7 @@ end)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
 with_tmpdir(function(dir)
-	check("zora.version returns 3.8.2", verm == "3.8.2")
+	check("zora.version returns 3.9.0", verm == "3.9.0")
 	check("compare_semver equal without/with v",
 		sysm.compare_semver("3.1.0", "3.1.0") == 0 and sysm.compare_semver("v3.1.0", "3.1.0") == 0 and sysm.compare_semver("3.1.0", "v3.1.0") == 0)
 	check("compare_semver less/greater across minor/patch/multi-digit",
@@ -783,14 +784,14 @@ with_tmpdir(function(dir)
 	local ver_f, st_f, chk_f = dir .. "/version", dir .. "/update-status.json", dir .. "/update-check.json"
 	local base_sdeps = { read_all = read_all, load_json_map = jsonm.load, save_json_map = jsonm.save }
 	sysm.setup({ version_file = ver_f, update_status_file = st_f, update_check_cache = chk_f, deps = base_sdeps })
-	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "3.8.2")
+	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "3.9.0")
 	write_all(ver_f, "  3.2.1 \n")
 	check("current_version reads and trims version file", sysm.current_version() == "3.2.1")
 	write_all(ver_f, "   \n")
-	check("current_version falls back to 3.8.2 when version file is blank", sysm.current_version() == "3.8.2")
+	check("current_version falls back to 3.9.0 when version file is blank", sysm.current_version() == "3.9.0")
 	local ust = sysm.updatestatus()
 	check("updatestatus returns idle + current when status file absent",
-		ust and ust.success == true and ust.state == "idle" and ust.current == "3.8.2")
+		ust and ust.success == true and ust.state == "idle" and ust.current == "3.9.0")
 	check("updateapply rejects shell injection version tags",
 		sysm.updateapply("3.2.0; rm -rf /").success == false and sysm.updateapply("$(id)").success == false)
 
@@ -810,17 +811,17 @@ with_tmpdir(function(dir)
 	})
 	local u1, u2, u3, u4
 	with_exec(function() return 0 end, function()
-		m_red = "302 https://github.com/rheatin/zora/releases/tag/v3.9.0\n"; u1 = sysm.updatecheck(true)
-		m_red = "302 https://github.com/rheatin/zora/releases/tag/v3.8.2\n"; u2 = sysm.updatecheck(true)
+		m_red = "302 https://github.com/rheatin/zora/releases/tag/v3.10.0\n"; u1 = sysm.updatecheck(true)
+		m_red = "302 https://github.com/rheatin/zora/releases/tag/v3.9.0\n"; u2 = sysm.updatecheck(true)
 		m_red = "302 https://github.com/rheatin/zora/releases\n"; u3 = sysm.updatecheck(true)
 		m_red = "000 \n"; u4 = sysm.updatecheck(true)
 	end)
 	check("updatecheck 403 falls back to redirect & detects newer version",
-		u1 and u1.status == "update_available" and u1.has_update == true and u1.latest == "3.9.0" and u1.tag_name == "v3.9.0"
-		and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.9.0"
-		and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.9.0/zora-3.9.0.tar.gz"
-		and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.9.0/zora-3.9.0.tar.gz.sha256")
-	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.8.2")
+		u1 and u1.status == "update_available" and u1.has_update == true and u1.latest == "3.10.0" and u1.tag_name == "v3.10.0"
+		and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v3.10.0"
+		and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v3.10.0/zora-3.10.0.tar.gz"
+		and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v3.10.0/zora-3.10.0.tar.gz.sha256")
+	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.9.0")
 	check("updatecheck 403 redirect to /releases reports no_release", u3 and u3.status == "no_release" and u3.has_update == false)
 	check("updatecheck 403 with unreachable redirect reports offline HTTP 403", u4 and u4.status == "offline" and u4.error == "HTTP 403")
 
@@ -1319,7 +1320,7 @@ with_tmpdir(function(dir)
 	evm.append("warn", "auth", "ssh_failure", evm.format_auth_msg("203.0.113.5", "root", "bad password"),
 		{ ip = "203.0.113.5", user = "root", kind = "ssh", result = "failure" }, auth_ts)
 	write_all(dir .. "/login.log", auth_ts .. "|ssh|failure|203.0.113.5|root|bad password\n" .. (auth_ts - 5) .. "|luci|success|192.168.1.10|root|auth=cookie\n")
-	write_all(dir .. "/block-audit.log", "2026-04-10 10:00:00\tblock\taa:bb:cc:dd:ee:01\t192.168.1.50\tmanual\n")
+	write_all(dir .. "/block-audit.log", "2026-04-10 10:00:00	block	aa:bb:cc:dd:ee:01	192.168.1.50	manual\n")
 	write_all(dir .. "/autodirect.log", "[2026-04-10 02:00:01] INFO run start\n[2026-04-10 02:00:02] WARN restoring pre-run honk source\n[2026-04-10 02:00:03] ERROR honk API unreachable\n")
 	write_all(dir .. "/update.log", "[2026-04-10 03:00:00] update started\n")
 
@@ -2047,7 +2048,7 @@ with_tmpdir(function(dir)
 		{ sd .. "/presence.json", '{"devs":{}}' }, { st .. "/zora-presence.json", '{"devs":{}}' },
 		{ sd .. "/devapps.json", '{"days":{}}' }, { st .. "/zora-devapps.json", '{"days":{}}' },
 		{ st .. "/zora-app-dests.json", '{"d":{}}' }, { sd .. "/login.log", "1|ssh|success|1.2.3.4|root|ok\n" },
-		{ sd .. "/block-audit.log", "2026-06-15\tblock\taa:bb:cc:dd:ee:01\n" }, { st .. "/zora-events.log", '{"ts":1,"msg":"hi"}\n' },
+		{ sd .. "/block-audit.log", "2026-06-15	block	aa:bb:cc:dd:ee:01\n" }, { st .. "/zora-events.log", '{"ts":1,"msg":"hi"}\n' },
 		{ sd .. "/fakeip.json", '{"old":1}' }, { sd .. "/honk_seen.json", '{"old":2}' },
 	}) do write_all(f[1], f[2]) end
 	modm.setup(make_mock_deps(sd, { TMP_DIR = st }))
@@ -2668,9 +2669,9 @@ with_tmpdir(function(dir)
 				gclr.success and #gclr.schedules == 0 and #devm.load_groups().groups[1].schedules == 0)
 
 			local lf = extract_core_slice(H.core_src, "groupadd     =", "curfew       =") or ""
-			check("zora.core RPC list schema declares string macs/schedules on groupadd and groupset",
-				lf:find('groupadd     = { name = "", macs = "", schedules = "" }', 1, true) ~= nil
-				and lf:find('groupset     = { id = "", name = "", macs = "", schedules = "" }', 1, true) ~= nil)
+			check("zora.core RPC list schema declares string macs/schedules/policy on groupadd and groupset",
+				lf:find('groupadd     = { name = "", macs = "", schedules = "", policy = "" }', 1, true) ~= nil
+				and lf:find('groupset     = { id = "", name = "", macs = "", schedules = "", policy = "" }', 1, true) ~= nil)
 		end
 	end
 
@@ -3120,6 +3121,467 @@ with_tmpdir(function(dir)
 		and dr_fb.title:find("今日实时预览", 1, true) ~= nil
 		and dr_fb.body:find("LivingRoom-NAS", 1, true) ~= nil
 		and acl_has("write", "dailyreporttest"))
+end)
+
+-- ---------- 25.7 Notify channel routing, Auto-Direct summary & Daily Digest P0/P1 ----------
+with_tmpdir(function(dir)
+	local nf = dir .. "/notify.json"
+	local events_list = { "auto_block", "new_device", "expire", "final_fallback", "dep_down", "dep_up", "daily_report", "sys_alert", "qos_alert", "autodirect_change", "autodirect_patrol" }
+	ntfm.setup({ notify_file = nf, state_dir = dir, shq = jsonm.shq, events = events_list })
+	jsonm.save(nf, {
+		seq = 3,
+		channels = {
+			{ id = 1, type = "webhook", name = "all", url = "https://example.com/a", enabled = true },
+			{ id = 2, type = "webhook", name = "alerts", url = "https://example.com/b", enabled = true, events = { "sys_alert" } },
+			{ id = 3, type = "webhook", name = "digest", url = "https://example.com/c", enabled = true, events = { "daily_report" } },
+		},
+		events = { auto_block = true, new_device = true, expire = false, final_fallback = true, dep_down = true, dep_up = true, daily_report = true, sys_alert = true, qos_alert = true },
+	})
+	local loaded = ntfm.load()
+	check("notify defaults include autodirect_change=true and autodirect_patrol=false on old configs",
+		loaded.events.autodirect_change == true and loaded.events.autodirect_patrol == false)
+	local calls = {}
+	local orig_send = ntfm.send
+	ntfm.send = function(ch, ev) calls[#calls + 1] = ch.id; return true end
+	local function clear_calls() for i = #calls, 1, -1 do calls[i] = nil end end
+	clear_calls()
+	local n_sys = ntfm.event("sys_alert", "t", "b")
+	check("notify.event filters per-channel events for sys_alert (all + alerts only)",
+		n_sys == 2 and #calls == 2 and calls[1] == 1 and calls[2] == 2)
+	clear_calls()
+	local n_dig = ntfm.event("daily_report", "t", "b")
+	check("notify.event filters per-channel events for daily_report (all + digest only)",
+		n_dig == 2 and #calls == 2 and calls[1] == 1 and calls[2] == 3)
+	clear_calls()
+	local n_pat = ntfm.event("autodirect_patrol", "t", "b")
+	check("notify.event respects global autodirect_patrol=false default", n_pat == 0 and #calls == 0)
+	ntfm.setevents("auto_block,new_device,expire,final_fallback,dep_down,dep_up,daily_report,sys_alert,qos_alert,autodirect_change,autodirect_patrol")
+	clear_calls()
+	local n_pat2 = ntfm.event("autodirect_patrol", "t", "b")
+	check("notify.event delivers enabled autodirect_patrol only to matching channels", n_pat2 == 1 and #calls == 1 and calls[1] == 1)
+	local g = ntfm.get()
+	local ch2 = by_key(g.channels, "id")[2]
+	check("notify.get exposes channel events filter", ch2 and type(ch2.events) == "table" and ch2.events[1] == "sys_alert")
+	local sc1 = ntfm.setchannel(2, "sys_alert,autodirect_change")
+	local ch2b = by_key(ntfm.get().channels, "id")[2]
+	check("notify.setchannel updates channel events array", sc1 and sc1.success and ch2b and #ch2b.events == 2 and ch2b.events[1] == "autodirect_change" and ch2b.events[2] == "sys_alert")
+	local sc_bad = ntfm.setchannel(2, "bogus_event")
+	local sc_none = ntfm.setchannel(999, "")
+	check("notify.setchannel rejects unknown events and missing channels", sc_bad and sc_bad.success == false and sc_none and sc_none.success == false)
+	local sc_clear = ntfm.setchannel(2, "")
+	local ch2c = by_key(ntfm.get().channels, "id")[2]
+	check("notify.setchannel clears filter when empty/all", sc_clear and sc_clear.success and ch2c and type(ch2c.events) == "table" and #ch2c.events == 0)
+	local sc_json = ntfm.setchannel(2, '["sys_alert","sys_alert","autodirect_change"]')
+	local ch2j = by_key(ntfm.get().channels, "id")[2]
+	check("notify.setchannel parses JSON array strings, dedupes and sorts events",
+		sc_json and sc_json.success and ch2j and #ch2j.events == 2 and ch2j.events[1] == "autodirect_change" and ch2j.events[2] == "sys_alert")
+	local sc_empty_json = ntfm.setchannel(2, "[]")
+	local ch2e = by_key(ntfm.get().channels, "id")[2]
+	check("notify.setchannel treats [] as no filter", sc_empty_json and sc_empty_json.success and ch2e and #ch2e.events == 0)
+	local sc_all = ntfm.setchannel(2, "all")
+	local ch2a = by_key(ntfm.get().channels, "id")[2]
+	check("notify.setchannel accepts literal all", sc_all and sc_all.success and ch2a and #ch2a.events == 0)
+	local sc_garbage = ntfm.setchannel(2, "[bad json")
+	local sc_unknown_json = ntfm.setchannel(2, '["bogus_event"]')
+	check("notify.setchannel rejects malformed/unknown JSON array filters", sc_garbage and sc_garbage.success == false and sc_unknown_json and sc_unknown_json.success == false)
+	ntfm.send = orig_send
+end)
+
+with_tmpdir(function(drd)
+	local t = mk_ts(2026, 7, 15, 9, 0, 0)
+	local yday = os.date("%Y-%m-%d", t - 86400)
+	local today = os.date("%Y-%m-%d", t)
+	local ds = mk_ts(2026, 7, 14, 0, 0, 0)
+	local prev1 = os.date("%Y-%m-%d", t - 2 * 86400)
+	local prev2 = os.date("%Y-%m-%d", t - 3 * 86400)
+	local sent_log = {}
+	local function notify_spy(ev, title, body)
+		sent_log[#sent_log + 1] = { ev = ev, title = title, body = body }
+		return 1
+	end
+	jsonm.save(drd .. "/names.json", { ["aa:bb:cc:dd:ee:50"] = "Laptop" })
+	jsonm.save(drd .. "/known_devices.json", { ["aa:bb:cc:dd:ee:01"] = { ip = "192.168.1.1", host = "router" } })
+	jsonm.save(drd .. "/pending.json", { ["aa:bb:cc:dd:ee:99"] = { first = ds + 3600, ip = "192.168.1.99", host = "new-phone" } })
+	write_all(drd .. "/block-audit.log",
+		yday .. " 12:00:00	block	aa:bb:cc:dd:ee:99	203.0.113.9	manual\n" ..
+		yday .. " 13:00:00	unblock	aa:bb:cc:dd:ee:99	203.0.113.9	manual\n")
+	write_all(drd .. "/login.log", tostring(ds + 7200) .. "|web|failure|203.0.113.9|admin|bad\n")
+	jsonm.save(drd .. "/autodirect_state.json", { members = { ["domain(suffix: example.com)"] = {} }, rejected = {}, updated = t - 3600,
+		last_summary = { ts = t - 3600, kept = 42, dropped = 1, added = 3, new_probed = 40, suspects = 4, failed = 37, convicted = 2, deferred = 1, error = "" } })
+	local hk = tostring(math.floor((ds + 3600) / 3600))
+	jsonm.save(drd .. "/dnshits.json", { hours = { [hk] = { total = 5, d = { ["ads.example.com"] = 3, ["track.example.com"] = 2 }, c = {} } }, recent = {} })
+	jsonm.save(drd .. "/appstats.json", {
+		day = today, apps = { CurrentApp = 999 },
+		hist = { [yday] = { apps = { AppA = 1048576, AppB = 2048 } } },
+		pdays = { [yday] = { g = { GroupA = 2048 }, n = { NodeA = 4096 } } },
+		proxy = { GroupOld = 999 }, node = { NodeOld = 999 },
+	})
+	jsonm.save(drd .. "/alert_cfg.json", { report_hour = 0, report_top = 3 })
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "", last_sys_at = ds + 5000 })
+	jsonm.save(drd .. "/traffic_history.json", {
+		days = {
+			[yday] = { du = 1000, dd = 2000, pu = 3000, pd = 4000, wrx = 5000, wtx = 6000,
+				dev = { ["192.168.1.50"] = { 100, 200, 300, 400 }, ["192.168.1.51"] = { 10, 20, 30, 40 } } },
+			[prev1] = { du = 10000, dd = 10000, pu = 10000, pd = 10000, dev = {} },
+			[prev2] = { du = 10000, dd = 10000, pu = 10000, pd = 10000, dev = {} },
+		},
+		hours = {},
+	})
+	local tr_deps = make_mock_deps(drd, {
+		HIST_TMP = drd .. "/hist_tmp_absent.json",
+		HIST_FILE = drd .. "/traffic_history.json",
+		ALERT_CFG = drd .. "/alert_cfg.json",
+		ALERT_STATE = drd .. "/alert_state.json",
+		DNSHITS_FILE = drd .. "/dnshits.json",
+		DNSHITS_TMP_FILE = drd .. "/dnshits_tmp.json",
+		AUTODIRECT_STATE = drd .. "/autodirect_state.json",
+		now_fn = function() return t end,
+		collect_devices_lite = function() return { { ip = "192.168.1.50", mac = "aa:bb:cc:dd:ee:50", host = "Laptop" } } end,
+		notify_event = notify_spy,
+	})
+	trm.setup(tr_deps)
+	local all_sections = { traffic = true, top_clients = true, autodirect = true, security = true, dns_block = true, proxy_ledger = true, apps = true, health = true }
+	local d_title, d_body, d_meta = trm.build_daily_report(yday, 3, { report_format = "compact", report_sections = all_sections })
+	check("traffic.build_daily_report composes all P0/P1 sections from real data",
+		d_title == ("每日流量日报 (" .. yday .. ")")
+		and d_body:find("总流量:", 1, true) ~= nil
+		and d_body:find("#1 Laptop (192.168.1.50):", 1, true) ~= nil
+		and d_body:find("自动巡检: 保留 42 · 新增 3 · 回退 1 · 冷却 2", 1, true) ~= nil
+		and d_body:find("安全与准入: 封禁 1 · 新设备 1 · 登录失败 1", 1, true) ~= nil
+		and d_body:find("DNS 拦截: 总计 5 次", 1, true) ~= nil
+		and d_body:find("ads.example.com (3)", 1, true) ~= nil
+		and d_body:find("代理账本: GroupA 2.0 KB", 1, true) ~= nil
+		and d_body:find("应用统计: #1 AppA 1.0 MB", 1, true) ~= nil
+		and d_body:find("系统健康:", 1, true) ~= nil
+		and d_meta and d_meta.total == 10000 and d_meta.security.blocked == 1
+		and d_meta.autodirect.kept == 42 and d_meta.dns_block.total == 5
+		and d_meta.proxy_ledger.groups[1].name == "GroupA" and d_meta.apps[1].name == "AppA")
+	local det_title, det_body = trm.build_daily_report(yday, 3, { report_format = "detailed", report_sections = all_sections })
+	check("traffic.build_daily_report detailed format adds section headings and breakdown lines",
+		det_title == d_title
+		and det_body:find("【流量总览】", 1, true) ~= nil
+		and det_body:find("方向明细:", 1, true) ~= nil
+		and det_body:find("探测明细: 新探 40 · 复测 4 · 失败 37 · 延后 1", 1, true) ~= nil
+		and det_body:find("封禁: 1 · 解封: 1", 1, true) ~= nil
+		and det_body:find("分流组 GroupA: 2.0 KB", 1, true) ~= nil
+		and det_body:find("#1 AppA: 1.0 MB", 1, true) ~= nil
+		and det_body:find("Conntrack:", 1, true) ~= nil
+		and det_body:find("【流量总览】", 1, true) ~= d_body:find("【流量总览】", 1, true))
+	local off_title, off_body = trm.build_daily_report(yday, 3, { report_format = "compact", report_sections = {
+		traffic = true, top_clients = false, autodirect = false, security = false,
+		dns_block = false, proxy_ledger = false, apps = false, health = false } })
+	check("traffic.build_daily_report omits disabled sections",
+		off_body and off_body:find("总流量:", 1, true) ~= nil
+		and off_body:find("自动巡检", 1, true) == nil
+		and off_body:find("安全与准入", 1, true) == nil
+		and off_body:find("DNS 拦截", 1, true) == nil)
+
+	local ac10 = trm.alertcfgset(7, 4, 85, 180, "1", 20, "1", 2, 15, jsonc.stringify({
+		report_days = { 1, 3, 5 }, report_mode = "anomaly_only", report_format = "detailed",
+		report_sections = { traffic = true, top_clients = false, autodirect = true, security = false,
+			dns_block = true, proxy_ledger = false, apps = false, health = false },
+	}))
+	local acg = trm.alertcfgget()
+	check("traffic.alertcfgset accepts 10th report_opts JSON and alertcfgget returns normalized fields",
+		ac10 and ac10.success and acg.config.report_hour == 7 and acg.config.report_top == 4
+		and #acg.config.report_days == 3 and acg.config.report_days[1] == 1 and acg.config.report_days[3] == 5
+		and acg.config.report_mode == "anomaly_only" and acg.config.report_format == "detailed"
+		and acg.config.report_sections.traffic == true and acg.config.report_sections.top_clients == false
+		and acg.config.report_sections.dns_block == true and acg.config.report_sections.health == false)
+	local ac9 = trm.alertcfgset(8, 3, 80, 200, "1", 30, "1", 1, 30)
+	local acg2 = trm.alertcfgget()
+	check("traffic.alertcfgset 9-arg compatibility preserves existing report_opts",
+		ac9 and ac9.success and acg2.config.report_hour == 8 and acg2.config.report_top == 3
+		and #acg2.config.report_days == 3 and acg2.config.report_mode == "anomaly_only" and acg2.config.report_format == "detailed")
+	local ac_bad = trm.alertcfgset(8, 3, 80, 200, "1", 30, "1", 1, 30, "{bad json")
+	check("traffic.alertcfgset rejects invalid report_opts JSON", ac_bad and ac_bad.success == false)
+	local sent_before = #sent_log
+	local pv = trm.dailyreportpreview(jsonc.stringify({ report_format = "detailed", report_sections = {
+		traffic = true, top_clients = false, autodirect = false, security = false,
+		dns_block = false, proxy_ledger = false, apps = false, health = false } }))
+	check("traffic.dailyreportpreview returns title/body/meta without sending",
+		pv and pv.success and pv.title == d_title and pv.body:find("【流量总览】", 1, true) ~= nil
+		and pv.body:find("自动巡检", 1, true) == nil and pv.meta and pv.meta.day == yday
+		and #sent_log == sent_before and pv.sent == 0)
+	local pv_top = trm.dailyreportpreview(jsonc.stringify({ report_top = 1, report_sections = {
+		traffic = true, top_clients = true, autodirect = false, security = false,
+		dns_block = false, proxy_ledger = false, apps = false, health = false } }))
+	check("traffic.dailyreportpreview honors report_top override from opts",
+		pv_top and pv_top.success and pv_top.body:find("#1 Laptop", 1, true) ~= nil
+		and pv_top.body:find("#2", 1, true) == nil and pv_top.body:find("192.168.1.51", 1, true) == nil)
+
+	-- check_alerts: report_days gating, always mode, anomaly_only suppression/sending
+	local iso_today = ((os.date("*t", t).wday + 5) % 7) + 1
+	local other_day = (iso_today % 7) + 1
+	local all_days = { 1, 2, 3, 4, 5, 6, 7 }
+	local function clear_sent() for i = #sent_log, 1, -1 do sent_log[i] = nil end end
+	local function count_daily() local n = 0; for _, e in ipairs(sent_log) do if e.ev == "daily_report" then n = n + 1 end end; return n end
+	local function set_report_cfg(days, mode)
+		trm.alertcfgset(0, 3, 80, 200, "1", 30, "1", 1, 30, jsonc.stringify({
+			report_days = days, report_mode = mode, report_format = "compact",
+			report_sections = { traffic = true, top_clients = true, autodirect = false, security = false,
+				dns_block = false, proxy_ledger = false, apps = false, health = false },
+		}))
+	end
+	set_report_cfg(all_days, "always")
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01" })
+	clear_sent()
+	trm.check_alerts(t)
+	local st_after = load_j(drd .. "/alert_state.json", {})
+	check("traffic.check_alerts sends daily report on selected day and marks last_report_day",
+		count_daily() == 1 and st_after.last_report_day == today)
+	set_report_cfg({ other_day }, "always")
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01" })
+	clear_sent()
+	trm.check_alerts(t)
+	local st_after2 = load_j(drd .. "/alert_state.json", {})
+	check("traffic.check_alerts skips daily report when today is not in report_days",
+		count_daily() == 0 and st_after2.last_report_day == "2000-01-01")
+
+	-- anomaly_only with no anomaly should suppress sending but mark the day evaluated
+	write_all(drd .. "/block-audit.log", "")
+	jsonm.save(drd .. "/pending.json", {})
+	jsonm.save(drd .. "/known_devices.json", { ["aa:bb:cc:dd:ee:01"] = { ip = "192.168.1.1", host = "router" } })
+	jsonm.save(drd .. "/autodirect_state.json", { members = {}, rejected = {}, updated = 0 })
+	set_report_cfg(all_days, "anomaly_only")
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01" })
+	clear_sent()
+	trm.check_alerts(t)
+	local st_an0 = load_j(drd .. "/alert_state.json", {})
+	check("traffic.check_alerts anomaly_only suppresses normal daily report and marks last_report_day",
+		count_daily() == 0 and st_an0.last_report_day == today)
+	-- anomaly: Auto-Direct dropped > 0 triggers send
+	jsonm.save(drd .. "/autodirect_state.json", { last_summary = { ts = t - 3600, kept = 40, dropped = 2, added = 0, new_probed = 0, suspects = 0, failed = 0, convicted = 0, deferred = 0, error = "" } })
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01" })
+	clear_sent()
+	trm.check_alerts(t)
+	local st_an1 = load_j(drd .. "/alert_state.json", {})
+	check("traffic.check_alerts anomaly_only sends daily report on Auto-Direct drop",
+		count_daily() == 1 and st_an1.last_report_day == today)
+end)
+
+with_tmpdir(function(drd)
+	local t = mk_ts(2026, 7, 15, 9, 0, 0)
+	local yday = os.date("%Y-%m-%d", t - 86400)
+	local today = os.date("%Y-%m-%d", t)
+	local ds = mk_ts(2026, 7, 14, 0, 0, 0)
+	local prev1 = os.date("%Y-%m-%d", t - 2 * 86400)
+	local prev2 = os.date("%Y-%m-%d", t - 3 * 86400)
+	local sent_log = {}
+	local function spy(ev, title, body)
+		sent_log[#sent_log + 1] = { ev = ev, title = title, body = body }
+		return 1
+	end
+	local function clear_sent() for i = #sent_log, 1, -1 do sent_log[i] = nil end end
+	local function count_daily()
+		local n = 0
+		for _, e in ipairs(sent_log) do if e.ev == "daily_report" then n = n + 1 end end
+		return n
+	end
+	jsonm.save(drd .. "/names.json", { ["aa:bb:cc:dd:ee:50"] = "Laptop" })
+	jsonm.save(drd .. "/known_devices.json", {})
+	jsonm.save(drd .. "/pending.json", {})
+	write_all(drd .. "/block-audit.log", "")
+	write_all(drd .. "/login.log", "")
+	jsonm.save(drd .. "/autodirect_state.json", { members = {}, rejected = {}, updated = 0 })
+	jsonm.save(drd .. "/appstats.json", { pdays = {}, proxy = { GroupOld = 12345 }, node = { NodeOld = 67890 } })
+	jsonm.save(drd .. "/alert_cfg.json", { report_hour = 0, report_top = 3 })
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01" })
+	jsonm.save(drd .. "/traffic_history.json", {
+		days = {
+			[yday] = { du = 1000, dd = 2000, pu = 3000, pd = 4000, wrx = 5000, wtx = 6000,
+				dev = { ["192.168.1.50"] = { 100, 200, 300, 400 } } },
+			[prev1] = { du = 10000, dd = 10000, pu = 10000, pd = 10000, dev = {} },
+			[prev2] = { du = 10000, dd = 10000, pu = 10000, pd = 10000, dev = {} },
+		},
+		hours = {},
+	})
+	trm.setup(make_mock_deps(drd, {
+		HIST_TMP = drd .. "/hist_tmp_absent.json",
+		HIST_FILE = drd .. "/traffic_history.json",
+		ALERT_CFG = drd .. "/alert_cfg.json",
+		ALERT_STATE = drd .. "/alert_state.json",
+		DNSHITS_FILE = drd .. "/dnshits.json",
+		DNSHITS_TMP_FILE = drd .. "/dnshits_tmp.json",
+		AUTODIRECT_STATE = drd .. "/autodirect_state.json",
+		now_fn = function() return t end,
+		collect_devices_lite = function() return { { ip = "192.168.1.50", mac = "aa:bb:cc:dd:ee:50", host = "Laptop" } } end,
+		notify_event = spy,
+	}))
+	local h1_title, h1_body, h1_meta = trm.build_daily_report(yday, 3, { report_format = "compact", report_sections = {
+		traffic = false, top_clients = false, autodirect = false, security = false, dns_block = false,
+		proxy_ledger = true, apps = false, health = false } })
+	check("H1 report_proxy_stats returns empty when pdays[day] missing instead of lifetime totals",
+		h1_title ~= nil and h1_body:find("GroupOld", 1, true) == nil and h1_body:find("NodeOld", 1, true) == nil
+		and h1_body:find("代理账本: 暂无记录", 1, true) ~= nil
+		and h1_meta and h1_meta.proxy_ledger and #h1_meta.proxy_ledger.groups == 0 and #h1_meta.proxy_ledger.nodes == 0)
+	jsonm.save(drd .. "/known_devices.json", {
+		["aa:bb:cc:dd:ee:01"] = { first = ds + 100, host = "known-a" },
+		["aa:bb:cc:dd:ee:02"] = { first = ds + 200, assumed = true, host = "assumed" },
+		["aa:bb:cc:dd:ee:03"] = { first = ds + 300, host = "dup-known" },
+	})
+	jsonm.save(drd .. "/pending.json", {
+		["aa:bb:cc:dd:ee:03"] = { first = ds + 400, ip = "192.168.1.3" },
+		["aa:bb:cc:dd:ee:04"] = { first = ds + 500, ip = "192.168.1.4" },
+	})
+	local m2_title, m2_body, m2_meta = trm.build_daily_report(yday, 3, { report_format = "compact", report_sections = {
+		traffic = false, top_clients = false, autodirect = false, security = true, dns_block = false,
+		proxy_ledger = false, apps = false, health = false } })
+	check("M2 report_security_stats dedupes MAC across known/pending and skips assumed devices",
+		m2_meta and m2_meta.security and m2_meta.security.new_devices == 3
+		and m2_body:find("新设备 3", 1, true) ~= nil)
+	jsonm.save(drd .. "/known_devices.json", {})
+	jsonm.save(drd .. "/pending.json", {})
+	local function set_anomaly_cfg()
+		trm.alertcfgset(0, 3, 80, 200, "1", 30, "1", 1, 30, jsonc.stringify({
+			report_days = { 1, 2, 3, 4, 5, 6, 7 }, report_mode = "anomaly_only", report_format = "compact",
+			report_sections = { traffic = true, top_clients = false, autodirect = false, security = false,
+				dns_block = false, proxy_ledger = false, apps = false, health = false },
+		}))
+	end
+	set_anomaly_cfg()
+	jsonm.save(drd .. "/autodirect_state.json", { last_summary = { ts = ds - 7 * 86400, kept = 40, dropped = 2, added = 0,
+		new_probed = 0, suspects = 0, failed = 0, convicted = 0, deferred = 0, error = "" } })
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01", last_oom = "old oom" })
+	clear_sent()
+	trm.check_alerts(t)
+	local st_h2a = load_j(drd .. "/alert_state.json", {})
+	check("H2 stale Auto-Direct summary and sticky last_oom without last_oom_at do not trigger anomaly_only",
+		count_daily() == 0 and st_h2a.last_report_day == today)
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01", last_oom = "old oom", last_oom_at = ds + 1000 })
+	clear_sent()
+	trm.check_alerts(t)
+	local st_h2b = load_j(drd .. "/alert_state.json", {})
+	check("H2 fresh last_oom_at triggers anomaly_only daily report",
+		count_daily() == 1 and st_h2b.last_report_day == today)
+	jsonm.save(drd .. "/autodirect_state.json", { last_summary = { ts = ds + 3600, kept = 40, dropped = 1, added = 0,
+		new_probed = 0, suspects = 0, failed = 0, convicted = 0, deferred = 0, error = "" } })
+	jsonm.save(drd .. "/alert_state.json", { last_report_day = "2000-01-01" })
+	clear_sent()
+	trm.check_alerts(t)
+	local st_h2c = load_j(drd .. "/alert_state.json", {})
+	check("H2 fresh Auto-Direct summary within window triggers anomaly_only daily report",
+		count_daily() == 1 and st_h2c.last_report_day == today)
+	trm.alertcfgset(0, 3, 80, 200, "1", 30, "1", 1, 30, jsonc.stringify({ report_days = { 0, 1, 7 }, report_mode = "always" }))
+	local acd = trm.alertcfgget().config.report_days
+	check("norm_report_days maps day 0 to Sunday (7)", acd and #acd == 2 and acd[1] == 1 and acd[2] == 7)
+end)
+
+with_tmpdir(function(drd)
+	local t = mk_ts(2026, 7, 15, 9, 0, 0)
+	local today = os.date("%Y-%m-%d", t)
+	local sent = 0
+	jsonm.save(drd .. "/traffic_history.json", { days = {
+		[today] = { du = 500, dd = 1500, pu = 0, pd = 0, wrx = 1500, wtx = 500,
+			dev = { ["192.168.1.21"] = { 500, 1500, 0, 0 } } },
+	}, hours = {} })
+	jsonm.save(drd .. "/alert_cfg.json", { report_hour = 0, report_top = 3 })
+	jsonm.save(drd .. "/alert_state.json", {})
+	jsonm.save(drd .. "/names.json", { ["aa:bb:cc:dd:ee:01"] = "TodayHost" })
+	jsonm.save(drd .. "/known_devices.json", {})
+	jsonm.save(drd .. "/pending.json", {})
+	trm.setup(make_mock_deps(drd, {
+		HIST_TMP = drd .. "/hist_tmp_absent.json",
+		HIST_FILE = drd .. "/traffic_history.json",
+		ALERT_CFG = drd .. "/alert_cfg.json",
+		ALERT_STATE = drd .. "/alert_state.json",
+		now_fn = function() return t end,
+		collect_devices_lite = function() return { { ip = "192.168.1.21", mac = "aa:bb:cc:dd:ee:01", host = "" } } end,
+		notify_event = function() sent = sent + 1; return 1 end,
+	}))
+	local pv_fb = trm.dailyreportpreview()
+	check("traffic.dailyreportpreview falls back to today without sending",
+		pv_fb and pv_fb.success and pv_fb.day == today and pv_fb.preview == true
+		and pv_fb.title:find("今日实时预览", 1, true) ~= nil
+		and pv_fb.body:find("TodayHost", 1, true) ~= nil
+		and sent == 0)
+end)
+
+with_tmpdir(function(dir)
+	local ad_src = read_all("./root/usr/sbin/zora-autodirect") or ""
+	check("zora-autodirect persists last_summary and dispatches autodirect_change/autodirect_patrol",
+		ad_src:find("last_summary", 1, true) ~= nil
+		and ad_src:find("autodirect_change", 1, true) ~= nil
+		and ad_src:find("autodirect_patrol", 1, true) ~= nil
+		and ad_src:find("persist_summary", 1, true) ~= nil
+		and ad_src:find("guard_or_abort", 1, true) ~= nil
+		and ad_src:find("restore FAILED", 1, true) ~= nil
+		and ad_src:find("SUM_KEPT=$kept", 1, true) ~= nil)
+	local cl = core_list()
+	check("zora.core list exposes notifychannelset, dailyreportpreview and alertcfgset report_opts",
+		cl and cl.notifychannelset and cl.dailyreportpreview and cl.alertcfgset
+		and cl.alertcfgset.report_opts ~= nil)
+	check("zora.core notify events include autodirect_change and autodirect_patrol",
+		H.core_src:find('"autodirect_change"', 1, true) ~= nil and H.core_src:find('"autodirect_patrol"', 1, true) ~= nil)
+	check("ACL parity grants dailyreportpreview read and notifychannelset write",
+		acl_has("read", "dailyreportpreview") and acl_has("write", "notifychannelset"))
+end)
+
+-- ---------- 25.8 Curfew Policy Granularity (wan_only / infra_only / full_isolate) & nftables render_rules ----------
+with_tmpdir(function(dir)
+	-- Policy normalization & strictest-wins merge
+	local p_def = devm.norm_policy(nil, "wan_only")
+	check("devm.norm_policy defaults to wan_only + reject + local services enabled",
+		p_def.scope == "wan_only" and p_def.action == "reject" and p_def.allow_dhcp and p_def.allow_dns and p_def.allow_ping and p_def.allow_lan_fwd and p_def.allow_local_ports == "")
+
+	local p_inf = devm.norm_policy('{"scope":"infra_only","action":"drop","allow_dhcp":true,"allow_dns":true,"allow_ping":true,"allow_local_ports":"8123, 1443, 8123, bad, 70000, 0"}', "wan_only")
+	check("devm.norm_policy parses JSON infra_only and deduplicates/sorts valid local ports",
+		p_inf.scope == "infra_only" and p_inf.action == "drop" and p_inf.allow_dhcp and p_inf.allow_dns and p_inf.allow_ping and p_inf.allow_local_ports == "1443,8123")
+
+	local p_iso = devm.norm_policy({ scope = "full_isolate", allow_dhcp = true, allow_dns = true, allow_local_ports = "80" }, "wan_only")
+	check("devm.norm_policy forces all allows off in full_isolate",
+		p_iso.scope == "full_isolate" and p_iso.action == "drop" and not p_iso.allow_dhcp and not p_iso.allow_dns and not p_iso.allow_lan_fwd and p_iso.allow_local_ports == "")
+
+	local pm1 = devm.merge_policy(p_def, p_inf)
+	check("devm.merge_policy(wan_only, infra_only) converges to stricter infra_only + drop + infra ports",
+		pm1.scope == "infra_only" and pm1.action == "drop" and pm1.allow_local_ports == "1443,8123")
+
+	local p_inf2 = devm.norm_policy({ scope = "infra_only", action = "reject", allow_dns = false, allow_local_ports = "8123,9000" }, "wan_only")
+	local pm2 = devm.merge_policy(p_inf, p_inf2)
+	check("devm.merge_policy intersects ports and ANDs flags across two infra_only policies",
+		pm2.scope == "infra_only" and pm2.action == "drop" and not pm2.allow_dns and pm2.allow_local_ports == "8123")
+
+	local pm3 = devm.merge_policy(p_inf, p_iso)
+	check("devm.merge_policy upgrades to full_isolate when combined with full_isolate",
+		pm3.scope == "full_isolate" and not pm3.allow_dhcp)
+
+	-- render_rules output across all 3 scopes
+	local rr_s = extract_core_slice(H.core_src, "function render_rules(state)", "\nlocal function probe_online()")
+	check("zora.core render_rules block located for curfew policy harness", rr_s ~= nil)
+	if rr_s then
+		local rfile = dir .. "/90-zora-block.nft"
+		local ld, lerr = compile_harness("zora_render_rules_harness", rr_s .. "\nreturn render_rules\n", {
+			RULE_FILE = rfile, devm = devm,
+			IDX = { detect_lan_dev = function() return "br-lan" end },
+			sorted_keys = function(t) local k = {}; for x in pairs(t) do k[#k + 1] = x end; table.sort(k); return k end,
+			load_ports = function() return { rules = {} } end,
+			load_ipstate = function() return {} end,
+			fs = { mkdirr = function() end },
+			nixio = { getpid = function() return 4242 end },
+		})
+		check("render_rules compiles cleanly under Lua 5.1", ld ~= nil and lerr == nil)
+		if ld then
+			local rr = ld()
+			local okr = rr({
+				["aa:bb:cc:dd:ee:01"] = { source = "curfew", policy = p_def },
+				["aa:bb:cc:dd:ee:02"] = { source = "curfew", policy = p_inf },
+				["aa:bb:cc:dd:ee:03"] = { source = "manual" },
+			})
+			local txt = read_all(rfile) or ""
+			check("render_rules writes wan_only TPROXY unicast reject + oifname != br-lan forward rule",
+				okr == true
+				and txt:find('ether saddr aa:bb:cc:dd:ee:01 fib daddr type unicast counter reject with icmpx type admin-prohibited comment "zora:aa:bb:cc:dd:ee:01"', 1, true) ~= nil
+				and txt:find('ether saddr aa:bb:cc:dd:ee:01 oifname != "br-lan" counter reject with icmpx type admin-prohibited comment "zora:aa:bb:cc:dd:ee:01"', 1, true) ~= nil)
+			check("render_rules writes infra_only DHCP/NDP/DNS/Ping/local-port accepts before catch-all drop",
+				txt:find('ether saddr aa:bb:cc:dd:ee:02 udp dport { 67, 68 } accept', 1, true) ~= nil
+				and txt:find('ether saddr aa:bb:cc:dd:ee:02 fib daddr type { local, broadcast, multicast } meta l4proto { tcp, udp } th dport 53 accept', 1, true) ~= nil
+				and txt:find('ether saddr aa:bb:cc:dd:ee:02 fib daddr type local meta l4proto { tcp, udp } th dport { 1443, 8123 } accept', 1, true) ~= nil
+				and txt:find('ether saddr aa:bb:cc:dd:ee:02 counter drop comment "zora:aa:bb:cc:dd:ee:02"', 1, true) ~= nil)
+			check("render_rules keeps manual security block as full_isolate unconditional drop in both chains",
+				txt:find('ether saddr aa:bb:cc:dd:ee:03 counter drop comment "zora:aa:bb:cc:dd:ee:03"', 1, true) ~= nil
+				and txt:find('aa:bb:cc:dd:ee:03 oifname', 1, true) == nil)
+		end
+	end
 end)
 
 print(string.format("\n%d passed, %d failed", pass, fail))

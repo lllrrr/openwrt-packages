@@ -16,15 +16,7 @@
 
 ## 安装
 
-在路由器 Shell 中执行：
-
-```sh
-wget -qO- https://raw.githubusercontent.com/OpenSourceVision/luci-app-wrtmimi/main/install.sh | sh
-```
-
-### 手动安装
-
-从 [Releases](https://github.com/OpenSourceVision/luci-app-wrtmimi/releases) 下载 APK 至 `/tmp`：
+从 [Releases](https://github.com/OpenSourceVision/luci-app-wrtmimi/releases) 下载 `luci-app-wrtmimi-*.apk` 与 `luci-i18n-wrtmimi-zh-cn-*.apk` 至 `/tmp`，然后在路由器执行：
 
 ```sh
 apk add --allow-untrusted /tmp/luci-app-wrtmimi-*.apk

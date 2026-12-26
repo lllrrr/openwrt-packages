@@ -30,26 +30,29 @@ ZIG_OPTIMIZE ?= small
 
 # Translate OpenWrt CPU names to Zig names and retain the target's FPU limits.
 CPU_TYPE := $(if $(CPU_TYPE),$(CPU_TYPE),$(call qstrip,$(CONFIG_CPU_TYPE)))
+CPU_BASE := $(word 1,$(subst +, ,$(CPU_TYPE)))
 CPU_SUBTYPE := $(if $(CPU_SUBTYPE),$(CPU_SUBTYPE),$(word 3,$(subst _, ,$(ARCH_PACKAGES))))
-ifeq ($(findstring -,$(CPU_TYPE)),)
-ZIG_CPU_NAME := $(subst -,_,$(CPU_TYPE))
-else
-ZIG_CPU_NAME := $(word 1,$(subst -, ,$(CPU_TYPE)))_$(word 1,$(subst _, ,$(word 2,$(subst -, ,$(CPU_TYPE)))))
-endif
+ZIG_CPU_NAME := $(subst -,_,$(CPU_BASE))
 ifneq ($(filter mips mipsel,$(ARCH)),)
-ZIG_CPU_NAME := $(if $(filter 4kec 24kc 74kc,$(CPU_TYPE)),mips32r2,mips32)
+ZIG_CPU_NAME := $(if $(filter 4kec 24kc 74kc,$(CPU_BASE)),mips32r2,mips32)
 ifeq ($(CONFIG_SOFT_FLOAT),y)
 ZIG_CPU_NAME := $(ZIG_CPU_NAME)+soft_float
 endif
 else ifeq ($(ARCH),arm)
-ifeq ($(findstring neon,$(CPU_SUBTYPE)),)
+ifeq ($(findstring neon,$(CPU_SUBTYPE)$(CPU_TYPE)),)
 ZIG_CPU_NAME := $(ZIG_CPU_NAME)-neon-d32
 endif
-ifeq ($(CPU_SUBTYPE),vfpv3-d16)
+ifneq ($(findstring vfpv3-d16,$(CPU_SUBTYPE)$(CPU_TYPE)),)
 ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp3d16
+else ifneq ($(findstring vfpv3,$(CPU_SUBTYPE)$(CPU_TYPE)),)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp3
+else ifneq ($(findstring vfpv4-d16,$(CPU_SUBTYPE)$(CPU_TYPE)),)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp4d16
+else ifneq ($(findstring vfpv4,$(CPU_SUBTYPE)$(CPU_TYPE)),)
+ZIG_CPU_NAME := $(ZIG_CPU_NAME)+vfp4
 endif
 endif
-ZIG_CPU := $(if $(filter mips mipsel,$(ARCH)),$(ZIG_CPU_NAME),$(if $(CPU_TYPE),$(ZIG_CPU_NAME),baseline))
+ZIG_CPU := $(if $(filter mips mipsel,$(ARCH)),$(ZIG_CPU_NAME),$(if $(CPU_BASE),$(ZIG_CPU_NAME),baseline))
 
 # Zig 0.17.1's bundled musl has no plain -musl entry for arm/mips/mipsel;
 # select the ABI from OpenWrt's float configuration.
