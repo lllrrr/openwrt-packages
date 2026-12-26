@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.15-r27
+
+- Logs page: use native negative (danger) button styling for Clear and
+  Clear All actions so destructive controls are visually distinct.
+
+## 1.8.15-r26
+
+- Logs page: keep filter labels on one line and prevent them from being
+  squeezed into vertical single-character columns inside the shared action row.
+
 ## 1.8.15-r25
 
 - Overview Environment Detection: polish the missing-check presentation with a

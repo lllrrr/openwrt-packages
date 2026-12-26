@@ -59,7 +59,6 @@ function fmtRateCompact(bytesPerSec) {
 	return (v / (1024 * 1024 * 1024)).toFixed(2) + 'G';
 }
 
-var SVG_PAUSE_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
 var SVG_PLAY_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 
 function byId(ov, id) {
@@ -912,21 +911,35 @@ return baseclass.extend({
 			}, o.l);
 		}));
 
+		var pauseTip = self.paused
+			? (en ? 'Paused — click to resume live updates' : '已暂停，点击恢复实时刷新')
+			: (en ? 'Click to pause live updates' : '点击暂停实时刷新');
 		var pauseBtn = E('button', {
 			'type': 'button',
-			'class': 'micro-pill is-live',
+			'class': 'micro-pill ' + (self.paused ? 'is-paused' : 'is-live'),
 			'id': 'zora-lc-pause-btn',
-			'title': en ? 'Pause or resume live sampling' : '暂停或恢复实时波形采样',
+			'title': pauseTip,
+			'aria-label': pauseTip,
+			'aria-pressed': self.paused ? 'true' : 'false',
 			'click': function() {
+				var isEn = zi18n.isEn();
 				self.paused = !self.paused;
 				self._syncHeader();
 				if (!self.paused && self._lastTrafficRes) {
 					self.ingestTraffic(self._lastTrafficRes);
 				}
 				self.render(false);
+				if (zrpc && typeof zrpc.toast === 'function') {
+					zrpc.toast(self.paused
+						? (isEn ? 'Live chart paused' : '实时波形已暂停')
+						: (isEn ? 'Live chart resumed' : '实时波形已恢复'));
+				}
 			}
 		});
-		pauseBtn.innerHTML = '<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>';
+		pauseBtn.innerHTML = self.paused
+			? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '已暂停') + '</span>')
+			: ('<span class="zora-live-btn-dot zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
+		self._lastPauseBtnSig = (self.paused ? '1' : '0') + '|' + (en ? 'en' : 'zh');
 
 		var scaleBtn = E('button', {
 			'type': 'button',
@@ -1008,14 +1021,20 @@ return baseclass.extend({
 		var pauseBtn = byId(ov, 'zora-lc-pause-btn');
 		if (pauseBtn) {
 			if (pauseBtn.hidden !== !isLive) pauseBtn.hidden = !isLive;
+			var pauseTip = this.paused
+				? (en ? 'Paused — click to resume live updates' : '已暂停，点击恢复实时刷新')
+				: (en ? 'Click to pause live updates' : '点击暂停实时刷新');
 			pauseBtn.classList.toggle('is-live', !this.paused);
-			pauseBtn.classList.toggle('is-active', this.paused);
-			setTitleIf(pauseBtn, en ? 'Pause or resume live sampling' : '暂停或恢复实时波形采样');
+			pauseBtn.classList.toggle('is-paused', !!this.paused);
+			pauseBtn.classList.remove('is-active');
+			setTitleIf(pauseBtn, pauseTip);
+			setAttrIf(pauseBtn, 'aria-label', pauseTip);
+			setAttrIf(pauseBtn, 'aria-pressed', this.paused ? 'true' : 'false');
 			var pauseSig = (this.paused ? '1' : '0') + '|' + (en ? 'en' : 'zh');
 			if (this._lastPauseBtnSig !== pauseSig || !pauseBtn.childNodes.length) {
 				pauseBtn.innerHTML = this.paused
-					? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '暂停') + '</span>')
-					: ('<span class="zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
+					? (SVG_PLAY_ICON + '<span>' + (en ? 'Paused' : '已暂停') + '</span>')
+					: ('<span class="zora-live-btn-dot zora-lc-btn-dot" aria-hidden="true"></span><span>' + (en ? 'Live' : '实时') + '</span>');
 				this._lastPauseBtnSig = pauseSig;
 			}
 		}

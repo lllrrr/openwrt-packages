@@ -30,14 +30,8 @@ msgstr "03 分类缓存统计（明细 + 合计）"
 msgid "04 Abroad-to-CN & dynamic learning"
 msgstr "04 转内销与学习"
 
-msgid "05 Routing share over time"
-msgstr "05 分流趋势"
-
 msgid "4 hours"
 msgstr "4 小时"
-
-msgid "Abroad / CN / Other by time bucket"
-msgstr "按时间桶显示的国外 / 国内 / 其他占比"
 
 msgid "Abroad / prewarm"
 msgstr "国外 · 预热专区"
@@ -62,10 +56,6 @@ msgid "Cache entries refilled before expiry"
 msgstr "到期前回填的缓存条目"
 msgid "Cache statistics (detail + total)"
 msgstr "按缓存实例逐项展示（含合计）"
-
-msgid "Computed by segmented stats_summary queries; no core changes required."
-msgstr "由分段统计查询拼接得出，无需改动内核。"
-
 
 msgid "DNS replies (answered)"
 msgstr "DNS 应答数（answered）"
@@ -116,9 +106,6 @@ msgstr "所选时间段内，由动态学习的国内域名直接命中的次数
 
 msgid "Role"
 msgstr "归属"
-
-msgid "Routing share trend"
-msgstr "分流占比趋势"
 
 msgid "Selected recorder window, max 10,000 / 24h"
 msgstr "所选时间段的查询样本（上限 10,000 条 / 24 小时）"
@@ -969,9 +956,6 @@ msgstr "未配置凭据文件。"
 
 msgid "No credentials configured"
 msgstr "未配置凭据"
-
-msgid "No data"
-msgstr "暂无数据"
 
 msgid "No dynamic_domain_set plugin in the current config; cannot add a domain rule here."
 msgstr "当前配置中没有 dynamic_domain_set 插件，无法一键添加域名规则。"

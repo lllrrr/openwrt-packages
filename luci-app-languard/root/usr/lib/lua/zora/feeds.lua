@@ -376,6 +376,96 @@ local function load_feeds()
 	return f
 end
 
+M.ADGUARD_PRESETS = {
+	{
+		id = "anti-ad",
+		name = "Anti-AD (CN)",
+		kind = "domain",
+		url = "https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-domains.txt",
+		interval = 86400,
+		desc_zh = "中文高命中广告与追踪过滤，兼顾国内 App 体验",
+		desc_en = "Popular China-focused ad & tracker filter list",
+	},
+	{
+		id = "adguard-dns",
+		name = "AdGuard DNS Filter",
+		kind = "domain",
+		url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+		interval = 86400,
+		desc_zh = "AdGuard 官方 DNS 综合规则（支持 ||domain^ 与 @@ 放行）",
+		desc_en = "Official AdGuard DNS filter (||domain^ & @@ allow rules)",
+	},
+	{
+		id = "hagezi-light",
+		name = "HaGeZi Multi Light",
+		kind = "domain",
+		url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt",
+		interval = 86400,
+		desc_zh = "轻量级低误杀规则，适合低内存路由器",
+		desc_en = "Lightweight low-false-positive list for small routers",
+	},
+}
+
+function M.presets()
+	return ok({ presets = M.ADGUARD_PRESETS })
+end
+
+-- Parse a single line of AdBlock/AdGuard DNS, Hosts, or plain domain syntax.
+-- Returns kind ("block"|"allow"|"comment"|"skip"), domain_or_nil.
+local function parse_adblock_line(line)
+	if type(line) ~= "string" then return "comment", nil end
+	local s = line:gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then return "comment", nil end
+	local c1 = s:sub(1, 1)
+	if c1 == "!" or c1 == "#" or c1 == "[" or s:sub(1, 2) == "//" then
+		return "comment", nil
+	end
+	-- Handle hosts-file entries with trailing inline comments (including "## ...")
+	-- before cosmetic rule detection so valid hosts lines aren't falsely skipped.
+	local h_cand = s:gsub("%s+#.*$", ""):gsub("%s+//.*$", "")
+	local h_dom_pre = h_cand:match("^[0127:%.]+%s+([%w%.%-]+)$")
+	if h_dom_pre then
+		h_dom_pre = h_dom_pre:lower():gsub("%.$", "")
+		if D.is_domain_token(h_dom_pre) then return "block", h_dom_pre end
+		return "skip", nil
+	end
+	-- Cosmetic / scriptlet / regex rules cannot run in DNS
+	if s:find("##", 1, true) or s:find("#@#", 1, true) or s:find("#?#", 1, true)
+		or s:find("#$#", 1, true) or c1 == "/" then
+		return "skip", nil
+	end
+	local is_allow = false
+	if s:sub(1, 2) == "@@" then
+		is_allow = true
+		s = s:sub(3)
+	end
+	-- AdBlock domain rule: ||domain^ or ||domain^$important
+	if s:sub(1, 2) == "||" then
+		local body = s:sub(3)
+		local dollar = body:find("$", 1, true)
+		if dollar then
+			local mods = body:sub(dollar + 1):lower()
+			-- Skip rules carrying client/path/type modifiers that DNS cannot express
+			if mods ~= "" and mods ~= "important" and mods ~= "all" and mods ~= "document" then
+				return "skip", nil
+			end
+			body = body:sub(1, dollar - 1)
+		end
+		body = body:gsub("%^.*$", ""):lower():gsub("^%*?%.?", ""):gsub("%.$", "")
+		if body:find("[/*?]", 1) then return "skip", nil end
+		if D.is_domain_token(body) then
+			return is_allow and "allow" or "block", body
+		end
+		return "skip", nil
+	end
+	if is_allow then return "skip", nil end
+	-- Plain domain fallback (strip inline comments first)
+	s = h_cand
+	local dtok = s:lower():gsub("^%*?%.?", ""):gsub("%.$", "")
+	if D.is_domain_token(dtok) then return "block", dtok end
+	return "skip", nil
+end
+
 local function fetch_feed(fd, ips, now)
 	local tmp = "/tmp/zora-feed." .. tostring(nixio.getpid()) .. ".txt"
 	local raw, why = fetch_raw(fd.url, tmp, 60)
@@ -383,30 +473,59 @@ local function fetch_feed(fd, ips, now)
 	if raw == "" then return nil, "download failed" end
 
 	local is_dom_kind = ((fd.kind or "ip") == "domain")
-	local wanted, dn, n, dn_n, truncated = {}, {}, 0, 0, false
-	for line in raw:gmatch("[^\n]+") do
-		line = line:gsub("#.*$", ""):gsub("//.*$", "")
-		for tok in line:gmatch("[^%s,;\t]+") do
-			local norm = D.normalize_ip(tok)
-			if not is_dom_kind and norm and not feed_skip(norm) and not D.is_trusted_proxy(norm)
-			   and not wanted[norm] then
-				if n >= D.MAX_FEED_IPS then
-					truncated = true
-					break
-				end
-				wanted[norm] = true
-				n = n + 1
-			elseif (fd.kind or "ip") ~= "ip" and not norm then
-				local dtok = tok:lower():gsub("^%*?%.?", ""):gsub("%.$", "")
-				if D.is_domain_token(dtok) and not dn[dtok] then
-					dn[dtok] = true
+	local max_dom = D.MAX_DOMAINS or 20000
+	local wanted, dn, dn_allow = {}, {}, {}
+	local n, dn_n, dn_allow_n, skipped = 0, 0, 0, 0
+	local truncated, dom_truncated = false, false
+
+	for line in raw:gmatch("[^\r\n]+") do
+		if is_dom_kind then
+			local kind, dom = parse_adblock_line(line)
+			if kind == "block" and dom and not dn[dom] then
+				if dn_n < max_dom then
+					dn[dom] = true
 					dn_n = dn_n + 1
+				else
+					dom_truncated = true
+				end
+			elseif kind == "allow" and dom and not dn_allow[dom] then
+				if dn_allow_n < 2000 then
+					dn_allow[dom] = true
+					dn_allow_n = dn_allow_n + 1
+				else
+					skipped = skipped + 1
+					dom_truncated = true
+				end
+			elseif kind == "skip" then
+				skipped = skipped + 1
+			end
+		else
+			line = line:gsub("#.*$", ""):gsub("//.*$", "")
+			for tok in line:gmatch("[^%s,;\t]+") do
+				local norm = D.normalize_ip(tok)
+				if norm and not feed_skip(norm) and not D.is_trusted_proxy(norm) and not wanted[norm] then
+					if n >= D.MAX_FEED_IPS then
+						truncated = true
+						break
+					end
+					wanted[norm] = true
+					n = n + 1
+				elseif (fd.kind or "ip") ~= "ip" and not norm then
+					local dtok = tok:lower():gsub("^%*?%.?", ""):gsub("%.$", "")
+					if D.is_domain_token(dtok) and not dn[dtok] then
+						if dn_n < max_dom then
+							dn[dtok] = true
+							dn_n = dn_n + 1
+						else
+							dom_truncated = true
+						end
+					end
 				end
 			end
+			if truncated then break end
 		end
-		if truncated then break end
 	end
-	if n == 0 and dn_n == 0 then return nil, "nothing usable in feed" end
+	if n == 0 and dn_n == 0 and dn_allow_n == 0 then return nil, "nothing usable in feed" end
 
 	local prev = 0
 	for _, meta in pairs(ips) do
@@ -445,38 +564,87 @@ local function fetch_feed(fd, ips, now)
 	fd.last = now
 	fd.last_count = is_dom_kind and dn_n or #added
 	fd.last_total = is_dom_kind and dn_n or n
-	fd.last_truncated = truncated
+	fd.last_skipped = is_dom_kind and skipped or 0
+	fd.last_allow = is_dom_kind and dn_allow_n or 0
+	fd.last_truncated = truncated or dom_truncated
 	fd.last_error = nil
-	return { added = added, removed = removed, total = fd.last_total, truncated = truncated,
-	         domains = dn }
+	return {
+		added = added, removed = removed, total = fd.last_total,
+		truncated = truncated or dom_truncated,
+		skipped = skipped,
+		domains = dn, domain_allow = dn_allow,
+	}
 end
 
-local function merge_feed_domains(fd, wanted, now)
-	local d = D.load_domains()
-	d.names = type(d.names) == "table" and d.names or {}
-	local allow = type(d.allow) == "table" and d.allow or {}
-	local id = tostring(fd.id)
-	local changed = 0
-	for name, meta in pairs(d.names) do
-		if tostring(meta.feed or "") == id and (not wanted[name] or allow[name]) then
-			d.names[name] = nil
-			changed = changed + 1
+local function with_dom_lock(fn)
+	if D.with_domain_lock then
+		local r1, r2 = D.with_domain_lock(fn)
+		if type(r1) == "table" and r1.success == false and r1.error == "busy, retry" then
+			return nil, r1.error
 		end
+		return r1, r2
 	end
-	local dom_cnt = 0
-	for _ in pairs(d.names) do dom_cnt = dom_cnt + 1 end
-	local max_dom = D.MAX_DOMAINS or 20000
-	for name in pairs(wanted or {}) do
-		if d.names[name] == nil and not allow[name] then
-			if dom_cnt >= max_dom then break end
-			d.names[name] = { since = now, source = "feed", feed = id,
-			                  note = "feed: " .. fd.name }
-			dom_cnt = dom_cnt + 1
-			changed = changed + 1
+	if D.DOMAIN_FILE then
+		local lk = jsonm.lock(D.DOMAIN_FILE, 3)
+		if not lk then return nil, "busy, retry" end
+		local ok_r, r1, r2 = pcall(fn)
+		jsonm.unlock(lk)
+		if not ok_r then return nil, tostring(r1) end
+		return r1, r2
+	end
+	return fn()
+end
+
+-- Keep allowlisted feed entries shadowed in d.names so allow_del restores blocking immediately.
+local function merge_feed_domains(fd, wanted, now, feed_allow)
+	local res, lerr = with_dom_lock(function()
+		local d = D.load_domains()
+		d.names = type(d.names) == "table" and d.names or {}
+		d.allow = type(d.allow) == "table" and d.allow or {}
+		local id = tostring(fd.id)
+		local changed = 0
+		for name, meta in pairs(d.names) do
+			if tostring(meta.feed or "") == id and not (wanted and wanted[name]) then
+				d.names[name] = nil
+				changed = changed + 1
+			end
 		end
-	end
-	if changed > 0 then D.save_domains(d) end
-	return changed
+		local dom_cnt = 0
+		for _ in pairs(d.names) do dom_cnt = dom_cnt + 1 end
+		local max_dom = D.MAX_DOMAINS or 20000
+		local wkeys = {}
+		for name in pairs(wanted or {}) do wkeys[#wkeys + 1] = name end
+		table.sort(wkeys)
+		for _, name in ipairs(wkeys) do
+			if d.names[name] == nil then
+				if dom_cnt >= max_dom then break end
+				d.names[name] = { since = now, source = "feed", feed = id,
+				                  note = "feed: " .. fd.name }
+				dom_cnt = dom_cnt + 1
+				changed = changed + 1
+			end
+		end
+		-- Sync feed-provided @@||allow^ exceptions tagged with feed id
+		for name, meta in pairs(d.allow) do
+			if type(meta) == "table" and tostring(meta.feed or "") == id and (not feed_allow or not feed_allow[name]) then
+				d.allow[name] = nil
+				changed = changed + 1
+			end
+		end
+		local akeys = {}
+		for name in pairs(feed_allow or {}) do akeys[#akeys + 1] = name end
+		table.sort(akeys)
+		for _, name in ipairs(akeys) do
+			if d.allow[name] == nil then
+				d.allow[name] = { since = now, feed = id, note = "feed: " .. fd.name }
+				changed = changed + 1
+			end
+		end
+		if changed > 0 then D.save_domains(d) end
+		return changed
+	end)
+	if res == nil then return 0, lerr end
+	return res
 end
 
 local function refresh_due_feeds(now)
@@ -512,7 +680,13 @@ local function refresh_due_feeds(now)
 		return { id = due.id, name = due.name, error = why }
 	end
 
-	local dch = merge_feed_domains(due, delta.domains, now)
+	local dch, derr = merge_feed_domains(due, delta.domains, now, delta.domain_allow)
+	if derr then
+		due.last_error = derr
+		save_jmap(D.FEEDS_FILE, f)
+		D.lock_release(lk)
+		return { id = due.id, name = due.name, error = derr }
+	end
 	save_jmap(D.FEEDS_FILE, f)
 	D.save_ipstate(ips)
 	D.lock_release(lk)
@@ -525,20 +699,33 @@ end
 
 function M.feedlist()
 	local f = load_feeds()
-	local ips = D.load_ipstate()
+	local ips = D.load_ipstate and D.load_ipstate() or {}
 	local counts = {}
 	for _, meta in pairs(ips) do
 		local id = tostring(meta.feed or "")
 		if id ~= "" then counts[id] = (counts[id] or 0) + 1 end
 	end
+	local dom_counts = {}
+	if D.load_domains then
+		local doms = D.load_domains()
+		for _, meta in pairs((doms and doms.names) or {}) do
+			local id = type(meta) == "table" and tostring(meta.feed or "") or ""
+			if id ~= "" then dom_counts[id] = (dom_counts[id] or 0) + 1 end
+		end
+	end
 	local out = {}
 	for _, fd in ipairs(f.feeds) do
+		local fid = tostring(fd.id)
+		local kind = fd.kind or "ip"
+		local imp = (kind == "domain") and (dom_counts[fid] or 0) or (counts[fid] or 0)
 		out[#out + 1] = { id = fd.id, name = fd.name, url = fd.url,
-		                  enabled = fd.enabled ~= false, imported = counts[tostring(fd.id)] or 0,
+		                  enabled = fd.enabled ~= false, imported = imp,
 		                  last = fd.last, last_count = fd.last_count,
 		                  interval = tonumber(fd.interval) or 0,
-		                  kind = fd.kind or "ip", cls = fd.cls,
+		                  kind = kind, cls = fd.cls,
 		                  last_error = fd.last_error,
+		                  skipped = tonumber(fd.last_skipped) or 0,
+		                  allow_count = tonumber(fd.last_allow) or 0,
 		                  total = fd.last_total, truncated = fd.last_truncated }
 	end
 	return { success = true, running = true, feeds = out }
@@ -580,6 +767,31 @@ function M.feeddel(id)
 	local lk = D.lock_acquire(D.IPSTATE_FILE, 10)
 	if not lk then return err("busy, retry") end
 
+	-- Acquire domain lock and prune domains BEFORE removing the feed record so a busy
+	-- domain lock never leaves orphaned feed rules behind after returning busy.
+	local dchanged, derr = with_dom_lock(function()
+		local doms = D.load_domains()
+		local ch = 0
+		for name, meta in pairs(doms.names or {}) do
+			if type(meta) == "table" and tostring(meta.feed or "") == tostring(id) then
+				doms.names[name] = nil
+				ch = ch + 1
+			end
+		end
+		for name, meta in pairs(doms.allow or {}) do
+			if type(meta) == "table" and tostring(meta.feed or "") == tostring(id) then
+				doms.allow[name] = nil
+				ch = ch + 1
+			end
+		end
+		if ch > 0 then D.save_domains(doms) end
+		return ch
+	end)
+	if dchanged == nil then
+		D.lock_release(lk)
+		return err(derr or "busy, retry")
+	end
+
 	f.feeds = keep
 	if gone and gone.url then
 		local path = gone.url:match("^file://(/etc/zora/uploads/[A-Za-z0-9][A-Za-z0-9._-]*)$")
@@ -596,16 +808,7 @@ function M.feeddel(id)
 	D.save_ipstate(ips)
 	D.lock_release(lk)
 
-	local doms = D.load_domains()
-	local dchanged = 0
-	for name, meta in pairs(doms.names) do
-		if tostring(meta.feed or "") == tostring(id) then
-			doms.names[name] = nil
-			dchanged = dchanged + 1
-		end
-	end
-	if dchanged > 0 then
-		D.save_domains(doms)
+	if (tonumber(dchanged) or 0) > 0 then
 		D.apply_domains()
 	end
 
@@ -672,7 +875,13 @@ function M.feedrefresh(id)
 		return err(why)
 	end
 
-	local dch = merge_feed_domains(fd, delta.domains, os.time())
+	local dch, derr = merge_feed_domains(fd, delta.domains, os.time(), delta.domain_allow)
+	if derr then
+		fd.last_error = derr
+		save_jmap(D.FEEDS_FILE, f)
+		D.lock_release(lk)
+		return err(derr)
+	end
 	save_jmap(D.FEEDS_FILE, f)
 	D.save_ipstate(ips)
 	D.lock_release(lk)
@@ -681,6 +890,7 @@ function M.feedrefresh(id)
 	if dch > 0 then D.apply_domains() end
 	return { success = true, running = true, added = #delta.added,
 	         removed = #delta.removed, total = delta.total, domains = dch,
+	         skipped = delta.skipped or 0,
 	         truncated = delta.truncated, cap = D.MAX_FEED_IPS }
 end
 
@@ -699,6 +909,7 @@ function M.feedset(id, interval)
 end
 
 M.feed_skip = feed_skip
+M.parse_adblock_line = parse_adblock_line
 M.parse_domain_list = parse_domain_list
 M.merge_app_feed = merge_app_feed
 M.geosite_categories = geosite_categories

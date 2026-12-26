@@ -31,6 +31,11 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.5.2] - 2026-12-26
+
+### Removed
+- Statistics: remove the "routing share over time" trend block entirely. The page now shows four summary blocks and makes only two RPCs per window (`stats_summary` + `recorder_stats('plugins')`) instead of five, eliminating the three sliced summary queries and their core API load.
+
 ## [0.5.1] - 2026-12-26
 
 ### Fixed

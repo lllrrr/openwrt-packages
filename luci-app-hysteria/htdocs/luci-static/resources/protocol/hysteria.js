@@ -85,9 +85,10 @@ function write_keepalive(section_id, value) {
  *   "2001:db8::1:443" does not read as an address.
  *
  * @param {*} value One server address as typed or as stored.
+ * @param {?string} [hop_port] Uniform port-hop replacement when port hopping is active.
  * @returns {?string} The key, or null for an empty value.
  */
-function server_key(value) {
+function server_key(value, hop_port) {
 	var s = (value == null) ? '' : String(value).trim(),
 	    host, port, i;
 
@@ -114,9 +115,48 @@ function server_key(value) {
 	}
 
 	host = host.toLowerCase();
+	if (typeof hop_port == 'string' && hop_port != '')
+		port = hop_port;
 
 	return '%s:%s'.format((host.indexOf(':') < 0) ? host : '[%s]'.format(host),
 	                      (port == '') ? '443' : port);
+}
+
+function option_value(map, section_id, name) {
+	var opt = (map && typeof map.lookupOption == 'function')
+		? map.lookupOption(name, section_id)?.[0]
+		: null;
+
+	if (opt && typeof opt.formvalue == 'function')
+		return opt.formvalue(section_id);
+
+	return uci.get('network', section_id, name);
+}
+
+function form_hop_port(map, section_id) {
+	var enabled = option_value(map, section_id, 'port_hop_enabled'),
+	    range;
+
+	if (enabled != '1')
+		return null;
+
+	range = option_value(map, section_id, 'port_hop_range');
+	range = (range == null) ? '' : String(range).trim();
+
+	return (range != '') ? range : '*';
+}
+
+function uci_hop_port(section_id) {
+	var enabled = uci.get('network', section_id, 'port_hop_enabled'),
+	    range;
+
+	if (enabled != '1')
+		return null;
+
+	range = uci.get('network', section_id, 'port_hop_range');
+	range = (range == null) ? '' : String(range).trim();
+
+	return (range != '') ? range : '*';
 }
 
 /* Every address this interface would dial, as the form currently stands: the
@@ -130,8 +170,8 @@ function server_key(value) {
  * because a validator runs once as its own widget is created, when the other
  * field may not have been rendered yet. */
 function form_servers(map, section_id) {
-	var s = map.lookupOption('server', section_id)?.[0]?.formvalue(section_id),
-	    e = map.lookupOption('extra_server', section_id)?.[0]?.formvalue(section_id);
+	var s = option_value(map, section_id, 'server'),
+	    e = option_value(map, section_id, 'extra_server');
 
 	return [].concat(s || [], e || []);
 }
@@ -151,13 +191,14 @@ function uci_servers(section_id) {
  * that the name of a concentrator can be equal to.
  *
  * @param {Array<*>} list Server addresses.
+ * @param {?string} [hop_port] Uniform port-hop replacement when active.
  * @returns {string[]} The repeated keys.
  */
-function duplicate_servers(list) {
+function duplicate_servers(list, hop_port) {
 	var seen = [], dup = [], i, k;
 
 	for (i = 0; i < list.length; i++) {
-		k = server_key(list[i]);
+		k = server_key(list[i], hop_port);
 		if (k == null)
 			continue;
 		if (seen.indexOf(k) < 0)
@@ -167,6 +208,257 @@ function duplicate_servers(list) {
 	}
 
 	return dup;
+}
+
+function is_valid_port(s) {
+	var n;
+
+	if (!/^[1-9]\d{0,4}$/.test(s))
+		return false;
+
+	n = parseInt(s, 10);
+
+	return (n >= 1 && n <= 65535);
+}
+
+function is_valid_ipv4(s) {
+	var parts, i, n;
+
+	if (typeof s != 'string' || s == '0.0.0.0')
+		return false;
+
+	parts = s.split('.');
+	if (parts.length != 4)
+		return false;
+
+	for (i = 0; i < 4; i++) {
+		if (!/^(0|[1-9]\d{0,2})$/.test(parts[i]))
+			return false;
+		n = parseInt(parts[i], 10);
+		if (n < 0 || n > 255)
+			return false;
+	}
+
+	return true;
+}
+
+function is_valid_ipv6(s) {
+	var parts, groups, left, right, i;
+
+	if (typeof s != 'string' || s == '' || s.indexOf(':') < 0)
+		return false;
+
+	if (/^::0*$/.test(s) || /^0(:0){7}$/.test(s))
+		return false;
+
+	if (s.indexOf(':::') > -1)
+		return false;
+
+	parts = s.split('::');
+	if (parts.length > 2)
+		return false;
+
+	if (parts.length == 2) {
+		left = (parts[0] == '') ? [] : parts[0].split(':');
+		right = (parts[1] == '') ? [] : parts[1].split(':');
+		if (left.length + right.length >= 8)
+			return false;
+		groups = left.concat(right);
+	}
+	else {
+		groups = s.split(':');
+		if (groups.length != 8)
+			return false;
+	}
+
+	for (i = 0; i < groups.length; i++)
+		if (!/^[0-9A-Fa-f]{1,4}$/.test(groups[i]))
+			return false;
+
+	return true;
+}
+
+function is_valid_domain(s) {
+	var h, labels, i, allNum = true;
+
+	if (typeof s != 'string' || s.length == 0 || s.length > 253)
+		return false;
+
+	h = s.endsWith('.') ? s.slice(0, -1) : s;
+	if (h == '')
+		return false;
+
+	labels = h.split('.');
+	for (i = 0; i < labels.length; i++) {
+		if (labels[i].length == 0 || labels[i].length > 63)
+			return false;
+		if (!/^[A-Za-z0-9-]+$/.test(labels[i]) || labels[i].startsWith('-') || labels[i].endsWith('-'))
+			return false;
+		if (!/^\d+$/.test(labels[i]))
+			allNum = false;
+	}
+
+	return !allNum;
+}
+
+function validate_dns_server(section_id, value) {
+	var spec = (value == null) ? '' : String(value).trim(),
+	    allowDomain = false, scheme, authority, slash, path, closeIdx, host, port;
+
+	if (spec == '')
+		return true;
+
+	if (/[\s?#@]/.test(spec))
+		return hy.REASONS.DNS_SERVER_INVALID;
+
+	if (spec.indexOf('://') > -1) {
+		scheme = spec.substring(0, spec.indexOf('://')).toLowerCase();
+		authority = spec.substring(spec.indexOf('://') + 3);
+		if (scheme == 'udp' || scheme == 'tcp') {
+			allowDomain = false;
+			if (authority.endsWith('/'))
+				authority = authority.slice(0, -1);
+			if (authority.indexOf('/') > -1)
+				return hy.REASONS.DNS_SERVER_INVALID;
+		}
+		else if (scheme == 'tls') {
+			allowDomain = true;
+			if (authority.endsWith('/'))
+				authority = authority.slice(0, -1);
+			if (authority.indexOf('/') > -1)
+				return hy.REASONS.DNS_SERVER_INVALID;
+		}
+		else if (scheme == 'https') {
+			allowDomain = true;
+			slash = authority.indexOf('/');
+			if (slash > -1) {
+				path = authority.substring(slash);
+				authority = authority.substring(0, slash);
+				if (path == '')
+					return hy.REASONS.DNS_SERVER_INVALID;
+			}
+		}
+		else {
+			return hy.REASONS.DNS_SERVER_INVALID;
+		}
+	}
+	else {
+		authority = spec;
+		allowDomain = false;
+	}
+
+	if (authority == '')
+		return hy.REASONS.DNS_SERVER_INVALID;
+
+	if (authority.startsWith('[')) {
+		closeIdx = authority.indexOf(']');
+		if (closeIdx < 0)
+			return hy.REASONS.DNS_SERVER_INVALID;
+		host = authority.substring(1, closeIdx);
+		if (!is_valid_ipv6(host))
+			return hy.REASONS.DNS_SERVER_INVALID;
+		if (closeIdx == authority.length - 1)
+			return true;
+		if (authority.charAt(closeIdx + 1) != ':' || !is_valid_port(authority.substring(closeIdx + 2)))
+			return hy.REASONS.DNS_SERVER_INVALID;
+		return true;
+	}
+
+	if (authority.indexOf(':') != authority.lastIndexOf(':'))
+		return is_valid_ipv6(authority) ? true : hy.REASONS.DNS_SERVER_INVALID;
+
+	if (authority.indexOf(':') > -1) {
+		host = authority.substring(0, authority.indexOf(':'));
+		port = authority.substring(authority.indexOf(':') + 1);
+		if (!is_valid_port(port))
+			return hy.REASONS.DNS_SERVER_INVALID;
+	}
+	else {
+		host = authority;
+	}
+
+	if (is_valid_ipv4(host))
+		return true;
+
+	if (allowDomain && is_valid_domain(host))
+		return true;
+
+	return hy.REASONS.DNS_SERVER_INVALID;
+}
+
+function validate_port_hop_range(section_id, value) {
+	var spec = (value == null) ? '' : String(value).trim(),
+	    segs, i, parts, lo, hi, total = 0;
+
+	if (spec == '')
+		return (option_value(this.map, section_id, 'port_hop_enabled') == '1')
+			? hy.REASONS.PORT_HOP_RANGE_MISSING
+			: true;
+
+	if (!/^[0-9,-]+$/.test(spec) || spec.startsWith(',') || spec.endsWith(',') || spec.indexOf(',,') > -1)
+		return hy.REASONS.PORT_HOP_RANGE_INVALID;
+
+	segs = spec.split(',');
+	for (i = 0; i < segs.length; i++) {
+		parts = segs[i].split('-');
+		if (parts.length == 1) {
+			if (!is_valid_port(parts[0]))
+				return hy.REASONS.PORT_HOP_RANGE_INVALID;
+			total += 1;
+		}
+		else if (parts.length == 2) {
+			if (!is_valid_port(parts[0]) || !is_valid_port(parts[1]))
+				return hy.REASONS.PORT_HOP_RANGE_INVALID;
+			lo = parseInt(parts[0], 10);
+			hi = parseInt(parts[1], 10);
+			if (lo > hi)
+				return hy.REASONS.PORT_HOP_RANGE_INVALID;
+			total += (hi - lo + 1);
+		}
+		else {
+			return hy.REASONS.PORT_HOP_RANGE_INVALID;
+		}
+	}
+
+	return (total >= 2) ? true : hy.REASONS.PORT_HOP_RANGE_INVALID;
+}
+
+function parse_duration_seconds(raw) {
+	var m = /^([1-9]\d{0,5})([smh]?)$/.exec(raw), n, mult = 1;
+
+	if (!m)
+		return null;
+
+	n = parseInt(m[1], 10);
+	if (m[2] == 'm')
+		mult = 60;
+	else if (m[2] == 'h')
+		mult = 3600;
+
+	return n * mult;
+}
+
+function validate_hop_interval(section_id, value) {
+	var spec = (value == null) ? '' : String(value).trim(),
+	    parts, lo, hi;
+
+	if (spec == '')
+		return true;
+
+	parts = spec.split('-');
+	if (parts.length == 1) {
+		lo = parse_duration_seconds(parts[0]);
+		return (lo != null && lo >= 5) ? true : hy.REASONS.HOP_INTERVAL_INVALID;
+	}
+	if (parts.length == 2) {
+		lo = parse_duration_seconds(parts[0]);
+		hi = parse_duration_seconds(parts[1]);
+		return (lo != null && hi != null && lo >= 5 && lo <= hi)
+			? true
+			: hy.REASONS.HOP_INTERVAL_INVALID;
+	}
+
+	return hy.REASONS.HOP_INTERVAL_INVALID;
 }
 
 /**
@@ -199,13 +491,14 @@ function duplicate_servers(list) {
  * @returns {(boolean|string)} True, or the sentence of the refusal.
  */
 function validate_unique_servers(section_id) {
-	var dup = duplicate_servers(form_servers(this.map, section_id)),
+	var hop = form_hop_port(this.map, section_id),
+	    dup = duplicate_servers(form_servers(this.map, section_id), hop),
 	    configured;
 
 	if (!dup.length)
 		return true;
 
-	configured = duplicate_servers(uci_servers(section_id));
+	configured = duplicate_servers(uci_servers(section_id), uci_hop_port(section_id));
 	dup = dup.filter(function(k) { return configured.indexOf(k) < 0; });
 
 	if (!dup.length)
@@ -214,21 +507,15 @@ function validate_unique_servers(section_id) {
 	return _('Already configured on this interface: %s. An address with no port is compared as port 443, and a hostname is compared without regard to case. Two links to one concentrator is a valid configuration, but this page will not create one — set it with "uci add_list" on this interface if that is what you want.').format(dup.join(', '));
 }
 
-/* Re-run the check on both fields whenever either changes.
- *
- * A LuCI validator is bound to its own widget and is not re-run when a different
- * field is what made it wrong: adding a list row that repeats the server above
- * leaves the "Server address" field holding a verdict it reached before that row
- * existed, and the save consults the stored verdict rather than asking again.
- * Adding a row with the list's own button is the case that needs this most,
- * since it involves neither a keystroke nor a blur on the field being validated.
- *
- * Guarded rather than assumed: triggerValidation is not in every LuCI this
- * package installs onto, and where it is missing the check still fires on the
- * field being typed into, which is the ordinary case. */
-function revalidate_servers(peer) {
+function revalidate_servers(peers) {
+	var names = Array.isArray(peers) ? peers : [ peers ];
+
 	return function(ev, section_id) {
-		var opts = [ this, this.map.lookupOption(peer, section_id)?.[0] ], i;
+		var opts = [ this ], i;
+
+		if (this.map && typeof this.map.lookupOption == 'function')
+			for (i = 0; i < names.length; i++)
+				opts.push(this.map.lookupOption(names[i], section_id)?.[0]);
 
 		for (i = 0; i < opts.length; i++)
 			if (opts[i] && typeof opts[i].triggerValidation == 'function')
@@ -511,6 +798,35 @@ return network.registerProtocol('hysteria', {
 		o.validate = validate_unique_servers;
 		o.onchange = revalidate_servers('server');
 
+		o = s.taboption('general', form.Flag, 'dns_discovery', _('Use DNS service discovery'),
+			_('Resolve all <code>A</code> and <code>AAAA</code> records of configured server domain names at connect and reconnect time, bundling every healthy discovered server up to 16 links.'));
+		o.default = o.disabled;
+
+		o = s.taboption('general', form.Value, 'dns_server', _('Service discovery DNS server override'),
+			_('Optional DNS server used <strong>only</strong> to resolve Hysteria server domain names during service discovery above; system and tunnel DNS are untouched. Accepts an IP address with optional port (<code>8.8.8.8</code>, <code>127.0.0.1:5335</code>, <code>[2606:4700:4700::1111]:53</code>), <code>udp://IP[:port]</code>, <code>tcp://IP[:port]</code>, <code>tls://host[:port]</code>, or <code>https://host[:port][/path]</code>. Leave empty to use the router\'s system resolver.'));
+		o.placeholder = '8.8.8.8 or https://1.1.1.1/dns-query';
+		o.depends('dns_discovery', '1');
+		o.validate = validate_dns_server;
+
+		o = s.taboption('general', form.Flag, 'port_hop_enabled', _('Enable port hopping'),
+			_('Hop across a UDP port range uniformly on every configured and DNS-discovered server, replacing any individual port specified on a server address.'));
+		o.default = o.disabled;
+		o.onchange = revalidate_servers([ 'server', 'extra_server', 'port_hop_range' ]);
+
+		o = s.taboption('general', form.Value, 'port_hop_range', _('Port hop range'),
+			_('UDP port range or comma-separated ports/ranges applied equally to all servers (for example, <code>20000-50000</code> or <code>443,20000-30000</code>). Replaces every server\'s port.'));
+		o.placeholder = '20000-50000';
+		o.rmempty = false;
+		o.depends('port_hop_enabled', '1');
+		o.validate = validate_port_hop_range;
+		o.onchange = revalidate_servers([ 'server', 'extra_server' ]);
+
+		o = s.taboption('general', form.Value, 'hop_interval', _('Port hop interval'),
+			_('How often each link hops to a new UDP port: a single duration of at least <code>5s</code> (for example, <code>30s</code>) or a randomized range (for example, <code>10s-30s</code>). Leave empty for <code>30s</code>.'));
+		o.placeholder = '10s-30s';
+		o.depends('port_hop_enabled', '1');
+		o.validate = validate_hop_interval;
+
 		/* Shared by every link, and that is not merely a simplification. The
 		 * concentrator chooses an LNS by hashing this identity, which is what makes
 		 * two independent concentrators pick the same one; two identities can hash
@@ -585,9 +901,16 @@ return network.registerProtocol('hysteria', {
 		 * this override is single-server only, and the proto handler refuses it
 		 * alongside additional servers rather than let all but one link fail. */
 		o = s.taboption('advanced', form.Value, 'camouflage_server_ip', _('Camouflage server IP'),
-			_('The concentrator\'s own public address, as an IP rather than a name. <strong>Normally leave this empty</strong>: it is taken from the server address this link dials, which is what lets one configuration cover a bundle whose links each cross a different concentrator. Fill it in only for a single-server link whose address resolves to something the concentrator does not know itself as — split-horizon DNS, or a load balancer in front. It cannot be used together with additional servers.'));
+			_('The concentrator\'s own public address, as an IP rather than a name. <strong>Normally leave this empty</strong>: it is taken from the server address this link dials, which is what lets one configuration cover a bundle whose links each cross a different concentrator. Fill it in only for a single-server link whose address resolves to something the concentrator does not know itself as — split-horizon DNS, or a load balancer in front. It cannot be used together with additional servers or DNS service discovery.'));
 		o.datatype = 'ipaddr';
 		o.depends({ camouflage_enabled: '1' });
+		o.validate = function(section_id, value) {
+			if (value == null || String(value).trim() == '')
+				return true;
+			if (option_value(this.map, section_id, 'dns_discovery') == '1')
+				return hy.REASONS.CAMOUFLAGE_SERVER_IP_MULTILINK;
+			return true;
+		};
 
 		/* --- advanced: the PPP link itself --- */
 
@@ -688,7 +1011,14 @@ return network.registerProtocol('hysteria', {
 		o.depends('multilink', '1');
 
 		o = s.taboption('advanced', form.Value, 'config_file', _('Custom configuration file'),
-			_('Use this YAML file verbatim instead of generating one, for anything this page does not cover. It must set <code>ppp.mode: nospawn</code>, otherwise the client spawns its own pppd and the interface will not come up. When set, every setting above except the PPP account is ignored, and it cannot be combined with additional servers: the file names one server, and the other links have nowhere to take their address from.'));
+			_('Use this YAML file verbatim instead of generating one, for anything this page does not cover. It must set <code>ppp.mode: nospawn</code>, otherwise the client spawns its own pppd and the interface will not come up. When set, every setting above except the PPP account is ignored, and it cannot be combined with additional servers or DNS service discovery: the file names one server, and the other links have nowhere to take their address from.'));
 		o.datatype = 'file';
+		o.validate = function(section_id, value) {
+			if (value == null || String(value).trim() == '')
+				return true;
+			if (option_value(this.map, section_id, 'dns_discovery') == '1')
+				return hy.REASONS.MLPPP_CONFIG_FILE_CONFLICT;
+			return true;
+		};
 	}
 });

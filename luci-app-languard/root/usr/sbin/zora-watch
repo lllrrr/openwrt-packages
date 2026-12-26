@@ -101,6 +101,21 @@ run_lowprio() {
 	fi
 }
 
+# Matches zora/json.lua load_features() semantics for dns_learn.
+dns_learn_enabled() {
+	if [ -f /etc/zora/features.json ]; then
+		grep -Eq '"dns_learn"[[:space:]]*:[[:space:]]*false' /etc/zora/features.json 2>/dev/null && return 1
+		grep -Eq '"dns_learn"[[:space:]]*:[[:space:]]*true' /etc/zora/features.json 2>/dev/null && return 0
+		grep -Eq '"profile"[[:space:]]*:[[:space:]]*"light"' /etc/zora/features.json 2>/dev/null && return 1
+		grep -Eq '"profile"[[:space:]]*:[[:space:]]*"full"' /etc/zora/features.json 2>/dev/null && return 0
+	fi
+	for _m in /etc/zora/domains.json /etc/zora/apps.json /etc/zora/feeds.json \
+		/etc/zora/gameqos.json /etc/zora/domainblock.json; do
+		[ -e "$_m" ] && return 0
+	done
+	return 1
+}
+
 # Terminate zora-dnslearn and its dedicated br-lan UDP/53 tcpdump helper.
 # Needed because procd SIGKILL or wrapper shells can orphan both processes.
 kill_dnslearn() {
@@ -302,6 +317,12 @@ main() {
 			c=""
 			trap '[ -n "$c" ] && kill "$c" 2>/dev/null; kill_dnslearn; exit 0' TERM INT
 			while :; do
+				# Plug-and-play gate: skip spawning tcpdump/dnslearn when dns_learn is off (or implicit Light)
+				if ! dns_learn_enabled; then
+					kill_dnslearn
+					sleep 15
+					continue
+				fi
 				# exec replaces the subshell so $c is the lua PID directly, not a wrapper shell
 				(
 					if command -v ionice >/dev/null 2>&1; then
@@ -311,6 +332,14 @@ main() {
 					fi
 				) >/dev/null 2>&1 &
 				c=$!
+				while kill -0 "$c" 2>/dev/null; do
+					if ! dns_learn_enabled; then
+						kill "$c" 2>/dev/null || true
+						kill_dnslearn
+						break
+					fi
+					sleep 5
+				done
 				wait "$c" 2>/dev/null
 				c=""
 				sleep 5

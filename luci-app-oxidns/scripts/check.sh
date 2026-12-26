@@ -260,27 +260,22 @@ if grep -qE 'pidof oxidns|pgrep -x oxidns' "$RPCD_SRC"; then
 	echo "error: process discovery must not use pidof/pgrep, only /proc" >&2
 	exit 1
 fi
-# [Statistics view] five summary blocks, three time windows, no in-page nav.
+# [Statistics view] four summary blocks, three time windows, no in-page nav.
 STATS='htdocs/luci-static/resources/view/oxidns/metrics.js'
 for S_TOKEN in "key: '30m', label: _('30 min')" "key: '1h',  label: _('1 hour')" \
 	"key: '4h',  label: _('4 hours')" "01 Routing share (exclusive)" \
 	"02 Upstream stats (success rate)" "03 Cache statistics by instance" \
-	"04 Abroad-to-CN & dynamic learning" "05 Routing share over time" \
+	"04 Abroad-to-CN & dynamic learning" \
 	"tag: 'log_cn_apple_req'" "'quad9_dot_1': 'quad9_dot_abroad'" \
 	"callSummary(range.since, range.until)" \
 	"callStats('plugins', range.since, range.until)" \
 	"shell.wrap('metrics', host)"; do
 	grep -qF "$S_TOKEN" "$STATS" || { echo "statistics view missing: $S_TOKEN" >&2; exit 1; }
 done
-if grep -qE "key: '(10m|15m|24h)'|setView\(|ox-viewsel" "$STATS"; then
-	echo "statistics view still carries old metrics navigation or windows" >&2
+if grep -qE "key: '(10m|15m|24h)'|setView\(|ox-viewsel|buildTrend|stats_summary_slice" "$STATS"; then
+	echo "statistics view still carries old metrics navigation or trend slices" >&2
 	exit 1
 fi
-awk '/^function buildTrendSvg\(/{f=1} f{print} f&&/^\}/{exit}' "$STATS" |
-	grep -qF 'createElementNS' || {
-	echo "statistics trend chart must create SVG elements in the SVG namespace" >&2
-	exit 1
-}
 grep -q 'addRuleDialog' htdocs/luci-static/resources/view/oxidns/parts/plugins.js
 grep -q 'function downloadCsv' htdocs/luci-static/resources/view/oxidns/parts/records.js
 grep -q '.oxidns-ui .route-badge{' htdocs/luci-static/resources/view/oxidns/styles.js

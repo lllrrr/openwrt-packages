@@ -28,13 +28,7 @@ msgstr ""
 msgid "04 Abroad-to-CN & dynamic learning"
 msgstr ""
 
-msgid "05 Routing share over time"
-msgstr ""
-
 msgid "4 hours"
-msgstr ""
-
-msgid "Abroad / CN / Other by time bucket"
 msgstr ""
 
 msgid "Abroad / prewarm"
@@ -60,10 +54,6 @@ msgid "Cache entries refilled before expiry"
 msgstr ""
 msgid "Cache statistics (detail + total)"
 msgstr ""
-
-msgid "Computed by segmented stats_summary queries; no core changes required."
-msgstr ""
-
 
 msgid "DNS replies (answered)"
 msgstr ""
@@ -113,9 +103,6 @@ msgid "Requests served directly via learned CN domains"
 msgstr ""
 
 msgid "Role"
-msgstr ""
-
-msgid "Routing share trend"
 msgstr ""
 
 msgid "Selected recorder window, max 10,000 / 24h"
@@ -966,9 +953,6 @@ msgid "No credential file is configured."
 msgstr ""
 
 msgid "No credentials configured"
-msgstr ""
-
-msgid "No data"
 msgstr ""
 
 msgid "No dynamic_domain_set plugin in the current config; cannot add a domain rule here."

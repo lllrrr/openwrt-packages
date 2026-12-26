@@ -19,6 +19,7 @@ var fmtMbps = zrpc.fmtMbps;
 var fmtUptime = zrpc.fmtUptime;
 var fmtTime = zrpc.fmtTime;
 var toast = zrpc.toast;
+var SVG_LIVE_PLAY = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 
 function T(key, vars) {
 	return zi18n.t(key, vars);
@@ -30,6 +31,49 @@ function isEn() {
 
 function Ltxt(zh, en) {
 	return zi18n.isEn() ? en : zh;
+}
+
+function clearTransientAnim(el, classes) {
+	if (!el) return;
+	if (el._zoraAnimStop) {
+		el._zoraAnimStop();
+		el._zoraAnimStop = null;
+	}
+	if (classes && classes.length) {
+		for (var i = 0; i < classes.length; i++)
+			el.classList.remove(classes[i]);
+	}
+}
+
+function triggerTransientAnim(el, cls, allClasses, fallbackMs) {
+	if (!el) return;
+	var list = allClasses || (cls ? [cls] : []);
+	clearTransientAnim(el, list);
+	if (!cls) return;
+	void el.offsetWidth;
+	el.classList.add(cls);
+	var done = false;
+	var timer = 0;
+	var onAnim = function(ev) {
+		if (ev && ev.target !== el) return;
+		finish();
+	};
+	var finish = function() {
+		if (done) return;
+		done = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = 0;
+		}
+		el.removeEventListener('animationend', onAnim);
+		el.removeEventListener('animationcancel', onAnim);
+		if (el._zoraAnimStop === finish) el._zoraAnimStop = null;
+		el.classList.remove(cls);
+	};
+	el._zoraAnimStop = finish;
+	el.addEventListener('animationend', onAnim);
+	el.addEventListener('animationcancel', onAnim);
+	timer = setTimeout(finish, fallbackMs || 260);
 }
 
 var APP_NAME_OVERRIDES = {
@@ -1069,12 +1113,8 @@ return view.extend({
 		if (surfaceChanged) {
 			var activeWrap = (nextSurf === 'settings') ? this.settingsWrapEl : this.dashWrapEl;
 			var inactiveWrap = (nextSurf === 'settings') ? this.dashWrapEl : this.settingsWrapEl;
-			if (inactiveWrap) inactiveWrap.classList.remove('zora-sec-enter');
-			if (activeWrap) {
-				activeWrap.classList.remove('zora-sec-enter');
-				void activeWrap.offsetWidth;
-				activeWrap.classList.add('zora-sec-enter');
-			}
+			if (inactiveWrap) clearTransientAnim(inactiveWrap, ['zora-sec-enter']);
+			if (activeWrap) triggerTransientAnim(activeWrap, 'zora-sec-enter', ['zora-sec-enter'], 260);
 		}
 
 		if (nextSurf === 'settings') {
@@ -1756,22 +1796,32 @@ return view.extend({
 								self.updateClientsWidget();
 							}
 						}, E('span', { 'id': 'zora-cl-filter-lbl' }, T('common.all'))),
-						E('button', {
-							'type': 'button',
-							'class': 'micro-pill is-live tabular',
-							'id': 'zora-live-toggle',
-							'click': function() {
-								self.livePaused = !self.livePaused;
-								self.updateClientsHeader();
-								self.updateOrbCard();
-								toast(self.livePaused
-									? Ltxt('已暂停实时采样', 'Live sampling paused')
-									: Ltxt('已恢复 ' + self.pollSec + 's 实时采样', 'Resumed ' + self.pollSec + 's live sampling'));
-							}
-						}, [
-							E('span', { 'class': 'status-dot', 'id': 'zora-live-dot' }),
-							E('span', { 'id': 'zora-live-lbl' }, self.pollSec + 's ' + T('common.live'))
-						])
+						(function() {
+							var initTip = self.livePaused
+								? Ltxt('已暂停，点击恢复实时刷新', 'Paused — click to resume live updates')
+								: Ltxt('点击暂停实时刷新', 'Click to pause live updates');
+							var btn = E('button', {
+								'type': 'button',
+								'class': 'micro-pill ' + (self.livePaused ? 'is-paused' : 'is-live') + ' tabular',
+								'id': 'zora-live-toggle',
+								'title': initTip,
+								'aria-label': initTip,
+								'aria-pressed': self.livePaused ? 'true' : 'false',
+								'click': function() {
+									self.livePaused = !self.livePaused;
+									self.updateClientsHeader();
+									self.updateOrbCard();
+									toast(self.livePaused
+										? Ltxt('已暂停实时采样', 'Live sampling paused')
+										: Ltxt('已恢复 ' + self.pollSec + 's 实时采样', 'Resumed ' + self.pollSec + 's live sampling'));
+								}
+							});
+							btn.innerHTML = self.livePaused
+								? (SVG_LIVE_PLAY + '<span id="zora-live-lbl">' + esc(T('common.paused')) + '</span>')
+								: ('<span class="status-dot" id="zora-live-dot" aria-hidden="true"></span><span id="zora-live-lbl">' + esc(self.pollSec + 's ' + T('common.live')) + '</span>');
+							btn._liveSig = (self.livePaused ? '1' : '0') + '|' + self.pollSec + '|' + zi18n.getLang();
+							return btn;
+						})()
 					])
 				]),
 				E('div', { 'class': 'bento-body' }, [
@@ -2417,12 +2467,25 @@ return view.extend({
 		var sortEl = this.byId('zora-clients-sort');
 		if (sortEl && sortEl.value !== this.clientsSort) sortEl.value = this.clientsSort;
 
-		var dotEl = this.byId('zora-live-dot');
-		var lblEl = this.byId('zora-live-lbl');
 		var liveBtn = this.byId('zora-live-toggle');
-		if (dotEl) dotEl.classList.toggle('is-paused', this.livePaused);
-		setTextIf(lblEl, this.livePaused ? T('common.paused') : (this.pollSec + 's ' + T('common.live')));
-		if (liveBtn) liveBtn.classList.toggle('is-live', !this.livePaused);
+		if (liveBtn) {
+			var liveTip = this.livePaused
+				? Ltxt('已暂停，点击恢复实时刷新', 'Paused — click to resume live updates')
+				: Ltxt('点击暂停实时刷新', 'Click to pause live updates');
+			liveBtn.classList.toggle('is-live', !this.livePaused);
+			liveBtn.classList.toggle('is-paused', !!this.livePaused);
+			liveBtn.classList.remove('is-active');
+			setTitleIf(liveBtn, liveTip);
+			setAttrIf(liveBtn, 'aria-label', liveTip);
+			setAttrIf(liveBtn, 'aria-pressed', this.livePaused ? 'true' : 'false');
+			var liveSig = (this.livePaused ? '1' : '0') + '|' + this.pollSec + '|' + zi18n.getLang();
+			if (liveBtn._liveSig !== liveSig || !liveBtn.childNodes.length) {
+				liveBtn.innerHTML = this.livePaused
+					? (SVG_LIVE_PLAY + '<span id="zora-live-lbl">' + esc(T('common.paused')) + '</span>')
+					: ('<span class="status-dot" id="zora-live-dot" aria-hidden="true"></span><span id="zora-live-lbl">' + esc(this.pollSec + 's ' + T('common.live')) + '</span>');
+				liveBtn._liveSig = liveSig;
+			}
+		}
 
 		var filterBtn = this.byId('zora-cl-filter-btn');
 		var fltLbl = this.byId('zora-cl-filter-lbl');
@@ -4845,11 +4908,8 @@ return view.extend({
 		}
 		var bodyEl = document.getElementById('zora-insp-body');
 		if (bodyEl) {
-			bodyEl.classList.remove('zora-insp-push', 'zora-insp-pop');
-			if (dir === 'push' || dir === 'pop') {
-				void bodyEl.offsetWidth;
-				bodyEl.classList.add(dir === 'push' ? 'zora-insp-push' : 'zora-insp-pop');
-			}
+			var animCls = (dir === 'push') ? 'zora-insp-push' : ((dir === 'pop') ? 'zora-insp-pop' : '');
+			triggerTransientAnim(bodyEl, animCls, ['zora-insp-push', 'zora-insp-pop'], 260);
 		}
 	},
 

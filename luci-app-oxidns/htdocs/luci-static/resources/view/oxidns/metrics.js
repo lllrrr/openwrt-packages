@@ -6,7 +6,7 @@
 
 /*
  * OxiDNS Statistics page. Replaces the former Metrics view entirely:
- * five summary blocks, no in-page navigation, three time windows.
+ * four summary blocks, no in-page navigation, three time windows.
  * Data comes from rpcd stats_summary and recorder_stats('plugins').
  * Privacy-chain queries are excluded; their Quad9 upstream requests are
  * folded into quad9_dot_abroad so upstream totals stay complete.
@@ -54,9 +54,9 @@ var callStats = rpc.declare({
 });
 
 var WINDOWS = [
-	{ key: '30m', label: _('30 min'),  span: 1800000, slices: 3 },
-	{ key: '1h',  label: _('1 hour'),  span: 3600000, slices: 3 },
-	{ key: '4h',  label: _('4 hours'), span: 14400000, slices: 3 }
+	{ key: '30m', label: _('30 min'),  span: 1800000 },
+	{ key: '1h',  label: _('1 hour'),  span: 3600000 },
+	{ key: '4h',  label: _('4 hours'), span: 14400000 }
 ];
 
 /* Mutually exclusive routing tags. log_cn_apple_req was missing from the old
@@ -83,8 +83,6 @@ var UPSTREAM_ALIAS = {
 };
 var UPSTREAM_CN = [ 'alidns_doh', 'szptt_udp', 'alidns_doq' ];
 var UPSTREAM_ABROAD = [ 'quad9_dot_abroad', 'google_dot' ];
-
-/* Trend is computed by querying stats_summary over three consecutive slices. */
 
 function fmt(v) {
 	var n = Number(v) || 0;
@@ -437,88 +435,14 @@ function buildOutbound2Cn(counts) {
 	]);
 }
 
-/* ── 05 Routing share over time (optional) ────────────────────────────── */
-function buildTrendSvg(slices) {
-	var W = 1000, H = 150, padL = 36, padR = 8, padT = 8, padB = 24;
-	var bw = (W - padL - padR) / (slices.length || 1);
-	var ns = 'http://www.w3.org/2000/svg';
-	function el(name, attrs, text) {
-		var e = document.createElementNS(ns, name);
-		Object.keys(attrs || {}).forEach(function(k) { e.setAttribute(k, attrs[k]); });
-		if (text !== undefined) e.textContent = text;
-		return e;
-	}
-	var svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H,
-		'style': 'width:100%;height:165px', 'aria-label': _('Routing share trend') });
-	[ 0, 25, 50, 75, 100 ].forEach(function(v) {
-		var y = padT + (100 - v) / 100 * (H - padT - padB);
-		svg.appendChild(el('line', { x1: padL, y1: y, x2: W - padR, y2: y,
-			stroke: 'var(--ox-line-soft)', 'stroke-width': 1 }));
-		svg.appendChild(el('text', { x: padL - 6, y: y + 3, 'text-anchor': 'end',
-			'font-size': 9, fill: 'var(--ox-faint)' }, v + '%'));
-	});
-	for (var i = 0; i < slices.length; i++) {
-		var r = slices[i].region || {};
-		var t = num(r.total);
-		var ab = t ? num(r.abroad && r.abroad.total) / t * 100 : 0;
-		var cn = t ? num(r.cn && r.cn.total) / t * 100 : 0;
-		var ot = t ? num(r.other && r.other.total) / t * 100 : 0;
-		var x = padL + i * bw + 3, w = bw - 6, hh = H - padT - padB;
-		var y = padT;
-		[ [ ab, 'var(--ox-warm)' ], [ cn, 'var(--ox-oxy)' ], [ ot, 'var(--ox-quiet)' ] ].forEach(function(pair) {
-			var h = pair[0] / 100 * hh;
-			svg.appendChild(el('rect', { x: x.toFixed(1), y: y.toFixed(1),
-				width: w.toFixed(1), height: h.toFixed(1), fill: pair[1], opacity: '.9' }));
-			y += h;
-		});
-		var d = new Date(slices[i].until);
-		var hhmm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
-		svg.appendChild(el('text', { x: (x + w / 2).toFixed(1), y: H - 7,
-			'text-anchor': 'middle', 'font-size': 9, fill: 'var(--ox-faint)' }, hhmm));
-	}
-	return E('div', {}, [
-		svg,
-		E('div', { 'class': 'stack-legend', 'style': 'flex-direction:row;gap:16px;margin-top:4px' }, [
-			legendDot(3, _('Abroad')), legendDot(2, _('CN')), legendDot(9, _('Other'))
-		])
-	]);
-}
-function buildTrend(slices) {
-	return E('div', {}, [
-		E('div', { 'class': 'metric-section' }, _('05 Routing share over time')),
-		chartPanel(_('Abroad / CN / Other by time bucket'),
-			slices.length > 1 ? buildTrendSvg(slices) : E('div', { 'class': 'muted' }, _('No data')),
-			_('Computed by segmented stats_summary queries; no core changes required.'))
-	]);
-}
-
 function fetchWindow(key, errors) {
 	var now = Date.now();
 	var range = rangeFor(key, now);
-	var slices = windowFor(key).slices;
 	var summaryP = settled(callSummary(range.since, range.until), 'stats_summary', errors);
 	var statsP = settled(callStats('plugins', range.since, range.until), 'stats_plugins', errors);
-	var trendP = (function() {
-		var span = range.until - range.since;
-		var tasks = [];
-		for (var i = 0; i < slices; i++) {
-			var s = range.since + Math.floor(span * i / slices);
-			var u = range.since + Math.floor(span * (i + 1) / slices);
-			tasks.push(settled(callSummary(s, u), 'stats_summary_slice', errors));
-		}
-		return Promise.all(tasks);
-	})();
-	return Promise.all([ summaryP, statsP, trendP ]).then(function(r) {
+	return Promise.all([ summaryP, statsP ]).then(function(r) {
 		var summary = summaryOf(r[0]) || { tiers: [], region: {}, counters: {} };
-		var trend = [];
-		if (Array.isArray(r[2])) {
-			for (var i = 0; i < r[2].length; i++) {
-				var s = summaryOf(r[2][i]);
-				if (s && s.region) trend.push({ region: s.region, until: range.since +
-					Math.floor((range.until - range.since) * (i + 1) / slices) });
-			}
-		}
-		return { summary: summary, counts: tagCounts(statsOf(r[1])), trend: trend, errors: errors };
+		return { summary: summary, counts: tagCounts(statsOf(r[1])), errors: errors };
 	});
 }
 
@@ -538,7 +462,6 @@ function renderAll(host, data, key, onWindow) {
 		buildUpstream(data.summary.counters || {}),
 		buildCache(data.summary),
 		buildOutbound2Cn(data.counts),
-		buildTrend(data.trend || []),
 		E('div', { 'class': 'metric-panel' }, _('All percentages state their own denominator. Cumulative metrics and window samples are never mixed.'))
 	]));
 }

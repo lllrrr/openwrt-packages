@@ -68,6 +68,13 @@ mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
 [ -s /etc/zora/blocked_ips.json ] || echo '{}' > /etc/zora/blocked_ips.json
 [ -s /etc/zora/blocked.json ]     || echo '{}' > /etc/zora/blocked.json
 [ -s /etc/zora/names.json ]       || echo '{}' > /etc/zora/names.json
+if [ ! -s /etc/zora/features.json ]; then
+	if [ -e /etc/zora/domains.json ] || [ -e /etc/zora/apps.json ] || [ -e /etc/zora/feeds.json ] || [ -e /etc/zora/gameqos.json ] || [ -e /etc/zora/domainblock.json ]; then
+		echo '{"profile":"full","adblock":true,"feeds":true,"dns_learn":true,"dns_radar":true,"appid":true,"game_qos":true,"presence":true,"wg":true}' > /etc/zora/features.json
+	else
+		echo '{"profile":"light","adblock":false,"feeds":false,"dns_learn":false,"dns_radar":false,"appid":false,"game_qos":false,"presence":true,"wg":true}' > /etc/zora/features.json
+	fi
+fi
 chmod 600 /etc/zora/*.json 2>/dev/null || true
 ZORA_VER=$(sed -n 's/^return[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/usr/lib/lua/zora/version.lua" 2>/dev/null | head -n 1)
 if [ -n "$ZORA_VER" ]; then

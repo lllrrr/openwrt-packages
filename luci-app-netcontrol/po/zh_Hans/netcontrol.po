@@ -182,6 +182,15 @@ msgstr "工作日（周一至周五）"
 msgid "Rest Day"
 msgstr "休息日（周六、周日）"
 
+msgid "Custom (type digits)"
+msgstr "手填"
+
+msgid "Custom Week Days"
+msgstr "手填星期"
+
+msgid "Enter weekday digits 1-7 (1 is Monday, 7 is Sunday)"
+msgstr "请填 1-7 的数字，1 是周一，7 是周日"
+
 msgid "Clear Logs"
 msgstr "清空日志"
 

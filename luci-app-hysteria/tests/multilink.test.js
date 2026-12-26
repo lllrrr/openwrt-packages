@@ -647,3 +647,40 @@ test('a login that may not start a re-check gets a sentence in place of the cont
 	assert.equal(buttons(p).length, 3);
 	assert.doesNotMatch(text(p.conn), /not permitted for this login/);
 });
+
+test('DNS-discovered links display their origin domain and LINK_DEGRADED quarantined status', async function() {
+	const p = open(answersFor({
+		'hysteria.status': {
+			interfaces: [
+				bundle({
+					links: [
+						{
+							slot: 1,
+							server: '198.51.100.10:20000-50000',
+							origin: 'pool.example.net',
+							role: 'holder',
+							state: 'carrying',
+							'for': 45
+						},
+						{
+							slot: 2,
+							server: '198.51.100.11:20000-50000',
+							origin: 'pool.example.net',
+							state: 'retrying',
+							last_error: { code: 'LINK_DEGRADED', ago: 12 }
+						}
+					],
+					links_configured: 2,
+					links_up: 1
+				})
+			]
+		}
+	}));
+
+	await settle();
+
+	const rows = bodyRows(dom.byTag(p.holder, 'table')[0]);
+	assert.equal(rows[0][1], '198.51.100.10:20000-50000 (pool.example.net)');
+	assert.equal(rows[1][1], '198.51.100.11:20000-50000 (pool.example.net)');
+	assert.match(rows[1][8], /temporarily quarantined/);
+});

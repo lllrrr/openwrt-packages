@@ -62,7 +62,10 @@
 					"devapps",
 					"appendpoints",
 					"trafficseries",
-					"storagestatus"
+					"storagestatus",
+					"adguardstatus",
+					"feedpresets",
+					"featuresget"
 				]
 			}
 		},
@@ -157,7 +160,9 @@
 					"proxyledgerprune",
 					"storageclean",
 					"storagepolicyset",
-					"wallpaperupload"
+					"wallpaperupload",
+					"domainpause",
+					"featuresset"
 				]
 			}
 		}

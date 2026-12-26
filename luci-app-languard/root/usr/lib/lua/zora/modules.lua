@@ -203,11 +203,14 @@ function M.capabilities(force)
 		autodirect_reason = "未安装 /usr/sbin/zora-autodirect"
 	end
 
+	local feat = jsonm.load_features and jsonm.load_features(sdir()) or nil
 	local has_dnslearn = (fs.access("/usr/sbin/zora-dnslearn") ~= nil)
 	local dns_ips_ok = (fs.access(PATHS.DNS_IPS) ~= nil)
 	local dns_learn = false
 	local dns_learn_reason = ""
-	if not sc.has_tcpdump then
+	if feat and feat.dns_learn == false then
+		dns_learn_reason = "被动 DNS 学习已在功能模块中关闭"
+	elseif not sc.has_tcpdump then
 		dns_learn_reason = "tcpdump 未安装，被动 DNS 学习未启用"
 	elseif not has_dnslearn then
 		dns_learn_reason = "zora-dnslearn 未安装，被动 DNS 学习未启用"
@@ -219,6 +222,14 @@ function M.capabilities(force)
 	end
 
 	local domain_log = (trim(sys.exec("uci -q get dhcp.@dnsmasq[0].logqueries 2>/dev/null") or "") == "1")
+	local mem_kb = 0
+	local mf = io.open("/proc/meminfo", "r")
+	if mf then
+		local first = mf:read("*l") or ""
+		mf:close()
+		mem_kb = tonumber(first:match("(%d+)")) or 0
+	end
+	local mem_mb = math.floor(mem_kb / 1024)
 
 	return {
 		proxy_engine = p.engine,
@@ -232,6 +243,9 @@ function M.capabilities(force)
 		qosmate = sc.qosmate and true or false,
 		wg_home = sc.wg_home and true or false,
 		lucky = sc.lucky and true or false,
+		features = feat,
+		mem_total_mb = mem_mb,
+		recommend_full = (feat and feat.profile == "light" and mem_mb >= 512) and true or false,
 	}
 end
 
@@ -1811,7 +1825,8 @@ local function build_proxymap(caps)
 		end
 	end
 
-	local wg_raw = D.wg_status and D.wg_status() or nil
+	local wg_feat_on = (not (caps and caps.features) or caps.features.wg ~= false)
+	local wg_raw = (wg_feat_on and D.wg_status) and D.wg_status() or nil
 	local wg_ok = (type(wg_raw) == "table" and wg_raw.success == true)
 	local wg_peers = {}
 	if wg_ok and type(wg_raw.peers) == "table" then
@@ -1827,7 +1842,7 @@ local function build_proxymap(caps)
 		end
 	end
 	local wg_info = {
-		available = caps.wg_home and true or false,
+		available = (wg_feat_on and caps.wg_home) and true or false,
 		running = wg_ok and (wg_raw.service_running and true or false) or false,
 		listening = wg_ok and (wg_raw.listening and true or false) or false,
 		endpoint_host = wg_ok and tostring(wg_raw.endpoint_host or "") or "",
@@ -2133,9 +2148,29 @@ end
 
 -- ---------- 7. Module #6: DNS Radar & Passive Learning ----------
 
-local function build_dnsradar(caps)
-	local dh = (D.domain_hits and D.domain_hits(30)) or { enabled = false, count = 0, hits = {} }
+local function build_dnsradar(caps, range, opts)
+	local feat = (caps and caps.features) or (jsonm.load_features and jsonm.load_features(sdir())) or nil
+	if feat and feat.dns_radar == false then
+		return ok({
+			feature_enabled = false,
+			domain_log = false,
+			range = tostring(range or "24h"),
+			hits = {},
+			top_domains = {},
+			hit_count = 0,
+			top_clients = {},
+			series = {},
+			dns_learn_active = false,
+			dns_learn_reason = "DNS 命中雷达已在功能模块中关闭",
+			learned_count = 0,
+			samples = {},
+			dnssec_proxy = false,
+		})
+	end
+	local dh = (D.domain_hits and D.domain_hits(40, range or "24h", opts)) or { enabled = false, count = 0, hits = {}, top_domains = {}, top_clients = {}, series = {} }
 	local hits = type(dh.hits) == "table" and dh.hits or {}
+	local top_domains = type(dh.top_domains) == "table" and dh.top_domains or {}
+	local series = type(dh.series) == "table" and dh.series or {}
 
 	local devs = D.collect_devices_lite and D.collect_devices_lite() or {}
 	local dev_by_ip = {}
@@ -2143,24 +2178,41 @@ local function build_dnsradar(caps)
 		if dv.ip then dev_by_ip[dv.ip] = dv end
 	end
 
-	local cli_map = {}
-	for _, h in ipairs(hits) do
-		if h.ip and h.ip ~= "" then
-			cli_map[h.ip] = (cli_map[h.ip] or 0) + 1
-		end
-	end
 	local cli_arr = {}
-	for ip, cnt in pairs(cli_map) do
-		local dv = dev_by_ip[ip]
-		cli_arr[#cli_arr + 1] = {
-			ip = ip,
-			count = cnt,
-			name = (dv and (dv.host or dv.vendor)) or "",
-		}
+	if type(dh.top_clients) == "table" and #dh.top_clients > 0 then
+		for _, c in ipairs(dh.top_clients) do
+			local dv = c.ip and dev_by_ip[c.ip] or nil
+			cli_arr[#cli_arr + 1] = {
+				ip = c.ip,
+				count = tonumber(c.count) or 0,
+				name = (dv and (dv.host or dv.vendor)) or "",
+			}
+		end
+	else
+		local cli_map = {}
+		for _, h in ipairs(hits) do
+			if h.ip and h.ip ~= "" then
+				cli_map[h.ip] = (cli_map[h.ip] or 0) + 1
+			end
+		end
+		for ip, cnt in pairs(cli_map) do
+			local dv = dev_by_ip[ip]
+			cli_arr[#cli_arr + 1] = {
+				ip = ip,
+				count = cnt,
+				name = (dv and (dv.host or dv.vendor)) or "",
+			}
+		end
+		table.sort(cli_arr, function(a, b) return a.count > b.count end)
 	end
-	table.sort(cli_arr, function(a, b) return a.count > b.count end)
 	local top_clients = {}
 	for i = 1, math.min(10, #cli_arr) do top_clients[i] = cli_arr[i] end
+
+	-- Enrich recent hit entries with device display name
+	for _, h in ipairs(hits) do
+		local dv = h.ip and dev_by_ip[h.ip] or nil
+		if dv then h.name = dv.host or dv.vendor or "" end
+	end
 
 	local dns_ips = load_json_map(PATHS.DNS_IPS, function() return {} end)
 	local learned_count = 0
@@ -2199,10 +2251,16 @@ local function build_dnsradar(caps)
 	end
 
 	return ok({
+		feature_enabled = true,
 		domain_log = dh.enabled and true or false,
+		range = dh.range or tostring(range or "24h"),
 		hits = hits,
+		top_domains = top_domains,
 		hit_count = tonumber(dh.count) or #hits,
 		top_clients = top_clients,
+		series = series,
+		persisted_hours = tonumber(dh.persisted_hours) or 0,
+		retention_days = tonumber(dh.retention_days) or 30,
 		dns_learn_active = caps.dns_learn and true or false,
 		dns_learn_reason = caps.dns_learn_reason or "",
 		learned_count = learned_count,
@@ -2211,8 +2269,8 @@ local function build_dnsradar(caps)
 	})
 end
 
-function M.dnsradar()
-	return build_dnsradar(M.capabilities(false))
+function M.dnsradar(range)
+	return build_dnsradar(M.capabilities(false), range)
 end
 
 function M.devicetimeline()
@@ -2248,7 +2306,7 @@ function M.modules_snapshot(wants_csv)
 		elseif k == "ingress_radar" then
 			out[k] = M.ingressradar()
 		elseif k == "dns_radar" then
-			out[k] = build_dnsradar(caps)
+			out[k] = build_dnsradar(caps, nil, { skip_collect = true })
 		elseif k == "proxy_map" or k == "proxymap" then
 			out[k] = build_proxymap(caps)
 		elseif k == "device_timeline" or k == "devicetimeline" then
@@ -2269,6 +2327,69 @@ function M.modules_snapshot(wants_csv)
 		capabilities = caps,
 		modules = out,
 	})
+end
+
+function M.featuresget()
+	local feat = jsonm.load_features(sdir())
+	local mem_kb = 0
+	local mf = io.open("/proc/meminfo", "r")
+	if mf then
+		local first = mf:read("*l") or ""
+		mf:close()
+		mem_kb = tonumber(first:match("(%d+)")) or 0
+	end
+	local mem_mb = math.floor(mem_kb / 1024)
+	return ok({
+		features = feat,
+		profile = feat.profile,
+		mem_total_mb = mem_mb,
+		recommend_full = (feat.profile == "light" and mem_mb >= 512) and true or false,
+		presets = {
+			light = jsonm.FEATURES_LIGHT,
+			full = jsonm.FEATURES_FULL,
+		},
+	})
+end
+
+function M.featuresset(payload)
+	local raw = payload
+	if type(raw) == "string" then
+		if raw == "light" or raw == "full" then
+			-- preset shortcut
+		else
+			if raw == "" or #raw > 2048 then return err("invalid payload") end
+			local ok_p, parsed = pcall(jsonc.parse, raw)
+			if not ok_p or type(parsed) ~= "table" or #parsed > 0 then
+				return err("invalid json payload")
+			end
+			if type(parsed.profile) == "string" and (parsed.profile == "light" or parsed.profile == "full") then
+				raw = parsed.profile
+			else
+				raw = parsed
+			end
+		end
+	end
+	if type(raw) ~= "string" and type(raw) ~= "table" then
+		return err("invalid features payload")
+	end
+	local val, serr, prev = jsonm.save_features(sdir(), raw)
+	if not val then return err(serr or "save failed") end
+	prev = prev or val
+	-- Immediately release or restore dnsmasq rules when adblock toggles
+	if prev.adblock ~= val.adblock and D.apply_domains then
+		pcall(D.apply_domains)
+	end
+	-- Stop running passive DNS learner immediately when disabled
+	if prev.dns_learn ~= false and val.dns_learn == false and D.stop_dnslearn then
+		pcall(D.stop_dnslearn)
+	end
+	-- Immediately reconcile inet zora_tag when game_qos or appid toggles
+	local qos_changed = ((prev.game_qos ~= false) ~= (val.game_qos ~= false))
+		or ((prev.appid ~= false) ~= (val.appid ~= false))
+	if qos_changed and D.apply_qos then
+		pcall(D.apply_qos)
+	end
+	return ok({ ok = true, features = val, profile = val.profile })
 end
 
 -- ---------- 9. Unified Storage & Data Management ----------
@@ -2309,6 +2430,11 @@ local function storage_paths()
 			sd .. "/block-audit.log",
 		},
 		evlog_tmpfs = { D.EVLOG_FILE or (td .. "/zora-events.log") },
+		dnshits_flash = { D.DNSHITS_FILE or (sd .. "/dnshits.json") },
+		dnshits_tmpfs = {
+			td .. "/zora-dnshits-cursor.json",
+			td .. "/zora-dnshits-cache.json",
+		},
 		legacy_flash = {
 			sd .. "/fakeip.json",
 			sd .. "/ct_seen.json",
@@ -2475,6 +2601,20 @@ function M.storagestatus()
 		files = ev_tf,
 	}
 
+	-- 7.5. dnshits
+	local dh_f, dh_ff = sum_path_list(sp.dnshits_flash, seen_flash)
+	local dh_t, dh_tf = sum_path_list(sp.dnshits_tmpfs, seen_tmpfs)
+	items[#items + 1] = {
+		id = "dnshits",
+		location = "flash+tmpfs",
+		flash_bytes = dh_f,
+		tmpfs_bytes = dh_t,
+		bytes = dh_f + dh_t,
+		retention = string.format("%dd hourly + 300 recent", pol.dnshits_days or 30),
+		cleanable = true,
+		files = merge_file_lists(dh_ff, dh_tf),
+	}
+
 	-- 8. legacy (only included when obsolete remnants exist with > 0 bytes)
 	local lg_f, lg_ff = sum_path_list(sp.legacy_flash, seen_flash)
 	if lg_f > 0 then
@@ -2609,6 +2749,10 @@ function M.storagepolicyset(payload)
 		local ok_ev, res_ev = pcall(D.evlog_apply_policy)
 		if not ok_ev or res_ev == false then warnings[#warnings + 1] = "evlog" end
 	end
+	if D.dnshits_apply_policy then
+		local ok_dh, res_dh = pcall(D.dnshits_apply_policy)
+		if not ok_dh or res_dh == false then warnings[#warnings + 1] = "dnshits" end
+	end
 	local cap_b = pol.log_max_kb * 1024
 	if not trim_text_log_cap(sp.loginlog_flash and sp.loginlog_flash[1], 5000, cap_b) then warnings[#warnings + 1] = "login_log" end
 	if not trim_text_log_cap(sp.loginlog_flash and sp.loginlog_flash[2], 1000, cap_b) then warnings[#warnings + 1] = "audit_log" end
@@ -2714,6 +2858,17 @@ function M.storageclean(target, confirm)
 			end
 		end
 		local b2 = sum_path_list(sp.evlog_tmpfs) or 0
+		return ok({ ok = true, target = target, cleaned = true, freed_bytes = math.max(0, b1 - b2) })
+
+	elseif target == "dnshits" then
+		local b1 = (sum_path_list(sp.dnshits_flash) or 0) + (sum_path_list(sp.dnshits_tmpfs) or 0)
+		if D.dnshits_clear then
+			pcall(D.dnshits_clear)
+		else
+			remove_list(sp.dnshits_flash)
+			remove_list(sp.dnshits_tmpfs)
+		end
+		local b2 = (sum_path_list(sp.dnshits_flash) or 0) + (sum_path_list(sp.dnshits_tmpfs) or 0)
 		return ok({ ok = true, target = target, cleaned = true, freed_bytes = math.max(0, b1 - b2) })
 
 	elseif target == "legacy" then

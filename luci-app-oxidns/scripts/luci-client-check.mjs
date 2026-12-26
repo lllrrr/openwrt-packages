@@ -913,7 +913,7 @@ if (revealBtn) {
 
 // ------------------------------------------------------------------ statistics
 // The consolidated statistics view replaces the former metrics tabs:
-// five summary blocks, three windows (30m/1h/4h), no in-page navigation.
+// four summary blocks, three windows (30m/1h/4h), no in-page navigation.
 calls.length = 0;
 const metricsView = await L.require('view.oxidns.metrics');
 check('statistics: view module loaded', !!metricsView && typeof metricsView.load === 'function');
@@ -925,10 +925,10 @@ for (const title of [
 	'01 Routing share (exclusive)',
 	'02 Upstream stats (success rate)',
 	'03 Cache statistics by instance',
-	'04 Abroad-to-CN & dynamic learning',
-	'05 Routing share over time'
+	'04 Abroad-to-CN & dynamic learning'
 ])
 	check('statistics: block present: ' + title, mText.includes(title));
+check('statistics: trend block removed', !mText.includes('05 Routing share over time'));
 const winBtns = Array.from(mNode.querySelectorAll('.window-bar .segmented button'));
 check('statistics: exactly three time windows', winBtns.length === 3 &&
 	winBtns.map(b => b.textContent.trim()).join('|') === '30 min|1 hour|4 hours',
@@ -936,9 +936,10 @@ check('statistics: exactly three time windows', winBtns.length === 3 &&
 check('statistics: no in-page navigation', !mNode.querySelector('li[data-tab], .ox-viewsel'));
 const summaryCalls = calls.filter(c => c[1] === 'stats_summary');
 const statsCalls = calls.filter(c => c[1] === 'recorder_stats');
-check('statistics: one main summary plus three trend slices', summaryCalls.length === 4 &&
-	summaryCalls.every(c => Number.isInteger(c[2].since_ms) && Number.isInteger(c[2].until_ms) &&
-		c[2].since_ms < c[2].until_ms && c[2].until_ms - c[2].since_ms <= 14400000),
+check('statistics: one main summary, no trend slices', summaryCalls.length === 1 &&
+	Number.isInteger(summaryCalls[0][2].since_ms) && Number.isInteger(summaryCalls[0][2].until_ms) &&
+	summaryCalls[0][2].since_ms < summaryCalls[0][2].until_ms &&
+	summaryCalls[0][2].until_ms - summaryCalls[0][2].since_ms <= 14400000,
 	JSON.stringify(summaryCalls.map(c => c[2])));
 check('statistics: recorder_stats only requests plugins in the same window',
 	statsCalls.length === 1 && statsCalls[0][2].kind === 'plugins' &&
@@ -950,7 +951,7 @@ await sleep(150);
 const wideSummary = calls.filter(c => c[1] === 'stats_summary')
 	.find(c => c[2].until_ms - c[2].since_ms === 14400000);
 check('statistics: selecting 4 hours sends a 4h window', !!wideSummary,
-	JSON.stringify(calls.filter(c => c[1] === 'stats_summary').slice(-4).map(c => c[2])));
+	JSON.stringify(calls.filter(c => c[1] === 'stats_summary').slice(-2).map(c => c[2])));
 // Privacy-chain Quad9 upstreams are folded into the abroad upstream so totals
 // stay complete without ever displaying privacy-chain queries themselves.
 SUMMARY_FIXTURE = { ok: true, body: JSON.stringify({ ok: true,
@@ -967,11 +968,8 @@ const foldedText = foldedNode.textContent;
 check('statistics: privacy Quad9 chain folded into abroad upstream',
 	foldedText.includes('quad9_dot_abroad') && !foldedText.includes('quad9_dot_1') &&
 	foldedText.includes('100'), foldedText.slice(0, 400));
-const trendSvg = foldedNode.querySelector('svg[aria-label="Routing share trend"]');
-check('statistics: trend chart renders SVG rects in the SVG namespace',
-	!!trendSvg && trendSvg.namespaceURI === 'http://www.w3.org/2000/svg' &&
-	trendSvg.querySelectorAll('rect').length === 9,
-	trendSvg && trendSvg.namespaceURI + ':' + trendSvg.querySelectorAll('rect').length);
+check('statistics: no trend SVG is rendered',
+	!foldedNode.querySelector('svg[aria-label="Routing share trend"]'));
 SUMMARY_FIXTURE = null;
 // An rpcd-side failure must be reported, never shown as a page of zeros.
 RECORDER_FAIL = true;

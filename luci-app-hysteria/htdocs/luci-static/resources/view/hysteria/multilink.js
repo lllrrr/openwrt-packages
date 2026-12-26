@@ -392,7 +392,13 @@ function linkRow(st, l) {
 		E('td', { 'class': 'td', 'style': 'width:2em;opacity:0.6', 'data-title': COLUMNS.slot },
 			[ hy.figure(l.slot) ]),
 		E('td', { 'class': 'td', 'style': 'white-space:nowrap', 'data-title': COLUMNS.server },
-			E('code', {}, [ (typeof l.server == 'string' && l.server != '') ? l.server : hy.NOT_KNOWN ])),
+			(typeof l.origin == 'string' && l.origin != '')
+				? [
+					E('code', {}, [ (typeof l.server == 'string' && l.server != '') ? l.server : hy.NOT_KNOWN ]),
+					' ',
+					E('span', { 'style': 'opacity:0.65' }, [ '(%s)'.format(l.origin) ])
+				]
+				: E('code', {}, [ (typeof l.server == 'string' && l.server != '') ? l.server : hy.NOT_KNOWN ])),
 		E('td', {
 			'class': 'td',
 			'style': 'opacity:0.7',

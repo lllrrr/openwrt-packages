@@ -65,6 +65,7 @@ config_t_get() {
             timeend)    n=7 ;;
             duration)   n=8 ;;
             reset_cycle) n=9 ;;
+            week_custom) n=10 ;;
         esac
         if [ -n "$n" ]; then
             for rec in $DEVICE_CACHE; do
@@ -182,7 +183,7 @@ trap '_on_sigterm' TERM INT
 # 设备规则缓存，每轮刷新一次，之后所有规则查询纯靠 shell 变量展开，零进程派生。
 #
 # 记录格式（字段顺序必须与 config_t_get 的字段号映射一致）：
-#     id|target|enable|time_mode|week|timestart|timeend|duration|reset_cycle
+#     id|target|enable|time_mode|week|timestart|timeend|duration|reset_cycle|week_custom
 # 记录之间用空格分隔。comment 是自由文本、可能含空格，故不入缓存。
 DEVICE_CACHE=""
 
@@ -200,11 +201,11 @@ refresh_device_cache() {
             f[idx, key] = val
         }
         END {
-            split("target enable time_mode week timestart timeend duration reset_cycle", cols, " ")
+            split("target enable time_mode week timestart timeend duration reset_cycle week_custom", cols, " ")
             for (i = 1; i <= n; i++) {
                 id = order[i]
                 rec = id
-                for (c = 1; c <= 8; c++) rec = rec "|" ((id, cols[c]) in f ? f[id, cols[c]] : "")
+                for (c = 1; c <= 9; c++) rec = rec "|" ((id, cols[c]) in f ? f[id, cols[c]] : "")
                 printf "%s ", rec
             }
         }')"
@@ -788,6 +789,8 @@ check_device_control() {
     target="$(config_t_get device target       "$id")"
     time_mode="$(config_t_get device time_mode "$id" "period")"
     weekdays="$(config_t_get device week    "$id" "0")"
+    # 选了「手填」却没有数字时为空串，什么都匹配不上，即不放行：出错宁可拦着
+    [ "$weekdays" = "custom" ] && weekdays="$(config_t_get device week_custom "$id" "")"
 
     # 周期重置必须先于星期/时段判断：放在后面的话，像 09:00-23:59 这种窗口在
     # 00:00~09:00 之间走不到重置，跨天不归零。同一目标配多条规则时幂等。

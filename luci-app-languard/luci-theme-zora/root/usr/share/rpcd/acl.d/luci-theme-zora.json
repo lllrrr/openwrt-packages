@@ -55,7 +55,10 @@
 					"appendpoints",
 					"trafficseries",
 					"storagestatus",
-					"devapps"
+					"devapps",
+					"adguardstatus",
+					"feedpresets",
+					"featuresget"
 				],
 				"system": [
 					"board",
@@ -145,7 +148,9 @@
 					"storageclean",
 					"storagepolicyset",
 					"appdel",
-					"wallpaperupload"
+					"wallpaperupload",
+					"domainpause",
+					"featuresset"
 				]
 			},
 			"uci": [

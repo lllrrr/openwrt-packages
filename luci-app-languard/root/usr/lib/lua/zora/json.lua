@@ -97,6 +97,7 @@ M.STORAGE_POLICY_DEFAULTS = {
 	ledger_days     = 35,
 	app_days        = 7,
 	presence_days   = 7,
+	dnshits_days    = 30,
 	log_max_kb      = 256,
 	evlog_max_lines = 800,
 }
@@ -108,6 +109,7 @@ local POLICY_BOUNDS = {
 	ledger_days     = { 7, 365 },
 	app_days        = { 3, 365 },
 	presence_days   = { 1, 365 },
+	dnshits_days    = { 1, 365 },
 	log_max_kb      = { 64, 16384 },
 	evlog_max_lines = { 200, 20000 },
 }
@@ -188,6 +190,120 @@ function M.save_storage_policy(state_dir, raw)
 		val = val,
 	}
 	return val
+end
+
+-- Plug-and-play modular feature toggles (/etc/zora/features.json).
+-- Fresh installs default to Light mode (low RAM/CPU overhead); existing installs
+-- with apps/feeds/domainblock state default to Full mode so upgrades stay compatible.
+M.FEATURES_LIGHT = {
+	adblock    = false,
+	feeds      = false,
+	dns_learn  = false,
+	dns_radar  = false,
+	appid      = false,
+	game_qos   = false,
+	presence   = true,
+	wg         = true,
+}
+
+M.FEATURES_FULL = {
+	adblock    = true,
+	feeds      = true,
+	dns_learn  = true,
+	dns_radar  = true,
+	appid      = true,
+	game_qos   = true,
+	presence   = true,
+	wg         = true,
+}
+
+M.FEATURE_KEYS = { "adblock", "feeds", "dns_learn", "dns_radar", "appid", "game_qos", "presence", "wg" }
+
+local _features_cache = {}
+
+local function is_existing_install(dir)
+	-- Do NOT check blocked.json / blocked_ips.json / names.json: install.sh and postinst
+	-- create those three as {} on every fresh install.
+	local markers = { "/domains.json", "/apps.json", "/feeds.json", "/gameqos.json", "/domainblock.json" }
+	for _, m in ipairs(markers) do
+		if fs.stat(dir .. m) then return true end
+	end
+	return false
+end
+
+function M.normalize_features(raw, base)
+	local src = type(raw) == "table" and raw or {}
+	local def = type(base) == "table" and base or M.FEATURES_LIGHT
+	local out = {}
+	for _, k in ipairs(M.FEATURE_KEYS) do
+		if type(src[k]) == "boolean" then
+			out[k] = src[k]
+		else
+			out[k] = def[k] == true
+		end
+	end
+	if type(src.profile) == "string" and (src.profile == "light" or src.profile == "full" or src.profile == "custom") then
+		out.profile = src.profile
+	else
+		local all_light, all_full = true, true
+		for _, k in ipairs(M.FEATURE_KEYS) do
+			if out[k] ~= M.FEATURES_LIGHT[k] then all_light = false end
+			if out[k] ~= M.FEATURES_FULL[k] then all_full = false end
+		end
+		out.profile = all_full and "full" or (all_light and "light" or "custom")
+	end
+	return out
+end
+
+function M.load_features(state_dir)
+	local dir = (type(state_dir) == "string" and state_dir ~= "") and state_dir or "/etc/zora"
+	local path = dir .. "/features.json"
+	local st = fs.stat(path)
+	local mtime = st and (tonumber(st.mtime) or 0) or 0
+	local size = st and (tonumber(st.size) or 0) or -1
+	local c = _features_cache[path]
+	if st and c and c.mtime == mtime and c.size == size then
+		return c.val
+	end
+	local val
+	local default_base = is_existing_install(dir) and M.FEATURES_FULL or M.FEATURES_LIGHT
+	if st then
+		local raw = M.load(path, function() return {} end)
+		val = M.normalize_features(raw, default_base)
+		_features_cache[path] = { mtime = mtime, size = size, val = val }
+	else
+		val = M.normalize_features(default_base, default_base)
+		val.implicit = true
+		val.recommended_full = (default_base == M.FEATURES_LIGHT)
+		_features_cache[path] = nil
+	end
+	return val
+end
+
+function M.save_features(state_dir, raw)
+	local dir = (type(state_dir) == "string" and state_dir ~= "") and state_dir or "/etc/zora"
+	local path = dir .. "/features.json"
+	local src = raw
+	if type(raw) == "string" then
+		if raw == "light" then src = M.FEATURES_LIGHT
+		elseif raw == "full" then src = M.FEATURES_FULL
+		else return nil, "invalid features" end
+	end
+	local lk = M.lock(path, 3)
+	if not lk then return nil, "busy, retry" end
+	local base = M.load_features(dir)
+	local val = M.normalize_features(src, base)
+	val.updated_at = os.time()
+	local ok_save, err_msg = M.save(path, val)
+	M.unlock(lk)
+	if not ok_save then return nil, err_msg end
+	local st = fs.stat(path)
+	_features_cache[path] = {
+		mtime = st and (tonumber(st.mtime) or 0) or os.time(),
+		size = st and (tonumber(st.size) or 0) or -1,
+		val = val,
+	}
+	return val, nil, base
 end
 
 return M

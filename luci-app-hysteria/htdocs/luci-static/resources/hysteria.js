@@ -30,6 +30,7 @@
  * @typedef {Object} HyLink
  * @property {number} slot Position in the server pool.
  * @property {string} [server] Server address, when known.
+ * @property {string} [origin] Domain name this slot was discovered from, when applicable.
  * @property {string} [role] "holder" or "member", when known.
  * @property {string} state One of the keys of STATES.
  * @property {number} [for] Seconds in this state, when known.
@@ -234,11 +235,18 @@ var REASONS = {
 	IPV6_MTU_TOO_SMALL: _('IPv6 is off on this interface: the MTU is below the 1280 that IPv6 needs. IPv4 works. Status → Hysteria 2 Links shows which figure is too small.'),
 
 	LINK_DOWN: _('The connection to the Hysteria 2 server was lost'),
+	LINK_DEGRADED: _('The download path of this server failed its health check or collapsed relative to the bundle; the server is temporarily quarantined'),
 	LNS_UNREACHABLE: _('The server could not establish an L2TP tunnel to the LNS'),
 	LNS_DISCONNECTED: _('The LNS disconnected the session'),
 	NO_LNS: _('No LNS in the configured group is available'),
 	PATH_NARROWED: _('The path stopped carrying full-size packets; the link will be rebuilt at a smaller MTU'),
 	UNKNOWN: _('The session ended without a stated reason'),
+
+	DNS_SERVER_INVALID: _('Invalid service discovery DNS server: use an IP address (with optional port), udp://IP[:port], tcp://IP[:port], tls://host[:port], or https://host[:port][/path]'),
+	DNS_RESOLVE_FAILED: _('DNS service discovery could not resolve any usable server addresses'),
+	PORT_HOP_RANGE_MISSING: _('Port hopping is enabled but no port range is specified'),
+	PORT_HOP_RANGE_INVALID: _('Invalid port hopping range: specify a range or comma-separated ports covering at least two ports between 1 and 65535 (for example, 20000-50000)'),
+	HOP_INTERVAL_INVALID: _('Invalid port hop interval: specify at least 5 seconds, or a min-max range such as 10s-30s'),
 
 	AUTH_TOPEER_FAILED: _('The far end refused the PPP user name or password. Check the PAP/CHAP username and the PAP/CHAP password of this interface'),
 	PEER_AUTH_FAILED: _('The far end did not prove its identity to this router, and pppd is set to require that'),

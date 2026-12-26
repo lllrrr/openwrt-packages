@@ -279,3 +279,89 @@ test('the Error row says that the status service is absent after the shared poll
 	assert.equal(proto.getI18n.call(instance(true, null)), 'Hysteria2 PPP');
 	assert.deepEqual(s.polled, []);
 });
+
+test('DNS service discovery and DNS server override options validate syntax and dependencies', function() {
+	const f = openForm(network({ dns_discovery: '1' }), uplinkList());
+	const disc = f.options.dns_discovery;
+	const srv = f.options.dns_server;
+
+	assert.equal(disc.default, '0');
+	assert.deepEqual(srv.dependencies, [ [ 'dns_discovery', '1' ] ]);
+
+	[
+		'',
+		'8.8.8.8',
+		'127.0.0.1:5335',
+		'2001:4860:4860::8888',
+		'[2606:4700:4700::1111]:53',
+		'udp://1.1.1.1:53',
+		'tcp://9.9.9.9',
+		'tls://dns.quad9.net',
+		'tls://1.1.1.1:853',
+		'https://1.1.1.1/dns-query',
+		'https://dns.google'
+	].forEach(function(valid) {
+		assert.equal(srv.validate.call(srv, 'hy', valid), true, 'expected valid: ' + valid);
+	});
+
+	[
+		'dns.google',
+		'http://1.1.1.1/dns-query',
+		'8.8.8.8:0',
+		'8.8.8.8:70000',
+		'udp://dns.google',
+		'tls://1.1.1.1/path',
+		'https://1.1.1.1/dns-query?x=1',
+		'0.0.0.0',
+		'::'
+	].forEach(function(bad) {
+		assert.equal(srv.validate.call(srv, 'hy', bad), f.hy.REASONS.DNS_SERVER_INVALID, 'expected invalid: ' + bad);
+	});
+
+	assert.equal(f.options.camouflage_server_ip.validate.call(f.options.camouflage_server_ip, 'hy', '198.51.100.1'),
+		f.hy.REASONS.CAMOUFLAGE_SERVER_IP_MULTILINK);
+	assert.equal(f.options.config_file.validate.call(f.options.config_file, 'hy', '/etc/hysteria/custom.yaml'),
+		f.hy.REASONS.MLPPP_CONFIG_FILE_CONFLICT);
+});
+
+test('port hopping options validate ranges, intervals, and uniform port replacement duplicates', function() {
+	const fOff = openForm(network({ server: 'example.com:443', extra_server: [ 'example.com:8443' ] }), uplinkList());
+	assert.equal(fOff.options.server.validate.call(fOff.options.server, 'hy'), true);
+
+	const fOn = openForm(network({
+		port_hop_enabled: '1',
+		port_hop_range: '20000-50000'
+	}), uplinkList());
+
+	assert.deepEqual(fOn.options.port_hop_range.dependencies, [ [ 'port_hop_enabled', '1' ] ]);
+	assert.deepEqual(fOn.options.hop_interval.dependencies, [ [ 'port_hop_enabled', '1' ] ]);
+
+	assert.equal(fOn.options.port_hop_range.validate.call(fOn.options.port_hop_range, 'hy', '20000-50000'), true);
+	assert.equal(fOn.options.port_hop_range.validate.call(fOn.options.port_hop_range, 'hy', '443,8443'), true);
+	assert.equal(fOn.options.port_hop_range.validate.call(fOn.options.port_hop_range, 'hy', ''), fOn.hy.REASONS.PORT_HOP_RANGE_MISSING);
+	assert.equal(fOn.options.port_hop_range.validate.call(fOn.options.port_hop_range, 'hy', '443'), fOn.hy.REASONS.PORT_HOP_RANGE_INVALID);
+	assert.equal(fOn.options.port_hop_range.validate.call(fOn.options.port_hop_range, 'hy', '5000-4000'), fOn.hy.REASONS.PORT_HOP_RANGE_INVALID);
+
+	assert.equal(fOn.options.hop_interval.validate.call(fOn.options.hop_interval, 'hy', ''), true);
+	assert.equal(fOn.options.hop_interval.validate.call(fOn.options.hop_interval, 'hy', '30s'), true);
+	assert.equal(fOn.options.hop_interval.validate.call(fOn.options.hop_interval, 'hy', '10s-30s'), true);
+	assert.equal(fOn.options.hop_interval.validate.call(fOn.options.hop_interval, 'hy', '4s'), fOn.hy.REASONS.HOP_INTERVAL_INVALID);
+	assert.equal(fOn.options.hop_interval.validate.call(fOn.options.hop_interval, 'hy', '30s-10s'), fOn.hy.REASONS.HOP_INTERVAL_INVALID);
+
+	// Simulate user typing example.com:443 and example.com:8443 in the form while port_hop_enabled=1:
+	const fakeMap = {
+		lookupOption: function(name) {
+			const vals = {
+				server: 'example.com:443',
+				extra_server: [ 'example.com:8443' ],
+				port_hop_enabled: '1',
+				port_hop_range: '20000-50000'
+			};
+			return [ { formvalue: function() { return vals[name]; } } ];
+		}
+	};
+	fOn.options.server.map = fakeMap;
+	const verdict = fOn.options.server.validate.call(fOn.options.server, 'hy');
+	assert.equal(typeof verdict, 'string');
+	assert.match(verdict, /example\.com:20000-50000/);
+});

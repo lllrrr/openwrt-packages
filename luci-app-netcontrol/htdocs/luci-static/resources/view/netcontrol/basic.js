@@ -141,6 +141,24 @@ function renderHolidayInfo(info) {
     return E('span', {}, parts);
 }
 
+// ── 手填星期 ──────────────────────────────────────────────────────────────────
+
+// week 不在这些预设里时（如命令行写进去的 1,3,5）按「手填」显示。否则原生 select
+// 找不到对应项会显示成第一项，一点保存就被悄悄改成「每天」，等于把限制放开了。
+var WEEK_PRESETS = ['0', '1', '2', '3', '4', '5', '6', '7',
+                    '1,2,3,4,5', '6,7', 'cn_work', 'cn_off', 'custom'];
+
+function unlistedWeek(section_id) {
+    var w = uci.get('netcontrol', section_id, 'week');
+    return (w && WEEK_PRESETS.indexOf(w) < 0) ? w : '';
+}
+
+// 整理成去重、升序、逗号分隔且不含空格：后端按这个格式匹配，含空格的值会被设备缓存丢弃
+function normalizeWeekDays(value) {
+    var days = String(value || '').match(/[1-7]/g) || [];
+    return days.filter(function(d, i) { return days.indexOf(d) === i; }).sort().join(',');
+}
+
 // ── 设备状态表 ────────────────────────────────────────────────────────────────
 
 function renderStatusTable(content) {
@@ -540,8 +558,32 @@ return view.extend({
         o.value('6,7',       _('Rest Day'));
         o.value('cn_work',   _('Statutory workday'));
         o.value('cn_off',    _('Statutory day off'));
+        o.value('custom',    _('Custom (type digits)'));
         o.default = '0';
         o.rmempty = false;
+        var weekCfgvalue = o.cfgvalue;
+        o.cfgvalue = function(section_id) {
+            return unlistedWeek(section_id) ? 'custom' : weekCfgvalue.apply(this, arguments);
+        };
+
+        o = s.option(form.Value, 'week_custom', _('Custom Week Days'));
+        o.placeholder = '1,3,5';
+        o.depends('week', 'custom');
+        o.rmempty = false;
+        o.validate = function(section_id, value) {
+            return /^[1-7]+$/.test(String(value || '').replace(/[,，、\s]/g, ''))
+                ? true : _('Enter weekday digits 1-7 (1 is Monday, 7 is Sunday)');
+        };
+        o.write = function(section_id, value) {
+            // week 原本就是未列出的数字时，下拉前后都算「手填」、不会触发写入，这里补写，
+            // 否则后端继续用 week 里的旧数字
+            uci.set('netcontrol', section_id, 'week', 'custom');
+            return form.Value.prototype.write.call(this, section_id, normalizeWeekDays(value));
+        };
+        var customCfgvalue = o.cfgvalue;
+        o.cfgvalue = function(section_id) {
+            return customCfgvalue.apply(this, arguments) || unlistedWeek(section_id);
+        };
 
         // 用 table-layout:fixed 按比例分配列宽，并把控件收进单元格内
         // （min-width 必须清零，主题 CSS 会给输入框设最小宽度）。
@@ -576,8 +618,8 @@ return view.extend({
         `;
 
         // 设备表各列占比，顺序即列顺序，合计 100：
-        // 注释/已启用/IP·MAC/控制方式/开始/结束/时长/重置周期/星期/删除按钮。
-        var colPct = [5, 5, 22, 17, 7, 7, 8, 10, 10, 9];
+        // 注释/已启用/IP·MAC/控制方式/开始/结束/时长/重置周期/星期/手填星期/删除按钮。
+        var colPct = [5, 5, 19, 15, 7, 7, 8, 9, 9, 8, 8];
 
         // 按表格当前实际像素宽度换算成 px 写死，而不是写百分比或 em：
         // table-layout:fixed 下各列宽度之和不足表宽时，多出来的空间会按比例摊回，
