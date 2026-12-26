@@ -10,6 +10,8 @@ TMPFILE=""
 
 cleanup() {
     rm -f "$HASHFILE" "$PASSFILE"
+    # 改密成功或失败后都清掉统计认证失败标记，避免面板继续按 401 退避
+    rm -f /var/run/adguardhome_lite_stats_auth_fail
     [ -n "$TMPFILE" ] && rm -f "$TMPFILE"
 }
 

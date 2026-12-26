@@ -13,6 +13,42 @@ local nixio = require "nixio"
 local M = {}
 local state_dir = "/etc/zora"
 local active_locks = {}
+local _policy_cache = {}
+local _features_cache = {}
+local _json_cache = {}
+local _json_cache_n = 0
+local _json_cache_seq = 0
+local JSON_CACHE_MAX = 64
+
+-- Include inode alongside mtime and size so same-second, same-size atomic rename()
+-- replacements always miss the cache immediately.
+local function stat_key(st)
+	if not st then return nil end
+	return tostring(tonumber(st.mtime) or 0) .. ":" .. tostring(tonumber(st.size) or 0) .. ":" .. tostring(tonumber(st.ino) or 0)
+end
+
+local function default_val(default)
+	if type(default) == "function" then return default() end
+	if default ~= nil then return default end
+	return {}
+end
+
+function M.invalidate_cache(path)
+	if path == nil then
+		_json_cache = {}
+		_json_cache_n = 0
+		_policy_cache = {}
+		_features_cache = {}
+		return
+	end
+	if _json_cache[path] ~= nil then
+		_json_cache[path] = nil
+		_json_cache_n = _json_cache_n - 1
+		if _json_cache_n < 0 then _json_cache_n = 0 end
+	end
+	_policy_cache[path] = nil
+	_features_cache[path] = nil
+end
 
 function M.setup(dir)
 	state_dir = dir or state_dir
@@ -30,6 +66,52 @@ function M.load(file, shape)
 	f:close()
 	local p = jsonc.parse(raw)
 	if type(p) ~= "table" then return shape() end
+	return p
+end
+
+-- Read-only cached JSON loader keyed by (mtime, size, ino) with bounded 64-entry LRU.
+-- Callers that mutate the returned table MUST use M.load() instead.
+function M.load_cached(path, default)
+	if type(path) ~= "string" or path == "" then return default_val(default) end
+	local st = fs.stat(path)
+	if not st then
+		if _json_cache[path] ~= nil then
+			_json_cache[path] = nil
+			_json_cache_n = _json_cache_n - 1
+			if _json_cache_n < 0 then _json_cache_n = 0 end
+		end
+		return default_val(default)
+	end
+	local key = stat_key(st)
+	local entry = _json_cache[path]
+	if entry and entry.key == key then
+		_json_cache_seq = _json_cache_seq + 1
+		entry.seq = _json_cache_seq
+		return entry.val
+	end
+	local f = io.open(path, "r")
+	if not f then return default_val(default) end
+	local raw = f:read("*a")
+	f:close()
+	local p = jsonc.parse(raw)
+	if type(p) ~= "table" then return default_val(default) end
+	if not entry then
+		if _json_cache_n >= JSON_CACHE_MAX then
+			local oldest_k, oldest_seq = nil, math.huge
+			for k, v in pairs(_json_cache) do
+				if v.seq < oldest_seq then
+					oldest_k, oldest_seq = k, v.seq
+				end
+			end
+			if oldest_k ~= nil then
+				_json_cache[oldest_k] = nil
+				_json_cache_n = _json_cache_n - 1
+			end
+		end
+		_json_cache_n = _json_cache_n + 1
+	end
+	_json_cache_seq = _json_cache_seq + 1
+	_json_cache[path] = { key = key, val = p, seq = _json_cache_seq }
 	return p
 end
 
@@ -51,6 +133,7 @@ function M.save(file, v)
 		os.remove(tmp)
 		return false
 	end
+	M.invalidate_cache(file)
 	return true
 end
 
@@ -116,8 +199,6 @@ local POLICY_BOUNDS = {
 
 M.STORAGE_POLICY_BOUNDS = POLICY_BOUNDS
 
-local _policy_cache = {}
-
 -- Trim line list from oldest end until BOTH line count <= max_lines AND byte total <= max_bytes.
 -- Always keeps at least the newest line so a single large entry never empties the log.
 function M.trim_lines_to_limits(lines, max_lines, max_bytes)
@@ -160,10 +241,9 @@ function M.load_storage_policy(state_dir)
 	local dir = (type(state_dir) == "string" and state_dir ~= "") and state_dir or "/etc/zora"
 	local path = dir .. "/storage_policy.json"
 	local st = fs.stat(path)
-	local mtime = st and (tonumber(st.mtime) or 0) or 0
-	local size = st and (tonumber(st.size) or 0) or -1
+	local key = stat_key(st) or "missing"
 	local c = _policy_cache[path]
-	if c and c.mtime == mtime and c.size == size then
+	if c and c.key == key then
 		return c.val
 	end
 	local raw = nil
@@ -171,7 +251,7 @@ function M.load_storage_policy(state_dir)
 		raw = M.load(path, function() return {} end)
 	end
 	local val = M.clamp_storage_policy(raw)
-	_policy_cache[path] = { mtime = mtime, size = size, val = val }
+	_policy_cache[path] = { key = key, val = val }
 	return val
 end
 
@@ -184,11 +264,8 @@ function M.save_storage_policy(state_dir, raw)
 	if lk then M.unlock(lk) end
 	if not ok_save then return nil, err_msg end
 	local st = fs.stat(path)
-	_policy_cache[path] = {
-		mtime = st and (tonumber(st.mtime) or 0) or os.time(),
-		size = st and (tonumber(st.size) or 0) or -1,
-		val = val,
-	}
+	local key = stat_key(st)
+	_policy_cache[path] = key and { key = key, val = val } or nil
 	return val
 end
 
@@ -218,8 +295,6 @@ M.FEATURES_FULL = {
 }
 
 M.FEATURE_KEYS = { "adblock", "feeds", "dns_learn", "dns_radar", "appid", "game_qos", "presence", "wg" }
-
-local _features_cache = {}
 
 local function is_existing_install(dir)
 	-- Do NOT check blocked.json / blocked_ips.json / names.json: install.sh and postinst
@@ -259,10 +334,9 @@ function M.load_features(state_dir)
 	local dir = (type(state_dir) == "string" and state_dir ~= "") and state_dir or "/etc/zora"
 	local path = dir .. "/features.json"
 	local st = fs.stat(path)
-	local mtime = st and (tonumber(st.mtime) or 0) or 0
-	local size = st and (tonumber(st.size) or 0) or -1
+	local key = stat_key(st)
 	local c = _features_cache[path]
-	if st and c and c.mtime == mtime and c.size == size then
+	if st and c and c.key == key then
 		return c.val
 	end
 	local val
@@ -270,7 +344,7 @@ function M.load_features(state_dir)
 	if st then
 		local raw = M.load(path, function() return {} end)
 		val = M.normalize_features(raw, default_base)
-		_features_cache[path] = { mtime = mtime, size = size, val = val }
+		_features_cache[path] = { key = key, val = val }
 	else
 		val = M.normalize_features(default_base, default_base)
 		val.implicit = true
@@ -298,11 +372,8 @@ function M.save_features(state_dir, raw)
 	M.unlock(lk)
 	if not ok_save then return nil, err_msg end
 	local st = fs.stat(path)
-	_features_cache[path] = {
-		mtime = st and (tonumber(st.mtime) or 0) or os.time(),
-		size = st and (tonumber(st.size) or 0) or -1,
-		val = val,
-	}
+	local key = stat_key(st)
+	_features_cache[path] = key and { key = key, val = val } or nil
 	return val, nil, base
 end
 

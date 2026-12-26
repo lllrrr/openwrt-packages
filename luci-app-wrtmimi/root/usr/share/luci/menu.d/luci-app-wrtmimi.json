@@ -1,0 +1,53 @@
+{
+	"admin/services/wrtmimi": {
+		"title": "WrtMiMi",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-wrtmimi" ],
+			"uci": { "wrtmimi": true }
+		}
+	},
+	"admin/services/wrtmimi/overview": {
+		"title": "Overview",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "wrtmimi/overview"
+		}
+	},
+	"admin/services/wrtmimi/profiles": {
+		"title": "Subscriptions",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "wrtmimi/profiles"
+		}
+	},
+	"admin/services/wrtmimi/editor": {
+		"title": "Editor",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "wrtmimi/editor"
+		}
+	},
+	"admin/services/wrtmimi/log": {
+		"title": "Logs",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "wrtmimi/log"
+		}
+	},
+	"admin/services/wrtmimi/about": {
+		"title": "About",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "wrtmimi/about"
+		}
+	}
+}

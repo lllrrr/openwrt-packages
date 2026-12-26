@@ -1,0 +1,1637 @@
+/*
+ * WrtMiMi UI theme — a self-contained dashboard in Argon's palette.
+ *
+ * Two things are separated here. The *look* is fixed: every colour is spelled
+ * out below, so a theme cannot repaint the cards, buttons or dialogs. The
+ * *mode* is not fixed: the page paints light or dark depending on what the
+ * shell around it actually is, because a light panel inside a dark LuCI is just
+ * as wrong as a dark one inside a light LuCI.
+ *
+ * Palette source is Argon, values copied rather than inherited:
+ *   light — page #f4f5f7 (--background-color), card #fff, ink #32325d
+ *           (--gray-dark), primary #5e72e4 (--primary, darkened one step to
+ *           #4f60d8 so 13px white labels on it clear AA), muted #8898aa
+ *           (--gray, darkened to #646f7c for the same reason).
+ *   dark  — page #1e1e1e, card/section #252526, ink #cccccc (all from Argon's
+ *           dark.css), accent #483d8b (--dark-primary), muted #9aa0a8.
+ *
+ * Sizes stay pixels rather than rem on purpose, because themes like to change
+ * the root font size and a rem-based layout would silently follow them.
+ */
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-dialog) {
+	/* Light is the default: most LuCI themes are light, and it is also the right
+	 * answer when the OS is dark but the shell is not. The dialog is in this
+	 * selector, its .wrtmimi-modal wrapper deliberately is not — the wrapper sits
+	 * inside the dialog, and re-declaring tokens there would reset a dark dialog
+	 * back to the light defaults. Inheritance does the right thing instead. */
+	--wrtmimi-bg: #f4f5f7;
+	--wrtmimi-surface: #ffffff;
+	--wrtmimi-surface-strong: #eef1f6;
+	--wrtmimi-text: #32325d;
+	--wrtmimi-muted: #646f7c;
+	--wrtmimi-line: #dee2e6;
+	--wrtmimi-line-soft: #e9ecef;
+	--wrtmimi-accent: #4f60d8;
+	--wrtmimi-accent-solid: #4f60d8;
+	--wrtmimi-accent-solid-hover: #4254c8;
+	--wrtmimi-accent-soft: rgba(79, 96, 216, 0.10);
+	--wrtmimi-focus: rgba(79, 96, 216, 0.30);
+	--wrtmimi-success: #14764d;
+	--wrtmimi-warning: #a26a12;
+	--wrtmimi-danger: #d0243f;
+	--wrtmimi-btn-neutral: #6b7684;
+	--wrtmimi-btn-neutral-hover: #5b6672;
+	--wrtmimi-btn-neutral-ink: #ffffff;
+	--wrtmimi-btn-success: #157f52;
+	--wrtmimi-btn-success-hover: #137349;
+	--wrtmimi-btn-danger: #d0243f;
+	--wrtmimi-btn-danger-hover: #b41c34;
+	--wrtmimi-btn-warning: #e8b016;
+	--wrtmimi-btn-warning-hover: #cf9c0f;
+	--wrtmimi-btn-warning-ink: #241a05;
+	--wrtmimi-btn-caution: #dfa23f;
+	--wrtmimi-btn-muted: #98a5b2;
+	--wrtmimi-on-solid: #ffffff;
+	--wrtmimi-dialog-shadow: 0 18px 48px rgba(50, 50, 93, 0.18);
+	--wrtmimi-ring: rgba(255, 255, 255, 0.55);
+	--wrtmimi-radius: 12px;
+	--wrtmimi-radius-sm: 8px;
+	--wrtmimi-font: 'Inter', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+	--wrtmimi-font-mono: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace;
+
+	box-sizing: border-box;
+	color: var(--wrtmimi-text);
+	font-family: var(--wrtmimi-font);
+	font-size: 14px;
+	font-style: normal;
+	font-weight: 400;
+	line-height: 1.5;
+	letter-spacing: normal;
+	text-align: left;
+	text-transform: none;
+	word-spacing: normal;
+	color-scheme: light;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+/* Dark, part one: the shell asks for it through the media query, which is
+ * exactly how Argon's own "auto" mode works. The :not() guard lets the explicit
+ * marker below win when a theme forces light while the OS prefers dark. */
+@media (prefers-color-scheme: dark) {
+	:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-dialog):not([data-wrtmimi-scheme='light']) {
+		--wrtmimi-bg: #1e1e1e;
+		--wrtmimi-surface: #252526;
+		--wrtmimi-surface-strong: #2f2f31;
+		--wrtmimi-text: #cccccc;
+		--wrtmimi-muted: #9aa0a8;
+		--wrtmimi-line: #3a3a3c;
+		--wrtmimi-line-soft: #2f2f31;
+		--wrtmimi-accent: #9c93e0;
+		--wrtmimi-accent-solid: #483d8b;
+		--wrtmimi-accent-solid-hover: #574ba6;
+		--wrtmimi-accent-soft: rgba(123, 110, 205, 0.18);
+		--wrtmimi-focus: rgba(123, 110, 205, 0.42);
+		--wrtmimi-success: #2dce89;
+		--wrtmimi-warning: #e0a54a;
+		--wrtmimi-danger: #ff6b81;
+		--wrtmimi-btn-neutral: #3a3a3c;
+		--wrtmimi-btn-neutral-hover: #47474a;
+		--wrtmimi-btn-neutral-ink: #e6e6e6;
+		--wrtmimi-dialog-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+		--wrtmimi-ring: rgba(255, 255, 255, 0.42);
+		color-scheme: dark;
+	}
+}
+
+/* Dark, part two: the views stamp the measured mode on the page root and on the
+ * dialog, so a theme that forces dark (Argon `mode=dark`, its own toggle) is
+ * matched even when the OS still reports light. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-dialog)[data-wrtmimi-scheme='dark'] {
+	--wrtmimi-bg: #1e1e1e;
+	--wrtmimi-surface: #252526;
+	--wrtmimi-surface-strong: #2f2f31;
+	--wrtmimi-text: #cccccc;
+	--wrtmimi-muted: #9aa0a8;
+	--wrtmimi-line: #3a3a3c;
+	--wrtmimi-line-soft: #2f2f31;
+	--wrtmimi-accent: #9c93e0;
+	--wrtmimi-accent-solid: #483d8b;
+	--wrtmimi-accent-solid-hover: #574ba6;
+	--wrtmimi-accent-soft: rgba(123, 110, 205, 0.18);
+	--wrtmimi-focus: rgba(123, 110, 205, 0.42);
+	--wrtmimi-success: #2dce89;
+	--wrtmimi-warning: #e0a54a;
+	--wrtmimi-danger: #ff6b81;
+	--wrtmimi-btn-neutral: #3a3a3c;
+	--wrtmimi-btn-neutral-hover: #47474a;
+	--wrtmimi-btn-neutral-ink: #e6e6e6;
+	--wrtmimi-dialog-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+	--wrtmimi-ring: rgba(255, 255, 255, 0.42);
+	color-scheme: dark;
+}
+
+/* Themes ship their own box model; keep ours authoritative inside the scope. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-dialog) *,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-dialog) *::before,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-dialog) *::after {
+	box-sizing: border-box;
+}
+
+/* The plugin sits on its own painted panel, so the theme never shows through
+ * the gaps between cards — in light mode that panel is Argon's #f4f5f7 rather
+ * than the theme's own page colour. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) {
+	margin: 0;
+	padding: 14px;
+	border-radius: var(--wrtmimi-radius);
+	background: var(--wrtmimi-bg);
+}
+
+/* ---------- Elements the themes are fond of restyling ---------- */
+
+/* Anything below that a theme also styles is answered here with the same
+ * element-plus-scope weight, so our values win without id-level specificity. */
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) :is(h1, h2, h4, h5, h6) {
+	margin: 0 0 10px;
+	color: var(--wrtmimi-text);
+	font-family: var(--wrtmimi-font);
+	font-size: 15px;
+	font-style: normal;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) :is(p, dl, ul, ol) {
+	margin: 0 0 8px;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) :is(ul, ol) {
+	padding-left: 18px;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) li {
+	margin: 2px 0;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) :is(strong, b) {
+	font-weight: 600;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) a {
+	color: var(--wrtmimi-accent);
+	text-decoration: none;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) a:hover {
+	text-decoration: underline;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) :is(code, kbd, samp, pre) {
+	font-family: var(--wrtmimi-font-mono);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) code {
+	padding: 1px 5px;
+	border: 1px solid var(--wrtmimi-line-soft);
+	border-radius: 4px;
+	background: var(--wrtmimi-surface-strong);
+	font-size: 12.5px;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) pre {
+	overflow: auto;
+	padding: 10px 12px;
+	border: 1px solid var(--wrtmimi-line-soft);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-surface-strong);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) hr {
+	height: 0;
+	margin: 12px 0;
+	border: 0;
+	border-top: 1px solid var(--wrtmimi-line-soft);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) img {
+	max-width: 100%;
+	height: auto;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) label {
+	font-weight: 400;
+}
+
+/* Native controls: themes give text fields their own border, radius, inner
+ * shadow and focus glow, which is exactly what made the pages look different
+ * from one theme to the next. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) input:not([type='checkbox']):not([type='range']):not([type='file']):not([type='color']),
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) textarea {
+	max-width: 100%;
+	padding: 7px 10px;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-surface-strong);
+	background-image: none;
+	color: var(--wrtmimi-text);
+	-webkit-appearance: none;
+	appearance: none;
+	box-shadow: none;
+	font-family: var(--wrtmimi-font);
+	font-size: 13.5px;
+	line-height: 1.4;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) select {
+	max-width: 100%;
+	padding: 7px 10px;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-surface-strong);
+	background-image: none;
+	color: var(--wrtmimi-text);
+	box-shadow: none;
+	font-family: var(--wrtmimi-font);
+	font-size: 13.5px;
+	line-height: 1.4;
+}
+
+/* Checkboxes: themes build them out of ::before/::after tiles, and once this
+ * page paints its own dark box those pseudo-elements show through as a white
+ * tile with a foreign grey tick. The box is drawn on the input itself and the
+ * tick is an inline SVG, so nothing is left for the theme to fill in. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) input[type='checkbox'] {
+	position: relative;
+	display: inline-block;
+	flex: 0 0 auto;
+	box-sizing: border-box;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: 4px;
+	background: var(--wrtmimi-surface-strong);
+	background-repeat: no-repeat;
+	background-position: center;
+	background-size: 12px 12px;
+	-webkit-appearance: none;
+	appearance: none;
+	box-shadow: none;
+	cursor: pointer;
+	transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) input[type='checkbox']::before,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) input[type='checkbox']::after {
+	content: none;
+	background: none;
+	border: 0;
+	box-shadow: none;
+	-webkit-mask: none;
+	mask: none;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) input[type='checkbox']:checked {
+	border-color: var(--wrtmimi-accent-solid);
+	background-color: var(--wrtmimi-accent-solid);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.2 8.6 6.3 11.7 12.8 4.6' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) input[type='checkbox']:disabled {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) option {
+	background: var(--wrtmimi-surface);
+	color: var(--wrtmimi-text);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) ::placeholder {
+	color: var(--wrtmimi-muted);
+	opacity: 1;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) :is(input, select, textarea):focus {
+	border-color: var(--wrtmimi-accent);
+	outline: 2px solid var(--wrtmimi-focus);
+	outline-offset: 0;
+	box-shadow: none;
+}
+
+/* The last column holds right-aligned actions, so its caption lines up with
+ * them instead of floating at the left edge of a wide empty cell. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table thead th:last-child {
+	text-align: right;
+}
+
+/* ---------- Page scaffolding ---------- */
+
+.wrtmimi-page-head {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	align-items: center;
+	justify-content: flex-end;
+	margin-bottom: 12px;
+}
+
+.wrtmimi-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+/* ---------- Cards ---------- */
+
+.wrtmimi-card {
+	display: flex;
+	flex-direction: column;
+	gap: 13px;
+	min-width: 0;
+	padding: 16px 17.5px;
+	border: 1px solid var(--wrtmimi-line-soft);
+	border-radius: var(--wrtmimi-radius);
+	background: var(--wrtmimi-surface);
+}
+
+.wrtmimi-card-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 9.5px;
+	min-height: 27px;
+}
+
+.wrtmimi-card-head h3,
+.wrtmimi-card > h3,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section > h3 {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: center;
+	/* Themes (argon) pin `h3 { display: block; width: 100% }`, which pushes any
+	 * element placed beside the title onto a second line. */
+	width: auto;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	/* Themes also give headings their own ink, which disappears on a dark card. */
+	color: var(--wrtmimi-text);
+	font-family: var(--wrtmimi-font);
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+.wrtmimi-card-head h3::before,
+.wrtmimi-card > h3::before,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section > h3::before {
+	content: '';
+	flex: 0 0 auto;
+	width: 3px;
+	height: 0.9em;
+	margin-right: 9px;
+	border-radius: 2px;
+	background: var(--wrtmimi-accent);
+}
+
+/* Left: service status + configuration. Right: core. Equal columns and equal
+ * heights, so the two cards read as one row rather than two loose boxes.
+ *
+ * The column floor is what keeps the rows even: a card narrower than this
+ * cannot hold a split row's two label/value pairs on one line, the values
+ * wrap, and that row grows taller than its neighbours. auto-fit drops to a
+ * single column as soon as two cards no longer fit at that width. */
+.wrtmimi-dash {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr));
+	gap: 16px;
+	align-items: stretch;
+}
+
+/* ---------- Status marks, chips and pills ---------- */
+
+.wrtmimi-status-badge {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 6.5px;
+	padding: 2px 9px 2px 8px;
+	border: 1px solid var(--wrtmimi-line-soft);
+	border-radius: 999px;
+	background: var(--wrtmimi-surface-strong);
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
+/* A tint of the state colour itself: green pill running, red pill stopped,
+ * blue pill while switching. */
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+	.wrtmimi-status-badge {
+		border-color: color-mix(in srgb, currentColor 26%, transparent);
+		background: color-mix(in srgb, currentColor 11%, transparent);
+	}
+}
+
+.wrtmimi-status-badge::before {
+	content: '';
+	flex: 0 0 auto;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: currentColor;
+	box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.wrtmimi-status-running {
+	color: var(--wrtmimi-success);
+	color: color-mix(in srgb, var(--wrtmimi-success) 82%, currentColor);
+}
+
+/* Stopped is a fault state, not a neutral one: proxying is down and traffic is
+ * leaking or dead. Red reads at a glance from across the page. */
+.wrtmimi-status-stopped {
+	color: var(--wrtmimi-danger);
+}
+
+.wrtmimi-status-busy {
+	color: var(--wrtmimi-accent);
+}
+
+.wrtmimi-status-busy::before {
+	background: currentColor;
+}
+
+/* The service card borrows the colour of its own state as a wash along the top
+ * edge, so the page is not a wall of identical grey rectangles. Tints are mixed
+ * from the state token, which is why they stay right in both modes. */
+.wrtmimi-card-service.is-running {
+	border-color: color-mix(in srgb, var(--wrtmimi-success) 38%, transparent);
+	background-image: linear-gradient(180deg, color-mix(in srgb, var(--wrtmimi-success) 7%, transparent), transparent 34%);
+}
+
+.wrtmimi-card-service.is-busy {
+	border-color: color-mix(in srgb, var(--wrtmimi-accent) 40%, transparent);
+	background-image: linear-gradient(180deg, color-mix(in srgb, var(--wrtmimi-accent) 8%, transparent), transparent 34%);
+}
+
+.wrtmimi-card-service.is-stopped {
+	border-color: color-mix(in srgb, var(--wrtmimi-danger) 38%, transparent);
+	background-image: linear-gradient(180deg, color-mix(in srgb, var(--wrtmimi-danger) 7%, transparent), transparent 34%);
+}
+
+.wrtmimi-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 1.5px 9px;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: 999px;
+	color: var(--wrtmimi-muted);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.6;
+}
+
+.wrtmimi-pill.is-active {
+	border-color: color-mix(in srgb, var(--wrtmimi-accent) 55%, transparent);
+	background: var(--wrtmimi-accent-soft);
+	color: var(--wrtmimi-accent);
+}
+
+.wrtmimi-pill.is-warning {
+	border-color: color-mix(in srgb, var(--wrtmimi-warning) 45%, transparent);
+	background: color-mix(in srgb, var(--wrtmimi-warning) 12%, transparent);
+	color: var(--wrtmimi-warning);
+}
+
+/* ---------- Key/value rows ---------- */
+
+/* Every row is exactly one row-height tall, so the separator lines are evenly
+ * spaced no matter whether the row carries a switch, a single value or a value
+ * with a caption under it. The tallest content (version + caption) sets the
+ * floor; shorter rows centre themselves inside it. */
+.wrtmimi-kv {
+	display: grid;
+	grid-template-columns: 92px minmax(0, 1fr);
+	gap: 5px 14.5px;
+	align-items: center;
+	align-content: center;
+	box-sizing: border-box;
+	flex: 0 0 auto;
+	min-height: 62.5px;
+	padding: 9.5px 0;
+}
+
+/* Rows keep their own height instead of being spread over the card, and the
+ * list does not grow: the card next door may be taller, and any slack the
+ * list swallowed would sit under the last row, where there is no hairline to
+ * end it. The footer takes that slack instead. */
+.wrtmimi-kv-list {
+	display: flex;
+	flex: 0 0 auto;
+	flex-direction: column;
+	justify-content: flex-start;
+	margin-top: -5px;
+}
+
+.wrtmimi-kv + .wrtmimi-kv {
+	border-top: 1px solid var(--wrtmimi-line-soft);
+}
+
+.wrtmimi-kv-label {
+	color: var(--wrtmimi-muted);
+	font-size: 13px;
+}
+
+.wrtmimi-kv-value {
+	min-width: 0;
+	font-size: 14.5px;
+	line-height: 1.55;
+	word-break: break-word;
+}
+
+/* Interception mode is the one value meant to be read at a glance, so it gets
+ * weight and a monospace face rather than another pale chip. */
+.wrtmimi-mode {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 14.5px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+}
+
+/* A small mark next to the eBPF label tells whether the running core really
+ * attached it, so a failed mount cannot hide behind a static "eBPF" tag. */
+.wrtmimi-mode-mark {
+	margin-left: 0.25em;
+	font-size: 12px;
+	font-weight: 700;
+	vertical-align: 1px;
+	cursor: help;
+}
+.wrtmimi-mode-mark.is-ok { color: #2ecc71; }
+.wrtmimi-mode-mark.is-warning { color: #e0a800; }
+.wrtmimi-mode-mark.is-error { color: #e74c3c; }
+
+/* ---------- Buttons ---------- */
+
+/* Every button is solid-filled: outlined buttons lost their border and text in
+ * the light theme's low-contrast palette. The base class carries the neutral
+ * (secondary) fill and each modifier overrides it with its own colour. All of
+ * them need !important because the themes pin the cbi-button modifiers with
+ * !important themselves. Palette: slate = secondary, blue = primary, red =
+ * destructive, amber = caution, green = start. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5.5px;
+	box-sizing: border-box;
+	min-height: 33px;
+	margin: 0;
+	padding: 6.5px 14.5px;
+	border: 1px solid var(--wrtmimi-btn-neutral) !important;
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-btn-neutral) !important;
+	background-image: none;
+	color: var(--wrtmimi-btn-neutral-ink) !important;
+	-webkit-appearance: none;
+	appearance: none;
+	cursor: pointer;
+	font-family: inherit;
+	font-size: 13.5px;
+	font-weight: 500;
+	line-height: 1.35;
+	text-decoration: none !important;
+	text-shadow: none;
+	white-space: nowrap;
+	box-shadow: none;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button:hover {
+	border-color: var(--wrtmimi-btn-neutral-hover) !important;
+	background: var(--wrtmimi-btn-neutral-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-positive {
+	border-color: var(--wrtmimi-accent-solid) !important;
+	background: var(--wrtmimi-accent-solid) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-positive:hover {
+	border-color: var(--wrtmimi-accent-solid-hover) !important;
+	background: var(--wrtmimi-accent-solid-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-negative {
+	border-color: var(--wrtmimi-btn-danger) !important;
+	background: var(--wrtmimi-btn-danger) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-negative:hover {
+	border-color: var(--wrtmimi-btn-danger-hover) !important;
+	background: var(--wrtmimi-btn-danger-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-apply {
+	border-color: var(--wrtmimi-accent-solid) !important;
+	background: var(--wrtmimi-accent-solid) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-apply:hover {
+	border-color: var(--wrtmimi-accent-solid-hover) !important;
+	background: var(--wrtmimi-accent-solid-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-action {
+	border-color: var(--wrtmimi-accent-solid) !important;
+	background: var(--wrtmimi-accent-solid) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button-action:hover {
+	border-color: var(--wrtmimi-accent-solid-hover) !important;
+	background: var(--wrtmimi-accent-solid-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+/* Fixed action colours. Themes hard-code their own palette for the cbi-button
+ * modifiers (argon pins positive/negative/action with !important), so these
+ * semantic classes match that weight: green = start, red = stop / destructive,
+ * amber = restart / caution, blue = open panel, slate = refresh/query. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-panel {
+	border-color: var(--wrtmimi-accent-solid) !important;
+	background: var(--wrtmimi-accent-solid) !important;
+	color: var(--wrtmimi-on-solid) !important;
+	text-decoration: none !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-panel:hover {
+	border-color: var(--wrtmimi-accent-solid-hover) !important;
+	background: var(--wrtmimi-accent-solid-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-check {
+	border-color: var(--wrtmimi-btn-success) !important;
+	background: var(--wrtmimi-btn-success) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-check:hover {
+	border-color: var(--wrtmimi-btn-success-hover) !important;
+	background: var(--wrtmimi-btn-success-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+/* Doubling the class raises specificity above the theme's own pinned
+ * cbi-button rules without depending on any of their modifiers. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-start.wrtmimi-btn-start {
+	border-color: var(--wrtmimi-btn-success) !important;
+	background: var(--wrtmimi-btn-success) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-start.wrtmimi-btn-start:hover {
+	border-color: var(--wrtmimi-btn-success-hover) !important;
+	background: var(--wrtmimi-btn-success-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-stop {
+	border-color: var(--wrtmimi-btn-danger) !important;
+	background: var(--wrtmimi-btn-danger) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-stop:hover {
+	border-color: var(--wrtmimi-btn-danger-hover) !important;
+	background: var(--wrtmimi-btn-danger-hover) !important;
+	color: var(--wrtmimi-on-solid) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-restart.wrtmimi-btn-restart {
+	border-color: var(--wrtmimi-btn-warning) !important;
+	background: var(--wrtmimi-btn-warning) !important;
+	color: var(--wrtmimi-btn-warning-ink) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-restart.wrtmimi-btn-restart:hover {
+	border-color: var(--wrtmimi-btn-warning-hover) !important;
+	background: var(--wrtmimi-btn-warning-hover) !important;
+	color: var(--wrtmimi-btn-warning-ink) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-caution {
+	border-color: var(--wrtmimi-btn-caution) !important;
+	background: var(--wrtmimi-btn-caution) !important;
+	color: var(--wrtmimi-btn-warning-ink) !important;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button:disabled,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button[disabled] {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+/* A disabled "open panel" still has to read as a button: grey it out instead of
+ * fading the whole control into the page background. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-panel:disabled,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .wrtmimi-btn-panel[disabled] {
+	border-color: var(--wrtmimi-btn-muted) !important;
+	background: var(--wrtmimi-btn-muted) !important;
+	color: var(--wrtmimi-on-solid) !important;
+	opacity: 0.8;
+	cursor: not-allowed;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button:focus-visible {
+	outline: 2px solid var(--wrtmimi-focus);
+	outline-offset: 1px;
+}
+
+.wrtmimi-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	margin-top: auto;
+}
+
+/* Card footer actions hug the bottom-right corner. */
+.wrtmimi-card .wrtmimi-actions {
+	justify-content: flex-end;
+}
+
+/* Full-bleed footer: the hairline runs the whole card width and pins the
+ * secondary control (left) plus the actions (right) to the bottom edge.
+ *
+ * The footer, not the row list, is what absorbs the height the two cards are
+ * stretched to: when the card next door is taller, the extra space has to go
+ * somewhere, and inside the list it landed under the last row - no hairline
+ * there, so that row simply looked taller than the ones above it. Growing the
+ * footer keeps the hairline right under the last row, and pinning its content
+ * to the bottom keeps the buttons level with the other card's buttons. */
+.wrtmimi-card-foot {
+	display: flex;
+	flex: 1 0 auto;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 9px 14.5px;
+	margin: 0 -17.5px -16px;
+	padding: 11.5px 17.5px 13.5px;
+	border-top: 1px solid var(--wrtmimi-line-soft);
+}
+
+.wrtmimi-card-foot .wrtmimi-actions {
+	margin-top: 0;
+}
+
+.wrtmimi-actions .cbi-button {
+	flex: 0 0 auto;
+	min-width: 89.5px;
+	height: 35px;
+	padding: 0 14.5px;
+}
+
+/* Busy buttons keep their label and therefore their width; the inset ring is
+ * the only thing that changes. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) .cbi-button.is-busy {
+	box-shadow: inset 0 0 0 2px var(--wrtmimi-ring);
+}
+
+/* ---------- Sections, tables and rows ---------- */
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section {
+	margin: 0 0 16px;
+	padding: 15px 17.5px 13.5px;
+	border: 1px solid var(--wrtmimi-line-soft);
+	border-radius: var(--wrtmimi-radius);
+	background: var(--wrtmimi-surface);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section.cbi-section-table {
+	padding: 6.5px 9px;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-node,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-node-tabbed {
+	padding: 0;
+	border: 0;
+	background: none;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-value {
+	margin: 0;
+	padding: 9.5px 0;
+	border: 0;
+	border-top: 1px solid var(--wrtmimi-line-soft);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-value:first-child {
+	border-top: 0;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-value-title {
+	color: var(--wrtmimi-muted);
+	font-size: 13.5px;
+	font-weight: 500;
+	text-align: left;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-value-field {
+	min-width: 0;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-value-description {
+	color: var(--wrtmimi-muted);
+	font-size: 12.5px;
+	margin-top: 5px;
+}
+
+.wrtmimi-table-scroll {
+	overflow-x: auto;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table {
+	width: 100%;
+	border-collapse: collapse;
+	background: none;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table thead th {
+	padding: 9px 11px;
+	border: 0;
+	border-bottom: 1px solid var(--wrtmimi-line);
+	background: none;
+	color: var(--wrtmimi-muted);
+	font-size: 12px;
+	font-weight: 500;
+	text-align: left;
+	white-space: nowrap;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table tbody td {
+	padding: 11px;
+	border: 0;
+	border-bottom: 1px solid var(--wrtmimi-line-soft);
+	background: none;
+	font-size: 14px;
+	vertical-align: middle;
+	white-space: nowrap;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table tbody td:first-child {
+	min-width: 176px;
+	white-space: normal;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table tbody tr:last-child td {
+	border-bottom: 0;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table tbody tr:hover td {
+	background: var(--wrtmimi-surface-strong);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-table tbody em {
+	color: var(--wrtmimi-muted);
+	font-style: normal;
+}
+
+.wrtmimi-profile-status {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 9px;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: 999px;
+	color: var(--wrtmimi-muted);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.6;
+	white-space: nowrap;
+}
+
+.wrtmimi-profile-status-active {
+	border-color: color-mix(in srgb, var(--wrtmimi-accent) 55%, transparent);
+	background: var(--wrtmimi-accent-soft);
+	color: var(--wrtmimi-accent);
+}
+
+.wrtmimi-sub-url {
+	margin-top: 2.5px;
+	color: var(--wrtmimi-muted);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.wrtmimi-profile-actions {
+	display: flex;
+	flex-wrap: nowrap;
+	gap: 5.5px;
+	justify-content: flex-end;
+}
+
+.wrtmimi-profile-actions .cbi-button {
+	min-height: 29px;
+	padding: 4px 9.5px;
+	font-size: 12.5px;
+}
+
+/* ---------- Form controls ---------- */
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) input.cbi-input-text,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) input[type='time'],
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) input[type='url'],
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) select.cbi-input-select,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) textarea.cbi-input-textarea {
+	max-width: 100%;
+	padding: 6.5px 9.5px;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-surface-strong);
+	background-image: none;
+	color: inherit;
+	box-shadow: none;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) input[type='checkbox'] {
+	accent-color: var(--wrtmimi-accent);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) :is(input, select, textarea):focus {
+	border-color: var(--wrtmimi-accent);
+	outline: 2px solid var(--wrtmimi-focus);
+	outline-offset: 0;
+	box-shadow: none;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) progress {
+	width: 100%;
+	height: 6.5px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--wrtmimi-surface-strong);
+	overflow: hidden;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) progress::-webkit-progress-bar {
+	border-radius: 999px;
+	background: var(--wrtmimi-surface-strong);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) progress::-webkit-progress-value {
+	border-radius: 999px;
+	background: var(--wrtmimi-accent);
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) progress::-moz-progress-bar {
+	border-radius: 999px;
+	background: var(--wrtmimi-accent);
+}
+
+/* ---------- Notifications and log view ---------- */
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .alert-message {
+	margin: 3px 0 13.5px;
+	padding: 9.5px 13px;
+	border: 1px solid var(--wrtmimi-line-soft);
+	border-left: 3px solid var(--wrtmimi-accent);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-surface);
+	font-size: 13.5px;
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .alert-message.error {
+	border-left-color: var(--wrtmimi-danger);
+	color: var(--wrtmimi-danger);
+}
+
+.wrtmimi-log-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+.wrtmimi-log-toolbar select {
+	width: auto;
+	min-width: 128px;
+}
+
+.wrtmimi-log-page #wrtmimi-log-viewer {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 320px;
+	padding: 12px 13.5px;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-surface-strong);
+	color: inherit;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 13px;
+	line-height: 1.5;
+	resize: vertical;
+}
+
+/* ---------- About page ---------- */
+
+/* Same cards, key/value rows and footer as the overview page. The two cards
+ * sit in one column; the update card mirrors the core card on the right. */
+.wrtmimi-about-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.wrtmimi-about-page .wrtmimi-kv {
+	grid-template-columns: 112px minmax(0, 1fr);
+}
+
+.wrtmimi-about-version {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-weight: 600;
+}
+
+.wrtmimi-about-page .wrtmimi-kv-value a {
+	overflow-wrap: anywhere;
+}
+
+/* The update note under "Remote Version": one line of muted verbatim text
+ * that only picks up the danger token when the check or install failed. */
+.wrtmimi-about-page .wrtmimi-kv-sub.is-error {
+	color: var(--wrtmimi-danger);
+}
+
+/* ---------- Editor page ---------- */
+
+/* Syntax highlight tokens. Light is the default like the shell tokens above;
+ * dark overrides come with them at the end of this block. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) {
+	--wrtmimi-syn-key: #0b5cad;
+	--wrtmimi-syn-str: #1a7f4b;
+	--wrtmimi-syn-num: #b25a00;
+	--wrtmimi-syn-bool: #8a3fb0;
+	--wrtmimi-syn-comment: #8a939e;
+	--wrtmimi-syn-punct: #6b7480;
+	--wrtmimi-syn-meta: #a23a5a;
+	--wrtmimi-syn-anchor: #0f7f86;
+}
+
+@media (prefers-color-scheme: dark) {
+	:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page):not([data-wrtmimi-scheme='light']) {
+		--wrtmimi-syn-key: #6cb6ff;
+		--wrtmimi-syn-str: #8ed48f;
+		--wrtmimi-syn-num: #f0a35e;
+		--wrtmimi-syn-bool: #c79bf2;
+		--wrtmimi-syn-comment: #7d8590;
+		--wrtmimi-syn-punct: #9aa4b0;
+		--wrtmimi-syn-meta: #f08aa8;
+		--wrtmimi-syn-anchor: #5ccfd6;
+	}
+}
+
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page)[data-wrtmimi-scheme='dark'] {
+	--wrtmimi-syn-key: #6cb6ff;
+	--wrtmimi-syn-str: #8ed48f;
+	--wrtmimi-syn-num: #f0a35e;
+	--wrtmimi-syn-bool: #c79bf2;
+	--wrtmimi-syn-comment: #7d8590;
+	--wrtmimi-syn-punct: #9aa4b0;
+	--wrtmimi-syn-meta: #f08aa8;
+	--wrtmimi-syn-anchor: #5ccfd6;
+}
+
+.wrtmimi-editor-page, .wrtmimi-about-page .wrtmimi-editor-select {
+	min-width: 240px;
+	max-width: 100%;
+}
+
+.wrtmimi-editor-shell {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.wrtmimi-editor-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 20px;
+	color: var(--wrtmimi-muted);
+	font-size: 12.5px;
+}
+
+.wrtmimi-editor-meta-text {
+	font-family: var(--wrtmimi-font-mono);
+	overflow-wrap: anywhere;
+}
+
+.wrtmimi-editor-dirty {
+	flex: 0 0 auto;
+	padding: 1px 8px;
+	border: 1px solid color-mix(in srgb, var(--wrtmimi-warning) 45%, transparent);
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--wrtmimi-warning) 12%, transparent);
+	color: var(--wrtmimi-warning);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.6;
+}
+
+/* The textarea sits transparently on top of a <pre> that holds the tinted
+ * copy of the same text. Both share every metric that affects where a glyph
+ * lands, so the caret lines up with the highlight underneath. */
+.wrtmimi-editor-box {
+	position: relative;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-surface-strong);
+	overflow: hidden;
+}
+
+.wrtmimi-editor-page, .wrtmimi-about-page .wrtmimi-editor-box #wrtmimi-editor-text,
+.wrtmimi-editor-highlight {
+	box-sizing: border-box;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	padding: 12px 13.5px;
+	font-family: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace;
+	font-size: 13px;
+	font-weight: 400;
+	line-height: 1.55;
+	letter-spacing: 0;
+	tab-size: 2;
+	white-space: pre;
+	overflow: auto;
+	word-wrap: normal;
+}
+
+.wrtmimi-editor-highlight {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	/* Reset the shared `pre` card styling above: this layer is a transparent
+	 * copy of the textarea, not a code block. */
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--wrtmimi-text);
+	pointer-events: none;
+	scrollbar-width: none;
+}
+
+.wrtmimi-editor-highlight::-webkit-scrollbar {
+	display: none;
+}
+
+.wrtmimi-editor-page, .wrtmimi-about-page .wrtmimi-editor-box #wrtmimi-editor-text {
+	position: relative;
+	z-index: 1;
+	display: block;
+	width: 100%;
+	height: calc(100vh - 330px);
+	min-height: 440px;
+	background: transparent;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	caret-color: var(--wrtmimi-accent);
+	resize: none;
+}
+
+.wrtmimi-editor-page, .wrtmimi-about-page .wrtmimi-editor-box #wrtmimi-editor-text::selection {
+	background: color-mix(in srgb, var(--wrtmimi-accent) 30%, transparent);
+}
+
+.wrtmimi-editor-page, .wrtmimi-about-page .wrtmimi-editor-box #wrtmimi-editor-text:disabled {
+	opacity: 0.65;
+	background: transparent;
+	cursor: not-allowed;
+}
+
+.wrtmimi-editor-box:has(#wrtmimi-editor-text:disabled) .wrtmimi-editor-highlight {
+	opacity: 0.65;
+}
+
+.wrtmimi-editor-highlight .syn-key { color: var(--wrtmimi-syn-key); }
+.wrtmimi-editor-highlight .syn-str { color: var(--wrtmimi-syn-str); }
+.wrtmimi-editor-highlight .syn-num { color: var(--wrtmimi-syn-num); }
+.wrtmimi-editor-highlight .syn-bool { color: var(--wrtmimi-syn-bool); }
+.wrtmimi-editor-highlight .syn-comment { color: var(--wrtmimi-syn-comment); font-style: italic; }
+.wrtmimi-editor-highlight .syn-punct { color: var(--wrtmimi-syn-punct); }
+.wrtmimi-editor-highlight .syn-meta { color: var(--wrtmimi-syn-meta); }
+.wrtmimi-editor-highlight .syn-anchor { color: var(--wrtmimi-syn-anchor); }
+
+/* LuCI often keeps a white table background in light themes. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .table,
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) table {
+	background: none;
+}
+
+/* ---------- Core card: the same rows as the service card ---------- */
+
+.wrtmimi-core-head-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 9px;
+}
+
+/* Versions are data, so they keep the value size of the left card and only
+ * take the monospace face; the build line under them stays quiet. */
+.wrtmimi-version {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 14px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	line-height: 1.45;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* One line, ellipsis, never wraps: the row has to keep the same height whether
+ * it reads "not checked yet" or a 60-character asset name. */
+.wrtmimi-kv-sub {
+	margin-top: 2px;
+	color: var(--wrtmimi-muted);
+	font-size: 12px;
+	line-height: 1.45;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Switch rows keep the value text on the same left edge as every other row and
+ * push the control to the right edge of the column. */
+.wrtmimi-kv-inline {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.wrtmimi-kv-note {
+	color: var(--wrtmimi-muted);
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.wrtmimi-kv-toggle {
+	align-items: center;
+	cursor: pointer;
+	user-select: none;
+}
+
+/* One row, two short key/value pairs side by side: the second label starts on
+ * the same column rhythm as the first, so the pair reads as two columns and
+ * the rows above and below still line up. The label columns are fixed rather
+ * than elastic: an elastic one grows into the value column on a narrow card,
+ * and the value - a port, a clock - then wraps to a second line. */
+.wrtmimi-kv.is-split {
+	grid-template-columns: 92px minmax(0, 1fr) 92px minmax(0, 1fr);
+}
+
+.wrtmimi-kv.is-split > .wrtmimi-kv-label.is-second {
+	border-left: 1px solid var(--wrtmimi-line-soft);
+	padding-left: 14.5px;
+}
+
+.wrtmimi-kv-toggle input[type='checkbox'] {
+	flex: 0 0 auto;
+	width: 16.5px;
+	height: 16.5px;
+	margin: 0;
+	accent-color: var(--wrtmimi-accent-solid);
+	cursor: pointer;
+}
+
+.wrtmimi-kv-toggle input[type='checkbox']:disabled {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+
+/* Activity line under "Current Version": the download progress takes the place
+ * of the build line, in the same line box, so the row keeps its height. */
+.wrtmimi-row-activity {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 2px;
+	min-width: 0;
+	color: var(--wrtmimi-muted);
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.wrtmimi-row-activity.is-error {
+	color: var(--wrtmimi-danger);
+}
+
+.wrtmimi-row-activity progress {
+	flex: 0 1 112px;
+	width: auto;
+	min-width: 40px;
+	height: 5px;
+}
+
+.wrtmimi-row-activity-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Footer with nothing on its left: the actions still hug the right edge. */
+.wrtmimi-card-foot.is-actions-only {
+	justify-content: flex-end;
+}
+
+/* ---------- Modal dialogs ---------- */
+
+/* The dialog shell itself is painted by `.wrtmimi-dialog` below; the content
+ * wrapper only carries the layout, so that the theme's own `.cbi-map` chrome
+ * cannot draw a second panel inside the dialog. */
+.wrtmimi-modal {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+}
+
+.wrtmimi-modal .wrtmimi-field {
+	display: grid;
+	grid-template-columns: minmax(88px, 120px) minmax(0, 1fr);
+	gap: 6.5px 16px;
+	align-items: start;
+	padding: 10.5px 0;
+	border-top: 1px solid var(--wrtmimi-line-soft);
+}
+
+.wrtmimi-modal .wrtmimi-field:first-child {
+	padding-top: 0;
+	border-top: 0;
+}
+
+.wrtmimi-modal .wrtmimi-field-label {
+	padding-top: 8px;
+	color: var(--wrtmimi-muted);
+	font-size: 13.5px;
+}
+
+.wrtmimi-modal .wrtmimi-field-control {
+	min-width: 0;
+}
+
+.wrtmimi-modal input[type='text'],
+.wrtmimi-modal input[type='url'] {
+	box-sizing: border-box;
+	width: 100%;
+}
+
+.wrtmimi-modal textarea {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 256px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 13px;
+	line-height: 1.5;
+	resize: vertical;
+}
+
+.wrtmimi-modal input[type='file'] {
+	max-width: 100%;
+	color: var(--wrtmimi-muted);
+	font-size: 13px;
+}
+
+/* The native "choose file" control keeps the browser's grey pill otherwise,
+ * which is the one button left without a fill. */
+.wrtmimi-modal input[type='file']::file-selector-button {
+	margin-right: 9.5px;
+	padding: 6.5px 14.5px;
+	border: 1px solid var(--wrtmimi-btn-neutral);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-btn-neutral);
+	color: var(--wrtmimi-btn-neutral-ink);
+	cursor: pointer;
+	font-family: inherit;
+	font-size: 13.5px;
+	transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.wrtmimi-modal input[type='file']::file-selector-button:hover {
+	border-color: var(--wrtmimi-btn-neutral-hover);
+	background: var(--wrtmimi-btn-neutral-hover);
+}
+
+.wrtmimi-modal input[type='file']::-webkit-file-upload-button {
+	margin-right: 9.5px;
+	padding: 6.5px 14.5px;
+	border: 1px solid var(--wrtmimi-btn-neutral);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: var(--wrtmimi-btn-neutral);
+	color: var(--wrtmimi-btn-neutral-ink);
+	cursor: pointer;
+	font-family: inherit;
+	font-size: 13.5px;
+}
+
+.wrtmimi-modal .wrtmimi-field-actions {
+	display: flex;
+	justify-content: flex-end;
+	margin-bottom: 7px;
+}
+
+.wrtmimi-modal .wrtmimi-modal-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 17.5px;
+	padding-top: 14.5px;
+	border-top: 1px solid var(--wrtmimi-line-soft);
+}
+
+.wrtmimi-modal .alert-message {
+	margin: 6.5px 0 0;
+}
+
+/* Duplicate-profile prompt: amber, because nothing has been changed yet. */
+.wrtmimi-modal .wrtmimi-conflict {
+	margin: 9px 0 0;
+	padding: 9.5px 12px;
+	border: 1px solid color-mix(in srgb, var(--wrtmimi-warning) 45%, transparent);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: color-mix(in srgb, var(--wrtmimi-warning) 12%, transparent);
+	font-size: 13.5px;
+	line-height: 1.45;
+}
+
+.wrtmimi-modal .wrtmimi-conflict-text {
+	font-weight: 500;
+}
+
+.wrtmimi-modal .wrtmimi-conflict-actions {
+	display: flex;
+	gap: 8px;
+	margin-top: 9.5px;
+}
+
+/* Destructive confirmation body: a red-tinted block so the consequence reads
+ * before the buttons do. Colours are fixed, not theme variables, because the
+ * warning must stay legible on both light and dark palettes. */
+.wrtmimi-modal .wrtmimi-confirm-lead {
+	margin: 0;
+	padding: 10.5px 13px;
+	border: 1px solid color-mix(in srgb, var(--wrtmimi-danger) 45%, transparent);
+	border-radius: var(--wrtmimi-radius-sm);
+	background: color-mix(in srgb, var(--wrtmimi-danger) 12%, transparent);
+	font-size: 14px;
+	line-height: 1.5;
+	font-weight: 500;
+}
+
+.wrtmimi-modal .wrtmimi-confirm-list {
+	margin: 11px 0 0;
+	padding-left: 17.5px;
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--wrtmimi-muted);
+}
+
+.wrtmimi-modal .wrtmimi-confirm-list li {
+	margin: 2.5px 0;
+	word-break: break-word;
+}
+
+.wrtmimi-modal .cbi-value-description {
+	margin-top: 5px;
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+/* `hidden` must win over the display rules above. */
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page, .wrtmimi-modal) [hidden] {
+	display: none !important;
+}
+
+/* ---------- Dialog shell ---------- */
+
+/* ui.showModal() hands back the shared `.modal` element, and the views tag it
+ * with this class right after opening. That is the only way to keep the frame,
+ * the title and the backdrop out of the theme's hands, since the shell sits
+ * outside the content we render. */
+.modal.wrtmimi-dialog {
+	/* Width is ours; the margin stays the theme's, because that is what centres
+	 * the dialog on every one of them. */
+	width: min(94vw, 672px);
+	max-width: 94vw;
+	padding: 18px 20px 20px;
+	border: 1px solid var(--wrtmimi-line);
+	border-radius: var(--wrtmimi-radius);
+	background: var(--wrtmimi-surface);
+	color: var(--wrtmimi-text);
+	box-shadow: var(--wrtmimi-dialog-shadow);
+	font-family: var(--wrtmimi-font);
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.modal.wrtmimi-dialog > h4 {
+	margin: 0 0 14px;
+	color: var(--wrtmimi-text);
+	font-family: var(--wrtmimi-font);
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+/* Dim layer: themes tint it, and a light tint over dark cards washes them out.
+ * `:has()` is the only hook that reaches the overlay; without it the theme's
+ * colour stays, which is cosmetic only. The overlay is the dialog's parent, so
+ * it inherits no tokens — the two modes are spelled out here instead. */
+#modal_overlay:has(.modal.wrtmimi-dialog) {
+	background: rgba(23, 43, 77, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+	#modal_overlay:has(.modal.wrtmimi-dialog:not([data-wrtmimi-scheme='light'])) {
+		background: rgba(0, 0, 0, 0.62);
+	}
+}
+
+#modal_overlay:has(.modal.wrtmimi-dialog[data-wrtmimi-scheme='dark']) {
+	background: rgba(0, 0, 0, 0.62);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 900px) {
+	.wrtmimi-dash {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 600px) {
+	.wrtmimi-page-head {
+		justify-content: flex-start;
+	}
+
+	.wrtmimi-kv {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2.5px;
+	}
+
+	/* Stacked rows: the shared row becomes label/value/label/value again. */
+	.wrtmimi-kv.is-split {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.wrtmimi-kv.is-split > .wrtmimi-kv-label.is-second {
+		border-left: 0;
+		padding-top: 5.5px;
+		padding-left: 0;
+	}
+
+	.wrtmimi-profile-actions {
+		justify-content: flex-start;
+	}
+
+	.wrtmimi-modal .wrtmimi-field {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 3px;
+	}
+
+	.wrtmimi-modal .wrtmimi-field-label {
+		padding-top: 0;
+	}
+}

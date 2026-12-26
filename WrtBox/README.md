@@ -16,10 +16,31 @@ sing-box 图形面板 · OpenWrt 25+ · 全架构通用
 
 ## 安装
 
-下载 [Releases](https://github.com/OpenSourceVision/WrtBox/releases) 中的 `luci-app-wrtbox-*.apk`，上传至 `/tmp` 后安装：
+**一键安装（OpenWrt 25+）**
+
+CDN（脚本与安装包都走 CDN）：
+
+```sh
+wget -qO- https://cdn.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtbox@main/install.sh | sh
+```
+
+直连：
+
+```sh
+wget -qO- https://raw.githubusercontent.com/OpenSourceVision/luci-app-wrtbox/main/install.sh | sh -s -- --direct
+```
+
+自动获取最新 Release 的主包与中文语言包并安装；安装包默认用 `https://ghfast.top/` 加速下载，可用 `--cdn <前缀>` 更换。
+
+支持 `-n` 演练、`--tag <tag>` 指定版本、`--no-i18n` 跳过中文包，用 `sh install.sh -h` 查看全部参数。
+
+**手动安装**
+
+下载 [Releases](https://github.com/OpenSourceVision/luci-app-wrtbox/releases) 中的 `luci-app-wrtbox-*.apk`（及 `luci-i18n-wrtbox-zh-cn-*.apk`），上传至 `/tmp` 后安装：
 
 ```sh
 apk add --allow-untrusted /tmp/luci-app-wrtbox-*.apk
+apk add --allow-untrusted /tmp/luci-i18n-wrtbox-zh-cn-*.apk
 ```
 
 ## 依赖
@@ -45,13 +66,13 @@ apk update && apk add kmod-tun kmod-inet-diag kmod-veth kmod-sched-core \
 **CDN**
 
 ```sh
-wget -qO- https://cdn.jsdelivr.net/gh/OpenSourceVision/WrtBox@main/uninstall.sh | sh
+wget -qO- https://cdn.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtbox@main/uninstall.sh | sh
 ```
 
 **直连**
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/OpenSourceVision/WrtBox/main/uninstall.sh | sh
+wget -qO- https://raw.githubusercontent.com/OpenSourceVision/luci-app-wrtbox/main/uninstall.sh | sh
 ```
 
 清掉包、配置、订阅、内核、计划任务、nft 表与缓存，依赖包保留。两者均不通时给 raw 地址加 `https://ghfast.top/` 前缀。

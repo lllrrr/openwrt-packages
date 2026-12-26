@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-oxidns
 # PKG_VERSION is the single user-visible semver for this project (C9).
 # It must match the newest entry in CHANGELOG.md and the vX.Y.Z release tag.
-PKG_VERSION:=0.5.3
+PKG_VERSION:=0.5.4
 # PKG_RELEASE is the OpenWrt package revision within that semver; it increments
 # only for packaging fixes, never for a new user-facing version.
 # r35: the rule subscriptions moved into the geo data, so the baseline package

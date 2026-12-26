@@ -86,8 +86,8 @@ function M.password(ctx)
     local hash = http.formvalue("hash") or ""
     local password = http.formvalue("password") or ""
 
-    if #password < 8 then
-        json_error("新密码至少需要 8 个字符。", nil, "invalid_password")
+    if password == "" then
+        json_error("新密码不能为空。", nil, "invalid_password")
         return
     end
     if password:match("%c") then
@@ -115,6 +115,70 @@ function M.password(ctx)
         json_error("改密任务启动失败，请稍后重试。", 409, "action_busy")
         return
     end
+    -- 改密会覆盖两边的密码，清掉统计认证失败标记，让面板立即重新读取统计
+    fs.remove(RUN .. "_stats_auth_fail")
+
+    http.prepare_content("application/json")
+    http.write_json({ ok = true })
+end
+
+-- 在 AdGuard Home 原生面板改密后，AGH 的 YAML 哈希已更新，只差插件 UCI 里的明文。
+-- 用候选密码先向 AGH 验证，通过后只更新 UCI 并清掉失败标记，不重启服务。
+function M.password_sync(ctx)
+    local fs, http, uci, CONF = ctx.fs, ctx.http, ctx.uci, ctx.CONF
+    local cfg, RUN, update_running, action_running = ctx.cfg, ctx.RUN, ctx.update_running, ctx.action_running
+    local require_post, json_error, agh_request_as = ctx.require_post, ctx.json_error, ctx.agh_request_as
+    if not require_post() then
+        return
+    end
+
+    if update_running() then
+        json_error("内核正在安装或更新，请稍候再同步密码。", 409, "update_busy")
+        return
+    end
+    if tasks.plugin_running(fs, RUN) then
+        json_error("插件正在更新，请稍候再同步密码。", 409, "plugin_update_busy")
+        return
+    end
+    if action_running() then
+        json_error("正在执行其他操作，请等待完成后再同步密码。", 409, "action_busy")
+        return
+    end
+
+    local password = http.formvalue("password") or ""
+    if password == "" then
+        json_error("请输入在 AdGuard Home 面板设置的新密码。", nil, "invalid_password")
+        return
+    end
+    if password:match("%c") then
+        json_error("密码不能包含换行等控制字符。", nil, "invalid_password")
+        return
+    end
+
+    local user = cfg("adminuser", "admin")
+    local port = tonumber(cfg("webport", "13800")) or 13800
+    -- 用统计接口验证：它一定要求认证，返回 200 说明该密码就是 AGH 当前密码
+    local code = agh_request_as(user, password, port, "/control/stats?recent=86400000", "GET", nil, 6)
+
+    if code == "429" then
+        json_error("AdGuard Home 暂时封禁了登录（认证失败次数过多），请等待几分钟后再同步。", 429, "auth_temporarily_blocked")
+        return
+    end
+    if code == "401" or code == "403" then
+        json_error("密码不正确：请输入你在 AdGuard Home 面板当前使用的新密码。", nil, "invalid_password")
+        return
+    end
+    if code ~= "200" then
+        json_error("无法连接 AdGuard Home 面板（127.0.0.1:" .. tostring(port) .. "），请确认服务正在运行。", 502, "agh_api_unreachable")
+        return
+    end
+
+    uci:set(CONF, "main", "adminpass", password)
+    uci:commit(CONF)
+    -- UCI 中的明文密码只允许 root 读取（与 set_password.sh 保持一致）
+    fs.chmod("/etc/config/" .. CONF, "600")
+    fs.remove(RUN .. "_stats_auth_fail")
+    fs.remove(RUN .. "_stats.json")
 
     http.prepare_content("application/json")
     http.write_json({ ok = true })

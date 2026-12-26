@@ -21,4 +21,14 @@ if [ -d /etc/oxidns/core/webui ] && [ ! -d /usr/share/oxidns/webui ]; then
 	mkdir -p /usr/share/oxidns
 	ln -sfn /etc/oxidns/core/webui /usr/share/oxidns/webui
 fi
+# Retire the legacy Russian language pack. This app ships Chinese and English
+# only; an old luci-i18n-oxidns-ru package or residual .lmo otherwise keeps a
+# Russian option in LuCI's language selector after an upgrade.
+rm -f /usr/lib/lua/luci/i18n/oxidns.ru.lmo \
+	/usr/lib/lua/luci/i18n/oxidns.ru_RU.lmo \
+	/etc/uci-defaults/luci-i18n-oxidns-ru 2>/dev/null || true
+if command -v uci >/dev/null 2>&1; then
+	uci -q delete luci.languages.ru 2>/dev/null || true
+	uci -q commit luci 2>/dev/null || true
+fi
 exit 0

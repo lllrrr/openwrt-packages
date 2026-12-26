@@ -1,290 +1,151 @@
 #!/bin/sh
 # zora-update — detached atomic hot-updater for zora-core + luci-theme-zora.
 # Usage: zora-update <version>
-
-LOCK_FILE="/tmp/zora-update.lock"
-STATUS_FILE="/tmp/zora-update-status.json"
-CHECK_CACHE="/tmp/zora-update-check.json"
+LOCK_FILE="/tmp/zora-update.lock"; STATUS_FILE="/tmp/zora-update-status.json"; CHECK_CACHE="/tmp/zora-update-check.json"
 
 VER="${1#v}"
-case "$VER" in
-	""|*[!0-9.]*)
-		echo "invalid version: $1" >&2
-		exit 1
-		;;
-esac
-if ! printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-	echo "invalid version format: $1" >&2
-	exit 1
-fi
+case "$VER" in ""|*[!0-9.]*) echo "invalid version: $1" >&2; exit 1 ;; esac
+printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "invalid version format: $1" >&2; exit 1; }
 
 CUR_VER=""
-if [ -f /etc/zora/version ]; then
-	CUR_VER=$(tr -d ' \t\r\n' < /etc/zora/version 2>/dev/null)
-fi
-if [ -z "$CUR_VER" ] && [ -f /usr/lib/lua/zora/version.lua ]; then
-	CUR_VER=$(sed -n 's/^return[[:space:]]*"\([^"]*\)".*/\1/p' /usr/lib/lua/zora/version.lua | head -n 1)
-fi
+[ -f /etc/zora/version ] && CUR_VER=$(tr -d ' \t\r\n' < /etc/zora/version 2>/dev/null)
+[ -z "$CUR_VER" ] && [ -f /usr/lib/lua/zora/version.lua ] && CUR_VER=$(sed -n 's/^return[[:space:]]*"\([^"]*\)".*/\1/p' /usr/lib/lua/zora/version.lua | head -n 1)
+CUR_PCT=0; DONE=0; ERR_SET=0; LOCK_HELD=0; WORK=""
 
-CUR_PCT=0
-DONE=0
-ERR_SET=0
-LOCK_HELD=0
-WORK=""
-
-json_esc() {
-	printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g'
-}
-
+json_esc() { printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 set_status() {
-	local st="$1"
-	local pct="$2"
-	local msg="$3"
-	local err="${4:-}"
-	CUR_PCT="$pct"
-	local ts
-	ts=$(date +%s 2>/dev/null || echo 0)
-	local tmp="${STATUS_FILE}.$$.tmp"
-	local m_esc e_esc c_esc t_esc
-	m_esc=$(json_esc "$msg")
-	e_esc=$(json_esc "$err")
-	c_esc=$(json_esc "$CUR_VER")
-	t_esc=$(json_esc "$VER")
-	if [ -n "$err" ]; then
-		printf '{"state":"%s","progress":%d,"target":"%s","current":"%s","message":"%s","error":"%s","ts":%s}\n' \
-			"$st" "$pct" "$t_esc" "$c_esc" "$m_esc" "$e_esc" "$ts" > "$tmp"
-	else
-		printf '{"state":"%s","progress":%d,"target":"%s","current":"%s","message":"%s","ts":%s}\n' \
-			"$st" "$pct" "$t_esc" "$c_esc" "$m_esc" "$ts" > "$tmp"
-	fi
-	chmod 644 "$tmp" 2>/dev/null || true
-	mv -f "$tmp" "$STATUS_FILE"
+	local st="$1" pct="$2" msg="$3" err="${4:-}" ts tmp ef=""
+	CUR_PCT="$pct"; ts=$(date +%s 2>/dev/null || echo 0); tmp="${STATUS_FILE}.$$.tmp"
+	[ -n "$err" ] && ef=",\"error\":\"$(json_esc "$err")\""
+	printf '{"state":"%s","progress":%d,"target":"%s","current":"%s","message":"%s"%s,"ts":%s}\n' \
+		"$st" "$pct" "$(json_esc "$VER")" "$(json_esc "$CUR_VER")" "$(json_esc "$msg")" "$ef" "$ts" > "$tmp"
+	chmod 644 "$tmp" 2>/dev/null || true; mv -f "$tmp" "$STATUS_FILE"
 }
-
-fail() {
-	local msg="$1"
-	ERR_SET=1
-	set_status "error" "$CUR_PCT" "$msg" "$msg"
-	echo "zora-update error: $msg" >&2
-	exit 1
-}
-
+fail() { ERR_SET=1; set_status "error" "$CUR_PCT" "$1" "$1"; echo "zora-update error: $1" >&2; exit 1; }
 cleanup() {
-	if [ -n "$WORK" ] && [ -d "$WORK" ]; then
-		rm -rf "$WORK" 2>/dev/null || true
-	fi
-	if [ "$LOCK_HELD" = "1" ]; then
-		rm -f "$LOCK_FILE" 2>/dev/null || true
-	fi
-	if [ "$DONE" != "1" ] && [ "$ERR_SET" != "1" ]; then
-		set_status "error" "$CUR_PCT" "Update aborted" "Update aborted"
-	fi
+	[ -n "$WORK" ] && [ -d "$WORK" ] && rm -rf "$WORK" 2>/dev/null || true
+	[ "$LOCK_HELD" = "1" ] && rm -f "$LOCK_FILE" 2>/dev/null || true
+	[ "$DONE" != "1" ] && [ "$ERR_SET" != "1" ] && set_status "error" "$CUR_PCT" "Update aborted" "Update aborted"
 }
 trap cleanup EXIT INT TERM
 
+try_lock() { (set -C; printf '%s\n' "$$" > "$LOCK_FILE") 2>/dev/null && LOCK_HELD=1; }
 acquire_lock() {
-	if (set -C; printf '%s\n' "$$" > "$LOCK_FILE") 2>/dev/null; then
-		LOCK_HELD=1
-		return 0
-	fi
-	local old
-	old=$(tr -cd '0-9' < "$LOCK_FILE" 2>/dev/null)
-	if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
-		return 1
-	fi
-	rm -f "$LOCK_FILE" 2>/dev/null || true
-	if (set -C; printf '%s\n' "$$" > "$LOCK_FILE") 2>/dev/null; then
-		LOCK_HELD=1
-		return 0
-	fi
-	return 1
+	try_lock && return 0
+	local old; old=$(tr -cd '0-9' < "$LOCK_FILE" 2>/dev/null)
+	[ -n "$old" ] && kill -0 "$old" 2>/dev/null && return 1
+	rm -f "$LOCK_FILE" 2>/dev/null || true; try_lock
+}
+tar_install() { [ -d "$1" ] || return 0; mkdir -p "$2"; (cd "$1" && tar -cf - .) | (cd "$2" && tar -xof -) || fail "$3"; }
+check_crlf() { [ -f "$1" ] || return 0; [ "$(head -n 1 "$1" | tr -cd '\r' | wc -c)" -eq 0 ] || fail "CRLF line ending detected in $2"; }
+check_lua() {
+	local err
+	err=$(ZORA_CHK="$1" lua -e 'assert(loadfile(os.getenv("ZORA_CHK")))' < /dev/null 2>&1) || {
+		[ -n "$err" ] && printf '%s\n' "$err" >&2; fail "Lua syntax check failed for $2"
+	}
 }
 
 acquire_lock || { echo "zora-update already running" >&2; ERR_SET=1; exit 1; }
-
 WORK=$(mktemp -d /tmp/zora-update.XXXXXX) || fail "Failed to create workspace"
 
 TAR_URL="https://github.com/rheatin/zora/releases/download/v${VER}/zora-${VER}.tar.gz"
-SHA_URL="https://github.com/rheatin/zora/releases/download/v${VER}/zora-${VER}.tar.gz.sha256"
-
+SHA_URL="${TAR_URL}.sha256"
 if [ -s "$CHECK_CACHE" ] && command -v lua >/dev/null 2>&1; then
 	_urls=$(ZORA_CACHE="$CHECK_CACHE" ZORA_VER="$VER" lua -e '
-		local ok, j = pcall(require, "luci.jsonc")
-		if not ok then return end
-		local cache = os.getenv("ZORA_CACHE")
-		local ver = os.getenv("ZORA_VER")
-		if not cache or cache == "" then return end
-		local f = io.open(cache, "r")
-		if not f then return end
-		local d = j.parse(f:read("*a") or "")
-		f:close()
-		if type(d) == "table" and d.latest == ver then
-			if type(d.tarball_url) == "string" and d.tarball_url:match("^https://") then
-				print("T:" .. d.tarball_url)
-			end
-			if type(d.sha_url) == "string" and d.sha_url:match("^https://") then
-				print("S:" .. d.sha_url)
-			end
+		local ok, j = pcall(require, "luci.jsonc"); if not ok then return end
+		local f = io.open(os.getenv("ZORA_CACHE") or "", "r"); if not f then return end
+		local d = j.parse(f:read("*a") or ""); f:close()
+		if type(d) == "table" and d.latest == os.getenv("ZORA_VER") then
+			if type(d.tarball_url) == "string" and d.tarball_url:match("^https://") then print("T:" .. d.tarball_url) end
+			if type(d.sha_url) == "string" and d.sha_url:match("^https://") then print("S:" .. d.sha_url) end
 		end
 	' < /dev/null 2>/dev/null || true)
-	_t=$(printf '%s\n' "$_urls" | sed -n 's/^T://p' | head -n 1)
-	_s=$(printf '%s\n' "$_urls" | sed -n 's/^S://p' | head -n 1)
-	[ -n "$_t" ] && TAR_URL="$_t"
-	[ -n "$_s" ] && SHA_URL="$_s"
+	_t=$(printf '%s\n' "$_urls" | sed -n 's/^T://p' | head -n 1); _s=$(printf '%s\n' "$_urls" | sed -n 's/^S://p' | head -n 1)
+	[ -n "$_t" ] && TAR_URL="$_t"; [ -n "$_s" ] && SHA_URL="$_s"
 fi
 
 # 1. Downloading
 set_status "downloading" 20 "Downloading zora-${VER}.tar.gz"
-TAR_FILE="$WORK/zora-${VER}.tar.gz"
-SHA_FILE="$WORK/zora-${VER}.tar.gz.sha256"
-curl -fsSL --connect-timeout 10 --max-time 120 -o "$SHA_FILE" "$SHA_URL" \
-	|| fail "Failed to download checksum"
-curl -fsSL --connect-timeout 10 --max-time 120 -o "$TAR_FILE" "$TAR_URL" \
-	|| fail "Failed to download release archive"
+TAR_FILE="$WORK/zora-${VER}.tar.gz"; SHA_FILE="$WORK/zora-${VER}.tar.gz.sha256"
+curl -fsSL --connect-timeout 10 --max-time 120 -o "$SHA_FILE" "$SHA_URL" || fail "Failed to download checksum"
+curl -fsSL --connect-timeout 10 --max-time 120 -o "$TAR_FILE" "$TAR_URL" || fail "Failed to download release archive"
 
 # 2. Verifying
 set_status "verifying" 45 "Verifying SHA256 checksum"
 DIGEST=$(awk 'NR==1 { print $1 }' "$SHA_FILE" 2>/dev/null | tr 'A-F' 'a-f')
-printf '%s' "$DIGEST" | grep -qE '^[0-9a-f]{64}$' \
-	|| fail "Invalid SHA256 checksum file"
+printf '%s' "$DIGEST" | grep -qE '^[0-9a-f]{64}$' || fail "Invalid SHA256 checksum file"
 printf '%s  %s\n' "$DIGEST" "zora-${VER}.tar.gz" > "$SHA_FILE"
-(cd "$WORK" && sha256sum -c "zora-${VER}.tar.gz.sha256" >/dev/null 2>&1) \
-	|| fail "SHA256 verification failed"
+(cd "$WORK" && sha256sum -c "zora-${VER}.tar.gz.sha256" >/dev/null 2>&1) || fail "SHA256 verification failed"
 
 # 3. Staging & validation
 set_status "staging" 65 "Extracting and validating release"
-EXTRACT="$WORK/extract"
-mkdir -p "$EXTRACT"
+EXTRACT="$WORK/extract"; mkdir -p "$EXTRACT"
 # BusyBox tar -o skips restoring archive uid/gid (avoids non-root ownership from build hosts)
 tar -xzof "$TAR_FILE" -C "$EXTRACT" || fail "Failed to extract archive"
 
 STAGE_DIR=""
-if [ -d "$EXTRACT/zora-${VER}/root" ]; then
-	STAGE_DIR="$EXTRACT/zora-${VER}"
-elif [ -d "$EXTRACT/root" ]; then
-	STAGE_DIR="$EXTRACT"
-else
-	for d in "$EXTRACT"/*; do
-		if [ -d "$d/root" ] && [ -d "$d/luci-theme-zora" ]; then
-			STAGE_DIR="$d"
-			break
-		fi
-	done
-fi
-[ -n "$STAGE_DIR" ] && [ -f "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" ] \
-	|| fail "Invalid release archive layout"
+if [ -d "$EXTRACT/zora-${VER}/root" ]; then STAGE_DIR="$EXTRACT/zora-${VER}"
+elif [ -d "$EXTRACT/root" ]; then STAGE_DIR="$EXTRACT"
+else for d in "$EXTRACT"/*; do [ -d "$d/root" ] && [ -d "$d/luci-theme-zora" ] && { STAGE_DIR="$d"; break; }; done; fi
+[ -n "$STAGE_DIR" ] && [ -f "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" ] || fail "Invalid release archive layout"
 
-if [ "$(head -n 1 "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" | tr -cd '\r' | wc -c)" -ne 0 ]; then
-	fail "CRLF line ending detected in zora.core"
-fi
-
+check_crlf "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" "zora.core"
+check_crlf "$STAGE_DIR/root/usr/sbin/zora-daemon" "zora-daemon"
 if command -v lua >/dev/null 2>&1; then
-	_lua_err=$(ZORA_CHK="$STAGE_DIR/root/usr/libexec/rpcd/zora.core" \
-		lua -e 'assert(loadfile(os.getenv("ZORA_CHK")))' < /dev/null 2>&1) || {
-		[ -n "$_lua_err" ] && printf '%s\n' "$_lua_err" >&2
-		fail "Lua syntax check failed for zora.core"
-	}
-	for lf in "$STAGE_DIR/root/usr/lib/lua/zora/"*.lua; do
-		[ -f "$lf" ] || continue
-		_lua_err=$(ZORA_CHK="$lf" \
-			lua -e 'assert(loadfile(os.getenv("ZORA_CHK")))' < /dev/null 2>&1) || {
-			[ -n "$_lua_err" ] && printf '%s\n' "$_lua_err" >&2
-			fail "Lua syntax check failed for $(basename "$lf")"
-		}
-	done
+	check_lua "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" "zora.core"
+	for lf in "$STAGE_DIR/root/usr/lib/lua/zora/"*.lua; do [ -f "$lf" ] && check_lua "$lf" "$(basename "$lf")"; done
 fi
 
 # 4. Installing (preserve all existing /etc/zora/*.json; never restart fw4 or dnsmasq)
 set_status "installing" 80 "Installing files"
-STAGE_ROOT="$WORK/stage_root"
-mkdir -p "$STAGE_ROOT"
+STAGE_ROOT="$WORK/stage_root"; mkdir -p "$STAGE_ROOT"
 cp -a "$STAGE_DIR/root/." "$STAGE_ROOT/" || fail "Failed to stage root files"
-for jf in "$STAGE_ROOT/etc/zora/"*.json; do
-	[ -e "$jf" ] || continue
-	jbase=$(basename "$jf")
-	if [ -e "/etc/zora/$jbase" ]; then
-		rm -f "$jf"
-	fi
-done
+for jf in "$STAGE_ROOT/etc/zora/"*.json; do [ -e "$jf" ] && [ -e "/etc/zora/$(basename "$jf")" ] && rm -f "$jf"; done
 
-(cd "$STAGE_ROOT" && tar -cf - .) | (cd / && tar -xof -) \
-	|| fail "Failed to install zora-core files"
-
+tar_install "$STAGE_ROOT" / "Failed to install zora-core files"
 if [ -d "$STAGE_DIR/luci-theme-zora" ]; then
-	if [ -d "$STAGE_DIR/luci-theme-zora/root" ]; then
-		(cd "$STAGE_DIR/luci-theme-zora/root" && tar -cf - .) | (cd / && tar -xof -) \
-			|| fail "Failed to install theme root files"
-	fi
-	if [ -d "$STAGE_DIR/luci-theme-zora/htdocs" ]; then
-		mkdir -p /www
-		(cd "$STAGE_DIR/luci-theme-zora/htdocs" && tar -cf - .) | (cd /www && tar -xof -) \
-			|| fail "Failed to install theme web assets"
-	fi
-	if [ -d "$STAGE_DIR/luci-theme-zora/ucode" ]; then
-		mkdir -p /usr/share/ucode/luci
-		(cd "$STAGE_DIR/luci-theme-zora/ucode" && tar -cf - .) | (cd /usr/share/ucode/luci && tar -xof -) \
-			|| fail "Failed to install theme ucode templates"
-	fi
+	tar_install "$STAGE_DIR/luci-theme-zora/root" / "Failed to install theme root files"
+	tar_install "$STAGE_DIR/luci-theme-zora/htdocs" /www "Failed to install theme web assets"
+	tar_install "$STAGE_DIR/luci-theme-zora/ucode" /usr/share/ucode/luci "Failed to install theme ucode templates"
 fi
 
-chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-chmod 755 /usr/libexec/zora-realip 2>/dev/null || true
-chmod 755 /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update 2>/dev/null || true
-chmod 755 /www/cgi-bin/zora-upload 2>/dev/null || true
-chmod 755 /etc/init.d/zora-watch 2>/dev/null || true
-chmod 755 /usr/lib/lua/zora 2>/dev/null || true
-chmod 644 /usr/lib/lua/zora/*.lua 2>/dev/null || true
-chmod 644 /usr/share/rpcd/acl.d/zora-core.json 2>/dev/null || true
-chmod 644 /etc/zora/autodirect-priority.txt 2>/dev/null || true
-
+chmod 755 /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip /www/cgi-bin/zora-upload \
+	/usr/sbin/zora-watch /usr/sbin/zora-daemon /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update \
+	/etc/init.d/zora-watch /etc/init.d/zora-daemon /usr/lib/lua/zora /etc/uci-defaults/30_luci-theme-zora 2>/dev/null || true
+chmod 644 /usr/lib/lua/zora/*.lua /usr/share/rpcd/acl.d/zora-core.json /etc/zora/autodirect-priority.txt \
+	/www/luci-static/resources/menu-zora.js /usr/share/luci/menu.d/luci-theme-zora.json /usr/share/rpcd/acl.d/luci-theme-zora.json 2>/dev/null || true
 for d in /www/luci-static /www/luci-static/resources /www/luci-static/resources/view \
 	/usr/share/ucode/luci /usr/share/ucode/luci/template /usr/share/ucode/luci/template/themes; do
 	[ -d "$d" ] && chmod 755 "$d" 2>/dev/null || true
 done
-for d in /www/luci-static/zora /www/luci-static/resources/zora /www/luci-static/resources/view/zora \
-	/usr/share/ucode/luci/template/themes/zora; do
-	if [ -d "$d" ]; then
-		find "$d" -type d -exec chmod 755 {} + 2>/dev/null || true
-		find "$d" -type f -exec chmod 644 {} + 2>/dev/null || true
-	fi
+for d in /www/luci-static/zora /www/luci-static/resources/zora /www/luci-static/resources/view/zora /usr/share/ucode/luci/template/themes/zora; do
+	[ -d "$d" ] || continue
+	find "$d" -type d -exec chmod 755 {} + 2>/dev/null || true
+	find "$d" -type f -exec chmod 644 {} + 2>/dev/null || true
 done
-chmod 644 /www/luci-static/resources/menu-zora.js 2>/dev/null || true
-chmod 644 /usr/share/luci/menu.d/luci-theme-zora.json 2>/dev/null || true
-chmod 644 /usr/share/rpcd/acl.d/luci-theme-zora.json 2>/dev/null || true
-chmod 755 /etc/uci-defaults/30_luci-theme-zora 2>/dev/null || true
-
-chown -R root:root \
-	/www/luci-static/zora \
-	/www/luci-static/resources/menu-zora.js \
-	/www/luci-static/resources/view/zora \
-	/www/luci-static/resources/zora \
-	/usr/share/ucode/luci/template/themes/zora \
-	/usr/lib/lua/zora \
-	/usr/libexec/rpcd/zora.core 2>/dev/null || true
+chown -R root:root /www/luci-static/zora /www/luci-static/resources/menu-zora.js /www/luci-static/resources/view/zora \
+	/www/luci-static/resources/zora /usr/share/ucode/luci/template/themes/zora /usr/lib/lua/zora \
+	/usr/sbin/zora-daemon /etc/init.d/zora-daemon /usr/libexec/rpcd/zora.core 2>/dev/null || true
 
 if [ -d "$STAGE_DIR/luci-theme-zora" ] && command -v uci >/dev/null 2>&1; then
 	uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
-	uci -q set luci.themes.Zora='/luci-static/zora'
-	uci -q commit luci
+	uci -q set luci.themes.Zora='/luci-static/zora'; uci -q commit luci
 fi
-
-mkdir -p /etc/zora
-printf '%s\n' "$VER" > /etc/zora/version
-chmod 644 /etc/zora/version
-CUR_VER="$VER"
+mkdir -p /etc/zora; printf '%s\n' "$VER" > /etc/zora/version; chmod 644 /etc/zora/version; CUR_VER="$VER"
 
 # 5. Restarting services (never fw4 or dnsmasq)
 set_status "restarting" 92 "Restarting services"
-if [ -x /usr/libexec/zora-realip ] && command -v lua >/dev/null 2>&1; then
-	if lua /usr/libexec/zora-realip >/dev/null 2>&1; then
-		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
-	fi
-fi
+[ -x /usr/libexec/zora-realip ] && command -v lua >/dev/null 2>&1 && lua /usr/libexec/zora-realip >/dev/null 2>&1 && { /etc/init.d/uhttpd restart >/dev/null 2>&1 || true; }
 
-DONE=1
-set_status "done" 100 "Updated to v${VER}"
-/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+DONE=1; set_status "done" 100 "Updated to v${VER}"
+if [ -f /usr/lib/ucode/lua.so ] && [ -x /usr/bin/ucode ] && [ -x /etc/init.d/zora-daemon ]; then
+	chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true; /etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
+else
+	chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+fi
 /etc/init.d/zora-watch restart >/dev/null 2>&1 || true
 set_status "done" 100 "Updated to v${VER}"
-
 exit 0

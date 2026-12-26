@@ -403,7 +403,10 @@ execute_http_task() {
 		if [ "$exit_code" -ne 0 ] && [ -s "$tmp_err" ]; then
 			body_snippet=$(sanitize_snippet 200 < "$tmp_err")
 		elif [ -s "$tmp_resp" ]; then
-			body_snippet=$(sanitize_snippet 200 < "$tmp_resp")
+			if command -v iconv >/dev/null 2>&1 && head -c 512 "$tmp_resp" 2>/dev/null | grep -qiE 'encoding=["'\'']?gb(k|2312|18030)|charset=["'\'']?gb(k|2312|18030)'; then
+				body_snippet=$(head -c 2048 "$tmp_resp" 2>/dev/null | iconv -f GB18030 -t UTF-8//IGNORE 2>/dev/null | sanitize_snippet 200)
+			fi
+			[ -z "$body_snippet" ] && body_snippet=$(sanitize_snippet 200 < "$tmp_resp")
 		fi
 
 		if [ "$exit_code" -eq 0 ] && [ -n "$http_code" ]; then
@@ -626,6 +629,7 @@ do_run() {
 			fi
 		fi
 	fi
+	return 0
 }
 
 do_testnotify() {

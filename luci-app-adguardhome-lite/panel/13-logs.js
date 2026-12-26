@@ -192,8 +192,8 @@
 		var pw = pwEl ? pwEl.value : '';
 		var pw2 = pw2El ? pw2El.value : '';
 
-		if (!pw || pw.length < 8) {
-			setMsg(msgEl, '新密码至少需要 8 个字符。', 'bad');
+		if (!pw) {
+			setMsg(msgEl, '新密码不能为空。', 'bad');
 			return;
 		}
 		if (pw !== pw2) {
@@ -219,12 +219,60 @@
 			await apiPost(U.password, { hash: hash, password: pw });
 			setMsg(msgEl, '密码已保存，正在重启服务...', 'ok');
 			showToast('面板密码修改成功', 'ok');
+			state.statsAuthFailed = false;
+			state.statsRetryAt = 0;
+			state.statsAuthWarned = false;
 			if (pwEl) pwEl.value = '';
 			if (pw2El) pw2El.value = '';
 			pollAction(function () {
 				if (btn) btn.disabled = false;
 				refreshStatus(true);
 			});
+		} catch (err) {
+			if (btn) btn.disabled = false;
+			handleApiError(err, msgEl);
+		}
+	}
+
+	// 在 AGH 原生面板改密后的「一键同步」：只校验新密码并写回 UCI，不重启服务
+	function openPasswordSyncModal() {
+		var modal = $('agh-password-sync-modal');
+		var input = $('agh-sync-pass');
+		var btn = $('agh-sync-save');
+		if (!modal) return;
+		if (input) input.value = '';
+		if (btn) btn.disabled = false;
+		setMsg($('agh-sync-msg'), '', '');
+		modal.hidden = false;
+		if (input) input.focus();
+	}
+
+	function closePasswordSyncModal() {
+		var modal = $('agh-password-sync-modal');
+		if (modal) modal.hidden = true;
+	}
+
+	async function syncPassword() {
+		var input = $('agh-sync-pass');
+		var msgEl = $('agh-sync-msg');
+		var btn = $('agh-sync-save');
+		var pw = input ? input.value : '';
+		if (!pw) {
+			setMsg(msgEl, '请输入你在 AdGuard Home 面板设置的新密码。', 'bad');
+			return;
+		}
+		if (btn) btn.disabled = true;
+		setMsg(msgEl, '正在向 AdGuard Home 验证新密码...', '');
+		try {
+			await apiPost(U.passwordSync, { password: pw });
+			closePasswordSyncModal();
+			if (input) input.value = '';
+			if (btn) btn.disabled = false;
+			state.statsAuthFailed = false;
+			state.statsRetryAt = 0;
+			state.statsAuthWarned = false;
+			showToast('新密码已同步，统计读取已恢复', 'ok');
+			refreshStatus(true);
 		} catch (err) {
 			if (btn) btn.disabled = false;
 			handleApiError(err, msgEl);

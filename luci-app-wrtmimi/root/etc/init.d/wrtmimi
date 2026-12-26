@@ -1,0 +1,165 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+USE_PROCD=1
+
+PROG_NAME="wrtmimi"
+CORE_PATH="/usr/libexec/wrtmimi/mihomo"
+ACTIVE_CONF="/etc/wrtmimi/active.yaml"
+BACKUP_CONF="/etc/wrtmimi/active.yaml.bak"
+WORK_DIR="/etc/wrtmimi"
+TASK_LOG="/tmp/log/wrtmimi-tasks.log"
+CORE_LOG="/tmp/log/mihomo.log"
+
+log_msg() {
+	mkdir -p /tmp/log
+	printf '[%s] [init] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$TASK_LOG"
+	logger -t wrtmimi "$1"
+}
+
+# rc.common's procd_lock() takes flock on fd 1000 for the whole run of this
+# script. A background child inherits that descriptor and keeps the lock held
+# after start_service returns, so every later stop/start/reload (and the ubus
+# reload trigger) blocks on flock forever. Detach helpers with fd 1000 closed.
+start_detached() {
+	(
+		exec 1000>&- 2>/dev/null
+		exec "$@"
+	) >/dev/null 2>&1 &
+}
+
+# The core writes its own log file (the config is pointed at CORE_LOG on every
+# activation), because at "info" level procd would push one syslog line per DNS
+# exchange, tagged as an error, and flush the ring buffer within minutes.
+# The rotation itself lives in rotate-log.sh so the hourly crontab entry can
+# reuse it without sourcing this script.
+rotate_core_log() {
+	[ -x /usr/libexec/wrtmimi/rotate-log.sh ] && /usr/libexec/wrtmimi/rotate-log.sh >/dev/null 2>&1
+	return 0
+}
+
+start_service() {
+	local active_profile fw4_auto_tun
+
+	# A crashed or interrupted run can leave dnsmasq pointed at mihomo's DNS
+	# port with nothing listening there, which takes DNS away from the whole
+	# router. Always begin from the original upstream.
+	if [ -x /usr/libexec/wrtmimi/dns-upstream.sh ]; then
+		/usr/libexec/wrtmimi/dns-upstream.sh stop-watch >/dev/null 2>&1
+		/usr/libexec/wrtmimi/dns-upstream.sh restore >/dev/null 2>&1
+	fi
+
+	if [ ! -x "$CORE_PATH" ]; then
+		log_msg "ERROR: mihomo binary not found at $CORE_PATH, install the core first"
+		return 1
+	fi
+
+	# The install-time dependency check runs detached (the package manager holds
+	# its lock during postinst). Retry here if it has not settled yet, or if the
+	# kernel changed under us (a firmware upgrade invalidates every kmod). It
+	# runs in the background so a slow feed never delays the service.
+	if [ "$(cat /etc/wrtmimi/.deps-ok 2>/dev/null)" != "$(uname -r)" ]; then
+		start_detached /usr/libexec/wrtmimi/dep-check.sh ensure
+	fi
+
+	active_profile="$(uci -q get wrtmimi.main.active_profile)"
+	if [ -n "$active_profile" ] && [ -f "/etc/wrtmimi/profiles/${active_profile}.yaml" ]; then
+		/usr/libexec/wrtmimi/sub-manager.uc prepare "$active_profile" >/dev/null 2>&1 || true
+	fi
+
+	if [ ! -s "$ACTIVE_CONF" ]; then
+		log_msg "ERROR: No active configuration found at $ACTIVE_CONF"
+		return 1
+	fi
+
+	mkdir -p "$WORK_DIR" /tmp/log
+	# mihomo never creates the directories its cache file or providers live
+	# in; a config pointing somewhere that does not exist dies in a procd crash
+	# loop. `-d` already pins the home directory to WORK_DIR, and sanitize
+	# creates the parent directories of any absolute paths the profile carries.
+	/usr/libexec/wrtmimi/sub-manager.uc sanitize "$ACTIVE_CONF" >/dev/null 2>&1 || true
+	rotate_core_log
+
+	if ! "$CORE_PATH" -t -f "$ACTIVE_CONF" >/tmp/wrtmimi-check.err 2>&1; then
+		log_msg "ERROR: Active config validation failed: $(tr '\n' ' ' < /tmp/wrtmimi-check.err)"
+		rm -f /tmp/wrtmimi-check.err
+		if [ -s "$BACKUP_CONF" ] && "$CORE_PATH" -t -f "$BACKUP_CONF" >/dev/null 2>&1; then
+			cp -f "$BACKUP_CONF" "$ACTIVE_CONF"
+			log_msg "WARN: Restored previous working configuration from backup."
+		else
+			return 1
+		fi
+	fi
+	rm -f /tmp/wrtmimi-check.err
+
+	config_load "$PROG_NAME"
+	config_get_bool fw4_auto_tun main fw4_auto_tun 1
+	if [ "$fw4_auto_tun" -eq 1 ]; then
+		/usr/libexec/wrtmimi/fw4-tun.sh apply >/dev/null 2>&1
+	else
+		/usr/libexec/wrtmimi/fw4-tun.sh clean >/dev/null 2>&1
+	fi
+
+	# mihomo logs to stdout; procd would forward every line to syslog at error
+	# priority. Redirect to the file this package owns so the log page reads it
+	# directly; `exec` keeps the pid so procd respawn still tracks the core.
+	procd_open_instance "$PROG_NAME"
+	procd_set_param command /bin/sh -c 'exec "$0" -d "$1" -f "$2" >> "$3" 2>&1' \
+		"$CORE_PATH" "$WORK_DIR" "$ACTIVE_CONF" "$CORE_LOG"
+	procd_set_param limits nofile="65535 65535"
+	procd_set_param respawn 3600 5 5
+	procd_set_param file "$ACTIVE_CONF"
+	procd_close_instance
+
+	# Hand dnsmasq over only once the core's DNS inbound actually listens.
+	# mihomo resolves geodata and provider hosts through the router's resolver
+	# while it loads the configuration, so pointing dnsmasq at a port that is
+	# not open yet deadlocks the startup (and leaves the LAN without DNS when
+	# the core exits). The watcher flips dnsmasq over when ready, and flips it
+	# back if the core dies later.
+	if [ -x /usr/libexec/wrtmimi/dns-upstream.sh ]; then
+		start_detached /usr/libexec/wrtmimi/dns-upstream.sh watch
+	fi
+
+	log_msg "Service started with $CORE_PATH"
+}
+
+stop_service() {
+	[ -x /usr/libexec/wrtmimi/dns-upstream.sh ] && \
+		/usr/libexec/wrtmimi/dns-upstream.sh stop-watch >/dev/null 2>&1
+	/usr/libexec/wrtmimi/fw4-tun.sh clean >/dev/null 2>&1
+	# Restore dnsmasq before the core goes away, otherwise the upstream keeps
+	# pointing at a closed port and the whole LAN loses DNS.
+	[ -x /usr/libexec/wrtmimi/dns-upstream.sh ] && \
+		/usr/libexec/wrtmimi/dns-upstream.sh restore >/dev/null 2>&1
+	log_msg "Service stopped"
+}
+
+# Package managers inject a default_postinst() that enables and starts every
+# init script on a fresh install, overriding the uci-defaults "disable" when
+# autostart=0. rcS invokes S-links with "boot", so guard that path: with the
+# switch off, drop the leftover link and do not start. A manual
+# "/etc/init.d/wrtmimi start" still takes the ordinary start path.
+boot() {
+	if [ "$(uci -q get wrtmimi.main.autostart)" != "1" ]; then
+		/etc/init.d/wrtmimi disable >/dev/null 2>&1 || true
+		return 0
+	fi
+	start
+}
+
+# Every `uci commit wrtmimi` fires this trigger, including changes that have
+# nothing to do with the service (a panel port, a subscription URL, the boot
+# switch itself). Cycling unconditionally would start a stopped service as a
+# side effect, which is exactly what the boot switch is meant to prevent, so
+# only an already running instance is restarted.
+reload_service() {
+	ubus -S call service list '{"name":"wrtmimi"}' 2>/dev/null | grep -q '"running":true' || return 0
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "wrtmimi"
+}

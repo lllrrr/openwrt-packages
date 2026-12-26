@@ -1,103 +1,54 @@
 #!/bin/sh
 # zora-watch — realtime login-attack watcher, telemetry poller, and dnslearn supervisor.
+CONFIG=/etc/zora/auto.json; LOG_TAG=zora-watch; PIDFILE=/var/run/zora-watch.pid
+LOCKDIR=/var/run/zora-watch.lock; PIPE=/tmp/zora-log.fifo; HIT_BUF=/tmp/zora-hits
 
-CONFIG=/etc/zora/auto.json
-LOG_TAG=zora-watch
-PIDFILE=/var/run/zora-watch.pid
-LOCKDIR=/var/run/zora-watch.lock
-PIPE=/tmp/zora-log.fifo
-HIT_BUF=/tmp/zora-hits
+set_oom() { echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true; }
+set_oom
 
-echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
-
-enabled() {
-	[ -f "$CONFIG" ] || return 0
-	grep -Eq '"enabled"[[:space:]]*:[[:space:]]*false' "$CONFIG" && return 1
-	return 0
+json_num() {
+	local v="$3"
+	[ -f "$1" ] && v=$(sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p" "$1" 2>/dev/null | head -n1)
+	case "$v" in ''|*[!0-9]*) v="$3" ;; esac; echo "$v"
 }
+enabled() { [ ! -f "$CONFIG" ] || ! grep -Eq '"enabled"[[:space:]]*:[[:space:]]*false' "$CONFIG"; }
+enabled_kind() { [ ! -f "$CONFIG" ] || ! grep -Eq "\"$1\"[[:space:]]*:[[:space:]]*(false|\"0\")" "$CONFIG"; }
+threshold() { local t; t=$(json_num "$CONFIG" threshold 5); [ "$t" -ge 1 ] 2>/dev/null || t=5; echo "$t"; }
+json_clean() { printf '%s' "$1" | tr -d '"\\\000-\037'; }
+run_lowprio() { if command -v ionice >/dev/null 2>&1; then nice -n 19 ionice -c 3 "$@"; else nice -n 19 "$@"; fi; }
+ubus_bg() { run_lowprio ubus -S call zora.core "$@" >/dev/null 2>&1; }
+pick_user() { printf '%s\n' "$1" | sed -n "s/.*for '\([^']*\)'.*/\1/p"; }
 
-# enabled_kind <key> -> 0 when the user switched this trigger off
-enabled_kind() {
-	[ -f "$CONFIG" ] || return 0
-	grep -Eq "\"$1\"[[:space:]]*:[[:space:]]*false" "$CONFIG" && return 1
-	grep -Eq "\"$1\"[[:space:]]*:[[:space:]]*\"0\"" "$CONFIG" && return 1
-	return 0
-}
-
-threshold() {
-	local t=5
-	[ -f "$CONFIG" ] && t=$(sed -n 's/.*"threshold"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' "$CONFIG" 2>/dev/null | head -n1)
-	case "$t" in ''|*[!0-9]*) t=5 ;; esac
-	[ "$t" -ge 1 ] 2>/dev/null || t=5
-	echo "$t"
-}
-
-json_clean() {
-	printf '%s' "$1" | tr -d '"\\\000-\037'
-}
-
-# log_event <kind> <result> <ip> <user> <detail>
 log_event() {
-	local now ip user detail
-	now=$(date +%s)
-	ip=$(json_clean "$3")
-	user=$(json_clean "$4")
-	detail=$(json_clean "$5")
 	ubus -S call zora.core logevent \
-		"{\"epoch\":\"$now\",\"kind\":\"$1\",\"result\":\"$2\",\"ip\":\"$ip\",\"user\":\"$user\",\"detail\":\"$detail\"}" \
+		"{\"epoch\":\"$(date +%s)\",\"kind\":\"$1\",\"result\":\"$2\",\"ip\":\"$(json_clean "$3")\",\"user\":\"$(json_clean "$4")\",\"detail\":\"$(json_clean "$5")\"}" \
 		>/dev/null 2>&1
 }
 
-# extract the "user" field from a dropbear/luci line
-pick_user() {
-	printf '%s\n' "$1" | sed -n "s/.*for '\([^']*\)'.*/\1/p"
-}
-
 extract_ip() {
-	local ip
-	ip=$(printf '%s\n' "$1" | sed -n 's/.*from <\[\([0-9a-fA-F:]*\)\]:[0-9]*>.*/\1/p')
-	[ -n "$ip" ] || ip=$(printf '%s\n' "$1" | sed -n 's/.*from <\([0-9.]*\):[0-9]*>.*/\1/p')
-	[ -n "$ip" ] || ip=$(printf '%s\n' "$1" | sed -n 's/.*from <\([0-9a-fA-F:]*\):[0-9]*>.*/\1/p')
-	[ -n "$ip" ] || ip=$(printf '%s\n' "$1" | sed -n 's/.*from \[\([0-9a-fA-F:]*\)\]:[0-9]*.*/\1/p')
-	[ -n "$ip" ] || ip=$(printf '%s\n' "$1" | sed -n 's/.*from \([0-9.]*\):[0-9]*.*/\1/p')
-	[ -n "$ip" ] || ip=$(printf '%s\n' "$1" | sed -n 's/.* from \([0-9.]*\)$/\1/p')
-	[ -n "$ip" ] || ip=$(printf '%s\n' "$1" | sed -n 's/.* from \([0-9a-fA-F:]*\)$/\1/p')
-	echo "$ip"
+	printf '%s\n' "$1" | sed -n \
+		-e 's/.*from <\[\([0-9a-fA-F:]*\)\]:[0-9]*>.*/\1/p' -e 't' \
+		-e 's/.*from <\([0-9.]*\):[0-9]*>.*/\1/p' -e 't' \
+		-e 's/.*from <\([0-9a-fA-F:]*\):[0-9]*>.*/\1/p' -e 't' \
+		-e 's/.*from \[\([0-9a-fA-F:]*\)\]:[0-9]*.*/\1/p' -e 't' \
+		-e 's/.*from \([0-9.]*\):[0-9]*.*/\1/p' -e 't' \
+		-e 's/.* from \([0-9.]*\)$/\1/p' -e 't' \
+		-e 's/.* from \([0-9a-fA-F:]*\)$/\1/p'
 }
 
 count_ip() {
-	# $1 = ip, $2 = threshold, $3 = failure kind
 	local ip=$1 th=$2 kind=${3:-unknown} now cnt window cutoff ev
-	now=$(date +%s)
-	touch "$HIT_BUF"
-
-	window=600
-	[ -f "$CONFIG" ] && window=$(sed -n 's/.*"window"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' "$CONFIG" 2>/dev/null | head -n1)
-	case "$window" in ''|*[!0-9]*) window=600 ;; esac
-	cutoff=$((now - window))
+	now=$(date +%s); touch "$HIT_BUF"
+	window=$(json_num "$CONFIG" window 600); cutoff=$((now - window))
 	awk -v c="$cutoff" '$1 >= c' "$HIT_BUF" > "$HIT_BUF.tmp.$$" 2>/dev/null && mv "$HIT_BUF.tmp.$$" "$HIT_BUF"
-
 	echo "$now $ip" >> "$HIT_BUF"
-	cnt=$(grep -cF " $ip" "$HIT_BUF" 2>/dev/null)
-	case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
-
+	cnt=$(grep -cF " $ip" "$HIT_BUF" 2>/dev/null); case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
 	if [ "$cnt" -ge "$th" ]; then
-		ev=$(json_clean "$line" | cut -c1-200)
-		ip=$(json_clean "$ip")
-		if ubus call zora.core ipadd \
-			"{\"ip\":\"$ip\",\"note\":\"auto: $cnt $kind failures\",\"source\":\"auto\",\"fast\":\"1\",\"evidence\":\"$ev\"}" \
-			>/dev/null 2>&1; then
+		ev=$(json_clean "$line" | cut -c1-200); ip=$(json_clean "$ip")
+		if ubus call zora.core ipadd "{\"ip\":\"$ip\",\"note\":\"auto: $cnt $kind failures\",\"source\":\"auto\",\"fast\":\"1\",\"evidence\":\"$ev\"}" >/dev/null 2>&1; then
 			logger -t "$LOG_TAG" "blocked $ip after $cnt $kind failures"
 			grep -vF " $ip" "$HIT_BUF" > "$HIT_BUF.tmp.$$" 2>/dev/null && mv "$HIT_BUF.tmp.$$" "$HIT_BUF"
 		fi
-	fi
-}
-
-run_lowprio() {
-	if command -v ionice >/dev/null 2>&1; then
-		nice -n 19 ionice -c 3 "$@"
-	else
-		nice -n 19 "$@"
 	fi
 }
 
@@ -109,15 +60,13 @@ dns_learn_enabled() {
 		grep -Eq '"profile"[[:space:]]*:[[:space:]]*"light"' /etc/zora/features.json 2>/dev/null && return 1
 		grep -Eq '"profile"[[:space:]]*:[[:space:]]*"full"' /etc/zora/features.json 2>/dev/null && return 0
 	fi
-	for _m in /etc/zora/domains.json /etc/zora/apps.json /etc/zora/feeds.json \
-		/etc/zora/gameqos.json /etc/zora/domainblock.json; do
+	for _m in /etc/zora/domains.json /etc/zora/apps.json /etc/zora/feeds.json /etc/zora/gameqos.json /etc/zora/domainblock.json; do
 		[ -e "$_m" ] && return 0
 	done
 	return 1
 }
 
-# Terminate zora-dnslearn and its dedicated br-lan UDP/53 tcpdump helper.
-# Needed because procd SIGKILL or wrapper shells can orphan both processes.
+# Reap zora-dnslearn and its dedicated br-lan UDP/53 tcpdump helper (procd SIGKILL orphans).
 kill_dnslearn() {
 	local _dp _pid _cmd
 	for _dp in /proc/[0-9]*/cmdline; do
@@ -125,170 +74,103 @@ kill_dnslearn() {
 		_cmd=$(tr '\0' ' ' < "$_dp" 2>/dev/null)
 		case "$_cmd" in
 			*"/usr/sbin/zora-dnslearn"*|*"tcpdump -i br-lan"*"udp src port 53 and ip"*)
-				_pid=${_dp#/proc/}
-				kill "${_pid%/cmdline}" 2>/dev/null || true
-				;;
+				_pid=${_dp#/proc/}; kill "${_pid%/cmdline}" 2>/dev/null || true ;;
 		esac
 	done
 }
 
 main() {
-	# Atomic lock dir to prevent racing instances at startup
 	if ! mkdir "$LOCKDIR" 2>/dev/null; then
 		OLD=$(awk '{print $1}' "$PIDFILE" 2>/dev/null)
-		if [ -n "$OLD" ] && [ "$OLD" != "$$" ] && kill -0 "$OLD" 2>/dev/null; then
-			logger -t "$LOG_TAG" "already running (pid $OLD), exiting"
-			exit 0
-		fi
+		[ -n "$OLD" ] && [ "$OLD" != "$$" ] && kill -0 "$OLD" 2>/dev/null && { logger -t "$LOG_TAG" "already running (pid $OLD), exiting"; exit 0; }
 		rmdir "$LOCKDIR" 2>/dev/null || rm -rf "$LOCKDIR"
 		mkdir "$LOCKDIR" 2>/dev/null || { logger -t "$LOG_TAG" "cannot acquire lock"; exit 1; }
 	fi
-
 	if [ -f "$PIDFILE" ]; then
 		OLD=$(awk '{print $1}' "$PIDFILE" 2>/dev/null)
 		if [ -n "$OLD" ] && [ "$OLD" != "$$" ] && kill -0 "$OLD" 2>/dev/null; then
-			rmdir "$LOCKDIR" 2>/dev/null
-			logger -t "$LOG_TAG" "already running (pid $OLD), exiting"
-			exit 0
+			rmdir "$LOCKDIR" 2>/dev/null; logger -t "$LOG_TAG" "already running (pid $OLD), exiting"; exit 0
 		fi
 		_old_l=$(awk '{print $2}' "$PIDFILE" 2>/dev/null)
-		if [ -n "$_old_l" ]; then
-			_pp=$(awk '{print $4}' "/proc/$_old_l/stat" 2>/dev/null)
-			[ "$_pp" = "1" ] && kill -9 "$_old_l" 2>/dev/null
-		fi
+		[ -n "$_old_l" ] && [ "$(awk '{print $4}' "/proc/$_old_l/stat" 2>/dev/null)" = "1" ] && kill -9 "$_old_l" 2>/dev/null
 	fi
 
 	MYPPID=$(awk '{print $4}' "/proc/$$/stat" 2>/dev/null)
 	for _p in $(ps w 2>/dev/null | grep "[z]ora-watch" | awk '{print $1}'); do
-		[ "$_p" = "$$" ] && continue
-		[ "$_p" = "$MYPPID" ] && continue
+		[ "$_p" = "$$" ] || [ "$_p" = "$MYPPID" ] && continue
 		tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null | grep -Eq '^(/bin/sh )?/usr/sbin/zora-watch' && kill -9 "$_p" 2>/dev/null
 	done
-	# Reap any orphaned dnslearn/tcpdump left behind if the previous watch was SIGKILLed
 	kill_dnslearn
 
 	logger -t "$LOG_TAG" "started (threshold=$(threshold))"
-
 	rm -f "$PIPE"
 	mkfifo "$PIPE" 2>/dev/null || { rmdir "$LOCKDIR" 2>/dev/null; logger -t "$LOG_TAG" "cannot create fifo"; exit 1; }
 	logread -f > "$PIPE" 2>/dev/null &
-	LRPID=$!
-	echo "$$ $LRPID" > "$PIDFILE"
-	rmdir "$LOCKDIR" 2>/dev/null
+	LRPID=$!; echo "$$ $LRPID" > "$PIDFILE"; rmdir "$LOCKDIR" 2>/dev/null
 
-	# 1.00s drift-compensated fixed-cadence live traffic & honk poller
+	# 1.00s drift-compensated live traffic & honk poller
 	(
-		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
-		_sleep_mode=int
-		if sleep 0.01 >/dev/null 2>&1; then
-			_sleep_mode=frac
-		elif command -v usleep >/dev/null 2>&1; then
-			_sleep_mode=usleep
-		elif command -v ucode >/dev/null 2>&1 && ucode -e 'sleep(1)' >/dev/null 2>&1; then
-			_sleep_mode=ucode
-		elif command -v lua >/dev/null 2>&1 && lua -e 'require("nixio").nanosleep(0,1000000)' >/dev/null 2>&1; then
-			_sleep_mode=lua
+		set_oom; _sm=int
+		if sleep 0.01 >/dev/null 2>&1; then _sm=frac
+		elif command -v usleep >/dev/null 2>&1; then _sm=usleep
+		elif command -v ucode >/dev/null 2>&1 && ucode -e 'sleep(1)' >/dev/null 2>&1; then _sm=ucode
+		elif command -v lua >/dev/null 2>&1 && lua -e 'require("nixio").nanosleep(0,1000000)' >/dev/null 2>&1; then _sm=lua
 		fi
 		_next=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
 		while :; do
-			run_lowprio ubus -S call zora.core honkpoll >/dev/null 2>&1
+			ubus_bg honkpoll
 			_now=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
 			case "$_now" in
 				''|*[!0-9]*) _rem=100; _next="" ;;
 				*)
-					case "$_next" in
-						''|*[!0-9]*) _next=$((_now + 100)) ;;
-						*) _next=$((_next + 100)) ;;
-					esac
+					case "$_next" in ''|*[!0-9]*) _next=$((_now + 100)) ;; *) _next=$((_next + 100)) ;; esac
 					_rem=$((_next - _now))
-					if [ "$_rem" -lt 10 ]; then
-						_rem=10
-						_next=$((_now + 10))
-					elif [ "$_rem" -gt 100 ]; then
-						_rem=100
-						_next=$((_now + 100))
-					fi
-					;;
+					if [ "$_rem" -lt 10 ]; then _rem=10; _next=$((_now + 10))
+					elif [ "$_rem" -gt 100 ]; then _rem=100; _next=$((_now + 100)); fi ;;
 			esac
-			case "$_sleep_mode" in
-				frac)
-					if [ "$_rem" -ge 100 ]; then
-						sleep 1.00
-					else
-						sleep "$(printf '0.%02d' "$_rem")"
-					fi
-					;;
-				usleep)
-					if [ "$_rem" -ge 100 ]; then sleep 1; else usleep $((_rem * 10000)); fi
-					;;
-				ucode)
-					if [ "$_rem" -ge 100 ]; then sleep 1; else ucode -e "sleep($((_rem * 10)))"; fi
-					;;
-				lua)
-					if [ "$_rem" -ge 100 ]; then sleep 1; else lua -e "require('nixio').nanosleep(0,$((_rem * 10000000)))"; fi
-					;;
-				*)
-					sleep 1
-					;;
-			esac
+			if [ "$_rem" -ge 100 ]; then [ "$_sm" = frac ] && sleep 1.00 || sleep 1
+			else case "$_sm" in
+				frac)   sleep "$(printf '0.%02d' "$_rem")" ;;
+				usleep) usleep $((_rem * 10000)) ;;
+				ucode)  ucode -e "sleep($((_rem * 10)))" ;;
+				lua)    lua -e "require('nixio').nanosleep(0,$((_rem * 10000000)))" ;;
+				*)      sleep 1 ;;
+			esac; fi
 		done
 	) &
 	POLLPID=$!
 
 	# 10s appstats flush & QoS refresh
 	(
-		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
+		set_oom
 		while :; do
-			iv=$(cat /etc/zora/qos_interval 2>/dev/null)
-			case "$iv" in ''|*[!0-9]*) iv=10 ;; esac
-			[ "$iv" -lt 3 ] && iv=3
-			[ "$iv" -gt 300 ] && iv=300
-			sleep "$iv"
-			run_lowprio ubus -S call zora.core qosrefresh >/dev/null 2>&1
+			iv=$(cat /etc/zora/qos_interval 2>/dev/null); case "$iv" in ''|*[!0-9]*) iv=10 ;; esac
+			[ "$iv" -lt 3 ] && iv=3; [ "$iv" -gt 300 ] && iv=300
+			sleep "$iv"; ubus_bg qosrefresh
 		done
 	) &
 	QOSPID=$!
 
-	# Startup Bing daily wallpaper warm-up (non-blocking, 10s after boot)
-	(
-		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
-		sleep 10
-		run_lowprio ubus -S call zora.core wallpaperrefresh '{}' >/dev/null 2>&1
-	) &
+	( set_oom; sleep 10; ubus_bg wallpaperrefresh '{}' ) &
 
-	# 55s periodic maintenance (sleep first so boot sync runs before first tick)
+	# 55s periodic maintenance
 	(
-		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
-		TICKFAIL=0
-		WP_LAST=$(date +%s)
-		sleep 55
+		set_oom; TICKFAIL=0; WP_LAST=$(date +%s); sleep 55
 		while :; do
-			if run_lowprio ubus -S call zora.core tick 2>/dev/null | grep -q '"success":true'; then
-				TICKFAIL=0
-			else
-				TICKFAIL=$((TICKFAIL + 1))
-				[ "$TICKFAIL" = 3 ] && logger -t "$LOG_TAG" "warning: tick has failed $TICKFAIL times in a row; check selfcheck"
-			fi
+			if run_lowprio ubus -S call zora.core tick 2>/dev/null | grep -q '"success":true'; then TICKFAIL=0
+			else TICKFAIL=$((TICKFAIL + 1)); [ "$TICKFAIL" = 3 ] && logger -t "$LOG_TAG" "warning: tick has failed $TICKFAIL times in a row; check selfcheck"; fi
 			_wp_now=$(date +%s)
-			if [ "$_wp_now" -lt "$WP_LAST" ]; then
-				WP_LAST=$_wp_now
-			elif [ $((_wp_now - WP_LAST)) -ge 21600 ]; then
-				WP_LAST=$_wp_now
-				run_lowprio ubus -S call zora.core wallpaperrefresh '{}' >/dev/null 2>&1
-			fi
-			# Once-daily AutoDirect patrol when explicitly enabled in /etc/zora/autodirect.json
+			if [ "$_wp_now" -lt "$WP_LAST" ]; then WP_LAST=$_wp_now
+			elif [ $((_wp_now - WP_LAST)) -ge 21600 ]; then WP_LAST=$_wp_now; ubus_bg wallpaperrefresh '{}'; fi
 			if [ -x /usr/sbin/zora-autodirect ] && [ -f /etc/zora/autodirect.json ] \
 				&& grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' /etc/zora/autodirect.json 2>/dev/null; then
-				_ad_hr=$(sed -n 's/.*"run_hour"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' /etc/zora/autodirect.json 2>/dev/null | head -n1)
-				case "$_ad_hr" in ''|*[!0-9]*) _ad_hr=2 ;; esac
+				_ad_hr=$(json_num /etc/zora/autodirect.json run_hour 2)
 				case "$_ad_hr" in 0[0-9]) _ad_hr=${_ad_hr#0} ;; esac
 				if [ "$_ad_hr" -lt 0 ] 2>/dev/null || [ "$_ad_hr" -gt 23 ] 2>/dev/null; then _ad_hr=2; fi
-				_ad_now_hr=$(date +%H)
-				case "$_ad_now_hr" in 0[0-9]) _ad_now_hr=${_ad_now_hr#0} ;; esac
+				_ad_now_hr=$(date +%H); case "$_ad_now_hr" in 0[0-9]) _ad_now_hr=${_ad_now_hr#0} ;; esac
 				if [ "$_ad_now_hr" = "$_ad_hr" ]; then
 					_ad_today=$(date +%Y-%m-%d)
-					_ad_prev=$(cat /tmp/zora-autodirect-lastday 2>/dev/null)
-					if [ "$_ad_prev" != "$_ad_today" ]; then
+					if [ "$(cat /tmp/zora-autodirect-lastday 2>/dev/null)" != "$_ad_today" ]; then
 						printf '%s\n' "$_ad_today" > /tmp/zora-autodirect-lastday 2>/dev/null
 						nice -n 19 /usr/sbin/zora-autodirect run >/dev/null 2>&1 &
 					fi
@@ -299,50 +181,23 @@ main() {
 	) &
 	SCHEDPID=$!
 
-	# 15s WAN pulse & QoS drop sampler
-	(
-		echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
-		while :; do
-			run_lowprio ubus -S call zora.core wanpulsesample >/dev/null 2>&1
-			sleep 15
-		done
-	) &
+	( set_oom; while :; do ubus_bg wanpulsesample; sleep 15; done ) &
 	PULSEPID=$!
 
-	# Passive DNS learner supervisor (for CN domestic bypass app attribution)
 	DNSPID=""
 	if [ -x /usr/sbin/zora-dnslearn ]; then
 		(
-			echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
-			c=""
+			set_oom; c=""
 			trap '[ -n "$c" ] && kill "$c" 2>/dev/null; kill_dnslearn; exit 0' TERM INT
 			while :; do
-				# Plug-and-play gate: skip spawning tcpdump/dnslearn when dns_learn is off (or implicit Light)
-				if ! dns_learn_enabled; then
-					kill_dnslearn
-					sleep 15
-					continue
-				fi
-				# exec replaces the subshell so $c is the lua PID directly, not a wrapper shell
-				(
-					if command -v ionice >/dev/null 2>&1; then
-						exec nice -n 19 ionice -c 3 /usr/sbin/zora-dnslearn
-					else
-						exec nice -n 19 /usr/sbin/zora-dnslearn
-					fi
-				) >/dev/null 2>&1 &
+				if ! dns_learn_enabled; then kill_dnslearn; sleep 15; continue; fi
+				( if command -v ionice >/dev/null 2>&1; then exec nice -n 19 ionice -c 3 /usr/sbin/zora-dnslearn; else exec nice -n 19 /usr/sbin/zora-dnslearn; fi ) >/dev/null 2>&1 &
 				c=$!
 				while kill -0 "$c" 2>/dev/null; do
-					if ! dns_learn_enabled; then
-						kill "$c" 2>/dev/null || true
-						kill_dnslearn
-						break
-					fi
+					if ! dns_learn_enabled; then kill "$c" 2>/dev/null || true; kill_dnslearn; break; fi
 					sleep 5
 				done
-				wait "$c" 2>/dev/null
-				c=""
-				sleep 5
+				wait "$c" 2>/dev/null; c=""; sleep 5
 			done
 		) &
 		DNSPID=$!
@@ -350,67 +205,42 @@ main() {
 
 	cleanup() {
 		kill "$LRPID" "$SCHEDPID" "$POLLPID" "$QOSPID" "$PULSEPID" ${DNSPID:+"$DNSPID"} 2>/dev/null
-		kill_dnslearn
-		rm -f "$PIPE" "$PIDFILE"
-		rmdir "$LOCKDIR" 2>/dev/null || true
+		kill_dnslearn; rm -f "$PIPE" "$PIDFILE"; rmdir "$LOCKDIR" 2>/dev/null || true
 	}
 	trap cleanup EXIT INT TERM
 	exec 3< "$PIPE"
 
 	while IFS= read -r line <&3; do
 		case "$line" in
-			*"auth succeeded for"*|*"Exit ("*|*"accepted login"*|*"Bad password attempt"*|*"Max auth tries reached"*|*"Login attempt for nonexistent user"*|*"failed login"*)
-				;;
+			*"auth succeeded for"*|*"Exit ("*|*"accepted login"*|*"Bad password attempt"*|*"Max auth tries reached"*|*"Login attempt for nonexistent user"*|*"failed login"*) ;;
 			*) continue ;;
 		esac
-
-		# ---- SSH: success ----
 		case "$line" in
 			*"auth succeeded for"*)
-				ip=$(extract_ip "$line")
-				user=$(pick_user "$line")
-				method=password
+				ip=$(extract_ip "$line"); user=$(pick_user "$line"); method=password
 				case "$line" in *"Pubkey auth"*) method=pubkey ;; esac
-				[ -n "$ip" ] && log_event ssh success "$ip" "$user" "auth=$method"
-				continue ;;
+				[ -n "$ip" ] && log_event ssh success "$ip" "$user" "auth=$method"; continue ;;
 			*"Exit ("*)
-				user=$(printf '%s\n' "$line" | sed -n 's/.*Exit (\([^)]*\)).*/\1/p')
-				ip=$(extract_ip "$line")
-				[ -n "$ip" ] && log_event ssh disconnect "$ip" "$user" "session closed"
-				continue ;;
+				user=$(printf '%s\n' "$line" | sed -n 's/.*Exit (\([^)]*\)).*/\1/p'); ip=$(extract_ip "$line")
+				[ -n "$ip" ] && log_event ssh disconnect "$ip" "$user" "session closed"; continue ;;
 			*"accepted login"*)
-				ip=$(extract_ip "$line")
-				user=$(printf '%s\n' "$line" | sed -n 's/.* for \([^ ]*\) from .*/\1/p')
-				[ -n "$ip" ] && log_event web success "$ip" "$user" "luci session"
-				continue ;;
+				ip=$(extract_ip "$line"); user=$(printf '%s\n' "$line" | sed -n 's/.* for \([^ ]*\) from .*/\1/p')
+				[ -n "$ip" ] && log_event web success "$ip" "$user" "luci session"; continue ;;
 		esac
-
-		# ---- failures ----
-		kind=""
-		detail=""
+		kind=""; detail=""
 		case "$line" in
-			*"Bad password attempt"*)
-				kind=ssh_password; detail="wrong password" ;;
-			*"Max auth tries reached"*)
-				kind=ssh_password; detail="too many attempts" ;;
-			*"Login attempt for nonexistent user"*)
-				kind=ssh_user; detail="unknown user" ;;
-			*"failed login"*)
-				kind=web_auth; detail="bad credentials" ;;
+			*"Bad password attempt"*) kind=ssh_password; detail="wrong password" ;;
+			*"Max auth tries reached"*) kind=ssh_password; detail="too many attempts" ;;
+			*"Login attempt for nonexistent user"*) kind=ssh_user; detail="unknown user" ;;
+			*"failed login"*) kind=web_auth; detail="bad credentials" ;;
 			*) continue ;;
 		esac
-
-		ip=$(extract_ip "$line")
-		[ -z "$ip" ] && continue
-
+		ip=$(extract_ip "$line"); [ -z "$ip" ] && continue
 		user=$(pick_user "$line")
 		[ -n "$user" ] || user=$(printf '%s\n' "$line" | sed -n 's/.*for \([^ ]*\) from .*/\1/p')
 		[ -n "$user" ] || user="(unknown)"
-
 		log_event "$kind" failure "$ip" "$user" "$detail"
-		enabled || continue
-		enabled_kind "$kind" || continue
-		count_ip "$ip" "$(threshold)" "$kind"
+		enabled && enabled_kind "$kind" && count_ip "$ip" "$(threshold)" "$kind"
 	done
 }
 

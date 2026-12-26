@@ -56,6 +56,7 @@ function index()
     api("plugin_progress", "action_plugin_progress")
     api("service", "action_service")
     api("password", "action_password")
+    api("password_sync", "action_password_sync")
     api("logs_raw", "action_logs")
     api("settings_get", "action_settings_get")
     api("settings_save", "action_settings_save")
@@ -79,6 +80,7 @@ function action_plugin_check() return plugin_actions.plugin_check(runtime.build_
 function action_plugin_progress() return plugin_actions.plugin_progress(runtime.build_ctx()) end
 function action_service() return service_actions.service(runtime.build_ctx()) end
 function action_password() return service_actions.password(runtime.build_ctx()) end
+function action_password_sync() return service_actions.password_sync(runtime.build_ctx()) end
 function action_selftest() return service_actions.selftest(runtime.build_ctx()) end
 function action_settings_get() return settings_actions.settings_get(runtime.build_ctx()) end
 function action_settings_save() return settings_actions.settings_save(runtime.build_ctx()) end

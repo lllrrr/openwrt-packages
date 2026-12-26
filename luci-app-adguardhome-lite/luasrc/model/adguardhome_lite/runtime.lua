@@ -169,6 +169,16 @@ function M.agh_request(path, method, body, timeout)
     return M.agh_client().request(path, method, body, timeout)
 end
 
+-- 用候选凭据探测 AGH，不改模块当前保存的凭据（改密同步时验证新密码）
+function M.agh_request_as(user, pass, port, path, method, body, timeout)
+    return agh.request_as(user, pass, port, path, method, body, timeout)
+end
+
+-- 统计接口认证失败的统一提示：AGH 校验 YAML 中的哈希，插件用 UCI 里的明文，
+-- 在 AGH 原生面板改过密码或接管了旧 YAML 后两边会不一致。
+local STATS_AUTH_FAIL_MSG = "AdGuard Home 拒绝了插件登录（401）：面板密码与插件保存的密码不一致，或登录被临时封禁。"
+    .. "请到「基础设置 → 插件设置 → 修改面板密码」重设一次密码。"
+
 -- 从 AdGuard Home 本地接口读取过滤统计，插件页面无需打开 AGH 面板。
 -- 结果缓存 1 秒：页面 2 秒轮询时每次都能拿到新数据，又不会重复请求。
 -- 注意：这里只是短时快照，不做跨重启累计，AdGuard Home 重启后数值随之清零。
@@ -184,10 +194,19 @@ function M.collect_stats()
         end
     end
 
+    -- 认证失败的短时缓存：页面 2 秒轮询，命中后直接返回，不再打 AGH 接口
+    if env.read_cache(env.STATS_AUTH_FAIL, TTL.stats_auth_fail) then
+        return { ok = false, auth_failed = true, error = STATS_AUTH_FAIL_MSG }
+    end
+
     -- 固定取最近 24 小时，与 AdGuard Home 仪表盘默认窗口一致；
     -- 不带 recent 时返回的是整个统计保留期的累计值，两边数字会对不上。
-    local _, raw = M.agh_request("/control/stats?recent=86400000", "GET")
+    local code, raw = M.agh_request("/control/stats?recent=86400000", "GET")
 
+    if code == "401" or code == "403" then
+        fs.writefile(env.STATS_AUTH_FAIL, "1")
+        return { ok = false, auth_failed = true, error = STATS_AUTH_FAIL_MSG }
+    end
     if not raw or raw == "" then
         return { ok = false, error = "AdGuard Home 未运行或统计接口不可用。" }
     end
@@ -222,6 +241,7 @@ function M.collect_stats()
     local encoded = jsonc.stringify(data)
     if encoded and encoded ~= "" then
         fs.writefile(env.STATS_CACHE, encoded)
+        fs.remove(env.STATS_AUTH_FAIL)
     end
 
     return data
@@ -286,6 +306,7 @@ function M.build_ctx()
         state_value = env.state_value,
         agh_client = M.agh_client,
         agh_request = M.agh_request,
+        agh_request_as = M.agh_request_as,
         agh_api = M.agh_request,
         interval_days = env.interval_days,
     }

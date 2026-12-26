@@ -13,6 +13,7 @@ M.CONF = "adguardhome_lite"
 M.SHARE = "/usr/share/adguardhome-lite"
 M.RUN = "/var/run/adguardhome_lite"
 M.STATS_CACHE = M.RUN .. "_stats.json"
+M.STATS_AUTH_FAIL = M.RUN .. "_stats_auth_fail"
 M.VERSION_CACHE = M.RUN .. "_core_version"
 M.CORE_UPDATE = M.RUN .. "_core_update"
 M.PLUGIN_UPDATE = M.RUN .. "_plugin_update"
@@ -22,6 +23,7 @@ M.RELEASE_URL = "https://github.com/Ozero-top/luci-app-adguardhome-lite/releases
 -- 所有缓存与超时集中在此，避免散落的魔法数字难以核对
 M.TTL = {
     stats = 1,               -- 统计缓存：页面 2 秒轮询，1 秒保证每次轮询都取到新数据
+    stats_auth_fail = 20,    -- 认证失败标记：短时间内不再请求 AGH，避免反复 401 触发登录封禁
     plugin_version = 3600,   -- 插件版本缓存
     update_ok = 86400,       -- 内核/插件查新成功缓存一天
     update_fail = 600,       -- 查新失败 10 分钟后再试

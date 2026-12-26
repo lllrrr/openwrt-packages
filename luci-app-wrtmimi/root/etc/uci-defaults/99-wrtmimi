@@ -1,0 +1,19 @@
+#!/bin/sh
+
+mkdir -p /etc/wrtmimi/profiles /etc/wrtmimi/providers /usr/libexec/wrtmimi /tmp/log
+chmod 0755 /etc/init.d/wrtmimi 2>/dev/null || true
+chmod 0755 /usr/libexec/wrtmimi/* 2>/dev/null || true
+
+# Keep the boot link in sync with the UCI switch. The package manager may
+# re-enable the init script after this script runs (default_postinst enables
+# every service on a fresh install); init.d's boot() guard heals that at the
+# next boot, so autostart=0 still wins.
+if [ "$(uci -q get wrtmimi.main.autostart)" = "1" ]; then
+	/etc/init.d/wrtmimi enable >/dev/null 2>&1 || true
+else
+	/etc/init.d/wrtmimi disable >/dev/null 2>&1 || true
+fi
+
+/usr/libexec/wrtmimi/cron-task.sh sync >/dev/null 2>&1 || true
+
+exit 0

@@ -31,6 +31,12 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.5.4] - 2026-12-26
+
+### Fixed
+- Packaging: installation/upgrade now retires any leftover Russian language pack (`oxidns.ru.lmo`, `luci-i18n-oxidns-ru` uci-default and `luci.languages.ru`), so upgraded devices no longer show a Russian option in LuCI. The distribution ships Chinese and English only.
+- Guardrails: add a hard zero-Cyrillic / zero-Russian-asset check in `scripts/check.sh` so no future release can reintroduce Russian files.
+
 ## [0.5.3] - 2026-12-26
 
 ### Added

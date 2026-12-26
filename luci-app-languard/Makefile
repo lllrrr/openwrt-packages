@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zora-core
-PKG_VERSION:=3.7.0
+PKG_VERSION:=3.8.1
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -26,11 +26,13 @@ define Package/zora-core/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/libexec/rpcd/zora.core $(1)/usr/libexec/rpcd/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/libexec/zora-realip $(1)/usr/libexec/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/sbin/zora-watch $(1)/usr/sbin/
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/sbin/zora-daemon $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/sbin/zora-dnslearn $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/sbin/zora-autodirect $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/usr/sbin/zora-update $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/www/cgi-bin/zora-upload $(1)/www/cgi-bin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/etc/init.d/zora-watch $(1)/etc/init.d/
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/etc/init.d/zora-daemon $(1)/etc/init.d/
 	$(INSTALL_DIR) $(1)/usr/lib/lua/zora $(1)/usr/share/rpcd/acl.d $(1)/etc/zora
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/root/usr/lib/lua/zora/*.lua $(1)/usr/lib/lua/zora/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/root/usr/share/rpcd/acl.d/zora-core.json $(1)/usr/share/rpcd/acl.d/
@@ -41,11 +43,68 @@ endef
 include $(TOPDIR)/feeds/luci/luci.mk
 
 define Package/zora-core/postinst
-$(file <$(CURDIR)/postinst)
+#!/bin/sh
+# Runs after package files are unpacked (apk: post-install, opkg: postinst).
+[ -n "$${IPKG_INSTROOT}" ] || {
+	mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
+	[ -s /etc/zora/blocked_ips.json ] || echo '{}' > /etc/zora/blocked_ips.json
+	[ -s /etc/zora/blocked.json ]     || echo '{}' > /etc/zora/blocked.json
+	[ -s /etc/zora/names.json ]       || echo '{}' > /etc/zora/names.json
+	if [ ! -s /etc/zora/features.json ]; then
+		if [ -e /etc/zora/domains.json ] || [ -e /etc/zora/apps.json ] || [ -e /etc/zora/feeds.json ] || [ -e /etc/zora/gameqos.json ] || [ -e /etc/zora/domainblock.json ]; then
+			echo '{"profile":"full","adblock":true,"feeds":true,"dns_learn":true,"dns_radar":true,"appid":true,"game_qos":true,"presence":true,"wg":true}' > /etc/zora/features.json
+		else
+			echo '{"profile":"light","adblock":false,"feeds":false,"dns_learn":false,"dns_radar":false,"appid":false,"game_qos":false,"presence":true,"wg":true}' > /etc/zora/features.json
+		fi
+	fi
+	chmod 600 /etc/zora/*.json 2>/dev/null
+
+	# LuCI logs the socket peer as the client; with a trusted proxy in front
+	# that is the proxy. Teach its login log to use the forwarded address.
+	if lua /usr/libexec/zora-realip >/dev/null 2>&1; then
+		/etc/init.d/uhttpd restart >/dev/null 2>&1
+	fi
+
+	# Never touch fw4 or dnsmasq here (zero LAN interruption).
+	if [ -f /usr/lib/ucode/lua.so ] && [ -x /usr/bin/ucode ] && [ -x /etc/init.d/zora-daemon ]; then
+		chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true
+		/etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
+	else
+		chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	fi
+	/etc/init.d/zora-watch enable >/dev/null 2>&1
+	/etc/init.d/zora-watch restart >/dev/null 2>&1
+
+	echo "zora-core: installed"
+}
+exit 0
 endef
 
 define Package/zora-core/prerm
-$(file <$(CURDIR)/prerm)
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || {
+	/etc/init.d/zora-watch stop     >/dev/null 2>&1
+	/etc/init.d/zora-watch disable  >/dev/null 2>&1
+	/etc/init.d/zora-daemon stop    >/dev/null 2>&1 || true
+	/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
+	pkill -f '/usr/sbin/zora-dnslearn' >/dev/null 2>&1 || true
+	if [ -f /usr/share/ucode/luci/dispatcher.uc.zora-orig ]; then
+		mv /usr/share/ucode/luci/dispatcher.uc.zora-orig /usr/share/ucode/luci/dispatcher.uc
+		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+	fi
+	rm -f /usr/share/nftables.d/ruleset-post/90-zora-block.nft \
+	      /usr/share/nftables.d/ruleset-post/92-zora-limit.nft \
+	      /etc/zora/appqos.nft /etc/honk/inc/zora.dae \
+	      /etc/sysctl.d/99-zora-ipv6.conf /tmp/zora-* /tmp/zora_*
+	nft delete table inet zora_block >/dev/null 2>&1
+	nft delete table inet zora_limit >/dev/null 2>&1
+	nft delete table inet zora_tag   >/dev/null 2>&1
+	fw4 reload >/dev/null 2>&1
+}
+exit 0
 endef
 
 define Package/zora-core/postrm

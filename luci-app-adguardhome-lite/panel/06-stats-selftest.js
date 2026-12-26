@@ -87,6 +87,15 @@
 			var d = await apiGet(U.status);
 			state.status = d;
 			if (d) applyLogsEnabled(d.logs_enabled !== false);
+			// 密码不一致时 AGH 会对登录限流/封禁：退避 30 秒再试，期间暂停 2 秒轮询
+			var authFailed = !!(d && d.stats && d.stats.auth_failed);
+			if (authFailed && !state.statsAuthWarned) {
+				state.statsAuthWarned = true;
+				showToast('面板密码与插件保存的密码不一致，统计已暂停；可在概览点「同步 AGH 新密码」恢复', 'bad');
+			}
+			if (!authFailed) state.statsAuthWarned = false;
+			state.statsAuthFailed = authFailed;
+			state.statsRetryAt = authFailed ? Date.now() + 30000 : 0;
 			renderStatus();
 			if (d && d.stats) renderStats(d.stats, d);
 			if (d.action_running && !state.busy) {

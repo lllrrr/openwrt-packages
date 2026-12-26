@@ -24,11 +24,12 @@ local function tmp_path(prefix)
     return string.format("/tmp/%s.%d.%d", prefix, os.time(), math.random(100000, 999999))
 end
 
--- 通过 0600 的 netrc 临时文件传凭据
-local function with_netrc(fn)
-    local pass = (opts.pass or ""):gsub("[\r\n]", "")
+-- 通过 0600 的 netrc 临时文件传凭据；user/pass 缺省用模块当前配置
+local function with_netrc(fn, user, pass)
+    local safe_pass = ((pass or opts.pass) or ""):gsub("[\r\n]", "")
+    local safe_user = ((user or opts.user) or "admin"):gsub("[\r\n]", "")
     local path = tmp_path("adguardhome_lite_netrc")
-    local body = string.format("machine 127.0.0.1\nlogin %s\npassword %s\n", opts.user, pass)
+    local body = string.format("machine 127.0.0.1\nlogin %s\npassword %s\n", safe_user, safe_pass)
 
     if not fs.writefile(path, body) then
         return nil
@@ -43,10 +44,9 @@ local function with_netrc(fn)
     return result
 end
 
--- 调用本机接口；返回 HTTP 状态码与响应体
--- timeout 默认 8 秒；订阅刷新这类会真正下载上游列表的接口需要放宽
-function M.request(path, method, body, timeout)
-    local url = string.format("http://127.0.0.1:%d%s", opts.port, path)
+-- 拼装并执行请求；返回 HTTP 状态码与响应体
+local function perform(path, method, body, timeout, port, user, pass)
+    local url = string.format("http://127.0.0.1:%d%s", tonumber(port) or opts.port, path)
     local req = tmp_path("agh_api_req.json")
     local res = tmp_path("agh_api_res.json")
 
@@ -70,13 +70,24 @@ function M.request(path, method, body, timeout)
         end
         sys.call(string.format("chmod 600 %q >/dev/null 2>&1", req))
         return sys.exec(cmd .. " " .. string.format("%q", url) .. " 2>/dev/null") or ""
-    end)
+    end, user, pass)
 
     local resp = fs.readfile(res) or ""
     os.remove(req)
     os.remove(res)
 
     return code or "", resp
+end
+
+-- 调用本机接口；返回 HTTP 状态码与响应体
+-- timeout 默认 8 秒；订阅刷新这类会真正下载上游列表的接口需要放宽
+function M.request(path, method, body, timeout)
+    return perform(path, method, body, timeout, opts.port, opts.user, opts.pass)
+end
+
+-- 用候选凭据探测接口，不改变模块当前凭据；用于校验用户在 AGH 面板新设的密码
+function M.request_as(user, pass, port, path, method, body, timeout)
+    return perform(path, method, body, timeout, port, user, pass)
 end
 
 -- 读取当前 DNS 配置；失败返回 nil + reason

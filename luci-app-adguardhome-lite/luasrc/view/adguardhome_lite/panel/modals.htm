@@ -85,6 +85,21 @@
 	</div>
 </div>
 
+<div class="agh-modal" id="agh-password-sync-modal" hidden>
+	<div class="agh-modal-mask" id="agh-password-sync-mask"></div>
+	<div class="agh-modal-body" role="dialog" aria-modal="true" aria-labelledby="agh-password-sync-title">
+		<h3 id="agh-password-sync-title"><%:Sync AdGuard Home Password%></h3>
+		<p class="agh-hint">检测到 AdGuard Home 面板密码与插件保存的密码不一致。输入刚在 AdGuard Home 面板改好的新密码，插件会先向 AdGuard Home 验证；通过后只更新插件保存的凭据并恢复统计，不会重启服务。</p>
+		<label for="agh-sync-pass">AGH 面板新密码</label>
+		<input type="password" id="agh-sync-pass" autocomplete="current-password" placeholder="输入在 AdGuard Home 面板使用的新密码">
+		<p class="agh-hint" id="agh-sync-msg"></p>
+		<div class="agh-modal-actions">
+			<button type="button" class="agh-btn agh-btn-secondary" id="agh-sync-cancel"><%:Cancel%></button>
+			<button type="button" class="agh-btn agh-btn-primary" id="agh-sync-save"><%:Sync Password%></button>
+		</div>
+	</div>
+</div>
+
 <div class="agh-modal" id="agh-confirm-modal" hidden>
 	<div class="agh-modal-mask" id="agh-confirm-mask"></div>
 	<div class="agh-modal-body agh-confirm-body" role="dialog" aria-modal="true" aria-labelledby="agh-confirm-title">

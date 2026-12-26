@@ -4,7 +4,7 @@ LUCI_TITLE:=LuCI support for AutoSign
 LUCI_DEPENDS:=+curl
 LUCI_PKGARCH:=all
 PKG_NAME:=luci-app-autosign
-PKG_VERSION:=1.1.1
+PKG_VERSION:=1.1.2
 PKG_RELEASE:=1
 
 include $(TOPDIR)/feeds/luci/luci.mk

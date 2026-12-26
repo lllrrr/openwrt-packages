@@ -1,0 +1,592 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+
+msgid "Activate another profile before deleting the active one."
+msgstr "请先激活其他配置，再删除当前激活配置"
+
+msgid "WrtMiMi"
+msgstr "WrtMiMi"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Subscriptions"
+msgstr "订阅"
+
+msgid "Logs"
+msgstr "日志"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Core"
+msgstr "内核"
+
+msgid "Profile"
+msgstr "配置文件"
+
+msgid "Runtime Mode"
+msgstr "运行模式"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Installed"
+msgstr "已安装"
+
+msgid "Not Installed"
+msgstr "未安装"
+
+msgid "None"
+msgstr "未选择"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Open Panel"
+msgstr "打开面板"
+
+msgid "Subscription Settings"
+msgstr "订阅设置"
+
+msgid "Save Settings"
+msgstr "保存设置"
+
+msgid "Settings saved."
+msgstr "设置已保存。"
+
+msgid "Subscription"
+msgstr "订阅"
+
+msgid "CDN Acceleration"
+msgstr "CDN 加速"
+
+msgid "Install Core"
+msgstr "安装内核"
+
+msgid "Update Core"
+msgstr "更新内核"
+
+msgid "Uninstall Core"
+msgstr "卸载内核"
+
+msgid "Uninstall Core?"
+msgstr "卸载内核？"
+
+msgid "Uninstall"
+msgstr "确认卸载"
+
+msgid "Uninstalling..."
+msgstr "正在卸载..."
+
+msgid "The core binary will be deleted and the service stopped immediately. Proxied traffic drops until the core is installed again."
+msgstr "将删除内核二进制文件并立即停止服务，代理流量会中断，直到重新安装内核。"
+
+msgid "Deleted: %s"
+msgstr "将删除：%s"
+
+msgid "Kept: profiles, subscriptions, cache and settings"
+msgstr "保留：配置、订阅、缓存与设置"
+
+msgid "The service cannot start until the core is reinstalled"
+msgstr "在重新安装内核之前，服务无法启动"
+
+msgid "Another core operation is in progress."
+msgstr "另一个内核操作正在进行中。"
+
+msgid "Core uninstalled."
+msgstr "内核已卸载。"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Check failed: %s"
+msgstr "检查失败：%s"
+
+msgid "Failed: %s"
+msgstr "失败：%s"
+
+msgid "Core binary is missing or not executable. Install it first."
+msgstr "内核不存在或不可执行，请先安装内核。"
+
+msgid "No configuration is available. Select or add a profile first."
+msgstr "未找到可用配置，请先选择或添加配置文件。"
+
+msgid "The service failed to start. Check the system log."
+msgstr "服务启动失败，请检查系统日志。"
+
+msgid "The service action failed. Check the system log."
+msgstr "服务操作失败，请检查系统日志。"
+
+msgid "Service did not reach the requested state. Check the system log."
+msgstr "服务未能达到预期状态，请检查系统日志。"
+
+msgid "Daily Update Time"
+msgstr "每日更新时间"
+
+msgid "Runs every day at the router local time."
+msgstr "按路由器本地时间每天执行。"
+
+msgid "This schedule is not daily; saving will change it to daily."
+msgstr "当前规则不是每天执行；保存后将改为每天执行。"
+
+msgid "This schedule cannot be shown as a time. Choose a daily time before enabling auto-update."
+msgstr "当前规则无法转换为时间，请选择每日执行时间后再开启自动更新。"
+
+msgid "Please choose a valid daily update time."
+msgstr "请选择有效的每日更新时间。"
+
+msgid "Auto-Update Subscriptions"
+msgstr "自动更新订阅"
+
+msgid "User-Agent"
+msgstr "User-Agent"
+
+msgid "Upload YAML"
+msgstr "上传 YAML"
+
+msgid "Add Subscription"
+msgstr "添加订阅"
+
+msgid "Update All"
+msgstr "全部更新"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "Updated"
+msgstr "更新时间"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Active"
+msgstr "已激活"
+
+msgid "Inactive"
+msgstr "未激活"
+
+msgid "Activate"
+msgstr "激活"
+
+msgid "Update"
+msgstr "更新"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Confirm Delete"
+msgstr "确认删除"
+
+msgid "Local"
+msgstr "本地"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Save & Fetch"
+msgstr "保存并拉取"
+
+msgid "Profile Name"
+msgstr "配置名称"
+
+msgid "Subscription URL"
+msgstr "订阅链接"
+
+msgid "Add Local YAML"
+msgstr "添加本地配置"
+
+msgid "No profiles yet."
+msgstr "暂无配置，请上传 YAML 或添加订阅。"
+
+msgid "Core Log"
+msgstr "内核日志"
+
+msgid "Plugin Log"
+msgstr "插件日志"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Clear"
+msgstr "清空"
+
+msgid "No log entries available."
+msgstr "暂无日志。"
+
+msgid "Starting..."
+msgstr "启动中..."
+
+msgid "Stopping..."
+msgstr "停止中..."
+
+msgid "Restarting..."
+msgstr "重启中..."
+
+msgid "Done."
+msgstr "完成。"
+
+msgid "RPC error: %s"
+msgstr "通信错误：%s"
+
+msgid "Fetching \"%s\"..."
+msgstr "正在拉取“%s”..."
+
+msgid "Updating \"%s\"..."
+msgstr "正在更新“%s”..."
+
+msgid "Fetch failed: %s"
+msgstr "拉取失败：%s"
+
+msgid "Update failed: %s"
+msgstr "更新失败：%s"
+
+msgid "Activation failed: %s"
+msgstr "激活失败：%s"
+
+msgid "Save failed: %s"
+msgstr "保存失败：%s"
+
+msgid "Invalid YAML syntax: %s"
+msgstr "YAML 语法错误：%s"
+
+msgid "Please enter a profile name."
+msgstr "请输入配置名称。"
+
+msgid "Subscription URL must start with http:// or https://"
+msgstr "订阅链接必须以 http:// 或 https:// 开头"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Processing..."
+msgstr "处理中..."
+
+msgid "Log Viewer"
+msgstr "日志查看器"
+
+msgid "Delete failed: %s"
+msgstr "删除失败：%s"
+
+msgid "Panel Port"
+msgstr "面板端口"
+
+msgid "Current Version"
+msgstr "当前版本"
+
+msgid "Latest Version"
+msgstr "最新版本"
+
+msgid "Not checked yet"
+msgstr "尚未检查"
+
+msgid "Update available"
+msgstr "可更新"
+
+msgid "Up to date"
+msgstr "已是最新"
+
+msgid "Core binary not installed yet"
+msgstr "尚未安装内核"
+
+msgid "Boot Start"
+msgstr "开机启动"
+
+msgid "Download Acceleration"
+msgstr "下载加速"
+
+msgid "Direct"
+msgstr "直连"
+
+msgid "Reinstall"
+msgstr "重新安装"
+
+msgid "Check for updates"
+msgstr "检查更新"
+
+msgid "Overwrite"
+msgstr "覆盖"
+
+msgid "Profile \"%s\" already exists. Overwrite it?"
+msgstr "配置“%s”已存在，是否覆盖？"
+
+msgid "Profile \"%s\" overwritten."
+msgstr "已覆盖配置“%s”。"
+
+msgid "A profile named \"%s\" already exists. Saving will ask whether to overwrite it."
+msgstr "已有同名配置“%s”，保存时会询问是否覆盖。"
+
+msgid "A profile named \"%s\" already exists with a different type. Please choose another name."
+msgstr "已有同名但类型不同的配置“%s”，请换一个名称。"
+
+msgid "Proxied traffic drops for a few seconds while the service restarts"
+msgstr "服务重启期间代理流量会中断几秒钟"
+
+msgid "Reinstall Core?"
+msgstr "重新安装内核？"
+
+msgid "Reinstalling..."
+msgstr "正在重新安装…"
+
+msgid "The active configuration does not enable a dashboard"
+msgstr "当前配置未启用面板"
+
+msgid "The previous core is restored automatically if the new one fails to start"
+msgstr "如果新内核启动失败，会自动恢复原来的内核"
+
+msgid "The same core version is downloaded again and swapped in place. The service stops while the binary is replaced and starts again afterwards."
+msgstr "会重新下载同一版本的内核并就地替换。替换期间服务停止，完成后自动启动。"
+
+msgid "Timed out"
+msgstr "超时"
+
+msgid "Version to reinstall: %s"
+msgstr "重装版本：%s"
+
+msgid "Install %s"
+msgstr "安装 %s"
+
+msgid "Replace"
+msgstr "替换"
+
+msgid "Replace Core?"
+msgstr "替换内核？"
+
+msgid "Replacing..."
+msgstr "正在替换…"
+
+msgid "The installed %s is newer than the latest stable release %s. Continuing replaces it with the stable build."
+msgstr "已安装的 %s 比最新正式版 %s 更新，继续会将其替换为正式版。"
+
+msgid "Version to install: %s"
+msgstr "安装版本：%s"
+
+msgid "%s Port"
+msgstr "%s 端口"
+
+msgid "Proxy Port"
+msgstr "代理端口"
+
+msgid "DNS Port"
+msgstr "DNS 端口"
+
+msgid "SOCKS Port"
+msgstr "SOCKS 端口"
+
+msgid "HTTP Port"
+msgstr "HTTP 端口"
+
+msgid "Check failed"
+msgstr "检查失败"
+
+msgid "Install failed"
+msgstr "安装失败"
+
+msgid "Running Time"
+msgstr "运行时长"
+
+msgid "Memory Usage"
+msgstr "内存占用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "eBPF attach status unknown"
+msgstr "eBPF 挂载状态未知"
+
+msgid "eBPF attached (%s paths)"
+msgstr "eBPF 已挂载（%s 个路径）"
+
+msgid "eBPF failed to attach (state: %s)"
+msgstr "eBPF 挂载失败（状态：%s）"
+
+msgid "eBPF waiting for interfaces/paths (%s)"
+msgstr "eBPF 等待接口/路径（%s）"
+
+msgid "Editor"
+msgstr "编辑"
+
+msgid "Profiles"
+msgstr "配置文件"
+
+msgid "Rule Providers"
+msgstr "规则提供者"
+
+msgid "Proxy Providers"
+msgstr "代理提供者"
+
+msgid "No editable files"
+msgstr "没有可编辑的文件"
+
+msgid "Unsaved"
+msgstr "未保存"
+
+msgid "Reload"
+msgstr "重新加载"
+
+msgid "Saving..."
+msgstr "保存中..."
+
+msgid "Saved."
+msgstr "已保存。"
+
+msgid "Saved, service reloaded."
+msgstr "已保存，服务已重载。"
+
+msgid "unknown"
+msgstr "未知"
+
+msgid "Failed to load: %s"
+msgstr "加载失败：%s"
+
+msgid "Unsaved changes will be lost if you switch files. Continue?"
+msgstr "切换文件会丢失未保存的修改，是否继续？"
+
+msgid "Reload the file from disk and discard your changes?"
+msgstr "从磁盘重新加载并丢弃当前修改？"
+
+msgid "No editable files yet. Add a profile on the Subscriptions page first."
+msgstr "还没有可编辑的文件，请先在“订阅”页添加配置。"
+
+msgid "Please choose a mihomo YAML file."
+msgstr "请选择 mihomo YAML 文件。"
+
+msgid "Rule Provider"
+msgstr "规则提供者"
+
+msgid "Proxy Provider"
+msgstr "代理提供者"
+
+msgid "Invalid file key"
+msgstr "无效的文件标识"
+
+msgid "File not found"
+msgstr "文件不存在"
+
+msgid "Invalid content"
+msgstr "内容无效"
+
+msgid "YAML root must be a mapping"
+msgstr "YAML 根节点必须是键值对映射"
+
+msgid "mihomo config test failed"
+msgstr "mihomo 配置校验失败"
+
+msgid "Saved, but active validation failed: %s"
+msgstr "已保存，但当前配置校验失败：%s"
+
+msgid "About"
+msgstr "关于"
+
+msgid "About WrtMiMi"
+msgstr "关于 WrtMiMi"
+
+msgid "Version"
+msgstr "版本号"
+
+msgid "Project Homepage"
+msgstr "项目地址"
+
+msgid "System"
+msgstr "系统"
+
+msgid "Plugin Update"
+msgstr "插件更新"
+
+msgid "Check for Updates"
+msgstr "检查更新"
+
+msgid "Update Plugin"
+msgstr "更新插件"
+
+msgid "Checking for updates..."
+msgstr "正在检查更新..."
+
+msgid "Updating..."
+msgstr "更新中..."
+
+msgid "Downloading and installing the update..."
+msgstr "正在下载并安装更新..."
+
+msgid "Updated successfully. Reloading..."
+msgstr "更新成功，正在刷新页面..."
+
+msgid "Invalid YAML: %s"
+msgstr "YAML 无效：%s"
+
+msgid "No release source reachable. Check the network."
+msgstr "没有可到达的更新源，请检查网络。"
+
+msgid "Local Version"
+msgstr "本地版本"
+
+msgid "Remote Version"
+msgstr "远程版本"
+
+msgid "Update Now"
+msgstr "立即更新"
+
+msgid "You are running the latest version."
+msgstr "当前已是最新版本。"
+
+msgid "New version %s is available."
+msgstr "发现新版本 %s。"
+
+msgid "Checking..."
+msgstr "检查中..."
+
+msgid "No release package found for this repository yet."
+msgstr "该仓库暂未发布更新包。"
+
+msgid "Install failed: %s"
+msgstr "安装失败：%s"
+
+msgid "Install failed: no release source reachable"
+msgstr "安装失败：没有可到达的更新源"
+
+msgid "Install failed: release has no package"
+msgstr "安装失败：该版本没有可用的安装包"
+
+msgid "Install failed: download error"
+msgstr "安装失败：下载出错"
+
+msgid "Install failed: package is not a valid apk"
+msgstr "安装失败：安装包不是有效的 apk"
+
+msgid "Install failed: apk add error"
+msgstr "安装失败：apk 安装出错"
+
+msgid "Plugin task is already running"
+msgstr "插件任务正在运行中"
+
+msgid "Invalid tag format"
+msgstr "版本标签格式无效"
+
+msgid "Service is busy"
+msgstr "服务正忙"

@@ -341,6 +341,15 @@ function readLog() {
 	});
 }
 
+function formatExecError(res) {
+	if (!res) return '';
+	var detail = (res.stderr || res.stdout || '').trim();
+	if (detail.length > 200) {
+		detail = detail.substring(0, 200) + '...';
+	}
+	return ' (exit=' + res.code + (detail ? ', ' + detail : '') + ')';
+}
+
 return view.extend({
 	load: function() {
 		return Promise.all([
@@ -719,7 +728,7 @@ return view.extend({
 						ui.hideModal();
 						refreshStatusAndLog();
 						if (res && res.code !== 0) {
-							ui.addNotification(null, E('p', _('任务未保存或执行出错，如刚新增任务请先点击「保存并应用」。')), 'warning');
+							ui.addNotification(null, E('p', _('任务未保存或执行出错，如刚新增任务请先点击「保存并应用」。') + formatExecError(res)), 'warning');
 						} else {
 							ui.addNotification(null, E('p', _('任务「%s」测试完成，可在下方查看日志。').format(taskName)), 'info');
 						}
@@ -851,10 +860,14 @@ return view.extend({
 					E('p', { 'class': 'spinning' }, _('正在执行全部已启用的任务...'))
 				]);
 
-				fs.exec('/usr/share/autosign/autosign.sh', ['run', 'force']).then(function() {
+				fs.exec('/usr/share/autosign/autosign.sh', ['run', 'force']).then(function(res) {
 					ui.hideModal();
 					refreshStatusAndLog();
-					ui.addNotification(null, E('p', _('测试执行完成，可在下方查看日志。')), 'info');
+					if (res && res.code !== 0) {
+						ui.addNotification(null, E('p', _('测试执行出错') + formatExecError(res)), 'warning');
+					} else {
+						ui.addNotification(null, E('p', _('测试执行完成，可在下方查看日志。')), 'info');
+					}
 				}).catch(function(err) {
 					ui.hideModal();
 					ui.addNotification(null, E('p', _('执行失败: ') + (err.message || err)), 'error');
@@ -867,7 +880,13 @@ return view.extend({
 			'style': 'margin-right:8px;',
 			'click': function(ev) {
 				ev.preventDefault();
-				refreshStatusAndLog();
+				btn_refresh_log.disabled = true;
+				refreshStatusAndLog().then(function() {
+					btn_refresh_log.disabled = false;
+				}).catch(function(err) {
+					btn_refresh_log.disabled = false;
+					ui.addNotification(null, E('p', _('刷新日志失败: ') + (err.message || err)), 'error');
+				});
 			}
 		}, [ _('刷新日志') ]);
 
@@ -875,9 +894,15 @@ return view.extend({
 			'class': 'cbi-button cbi-button-remove',
 			'click': function(ev) {
 				ev.preventDefault();
-				fs.exec('/usr/share/autosign/autosign.sh', ['clearlog']).then(function() {
+				fs.exec('/usr/share/autosign/autosign.sh', ['clearlog']).then(function(res) {
 					refreshStatusAndLog();
-					ui.addNotification(null, E('p', _('日志已清空')), 'info');
+					if (res && res.code !== 0) {
+						ui.addNotification(null, E('p', _('清空日志失败') + formatExecError(res)), 'warning');
+					} else {
+						ui.addNotification(null, E('p', _('日志已清空')), 'info');
+					}
+				}).catch(function(err) {
+					ui.addNotification(null, E('p', _('清空日志失败: ') + (err.message || err)), 'error');
 				});
 			}
 		}, [ _('清空日志') ]);

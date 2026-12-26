@@ -1,0 +1,591 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%s Port"
+msgstr ""
+
+msgid "A profile named \"%s\" already exists with a different type. Please choose another name."
+msgstr ""
+
+msgid "A profile named \"%s\" already exists. Saving will ask whether to overwrite it."
+msgstr ""
+
+msgid "Actions"
+msgstr ""
+
+msgid "Activate"
+msgstr ""
+
+msgid "Activate another profile before deleting the active one."
+msgstr ""
+
+msgid "Activation failed: %s"
+msgstr ""
+
+msgid "Active"
+msgstr ""
+
+msgid "Add Local YAML"
+msgstr ""
+
+msgid "Add Subscription"
+msgstr ""
+
+msgid "All"
+msgstr ""
+
+msgid "Another core operation is in progress."
+msgstr ""
+
+msgid "Auto-Update Subscriptions"
+msgstr ""
+
+msgid "Boot Start"
+msgstr ""
+
+msgid "CDN Acceleration"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Check failed"
+msgstr ""
+
+msgid "Check failed: %s"
+msgstr ""
+
+msgid "Check for updates"
+msgstr ""
+
+msgid "Clear"
+msgstr ""
+
+msgid "Confirm Delete"
+msgstr ""
+
+msgid "Core"
+msgstr ""
+
+msgid "Core Log"
+msgstr ""
+
+msgid "Core binary is missing or not executable. Install it first."
+msgstr ""
+
+msgid "Core binary not installed yet"
+msgstr ""
+
+msgid "Core uninstalled."
+msgstr ""
+
+msgid "Current Version"
+msgstr ""
+
+msgid "DNS Port"
+msgstr ""
+
+msgid "Daily Update Time"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Delete failed: %s"
+msgstr ""
+
+msgid "Deleted: %s"
+msgstr ""
+
+msgid "Direct"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Done."
+msgstr ""
+
+msgid "eBPF attach status unknown"
+msgstr ""
+
+msgid "eBPF attached (%s paths)"
+msgstr ""
+
+msgid "eBPF failed to attach (state: %s)"
+msgstr ""
+
+msgid "eBPF waiting for interfaces/paths (%s)"
+msgstr ""
+
+msgid "Download Acceleration"
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Failed"
+msgstr ""
+
+msgid "Failed: %s"
+msgstr ""
+
+msgid "Fetch failed: %s"
+msgstr ""
+
+msgid "Fetching \"%s\"..."
+msgstr ""
+
+msgid "HTTP Port"
+msgstr ""
+
+msgid "Inactive"
+msgstr ""
+
+msgid "Install %s"
+msgstr ""
+
+msgid "Install Core"
+msgstr ""
+
+msgid "Install failed"
+msgstr ""
+
+msgid "Installed"
+msgstr ""
+
+msgid "Invalid YAML syntax: %s"
+msgstr ""
+
+msgid "Invalid YAML: %s"
+msgstr ""
+
+msgid "Kept: profiles, subscriptions, cache and settings"
+msgstr ""
+
+msgid "Latest Version"
+msgstr ""
+
+msgid "Local"
+msgstr ""
+
+msgid "Log Viewer"
+msgstr ""
+
+msgid "Logs"
+msgstr ""
+
+msgid "Memory Usage"
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "No configuration is available. Select or add a profile first."
+msgstr ""
+
+msgid "No log entries available."
+msgstr ""
+
+msgid "No profiles yet."
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Not Installed"
+msgstr ""
+
+msgid "Not checked yet"
+msgstr ""
+
+msgid "Open Panel"
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+msgid "Overwrite"
+msgstr ""
+
+msgid "Panel Port"
+msgstr ""
+
+msgid "Please choose a valid daily update time."
+msgstr ""
+
+msgid "Please enter a profile name."
+msgstr ""
+
+msgid "Plugin Log"
+msgstr ""
+
+msgid "Processing..."
+msgstr ""
+
+msgid "Profile"
+msgstr ""
+
+msgid "Profile Name"
+msgstr ""
+
+msgid "Profile \"%s\" already exists. Overwrite it?"
+msgstr ""
+
+msgid "Profile \"%s\" overwritten."
+msgstr ""
+
+msgid "Proxied traffic drops for a few seconds while the service restarts"
+msgstr ""
+
+msgid "Proxy Port"
+msgstr ""
+
+msgid "RPC error: %s"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Reinstall"
+msgstr ""
+
+msgid "Reinstall Core?"
+msgstr ""
+
+msgid "Reinstalling..."
+msgstr ""
+
+msgid "Replace"
+msgstr ""
+
+msgid "Replace Core?"
+msgstr ""
+
+msgid "Replacing..."
+msgstr ""
+
+msgid "Restart"
+msgstr ""
+
+msgid "Restarting..."
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Running Time"
+msgstr ""
+
+msgid "Runs every day at the router local time."
+msgstr ""
+
+msgid "Runtime Mode"
+msgstr ""
+
+msgid "SOCKS Port"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Save & Fetch"
+msgstr ""
+
+msgid "Save Settings"
+msgstr ""
+
+msgid "Save failed: %s"
+msgstr ""
+
+msgid "Service did not reach the requested state. Check the system log."
+msgstr ""
+
+msgid "Settings saved."
+msgstr ""
+
+msgid "Size"
+msgstr ""
+
+msgid "Start"
+msgstr ""
+
+msgid "Starting..."
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Stop"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Stopping..."
+msgstr ""
+
+msgid "Subscription"
+msgstr ""
+
+msgid "Subscription Settings"
+msgstr ""
+
+msgid "Subscription URL"
+msgstr ""
+
+msgid "Subscription URL must start with http:// or https://"
+msgstr ""
+
+msgid "Subscriptions"
+msgstr ""
+
+msgid "The active configuration does not enable a dashboard"
+msgstr ""
+
+msgid "The core binary will be deleted and the service stopped immediately. Proxied traffic drops until the core is installed again."
+msgstr ""
+
+msgid "The installed %s is newer than the latest stable release %s. Continuing replaces it with the stable build."
+msgstr ""
+
+msgid "The previous core is restored automatically if the new one fails to start"
+msgstr ""
+
+msgid "The same core version is downloaded again and swapped in place. The service stops while the binary is replaced and starts again afterwards."
+msgstr ""
+
+msgid "The service action failed. Check the system log."
+msgstr ""
+
+msgid "The service cannot start until the core is reinstalled"
+msgstr ""
+
+msgid "The service failed to start. Check the system log."
+msgstr ""
+
+msgid "This schedule cannot be shown as a time. Choose a daily time before enabling auto-update."
+msgstr ""
+
+msgid "This schedule is not daily; saving will change it to daily."
+msgstr ""
+
+msgid "Timed out"
+msgstr ""
+
+msgid "Type"
+msgstr ""
+
+msgid "Uninstall"
+msgstr ""
+
+msgid "Uninstall Core"
+msgstr ""
+
+msgid "Uninstall Core?"
+msgstr ""
+
+msgid "Uninstalling..."
+msgstr ""
+
+msgid "Up to date"
+msgstr ""
+
+msgid "Update"
+msgstr ""
+
+msgid "Update All"
+msgstr ""
+
+msgid "Update Core"
+msgstr ""
+
+msgid "Update available"
+msgstr ""
+
+msgid "Update failed: %s"
+msgstr ""
+
+msgid "Updated"
+msgstr ""
+
+msgid "Updating \"%s\"..."
+msgstr ""
+
+msgid "Upload YAML"
+msgstr ""
+
+msgid "User-Agent"
+msgstr ""
+
+msgid "Version to install: %s"
+msgstr ""
+
+msgid "Version to reinstall: %s"
+msgstr ""
+
+msgid "WrtMiMi"
+msgstr ""
+
+msgid "Editor"
+msgstr ""
+
+msgid "Profiles"
+msgstr ""
+
+msgid "Rule Providers"
+msgstr ""
+
+msgid "Proxy Providers"
+msgstr ""
+
+msgid "No editable files"
+msgstr ""
+
+msgid "Unsaved"
+msgstr ""
+
+msgid "Reload"
+msgstr ""
+
+msgid "Saving..."
+msgstr ""
+
+msgid "Saved."
+msgstr ""
+
+msgid "Saved, service reloaded."
+msgstr ""
+
+msgid "unknown"
+msgstr ""
+
+msgid "Failed to load: %s"
+msgstr ""
+
+msgid "Unsaved changes will be lost if you switch files. Continue?"
+msgstr ""
+
+msgid "Reload the file from disk and discard your changes?"
+msgstr ""
+
+msgid "No editable files yet. Add a profile on the Subscriptions page first."
+msgstr ""
+
+msgid "Please choose a mihomo YAML file."
+msgstr ""
+
+msgid "Rule Provider"
+msgstr ""
+
+msgid "Proxy Provider"
+msgstr ""
+
+msgid "Invalid file key"
+msgstr ""
+
+msgid "File not found"
+msgstr ""
+
+msgid "Invalid content"
+msgstr ""
+
+msgid "YAML root must be a mapping"
+msgstr ""
+
+msgid "mihomo config test failed"
+msgstr ""
+
+msgid "Saved, but active validation failed: %s"
+msgstr ""
+
+msgid "About"
+msgstr ""
+
+msgid "About WrtMiMi"
+msgstr ""
+
+msgid "Version"
+msgstr ""
+
+msgid "Project Homepage"
+msgstr ""
+
+msgid "System"
+msgstr ""
+
+msgid "Plugin Update"
+msgstr ""
+
+msgid "Check for Updates"
+msgstr ""
+
+msgid "Update Plugin"
+msgstr ""
+
+msgid "Checking for updates..."
+msgstr ""
+
+msgid "Updating..."
+msgstr ""
+
+msgid "Downloading and installing the update..."
+msgstr ""
+
+msgid "Updated successfully. Reloading..."
+msgstr ""
+
+msgid "No release source reachable. Check the network."
+msgstr ""
+
+msgid "Local Version"
+msgstr ""
+
+msgid "Remote Version"
+msgstr ""
+
+msgid "Update Now"
+msgstr ""
+
+msgid "You are running the latest version."
+msgstr ""
+
+msgid "New version %s is available."
+msgstr ""
+
+msgid "Checking..."
+msgstr ""
+
+msgid "No release package found for this repository yet."
+msgstr ""
+
+msgid "Install failed: %s"
+msgstr ""
+
+msgid "Install failed: no release source reachable"
+msgstr ""
+
+msgid "Install failed: release has no package"
+msgstr ""
+
+msgid "Install failed: download error"
+msgstr ""
+
+msgid "Install failed: package is not a valid apk"
+msgstr ""
+
+msgid "Install failed: apk add error"
+msgstr ""
+
+msgid "Plugin task is already running"
+msgstr ""
+
+msgid "Invalid tag format"
+msgstr ""
+
+msgid "Service is busy"
+msgstr ""

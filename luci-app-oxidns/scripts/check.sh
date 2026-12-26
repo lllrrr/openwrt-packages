@@ -269,6 +269,25 @@ if grep -qE 'pidof oxidns|pgrep -x oxidns' "$RPCD_SRC" "$SHARED_COMMON" root/etc
 	echo "error: process discovery must not use pidof/pgrep, only /proc" >&2
 	exit 1
 fi
+# [Zero Russian assets] The app ships Chinese and English only. Fail the build
+# if Cyrillic text or a Russian translation file ever reappears in a release.
+python3 - <<'PY'
+import os, re
+rx = re.compile(r'[\u0400-\u04FF]')
+bad = []
+for root, dirs, files in os.walk('.'):
+	dirs[:] = [d for d in dirs if d not in ('.git', 'node_modules', 'dist')]
+	for f in files:
+		p = os.path.join(root, f)
+		try:
+			s = open(p, encoding='utf-8').read()
+		except Exception:
+			continue
+		if rx.search(s) or re.search(r'(?i)(README\.ru\.md|/po/ru/|ru_RU|i18n-oxidns-ru)', p):
+			bad.append(p)
+assert not bad, 'Russian/Cyrillic assets found: ' + ', '.join(bad)
+print('zero Russian assets: ok')
+PY
 # [Statistics view] four summary blocks, three time windows, no in-page nav.
 STATS='htdocs/luci-static/resources/view/oxidns/metrics.js'
 for S_TOKEN in "key: '30m', label: _('30 min')" "key: '1h',  label: _('1 hour')" \
@@ -3336,6 +3355,14 @@ if [ "$(grep -cF '/usr/libexec/oxidns-postinst-init' Makefile oxidns-core/Makefi
 	echo "both packages must share oxidns-postinst-init (install + two calls)" >&2
 	exit 1
 fi
+for STEP in '/usr/lib/lua/luci/i18n/oxidns.ru.lmo' \
+	'/etc/uci-defaults/luci-i18n-oxidns-ru' \
+	'uci -q delete luci.languages.ru'; do
+	grep -qF "$STEP" root/usr/libexec/oxidns-postinst-init || {
+		echo "postinst must retire legacy Russian language pack: $STEP" >&2
+		exit 1
+	}
+done
 grep -q '/lib/upgrade/keep.d/luci-app-oxidns' Makefile || {
 	echo "postrm must retire the sysupgrade keep.d registration" >&2
 	exit 1

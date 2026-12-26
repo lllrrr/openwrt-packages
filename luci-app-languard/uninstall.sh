@@ -4,8 +4,10 @@
 [ "$(id -u)" = "0" ] || { echo "error: must run as root"; exit 1; }
 
 echo "==> stopping service"
-/etc/init.d/zora-watch stop    >/dev/null 2>&1 || true
-/etc/init.d/zora-watch disable >/dev/null 2>&1 || true
+/etc/init.d/zora-watch stop     >/dev/null 2>&1 || true
+/etc/init.d/zora-watch disable  >/dev/null 2>&1 || true
+/etc/init.d/zora-daemon stop    >/dev/null 2>&1 || true
+/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
 pkill -f '/usr/sbin/zora-dnslearn' >/dev/null 2>&1 || true
 
 echo "==> restoring LuCI theme & dispatcher"
@@ -24,9 +26,9 @@ fi
 echo "==> removing files"
 rm -f  /usr/libexec/rpcd/zora.core
 rm -f  /usr/libexec/zora-realip
-rm -f  /usr/sbin/zora-watch /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update
+rm -f  /usr/sbin/zora-watch /usr/sbin/zora-daemon /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update
 rm -f  /www/cgi-bin/zora-upload
-rm -f  /etc/init.d/zora-watch
+rm -f  /etc/init.d/zora-watch /etc/init.d/zora-daemon
 rm -f  /etc/uci-defaults/30_luci-theme-zora
 rm -rf /usr/lib/lua/zora
 rm -f  /usr/share/rpcd/acl.d/zora-core.json

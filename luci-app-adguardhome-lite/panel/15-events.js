@@ -261,6 +261,19 @@
 			});
 		}
 		if ($('agh-password-form')) $('agh-password-form').onsubmit = savePassword;
+		if ($('agh-sync-save')) $('agh-sync-save').onclick = syncPassword;
+		if ($('agh-sync-cancel')) $('agh-sync-cancel').onclick = closePasswordSyncModal;
+		if ($('agh-password-sync-mask')) $('agh-password-sync-mask').onclick = closePasswordSyncModal;
+		if ($('agh-sync-pass')) $('agh-sync-pass').onkeydown = function (e) {
+			if (e.key === 'Enter') {
+				e.preventDefault();
+				syncPassword();
+			}
+		};
+		document.addEventListener('keydown', function (e) {
+			var syncModal = $('agh-password-sync-modal');
+			if (e.key === 'Escape' && syncModal && !syncModal.hidden) closePasswordSyncModal();
+		});
 		if ($('agh-yaml-load')) $('agh-yaml-load').onclick = async function () {
 			if (state.yamlLoaded && !(await aghConfirm('重新加载会丢弃当前未保存的修改。确定继续？'))) return;
 			loadYaml();

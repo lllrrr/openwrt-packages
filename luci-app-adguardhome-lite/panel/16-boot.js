@@ -18,6 +18,8 @@
 		// 2 秒刷新，接近 AGH 面板的实时效果；动作执行中也继续刷新统计，避免数字停住
 		setInterval(function () {
 			if (document.hidden) return;
+			// 认证失败后退避 30 秒，避免每 2 秒 401 触发 AdGuard Home 登录封禁
+			if (state.statsAuthFailed && Date.now() < (state.statsRetryAt || 0)) return;
 			refreshStatus(true);
 		}, 2000);
 		// 切回页面时立刻补一次，不用等下一个周期

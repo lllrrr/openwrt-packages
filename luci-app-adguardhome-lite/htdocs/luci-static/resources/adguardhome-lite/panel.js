@@ -694,7 +694,11 @@ if (d.parental_enabled && d.parental_service_ok === false) {
 alerts.push('家长控制已开启，但连不上 AdGuard 家长控制服务，正在尝试自动关闭；若网络异常请手动关闭家长控制。');
 }
 }
-renderHeroAlerts(alerts);
+var statsAuthFailed = !!(d.running && d.stats && d.stats.auth_failed);
+if (statsAuthFailed) {
+alerts.push('AdGuard Home 面板密码与插件保存的密码不一致，统计读取被拒绝（401）。若刚在 AdGuard Home 面板改过密码，点下方「同步 AGH 新密码」输入该密码即可自动同步，不重启服务；也可到「基础设置 → 插件设置 → 修改面板密码」重设。');
+}
+renderHeroAlerts(alerts, statsAuthFailed);
 updateSteps(d);
 updateOverview(d);
 if (d.update_running && !state.updateTimer) {
@@ -716,7 +720,7 @@ function setDot(el, kind) {
 if (!el) return;
 el.className = 'agh-dot' + (kind ? ' is-' + kind : '');
 }
-function renderHeroAlerts(list) {
+function renderHeroAlerts(list, withPasswordSync) {
 var box = $('agh-hero-alerts');
 if (!box) return;
 if (!list || !list.length) {
@@ -729,6 +733,15 @@ for (var i = 0; i < list.length; i++) {
 html += '<p class="agh-hero-alert"><span class="agh-hero-alert-tag">配置建议</span><span>' + esc(list[i]) + '</span></p>';
 }
 box.innerHTML = html;
+if (withPasswordSync) {
+var btn = document.createElement('button');
+btn.type = 'button';
+btn.id = 'agh-stats-auth-sync-btn';
+btn.className = 'agh-btn agh-btn-secondary agh-small-btn agh-hero-sync-btn';
+btn.textContent = '同步 AGH 新密码';
+btn.onclick = openPasswordSyncModal;
+box.appendChild(btn);
+}
 box.hidden = false;
 }
 function updateOverview(d) {
@@ -748,9 +761,11 @@ var heroCore = $('agh-hero-core');
 if (heroCore) heroCore.textContent = d.core ? '内核 ' + (d.version || '未知') : '内核未安装';
 var lead = $('agh-hero-lead');
 if (lead && !(d.stats && d.stats.ok)) {
-lead.textContent = d.running
+lead.textContent = d.stats && d.stats.auth_failed
+? '面板密码不一致，统计读取被拒绝；请到「基础设置 → 插件设置」重设密码。'
+: (d.running
 ? '服务运行正常，正在读取过滤统计…'
-: (d.core ? '内核已就绪，启用后即可开始拦截；也可以先到「基础设置」调整接管方式。' : '请先在下方完成第 1 步，安装 AdGuard Home 内核。');
+: (d.core ? '内核已就绪，启用后即可开始拦截；也可以先到「基础设置」调整接管方式。' : '请先在下方完成第 1 步，安装 AdGuard Home 内核。'));
 }
 var chain = $('agh-hero-chain');
 if (chain) {
@@ -973,6 +988,14 @@ try {
 var d = await apiGet(U.status);
 state.status = d;
 if (d) applyLogsEnabled(d.logs_enabled !== false);
+var authFailed = !!(d && d.stats && d.stats.auth_failed);
+if (authFailed && !state.statsAuthWarned) {
+state.statsAuthWarned = true;
+showToast('面板密码与插件保存的密码不一致，统计已暂停；可在概览点「同步 AGH 新密码」恢复', 'bad');
+}
+if (!authFailed) state.statsAuthWarned = false;
+state.statsAuthFailed = authFailed;
+state.statsRetryAt = authFailed ? Date.now() + 30000 : 0;
 renderStatus();
 if (d && d.stats) renderStats(d.stats, d);
 if (d.action_running && !state.busy) {
@@ -2778,8 +2801,8 @@ var pwEl = $('agh-newpass');
 var pw2El = $('agh-newpass2');
 var pw = pwEl ? pwEl.value : '';
 var pw2 = pw2El ? pw2El.value : '';
-if (!pw || pw.length < 8) {
-setMsg(msgEl, '新密码至少需要 8 个字符。', 'bad');
+if (!pw) {
+setMsg(msgEl, '新密码不能为空。', 'bad');
 return;
 }
 if (pw !== pw2) {
@@ -2803,12 +2826,56 @@ try {
 await apiPost(U.password, { hash: hash, password: pw });
 setMsg(msgEl, '密码已保存，正在重启服务...', 'ok');
 showToast('面板密码修改成功', 'ok');
+state.statsAuthFailed = false;
+state.statsRetryAt = 0;
+state.statsAuthWarned = false;
 if (pwEl) pwEl.value = '';
 if (pw2El) pw2El.value = '';
 pollAction(function () {
 if (btn) btn.disabled = false;
 refreshStatus(true);
 });
+} catch (err) {
+if (btn) btn.disabled = false;
+handleApiError(err, msgEl);
+}
+}
+function openPasswordSyncModal() {
+var modal = $('agh-password-sync-modal');
+var input = $('agh-sync-pass');
+var btn = $('agh-sync-save');
+if (!modal) return;
+if (input) input.value = '';
+if (btn) btn.disabled = false;
+setMsg($('agh-sync-msg'), '', '');
+modal.hidden = false;
+if (input) input.focus();
+}
+function closePasswordSyncModal() {
+var modal = $('agh-password-sync-modal');
+if (modal) modal.hidden = true;
+}
+async function syncPassword() {
+var input = $('agh-sync-pass');
+var msgEl = $('agh-sync-msg');
+var btn = $('agh-sync-save');
+var pw = input ? input.value : '';
+if (!pw) {
+setMsg(msgEl, '请输入你在 AdGuard Home 面板设置的新密码。', 'bad');
+return;
+}
+if (btn) btn.disabled = true;
+setMsg(msgEl, '正在向 AdGuard Home 验证新密码...', '');
+try {
+await apiPost(U.passwordSync, { password: pw });
+closePasswordSyncModal();
+if (input) input.value = '';
+if (btn) btn.disabled = false;
+state.statsAuthFailed = false;
+state.statsRetryAt = 0;
+state.statsAuthWarned = false;
+showToast('新密码已同步，统计读取已恢复', 'ok');
+refreshStatus(true);
 } catch (err) {
 if (btn) btn.disabled = false;
 handleApiError(err, msgEl);
@@ -3152,6 +3219,19 @@ if (menu && !menu.hidden && dd && !dd.contains(e.target)) menu.hidden = true;
 });
 }
 if ($('agh-password-form')) $('agh-password-form').onsubmit = savePassword;
+if ($('agh-sync-save')) $('agh-sync-save').onclick = syncPassword;
+if ($('agh-sync-cancel')) $('agh-sync-cancel').onclick = closePasswordSyncModal;
+if ($('agh-password-sync-mask')) $('agh-password-sync-mask').onclick = closePasswordSyncModal;
+if ($('agh-sync-pass')) $('agh-sync-pass').onkeydown = function (e) {
+if (e.key === 'Enter') {
+e.preventDefault();
+syncPassword();
+}
+};
+document.addEventListener('keydown', function (e) {
+var syncModal = $('agh-password-sync-modal');
+if (e.key === 'Escape' && syncModal && !syncModal.hidden) closePasswordSyncModal();
+});
 if ($('agh-yaml-load')) $('agh-yaml-load').onclick = async function () {
 if (state.yamlLoaded && !(await aghConfirm('重新加载会丢弃当前未保存的修改。确定继续？'))) return;
 loadYaml();
@@ -3231,6 +3311,7 @@ resumePluginUpdate();
 loadLegacyScan();
 setInterval(function () {
 if (document.hidden) return;
+if (state.statsAuthFailed && Date.now() < (state.statsRetryAt || 0)) return;
 refreshStatus(true);
 }, 2000);
 document.addEventListener('visibilitychange', function () {

@@ -1,0 +1,112 @@
+#!/usr/bin/env ucode
+// zora-daemon — persistent native ucode + lua.so ubus daemon for zora.core.
+// Keeps a single Lua 5.1 VM resident in RAM so hot RPCs skip fork+exec+parse.
+
+import * as lua from 'lua';
+import * as ubus from 'ubus';
+import * as uloop from 'uloop';
+import * as fs from 'fs';
+
+const CORE_PATH = '/usr/libexec/rpcd/zora.core';
+
+if (!fs.access(CORE_PATH)) {
+	warn('zora-daemon: missing ' + CORE_PATH + '\n');
+	exit(1);
+}
+
+let L = lua.create();
+if (!L) {
+	warn('zora-daemon: lua.create() failed\n');
+	exit(1);
+}
+
+L.set('ZORA_DAEMON', true);
+try {
+	L.include(CORE_PATH);
+} catch (e) {
+	warn('zora-daemon: failed to load zora.core: ' + e + '\n');
+	exit(1);
+}
+
+let raw_schema = null;
+try {
+	raw_schema = L.invoke('zora_daemon_schema');
+} catch (e) {
+	warn('zora-daemon: failed to invoke zora_daemon_schema: ' + e + '\n');
+	exit(1);
+}
+let schema = null;
+try {
+	schema = (type(raw_schema) == 'string') ? json(raw_schema) : null;
+} catch (e) {
+	warn('zora-daemon: invalid schema json: ' + e + '\n');
+	exit(1);
+}
+if (type(schema) != 'object') {
+	warn('zora-daemon: empty schema from zora.core\n');
+	exit(1);
+}
+
+function make_handler(method_name) {
+	return function(req) {
+		let raw = null;
+		let src_args = (req && type(req.args) == 'object') ? req.args : {};
+		let clean_args = {};
+		for (let k in src_args)
+			clean_args[k] = src_args[k];
+		delete clean_args.ubus_rpc_session;
+		try {
+			raw = L.invoke('zora_daemon_call', method_name, sprintf('%J', clean_args));
+		} catch (e) {
+			return { success: false, error: 'invoke failed: ' + e };
+		}
+		if (type(raw) != 'string' || length(raw) == 0)
+			return { success: false, error: 'empty response' };
+		try {
+			let res = json(raw);
+			return (type(res) == 'object') ? res : { success: false, error: 'non-object response' };
+		} catch (e) {
+			return { success: false, error: 'invalid json response: ' + e };
+		}
+	};
+}
+
+uloop.init();
+let conn = ubus.connect();
+if (!conn) {
+	warn('zora-daemon: ubus.connect() failed: ' + (ubus.error() || 'unknown') + '\n');
+	uloop.done();
+	exit(1);
+}
+
+let methods = {};
+for (let name in schema) {
+	let args = {};
+	if (type(schema[name]) == 'object') {
+		for (let k in schema[name])
+			args[k] = schema[name][k];
+	}
+	args.ubus_rpc_session = '';
+	methods[name] = {
+		args: args,
+		call: make_handler(name),
+	};
+}
+
+let obj = conn.publish('zora.core', methods);
+if (!obj) {
+	warn('zora-daemon: ubus publish failed: ' + (ubus.error() || 'unknown') + '\n');
+	conn.disconnect();
+	uloop.done();
+	exit(1);
+}
+
+if (uloop.signal) {
+	uloop.signal('SIGTERM', () => uloop.end());
+	uloop.signal('SIGINT', () => uloop.end());
+}
+
+uloop.run();
+obj.remove();
+conn.disconnect();
+uloop.done();
