@@ -21,6 +21,11 @@ function isEn() {
 	return document.documentElement.getAttribute('data-zora-lang') === 'en';
 }
 function Ltxt(zh, en) { return isEn() ? en : zh; }
+function hasZoraCore() {
+	if (typeof window !== 'undefined' && window.__ZORA_CORE === false) return false;
+	if (typeof document !== 'undefined' && document.documentElement && document.documentElement.getAttribute('data-zora-core') === '0') return false;
+	return true;
+}
 
 function mkEl(tag, cls, attrs) {
 	var e = document.createElement(tag);
@@ -661,11 +666,16 @@ function initCbiDropdownSearch() {
 	}
 }
 
-function buildOverlayMarkup(ver) {
+function buildOverlayMarkup(ver, hasCore) {
 	var segBtns = function(attr, items) {
 		return '<div class="seg-control">' + items.map(function(it) { return '<button type="button" class="seg-btn" ' + attr + '="' + it[0] + '">' + escHtml(it[1]) + '</button>'; }).join('') + '</div>';
 	};
 	var grp = function(id, lbl, body) { return '<div><div id="' + id + '" class="zora-sec-label" style="margin-bottom:6px;">' + escHtml(lbl) + '</div>' + body + '</div>'; };
+	var coreControls = hasCore
+		? (grp('zora-studio-lbl-poll', T('studio.poll_interval'), segBtns('data-zora-set-poll', [['1', '1s'], ['2', '2s'], ['5', '5s']])) +
+			'<div class="switch-row"><div class="switch-info"><span class="switch-title" id="zora-studio-lbl-bento-title">' + escHtml(Ltxt('Bento 布局', 'Bento Layout')) + '</span><span class="switch-desc" id="zora-studio-lbl-bento-desc">' + escHtml(Ltxt('重置所有卡片列宽、行高与显隐状态', 'Reset card widths, heights, and visibility')) + '</span></div>' +
+			'<button type="button" class="btn-tactile" id="zora-studio-reset-bento">' + escHtml(T('studio.reset_layout')) + '</button></div>')
+		: '';
 	return '<div class="zora-tooltip" id="zora-tooltip" role="tooltip"></div><div class="glass-scrim" id="zora-scrim"></div>' +
 		'<div class="cmd-palette glass-overlay-panel" id="zora-cmd-palette" hidden role="dialog" aria-modal="true" aria-label="Command Palette"><div class="cmd-input-row">' +
 		'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" style="color:var(--accent)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
@@ -687,9 +697,7 @@ function buildOverlayMarkup(ver) {
 		'<button type="button" class="btn-ghost is-sm" id="zora-studio-close">' + escHtml(T('common.close')) + '</button></div><div style="display:flex;flex-direction:column;gap:14px;">' +
 		grp('zora-studio-lbl-theme', T('studio.theme_mode'), segBtns('data-zora-set-pref', [['light', T('nav.theme_light')], ['dark', T('nav.theme_dark')], ['auto', T('nav.theme_auto')]])) +
 		grp('zora-studio-lbl-wallpaper', T('wallpaper.label'), segBtns('data-zora-set-wallpaper', [['solid', T('wallpaper.solid')], ['bing', T('wallpaper.bing')], ['custom', T('wallpaper.custom')]])) +
-		grp('zora-studio-lbl-poll', T('studio.poll_interval'), segBtns('data-zora-set-poll', [['1', '1s'], ['2', '2s'], ['5', '5s']])) +
-		'<div class="switch-row"><div class="switch-info"><span class="switch-title" id="zora-studio-lbl-bento-title">' + escHtml(Ltxt('Bento 布局', 'Bento Layout')) + '</span><span class="switch-desc" id="zora-studio-lbl-bento-desc">' + escHtml(Ltxt('重置所有卡片列宽、行高与显隐状态', 'Reset card widths, heights, and visibility')) + '</span></div>' +
-		'<button type="button" class="btn-tactile" id="zora-studio-reset-bento">' + escHtml(T('studio.reset_layout')) + '</button></div>' +
+		coreControls +
 		'<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:10px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
 		'<div class="switch-info"><span class="switch-title" id="zora-studio-lbl-fallback-title">' + escHtml(Ltxt('主题回退', 'Theme Fallback')) + '</span><span class="switch-desc" id="zora-studio-lbl-fallback-desc">' + escHtml(Ltxt('通过 UCI 切回官方默认主题，不触碰 fw4 / dnsmasq', 'Switch back to official theme via UCI without touching fw4 or dnsmasq')) + '</span></div>' +
 		'<a class="btn-ghost" id="zora-studio-sys-link" href="' + L.url('admin/system/system') + '">' + escHtml(Ltxt('系统语言与主题设置', 'System Theme Settings')) + ' ' + SVG_EXT + '</a></div>' +
@@ -701,7 +709,7 @@ return baseclass.extend({
 	__init__: function() {
 		this.routes = []; this.categories = []; this.logoutNode = null; this.menuCatFilter = 'all';
 		this.cmdFiltered = []; this.cmdSel = 0; this.tipTimer = 0; this.tipWarmTimer = 0; this.tipIsWarm = false;
-		this.openCatEl = null; this._cmdHideTimer = 0; this.zoraVersion = '3.8.1'; this.updateInfo = null;
+		this.openCatEl = null; this._cmdHideTimer = 0; this.zoraVersion = '3.8.2'; this.updateInfo = null;
 		this._updPollTimer = 0; this._updApplying = false; this._updLastStatus = null; this._updTargetVer = '';
 		this._updChecking = false; this._autoUpdScheduled = false; this._langSwitching = false;
 
@@ -711,11 +719,12 @@ return baseclass.extend({
 
 		this.bindTopbar(); this.mountOverlays(); this.mountDock(); this.syncShellLocale(); this.bindGlobalShortcuts();
 		initAutoHideScrollbars(); initSegSlider(); initZoraSelects(); initCbiDropdownSearch();
-		this.scheduleAutoUpdateCheck();
+		if (hasZoraCore()) this.scheduleAutoUpdateCheck();
 		var self = this;
 		ui.menu.load().then(function(tree) { self.render(tree); }).catch(function() {});
 	},
 
+	hasZoraCore: hasZoraCore,
 	confirm: function(opts) { return this.openConfirm(opts); },
 	navigateZoraTab: function(tab) { this.navigateZoraSubView(tab); },
 	syncSegControls: function(instant) { _zoraSyncAllSegs(instant); },
@@ -729,7 +738,8 @@ return baseclass.extend({
 	},
 	isZoraRoute: function(pathKey) {
 		var k = pathKey || this.currentPathKey();
-		return k === 'admin/zora' || k === 'admin' || k === '' || k.indexOf('admin/zora/') === 0 || !!byId('zora-surface-settings');
+		if (k === 'admin/zora' || k.indexOf('admin/zora/') === 0 || !!byId('zora-surface-settings')) return true;
+		return hasZoraCore() && (k === 'admin' || k === '');
 	},
 	currentZoraTab: function() {
 		var h = (window.location.hash || '').replace(/^#/, '').toLowerCase();
@@ -786,11 +796,13 @@ return baseclass.extend({
 		var self = this, pathKey = this.currentPathKey(), isZora = this.isZoraRoute(pathKey);
 		var canHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 		nav.innerHTML = '';
-		nav.appendChild(E('a', {
-			'class': 'tactile-pill' + (isZora && this.currentZoraTab() !== 'settings' ? ' is-active' : ''),
-			'href': L.url('admin/zora'), 'data-zora-nav': 'dashboard',
-			'click': function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } }
-		}, T('nav.dashboard')));
+		if (hasZoraCore()) {
+			nav.appendChild(E('a', {
+				'class': 'tactile-pill' + (isZora && this.currentZoraTab() !== 'settings' ? ' is-active' : ''),
+				'href': L.url('admin/zora'), 'data-zora-nav': 'dashboard',
+				'click': function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } }
+			}, T('nav.dashboard')));
+		}
 
 		this.categories.forEach(function(cat) {
 			var catActive = !isZora && (pathKey === cat.path || pathKey.indexOf(cat.path + '/') === 0);
@@ -945,6 +957,7 @@ return baseclass.extend({
 			var r = el.getAttribute('data-dock-route'), active = false;
 			if (!menuOpen) {
 				if (isZora) active = (r === 'settings') ? isSettings : (r === 'edit' ? (!isSettings && isEdit) : (r === 'dashboard' && !isSettings && !isEdit));
+				else if (pathKey === 'admin/status/overview' || pathKey === 'admin/status') active = (r === 'status');
 				else if (pathKey.indexOf('admin/network') === 0) active = (r === 'network');
 				else if (pathKey.indexOf('admin/system') === 0) active = (r === 'system');
 			}
@@ -955,23 +968,30 @@ return baseclass.extend({
 	mountDock: function() {
 		var root = byId('zora-dock-root');
 		if (!root) return;
-		var self = this, zoraUrl = L.url('admin/zora');
+		var self = this, hasCore = hasZoraCore(), zoraUrl = L.url('admin/zora'), statusUrl = L.url('admin/status/overview'), homeUrl = hasCore ? zoraUrl : statusUrl;
 		var ico = function(d) { return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>'; };
 		var dock = E('aside', { 'class': 'zora-bottom-dock', 'aria-label': 'Zora Floating Dock' });
-		var mark = E('a', { 'class': 'zora-mark', 'href': zoraUrl, 'data-tip': 'Zora v' + (this.zoraVersion || '3.8.1') + ' · OpenWrt 25.12', 'data-dock-route': 'mark',
-			'click': function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } } });
+		var mark = E('a', { 'class': 'zora-mark', 'href': homeUrl, 'data-tip': 'Zora v' + (this.zoraVersion || '3.8.2') + ' · OpenWrt', 'data-dock-route': 'mark',
+			'click': function(ev) { if (hasCore && self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } } });
 		mark.innerHTML = '<svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x="4" y="8" width="4.5" height="14" rx="2.25" fill="var(--accent)"/><rect x="10.5" y="4" width="4.5" height="20" rx="2.25" fill="var(--accent)"/><rect x="17" y="10" width="4.5" height="12" rx="2.25" fill="var(--accent)"/><circle cx="24" cy="7.5" r="2.2" fill="var(--accent)"/></svg>';
 		dock.appendChild(mark); dock.appendChild(E('span', { 'class': 'dock-divider', 'aria-hidden': 'true' }));
 
 		var stack = E('nav', { 'class': 'rail-stack', 'aria-label': 'Dock Navigation' });
-		[
+		var dockItems = hasCore ? [
 			{ tag: 'a', href: zoraUrl, tip: T('dock.overview'), route: 'dashboard', svg: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', onClick: function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } } },
 			{ tag: 'a', href: zoraUrl + '#edit', tip: T('dock.layout'), route: 'edit', svg: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>', onClick: function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); window.dispatchEvent(new CustomEvent('zora:toggle-bento-edit')); } } },
 			{ tag: 'button', tip: T('dock.menu'), launcher: '1', aria: T('dock.menu'), svg: '<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>', onClick: function() { self.openMenuDrawer(); } },
 			{ tag: 'a', href: L.url('admin/network/network'), tip: Ltxt('网络接口', 'Network'), route: 'network', svg: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/>' },
 			{ tag: 'a', href: L.url('admin/system/system'), tip: T('dock.system'), route: 'system', svg: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>' },
 			{ tag: 'a', href: zoraUrl + '#settings', tip: T('nav.settings'), route: 'settings', svg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.78 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', onClick: function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('settings'); } } }
-		].forEach(function(sp) {
+		] : [
+			{ tag: 'a', href: statusUrl, tip: Ltxt('状态总览', 'Status Overview'), route: 'status', svg: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>' },
+			{ tag: 'button', tip: T('dock.menu'), launcher: '1', aria: T('dock.menu'), svg: '<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>', onClick: function() { self.openMenuDrawer(); } },
+			{ tag: 'a', href: L.url('admin/network/network'), tip: Ltxt('网络接口', 'Network'), route: 'network', svg: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/>' },
+			{ tag: 'a', href: L.url('admin/system/system'), tip: T('dock.system'), route: 'system', svg: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>' },
+			{ tag: 'button', tip: T('studio.appearance_title'), route: 'studio', aria: T('studio.appearance_title'), svg: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>', onClick: function() { self.openStudio(); } }
+		];
+		dockItems.forEach(function(sp) {
 			var attrs = { 'class': 'rail-btn', 'data-tip': sp.tip };
 			if (sp.tag === 'button') attrs.type = 'button';
 			if (sp.href) attrs.href = sp.href;
@@ -1012,8 +1032,8 @@ return baseclass.extend({
 	mountOverlays: function() {
 		var root = byId('zora-overlays-root');
 		if (!root) return;
-		var self = this;
-		root.innerHTML = buildOverlayMarkup(this.zoraVersion || '3.8.1');
+		var self = this, hasCore = hasZoraCore();
+		root.innerHTML = buildOverlayMarkup(this.zoraVersion || '3.8.2', hasCore);
 		['zora-scrim', 'zora-studio-close', 'zora-cmd-close', 'zora-menu-close'].forEach(function(id) {
 			var el = byId(id); if (el) el.addEventListener('click', function() { self.closeOverlays(); });
 		});
@@ -1024,7 +1044,7 @@ return baseclass.extend({
 			b.addEventListener('click', function() {
 				var m = b.getAttribute('data-zora-set-wallpaper'); self.setWallpaperPref(m);
 				self.showToast(m === 'solid' ? Ltxt('已切换至纯净画布', 'Switched to Solid canvas')
-					: (m === 'custom' ? Ltxt('已切换至自定义壁纸（可在「设置 → 外观与语言」上传图片）', 'Switched to Custom wallpaper (upload in Settings → Appearance)')
+					: (m === 'custom' ? (hasZoraCore() ? Ltxt('已切换至自定义壁纸（可在「设置 → 外观与语言」上传图片）', 'Switched to Custom wallpaper (upload in Settings → Appearance)') : Ltxt('已切换至自定义壁纸', 'Switched to Custom wallpaper'))
 						: Ltxt('已切换至必应每日壁纸', 'Switched to Bing Daily wallpaper')), 'ok');
 			});
 		});
@@ -1034,7 +1054,7 @@ return baseclass.extend({
 				if (sec !== 1 && sec !== 2 && sec !== 5) sec = 2;
 				try { localStorage.setItem('zora_poll_sec', String(sec)); } catch (e) {}
 				if (self.isZoraRoute()) window.dispatchEvent(new CustomEvent('zora:poll-changed', { detail: { sec: sec } }));
-				else { try { zrpc.callPrefsSet(JSON.stringify({ poll_sec: sec })).catch(function() {}); } catch (e) {} }
+				else if (hasZoraCore()) { try { zrpc.callPrefsSet(JSON.stringify({ poll_sec: sec })).catch(function() {}); } catch (e) {} }
 				self.syncStudioUI();
 				self.showToast(Ltxt('已将实时刷新频率设为 ' + sec + ' 秒', 'Poll interval set to ' + sec + 's'), 'ok');
 			});
@@ -1043,7 +1063,7 @@ return baseclass.extend({
 		if (resetBentoBtn) resetBentoBtn.addEventListener('click', function() {
 			try { localStorage.removeItem('zora_bento_v4'); } catch (e) {}
 			if (self.isZoraRoute()) window.dispatchEvent(new CustomEvent('zora:reset-bento'));
-			else { try { zrpc.callPrefsSet(JSON.stringify({ bento: [] })).catch(function() {}); } catch (e) {} }
+			else if (hasZoraCore()) { try { zrpc.callPrefsSet(JSON.stringify({ bento: [] })).catch(function() {}); } catch (e) {} }
 			self.showToast(Ltxt('已恢复默认 Bento 布局', 'Bento layout reset to default'), 'ok');
 		});
 		root.querySelectorAll('[data-escape-theme]').forEach(function(b) { b.addEventListener('click', function() { self.switchLuciTheme(b.getAttribute('data-escape-theme'), b); }); });
@@ -1101,9 +1121,13 @@ return baseclass.extend({
 		catsEl.appendChild(makeCatBtn('all', T('cmd.cat_all')));
 		this.categories.forEach(function(cat) { catsEl.appendChild(makeCatBtn(cat.name, cat.title)); });
 		footEl.innerHTML = '';
-		footEl.appendChild(E('a', { 'class': 'btn-tactile', 'href': L.url('admin/zora'),
-			'click': function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.closeOverlays(); self.navigateZoraSubView('overview'); } }
-		}, Ltxt('返回 Zora 控制台', 'Back to Zora Console')));
+		if (hasZoraCore()) {
+			footEl.appendChild(E('a', { 'class': 'btn-tactile', 'href': L.url('admin/zora'),
+				'click': function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.closeOverlays(); self.navigateZoraSubView('overview'); } }
+			}, Ltxt('返回 Zora 控制台', 'Back to Zora Console')));
+		} else {
+			footEl.appendChild(E('a', { 'class': 'btn-tactile', 'href': L.url('admin/status/overview') }, Ltxt('返回状态总览', 'Status Overview')));
+		}
 		if (this.logoutNode) footEl.appendChild(E('a', { 'class': 'btn-ghost zora-logout-pill', 'href': this.logoutNode.url }, T('nav.logout')));
 		this.renderMenuGrid();
 	},
@@ -1199,7 +1223,7 @@ return baseclass.extend({
 				this.zoraVersion = String(checkData.current);
 				var fv = byId('zora-footer-ver'), studioSub = byId('zora-studio-sub'), mark = document.querySelector('#zora-dock-root [data-dock-route="mark"]');
 				if (fv) fv.textContent = 'Zora v' + this.zoraVersion;
-				if (mark) mark.setAttribute('data-tip', 'Zora v' + this.zoraVersion + ' · OpenWrt 25.12');
+				if (mark) mark.setAttribute('data-tip', 'Zora v' + this.zoraVersion + ' · OpenWrt');
 				if (studioSub) studioSub.textContent = 'Zora v' + this.zoraVersion + ' · Light / Dark / Auto';
 			}
 		}
@@ -1213,14 +1237,14 @@ return baseclass.extend({
 	},
 
 	syncShellLocale: function() {
-		var ver = this.zoraVersion || '3.8.1', btnCmd = byId('zora-btn-cmd'), btnMode = byId('zora-btn-mode-toggle');
+		var ver = this.zoraVersion || '3.8.2', btnCmd = byId('zora-btn-cmd'), btnMode = byId('zora-btn-mode-toggle');
 		if (btnCmd) { btnCmd.title = T('nav.cmd_title'); btnCmd.setAttribute('aria-label', T('nav.search')); }
 		if (btnMode) { btnMode.title = T('nav.theme_cycle'); btnMode.setAttribute('aria-label', T('nav.theme_cycle')); }
 		this.syncThemeButton(); this.syncLangButton(); this.syncUpdateBadge(this.updateInfo); this.renderTopNav(); this.syncActiveNav();
 
 		var dockRoot = byId('zora-dock-root');
 		if (dockRoot) {
-			var dm = { mark: 'Zora v' + ver + ' · OpenWrt 25.12', dashboard: T('dock.overview'), edit: T('dock.layout'), network: Ltxt('网络接口', 'Network'), system: T('dock.system'), settings: T('nav.settings') };
+			var dm = { mark: 'Zora v' + ver + ' · OpenWrt', dashboard: T('dock.overview'), status: Ltxt('状态总览', 'Status Overview'), edit: T('dock.layout'), network: Ltxt('网络接口', 'Network'), system: T('dock.system'), settings: T('nav.settings'), studio: T('studio.appearance_title') };
 			Object.keys(dm).forEach(function(r) { var el = dockRoot.querySelector('[data-dock-route="' + r + '"]'); if (el) el.setAttribute('data-tip', dm[r]); });
 			var l = dockRoot.querySelector('[data-dock-launcher]'); if (l) { l.setAttribute('data-tip', T('dock.menu')); l.setAttribute('aria-label', T('dock.menu')); }
 		}
@@ -1269,14 +1293,14 @@ return baseclass.extend({
 		var m = (mode === 'bing' || mode === 'custom' || mode === 'solid') ? mode : 'solid';
 		try { localStorage.setItem('zora_wallpaper', m); } catch (e) {}
 		document.documentElement.setAttribute('data-zora-wallpaper', m);
-		try { zrpc.callPrefsSet(JSON.stringify({ wallpaper: m })).catch(function() {}); } catch (e) {}
+		if (hasZoraCore()) { try { zrpc.callPrefsSet(JSON.stringify({ wallpaper: m })).catch(function() {}); } catch (e) {} }
 		this.syncStudioUI();
 		window.dispatchEvent(new CustomEvent('zora:wallpaper-changed', { detail: { wallpaper: m } }));
 	},
 
 	scheduleAutoUpdateCheck: function() {
 		var self = this;
-		if (this._autoUpdScheduled) return;
+		if (!hasZoraCore() || this._autoUpdScheduled) return;
 		this._autoUpdScheduled = true;
 		setTimeout(function() {
 			if (self.isZoraRoute() || self.updateInfo || self._updChecking || self._updApplying) return;
@@ -1327,6 +1351,7 @@ return baseclass.extend({
 	},
 
 	openUpdateModal: function(checkData) {
+		if (!hasZoraCore()) return;
 		if (checkData && typeof checkData === 'object') this.syncUpdateBadge(checkData);
 		this.closeOverlays();
 		var self = this, root = byId('zora-overlays-root') || document.body;
@@ -1341,13 +1366,14 @@ return baseclass.extend({
 	},
 
 	refreshUpdateCheck: function(force) {
+		if (!hasZoraCore()) return;
 		var self = this; this._updChecking = true; this.renderUpdateModal();
 		zrpc.callUpdateCheck(force ? '1' : '').then(function(res) {
 			self._updChecking = false;
 			if (res && typeof res === 'object') self.syncUpdateBadge(res);
 			self.renderUpdateModal();
 		}).catch(function(err) {
-			self._updChecking = false; var ver = self.zoraVersion || '3.8.1';
+			self._updChecking = false; var ver = self.zoraVersion || '3.8.2';
 			self.updateInfo = self.updateInfo || { current: ver, latest: ver, has_update: false, status: 'offline', error: (err && err.message) || Ltxt('检查更新失败', 'Update check failed') };
 			self.renderUpdateModal();
 		});
@@ -1365,7 +1391,7 @@ return baseclass.extend({
 	renderUpdateModal: function() {
 		var modal = byId('zora-update-modal');
 		if (!modal) return;
-		var self = this, info = this.updateInfo || {}, curVer = info.current || this.zoraVersion || '3.8.1';
+		var self = this, info = this.updateInfo || {}, curVer = info.current || this.zoraVersion || '3.8.2';
 		var hasUpd = !!(info.has_update && info.latest), latestVer = info.latest || curVer;
 		var st = this._updLastStatus, stState = (st && st.state) || '', bodyHtml = '';
 
@@ -1413,10 +1439,11 @@ return baseclass.extend({
 	},
 
 	startHotUpdate: function(targetVer) {
+		if (!hasZoraCore()) return;
 		var self = this, ver = String(targetVer || (this.updateInfo && this.updateInfo.latest) || '').replace(/^[vV]/, '');
 		if (!ver) return;
 		this.stopUpdatePoll(); this._updApplying = true; this._updTargetVer = ver;
-		this._updLastStatus = { state: 'starting', progress: 5, target: ver, current: this.zoraVersion || '3.8.1', message: Ltxt('正在启动更新...', 'Starting update') };
+		this._updLastStatus = { state: 'starting', progress: 5, target: ver, current: this.zoraVersion || '3.8.2', message: Ltxt('正在启动更新...', 'Starting update') };
 		this.renderUpdateModal();
 
 		zrpc.callUpdateApply(ver).then(function() {
@@ -1460,18 +1487,20 @@ return baseclass.extend({
 	},
 
 	buildCommandList: function() {
-		var self = this, actGroup = Ltxt('Zora 快捷动作', 'Zora Actions'), viewGroup = T('cmd.group_views');
+		var self = this, hasCore = hasZoraCore(), actGroup = Ltxt('Zora 快捷动作', 'Zora Actions'), viewGroup = T('cmd.group_views');
 		var items = [
 			{ group: actGroup, title: Ltxt('打开系统全部菜单 (状态 / 系统 / 服务 / 网络 / VPN)', 'Open All System Menus'), kbd: 'Menu', search: 'menu all categories status system services network vpn 全部菜单 分类', run: function() { self.openMenuDrawer(); } },
 			{ group: actGroup, title: Ltxt('切换界面语言 (中文 / English)', 'Switch Language (中文 / English)'), kbd: 'Lang', search: 'language lang zh en english chinese 语言 切换', run: function() { self.toggleLanguage(); } },
 			{ group: actGroup, title: T('nav.theme_cycle'), kbd: 'Theme', search: 'theme dark light auto system mode 浅色 深色 自动 跟随系统 切换', run: function() { self.cycleTheme(); } },
-			{ group: actGroup, title: Ltxt('打开 Zora 外观设置与主题回退 (Bootstrap)', 'Open Appearance & Theme Fallback'), kbd: 'Theme', search: 'studio theme fallback bootstrap 外观 回退 主题', run: function() { self.openStudio(); } },
-			{ group: actGroup, title: T('update.check') + ' (v' + (this.zoraVersion || '3.8.1') + ')', kbd: 'Update', search: 'update upgrade version hot update check 更新 升级 版本', run: function() { self.openUpdateModal(self.updateInfo); } }
+			{ group: actGroup, title: Ltxt('打开 Zora 外观设置与主题回退 (Bootstrap)', 'Open Appearance & Theme Fallback'), kbd: 'Theme', search: 'studio theme fallback bootstrap 外观 回退 主题', run: function() { self.openStudio(); } }
 		];
-		getZoraTabs().forEach(function(tab) {
-			items.push({ group: viewGroup, title: 'Zora · ' + tab.label, kbd: tab.kbd, search: tab.search,
-				run: function() { if (self.isZoraRoute()) self.navigateZoraSubView(tab.id); else window.location.href = L.url('admin/zora') + (tab.id === 'dashboard' ? '' : '#' + tab.id); } });
-		});
+		if (hasCore) {
+			items.push({ group: actGroup, title: T('update.check') + ' (v' + (this.zoraVersion || '3.8.2') + ')', kbd: 'Update', search: 'update upgrade version hot update check 更新 升级 版本', run: function() { self.openUpdateModal(self.updateInfo); } });
+			getZoraTabs().forEach(function(tab) {
+				items.push({ group: viewGroup, title: 'Zora · ' + tab.label, kbd: tab.kbd, search: tab.search,
+					run: function() { if (self.isZoraRoute()) self.navigateZoraSubView(tab.id); else window.location.href = L.url('admin/zora') + (tab.id === 'dashboard' ? '' : '#' + tab.id); } });
+			});
+		}
 		this.routes.forEach(function(r) {
 			if (r.path !== 'admin/zora') items.push({ group: r.group, title: r.title, kbd: r.path, search: r.search, run: function() { window.location.href = r.url; } });
 		});

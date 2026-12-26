@@ -29,6 +29,14 @@ start_detached() {
 	) >/dev/null 2>&1 &
 }
 
+# prepareProfile already ran `mihomo -t` on the exact active.yaml now on disk
+# and recorded its signature. On a restart right after activation, re-running
+# both prepare and the config test would load the 26 MB geodata twice more
+# for no gain; the core itself still loads its config on startup.
+active_validated() {
+	ucode /usr/libexec/wrtmimi/sub-manager.uc mark-check >/dev/null 2>&1
+}
+
 # The core writes its own log file (the config is pointed at CORE_LOG on every
 # activation), because at "info" level procd would push one syslog line per DNS
 # exchange, tagged as an error, and flush the ring buffer within minutes.
@@ -63,9 +71,11 @@ start_service() {
 		start_detached /usr/libexec/wrtmimi/dep-check.sh ensure
 	fi
 
-	active_profile="$(uci -q get wrtmimi.main.active_profile)"
-	if [ -n "$active_profile" ] && [ -f "/etc/wrtmimi/profiles/${active_profile}.yaml" ]; then
-		/usr/libexec/wrtmimi/sub-manager.uc prepare "$active_profile" >/dev/null 2>&1 || true
+	if ! active_validated; then
+		active_profile="$(uci -q get wrtmimi.main.active_profile)"
+		if [ -n "$active_profile" ] && [ -f "/etc/wrtmimi/profiles/${active_profile}.yaml" ]; then
+			/usr/libexec/wrtmimi/sub-manager.uc prepare "$active_profile" >/dev/null 2>&1 || true
+		fi
 	fi
 
 	if [ ! -s "$ACTIVE_CONF" ]; then
@@ -81,17 +91,20 @@ start_service() {
 	/usr/libexec/wrtmimi/sub-manager.uc sanitize "$ACTIVE_CONF" >/dev/null 2>&1 || true
 	rotate_core_log
 
-	if ! "$CORE_PATH" -t -f "$ACTIVE_CONF" >/tmp/wrtmimi-check.err 2>&1; then
-		log_msg "ERROR: Active config validation failed: $(tr '\n' ' ' < /tmp/wrtmimi-check.err)"
-		rm -f /tmp/wrtmimi-check.err
-		if [ -s "$BACKUP_CONF" ] && "$CORE_PATH" -t -f "$BACKUP_CONF" >/dev/null 2>&1; then
-			cp -f "$BACKUP_CONF" "$ACTIVE_CONF"
-			log_msg "WARN: Restored previous working configuration from backup."
-		else
-			return 1
+	if ! active_validated; then
+		if ! "$CORE_PATH" -t -f "$ACTIVE_CONF" >/tmp/wrtmimi-check.err 2>&1; then
+			log_msg "ERROR: Active config validation failed: $(tr '\n' ' ' < /tmp/wrtmimi-check.err)"
+			rm -f /tmp/wrtmimi-check.err
+			if [ -s "$BACKUP_CONF" ] && "$CORE_PATH" -t -f "$BACKUP_CONF" >/dev/null 2>&1; then
+				cp -f "$BACKUP_CONF" "$ACTIVE_CONF"
+				log_msg "WARN: Restored previous working configuration from backup."
+			else
+				return 1
+			fi
 		fi
+		/usr/libexec/wrtmimi/sub-manager.uc mark-write >/dev/null 2>&1 || true
+		rm -f /tmp/wrtmimi-check.err
 	fi
-	rm -f /tmp/wrtmimi-check.err
 
 	config_load "$PROG_NAME"
 	config_get_bool fw4_auto_tun main fw4_auto_tun 1

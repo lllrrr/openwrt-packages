@@ -21,6 +21,7 @@
   <a href="#dependencies">依赖清单</a> ·
   <a href="#install">安装与热更新</a> ·
   <a href="#architecture">系统架构</a> ·
+  <a href="#benchmark">性能基准</a> ·
   <a href="#cli">命令行参考</a>
 </p>
 
@@ -203,14 +204,14 @@ Zora 是一套面向 OpenWrt 24.10+ 与 25.12+ 的解耦式路由器控制台与
 
 ### 双包依赖关系与发布产物说明
 
-Zora 采用解耦双包设计，均为纯脚本/静态资源架构无关包：
+Zora 采用完全解耦的双包设计，均为纯脚本/静态资源架构无关包：
 
-- **`zora-core`**（`LUCI_PKGARCH=all`）：`Makefile` 声明的 `LUCI_DEPENDS` 为 `+luci-base +rpcd +nftables +firewall4 +coreutils +coreutils-sleep +bash +sing-box +jq +curl`。
-- **`luci-theme-zora`**（`PKGARCH=all`）：`Makefile` 声明的 `DEPENDS` 为 `+zora-core +luci-base`。
+- **`luci-theme-zora`**（`PKGARCH=all`）：`Makefile` 声明的 `DEPENDS` 仅为 `+luci-base`——**完全独立于 `zora-core`**，无需安装 Lua、`nftables`、`curl` 或后端引擎即可单独作为纯 Liquid Glass LuCI 主题运行。
+- **`zora-core`**（`LUCI_PKGARCH=all`）：`Makefile` 声明的 `LUCI_DEPENDS` 为 `+luci-base +rpcd +nftables +firewall4 +luci-lua-runtime +lua +luci-lib-jsonc +luci-lib-nixio +curl`。
 
-> **关于构建产物与硬依赖的透明说明**：
-> 1. GitHub Actions CI 当前直接产出 **OpenWrt 25.12+ `.apk`**（`x86_64` 与 `aarch64_cortex-a53`）以及 **全版本 OpenWrt 通用 `.tar.gz` Shell 安装包**（适用于 23.05 / 24.10 / 25.12+ 任意架构）。
-> 2. 为确保 `.apk` 开箱即用，`zora-core/Makefile` 中硬声明了 `sing-box`、`jq`、`bash`；但实际上 **`sing-box` 与 `jq` 在运行时属于能力自适应组件**——若您不使用 WireGuard 服务端或 AutoDirect 巡检，通过 `.tar.gz` 安装器部署时完全可以跳过它们，后端会自动降级而不报错。
+> **关于构建产物与能力自适应的说明**：
+> 1. GitHub Actions CI 直接产出 **OpenWrt 25.12+ `.apk`**（`x86_64` 与 `aarch64_cortex-a53`）以及 **全版本 OpenWrt 通用 `.tar.gz` Shell 安装包**（适用于 23.05 / 24.10 / 25.12+ 任意架构）。
+> 2. 所有扩展组件（`honk`、`openclash`、`sing-box`、`qosmate`、`lucky`、`tcpdump`、`jq`、`python3-light`、`iputils-arping`）均在运行时按需探测，缺失时自动优雅降级且不报错。
 
 ### 必选核心依赖
 
@@ -274,11 +275,46 @@ opkg install tcpdump iputils-arping jq sing-box python3-light luci-theme-bootstr
 <a id="install"></a>
 ## 🚀 快速安装、热更新与卸载
 
-### 方式 1：OpenWrt 25.12+ `.apk` 安装（推荐）
+### 方式 1：一行远程引导安装（`get-zora.sh`，推荐）
 
-前往 [GitHub Releases](https://github.com/rheatin/zora/releases/latest) 下载对应架构（`x86_64` 或 `aarch64_cortex-a53`）的两个 `.apk` 包，上传至路由器 `/tmp` 后执行：
+交互式探测当前 OpenWrt 固件（自动适配 `apk` / `opkg`、校验 SHA-256 并按需补齐缺失依赖），支持 **仅装主题** 或 **完整控制台** 两种安装模式：
 
 ```sh
+# 使用 curl（推荐）
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)"
+
+# 或使用 wget（部分精简固件未预装 curl）
+sh -c "$(wget -qO- https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)"
+```
+
+常用非交互参数（在脚本后通过 `--` 传参）：
+
+```sh
+# 仅安装 luci-theme-zora 独立主题（完全解耦，无需 Lua / nftables / zora-core）
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)" -- --theme-only -y
+
+# 安装完整版（zora-core + luci-theme-zora）并使用 GitHub 加速镜像
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)" -- --full --mirror https://ghfast.top/ -y
+
+# 卸载 Zora 并恢复默认 Bootstrap 主题
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)" -- --uninstall -y
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--theme-only` | 仅安装 `luci-theme-zora` 纯主题壳（零 Lua / `zora-core` 依赖，保留原生 LuCI 全部功能） |
+| `--full` | 安装完整控制台（`zora-core` + `luci-theme-zora`） |
+| `--mirror <prefix>` | 指定 GitHub 下载镜像前缀（如 `https://ghfast.top/`） |
+| `--version <vX.Y.Z>` | 安装指定发布版本（默认自动解析最新 Release） |
+| `-y` / `--yes` | 非交互模式，自动确认依赖安装与主题激活 |
+| `--uninstall` | 一键卸载 Zora 并自动回退至 `luci-theme-bootstrap` |
+
+### 方式 2：OpenWrt 25.12+ `.apk` 手动安装
+
+前往 [GitHub Releases](https://github.com/rheatin/zora/releases/latest) 下载对应架构（`x86_64` 或 `aarch64_cortex-a53`）的 `.apk` 包，上传至路由器 `/tmp` 后执行：
+
+```sh
+# 完整安装（核心 + 主题）；如仅需主题可只安装 luci-theme-zora_*.apk
 apk add --allow-untrusted /tmp/zora-core_*.apk /tmp/luci-theme-zora_*.apk
 
 # 激活 Zora 主题并刷新 rpcd
@@ -287,7 +323,7 @@ uci commit luci
 /etc/init.d/rpcd restart
 ```
 
-### 方式 2：全版本 OpenWrt 通用安装器（`.tar.gz` + SHA-256 校验）
+### 方式 3：全版本 OpenWrt 通用安装器（`.tar.gz` + SHA-256 校验）
 
 适用于 OpenWrt 23.05 / 24.10 / 25.12+ 任意架构（包括未提供预编译 `.apk` 的设备）：
 
@@ -396,12 +432,44 @@ flowchart TB
 > **代理流量整形边界说明（内核事实）**：
 > 以 `honk` 为代表的 eBPF TPROXY 代理引擎会终结客户端 TCP 连接并由路由器发起全新的出站 Socket（fresh `skb`），导致在 LAN 侧打上的 DSCP 标记无法穿透至 WAN 口。因此，**每应用 DSCP 精细打标仅对直连 / 绕过代理的流量（如国内应用与游戏 UDP）生效**；对于走代理通道的应用，只能通过分配独立代理出站组进行路由级隔离，或接受此内核层物理限制。
 
+<a id="benchmark"></a>
+## 📊 资源占用与性能基准（4 态受控实测）
+
+在同一台干净基线虚拟机（`OpenWrt 25.12.7 · x86_64 · 2 vCPU · 2 GB RAM`）与 Headless Chrome CDP（`1440×900`）下，对 **原版 Bootstrap**、**Zora 仅主题（无 `zora-core`）**、**Zora 精简（`light`）** 与 **Zora 完整（`full`）** 四个受控状态分别测得 15s 空闲与 15s 活跃轮询下的路由器及浏览器端资源开销：
+
+### 路由器端（Router-Side）
+
+| 指标 | Bootstrap | Zora 仅主题 | Zora 精简 (`light`) | Zora 完整 (`full`) |
+|---|---|---|---|---|
+| 冷加载稳定耗时（Cold Load Settle） | `447 ms` | `430 ms` | `349 ms` | `347 ms` |
+| 空闲 15s CPU（Idle 15s CPU） | `0.17%` | `0.23%` | `0.80%` | `0.47%` |
+| 活跃 15s CPU（Active 15s CPU） | `0.27%` | `0.63%` | `0.60%` | `0.43%` |
+| 路由器内存 · 空闲（Router RAM Idle） | `91.46 MB` | `98.95 MB (+7.49)` | `103.50 MB (+12.04)` | `111.49 MB (+20.03)` |
+| 路由器内存 · 活跃（Router RAM Active） | `95.26 MB` | `100.58 MB (+5.32)` | `105.68 MB (+10.42)` | `112.46 MB (+17.20)` |
+| `zora-daemon` VmRSS | `—` | `—` | `6.97–7.01 MB` | `7.40–7.58 MB` |
+
+> **生产环境参考**：在实机满载生产路由上（加载约 `120k` 条封禁域名与 `1,440` 条 AppID 特征库），常驻进程 RSS 约 `52.8 MB`，系统 1 分钟平均负载稳定在 `0.04`。
+
+### 浏览器端（Browser-Side · Chrome CDP `1440×900`）
+
+| 指标 | Bootstrap | Zora 仅主题 | Zora 精简 (`light`) | Zora 完整 (`full`) |
+|---|---|---|---|---|
+| 空闲 JS 堆（Idle JS Heap） | `3.97 MB` | `8.58 MB` | `7.55 MB` | `7.80 MB` |
+| 活跃峰值 JS 堆（Active Peak JS Heap） | `8.10 MB` | `8.97 MB` | `7.90 MB` | `8.24 MB` |
+| 空闲 DOM 节点数（Idle DOM Nodes） | `3,087` | `3,544` | `7,088` | `6,913` |
+| 空闲 JS 脚本耗时（Idle ScriptDuration） | `2.2 ms / 15s` | `2.5 ms / 15s` | `5.6 ms / 15s` | `3.9 ms / 15s` |
+| 活跃 JS 脚本耗时（Active ScriptDuration） | `3.7 ms / 15s` | `15.4 ms / 15s` | `27.9 ms / 15s` | `28.4 ms / 15s` |
+| 空闲浏览器 CPU（Idle Browser CPU） | `4.10%` | `4.34%` | `7.83%` | `4.77%` |
+| 活跃浏览器 CPU（Active Browser CPU） | `4.09%` | `21.43%` | `34.94%` | `34.03%` |
+
+> 注：以上 Browser CPU 采自无硬件加速的 `--disable-gpu` Headless Chrome（纯软件合成 Liquid Glass `backdrop-filter` 与模糊层）；在启用 GPU 合成的常规桌面浏览器中实际 CPU 占用显著更低。
+
 <details>
 <summary><strong>展开查看：完整仓库布局与 19 个 Lua 核心模块</strong></summary>
 
 #### 后端 (`zora-core`)
 
-- **主插件与版本**：`/usr/libexec/rpcd/zora.core`（注册 `ubus` 对象 `zora.core`）、`/etc/zora/version`（与 `version.lua` 同步版本字符串 `3.8.1`）。
+- **主插件与版本**：`/usr/libexec/rpcd/zora.core`（注册 `ubus` 对象 `zora.core`）、`/etc/zora/version`（与 `version.lua` 同步版本字符串 `3.8.2`）。
 - **19 个纯 Lua 5.1 核心模块（`root/usr/lib/lua/zora/*.lua`）**：
   - `apps.lua` / `app_presets.lua`：被动应用识别引擎、双层防碰撞 IP 反查、载荷指纹与 101 项预设特征库。
   - `devapps.lua`：单终端应用使用时长与 24h 明细、应用端点透视（`appendpoints`）及跨夜定时双平面封禁渲染。
@@ -505,12 +573,14 @@ ubus call zora.core updateapply
 ubus call zora.core updatestatus
 ```
 
-### 本地单元测试
+### 本地单元测试与属性测试
 
-在 OpenWrt 路由器端或具备 `luci.jsonc` / `nixio` 的 Lua 5.1 环境中运行全部 **292 项 Lua 5.1 单元测试**：
+在 OpenWrt 路由器端或具备 `luci.jsonc` / `nixio` 的 Lua 5.1 环境中运行全部 **408 项 Lua 5.1 单元测试** 与属性测试（PBT）：
 
 ```sh
 lua test/run_tests.lua
+PBT_RUNS=80 lua test/pbt_lua.lua
+node test/pbt_js.mjs
 ```
 
 ## 📚 相关文档

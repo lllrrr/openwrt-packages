@@ -1,12 +1,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-wrtmimi
-# Version defaults to the build timestamp (YYMMDD_HHMM): whatever time the
-# package is built at becomes its version. apk's version grammar forbids '_'
-# before digits, so the packaged version swaps it for '.' (261129.1455) while
-# release tags keep the underscore form. Pass WRTMIMI_BUILD_VERSION=<v> to pin
-# a specific timestamp (CI does this so the tag matches the built package).
-WRTMIMI_BUILD_VERSION:=$(if $(WRTMIMI_BUILD_VERSION),$(WRTMIMI_BUILD_VERSION),$(shell date +%y%m%d_%H%M))
+# Version defaults to the build timestamp (YYMMDD.HHMM): whatever time the
+# package is built at becomes its version (e.g. 261226.1300). Pass
+# WRTMIMI_BUILD_VERSION=<v> to pin a specific timestamp; CI exports one value
+# to `make` and reuses it for the release tag so both always match.
+WRTMIMI_BUILD_VERSION:=$(if $(WRTMIMI_BUILD_VERSION),$(WRTMIMI_BUILD_VERSION),$(shell date +%y%m%d.%H%M))
 PKG_VERSION:=$(subst _,.,$(WRTMIMI_BUILD_VERSION))
 # No -r<revision> suffix: the build timestamp alone is the version, so the
 # package file is named e.g. luci-app-wrtmimi-261129.1455.apk. Must be defined

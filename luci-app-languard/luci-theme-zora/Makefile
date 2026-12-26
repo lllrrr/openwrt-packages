@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-zora
-PKG_VERSION:=3.8.1
+PKG_VERSION:=3.8.2
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -15,7 +15,7 @@ define Package/luci-theme-zora
   CATEGORY:=LuCI
   SUBMENU:=4. Themes
   TITLE:=Zora LuCI theme and telemetry console
-  DEPENDS:=+zora-core +luci-base
+  DEPENDS:=+luci-base
   PKGARCH:=all
 endef
 

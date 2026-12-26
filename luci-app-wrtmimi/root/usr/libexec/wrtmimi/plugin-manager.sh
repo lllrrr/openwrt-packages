@@ -7,12 +7,14 @@
 #
 # Results go to JSON state files the UI polls. TASK_LOCK carries the pid of the
 # running instance so the RPC layer can tell a busy worker from a dead one.
-# CDN handling mirrors core-manager.sh: with acceleration on the configured
-# mirrors (cdn_list / prefix_url) are raced, with it off direct GitHub is used.
+# Release metadata comes exclusively from the GitHub releases HTML page
+# (with expanded_assets for the download links). Neither api.github.com nor
+# releases.atom is used: the API is rate-limited on shared router WAN IPs and
+# the Atom feed lags behind the releases page by several minutes.
 
 REPO="OpenSourceVision/luci-app-wrtmimi"
-API_URL="https://api.github.com/repos/${REPO}/releases"
-PLUGIN_MANAGER_REV="1"
+RELEASES_URL="https://github.com/${REPO}/releases"
+PLUGIN_MANAGER_REV="6"
 TASK_STATE="/tmp/wrtmimi_plugin_task.json"
 CHECK_FILE="/tmp/wrtmimi_plugin_check.json"
 TASK_LOG="/tmp/log/wrtmimi-tasks.log"
@@ -62,6 +64,12 @@ set_state() {
 	' "$TASK_STATE" "$1" "$2" "$3" "$4" 2>/dev/null || true
 }
 
+# apk-tools 3 packages start with the "ADBd" magic (APKv3 data section), not a
+# gzip tar stream, so a tar listing is the wrong validity check here.
+valid_apk() {
+	[ "$(head -c 4 "$1" 2>/dev/null)" = "ADBd" ]
+}
+
 # Installed package version: apk first, opkg fallback, source-build marker last.
 installed_version() {
 	local v
@@ -71,60 +79,132 @@ installed_version() {
 	printf '%s' "$v"
 }
 
-# Query one release through one source. Plugin updates always go straight to
-# GitHub because the package itself is small and the user usually has working
-# internet once the core is running. CDN probing is skipped here.
-fetch_release() {
-	local source="$1" tag="$2" url body file out
-	if [ -n "$tag" ]; then
-		url="${API_URL}/tags/${tag}"
-	else
-		url="${API_URL}/latest"
+# Resolve the latest stable release (or an explicit tag) straight from the
+# releases HTML page. GitHub's Atom feed is cached and lags behind the page
+# (observed atom=261226.1328 vs page=261226.1342), hence this is the only source.
+fetch_release_page() {
+	local tag="$1" page_tmp assets_tmp resolved_tag rec _try ok
+	page_tmp="/tmp/wrtmimi_rel.$$.$RANDOM.html"
+	assets_tmp="/tmp/wrtmimi_assets.$$.$RANDOM.html"
+
+	ok=0
+	for _try in 1 2; do
+		if curl -fsSL --connect-timeout 6 --max-time 15 \
+			-H 'User-Agent: luci-app-wrtmimi' -H 'Cache-Control: no-cache' \
+			"${RELEASES_URL}?nocache=$RANDOM$_try" -o "$page_tmp" 2>/dev/null; then
+			ok=1
+			break
+		fi
+	done
+	if [ "$ok" != 1 ]; then
+		rm -f "$page_tmp"; return 1;
 	fi
-	url="$(prefix_url "$source" "$url")"
-	body="$(curl -fsSL --connect-timeout 6 --max-time 15 -H "User-Agent: luci-app-wrtmimi" "$url" 2>/dev/null)"
-	case "$body" in
-		'{'*) ;;
-		*) return 1 ;;
-	esac
-	file="/tmp/wrtmimi_plugin_rel.$$.$RANDOM"
-	printf '%s' "$body" > "$file"
-	out="$(ucode -e '
+
+	resolved_tag="$(ucode -e '
 		let fs = require("fs");
-		let raw = fs.readfile($ARGV[0]);
-		fs.unlink($ARGV[0]);
-		let d;
-		try { d = json(raw); } catch (e) { exit(0); }
-		if (type(d) != "object" || !d.tag_name) exit(0);
-		let tag = d.tag_name;
-		let ver = replace(tag, /^[vV]/, "");
-		let list = (type(d.assets) == "array") ? d.assets : [];
+		let html = fs.readfile(ARGV[0]) || "";
+		let target = ARGV[1];
+		let needle = "/releases/tag/";
+		let tags = [];
+		let off = 0;
+		while (true) {
+			let rest = substr(html, off);
+			let p = index(rest, needle);
+			if (p < 0) break;
+			let s = substr(rest, p + length(needle));
+			let m = match(s, /^([A-Za-z0-9._+-]+)/);
+			if (m) push(tags, { tag: m[1], pos: off + p });
+			off += p + length(needle);
+		}
+		if (target != "") {
+			for (let i = 0; i < length(tags); i++)
+				if (tags[i].tag == target) { print(target); exit(0); }
+			exit(0);
+		}
+		/* The release carrying the "Latest" badge is the newest stable build. */
+		let latest = index(html, "Label--success Label--large\">Latest");
+		if (latest >= 0) {
+			let best = "";
+			for (let i = 0; i < length(tags); i++) {
+				if (tags[i].pos <= latest) best = tags[i].tag;
+				else break;
+			}
+			if (best != "") { print(best); exit(0); }
+		}
+		for (let i = 0; i < length(tags); i++) {
+			if (match(tags[i].tag, /-(alpha|beta|rc|dev|test)/i) == null) {
+				print(tags[i].tag); exit(0);
+			}
+		}
+	' "$page_tmp" "$tag")"
+	[ -n "$resolved_tag" ] || { rm -f "$page_tmp"; return 1; }
+
+	# APK links live in the release's expanded_assets fragment; the releases
+	# page body also mentions the apk filenames and serves as a fallback.
+	for _try in 1 2; do
+		curl -fsSL --connect-timeout 6 --max-time 12 -H "User-Agent: luci-app-wrtmimi" \
+			"https://github.com/${REPO}/releases/expanded_assets/${resolved_tag}" \
+			-o "$assets_tmp" 2>/dev/null && break
+	done
+
+	rec="$(ucode -e '
+		let fs = require("fs");
+		let assets = fs.readfile(ARGV[0]) || "";
+		let page = fs.readfile(ARGV[1]) || "";
+		let tag = ARGV[2];
+		let repo = ARGV[3];
+		let sources = (assets != "") ? [assets, page] : [page];
 		let main = null, i18n = null;
-		for (let i = 0; i < length(list); i++) {
-			let a = list[i];
-			if (type(a.name) != "string") continue;
-			if (main == null && match(a.name, /^luci-app-wrtmimi-[0-9][^\/]*\.apk$/))
-				main = { name: a.name, url: a.browser_download_url, size: a.size };
-			else if (i18n == null && match(a.name, /^luci-i18n-wrtmimi-zh-cn-[0-9][^\/]*\.apk$/))
-				i18n = { name: a.name, url: a.browser_download_url, size: a.size };
+		for (let s = 0; s < length(sources); s++) {
+			let html = sources[s];
+			let chunks = split(html, "/releases/download/");
+			for (let i = 1; i < length(chunks); i++) {
+				let raw = chunks[i];
+				let q = index(raw, "\"");
+				let seg = (q >= 0) ? substr(raw, 0, q) : raw;
+				let p = index(seg, "/");
+				if (p < 0) continue;
+				let name = substr(seg, p + 1);
+				if (match(name, /^luci-app-wrtmimi-[0-9][^\/]*\.apk$/)) {
+					let m = match(name, /^luci-app-wrtmimi-([0-9][^-]*)\.apk$/);
+					let ver = m ? m[1] : replace(tag, /^[vV]/, "");
+					main = { name: name, url: "https://github.com/" + repo + "/releases/download/" + tag + "/" + name, size: 0, version: ver };
+				} else if (match(name, /^luci-i18n-wrtmimi-zh-cn-[0-9][^\/]*\.apk$/)) {
+					i18n = { name: name, url: "https://github.com/" + repo + "/releases/download/" + tag + "/" + name, size: 0 };
+				}
+			}
+			if (main != null) break;
+		}
+		/* Release notes on the page embed the install command with apk names. */
+		if (main == null) {
+			let m = match(page, /luci-app-wrtmimi-([0-9][A-Za-z0-9._-]*)\.apk/);
+			if (m) {
+				let name = "luci-app-wrtmimi-" + m[1] + ".apk";
+				main = { name: name, url: "https://github.com/" + repo + "/releases/download/" + tag + "/" + name, size: 0, version: m[1] };
+			}
 		}
 		if (main == null) exit(0);
-		printf("%J", { tag: tag, version: ver, main: main, i18n: i18n });
-	' "$file" 2>/dev/null)"
-	rm -f "$file"
-	[ -n "$out" ] || return 1
-	printf '%s' "$out"
+		let im = match(page, /luci-i18n-wrtmimi-zh-cn-([0-9][A-Za-z0-9._-]*)\.apk/);
+		if (im && i18n == null) {
+			let iname = "luci-i18n-wrtmimi-zh-cn-" + im[1] + ".apk";
+			i18n = { name: iname, url: "https://github.com/" + repo + "/releases/download/" + tag + "/" + iname, size: 0 };
+		}
+		printf("%J", { tag: tag, version: main.version, main: main, i18n: i18n });
+	' "$assets_tmp" "$page_tmp" "$resolved_tag" "$REPO")"
+	rm -f "$page_tmp" "$assets_tmp"
+	[ -n "$rec" ] || return 1
+	printf '%s' "$rec"
 }
 
-# Always use direct GitHub for plugin release metadata; the package is small
-# and the core's outbound proxy/tun is usually already up by the time the user
-# opens the About page. Returns "<source>\t<record>" for consistent parsing.
+# Returns "<source>\t<record>" from the releases page only.
 find_release() {
 	local tag="$1" res
-	res="$(fetch_release direct "$tag")"
-	[ -n "$res" ] || return 1
-	printf 'direct\t%s\n' "$res"
-	return 0
+	res="$(fetch_release_page "$tag")"
+	if [ -n "$res" ]; then
+		printf 'page\t%s\n' "$res"
+		return 0
+	fi
+	return 1
 }
 
 rec_get() {
@@ -139,7 +219,7 @@ rec_get() {
 }
 
 do_check() {
-	local tag="$1" installed hit src rec has_update
+	local tag="$1" installed hit src rec main_url version has_update
 	installed="$(installed_version)"
 	set_state "running" "Checking for updates..." "" ""
 
@@ -154,6 +234,8 @@ do_check() {
 	rec="$(printf '%s' "$hit" | cut -f2-)"
 	log_task "update check: release via ${src}"
 
+	main_url="$(rec_get "$rec" main)"
+	version="$(rec_get "$rec" version)"
 	if [ -z "$main_url" ]; then
 		ucode -e 'require("fs").writefile(ARGV[0], sprintf("%J\n", { ok: false, error: "No release package found for this repository yet." }));' "$CHECK_FILE"
 		set_state "error" "Check failed: release has no package" "$tag" ""
@@ -166,8 +248,13 @@ do_check() {
 		let installed = ARGV[1];
 		let has = false;
 		if (installed != "" && d.version != installed) {
-			/* apk sorts versions: exit 0 only when candidate > installed. */
-			has = (system(["apk", "version", "-t", d.version, installed]) == 0);
+			/* apk version -t prints <, = or > to stdout; capture it
+			 * instead of letting system() leak into the shell result. */
+			function q(s) { return replace(s, /[^0-9A-Za-z._+-]/g, ""); }
+			let p = fs.popen(sprintf("apk version -t %s %s 2>/dev/null", q(d.version), q(installed)), "r");
+			let out = p ? trim(p.read("all")) : "";
+			let rc = p ? p.close() : 1;
+			has = (rc == 0 && out == ">");
 		}
 		d.ok = true;
 		d.source = ARGV[2];
@@ -179,7 +266,7 @@ do_check() {
 		print(has ? "1" : "0");
 	' "$rec" "$installed" "$src" "$CHECK_FILE" 2>/dev/null)"
 	if [ "$has_update" = "1" ]; then
-		set_state "done" "Update available" "$(rec_get "$rec" tag)" "$(rec_get "$rec" version)"
+		set_state "done" "Update available" "$(rec_get "$rec" tag)" "$version"
 	else
 		set_state "done" "Already up to date" "" "$installed"
 	fi
@@ -217,7 +304,7 @@ do_install() {
 		url="$(prefix_url "$one" "$main_url")"
 		dest="$PKG_DIR/main.apk"
 		if curl -fsSL --connect-timeout 10 --max-time 300 -o "$dest" "$url" 2>/dev/null \
-		   && tar -tzf "$dest" >/dev/null 2>&1; then
+		   && valid_apk "$dest"; then
 			log_task "downloaded ${main_url##*/} via ${one}"
 			main_url=""
 			break
@@ -232,7 +319,7 @@ do_install() {
 		for one in $srcs; do
 			url="$(prefix_url "$one" "$i18n_url")"
 			if curl -fsSL --connect-timeout 10 --max-time 300 -o "$PKG_DIR/i18n.apk" "$url" 2>/dev/null \
-			   && tar -tzf "$PKG_DIR/i18n.apk" >/dev/null 2>&1; then
+			   && valid_apk "$PKG_DIR/i18n.apk"; then
 				log_task "downloaded ${i18n_url##*/} via ${one}"
 				break
 			fi
@@ -269,7 +356,7 @@ case "$1" in
 	diag)
 		echo "rev: ${PLUGIN_MANAGER_REV}"
 		echo "installed: $(installed_version)"
-		echo "direct: yes"
+		echo "metadata: releases page only (no atom, no api.github.com)"
 		;;
 	*)
 		echo "Usage: $0 {check [tag]|install [tag]|diag}" >&2

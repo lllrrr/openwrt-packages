@@ -25,6 +25,12 @@ var SVG_LIVE_PAUSE = '<svg width="10" height="10" viewBox="0 0 24 24" fill="curr
 function T(key, vars) { return zi18n.t(key, vars); }
 function isEn() { return zi18n.isEn(); }
 function Ltxt(zh, en) { return zi18n.isEn() ? en : zh; }
+function hasZoraCore() {
+	if (zrpc && typeof zrpc.hasZoraCore === 'function') return zrpc.hasZoraCore();
+	if (typeof window !== 'undefined' && window.__ZORA_CORE === false) return false;
+	if (typeof document !== 'undefined' && document.documentElement && document.documentElement.getAttribute('data-zora-core') === '0') return false;
+	return true;
+}
 
 function hBtn(cls, body, attrs) {
 	var a = Object.assign({ type: 'button', 'class': cls }, attrs || {});
@@ -329,22 +335,45 @@ return view.extend({
 			dash: {}, trafficClients: {}, trafficTrend: {}, health: {}, selfcheck: {}, devInv: [], devInvByMac: {}, devInvByIp: {},
 			appStats: {}, qosRules: [], logEntries: [], ingressRadar: {}, eventsTab: null, _eventsTabPicked: false,
 			tagData: {}, flowsData: {}, capabilities: {}, appList: [], updateInfo: null, _updateCheckScheduled: false, _wallpaperLoaded: false,
-			lastSlowFetch: 0, dashboardLoaded: false, _needSlowRefetch: false
+			lastSlowFetch: 0, dashboardLoaded: false, _needSlowRefetch: false,
+			themeOnly: !hasZoraCore(), _lastInvRes: null
 		});
+		if (this.themeOnly) return Promise.resolve([]);
 		this.bentoLayout = this.layout;
 		this.zwidgets = zwidgets.create(this); this.zlivechart = zlivechart.create(this);
 		this.zproxymap = zproxymap.create(this); this.zdevtimeline = zdevtimeline.create(this);
 
 		if (this.surface === 'settings') {
-			return safeCall(zrpc.hydrateRemotePrefs()).then(function(rp) { self.applyRemotePrefs(rp); return []; });
+			return Promise.all([safeCall(zrpc.hydrateRemotePrefs()), safeCall(zrpc.callCapabilities()), safeCall(zrpc.callList('0'))]).then(function(r) {
+				var cap = r[1] || {}, inv = r[2] || {};
+				if (!Object.keys(cap).length && !Object.keys(inv).length) { self.themeOnly = true; return []; }
+				self.capabilities = cap;
+				self.applyRemotePrefs(r[0]);
+				return [];
+			});
 		}
 		this.dashboardLoaded = true;
 		var prevVisible = {};
 		this.layout.forEach(function(w) { prevVisible[w.id] = w.visible !== false; });
 		return safeCall(zrpc.hydrateRemotePrefs()).then(function(rp) {
-			self.applyRemotePrefs(rp, prevVisible);
-			self._needSlowRefetch = false;
-			return self.fetchAllDashboardData(true);
+			var hasRp = !!(rp && typeof rp === 'object' && Object.keys(rp).length > 0);
+			if (hasRp) {
+				self.applyRemotePrefs(rp, prevVisible);
+				self._needSlowRefetch = false;
+			}
+			return self.fetchAllDashboardData(true).then(function() {
+				var noCaps = !self.capabilities || Object.keys(self.capabilities).length === 0;
+				var noList = !self._lastInvRes || Object.keys(self._lastInvRes).length === 0;
+				if (!hasRp && noCaps && noList) {
+					self.themeOnly = true;
+					return [];
+				}
+				if (!hasRp) {
+					self.applyRemotePrefs(rp, prevVisible);
+					self._needSlowRefetch = false;
+				}
+				return [];
+			});
 		});
 	},
 
@@ -453,7 +482,7 @@ return view.extend({
 					var freshUp = (hGw.uptime_s != null) ? hGw.uptime_s : ((hSys.uptime_s != null) ? hSys.uptime_s : (self.dash && self.dash.uptime_s));
 					if (freshUp != null) self.syncUptimeClock(freshUp);
 				}
-				if (invIdx >= 0) { self.devInv = (res[invIdx] && res[invIdx].devices) || []; self.rebuildDevInvIndex(); }
+				if (invIdx >= 0) { self._lastInvRes = (res[invIdx] && typeof res[invIdx] === 'object') ? res[invIdx] : {}; self.devInv = self._lastInvRes.devices || []; self.rebuildDevInvIndex(); }
 				if (snapIdx >= 0) {
 					var snapRes = res[snapIdx] || {};
 					if (snapWants.length > 0) {
@@ -490,7 +519,53 @@ return view.extend({
 		return this.fetchFastTraffic().then(function() { return { didSlow: false }; });
 	},
 
+	getWanDev: function() {
+		var h = this.health || {}, gw = h.gateway || {}, d = this.dash || {};
+		return gw.wan_dev || h.wan_dev || d.wan_dev || 'wan';
+	},
+
+	renderThemeOnly: function() {
+		var self = this, root = E('div', { 'class': 'zora-overview-root zora-theme-only-wrap' });
+		this.rootEl = root;
+		var draw = function() {
+			root.innerHTML = '';
+			var ico = E('span', { 'class': 'zora-theme-only-ico', 'aria-hidden': 'true' });
+			ico.innerHTML = '<svg width="20" height="20" viewBox="0 0 28 28" fill="none"><rect x="4" y="8" width="4.5" height="14" rx="2.25" fill="currentColor"/><rect x="10.5" y="4" width="4.5" height="20" rx="2.25" fill="currentColor"/><rect x="17" y="10" width="4.5" height="12" rx="2.25" fill="currentColor"/><circle cx="24" cy="7.5" r="2.2" fill="currentColor"/></svg>';
+			var card = E('section', { 'class': 'zora-theme-only-card', 'aria-label': Ltxt('Zora 仅主题模式', 'Zora Theme-Only Mode') }, [
+				E('div', { 'class': 'zora-theme-only-head' }, [
+					ico,
+					E('div', {}, [
+						E('h2', { 'class': 'zora-theme-only-title' }, Ltxt('Zora 仅主题模式', 'Zora Theme-Only Mode')),
+						E('span', { 'class': 'badge-pill' }, Ltxt('纯主题 · 未安装 zora-core', 'Theme-Only · zora-core not installed'))
+					])
+				]),
+				E('p', { 'class': 'zora-theme-only-desc' }, Ltxt(
+					'luci-theme-zora 正在为原生 LuCI 界面提供视觉主题。未检测到 zora-core 后端服务，因此此处不展示实时遥测与控制台卡片；所有原生 LuCI 页面、浅色/深色外观、语言切换与主题回退均可正常使用。',
+					'luci-theme-zora is active for styling LuCI, and the optional zora-core backend is not installed. Telemetry and console widgets are disabled; all native LuCI pages, Light/Dark mode, language switching, and Theme Fallback work normally.'
+				)),
+				E('p', { 'class': 'zora-theme-only-hint' }, Ltxt(
+					'如需启用 4 维实时流量、设备时间线、被动应用识别与防火墙控制台，请按需安装 zora-core 软件包。',
+					'Install the optional zora-core package if you want 4-way live telemetry, device timeline, passive AppID, and the firewall console.'
+				)),
+				E('div', { 'class': 'zora-theme-only-acts' }, [
+					E('a', { 'class': 'btn-tactile is-primary', 'href': L.url('admin/status/overview') }, Ltxt('前往 LuCI 状态总览', 'Go to LuCI Status Overview')),
+					E('button', { 'type': 'button', 'class': 'btn-ghost', 'click': function() { if (window.ZoraShell && window.ZoraShell.openStudio) window.ZoraShell.openStudio(); } }, Ltxt('外观与主题回退', 'Appearance & Fallback'))
+				])
+			]);
+			root.appendChild(card);
+		};
+		draw();
+		if (!this._themeOnlyLangBound) {
+			this._themeOnlyLangBound = true;
+			window.addEventListener('zora:lang-changed', function() {
+				if (self.rootEl && document.body.contains(self.rootEl)) draw();
+			});
+		}
+		return root;
+	},
+
 	render: function() {
+		if (this.themeOnly) return this.renderThemeOnly();
 		var self = this, root = E('div', { 'class': 'zora-overview-root' });
 		this.rootEl = root;
 		this.dashWrapEl = E('div', { 'id': 'zora-surface-dashboard', 'class': 'dashboard-stack' });
@@ -944,7 +1019,7 @@ return view.extend({
 					E('div', { 'class': 'card-head-left' }, [
 						E('h2', { 'class': 'card-title' }, meta.title),
 						E('div', { 'class': 'wan-capsule tabular', 'id': 'zora-wan-meta' }, [
-							E('span', { 'class': 'mono wan-iface zora-wan-if' }, 'pppoe-wan'),
+							E('span', { 'class': 'mono wan-iface zora-wan-if', 'id': 'zora-wan-iface' }, this.getWanDev()),
 							E('span', { 'class': 'zora-wan-if-sep', 'style': 'opacity:0.35;' }, '·'),
 							E('span', { 'class': 'wan-metric tabular' }, [Ltxt('↓', '↓'), E('strong', { 'id': 'zora-wan-dn', 'class': 'tabular' }, '0 B/s')]),
 							E('span', { 'class': 'wan-metric tabular' }, [Ltxt('↑', '↑'), E('strong', { 'id': 'zora-wan-up', 'class': 'tabular' }, '0 B/s')]),
@@ -1020,7 +1095,7 @@ return view.extend({
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v3.8.1'),
+							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v3.8.2'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							orbUpdPill,
 							E('span', { 'class': 'zora-card-status', 'id': 'zora-orb-status-pill', 'style': 'color:var(--ok);' }, [E('span', { 'class': 'zora-status-dot' }), E('span', {}, T('common.healthy'))]),
@@ -1302,6 +1377,7 @@ return view.extend({
 	updateClientsHeader: function() {
 		var s = (this.trafficClients && this.trafficClients.summary) || {}, honkOn = this.isHonkRunning();
 		if (!honkOn && this.clientsFilter === 'proxy') this.clientsFilter = 'all';
+		setTextIf(this.byId('zora-wan-iface'), this.getWanDev());
 		var dnEl = this.byId('zora-wan-dn'), upEl = this.byId('zora-wan-up');
 		if (dnEl) tweenNum(this._tweens, 'wan-dn', dnEl, Number(s.dn_bps) || 0, fmtRate, 240);
 		if (upEl) tweenNum(this._tweens, 'wan-up', upEl, Number(s.up_bps) || 0, fmtRate, 240);
@@ -1598,7 +1674,7 @@ return view.extend({
 		if (orb) { setAttrIf(orb, 'data-gw-state', gwState); setAttrIf(orb, 'data-orb-state', gwState); }
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(this.byId('zora-orb-title'), (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
-		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.8.1'));
+		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.8.2'));
 		if (updPill) {
 			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
 				if (updPill.hidden) updPill.hidden = false;
@@ -1638,7 +1714,7 @@ return view.extend({
 			var devTxt = (onlineDev != null && totalDev != null) ? (Ltxt('终端 ', 'Clients ') + onlineDev + '/' + totalDev) : Ltxt('终端 --', 'Clients --');
 			var upSub = oomCnt > 0 ? ('OOM ' + oomCnt + ' · ' + devTxt) : devTxt, devPct = (onlineDev != null && totalDev > 0) ? Math.min(100, Math.round((onlineDev / totalDev) * 100)) : 0;
 
-			var wanDev = gw.wan_dev || 'wan', wanIp = gw.wan_ip || '', wanUp = (gw.wan_up !== false) && !!wanIp;
+			var wanDev = this.getWanDev(), wanIp = gw.wan_ip || '', wanUp = (gw.wan_up !== false) && !!wanIp;
 			var locTxt = (gw.wan_loc && typeof gw.wan_loc === 'object') ? ([gw.wan_loc.province, gw.wan_loc.city].filter(function(x) { return x && x !== '0'; }).join('') || gw.wan_loc.cc || '') : (gw.wan_loc ? String(gw.wan_loc) : '');
 			var ispTxt = [locTxt, gw.wan_isp || (gw.wan_loc && typeof gw.wan_loc === 'object' ? gw.wan_loc.isp : '')].filter(Boolean).join(' · ');
 			var cnMs = (gw.wan_latency && gw.wan_latency.cn_ms != null) ? gw.wan_latency.cn_ms : gw.wan_latency_ms, hasPing = (cnMs != null && isFinite(Number(cnMs)));
@@ -1646,10 +1722,13 @@ return view.extend({
 
 			var svcMap = {};
 			svcs.forEach(function(sv) { if (sv && sv.id) svcMap[sv.id] = sv; });
-			var svcHtml = [{ id: 'honk', lbl: 'Honk', sec: 'qos' }, { id: 'qosmate', lbl: 'QoS', sec: 'qos' }, { id: 'wghome', lbl: 'WG', sec: 'wg' }, { id: 'lucky', lbl: 'Lucky', sec: 'guard' }, { id: 'dnsmasq', lbl: 'DNS', sec: 'guard' }].map(function(def) {
-				var item = svcMap[def.id], ok = !!item && !!item.ok, cls = !item ? 'is-idle' : (ok ? 'is-ok' : 'is-down');
-				var tip = item ? ((item.label || def.lbl) + ': ' + (item.detail || (ok ? 'running' : 'stopped'))) : (def.lbl + ': --');
-				return '<button type="button" class="orb-svc-chip ' + cls + '" data-cap-sec="' + def.sec + '" title="' + esc(tip + Ltxt(' · 点击进入设置', ' · Open Settings')) + '"><i class="orb-svc-dot" aria-hidden="true"></i>' + def.lbl + '</button>';
+			var svcHtml = [{ id: 'honk', lbl: 'Honk', sec: 'qos', opt: true }, { id: 'qosmate', lbl: 'QoS', sec: 'qos', opt: true }, { id: 'wghome', lbl: 'WG', sec: 'wg', opt: true }, { id: 'lucky', lbl: 'Lucky', sec: 'guard', opt: true }, { id: 'dnsmasq', lbl: 'DNS', sec: 'guard', opt: false }].map(function(def) {
+				var item = svcMap[def.id], ok = !!item && !!item.ok;
+				var isOptional = !!(item && !ok && (item.state === 'not_installed' || item.installed === false) && (item.optional !== false && (item.optional === true || def.opt)));
+				var cls = !item ? 'is-idle' : (ok ? 'is-ok' : (isOptional ? 'is-optional' : 'is-down'));
+				var stateLbl = ok ? Ltxt('运行中', 'running') : (isOptional ? Ltxt('未安装（可选）', 'Not installed (optional)') : Ltxt('已停止', 'stopped'));
+				var tip = item ? ((item.label || def.lbl) + ': ' + (isOptional ? stateLbl : (item.detail || stateLbl))) : (def.lbl + ': --');
+				return '<button type="button" class="orb-svc-chip zora-svc-chip ' + cls + '" data-cap-sec="' + def.sec + '" title="' + esc(tip + Ltxt(' · 点击进入设置', ' · Open Settings')) + '"><i class="orb-svc-dot" aria-hidden="true"></i>' + def.lbl + '</button>';
 			}).join('') + '<button type="button" class="orb-svc-chip orb-svc-all" data-orb-svc-all="1" title="' + esc(Ltxt('查看全部运行服务探针', 'View all services')) + '">···</button>';
 
 			var stun = this._orbStun || gw.stun || null, stunBusy = !!this._orbStunBusy, natDotCls = 'is-idle', natStatusHtml = '';
@@ -2135,7 +2214,7 @@ return view.extend({
 		var dscpStripText = dscpTiers.map(function(t) { return t.name + ' ' + t.count; }).join(' · ');
 		var dscpCls = function(name) { var u = String(name || '').toUpperCase(); return (u === 'EF' || u === 'CS5') ? 'is-ok' : ((u === 'CS4' || u === 'AF41') ? 'is-accent' : ((u === 'AF11' || u === 'CS2') ? 'is-warn' : 'is-muted')); };
 		var blkRules = asArr(this.qosRules).filter(function(r) { return r && r.action === 'block'; });
-		var ifaceName = tv.iface || (this.sysData && this.sysData.gateway && this.sysData.gateway.wan_dev) || 'pppoe-wan';
+		var ifaceName = tv.iface || this.getWanDev();
 		var clsById = {};
 		classes.forEach(function(c) { if (c && c.cls) clsById[String(c.cls)] = c; });
 		var tiers = [
@@ -3556,7 +3635,11 @@ return view.extend({
 		pop.innerHTML =
 			'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><div><div class="zora-pop-title">' + esc(Ltxt('路由器服务状态', 'Router Services')) + '</div><div class="zora-overlay-sub">' + esc(Ltxt('来自 Zora 内核服务健康检查', 'Zora kernel service probes')) + '</div></div>' + hBtn('btn-ghost is-sm', esc(T('common.close')), { id: 'zora-svc-pop-close' }) + '</div>' +
 			hRow('switch-list', svcs.length ? svcs.map(function(s) {
-				return '<div class="switch-row"><div class="switch-info"><span class="switch-title">' + esc(s.label || s.id) + '</span><span class="switch-desc mono">' + esc(s.detail || '') + '</span></div>' + hBadge(s.ok ? 'Running' : 'Stopped', s.ok ? 'is-ok' : 'is-warn') + '</div>';
+				var isOptUninst = !s.ok && (s.state === 'not_installed' || s.installed === false) && s.optional !== false;
+				var badgeTxt = s.ok ? Ltxt('运行中', 'Running') : (isOptUninst ? Ltxt('未安装', 'Not installed') : Ltxt('已停止', 'Stopped'));
+				var badgeCls = s.ok ? 'is-ok' : (isOptUninst ? '' : 'is-danger');
+				var desc = isOptUninst ? (s.detail || Ltxt('可选插件，未安装', 'Optional plugin not installed')) : (s.detail || '');
+				return '<div class="switch-row"><div class="switch-info"><span class="switch-title">' + esc(s.label || s.id) + '</span><span class="switch-desc mono">' + esc(desc) + '</span></div>' + hBadge(badgeTxt, badgeCls) + '</div>';
 			}) : hEmpty(Ltxt('无服务数据', 'No service data')));
 		var scrim = dom.byId('zora-scrim');
 		if (scrim) scrim.classList.add('is-open');

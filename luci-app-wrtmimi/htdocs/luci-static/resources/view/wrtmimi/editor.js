@@ -7,7 +7,7 @@ var callReadEditFile = rpc.declare({ object: 'luci.wrtmimi', method: 'read_edit_
 var callWriteEditFile = rpc.declare({ object: 'luci.wrtmimi', method: 'write_edit_file', params: ['key', 'content'] });
 
 /* Keep in step with CSS_VERSION in overview.js, profiles.js and log.js. */
-var CSS_VERSION = '26';
+var CSS_VERSION = '27';
 
 function loadStylesheet() {
 	if (document.getElementById('wrtmimi-theme-style')) return;

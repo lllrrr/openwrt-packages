@@ -57,7 +57,7 @@ var callSaveCoreSettings = rpc.declare({
 /* Bump when the stylesheet changes: browsers keep an unchanged stylesheet URL
  * in cache across plugin updates, and half-new markup with an old stylesheet
  * looks broken in ways that are hard to explain. */
-var CSS_VERSION = '26';
+var CSS_VERSION = '27';
 
 /* Status poll period in seconds. Uptime and memory are two small /proc reads,
  * so this can afford to be short; five seconds makes a start or a restart show
@@ -985,7 +985,7 @@ return view.extend({
 		}
 
 		var portParts = [];
-		if (sum.clash_port) portParts.push('Panel ' + sum.clash_port);
+		if (sum.clash_port) portParts.push(String(sum.clash_port));
 
 		/* The listeners that open a port are what a client connects to, so
 		 * each is its own entry, labelled by what it serves rather than by how

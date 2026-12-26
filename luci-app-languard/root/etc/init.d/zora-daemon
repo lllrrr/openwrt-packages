@@ -1,14 +1,45 @@
 #!/bin/sh /etc/rc.common
 # Persistent ucode+lua.so ubus daemon for zora.core (falls back to rpcd exec if lua.so is absent).
 
-START=25
+# Start before rpcd (START=12) so zora.core is 0644 before rpcd scans /usr/libexec/rpcd/.
+START=11
 STOP=85
 USE_PROCD=1
 
+zora_daemon_running() {
+	local _dp _cmd
+	for _dp in /proc/[0-9]*/cmdline; do
+		[ -r "$_dp" ] || continue
+		_cmd=$({ tr '\0' ' ' < "$_dp"; } 2>/dev/null)
+		case "$_cmd" in
+			*"/usr/sbin/zora-daemon"*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+zora_daemon_ready() {
+	[ -x /usr/bin/ucode ] \
+		&& [ -f /usr/lib/ucode/lua.so ] \
+		&& [ -f /usr/lib/ucode/ubus.so ] \
+		&& [ -f /usr/lib/ucode/uloop.so ] \
+		&& [ -f /usr/lib/ucode/fs.so ] \
+		&& [ -f /usr/sbin/zora-daemon ] \
+		&& /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1
+}
+
 start_service() {
-	if [ -f /usr/lib/ucode/lua.so ] && [ -x /usr/bin/ucode ] && [ -f /usr/sbin/zora-daemon ]; then
+	if zora_daemon_ready; then
 		# Keep rpcd from registering a duplicate exec plugin while zora-daemon owns zora.core
 		[ -f /usr/libexec/rpcd/zora.core ] && chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+		# If rpcd already holds zora.core on ubus (runtime transition), release it cleanly
+		if ubus list zora.core >/dev/null 2>&1 && ! zora_daemon_running; then
+			/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+			if ubus list zora.core >/dev/null 2>&1 && ! zora_daemon_running; then
+				/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+				ubus list zora.core >/dev/null 2>&1 && sleep 1
+			fi
+		fi
 		procd_open_instance
 		procd_set_param command /usr/bin/ucode /usr/sbin/zora-daemon
 		procd_set_param respawn 3600 2 0
@@ -17,7 +48,20 @@ start_service() {
 		procd_set_param stderr 1
 		procd_close_instance
 	else
-		# Fallback to rpcd exec plugin when ucode-mod-lua is not installed
+		# Fallback to rpcd exec plugin when ucode or any required ucode module is absent
+		local _miss="missing ucode-mod-uloop"
+		if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
+		elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
+		elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
+		elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
+		elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
+		else _miss="ucode syntax check failed"
+		fi
+		echo "zora-daemon: rpcd exec fallback (${_miss})"
 		[ -f /usr/libexec/rpcd/zora.core ] && chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+		if pidof rpcd >/dev/null 2>&1 && ! ubus list zora.core >/dev/null 2>&1; then
+			/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+			ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		fi
 	fi
 }

@@ -200,7 +200,7 @@ local function http_request_inner(method, url, headers, body, timeout_sec)
 	end
 
 	local sock, serr = nixio.socket("inet", "stream")
-	if not sock then return nil, tostring(serr or "socket_failed") end
+	if not sock then return nil, "connect_err:" .. tostring(serr or "socket_failed") end
 
 	local tmo = tonumber(timeout_sec) or 2
 	if tmo <= 0 then tmo = 2 end
@@ -213,7 +213,7 @@ local function http_request_inner(method, url, headers, body, timeout_sec)
 	local ok_c, cerr = sock:connect("127.0.0.1", port)
 	if not ok_c then
 		pcall(sock.close, sock)
-		return nil, tostring(cerr or "connect_failed")
+		return nil, "connect_err:" .. tostring(cerr or "connect_failed")
 	end
 
 	local verb = tostring(method or "GET"):upper()
@@ -261,7 +261,7 @@ local function http_request_inner(method, url, headers, body, timeout_sec)
 		local sent, werr = sock:send(pos == 1 and req_str or req_str:sub(pos))
 		if not sent or sent <= 0 then
 			pcall(sock.close, sock)
-			return nil, tostring(werr or "send_failed")
+			return nil, "connect_err:" .. tostring(werr or "send_failed")
 		end
 		pos = pos + sent
 	end
@@ -271,7 +271,7 @@ local function http_request_inner(method, url, headers, body, timeout_sec)
 		local chunk, rerr = sock:recv(8192)
 		if not chunk then
 			pcall(sock.close, sock)
-			return nil, tostring(rerr or "recv_failed")
+			return nil, "connect_err:" .. tostring(rerr or "recv_failed")
 		end
 		if chunk == "" then break end
 		chunks[#chunks + 1] = chunk
@@ -289,20 +289,22 @@ local function http_request_inner(method, url, headers, body, timeout_sec)
 
 	local hdr_raw = raw:sub(1, sep - 1)
 	local resp_body = raw:sub(sep + sep_len)
-	local status_code = tonumber(hdr_raw:match("^HTTP/1%.%d+%s+(%d+)"))
-	if not status_code then return nil, "invalid_status" end
+	local status_code = tonumber(hdr_raw:match("^HTTP/1%.%d+%s+(%d%d%d)"))
+	if not status_code or status_code < 100 or status_code > 599 then
+		return nil, "invalid_status"
+	end
 
 	if hdr_raw:lower():find("transfer%-encoding:%s*chunked") then
 		local decoded, derr = decode_chunked(resp_body)
 		if not decoded then return nil, derr end
 		resp_body = decoded
 	end
-	return resp_body, status_code
+	return resp_body or "", status_code
 end
 
 function M.http_request(method, url, headers, body, timeout_sec)
 	local ok_r, res, code = pcall(http_request_inner, method, url, headers, body, timeout_sec)
-	if not ok_r then return nil, tostring(res) end
+	if not ok_r then return nil, "connect_err:" .. tostring(res) end
 	return res, code
 end
 

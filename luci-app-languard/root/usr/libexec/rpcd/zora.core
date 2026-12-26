@@ -101,6 +101,7 @@ IDX.RPC_SCHEMA = {
 	syshealth   = {},
 	alertcfgget = {},
 	alertcfgset = { report_hour = "", report_top = "", ct_pct = "", mem_avail_mb = "", oom_enabled = "", sys_cooldown_min = "", qos_check_down = "", qos_rt_drop_min = "", qos_cooldown_min = "" },
+	dailyreporttest = {},
 	stuncheck   = {},
 	gameqosget = {},
 	qosrefresh = {},
@@ -215,11 +216,6 @@ IDX.reconcile_block_rules = function(st)
 	else render_rules(st); reload_firewall() end
 end
 
-wgm = require "zora.wg"
-wgm.setup({ conf = "/etc/wg-home/config.json", peers_file = STATE_DIR .. "/wg-peers.json", init = "/etc/init.d/wg-home",
-	rcdir = "/etc/rc.d", endpoint_host = "wrt.ofchar.online", lan_dns = "192.168.1.5", lan_subnet = "192.168.1.0/24",
-	server_public_key = "9e4AFizd6WSi+u7Kj0kzobiZppgONQNCi2SaL+1QmWw=" })
-
 local function trim(s) return IDX.util and IDX.util.trim(s) or (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 
 IDX.file_stat_key = function(path)
@@ -274,16 +270,80 @@ IDX.iface_ipv4_all = function(dev)
 	return ips
 end
 
+IDX.clean_dev = function(d)
+	if type(d) ~= "string" then return nil end
+	d = trim(d):match("^([^%s]+)")
+	if not d or d == "" or not d:match("^[%w%-%._]+$") then return nil end
+	return d
+end
+
 IDX.default_route_dev = function()
 	local rf = io.open("/proc/net/route", "r")
 	if rf then
+		local first = true
 		for line in rf:lines() do
-			local iface, dest = line:match("^(%S+)%s+(%x+)")
-			if iface and dest == "00000000" then rf:close(); return iface end
+			if first then first = false
+			else
+				local iface, dest, flags = line:match("^(%S+)%s+(%x+)%s+%x+%s+(%x+)")
+				if iface and dest == "00000000" and flags and ((tonumber(flags, 16) or 0) % 2) == 1 then
+					local d = IDX.clean_dev(iface)
+					if d and d ~= "lo" then rf:close(); return d end
+				end
+			end
 		end
 		rf:close(); return nil
 	end
-	return (sys.exec("ip -4 route show default 2>/dev/null") or ""):match("dev%s+(%S+)")
+	return IDX.clean_dev((sys.exec("ip -4 route show default 2>/dev/null") or ""):match("dev%s+(%S+)"))
+end
+
+IDX.detect_wan_dev = function()
+	local d = IDX.clean_dev(IDX.default_route_dev())
+	if d and d ~= "lo" then return d end
+	if IDX.util and IDX.util.uci_get_path then
+		local ok1, v1 = pcall(IDX.util.uci_get_path, "network.wan.device")
+		local d1 = ok1 and IDX.clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(IDX.util.uci_get_path, "network.wan.ifname")
+		local d2 = ok2 and IDX.clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	if fs.access("/sys/class/net/pppoe-wan") ~= nil then return "pppoe-wan" end
+	return "eth1"
+end
+
+IDX.detect_lan_dev = function()
+	if fs.access("/sys/class/net/br-lan") ~= nil then return "br-lan" end
+	if IDX.util and IDX.util.uci_get_path then
+		local ok1, v1 = pcall(IDX.util.uci_get_path, "network.lan.device")
+		local d1 = ok1 and IDX.clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(IDX.util.uci_get_path, "network.lan.ifname")
+		local d2 = ok2 and IDX.clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	return "br-lan"
+end
+
+IDX.detect_installed_proxy = function()
+	if fs.access("/etc/init.d/honk") ~= nil or fs.access("/usr/bin/honk-core") ~= nil or fs.access("/etc/honk/config.dae") ~= nil then return "honk" end
+	if fs.access("/etc/init.d/openclash") ~= nil then return "openclash" end
+	if fs.access("/etc/init.d/homeproxy") ~= nil or fs.access("/etc/init.d/sing-box") ~= nil then return "singbox" end
+	return nil
+end
+
+do
+	local lan_dev = IDX.detect_lan_dev()
+	NEIGH_CMD = "ip -4 neigh show dev " .. shq(lan_dev) .. " 2>/dev/null"
+	netm.setup({ lease_file = LEASE_FILE, neigh_cmd = NEIGH_CMD })
+	local lan_ip = IDX.iface_ipv4(lan_dev)
+	if not lan_ip or lan_ip == "" then
+		lan_ip = IDX.uci_get_path("network.lan.ipaddr"):match("(%d+%.%d+%.%d+%.%d+)") or "192.168.1.1"
+	end
+	local pfx = lan_ip:match("^(%d+%.%d+%.%d+%.)") or "192.168.1."
+	wgm = require "zora.wg"
+	wgm.setup({ conf = "/etc/wg-home/config.json", peers_file = STATE_DIR .. "/wg-peers.json", init = "/etc/init.d/wg-home",
+		rcdir = "/etc/rc.d", endpoint_host = "", lan_dns = lan_ip, lan_subnet = pfx .. "0/24",
+		server_public_key = "" })
 end
 
 IDX.pid_alive = function(pid)
@@ -528,15 +588,16 @@ function methods.blockaudit(limit)
 end
 
 function methods.ipv6get()
+	local wan_dev = IDX.detect_wan_dev()
 	local wan_v6, lan_ra, wan_ip6 = IDX.uci_get_path("network.wan.ipv6"), IDX.uci_get_path("dhcp.lan.ra"), ""
-	for line in (sys.exec("ip -6 addr show dev pppoe-wan scope global 2>/dev/null") or ""):gmatch("[^\n]+") do
+	for line in (sys.exec("ip -6 addr show dev " .. shq(wan_dev) .. " scope global 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local a = line:match("inet6%s+([%x:]+)/"); if a then wan_ip6 = a; break end
 	end
-	return { success = true, running = true, enabled = (wan_v6 ~= "" and wan_v6 ~= "0") or (lan_ra == "server") or (wan_ip6 ~= ""), wan_ip6 = wan_ip6, lan_ra = lan_ra }
+	return { success = true, running = true, enabled = (wan_v6 ~= "" and wan_v6 ~= "0") or (lan_ra == "server") or (wan_ip6 ~= ""), wan_ip6 = wan_ip6, lan_ra = lan_ra, wan_dev = wan_dev }
 end
 
 function methods.ipv6set(on_v)
-	local on, sysctl_file = (on_v == true or on_v == "1" or on_v == 1 or on_v == "true"), "/etc/sysctl.d/99-zora-ipv6.conf"
+	local on, sysctl_file, wan_dev = (on_v == true or on_v == "1" or on_v == 1 or on_v == "true"), "/etc/sysctl.d/99-zora-ipv6.conf", IDX.detect_wan_dev()
 	if on then
 		-- 开启 IPv6 前先确保 WAN 转发策略为 REJECT,防止内网 IPv6 设备裸露公网
 		local wan_sec
@@ -555,8 +616,15 @@ function methods.ipv6set(on_v)
 	local tmp = sysctl_file .. "." .. tostring(nixio.getpid()) .. ".tmp"
 	local f = io.open(tmp, "w")
 	if f then
-		f:write(on and "net.ipv6.conf.pppoe-wan.disable_ipv6=0\nnet.ipv6.conf.pppoe-wan.accept_ra=2\nnet.ipv6.conf.eth1.accept_ra=2\n"
-			or "net.ipv6.conf.pppoe-wan.disable_ipv6=1\nnet.ipv6.conf.pppoe-wan.accept_ra=0\nnet.ipv6.conf.eth1.accept_ra=0\n")
+		local phys_dev = IDX.clean_dev(IDX.uci_get_path("network.wan.device"))
+		local sc_lines = {
+			"net.ipv6.conf." .. wan_dev .. ".disable_ipv6=" .. (on and "0" or "1"),
+			"net.ipv6.conf." .. wan_dev .. ".accept_ra=" .. (on and "2" or "0"),
+		}
+		if phys_dev and phys_dev ~= wan_dev then
+			sc_lines[#sc_lines + 1] = "net.ipv6.conf." .. phys_dev .. ".accept_ra=" .. (on and "2" or "0")
+		end
+		f:write(table.concat(sc_lines, "\n") .. "\n")
 		if f:close() ~= false then os.rename(tmp, sysctl_file) else os.remove(tmp) end
 	end
 	sys.call("sysctl -p " .. shq(sysctl_file) .. " >/dev/null 2>&1")
@@ -1015,7 +1083,7 @@ local function classify_flow(apps, proto, port, ip, host)
 end
 
 local function lan_prefix()
-	local ip = IDX.iface_ipv4("br-lan")
+	local ip = IDX.iface_ipv4(IDX.detect_lan_dev())
 	local p = ip and ip:match("^(%d+%.%d+%.%d+)%.")
 	return p and (p .. ".") or nil
 end
@@ -1542,8 +1610,10 @@ local function render_game_qos(dscp_lines, cfg_override)
 	local game_active, has_dscp, game_rules = game_feat_on and (cfg.enabled == true), (type(dscp_lines) == "table" and #dscp_lines > 0), {}
 	if not game_active and not has_dscp then return {}, game_rules end
 
+	local wan_dev = (IDX.detect_wan_dev and IDX.detect_wan_dev()) or "pppoe-wan"
+	wan_dev = tostring(wan_dev):match("^[%w%-%._]+$") or "pppoe-wan"
 	local lines = { "", "\tchain post {", "\t\ttype filter hook postrouting priority -160; policy accept;",
-		"\t\toifname != \"pppoe-wan\" return", "\t\tip dscp set cs0", "\t\tip6 dscp set cs0" }
+		'\t\toifname != "' .. wan_dev .. '" return', "\t\tip dscp set cs0", "\t\tip6 dscp set cs0" }
 	if game_active then
 		local apps, udp_set, tcp_set, GENERIC = (IDX.load_apps_ro or load_apps)(), {}, {}, { ["80"] = true, ["443"] = true }
 		local function add_port_set(target, dp)
@@ -1753,7 +1823,8 @@ function methods.tagview()
 		local cm, pk, by = line:match('comment "([^"]*)"'), line:match("counter packets (%d+) bytes (%d+)")
 		if cm and pk then rules[#rules + 1] = { tag = cm, packets = tonumber(pk), bytes = tonumber(by or 0), cls = line:match("ip dscp set (%S+)") or line:match("meta priority set ([%d:]+)") } end
 	end
-	for line in (sys.exec("tc -s class show dev pppoe-wan 2>/dev/null") or ""):gmatch("[^\n]+") do
+	local wan_dev = IDX.detect_wan_dev()
+	for line in (sys.exec("tc -s class show dev " .. shq(wan_dev) .. " 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local cls = line:match("class hfsc ([%d:]+)")
 		if cls then pending = cls; classes[cls] = classes[cls] or { name = CLASS_NAMES[cls] or cls, packets = 0, bytes = 0 }
 		else
@@ -1763,10 +1834,10 @@ function methods.tagview()
 	end
 	for id, c in pairs(classes) do if id ~= "1:" and id ~= "1:1" then clist[#clist + 1] = { cls = id, name = c.name, packets = c.packets, bytes = c.bytes } end end
 	table.sort(clist, function(a, b) return a.cls < b.cls end)
-	for _, ip in ipairs(IDX.iface_ipv4_all("pppoe-wan")) do wan_ips[ip] = true end
+	for _, ip in ipairs(IDX.iface_ipv4_all(wan_dev)) do wan_ips[ip] = true end
 	if not next(wan_ips) then
 		local wdev = IDX.default_route_dev()
-		if wdev and wdev ~= "" and wdev ~= "pppoe-wan" then for _, ip in ipairs(IDX.iface_ipv4_all(wdev)) do wan_ips[ip] = true end end
+		if wdev and wdev ~= "" and wdev ~= wan_dev then for _, ip in ipairs(IDX.iface_ipv4_all(wdev)) do wan_ips[ip] = true end end
 	end
 	local mlist, total, top_flows, marked_total, cf = {}, 0, {}, 0, io.open("/proc/net/nf_conntrack", "r")
 	if cf then mlist, total, top_flows, marked_total = IDX.parse_tagview_conntrack(cf:lines(), prefix, dns_ips, apps, wan_ips); cf:close() end
@@ -2094,6 +2165,9 @@ local function parse_pcap(data)
 end
 
 local function fingerprint_scan(apps, now)
+	if not (fs.access("/usr/sbin/tcpdump") or fs.access("/usr/bin/tcpdump")) then
+		return { ok = true, skipped = "tcpdump_missing" }
+	end
 	local counted, learned, f = 0, 0, io.open("/tmp/zora_fp_next.pcap", "rb")
 	if f then
 		local data = f:read("*a"); f:close(); os.remove("/tmp/zora_fp_next.pcap")
@@ -2117,7 +2191,7 @@ local function fingerprint_scan(apps, now)
 		end
 	end
 	local filter = fingerprint_ports(apps)
-	if filter then sys.call("nice -n 19 timeout 25 tcpdump -i br-lan -U -s 96 -c 400 -w /tmp/zora_fp_next.pcap " .. shq(filter) .. " >/dev/null 2>&1 &") end
+	if filter then sys.call("nice -n 19 timeout 25 tcpdump -i " .. shq(IDX.detect_lan_dev()) .. " -U -s 96 -c 400 -w /tmp/zora_fp_next.pcap " .. shq(filter) .. " >/dev/null 2>&1 &") end
 	return { hits = counted, learned = learned }
 end
 
@@ -2266,8 +2340,8 @@ do
 			read_all = function(p) return read_all(p) end, ok = function(t) return ok(t) end, err = function(m) return err(m) end })
 		IDX.traffic = trm
 		methods.trafficlive, methods.trafficseries, methods.devicetraffic, methods.trafficreset = trm.trafficlive, trm.series, trm.devicetraffic, trm.trafficreset
-		methods.limitset, methods.limitdel, methods.syshealth, methods.alertcfgget, methods.alertcfgset, methods.stuncheck =
-			trm.limitset, trm.limitdel, trm.syshealth, trm.alertcfgget, trm.alertcfgset, trm.stuncheck
+		methods.limitset, methods.limitdel, methods.syshealth, methods.alertcfgget, methods.alertcfgset, methods.dailyreporttest, methods.stuncheck =
+			trm.limitset, trm.limitdel, trm.syshealth, trm.alertcfgget, trm.alertcfgset, trm.dailyreporttest, trm.stuncheck
 	end
 end
 
@@ -2334,7 +2408,8 @@ IDX.read_presence_online = function(now)
 end
 
 IDX.parse_neigh_state = function()
-	local map, live, fh = {}, {}, io.popen(NEIGH_CMD, "r")
+	local cmd = "ip -4 neigh show dev " .. shq(IDX.detect_lan_dev()) .. " 2>/dev/null"
+	local map, live, fh = {}, {}, io.popen(cmd, "r")
 	if not fh then return map, live end
 	for line in fh:lines() do
 		local ip, mac = line:match("^(%d+%.%d+%.%d+%.%d+)%s+lladdr%s+(%S+)")
@@ -3342,19 +3417,42 @@ end
 -- ---- 依赖探针 ----
 IDX.dep_probes = function()
 	local out = {}
-	local function add(id, label, ok_, detail, hint) out[#out + 1] = { id = id, label = label, ok = ok_ and true or false, detail = detail or "", hint = hint or "" } end
+	local function add(id, label, ok_, detail, hint, extra)
+		local item = { id = id, label = label, ok = ok_ and true or false, detail = detail or "", hint = hint or "" }
+		if type(extra) == "table" then
+			if extra.optional ~= nil then item.optional = extra.optional end
+			if extra.installed ~= nil then item.installed = extra.installed end
+		end
+		out[#out + 1] = item
+	end
 	local engine = IDX.proxy_active(true)
-	add("proxyengine", "proxy engine", engine ~= nil, engine and ("running: " .. engine) or "no proxy engine answers (honk / OpenClash / sing-box)",
-		engine and "" or "proxy ledger has no source; direct conntrack continues")
+	local installed_proxy = engine or IDX.detect_installed_proxy()
+	if engine ~= nil then
+		add("proxyengine", "proxy engine", true, "running: " .. engine, "", { optional = true, installed = true })
+	elseif installed_proxy ~= nil then
+		add("proxyengine", "proxy engine", false, installed_proxy .. " 已安装但未运行",
+			"proxy ledger has no source; direct conntrack continues", { optional = true, installed = true })
+	else
+		add("proxyengine", "proxy engine", true, "未检测到代理引擎（纯直连模式，可选）", "", { optional = true, installed = false })
+	end
 	local qos = load_qos(); local n_qos = (type(qos) == "table" and type(qos.rules) == "table") and #qos.rules or 0
-	if n_qos == 0 then add("qosmate", "qosmate", true, "no QoS rules", "")
+	local qos_installed = (fs.access("/etc/init.d/qosmate") ~= nil) or (fs.access("/etc/config/qosmate") ~= nil)
+	if n_qos == 0 then
+		add("qosmate", "qosmate", true, qos_installed and "no QoS rules" or "未安装（可选）", "", { optional = true, installed = qos_installed })
 	else
 		local okq = (sys.exec("nft list table inet dscptag 2>/dev/null") or "") ~= ""
 		add("qosmate", "qosmate", okq, okq and (n_qos .. " QoS rule(s), qosmate tables present") or (n_qos .. " QoS rule(s) but qosmate's dscptag table is missing"),
-			okq and "" or "QoS priorities have no hfsc classes to land in; check qosmate")
+			okq and "" or "QoS priorities have no hfsc classes to land in; check qosmate", { optional = true, installed = qos_installed or okq })
 	end
 	local feat_dp = (jsonm and jsonm.load_features and jsonm.load_features(STATE_DIR)) or nil
-	if feat_dp and feat_dp.adblock == false then add("dnsmasq", "dnsmasq", true, "adblock disabled", "")
+	local function check_dnsmasq_running()
+		local pids, scanned = IDX.proc_find(function(_, cmdline, comm) return comm == "dnsmasq" or cmdline:match("^[^%z]*/dnsmasq%z") ~= nil or cmdline:match("^dnsmasq%z") ~= nil end)
+		return scanned and (#pids > 0) or (trim(sys.exec("pidof dnsmasq 2>/dev/null") or "") ~= "")
+	end
+	if feat_dp and feat_dp.adblock == false then
+		local dns_running = check_dnsmasq_running()
+		add("dnsmasq", "dnsmasq", dns_running, dns_running and "running (AdBlock 未启用)" or "dnsmasq is not running",
+			dns_running and "" or "/etc/init.d/dnsmasq restart")
 	else
 		local dom_enabled, n_dom
 		if domm and domm.load_meta then
@@ -3370,8 +3468,7 @@ IDX.dep_probes = function()
 		end
 		if not dom_enabled or n_dom == 0 then add("dnsmasq", "dnsmasq", true, "no blocked domains", "")
 		else
-			local pids, scanned = IDX.proc_find(function(_, cmdline, comm) return comm == "dnsmasq" or cmdline:match("^[^%z]*/dnsmasq%z") ~= nil or cmdline:match("^dnsmasq%z") ~= nil end)
-			local dns_running = scanned and (#pids > 0) or (trim(sys.exec("pidof dnsmasq 2>/dev/null") or "") ~= "")
+			local dns_running = check_dnsmasq_running()
 			local reg = IDX.uci_get_path("dhcp.@dnsmasq[0].serversfile"):find("domainblock.servers", 1, true) ~= nil
 				or IDX.uci_get_path("dhcp.@dnsmasq[0].addnhosts"):find("domainblock.hosts", 1, true) ~= nil
 			local okd = dns_running and reg
@@ -3613,7 +3710,14 @@ end
 
 function methods.selfcheck()
 	local checks = {}
-	local function add(id, ok_, detail, hint) checks[#checks + 1] = { id = id, ok = ok_ and true or false, detail = detail or "", hint = hint or "" } end
+	local function add(id, ok_, detail, hint, extra)
+		local item = { id = id, ok = ok_ and true or false, detail = detail or "", hint = hint or "" }
+		if type(extra) == "table" then
+			if extra.optional ~= nil then item.optional = extra.optional end
+			if extra.installed ~= nil then item.installed = extra.installed end
+		end
+		checks[#checks + 1] = item
+	end
 	local pid = ((read_all("/var/run/zora-watch.pid") or ""):match("^%s*(%d+)") or "")
 	local alive = pid ~= "" and IDX.pid_alive(pid)
 	add("watcher", alive, alive and ("running (pid " .. pid .. ")") or "not running", alive and "" or "/etc/init.d/zora-watch restart")
@@ -3655,19 +3759,26 @@ function methods.selfcheck()
 		+ count_in(sys.exec("nft list chain inet zora_block user_pre_forward 2>/dev/null") or "", "zora:")
 	add("nfthook", hooked, string.format("ip drop rule: %s, device rules in kernel: %d", hooked and "present" or "missing", dev_rules), hooked and "" or "firewall reload did not apply our rules")
 	local geo; for _, p in ipairs(GEO_DB_PATHS) do if fs.access(p) then geo = p; break end end
-	add("geodb", geo ~= nil, geo or "not found (region column stays empty)", "")
+	add("geodb", true, geo or "未安装（可选，仅地区列留空）", "", { optional = true, installed = (geo ~= nil) })
 	local probe_p = STATE_DIR .. "/.probe"; local fh = io.open(probe_p, "w"); local writable = fh ~= nil
 	if fh then fh:write("x"); fh:close(); fs.unlink(probe_p) end
 	add("state", writable, writable and "writable" or STATE_DIR .. " not writable", writable and "" or "check directory permissions")
+	local feat_sc = (jsonm and jsonm.load_features and jsonm.load_features(STATE_DIR)) or nil
 	local ts = load_json_map(IDX.tickstate_tmp, function() return nil end)
 	if type(ts) ~= "table" then ts = load_json_map(IDX.tickstate_file, function() return {} end) end
 	local age = ts.ok_at and (os.time() - tonumber(ts.ok_at)) or nil
-	local fresh = age ~= nil and age <= 300
-	add("appstats", fresh, age and string.format("last successful tick %d min ago", math.floor(age / 60)) or "never recorded a successful tick",
-		fresh and "" or ((ts.error and ("last error: " .. ts.error .. " — ")) or "") .. "/etc/init.d/zora-watch restart")
+	if feat_sc and feat_sc.appid == false then
+		add("appstats", true, "轻装模式（AppID 已关闭）", "")
+	elseif age == nil and not (ts.error and ts.error ~= "") then
+		add("appstats", true, "等待首次采样", "")
+	else
+		local fresh = age ~= nil and age <= 300
+		add("appstats", fresh, age and string.format("last successful tick %d min ago", math.floor(age / 60)) or "never recorded a successful tick",
+			fresh and "" or ((ts.error and ("last error: " .. ts.error .. " — ")) or "") .. "/etc/init.d/zora-watch restart")
+	end
 	local cfg = load_autocfg()
 	add("autoprot", cfg.enabled, cfg.enabled and ("on, threshold " .. cfg.threshold) or "off", "")
-	for _, p in ipairs(IDX.dep_probes()) do add(p.id, p.ok, p.detail, p.hint) end
+	for _, p in ipairs(IDX.dep_probes()) do add(p.id, p.ok, p.detail, p.hint, p) end
 	local all_ok = true; for _, c in ipairs(checks) do if not c.ok then all_ok = false end end
 	return { success = true, running = true, ok = all_ok, checks = checks }
 end
@@ -3747,7 +3858,7 @@ do
 		IDX.devapps = dam
 	end
 	IDX.stop_dnslearn = function()
-		sys.call([[for _dp in /proc/[0-9]*/cmdline; do [ -r "$_dp" ] || continue; _cmd=$(tr '\0' ' ' < "$_dp" 2>/dev/null); case "$_cmd" in *"/usr/sbin/zora-dnslearn"*|*"tcpdump -i br-lan"*"udp src port 53 and ip"*) _pid=${_dp#/proc/}; kill "${_pid%/cmdline}" 2>/dev/null || true ;; esac; done]])
+		sys.call([[for _dp in /proc/[0-9]*/cmdline; do [ -r "$_dp" ] || continue; _cmd=$(tr '\0' ' ' < "$_dp" 2>/dev/null); case "$_cmd" in *"/usr/sbin/zora-dnslearn"*|*"tcpdump -i "*"udp src port 53 and ip"*) _pid=${_dp#/proc/}; kill "${_pid%/cmdline}" 2>/dev/null || true ;; esac; done]])
 	end
 	IDX.modules = require "zora.modules"
 	IDX.modules.setup({
@@ -3940,6 +4051,7 @@ local HANDLERS = {
 	syshealth          = { f = function() return methods.syshealth and methods.syshealth() or err("traffic module missing") end, arrays = { "services" } },
 	alertcfgget        = { f = function() return methods.alertcfgget and methods.alertcfgget() or err("traffic module missing") end },
 	alertcfgset        = { f = function() return methods.alertcfgset and methods.alertcfgset(req.report_hour, req.report_top, req.ct_pct, req.mem_avail_mb, req.oom_enabled, req.sys_cooldown_min, req.qos_check_down, req.qos_rt_drop_min, req.qos_cooldown_min) or err("traffic module missing") end, audit = "action" },
+	dailyreporttest    = { f = function() return methods.dailyreporttest and methods.dailyreporttest() or err("traffic module missing") end, audit = "action" },
 	stuncheck          = { f = function() return methods.stuncheck and methods.stuncheck() or err("traffic module missing") end, arrays = { "results" } },
 	gameqosget       = { f = function() return methods.gameqosget() end, arrays = { "devices", "extra_ports" } },
 	qosrefresh       = { f = function() return methods.qosrefresh() end, audit = "daemon" },

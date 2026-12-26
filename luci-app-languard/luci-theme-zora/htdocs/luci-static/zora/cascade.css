@@ -1,7 +1,7 @@
 /* Offline Windows/Linux High-Quality CJK UI Font (HarmonyOS Sans SC, GB2312 L1 + Zora UI subset). macOS/iOS matches native PingFang SC first (0 bytes downloaded); Windows skips Microsoft YaHei for crisp TrueType-hinted 400/500 CJK weights even when WAN is offline. */
 @font-face {
 	font-family: "Zora Sans CJK";
-	src: local("PingFang SC"), local("PingFangSC-Regular"), local("HarmonyOS Sans SC"), local("MiSans"), url('/luci-static/zora/fonts/zora-cjk-400.woff2?v=3.8.1') format('woff2');
+	src: local("PingFang SC"), local("PingFangSC-Regular"), local("HarmonyOS Sans SC"), local("MiSans"), url('/luci-static/zora/fonts/zora-cjk-400.woff2?v=3.8.2') format('woff2');
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
@@ -9,7 +9,7 @@
 }
 @font-face {
 	font-family: "Zora Sans CJK";
-	src: local("PingFang SC Medium"), local("PingFangSC-Medium"), local("HarmonyOS Sans SC Medium"), local("MiSans Medium"), url('/luci-static/zora/fonts/zora-cjk-500.woff2?v=3.8.1') format('woff2');
+	src: local("PingFang SC Medium"), local("PingFangSC-Medium"), local("HarmonyOS Sans SC Medium"), local("MiSans Medium"), url('/luci-static/zora/fonts/zora-cjk-500.woff2?v=3.8.2') format('woff2');
 	font-weight: 500 700;
 	font-style: normal;
 	font-display: swap;
@@ -634,6 +634,8 @@ html[data-zora-mode="dark"] .flow-status-pill.is-limit-glass, html[data-darkmode
 .orb-svc-chip.is-down { color: var(--danger); }
 .orb-svc-chip.is-down .orb-svc-dot { background: var(--danger); }
 .orb-svc-chip.is-idle { opacity: 0.6; }
+.orb-svc-chip.is-optional, .zora-svc-chip.is-optional { color: var(--ink-muted); opacity: 0.72; }
+.orb-svc-chip.is-optional .orb-svc-dot, .zora-svc-chip.is-optional .orb-svc-dot { background: transparent; box-shadow: inset 0 0 0 1.25px var(--ink-muted); }
 .orb-footer-controls { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 6px; flex-shrink: 0; }
 .orb-quick-row { display: flex; align-items: center; justify-content: flex-start; gap: 6px; flex-wrap: wrap; }
 .orb-action-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: var(--ctrl-h-sm); padding: 0 9px; border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: var(--fw-regular); line-height: 1; color: var(--btn-ink); background-color: var(--btn-ghost-bg); background-image: var(--pill-sheen); border: 0; box-shadow: var(--btn-ghost-shadow); cursor: pointer; transition: background-color 180ms var(--ease-apple), border-color 180ms var(--ease-apple), color 180ms var(--ease-apple), box-shadow 180ms var(--ease-apple), opacity 160ms var(--ease-out), transform 160ms var(--ease-spring); flex: 1 1 auto; min-width: 0; white-space: nowrap; }
@@ -2974,4 +2976,18 @@ html[data-zora-mode="dark"] .zora-icon-picker, html[data-darkmode="true"] .zora-
 @media (pointer: coarse) {
 	.btn-tactile, .btn-ghost, .micro-pill, .orb-action-pill, .seg-btn { min-height: 38px; }
 	.zora-input, .zora-select, .zora-cselect-search-input, .zora-dd-search-input, #maincontent input[type="text"], #maincontent input[type="password"], #maincontent input[type="number"], #maincontent input[type="search"], #maincontent textarea { font-size: 16px; }
+}
+
+/* === Zora Theme-Only Mode Card (Decoupled Bare-Router State) === */
+.zora-theme-only-wrap { display: flex; align-items: center; justify-content: center; padding: 36px 16px 56px; }
+.zora-theme-only-card { width: min(560px, 100%); padding: 28px 30px; border-radius: 22px; background: var(--card-fill); backdrop-filter: var(--glass-blur-1); -webkit-backdrop-filter: var(--glass-blur-1); border: 1px solid var(--hairline-strong); box-shadow: var(--card-shadow); display: flex; flex-direction: column; gap: 14px; }
+.zora-theme-only-head { display: flex; align-items: center; gap: 12px; }
+.zora-theme-only-ico { width: 40px; height: 40px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
+.zora-theme-only-title { margin: 0 0 4px; font-size: 18px; font-weight: var(--fw-semibold); line-height: 1.3; color: var(--ink-primary); }
+.zora-theme-only-desc { margin: 0; font-size: var(--fs-base); line-height: 1.6; color: var(--ink-secondary); }
+.zora-theme-only-hint { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-recessed); border: 1px solid var(--hairline); font-size: var(--fs-sm); line-height: 1.5; color: var(--ink-muted); }
+.zora-theme-only-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 4px; }
+@media (max-width: 760px) {
+	.zora-theme-only-wrap { padding: 20px 8px 40px; }
+	.zora-theme-only-card { padding: 22px 20px; border-radius: 18px; }
 }

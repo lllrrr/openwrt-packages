@@ -10,13 +10,12 @@
 REPO="MetaCubeX/mihomo"
 # Bump whenever the installer logic changes; printed by `diag` so the running
 # revision on a device can be identified without guessing.
-CORE_MANAGER_REV="9"
-API_URL="https://api.github.com/repos/${REPO}/releases?per_page=25"
-ATOM_URL="https://github.com/${REPO}/releases.atom"
+CORE_MANAGER_REV="12"
+RELEASES_URL="https://github.com/${REPO}/releases"
 CORE_PATH="/usr/libexec/wrtmimi/mihomo"
 CORE_BACKUP="/tmp/wrtmimi-mihomo.bak"
 ACTIVE_CONF="/etc/wrtmimi/active.yaml"
-DEFAULT_CDNS="https://ghfast.top/ https://gh-proxy.com/ https://gh-proxy.org/ https://ghproxy.net/ https://gh.llkk.cc/ https://ghproxy.cc/ https://mirror.ghproxy.com/ https://gh.ddlc.top/ https://v6.gh-proxy.com/ https://edgeone.gh-proxy.com/"
+DEFAULT_CDNS="https://gh-proxy.org/ https://v4.gh-proxy.org/ https://v6.gh-proxy.org/ https://cdn.gh-proxy.org/ https://gh-proxy.com/ https://edgeone.gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/ https://gh.llkk.cc/ https://ghproxy.cc/ https://mirror.ghproxy.com/ https://gh.ddlc.top/"
 TASK_STATE="/tmp/wrtmimi_core_task.json"
 TASK_LOCK="/tmp/wrtmimi_core_update.lock"
 TASK_LOG="/tmp/log/wrtmimi-tasks.log"
@@ -194,28 +193,34 @@ probe_sources() {
 	for prefix in $(cdn_list); do
 		i=$((i + 1))
 		(
-			url="$(prefix_url "$prefix" "$ATOM_URL")"
-			res="$(curl -fsSL -o /dev/null -w '%{http_code} %{time_total}' \
+			url="$(prefix_url "$prefix" "$RELEASES_URL")"
+			# Some proxies redirect the releases HTML page to their own SPA
+			# landing page with HTTP 200 (which even contains the literal
+			# "/releases/tag/" in its JS). Require the actual "Latest" badge so
+			# only a proxy serving a real release page can be ranked.
+			res="$(curl -fsSL --compressed -o "${tmp}/p.${i}" -w '%{http_code} %{time_total}' \
 				--connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtmimi" \
 				"$url" 2>/dev/null)"
 			code="$(printf '%s' "$res" | awk '{ print $1 }')"
 			case "$code" in
 				''|*[!0-9]*) code=0 ;;
 			esac
-			if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then
-				printf '%s\t%s\n' "$(printf '%s' "$res" | awk '{ printf "%d", $2 * 1000 }')" "$prefix" > "${tmp}/${i}"
+			if [ "$code" -ge 200 ] && [ "$code" -lt 400 ] && \
+			   grep -q 'Label--success Label--large">Latest' "${tmp}/p.${i}" 2>/dev/null; then
+				printf '%s\t%s\n' "$(printf '%s' "$res" | awk '{ printf "%d", $2 * 1000 }')" "$prefix" > "${tmp}/r.${i}"
 			fi
+			rm -f "${tmp}/p.${i}"
 		) &
 	done
 	wait
 
-	if [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
-		ranked="$(cat "${tmp}"/* 2>/dev/null | sort -n)"
+	if [ -n "$(ls "${tmp}"/r.* 2>/dev/null)" ]; then
+		ranked="$(cat "${tmp}"/r.* 2>/dev/null | sort -n)"
 		log_task "CDN latency probe: ${i} mirrors raced in parallel"
 		printf '%s\n' "$ranked" | awk -F'\t' '{ printf "  %s  %s ms\n", $2, $1 }' | \
 			while IFS= read -r line; do log_task "$line"; done
 		best="$(printf '%s\n' "$ranked" | head -n 1)"
-		log_task "CDN feed fastest: $(printf '%s' "$best" | cut -f2) ($(printf '%s' "$best" | cut -f1) ms)"
+		log_task "CDN releases page fastest: $(printf '%s' "$best" | cut -f2) ($(printf '%s' "$best" | cut -f1) ms)"
 		if [ "$force" = 1 ]; then
 			printf '%s\n' "$ranked"
 		else
@@ -420,75 +425,70 @@ print_release_json() {
 	' "$2" "$3" "$4" "$5" "$1"
 }
 
-fetch_via_atom() {
+fetch_via_page() {
 	local target_tag="$1"
 	local arch="$2"
 	local prefix="$3"
-	local atom_tmp="$4"
+	local page_tmp="$4"
 	local assets_tmp="$5"
-	local atom_url exp_raw exp_url resolved_tag
+	local page_url exp_raw exp_url resolved_tag
 
-	atom_url="$(prefix_url "$prefix" "$ATOM_URL")"
-	if ! curl -fsSL --connect-timeout 6 --max-time 12 -H "User-Agent: luci-app-wrtmimi" "$atom_url" -o "$atom_tmp" 2>/dev/null; then
-		log_task "atom: cannot fetch ${atom_url}"
+	page_url="$(prefix_url "$prefix" "$RELEASES_URL")"
+	if ! curl -fsSL --compressed --connect-timeout 6 --max-time 30 -H "User-Agent: luci-app-wrtmimi" \
+		-H "Cache-Control: no-cache" "$page_url" -o "$page_tmp" 2>/dev/null; then
+		log_task "page: cannot fetch ${page_url}"
 		return 1
 	fi
-	if ! grep -q '<entry>' "$atom_tmp" 2>/dev/null; then
-		log_task "atom: unexpected payload from ${prefix}"
+	if ! grep -q '/releases/tag/' "$page_tmp" 2>/dev/null; then
+		log_task "page: unexpected payload from ${prefix}"
 		return 1
 	fi
 
 	resolved_tag="$(ucode -e '
 		let fs = require("fs");
-		let xml = fs.readfile(ARGV[0]) || "";
+		let html = fs.readfile(ARGV[0]) || "";
 		let target = ARGV[1];
-		let entries = [];
-		let chunks = split(xml, "<entry>");
-
-		for (let i = 1; i < length(chunks); i++) {
-			let raw = chunks[i];
-			let e = index(raw, "</entry>");
-			let body = (e >= 0) ? substr(raw, 0, e) : raw;
-			let tag = "";
-
-			let p = index(body, "Repository/");
-			if (p >= 0) {
-				let rest = substr(body, p + 11);
-				let q = index(rest, "</id>");
-				let idpart = (q >= 0) ? substr(rest, 0, q) : rest;
-				let s = index(idpart, "/");
-				if (s >= 0 && s + 1 < length(idpart))
-					tag = substr(idpart, s + 1);
-			}
-
-			if (tag == "") continue;
-
-			let pre = (match(tag, /-(alpha|beta|rc|dev|test)/i) != null)
-				|| (index(body, "testing</code>") >= 0)
-				|| (index(body, "testing&lt;/code&gt;") >= 0);
-
-			push(entries, { tag: tag, pre: pre });
+		let needle = "/releases/tag/";
+		let tags = [];
+		let off = 0;
+		while (true) {
+			let rest = substr(html, off);
+			let p = index(rest, needle);
+			if (p < 0) break;
+			let s = substr(rest, p + length(needle));
+			let m = match(s, /^([A-Za-z0-9._+-]+)/);
+			if (m) push(tags, { tag: m[1], pos: off + p });
+			off += p + length(needle);
 		}
-
-		if (length(entries) == 0) exit(1);
-
 		if (target != "") {
-			for (let it in entries)
-				if (it.tag == target) { print(target); exit(0); }
+			for (let i = 0; i < length(tags); i++)
+				if (tags[i].tag == target) { print(target); exit(0); }
 			exit(1);
 		}
-
-		for (let it in entries)
-			if (!it.pre) { print(it.tag); exit(0); }
+		/* The release carrying the "Latest" badge is the newest stable build. */
+		let latest = index(html, "Label--success Label--large\">Latest");
+		if (latest >= 0) {
+			let best = "";
+			for (let i = 0; i < length(tags); i++) {
+				if (tags[i].pos <= latest) best = tags[i].tag;
+				else break;
+			}
+			if (best != "") { print(best); exit(0); }
+		}
+		for (let i = 0; i < length(tags); i++) {
+			if (match(tags[i].tag, /-(alpha|beta|rc|dev|test)/i) == null) {
+				print(tags[i].tag); exit(0);
+			}
+		}
 		exit(1);
-	' "$atom_tmp" "$target_tag")"
+	' "$page_tmp" "$target_tag")"
 
 	[ -n "$resolved_tag" ] || return 1
 
 	exp_raw="https://github.com/${REPO}/releases/expanded_assets/${resolved_tag}"
 	exp_url="$(prefix_url "$prefix" "$exp_raw")"
 
-	if curl -fsSL --connect-timeout 6 --max-time 10 -H "User-Agent: luci-app-wrtmimi" "$exp_url" -o "$assets_tmp" 2>/dev/null && \
+	if curl -fsSL --compressed --connect-timeout 6 --max-time 20 -H "User-Agent: luci-app-wrtmimi" "$exp_url" -o "$assets_tmp" 2>/dev/null && \
 	   grep -q '/releases/download/' "$assets_tmp" 2>/dev/null; then
 		ucode -e '
 			let fs = require("fs");
@@ -543,7 +543,7 @@ fetch_via_atom() {
 
 			printf("%J\n", {
 				ok: true,
-				source: "atom",
+				source: "page",
 				tag: tag,
 				published_at: "",
 				arch: arch,
@@ -574,7 +574,7 @@ fetch_via_atom() {
 		probe_dl="$(prefix_url "$prefix" "$raw_dl")"
 		if curl -fsIL --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtmimi" "$probe_dl" >/dev/null 2>&1 || \
 		   curl -fsSL -r 0-0 -o /dev/null --connect-timeout 4 --max-time 6 -H "User-Agent: luci-app-wrtmimi" "$probe_dl" >/dev/null 2>&1; then
-			print_release_json "atom-probe" "$resolved_tag" "$arch" "$cand" "$raw_dl"
+			print_release_json "page-probe" "$resolved_tag" "$arch" "$cand" "$raw_dl"
 			return 0
 		fi
 	done
@@ -583,8 +583,8 @@ fetch_via_atom() {
 	# hand the first candidate to the downloader instead of failing outright.
 	cand="$(printf '%s\n' $cands | head -n 1)"
 	raw_dl="https://github.com/${REPO}/releases/download/${resolved_tag}/${cand}"
-	log_task "atom: asset probe failed, trying ${cand} anyway"
-	print_release_json "atom-guess" "$resolved_tag" "$arch" "$cand" "$raw_dl"
+	log_task "page: asset probe failed, trying ${cand} anyway"
+	print_release_json "page-guess" "$resolved_tag" "$arch" "$cand" "$raw_dl"
 	return 0
 }
 
@@ -592,10 +592,9 @@ fetch_via_atom() {
 # asset. Prints JSON.
 fetch_release_info() {
 	local target_tag="$1"
-	local arch api_tmp atom_tmp assets_tmp prefix url rc tr_first
+	local arch page_tmp assets_tmp prefix rc
 	arch="$(detect_arch)"
-	api_tmp="/tmp/wrtmimi_api_$$.json"
-	atom_tmp="/tmp/wrtmimi_atom_$$.xml"
+	page_tmp="/tmp/wrtmimi_page_$$.html"
 	assets_tmp="/tmp/wrtmimi_assets_$$.html"
 
 	if ! command -v curl >/dev/null 2>&1; then
@@ -604,106 +603,22 @@ fetch_release_info() {
 	fi
 
 	rc=1
-	# The atom feed is reachable through the mirrors while api.github.com is
-	# commonly blocked, so the feed is tried first.
-	for prefix in $(top_sources); do
-		if fetch_via_atom "$target_tag" "$arch" "$prefix" "$atom_tmp" "$assets_tmp"; then
+	# The releases HTML page is the sole metadata source: neither the cached
+	# Atom feed nor api.github.com is used. CDN proxies often redirect the
+	# releases page to their own landing page, so try direct GitHub too when
+	# no CDN served a real release page.
+	for prefix in $(top_sources) direct; do
+		if [ "$prefix" = "direct" ] && [ "$rc" -eq 0 ]; then
+			break
+		fi
+		if fetch_via_page "$target_tag" "$arch" "$prefix" "$page_tmp" "$assets_tmp"; then
 			rc=0
 			log_task "release metadata resolved via ${prefix} (tag ${target_tag:-latest})"
 			break
 		fi
 	done
 
-	for prefix in $(top_sources); do
-		[ "$rc" -eq 0 ] && break
-		url="$(prefix_url "$prefix" "$API_URL")"
-		curl -fsSL --connect-timeout 6 --max-time 15 \
-			-H "Accept: application/vnd.github+json" -H "User-Agent: luci-app-wrtmimi" \
-			"$url" -o "$api_tmp" 2>/dev/null || continue
-		[ -s "$api_tmp" ] || continue
-		tr_first="$(tr -d ' \t\r\n' < "$api_tmp" | head -c 1)"
-		[ "$tr_first" = "[" ] || continue
-		ucode -e '
-			let fs = require("fs");
-			let raw = fs.readfile(ARGV[0]) || "[]";
-			let target_tag = ARGV[1];
-			let arch = ARGV[2];
-
-			let releases;
-			try {
-				releases = json(raw);
-			} catch (e) {
-				printf("%J\n", { ok: false, error: "Invalid JSON from GitHub API" });
-				exit(1);
-			}
-
-			let chosen = null;
-			for (let r in releases) {
-				if (r.draft) continue;
-				if (target_tag != "") {
-					if (r.tag_name == target_tag) { chosen = r; break; }
-					continue;
-				}
-				if (r.prerelease || match(r.tag_name, /-(alpha|beta|rc|dev|test)/i) != null)
-					continue;
-				chosen = r;
-				break;
-			}
-
-			if (!chosen) {
-				printf("%J\n", { ok: false, error: "No stable release found" });
-				exit(1);
-			}
-
-			function scoreAsset(name, arch) {
-				let low = lc(name);
-				if (!match(low, /^mihomo-linux-/)) return -1;
-				if (!match(low, /\.gz$/)) return -1;
-				if (match(low, /android|windows|darwin|macos|ios|\.deb$|\.rpm$|\.apk$|\.pkg\.|alpha/)) return -1;
-
-				if (arch == "amd64-compatible") {
-					if (!match(low, /linux-amd64-compatible-/)) return -1;
-					return 100;
-				}
-				if (arch == "amd64") {
-					if (!match(low, /linux-amd64-/) || match(low, /compatible/)) return -1;
-					return 100;
-				}
-				if (index(low, "linux-" + arch + "-") >= 0) return 100;
-				return -1;
-			}
-
-			let best = null;
-			let bestScore = -1;
-			for (let a in (chosen.assets || [])) {
-				let sc = scoreAsset(a.name, arch);
-				if (sc > bestScore) {
-					bestScore = sc;
-					best = a;
-				}
-			}
-
-			if (!best) {
-				printf("%J\n", { ok: false, error: "No matching linux .gz asset found for arch " + arch + " in tag " + chosen.tag_name });
-				exit(1);
-			}
-
-			printf("%J\n", {
-				ok: true,
-				source: "github-api",
-				tag: chosen.tag_name,
-				published_at: chosen.published_at || "",
-				arch: arch,
-				asset_name: best.name,
-				size: best.size || 0,
-				download_url: best.browser_download_url
-			});
-		' "$api_tmp" "$target_tag" "$arch"
-		rc=$?
-		[ "$rc" -eq 0 ] && break
-	done
-
-	rm -f "$api_tmp" "$atom_tmp" "$assets_tmp"
+	rm -f "$page_tmp" "$assets_tmp"
 
 	if [ "$rc" -ne 0 ]; then
 		log_task "release metadata: every source failed (tag ${target_tag:-latest})"
@@ -1147,7 +1062,7 @@ diag() {
 	printf '/tmp free: %sKB\n' "$(df -k /tmp | awk 'NR==2{print $4}')"
 	printf 'flash free: %sKB\n' "$(df -k /usr/libexec/wrtmimi 2>/dev/null | awk 'NR==2{print $4}')"
 
-	printf '\nCDN mirrors (feed latency):\n'
+	printf '\nCDN mirrors (releases page latency):\n'
 	res="$(probe_sources 1)"
 	if [ -n "$res" ]; then
 		printf '%s\n' "$res" | awk -F'\t' '{ printf "  %sms\t%s\n", $1, $2 }'

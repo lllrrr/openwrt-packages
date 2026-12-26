@@ -34,6 +34,7 @@ local trafficm = require "zora.traffic"
 local presm = require "zora.presence"
 local devappsm = require "zora.devapps"
 local proxym = require "zora.proxy"
+local utilm = require "zora.util"
 local modm = require "zora.modules"
 
 -- ---------- Isolated temp workspace & safe helpers ----------
@@ -2596,6 +2597,71 @@ end)()
 			end
 			return true
 		end
+	)
+
+	-- P5.2c: ECONNREFUSED errno 111 / transport errors / non-alive HTTP codes never trigger false-positive honk
+	pbt.forall("P5.2c proxy.detect returns none on ECONNREFUSED (111) & util.http_request prefixes transport errors",
+		pbt.record({
+			err_val = pbt.pick({ "111", "connect_err:111", 111, "113", 113, "104", "connect_err:connect_failed", "malformed_http" }),
+			bad_http = pbt.pick({ 100, 111, 302, 404, 500, 502, 503 }),
+			alive_http = pbt.pick({ 200, 401, 403 }),
+			errno_val = pbt.pick({ 111, "111", 113, "ECONNREFUSED" }),
+		}),
+		function(c)
+			local orig_req = utilm.http_request
+			local orig_sock = nixio.socket
+			local ok_case, err_case = pcall(function()
+				-- Layer 1: util.http_request on connect failure never returns a bare numeric errno
+				nixio.socket = function()
+					return {
+						setopt = function() return true end,
+						connect = function() return nil, c.errno_val end,
+						close = function() return true end,
+					}
+				end
+				local ub, ue = utilm.http_request("GET", "http://127.0.0.1:9527/api/v1/groups", {}, nil, 1)
+				if ub ~= nil then
+					error("util.http_request returned non-nil body on connect error")
+				end
+				if type(ue) ~= "string" or not ue:match("^connect_err:") or tonumber(ue) ~= nil then
+					error("util.http_request leaked raw errno/non-prefixed err: " .. tostring(ue))
+				end
+				nixio.socket = orig_sock
+
+				-- Layer 2: proxy.detect with transport failure (nil, "111" / "connect_err:111" / 111) -> engine == "none"
+				proxym.setup({
+					native_http = true,
+					exec = function() return "" end,
+					load_json_map = function(_, def) return def() end,
+					save_json_map = function() return true end,
+				})
+				utilm.http_request = function() return nil, c.err_val end
+				local info_err = proxym.detect(true)
+				if not info_err or info_err.engine ~= "none" then
+					error("transport error (" .. tostring(c.err_val) .. ") misclassified as: " .. tostring(info_err and info_err.engine))
+				end
+
+				-- Non-alive HTTP codes (1xx/3xx/404/5xx) must NOT be treated as honk
+				utilm.http_request = function() return "{}", c.bad_http end
+				local info_bad = proxym.detect(true)
+				if not info_bad or info_bad.engine ~= "none" then
+					error("non-alive HTTP " .. tostring(c.bad_http) .. " misclassified as: " .. tostring(info_bad and info_bad.engine))
+				end
+
+				-- Real alive HTTP codes (200/401/403) detect honk
+				utilm.http_request = function() return "{}", c.alive_http end
+				local info_ok = proxym.detect(true)
+				if not info_ok or info_ok.engine ~= "honk" then
+					error("alive HTTP " .. tostring(c.alive_http) .. " failed to detect honk: " .. tostring(info_ok and info_ok.engine))
+				end
+			end)
+			utilm.http_request = orig_req
+			nixio.socket = orig_sock
+			proxym.setup({})
+			if not ok_case then return false, tostring(err_case) end
+			return true
+		end,
+		{ runs = math.min(pbt.runs, 30) }
 	)
 
 	-- P5.3: Pseudo-node & country code disjointness ("200 GB" != "GB", traffic/expire rows excluded)

@@ -138,13 +138,27 @@ set_status "restarting" 92 "Restarting services"
 [ -x /usr/libexec/zora-realip ] && command -v lua >/dev/null 2>&1 && lua /usr/libexec/zora-realip >/dev/null 2>&1 && { /etc/init.d/uhttpd restart >/dev/null 2>&1 || true; }
 
 DONE=1; set_status "done" 100 "Updated to v${VER}"
-if [ -f /usr/lib/ucode/lua.so ] && [ -x /usr/bin/ucode ] && [ -x /etc/init.d/zora-daemon ]; then
+if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ] && [ -x /etc/init.d/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
 	chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
 	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 	/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true; /etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
 else
+	_miss="missing ucode-mod-uloop"
+	if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
+	elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
+	elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
+	elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
+	elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
+	else _miss="ucode syntax check failed"
+	fi
+	echo "zora-update: rpcd exec fallback (${_miss})"
+	if [ -x /etc/init.d/zora-daemon ]; then
+		/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
+		/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
+	fi
 	chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
 	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 fi
 /etc/init.d/zora-watch restart >/dev/null 2>&1 || true
 set_status "done" 100 "Updated to v${VER}"

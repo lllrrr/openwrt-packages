@@ -7,7 +7,10 @@
 			"path": "zora/overview"
 		},
 		"depends": {
-			"acl": [ "luci-theme-zora" ]
+			"acl": [ "luci-theme-zora" ],
+			"ubus": {
+				"zora.core": [ "capabilities" ]
+			}
 		}
 	}
 }

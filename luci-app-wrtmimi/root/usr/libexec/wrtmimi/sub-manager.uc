@@ -11,6 +11,14 @@ const BACKUP_CONF = '/etc/wrtmimi/active.yaml.bak';
 const CORE_PATH = '/usr/libexec/wrtmimi/mihomo';
 const TASK_LOG = '/tmp/log/wrtmimi-tasks.log';
 const WORK_DIR = '/etc/wrtmimi';
+/* Written by prepareProfile after a successful core validation. start_service
+ * uses it to skip validating the exact same active.yaml a second time. */
+const VALIDATED_MARK = '/tmp/wrtmimi_active.validated';
+/* `mihomo -t` spends ~1.5 s loading the 26 MB geodata even when the same
+ * config was just validated. Cache successful results by config + core +
+ * geodata + provider/rule signatures so switching back to a known-good
+ * profile is fast without skipping validation of anything that changed. */
+const CHECK_CACHE = '/tmp/wrtmimi_check_cache.json';
 
 function shellQuote(s) {
 	return "'" + replace(s || '', "'", "'\\''") + "'";
@@ -108,6 +116,93 @@ function normalizeDnsListen(raw) {
 	return { raw: join('\n', out), changed: changed };
 }
 
+/* Signature of the materialized config plus the core binary. If it matches
+ * the marker, active.yaml is byte-for-byte the file that already passed
+ * `mihomo -t`, so start_service does not need to validate it again. */
+function activeSignature() {
+	let a = fs.stat(ACTIVE_CONF);
+	let c = fs.stat(CORE_PATH);
+	if (!a || !c) return null;
+	return sprintf('%d %d %d %d', a.size, a.mtime, c.size, c.mtime);
+}
+
+function writeValidatedMarker() {
+	let sig = activeSignature();
+	if (sig == null) return false;
+	try {
+		fs.writefile(VALIDATED_MARK, sig);
+		return true;
+	} catch (e) {
+		return false;
+	}
+}
+
+function fileSig(path) {
+	let st = fs.stat(path);
+	return st ? sprintf('%s:%d:%d', path, st.size, st.mtime) : '';
+}
+
+function dirSig(dir) {
+	let names = fs.lsdir(dir) || [];
+	sort(names);
+	let out = [];
+	for (let n in names) {
+		if (n == '.' || n == '..') continue;
+		let s = fileSig(dir + '/' + n);
+		if (s != '') push(out, s);
+	}
+	return join(',', out);
+}
+
+function checkSignature(corePath, filePath) {
+	let p = fs.popen('md5sum ' + shellQuote(filePath) + ' 2>/dev/null', 'r');
+	let out = p ? trim(p.read('all')) : '';
+	if (p) p.close();
+	let m = match(out, /^([0-9a-f]{32})/);
+	let hash = m ? m[1] : '';
+	if (hash == '') return '';
+	return join('|', [
+		hash,
+		fileSig(corePath),
+		fileSig(WORK_DIR + '/GeoIP.dat'),
+		fileSig(WORK_DIR + '/GeoSite.dat'),
+		dirSig(WORK_DIR + '/providers'),
+		dirSig(WORK_DIR + '/rules')
+	]);
+}
+
+function readCheckCache() {
+	let raw = fs.readfile(CHECK_CACHE);
+	if (!raw) return {};
+	try {
+		let obj = json(raw);
+		return (type(obj) == 'object') ? obj : {};
+	} catch (e) {
+		return {};
+	}
+}
+
+function writeCheckCache(cache) {
+	let keys = [];
+	for (let k in cache) push(keys, k);
+	while (length(keys) > 16) {
+		let oldest = keys[0], ts = int(cache[oldest] || 0);
+		for (let k in keys) {
+			if (int(cache[k] || 0) < ts) {
+				oldest = k;
+				ts = int(cache[k] || 0);
+			}
+		}
+		delete cache[oldest];
+		let next = [];
+		for (let k in keys) if (k != oldest) push(next, k);
+		keys = next;
+	}
+	try {
+		fs.writefile(CHECK_CACHE, sprintf('%J', cache));
+	} catch (e) {}
+}
+
 /* `mihomo -t -f file` loads the whole configuration (rules, providers, DNS)
  * and exits; it is the only reliable syntax check for a YAML profile. */
 function checkWithCore(corePath, filePath) {
@@ -115,12 +210,25 @@ function checkWithCore(corePath, filePath) {
 	if (!st) {
 		return { ok: true, skipped_core_check: true, note: 'Core binary not installed yet; YAML syntax verified only.' };
 	}
+	let sig = checkSignature(corePath, filePath);
+	let cache = readCheckCache();
+	if (sig != '' && cache[sig] != null) {
+		return { ok: true, cached: true };
+	}
 	let cmd = shellQuote(corePath) + ' -t -f ' + shellQuote(filePath) + ' 2>&1';
 	let p = fs.popen(cmd, 'r');
 	let out = p ? trim(p.read('all')) : '';
 	let rc = p ? p.close() : 1;
 	if (rc == 0) {
+		if (sig != '') {
+			cache[sig] = int(time());
+			writeCheckCache(cache);
+		}
 		return { ok: true, skipped_core_check: false };
+	}
+	if (sig != '' && cache[sig] != null) {
+		delete cache[sig];
+		writeCheckCache(cache);
 	}
 	return { ok: false, error: out != '' ? out : 'mihomo config test failed' };
 }
@@ -360,6 +468,7 @@ function prepareProfile(id) {
 	}
 	system(['cp', '-f', candidate, ACTIVE_CONF]);
 	fs.unlink(candidate);
+	writeValidatedMarker();
 
 	cursor.set('wrtmimi', 'main', 'active_profile', id);
 	cursor.commit('wrtmimi');
@@ -514,6 +623,13 @@ if (action == 'prepare') {
 	let res = sanitizeFile(ARGV[1] || ACTIVE_CONF);
 	printf('%J\n', res);
 	exit(res.ok ? 0 : 1);
+} else if (action == 'mark-check') {
+	let sig = activeSignature();
+	let mark = fs.readfile(VALIDATED_MARK);
+	exit(sig != null && mark != null && trim(mark) == sig ? 0 : 1);
+} else if (action == 'mark-write') {
+	writeValidatedMarker();
+	exit(0);
 } else if (action == 'fetch') {
 	let res = fetchSubscription(ARGV[1]);
 	printf('%J\n', res);

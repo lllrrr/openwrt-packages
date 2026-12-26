@@ -9,7 +9,12 @@
 
 	const boardinfo = ubus.call('system', 'board');
 	const req_key = join('-', ctx.dispatch_path ?? ctx.request_path);
-	const is_zora = (req_key == 'admin-zora' || req_key == 'admin');
+	let has_zora_core = false;
+	try {
+		has_zora_core = !!(fs.access('/usr/libexec/rpcd/zora.core') || fs.access('/usr/sbin/zora-daemon'));
+	} catch (e) {}
+	const home_url = has_zora_core ? dispatcher.build_url('admin/zora') : dispatcher.build_url('admin', 'status', 'overview');
+	const is_zora = has_zora_core && (req_key == 'admin-zora' || req_key == 'admin');
 
 	let srv_wp = 'solid';
 	let srv_wp_url = '';
@@ -50,11 +55,12 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
+<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
 		<script>
+			window.__ZORA_CORE = {{ has_zora_core ? 'true' : 'false' }};
 			(function() {
 				try {
 					var r = document.documentElement;
@@ -113,7 +119,7 @@
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 		<meta name="darkreader-lock">
-		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.8.1">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.8.2">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -122,7 +128,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=3.8.1"></script>
+		<script src="{{ resource }}/cbi.js?v=3.8.2"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">
@@ -130,20 +136,24 @@
 		<div class="zora-shell-window">
 			<header class="zora-topbar" role="banner">
 				<div class="zora-topbar-left">
-					<a class="zora-brand" href="{{ dispatcher.build_url('admin/zora') }}" title="Zora">
+					<a class="zora-brand" href="{{ home_url }}" title="Zora">
 						<img src="{{ media }}/logo.svg" width="24" height="24" alt="Zora" class="zora-brand-logo">
 						<span class="zora-host-pill">{{ entityencode(striptags(boardinfo.hostname ?? '?'), true) }}</span>
 					</a>
 
 					<nav class="zora-nav-pills" id="zora-top-nav" aria-label="Primary Navigation">
+						{% if (has_zora_core): %}
 						<a class="tactile-pill {{ is_zora ? 'is-active' : '' }}" href="{{ dispatcher.build_url('admin/zora') }}" data-zora-nav="dashboard">总览</a>
+						{% endif %}
 					</nav>
 				</div>
 
 				<div class="zora-topbar-right">
 					<div id="indicators" class="zora-indicators"></div>
 
+					{% if (has_zora_core): %}
 					<button type="button" class="zora-update-pill" id="zora-btn-update" title="Update Available" aria-label="Update Available"></button>
+					{% endif %}
 
 					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="Ctrl/Cmd+K" aria-label="Search">
 						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>

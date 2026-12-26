@@ -264,6 +264,9 @@ msgstr "拉取失败：%s"
 msgid "Update failed: %s"
 msgstr "更新失败：%s"
 
+msgid "Activating \"%s\"..."
+msgstr "正在激活“%s”..."
+
 msgid "Activation failed: %s"
 msgstr "激活失败：%s"
 
@@ -504,8 +507,8 @@ msgstr "已保存，但当前配置校验失败：%s"
 msgid "About"
 msgstr "关于"
 
-msgid "About WrtMiMi"
-msgstr "关于 WrtMiMi"
+msgid "WrtMiMi"
+msgstr "WrtMiMi"
 
 msgid "Version"
 msgstr "版本号"

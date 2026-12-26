@@ -4,7 +4,7 @@
 			<footer class="zora-footer" role="contentinfo">
 				<span class="zora-footer-meta">
 					<span class="zora-footer-dot" aria-hidden="true"></span>
-					<a id="zora-footer-ver" href="https://github.com/rheatin/zora" target="_blank" rel="noreferrer" title="Zora on GitHub">Zora 3.8.1</a>
+					<a id="zora-footer-ver" href="https://github.com/rheatin/zora" target="_blank" rel="noreferrer" title="Zora on GitHub">Zora 3.8.2</a>
 					<span class="zora-footer-sep" aria-hidden="true">·</span>
 					<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer" title="{{ entityencode((version.distname ?? '') + ' ' + (version.distversion ?? '') + ' (' + (version.distrevision ?? '') + ')', true) }}">{{ entityencode(version.distname ?? 'OpenWrt', true) }} {{ entityencode(version.distversion ?? '', true) }}</a>
 					<span class="zora-footer-sep" aria-hidden="true">·</span>

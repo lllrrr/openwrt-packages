@@ -49,6 +49,7 @@ var RPC_DEFS = {
 	callNotifyDel: ['notifydel', 'id', 1], callNotifyToggle: ['notifytoggle', 'id,enabled', 1],
 	callNotifyEvents: ['notifyevents', 'events', 1], callNotifyTest: ['notifytest', 'id', 1], callAlertCfgGet: ['alertcfgget'],
 	callAlertCfgSet: ['alertcfgset', 'report_hour,report_top,ct_pct,mem_avail_mb,oom_enabled,sys_cooldown_min,qos_check_down,qos_rt_drop_min,qos_cooldown_min', 1],
+	callDailyReportTest: ['dailyreporttest', '', 1],
 	callExportConfig: ['exportconfig'], callImportFile: ['importfile', 'name', 1], callImport: ['importconfig', 'payload', 1],
 	callStunCheck: ['stuncheck'], callPrefsGet: ['prefsget'], callPrefsSet: ['prefsset', 'payload', 1],
 	callAppSeed: ['appseed', '', 1], callCapabilities: ['capabilities'], callModulesSnapshot: ['modules_snapshot', 'wants'],
@@ -202,12 +203,20 @@ function appHue(name) {
 }
 function buildWgTemplate(d, peer, endpoint) {
 	var addr0 = (d && Array.isArray(d.addresses) && d.addresses[0]) || '10.66.66.0/24';
-	var lanDns = /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname || '') ? window.location.hostname : '192.168.1.5';
-	var ep = endpoint || ((d && (d.endpoint_host || window.location.hostname || '192.168.1.5')) + (d && d.listen_port ? (':' + d.listen_port) : ''));
-	return ['[Interface]', '# 私钥仅在创建时生成一次，服务端不留存；请填入原设备私钥', 'PrivateKey = <YOUR_CLIENT_PRIVATE_KEY>',
-		'Address = ' + ((peer && peer.tunnel_ip) || '10.66.66.x') + '/32', 'DNS = ' + lanDns, '', '[Peer]',
-		'PublicKey = ' + ((d && d.server_public_key) || ''), 'Endpoint = ' + ep,
-		'AllowedIPs = 192.168.1.0/24, ' + toNetworkCidr(addr0), 'PersistentKeepalive = 25'].join('\n');
+	var host = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
+	var lanDns = (d && d.lan_ip) || (/^\d+\.\d+\.\d+\.\d+$/.test(host) ? host : '');
+	var epHost = (d && d.endpoint_host) || host || '';
+	var ep = endpoint || (epHost ? (epHost + (d && d.listen_port ? (':' + d.listen_port) : '')) : '<YOUR_ROUTER_ENDPOINT>');
+	var allowed = [];
+	if (d && d.lan_cidr) allowed.push(d.lan_cidr);
+	else if (lanDns && /^\d+\.\d+\.\d+\.\d+$/.test(lanDns)) allowed.push(toNetworkCidr(lanDns + '/24'));
+	allowed.push(toNetworkCidr(addr0));
+	var lines = ['[Interface]', '# 私钥仅在创建时生成一次，服务端不留存；请填入原设备私钥', 'PrivateKey = <YOUR_CLIENT_PRIVATE_KEY>',
+		'Address = ' + ((peer && peer.tunnel_ip) || '10.66.66.x') + '/32'];
+	if (lanDns) lines.push('DNS = ' + lanDns);
+	lines.push('', '[Peer]', 'PublicKey = ' + ((d && d.server_public_key) || ''), 'Endpoint = ' + ep,
+		'AllowedIPs = ' + allowed.join(', '), 'PersistentKeepalive = 25');
+	return lines.join('\n');
 }
 
 var _qrPromise = null;
@@ -270,7 +279,14 @@ function normalizeBentoLayout(parsed) {
 
 var _remotePrefsCache = {}, _remotePrefsUpdatedAt = 0, _prefsSyncTimer = null;
 
+function hasZoraCore() {
+	if (typeof window !== 'undefined' && window.__ZORA_CORE === false) return false;
+	if (typeof document !== 'undefined' && document.documentElement && document.documentElement.getAttribute('data-zora-core') === '0') return false;
+	return true;
+}
+
 function syncRemotePrefs(patch) {
+	if (!hasZoraCore()) return;
 	if (patch && typeof patch === 'object') {
 		Object.keys(patch).forEach(function(k) { _remotePrefsCache[k] = patch[k]; });
 		_remotePrefsUpdatedAt = Math.floor(Date.now() / 1000);
@@ -279,6 +295,7 @@ function syncRemotePrefs(patch) {
 	if (_prefsSyncTimer) clearTimeout(_prefsSyncTimer);
 	_prefsSyncTimer = setTimeout(function() {
 		_prefsSyncTimer = null;
+		if (!hasZoraCore()) return;
 		try {
 			var payload = {};
 			Object.keys(_remotePrefsCache).forEach(function(k) { if (k !== 'updated_at') payload[k] = _remotePrefsCache[k]; });
@@ -290,6 +307,7 @@ function syncRemotePrefs(patch) {
 }
 
 function hydrateRemotePrefs() {
+	if (!hasZoraCore()) return Promise.resolve({});
 	return rpcApi.callPrefsGet().then(function(res) {
 		var p = (res && res.prefs && typeof res.prefs === 'object') ? res.prefs : {};
 		var remoteTs = Number(p.updated_at) || 0, merged = {};
@@ -408,12 +426,16 @@ function syncLuciLang(pref) {
 }
 
 var extras = {
+	hasZoraCore: hasZoraCore,
 	callTrafficLive: callTrafficLive, uploadCustomWallpaper: uploadCustomWallpaper,
 	i18n: zi18n, t: zi18n.t, isEn: zi18n.isEn, getLang: zi18n.getLang, getLangPref: zi18n.getLangPref, syncLuciLang: syncLuciLang,
 	setLang: function(v, skipRemote) {
 		var pref = (typeof zi18n.normalizeLangPref === 'function') ? zi18n.normalizeLangPref(v) : ((v === 'zh' || v === 'en' || v === 'auto') ? v : 'auto');
 		zi18n.setLang(pref);
-		if (!skipRemote) { syncRemotePrefs({ lang: pref }); return syncLuciLang(pref); }
+		if (!skipRemote) {
+			if (hasZoraCore()) syncRemotePrefs({ lang: pref });
+			return syncLuciLang(pref);
+		}
 		return Promise.resolve(false);
 	},
 	BENTO_STORAGE_KEY: BENTO_STORAGE_KEY, RETIRED_WIDGET_IDS: RETIRED_WIDGET_IDS,

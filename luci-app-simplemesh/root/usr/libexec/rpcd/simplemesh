@@ -1,0 +1,453 @@
+#!/bin/sh
+
+BACKUP_DIR="/etc/simplemesh-ap-backup"
+
+trim() {
+	local val="$1"
+	val="${val#"${val%%[![:space:]]*}"}"
+	val="${val%"${val##*[![:space:]]}"}"
+	printf '%s' "$val"
+}
+
+is_valid_ipv4() {
+	local ip="$1"
+	local old_ifs octet count
+
+	[ -n "$ip" ] || return 1
+
+	case "$ip" in
+		.*|*.|*..*|*[!0-9.]*)
+			return 1
+			;;
+	esac
+
+	old_ifs="$IFS"
+	IFS='.'
+	set -- $ip
+	IFS="$old_ifs"
+
+	[ "$#" -eq 4 ] || return 1
+
+	count=0
+	for octet in "$1" "$2" "$3" "$4"; do
+		case "$octet" in
+			''|*[!0-9]*)
+				return 1
+				;;
+			0[0-9]*)
+				return 1
+				;;
+		esac
+		if [ "$octet" -lt 0 ] || [ "$octet" -gt 255 ]; then
+			return 1
+		fi
+		count=$((count + 1))
+	done
+
+	[ "$count" -eq 4 ]
+}
+
+is_valid_netmask() {
+	local mask="$1"
+	local old_ifs octet seen_non_255
+
+	is_valid_ipv4 "$mask" || return 1
+
+	case "$mask" in
+		0.0.0.0|255.255.255.255)
+			return 1
+			;;
+	esac
+
+	old_ifs="$IFS"
+	IFS='.'
+	set -- $mask
+	IFS="$old_ifs"
+
+	seen_non_255=0
+	for octet in "$1" "$2" "$3" "$4"; do
+		case "$octet" in
+			255|254|252|248|240|224|192|128|0)
+				;;
+			*)
+				return 1
+				;;
+		esac
+
+		if [ "$seen_non_255" -eq 1 ] && [ "$octet" -ne 0 ]; then
+			return 1
+		fi
+
+		if [ "$octet" -ne 255 ]; then
+			seen_non_255=1
+		fi
+	done
+
+	return 0
+}
+
+find_device_idx_by_name() {
+	local target="$1"
+	local idx=0
+	local cur_name
+
+	[ -n "$target" ] || return 1
+
+	while uci -q get "network.@device[$idx]" >/dev/null 2>&1; do
+		cur_name="$(uci -q get "network.@device[$idx].name")"
+		if [ "$cur_name" = "$target" ]; then
+			echo "$idx"
+			return 0
+		fi
+		idx=$((idx + 1))
+	done
+
+	return 1
+}
+
+word_in_list() {
+	local target="$1"
+	local list="$2"
+	local item
+
+	for item in $list; do
+		if [ "$item" = "$target" ]; then
+			return 0
+		fi
+	done
+
+	return 1
+}
+
+collect_wan_ports() {
+	local dev="$1"
+	local depth="$2"
+	local dev_idx dev_type dev_ports port
+
+	[ -n "$dev" ] || return 0
+	[ "$depth" -le 3 ] || return 0
+
+	case "$dev" in
+		@*|br-lan|lo)
+			return 0
+			;;
+	esac
+
+	if dev_idx="$(find_device_idx_by_name "$dev")"; then
+		dev_type="$(uci -q get "network.@device[$dev_idx].type")"
+		dev_ports="$(uci -q get "network.@device[$dev_idx].ports")"
+
+		if [ "$dev_type" = "bridge" ] || [ -n "$dev_ports" ]; then
+			if ! word_in_list "$dev" "$BRIDGES_TO_DELETE"; then
+				BRIDGES_TO_DELETE="${BRIDGES_TO_DELETE:+$BRIDGES_TO_DELETE }$dev"
+			fi
+			for port in $dev_ports; do
+				collect_wan_ports "$port" $((depth + 1))
+			done
+			return 0
+		fi
+	fi
+
+	# 跳过带 VLAN 后缀的接口（如 eth0.2），仅处理纯物理网口
+	case "$dev" in
+		*.*)
+			return 0
+			;;
+	esac
+
+	if ! word_in_list "$dev" "$WAN_PORTS"; then
+		WAN_PORTS="${WAN_PORTS:+$WAN_PORTS }$dev"
+	fi
+}
+
+json_error() {
+	json_init
+	json_add_boolean "ok" 0
+	json_add_string "error" "$1"
+	json_dump
+}
+
+cmd_list() {
+	cat <<'EOF'
+{
+	"status": {},
+	"apply_ap": {
+		"ipaddr": "str",
+		"gateway": "str",
+		"netmask": "str",
+		"merge_wan": 1
+	}
+}
+EOF
+}
+
+cmd_status() {
+	local lan_ip_raw ipaddr gateway netmask dns dhcp_ignore
+	local wan_exists wan_disabled wan_device br_lan_idx br_lan_ports
+	local has_backup is_ap_mode
+
+	lan_ip_raw="$(uci -q get network.lan.ipaddr)"
+	# OpenWrt 23.05+ 中 ipaddr 可能为 list 或空格分隔，取首项
+	ipaddr="$(printf '%s' "$lan_ip_raw" | awk '{print $1}')"
+	gateway="$(uci -q get network.lan.gateway)"
+	netmask="$(uci -q get network.lan.netmask)"
+	dns="$(uci -q get network.lan.dns)"
+	dhcp_ignore="$(uci -q get dhcp.lan.ignore)"
+	[ "$dhcp_ignore" = "1" ] || dhcp_ignore=0
+
+	if uci -q get network.wan >/dev/null 2>&1; then
+		wan_exists=1
+		wan_disabled="$(uci -q get network.wan.disabled)"
+		[ "$wan_disabled" = "1" ] || wan_disabled=0
+		wan_device="$(uci -q get network.wan.device)"
+	else
+		wan_exists=0
+		wan_disabled=1
+		wan_device=""
+	fi
+
+	br_lan_ports=""
+	if br_lan_idx="$(find_device_idx_by_name "br-lan")"; then
+		br_lan_ports="$(uci -q get "network.@device[$br_lan_idx].ports")"
+	fi
+
+	if [ -f "$BACKUP_DIR/network" ]; then
+		has_backup=1
+	else
+		has_backup=0
+	fi
+
+	if [ "$dhcp_ignore" = "1" ] && [ -n "$gateway" ] && [ "$wan_disabled" = "1" ]; then
+		is_ap_mode=1
+	else
+		is_ap_mode=0
+	fi
+
+	json_init
+	json_add_string "ipaddr" "$ipaddr"
+	json_add_string "gateway" "$gateway"
+	json_add_string "netmask" "$netmask"
+	json_add_string "dns" "$dns"
+	json_add_boolean "dhcp_ignore" "$dhcp_ignore"
+	json_add_boolean "wan_exists" "$wan_exists"
+	json_add_boolean "wan_disabled" "$wan_disabled"
+	json_add_string "wan_device" "$wan_device"
+	json_add_string "br_lan_ports" "$br_lan_ports"
+	json_add_boolean "has_backup" "$has_backup"
+	json_add_boolean "is_ap_mode" "$is_ap_mode"
+	json_dump
+}
+
+cmd_apply_ap() {
+	local input ipaddr gateway netmask merge_wan
+	local wan_dev wan6_dev br_lan_idx existing_ports port merged_ports
+	local bridge_name del_idx
+
+	input="$(cat)"
+	if [ -z "$input" ]; then
+		json_error "未接收到参数"
+		return 0
+	fi
+
+	json_init
+	if ! json_load "$input" >/dev/null 2>&1; then
+		json_error "参数格式无效（需为合法 JSON）"
+		return 0
+	fi
+
+	json_get_var ipaddr ipaddr
+	json_get_var gateway gateway
+	json_get_var netmask netmask
+	json_get_var merge_wan merge_wan
+
+	ipaddr="$(trim "$ipaddr")"
+	gateway="$(trim "$gateway")"
+	netmask="$(trim "$netmask")"
+
+	# merge_wan 默认启用（1），实现全口盲插
+	case "$merge_wan" in
+		0|false|no)
+			merge_wan=0
+			;;
+		*)
+			merge_wan=1
+			;;
+	esac
+
+	if ! is_valid_ipv4 "$ipaddr"; then
+		json_error "AP 内网 IP 地址格式非法，请输入合法的 IPv4 地址（例如 192.168.1.2）"
+		return 0
+	fi
+
+	case "$ipaddr" in
+		0.0.0.0|255.255.255.255)
+			json_error "AP 内网 IP 地址不能为 0.0.0.0 或 255.255.255.255"
+			return 0
+			;;
+	esac
+
+	if [ -z "$gateway" ]; then
+		gateway="${ipaddr%.*}.1"
+	fi
+
+	if ! is_valid_ipv4 "$gateway"; then
+		json_error "主路由网关 / DNS 地址格式非法，请输入合法的 IPv4 地址"
+		return 0
+	fi
+
+	case "$gateway" in
+		0.0.0.0|255.255.255.255)
+			json_error "主路由网关 / DNS 地址不能为 0.0.0.0 或 255.255.255.255"
+			return 0
+			;;
+	esac
+
+	if [ "$ipaddr" = "$gateway" ]; then
+		json_error "AP 内网 IP 地址不能与主路由网关相同，否则会导致 IP 冲突"
+		return 0
+	fi
+
+	if [ -z "$netmask" ]; then
+		netmask="255.255.255.0"
+	fi
+
+	if ! is_valid_netmask "$netmask"; then
+		json_error "子网掩码格式非法（例如 255.255.255.0）"
+		return 0
+	fi
+
+	# 首次执行前备份原始配置，避免后续重复切换覆盖原始路由配置
+	if [ ! -d "$BACKUP_DIR" ]; then
+		if ! mkdir -p "$BACKUP_DIR"; then
+			json_error "无法创建配置备份目录 $BACKUP_DIR"
+			return 0
+		fi
+		if [ -f /etc/config/network ] && ! cp -p /etc/config/network "$BACKUP_DIR/network"; then
+			json_error "备份 /etc/config/network 失败，已取消修改"
+			return 0
+		fi
+		if [ -f /etc/config/dhcp ] && ! cp -p /etc/config/dhcp "$BACKUP_DIR/dhcp"; then
+			json_error "备份 /etc/config/dhcp 失败，已取消修改"
+			return 0
+		fi
+	fi
+
+	WAN_PORTS=""
+	BRIDGES_TO_DELETE=""
+	merged_ports=""
+
+	if [ "$merge_wan" -eq 1 ]; then
+		wan_dev="$(uci -q get network.wan.device)"
+		wan6_dev="$(uci -q get network.wan6.device)"
+
+		collect_wan_ports "$wan_dev" 0
+		if [ "$wan6_dev" != "$wan_dev" ]; then
+			collect_wan_ports "$wan6_dev" 0
+		fi
+
+		# 先合并端口到 br-lan，再删除 wan/wan6 与独立 br-wan，避免 @device 索引漂移
+		if br_lan_idx="$(find_device_idx_by_name "br-lan")"; then
+			existing_ports="$(uci -q get "network.@device[$br_lan_idx].ports")"
+			for port in $WAN_PORTS; do
+				if ! word_in_list "$port" "$existing_ports"; then
+					uci add_list "network.@device[$br_lan_idx].ports=$port"
+					existing_ports="${existing_ports:+$existing_ports }$port"
+					merged_ports="${merged_ports:+$merged_ports }$port"
+				fi
+			done
+		fi
+
+		uci -q delete network.wan
+		uci -q delete network.wan6
+
+		for bridge_name in $BRIDGES_TO_DELETE; do
+			[ "$bridge_name" = "br-lan" ] && continue
+			while del_idx="$(find_device_idx_by_name "$bridge_name")"; do
+				uci -q delete "network.@device[$del_idx]"
+			done
+		done
+	else
+		if uci -q get network.wan >/dev/null 2>&1; then
+			uci set network.wan.disabled='1'
+		fi
+		if uci -q get network.wan6 >/dev/null 2>&1; then
+			uci set network.wan6.disabled='1'
+		fi
+	fi
+
+	uci set network.lan.proto='static'
+	uci -q delete network.lan.ipaddr
+	uci set network.lan.ipaddr="$ipaddr"
+	uci set network.lan.netmask="$netmask"
+	uci set network.lan.gateway="$gateway"
+	uci -q delete network.lan.dns
+	uci add_list network.lan.dns="$gateway"
+	uci -q delete network.lan.ip6assign
+
+	uci set dhcp.lan.ignore='1'
+	uci set dhcp.lan.dhcpv6='disabled'
+	uci set dhcp.lan.ra='disabled'
+
+	if ! uci commit network; then
+		json_error "保存 network 配置失败"
+		return 0
+	fi
+	if ! uci commit dhcp; then
+		json_error "保存 dhcp 配置失败"
+		return 0
+	fi
+
+	# 延迟 2 秒脱离子进程重启服务，防止截断当前 HTTP/ubus 响应
+	(
+		trap '' HUP
+		sleep 2
+		if [ -x /etc/init.d/firewall ]; then
+			/etc/init.d/firewall stop >/dev/null 2>&1
+			/etc/init.d/firewall disable >/dev/null 2>&1
+		fi
+		if [ -x /etc/init.d/odhcpd ]; then
+			/etc/init.d/odhcpd stop >/dev/null 2>&1
+			/etc/init.d/odhcpd disable >/dev/null 2>&1
+		fi
+		if [ -x /etc/init.d/dnsmasq ]; then
+			/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		fi
+		if [ -x /etc/init.d/network ]; then
+			/etc/init.d/network restart >/dev/null 2>&1
+		fi
+	) </dev/null >/dev/null 2>&1 &
+
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "ipaddr" "$ipaddr"
+	json_add_string "gateway" "$gateway"
+	json_add_string "netmask" "$netmask"
+	json_add_boolean "merge_wan" "$merge_wan"
+	json_add_string "merged_ports" "$merged_ports"
+	json_add_string "backup_dir" "$BACKUP_DIR"
+	json_dump
+}
+
+case "$1" in
+	list)
+		cmd_list
+		;;
+	call)
+		. /usr/share/libubox/jshn.sh
+		case "$2" in
+			status)
+				cmd_status
+				;;
+			apply_ap)
+				cmd_apply_ap
+				;;
+			*)
+				json_error "未知方法: $2"
+				exit 1
+				;;
+		esac
+		;;
+	*)
+		exit 1
+		;;
+esac

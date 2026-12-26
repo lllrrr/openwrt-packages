@@ -9,7 +9,7 @@ var callGetTask = rpc.declare({ object: 'luci.wrtmimi', method: 'get_plugin_task
 var callInstall = rpc.declare({ object: 'luci.wrtmimi', method: 'install_plugin', params: ['tag'] });
 
 /* Keep this in sync with the CSS_VERSION used by the other views. */
-var CSS_VERSION = '26';
+var CSS_VERSION = '27';
 
 function loadStylesheet() {
 	if (document.getElementById('wrtmimi-theme-style')) return;
@@ -179,7 +179,7 @@ return view.extend({
 		}, _('Update Now'));
 
 		var card = E('div', { 'class': 'wrtmimi-card wrtmimi-about-card' }, [
-			makeHead(_('About WrtMiMi'), this.badgeEl),
+			makeHead(_('WrtMiMi'), this.badgeEl),
 			E('div', { 'class': 'wrtmimi-kv-list' }, [
 				makeRow(_('Project Homepage'), link),
 				makeRow(_('Local Version'), this.localValEl),
@@ -209,7 +209,7 @@ return view.extend({
 		this.setRemoteVersion('—');
 		this.setStatus('info', _('Checking for updates...'));
 
-		callCheckUpdate(true).then(function() {
+		callCheckUpdate('1').then(function() {
 			self.pollCheck();
 		}).catch(function(err) {
 			self.resetCheck(_('Check failed: %s').format(localizeError(err.message || String(err))));
@@ -250,10 +250,14 @@ return view.extend({
 
 				if (check.installed) self.setLocalVersion(check.installed);
 
+				/* Display the package version (e.g. 261226.1300) rather than the
+				 * release tag (261226_1257) so it is comparable with Local Version. */
+				var remoteVer = check.version || check.tag || '';
+
 				if (!check.has_update) {
 					self.updateBtn.disabled = true;
 					self.setBadge('latest');
-					self.setRemoteVersion(check.tag || check.version || '');
+					self.setRemoteVersion(remoteVer);
 					self.setStatus('ok', _('You are running the latest version.'));
 					return;
 				}
@@ -261,14 +265,16 @@ return view.extend({
 				self.updateBtn.disabled = false;
 				self.updateBtn.setAttribute('data-tag', check.tag || '');
 				self.setBadge('update');
-				self.setRemoteVersion(check.tag || check.version || '');
-				self.setStatus('info', _('New version %s is available.').format(check.tag || check.version));
+				self.setRemoteVersion(remoteVer);
+				self.setStatus('info', _('New version %s is available.').format(remoteVer));
 			}).catch(function(err) {
 				self.resetCheck(_('Check failed: %s').format(localizeError(err.message || String(err))));
 			});
 		};
 
-		tick();
+		/* Give the detached worker a moment to publish its running state
+		 * before the first poll reads the previous check result. */
+		self.pollTimer = setTimeout(tick, 300);
 	},
 
 	handleInstall: function() {

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zora-core
-PKG_VERSION:=3.8.1
+PKG_VERSION:=3.8.2
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -9,8 +9,9 @@ PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=rheatin
 
 LUCI_TITLE:=Zora Core router control, traffic & QoS daemon
-# sing-box 是 WireGuard 页签的运行时依赖:端点本身就是它,加 peer 也靠它签钥匙
-LUCI_DEPENDS:=+luci-base +rpcd +nftables +firewall4 +coreutils +coreutils-sleep +bash +sing-box +jq +curl
+# Minimal runtime: luci-lua-runtime provides luci.sys and pulls lua, luci.jsonc, nixio, and ucode-mod-lua.
+# Optional plugins (sing-box, honk, openclash, qosmate, lucky, tcpdump, jq) degrade cleanly at runtime.
+LUCI_DEPENDS:=+luci-base +rpcd +nftables +firewall4 +luci-lua-runtime +lua +luci-lib-jsonc +luci-lib-nixio +curl
 LUCI_PKGARCH:=all
 
 define Package/zora-core/conffiles
@@ -61,19 +62,33 @@ define Package/zora-core/postinst
 
 	# LuCI logs the socket peer as the client; with a trusted proxy in front
 	# that is the proxy. Teach its login log to use the forwarded address.
-	if lua /usr/libexec/zora-realip >/dev/null 2>&1; then
+	if lua /usr/libexec/zora-realip < /dev/null >/dev/null 2>&1; then
 		/etc/init.d/uhttpd restart >/dev/null 2>&1
 	fi
 
 	# Never touch fw4 or dnsmasq here (zero LAN interruption).
-	if [ -f /usr/lib/ucode/lua.so ] && [ -x /usr/bin/ucode ] && [ -x /etc/init.d/zora-daemon ]; then
+	if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ] && [ -x /etc/init.d/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
 		chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
 		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 		/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true
 		/etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
 	else
+		_miss="missing ucode-mod-uloop"
+		if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
+		elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
+		elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
+		elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
+		elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
+		else _miss="ucode syntax check failed"
+		fi
+		echo "zora-core: rpcd exec fallback ($${_miss})"
+		if [ -x /etc/init.d/zora-daemon ]; then
+			/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
+			/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
+		fi
 		chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
 		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 	fi
 	/etc/init.d/zora-watch enable >/dev/null 2>&1
 	/etc/init.d/zora-watch restart >/dev/null 2>&1

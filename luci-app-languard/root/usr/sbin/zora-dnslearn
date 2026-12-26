@@ -5,7 +5,59 @@ package.path = "/usr/lib/lua/?.lua;/usr/lib/lua/?/init.lua;" .. package.path
 
 local jsonc = require "luci.jsonc"
 local nixio = require "nixio"
+local ok_fs, fs = pcall(require, "nixio.fs")
+if not ok_fs then fs = nil end
 local dnslearn = require "zora.dnslearn"
+local ok_u, util = pcall(require, "zora.util")
+if not ok_u then util = nil end
+
+local function clean_dev(d)
+	if type(d) ~= "string" then return nil end
+	d = (tostring(d):match("^%s*(.-)%s*$")):match("^([^%s]+)")
+	if not d or d == "" or not d:match("^[%w%-%._]+$") then return nil end
+	return d
+end
+
+local function detect_lan_dev()
+	if fs and fs.access and fs.access("/sys/class/net/br-lan") ~= nil then return "br-lan" end
+	if util and util.uci_get_path then
+		local ok1, v1 = pcall(util.uci_get_path, "network.lan.device")
+		local d1 = ok1 and clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(util.uci_get_path, "network.lan.ifname")
+		local d2 = ok2 and clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	return "br-lan"
+end
+
+local function detect_wan_dev()
+	local rf = io.open("/proc/net/route", "r")
+	if rf then
+		local first = true
+		for line in rf:lines() do
+			if first then first = false
+			else
+				local iface, dest, flags = line:match("^(%S+)%s+(%x+)%s+%x+%s+(%x+)")
+				if iface and dest == "00000000" and flags and ((tonumber(flags, 16) or 0) % 2) == 1 then
+					local d = clean_dev(iface)
+					if d and d ~= "lo" then rf:close(); return d end
+				end
+			end
+		end
+		rf:close()
+	end
+	if util and util.uci_get_path then
+		local ok1, v1 = pcall(util.uci_get_path, "network.wan.device")
+		local d1 = ok1 and clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(util.uci_get_path, "network.wan.ifname")
+		local d2 = ok2 and clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	if fs and fs.access and fs.access("/sys/class/net/pppoe-wan") ~= nil then return "pppoe-wan" end
+	return "eth1"
+end
 
 local OUT_FILE = "/tmp/zora-dns-ips.json"
 local MAX_ENTRIES = 4096
@@ -98,7 +150,9 @@ local function flush_map(now)
 	last_flush = now
 end
 
-local fh = io.popen("exec tcpdump -i br-lan -U -n -s 512 -w - 'udp src port 53 and ip' 2>/dev/null", "r")
+local lan_dev = detect_lan_dev()
+local shq = (util and util.shq) or function(s) return "'" .. tostring(s or ""):gsub("'", "'\\''") .. "'" end
+local fh = io.popen("exec tcpdump -i " .. shq(lan_dev) .. " -U -n -s 512 -w - 'udp src port 53 and ip' 2>/dev/null", "r")
 if not fh then os.exit(0) end
 
 local ghdr = fh:read(24)

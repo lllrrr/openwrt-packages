@@ -93,12 +93,75 @@ local function is_private_or_special(ip)
 		or (a == 169 and b == 254) or a >= 224
 end
 
+local function clean_dev(d)
+	if type(d) ~= "string" then return nil end
+	d = trim(d):match("^([^%s]+)")
+	if not d or d == "" or not d:match("^[%w%-%._]+$") then return nil end
+	return d
+end
+
+local function detect_lan_dev()
+	if fs.access("/sys/class/net/br-lan") ~= nil then return "br-lan" end
+	if util and util.uci_get_path then
+		local ok1, v1 = pcall(util.uci_get_path, "network.lan.device")
+		local d1 = ok1 and clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(util.uci_get_path, "network.lan.ifname")
+		local d2 = ok2 and clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	return "br-lan"
+end
+
+local function detect_wan_dev(wp)
+	local rf = io.open("/proc/net/route", "r")
+	if rf then
+		local first = true
+		for line in rf:lines() do
+			if first then first = false
+			else
+				local iface, dest, flags = line:match("^(%S+)%s+(%x+)%s+%x+%s+(%x+)")
+				if iface and dest == "00000000" and flags and ((tonumber(flags, 16) or 0) % 2) == 1 then
+					local d = clean_dev(iface)
+					if d and d ~= "lo" then rf:close(); return d end
+				end
+			end
+		end
+		rf:close()
+	end
+	if util and util.uci_get_path then
+		local ok1, v1 = pcall(util.uci_get_path, "network.wan.device")
+		local d1 = ok1 and clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(util.uci_get_path, "network.wan.ifname")
+		local d2 = ok2 and clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	if wp then
+		local d = clean_dev(wp.wan_dev)
+		if d and d ~= "lo" then return d end
+	end
+	if fs.access("/sys/class/net/pppoe-wan") ~= nil then return "pppoe-wan" end
+	return "eth1"
+end
+
 local function get_lan_info(now)
 	now = now or os.time()
 	local c = load_json(P.LAN_CACHE, function() return nil end)
 	if c and c.ts and (now - (tonumber(c.ts) or 0)) < 60 and c.ip and c.prefix then return c.ip, c.prefix end
-	local ip = (sys.exec("uci -q get network.lan.ipaddr 2>/dev/null") or ""):match("(%d+%.%d+%.%d+%.%d+)")
-		or (sys.exec("ip -4 addr show dev br-lan 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or "192.168.1.1"
+	local lan_dev, ip = detect_lan_dev(), nil
+	if util and util.uci_get_path then
+		local ok_u, v = pcall(util.uci_get_path, "network.lan.ipaddr")
+		if ok_u and type(v) == "string" then ip = v:match("(%d+%.%d+%.%d+%.%d+)") end
+	end
+	if not ip and util and util.iface_ipv4 then
+		local ok_i, v = pcall(util.iface_ipv4, lan_dev)
+		if ok_i and type(v) == "string" then ip = v:match("(%d+%.%d+%.%d+%.%d+)") end
+	end
+	if not ip then
+		ip = (sys.exec("uci -q get network.lan.ipaddr 2>/dev/null") or ""):match("(%d+%.%d+%.%d+%.%d+)")
+			or (sys.exec("ip -4 addr show dev " .. shq(lan_dev) .. " 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or "192.168.1.1"
+	end
 	local p = (D.lan_prefix and D.lan_prefix()) or ip:match("^(%d+%.%d+%.%d+%.)")
 	if p and not p:match("%.$") then p = p .. "." end
 	p = p or "192.168.1."
@@ -297,7 +360,7 @@ local function rule_schedule_active(r, now)
 end
 
 local function build_limit_nft(cfg, now, capped)
-	local r_ip = get_lan_info(now)
+	local r_ip, lan_dev = get_lan_info(now), detect_lan_dev()
 	local fwd_lines, in_lines, out_lines, active_cnt = {}, {}, {}, 0
 	for _, r in ipairs(cfg.rules or {}) do
 		local ip = valid_lan_ip(r.ip, r_ip)
@@ -305,21 +368,21 @@ local function build_limit_nft(cfg, now, capped)
 			local up, dn, ct_lim = tonumber(r.up_mbps) or 0, tonumber(r.down_mbps) or 0, tonumber(r.ct_limit) or 0
 			if ct_lim > 0 and capped[ip] then
 				fwd_lines[#fwd_lines + 1] = string.format('\tip saddr %s ct state new counter drop comment "zora-ctcap:%s"', ip, ip)
-				in_lines[#in_lines + 1] = string.format('\tiifname "br-lan" ip saddr %s ip daddr != %s ct state new counter drop comment "zora-ctcap:%s"', ip, r_ip, ip)
+				in_lines[#in_lines + 1] = string.format('\tiifname "%s" ip saddr %s ip daddr != %s ct state new counter drop comment "zora-ctcap:%s"', lan_dev, ip, r_ip, ip)
 				active_cnt = active_cnt + 1
 			end
 			if up > 0 then
 				local kb = math.max(16, math.floor(up * 125))
 				local burst = math.max(64, math.floor(kb / 2))
 				fwd_lines[#fwd_lines + 1] = string.format('\tip saddr %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:up:%s"', ip, kb, burst, ip)
-				in_lines[#in_lines + 1] = string.format('\tiifname "br-lan" ip saddr %s ip daddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:up:%s"', ip, r_ip, kb, burst, ip)
+				in_lines[#in_lines + 1] = string.format('\tiifname "%s" ip saddr %s ip daddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:up:%s"', lan_dev, ip, r_ip, kb, burst, ip)
 				active_cnt = active_cnt + 1
 			end
 			if dn > 0 then
 				local kb = math.max(16, math.floor(dn * 125))
 				local burst = math.max(64, math.floor(kb / 2))
 				fwd_lines[#fwd_lines + 1] = string.format('\tip daddr %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:dn:%s"', ip, kb, burst, ip)
-				out_lines[#out_lines + 1] = string.format('\toifname "br-lan" ip daddr %s ip saddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:dn:%s"', ip, r_ip, kb, burst, ip)
+				out_lines[#out_lines + 1] = string.format('\toifname "%s" ip daddr %s ip saddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:dn:%s"', lan_dev, ip, r_ip, kb, burst, ip)
 				active_cnt = active_cnt + 1
 			end
 		end
@@ -484,8 +547,9 @@ function M.poll(now, honk_doc)
 		save_json(P.NF_CT, cur_ct)
 		if ct_app_dirty then save_json(P.CT_APP, ct_app) end
 
-		local wan_rx = read_num("/sys/class/net/pppoe-wan/statistics/rx_bytes") or 0
-		local wan_tx = read_num("/sys/class/net/pppoe-wan/statistics/tx_bytes") or 0
+		local wan_dev = detect_wan_dev()
+		local wan_rx = read_num("/sys/class/net/" .. wan_dev .. "/statistics/rx_bytes") or 0
+		local wan_tx = read_num("/sys/class/net/" .. wan_dev .. "/statistics/tx_bytes") or 0
 		local prev_w, d_wrx, d_wtx = load_json(P.WAN_CT, function() return nil end), 0, 0
 		if prev_w and prev_w.rx and prev_w.tx and gap <= 120 and not in_warmup then
 			d_wrx = (wan_rx >= prev_w.rx) and (wan_rx - prev_w.rx) or wan_rx
@@ -1106,7 +1170,7 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 
 	return {
 		success = true, range = range, day = day_sel, start_at = start_at, end_at = end_at, start_ts = s_ts, end_ts = e_ts,
-		ts = now, sample_ts = live.ts or 0,
+		ts = now, sample_ts = live.ts or 0, wan_dev = detect_wan_dev(), lan_dev = detect_lan_dev(),
 		summary = {
 			up_bps = tot_du_bps + tot_pu_bps, dn_bps = tot_dd_bps + tot_pd_bps,
 			direct_up_bps = tot_du_bps, direct_dn_bps = tot_dd_bps, proxy_up_bps = tot_pu_bps, proxy_dn_bps = tot_pd_bps,
@@ -1263,7 +1327,9 @@ local QOS_TIER_LABELS = { ["1:11"] = "Realtime (EF)", ["1:12"] = "Interactive (C
 
 local function parse_tc_dir(iface, dir)
 	local out, qmap, cur_parent = {}, {}, nil
-	for line in (sys.exec("tc -s qdisc show dev " .. iface .. " 2>/dev/null") or ""):gmatch("[^\n]+") do
+	if type(iface) ~= "string" or iface == "" then return out end
+	local qif = shq(iface)
+	for line in (sys.exec("tc -s qdisc show dev " .. qif .. " 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local p = line:match("^qdisc%s+%S+%s+%S+%s+parent%s+(1:%d+)")
 		if p then cur_parent = p; qmap[p] = qmap[p] or {} end
 		if cur_parent then
@@ -1273,7 +1339,7 @@ local function parse_tc_dir(iface, dir)
 		end
 	end
 	local cur = nil
-	for line in (sys.exec("tc -s class show dev " .. iface .. " 2>/dev/null") or ""):gmatch("[^\n]+") do
+	for line in (sys.exec("tc -s class show dev " .. qif .. " 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local cid = line:match("^class%s+hfsc%s+(1:1[1-5])%s+")
 		if cid then
 			cur = { id = cid, label = QOS_TIER_LABELS[cid] or cid, dir = dir, bytes = 0, pkts = 0, drops = 0, overlimits = 0,
@@ -1295,12 +1361,15 @@ end
 local ALERT_DEF = { report_hour = 8, report_top = 3, ct_pct = 80, mem_avail_mb = 200, oom_enabled = true, sys_cooldown_min = 30, qos_check_down = true, qos_rt_drop_min = 1, qos_cooldown_min = 30 }
 
 local function load_alert_cfg()
-	local c = load_json(P.ALERT_CFG, function() return {} end)
+	local c = load_json(D.ALERT_CFG or P.ALERT_CFG, function() return {} end)
 	for k, v in pairs(ALERT_DEF) do if c[k] == nil then c[k] = v end end
 	return c
 end
 
-function M.alertcfgget() return { success = true, config = load_alert_cfg() } end
+function M.alertcfgget()
+	local st = load_json(D.ALERT_STATE or P.ALERT_STATE, function() return {} end)
+	return { success = true, config = load_alert_cfg(), last_report_day = (type(st.last_report_day) == "string" and st.last_report_day) or "" }
+end
 
 function M.alertcfgset(report_hour, report_top, ct_pct, mem_avail_mb, oom_enabled, sys_cooldown_min, qos_check_down, qos_rt_drop_min, qos_cooldown_min)
 	local function clamp(v, lo, hi, fb) local n = tonumber(v); if not n then return fb end return math.max(lo, math.min(hi, math.floor(n))) end
@@ -1312,7 +1381,7 @@ function M.alertcfgset(report_hour, report_top, ct_pct, mem_avail_mb, oom_enable
 		qos_check_down = to_bool(qos_check_down, true), qos_rt_drop_min = clamp(qos_rt_drop_min, 1, 100000, 1),
 		qos_cooldown_min = clamp(qos_cooldown_min, 1, 1440, 30),
 	}
-	if not save_json(P.ALERT_CFG, cfg) then return D.err("cannot save alert config") end
+	if not save_json(D.ALERT_CFG or P.ALERT_CFG, cfg) then return D.err("cannot save alert config") end
 	return D.ok({ config = cfg })
 end
 
@@ -1323,40 +1392,121 @@ local function fmt_bytes_short(n)
 	return string.format(i == 1 and "%.0f %s" or "%.1f %s", n, u[i])
 end
 
+local function first_nonempty(...)
+	for i = 1, select("#", ...) do
+		local v = select(i, ...)
+		if type(v) == "string" and v ~= "" then return v end
+	end
+	return nil
+end
+
+local function build_daily_report(day_str, top_n)
+	S.hist_mem = nil
+	local b = (load_hist().days or {})[day_str]
+	if not b then return nil end
+	local du, dd, pu, pd = b.du or 0, b.dd or 0, b.pu or 0, b.pd or 0
+	local tot = du + dd + pu + pd
+	if tot <= 0 then return nil end
+	local dir, prx = du + dd, pu + pd
+	local d_pct = math.floor(dir * 100 / tot + 0.5)
+
+	local names, ip_to_mac = load_names(), load_offline_ip_to_mac()
+	local known_raw = load_json(D.KNOWN_FILE or "/etc/zora/known_devices.json", function() return {} end)
+	local known = {}
+	if type(known_raw) == "table" then
+		for mac, v in pairs(known_raw) do
+			local nm = norm_mac(mac)
+			if nm and type(v) == "table" then
+				known[nm] = v
+				local kip = first_nonempty(v.ip, v.last_ip)
+				if kip and not ip_to_mac[kip] then ip_to_mac[kip] = nm end
+			end
+		end
+	end
+	local by_ip_dev = {}
+	for _, dv in ipairs((D.collect_devices_lite and D.collect_devices_lite()) or (D.collect_devices and D.collect_devices()) or {}) do
+		if type(dv) == "table" and type(dv.ip) == "string" and dv.ip ~= "" then
+			by_ip_dev[dv.ip] = dv
+			local dm = norm_mac(dv.mac)
+			if dm then ip_to_mac[dv.ip] = dm end
+		end
+	end
+
+	local ranked = {}
+	for ip, arr in pairs(b.dev or {}) do
+		local t = (arr[1] or 0) + (arr[2] or 0) + (arr[3] or 0) + (arr[4] or 0)
+		if t > 0 then
+			local dv = by_ip_dev[ip]
+			local mac = norm_mac(dv and dv.mac) or ip_to_mac[ip]
+			local kn = mac and known[mac] or nil
+			local label = first_nonempty(
+				mac and names[mac] or nil,
+				dv and dv.name or nil,
+				dv and dv.host or nil,
+				kn and kn.host or nil,
+				dv and dv.vendor or nil,
+				ip
+			) or ip
+			ranked[#ranked + 1] = { ip = ip, name = label, tot = t, dn = (arr[2] or 0) + (arr[4] or 0), up = (arr[1] or 0) + (arr[3] or 0) }
+		end
+	end
+	table.sort(ranked, function(a, c)
+		if a.tot ~= c.tot then return a.tot > c.tot end
+		return tostring(a.ip) < tostring(c.ip)
+	end)
+
+	local lines = {
+		string.format("总流量: %s (入站 ↓%s / 出站 ↑%s)", fmt_bytes_short(tot), fmt_bytes_short(dd + pd), fmt_bytes_short(du + pu)),
+		string.format("直连: %s (%d%%) · 代理: %s (%d%%)", fmt_bytes_short(dir), d_pct, fmt_bytes_short(prx), 100 - d_pct),
+		string.format("WAN 基准: ↓%s / ↑%s", fmt_bytes_short(b.wrx or 0), fmt_bytes_short(b.wtx or 0)),
+	}
+	local limit = math.max(1, math.min(10, math.floor(tonumber(top_n) or 3)))
+	for i = 1, math.min(limit, #ranked) do
+		local r = ranked[i]
+		local who = (r.name ~= r.ip) and (r.name .. " (" .. r.ip .. ")") or r.ip
+		lines[#lines + 1] = string.format("#%d %s: %s [↓%s ↑%s]", i, who, fmt_bytes_short(r.tot), fmt_bytes_short(r.dn), fmt_bytes_short(r.up))
+	end
+	return "每日流量日报 (" .. day_str .. ")", table.concat(lines, "\n"), {
+		day = day_str, total = tot, direct = dir, proxy = prx, top = ranked,
+	}
+end
+
+M.build_daily_report = build_daily_report
+
+function M.dailyreporttest()
+	local now, cfg = now_ts(), load_alert_cfg()
+	local yday, today = os.date("%Y-%m-%d", now - 86400), os.date("%Y-%m-%d", now)
+	local target_day, preview = yday, false
+	local title, body = build_daily_report(yday, cfg.report_top)
+	if not title then
+		target_day, preview = today, true
+		title, body = build_daily_report(today, cfg.report_top)
+		if title then
+			title = "每日流量日报 (" .. today .. ") (今日实时预览 · 昨日暂无数据)"
+		else
+			title = "每日流量日报 (" .. today .. ") (今日实时预览 · 昨日暂无数据)"
+			body = "昨日与今日暂未采集到流量数据。"
+		end
+	end
+	local sent = 0
+	if D.notify_event then
+		local ok_n, n_sent = pcall(D.notify_event, "daily_report", title, body)
+		if ok_n then sent = tonumber(n_sent) or 0 end
+	end
+	local res = { success = true, sent = sent, title = title, body = body, day = target_day, preview = preview }
+	return D.ok and D.ok(res) or res
+end
+
 function M.check_alerts(now)
 	if not D.notify_event then return end
 	now = now or os.time()
-	local cfg, st, dirty = load_alert_cfg(), load_json(P.ALERT_STATE, function() return {} end), false
+	local cfg, st, dirty = load_alert_cfg(), load_json(D.ALERT_STATE or P.ALERT_STATE, function() return {} end), false
 
 	local tm, today = os.date("*t", now), os.date("%Y-%m-%d", now)
 	if st.last_report_day ~= today and tm.hour >= (tonumber(cfg.report_hour) or 8) then
 		local yday = os.date("%Y-%m-%d", now - 86400)
-		S.hist_mem = nil
-		local b = (load_hist().days or {})[yday]
-		if b and ((b.du or 0) + (b.dd or 0) + (b.pu or 0) + (b.pd or 0) > 0) then
-			local du, dd, pu, pd = b.du or 0, b.dd or 0, b.pu or 0, b.pd or 0
-			local tot, dir, prx = du + dd + pu + pd, du + dd, pu + pd
-			local d_pct = tot > 0 and math.floor(dir * 100 / tot + 0.5) or 0
-			local by_ip, ranked = {}, {}
-			for _, dv in ipairs((D.collect_devices_lite and D.collect_devices_lite()) or (D.collect_devices and D.collect_devices()) or {}) do
-				if dv.ip then by_ip[dv.ip] = dv.host or dv.vendor or dv.ip end
-			end
-			for ip, arr in pairs(b.dev or {}) do
-				local t = (arr[1] or 0) + (arr[2] or 0) + (arr[3] or 0) + (arr[4] or 0)
-				if t > 0 then ranked[#ranked + 1] = { ip = ip, name = by_ip[ip] or ip, tot = t, dn = (arr[2] or 0) + (arr[4] or 0), up = (arr[1] or 0) + (arr[3] or 0) } end
-			end
-			table.sort(ranked, function(a, c) return a.tot > c.tot end)
-			local lines = {
-				string.format("总流量: %s (入站 ↓%s / 出站 ↑%s)", fmt_bytes_short(tot), fmt_bytes_short(dd + pd), fmt_bytes_short(du + pu)),
-				string.format("直连: %s (%d%%) · 代理: %s (%d%%)", fmt_bytes_short(dir), d_pct, fmt_bytes_short(prx), tot > 0 and (100 - d_pct) or 0),
-				string.format("WAN 基准: ↓%s / ↑%s", fmt_bytes_short(b.wrx or 0), fmt_bytes_short(b.wtx or 0)),
-			}
-			for i = 1, math.min(tonumber(cfg.report_top) or 3, #ranked) do
-				local r = ranked[i]
-				lines[#lines + 1] = string.format("#%d %s (%s): %s [↓%s ↑%s]", i, r.name, r.ip, fmt_bytes_short(r.tot), fmt_bytes_short(r.dn), fmt_bytes_short(r.up))
-			end
-			pcall(D.notify_event, "daily_report", "每日流量日报 (" .. yday .. ")", table.concat(lines, "\n"))
-		end
+		local title, body = build_daily_report(yday, cfg.report_top)
+		if title and body then pcall(D.notify_event, "daily_report", title, body) end
 		st.last_report_day, dirty = today, true
 	end
 
@@ -1379,15 +1529,20 @@ function M.check_alerts(now)
 		pcall(D.notify_event, "sys_alert", "路由器系统资源告警", table.concat(sys_issues, "\n"))
 	end
 
-	local qos_ok = (sys.exec("tc qdisc show dev pppoe-wan 2>/dev/null | grep -q hfsc && echo active || true") or ""):match("active") ~= nil
+	local qos_installed = (fs.access("/etc/init.d/qosmate") ~= nil)
+	local wan_dev = detect_wan_dev()
+	local ifb_dev = "ifb-" .. wan_dev
+	local qos_ok = qos_installed and ((sys.exec("tc qdisc show dev " .. shq(wan_dev) .. " 2>/dev/null | grep -q hfsc && echo active || true") or ""):match("active") ~= nil) or false
 	local rt_up_d, rt_dn_d = 0, 0
 	if qos_ok then
-		for _, c in ipairs(parse_tc_dir("pppoe-wan", "up")) do if c.id == "1:11" then rt_up_d = c.drops or 0 end end
-		for _, c in ipairs(parse_tc_dir("ifb-pppoe-wan", "down")) do if c.id == "1:11" then rt_dn_d = c.drops or 0 end end
+		for _, c in ipairs(parse_tc_dir(wan_dev, "up")) do if c.id == "1:11" then rt_up_d = c.drops or 0 end end
+		if fs.access("/sys/class/net/" .. ifb_dev) ~= nil then
+			for _, c in ipairs(parse_tc_dir(ifb_dev, "down")) do if c.id == "1:11" then rt_dn_d = c.drops or 0 end end
+		end
 	end
 	local qos_drop_thr, qos_cd, qos_issues = tonumber(cfg.qos_rt_drop_min) or 1, (tonumber(cfg.qos_cooldown_min) or 30) * 60, {}
-	if not qos_ok and cfg.qos_check_down ~= false then
-		qos_issues[#qos_issues + 1] = "pppoe-wan 未检测到 HFSC 队列，QoSmate 可能已停止"
+	if qos_installed and not qos_ok and cfg.qos_check_down ~= false then
+		qos_issues[#qos_issues + 1] = wan_dev .. " 未检测到 HFSC 队列，QoSmate 可能已停止"
 	elseif qos_ok and (st.last_rt_drops_up == nil or st.last_rt_drops_dn == nil) then
 		st.last_rt_drops_up, st.last_rt_drops_dn, dirty = rt_up_d, rt_dn_d, true
 	elseif qos_ok then
@@ -1400,7 +1555,7 @@ function M.check_alerts(now)
 		st.last_qos_at, dirty = now, true
 		pcall(D.notify_event, "qos_alert", "QoSmate 队列异常告警", table.concat(qos_issues, "\n"))
 	end
-	if dirty then save_json(P.ALERT_STATE, st) end
+	if dirty then save_json(D.ALERT_STATE or P.ALERT_STATE, st) end
 end
 
 local function get_gw_static()
@@ -1524,23 +1679,6 @@ local function load_wan_pulse(now)
 	return wp, fresh
 end
 
-local function detect_wan_dev(wp)
-	if fs.access("/sys/class/net/pppoe-wan") ~= nil then return "pppoe-wan" end
-	local rf = io.open("/proc/net/route", "r")
-	if rf then
-		local first = true
-		for line in rf:lines() do
-			if first then first = false
-			else
-				local iface, dest = line:match("^(%S+)%s+(%S+)")
-				if iface and dest == "00000000" then rf:close(); return iface end
-			end
-		end
-		rf:close()
-	end
-	return (wp and type(wp.wan_dev) == "string" and wp.wan_dev ~= "") and wp.wan_dev or ""
-end
-
 local function geo_parse_wan(ip)
 	if not D.geo_lookup or not ip or ip == "" or is_private_or_special(ip) then return "", nil end
 	local g = D.geo_lookup(ip)
@@ -1584,7 +1722,8 @@ function M.syshealth()
 	local up_s = tonumber((read_raw("/proc/uptime") or "0"):match("^(%d+)")) or 0
 	local gws = get_gw_static()
 	local cpu_pct, temp_c, storage = read_cpu_pct(now, l1, gws.cpu_cores), read_temp_c(), read_storage(now)
-	local l_ip, l_mac = get_lan_info(now) or "", (read_trimmed_file("/sys/class/net/br-lan/address") or ""):upper()
+	local lan_dev = detect_lan_dev()
+	local l_ip, l_mac = get_lan_info(now) or "", (read_trimmed_file("/sys/class/net/" .. lan_dev .. "/address") or ""):upper()
 
 	local wp, wp_fresh = load_wan_pulse(now)
 	local wan_dev, wan_up = detect_wan_dev(wp), false
@@ -1607,29 +1746,56 @@ function M.syshealth()
 
 	local function svc(id, label, check_cmd)
 		local p = trim(sys.exec(check_cmd .. " 2>/dev/null") or "")
-		return { id = id, label = label, ok = (p ~= ""), detail = (p ~= "" and p or "stopped") }
+		local up = (p ~= "")
+		return { id = id, name = id, label = label, ok = up, installed = true, optional = false, state = up and "running" or "down", detail = (up and p or "stopped") }
+	end
+	local function opt_svc(id, name, label, installed, check_cmd)
+		if not installed then
+			return { id = id, name = name, label = label, ok = true, installed = false, optional = true, state = "not_installed", detail = "未安装（可选）" }
+		end
+		local p = trim(sys.exec(check_cmd .. " 2>/dev/null") or "")
+		local up = (p ~= "")
+		return { id = id, name = name, label = label, ok = up, installed = true, optional = true, state = up and "running" or "down", detail = up and p or "stopped" }
 	end
 	local p_info = { engine = "none", label = "未启用" }
 	local ok_prx, prxm = pcall(require, "zora.proxy")
 	if ok_prx and prxm and prxm.detect then p_info = prxm.detect(false) or p_info end
 	local p_active = (p_info.engine ~= nil and p_info.engine ~= "none")
-	local honk_svc = {
-		id = "honk", label = p_info.label or (p_active and p_info.engine or "未启用"), engine = p_info.engine or "none",
-		ok = p_active, running = p_active, detail = p_active and ((p_info.label or p_info.engine) .. " active") or "未启用代理内核",
-	}
-	if not p_active then honk_svc.optional = true end
-	local qos_ok = (sys.exec("tc qdisc show dev pppoe-wan 2>/dev/null | grep -q hfsc && echo active || true") or ""):match("active") ~= nil
+	local proxy_installed = p_active
+		or (fs.access("/etc/init.d/honk") ~= nil) or (fs.access("/usr/bin/honk-core") ~= nil) or (fs.access("/etc/honk/config.dae") ~= nil)
+		or (fs.access("/etc/init.d/openclash") ~= nil) or (fs.access("/etc/init.d/homeproxy") ~= nil) or (fs.access("/etc/init.d/sing-box") ~= nil)
+	local honk_svc
+	if not proxy_installed then
+		honk_svc = { id = "honk", name = "honk", label = "代理内核", engine = "none", ok = true, running = false, installed = false, optional = true, state = "not_installed", detail = "未安装（可选）" }
+	elseif p_active then
+		honk_svc = { id = "honk", name = p_info.engine or "honk", label = p_info.label or p_info.engine, engine = p_info.engine, ok = true, running = true, installed = true, optional = true, state = "running", detail = (p_info.label or p_info.engine) .. " active" }
+	else
+		honk_svc = { id = "honk", name = "honk", label = "代理内核", engine = "none", ok = false, running = false, installed = true, optional = true, state = "down", detail = "stopped" }
+	end
+	local ifb_dev = "ifb-" .. wan_dev
+	local qos_ok = (wan_dev ~= "") and ((sys.exec("tc qdisc show dev " .. shq(wan_dev) .. " 2>/dev/null | grep -q hfsc && echo active || true") or ""):match("active") ~= nil) or false
+	local qos_installed = qos_ok or (fs.access("/etc/init.d/qosmate") ~= nil) or (fs.access("/etc/config/qosmate") ~= nil)
+	local qos_svc
+	if not qos_installed then
+		qos_svc = { id = "qosmate", name = "qosmate", label = "QoSmate (HFSC+CAKE)", ok = true, installed = false, optional = true, state = "not_installed", detail = "未安装（可选）" }
+	elseif qos_ok then
+		qos_svc = { id = "qosmate", name = "qosmate", label = "QoSmate (HFSC+CAKE)", ok = true, installed = true, optional = true, state = "running", detail = "active" }
+	else
+		qos_svc = { id = "qosmate", name = "qosmate", label = "QoSmate (HFSC+CAKE)", ok = false, installed = true, optional = true, state = "down", detail = "inactive" }
+	end
+	local wg_installed = (fs.access("/etc/wg-home/config.json") ~= nil) or (fs.access("/etc/init.d/wg-home") ~= nil)
+	local lucky_installed = (fs.access("/etc/init.d/lucky") ~= nil) or (fs.access("/usr/bin/lucky") ~= nil) or (fs.access("/usr/sbin/lucky") ~= nil)
 	local st = load_json(D.STUN_CACHE or P.STUN_CACHE, function() return nil end)
 
 	return {
-		success = true, ts = now,
+		success = true, ts = now, wan_dev = wan_dev, lan_dev = lan_dev,
 		conntrack = { count = ct_count, max = ct_max, pct = ct_max > 0 and math.floor(ct_count * 1000 / ct_max) / 10 or 0, drop = ct_drop, early_drop = ct_early, insert_failed = ct_insfail },
 		memory = { total_kb = m_tot, avail_kb = m_avail, used_kb = m_used, pct = m_tot > 0 and math.floor(m_used * 1000 / m_tot) / 10 or 0 },
 		system = { load1 = l1 or "0", load5 = l5 or "0", load15 = l15 or "0", uptime_s = up_s, cpu_pct = cpu_pct, cpu_cores = gws.cpu_cores, temp_c = temp_c, oom_count = oom_cnt, oom_last = oom_last },
 		gateway = {
 			hostname = gws.hostname, model = gws.model, arch = gws.arch, cpu_model = gws.cpu_model, cpu_cores = gws.cpu_cores,
 			openwrt_ver = gws.openwrt_ver, kernel = gws.kernel, cpu_pct = cpu_pct, temp_c = temp_c, uptime_s = up_s,
-			storage = storage, lan_ip = l_ip, lan_mac = l_mac, wan_dev = wan_dev, wan_up = wan_up, wan_ip = wan_ip, wan_ip6 = wan_ip6,
+			storage = storage, lan_dev = lan_dev, lan_ip = l_ip, lan_mac = l_mac, wan_dev = wan_dev, wan_up = wan_up, wan_ip = wan_ip, wan_ip6 = wan_ip6,
 			wan_isp = wan_isp, wan_loc = wan_loc, wan_latency_ms = latest and (latest.cn_ms or latest.proxy_ms or latest.dns_ms) or nil,
 			wan_loss_pct = wp and tonumber(wp.loss_pct) or nil,
 			wan_latency = latest and { cn_ms = latest.cn_ms, proxy_ms = latest.proxy_ms, dns_ms = latest.dns_ms } or nil,
@@ -1637,16 +1803,26 @@ function M.syshealth()
 		},
 		services = {
 			honk_svc,
-			{ id = "qosmate", label = "QoSmate (HFSC+CAKE)", ok = qos_ok, detail = qos_ok and "active" or "inactive" },
-			svc("wghome", "WireGuard (sing-box)", "pgrep -f 'wg-home/config.json' | head -n1"),
-			svc("lucky", "Lucky", "pidof lucky"), svc("dnsmasq", "Dnsmasq", "pidof dnsmasq"),
+			qos_svc,
+			opt_svc("wghome", "wg-home", "WireGuard (sing-box)", wg_installed, "pgrep -f 'wg-home/config.json' | head -n1"),
+			opt_svc("lucky", "lucky", "Lucky", lucky_installed, "pidof lucky"),
+			svc("dnsmasq", "Dnsmasq", "pidof dnsmasq"),
 			svc("zorawatch", "Zora Watcher", "p=$(awk '{print $1}' /var/run/zora-watch.pid 2>/dev/null); [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo \"$p\""),
 		},
-		qos = { active = qos_ok, up = parse_tc_dir("pppoe-wan", "up"), down = parse_tc_dir("ifb-pppoe-wan", "down") },
+		qos = {
+			active = qos_ok,
+			up = qos_ok and parse_tc_dir(wan_dev, "up") or {},
+			down = (qos_ok and fs.access("/sys/class/net/" .. ifb_dev) ~= nil) and parse_tc_dir(ifb_dev, "down") or {},
+		},
 	}
 end
 
 function M.stuncheck()
+	local has_py3 = (fs.access("/usr/bin/python3") ~= nil) or (fs.access("/usr/local/bin/python3") ~= nil)
+		or (os.execute("command -v python3 >/dev/null 2>&1") == 0)
+	if not has_py3 then
+		return (D.err or function(m) return { success = false, error = m } end)("python3 未安装（STUN 探测为可选功能）")
+	end
 	local wp, wp_fresh = load_wan_pulse(now_ts())
 	local wan_dev = detect_wan_dev(wp)
 	local wan_ip = (wan_dev ~= "" and ((sys.exec("ip -4 addr show dev " .. shq(wan_dev) .. " 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or "")) or ""

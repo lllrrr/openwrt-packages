@@ -18,6 +18,14 @@ mihomo 图形面板 · OpenWrt 25+ · 全架构通用
 wget -qO- https://cdn.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/install.sh | sh
 ```
 
+jsDelivr 镜像（任选可达的；`cdn.jsdelivr.net` 缓存更新较慢时可换其它）：
+
+```sh
+wget -qO- https://fastly.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/install.sh | sh
+wget -qO- https://gcore.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/install.sh | sh
+wget -qO- https://testingcf.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/install.sh | sh
+```
+
 直连：
 
 ```sh
@@ -50,6 +58,8 @@ apk add --allow-untrusted /tmp/luci-i18n-wrtmimi-zh-cn-*.apk
 ```sh
 wget -qO- https://cdn.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/uninstall.sh | sh
 ```
+
+备用镜像：`https://fastly.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/uninstall.sh`、`https://gcore.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/uninstall.sh`。
 
 清掉包、配置、订阅、内核、计划任务、nft 表与缓存，依赖包保留。支持 `-n` 演练、`-y` 跳过确认、`-k` 保留配置、`-b` 备份到 `/root`。
 

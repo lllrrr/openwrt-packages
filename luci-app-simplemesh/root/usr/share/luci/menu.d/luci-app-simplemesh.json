@@ -1,6 +1,6 @@
 {
 	"admin/network/simplemesh": {
-		"title": "简单Mesh",
+		"title": "简单AP",
 		"order": 25,
 		"action": {
 			"type": "view",

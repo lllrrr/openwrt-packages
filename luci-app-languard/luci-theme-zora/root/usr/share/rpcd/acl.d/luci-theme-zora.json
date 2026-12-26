@@ -121,6 +121,7 @@
 					"notifyevents",
 					"notifytest",
 					"alertcfgset",
+					"dailyreporttest",
 					"importfile",
 					"importconfig",
 					"prefsset",

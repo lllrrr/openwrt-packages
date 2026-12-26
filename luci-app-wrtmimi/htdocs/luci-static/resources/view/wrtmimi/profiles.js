@@ -12,7 +12,7 @@ var callSaveSubSettings = rpc.declare({ object: 'luci.wrtmimi', method: 'save_su
 
 /* Same value as CSS_VERSION in overview.js: the three views share one
  * stylesheet, and a stale cached copy is the usual cause of a half-styled page. */
-var CSS_VERSION = '26';
+var CSS_VERSION = '27';
 
 function loadStylesheet() {
 	if (document.getElementById('wrtmimi-theme-style')) return;
@@ -245,12 +245,17 @@ return view.extend({
 		]);
 	},
 
-	handleActivate: function(profile) {
+	handleActivate: function(profile, button) {
 		var self = this;
-		this.setStatusMsg('');
+		this.setStatusMsg(_('Activating "%s"...').format(profile.name), false);
+		if (button) button.disabled = true;
 		return callActivateProfile(profile.id).then(function(res) {
+			if (button) button.disabled = false;
 			if (!res || !res.ok) self.setStatusMsg(_('Activation failed: %s').format((res && res.error) || 'unknown'), true);
-			else self.reloadList();
+			else { self.setStatusMsg(''); self.reloadList(); }
+		}, function(err) {
+			if (button) button.disabled = false;
+			self.setStatusMsg(_('Activation failed: %s').format(err.message || String(err)), true);
 		});
 	},
 
@@ -293,7 +298,8 @@ return view.extend({
 		}
 		profiles.forEach(function(p) {
 			var status = p.active ? _('Active') : _('Inactive');
-			var actions = [E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'disabled': p.active ? '' : null, 'click': function() { self.handleActivate(p); } }, _('Activate'))];
+			var actBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'disabled': p.active ? '' : null, 'click': function() { self.handleActivate(p, actBtn); } }, _('Activate'));
+			var actions = [actBtn];
 			if (p.type === 'subscription') actions.push(E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.handleUpdateSub(p.id, p.name); } }, _('Update')));
 			var delBtn = E('button', {
 				'type': 'button',

@@ -20,6 +20,9 @@ msgstr ""
 msgid "Activate another profile before deleting the active one."
 msgstr ""
 
+msgid "Activating \"%s\"..."
+msgstr ""
+
 msgid "Activation failed: %s"
 msgstr ""
 
@@ -506,7 +509,7 @@ msgstr ""
 msgid "About"
 msgstr ""
 
-msgid "About WrtMiMi"
+msgid "WrtMiMi"
 msgstr ""
 
 msgid "Version"

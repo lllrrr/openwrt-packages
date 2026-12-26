@@ -7,7 +7,7 @@ var callGetLogs = rpc.declare({ object: 'luci.wrtmimi', method: 'get_logs', para
 var callClearLogs = rpc.declare({ object: 'luci.wrtmimi', method: 'clear_logs', params: ['type'] });
 
 /* Keep in step with CSS_VERSION in overview.js and profiles.js. */
-var CSS_VERSION = '26';
+var CSS_VERSION = '27';
 
 function loadStylesheet() {
 	if (document.getElementById('wrtmimi-theme-style')) return;

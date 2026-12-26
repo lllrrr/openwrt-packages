@@ -133,6 +133,7 @@
 					"limitdel",
 					"trafficreset",
 					"alertcfgset",
+					"dailyreporttest",
 					"prefsset",
 					"appseed",
 					"proxybudgetset",

@@ -6,6 +6,11 @@
 #    wget -qO- https://raw.githubusercontent.com/OpenSourceVision/luci-app-wrtmimi/main/uninstall.sh | sh
 #    wget -qO- https://raw.githubusercontent.com/OpenSourceVision/luci-app-wrtmimi/main/uninstall.sh | sh -s -- --dry-run
 #
+#  jsDelivr 镜像：
+#    https://cdn.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/uninstall.sh
+#    https://fastly.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/uninstall.sh
+#    https://gcore.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtmimi@main/uninstall.sh
+#
 #  已经下载到本地时：
 #    sh uninstall.sh            交互确认后执行
 #    sh uninstall.sh -y         不询问

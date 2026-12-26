@@ -160,6 +160,51 @@ function H.is_private_or_special(ip)
 	return a == 10 or a == 127 or a == 0 or a >= 224 or (a == 192 and b == 168)
 		or (a == 172 and b >= 16 and b <= 31) or (a == 100 and b >= 64 and b <= 127) or (a == 169 and b == 254)
 end
+function H.clean_dev(d)
+	if type(d) ~= "string" then return nil end
+	d = trim(d):match("^([^%s]+)")
+	if not d or d == "" or not d:match("^[%w%-%._]+$") then return nil end
+	return d
+end
+function H.detect_lan_dev()
+	if fs.access("/sys/class/net/br-lan") ~= nil then return "br-lan" end
+	if H.util and H.util.uci_get_path then
+		local ok1, v1 = pcall(H.util.uci_get_path, "network.lan.device")
+		local d1 = ok1 and H.clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(H.util.uci_get_path, "network.lan.ifname")
+		local d2 = ok2 and H.clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	return "br-lan"
+end
+function H.detect_wan_dev()
+	local rf = io.open("/proc/net/route", "r")
+	if rf then
+		local first = true
+		for line in rf:lines() do
+			if first then first = false
+			else
+				local iface, dest, flags = line:match("^(%S+)%s+(%x+)%s+%x+%s+(%x+)")
+				if iface and dest == "00000000" and flags and ((tonumber(flags, 16) or 0) % 2) == 1 then
+					local d = H.clean_dev(iface)
+					if d and d ~= "lo" then rf:close(); return d end
+				end
+			end
+		end
+		rf:close()
+	end
+	if H.util and H.util.uci_get_path then
+		local ok1, v1 = pcall(H.util.uci_get_path, "network.wan.device")
+		local d1 = ok1 and H.clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(H.util.uci_get_path, "network.wan.ifname")
+		local d2 = ok2 and H.clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	if fs.access("/sys/class/net/pppoe-wan") ~= nil then return "pppoe-wan" end
+	return "eth1"
+end
 function H.get_lan_info(now)
 	if H.snap and H.snap.lan_ip and H.snap.lan_prefix then return H.snap.lan_ip, H.snap.lan_prefix end
 	now = now or os.time()
@@ -167,12 +212,13 @@ function H.get_lan_info(now)
 	if c and c.ts and (now - (tonumber(c.ts) or 0)) < 60 and c.ip and c.prefix then
 		if H.snap then H.snap.lan_ip, H.snap.lan_prefix = c.ip, c.prefix end; return c.ip, c.prefix
 	end
+	local lan_dev = H.detect_lan_dev()
 	local ip = H.uci_get_path("network.lan.ipaddr"):match("(%d+%.%d+%.%d+%.%d+)")
 	if not ip and H.is_real_exec() and H.util and H.util.iface_ipv4 then
-		local ok_i, iface_ip = pcall(H.util.iface_ipv4, "br-lan")
+		local ok_i, iface_ip = pcall(H.util.iface_ipv4, lan_dev)
 		if ok_i and type(iface_ip) == "string" then ip = iface_ip:match("(%d+%.%d+%.%d+%.%d+)") end
 	end
-	if not ip then ip = (H.exec("ip -4 addr show dev br-lan 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or "192.168.1.1" end
+	if not ip then ip = (H.exec("ip -4 addr show dev " .. shq(lan_dev) .. " 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or "192.168.1.1" end
 	local p = ip:match("^(%d+%.%d+%.%d+%.)") or "192.168.1."
 	save_json_map(PATHS.LAN_CACHE, { ts = now, ip = ip, prefix = p })
 	if H.snap then H.snap.lan_ip, H.snap.lan_prefix = ip, p end; return ip, p
@@ -1042,8 +1088,7 @@ function H.first_addr(list) return (type(list) == "table" and type(list[1]) == "
 function M.wanpulse_sample()
 	local now, caps = os.time(), M.capabilities(false)
 	local wan_st, wan6_st = H.ubus_iface_status("wan") or {}, H.ubus_iface_status("wan6")
-	local wan_dev = wan_st.l3_device or wan_st.device or H.uci_get_path("network.wan.device")
-	if not wan_dev or wan_dev == "" then wan_dev = "pppoe-wan" end
+	local wan_dev = H.clean_dev(wan_st.l3_device) or H.clean_dev(wan_st.device) or H.detect_wan_dev()
 
 	local wan_ip, wan_ip6 = H.first_addr(wan_st["ipv4-address"]), H.first_addr(wan_st["ipv6-address"])
 	if wan_ip6 == "" and type(wan6_st) == "table" then

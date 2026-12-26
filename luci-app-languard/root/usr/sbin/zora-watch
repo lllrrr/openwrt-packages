@@ -66,14 +66,24 @@ dns_learn_enabled() {
 	return 1
 }
 
-# Reap zora-dnslearn and its dedicated br-lan UDP/53 tcpdump helper (procd SIGKILL orphans).
+# Resolve primary LAN interface dynamically from UCI with br-lan fallback.
+lan_iface() {
+	local dev
+	dev=$(uci -q get network.lan.device 2>/dev/null)
+	[ -n "$dev" ] || dev=$(uci -q get network.lan.ifname 2>/dev/null)
+	dev=${dev%% *}
+	[ -n "$dev" ] && printf '%s\n' "$dev" || printf 'br-lan\n'
+}
+
+# Reap zora-dnslearn and its dedicated LAN UDP/53 tcpdump helper (procd SIGKILL orphans).
 kill_dnslearn() {
-	local _dp _pid _cmd
+	local _dp _pid _cmd _lan
+	_lan=$(lan_iface)
 	for _dp in /proc/[0-9]*/cmdline; do
 		[ -r "$_dp" ] || continue
-		_cmd=$(tr '\0' ' ' < "$_dp" 2>/dev/null)
+		_cmd=$({ tr '\0' ' ' < "$_dp"; } 2>/dev/null)
 		case "$_cmd" in
-			*"/usr/sbin/zora-dnslearn"*|*"tcpdump -i br-lan"*"udp src port 53 and ip"*)
+			*"/usr/sbin/zora-dnslearn"*|*"tcpdump -i $_lan"*"udp src port 53 and ip"*|*"tcpdump -i br-lan"*"udp src port 53 and ip"*)
 				_pid=${_dp#/proc/}; kill "${_pid%/cmdline}" 2>/dev/null || true ;;
 		esac
 	done
@@ -98,7 +108,8 @@ main() {
 	MYPPID=$(awk '{print $4}' "/proc/$$/stat" 2>/dev/null)
 	for _p in $(ps w 2>/dev/null | grep "[z]ora-watch" | awk '{print $1}'); do
 		[ "$_p" = "$$" ] || [ "$_p" = "$MYPPID" ] && continue
-		tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null | grep -Eq '^(/bin/sh )?/usr/sbin/zora-watch' && kill -9 "$_p" 2>/dev/null
+		[ -r "/proc/$_p/cmdline" ] || continue
+		{ tr '\0' ' ' < "/proc/$_p/cmdline"; } 2>/dev/null | grep -Eq '^(/bin/sh )?/usr/sbin/zora-watch' && kill -9 "$_p" 2>/dev/null
 	done
 	kill_dnslearn
 
@@ -108,7 +119,8 @@ main() {
 	logread -f > "$PIPE" 2>/dev/null &
 	LRPID=$!; echo "$$ $LRPID" > "$PIDFILE"; rmdir "$LOCKDIR" 2>/dev/null
 
-	# 1.00s drift-compensated live traffic & honk poller
+	# 1.00s drift-compensated live traffic & honk poller (BusyBox sleep safe:
+	# probes fractional sleep, then usleep / ucode / nixio, falling back to integer sleep 1)
 	(
 		set_oom; _sm=int
 		if sleep 0.01 >/dev/null 2>&1; then _sm=frac

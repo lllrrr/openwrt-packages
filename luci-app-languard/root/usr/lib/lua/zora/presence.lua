@@ -4,6 +4,8 @@
 
 local sys = require "luci.sys"
 local nixio = require "nixio"
+local ok_fs, fs = pcall(require, "nixio.fs")
+if not ok_fs then fs = nil end
 local jsonm = require "zora.json"
 local ok_u, util = pcall(require, "zora.util")
 if not ok_u then util = nil end
@@ -86,6 +88,54 @@ local function load_hist()
 	return h
 end
 
+local function clean_dev(d)
+	if type(d) ~= "string" then return nil end
+	d = trim(d):match("^([^%s]+)")
+	if not d or d == "" or not d:match("^[%w%-%._]+$") then return nil end
+	return d
+end
+
+local function detect_lan_dev()
+	if fs and fs.access and fs.access("/sys/class/net/br-lan") ~= nil then return "br-lan" end
+	if util and util.uci_get_path then
+		local ok1, v1 = pcall(util.uci_get_path, "network.lan.device")
+		local d1 = ok1 and clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(util.uci_get_path, "network.lan.ifname")
+		local d2 = ok2 and clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	return "br-lan"
+end
+
+local function detect_wan_dev()
+	local rf = io.open("/proc/net/route", "r")
+	if rf then
+		local first = true
+		for line in rf:lines() do
+			if first then first = false
+			else
+				local iface, dest, flags = line:match("^(%S+)%s+(%x+)%s+%x+%s+(%x+)")
+				if iface and dest == "00000000" and flags and ((tonumber(flags, 16) or 0) % 2) == 1 then
+					local d = clean_dev(iface)
+					if d and d ~= "lo" then rf:close(); return d end
+				end
+			end
+		end
+		rf:close()
+	end
+	if util and util.uci_get_path then
+		local ok1, v1 = pcall(util.uci_get_path, "network.wan.device")
+		local d1 = ok1 and clean_dev(v1) or nil
+		if d1 and d1 ~= "lo" then return d1 end
+		local ok2, v2 = pcall(util.uci_get_path, "network.wan.ifname")
+		local d2 = ok2 and clean_dev(v2) or nil
+		if d2 and d2 ~= "lo" then return d2 end
+	end
+	if fs and fs.access and fs.access("/sys/class/net/pppoe-wan") ~= nil then return "pppoe-wan" end
+	return "eth1"
+end
+
 local function default_probe_l2_batch(ips)
 	local valid, seen = {}, {}
 	for _, ip in ipairs(ips or {}) do
@@ -97,12 +147,20 @@ local function default_probe_l2_batch(ips)
 	if #valid == 0 then return {} end
 	local out = "/tmp/zora-arp-probe." .. tostring(nixio.getpid())
 	local qout = shq(out)
+	local lan = detect_lan_dev()
+	local qlan = shq(lan)
 	local lines = { "rm -f " .. qout }
 	for _, ip in ipairs(valid) do
 		local qip = shq(ip)
-		lines[#lines + 1] = string.format(
-			"( (arping -q -I br-lan -f -c 2 -w 2 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
-			qip, qip, qip, qout)
+		if lan == "br-lan" then
+			lines[#lines + 1] = string.format(
+				"( (arping -q -I br-lan -f -c 2 -w 2 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
+				qip, qip, qip, qout)
+		else
+			lines[#lines + 1] = string.format(
+				"( (arping -q -I %s -f -c 2 -w 2 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
+				qlan, qip, qip, qip, qout)
+		end
 	end
 	lines[#lines + 1] = "wait"
 	os.execute(table.concat(lines, "\n"))
@@ -147,7 +205,7 @@ local function read_neigh_map()
 		end
 		raw = tostring(r or "")
 	else
-		raw = sys.exec("ip -4 neigh show dev br-lan 2>/dev/null") or ""
+		raw = sys.exec("ip -4 neigh show dev " .. shq(detect_lan_dev()) .. " 2>/dev/null") or ""
 	end
 	for line in raw:gmatch("[^\n]+") do
 		local ip = line:match("^(%d+%.%d+%.%d+%.%d+)%s+")

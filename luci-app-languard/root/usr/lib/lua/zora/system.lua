@@ -210,7 +210,7 @@ function M.current_version()
 	if type(raw) == "string" then local v = trim(raw); if v ~= "" then return v end end
 	local okv, modv = pcall(require, "zora.version")
 	if okv and type(modv) == "string" then local v = trim(modv); if v ~= "" then return v end end
-	return "3.8.1"
+	return "3.8.2"
 end
 
 local function utf8_trunc(s, maxb)

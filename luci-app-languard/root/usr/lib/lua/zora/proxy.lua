@@ -67,6 +67,8 @@ local function local_http(method, url, headers, body, timeout)
 	if not can_use_native_http() or not is_localhost_url(url) then return nil, nil, false end
 	local ok_req, resp, code = pcall(util.http_request, method, url, headers or {}, body, tonumber(timeout) or 3)
 	if not ok_req or (resp == nil and (code == "no_socket" or code == "not_local")) then return nil, nil, false end
+	-- Transport failure (body == nil): never treat an errno (e.g. 111 ECONNREFUSED) as an HTTP status code
+	if resp == nil then return nil, "000", true end
 	return resp, code, true
 end
 
@@ -121,8 +123,8 @@ end
 M.url_encode = url_encode
 
 local function http_code(url, secret, timeout)
-	local _, code, used = local_http("GET", url, auth_headers(secret), nil, tonumber(timeout) or 1)
-	if used then return status_code_str(code) end
+	local resp, code, used = local_http("GET", url, auth_headers(secret), nil, tonumber(timeout) or 1)
+	if used then return (resp == nil) and "000" or status_code_str(code) end
 	local cmd = string.format("curl -s -m %d %s-o /dev/null -w '%%{http_code}' %s 2>/dev/null",
 		tonumber(timeout) or 1, curl_auth_arg(secret), shq(url))
 	return (trim(exec_cmd(cmd) or "")):match("^(%d%d%d)$") or "000"
@@ -158,7 +160,7 @@ end
 local function put_json(url, secret, body_tbl, timeout)
 	local payload = jsonc.stringify(body_tbl) or "{}"
 	local resp, code, used = local_http("PUT", url, auth_headers(secret, { ["Content-Type"] = "application/json" }), payload, tonumber(timeout) or 3)
-	if used then return status_code_str(code), trim(type(resp) == "string" and resp or "") end
+	if used then return (resp == nil) and "000" or status_code_str(code), trim(type(resp) == "string" and resp or "") end
 
 	local pid = tostring(nixio.getpid())
 	local body_tmp, out_tmp, code_tmp = "/tmp/zora-proxy-req." .. pid .. ".json", "/tmp/zora-proxy-resp." .. pid .. ".txt", "/tmp/zora-proxy-code." .. pid .. ".txt"
@@ -262,8 +264,12 @@ local function split_host_port(addr)
 	return addr, 0
 end
 
+local function is_alive_http_code(code)
+	return code == "200" or code == "401" or code == "403"
+end
+
 local function probe_engine()
-	if http_code("http://127.0.0.1:9527/api/v1/groups", "", 1) ~= "000" then
+	if is_alive_http_code(http_code("http://127.0.0.1:9527/api/v1/groups", "", 1)) then
 		return {
 			engine = "honk", label = "Honk", api = "http://127.0.0.1:9527",
 			clash_api = port_listening_9090() and "http://127.0.0.1:9090" or "",
@@ -275,7 +281,7 @@ local function probe_engine()
 	local oc_port_n = tonumber(uci_get("openclash", "config", "cn_port"))
 	local oc_port = (oc_port_n and oc_port_n >= 1 and oc_port_n <= 65535) and tostring(math.floor(oc_port_n)) or "9090"
 	local oc_secret, oc_base = uci_get("openclash", "config", "dashboard_password"), "http://127.0.0.1:" .. oc_port
-	if http_code(oc_base .. "/proxies", oc_secret, 1) ~= "000"
+	if is_alive_http_code(http_code(oc_base .. "/proxies", oc_secret, 1))
 		and (proc_running_name("clash") or proc_running_substr("openclash") or (oc_en == "1" and fs.access("/etc/init.d/openclash") ~= nil)) then
 		return { engine = "openclash", label = "OpenClash", api = oc_base, clash_api = oc_base, secret = oc_secret, autodirect = false }
 	end
@@ -284,7 +290,8 @@ local function probe_engine()
 		local ctrl, sb_secret = read_singbox_ctrl()
 		if ctrl ~= "" then
 			local sb_base = "http://" .. ctrl
-			if http_code(sb_base .. "/proxies", sb_secret, 1) ~= "000" or http_code(sb_base .. "/version", sb_secret, 1) ~= "000" then
+			if is_alive_http_code(http_code(sb_base .. "/proxies", sb_secret, 1))
+				or is_alive_http_code(http_code(sb_base .. "/version", sb_secret, 1)) then
 				return { engine = "singbox", label = "sing-box", api = sb_base, clash_api = sb_base, secret = sb_secret, autodirect = false }
 			end
 		end
@@ -555,7 +562,7 @@ function M.probe_proxy_latency(info)
 	if nixio and nixio.gettimeofday then s1, us1 = nixio.gettimeofday() end
 	local lresp, lcode, used = local_http("GET", target, auth_headers(info.secret), nil, 2)
 	if used then
-		code = status_code_str(lcode)
+		code = (lresp == nil) and "000" or status_code_str(lcode)
 		if code == "000" then return ret(nil, "代理 API 无响应") end
 		local elapsed = 0.1
 		if s1 and nixio and nixio.gettimeofday then
