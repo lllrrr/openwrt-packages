@@ -9,5 +9,17 @@
 		"depends": {
 			"acl": [ "luci-proto-hysteria-status" ]
 		}
+	},
+
+	"admin/status/realtime/hysteria": {
+		"title": "Hysteria",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "hysteria/realtime"
+		},
+		"depends": {
+			"acl": [ "luci-proto-hysteria-status" ]
+		}
 	}
 }

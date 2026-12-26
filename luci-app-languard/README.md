@@ -401,7 +401,7 @@ flowchart TB
 
 #### 后端 (`zora-core`)
 
-- **主插件与版本**：`/usr/libexec/rpcd/zora.core`（注册 `ubus` 对象 `zora.core`）、`/etc/zora/version`（与 `version.lua` 同步版本字符串 `3.6.0`）。
+- **主插件与版本**：`/usr/libexec/rpcd/zora.core`（注册 `ubus` 对象 `zora.core`）、`/etc/zora/version`（与 `version.lua` 同步版本字符串 `3.6.1`）。
 - **19 个纯 Lua 5.1 核心模块（`root/usr/lib/lua/zora/*.lua`）**：
   - `apps.lua` / `app_presets.lua`：被动应用识别引擎、双层防碰撞 IP 反查、载荷指纹与 101 项预设特征库。
   - `devapps.lua`：单终端应用使用时长与 24h 明细、应用端点透视（`appendpoints`）及跨夜定时双平面封禁渲染。

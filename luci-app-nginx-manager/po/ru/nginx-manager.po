@@ -1723,8 +1723,8 @@ msgstr "Nginx запущен и готов обрабатывать запрос
 msgid "Nginx is running and your first site passed the configuration test. You can add HTTPS certificates or more sites later."
 msgstr "Nginx запущен, и первый сайт прошёл проверку конфигурации. Позже можно добавить HTTPS-сертификаты или другие сайты."
 
-msgid "On the next page, set Server Name and Listening Port, then fill the backend, root, or target field that matches the type."
-msgstr "На следующей странице укажите имя сервера и порт прослушивания, затем заполните поле backend, корневого каталога или цели в зависимости от типа."
+msgid "In the edit dialog, set Server Name and Listening Port, then fill the backend, root, or target field that matches the type."
+msgstr "В окне редактирования укажите имя сервера и порт прослушивания, затем заполните поле backend, корневого каталога или цели в зависимости от типа."
 
 msgid "Open Sites"
 msgstr "Открыть «Сайты»"
@@ -2135,7 +2135,7 @@ msgid "HTTP Redirect Owner"
 msgstr "Этот сайт предоставляет HTTP-перенаправление"
 
 msgid "Use this site as the HTTP→HTTPS entry for the domain when several enabled sites share it and the same redirect port. Only one site can own the redirect."
-msgstr "Используйте этот сайт как точку входа HTTP→HTTPS для домена, если несколько включённых сайтов используют его с тем же портом перенаправления. Владельцем перенаправления может быть только один сайт."
+msgstr "Используйте этот сайт как точку входа HTTP→HTTPS для домена, если несколько включённых сайтов используют его с тем же портом перенаправления. Владельцем перенаправления для этого домена и порта может быть только один сайт."
 
 msgid "Another enabled site owns the HTTP→HTTPS redirect for this domain and port"
 msgstr "Другой включённый сайт владеет перенаправлением HTTP→HTTPS для этого домена и порта"
@@ -2175,3 +2175,12 @@ msgstr "Максимальный возраст HSTS"
 
 msgid "HTTP redirect is handled by another enabled site: %s"
 msgstr "HTTP-перенаправление предоставляет другой включённый сайт: %s"
+
+msgid "Empty = listen on 80. The target uses this site's HTTPS port, and plain HTTP on the HTTPS port is also redirected. Requires an SSL certificate."
+msgstr "Пусто = прослушивать 80. Цель использует HTTPS-порт этого сайта; открытый HTTP на HTTPS-порту также перенаправляется. Требуется SSL-сертификат."
+
+msgid "Custom Directives"
+msgstr "Пользовательские директивы"
+
+msgid "Proxy"
+msgstr "Прокси"

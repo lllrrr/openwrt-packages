@@ -2,36 +2,141 @@
 'require view';
 'require poll';
 'require dom';
+'require ui';
 'require hysteria as hy';
 
 /* The detail behind the one line the interface list shows.
  *
- * Read-only, deliberately. A per-link reconnect is trivial for a member and
- * rebuilds the entire interface for the holder, and which link is which changes
- * from minute to minute -- the pool hands servers out at dial time and the
- * process holding the device is whichever one claimed a slot first. A button
- * whose blast radius depends on unstated runtime state is not a button. */
+ * Read-only for the links, deliberately. A per-link reconnect is trivial for a
+ * member and rebuilds the entire interface for the holder, and which link is
+ * which changes from minute to minute -- the pool hands servers out at dial time
+ * and the process holding the device is whichever one claimed a slot first. A
+ * button whose blast radius depends on unstated runtime state is not a button.
+ *
+ * The one action on the page belongs to the uplinks and not to the links: it
+ * asks connectivityd to measure again, which changes nothing on any link. */
 
-function duration(s) {
-	if (typeof s != 'number' || s < 0)
-		return '-';
-	if (s >= 86400)
-		return '%dd %dh'.format(s / 86400, (s % 86400) / 3600);
-	if (s >= 3600)
-		return '%dh %dm'.format(s / 3600, (s % 3600) / 60);
-	if (s >= 60)
-		return '%dm %ds'.format(s / 60, s % 60);
-	return '%ds'.format(s);
+/**
+ * @typedef {Object} ConnRow
+ * @property {?string} name Name of the uplink, null for the rollup over every uplink.
+ * @property {Element} node The table row.
+ * @property {Element} device Cell for the device.
+ * @property {Element} state Cell for the state.
+ * @property {Element} reason Cell for the reason.
+ * @property {Element} age Cell for the time in this state.
+ * @property {Element} v4 Cell for the IPv4 state.
+ * @property {Element} v6 Cell for the IPv6 state.
+ * @property {Element} action Cell that holds the re-check control.
+ * @property {?Element} button The re-check button, null when this login may not use it.
+ * @property {?string} label The text the action cell shows now, null before the first draw.
+ */
+
+/**
+ * @typedef {Object} ConnPanel
+ * @property {Element} node The section.
+ * @property {Element} notice Holder of the state text of the section.
+ * @property {Element} wrap Holder of the table.
+ * @property {Element} table The table of uplinks.
+ * @property {Element} header The heading row of the table.
+ * @property {Element} result Holder of the result of the last re-check.
+ * @property {Object<string, ConnRow>} rows Rows by key.
+ * @property {?string} keys The keys of the rows now in the table, joined; null when the table holds no row.
+ * @property {?ConnReply} last The last good answer.
+ * @property {?ConnReply} current The newest answer, good or failed; null before the first one.
+ * @property {?boolean} may Whether this login may start a re-check; null when not known.
+ * @property {boolean} busy True while a re-check request runs.
+ * @property {?string} target The uplink of the running re-check request, null for every uplink.
+ * @property {function(): Promise<void>} refresh Fetches and draws the page again.
+ */
+
+/**
+ * @typedef {Object} Card
+ * @property {Element} node The section of one interface.
+ * @property {Element} device Holder of the device name.
+ * @property {Element} banner Holder of the verdict.
+ * @property {Element} meta Holder of the MTU and IPv6 lines.
+ * @property {Element} totals Holder of the interface counters.
+ * @property {Element} link Holder of the link to the graphs.
+ * @property {Element} empty Holder of the text shown in place of the table.
+ * @property {Element} wrap Holder of the table.
+ * @property {Element} table The table of links.
+ * @property {Element} header The heading row of the table.
+ * @property {Element} notes Holder of the footnotes.
+ */
+
+/**
+ * @typedef {Object} Page
+ * @property {Element} fault Holder of the text for a failure in the page's own code.
+ * @property {Element} notice Holder of the text for a failed status call.
+ * @property {Element} holder Holder of the cards, or of the text shown in their place.
+ * @property {Object<string, Card>} cards Cards by interface name.
+ * @property {?string} names The names of the cards now on the page, joined; null before the first answer.
+ * @property {?HyStatusReply} last The last good status answer.
+ * @property {?string} url Address of the graphs tab, null when this login cannot open it.
+ * @property {ConnPanel} conn The connectivity section.
+ */
+
+/**
+ * A byte count, or the words for a figure that the link did not publish.
+ *
+ * The difference from a zero is the whole point: zero is the claim that this
+ * server carried nothing, which is a fault. No figure at all is what a link that
+ * never came up reports, and the state column beside it already says why.
+ *
+ * @param {*} n
+ * @returns {string}
+ */
+function bytes(n) {
+	return (typeof n == 'number' && isFinite(n)) ? hy.fmtBytes(n) : hy.NOT_KNOWN;
 }
 
-/* A byte count, or a dash where the link published none.
+/**
+ * @param {string} cls "info", "warning" or "danger".
+ * @param {string} head Headline.
+ * @param {string[]} lines Sentences under the headline.
+ * @returns {Element}
+ */
+function alertBox(cls, head, lines) {
+	var children = [ E('strong', {}, [ head ]) ];
+
+	lines.forEach(function(line) {
+		children.push(E('br'));
+		children.push(line);
+	});
+
+	return E('div', { 'class': 'alert-message ' + cls }, children);
+}
+
+/**
+ * What connectivityd says now about the uplink that a gated interface follows.
  *
- * A dash rather than a zero, and the difference is the whole point: zero is the
- * claim that this server carried nothing, which is a fault. No figure at all is
- * what a link that never came up reports, and the state column beside it already
- * says why. */
-function bytes(n) {
-	return typeof n == 'number' ? hy.fmtBytes(n) : '-';
+ * @param {HyInterface} st An interface whose state is "waiting" or "held".
+ * @param {?ConnReply} conn The newest answer of the daemon, good or failed, or null before the first one.
+ * @returns {?string} One sentence, or null when the newest answer is not a good one to quote.
+ */
+function gateMeasured(st, conn) {
+	var gate = L.isObject(st.gate) ? st.gate : null, u, advice, text;
+
+	if (!gate || !conn || !conn.ok)
+		return null;
+
+	if (gate.follows == 'any') {
+		advice = hy.connAdvice(conn.doc.global);
+		text = _('connectivityd reports for all uplinks together: %s (%s).').format(hy.connStateText(conn.doc.global), hy.connReasonText(conn.doc.global_reason));
+		return advice ? text + ' ' + advice : text;
+	}
+
+	if (gate.follows != 'uplink' || typeof gate.uplink != 'string')
+		return null;
+
+	u = conn.doc.uplinks.hasOwnProperty(gate.uplink) ? conn.doc.uplinks[gate.uplink] : null;
+
+	if (!L.isObject(u))
+		return _('connectivityd does not measure an uplink with the name %s now.').format(gate.uplink);
+
+	advice = hy.connAdvice(u.state);
+	text = _('connectivityd reports for %s: %s (%s).').format(gate.uplink, hy.connStateText(u.state), hy.connReasonText(u.reason));
+	return advice ? text + ' ' + advice : text;
 }
 
 /* What these two columns are counting, as hover text on every cell.
@@ -56,16 +161,50 @@ var COUNTER_HELP = _('PPP frames this link carried, counted by the process carry
  * the link may well be carrying its full share -- but nobody can tell, and a
  * headline that cannot tell must not say "every configured server is in the
  * bundle". */
-function banner(st) {
+/**
+ * The connectivity dial gate comes before each other verdict of this function.
+ * An interface that the gate keeps down is a down interface for which netifd
+ * has no reason: the reason is the uplink that the gate follows, and the
+ * reader who comes here from the waiting error of the interface page looks for
+ * that uplink. The two gate states stay apart because the way out differs: a
+ * wait in the protocol handler ends when the interface is stopped, and a hold
+ * by the gate does not react to a start of the interface. The notice of the
+ * gate is a warning and not a danger notice, because nothing failed: the dial
+ * is postponed on purpose until the WAN under the interface is known to work.
+ *
+ * @param {HyInterface} st
+ * @param {?ConnReply} conn The newest answer of connectivityd, good or failed, or null before the first one.
+ * @returns {Element}
+ */
+function banner(st, conn) {
 	/* hy.tally rather than st.links_up: that field is the sum of "confirmed in
 	 * the bundle" and "up, membership never settled", and printing the sum under
 	 * the word "carrying" is what made this banner contradict its own table. */
-	var cls = 'info', head, body, t = hy.tally(st), missing;
+	var cls = 'info', head, body, t = hy.tally(st), missing,
+	    state = hy.ifaceState(st), notice, measured;
 
-	if (!st.up) {
+	if (state == 'waiting' || state == 'held') {
+		notice = hy.gateNotice(st);
+		measured = gateMeasured(st, conn);
+
+		return alertBox(notice.cls, notice.head,
+			measured ? notice.lines.concat([ measured ]) : notice.lines);
+	}
+
+	if (state == 'unknown')
+		return alertBox('warning', _('State not known'), [
+			_('The router reported this interface without a state that this page knows. Nothing is said here about its links.')
+		]);
+
+	if (state == 'down') {
 		cls = 'danger';
 		head = _('Interface is down');
-		body = _('No PPP session is established. The interface status page has the reason netifd reported.');
+		body = _('No PPP session is established and the dial gate is not the cause. The interface status page has the reason netifd reported.');
+	}
+	else if (typeof st.links_configured != 'number' || typeof st.servers_ignored != 'number') {
+		cls = 'warning';
+		head = _('Interface is up');
+		body = _('The router did not report how many servers are configured, so this page cannot say if the bundle is complete. The table lists the links that were reported.');
 	}
 	else if (st.bundle_state == 'refused') {
 		cls = 'warning';
@@ -80,6 +219,11 @@ function banner(st) {
 		body = st.servers_ignored > 0
 			? _('Set Multilink PPP to Automatic on this interface to bundle them.')
 			: _('This interface carries one Hysteria 2 server. Add another to bundle them with Multilink PPP.');
+	}
+	else if (st.bundle_state != 'formed' && st.bundle_state != 'down') {
+		cls = 'warning';
+		head = _('Interface is up');
+		body = _('The router did not report a bundle state that this page knows, so nothing is said here about the bundle. The table lists the links that were reported.');
 	}
 	else {
 		missing = Math.max(0, st.links_configured - t.up);
@@ -110,9 +254,7 @@ function banner(st) {
 		}
 	}
 
-	return E('div', { 'class': 'alert-message ' + cls }, [
-		E('strong', {}, head), E('br'), body
-	]);
+	return alertBox(cls, head, [ body ]);
 }
 
 /* The device-owning pppd having no link of its own reads as a fault and is not
@@ -120,11 +262,23 @@ function banner(st) {
  * parks holding the bundle while a supervisor redials that same server as an
  * ordinary member, so capacity comes back without the interface being rebuilt. */
 function footnotes(st) {
-	var notes = [], links = st.links || [], i, holder = false, t = hy.tally(st);
+	var notes = [], links = Array.isArray(st.links) ? st.links : [], i, holder = false, t = hy.tally(st), pin;
 
-	for (i = 0; i < links.length; i++)
+	for (i = 0; i < links.length; i++) {
+		if (!L.isObject(links[i]))
+			continue;
+
 		if (links[i].role == 'holder')
 			holder = true;
+
+		if (typeof links[i].path_mru == 'number')
+			notes.push(_('Slot %s: PPP frames above %d octets do not cross the path of this link in one datagram and are sent as fragments.').format(hy.figure(links[i].slot), links[i].path_mru));
+
+		pin = hy.pinNotice(links[i], st);
+
+		if (pin.missing)
+			notes.push(_('Slot %s: %s').format(hy.figure(links[i].slot), pin.help));
+	}
 
 	if (st.bundle_state == 'formed' && !holder && t.up > 0)
 		notes.push(_('The process holding the interface carries no link of its own right now. This is normal after a reconnect.'));
@@ -163,10 +317,7 @@ function footnotes(st) {
 	if (st.bundle_state == 'formed')
 		notes.push(_('Numbers are positions in the server pool, not priorities. Losing any link costs the same as losing any other.'));
 
-	return notes.length
-		? E('div', { 'class': 'cbi-value-description' },
-			notes.map(function(n) { return E('div', {}, n); }))
-		: E('div');
+	return notes.map(function(n) { return E('div', {}, [ n ]); });
 }
 
 /* Two words the page prints raw and nothing else on the router explains. Which
@@ -179,14 +330,57 @@ var ROLE_HELP = {
 	member: _('An extra link dialled into the same bundle. It contributes bandwidth and nothing else — no address, no routes of its own.')
 };
 
+/* The column headings, in one place: the heading row prints them, and every
+ * cell carries its own as data-title, which is where a narrow screen takes its
+ * label from once the theme has hidden the heading row. */
+var COLUMNS = {
+	slot: '#',
+	server: _('Server'),
+	role: _('Role'),
+	state: _('State'),
+	'for': _('For'),
+	rx: _('RX'),
+	tx: _('TX'),
+	route: _('Route pin'),
+	event: _('Last event')
+};
+
+/**
+ * One row of the links table. Every value from the status document is given to
+ * the DOM as a text node, never as markup.
+ *
+ * The State cell and the For cell do not wrap: a state label on two lines
+ * reads as two states, and a duration that breaks after the hours does not
+ * read as one figure. The table scrolls sideways in its wrapper
+ * (overflow-x:auto).
+ *
+ * @param {HyInterface} st
+ * @param {HyLink} l
+ * @returns {Element}
+ */
 function linkRow(st, l) {
-	var err = l.last_error || {},
+	var err = L.isObject(l.last_error) ? l.last_error : {},
 	    bundled = (st.bundle_state == 'formed'),
-	    note = '-';
+	    pin = hy.pinNotice(l, st),
+	    note = _('none'),
+	    role, roleHelp;
+
+	if (typeof l.role == 'string' && l.role != '') {
+		role = l.role;
+		roleHelp = ROLE_HELP.hasOwnProperty(l.role) ? ROLE_HELP[l.role] : '';
+	}
+	else if (st.multilink === false) {
+		role = _('does not apply');
+		roleHelp = _('This interface is a single link and not a bundle, so its link has no role.');
+	}
+	else {
+		role = hy.NOT_KNOWN;
+		roleHelp = _('The router did not report the role of this link.');
+	}
 
 	if (err.code)
 		note = '%s · %s'.format(hy.reasonText(err.code),
-			typeof err.ago == 'number' ? _('%s ago').format(duration(err.ago)) : _('just now'));
+			typeof err.ago == 'number' ? _('%s ago').format(hy.duration(err.ago)) : _('at a time that is not known'));
 	else if (l.state == 'refused')
 		note = hy.REASONS.MLPPP_JOIN_REFUSED;
 	/* The same column the refusal above uses, for the same reason: it is where
@@ -195,31 +389,30 @@ function linkRow(st, l) {
 		note = _('no join reported on this link\'s pppd log');
 
 	return E('tr', { 'class': 'tr' }, [
-		E('td', { 'class': 'td', 'style': 'width:2em;opacity:0.6' }, String(l.slot)),
-		/* The address in an array rather than as a bare string: LuCI's dom.append
-		 * createTextNode's the items of an array and assigns a lone string to
-		 * innerHTML, so markup in a value would be parsed as markup. Nothing here
-		 * is remote -- a server address comes from this router's own UCI -- but
-		 * the array costs two characters and removes the question. */
-		E('td', { 'class': 'td', 'style': 'white-space:nowrap' },
-			E('code', {}, [l.server || '-'])),
+		E('td', { 'class': 'td', 'style': 'width:2em;opacity:0.6', 'data-title': COLUMNS.slot },
+			[ hy.figure(l.slot) ]),
+		E('td', { 'class': 'td', 'style': 'white-space:nowrap', 'data-title': COLUMNS.server },
+			E('code', {}, [ (typeof l.server == 'string' && l.server != '') ? l.server : hy.NOT_KNOWN ])),
 		E('td', {
 			'class': 'td',
 			'style': 'opacity:0.7',
-			'title': ROLE_HELP[l.role] || ''
-		}, l.role || '-'),
-		/* Both nowrap, now that two more columns compete for the width: "In bundle"
-		 * broken across two lines reads as two states, and "2h 14m" broken after
-		 * the hours reads as a column of gibberish. The table scrolls sideways
-		 * instead -- its wrapper has always been overflow-x:auto. */
-		E('td', { 'class': 'td', 'style': 'white-space:nowrap' }, [
+			'title': roleHelp,
+			'data-title': COLUMNS.role
+		}, [ role ]),
+		E('td', { 'class': 'td', 'style': 'white-space:nowrap', 'data-title': COLUMNS.state }, [
 			E('span', { 'class': 'hy-led hy-' + hy.severity(l.state, bundled) }),
 			' ', hy.stateText(l.state, bundled)
 		]),
-		E('td', { 'class': 'td hy-num' }, duration(l['for'])),
-		E('td', { 'class': 'td hy-num', 'title': COUNTER_HELP }, bytes(l.rx_bytes)),
-		E('td', { 'class': 'td hy-num', 'title': COUNTER_HELP }, bytes(l.tx_bytes)),
-		E('td', { 'class': 'td' }, note)
+		E('td', { 'class': 'td hy-num', 'data-title': COLUMNS['for'] }, [ hy.duration(l['for']) ]),
+		E('td', { 'class': 'td hy-num', 'title': COUNTER_HELP, 'data-title': COLUMNS.rx }, [ bytes(l.rx_bytes) ]),
+		E('td', { 'class': 'td hy-num', 'title': COUNTER_HELP, 'data-title': COLUMNS.tx }, [ bytes(l.tx_bytes) ]),
+		E('td', {
+			'class': 'td',
+			'style': (pin.pinned || pin.missing) ? 'white-space:nowrap' : 'opacity:0.7',
+			'title': pin.help,
+			'data-title': COLUMNS.route
+		}, pin.missing ? [ E('span', { 'class': 'hy-led hy-busy' }), ' ', pin.text ] : [ pin.text ]),
+		E('td', { 'class': 'td', 'data-title': COLUMNS.event }, [ note ])
 	]);
 }
 
@@ -229,9 +422,13 @@ function linkRow(st, l) {
  * kernel statistics. Shown here so that an operator reading per-server figures
  * has the total they belong to on the same screen, rather than having to hold a
  * number in their head across two pages. */
+/**
+ * @param {HyInterface} st
+ * @returns {Element[]} The counter lines; empty for an interface that is not up, which has no device to count on.
+ */
 function interfaceTotals(st) {
-	if (typeof st.rx_bytes != 'number' && typeof st.tx_bytes != 'number')
-		return E('div');
+	if (hy.ifaceState(st) != 'up')
+		return [];
 
 	/* LuCI's own %.2mB rather than hy.fmtBytes, which is the one place on this
 	 * page that delegates. These two figures are the ones a reader will hold up
@@ -241,331 +438,820 @@ function interfaceTotals(st) {
 	 * go through the shared implementation instead, which reproduces this one. */
 	function line(label, b, pkts) {
 		return E('div', {}, [
-			E('strong', {}, label), ': ',
-			typeof b == 'number' ? '%.2mB'.format(b) : '-',
-			typeof pkts == 'number' ? ' (%d %s)'.format(pkts, _('Pkts.')) : ''
+			E('strong', {}, [ label ]), ': ',
+			typeof b == 'number' ? '%.2mB'.format(b) : hy.NOT_KNOWN,
+			' (',
+			typeof pkts == 'number' ? '%d %s'.format(pkts, _('Pkts.')) : _('packets not known'),
+			')'
 		]);
 	}
 
-	return E('div', { 'class': 'cbi-value-description hy-num', 'style': 'opacity:0.9' }, [
+	return [
 		line(_('RX'), st.rx_bytes, st.rx_packets),
 		line(_('TX'), st.tx_bytes, st.tx_packets)
-	]);
+	];
 }
 
-/* --- the stacked per-link graph -------------------------------------------
+/**
+ * The MTU figures, the IPv6 state and the bundle names of one interface.
  *
- * Why this is drawn here rather than fetched from LuCI's Realtime Graphs.
- *
- * That page's data comes from luci-bwc, whose interface sampler is an
- * opendir("/sys/class/net") loop with no plugin interface and no configuration:
- * it can sample a network device and nothing else. A member of a Multilink
- * bundle is not a network device -- it is a channel inside one, absent from
- * /sys/class/net entirely -- so no amount of configuration makes that feed
- * per-link. The bundle appears there and is already graphed correctly; the
- * breakdown below it is the part that has to come from somewhere else.
- *
- * What it comes from is the same ubus document the table above reads. Each
- * link's client publishes the rate series it measured, so the window is drawn
- * from the router's samples rather than from differences between page polls --
- * which is also why it is populated the moment the page opens rather than a
- * minute later, and why a reload does not clear it. */
+ * @param {HyInterface} st
+ * @returns {Element[]} Empty for a document that carries none of these fields.
+ */
+function interfaceMeta(st) {
+	var lines = [], ipv6, stored = '', names = [];
 
-var SVGNS = 'http://www.w3.org/2000/svg';
+	if (!Array.isArray(st.links))
+		return lines;
 
-function SE(tag, attrs, children) {
-	var el = document.createElementNS(SVGNS, tag), k;
+	if (typeof st.mtu_slot == 'number')
+		stored = ' ' + _('(the figure stored by slot %d, server %s)').format(st.mtu_slot,
+			(typeof st.mtu_server == 'string' && st.mtu_server != '') ? st.mtu_server : hy.NOT_KNOWN);
 
-	for (k in (attrs || {}))
-		if (attrs[k] != null)
-			el.setAttribute(k, attrs[k]);
+	lines.push(E('div', {}, [
+		_('Interface MTU asked for: %s').format(hy.figure(st.mtu)),
+		' · ',
+		_('link MRU: %s').format(hy.figure(st.link_mru)) + stored,
+		hy.ifaceState(st) == 'up' ? ' · ' + _('device MTU now: %s').format(hy.figure(st.device_mtu)) : ''
+	]));
 
-	(Array.isArray(children) ? children : children != null ? [children] : [])
-		.forEach(function(c) {
-			el.appendChild(typeof c == 'object' ? c : document.createTextNode(String(c)));
-		});
+	if (typeof st.mtu_pending == 'number')
+		lines.push(E('div', {}, [
+			E('span', { 'class': 'hy-led hy-busy' }), ' ',
+			_('MTU %d is stored for the next bring-up (now %s). A restart of the interface applies it.').format(st.mtu_pending, hy.figure(st.mtu))
+		]));
 
-	return el;
-}
+	ipv6 = hy.ipv6Notice(st);
+	lines.push(E('div', {}, [
+		E('span', { 'class': 'hy-led hy-' + (ipv6.cls == 'unknown' ? 'idle' : ipv6.cls) }), ' ',
+		ipv6.text
+	]));
 
-/* One colour per slot, by position rather than by state.
- *
- * A slot keeps its colour for as long as the interface is up -- the server in
- * slot 2 is the same server from one poll to the next -- so a band that changes
- * height means throughput changed, and never that the legend was reshuffled
- * underneath it. Chosen to stay distinguishable on both LuCI themes; the first
- * three deliberately match the status LEDs above. */
-var LINK_COLOURS = [
-	'#2e7d45', '#1f6fb2', '#96650c', '#7b4ea8',
-	'#a6322d', '#0f7c86', '#8a7300', '#4a4a8a'
-];
-
-function colourOf(i) {
-	return LINK_COLOURS[i % LINK_COLOURS.length];
-}
-
-/* The links that published a usable series, and the window they share.
- *
- * Links are aligned by position from the *end* rather than by any timestamp,
- * because none of them publishes one. Every client writes on the same schedule
- * and the collector reads them all in a single pass, so the newest sample of one
- * link is within a write interval of the newest sample of the next -- a skew of
- * a few seconds on a window of sixty, which is invisible at this scale and is
- * the only alignment available without a shared clock.
- *
- * A link whose step differs is dropped rather than resampled. It cannot happen
- * between links of one bundle, which run the same binary; if it ever does, one
- * band drawn at the wrong time base would be worse than one band missing. */
-function series(st) {
-	var links = st.links || [], i, r, step = 0, len = 0, out = [];
-
-	for (i = 0; i < links.length; i++) {
-		r = hy.rates(links[i]);
-		if (!r.length)
-			continue;
-		if (!step)
-			step = links[i].hist_step_ms;
-		else if (links[i].hist_step_ms != step)
-			continue;
-
-		out.push({ link: links[i], rates: r, colour: colourOf(i) });
-		if (r.length > len)
-			len = r.length;
+	if (st.multilink === true) {
+		names.push(_('bundle %s').format((typeof st.bundle == 'string' && st.bundle != '') ? st.bundle : hy.NOT_KNOWN));
+		names.push(_('endpoint %s').format((typeof st.endpoint == 'string' && st.endpoint != '') ? st.endpoint : hy.NOT_KNOWN));
+		lines.push(E('div', {}, [ names.join(' · ') ]));
 	}
 
-	return { step: step, len: len, links: out };
+	return lines;
 }
 
-/* One link's rate at a position in the shared window, or zero before its series
- * begins. A link that connected thirty seconds ago carried nothing on this
- * bundle before that, so zero is the honest value rather than a gap. */
-function valueAt(e, p, len, dir) {
-	var off = len - e.rates.length;
-	return p < off ? 0 : e.rates[p - off][dir];
-}
-
-/* A round number at or above the peak, so the axis label is readable and the
- * scale does not jitter with every poll the way a bare maximum would. */
-function ceiling(v) {
-	var mag, n;
-
-	if (!(v > 0))
-		return 1;
-
-	mag = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
-	n = v / mag;
-	n = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
-	return n * mag;
-}
-
-/* The chart itself: one filled band per link, stacked, so the outline is the
- * bundle's throughput and each band is one server's share of it.
+/* --- the link to the graphs ------------------------------------------------
  *
- * Stacked rather than overlaid, which is the one decision here that changes what
- * the picture means. Overlaid bands answer "how fast is this link", which the
- * table already answers; stacked, the top edge is the bundle and the question it
- * answers is the one this page exists for -- whether the throughput is coming
- * from every server or from one.
+ * The stacked per-server graphs are at Status -> Realtime Graphs -> Hysteria,
+ * beside the Bandwidth tab that graphs the same interface's bundle, which is
+ * where somebody looking for a throughput picture looks first -- and where the
+ * graph gets the full width of the page.
  *
- * preserveAspectRatio="none" so the SVG stretches to whatever width the theme
- * gives it. Nothing inside is stroked and no text lives in here, so there is
- * nothing for the non-uniform scale to distort; the labels are HTML alongside. */
-function chart(s, dir) {
-	var W = 600, H = 110, i, p, len = s.len,
-	    totals = [], peak = 0, scale, below = [], bands = [], grid = [];
+ * This page has everything that is not a graph. The banner is the verdict, the
+ * table is the follow-up and the footnotes explain the vocabulary; none of that
+ * is better for having a picture next to it.
+ */
 
-	for (p = 0; p < len; p++) {
-		totals[p] = 0;
-		below[p] = 0;
-		for (i = 0; i < s.links.length; i++)
-			totals[p] += valueAt(s.links[i], p, len, dir);
-		if (totals[p] > peak)
-			peak = totals[p];
+var REALTIME_PATH = [ 'admin', 'status', 'realtime', 'hysteria' ];
+
+/* The longest the page waits for the menu tree before it draws without the
+ * link to the graphs. */
+var MENU_LIMIT_MS = 5000;
+
+/* The URL of that tab, or null when this session would be refused it.
+ *
+ * Not the same question as whether this page is reachable, which is what makes
+ * the check necessary rather than defensive. This page depends on
+ * luci-proto-hysteria-status alone; the tab sits under admin/status/realtime,
+ * and the dispatcher accumulates the ACL groups of every node along a path
+ * before it decides, so reaching the tab also needs luci-mod-status-realtime.
+ * An operator granted the Hysteria group and not that one can read this page
+ * perfectly well and would follow the link straight into a 403.
+ *
+ * Which is why every node on the path is tested and not just the leaf: the
+ * "satisfied" flag on a node comes from that node's own depends.acl, so the leaf
+ * reads satisfied while the parent that also gates it does not. This walk is the
+ * same accumulation the dispatcher performs.
+ */
+function realtimeUrl(menu) {
+	var node = menu, i;
+
+	for (i = 0; i < REALTIME_PATH.length; i++) {
+		node = (L.isObject(node) && L.isObject(node.children))
+			? node.children[REALTIME_PATH[i]] : null;
+
+		if (!L.isObject(node) || !node.satisfied)
+			return null;
 	}
 
-	/* Two different numbers, and reporting the wrong one is how a graph lies
-	 * quietly. The axis is drawn against a round figure at or above the peak, so
-	 * the picture does not rescale on every poll; the figure printed beside it is
-	 * the peak itself, because that is what the reader is being told. */
-	scale = ceiling(peak);
+	return L.url.apply(L, REALTIME_PATH);
+}
 
-	/* With one sample there is no interval to plot across, and a polygon whose
-	 * points all share an x is an empty chart beside a legend reporting a live
-	 * rate. Drawn as a flat band spanning the width instead: one sample really
-	 * does describe the whole of the window it is the only measurement of. */
-	function x(p) {
-		return len > 1 ? (p * W / (len - 1)).toFixed(1) : (p ? W : 0);
-	}
+/**
+ * The link to the graphs, for an interface that is up. An interface that is
+ * not up has nothing to plot, and a link from its card would lead to a pane
+ * that says so.
+ *
+ * @param {HyInterface} st
+ * @param {?string} url Address of the graphs tab, null when this login cannot open it.
+ * @returns {Element[]}
+ */
+function graphLink(st, url) {
+	if (!url || hy.ifaceState(st) != 'up')
+		return [];
 
-	function y(v) {
-		return (H - v * H / scale).toFixed(1);
-	}
+	return [
+		E('a', { 'href': url }, [ _('Per-server bandwidth graphs') ]),
+		' ',
+		E('span', { 'style': 'opacity:0.6' },
+			[ _('(under Realtime Graphs, one stacked band per server)') ])
+	];
+}
 
-	for (i = 0; i < s.links.length; i++) {
-		var top = [], bottom = [], v;
+/**
+ * @param {string[]} labels Heading of each column.
+ * @param {Object<string, boolean>} numeric Headings of the columns that hold figures.
+ * @returns {Element} The heading row of a table.
+ */
+function headingRow(labels, numeric) {
+	return E('tr', { 'class': 'tr table-titles' }, labels.map(function(label) {
+		return E('th', { 'class': numeric.hasOwnProperty(label) ? 'th hy-num' : 'th' }, [ label ]);
+	}));
+}
 
-		for (p = 0; p < len; p++) {
-			v = valueAt(s.links[i], p, len, dir);
-			top.push(x(p) + ',' + y(below[p] + v));
-			bottom.unshift(x(p) + ',' + y(below[p]));
-			if (len == 1) {
-				/* The same sample again at the far edge, so the band has width. */
-				top.push(W + ',' + y(below[p] + v));
-				bottom.unshift(W + ',' + y(below[p]));
-			}
-			below[p] += v;
-		}
+/**
+ * Replaces the rows under the heading row. The table node itself stays in the
+ * document, so the sideways scroll position of its wrapper survives a refresh.
+ *
+ * @param {Element} table
+ * @param {Element} header The heading row, which stays.
+ * @param {Element[]} rows
+ */
+function setRows(table, header, rows) {
+	while (table.lastChild && table.lastChild !== header)
+		table.removeChild(table.lastChild);
 
-		bands.push(SE('polygon', {
-			points: top.concat(bottom).join(' '),
-			fill: s.links[i].colour,
-			'fill-opacity': '0.55'
-		}));
-	}
+	rows.forEach(function(row) { table.appendChild(row); });
+}
 
-	for (p = 1; p < 4; p++)
-		grid.push(SE('line', {
-			x1: 0, x2: W, y1: (p * H / 4).toFixed(1), y2: (p * H / 4).toFixed(1),
-			stroke: 'currentColor', 'stroke-opacity': '0.15', 'stroke-width': '1',
-			'vector-effect': 'non-scaling-stroke'
-		}));
+/**
+ * @param {*} e What was thrown.
+ * @returns {string}
+ */
+function thrownText(e) {
+	return (e != null && e.message != null) ? String(e.message) : String(e);
+}
 
-	return {
-		peak: peak,
-		svg: SE('svg', {
-			viewBox: '0 0 ' + W + ' ' + H,
-			preserveAspectRatio: 'none',
-			width: '100%', height: H,
-			style: 'display:block;border:1px solid rgba(128,128,128,0.3);border-radius:3px'
-		}, grid.concat(bands))
+/**
+ * @param {string} text
+ * @returns {Element} A line that shows work in progress.
+ */
+function progress(text) {
+	return E('p', {}, [ E('em', { 'class': 'spinning' }, [ text ]) ]);
+}
+
+/**
+ * The frame of one interface card. The nodes are made one time and filled on
+ * every refresh, so a refresh does not move the page under the reader.
+ *
+ * @param {string} name Name of the interface.
+ * @returns {Card}
+ */
+function newCard(name) {
+	var numeric = {}, c;
+
+	numeric[COLUMNS['for']] = true;
+	numeric[COLUMNS.rx] = true;
+	numeric[COLUMNS.tx] = true;
+
+	c = {
+		device: E('small', { 'style': 'opacity:0.6' }),
+		banner: E('div'),
+		meta: E('div', { 'class': 'cbi-value-description', 'style': 'opacity:0.85' }),
+		totals: E('div', { 'class': 'cbi-value-description hy-num', 'style': 'opacity:0.9' }),
+		link: E('div', { 'class': 'cbi-value-description' }),
+		empty: E('div', { 'class': 'cbi-value-description' }),
+		header: headingRow([
+			COLUMNS.slot, COLUMNS.server, COLUMNS.role, COLUMNS.state, COLUMNS['for'],
+			COLUMNS.rx, COLUMNS.tx, COLUMNS.route, COLUMNS.event
+		], numeric),
+		notes: E('div', { 'class': 'cbi-value-description' })
 	};
-}
 
-/* One direction's chart, with its scale and the window it covers. */
-function chartBlock(s, dir, title) {
-	var c = chart(s, dir), seconds = Math.round(s.len * s.step / 1000);
-
-	return E('div', { 'style': 'flex:1 1 20em;min-width:16em' }, [
-		E('div', { 'class': 'hy-num', 'style': 'display:flex;justify-content:space-between;opacity:0.7' }, [
-			E('strong', {}, title),
-			E('span', {}, _('peak %s').format(hy.fmtRate(c.peak, 1)))
-		]),
-		c.svg,
-		E('div', { 'style': 'opacity:0.55;font-size:90%' },
-			_('last %d seconds').format(seconds))
+	c.table = E('table', { 'class': 'table' }, [ c.header ]);
+	c.wrap = E('div', { 'style': 'overflow-x:auto' }, [ c.table ]);
+	c.node = E('div', { 'class': 'cbi-section' }, [
+		E('h3', {}, [ name, ' ', c.device ]),
+		c.banner, c.meta, c.totals, c.link, c.empty, c.wrap, c.notes
 	]);
+
+	return c;
 }
 
-/* Which band is which, and what each is carrying right now.
+/**
+ * Fills one card from the newest document of its interface.
  *
- * The current figure is the newest sample rather than an average over the
- * window, so it answers the same question the colour band's right-hand edge
- * does. A link that has just stopped reads zero here while its band still shows
- * the minute it carried, which is the correct pair of statements. */
-function legend(s) {
-	return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:0.25em 1.5em;margin-top:0.5em' },
-		s.links.map(function(e) {
-			var last = e.rates[e.rates.length - 1];
+ * The table is absent for a document with no links array: an interface that
+ * the dial gate keeps down was never set up, so nothing is known about its
+ * servers, and the banner has said the whole of what is known.
+ *
+ * @param {Card} c
+ * @param {HyInterface} st
+ * @param {?ConnReply} conn The newest answer of connectivityd, or null.
+ * @param {?string} url Address of the graphs tab.
+ */
+function updateCard(c, st, conn, url) {
+	var all = Array.isArray(st.links) ? st.links : null,
+	    links = (all === null) ? null : all.filter(function(l) { return L.isObject(l); }),
+	    unread = (all === null || links.length == all.length)
+	    	? []
+	    	: [ _('%d of the %d entries of the link list of this interface are not link documents, so they could not be read and are not shown.').format(all.length - links.length, all.length) ];
 
-			return E('span', { 'class': 'hy-num', 'style': 'display:inline-flex;align-items:center;gap:0.4em' }, [
-				E('span', {
-					'style': 'width:10px;height:10px;border-radius:2px;background:' +
-						e.colour + ';opacity:0.75'
-				}),
-				E('code', {}, [e.link.server || _('server %d').format(e.link.slot)]),
-				E('span', { 'style': 'opacity:0.7' }, '↓ ' + hy.fmtRate(last.rx, 1)),
-				E('span', { 'style': 'opacity:0.7' }, '↑ ' + hy.fmtRate(last.tx, 1))
-			]);
-		}));
+	dom.content(c.device, (typeof st.device == 'string' && st.device != '') ? [ '— ' + st.device ] : []);
+	dom.content(c.banner, [ banner(st, conn) ]);
+	dom.content(c.meta, interfaceMeta(st));
+	dom.content(c.totals, interfaceTotals(st));
+	dom.content(c.link, graphLink(st, url));
+
+	if (links === null || !links.length) {
+		setRows(c.table, c.header, []);
+		c.wrap.style.display = 'none';
+
+		if (links === null)
+			dom.content(c.empty, []);
+		else if (unread.length)
+			dom.content(c.empty, unread);
+		else
+			dom.content(c.empty, [ _('The router reports no server link for this interface.') ]);
+
+		dom.content(c.notes, []);
+		return;
+	}
+
+	c.wrap.style.display = '';
+	dom.content(c.empty, unread);
+	setRows(c.table, c.header, links.map(function(l) { return linkRow(st, l); }));
+	dom.content(c.notes, footnotes(st));
 }
 
-function graphs(st) {
-	var s = series(st), split = s.links.length > 1;
+/**
+ * Brings the cards up to date with the last good status answer.
+ *
+ * @param {Page} page
+ */
+function drawCards(page) {
+	var map = page.last.map, names = Object.keys(map).sort(), key = names.join(' ');
 
-	/* Nothing to draw is the ordinary state of a bundle that is down, and an
-	 * empty pair of axes reads as "no traffic" rather than "no measurement".
-	 * The banner above has already said which. */
-	if (!s.len || !s.links.length)
-		return E('div');
+	Object.keys(page.cards).forEach(function(n) {
+		if (!map.hasOwnProperty(n))
+			delete page.cards[n];
+	});
 
-	return E('div', { 'style': 'margin:0.75em 0' }, [
-		E('div', { 'style': 'display:flex;gap:1.5em;flex-wrap:wrap' }, [
-			/* "by server" only where there is more than one, because with a single
-			 * link the phrase promises a breakdown that the picture does not have
-			 * and the reader would go looking for. */
-			chartBlock(s, 'rx', split ? _('Download, by server') : _('Download')),
-			chartBlock(s, 'tx', split ? _('Upload, by server') : _('Upload'))
-		]),
-		/* One band needs no key: the table below already names the server, and a
-		 * legend of one is a colour swatch beside the only thing it could mean. */
-		split ? legend(s) : E('div')
-	]);
+	if (!names.length) {
+		page.names = null;
+		dom.content(page.holder, [ E('p', {}, [
+			_('No Hysteria 2 interface is set up, waiting to dial or held by the dial gate. Bring one up from Network → Interfaces.')
+		]) ]);
+		return;
+	}
+
+	names.forEach(function(n) {
+		if (!page.cards.hasOwnProperty(n))
+			page.cards[n] = newCard(n);
+
+		updateCard(page.cards[n], map[n], page.conn.current, page.url);
+	});
+
+	if (page.names !== key) {
+		dom.content(page.holder, names.map(function(n) { return page.cards[n].node; }));
+		page.names = key;
+	}
 }
 
-function card(st) {
-	var links = st.links || [];
+/**
+ * Draws the cards. When the draw throws while no card is on the page, the
+ * holder gets a text that says so in place of the text it has. The throw goes
+ * on to the caller in each case.
+ *
+ * @param {Page} page
+ */
+function drawCardsOrSay(page) {
+	try {
+		drawCards(page);
+	}
+	catch (e) {
+		if (page.names === null)
+			dom.content(page.holder, [ E('p', {}, [
+				_('The router gave a link status and this page could not draw it: %s').format(thrownText(e))
+			]) ]);
 
-	return E('div', { 'class': 'cbi-section' }, [
-		E('h3', {}, [
-			st['interface'],
-			st.device ? E('small', { 'style': 'opacity:0.6' }, ' — ' + st.device) : ''
-		]),
-		banner(st),
-		E('div', { 'class': 'cbi-value-description', 'style': 'opacity:0.7' }, [
-			st.mtu ? _('MTU %d').format(st.mtu) : '',
-			st.bundle ? ' · ' + _('bundle %s').format(st.bundle) : '',
-			st.endpoint ? ' · ' + _('endpoint %s').format(st.endpoint) : ''
-		]),
-		interfaceTotals(st),
-		graphs(st),
-		E('div', { 'style': 'overflow-x:auto' }, E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, '#'),
-				E('th', { 'class': 'th' }, _('Server')),
-				E('th', { 'class': 'th' }, _('Role')),
-				E('th', { 'class': 'th' }, _('State')),
-				E('th', { 'class': 'th' }, _('For')),
-				E('th', { 'class': 'th hy-num' }, _('RX')),
-				E('th', { 'class': 'th hy-num' }, _('TX')),
-				E('th', { 'class': 'th' }, _('Last event'))
-			])
-		].concat(links.map(function(l) { return linkRow(st, l); })))),
-		footnotes(st)
-	]);
+		throw e;
+	}
 }
 
-function body(map) {
-	var names = Object.keys(map || {}).sort();
+/**
+ * Shows one status answer: the cards for a good one, and for a failed one a
+ * notice above the cards of the last good answer.
+ *
+ * @param {Page} page
+ * @param {HyStatusReply} reply
+ */
+function paintStatus(page, reply) {
+	if (reply.ok) {
+		page.last = reply;
+		dom.content(page.notice, []);
+		drawCardsOrSay(page);
+		return;
+	}
 
-	if (!names.length)
-		return E('div', { 'class': 'cbi-section' }, [
-			E('p', {}, _('No Hysteria 2 interface is running. Bring one up from Network → Interfaces.'))
+	dom.content(page.notice, [ alertBox('warning', _('The link status could not be read'), [
+		hy.staleText(reply.fault, page.last ? page.last.at : null)
+	]) ]);
+
+	if (page.last) {
+		drawCardsOrSay(page);
+		return;
+	}
+
+	page.names = null;
+	dom.content(page.holder, [ E('p', {}, [ _('There is no link status to show, because the router has not given one.') ]) ]);
+}
+
+var CONN_COLUMNS = {
+	uplink: _('Uplink'),
+	device: _('Device'),
+	state: _('State'),
+	reason: _('Reason'),
+	age: _('In this state for'),
+	v4: _('IPv4'),
+	v6: _('IPv6'),
+	action: _('Re-check')
+};
+
+/**
+ * The result of a re-check request, for the operator. Only a request that the
+ * router refused ("absent" and "denied") is said not to have started: after
+ * each other fault the daemon can have started the check.
+ *
+ * @param {ConnRecheckReply} reply
+ * @param {?string} name Name of the uplink the request was for, null for every uplink.
+ * @returns {Element}
+ */
+function recheckResult(reply, name) {
+	var started = false;
+
+	if (!reply.ok && (reply.fault.kind == 'absent' || reply.fault.kind == 'denied'))
+		return alertBox('danger', _('The re-check did not start'), [ reply.fault.text ]);
+
+	if (!reply.ok)
+		return alertBox('danger', _('No usable answer to the re-check request'), [
+			reply.fault.text,
+			_('It is not known if a check started; the table shows "checking now" if it did.')
 		]);
 
-	return E('div', {}, names.map(function(n) { return card(map[n]); }));
+	if (!reply.results.length)
+		return alertBox('warning', _('Re-check request answered at %s').format(hy.clock(reply.at)), [
+			name == null
+				? _('connectivityd has no uplink to check.')
+				: _('connectivityd does not measure an uplink with the name %s now.').format(name)
+		]);
+
+	reply.results.forEach(function(r) {
+		if (L.isObject(r) && r.ok === true)
+			started = true;
+	});
+
+	return alertBox(started ? 'info' : 'warning',
+		_('Re-check request answered at %s').format(hy.clock(reply.at)),
+		reply.results.map(hy.recheckText).concat(started
+			? [ _('The table shows the new state when the check has finished.') ]
+			: [ _('No new check started.') ]));
+}
+
+/**
+ * Starts a re-check. The controls are disabled and a progress line shows at
+ * once; the result replaces the progress line.
+ *
+ * @param {ConnPanel} panel
+ * @param {?string} name Name of one uplink, or null for every uplink.
+ */
+function startRecheck(panel, name) {
+	function failed(e) {
+		panel.busy = false;
+		dom.content(panel.result, [ alertBox('danger', _('The re-check failed in the code of this page'), [ thrownText(e) ]) ]);
+
+		try {
+			drawConn(panel);
+		}
+		catch (e2) {
+			panel.rows = {};
+			panel.keys = null;
+		}
+	}
+
+	if (panel.busy)
+		return;
+
+	try {
+		panel.busy = true;
+		panel.target = name;
+		dom.content(panel.result, [ progress(name == null
+			? _('Asking connectivityd to check every uplink again…')
+			: _('Asking connectivityd to check %s again…').format(name)) ]);
+		drawConn(panel);
+
+		hy.recheck(name).then(function(reply) {
+			panel.busy = false;
+			dom.content(panel.result, [ recheckResult(reply, name) ]);
+			drawConn(panel);
+			return panel.refresh();
+		}).catch(failed);
+	}
+	catch (e) {
+		failed(e);
+	}
+}
+
+/**
+ * @param {ConnPanel} panel
+ * @param {?string} name Name of the uplink, null for the rollup over every uplink.
+ * @returns {ConnRow}
+ */
+function newConnRow(panel, name) {
+	var r = {
+		name: name,
+		device: E('td', { 'class': 'td', 'data-title': CONN_COLUMNS.device }),
+		state: E('td', { 'class': 'td', 'style': 'white-space:nowrap', 'data-title': CONN_COLUMNS.state }),
+		reason: E('td', { 'class': 'td', 'data-title': CONN_COLUMNS.reason }),
+		age: E('td', { 'class': 'td hy-num', 'data-title': CONN_COLUMNS.age }),
+		v4: E('td', { 'class': 'td', 'data-title': CONN_COLUMNS.v4 }),
+		v6: E('td', { 'class': 'td', 'data-title': CONN_COLUMNS.v6 }),
+		action: E('td', { 'class': 'td', 'data-title': CONN_COLUMNS.action }),
+		button: null,
+		label: null
+	};
+
+	r.node = E('tr', { 'class': 'tr' }, [
+		E('td', { 'class': 'td', 'data-title': CONN_COLUMNS.uplink },
+			name == null ? [ E('strong', {}, [ _('All uplinks together') ]) ] : [ E('code', {}, [ name ]) ]),
+		r.device, r.state, r.reason, r.age, r.v4, r.v6, r.action
+	]);
+
+	return r;
+}
+
+/**
+ * Draws the re-check control of one row: a button, disabled while a request
+ * runs, or a sentence for a login that may not start a re-check.
+ *
+ * @param {ConnPanel} panel
+ * @param {ConnRow} r
+ */
+function drawAction(panel, r) {
+	var label;
+
+	if (panel.may === false) {
+		if (r.button !== null || r.label === null) {
+			r.button = null;
+			r.label = _('not permitted for this login');
+			dom.content(r.action, [ r.label ]);
+		}
+		return;
+	}
+
+	if (r.button === null) {
+		r.button = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function(ev) {
+				ev.preventDefault();
+				startRecheck(panel, r.name);
+			}
+		}, [ '' ]);
+		r.label = null;
+		dom.content(r.action, [ r.button ]);
+	}
+
+	label = (panel.busy && panel.target === r.name)
+		? _('Checking…')
+		: (r.name == null ? _('Check all again') : _('Check again'));
+
+	r.button.disabled = panel.busy;
+
+	if (r.label !== label) {
+		r.label = label;
+		dom.content(r.button, [ label ]);
+	}
+}
+
+/**
+ * @param {*} state State word from connectivityd.
+ * @param {boolean} probing True while a check runs.
+ * @returns {Array<Element|string>} Children for a state cell.
+ */
+function connStateCell(state, probing) {
+	return [
+		E('span', { 'class': 'hy-led hy-' + hy.connSeverity(state) }),
+		' ', hy.connStateText(state),
+		probing ? ' · ' + _('checking now') : ''
+	];
+}
+
+/**
+ * Fills the row of one uplink.
+ *
+ * @param {ConnPanel} panel
+ * @param {ConnRow} r
+ * @param {ConnUplink} u
+ */
+function updateUplinkRow(panel, r, u) {
+	var families = L.isObject(u.families) ? u.families : {},
+	    reason = [ hy.connReasonText(u.reason) ],
+	    advice = hy.connAdvice(u.state);
+
+	if (typeof u.detail == 'string' && u.detail != '')
+		reason.push(' — ' + u.detail);
+
+	if (typeof u.portal_host == 'string' && u.portal_host != '')
+		reason.push(' · ' + _('portal host %s').format(u.portal_host));
+
+	if (advice) {
+		reason.push(E('br'));
+		reason.push(advice);
+	}
+
+	dom.content(r.device, [ (typeof u.device == 'string' && u.device != '') ? u.device : hy.NOT_KNOWN ]);
+	dom.content(r.state, connStateCell(u.state, u.probing === true));
+	dom.content(r.reason, reason);
+	dom.content(r.age, [ hy.duration(u.age) ]);
+	dom.content(r.v4, [ hy.connStateText(families['4']) ]);
+	dom.content(r.v6, [ hy.connStateText(families['6']) ]);
+	drawAction(panel, r);
+}
+
+/**
+ * Fills the row of the rollup over every uplink.
+ *
+ * @param {ConnPanel} panel
+ * @param {ConnRow} r
+ * @param {ConnDocument} doc
+ */
+function updateRollupRow(panel, r, doc) {
+	var advice = hy.connAdvice(doc.global),
+	    reason = [ hy.connReasonText(doc.global_reason) ],
+	    none = _('does not apply');
+
+	if (advice) {
+		reason.push(E('br'));
+		reason.push(advice);
+	}
+
+	dom.content(r.device, [ none ]);
+	dom.content(r.state, connStateCell(doc.global, false));
+	dom.content(r.reason, reason);
+	dom.content(r.age, [ none ]);
+	dom.content(r.v4, [ none ]);
+	dom.content(r.v6, [ none ]);
+	drawAction(panel, r);
+}
+
+/**
+ * Draws the connectivity section from the newest answer of the daemon.
+ *
+ * Five states with five texts: no answer yet, the daemon is not present, the
+ * call failed with nothing to show, the call failed over the last good table,
+ * and the table. A daemon that runs and has no uplink is said in words above
+ * a table that then holds the rollup alone.
+ *
+ * @param {ConnPanel} panel
+ */
+function drawConn(panel) {
+	var cur = panel.current, doc, names, keys, rows = [];
+
+	if (cur === null)
+		return;
+
+	if (!cur.ok && cur.fault.kind == 'absent') {
+		panel.last = null;
+		panel.rows = {};
+		panel.keys = null;
+		setRows(panel.table, panel.header, []);
+		panel.wrap.style.display = 'none';
+		dom.content(panel.notice, [ alertBox('info', _('connectivityd is not present'), [
+			cur.fault.text,
+			_('The Hysteria 2 status on this page does not depend on it.')
+		]) ]);
+		return;
+	}
+
+	if (cur.ok) {
+		panel.last = cur;
+		dom.content(panel.notice, []);
+	}
+	else {
+		dom.content(panel.notice, [ alertBox('warning', _('The uplink states could not be read'), [
+			hy.staleText(cur.fault, panel.last ? panel.last.at : null)
+		]) ]);
+	}
+
+	if (!panel.last) {
+		panel.wrap.style.display = 'none';
+		return;
+	}
+
+	doc = panel.last.doc;
+	names = Object.keys(doc.uplinks).filter(function(n) { return L.isObject(doc.uplinks[n]); }).sort();
+	keys = [ 'rollup' ].concat(names.map(function(n) { return 'uplink ' + n; }));
+
+	Object.keys(panel.rows).forEach(function(k) {
+		if (keys.indexOf(k) < 0)
+			delete panel.rows[k];
+	});
+
+	if (!panel.rows.hasOwnProperty('rollup'))
+		panel.rows.rollup = newConnRow(panel, null);
+
+	updateRollupRow(panel, panel.rows.rollup, doc);
+	rows.push(panel.rows.rollup.node);
+
+	names.forEach(function(n) {
+		var k = 'uplink ' + n;
+
+		if (!panel.rows.hasOwnProperty(k))
+			panel.rows[k] = newConnRow(panel, n);
+
+		updateUplinkRow(panel, panel.rows[k], doc.uplinks[n]);
+		rows.push(panel.rows[k].node);
+	});
+
+	if (cur.ok && !names.length)
+		dom.content(panel.notice, [ E('p', {}, [ _('connectivityd runs and reports no uplink.') ]) ]);
+
+	if (panel.keys !== keys.join('\n')) {
+		setRows(panel.table, panel.header, rows);
+		panel.keys = keys.join('\n');
+	}
+
+	panel.wrap.style.display = '';
+}
+
+/**
+ * Draws the connectivity section. When the draw throws while the table holds
+ * no row, the section gets a text that says so in place of the text it has.
+ * The throw goes on to the caller in each case.
+ *
+ * @param {ConnPanel} panel
+ */
+function drawConnOrSay(panel) {
+	try {
+		drawConn(panel);
+	}
+	catch (e) {
+		if (panel.keys === null) {
+			panel.rows = {};
+			panel.wrap.style.display = 'none';
+			dom.content(panel.notice, [ alertBox('danger', _('The uplink states could not be drawn'), [
+				_('connectivityd gave an answer and this page could not draw it: %s').format(thrownText(e))
+			]) ]);
+		}
+
+		throw e;
+	}
+}
+
+/**
+ * The frame of the connectivity section, in the state "no answer yet".
+ *
+ * @returns {ConnPanel}
+ */
+function newConnPanel() {
+	var numeric = {}, p;
+
+	numeric[CONN_COLUMNS.age] = true;
+
+	p = {
+		notice: E('div', {}, [ progress(_('Loading the uplink states…')) ]),
+		result: E('div'),
+		header: headingRow([
+			CONN_COLUMNS.uplink, CONN_COLUMNS.device, CONN_COLUMNS.state, CONN_COLUMNS.reason,
+			CONN_COLUMNS.age, CONN_COLUMNS.v4, CONN_COLUMNS.v6, CONN_COLUMNS.action
+		], numeric),
+		rows: {},
+		keys: null,
+		last: null,
+		current: null,
+		may: null,
+		busy: false,
+		target: null,
+		refresh: function() { return Promise.resolve(); }
+	};
+
+	p.table = E('table', { 'class': 'table' }, [ p.header ]);
+	p.wrap = E('div', { 'style': 'overflow-x:auto;display:none' }, [ p.table ]);
+	p.node = E('div', { 'class': 'cbi-section' }, [
+		E('h3', {}, [ _('Uplink connectivity') ]),
+		E('div', { 'class': 'cbi-section-descr' }, [
+			_('What connectivityd measured for each WAN of this router. A Hysteria 2 interface with the dial gate on dials when the uplink it follows reads "Internet confirmed", and also when connectivityd reports that it cannot measure that uplink. "Check again" asks the daemon for a new measurement now.')
+		]),
+		p.notice, p.wrap, p.result
+	]);
+
+	return p;
 }
 
 return view.extend({
+	/**
+	 * Loads the menu tree, which is the one thing this page waits for before it
+	 * draws; LuCI has it already from the draw of its own navigation. The tree
+	 * tells if this session can open the graphs tab (realtimeUrl), so that the
+	 * page prints no link that the router refuses. A menu that cannot be read
+	 * (resolveDefault) or that does not come in MENU_LIMIT_MS costs the link and
+	 * nothing else: the content of this page does not depend on the menu, and a
+	 * status page must not fail as a whole because one hyperlink is absent.
+	 *
+	 * @returns {Promise<?Object>} The menu tree, or null when it could not be read in time.
+	 */
 	load: function() {
-		return hy.fetch();
+		return Promise.race([
+			L.resolveDefault(ui.menu.load(), null),
+			new Promise(function(resolve) {
+				setTimeout(function() { resolve(null); }, MENU_LIMIT_MS);
+			})
+		]);
 	},
 
-	render: function(map) {
-		var container = E('div', {}, body(map));
+	/**
+	 * Builds the frame of the page in the state "loading", starts the first
+	 * status call at once and registers the poll. The status is not part of
+	 * load(): a router that does not answer must give a page that says so, and
+	 * not a view that never appears.
+	 *
+	 * The address of the graphs tab is resolved one time, because it cannot
+	 * change without a new session.
+	 *
+	 * The page has a poll of its own and does not use the shared poll of the
+	 * module: the page draws the answer, so the call and the redraw are in the
+	 * same tick, and each tick makes one status call. The interval is three
+	 * seconds, which is the interval at which the clients write their counter
+	 * files and the interval of the realtime graphs of LuCI. A shorter interval
+	 * draws the same samples again; the history window belongs to the router
+	 * and does not depend on this interval.
+	 *
+	 * @param {?Object} menu The menu tree, null when it could not be read.
+	 * @returns {Element}
+	 */
+	render: function(menu) {
+		var page = {
+			fault: E('div'),
+			notice: E('div'),
+			holder: E('div', {}, [ progress(_('Loading the link status…')) ]),
+			cards: {},
+			names: null,
+			last: null,
+			url: realtimeUrl(menu),
+			conn: newConnPanel()
+		}, running = null, tick;
 
-		/* Its own poll rather than the module's shared one: this page renders the
-		 * data instead of reading it out of the cache when asked, so it needs the
-		 * refresh and the redraw in the same tick.
-		 *
-		 * Three seconds rather than the module's five, matching both the rate at
-		 * which the clients rewrite their counter files and the cadence of LuCI's
-		 * own realtime graphs. Polling faster would redraw the same samples; the
-		 * window itself is the router's and does not depend on this interval. */
-		poll.add(function() {
-			return hy.fetch().then(function(next) {
-				dom.content(container, body(next));
+		function report(text) {
+			dom.content(page.fault, text ? [ alertBox('danger', _('This page has a fault'), [ text ]) ] : []);
+		}
+
+		tick = hy.guarded(function() {
+			return Promise.all([ hy.fetch(), hy.connectivity() ]).then(function(answers) {
+				var thrown = [];
+
+				page.conn.current = answers[1];
+
+				try {
+					drawConnOrSay(page.conn);
+				}
+				catch (e) {
+					thrown.push(e);
+				}
+
+				paintStatus(page, answers[0]);
+
+				if (thrown.length)
+					throw thrown[0];
 			});
-		}, 3);
+		}, report);
+
+		function refresh() {
+			if (running === null)
+				running = tick().then(function() { running = null; });
+
+			return running;
+		}
+
+		page.conn.refresh = refresh;
+
+		hy.guarded(function() {
+			return hy.mayRecheck().then(function(may) {
+				page.conn.may = may;
+				drawConnOrSay(page.conn);
+			});
+		}, function(text) {
+			if (text)
+				report(text);
+		})();
+
+		refresh();
+		poll.add(refresh, 3);
 
 		return E('div', {}, [
 			E('style', {}, [
@@ -578,8 +1264,11 @@ return view.extend({
 			]),
 			E('h2', {}, _('Hysteria 2 Links')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Which servers each Hysteria 2 interface is connected to, and how much of the interface\'s traffic each one is carrying. Updates every 3 seconds.')),
-			container
+				[ _('Which servers each Hysteria 2 interface is connected to, how much of the interface\'s traffic each one is carrying, and what an interface that is not up waits for. Asks the router again every 3 seconds.') ]),
+			page.fault,
+			page.notice,
+			page.holder,
+			page.conn.node
 		]);
 	},
 

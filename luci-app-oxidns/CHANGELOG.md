@@ -31,6 +31,11 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.5.1] - 2026-12-26
+
+### Fixed
+- Statistics: the routing-share trend chart now renders its bars properly. `buildTrendSvg()` used LuCI's `E('svg')` helper, which creates HTML-namespace elements that browsers do not paint as SVG; only the axis labels appeared as inline text. It now builds the SVG tree with `document.createElementNS()` and uses theme variables for strokes and fills.
+
 ## [0.5.0] - 2026-12-25
 
 ### Changed

@@ -1,9 +1,18 @@
 {
 	"luci-proto-hysteria-status": {
-		"description": "Read which servers a Hysteria 2 interface is connected to",
+		"description": "Read which servers a Hysteria 2 interface is connected to and what each uplink can reach",
 		"read": {
 			"ubus": {
-				"hysteria": [ "status", "interfaces" ]
+				"hysteria": [ "status", "interfaces" ],
+				"connectivity": [ "list", "status" ]
+			}
+		}
+	},
+	"luci-proto-hysteria-recheck": {
+		"description": "Ask for a new connectivity check of an uplink",
+		"write": {
+			"ubus": {
+				"connectivity": [ "recheck" ]
 			}
 		}
 	}

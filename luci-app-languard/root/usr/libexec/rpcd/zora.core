@@ -2116,11 +2116,21 @@ local function collect_app_stats(now)
 			local dport = nil
 			if f.dst then dport = tonumber(tostring(f.dst):match(":(%d+)$")) end
 			local app, conf = classify_flow(apps, f.network or "tcp", dport, remote_ip, host)
-			if app and conf == "high" then
-				learn_app_ip(app.name, remote_ip)
+			if app then
+				if conf == "high" then learn_app_ip(app.name, remote_ip) end
 				record(st, app.name, dev_ip, delta, conf)
 				devapps_batch[#devapps_batch + 1] = {
 					ip = dev_ip, app = app.name, bytes = delta,
+					host = host or "", dst_ip = remote_ip or "",
+					mode = IDX.is_non_proxy_ob(ob) and "direct" or "proxy",
+					outbound = ob or "",
+				}
+				counted = counted + delta
+			else
+				-- 未命中特征库的流也入账并记录设备明细,便于排查未识别域名/IP 并补特征库
+				record(st, "未识别", dev_ip, delta)
+				devapps_batch[#devapps_batch + 1] = {
+					ip = dev_ip, app = "未识别", bytes = delta,
 					host = host or "", dst_ip = remote_ip or "",
 					mode = IDX.is_non_proxy_ob(ob) and "direct" or "proxy",
 					outbound = ob or "",
@@ -2197,11 +2207,19 @@ local function collect_app_stats(now)
 						host = IDX.ip_alias(apps, remote_ip)
 					end
 					local app, conf = classify_flow(apps, proto, tonumber(dport), remote_ip, host)
-					if app and conf == "high" then
-						learn_app_ip(app.name, remote_ip)
+					if app then
+						if conf == "high" then learn_app_ip(app.name, remote_ip) end
 						record(st, app.name, dev_ip, delta, conf)
 						devapps_batch[#devapps_batch + 1] = {
 							ip = dev_ip, app = app.name, bytes = delta,
+							host = host or "", dst_ip = remote_ip or "",
+							mode = "direct", outbound = "direct",
+						}
+						counted = counted + delta
+					else
+						record(st, "未识别", dev_ip, delta)
+						devapps_batch[#devapps_batch + 1] = {
+							ip = dev_ip, app = "未识别", bytes = delta,
 							host = host or "", dst_ip = remote_ip or "",
 							mode = "direct", outbound = "direct",
 						}
@@ -2406,28 +2424,32 @@ local function render_game_qos(dscp_lines)
 		end
 
 		local function port_expr(set, l4)
-			local list = {}
-			for p in pairs(set) do list[#list + 1] = p end
-			table.sort(list)
-			if #list == 0 then return nil end
-			-- nft 的 dport 支持 a-b 区间和单值
-			local parts = {}
-			for _, p in ipairs(list) do
-				if p:find("-", 1, true) then
-					local lo, hi = p:match("^(%d+)%-(%d+)$")
-					if lo then parts[#parts + 1] = lo .. "-" .. hi end
-				else
-					local n = tonumber(p)
-					if n then parts[#parts + 1] = tostring(n) end
+			-- 端口表达式: 正选 3074 / 27015-27030,反选 !443 / !=443 / !80-100
+			-- 两者可搭配:命中正选且不在反选内;只有反选时表示除这些端口外全部
+			local pos, neg = {}, {}
+			for p in pairs(set) do
+				local negated, body = false, p
+				if body:sub(1, 2) == "!=" then negated, body = true, body:sub(3)
+				elseif body:sub(1, 1) == "!" then negated, body = true, body:sub(2) end
+				local lo, hi = body:match("^(%d+)%-(%d+)$")
+				local part
+				if lo then part = lo .. "-" .. hi
+				elseif tonumber(body) then part = tostring(tonumber(body)) end
+				if part then
+					local target = negated and neg or pos
+					target[#target + 1] = part
 				end
 			end
-			if #parts == 0 then return nil end
-			-- 多值必须用集合语法;裸逗号列表在 nft 里是语法错误
-			if #parts == 1 then
-				return "meta l4proto " .. l4 .. " " .. l4 .. " dport " .. parts[1]
+			if #pos == 0 and #neg == 0 then return nil end
+			table.sort(pos); table.sort(neg)
+			local function set_expr(parts, op)
+				if #parts == 1 then return l4 .. " dport " .. op .. parts[1] end
+				return l4 .. " dport " .. op .. "{ " .. table.concat(parts, ", ") .. " }"
 			end
-			return "meta l4proto " .. l4 .. " " .. l4 .. " dport { " ..
-			       table.concat(parts, ", ") .. " }"
+			local expr = "meta l4proto " .. l4
+			if #pos > 0 then expr = expr .. " " .. set_expr(pos, "") end
+			if #neg > 0 then expr = expr .. " " .. set_expr(neg, "!= ") end
+			return expr
 		end
 
 		-- ---- 按用途分类 --------------------------------------------------
@@ -2493,12 +2515,40 @@ local function render_game_qos(dscp_lines)
 		for _, dev in ipairs(devs) do
 			local ip = normalize_ip(dev.ip or "")
 			if ip then
-				local u = port_expr(udp_ports, "udp")
+				-- 每台设备独立设置: mode/max_len/extra_ports,缺省回退全局值
+				local mode = dev.mode or cfg.mode or "both"
+				local max_len = tonumber(dev.max_len) or tonumber(cfg.max_len) or 512
+				local dev_ports = {}
+				for p in pairs(udp_ports) do dev_ports[p] = true end
+				for _, dp in ipairs(dev.extra_ports or {}) do
+					if dp:sub(1, 1) ~= "!" then dev_ports[dp] = true end
+				end
+				local u = port_expr(dev_ports, "udp")
 				local t = port_expr(tcp_ports, "tcp")
-				if u then
+				-- 识别方式: small=只按包长(加密游戏端口每局变时用), ports=只按游戏端口
+				-- (大包游戏用), both=两者任一命中(默认,兼容两类游戏)
+				if mode ~= "ports" and max_len > 0 then
 					lines[#lines + 1] = string.format(
-						"\t\tip saddr %s %s ip dscp set %s counter comment \"game:udp:%s\"",
+						"\t\tip saddr %s meta l4proto udp meta length < %d ip dscp set %s counter comment \"game:udp:%s\"",
+						ip, max_len, GAME_DSCP, ip)
+				end
+				if mode ~= "small" and u then
+					lines[#lines + 1] = string.format(
+						"\t\tip saddr %s %s ip dscp set %s counter comment \"game:udp-ports:%s\"",
 						ip, u, GAME_DSCP, ip)
+				end
+				-- 反选单独一条:除这些端口外全部优先(如 !80 !443 排除网页/QUIC)
+				if mode ~= "small" then
+					local neg_set = {}
+					for _, dp in ipairs(dev.extra_ports or {}) do
+						if dp:sub(1, 1) == "!" then neg_set[dp] = true end
+					end
+					local ne = port_expr(neg_set, "udp")
+					if ne then
+						lines[#lines + 1] = string.format(
+							"\t\tip saddr %s %s ip dscp set %s counter comment \"game:udp-except:%s\"",
+							ip, ne, GAME_DSCP, ip)
+					end
 				end
 				if t then
 					lines[#lines + 1] = string.format(
@@ -2952,7 +3002,11 @@ function methods.gameqosget()
 	local cfg = load_gameqos()
 	local out_devs = {}
 	for _, d in ipairs(cfg.devices or {}) do
-		out_devs[#out_devs + 1] = { ip = d.ip, name = d.name }
+		local eps = (type(d.extra_ports) == "table") and d.extra_ports or (cfg.extra_ports or {})
+		out_devs[#out_devs + 1] = { ip = d.ip, name = d.name,
+			mode = d.mode or cfg.mode or "both",
+			max_len = tonumber(d.max_len) or tonumber(cfg.max_len) or 512,
+			extra_ports = eps }
 	end
 	-- 统计规则命中
 	local hits = {}
@@ -2974,22 +3028,52 @@ function methods.gameqosset(enabled, devices, extra_ports, interval)
 		cfg.enabled = (enabled == true or enabled == "1" or enabled == 1 or enabled == "true")
 	end
 	if type(devices) == "table" then
-		local clean_devs = {}
+		local clean_devs, seen_ip = {}, {}
 		for _, d in ipairs(devices) do
 			local raw_ip = type(d) == "table" and d.ip or tostring(d)
 			if raw_ip and raw_ip ~= "" then
 				local nip = normalize_ip(raw_ip)
 				if not nip then return err("invalid device IP: " .. tostring(raw_ip)) end
-				clean_devs[#clean_devs + 1] = { ip = nip, name = type(d) == "table" and d.name or nil }
+				if seen_ip[nip] then return err("duplicate device IP: " .. nip) end
+				seen_ip[nip] = true
+				local entry = { ip = nip, name = type(d) == "table" and d.name or nil }
+			if type(d) == "table" then
+				if d.mode == "small" or d.mode == "ports" or d.mode == "both" then entry.mode = d.mode end
+				local ml = tonumber(d.max_len)
+				if ml and ml >= 0 and ml <= 1500 then entry.max_len = math.floor(ml) end
+				local eps = {}
+				local raw_eps = type(d.extra_ports) == "table" and d.extra_ports
+					or (type(d.extra_ports) == "string" and { d.extra_ports } or {})
+				for _, p in ipairs(raw_eps) do
+					for tok in tostring(p):gmatch("[^,%s]+") do
+						local prefix, body = "", tok
+						if body:sub(1, 2) == "!=" then prefix, body = "!", body:sub(3)
+						elseif body:sub(1, 1) == "!" then prefix, body = "!", body:sub(2) end
+						local lo, hi = body:match("^(%d+)%-(%d+)$")
+						if lo and tonumber(lo) >= 1 and tonumber(hi) <= 65535 and tonumber(lo) <= tonumber(hi) then
+							eps[#eps + 1] = prefix .. lo .. "-" .. hi
+						elseif body:match("^%d+$") and tonumber(body) >= 1 and tonumber(body) <= 65535 then
+							eps[#eps + 1] = prefix .. body
+						else
+							return err("invalid port: " .. tok)
+						end
+					end
+				end
+				entry.extra_ports = eps
+			end
+			clean_devs[#clean_devs + 1] = entry
 			end
 		end
 		cfg.devices = clean_devs
 	elseif type(devices) == "string" then
-		local clean_devs = {}
+		local clean_devs, seen_ip = {}, {}
 		for ip in devices:gmatch("[^,%s]+") do
 			local nip = normalize_ip(ip)
 			if not nip then return err("invalid device IP: " .. tostring(ip)) end
-			clean_devs[#clean_devs + 1] = { ip = nip }
+			if not seen_ip[nip] then
+				seen_ip[nip] = true
+				clean_devs[#clean_devs + 1] = { ip = nip }
+			end
 		end
 		cfg.devices = clean_devs
 	end

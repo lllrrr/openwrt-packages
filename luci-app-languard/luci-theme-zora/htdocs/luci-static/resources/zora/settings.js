@@ -320,7 +320,7 @@ return baseclass.extend({
 		var self = Object.create(this);
 		self.opts = opts || {};
 		self.section = normalizeSection(opts && opts.section);
-		self.currentVersion = '3.6.0';
+		self.currentVersion = '3.6.1';
 		self.cache = {
 			devices: [],
 			apps: [],
@@ -414,7 +414,7 @@ return baseclass.extend({
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', 'id': 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.6.0') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', 'id': 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.6.1') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', {
@@ -2059,8 +2059,26 @@ return baseclass.extend({
 		this.qosApps = apps;
 		var devs = q.devices || [];
 
-		var gDevsStr = (g.devices || []).map(function(d) { return d.ip; }).filter(Boolean).join(', ');
-		var gPortsStr = (g.extra_ports || []).join(', ');
+		var gameDevRow = function(d) {
+			d = d || {};
+			var mode = d.mode || 'both';
+			var sel = function(v) { return mode === v ? ' selected' : ''; };
+			var mlDis = (mode === 'ports') ? ' disabled' : '';
+			var ptDis = (mode === 'small') ? ' disabled' : '';
+			return '<div class="zora-game-dev-row">' +
+				'<label class="zora-field"><span>' + esc(L('设备 IP', 'Device IP')) + '</span><input type="text" class="zora-input mono" data-f="ip" value="' + esc(d.ip || '') + '" placeholder="192.168.1.20"></label>' +
+				'<label class="zora-field"><span>' + esc(L('识别方式', 'Matching Mode')) + '</span><select class="zora-select" data-f="mode">' +
+					'<option value="both"' + sel('both') + '>' + esc(L('包长 + 端口', 'Length + Ports')) + '</option>' +
+					'<option value="small"' + sel('small') + '>' + esc(L('仅包长', 'Length only')) + '</option>' +
+					'<option value="ports"' + sel('ports') + '>' + esc(L('仅端口', 'Ports only')) + '</option>' +
+				'</select></label>' +
+				'<label class="zora-field"><span>' + esc(L('小包阈值 (字节)', 'Threshold (bytes)')) + '</span><input type="number" class="zora-input" data-f="maxlen" min="0" max="1500" value="' + esc(d.max_len == null ? 512 : d.max_len) + '"' + mlDis + '></label>' +
+				'<label class="zora-field"><span>' + esc(L('额外 UDP 端口', 'Extra UDP Ports')) + '</span><input type="text" class="zora-input mono" data-f="ports" value="' + esc((d.extra_ports || []).join(', ')) + '" placeholder="3074, 27015-27030"' + ptDis + '></label>' +
+				'<button type="button" class="btn-ghost is-danger-txt" data-del-game-dev>' + esc(L('删除', 'Delete')) + '</button>' +
+			'</div>';
+		};
+		self.gameDevRow = gameDevRow;
+		var gDevRows = (g.devices && g.devices.length ? g.devices : [{}]).map(gameDevRow).join('');
 		var gHits = g.hits || {};
 		var hitTotal = 0;
 		Object.keys(gHits).forEach(function(k) { hitTotal += Number(gHits[k] || 0); });
@@ -2128,19 +2146,17 @@ return baseclass.extend({
 								'<h2 class="card-title">' + esc(L('游戏优先', 'Game UDP')) + '</h2>' +
 								'<span class="badge-pill tabular' + (hitTotal > 0 ? ' is-ok' : '') + '" title="nft chain inet zora_tag post">' + hitTotal + ' packets</span>' +
 							'</div>' +
-							'<p class="zora-card-desc">' + esc(L('直连 UDP 游戏包在 zora_tag (-160) 自动标记 EF/CS5 进入 QoSmate 1:11', 'Tag direct UDP game packets EF/CS5 in zora_tag (-160) for QoSmate 1:11')) + '</p>' +
+							'<p class="zora-card-desc">' + esc(L('每台设备独立设置：包长覆盖端口每局变的加密游戏，端口覆盖大包游戏；写 !80 !443 表示排除这些端口后其余 UDP 全部优先。命中后标记 EF 进入 QoSmate 1:11', 'Per-device settings: length covers rotating-port games, ports cover large-packet games; using !80 !443 prioritizes all other UDP except those ports. Hits are tagged EF for QoSmate 1:11')) + '</p>' +
 						'</div>' +
 						'<button type="button" class="zora-switch" id="zora-q-game-sw" role="switch" aria-checked="' + String(!!g.enabled) + '"></button>' +
 					'</div>' +
 					'<div class="zora-set-stack">' +
-						'<label class="zora-field"><span>' + esc(L('优先设备 IP (逗号分隔，仅对直连 UDP 生效)', 'Priority Device IPs (comma-separated, direct UDP only)')) + '</span><input type="text" class="zora-input mono" id="zora-q-game-devs" value="' + esc(gDevsStr) + '" placeholder="192.168.1.20, 192.168.1.35"></label>' +
+						'<div class="zora-list-stack" id="zora-q-game-devs">' + gDevRows + '</div>' +
 						'<div class="zora-inline-form">' +
-							'<select class="zora-select" id="zora-q-game-pick"><option value="">' + esc(L('快速追加局域网设备 IP…', 'Quick-add LAN device IP...')) + '</option>' + devOpts + '</select>' +
+							'<select class="zora-select" id="zora-q-game-pick"><option value="">' + esc(L('快速追加局域网设备…', 'Quick-add LAN device...')) + '</option>' + devOpts + '</select>' +
+							'<button type="button" class="btn-tactile" id="zora-q-game-add">+ ' + esc(L('添加设备', 'Add Device')) + '</button>' +
 						'</div>' +
-						'<div class="zora-form-grid-2 zora-form-grid-2-1" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr);">' +
-							'<label class="zora-field"><span>' + esc(L('额外 UDP 端口 (逗号分隔)', 'Extra UDP Ports (comma-separated)')) + '</span><input type="text" class="zora-input mono" id="zora-q-game-ports" value="' + esc(gPortsStr) + '" placeholder="' + esc(L('如: 3074, 27015-27030', 'e.g. 3074, 27015-27030')) + '"></label>' +
-							'<label class="zora-field"><span>' + esc(L('刷新周期 (3-300 秒)', 'Refresh Interval (3-300s)')) + '</span><input type="number" class="zora-input" id="zora-q-game-iv" min="3" max="300" value="' + esc(g.interval || 10) + '"></label>' +
-						'</div>' +
+						'<label class="zora-field"><span>' + esc(L('刷新周期 (3-300 秒)', 'Refresh Interval (3-300s)')) + '</span><input type="number" class="zora-input" id="zora-q-game-iv" min="3" max="300" value="' + esc(g.interval || 10) + '"></label>' +
 						'<div class="zora-btn-row">' +
 							'<button type="button" class="btn-tactile is-primary" id="zora-q-game-save">' + esc(L('保存游戏优先', 'Save Game QoS')) + '</button>' +
 						'</div>' +
@@ -2516,63 +2532,90 @@ return baseclass.extend({
 			});
 		}
 
+		var gDevList = document.getElementById('zora-q-game-devs');
+		var syncGameDevMode = function(row) {
+			if (!row) return;
+			var mEl = row.querySelector('[data-f="mode"]');
+			var mlEl = row.querySelector('[data-f="maxlen"]');
+			var ptEl = row.querySelector('[data-f="ports"]');
+			var mode = mEl ? mEl.value : 'both';
+			if (mlEl) mlEl.disabled = (mode === 'ports');
+			if (ptEl) ptEl.disabled = (mode === 'small');
+		};
+		var bindGameDevRow = function(scope) {
+			(scope || document).querySelectorAll('[data-del-game-dev]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var row = btn.closest('.zora-game-dev-row');
+					if (row) row.remove();
+				});
+			});
+			(scope || document).querySelectorAll('[data-f="mode"]').forEach(function(sel) {
+				sel.addEventListener('change', function() {
+					syncGameDevMode(sel.closest('.zora-game-dev-row'));
+				});
+			});
+		};
+		bindGameDevRow(gDevList);
+		var addGameDev = function(ip) {
+			if (!gDevList || !self.gameDevRow) return;
+			if (ip) {
+				var exists = Array.prototype.some.call(gDevList.querySelectorAll('[data-f="ip"]'), function(inp) {
+					return inp.value.trim() === ip;
+				});
+				if (exists) {
+					toast(L('该设备已在列表中: ', 'Device already listed: ') + ip, 'info');
+					return;
+				}
+			}
+			var tmp = document.createElement('div');
+			tmp.innerHTML = self.gameDevRow({ ip: ip || '' });
+			var row = tmp.firstChild;
+			gDevList.appendChild(row);
+			bindGameDevRow(row);
+		};
 		var gPick = document.getElementById('zora-q-game-pick');
-		var gDevs = document.getElementById('zora-q-game-devs');
-		if (gPick && gDevs) {
+		if (gPick) {
 			gPick.addEventListener('change', function() {
-				var ip = gPick.value;
-				if (!ip) return;
-				var cur = gDevs.value.split(/[\s,]+/).filter(Boolean);
-				if (cur.indexOf(ip) === -1) cur.push(ip);
-				gDevs.value = cur.join(', ');
+				if (!gPick.value) return;
+				addGameDev(gPick.value);
 				gPick.value = '';
 			});
 		}
+		var gAdd = document.getElementById('zora-q-game-add');
+		if (gAdd) gAdd.addEventListener('click', function() { addGameDev(''); });
 
 		var gSave = document.getElementById('zora-q-game-save');
 		if (gSave) {
 			gSave.addEventListener('click', function() {
 				var en = gSw.getAttribute('aria-checked') === 'true' ? '1' : '0';
-				var devsStr = document.getElementById('zora-q-game-devs').value.trim();
-				var portsStr = document.getElementById('zora-q-game-ports').value.trim();
 				var iv = document.getElementById('zora-q-game-iv').value.trim();
-
-				var rawIps = devsStr ? devsStr.split(/[\s,]+/).filter(Boolean) : [];
-				for (var i = 0; i < rawIps.length; i++) {
-					var ip = rawIps[i];
-					if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
+				var devsArr = [];
+				var rows = gDevList ? gDevList.querySelectorAll('.zora-game-dev-row') : [];
+				for (var i = 0; i < rows.length; i++) {
+					var get = function(f) { var el = rows[i].querySelector('[data-f="' + f + '"]'); return el ? el.value.trim() : ''; };
+					var ip = get('ip');
+					if (!ip) continue;
+					if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip) || ip.split('.').some(function(o) { return Number(o) > 255; })) {
 						toast(L('无效的 IPv4 地址: ', 'Invalid IPv4 address: ') + ip, 'danger');
 						return;
 					}
-					var octets = ip.split('.');
-					for (var j = 0; j < 4; j++) {
-						var o = Number(octets[j]);
-						if (o < 0 || o > 255) {
-							toast(L('IPv4 地址段越界 (0-255): ', 'IPv4 octet out of range (0-255): ') + ip, 'danger');
+					var maxLen = get('maxlen');
+					if (!/^\d+$/.test(maxLen) || Number(maxLen) > 1500) {
+						toast(L('小包阈值需为 0-1500 的整数: ', 'Threshold must be an integer 0-1500: ') + ip, 'danger');
+						return;
+					}
+					var rawPorts = get('ports') ? get('ports').split(/[\s,]+/).filter(Boolean) : [];
+					for (var k = 0; k < rawPorts.length; k++) {
+						var pm = rawPorts[k].match(/^!?(?:=)?(\d{1,5})(?:-(\d{1,5}))?$/);
+						if (!pm || Number(pm[1]) < 1 || Number(pm[2] || pm[1]) > 65535 || Number(pm[1]) > Number(pm[2] || pm[1])) {
+							toast(L('UDP 端口范围无效 (1-65535): ', 'Invalid UDP port range (1-65535): ') + rawPorts[k], 'danger');
 							return;
 						}
 					}
+					devsArr.push({ ip: ip, mode: get('mode'), max_len: Number(maxLen), extra_ports: rawPorts });
 				}
-				var devsArr = rawIps.map(function(ip) { return { ip: ip }; });
-
-				var rawPorts = portsStr ? portsStr.split(/[\s,]+/).filter(Boolean) : [];
-				for (var k = 0; k < rawPorts.length; k++) {
-					var pr = rawPorts[k];
-					var pm = pr.match(/^(\d{1,5})(?:-(\d{1,5}))?$/);
-					if (!pm) {
-						toast(L('无效的 UDP 端口或范围: ', 'Invalid UDP port or range: ') + pr, 'danger');
-						return;
-					}
-					var p1 = Number(pm[1]);
-					var p2 = pm[2] !== undefined ? Number(pm[2]) : p1;
-					if (p1 < 1 || p1 > 65535 || p2 < 1 || p2 > 65535 || p1 > p2) {
-						toast(L('UDP 端口范围无效 (1-65535): ', 'Invalid UDP port range (1-65535): ') + pr, 'danger');
-						return;
-					}
-				}
-
 				gSave.disabled = true;
-				zrpc.callGameQosSet(en, devsArr, rawPorts.join(','), iv).then(function() {
+				zrpc.callGameQosSet(en, devsArr, '', iv).then(function() {
 					toast(L('已保存并更新 QoS 标签链', 'Game QoS saved and nft chain updated'), 'ok');
 					self.renderQos();
 				}).catch(function(e) {
@@ -3044,7 +3087,7 @@ return baseclass.extend({
 		]).then(function(res) {
 			if (self.section !== 'system') return;
 			self.sysData = {
-				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '3.6.0' },
+				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '3.6.1' },
 				notify: res[0] || {},
 				alertCfg: (res[1] && res[1].config) || {},
 				selfcheck: res[2] || {},
@@ -3231,7 +3274,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '3.6.0';
+		var curVer = upd.current || this.currentVersion || '3.6.1';
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var updBody = (typeof upd.body === 'string') ? upd.body.trim() : '';
 		var notesVer = String(upd.latest || curVer).replace(/^[vV]/, '');

@@ -441,13 +441,21 @@ function buildOutbound2Cn(counts) {
 function buildTrendSvg(slices) {
 	var W = 1000, H = 150, padL = 36, padR = 8, padT = 8, padB = 24;
 	var bw = (W - padL - padR) / (slices.length || 1);
-	var svg = E('svg', { viewBox: '0 0 ' + W + ' ' + H,
+	var ns = 'http://www.w3.org/2000/svg';
+	function el(name, attrs, text) {
+		var e = document.createElementNS(ns, name);
+		Object.keys(attrs || {}).forEach(function(k) { e.setAttribute(k, attrs[k]); });
+		if (text !== undefined) e.textContent = text;
+		return e;
+	}
+	var svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H,
 		'style': 'width:100%;height:165px', 'aria-label': _('Routing share trend') });
 	[ 0, 25, 50, 75, 100 ].forEach(function(v) {
 		var y = padT + (100 - v) / 100 * (H - padT - padB);
-		svg.appendChild(E('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: '#ececec', 'stroke-width': 1 }));
-		var lbl = E('text', { x: padL - 6, y: y + 3, 'text-anchor': 'end', 'font-size': 9, fill: '#888' }, v + '%');
-		svg.appendChild(lbl);
+		svg.appendChild(el('line', { x1: padL, y1: y, x2: W - padR, y2: y,
+			stroke: 'var(--ox-line-soft)', 'stroke-width': 1 }));
+		svg.appendChild(el('text', { x: padL - 6, y: y + 3, 'text-anchor': 'end',
+			'font-size': 9, fill: 'var(--ox-faint)' }, v + '%'));
 	});
 	for (var i = 0; i < slices.length; i++) {
 		var r = slices[i].region || {};
@@ -457,16 +465,16 @@ function buildTrendSvg(slices) {
 		var ot = t ? num(r.other && r.other.total) / t * 100 : 0;
 		var x = padL + i * bw + 3, w = bw - 6, hh = H - padT - padB;
 		var y = padT;
-		[ [ ab, '#b5651d' ], [ cn, '#0b8f80' ], [ ot, '#6c757d' ] ].forEach(function(pair) {
+		[ [ ab, 'var(--ox-warm)' ], [ cn, 'var(--ox-oxy)' ], [ ot, 'var(--ox-quiet)' ] ].forEach(function(pair) {
 			var h = pair[0] / 100 * hh;
-			svg.appendChild(E('rect', { x: x.toFixed(1), y: y.toFixed(1),
+			svg.appendChild(el('rect', { x: x.toFixed(1), y: y.toFixed(1),
 				width: w.toFixed(1), height: h.toFixed(1), fill: pair[1], opacity: '.9' }));
 			y += h;
 		});
 		var d = new Date(slices[i].until);
 		var hhmm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
-		svg.appendChild(E('text', { x: (x + w / 2).toFixed(1), y: H - 7,
-			'text-anchor': 'middle', 'font-size': 9, fill: '#888' }, hhmm));
+		svg.appendChild(el('text', { x: (x + w / 2).toFixed(1), y: H - 7,
+			'text-anchor': 'middle', 'font-size': 9, fill: 'var(--ox-faint)' }, hhmm));
 	}
 	return E('div', {}, [
 		svg,

@@ -8,7 +8,7 @@
 		local("PingFangSC-Regular"),
 		local("HarmonyOS Sans SC"),
 		local("MiSans"),
-		url('/luci-static/zora/fonts/zora-cjk-400.woff2?v=3.6.0') format('woff2');
+		url('/luci-static/zora/fonts/zora-cjk-400.woff2?v=3.6.1') format('woff2');
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
@@ -21,7 +21,7 @@
 		local("PingFangSC-Medium"),
 		local("HarmonyOS Sans SC Medium"),
 		local("MiSans Medium"),
-		url('/luci-static/zora/fonts/zora-cjk-500.woff2?v=3.6.0') format('woff2');
+		url('/luci-static/zora/fonts/zora-cjk-500.woff2?v=3.6.1') format('woff2');
 	font-weight: 500 700;
 	font-style: normal;
 	font-display: swap;
@@ -3763,6 +3763,16 @@ html[data-darkmode="true"] {
 	}
 	@media (max-width: 720px) {
 		.zora-form-grid-wg { grid-template-columns: 1fr; }
+	}
+	.zora-game-dev-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr) auto;
+		gap: 8px;
+		align-items: end;
+	}
+	@media (max-width: 900px) {
+		.zora-game-dev-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.zora-game-dev-row > [data-del-game-dev] { grid-column: 1 / -1; justify-self: end; }
 	}
 	@media (max-width: 600px) {
 		.zora-form-grid-2, .zora-form-grid-3, .zora-form-grid-2-1 { grid-template-columns: 1fr; }

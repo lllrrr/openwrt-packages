@@ -276,6 +276,11 @@ if grep -qE "key: '(10m|15m|24h)'|setView\(|ox-viewsel" "$STATS"; then
 	echo "statistics view still carries old metrics navigation or windows" >&2
 	exit 1
 fi
+awk '/^function buildTrendSvg\(/{f=1} f{print} f&&/^\}/{exit}' "$STATS" |
+	grep -qF 'createElementNS' || {
+	echo "statistics trend chart must create SVG elements in the SVG namespace" >&2
+	exit 1
+}
 grep -q 'addRuleDialog' htdocs/luci-static/resources/view/oxidns/parts/plugins.js
 grep -q 'function downloadCsv' htdocs/luci-static/resources/view/oxidns/parts/records.js
 grep -q '.oxidns-ui .route-badge{' htdocs/luci-static/resources/view/oxidns/styles.js

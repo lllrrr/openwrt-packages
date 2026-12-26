@@ -967,6 +967,11 @@ const foldedText = foldedNode.textContent;
 check('statistics: privacy Quad9 chain folded into abroad upstream',
 	foldedText.includes('quad9_dot_abroad') && !foldedText.includes('quad9_dot_1') &&
 	foldedText.includes('100'), foldedText.slice(0, 400));
+const trendSvg = foldedNode.querySelector('svg[aria-label="Routing share trend"]');
+check('statistics: trend chart renders SVG rects in the SVG namespace',
+	!!trendSvg && trendSvg.namespaceURI === 'http://www.w3.org/2000/svg' &&
+	trendSvg.querySelectorAll('rect').length === 9,
+	trendSvg && trendSvg.namespaceURI + ':' + trendSvg.querySelectorAll('rect').length);
 SUMMARY_FIXTURE = null;
 // An rpcd-side failure must be reported, never shown as a page of zeros.
 RECORDER_FAIL = true;

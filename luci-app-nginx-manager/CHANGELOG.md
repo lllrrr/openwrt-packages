@@ -1,5 +1,142 @@
 # Changelog
 
+## 1.8.15-r25
+
+- Overview Environment Detection: polish the missing-check presentation with a
+  plain warning status beside the disclosure title, a compact warning summary
+  naming the missing items inside the expanded disclosure, and unobtrusive
+  warning text for failed rows instead of boxed labels.
+
+## 1.8.15-r24
+
+- Overview Environment Detection: keep the healthy state collapsed, but surface
+  missing checks and check failures with a native warning badge in the summary,
+  automatically expand the disclosure to show the affected rows, and show an
+  inline error instead of leaving rows stuck on "Loading..." when the check
+  request fails.
+
+## 1.8.15-r23
+
+- Overview: move Environment Detection into a native `<details>/<summary>`
+  disclosure, collapsed by default, matching the secondary-diagnostics pattern
+  used by the other LuCI plugins while keeping the native section card.
+
+## 1.8.15-r22
+
+- Certificate dialogs: keep the dynamic DNS credential list as a full-width
+  vertical stack on narrow screens so every credential input aligns and no
+  longer shrinks to a different width; add breathing room after the hint text
+  before the first credential row.
+
+## 1.8.15-r21
+
+- Audit all modal flows across certificates, backups, files, logs and core
+  configuration. Validation errors stay in the active form dialog; save,
+  delete, restore, upload and clear-log failures keep their confirmation or
+  form dialog open with an inline error; long certificate operations show
+  failures in a dedicated error dialog instead of a page banner.
+- Fix certificate creation closing the form before certificate-specific
+  validation, and close the overwrite-confirmation dialog after a successful
+  file upload.
+
+## 1.8.15-r20
+
+- Show validation and operation errors inside the active modal instead of a
+  page banner hidden behind the modal overlay. Add Site, Clone, Delete and
+  site load failures now stay in their dialogs with inline error messages;
+  config save confirmations keep the dialog open on failure so the error is
+  visible immediately.
+
+## 1.8.15-r19
+
+- Site edit modal: keep the native section card layout across Bootstrap,
+  Aurora and Vantage themes by using each theme's semantic surface, border,
+  radius and shadow variables with cross-theme fallbacks.
+
+## 1.8.15-r18
+
+- Site edit modal: replace the flat divider styling with Vantage's native
+  section card chrome (border, radius, shadow, padding and full-bleed header
+  row), matching the regular page's `cbi-section` blocks inside the modal.
+
+## 1.8.15-r17
+
+- Site edit: wrap the "Enable direct editing of the config file" checkbox and
+  its label in the native `.cbi-checkbox` container so the label has the
+  standard spacing instead of sitting flush against the checkbox.
+
+## 1.8.15-r16
+
+- Unify site editing flows on the shared native modal: Add Site and Clone now
+  open the same Edit Site modal after the backend operation succeeds, instead
+  of redirecting to the standalone `/sites/edit/:id` page. Closing without
+  saving reloads the list so newly created/cloned sites remain visible; the
+  direct edit route stays available for compatibility.
+- Update the Sites onboarding copy and zh_Hans/en/es/ru translations to refer
+  to the edit dialog instead of the next page.
+
+## 1.8.15-r15
+
+- Add Site: fix callSetSite argument drift that shifted the `create` flag and
+  caused "invalid create flag"; align new-site defaults with the edit form.
+- Add Site: wrap the Type select in the native `.cbi-value-field` container so
+  it aligns in the field column instead of dropping below the label.
+
+## 1.8.15-r14
+
+- Site edit modal: restore clear title separation between sections inside the
+  Vantage modal (which strips section cards), wire the native modal footer so
+  Cancel/Save stay in the native footer bar, move "View Generated Config" to
+  the left of that footer instead of a separate row, and hide "Save Config
+  File" until direct editing is enabled while adding proper spacing above it.
+
+## 1.8.15-r13
+
+- Site edit: extract the form into a shared `nginx-manager/site-form` module and
+  open it from the Sites list as a native `cbi-modal`, matching the certificate
+  edit flow. Cancel closes without leaving the list; Save closes the modal,
+  reports success and refreshes the list. The standalone `/sites/edit/:id`
+  route remains available and reuses the same form (including Add Site).
+  Modal footer uses native Cancel/Save `.right` actions and Escape closes via
+  Cancel. Reverse-proxy tabs and modal layout styles are scoped for both page
+  and modal contexts.
+## 1.8.15-r12
+
+- Site edit: convert Reverse Proxy sub-groups into a PM-style native
+  `.cbi-tabmenu` block with tabs for Proxy, Common/gRPC Proxy Headers,
+  Custom Directives and Proxy Timeouts. Panels stay in the same form and
+  save together; gRPC mode updates the headers tab label. Adds accessible
+  tab roles and arrow/Home/End keyboard navigation, plus minimal scoped CSS.
+
+## 1.8.15-r11
+
+- Site edit: split Reverse Proxy headers and timeouts out of the single long
+  section into separate native `cbi-section` blocks with `h3` headings
+  ("Common Proxy Headers" / "gRPC Headers" and "Proxy Timeouts"). All
+  controls remain visible and save together; mode switching hides/shows all
+  three reverse-proxy sections consistently.
+
+## 1.8.15-r10
+
+- Clarify the HTTP Redirect Owner description in zh_Hans, es and ru: the
+  single-owner restriction applies per domain and redirect port, not globally
+  per port. Multiple domains can each select their own redirect owner.
+
+## 1.8.15-r9
+
+- Same-port HTTP→HTTPS redirect: the `error_page 497` handler is now emitted
+  only when HTTP→HTTPS Redirect is enabled (`redirect_https=1`) for an enabled
+  SSL site, instead of unconditionally for every SSL site. The standalone
+  redirect listener still defaults to port 80; setting `HTTP Redirect Port`
+  equal to the site HTTPS port suppresses the duplicate server block and keeps
+  same-port 497 redirect only. The redirect target always uses the site HTTPS
+  port.
+- Sites table shows `same_port` redirect plans as `Active`.
+- Site edit clarifies the redirect port description across zh_Hans, en, es,
+  ru and the template.
+- Tests cover same-port 497 generation, port-80 target port, and removal of
+  both redirects when `redirect_https` is disabled.
+
 ## 1.8.15-r8
 
 - Sites table: the skipped HTTP redirect badge now shows only "Skipped";

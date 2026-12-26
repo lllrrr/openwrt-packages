@@ -1,0 +1,42 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+
+<svg width="100%" height="100%" version="1.1" xmlns="http://www.w3.org/2000/svg">
+	<!-- The frame for the Hysteria tab under Status -> Realtime Graphs, and a
+	     near-copy of luci-mod-status's own svg/bandwidth.svg.
+
+	     Copied rather than reused because that file has exactly two polylines in
+	     it, rx and tx, which is what the Bandwidth tab draws. A stacked chart
+	     needs one filled shape per link and the link count is a runtime fact, so
+	     the shapes have to be created in script and the only thing left to share
+	     would be the grid. Depending on another package's file for that is a way
+	     to discover it changed by seeing this tab break.
+
+	     Everything else is deliberately identical, down to the labels being #eee
+	     with a black shadow. That is only legible because the wrapper div this is
+	     dropped into forces background:#fff whatever the theme is doing, which is
+	     exactly what the Bandwidth tab does; a theme-aware frame here would be
+	     the one graph in the section that did not match its neighbours.
+
+	     Two empty groups rather than shapes: realtime.js fills #bands with one
+	     polygon per link and #rules with the vertical time marks. They come first
+	     so that the grid lines and the scale labels below paint on top of the
+	     bands rather than under them. -->
+
+	<g id="bands"></g>
+	<g id="rules"></g>
+
+	<!-- Each label holds a single space, not nothing. The drawing code writes
+	     through firstChild.data, which needs a text node to already exist; an
+	     empty element has no firstChild and the write would do nothing at all,
+	     silently, leaving three unlabelled grid lines. -->
+
+	<line x1="0" y1="25%" x2="100%" y2="25%" style="stroke:black;stroke-width:0.1" />
+	<text id="label_75" x="20" y="24%" style="fill:#eee; font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000"> </text>
+
+	<line x1="0" y1="50%" x2="100%" y2="50%" style="stroke:black;stroke-width:0.1" />
+	<text id="label_50" x="20" y="49%" style="fill:#eee; font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000"> </text>
+
+	<line x1="0" y1="75%" x2="100%" y2="75%" style="stroke:black;stroke-width:0.1" />
+	<text id="label_25" x="20" y="74%" style="fill:#eee; font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000"> </text>
+</svg>

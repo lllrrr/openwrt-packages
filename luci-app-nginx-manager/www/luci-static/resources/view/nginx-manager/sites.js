@@ -7,6 +7,7 @@
 'require nginx-manager/utils as utils';
 'require nginx-manager/rpc-error as rpcError';
 'require nginx-manager/onboarding as onboarding';
+'require nginx-manager/site-form as siteForm';
 
 var callListSites = rpc.declare({
 	object: 'nginx_manager',
@@ -112,6 +113,52 @@ function renderBackendLink(site) {
 	return backend;
 }
 
+function showSiteLoadFailureModal(reloadOnClose, error) {
+	ui.showModal(_('Edit Site'), [
+		utils.errorPanel(_('Unable to load site'), _('Retry the page; if it keeps failing, check the service log.'), error),
+		E('div', { 'class': 'right' }, [
+			E('button', {
+				'class': 'btn',
+				'click': function() {
+					ui.hideModal();
+					if (reloadOnClose)
+						setTimeout(function() { location.reload(); }, 200);
+				}
+			}, _('Close'))
+		])
+	], 'cbi-modal');
+}
+
+function openSiteEditModal(siteId, options) {
+	options = options || {};
+	var reloadOnClose = !!options.reloadOnClose;
+	ui.showModal(_('Edit Site'), [E('p', {}, _('Loading...'))], 'cbi-modal');
+	siteForm.load(siteId).then(function(data) {
+		if (data.certError || (data.site && data.site._loadError)) {
+			showSiteLoadFailureModal(reloadOnClose, data.site && data.site._loadError);
+			return;
+		}
+		var form = siteForm.render(siteId, data.site, data.certs, {
+			inModal: true,
+			onCancel: function() {
+				ui.hideModal();
+				if (reloadOnClose)
+					setTimeout(function() { location.reload(); }, 200);
+			},
+			onSaved: function() {
+				ui.hideModal();
+				setTimeout(function() { location.reload(); }, 500);
+			}
+		});
+		var footer = form.querySelector('.nm-site-modal-footer');
+		if (footer && footer.parentNode === form)
+			form.removeChild(footer);
+		ui.showModal(_('Edit Site'), footer ? [ form, footer ] : [ form ], 'cbi-modal');
+	}).catch(function(err) {
+		showSiteLoadFailureModal(reloadOnClose, err);
+	});
+}
+
 function buildSiteTable(sites) {
 	var table = E('table', { 'class': 'table nm-site-table' });
 	var thead = E('thead');
@@ -142,7 +189,7 @@ function buildSiteTable(sites) {
 
 		var redirectCell = E('td', { 'class': 'td', 'data-title': _('HTTP Redirect') });
 		var redirectStatus = site.redirect_status || 'none';
-		if (redirectStatus === 'active') {
+		if (redirectStatus === 'active' || redirectStatus === 'same_port') {
 			redirectCell.appendChild(E('span', { 'class': 'label success' }, _('Active')));
 		} else if (redirectStatus === 'skipped') {
 			var ownerId = site.redirect_skip_owner || '';
@@ -174,36 +221,45 @@ function buildSiteTable(sites) {
 		actions.appendChild(E('button', {
 			'class': 'cbi-button',
 			'click': function() {
-				location.href = L.url('admin/services/nginx-manager/sites/edit', site.id);
+				openSiteEditModal(site.id);
 			}
 		}, _('Edit')));
 
 		actions.appendChild(E('button', {
 			'class': 'cbi-button',
 			'click': function() {
+				var cloning = false;
+				var cloneBtn = E('button', {
+					'class': 'cbi-button cbi-button-apply',
+					'click': function() {
+						if (cloning)
+							return;
+						cloning = true;
+						cloneBtn.disabled = true;
+						utils.clearModalNotification();
+						callDuplicateSite(site.id).then(function(result) {
+							if (result && result.error) {
+								cloning = false;
+								cloneBtn.disabled = false;
+								ui.addNotification(null, E('p', {}, rpcError.formatRpcError(result)), 'error');
+								return;
+							}
+							cloning = false;
+							cloneBtn.disabled = false;
+							ui.hideModal();
+							openSiteEditModal(result.new_id, { reloadOnClose: true });
+						}).catch(function(err) {
+							cloning = false;
+							cloneBtn.disabled = false;
+							ui.addNotification(null, E('p', {}, rpcError.formatRpcError(null, (err && err.message) || String(err))), 'error');
+						});
+					}
+				}, _('Clone'));
 				ui.showModal(_('Clone Site'), [
 					E('p', {}, _('Clone this site with a new name? The clone will be disabled by default.')),
 					E('div', { 'class': 'right' }, [
 						E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); } }, _('Cancel')),
-						E('button', {
-							'class': 'cbi-button cbi-button-apply',
-							'click': function() {
-								ui.hideModal();
-								ui.showModal(_('Cloning...'), [E('p', {}, _('Please wait...'))]);
-								callDuplicateSite(site.id).then(function(result) {
-									ui.hideModal();
-									if (result && result.error) {
-										ui.addNotification(null, E('p', {}, rpcError.formatRpcError(result)), 'error');
-									} else {
-										ui.showModal(_('Redirecting'), [E('p', {}, _('Site cloned, redirecting to edit page...'))]);
-										setTimeout(function() {
-											ui.hideModal();
-											location.href = L.url('admin/services/nginx-manager/sites/edit', result.new_id);
-										}, 500);
-									}
-								});
-							}
-						}, _('Clone'))
+						cloneBtn
 					])
 				]);
 			}
@@ -242,15 +298,16 @@ function buildSiteTable(sites) {
 									E('button', {
 										'class': 'cbi-button cbi-button-apply',
 										'click': function() {
-											ui.hideModal();
+											utils.clearModalNotification();
 											callSaveFile(configFilePath, editor.textarea.value).then(function(r) {
 												if (r && r.error) {
 													ui.addNotification(null, E('p', {}, _('Save failed') + ': ' + r.error), 'error');
 												} else {
+													ui.hideModal();
 													ui.addNotification(null, E('p', {}, _('Config file saved successfully')), 'info');
 												}
 											}).catch(function(err) {
-												ui.addNotification(null, E('p', {}, _('Save failed') + ': ' + (err.message || err)), 'error');
+												ui.addNotification(null, E('p', {}, _('Save failed') + ': ' + ((err && err.message) || err)), 'error');
 											});
 										}
 									}, _('Save'))
@@ -299,24 +356,37 @@ function buildSiteTable(sites) {
 		actions.appendChild(E('button', {
 			'class': 'cbi-button cbi-button-reset',
 			'click': function() {
+				var deleting = false;
+				var deleteBtn = E('button', {
+					'class': 'cbi-button cbi-button-reset',
+					'click': function() {
+						if (deleting)
+							return;
+						deleting = true;
+						deleteBtn.disabled = true;
+						utils.clearModalNotification();
+						callDeleteSite(site.id).then(function(result) {
+							if (result && result.error) {
+								deleting = false;
+								deleteBtn.disabled = false;
+								ui.addNotification(null, E('p', {}, rpcError.formatRpcError(result)), 'error');
+								return;
+							}
+							ui.hideModal();
+							ui.addNotification(null, E('p', {}, _('Site deleted successfully')), 'info');
+							setTimeout(function() { location.reload(); }, 500);
+						}).catch(function(err) {
+							deleting = false;
+							deleteBtn.disabled = false;
+							ui.addNotification(null, E('p', {}, rpcError.formatRpcError(null, (err && err.message) || String(err))), 'error');
+						});
+					}
+				}, _('Delete'));
 				ui.showModal(_('Confirm Delete'), [
 					E('p', {}, _('Are you sure you want to delete this site?')),
 					E('div', { 'class': 'right' }, [
 						E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); } }, _('Cancel')),
-						E('button', {
-							'class': 'cbi-button cbi-button-reset',
-							'click': function() {
-								ui.hideModal();
-								callDeleteSite(site.id).then(function(result) {
-									if (result && result.error) {
-										ui.addNotification(null, E('p', {}, rpcError.formatRpcError(result)), 'error');
-									} else {
-										ui.addNotification(null, E('p', {}, _('Site deleted successfully')), 'info');
-										setTimeout(function() { location.reload(); }, 500);
-									}
-								});
-							}
-						}, _('Delete'))
+						deleteBtn
 					])
 				]);
 			}
@@ -367,7 +437,7 @@ return view.extend({
 				sitesGuideBody.push(E('p', {}, _('You do not need to configure everything at once. Start with one site; you can add more later.')));
 				sitesGuideBody.push(E('ol', { 'class': 'nm-guide-list' }, [
 					E('li', {}, _('Click Add Site below. Choose a type: reverse proxy forwards to a local service, static serves files, redirect forwards elsewhere, custom lets you write a server block.')),
-					E('li', {}, _('On the next page, set Server Name and Listening Port, then fill the backend, root, or target field that matches the type.')),
+					E('li', {}, _('In the edit dialog, set Server Name and Listening Port, then fill the backend, root, or target field that matches the type.')),
 					E('li', {}, _('Click Save & Apply. Nginx Manager generates the config, tests it, and reloads Nginx.'))
 				]));
 				sitesGuideBody.push(E('p', { 'class': 'cbi-value-description' }, _('HTTPS certificates are optional. Add one in Certificates first if the site should use SSL.')));
@@ -459,14 +529,23 @@ return view.extend({
 				modeSelect.addEventListener('change', updateModeFields);
 				updateModeFields();
 
+				var creating = false;
+				var createBtn;
+				function resetCreateBtn() {
+					creating = false;
+					if (createBtn) {
+						createBtn.disabled = false;
+						createBtn.textContent = _('Create');
+					}
+				}
 				ui.showModal(_('Add Site'), [
 					E('div', { 'class': 'cbi-value' }, [
 						E('label', { 'class': 'cbi-value-title' }, _('Site Name')),
 						E('div', { 'class': 'cbi-value-field' }, [nameInput, nameDesc])
 					]),
 					E('div', { 'class': 'cbi-value' }, [
-						E('label', { 'class': 'cbi-value-title' }, _('Type')),
-						modeSelect
+						E('label', { 'class': 'cbi-value-title', 'for': 'new-site-mode' }, _('Type')),
+						E('div', { 'class': 'cbi-value-field' }, [modeSelect])
 					]),
 					domainRow,
 					proxyPassRow,
@@ -475,9 +554,12 @@ return view.extend({
 					customBlockRow,
 					E('div', { 'class': 'right' }, [
 						E('button', { 'class': 'btn', 'click': function() { ui.hideModal(); } }, _('Cancel')),
-						E('button', {
+						createBtn = E('button', {
 							'class': 'cbi-button cbi-button-apply',
 							'click': function() {
+								if (creating)
+									return;
+								utils.clearModalNotification();
 								var name = nameInput.value.trim();
 								var mode = modeSelect.value;
 								var domain = domainInput.value.trim();
@@ -525,21 +607,32 @@ return view.extend({
 									ui.addNotification(null, E('p', {}, _('A site with the same normalized ID already exists.')), 'error');
 									return;
 								}
-								ui.hideModal();
-								ui.showModal(_('Creating site...'), [E('p', {}, _('Please wait...'))]);
-								callSetSite(siteId, name, mode, domain, '', '', proxyPass, root, '', '',
-									(mode === 'reverse_proxy' ? 'http' : ''), '', '', '', '1', '', '0', '', '', '', '',
-									'', '', '', '', '', '', '', customBlock, redirectTarget, '1', '', '', '', '1').then(function(result) {
-									ui.hideModal();
+								creating = true;
+								createBtn.disabled = true;
+								createBtn.textContent = _('Creating site...');
+								callSetSite(
+									siteId, name, mode, domain,
+									'', '80',
+									proxyPass, root, '',
+									'',
+									(mode === 'reverse_proxy' ? 'http' : ''), '', '', '',
+									'0', '', '0', '1', '1', '1', '1',
+									'', '', '', '',
+									'0', '1', customBlock, redirectTarget, '1',
+									'', '', '',
+									'1'
+								).then(function(result) {
 									if (result && result.error) {
+										resetCreateBtn();
 										ui.addNotification(null, E('p', {}, rpcError.formatRpcError(result)), 'error');
-									} else {
-										ui.showModal(_('Redirecting'), [E('p', {}, _('Site created, redirecting to edit page...'))]);
-										setTimeout(function() {
-											ui.hideModal();
-											location.href = L.url('admin/services/nginx-manager/sites/edit', siteId);
-										}, 500);
+										return;
 									}
+									resetCreateBtn();
+									ui.hideModal();
+									openSiteEditModal(siteId, { reloadOnClose: true });
+								}).catch(function(err) {
+									resetCreateBtn();
+									ui.addNotification(null, E('p', {}, rpcError.formatRpcError(null, (err && err.message) || String(err))), 'error');
 								});
 							}
 						}, _('Create'))
