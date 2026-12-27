@@ -281,14 +281,14 @@ function build() {
 	}
 
 	function cacheBlock(p) {
-		/* 缓存的浏览、按域名筛选删除与清空统一收敛到「指标 → 域名 → 缓存条目」，
-		 * 这里只做说明，避免同一操作在两个页面各提供一套入口。 */
+		/* 统计页只展示缓存汇总，不提供条目浏览或清空；这里如实说明当前入口，
+		 * 避免把用户指向已删除的「指标 → 域名」页面。 */
 		var box = E('div', { 'class': 'oxidns-cp-row' }, [
 			E('span', { 'class': 'oxidns-cp-name' }, p.tag),
 			E('span', { 'class': 'oxidns-cp-meta' },
-				_('Cache management (browse / delete by domain / flush) is unified under Metrics - Domains - Cache entries'))
+				_('Cache instances are managed by the OxiDNS core; hit rates and entry counts are shown on the Statistics page.'))
 		]);
-		return panel(_('Cache') + ' · ' + p.tag, _('This page shows plugin status only; go to Metrics for cache operations.'), [ box ]);
+		return panel(_('Cache') + ' · ' + p.tag, _('This page shows plugin status only; see Statistics for cache hit rates and entry counts.'), [ box ]);
 	}
 
 	function matcherBlock(p) {

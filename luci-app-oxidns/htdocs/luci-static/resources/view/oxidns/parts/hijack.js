@@ -460,7 +460,7 @@ function saveHijack() {
 			return;
 		}
 		setHijackStatus(result.enabled
-			? _('DNS hijack enabled. LAN port 53 requests are redirected to OxiDNS.')
+			? _('DNS hijack enabled. LAN DNS requests on the target port are redirected to OxiDNS.')
 			: _('DNS hijack disabled.'), false);
 	}).catch(function(err) {
 		modal.hide();

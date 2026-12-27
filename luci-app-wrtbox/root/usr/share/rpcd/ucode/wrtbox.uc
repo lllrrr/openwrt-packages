@@ -20,6 +20,12 @@ const CORE_LOG_MAX = 1048576;
 const CHECK_FILE = '/tmp/wrtbox_check.json';
 const RELEASE_CACHE = '/tmp/wrtbox_release.json';
 const RELEASE_TTL = 600;
+const PLUGIN_MANAGER = '/usr/libexec/wrtbox/plugin-manager.sh';
+const PLUGIN_DIR = '/tmp/wrtbox_plugin';
+const PLUGIN_TASK_STATE = '/tmp/wrtbox_plugin_task.json';
+const PLUGIN_TASK_LOCK = '/tmp/wrtbox_plugin_task.lock';
+const PLUGIN_CHECK_FILE = '/tmp/wrtbox_plugin_check.json';
+const EDIT_TMP = '/tmp/wrtbox_edit_check.json';
 
 function shellQuote(s) {
 	return "'" + replace(s || '', "'", "'\\''") + "'";
@@ -477,6 +483,177 @@ function startCheck(force) {
 	system(['/bin/sh', '-c', '/bin/sh ' + shellQuote(runner) + ' >/dev/null 2>&1 &']);
 }
 
+/* ---------- file editor ---------- */
+
+/*
+ * The editor page works on opaque keys ("profile:<id>") instead of paths:
+ * rpcd runs as root, so the browser never gets to name a file, only to pick
+ * one that was listed for it. Profiles are sing-box JSON documents stored at
+ * /etc/wrtbox/profiles/<id>.json and announced in UCI.
+ */
+function resolveEditTarget(key) {
+	if (type(key) != 'string') return null;
+	let i = index(key, ':');
+	if (i <= 0) return null;
+	let kind = substr(key, 0, i);
+	let name = substr(key, i + 1);
+
+	if (kind == 'profile') {
+		if (!validId(name)) return null;
+		let cursor = uci.cursor();
+		if (cursor.get('wrtbox', name) == null) return null;
+		return { kind: kind, name: name, path: sprintf('%s/%s.json', PROFILES_DIR, name) };
+	}
+	return null;
+}
+
+function editFileList() {
+	let cursor = uci.cursor();
+	let activeId = getMainOpt(cursor, 'active_profile', '');
+	let all = [];
+
+	cursor.foreach('wrtbox', 'profile', (s) => {
+		let id = s['.name'];
+		let st = fs.stat(sprintf('%s/%s.json', PROFILES_DIR, id));
+		push(all, {
+			key: 'profile:' + id,
+			kind: 'profile',
+			name: id,
+			label: s.name || id,
+			type: s.type || 'local',
+			active: id == activeId,
+			size: st ? st.size : 0,
+			exists: st != null,
+			updated_at: s.updated_at || ''
+		});
+	});
+
+	let out = [];
+	/* The active profile is what people open the editor for, so it leads. */
+	for (let f in all) if (f.active) push(out, f);
+	for (let f in all) if (!f.active) push(out, f);
+	return { active_profile: activeId, files: out };
+}
+
+/* Subscriptions sometimes carry // or C-style comments that the profile importer
+ * tolerates; the editor validates with the same tolerance and then hands the
+ * text to `sing-box check` for the real verdict. */
+function stripJsonComments(str) {
+	if (type(str) != 'string') return '';
+	let out = [];
+	let i = 0;
+	let n = length(str);
+	let inStr = false;
+	let esc = false;
+
+	while (i < n) {
+		let ch = substr(str, i, 1);
+		let next = (i + 1 < n) ? substr(str, i + 1, 1) : '';
+		if (inStr) {
+			push(out, ch);
+			if (esc) {
+				esc = false;
+			} else if (ch == '\\') {
+				esc = true;
+			} else if (ch == '"') {
+				inStr = false;
+			}
+			i++;
+		} else {
+			if (ch == '"') {
+				inStr = true;
+				push(out, ch);
+				i++;
+			} else if (ch == '/' && next == '/') {
+				i += 2;
+				while (i < n && substr(str, i, 1) != '\n') i++;
+			} else if (ch == '/' && next == '*') {
+				i += 2;
+				while (i + 1 < n && !(substr(str, i, 1) == '*' && substr(str, i + 1, 1) == '/')) i++;
+				i += 2;
+			} else {
+				push(out, ch);
+				i++;
+			}
+		}
+	}
+	return join('', out);
+}
+
+function parseJsonFlexible(raw) {
+	try {
+		return json(raw);
+	} catch (e) {
+		return json(stripJsonComments(raw));
+	}
+}
+
+/* ---------- plugin self-update helpers ---------- */
+
+function readJsonFile(path) {
+	let raw = fs.readfile(path);
+	if (!raw) return null;
+	try {
+		return json(raw);
+	} catch (e) {
+		return null;
+	}
+}
+
+function pluginTaskRunning() {
+	let pid = trim(fs.readfile(PLUGIN_TASK_LOCK) || '');
+	return pid != '' && fs.stat('/proc/' + pid) != null;
+}
+
+/* The installed package version: apk keeps P:/V: pairs in installed, opkg
+ * keeps Package:/Version: pairs in status, source builds carry a single-line
+ * /usr/libexec/wrtbox/version. Same precedence as get_about(). */
+function pluginInstalledVersion() {
+	let version = '';
+	let db = fs.readfile('/lib/apk/db/installed') || fs.readfile('/usr/lib/opkg/status') || '';
+	let pkg = '', ver = '';
+	let lines = split(db, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = lines[i];
+		if (substr(line, 0, 2) == 'P:') {
+			pkg = trim(substr(line, 2));
+			ver = '';
+		} else if (substr(line, 0, 2) == 'V:') {
+			ver = trim(substr(line, 2));
+		} else if (line == '' && (pkg == 'luci-app-wrtbox' || pkg == 'luci-i18n-wrtbox-zh-cn')) {
+			if (pkg == 'luci-app-wrtbox' && ver != '') { version = ver; break; }
+		}
+	}
+	if (version == '') {
+		let v = fs.readfile('/usr/libexec/wrtbox/version');
+		if (v) version = trim(v);
+	}
+	return version;
+}
+
+function startPluginTask(action, tag) {
+	let runner = PLUGIN_DIR + '.run';
+	let script = '#!/bin/sh\n'
+		+ 'echo $$ > ' + shellQuote(PLUGIN_TASK_LOCK) + '\n'
+		+ shellQuote(PLUGIN_MANAGER) + ' ' + shellQuote(action) + ' ' + shellQuote(tag || '') + ' >/dev/null 2>&1\n'
+		+ 'rm -f ' + shellQuote(PLUGIN_TASK_LOCK) + ' ' + shellQuote(runner) + '\n';
+	fs.writefile(runner, script);
+	/* Publish "running" synchronously before spawning the worker. Otherwise
+	 * the UI's first poll sees the previous "done" state and an unchanged
+	 * CHECK_FILE, and reports the old release instead of waiting for this
+	 * check to finish. */
+	fs.writefile(PLUGIN_TASK_STATE, sprintf('%J\n', {
+		status: 'running',
+		message: 'Starting...',
+		tag: '',
+		version: '',
+		started_at: int(time()),
+		updated_at: int(time())
+	}));
+	system(['/bin/sh', '-c', '/bin/sh ' + shellQuote(runner) + ' >/dev/null 2>&1 &']);
+}
+
+
 return {
 	'luci.wrtbox': {
 		get_status: {
@@ -709,18 +886,6 @@ return {
 			}
 		},
 
-		get_profile_content: {
-			args: { id: '' },
-			call: function(req) {
-				let id = req.args.id;
-				if (!validId(id)) return { ok: false, error: 'Invalid profile ID' };
-				let filePath = sprintf('%s/%s.json', PROFILES_DIR, id);
-				let content = fs.readfile(filePath);
-				if (content === null) return { ok: false, error: 'Profile file not found' };
-				return { ok: true, id: id, content: content };
-			}
-		},
-
 		save_profile: {
 			args: { id: '', name: '', type: '', url: '', content: '' },
 			call: function(req) {
@@ -823,20 +988,30 @@ return {
 			call: function(req) {
 				let id = req.args.id;
 				if (!validId(id)) return { ok: false, error: 'Invalid profile ID' };
+
+				let running = serviceInstance() != null;
+
+				/* Stop before swapping active.json: the uci commit inside
+				 * prepare and the file change itself would otherwise fire
+				 * procd's reload trigger on top of our restart. Stopping first
+				 * also lets us bring the old config back if validation of the
+				 * new profile fails. */
+				if (running) system(['/etc/init.d/wrtbox', 'stop']);
+
 				let res = runCmd('/usr/libexec/wrtbox/sub-manager.uc prepare ' + shellQuote(id));
 				let parsed;
 				try {
 					parsed = json(res.out);
 				} catch (e) {
-					return { ok: false, error: res.out || 'Failed to prepare profile' };
+					parsed = { ok: false, error: res.out || 'Failed to prepare profile' };
 				}
-				if (!parsed.ok) return parsed;
-
-				let svc = ubus.call('service', 'list', { name: 'wrtbox' });
-				let running = !!(svc && svc.wrtbox && svc.wrtbox.instances && svc.wrtbox.instances.wrtbox && svc.wrtbox.instances.wrtbox.running);
+				if (!parsed.ok) {
+					if (running) system(['/etc/init.d/wrtbox', 'start']);
+					return parsed;
+				}
 
 				if (running) {
-					system(['/etc/init.d/wrtbox', 'reload']);
+					system(['/etc/init.d/wrtbox', 'start']);
 					parsed.reloaded = true;
 				}
 				return parsed;
@@ -923,6 +1098,199 @@ return {
 				// place is safe: the next line lands at the new end.
 				fs.writefile(CORE_LOG, '');
 				return { ok: true };
+			}
+
+		},
+
+		list_edit_files: {
+			call: function() {
+				let list = editFileList();
+				return {
+					ok: true,
+					active_profile: list.active_profile,
+					files: list.files
+				};
+			}
+		},
+
+		read_edit_file: {
+			args: { key: '' },
+			call: function(req) {
+				let target = resolveEditTarget(req.args.key);
+				if (!target) return { ok: false, error: 'Invalid file key' };
+				let content = fs.readfile(target.path);
+				if (content === null) return { ok: false, error: 'File not found' };
+				let st = fs.stat(target.path);
+				return {
+					ok: true,
+					key: req.args.key,
+					kind: target.kind,
+					name: target.name,
+					content: content,
+					size: st ? st.size : 0
+				};
+			}
+		},
+
+		write_edit_file: {
+			args: { key: '', content: '' },
+			call: function(req) {
+				let target = resolveEditTarget(req.args.key);
+				if (!target) return { ok: false, error: 'Invalid file key' };
+				if (type(req.args.content) != 'string') return { ok: false, error: 'Invalid content' };
+
+				let content = req.args.content;
+
+				let parsed;
+				try {
+					parsed = parseJsonFlexible(content);
+				} catch (e) {
+					return { ok: false, error: 'Invalid JSON syntax: ' + e };
+				}
+				if (type(parsed) != 'object') {
+					return { ok: false, error: 'JSON root must be an object' };
+				}
+				/* The same gate as activating the profile: `sing-box check`
+				 * rejects inbounds or rule-sets the core cannot load, which a
+				 * bare JSON parse would happily accept. */
+				if (fs.access(CORE_PATH, 'x')) {
+					fs.writefile(EDIT_TMP, content);
+					let chk = runCmd(shellQuote(CORE_PATH) + ' check -c ' + shellQuote(EDIT_TMP) + ' 2>&1');
+					fs.unlink(EDIT_TMP);
+					if (chk.rc != 0) {
+						let msg = trim(chk.out || '');
+						return { ok: false, error: msg != '' ? msg : 'sing-box config test failed' };
+					}
+				}
+
+				system(['mkdir', '-p', PROFILES_DIR]);
+				fs.writefile(target.path, content);
+
+				let cursor = uci.cursor();
+				let dr = runCmd('date "+%Y-%m-%d %H:%M:%S"');
+				cursor.set('wrtbox', target.name, 'updated_at', trim(dr.out || ''));
+				cursor.commit('wrtbox');
+
+				let prepared = false, reloaded = false;
+				if (getMainOpt(cursor, 'active_profile', '') == target.name) {
+					let prep = runCmd('/usr/libexec/wrtbox/sub-manager.uc prepare ' + shellQuote(target.name));
+					if (prep.rc != 0) {
+						let err = prep.out;
+						try { err = json(prep.out).error; } catch (e) {}
+						return { ok: false, error: 'Saved, but active validation failed: ' + err };
+					}
+					prepared = true;
+					if (serviceInstance()) {
+						system(['/etc/init.d/wrtbox', 'reload']);
+						reloaded = true;
+					}
+				}
+
+				let st = fs.stat(target.path);
+				return {
+					ok: true,
+					key: req.args.key,
+					prepared: prepared,
+					reloaded: reloaded,
+					size: st ? st.size : 0
+				};
+			}
+		},
+
+		/* ---------- plugin self-update (GitHub Releases) ---------- */
+
+		check_plugin_update: {
+			args: { force: '' },
+			call: function(req) {
+				let force = (req.args.force == '1' || req.args.force === true);
+				if (!pluginTaskRunning()) {
+					if (!force) {
+						let cached = readJsonFile(PLUGIN_CHECK_FILE);
+						if (cached && cached.ok) {
+							cached.pending = false;
+							return cached;
+						}
+					}
+					startPluginTask('check', '');
+				}
+				return { ok: true, pending: true };
+			}
+		},
+
+		get_plugin_check: {
+			call: function() {
+				let res = readJsonFile(PLUGIN_CHECK_FILE) || { ok: true, pending: false };
+				let state = readJsonFile(PLUGIN_TASK_STATE) || {};
+				res.pending = pluginTaskRunning() || state.status == 'running';
+				res.installed = pluginInstalledVersion();
+				return res;
+			}
+		},
+
+		get_plugin_task: {
+			call: function() {
+				let state = readJsonFile(PLUGIN_TASK_STATE) || { status: 'idle', message: '' };
+				/* Only treat a running state as stale once the worker has
+				 * clearly died; during startup the lock file may not exist
+				 * yet even though the task state was just published. */
+				if (state.status == 'running' && !pluginTaskRunning() && int(time()) - int(state.started_at || 0) > 60) {
+					state.status = 'idle';
+					state.message = '';
+				}
+				state.installed = pluginInstalledVersion();
+				return state;
+			}
+		},
+
+		install_plugin: {
+			args: { tag: '' },
+			call: function(req) {
+				let tag = req.args.tag || '';
+				if (tag != '' && !match(tag, /^[a-zA-Z0-9._-]+$/)) {
+					return { ok: false, error: 'Invalid tag format' };
+				}
+				if (pluginTaskRunning()) {
+					return { ok: false, error: 'Plugin task is already running' };
+				}
+				startPluginTask('install', tag);
+				return { ok: true, started: true };
+			}
+		},
+
+		get_about: {
+			call: function() {
+				/* The package version is whatever the package manager installed:
+				 * apk keeps it in /lib/apk/db/installed (P:/V: pairs), opkg in
+				 * /usr/lib/opkg/status (Package:/Version: pairs). Read the file
+				 * directly instead of shelling out so a busy package manager
+				 * cannot block this RPC. */
+				let version = '';
+				let db = fs.readfile('/lib/apk/db/installed') || fs.readfile('/usr/lib/opkg/status') || '';
+				let pkg = '', ver = '';
+				let lines = split(db, '\n');
+				for (let i = 0; i < length(lines); i++) {
+					let line = lines[i];
+					if (substr(line, 0, 2) == 'P:') {
+						pkg = trim(substr(line, 2));
+						ver = '';
+					} else if (substr(line, 0, 2) == 'V:') {
+						ver = trim(substr(line, 2));
+					} else if (line == '' && (pkg == 'luci-app-wrtbox' || pkg == 'luci-i18n-wrtbox-zh-cn')) {
+						if (pkg == 'luci-app-wrtbox' && ver != '') { version = ver; break; }
+					}
+				}
+				/* Builds that are not installed through a package manager still
+				 * carry the build timestamp in this file. */
+				if (version == '') {
+					let v = fs.readfile('/usr/libexec/wrtbox/version');
+					if (v) version = trim(v);
+				}
+
+				return {
+					ok: true,
+					version: version,
+					project_url: 'https://github.com/OpenSourceVision/luci-app-wrtbox'
+				};
 			}
 		}
 	}

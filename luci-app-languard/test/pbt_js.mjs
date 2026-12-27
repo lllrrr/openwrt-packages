@@ -1651,6 +1651,67 @@ check('P6.6g Zero + + HTML string-concat typos across Zora JS files', () => {
 	assert.deepEqual(offenders, [], `+ + string-concat typo(s) found:\n  ${offenders.join('\n  ')}`);
 });
 
+check('P6.7a ui_controls calendar & 24h time-track math + backend HH:MM contract (<=23:59)', () => {
+	const zui = createLuciSandbox().load('zora.ui_controls');
+	assert.equal(zui.timeToMin('23:00'), 1380);
+	assert.equal(zui.timeToMin('24:00'), 1440);
+	assert.equal(zui.minToTime(1380, false), '23:00');
+	assert.equal(zui.minToTime(1439, false), '23:59');
+	const ov = zui.calcSpanMinutes(23 * 60, 7 * 60);
+	assert.equal(ov.overnight, true);
+	assert.equal(ov.mins, 8 * 60);
+	const same = zui.calcSpanMinutes(19 * 60, 21 * 60 + 30);
+	assert.equal(same.overnight, false);
+	assert.equal(same.mins, 150);
+	const fullDay = zui.calcSpanMinutes(0, 1439);
+	assert.equal(fullDay.overnight, false);
+	assert.equal(fullDay.mins, 1440);
+	// Rendered time-track must never emit 24:00 in input values or presets (Lua backends reject h > 23)
+	const html24 = zui.buildTimeTrackHtml({ start: '00:00', stop: '24:00', startId: 's1', stopId: 'e1' });
+	assert.ok(!/data-tt-pre-e="24:00"/.test(html24), 'All Day preset must not emit 24:00');
+	assert.ok(/data-tt-pre-e="23:59"/.test(html24), 'All Day preset must emit 23:59');
+	assert.ok(/id="e1"[^>]*value="23:59"/.test(html24), 'Stop input must clamp 24:00 to 23:59');
+	const cells = zui.buildMonthCells(2026, 11);
+	const realDays = cells.filter((c) => !c.empty);
+	assert.equal(realDays.length, 31);
+	assert.equal(realDays[0].ymd, '2026-12-01');
+	assert.equal(realDays[30].ymd, '2026-12-31');
+	assert.equal(zui.parseYmd('2026-02-30'), null);
+	assert.equal(zui.fmtYmd(zui.parseYmd('2026-12-27')), '2026-12-27');
+});
+
+check('P6.7b ui_controls log slider reaches advertised max & stepper markup is escaped', () => {
+	const zui = createLuciSandbox().load('zora.ui_controls');
+	const stops = [0, 5, 10, 25, 50, 100, 300, 1000, 10000];
+	let prevPct = -1;
+	for (const s of stops) {
+		const pct = zui.valToSliderPct(s, stops);
+		assert.ok(pct >= prevPct && pct >= 0 && pct <= 100, `monotonic pct failed for ${s}: ${pct}`);
+		assert.equal(zui.sliderPctToVal(pct, stops), s, `exact stop round-trip failed for ${s}`);
+		prevPct = pct;
+	}
+	assert.equal(zui.valToSliderPct(-5, stops), 0);
+	assert.equal(zui.sliderPctToVal(100, stops), 10000);
+	// Auto-appends max when stops end below max
+	const lsHtml = zui.buildLogSliderHtml({ inputId: 'cap', label: 'Rate', value: 5000, max: 10000, stops: [0, 100, 1000], unit: 'Mbps', unitShort: 'M' });
+	assert.ok(/data-ls-stops="0,100,1000,10000"/.test(lsHtml), 'buildLogSliderHtml must include max in stops');
+	const stHtml = zui.buildStepperHtml({ id: 'st-1', min: 1, max: 50, step: 1, value: 10 });
+	assert.ok(/id="st-1"/.test(stHtml) && /data-st-dir="-1"/.test(stHtml) && /data-st-dir="1"/.test(stHtml));
+});
+
+check('P6.7c UI modernization CSS & sysauth.ut invariants (mobile sheet, a11y, bar transition, login hooks)', () => {
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	assert.ok(/@media \(min-width: 761px\)\s*\{\s*\.zora-range-popover/.test(css), 'desktop .zora-range-popover width must be media-scoped so mobile width:100% wins');
+	assert.ok(/\.zora-bar-stack,\s*\.zora-bar-seg\s*\{\s*transition:/.test(css), 'trend bar transition must target .zora-bar-stack and .zora-bar-seg');
+	assert.ok(/\.zora-evlog-latest-btn\s*\{[^}]*position:\s*absolute/.test(css), 'live log jump-to-latest button must be position:absolute inside wrap');
+	assert.ok(/@media \(prefers-reduced-transparency: reduce\)[\s\S]*\.zora-login-card/.test(css), 'login card must honor prefers-reduced-transparency');
+	assert.ok(/@media \(prefers-contrast: more\)[\s\S]*\.zora-login-card/.test(css), 'login card must honor prefers-contrast');
+	const ut = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/ucode/template/themes/zora/sysauth.ut'), 'utf8');
+	assert.ok(ut.includes('name="luci_username"') && ut.includes('name="luci_password"'), 'sysauth.ut must submit luci_username/luci_password');
+	assert.ok(ut.includes('auth_fields') && ut.includes('auth_message') && ut.includes('pageshow'), 'sysauth.ut must preserve auth extension hooks and bfcache pageshow reset');
+	assert.ok(!ut.includes('aria-label="Toggle password visibility"'), 'sysauth.ut eye aria-label must be localized');
+});
+
 // ============================================================================
 // Summary
 // ============================================================================

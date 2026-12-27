@@ -89,6 +89,19 @@ kill_dnslearn() {
 	done
 }
 
+# Check whether zora-daemon owns the built-in uloop.timer scheduler.
+daemon_owns_timers() {
+	local _dpid _cmd
+	[ -r /var/run/zora-daemon.timers ] || return 1
+	_dpid=$(awk 'NR==1{print $1}' /var/run/zora-daemon.timers 2>/dev/null)
+	case "$_dpid" in ''|*[!0-9]*) return 1 ;; esac
+	kill -0 "$_dpid" 2>/dev/null || return 1
+	[ -r "/proc/$_dpid/cmdline" ] || return 1
+	_cmd=$({ tr '\0' ' ' < "/proc/$_dpid/cmdline"; } 2>/dev/null)
+	case "$_cmd" in *"/usr/sbin/zora-daemon"*) return 0 ;; esac
+	return 1
+}
+
 main() {
 	if ! mkdir "$LOCKDIR" 2>/dev/null; then
 		OLD=$(awk '{print $1}' "$PIDFILE" 2>/dev/null)
@@ -113,88 +126,99 @@ main() {
 	done
 	kill_dnslearn
 
-	logger -t "$LOG_TAG" "started (threshold=$(threshold))"
 	rm -f "$PIPE"
 	mkfifo "$PIPE" 2>/dev/null || { rmdir "$LOCKDIR" 2>/dev/null; logger -t "$LOG_TAG" "cannot create fifo"; exit 1; }
 	logread -f > "$PIPE" 2>/dev/null &
 	LRPID=$!; echo "$$ $LRPID" > "$PIDFILE"; rmdir "$LOCKDIR" 2>/dev/null
 
-	# 1.00s drift-compensated live traffic & honk poller (BusyBox sleep safe:
-	# probes fractional sleep, then usleep / ucode / nixio, falling back to integer sleep 1)
-	(
-		set_oom; _sm=int
-		if sleep 0.01 >/dev/null 2>&1; then _sm=frac
-		elif command -v usleep >/dev/null 2>&1; then _sm=usleep
-		elif command -v ucode >/dev/null 2>&1 && ucode -e 'sleep(1)' >/dev/null 2>&1; then _sm=ucode
-		elif command -v lua >/dev/null 2>&1 && lua -e 'require("nixio").nanosleep(0,1000000)' >/dev/null 2>&1; then _sm=lua
-		fi
-		_next=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
-		while :; do
-			ubus_bg honkpoll
-			_now=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
-			case "$_now" in
-				''|*[!0-9]*) _rem=100; _next="" ;;
-				*)
-					case "$_next" in ''|*[!0-9]*) _next=$((_now + 100)) ;; *) _next=$((_next + 100)) ;; esac
-					_rem=$((_next - _now))
-					if [ "$_rem" -lt 10 ]; then _rem=10; _next=$((_now + 10))
-					elif [ "$_rem" -gt 100 ]; then _rem=100; _next=$((_now + 100)); fi ;;
-			esac
-			if [ "$_rem" -ge 100 ]; then [ "$_sm" = frac ] && sleep 1.00 || sleep 1
-			else case "$_sm" in
-				frac)   sleep "$(printf '0.%02d' "$_rem")" ;;
-				usleep) usleep $((_rem * 10000)) ;;
-				ucode)  ucode -e "sleep($((_rem * 10)))" ;;
-				lua)    lua -e "require('nixio').nanosleep(0,$((_rem * 10000000)))" ;;
-				*)      sleep 1 ;;
-			esac; fi
-		done
-	) &
-	POLLPID=$!
+	POLLPID=""; QOSPID=""; SCHEDPID=""; PULSEPID=""
+	if daemon_owns_timers; then
+		logger -t "$LOG_TAG" "started (threshold=$(threshold), timers=zora-daemon)"
+	else
+		logger -t "$LOG_TAG" "started (threshold=$(threshold), timers=zora-watch)"
 
-	# 10s appstats flush & QoS refresh
-	(
-		set_oom
-		while :; do
-			iv=$(cat /etc/zora/qos_interval 2>/dev/null); case "$iv" in ''|*[!0-9]*) iv=10 ;; esac
-			[ "$iv" -lt 3 ] && iv=3; [ "$iv" -gt 300 ] && iv=300
-			sleep "$iv"; ubus_bg qosrefresh
-		done
-	) &
-	QOSPID=$!
+		# 1.00s drift-compensated live traffic & honk poller (BusyBox sleep safe:
+		# probes fractional sleep, then usleep / ucode / nixio, falling back to integer sleep 1)
+		(
+			set_oom; _sm=int
+			if sleep 0.01 >/dev/null 2>&1; then _sm=frac
+			elif command -v usleep >/dev/null 2>&1; then _sm=usleep
+			elif command -v ucode >/dev/null 2>&1 && ucode -e 'sleep(1)' >/dev/null 2>&1; then _sm=ucode
+			elif command -v lua >/dev/null 2>&1 && lua -e 'require("nixio").nanosleep(0,1000000)' >/dev/null 2>&1; then _sm=lua
+			fi
+			_next=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
+			while :; do
+				daemon_owns_timers && exit 0
+				ubus_bg honkpoll
+				_now=$(awk '{printf "%d", $1*100}' /proc/uptime 2>/dev/null)
+				case "$_now" in
+					''|*[!0-9]*) _rem=100; _next="" ;;
+					*)
+						case "$_next" in ''|*[!0-9]*) _next=$((_now + 100)) ;; *) _next=$((_next + 100)) ;; esac
+						_rem=$((_next - _now))
+						if [ "$_rem" -lt 10 ]; then _rem=10; _next=$((_now + 10))
+						elif [ "$_rem" -gt 100 ]; then _rem=100; _next=$((_now + 100)); fi ;;
+				esac
+				if [ "$_rem" -ge 100 ]; then [ "$_sm" = frac ] && sleep 1.00 || sleep 1
+				else case "$_sm" in
+					frac)   sleep "$(printf '0.%02d' "$_rem")" ;;
+					usleep) usleep $((_rem * 10000)) ;;
+					ucode)  ucode -e "sleep($((_rem * 10)))" ;;
+					lua)    lua -e "require('nixio').nanosleep(0,$((_rem * 10000000)))" ;;
+					*)      sleep 1 ;;
+				esac; fi
+			done
+		) &
+		POLLPID=$!
 
-	( set_oom; sleep 10; ubus_bg wallpaperrefresh '{}' ) &
+		# 10s appstats flush & QoS refresh
+		(
+			set_oom
+			while :; do
+				daemon_owns_timers && exit 0
+				iv=$(cat /etc/zora/qos_interval 2>/dev/null); case "$iv" in ''|*[!0-9]*) iv=10 ;; esac
+				[ "$iv" -lt 3 ] && iv=3; [ "$iv" -gt 300 ] && iv=300
+				sleep "$iv"
+				daemon_owns_timers && exit 0
+				ubus_bg qosrefresh
+			done
+		) &
+		QOSPID=$!
 
-	# 55s periodic maintenance
-	(
-		set_oom; TICKFAIL=0; WP_LAST=$(date +%s); sleep 55
-		while :; do
-			if run_lowprio ubus -S call zora.core tick 2>/dev/null | grep -q '"success":true'; then TICKFAIL=0
-			else TICKFAIL=$((TICKFAIL + 1)); [ "$TICKFAIL" = 3 ] && logger -t "$LOG_TAG" "warning: tick has failed $TICKFAIL times in a row; check selfcheck"; fi
-			_wp_now=$(date +%s)
-			if [ "$_wp_now" -lt "$WP_LAST" ]; then WP_LAST=$_wp_now
-			elif [ $((_wp_now - WP_LAST)) -ge 21600 ]; then WP_LAST=$_wp_now; ubus_bg wallpaperrefresh '{}'; fi
-			if [ -x /usr/sbin/zora-autodirect ] && [ -f /etc/zora/autodirect.json ] \
-				&& grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' /etc/zora/autodirect.json 2>/dev/null; then
-				_ad_hr=$(json_num /etc/zora/autodirect.json run_hour 2)
-				case "$_ad_hr" in 0[0-9]) _ad_hr=${_ad_hr#0} ;; esac
-				if [ "$_ad_hr" -lt 0 ] 2>/dev/null || [ "$_ad_hr" -gt 23 ] 2>/dev/null; then _ad_hr=2; fi
-				_ad_now_hr=$(date +%H); case "$_ad_now_hr" in 0[0-9]) _ad_now_hr=${_ad_now_hr#0} ;; esac
-				if [ "$_ad_now_hr" = "$_ad_hr" ]; then
-					_ad_today=$(date +%Y-%m-%d)
-					if [ "$(cat /tmp/zora-autodirect-lastday 2>/dev/null)" != "$_ad_today" ]; then
-						printf '%s\n' "$_ad_today" > /tmp/zora-autodirect-lastday 2>/dev/null
-						nice -n 19 /usr/sbin/zora-autodirect run >/dev/null 2>&1 &
+		( set_oom; sleep 10; daemon_owns_timers && exit 0; ubus_bg wallpaperrefresh '{}' ) &
+
+		# 55s periodic maintenance
+		(
+			set_oom; TICKFAIL=0; WP_LAST=$(date +%s); sleep 55
+			while :; do
+				daemon_owns_timers && exit 0
+				if run_lowprio ubus -S call zora.core tick 2>/dev/null | grep -q '"success":true'; then TICKFAIL=0
+				else TICKFAIL=$((TICKFAIL + 1)); [ "$TICKFAIL" = 3 ] && logger -t "$LOG_TAG" "warning: tick has failed $TICKFAIL times in a row; check selfcheck"; fi
+				_wp_now=$(date +%s)
+				if [ "$_wp_now" -lt "$WP_LAST" ]; then WP_LAST=$_wp_now
+				elif [ $((_wp_now - WP_LAST)) -ge 21600 ]; then WP_LAST=$_wp_now; ubus_bg wallpaperrefresh '{}'; fi
+				if [ -x /usr/sbin/zora-autodirect ] && [ -f /etc/zora/autodirect.json ] \
+					&& grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' /etc/zora/autodirect.json 2>/dev/null; then
+					_ad_hr=$(json_num /etc/zora/autodirect.json run_hour 2)
+					case "$_ad_hr" in 0[0-9]) _ad_hr=${_ad_hr#0} ;; esac
+					if [ "$_ad_hr" -lt 0 ] 2>/dev/null || [ "$_ad_hr" -gt 23 ] 2>/dev/null; then _ad_hr=2; fi
+					_ad_now_hr=$(date +%H); case "$_ad_now_hr" in 0[0-9]) _ad_now_hr=${_ad_now_hr#0} ;; esac
+					if [ "$_ad_now_hr" = "$_ad_hr" ]; then
+						_ad_today=$(date +%Y-%m-%d)
+						if [ "$(cat /tmp/zora-autodirect-lastday 2>/dev/null)" != "$_ad_today" ]; then
+							printf '%s\n' "$_ad_today" > /tmp/zora-autodirect-lastday 2>/dev/null
+							nice -n 19 /usr/sbin/zora-autodirect run >/dev/null 2>&1 &
+						fi
 					fi
 				fi
-			fi
-			sleep 55
-		done
-	) &
-	SCHEDPID=$!
+				sleep 55
+			done
+		) &
+		SCHEDPID=$!
 
-	( set_oom; while :; do ubus_bg wanpulsesample; sleep 15; done ) &
-	PULSEPID=$!
+		( set_oom; while :; do daemon_owns_timers && exit 0; ubus_bg wanpulsesample; sleep 15; done ) &
+		PULSEPID=$!
+	fi
 
 	DNSPID=""
 	if [ -x /usr/sbin/zora-dnslearn ]; then
@@ -216,7 +240,7 @@ main() {
 	fi
 
 	cleanup() {
-		kill "$LRPID" "$SCHEDPID" "$POLLPID" "$QOSPID" "$PULSEPID" ${DNSPID:+"$DNSPID"} 2>/dev/null
+		kill "$LRPID" ${SCHEDPID:+"$SCHEDPID"} ${POLLPID:+"$POLLPID"} ${QOSPID:+"$QOSPID"} ${PULSEPID:+"$PULSEPID"} ${DNSPID:+"$DNSPID"} 2>/dev/null
 		kill_dnslearn; rm -f "$PIPE" "$PIDFILE"; rmdir "$LOCKDIR" 2>/dev/null || true
 	}
 	trap cleanup EXIT INT TERM

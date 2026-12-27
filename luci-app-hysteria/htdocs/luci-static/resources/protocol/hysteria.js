@@ -875,12 +875,12 @@ return network.registerProtocol('hysteria', {
 			_('SHA-256 fingerprint of the server certificate, as <code>xx:xx:...</code>. Lets a self-signed certificate be trusted without a public CA, which is what makes ACME unnecessary on the concentrator. Leave empty to use normal CA verification.'));
 
 		o = s.taboption('general', form.Value, 'bandwidth_down', _('Download bandwidth per link'),
-			_('Target per-link download rate for Hysteria 2 Brutal pacing (for example, <code>10 mbps</code> or <code>25 mbps</code>); across a Multilink PPP bundle, aggregate capacity scales with the number of carrying links. Leave empty for the conservative <code>10 mbps</code> default, or enter <code>0</code> or <code>bbr</code> to use BBR congestion control.'));
-		o.placeholder = '10 mbps';
+			_('Optional per-link download rate for Hysteria 2 Brutal pacing (for example, <code>10 mbps</code> or <code>25 mbps</code>); across a Multilink PPP bundle, aggregate capacity scales with the number of carrying links. Leave empty (or enter <code>0</code> or <code>bbr</code>) to use BBR congestion control.'));
+		o.placeholder = 'bbr';
 		o.validate = validate_bandwidth;
 
 		o = s.taboption('general', form.Value, 'bandwidth_up', _('Upload bandwidth per link'),
-			_('Optional per-link upload rate for Hysteria 2 Brutal pacing (for example, <code>5 mbps</code>). Leave empty (or enter <code>bbr</code>) to use BBR on upload so bundled links share asymmetric local uplinks without overflowing the first-hop queue.'));
+			_('Optional per-link upload rate for Hysteria 2 Brutal pacing (for example, <code>5 mbps</code>). Leave empty (or enter <code>0</code> or <code>bbr</code>) to use BBR congestion control.'));
 		o.placeholder = 'bbr';
 		o.validate = validate_bandwidth;
 

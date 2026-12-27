@@ -110,22 +110,7 @@ msgstr ""
 msgid "Done."
 msgstr ""
 
-msgid "eBPF attach status unknown"
-msgstr ""
-
-msgid "eBPF attached (%s paths)"
-msgstr ""
-
-msgid "eBPF failed to attach (state: %s)"
-msgstr ""
-
-msgid "eBPF waiting for interfaces/paths (%s)"
-msgstr ""
-
 msgid "Download Acceleration"
-msgstr ""
-
-msgid "Edit"
 msgstr ""
 
 msgid "Enabled"
@@ -162,9 +147,6 @@ msgid "Installed"
 msgstr ""
 
 msgid "Invalid YAML syntax: %s"
-msgstr ""
-
-msgid "Invalid YAML: %s"
 msgstr ""
 
 msgid "Kept: profiles, subscriptions, cache and settings"
@@ -512,22 +494,7 @@ msgstr ""
 msgid "WrtMiMi"
 msgstr ""
 
-msgid "Version"
-msgstr ""
-
 msgid "Project Homepage"
-msgstr ""
-
-msgid "System"
-msgstr ""
-
-msgid "Plugin Update"
-msgstr ""
-
-msgid "Check for Updates"
-msgstr ""
-
-msgid "Update Plugin"
 msgstr ""
 
 msgid "Checking for updates..."
@@ -567,21 +534,6 @@ msgid "No release package found for this repository yet."
 msgstr ""
 
 msgid "Install failed: %s"
-msgstr ""
-
-msgid "Install failed: no release source reachable"
-msgstr ""
-
-msgid "Install failed: release has no package"
-msgstr ""
-
-msgid "Install failed: download error"
-msgstr ""
-
-msgid "Install failed: package is not a valid apk"
-msgstr ""
-
-msgid "Install failed: apk add error"
 msgstr ""
 
 msgid "Plugin task is already running"

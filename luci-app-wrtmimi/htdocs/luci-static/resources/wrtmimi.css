@@ -573,19 +573,6 @@
 	letter-spacing: 0.01em;
 }
 
-/* A small mark next to the eBPF label tells whether the running core really
- * attached it, so a failed mount cannot hide behind a static "eBPF" tag. */
-.wrtmimi-mode-mark {
-	margin-left: 0.25em;
-	font-size: 12px;
-	font-weight: 700;
-	vertical-align: 1px;
-	cursor: help;
-}
-.wrtmimi-mode-mark.is-ok { color: #2ecc71; }
-.wrtmimi-mode-mark.is-warning { color: #e0a800; }
-.wrtmimi-mode-mark.is-error { color: #e74c3c; }
-
 /* ---------- Buttons ---------- */
 
 /* Every button is solid-filled: outlined buttons lost their border and text in
@@ -836,8 +823,7 @@
 	padding: 6.5px 9px;
 }
 
-:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-node,
-:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-node-tabbed {
+:is(.wrtmimi-overview-page, .wrtmimi-profiles-page, .wrtmimi-log-page, .wrtmimi-editor-page, .wrtmimi-about-page) .cbi-section-node {
 	padding: 0;
 	border: 0;
 	background: none;
@@ -1069,11 +1055,6 @@
 
 .wrtmimi-about-page .wrtmimi-kv {
 	grid-template-columns: 112px minmax(0, 1fr);
-}
-
-.wrtmimi-about-version {
-	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-weight: 600;
 }
 
 .wrtmimi-about-page .wrtmimi-kv-value a {
@@ -1462,12 +1443,6 @@
 	cursor: pointer;
 	font-family: inherit;
 	font-size: 13.5px;
-}
-
-.wrtmimi-modal .wrtmimi-field-actions {
-	display: flex;
-	justify-content: flex-end;
-	margin-bottom: 7px;
 }
 
 .wrtmimi-modal .wrtmimi-modal-actions {

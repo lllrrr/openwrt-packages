@@ -438,7 +438,7 @@ function applyCredentialStatus(result) {
 		if (result.file_present && !result.file_safe)
 			messages.push(_('The credential file has unsafe permissions. It was ignored.'));
 		if (result.file_incomplete)
-			messages.push(_('The credential file is incomplete; save a new username and password.'));
+			messages.push(_('The credential file is incomplete; generate new credentials.'));
 		if (result.core_restart === 'failed')
 			messages.push(_('The credential file was updated, but the OxiDNS service could not be restarted; restart it manually.'));
 		else if (result.core_restart === 'restarted')
@@ -655,7 +655,7 @@ return baseclass.extend({
 							'checked': settings.log_syslog !== false ? 'checked' : null
 						}),
 						E('div', { 'class': 'cbi-value-description' },
-							_('When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting.'))
+							_('When disabled, OxiDNS no longer writes runtime logs to the system log (logread). Restart OxiDNS after changing this setting.'))
 					])),
 					row(_('Download proxy'), secretSettingInput(
 						proxyInput(!!settings.download_proxy_set),

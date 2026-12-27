@@ -250,8 +250,8 @@ return view.extend({
 
 				if (check.installed) self.setLocalVersion(check.installed);
 
-				/* Display the package version (e.g. 261226.1300) rather than the
-				 * release tag (261226_1257) so it is comparable with Local Version. */
+				/* Prefer the package version (e.g. 261226.1300) over the
+				 * release tag so it is comparable with Local Version. */
 				var remoteVer = check.version || check.tag || '';
 
 				if (!check.has_update) {

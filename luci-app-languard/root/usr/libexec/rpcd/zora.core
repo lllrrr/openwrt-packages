@@ -113,6 +113,7 @@ IDX.RPC_SCHEMA = {
 	tick        = {},
 	schedlist   = {},
 	schedadd    = { mac = "", days = "", start = "", stop = "", name = "" },
+	schedset    = { id = "", days = "", start = "", stop = "", name = "" },
 	scheddel    = { id = "" },
 	schedtoggle = { id = "", enabled = "" },
 	schedeval   = {},
@@ -139,6 +140,7 @@ IDX.RPC_SCHEMA = {
 	autodirectact    = { action = "", target = "" },
 	liveflows        = { limit = "", mode = "", ip = "" },
 	wanpulse         = {},
+	wanpulseseries   = { span = "", start_ts = "", end_ts = "", max_points = "" },
 	wanpulsesample   = {},
 	ingressradar     = {},
 	dnsradar         = { range = "" },
@@ -839,11 +841,30 @@ IDX.normalize_apps = function(doc)
 	doc.apps = uniq; doc._norm_ver = IDX.NORM_VER
 end
 
-IDX.invalidate_apps_cache = function() IDX._apps_cache, IDX._apps_cache_key, IDX._idx_cache, IDX._idx_cache_key, IDX.cache, IDX.src = nil, nil, nil, nil, nil, nil end
-IDX.invalidate_appips = function() IDX.appips, IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen, IDX.appip_src, IDX._appips_key, IDX._idx_cache, IDX._idx_cache_key = nil, nil, nil, nil, nil, nil, nil, nil end
+IDX.invalidate_apps_cache = function()
+	IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, nil
+	IDX._apps_summary, IDX._apps_summary_key = nil, nil
+	IDX._idx_cache, IDX._idx_cache_key, IDX.cache, IDX.src = nil, nil, nil, nil
+	IDX.appip_rev, IDX.appip_rev_gen, IDX.appip_src, IDX._appip_apps_key = nil, nil, nil, nil
+end
+IDX.CACHED_APPS = { _cached = true }
+IDX._build_apps_summary = function(d)
+	local out = {}
+	for _, a in ipairs((type(d) == "table" and d.apps) or {}) do
+		local mcnt = 0
+		for _, sig in ipairs(a.sigs or {}) do if sig.manual then mcnt = mcnt + 1 end end
+		out[#out + 1] = {
+			id = a.id, name = a.name, class = a.class, curated = a.curated or false,
+			custom = (not a.curated and not a.feed and not a.generic) or false,
+			generic = a.generic or false, feed = a.feed, sigs = #(a.sigs or {}), manual = mcnt,
+		}
+	end
+	return { apps = out }
+end
+IDX.invalidate_appips = function() IDX.appips, IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen, IDX.appip_src, IDX._appip_apps_key, IDX._appips_key = nil, nil, nil, nil, nil, nil, nil end
 IDX.save_appips = function(d)
 	local ok_s = save_json_map(APPIPS_FILE, d)
-	IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen, IDX._idx_cache, IDX._idx_cache_key = nil, nil, nil, nil, nil
+	IDX.appips_dirty, IDX.appip_rev, IDX.appip_rev_gen, IDX._appip_apps_key = nil, nil, nil, nil
 	IDX._appips_key = IDX.file_stat_key(APPIPS_FILE)
 	return ok_s
 end
@@ -864,11 +885,28 @@ load_apps = function()
 end
 
 IDX.load_apps_ro = function()
-	local key = IDX.file_stat_key(APPS_FILE)
-	if IDX._apps_cache and key and IDX._apps_cache_key == key then return IDX._apps_cache end
+	local key, now = IDX.file_stat_key(APPS_FILE), os.time()
+	if IDX._apps_cache and key and IDX._apps_cache_key == key then
+		IDX._apps_cache_ts = now
+		return IDX._apps_cache
+	end
 	local d = load_apps()
-	IDX._apps_cache = d; IDX._apps_cache_key = IDX.file_stat_key(APPS_FILE)
+	IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = d, IDX.file_stat_key(APPS_FILE), now
 	return d
+end
+
+IDX.load_apps_summary = function()
+	local key = IDX.file_stat_key(APPS_FILE)
+	if IDX._apps_summary and key and IDX._apps_summary_key == key then return IDX._apps_summary end
+	local cached_ok = (IDX._apps_cache and key and IDX._apps_cache_key == key)
+	local d = cached_ok and IDX._apps_cache or load_apps()
+	IDX._apps_summary = IDX._build_apps_summary(d)
+	IDX._apps_summary_key = IDX.file_stat_key(APPS_FILE)
+	if not cached_ok then
+		d = nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+	end
+	return IDX._apps_summary
 end
 
 save_apps = function(d) IDX.normalize_apps(d); IDX.invalidate_apps_cache(); return save_json_map(APPS_FILE, d) end
@@ -912,36 +950,49 @@ IDX.GENERIC_TLDS = {
 
 function IDX.build(apps)
 	local idx = { suffix_layers = { [0] = {}, [1] = {}, [2] = {}, [3] = {} },
-		label_manual = {}, label = {}, substr_manual = {}, substr = {}, port = {}, ip = {}, ip_host = {}, ip_host_manual = {}, cidr_host = {} }
+		label_manual = {}, label = {}, substr_manual = {}, substr = {}, port = {}, ip = {}, ip_host = {}, ip_host_manual = {}, cidr_host = {},
+		game_udp_ports = {}, game_tcp_ports = {} }
 	local function tier_of(a) if a.curated or (not a.generic and not a.feed) then return 0 elseif not a.generic then return 1 else return 2 end end
 	local order = {}
 	for i, a in ipairs(apps.apps) do order[i] = a end
 	table.sort(order, function(x, y) local tx, ty = tier_of(x), tier_of(y); if tx ~= ty then return tx < ty end; return #(x.sigs or {}) < #(y.sigs or {}) end)
 	for _, a in ipairs(order) do
-		local base_layer = tier_of(a) + 1
+		local base_layer, is_game = tier_of(a) + 1, (a.class == "game")
+		local stub = { id = a.id, name = a.name, class = a.class, curated = a.curated, generic = a.generic, feed = a.feed }
 		for _, sig in ipairs(a.sigs or {}) do
 			local h = sig.host and sig.host:lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("%.+$", "") or ""
 			local has_ip, is_man = (sig.ip and sig.ip ~= ""), sig.manual and true or false
 			local layer = is_man and 0 or base_layer
+			if is_game and (sig.dport or "") ~= "" and sig.dport ~= "80" and sig.dport ~= "443" then
+				local target = (sig.proto == "udp") and idx.game_udp_ports or idx.game_tcp_ports
+				local lo_s, hi_s = sig.dport:match("^(%d+)%-(%d+)$")
+				if lo_s then
+					local lo, hi = tonumber(lo_s), tonumber(hi_s)
+					if lo and hi and lo >= 1 and hi <= 65535 and lo <= hi then target[(lo == hi) and tostring(lo) or (tostring(lo) .. "-" .. tostring(hi))] = true end
+				elseif sig.dport:match("^%d+$") then
+					local n = tonumber(sig.dport)
+					if n and n >= 1 and n <= 65535 then target[tostring(n)] = true end
+				end
+			end
 			if h ~= "" then
 				if not h:find("*", 1, true) and h:find(".", 1, true) then
-					local st = idx.suffix_layers[layer]; if not st[h] then st[h] = a end
+					local st = idx.suffix_layers[layer]; if not st[h] then st[h] = stub end
 				elseif not h:find(".", 1, true) then
 					if not IDX.GENERIC_TLDS[h] and h:sub(1, 4) ~= "xn--" then
-						local lt = is_man and idx.label_manual or idx.label; lt[h] = lt[h] or a
+						local lt = is_man and idx.label_manual or idx.label; lt[h] = lt[h] or stub
 					end
 				else
 					local sl = is_man and idx.substr_manual or idx.substr
-					sl[#sl + 1] = { host = h, app = a, proto = sig.proto }
+					sl[#sl + 1] = { host = h, app = stub, proto = sig.proto }
 					local base = h:match("^%*%.(.+)$")
 					if base and base:find(".", 1, true) and not base:find("*", 1, true) then
-						local st = idx.suffix_layers[layer]; if not st[base] then st[base] = a end
+						local st = idx.suffix_layers[layer]; if not st[base] then st[base] = stub end
 					end
 				end
 			end
 			if has_ip then
 				local sip, is_cidr = sig.ip, sig.ip:find("/", 1, true) ~= nil
-				idx.ip[#idx.ip + 1] = { ip = sip, app = a, proto = sig.proto or "", dport = sig.dport or "", manual = is_man, is_cidr = is_cidr, _ord = #idx.ip + 1 }
+				idx.ip[#idx.ip + 1] = { ip = sip, app = stub, proto = sig.proto or "", dport = sig.dport or "", manual = is_man, is_cidr = is_cidr, _ord = #idx.ip + 1 }
 				if h ~= "" then
 					if not is_cidr then
 						if not idx.ip_host[sip] or (is_man and not idx.ip_host_manual[sip]) then
@@ -953,7 +1004,7 @@ function IDX.build(apps)
 				end
 			end
 			if h == "" and not has_ip and sig.dport and sig.dport ~= "" then
-				idx.port[#idx.port + 1] = { dport = sig.dport, proto = sig.proto, app = a }
+				idx.port[#idx.port + 1] = { dport = sig.dport, proto = sig.proto, app = stub }
 			end
 		end
 	end
@@ -962,18 +1013,51 @@ function IDX.build(apps)
 	return idx
 end
 
+function IDX.ensure_index()
+	local sk = (IDX.file_stat_key and APPS_FILE) and IDX.file_stat_key(APPS_FILE) or nil
+	if IDX._idx_cache ~= nil and sk and IDX._idx_cache_key == sk then
+		return IDX._idx_cache
+	end
+	local from_cache = (IDX._apps_cache ~= nil and sk and IDX._apps_cache_key == sk)
+	local d = from_cache and IDX._apps_cache or load_apps()
+	local built = IDX.build(d)
+	local sk_after = (IDX.file_stat_key and APPS_FILE) and IDX.file_stat_key(APPS_FILE) or sk
+	IDX._idx_cache, IDX._idx_cache_key, IDX.cache, IDX.src = built, sk_after, built, nil
+	if not (IDX._apps_summary and sk_after and IDX._apps_summary_key == sk_after) then
+		IDX._apps_summary, IDX._apps_summary_key = IDX._build_apps_summary(d), sk_after
+	end
+	if not from_cache then
+		d = nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+	end
+	return built
+end
+
 function IDX.get_or_build(apps)
-	local sk = IDX.file_stat_key and ((IDX.file_stat_key(APPS_FILE) or "") .. "|" .. (IDX.file_stat_key(APPIPS_FILE) or "")) or nil
-	if IDX._idx_cache ~= nil and IDX.src == apps and (not sk or IDX._idx_cache_key == sk) then return IDX._idx_cache end
-	if IDX.cache ~= nil and IDX.src == apps and (not sk or IDX._idx_cache_key == sk) then IDX._idx_cache = IDX.cache; return IDX.cache end
+	if (apps == nil or (type(apps) == "table" and apps._cached == true)) and IDX.ensure_index then
+		return IDX.ensure_index()
+	end
+	local sk = (IDX.file_stat_key and APPS_FILE) and IDX.file_stat_key(APPS_FILE) or nil
+	local is_ro = (sk ~= nil and apps ~= nil and apps == IDX._apps_cache)
+	if is_ro then
+		if IDX._idx_cache ~= nil and IDX._idx_cache_key == sk then return IDX._idx_cache end
+	else
+		if IDX._idx_cache ~= nil and IDX.src == apps then return IDX._idx_cache end
+		if IDX.cache ~= nil and IDX.src == apps then IDX._idx_cache = IDX.cache; return IDX.cache end
+	end
 	local built = IDX.build(apps)
-	IDX._idx_cache, IDX._idx_cache_key, IDX.cache, IDX.src = built, sk, built, apps
+	if is_ro then
+		IDX._idx_cache, IDX._idx_cache_key, IDX.cache, IDX.src = built, sk, built, nil
+	else
+		IDX._idx_cache, IDX._idx_cache_key, IDX.cache, IDX.src = built, nil, built, apps
+	end
 	return built
 end
 function IDX.get(apps) return IDX.get_or_build(apps) end
 
 function IDX.ip_alias(apps, ip)
-	if not apps or not ip or ip == "" then return "" end
+	if not ip or ip == "" then return "" end
+	if not apps and not IDX.ensure_index then return "" end
 	local idx = IDX.get(apps)
 	local exact = idx.ip_host and idx.ip_host[ip]
 	if exact and exact ~= "" then return exact end
@@ -994,32 +1078,47 @@ function IDX.is_learnable_app_ip(ip)
 end
 
 function IDX.appip_lookup(apps, ip)
-	if not apps or not IDX.is_learnable_app_ip(ip) then return nil end
+	if not IDX.is_learnable_app_ip(ip) then return nil end
+	local use_cached = (apps == nil or (type(apps) == "table" and apps._cached == true))
+	if use_cached and not IDX.load_apps_summary then return nil end
 	local ak = IDX.file_stat_key and IDX.file_stat_key(APPIPS_FILE) or nil
 	if not IDX.appips or (not IDX.appips_dirty and ak and ak ~= IDX._appips_key) then
 		IDX.appips = load_json_map(APPIPS_FILE, function() return {} end)
-		IDX._appips_key, IDX.appip_rev, IDX.appip_rev_gen = ak, nil, nil
+		IDX._appips_key, IDX.appip_rev, IDX.appip_rev_gen, IDX._appip_apps_key = ak, nil, nil, nil
 	end
-	if not IDX.appip_rev or not IDX.appip_rev_gen or IDX.appip_src ~= apps then
+	local sk = (IDX.file_stat_key and APPS_FILE) and IDX.file_stat_key(APPS_FILE) or nil
+	local is_ro = (sk ~= nil and (use_cached or apps == IDX._apps_cache))
+	local src_ok
+	if is_ro then src_ok = (IDX._appip_apps_key == sk) else src_ok = (IDX.appip_src == apps) end
+	if not IDX.appip_rev or not IDX.appip_rev_gen or not src_ok then
+		local src_apps = use_cached and IDX.load_apps_summary() or apps
 		local order, generics = {}, {}
-		for _, a in ipairs(apps.apps or {}) do if a.generic then generics[#generics + 1] = a else order[#order + 1] = a end end
+		for _, a in ipairs((type(src_apps) == "table" and src_apps.apps) or {}) do
+			if a.generic then generics[#generics + 1] = a else order[#order + 1] = a end
+		end
 		table.sort(order, function(x, y)
 			local tx, ty = (x.curated or (not x.generic and not x.feed)) and 0 or 1, (y.curated or (not y.generic and not y.feed)) and 0 or 1
-			if tx ~= ty then return tx < ty end; return #(x.sigs or {}) < #(y.sigs or {})
+			if tx ~= ty then return tx < ty end
+			local sx = type(x.sigs) == "number" and x.sigs or #(x.sigs or {})
+			local sy = type(y.sigs) == "number" and y.sigs or #(y.sigs or {})
+			return sx < sy
 		end)
 		local rev, rev_gen = {}, {}
 		for _, a in ipairs(order) do
-			for _, lip in ipairs(IDX.appips[a.name] or {}) do if IDX.is_learnable_app_ip(lip) and not rev[lip] then rev[lip] = a end end
+			local stub = { id = a.id, name = a.name, class = a.class, curated = a.curated, generic = a.generic, feed = a.feed }
+			for _, lip in ipairs(IDX.appips[a.name] or {}) do if IDX.is_learnable_app_ip(lip) and not rev[lip] then rev[lip] = stub end end
 		end
 		for _, a in ipairs(generics) do
+			local stub = { id = a.id, name = a.name, class = a.class, curated = a.curated, generic = a.generic, feed = a.feed }
 			for _, lip in ipairs(IDX.appips[a.name] or {}) do
 				if IDX.is_learnable_app_ip(lip) and not rev[lip] then
 					local prev = rev_gen[lip]
-					if prev == nil then rev_gen[lip] = a elseif prev ~= a then rev_gen[lip] = false end
+					if prev == nil then rev_gen[lip] = stub elseif prev ~= stub then rev_gen[lip] = false end
 				end
 			end
 		end
-		IDX.appip_rev, IDX.appip_rev_gen, IDX.appip_src = rev, rev_gen, apps
+		IDX.appip_rev, IDX.appip_rev_gen = rev, rev_gen
+		if is_ro then IDX.appip_src, IDX._appip_apps_key = nil, sk else IDX.appip_src, IDX._appip_apps_key = apps, nil end
 	end
 	return IDX.appip_rev[ip] or (IDX.appip_rev_gen[ip] or nil)
 end
@@ -1090,11 +1189,30 @@ local function lan_prefix()
 	return p and (p .. ".") or nil
 end
 
-local function record(st, app_name, dev_ip, bytes, conf)
+local function record(st, app_name, dev_ip, up_b, dn_b, conf)
+	if conf == nil and type(dn_b) == "string" then conf, dn_b = dn_b, nil end
+	local ub, db = tonumber(up_b) or 0, tonumber(dn_b) or 0
+	if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
+	local bytes = ub + db
+	if bytes <= 0 then return end
 	st.apps[app_name] = (st.apps[app_name] or 0) + bytes
 	st.dev[dev_ip] = st.dev[dev_ip] or {}
 	st.dev[dev_ip][app_name] = (st.dev[dev_ip][app_name] or 0) + bytes
 	if conf == "low" then st.low = st.low or {}; st.low[app_name] = (st.low[app_name] or 0) + bytes end
+	st.apps_up = type(st.apps_up) == "table" and st.apps_up or {}
+	st.apps_dn = type(st.apps_dn) == "table" and st.apps_dn or {}
+	st.dev_up = type(st.dev_up) == "table" and st.dev_up or {}
+	st.dev_dn = type(st.dev_dn) == "table" and st.dev_dn or {}
+	if ub > 0 then
+		st.apps_up[app_name] = (st.apps_up[app_name] or 0) + ub
+		st.dev_up[dev_ip] = type(st.dev_up[dev_ip]) == "table" and st.dev_up[dev_ip] or {}
+		st.dev_up[dev_ip][app_name] = (st.dev_up[dev_ip][app_name] or 0) + ub
+	end
+	if db > 0 then
+		st.apps_dn[app_name] = (st.apps_dn[app_name] or 0) + db
+		st.dev_dn[dev_ip] = type(st.dev_dn[dev_ip]) == "table" and st.dev_dn[dev_ip] or {}
+		st.dev_dn[dev_ip][app_name] = (st.dev_dn[dev_ip][app_name] or 0) + db
+	end
 end
 
 local HONK_API, HONK_SEEN, HONK_PENDING = "127.0.0.1:9527", "/tmp/zora-honk-seen.json", "/tmp/zora-honk-pending.json"
@@ -1314,18 +1432,29 @@ local function collect_app_stats(now)
 	if renamed then os.remove(drain_path) end
 	pcall(IDX.final_watch, now, flows)
 
-	local apps, prefix = (IDX.load_apps_ro or load_apps)(), lan_prefix()
-	if #apps.apps == 0 or not prefix then return nil end
+	local idx, prefix = IDX.ensure_index(), lan_prefix()
+	if not idx or #(IDX._apps_summary and IDX._apps_summary.apps or {}) == 0 or not prefix then return nil end
+	local apps = IDX.CACHED_APPS
 	local dns_ips = load_json_map("/tmp/zora-dns-ips.json", function() return {} end)
 	local st = load_json_map(APPSTAT_FILE, function() return { day = "", apps = {}, dev = {} } end)
+	st.apps_up = type(st.apps_up) == "table" and st.apps_up or {}
+	st.apps_dn = type(st.apps_dn) == "table" and st.apps_dn or {}
+	st.dev_up = type(st.dev_up) == "table" and st.dev_up or {}
+	st.dev_dn = type(st.dev_dn) == "table" and st.dev_dn or {}
 	local today = os.date("%Y-%m-%d", now); local day_rolled = (st.day ~= today)
 	if day_rolled then
 		st.hist = st.hist or {}
-		if st.day and st.day ~= "" and st.apps then st.hist[st.day] = { apps = st.apps, dev = st.dev, low = st.low } end
+		if st.day and st.day ~= "" and st.apps then
+			st.hist[st.day] = {
+				apps = st.apps, dev = st.dev, low = st.low,
+				apps_up = st.apps_up, apps_dn = st.apps_dn, dev_up = st.dev_up, dev_dn = st.dev_dn,
+			}
+		end
 		local app_keep, days = (jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).app_days) or 7, {}
 		for d in pairs(st.hist) do days[#days + 1] = d end; table.sort(days)
 		for i = 1, #days - app_keep do st.hist[days[i]] = nil end
 		st.day, st.apps, st.dev, st.low = today, {}, {}, nil
+		st.apps_up, st.apps_dn, st.dev_up, st.dev_dn = {}, {}, {}, {}
 	end
 
 	local counted, proxy_dirty, devapps_batch, group_now_loaded, group_now_map = 0, false, {}, false, nil
@@ -1336,17 +1465,23 @@ local function collect_app_stats(now)
 		if leaf then e.n[leaf] = (e.n[leaf] or 0) + delta end
 		e.g[ob] = (e.g[ob] or 0) + delta
 	end
-	local function account_flow(dev_ip, remote_ip, proto, dport, host, delta, mode, ob)
+	local function account_flow(dev_ip, remote_ip, proto, dport, host, up_b, dn_b, mode, ob)
+		local ub, db = tonumber(up_b) or 0, tonumber(dn_b) or 0
+		if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
+		local delta = ub + db
+		if delta <= 0 then return end
 		local app, conf = classify_flow(apps, proto, dport, remote_ip, host)
 		local aname = app and app.name or "未识别"
 		if app and conf == "high" then learn_app_ip(aname, remote_ip) end
-		record(st, aname, dev_ip, delta, app and conf or nil)
-		devapps_batch[#devapps_batch + 1] = { ip = dev_ip, app = aname, bytes = delta, host = host or "", dst_ip = remote_ip or "", mode = mode, outbound = ob or "" }
+		record(st, aname, dev_ip, ub, db, app and conf or nil)
+		devapps_batch[#devapps_batch + 1] = { ip = dev_ip, app = aname, bytes = delta, up = ub, dn = db, host = host or "", dst_ip = remote_ip or "", mode = mode, outbound = ob or "" }
 		counted = counted + delta
 	end
 
 	for _, f in pairs(flows) do
-		local delta, dev_ip = (f.up or 0) + (f.dn or 0), f.ip
+		local up_b, dn_b = tonumber(f.up) or 0, tonumber(f.dn) or 0
+		if up_b < 0 then up_b = 0 end; if dn_b < 0 then dn_b = 0 end
+		local delta, dev_ip = up_b + dn_b, f.ip
 		if not dev_ip or dev_ip:sub(1, #prefix) ~= prefix then dev_ip = nil end
 		local remote_ip = f.dst and tostring(f.dst):match("^(%d+%.%d+%.%d+%.%d+)") or nil
 		local host = f.domain
@@ -1376,7 +1511,7 @@ local function collect_app_stats(now)
 				if host and host ~= "" then add_host_ledger(pd.h, host, delta, leaf, ob) end
 			end
 			local dport = f.dst and tonumber(tostring(f.dst):match(":(%d+)$")) or nil
-			account_flow(dev_ip, remote_ip, f.network or "tcp", dport, host, delta, IDX.is_non_proxy_ob(ob) and "direct" or "proxy", ob)
+			account_flow(dev_ip, remote_ip, f.network or "tcp", dport, host, up_b, dn_b, IDX.is_non_proxy_ob(ob) and "direct" or "proxy", ob)
 		end
 	end
 
@@ -1405,14 +1540,17 @@ local function collect_app_stats(now)
 	-- Direct flows from nf_conntrack joined with passive DNS (/tmp/zora-dns-ips.json)
 	local ct_flows = (IDX.traffic and IDX.traffic.pop_ct_app and IDX.traffic.pop_ct_app()) or load_json_map("/tmp/zora-ct-app.json", function() return {} end)
 	if not (IDX.traffic and IDX.traffic.pop_ct_app) then os.remove("/tmp/zora-ct-app.json") end
-	for k, delta in pairs(type(ct_flows) == "table" and ct_flows or {}) do
-		delta = tonumber(delta) or 0
-		if delta > 0 then
+	for k, raw_v in pairs(type(ct_flows) == "table" and ct_flows or {}) do
+		local ub, db = 0, 0
+		if type(raw_v) == "table" then ub, db = tonumber(raw_v.u) or 0, tonumber(raw_v.d) or 0
+		else db = tonumber(raw_v) or 0 end
+		if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
+		if ub + db > 0 then
 			local dev_ip, remote_ip, proto, dport = k:match("^([^|]+)|([^|]+)|([^|]+)|(%d+)$")
 			if dev_ip and dev_ip:sub(1, #prefix) == prefix and remote_ip then
 				local host = (type(dns_ips[remote_ip]) == "table" and dns_ips[remote_ip].h) or ""
 				if host == "" then host = IDX.ip_alias(apps, remote_ip) end
-				account_flow(dev_ip, remote_ip, proto, tonumber(dport), host, delta, "direct", "direct")
+				account_flow(dev_ip, remote_ip, proto, tonumber(dport), host, ub, db, "direct", "direct")
 			end
 		end
 	end
@@ -1448,7 +1586,8 @@ local function load_qos()
 end
 
 local function set_name_for(app)
-	for _, a in ipairs((IDX.load_apps_ro or load_apps)().apps) do if a.name == app then return "s_a" .. tostring(a.id) end end
+	local src = IDX.load_apps_summary and IDX.load_apps_summary() or (IDX.load_apps_ro or load_apps)()
+	for _, a in ipairs(src.apps) do if a.name == app then return "s_a" .. tostring(a.id) end end
 	local h = 0; for i = 1, #app do h = (h * 31 + app:byte(i)) % 100000 end; return "s_a" .. h
 end
 
@@ -1617,16 +1756,23 @@ local function render_game_qos(dscp_lines, cfg_override)
 	local lines = { "", "\tchain post {", "\t\ttype filter hook postrouting priority -160; policy accept;",
 		'\t\toifname != "' .. wan_dev .. '" return', "\t\tip dscp set cs0", "\t\tip6 dscp set cs0" }
 	if game_active then
-		local apps, udp_set, tcp_set, GENERIC = (IDX.load_apps_ro or load_apps)(), {}, {}, { ["80"] = true, ["443"] = true }
-		local function add_port_set(target, dp)
-			local lo_s, hi_s = dp:match("^(%d+)%-(%d+)$")
-			if lo_s then local lo, hi = tonumber(lo_s), tonumber(hi_s); if lo and hi and lo >= 1 and hi <= 65535 and lo <= hi then target[(lo == hi) and tostring(lo) or (tostring(lo) .. "-" .. tostring(hi))] = true end
-			elseif dp:match("^%d+$") then local n = tonumber(dp); if n and n >= 1 and n <= 65535 then target[tostring(n)] = true end end
-		end
-		for _, a in ipairs(apps.apps or {}) do
-			if a.class == "game" then
-				for _, sig in ipairs(a.sigs or {}) do
-					if (sig.dport or "") ~= "" and not GENERIC[sig.dport] then add_port_set(sig.proto == "udp" and udp_set or tcp_set, sig.dport) end
+		local udp_set, tcp_set = {}, {}
+		if IDX.ensure_index then
+			local idx = IDX.ensure_index()
+			for p in pairs((idx and idx.game_udp_ports) or {}) do udp_set[p] = true end
+			for p in pairs((idx and idx.game_tcp_ports) or {}) do tcp_set[p] = true end
+		else
+			local apps, GENERIC = (IDX.load_apps_ro or load_apps)(), { ["80"] = true, ["443"] = true }
+			local function add_port_set(target, dp)
+				local lo_s, hi_s = dp:match("^(%d+)%-(%d+)$")
+				if lo_s then local lo, hi = tonumber(lo_s), tonumber(hi_s); if lo and hi and lo >= 1 and hi <= 65535 and lo <= hi then target[(lo == hi) and tostring(lo) or (tostring(lo) .. "-" .. tostring(hi))] = true end
+				elseif dp:match("^%d+$") then local n = tonumber(dp); if n and n >= 1 and n <= 65535 then target[tostring(n)] = true end end
+			end
+			for _, a in ipairs(apps.apps or {}) do
+				if a.class == "game" then
+					for _, sig in ipairs(a.sigs or {}) do
+						if (sig.dport or "") ~= "" and not GENERIC[sig.dport] then add_port_set(sig.proto == "udp" and udp_set or tcp_set, sig.dport) end
+					end
 				end
 			end
 		end
@@ -1819,7 +1965,8 @@ function IDX.parse_tagview_conntrack(lines_iter, prefix, dns_ips, apps, wan_ips)
 end
 
 function methods.tagview()
-	local dns_ips, apps, prefix = load_json_map("/tmp/zora-dns-ips.json", function() return {} end), (IDX.load_apps_ro or load_apps)(), lan_prefix()
+	IDX.ensure_index()
+	local dns_ips, apps, prefix = load_json_map("/tmp/zora-dns-ips.json", function() return {} end), IDX.CACHED_APPS, lan_prefix()
 	local rules, classes, pending, clist, wan_ips = {}, {}, nil, {}, {}
 	for line in (sys.exec("nft list table inet zora_tag 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local cm, pk, by = line:match('comment "([^"]*)"'), line:match("counter packets (%d+) bytes (%d+)")
@@ -1856,7 +2003,7 @@ function methods.qosrefresh()
 	if not cfg.enabled and #(qos.rules or {}) == 0 then return ok({ skipped = true }) end
 	local before = read_all(QOS_RULE_FILE) or ""
 	if not render_qos_rules() or before == (read_all(QOS_RULE_FILE) or "") then return ok({ unchanged = true }) end
-	apply_qos(); return ok({ refreshed = true })
+	apply_qos(true); return ok({ refreshed = true })
 end
 
 local function load_gameqos()
@@ -2073,8 +2220,8 @@ local function apply_bypass(now)
 	return count
 end
 
-function apply_qos()
-	if not render_qos_rules() then return false end
+function apply_qos(skip_render)
+	if not skip_render and not render_qos_rules() then return false end
 	apply_bypass()
 	return sys.call("nft -f " .. shq(QOS_RULE_FILE) .. " 2>/dev/null") == 0
 end
@@ -2283,21 +2430,54 @@ appm.setup({
 						local st = load_json_map(APPSTAT_FILE, function() return nil end)
 						if type(st) ~= "table" or st.day ~= ddoc_day then return end
 						local changed = false
-						local function move_map(dst_tbl, src_map)
+						local function move_map(dst_tbl, src_map, up_tbl, dn_tbl, src_up_map, src_dn_map)
 							if type(dst_tbl) ~= "table" or type(src_map) ~= "table" then return end
-							local added_tot = 0
+							local added_tot, added_u, added_d = 0, 0, 0
 							for src, mb in pairs(src_map) do
 								mb = tonumber(mb) or 0
 								if src ~= app_name and mb > 0 then
 									local cur = tonumber(dst_tbl[src]) or 0; local actual = math.min(cur, mb)
-									if actual > 0 then dst_tbl[src] = (cur - actual > 0) and (cur - actual) or nil; added_tot = added_tot + actual; changed = true end
+									if actual > 0 then
+										dst_tbl[src] = (cur - actual > 0) and (cur - actual) or nil; added_tot = added_tot + actual; changed = true
+										if type(up_tbl) == "table" or type(dn_tbl) == "table" then
+											local cur_u = (type(up_tbl) == "table" and tonumber(up_tbl[src]) or 0) or 0
+											local cur_d = (type(dn_tbl) == "table" and tonumber(dn_tbl[src]) or 0) or 0
+											local cur_ud = cur_u + cur_d
+											if cur_ud > 0 then
+												local eu = (type(src_up_map) == "table" and tonumber(src_up_map[src]) or 0) or 0
+												local ed = (type(src_dn_map) == "table" and tonumber(src_dn_map[src]) or 0) or 0
+												local mu, md = 0, 0
+												if eu > 0 or ed > 0 then
+													mu, md = math.min(cur_u, eu), math.min(cur_d, ed)
+												else
+													local dir_move = (actual >= cur) and cur_ud or math.min(cur_ud, math.floor(cur_ud * actual / cur + 0.5))
+													mu = math.min(cur_u, math.floor(dir_move * cur_u / cur_ud + 0.5))
+													md = dir_move - mu
+													if md > cur_d then md = cur_d; mu = math.min(cur_u, dir_move - md) end
+													if md < 0 then md = 0 end
+												end
+												if mu > 0 and type(up_tbl) == "table" then up_tbl[src] = (cur_u - mu > 0) and (cur_u - mu) or nil; added_u = added_u + mu end
+												if md > 0 and type(dn_tbl) == "table" then dn_tbl[src] = (cur_d - md > 0) and (cur_d - md) or nil; added_d = added_d + md end
+											end
+										end
+									end
 								end
 							end
 							if added_tot > 0 then dst_tbl[app_name] = (tonumber(dst_tbl[app_name]) or 0) + added_tot end
+							if added_u > 0 and type(up_tbl) == "table" then up_tbl[app_name] = (tonumber(up_tbl[app_name]) or 0) + added_u end
+							if added_d > 0 and type(dn_tbl) == "table" then dn_tbl[app_name] = (tonumber(dn_tbl[app_name]) or 0) + added_d end
 						end
-						move_map(st.apps, res.by_src)
+						move_map(st.apps, res.by_src, st.apps_up, st.apps_dn, res.by_src_up, res.by_src_dn)
 						if type(st.dev) == "table" and type(res.by_dev) == "table" then
-							for dip, smap in pairs(res.by_dev) do move_map(st.dev[dip], smap) end
+							for dip, smap in pairs(res.by_dev) do
+								move_map(
+									st.dev[dip], smap,
+									type(st.dev_up) == "table" and st.dev_up[dip] or nil,
+									type(st.dev_dn) == "table" and st.dev_dn[dip] or nil,
+									type(res.by_dev_up) == "table" and res.by_dev_up[dip] or nil,
+									type(res.by_dev_dn) == "table" and res.by_dev_dn[dip] or nil
+								)
+							end
 						end
 						if changed then save_json_map(APPSTAT_FILE, st) end
 					end)
@@ -2309,6 +2489,7 @@ appm.setup({
 	end,
 	learn_app_ip = function(app, ip) learn_app_ip(app, ip); if IDX.appips_dirty and IDX.appips then IDX.save_appips(IDX.appips) end end,
 	load_apps = function() return IDX._apps_ro_ctx and (IDX.load_apps_ro or load_apps)() or load_apps() end,
+	load_apps_summary = IDX.load_apps_summary,
 	save_apps = function(a) return save_apps(a) end, load_appips = function() return load_appips() end, load_qos = function() return load_qos() end,
 	normalize_schedule = function(s) if not (IDX.devapps and IDX.devapps.normalize_schedule) then return nil, "schedule support unavailable" end; return IDX.devapps.normalize_schedule(s) end,
 	format_schedule = function(s) return IDX.devapps and IDX.devapps.format_schedule and IDX.devapps.format_schedule(s) or "" end,
@@ -3638,6 +3819,7 @@ function methods.tick(now)
 	if IDX.traffic then pcall(IDX.traffic.flush, now) end
 	if IDX.presence and (not feat_t or feat_t.presence ~= false) then pcall(IDX.presence.sample, now) end
 	if domm.flush_hits then pcall(domm.flush_hits, now, false) end
+	if IDX.modules and IDX.modules.wanpulse_flush then pcall(IDX.modules.wanpulse_flush, now, false) end
 	if not feat_t or feat_t.game_qos ~= false or feat_t.appid ~= false then apply_bypass(now) end
 	return { success = true, running = true, expired = e.expired, schedule_changed = sc.changed, active = sc.active,
 		new_devices = nd, oui_lookups = oui, feed = ff, arp_events = arp, app_stats = apps, fingerprint = fp }
@@ -3666,6 +3848,24 @@ function methods.schedadd(mac, days, start, stop_, name)
 	methods.schedeval()
 	local pub = sched_public(sc)
 	return ok({ id = rule.id, rule = pub[#pub] or rule, rules = pub })
+end
+
+function methods.schedset(id, days, start, stop_, name)
+	local sc = load_sched(); local r = sched_rule_by_id(sc, id)
+	if not r then return err("no such rule") end
+	local sm, em = hm_to_min(start), hm_to_min(stop_)
+	if not sm or not em then return err("time must be HH:MM") end
+	if sm == em then return err("start and end must differ") end
+	local nd = norm_days(days); if #nd == 0 then return err("pick at least one day") end
+	local nm = trim(tostring(name or ""))
+	if nm ~= "" then r.name = nm
+	elseif not r.mac or r.mac == "" then r.name = tostring(start) .. "-" .. tostring(stop_) end
+	r.days, r.start, r.stop, r.enabled = nd, start, stop_, true
+	if not save_sched(sc) then return err("cannot write schedule") end
+	methods.schedeval()
+	local pub, pub_rule = sched_public(sc), nil
+	for _, pr in ipairs(pub) do if tostring(pr.id) == tostring(r.id) then pub_rule = pr; break end end
+	return ok({ id = r.id, rule = pub_rule or r, rules = pub })
 end
 
 function methods.scheddel(id)
@@ -3958,7 +4158,7 @@ do
 	IDX.modules.setup({
 		STATE_DIR = STATE_DIR, APPSTAT_FILE = APPSTAT_FILE, APPIPS_FILE = APPIPS_FILE, LOGIN_LOG = LOG_FILE, PENDING_FILE = PENDING_FILE,
 		DOMAIN_FILE = DOMAIN_FILE, DNSHITS_FILE = STATE_DIR .. "/dnshits.json", GROUPS_FILE = GROUPS_FILE,
-		load_json_map = load_json_map, save_json_map = save_json_map, load_apps = function() return (IDX.load_apps_ro or load_apps)() end,
+		load_json_map = load_json_map, save_json_map = save_json_map, load_apps = function() IDX.ensure_index(); return IDX.CACHED_APPS end,
 		classify_flow = function(a, p, pt, ip, h) return classify_flow(a, p, pt, ip, h) end, ip_alias = function(apps, ip) return IDX.ip_alias(apps, ip) end,
 		collect_devices_lite = function() return IDX.collect_devices_lite() end, geo_lookup = function(ip) return geo_lookup(ip) end,
 		domain_hits = function(lim, rng, opts) return domm.hits(lim, rng, opts) end,
@@ -4098,7 +4298,7 @@ local HANDLERS = {
 	portadd            = { f = function() return methods.portadd(req.mac, req.proto, req.port, req.note) end, audit = "action" },
 	portdel            = { f = function() return methods.portdel(req.id) end, audit = "action" },
 	porttoggle         = { f = function() return methods.porttoggle(req.id, req.enabled) end, audit = "action" },
-	notifyget          = { f = function() return methods.notifyget() end, arrays = { "channels", "event_names" } },
+	notifyget          = { f = function() return methods.notifyget() end, arrays = { "channels", "event_names", "events" } },
 	notifyadd          = { f = function() return methods.notifyadd(req.type_, req.name, req.url, req.token, req.chat) end, audit = "action", redact = { token = true, url = true, password = true, private_key = true } },
 	notifydel          = { f = function() return methods.notifydel(req.id) end, audit = "action" },
 	notifytoggle       = { f = function() return methods.notifytoggle(req.id, req.enabled) end, audit = "action" },
@@ -4109,6 +4309,7 @@ local HANDLERS = {
 	tick               = { f = function() return methods.tick() end, arrays = { "expired" }, audit = "daemon" },
 	schedlist          = { f = function() return methods.schedlist() end, arrays = { "rules", "bound_groups", "days" } },
 	schedadd           = { f = function() return methods.schedadd(req.mac, req.days, req.start, req.stop, req.name) end, arrays = { "rules", "bound_groups", "days" }, audit = "action" },
+	schedset           = { f = function() return methods.schedset(req.id, req.days, req.start, req.stop, req.name) end, arrays = { "rules", "bound_groups", "days" }, audit = "action" },
 	scheddel           = { f = function() return methods.scheddel(req.id) end, arrays = { "rules", "bound_groups", "days" }, audit = "action" },
 	schedtoggle        = { f = function() return methods.schedtoggle(req.id, req.enabled) end, arrays = { "rules", "bound_groups", "days" }, audit = "action" },
 	schedeval          = { f = function() return methods.schedeval() end, audit = "daemon" },
@@ -4162,7 +4363,7 @@ local HANDLERS = {
 	sigdel             = { f = function() return methods.sigdel(req.name, req.idx) end, audit = "action" },
 	sigrestore         = { f = function() return methods.sigrestore(req.name) end, audit = "action" },
 	appdel             = { f = function() return methods.appdel(req.id, req.confirm) end, audit = "action" },
-	domainlist         = { f = function() return methods.domainlist(req.q) end, arrays = { "domains", "items", "allow" } },
+	domainlist         = { f = function() return methods.domainlist(req.q) end, arrays = { "items", "allow" } },
 	domainhits         = { f = function() return methods.domainhits(req.limit, req.range) end, arrays = { "hits", "top_domains", "top_clients", "series" } },
 	domaintogglelog    = { f = function() return methods.domaintogglelog(req.on_) end, audit = "action" },
 	domainadd          = { f = function() return methods.domainadd(req.name, req.note) end, audit = "action" },
@@ -4180,7 +4381,7 @@ local HANDLERS = {
 	importfile         = { f = function() return methods.importfile(req.name) end, audit = "action", redact = { payload = true, text = true, token = true, password = true, private_key = true } },
 	exportconfig       = { f = function() return methods.exportconfig() end },
 	importconfig       = { f = function() return methods.importconfig(req.payload) end, audit = "action", redact = { payload = true, token = true, url = true, text = true, password = true, private_key = true } },
-	dashboard          = { f = function() return methods.dashboard() end, arrays = { "recent", "health_failing" } },
+	dashboard          = { f = function() return methods.dashboard() end, arrays = { "recent", "health_failing", "arp_recent" } },
 	selfcheck          = { f = function() return methods.selfcheck() end, arrays = { "checks" } },
 	scan               = { f = function() return methods.scan() end, audit = "action" },
 	autoget            = { f = function() return methods.autoget() end },
@@ -4193,17 +4394,18 @@ local HANDLERS = {
 	wgpeerips          = { f = function() return methods.wgpeerips(req.pubkey, req.allowed_ips) end, arrays = { "allowed_ips" }, audit = "action" },
 	wgrename           = { f = function() return methods.wgrename(req.pubkey, req.name) end, audit = "action" },
 	capabilities       = { f = function() return IDX.modules.capabilities(false) end },
-	modules_snapshot   = { f = function() return IDX.modules.modules_snapshot(req.wants) end, arrays = { "devices", "slots", "events", "addresses", "peers", "allowed_ips", "candidates", "priorities", "log", "schedules", "exclude" } },
-	proxyledger        = { f = function() return IDX.modules.proxyledger(req.range, req.show_stale) end, arrays = { "groups", "nodes", "hosts" } },
+	modules_snapshot   = { f = function() return IDX.modules.modules_snapshot(req.wants) end, arrays = { "devices", "slots", "events", "addresses", "peers", "allowed_ips", "candidates", "priorities", "log", "schedules", "exclude", "egress_nodes", "egress_regions", "trusted_proxies", "attack_countries", "regions", "groups", "top_hosts", "nodes", "sample_hosts", "live_ring", "series", "daily", "samples", "hourly", "ip_changes", "countries", "recent_blocks", "pending", "hits", "top_clients", "top_domains", "flows", "rules", "days", "bound_groups" } },
+	proxyledger        = { f = function() return IDX.modules.proxyledger(req.range, req.show_stale) end, arrays = { "groups", "nodes", "hosts", "top_hosts", "sample_hosts" } },
 	proxyledgerprune   = { f = function() return IDX.modules.proxyledgerprune(req.mode) end, audit = "action" },
 	proxybudgetset     = { f = function() return IDX.modules.proxybudgetset(req.payload) end, audit = "action", redact = { payload = true } },
 	storagestatus      = { f = function() return IDX.modules.storagestatus() end, arrays = { "items", "files" } },
 	storageclean       = { f = function() return IDX.modules.storageclean(req.target, req.confirm) end, audit = "action" },
 	storagepolicyset   = { f = function() return IDX.modules.storagepolicyset(req.payload) end, audit = "action", redact = { payload = true } },
-	autodirectview     = { f = function() return IDX.modules.autodirectview() end, arrays = { "candidates", "priorities", "log", "exclude" } },
+	autodirectview     = { f = function() return IDX.modules.autodirectview() end, arrays = { "candidates", "priorities", "log", "exclude", "groups" } },
 	autodirectact      = { f = function() return IDX.modules.autodirectact(req.action, req.target) end, arrays = { "exclude" }, audit = "action" },
 	liveflows          = { f = function() return IDX.modules.liveflows(req.limit, req.mode, req.ip) end, arrays = { "flows" } },
-	wanpulse           = { f = function() return IDX.modules.wanpulse() end, arrays = { "samples", "ip_changes" } },
+	wanpulse           = { f = function() return IDX.modules.wanpulse() end, arrays = { "samples", "hourly", "ip_changes" } },
+	wanpulseseries     = { f = function() return IDX.modules.wanpulseseries({ span = req.span, start_ts = req.start_ts, end_ts = req.end_ts, max_points = req.max_points }) end, arrays = { "points", "available_days" } },
 	wanpulsesample     = { f = function() return methods.wanpulsesample() end, audit = "daemon" },
 	ingressradar       = { f = function() return IDX.modules.ingressradar() end, arrays = { "countries", "recent_blocks", "pending" } },
 	dnsradar           = { f = function() return IDX.modules.dnsradar(req.range) end, arrays = { "hits", "top_clients", "top_domains", "series", "samples" } },
@@ -4237,26 +4439,70 @@ IDX.audit_rpc = function(name, h, ok_run, res, ms)
 end
 
 if rawget(_G, "ZORA_DAEMON") then
+	collectgarbage("setpause", 110)
+	collectgarbage("setstepmul", 250)
+	IDX.HEAVY_GC_METHODS = {
+		domainlist = true, domainadd = true, domaindel = true, domainallow = true,
+		domainallowdel = true, domainpause = true, domaintoggle = true,
+		feedrefresh = true, feeddel = true, feedlist = true,
+		exportconfig = true, importconfig = true, exportfile = true, importfile = true,
+		tick = true,
+	}
+	function zora_daemon_meta()
+		local arrays = {}
+		for k, h in pairs(HANDLERS) do
+			if h.arrays and #h.arrays > 0 then arrays[k] = h.arrays end
+		end
+		return { schema = IDX.RPC_SCHEMA, arrays = arrays }
+	end
 	function zora_daemon_schema() return (jsonc.stringify(IDX.RPC_SCHEMA):gsub(':%[%]', ':{}')) end
-	function zora_daemon_call(method, arg_json)
+	function IDX.daemon_exec(method, arg_in)
 		req = {}
-		if type(arg_json) == "string" and arg_json ~= "" then
-			local ok_p, parsed = pcall(jsonc.parse, arg_json)
+		if type(arg_in) == "table" then
+			req = arg_in
+		elseif type(arg_in) == "string" and arg_in ~= "" then
+			local ok_p, parsed = pcall(jsonc.parse, arg_in)
 			if ok_p and type(parsed) == "table" then req = parsed end
-		elseif type(arg_json) == "table" then req = arg_json end
+		end
 		local name = tostring(method or ""); local h = HANDLERS[name]
-		if not h then req = {}; return jsonc.stringify({ success = false, error = "method not found: " .. name }) end
+		if not h then req = {}; return false, { success = false, error = "method not found: " .. name }, nil end
 		local t0 = IDX.now_ms and IDX.now_ms() or 0
-		local ok_run, res = xpcall(h.f, function(e) return tostring(e) end)
+		local ok_run, res = xpcall(h.f, tostring)
 		local ms = math.max(0, (IDX.now_ms and IDX.now_ms() or 0) - t0)
 		IDX.audit_rpc(name, h, ok_run, res, ms)
-		if not ok_run then req = {}; return jsonc.stringify({ success = false, ok = false, error = tostring(res) }) end
 		if h.audit == "action" then _known_cache, _proxy_cache = nil, nil end
 		req = {}
-		local ok_fmt, out = pcall(IDX.format_reply, res, h.arrays)
-		if not ok_fmt or type(out) ~= "string" then out = jsonc.stringify({ success = false, error = tostring(out or "encode failed") }) end
+		if not ok_run then return false, { success = false, ok = false, error = tostring(res) }, h end
+		if res == nil then res = {} end
 		IDX._daemon_calls = (IDX._daemon_calls or 0) + 1
-		if IDX._daemon_calls % 20 == 0 or #out > 65536 then collectgarbage("step", 200) end
+		if IDX.HEAVY_GC_METHODS[name] then
+			if IDX._apps_cache and IDX._apps_cache_ts and (os.time() - IDX._apps_cache_ts) >= 15 then
+				if IDX.src == IDX._apps_cache then IDX.src = nil end
+				if IDX.appip_src == IDX._apps_cache then IDX.appip_src = nil end
+				IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, nil
+			end
+			collectgarbage("collect")
+		elseif IDX._daemon_calls % 10 == 0 then
+			local evicted = false
+			if IDX._apps_cache and IDX._apps_cache_ts and (os.time() - IDX._apps_cache_ts) >= 15 then
+				if IDX.src == IDX._apps_cache then IDX.src = nil end
+				if IDX.appip_src == IDX._apps_cache then IDX.appip_src = nil end
+				IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, nil
+				evicted = true
+			end
+			if evicted or collectgarbage("count") > 18000 then collectgarbage("collect") else collectgarbage("step", 200) end
+		end
+		return true, res, h
+	end
+	function zora_daemon_call_native(method, arg_tbl)
+		local _, res = IDX.daemon_exec(method, arg_tbl)
+		return res
+	end
+	function zora_daemon_call(method, arg_json)
+		local ok_e, res, h = IDX.daemon_exec(method, arg_json)
+		if not ok_e then return jsonc.stringify(res) end
+		local ok_fmt, out = pcall(IDX.format_reply, res, h and h.arrays or nil)
+		if not ok_fmt or type(out) ~= "string" then out = jsonc.stringify({ success = false, error = tostring(out or "encode failed") }) end
 		return out
 	end
 elseif arg and arg[1] == "call" then

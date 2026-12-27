@@ -4,7 +4,6 @@
 'require ui';
 
 var callListProfiles = rpc.declare({ object: 'luci.wrtbox', method: 'list_profiles' });
-var callGetProfileContent = rpc.declare({ object: 'luci.wrtbox', method: 'get_profile_content', params: ['id'] });
 var callSaveProfile = rpc.declare({ object: 'luci.wrtbox', method: 'save_profile', params: ['id', 'name', 'type', 'url', 'content'] });
 var callDeleteProfile = rpc.declare({ object: 'luci.wrtbox', method: 'delete_profile', params: ['id'] });
 var callActivateProfile = rpc.declare({ object: 'luci.wrtbox', method: 'activate_profile', params: ['id'] });
@@ -13,7 +12,7 @@ var callSaveSubSettings = rpc.declare({ object: 'luci.wrtbox', method: 'save_sub
 
 /* Same value as CSS_VERSION in overview.js: the three views share one
  * stylesheet, and a stale cached copy is the usual cause of a half-styled page. */
-var CSS_VERSION = '20';
+var CSS_VERSION = '27';
 
 function loadStylesheet() {
 	if (document.getElementById('wrtbox-theme-style')) return;
@@ -122,11 +121,13 @@ return view.extend({
 		return dlg;
 	},
 
-	openProfileModal: function(mode, existing) {
+	openProfileModal: function(mode) {
 		var self = this, isSub = mode === 'subscription';
-		var nameInput = E('input', { 'id': 'wrtbox-profile-name', 'type': 'text', 'class': 'cbi-input-text', 'placeholder': _('Profile Name'), 'value': existing ? existing.name : '' });
-		var urlInput = E('input', { 'id': 'wrtbox-profile-url', 'type': 'url', 'class': 'cbi-input-text', 'placeholder': 'https://example.com/sing-box.json', 'value': existing ? (existing.url || '') : '' });
-		var textArea = E('textarea', { 'id': 'wrtbox-profile-content', 'class': 'cbi-input-textarea', 'placeholder': '{\n  "inbounds": [...],\n  "outbounds": [...]\n}' });
+		var nameInput = E('input', { 'id': 'wrtbox-profile-name', 'type': 'text', 'class': 'cbi-input-text', 'placeholder': _('Profile Name') });
+		var urlInput = E('input', { 'id': 'wrtbox-profile-url', 'type': 'url', 'class': 'cbi-input-text', 'placeholder': 'https://example.com/sing-box.json' });
+		/* The uploaded file is the only source of JSON content: reading it into
+		 * a variable keeps the dialog to name + file picker. */
+		var fileContent = '';
 		/* Uploads are matched by profile name - the file picker takes it from the
 		 * uploaded file name - so re-uploading the same file must not quietly
 		 * create a second copy. */
@@ -136,7 +137,6 @@ return view.extend({
 			var list = self.profileList || [];
 			for (var i = 0; i < list.length; i++) {
 				var p = list[i];
-				if (existing && p.id === existing.id) continue;
 				if ((p.name || '').trim().toLowerCase() === key) return p;
 			}
 			return null;
@@ -144,7 +144,6 @@ return view.extend({
 
 		var dupNote = E('div', { 'class': 'cbi-value-description', 'hidden': true });
 		var updateDupNote = function() {
-			if (existing) { dupNote.hidden = true; return; }
 			var dup = findConflict(nameInput.value);
 			dupNote.hidden = !dup;
 			dupNote.textContent = dup
@@ -158,7 +157,7 @@ return view.extend({
 			nameInput.value = file.name.replace(/\.json$/i, '');
 			updateDupNote();
 			var reader = new FileReader();
-			reader.onload = function(e) { textArea.value = e.target.result || ''; };
+			reader.onload = function(e) { fileContent = e.target.result || ''; };
 			reader.readAsText(file);
 		} });
 		fileInput.id = 'wrtbox-profile-file';
@@ -178,30 +177,14 @@ return view.extend({
 				? makeField(_('Subscription URL'), urlInput, urlInput.id)
 				: makeField(_('Upload JSON'), fileInput, fileInput.id)
 		];
-		var hasJsonContent = !isSub || !!existing;
-		if (hasJsonContent) {
-			var formatBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() {
-				try { textArea.value = JSON.stringify(JSON.parse(textArea.value), null, 2); error.hidden = true; }
-				catch (err) { showError(_('Invalid JSON: %s').format(err.message)); }
-			} }, _('Format JSON'));
-			body.push(E('div', { 'class': 'wrtbox-field' }, [
-				E('label', { 'class': 'wrtbox-field-label', 'for': textArea.id }, _('JSON Content')),
-				E('div', { 'class': 'wrtbox-field-control' }, [
-					E('div', { 'class': 'wrtbox-field-actions' }, [formatBtn]),
-					textArea
-				])
-			]));
-		}
 		body.push(error, conflict);
-		if (existing && existing.exists) callGetProfileContent(existing.id).then(function(res) { if (res && res.ok) textArea.value = res.content || ''; });
 
 		var collect = function() {
 			error.hidden = true;
-			var name = (nameInput.value || '').trim(), url = isSub ? (urlInput.value || '').trim() : '', content = textArea.value || '';
+			var name = (nameInput.value || '').trim(), url = isSub ? (urlInput.value || '').trim() : '', content = isSub ? '' : fileContent;
 			if (!name) { showError(_('Please enter a profile name.')); return null; }
 			if (isSub && !/^https?:\/\//.test(url)) { showError(_('Subscription URL must start with http:// or https://')); return null; }
-			if (!isSub && !content.trim()) { showError(_('Please upload or enter sing-box JSON content.')); return null; }
-			if (content.trim()) { try { JSON.parse(content); } catch (err) { showError(_('Invalid JSON syntax: %s').format(err.message)); return null; } }
+			if (!isSub && !content.trim()) { showError(_('Please choose a sing-box JSON file.')); return null; }
 			return { name: name, url: url, content: content };
 		};
 
@@ -215,7 +198,7 @@ return view.extend({
 				ui.hideModal();
 				/* A subscription is always (re)fetched: on overwrite the URL may
 				 * have changed, leaving stale content behind otherwise. */
-				if (isSub && !existing) {
+				if (isSub) {
 					self.setStatusMsg(_('Fetching "%s"...').format(data.name), false);
 					callUpdateSubscription(res.id).then(function(result) {
 						self.setStatusMsg(result && result.ok ? '' : _('Fetch failed: %s').format((result && result.error) || 'unknown'), !(result && result.ok));
@@ -242,34 +225,37 @@ return view.extend({
 		var saveBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() {
 			var data = collect();
 			if (!data) return;
-			if (!existing) {
-				var dup = findConflict(data.name);
-				if (dup) {
-					if (dup.type !== mode) {
-						showError(_('A profile named "%s" already exists with a different type. Please choose another name.').format(dup.name));
-						return;
-					}
-					askOverwrite(dup);
+			var dup = findConflict(data.name);
+			if (dup) {
+				if (dup.type !== mode) {
+					showError(_('A profile named "%s" already exists with a different type. Please choose another name.').format(dup.name));
 					return;
 				}
+				askOverwrite(dup);
+				return;
 			}
-			doSave(existing ? existing.id : '', false);
-		} }, isSub && !existing ? _('Save & Fetch') : _('Save'));
+			doSave('', false);
+		} }, isSub ? _('Save & Fetch') : _('Save'));
 		body.push(E('div', { 'class': 'wrtbox-modal-actions' }, [
 			E('button', { 'type': 'button', 'class': 'cbi-button', 'click': ui.hideModal }, _('Cancel')),
 			saveBtn
 		]));
-		self.showDialog(existing ? _('Edit Profile: %s').format(existing.name) : (isSub ? _('Add Subscription') : _('Add Local JSON')), [
+		self.showDialog(isSub ? _('Add Subscription') : _('Add Local JSON'), [
 			E('div', { 'class': 'cbi-map wrtbox-modal' }, body)
 		]);
 	},
 
-	handleActivate: function(profile) {
+	handleActivate: function(profile, button) {
 		var self = this;
-		this.setStatusMsg('');
+		this.setStatusMsg(_('Activating "%s"...').format(profile.name), false);
+		if (button) button.disabled = true;
 		return callActivateProfile(profile.id).then(function(res) {
+			if (button) button.disabled = false;
 			if (!res || !res.ok) self.setStatusMsg(_('Activation failed: %s').format((res && res.error) || 'unknown'), true);
-			else self.reloadList();
+			else { self.setStatusMsg(''); self.reloadList(); }
+		}, function(err) {
+			if (button) button.disabled = false;
+			self.setStatusMsg(_('Activation failed: %s').format(err.message || String(err)), true);
 		});
 	},
 
@@ -312,7 +298,8 @@ return view.extend({
 		}
 		profiles.forEach(function(p) {
 			var status = p.active ? _('Active') : _('Inactive');
-			var actions = [E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'disabled': p.active ? '' : null, 'click': function() { self.handleActivate(p); } }, _('Activate'))];
+			var actBtn = E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'disabled': p.active ? '' : null, 'click': function() { self.handleActivate(p, actBtn); } }, _('Activate'));
+			var actions = [actBtn];
 			if (p.type === 'subscription') actions.push(E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.handleUpdateSub(p.id, p.name); } }, _('Update')));
 			var delBtn = E('button', {
 				'type': 'button',
@@ -321,7 +308,7 @@ return view.extend({
 				'title': p.active ? _('Activate another profile before deleting the active one.') : null,
 				'click': function() { self.handleDelete(p, delBtn); }
 			}, _('Delete'));
-			actions.push(E('button', { 'type': 'button', 'class': 'cbi-button', 'click': function() { self.openProfileModal(p.type, p); } }, _('Edit')), delBtn);
+			actions.push(delBtn);
 			self.tbodyEl.appendChild(E('tr', {}, [
 				E('td', {}, [E('strong', {}, p.name || '-'), p.url ? E('div', { 'class': 'wrtbox-sub-url' }, p.url) : '']),
 				E('td', {}, p.type === 'subscription' ? _('Subscription') : _('Local')),
@@ -389,8 +376,8 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map wrtbox-profiles-page', 'data-wrtbox-scheme': themeScheme() }, [
 			E('div', { 'class': 'wrtbox-page-head' }, [
 				E('div', { 'class': 'wrtbox-toolbar' }, [
-					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() { self.openProfileModal('local', null); } }, _('Upload JSON')),
-					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.openProfileModal('subscription', null); } }, _('Add Subscription')),
+					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-positive', 'click': function() { self.openProfileModal('local'); } }, _('Upload JSON')),
+					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-action', 'click': function() { self.openProfileModal('subscription'); } }, _('Add Subscription')),
 					E('button', { 'type': 'button', 'class': 'cbi-button cbi-button-apply', 'click': function() { self.handleUpdateSub('__all__', _('All')); } }, _('Update All'))
 				])
 			]),

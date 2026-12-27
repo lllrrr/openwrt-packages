@@ -256,7 +256,7 @@ function buildRouting(region, counts) {
 			card(_('Total requests'), fmt(total), _('Selected recorder window, max 10,000 / 24h'))
 		]),
 		chartPanel(_('Traffic destination'), E('div', { 'class': 'split' }, [ donut, bars ]),
-			_('Mutually exclusive; Other = blocked / local / internal. Abroad includes all Quad9 traffic.'))
+			_('Mutually exclusive; Other = blocked / local / internal. Privacy-chain queries are excluded, but their Quad9 upstream requests are folded into Abroad.'))
 	]);
 }
 

@@ -2,6 +2,7 @@
 'require baseclass';
 'require zora.rpc as zrpc';
 'require zora.i18n as zi18n';
+'require zora.ui_controls as zui';
 
 var esc = zrpc.esc, fmtRate = zrpc.fmtRate, fmtBytes = zrpc.fmtBytes;
 
@@ -287,6 +288,9 @@ function buildMonotonePaths(xs, ys, midY, minY, maxY) {
 }
 
 return baseclass.extend({
+	buildMonotonePaths: buildMonotonePaths,
+	niceCeilRate: niceCeilRate,
+
 	create: function(ov) {
 		var inst = Object.create(this), def = defaultCustomDates();
 		Object.assign(inst, {
@@ -322,6 +326,8 @@ return baseclass.extend({
 
 	destroy: function() {
 		cancelAllTweens(this._tweens);
+		var calPop = document.getElementById('zora-lc-cal-pop');
+		if (calPop && typeof calPop._zoraClosePop === 'function') calPop._zoraClosePop();
 		if (this._seriesFetchTimer) { clearTimeout(this._seriesFetchTimer); this._seriesFetchTimer = null; }
 		if (this._brushCleanup) { this._brushCleanup(); this._brushCleanup = null; }
 		if (this._scrubCleanup) { this._scrubCleanup(); this._scrubCleanup = null; }
@@ -357,17 +363,73 @@ return baseclass.extend({
 		else this._fetchSeries({ immediate: true });
 	},
 
+	_openCustomCalPopover: function(anchor) {
+		var self = this, en = zi18n.isEn();
+		var old = document.getElementById('zora-lc-cal-pop');
+		if (old) {
+			if (typeof old._zoraClosePop === 'function') old._zoraClosePop();
+			else if (old.parentNode) old.parentNode.removeChild(old);
+			return;
+		}
+		var overlays = document.getElementById('zora-overlays-root') || document.body;
+		var pop = E('div', { id: 'zora-lc-cal-pop', 'class': 'glass-popover zora-range-popover glass-overlay-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': en ? 'Custom chart date range' : '自定义实时图表区间' });
+		var host = E('div', {});
+		pop.appendChild(host);
+		var closed = false;
+		var closePop = function() {
+			if (closed) return;
+			closed = true;
+			pop.removeAttribute('id');
+			document.removeEventListener('click', onOut, true);
+			document.removeEventListener('keydown', onEsc, true);
+			window.removeEventListener('zora:overlays-close', closePop);
+			pop.classList.remove('is-open');
+			setTimeout(function() { if (pop.parentNode) pop.parentNode.removeChild(pop); }, 180);
+		};
+		pop._zoraClosePop = closePop;
+		var onOut = function(ev) { if (!pop.contains(ev.target) && (!anchor || !anchor.contains(ev.target))) closePop(); };
+		var onEsc = function(ev) { if (ev.key === 'Escape') { ev.stopPropagation(); closePop(); } };
+		if (window.ZoraShell && typeof window.ZoraShell.closeOverlays === 'function') window.ZoraShell.closeOverlays();
+		var activeDays = {};
+		var daily = (this.ov && this.ov.trafficTrend && Array.isArray(this.ov.trafficTrend.daily)) ? this.ov.trafficTrend.daily : [];
+		daily.forEach(function(pt) {
+			if (pt && pt.day && ((Number(pt.dd) || 0) + (Number(pt.du) || 0) + (Number(pt.pd) || 0) + (Number(pt.pu) || 0)) > 0) activeDays[String(pt.day).slice(0, 10)] = true;
+		});
+		overlays.appendChild(pop);
+		zui.mountRangeCalendar(host, {
+			presets: [],
+			startDate: this.customFrom,
+			endDate: this.customTo,
+			activeDays: activeDays,
+			showHours: false,
+			applyLabel: en ? 'Apply' : '查看',
+			onCancel: closePop,
+			onApply: function(res) {
+				self.customFrom = res.startDate; self.customTo = res.endDate;
+				closePop(); self._applyCustomRange();
+			}
+		});
+		if (anchor && window.innerWidth > 760) {
+			var r = anchor.getBoundingClientRect(), pw = pop.offsetWidth || 340, ph = pop.offsetHeight || 320;
+			var left = Math.min(window.innerWidth - pw - 12, Math.max(12, r.left));
+			var top = (r.bottom + ph + 12 <= window.innerHeight) ? (r.bottom + 8) : Math.max(12, r.top - ph - 8);
+			pop.style.left = Math.round(left) + 'px'; pop.style.top = Math.round(top) + 'px';
+			pop.style.setProperty('--zora-pop-origin', (top < r.top ? 'bottom' : 'top') + ' left');
+		}
+		void pop.offsetWidth; pop.classList.add('is-open');
+		document.addEventListener('click', onOut, true);
+		document.addEventListener('keydown', onEsc, true);
+		window.addEventListener('zora:overlays-close', closePop);
+	},
+
 	_applyCustomRange: function() {
-		var ov = this.ov, en = zi18n.isEn(), fromEl = byId(ov, 'zora-lc-from'), toEl = byId(ov, 'zora-lc-to');
-		var fromStr = (fromEl && fromEl.value) ? fromEl.value : this.customFrom;
-		var toStr = (toEl && toEl.value) ? toEl.value : this.customTo;
+		var en = zi18n.isEn();
+		var fromStr = this.customFrom, toStr = this.customTo;
 		if (!fromStr || !toStr) { var def = defaultCustomDates(); if (!fromStr) fromStr = def.from; if (!toStr) toStr = def.to; }
 		var startTs = parseLocalDate(fromStr, false), rawEndTs = parseLocalDate(toStr, true);
 		if (!startTs || !rawEndTs) { if (zrpc && typeof zrpc.toast === 'function') zrpc.toast(en ? 'Select valid start and end dates' : '请选择有效的开始与结束日期', 'warn'); return; }
 		if (rawEndTs < startTs) { var tmp = fromStr; fromStr = toStr; toStr = tmp; startTs = parseLocalDate(fromStr, false); rawEndTs = parseLocalDate(toStr, true); }
 		this.customFrom = fromStr; this.customTo = toStr;
-		if (fromEl && fromEl.value !== fromStr) fromEl.value = fromStr;
-		if (toEl && toEl.value !== toStr) toEl.value = toStr;
 		var now = Math.floor(Date.now() / 1000);
 		var endTs = Math.max(startTs + MIN_ZOOM_SEC, (rawEndTs > now && now > startTs + MIN_ZOOM_SEC) ? now : rawEndTs);
 		this.span = 'custom'; this._customBarOpen = true; this.customRange = { start: startTs, end: endTs };
@@ -399,9 +461,6 @@ return baseclass.extend({
 
 		this.span = 'custom'; this._customBarOpen = false;
 		this.customFrom = fmtInputDate(new Date(s * 1000)); this.customTo = fmtInputDate(new Date(e * 1000));
-		var fromEl = byId(this.ov, 'zora-lc-from'), toEl = byId(this.ov, 'zora-lc-to');
-		if (fromEl && fromEl.value !== this.customFrom) fromEl.value = this.customFrom;
-		if (toEl && toEl.value !== this.customTo) toEl.value = this.customTo;
 		this.zoomWindow = { start: s, end: e }; this._hoverIdx = null; this._seriesError = ''; this._lastSeriesRenderSig = '';
 		this._syncHeader(); this._fetchSeries(opts || { immediate: true });
 	},
@@ -521,16 +580,10 @@ return baseclass.extend({
 			}, o.l);
 		}));
 
-		var onCustomKey = function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); self._applyCustomRange(); } };
-		var mkDateInp = function(id, prop, lbl) {
-			return E('input', { type: 'date', id: id, 'class': 'zora-input is-xs mono', value: self[prop], 'aria-label': lbl, change: function(ev) { self[prop] = ev.target.value || self[prop]; }, keydown: onCustomKey });
-		};
 		var showCustomInit = (self.span === 'custom' && !!self._customBarOpen);
 		var customBar = E('div', { 'class': 'zora-lc-custom-bar', id: 'zora-lc-custom-bar', style: 'display:' + (showCustomInit ? 'flex' : 'none') + ';align-items:center;gap:6px;flex-wrap:wrap;' }, [
-			mkDateInp('zora-lc-from', 'customFrom', en ? 'Start date' : '开始日期'),
-			E('span', { 'class': 'zora-muted-note', 'aria-hidden': 'true' }, '–'),
-			mkDateInp('zora-lc-to', 'customTo', en ? 'End date' : '结束日期'),
-			E('button', { type: 'button', 'class': 'micro-pill is-xs', id: 'zora-lc-custom-apply', click: function() { self._applyCustomRange(); } }, en ? 'Apply' : '查看')
+			E('button', { type: 'button', 'class': 'micro-pill mono tabular', id: 'zora-lc-cal-btn', click: function(ev) { self._openCustomCalPopover(ev.currentTarget); } }, self.customFrom + ' – ' + self.customTo),
+			E('button', { type: 'button', 'class': 'micro-pill is-xs is-active', id: 'zora-lc-custom-apply', click: function() { self._applyCustomRange(); } }, en ? 'Apply' : '查看')
 		]);
 		customBar.hidden = !showCustomInit;
 
@@ -566,9 +619,8 @@ return baseclass.extend({
 			var showCustom = (this.span === 'custom' && !!this._customBarOpen);
 			if (customBar.hidden !== !showCustom) customBar.hidden = !showCustom;
 			setStyleIf(customBar, 'display', showCustom ? 'flex' : 'none');
+			setTextIf(byId(ov, 'zora-lc-cal-btn'), (this.customFrom || '') + ' – ' + (this.customTo || ''));
 			setTextIf(byId(ov, 'zora-lc-custom-apply'), en ? 'Apply' : '查看');
-			setAttrIf(byId(ov, 'zora-lc-from'), 'aria-label', en ? 'Start date' : '开始日期');
-			setAttrIf(byId(ov, 'zora-lc-to'), 'aria-label', en ? 'End date' : '结束日期');
 		}
 
 		var scaleBtn = byId(ov, 'zora-lc-scale-btn');

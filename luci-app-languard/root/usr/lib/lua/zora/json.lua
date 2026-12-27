@@ -19,6 +19,8 @@ local _json_cache = {}
 local _json_cache_n = 0
 local _json_cache_seq = 0
 local JSON_CACHE_MAX = 64
+local JSON_CACHE_MAX_BYTES = 512 * 1024
+M.CACHE_MAX_BYTES = JSON_CACHE_MAX_BYTES
 
 -- Include inode alongside mtime and size so same-second, same-size atomic rename()
 -- replacements always miss the cache immediately.
@@ -70,6 +72,8 @@ function M.load(file, shape)
 end
 
 -- Read-only cached JSON loader keyed by (mtime, size, ino) with bounded 64-entry LRU.
+-- Files larger than JSON_CACHE_MAX_BYTES (512 KB) bypass the cache to avoid pinning
+-- multi-megabyte tables (e.g. domains.json) in daemon RAM.
 -- Callers that mutate the returned table MUST use M.load() instead.
 function M.load_cached(path, default)
 	if type(path) ~= "string" or path == "" then return default_val(default) end
@@ -81,6 +85,21 @@ function M.load_cached(path, default)
 			if _json_cache_n < 0 then _json_cache_n = 0 end
 		end
 		return default_val(default)
+	end
+	local sz = tonumber(st.size) or 0
+	if sz > JSON_CACHE_MAX_BYTES then
+		if _json_cache[path] ~= nil then
+			_json_cache[path] = nil
+			_json_cache_n = _json_cache_n - 1
+			if _json_cache_n < 0 then _json_cache_n = 0 end
+		end
+		local f = io.open(path, "r")
+		if not f then return default_val(default) end
+		local raw = f:read("*a")
+		f:close()
+		local p = jsonc.parse(raw)
+		if type(p) ~= "table" then return default_val(default) end
+		return p
 	end
 	local key = stat_key(st)
 	local entry = _json_cache[path]
@@ -95,6 +114,14 @@ function M.load_cached(path, default)
 	f:close()
 	local p = jsonc.parse(raw)
 	if type(p) ~= "table" then return default_val(default) end
+	if type(raw) == "string" and #raw > JSON_CACHE_MAX_BYTES then
+		if _json_cache[path] ~= nil then
+			_json_cache[path] = nil
+			_json_cache_n = _json_cache_n - 1
+			if _json_cache_n < 0 then _json_cache_n = 0 end
+		end
+		return p
+	end
 	if not entry then
 		if _json_cache_n >= JSON_CACHE_MAX then
 			local oldest_k, oldest_seq = nil, math.huge
@@ -181,6 +208,7 @@ M.STORAGE_POLICY_DEFAULTS = {
 	app_days        = 7,
 	presence_days   = 7,
 	dnshits_days    = 30,
+	wan_pulse_days  = 7,
 	log_max_kb      = 256,
 	evlog_max_lines = 800,
 }
@@ -193,6 +221,7 @@ local POLICY_BOUNDS = {
 	app_days        = { 3, 365 },
 	presence_days   = { 1, 365 },
 	dnshits_days    = { 1, 365 },
+	wan_pulse_days  = { 1, 90 },
 	log_max_kb      = { 64, 16384 },
 	evlog_max_lines = { 200, 20000 },
 }

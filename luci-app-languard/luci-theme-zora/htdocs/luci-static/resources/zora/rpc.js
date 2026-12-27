@@ -38,7 +38,7 @@ var RPC_DEFS = {
 	callDomainAdd: ['domainadd', 'name,note', 1], callDomainDel: ['domaindel', 'name', 1],
 	callDomainAllow: ['domainallow', 'name,note', 1], callDomainAllowDel: ['domainallowdel', 'name', 1],
 	callDomainToggle: ['domaintoggle', 'on_', 1], callWlList: ['wllist'], callWlAdd: ['wladd', 'mac', 1], callWlDel: ['wldel', 'mac', 1],
-	callSchedList: ['schedlist'], callSchedAdd: ['schedadd', 'mac,days,start,stop,name', 1],
+	callSchedList: ['schedlist'], callSchedAdd: ['schedadd', 'mac,days,start,stop,name', 1], callSchedSet: ['schedset', 'id,days,start,stop,name', 1],
 	callSchedDel: ['scheddel', 'id', 1], callSchedToggle: ['schedtoggle', 'id,enabled', 1],
 	callFeedList: ['feedlist'], callFeedAdd: ['feedadd', 'name,url,interval,kind,cls', 1],
 	callFeedSet: ['feedset', 'id,interval', 1], callFeedDel: ['feeddel', 'id', 1], callFeedRefresh: ['feedrefresh', 'id', 1],
@@ -56,6 +56,7 @@ var RPC_DEFS = {
 	callProxyLedger: ['proxyledger', 'range,show_stale'], callProxyLedgerPrune: ['proxyledgerprune', 'mode', 1],
 	callProxyMap: ['proxymap'], callDeviceTimeline: ['devicetimeline'], callDeviceTraffic: ['devicetraffic', 'ip,day'],
 	callAutoDirectView: ['autodirectview'], callLiveFlows: ['liveflows', 'limit,mode,ip'], callWanPulse: ['wanpulse'],
+	callWanPulseSeries: ['wanpulseseries', 'span,start_ts,end_ts,max_points'],
 	callIngressRadar: ['ingressradar'], callDnsRadar: ['dnsradar', 'range'], callGroupList: ['grouplist'],
 	callPortList: ['portlist'], callPortPresets: ['portpresets'], callDomainHits: ['domainhits', 'limit,range'],
 	callSigList: ['siglist', 'name'], callProxyBudgetSet: ['proxybudgetset', 'payload', 1],
@@ -174,8 +175,8 @@ function toNetworkCidr(cidr) {
 	var net = (ipNum & (prefix === 0 ? 0 : ((0xFFFFFFFF << (32 - prefix)) >>> 0))) >>> 0;
 	return ((net >>> 24) & 255) + '.' + ((net >>> 16) & 255) + '.' + ((net >>> 8) & 255) + '.' + (net & 255) + '/' + prefix;
 }
-function toast(msg, tone) {
-	if (window.ZoraShell && window.ZoraShell.showToast) window.ZoraShell.showToast(msg, tone);
+function toast(msg, tone, opts) {
+	if (window.ZoraShell && window.ZoraShell.showToast) window.ZoraShell.showToast(msg, tone, opts);
 	else ui.addNotification(null, E('p', {}, msg), tone === 'danger' ? 'error' : 'info');
 }
 function guessDevKind(dev) {

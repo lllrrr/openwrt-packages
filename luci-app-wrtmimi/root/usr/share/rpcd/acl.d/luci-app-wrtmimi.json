@@ -9,7 +9,6 @@
 					"get_core_check",
 					"get_core_task",
 					"list_profiles",
-					"get_profile_content",
 					"list_edit_files",
 					"read_edit_file",
 					"get_logs",

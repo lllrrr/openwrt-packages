@@ -288,6 +288,15 @@ for root, dirs, files in os.walk('.'):
 assert not bad, 'Russian/Cyrillic assets found: ' + ', '.join(bad)
 print('zero Russian assets: ok')
 PY
+# [Explanation copy] Help text must match the current implementation, not
+# removed flows (old Metrics tabs, in-place Save & Restart, fixed port 53).
+if grep -qE 'Phase 2: discovers|LAN port 53|Metrics - Domains - Cache entries|reloading the core in place when possible|save a new username and password|Abroad includes all Quad9 traffic|go to Metrics for cache operations|0 = run once at service start' \
+	htdocs/luci-static/resources/view/oxidns/*.js \
+	htdocs/luci-static/resources/view/oxidns/parts/*.js \
+	po/templates/oxidns.pot po/zh_Hans/oxidns.po; then
+	echo "stale explanation copy found in frontend or catalogs" >&2
+	exit 1
+fi
 # [Statistics view] four summary blocks, three time windows, no in-page nav.
 STATS='htdocs/luci-static/resources/view/oxidns/metrics.js'
 for S_TOKEN in "key: '30m', label: _('30 min')" "key: '1h',  label: _('1 hour')" \
@@ -3355,6 +3364,16 @@ if [ "$(grep -cF '/usr/libexec/oxidns-postinst-init' Makefile oxidns-core/Makefi
 	echo "both packages must share oxidns-postinst-init (install + two calls)" >&2
 	exit 1
 fi
+# oxidns-core/Makefile runs with CURDIR=oxidns-core, while the shared helper
+# lives in the parent package root/. Resolve the install source relative to
+# oxidns-core so buildroot cannot fail with "install: cannot stat".
+PI_INSTALL_LINE="$(grep -F '$(INSTALL_BIN)' oxidns-core/Makefile | grep -F '$(1)/usr/libexec/oxidns-postinst-init' | head -1)"
+PI_INSTALL_SRC="$(printf '%s' "$PI_INSTALL_LINE" | sed -n 's/^.*\$(INSTALL_BIN)[[:space:]]*\([^[:space:]]*\)[[:space:]].*/\1/p')"
+PI_INSTALL_PATH="$(printf '%s' "$PI_INSTALL_SRC" | sed 's|\$(CURDIR)|oxidns-core|')"
+[ -n "$PI_INSTALL_SRC" ] && [ -f "$PI_INSTALL_PATH" ] || {
+	echo "oxidns-core/Makefile postinst-init install source does not exist: $PI_INSTALL_SRC" >&2
+	exit 1
+}
 for STEP in '/usr/lib/lua/luci/i18n/oxidns.ru.lmo' \
 	'/etc/uci-defaults/luci-i18n-oxidns-ru' \
 	'uci -q delete luci.languages.ru'; do

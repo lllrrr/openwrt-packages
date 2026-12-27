@@ -27,7 +27,45 @@ local RRD = {
 	MINS_FILE = "/etc/zora/traffic_mins.json", MINS_MAX = 10080,
 	MINS_FLUSH_SEC = 900, HOURS_MAX = 720, DAYS_MAX = 90,
 }
-local S = { hist_mem = nil, gw_static = nil, df_cache = nil }
+local S = {
+	hist_mem = nil, hist_stat_key = nil, hist_tmp_ts = 0, hist_tmp_dirty = false,
+	honk_ct = nil, nf_ct = nil, wan_ct = nil, mincur = nil, mincur_ts = 0,
+	ct_app_mem = nil, ct_app_ts = 0, ct_save_ts = 0,
+	gw_static = nil, df_cache = nil,
+}
+
+local function is_daemon()
+	return rawget(_G, "ZORA_DAEMON") == true
+end
+
+local function file_stat_key(path)
+	local st = fs.stat(path)
+	if not st then return nil end
+	return tostring(tonumber(st.mtime) or 0) .. ":" .. tostring(tonumber(st.size) or 0) .. ":" .. tostring(tonumber(st.ino) or 0)
+end
+
+local function hist_disk_key()
+	local tk = file_stat_key(D.HIST_TMP or P.HIST_TMP)
+	if tk then return "t:" .. tk end
+	local fk = file_stat_key(D.HIST_FILE or P.HIST_FILE)
+	if fk then return "f:" .. fk end
+	return "none"
+end
+
+local function clear_daemon_caches()
+	S.hist_mem = nil
+	S.hist_stat_key = nil
+	S.hist_tmp_ts = 0
+	S.hist_tmp_dirty = false
+	S.honk_ct = nil
+	S.nf_ct = nil
+	S.wan_ct = nil
+	S.mincur = nil
+	S.mincur_ts = 0
+	S.ct_app_mem = nil
+	S.ct_app_ts = 0
+	S.ct_save_ts = 0
+end
 
 local trim = util and util.trim or function(s) return (tostring(s or ""):match("^%s*(.-)%s*$")) end
 local function shq(v) if D.shq then return D.shq(v) end return util and util.shq(v) or jsonm.shq(v) end
@@ -57,6 +95,7 @@ local function save_json(path, tbl)
 	if not ok or not enc then f:close(); os.remove(tmp); return false end
 	local okw, okc = f:write(enc), f:close()
 	if not okw or okc == false or not os.rename(tmp, path) then os.remove(tmp); return false end
+	if jsonm and jsonm.invalidate_cache then jsonm.invalidate_cache(path) end
 	return true
 end
 
@@ -147,7 +186,8 @@ end
 
 local function get_lan_info(now)
 	now = now or os.time()
-	local c = load_json(P.LAN_CACHE, function() return nil end)
+	local lan_cache = D.LAN_CACHE or P.LAN_CACHE
+	local c = load_json(lan_cache, function() return nil end)
 	if c and c.ts and (now - (tonumber(c.ts) or 0)) < 60 and c.ip and c.prefix then return c.ip, c.prefix end
 	local lan_dev, ip = detect_lan_dev(), nil
 	if util and util.uci_get_path then
@@ -165,7 +205,7 @@ local function get_lan_info(now)
 	local p = (D.lan_prefix and D.lan_prefix()) or ip:match("^(%d+%.%d+%.%d+%.)")
 	if p and not p:match("%.$") then p = p .. "." end
 	p = p or "192.168.1."
-	save_json(P.LAN_CACHE, { ts = now, ip = ip, prefix = p })
+	save_json(lan_cache, { ts = now, ip = ip, prefix = p })
 	return ip, p
 end
 
@@ -208,6 +248,21 @@ local function arp_mac_to_ip()
 end
 
 local function load_hist()
+	if is_daemon() then
+		local cur_key = hist_disk_key()
+		if S.hist_mem and S.hist_stat_key == cur_key then
+			return S.hist_mem
+		end
+		local h = load_json(D.HIST_TMP or P.HIST_TMP, function()
+			return load_json(D.HIST_FILE or P.HIST_FILE, function() return { hours = {}, days = {}, updated = 0 } end)
+		end)
+		if type(h.hours) ~= "table" then h.hours = {} end
+		if type(h.days) ~= "table" then h.days = {} end
+		S.hist_mem = h
+		S.hist_stat_key = cur_key
+		S.hist_tmp_dirty = false
+		return h
+	end
 	if S.hist_mem then return S.hist_mem end
 	local h = load_json(D.HIST_TMP or P.HIST_TMP, function()
 		return load_json(D.HIST_FILE or P.HIST_FILE, function() return { hours = {}, days = {}, updated = 0 } end)
@@ -299,7 +354,12 @@ end
 
 function RRD.load_mins_merged()
 	local doc = RRD.load_mins()
-	local mcur = load_json(D.MINCUR_TMP or RRD.MINCUR_TMP, function() return nil end)
+	local mcur
+	if is_daemon() and S.mincur ~= nil then
+		mcur = S.mincur
+	else
+		mcur = load_json(D.MINCUR_TMP or RRD.MINCUR_TMP, function() return nil end)
+	end
 	if type(mcur) == "table" and tonumber(mcur.t) then
 		doc.pts = RRD.upsert_min(doc.pts, tonumber(mcur.t), mcur.dd, mcur.du, mcur.pd, mcur.pu)
 	end
@@ -326,11 +386,18 @@ local function is_honk_proxy(c)
 end
 
 local function load_limits()
-	local cfg = load_json(D.LIMIT_FILE or P.LIMIT_FILE, function() return { rules = {} } end)
+	local path = D.LIMIT_FILE or D.LIMITS_FILE or P.LIMIT_FILE
+	local cfg = jsonm.load_cached(path, function() return { rules = {} } end)
+	if type(cfg) ~= "table" or type(cfg.rules) ~= "table" then return { rules = {} } end
+	return cfg
+end
+local function load_limits_rw()
+	local path = D.LIMIT_FILE or D.LIMITS_FILE or P.LIMIT_FILE
+	local cfg = load_json(path, function() return { rules = {} } end)
 	if type(cfg.rules) ~= "table" then cfg.rules = {} end
 	return cfg
 end
-local function save_limits(cfg) return save_json(D.LIMIT_FILE or P.LIMIT_FILE, cfg) end
+local function save_limits(cfg) return save_json(D.LIMIT_FILE or D.LIMITS_FILE or P.LIMIT_FILE, cfg) end
 
 -- Keep hm_to_min + rule_schedule_active contiguous before build_limit_nft (extracted by test/pbt_lua.lua)
 local function hm_to_min(s)
@@ -416,28 +483,29 @@ end
 
 function M.apply_limits(now, force, capped_override)
 	now = now or os.time()
+	local limit_nft = D.LIMIT_NFT or P.LIMIT_NFT
 	local capped = capped_override
 	if type(capped) ~= "table" then
-		local prev_live = load_json(P.LIVE, function() return {} end)
+		local prev_live = load_json(D.LIVE_FILE or P.LIVE, function() return {} end)
 		capped = type(prev_live.capped) == "table" and prev_live.capped or {}
 	end
-	local txt, disk = build_limit_nft(load_limits(), now, capped), read_raw(P.LIMIT_NFT)
+	local txt, disk = build_limit_nft(load_limits(), now, capped), read_raw(limit_nft)
 	if not txt then
 		if not force and disk == nil then return true end
-		fs.unlink(P.LIMIT_NFT)
+		fs.unlink(limit_nft)
 		sys.call("nft delete table inet zora_limit 2>/dev/null || true")
 		return true
 	end
 	if not force and disk == txt then return true end
-	local dir = P.LIMIT_NFT:match("^(.+)/[^/]+$")
+	local dir = limit_nft:match("^(.+)/[^/]+$")
 	if dir and dir ~= "" then fs.mkdirr(dir) end
-	local tmp = P.LIMIT_NFT .. "." .. tostring(nixio.getpid()) .. ".tmp"
+	local tmp = limit_nft .. "." .. tostring(nixio.getpid()) .. ".tmp"
 	local f = io.open(tmp, "w"); if not f then return false end
 	local okw, okc = f:write(txt), f:close()
-	if not okw or okc == false or sys.call("nft -c -f " .. shq(tmp) .. " >/dev/null 2>&1") ~= 0 or not os.rename(tmp, P.LIMIT_NFT) then
+	if not okw or okc == false or sys.call("nft -c -f " .. shq(tmp) .. " >/dev/null 2>&1") ~= 0 or not os.rename(tmp, limit_nft) then
 		os.remove(tmp); return false
 	end
-	return sys.call("nft -f " .. shq(P.LIMIT_NFT) .. " >/dev/null 2>&1") == 0
+	return sys.call("nft -f " .. shq(limit_nft) .. " >/dev/null 2>&1") == 0
 end
 
 local function retain_recent_ct(prev, cur, now)
@@ -452,8 +520,10 @@ end
 
 function M.poll(now, honk_doc)
 	return with_lock(function()
-		S.hist_mem = nil
+		local daemon = is_daemon()
+		if not daemon then S.hist_mem = nil end
 		now = now or os.time()
+		local save_ct = (not daemon) or S.ct_save_ts == 0 or (now - S.ct_save_ts) >= 15 or now < S.ct_save_ts
 		local r_ip, prefix = get_lan_info(now)
 		local mac2ip = arp_mac_to_ip()
 		local live = load_json(D.LIVE_FILE or P.LIVE, function() return { ts = 0, bps = {}, capped = {} } end)
@@ -472,8 +542,19 @@ function M.poll(now, honk_doc)
 			d[1], d[2], d[3], d[4] = d[1] + du, d[2] + dd, d[3] + pu, d[4] + pd
 		end
 
+		local honk_ct_path = D.HONK_CT or P.HONK_CT
+		local nf_ct_path = D.NF_CT or P.NF_CT
+		local ct_app_path = D.CT_APP or P.CT_APP
+		local wan_ct_path = D.WAN_CT or P.WAN_CT
+
 		if type(honk_doc) == "table" then
-			local prev_h = load_json(P.HONK_CT, function() return nil end)
+			local prev_h
+			if daemon then
+				if S.honk_ct == nil then S.honk_ct = load_json(honk_ct_path, function() return nil end) end
+				prev_h = S.honk_ct
+			else
+				prev_h = load_json(honk_ct_path, function() return nil end)
+			end
 			local h_cold, cur_h = (prev_h == nil or next(prev_h) == nil or gap > 120), {}
 			local function take_h(c)
 				local id = c.id; if not id then return end
@@ -492,17 +573,33 @@ function M.poll(now, honk_doc)
 			for _, c in ipairs(honk_doc.tcp or {}) do take_h(c) end
 			for _, c in ipairs(honk_doc.udp or {}) do take_h(c) end
 			retain_recent_ct(prev_h, cur_h, now)
-			save_json(P.HONK_CT, cur_h)
+			if daemon then
+				S.honk_ct = cur_h
+				if save_ct then save_json(honk_ct_path, cur_h) end
+			else
+				save_json(honk_ct_path, cur_h)
+			end
 		end
 
-		local prev_ct = load_json(P.NF_CT, function() return nil end)
+		local prev_ct
+		if daemon then
+			if S.nf_ct == nil then S.nf_ct = load_json(nf_ct_path, function() return nil end) end
+			prev_ct = S.nf_ct
+		else
+			prev_ct = load_json(nf_ct_path, function() return nil end)
+		end
 		local ct_cold = (prev_ct == nil or next(prev_ct) == nil or gap > 120)
 		local ct_app, ct_app_n, ct_app_dirty = nil, 0, false
 		if not ct_cold and not in_warmup then
-			ct_app = load_json(P.CT_APP, function() return {} end)
+			if daemon then
+				if S.ct_app_mem == nil then S.ct_app_mem = load_json(ct_app_path, function() return {} end) end
+				ct_app = S.ct_app_mem
+			else
+				ct_app = load_json(ct_app_path, function() return {} end)
+			end
 			for _ in pairs(ct_app) do ct_app_n = ct_app_n + 1 end
 		end
-		local cur_ct, conns, cf = {}, {}, io.open("/proc/net/nf_conntrack", "r")
+		local cur_ct, conns, cf = {}, {}, io.open(D.NF_CONNTRACK or "/proc/net/nf_conntrack", "r")
 		if cf then
 			for line in cf:lines() do
 				local proto = line:match("^ipv4%s+%d+%s+(%S+)")
@@ -532,8 +629,19 @@ function M.poll(now, honk_doc)
 									if is_in then add_d(ip, d2, d1, 0, 0) else add_d(ip, d1, d2, 0, 0) end
 									if ct_app then
 										local cak = ip .. "|" .. (is_in and os_ or od_) .. "|" .. proto .. "|" .. dp1
-										if ct_app[cak] ~= nil then ct_app[cak] = ct_app[cak] + d1 + d2; ct_app_dirty = true
-										elseif ct_app_n < 1200 then ct_app[cak] = d1 + d2; ct_app_n = ct_app_n + 1; ct_app_dirty = true end
+										local du_ct, dd_ct = is_in and d2 or d1, is_in and d1 or d2
+										local prev_e = ct_app[cak]
+										if type(prev_e) == "table" then
+											prev_e.u = (tonumber(prev_e.u) or 0) + du_ct
+											prev_e.d = (tonumber(prev_e.d) or 0) + dd_ct
+											ct_app_dirty = true
+										elseif type(prev_e) == "number" then
+											ct_app[cak] = { u = du_ct, d = prev_e + dd_ct }
+											ct_app_dirty = true
+										elseif ct_app_n < 1200 then
+											ct_app[cak] = { u = du_ct, d = dd_ct }
+											ct_app_n = ct_app_n + 1; ct_app_dirty = true
+										end
 									end
 								end
 							end
@@ -544,19 +652,47 @@ function M.poll(now, honk_doc)
 			cf:close()
 		end
 		retain_recent_ct(prev_ct, cur_ct, now)
-		save_json(P.NF_CT, cur_ct)
-		if ct_app_dirty then save_json(P.CT_APP, ct_app) end
+		if daemon then
+			S.nf_ct = cur_ct
+			if save_ct then save_json(nf_ct_path, cur_ct) end
+			if ct_app_dirty and (S.ct_app_ts == 0 or (now - S.ct_app_ts) >= 15 or now < S.ct_app_ts) then
+				if save_json(ct_app_path, ct_app) then S.ct_app_ts = now end
+			end
+		else
+			save_json(nf_ct_path, cur_ct)
+			if ct_app_dirty then save_json(ct_app_path, ct_app) end
+		end
 
-		local wan_dev = detect_wan_dev()
-		local wan_rx = read_num("/sys/class/net/" .. wan_dev .. "/statistics/rx_bytes") or 0
-		local wan_tx = read_num("/sys/class/net/" .. wan_dev .. "/statistics/tx_bytes") or 0
-		local prev_w, d_wrx, d_wtx = load_json(P.WAN_CT, function() return nil end), 0, 0
+		local wan_rx, wan_tx
+		if D.wan_bytes_fn then
+			wan_rx, wan_tx = D.wan_bytes_fn(now)
+			wan_rx, wan_tx = tonumber(wan_rx) or 0, tonumber(wan_tx) or 0
+		else
+			local wan_dev = detect_wan_dev()
+			wan_rx = read_num("/sys/class/net/" .. wan_dev .. "/statistics/rx_bytes") or 0
+			wan_tx = read_num("/sys/class/net/" .. wan_dev .. "/statistics/tx_bytes") or 0
+		end
+		local prev_w, d_wrx, d_wtx
+		if daemon then
+			if S.wan_ct == nil then S.wan_ct = load_json(wan_ct_path, function() return nil end) end
+			prev_w, d_wrx, d_wtx = S.wan_ct, 0, 0
+		else
+			prev_w, d_wrx, d_wtx = load_json(wan_ct_path, function() return nil end), 0, 0
+		end
 		if prev_w and prev_w.rx and prev_w.tx and gap <= 120 and not in_warmup then
 			d_wrx = (wan_rx >= prev_w.rx) and (wan_rx - prev_w.rx) or wan_rx
 			d_wtx = (wan_tx >= prev_w.tx) and (wan_tx - prev_w.tx) or wan_tx
 		end
-		save_json(P.WAN_CT, { rx = wan_rx, tx = wan_tx, ts = now })
+		local cur_w = { rx = wan_rx, tx = wan_tx, ts = now }
+		if daemon then
+			S.wan_ct = cur_w
+			if save_ct then save_json(wan_ct_path, cur_w) end
+			if save_ct then S.ct_save_ts = now end
+		else
+			save_json(wan_ct_path, cur_w)
+		end
 
+		local hist_tmp_path = D.HIST_TMP or P.HIST_TMP
 		local hist = load_hist()
 		local hkey, dkey = os.date("%Y-%m-%d %H", now), os.date("%Y-%m-%d", now)
 		local day_rollover = (hist.days[dkey] == nil)
@@ -583,7 +719,24 @@ function M.poll(now, honk_doc)
 			prune_ring(hist.hours, (sp_pol and sp_pol.traffic_1h_days or 30) * 24)
 			prune_ring(hist.days, (sp_pol and sp_pol.traffic_1d_days or 90))
 			hist.updated, hist.dirty = now, true
-			save_json(D.HIST_TMP or P.HIST_TMP, hist)
+			if daemon then
+				S.hist_tmp_dirty = true
+				if day_rollover or S.hist_tmp_ts == 0 or (now - S.hist_tmp_ts) >= 5 or now < S.hist_tmp_ts then
+					if save_json(hist_tmp_path, hist) then
+						S.hist_stat_key = hist_disk_key()
+						S.hist_tmp_ts = now
+						S.hist_tmp_dirty = false
+					end
+				end
+			else
+				save_json(hist_tmp_path, hist)
+			end
+		elseif daemon and S.hist_tmp_dirty and ((now - S.hist_tmp_ts) >= 5 or now < S.hist_tmp_ts) then
+			if save_json(hist_tmp_path, hist) then
+				S.hist_stat_key = hist_disk_key()
+				S.hist_tmp_ts = now
+				S.hist_tmp_dirty = false
+			end
 		end
 
 		if not in_warmup then
@@ -597,7 +750,14 @@ function M.poll(now, honk_doc)
 
 			local min_ts = math.floor(now / 60) * 60
 			local mcur_path, mtmp_path = D.MINCUR_TMP or RRD.MINCUR_TMP, D.MINS_TMP or RRD.MINS_TMP
-			local mcur = load_json(mcur_path, function() return nil end)
+			local mcur
+			if daemon then
+				if S.mincur == nil then S.mincur = load_json(mcur_path, function() return nil end) end
+				mcur = S.mincur
+			else
+				mcur = load_json(mcur_path, function() return nil end)
+			end
+			local min_rollover = false
 			if type(mcur) == "table" and tonumber(mcur.t) and tonumber(mcur.t) ~= min_ts then
 				local prev_sum = (tonumber(mcur.dd) or 0) + (tonumber(mcur.du) or 0) + (tonumber(mcur.pd) or 0) + (tonumber(mcur.pu) or 0)
 				local mdoc = RRD.load_mins()
@@ -605,13 +765,22 @@ function M.poll(now, honk_doc)
 				if prev_sum > 0 then mdoc.dirty = true end
 				save_json(mtmp_path, mdoc)
 				mcur = { t = min_ts, dd = raw_dd, du = raw_du, pd = raw_pd, pu = raw_pu }
+				min_rollover = true
 			elseif type(mcur) == "table" and tonumber(mcur.t) == min_ts then
 				mcur.dd, mcur.du = (tonumber(mcur.dd) or 0) + raw_dd, (tonumber(mcur.du) or 0) + raw_du
 				mcur.pd, mcur.pu = (tonumber(mcur.pd) or 0) + raw_pd, (tonumber(mcur.pu) or 0) + raw_pu
 			else
 				mcur = { t = min_ts, dd = raw_dd, du = raw_du, pd = raw_pd, pu = raw_pu }
+				min_rollover = true
 			end
-			save_json(mcur_path, mcur)
+			if daemon then
+				S.mincur = mcur
+				if min_rollover or S.mincur_ts == 0 or (now - S.mincur_ts) >= 5 or now < S.mincur_ts then
+					if save_json(mcur_path, mcur) then S.mincur_ts = now end
+				end
+			else
+				save_json(mcur_path, mcur)
+			end
 		end
 
 		local cap_changed = false
@@ -642,29 +811,46 @@ end
 -- CE-16b: dirty-gated flash writes for traffic_history.json & traffic_mins.json
 function M.flush(now)
 	now = now or os.time()
+	local daemon = is_daemon()
 	local fts = D.FLUSH_TS_FILE or P.FLUSH_TS
 	if now - (read_num(fts) or 0) >= 50 then
 		with_lock(function()
-			S.hist_mem = nil
+			if not daemon then S.hist_mem = nil end
+			local hist_tmp_path = D.HIST_TMP or P.HIST_TMP
 			local hist = load_hist()
 			if hist.dirty == true then
 				hist.dirty = false
 				if save_json(D.HIST_FILE or P.HIST_FILE, hist) then
-					save_json(D.HIST_TMP or P.HIST_TMP, hist)
+					if save_json(hist_tmp_path, hist) and daemon then
+						S.hist_stat_key = hist_disk_key()
+						S.hist_tmp_ts = now
+						S.hist_tmp_dirty = false
+					end
 					local tmp = fts .. "." .. tostring(nixio.getpid()) .. ".tmp"
 					local f = io.open(tmp, "w")
 					if f then f:write(tostring(now)); f:close(); os.rename(tmp, fts) end
+				else
+					hist.dirty = true
+				end
+			elseif daemon and S.hist_tmp_dirty then
+				if save_json(hist_tmp_path, hist) then
+					S.hist_stat_key = hist_disk_key()
+					S.hist_tmp_ts = now
+					S.hist_tmp_dirty = false
 				end
 			end
 
 			local mcur_path, mtmp_path, mfile_path = D.MINCUR_TMP or RRD.MINCUR_TMP, D.MINS_TMP or RRD.MINS_TMP, D.MINS_FILE or RRD.MINS_FILE
-			local mdoc, mcur, m_tmp_dirty = RRD.load_mins(), load_json(mcur_path, function() return nil end), false
+			local mdoc = RRD.load_mins()
+			local mcur = (daemon and S.mincur ~= nil) and S.mincur or load_json(mcur_path, function() return nil end)
+			local m_tmp_dirty = false
 			if type(mcur) == "table" and tonumber(mcur.t) then
 				local dsum = (tonumber(mcur.dd) or 0) + (tonumber(mcur.du) or 0) + (tonumber(mcur.pd) or 0) + (tonumber(mcur.pu) or 0)
 				if dsum > 0 or #mdoc.pts == 0 or (tonumber(mdoc.pts[#mdoc.pts][1]) or 0) < tonumber(mcur.t) then
 					mdoc.pts = RRD.upsert_min(mdoc.pts, tonumber(mcur.t), mcur.dd, mcur.du, mcur.pd, mcur.pu)
 					mcur.dd, mcur.du, mcur.pd, mcur.pu = 0, 0, 0, 0
 					save_json(mcur_path, mcur); m_tmp_dirty = true
+					if daemon then S.mincur = mcur; S.mincur_ts = now end
 					if dsum > 0 then mdoc.dirty = true end
 				end
 			end
@@ -673,6 +859,17 @@ function M.flush(now)
 			if m_tmp_dirty then save_json(mtmp_path, mdoc) end
 			if need_ckpt then save_json(mfile_path, mdoc) end
 		end, true)
+	elseif daemon and S.hist_tmp_dirty and S.hist_mem then
+		with_lock(function()
+			if S.hist_tmp_dirty and S.hist_mem then
+				local hist_tmp_path = D.HIST_TMP or P.HIST_TMP
+				if save_json(hist_tmp_path, S.hist_mem) then
+					S.hist_stat_key = hist_disk_key()
+					S.hist_tmp_ts = now
+					S.hist_tmp_dirty = false
+				end
+			end
+		end, true)
 	end
 	M.apply_limits(now, false)
 	if M.check_alerts then pcall(M.check_alerts, now) end
@@ -680,16 +877,37 @@ function M.flush(now)
 end
 
 function M.pop_ct_app()
-	return with_lock(function() local d = load_json(P.CT_APP, function() return {} end); os.remove(P.CT_APP); return d end, true)
+	local ct_app_path = D.CT_APP or P.CT_APP
+	return with_lock(function()
+		if is_daemon() and S.ct_app_mem ~= nil then
+			local d = S.ct_app_mem
+			S.ct_app_mem = {}
+			S.ct_app_ts = 0
+			os.remove(ct_app_path)
+			return d
+		end
+		local d = load_json(ct_app_path, function() return {} end)
+		os.remove(ct_app_path)
+		if is_daemon() then S.ct_app_mem = {}; S.ct_app_ts = 0 end
+		return d
+	end, true)
 end
 
 function M.apply_storage_policy()
 	return with_lock(function()
+		local daemon = is_daemon()
+		if not daemon then S.hist_mem = nil end
 		local pol = jsonm.load_storage_policy(D.STATE_DIR)
 		local max_mins, max_hours, max_days = (pol and pol.traffic_1m_days or 7) * 1440, (pol and pol.traffic_1h_days or 30) * 24, (pol and pol.traffic_1d_days or 90)
 		local hist = load_hist()
 		prune_ring(hist.hours, max_hours); prune_ring(hist.days, max_days)
-		local ok1, ok2 = save_json(D.HIST_TMP or P.HIST_TMP, hist), save_json(D.HIST_FILE or P.HIST_FILE, hist)
+		local hist_tmp_path = D.HIST_TMP or P.HIST_TMP
+		local ok1, ok2 = save_json(hist_tmp_path, hist), save_json(D.HIST_FILE or P.HIST_FILE, hist)
+		if daemon and ok1 then
+			S.hist_stat_key = hist_disk_key()
+			S.hist_tmp_ts = now_ts()
+			S.hist_tmp_dirty = false
+		end
 		local mdoc, ok3, ok4 = RRD.load_mins(), true, true
 		if type(mdoc.pts) == "table" and #mdoc.pts > max_mins then
 			local trimmed = {}
@@ -703,11 +921,13 @@ end
 
 function M.trafficreset()
 	return with_lock(function()
-		S.hist_mem = { hours = {}, days = {}, updated = os.time() }
-		save_json(D.HIST_TMP or P.HIST_TMP, S.hist_mem); save_json(D.HIST_FILE or P.HIST_FILE, S.hist_mem)
+		clear_daemon_caches()
+		local empty = { hours = {}, days = {}, updated = os.time() }
+		save_json(D.HIST_TMP or P.HIST_TMP, empty); save_json(D.HIST_FILE or P.HIST_FILE, empty)
 		for _, path in ipairs({
 			D.MINS_TMP or RRD.MINS_TMP, D.MINCUR_TMP or RRD.MINCUR_TMP, D.MINS_FILE or RRD.MINS_FILE,
-			P.HONK_CT, P.NF_CT, P.CT_APP, P.WAN_CT, D.LIVE_FILE or P.LIVE, D.FLUSH_TS_FILE or P.FLUSH_TS,
+			D.HONK_CT or P.HONK_CT, D.NF_CT or P.NF_CT, D.CT_APP or P.CT_APP, D.WAN_CT or P.WAN_CT,
+			D.LIVE_FILE or P.LIVE, D.FLUSH_TS_FILE or P.FLUSH_TS,
 		}) do os.remove(path) end
 		if D.ok then return D.ok({ reset = true }) end
 		return { ok = true, success = true, reset = true }
@@ -745,7 +965,7 @@ function M.series(args, start_ts_arg, end_ts_arg, max_points_arg)
 	end
 
 	local mpts = RRD.load_mins_merged().pts or {}
-	S.hist_mem = nil
+	if not is_daemon() then S.hist_mem = nil end
 	local hist = load_hist()
 	local earliest = nil
 	local function consider_ts(t) if t and (not earliest or t < earliest) then earliest = t end end
@@ -974,7 +1194,7 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 	local s_ts, e_ts = tonumber(start_ts) or (start_at ~= "" and tonumber(start_at) or nil), tonumber(end_ts) or (end_at ~= "" and tonumber(end_at) or nil)
 	local now = now_ts()
 	local live = load_json(D.LIVE_FILE or P.LIVE, function() return { ts = 0, bps = {}, conns = {}, capped = {} } end)
-	S.hist_mem = nil
+	if not is_daemon() then S.hist_mem = nil end
 	local hist, lcfg = load_hist(), load_limits()
 
 	local rule_by_ip = {}
@@ -1201,7 +1421,7 @@ function M.devicetraffic(ip, day)
 	local day_filter = (type(day) == "string" and trim(day):match("^%d%d%d%d%-%d%d%-%d%d$")) or ""
 	local now = now_ts()
 	local today, now_hour = os.date("%Y-%m-%d", now), os.date("%H", now)
-	S.hist_mem = nil
+	if not is_daemon() then S.hist_mem = nil end
 	local hist = load_hist()
 	local live = load_json(D.LIVE_FILE or P.LIVE, function() return nil end)
 	local has_live = type(live) == "table" and ((tonumber(live.ts) or 0) > 0
@@ -1301,7 +1521,7 @@ function M.limitset(ip, mac, up_mbps, down_mbps, ct_limit, days, start, stop_, e
 	elseif type(days) == "string" and days ~= "" then for v in days:gmatch("%d+") do add_day(v) end
 	elseif type(days) == "number" then add_day(days) end
 
-	local cfg = load_limits()
+	local cfg = load_limits_rw()
 	local entry = { ip = ip, mac = tostring(mac or ""), up_mbps = up, down_mbps = dn, ct_limit = ct, days = day_list, start = start, stop = stop_, enabled = en, note = tostring(note or ""):sub(1, 64) }
 	local found = false
 	for i, r in ipairs(cfg.rules) do if r.ip == ip then cfg.rules[i] = entry; found = true; break end end
@@ -1315,7 +1535,7 @@ end
 function M.limitdel(ip)
 	ip = tostring(ip or ""):match("^(%d+%.%d+%.%d+%.%d+)$")
 	if not ip then return D.err("invalid IP") end
-	local cfg, keep, removed = load_limits(), {}, false
+	local cfg, keep, removed = load_limits_rw(), {}, false
 	for _, r in ipairs(cfg.rules) do if r.ip == ip then removed = true else keep[#keep + 1] = r end end
 	if not removed then return D.err("no such rule") end
 	cfg.rules = keep; save_limits(cfg)
@@ -1723,7 +1943,7 @@ local function report_has_anomaly(day_str, cfg, meta)
 end
 
 local function build_daily_report(day_str, top_n, opts)
-	S.hist_mem = nil
+	if not is_daemon() then S.hist_mem = nil end
 	local b = (load_hist().days or {})[day_str]
 	if not b then return nil end
 	local du, dd, pu, pd = b.du or 0, b.dd or 0, b.pu or 0, b.pd or 0
@@ -2408,6 +2628,6 @@ print(json.dumps({"success": True, "local_port": local_port, "wan_ip": wan_ip, "
 	return D.err("stun probe failed")
 end
 
-function M.setup(deps) D = deps or {}; S.hist_mem = nil end
+function M.setup(deps) D = deps or {}; clear_daemon_caches() end
 
 return M

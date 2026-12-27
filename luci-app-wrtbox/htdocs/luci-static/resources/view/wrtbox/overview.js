@@ -57,7 +57,7 @@ var callSaveCoreSettings = rpc.declare({
 /* Bump when the stylesheet changes: browsers keep an unchanged stylesheet URL
  * in cache across plugin updates, and half-new markup with an old stylesheet
  * looks broken in ways that are hard to explain. */
-var CSS_VERSION = '20';
+var CSS_VERSION = '27';
 
 /* Status poll period in seconds. Uptime and memory are two small /proc reads,
  * so this can afford to be short; five seconds makes a start or a restart show
@@ -167,6 +167,8 @@ return view.extend({
 	cdnMode: 'auto',
 	cdnCustom: '',
 	autostartPending: null,
+	noticeEl: null,
+	noticeTimer: null,
 
 	load: function() {
 		var self = this;
@@ -206,7 +208,7 @@ return view.extend({
 		if (action === 'start' || action === 'restart') {
 			var startError = this.getStartError();
 			if (startError) {
-				ui.addNotification(null, E('p', {}, startError), 'error');
+				self.notify(startError, true);
 				return;
 			}
 		}
@@ -228,7 +230,7 @@ return view.extend({
 				if (!self.serviceAction) return;
 				if (++attempts >= 30) {
 					self.serviceAction = null;
-					ui.addNotification(null, E('p', {}, _('Service did not reach the requested state. Check the system log.')), 'error');
+					self.notify(_('Service did not reach the requested state. Check the system log.'), true);
 					return self.refreshStatus();
 				}
 				return new Promise(function(resolve) { setTimeout(resolve, 500); }).then(waitForServiceState);
@@ -248,7 +250,7 @@ return view.extend({
 			return waitForServiceState();
 		}).catch(function(err) {
 			self.serviceAction = null;
-			ui.addNotification(null, E('p', {}, _('Failed: %s').format(err.message || String(err))), 'error');
+			self.notify(_('Failed: %s').format(err.message || String(err)), true);
 			return self.refreshStatus().then(function() {
 				return null;
 			}).catch(function(refreshErr) {
@@ -275,9 +277,22 @@ return view.extend({
 		els.progressText.title = text || '';
 	},
 
+	/* Inline feedback in the card column, like the other pages: the LuCI
+	 * notification overlay covered the page and had to be dismissed by hand. */
 	notify: function(text, isError) {
-		if (!text) return;
-		ui.addNotification(null, E('p', {}, text), isError ? 'error' : 'info');
+		if (!text || !this.noticeEl) return;
+		var self = this;
+		if (this.noticeTimer) {
+			clearTimeout(this.noticeTimer);
+			this.noticeTimer = null;
+		}
+		this.noticeEl.textContent = text;
+		this.noticeEl.classList.toggle('error', !!isError);
+		this.noticeEl.hidden = false;
+		this.noticeTimer = setTimeout(function() {
+			self.noticeTimer = null;
+			if (self.noticeEl) self.noticeEl.hidden = true;
+		}, isError ? 8000 : 4000);
 	},
 
 	coreTaskRunning: function() {
@@ -1030,6 +1045,8 @@ return view.extend({
 		var portParts = [];
 		if (sum.api_port) portParts.push('API ' + sum.api_port);
 		if (sum.clash_port) portParts.push('Clash ' + sum.clash_port);
+		var panelLabel = _('Panel Port');
+		var panelValue = portParts.length ? portParts.join(' · ') : '-';
 
 		/* The inbounds that listen on a port are what a client connects to, so
 		 * each is its own entry, labelled by what it serves rather than by how
@@ -1072,14 +1089,31 @@ return view.extend({
 		};
 
 		var listenerRows = [];
-		for (var li = 0; li < listeners.length; li += 2) {
-			var leftIb = listeners[li], rightIb = listeners[li + 1];
+		/* The Panel Port follows the proxy listener it belongs with: it shares
+		 * the mixed listener's row, and when there is no mixed listener it gets
+		 * its own row after the listener rows. */
+		var otherListeners = [];
+		var panelPlaced = false;
+		for (var li = 0; li < listeners.length; li++) {
+			var lb = listeners[li];
+			if (!panelPlaced && lb.type === 'mixed') {
+				panelPlaced = true;
+				listenerRows.push(makeSplitRow(listenerLabel(lb), listenerValue(lb),
+					panelLabel, panelValue));
+			} else {
+				otherListeners.push(lb);
+			}
+		}
+		for (var oi = 0; oi < otherListeners.length; oi += 2) {
+			var leftIb = otherListeners[oi], rightIb = otherListeners[oi + 1];
 			if (rightIb)
 				listenerRows.push(makeSplitRow(listenerLabel(leftIb), listenerValue(leftIb),
 					listenerLabel(rightIb), listenerValue(rightIb)));
 			else
 				listenerRows.push(makeRow(listenerLabel(leftIb), listenerValue(leftIb)));
 		}
+		if (!panelPlaced)
+			listenerRows.push(makeRow(panelLabel, panelValue));
 
 		/* Uptime and memory describe the same process, so they share one row.
 		 * Both come from /proc on every poll, which is what makes a restart show
@@ -1112,8 +1146,7 @@ return view.extend({
 		var serviceCard = makeCard(makeHead(_('Overview'), statusBadge), [
 			E('div', { 'class': 'wrtbox-kv-list' }, [
 				makeRow(_('Profile'), st.active_profile_name || _('None')),
-				makeSplitRow(_('Runtime Mode'), modeEl,
-					_('Panel Port'), portParts.length ? portParts.join(' · ') : '-')
+				makeRow(_('Runtime Mode'), modeEl)
 			].concat(listenerRows, [runtimeRow])),
 			E('div', { 'class': 'wrtbox-card-foot is-actions-only' }, [
 				E('div', { 'class': 'wrtbox-actions' }, [
@@ -1239,6 +1272,7 @@ return view.extend({
 			? task
 			: { status: 'idle', progress: 0, message: '' };
 		this.coreCardEl = this.buildCoreCard(st);
+		this.noticeEl = E('div', { 'class': 'alert-message', 'hidden': true });
 		this.overviewContainerEl = E('div', {}, []);
 
 		this.renderOverviewContent(st);
@@ -1248,11 +1282,16 @@ return view.extend({
 		this.startStatusPolling();
 
 		return E('div', { 'class': 'cbi-map wrtbox-overview-page', 'data-wrtbox-scheme': themeScheme() }, [
+			this.noticeEl,
 			this.overviewContainerEl
 		]);
 	},
 
 	unload: function() {
+		if (this.noticeTimer) {
+			clearTimeout(this.noticeTimer);
+			this.noticeTimer = null;
+		}
 		if (this.statusPollTimer) {
 			clearTimeout(this.statusPollTimer);
 			this.statusPollTimer = null;

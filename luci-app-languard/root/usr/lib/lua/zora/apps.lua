@@ -224,9 +224,14 @@ function M.seed_presets(d, migrate_files)
 		if D.APPSTAT_FILE then
 			local st, ch = D.load_json_map(D.APPSTAT_FILE, function() return {} end), false
 			local function mig_bucket(b)
+				if type(b) ~= "table" then return end
 				if migrate_count_map(b.apps, rename_map) then ch = true end
+				if migrate_count_map(b.apps_up, rename_map) then ch = true end
+				if migrate_count_map(b.apps_dn, rename_map) then ch = true end
 				if migrate_count_map(b.low, rename_map) then ch = true end
-				for _, m in pairs(b.dev or {}) do if migrate_count_map(m, rename_map) then ch = true end end
+				for _, m in pairs(type(b.dev) == "table" and b.dev or {}) do if migrate_count_map(m, rename_map) then ch = true end end
+				for _, m in pairs(type(b.dev_up) == "table" and b.dev_up or {}) do if migrate_count_map(m, rename_map) then ch = true end end
+				for _, m in pairs(type(b.dev_dn) == "table" and b.dev_dn or {}) do if migrate_count_map(m, rename_map) then ch = true end end
 			end
 			mig_bucket(st)
 			for _, h in pairs(st.hist or {}) do mig_bucket(h) end
@@ -318,16 +323,40 @@ function M.prefsset(payload)
 end
 
 function M.applist()
-	local d, st, out = D.load_apps(), D.load_json_map(D.APPSTAT_FILE, function() return { day = "", apps = {} } end), {}
-	for _, a in ipairs(d.apps) do
-		local mcnt = 0
-		for _, sig in ipairs(a.sigs or {}) do if sig.manual then mcnt = mcnt + 1 end end
-		out[#out + 1] = { id = a.id, name = a.name, class = a.class, curated = a.curated or false,
-			custom = (not a.curated and not a.feed and not a.generic) or false, generic = a.generic or false,
-			sigs = #(a.sigs or {}), manual = mcnt, bytes = (st.apps or {})[a.name] or 0 }
+	local def_st = function() return { day = "", apps = {} } end
+	local st = (jsonm and jsonm.load_cached and D.APPSTAT_FILE)
+		and jsonm.load_cached(D.APPSTAT_FILE, def_st)
+		or D.load_json_map(D.APPSTAT_FILE, def_st)
+	local st_apps = (type(st) == "table" and type(st.apps) == "table") and st.apps or {}
+	local st_up = (type(st) == "table" and type(st.apps_up) == "table") and st.apps_up or {}
+	local st_dn = (type(st) == "table" and type(st.apps_dn) == "table") and st.apps_dn or {}
+	local out = {}
+	if D.load_apps_summary then
+		local rows = D.load_apps_summary()
+		if type(rows) == "table" and type(rows.apps) == "table" then rows = rows.apps end
+		for _, a in ipairs(type(rows) == "table" and rows or {}) do
+			out[#out + 1] = {
+				id = a.id, name = a.name, class = a.class, curated = a.curated or false,
+				custom = a.custom or false, generic = a.generic or false,
+				sigs = a.sigs or 0, manual = a.manual or 0,
+				bytes = st_apps[a.name] or 0,
+				up_bytes = tonumber(st_up[a.name]) or 0,
+				dn_bytes = tonumber(st_dn[a.name]) or 0,
+			}
+		end
+	else
+		local d = D.load_apps()
+		for _, a in ipairs(d.apps) do
+			local mcnt = 0
+			for _, sig in ipairs(a.sigs or {}) do if sig.manual then mcnt = mcnt + 1 end end
+			out[#out + 1] = { id = a.id, name = a.name, class = a.class, curated = a.curated or false,
+				custom = (not a.curated and not a.feed and not a.generic) or false, generic = a.generic or false,
+				sigs = #(a.sigs or {}), manual = mcnt, bytes = st_apps[a.name] or 0,
+				up_bytes = tonumber(st_up[a.name]) or 0, dn_bytes = tonumber(st_dn[a.name]) or 0 }
+		end
 	end
 	table.sort(out, function(x, y) return (x.bytes or 0) > (y.bytes or 0) end)
-	return { success = true, running = true, apps = out, day = st.day or "" }
+	return { success = true, running = true, apps = out, day = (type(st) == "table" and st.day) or "" }
 end
 
 function M.appstats(range)
@@ -343,7 +372,7 @@ function M.appstats(range)
 	else
 		if st.day == today then buckets[#buckets + 1] = st end
 	end
-	local apps, dev, low, prox, nodes, ph = {}, {}, {}, {}, {}, {}
+	local apps, apps_up, apps_dn, dev, dev_up, dev_dn, low, prox, nodes, ph = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 	for k, v in pairs(st.proxy or {}) do prox[k] = (prox[k] or 0) + v end
 	for k, v in pairs(st.node or {}) do nodes[k] = (nodes[k] or 0) + v end
 	for host, e0 in pairs(st.ph or {}) do
@@ -359,16 +388,34 @@ function M.appstats(range)
 		end
 	end
 	for _, b in ipairs(buckets) do
-		for k, v in pairs(b.apps or {}) do apps[k] = (apps[k] or 0) + v end
-		for k, v in pairs(b.low or {}) do low[k] = (low[k] or 0) + v end
+		for k, v in pairs(b.apps or {}) do apps[k] = (apps[k] or 0) + (tonumber(v) or 0) end
+		for k, v in pairs(type(b.apps_up) == "table" and b.apps_up or {}) do apps_up[k] = (apps_up[k] or 0) + (tonumber(v) or 0) end
+		for k, v in pairs(type(b.apps_dn) == "table" and b.apps_dn or {}) do apps_dn[k] = (apps_dn[k] or 0) + (tonumber(v) or 0) end
+		for k, v in pairs(b.low or {}) do low[k] = (low[k] or 0) + (tonumber(v) or 0) end
 		for ip, m in pairs(b.dev or {}) do
-			dev[ip] = dev[ip] or {}
-			for k, v in pairs(m) do dev[ip][k] = (dev[ip][k] or 0) + v end
+			if type(m) == "table" then
+				dev[ip] = dev[ip] or {}
+				for k, v in pairs(m) do dev[ip][k] = (dev[ip][k] or 0) + (tonumber(v) or 0) end
+			end
+		end
+		for ip, m in pairs(type(b.dev_up) == "table" and b.dev_up or {}) do
+			if type(m) == "table" then
+				dev_up[ip] = dev_up[ip] or {}
+				for k, v in pairs(m) do dev_up[ip][k] = (dev_up[ip][k] or 0) + (tonumber(v) or 0) end
+			end
+		end
+		for ip, m in pairs(type(b.dev_dn) == "table" and b.dev_dn or {}) do
+			if type(m) == "table" then
+				dev_dn[ip] = dev_dn[ip] or {}
+				for k, v in pairs(m) do dev_dn[ip][k] = (dev_dn[ip][k] or 0) + (tonumber(v) or 0) end
+			end
 		end
 	end
 	local function by_bytes(a, b) return a.bytes > b.bytes end
 	local names = {}
-	for name, bytes in pairs(apps) do names[#names + 1] = { name = name, bytes = bytes, low = low[name] or 0 } end
+	for name, bytes in pairs(apps) do
+		names[#names + 1] = { name = name, bytes = bytes, up_bytes = apps_up[name] or 0, dn_bytes = apps_dn[name] or 0, low = low[name] or 0 }
+	end
 	table.sort(names, by_bytes)
 
 	local by_ip, custom_names, ip_mac_map = {}, {}, {}
@@ -413,11 +460,17 @@ function M.appstats(range)
 		local d_host = (d and type(d.host) == "string" and d.host ~= "" and d.host) or nil
 		local d_vendor = (d and type(d.vendor) == "string" and d.vendor ~= "" and d.vendor) or nil
 		local d_name = custom or d_host or d_vendor or d_mac or nil
-		local row = { ip = ip, bytes = 0, apps = {}, mac = d_mac, name = d_name, vendor = d_vendor }
+		local du, dd = dev_up[ip], dev_dn[ip]
+		local row = { ip = ip, bytes = 0, up_bytes = 0, dn_bytes = 0, apps = {}, mac = d_mac, name = d_name, vendor = d_vendor }
 		for name, bytes in pairs(m) do
-			row.bytes = row.bytes + bytes; row.apps[#row.apps + 1] = { name = name, bytes = bytes }
+			local ub = (du and du[name]) or 0
+			local db = (dd and dd[name]) or 0
+			row.bytes = row.bytes + bytes
+			row.up_bytes = row.up_bytes + ub
+			row.dn_bytes = row.dn_bytes + db
+			row.apps[#row.apps + 1] = { name = name, bytes = bytes, up_bytes = ub, dn_bytes = db }
 			per_app[name] = per_app[name] or {}
-			per_app[name][#per_app[name] + 1] = { ip = ip, bytes = bytes, name = d_name, mac = d_mac }
+			per_app[name][#per_app[name] + 1] = { ip = ip, bytes = bytes, up_bytes = ub, dn_bytes = db, name = d_name, mac = d_mac }
 		end
 		table.sort(row.apps, by_bytes); devs[#devs + 1] = row
 	end
@@ -581,13 +634,23 @@ function M.appdel(id, confirm)
 			local st = D.load_json_map(D.APPSTAT_FILE, function() return nil end)
 			if type(st) == "table" then
 				local sch = false
-				if type(st.apps) == "table" and st.apps[del_name] ~= nil then st.apps[del_name] = nil; sch = true end
-				for _, dm in pairs(type(st.dev) == "table" and st.dev or {}) do
-					if type(dm) == "table" and dm[del_name] ~= nil then dm[del_name] = nil; sch = true end
+				local function clear_bucket(b)
+					if type(b) ~= "table" then return end
+					for _, k in ipairs({ "apps", "apps_up", "apps_dn", "low" }) do
+						local tbl = b[k]
+						if type(tbl) == "table" and tbl[del_name] ~= nil then tbl[del_name] = nil; sch = true end
+					end
+					for _, dk in ipairs({ "dev", "dev_up", "dev_dn" }) do
+						local dmap = b[dk]
+						if type(dmap) == "table" then
+							for _, dm in pairs(dmap) do
+								if type(dm) == "table" and dm[del_name] ~= nil then dm[del_name] = nil; sch = true end
+							end
+						end
+					end
 				end
-				for _, hb in pairs(type(st.hist) == "table" and st.hist or {}) do
-					if type(hb) == "table" and type(hb.apps) == "table" and hb.apps[del_name] ~= nil then hb.apps[del_name] = nil; sch = true end
-				end
+				clear_bucket(st)
+				for _, hb in pairs(type(st.hist) == "table" and st.hist or {}) do clear_bucket(hb) end
 				if sch then D.save_json_map(D.APPSTAT_FILE, st) end
 			end
 			if lk then jsonm.unlock(lk) end

@@ -94,10 +94,10 @@
 { "type": "ebpf", "tag": "eBPF 入站",
   "local":  { "enabled": true, "data_plane": "cgroup" },
   "shared": { "enabled": true, "data_plane": "packet_rewrite",
-              "interface": ["br-lan"], "default_interface": true } }
+              "interface": ["br-lan"], "allow_default_upstream_interface": true } }
 ```
 
-`interface` 填承载客户端流量的接口，OpenWrt 默认是 LAN 网桥 `br-lan`。`default_interface` 用于被挂载接口同时是默认上游的场景（单网口旁路由、单臂网关），不开则被当作上游跳过。
+`interface` 填承载客户端流量的接口，OpenWrt 默认是 LAN 网桥 `br-lan`。`allow_default_upstream_interface` 用于被挂载接口同时是默认上游的场景（单网口旁路由、单臂网关），默认关闭；不开启时该接口会被当作上游跳过。
 
 `data_plane` 两侧各自独立，决定用哪套内核机制：
 

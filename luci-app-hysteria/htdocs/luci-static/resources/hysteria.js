@@ -235,7 +235,7 @@ var REASONS = {
 	IPV6_MTU_TOO_SMALL: _('IPv6 is off on this interface: the MTU is below the 1280 that IPv6 needs. IPv4 works. Status → Hysteria 2 Links shows which figure is too small.'),
 
 	LINK_DOWN: _('The connection to the Hysteria 2 server was lost'),
-	LINK_DEGRADED: _('This server failed bidirectional path admission, suffered excessive QUIC packet loss, or collapsed relative to the bundle; the server is temporarily quarantined'),
+	LINK_DEGRADED: _('The download path of this server failed its health check or collapsed relative to the bundle; the server is temporarily quarantined'),
 	LNS_UNREACHABLE: _('The server could not establish an L2TP tunnel to the LNS'),
 	LNS_DISCONNECTED: _('The LNS disconnected the session'),
 	NO_LNS: _('No LNS in the configured group is available'),

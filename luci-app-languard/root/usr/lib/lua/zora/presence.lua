@@ -28,7 +28,16 @@ local function known_file() return D.KNOWN_FILE or (sdir() .. "/known_devices.js
 local function now_ts() if D.now_fn then return D.now_fn() end return os.time() end
 local function trim(s) if D.trim then return D.trim(s) end return util and util.trim(s) or (tostring(s or ""):match("^%s*(.-)%s*$")) end
 local function load_json_map(p, s) if D.load_json_map then return D.load_json_map(p, s) end return jsonm.load(p, s) end
-local function save_json_map(p, t) if D.save_json_map then return D.save_json_map(p, t) end return jsonm.save(p, t) end
+local function load_json_cached(p, s)
+	if jsonm and jsonm.load_cached then return jsonm.load_cached(p, s) end
+	return load_json_map(p, s)
+end
+local function save_json_map(p, t)
+	local ok_s
+	if D.save_json_map then ok_s = D.save_json_map(p, t) else ok_s = jsonm.save(p, t) end
+	if jsonm and jsonm.invalidate_cache then jsonm.invalidate_cache(p) end
+	return ok_s
+end
 local function ok(t) if D.ok then return D.ok(t) end t = t or {}; t.success = true; t.running = true; return t end
 
 local function first_ne(a, b, c, d)
@@ -57,18 +66,19 @@ local function is_valid_ipv4(ip)
 	return tonumber(a) <= 255 and tonumber(b) <= 255 and tonumber(c) <= 255 and tonumber(d) <= 255
 end
 
-local function load_doc(need_created)
-	local doc = load_json_map(p_tmp(), function() return nil end)
+local function load_doc(need_created, read_only)
+	local loader = read_only and load_json_cached or load_json_map
+	local doc = loader(p_tmp(), function() return nil end)
 	local valid = doc and type(doc.devs) == "table" and (not need_created or doc.created_ts)
 	if valid then return doc, false end
-	doc = load_json_map(p_file(), function() return nil end)
+	doc = loader(p_file(), function() return nil end)
 	valid = doc and type(doc.devs) == "table" and (not need_created or doc.created_ts)
 	return valid and doc or nil, true
 end
 
 local function load_names()
 	local raw
-	if D.load_names then raw = D.load_names() else raw = load_json_map(D.NAME_FILE or (sdir() .. "/names.json"), function() return {} end) end
+	if D.load_names then raw = D.load_names() else raw = load_json_cached(D.NAME_FILE or (sdir() .. "/names.json"), function() return {} end) end
 	local out = {}
 	if type(raw) == "table" then
 		for k, v in pairs(raw) do
@@ -80,11 +90,11 @@ local function load_names()
 end
 
 local function load_hist()
-	local h = load_json_map(hist_tmp(), function() return nil end)
+	local h = load_json_cached(hist_tmp(), function() return nil end)
 	if not h or type(h.hours) ~= "table" then
-		h = load_json_map(hist_file(), function() return { hours = {}, days = {} } end)
+		h = load_json_cached(hist_file(), function() return nil end)
 	end
-	if type(h.hours) ~= "table" then h.hours = {} end
+	if not h or type(h.hours) ~= "table" then return { hours = {}, days = {} } end
 	return h
 end
 
@@ -394,8 +404,8 @@ local function sample_unlocked(now)
 
 	local dev_list = (D.collect_devices_lite and D.collect_devices_lite()) or {}
 	local names = load_names()
-	local known = load_json_map(known_file(), function() return {} end)
-	local live = load_json_map(live_file(), function() return nil end)
+	local known = load_json_cached(known_file(), function() return {} end)
+	local live = load_json_cached(live_file(), function() return nil end)
 	local hist = load_hist()
 	local neigh_by_mac, neigh_by_ip = read_neigh_map()
 
@@ -539,7 +549,15 @@ local function sample_unlocked(now)
 end
 
 function M.sample(now_override)
-	local ok_run, res = with_lock(function() return sample_unlocked(tonumber(now_override) or now_ts()) end)
+	local now = tonumber(now_override) or now_ts()
+	local cached = load_json_cached(p_tmp(), function() return nil end)
+	if cached and type(cached.devs) == "table" and cached.created_ts and cached.hist_events_backfilled then
+		local last_s = tonumber(cached.last_sample) or 0
+		if last_s > 0 and (now - last_s) >= 0 and (now - last_s) < MIN_SAMPLE_SEC then
+			return cached
+		end
+	end
+	local ok_run, res = with_lock(function() return sample_unlocked(now) end)
 	if not ok_run then return nil, res end
 	return res
 end
@@ -564,7 +582,7 @@ function M.apply_storage_policy()
 end
 
 function M.ip_to_mac()
-	local doc = load_doc(false)
+	local doc = load_doc(false, true)
 	local out, best_ts = {}, {}
 	if type(doc) == "table" and type(doc.devs) == "table" then
 		for mac, d in pairs(doc.devs) do
@@ -604,10 +622,10 @@ function M.view(now_override)
 	local now = tonumber(now_override) or now_ts()
 	local feat = jsonm.load_features and jsonm.load_features(sdir()) or nil
 	local pres_enabled = (not feat) or (feat.presence ~= false)
-	local doc = load_json_map(p_tmp(), function() return nil end)
+	local doc = load_json_cached(p_tmp(), function() return nil end)
 	-- CE-17b: when presence feature is disabled, view() stays strictly read-only
 	if not pres_enabled then
-		if not doc or type(doc.devs) ~= "table" then doc = load_json_map(p_file(), function() return nil end) end
+		if not doc or type(doc.devs) ~= "table" then doc = load_json_cached(p_file(), function() return nil end) end
 	elseif not doc or type(doc.devs) ~= "table" or not doc.hist_events_backfilled
 		or (now - (tonumber(doc.last_sample) or 0)) > 60 then
 		doc = M.sample(now)
@@ -619,7 +637,7 @@ function M.view(now_override)
 		local mac = norm_mac(dv.mac); if mac then dev_by_mac[mac] = dv end
 	end
 
-	local live = load_json_map(live_file(), function() return nil end)
+	local live = load_json_cached(live_file(), function() return nil end)
 	local live_fresh = (type(live) == "table" and (now - (tonumber(live.ts) or 0)) <= 120)
 	local live_bps = (live_fresh and type(live.bps) == "table") and live.bps or {}
 	local live_conns = (live_fresh and type(live.conns) == "table") and live.conns or {}

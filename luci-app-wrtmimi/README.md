@@ -14,6 +14,10 @@
 
 ---
 
+## 界面
+
+![概览页](docs/images/overview-20261227.png)
+
 ## 安装
 
 从 [Releases](https://github.com/OpenSourceVision/luci-app-wrtmimi/releases) 下载 `luci-app-wrtmimi-*.apk` 与 `luci-i18n-wrtmimi-zh-cn-*.apk` 至 `/tmp`，然后在路由器执行：

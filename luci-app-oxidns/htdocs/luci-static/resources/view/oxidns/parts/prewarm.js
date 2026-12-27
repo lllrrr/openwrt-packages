@@ -46,7 +46,7 @@ var BACKEND_ERRORS = {
 	invalid_prewarm_protocol: _('The prewarm protocol must be auto, UDP or TCP.'),
 	invalid_prewarm_server: _('Select a loopback or LAN address of this device.'),
 	invalid_prewarm_port: _('The prewarm port must be 0 (follow config) or between 1 and 65535.'),
-	invalid_prewarm_interval: _('The prewarm interval must be 0 (once) or between 60 and 86400 seconds.'),
+	invalid_prewarm_interval: _('The prewarm interval must be 0 (startup only) or between 60 and 86400 seconds.'),
 	prewarm_list_too_large: _('The prewarm list is too large.'),
 	prewarm_list_too_long: _('The prewarm list has too many lines.'),
 	prewarm_dir_unavailable: _('The prewarm working directory cannot be created.'),
@@ -200,10 +200,10 @@ function savePrewarm() {
 	var interval = numericField('oxidns-prewarm-interval', 0, 86400);
 	if (interval === null)
 		return Promise.resolve();
-	/* The backend accepts 0 (once) or 60..86400. Reject 1..59 here so the
-	 * user gets the real reason instead of a generic save failure. */
+	/* The backend accepts 0 (startup only) or 60..86400. Reject 1..59 here so
+	 * the user gets the real reason instead of a generic save failure. */
 	if (interval !== 0 && interval < 60) {
-		setStatus(_('The prewarm interval must be 0 (once) or between 60 and 86400 seconds.'), true);
+		setStatus(_('The prewarm interval must be 0 (startup only) or between 60 and 86400 seconds.'), true);
 		return Promise.resolve();
 	}
 
@@ -338,7 +338,7 @@ function intervalWarning(interval, lazyTtl) {
 	if (isNaN(ttl) || ttl <= 0)
 		return _('No cache stale window was detected in config.yaml; keep the interval short.');
 	if (interval === 0)
-		return _('0 = run once at service start; the cache will then decay with no further warming.');
+		return _('0 = startup-only: one initial pass plus up to two short catch-up passes if the network is late; no periodic warming afterwards.');
 	if (interval >= ttl)
 		return _('The interval (%s s) is at least the cache stale window (%s s). Entries expire before the next pass, leaving a cold gap.').format(interval, ttl);
 	return _('The interval (%s s) is below the cache stale window (%s s), so each pass refreshes inside the window.').format(interval, ttl);
@@ -747,7 +747,7 @@ return baseclass.extend({
 							'checked': settings.warm_keeper === true ? 'checked' : null
 						}),
 						description('oxidns-prewarm-warm-keeper-description',
-							_('Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming.'))
+							_('Tracks frequently queried foreign domains from query history, promotes them into the dynamic warm pool, refreshes them by TTL and retires cold ones. Runs independently of the fixed list above; turning it off stops dynamic promotion and warming, while the fixed list and already promoted entries remain on the routing side.'))
 					])),
 					row(_('Prewarm list'), E('div', {}, [
 						listTextarea(settings.content),

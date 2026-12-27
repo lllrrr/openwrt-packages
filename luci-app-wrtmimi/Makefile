@@ -48,7 +48,8 @@ chmod 0755 /usr/libexec/wrtmimi/core-manager.sh \
 	/usr/libexec/wrtmimi/dns-upstream.sh \
 	/usr/libexec/wrtmimi/cron-task.sh \
 	/usr/libexec/wrtmimi/rotate-log.sh \
-	/usr/libexec/wrtmimi/dep-check.sh 2>/dev/null || true
+	/usr/libexec/wrtmimi/dep-check.sh \
+	/usr/libexec/wrtmimi/plugin-manager.sh 2>/dev/null || true
 /bin/sh /etc/uci-defaults/99-wrtmimi >/dev/null 2>&1 || true
 rm -rf /tmp/luci-indexcache /tmp/luci-modulecache/*
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true

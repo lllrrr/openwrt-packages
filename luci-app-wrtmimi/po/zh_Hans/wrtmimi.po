@@ -189,9 +189,6 @@ msgstr "激活"
 msgid "Update"
 msgstr "更新"
 
-msgid "Edit"
-msgstr "编辑"
-
 msgid "Delete"
 msgstr "删除"
 
@@ -420,18 +417,6 @@ msgstr "已禁用"
 msgid "Enabled"
 msgstr "已启用"
 
-msgid "eBPF attach status unknown"
-msgstr "eBPF 挂载状态未知"
-
-msgid "eBPF attached (%s paths)"
-msgstr "eBPF 已挂载（%s 个路径）"
-
-msgid "eBPF failed to attach (state: %s)"
-msgstr "eBPF 挂载失败（状态：%s）"
-
-msgid "eBPF waiting for interfaces/paths (%s)"
-msgstr "eBPF 等待接口/路径（%s）"
-
 msgid "Editor"
 msgstr "编辑"
 
@@ -510,23 +495,8 @@ msgstr "关于"
 msgid "WrtMiMi"
 msgstr "WrtMiMi"
 
-msgid "Version"
-msgstr "版本号"
-
 msgid "Project Homepage"
 msgstr "项目地址"
-
-msgid "System"
-msgstr "系统"
-
-msgid "Plugin Update"
-msgstr "插件更新"
-
-msgid "Check for Updates"
-msgstr "检查更新"
-
-msgid "Update Plugin"
-msgstr "更新插件"
 
 msgid "Checking for updates..."
 msgstr "正在检查更新..."
@@ -539,9 +509,6 @@ msgstr "正在下载并安装更新..."
 
 msgid "Updated successfully. Reloading..."
 msgstr "更新成功，正在刷新页面..."
-
-msgid "Invalid YAML: %s"
-msgstr "YAML 无效：%s"
 
 msgid "No release source reachable. Check the network."
 msgstr "没有可到达的更新源，请检查网络。"
@@ -569,21 +536,6 @@ msgstr "该仓库暂未发布更新包。"
 
 msgid "Install failed: %s"
 msgstr "安装失败：%s"
-
-msgid "Install failed: no release source reachable"
-msgstr "安装失败：没有可到达的更新源"
-
-msgid "Install failed: release has no package"
-msgstr "安装失败：该版本没有可用的安装包"
-
-msgid "Install failed: download error"
-msgstr "安装失败：下载出错"
-
-msgid "Install failed: package is not a valid apk"
-msgstr "安装失败：安装包不是有效的 apk"
-
-msgid "Install failed: apk add error"
-msgstr "安装失败：apk 安装出错"
 
 msgid "Plugin task is already running"
 msgstr "插件任务正在运行中"

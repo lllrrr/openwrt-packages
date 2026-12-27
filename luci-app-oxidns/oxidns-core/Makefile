@@ -159,7 +159,7 @@ define Package/oxidns-core/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/oxidns $(1)/etc/oxidns/core/oxidns
 	$(CP) $(PKG_BUILD_DIR)/webui $(1)/etc/oxidns/core/webui
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/config.yaml $(1)/etc/oxidns/config.yaml
-	$(INSTALL_BIN) $(CURDIR)/root/usr/libexec/oxidns-postinst-init $(1)/usr/libexec/oxidns-postinst-init
+	$(INSTALL_BIN) $(CURDIR)/../root/usr/libexec/oxidns-postinst-init $(1)/usr/libexec/oxidns-postinst-init
 
 	$(LN) /etc/oxidns/core/oxidns $(1)/usr/bin/oxidns
 	$(LN) /etc/oxidns/core/webui $(1)/usr/share/oxidns/webui

@@ -105,7 +105,7 @@ msgstr ""
 msgid "Learned-domain hits"
 msgstr ""
 
-msgid "Mutually exclusive; Other = blocked / local / internal. Abroad includes all Quad9 traffic."
+msgid "Mutually exclusive; Other = blocked / local / internal. Privacy-chain queries are excluded, but their Quad9 upstream requests are folded into Abroad."
 msgstr ""
 msgid "One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors."
 msgstr ""
@@ -238,7 +238,7 @@ msgstr ""
 msgid "The OxiDNS core was restarted to apply the credentials."
 msgstr ""
 
-msgid "The credential file is incomplete; save a new username and password."
+msgid "The credential file is incomplete; generate new credentials."
 msgstr ""
 
 msgid "The credential file was updated, but the OxiDNS service could not be restarted; restart it manually."
@@ -274,7 +274,7 @@ msgstr ""
 msgid "0 = follow the OxiDNS listener in config.yaml (currently %s)."
 msgstr ""
 
-msgid "0 = run once at service start; the cache will then decay with no further warming."
+msgid "0 = startup-only: one initial pass plus up to two short catch-up passes if the network is late; no periodic warming afterwards."
 msgstr ""
 
 msgid "1 hour"
@@ -415,7 +415,7 @@ msgstr ""
 msgid "Cache"
 msgstr ""
 
-msgid "Cache management (browse / delete by domain / flush) is unified under Metrics - Domains - Cache entries"
+msgid "Cache instances are managed by the OxiDNS core; hit rates and entry counts are shown on the Statistics page."
 msgstr ""
 
 msgid "Cancel"
@@ -616,7 +616,7 @@ msgstr ""
 msgid "DNS hijack disabled."
 msgstr ""
 
-msgid "DNS hijack enabled. LAN port 53 requests are redirected to OxiDNS."
+msgid "DNS hijack enabled. LAN DNS requests on the target port are redirected to OxiDNS."
 msgstr ""
 
 msgid "DNS listener"
@@ -1120,7 +1120,7 @@ msgstr ""
 msgid "Persistent storage"
 msgstr ""
 
-msgid "Phase 2: discovers frequently queried foreign domains and warms them automatically. Independent of the fixed list above; turn it off to keep only fixed-domain prewarming."
+msgid "Tracks frequently queried foreign domains from query history, promotes them into the dynamic warm pool, refreshes them by TTL and retires cold ones. Runs independently of the fixed list above; turning it off stops dynamic promotion and warming, while the fixed list and already promoted entries remain on the routing side."
 msgstr ""
 
 msgid "Pin \""
@@ -1393,9 +1393,6 @@ msgstr ""
 msgid "Save & Restart"
 msgstr ""
 
-msgid "Save & Restart writes the file and applies it, reloading the core in place when possible."
-msgstr ""
-
 msgid "Save Settings"
 msgstr ""
 
@@ -1609,7 +1606,7 @@ msgstr ""
 msgid "The previous configuration could not be backed up."
 msgstr ""
 
-msgid "The prewarm interval must be 0 (once) or between 60 and 86400 seconds."
+msgid "The prewarm interval must be 0 (startup only) or between 60 and 86400 seconds."
 msgstr ""
 
 msgid "The prewarm list cannot be written."
@@ -1666,7 +1663,7 @@ msgstr ""
 msgid "The working directory is invalid."
 msgstr ""
 
-msgid "This page shows plugin status only; go to Metrics for cache operations."
+msgid "This page shows plugin status only; see Statistics for cache hit rates and entry counts."
 msgstr ""
 
 msgid "This plugin has no configured downloads"
@@ -1825,7 +1822,7 @@ msgstr ""
 msgid "WebUI listens on loopback only. Configure the HTTP listen address to a LAN-reachable address, or use an SSH tunnel."
 msgstr ""
 
-msgid "When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting."
+msgid "When disabled, OxiDNS no longer writes runtime logs to the system log (logread). Restart OxiDNS after changing this setting."
 msgstr ""
 
 msgid "Working directory"

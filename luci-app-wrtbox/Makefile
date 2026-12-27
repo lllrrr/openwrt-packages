@@ -1,12 +1,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-wrtbox
-# Version defaults to the build timestamp (YYMMDD_HHMM): whatever time the
-# package is built at becomes its version. apk's version grammar forbids '_'
-# before digits, so the packaged version swaps it for '.' (261129.1455) while
-# release tags keep the underscore form. Pass WRTBOX_BUILD_VERSION=<v> to pin
-# a specific timestamp (CI does this so the tag matches the built package).
-WRTBOX_BUILD_VERSION:=$(if $(WRTBOX_BUILD_VERSION),$(WRTBOX_BUILD_VERSION),$(shell date +%y%m%d_%H%M))
+# Version defaults to the build timestamp (YYMMDD.HHMM): whatever time the
+# package is built at becomes its version (e.g. 261129.1455). Pass
+# WRTBOX_BUILD_VERSION=<v> to pin a specific timestamp; CI exports one value
+# to `make` and reuses it for the release tag so both always match.
+WRTBOX_BUILD_VERSION:=$(if $(WRTBOX_BUILD_VERSION),$(WRTBOX_BUILD_VERSION),$(shell date +%y%m%d.%H%M))
 PKG_VERSION:=$(subst _,.,$(WRTBOX_BUILD_VERSION))
 # No -r<revision> suffix: the build timestamp alone is the version, so the
 # package file is named e.g. luci-app-wrtbox-261129.1455.apk. Must be defined
@@ -49,7 +48,8 @@ chmod 0755 /usr/libexec/wrtbox/core-manager.sh \
 	/usr/libexec/wrtbox/dns-upstream.sh \
 	/usr/libexec/wrtbox/cron-task.sh \
 	/usr/libexec/wrtbox/rotate-log.sh \
-	/usr/libexec/wrtbox/dep-check.sh 2>/dev/null || true
+	/usr/libexec/wrtbox/dep-check.sh \
+	/usr/libexec/wrtbox/plugin-manager.sh 2>/dev/null || true
 /bin/sh /etc/uci-defaults/99-wrtbox >/dev/null 2>&1 || true
 rm -rf /tmp/luci-indexcache /tmp/luci-modulecache/*
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true

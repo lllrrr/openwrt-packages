@@ -510,7 +510,7 @@ return view.extend({
 
 		if (running) {
 			btnGroup.appendChild(E('button', {
-				'class': 'cbi-button cbi-button-reset',
+				'class': 'cbi-button cbi-button-negative',
 				'click': function() {
 					var btn = this;
 					utils.setBusy(btn, _('Loading...'));

@@ -12,6 +12,8 @@ local ORIG_SYS_EXEC = sys.exec
 local M, D = {}, {}
 local MAX_MANUAL_DOMAINS, HITS_CACHE_TTL, DNSHITS_FLUSH_SEC = 5000, 3, 900
 local MAX_RECENT_HITS, MAX_HOUR_DOMAINS, MAX_HOUR_CLIENTS = 300, 80, 30
+local ATTR_CACHE_MAX = 512
+local _attr_cache = { key = nil, entries = {}, count = 0 }
 local HITS_CACHE_FILE, HITS_CURSOR_FILE = "/tmp/zora-dnshits-cache.json", "/tmp/zora-dnshits-cursor.json"
 local MONTHS = { Jan = 1, Feb = 2, Mar = 3, Apr = 4, May = 5, Jun = 6, Jul = 7, Aug = 8, Sep = 9, Oct = 10, Nov = 11, Dec = 12 }
 
@@ -47,7 +49,17 @@ function M.entry_meta(v)
 	return {}
 end
 
-function M.setup(deps) D = deps or {} end
+local function invalidate_attr_cache()
+	_attr_cache.key, _attr_cache.entries, _attr_cache.count = nil, {}, 0
+end
+
+local function stat_key_of(path)
+	local st = fs.stat(path)
+	if not st then return nil end
+	return tostring(tonumber(st.mtime) or 0) .. ":" .. tostring(tonumber(st.size) or 0) .. ":" .. tostring(tonumber(st.ino) or 0)
+end
+
+function M.setup(deps) D = deps or {}; invalidate_attr_cache() end
 local trim, shq, err = util.trim, util.shq, util.err
 local function ok(t) t = util.ok(t); t.running = true; return t end
 local function is_feed_raw(raw) local tr = type(raw); return tr == "table" and raw.source == "feed" or (tr == "string" or tr == "number") end
@@ -227,7 +239,7 @@ end
 function M.save(d)
 	local path = domain_file_path()
 	local ok_s = (D.save_json_map or jsonm.save)(path, d)
-	if ok_s then jsonm.invalidate_cache(path); save_meta(d, now_ts()) end
+	if ok_s then jsonm.invalidate_cache(path); invalidate_attr_cache(); save_meta(d, now_ts()) end
 	return ok_s
 end
 
@@ -392,6 +404,7 @@ function M.render_hosts(d_in)
 		if d == d_orig and is_active(d_orig, now) then rendered_sp = sp end
 		if sf_f:close() ~= false then util.chmod_644(sf) end
 	end
+	invalidate_attr_cache()
 	save_meta(d_orig, now, rendered_sp)
 	return ok_main or ok_live
 end
@@ -740,21 +753,49 @@ function M.hits(limit, range, opts)
 	for dm, cnt in pairs(dom_counts) do ranked_doms[#ranked_doms + 1] = { domain = dm, count = cnt, last_ts = last_ts_by_dom[dm] or 0 } end
 	table.sort(ranked_doms, function(a, b) if a.count ~= b.count then return a.count > b.count end; return (a.last_ts or 0) > (b.last_ts or 0) end)
 
-	local sf_ok, skipped_parent, out_doms = nil, nil, {}
+	local sf_ok, skipped_parent, out_doms, loaded_d, ac_key = nil, nil, {}, (d ~= nil), nil
 	for i = 1, math.min(20, #ranked_doms) do
 		local entry, attr = ranked_doms[i], nil
 		local dm = entry.domain
 		if d == nil and recent_attr_by_dom[dm] then
 			attr = recent_attr_by_dom[dm]
 		else
-			if d == nil then d = load_readonly() end
-			if sf_ok == nil then sf_ok = is_serversfile_ok(); skipped_parent = sf_ok and compute_skipped_parents(d, get_dnsmasq_upstream()) or nil end
-			attr = resolve_block_attr(d, dm, feed_names, sf_ok, skipped_parent)
+			if sf_ok == nil then
+				sf_ok = is_serversfile_ok()
+				local df = domain_file_path()
+				local dsk = stat_key_of(df)
+				if dsk then
+					local ff = feeds_path()
+					local ups = sf_ok and (get_dnsmasq_upstream() ~= "" and "1" or "0") or "0"
+					ac_key = df .. "|" .. dsk .. "|" .. ff .. "|" .. (stat_key_of(ff) or "0:0:0") .. "|" .. (sf_ok and "1" or "0") .. "|" .. ups
+					if _attr_cache.key ~= ac_key then _attr_cache.key, _attr_cache.entries, _attr_cache.count = ac_key, {}, 0 end
+				end
+			end
+			local cached = nil
+			if d == nil and ac_key then cached = _attr_cache.entries[dm] end
+			if cached ~= nil then
+				attr = cached or nil
+			else
+				if d == nil then d = load_readonly(); loaded_d = true end
+				if skipped_parent == nil and sf_ok then skipped_parent = compute_skipped_parents(d, get_dnsmasq_upstream()) end
+				attr = resolve_block_attr(d, dm, feed_names, sf_ok, skipped_parent)
+				if ac_key then
+					if _attr_cache.entries[dm] == nil then
+						if _attr_cache.count >= ATTR_CACHE_MAX then _attr_cache.entries, _attr_cache.count = {}, 0 end
+						_attr_cache.count = _attr_cache.count + 1
+					end
+					_attr_cache.entries[dm] = attr or false
+				end
+			end
 		end
 		out_doms[i] = { domain = dm, count = entry.count, rule = attr and attr.rule or dm,
 			source = attr and attr.source or "removed", feed = attr and attr.feed or "",
 			feed_name = attr and attr.feed_name or "", blocked_by = attr and attr.blocked_by or "removed",
 			mode = attr and attr.mode or "suffix", last_ts = entry.last_ts }
+	end
+	if loaded_d then
+		d, skipped_parent = nil, nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
 	end
 
 	local top_clients, out_cli = {}, {}
@@ -843,7 +884,7 @@ function M.list(q, limit)
 	local pu = tonumber(d.paused_until) or 0
 	return { success = true, running = true, enabled = d.enabled, paused = (pu > 0 and pu > now),
 		paused_until = (pu > 0 and pu > now) and pu or 0, count = total, matched = matched_cnt,
-		domains = out, items = out, allow = allow_list, allow_count = #allow_list,
+		items = out, allow = allow_list, allow_count = #allow_list,
 		max_domains = max_domains(), file = hosts_path(), servers_file = servers_path() }
 end
 

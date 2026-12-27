@@ -12,31 +12,11 @@ sing-box 图形面板 · OpenWrt 25+ · 全架构通用
 
 ## 界面
 
-![概览页](docs/images/overview-20261206.png)
+![概览页](docs/images/overview-20261227.png)
 
 ## 安装
 
-**一键安装（OpenWrt 25+）**
-
-CDN（脚本与安装包都走 CDN）：
-
-```sh
-wget -qO- https://cdn.jsdelivr.net/gh/OpenSourceVision/luci-app-wrtbox@main/install.sh | sh
-```
-
-直连：
-
-```sh
-wget -qO- https://raw.githubusercontent.com/OpenSourceVision/luci-app-wrtbox/main/install.sh | sh -s -- --direct
-```
-
-自动获取最新 Release 的主包与中文语言包并安装；安装包默认用 `https://ghfast.top/` 加速下载，可用 `--cdn <前缀>` 更换。
-
-支持 `-n` 演练、`--tag <tag>` 指定版本、`--no-i18n` 跳过中文包，用 `sh install.sh -h` 查看全部参数。
-
-**手动安装**
-
-下载 [Releases](https://github.com/OpenSourceVision/luci-app-wrtbox/releases) 中的 `luci-app-wrtbox-*.apk`（及 `luci-i18n-wrtbox-zh-cn-*.apk`），上传至 `/tmp` 后安装：
+从 [Releases](https://github.com/OpenSourceVision/luci-app-wrtbox/releases) 下载 `luci-app-wrtbox-*.apk` 与 `luci-i18n-wrtbox-zh-cn-*.apk` 至 `/tmp`，然后在路由器执行：
 
 ```sh
 apk add --allow-untrusted /tmp/luci-app-wrtbox-*.apk

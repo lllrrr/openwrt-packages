@@ -80,13 +80,64 @@ config shunt_rules 'AdBlock'
 	option outbound '_blackhole'
 	option sort_order '0'
 
+# Adapted from https://github.com/VPSDance/ai-proxy-rules/blob/main/rules/clash/anthropic.yaml
+config shunt_rules 'Anthropic'
+	option remarks 'Anthropic'
+	option network 'tcp,udp'
+	option domain_list 'domain:anthropic.com
+domain:anthropic.com.cn
+domain:antspace.dev
+domain:clau.de
+domain:claude.ai
+domain:claude.app
+domain:claude.com
+domain:claude.new
+domain:claude.site
+domain:claudemcpclient.com
+domain:claudemcpcontent.com
+domain:claudepages.dev
+domain:claudestudio.com
+domain:claudeusercontent.com
+domain:modelcontextprotocol.com
+domain:modelcontextprotocol.io
+domain:modelcontextprotocol.net
+domain:modelcontextprotocol.org
+full:anthropic-com.ghost.io
+full:anthropic.auth0.com
+full:anthropic.com.cdn.cloudflare.net
+full:cdn.growthbook.io
+full:cdn.usefathom.com
+full:servd-anthropic-website.b-cdn.net
+full:storage.googleapis.com
+domain:ant.dev
+domain:anthropic.team
+domain:chatbotclaude.com
+domain:claude.dev
+domain:claudeacademy.com
+domain:intercom.io
+domain:intercomcdn.com
+domain:interface.feedback
+domain:lcicat.org
+domain:lcicollections.org
+domain:mcpservertest.online
+domain:muthos.com
+domain:sillylittleguy.org
+domain:statsigapi.net
+regexp:datadog
+regexp:sentry
+regexp:sift'
+	option ip_list '160.79.104.0/21
+2607:6bc0::/32'
+	option outbound '_default'
+	option sort_order '1'
+
 config shunt_rules 'China'
 	option remarks 'China'
 	option network 'tcp,udp'
 	option domain_list 'geosite:cn'
 	option ip_list 'geoip:cn'
 	option outbound '_direct'
-	option sort_order '1'
+	option sort_order '2'
 
 config shunt_rules 'AI'
 	option remarks 'AI'
@@ -95,7 +146,7 @@ config shunt_rules 'AI'
 geosite:category-ai-!cn
 geosite:apple-intelligence'
 	option outbound '_default'
-	option sort_order '2'
+	option sort_order '3'
 
 config shunt_rules 'DirectGame'
 	option remarks 'DirectGame'
@@ -150,21 +201,21 @@ geosite:category-games@cn'
 208.78.164.0/22
 205.185.194.0/24'
 	option outbound '_direct'
-	option sort_order '3'
+	option sort_order '4'
 
 config shunt_rules 'GFW'
 	option remarks 'GFW'
 	option network 'tcp,udp'
 	option domain_list 'geosite:gfw'
 	option outbound '_default'
-	option sort_order '4'
+	option sort_order '5'
 
 config shunt_rules 'Microsoft'
 	option remarks 'Microsoft'
 	option network 'tcp,udp'
 	option domain_list 'geosite:microsoft'
 	option outbound '_default'
-	option sort_order '5'
+	option sort_order '6'
 
 config nodes 'naive1'
 	option node_type 'naiveproxy'

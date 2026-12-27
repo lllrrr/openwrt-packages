@@ -324,7 +324,7 @@ function buildProxyCompatibilityStatus(initialResult) {
 						_('Legacy OpenClash lan_ac_traffic sections written by earlier plugin versions were found. Cleanup removes only sections carrying this plugin\'s comment; it does not restart OpenClash or restore old backups.')),
 					E('button', {
 						'type': 'button',
-						'class': 'cbi-button cbi-button-reset ubr-proxy-compat-cleanup',
+						'class': 'cbi-button cbi-button-remove ubr-proxy-compat-cleanup',
 						'click': runCleanup
 					}, _('Remove legacy OpenClash rules'))
 				]));

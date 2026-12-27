@@ -371,7 +371,7 @@ test('per-link download and upload bandwidth fields validate Brutal rates and BB
 	const down = f.options.bandwidth_down;
 	const up = f.options.bandwidth_up;
 
-	assert.equal(down.placeholder, '10 mbps');
+	assert.equal(down.placeholder, 'bbr');
 	assert.equal(up.placeholder, 'bbr');
 
 	[ '', '10 mbps', '25Mbps', '500 kbps', '100m', '1 gbps', '0', 'auto', 'bbr', 'BBR' ].forEach(function(valid) {

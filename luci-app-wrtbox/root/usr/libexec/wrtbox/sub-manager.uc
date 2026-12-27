@@ -12,6 +12,13 @@ const TASK_LOG = '/tmp/log/wrtbox-tasks.log';
 const CORE_LOG = '/tmp/log/sing-box.log';
 const WORK_DIR = '/etc/wrtbox';
 const CACHE_FILE = '/etc/wrtbox/cache.db';
+/* Written by prepareProfile after a successful core validation. start_service
+ * uses it to skip validating the exact same active.json a second time. */
+const VALIDATED_MARK = '/tmp/wrtbox_active.validated';
+/* `sing-box check` parses the whole configuration; cache successful results
+ * by config + core + provider signatures so switching back to a known-good
+ * profile is fast without skipping validation of anything that changed. */
+const CHECK_CACHE = '/tmp/wrtbox_check_cache.json';
 
 function shellQuote(s) {
 	return "'" + replace(s || '', "'", "'\\''") + "'";
@@ -92,17 +99,115 @@ function parseJsonFlexible(raw) {
 	}
 }
 
+/* Signature of the materialized config plus the core binary. If it matches
+ * the marker, active.json is byte-for-byte the file that already passed
+ * `sing-box check -c`, so start_service does not need to validate it again. */
+function activeSignature() {
+	let a = fs.stat(ACTIVE_CONF);
+	let c = fs.stat(CORE_PATH);
+	if (!a || !c) return null;
+	return sprintf('%d %d %d %d', a.size, a.mtime, c.size, c.mtime);
+}
+
+function writeValidatedMarker() {
+	let sig = activeSignature();
+	if (sig == null) return false;
+	try {
+		fs.writefile(VALIDATED_MARK, sig);
+		return true;
+	} catch (e) {
+		return false;
+	}
+}
+
+function fileSig(path) {
+	let st = fs.stat(path);
+	return st ? sprintf('%s:%d:%d', path, st.size, st.mtime) : '';
+}
+
+function dirSig(dir) {
+	let names = fs.lsdir(dir) || [];
+	sort(names);
+	let out = [];
+	for (let n in names) {
+		if (n == '.' || n == '..') continue;
+		let s = fileSig(dir + '/' + n);
+		if (s != '') push(out, s);
+	}
+	return join(',', out);
+}
+
+function checkSignature(corePath, filePath) {
+	let p = fs.popen('md5sum ' + shellQuote(filePath) + ' 2>/dev/null', 'r');
+	let out = p ? trim(p.read('all')) : '';
+	if (p) p.close();
+	let m = match(out, /^([0-9a-f]{32})/);
+	let hash = m ? m[1] : '';
+	if (hash == '') return '';
+	return join('|', [
+		hash,
+		fileSig(corePath),
+		dirSig(WORK_DIR + '/providers'),
+		dirSig(WORK_DIR + '/rules')
+	]);
+}
+
+function readCheckCache() {
+	let raw = fs.readfile(CHECK_CACHE);
+	if (!raw) return {};
+	try {
+		let obj = json(raw);
+		return (type(obj) == 'object') ? obj : {};
+	} catch (e) {
+		return {};
+	}
+}
+
+function writeCheckCache(cache) {
+	let keys = [];
+	for (let k in cache) push(keys, k);
+	while (length(keys) > 16) {
+		let oldest = keys[0], ts = int(cache[oldest] || 0);
+		for (let k in keys) {
+			if (int(cache[k] || 0) < ts) {
+				oldest = k;
+				ts = int(cache[k] || 0);
+			}
+		}
+		delete cache[oldest];
+		let next = [];
+		for (let k in keys) if (k != oldest) push(next, k);
+		keys = next;
+	}
+	try {
+		fs.writefile(CHECK_CACHE, sprintf('%J', cache));
+	} catch (e) {}
+}
+
 function checkWithCore(corePath, filePath) {
 	let st = fs.stat(corePath);
 	if (!st) {
 		return { ok: true, skipped_core_check: true, note: 'Core binary not installed yet; JSON syntax verified only.' };
+	}
+	let sig = checkSignature(corePath, filePath);
+	let cache = readCheckCache();
+	if (sig != '' && cache[sig] != null) {
+		return { ok: true, cached: true };
 	}
 	let cmd = shellQuote(corePath) + ' check -c ' + shellQuote(filePath) + ' 2>&1';
 	let p = fs.popen(cmd, 'r');
 	let out = p ? trim(p.read('all')) : '';
 	let rc = p ? p.close() : 1;
 	if (rc == 0) {
+		if (sig != '') {
+			cache[sig] = int(time());
+			writeCheckCache(cache);
+		}
 		return { ok: true, skipped_core_check: false };
+	}
+	if (sig != '' && cache[sig] != null) {
+		delete cache[sig];
+		writeCheckCache(cache);
 	}
 	return { ok: false, error: out != '' ? out : 'sing-box check failed' };
 }
@@ -232,6 +337,7 @@ function prepareProfile(id) {
 	}
 	fs.writefile(ACTIVE_CONF, sprintf('%.2J\n', cfg));
 	fs.unlink(candidate);
+	writeValidatedMarker();
 
 	cursor.set('wrtbox', 'main', 'active_profile', id);
 	cursor.commit('wrtbox');
@@ -384,6 +490,13 @@ if (action == 'prepare') {
 	let res = sanitizeFile(ARGV[1] || ACTIVE_CONF);
 	printf('%J\n', res);
 	exit(res.ok ? 0 : 1);
+} else if (action == 'mark-check') {
+	let sig = activeSignature();
+	let mark = fs.read(VALIDATED_MARK);
+	exit(sig != null && mark != null && trim(mark) == sig ? 0 : 1);
+} else if (action == 'mark-write') {
+	writeValidatedMarker();
+	exit(0);
 } else if (action == 'fetch') {
 	let res = fetchSubscription(ARGV[1]);
 	printf('%J\n', res);
@@ -393,6 +506,6 @@ if (action == 'prepare') {
 	printf('%J\n', res);
 	exit(res.ok ? 0 : 1);
 } else {
-	printf('%J\n', { ok: false, error: 'Usage: sub-manager.uc {prepare|sanitize|fetch|fetch_all} [arg]' });
+	printf('%J\n', { ok: false, error: 'Usage: sub-manager.uc {prepare|sanitize|mark-check|mark-write|fetch|fetch_all} [arg]' });
 	exit(1);
 }

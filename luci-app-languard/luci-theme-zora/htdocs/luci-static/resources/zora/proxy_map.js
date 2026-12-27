@@ -2,6 +2,7 @@
 'require baseclass';
 'require zora.rpc as zrpc';
 'require zora.i18n as zi18n';
+'require zora.ui_controls as zui';
 
 var esc = zrpc.esc, safeCall = zrpc.safeCall, fmtBytes = zrpc.fmtBytes, stripEmoji = zrpc.stripEmoji, toast = zrpc.toast;
 
@@ -1349,12 +1350,13 @@ return baseclass.extend({
 		d.bodyEl.innerHTML =
 			pmSection('<span class="switch-title">' + (en ? 'Multiplier & Monthly Quota' : '倍率与月度配额设定') + '</span>',
 				'<div class="zora-form-grid-2">' +
-					'<label class="zora-field"><span>' + (en ? 'Multiplier (0.1–20)' : '倍率系数 (0.1–20)') + '</span><input type="number" class="zora-input mono" id="zora-ld-mult" min="0.1" max="20" step="0.1" value="' + esc(String(multVal)) + '"></label>' +
-					'<label class="zora-field"><span>' + (en ? 'Monthly Cap GB (0=unlim)' : '月度上限 GB (0=不限)') + '</span><input type="number" class="zora-input mono" id="zora-ld-limit" min="0" max="100000" step="1" value="' + esc(String(limVal)) + '"></label></div>' +
+					'<label class="zora-field"><span>' + (en ? 'Multiplier (0.1–20)' : '倍率系数 (0.1–20)') + '</span>' + zui.buildStepperHtml({ id: 'zora-ld-mult', min: 0.1, max: 20, step: 0.1, value: multVal }) + '</label>' +
+					'<label class="zora-field"><span>' + (en ? 'Monthly Cap GB (0=unlim)' : '月度上限 GB (0=不限)') + '</span>' + zui.buildStepperHtml({ id: 'zora-ld-limit', min: 0, max: 100000, step: 10, value: limVal }) + '</label></div>' +
 				'<div class="zora-day-pills">' + [0.5, 1, 1.5, 2, 3, 5].map(function(m) { return '<button type="button" class="micro-pill is-xs' + (multVal === m ? ' is-live' : '') + '" data-ld-mult="' + m + '">' + m + 'x</button>'; }).join('') + '</div>' +
 				'<div style="display:flex;justify-content:flex-end;"><button type="button" class="btn-tactile is-primary" id="zora-ld-save">' + (en ? 'Save Quota' : '保存配额配置') + '</button></div>', 10) +
 			pmSection('<span class="switch-title">' + (en ? ('Top Domains (' + topHosts.length + ')') : ('关联高频域名 Top ' + topHosts.length)) + '</span>', pmHostRows(topHosts, en ? 'No domain records' : '暂无域名下钻记录'));
 
+		zui.bindSteppers(d.bodyEl);
 		var multInp = document.getElementById('zora-ld-mult'), limInp = document.getElementById('zora-ld-limit');
 		d.bodyEl.querySelectorAll('[data-ld-mult]').forEach(function(b) {
 			b.addEventListener('click', function() {

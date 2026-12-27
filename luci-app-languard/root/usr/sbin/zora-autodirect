@@ -6,9 +6,10 @@ echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
 
 CFG=/etc/zora/autodirect.json; STATE=/etc/zora/autodirect_state.json; LOG=/etc/zora/autodirect.log
 FINAL_SEEN=/etc/zora/final_seen.json; SECRET_FILE=/etc/zora/honk_secret.txt; PRI_FILE=/etc/zora/autodirect-priority.txt
-API=http://127.0.0.1:9527; GROUP=AutoDirect; LOCK=/var/run/zora-autodirect.lock
+API=http://127.0.0.1:9527; SOURCE_GROUP=Final; TARGET_GROUP=AutoDirect; GROUP=$TARGET_GROUP; LOCK=/var/run/zora-autodirect.lock
 MAX_NEW=40; RETEST_MAX=10; RETRY_DAYS=7; TLS_MAX=5; PROBE_TIMEOUT=12; SRC_ID=""; SECRET=""; SNEW=""; LOCK_HELD=0
 SUM_KEPT=0; SUM_DROPPED=0; SUM_ADDED=0; SUM_NEW_PROBED=0; SUM_SUSPECTS=0; SUM_FAILED=0; SUM_CONVICTED=0; SUM_DEFERRED=0; LAST_ERROR=""
+RESULT_RECORDED=0; LAST_CONSEC=0
 
 WORK=$(mktemp -d /tmp/zora-autodirect.XXXXXX) || exit 1
 cleanup() { rm -rf "$WORK"; [ "$LOCK_HELD" = "1" ] && { rm -f "$LOCK/pid" 2>/dev/null; rmdir "$LOCK" 2>/dev/null || true; }; }
@@ -50,6 +51,26 @@ persist_summary() {
 		'.last_summary = {ts:$ts, kept:$kept, dropped:$dropped, added:$added, new_probed:$new_probed, suspects:$suspects, failed:$failed, convicted:$convicted, deferred:$deferred, error:$error}' \
 		"$STATE" > "$STATE.tmp.$$" 2>/dev/null && mv "$STATE.tmp.$$" "$STATE" || rm -f "$STATE.tmp.$$"
 }
+record_result() {
+	[ "$RESULT_RECORDED" = "1" ] && return 0
+	RESULT_RECORDED=1
+	local st=${1:-ok} err=${2:-} added=${3:-0} dropped=${4:-0} tested=${5:-0}
+	case "$added" in ''|*[!0-9]*) added=0 ;; esac
+	case "$dropped" in ''|*[!0-9]*) dropped=0 ;; esac
+	case "$tested" in ''|*[!0-9]*) tested=0 ;; esac
+	local ts prev consec
+	ts=$(now_epoch)
+	[ -f "$STATE" ] && jq -e . "$STATE" >/dev/null 2>&1 || { mkdir -p "$(dirname "$STATE")"; echo '{"members":{},"rejected":{}}' > "$STATE"; }
+	prev=$(jq -r '.last_run.consecutive_failures // 0' "$STATE" 2>/dev/null)
+	case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
+	if [ "$st" = "failed" ]; then consec=$((prev + 1)); else consec=0; fi
+	LAST_CONSEC=$consec
+	jq --argjson ts "$ts" --arg st "$st" --arg err "$err" \
+		--argjson added "$added" --argjson dropped "$dropped" --argjson tested "$tested" \
+		--argjson consec "$consec" \
+		'.last_run = {ts:$ts, status:$st, error:$err, added:$added, dropped:$dropped, tested:$tested, consecutive_failures:$consec}' \
+		"$STATE" > "$STATE.tmp.$$" 2>/dev/null && { chmod 644 "$STATE.tmp.$$" 2>/dev/null || true; mv "$STATE.tmp.$$" "$STATE"; } || rm -f "$STATE.tmp.$$"
+}
 summary_text() {
 	local s="保留 ${SUM_KEPT:-0} · 新增 ${SUM_ADDED:-0} · 回退 ${SUM_DROPPED:-0} · 冷却 ${SUM_CONVICTED:-0} · 新探 ${SUM_NEW_PROBED:-0} · 复测 ${SUM_SUSPECTS:-0} · 失败 ${SUM_FAILED:-0} · 延后 ${SUM_DEFERRED:-0}"
 	[ -n "${LAST_ERROR:-}" ] && s="$s · 异常: $LAST_ERROR"
@@ -57,8 +78,12 @@ summary_text() {
 }
 notify_summary() {
 	local chg=$1 patrol=$2
-	local body; body=$(summary_text)
-	[ "$chg" = "1" ] && notify_dispatch "autodirect_change" "Auto-Direct 巡检变动" "$body"
+	local body title="Auto-Direct 巡检变动"
+	body=$(summary_text)
+	if [ -n "${LAST_ERROR:-}" ] && [ "${LAST_CONSEC:-0}" -ge 2 ]; then
+		title="Auto-Direct 巡逻连续失败 ${LAST_CONSEC} 晚"
+	fi
+	[ "$chg" = "1" ] && notify_dispatch "autodirect_change" "$title" "$body"
 	[ "$patrol" = "1" ] && notify_dispatch "autodirect_patrol" "Auto-Direct 巡检完成" "$body"
 }
 log() {
@@ -74,13 +99,16 @@ cfg_get() {
 	echo "${v:-$2}"
 }
 load_cfg() {
-	if [ ! -f "$CFG" ]; then
+	if [ ! -f "$CFG" ] && [ "$1" != "ro" ]; then
 		mkdir -p /etc/zora
-		echo '{"enabled":true,"max_new":40,"retest_max":10,"retry_days":7,"tls_max":5,"probe_timeout":12,"exclude":["sffyn.com"]}' > "$CFG"
+		echo '{"enabled":true,"max_new":40,"retest_max":10,"retry_days":7,"tls_max":5,"probe_timeout":12,"source_group":"Final","target_group":"AutoDirect","exclude":["sffyn.com"]}' > "$CFG"
+		chmod 644 "$CFG" 2>/dev/null || true
 	fi
+	[ -f "$CFG" ] || return 0
 	MAX_NEW=$(cfg_get max_new "$MAX_NEW"); RETEST_MAX=$(cfg_get retest_max "$RETEST_MAX")
 	RETRY_DAYS=$(cfg_get retry_days "$RETRY_DAYS"); TLS_MAX=$(cfg_get tls_max "$TLS_MAX")
 	PROBE_TIMEOUT=$(cfg_get probe_timeout "$PROBE_TIMEOUT"); SRC_ID=$(cfg_get source_id "$SRC_ID")
+	SOURCE_GROUP=$(cfg_get source_group "$SOURCE_GROUP"); TARGET_GROUP=$(cfg_get target_group "$TARGET_GROUP"); GROUP=$TARGET_GROUP
 }
 enabled() { [ ! -f "$CFG" ] || ! grep -Eq '"enabled"[[:space:]]*:[[:space:]]*(false|"0")' "$CFG"; }
 load_secret() { [ -f "$SECRET_FILE" ] || return 1; SECRET=$(tr -d ' \t\r\n' < "$SECRET_FILE"); [ -n "$SECRET" ]; }
@@ -89,7 +117,7 @@ hdr_etag() { sed -n 's/^[Ee]tag:[[:space:]]*//p' "$1" | tr -d '\r' | head -1; }
 
 # ---- honk source & selection guard ----------------------------------------
 
-discover_source_id() { local id; id=$(api "$API/api/v1/config" | jq -r '.sources[0].id // empty' 2>/dev/null); [ -n "$id" ] && SRC_ID=$id; }
+discover_source_id() { local id; id=$(api "$API/api/v1/config" | jq -r '([.sources[] | select(.kind=="main")][0] // .sources[0]).id // empty' 2>/dev/null); [ -n "$id" ] && SRC_ID=$id; }
 fetch_source() {
 	[ -n "$SRC_ID" ] || return 1
 	api -D "$WORK/h.txt" "$API/api/v1/config/sources/$SRC_ID" > "$WORK/src.json" || return 1
@@ -112,7 +140,16 @@ put_source() {
 	[ -n "$ETAG" ] || { log "ERROR missing read-time ETAG"; return 1; }
 	out=$(api -D "$WORK/put_h.txt" -X PUT -H 'Content-Type: application/json' -H "If-Match: $ETAG" --data @"$WORK/body.json" "$API/api/v1/config/sources/$SRC_ID")
 	op=$(echo "$out" | jq -r '.operation_id // empty' 2>/dev/null)
-	[ -n "$op" ] || { log "ERROR PUT rejected (etag=$ETAG): $(echo "$out" | head -c 200)"; return 1; }
+	if [ -z "$op" ]; then
+		case "$out" in
+			*listener_secret_source*)
+				LAST_ERROR="honk 主配置含 listener secret，请拆至 inc/auth.dae"
+				log "ERROR PUT rejected (listener_secret_source): honk refuses API writes to a source containing listener secret; move listener secret into inc/auth.dae and include it from main config"
+				return 1
+				;;
+		esac
+		log "ERROR PUT rejected (etag=$ETAG): $(echo "$out" | head -c 200)"; return 1
+	fi
 	new_etag=$(hdr_etag "$WORK/put_h.txt")
 	while [ $i -lt 20 ]; do
 		st=$(api "$API/api/v1/operations/$op")
@@ -139,26 +176,42 @@ restore_source() {
 }
 
 refresh_groups() { api "$API/api/v1/groups" > "$WORK/groups.json"; }
-sel_name() {
-	local gid sel
-	gid=$(jq -r --arg n "$1" '.[] | select(.name==$n) | .id' "$WORK/groups.json" 2>/dev/null | head -1)
-	[ -n "$gid" ] || { echo ""; return; }
-	sel=$(jq -r --arg n "$1" '.[] | select(.name==$n) | .selection.tcp_member_id // empty' "$WORK/groups.json" 2>/dev/null | head -1)
-	[ -n "$sel" ] || { echo ""; return; }
-	api "$API/api/v1/groups/$gid" | jq -r --arg s "$sel" '.members[] | select(.id==$s) | .name' 2>/dev/null | head -1
-}
-guard_ok() {
+group_exists() { jq -e --arg n "$1" 'any(.[]; .name==$n)' "$WORK/groups.json" >/dev/null 2>&1; }
+snapshot_selections() {
+	local out=$1
 	refresh_groups || return 1
-	local pair
-	for pair in "fixed:acck_tyo" "AI:fixed" "Google:fixed" "Final:auto" "$GROUP:direct"; do
-		[ "$(sel_name "${pair%:*}")" = "${pair#*:}" ] || return 1
-	done
+	jq -e 'type == "array"' "$WORK/groups.json" >/dev/null 2>&1 || return 1
+	api "$API/api/v1/nodes" > "$WORK/nodes.json" 2>/dev/null || true
+	jq -e . "$WORK/nodes.json" >/dev/null 2>&1 || printf '{"nodes":[]}\n' > "$WORK/nodes.json"
+	jq -r --slurpfile nd "$WORK/nodes.json" '
+		([($nd[0].nodes // [])[] | select(.id != null) | {(.id | tostring): .name}] | add // {}) as $nodes
+		| ([.[] | select(.id != null) | {(.id | tostring): .name}] | add // {}) as $groups
+		| sort_by(.name)[]
+		| (.selection.tcp_member_id // "" | tostring) as $tm
+		| (.selection.udp_member_id // "" | tostring) as $um
+		| if (.policy.kind // "") == "selector" then
+			"\(.name)\t\(if $tm != "" then ($nodes[$tm] // $groups[$tm] // $tm) else "-" end)\t\(if $um != "" then ($nodes[$um] // $groups[$um] // $um) else "-" end)"
+		  else
+			"\(.name)\t-\t-"
+		  end
+	' "$WORK/groups.json" > "$out" 2>/dev/null
 }
 guard_or_abort() {
-	guard_ok && return 0
+	if snapshot_selections "$WORK/sel-now.txt" && cmp -s "$WORK/sel-before.txt" "$WORK/sel-now.txt"; then
+		return 0
+	fi
 	LAST_ERROR="selection guard failed at $1"
-	log "ERROR selection guard failed at $1: fixed=$(sel_name fixed) AI=$(sel_name AI) Google=$(sel_name Google) Final=$(sel_name Final) $GROUP=$(sel_name "$GROUP")"
+	log "ERROR selection guard failed at $1 (group selections drifted)"
+	if [ -f "$WORK/sel-before.txt" ] && [ -f "$WORK/sel-now.txt" ]; then
+		if command -v diff >/dev/null 2>&1; then
+			diff -u "$WORK/sel-before.txt" "$WORK/sel-now.txt" 2>/dev/null | head -20 | while IFS= read -r dline; do log "DIFF $dline"; done
+		else
+			log "BEFORE: $(tr '\n' ';' < "$WORK/sel-before.txt" | head -c 300)"
+			log "NOW:    $(tr '\n' ';' < "$WORK/sel-now.txt" | head -c 300)"
+		fi
+	fi
 	restore_source
+	record_result failed "$LAST_ERROR" "${SUM_ADDED:-0}" "${SUM_DROPPED:-0}" "$(( ${SUM_NEW_PROBED:-0} + ${SUM_SUSPECTS:-0} ))"
 	persist_summary "${SUM_KEPT:-0}" "${SUM_DROPPED:-0}" "${SUM_ADDED:-0}" "${SUM_NEW_PROBED:-0}" "${SUM_SUSPECTS:-0}" "${SUM_FAILED:-0}" "${SUM_CONVICTED:-0}" "${SUM_DEFERRED:-0}" "$LAST_ERROR"
 	notify_summary 1 0
 	exit 4
@@ -187,16 +240,19 @@ prepare_session() {
 	acquire_lock || { log "INFO another run holds the lock, skipping"; return 2; }
 	state_init
 	refresh_groups || { LAST_ERROR="honk API unreachable"; log "ERROR $LAST_ERROR"; return 1; }
-	guard_ok || { LAST_ERROR="selections already abnormal — not touching anything"; log "ERROR $LAST_ERROR"; return 3; }
-	get_source "$WORK/src-cur.txt" || { LAST_ERROR="cannot read honk source"; log "ERROR $LAST_ERROR"; return 1; }
+	group_exists "$SOURCE_GROUP" || { LAST_ERROR="source group '$SOURCE_GROUP' not found in honk"; log "ERROR $LAST_ERROR"; return 3; }
+	group_exists "$TARGET_GROUP" || { LAST_ERROR="target group '$TARGET_GROUP' not found in honk"; log "ERROR $LAST_ERROR"; return 3; }
+	snapshot_selections "$WORK/sel-before.txt" || { LAST_ERROR="failed to snapshot honk group selections"; log "ERROR $LAST_ERROR"; return 1; }
+	get_source "$WORK/src-cur.txt" || { LAST_ERROR="cannot read honk source (main source auto-discovery failed)"; log "ERROR $LAST_ERROR"; return 1; }
 	cp "$WORK/src-cur.txt" "$WORK/src-orig.txt"
 	require_group || return 1
 	block_members "$WORK/src-cur.txt" "$WORK/block.txt"
 }
 fail_run() {
-	LAST_ERROR="$1"
+	LAST_ERROR=${LAST_ERROR:-$1}
 	log "ERROR $LAST_ERROR"
 	restore_source
+	record_result failed "$LAST_ERROR" "${SUM_ADDED:-0}" "${SUM_DROPPED:-0}" "$(( ${SUM_NEW_PROBED:-0} + ${SUM_SUSPECTS:-0} ))"
 	persist_summary "${SUM_KEPT:-0}" "${SUM_DROPPED:-0}" "${SUM_ADDED:-0}" "${SUM_NEW_PROBED:-0}" "${SUM_SUSPECTS:-0}" "${SUM_FAILED:-0}" "${SUM_CONVICTED:-0}" "${SUM_DEFERRED:-0}" "$LAST_ERROR"
 	notify_summary 1 0
 	return 1
@@ -252,10 +308,24 @@ valid_domain() {
 excluded() {
 	local d=$1 x; for x in $EXCL_SUFFIXES; do [ "$d" = "$x" ] && return 0; case "$d" in *".$x") return 0 ;; esac; done; return 1
 }
+LEGACY_EXCLUDE_SEED="ofchar.online hcaptcha.com awswaf.com gateway996.com venice.ai kilo.ai idsequoia.ai panxo.ai panxo-sys.com panxostack.com qoder.sh zenmux.ai 209422.xyz shayuapi.com lziapi.com zuidapic.com lbapiby.com"
+migrate_exclusions() {
+	[ -f "$CFG" ] || return 0
+	jq -e '.exclude_migrated == true' "$CFG" >/dev/null 2>&1 && return 0
+	jq --arg seed "$LEGACY_EXCLUDE_SEED" '
+		.exclude = (((.exclude // []) + ($seed | split(" ") | map(select(length > 0)))) | unique)
+		| .exclude_migrated = true
+	' "$CFG" > "$CFG.tmp.$$" 2>/dev/null || { rm -f "$CFG.tmp.$$"; return 0; }
+	chmod 644 "$CFG.tmp.$$" 2>/dev/null || true
+	mv "$CFG.tmp.$$" "$CFG" && log "INFO migrated legacy exclude suffixes into $CFG"
+}
 build_exclusions() {
-	EXCL_SUFFIXES="ofchar.online lan local home.arpa hcaptcha.com awswaf.com gateway996.com venice.ai kilo.ai idsequoia.ai panxo.ai panxo-sys.com panxostack.com qoder.sh zenmux.ai 209422.xyz shayuapi.com lziapi.com zuidapic.com lbapiby.com"
+	EXCL_SUFFIXES="lan local home.arpa"
 	local x
 	for x in $(jq -r '(.exclude // [])[]' "$CFG" 2>/dev/null); do EXCL_SUFFIXES="$EXCL_SUFFIXES $x"; done
+	if ! jq -e '.exclude_migrated == true' "$CFG" >/dev/null 2>&1; then
+		EXCL_SUFFIXES="$EXCL_SUFFIXES $LEGACY_EXCLUDE_SEED"
+	fi
 	for x in $(grep -o "https://[^/']*" "$WORK/src-cur.txt" | sed 's|https://||' | sort -u); do EXCL_SUFFIXES="$EXCL_SUFFIXES $x"; done
 	EXCL_IPS=$(grep -o '@[0-9][0-9.]*' "$WORK/src-cur.txt" | tr -d '@' | sort -u)
 }
@@ -286,7 +356,7 @@ member_rule_for() {
 collect_candidates() {
 	local outcfg=$WORK/candidates-config.tsv outfl=$WORK/candidates-flows.tsv
 	: > "$outcfg"; : > "$outfl"
-	grep -- '-> Final' "$WORK/src-cur.txt" | while IFS= read -r line; do
+	grep -- "-> $SOURCE_GROUP" "$WORK/src-cur.txt" | while IFS= read -r line; do
 		case "$line" in *geosite*|*dport*) continue ;; esac
 		for v in $(echo "$line" | grep -o 'suffix: [^,)]*' | sed 's/suffix: //'); do
 			valid_domain "$v" && ! is_ps_domain "$v" && printf 'suffix\t%s\tdomain(suffix: %s)\tconfig\n' "$v" "$v"
@@ -372,17 +442,19 @@ note_added() {
 
 run_batch() {
 	load_cfg; enabled || { log "INFO disabled in $CFG, skipping"; return 0; }
-	LAST_ERROR=""
+	LAST_ERROR=""; RESULT_RECORDED=0; LAST_CONSEC=0
 	SUM_KEPT=0; SUM_DROPPED=0; SUM_ADDED=0; SUM_NEW_PROBED=0; SUM_SUSPECTS=0; SUM_FAILED=0; SUM_CONVICTED=0; SUM_DEFERRED=0
 	local rc=0; prepare_session || rc=$?
 	[ "$rc" -eq 2 ] && return 0
 	if [ "$rc" -ne 0 ]; then
 		LAST_ERROR=${LAST_ERROR:-"prepare failed (rc=$rc)"}
+		record_result failed "$LAST_ERROR" 0 0 0
 		persist_summary 0 0 0 0 0 0 0 0 "$LAST_ERROR"
 		notify_summary 1 0
 		return "$rc"
 	fi
-	log "INFO run start (max_new=$MAX_NEW retry_days=$RETRY_DAYS tls_max=${TLS_MAX}s)"
+	migrate_exclusions
+	log "INFO run start (source=$SOURCE_GROUP target=$TARGET_GROUP max_new=$MAX_NEW retry_days=$RETRY_DAYS tls_max=${TLS_MAX}s)"
 	log "INFO current members: $(grep -c . "$WORK/block.txt" 2>/dev/null || echo 0)"
 
 	local removed=0 kept=0 mline rule via streak unverified
@@ -400,7 +472,7 @@ run_batch() {
 			unverified=$(jq -n --arg r "$rule" --slurpfile s "$SNEW" 'if $s[0].members[$r] == null then "yes" else "no" end' 2>/dev/null || echo yes)
 			if [ "$unverified" = "yes" ] || [ "$streak" -ge 2 ]; then
 				echo "$rule" >> "$WORK/drops.txt"; state_set --arg r "$rule" 'del(.members[$r])'
-				log "DROP member $rule — probe failed (tls=${P_TLS}s code=$P_CODE), back to Final"; removed=$((removed + 1))
+				log "DROP member $rule — probe failed (tls=${P_TLS}s code=$P_CODE), back to $SOURCE_GROUP"; removed=$((removed + 1))
 			else
 				state_set --arg r "$rule" --argjson s "$streak" '.members[$r] = ((.members[$r] // {}) + {streak: $s})'
 				log "WARN member $rule probe failed (tls=${P_TLS}s code=$P_CODE), streak=$streak — kept for now"; kept=$((kept + 1))
@@ -488,6 +560,8 @@ run_batch() {
 		--argjson convicted "$convicted" --argjson deferred "$deferred" --arg error "" \
 		'.last_summary = {ts:$ts, kept:$kept, dropped:$dropped, added:$added, new_probed:$new_probed, suspects:$suspects, failed:$failed, convicted:$convicted, deferred:$deferred, error:$error}'
 	state_set --argjson t "$(now_epoch)" '.updated = $t'; state_commit
+	local run_st=ok; [ "$batchn" -eq 0 ] && [ "$removed" -eq 0 ] && run_st=no_candidates
+	record_result "$run_st" "" "$added" "$removed" "$batchn"
 	log "INFO run done: members kept=$kept dropped=$removed; candidates new=$tested suspects=$suspects added=$added failed=$failed convicted=$convicted deferred=$deferred"
 	local chg=0; if [ "$added" -gt 0 ] || [ "$removed" -gt 0 ]; then chg=1; fi
 	notify_summary "$chg" "1"
@@ -524,7 +598,7 @@ do_migrate() {
 }
 
 show_status() {
-	load_cfg; echo "config : $CFG"; echo "state  : $STATE"
+	load_cfg ro; echo "config : $CFG"; echo "state  : $STATE"
 	[ -f "$STATE" ] && jq -r '"members: \(.members | length)  rejected: \(.rejected | length)  updated: \(.updated // 0)"' "$STATE"
 	echo "--- members (from honk source block) ---"
 	load_secret && get_source "$WORK/s.txt" && block_members "$WORK/s.txt" "$WORK/m.txt" && cat "$WORK/m.txt"
@@ -534,7 +608,7 @@ show_status() {
 case "$1" in
 	run)     run_batch ;;
 	migrate) do_migrate ;;
-	dry)     load_cfg; load_secret || { echo "no honk secret"; exit 1; }
+	dry)     load_cfg ro; load_secret || { echo "no honk secret"; exit 1; }
 		get_source "$WORK/src-cur.txt" || { echo "cannot read source"; exit 1; }
 		build_exclusions; collect_candidates
 		echo "candidates ($(grep -c . "$WORK/candidates.tsv")):"; cat "$WORK/candidates.tsv"

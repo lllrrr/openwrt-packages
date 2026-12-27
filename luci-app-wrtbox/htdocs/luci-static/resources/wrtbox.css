@@ -19,7 +19,7 @@
  * the root font size and a rem-based layout would silently follow them.
  */
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-dialog) {
 	/* Light is the default: most LuCI themes are light, and it is also the right
 	 * answer when the OS is dark but the shell is not. The dialog is in this
 	 * selector, its .wrtbox-modal wrapper deliberately is not — the wrapper sits
@@ -80,7 +80,7 @@
  * exactly how Argon's own "auto" mode works. The :not() guard lets the explicit
  * marker below win when a theme forces light while the OS prefers dark. */
 @media (prefers-color-scheme: dark) {
-	:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog):not([data-wrtbox-scheme='light']) {
+	:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-dialog):not([data-wrtbox-scheme='light']) {
 		--wrtbox-bg: #1e1e1e;
 		--wrtbox-surface: #252526;
 		--wrtbox-surface-strong: #2f2f31;
@@ -108,7 +108,7 @@
 /* Dark, part two: the views stamp the measured mode on the page root and on the
  * dialog, so a theme that forces dark (Argon `mode=dark`, its own toggle) is
  * matched even when the OS still reports light. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog)[data-wrtbox-scheme='dark'] {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-dialog)[data-wrtbox-scheme='dark'] {
 	--wrtbox-bg: #1e1e1e;
 	--wrtbox-surface: #252526;
 	--wrtbox-surface-strong: #2f2f31;
@@ -133,16 +133,16 @@
 }
 
 /* Themes ship their own box model; keep ours authoritative inside the scope. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) *,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) *::before,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-dialog) *::after {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-dialog) *,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-dialog) *::before,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-dialog) *::after {
 	box-sizing: border-box;
 }
 
 /* The plugin sits on its own painted panel, so the theme never shows through
  * the gaps between cards — in light mode that panel is Argon's #f4f5f7 rather
  * than the theme's own page colour. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) {
 	margin: 0;
 	padding: 14px;
 	border-radius: var(--wrtbox-radius);
@@ -154,7 +154,7 @@
 /* Anything below that a theme also styles is answered here with the same
  * element-plus-scope weight, so our values win without id-level specificity. */
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(h1, h2, h4, h5, h6) {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) :is(h1, h2, h4, h5, h6) {
 	margin: 0 0 10px;
 	color: var(--wrtbox-text);
 	font-family: var(--wrtbox-font);
@@ -166,36 +166,36 @@
 	text-transform: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(p, dl, ul, ol) {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) :is(p, dl, ul, ol) {
 	margin: 0 0 8px;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(ul, ol) {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) :is(ul, ol) {
 	padding-left: 18px;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) li {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) li {
 	margin: 2px 0;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(strong, b) {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) :is(strong, b) {
 	font-weight: 600;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) a {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) a {
 	color: var(--wrtbox-accent);
 	text-decoration: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) a:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) a:hover {
 	text-decoration: underline;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(code, kbd, samp, pre) {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) :is(code, kbd, samp, pre) {
 	font-family: var(--wrtbox-font-mono);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) code {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) code {
 	padding: 1px 5px;
 	border: 1px solid var(--wrtbox-line-soft);
 	border-radius: 4px;
@@ -203,7 +203,7 @@
 	font-size: 12.5px;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) pre {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) pre {
 	overflow: auto;
 	padding: 10px 12px;
 	border: 1px solid var(--wrtbox-line-soft);
@@ -211,27 +211,27 @@
 	background: var(--wrtbox-surface-strong);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) hr {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) hr {
 	height: 0;
 	margin: 12px 0;
 	border: 0;
 	border-top: 1px solid var(--wrtbox-line-soft);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) img {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) img {
 	max-width: 100%;
 	height: auto;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) label {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) label {
 	font-weight: 400;
 }
 
 /* Native controls: themes give text fields their own border, radius, inner
  * shadow and focus glow, which is exactly what made the pages look different
  * from one theme to the next. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input:not([type='checkbox']):not([type='range']):not([type='file']):not([type='color']),
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) textarea {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) input:not([type='checkbox']):not([type='range']):not([type='file']):not([type='color']),
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) textarea {
 	max-width: 100%;
 	padding: 7px 10px;
 	border: 1px solid var(--wrtbox-line);
@@ -247,7 +247,7 @@
 	line-height: 1.4;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) select {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) select {
 	max-width: 100%;
 	padding: 7px 10px;
 	border: 1px solid var(--wrtbox-line);
@@ -265,7 +265,7 @@
  * page paints its own dark box those pseudo-elements show through as a white
  * tile with a foreign grey tick. The box is drawn on the input itself and the
  * tick is an inline SVG, so nothing is left for the theme to fill in. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox'] {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) input[type='checkbox'] {
 	position: relative;
 	display: inline-block;
 	flex: 0 0 auto;
@@ -287,8 +287,8 @@
 	transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']::before,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']::after {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) input[type='checkbox']::before,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) input[type='checkbox']::after {
 	content: none;
 	background: none;
 	border: 0;
@@ -297,28 +297,28 @@
 	mask: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']:checked {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) input[type='checkbox']:checked {
 	border-color: var(--wrtbox-accent-solid);
 	background-color: var(--wrtbox-accent-solid);
 	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.2 8.6 6.3 11.7 12.8 4.6' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) input[type='checkbox']:disabled {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) input[type='checkbox']:disabled {
 	cursor: not-allowed;
 	opacity: 0.55;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) option {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) option {
 	background: var(--wrtbox-surface);
 	color: var(--wrtbox-text);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) ::placeholder {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) ::placeholder {
 	color: var(--wrtbox-muted);
 	opacity: 1;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) :is(input, select, textarea):focus {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) :is(input, select, textarea):focus {
 	border-color: var(--wrtbox-accent);
 	outline: 2px solid var(--wrtbox-focus);
 	outline-offset: 0;
@@ -327,7 +327,7 @@
 
 /* The last column holds right-aligned actions, so its caption lines up with
  * them instead of floating at the left edge of a wide empty cell. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table thead th:last-child {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table thead th:last-child {
 	text-align: right;
 }
 
@@ -373,7 +373,7 @@
 
 .wrtbox-card-head h3,
 .wrtbox-card > h3,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section > h3 {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section > h3 {
 	display: flex;
 	flex: 0 1 auto;
 	align-items: center;
@@ -397,7 +397,7 @@
 
 .wrtbox-card-head h3::before,
 .wrtbox-card > h3::before,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section > h3::before {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section > h3::before {
 	content: '';
 	flex: 0 0 auto;
 	width: 3px;
@@ -594,7 +594,7 @@
  * them need !important because the themes pin the cbi-button modifiers with
  * !important themselves. Palette: slate = secondary, blue = primary, red =
  * destructive, amber = caution, green = start. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -622,55 +622,55 @@
 	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button:hover {
 	border-color: var(--wrtbox-btn-neutral-hover) !important;
 	background: var(--wrtbox-btn-neutral-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-positive {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-positive {
 	border-color: var(--wrtbox-accent-solid) !important;
 	background: var(--wrtbox-accent-solid) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-positive:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-positive:hover {
 	border-color: var(--wrtbox-accent-solid-hover) !important;
 	background: var(--wrtbox-accent-solid-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-negative {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-negative {
 	border-color: var(--wrtbox-btn-danger) !important;
 	background: var(--wrtbox-btn-danger) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-negative:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-negative:hover {
 	border-color: var(--wrtbox-btn-danger-hover) !important;
 	background: var(--wrtbox-btn-danger-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-apply {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-apply {
 	border-color: var(--wrtbox-accent-solid) !important;
 	background: var(--wrtbox-accent-solid) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-apply:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-apply:hover {
 	border-color: var(--wrtbox-accent-solid-hover) !important;
 	background: var(--wrtbox-accent-solid-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-action {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-action {
 	border-color: var(--wrtbox-accent-solid) !important;
 	background: var(--wrtbox-accent-solid) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button-action:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button-action:hover {
 	border-color: var(--wrtbox-accent-solid-hover) !important;
 	background: var(--wrtbox-accent-solid-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
@@ -680,26 +680,26 @@
  * modifiers (argon pins positive/negative/action with !important), so these
  * semantic classes match that weight: green = start, red = stop / destructive,
  * amber = restart / caution, blue = open panel, slate = refresh/query. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-panel {
 	border-color: var(--wrtbox-accent-solid) !important;
 	background: var(--wrtbox-accent-solid) !important;
 	color: var(--wrtbox-on-solid) !important;
 	text-decoration: none !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-panel:hover {
 	border-color: var(--wrtbox-accent-solid-hover) !important;
 	background: var(--wrtbox-accent-solid-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-check {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-check {
 	border-color: var(--wrtbox-btn-success) !important;
 	background: var(--wrtbox-btn-success) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-check:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-check:hover {
 	border-color: var(--wrtbox-btn-success-hover) !important;
 	background: var(--wrtbox-btn-success-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
@@ -707,58 +707,58 @@
 
 /* Doubling the class raises specificity above the theme's own pinned
  * cbi-button rules without depending on any of their modifiers. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-start.wrtbox-btn-start {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-start.wrtbox-btn-start {
 	border-color: var(--wrtbox-btn-success) !important;
 	background: var(--wrtbox-btn-success) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-start.wrtbox-btn-start:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-start.wrtbox-btn-start:hover {
 	border-color: var(--wrtbox-btn-success-hover) !important;
 	background: var(--wrtbox-btn-success-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-stop {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-stop {
 	border-color: var(--wrtbox-btn-danger) !important;
 	background: var(--wrtbox-btn-danger) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-stop:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-stop:hover {
 	border-color: var(--wrtbox-btn-danger-hover) !important;
 	background: var(--wrtbox-btn-danger-hover) !important;
 	color: var(--wrtbox-on-solid) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-restart.wrtbox-btn-restart {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-restart.wrtbox-btn-restart {
 	border-color: var(--wrtbox-btn-warning) !important;
 	background: var(--wrtbox-btn-warning) !important;
 	color: var(--wrtbox-btn-warning-ink) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-restart.wrtbox-btn-restart:hover {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-restart.wrtbox-btn-restart:hover {
 	border-color: var(--wrtbox-btn-warning-hover) !important;
 	background: var(--wrtbox-btn-warning-hover) !important;
 	color: var(--wrtbox-btn-warning-ink) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-caution {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-caution {
 	border-color: var(--wrtbox-btn-caution) !important;
 	background: var(--wrtbox-btn-caution) !important;
 	color: var(--wrtbox-btn-warning-ink) !important;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button:disabled,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button[disabled] {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button:disabled,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button[disabled] {
 	opacity: 0.55;
 	cursor: not-allowed;
 }
 
 /* A disabled "open panel" still has to read as a button: grey it out instead of
  * fading the whole control into the page background. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel:disabled,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .wrtbox-btn-panel[disabled] {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-panel:disabled,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .wrtbox-btn-panel[disabled] {
 	border-color: var(--wrtbox-btn-muted) !important;
 	background: var(--wrtbox-btn-muted) !important;
 	color: var(--wrtbox-on-solid) !important;
@@ -766,7 +766,7 @@
 	cursor: not-allowed;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button:focus-visible {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button:focus-visible {
 	outline: 2px solid var(--wrtbox-focus);
 	outline-offset: 1px;
 }
@@ -818,13 +818,13 @@
 
 /* Busy buttons keep their label and therefore their width; the inset ring is
  * the only thing that changes. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) .cbi-button.is-busy {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) .cbi-button.is-busy {
 	box-shadow: inset 0 0 0 2px var(--wrtbox-ring);
 }
 
 /* ---------- Sections, tables and rows ---------- */
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section {
 	margin: 0 0 16px;
 	padding: 15px 17.5px 13.5px;
 	border: 1px solid var(--wrtbox-line-soft);
@@ -832,40 +832,39 @@
 	background: var(--wrtbox-surface);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section.cbi-section-table {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section.cbi-section-table {
 	padding: 6.5px 9px;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-node,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-node-tabbed {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-node {
 	padding: 0;
 	border: 0;
 	background: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-value {
 	margin: 0;
 	padding: 9.5px 0;
 	border: 0;
 	border-top: 1px solid var(--wrtbox-line-soft);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value:first-child {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-value:first-child {
 	border-top: 0;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value-title {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-value-title {
 	color: var(--wrtbox-muted);
 	font-size: 13.5px;
 	font-weight: 500;
 	text-align: left;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value-field {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-value-field {
 	min-width: 0;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-value-description {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-value-description {
 	color: var(--wrtbox-muted);
 	font-size: 12.5px;
 	margin-top: 5px;
@@ -875,13 +874,13 @@
 	overflow-x: auto;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table {
 	width: 100%;
 	border-collapse: collapse;
 	background: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table thead th {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table thead th {
 	padding: 9px 11px;
 	border: 0;
 	border-bottom: 1px solid var(--wrtbox-line);
@@ -893,7 +892,7 @@
 	white-space: nowrap;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table tbody td {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table tbody td {
 	padding: 11px;
 	border: 0;
 	border-bottom: 1px solid var(--wrtbox-line-soft);
@@ -903,20 +902,20 @@
 	white-space: nowrap;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table tbody td:first-child {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table tbody td:first-child {
 	min-width: 176px;
 	white-space: normal;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table tbody tr:last-child td {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table tbody tr:last-child td {
 	border-bottom: 0;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table tbody tr:hover td {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table tbody tr:hover td {
 	background: var(--wrtbox-surface-strong);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .cbi-section-table tbody em {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .cbi-section-table tbody em {
 	color: var(--wrtbox-muted);
 	font-style: normal;
 }
@@ -963,11 +962,11 @@
 
 /* ---------- Form controls ---------- */
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input.cbi-input-text,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='time'],
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='url'],
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) select.cbi-input-select,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) textarea.cbi-input-textarea {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) input.cbi-input-text,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) input[type='time'],
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) input[type='url'],
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) select.cbi-input-select,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) textarea.cbi-input-textarea {
 	max-width: 100%;
 	padding: 6.5px 9.5px;
 	border: 1px solid var(--wrtbox-line);
@@ -978,18 +977,18 @@
 	box-shadow: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) input[type='checkbox'] {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) input[type='checkbox'] {
 	accent-color: var(--wrtbox-accent);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) :is(input, select, textarea):focus {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) :is(input, select, textarea):focus {
 	border-color: var(--wrtbox-accent);
 	outline: 2px solid var(--wrtbox-focus);
 	outline-offset: 0;
 	box-shadow: none;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) progress {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) progress {
 	width: 100%;
 	height: 6.5px;
 	border: 0;
@@ -998,24 +997,24 @@
 	overflow: hidden;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) progress::-webkit-progress-bar {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) progress::-webkit-progress-bar {
 	border-radius: 999px;
 	background: var(--wrtbox-surface-strong);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) progress::-webkit-progress-value {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) progress::-webkit-progress-value {
 	border-radius: 999px;
 	background: var(--wrtbox-accent);
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) progress::-moz-progress-bar {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) progress::-moz-progress-bar {
 	border-radius: 999px;
 	background: var(--wrtbox-accent);
 }
 
 /* ---------- Notifications and log view ---------- */
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .alert-message {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .alert-message {
 	margin: 3px 0 13.5px;
 	padding: 9.5px 13px;
 	border: 1px solid var(--wrtbox-line-soft);
@@ -1025,7 +1024,7 @@
 	font-size: 13.5px;
 }
 
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .alert-message.error {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .alert-message.error {
 	border-left-color: var(--wrtbox-danger);
 	color: var(--wrtbox-danger);
 }
@@ -1057,9 +1056,187 @@
 	resize: vertical;
 }
 
+/* ---------- About page ---------- */
+
+/* Same cards, key/value rows and footer as the overview page. The two cards
+ * sit in one column; the update card mirrors the core card on the right. */
+.wrtbox-about-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.wrtbox-about-page .wrtbox-kv {
+	grid-template-columns: 112px minmax(0, 1fr);
+}
+
+.wrtbox-about-page .wrtbox-kv-value a {
+	overflow-wrap: anywhere;
+}
+
+/* The update note under "Remote Version": one line of muted verbatim text
+ * that only picks up the danger token when the check or install failed. */
+.wrtbox-about-page .wrtbox-kv-sub.is-error {
+	color: var(--wrtbox-danger);
+}
+
+/* ---------- Editor page ---------- */
+
+/* Syntax highlight tokens. Light is the default like the shell tokens above;
+ * dark overrides come with them at the end of this block. */
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) {
+	--wrtbox-syn-key: #0b5cad;
+	--wrtbox-syn-str: #1a7f4b;
+	--wrtbox-syn-num: #b25a00;
+	--wrtbox-syn-bool: #8a3fb0;
+	--wrtbox-syn-comment: #8a939e;
+	--wrtbox-syn-punct: #6b7480;
+}
+
+@media (prefers-color-scheme: dark) {
+	:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page):not([data-wrtbox-scheme='light']) {
+		--wrtbox-syn-key: #6cb6ff;
+		--wrtbox-syn-str: #8ed48f;
+		--wrtbox-syn-num: #f0a35e;
+		--wrtbox-syn-bool: #c79bf2;
+		--wrtbox-syn-comment: #7d8590;
+		--wrtbox-syn-punct: #9aa4b0;
+	}
+}
+
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page)[data-wrtbox-scheme='dark'] {
+	--wrtbox-syn-key: #6cb6ff;
+	--wrtbox-syn-str: #8ed48f;
+	--wrtbox-syn-num: #f0a35e;
+	--wrtbox-syn-bool: #c79bf2;
+	--wrtbox-syn-comment: #7d8590;
+	--wrtbox-syn-punct: #9aa4b0;
+}
+
+:is(.wrtbox-editor-page, .wrtbox-about-page) .wrtbox-editor-select {
+	min-width: 240px;
+	max-width: 100%;
+}
+
+.wrtbox-editor-shell {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.wrtbox-editor-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 20px;
+	color: var(--wrtbox-muted);
+	font-size: 12.5px;
+}
+
+.wrtbox-editor-meta-text {
+	font-family: var(--wrtbox-font-mono);
+	overflow-wrap: anywhere;
+}
+
+.wrtbox-editor-dirty {
+	flex: 0 0 auto;
+	padding: 1px 8px;
+	border: 1px solid color-mix(in srgb, var(--wrtbox-warning) 45%, transparent);
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--wrtbox-warning) 12%, transparent);
+	color: var(--wrtbox-warning);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.6;
+}
+
+/* The textarea sits transparently on top of a <pre> that holds the tinted
+ * copy of the same text. Both share every metric that affects where a glyph
+ * lands, so the caret lines up with the highlight underneath. */
+.wrtbox-editor-box {
+	position: relative;
+	border: 1px solid var(--wrtbox-line);
+	border-radius: var(--wrtbox-radius-sm);
+	background: var(--wrtbox-surface-strong);
+	overflow: hidden;
+}
+
+:is(.wrtbox-editor-page, .wrtbox-about-page) .wrtbox-editor-box #wrtbox-editor-text,
+:is(.wrtbox-editor-page, .wrtbox-about-page) .wrtbox-editor-highlight {
+	box-sizing: border-box;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	padding: 12px 13.5px;
+	font-family: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace;
+	font-size: 13px;
+	font-weight: 400;
+	line-height: 1.55;
+	letter-spacing: 0;
+	tab-size: 2;
+	white-space: pre;
+	overflow: auto;
+	word-wrap: normal;
+}
+
+.wrtbox-editor-highlight {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	/* Reset the shared `pre` card styling above: this layer is a transparent
+	 * copy of the textarea, not a code block. */
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--wrtbox-text);
+	pointer-events: none;
+	scrollbar-width: none;
+}
+
+.wrtbox-editor-highlight::-webkit-scrollbar {
+	display: none;
+}
+
+:is(.wrtbox-editor-page, .wrtbox-about-page) .wrtbox-editor-box #wrtbox-editor-text {
+	position: relative;
+	z-index: 1;
+	display: block;
+	width: 100%;
+	height: calc(100vh - 330px);
+	min-height: 440px;
+	background: transparent;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	caret-color: var(--wrtbox-accent);
+	resize: none;
+}
+
+:is(.wrtbox-editor-page, .wrtbox-about-page) .wrtbox-editor-box #wrtbox-editor-text::selection {
+	background: color-mix(in srgb, var(--wrtbox-accent) 30%, transparent);
+}
+
+:is(.wrtbox-editor-page, .wrtbox-about-page) .wrtbox-editor-box #wrtbox-editor-text:disabled {
+	opacity: 0.65;
+	background: transparent;
+	cursor: not-allowed;
+}
+
+.wrtbox-editor-box:has(#wrtbox-editor-text:disabled) .wrtbox-editor-highlight {
+	opacity: 0.65;
+}
+
+.wrtbox-editor-highlight .syn-key { color: var(--wrtbox-syn-key); }
+.wrtbox-editor-highlight .syn-str { color: var(--wrtbox-syn-str); }
+.wrtbox-editor-highlight .syn-num { color: var(--wrtbox-syn-num); }
+.wrtbox-editor-highlight .syn-bool { color: var(--wrtbox-syn-bool); }
+.wrtbox-editor-highlight .syn-comment { color: var(--wrtbox-syn-comment); font-style: italic; }
+.wrtbox-editor-highlight .syn-punct { color: var(--wrtbox-syn-punct); }
+
 /* LuCI often keeps a white table background in light themes. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) .table,
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page) table {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) .table,
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page) table {
 	background: none;
 }
 
@@ -1273,12 +1450,6 @@
 	font-size: 13.5px;
 }
 
-.wrtbox-modal .wrtbox-field-actions {
-	display: flex;
-	justify-content: flex-end;
-	margin-bottom: 7px;
-}
-
 .wrtbox-modal .wrtbox-modal-actions {
 	display: flex;
 	justify-content: flex-end;
@@ -1347,7 +1518,7 @@
 }
 
 /* `hidden` must win over the display rules above. */
-:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-modal) [hidden] {
+:is(.wrtbox-overview-page, .wrtbox-profiles-page, .wrtbox-log-page, .wrtbox-editor-page, .wrtbox-about-page, .wrtbox-modal) [hidden] {
 	display: none !important;
 }
 

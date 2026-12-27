@@ -109,7 +109,7 @@ msgid "Failed"
 msgstr "失败"
 
 msgid "Checking..."
-msgstr "查询中..."
+msgstr "检查中..."
 
 msgid "Check failed: %s"
 msgstr "检查失败：%s"
@@ -192,9 +192,6 @@ msgstr "激活"
 msgid "Update"
 msgstr "更新"
 
-msgid "Edit"
-msgstr "编辑"
-
 msgid "Delete"
 msgstr "删除"
 
@@ -219,17 +216,8 @@ msgstr "配置名称"
 msgid "Subscription URL"
 msgstr "订阅链接"
 
-msgid "JSON Content"
-msgstr "JSON 内容"
-
-msgid "Format JSON"
-msgstr "格式化"
-
 msgid "Add Local JSON"
 msgstr "添加本地配置"
-
-msgid "Edit Profile: %s"
-msgstr "编辑配置：%s"
 
 msgid "No profiles yet."
 msgstr "暂无配置，请上传 JSON 或添加订阅。"
@@ -282,9 +270,6 @@ msgstr "激活失败：%s"
 msgid "Save failed: %s"
 msgstr "保存失败：%s"
 
-msgid "Invalid JSON: %s"
-msgstr "JSON 格式无效：%s"
-
 msgid "Invalid JSON syntax: %s"
 msgstr "JSON 语法错误：%s"
 
@@ -293,9 +278,6 @@ msgstr "请输入配置名称。"
 
 msgid "Subscription URL must start with http:// or https://"
 msgstr "订阅链接必须以 http:// 或 https:// 开头"
-
-msgid "Please upload or enter sing-box JSON content."
-msgstr "请上传或输入 sing-box JSON 配置内容。"
 
 msgid "Running"
 msgstr "运行中"
@@ -446,3 +428,117 @@ msgstr "eBPF 挂载失败（状态：%s）"
 
 msgid "eBPF waiting for interfaces/paths (%s)"
 msgstr "eBPF 等待接口/路径（%s）"
+
+msgid "About"
+msgstr "关于"
+
+msgid "Activating \"%s\"..."
+msgstr "正在激活“%s”..."
+
+msgid "Checking for updates..."
+msgstr "正在检查更新..."
+
+msgid "Downloading and installing the update..."
+msgstr "正在下载并安装更新..."
+
+msgid "Editor"
+msgstr "编辑"
+
+msgid "Failed to load: %s"
+msgstr "加载失败：%s"
+
+msgid "File not found"
+msgstr "文件不存在"
+
+msgid "Install failed: %s"
+msgstr "安装失败：%s"
+
+msgid "Invalid content"
+msgstr "内容无效"
+
+msgid "Invalid file key"
+msgstr "无效的文件标识"
+
+msgid "JSON root must be an object"
+msgstr "JSON 根节点必须是对象"
+
+msgid "Local Version"
+msgstr "本地版本"
+
+msgid "New version %s is available."
+msgstr "发现新版本 %s。"
+
+msgid "No editable files"
+msgstr "没有可编辑的文件"
+
+msgid "No editable files yet. Add a profile on the Subscriptions page first."
+msgstr "还没有可编辑的文件，请先在“订阅”页添加配置。"
+
+msgid "Please choose a sing-box JSON file."
+msgstr "请选择 sing-box JSON 文件。"
+
+msgid "Profiles"
+msgstr "配置文件"
+
+msgid "Project Homepage"
+msgstr "项目地址"
+
+msgid "Reload"
+msgstr "重新加载"
+
+msgid "Reload the file from disk and discard your changes?"
+msgstr "从磁盘重新加载并丢弃当前修改？"
+
+msgid "Remote Version"
+msgstr "远程版本"
+
+msgid "Saved, but active validation failed: %s"
+msgstr "已保存，但当前配置校验失败：%s"
+
+msgid "Saved, service reloaded."
+msgstr "已保存，服务已重载。"
+
+msgid "Saved."
+msgstr "已保存。"
+
+msgid "Saving..."
+msgstr "保存中..."
+
+msgid "Unsaved"
+msgstr "未保存"
+
+msgid "Unsaved changes will be lost if you switch files. Continue?"
+msgstr "切换文件会丢失未保存的修改，是否继续？"
+
+msgid "Update Now"
+msgstr "立即更新"
+
+msgid "Updated successfully. Reloading..."
+msgstr "更新成功，正在刷新页面..."
+
+msgid "Updating..."
+msgstr "更新中..."
+
+msgid "You are running the latest version."
+msgstr "当前已是最新版本。"
+
+msgid "sing-box config test failed"
+msgstr "sing-box 配置校验失败"
+
+msgid "unknown"
+msgstr "未知"
+
+msgid "No release source reachable. Check the network."
+msgstr "没有可到达的更新源，请检查网络。"
+
+msgid "No release package found for this repository yet."
+msgstr "该仓库暂未发布更新包。"
+
+msgid "Plugin task is already running"
+msgstr "插件任务正在运行中"
+
+msgid "Invalid tag format"
+msgstr "版本标签格式无效"
+
+msgid "Service is busy"
+msgstr "服务正忙"

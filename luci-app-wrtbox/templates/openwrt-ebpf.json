@@ -136,7 +136,7 @@
         "interface": [
           "br-lan"
         ],
-        "default_interface": true,
+        "allow_default_upstream_interface": true,
         "dns_mode": "off",
         "ipv6": true,
         "bypass_private_address": true

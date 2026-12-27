@@ -23,18 +23,11 @@ const CORE_LOG_MAX = 1048576;
 const CHECK_FILE = '/tmp/wrtmimi_check.json';
 const RELEASE_CACHE = '/tmp/wrtmimi_release.json';
 const RELEASE_TTL = 600;
-const PLUGIN_REPO = 'OpenSourceVision/luci-app-wrtmimi';
 const PLUGIN_MANAGER = '/usr/libexec/wrtmimi/plugin-manager.sh';
-const PLUGIN_MAIN_PKG = 'luci-app-wrtmimi';
-const PLUGIN_I18N_PKG = 'luci-i18n-wrtmimi-zh-cn';
 const PLUGIN_DIR = '/tmp/wrtmimi_plugin';
 const PLUGIN_TASK_STATE = '/tmp/wrtmimi_plugin_task.json';
 const PLUGIN_TASK_LOCK = '/tmp/wrtmimi_plugin_task.lock';
 const PLUGIN_CHECK_FILE = '/tmp/wrtmimi_plugin_check.json';
-const PLUGIN_CHECK_TTL = 300;
-/* Clash API listens on a fixed local port for the panel link, taken from the
- * core's own defaults when the profile does not spell it out. */
-const DEFAULT_CLASH_PORT = 9090;
 
 function shellQuote(s) {
 	return "'" + replace(s || '', "'", "'\\''") + "'";
@@ -109,10 +102,6 @@ function hasConfigSource(cursor) {
 
 function asArray(v) {
 	return (type(v) == 'array') ? v : [];
-}
-
-function asObject(v) {
-	return (type(v) == 'object') ? v : {};
 }
 
 function clashApiOf(cfg) {
@@ -839,18 +828,6 @@ return {
 						user_agent: getMainOpt(cursor, 'sub_user_agent', 'mihomo')
 					}
 				};
-			}
-		},
-
-		get_profile_content: {
-			args: { id: '' },
-			call: function(req) {
-				let id = req.args.id;
-				if (!validId(id)) return { ok: false, error: 'Invalid profile ID' };
-				let filePath = sprintf('%s/%s.yaml', PROFILES_DIR, id);
-				let content = fs.readfile(filePath);
-				if (content === null) return { ok: false, error: 'Profile file not found' };
-				return { ok: true, id: id, content: content };
 			}
 		},
 

@@ -31,6 +31,26 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [Unreleased]
+
+### Fixed
+- Packaging: `oxidns-core/Makefile` now installs the shared `oxidns-postinst-init` helper from `$(CURDIR)/../root/...`. Since v0.5.3 it pointed at `$(CURDIR)/root/...`, which failed OpenWrt buildroot builds with `install: cannot stat` because `$(CURDIR)` is the `oxidns-core/` subdirectory while the helper lives in the parent package root. Add a regression check that resolves the install source and verifies the file exists.
+
+## [0.5.5] - 2026-12-27
+
+### Fixed
+- Audit all LuCI help/explanation text and align it with the current implementation:
+  - Prewarm dynamic warm keeper: replace the obsolete "Phase 2" description with the actual behaviour (promotion into the dynamic warm pool, TTL refresh, cold-domain retirement, and the exact effect of turning it off).
+  - Configuration: the explanation list now describes both "Save & Reload" (fast in-place reload) and "Save & Restart" (full restart), replacing the old "reloading in place when possible" text.
+  - Plugins cache panel: no longer points at the removed "Metrics - Domains - Cache entries" page; it now directs users to Statistics for hit rates and entry counts.
+  - DNS hijack: the success status no longer hardcodes LAN port 53 and refers to the configured target port.
+  - Credentials: the incomplete-file warning now asks to generate new credentials instead of manually saving a username/password.
+  - `log_syslog`: the hint now accurately describes writing runtime logs to the system log (`logread`) rather than claiming the LuCI log page stops showing logs.
+  - Statistics routing footnote: state that privacy-chain queries are excluded while their Quad9 upstream requests are folded into Abroad.
+  - Prewarm `interval=0`: describe the startup-only passes (initial plus up to two catch-up passes) instead of a single run.
+  - Polish the Chinese core-install description (remove mixed English phrasing).
+  - Add a regression guard in `scripts/check.sh` against stale explanation copy.
+
 ## [0.5.4] - 2026-12-26
 
 ### Fixed

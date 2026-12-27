@@ -144,7 +144,7 @@ return view.extend({
 		}, '\u21BB ' + _('Refresh')));
 
 		logBtnBar.appendChild(E('button', {
-			'class': 'cbi-button cbi-button-reset',
+			'class': 'cbi-button cbi-button-negative',
 			'click': function() {
 				if (!confirm(_('Clear system log buffer? This will clear ALL system logs, not just plugin logs.')))
 					return;
@@ -193,7 +193,7 @@ return view.extend({
 		var rollbackBtnBar = E('div', { 'class': 'ys-actions' });
 
 		rollbackBtnBar.appendChild(E('button', {
-			'class': 'cbi-button cbi-button-reset',
+			'class': 'cbi-button cbi-button-remove',
 			'click': function() {
 				if (!confirm(_('Are you sure you want to undo all initialization? This will remove all plugin-created configurations (interface, zone, nftables rules).')))
 					return;
@@ -223,7 +223,7 @@ return view.extend({
 		}, '\u21A9 ' + _('Undo All Initialization')));
 
 		rollbackBtnBar.appendChild(E('button', {
-			'class': 'cbi-button cbi-button-reset',
+			'class': 'cbi-button cbi-button-negative',
 			'click': function() {
 				if (!confirm(_('Clear all dynamic nftables rules?')))
 					return;

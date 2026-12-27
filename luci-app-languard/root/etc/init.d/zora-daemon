@@ -48,6 +48,7 @@ start_service() {
 		procd_set_param stderr 1
 		procd_close_instance
 	else
+		rm -f /var/run/zora-daemon.timers
 		# Fallback to rpcd exec plugin when ucode or any required ucode module is absent
 		local _miss="missing ucode-mod-uloop"
 		if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
@@ -64,4 +65,8 @@ start_service() {
 			ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 		fi
 	fi
+}
+
+stop_service() {
+	rm -f /var/run/zora-daemon.timers
 }
