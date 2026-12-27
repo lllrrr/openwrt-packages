@@ -235,7 +235,7 @@ var REASONS = {
 	IPV6_MTU_TOO_SMALL: _('IPv6 is off on this interface: the MTU is below the 1280 that IPv6 needs. IPv4 works. Status → Hysteria 2 Links shows which figure is too small.'),
 
 	LINK_DOWN: _('The connection to the Hysteria 2 server was lost'),
-	LINK_DEGRADED: _('The download path of this server failed its health check or collapsed relative to the bundle; the server is temporarily quarantined'),
+	LINK_DEGRADED: _('This server failed bidirectional path admission, suffered excessive QUIC packet loss, or collapsed relative to the bundle; the server is temporarily quarantined'),
 	LNS_UNREACHABLE: _('The server could not establish an L2TP tunnel to the LNS'),
 	LNS_DISCONNECTED: _('The LNS disconnected the session'),
 	NO_LNS: _('No LNS in the configured group is available'),
@@ -247,6 +247,7 @@ var REASONS = {
 	PORT_HOP_RANGE_MISSING: _('Port hopping is enabled but no port range is specified'),
 	PORT_HOP_RANGE_INVALID: _('Invalid port hopping range: specify a range or comma-separated ports covering at least two ports between 1 and 65535 (for example, 20000-50000)'),
 	HOP_INTERVAL_INVALID: _('Invalid port hop interval: specify at least 5 seconds, or a min-max range such as 10s-30s'),
+	BANDWIDTH_INVALID: _('Invalid bandwidth: specify a positive rate with units such as 10 mbps or 500 kbps, or 0 / bbr to use BBR congestion control'),
 
 	AUTH_TOPEER_FAILED: _('The far end refused the PPP user name or password. Check the PAP/CHAP username and the PAP/CHAP password of this interface'),
 	PEER_AUTH_FAILED: _('The far end did not prove its identity to this router, and pppd is set to require that'),

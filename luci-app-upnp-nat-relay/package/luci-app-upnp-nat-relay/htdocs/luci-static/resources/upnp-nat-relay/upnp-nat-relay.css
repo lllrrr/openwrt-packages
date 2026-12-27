@@ -152,19 +152,88 @@
 #view .ubr-proxy-compat-fact-key { opacity: .8; text-align: start; }
 #view .ubr-proxy-compat-fact-value { min-width: 0; overflow-wrap: anywhere; text-align: start; }
 #view .ubr-proxy-compat-note { margin: .5rem 0 0; font-size: .75rem; opacity: .75; }
-#view .ubr-proxy-compat-details > summary {
-	cursor: pointer; padding-block: .5rem .25rem;
-	font-size: .8125rem; font-weight: 600;
-}
 #view .ubr-proxy-compat-details-body { min-width: 0; }
+/* 结构化诊断内容纵向排列在同一个折叠卡片内。 */
+#view .ubr-error-details .ubr-tech-stack {
+	flex-direction: column; align-items: stretch; gap: .35rem;
+}
+#view .ubr-error-details .ubr-tech-stack > .ubr-proxy-compat-fact { margin-block-start: 0; padding-block-start: 0; border-top: 0; }
 #view .ubr-proxy-compat-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .5rem; }
 #view .ubr-proxy-compat-actions:empty { display: none; }
 #view .ubr-proxy-compat-recheck { white-space: normal; height: auto; }
 #view .ubr-proxy-compat-legacy { margin-block-start: .5rem; }
 #view .ubr-proxy-compat-cleanup { margin-block-start: .5rem; white-space: normal; height: auto; }
-#view .ubr-proxy-compat-error-details { margin-block-start: .5rem; font-size: .75rem; }
-#view .ubr-proxy-compat-error-details > summary { cursor: pointer; opacity: .8; }
-#view .ubr-proxy-compat-error-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 技术详情：与兄弟插件一致的紧凑卡片式折叠区块，收起时低干扰，
+ * 展开后代码与复制按钮并排，避免原生大按钮单独占一行。 */
+.ubr-error-details,
+.ubr-tech-card {
+	border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+	border-radius: .45rem;
+	background: color-mix(in srgb, currentColor 3%, transparent);
+	overflow: hidden;
+	margin-block-start: .5rem;
+}
+.ubr-error-details > summary {
+	display: flex; align-items: center; gap: .4rem;
+	min-height: 32px; padding: .28rem .6rem;
+	cursor: pointer; list-style: none;
+	font-size: .76rem; font-weight: 500; line-height: 1.4; opacity: .82;
+	overflow-wrap: anywhere;
+}
+.ubr-error-details > summary::-webkit-details-marker { display: none; }
+.ubr-error-details > summary::marker { content: ''; }
+.ubr-error-details > summary::before {
+	content: ''; flex: 0 0 auto; width: 0; height: 0;
+	border-top: .22rem solid transparent;
+	border-bottom: .22rem solid transparent;
+	border-left: .34rem solid currentColor; opacity: .66;
+	transition: transform .15s;
+}
+.ubr-error-details[open] > summary::before { transform: rotate(90deg); }
+.ubr-error-details > summary:hover {
+	opacity: 1;
+	background: color-mix(in srgb, currentColor 4%, transparent);
+}
+.ubr-error-details[open] > summary { border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+.ubr-error-details .ubr-tech-panel,
+.ubr-tech-card .ubr-tech-panel {
+	display: flex; align-items: flex-start; gap: .5rem;
+	padding: .5rem .6rem .55rem;
+}
+.ubr-error-details .ubr-tech-pre,
+.ubr-tech-card .ubr-tech-pre {
+	flex: 1 1 auto; min-width: 0;
+	margin: 0; padding: 0; max-height: 12em;
+	background: transparent; border: 0;
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+	font-size: .72rem; line-height: 1.55;
+	white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ubr-tech-card .ubr-cmd-box {
+	margin: 0; padding: 0;
+	border: 0; border-radius: 0; background: transparent;
+	white-space: pre-wrap; word-break: break-all;
+}
+.ubr-error-details .ubr-tech-copy,
+.ubr-tech-card .ubr-tech-copy {
+	flex: 0 0 auto;
+	padding: .12rem .5rem; min-height: 1.65rem; height: auto;
+	min-width: 3.2em; text-align: center;
+	font-size: .7rem; line-height: 1.4; white-space: nowrap;
+}
+.ubr-copy-source {
+	position: fixed;
+	left: -9999px;
+	top: 0;
+	opacity: 0;
+}
+@media screen and (max-width: 420px) {
+	.ubr-error-details .ubr-tech-panel,
+	.ubr-tech-card .ubr-tech-panel { flex-wrap: wrap; gap: .35rem; }
+	.ubr-error-details .ubr-tech-copy,
+	.ubr-tech-card .ubr-tech-copy { margin-inline-start: auto; }
+}
 @media (max-width: 480px) {
 	#view .ubr-proxy-compat-fact { grid-template-columns: minmax(5.5rem, 38%) minmax(0, 1fr); gap: .25rem .5rem; }
 	#view .ubr-proxy-compat-fact-key,

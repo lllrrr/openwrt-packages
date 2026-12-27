@@ -329,9 +329,9 @@ function buildProxyCompatibilityStatus(initialResult) {
 					}, _('Remove legacy OpenClash rules'))
 				]));
 			}
-			var detailsNode = E('details', { 'class': 'ubr-proxy-compat-details' }, [
+			var detailsNode = E('details', { 'class': 'ubr-proxy-compat-details ubr-error-details' }, [
 				E('summary', {}, _('Proxy diagnostics')),
-				E('div', { 'class': 'ubr-proxy-compat-details-body' }, detailsBody)
+				E('div', { 'class': 'ubr-proxy-compat-details-body ubr-tech-panel ubr-tech-stack' }, detailsBody)
 			]);
 			detailsNode.open = diagnosticsOpen;
 			detailsNode.addEventListener('toggle', function() { diagnosticsOpen = !!detailsNode.open; });
@@ -348,10 +348,7 @@ function buildProxyCompatibilityStatus(initialResult) {
 		}
 
 		if (error) {
-			children.push(E('details', { 'class': 'ubr-proxy-compat-error-details' }, [
-				E('summary', {}, _('Technical details')),
-				E('pre', {}, errorText(error))
-			]));
+			children.push(utils.technicalDetails(errorText(error)));
 		}
 
 		return children;

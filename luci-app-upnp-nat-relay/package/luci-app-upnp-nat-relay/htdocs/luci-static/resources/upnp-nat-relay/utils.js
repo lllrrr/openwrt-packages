@@ -146,6 +146,56 @@ function getErrorMessage(error) {
 
 /* RPC / 配置读取失败时的页内错误面板：标题 + 可读说明 + 折叠技术详情。
  * 原始异常同时由调用方的 console.error 留在控制台。 */
+function copyText(text) {
+	if (navigator.clipboard && navigator.clipboard.writeText)
+		return navigator.clipboard.writeText(text).catch(function() { return copyTextFallback(text); });
+	return copyTextFallback(text);
+}
+
+function copyTextFallback(text) {
+	return Promise.resolve().then(function() {
+		var area = E('textarea', { 'class': 'ubr-copy-source' }, text);
+		document.body.appendChild(area);
+		try {
+			area.select();
+			if (!document.execCommand('copy'))
+				throw new Error('copy rejected');
+			return true;
+		} finally {
+			document.body.removeChild(area);
+		}
+	});
+}
+
+function copyButton(text, label, extraClass) {
+	var defaultLabel = label || _('Copy');
+	var button = E('button', {
+		'class': 'cbi-button' + (extraClass ? ' ' + extraClass : ''),
+		'type': 'button',
+		'aria-label': _('Copy technical details')
+	}, defaultLabel);
+	if (button && typeof button.addEventListener === 'function') button.addEventListener('click', function() {
+		copyText(text).then(function() {
+			button.textContent = _('Copied');
+			window.setTimeout(function() { button.textContent = defaultLabel; }, 1500);
+		}).catch(function() {
+			button.textContent = _('Copy failed');
+			window.setTimeout(function() { button.textContent = defaultLabel; }, 1500);
+		});
+	});
+	return button;
+}
+
+function technicalDetails(text) {
+	return E('details', { 'class': 'ubr-error-details' }, [
+		E('summary', {}, _('Technical details')),
+		E('div', { 'class': 'ubr-tech-panel' }, [
+			E('pre', { 'class': 'ubr-tech-pre' }, text),
+			copyButton(text, _('Copy'), 'ubr-tech-copy')
+		])
+	]);
+}
+
 function errorPanel(title, message, error) {
 	var text = getErrorMessage(error);
 	var children = [
@@ -154,10 +204,7 @@ function errorPanel(title, message, error) {
 	];
 
 	if (text)
-		children.push(E('details', {}, [
-			E('summary', {}, _('Technical details')),
-			E('pre', {}, text)
-		]));
+		children.push(technicalDetails(text));
 
 	return E('div', { 'class': 'alert-message danger', 'role': 'alert' }, children);
 }
@@ -283,6 +330,8 @@ return baseclass.extend({
 	rpcWithRetry: rpcWithRetry,
 	isTransientXhrError: isTransientXhrError,
 	errorPanel: errorPanel,
+	technicalDetails: technicalDetails,
+	copyButton: copyButton,
 	loadFailed: loadFailed,
 	loadSharedCSS: loadSharedCSS,
 	FOOTER_VERSION: FOOTER_VERSION,

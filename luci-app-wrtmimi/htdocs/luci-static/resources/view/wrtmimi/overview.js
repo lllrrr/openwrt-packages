@@ -162,6 +162,8 @@ return view.extend({
 	cdnMode: 'auto',
 	cdnCustom: '',
 	autostartPending: null,
+	noticeEl: null,
+	noticeTimer: null,
 
 	load: function() {
 		var self = this;
@@ -201,7 +203,7 @@ return view.extend({
 		if (action === 'start' || action === 'restart') {
 			var startError = this.getStartError();
 			if (startError) {
-				ui.addNotification(null, E('p', {}, startError), 'error');
+				self.notify(startError, true);
 				return;
 			}
 		}
@@ -223,7 +225,7 @@ return view.extend({
 				if (!self.serviceAction) return;
 				if (++attempts >= 30) {
 					self.serviceAction = null;
-					ui.addNotification(null, E('p', {}, _('Service did not reach the requested state. Check the system log.')), 'error');
+					self.notify(_('Service did not reach the requested state. Check the system log.'), true);
 					return self.refreshStatus();
 				}
 				return new Promise(function(resolve) { setTimeout(resolve, 500); }).then(waitForServiceState);
@@ -243,7 +245,7 @@ return view.extend({
 			return waitForServiceState();
 		}).catch(function(err) {
 			self.serviceAction = null;
-			ui.addNotification(null, E('p', {}, _('Failed: %s').format(err.message || String(err))), 'error');
+			self.notify(_('Failed: %s').format(err.message || String(err)), true);
 			return self.refreshStatus().then(function() {
 				return null;
 			}).catch(function(refreshErr) {
@@ -270,9 +272,22 @@ return view.extend({
 		els.progressText.title = text || '';
 	},
 
+	/* Inline feedback in the card column, like the other pages: the LuCI
+	 * notification overlay covered the page and had to be dismissed by hand. */
 	notify: function(text, isError) {
-		if (!text) return;
-		ui.addNotification(null, E('p', {}, text), isError ? 'error' : 'info');
+		if (!text || !this.noticeEl) return;
+		var self = this;
+		if (this.noticeTimer) {
+			clearTimeout(this.noticeTimer);
+			this.noticeTimer = null;
+		}
+		this.noticeEl.textContent = text;
+		this.noticeEl.classList.toggle('error', !!isError);
+		this.noticeEl.hidden = false;
+		this.noticeTimer = setTimeout(function() {
+			self.noticeTimer = null;
+			if (self.noticeEl) self.noticeEl.hidden = true;
+		}, isError ? 8000 : 4000);
 	},
 
 	coreTaskRunning: function() {
@@ -1212,6 +1227,7 @@ return view.extend({
 			? task
 			: { status: 'idle', progress: 0, message: '' };
 		this.coreCardEl = this.buildCoreCard(st);
+		this.noticeEl = E('div', { 'class': 'alert-message', 'hidden': true });
 		this.overviewContainerEl = E('div', {}, []);
 
 		this.renderOverviewContent(st);
@@ -1221,11 +1237,16 @@ return view.extend({
 		this.startStatusPolling();
 
 		return E('div', { 'class': 'cbi-map wrtmimi-overview-page', 'data-wrtmimi-scheme': themeScheme() }, [
+			this.noticeEl,
 			this.overviewContainerEl
 		]);
 	},
 
 	unload: function() {
+		if (this.noticeTimer) {
+			clearTimeout(this.noticeTimer);
+			this.noticeTimer = null;
+		}
 		if (this.statusPollTimer) {
 			clearTimeout(this.statusPollTimer);
 			this.statusPollTimer = null;

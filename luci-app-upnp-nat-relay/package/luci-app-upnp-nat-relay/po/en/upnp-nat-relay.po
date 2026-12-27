@@ -1399,3 +1399,15 @@ msgstr "Setup is saved. This page is for later adjustments; return to Overview t
 
 msgid "Back to overview"
 msgstr "Back to overview"
+
+msgid "Copy"
+msgstr "Copy"
+
+msgid "Copied"
+msgstr "Copied"
+
+msgid "Copy failed"
+msgstr "Copy failed"
+
+msgid "Copy technical details"
+msgstr "Copy technical details"

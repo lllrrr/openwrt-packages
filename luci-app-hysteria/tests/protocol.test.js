@@ -365,3 +365,22 @@ test('port hopping options validate ranges, intervals, and uniform port replacem
 	assert.equal(typeof verdict, 'string');
 	assert.match(verdict, /example\.com:20000-50000/);
 });
+
+test('per-link download and upload bandwidth fields validate Brutal rates and BBR opt-out', function() {
+	const f = openForm(network(), uplinkList());
+	const down = f.options.bandwidth_down;
+	const up = f.options.bandwidth_up;
+
+	assert.equal(down.placeholder, '10 mbps');
+	assert.equal(up.placeholder, 'bbr');
+
+	[ '', '10 mbps', '25Mbps', '500 kbps', '100m', '1 gbps', '0', 'auto', 'bbr', 'BBR' ].forEach(function(valid) {
+		assert.equal(down.validate.call(down, 'hy', valid), true, 'expected valid: ' + valid);
+		assert.equal(up.validate.call(up, 'hy', valid), true, 'expected valid: ' + valid);
+	});
+
+	[ '10', '0 mbps', '-5 mbps', 'fast', '10.5 mbps' ].forEach(function(bad) {
+		assert.equal(down.validate.call(down, 'hy', bad), f.hy.REASONS.BANDWIDTH_INVALID, 'expected invalid: ' + bad);
+		assert.equal(up.validate.call(up, 'hy', bad), f.hy.REASONS.BANDWIDTH_INVALID, 'expected invalid: ' + bad);
+	});
+});

@@ -736,19 +736,26 @@ return view.extend({
 			s.appendChild(summary);
 
 			if (self.wizardMode === 'auto') {
-				var uciPreview = E('div', { 'class': 'alert-message warning' });
-				uciPreview.innerHTML = '<h4>' + _('UCI Changes Preview') + '</h4>' +
-					'<pre class="ubr-cmd-box">' +
-					'uci set upnp_nat_relay.main.bind_ifname=' + (self.wizardData.bind_ifname || '') + '\n' +
-					'uci set upnp_nat_relay.main.bind_ip=' + (self.wizardData.bind_ip || '') + '\n' +
-					'uci set upnp_nat_relay.main.downstream_lan_gateway=' + (self.wizardData.downstream_lan_gateway || '') + '\n' +
-					'uci set upnp_nat_relay.main.downstream_lan_subnet=' + (self.wizardData.downstream_lan_subnet || '') + '\n' +
-					'uci set upnp_nat_relay.main.downstream_wan_ip=' + (self.wizardData.downstream_wan_ip || '') + '\n' +
-					'uci set upnp_nat_relay.main.upstream_wan_if=' + (self.wizardData.upstream_wan_if || '') + '\n' +
-					'uci set upnp_nat_relay.main.allowed_external_ports=' + (self.wizardData.allowed_external_ports || '') + '\n' +
-					'uci set upnp_nat_relay.main.enabled=1\n' +
-					'uci commit upnp_nat_relay\n' +
-					'</pre>';
+				var uciCommands = [
+					'uci set upnp_nat_relay.main.bind_ifname=' + (self.wizardData.bind_ifname || ''),
+					'uci set upnp_nat_relay.main.bind_ip=' + (self.wizardData.bind_ip || ''),
+					'uci set upnp_nat_relay.main.downstream_lan_gateway=' + (self.wizardData.downstream_lan_gateway || ''),
+					'uci set upnp_nat_relay.main.downstream_lan_subnet=' + (self.wizardData.downstream_lan_subnet || ''),
+					'uci set upnp_nat_relay.main.downstream_wan_ip=' + (self.wizardData.downstream_wan_ip || ''),
+					'uci set upnp_nat_relay.main.upstream_wan_if=' + (self.wizardData.upstream_wan_if || ''),
+					'uci set upnp_nat_relay.main.allowed_external_ports=' + (self.wizardData.allowed_external_ports || ''),
+					'uci set upnp_nat_relay.main.enabled=1',
+					'uci commit upnp_nat_relay'
+				].join('\n');
+				var uciPreview = E('div', { 'class': 'alert-message warning ubr-uci-preview' }, [
+					E('h4', {}, _('UCI Changes Preview')),
+					E('div', { 'class': 'ubr-tech-card' }, [
+						E('div', { 'class': 'ubr-tech-panel' }, [
+							E('pre', { 'class': 'ubr-cmd-box ubr-tech-pre' }, uciCommands),
+							utils.copyButton(uciCommands, _('Copy'), 'ubr-tech-copy')
+						])
+					])
+				]);
 				s.appendChild(uciPreview);
 			}
 
