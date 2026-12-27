@@ -1301,7 +1301,7 @@ return view.extend({
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v3.9.0'),
+							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v3.10.0'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							orbUpdPill,
 							E('span', { 'class': 'zora-card-status', 'id': 'zora-orb-status-pill', 'style': 'color:var(--ok);' }, [E('span', { 'class': 'zora-status-dot' }), E('span', {}, T('common.healthy'))]),
@@ -1936,7 +1936,7 @@ return view.extend({
 		if (orb) { setAttrIf(orb, 'data-gw-state', gwState); setAttrIf(orb, 'data-orb-state', gwState); }
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(this.byId('zora-orb-title'), (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
-		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.9.0'));
+		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '3.10.0'));
 		if (updPill) {
 			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
 				if (updPill.hidden) updPill.hidden = false;
@@ -2079,7 +2079,12 @@ return view.extend({
 			setTextIf(gr.ctSub, ctSub); setClassIf(gr.ctFill, 'orb-mini-fill ' + ctTone); setStyleIf(gr.ctFill, 'width', ctPct.toFixed(1) + '%');
 			setTextIf(gr.upVal, upVal); setTextIf(gr.upSub, upSub); setClassIf(gr.upSub, 'orb-metric-sub' + (oomCnt > 0 ? ' is-warn' : '')); setStyleIf(gr.devFill, 'width', devPct + '%');
 			setClassIf(gr.wanDot, 'orb-dot is-wan' + (wanUp ? '' : ' is-down')); setTextIf(gr.wanLbl, 'WAN · ' + wanPhys); setTitleIf(gr.wanLbl, wanDev !== wanPhys ? (wanPhys + ' (' + wanDev + ')') : wanPhys);
-			setTextIf(gr.lanLbl, 'LAN · ' + lanPhys); setTitleIf(gr.lanLbl, lanDev !== lanPhys ? (lanPhys + ' (' + lanDev + ')') : lanPhys);
+			var lanDevs = asArr(gw.lan_devs), lanSubnets = asArr(gw.lan_subnets), extraVlans = lanDevs.length > 1 ? (lanDevs.length - 1) : 0;
+			var lanLblTxt = 'LAN · ' + lanPhys + (extraVlans > 0 ? (' +' + extraVlans + ' VLAN') : '');
+			var lanLblTip = extraVlans > 0
+				? (lanDevs.join(', ') + (lanSubnets.length ? (' · ' + lanSubnets.join(', ')) : ''))
+				: (lanDev !== lanPhys ? (lanPhys + ' (' + lanDev + ')') : lanPhys);
+			setTextIf(gr.lanLbl, lanLblTxt); setTitleIf(gr.lanLbl, lanLblTip);
 
 			var wanIpSig = wanIp + '|' + lang;
 			if (gr.wanIpSig !== wanIpSig) {

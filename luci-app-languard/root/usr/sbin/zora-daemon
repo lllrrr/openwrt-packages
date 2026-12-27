@@ -197,6 +197,29 @@ if (self_pid)
 // Built-in staggered scheduler eliminates external ubus CLI forks from zora-watch.
 let timers = [];
 let t_honk, t_qos, t_pulse, t_wp_init, t_tick;
+let async_procs = {};
+
+function spawn_core_async(tag, method, payload_json) {
+	if (async_procs[tag])
+		return false;
+	let has_payload = (type(payload_json) == 'string' && length(payload_json) > 0 && payload_json != '{}');
+	let args = has_payload
+		? ['-c', 'printf "%s" "$2" | /usr/bin/nice -n 19 /usr/bin/lua ' + CORE_PATH + ' call "$1" >/dev/null 2>&1', '_', method, payload_json]
+		: ['-c', 'exec /usr/bin/nice -n 19 /usr/bin/lua ' + CORE_PATH + ' call "$1" </dev/null >/dev/null 2>&1', '_', method];
+	let proc = null;
+	try {
+		proc = uloop.process('/bin/sh', args, null, () => {
+			delete async_procs[tag];
+		});
+	} catch (e) {
+		warn('zora-daemon: async ' + method + ' spawn failed: ' + e + '\n');
+		return false;
+	}
+	if (!proc)
+		return false;
+	async_procs[tag] = proc;
+	return true;
+}
 
 let honk_next = now_ms() + 1000;
 t_honk = uloop.timer(1000, () => {
@@ -228,7 +251,7 @@ t_pulse = uloop.timer(7700, () => {
 push(timers, t_pulse);
 
 t_wp_init = uloop.timer(10000, () => {
-	run_internal('wallpaperrefresh', {});
+	spawn_core_async('wallpaper', 'wallpaperrefresh', '{}');
 });
 push(timers, t_wp_init);
 
@@ -250,13 +273,19 @@ t_tick = uloop.timer(55000, () => {
 			);
 		}
 	}
+	if (type(res) == 'object') {
+		if (res.async_oui == true)
+			spawn_core_async('oui', 'ouienrich', '{}');
+		if (res.async_feeds == true)
+			spawn_core_async('feeds', 'feedrefreshdue', '{}');
+	}
 
 	let now_s = time();
 	if (now_s < wp_last) {
 		wp_last = now_s;
 	} else if (now_s - wp_last >= 21600) {
 		wp_last = now_s;
-		run_internal('wallpaperrefresh', {});
+		spawn_core_async('wallpaper', 'wallpaperrefresh', '{}');
 	}
 
 	try {
@@ -293,15 +322,44 @@ t_tick = uloop.timer(55000, () => {
 });
 push(timers, t_tick);
 
+let shutting_down = false;
+function flush_shutdown() {
+	if (shutting_down)
+		return;
+	shutting_down = true;
+	try {
+		L.invoke('zora_daemon_shutdown');
+	} catch (e) {
+		// ignore when running against older zora.core without shutdown hook
+	}
+}
+
 if (uloop.signal) {
-	uloop.signal('SIGTERM', () => uloop.end());
-	uloop.signal('SIGINT', () => uloop.end());
+	uloop.signal('SIGTERM', () => {
+		flush_shutdown();
+		uloop.end();
+	});
+	uloop.signal('SIGINT', () => {
+		flush_shutdown();
+		uloop.end();
+	});
 }
 
 uloop.run();
 for (let t in timers) {
 	if (t) t.cancel();
 }
+for (let tag, proc in async_procs) {
+	try {
+		if (proc && proc.delete) proc.delete();
+	} catch (e) {}
+}
+async_procs = {};
+try {
+	if (ad_proc && ad_proc.delete) ad_proc.delete();
+} catch (e) {}
+ad_proc = null;
+flush_shutdown();
 fs.unlink(TIMERS_PID_FILE);
 obj.remove();
 conn.disconnect();

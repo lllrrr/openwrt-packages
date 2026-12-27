@@ -1,11 +1,11 @@
 -- zora/dnslearn.lua — 纯 Lua 5.1 被动 DNS 响应解析 (零位运算)
--- 从 Ethernet (1) 或 Linux SLL (113) 帧解析 UDP/53 响应，提取 QNAME/CNAME/A。
+-- 从 Ethernet (1)、Linux SLL (113) 或 Linux SLL2 (276) 帧解析 UDP/53 响应，提取 QNAME/CNAME/A。
 
 local M = {}
 
 local function u16(s, i)
 	local a, b = s:byte(i, i + 1)
-	return a and (a * 256 + b) or nil
+	return (a and b) and (a * 256 + b) or nil
 end
 
 local function is_valid_domain(tok)
@@ -47,7 +47,7 @@ local function read_name(pkt, off, dns_start, depth)
 	return nil, pos
 end
 
-function M.parse_dns_packet(pkt, linktype)
+function M.parse_frame(pkt, linktype, allow_ifindexes)
 	if type(pkt) ~= "string" then return nil end
 	local n, ipoff = #pkt, nil
 	if linktype == 1 then
@@ -61,6 +61,20 @@ function M.parse_dns_packet(pkt, linktype)
 	elseif linktype == 113 then
 		if n < 16 or u16(pkt, 15) ~= 0x0800 then return nil end
 		ipoff = 17
+	elseif linktype == 276 then
+		if n < 20 then return nil end
+		if type(allow_ifindexes) == "table" then
+			local b5, b6, b7, b8 = pkt:byte(5, 8)
+			if not b8 then return nil end
+			local ifindex = ((b5 * 256 + b6) * 256 + b7) * 256 + b8
+			if not allow_ifindexes[ifindex] then return nil end
+		end
+		local etype = u16(pkt, 1); ipoff = 21
+		if etype == 0x8100 then
+			if n < 24 then return nil end
+			etype = u16(pkt, 23); ipoff = 25
+		end
+		if etype ~= 0x0800 then return nil end
 	else
 		return nil
 	end
@@ -115,5 +129,7 @@ function M.parse_dns_packet(pkt, linktype)
 	if #names_list == 0 or #ipv4_list == 0 then return nil end
 	return names_list, ipv4_list
 end
+
+M.parse_dns_packet = M.parse_frame
 
 return M

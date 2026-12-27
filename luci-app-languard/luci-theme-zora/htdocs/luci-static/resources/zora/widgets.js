@@ -110,8 +110,8 @@ var WP_MAX_ZOOM_SEC = 365 * 86400;
 var WP_SCRUB_TTL_MS = 5 * 60 * 1000;
 var WP_SCRUB_FAIL_MS = 30000;
 var WP_SVG_W = 540, WP_SVG_H = 120, WP_PLOT_W = 530, WP_SCRUB_W = 540, WP_SCRUB_H = 22;
-var WP_SPAN_SEC = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400, '7d': 7 * 86400, 'custom': 86400 };
-var WP_SPANS = ['15m', '1h', '6h', '24h', '7d'];
+var WP_SPAN_SEC = { '15m': 900, '24h': 86400, '7d': 7 * 86400, 'custom': 86400 };
+var WP_SPANS = ['15m', '24h', '7d'];
 
 function fmtClockShort(ts) {
 	var n = Number(ts) || 0; if (!n) return '--:--';
@@ -978,6 +978,10 @@ return baseclass.extend({
 		if (old) { this._closeWpCalPop(); return; }
 		if (!zui || typeof zui.mountRangeCalendar !== 'function') return;
 
+		// Close other overlays before registering this popover's cleanup handle;
+		// ZoraShell.closeOverlays() fires zora:overlays-close -> closeAllOverlays() -> _closeWpCalPop().
+		if (window.ZoraShell && typeof window.ZoraShell.closeOverlays === 'function') window.ZoraShell.closeOverlays();
+
 		var overlays = document.getElementById('zora-overlays-root') || document.body;
 		var pop = E('div', { id: 'zora-wp-cal-pop', 'class': 'glass-popover zora-range-popover glass-overlay-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': en ? 'Custom latency time range' : '自定义延迟查询区间' });
 		var host = E('div', {});
@@ -987,7 +991,8 @@ return baseclass.extend({
 		var closePop = function() {
 			if (closed) return;
 			closed = true;
-			self._wpCalCleanup = null;
+			if (self._wpCalCleanup === closePop) self._wpCalCleanup = null;
+			if (typeof host._zoraCalDestroy === 'function') { try { host._zoraCalDestroy(); } catch (e) {} }
 			pop.removeAttribute('id');
 			document.removeEventListener('click', onOut, true);
 			document.removeEventListener('keydown', onEsc, true);
@@ -996,9 +1001,14 @@ return baseclass.extend({
 			setTimeout(function() { if (pop.parentNode) pop.parentNode.removeChild(pop); }, 180);
 		};
 		this._wpCalCleanup = closePop;
-		var onOut = function(ev) { if (!pop.contains(ev.target) && (!anchor || !anchor.contains(ev.target))) closePop(); };
-		var onEsc = function(ev) { if (ev.key === 'Escape') { ev.stopPropagation(); closePop(); } };
-		if (window.ZoraShell && typeof window.ZoraShell.closeOverlays === 'function') window.ZoraShell.closeOverlays();
+		var onOut = function(ev) {
+			var t = ev.target;
+			if (pop.contains(t) || (typeof ev.composedPath === 'function' && ev.composedPath().indexOf(pop) >= 0)) return;
+			if (t && t.closest && t.closest('.zora-cselect-menu')) return;
+			if ((anchor && anchor.contains(t)) || (t && t.closest && t.closest('#zora-wp-body [data-wp-cal]'))) return;
+			closePop();
+		};
+		var onEsc = function(ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closePop(); } };
 
 		var b = this._getWpViewBounds();
 		var initStart = (this._wpZoom && this._wpZoom.start) ? this._wpZoom.start : Math.max(b.minAllowed, b.now - 86400);
@@ -1576,8 +1586,6 @@ return baseclass.extend({
 
 		var spanTips = {
 			'15m': en ? 'Live 15s samples (15m)' : '实时 15 秒采样（近 15 分钟）',
-			'1h': en ? 'Last 1 hour' : '近 1 小时',
-			'6h': en ? 'Last 6 hours' : '近 6 小时',
 			'24h': en ? 'Last 24 hours' : '近 24 小时',
 			'7d': en ? 'Last 7 days' : '近 7 天'
 		};

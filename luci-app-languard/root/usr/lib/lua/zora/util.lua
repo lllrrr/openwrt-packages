@@ -13,6 +13,8 @@ local M = {}
 
 local _uci_mod = nil
 local _uci_checked = false
+local _ubus_mod = nil
+local _ubus_checked = false
 
 -- ---------- Core string / response / FS helpers ----------
 
@@ -51,6 +53,57 @@ function M.chmod_644(path)
 		if okm and r then return true end
 	end
 	return os.execute("chmod 644 " .. M.shq(path) .. " >/dev/null 2>&1") == 0
+end
+
+function M.file_executable(path)
+	if type(path) ~= "string" or path == "" then return false end
+	if fs and type(fs.access) == "function" then
+		local ok_a, r = pcall(fs.access, path, "x")
+		if ok_a then return r and true or false end
+	end
+	return os.execute("[ -x " .. M.shq(path) .. " ] >/dev/null 2>&1") == 0
+end
+
+-- ---------- Zero-fork native ubus client ----------
+
+local function get_ubus()
+	if not _ubus_checked then
+		_ubus_checked = true
+		local ok_u, mod = pcall(require, "ubus")
+		if ok_u and type(mod) == "table" and type(mod.connect) == "function" then
+			_ubus_mod = mod
+		end
+	end
+	return _ubus_mod
+end
+
+function M.has_ubus()
+	return get_ubus() ~= nil
+end
+
+-- Call another ubus object via libubus-lua (0 forks).
+-- Never allows calling zora.core itself (would deadlock single-threaded uloop inside zora-daemon).
+function M.ubus_call(obj, method, args)
+	if obj == "zora.core" then
+		return nil, "self_call"
+	end
+	if type(obj) ~= "string" or obj == "" or type(method) ~= "string" or method == "" then
+		return nil, "invalid_args"
+	end
+	local ubus = get_ubus()
+	if not ubus then
+		return nil, "no_ubus"
+	end
+	local ok_c, c = pcall(ubus.connect)
+	if not ok_c or not c then
+		return nil, "connect_failed"
+	end
+	local ok_call, res = pcall(c.call, c, obj, method, (type(args) == "table") and args or {})
+	pcall(c.close, c)
+	if not ok_call then
+		return nil, tostring(res)
+	end
+	return res
 end
 
 -- ---------- Zero-fork native UCI reader ----------
@@ -377,6 +430,61 @@ function M.proc_find(match_fn)
 	return res
 end
 
+local function ipv4_to_int(ip)
+	if type(ip) ~= "string" then return nil end
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	if not (a and b and c and d) or a > 255 or b > 255 or c > 255 or d > 255 then return nil end
+	return ((a * 256 + b) * 256 + c) * 256 + d
+end
+
+local function int_to_ipv4(n)
+	local a = math.floor(n / 16777216)
+	local b = math.floor((n - a * 16777216) / 65536)
+	local c = math.floor((n - a * 16777216 - b * 65536) / 256)
+	local d = n - a * 16777216 - b * 65536 - c * 256
+	return a .. "." .. b .. "." .. c .. "." .. d
+end
+
+local function ipv4_network(ip, plen)
+	local n = ipv4_to_int(ip)
+	if not n or type(plen) ~= "number" or plen < 0 or plen > 32 then return nil end
+	local size = 2 ^ (32 - plen)
+	return int_to_ipv4(math.floor(n / size) * size)
+end
+
+-- Convert dotted-quad IPv4 netmask ("255.255.252.0") or numeric prefix ("24"/24)
+-- to integer 0..32 using pure Lua 5.1 arithmetic (no bitwise operators).
+function M.netmask_to_plen(mask)
+	if type(mask) == "number" then
+		if mask >= 0 and mask <= 32 and math.floor(mask) == mask then
+			return mask
+		end
+		return nil
+	end
+	if type(mask) ~= "string" then return nil end
+	local s = M.trim(mask)
+	if s == "" then return nil end
+	if s:match("^%d+$") then
+		local n = tonumber(s)
+		if n and n >= 0 and n <= 32 then return n end
+		return nil
+	end
+	local val = ipv4_to_int(s)
+	if not val then return nil end
+	-- For a valid contiguous netmask, 2^32 - val is an exact power of two 2^(32 - plen)
+	local rem = 4294967296 - val
+	if rem < 1 then return nil end
+	local zeros = 0
+	while rem > 1 do
+		if rem % 2 ~= 0 then return nil end
+		rem = rem / 2
+		zeros = zeros + 1
+	end
+	return 32 - zeros
+end
+
 function M.iface_ipv4(iface)
 	if type(iface) ~= "string" or iface == "" then return nil end
 	if not nixio or type(nixio.getifaddrs) ~= "function" then return nil end
@@ -389,6 +497,59 @@ function M.iface_ipv4(iface)
 		end
 	end
 	return nil
+end
+
+function M.iface_ipv4_cidrs(iface, exec_fn)
+	local out, seen = {}, {}
+	if type(iface) ~= "string" or iface == "" then return out end
+	local function add_entry(ip, plen)
+		if plen == nil then return end
+		local net_ip = ipv4_network(ip, plen)
+		if not net_ip then return end
+		local key = ip .. "/" .. tostring(plen)
+		if seen[key] then return end
+		seen[key] = true
+		out[#out + 1] = { ip = ip, plen = plen, cidr = net_ip .. "/" .. tostring(plen) }
+	end
+	if type(exec_fn) ~= "function" and nixio and type(nixio.getifaddrs) == "function" then
+		local ok_g, addrs = pcall(nixio.getifaddrs)
+		if ok_g and type(addrs) == "table" then
+			local missing_mask = false
+			for _, a in ipairs(addrs) do
+				if type(a) == "table" and a.name == iface and a.family == "inet"
+					and type(a.addr) == "string" and a.addr ~= "" then
+					local plen = M.netmask_to_plen(a.prefix)
+					if plen == nil then plen = M.netmask_to_plen(a.netmask) end
+					if plen ~= nil then
+						add_entry(a.addr, plen)
+					else
+						missing_mask = true
+					end
+				end
+			end
+			if #out > 0 or (#addrs > 0 and not missing_mask) then
+				return out
+			end
+		end
+	end
+	local cmd = "ip -o -4 addr show dev " .. M.shq(iface) .. " 2>/dev/null"
+	local raw = ""
+	if type(exec_fn) == "function" then
+		raw = exec_fn(cmd) or ""
+	else
+		local fh = io.popen(cmd, "r")
+		if fh then
+			raw = fh:read("*a") or ""
+			fh:close()
+		end
+	end
+	for line in tostring(raw):gmatch("[^\r\n]+") do
+		local ip, plen_s = line:match("inet%s+(%d+%.%d+%.%d+%.%d+)/(%d+)")
+		if ip and plen_s then
+			add_entry(ip, M.netmask_to_plen(plen_s))
+		end
+	end
+	return out
 end
 
 return M

@@ -442,9 +442,15 @@ local function fetch_feed(fd, ips, now)
 		return nil, string.format("feed shrank from %d to %d, keeping the old list", prev, n)
 	end
 	if is_dom_kind or dn_n > 0 then
-		local doms, prev_dom = D.load_domains(), 0
-		for _, raw_meta in pairs(doms.names or {}) do
-			if tostring(entry_meta(raw_meta).feed or "") == fid then prev_dom = prev_dom + 1 end
+		local prev_dom = 0
+		local dmeta = D.load_domains_meta and D.load_domains_meta() or nil
+		if type(dmeta) == "table" and type(dmeta.feed_counts) == "table" then
+			prev_dom = tonumber(dmeta.feed_counts[fid] or dmeta.feed_counts[fd.id]) or 0
+		elseif D.load_domains then
+			local doms = D.load_domains()
+			for _, raw_meta in pairs((doms or {}).names or {}) do
+				if tostring(entry_meta(raw_meta).feed or "") == fid then prev_dom = prev_dom + 1 end
+			end
 		end
 		if prev_dom > 100 and dn_n < prev_dom / 2 then
 			return nil, string.format("domain feed shrank from %d to %d, keeping the old list", prev_dom, dn_n)
@@ -472,7 +478,7 @@ end
 local function with_dom_lock(fn)
 	if D.with_domain_lock then
 		local r1, r2 = D.with_domain_lock(fn)
-		if type(r1) == "table" and r1.success == false and r1.error == "busy, retry" then return nil, r1.error end
+		if type(r1) == "table" and r1.success == false then return nil, r1.error or "busy, retry" end
 		return r1, r2
 	end
 	if D.DOMAIN_FILE then
@@ -492,10 +498,19 @@ end
 
 -- Keep allowlisted feed entries shadowed in d.names so allow_del restores blocking immediately.
 local function merge_feed_domains(fd, wanted, now, feed_allow)
-	local res, lerr = with_dom_lock(function()
+	local id = tostring(fd.id)
+	if next(wanted or {}) == nil and next(feed_allow or {}) == nil and D.load_domains_meta then
+		local dmeta = D.load_domains_meta()
+		if type(dmeta) == "table" and type(dmeta.feed_counts) == "table"
+			and (tonumber(dmeta.feed_counts[id] or dmeta.feed_counts[fd.id]) or 0) == 0
+			and (tonumber(dmeta.allow_count) or 0) == 0 then
+			return 0, nil, nil
+		end
+	end
+	local res, d_or_err = with_dom_lock(function()
 		local d = D.load_domains()
 		d.names = type(d.names) == "table" and d.names or {}; d.allow = type(d.allow) == "table" and d.allow or {}
-		local id, changed, compacted, dom_cnt, max_dom = tostring(fd.id), 0, false, 0, D.MAX_DOMAINS or 20000
+		local changed, compacted, dom_cnt, max_dom = 0, false, 0, D.MAX_DOMAINS or 20000
 		for name, raw_meta in pairs(d.names) do
 			if tostring(entry_meta(raw_meta).feed or "") == id and not (wanted and wanted[name]) then
 				d.names[name] = nil; changed = changed + 1
@@ -518,10 +533,13 @@ local function merge_feed_domains(fd, wanted, now, feed_allow)
 			if d.allow[name] == nil then d.allow[name] = { since = now, feed = id, note = "feed: " .. fd.name }; changed = changed + 1 end
 		end
 		if changed > 0 or compacted then D.save_domains(d) end
-		return changed
+		if changed > 0 then return changed, d end
+		d = nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+		return 0, nil
 	end)
-	if res == nil then return 0, lerr end
-	return res
+	if res == nil then return 0, d_or_err, nil end
+	return res, nil, d_or_err
 end
 
 local function apply_ip_or_dom_feed(f, fd, now, stamp_last_on_err)
@@ -533,25 +551,42 @@ local function apply_ip_or_dom_feed(f, fd, now, stamp_last_on_err)
 		fd.last_error = why; fd.last_err_ts = now; if stamp_last_on_err then fd.last = now end
 		save_jmap(D.FEEDS_FILE, f); D.lock_release(lk); return nil, why, true
 	end
-	local dch, derr = merge_feed_domains(fd, delta.domains, now, delta.domain_allow)
+	local dch, derr, d_doc = merge_feed_domains(fd, delta.domains, now, delta.domain_allow)
 	if derr then
+		d_doc = nil
 		fd.last_error = derr; fd.last_err_ts = now
 		save_jmap(D.FEEDS_FILE, f); D.lock_release(lk); return nil, derr, false
 	end
 	save_jmap(D.FEEDS_FILE, f); D.save_ipstate(ips); D.lock_release(lk)
 	D.render_rules(D.load_state()); D.apply_ip_delta(delta)
-	if dch > 0 then D.apply_domains() end
+	if dch > 0 then
+		D.apply_domains(d_doc)
+		d_doc = nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+	else
+		d_doc = nil
+	end
 	return delta, dch
+end
+
+local function find_due_feed(f, now)
+	for _, fd in ipairs((type(f) == "table" and type(f.feeds) == "table") and f.feeds or {}) do
+		local iv, err_ts = tonumber(fd.interval) or 0, tonumber(fd.last_err_ts) or 0
+		local in_backoff = (err_ts > 0 and (now - err_ts) >= 0 and (now - err_ts) < FEED_ERR_BACKOFF_SEC)
+		if fd.enabled ~= false and iv > 0 and not in_backoff and (now - (tonumber(fd.last) or 0)) >= iv then return fd end
+	end
+	return nil
+end
+
+local function has_due_feeds(now)
+	now = tonumber(now) or now_ts()
+	return find_due_feed(load_feeds(), now) ~= nil
 end
 
 local function refresh_due_feeds(now)
 	now = tonumber(now) or now_ts()
-	local f, due = load_feeds(), nil
-	for _, fd in ipairs(f.feeds) do
-		local iv, err_ts = tonumber(fd.interval) or 0, tonumber(fd.last_err_ts) or 0
-		local in_backoff = (err_ts > 0 and (now - err_ts) >= 0 and (now - err_ts) < FEED_ERR_BACKOFF_SEC)
-		if fd.enabled ~= false and iv > 0 and not in_backoff and (now - (tonumber(fd.last) or 0)) >= iv then due = fd; break end
-	end
+	local f = load_feeds()
+	local due = find_due_feed(f, now)
 	if not due then return nil end
 	if (due.kind or "ip") == "app" or (due.kind or "ip") == "geosite" then
 		local r = ((D.methods and D.methods.feedrefresh) or M.feedrefresh)(due.id, now)
@@ -570,8 +605,22 @@ function M.feedlist()
 	local counts, dom_counts, app_counts, out = {}, {}, {}, {}
 	local function bump(tbl, id) id = tostring(id or ""); if id ~= "" then tbl[id] = (tbl[id] or 0) + 1 end end
 	for _, meta in pairs(ips) do bump(counts, meta.feed) end
-	if D.load_domains then for _, rm in pairs((D.load_domains() or {}).names or {}) do bump(dom_counts, entry_meta(rm).feed) end end
-	if D.load_apps then for _, a in ipairs((D.load_apps() or {}).apps or {}) do bump(app_counts, a.feed) end end
+	local dmeta = D.load_domains_meta and D.load_domains_meta() or nil
+	if type(dmeta) == "table" and type(dmeta.feed_counts) == "table" then
+		for fid, cnt in pairs(dmeta.feed_counts) do
+			local sid = tostring(fid or "")
+			if sid ~= "" then dom_counts[sid] = tonumber(cnt) or 0 end
+		end
+	elseif D.load_domains then
+		for _, rm in pairs((D.load_domains() or {}).names or {}) do bump(dom_counts, entry_meta(rm).feed) end
+	end
+	if D.load_apps_summary then
+		local sum = D.load_apps_summary()
+		local rows = (type(sum) == "table" and type(sum.apps) == "table") and sum.apps or sum
+		for _, a in ipairs(type(rows) == "table" and rows or {}) do bump(app_counts, a.feed) end
+	elseif D.load_apps then
+		for _, a in ipairs((D.load_apps() or {}).apps or {}) do bump(app_counts, a.feed) end
+	end
 	for _, fd in ipairs(f.feeds) do
 		local fid, kind = tostring(fd.id), fd.kind or "ip"
 		local imp = kind == "domain" and (dom_counts[fid] or 0)
@@ -611,7 +660,7 @@ function M.feeddel(id)
 	local lk = D.lock_acquire(D.IPSTATE_FILE, 10)
 	if not lk then return err("busy, retry") end
 	-- Acquire domain lock and prune domains BEFORE removing the feed record so busy never orphans rules.
-	local dchanged, derr = with_dom_lock(function()
+	local dchanged, ddoc_or_err = with_dom_lock(function()
 		local doms, ch = D.load_domains(), 0
 		for name, rm in pairs(doms.names or {}) do
 			if tostring(entry_meta(rm).feed or "") == sid then doms.names[name] = nil; ch = ch + 1 end
@@ -620,9 +669,12 @@ function M.feeddel(id)
 			if type(meta) == "table" and tostring(meta.feed or "") == sid then doms.allow[name] = nil; ch = ch + 1 end
 		end
 		if ch > 0 then D.save_domains(doms) end
-		return ch
+		if ch > 0 then return ch, doms end
+		doms = nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+		return 0, nil
 	end)
-	if dchanged == nil then D.lock_release(lk); return err(derr or "busy, retry") end
+	if dchanged == nil then D.lock_release(lk); return err(ddoc_or_err or "busy, retry") end
 	f.feeds = keep
 	if gone and gone.url then
 		local path = gone.url:match("^file://(/etc/zora/uploads/[A-Za-z0-9][A-Za-z0-9._-]*)$")
@@ -632,7 +684,13 @@ function M.feeddel(id)
 	local ips = D.load_ipstate()
 	for ip, meta in pairs(ips) do if tostring(meta.feed or "") == sid then ips[ip] = nil end end
 	D.save_ipstate(ips); D.lock_release(lk)
-	if (tonumber(dchanged) or 0) > 0 then D.apply_domains() end
+	if (tonumber(dchanged) or 0) > 0 then
+		D.apply_domains(ddoc_or_err)
+		ddoc_or_err = nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+	else
+		ddoc_or_err = nil
+	end
 	local apps, akeep, ach = D.load_apps(), {}, false
 	for _, a in ipairs(apps.apps or {}) do
 		if tostring(a.feed or "") == sid then ach = true else akeep[#akeep + 1] = a end
@@ -690,6 +748,6 @@ end
 M.feed_skip, M.validate_feed_url, M.parse_adblock_line = feed_skip, validate_feed_url, parse_adblock_line
 M.parse_domain_list, M.merge_app_feed, M.geosite_categories = parse_domain_list, merge_app_feed, geosite_categories
 M.is_routing_geosite, M.merge_geosite, M.load_feeds = is_routing_geosite, merge_geosite, load_feeds
-M.fetch_feed, M.merge_feed_domains, M.refresh_due_feeds = fetch_feed, merge_feed_domains, refresh_due_feeds
+M.fetch_feed, M.merge_feed_domains, M.refresh_due_feeds, M.has_due_feeds = fetch_feed, merge_feed_domains, refresh_due_feeds, has_due_feeds
 
 return M

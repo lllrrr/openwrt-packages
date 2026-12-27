@@ -28,6 +28,8 @@ local H = { orig_sys_exec = sys.exec, snap = nil }
 do
 	local ok_u, um = pcall(require, "zora.util")
 	if ok_u and type(um) == "table" then H.util = um end
+	local ok_n, nm = pcall(require, "zora.net")
+	if ok_n and type(nm) == "table" then H.netm = nm end
 end
 
 local function empty_tbl() return {} end
@@ -47,7 +49,11 @@ local function read_all(path)
 	local raw = f:read("*a"); f:close(); return raw
 end
 local function load_json_map(path, shape) return (D.load_json_map or jsonm.load)(path, shape) end
-local function save_json_map(path, tbl) return (D.save_json_map or jsonm.save)(path, tbl) end
+local function save_json_map(path, tbl)
+	local r = (D.save_json_map or jsonm.save)(path, tbl)
+	if jsonm and jsonm.invalidate_cache then jsonm.invalidate_cache(path) end
+	return r
+end
 local function ok(tbl)
 	if D.ok then return D.ok(tbl) end
 	tbl = (H.util and H.util.ok) and H.util.ok(tbl) or (tbl or {})
@@ -70,7 +76,7 @@ local function get_proxy()
 	D.proxy = pm; return pm
 end
 
-function M.setup(deps) D = deps or {}; H.snap = nil; H.wp_mcur = nil end
+function M.setup(deps) D = deps or {}; H.snap = nil; H.wp_mcur = nil; H.honk_groups_cache = nil end
 function H.exec(cmd) return (D.exec or sys.exec)(cmd) end
 function H.is_real_exec()
 	return (not D.mock_exec) and (not D.exec or D.exec == H.orig_sys_exec) and (sys.exec == H.orig_sys_exec)
@@ -94,13 +100,19 @@ function H.proc_running_name(name)
 	end
 	return trim(H.exec("pidof " .. shq(name) .. " 2>/dev/null") or "") ~= ""
 end
+function H.load_json_cached(path, def_fn)
+	if D.load_json_cached then return D.load_json_cached(path, def_fn) end
+	if D.load_json_map and D.load_json_map ~= jsonm.load then return D.load_json_map(path, def_fn) end
+	if jsonm and jsonm.load_cached then return jsonm.load_cached(path, def_fn) end
+	return load_json_map(path, def_fn)
+end
 function H.cached_json(path, def_fn)
 	if H.snap and H.snap.json then
 		local hit = H.snap.json[path]
 		if hit ~= nil then return hit.val end
-		local v = load_json_map(path, def_fn); H.snap.json[path] = { val = v }; return v
+		local v = H.load_json_cached(path, def_fn); H.snap.json[path] = { val = v }; return v
 	end
-	return load_json_map(path, def_fn)
+	return H.load_json_cached(path, def_fn)
 end
 function H.get_devices_lite()
 	if H.snap and H.snap.devs ~= nil then return H.snap.devs end
@@ -165,8 +177,14 @@ function H.is_private_or_special(ip)
 	return a == 10 or a == 127 or a == 0 or a >= 224 or (a == 192 and b == 168)
 		or (a == 172 and b >= 16 and b <= 31) or (a == 100 and b >= 64 and b <= 127) or (a == 169 and b == 254)
 end
-function H.valid_ingress_peer(peer_ip, r_ip, self_ip)
-	if type(peer_ip) ~= "string" or peer_ip == "" or peer_ip == r_ip then return false end
+function H.valid_ingress_peer(peer_ip, r_ip_or_topo, self_ip)
+	if type(peer_ip) ~= "string" or peer_ip == "" then return false end
+	if type(r_ip_or_topo) == "table" then
+		if type(r_ip_or_topo.router_ips) == "table" and r_ip_or_topo.router_ips[peer_ip] == true then return false end
+		if type(r_ip_or_topo.primary_ip) == "string" and peer_ip == r_ip_or_topo.primary_ip then return false end
+	elseif type(r_ip_or_topo) == "string" and r_ip_or_topo ~= "" and peer_ip == r_ip_or_topo then
+		return false
+	end
 	if self_ip and self_ip ~= "" and peer_ip == self_ip then return false end
 	local a, b = peer_ip:match("^(%d+)%.(%d+)%.")
 	a, b = tonumber(a), tonumber(b)
@@ -179,15 +197,65 @@ function H.clean_dev(d)
 	if not d or d == "" or not d:match("^[%w%-%._]+$") then return nil end
 	return d
 end
+function H.get_lan_topo(now)
+	if H.snap and type(H.snap.lan_topo) == "table" then return H.snap.lan_topo end
+	now = tonumber(now) or (D.now_fn and D.now_fn()) or os.time()
+	local topo = nil
+	if D.lan_topology ~= nil then
+		local src = (type(D.lan_topology) == "function") and D.lan_topology(now) or D.lan_topology
+		if type(src) == "table" then
+			if type(src.subnets) == "table" and type(src.router_ips) == "table" and type(src.devs) == "table" then
+				topo = src
+			elseif H.netm and H.netm.build_lan_topology then
+				local list = (type(src.subnets) == "table") and src.subnets or src
+				topo = H.netm.build_lan_topology(list, { ts = now })
+				if type(src.router_ips) == "table" then
+					for ip, v in pairs(src.router_ips) do if v == true then topo.router_ips[ip] = true end end
+				end
+			end
+		end
+	end
+	if not topo and D.load_json_map and D.load_json_map ~= jsonm.load then
+		local c = H.cached_json(PATHS.LAN_CACHE, nil_fn)
+		if type(c) == "table" and c.ts and (now - (tonumber(c.ts) or 0)) < 60 then
+			if type(c.subnets) == "table" and #c.subnets > 0 and H.netm and H.netm.build_lan_topology then
+				topo = H.netm.build_lan_topology(c.subnets, { ts = tonumber(c.ts) or now })
+				if type(c.router_ips) == "table" then
+					for ip, v in pairs(c.router_ips) do if v == true then topo.router_ips[ip] = true end end
+				end
+			elseif type(c.ip) == "string" and c.ip ~= "" and H.netm and H.netm.build_lan_topology then
+				topo = H.netm.build_lan_topology({ { dev = c.dev or "br-lan", ip = c.ip, plen = tonumber(c.plen) or 24 } }, { ts = tonumber(c.ts) or now })
+			end
+		end
+	end
+	if not topo and H.netm and H.netm.get_lan_topology then
+		local ok_t, t = pcall(H.netm.get_lan_topology, now)
+		if ok_t and type(t) == "table" and type(t.subnets) == "table" and #t.subnets > 0 then
+			topo = t
+		end
+	end
+	if not topo then
+		local dev = "br-lan"
+		local ip = (not H.is_real_exec() and H.uci_get_path("network.lan.ipaddr"):match("(%d+%.%d+%.%d+%.%d+)")) or "192.168.1.1"
+		local p = ip:match("^(%d+%.%d+%.%d+%.)") or "192.168.1."
+		if H.netm and H.netm.build_lan_topology then
+			topo = H.netm.build_lan_topology({ { dev = dev, ip = ip, plen = 24 } }, { ts = now })
+		else
+			topo = {
+				v = 2, ts = now, devs = { dev }, dev_set = { [dev] = true },
+				router_ips = { [ip] = true }, primary_dev = dev, primary_ip = ip, primary_prefix = p,
+				subnets = {},
+			}
+		end
+	end
+	if H.snap then H.snap.lan_topo = topo end
+	return topo
+end
 function H.detect_lan_dev()
-	if fs.access("/sys/class/net/br-lan") ~= nil then return "br-lan" end
-	if H.util and H.util.uci_get_path then
-		local ok1, v1 = pcall(H.util.uci_get_path, "network.lan.device")
-		local d1 = ok1 and H.clean_dev(v1) or nil
-		if d1 and d1 ~= "lo" then return d1 end
-		local ok2, v2 = pcall(H.util.uci_get_path, "network.lan.ifname")
-		local d2 = ok2 and H.clean_dev(v2) or nil
-		if d2 and d2 ~= "lo" then return d2 end
+	local topo = H.get_lan_topo()
+	if type(topo) == "table" then
+		if type(topo.primary_dev) == "string" and topo.primary_dev ~= "" then return topo.primary_dev end
+		if type(topo.devs) == "table" and type(topo.devs[1]) == "string" and topo.devs[1] ~= "" then return topo.devs[1] end
 	end
 	return "br-lan"
 end
@@ -220,21 +288,14 @@ function H.detect_wan_dev()
 end
 function H.get_lan_info(now)
 	if H.snap and H.snap.lan_ip and H.snap.lan_prefix then return H.snap.lan_ip, H.snap.lan_prefix end
-	now = now or os.time()
-	local c = H.cached_json(PATHS.LAN_CACHE, nil_fn)
-	if c and c.ts and (now - (tonumber(c.ts) or 0)) < 60 and c.ip and c.prefix then
-		if H.snap then H.snap.lan_ip, H.snap.lan_prefix = c.ip, c.prefix end; return c.ip, c.prefix
-	end
-	local lan_dev = H.detect_lan_dev()
-	local ip = H.uci_get_path("network.lan.ipaddr"):match("(%d+%.%d+%.%d+%.%d+)")
-	if not ip and H.is_real_exec() and H.util and H.util.iface_ipv4 then
-		local ok_i, iface_ip = pcall(H.util.iface_ipv4, lan_dev)
-		if ok_i and type(iface_ip) == "string" then ip = iface_ip:match("(%d+%.%d+%.%d+%.%d+)") end
-	end
-	if not ip then ip = (H.exec("ip -4 addr show dev " .. shq(lan_dev) .. " 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or "192.168.1.1" end
-	local p = ip:match("^(%d+%.%d+%.%d+%.)") or "192.168.1."
-	save_json_map(PATHS.LAN_CACHE, { ts = now, ip = ip, prefix = p })
-	if H.snap then H.snap.lan_ip, H.snap.lan_prefix = ip, p end; return ip, p
+	local topo = H.get_lan_topo(now)
+	local ip = (type(topo) == "table" and type(topo.primary_ip) == "string" and topo.primary_ip ~= "") and topo.primary_ip
+		or (type(topo) == "table" and type(topo.subnets) == "table" and topo.subnets[1] and topo.subnets[1].ip)
+		or "192.168.1.1"
+	local p = (type(topo) == "table" and type(topo.primary_prefix) == "string" and topo.primary_prefix ~= "") and topo.primary_prefix
+		or ip:match("^(%d+%.%d+%.%d+%.)") or "192.168.1."
+	if H.snap then H.snap.lan_ip, H.snap.lan_prefix = ip, p end
+	return ip, p
 end
 function H.split_fields(line, sep)
 	local out = {}; for v in (tostring(line or "") .. sep):gmatch("([^" .. sep .. "]*)" .. sep) do out[#out + 1] = v end; return out
@@ -336,11 +397,18 @@ H.NON_PROXY_OB = { [""] = true, direct = true, d1rect = true, autodirect = true,
 H.LEDGER_RANGES = { today = true, yesterday = true, ["7d"] = true, month = true, total = true }
 local function is_non_proxy_ob(name) return H.NON_PROXY_OB[tostring(name or ""):lower()] == true end
 local function budget_file() return sdir() .. "/proxy_budget.json" end
-local function load_budgets()
-	local b = H.cached_json(budget_file(), function() return { nodes = {}, groups = {} } end)
-	if type(b.nodes) ~= "table" then b.nodes = {} end
-	if type(b.groups) ~= "table" then b.groups = {} end
-	return b
+local function load_budgets(for_write)
+	local loader = for_write and load_json_map or H.cached_json
+	local b = loader(budget_file(), function() return { nodes = {}, groups = {} } end)
+	if for_write then
+		if type(b.nodes) ~= "table" then b.nodes = {} end
+		if type(b.groups) ~= "table" then b.groups = {} end
+		return b
+	end
+	return {
+		nodes = type(b.nodes) == "table" and b.nodes or {},
+		groups = type(b.groups) == "table" and b.groups or {},
+	}
 end
 local function top_host_list(hmap, limit)
 	local arr = {}
@@ -570,7 +638,7 @@ function M.proxyledgerprune(mode)
 	local removed_budgets, bpath = 0, budget_file()
 	local blk = jsonm.lock(bpath, 5)
 	if blk then
-		local b = load_budgets()
+		local b = load_budgets(true)
 		removed_budgets = H.prune_keys(b.groups, stale_g) + H.prune_keys(b.nodes, stale_n)
 		if removed_budgets > 0 then save_json_map(bpath, b) end
 		jsonm.unlock(blk)
@@ -594,7 +662,7 @@ function M.proxybudgetset(payload)
 	if not limit_gb or limit_gb < 0 or limit_gb > 100000 then return err("limit_gb must be 0..100000") end
 	local path = budget_file()
 	local lk = jsonm.lock(path, 5); if not lk then return err("busy") end
-	local b = load_budgets()
+	local b = load_budgets(true)
 	local bucket = (kind == "node") and b.nodes or b.groups
 	bucket[name] = { mult = mult, limit_gb = limit_gb }
 	local saved = save_json_map(path, b); jsonm.unlock(lk)
@@ -720,12 +788,42 @@ function H.honk_group_names(caps)
 		local list = type(D.honk_groups) == "function" and D.honk_groups(caps) or D.honk_groups
 		return collect(list)
 	end
-	local sec = trim(read_all(sdir() .. "/honk_secret.txt") or read_all("/etc/zora/honk_secret.txt") or "")
-	local hdr = sec ~= "" and ("-H " .. shq("Authorization: Bearer " .. sec) .. " ") or ""
-	local raw = H.exec("curl -s --max-time 2 " .. hdr .. "'http://127.0.0.1:9527/api/v1/groups' 2>/dev/null") or ""
-	local doc = raw ~= "" and jsonc.parse(raw) or nil
+	if H.snap and H.snap.honk_groups then return H.snap.honk_groups end
+	local now = os.time()
+	if H.is_daemon() and H.honk_groups_cache and now >= H.honk_groups_cache.ts and (now - H.honk_groups_cache.ts) < 8 then
+		return H.honk_groups_cache.list
+	end
+	local pm = get_proxy()
+	local info = (pm and type(pm.detect) == "function") and pm.detect(false) or nil
+	local api = (type(info) == "table" and type(info.api) == "string" and info.api ~= "") and info.api or "http://127.0.0.1:9527"
+	local sec = (type(info) == "table" and type(info.secret) == "string" and info.secret ~= "") and info.secret
+		or trim(read_all(sdir() .. "/honk_secret.txt") or read_all("/etc/zora/honk_secret.txt") or "")
+	local raw = nil
+	if H.is_real_exec() and H.util and type(H.util.http_request) == "function" then
+		local hdrs = (sec ~= "") and { ["Authorization"] = "Bearer " .. sec } or {}
+		local ok_r, resp, code = pcall(H.util.http_request, "GET", api .. "/api/v1/groups", hdrs, nil, 2)
+		if ok_r and type(resp) == "string" and resp ~= "" then
+			raw = resp
+		elseif not ok_r or (resp == nil and (code == "no_socket" or code == "not_local")) then
+			raw = nil
+		else
+			raw = ""
+		end
+	end
+	if raw == nil then
+		local hdr = sec ~= "" and ("-H " .. shq("Authorization: Bearer " .. sec) .. " ") or ""
+		raw = H.exec("curl -s --max-time 2 " .. hdr .. shq(api .. "/api/v1/groups") .. " 2>/dev/null") or ""
+	end
+	local doc = nil
+	if raw ~= "" then
+		local ok_p, parsed = pcall(jsonc.parse, raw)
+		if ok_p and type(parsed) == "table" then doc = parsed end
+	end
 	local arr = type(doc) == "table" and (type(doc.groups) == "table" and doc.groups or doc) or nil
-	return collect(arr)
+	local res = collect(arr)
+	if H.snap then H.snap.honk_groups = res end
+	if H.is_daemon() and #res > 0 then H.honk_groups_cache = { ts = now, list = res } end
+	return res
 end
 function H.update_autodirect_cfg(sd, def_fn, mutate_fn)
 	local cpath = sd .. "/autodirect.json"
@@ -762,22 +860,22 @@ local function build_autodirectview(caps)
 	end
 
 	local fw = H.cached_json(sd .. "/final_seen.json", function() return { seen = {}, pending = {} } end)
-	fw.seen = type(fw.seen) == "table" and fw.seen or {}
-	fw.pending = type(fw.pending) == "table" and fw.pending or {}
+	local fw_seen = type(fw.seen) == "table" and fw.seen or {}
+	local fw_pending = type(fw.pending) == "table" and fw.pending or {}
 	local ad_st = H.cached_json(sd .. "/autodirect_state.json", function() return { members = {}, rejected = {} } end)
 	local pri_list, pri_set = H.read_priority_lines(sd .. "/autodirect-priority.txt")
 	local st = H.cached_json(D.APPSTAT_FILE or (sd .. "/appstats.json"), empty_tbl)
 
 	local cand_map = {}
-	for target, e in pairs(fw.pending) do
-		if not fw.seen[target] and type(e) == "table" then
+	for target, e in pairs(fw_pending) do
+		if not fw_seen[target] and type(e) == "table" then
 			cand_map[target] = { domain = target, bytes = tonumber(e.b) or 0, hits = tonumber(e.n) or 1, in_priority = H.host_in_priority(target, pri_set) }
 		end
 	end
 	local sg_low = ad_cfg.source_group:lower()
 	local function is_src_group(g) return H.is_final_group(g) or tostring(g or ""):lower() == sg_low end
 	for host, e0 in pairs(st.ph or {}) do
-		if type(e0) == "table" and not fw.seen[host] then
+		if type(e0) == "table" and not fw_seen[host] then
 			local fb = 0
 			if type(e0.g) == "table" then
 				for g, gb in pairs(e0.g) do if is_src_group(g) then fb = fb + (tonumber(gb) or 0) end end
@@ -936,13 +1034,15 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 	filter_mode = H.FLOW_MODES[tostring(filter_mode or "all")] and tostring(filter_mode or "all") or "all"
 	filter_ip = trim(filter_ip or "")
 	local now = (D.now_fn and D.now_fn()) or os.time()
-	local r_ip, prefix = H.get_lan_info(now)
-	local dns_ips, dev_by_ip = H.cached_json(PATHS.DNS_IPS, empty_tbl), H.index_devices("ip")
-	local apps_loaded, apps, all_flows, seen_4t = false, nil, {}, {}
+	local topo = H.get_lan_topo(now)
+	local dns_ips, dev_by_ip = H.cached_json(D.DNS_IPS or PATHS.DNS_IPS, empty_tbl), H.index_devices("ip")
+	local apps_loaded, apps, seen_4t = false, nil, {}
 	local rates, rates_ts = nil, 0
 	if D.flow_rates then rates, rates_ts = D.flow_rates() end
 	local rts = tonumber(rates_ts) or 0
 	local rates_fresh = (type(rates) == "table" and rts > 0 and (now - rts) <= 5 and (rts - now) <= 5)
+	local snap = (type(D.conn_snapshot) == "function") and D.conn_snapshot(now, 2) or nil
+	local dom_memo = {}
 	local function ensure_apps()
 		if not apps_loaded then apps_loaded, apps = true, H.get_apps() end
 		return apps
@@ -952,24 +1052,51 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 		if dom == "" and dip and dip ~= "" and D.ip_alias then dom = D.ip_alias(ensure_apps(), dip) or "" end
 		return dom
 	end
+	local function classify_cached(net, dp, dip, dom)
+		if not D.classify_flow then return "" end
+		local k = net .. "|" .. tostring(dp) .. "|" .. tostring(dip) .. "|" .. tostring(dom)
+		local v = dom_memo[k]
+		if v ~= nil then return v end
+		local r = classify_high(ensure_apps(), net, dp, dip, dom)
+		dom_memo[k] = r
+		return r
+	end
 	local function match_client(sip)
-		if not sip or sip == "" or sip == r_ip then return false, nil end
-		if sip:sub(1, #prefix) == prefix then return true, nil end
+		if not sip or sip == "" then return false, nil end
+		if H.netm and H.netm.is_lan_client_ip then
+			if H.netm.is_lan_client_ip(sip, topo) then return true, nil end
+		else
+			local r_ip = topo and topo.primary_ip or "192.168.1.1"
+			local prefix = topo and topo.primary_prefix or "192.168.1."
+			if sip == r_ip then return false, nil end
+			if sip:sub(1, #prefix) == prefix then return true, nil end
+		end
+		if type(topo) == "table" and type(topo.router_ips) == "table" and topo.router_ips[sip] == true then
+			return false, nil
+		end
 		if D.match_ingress then
 			local ing = D.match_ingress(sip, now)
 			if ing then return true, ing end
 		end
 		return false, nil
 	end
-	local function push_flow(sip, sp, dip, dp, net, dom, ob, node, up, dn, is_dir, is_fin, up_bps, dn_bps, ing)
+	local total_active, filtered = 0, {}
+	local function push_flow(sip, sp, dip, dp, net, dom_raw, ob, node, up, dn, is_dir, is_fin, up_bps, dn_bps, ing)
+		total_active = total_active + 1
+		local pass = filter_mode == "all" or (filter_mode == "proxy" and not is_dir)
+			or (filter_mode == "direct" and is_dir) or (filter_mode == "final" and is_fin)
+		if not pass or (filter_ip ~= "" and sip ~= filter_ip and dip ~= filter_ip) then
+			return
+		end
+		local dom = resolve_dom(dom_raw, dip)
 		local dv = dev_by_ip[sip]
 		local dname = (dv and ((dv.host and dv.host ~= "" and dv.host) or (dv.vendor and dv.vendor ~= "" and dv.vendor))) or (ing and ing.name) or ""
-		all_flows[#all_flows + 1] = {
+		filtered[#filtered + 1] = {
 			src_ip = sip, src_port = sp, dst_ip = dip, dst_port = dp, network = net, domain = dom,
 			outbound = ob, node = node, up = up, dn = dn, bytes = up + dn,
 			up_bps = tonumber(up_bps) or 0, dn_bps = tonumber(dn_bps) or 0,
 			is_direct = is_dir, is_final = is_fin, kind = is_dir and "direct" or "proxy",
-			app = classify_high(ensure_apps(), net, dp, dip, dom),
+			app = classify_cached(net, dp, dip, dom),
 			dev_name = dname,
 			ingress = (ing and ing.ingress) or "",
 			ingress_tag = (ing and ing.tag) or "",
@@ -979,11 +1106,19 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 	if caps.proxy_active then
 		local pm = get_proxy()
 		local honk_seen, hs_dt, hs_loaded = nil, nil, false
-		for _, c in ipairs(pm.fetch_connections(pm.detect(false))) do
+		local use_snap_honk = (caps.proxy_engine == "honk" and type(snap) == "table" and type(snap.honk) == "table")
+		local conns = use_snap_honk and snap.honk or pm.fetch_connections(pm.detect(false))
+		local gnow = nil
+		if use_snap_honk and pm and type(pm.fetch_group_now) == "function" then
+			local ok_g, gn = pcall(pm.fetch_group_now, pm.detect(false))
+			if ok_g and type(gn) == "table" then gnow = gn end
+		end
+		for _, c in ipairs(conns or {}) do
 			local sip = c.src_ip or ""
 			local ok_c, ing = match_client(sip)
 			if ok_c then
-				local net = string.lower(tostring((c.network and c.network ~= "" and c.network) or "tcp"))
+				local net = string.lower(tostring((c.network and c.network ~= "" and c.network)
+					or (c.proto and c.proto ~= "" and c.proto) or "tcp"))
 				local sp, dip, dp = c.src_port or 0, c.dst_ip or "", c.dst_port or 0
 				local k4 = net .. "|" .. sip .. ":" .. tostring(sp) .. ">" .. dip .. ":" .. tostring(dp)
 				seen_4t[k4] = true
@@ -1015,96 +1150,122 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 						end
 					end
 				end
-				push_flow(sip, sp, dip, dp, net, resolve_dom(c.domain or "", dip), c.outbound or "", c.node or "",
-					c.up or 0, c.dn or 0, c.is_direct and true or false, c.is_final and true or false, ubps, dbps, ing)
+				local ob = c.outbound or ""
+				local node = c.node or ""
+				local is_dir, is_fin
+				if use_snap_honk and c.is_direct == nil then
+					local obl = ob:lower()
+					if node == "" and gnow and ob ~= "" and gnow[ob] then node = gnow[ob] end
+					local ndl = node:lower()
+					is_dir = (obl == "direct" or obl == "autodirect" or ndl == "direct" or (obl == "d1rect" and (ndl == "" or ndl == "direct")))
+					if is_dir and ndl == "direct" then node = "" end
+					is_fin = (obl:find("final", 1, true) ~= nil)
+				else
+					is_dir = c.is_direct and true or false
+					is_fin = c.is_final and true or false
+				end
+				push_flow(sip, sp, dip, dp, net, c.domain or "", ob, node,
+					c.up or 0, c.dn or 0, is_dir, is_fin, ubps, dbps, ing)
 			end
 		end
 	end
 
-	local cf = io.open(D.NF_CONNTRACK or "/proc/net/nf_conntrack", "r")
-	if cf then
-		local nf_ct, nf_ct_loaded = nil, false
-		for line in cf:lines() do
-			local proto = line:match("^ipv4%s+%d+%s+(%S+)")
-			if proto == "tcp" or proto == "udp" or proto == "icmp" then
-				local os_, rs_, idx = nil, nil, 0
-				for s in line:gmatch("src=(%d+%.%d+%.%d+%.%d+)") do
-					idx = idx + 1
-					if idx == 1 then os_ = s elseif idx == 2 then rs_ = s; break end
+	local nf_ct, nf_ct_loaded = nil, false
+	local function handle_ct_row(proto, os_, od_, rs_, sp1, dp1, b1, b2)
+		local lan_ip, rem_ip, is_in, ing
+		if os_ and od_ then
+			local ok_o, ing_o = match_client(os_)
+			if ok_o and ((ing_o and H.valid_ingress_peer(od_, topo, type(ing_o) == "table" and ing_o.self_ip or nil)
+				and not (type(ing_o) == "table" and ing_o.is_local_endpoint and H.is_private_or_special(od_)))
+				or (not ing_o and not H.is_private_or_special(od_))) then
+				lan_ip, rem_ip, is_in, ing = os_, od_, false, ing_o
+			elseif rs_ then
+				local ok_r, ing_r = match_client(rs_)
+				if ok_r and ((ing_r and H.valid_ingress_peer(os_, topo, type(ing_r) == "table" and ing_r.self_ip or nil)
+					and not (type(ing_r) == "table" and ing_r.is_local_endpoint and H.is_private_or_special(os_)))
+					or (not ing_r and not H.is_private_or_special(os_))) then
+					lan_ip, rem_ip, is_in, ing = rs_, os_, true, ing_r
 				end
-				local od_ = line:match("dst=(%d+%.%d+%.%d+%.%d+)")
-				local lan_ip, rem_ip, is_in, ing
-				if os_ and od_ then
-					local ok_o, ing_o = match_client(os_)
-					if ok_o and ((ing_o and H.valid_ingress_peer(od_, r_ip, type(ing_o) == "table" and ing_o.self_ip or nil))
-						or (not ing_o and not H.is_private_or_special(od_))) then
-						lan_ip, rem_ip, is_in, ing = os_, od_, false, ing_o
-					elseif rs_ then
-						local ok_r, ing_r = match_client(rs_)
-						if ok_r and ((ing_r and H.valid_ingress_peer(os_, r_ip, type(ing_r) == "table" and ing_r.self_ip or nil))
-							or (not ing_r and not H.is_private_or_special(os_))) then
-							lan_ip, rem_ip, is_in, ing = rs_, os_, true, ing_r
-						end
+			end
+		end
+		if lan_ip and rem_ip and (b1 + b2) > 0 then
+			local lport, rport = is_in and dp1 or sp1, is_in and sp1 or dp1
+			local k4 = proto .. "|" .. lan_ip .. ":" .. tostring(lport) .. ">" .. rem_ip .. ":" .. tostring(rport)
+			if not seen_4t[k4] then
+				seen_4t[k4] = true
+				-- Tunnel<->LAN bytes cross pppoe-wan in reverse: LAN serving a remote WG peer is home WAN upload.
+				local is_ing_lan = (ing ~= nil and H.is_private_or_special(rem_ip))
+				local dir_in = is_in
+				if is_ing_lan then dir_in = not dir_in end
+				local ubps, dbps = 0, 0
+				if rates_fresh then
+					local r = rates[k4]
+					if type(r) == "table" then ubps, dbps = tonumber(r.up_bps) or 0, tonumber(r.dn_bps) or 0 end
+				else
+					if not nf_ct_loaded then
+						nf_ct_loaded = true
+						nf_ct = load_json_map(D.NF_CT or "/tmp/zora-traffic-ct.json", nil_fn)
 					end
-				end
-				if lan_ip and rem_ip then
-					local b1, b2, bi = 0, 0, 0
-					for b in line:gmatch("bytes=(%d+)") do
-						bi = bi + 1
-						if bi == 1 then b1 = tonumber(b) or 0 elseif bi == 2 then b2 = tonumber(b) or 0; break end
-					end
-					if b1 + b2 > 0 then
-						local sp1, dp1 = tonumber(line:match("sport=(%d+)")) or 0, tonumber(line:match("dport=(%d+)")) or 0
-						local lport, rport = is_in and dp1 or sp1, is_in and sp1 or dp1
-						local k4 = proto .. "|" .. lan_ip .. ":" .. tostring(lport) .. ">" .. rem_ip .. ":" .. tostring(rport)
-						if not seen_4t[k4] then
-							seen_4t[k4] = true
-							-- Tunnel<->LAN bytes cross pppoe-wan in reverse: LAN serving a remote WG peer is home WAN upload.
-							local is_ing_lan = (ing ~= nil and H.is_private_or_special(rem_ip))
-							local dir_in = is_in
-							if is_ing_lan then dir_in = not dir_in end
-							local ubps, dbps = 0, 0
-							if rates_fresh then
-								local r = rates[k4]
-								if type(r) == "table" then ubps, dbps = tonumber(r.up_bps) or 0, tonumber(r.dn_bps) or 0 end
-							else
-								if not nf_ct_loaded then
-									nf_ct_loaded = true
-									nf_ct = load_json_map(D.NF_CT or "/tmp/zora-traffic-ct.json", nil_fn)
-								end
-								if type(nf_ct) == "table" then
-									local ct_key = proto .. "|" .. os_ .. ":" .. tostring(sp1) .. ">" .. od_ .. ":" .. tostring(dp1)
-									local old = nf_ct[ct_key]
-									if type(old) == "table" then
-										local old_ts = tonumber(old[3]) or 0
-										local ct_dt = now - old_ts
-										if old_ts > 0 and ct_dt >= 1 and ct_dt <= 60 then
-											local d1 = b1 - (tonumber(old[1]) or 0)
-											local d2 = b2 - (tonumber(old[2]) or 0)
-											local du_ct = dir_in and d2 or d1
-											local dd_ct = dir_in and d1 or d2
-											if du_ct > 0 then ubps = math.floor(du_ct / ct_dt) end
-											if dd_ct > 0 then dbps = math.floor(dd_ct / ct_dt) end
-										end
-									end
-								end
+					if type(nf_ct) == "table" then
+						local ct_key = proto .. "|" .. os_ .. ":" .. tostring(sp1) .. ">" .. od_ .. ":" .. tostring(dp1)
+						local old = nf_ct[ct_key]
+						if type(old) == "table" then
+							local old_ts = tonumber(old[3]) or 0
+							local ct_dt = now - old_ts
+							if old_ts > 0 and ct_dt >= 1 and ct_dt <= 60 then
+								local d1 = b1 - (tonumber(old[1]) or 0)
+								local d2 = b2 - (tonumber(old[2]) or 0)
+								local du_ct = dir_in and d2 or d1
+								local dd_ct = dir_in and d1 or d2
+								if du_ct > 0 then ubps = math.floor(du_ct / ct_dt) end
+								if dd_ct > 0 then dbps = math.floor(dd_ct / ct_dt) end
 							end
-							push_flow(lan_ip, lport, rem_ip, rport, proto, resolve_dom("", rem_ip),
-								is_ing_lan and "LAN" or "direct", "", dir_in and b2 or b1, dir_in and b1 or b2, true, false, ubps, dbps, ing)
+						end
+					end
+				end
+				push_flow(lan_ip, lport, rem_ip, rport, proto, "",
+					is_ing_lan and "LAN" or "direct", "", dir_in and b2 or b1, dir_in and b1 or b2, true, false, ubps, dbps, ing)
+			end
+		end
+	end
+
+	if type(snap) == "table" and type(snap.ct) == "table" then
+		for _, e in ipairs(snap.ct) do
+			if type(e) == "table" and (e.proto == "tcp" or e.proto == "udp" or e.proto == "icmp") then
+				handle_ct_row(e.proto, e.orig_src, e.orig_dst, e.rep_src,
+					tonumber(e.orig_sport) or 0, tonumber(e.orig_dport) or 0,
+					tonumber(e.orig_bytes) or 0, tonumber(e.rep_bytes) or 0)
+			end
+		end
+	else
+		local cf = io.open(D.NF_CONNTRACK or "/proc/net/nf_conntrack", "r")
+		if cf then
+			for line in cf:lines() do
+				local proto = line:match("^ipv4%s+%d+%s+(%S+)")
+				if proto == "tcp" or proto == "udp" or proto == "icmp" then
+					local os_, rs_, idx = nil, nil, 0
+					for s in line:gmatch("src=(%d+%.%d+%.%d+%.%d+)") do
+						idx = idx + 1
+						if idx == 1 then os_ = s elseif idx == 2 then rs_ = s; break end
+					end
+					local od_ = line:match("dst=(%d+%.%d+%.%d+%.%d+)")
+					if os_ and od_ then
+						local b1, b2, bi = 0, 0, 0
+						for b in line:gmatch("bytes=(%d+)") do
+							bi = bi + 1
+							if bi == 1 then b1 = tonumber(b) or 0 elseif bi == 2 then b2 = tonumber(b) or 0; break end
+						end
+						if b1 + b2 > 0 then
+							local sp1, dp1 = tonumber(line:match("sport=(%d+)")) or 0, tonumber(line:match("dport=(%d+)")) or 0
+							handle_ct_row(proto, os_, od_, rs_, sp1, dp1, b1, b2)
 						end
 					end
 				end
 			end
+			cf:close()
 		end
-		cf:close()
 	end
 
-	local filtered = {}
-	for _, r in ipairs(all_flows) do
-		local pass = filter_mode == "all" or (filter_mode == "proxy" and not r.is_direct)
-			or (filter_mode == "direct" and r.is_direct) or (filter_mode == "final" and r.is_final)
-		if pass and (filter_ip == "" or r.src_ip == filter_ip or r.dst_ip == filter_ip) then filtered[#filtered + 1] = r end
-	end
 	table.sort(filtered, function(a, b)
 		local ra = (a.up_bps or 0) + (a.dn_bps or 0)
 		local rb = (b.up_bps or 0) + (b.dn_bps or 0)
@@ -1114,7 +1275,7 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 	return ok({
 		flows = H.take_n(filtered, limit), mode = caps.proxy_active and "4way" or "direct_only",
 		engine = caps.proxy_engine, engine_label = caps.proxy_label,
-		total_active = #all_flows, matched = #filtered,
+		total_active = total_active, matched = #filtered,
 	})
 end
 
@@ -1123,6 +1284,11 @@ function M.liveflows(limit, filter_mode, filter_ip) return build_liveflows(M.cap
 -- ---------- 5. Module #4: WAN Pulse & QoS Telemetry ----------
 
 function H.ubus_iface_status(name)
+	if H.is_real_exec() and H.util and type(H.util.ubus_call) == "function" then
+		local doc, uerr = H.util.ubus_call("network.interface." .. name, "status", {})
+		if type(doc) == "table" then return doc end
+		if uerr ~= "no_ubus" then return nil end
+	end
 	local raw = H.exec("ubus call " .. shq("network.interface." .. name) .. " status 2>/dev/null") or ""
 	if raw == "" then return nil end
 	local ok_, doc = pcall(jsonc.parse, raw)
@@ -1960,8 +2126,9 @@ function M.wanpulseseries(opts)
 	})
 end
 
-local function build_wanpulse(caps)
+local function build_wanpulse(caps, opts)
 	if H.snap and H.snap.wan_pulse then return H.snap.wan_pulse end
+	local skip_mins = (type(opts) == "table" and opts.skip_mins == true)
 	local doc, is_empty = load_wanpulse_doc()
 	if is_empty then doc = M.wanpulse_sample() end
 	local pol = jsonm.load_storage_policy(D.STATE_DIR)
@@ -1993,7 +2160,7 @@ local function build_wanpulse(caps)
 		snap_samples = {}
 		for i = #all_samples - 59, #all_samples do snap_samples[#snap_samples + 1] = all_samples[i] end
 	end
-	local mpts = H.load_wp_mins_merged().pts or {}
+	local mpts = skip_mins and {} or (H.load_wp_mins_merged().pts or {})
 	local min_ts, max_ts = nil, nil
 	local function upd_bounds(t)
 		t = tonumber(t)
@@ -2022,7 +2189,7 @@ local function build_wanpulse(caps)
 	if out.proxy_target == nil then out.proxy_target = "" end
 	out.proxy_active, out.proxy_label, out.qosmate = caps.proxy_active and true or false, caps.proxy_label, caps.qosmate and true or false
 	local res = ok(out)
-	if H.snap then H.snap.wan_pulse = res end
+	if H.snap and not skip_mins then H.snap.wan_pulse = res end
 	return res
 end
 
@@ -2175,7 +2342,7 @@ M.is_info_pseudo_node = is_info_pseudo_node
 M.infer_node_cc = infer_node_cc
 
 local function build_proxymap(caps)
-	local now, wp = os.time(), build_wanpulse(caps)
+	local now, wp = os.time(), build_wanpulse(caps, { skip_mins = true })
 	local wan_ip = tostring(wp.wan_ip or "")
 	local hub_cc, hub_prov, hub_city, hub_isp = H.geo_fields(wan_ip)
 	local latest = type(wp.latest) == "table" and wp.latest or {}
@@ -2389,7 +2556,7 @@ local function build_dnsradar(caps, range, opts)
 
 	-- O(N) top-15 selection avoids sorting up to 4096 entries in Lua
 	local learned_count, top, min_ts, min_idx = 0, {}, nil, 0
-	for ip, e in pairs(H.cached_json(PATHS.DNS_IPS, empty_tbl)) do
+	for ip, e in pairs(H.cached_json(D.DNS_IPS or PATHS.DNS_IPS, empty_tbl)) do
 		learned_count = learned_count + 1
 		if type(e) == "table" then
 			local ts = tonumber(e.t) or 0

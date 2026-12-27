@@ -83,7 +83,7 @@ kill_dnslearn() {
 		[ -r "$_dp" ] || continue
 		_cmd=$({ tr '\0' ' ' < "$_dp"; } 2>/dev/null)
 		case "$_cmd" in
-			*"/usr/sbin/zora-dnslearn"*|*"tcpdump -i $_lan"*"udp src port 53 and ip"*|*"tcpdump -i br-lan"*"udp src port 53 and ip"*)
+			*"/usr/sbin/zora-dnslearn"*|*"tcpdump -i $_lan"*"udp src port 53 and ip"*|*"tcpdump -i br-lan"*"udp src port 53 and ip"*|*"tcpdump -i any"*"udp src port 53"*)
 				_pid=${_dp#/proc/}; kill "${_pid%/cmdline}" 2>/dev/null || true ;;
 		esac
 	done

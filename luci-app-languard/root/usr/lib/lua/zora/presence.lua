@@ -11,6 +11,10 @@ local ok_u, util = pcall(require, "zora.util")
 if not ok_u then util = nil end
 
 local M, D = {}, {}
+do
+	local ok_n, nm = pcall(require, "zora.net")
+	if ok_n and type(nm) == "table" then M._netm = nm end
+end
 local SLOT_SEC, NUM_SLOTS = 900, 96
 local OFFLINE_GRACE_SEC, OFFLINE_MISS_LIMIT, MAX_L2_PROBES = 90, 2, 12
 local MIN_SAMPLE_SEC, MAX_EVENTS, FLUSH_INTERVAL = 10, 300, 900
@@ -146,7 +150,37 @@ local function detect_wan_dev()
 	return "eth1"
 end
 
-local function default_probe_l2_batch(ips)
+function M._get_lan_topo(now)
+	now = tonumber(now) or now_ts()
+	local topo = nil
+	if D.lan_topology ~= nil then
+		local src = (type(D.lan_topology) == "function") and D.lan_topology(now) or D.lan_topology
+		if type(src) == "table" then
+			if type(src.subnets) == "table" and type(src.devs) == "table" then
+				topo = src
+			elseif M._netm and M._netm.build_lan_topology then
+				local list = (type(src.subnets) == "table") and src.subnets or src
+				topo = M._netm.build_lan_topology(list, { ts = now })
+			end
+		end
+	end
+	if not topo and M._netm and M._netm.get_lan_topology then
+		local ok_t, t = pcall(M._netm.get_lan_topology, now)
+		if ok_t and type(t) == "table" and type(t.devs) == "table" and #t.devs > 0 then
+			topo = t
+		end
+	end
+	if not topo then
+		local dev = detect_lan_dev()
+		topo = {
+			v = 2, ts = now, devs = { dev }, dev_set = { [dev] = true },
+			router_ips = {}, primary_dev = dev, subnets = {},
+		}
+	end
+	return topo
+end
+
+local function default_probe_l2_batch(ips, dev_by_ip)
 	local valid, seen = {}, {}
 	for _, ip in ipairs(ips or {}) do
 		if is_valid_ipv4(ip) and not seen[ip] then
@@ -157,19 +191,22 @@ local function default_probe_l2_batch(ips)
 	if #valid == 0 then return {} end
 	local out = "/tmp/zora-arp-probe." .. tostring(nixio.getpid())
 	local qout = shq(out)
-	local lan = detect_lan_dev()
-	local qlan = shq(lan)
+	local topo = M._get_lan_topo()
+	local fallback_dev = clean_dev(type(topo) == "table" and (topo.primary_dev or (type(topo.devs) == "table" and topo.devs[1])) or nil) or "br-lan"
 	local lines = { "rm -f " .. qout }
 	for _, ip in ipairs(valid) do
-		local qip = shq(ip)
-		if lan == "br-lan" then
+		local iface = clean_dev(type(dev_by_ip) == "table" and dev_by_ip[ip] or nil)
+			or clean_dev(M._netm and M._netm.dev_for_ip and M._netm.dev_for_ip(ip, topo) or nil)
+			or fallback_dev
+		local qip, qif = shq(ip), shq(iface)
+		if iface == "br-lan" then
 			lines[#lines + 1] = string.format(
 				"( (arping -q -I br-lan -f -c 2 -w 2 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
 				qip, qip, qip, qout)
 		else
 			lines[#lines + 1] = string.format(
 				"( (arping -q -I %s -f -c 2 -w 2 %s >/dev/null 2>&1 || ping -c 1 -W 1 %s >/dev/null 2>&1) && echo %s >> %s ) &",
-				qlan, qip, qip, qip, qout)
+				qif, qip, qip, qip, qout)
 		end
 	end
 	lines[#lines + 1] = "wait"
@@ -183,10 +220,10 @@ local function default_probe_l2_batch(ips)
 	return alive
 end
 
-local function probe_l2_batch(ips)
+local function probe_l2_batch(ips, dev_by_ip)
 	if type(ips) ~= "table" or #ips == 0 then return {} end
 	local raw
-	if D.probe_l2_batch then raw = D.probe_l2_batch(ips) else raw = default_probe_l2_batch(ips) end
+	if D.probe_l2_batch then raw = D.probe_l2_batch(ips, dev_by_ip) else raw = default_probe_l2_batch(ips, dev_by_ip) end
 	local alive = {}
 	if type(raw) == "table" then
 		for k, v in pairs(raw) do
@@ -198,7 +235,38 @@ local function probe_l2_batch(ips)
 end
 
 local function read_neigh_map()
-	local by_mac, by_ip, raw = {}, {}, ""
+	local by_mac, by_ip, ip_dev = {}, {}, {}
+	local mac_rank, ip_rank = {}, {}
+	local function nud_rank(nud, is_live)
+		if is_live then return 3 end
+		if nud == "STALE" then return 2 end
+		return 1
+	end
+	local function record(mac, ip, nud, dev)
+		local is_live = LIVE_NUD[nud] == true
+		local rank = nud_rank(nud, is_live)
+		local dname = clean_dev(dev)
+		if not by_mac[mac] or rank > (mac_rank[mac] or 0) then
+			mac_rank[mac] = rank
+			by_mac[mac] = { ip = ip, nud = nud, live = is_live, stale = (nud == "STALE"), dev = dname }
+		end
+		if ip ~= "" and (not by_ip[ip] or rank > (ip_rank[ip] or 0)) then
+			ip_rank[ip] = rank
+			by_ip[ip] = mac
+			if dname then ip_dev[ip] = dname end
+		end
+	end
+	local function parse_lines(raw, dev_hint)
+		for line in tostring(raw or ""):gmatch("[^\n]+") do
+			local ip = line:match("^(%d+%.%d+%.%d+%.%d+)%s+")
+			local mac = norm_mac(line:match("lladdr%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)"))
+			if ip and mac then
+				local nud = (line:match("%s+(%S+)%s*$") or ""):upper()
+				local dev = dev_hint or line:match("%sdev%s+(%S+)")
+				record(mac, ip, nud, dev)
+			end
+		end
+	end
 	if D.read_neigh then
 		local r = D.read_neigh()
 		if type(r) == "table" then
@@ -206,28 +274,25 @@ local function read_neigh_map()
 				local mac = norm_mac(k)
 				if mac and type(v) == "table" then
 					local nud, ip = tostring(v.nud or ""):upper(), tostring(v.ip or "")
-					local is_live = LIVE_NUD[nud] == true
-					by_mac[mac] = { ip = ip, nud = nud, live = is_live, stale = (nud == "STALE") }
-					if ip ~= "" and (is_live or not by_ip[ip]) then by_ip[ip] = mac end
+					record(mac, ip, nud, v.dev)
 				end
 			end
-			return by_mac, by_ip
+			return by_mac, by_ip, ip_dev
 		end
-		raw = tostring(r or "")
-	else
-		raw = sys.exec("ip -4 neigh show dev " .. shq(detect_lan_dev()) .. " 2>/dev/null") or ""
+		parse_lines(r, nil)
+		return by_mac, by_ip, ip_dev
 	end
-	for line in raw:gmatch("[^\n]+") do
-		local ip = line:match("^(%d+%.%d+%.%d+%.%d+)%s+")
-		local mac = norm_mac(line:match("lladdr%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)"))
-		if ip and mac then
-			local nud = (line:match("%s+(%S+)%s*$") or ""):upper()
-			local is_live = LIVE_NUD[nud] == true
-			by_mac[mac] = { ip = ip, nud = nud, live = is_live, stale = (nud == "STALE") }
-			if is_live or not by_ip[ip] then by_ip[ip] = mac end
+	local topo = M._get_lan_topo()
+	local devs = (type(topo) == "table" and type(topo.devs) == "table" and #topo.devs > 0) and topo.devs or { detect_lan_dev() }
+	local exec_fn = D.exec or sys.exec
+	for i = 1, #devs do
+		local dev = clean_dev(devs[i])
+		if dev and dev ~= "lo" then
+			local raw = exec_fn("ip -4 neigh show dev " .. shq(dev) .. " 2>/dev/null") or ""
+			parse_lines(raw, dev)
 		end
 	end
-	return by_mac, by_ip
+	return by_mac, by_ip, ip_dev
 end
 
 local function cmp_events(a, b)
@@ -407,7 +472,7 @@ local function sample_unlocked(now)
 	local known = load_json_cached(known_file(), function() return {} end)
 	local live = load_json_cached(live_file(), function() return nil end)
 	local hist = load_hist()
-	local neigh_by_mac, neigh_by_ip = read_neigh_map()
+	local neigh_by_mac, neigh_by_ip, neigh_dev_by_ip = read_neigh_map()
 
 	local dev_by_mac, dev_by_ip = {}, {}
 	for _, dv in ipairs(dev_list) do
@@ -471,11 +536,12 @@ local function sample_unlocked(now)
 		if not seen_now and d.online == true and (now - (tonumber(d.last_seen) or 0)) >= OFFLINE_GRACE_SEC
 			and is_valid_ipv4(ip) and not cand_seen[ip] and #probe_candidates < MAX_L2_PROBES then
 			cand_seen[ip] = true; probe_candidates[#probe_candidates + 1] = ip
+			if neigh and neigh.dev and not neigh_dev_by_ip[ip] then neigh_dev_by_ip[ip] = neigh.dev end
 		end
 		evals[#evals + 1] = { mac = mac, neigh = neigh, d = d, ip = ip, seen_now = seen_now, active_traffic = active_traffic }
 	end
 
-	local l2_alive = (#probe_candidates > 0) and probe_l2_batch(probe_candidates) or {}
+	local l2_alive = (#probe_candidates > 0) and probe_l2_batch(probe_candidates, neigh_dev_by_ip) or {}
 
 	for _, ev in ipairs(evals) do
 		local mac, neigh, d, ip = ev.mac, ev.neigh, ev.d, ev.ip

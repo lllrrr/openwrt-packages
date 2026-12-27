@@ -12,8 +12,8 @@ local ORIG_SYS_EXEC = sys.exec
 local M, D = {}, {}
 local MAX_MANUAL_DOMAINS, HITS_CACHE_TTL, DNSHITS_FLUSH_SEC = 5000, 3, 900
 local MAX_RECENT_HITS, MAX_HOUR_DOMAINS, MAX_HOUR_CLIENTS = 300, 80, 30
-local ATTR_CACHE_MAX = 512
-local _attr_cache = { key = nil, entries = {}, count = 0 }
+local ATTR_CACHE_MAX, QUERY_CACHE_MAX = 512, 2048
+local _attr_cache = { key = nil, entries = {}, count = 0, q_entries = {}, q_count = 0 }
 local HITS_CACHE_FILE, HITS_CURSOR_FILE = "/tmp/zora-dnshits-cache.json", "/tmp/zora-dnshits-cursor.json"
 local MONTHS = { Jan = 1, Feb = 2, Mar = 3, Apr = 4, May = 5, Jun = 6, Jul = 7, Aug = 8, Sep = 9, Oct = 10, Nov = 11, Dec = 12 }
 
@@ -51,6 +51,7 @@ end
 
 local function invalidate_attr_cache()
 	_attr_cache.key, _attr_cache.entries, _attr_cache.count = nil, {}, 0
+	_attr_cache.q_entries, _attr_cache.q_count = {}, 0
 end
 
 local function stat_key_of(path)
@@ -75,6 +76,20 @@ local function dnshits_path() return D.dnshits_file or (sdir() .. "/dnshits.json
 local function dnshits_tmp_path() return D.dnshits_tmp_file or "/tmp/zora-dnshits.json" end
 local function dnshits_cursor_path() return D.dnshits_cursor or HITS_CURSOR_FILE end
 local function feeds_path() return D.feeds_file or (sdir() .. "/feeds.json") end
+
+local function compute_attr_cache_key(sf_ok)
+	local df = domain_file_path()
+	local dsk = stat_key_of(df)
+	if not dsk then return nil end
+	local ff = feeds_path()
+	local ups = sf_ok and (get_dnsmasq_upstream() ~= "" and "1" or "0") or "0"
+	local ac_key = df .. "|" .. dsk .. "|" .. ff .. "|" .. (stat_key_of(ff) or "0:0:0") .. "|" .. (sf_ok and "1" or "0") .. "|" .. ups
+	if _attr_cache.key ~= ac_key then
+		_attr_cache.key, _attr_cache.entries, _attr_cache.count = ac_key, {}, 0
+		_attr_cache.q_entries, _attr_cache.q_count = {}, 0
+	end
+	return ac_key
+end
 
 -- Zero-fork native UCI read in production; respects D.exec or stubbed luci.sys.exec in tests.
 local function uci_get_opt(path)
@@ -195,10 +210,24 @@ load_readonly = function()
 end
 
 local function compute_meta(d, now, skipped_n)
-	local cnt, manual_cnt, feed_cnt, allow_cnt = 0, 0, 0, 0
+	local cnt, manual_cnt, feed_cnt, allow_cnt, feed_counts = 0, 0, 0, 0, {}
 	for _, raw in pairs(d.names or {}) do
 		cnt = cnt + 1
-		if is_feed_raw(raw) then feed_cnt = feed_cnt + 1 else manual_cnt = manual_cnt + 1 end
+		local tr = type(raw)
+		if tr == "string" or tr == "number" then
+			feed_cnt = feed_cnt + 1
+			local fid = tostring(raw)
+			if fid ~= "" then feed_counts[fid] = (feed_counts[fid] or 0) + 1 end
+		elseif tr == "table" then
+			if raw.source == "feed" then feed_cnt = feed_cnt + 1 else manual_cnt = manual_cnt + 1 end
+			local rf = raw.feed
+			if rf ~= nil and rf ~= false then
+				local fid = tostring(rf)
+				if fid ~= "" then feed_counts[fid] = (feed_counts[fid] or 0) + 1 end
+			end
+		else
+			manual_cnt = manual_cnt + 1
+		end
 	end
 	for _ in pairs(d.allow or {}) do allow_cnt = allow_cnt + 1 end
 	local sp_no_ups = count_skipped_parents(d, "")
@@ -208,6 +237,7 @@ local function compute_meta(d, now, skipped_n)
 	return {
 		enabled = (d.enabled ~= false), paused_until = tonumber(d.paused_until) or 0,
 		count = cnt, manual_count = manual_cnt, feed_count = feed_cnt, allow_count = allow_cnt,
+		feed_counts = feed_counts,
 		skipped_parent = sp, skipped_parent_no_ups = sp_no_ups,
 		src_mtime = st and (tonumber(st.mtime) or 0) or 0, src_size = st and (tonumber(st.size) or 0) or 0,
 		src_ino = st and (tonumber(st.ino) or 0) or 0, src_file = df, updated = tonumber(now) or now_ts(),
@@ -225,15 +255,20 @@ function M.load_meta(now)
 	local st = fs.stat(df)
 	if not st then
 		return { enabled = true, paused_until = 0, count = 0, manual_count = 0, feed_count = 0, allow_count = 0,
-			skipped_parent = 0, skipped_parent_no_ups = 0, src_mtime = 0, src_size = 0, src_ino = 0, src_file = df, updated = tonumber(now) or now_ts() }
+			feed_counts = {}, skipped_parent = 0, skipped_parent_no_ups = 0, src_mtime = 0, src_size = 0, src_ino = 0, src_file = df, updated = tonumber(now) or now_ts() }
 	end
 	local mtime, size, ino = tonumber(st.mtime) or 0, tonumber(st.size) or 0, tonumber(st.ino) or 0
 	local meta = jsonm.load_cached(meta_path(), function() return nil end)
 	if type(meta) == "table" and tonumber(meta.src_mtime) == mtime and tonumber(meta.src_size) == size
-		and tonumber(meta.src_ino) == ino and (meta.src_file == nil or meta.src_file == df) and meta.count ~= nil then
+		and tonumber(meta.src_ino) == ino and (meta.src_file == nil or meta.src_file == df)
+		and meta.count ~= nil and type(meta.feed_counts) == "table" then
 		return meta
 	end
-	return save_meta(load_readonly(), now)
+	local d = load_readonly()
+	local fresh = save_meta(d, now)
+	d = nil
+	if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+	return fresh
 end
 
 function M.save(d)
@@ -376,7 +411,8 @@ local function write_servers(f, d, now)
 end
 
 function M.render_hosts(d_in)
-	local path, d_orig, now = hosts_path(), (type(d_in) == "table") and d_in or load_readonly(), now_ts()
+	local loaded_d = (type(d_in) ~= "table")
+	local path, d_orig, now = hosts_path(), loaded_d and load_readonly() or normalize_doc(d_in), now_ts()
 	local d, feat = d_orig, jsonm.load_features and jsonm.load_features(sdir()) or nil
 	if feat and feat.adblock == false then d = { enabled = false, paused_until = 0, names = {}, allow = {} } end
 
@@ -406,6 +442,10 @@ function M.render_hosts(d_in)
 	end
 	invalidate_attr_cache()
 	save_meta(d_orig, now, rendered_sp)
+	if loaded_d then
+		d, d_orig = nil, nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+	end
 	return ok_main or ok_live
 end
 
@@ -492,17 +532,20 @@ function M.adguard_status()
 end
 
 -- ---------- Persistent Hit History & Rule Attribution ----------
-collect_hits_doc = function(now, d_in)
+collect_hits_doc = function(now, d_in, keep_d)
 	now = tonumber(now) or now_ts()
 	local feat = jsonm.load_features and jsonm.load_features(sdir()) or nil
 	if feat and (feat.adblock == false or feat.dns_radar == false) then return 0, d_in end
 	if not dns_logging() then return 0, d_in end
-	local d = d_in
+	local d, loaded_d, meta = d_in, false, nil
 	if type(d) ~= "table" then
-		if not is_active(M.load_meta(now), now) then return 0, nil end
-		d = load_readonly()
+		meta = M.load_meta(now)
+		if not is_active(meta, now) then return 0, nil end
+	else
+		if not is_active(d, now) then return 0, d end
 	end
-	if not is_active(d, now) then return 0, d end
+	local empty_blocklist = (type(d) ~= "table" and meta ~= nil and (tonumber(meta.count) or 0) == 0
+		and ((tonumber(meta.src_size) or 0) > 0 or D.load_json_map == nil))
 
 	local lk = jsonm.lock(dnshits_path(), 2)
 	if not lk then return 0, d end
@@ -531,8 +574,8 @@ collect_hits_doc = function(now, d_in)
 		end
 		local cursor_evicted = (last_line ~= "" and not found_last)
 
-		local feed_names, sf_ok, st = load_feed_names(), is_serversfile_ok(), load_dnshits_store()
-		local skipped_parent = sf_ok and compute_skipped_parents(d, get_dnsmasq_upstream()) or nil
+		local st = load_dnshits_store()
+		local feed_names, sf_ok, ac_key, skipped_parent, init_done = nil, nil, nil, nil, false
 		local n_added, max_seen_ts, newest_recent = 0, 0, {}
 		local newest_line = #lines > 0 and lines[#lines]:sub(1, 160) or last_line
 		local newest_run_count = last_run_count
@@ -545,26 +588,45 @@ collect_hits_doc = function(now, d_in)
 			local line = lines[i]
 			local ts_val = parse_logread_ts(line, 0)
 			if ts_val > max_seen_ts then max_seen_ts = ts_val end
-			if not (cursor_evicted and cur_ts > 0 and ts_val > 0 and ts_val <= cur_ts) then
+			if not empty_blocklist and not (cursor_evicted and cur_ts > 0 and ts_val > 0 and ts_val <= cur_ts) then
 				local dom, ip = line:match("query%[%w+%]%s+(%S+)%s+from%s+([%x:%.]+)")
 				if dom and ip then
 					local ldom = dom:lower():gsub("%.$", "")
-					if not M.match_suffix(d.allow, ldom) then
-						local attr = resolve_block_attr(d, ldom, feed_names, sf_ok, skipped_parent)
-						if attr then
-							local ts = (ts_val > 0) and ts_val or now
-							local hk = tostring(math.floor(ts / 3600))
-							local hb = st.hours[hk]
-							if type(hb) ~= "table" then hb = { total = 0, d = {}, c = {} }; st.hours[hk] = hb end
-							hb.total = (tonumber(hb.total) or 0) + 1
-							hb.d = type(hb.d) == "table" and hb.d or {}; hb.c = type(hb.c) == "table" and hb.c or {}
-							hb.d[ldom] = (tonumber(hb.d[ldom]) or 0) + 1; hb.c[ip] = (tonumber(hb.c[ip]) or 0) + 1
-							newest_recent[#newest_recent + 1] = {
-								ts = ts, domain = ldom, ip = ip, rule = attr.rule, source = attr.source,
-								feed = attr.feed, feed_name = attr.feed_name, blocked_by = attr.blocked_by, mode = attr.mode,
-							}
-							n_added = n_added + 1
+					if not init_done then
+						feed_names, sf_ok, init_done = load_feed_names(), is_serversfile_ok(), true
+						if type(d_in) ~= "table" then ac_key = compute_attr_cache_key(sf_ok) end
+					end
+					local attr, cached = nil, nil
+					if ac_key then cached = _attr_cache.q_entries[ldom] end
+					if cached ~= nil then
+						attr = cached or nil
+					else
+						if type(d) ~= "table" then d = load_readonly(); loaded_d = true end
+						if skipped_parent == nil and sf_ok then skipped_parent = compute_skipped_parents(d, get_dnsmasq_upstream()) end
+						if not M.match_suffix(d.allow, ldom) then
+							attr = resolve_block_attr(d, ldom, feed_names, sf_ok, skipped_parent)
 						end
+						if ac_key then
+							if _attr_cache.q_entries[ldom] == nil then
+								if _attr_cache.q_count >= QUERY_CACHE_MAX then _attr_cache.q_entries, _attr_cache.q_count = {}, 0 end
+								_attr_cache.q_count = _attr_cache.q_count + 1
+							end
+							_attr_cache.q_entries[ldom] = attr or false
+						end
+					end
+					if attr then
+						local ts = (ts_val > 0) and ts_val or now
+						local hk = tostring(math.floor(ts / 3600))
+						local hb = st.hours[hk]
+						if type(hb) ~= "table" then hb = { total = 0, d = {}, c = {} }; st.hours[hk] = hb end
+						hb.total = (tonumber(hb.total) or 0) + 1
+						hb.d = type(hb.d) == "table" and hb.d or {}; hb.c = type(hb.c) == "table" and hb.c or {}
+						hb.d[ldom] = (tonumber(hb.d[ldom]) or 0) + 1; hb.c[ip] = (tonumber(hb.c[ip]) or 0) + 1
+						newest_recent[#newest_recent + 1] = {
+							ts = ts, domain = ldom, ip = ip, rule = attr.rule, source = attr.source,
+							feed = attr.feed, feed_name = attr.feed_name, blocked_by = attr.blocked_by, mode = attr.mode,
+						}
+						n_added = n_added + 1
 					end
 				end
 			end
@@ -597,6 +659,10 @@ collect_hits_doc = function(now, d_in)
 		return n_added
 	end)
 	jsonm.unlock(lk)
+	if loaded_d and not keep_d then
+		d = nil
+		if rawget(_G, "ZORA_DAEMON") then collectgarbage("collect") end
+	end
 	return (ok_c and added or 0), d
 end
 
@@ -670,7 +736,7 @@ function M.hits(limit, range, opts)
 		local cfile = hits_cache_path()
 		local c = jsonm.load_cached(cfile, function() return nil end)
 		fresh_cache = (type(c) == "table" and c.ts and (now - (tonumber(c.ts) or 0)) < HITS_CACHE_TTL)
-		if not fresh_cache then local _; _, d = collect_hits_doc(now, nil); jsonm.save(cfile, { ts = now }) end
+		if not fresh_cache then local _; _, d = collect_hits_doc(now, nil, true); jsonm.save(cfile, { ts = now }) end
 	end
 
 	local st, feed_names, cur_hr = load_dnshits_store(), load_feed_names(), math.floor(now / 3600)
@@ -762,14 +828,7 @@ function M.hits(limit, range, opts)
 		else
 			if sf_ok == nil then
 				sf_ok = is_serversfile_ok()
-				local df = domain_file_path()
-				local dsk = stat_key_of(df)
-				if dsk then
-					local ff = feeds_path()
-					local ups = sf_ok and (get_dnsmasq_upstream() ~= "" and "1" or "0") or "0"
-					ac_key = df .. "|" .. dsk .. "|" .. ff .. "|" .. (stat_key_of(ff) or "0:0:0") .. "|" .. (sf_ok and "1" or "0") .. "|" .. ups
-					if _attr_cache.key ~= ac_key then _attr_cache.key, _attr_cache.entries, _attr_cache.count = ac_key, {}, 0 end
-				end
+				ac_key = compute_attr_cache_key(sf_ok)
 			end
 			local cached = nil
 			if d == nil and ac_key then cached = _attr_cache.entries[dm] end

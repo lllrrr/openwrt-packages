@@ -29,11 +29,15 @@ local RRD = {
 }
 local S = {
 	hist_mem = nil, hist_stat_key = nil, hist_tmp_ts = 0, hist_tmp_dirty = false,
+	live_mem = nil, live_disk_key = nil, live_save_ts = 0, live_dirty = false,
+	conn_snap = nil, oom_cache = nil,
 	honk_ct = nil, nf_ct = nil, wan_ct = nil, mincur = nil, mincur_ts = 0,
 	ct_app_mem = nil, ct_app_ts = 0, ct_save_ts = 0,
 	flow_rates = {}, dest_rates = {}, flow_rates_ts = 0,
 	gw_static = nil, df_cache = nil,
 }
+S.util = util
+S.netm = (pcall(require, "zora.net") and require("zora.net")) or nil
 
 local function is_daemon()
 	return rawget(_G, "ZORA_DAEMON") == true
@@ -58,6 +62,12 @@ local function clear_daemon_caches()
 	S.hist_stat_key = nil
 	S.hist_tmp_ts = 0
 	S.hist_tmp_dirty = false
+	S.live_mem = nil
+	S.live_disk_key = nil
+	S.live_save_ts = 0
+	S.live_dirty = false
+	S.conn_snap = nil
+	S.oom_cache = nil
 	S.honk_ct = nil
 	S.nf_ct = nil
 	S.wan_ct = nil
@@ -101,6 +111,44 @@ local function save_json(path, tbl)
 	if not okw or okc == false or not os.rename(tmp, path) then os.remove(tmp); return false end
 	if jsonm and jsonm.invalidate_cache then jsonm.invalidate_cache(path) end
 	return true
+end
+
+function S.live_disk_key_now()
+	return file_stat_key(D.LIVE_FILE or P.LIVE) or "none"
+end
+
+function S.load_live(default_fn)
+	local path = D.LIVE_FILE or P.LIVE
+	if is_daemon() then
+		local cur_key = file_stat_key(path) or "none"
+		if S.live_mem and S.live_disk_key == cur_key then
+			return S.live_mem
+		end
+		local lv = load_json(path, function() return nil end)
+		if type(lv) == "table" then
+			S.live_mem = lv
+			S.live_disk_key = cur_key
+			S.live_dirty = false
+			return lv
+		end
+		S.live_mem = nil
+		S.live_disk_key = cur_key
+		S.live_dirty = false
+		return default_fn and default_fn() or nil
+	end
+	S.live_mem = nil
+	S.live_disk_key = nil
+	S.live_dirty = false
+	return load_json(path, default_fn or function() return nil end)
+end
+
+function S.split_hp(s)
+	if type(s) ~= "string" or s == "" then return "", 0 end
+	local ip, p = s:match("^%[([^%]]+)%]:(%d+)$")
+	if ip then return ip, tonumber(p) or 0 end
+	ip, p = s:match("^([^:]+):(%d+)$")
+	if ip then return ip, tonumber(p) or 0 end
+	return s, 0
 end
 
 local function with_lock(fn, retry)
@@ -222,9 +270,74 @@ local function norm_ip4(s)
 	return string.format("%d.%d.%d.%d", a, b, c, d), a
 end
 
-local function valid_lan_ip(ip, r_ip)
+function S.is_router_ip(ip, topo)
+	if type(ip) ~= "string" or ip == "" then return false end
+	if type(topo) == "string" then return ip == topo end
+	return type(topo) == "table" and type(topo.router_ips) == "table" and topo.router_ips[ip] == true
+end
+
+function S.is_lan_client(ip, topo)
+	if type(ip) ~= "string" or ip == "" then return false end
+	if S.netm and S.netm.is_lan_client_ip then
+		return S.netm.is_lan_client_ip(ip, topo)
+	end
+	if S.is_router_ip(ip, topo) then return false end
+	local pfx = type(topo) == "table" and topo.primary_prefix or nil
+	return type(pfx) == "string" and pfx ~= "" and ip:sub(1, #pfx) == pfx
+end
+
+function S.get_lan_topo(now)
+	now = now or now_ts()
+	if D.lan_topology ~= nil then
+		local t = (type(D.lan_topology) == "function") and D.lan_topology(now) or D.lan_topology
+		if type(t) == "table" then
+			if type(t.subnets) == "table" and type(t.router_ips) == "table" and type(t.dev_set) == "table" then
+				return t
+			end
+			if S.netm and S.netm.build_lan_topology then
+				return S.netm.build_lan_topology(t, { ts = now, skip_exclude = true })
+			end
+			return t
+		end
+	end
+	if D.lan_prefix ~= nil then
+		local pfx = (type(D.lan_prefix) == "function") and D.lan_prefix() or D.lan_prefix
+		if type(pfx) == "string" and pfx ~= "" then
+			if not pfx:match("%.$") then pfx = pfx .. "." end
+			local r_ip = get_lan_info(now)
+			local ip = (type(r_ip) == "string" and r_ip:sub(1, #pfx) == pfx) and r_ip or (pfx .. "1")
+			if norm_ip4(ip) and S.netm and S.netm.build_lan_topology then
+				return S.netm.build_lan_topology({ { dev = detect_lan_dev(), ip = ip, plen = 24 } }, { ts = now, skip_exclude = true })
+			end
+		end
+	end
+	if S.netm and S.netm.get_lan_topology then
+		local topo = S.netm.get_lan_topology(now)
+		if type(topo) == "table" and type(topo.subnets) == "table" and #topo.subnets > 0 then
+			return topo
+		end
+	end
+	local r_ip, pfx = get_lan_info(now)
+	local dev = detect_lan_dev()
+	local ip = (type(r_ip) == "string" and norm_ip4(r_ip)) or ((pfx or "192.168.1.") .. "1")
+	if S.netm and S.netm.build_lan_topology then
+		return S.netm.build_lan_topology({ { dev = dev, ip = ip, plen = 24 } }, { ts = now, skip_exclude = true })
+	end
+	return {
+		devs = { dev }, dev_set = { [dev] = true }, router_ips = { [ip] = true },
+		primary_dev = dev, primary_ip = ip, primary_prefix = pfx or "192.168.1.", subnets = {},
+	}
+end
+
+local function valid_lan_ip(ip, r_ip_or_topo)
 	local norm, a = norm_ip4(tostring(ip or ""))
-	if not norm or norm == r_ip or a == 0 or a == 127 or a >= 224 then return nil end
+	if not norm or a == 0 or a == 127 or a >= 224 then return nil end
+	if type(r_ip_or_topo) == "table" then
+		if S.is_router_ip(norm, r_ip_or_topo) then return nil end
+		if r_ip_or_topo.primary_ip and norm == r_ip_or_topo.primary_ip then return nil end
+	elseif type(r_ip_or_topo) == "string" and norm == r_ip_or_topo then
+		return nil
+	end
 	return norm
 end
 
@@ -235,15 +348,23 @@ local function norm_mac(m)
 	return m
 end
 
-local function arp_mac_to_ip()
+local function arp_mac_to_ip(topo)
 	local m, f = {}, io.open("/proc/net/arp", "r")
+	local dev_set = (type(topo) == "table" and type(topo.dev_set) == "table" and next(topo.dev_set) ~= nil) and topo.dev_set or nil
 	if f then
 		local first = true
 		for line in f:lines() do
 			if first then first = false
 			else
-				local ip, _, _, mac = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
-				if ip and mac and mac ~= "00:00:00:00:00:00" then m[mac:lower()] = ip end
+				local ip, _, _, mac, _, dev = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
+				if not ip then
+					ip, _, _, mac = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
+				end
+				if ip and mac and mac ~= "00:00:00:00:00:00" then
+					if not dev_set or (dev and dev_set[dev] == true) then
+						m[mac:lower()] = ip
+					end
+				end
 			end
 		end
 		f:close()
@@ -431,29 +552,57 @@ local function rule_schedule_active(r, now)
 end
 
 local function build_limit_nft(cfg, now, capped)
-	local r_ip, lan_dev = get_lan_info(now), detect_lan_dev()
+	local topo = S.get_lan_topo(now)
+	local devs, rips = {}, {}
+	if type(topo) == "table" and type(topo.devs) == "table" then
+		for i = 1, #topo.devs do
+			local d = clean_dev(topo.devs[i])
+			if d then devs[#devs + 1] = d end
+		end
+	end
+	if #devs == 0 then devs[1] = detect_lan_dev() end
+	if type(topo) == "table" and type(topo.router_ips) == "table" then
+		for rip, v in pairs(topo.router_ips) do
+			if v == true and norm_ip4(rip) then rips[#rips + 1] = rip end
+		end
+		table.sort(rips)
+	end
+	if #rips == 0 then
+		local fallback_ip = (type(topo) == "table" and topo.primary_ip) or get_lan_info(now) or "192.168.1.1"
+		rips[1] = fallback_ip
+	end
+	local dev_expr
+	if #devs == 1 then
+		dev_expr = '"' .. devs[1] .. '"'
+	else
+		local q = {}
+		for i = 1, #devs do q[i] = '"' .. devs[i] .. '"' end
+		dev_expr = "{ " .. table.concat(q, ", ") .. " }"
+	end
+	local rip_expr = (#rips == 1) and rips[1] or ("{ " .. table.concat(rips, ", ") .. " }")
+
 	local fwd_lines, in_lines, out_lines, active_cnt = {}, {}, {}, 0
 	for _, r in ipairs(cfg.rules or {}) do
-		local ip = valid_lan_ip(r.ip, r_ip)
+		local ip = valid_lan_ip(r.ip, topo)
 		if ip and rule_schedule_active(r, now) then
 			local up, dn, ct_lim = tonumber(r.up_mbps) or 0, tonumber(r.down_mbps) or 0, tonumber(r.ct_limit) or 0
 			if ct_lim > 0 and capped[ip] then
 				fwd_lines[#fwd_lines + 1] = string.format('\tip saddr %s ct state new counter drop comment "zora-ctcap:%s"', ip, ip)
-				in_lines[#in_lines + 1] = string.format('\tiifname "%s" ip saddr %s ip daddr != %s ct state new counter drop comment "zora-ctcap:%s"', lan_dev, ip, r_ip, ip)
+				in_lines[#in_lines + 1] = string.format('\tiifname %s ip saddr %s ip daddr != %s ct state new counter drop comment "zora-ctcap:%s"', dev_expr, ip, rip_expr, ip)
 				active_cnt = active_cnt + 1
 			end
 			if up > 0 then
 				local kb = math.max(16, math.floor(up * 125))
 				local burst = math.max(64, math.floor(kb / 2))
 				fwd_lines[#fwd_lines + 1] = string.format('\tip saddr %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:up:%s"', ip, kb, burst, ip)
-				in_lines[#in_lines + 1] = string.format('\tiifname "%s" ip saddr %s ip daddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:up:%s"', lan_dev, ip, r_ip, kb, burst, ip)
+				in_lines[#in_lines + 1] = string.format('\tiifname %s ip saddr %s ip daddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:up:%s"', dev_expr, ip, rip_expr, kb, burst, ip)
 				active_cnt = active_cnt + 1
 			end
 			if dn > 0 then
 				local kb = math.max(16, math.floor(dn * 125))
 				local burst = math.max(64, math.floor(kb / 2))
 				fwd_lines[#fwd_lines + 1] = string.format('\tip daddr %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:dn:%s"', ip, kb, burst, ip)
-				out_lines[#out_lines + 1] = string.format('\toifname "%s" ip daddr %s ip saddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:dn:%s"', lan_dev, ip, r_ip, kb, burst, ip)
+				out_lines[#out_lines + 1] = string.format('\toifname %s ip daddr %s ip saddr != %s limit rate over %d kbytes/second burst %d kbytes counter drop comment "zora-lim:dn:%s"', dev_expr, ip, rip_expr, kb, burst, ip)
 				active_cnt = active_cnt + 1
 			end
 		end
@@ -490,7 +639,7 @@ function M.apply_limits(now, force, capped_override)
 	local limit_nft = D.LIMIT_NFT or P.LIMIT_NFT
 	local capped = capped_override
 	if type(capped) ~= "table" then
-		local prev_live = load_json(D.LIVE_FILE or P.LIVE, function() return {} end)
+		local prev_live = S.load_live(function() return {} end)
 		capped = type(prev_live.capped) == "table" and prev_live.capped or {}
 	end
 	local txt, disk = build_limit_nft(load_limits(), now, capped), read_raw(limit_nft)
@@ -522,15 +671,15 @@ local function retain_recent_ct(prev, cur, now)
 	end
 end
 
-function S.is_tracked_ip(ip, r_ip, prefix, now)
-	if not ip or ip == "" or ip == r_ip then return false end
-	if ip:sub(1, #prefix) == prefix then return true end
+function S.is_tracked_ip(ip, topo, now)
+	if not ip or ip == "" or S.is_router_ip(ip, topo) then return false end
+	if S.is_lan_client(ip, topo) then return true end
 	if D.match_ingress and D.match_ingress(ip, now) ~= nil then return true end
 	return false
 end
 
-function S.valid_ingress_peer(peer_ip, r_ip, self_ip)
-	if type(peer_ip) ~= "string" or peer_ip == "" or peer_ip == r_ip then return false end
+function S.valid_ingress_peer(peer_ip, topo, self_ip)
+	if type(peer_ip) ~= "string" or peer_ip == "" or S.is_router_ip(peer_ip, topo) then return false end
 	if self_ip and self_ip ~= "" and peer_ip == self_ip then return false end
 	local a, b = peer_ip:match("^(%d+)%.(%d+)%.")
 	a, b = tonumber(a), tonumber(b)
@@ -541,12 +690,12 @@ end
 function M.poll(now, honk_doc)
 	return with_lock(function()
 		local daemon = is_daemon()
-		if not daemon then S.hist_mem = nil end
+		if not daemon then S.hist_mem = nil; S.conn_snap = nil end
 		now = now or os.time()
 		local save_ct = (not daemon) or S.ct_save_ts == 0 or (now - S.ct_save_ts) >= 15 or now < S.ct_save_ts
-		local r_ip, prefix = get_lan_info(now)
-		local mac2ip = arp_mac_to_ip()
-		local live = load_json(D.LIVE_FILE or P.LIVE, function() return { ts = 0, bps = {}, capped = {} } end)
+		local topo = S.get_lan_topo(now)
+		local mac2ip = arp_mac_to_ip(topo)
+		local live = S.load_live(function() return { ts = 0, bps = {}, capped = {} } end)
 		local ring = (type(live) == "table" and type(live.ring) == "table") and live.ring or {}
 		local capped = type(live.capped) == "table" and live.capped or {}
 		local gap = (live.ts and live.ts > 0) and (now - live.ts) or 999999
@@ -556,8 +705,10 @@ function M.poll(now, honk_doc)
 		if not in_warmup then warmup_start = 0 end
 
 		local delta, flow_rates, dest_rates = {}, {}, {}
+		local snap_honk = (daemon and type(honk_doc) == "table") and {} or nil
+		local snap_ct = daemon and {} or nil
 		local function add_d(ip, du, dd, pu, pd)
-			if not S.is_tracked_ip(ip, r_ip, prefix, now) or du + dd + pu + pd <= 0 then return end
+			if not S.is_tracked_ip(ip, topo, now) or du + dd + pu + pd <= 0 then return end
 			local d = delta[ip]; if not d then d = { 0, 0, 0, 0 }; delta[ip] = d end
 			d[1], d[2], d[3], d[4] = d[1] + du, d[2] + dd, d[3] + pu, d[4] + pd
 		end
@@ -580,6 +731,23 @@ function M.poll(now, honk_doc)
 				local id = c.id; if not id then return end
 				local up, dn = tonumber(c.upload_bytes or 0) or 0, tonumber(c.download_bytes or 0) or 0
 				cur_h[id] = { up, dn, now }
+				local src_s, dst_s = tostring(c.src or ""), tostring(c.dst or "")
+				local net_s = string.lower(tostring((c.network and c.network ~= "" and c.network) or def_net or "tcp"))
+				if snap_honk and #snap_honk < 500 then
+					local sip, sp = S.split_hp(src_s)
+					if sip == "" and c.src_mac then sip = mac2ip[tostring(c.src_mac):lower()] or "" end
+					local dip, dp = S.split_hp(dst_s)
+					snap_honk[#snap_honk + 1] = {
+						id = tostring(id),
+						src_ip = sip, src_port = sp,
+						dst_ip = dip, dst_port = dp,
+						domain = tostring(c.domain or ""),
+						outbound = tostring(c.outbound or ""),
+						chain = (type(c.chain) == "table") and c.chain or nil,
+						proto = net_s,
+						up = up, dn = dn,
+					}
+				end
 				if h_cold or in_warmup then return end
 				local old = prev_h and prev_h[id]
 				local du, dd = up - (old and tonumber(old[1]) or 0), dn - (old and tonumber(old[2]) or 0)
@@ -588,9 +756,7 @@ function M.poll(now, honk_doc)
 				local ubps, dbps = math.floor(du / dt), math.floor(dd / dt)
 				local r_rec = { up_bps = ubps, dn_bps = dbps, ts = now }
 				flow_rates["id:" .. tostring(id)] = r_rec
-				local src_s, dst_s = tostring(c.src or ""), tostring(c.dst or "")
 				if src_s ~= "" and dst_s ~= "" then
-					local net_s = string.lower(tostring((c.network and c.network ~= "" and c.network) or def_net or "tcp"))
 					flow_rates[net_s .. "|" .. src_s .. ">" .. dst_s] = r_rec
 				end
 				local is_proxy = is_honk_proxy(c); if is_proxy == nil then return end
@@ -646,24 +812,28 @@ function M.poll(now, honk_doc)
 					end
 					if os_ and od_ then
 						local ip, is_in, wan_flip
-						if os_ ~= r_ip then
-							if os_:sub(1, #prefix) == prefix then
+						if not S.is_router_ip(os_, topo) then
+							if S.is_lan_client(os_, topo) then
 								if not is_private_or_special(od_) then ip, is_in = os_, false end
 							elseif D.match_ingress then
 								local ing = D.match_ingress(os_, now)
-								if ing and S.valid_ingress_peer(od_, r_ip, type(ing) == "table" and ing.self_ip or nil) then
-									-- Tunnel<->LAN bytes cross pppoe-wan in reverse: LAN serving a remote WG peer is home WAN upload.
-									ip, is_in, wan_flip = os_, false, is_private_or_special(od_)
+								if ing and S.valid_ingress_peer(od_, topo, type(ing) == "table" and ing.self_ip or nil) then
+									-- Tunnel<->LAN bytes cross pppoe-wan in reverse; skip when peer is physically on home LAN (zero WAN bytes).
+									if not (type(ing) == "table" and ing.is_local_endpoint and is_private_or_special(od_)) then
+										ip, is_in, wan_flip = os_, false, is_private_or_special(od_)
+									end
 								end
 							end
 						end
-						if not ip and rs_ and rs_ ~= r_ip then
-							if rs_:sub(1, #prefix) == prefix then
+						if not ip and rs_ and not S.is_router_ip(rs_, topo) then
+							if S.is_lan_client(rs_, topo) then
 								if not is_private_or_special(os_) then ip, is_in = rs_, true end
 							elseif D.match_ingress then
 								local ing = D.match_ingress(rs_, now)
-								if ing and S.valid_ingress_peer(os_, r_ip, type(ing) == "table" and ing.self_ip or nil) then
-									ip, is_in, wan_flip = rs_, true, is_private_or_special(os_)
+								if ing and S.valid_ingress_peer(os_, topo, type(ing) == "table" and ing.self_ip or nil) then
+									if not (type(ing) == "table" and ing.is_local_endpoint and is_private_or_special(os_)) then
+										ip, is_in, wan_flip = rs_, true, is_private_or_special(os_)
+									end
 								end
 							end
 						end
@@ -676,6 +846,15 @@ function M.poll(now, honk_doc)
 							local sp1, dp1 = line:match("sport=(%d+)") or "0", line:match("dport=(%d+)") or "0"
 							local key = proto .. "|" .. os_ .. ":" .. sp1 .. ">" .. od_ .. ":" .. dp1
 							cur_ct[key] = { b1, b2, now }
+							if snap_ct and #snap_ct < 500 and (b1 + b2) > 0 then
+								snap_ct[#snap_ct + 1] = {
+									proto = proto,
+									orig_src = os_, orig_dst = od_,
+									orig_sport = tonumber(sp1) or 0, orig_dport = tonumber(dp1) or 0,
+									rep_src = rs_,
+									orig_bytes = b1, rep_bytes = b2,
+								}
+							end
 							if not ct_cold and not in_warmup then
 								local old = prev_ct and prev_ct[key]
 								local d1, d2 = b1 - (old and tonumber(old[1]) or 0), b2 - (old and tonumber(old[2]) or 0)
@@ -875,9 +1054,40 @@ function M.poll(now, honk_doc)
 		S.flow_rates = flow_rates
 		S.dest_rates = dest_rates
 		S.flow_rates_ts = now
-		save_json(D.LIVE_FILE or P.LIVE, { ts = now, dt = dt, warmup_ts = warmup_start, bps = bps, conns = conns, capped = capped, ring = ring })
+		local new_live = { ts = now, dt = dt, warmup_ts = warmup_start, bps = bps, conns = conns, capped = capped, ring = ring }
+		local live_path = D.LIVE_FILE or P.LIVE
+		if daemon then
+			S.conn_snap = { ts = now, honk = snap_honk, ct = snap_ct }
+			S.live_mem = new_live
+			S.live_dirty = true
+			if day_rollover or cap_changed or S.live_save_ts == 0 or (now - S.live_save_ts) >= 5 or now < S.live_save_ts then
+				if save_json(live_path, new_live) then
+					S.live_disk_key = S.live_disk_key_now()
+					S.live_save_ts = now
+					S.live_dirty = false
+				end
+			end
+		else
+			S.conn_snap = nil
+			S.live_mem = nil
+			S.live_disk_key = nil
+			S.live_dirty = false
+			save_json(live_path, new_live)
+		end
 		return true
 	end)
+end
+
+function M.get_conn_snapshot(now, max_age)
+	if not is_daemon() then return nil end
+	local snap = S.conn_snap
+	if type(snap) ~= "table" or not tonumber(snap.ts) then return nil end
+	local ts = tonumber(now) or now_ts()
+	local lim = tonumber(max_age) or 2
+	if math.abs(ts - snap.ts) <= lim then
+		return snap
+	end
+	return nil
 end
 
 function M.get_flow_rates()
@@ -938,8 +1148,15 @@ function M.flush(now)
 			if need_ckpt then mdoc.last_flush, mdoc.dirty, m_tmp_dirty = now, false, true end
 			if m_tmp_dirty then save_json(mtmp_path, mdoc) end
 			if need_ckpt then save_json(mfile_path, mdoc) end
+			if daemon and S.live_dirty and S.live_mem then
+				if save_json(D.LIVE_FILE or P.LIVE, S.live_mem) then
+					S.live_disk_key = S.live_disk_key_now()
+					S.live_save_ts = now
+					S.live_dirty = false
+				end
+			end
 		end, true)
-	elseif daemon and S.hist_tmp_dirty and S.hist_mem then
+	elseif daemon and ((S.hist_tmp_dirty and S.hist_mem) or (S.live_dirty and S.live_mem)) then
 		with_lock(function()
 			if S.hist_tmp_dirty and S.hist_mem then
 				local hist_tmp_path = D.HIST_TMP or P.HIST_TMP
@@ -949,11 +1166,86 @@ function M.flush(now)
 					S.hist_tmp_dirty = false
 				end
 			end
+			if S.live_dirty and S.live_mem then
+				if save_json(D.LIVE_FILE or P.LIVE, S.live_mem) then
+					S.live_disk_key = S.live_disk_key_now()
+					S.live_save_ts = now
+					S.live_dirty = false
+				end
+			end
 		end, true)
 	end
 	M.apply_limits(now, false)
 	if M.check_alerts then pcall(M.check_alerts, now) end
 	return true
+end
+
+function M.shutdown_flush(now)
+	now = tonumber(now) or now_ts()
+	local need_flush = false
+	local ok_tmp = with_lock(function()
+		local live_path = D.LIVE_FILE or P.LIVE
+		local hist_tmp_path = D.HIST_TMP or P.HIST_TMP
+		local mcur_path = D.MINCUR_TMP or RRD.MINCUR_TMP
+		local honk_ct_path = D.HONK_CT or P.HONK_CT
+		local nf_ct_path = D.NF_CT or P.NF_CT
+		local wan_ct_path = D.WAN_CT or P.WAN_CT
+		local ct_app_path = D.CT_APP or P.CT_APP
+
+		if S.live_mem ~= nil then
+			if save_json(live_path, S.live_mem) then
+				S.live_disk_key = S.live_disk_key_now()
+				S.live_save_ts = now
+				S.live_dirty = false
+			end
+		end
+		if S.hist_mem ~= nil then
+			if S.hist_mem.dirty == true or S.hist_tmp_dirty then need_flush = true end
+			if save_json(hist_tmp_path, S.hist_mem) then
+				S.hist_stat_key = hist_disk_key()
+				S.hist_tmp_ts = now
+				S.hist_tmp_dirty = false
+			end
+		end
+		if S.mincur ~= nil then
+			local msum = (tonumber(S.mincur.dd) or 0) + (tonumber(S.mincur.du) or 0) + (tonumber(S.mincur.pd) or 0) + (tonumber(S.mincur.pu) or 0)
+			if msum > 0 then need_flush = true end
+			if save_json(mcur_path, S.mincur) then S.mincur_ts = now end
+		end
+		if S.honk_ct ~= nil then save_json(honk_ct_path, S.honk_ct) end
+		if S.nf_ct ~= nil then save_json(nf_ct_path, S.nf_ct) end
+		if S.wan_ct ~= nil then save_json(wan_ct_path, S.wan_ct) end
+		if S.honk_ct ~= nil or S.nf_ct ~= nil or S.wan_ct ~= nil then S.ct_save_ts = now end
+		if S.ct_app_mem ~= nil and next(S.ct_app_mem) ~= nil then
+			if save_json(ct_app_path, S.ct_app_mem) then S.ct_app_ts = now end
+		end
+		return true
+	end, true)
+	if need_flush then
+		pcall(M.flush, now)
+		-- Ensure dirty history is also committed to flash even if M.flush hit its 50s throttle window.
+		if S.hist_mem ~= nil and S.hist_mem.dirty == true then
+			with_lock(function()
+				if S.hist_mem ~= nil and S.hist_mem.dirty == true then
+					S.hist_mem.dirty = false
+					if save_json(D.HIST_FILE or P.HIST_FILE, S.hist_mem) then
+						if save_json(D.HIST_TMP or P.HIST_TMP, S.hist_mem) and is_daemon() then
+							S.hist_stat_key = hist_disk_key()
+							S.hist_tmp_ts = now
+							S.hist_tmp_dirty = false
+						end
+						local fts = D.FLUSH_TS_FILE or P.FLUSH_TS
+						local tmp = fts .. "." .. tostring(nixio.getpid()) .. ".tmp"
+						local f = io.open(tmp, "w")
+						if f then f:write(tostring(now)); f:close(); os.rename(tmp, fts) end
+					else
+						S.hist_mem.dirty = true
+					end
+				end
+			end, true)
+		end
+	end
+	return ok_tmp == true
 end
 
 function M.pop_ct_app()
@@ -1036,7 +1328,7 @@ function M.series(args, start_ts_arg, end_ts_arg, max_points_arg)
 	elseif span == "all" then s_ts, e_ts = 0, now
 	else span = "3m"; s_ts, e_ts = now - 180, now end
 
-	local live = load_json(D.LIVE_FILE or P.LIVE, function() return {} end)
+	local live = S.load_live(function() return {} end)
 	local ring = (type(live) == "table" and type(live.ring) == "table") and live.ring or {}
 	local ring_min_ts = nil
 	for i = 1, #ring do
@@ -1273,7 +1565,7 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 	start_at, end_at = tostring(start_at or ""), tostring(end_at or "")
 	local s_ts, e_ts = tonumber(start_ts) or (start_at ~= "" and tonumber(start_at) or nil), tonumber(end_ts) or (end_at ~= "" and tonumber(end_at) or nil)
 	local now = now_ts()
-	local live = load_json(D.LIVE_FILE or P.LIVE, function() return { ts = 0, bps = {}, conns = {}, capped = {} } end)
+	local live = S.load_live(function() return { ts = 0, bps = {}, conns = {}, capped = {} } end)
 	if not is_daemon() then S.hist_mem = nil end
 	local hist, lcfg = load_hist(), load_limits()
 
@@ -1440,7 +1732,9 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 	end
 	for ip in pairs(rule_by_ip) do all_ips[ip] = true end
 
-	local _, lan_pfx = get_lan_info(now)
+	local topo = S.get_lan_topo(now)
+	local lan_dev = (type(topo) == "table" and topo.primary_dev) or detect_lan_dev()
+	local lan_devs = (type(topo) == "table" and type(topo.devs) == "table" and #topo.devs > 0) and topo.devs or { lan_dev }
 	local rows, tot_du, tot_dd, tot_pu, tot_pd, tot_du_bps, tot_dd_bps, tot_pu_bps, tot_pd_bps, active_hosts = {}, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for ip in pairs(all_ips) do
 		local a = agg_dev[ip] or { 0, 0, 0, 0 }
@@ -1453,7 +1747,7 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 		tot_du_bps, tot_dd_bps, tot_pu_bps, tot_pd_bps = tot_du_bps + du_b, tot_dd_bps + dd_b, tot_pu_bps + pu_b, tot_pd_bps + pd_b
 		local raw_mac = (dev and dev.mac and dev.mac ~= "" and dev.mac) or (r and r.mac and r.mac ~= "" and r.mac) or ip_to_mac[ip] or ""
 		local mac = norm_mac(raw_mac) or raw_mac
-		local ing = ((mac == "" or (lan_pfx and ip:sub(1, #lan_pfx) ~= lan_pfx)) and D.match_ingress) and D.match_ingress(ip, now) or nil
+		local ing = ((not S.is_lan_client(ip, topo)) and D.match_ingress) and D.match_ingress(ip, now) or nil
 		local is_online = (dev and dev.online == true) or ((up_bps + dn_bps) > 0)
 			or (ing ~= nil and (ing.online == true or c_cnt > 0))
 		if is_online then active_hosts = active_hosts + 1 end
@@ -1475,7 +1769,7 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 
 	return {
 		success = true, range = range, day = day_sel, start_at = start_at, end_at = end_at, start_ts = s_ts, end_ts = e_ts,
-		ts = now, sample_ts = live.ts or 0, wan_dev = detect_wan_dev(), lan_dev = detect_lan_dev(),
+		ts = now, sample_ts = live.ts or 0, wan_dev = detect_wan_dev(), lan_dev = lan_dev, lan_devs = lan_devs,
 		summary = {
 			up_bps = tot_du_bps + tot_pu_bps, dn_bps = tot_dd_bps + tot_pd_bps,
 			direct_up_bps = tot_du_bps, direct_dn_bps = tot_dd_bps, proxy_up_bps = tot_pu_bps, proxy_dn_bps = tot_pd_bps,
@@ -1508,7 +1802,7 @@ function M.devicetraffic(ip, day)
 	local today, now_hour = os.date("%Y-%m-%d", now), os.date("%H", now)
 	if not is_daemon() then S.hist_mem = nil end
 	local hist = load_hist()
-	local live = load_json(D.LIVE_FILE or P.LIVE, function() return nil end)
+	local live = S.load_live(function() return nil end)
 	local has_live = type(live) == "table" and ((tonumber(live.ts) or 0) > 0
 		or (type(live.bps) == "table" and live.bps[norm_ip] ~= nil) or (type(live.conns) == "table" and live.conns[norm_ip] ~= nil))
 
@@ -1566,8 +1860,17 @@ end
 
 local function clear_capped(ip)
 	with_lock(function()
-		local live = load_json(P.LIVE, function() return nil end)
-		if live and type(live.capped) == "table" and live.capped[ip] then live.capped[ip] = nil; save_json(P.LIVE, live) end
+		local live_path = D.LIVE_FILE or P.LIVE
+		local live = S.load_live(function() return nil end)
+		if live and type(live.capped) == "table" and live.capped[ip] then
+			live.capped[ip] = nil
+			if save_json(live_path, live) and is_daemon() then
+				S.live_mem = live
+				S.live_disk_key = S.live_disk_key_now()
+				S.live_save_ts = now_ts()
+				S.live_dirty = false
+			end
+		end
 	end, true)
 end
 
@@ -1585,7 +1888,7 @@ end
 
 function M.limitset(ip, mac, up_mbps, down_mbps, ct_limit, days, start, stop_, enabled, note)
 	local now = os.time()
-	ip = valid_lan_ip(ip, get_lan_info(now))
+	ip = valid_lan_ip(ip, S.get_lan_topo(now))
 	if not ip then return D.err("invalid LAN IP") end
 	local up, dn, ct_raw = parse_nonneg_finite(up_mbps, 0), parse_nonneg_finite(down_mbps, 0), parse_nonneg_finite(ct_limit, 0)
 	if not up or not dn or not ct_raw then return D.err("up_mbps, down_mbps and ct_limit must be finite non-negative numbers") end
@@ -2450,8 +2753,66 @@ local function geo_parse_wan(ip)
 	return isp, { city = city, province = prov, isp = isp, cc = cc }
 end
 
+function S.uci_get(path)
+	local u = S.util
+	if u and type(u.uci_get_path) == "function" then
+		local ok_g, v = pcall(u.uci_get_path, path, sys.exec)
+		if ok_g then return trim(v or "") end
+	end
+	return trim(sys.exec("uci -q get " .. shq(path) .. " 2>/dev/null") or "")
+end
+
+function S.find_proc_name(name, fallback_cmd)
+	local u = S.util
+	if u and type(u.proc_find) == "function" then
+		local ok_p, pids = pcall(u.proc_find, function(_, cmdline, comm)
+			if comm == name then return true end
+			local argv0 = (cmdline or ""):match("^([^%z]+)") or ""
+			local base = argv0:match("([^/]+)$") or argv0
+			return base == name
+		end)
+		if ok_p and type(pids) == "table" then
+			if #pids > 0 then
+				table.sort(pids)
+				return tostring(pids[1])
+			end
+			return ""
+		end
+	end
+	return trim(sys.exec(fallback_cmd .. " 2>/dev/null") or "")
+end
+
+function S.find_proc_cmd(substr, fallback_cmd)
+	local u = S.util
+	if u and type(u.proc_find) == "function" then
+		local ok_p, pids = pcall(u.proc_find, function(_, cmdline, comm)
+			local cl = (cmdline or ""):gsub("%z", " ")
+			return cl:find(substr, 1, true) ~= nil or (comm or ""):find(substr, 1, true) ~= nil
+		end)
+		if ok_p and type(pids) == "table" then
+			if #pids > 0 then
+				table.sort(pids)
+				return tostring(pids[1])
+			end
+			return ""
+		end
+	end
+	return trim(sys.exec(fallback_cmd .. " 2>/dev/null") or "")
+end
+
+function S.check_zorawatch()
+	local u = S.util
+	if u and type(u.pid_alive) == "function" then
+		local raw = read_raw("/var/run/zora-watch.pid")
+		local p = raw and raw:match("^%s*(%d+)") or nil
+		if p and u.pid_alive(tonumber(p)) then return p end
+		return ""
+	end
+	return trim(sys.exec("p=$(awk '{print $1}' /var/run/zora-watch.pid 2>/dev/null); [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo \"$p\"") or "")
+end
+
 function M.syshealth()
-	local now = os.time()
+	local now = now_ts()
 	local ct_count, ct_max = read_num("/proc/sys/net/netfilter/nf_conntrack_count") or 0, read_num("/proc/sys/net/netfilter/nf_conntrack_max") or 262144
 	local ct_drop, ct_early, ct_insfail, sf = 0, 0, 0, io.open("/proc/net/stat/nf_conntrack", "r")
 	if sf then
@@ -2480,8 +2841,12 @@ function M.syshealth()
 	local up_s = tonumber((read_raw("/proc/uptime") or "0"):match("^(%d+)")) or 0
 	local gws = get_gw_static()
 	local cpu_pct, temp_c, storage = read_cpu_pct(now, l1, gws.cpu_cores), read_temp_c(), read_storage(now)
-	local lan_dev = detect_lan_dev()
-	local l_ip, l_mac = get_lan_info(now) or "", (read_trimmed_file("/sys/class/net/" .. lan_dev .. "/address") or ""):upper()
+	local topo = S.get_lan_topo(now)
+	local lan_dev = (type(topo) == "table" and topo.primary_dev) or detect_lan_dev()
+	local lan_devs = (type(topo) == "table" and type(topo.devs) == "table" and #topo.devs > 0) and topo.devs or { lan_dev }
+	local lan_subnets = (S.netm and S.netm.lan_cidrs) and S.netm.lan_cidrs(topo) or {}
+	local l_ip = (type(topo) == "table" and topo.primary_ip) or get_lan_info(now) or ""
+	local l_mac = (read_trimmed_file("/sys/class/net/" .. lan_dev .. "/address") or ""):upper()
 
 	local wp, wp_fresh = load_wan_pulse(now)
 	local wan_dev, wan_up = detect_wan_dev(wp), false
@@ -2491,19 +2856,38 @@ function M.syshealth()
 	end
 	if not wan_up and wp_fresh and wp.wan_up == true then wan_up = true end
 
-	local wan_ip = (wp_fresh and type(wp.wan_ip) == "string" and wp.wan_ip ~= "") and wp.wan_ip
-		or (wan_dev ~= "" and ((sys.exec("ip -4 addr show dev " .. shq(wan_dev) .. " 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or "") or "")
+	local wan_ip = (wp_fresh and type(wp.wan_ip) == "string" and wp.wan_ip ~= "") and wp.wan_ip or ""
+	if wan_ip == "" and wan_dev ~= "" then
+		if S.util and type(S.util.iface_ipv4) == "function" then
+			local ok_i, wip = pcall(S.util.iface_ipv4, wan_dev)
+			if ok_i and type(wip) == "string" and wip ~= "" then wan_ip = wip end
+		end
+		if wan_ip == "" then
+			wan_ip = (sys.exec("ip -4 addr show dev " .. shq(wan_dev) .. " 2>/dev/null") or ""):match("inet%s+(%d+%.%d+%.%d+%.%d+)") or ""
+		end
+	end
 	local wan_ip6 = (wp and type(wp.wan_ip6) == "string") and wp.wan_ip6 or ""
 	local wan_isp, wan_loc = geo_parse_wan(wan_ip)
 	local latest = (wp and type(wp.latest) == "table") and wp.latest or nil
 
 	local oom_cnt, oom_last = 0, ""
-	for line in (sys.exec("dmesg 2>/dev/null | grep -i 'Killed process' | tail -n 5") or ""):gmatch("[^\n]+") do
-		oom_cnt, oom_last = oom_cnt + 1, line:sub(1, 140)
+	if is_daemon() and type(S.oom_cache) == "table" and (now - (S.oom_cache.ts or 0)) < 60 and now >= (S.oom_cache.ts or 0) then
+		oom_cnt, oom_last = S.oom_cache.cnt or 0, S.oom_cache.last or ""
+	else
+		for line in (sys.exec("dmesg 2>/dev/null | grep -i 'Killed process' | tail -n 5") or ""):gmatch("[^\n]+") do
+			oom_cnt, oom_last = oom_cnt + 1, line:sub(1, 140)
+		end
+		if is_daemon() then
+			S.oom_cache = { ts = now, cnt = oom_cnt, last = oom_last }
+		end
 	end
 
+	local function run_check(check_cmd)
+		if type(check_cmd) == "function" then return trim(check_cmd() or "") end
+		return trim(sys.exec(check_cmd .. " 2>/dev/null") or "")
+	end
 	local function svc(id, label, check_cmd)
-		local p = trim(sys.exec(check_cmd .. " 2>/dev/null") or "")
+		local p = run_check(check_cmd)
 		local up = (p ~= "")
 		return { id = id, name = id, label = label, ok = up, installed = true, optional = false, state = up and "running" or "down", detail = (up and p or "stopped") }
 	end
@@ -2511,7 +2895,7 @@ function M.syshealth()
 		if not installed then
 			return { id = id, name = name, label = label, ok = true, installed = false, optional = true, state = "not_installed", detail = "未安装（可选）" }
 		end
-		local p = trim(sys.exec(check_cmd .. " 2>/dev/null") or "")
+		local p = run_check(check_cmd)
 		local up = (p ~= "")
 		return { id = id, name = name, label = label, ok = up, installed = true, optional = true, state = up and "running" or "down", detail = up and p or "stopped" }
 	end
@@ -2541,17 +2925,30 @@ function M.syshealth()
 	else
 		qos_svc = { id = "qosmate", name = "qosmate", label = "QoSmate (HFSC+CAKE)", ok = false, installed = true, optional = true, state = "down", detail = "inactive" }
 	end
-	local wg0_present = (fs.access("/sys/class/net/wg0") ~= nil) or (trim(sys.exec("uci -q get network.wg0 2>/dev/null") or "") ~= "")
+	local wg0_present = (fs.access("/sys/class/net/wg0") ~= nil) or (S.uci_get("network.wg0") ~= "")
 	local has_wg_kernel = wg0_present and ((fs.access("/sys/module/wireguard") ~= nil) or (fs.access("/usr/bin/wg") ~= nil))
 	local has_wg_go = (fs.access("/etc/init.d/wg-go") ~= nil) or (fs.access("/usr/bin/wireguard-go") ~= nil) or (fs.access("/etc/wg-home/wg0.conf") ~= nil)
 	local has_wg_sb = (fs.access("/etc/wg-home/config.json") ~= nil) or (fs.access("/etc/init.d/wg-home") ~= nil)
 	local wg_installed, wg_label, wg_check = false, "WireGuard", ""
 	if has_wg_kernel and (fs.access("/var/run/wireguard/wg0.sock") == nil) and ((fs.access("/sys/module/wireguard") ~= nil) or not has_wg_go) then
-		wg_installed, wg_label, wg_check = true, "WireGuard (kernel)", "[ -d /sys/class/net/wg0 ] && echo wg0"
+		wg_installed, wg_label = true, "WireGuard (kernel)"
+		wg_check = function()
+			local st = fs.stat("/sys/class/net/wg0")
+			return (st and st.type == "dir") and "wg0" or ""
+		end
 	elseif has_wg_go then
-		wg_installed, wg_label, wg_check = true, "WireGuard (wireguard-go)", "p=$(pgrep -f wireguard-go | head -n1); if [ -n \"$p\" ]; then echo \"$p\"; elif [ -d /sys/class/net/wg0 ]; then echo wg0; fi"
+		wg_installed, wg_label = true, "WireGuard (wireguard-go)"
+		wg_check = function()
+			local p = S.find_proc_cmd("wireguard-go", "pgrep -f wireguard-go | head -n1")
+			if p ~= "" then return p end
+			local st = fs.stat("/sys/class/net/wg0")
+			return (st and st.type == "dir") and "wg0" or ""
+		end
 	elseif has_wg_sb then
-		wg_installed, wg_label, wg_check = true, "WireGuard (sing-box)", "pgrep -f 'wg-home/config.json' | head -n1"
+		wg_installed, wg_label = true, "WireGuard (sing-box)"
+		wg_check = function()
+			return S.find_proc_cmd("wg-home/config.json", "pgrep -f 'wg-home/config.json' | head -n1")
+		end
 	end
 	local lucky_installed = (fs.access("/etc/init.d/lucky") ~= nil) or (fs.access("/usr/bin/lucky") ~= nil) or (fs.access("/usr/sbin/lucky") ~= nil)
 	local st = load_json(D.STUN_CACHE or P.STUN_CACHE, function() return nil end)
@@ -2559,13 +2956,17 @@ function M.syshealth()
 	local function resolve_br_ports(dev)
 		if not dev or dev == "" then return {} end
 		local it = fs.dir("/sys/class/net/" .. dev .. "/brif")
+		if not it then
+			local base = dev:match("^(.+)%.%d+$")
+			if base and base ~= "" then it = fs.dir("/sys/class/net/" .. base .. "/brif") end
+		end
 		if not it then return {} end
 		local ports = {}
 		for p in it do if p ~= "." and p ~= ".." then ports[#ports + 1] = p end end
 		table.sort(ports)
 		return ports
 	end
-	local wan_phys = trim(sys.exec("uci -q get network.wan.device 2>/dev/null") or "")
+	local wan_phys = S.uci_get("network.wan.device")
 	if wan_phys == "" or wan_phys:sub(1, 1) == "@" then wan_phys = wan_dev end
 	local wan_br = resolve_br_ports(wan_phys)
 	if #wan_br > 0 then wan_phys = wan_br[1] end
@@ -2588,7 +2989,7 @@ function M.syshealth()
 		gateway = {
 			hostname = gws.hostname, model = gws.model, arch = gws.arch, cpu_model = gws.cpu_model, cpu_cores = gws.cpu_cores,
 			openwrt_ver = gws.openwrt_ver, kernel = gws.kernel, cpu_pct = cpu_pct, temp_c = temp_c, uptime_s = up_s,
-			storage = storage, lan_dev = lan_dev, lan_phys = lan_phys, lan_ip = l_ip, lan_mac = l_mac,
+			storage = storage, lan_dev = lan_dev, lan_devs = lan_devs, lan_subnets = lan_subnets, lan_phys = lan_phys, lan_ip = l_ip, lan_mac = l_mac,
 			wan_dev = wan_dev, wan_phys = wan_phys, wan_up = wan_up, wan_ip = wan_ip, wan_ip6 = wan_ip6,
 			wan_isp = wan_isp, wan_loc = wan_loc, wan_latency_ms = latest and (latest.cn_ms or latest.proxy_ms or latest.dns_ms) or nil,
 			wan_loss_pct = wp and tonumber(wp.loss_pct) or nil,
@@ -2600,9 +3001,9 @@ function M.syshealth()
 			honk_svc,
 			qos_svc,
 			opt_svc("wghome", "wg-home", wg_label, wg_installed, wg_check),
-			opt_svc("lucky", "lucky", "Lucky", lucky_installed, "pidof lucky"),
-			svc("dnsmasq", "Dnsmasq", "pidof dnsmasq"),
-			svc("zorawatch", "Zora Watcher", "p=$(awk '{print $1}' /var/run/zora-watch.pid 2>/dev/null); [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo \"$p\""),
+			opt_svc("lucky", "lucky", "Lucky", lucky_installed, function() return S.find_proc_name("lucky", "pidof lucky") end),
+			svc("dnsmasq", "Dnsmasq", function() return S.find_proc_name("dnsmasq", "pidof dnsmasq") end),
+			svc("zorawatch", "Zora Watcher", S.check_zorawatch),
 		},
 		qos = {
 			active = qos_ok,

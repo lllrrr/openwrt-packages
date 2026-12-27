@@ -3363,6 +3363,8 @@ html[data-zora-mode="dark"] .zora-nt-channel, html[data-darkmode="true"] .zora-n
 .zora-cal-hours-lbl { font-size: var(--fs-xs); color: var(--ink-muted); }
 .zora-cal-hr-sel { height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--hairline-strong); background: var(--surface-well); color: var(--ink-primary); font-size: var(--fs-xs); outline: none; }
 .zora-cal-hr-sel:focus { border-color: var(--accent); }
+.zora-cal-hours .zora-cselect-wrap { flex-shrink: 0; }
+.zora-cal-hours .zora-cselect-trigger.is-pill { height: 28px; min-height: 28px; padding: 0 7px 0 9px; gap: 4px; font-family: var(--font-mono); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .zora-cal-summary { font-size: var(--fs-xs); color: var(--ink-secondary); }
 .zora-cal-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 @media (max-width: 560px) {

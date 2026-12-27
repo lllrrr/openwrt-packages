@@ -408,6 +408,18 @@ msgstr "启用配置多个端口映射或端口范围。禁用则为单端口模
 msgid "Enable Wake-on-LAN"
 msgstr "启用网络唤醒 (WoL)"
 
+msgid "Enable DDNS"
+msgstr "启用动态域名服务"
+
+msgid "Enable FRP Tunnels"
+msgstr "启用 FRP 隧道"
+
+msgid "Enable FRP Server"
+msgstr "启用 FRP 服务器"
+
+msgid "Use Save & Apply to switch this feature on or off. Individual settings are kept."
+msgstr "点「保存并应用」使开关生效。各条配置及其启用状态会保留。"
+
 msgid "enabled"
 msgstr "启用"
 

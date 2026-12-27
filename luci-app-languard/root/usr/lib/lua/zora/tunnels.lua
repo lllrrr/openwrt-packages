@@ -1,13 +1,15 @@
 -- zora/tunnels.lua — Extensible multi-tunnel & ingress provider registry (Lua 5.1)
 local M = { providers = {}, order = {} }
-local S = { wg = nil, exec = nil, fs = nil, probes = nil, ing_cache = nil, mock_ingress = nil }
+local S = { wg = nil, exec = nil, fs = nil, probes = nil, ing_cache = nil, mock_ingress = nil, snap_cache = nil, snap_cache_ts = 0 }
 local ok_fs, nixio_fs = pcall(require, "nixio.fs"); if not ok_fs then nixio_fs = nil end
 local ok_json, jsonc = pcall(require, "luci.jsonc"); if not ok_json then jsonc = nil end
 local ok_net, netm = pcall(require, "zora.net"); if not ok_net then netm = nil end
+local ok_u, util = pcall(require, "zora.util"); if not ok_u then util = nil end
 local ts_cache = { ts = 0, data = nil }
+local SNAP_CACHE_TTL = 5
 
 local trim, exec_cmd, exists, any_exists, read_file, list_dir
-local proc_running, uci_get, parse_json, mk, ipv4_to_int, cidr_match
+local proc_running, uci_get, parse_json, mk, ipv4_to_int, cidr_match, endpoint_is_local
 local probe_wireguard, probe_tailscale, probe_zerotier, probe_socks_http, probe_https_proxy
 
 trim = function(s) return type(s) == "string" and (s:match("^%s*(.-)%s*$") or "") or "" end
@@ -33,6 +35,29 @@ cidr_match = function(ip, cidr)
 	if bits > 32 then return false end
 	local size = 2 ^ (32 - bits)
 	return math.floor(a / size) == math.floor(b / size)
+end
+
+endpoint_is_local = function(ep)
+	if type(ep) ~= "string" or ep == "" then return false end
+	local host = ep:match("^%[([^%]]+)%]")
+	if not host then
+		host = ep:match("^(%d+%.%d+%.%d+%.%d+):%d+$") or ep:match("^(%d+%.%d+%.%d+%.%d+)$") or ep
+	end
+	local a, b, c, d = host:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if a then
+		a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+		if a > 255 or b > 255 or c > 255 or d > 255 then return false end
+		return a == 10 or a == 127
+			or (a == 192 and b == 168)
+			or (a == 172 and b >= 16 and b <= 31)
+			or (a == 100 and b >= 64 and b <= 127)
+			or (a == 169 and b == 254)
+	end
+	local low = host:lower():gsub("%%.*$", "")
+	if low:find(":", 1, true) then
+		return low == "::1" or low:match("^fe[89ab]") ~= nil or low:match("^f[cd]") ~= nil
+	end
+	return false
 end
 
 exec_cmd = function(cmd)
@@ -78,11 +103,24 @@ end
 
 proc_running = function(name)
 	if S.probes and type(S.probes.proc_running) == "function" then return S.probes.proc_running(name) == true end
+	if type(S.exec) ~= "function" and util and type(util.proc_find) == "function" then
+		local ok_p, pids = pcall(util.proc_find, function(_, cmd, comm)
+			if comm == name then return true end
+			if type(cmd) ~= "string" or cmd == "" then return false end
+			local a0 = cmd:match("^([^%z%s]+)") or ""
+			return (a0:match("([^/]+)$") or a0) == name
+		end)
+		if ok_p and type(pids) == "table" then return #pids > 0 end
+	end
 	return exec_cmd("pidof " .. name):match("%d+") ~= nil
 end
 
 uci_get = function(key)
 	if S.probes and type(S.probes.uci_get) == "function" then return trim(S.probes.uci_get(key) or "") end
+	if type(S.exec) ~= "function" and util and type(util.uci_get_path) == "function" then
+		local ok_g, v, uerr = pcall(util.uci_get_path, key)
+		if ok_g and uerr ~= "no_uci" then return trim(v or "") end
+	end
 	return trim(exec_cmd("uci -q get " .. key))
 end
 
@@ -238,12 +276,19 @@ probe_https_proxy = function()
 	return mk("https_proxy", "proxy_inbound", "HTTPS / Reverse Proxy", false, e)
 end
 
+function M.invalidate_cache()
+	S.snap_cache = nil
+	S.snap_cache_ts = 0
+	S.ing_cache = nil
+end
+
 function M.setup(opts)
 	opts = opts or {}
 	S = {
 		wg = opts.wg, exec = opts.exec, fs = opts.fs, probes = opts.probes,
 		ing_cache = nil,
 		mock_ingress = opts.ingress_entries or opts.mock_ingress,
+		snap_cache = nil, snap_cache_ts = 0,
 	}
 	ts_cache = { ts = 0, data = nil }
 end
@@ -319,11 +364,13 @@ function M.ingress_entries(now)
 					local p = wd.peers[i]
 					if type(p) == "table" then
 						local pname = (type(p.name) == "string" and trim(p.name)) or ""
+						local local_ep = endpoint_is_local(p.endpoint)
 						local function mk_peer(pip)
 							return {
 								ingress = "wg", tag = "WG", name = pname,
 								online = (p.online == true), iface = wg_if,
 								self_ip = find_self_ip(pip, "wg"),
+								is_local_endpoint = local_ep,
 							}
 						end
 						if type(p.tunnel_ip) == "string" and p.tunnel_ip:match("^%d+%.%d+%.%d+%.%d+$") then
@@ -357,6 +404,7 @@ function M.ingress_entries(now)
 							ingress = "tailscale", tag = "TS", name = pname,
 							online = (p.Online == true), iface = "tailscale0",
 							self_ip = find_self_ip(tip, "tailscale"),
+							is_local_endpoint = false,
 						}
 					end
 				end
@@ -375,7 +423,14 @@ function M.match_ingress(ip, now)
 	local subs = entries.subnets
 	local p = type(entries.peers) == "table" and entries.peers[ip] or nil
 	if type(p) == "table" then
-		if type(p.self_ip) == "string" and p.self_ip ~= "" then return p end
+		if type(p.self_ip) == "string" and p.self_ip ~= "" then
+			if type(p.is_local_endpoint) == "boolean" then return p end
+			return {
+				ingress = p.ingress or "", tag = p.tag or "", name = p.name or "",
+				online = p.online == true, iface = p.iface or "", self_ip = p.self_ip,
+				is_local_endpoint = (p.is_local_endpoint == true),
+			}
+		end
 		local self_ip = ""
 		if type(subs) == "table" then
 			for i = 1, #subs do
@@ -386,10 +441,11 @@ function M.match_ingress(ip, now)
 				end
 			end
 		end
-		if p.self_ip == self_ip then return p end
+		if p.self_ip == self_ip and type(p.is_local_endpoint) == "boolean" then return p end
 		return {
 			ingress = p.ingress or "", tag = p.tag or "", name = p.name or "",
 			online = p.online == true, iface = p.iface or "", self_ip = self_ip,
+			is_local_endpoint = (p.is_local_endpoint == true),
 		}
 	end
 	if type(subs) == "table" then
@@ -399,6 +455,7 @@ function M.match_ingress(ip, now)
 				return {
 					ingress = sub.ingress or "", tag = sub.tag or "", name = "",
 					online = false, iface = sub.iface or "", self_ip = sub.self_ip or "",
+					is_local_endpoint = false,
 				}
 			end
 		end
@@ -410,10 +467,18 @@ function M.register(id, fn)
 	if type(id) ~= "string" or id == "" or type(fn) ~= "function" then return false end
 	if not M.providers[id] then M.order[#M.order + 1] = id end
 	M.providers[id] = fn
+	M.invalidate_cache()
 	return true
 end
 
-function M.snapshot()
+function M.snapshot(force)
+	local daemon = rawget(_G, "ZORA_DAEMON") == true
+	if force == true then M.invalidate_cache() end
+	local now = daemon and os.time() or nil
+	if daemon and not force and S.snap_cache ~= nil and S.snap_cache_ts
+		and now >= S.snap_cache_ts and (now - S.snap_cache_ts) < SNAP_CACHE_TTL then
+		return S.snap_cache
+	end
 	local list, installed, active = {}, 0, 0
 	for i = 1, #M.order do
 		local id = M.order[i]
@@ -425,7 +490,12 @@ function M.snapshot()
 		if p.running then active = active + 1 end
 		list[#list + 1] = p
 	end
-	return { success = true, running = true, providers = list, summary = { installed = installed, active = active } }
+	local snap = { success = true, running = true, providers = list, summary = { installed = installed, active = active } }
+	if daemon then
+		S.snap_cache = snap
+		S.snap_cache_ts = os.time()
+	end
+	return snap
 end
 
 function M.active_ids()

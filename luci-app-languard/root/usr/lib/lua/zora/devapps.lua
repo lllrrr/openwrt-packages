@@ -8,14 +8,41 @@ if not ok_jm then jsonm = nil end
 local ok_u, util = pcall(require, "zora.util")
 if not ok_u then util = nil end
 
-local M, D = {}, {}
+local M, D, S = {}, {}, {
+	doc_mem = nil, doc_disk_key = nil, doc_dirty = false, doc_save_ts = 0,
+	dests_mem = nil, dests_disk_key = nil, dests_dirty = false, dests_save_ts = 0,
+	TMP_FLUSH_INTERVAL = 30,
+}
+S.fs = (pcall(require, "nixio.fs") and require("nixio.fs")) or nil
 local MIN_ACTIVE_BYTES, CKPT_INTERVAL, KEEP_DAYS = 6144, 900, 7
 local ACTIVE_NOW_SEC, MAX_HOSTS_LINE = 90, 50
 local MAX_DESTS_PER_APP, KEEP_TOP_DESTS, DEST_RECENT_SEC = 24, 20, 300
 local MAX_DEST_IPS, MAX_DEST_DEVS, MAX_GLOBAL_DESTS = 6, 80, 60
 local DEST_ACTIVE_SEC, MAX_META_LIST = 30, 30
 
-function M.setup(deps) D = deps or {} end
+function S.is_daemon()
+	return rawget(_G, "ZORA_DAEMON") == true
+end
+
+function S.clear_caches()
+	S.doc_mem = nil
+	S.doc_disk_key = nil
+	S.doc_dirty = false
+	S.doc_save_ts = 0
+	S.dests_mem = nil
+	S.dests_disk_key = nil
+	S.dests_dirty = false
+	S.dests_save_ts = 0
+end
+
+function S.file_stat_key(path)
+	if not S.fs or type(S.fs.stat) ~= "function" then return nil end
+	local st = S.fs.stat(path)
+	if not st then return nil end
+	return tostring(tonumber(st.mtime) or 0) .. ":" .. tostring(tonumber(st.size) or 0) .. ":" .. tostring(tonumber(st.ino) or 0)
+end
+
+function M.setup(deps) D = deps or {}; S.clear_caches() end
 
 local function jm() return D.jsonm or jsonm or require "zora.json" end
 local function now_ts() if D.now_fn then return D.now_fn() end return os.time() end
@@ -25,6 +52,21 @@ local function dests_path() return D.DESTS_TMP or D.DEVAPPS_DESTS_TMP or "/tmp/z
 local function ckpt_path() return D.DEVAPPS_FILE or "/etc/zora/devapps.json" end
 local function appstat_path() return D.APPSTAT_FILE or "/etc/zora/appstats.json" end
 local function known_path() return D.KNOWN_FILE or "/etc/zora/known_devices.json" end
+
+function S.doc_disk_key_now()
+	if not S.fs or type(S.fs.stat) ~= "function" then return nil end
+	local tk = S.file_stat_key(tmp_path())
+	if tk then return "t:" .. tk end
+	local fk = S.file_stat_key(ckpt_path())
+	if fk then return "f:" .. fk end
+	return "none"
+end
+
+function S.dests_disk_key_now()
+	if not S.fs or type(S.fs.stat) ~= "function" then return nil end
+	local dk = S.file_stat_key(dests_path())
+	return dk and ("d:" .. dk) or "none"
+end
 
 local function parse_hm(str)
 	if type(str) ~= "string" then return nil end
@@ -149,6 +191,25 @@ local function norm_mac(m)
 end
 
 local function load_doc()
+	if S.is_daemon() then
+		local cur_key = S.doc_disk_key_now()
+		if cur_key ~= nil and S.doc_mem and S.doc_disk_key == cur_key then
+			return S.doc_mem
+		end
+		local j = jm()
+		local doc = j.load(tmp_path(), function() return nil end)
+		if type(doc) ~= "table" or type(doc.days) ~= "table" then doc = j.load(ckpt_path(), function() return nil end) end
+		if type(doc) ~= "table" or type(doc.days) ~= "table" then doc = { last_ckpt = 0, days = {}, _min = { key = "", devs = {} } } end
+		if type(doc._min) ~= "table" then doc._min = { key = "", devs = {} } end
+		if type(doc._min.devs) ~= "table" then doc._min.devs = {} end
+		S.doc_mem = doc
+		S.doc_disk_key = cur_key
+		S.doc_dirty = false
+		return doc
+	end
+	S.doc_mem = nil
+	S.doc_disk_key = nil
+	S.doc_dirty = false
 	local j = jm()
 	local doc = j.load(tmp_path(), function() return nil end)
 	if type(doc) ~= "table" or type(doc.days) ~= "table" then doc = j.load(ckpt_path(), function() return nil end) end
@@ -158,10 +219,70 @@ local function load_doc()
 	return doc
 end
 
-local function save_doc(doc, flush_ckpt)
+local function save_doc(doc, flush_ckpt, now, force_tmp)
+	if S.is_daemon() then
+		local ts = tonumber(now) or now_ts()
+		S.doc_mem = doc
+		S.doc_dirty = true
+		local need_tmp = force_tmp or flush_ckpt or S.doc_save_ts == 0
+			or (ts - S.doc_save_ts) >= S.TMP_FLUSH_INTERVAL or ts < S.doc_save_ts
+		if need_tmp then
+			local j = jm()
+			if flush_ckpt then j.save(ckpt_path(), doc) end
+			if j.save(tmp_path(), doc) ~= false then
+				S.doc_disk_key = S.doc_disk_key_now()
+				S.doc_save_ts = ts
+				S.doc_dirty = false
+			end
+		end
+		return
+	end
 	local j = jm()
 	if flush_ckpt then j.save(ckpt_path(), doc) end
 	j.save(tmp_path(), doc)
+end
+
+function S.load_dests()
+	if S.is_daemon() then
+		local cur_key = S.dests_disk_key_now()
+		if cur_key ~= nil and S.dests_mem and S.dests_disk_key == cur_key then
+			return S.dests_mem
+		end
+		local ddoc = jm().load(dests_path(), function() return nil end)
+		if type(ddoc) == "table" then
+			S.dests_mem = ddoc
+			S.dests_disk_key = cur_key
+			S.dests_dirty = false
+			return ddoc
+		end
+		S.dests_mem = nil
+		S.dests_disk_key = cur_key
+		S.dests_dirty = false
+		return nil
+	end
+	S.dests_mem = nil
+	S.dests_disk_key = nil
+	S.dests_dirty = false
+	return jm().load(dests_path(), function() return nil end)
+end
+
+function S.save_dests(ddoc, now, force_tmp)
+	if S.is_daemon() then
+		local ts = tonumber(now) or now_ts()
+		S.dests_mem = ddoc
+		S.dests_dirty = true
+		local need_tmp = force_tmp or S.dests_save_ts == 0
+			or (ts - S.dests_save_ts) >= S.TMP_FLUSH_INTERVAL or ts < S.dests_save_ts
+		if need_tmp then
+			if jm().save(dests_path(), ddoc) ~= false then
+				S.dests_disk_key = S.dests_disk_key_now()
+				S.dests_save_ts = ts
+				S.dests_dirty = false
+			end
+		end
+		return
+	end
+	jm().save(dests_path(), ddoc)
 end
 
 local function load_names_norm()
@@ -401,18 +522,25 @@ local function prune_dest_devs(devs)
 	for i = 1, #list - MAX_DEST_DEVS do devs[list[i].ip] = nil end
 end
 
-local function record_dests(now, entries)
+local function record_dests(now, entries, force_flush)
 	local has_any = false
 	for _, e in ipairs(entries) do
 		if type(e) == "table" and (tonumber(e.bytes) or 0) > 0 and trim(e.app) ~= "" and trim(e.ip) ~= "" and norm_dest_entry(e.host, e.dst_ip) then
 			has_any = true; break
 		end
 	end
-	if not has_any then return 0 end
+	if not has_any then
+		if S.is_daemon() and S.dests_dirty and S.dests_mem
+			and (force_flush or (now - S.dests_save_ts) >= S.TMP_FLUSH_INTERVAL or now < S.dests_save_ts) then
+			S.save_dests(S.dests_mem, now, true)
+		end
+		return 0
+	end
 
-	local j, day = jm(), os.date("%Y-%m-%d", now)
-	local ddoc = j.load(dests_path(), function() return nil end)
-	if type(ddoc) ~= "table" or ddoc.day ~= day or type(ddoc.devs) ~= "table" then
+	local day = os.date("%Y-%m-%d", now)
+	local ddoc = S.load_dests()
+	local day_rollover = (type(ddoc) ~= "table" or ddoc.day ~= day or type(ddoc.devs) ~= "table")
+	if day_rollover then
 		ddoc = { v = 1, day = day, updated = now, devs = {} }
 	end
 	local touched_apps, count = {}, 0
@@ -452,7 +580,7 @@ local function record_dests(now, entries)
 	for _, epmap in pairs(touched_apps) do prune_app_dests(epmap, now) end
 	prune_dest_devs(ddoc.devs)
 	ddoc.v, ddoc.day, ddoc.updated = 1, day, now
-	j.save(dests_path(), ddoc)
+	S.save_dests(ddoc, now, force_flush or day_rollover)
 	return count
 end
 
@@ -532,8 +660,8 @@ local function record_batch_unlocked(now, entries)
 	prune_days(doc.days, now)
 	local do_ckpt = (now - (tonumber(doc.last_ckpt) or 0)) >= CKPT_INTERVAL
 	if do_ckpt then doc.last_ckpt = now end
-	save_doc(doc, do_ckpt)
-	record_dests(now, entries)
+	save_doc(doc, do_ckpt, now, false)
+	record_dests(now, entries, do_ckpt)
 	return recorded
 end
 
@@ -606,7 +734,7 @@ function M.reclassify_dest(target_app, host, ip)
 
 	local lk_d = j.lock(dests_path(), 2)
 	local ok_d, err_d = pcall(function()
-		local ddoc = j.load(dests_path(), function() return nil end)
+		local ddoc = S.load_dests()
 		if type(ddoc) ~= "table" or type(ddoc.devs) ~= "table" then return end
 		ddoc_day = type(ddoc.day) == "string" and ddoc.day or ""
 		for dev_ip, amap in pairs(ddoc.devs) do
@@ -689,10 +817,15 @@ function M.reclassify_dest(target_app, host, ip)
 				end
 			end
 		end
-		if moved_cnt > 0 then ddoc.updated = now_ts(); j.save(dests_path(), ddoc) end
+		if moved_cnt > 0 then
+			local ts_now = now_ts()
+			ddoc.updated = ts_now
+			S.save_dests(ddoc, ts_now, true)
+		end
 	end)
 	if lk_d then j.unlock(lk_d) end
 	if not ok_d then
+		S.dests_mem = nil; S.dests_disk_key = nil; S.dests_dirty = false
 		return {
 			moved = 0, bytes = 0, up_bytes = 0, dn_bytes = 0,
 			dd_bytes = 0, du_bytes = 0, pd_bytes = 0, pu_bytes = 0,
@@ -843,7 +976,7 @@ function M.reclassify_dest(target_app, host, ip)
 		end
 
 		local lk_t = j.lock(tmp_path(), 2)
-		pcall(function()
+		local ok_t = pcall(function()
 			local doc = load_doc()
 			local day = (ddoc_day ~= "" and type(doc.days[ddoc_day]) == "table") and ddoc_day or os.date("%Y-%m-%d", now_ts())
 			local day_map = doc.days and doc.days[day]
@@ -923,8 +1056,9 @@ function M.reclassify_dest(target_app, host, ip)
 					end
 				end
 			end
-			if dev_dirty then j.save(tmp_path(), doc) end
+			if dev_dirty then save_doc(doc, false, now_ts(), true) end
 		end)
+		if not ok_t then S.doc_mem = nil; S.doc_disk_key = nil; S.doc_dirty = false end
 		if lk_t then j.unlock(lk_t) end
 	end
 
@@ -1274,7 +1408,7 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 		end
 	end
 
-	local ddoc = jm().load(dests_path(), function() return nil end)
+	local ddoc = S.load_dests()
 	local devs_map = (type(ddoc) == "table" and ddoc.day == today and type(ddoc.devs) == "table") and ddoc.devs or {}
 	local app_lc, endpoints_out, devices_out, total_direct, total_proxy, total_up, total_dn = cname:lower(), {}, {}, 0, 0, 0, 0
 	local total_dd, total_du, total_pd, total_pu = 0, 0, 0, 0
@@ -1654,12 +1788,55 @@ function M.apply_storage_policy()
 		local doc = load_doc()
 		if type(doc) == "table" and type(doc.days) == "table" then
 			prune_days(doc.days, now_ts())
-			save_doc(doc, true)
+			save_doc(doc, true, now_ts(), true)
 		end
 		return true
 	end)
+	if not ok_run then S.clear_caches() end
 	if lk and j and j.unlock then j.unlock(lk) end
 	return ok_run and res ~= false
+end
+
+function M.shutdown_flush(now)
+	local ts = tonumber(now) or now_ts()
+	local j = jm()
+	local ok_all = true
+	if S.doc_mem ~= nil then
+		local overdue = (ts - (tonumber(S.doc_mem.last_ckpt) or 0)) >= CKPT_INTERVAL
+		if S.doc_dirty or overdue then
+			local lk = j and j.lock and j.lock(tmp_path(), 2) or nil
+			local ok_r = pcall(function()
+				if overdue then
+					S.doc_mem.last_ckpt = ts
+					j.save(ckpt_path(), S.doc_mem)
+				end
+				if j.save(tmp_path(), S.doc_mem) ~= false then
+					S.doc_disk_key = S.doc_disk_key_now()
+					S.doc_save_ts = ts
+					S.doc_dirty = false
+				else
+					ok_all = false
+				end
+			end)
+			if lk and j and j.unlock then j.unlock(lk) end
+			if not ok_r then ok_all = false end
+		end
+	end
+	if S.dests_mem ~= nil and S.dests_dirty then
+		local lk_d = j and j.lock and j.lock(dests_path(), 2) or nil
+		local ok_d = pcall(function()
+			if j.save(dests_path(), S.dests_mem) ~= false then
+				S.dests_disk_key = S.dests_disk_key_now()
+				S.dests_save_ts = ts
+				S.dests_dirty = false
+			else
+				ok_all = false
+			end
+		end)
+		if lk_d and j and j.unlock then j.unlock(lk_d) end
+		if not ok_d then ok_all = false end
+	end
+	return ok_all
 end
 
 return M

@@ -14,6 +14,16 @@ local B64_ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+
 -- RFC 8410 16-byte PKCS#8 DER prefix for a raw 32-byte X25519 private key.
 local X25519_DER_HDR = "\048\046\002\001\000\048\005\006\003\043\101\110\004\034\004\032"
 local M, S, E, cfg, _ver_cache = {}, {}, {}, {}, nil
+local WG_GET_CACHE_TTL = 5
+
+function M.invalidate_cache()
+	S.get_cache = nil
+	S.get_cache_ts = 0
+	local tm = package.loaded["zora.tunnels"]
+	if type(tm) == "table" and type(tm.invalidate_cache) == "function" then
+		pcall(tm.invalidate_cache)
+	end
+end
 
 local shq = util and util.shq or jsonm.shq
 local trim = util and util.trim or function(s) return (tostring(s or ""):match("^%s*(.-)%s*$")) end
@@ -44,6 +54,7 @@ function M.setup(opts)
 	cfg.lan_subnet = cfg.lan_subnet or "192.168.1.0/24"
 	cfg.server_public_key = cfg.server_public_key or ""
 	_ver_cache = nil
+	M.invalidate_cache()
 end
 
 function S.ok(t) t = t or {}; t.success = true; t.running = true; return t end
@@ -353,7 +364,13 @@ end
 -- Engine auto-detection & shared system probes.
 function S.detect_engine()
 	if cfg.engine_override and cfg.engine_override ~= "" then return cfg.engine_override end
-	if S.exec_ok("[ -x /usr/bin/wg ]") and (fs.access("/sys/module/wireguard") or S.uci("get", "network." .. cfg.iface .. ".proto") == "wireguard") then return "kernel" end
+	local has_wg = nil
+	if S.is_real_exec() and fs and type(fs.access) == "function" then
+		local ok_a, r = pcall(fs.access, "/usr/bin/wg", "x")
+		if ok_a then has_wg = (r and true or false) end
+	end
+	if has_wg == nil then has_wg = S.exec_ok("[ -x /usr/bin/wg ]") end
+	if has_wg and (fs.access("/sys/module/wireguard") or S.uci("get", "network." .. cfg.iface .. ".proto") == "wireguard") then return "kernel" end
 	if fs.access("/usr/bin/wireguard-go") or fs.access(cfg.init) or fs.access(cfg.sock) or fs.access(cfg.conf) then return "wireguard-go" end
 	if fs.access(cfg.sb_conf) then return "sing-box" end
 	return nil
@@ -674,9 +691,23 @@ function S.resolve_server_pub(meta, ep, tele)
 	return (ep.private_key and ep.private_key ~= "") and (S.derive_pubkey(ep.private_key) or "") or ""
 end
 
-function M.get()
-	local eng, b, eb = S.backend(); if not b then return eb end
-	local _, ep, e = b.load_ep(); if not ep then return e end
+function M.get(force)
+	local daemon = rawget(_G, "ZORA_DAEMON") == true
+	if force == true then M.invalidate_cache() end
+	local now_c = daemon and S.now() or nil
+	if daemon and not force and S.get_cache ~= nil and S.get_cache_ts
+		and now_c >= S.get_cache_ts and (now_c - S.get_cache_ts) < WG_GET_CACHE_TTL then
+		return S.get_cache
+	end
+	local function cache_ret(r)
+		if daemon then
+			S.get_cache = r
+			S.get_cache_ts = S.now()
+		end
+		return r
+	end
+	local eng, b, eb = S.backend(); if not b then return cache_ret(eb) end
+	local _, ep, e = b.load_ep(); if not ep then return cache_ret(e) end
 	local meta, tele, now, peers, online_cnt = S.load_meta(), b.telemetry(), S.now(), {}, 0
 	for _, p in ipairs(ep.peers or {}) do
 		local first, t = (p.allowed_ips or {})[1] or "", tele and tele.peers and tele.peers[p.public_key]
@@ -691,12 +722,12 @@ function M.get()
 		}
 	end
 	local port = ep.listen_port or (tele and tele.listen_port)
-	return S.ok({
+	return cache_ret(S.ok({
 		engine = eng, interface = cfg.iface, listen_port = port, addresses = ep.address or {}, mtu = ep.mtu,
 		server_public_key = S.resolve_server_pub(meta, ep, tele), endpoint_host = cfg.endpoint_host,
 		listening = S.listening(port), service_running = b.running(), enabled = b.enabled(),
 		version = b.version(), online_peers = online_cnt, peers = peers,
-	})
+	}))
 end
 
 function M.add(name)
@@ -715,6 +746,7 @@ function M.add(name)
 		local spub = S.resolve_server_pub(meta, ep, b.telemetry())
 		if spub ~= "" then meta.server_public_key = spub end
 		jsonm.save(cfg.peers_file, meta)
+		M.invalidate_cache()
 		local lines = { "[Interface]", "PrivateKey = " .. priv, "Address = " .. ip .. "/32", "DNS = " .. cfg.lan_dns }
 		if ep.mtu and ep.mtu > 0 then lines[#lines + 1] = "MTU = " .. tostring(ep.mtu) end
 		lines[#lines + 1] = ""; lines[#lines + 1] = "[Peer]"; lines[#lines + 1] = "PublicKey = " .. spub
@@ -734,6 +766,7 @@ function M.del(pubkey)
 		table.remove(ep.peers, idx)
 		local applied, why = b.apply_peer(doc, ep, pubkey, nil, true, peer); if not applied then return S.err(why) end
 		local meta = S.load_meta(); meta.peers[pubkey] = nil; jsonm.save(cfg.peers_file, meta)
+		M.invalidate_cache()
 		return S.ok({ removed = pubkey })
 	end)
 end
@@ -745,6 +778,7 @@ function M.service(action)
 		local eng, b, eb = S.backend(); if not b then return eb end
 		local _, ep, e = b.load_ep(); if not ep then return e end
 		b.service(action, ep)
+		M.invalidate_cache()
 		local st = { listening = S.listening(ep.listen_port), service_running = b.running(), enabled = b.enabled() }
 		local res = S.ok(st); res.action, res.engine = action, eng
 		if (action == "start" or action == "restart") and not st.listening then
@@ -782,6 +816,7 @@ function M.set(o)
 		end
 		if not changed then return S.err("nothing to change: no fields provided") end
 		local applied, why = b.apply_settings(doc, ep, chg); if not applied then return S.err(why) end
+		M.invalidate_cache()
 		local res = S.ok({ listening = S.listening(ep.listen_port), service_running = b.running(), enabled = b.enabled() })
 		res.engine, res.listen_port, res.addresses, res.mtu = eng, ep.listen_port, ep.address or {}, ep.mtu
 		return res
@@ -806,6 +841,7 @@ function M.peerips(pubkey, allowed)
 		local peer = S.find_peer(ep, pubkey); if not peer then return S.err("peer not found") end
 		peer.allowed_ips = norm
 		local applied, why = b.apply_peer(doc, ep, pubkey, norm, false, peer); if not applied then return S.err(why) end
+		M.invalidate_cache()
 		return S.ok({ public_key = pubkey, allowed_ips = norm })
 	end)
 end
@@ -821,6 +857,7 @@ function M.rename(pubkey, name)
 		meta.peers[pubkey] = (name ~= "") and { name = name } or nil
 		if not jsonm.save(cfg.peers_file, meta) then return S.err("writing the names file failed") end
 		if b.rename_peer then b.rename_peer(peer, name) end
+		M.invalidate_cache()
 		return S.ok({ public_key = pubkey, name = name })
 	end)
 end
@@ -833,6 +870,7 @@ function M.keygen()
 		ep.private_key = priv
 		local applied, why = b.apply_key(doc, ep); if not applied then return S.err(why) end
 		local meta = S.load_meta(); meta.server_public_key = pub
+		M.invalidate_cache()
 		if not jsonm.save(cfg.peers_file, meta) then return S.err("server key changed but recording the new public key failed") end
 		return S.ok({ server_public_key = pub })
 	end)

@@ -143,7 +143,19 @@ function mountRangeCalendar(container, opts) {
 
 	var wdLabels = en ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : ['一', '二', '三', '四', '五', '六', '日'];
 
+	var closeCalSelectMenus = function() {
+		var sels = container.querySelectorAll('select[data-cal-hr]');
+		for (var i = 0; i < sels.length; i++) {
+			var s = sels[i], cs = s && s._zoraCSelect;
+			if (cs && cs.trigger && cs.trigger.getAttribute('aria-expanded') === 'true') {
+				var wasDis = !!s.disabled;
+				try { s.disabled = true; if (!wasDis) s.disabled = false; } catch (e) {}
+			}
+		}
+	};
+
 	var render = function() {
+		closeCalSelectMenus();
 		var curEn = isEn();
 		var cells = buildMonthCells(state.viewYear, state.viewMonth);
 		var mTitle = curEn ? (MONTH_NAMES_EN[state.viewMonth] + ' ' + state.viewYear) : (state.viewYear + '年 ' + (state.viewMonth + 1) + '月');
@@ -181,9 +193,9 @@ function mountRangeCalendar(container, opts) {
 		var hoursHtml = showHours ? (
 			'<div class="zora-cal-hours">' +
 				'<span class="zora-cal-hours-lbl">' + esc(curEn ? 'Hours' : '时段') + '</span>' +
-				'<select class="zora-cal-hr-sel mono tabular" data-cal-hr="start" aria-label="' + esc(curEn ? 'Start hour' : '开始小时') + '">' + hourOpts(state.startHour) + '</select>' +
+				'<select class="zora-cal-hr-sel zora-sort-select mono tabular" data-cal-hr="start" data-searchable="false" aria-label="' + esc(curEn ? 'Start hour' : '开始小时') + '">' + hourOpts(state.startHour) + '</select>' +
 				'<span class="zora-muted-note">–</span>' +
-				'<select class="zora-cal-hr-sel mono tabular" data-cal-hr="end" aria-label="' + esc(curEn ? 'End hour' : '结束小时') + '">' + hourOpts(state.endHour) + '</select>' +
+				'<select class="zora-cal-hr-sel zora-sort-select mono tabular" data-cal-hr="end" data-searchable="false" aria-label="' + esc(curEn ? 'End hour' : '结束小时') + '">' + hourOpts(state.endHour) + '</select>' +
 			'</div>'
 		) : '<span class="zora-cal-summary mono tabular">' + esc(summaryTxt) + '</span>';
 
@@ -207,6 +219,9 @@ function mountRangeCalendar(container, opts) {
 					'<button type="button" class="btn-tactile is-primary is-sm" data-cal-apply="1">' + esc(opts.applyLabel || (curEn ? 'Apply' : '应用区间')) + '</button>' +
 				'</div>' +
 			'</div>';
+		if (showHours && typeof window !== 'undefined' && window.ZoraShell && typeof window.ZoraShell.enhanceSelects === 'function') {
+			window.ZoraShell.enhanceSelects(container);
+		}
 	};
 
 	var onClick = function(ev) {
@@ -275,6 +290,9 @@ function mountRangeCalendar(container, opts) {
 		var which = sel.getAttribute('data-cal-hr'), v = Math.max(0, Math.min(23, Number(sel.value) || 0));
 		if (which === 'start') state.startHour = v; else state.endHour = v;
 		state.preset = 'custom';
+		container.querySelectorAll('[data-cal-preset]').forEach(function(b) {
+			b.classList.toggle('is-active', b.getAttribute('data-cal-preset') === 'custom');
+		});
 	};
 
 	var onKeyDown = function(ev) {
@@ -302,6 +320,7 @@ function mountRangeCalendar(container, opts) {
 	container.addEventListener('keydown', onKeyDown);
 
 	var destroy = function() {
+		closeCalSelectMenus();
 		container.removeEventListener('click', onClick);
 		container.removeEventListener('pointerover', onPointerOver);
 		container.removeEventListener('change', onChange);

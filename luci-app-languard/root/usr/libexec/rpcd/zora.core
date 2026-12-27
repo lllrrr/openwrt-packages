@@ -162,6 +162,8 @@ IDX.RPC_SCHEMA = {
 	customiconsget   = {},
 	iconsearch       = { q = "", limit = "" },
 	customiconset    = { key = "", label = "", bg = "", stroke = "", body = "", vb = "" },
+	ouienrich        = {},
+	feedrefreshdue   = {},
 }
 
 if arg and arg[1] == "list" and not rawget(_G, "ZORA_DAEMON") then
@@ -206,7 +208,7 @@ nftm = require "zora.nft"; nftm.setup({ rule_file = RULE_FILE, load_ips = functi
 nft_chunk, set_exists, rebuild_sets, unload_rules, set_element_live, reload_firewall =
 	nftm.chunk, nftm.set_exists, nftm.rebuild_sets, nftm.unload, nftm.set_element_live, nftm.reload_firewall
 
-netm = require "zora.net"; netm.setup({ lease_file = LEASE_FILE, neigh_cmd = NEIGH_CMD })
+netm = require "zora.net"; netm.setup({ lease_file = LEASE_FILE })
 normalize_mac, normalize_ip, is_local_mac, ipv4_to_int, cidr_match, is_private_ip, parse_leases, parse_neigh, parse_static_hosts =
 	netm.normalize_mac, netm.normalize_ip, netm.is_local_mac, netm.ipv4_to_int, netm.cidr_match, netm.is_private_ip, netm.parse_leases, netm.parse_neigh, netm.parse_static_hosts
 
@@ -219,7 +221,12 @@ IDX.has_active_ports = function()
 	return false
 end
 
+IDX.invalidate_selfcheck = function()
+	IDX._selfcheck_cache, IDX._selfcheck_ts = nil, 0
+end
+
 IDX.reconcile_block_rules = function(st)
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	if next(st) == nil and next(load_ipstate()) == nil and not IDX.has_active_ports() then
 		if unload_rules then unload_rules() end; fs.unlink(RULE_FILE)
 	else render_rules(st); reload_firewall() end
@@ -320,17 +327,17 @@ IDX.detect_wan_dev = function()
 	return "eth1"
 end
 
+IDX.lan_topo = function(now)
+	return netm.get_lan_topology(now)
+end
+
+IDX.is_lan_client_ip = function(ip, now)
+	return netm.is_lan_client_ip(ip, IDX.lan_topo(now))
+end
+
 IDX.detect_lan_dev = function()
-	if fs.access("/sys/class/net/br-lan") ~= nil then return "br-lan" end
-	if IDX.util and IDX.util.uci_get_path then
-		local ok1, v1 = pcall(IDX.util.uci_get_path, "network.lan.device")
-		local d1 = ok1 and IDX.clean_dev(v1) or nil
-		if d1 and d1 ~= "lo" then return d1 end
-		local ok2, v2 = pcall(IDX.util.uci_get_path, "network.lan.ifname")
-		local d2 = ok2 and IDX.clean_dev(v2) or nil
-		if d2 and d2 ~= "lo" then return d2 end
-	end
-	return "br-lan"
+	local topo = IDX.lan_topo()
+	return (topo and topo.primary_dev) or "br-lan"
 end
 
 IDX.detect_installed_proxy = function()
@@ -341,20 +348,22 @@ IDX.detect_installed_proxy = function()
 end
 
 do
-	local lan_dev = IDX.detect_lan_dev()
-	NEIGH_CMD = "ip -4 neigh show dev " .. shq(lan_dev) .. " 2>/dev/null"
-	netm.setup({ lease_file = LEASE_FILE, neigh_cmd = NEIGH_CMD })
-	local lan_ip = IDX.iface_ipv4(lan_dev)
+	local topo = IDX.lan_topo()
+	local lan_dev = (topo and topo.primary_dev) or IDX.detect_lan_dev()
+	netm.setup({ lease_file = LEASE_FILE })
+	local lan_ip = (topo and topo.primary_ip) or IDX.iface_ipv4(lan_dev)
 	if not lan_ip or lan_ip == "" then
 		lan_ip = IDX.uci_get_path("network.lan.ipaddr"):match("(%d+%.%d+%.%d+%.%d+)") or "192.168.1.1"
 	end
 	local pfx = lan_ip:match("^(%d+%.%d+%.%d+%.)") or "192.168.1."
+	local cidrs = netm.lan_cidrs(topo)
+	local lan_subnet = (#cidrs > 0) and table.concat(cidrs, ", ") or (pfx .. "0/24")
 	wgm = require "zora.wg"
 	wgm.setup({
 		iface = "wg0", conf = "/etc/wg-home/wg0.conf", sb_conf = "/etc/wg-home/config.json",
 		sock = "/var/run/wireguard/wg0.sock", init = "/etc/init.d/wg-go", sb_init = "/etc/init.d/wg-home",
 		rcdir = "/etc/rc.d", peers_file = STATE_DIR .. "/wg-peers.json",
-		endpoint_host = "", lan_dns = lan_ip, lan_subnet = pfx .. "0/24", server_public_key = "",
+		endpoint_host = "", lan_dns = lan_ip, lan_subnet = lan_subnet, server_public_key = "",
 	})
 end
 do
@@ -495,6 +504,20 @@ local function oui_enrich(max_lookups)
 	return done
 end
 
+IDX.has_pending_oui = function(now)
+	local ts = tonumber(now) or os.time()
+	local cache = (jsonm and jsonm.load_cached or load_json_map)(OUI_CACHE, function() return {} end)
+	local neigh = parse_neigh()
+	for mac in pairs(neigh) do
+		local prefix = mac:sub(1, 8)
+		if not is_local_mac(mac) and not OUI_TABLE[prefix] then
+			local e = cache[prefix]
+			if not e or not e.t or (ts - e.t > 7 * 86400) then return true end
+		end
+	end
+	return false
+end
+
 local function first_seen_of(mac)
 	if not _known_cache then _known_cache = load_json_map(KNOWN_FILE, function() return {} end) end
 	local v = _known_cache[mac]
@@ -612,8 +635,26 @@ end
 function methods.ipv6get()
 	local wan_dev = IDX.detect_wan_dev()
 	local wan_v6, lan_ra, wan_ip6 = IDX.uci_get_path("network.wan.ipv6"), IDX.uci_get_path("dhcp.lan.ra"), ""
-	for line in (sys.exec("ip -6 addr show dev " .. shq(wan_dev) .. " scope global 2>/dev/null") or ""):gmatch("[^\n]+") do
-		local a = line:match("inet6%s+([%x:]+)/"); if a then wan_ip6 = a; break end
+	local got_ifaddrs = false
+	if nixio and type(nixio.getifaddrs) == "function" then
+		local ok_g, addrs = pcall(nixio.getifaddrs)
+		if ok_g and type(addrs) == "table" then
+			got_ifaddrs = true
+			for _, ifa in ipairs(addrs) do
+				if type(ifa) == "table" and ifa.name == wan_dev and ifa.family == "inet6" and type(ifa.addr) == "string" and ifa.addr ~= "" then
+					local a = ifa.addr:gsub("%%.*$", "")
+					local al = a:lower()
+					if al ~= "::1" and al ~= "::" and not al:match("^fe80:") and not al:match("^f[cd]") then
+						wan_ip6 = a; break
+					end
+				end
+			end
+		end
+	end
+	if not got_ifaddrs then
+		for line in (sys.exec("ip -6 addr show dev " .. shq(wan_dev) .. " scope global 2>/dev/null") or ""):gmatch("[^\n]+") do
+			local a = line:match("inet6%s+([%x:]+)/"); if a then wan_ip6 = a; break end
+		end
 	end
 	return { success = true, running = true, enabled = (wan_v6 ~= "" and wan_v6 ~= "0") or (lan_ra == "server") or (wan_ip6 ~= ""), wan_ip6 = wan_ip6, lan_ra = lan_ra, wan_dev = wan_dev }
 end
@@ -656,6 +697,7 @@ function methods.ipv6set(on_v)
 end
 
 function methods.panic(on_v)
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	local on, trusted, p, changed, count, st_snap = (on_v == true or on_v == "1" or on_v == 1 or on_v == "true"), {}, load_panic(), false, 0, nil
 	for _, m in ipairs(load_wl().macs) do trusted[m] = true end
 	local leases, statics, known, aliases = on and parse_leases() or nil, on and parse_static_hosts() or nil,
@@ -969,7 +1011,7 @@ IDX.GENERIC_TLDS = {
 function IDX.build(apps)
 	local idx = { suffix_layers = { [0] = {}, [1] = {}, [2] = {}, [3] = {} },
 		label_manual = {}, label = {}, substr_manual = {}, substr = {}, port = {}, ip = {}, ip_host = {}, ip_host_manual = {}, cidr_host = {},
-		game_udp_ports = {}, game_tcp_ports = {} }
+		game_udp_ports = {}, game_tcp_ports = {}, dict_sigs = {} }
 	local function tier_of(a) if a.curated or (not a.generic and not a.feed) then return 0 elseif not a.generic then return 1 else return 2 end end
 	local order = {}
 	for i, a in ipairs(apps.apps) do order[i] = a end
@@ -978,6 +1020,9 @@ function IDX.build(apps)
 		local base_layer, is_game = tier_of(a) + 1, (a.class == "game")
 		local stub = { id = a.id, name = a.name, class = a.class, curated = a.curated, generic = a.generic, feed = a.feed }
 		for _, sig in ipairs(a.sigs or {}) do
+			if sig.dict and sig.dict ~= "" then
+				idx.dict_sigs[#idx.dict_sigs + 1] = { app = a.name, proto = sig.proto or "", dport = sig.dport or "", dict = sig.dict }
+			end
 			local h = sig.host and sig.host:lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("%.+$", "") or ""
 			local has_ip, is_man = (sig.ip and sig.ip ~= ""), sig.manual and true or false
 			local layer = is_man and 0 or base_layer
@@ -1300,31 +1345,51 @@ local function honk_chains()
 	return map
 end
 
-IDX.load_poll_buffers = function()
-	local is_daemon = rawget(_G, "ZORA_DAEMON")
+IDX.load_poll_buffers = function(is_daemon_in)
+	local is_daemon = (is_daemon_in ~= nil) and (is_daemon_in and true or false) or (rawget(_G, "ZORA_DAEMON") == true)
 	local sk_seen = is_daemon and IDX.file_stat_key(HONK_SEEN) or nil
 	local sk_pend = is_daemon and IDX.file_stat_key(HONK_PENDING) or nil
 	local prev = (is_daemon and IDX._honk_seen and sk_seen == IDX._honk_seen_key) and IDX._honk_seen or load_json_map(HONK_SEEN, function() return {} end)
-	local pend = (is_daemon and IDX._honk_pend and sk_pend and sk_pend ~= "" and sk_pend == IDX._honk_pend_key) and IDX._honk_pend or load_json_map(HONK_PENDING, function() return {} end)
+	local pend
+	if is_daemon and type(IDX._honk_pend) == "table" and sk_pend == IDX._honk_pend_key then
+		pend = IDX._honk_pend
+	else
+		pend = load_json_map(HONK_PENDING, function() return {} end)
+		if is_daemon then
+			IDX._honk_pend = pend
+			IDX._honk_pend_key = sk_pend
+			IDX._honk_pend_disk_owned = true
+		end
+	end
 	return is_daemon, sk_seen, prev, pend
 end
 
 IDX.save_poll_buffers = function(is_daemon, sk_seen, now, cur, pend)
-	save_json_map(HONK_PENDING, pend)
 	if is_daemon then
-		IDX._honk_seen, IDX._honk_pend, IDX._honk_pend_key = cur, pend, IDX.file_stat_key(HONK_PENDING)
+		IDX._honk_seen, IDX._honk_pend, IDX._honk_pend_dirty = cur, pend, true
+		if not IDX._honk_pend_save_ts or (now - IDX._honk_pend_save_ts) >= 10 then
+			save_json_map(HONK_PENDING, pend)
+			IDX._honk_pend_save_ts = now
+			IDX._honk_pend_key = IDX.file_stat_key(HONK_PENDING)
+			IDX._honk_pend_dirty = false
+			IDX._honk_pend_disk_owned = true
+		end
 		if not IDX._honk_seen_flush or (now - IDX._honk_seen_flush) >= 30 then
 			save_json_map(HONK_SEEN, cur); IDX._honk_seen_flush = now; IDX._honk_seen_key = IDX.file_stat_key(HONK_SEEN)
 		else IDX._honk_seen_key = sk_seen end
-	else save_json_map(HONK_SEEN, cur) end
+	else
+		save_json_map(HONK_PENDING, pend)
+		save_json_map(HONK_SEEN, cur)
+	end
 end
 
 local function honk_poll(now)
 	local doc = honk_get("/api/v1/connections?limit=1000&detail=full")
 	if IDX.traffic then pcall(IDX.traffic.poll, now, doc) end
 	if not doc then return 0 end
-	local chains, lk = honk_chains(), lock_acquire(HONK_PENDING, 2)
-	local is_daemon, sk_seen, prev, pend = IDX.load_poll_buffers()
+	local is_daemon = (rawget(_G, "ZORA_DAEMON") == true)
+	local chains, lk = honk_chains(), (not is_daemon) and lock_acquire(HONK_PENDING, 2) or nil
+	local _, sk_seen, prev, pend = IDX.load_poll_buffers(is_daemon)
 	local cur, added = {}, 0
 	local function take(c)
 		local id = c.id; if not id then return end
@@ -1437,8 +1502,9 @@ IDX.clash_poll = function(now, info)
 		end
 	end
 	if IDX.traffic then pcall(IDX.traffic.poll, now, syn_doc) end
-	local lk = lock_acquire(HONK_PENDING, 2)
-	local is_daemon, sk_seen, prev, pend = IDX.load_poll_buffers()
+	local is_daemon = (rawget(_G, "ZORA_DAEMON") == true)
+	local lk = (not is_daemon) and lock_acquire(HONK_PENDING, 2) or nil
+	local _, sk_seen, prev, pend = IDX.load_poll_buffers(is_daemon)
 	local cur, added = {}, 0
 	for _, e in ipairs(parsed) do
 		local old = prev[e.id]
@@ -1466,17 +1532,44 @@ IDX.NON_PROXY_OB = { [""]=true, direct=true, d1rect=true, autodirect=true, block
 function IDX.is_non_proxy_ob(ob) return IDX.NON_PROXY_OB[tostring(ob or ""):lower()] == true end
 
 local function collect_app_stats(now)
-	local drain_path = HONK_PENDING .. ".drain." .. tostring(nixio.getpid())
-	local lk = lock_acquire(HONK_PENDING, 2)
-	local renamed = os.rename(HONK_PENDING, drain_path)
-	IDX._honk_pend, IDX._honk_pend_key = nil, nil
-	if lk then lock_release(lk) end
-	local flows = renamed and load_json_map(drain_path, function() return {} end) or {}
-	if renamed then os.remove(drain_path) end
+	local flows
+	if rawget(_G, "ZORA_DAEMON") == true then
+		flows = type(IDX._honk_pend) == "table" and IDX._honk_pend or {}
+		IDX._honk_pend = {}
+		IDX._honk_pend_dirty = false
+		local sk_disk = IDX.file_stat_key(HONK_PENDING)
+		if sk_disk and sk_disk ~= "" then
+			if not IDX._honk_pend_disk_owned or (IDX._honk_pend_key and sk_disk ~= IDX._honk_pend_key) then
+				local disk_flows = load_json_map(HONK_PENDING, function() return {} end)
+				for k, v in pairs(disk_flows) do
+					if type(v) == "table" then
+						local cur = flows[k]
+						if not cur then
+							flows[k] = v
+						else
+							cur.up = (tonumber(cur.up) or 0) + (tonumber(v.up) or 0)
+							cur.dn = (tonumber(cur.dn) or 0) + (tonumber(v.dn) or 0)
+						end
+					end
+				end
+			end
+			os.remove(HONK_PENDING)
+		end
+		IDX._honk_pend_disk_owned = true
+		IDX._honk_pend_key = ""
+	else
+		local drain_path = HONK_PENDING .. ".drain." .. tostring(nixio.getpid())
+		local lk = lock_acquire(HONK_PENDING, 2)
+		local renamed = os.rename(HONK_PENDING, drain_path)
+		IDX._honk_pend, IDX._honk_pend_key = nil, nil
+		if lk then lock_release(lk) end
+		flows = renamed and load_json_map(drain_path, function() return {} end) or {}
+		if renamed then os.remove(drain_path) end
+	end
 	pcall(IDX.final_watch, now, flows)
 
-	local idx, prefix = IDX.ensure_index(), lan_prefix()
-	if not idx or #(IDX._apps_summary and IDX._apps_summary.apps or {}) == 0 or not prefix then return nil end
+	local idx = IDX.ensure_index()
+	if not idx or #(IDX._apps_summary and IDX._apps_summary.apps or {}) == 0 then return nil end
 	local apps = IDX.CACHED_APPS
 	local dns_ips = load_json_map("/tmp/zora-dns-ips.json", function() return {} end)
 	local st = load_json_map(APPSTAT_FILE, function() return { day = "", apps = {}, dev = {} } end)
@@ -1530,7 +1623,7 @@ local function collect_app_stats(now)
 		local up_b, dn_b = tonumber(f.up) or 0, tonumber(f.dn) or 0
 		if up_b < 0 then up_b = 0 end; if dn_b < 0 then dn_b = 0 end
 		local delta, dev_ip = up_b + dn_b, f.ip
-		if not dev_ip or (dev_ip:sub(1, #prefix) ~= prefix and not IDX.match_ingress(dev_ip, now)) then dev_ip = nil end
+		if not dev_ip or (not IDX.is_lan_client_ip(dev_ip, now) and not IDX.match_ingress(dev_ip, now)) then dev_ip = nil end
 		local remote_ip = f.dst and tostring(f.dst):match("^(%d+%.%d+%.%d+%.%d+)") or nil
 		local host = f.domain
 		if (not host or host == "") and remote_ip and type(dns_ips[remote_ip]) == "table" then host = dns_ips[remote_ip].h end
@@ -1595,7 +1688,7 @@ local function collect_app_stats(now)
 		if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
 		if ub + db > 0 then
 			local dev_ip, remote_ip, proto, dport = k:match("^([^|]+)|([^|]+)|([^|]+)|(%d+)$")
-			if dev_ip and (dev_ip:sub(1, #prefix) == prefix or IDX.match_ingress(dev_ip, now)) and remote_ip then
+			if dev_ip and (IDX.is_lan_client_ip(dev_ip, now) or IDX.match_ingress(dev_ip, now)) and remote_ip then
 				local host = (type(dns_ips[remote_ip]) == "table" and dns_ips[remote_ip].h) or ""
 				if host == "" then host = IDX.ip_alias(apps, remote_ip) end
 				account_flow(dev_ip, remote_ip, proto, tonumber(dport), host, ub, db, "direct", "direct")
@@ -1965,11 +2058,34 @@ function methods.flows()
 	return { success = true, running = true, flows = out, by_outbound = alist, by_dscp = dlist }
 end
 
-function IDX.parse_tagview_conntrack(lines_iter, prefix, dns_ips, apps, wan_ips)
+function IDX.parse_tagview_conntrack(lines_iter, lan_pfx_or_fn, dns_ips, apps, wan_ips)
 	local marks, total, marked_flows, marked_total = {}, 0, {}, 0
 	if not lines_iter then return {}, 0, {}, 0 end
-	local has_prefix, has_wan = prefix and prefix ~= "", type(wan_ips) == "table"
-	local function is_lan(ip) return ip and has_prefix and ip:sub(1, #prefix) == prefix end
+	local has_wan, is_lan = type(wan_ips) == "table", nil
+	if type(lan_pfx_or_fn) == "function" then
+		is_lan = function(ip) return ip ~= nil and ip ~= "" and lan_pfx_or_fn(ip) == true end
+	elseif type(lan_pfx_or_fn) == "table" then
+		local topo = lan_pfx_or_fn
+		if netm and netm.is_lan_client_ip then
+			is_lan = function(ip) return ip ~= nil and ip ~= "" and netm.is_lan_client_ip(ip, topo) == true end
+		else
+			is_lan = function(ip)
+				if type(ip) ~= "string" or ip == "" then return false end
+				if type(topo.router_ips) == "table" and topo.router_ips[ip] == true then return false end
+				local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+				a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+				if not (a and b and c and d and a <= 255 and b <= 255 and c <= 255 and d <= 255) then return false end
+				local n = ((a * 256 + b) * 256 + c) * 256 + d
+				for _, sub in ipairs(type(topo.subnets) == "table" and topo.subnets or {}) do
+					if sub.mask_size and sub.net_int and math.floor(n / sub.mask_size) * sub.mask_size == sub.net_int then return true end
+				end
+				return false
+			end
+		end
+	else
+		local has_prefix = type(lan_pfx_or_fn) == "string" and lan_pfx_or_fn ~= ""
+		is_lan = function(ip) return ip and has_prefix and ip:sub(1, #lan_pfx_or_fn) == lan_pfx_or_fn end
+	end
 	for line in lines_iter do
 		local m = tonumber(line:match("mark=(%d+)"))
 		if m then
@@ -2014,7 +2130,7 @@ end
 
 function methods.tagview()
 	IDX.ensure_index()
-	local dns_ips, apps, prefix = load_json_map("/tmp/zora-dns-ips.json", function() return {} end), IDX.CACHED_APPS, lan_prefix()
+	local dns_ips, apps = load_json_map("/tmp/zora-dns-ips.json", function() return {} end), IDX.CACHED_APPS
 	local rules, classes, pending, clist, wan_ips = {}, {}, nil, {}, {}
 	for line in (sys.exec("nft list table inet zora_tag 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local cm, pk, by = line:match('comment "([^"]*)"'), line:match("counter packets (%d+) bytes (%d+)")
@@ -2037,7 +2153,7 @@ function methods.tagview()
 		if wdev and wdev ~= "" and wdev ~= wan_dev then for _, ip in ipairs(IDX.iface_ipv4_all(wdev)) do wan_ips[ip] = true end end
 	end
 	local mlist, total, top_flows, marked_total, cf = {}, 0, {}, 0, io.open("/proc/net/nf_conntrack", "r")
-	if cf then mlist, total, top_flows, marked_total = IDX.parse_tagview_conntrack(cf:lines(), prefix, dns_ips, apps, wan_ips); cf:close() end
+	if cf then mlist, total, top_flows, marked_total = IDX.parse_tagview_conntrack(cf:lines(), IDX.is_lan_client_ip, dns_ips, apps, wan_ips); cf:close() end
 	return { success = true, running = true, rules = rules, classes = clist, dscp = mlist, total_flows = total, marked_total = marked_total, marked_flows = top_flows }
 end
 
@@ -2249,9 +2365,29 @@ local function apply_bypass(now)
 	if feat_b and feat_b.appid == false then
 		body, count = "routing {\n    # zora: appid disabled\n}\n", 0
 	elseif IDX.devapps and IDX.devapps.render_honk_routing then
+		local ts, qos_doc = tonumber(now) or os.time(), load_qos()
+		local need_apps = false
+		for _, r in ipairs((type(qos_doc) == "table" and type(qos_doc.rules) == "table") and qos_doc.rules or {}) do
+			if type(r) == "table" and type(r.app) == "string" and r.app ~= "" and r.action == "block" then
+				if not IDX.devapps.is_schedule_active or IDX.devapps.is_schedule_active(r.schedule, ts) then
+					need_apps = true; break
+				end
+			end
+		end
+		local had_cache = (IDX._apps_cache ~= nil)
+		local apps_arg = need_apps and (IDX.load_apps_ro or load_apps)() or {}
 		local dip_n, blk_n
-		body, dip_n, blk_n = IDX.devapps.render_honk_routing(load_qos(), load_appips(), (IDX.load_apps_ro or load_apps)(),
-			is_trusted_proxy, load_json_map(PROXY_FILE, function() return {} end), tonumber(now) or os.time())
+		body, dip_n, blk_n = IDX.devapps.render_honk_routing(qos_doc, load_appips(), apps_arg,
+			is_trusted_proxy, load_json_map(PROXY_FILE, function() return {} end), ts)
+		if need_apps and rawget(_G, "ZORA_DAEMON") == true then
+			apps_arg = nil
+			if IDX._apps_cache then
+				if IDX.src == IDX._apps_cache then IDX.src = nil end
+				if IDX.appip_src == IDX._apps_cache then IDX.appip_src = nil end
+			end
+			IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, 0
+			if not had_cache then collectgarbage("collect") end
+		end
 		count = (dip_n or 0) + (blk_n or 0)
 	else
 		local list = bypass_addresses(); count = #list
@@ -2279,12 +2415,21 @@ end
 
 
 -- ---- payload fingerprint sampling ----
-local function fingerprint_ports(apps)
+local function fingerprint_ports(apps_or_nil)
 	local specs, seen, parts = {}, {}, {}
-	for _, a in ipairs(apps.apps) do
-		for _, sig in ipairs(a.sigs or {}) do
-			if sig.dict and sig.dict ~= "" and sig.dport and sig.dport ~= "" and not seen[sig.dport] then
-				seen[sig.dport] = true; specs[#specs + 1] = sig.dport
+	if type(apps_or_nil) == "table" and type(apps_or_nil.apps) == "table" then
+		for _, a in ipairs(apps_or_nil.apps) do
+			for _, sig in ipairs(a.sigs or {}) do
+				if sig.dict and sig.dict ~= "" and sig.dport and sig.dport ~= "" and not seen[sig.dport] then
+					seen[sig.dport] = true; specs[#specs + 1] = sig.dport
+				end
+			end
+		end
+	else
+		local idx = IDX.ensure_index and IDX.ensure_index() or nil
+		for _, ds in ipairs((type(idx) == "table" and type(idx.dict_sigs) == "table") and idx.dict_sigs or {}) do
+			if ds.dict and ds.dict ~= "" and ds.dport and ds.dport ~= "" and not seen[ds.dport] then
+				seen[ds.dport] = true; specs[#specs + 1] = ds.dport
 			end
 		end
 	end
@@ -2329,31 +2474,42 @@ end
 local function parse_pcap(data)
 	if type(data) ~= "string" or #data < 24 then return {} end
 	local magic, le = pcap_u32(data, 1, true), nil
-	if magic == 0xa1b2c3d4 then le = true elseif magic == 0xd4c3b2a1 then le = false else return {} end
+	if magic == 0xa1b2c3d4 or magic == 0xa1b23c4d then le = true
+	elseif magic == 0xd4c3b2a1 or magic == 0x4d3cb2a1 then le = false
+	else return {} end
+	local linktype = pcap_u32(data, 21, le) or 1
+	if linktype ~= 1 and linktype ~= 113 and linktype ~= 276 then return {} end
 	local pos, out = 25, {}
 	while pos + 16 <= #data do
 		local incl = pcap_u32(data, pos + 8, le)
 		if not incl or incl == 0 or incl > 65535 or pos + 15 + incl > #data then break end
 		local pkt = data:sub(pos + 16, pos + 15 + incl); pos = pos + 16 + incl
-		if #pkt >= 34 then
-			local etype, off = pcap_u16(pkt, 13, false), 14
+		local etype, off
+		if linktype == 1 and #pkt >= 34 then
+			etype, off = pcap_u16(pkt, 13, false), 14
 			if etype == 0x8100 then etype, off = (#pkt >= 38) and pcap_u16(pkt, 17, false) or 0, 18 end
-			if etype == 0x0800 then
-				local ipoff = off + 1; local vihl = pkt:byte(ipoff); local ihl = vihl and (vihl % 16) * 4 or 0
-				if ihl >= 20 and ipoff + ihl <= #pkt then
-					local proto, l4 = pkt:byte(ipoff + 9), ipoff + ihl
-					local dport, pl
-					if proto == 17 and l4 + 7 <= #pkt then dport, pl = pcap_u16(pkt, l4 + 2, false), pkt:sub(l4 + 8)
-					elseif proto == 6 and l4 + 13 <= #pkt then
-						dport = pcap_u16(pkt, l4 + 2, false)
-						local doff = math.floor((pkt:byte(l4 + 12) or 0) / 16) * 4
-						if doff >= 20 and l4 + doff <= #pkt + 1 then pl = pkt:sub(l4 + doff) end
-					end
-					if dport then
-						out[#out + 1] = { proto = (proto == 17) and "udp" or "tcp",
-							src = table.concat({ pkt:byte(ipoff + 12, ipoff + 15) }, "."),
-							dst = table.concat({ pkt:byte(ipoff + 16, ipoff + 19) }, "."), dport = dport, payload = pl or "" }
-					end
+		elseif linktype == 113 and #pkt >= 36 then
+			etype, off = pcap_u16(pkt, 15, false), 16
+			if etype == 0x8100 then etype, off = (#pkt >= 40) and pcap_u16(pkt, 19, false) or 0, 20 end
+		elseif linktype == 276 and #pkt >= 40 then
+			etype, off = pcap_u16(pkt, 1, false), 20
+			if etype == 0x8100 then etype, off = (#pkt >= 44) and pcap_u16(pkt, 23, false) or 0, 24 end
+		end
+		if etype == 0x0800 then
+			local ipoff = off + 1; local vihl = pkt:byte(ipoff); local ihl = vihl and (vihl % 16) * 4 or 0
+			if ihl >= 20 and ipoff + ihl <= #pkt then
+				local proto, l4 = pkt:byte(ipoff + 9), ipoff + ihl
+				local dport, pl
+				if proto == 17 and l4 + 7 <= #pkt then dport, pl = pcap_u16(pkt, l4 + 2, false), pkt:sub(l4 + 8)
+				elseif proto == 6 and l4 + 13 <= #pkt then
+					dport = pcap_u16(pkt, l4 + 2, false)
+					local doff = math.floor((pkt:byte(l4 + 12) or 0) / 16) * 4
+					if doff >= 20 and l4 + doff <= #pkt + 1 then pl = pkt:sub(l4 + doff) end
+				end
+				if dport then
+					out[#out + 1] = { proto = (proto == 17) and "udp" or "tcp",
+						src = table.concat({ pkt:byte(ipoff + 12, ipoff + 15) }, "."),
+						dst = table.concat({ pkt:byte(ipoff + 16, ipoff + 19) }, "."), dport = dport, payload = pl or "" }
 				end
 			end
 		end
@@ -2361,9 +2517,23 @@ local function parse_pcap(data)
 	return out
 end
 
-local function fingerprint_scan(apps, now)
+local function fingerprint_scan(apps_or_nil, now)
 	if not (fs.access("/usr/sbin/tcpdump") or fs.access("/usr/bin/tcpdump")) then
 		return { ok = true, skipped = "tcpdump_missing" }
+	end
+	local dsigs
+	if type(apps_or_nil) == "table" and type(apps_or_nil.apps) == "table" then
+		dsigs = {}
+		for _, a in ipairs(apps_or_nil.apps) do
+			for _, sig in ipairs(a.sigs or {}) do
+				if sig.dict and sig.dict ~= "" then
+					dsigs[#dsigs + 1] = { app = a.name, proto = sig.proto or "", dport = sig.dport or "", dict = sig.dict }
+				end
+			end
+		end
+	else
+		local idx = IDX.ensure_index and IDX.ensure_index() or nil
+		dsigs = (type(idx) == "table" and type(idx.dict_sigs) == "table") and idx.dict_sigs or {}
 	end
 	local counted, learned, f = 0, 0, io.open("/tmp/zora_fp_next.pcap", "rb")
 	if f then
@@ -2372,14 +2542,10 @@ local function fingerprint_scan(apps, now)
 			local st = load_json_map(FINGERPRINT_FILE, function() return {} end)
 			for _, p in ipairs(parse_pcap(data)) do
 				if #p.payload >= 6 then
-					for _, a in ipairs(apps.apps) do
-						local matched = false
-						for _, sig in ipairs(a.sigs or {}) do
-							if sig.dict and sig.dict ~= "" and sig.proto == p.proto and port_in(sig.dport, p.dport) and dict_match(sig.dict, p.payload) then matched = true; break end
-						end
-						if matched then
-							counted = counted + 1; st[a.name] = { ts = now, hits = ((st[a.name] or {}).hits or 0) + 1 }
-							learn_app_ip(a.name, p.dst); learned = learned + 1; break
+					for _, ds in ipairs(dsigs) do
+						if ds.proto == p.proto and port_in(ds.dport, p.dport) and dict_match(ds.dict, p.payload) then
+							counted = counted + 1; st[ds.app] = { ts = now, hits = ((st[ds.app] or {}).hits or 0) + 1 }
+							learn_app_ip(ds.app, p.dst); learned = learned + 1; break
 						end
 					end
 				end
@@ -2387,8 +2553,13 @@ local function fingerprint_scan(apps, now)
 			if counted > 0 then save_json_map(FINGERPRINT_FILE, st) end
 		end
 	end
-	local filter = fingerprint_ports(apps)
-	if filter then sys.call("nice -n 19 timeout 25 tcpdump -i " .. shq(IDX.detect_lan_dev()) .. " -U -s 96 -c 400 -w /tmp/zora_fp_next.pcap " .. shq(filter) .. " >/dev/null 2>&1 &") end
+	local filter = fingerprint_ports(apps_or_nil)
+	if filter then
+		local topo = IDX.lan_topo(now)
+		local cap_dev = (type(topo) == "table" and type(topo.devs) == "table" and #topo.devs > 1) and "any"
+			or ((type(topo) == "table" and topo.primary_dev) or IDX.detect_lan_dev())
+		sys.call("nice -n 19 timeout 25 tcpdump -i " .. shq(cap_dev) .. " -U -s 96 -c 400 -w /tmp/zora_fp_next.pcap " .. shq(filter) .. " >/dev/null 2>&1 &")
+	end
 	return { hits = counted, learned = learned }
 end
 
@@ -2432,7 +2603,7 @@ MAX_DOMAINS = domm.adaptive_max_domains()
 domm.setup({ STATE_DIR = STATE_DIR, MAX_DOMAINS = MAX_DOMAINS, domain_file = DOMAIN_FILE, hosts = DOMAIN_HOSTS,
 	dnshits_file = STATE_DIR .. "/dnshits.json", dnshits_tmp_file = "/tmp/zora-dnshits.json", feeds_file = FEEDS_FILE,
 	load_json_map = function(a, b) return load_json_map(a, b) end, save_json_map = function(a, b) return save_json_map(a, b) end })
-load_domains, save_domains, is_domain_token, apply_domains = domm.load, domm.save, domm.is_token, function() return domm.apply() end
+load_domains, save_domains, is_domain_token, apply_domains = domm.load, domm.save, domm.is_token, function(d_in) return domm.apply(d_in) end
 methods.ensure_dnsmasq, methods.domainhits, methods.domaintogglelog, methods.domainlist, methods.domainadd, methods.domaindel =
 	domm.ensure, domm.hits, domm.togglelog, domm.list, domm.add, domm.del
 methods.domainallow, methods.domainallowdel, methods.domaintoggle, methods.domainpause, methods.adguardstatus =
@@ -2444,15 +2615,17 @@ feedm.setup({ FEEDS_FILE = FEEDS_FILE, IPSTATE_FILE = IPSTATE_FILE, DOMAIN_FILE 
 	reload_firewall = function() return reload_firewall() end, normalize_ip = function(v) return normalize_ip(v) end,
 	is_domain_token = function(v) return is_domain_token(v) end, is_trusted_proxy = function(v) return is_trusted_proxy(v) end,
 	load_domains = function() return load_domains() end, save_domains = function(d) return save_domains(d) end,
-	apply_domains = function() return apply_domains() end, load_apps = function() return load_apps() end, save_apps = function(a) return save_apps(a) end,
+	load_domains_meta = domm.load_meta, load_apps_summary = IDX.load_apps_summary,
+	apply_domains = function(d_in) return domm.apply(d_in) end, load_apps = function() return load_apps() end, save_apps = function(a) return save_apps(a) end,
 	load_ipstate = function() return load_ipstate() end, save_ipstate = function(v) return save_ipstate(v) end,
 	lock_acquire = function(f, t) return lock_acquire(f, t) end, lock_release = function(f) return lock_release(f) end,
 	render_rules = function(st) return render_rules(st) end, load_state = function() return load_state() end,
 	apply_ip_delta = function(d) return apply_ip_delta(d) end, notify_event = function(...) return notify_event(...) end,
 	shq = function(v) return shq(v) end, read_all = function(p) return read_all(p) end })
 load_feeds, refresh_due_feeds = feedm.load_feeds, feedm.refresh_due_feeds
-methods.feedlist, methods.feedadd, methods.feeddel, methods.feedrefresh, methods.feedset, methods.feedpresets =
-	feedm.feedlist, feedm.feedadd, feedm.feeddel, feedm.feedrefresh, feedm.feedset, feedm.presets
+methods.feedlist, methods.feedadd, methods.feeddel, methods.feedset, methods.feedpresets =
+	feedm.feedlist, feedm.feedadd, feedm.feeddel, feedm.feedset, feedm.presets
+methods.feedrefresh = function(...) local r = feedm.feedrefresh(...); if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end; return r end
 
 appm = require "zora.apps"
 appm.setup({
@@ -2618,6 +2791,7 @@ do
 	local ok_tr, trm = pcall(require, "zora.traffic")
 	if ok_tr and trm then
 		trm.setup({ KNOWN_FILE = KNOWN_FILE, NAME_FILE = NAME_FILE, STATE_DIR = STATE_DIR, lan_prefix = function() return lan_prefix() end,
+			lan_topology = IDX.lan_topo,
 			APPSTAT_FILE = APPSTAT_FILE, AUDIT_LOG = STATE_DIR .. "/block-audit.log", PENDING_FILE = PENDING_FILE, LOGIN_LOG = LOG_FILE,
 			AUTODIRECT_STATE = STATE_DIR .. "/autodirect_state.json", DNSHITS_FILE = STATE_DIR .. "/dnshits.json", DNSHITS_TMP_FILE = "/tmp/zora-dnshits.json",
 			collect_devices = function() return collect_devices() end, collect_devices_lite = function() return IDX.collect_devices_lite() end,
@@ -2636,8 +2810,23 @@ function render_rules(state)
 	local lines = { "# Generated by zora.core - do not edit by hand", "# Revert: rm " .. RULE_FILE .. " && nft delete table inet zora_block",
 		"", "table inet zora_block", "delete table inet zora_block", "", "table inet zora_block {", "",
 		"chain user_pre_input {", "\ttype filter hook input priority -1; policy accept;" }
-	local lan_raw = (IDX and IDX.detect_lan_dev and IDX.detect_lan_dev()) or "br-lan"
-	local lan_dev = (type(lan_raw) == "string" and lan_raw:match("^[%w%.%-_]+$")) or "br-lan"
+	local topo = (IDX and IDX.lan_topo and IDX.lan_topo()) or nil
+	local raw_devs = (type(topo) == "table" and type(topo.devs) == "table" and #topo.devs > 0) and topo.devs
+		or { (IDX and IDX.detect_lan_dev and IDX.detect_lan_dev()) or "br-lan" }
+	local lan_devs, seen_dev = {}, {}
+	for _, d in ipairs(raw_devs) do
+		local cd = (type(d) == "string" and d:match("^[%w%.%-_]+$")) or nil
+		if cd and not seen_dev[cd] then seen_dev[cd] = true; lan_devs[#lan_devs + 1] = cd end
+	end
+	if #lan_devs == 0 then lan_devs[1] = "br-lan" end
+	local oif_expr
+	if #lan_devs > 1 then
+		local q = {}
+		for i = 1, #lan_devs do q[i] = '"' .. lan_devs[i] .. '"' end
+		oif_expr = "{ " .. table.concat(q, ", ") .. " }"
+	else
+		oif_expr = '"' .. lan_devs[1] .. '"'
+	end
 	local smacs, pol_by_mac = sorted_keys(state), {}
 	local norm_pol = devm and devm.norm_policy
 	for _, mac in ipairs(smacs) do
@@ -2689,7 +2878,7 @@ function render_rules(state)
 		local pol = pol_by_mac[mac]
 		local v = (pol.action == "reject") and "reject with icmpx type admin-prohibited" or "drop"
 		if pol.scope ~= "full_isolate" and pol.allow_lan_fwd ~= false then
-			lines[#lines + 1] = string.format("\tether saddr %s oifname != \"%s\" counter %s comment \"zora:%s\"", mac, lan_dev, v, mac)
+			lines[#lines + 1] = string.format("\tether saddr %s oifname != %s counter %s comment \"zora:%s\"", mac, oif_expr, v, mac)
 		else
 			lines[#lines + 1] = string.format("\tether saddr %s counter %s comment \"zora:%s\"", mac, v, mac)
 		end
@@ -2720,13 +2909,11 @@ function render_rules(state)
 end
 
 local function probe_online()
-	local base = (lan_prefix() or "192.168.1."):gsub("%.$", "")
-	sys.call(string.format("for i in $(seq 2 254); do (ping -c1 -W1 %s.$i >/dev/null 2>&1) & done; wait", base), 25)
-	return parse_neigh()
+	return netm.probe_online(IDX.lan_topo())
 end
 
 IDX.read_presence_online = function(now)
-	local pr = load_json_map("/tmp/zora-presence.json", function() return nil end)
+	local pr = (jsonm and jsonm.load_cached or load_json_map)("/tmp/zora-presence.json", function() return nil end)
 	if type(pr) ~= "table" or type(pr.devs) ~= "table" then return nil end
 	local ts = tonumber(pr.last_sample) or 0
 	if ts <= 0 or ((now or os.time()) - ts) > 180 then return nil end
@@ -2739,18 +2926,36 @@ IDX.read_presence_online = function(now)
 end
 
 IDX.parse_neigh_state = function()
-	local cmd = "ip -4 neigh show dev " .. shq(IDX.detect_lan_dev()) .. " 2>/dev/null"
-	local map, live, fh = {}, {}, io.popen(cmd, "r")
-	if not fh then return map, live end
-	for line in fh:lines() do
-		local ip, mac = line:match("^(%d+%.%d+%.%d+%.%d+)%s+lladdr%s+(%S+)")
-		if ip and mac then
-			local nm, nud = mac:lower(), (line:match("%s+(%S+)%s*$") or ""):upper()
-			map[nm] = ip
-			if nud == "REACHABLE" or nud == "DELAY" or nud == "PROBE" or nud == "PERMANENT" then live[nm] = true end
+	local daemon = (rawget(_G, "ZORA_DAEMON") == true)
+	local now = daemon and os.time() or nil
+	if daemon and IDX._neigh_state_cache and IDX._neigh_state_ts and now >= IDX._neigh_state_ts and (now - IDX._neigh_state_ts) < 3 then
+		return IDX._neigh_state_cache.map, IDX._neigh_state_cache.live
+	end
+	local topo = IDX.lan_topo()
+	local devs = (type(topo) == "table" and type(topo.devs) == "table" and #topo.devs > 0) and topo.devs or { IDX.detect_lan_dev() }
+	local map, live = {}, {}
+	for _, dev in ipairs(devs) do
+		if type(dev) == "string" and dev ~= "" then
+			local fh = io.popen("ip -4 neigh show dev " .. shq(dev) .. " 2>/dev/null", "r")
+			if fh then
+				for line in fh:lines() do
+					local ip, mac = line:match("^(%d+%.%d+%.%d+%.%d+)%s+lladdr%s+(%S+)")
+					if ip and mac then
+						local nm, nud = mac:lower(), (line:match("%s+(%S+)%s*$") or ""):upper()
+						local is_live = (nud == "REACHABLE" or nud == "DELAY" or nud == "PROBE" or nud == "PERMANENT")
+						if is_live or not live[nm] then map[nm] = ip end
+						if is_live then live[nm] = true end
+					end
+				end
+				fh:close()
+			end
 		end
 	end
-	fh:close(); return map, live
+	if daemon then
+		IDX._neigh_state_cache = { map = map, live = live }
+		IDX._neigh_state_ts = now
+	end
+	return map, live
 end
 
 collect_devices = function()
@@ -2819,7 +3024,7 @@ end
 IDX.collect_devices_lite = function()
 	local now = os.time()
 	local pres_online = IDX.read_presence_online(now)
-	local snap = load_json_map("/tmp/zora-devmeta.json", function() return nil end)
+	local snap = (jsonm and jsonm.load_cached or load_json_map)("/tmp/zora-devmeta.json", function() return nil end)
 	if snap and snap.ts and (now - (tonumber(snap.ts) or 0)) <= 15 and type(snap.devs) == "table" then
 		if pres_online then
 			for _, e in ipairs(snap.devs) do local nm = normalize_mac(e.mac); if nm and pres_online[nm] ~= nil then e.online = pres_online[nm] end end
@@ -2827,14 +3032,18 @@ IDX.collect_devices_lite = function()
 		return snap.devs
 	end
 	local state, names, dev_icons = load_state(), load_names(), load_json_map(IDX.dev_icons_file, function() return {} end)
+	local topo = IDX.lan_topo(now)
+	local dev_set = (type(topo) == "table" and type(topo.dev_set) == "table" and next(topo.dev_set) ~= nil) and topo.dev_set or nil
 	local leases, aliases, known, arp, af = parse_leases(), load_aliases(), _known_cache or load_json_map(KNOWN_FILE, function() return {} end), {}, io.open("/proc/net/arp", "r")
 	if af then
 		local first = true
 		for line in af:lines() do
 			if first then first = false
 			else
-				local ip, _, flags, mac = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
-				if ip and flags and flags ~= "0x0" and mac and mac ~= "00:00:00:00:00:00" then arp[mac:lower()] = ip end
+				local ip, _, flags, mac, _, dev = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
+				if ip and flags and flags ~= "0x0" and mac and mac ~= "00:00:00:00:00:00" and (not dev_set or (dev and dev_set[dev])) then
+					arp[mac:lower()] = ip
+				end
 			end
 		end
 		af:close()
@@ -3134,6 +3343,7 @@ function methods.ipadd(ip, note, source, fast, evidence, minutes)
 	end
 	if fast == true or fast == "1" then if not set_element_live(norm, true) then reload_firewall() end
 	else reload_firewall() end
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	return ok({ ip = norm, expires = exp })
 end
 
@@ -3146,6 +3356,7 @@ function methods.ipdel(ip)
 	if next(st) == nil and next(ips) == nil and not IDX.has_active_ports() then
 		if unload_rules then unload_rules() end; fs.unlink(RULE_FILE)
 	else render_rules(st); if not set_element_live(norm, false) then reload_firewall() end end
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	local sc = load_scan(); sc.hits = sc.hits or {}; sc.counted = sc.counted or {}; sc.hits[norm] = nil
 	for k in pairs(sc.counted) do if k:sub(1, #norm + 1) == norm .. "@" then sc.counted[k] = nil end end
 	save_scan(sc)
@@ -3323,6 +3534,7 @@ function methods.block(mac, host, ip, source, minutes)
 	IDX.audit("block", mac, entry.ip, entry.source .. (entry.expires and " (temporary)" or ""))
 	if not render_rules(st_snap) then return err("cannot write rules") end
 	reload_firewall()
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	local found; for _, d in ipairs(collect_devices()) do if d.mac == mac then found = d end end
 	return ok({ device = found })
 end
@@ -3538,6 +3750,7 @@ end
 
 -- Called from the init script at boot: rules may be missing after a reboot
 function methods.sync()
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	pcall(methods.ensure_dnsmasq)
 	local state, ips, has_ports = load_state(), load_ipstate(), IDX.has_active_ports()
 	local feat_s = (jsonm and jsonm.load_features and jsonm.load_features(STATE_DIR)) or nil
@@ -3796,6 +4009,7 @@ end
 
 -- Curfew: block every member of a group in one batched nftables reload
 function methods.curfew(id, minutes)
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	local g, grp = load_groups(), nil
 	for _, x in ipairs(g.groups) do if tostring(x.id) == tostring(id) then grp = x end end
 	if not grp then return err("no such group") end
@@ -4028,30 +4242,46 @@ function methods.honkpoll()
 	if info.engine == "honk" then added = honk_poll(now)
 	elseif info.engine == "openclash" or info.engine == "singbox" then added = IDX.clash_poll(now, info)
 	elseif IDX.traffic then pcall(IDX.traffic.poll, now, nil) end
-	local pend = (rawget(_G, "ZORA_DAEMON") and IDX._honk_pend and IDX.file_stat_key(HONK_PENDING) == IDX._honk_pend_key)
+	local pend = (rawget(_G, "ZORA_DAEMON") == true and type(IDX._honk_pend) == "table" and IDX.file_stat_key(HONK_PENDING) == IDX._honk_pend_key)
 		and IDX._honk_pend or load_json_map(HONK_PENDING, function() return {} end)
 	local c = 0; for _ in pairs(pend) do c = c + 1 end
 	return { success = true, running = true, bytes = added, flows = c, engine = info.engine }
+end
+
+function methods.ouienrich()
+	local n = oui_enrich(2)
+	return { ok = true, success = true, running = true, oui_lookups = n }
+end
+
+function methods.feedrefreshdue()
+	local feat_f = (jsonm and jsonm.load_features and jsonm.load_features(STATE_DIR)) or nil
+	local ff = (not feat_f or feat_f.feeds ~= false) and feedm.refresh_due_feeds(os.time()) or nil
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
+	return { ok = true, success = true, running = true, feed = ff }
 end
 
 function methods.tick(now)
 	local cfg = load_json_map(STATE_DIR .. "/tick.json", function() return { enabled = true } end)
 	if cfg.enabled == false then return { success = true, running = true, skipped = true } end
 	now = tonumber(now) or os.time()
+	local is_daemon = (rawget(_G, "ZORA_DAEMON") == true)
 	local wpid = ((read_all("/var/run/zora-watch.pid") or ""):match("^%s*(%d+)") or "")
 	if wpid == "" or sys.call("kill -0 " .. wpid .. " >/dev/null 2>&1") ~= 0 then methods.honkpoll() end
-	local e, sc, nd, oui = methods.expire(), methods.schedeval(), check_new_devices(), oui_enrich(2)
+	local e, sc, nd = methods.expire(), methods.schedeval(), check_new_devices()
+	local oui = is_daemon and 0 or oui_enrich(2)
 	local feat_t = (jsonm and jsonm.load_features and jsonm.load_features(STATE_DIR)) or nil
 	if not feat_t or feat_t.adblock ~= false then
 		pcall(domm.check_resume, now)
 		if not feat_t or feat_t.dns_radar ~= false then pcall(domm.collect_hits, now) end
 	end
-	local ff, arp, fp, apps, stat_err = (not feat_t or feat_t.feeds ~= false) and refresh_due_feeds(now) or nil, check_arp_changes(now), nil, true, nil
+	local feeds_on = (not feat_t or feat_t.feeds ~= false)
+	local ff = (not is_daemon and feeds_on) and refresh_due_feeds(now) or nil
+	local arp, fp, apps, stat_err = check_arp_changes(now), nil, true, nil
 	_qos_dirty = false
 	if not feat_t or feat_t.appid ~= false then
 		local fst = load_json_map(FINGERPRINT_FILE, function() return {} end)
 		if now - (tonumber(fst.last) or 0) >= 300 then
-			fp = fingerprint_scan((IDX.load_apps_ro or load_apps)(), now)
+			fp = fingerprint_scan(nil, now)
 			if IDX.evlog and IDX.evlog.debug_enabled() then pcall(IDX.evlog.append, "debug", "daemon", "fingerprintscan", "ok", type(fp) == "table" and fp or nil) end
 			fst = load_json_map(FINGERPRINT_FILE, function() return {} end); fst.last = now; save_json_map(FINGERPRINT_FILE, fst)
 		end
@@ -4082,8 +4312,13 @@ function methods.tick(now)
 	if domm.flush_hits then pcall(domm.flush_hits, now, false) end
 	if IDX.modules and IDX.modules.wanpulse_flush then pcall(IDX.modules.wanpulse_flush, now, false) end
 	if not feat_t or feat_t.game_qos ~= false or feat_t.appid ~= false then apply_bypass(now) end
-	return { success = true, running = true, expired = e.expired, schedule_changed = sc.changed, active = sc.active,
+	local res = { success = true, running = true, expired = e.expired, schedule_changed = sc.changed, active = sc.active,
 		new_devices = nd, oui_lookups = oui, feed = ff, arp_events = arp, app_stats = apps, fingerprint = fp }
+	if is_daemon then
+		res.async_oui = (IDX and IDX.has_pending_oui and IDX.has_pending_oui(now)) or false
+		res.async_feeds = (feeds_on and feedm.has_due_feeds and feedm.has_due_feeds(now)) or false
+	end
+	return res
 end
 
 function methods.schedlist()
@@ -4252,11 +4487,36 @@ function methods.probe()
 end
 
 function methods.fix(id)
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
 	id = tostring(id or "")
 	if id == "watcher" or id == "appstats" or id == "logread" then sys.call("( /etc/init.d/zora-watch restart ) >/dev/null 2>&1 &"); return ok({ action = "restart", id = id })
 	elseif id == "luci_realip" then sys.call("( lua /usr/libexec/zora-realip >/dev/null 2>&1; /etc/init.d/uhttpd restart ) >/dev/null 2>&1 &"); return ok({ action = "realip" })
 	elseif id == "nftset" or id == "rulesfile" or id == "nfthook" then methods.sync(); return ok({ action = "sync", id = id }) end
 	return err("no automatic fix for " .. id)
+end
+
+IDX.extract_nft_block = function(tbl_out, kind, name)
+	if type(tbl_out) ~= "string" or tbl_out == "" then return "" end
+	local pat = "^%s*" .. kind .. "%s+" .. name .. "%s*{"
+	local buf, depth = nil, 0
+	for line in tbl_out:gmatch("[^\n]+") do
+		if not buf then
+			if line:match(pat) then
+				buf = { line }
+				local _, o = line:gsub("{", "")
+				local _, c = line:gsub("}", "")
+				depth = o - c
+				if depth <= 0 then return table.concat(buf, "\n") end
+			end
+		else
+			buf[#buf + 1] = line
+			local _, o = line:gsub("{", "")
+			local _, c = line:gsub("}", "")
+			depth = depth + o - c
+			if depth <= 0 then return table.concat(buf, "\n") end
+		end
+	end
+	return buf and table.concat(buf, "\n") or ""
 end
 
 function methods.selfcheck()
@@ -4298,16 +4558,17 @@ function methods.selfcheck()
 	add("rulesfile", file_ok, string.format("%d device block(s) saved, %d rule line(s) generated", ns, rule_macs), file_ok and "" or "state and generated rules disagree; run sync")
 	local v4_state, v6_state = 0, 0
 	for ip in pairs(ips) do if ip:find(":") then v6_state = v6_state + 1 else v4_state = v4_state + 1 end end
-	local s4_out = (v4_state > 0 or set_exists("blocked_ip4")) and (sys.exec("nft list set inet zora_block blocked_ip4 2>/dev/null") or "") or ""
-	local s6_out = (v6_state > 0 or set_exists("blocked_ip6")) and (sys.exec("nft list set inet zora_block blocked_ip6 2>/dev/null") or "") or ""
+	local zb_out = sys.exec("nft list table inet zora_block 2>/dev/null") or ""
+	local s4_out = (IDX and IDX.extract_nft_block and IDX.extract_nft_block(zb_out, "set", "blocked_ip4")) or ""
+	local s6_out = (IDX and IDX.extract_nft_block and IDX.extract_nft_block(zb_out, "set", "blocked_ip6")) or ""
 	local live4, live6 = count_in(s4_out, "%d+%.%d+%.%d+%.%d+"), (s6_out:find("elements =", 1, true) ~= nil) and 1 or 0
 	local set_ok = ((v4_state == 0 and live4 == 0) or (v4_state > 0 and s4_out:find("elements =", 1, true) ~= nil))
 		and ((v6_state == 0 and live6 == 0) or (v6_state > 0 and live6 > 0))
 	add("nftset", set_ok, string.format("%d/%d IPv4/v6 in state, kernel v4=%d v6=%s", v4_state, v6_state, live4, live6 > 0 and "present" or "empty"),
 		set_ok and "" or "run sync to rebuild the nftables set")
-	local hooked = (sys.exec("nft list chain inet zora_block user_ip_input 2>/dev/null") or ""):find("zora-ip", 1, true) ~= nil or (v4_state + v6_state) == 0
-	local dev_rules = count_in(sys.exec("nft list chain inet zora_block user_pre_input 2>/dev/null") or "", "zora:")
-		+ count_in(sys.exec("nft list chain inet zora_block user_pre_forward 2>/dev/null") or "", "zora:")
+	local hooked = (((IDX and IDX.extract_nft_block and IDX.extract_nft_block(zb_out, "chain", "user_ip_input")) or ""):find("zora-ip", 1, true) ~= nil) or (v4_state + v6_state) == 0
+	local dev_rules = count_in((IDX and IDX.extract_nft_block and IDX.extract_nft_block(zb_out, "chain", "user_pre_input")) or "", "zora:")
+		+ count_in((IDX and IDX.extract_nft_block and IDX.extract_nft_block(zb_out, "chain", "user_pre_forward")) or "", "zora:")
 	add("nfthook", hooked, string.format("ip drop rule: %s, device rules in kernel: %d", hooked and "present" or "missing", dev_rules), hooked and "" or "firewall reload did not apply our rules")
 	local geo; for _, p in ipairs(GEO_DB_PATHS) do if fs.access(p) then geo = p; break end end
 	add("geodb", true, geo or "未安装（可选，仅地区列留空）", "", { optional = true, installed = (geo ~= nil) })
@@ -4331,7 +4592,22 @@ function methods.selfcheck()
 	add("autoprot", cfg.enabled, cfg.enabled and ("on, threshold " .. cfg.threshold) or "off", "")
 	for _, p in ipairs(IDX.dep_probes()) do add(p.id, p.ok, p.detail, p.hint, p) end
 	local all_ok = true; for _, c in ipairs(checks) do if not c.ok then all_ok = false end end
-	return { success = true, running = true, ok = all_ok, checks = checks }
+	local res = { success = true, running = true, ok = all_ok, checks = checks }
+	if rawget(_G, "ZORA_DAEMON") == true then
+		IDX._selfcheck_cache, IDX._selfcheck_ts = res, os.time()
+	end
+	return res
+end
+
+IDX.selfcheck_cached = function(ttl)
+	local lim = tonumber(ttl) or 15
+	if rawget(_G, "ZORA_DAEMON") == true and IDX._selfcheck_cache and IDX._selfcheck_ts then
+		local now = os.time()
+		if now >= IDX._selfcheck_ts and (now - IDX._selfcheck_ts) < lim then
+			return IDX._selfcheck_cache
+		end
+	end
+	return methods.selfcheck()
 end
 
 function methods.dashboard()
@@ -4355,7 +4631,7 @@ function methods.dashboard()
 		f:close()
 		for i = #all, math.max(1, #all - 5), -1 do recent[#recent + 1] = all[i] end
 	end
-	local sc, failing = methods.selfcheck(), {}
+	local sc, failing = (IDX and IDX.selfcheck_cached and IDX.selfcheck_cached(15) or methods.selfcheck()), {}
 	for _, c in ipairs(sc.checks or {}) do if not c.ok then failing[#failing + 1] = { id = c.id, detail = c.detail, hint = c.hint } end end
 	local sched, active_sched = methods.schedlist(), 0
 	for _, r in ipairs(sched.rules or {}) do if r.active then active_sched = active_sched + 1 end end
@@ -4399,7 +4675,7 @@ do
 	IDX.proxy.setup({ shq = shq, read_all = read_all, trim = trim, load_json_map = load_json_map, save_json_map = save_json_map })
 	local ok_pr, prsm = pcall(require, "zora.presence")
 	if ok_pr and prsm then
-		prsm.setup({ STATE_DIR = STATE_DIR, KNOWN_FILE = KNOWN_FILE, NAME_FILE = NAME_FILE, collect_devices_lite = function() return IDX.collect_devices_lite() end,
+		prsm.setup({ STATE_DIR = STATE_DIR, KNOWN_FILE = KNOWN_FILE, NAME_FILE = NAME_FILE, lan_topology = IDX.lan_topo, collect_devices_lite = function() return IDX.collect_devices_lite() end,
 			load_names = function() return load_names() end, load_json_map = load_json_map, save_json_map = save_json_map, read_all = read_all, trim = trim, ok = ok, err = err })
 		IDX.presence = prsm
 	end
@@ -4413,13 +4689,14 @@ do
 		IDX.devapps = dam
 	end
 	IDX.stop_dnslearn = function()
-		sys.call([[for _dp in /proc/[0-9]*/cmdline; do [ -r "$_dp" ] || continue; _cmd=$(tr '\0' ' ' < "$_dp" 2>/dev/null); case "$_cmd" in *"/usr/sbin/zora-dnslearn"*|*"tcpdump -i "*"udp src port 53 and ip"*) _pid=${_dp#/proc/}; kill "${_pid%/cmdline}" 2>/dev/null || true ;; esac; done]])
+		sys.call([[for _dp in /proc/[0-9]*/cmdline; do [ -r "$_dp" ] || continue; _cmd=$(tr '\0' ' ' < "$_dp" 2>/dev/null); case "$_cmd" in *"/usr/sbin/zora-dnslearn"*|*"tcpdump -i any"*"udp src port 53"*|*"tcpdump -i "*"udp src port 53"*) _pid=${_dp#/proc/}; kill "${_pid%/cmdline}" 2>/dev/null || true ;; esac; done]])
 	end
 	IDX.modules = require "zora.modules"
 	IDX.modules.setup({
 		STATE_DIR = STATE_DIR, APPSTAT_FILE = APPSTAT_FILE, APPIPS_FILE = APPIPS_FILE, LOGIN_LOG = LOG_FILE, PENDING_FILE = PENDING_FILE,
 		DOMAIN_FILE = DOMAIN_FILE, DNSHITS_FILE = STATE_DIR .. "/dnshits.json", GROUPS_FILE = GROUPS_FILE,
-		load_json_map = load_json_map, save_json_map = save_json_map, load_apps = function() IDX.ensure_index(); return IDX.CACHED_APPS end,
+		lan_topology = IDX.lan_topo,
+		load_json_map = load_json_map, load_json_cached = jsonm.load_cached, save_json_map = save_json_map, load_apps = function() IDX.ensure_index(); return IDX.CACHED_APPS end,
 		classify_flow = function(a, p, pt, ip, h) return classify_flow(a, p, pt, ip, h) end, ip_alias = function(apps, ip) return IDX.ip_alias(apps, ip) end,
 		collect_devices_lite = function() return IDX.collect_devices_lite() end, geo_lookup = function(ip) return geo_lookup(ip) end,
 		domain_hits = function(lim, rng, opts) return domm.hits(lim, rng, opts) end,
@@ -4439,6 +4716,7 @@ do
 		evlog_clear = function() return IDX.evlog and IDX.evlog.clear and IDX.evlog.clear() or err("evlog module missing") end,
 		invalidate_idx = function() IDX.invalidate_apps_cache(); IDX.invalidate_appips() end,
 		flow_rates = function() if IDX.traffic and IDX.traffic.get_flow_rates then return IDX.traffic.get_flow_rates() end; return nil, 0 end,
+		conn_snapshot = function(now, max_age) return IDX.traffic and IDX.traffic.get_conn_snapshot and IDX.traffic.get_conn_snapshot(now, max_age) or nil end,
 		read_all = read_all, trim = trim, shq = shq, ok = ok, err = err, proxy = IDX.proxy,
 	})
 	local ok_ev, evm = pcall(require, "zora.evlog")
@@ -4708,6 +4986,8 @@ local HANDLERS = {
 	customiconsget     = { f = function() return methods.customiconsget() end },
 	iconsearch         = { f = function() return methods.iconsearch(req.q, req.limit) end, arrays = { "icons" } },
 	customiconset      = { f = function() return methods.customiconset(req.key, req.label, req.bg, req.stroke, req.body, req.vb) end, audit = "action", redact = { body = true } },
+	ouienrich          = { f = function() return methods.ouienrich() end, audit = "daemon" },
+	feedrefreshdue     = { f = function() return methods.feedrefreshdue() end, audit = "daemon" },
 }
 
 IDX.audit_rpc = function(name, h, ok_run, res, ms)
@@ -4758,29 +5038,47 @@ if rawget(_G, "ZORA_DAEMON") then
 		local ok_run, res = xpcall(h.f, tostring)
 		local ms = math.max(0, (IDX.now_ms and IDX.now_ms() or 0) - t0)
 		IDX.audit_rpc(name, h, ok_run, res, ms)
-		if h.audit == "action" then _known_cache, _proxy_cache = nil, nil end
+		if h.audit == "action" then _known_cache, _proxy_cache = nil, nil; if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end end
 		req = {}
 		if not ok_run then return false, { success = false, ok = false, error = tostring(res) }, h end
 		if res == nil then res = {} end
 		IDX._daemon_calls = (IDX._daemon_calls or 0) + 1
 		if IDX.HEAVY_GC_METHODS[name] then
-			if IDX._apps_cache and IDX._apps_cache_ts and (os.time() - IDX._apps_cache_ts) >= 15 then
+			if IDX._apps_cache then
 				if IDX.src == IDX._apps_cache then IDX.src = nil end
 				if IDX.appip_src == IDX._apps_cache then IDX.appip_src = nil end
-				IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, nil
 			end
+			IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, 0
 			collectgarbage("collect")
 		elseif IDX._daemon_calls % 10 == 0 then
 			local evicted = false
 			if IDX._apps_cache and IDX._apps_cache_ts and (os.time() - IDX._apps_cache_ts) >= 15 then
 				if IDX.src == IDX._apps_cache then IDX.src = nil end
 				if IDX.appip_src == IDX._apps_cache then IDX.appip_src = nil end
-				IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, nil
+				IDX._apps_cache, IDX._apps_cache_key, IDX._apps_cache_ts = nil, nil, 0
 				evicted = true
 			end
 			if evicted or collectgarbage("count") > 18000 then collectgarbage("collect") else collectgarbage("step", 200) end
 		end
 		return true, res, h
+	end
+	function zora_daemon_shutdown()
+		local now = os.time()
+		if IDX._honk_pend_dirty and type(IDX._honk_pend) == "table" and next(IDX._honk_pend) ~= nil then
+			save_json_map(HONK_PENDING, IDX._honk_pend)
+			IDX._honk_pend_dirty = false
+			IDX._honk_pend_save_ts = now
+			IDX._honk_pend_key = IDX.file_stat_key(HONK_PENDING)
+			IDX._honk_pend_disk_owned = true
+		end
+		if type(IDX._honk_seen) == "table" then
+			save_json_map(HONK_SEEN, IDX._honk_seen)
+			IDX._honk_seen_flush = now
+			IDX._honk_seen_key = IDX.file_stat_key(HONK_SEEN)
+		end
+		if IDX.traffic and IDX.traffic.shutdown_flush then pcall(IDX.traffic.shutdown_flush, now) end
+		if IDX.devapps and IDX.devapps.shutdown_flush then pcall(IDX.devapps.shutdown_flush, now) end
+		return { ok = true }
 	end
 	function zora_daemon_call_native(method, arg_tbl)
 		local _, res = IDX.daemon_exec(method, arg_tbl)
