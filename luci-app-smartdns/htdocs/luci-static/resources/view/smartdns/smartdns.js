@@ -1687,6 +1687,30 @@ return view.extend({
 					return fs.exec('/etc/init.d/smartdns', ['updatefiles'])
 						.catch(function (e) { ui.addNotification(null, E('p', e.message), 'error') });
 				})
+			}, [_("Update")]);
+		}
+
+		addUpdateTime(s, "files", "");
+
+		o = s.taboption('files', form.SectionValue, '__files__', form.GridSection, 'download-file', _('Download Files'),
+			_('List of files to download.'));
+
+		var ss = o.subsection, so;
+
+		ss.addremove = true;
+		ss.anonymous = true;
+		ss.sortable = true;
+
+		so = ss.option(form.Value, 'name', _('File Name'));
+		so.rmempty = true;
+		so.datatype = 'file';
+
+		so = ss.option(form.Value, 'url', _('URL'));
+		so.rmempty = true;
+		so.validate = function (section_id, value) {
+			if (value == "") {
+				return true;
+			}
 
 			if (!value.match(/^(http|https|ftp|sftp):\/\//)) {
 				return _("URL format error, format: http:// or https://");
