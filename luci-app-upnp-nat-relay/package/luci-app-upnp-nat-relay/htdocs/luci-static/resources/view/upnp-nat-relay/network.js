@@ -6,6 +6,7 @@
 'require form';
 'require network';
 'require upnp-nat-relay/utils as utils';
+'require upnp-nat-relay/net-utils as netUtils';
 
 var callCheckNetwork = rpc.declare({
 	object: 'upnp_nat_relay',
@@ -59,142 +60,7 @@ return view.extend({
 		var m, s, o;
 		var devices = (data && data.devices) || [];
 		var interfaces = (data && data.interfaces) || [];
-		var getDeviceName = function(dev) {
-			return dev ? (typeof(dev) === 'string' ? dev : (dev.getName ? dev.getName() : dev.name)) : '';
-		};
-		var getInterfaceName = function(iface) {
-			return iface ? (typeof(iface) === 'string' ? iface : (iface.getName ? iface.getName() : iface.name)) : '';
-		};
-		var normalizeDeviceAddrs = function(dev) {
-			var addrs = dev ? (dev.getIPAddrs ? dev.getIPAddrs() : (dev.ipaddrs || dev.ipaddrs4 || [])) : [];
-			if (!Array.isArray(addrs))
-				addrs = [ addrs ];
-			return addrs;
-		};
-		var ipv4SubnetFromCIDR = function(cidrAddr) {
-			var parts = String(cidrAddr || '').split('/');
-			var cidr = +parts[1];
-			if (!parts[0] || isNaN(cidr) || cidr < 0 || cidr > 32)
-				return '';
-			var octets = parts[0].split('.');
-			if (octets.length !== 4)
-				return '';
-			for (var k = 0; k < octets.length; k++) {
-				octets[k] = +octets[k];
-				if (isNaN(octets[k]) || octets[k] < 0 || octets[k] > 255)
-					return '';
-			}
-			if (cidr === 0)
-				return '0.0.0.0/0';
-			var ipInt = octets[0] * 16777216 + octets[1] * 65536 + octets[2] * 256 + octets[3];
-			var block = Math.pow(2, 32 - cidr);
-			var netInt = Math.floor(ipInt / block) * block;
-			var o1 = Math.floor(netInt / 16777216);
-			var rem = netInt % 16777216;
-			var o2 = Math.floor(rem / 65536);
-			rem = rem % 65536;
-			var o3 = Math.floor(rem / 256);
-			var o4 = rem % 256;
-			return [ o1, o2, o3, o4 ].join('.') + '/' + cidr;
-		};
-		var findDevice = function(name) {
-			for (var i = 0; i < devices.length; i++) {
-				if (getDeviceName(devices[i]) === name)
-					return devices[i];
-			}
-			return null;
-		};
-		var getInterfaceDeviceName = function(iface) {
-			var dev = null;
-			if (!iface)
-				return '';
-			if (iface.getL3Device)
-				dev = iface.getL3Device();
-			if (!dev && iface.getDevice)
-				dev = iface.getDevice();
-			return getDeviceName(dev) || iface.l3_device || iface.device || '';
-		};
-		var getInterfaceAddrs = function(iface) {
-			var addrs = normalizeDeviceAddrs(iface);
-			var dev = findDevice(getInterfaceDeviceName(iface));
-			if (dev)
-				addrs = addrs.concat(normalizeDeviceAddrs(dev));
-			return addrs;
-		};
-		var formatInterfaceLabel = function(ifName, devName) {
-			if (devName && devName !== ifName)
-				return '%s (%s)'.format(ifName, devName);
-			return ifName;
-		};
-		var buildInterfaceChoices = function() {
-			var choices = [];
-			var seen = {};
-			for (var i = 0; i < interfaces.length; i++) {
-				var ifName = getInterfaceName(interfaces[i]);
-				if (!ifName || seen[ifName])
-					continue;
-				var ifDevName = getInterfaceDeviceName(interfaces[i]);
-				seen[ifName] = true;
-				choices.push({ name: ifName, label: formatInterfaceLabel(ifName, ifDevName), addrs: getInterfaceAddrs(interfaces[i]) });
-			}
-			for (var j = 0; j < devices.length; j++) {
-				var devName = getDeviceName(devices[j]);
-				if (!devName || seen[devName])
-					continue;
-				seen[devName] = true;
-				choices.push({ name: devName, label: '%s (%s)'.format(devName, _('device')), addrs: normalizeDeviceAddrs(devices[j]) });
-			}
-			return choices;
-		};
-		var interfaceChoices = buildInterfaceChoices();
-		var getChoiceAddrs = function(ifname) {
-			if (!ifname)
-				return [];
-			for (var i = 0; i < interfaceChoices.length; i++) {
-				if (interfaceChoices[i].name === ifname)
-					return interfaceChoices[i].addrs || [];
-			}
-			return [];
-		};
-		var getDeviceIPv4 = function(ifname) {
-			var addrs = getChoiceAddrs(ifname);
-			for (var j = 0; j < addrs.length; j++) {
-				var addr = addrs[j];
-				if (!addr)
-					continue;
-				if (typeof(addr) === 'string') {
-					addr = addr.split('/')[0];
-				} else if (addr.address) {
-					addr = addr.address;
-				} else {
-					continue;
-				}
-				if (/^\d+\.\d+\.\d+\.\d+$/.test(addr))
-					return addr;
-			}
-			return '';
-		};
-		var getDeviceSubnet = function(ifname) {
-			var addrs = getChoiceAddrs(ifname);
-			for (var j = 0; j < addrs.length; j++) {
-				var addr = addrs[j];
-				if (!addr)
-					continue;
-				if (typeof(addr) === 'string') {
-					addr = addr;
-				} else if (addr.address && addr.mask) {
-					addr = addr.address + '/' + addr.mask;
-				} else if (addr.address && addr.prefix) {
-					addr = addr.address + '/' + addr.prefix;
-				} else {
-					continue;
-				}
-				var subnet = ipv4SubnetFromCIDR(addr);
-				if (subnet)
-					return subnet;
-			}
-			return '';
-		};
+		var interfaceChoices = netUtils.buildInterfaceChoices(devices, interfaces);
 		var setOptionValue = function(section_id, option, value) {
 			if (!value)
 				return false;
@@ -231,7 +97,7 @@ return view.extend({
 				count++;
 			if (setOptionValue(section_id, 'downstream_wan_ip', result.detected_downstream_wan_ip))
 				count++;
-			if (setOptionValue(section_id, 'upstream_wan_if', result.detected_upstream_wan_if))
+			if (setOptionValue(section_id, 'upstream_wan_if', result.detected_upstream_wan_logical || result.detected_upstream_wan_if))
 				count++;
 			return count;
 		};
@@ -257,8 +123,8 @@ return view.extend({
 			o.value(currentBindIfname, currentBindIfname);
 		o.rmempty = false;
 		o.onchange = function(ev, section_id, value) {
-			var ip = getDeviceIPv4(value);
-			var subnet = getDeviceSubnet(value);
+			var ip = netUtils.getDeviceIPv4(interfaceChoices, value);
+			var subnet = netUtils.getDeviceSubnet(interfaceChoices, value);
 			if (ip) {
 				uci.set('upnp_nat_relay', section_id, 'bind_ip', ip);
 				var ipInput = document.getElementById('widget.cbid.upnp_nat_relay.' + section_id + '.bind_ip');
@@ -294,10 +160,10 @@ return view.extend({
 		o.depends('show_advanced_config', '1');
 		o.cfgvalue = function(section_id) {
 			return uci.get('upnp_nat_relay', section_id, 'bind_ip') ||
-				getDeviceIPv4(uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
+				netUtils.getDeviceIPv4(interfaceChoices, uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
 		};
 		o.write = function(section_id, value) {
-			value = value || getDeviceIPv4(uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
+			value = value || netUtils.getDeviceIPv4(interfaceChoices, uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
 			if (value)
 				return uci.set('upnp_nat_relay', section_id, 'bind_ip', value);
 			return uci.unset('upnp_nat_relay', section_id, 'bind_ip');
@@ -310,10 +176,10 @@ return view.extend({
 		o.depends('show_advanced_config', '1');
 		o.cfgvalue = function(section_id) {
 			return uci.get('upnp_nat_relay', section_id, 'downstream_lan_subnet') ||
-				getDeviceSubnet(uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
+				netUtils.getDeviceSubnet(interfaceChoices, uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
 		};
 		o.write = function(section_id, value) {
-			value = value || getDeviceSubnet(uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
+			value = value || netUtils.getDeviceSubnet(interfaceChoices, uci.get('upnp_nat_relay', section_id, 'bind_ifname'));
 			if (value)
 				return uci.set('upnp_nat_relay', section_id, 'downstream_lan_subnet', value);
 			return uci.unset('upnp_nat_relay', section_id, 'downstream_lan_subnet');
@@ -331,9 +197,14 @@ return view.extend({
 		var currentUpstreamWanIf = uci.get('upnp_nat_relay', 'main', 'upstream_wan_if') || '';
 		var hasCurrentUpstreamWanIf = false;
 		for (var j = 0; j < interfaceChoices.length; j++) {
+			/* 逻辑接口排在前面；设备项保留可用性（特殊拓扑仍可选），但明确标注不推荐，
+			 * 避免像 PPPoE 场景那样误选物理口导致 DNAT 规则收不到公网流量。 */
+			var choiceLabel = interfaceChoices[j].label;
+			if (interfaceChoices[j].device)
+				choiceLabel += ' — ' + _('not recommended; may not match real WAN traffic');
 			if (interfaceChoices[j].name === currentUpstreamWanIf)
 				hasCurrentUpstreamWanIf = true;
-			o.value(interfaceChoices[j].name, interfaceChoices[j].label);
+			o.value(interfaceChoices[j].name, choiceLabel);
 		}
 		if (currentUpstreamWanIf && !hasCurrentUpstreamWanIf)
 			o.value(currentUpstreamWanIf, currentUpstreamWanIf);
@@ -374,6 +245,7 @@ return view.extend({
 				matchConfigured(netCheckData.downstream_lan_subnet, cfg('downstream_lan_subnet')) &&
 				matchConfigured(netCheckData.downstream_wan_ip, cfg('downstream_wan_ip')) &&
 				matchConfigured(netCheckData.upstream_wan_if, cfg('upstream_wan_if')) &&
+				typeof netCheckData.upstream_wan_match !== 'undefined' &&
 				(netCheckData.zone_name || '') === (cfg('firewall_zone_name') || 'upnp_nat');
 		};
 
@@ -449,9 +321,41 @@ return view.extend({
 			upstream_wan: function() {
 				if (!hasNetCheckData())
 					return pendingStatus();
-				return flagOn(netCheckData.upstream_wan_exists)
-					? '<span>&#10004; ' + _('Exists') + '</span>'
-					: '<span>&#10008; ' + _('Not found') + '</span>';
+				if (!flagOn(netCheckData.upstream_wan_exists))
+					return '<span class="label warning">&#10008; ' + _('Not found') + '</span>';
+				var configured = escapeHtml(netCheckData.upstream_wan_if || '-');
+				var resolved = escapeHtml(netCheckData.upstream_wan_resolved || '');
+				var detected = escapeHtml(netCheckData.detected_upstream_wan_if || '');
+				if (flagOn(netCheckData.upstream_wan_match) || (resolved && detected && resolved === detected)) {
+					return '<span class="label success">&#10004; ' + _('Consistent with default route') + '</span>' +
+						'<div class="cbi-value-description">' +
+						_('Configured: %s · Default route egress: %s').format(configured, resolved || detected || '-') +
+						'</div>';
+				}
+				var html;
+				if (!detected) {
+					html = '<span class="label warning">&#9888; ' + _('Upstream WAN mismatch') + '</span>' +
+						'<div class="cbi-value-description">' +
+						_('No default route detected; cannot verify the upstream WAN interface.') +
+						'</div>';
+				} else {
+					var target = netCheckData.detected_upstream_wan_logical || netCheckData.detected_upstream_wan_if || '';
+					html = '<span class="label warning">&#9888; ' + _('Upstream WAN mismatch') + '</span>' +
+						'<div class="cbi-value-description">' +
+						_('Configured "%s" resolves to "%s", but the current default route egress is "%s". Public port forwarding will not reach the downstream router.')
+							.format(configured, resolved || '-', detected) +
+						'</div>';
+					if (target) {
+						var targetHtml = escapeHtml(target);
+						html += '<div class="cbi-value-description">' +
+							_('Only fills the form; click "Save & Apply" to take effect.') +
+							'</div>' +
+							'<div class="ys-actions"><button type="button" class="btn cbi-button cbi-button-apply" id="' +
+							STATUS_ID_PREFIX + 'fix_upstream_btn">' +
+							_('Fill "%s"').format(targetHtml) + '</button></div>';
+					}
+				}
+				return html;
 			},
 
 			default_route: function() {
@@ -548,6 +452,46 @@ return view.extend({
 		};
 
 		var statusRefreshAttempts = 0;
+		var bindStatusActions = function(root) {
+			var btn = (root && typeof root.querySelector === 'function')
+				? root.querySelector('#' + STATUS_ID_PREFIX + 'fix_upstream_btn')
+				: document.getElementById(STATUS_ID_PREFIX + 'fix_upstream_btn');
+			if (!btn || (typeof btn.getAttribute === 'function' && btn.getAttribute('data-ubr-bound') === '1'))
+				return;
+			if (typeof btn.setAttribute === 'function')
+				btn.setAttribute('data-ubr-bound', '1');
+			btn.addEventListener('click', function() {
+				var target = netCheckData && (netCheckData.detected_upstream_wan_logical || netCheckData.detected_upstream_wan_if);
+				if (!target)
+					return;
+				var sectionId = 'main';
+				/* 只把值填进表单，不直接保存/应用：由用户检查后按保存栏生效。 */
+				uci.set('upnp_nat_relay', sectionId, 'upstream_wan_if', target);
+				var advInput = document.getElementById('widget.cbid.upnp_nat_relay.' + sectionId + '.show_advanced_config');
+				if (advInput && advInput.type === 'checkbox' && !advInput.checked)
+					advInput.click();
+				var input = document.getElementById('widget.cbid.upnp_nat_relay.' + sectionId + '.upstream_wan_if');
+				if (input) {
+					if (input.tagName === 'SELECT') {
+						var hasOption = false;
+						for (var i = 0; i < input.options.length; i++) {
+							if (input.options[i].value === target) {
+								hasOption = true;
+								break;
+							}
+						}
+						if (!hasOption)
+							input.appendChild(E('option', { 'value': target }, target));
+					}
+					input.value = target;
+					input.dispatchEvent(new Event('change', { bubbles: true }));
+				}
+				var tabLink = document.querySelector('ul.cbi-tabmenu > li[data-tab="config"] > a');
+				if (tabLink)
+					tabLink.click();
+				ui.addNotification(null, E('p', _('Filled "%s". Click "Save & Apply" to apply.').format(target)), 'info');
+			});
+		};
 		var refreshStatusDom = function() {
 			var missing = 0;
 			for (var key in statusRenderers) {
@@ -559,6 +503,7 @@ return view.extend({
 				else
 					missing++;
 			}
+			bindStatusActions();
 			/* 自动检测可能在表单 DOM 落地之前就返回，元素还没进页面时补一次重绘。 */
 			if (missing > 0 && statusRefreshAttempts < 20) {
 				statusRefreshAttempts++;
@@ -868,6 +813,8 @@ return view.extend({
 			detecting = true;
 
 		return Promise.resolve(utils.renderWithFooter(m.render(), utils.FOOTER_OPTIONS)).then(function(node) {
+			/* 缓存命中时不跑自动检测，首次渲染的修正按钮也要能点击。 */
+			bindStatusActions(node);
 			if (skipAutoDetect)
 				return node;
 			/* 等表单渲染完成再发请求，避免和页面自身的 ubus 调用抢连接。 */

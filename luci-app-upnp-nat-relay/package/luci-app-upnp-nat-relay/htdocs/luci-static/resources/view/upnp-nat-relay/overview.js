@@ -134,21 +134,45 @@ function proxyBadgeInfo(current) {
 	return { text: '\u2713 ' + _('None detected'), className: '', color: 'gray' };
 }
 
-function buildDepSection(missingDeps, pkgManager) {
-	var section = E('div', { 'class': 'cbi-section' });
-	section.appendChild(E('h3', {}, _('Dependency Status')));
-	if (missingDeps.length > 0) {
-		var installCmd = pkgManager === 'apk' ?
-			'apk add --allow-untrusted ' + missingDeps.join(' ') :
-			'opkg install ' + missingDeps.join(' ');
-		section.appendChild(E('p', { 'style': 'margin-bottom:0.5em' },
-			'\u2718 ' + _('Missing dependencies:') + ' ' + missingDeps.join(', ')));
-		section.appendChild(E('div', { 'class': 'ubr-cmd-box' }, installCmd));
-	} else {
-		section.appendChild(E('p', {},
-			'\u2714 ' + _('All dependencies are installed.')));
-	}
-	return section;
+function envFlag(value) {
+	return value === 1 || value === '1' || value === true || value === 'true';
+}
+
+/* Keep only the checks a user can act on: firewall backend, nftables and
+ * miniupnpc. LuCI presence is implied by this page; proxy environment stays
+ * in Service Information, so neither is repeated here. */
+function envChecks() {
+	return [
+		{
+			key: 'firewall',
+			label: _('Firewall'),
+			ok: function(data) { return data.firewall === 'fw4' || envFlag(data.fw4); },
+			detail: function(data) {
+				return data.firewall && data.firewall !== 'unknown' && data.firewall !== 'fw4'
+					? String(data.firewall) : '';
+			}
+		},
+		{
+			key: 'nft',
+			label: _('nftables'),
+			pkg: 'nftables',
+			ok: function(data) { return envFlag(data.nft); }
+		},
+		{
+			key: 'upnpc',
+			label: _('miniupnpc'),
+			pkg: 'miniupnpc',
+			ok: function(data) { return envFlag(data.upnpc); }
+		}
+	];
+}
+
+function envInstallCommand(missingPkgs, pkgManager) {
+	if (!missingPkgs.length)
+		return '';
+	return pkgManager === 'apk'
+		? 'apk add --allow-untrusted ' + missingPkgs.join(' ')
+		: 'opkg install ' + missingPkgs.join(' ');
 }
 
 return view.extend({
@@ -607,52 +631,112 @@ return view.extend({
 		infoSection.appendChild(infoTableWrap);
 		container.appendChild(infoSection);
 
-		var envSection = E('div', { 'class': 'cbi-section' });
-		envSection.appendChild(E('h3', {}, _('Environment Detection')));
+		/* Environment Detection: collapsed native disclosure mirroring the
+		 * nginx-manager overview. Dependency checks live in the same table;
+		 * missing items stay visible in the summary and auto-open the section. */
+		var envTable = E('table', { 'class': 'table ubr-overview-detail-table' });
+		var envAlertHost = E('div', { 'class': 'ubr-env-notice' });
+		var envErrorHost = E('div', {});
+		var envSummaryStatus = E('span', {
+			'class': 'ubr-env-status',
+			'data-ubr-env-status': '1',
+			'hidden': true
+		});
+		var envActions = E('div', { 'class': 'ys-actions ubr-env-actions' });
+		var envSection = E('details', { 'class': 'cbi-section ubr-disclosure' }, [
+			E('summary', {}, [
+				_('Environment Detection'),
+				' ',
+				envSummaryStatus
+			]),
+			E('div', { 'class': 'ubr-env-body' }, [
+				envAlertHost,
+				envTable,
+				envErrorHost,
+				envActions
+			])
+		]);
 
-		var envTable = E('table', { 'class': 'table ubr-env-table' });
-
-		var envItems = [
-			{ label: _('OpenWrt Version'), key: 'openwrt_version', statusKey: 'package_manager', statusFn: function(v) { return v === 'unknown' ? 'orange' : 'green'; } },
-			{ label: _('Package Manager'), key: 'package_manager', statusKey: 'package_manager', statusFn: function(v) { return v === 'unknown' ? 'orange' : 'green'; } },
-			{ label: _('Firewall'), key: 'firewall', statusKey: 'firewall', statusFn: function(v) { return v !== 'fw4' ? 'orange' : 'green'; } },
-			{ label: _('nft'), key: 'nft', statusKey: 'nft', statusFn: function(v) { return v ? 'green' : 'orange'; }, bool: true },
-			{ label: _('upnpc'), key: 'upnpc', statusKey: 'upnpc', statusFn: function(v) { return v ? 'green' : 'orange'; }, bool: true },
-			{ label: _('LuCI'), key: 'luci', statusKey: 'luci', statusFn: function(v) { return v ? 'green' : 'orange'; }, bool: true },
-			{ label: _('Proxy environment'), proxy: true }
-		];
-
-		var envTds = [];
-		for (var i = 0; i < envItems.length; i++) {
-			var item = envItems[i];
-			var val, badgeVal, badgeStatus;
-			if (item.proxy) {
-				var initialProxy = proxyBadgeInfo(proxyCurrent);
-				badgeVal = initialProxy.text;
-				badgeStatus = initialProxy.color;
-			} else if (item.bool) {
-				var bval = status[item.key];
-				badgeVal = bval ? '\u2714 ' + _('Installed') : '\u2718 ' + _('Missing');
-				badgeStatus = item.statusFn(bval);
-			} else {
-				var sval = status[item.key] || '-';
-				badgeVal = sval;
-				badgeStatus = item.statusFn(status[item.statusKey]);
-			}
-			var td = E('td', {}, E('span', { 'class': 'label ' + ({ green: 'success', orange: 'warning', red: 'important', gray: '' }[badgeStatus] || '') }, badgeVal));
-			envTds.push({ td: td, item: item });
-			envTable.appendChild(E('tr', {}, [
-				E('th', { 'class': 'th' }, item.label),
-				td
-			]));
+		function clearNode(node) {
+			while (node.firstChild)
+				node.removeChild(node.firstChild);
 		}
 
-		var envTableWrap = E('div', {});
-		envTableWrap.appendChild(envTable);
-		envSection.appendChild(envTableWrap);
+		function envRow(label, content) {
+			return E('tr', { 'class': 'tr' }, [
+				E('th', { 'class': 'th', 'scope': 'row' }, label),
+				E('td', { 'class': 'td' }, content)
+			]);
+		}
 
-		var envBtnBar = E('div', { 'class': 'ys-actions' });
-		envBtnBar.appendChild(E('button', {
+		function renderEnvTable(data) {
+			data = data || {};
+			clearNode(envTable);
+			clearNode(envErrorHost);
+			envTable.style.display = '';
+
+			envTable.appendChild(envRow(_('OpenWrt Version'), data.openwrt_version || '-'));
+			envTable.appendChild(envRow(_('Package Manager'), data.package_manager || '-'));
+			envTable.appendChild(envRow(_('Plugin Version'), data.version || version || '-'));
+
+			var missing = [];
+			var missingPkgs = [];
+			envChecks().forEach(function(check) {
+				var passed = check.ok(data);
+				var cell;
+				if (passed) {
+					cell = E('span', { 'class': 'label success' }, '\u2714 ' + _('Normal'));
+				} else {
+					var detail = check.detail ? check.detail(data) : '';
+					var text = '\u2718 ' + _('Missing') + (detail ? ' (' + detail + ')' : '');
+					cell = E('span', { 'class': 'ubr-env-missing', 'title': text }, text);
+					missing.push(check.label);
+					if (check.pkg)
+						missingPkgs.push(check.pkg);
+				}
+				envTable.appendChild(envRow(check.label, cell));
+			});
+
+			clearNode(envAlertHost);
+			if (missing.length) {
+				envSummaryStatus.textContent = '\u26A0 ' + _('Missing') + ' (' + missing.length + ')';
+				envSummaryStatus.title = missing.join(', ');
+				envSummaryStatus.removeAttribute('hidden');
+				envAlertHost.appendChild(E('div', { 'class': 'alert-message warning', 'role': 'status' }, [
+					E('p', {}, [
+						E('strong', {}, '\u26A0 ' + _('Missing') + ' (' + missing.length + ')'),
+						': ' + missing.join(', ')
+					])
+				]));
+				var installCmd = envInstallCommand(missingPkgs, data.package_manager || 'opkg');
+				if (installCmd)
+					envAlertHost.appendChild(E('div', { 'class': 'ubr-cmd-box ubr-env-install-cmd' }, installCmd));
+				envSection.open = true;
+			} else {
+				envSummaryStatus.textContent = '';
+				envSummaryStatus.removeAttribute('title');
+				envSummaryStatus.hidden = true;
+			}
+		}
+
+		function renderEnvError(error) {
+			clearNode(envAlertHost);
+			envTable.style.display = 'none';
+			clearNode(envErrorHost);
+			var message = (error && error.message) || String(error);
+			envErrorHost.appendChild(E('div', { 'class': 'alert-message warning' }, [
+				E('p', {}, _('Error:') + ' ' + message)
+			]));
+			envSummaryStatus.textContent = '\u26A0 ' + _('Failed');
+			envSummaryStatus.title = message;
+			envSummaryStatus.removeAttribute('hidden');
+			envSection.open = true;
+		}
+
+		renderEnvTable(status);
+		container.appendChild(envSection);
+
+		envActions.appendChild(E('button', {
 			'class': 'cbi-button cbi-button-apply',
 			'click': function() {
 				var btn = this;
@@ -666,60 +750,25 @@ return view.extend({
 						? results[1].proxyCompatibilityCurrent : proxyCurrent;
 					proxyCurrent = nextProxyCurrent;
 					status._proxyCompatCurrent = nextProxyCurrent;
-					for (var j = 0; j < envTds.length; j++) {
-						var entry = envTds[j];
-						var it = entry.item;
-						var newBadgeVal, newBadgeStatus;
-						if (it.proxy) {
-							var nextProxy = proxyBadgeInfo(nextProxyCurrent);
-							newBadgeVal = nextProxy.text;
-							newBadgeStatus = nextProxy.color;
-						} else if (it.bool) {
-							var nbv = result[it.key];
-							newBadgeVal = nbv ? '\u2714 ' + _('Installed') : '\u2718 ' + _('Missing');
-							newBadgeStatus = it.statusFn(nbv);
-						} else {
-							newBadgeVal = result[it.key] || '-';
-							newBadgeStatus = it.statusFn(result[it.statusKey]);
-						}
-						while (entry.td.firstChild) entry.td.removeChild(entry.td.firstChild);
-						entry.td.appendChild(E('span', { 'class': 'label ' + ({ green: 'success', orange: 'warning', red: 'important', gray: '' }[newBadgeStatus] || '') }, newBadgeVal));
-					}
 
-					while (nftTd.firstChild) nftTd.removeChild(nftTd.firstChild);
+					renderEnvTable(result);
+					clearNode(nftTd);
 					nftTd.appendChild(makeNftBadge(result.nft_table_status || '-'));
-					while (ocTd.firstChild) ocTd.removeChild(ocTd.firstChild);
+					clearNode(ocTd);
 					var refreshedProxy = proxyBadgeInfo(nextProxyCurrent);
 					ocTd.appendChild(E('span', { 'class': 'label ' + refreshedProxy.className }, refreshedProxy.text));
 					versionTd.textContent = result.version || '-';
 					envTimeTd.textContent = result.updated_at || '-';
 
-					var newMissing = [];
-					if (!result.nft) newMissing.push('nftables');
-					if (!result.upnpc) newMissing.push('miniupnpc');
-					var depSectionParent = depSection.parentNode;
-					if (depSectionParent) {
-						var newDepSection = buildDepSection(newMissing, result.package_manager || 'opkg');
-						depSectionParent.replaceChild(newDepSection, depSection);
-						depSection = newDepSection;
-					}
-
 					utils.resetBusy(btn);
 					ui.addNotification(null, E('p', _('Environment detection refreshed.')), 'info');
 				}).catch(function(e) {
+					renderEnvError(e);
 					ui.addNotification(null, E('p', _('Failed to refresh environment:') + ' ' + e.message), 'error');
 					utils.resetBusy(btn);
 				});
 			}
 		}, '\u21BB ' + _('Refresh Env')));
-		envSection.appendChild(envBtnBar);
-		container.appendChild(envSection);
-
-		var missingDeps = [];
-		if (!status.nft) missingDeps.push('nftables');
-		if (!status.upnpc) missingDeps.push('miniupnpc');
-		var depSection = buildDepSection(missingDeps, status.package_manager || 'opkg');
-		container.appendChild(depSection);
 
 		utils.appendFooter(container, utils.FOOTER_OPTIONS);
 

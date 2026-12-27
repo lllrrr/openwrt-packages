@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 1.3.20-r1
+
+- 上游 WAN 告警：`check-network` 新增 `detected_upstream_wan_logical`、`upstream_wan_resolved`、`upstream_wan_match`，比较配置接口解析后的实际设备与默认路由出口；网络页显示“与默认路由一致 / 上游 WAN 不一致”徽标与说明，并提供“填入 wan”按钮（仅回填表单，点击“保存并应用”后生效）；设置向导自动检测与回填优先选择逻辑接口，物理设备项保留但标注不推荐。
+- 修复设置页 `onboarding.hasDismissedGuide is not a function` 与首次渲染按钮事件未绑定问题；按 UI 设计规范整改状态徽标、按钮位置与忙碌文案、HTML 转义和向导文案，并补齐中英文翻译。
+- 重构后端：在单文件内将 `do_sync` 拆分为依赖检查、upnpc 读取、映射过滤、JSON 构建、nft 应用、dry-run/结果输出阶段函数，将 `do_check_network` 拆分为接口、连通性、防火墙与缓存输出阶段函数；CLI 参数、JSON 字段与状态文件输出保持逐字节一致。
+- 重构前端：新增共享模块 `upnp-nat-relay/net-utils.js`，合并设置向导与网络页重复的接口/设备/地址处理逻辑；扩展 Node 测试覆盖共享辅助函数与上游 WAN 不一致提示。
+- 提升 `VERSION` 至 `1.3.20`，软件包发布号重置为 `1.3.20-r1`。
+
 ## 1.3.19-r1
 
 - 统一 LuCI“技术详情”卡片与复制按钮，覆盖代理诊断、UCI 预览以及设置页和向导中的原始错误与诊断输出，并补齐中英文翻译。

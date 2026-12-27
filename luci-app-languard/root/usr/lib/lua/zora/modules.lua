@@ -165,6 +165,14 @@ function H.is_private_or_special(ip)
 	return a == 10 or a == 127 or a == 0 or a >= 224 or (a == 192 and b == 168)
 		or (a == 172 and b >= 16 and b <= 31) or (a == 100 and b >= 64 and b <= 127) or (a == 169 and b == 254)
 end
+function H.valid_ingress_peer(peer_ip, r_ip, self_ip)
+	if type(peer_ip) ~= "string" or peer_ip == "" or peer_ip == r_ip then return false end
+	if self_ip and self_ip ~= "" and peer_ip == self_ip then return false end
+	local a, b = peer_ip:match("^(%d+)%.(%d+)%.")
+	a, b = tonumber(a), tonumber(b)
+	if not a or not b then return false end
+	return a ~= 0 and a ~= 127 and a < 224 and not (a == 169 and b == 254)
+end
 function H.clean_dev(d)
 	if type(d) ~= "string" then return nil end
 	d = trim(d):match("^([^%s]+)")
@@ -265,9 +273,14 @@ function H.probe_shell_caps(force)
 	end
 	local has_tcpdump = fs.access("/usr/sbin/tcpdump") ~= nil or fs.access("/usr/bin/tcpdump") ~= nil
 		or sys.call("command -v tcpdump >/dev/null 2>&1") == 0
+	local has_wg_native = (fs.access("/sys/class/net/wg0") ~= nil)
+		or (fs.access("/etc/wg-home/wg0.conf") ~= nil)
+		or (fs.access("/etc/init.d/wg-go") ~= nil)
+		or (fs.access("/usr/bin/wireguard-go") ~= nil)
+		or ((fs.access("/usr/bin/wg") ~= nil) and (H.uci_get_path("network.wg0") ~= ""))
 	local res = {
 		ts = now, qosmate = (sys.call("nft list table inet dscptag >/dev/null 2>&1") == 0),
-		wg_home = (fs.access("/etc/wg-home/config.json") ~= nil) or H.proc_running_name("sing-box"),
+		wg_home = has_wg_native or (fs.access("/etc/wg-home/config.json") ~= nil) or H.proc_running_name("sing-box"),
 		lucky = H.proc_running_name("lucky"), has_tcpdump = has_tcpdump,
 		tcpdump_running = has_tcpdump and H.proc_running_name("tcpdump"),
 	}
@@ -294,6 +307,15 @@ function M.capabilities(force)
 		if not dns_learn then dns_learn_reason = "被动 DNS 学习进程未运行" end
 	end
 
+	local tunnels = {}
+	local t_snap = D.tunnels_status and D.tunnels_status() or nil
+	if type(t_snap) == "table" and type(t_snap.providers) == "table" then
+		for _, pr in ipairs(t_snap.providers) do
+			if type(pr) == "table" and type(pr.id) == "string" and pr.id ~= "" and (pr.installed or pr.running) then
+				tunnels[#tunnels + 1] = pr.id
+			end
+		end
+	end
 	local mem_mb = H.read_mem_mb()
 	local res = {
 		proxy_engine = p.engine, proxy_label = p.label, proxy_active = (p.engine ~= "none"),
@@ -301,7 +323,7 @@ function M.capabilities(force)
 		dns_learn = dns_learn, dns_learn_reason = dns_learn_reason,
 		domain_log = (H.uci_get_path("dhcp.@dnsmasq[0].logqueries") == "1"),
 		qosmate = sc.qosmate and true or false, wg_home = sc.wg_home and true or false,
-		lucky = sc.lucky and true or false, features = feat, mem_total_mb = mem_mb,
+		lucky = sc.lucky and true or false, tunnels = tunnels, features = feat, mem_total_mb = mem_mb,
 		recommend_full = (feat and feat.profile == "light" and mem_mb >= 512) and true or false,
 	}
 	if H.snap then H.snap.caps = res end
@@ -930,15 +952,27 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 		if dom == "" and dip and dip ~= "" and D.ip_alias then dom = D.ip_alias(ensure_apps(), dip) or "" end
 		return dom
 	end
-	local function push_flow(sip, sp, dip, dp, net, dom, ob, node, up, dn, is_dir, is_fin, up_bps, dn_bps)
+	local function match_client(sip)
+		if not sip or sip == "" or sip == r_ip then return false, nil end
+		if sip:sub(1, #prefix) == prefix then return true, nil end
+		if D.match_ingress then
+			local ing = D.match_ingress(sip, now)
+			if ing then return true, ing end
+		end
+		return false, nil
+	end
+	local function push_flow(sip, sp, dip, dp, net, dom, ob, node, up, dn, is_dir, is_fin, up_bps, dn_bps, ing)
 		local dv = dev_by_ip[sip]
+		local dname = (dv and ((dv.host and dv.host ~= "" and dv.host) or (dv.vendor and dv.vendor ~= "" and dv.vendor))) or (ing and ing.name) or ""
 		all_flows[#all_flows + 1] = {
 			src_ip = sip, src_port = sp, dst_ip = dip, dst_port = dp, network = net, domain = dom,
 			outbound = ob, node = node, up = up, dn = dn, bytes = up + dn,
 			up_bps = tonumber(up_bps) or 0, dn_bps = tonumber(dn_bps) or 0,
 			is_direct = is_dir, is_final = is_fin, kind = is_dir and "direct" or "proxy",
 			app = classify_high(ensure_apps(), net, dp, dip, dom),
-			dev_name = (dv and (dv.host or dv.vendor)) or "",
+			dev_name = dname,
+			ingress = (ing and ing.ingress) or "",
+			ingress_tag = (ing and ing.tag) or "",
 		}
 	end
 
@@ -947,7 +981,8 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 		local honk_seen, hs_dt, hs_loaded = nil, nil, false
 		for _, c in ipairs(pm.fetch_connections(pm.detect(false))) do
 			local sip = c.src_ip or ""
-			if sip ~= "" and sip ~= r_ip and sip:sub(1, #prefix) == prefix then
+			local ok_c, ing = match_client(sip)
+			if ok_c then
 				local net = string.lower(tostring((c.network and c.network ~= "" and c.network) or "tcp"))
 				local sp, dip, dp = c.src_port or 0, c.dst_ip or "", c.dst_port or 0
 				local k4 = net .. "|" .. sip .. ":" .. tostring(sp) .. ">" .. dip .. ":" .. tostring(dp)
@@ -981,7 +1016,7 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 					end
 				end
 				push_flow(sip, sp, dip, dp, net, resolve_dom(c.domain or "", dip), c.outbound or "", c.node or "",
-					c.up or 0, c.dn or 0, c.is_direct and true or false, c.is_final and true or false, ubps, dbps)
+					c.up or 0, c.dn or 0, c.is_direct and true or false, c.is_final and true or false, ubps, dbps, ing)
 			end
 		end
 	end
@@ -998,12 +1033,18 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 					if idx == 1 then os_ = s elseif idx == 2 then rs_ = s; break end
 				end
 				local od_ = line:match("dst=(%d+%.%d+%.%d+%.%d+)")
-				local lan_ip, rem_ip, is_in
+				local lan_ip, rem_ip, is_in, ing
 				if os_ and od_ then
-					if os_ ~= r_ip and os_:sub(1, #prefix) == prefix and not H.is_private_or_special(od_) then
-						lan_ip, rem_ip, is_in = os_, od_, false
-					elseif rs_ and rs_ ~= r_ip and rs_:sub(1, #prefix) == prefix and not H.is_private_or_special(os_) then
-						lan_ip, rem_ip, is_in = rs_, os_, true
+					local ok_o, ing_o = match_client(os_)
+					if ok_o and ((ing_o and H.valid_ingress_peer(od_, r_ip, type(ing_o) == "table" and ing_o.self_ip or nil))
+						or (not ing_o and not H.is_private_or_special(od_))) then
+						lan_ip, rem_ip, is_in, ing = os_, od_, false, ing_o
+					elseif rs_ then
+						local ok_r, ing_r = match_client(rs_)
+						if ok_r and ((ing_r and H.valid_ingress_peer(os_, r_ip, type(ing_r) == "table" and ing_r.self_ip or nil))
+							or (not ing_r and not H.is_private_or_special(os_))) then
+							lan_ip, rem_ip, is_in, ing = rs_, os_, true, ing_r
+						end
 					end
 				end
 				if lan_ip and rem_ip then
@@ -1018,6 +1059,10 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 						local k4 = proto .. "|" .. lan_ip .. ":" .. tostring(lport) .. ">" .. rem_ip .. ":" .. tostring(rport)
 						if not seen_4t[k4] then
 							seen_4t[k4] = true
+							-- Tunnel<->LAN bytes cross pppoe-wan in reverse: LAN serving a remote WG peer is home WAN upload.
+							local is_ing_lan = (ing ~= nil and H.is_private_or_special(rem_ip))
+							local dir_in = is_in
+							if is_ing_lan then dir_in = not dir_in end
 							local ubps, dbps = 0, 0
 							if rates_fresh then
 								local r = rates[k4]
@@ -1036,8 +1081,8 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 										if old_ts > 0 and ct_dt >= 1 and ct_dt <= 60 then
 											local d1 = b1 - (tonumber(old[1]) or 0)
 											local d2 = b2 - (tonumber(old[2]) or 0)
-											local du_ct = is_in and d2 or d1
-											local dd_ct = is_in and d1 or d2
+											local du_ct = dir_in and d2 or d1
+											local dd_ct = dir_in and d1 or d2
 											if du_ct > 0 then ubps = math.floor(du_ct / ct_dt) end
 											if dd_ct > 0 then dbps = math.floor(dd_ct / ct_dt) end
 										end
@@ -1045,7 +1090,7 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 								end
 							end
 							push_flow(lan_ip, lport, rem_ip, rport, proto, resolve_dom("", rem_ip),
-								"direct", "", is_in and b2 or b1, is_in and b1 or b2, true, false, ubps, dbps)
+								is_ing_lan and "LAN" or "direct", "", dir_in and b2 or b1, dir_in and b1 or b2, true, false, ubps, dbps, ing)
 						end
 					end
 				end
@@ -2154,18 +2199,30 @@ local function build_proxymap(caps)
 			wg_peers[#wg_peers + 1] = {
 				name = tostring(pr.name or ""), public_key = tostring(pr.public_key or ""),
 				tunnel_ip = tostring(pr.tunnel_ip or ""), allowed_ips = type(pr.allowed_ips) == "table" and pr.allowed_ips or {},
+				endpoint = tostring(pr.endpoint or ""), last_handshake = tonumber(pr.last_handshake) or 0,
+				rx_bytes = tonumber(pr.rx_bytes) or 0, tx_bytes = tonumber(pr.tx_bytes) or 0,
+				online = pr.online and true or false,
 			}
 		end
+	end
+	local wg_online = 0
+	if wg_ok and wg_raw.online_peers ~= nil then
+		wg_online = tonumber(wg_raw.online_peers) or 0
+	else
+		for _, pr in ipairs(wg_peers) do if pr.online then wg_online = wg_online + 1 end end
 	end
 	local wg_info = {
 		available = (wg_feat_on and caps.wg_home) and true or false,
 		running = wg_ok and (wg_raw.service_running and true or false) or false,
 		listening = wg_ok and (wg_raw.listening and true or false) or false,
+		engine = wg_ok and tostring(wg_raw.engine or "") or "",
+		interface = wg_ok and tostring(wg_raw.interface or "") or "",
+		version = wg_ok and tostring(wg_raw.version or "") or "",
 		endpoint_host = wg_ok and tostring(wg_raw.endpoint_host or "") or "",
 		listen_port = wg_ok and (tonumber(wg_raw.listen_port) or 0) or 0,
 		addresses = (wg_ok and type(wg_raw.addresses) == "table") and wg_raw.addresses or {},
 		server_public_key = wg_ok and tostring(wg_raw.server_public_key or "") or "",
-		mtu = wg_ok and wg_raw.mtu or nil, peer_count = #wg_peers, peers = wg_peers,
+		mtu = wg_ok and wg_raw.mtu or nil, peer_count = #wg_peers, online_peers = wg_online, peers = wg_peers,
 	}
 
 	local ir, pl = M.ingressradar(), build_proxyledger(caps)
@@ -2271,9 +2328,11 @@ local function build_proxymap(caps)
 	end
 	table.sort(direct_regions, function(a, b) if a.active_flows ~= b.active_flows then return a.active_flows > b.active_flows end; return a.cc < b.cc end)
 
+	local ingresses = (D.tunnels_status and ((D.tunnels_status() or {}).providers)) or {}
+	if type(ingresses) ~= "table" then ingresses = {} end
 	return ok({
 		ts = now, engine = caps.proxy_engine, engine_label = caps.proxy_label, hub = hub,
-		trusted_proxies = trusted_proxies, lucky = caps.lucky and true or false, wg = wg_info,
+		trusted_proxies = trusted_proxies, lucky = caps.lucky and true or false, wg = wg_info, ingresses = ingresses,
 		attack_countries = type(ir.countries) == "table" and ir.countries or {},
 		fail_24h = tonumber(ir.fail_24h) or 0, auto_24h = tonumber(ir.auto_24h) or 0, realip_ok = ir.realip_ok and true or false,
 		egress_nodes = egress_nodes, egress_regions = egress_regions, group_now = group_now,

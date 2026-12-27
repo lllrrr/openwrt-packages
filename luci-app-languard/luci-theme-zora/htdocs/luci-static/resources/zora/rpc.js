@@ -20,6 +20,8 @@ function unwrapWrite(fn) {
 var RPC_DEFS = {
 	callList: ['list', 'probe'], callKnownList: ['knownlist'], callKnownAdd: ['knownadd', 'mac', 1],
 	callRename: ['rename', 'mac,name', 1], callDeviceIconSet: ['deviceiconset', 'mac,icon', 1],
+	callCustomIconsGet: ['customiconsget'], callCustomIconSet: ['customiconset', 'key,label,bg,stroke,body,vb', 1],
+	callIconSearch: ['iconsearch', 'q,limit'],
 	callBlock: ['block', 'mac,host,ip,source,minutes', 1], callUnblock: ['unblock', 'mac', 1],
 	callUnblockAll: ['unblock_all', 'confirm', 1], callDashboard: ['dashboard'],
 	callTrafficSeries: ['trafficseries', 'span,start_ts,end_ts,max_points'], callTrafficReset: ['trafficreset', null, 1],
@@ -45,6 +47,7 @@ var RPC_DEFS = {
 	callWgGet: ['wgget'], callWgAdd: ['wgadd', 'name', 1], callWgDel: ['wgdel', 'pubkey', 1],
 	callWgService: ['wgservice', 'action', 1], callWgSet: ['wgset', 'listen_port,address,mtu', 1],
 	callWgPeerIps: ['wgpeerips', 'pubkey,allowed_ips', 1], callWgRename: ['wgrename', 'pubkey,name', 1],
+	callTunnelsGet: ['tunnelsget'],
 	callNotifyGet: ['notifyget'], callNotifyAdd: ['notifyadd', 'type_,name,url,token,chat', 1],
 	callNotifyDel: ['notifydel', 'id', 1], callNotifyToggle: ['notifytoggle', 'id,enabled', 1],
 	callNotifyEvents: ['notifyevents', 'events', 1], callNotifyChannelSet: ['notifychannelset', 'id,events', 1], callNotifyTest: ['notifytest', 'id', 1], callAlertCfgGet: ['alertcfgget'],
@@ -215,6 +218,8 @@ function buildWgTemplate(d, peer, endpoint) {
 	var lines = ['[Interface]', '# 私钥仅在创建时生成一次，服务端不留存；请填入原设备私钥', 'PrivateKey = <YOUR_CLIENT_PRIVATE_KEY>',
 		'Address = ' + ((peer && peer.tunnel_ip) || '10.66.66.x') + '/32'];
 	if (lanDns) lines.push('DNS = ' + lanDns);
+	var mtu = d && Number(d.mtu);
+	if (mtu && isFinite(mtu) && mtu > 0) lines.push('MTU = ' + Math.floor(mtu));
 	lines.push('', '[Peer]', 'PublicKey = ' + ((d && d.server_public_key) || ''), 'Endpoint = ' + ep,
 		'AllowedIPs = ' + allowed.join(', '), 'PersistentKeepalive = 25');
 	return lines.join('\n');

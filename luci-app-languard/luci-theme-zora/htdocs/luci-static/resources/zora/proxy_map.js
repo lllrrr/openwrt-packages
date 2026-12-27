@@ -325,18 +325,35 @@ function normalizeProxyModel(raw) {
 
 	var directObj = (raw.direct_egress && typeof raw.direct_egress === 'object') ? raw.direct_egress : {};
 	var wgObj = (raw.wg && typeof raw.wg === 'object') ? raw.wg : {};
+	var wgPeers = asArr(wgObj.peers).map(function(p) {
+		return {
+			name: String((p && p.name) || ''),
+			public_key: String((p && p.public_key) || ''),
+			tunnel_ip: String((p && p.tunnel_ip) || ''),
+			allowed_ips: asArr(p && p.allowed_ips),
+			endpoint: String((p && p.endpoint) || ''),
+			last_handshake: Number(p && p.last_handshake) || 0,
+			rx_bytes: Number(p && p.rx_bytes) || 0,
+			tx_bytes: Number(p && p.tx_bytes) || 0,
+			online: !!(p && p.online)
+		};
+	});
+	var wgOnlinePeers = wgObj.online_peers != null
+		? (Number(wgObj.online_peers) || 0)
+		: wgPeers.filter(function(p) { return p.online; }).length;
 	return {
 		ts: Number(raw.ts) || 0, engine: String(raw.engine || 'none'), engine_label: String(raw.engine_label || raw.engine || 'Proxy'),
 		hub: (raw.hub && typeof raw.hub === 'object') ? raw.hub : {}, trusted_proxies: asArr(raw.trusted_proxies), lucky: !!raw.lucky,
 		wg: {
 			available: !!wgObj.available, running: !!wgObj.running, listening: !!wgObj.listening,
+			engine: String(wgObj.engine || ''), interface: String(wgObj.interface || ''), version: String(wgObj.version || ''),
+			online_peers: wgOnlinePeers,
 			endpoint_host: String(wgObj.endpoint_host || ''), listen_port: Number(wgObj.listen_port) || 0,
 			addresses: asArr(wgObj.addresses), server_public_key: String(wgObj.server_public_key || ''),
 			mtu: wgObj.mtu != null ? Number(wgObj.mtu) : null, peer_count: Number(wgObj.peer_count) || 0,
-			peers: asArr(wgObj.peers).map(function(p) {
-				return { name: String((p && p.name) || ''), public_key: String((p && p.public_key) || ''), tunnel_ip: String((p && p.tunnel_ip) || ''), allowed_ips: asArr(p && p.allowed_ips) };
-			})
+			peers: wgPeers
 		},
+		ingresses: Array.isArray(raw.ingresses) ? raw.ingresses : [],
 		attack_countries: asArr(raw.attack_countries), fail_24h: Number(raw.fail_24h) || 0, auto_24h: Number(raw.auto_24h) || 0,
 		realip_ok: raw.realip_ok !== false, egress_nodes: nodes, egress_regions: regions,
 		direct_egress: {
@@ -351,6 +368,19 @@ function normalizeProxyModel(raw) {
 }
 
 function latTone(ms) { return (ms == null || isNaN(Number(ms))) ? '' : (Number(ms) <= 80 ? 'is-ok' : (Number(ms) <= 180 ? 'is-warn' : 'is-danger')); }
+function fmtAgo(ts, en) {
+	var n = Number(ts) || 0;
+	if (n <= 0) return en ? 'Never' : '从未';
+	var diff = Math.max(0, Math.floor(Date.now() / 1000) - n);
+	if (diff < 60) return diff + (en ? 's ago' : '秒前');
+	if (diff < 3600) return Math.floor(diff / 60) + (en ? 'm ago' : '分钟前');
+	if (diff < 86400) return Math.floor(diff / 3600) + (en ? 'h ago' : '小时前');
+	return Math.floor(diff / 86400) + (en ? 'd ago' : '天前');
+}
+function wgEngineLabel(wg) {
+	if (!wg) return 'WireGuard';
+	return wg.version || (wg.engine === 'kernel' ? 'WireGuard (kernel)' : wg.engine === 'wireguard-go' ? 'WireGuard (wireguard-go)' : wg.engine === 'sing-box' ? 'WireGuard (sing-box)' : 'WireGuard');
+}
 
 function cullLabelCandidates(candidates, s) {
 	candidates.sort(function(a, b) { return (b.priority || 0) - (a.priority || 0); });
@@ -655,7 +685,8 @@ return baseclass.extend({
 			model.direct_egress.active_flows, model.direct_egress.cn_ms != null ? model.direct_egress.cn_ms : '',
 			model.direct_egress.regions.map(function(dr) { return dr.cc + ':' + dr.active_flows + ':' + dr.sample_hosts.slice(0, 2).join('/'); }).join(','),
 			model.fail_24h, model.auto_24h, model.realip_ok ? 1 : 0, model.lucky ? 1 : 0, model.trusted_proxies.length, tp0.ip || '', tpCC, tp0.isp || '',
-			model.wg.available ? 1 : 0, model.wg.running ? 1 : 0, model.wg.listening ? 1 : 0, model.wg.peer_count, model.wg.listen_port || 0, model.wg.endpoint_host || '',
+			model.wg.available ? 1 : 0, model.wg.running ? 1 : 0, model.wg.listening ? 1 : 0, model.wg.peer_count, model.wg.online_peers, model.wg.engine, model.wg.interface, model.wg.listen_port || 0, model.wg.endpoint_host || '',
+			model.ingresses.length,
 			atkList.map(function(a) { return (a && a.cc ? String(a.cc).toUpperCase() : '') + ':' + (Number(a && a.count) || 0); }).join(',')
 		].join('|');
 
@@ -670,7 +701,8 @@ return baseclass.extend({
 			if (lbl != null) labelTextMap[id] = lbl;
 		}
 		var wanShow = hub.wan_ip ? (this.maskWanIp ? maskIp(hub.wan_ip) : hub.wan_ip) : '--';
-		var wgStatusTxt = !model.wg.available ? (en ? 'WG Off' : 'WG 未启用') : (model.wg.running ? ('WG ' + model.wg.peer_count + ' peers') : (en ? 'WG Stopped' : 'WG 已停'));
+		var wgChipTxt = (model.wg.online_peers > 0) ? ('WG · ' + model.wg.online_peers + '/' + model.wg.peer_count) : ('WG · ' + model.wg.peer_count);
+		var wgStatusTxt = !model.wg.available ? (en ? 'WG Off' : 'WG 未启用') : (model.wg.running ? (model.wg.online_peers > 0 ? ('WG ' + model.wg.online_peers + '/' + model.wg.peer_count + (en ? ' online' : ' 在线')) : ('WG ' + model.wg.peer_count + ' peers')) : (en ? 'WG Stopped' : 'WG 已停'));
 		var luckyTxt = model.lucky ? (en ? 'Lucky Proxy' : 'Lucky 反代') : ((en ? 'Proxy ' : '反代 ') + model.trusted_proxies.length);
 		var hasProxy = model.trusted_proxies.length > 0 || model.lucky;
 		var hasWg = model.wg.available && (model.wg.running || model.wg.listening || model.wg.peer_count > 0);
@@ -704,10 +736,10 @@ return baseclass.extend({
 			if (hasWg) {
 				setPin('ingress:wg', '', en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道',
 					wgLive ? (en ? 'Listening · Ready' : '监听中 · 远端接入就绪') : (model.wg.running ? (en ? 'Running' : '运行中') : (en ? 'Stopped' : '已停用')), [
-						[en ? 'Peers' : '对端设备', en ? String(model.wg.peer_count) : (model.wg.peer_count + ' 台')],
+						[en ? 'Peers' : '对端设备', model.wg.online_peers > 0 ? (model.wg.online_peers + '/' + model.wg.peer_count + (en ? ' online' : ' 在线')) : (en ? String(model.wg.peer_count) : (model.wg.peer_count + ' 台'))],
 						[en ? 'Listen Port' : '监听端口', model.wg.listen_port ? String(model.wg.listen_port) : '--'],
 						[en ? 'Endpoint' : '出口域名', model.wg.endpoint_host || '--']
-					], 'WG · ' + model.wg.peer_count + (en ? ' peers' : ' 节点'));
+					], model.wg.online_peers > 0 ? ('WG · ' + model.wg.online_peers + '/' + model.wg.peer_count) : ('WG · ' + model.wg.peer_count + (en ? ' peers' : ' 节点')));
 			}
 			atkList.forEach(function(ac) {
 				if (!ac || !ac.cc) return;
@@ -757,7 +789,7 @@ return baseclass.extend({
 			var chipsEl = body.querySelector('#zora-pm-chips');
 			if (chipsEl) {
 				setTxt(chipsEl.querySelector('[data-pm-open-kind="ingress"][data-pm-open-key="proxy"] span:last-child'), model.lucky ? (en ? 'Lucky Proxy' : 'Lucky 反代') : ((en ? 'Proxy ×' : '反代 ×') + model.trusted_proxies.length));
-				setTxt(chipsEl.querySelector('[data-pm-open-kind="ingress"][data-pm-open-key="wg"] span:last-child'), 'WG · ' + model.wg.peer_count);
+				setTxt(chipsEl.querySelector('[data-pm-open-kind="ingress"][data-pm-open-key="wg"] span:last-child'), wgChipTxt);
 				var egressByCC = {}, directByCC = {};
 				model.egress_regions.forEach(function(r) { egressByCC[r.cc] = r; });
 				model.direct_egress.regions.forEach(function(dr) { directByCC[dr.cc] = dr; });
@@ -925,7 +957,7 @@ return baseclass.extend({
 		};
 		var chips = [chipBtn('is-hub', 'hub', 'hub', sel && sel.kind === 'hub' ? ' is-selected' : '', '<span class="zora-pm-chip-dot is-hub"></span><span>' + (en ? 'Gateway' : '网关') + '</span>')];
 		if (hasProxy) chips.push(chipBtn('is-ingress', 'ingress', 'proxy', isSelected('ingress', 'proxy') ? ' is-selected' : '', '<span class="zora-pm-chip-dot is-ingress"></span><span>' + (model.lucky ? (en ? 'Lucky Proxy' : 'Lucky 反代') : ((en ? 'Proxy ×' : '反代 ×') + model.trusted_proxies.length)) + '</span>'));
-		if (model.wg.available) chips.push(chipBtn('is-wg', 'ingress', 'wg', isSelected('ingress', 'wg') ? ' is-selected' : '', '<span class="zora-pm-chip-dot is-wg"></span><span>WG · ' + model.wg.peer_count + '</span>'));
+		if (model.wg.available) chips.push(chipBtn('is-wg', 'ingress', 'wg', isSelected('ingress', 'wg') ? ' is-selected' : '', '<span class="zora-pm-chip-dot is-wg"></span><span>' + wgChipTxt + '</span>'));
 		model.egress_regions.forEach(function(r) {
 			chips.push(chipBtn('is-egress', 'egress', r.cc, (r.active_flows > 0 ? ' is-live' : '') + (isSelected('egress', r.cc) ? ' is-selected' : ''),
 				'<span class="mono" style="font-weight:700;color:var(--ink-primary);letter-spacing:0.02em;">' + esc(r.cc) + '</span><span class="mono zora-pm-chip-meta">' + r.node_count + (r.min_latency_ms != null ? (' · ' + r.min_latency_ms + 'ms') : '') + '</span>'));
@@ -1451,31 +1483,69 @@ return baseclass.extend({
 				return pmAuditRow(esc(tp.ip || '-'), '<span class="zora-muted-note">' + esc([tp.cc, tp.city, tp.isp].filter(Boolean).join(' · ') || (en ? 'Trusted Proxy' : '受信任代理')) + '</span>');
 			}).join('');
 			var wgCache = (this.ov && this.ov.settingsCtrl && this.ov.settingsCtrl.cache && this.ov.settingsCtrl.cache.wgConfigs) || {};
+			var wgEngLbl = wgEngineLabel(model.wg);
+			var wgMetaParts = [wgEngLbl];
+			if (model.wg.interface) wgMetaParts.push(model.wg.interface);
+			wgMetaParts.push((model.wg.endpoint_host || (en ? 'No endpoint host' : '未设公网域名')) + (model.wg.listen_port ? (':' + model.wg.listen_port) : ''));
+			wgMetaParts.push(model.wg.peer_count > 0
+				? (model.wg.online_peers + '/' + model.wg.peer_count + (en ? ' online' : ' 在线'))
+				: (en ? '0 peers' : '0 节点'));
 			var wgRows = model.wg.peers.map(function(pr, idx) {
 				var pName = stripEmoji(pr.name) || pr.name || (en ? 'Unnamed Peer' : '未命名终端'), hasKey = !!(pr.public_key && wgCache[pr.public_key]);
-				return '<div class="zora-audit-row"><div class="zora-audit-ip" style="display:flex;flex-direction:column;gap:1px;"><span><strong>' + esc(pName) + '</strong> <span class="mono zora-muted-note">' + esc(pr.tunnel_ip || '') + '</span></span>' +
-					'<span class="mono zora-muted-note" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;">' + esc(pr.allowed_ips.length ? pr.allowed_ips.join(', ') : '-') + '</span></div>' +
+				var hsTs = Number(pr.last_handshake) || 0;
+				var liveParts = [hsTs > 0 ? ((en ? 'Handshake ' : '握手 ') + fmtAgo(hsTs, en)) : (en ? 'Never connected' : '从未握手')];
+				if (pr.endpoint) liveParts.push(pr.endpoint);
+				if (pr.rx_bytes > 0 || pr.tx_bytes > 0) liveParts.push('↓ ' + fmtBytes(pr.rx_bytes) + ' · ↑ ' + fmtBytes(pr.tx_bytes));
+				return '<div class="zora-audit-row"><div class="zora-audit-ip" style="display:flex;flex-direction:column;gap:2px;white-space:normal;">' +
+					'<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="zora-wg-dot' + (pr.online ? ' is-on' : '') + '" title="' + esc(pr.online ? (en ? 'Online' : '在线') : (en ? 'Offline' : '离线')) + '"></span><strong>' + esc(pName) + '</strong> <span class="mono zora-muted-note zora-mono-token">' + esc(pr.tunnel_ip || '') + '</span></span>' +
+					'<span class="mono zora-muted-note tabular" style="font-size:10.5px;white-space:normal;overflow-wrap:anywhere;">' + esc(liveParts.join(' · ')) + '</span></div>' +
 					'<button type="button" class="micro-pill zora-pm-mini-btn" data-pmd-wg-qr="' + idx + '">' + (hasKey ? 'QR' : (en ? 'QR / Config' : 'QR / 配置')) + '</button></div>';
 			}).join('');
+			var otherIngresses = asArr(model.ingresses).filter(function(p) {
+				return p && p.id !== 'wireguard' && (p.installed || p.running);
+			});
+			var ingLabel = function(pr) {
+				if (pr.id === 'https_proxy') return en ? 'HTTPS Proxy' : 'HTTPS 反代';
+				if (pr.id === 'socks_http') return 'SOCKS5 / HTTP';
+				if (pr.id === 'tailscale') return 'Tailscale';
+				if (pr.id === 'zerotier') return 'ZeroTier';
+				var rawLbl = String(pr.label || pr.id || 'Ingress');
+				return /^HTTPS\s*\/\s*Reverse Proxy$/i.test(rawLbl) ? (en ? 'HTTPS Proxy' : 'HTTPS 反代') : rawLbl;
+			};
+			var otherIngSection = otherIngresses.length ? pmSection(
+				'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><span class="switch-title">' + (en ? 'Other Active Ingress' : '其他已探测入口') + '</span><span class="badge-pill tabular">' + otherIngresses.length + '</span></div>',
+				otherIngresses.map(function(pr) {
+					var kindLbl = pr.kind === 'vpn' ? 'VPN' : (pr.kind === 'mesh' ? 'Mesh' : (pr.kind === 'proxy_inbound' ? (en ? 'Inbound' : '入站') : String(pr.kind || '')));
+					var cleanDetail = (pr.detail && !/^(reverse proxy|https\s*\/\s*reverse proxy)$/i.test(String(pr.detail).trim())) ? pr.detail : '';
+					var sub = [pr.engine, pr.listen, Array.isArray(pr.ips) && pr.ips.length ? pr.ips.join(', ') : '', cleanDetail].filter(Boolean).join(' · ');
+					return '<div class="zora-audit-row"><div class="zora-audit-ip" style="display:flex;flex-direction:column;gap:2px;white-space:normal;">' +
+						'<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong>' + esc(ingLabel(pr)) + '</strong>' + (kindLbl ? '<span class="zora-kind-tag">' + esc(kindLbl) + '</span>' : '') + '</span>' +
+						(sub ? '<span class="mono zora-muted-note" style="font-size:10.5px;white-space:normal;overflow-wrap:anywhere;">' + esc(sub) + '</span>' : '') +
+						'</div><span class="badge-pill ' + (pr.running ? 'is-ok' : 'is-warn') + '">' + (pr.running ? (en ? 'Active' : '运行中') : (en ? 'Stopped' : '已停止')) + '</span></div>';
+				}).join('')
+			) : '';
 			var atkRows = model.attack_countries.map(function(ac) {
 				var cnt = Number(ac.count) || 0, pct = Math.max(6, Math.round((cnt / maxAtk) * 100));
 				return '<div class="zora-pm-atk-row' + ((kind === 'attack' && String(key).toUpperCase() === String(ac.cc).toUpperCase()) ? ' is-focused' : '') + '"><span class="zora-pm-atk-lbl" style="display:inline-flex;align-items:center;gap:6px;"><span class="zora-pm-cc-badge">' + esc(ac.cc) + '</span><span>' + esc(getCCInfo(ac.cc).label) + '</span></span>' +
 					'<div class="zora-pm-atk-bar-wrap"><div class="zora-pm-atk-bar" style="width:' + pct + '%;"></div></div><span class="mono tabular">' + cnt + '</span></div>';
 			}).join('');
 
-			d.bodyEl.innerHTML =
-				pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span class="switch-title">' + (en ? 'WAN Interface' : 'WAN 链路身份') + '</span><span class="badge-pill ' + (hub.wan_up ? 'is-ok' : 'is-danger') + '">' + (hub.wan_up ? zi18n.t('common.online') : zi18n.t('common.offline')) + '</span></div>',
-					'<div class="zora-audit-row"><span class="zora-muted-note">IPv4</span><span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;">' + esc(hub.wan_ip || '--') + (hub.wan_ip ? '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v4">' + zi18n.t('common.copy') + '</button>' : '') + '</span></div>' +
-					(hub.wan_ip6 ? '<div class="zora-audit-row"><span class="zora-muted-note">IPv6</span><span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;max-width:75%;overflow:hidden;text-overflow:ellipsis;">' + esc(hub.wan_ip6) + '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v6">' + zi18n.t('common.copy') + '</button></span></div>' : '') +
-					'<div class="zora-pm-drawer-kpis">' + pmKpi(en ? 'Domestic CN' : '国内 CN', hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + pmKpi(en ? 'DNS / Proxy' : 'DNS / 代理', (hub.dns_ms != null ? hub.dns_ms : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--')) + pmKpi(en ? 'Loss' : '丢包率', (hub.loss_pct || 0) + '%') + '</div>') +
-				pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"><span class="switch-title">' + (en ? 'Reverse Proxy Ingress' : '反向代理入口') + '</span><span style="display:inline-flex;gap:5px;">' + (model.lucky ? '<span class="badge-pill is-ok">Lucky :1443</span>' : '') + '<span class="badge-pill ' + (model.realip_ok ? 'is-ok' : 'is-warn') + '">' + (model.realip_ok ? (en ? 'Real-IP OK' : 'Real-IP 正常') : (en ? 'Real-IP Unpatched' : 'Real-IP 未补丁')) + '</span></span></div>',
-					tpRows || '<div class="zora-muted-note">' + (en ? 'No trusted reverse proxy configured' : '未配置受信任反向代理 IP') + '</div>') +
-				pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"><span class="switch-title">' + (en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道') + '</span><div style="display:inline-flex;align-items:center;gap:5px;"><span class="badge-pill ' + (model.wg.running && model.wg.listening ? 'is-ok' : (model.wg.available ? 'is-warn' : '')) + '">' +
-					(model.wg.available ? (model.wg.running ? (model.wg.listening ? (en ? 'Listening' : '监听中') : (en ? 'Running' : '运行中')) : (en ? 'Stopped' : '已停止')) : (en ? 'Not Installed' : '未安装')) +
-					'</span><button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pmd-wg-manage">' + (en ? 'Manage WG' : '管理 WG 节点') + '</button></div></div>',
-					model.wg.available ? ('<div class="zora-muted-note mono">' + esc((model.wg.endpoint_host || (en ? 'No endpoint host' : '未设公网域名')) + (model.wg.listen_port ? (':' + model.wg.listen_port) : '') + ' · ' + model.wg.peer_count + ' peers') + '</div>' + (wgRows || '<div class="zora-muted-note">' + (en ? 'No peers configured' : '暂无对端设备') + '</div>')) : '<div class="zora-muted-note">' + (en ? 'wg-home service not detected' : '当前系统未检测到 wg-home 服务') + '</div>') +
-				pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><span class="switch-title">' + (en ? '24h Blocked Origins' : '24h 拦截与攻击源') + '</span><span class="badge-pill ' + (model.auto_24h > 0 ? 'is-danger' : 'is-ok') + '">' + (en ? ('Ban ' + model.auto_24h + ' · Fail ' + model.fail_24h) : ('自动封禁 ' + model.auto_24h + ' · 失败 ' + model.fail_24h)) + '</span></div>',
-					atkRows || '<div class="zora-muted-note">' + (en ? 'No external attack blocks in 24h' : '过去 24 小时无境外攻击失败记录') + '</div>');
+			var wanSection = pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span class="switch-title">' + (en ? 'WAN Interface' : 'WAN 链路身份') + '</span><span class="badge-pill ' + (hub.wan_up ? 'is-ok' : 'is-danger') + '">' + (hub.wan_up ? zi18n.t('common.online') : zi18n.t('common.offline')) + '</span></div>',
+				'<div class="zora-audit-row"><span class="zora-muted-note">IPv4</span><span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;">' + esc(hub.wan_ip || '--') + (hub.wan_ip ? '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v4">' + zi18n.t('common.copy') + '</button>' : '') + '</span></div>' +
+				(hub.wan_ip6 ? '<div class="zora-audit-row"><span class="zora-muted-note">IPv6</span><span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;max-width:75%;overflow:hidden;text-overflow:ellipsis;">' + esc(hub.wan_ip6) + '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v6">' + zi18n.t('common.copy') + '</button></span></div>' : '') +
+				'<div class="zora-pm-drawer-kpis">' + pmKpi(en ? 'Domestic CN' : '国内 CN', hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + pmKpi(en ? 'DNS / Proxy' : 'DNS / 代理', (hub.dns_ms != null ? hub.dns_ms : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--')) + pmKpi(en ? 'Loss' : '丢包率', (hub.loss_pct || 0) + '%') + '</div>');
+			var rpSection = pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"><span class="switch-title">' + (en ? 'Reverse Proxy Ingress' : '反向代理入口') + '</span><span style="display:inline-flex;gap:5px;flex-wrap:wrap;">' + (model.lucky ? '<span class="badge-pill is-ok">Lucky :1443</span>' : '') + '<span class="badge-pill ' + (model.realip_ok ? 'is-ok' : 'is-warn') + '">' + (model.realip_ok ? (en ? 'Real-IP OK' : 'Real-IP 正常') : (en ? 'Real-IP Unpatched' : 'Real-IP 未补丁')) + '</span></span></div>',
+				tpRows || '<div class="zora-muted-note">' + (en ? 'No trusted reverse proxy configured' : '未配置受信任反向代理 IP') + '</div>');
+			var wgSection = pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"><span class="switch-title">' + (en ? 'WireGuard Home Tunnel' : 'WireGuard Home 隧道') + '</span><div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;"><span class="badge-pill ' + (model.wg.running && model.wg.listening ? 'is-ok' : (model.wg.available ? 'is-warn' : '')) + '">' +
+				(model.wg.available ? (model.wg.running ? (model.wg.listening ? (en ? 'Listening' : '监听中') : (en ? 'Running' : '运行中')) : (en ? 'Stopped' : '已停止')) : (en ? 'Not Installed' : '未安装')) +
+				'</span><button type="button" class="micro-pill zora-pm-mini-btn" id="zora-pmd-wg-manage">' + (en ? 'Manage WG' : '管理 WG 节点') + '</button></div></div>',
+				model.wg.available ? ('<div class="zora-muted-note mono tabular">' + esc(wgMetaParts.join(' · ')) + '</div>' + (wgRows || '<div class="zora-muted-note">' + (en ? 'No peers configured' : '暂无对端设备') + '</div>')) : '<div class="zora-muted-note">' + (en ? 'WireGuard service not detected' : '当前系统未检测到 WireGuard 服务') + '</div>');
+			var atkSection = pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"><span class="switch-title">' + (en ? '24h Blocked Origins' : '24h 拦截与攻击源') + '</span><span class="badge-pill ' + (model.auto_24h > 0 ? 'is-danger' : 'is-ok') + '">' + (en ? ('Ban ' + model.auto_24h + ' · Fail ' + model.fail_24h) : ('自动封禁 ' + model.auto_24h + ' · 失败 ' + model.fail_24h)) + '</span></div>',
+				atkRows || '<div class="zora-muted-note">' + (en ? 'No external attack blocks in 24h' : '过去 24 小时无境外攻击失败记录') + '</div>');
+
+			d.bodyEl.innerHTML = (kind === 'ingress' && key === 'wg')
+				? (wgSection + wanSection + rpSection + atkSection + otherIngSection)
+				: (wanSection + rpSection + wgSection + atkSection + otherIngSection);
 
 			var c4 = document.getElementById('zora-pmd-copy-v4'), c6 = document.getElementById('zora-pmd-copy-v6'), wgManageBtn = document.getElementById('zora-pmd-wg-manage');
 			if (c4 && hub.wan_ip) c4.addEventListener('click', function() { copyText(hub.wan_ip, 'WAN IPv4'); });

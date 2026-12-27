@@ -1411,3 +1411,48 @@ msgstr "Copy failed"
 
 msgid "Copy technical details"
 msgstr "Copy technical details"
+
+msgid "Consistent with default route"
+msgstr "Consistent with default route"
+
+msgid "Configured: %s · Default route egress: %s"
+msgstr "Configured: %s · Default route egress: %s"
+
+msgid "Upstream WAN mismatch"
+msgstr "Upstream WAN mismatch"
+
+msgid "No default route detected; cannot verify the upstream WAN interface."
+msgstr "No default route detected; cannot verify the upstream WAN interface."
+
+msgid "Configured \"%s\" resolves to \"%s\", but the current default route egress is \"%s\". Public port forwarding will not reach the downstream router."
+msgstr "Configured \"%s\" resolves to \"%s\", but the current default route egress is \"%s\". Public port forwarding will not reach the downstream router."
+
+msgid "Only fills the form; click \"Save & Apply\" to take effect."
+msgstr "Only fills the form; click \"Save & Apply\" to take effect."
+
+msgid "Fill \"%s\""
+msgstr "Fill \"%s\""
+
+msgid "Filled \"%s\". Click \"Save & Apply\" to apply."
+msgstr "Filled \"%s\". Click \"Save & Apply\" to apply."
+
+msgid "not recommended; may not match real WAN traffic"
+msgstr "not recommended; may not match real WAN traffic"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "nftables"
+msgstr "nftables"
+
+msgid "miniupnpc"
+msgstr "miniupnpc"
+
+msgid "It is NOT recommended to synchronize sensitive ports such as 80, 443, 22, 53, 445, 3389. These are commonly used for web servers, SSH, DNS, file sharing, and remote desktop."
+msgstr "It is NOT recommended to synchronize sensitive ports such as 80, 443, 22, 53, 445, 3389. These are commonly used for web servers, SSH, DNS, file sharing, and remote desktop."
+
+msgid "It is NOT recommended to use 1-65535 as the allowed port range. This would effectively create a DMZ, which defeats the purpose of this plugin."
+msgstr "It is NOT recommended to use 1-65535 as the allowed port range. This would effectively create a DMZ, which defeats the purpose of this plugin."
+
+msgid "The read interface is only for reading UPnP mappings from the downstream router. It should NOT have a default gateway, DNS, or be bridged with the main LAN."
+msgstr "The read interface is only for reading UPnP mappings from the downstream router. It should NOT have a default gateway, DNS, or be bridged with the main LAN."

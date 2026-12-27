@@ -75,7 +75,33 @@ return view.extend({
 		]);
 	},
 
+	/*
+	 * The theme templates ship a plain viewport meta; opt this page into the
+	 * notch-safe area so the CSS env(safe-area-inset-*) padding takes effect.
+	 */
+	ensureSafeAreaViewport: function() {
+		if (typeof document === 'undefined' || typeof document.querySelector !== 'function')
+			return;
+
+		var meta = document.querySelector('meta[name="viewport"]');
+
+		if (meta == null || typeof meta.getAttribute !== 'function' ||
+		    typeof meta.setAttribute !== 'function')
+			return;
+
+		var content = meta.getAttribute('content') || '';
+
+		if (content.indexOf('viewport-fit=cover') >= 0)
+			return;
+
+		meta.setAttribute('content',
+			content ? content + ', viewport-fit=cover'
+			        : 'width=device-width, initial-scale=1, viewport-fit=cover');
+	},
+
 	injectStylesheet: function() {
+		this.ensureSafeAreaViewport();
+
 		if (document.querySelector('link[data-turboacc-style]'))
 			return;
 
@@ -119,6 +145,69 @@ return view.extend({
 		]);
 
 		return { node: node, cells: cells };
+	},
+
+	/*
+	 * On narrow screens the runtime table folds under its heading and reopens
+	 * on tap; desktop keeps the card expanded.
+	 */
+	bindStatusToggle: function(card) {
+		var heading = card.node.children[0];
+
+		if (heading == null)
+			return;
+
+		var query = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+			? window.matchMedia('(max-width: 600px)') : null;
+
+		if (query == null)
+			return;
+
+		var initialized = false;
+
+		var sync = function() {
+			if (!initialized) {
+				card.node.classList.toggle('is-collapsed', query.matches);
+				initialized = true;
+			}
+
+			if (query.matches) {
+				heading.setAttribute('role', 'button');
+				heading.setAttribute('tabindex', '0');
+				heading.setAttribute('aria-expanded',
+					card.node.classList.contains('is-collapsed') ? 'false' : 'true');
+			}
+			else {
+				heading.removeAttribute('role');
+				heading.removeAttribute('tabindex');
+				heading.removeAttribute('aria-expanded');
+			}
+		};
+
+		var toggle = function() {
+			if (!query.matches)
+				return;
+
+			var collapsed = card.node.classList.toggle('is-collapsed');
+
+			heading.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+		};
+
+		heading.addEventListener('click', toggle);
+		heading.addEventListener('keydown', function(ev) {
+			if (!query.matches || (ev.key !== 'Enter' && ev.key !== ' '))
+				return;
+
+			if (typeof ev.preventDefault === 'function')
+				ev.preventDefault();
+
+			toggle();
+		});
+
+		if (typeof query.addEventListener === 'function')
+			query.addEventListener('change', sync);
+
+		sync();
 	},
 
 	updateStatusCard: function(card, status) {
@@ -276,6 +365,7 @@ return view.extend({
 
 		var card = this.renderStatusCard(features);
 
+		this.bindStatusToggle(card);
 		this.updateStatusCard(card, status);
 
 		/*

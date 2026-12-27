@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-adguardhome-plus
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.0.1
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -62,6 +62,9 @@ endef
 
 define Package/luci-app-adguardhome-plus/install
 	cp -pR $(CURDIR)/root/* $(1)/
+	chmod 0755 $(1)/etc/init.d/AdGuardHome \
+		$(1)/etc/uci-defaults/40_luci-AdGuardHome \
+		$(1)/usr/share/AdGuardHome/*.sh
 	sh $(CURDIR)/scripts/stamp-release.sh \
 		$(1)/www/luci-static/resources/view/adguardhome/status.js \
 		"v$(PKG_VERSION)-$(PKG_RELEASE)"
@@ -77,30 +80,81 @@ define Package/luci-app-adguardhome-plus/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 
-# The default core location moved from /usr/bin/AdGuardHome to /opt/AdGuardHome.
-# A conffile keeps the old path on upgrade, so rewrite it while no core has been
-# installed at either location; an existing installation keeps working as is.
-old_binpath=/usr/bin/AdGuardHome/AdGuardHome
-new_binpath=/opt/AdGuardHome/AdGuardHome
-if [ "$$(uci -q get AdGuardHome.AdGuardHome.binpath)" = "$$old_binpath" ] &&
-   [ ! -e "$$old_binpath" ] && [ ! -e "$$new_binpath" ]; then
-	uci -q set AdGuardHome.AdGuardHome.binpath="$$new_binpath"
-	uci -q commit AdGuardHome
-fi
+# The default paths moved to lowercase locations:
+#   binpath    /opt/AdGuardHome/AdGuardHome      -> /opt/adguardhome/adguardhome
+#   configpath /etc/AdGuardHome/AdGuardHome.yaml -> /etc/adguardhome/adguardhome.yaml
+#   workdir    /tmp/AdGuardHome                   -> /tmp/adguardhome
+#   logfile    /tmp/AdGuardHome.log               -> /tmp/adguardhome.log
+# A conffile keeps the old values on upgrade, so move existing files once and
+# adopt the new defaults; a customised path is left untouched.
+mkdir -p /etc/adguardhome /opt/adguardhome
 
-# The default YAML location moved to /etc/AdGuardHome/AdGuardHome.yaml. The
-# conffile keeps the old value on upgrade, so move an existing file once and
-# adopt the new default; a customised path is left untouched.
-old_configpath=/etc/AdGuardHome.yaml
-new_configpath=/etc/AdGuardHome/AdGuardHome.yaml
-mkdir -p /etc/AdGuardHome
-if [ "$$(uci -q get AdGuardHome.AdGuardHome.configpath)" = "$$old_configpath" ]; then
+migrate_binpath() {
+	old_bin="$$1"
+	new_bin="$$2"
+	[ "$$(uci -q get AdGuardHome.AdGuardHome.binpath)" = "$$old_bin" ] || return 0
+	for suffix in '' '.backups' '.prev' '.prev.meta' '.prev.new' '.prev.meta.new' '.restore-pending'; do
+		src="$$old_bin$$suffix"
+		dst="$$new_bin$$suffix"
+		[ -e "$$src" ] || [ -L "$$src" ] || continue
+		if [ -e "$$dst" ] || [ -L "$$dst" ]; then
+			continue
+		fi
+		mv "$$src" "$$dst"
+	done
+	if [ ! -e "$$old_bin" ] && [ ! -L "$$old_bin" ]; then
+		uci -q set AdGuardHome.AdGuardHome.binpath="$$new_bin"
+		uci -q commit AdGuardHome
+	fi
+}
+migrate_binpath /usr/bin/AdGuardHome/AdGuardHome /opt/adguardhome/adguardhome
+migrate_binpath /opt/AdGuardHome/AdGuardHome /opt/adguardhome/adguardhome
+rmdir /usr/bin/AdGuardHome 2>/dev/null || true
+rmdir /opt/AdGuardHome 2>/dev/null || true
+
+new_configpath=/etc/adguardhome/adguardhome.yaml
+for old_configpath in /etc/AdGuardHome.yaml /etc/AdGuardHome/AdGuardHome.yaml; do
+	[ "$$(uci -q get AdGuardHome.AdGuardHome.configpath)" = "$$old_configpath" ] || continue
 	if [ -f "$$old_configpath" ] && [ ! -e "$$new_configpath" ]; then
 		mv "$$old_configpath" "$$new_configpath"
 	fi
-	if [ ! -f "$$old_configpath" ]; then
+	if [ ! -e "$$old_configpath" ]; then
 		uci -q set AdGuardHome.AdGuardHome.configpath="$$new_configpath"
 		uci -q commit AdGuardHome
+	fi
+done
+rmdir /etc/AdGuardHome 2>/dev/null || true
+
+if [ "$$(uci -q get AdGuardHome.AdGuardHome.workdir)" = "/tmp/AdGuardHome" ]; then
+	if [ -d /tmp/AdGuardHome ] && [ ! -e /tmp/adguardhome ]; then
+		mv /tmp/AdGuardHome /tmp/adguardhome
+	fi
+	if [ ! -e /tmp/AdGuardHome ]; then
+		uci -q set AdGuardHome.AdGuardHome.workdir="/tmp/adguardhome"
+		uci -q commit AdGuardHome
+	fi
+fi
+
+if [ "$$(uci -q get AdGuardHome.AdGuardHome.logfile)" = "/tmp/AdGuardHome.log" ]; then
+	if [ -f /tmp/AdGuardHome.log ] && [ ! -e /tmp/adguardhome.log ]; then
+		mv /tmp/AdGuardHome.log /tmp/adguardhome.log
+	fi
+	if [ ! -e /tmp/AdGuardHome.log ] || [ -e /tmp/adguardhome.log ]; then
+		uci -q set AdGuardHome.AdGuardHome.logfile="/tmp/adguardhome.log"
+		uci -q commit AdGuardHome
+	fi
+fi
+
+# Keep the template's safe filesystem pattern aligned with the moved workdir.
+if [ "$$(uci -q get AdGuardHome.AdGuardHome.workdir)" = "/tmp/adguardhome" ]; then
+	cfg=$$(uci -q get AdGuardHome.AdGuardHome.configpath 2>/dev/null)
+	case "$$cfg" in
+		'') cfg=/etc/adguardhome/adguardhome.yaml ;;
+		/*) ;;
+		*) cfg=/tmp/adguardhome/"$$cfg" ;;
+	esac
+	if [ -f "$$cfg" ]; then
+		sed -i 's#/tmp/AdGuardHome/userfilters/#/tmp/adguardhome/userfilters/#g' "$$cfg"
 	fi
 fi
 

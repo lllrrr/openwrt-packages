@@ -433,11 +433,70 @@ body:has(.ys-tool-footer) > footer {
 #maincontent .ubr-overview-control-section > h3 { margin-top: 0; }
 .ubr-log-controls { margin-bottom: calc(var(--spacing, .25rem) * 4); }
 
-/* The environment table owns the gap to the "Refresh Env" bar that follows
- * it. Themes disagree on a native table's bottom margin (Bootstrap keeps
- * 1rem, Vantage drops it to 0), so the bar ended up flush with the last row.
- * Pin the gap to the shared spacing unit instead of the theme default. */
-#maincontent .ubr-env-table { margin-bottom: calc(var(--spacing, .25rem) * 4); }
+/* ===== Overview: collapsible environment detection ===== */
+/* Same compact native <details>/<summary> card as nginx-manager. Healthy
+ * checks stay folded; missing items keep a visible summary warning and
+ * auto-open the section so a fault is never hidden. */
+.cbi-section.ubr-disclosure {
+	border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+	border-radius: .45rem;
+	background: color-mix(in srgb, currentColor 3%, transparent);
+	overflow: hidden;
+	margin-block-start: .5rem;
+}
+.cbi-section.ubr-disclosure > summary {
+	display: flex; align-items: center; gap: .4rem;
+	min-height: 32px; padding: .28rem .6rem;
+	cursor: pointer; list-style: none;
+	font-size: .76rem; font-weight: 500; line-height: 1.4; opacity: .82;
+	overflow-wrap: anywhere;
+}
+.cbi-section.ubr-disclosure > summary::-webkit-details-marker { display: none; }
+.cbi-section.ubr-disclosure > summary::marker { content: ''; }
+.cbi-section.ubr-disclosure > summary::before {
+	content: ''; flex: 0 0 auto; width: 0; height: 0;
+	border-top: .22rem solid transparent;
+	border-bottom: .22rem solid transparent;
+	border-left: .34rem solid currentColor; opacity: .66;
+	transition: transform .15s;
+}
+.cbi-section.ubr-disclosure[open] > summary::before { transform: rotate(90deg); }
+.cbi-section.ubr-disclosure > summary:hover {
+	opacity: 1;
+	background: color-mix(in srgb, currentColor 4%, transparent);
+}
+.cbi-section.ubr-disclosure[open] > summary {
+	margin-bottom: 0;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+.cbi-section.ubr-disclosure > summary > .label,
+.cbi-section.ubr-disclosure > summary > .ubr-env-status {
+	margin-left: 0.5em;
+	vertical-align: middle;
+}
+.cbi-section.ubr-disclosure > summary > .label[hidden],
+.cbi-section.ubr-disclosure > summary > .ubr-env-status[hidden] {
+	display: none;
+}
+.cbi-section.ubr-disclosure > summary > .ubr-env-status,
+.ubr-overview-detail-table .ubr-env-missing {
+	color: var(--warn, #c07a00);
+	font-weight: 600;
+	white-space: nowrap;
+}
+.cbi-section.ubr-disclosure > summary > .ubr-env-status {
+	font-size: 0.9em;
+}
+.cbi-section.ubr-disclosure > .ubr-env-body {
+	display: flex; flex-direction: column; gap: .5rem;
+	padding: .5rem .6rem .55rem;
+}
+.cbi-section.ubr-disclosure > .ubr-env-body > .ubr-overview-detail-table { margin: 0; }
+.cbi-section.ubr-disclosure .ubr-env-notice:empty { display: none; }
+.ubr-env-notice > .alert-message { margin: 0; }
+.ubr-env-notice > .alert-message p:last-child { margin-bottom: 0; }
+.ubr-env-notice > .ubr-cmd-box { margin-top: .5rem; }
+.ubr-env-actions { margin: 0; }
 
 /* Comma separated port lists and other machine values have no break
  * opportunity, so a long list in a read-only value field widens the whole

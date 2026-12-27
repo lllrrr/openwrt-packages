@@ -115,7 +115,7 @@ return view.extend({
 			'binpath',
 			_('Bin Path')
 		);
-		o.default = '/opt/AdGuardHome/AdGuardHome';
+		o.default = '/opt/adguardhome/adguardhome';
 		o.rmempty = false;
 
 		o = s.option(
@@ -123,7 +123,7 @@ return view.extend({
 			'configpath',
 			_('Config Path')
 		);
-		o.default = '/etc/AdGuardHome/AdGuardHome.yaml';
+		o.default = '/etc/adguardhome/adguardhome.yaml';
 		o.rmempty = false;
 
 		o = s.option(
@@ -131,7 +131,7 @@ return view.extend({
 			'workdir',
 			_('Work dir')
 		);
-		o.default = '/usr/bin/AdGuardHome';
+		o.default = '/tmp/adguardhome';
 		o.rmempty = false;
 
 		return m.render().then(function(node) {

@@ -522,6 +522,22 @@ local function retain_recent_ct(prev, cur, now)
 	end
 end
 
+function S.is_tracked_ip(ip, r_ip, prefix, now)
+	if not ip or ip == "" or ip == r_ip then return false end
+	if ip:sub(1, #prefix) == prefix then return true end
+	if D.match_ingress and D.match_ingress(ip, now) ~= nil then return true end
+	return false
+end
+
+function S.valid_ingress_peer(peer_ip, r_ip, self_ip)
+	if type(peer_ip) ~= "string" or peer_ip == "" or peer_ip == r_ip then return false end
+	if self_ip and self_ip ~= "" and peer_ip == self_ip then return false end
+	local a, b = peer_ip:match("^(%d+)%.(%d+)%.")
+	a, b = tonumber(a), tonumber(b)
+	if not a or not b then return false end
+	return a ~= 0 and a ~= 127 and a < 224 and not (a == 169 and b == 254)
+end
+
 function M.poll(now, honk_doc)
 	return with_lock(function()
 		local daemon = is_daemon()
@@ -541,7 +557,7 @@ function M.poll(now, honk_doc)
 
 		local delta, flow_rates, dest_rates = {}, {}, {}
 		local function add_d(ip, du, dd, pu, pd)
-			if not ip or ip == r_ip or ip:sub(1, #prefix) ~= prefix or du + dd + pu + pd <= 0 then return end
+			if not S.is_tracked_ip(ip, r_ip, prefix, now) or du + dd + pu + pd <= 0 then return end
 			local d = delta[ip]; if not d then d = { 0, 0, 0, 0 }; delta[ip] = d end
 			d[1], d[2], d[3], d[4] = d[1] + du, d[2] + dd, d[3] + pu, d[4] + pd
 		end
@@ -629,9 +645,28 @@ function M.poll(now, honk_doc)
 						idx = idx + 1; if idx == 1 then os_ = s elseif idx == 2 then rs_ = s; break end
 					end
 					if os_ and od_ then
-						local ip, is_in
-						if os_ ~= r_ip and os_:sub(1, #prefix) == prefix and not is_private_or_special(od_) then ip, is_in = os_, false
-						elseif rs_ and rs_ ~= r_ip and rs_:sub(1, #prefix) == prefix and not is_private_or_special(os_) then ip, is_in = rs_, true end
+						local ip, is_in, wan_flip
+						if os_ ~= r_ip then
+							if os_:sub(1, #prefix) == prefix then
+								if not is_private_or_special(od_) then ip, is_in = os_, false end
+							elseif D.match_ingress then
+								local ing = D.match_ingress(os_, now)
+								if ing and S.valid_ingress_peer(od_, r_ip, type(ing) == "table" and ing.self_ip or nil) then
+									-- Tunnel<->LAN bytes cross pppoe-wan in reverse: LAN serving a remote WG peer is home WAN upload.
+									ip, is_in, wan_flip = os_, false, is_private_or_special(od_)
+								end
+							end
+						end
+						if not ip and rs_ and rs_ ~= r_ip then
+							if rs_:sub(1, #prefix) == prefix then
+								if not is_private_or_special(os_) then ip, is_in = rs_, true end
+							elseif D.match_ingress then
+								local ing = D.match_ingress(rs_, now)
+								if ing and S.valid_ingress_peer(os_, r_ip, type(ing) == "table" and ing.self_ip or nil) then
+									ip, is_in, wan_flip = rs_, true, is_private_or_special(os_)
+								end
+							end
+						end
 						if ip then
 							conns[ip] = (conns[ip] or 0) + 1
 							local b1, b2, bi = 0, 0, 0
@@ -646,7 +681,9 @@ function M.poll(now, honk_doc)
 								local d1, d2 = b1 - (old and tonumber(old[1]) or 0), b2 - (old and tonumber(old[2]) or 0)
 								if d1 < 0 then d1 = b1 end; if d2 < 0 then d2 = b2 end
 								if d1 + d2 > 0 then
-									local du_ct, dd_ct = is_in and d2 or d1, is_in and d1 or d2
+									local dir_in = is_in
+									if wan_flip then dir_in = not dir_in end
+									local du_ct, dd_ct = dir_in and d2 or d1, dir_in and d1 or d2
 									add_d(ip, du_ct, dd_ct, 0, 0)
 									local rem_ip = is_in and os_ or od_
 									local lport = is_in and dp1 or sp1
@@ -1403,6 +1440,7 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 	end
 	for ip in pairs(rule_by_ip) do all_ips[ip] = true end
 
+	local _, lan_pfx = get_lan_info(now)
 	local rows, tot_du, tot_dd, tot_pu, tot_pd, tot_du_bps, tot_dd_bps, tot_pu_bps, tot_pd_bps, active_hosts = {}, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for ip in pairs(all_ips) do
 		local a = agg_dev[ip] or { 0, 0, 0, 0 }
@@ -1413,15 +1451,19 @@ function M.trafficlive(range, day_sel, start_at, end_at, start_ts, end_ts)
 		local up_bps, dn_bps, tot = du_b + pu_b, dd_b + pd_b, a[1] + a[2] + a[3] + a[4]
 		tot_du, tot_dd, tot_pu, tot_pd = tot_du + a[1], tot_dd + a[2], tot_pu + a[3], tot_pd + a[4]
 		tot_du_bps, tot_dd_bps, tot_pu_bps, tot_pd_bps = tot_du_bps + du_b, tot_dd_bps + dd_b, tot_pu_bps + pu_b, tot_pd_bps + pd_b
-		local is_online = (dev and dev.online == true) or ((up_bps + dn_bps) > 0)
-		if is_online then active_hosts = active_hosts + 1 end
 		local raw_mac = (dev and dev.mac and dev.mac ~= "" and dev.mac) or (r and r.mac and r.mac ~= "" and r.mac) or ip_to_mac[ip] or ""
 		local mac = norm_mac(raw_mac) or raw_mac
+		local ing = ((mac == "" or (lan_pfx and ip:sub(1, #lan_pfx) ~= lan_pfx)) and D.match_ingress) and D.match_ingress(ip, now) or nil
+		local is_online = (dev and dev.online == true) or ((up_bps + dn_bps) > 0)
+			or (ing ~= nil and (ing.online == true or c_cnt > 0))
+		if is_online then active_hosts = active_hosts + 1 end
 		local name = (mac ~= "" and names[mac] and names[mac] ~= "" and names[mac])
 			or (dev and ((dev.host and dev.host ~= "" and dev.host) or (dev.vendor and dev.vendor ~= "" and dev.vendor)))
-			or (r and r.note and r.note ~= "" and r.note) or ""
+			or (r and r.note and r.note ~= "" and r.note)
+			or (ing and type(ing.name) == "string" and ing.name ~= "" and ing.name) or ""
 		rows[#rows + 1] = {
 			ip = ip, mac = mac, name = name, online = is_online, blocked = dev and dev.blocked or false,
+			ingress = (ing and ing.ingress) or "", ingress_tag = (ing and ing.tag) or "",
 			direct_up = a[1], direct_dn = a[2], proxy_up = a[3], proxy_dn = a[4],
 			direct = a[1] + a[2], proxy = a[3] + a[4], up = a[1] + a[3], dn = a[2] + a[4], total = tot,
 			up_bps = up_bps, dn_bps = dn_bps, direct_up_bps = du_b, direct_dn_bps = dd_b, proxy_up_bps = pu_b, proxy_dn_bps = pd_b,
@@ -2499,7 +2541,18 @@ function M.syshealth()
 	else
 		qos_svc = { id = "qosmate", name = "qosmate", label = "QoSmate (HFSC+CAKE)", ok = false, installed = true, optional = true, state = "down", detail = "inactive" }
 	end
-	local wg_installed = (fs.access("/etc/wg-home/config.json") ~= nil) or (fs.access("/etc/init.d/wg-home") ~= nil)
+	local wg0_present = (fs.access("/sys/class/net/wg0") ~= nil) or (trim(sys.exec("uci -q get network.wg0 2>/dev/null") or "") ~= "")
+	local has_wg_kernel = wg0_present and ((fs.access("/sys/module/wireguard") ~= nil) or (fs.access("/usr/bin/wg") ~= nil))
+	local has_wg_go = (fs.access("/etc/init.d/wg-go") ~= nil) or (fs.access("/usr/bin/wireguard-go") ~= nil) or (fs.access("/etc/wg-home/wg0.conf") ~= nil)
+	local has_wg_sb = (fs.access("/etc/wg-home/config.json") ~= nil) or (fs.access("/etc/init.d/wg-home") ~= nil)
+	local wg_installed, wg_label, wg_check = false, "WireGuard", ""
+	if has_wg_kernel and (fs.access("/var/run/wireguard/wg0.sock") == nil) and ((fs.access("/sys/module/wireguard") ~= nil) or not has_wg_go) then
+		wg_installed, wg_label, wg_check = true, "WireGuard (kernel)", "[ -d /sys/class/net/wg0 ] && echo wg0"
+	elseif has_wg_go then
+		wg_installed, wg_label, wg_check = true, "WireGuard (wireguard-go)", "p=$(pgrep -f wireguard-go | head -n1); if [ -n \"$p\" ]; then echo \"$p\"; elif [ -d /sys/class/net/wg0 ]; then echo wg0; fi"
+	elseif has_wg_sb then
+		wg_installed, wg_label, wg_check = true, "WireGuard (sing-box)", "pgrep -f 'wg-home/config.json' | head -n1"
+	end
 	local lucky_installed = (fs.access("/etc/init.d/lucky") ~= nil) or (fs.access("/usr/bin/lucky") ~= nil) or (fs.access("/usr/sbin/lucky") ~= nil)
 	local st = load_json(D.STUN_CACHE or P.STUN_CACHE, function() return nil end)
 
@@ -2546,7 +2599,7 @@ function M.syshealth()
 		services = {
 			honk_svc,
 			qos_svc,
-			opt_svc("wghome", "wg-home", "WireGuard (sing-box)", wg_installed, "pgrep -f 'wg-home/config.json' | head -n1"),
+			opt_svc("wghome", "wg-home", wg_label, wg_installed, wg_check),
 			opt_svc("lucky", "lucky", "Lucky", lucky_installed, "pidof lucky"),
 			svc("dnsmasq", "Dnsmasq", "pidof dnsmasq"),
 			svc("zorawatch", "Zora Watcher", "p=$(awk '{print $1}' /var/run/zora-watch.pid 2>/dev/null); [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo \"$p\""),

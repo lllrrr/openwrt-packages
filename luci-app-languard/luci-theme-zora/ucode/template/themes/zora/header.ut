@@ -38,6 +38,11 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
+	let css_v = '3.9.0';
+	try {
+		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
+		if (cst_css && cst_css.mtime) css_v = '3.9.0-' + cst_css.mtime;
+	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
 		if (br) {
@@ -119,7 +124,7 @@
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 		<meta name="darkreader-lock">
-		<link rel="stylesheet" href="{{ media }}/cascade.css?v=3.9.0">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ css_v }}">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">

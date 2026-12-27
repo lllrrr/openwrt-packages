@@ -87,7 +87,7 @@ grep -q '"uci": \[ "add", "apply", "confirm", "delete", "order", "rename", "set"
 grep -q '"uci": \[ "changes", "get" \]' "$ACL" || fail 'ACL cannot read onboarding state through uci'
 
 grep -q '\.ubr-guide-next' "$CSS" || fail 'guide card styles missing'
-grep -q 'ui=footer-pm-match-7' "$UTILS" || fail 'CSS cache key was not bumped for guide styles'
+grep -q 'ui=env-disclosure-8' "$UTILS" || fail 'CSS cache key was not bumped for env disclosure styles'
 
 for po in "$ZH_PO" "$EN_PO" "$POT"; do
 	grep -q '^msgid "Hide guide"$' "$po" || fail "PO template missing hide-guide string: $po"

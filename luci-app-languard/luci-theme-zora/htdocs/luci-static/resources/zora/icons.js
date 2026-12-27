@@ -12,9 +12,10 @@ function DS(label, bg, body, fg) { return { label: label, bg: bg, fg: fg || '#FF
 
 function wrapSvg(entry, sz, forceMono) {
 	var n = Math.max(10, Math.round(Number(sz) || 16));
+	var vb = entry.vb || '0 0 24 24';
 	if (entry.stroke)
-		return '<svg viewBox="0 0 24 24" width="' + n + '" height="' + n + '" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + entry.body + '</svg>';
-	return '<svg viewBox="0 0 24 24" width="' + n + '" height="' + n + '" fill="currentColor" aria-hidden="true"' + (forceMono ? ' data-mono="1"' : '') + '>' + entry.body + '</svg>';
+		return '<svg viewBox="' + vb + '" width="' + n + '" height="' + n + '" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + entry.body + '</svg>';
+	return '<svg viewBox="' + vb + '" width="' + n + '" height="' + n + '" fill="currentColor" aria-hidden="true"' + (forceMono ? ' data-mono="1"' : '') + '>' + entry.body + '</svg>';
 }
 
 function buildBadgeHTML(entry, title, size, extraClass) {
@@ -375,13 +376,219 @@ function deviceTitle(dev, key) {
 	return (dev && typeof dev === 'object' && (dev.name || dev.host)) || DEVICE_ICONS[key].label;
 }
 
+var CUSTOM_ICON_STORAGE_KEY = 'zora_custom_icons_v1';
+var CUSTOM_KEY_RE = /^ext-[a-z0-9][a-z0-9_-]*$/;
+var HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+var VB_RE = /^\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+\d+(?:\.\d+)?$/;
+var CUSTOM_ICONS = {};
+
+var SVG_ALLOWED_TAGS = { path: 1, circle: 1, rect: 1, line: 1, polyline: 1, polygon: 1, ellipse: 1, g: 1 };
+var SVG_ALLOWED_ATTRS = {
+	d: 1, cx: 1, cy: 1, r: 1, rx: 1, ry: 1, x: 1, y: 1, x1: 1, y1: 1, x2: 1, y2: 1,
+	width: 1, height: 1, points: 1, transform: 1, 'fill-rule': 1, 'clip-rule': 1
+};
+
+var ICON_ZH_QUERY_MAP = [
+	// 3-char phrases first so longer keywords match before shorter substrings
+	['洗衣机', 'washing-machine'], ['无人机', 'drone'], ['服务器', 'server'], ['传感器', 'thermometer'],
+	['笔记本', 'laptop'], ['威联通', 'qnap'], ['特斯拉', 'tesla'], ['显示器', 'monitor'],
+	['台式机', 'desktop'], ['极空间', 'nas'], ['黑群晖', 'synology'], ['铁威马', 'nas'],
+	['树莓派', 'raspberrypi'], ['香橙派', 'cpu'], ['软路由', 'router'], ['交换机', 'network'],
+	['低音炮', 'speaker'], ['游戏机', 'gamepad'], ['任天堂', 'nintendo'], ['净化器', 'air-purifier'],
+	['加湿器', 'droplets'], ['除湿机', 'droplets'], ['微波炉', 'microwave'], ['电饭煲', 'utensils'],
+	['烘干机', 'washing-machine'], ['洗碗机', 'utensils'], ['热水器', 'flame'], ['扫地机', 'robot-vacuum'],
+	['体脂秤', 'scale'], ['机顶盒', 'tv'], ['电视盒', 'tv'], ['投影仪', 'projector'],
+	['电动车', 'car-electric'], ['比亚迪', 'car'], ['智能锁', 'lock'], ['指纹锁', 'fingerprint'],
+	['温湿度', 'thermometer'], ['太阳能', 'sun'], ['虚拟机', 'layers'],
+	// 2-char keywords
+	['小米', 'xiaomi'], ['华为', 'huawei'], ['群晖', 'synology'], ['华硕', 'asus'],
+	['苹果', 'apple'], ['索尼', 'sony'], ['微软', 'microsoft'], ['三星', 'samsung'],
+	['联想', 'lenovo'], ['戴尔', 'dell'], ['惠普', 'hp'], ['海康', 'cctv'],
+	['大华', 'cctv'], ['萤石', 'cctv'], ['小爱', 'speaker'], ['米家', 'xiaomi'],
+	['飞牛', 'nas'], ['绿联', 'nas'], ['光猫', 'router'], ['网关', 'router'],
+	['无线', 'wifi'], ['台式', 'desktop'], ['主机', 'server'], ['容器', 'container'],
+	['汽车', 'car'], ['电车', 'car-electric'], ['蔚来', 'car'], ['理想', 'car'],
+	['极氪', 'car'], ['问界', 'car'], ['扫地', 'vacuum'], ['空调', 'air-conditioner'],
+	['冰箱', 'fridge'], ['电视', 'tv'], ['音箱', 'speaker'], ['音响', 'speaker'],
+	['功放', 'speaker'], ['监控', 'camera'], ['摄像', 'camera'], ['相机', 'camera'],
+	['打印', 'printer'], ['游戏', 'gamepad'], ['手柄', 'gamepad'], ['路由', 'router'],
+	['手机', 'smartphone'], ['电脑', 'laptop'], ['平板', 'tablet'], ['手表', 'watch'],
+	['耳机', 'headphones'], ['投影', 'projector'], ['门锁', 'lock'], ['插座', 'plug'],
+	['风扇', 'fan'], ['宠物', 'cat'], ['鱼缸', 'fish'], ['咖啡', 'coffee'],
+	['硬盘', 'hard-drive'], ['存储', 'hard-drive'], ['开关', 'toggle'], ['除湿', 'droplets'],
+	['窗帘', 'blinds'], ['门铃', 'bell'], ['猫眼', 'eye'], ['血压', 'heart'],
+	['蓝牙', 'bluetooth'], ['键盘', 'keyboard'], ['鼠标', 'mouse'], ['烟雾', 'flame'],
+	['水浸', 'droplets'], ['电池', 'battery'], ['电源', 'zap'], ['储能', 'battery-charging'],
+	['音乐', 'music'], ['影音', 'film'], ['电影', 'film'],
+	// 1-char fallbacks
+	['车', 'car'], ['灯', 'lamp'], ['猫', 'cat'], ['狗', 'dog'], ['书', 'book']
+];
+
+function persistCustomIcons() {
+	try {
+		if (typeof localStorage !== 'undefined')
+			localStorage.setItem(CUSTOM_ICON_STORAGE_KEY, JSON.stringify(CUSTOM_ICONS));
+	} catch (_) {}
+}
+
+function registerCustomIcon(key, entry, skipPersist) {
+	var k = String(key || '').trim();
+	if (!k || k.length > 64 || !CUSTOM_KEY_RE.test(k) || !entry || typeof entry !== 'object') return null;
+	var body = String(entry.body || '').trim();
+	if (!body || body.length > 3800 || /<script|javascript:|on[a-z]+\s*=/i.test(body)) return null;
+	var rawBg = String(entry.bg || '').trim();
+	var rawVb = String(entry.vb || '').trim();
+	var stored = {
+		label: String(entry.label || k.replace(/^ext-[a-z0-9]+-/, '') || k).trim().slice(0, 48) || k,
+		bg: HEX_COLOR_RE.test(rawBg) ? rawBg : '#1D1D1F',
+		fg: '#FFFFFF',
+		stroke: entry.stroke === true || entry.stroke === 1 || entry.stroke === '1' || entry.stroke === 'true',
+		body: body,
+		vb: VB_RE.test(rawVb) ? rawVb : '0 0 24 24',
+		custom: true
+	};
+	DEVICE_ICONS[k] = stored;
+	CUSTOM_ICONS[k] = stored;
+	if (!skipPersist) persistCustomIcons();
+	return stored;
+}
+
+function hydrateCustomIcons(map) {
+	if (!map || typeof map !== 'object') return 0;
+	var count = 0;
+	Object.keys(map).forEach(function(k) {
+		if (registerCustomIcon(k, map[k], true)) count++;
+	});
+	if (count > 0) persistCustomIcons();
+	return count;
+}
+
+function listCustomIcons() {
+	return Object.keys(CUSTOM_ICONS).map(function(k) {
+		var e = CUSTOM_ICONS[k];
+		return { key: k, label: e.label, bg: e.bg, stroke: e.stroke, body: e.body, vb: e.vb };
+	});
+}
+
+function sanitizeIconifyBody(rawBody, width, height, prefix) {
+	var raw = String(rawBody || '').trim();
+	if (!raw) return null;
+	var w = Number(width) || 24, h = Number(height) || 24;
+	if (!isFinite(w) || w <= 0 || w > 4096) w = 24;
+	if (!isFinite(h) || h <= 0 || h > 4096) h = 24;
+	var vb = '0 0 ' + w + ' ' + h;
+	var stroke = (prefix === 'lucide' || prefix === 'tabler') ||
+		(/stroke\s*=\s*["']currentColor["']/i.test(raw) && /fill\s*=\s*["']none["']/i.test(raw));
+	var body = '';
+	if (typeof DOMParser !== 'undefined') {
+		try {
+			var doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + raw + '</svg>', 'image/svg+xml');
+			if (!doc || !doc.documentElement || doc.querySelector('parsererror')) return null;
+			var walk = function(node) {
+				var out = '', kids = node.childNodes || [];
+				for (var i = 0; i < kids.length; i++) {
+					var ch = kids[i];
+					if (ch.nodeType !== 1) continue;
+					var tag = String(ch.localName || ch.tagName || '').toLowerCase();
+					if (!SVG_ALLOWED_TAGS[tag]) continue;
+					var attrs = '';
+					if (ch.attributes) {
+						for (var j = 0; j < ch.attributes.length; j++) {
+							var a = ch.attributes[j], an = String(a.name || '').toLowerCase();
+							if (!SVG_ALLOWED_ATTRS[an]) continue;
+							var av = String(a.value || '').trim();
+							if (!av || /javascript:|url\s*\(/i.test(av)) continue;
+							attrs += ' ' + an + '="' + dom.esc(av) + '"';
+						}
+					}
+					if (tag === 'g') {
+						var inner = walk(ch);
+						if (!inner) continue;
+						out += attrs ? ('<g' + attrs + '>' + inner + '</g>') : inner;
+					} else {
+						out += '<' + tag + attrs + '/>';
+					}
+				}
+				return out;
+			};
+			body = walk(doc.documentElement);
+		} catch (_) { return null; }
+	} else {
+		var tagRe = /<\s*(\/?)\s*([a-zA-Z0-9]+)([^>]*?)(\/?)\s*>/g, m, parts = [];
+		while ((m = tagRe.exec(raw)) !== null) {
+			var isClose = m[1] === '/', tag = m[2].toLowerCase(), attrStr = m[3] || '';
+			if (!SVG_ALLOWED_TAGS[tag]) continue;
+			if (isClose) { if (tag === 'g') parts.push('</g>'); continue; }
+			var safeAttrs = '', attrRe = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, am;
+			while ((am = attrRe.exec(attrStr)) !== null) {
+				var an = am[1].toLowerCase(), av = (am[2] != null ? am[2] : am[3] || '').trim();
+				if (!SVG_ALLOWED_ATTRS[an] || !av || /javascript:|url\s*\(/i.test(av)) continue;
+				safeAttrs += ' ' + an + '="' + dom.esc(av) + '"';
+			}
+			parts.push(tag === 'g' ? ('<g' + safeAttrs + '>') : ('<' + tag + safeAttrs + '/>'));
+		}
+		body = parts.join('');
+	}
+	if (!body || body.length > 3800) return null;
+	return { vb: vb, stroke: stroke, body: body };
+}
+
+function hasNonAscii(s) {
+	return /[^\x00-\x7f]/.test(String(s || ''));
+}
+
+function translateIconQuery(raw) {
+	var q = String(raw || '').trim();
+	if (!q) return '';
+	for (var i = 0; i < ICON_ZH_QUERY_MAP.length; i++) {
+		if (q.indexOf(ICON_ZH_QUERY_MAP[i][0]) !== -1) return ICON_ZH_QUERY_MAP[i][1];
+	}
+	return q;
+}
+
+// Returns '' for unmatched CJK-only queries so Iconify isn't queried with raw Chinese
+function translateIconQueryStrict(raw) {
+	var q = translateIconQuery(raw);
+	if (!q) return '';
+	if (/[\u4e00-\u9fff]/.test(q)) {
+		var ascii = q.replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim();
+		return /[a-z0-9]/i.test(ascii) ? ascii : '';
+	}
+	return q;
+}
+
+// Synchronous hydration from localStorage before RPC resolves (zero flicker)
+(function() {
+	try {
+		if (typeof localStorage === 'undefined') return;
+		var raw = localStorage.getItem(CUSTOM_ICON_STORAGE_KEY);
+		if (!raw) return;
+		var parsed = JSON.parse(raw);
+		if (parsed && typeof parsed === 'object') {
+			Object.keys(parsed).forEach(function(k) { registerCustomIcon(k, parsed[k], true); });
+		}
+	} catch (_) {}
+})();
+
 return baseclass.extend({
 	resolveDeviceKey: resolveDeviceKey,
+	hydrateCustomIcons: hydrateCustomIcons,
+	registerCustomIcon: registerCustomIcon,
+	listCustomIcons: listCustomIcons,
+	sanitizeIconifyBody: sanitizeIconifyBody,
+	hasNonAscii: hasNonAscii,
+	translateIconQuery: translateIconQuery,
+	translateIconQueryStrict: translateIconQueryStrict,
 	getDeviceIcon: function(key) {
 		var k = DEVICE_ICONS[key] ? key : 'generic', e = DEVICE_ICONS[k];
 		return { key: k, label: e.label, bg: e.bg, fg: e.fg, svg: wrapSvg(e, 16, false) };
 	},
 	deviceBadgeHTML: function(dev, size, extraClass) {
+		if (dev && typeof dev === 'object' && typeof dev.body === 'string' && dev.body) {
+			var bg = HEX_COLOR_RE.test(String(dev.bg || '').trim()) ? String(dev.bg).trim() : '#1D1D1F';
+			var vb = VB_RE.test(String(dev.vb || '').trim()) ? String(dev.vb).trim() : '0 0 24 24';
+			return buildBadgeHTML({ label: dev.label || '', bg: bg, fg: dev.fg || '#FFFFFF', stroke: !!dev.stroke, body: dev.body, vb: vb }, dev.label || dev.name || '', size || 28, extraClass);
+		}
 		var k = resolveDeviceKey(dev);
 		return buildBadgeHTML(DEVICE_ICONS[k] || DEVICE_ICONS.generic, deviceTitle(dev, k), size || 28, extraClass);
 	},

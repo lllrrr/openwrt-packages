@@ -518,12 +518,16 @@ function M.appstats(range)
 		local custom = (d_mac and custom_names[d_mac] and custom_names[d_mac] ~= "" and custom_names[d_mac]) or nil
 		local d_host = (d and type(d.host) == "string" and d.host ~= "" and d.host) or nil
 		local d_vendor = (d and type(d.vendor) == "string" and d.vendor ~= "" and d.vendor) or nil
-		local d_name = custom or d_host or d_vendor or d_mac or nil
+		local ing = ((not d_mac or not d) and D.match_ingress) and D.match_ingress(ip) or nil
+		local ing_name = (ing and type(ing.name) == "string" and ing.name ~= "" and ing.name) or nil
+		local d_name = custom or d_host or d_vendor or ing_name or d_mac or nil
+		local ing_kind, ing_tag = (ing and ing.ingress) or "", (ing and ing.tag) or ""
 		local du, dd, d4 = dev_up[ip], dev_dn[ip], dev_4w[ip]
 		local row = {
 			ip = ip, bytes = 0, up_bytes = 0, dn_bytes = 0,
 			dd_bytes = 0, du_bytes = 0, pd_bytes = 0, pu_bytes = 0,
 			apps = {}, mac = d_mac, name = d_name, vendor = d_vendor,
+			ingress = ing_kind, ingress_tag = ing_tag,
 		}
 		for name, bytes in pairs(m) do
 			local ub = (du and du[name]) or 0
@@ -545,7 +549,7 @@ function M.appstats(range)
 			per_app[name][#per_app[name] + 1] = {
 				ip = ip, bytes = bytes, up_bytes = ub, dn_bytes = db,
 				dd_bytes = qdd, du_bytes = qdu, pd_bytes = qpd, pu_bytes = qpu,
-				name = d_name, mac = d_mac,
+				name = d_name, mac = d_mac, ingress = ing_kind, ingress_tag = ing_tag,
 			}
 		end
 		table.sort(row.apps, by_bytes); devs[#devs + 1] = row

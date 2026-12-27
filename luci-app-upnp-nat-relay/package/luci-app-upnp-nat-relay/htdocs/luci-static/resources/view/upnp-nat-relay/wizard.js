@@ -7,6 +7,7 @@
 'require network';
 'require upnp-nat-relay/utils as utils';
 'require upnp-nat-relay.onboarding as onboarding';
+'require upnp-nat-relay/net-utils as netUtils';
 
 var callStatus = rpc.declare({
 	object: 'upnp_nat_relay',
@@ -143,104 +144,6 @@ return view.extend({
 		return row;
 	},
 
-	getDeviceName: function(dev) {
-		return dev ? (typeof(dev) === 'string' ? dev : (dev.getName ? dev.getName() : dev.name)) : '';
-	},
-
-	getInterfaceName: function(iface) {
-		return iface ? (typeof(iface) === 'string' ? iface : (iface.getName ? iface.getName() : iface.name)) : '';
-	},
-
-	normalizeDeviceAddrs: function(dev) {
-		var addrs = dev ? (dev.getIPAddrs ? dev.getIPAddrs() : (dev.ipaddrs || dev.ipaddrs4 || [])) : [];
-		if (!Array.isArray(addrs))
-			addrs = [ addrs ];
-		return addrs;
-	},
-
-	ipv4SubnetFromCIDR: function(cidrAddr) {
-		var parts = String(cidrAddr || '').split('/');
-		var cidr = +parts[1];
-		if (!parts[0] || isNaN(cidr) || cidr < 0 || cidr > 32)
-			return '';
-		var octets = parts[0].split('.');
-		if (octets.length !== 4)
-			return '';
-		for (var k = 0; k < octets.length; k++) {
-			octets[k] = +octets[k];
-			if (isNaN(octets[k]) || octets[k] < 0 || octets[k] > 255)
-				return '';
-		}
-		if (cidr === 0)
-			return '0.0.0.0/0';
-		var ipInt = octets[0] * 16777216 + octets[1] * 65536 + octets[2] * 256 + octets[3];
-		var block = Math.pow(2, 32 - cidr);
-		var netInt = Math.floor(ipInt / block) * block;
-		var o1 = Math.floor(netInt / 16777216);
-		var rem = netInt % 16777216;
-		var o2 = Math.floor(rem / 65536);
-		rem = rem % 65536;
-		var o3 = Math.floor(rem / 256);
-		var o4 = rem % 256;
-		return [ o1, o2, o3, o4 ].join('.') + '/' + cidr;
-	},
-
-	findDevice: function(name) {
-		var devices = this.devices || [];
-		for (var i = 0; i < devices.length; i++) {
-			if (this.getDeviceName(devices[i]) === name)
-				return devices[i];
-		}
-		return null;
-	},
-
-	getInterfaceDeviceName: function(iface) {
-		var dev = null;
-		if (!iface)
-			return '';
-		if (iface.getL3Device)
-			dev = iface.getL3Device();
-		if (!dev && iface.getDevice)
-			dev = iface.getDevice();
-		return this.getDeviceName(dev) || iface.l3_device || iface.device || '';
-	},
-
-	getInterfaceAddrs: function(iface) {
-		var addrs = this.normalizeDeviceAddrs(iface);
-		var dev = this.findDevice(this.getInterfaceDeviceName(iface));
-		if (dev)
-			addrs = addrs.concat(this.normalizeDeviceAddrs(dev));
-		return addrs;
-	},
-
-	formatInterfaceLabel: function(ifName, devName) {
-		if (devName && devName !== ifName)
-			return '%s (%s)'.format(ifName, devName);
-		return ifName;
-	},
-
-	buildInterfaceChoices: function() {
-		var choices = [];
-		var seen = {};
-		for (var i = 0; i < (this.interfaces || []).length; i++) {
-			var ifName = this.getInterfaceName(this.interfaces[i]);
-			if (!ifName || seen[ifName])
-				continue;
-			var ifDevName = this.getInterfaceDeviceName(this.interfaces[i]);
-			seen[ifName] = true;
-			choices.push({ name: ifName, label: this.formatInterfaceLabel(ifName, ifDevName), addrs: this.getInterfaceAddrs(this.interfaces[i]) });
-		}
-		for (var j = 0; j < (this.devices || []).length; j++) {
-			var devName = this.getDeviceName(this.devices[j]);
-			if (!devName || seen[devName])
-				continue;
-			seen[devName] = true;
-			choices.push({ name: devName, label: '%s (%s)'.format(devName, _('device')), addrs: this.normalizeDeviceAddrs(this.devices[j]) });
-		}
-		this.interfaceChoices = choices;
-		return choices;
-	},
-
 	loadInterfaceChoices: function() {
 		var self = this;
 		var getLogicalInterfaces = network.getNetworks || network.getInterfaces;
@@ -254,71 +157,16 @@ return view.extend({
 		]).then(function(results) {
 			self.devices = results[0] || [];
 			self.interfaces = results[1] || [];
-			return self.buildInterfaceChoices();
+			self.interfaceChoices = netUtils.buildInterfaceChoices(self.devices, self.interfaces);
+			return self.interfaceChoices;
 		});
-	},
-
-	getChoiceAddrs: function(ifname) {
-		var choices = this.interfaceChoices || [];
-		if (!ifname)
-			return [];
-		for (var i = 0; i < choices.length; i++) {
-			if (choices[i].name === ifname)
-				return choices[i].addrs || [];
-		}
-		return [];
-	},
-
-	getDeviceIPv4: function(ifname) {
-		var addrs = this.getChoiceAddrs(ifname);
-		if (!ifname)
-			return '';
-		for (var j = 0; j < addrs.length; j++) {
-			var addr = addrs[j];
-			if (!addr)
-				continue;
-			if (typeof(addr) === 'string') {
-				addr = addr.split('/')[0];
-			} else if (addr.address) {
-				addr = addr.address;
-			} else {
-				continue;
-			}
-			if (/^\d+\.\d+\.\d+\.\d+$/.test(addr))
-				return addr;
-		}
-		return '';
-	},
-
-	getDeviceSubnet: function(ifname) {
-		var addrs = this.getChoiceAddrs(ifname);
-		if (!ifname)
-			return '';
-		for (var j = 0; j < addrs.length; j++) {
-			var addr = addrs[j];
-			if (!addr)
-				continue;
-			if (typeof(addr) === 'string') {
-				addr = addr;
-			} else if (addr.address && addr.mask) {
-				addr = addr.address + '/' + addr.mask;
-			} else if (addr.address && addr.prefix) {
-				addr = addr.address + '/' + addr.prefix;
-			} else {
-				continue;
-			}
-			var subnet = this.ipv4SubnetFromCIDR(addr);
-			if (subnet)
-				return subnet;
-		}
-		return '';
 	},
 
 	applyDetectedNetwork: function(result) {
 		result = result || {};
 		var filled = 0;
-		var detectedBindIp = result.detected_bind_ip || result.bind_ip || this.getDeviceIPv4(this.wizardData.bind_ifname);
-		var detectedSubnet = result.detected_downstream_lan_subnet || this.getDeviceSubnet(this.wizardData.bind_ifname);
+		var detectedBindIp = result.detected_bind_ip || result.bind_ip || netUtils.getDeviceIPv4(this.interfaceChoices, this.wizardData.bind_ifname);
+		var detectedSubnet = result.detected_downstream_lan_subnet || netUtils.getDeviceSubnet(this.interfaceChoices, this.wizardData.bind_ifname);
 		var detectedGateway = result.detected_downstream_lan_gateway || '';
 		if (!this.wizardData.bind_ip && detectedBindIp) {
 			this.wizardData.bind_ip = detectedBindIp;
@@ -336,9 +184,12 @@ return view.extend({
 			this.wizardData.downstream_wan_ip = result.detected_downstream_wan_ip;
 			filled++;
 		}
-		if (!this.wizardData.upstream_wan_if && result.detected_upstream_wan_if) {
-			this.wizardData.upstream_wan_if = result.detected_upstream_wan_if;
-			filled++;
+		if (!this.wizardData.upstream_wan_if) {
+			var detectedWanIf = result.detected_upstream_wan_logical || result.detected_upstream_wan_if || '';
+			if (detectedWanIf) {
+				this.wizardData.upstream_wan_if = detectedWanIf;
+				filled++;
+			}
 		}
 		return filled;
 	},
@@ -440,10 +291,10 @@ return view.extend({
 				'id': 'wiz-ifname',
 				'change': function(ev) {
 					self.wizardData.bind_ifname = ev.target.value;
-					var ip = self.getDeviceIPv4(self.wizardData.bind_ifname);
+					var ip = netUtils.getDeviceIPv4(self.interfaceChoices, self.wizardData.bind_ifname);
 					if (ip)
 						self.wizardData.bind_ip = ip;
-					var subnet = self.getDeviceSubnet(self.wizardData.bind_ifname);
+					var subnet = netUtils.getDeviceSubnet(self.interfaceChoices, self.wizardData.bind_ifname);
 					if (subnet)
 						self.wizardData.downstream_lan_subnet = subnet;
 				}
@@ -456,10 +307,10 @@ return view.extend({
 						opt.selected = true;
 					ifSelect.appendChild(opt);
 				}
-				var ip = self.getDeviceIPv4(self.wizardData.bind_ifname);
+				var ip = netUtils.getDeviceIPv4(self.interfaceChoices, self.wizardData.bind_ifname);
 				if (ip && !self.wizardData.bind_ip)
 					self.wizardData.bind_ip = ip;
-				var subnet = self.getDeviceSubnet(self.wizardData.bind_ifname);
+				var subnet = netUtils.getDeviceSubnet(self.interfaceChoices, self.wizardData.bind_ifname);
 				if (subnet && !self.wizardData.downstream_lan_subnet)
 					self.wizardData.downstream_lan_subnet = subnet;
 			});
@@ -477,7 +328,7 @@ return view.extend({
 					'type': 'text',
 					'class': 'cbi-input-text',
 					'id': 'wiz-bind-ip',
-					'value': self.wizardData.bind_ip || self.getDeviceIPv4(self.wizardData.bind_ifname),
+					'value': self.wizardData.bind_ip || netUtils.getDeviceIPv4(self.interfaceChoices, self.wizardData.bind_ifname),
 					'placeholder': _('e.g. 192.168.1.50')
 				});
 			var ipFieldWrap = E('div', {});
@@ -485,14 +336,14 @@ return view.extend({
 			ipFieldWrap.appendChild(self.createDetectButton(self, ipInput, {
 				field: 'bind_ip',
 				localValue: function() {
-					return self.getDeviceIPv4(self.wizardData.bind_ifname);
+					return netUtils.getDeviceIPv4(self.interfaceChoices, self.wizardData.bind_ifname);
 				},
 				valueFromResult: function(result) {
 					return result.detected_bind_ip || result.bind_ip || '';
 				},
 				afterDetect: function() {
 					if (!self.wizardData.downstream_lan_subnet)
-						self.wizardData.downstream_lan_subnet = self.getDeviceSubnet(self.wizardData.bind_ifname);
+						self.wizardData.downstream_lan_subnet = netUtils.getDeviceSubnet(self.interfaceChoices, self.wizardData.bind_ifname);
 				},
 				emptyMessage: _('Could not auto-detect IP.')
 			}));
@@ -532,7 +383,7 @@ return view.extend({
 				'type': 'text',
 				'class': 'cbi-input-text',
 				'id': 'wiz-lan-subnet',
-				'value': self.wizardData.downstream_lan_subnet || self.getDeviceSubnet(self.wizardData.bind_ifname),
+				'value': self.wizardData.downstream_lan_subnet || netUtils.getDeviceSubnet(self.interfaceChoices, self.wizardData.bind_ifname),
 				'placeholder': _('e.g. 192.168.1.0/24')
 			});
 			var subnetFieldWrap = E('div', {});
@@ -540,7 +391,7 @@ return view.extend({
 			subnetFieldWrap.appendChild(self.createDetectButton(self, subnetInput, {
 				field: 'downstream_lan_subnet',
 				localValue: function() {
-					return self.getDeviceSubnet(self.wizardData.bind_ifname);
+					return netUtils.getDeviceSubnet(self.interfaceChoices, self.wizardData.bind_ifname);
 				},
 				valueFromResult: function(result) {
 					return result.detected_downstream_lan_subnet || result.downstream_lan_subnet || '';
@@ -675,7 +526,11 @@ return view.extend({
 				var hasCurrent = false;
 				for (var i = 0; i < choices.length; i++) {
 					var name = choices[i].name;
-					var opt = E('option', { 'value': name }, choices[i].label || name);
+					/* 逻辑接口在前；设备项仍可选但明确标注不推荐（保留特殊拓扑能力）。 */
+					var label = choices[i].label || name;
+					if (choices[i].device)
+						label += ' — ' + _('not recommended; may not match real WAN traffic');
+					var opt = E('option', { 'value': name }, label);
 					if (name === self.wizardData.upstream_wan_if) {
 						opt.selected = true;
 						hasCurrent = true;
@@ -691,7 +546,7 @@ return view.extend({
 			wanIfFieldWrap.appendChild(self.createDetectButton(self, wanSelect, {
 				field: 'upstream_wan_if',
 				valueFromResult: function(result) {
-					return result.detected_upstream_wan_if || result.upstream_wan_if || '';
+					return result.detected_upstream_wan_logical || result.detected_upstream_wan_if || result.upstream_wan_if || '';
 				},
 				emptyMessage: _('Could not auto-detect upstream WAN interface.')
 			}));

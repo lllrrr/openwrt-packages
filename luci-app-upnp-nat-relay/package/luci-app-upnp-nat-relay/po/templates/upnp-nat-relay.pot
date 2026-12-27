@@ -1400,3 +1400,60 @@ msgstr ""
 
 msgid "Back to overview"
 msgstr ""
+
+msgid "Consistent with default route"
+msgstr ""
+
+msgid "Configured: %s · Default route egress: %s"
+msgstr ""
+
+msgid "Upstream WAN mismatch"
+msgstr ""
+
+msgid "No default route detected; cannot verify the upstream WAN interface."
+msgstr ""
+
+msgid "Configured \"%s\" resolves to \"%s\", but the current default route egress is \"%s\". Public port forwarding will not reach the downstream router."
+msgstr ""
+
+msgid "Only fills the form; click \"Save & Apply\" to take effect."
+msgstr ""
+
+msgid "Fill \"%s\""
+msgstr ""
+
+msgid "Filled \"%s\". Click \"Save & Apply\" to apply."
+msgstr ""
+
+msgid "not recommended; may not match real WAN traffic"
+msgstr ""
+
+msgid "Normal"
+msgstr ""
+
+msgid "nftables"
+msgstr ""
+
+msgid "miniupnpc"
+msgstr ""
+
+msgid "It is NOT recommended to synchronize sensitive ports such as 80, 443, 22, 53, 445, 3389. These are commonly used for web servers, SSH, DNS, file sharing, and remote desktop."
+msgstr ""
+
+msgid "It is NOT recommended to use 1-65535 as the allowed port range. This would effectively create a DMZ, which defeats the purpose of this plugin."
+msgstr ""
+
+msgid "Copy"
+msgstr ""
+
+msgid "The read interface is only for reading UPnP mappings from the downstream router. It should NOT have a default gateway, DNS, or be bridged with the main LAN."
+msgstr ""
+
+msgid "Copy technical details"
+msgstr ""
+
+msgid "Copied"
+msgstr ""
+
+msgid "Copy failed"
+msgstr ""

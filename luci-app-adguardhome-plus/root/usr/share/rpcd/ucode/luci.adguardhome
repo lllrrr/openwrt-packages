@@ -82,10 +82,10 @@ function backupRecord(path) {
 
 function getBackupHistory() {
 	const conf = cursor();
-	let path = conf.get('AdGuardHome', 'AdGuardHome', 'binpath') || '/opt/AdGuardHome/AdGuardHome';
-	let config = conf.get('AdGuardHome', 'AdGuardHome', 'configpath') || '/etc/AdGuardHome/AdGuardHome.yaml';
+	let path = conf.get('AdGuardHome', 'AdGuardHome', 'binpath') || '/opt/adguardhome/adguardhome';
+	let config = conf.get('AdGuardHome', 'AdGuardHome', 'configpath') || '/etc/adguardhome/adguardhome.yaml';
 	if (substr(config, 0, 1) != '/')
-		config = (conf.get('AdGuardHome', 'AdGuardHome', 'workdir') || '/usr/bin/AdGuardHome') + '/' + config;
+		config = (conf.get('AdGuardHome', 'AdGuardHome', 'workdir') || '/tmp/adguardhome') + '/' + config;
 	conf.unload('AdGuardHome');
 
 	for (let i = 0; i < 40; i++) {
@@ -299,15 +299,15 @@ return {
 					const value = conf.get('AdGuardHome', 'AdGuardHome', name);
 					return (type(value) == 'array' ? value[0] : value) || fallback;
 				}
-				let configpath = option('configpath', '/etc/AdGuardHome/AdGuardHome.yaml');
+				let configpath = option('configpath', '/etc/adguardhome/adguardhome.yaml');
 				if (substr(configpath, 0, 1) != '/')
-					configpath = option('workdir', '/usr/bin/AdGuardHome') + '/' + configpath;
+					configpath = option('workdir', '/tmp/adguardhome') + '/' + configpath;
 				const result = {
 					mode: option('redirect', 'none'),
 					enabled: option('enabled', '0') == '1',
 					applied_mode: option('old_redirect', 'none'),
 					applied_enabled: option('old_enabled', '0') == '1',
-					binpath: option('binpath', '/opt/AdGuardHome/AdGuardHome'),
+					binpath: option('binpath', '/opt/adguardhome/adguardhome'),
 					httpport: webPortFromConfig(configpath) || option('httpport', '3000'),
 					redirected: trim(readfile('/var/run/AdGredir') || '') == '1'
 				};
@@ -351,7 +351,7 @@ return {
 			call: function() {
 				const conf = cursor();
 				const configpath = conf.get('AdGuardHome', 'AdGuardHome', 'configpath') ||
-					'/etc/AdGuardHome/AdGuardHome.yaml';
+					'/etc/adguardhome/adguardhome.yaml';
 				conf.unload('AdGuardHome');
 
 				const template = readfile('/usr/share/AdGuardHome/AdGuardHome_template.yaml') || '';
@@ -376,9 +376,9 @@ return {
 
 				const conf = cursor();
 				const configpath = conf.get('AdGuardHome', 'AdGuardHome', 'configpath') ||
-					'/etc/AdGuardHome/AdGuardHome.yaml';
+					'/etc/adguardhome/adguardhome.yaml';
 				const binpath = conf.get('AdGuardHome', 'AdGuardHome', 'binpath') ||
-					'/opt/AdGuardHome/AdGuardHome';
+					'/opt/adguardhome/adguardhome';
 				conf.unload('AdGuardHome');
 
 				const temporaryConfig = '/tmp/AdGuardHometmpconfig.yaml';
@@ -415,12 +415,12 @@ return {
 			call: function() {
 				const conf = cursor();
 				const binpath = conf.get('AdGuardHome', 'AdGuardHome', 'binpath') ||
-					'/opt/AdGuardHome/AdGuardHome';
+					'/opt/adguardhome/adguardhome';
 				let configpath = conf.get('AdGuardHome', 'AdGuardHome', 'configpath') ||
-					'/etc/AdGuardHome/AdGuardHome.yaml';
+					'/etc/adguardhome/adguardhome.yaml';
 				if (substr(configpath, 0, 1) != '/')
 					configpath = (conf.get('AdGuardHome', 'AdGuardHome', 'workdir') ||
-						'/usr/bin/AdGuardHome') + '/' + configpath;
+						'/tmp/adguardhome') + '/' + configpath;
 				const result = {
 					core_exists: stat(binpath)?.type == 'file',
 					config_exists: stat(configpath)?.type == 'file',
@@ -514,7 +514,7 @@ return {
 
 				const conf = cursor();
 				const configpath = conf.get('AdGuardHome', 'AdGuardHome', 'configpath') ||
-					'/etc/AdGuardHome/AdGuardHome.yaml';
+					'/etc/adguardhome/adguardhome.yaml';
 				if (stat(configpath)?.type != 'file')
 					return { changed: false, reason: 'no_config' };
 
@@ -555,9 +555,9 @@ return {
 
 				const conf = cursor();
 				let config = conf.get('AdGuardHome', 'AdGuardHome', 'configpath') ||
-					'/etc/AdGuardHome/AdGuardHome.yaml';
+					'/etc/adguardhome/adguardhome.yaml';
 				const workdir = conf.get('AdGuardHome', 'AdGuardHome', 'workdir') ||
-					'/usr/bin/AdGuardHome';
+					'/tmp/adguardhome';
 				conf.unload('AdGuardHome');
 				if (substr(config, 0, 1) != '/')
 					config = workdir + '/' + config;

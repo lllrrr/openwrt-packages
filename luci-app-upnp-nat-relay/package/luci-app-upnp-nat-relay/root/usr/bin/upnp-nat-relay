@@ -406,6 +406,26 @@ detect_default_route_if() {
         }'
 }
 
+# Map a netdev name (e.g. pppoe-wan) back to the OpenWrt logical interface
+# that owns the IPv4 default route on it (e.g. wan), so the UI/wizard can
+# prefer the stable logical name over a device name.
+detect_logical_interface_for_device() {
+    _dli_dev="$1"
+    [ -n "${_dli_dev}" ] || return 1
+    for _dli_obj in $(ubus list 'network.interface.*' 2>/dev/null); do
+        _dli_status="$(ubus call "${_dli_obj}" status 2>/dev/null)" || continue
+        [ -n "${_dli_status}" ] || continue
+        _dli_l3="$(printf '%s' "${_dli_status}" | jsonfilter -e '@.l3_device' 2>/dev/null)"
+        [ -z "${_dli_l3}" ] && _dli_l3="$(printf '%s' "${_dli_status}" | jsonfilter -e '@.device' 2>/dev/null)"
+        [ "${_dli_l3}" = "${_dli_dev}" ] || continue
+        _dli_def="$(printf '%s' "${_dli_status}" | jsonfilter -e '@.route[@.target="0.0.0.0"].target' 2>/dev/null)"
+        [ -n "${_dli_def}" ] || continue
+        printf '%s' "${_dli_obj#network.interface.}"
+        return 0
+    done
+    return 1
+}
+
 detect_interface_gateway() {
     [ -n "$1" ] || return 1
     _dig_status="$(ubus call "network.interface.$1" status 2>/dev/null)" || return 1
@@ -1368,32 +1388,7 @@ do_check_env() {
         "$_ce_luci"
 }
 
-do_check_network() {
-    load_config
-
-    # 并发去抖：拿不到锁说明另一次检测正在跑（比如多标签页同时打开页面）。
-    # 等它写完缓存后直接复用结果，避免对下游路由重复探测。
-    ensure_dirs
-    exec 9>"${NETWORK_CHECK_LOCK_FILE}"
-    _cn_contended=0
-    if ! flock -n 9; then
-        _cn_contended=1
-        # BusyBox flock has no -w, so wait with a 1s retry loop (up to 15s).
-        _cn_wait=0
-        while ! flock -n 9; do
-            if [ "${_cn_wait}" -ge 15 ]; then
-                break
-            fi
-            sleep 1
-            _cn_wait=$((_cn_wait + 1))
-        done
-    fi
-    if [ "${_cn_contended}" -eq 1 ] && [ -s "${NETWORK_CACHE_FILE}" ]; then
-        cat "${NETWORK_CACHE_FILE}"
-        exec 9>&-
-        return 0
-    fi
-
+check_network_probe_interfaces() {
     _cn_bind_device="$(resolve_interface_device "${cfg_bind_ifname}")"
     _cn_upstream_device="$(resolve_interface_device "${cfg_upstream_wan_if}")"
     _cn_bind_addr=""
@@ -1414,13 +1409,26 @@ do_check_network() {
                 }
             }
         }')"
+    # The DNAT rules match on the resolved netdev. If it differs from the
+    # default-route device, internet ingress (e.g. pppoe-wan) never hits them.
+    _cn_upstream_wan_resolved="${_cn_upstream_device}"
+    _cn_upstream_wan_match=0
+    if [ -n "${_cn_upstream_wan_resolved}" ] && [ -n "${_cn_detected_upstream_wan_if}" ] && [ "${_cn_upstream_wan_resolved}" = "${_cn_detected_upstream_wan_if}" ]; then
+        _cn_upstream_wan_match=1
+    fi
+    _cn_detected_upstream_wan_logical=""
+    if [ -n "${_cn_detected_upstream_wan_if}" ]; then
+        _cn_detected_upstream_wan_logical="$(detect_logical_interface_for_device "${_cn_detected_upstream_wan_if}" 2>/dev/null)" || _cn_detected_upstream_wan_logical=""
+    fi
     _cn_detected_downstream_wan_ip=""
 
     _cn_iface_exists=0
     if [ -n "$_cn_bind_device" ]; then
         _cn_iface_exists=1
     fi
+}
 
+check_network_probe_reachability() {
     _cn_bind_ip_ok=0
     if [ -n "${cfg_bind_ip}" ] && printf '%s\n' "$_cn_bind_addr" | grep -q "inet ${cfg_bind_ip}/"; then
         _cn_bind_ip_ok=1
@@ -1463,7 +1471,9 @@ do_check_network() {
     if [ -n "$_cn_bind_device" ] && printf '%s\n' "$_cn_routes" | grep "^default" | grep -q "$_cn_bind_device"; then
         _cn_def_route=1
     fi
+}
 
+check_network_probe_firewall() {
     # One `uci show` covers both loops. Walking forwarding/zone indexes with
     # `uci get` spawned ~13 processes; the sections are small, so parse the
     # dump once. Both named (`firewall.lan`) and anonymous (`@zone[0]`)
@@ -1543,7 +1553,9 @@ EOF
     _cn_dns_value="$(uci -q get network.upnp_nat_lan.dns 2>/dev/null)"
     _cn_dns_set=0
     [ -n "$_cn_dns_value" ] && _cn_dns_set=1
+}
 
+check_network_emit_cache() {
     _cn_stamp="$(date '+%Y-%m-%d %H:%M:%S %s')"
     _cn_updated_at="${_cn_stamp% *}"
     _cn_updated_at_epoch="${_cn_stamp##* }"
@@ -1562,6 +1574,9 @@ EOF
     json_append_str detected_downstream_lan_gateway "${_cn_detected_lan_gateway}"
     json_append_str detected_downstream_wan_ip "${_cn_detected_downstream_wan_ip}"
     json_append_str detected_upstream_wan_if "${_cn_detected_upstream_wan_if}"
+    json_append_str detected_upstream_wan_logical "${_cn_detected_upstream_wan_logical}"
+    json_append_str upstream_wan_resolved "${_cn_upstream_wan_resolved}"
+    json_append_num upstream_wan_match "${_cn_upstream_wan_match}"
     json_append_num iface_exists "${_cn_iface_exists}"
     json_append_num bind_ip_configured "${_cn_bind_ip_ok}"
     json_append_num gateway_reachable "${_cn_gateway_ok}"
@@ -1587,101 +1602,60 @@ EOF
 
     ensure_dirs
     printf '%s' "$_cn_json" > "${NETWORK_CACHE_FILE}"
-    exec 9>&-
     printf '%s' "$_cn_json"
 }
 
-do_sync() {
-    _s_clear_cache="${1:-0}"
+do_check_network() {
     load_config
+
+    # 并发去抖：拿不到锁说明另一次检测正在跑（比如多标签页同时打开页面）。
+    # 等它写完缓存后直接复用结果，避免对下游路由重复探测。
     ensure_dirs
-
-
-    if [ "$_s_clear_cache" = "1" ]; then
-        remove_rule_caches
-    fi
-
-    exec 9>"${LOCK_FILE}"
+    exec 9>"${NETWORK_CHECK_LOCK_FILE}"
+    _cn_contended=0
     if ! flock -n 9; then
-        log_once sync_locked busy warn "Another sync process is running, skipping"
-        printf '{"success":false,"error":"another_sync_running"}\n'
+        _cn_contended=1
+        # BusyBox flock has no -w, so wait with a 1s retry loop (up to 15s).
+        _cn_wait=0
+        while ! flock -n 9; do
+            if [ "${_cn_wait}" -ge 15 ]; then
+                break
+            fi
+            sleep 1
+            _cn_wait=$((_cn_wait + 1))
+        done
+    fi
+    if [ "${_cn_contended}" -eq 1 ] && [ -s "${NETWORK_CACHE_FILE}" ]; then
+        cat "${NETWORK_CACHE_FILE}"
         exec 9>&-
-        return 1
-    fi
-    log_recovered sync_locked ""
-
-    if [ -z "${cfg_bind_ip}" ] || [ -z "${cfg_downstream_wan_ip}" ] || [ -z "${cfg_upstream_wan_if}" ]; then
-        _s_missing=""
-        [ -z "${cfg_bind_ip}" ] && _s_missing="${_s_missing} bind_ip"
-        [ -z "${cfg_downstream_wan_ip}" ] && _s_missing="${_s_missing} downstream_wan_ip"
-        [ -z "${cfg_upstream_wan_if}" ] && _s_missing="${_s_missing} upstream_wan_if"
-        _s_missing="$(echo "$_s_missing" | sed 's/^ //')"
-        log_once missing_config "${_s_missing}" err "Sync failed: required config missing: ${_s_missing}"
-        if [ "${cfg_dry_run}" != "1" ]; then
-            # Required config is gone: do not leave DNAT or legacy OpenClash
-            # return rules behind, or they keep forwarding to a stale target.
-            nft_delete_table >/dev/null 2>&1
-            rm -f "${NFT_APPLIED_CACHE}" 2>/dev/null
-            update_nft_cache_status "not_present" >/dev/null 2>&1
-            openclash_cleanup_legacy_rules >/dev/null 2>&1
-            log_once stale_rules_cleared "${_s_missing}" warn "Stale rules cleared because required config is missing"
-        fi
-        _s_missing_running="false"
-        is_daemon_running && _s_missing_running="true"
-        write_status "$_s_missing_running" "$(get_timestamp)" "failed" "${cfg_backend}" 0 0 0 0 "" "" "missing_required_config: ${_s_missing}"
-        printf '{"success":false,"error":"missing_required_config","missing":"%s"}\n' "$(json_escape "$_s_missing")"
-        exec 9>&-
-        return 1
-    fi
-    log_recovered missing_config "Required config is back; sync resumed"
-    log_recovered stale_rules_cleared ""
-
-    _s_parsed_file="${STATUS_DIR}/_sync_parsed.tmp"
-    _s_accept_file="${STATUS_DIR}/_sync_accept.tmp"
-    _s_reject_file="${STATUS_DIR}/_sync_reject.tmp"
-
-    _sync_cleanup() {
-        rm -f "$_s_parsed_file" "$_s_accept_file" "$_s_reject_file" 2>/dev/null
-        exec 9>&- 2>/dev/null
-    }
-    trap _sync_cleanup EXIT
-
-    : > "$_s_accept_file"
-    : > "$_s_reject_file"
-
-    _s_timestamp="$(get_timestamp)"
-    _s_last_error=""
-    _s_failure_count=0
-    _s_daemon_running="false"
-    if is_daemon_running; then
-        _s_daemon_running="true"
+        return 0
     fi
 
-    if [ -f "${STATUS_FILE}" ]; then
-        _s_prev_failure="$(sed -n 's/.*"failure_count":\([0-9]*\).*/\1/p' "${STATUS_FILE}" 2>/dev/null)"
-        if [ -n "$_s_prev_failure" ]; then
-            _s_failure_count="$_s_prev_failure"
-        fi
-    fi
+    check_network_probe_interfaces
+    check_network_probe_reachability
+    check_network_probe_firewall
+    check_network_emit_cache
+    exec 9>&-
+}
 
+_sync_require_tools() {
     if ! command -v nft >/dev/null 2>&1; then
         _s_last_error="nft not found"
         log_once dep_nft missing err "Sync failed: nft not found"
-        write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" 0 0 0 "$_s_failure_count" "" "" "$_s_last_error"
-        printf '{"success":false,"error":"%s"}\n' "$_s_last_error"
-        _sync_cleanup; trap - EXIT; return 1
+        return 1
     fi
     log_recovered dep_nft "nft is available again; sync resumed"
 
     if ! command -v upnpc >/dev/null 2>&1; then
         _s_last_error="upnpc not found"
         log_once dep_upnpc missing err "Sync failed: upnpc not found"
-        write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" 0 0 0 "$_s_failure_count" "" "" "$_s_last_error"
-        printf '{"success":false,"error":"%s"}\n' "$_s_last_error"
-        _sync_cleanup; trap - EXIT; return 1
+        return 1
     fi
     log_recovered dep_upnpc "upnpc is available again; sync resumed"
+    return 0
+}
 
+_sync_read_upnpc() {
     _s_upnpc_output="$(timeout "${cfg_backend_timeout}" upnpc -m "${cfg_bind_ip}" -l 2>&1)"
     _s_upnpc_ret=$?
     if [ $_s_upnpc_ret -ne 0 ] || [ -z "$_s_upnpc_output" ]; then
@@ -1702,10 +1676,7 @@ do_sync() {
             nft_flush_chain
             _s_failure_count=0
         fi
-
-        write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" 0 0 0 "$_s_failure_count" "" "" "$_s_last_error"
-        printf '{"success":false,"error":"%s","failure_count":%d}\n' "$_s_last_error" "$_s_failure_count"
-        _sync_cleanup; trap - EXIT; return 1
+        return 1
     fi
 
     _s_recovered_msg="upnpc read recovered"
@@ -1714,7 +1685,10 @@ do_sync() {
     log_recovered grace_cleared ""
 
     parse_upnpc_to_file "$_s_upnpc_output" "$_s_parsed_file"
+    return 0
+}
 
+_sync_collect_mappings() {
     _s_ruleset="$(nft list ruleset 2>/dev/null)"
 
     _s_read_count=0
@@ -1789,7 +1763,9 @@ do_sync() {
     # Per-mapping keys only live as long as the mapping keeps being rejected.
     log_prune_cycle_keys conflict "${_s_conflict_keys}"
     log_prune_cycle_keys reject "${_s_reject_keys}"
+}
 
+_sync_build_mapping_json() {
     ja_reset
     if [ -f "$_s_accept_file" ]; then
         while IFS='|' read -r _s_act _s_proto _s_ext_port _s_int_ip _s_int_port _s_desc; do
@@ -1822,23 +1798,9 @@ do_sync() {
     _s_rejected_json="$_ja"
 
     write_generated_mapping_cache "$_s_accept_file" "$_s_reject_file"
+}
 
-    if [ "${cfg_dry_run}" = "1" ]; then
-        log_once dry_run on info "Dry run mode enabled, skipping nft rule creation"
-        _s_failure_count=0
-        write_status "$_s_daemon_running" "$_s_timestamp" "success(dry_run)" "${cfg_backend}" "$_s_read_count" "$_s_accepted_count" "$_s_rejected_count" "$_s_failure_count" "$_s_accepted_json" "$_s_rejected_json" ""
-        printf '{"success":true,"dry_run":true,"timestamp":"%s","backend":"%s","read_count":%d,"accepted_count":%d,"rejected_count":%d,"accepted":[%s],"rejected":[%s]}\n' \
-            "$(json_escape "$_s_timestamp")" \
-            "$(json_escape "${cfg_backend}")" \
-            "$_s_read_count" \
-            "$_s_accepted_count" \
-            "$_s_rejected_count" \
-            "$_s_accepted_json" \
-            "$_s_rejected_json"
-        _sync_cleanup; trap - EXIT; return 0
-    fi
-    log_recovered dry_run "Dry run mode disabled; nft rules are applied again"
-
+_sync_apply_nft() {
     _s_nft_fail=0
     _s_nft_action="updated"
     _s_accept_fingerprint="$(accepted_mapping_fingerprint "$_s_accept_file")"
@@ -1851,33 +1813,49 @@ do_sync() {
        nft_table_exists && nft list chain inet ${NFT_TABLE_NAME} ${NFT_CHAIN} >/dev/null 2>&1; then
         _s_nft_action="unchanged"
         log_debug "DNAT rules unchanged; skipping nft rebuild"
-    else
-        if ! nft_ensure_table; then
-            _s_last_error="Failed to ensure nft table"
-            # A table that cannot be ensured stays broken across ticks; report
-            # the first failure of the streak rather than one line per interval.
-            log_once nft_table "ensure-failed" err "Sync failed: $_s_last_error"
-            write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" "$_s_read_count" "$_s_accepted_count" "$_s_rejected_count" 0 "" "" "$_s_last_error"
-            printf '{"success":false,"error":"%s"}\n' "$_s_last_error"
-            _sync_cleanup; trap - EXIT; return 1
-        fi
-        log_recovered nft_table "nft table is available again; sync resumed"
-
-        _s_nft_added="$(nft_replace_dnat_rules "$_s_accept_file" "${cfg_downstream_wan_ip}" "${cfg_upstream_wan_if}")" || {
-            _s_nft_fail=1
-            _s_last_error="nft_rule_batch_failed: previous_rules_preserved"
-            log_once nft_rule_batch "batch-failed" warn "Atomic DNAT update failed; existing rules remain active"
-        }
-
-        if [ "$_s_nft_fail" -eq 0 ]; then
-            printf '%s' "$_s_accept_fingerprint" 2>/dev/null > "${NFT_APPLIED_CACHE}" || true
-            log_info "DNAT rules replaced atomically: ${_s_nft_added} rules active"
-            log_recovered nft_rule_batch ""
-        else
-            log_once nft_rule_cache "cache-retained" warn "DNAT fingerprint cache retained so the next sync retries the atomic update"
-        fi
+        return 0
     fi
 
+    if ! nft_ensure_table; then
+        _s_last_error="Failed to ensure nft table"
+        # A table that cannot be ensured stays broken across ticks; report
+        # the first failure of the streak rather than one line per interval.
+        log_once nft_table "ensure-failed" err "Sync failed: $_s_last_error"
+        return 1
+    fi
+    log_recovered nft_table "nft table is available again; sync resumed"
+
+    _s_nft_added="$(nft_replace_dnat_rules "$_s_accept_file" "${cfg_downstream_wan_ip}" "${cfg_upstream_wan_if}")" || {
+        _s_nft_fail=1
+        _s_last_error="nft_rule_batch_failed: previous_rules_preserved"
+        log_once nft_rule_batch "batch-failed" warn "Atomic DNAT update failed; existing rules remain active"
+    }
+
+    if [ "$_s_nft_fail" -eq 0 ]; then
+        printf '%s' "$_s_accept_fingerprint" 2>/dev/null > "${NFT_APPLIED_CACHE}" || true
+        log_info "DNAT rules replaced atomically: ${_s_nft_added} rules active"
+        log_recovered nft_rule_batch ""
+    else
+        log_once nft_rule_cache "cache-retained" warn "DNAT fingerprint cache retained so the next sync retries the atomic update"
+    fi
+    return 0
+}
+
+_sync_emit_dry_run() {
+    log_once dry_run on info "Dry run mode enabled, skipping nft rule creation"
+    _s_failure_count=0
+    write_status "$_s_daemon_running" "$_s_timestamp" "success(dry_run)" "${cfg_backend}" "$_s_read_count" "$_s_accepted_count" "$_s_rejected_count" "$_s_failure_count" "$_s_accepted_json" "$_s_rejected_json" ""
+    printf '{"success":true,"dry_run":true,"timestamp":"%s","backend":"%s","read_count":%d,"accepted_count":%d,"rejected_count":%d,"accepted":[%s],"rejected":[%s]}\n' \
+        "$(json_escape "$_s_timestamp")" \
+        "$(json_escape "${cfg_backend}")" \
+        "$_s_read_count" \
+        "$_s_accepted_count" \
+        "$_s_rejected_count" \
+        "$_s_accepted_json" \
+        "$_s_rejected_json"
+}
+
+_sync_emit_result() {
     _s_failure_count=0
     _s_sync_status="success"
     if [ "$_s_nft_fail" -gt 0 ]; then
@@ -1901,7 +1879,7 @@ do_sync() {
             "$_s_rejected_count" \
             "$_s_accepted_json" \
             "$_s_rejected_json"
-        _sync_cleanup; trap - EXIT; return 1
+        return 1
     fi
 
     printf '{"success":true,"timestamp":"%s","backend":"%s","read_count":%d,"accepted_count":%d,"rejected_count":%d,"accepted":[%s],"rejected":[%s]}\n' \
@@ -1912,7 +1890,112 @@ do_sync() {
         "$_s_rejected_count" \
         "$_s_accepted_json" \
         "$_s_rejected_json"
+    return 0
+}
+
+do_sync() {
+    _s_clear_cache="${1:-0}"
+    load_config
+    ensure_dirs
+
+    if [ "$_s_clear_cache" = "1" ]; then
+        remove_rule_caches
+    fi
+
+    exec 9>"${LOCK_FILE}"
+    if ! flock -n 9; then
+        log_once sync_locked busy warn "Another sync process is running, skipping"
+        printf '{"success":false,"error":"another_sync_running"}\n'
+        exec 9>&-
+        return 1
+    fi
+    log_recovered sync_locked ""
+
+    if [ -z "${cfg_bind_ip}" ] || [ -z "${cfg_downstream_wan_ip}" ] || [ -z "${cfg_upstream_wan_if}" ]; then
+        _s_missing=""
+        [ -z "${cfg_bind_ip}" ] && _s_missing="${_s_missing} bind_ip"
+        [ -z "${cfg_downstream_wan_ip}" ] && _s_missing="${_s_missing} downstream_wan_ip"
+        [ -z "${cfg_upstream_wan_if}" ] && _s_missing="${_s_missing} upstream_wan_if"
+        _s_missing="$(echo "$_s_missing" | sed 's/^ //')"
+        log_once missing_config "${_s_missing}" err "Sync failed: required config missing: ${_s_missing}"
+        if [ "${cfg_dry_run}" != "1" ]; then
+            # Required config is gone: do not leave DNAT or legacy OpenClash
+            # return rules behind, or they keep forwarding to a stale target.
+            nft_delete_table >/dev/null 2>&1
+            rm -f "${NFT_APPLIED_CACHE}" 2>/dev/null
+            update_nft_cache_status "not_present" >/dev/null 2>&1
+            openclash_cleanup_legacy_rules >/dev/null 2>&1
+            log_once stale_rules_cleared "${_s_missing}" warn "Stale rules cleared because required config is missing"
+        fi
+        _s_missing_running="false"
+        is_daemon_running && _s_missing_running="true"
+        write_status "$_s_missing_running" "$(get_timestamp)" "failed" "${cfg_backend}" 0 0 0 0 "" "" "missing_required_config: ${_s_missing}"
+        printf '{"success":false,"error":"missing_required_config","missing":"%s"}\n' "$(json_escape "$_s_missing")"
+        exec 9>&-
+        return 1
+    fi
+    log_recovered missing_config "Required config is back; sync resumed"
+    log_recovered stale_rules_cleared ""
+
+    _s_parsed_file="${STATUS_DIR}/_sync_parsed.tmp"
+    _s_accept_file="${STATUS_DIR}/_sync_accept.tmp"
+    _s_reject_file="${STATUS_DIR}/_sync_reject.tmp"
+
+    _sync_cleanup() {
+        rm -f "$_s_parsed_file" "$_s_accept_file" "$_s_reject_file" 2>/dev/null
+        exec 9>&- 2>/dev/null
+    }
+    trap _sync_cleanup EXIT
+
+    : > "$_s_accept_file"
+    : > "$_s_reject_file"
+
+    _s_timestamp="$(get_timestamp)"
+    _s_last_error=""
+    _s_failure_count=0
+    _s_daemon_running="false"
+    if is_daemon_running; then
+        _s_daemon_running="true"
+    fi
+
+    if [ -f "${STATUS_FILE}" ]; then
+        _s_prev_failure="$(sed -n 's/.*"failure_count":\([0-9]*\).*/\1/p' "${STATUS_FILE}" 2>/dev/null)"
+        if [ -n "$_s_prev_failure" ]; then
+            _s_failure_count="$_s_prev_failure"
+        fi
+    fi
+
+    if ! _sync_require_tools; then
+        write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" 0 0 0 "$_s_failure_count" "" "" "$_s_last_error"
+        printf '{"success":false,"error":"%s"}\n' "$_s_last_error"
+        _sync_cleanup; trap - EXIT; return 1
+    fi
+
+    if ! _sync_read_upnpc; then
+        write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" 0 0 0 "$_s_failure_count" "" "" "$_s_last_error"
+        printf '{"success":false,"error":"%s","failure_count":%d}\n' "$_s_last_error" "$_s_failure_count"
+        _sync_cleanup; trap - EXIT; return 1
+    fi
+
+    _sync_collect_mappings
+    _sync_build_mapping_json
+
+    if [ "${cfg_dry_run}" = "1" ]; then
+        _sync_emit_dry_run
+        _sync_cleanup; trap - EXIT; return 0
+    fi
+    log_recovered dry_run "Dry run mode disabled; nft rules are applied again"
+
+    if ! _sync_apply_nft; then
+        write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" "$_s_read_count" "$_s_accepted_count" "$_s_rejected_count" 0 "" "" "$_s_last_error"
+        printf '{"success":false,"error":"%s"}\n' "$_s_last_error"
+        _sync_cleanup; trap - EXIT; return 1
+    fi
+
+    _sync_emit_result
+    _sync_rc=$?
     _sync_cleanup; trap - EXIT
+    return $_sync_rc
 }
 
 do_dry_run() {

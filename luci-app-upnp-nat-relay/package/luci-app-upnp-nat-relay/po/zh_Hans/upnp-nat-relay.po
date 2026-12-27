@@ -1411,3 +1411,48 @@ msgstr "复制失败"
 
 msgid "Copy technical details"
 msgstr "复制技术详情"
+
+msgid "Consistent with default route"
+msgstr "与默认路由一致"
+
+msgid "Configured: %s · Default route egress: %s"
+msgstr "已配置：%s · 默认路由出口：%s"
+
+msgid "Upstream WAN mismatch"
+msgstr "上游 WAN 不一致"
+
+msgid "No default route detected; cannot verify the upstream WAN interface."
+msgstr "未检测到默认路由，无法确认上游 WAN 接口。"
+
+msgid "Configured \"%s\" resolves to \"%s\", but the current default route egress is \"%s\". Public port forwarding will not reach the downstream router."
+msgstr "配置的“%s”解析为“%s”，但当前默认路由出口是“%s”。公网端口转发无法到达下游路由器。"
+
+msgid "Only fills the form; click \"Save & Apply\" to take effect."
+msgstr "仅填入下方表单，点击“保存并应用”后生效。"
+
+msgid "Fill \"%s\""
+msgstr "填入“%s”"
+
+msgid "Filled \"%s\". Click \"Save & Apply\" to apply."
+msgstr "已填入“%s”，请点击“保存并应用”生效。"
+
+msgid "not recommended; may not match real WAN traffic"
+msgstr "不推荐，可能收不到公网流量"
+
+msgid "Normal"
+msgstr "正常"
+
+msgid "nftables"
+msgstr "nftables"
+
+msgid "miniupnpc"
+msgstr "miniupnpc"
+
+msgid "It is NOT recommended to synchronize sensitive ports such as 80, 443, 22, 53, 445, 3389. These are commonly used for web servers, SSH, DNS, file sharing, and remote desktop."
+msgstr "不建议同步 80、443、22、53、445、3389 等敏感端口。这些端口常用于 Web 服务、SSH、DNS、文件共享和远程桌面。"
+
+msgid "It is NOT recommended to use 1-65535 as the allowed port range. This would effectively create a DMZ, which defeats the purpose of this plugin."
+msgstr "不建议将 1-65535 设为允许的端口范围。这相当于开放整个 DMZ，违背本插件的设计目的。"
+
+msgid "The read interface is only for reading UPnP mappings from the downstream router. It should NOT have a default gateway, DNS, or be bridged with the main LAN."
+msgstr "读取接口仅用于从下游路由器读取 UPnP 映射。不应为它配置默认网关、DNS，也不要将其与主 LAN 桥接。"

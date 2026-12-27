@@ -122,6 +122,7 @@ IDX.RPC_SCHEMA = {
 	autoget     = {},
 	autoset     = { enabled = "", threshold = "", window = "", ttl = "", ssh_password = "", ssh_user = "", web_auth = "" },
 	wgget       = {},
+	tunnelsget  = {},
 	wgadd       = { name = "" },
 	wgdel       = { pubkey = "" },
 	wgservice   = { action = "" },
@@ -158,6 +159,9 @@ IDX.RPC_SCHEMA = {
 	evlogdebug       = { enabled = "" },
 	devapps          = { ip = "", mac = "", range = "" },
 	appendpoints     = { app = "", ip = "", mac = "" },
+	customiconsget   = {},
+	iconsearch       = { q = "", limit = "" },
+	customiconset    = { key = "", label = "", bg = "", stroke = "", body = "", vb = "" },
 }
 
 if arg and arg[1] == "list" and not rawget(_G, "ZORA_DAEMON") then
@@ -186,6 +190,7 @@ local RULE_FILE, LEASE_FILE, NEIGH_CMD = "/usr/share/nftables.d/ruleset-post/90-
 
 local methods = {}
 IDX.dev_icons_file = STATE_DIR .. "/device_icons.json"
+IDX.custom_icons_file = STATE_DIR .. "/custom_icons.json"
 local _known_cache, ok, err, read_all
 local load_ipstate, save_ipstate, is_trusted_proxy, extract_forwarded
 local render_rules, reload_firewall, nft_chunk, set_exists, rebuild_sets, unload_rules, set_element_live
@@ -345,9 +350,22 @@ do
 	end
 	local pfx = lan_ip:match("^(%d+%.%d+%.%d+%.)") or "192.168.1."
 	wgm = require "zora.wg"
-	wgm.setup({ conf = "/etc/wg-home/config.json", peers_file = STATE_DIR .. "/wg-peers.json", init = "/etc/init.d/wg-home",
-		rcdir = "/etc/rc.d", endpoint_host = "", lan_dns = lan_ip, lan_subnet = pfx .. "0/24",
-		server_public_key = "" })
+	wgm.setup({
+		iface = "wg0", conf = "/etc/wg-home/wg0.conf", sb_conf = "/etc/wg-home/config.json",
+		sock = "/var/run/wireguard/wg0.sock", init = "/etc/init.d/wg-go", sb_init = "/etc/init.d/wg-home",
+		rcdir = "/etc/rc.d", peers_file = STATE_DIR .. "/wg-peers.json",
+		endpoint_host = "", lan_dns = lan_ip, lan_subnet = pfx .. "0/24", server_public_key = "",
+	})
+end
+do
+	local ok_tm, tm = pcall(require, "zora.tunnels")
+	if ok_tm and type(tm) == "table" then
+		IDX.tunnelsm = tm
+		if IDX.tunnelsm.setup then IDX.tunnelsm.setup({ wg = wgm }) end
+	end
+end
+IDX.match_ingress = function(ip, now)
+	return IDX.tunnelsm and IDX.tunnelsm.match_ingress and IDX.tunnelsm.match_ingress(ip, now) or nil
 end
 
 IDX.pid_alive = function(pid)
@@ -1512,7 +1530,7 @@ local function collect_app_stats(now)
 		local up_b, dn_b = tonumber(f.up) or 0, tonumber(f.dn) or 0
 		if up_b < 0 then up_b = 0 end; if dn_b < 0 then dn_b = 0 end
 		local delta, dev_ip = up_b + dn_b, f.ip
-		if not dev_ip or dev_ip:sub(1, #prefix) ~= prefix then dev_ip = nil end
+		if not dev_ip or (dev_ip:sub(1, #prefix) ~= prefix and not IDX.match_ingress(dev_ip, now)) then dev_ip = nil end
 		local remote_ip = f.dst and tostring(f.dst):match("^(%d+%.%d+%.%d+%.%d+)") or nil
 		local host = f.domain
 		if (not host or host == "") and remote_ip and type(dns_ips[remote_ip]) == "table" then host = dns_ips[remote_ip].h end
@@ -1577,7 +1595,7 @@ local function collect_app_stats(now)
 		if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
 		if ub + db > 0 then
 			local dev_ip, remote_ip, proto, dport = k:match("^([^|]+)|([^|]+)|([^|]+)|(%d+)$")
-			if dev_ip and dev_ip:sub(1, #prefix) == prefix and remote_ip then
+			if dev_ip and (dev_ip:sub(1, #prefix) == prefix or IDX.match_ingress(dev_ip, now)) and remote_ip then
 				local host = (type(dns_ips[remote_ip]) == "table" and dns_ips[remote_ip].h) or ""
 				if host == "" then host = IDX.ip_alias(apps, remote_ip) end
 				account_flow(dev_ip, remote_ip, proto, tonumber(dport), host, ub, db, "direct", "direct")
@@ -2442,6 +2460,7 @@ appm.setup({
 	KNOWN_FILE = KNOWN_FILE, QOS_FILE = QOS_FILE, QOS_LEVELS = QOS_LEVELS, dedup_sigs = IDX.dedup_sigs,
 	load_names = function() return load_names() end,
 	ip_to_mac = function() return IDX.presence and IDX.presence.ip_to_mac and IDX.presence.ip_to_mac() or {} end,
+	match_ingress = IDX.match_ingress,
 	is_trusted_proxy = function(v) return is_trusted_proxy(v) end,
 	invalidate_appips = function() IDX.invalidate_appips() end, invalidate_idx = function() IDX.invalidate_apps_cache() end,
 	reclassify_dest = function(app_name, host, ip)
@@ -2603,6 +2622,7 @@ do
 			AUTODIRECT_STATE = STATE_DIR .. "/autodirect_state.json", DNSHITS_FILE = STATE_DIR .. "/dnshits.json", DNSHITS_TMP_FILE = "/tmp/zora-dnshits.json",
 			collect_devices = function() return collect_devices() end, collect_devices_lite = function() return IDX.collect_devices_lite() end,
 			load_names = function() return load_names() end, ip_to_mac = function() return IDX.presence and IDX.presence.ip_to_mac and IDX.presence.ip_to_mac() or {} end,
+			match_ingress = IDX.match_ingress,
 			geo_lookup = function(ip) return IDX.geo_lookup and IDX.geo_lookup(ip) or nil end, notify_event = function(...) return notify_event(...) end,
 			read_all = function(p) return read_all(p) end, ok = function(t) return ok(t) end, err = function(m) return err(m) end })
 		IDX.traffic = trm
@@ -3347,7 +3367,7 @@ function methods.deviceiconset(mac, icon)
 	mac = normalize_mac(mac); if not mac then return err("invalid mac") end
 	if icon == nil then icon = "" end
 	if type(icon) ~= "string" then return err("invalid icon") end
-	if icon ~= "" and (#icon > 32 or not icon:match("^[a-z0-9][a-z0-9_%-]*$")) then return err("invalid icon") end
+	if icon ~= "" and (#icon > 64 or not icon:match("^[a-z0-9][a-z0-9_%-]*$")) then return err("invalid icon") end
 	local lk = lock_acquire(IDX.dev_icons_file, 2)
 	local icons = load_json_map(IDX.dev_icons_file, function() return {} end)
 	icons[mac] = (icon ~= "") and icon or nil
@@ -3355,6 +3375,165 @@ function methods.deviceiconset(mac, icon)
 	if not saved then return err("cannot write device icons") end
 	fs.unlink("/tmp/zora-devmeta.json")
 	return ok({ mac = mac, icon = icon })
+end
+
+function IDX.valid_svg_body(body)
+	if type(body) ~= "string" or body == "" or #body > 4096 then return false end
+	local lo = body:lower()
+	local bad = {
+		"<script", "javascript:", "<foreignobject", "<iframe", "<object",
+		"<embed", "<image", "<use", "href", "xlink:", "style=", "<!", "<?",
+	}
+	for _, pat in ipairs(bad) do
+		if lo:find(pat, 1, true) then return false end
+	end
+	if lo:find("style%s*=") or lo:find("on%w+%s*=") then return false end
+	local allow = {
+		path = true, circle = true, rect = true, line = true,
+		polyline = true, polygon = true, ellipse = true, g = true,
+	}
+	local count = 0
+	for tag in body:gmatch("<%s*([a-zA-Z][a-zA-Z0-9_%-:]*)") do
+		if not allow[tag:lower()] then return false end
+		count = count + 1
+	end
+	for tag in body:gmatch("</%s*([a-zA-Z][a-zA-Z0-9_%-:]*)") do
+		if not allow[tag:lower()] then return false end
+	end
+	return count > 0
+end
+
+function methods.customiconsget()
+	local icons = load_json_map(IDX.custom_icons_file, function() return {} end)
+	return ok({ icons = icons })
+end
+
+function methods.customiconset(key, label, bg, stroke, body, vb)
+	if type(key) ~= "string" or #key > 64 or not key:match("^ext%-[a-z0-9][a-z0-9_%-]*$") then
+		return err("invalid key")
+	end
+	if body == nil then body = "" end
+	if type(body) ~= "string" then return err("invalid svg body") end
+	if body == "" then
+		local lk = lock_acquire(IDX.custom_icons_file, 2)
+		local icons = load_json_map(IDX.custom_icons_file, function() return {} end)
+		icons[key] = nil
+		local saved = save_json_map(IDX.custom_icons_file, icons); lock_release(lk)
+		if not saved then return err("cannot write custom icons") end
+		return ok({ key = key, deleted = true })
+	end
+	if bg == nil or bg == "" then bg = "#2C2C2E" end
+	if type(bg) ~= "string" or not bg:match("^#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$") then
+		return err("invalid bg")
+	end
+	if vb == nil or vb == "" then vb = "0 0 24 24" end
+	if type(vb) ~= "string" or not vb:match("^%d+ %d+ %d+ %d+$") then
+		return err("invalid viewBox")
+	end
+	if not IDX.valid_svg_body(body) then return err("invalid svg body") end
+	if label == nil then label = "" end
+	label = tostring(label):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 40)
+	local is_stroke = (stroke == true or stroke == "true" or stroke == "1")
+	local lk = lock_acquire(IDX.custom_icons_file, 2)
+	local icons = load_json_map(IDX.custom_icons_file, function() return {} end)
+	if icons[key] == nil then
+		local n = 0
+		for _ in pairs(icons) do n = n + 1 end
+		if n >= 128 then
+			lock_release(lk)
+			return err("custom icon limit reached")
+		end
+	end
+	local entry = { label = label, bg = bg, stroke = is_stroke, body = body, vb = vb }
+	icons[key] = entry
+	local saved = save_json_map(IDX.custom_icons_file, icons); lock_release(lk)
+	if not saved then return err("cannot write custom icons") end
+	return ok({ key = key, icon = entry })
+end
+
+IDX.icon_fetch = function(url)
+	local qfn = (IDX.util and IDX.util.shq) or shq
+	local fh = io.popen("curl -fsS --max-time 6 " .. qfn(url) .. " 2>/dev/null", "r")
+	if not fh then return nil end
+	local raw = fh:read("*a")
+	fh:close()
+	if not raw or raw == "" then return nil end
+	local ok_, doc = pcall(jsonc.parse, raw)
+	return (ok_ and type(doc) == "table") and doc or nil
+end
+
+function methods.iconsearch(q, limit)
+	q = tostring(q or ""):gsub("[^%w%s_%-%+]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+	if q == "" or #q > 64 then return ok({ icons = {} }) end
+	local lim = math.floor(tonumber(limit) or 24)
+	if lim < 1 then lim = 1 elseif lim > 32 then lim = 32 end
+
+	local enc = q:gsub("%+", "%%2B"):gsub(" ", "%%20")
+	local search_doc = IDX.icon_fetch("https://api.iconify.design/search?query=" .. enc .. "&prefixes=lucide,mdi,simple-icons&limit=32")
+	if type(search_doc) ~= "table" then return err("iconify unreachable") end
+	if type(search_doc.icons) ~= "table" or #search_doc.icons == 0 then
+		return ok({ icons = {}, query = q })
+	end
+
+	local allowed = { lucide = true, mdi = true, ["simple-icons"] = true }
+	local ordered, seen, by_prefix, prefix_order = {}, {}, {}, {}
+	for _, id in ipairs(search_doc.icons) do
+		if #ordered >= lim then break end
+		if type(id) == "string" then
+			local pfx, name = id:match("^([^:]+):(.+)$")
+			if pfx and name and allowed[pfx] and #name <= 64 and name:match("^[a-z0-9][a-z0-9_%-]*$") and not seen[id] then
+				seen[id] = true
+				ordered[#ordered + 1] = { prefix = pfx, name = name }
+				if not by_prefix[pfx] then
+					by_prefix[pfx] = {}
+					prefix_order[#prefix_order + 1] = pfx
+				end
+				by_prefix[pfx][#by_prefix[pfx] + 1] = name
+			end
+		end
+	end
+	if #ordered == 0 then return ok({ icons = {}, query = q }) end
+
+	local cols, fetched_any = {}, false
+	for _, pfx in ipairs(prefix_order) do
+		local col = IDX.icon_fetch("https://api.iconify.design/" .. pfx .. ".json?icons=" .. table.concat(by_prefix[pfx], ","))
+		if type(col) == "table" then
+			cols[pfx] = col
+			fetched_any = true
+		end
+	end
+	if not fetched_any then return err("iconify unreachable") end
+
+	local results = {}
+	for _, item in ipairs(ordered) do
+		local col = cols[item.prefix]
+		if type(col) == "table" and type(col.icons) == "table" then
+			local ic = col.icons[item.name]
+			local al = nil
+			if type(ic) ~= "table" and type(col.aliases) == "table" then
+				al = col.aliases[item.name]
+				local hops = 0
+				while type(al) == "table" and type(al.parent) == "string" and hops < 4 do
+					ic = col.icons[al.parent]
+					if type(ic) == "table" then break end
+					al = col.aliases[al.parent]
+					hops = hops + 1
+				end
+			end
+			if type(ic) == "table" and type(ic.body) == "string" and ic.body ~= "" and #ic.body <= 4096 then
+				local w = tonumber((al and al.width) or ic.width or col.width) or 24
+				local h = tonumber((al and al.height) or ic.height or col.height) or 24
+				results[#results + 1] = {
+					prefix = item.prefix,
+					name = item.name,
+					body = ic.body,
+					width = w,
+					height = h,
+				}
+			end
+		end
+	end
+	return ok({ icons = results, query = q })
 end
 
 -- Called from the init script at boot: rules may be missing after a reboot
@@ -4248,6 +4427,8 @@ do
 		dnshits_clear = function() return domm.clear_hits and domm.clear_hits() end,
 		group_list = function() return methods.grouplist() end, port_list = function() return methods.portlist() end, port_presets = function() return methods.portpresets() end,
 		trusted_proxies = function() return (methods.proxylist() or {}).proxies or {} end, wg_status = function() return wgm and wgm.get and wgm.get() or nil end,
+		tunnels_status = function() return IDX.tunnelsm and IDX.tunnelsm.snapshot and IDX.tunnelsm.snapshot() or nil end,
+		match_ingress = IDX.match_ingress,
 		presence_view = function() return IDX.presence and IDX.presence.view() or err("presence module missing") end,
 		traffic_reset = function() return IDX.traffic and IDX.traffic.trafficreset and IDX.traffic.trafficreset() or err("traffic module missing") end,
 		traffic_apply_policy = function() return IDX.traffic and IDX.traffic.apply_storage_policy and IDX.traffic.apply_storage_policy() end,
@@ -4337,11 +4518,26 @@ function methods.appendpoints(app_name, ip, mac)
 	if IDX.traffic and IDX.traffic.get_dest_rates then dr, dr_ts = IDX.traffic.get_dest_rates() end
 	local dns_ips = (jsonm and jsonm.load_cached) and jsonm.load_cached("/tmp/zora-dns-ips.json", function() return {} end)
 		or load_json_map("/tmp/zora-dns-ips.json", function() return {} end)
-	return IDX.devapps.endpoints(canon_app, ip, mac, os.time(), {
+	local res = IDX.devapps.endpoints(canon_app, ip, mac, os.time(), {
 		names = names_map, ips_by_mac = ips_by_mac, sigs = sigs_out, learned_ips = learned_out,
 		app_class = (matched_app and matched_app.class) or "", app_display = canon_app,
 		dest_rates = dr, dest_rates_ts = dr_ts, dns_ips = dns_ips,
 	})
+	if type(res) == "table" and type(res.devices) == "table" and IDX.match_ingress then
+		local now_ep = os.time()
+		for _, dv in ipairs(res.devices) do
+			if type(dv) == "table" and type(dv.ip) == "string" and dv.ip ~= "" then
+				local ing = IDX.match_ingress(dv.ip, now_ep)
+				if ing then
+					if not dv.name or dv.name == "" or dv.name == dv.ip then dv.name = (ing.name ~= "" and ing.name) or dv.name end
+					dv.ingress, dv.ingress_tag = ing.ingress or "", ing.tag or ""
+				else
+					dv.ingress, dv.ingress_tag = dv.ingress or "", dv.ingress_tag or ""
+				end
+			end
+		end
+	end
+	return res
 end
 
 -- jsonc renders empty tables as [] and cannot distinguish them from empty objects
@@ -4475,14 +4671,15 @@ local HANDLERS = {
 	autoget            = { f = function() return methods.autoget() end },
 	autoset            = { f = function() return methods.autoset(req.enabled, req.threshold, req.window, req.ttl, req.ssh_password, req.ssh_user, req.web_auth) end, audit = "action" },
 	wgget              = { f = function() return methods.wgget() end, arrays = { "peers", "addresses", "allowed_ips" } },
+	tunnelsget         = { f = function() return IDX.tunnelsm and IDX.tunnelsm.snapshot and IDX.tunnelsm.snapshot() or { success = true, running = true, providers = {}, summary = { installed = 0, active = 0 } } end, arrays = { "providers", "ports", "ips", "addresses" } },
 	wgadd              = { f = function() return methods.wgadd(req.name) end, audit = "action" },
 	wgdel              = { f = function() return methods.wgdel(req.pubkey) end, audit = "action" },
 	wgservice          = { f = function() return methods.wgservice(req.action) end, audit = "action" },
 	wgset              = { f = function() return methods.wgset(req.listen_port, req.address, req.mtu) end, arrays = { "addresses" }, audit = "action" },
 	wgpeerips          = { f = function() return methods.wgpeerips(req.pubkey, req.allowed_ips) end, arrays = { "allowed_ips" }, audit = "action" },
 	wgrename           = { f = function() return methods.wgrename(req.pubkey, req.name) end, audit = "action" },
-	capabilities       = { f = function() return IDX.modules.capabilities(false) end },
-	modules_snapshot   = { f = function() return IDX.modules.modules_snapshot(req.wants) end, arrays = { "devices", "slots", "events", "addresses", "peers", "allowed_ips", "candidates", "priorities", "log", "schedules", "exclude", "egress_nodes", "egress_regions", "trusted_proxies", "attack_countries", "regions", "groups", "top_hosts", "nodes", "sample_hosts", "live_ring", "series", "daily", "samples", "hourly", "ip_changes", "countries", "recent_blocks", "pending", "hits", "top_clients", "top_domains", "flows", "rules", "days", "bound_groups" } },
+	capabilities       = { f = function() return IDX.modules.capabilities(false) end, arrays = { "tunnels" } },
+	modules_snapshot   = { f = function() return IDX.modules.modules_snapshot(req.wants) end, arrays = { "devices", "slots", "events", "addresses", "peers", "allowed_ips", "candidates", "priorities", "log", "schedules", "exclude", "egress_nodes", "egress_regions", "trusted_proxies", "attack_countries", "regions", "groups", "top_hosts", "nodes", "sample_hosts", "live_ring", "series", "daily", "samples", "hourly", "ip_changes", "countries", "recent_blocks", "pending", "hits", "top_clients", "top_domains", "flows", "rules", "days", "bound_groups", "tunnels", "ingresses", "providers", "ips" } },
 	proxyledger        = { f = function() return IDX.modules.proxyledger(req.range, req.show_stale) end, arrays = { "groups", "nodes", "hosts", "top_hosts", "sample_hosts" } },
 	proxyledgerprune   = { f = function() return IDX.modules.proxyledgerprune(req.mode) end, audit = "action" },
 	proxybudgetset     = { f = function() return IDX.modules.proxybudgetset(req.payload) end, audit = "action", redact = { payload = true } },
@@ -4497,7 +4694,7 @@ local HANDLERS = {
 	wanpulsesample     = { f = function() return methods.wanpulsesample() end, audit = "daemon" },
 	ingressradar       = { f = function() return IDX.modules.ingressradar() end, arrays = { "countries", "recent_blocks", "pending" } },
 	dnsradar           = { f = function() return IDX.modules.dnsradar(req.range) end, arrays = { "hits", "top_clients", "top_domains", "series", "samples" } },
-	proxymap           = { f = function() return IDX.modules.proxymap() end, arrays = { "egress_nodes", "egress_regions", "trusted_proxies", "attack_countries", "peers", "allowed_ips", "addresses", "regions", "groups", "top_hosts", "nodes", "sample_hosts" } },
+	proxymap           = { f = function() return IDX.modules.proxymap() end, arrays = { "egress_nodes", "egress_regions", "trusted_proxies", "attack_countries", "peers", "allowed_ips", "addresses", "regions", "groups", "top_hosts", "nodes", "sample_hosts", "ingresses", "ips" } },
 	proxyselect        = { f = function() return IDX.modules.proxyselect(req.group, req.node) end, audit = "action" },
 	devicetimeline     = { f = function() return IDX.presence and IDX.presence.view() or err("presence module missing") end, arrays = { "devices", "slots", "events" } },
 	devapps            = { f = function() return IDX.devapps and IDX.devapps.view(req.ip, req.mac, req.range) or err("devapps module missing") end, arrays = { "apps", "hours", "active_now" } },
@@ -4508,6 +4705,9 @@ local HANDLERS = {
 	wallpaperget       = { f = function() return methods.wallpaperget() end },
 	wallpaperrefresh   = { f = function() return methods.wallpaperrefresh(req.force) end, audit = "action" },
 	wallpaperupload    = { f = function() return methods.wallpaperupload(req.action, req.data, req.seq) end, audit = "action", redact = { data = true } },
+	customiconsget     = { f = function() return methods.customiconsget() end },
+	iconsearch         = { f = function() return methods.iconsearch(req.q, req.limit) end, arrays = { "icons" } },
+	customiconset      = { f = function() return methods.customiconset(req.key, req.label, req.bg, req.stroke, req.body, req.vb) end, audit = "action", redact = { body = true } },
 }
 
 IDX.audit_rpc = function(name, h, ok_run, res, ms)

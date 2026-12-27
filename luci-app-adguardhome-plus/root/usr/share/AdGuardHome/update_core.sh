@@ -318,7 +318,7 @@ run_update() {
 		clear) outcome=clear_failed ;;
 	esac
 	binpath="$(uci get AdGuardHome.AdGuardHome.binpath 2>/dev/null)"
-	binpath=${binpath:-/opt/AdGuardHome/AdGuardHome}
+	binpath=${binpath:-/opt/adguardhome/adguardhome}
 	if [ -L "$binpath" ]; then
 		binpath="$(readlink -f "$binpath")" || return 1
 	fi

@@ -17,6 +17,7 @@ var CLOSE_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" str
 var UPLOAD_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
 var OK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 var ERR_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+var COPY_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 
 function L(zh, en) { return zi18n.isEn() ? en : zh; }
 function fmtNum(n) { var v = Number(n) || 0; return v.toLocaleString ? v.toLocaleString('en-US') : String(v); }
@@ -27,6 +28,27 @@ function fmtRemaining(expTs, nowSec) {
 	if (left < 3600) { var m = Math.ceil(left / 60); return L('剩余 ' + m + 'm', m + 'm left'); }
 	if (left < 86400) { var h = Math.round(left / 3600); return L('剩余 ' + h + 'h', h + 'h left'); }
 	var d = Math.round(left / 86400); return L('剩余 ' + d + 'd', d + 'd left');
+}
+function formatAgo(ts) {
+	var n = Number(ts) || 0;
+	if (n <= 0) return L('从未', 'Never');
+	var diff = Math.max(0, Math.floor(Date.now() / 1000) - n);
+	if (diff < 60) return L(diff + '秒前', diff + 's ago');
+	if (diff < 3600) { var m = Math.floor(diff / 60); return L(m + '分钟前', m + 'm ago'); }
+	if (diff < 86400) { var h = Math.floor(diff / 3600); return L(h + '小时前', h + 'h ago'); }
+	var days = Math.floor(diff / 86400);
+	return L(days + '天前', days + 'd ago');
+}
+function wgEngineLabel(d) {
+	if (!d) return 'WireGuard';
+	return d.version || (d.engine === 'kernel' ? 'WireGuard (kernel)' : d.engine === 'wireguard-go' ? 'WireGuard (wireguard-go)' : d.engine === 'sing-box' ? 'WireGuard (sing-box)' : 'WireGuard');
+}
+function wgEngineShort(d) {
+	if (!d) return 'WireGuard';
+	if (d.engine === 'kernel') return 'WireGuard (kernel)';
+	if (d.engine === 'wireguard-go') return 'wireguard-go';
+	if (d.engine === 'sing-box') return 'sing-box';
+	return d.version ? String(d.version).replace(/\s+v0\.0\.\d+\S*$/i, '') : 'WireGuard';
 }
 
 /* ---- Declarative HTML & DOM Micro-Builders ---- */
@@ -2098,9 +2120,13 @@ return baseclass.extend({
 	renderWg: function(silent) {
 		var self = this;
 		if (!silent) this.bodyEl.innerHTML = zui.skeletonSettingsGridHtml();
-		safeCall(zrpc.callWgGet()).then(function(res) {
+		var tunnelsP = (typeof zrpc.callTunnelsGet === 'function')
+			? zrpc.callTunnelsGet().catch(function() { return null; })
+			: Promise.resolve(null);
+		Promise.all([safeCall(zrpc.callWgGet()), tunnelsP]).then(function(pair) {
 			if (self.section !== 'wg') return;
-			self.wgData = res || {};
+			self.wgData = pair[0] || {};
+			self.tunnelsData = pair[1] || null;
 			self.paintPreservingScroll(silent, function() { self.paintWg(); });
 		});
 	},
@@ -2108,13 +2134,103 @@ return baseclass.extend({
 	paintWg: function() {
 		var self = this;
 		var d = this.wgData || {};
+		var tData = this.tunnelsData;
+		var providers = (tData && Array.isArray(tData.providers)) ? tData.providers : [];
+		var buildProvidersCard = function() {
+			if (!providers.length) return '';
+			var activeCnt = (tData && tData.summary && tData.summary.active != null)
+				? (Number(tData.summary.active) || 0)
+				: providers.filter(function(pr) { return !!(pr && pr.running); }).length;
+			var providerLabel = function(pr) {
+				if (pr.id === 'https_proxy') return L('HTTPS 反代', 'HTTPS Proxy');
+				if (pr.id === 'socks_http') return 'SOCKS5 / HTTP';
+				if (pr.id === 'wireguard') return 'WireGuard';
+				if (pr.id === 'tailscale') return 'Tailscale';
+				if (pr.id === 'zerotier') return 'ZeroTier';
+				return pr.label || pr.id || 'Provider';
+			};
+			var kindLabel = function(k) {
+				if (k === 'vpn') return 'VPN';
+				if (k === 'mesh') return 'Mesh';
+				if (k === 'proxy_inbound') return L('入站', 'Inbound');
+				return k ? String(k) : 'Tunnel';
+			};
+			var installedProviders = providers.filter(function(pr) { return !!(pr && (pr.installed || pr.running)); });
+			var standbyProviders = providers.filter(function(pr) { return !!(pr && !pr.installed && !pr.running); });
+			var cardsHtml = installedProviders.map(function(pr) {
+				var isRun = !!pr.running;
+				var isFocused = (pr.id === 'wireguard' && d && d.success !== false);
+				var stCls = isRun ? 'is-ok' : 'is-warn';
+				var stTxt = isRun ? L('运行中', 'Active') : L('已停止', 'Stopped');
+				var chips = [];
+				if (pr.engine) chips.push(String(pr.engine));
+				if (pr.interface && pr.interface !== pr.engine) chips.push(String(pr.interface));
+				if (pr.listen) chips.push(String(pr.listen));
+				if (Array.isArray(pr.ips) && pr.ips.length) {
+					pr.ips.forEach(function(ip) { if (ip) chips.push(String(ip)); });
+				}
+				var pCnt = Number(pr.peer_count) || 0;
+				if (pCnt > 0) {
+					chips.push(pr.online_peers != null
+						? (Number(pr.online_peers) + '/' + pCnt + ' ' + L('在线', 'peers'))
+						: (pCnt + ' ' + L('节点', 'peers')));
+				}
+				var noteHtml = '';
+				if (pr.id === 'wireguard' || pr.managed) {
+					noteHtml = '<div class="zora-tunnel-note"' + (pr.detail ? (' title="' + esc(String(pr.detail)) + '"') : '') + '>' + esc(L('由 Zora 原生托管', 'Managed by Zora')) + '</div>';
+				} else if (pr.detail) {
+					var detailStr = String(pr.detail).trim();
+					var lbl = providerLabel(pr);
+					if (detailStr && detailStr !== pr.engine && detailStr !== pr.label && detailStr !== lbl &&
+						!/^(reverse proxy|https\s*\/\s*reverse proxy|socks5?\s*\/\s*http|已安装，当前未运行|installed,\s*currently stopped)$/i.test(detailStr)) {
+						noteHtml = '<div class="zora-tunnel-note">' + esc(detailStr) + '</div>';
+					}
+				}
+				return '<div class="zora-tunnel-card' + (isRun ? ' is-active' : '') + (isFocused ? ' is-focused' : '') + '">' +
+					'<div class="zora-tunnel-card-head">' +
+						'<div class="zora-tunnel-card-title">' +
+							'<strong>' + esc(providerLabel(pr)) + '</strong>' +
+							'<span class="zora-kind-tag">' + esc(kindLabel(pr.kind)) + '</span>' +
+						'</div>' +
+						'<span class="badge-pill ' + stCls + '">' + esc(stTxt) + '</span>' +
+					'</div>' +
+					(chips.length ? ('<div class="zora-tunnel-chips">' + chips.map(function(c) { return '<span class="zora-tunnel-chip mono tabular">' + esc(c) + '</span>'; }).join('') + '</div>') : '') +
+					noteHtml +
+				'</div>';
+			}).join('');
+			var standbyHtml = standbyProviders.length
+				? ('<div class="zora-tunnel-standby">' +
+					'<span class="zora-standby-lbl">' + esc(L('可扩展入口（安装后自动探测）', 'Ready to Auto-Detect')) + '</span>' +
+					'<div class="zora-standby-list">' +
+						standbyProviders.map(function(pr) {
+							return '<span class="zora-standby-pill">' + esc(providerLabel(pr)) + '<span class="zora-standby-sep">·</span><span>' + esc(kindLabel(pr.kind)) + '</span></span>';
+						}).join('') +
+					'</div>' +
+				'</div>')
+				: '';
+			return '<article class="bento-card zora-set-card" style="grid-column:1 / -1;">' +
+				'<div class="card-head">' +
+					'<div style="min-width:0;"><h2 class="card-title">' + esc(L('隧道与入口提供方', 'Tunnel & Ingress Providers')) + '</h2>' +
+					'<p class="zora-card-desc">' + esc(L('自动探测本机 VPN、Mesh 组网与入站代理组件', 'Auto-detected local VPN, mesh, and inbound proxy providers')) + '</p></div>' +
+					'<span class="badge-pill tabular' + (activeCnt > 0 ? ' is-ok' : '') + '">' + activeCnt + ' / ' + providers.length + ' ' + esc(L('活跃', 'Active')) + '</span>' +
+				'</div>' +
+				(cardsHtml ? ('<div class="zora-tunnel-grid">' + cardsHtml + '</div>') : '') +
+				standbyHtml +
+			'</article>';
+		};
 		if (d.success === false) {
-			this.bodyEl.innerHTML = '<div class="bento-card"><div class="alert-message warning"><h4>' + esc(L('WireGuard 端点未就绪', 'WireGuard Endpoint Not Ready')) + '</h4><p>' + esc(d.error || L('无法读取 wg-home 配置', 'Unable to read wg-home config')) + '</p></div></div>';
+			var pCardOnly = buildProvidersCard();
+			this.bodyEl.innerHTML = '<div class="zora-settings-grid">' + pCardOnly + '<article class="bento-card zora-set-card" style="grid-column:1 / -1;"><div class="alert-message warning"><h4>' + esc(L('WireGuard 端点未就绪', 'WireGuard Endpoint Not Ready')) + '</h4><p>' + esc(d.error || L('无法读取 WireGuard 配置', 'Unable to read WireGuard config')) + '</p></div></article></div>';
 			return;
 		}
 		var running = !!d.service_running;
 		var listening = !!d.listening;
 		var peers = d.peers || [];
+		var onlineCount = (d.online_peers != null)
+			? (Number(d.online_peers) || 0)
+			: peers.filter(function(p) { return !!(p && p.online); }).length;
+		var engineLabel = wgEngineLabel(d);
+		var engineShort = wgEngineShort(d);
 		var addr0 = (d.addresses || [])[0] || '';
 		var epHost = d.endpoint_host || window.location.hostname || '192.168.1.5';
 		var endpoint = epHost + (d.listen_port ? ':' + d.listen_port : '');
@@ -2122,9 +2238,16 @@ return baseclass.extend({
 
 		this.bodyEl.innerHTML =
 			'<div class="zora-settings-grid">' +
+				buildProvidersCard() +
 				'<article class="bento-card zora-set-card">' +
 					'<div class="card-head">' +
-						'<div><h2 class="card-title">' + esc(L('服务端', 'Server')) + '</h2><p class="zora-card-desc mono">' + esc(endpoint) + ' · ' + esc(d.version || 'sing-box') + '</p></div>' +
+						'<div style="min-width:0;">' +
+							'<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">' +
+								'<h2 class="card-title">' + esc(L('服务端', 'Server')) + '</h2>' +
+								(d.interface ? '<span class="zora-kind-tag mono">' + esc(d.interface) + '</span>' : '') +
+							'</div>' +
+							'<p class="zora-card-desc mono"' + (engineLabel ? (' title="' + esc(engineLabel) + '"') : '') + '>' + esc(endpoint) + ' · ' + esc(engineShort) + '</p>' +
+						'</div>' +
 						'<span class="badge-pill ' + (listening ? 'is-ok' : (running ? 'is-warn' : 'is-danger')) + '">' + esc(svcStatus) + '</span>' +
 					'</div>' +
 					'<div class="zora-set-stack">' +
@@ -2134,7 +2257,7 @@ return baseclass.extend({
 							'<button type="button" class="btn-ghost is-danger-txt" data-wg-svc="stop" ' + (!running ? 'disabled' : '') + '>' + esc(L('停止', 'Stop')) + '</button>' +
 							'<label class="zora-check-pill' + (d.enabled ? ' is-on' : '') + '" style="margin-left:auto;"><input type="checkbox" id="zora-wg-boot" ' + (d.enabled ? 'checked' : '') + '><span>' + esc(L('开机自启', 'Autostart')) + '</span></label>' +
 						'</div>' +
-						'<div class="zora-form-grid-3 zora-form-grid-wg" style="grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr);">' +
+						'<div class="zora-form-grid-3 zora-form-grid-wg">' +
 							'<label class="zora-field"><span>' + esc(L('监听端口', 'Listen Port')) + '</span><input type="number" class="zora-input mono" id="zora-wg-port" value="' + esc(d.listen_port || '') + '"></label>' +
 							'<label class="zora-field"><span>' + esc(L('隧道网段 (CIDR)', 'Tunnel CIDR')) + '</span><input type="text" class="zora-input mono" id="zora-wg-addr" value="' + esc(addr0) + '"></label>' +
 							'<label class="zora-field"><span>MTU</span><input type="number" class="zora-input mono" id="zora-wg-mtu" value="' + esc(d.mtu != null ? d.mtu : '') + '" placeholder="' + esc(L('默认', 'Default')) + '"></label>' +
@@ -2151,7 +2274,10 @@ return baseclass.extend({
 
 				'<article class="bento-card zora-set-card">' +
 					'<div class="card-head">' +
-						'<div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><h2 class="card-title">' + esc(L('节点管理', 'Peers')) + '</h2><span class="badge-pill tabular">' + peers.length + '</span></div><p class="zora-card-desc">' + esc(L('新建节点自动分配隧道 IP 并生成配置文件与二维码', 'New peers receive an automatic tunnel IP, config, and QR code')) + '</p></div>' +
+						'<div style="min-width:0;"><h2 class="card-title">' + esc(L('节点管理', 'Peers')) + '</h2><p class="zora-card-desc">' + esc(L('新建节点自动分配隧道 IP 并生成配置文件与二维码', 'New peers receive an automatic tunnel IP, config, and QR code')) + '</p></div>' +
+						(peers.length > 0
+							? ('<span class="badge-pill tabular' + (onlineCount > 0 ? ' is-ok' : '') + '">' + onlineCount + ' / ' + peers.length + ' ' + esc(L('在线', 'online')) + '</span>')
+							: '<span class="badge-pill tabular">0</span>') +
 					'</div>' +
 					'<div class="zora-set-stack">' +
 						'<div class="zora-inline-form">' +
@@ -2163,24 +2289,39 @@ return baseclass.extend({
 								var pk = p.public_key || '';
 								var shortPk = pk.length > 20 ? (pk.slice(0, 10) + '…' + pk.slice(-6)) : pk;
 								var hasKey = !!(pk && self.cache.wgConfigs[pk]);
+								var isOn = !!p.online;
+								var rxB = Number(p.rx_bytes) || 0, txB = Number(p.tx_bytes) || 0;
+								var hsTs = Number(p.last_handshake) || 0;
+								var hsTxt = hsTs > 0 ? (L('握手 ', 'Handshake ') + formatAgo(hsTs)) : L('从未握手', 'Never connected');
+								var liveItems = ['<span class="zora-wg-live-item">' + esc(hsTxt) + '</span>'];
+								if (p.endpoint) liveItems.push('<span class="zora-wg-live-item zora-mono-token mono">' + esc(p.endpoint) + '</span>');
+								if (rxB > 0 || txB > 0) liveItems.push('<span class="zora-wg-live-item zora-mono-token mono tabular">↓ ' + esc(fmtBytes(rxB)) + '  ↑ ' + esc(fmtBytes(txB)) + '</span>');
+								var ipsArr = Array.isArray(p.allowed_ips) ? p.allowed_ips.filter(Boolean) : [];
+								var ipsHtml = ipsArr.length
+									? ipsArr.map(function(ip) { return '<span class="zora-mono-token mono">' + esc(ip) + '</span>'; }).join(' ')
+									: '<span class="zora-mono-token mono">-</span>';
+								var keyChipHtml = pk
+									? ('<button type="button" class="zora-wg-key-chip mono" data-wg-copy-pk="' + esc(pk) + '" title="' + esc(pk + ' · ' + L('点击复制公钥', 'Click to copy public key')) + '"><span class="zora-wg-meta-lbl">' + esc(L('公钥', 'Key')) + '</span><span>' + esc(shortPk) + '</span>' + COPY_SVG + '</button>')
+									: ('<span class="zora-wg-meta-lbl">' + esc(L('公钥', 'Key')) + ' -</span>');
 								return '<div class="zora-wg-peer-card">' +
 									'<div class="zora-wg-peer-top">' +
 										'<div style="min-width:0;flex:1 1 150px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+											'<span class="zora-wg-dot' + (isOn ? ' is-on' : '') + '" title="' + esc(isOn ? L('在线', 'Online') : L('离线', 'Offline')) + '" aria-label="' + esc(isOn ? L('在线', 'Online') : L('离线', 'Offline')) + '"></span>' +
 											'<strong style="min-width:0;overflow-wrap:anywhere;">' + esc(zrpc.stripEmoji(p.name) || L('未命名节点', 'Unnamed Peer')) + '</strong>' +
 											'<span class="badge-pill is-accent mono">' + esc(p.tunnel_ip || '-') + '</span>' +
 										'</div>' +
-										'<div class="zora-btn-row" style="gap:4px;flex-shrink:0;">' +
+										'<div class="zora-btn-row zora-wg-peer-actions">' +
 											'<button type="button" class="btn-tactile is-primary is-sm" data-wg-qr="' + esc(pk) + '">' + esc(hasKey ? L('QR / 配置', 'QR / Config') : L('配置', 'Config')) + '</button>' +
 											'<button type="button" class="btn-ghost is-sm" data-wg-rename="' + esc(pk) + '">' + esc(L('改名', 'Rename')) + '</button>' +
 											'<button type="button" class="btn-ghost is-sm" data-wg-ips="' + esc(pk) + '">' + esc(L('路由段', 'AllowedIPs')) + '</button>' +
 											'<button type="button" class="btn-ghost is-sm is-danger-txt" data-wg-del="' + esc(pk) + '">' + esc(L('删除', 'Delete')) + '</button>' +
 										'</div>' +
 									'</div>' +
-									'<div class="zora-muted-note mono">' + esc(L('公钥', 'Key')) + ': ' +
-										(pk
-											? ('<span data-wg-copy-pk="' + esc(pk) + '" title="' + esc(pk + ' · ' + L('点击复制公钥', 'Click to copy public key')) + '" role="button" tabindex="0" style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + esc(shortPk) + '</span>')
-											: '-') +
-										' · AllowedIPs: ' + esc((p.allowed_ips || []).join(', ')) + '</div>' +
+									'<div class="zora-wg-peer-live">' + liveItems.join('') + '</div>' +
+									'<div class="zora-wg-peer-meta">' +
+										keyChipHtml +
+										'<span class="zora-wg-meta-ips"><span class="zora-wg-meta-lbl">' + esc(L('允许网段', 'AllowedIPs')) + '</span> ' + ipsHtml + '</span>' +
+									'</div>' +
 									'<div class="zora-wg-inline-edit" data-wg-edit-box="' + esc(pk) + '" hidden></div>' +
 								'</div>';
 							}).join('') : '<div class="zora-empty">' + esc(L('暂无客户端 Peer', 'No WireGuard peers configured')) + '</div>') +
@@ -2348,8 +2489,8 @@ return baseclass.extend({
 				box.innerHTML =
 					'<div class="zora-inline-form" style="margin-top:8px;">' +
 						'<input type="text" class="zora-input" value="' + esc(zrpc.stripEmoji(peer.name) || '') + '" placeholder="' + esc(L('节点名称', 'Peer name')) + '">' +
-						'<button type="button" class="btn-tactile is-primary">' + esc(L('保存', 'Save')) + '</button>' +
-						'<button type="button" class="btn-ghost">' + esc(L('取消', 'Cancel')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary is-sm">' + esc(L('保存', 'Save')) + '</button>' +
+						'<button type="button" class="btn-ghost is-sm">' + esc(L('取消', 'Cancel')) + '</button>' +
 					'</div>';
 				var inp = box.querySelector('input');
 				box.querySelector('.btn-tactile').addEventListener('click', function() {
@@ -2372,8 +2513,8 @@ return baseclass.extend({
 				box.innerHTML =
 					'<div class="zora-inline-form" style="margin-top:8px;">' +
 						'<input type="text" class="zora-input mono" value="' + esc((peer.allowed_ips || []).join(', ')) + '" placeholder="' + esc(L('例如 10.66.66.2/32', 'e.g. 10.66.66.2/32')) + '">' +
-						'<button type="button" class="btn-tactile is-primary">' + esc(L('更新 AllowedIPs', 'Update AllowedIPs')) + '</button>' +
-						'<button type="button" class="btn-ghost">' + esc(L('取消', 'Cancel')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary is-sm">' + esc(L('更新 AllowedIPs', 'Update AllowedIPs')) + '</button>' +
+						'<button type="button" class="btn-ghost is-sm">' + esc(L('取消', 'Cancel')) + '</button>' +
 					'</div>';
 				var inp = box.querySelector('input');
 				box.querySelector('.btn-tactile').addEventListener('click', function() {

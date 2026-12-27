@@ -9,8 +9,11 @@ const path = require('path');
 
 const SRC = path.join(__dirname, '..', 'package', 'luci-app-upnp-nat-relay', 'htdocs',
 	'luci-static', 'resources', 'view', 'upnp-nat-relay', 'network.js');
+const NET_UTILS_SRC = path.join(__dirname, '..', 'package', 'luci-app-upnp-nat-relay', 'htdocs',
+	'luci-static', 'resources', 'upnp-nat-relay', 'net-utils.js');
 
 const code = fs.readFileSync(SRC, 'utf8').replace(/^'require .*';$/gm, '');
+const netUtilsCode = fs.readFileSync(NET_UTILS_SRC, 'utf8').replace(/^'require .*';$/gm, '');
 
 /* ---------- LuCI 桩件 ---------- */
 const calls = { checkNetwork: 0 };
@@ -73,12 +76,25 @@ const ui = {
 };
 
 const E = (tag, attrs, children) => ({ tag, attrs: attrs || {}, children });
-const _ = (s) => s;
+/* LuCI 给字符串挂了 .format()，这里按同样语义补上（仅用于渲染状态文案）。 */
+const formatString = (s, ...args) => {
+	let i = 0;
+	return String(s).replace(/%[sd]/g, () => (args[i++] !== undefined ? String(args[i - 1]) : ''));
+};
+const _ = (s) => {
+	const out = new String(s);
+	out.format = (...args) => formatString(s, ...args);
+	return out;
+};
+String.prototype.format = function(...args) { return formatString(this, ...args); };
+const baseclass = { extend: (o) => o };
+const netUtils = new Function('baseclass', '_', netUtilsCode)(baseclass, _);
 
 const nodes = {};
 const captured = [];
 const document = {
 	getElementById: (id) => nodes[id] || null,
+	querySelector: () => null,
 	head: { appendChild: () => {} },
 	createElementNS: () => ({ setAttribute: () => {}, appendChild: () => {} }),
 	createElement: () => ({ setAttribute: () => {}, appendChild: () => {} })
@@ -151,7 +167,7 @@ const form = {
 
 const view = { extend: (o) => o };
 const factory = new Function(
-	'view', 'ui', 'rpc', 'uci', 'form', 'network', 'utils', 'E', '_', 'document', 'window', code
+	'view', 'ui', 'rpc', 'uci', 'form', 'network', 'utils', 'E', '_', 'document', 'window', 'netUtils', code
 );
 
 function payload(age) {
@@ -164,6 +180,7 @@ function payload(age) {
 		detected_bind_ip: '192.168.2.1', detected_downstream_lan_subnet: '192.168.3.0/24',
 		detected_downstream_lan_gateway: '192.168.3.1', detected_downstream_wan_ip: '203.0.113.10',
 		detected_upstream_wan_if: 'pppoe-wan',
+		detected_upstream_wan_logical: 'wan', upstream_wan_resolved: 'pppoe-wan', upstream_wan_match: 1,
 		iface_exists: 1, bind_ip_configured: 1, gateway_reachable: 1, upnpc_readable: 1,
 		upnpc_mapping_count: 15, wan_ip_reachable: 1, upstream_wan_exists: 1,
 		default_route_on_bind: 0, bad_forwarding: 0, gateway_set: 0, gateway_value: '',
@@ -186,7 +203,7 @@ async function scenario(name, cache, expectCalls, expectShown) {
 	captured.length = 0;
 	checkNetworkResult = payload(0);
 
-	const viewObj = factory(view, ui, rpc, uci, form, network, utils, E, _, document, window);
+	const viewObj = factory(view, ui, rpc, uci, form, network, utils, E, _, document, window, netUtils);
 	const loaded = await viewObj.load.call(viewObj);
 	loaded.network = cache;
 	await viewObj.render.call(viewObj, loaded);
@@ -211,7 +228,7 @@ async function manualDetectScenario() {
 	checkNetworkResult = payload(0);
 	checkNetworkResult.iface_exists = 0; /* 手动检测后要能看到变化 */
 
-	const viewObj = factory(view, ui, rpc, uci, form, network, utils, E, _, document, window);
+	const viewObj = factory(view, ui, rpc, uci, form, network, utils, E, _, document, window, netUtils);
 	const loaded = await viewObj.load.call(viewObj);
 	loaded.network = payload(2); /* 2 秒前刚测过，自动检测会被跳过 */
 	await viewObj.render.call(viewObj, loaded);
@@ -233,6 +250,77 @@ async function manualDetectScenario() {
 	return pass;
 }
 
+/* 上游 WAN 不一致：状态区显示徽标告警 + 按钮只把建议值回填表单，不自动保存/应用 */
+async function upstreamMismatchScenario() {
+	calls.checkNetwork = 0;
+	for (const k of Object.keys(nodes))
+		delete nodes[k];
+	captured.length = 0;
+	uciStore.upnp_nat_relay.main.upstream_wan_if = 'eth0';
+	const data = payload(5);
+	data.upstream_wan_if = 'eth0';
+	data.upstream_wan_resolved = 'eth0';
+	data.upstream_wan_match = 0;
+	data.detected_upstream_wan_if = 'pppoe-wan';
+	data.detected_upstream_wan_logical = 'wan';
+	checkNetworkResult = data;
+	let clickFn = null;
+	nodes['ubr-net-status-fix_upstream_btn'] = {
+		setAttribute: () => {},
+		getAttribute: () => null,
+		addEventListener: (ev, fn) => { if (ev === 'click')
+			clickFn = fn; }
+	};
+	const viewObj = factory(view, ui, rpc, uci, form, network, utils, E, _, document, window, netUtils);
+	const loaded = await viewObj.load.call(viewObj);
+	loaded.network = data;
+	await viewObj.render.call(viewObj, loaded);
+	await wait(50);
+	const html = String(nodes['ubr-net-status-upstream_wan'].innerHTML);
+	const text = statusText('upstream_wan');
+	const hasBadge = /class="label warning"/.test(html);
+	const hasHint = text.indexOf('Public port forwarding will not reach the downstream router') >= 0;
+	const hasFillOnly = text.indexOf('Only fills the form') >= 0;
+	let clickOk = false;
+	if (typeof clickFn === 'function') {
+		clickFn();
+		clickOk = uciStore.upnp_nat_relay.main.upstream_wan_if === 'wan' && calls.checkNetwork === 0;
+	}
+	const pass = calls.checkNetwork === 0 && hasBadge && hasHint && hasFillOnly && clickOk;
+	console.log((pass ? 'PASS' : 'FAIL') + ': 上游 WAN 不一致：徽标告警 + 按钮仅回填表单' +
+		'  [calls=' + calls.checkNetwork + ' badge=' + hasBadge + ' hint=' + hasHint + ' fillOnly=' + hasFillOnly + ' click=' + clickOk + ']');
+	uciStore.upnp_nat_relay.main.upstream_wan_if = 'pppoe-wan';
+	return pass;
+}
+
+/* 共享网络辅助模块：逻辑接口优先、设备项标注、地址/子网解析 */
+function netUtilsScenario() {
+	const devices = [
+		{ getName: () => 'eth2', getIPAddrs: () => [ '192.168.3.53/24' ] },
+		{ name: 'pppoe-wan', ipaddrs: [ '222.185.205.29/32' ] },
+		{ name: 'eth1', ipaddrs: [ { address: '192.168.2.1', mask: '24' } ] }
+	];
+	const interfaces = [
+		{ getName: () => 'wan', getL3Device: () => ({ name: 'pppoe-wan' }) },
+		{ name: 'eth2', device: 'eth2' }
+	];
+	const choices = netUtils.buildInterfaceChoices(devices, interfaces);
+	const names = choices.map((c) => c.name).join(',');
+	const labels = choices.map((c) => c.label).join('|');
+	const deviceFlag = choices.filter((c) => c.name === 'eth1')[0];
+	const pass = names === 'wan,eth2,pppoe-wan,eth1' &&
+		labels === 'wan (pppoe-wan)|eth2|pppoe-wan (device)|eth1 (device)' &&
+		!!(deviceFlag && deviceFlag.device) &&
+		netUtils.getDeviceIPv4(choices, 'eth2') === '192.168.3.53' &&
+		netUtils.getDeviceSubnet(choices, 'eth2') === '192.168.3.0/24' &&
+		netUtils.getDeviceIPv4(choices, 'wan') === '222.185.205.29' &&
+		netUtils.getDeviceSubnet(choices, 'eth1') === '192.168.2.0/24' &&
+		netUtils.ipv4SubnetFromCIDR('bad') === '';
+	console.log((pass ? 'PASS' : 'FAIL') + ': net-utils 共享辅助模块' +
+		'  [choices=' + names + ' labels=' + labels + ']');
+	return pass;
+}
+
 (async () => {
 	let all = true;
 
@@ -249,6 +337,8 @@ async function manualDetectScenario() {
 	mismatch.bind_ip = '10.9.9.9';
 	all = await scenario('缓存 5s 但快照对不上配置：仍要检测', mismatch, 1, true) && all;
 	all = await manualDetectScenario() && all;
+	all = await upstreamMismatchScenario() && all;
+	all = netUtilsScenario() && all;
 
 	console.log(all ? 'OK: network auto-detect throttle' : 'FAIL: network auto-detect throttle');
 	process.exit(all ? 0 : 1);

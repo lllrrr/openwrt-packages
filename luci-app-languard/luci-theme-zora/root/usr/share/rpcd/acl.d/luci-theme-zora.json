@@ -28,6 +28,7 @@
 					"schedlist",
 					"feedlist",
 					"wgget",
+					"tunnelsget",
 					"notifyget",
 					"alertcfgget",
 					"dailyreportpreview",
@@ -60,7 +61,9 @@
 					"devapps",
 					"adguardstatus",
 					"feedpresets",
-					"featuresget"
+					"featuresget",
+					"customiconsget",
+					"iconsearch"
 				],
 				"system": [
 					"board",
@@ -79,6 +82,7 @@
 					"trafficreset",
 					"rename",
 					"deviceiconset",
+					"customiconset",
 					"block",
 					"unblock",
 					"unblock_all",

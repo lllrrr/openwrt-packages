@@ -113,9 +113,10 @@ async function capture(page, theme, route, width, height, view) {
 			const overviewControlSection = routeId === 'overview' && main
 				? main.querySelector('.ubr-overview-control-section') : null;
 			const overviewControlHeading = overviewControlSection && overviewControlSection.querySelector('h3');
-			const dependencyHeading = routeId === 'overview' && main
-				? Array.from(main.querySelectorAll('.cbi-section h3')).map(el => el.textContent.trim()).find(text => text === 'Dependency Status' || text === '依赖状态') || null
-				: null;
+			const overviewEnvDisclosure = routeId === 'overview' && main
+				? main.querySelector('details.ubr-disclosure') : null;
+			const overviewEnvSummary = overviewEnvDisclosure && overviewEnvDisclosure.querySelector('summary');
+			const overviewEnvTitle = overviewEnvSummary ? overviewEnvSummary.childNodes[0].textContent.trim() : null;
 			const overviewStatsVisibleTopGap = overviewStatusBanner && overviewFirstStatValue
 				? Math.round(visibleTextRect(overviewFirstStatValue, 'top') - overviewStatusBanner.getBoundingClientRect().bottom) : null;
 			const overviewStatsVisibleBottomGap = overviewLastStatLabel && overviewControlHeading
@@ -148,7 +149,7 @@ async function capture(page, theme, route, width, height, view) {
 			const footerMark = footer && footer.querySelector('.ys-tool-footer-mark');
 			const footerSocial = footer && footer.querySelector('.ys-tool-footer-link.github');
 			const footerLabel = footerSocial && footerSocial.querySelector('.ys-tool-footer-link-label');
-			const footerCssFresh = assets.some(src => src.includes('upnp-nat-relay.css') && src.includes('ui=footer-pm-match-7'));
+			const footerCssFresh = assets.some(src => src.includes('upnp-nat-relay.css') && src.includes('ui=env-disclosure-8'));
 			const footerMarkHeight = footerMark ? footerMark.getBoundingClientRect().height : null;
 			const footerSocialRect = footerSocial && footerSocial.getBoundingClientRect();
 			const footerLabelRect = footerLabel && footerLabel.getBoundingClientRect();
@@ -182,7 +183,7 @@ async function capture(page, theme, route, width, height, view) {
 				footerMatchesPm,
 				tabMenu: { count: links.length, visibleCount: links.filter(x => x.visible).length, links, active },
 				wizardProgressRows,
-				dependencyHeading,
+				overviewEnvTitle,
 				overviewControlGap,
 				overviewBannerText,
 				overviewStatsVisibleTopGap,
@@ -209,7 +210,7 @@ async function capture(page, theme, route, width, height, view) {
 		if (!metrics.footerCssFresh || !metrics.footerMatchesPm) failures.push('footer-not-matched-to-performance-manager');
 		if (metrics.overflow) failures.push('horizontal-overflow');
 		if (metrics.duplicateTableLabels) failures.push('duplicate-mobile-table-labels');
-		if (route && route.id === 'overview' && !metrics.dependencyHeading) failures.push('dependency-status-heading-missing');
+		if (route && route.id === 'overview' && !(metrics.overviewEnvTitle && /^(Environment Detection|环境检测)$/.test(metrics.overviewEnvTitle))) failures.push('env-disclosure-missing');
 		if (route && route.id === 'overview' && /\bnull\b/.test(metrics.overviewBannerText)) failures.push('literal-null-in-overview-banner');
 		if (metrics.truncation.length) failures.push('truncated-non-dropdown-text');
 		if (metrics.darkMode !== theme.dark) failures.push('theme-dark-mode-mismatch');

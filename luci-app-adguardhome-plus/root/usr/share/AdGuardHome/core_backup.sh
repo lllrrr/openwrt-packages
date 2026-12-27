@@ -26,9 +26,9 @@ valid_snapshot_id() {
 
 configured_paths() {
 	workdir="$(uci get AdGuardHome.AdGuardHome.workdir 2>/dev/null)"
-	workdir=${workdir:-/usr/bin/AdGuardHome}
+	workdir=${workdir:-/tmp/adguardhome}
 	configpath="$(uci get AdGuardHome.AdGuardHome.configpath 2>/dev/null)"
-	configpath=${configpath:-/etc/AdGuardHome/AdGuardHome.yaml}
+	configpath=${configpath:-/etc/adguardhome/adguardhome.yaml}
 	case "$configpath" in /*) ;; *) configpath="$workdir/$configpath" ;; esac
 }
 

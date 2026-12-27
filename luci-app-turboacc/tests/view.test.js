@@ -125,6 +125,14 @@ function E(tag, attrs, children) {
 			return true;
 		},
 
+		setAttribute: function(name, value) {
+			this.attrs[name] = String(value);
+		},
+
+		removeAttribute: function(name) {
+			delete this.attrs[name];
+		},
+
 		classList: {
 			contains: function(name) { return hasClass(node, name); },
 			add: function(name) { setClass(node, name, true); },
@@ -368,6 +376,7 @@ ok(/'require turboacc\.utils as utils'/.test(source), 'view shares helpers with 
 ok(!/'require fs'/.test(source), 'view does not touch the filesystem');
 ok(!/luci\.sys|luci\.fs/.test(source), 'view has no Lua-specific APIs');
 ok(!/#[0-9a-fA-F]{3,8}\b/.test(source), 'view keeps colours out of JavaScript');
+ok(source.includes('viewport-fit=cover'), 'view opts into the notch-safe viewport');
 
 /* --- stock OpenWrt: firewall4 flow offloading only ------------------------ */
 
@@ -433,6 +442,46 @@ const nftFullcone = render(stockFeatures,
 const fullconeCell = nftFullcone.page.children[0].children[2].children[1].children[0].children[2].children[1];
 eq(fullconeCell.children, [ 'FULLCONENAT (nftables)' ],
 	'status card understands the runtime full-cone mode names');
+
+/* --- narrow screens: collapsible status heading --------------------------- */
+
+const previousWindow = global.window;
+
+global.window = {
+	matchMedia: function() {
+		return { matches: true, addEventListener: function() {} };
+	}
+};
+
+try {
+	const narrow = render(stockFeatures, stockStatus, 'flow_offloading');
+	const narrowCard = narrow.page.children[0].children[2];
+	const narrowHeading = narrowCard.children[0];
+
+	ok(hasClass(narrowCard, 'is-collapsed'), 'narrow viewport folds the status card');
+	eq(narrowHeading.attrs.role, 'button', 'narrow status heading becomes a toggle');
+	eq(narrowHeading.attrs['aria-expanded'], 'false', 'collapsed status announces its state');
+
+	narrowHeading.dispatchEvent({ type: 'click' });
+	ok(!hasClass(narrowCard, 'is-collapsed'), 'tapping the heading expands the status card');
+	eq(narrowHeading.attrs['aria-expanded'], 'true', 'expanded status announces its state');
+
+	let prevented = false;
+
+	narrowHeading.dispatchEvent({
+		type: 'keydown',
+		key: 'Enter',
+		preventDefault: function() { prevented = true; }
+	});
+	ok(hasClass(narrowCard, 'is-collapsed'), 'Enter toggles the status card');
+	ok(prevented, 'activating the heading prevents the default key action');
+}
+finally {
+	if (previousWindow === undefined)
+		delete global.window;
+	else
+		global.window = previousWindow;
+}
 
 /* --- Save & Apply re-renders the map without dropping the status card ----- */
 
@@ -598,5 +647,15 @@ ok(!/^\s*body\s*\{/m.test(css), 'stylesheet does not restyle the page body');
 ok(!/\bbackground-color\s*:/.test(css), 'stylesheet leaves page backgrounds to the theme');
 ok(/\.turboacc-page \.cbi-section\.turboacc-sparse\s*\{/.test(css),
 	'stylesheet pads sections that have no sub-options');
+ok(/\.turboacc-status\.is-collapsed\s*>\s*\.turboacc-status-table/.test(css),
+	'stylesheet folds the status table when collapsed');
+ok(/body:has\(\.turboacc-page\) \.cbi-page-actions/.test(css),
+	'stylesheet stacks the footer actions only on this page');
+ok(/body:has\(\.turboacc-page\) #modal_overlay \.modal/.test(css),
+	'stylesheet turns dialogs into bottom sheets on this page');
+ok(/env\(safe-area-inset-bottom/.test(css),
+	'stylesheet reserves the bottom safe area for notched screens');
+ok(/\.turboacc-page \.cbi-value-field/.test(css),
+	'stylesheet stacks form labels and fields on narrow screens');
 
 summary('view.test.js');
