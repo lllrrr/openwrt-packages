@@ -83,7 +83,22 @@ function fmtBytesCompact(n) {
 	return (i === 0 ? n.toFixed(0) : n.toFixed(1)) + u[i];
 }
 
-function fmtDirTip(up, dn) {
+function readAppQuad(obj) {
+	if (!obj || typeof obj !== 'object') return null;
+	var dd = Math.max(0, Number(obj.dd_bytes != null ? obj.dd_bytes : (obj.dd || 0)) || 0);
+	var pd = Math.max(0, Number(obj.pd_bytes != null ? obj.pd_bytes : (obj.pd || 0)) || 0);
+	var du = Math.max(0, Number(obj.du_bytes != null ? obj.du_bytes : (obj.du || 0)) || 0);
+	var pu = Math.max(0, Number(obj.pu_bytes != null ? obj.pu_bytes : (obj.pu || 0)) || 0);
+	var sum = dd + pd + du + pu;
+	return sum > 0 ? { dd: dd, pd: pd, du: du, pu: pu, sum: sum } : null;
+}
+
+function fmtDirTip(up, dn, quad) {
+	var q = readAppQuad(quad);
+	if (q) {
+		return Ltxt('直连', 'Direct') + ' ↓ ' + fmtBytes(q.dd) + ' / ↑ ' + fmtBytes(q.du) + ' · ' +
+			Ltxt('代理', 'Proxy') + ' ↓ ' + fmtBytes(q.pd) + ' / ↑ ' + fmtBytes(q.pu);
+	}
 	up = Math.max(0, Number(up) || 0);
 	dn = Math.max(0, Number(dn) || 0);
 	if (up + dn <= 0) return '';
@@ -99,23 +114,92 @@ function fmtDirCompact(up, dn, wide, sep) {
 	return '<span class="zora-dir-dn">&darr;&nbsp;' + esc(fn(dn)) + '</span>' + mid + '<span class="zora-dir-up">&uarr;&nbsp;' + esc(fn(up)) + '</span>';
 }
 
-function calcAppBarPcts(pct, up, dn) {
+function buildLiveRatePillHtml(upBps, dnBps) {
+	var ub = Number(upBps) || 0, db = Number(dnBps) || 0;
+	if (ub + db <= 0) return '';
+	return '<span class="zora-lf-rate tabular" data-tip="' + esc(Ltxt('实时速率: ↓ ' + fmtRate(db) + ' · ↑ ' + fmtRate(ub), 'Live: ↓ ' + fmtRate(db) + ' · ↑ ' + fmtRate(ub))) + '">' +
+		(db > 0 ? '<span class="zora-dir-dn">&darr; ' + esc(fmtRate(db)) + '</span>' : '') +
+		(ub > 0 ? '<span class="zora-dir-up">&uarr; ' + esc(fmtRate(ub)) + '</span>' : '') +
+	'</span>';
+}
+
+function setInspMetaWithRate(metaParts, upBps, dnBps, tipText) {
+	var metaEl = dom.byId('zora-insp-meta'), rateEl = dom.byId('zora-insp-rate');
+	if (metaEl) {
+		setTextIf(metaEl, metaParts.join(' · '));
+		var tip = tipText ? String(tipText) : '';
+		if (tip) {
+			if (metaEl.getAttribute('data-tip') !== tip) metaEl.setAttribute('data-tip', tip);
+		} else if (metaEl.hasAttribute('data-tip')) {
+			metaEl.removeAttribute('data-tip');
+		}
+	}
+	if (rateEl) {
+		var rateHtml = buildLiveRatePillHtml(upBps, dnBps);
+		if (rateEl._zoraRateHtml !== rateHtml) {
+			rateEl.innerHTML = rateHtml;
+			rateEl._zoraRateHtml = rateHtml;
+		}
+	}
+}
+
+function calcAppBarPcts(pct, up, dn, quad) {
 	pct = Math.max(0, Math.min(100, Number(pct) || 0));
+	var q = readAppQuad(quad);
+	if (q && pct > 0) {
+		var vals = [q.dd, q.pd, q.du, q.pu], active = [], i;
+		for (i = 0; i < 4; i++) if (vals[i] > 0) active.push(i);
+		var ws = [0, 0, 0, 0];
+		if (active.length === 1) {
+			ws[active[0]] = Number(pct.toFixed(2));
+		} else {
+			var minSeg = Math.min(1.2, (pct / active.length) * 0.35), deficit = 0, slack = 0, maxIdx = active[0];
+			for (i = 0; i < active.length; i++) {
+				var idx = active[i], raw = (vals[idx] / q.sum) * pct;
+				if (raw < minSeg) { ws[idx] = minSeg; deficit += (minSeg - raw); }
+				else { ws[idx] = raw; slack += (raw - minSeg); }
+				if (vals[idx] > vals[maxIdx]) maxIdx = idx;
+			}
+			if (deficit > 0 && slack > 0) {
+				for (i = 0; i < active.length; i++) {
+					var j = active[i];
+					if (ws[j] > minSeg) ws[j] -= deficit * ((ws[j] - minSeg) / slack);
+				}
+			}
+			var rSum = 0;
+			for (i = 0; i < 4; i++) { ws[i] = ws[i] > 0 ? Number(ws[i].toFixed(2)) : 0; rSum += ws[i]; }
+			var diff = Number((pct - rSum).toFixed(2));
+			if (diff !== 0 && ws[maxIdx] + diff > 0) ws[maxIdx] = Number((ws[maxIdx] + diff).toFixed(2));
+		}
+		return {
+			mode: 'quad', dual: true, split: active.length > 1, pct: pct,
+			ddPct: ws[0], pdPct: ws[1], duPct: ws[2], puPct: ws[3],
+			dnPct: Number((ws[0] + ws[1]).toFixed(2)), upPct: Number((ws[2] + ws[3]).toFixed(2))
+		};
+	}
 	up = Math.max(0, Number(up) || 0);
 	dn = Math.max(0, Number(dn) || 0);
 	var sum = up + dn;
-	if (sum <= 0) return { dual: false, split: false, pct: pct, dnPct: 0, upPct: 0 };
-	if (dn <= 0) return { dual: true, split: false, pct: pct, dnPct: 0, upPct: pct };
-	if (up <= 0) return { dual: true, split: false, pct: pct, dnPct: pct, upPct: 0 };
+	if (sum <= 0) return { mode: 'legacy', dual: false, split: false, pct: pct, ddPct: 0, pdPct: 0, duPct: 0, puPct: 0, dnPct: 0, upPct: 0 };
+	if (dn <= 0) return { mode: 'dual', dual: true, split: false, pct: pct, ddPct: 0, pdPct: 0, duPct: 0, puPct: 0, dnPct: 0, upPct: pct };
+	if (up <= 0) return { mode: 'dual', dual: true, split: false, pct: pct, ddPct: 0, pdPct: 0, duPct: 0, puPct: 0, dnPct: pct, upPct: 0 };
 	var dnW = (dn / sum) * pct, upW = pct - dnW;
-	var minSeg = Math.min(1.5, pct * 0.25);
-	if (dnW < minSeg) { dnW = minSeg; upW = Math.max(0, pct - dnW); }
-	else if (upW < minSeg) { upW = minSeg; dnW = Math.max(0, pct - upW); }
-	return { dual: true, split: true, pct: pct, dnPct: Number(dnW.toFixed(2)), upPct: Number(upW.toFixed(2)) };
+	var minDual = Math.min(1.5, pct * 0.25);
+	if (dnW < minDual) { dnW = minDual; upW = Math.max(0, pct - dnW); }
+	else if (upW < minDual) { upW = minDual; dnW = Math.max(0, pct - upW); }
+	return { mode: 'dual', dual: true, split: true, pct: pct, ddPct: 0, pdPct: 0, duPct: 0, puPct: 0, dnPct: Number(dnW.toFixed(2)), upPct: Number(upW.toFixed(2)) };
 }
 
-function buildAppBarHtml(pct, up, dn, legacyBg) {
-	var b = calcAppBarPcts(pct, up, dn);
+function buildAppBarHtml(pct, up, dn, legacyBg, quad) {
+	var b = calcAppBarPcts(pct, up, dn, quad);
+	if (b.mode === 'quad') {
+		var tip4 = fmtDirTip(up, dn, quad), segs4 = '';
+		if (b.ddPct > 0) segs4 += '<div class="zora-app-fill is-dd" style="width:' + b.ddPct + '%"></div>';
+		if (b.pdPct > 0) segs4 += '<div class="zora-app-fill is-pd" style="width:' + b.pdPct + '%"></div>';
+		if (b.duPct > 0) segs4 += '<div class="zora-app-fill is-du" style="width:' + b.duPct + '%"></div>';
+		if (b.puPct > 0) segs4 += '<div class="zora-app-fill is-pu" style="width:' + b.puPct + '%"></div>';
+		return '<div class="zora-app-track is-quad' + (b.split ? ' is-split' : '') + '"' + (tip4 ? (' title="' + esc(tip4) + '"') : '') + '>' + segs4 + '</div>';
+	}
 	if (!b.dual) {
 		return '<div class="zora-app-track"><div class="zora-app-fill" style="width:' + b.pct + '%;background:' + (legacyBg || 'var(--accent)') + '"></div></div>';
 	}
@@ -367,7 +451,11 @@ return view.extend({
 	handleReset: null,
 
 	load: function() {
-		var route = parseRoute(window.location.hash), self = this;
+		var route = parseRoute(window.location.hash), self = this, savedEpSort = 'active';
+		try {
+			var _epS = localStorage.getItem('zora_ep_sort');
+			if (_epS === 'active' || _epS === 'bytes' || _epS === 'time') savedEpSort = _epS;
+		} catch (_) {}
 		Object.assign(this, {
 			surface: route.surface, editMode: route.edit, settingsSection: route.section,
 			pollSec: zrpc.getPollIntervalSec(), pollTick: 0, livePaused: false,
@@ -378,7 +466,9 @@ return view.extend({
 			trendMode: '4way', trendSelectedIdx: null, _trendState: null, trendDrawerIdx: null, trendDrawerSort: 'total', _trendDrawerData: null,
 			appsRange: 'today', appsViewMode: 'app', _inspStack: [], activeDrawerIp: null, activeDrawerMac: null,
 			_inspTab: 'overview', _inspAppTab: 'devices', _inspDevAppSchedOpen: false, _inspAppsRange: 'today', _inspAppsMetric: 'bytes',
-			_inspAppsToken: 0, _inspEpToken: 0, _tweens: {}, _cardObserver: null, _uptimeBaseSec: null, _uptimeSyncedAt: 0, _uptimeTimer: null,
+			_inspAppsToken: 0, _inspEpToken: 0, _inspEpRefresh: null, _inspEpBusy: false, _inspEpSort: savedEpSort,
+			_inspDevFlowsToken: 0, _inspDevFlowsRefresh: null, _inspDevFlowsBusy: false, _inspDevFlowsExpanded: false,
+			_tweens: {}, _cardObserver: null, _uptimeBaseSec: null, _uptimeSyncedAt: 0, _uptimeTimer: null,
 			dash: {}, trafficClients: {}, trafficTrend: {}, health: {}, selfcheck: {}, devInv: [], devInvByMac: {}, devInvByIp: {},
 			appStats: {}, qosRules: [], logEntries: [], ingressRadar: {}, eventsTab: null, _eventsTabPicked: false,
 			tagData: {}, flowsData: {}, capabilities: {}, appList: [], updateInfo: null, _updateCheckScheduled: false, _wallpaperLoaded: false,
@@ -1422,7 +1512,8 @@ return view.extend({
 			if (this.isWidgetVisible('qos')) this.updateQosCard();
 			if (this.zwidgets) this.zwidgets.updateAll();
 		}
-		if (this.activeDrawerIp || this.activeDrawerMac) this.refreshOpenInspectorValues();
+		if (this.zwidgets && typeof this.zwidgets.tickLiveFlows === 'function') this.zwidgets.tickLiveFlows(didSlow);
+		if (this.activeDrawerIp || this.activeDrawerMac || this._inspEpRefresh) this.refreshOpenInspectorValues();
 	},
 
 	updateWidget: function(id) {
@@ -1557,8 +1648,8 @@ return view.extend({
 					(honkOn ? (' · ' + esc(T('common.proxy')) + ' ↓ <span class="tabular" data-sp="pd-bps"></span> ↑ <span class="tabular" data-sp="pu-bps"></span>') : '') +
 					' · CT <span class="tabular" data-sp="ct"></span> / <span data-sp="ct-max"></span></span></div>' +
 					'<div class="split-track"><div class="split-seg is-dd" data-sp="seg-dd" style="width:0%"></div><div class="split-seg is-du" data-sp="seg-du" style="width:0%"></div><div class="split-seg is-pd" data-sp="seg-pd" style="width:0%"></div><div class="split-seg is-pu" data-sp="seg-pu" style="width:0%"></div></div>' +
-					'<div class="split-metrics tabular"><div class="split-metric-group"><span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-down)"></span>' + esc(T('common.direct')) + ' ↓ <span class="tabular" data-sp="dd-b"></span> ↑ <span class="tabular" data-sp="du-b"></span></span>' +
-					(honkOn ? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-down)"></span>' + esc(T('common.proxy')) + ' ↓ <span class="tabular" data-sp="pd-b"></span> ↑ <span class="tabular" data-sp="pu-b"></span></span>' : '') + '</div></div>';
+					'<div class="split-metrics tabular"><div class="split-metric-group"><span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-down)"></span>' + esc(T('common.direct')) + ' ↓ <span class="tabular" data-sp="dd-b"></span> <span class="split-legend-dot" style="background:var(--direct-up);margin-left:3px"></span>↑ <span class="tabular" data-sp="du-b"></span></span>' +
+					(honkOn ? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-down)"></span>' + esc(T('common.proxy')) + ' ↓ <span class="tabular" data-sp="pd-b"></span> <span class="split-legend-dot" style="background:var(--proxy-up);margin-left:3px"></span>↑ <span class="tabular" data-sp="pu-b"></span></span>' : '') + '</div></div>';
 				splitEl.setAttribute('data-split-sig', splitSig);
 				var qSp = function(k) { return splitEl.querySelector('[data-sp="' + k + '"]'); };
 				splitEl._refs = {
@@ -1689,7 +1780,7 @@ return view.extend({
 			'<div class="client-bar-zone client-mid"><div class="client-bar-top"><div class="luminous-track" aria-hidden="true"><div class="luminous-fill" style="width:0%"><span class="seg-dd" style="width:0%;display:none"></span><span class="seg-du" style="width:0%;display:none"></span><span class="seg-pd" style="width:0%;display:none"></span><span class="seg-pu" style="width:0%;display:none"></span></div></div></div>' +
 			'<div class="client-split-meta tabular"><span class="client-split-item" data-cl="dir-item"><span class="split-dot is-dir"></span><span class="client-split-k" data-cl="dir-k"></span> <strong class="tabular" data-cl="dir-v"></strong><span class="client-split-sub tabular" data-cl="dir-sub"></span></span>' +
 			'<span class="client-split-item" data-cl="prx-item"><span class="split-dot is-prx"></span><span class="client-split-k" data-cl="prx-k"></span> <strong class="tabular" data-cl="prx-v"></strong><span class="client-split-sub tabular" data-cl="prx-sub"></span></span></div></div>' +
-			'<div class="client-metrics tabular"><div class="client-rate tabular"><span class="client-state-dot is-idle" aria-hidden="true"></span><span class="client-rate-live" style="display:none">↓ <span class="tabular" data-cl="r-dn"></span> · ↑ <span class="tabular" data-cl="r-up"></span></span><span class="is-idle" data-cl="r-state"></span></div>' +
+			'<div class="client-metrics tabular"><div class="client-rate tabular"><span class="client-state-dot is-idle" aria-hidden="true"></span><span class="client-rate-live" style="display:none"><span class="zora-dir-dn">↓ <span class="tabular" data-cl="r-dn"></span></span> <span class="zora-dir-sep" aria-hidden="true">·</span> <span class="zora-dir-up">↑ <span class="tabular" data-cl="r-up"></span></span></span><span class="is-idle" data-cl="r-state"></span></div>' +
 			'<div class="client-total tabular"><span data-cl="tot-txt"></span><span class="client-chevron" aria-hidden="true">' + SVG_CHEVRON_RIGHT + '</span></div></div>';
 		var qC = function(k) { return el.querySelector('[data-cl="' + k + '"]'); }, idWrap = el.querySelector('.client-id');
 		el._refs = {
@@ -2181,20 +2272,23 @@ return view.extend({
 			});
 			var devSig = 'device:' + lang + ':' + devEntries.map(function(ent) {
 				var d = ent.d, apSig = ent.topApps.map(function(ap) { return [ap.app || ap.name || '', ap.class || '', Number(ap.bytes || 0)].join(','); }).join(';');
-				return [d.ip || '', d.mac || '', ent.dispName, d.vendor || '', ent.iconKey, Number(d.bytes || 0), Number(d.up_bytes || 0), Number(d.dn_bytes || 0), apSig].join('\x1f');
+				return [d.ip || '', d.mac || '', ent.dispName, d.vendor || '', ent.iconKey, Number(d.bytes || 0), Number(d.up_bytes || 0), Number(d.dn_bytes || 0), Number(d.dd_bytes || 0), Number(d.du_bytes || 0), Number(d.pd_bytes || 0), Number(d.pu_bytes || 0), apSig].join('\x1f');
 			}).join('\x1e');
 			if (box._lastAppsDevSig === devSig && box.firstElementChild) return;
 
 			var prevDevScroll = box.scrollTop, maxDevBytes = Math.max(1, topDevs[0].bytes || 1);
 			box.innerHTML = hRow('zora-app-list', devEntries.map(function(ent) {
 				var d = ent.d, dispName = ent.dispName, subIp = (d.ip && dispName !== d.ip) ? d.ip : '', pct = Math.max(4, Math.round((d.bytes || 0) * 100 / maxDevBytes));
-				var dUp = Number(d.up_bytes || 0), dDn = Number(d.dn_bytes || 0), dDirHtml = fmtDirCompact(dUp, dDn), dDirTip = fmtDirTip(dUp, dDn);
+				var dQ = readAppQuad(d);
+				var dUp = Number(d.up_bytes || 0) || (dQ ? (dQ.du + dQ.pu) : 0);
+				var dDn = Number(d.dn_bytes || 0) || (dQ ? (dQ.dd + dQ.pd) : 0);
+				var dDirHtml = fmtDirCompact(dUp, dDn), dDirTip = fmtDirTip(dUp, dDn, d);
 				return hRow('zora-apps-dev-card', [
 					hRow('zora-app-row', [
 						zicons.deviceBadgeHTML(ent.devInfo, 30),
 						hRow('zora-app-mid', [
 							'<div class="zora-app-top"><span class="zora-app-name">' + esc(dispName) + '</span>' + (subIp ? '<span class="zora-apps-sub mono">' + esc(subIp) + '</span>' : '') + '<span class="zora-app-bytes mono tabular">' + fmtBytes(d.bytes || 0) + '</span></div>',
-							buildAppBarHtml(pct, dUp, dDn, 'var(--accent)'),
+							buildAppBarHtml(pct, dUp, dDn, 'var(--accent)', d),
 							dDirHtml ? ('<div class="zora-app-dir mono tabular"' + (dDirTip ? (' title="' + esc(dDirTip) + '"') : '') + '>' + dDirHtml + '</div>') : ''
 						])
 					]),
@@ -2248,7 +2342,10 @@ return view.extend({
 		for (var idx = 0; idx < top.length; idx++) {
 			var a = top[idx], key = topKeys[idx], dispName = formatAppName(a.name) || a.name;
 			var barColor = proxySet[a.name] ? 'var(--proxy-down)' : 'var(--accent)', pct = Math.max(4, Math.round((a.bytes || 0) * 100 / maxBytes));
-			var aUp = Number(a.up_bytes || 0), aDn = Number(a.dn_bytes || 0), barPcts = calcAppBarPcts(pct, aUp, aDn);
+			var aQ = readAppQuad(a);
+			var aUp = Number(a.up_bytes || 0) || (aQ ? (aQ.du + aQ.pu) : 0);
+			var aDn = Number(a.dn_bytes || 0) || (aQ ? (aQ.dd + aQ.pd) : 0);
+			var barPcts = calcAppBarPcts(pct, aUp, aDn, a);
 			var dscpTag = dscpByApp[a.name] || '', appDevs = asArr(perApp[a.name]), el = nodeByKey[key];
 			if (!el) {
 				el = document.createElement('div');
@@ -2256,10 +2353,10 @@ return view.extend({
 				el.innerHTML =
 					'<div class="zora-app-row is-clickable" role="button" tabindex="0"><span class="zora-ico-badge" aria-hidden="true"></span>' +
 					'<div class="zora-app-mid"><div class="zora-app-top"><span class="zora-app-name"></span><span class="badge-pill mono" data-app="dscp" style="display:none"></span><span class="zora-apps-sub tabular" data-app="sub" style="display:none"></span><span class="zora-app-bytes mono tabular"></span><span class="zora-app-chev">' + SVG_CHEVRON_RIGHT + '</span></div>' +
-					'<div class="zora-app-track"><div class="zora-app-fill" data-app="fill-dn" style="width:0%"></div><div class="zora-app-fill is-up" data-app="fill-up" style="width:0%;display:none"></div></div>' +
+					'<div class="zora-app-track"><div class="zora-app-fill" data-app="fill-dd" style="width:0%"></div><div class="zora-app-fill is-pd" data-app="fill-pd" style="width:0%;display:none"></div><div class="zora-app-fill is-du" data-app="fill-du" style="width:0%;display:none"></div><div class="zora-app-fill is-pu" data-app="fill-pu" style="width:0%;display:none"></div></div>' +
 					'<div class="zora-app-dir mono tabular" data-app="dir" style="display:none"></div></div></div>';
 				var rowEl = el.firstElementChild;
-				el._refs = { rowEl: rowEl, badgeEl: rowEl.firstElementChild, badgeSig: '', dirSig: '', nameEl: el.querySelector('.zora-app-name'), dscpEl: el.querySelector('[data-app="dscp"]'), subEl: el.querySelector('[data-app="sub"]'), bytesEl: el.querySelector('.zora-app-bytes'), trackEl: el.querySelector('.zora-app-track'), fillDnEl: el.querySelector('[data-app="fill-dn"]'), fillUpEl: el.querySelector('[data-app="fill-up"]'), dirEl: el.querySelector('[data-app="dir"]') };
+				el._refs = { rowEl: rowEl, badgeEl: rowEl.firstElementChild, badgeSig: '', dirSig: '', nameEl: el.querySelector('.zora-app-name'), dscpEl: el.querySelector('[data-app="dscp"]'), subEl: el.querySelector('[data-app="sub"]'), bytesEl: el.querySelector('.zora-app-bytes'), trackEl: el.querySelector('.zora-app-track'), fillDdEl: el.querySelector('[data-app="fill-dd"]'), fillPdEl: el.querySelector('[data-app="fill-pd"]'), fillDuEl: el.querySelector('[data-app="fill-du"]'), fillPuEl: el.querySelector('[data-app="fill-pu"]'), dirEl: el.querySelector('[data-app="dir"]') };
 			}
 			var ar = el._refs;
 			setAttrIf(ar.rowEl, 'data-open-app', a.name || ''); setAttrIf(ar.rowEl, 'data-open-app-class', a.class || '');
@@ -2275,38 +2372,75 @@ return view.extend({
 			if (appDevs.length) { setStyleIf(ar.subEl, 'display', ''); setTextIf(ar.subEl, T('apps.dev_count', { n: appDevs.length })); }
 			else setStyleIf(ar.subEl, 'display', 'none');
 			tweenNum(this._tweens, 'app-b:' + key, ar.bytesEl, Number(a.bytes) || 0, fmtBytes, 240);
-			if (barPcts.dual) {
+			if (barPcts.mode === 'quad') {
+				var aDirTip4 = fmtDirTip(aUp, aDn, a), aDirHtml4 = fmtDirCompact(aUp, aDn);
+				setClassIf(ar.trackEl, 'zora-app-track is-quad' + (barPcts.split ? ' is-split' : ''));
+				setTitleIf(ar.trackEl, aDirTip4);
+				var qSegs = [
+					[ar.fillDdEl, 'is-dd', barPcts.ddPct],
+					[ar.fillPdEl, 'is-pd', barPcts.pdPct],
+					[ar.fillDuEl, 'is-du', barPcts.duPct],
+					[ar.fillPuEl, 'is-pu', barPcts.puPct]
+				];
+				var firstVis = -1, lastVis = -1, qi;
+				for (qi = 0; qi < 4; qi++) {
+					if (qSegs[qi][2] > 0) { if (firstVis < 0) firstVis = qi; lastVis = qi; }
+				}
+				for (qi = 0; qi < 4; qi++) {
+					var sEl = qSegs[qi][0], sCls = qSegs[qi][1], sW = qSegs[qi][2];
+					if (sW > 0) {
+						setClassIf(sEl, 'zora-app-fill ' + sCls + (barPcts.split && qi === firstVis ? ' is-first' : '') + (barPcts.split && qi === lastVis ? ' is-last' : ''));
+						setStyleIf(sEl, 'display', '');
+						setStyleIf(sEl, 'background', '');
+						setStyleIf(sEl, 'width', sW + '%');
+					} else {
+						setClassIf(sEl, 'zora-app-fill ' + sCls);
+						setStyleIf(sEl, 'display', 'none');
+						setStyleIf(sEl, 'width', '0%');
+					}
+				}
+				setStyleIf(ar.dirEl, 'display', '');
+				setTitleIf(ar.dirEl, aDirTip4);
+				if (ar.dirSig !== aDirHtml4) { ar.dirSig = aDirHtml4; ar.dirEl.innerHTML = aDirHtml4; }
+			} else if (barPcts.dual) {
 				var aDirTip = fmtDirTip(aUp, aDn), aDirHtml = fmtDirCompact(aUp, aDn);
 				setClassIf(ar.trackEl, 'zora-app-track is-dual' + (barPcts.split ? ' is-split' : ''));
 				setTitleIf(ar.trackEl, aDirTip);
 				if (barPcts.dnPct > 0) {
-					setClassIf(ar.fillDnEl, 'zora-app-fill is-dn');
-					setStyleIf(ar.fillDnEl, 'display', '');
-					setStyleIf(ar.fillDnEl, 'background', '');
-					setStyleIf(ar.fillDnEl, 'width', barPcts.dnPct + '%');
+					setClassIf(ar.fillDdEl, 'zora-app-fill is-dn' + (barPcts.split ? ' is-first' : ''));
+					setStyleIf(ar.fillDdEl, 'display', '');
+					setStyleIf(ar.fillDdEl, 'background', '');
+					setStyleIf(ar.fillDdEl, 'width', barPcts.dnPct + '%');
 				} else {
-					setStyleIf(ar.fillDnEl, 'display', 'none');
-					setStyleIf(ar.fillDnEl, 'width', '0%');
+					setClassIf(ar.fillDdEl, 'zora-app-fill is-dn');
+					setStyleIf(ar.fillDdEl, 'display', 'none');
+					setStyleIf(ar.fillDdEl, 'width', '0%');
 				}
 				if (barPcts.upPct > 0) {
-					setStyleIf(ar.fillUpEl, 'display', '');
-					setStyleIf(ar.fillUpEl, 'width', barPcts.upPct + '%');
+					setClassIf(ar.fillPdEl, 'zora-app-fill is-up' + (barPcts.split ? ' is-last' : ''));
+					setStyleIf(ar.fillPdEl, 'display', '');
+					setStyleIf(ar.fillPdEl, 'background', '');
+					setStyleIf(ar.fillPdEl, 'width', barPcts.upPct + '%');
 				} else {
-					setStyleIf(ar.fillUpEl, 'display', 'none');
-					setStyleIf(ar.fillUpEl, 'width', '0%');
+					setClassIf(ar.fillPdEl, 'zora-app-fill is-up');
+					setStyleIf(ar.fillPdEl, 'display', 'none');
+					setStyleIf(ar.fillPdEl, 'width', '0%');
 				}
+				setStyleIf(ar.fillDuEl, 'display', 'none'); setStyleIf(ar.fillDuEl, 'width', '0%');
+				setStyleIf(ar.fillPuEl, 'display', 'none'); setStyleIf(ar.fillPuEl, 'width', '0%');
 				setStyleIf(ar.dirEl, 'display', '');
 				setTitleIf(ar.dirEl, aDirTip);
 				if (ar.dirSig !== aDirHtml) { ar.dirSig = aDirHtml; ar.dirEl.innerHTML = aDirHtml; }
 			} else {
 				setClassIf(ar.trackEl, 'zora-app-track');
 				setTitleIf(ar.trackEl, '');
-				setClassIf(ar.fillDnEl, 'zora-app-fill');
-				setStyleIf(ar.fillDnEl, 'display', '');
-				setStyleIf(ar.fillDnEl, 'background', barColor);
-				setStyleIf(ar.fillDnEl, 'width', pct + '%');
-				setStyleIf(ar.fillUpEl, 'display', 'none');
-				setStyleIf(ar.fillUpEl, 'width', '0%');
+				setClassIf(ar.fillDdEl, 'zora-app-fill');
+				setStyleIf(ar.fillDdEl, 'display', '');
+				setStyleIf(ar.fillDdEl, 'background', barColor);
+				setStyleIf(ar.fillDdEl, 'width', pct + '%');
+				setStyleIf(ar.fillPdEl, 'display', 'none'); setStyleIf(ar.fillPdEl, 'width', '0%');
+				setStyleIf(ar.fillDuEl, 'display', 'none'); setStyleIf(ar.fillDuEl, 'width', '0%');
+				setStyleIf(ar.fillPuEl, 'display', 'none'); setStyleIf(ar.fillPuEl, 'width', '0%');
 				setStyleIf(ar.dirEl, 'display', 'none');
 			}
 			if (el.parentNode !== listEl) {
@@ -2528,7 +2662,10 @@ return view.extend({
 						backBtn,
 						E('button', { 'type': 'button', 'class': 'zora-insp-icon-btn', 'id': 'zora-insp-icon-btn', 'title': T('icon.change'), 'aria-label': T('icon.change'), 'aria-expanded': 'false', 'aria-haspopup': 'true', 'click': function(ev) { ev.stopPropagation(); self.toggleIconPicker(); } }),
 						E('div', { 'class': 'zora-insp-head-text' }, [
-							E('div', { 'class': 'zora-overlay-title', 'id': 'zora-insp-name' }, '-'),
+							E('div', { 'class': 'zora-insp-title-live' }, [
+								E('div', { 'class': 'zora-overlay-title', 'id': 'zora-insp-name' }, '-'),
+								E('span', { 'class': 'zora-insp-rate-slot', 'id': 'zora-insp-rate' })
+							]),
 							E('div', { 'class': 'zora-overlay-sub mono', 'id': 'zora-insp-meta' }, '-')
 						])
 					]),
@@ -2634,7 +2771,7 @@ return view.extend({
 		if (this.isWidgetVisible('clients')) this.updateClientsWidget(false);
 		if (this.isWidgetVisible('device_timeline') && this.zdevtimeline) this.zdevtimeline.render();
 		if (this.isWidgetVisible('apps')) this.updateAppsCard();
-		if (this.isWidgetVisible('live_flows') && this.zwidgets && typeof this.zwidgets.renderLiveFlows === 'function') this.zwidgets.renderLiveFlows();
+		if (this.isWidgetVisible('live_flows') && this.zwidgets && typeof this.zwidgets.refreshLiveFlows === 'function') this.zwidgets.refreshLiveFlows(true);
 	},
 
 	applyDeviceIcon: function(mac, key) {
@@ -2771,7 +2908,13 @@ return view.extend({
 		if (!entry) return;
 		this.closeIconPicker();
 		this._inspHistToken = (this._inspHistToken || 0) + 1; this._inspAppsToken = (this._inspAppsToken || 0) + 1; this._inspEpToken = (this._inspEpToken || 0) + 1;
+		this._inspEpRefresh = null; this._inspEpBusy = false;
+		this._inspDevFlowsToken = (this._inspDevFlowsToken || 0) + 1;
+		this._inspDevFlowsRefresh = null; this._inspDevFlowsBusy = false; this._inspDevFlowsExpanded = false;
 		this.syncInspectorBackBtn();
+		var rateEl = dom.byId('zora-insp-rate'), metaEl = dom.byId('zora-insp-meta');
+		if (rateEl) { rateEl.innerHTML = ''; rateEl._zoraRateHtml = ''; }
+		if (metaEl && metaEl.hasAttribute('data-tip')) metaEl.removeAttribute('data-tip');
 		if (entry.kind === 'app') this.renderAppInspector(entry);
 		else if (entry.kind === 'devapp') this.renderDevAppInspector(entry);
 		else this.renderDeviceInspector(entry);
@@ -2804,10 +2947,11 @@ return view.extend({
 			], { role: 'tablist' }) +
 			'<div id="zora-insp-pane-overview" class="zora-insp-pane' + (activeTab === 'overview' ? '' : ' is-hidden') + '">' +
 				'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;" class="tabular">' +
-					'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-dn" style="font-size:16px;">↓ ' + fmtRate(dev.dn_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">' + Ltxt('实时下行 · 累计 ', 'Live Dn · Total ') + fmtBytes(dev.dn) + '</span></div>' +
-					'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-up" style="font-size:16px;">↑ ' + fmtRate(dev.up_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">' + Ltxt('实时上行 · 累计 ', 'Live Up · Total ') + fmtBytes(dev.up) + '</span></div>' +
+					'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-dn" class="zora-dir-dn" style="font-size:16px;">↓ ' + fmtRate(dev.dn_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">' + Ltxt('实时下行 · 累计 ', 'Live Dn · Total ') + fmtBytes(dev.dn) + '</span></div>' +
+					'<div class="switch-row" style="flex-direction:column;align-items:flex-start;"><strong id="zora-insp-up" class="zora-dir-up" style="font-size:16px;">↑ ' + fmtRate(dev.up_bps) + '</strong><span style="font-size:11px;color:var(--ink-muted);">' + Ltxt('实时上行 · 累计 ', 'Live Up · Total ') + fmtBytes(dev.up) + '</span></div>' +
 				'</div>' +
 				'<div class="switch-row"><div class="switch-info"><span class="switch-title">' + Ltxt('分流流量分布', 'Traffic Split') + '</span><span class="switch-desc mono">' + T('common.direct') + ' ' + fmtBytes(dev.direct) + ' · ' + T('common.proxy') + ' ' + fmtBytes(dev.proxy) + '</span></div><span class="badge-pill is-accent" id="zora-insp-conns">CT ' + dev.conns + '</span></div>' +
+				(dev.ip ? ('<section class="zora-df-wrap" id="zora-insp-liveflows" aria-label="' + esc(Ltxt('活跃连接', 'Active Connections')) + '"></section>') : '') +
 				'<section class="zora-dh-wrap" id="zora-insp-history" aria-label="' + esc(Ltxt('流量时光轴', 'Traffic Timeline')) + '"></section>' +
 				(dev.mac ? ('<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:8px;"><span class="switch-title">' + Ltxt('设备备注名称', 'Client Alias') + '</span><div class="zora-inline-form"><input type="text" class="zora-input" id="zora-insp-rename-inp" value="' + esc(dev.rawHost || '') + '" placeholder="' + esc(dev.vendor ? (Ltxt('输入设备名称 (厂商: ', 'Client name (Vendor: ') + dev.vendor + ')') : Ltxt('输入设备名称，留空清除', 'Enter alias (blank to clear)')) + '"><button type="button" class="btn-tactile" id="zora-insp-rename-btn">' + Ltxt('改名', 'Rename') + '</button></div></div>') : '') +
 				(dev.ip ? (
@@ -2835,6 +2979,7 @@ return view.extend({
 
 		var histEl = dom.byId('zora-insp-history');
 		if (histEl) this.mountInspectorHistory(histEl, dev, histToken);
+		if (dev.ip) this.mountDeviceInspectorFlows(dev);
 		if (activeTab === 'apps' && paneApps) { this._inspAppsLoaded = true; this.mountInspectorApps(paneApps, dev, appsToken); }
 
 		var renameBtn = dom.byId('zora-insp-rename-btn'), renameInp = dom.byId('zora-insp-rename-inp');
@@ -3080,7 +3225,9 @@ return view.extend({
 					? hBadge((blkActive ? T('da.sched_blocking') : T('da.sched_waiting')) + ' ' + fmtScheduleRange(schedObj), (blkActive ? 'is-danger' : 'is-warn') + ' tabular', { title: fmtScheduleDays(schedObj.days) })
 					: hBadge(T('da.blocked'), 'is-danger')) : '';
 				var editorHtml = isEditorOpen ? buildSchedEditorHtml({ isBlk: isBlk, isSched: isSched, schedObj: schedObj, panelApp: a.name, saveApp: a.name }) : '';
-				var aUp = Number(a.up_bytes || 0), aDn = Number(a.dn_bytes || 0), aDirHtml = fmtDirCompact(aUp, aDn), aDirTip = fmtDirTip(aUp, aDn);
+				var aQ = readAppQuad(a);
+				var aUp = Number(a.up_bytes || 0) || (aQ ? (aQ.du + aQ.pu) : 0), aDn = Number(a.dn_bytes || 0) || (aQ ? (aQ.dd + aQ.pd) : 0);
+				var aDirHtml = fmtDirCompact(aUp, aDn), aDirTip = fmtDirTip(aUp, aDn, a);
 				return hRow('zora-da-item', [
 					hRow('zora-da-row is-clickable' + rowTone, [
 						zicons.appBadgeHTML(a.name, a.class || '', 20, 'is-sm'),
@@ -3203,9 +3350,14 @@ return view.extend({
 			});
 		});
 
-		var loadData = function() {
+		var loadData = function(silent) {
+			self._inspEpBusy = true;
 			zrpc.callAppEndpoints(appName, '', '').then(function(res) {
-				if (self._inspEpToken !== token || !document.body.contains(body)) return;
+				if (self._inspEpToken !== token) return;
+				self._inspEpBusy = false;
+				if (!document.body.contains(body)) return;
+				if (silent && self.drawerEl && self.drawerEl.querySelector('.zora-ep-row:hover, .zora-app-dev-card:hover')) return;
+				var drawerSc = self.drawerEl ? self.drawerEl.scrollTop : 0, bodySc = body.scrollTop;
 				res = res || {};
 				var resolvedApp = res.app || appName, resolvedCls = res.app_class || appClass || '';
 				entry.appClass = resolvedCls;
@@ -3218,12 +3370,14 @@ return view.extend({
 				var totDn = Number(res.total_dn_bytes != null ? res.total_dn_bytes : (res.dn_bytes || 0)) || 0;
 				if (totUp + totDn <= 0 && devs.length) devs.forEach(function(d) { totUp += Number(d.up_bytes || 0); totDn += Number(d.dn_bytes || 0); });
 				if (totUp + totDn <= 0 && cachedApp) { totUp = Number(cachedApp.up_bytes || 0); totDn = Number(cachedApp.dn_bytes || 0); }
+				var appUpBps = Number(res.up_bps || 0), appDnBps = Number(res.dn_bps || 0);
+				if (appUpBps + appDnBps <= 0 && devs.length) devs.forEach(function(d) { appUpBps += Number(d.up_bps || 0); appDnBps += Number(d.dn_bps || 0); });
+				if (appUpBps + appDnBps <= 0 && eps.length) eps.forEach(function(ep) { appUpBps += Number(ep.up_bps || 0); appDnBps += Number(ep.dn_bps || 0); });
 				if (resolvedCls) metaParts.push(resolvedCls);
 				metaParts.push(fmtBytes(totalBytes));
-				if (totUp + totDn > 0) metaParts.push('↓ ' + fmtBytes(totDn) + ' / ↑ ' + fmtBytes(totUp));
 				if (dirB > 0 || prxB > 0) metaParts.push(T('ep.direct') + ' ' + fmtBytes(dirB) + ' / ' + T('ep.proxy') + ' ' + fmtBytes(prxB));
 				metaParts.push(T('apps.dev_count', { n: devs.length }));
-				setTextIf(dom.byId('zora-insp-meta'), metaParts.join(' · '));
+				setInspMetaWithRate(metaParts, appUpBps, appDnBps, fmtDirTip(totUp, totDn, res));
 				setTextIf(dom.byId('zora-app-tab-devices'), T('ep.tab_devices') + (devs.length ? (' (' + devs.length + ')') : ''));
 				setTextIf(dom.byId('zora-app-tab-endpoints'), T('ep.tab_endpoints') + (eps.length ? (' (' + eps.length + ')') : ''));
 
@@ -3238,22 +3392,38 @@ return view.extend({
 							var info = self.devInfoFor(d), dn = zrpc.stripEmoji(info.name || d.name) || d.ip || d.mac || '-';
 							var pct = Math.max(4, Math.round((Number(d.bytes || 0) * 100) / maxDevB)), share = Math.round((Number(d.bytes || 0) * 100) / denom);
 							var epCnt = Number(d.endpoints_count || 0), lastStr = fmtHHMM(d.last_ts), subParts = [];
-							var dUp = Number(d.up_bytes || 0), dDn = Number(d.dn_bytes || 0), dDirHtml = fmtDirCompact(dUp, dDn, true), dDirTip = fmtDirTip(dUp, dDn);
+							var dQ = readAppQuad(d);
+							var dUp = Number(d.up_bytes || 0) || (dQ ? (dQ.du + dQ.pu) : 0), dDn = Number(d.dn_bytes || 0) || (dQ ? (dQ.dd + dQ.pd) : 0);
+							var dDirTip = fmtDirTip(dUp, dDn, d), dTipAttr = dDirTip ? (' data-tip="' + esc(dDirTip) + '"') : '';
+							var dDirText = (dUp + dDn > 0) ? ('&darr;&nbsp;' + esc(fmtBytesCompact(dDn)) + ' &uarr;&nbsp;' + esc(fmtBytesCompact(dUp))) : '';
+							var dLiveHtml = buildLiveRatePillHtml(d.up_bps, d.dn_bps), dHasLive = !!dLiveHtml;
+							var dBytesLbl = fmtBytes(d.bytes || 0) + ' · ' + share + '%';
 							if (d.ip && dn !== d.ip) subParts.push(d.ip);
 							if (epCnt > 0) subParts.push(T('ep.ep_count', { n: epCnt }));
 							if (lastStr) subParts.push(lastStr);
+							var devSubHtml = subParts.length ? ('<div class="zora-app-dev-sub mono tabular">' + esc(subParts.join(' · ')) + '</div>') : '';
+							var devBotParts = [];
+							if (dHasLive) {
+								devBotParts.push('<span class="zora-ep-tot tabular"' + dTipAttr + '>' + esc(dBytesLbl) + '</span>');
+								if (dDirText) devBotParts.push('<span class="zora-ep-dir-muted tabular"' + dTipAttr + '>(' + dDirText + ')</span>');
+							} else if (dDirText) {
+								devBotParts.push('<span class="zora-ep-dir-muted tabular"' + dTipAttr + '>' + dDirText + '</span>');
+							}
+							var devBotHtml = devBotParts.length ? ('<div class="zora-app-dev-bot mono tabular">' + devBotParts.join(' ') + '</div>') : '';
 							return hRow('zora-app-dev-card', hRow('zora-app-dev-row', [
 								zicons.deviceBadgeHTML(info, 30),
 								hRow('zora-app-dev-mid', [
 									hRow('zora-app-dev-top', [
-										d.active ? '<span class="zora-ep-live-dot" title="' + esc(T('ep.live')) + '"></span>' : '',
+										(d.active || dHasLive) ? '<span class="zora-ep-live-dot" title="' + esc(T('ep.live')) + '"></span>' : '',
 										'<span class="zora-app-dev-name">' + esc(dn) + '</span>',
-										'<span class="zora-app-dev-bytes mono tabular">' + fmtBytes(d.bytes || 0) + ' · ' + share + '%</span>',
-										'<span class="zora-app-chev">' + SVG_CHEVRON_RIGHT + '</span>'
+										hRow('zora-app-dev-top-r', [
+											dHasLive ? dLiveHtml : ('<span class="zora-app-dev-bytes mono tabular"' + dTipAttr + '>' + esc(dBytesLbl) + '</span>'),
+											'<span class="zora-app-chev">' + SVG_CHEVRON_RIGHT + '</span>'
+										])
 									]),
-									subParts.length ? '<div class="zora-app-dev-sub mono tabular">' + esc(subParts.join(' · ')) + '</div>' : '',
-									buildAppBarHtml(pct, dUp, dDn, 'var(--accent)'),
-									dDirHtml ? ('<div class="zora-app-dir mono tabular"' + (dDirTip ? (' title="' + esc(dDirTip) + '"') : '') + '>' + dDirHtml + '</div>') : ''
+									devSubHtml,
+									buildAppBarHtml(pct, dUp, dDn, 'var(--accent)', d),
+									devBotHtml
 								])
 							]), { role: 'button', tabindex: '0', 'data-app-dev-idx': idx });
 						}));
@@ -3268,15 +3438,19 @@ return view.extend({
 						});
 					}
 				}
-				if (paneEp) self.renderEndpointsSection(paneEp, res, { mode: 'app', app: resolvedApp, onRefresh: loadData });
+				if (paneEp) self.renderEndpointsSection(paneEp, res, { mode: 'app', app: resolvedApp, onRefresh: function() { loadData(false); } });
+				if (silent) { body.scrollTop = bodySc; if (self.drawerEl) self.drawerEl.scrollTop = drawerSc; }
 			}).catch(function() {
-				if (self._inspEpToken !== token || !document.body.contains(body)) return;
+				if (self._inspEpToken !== token) return;
+				self._inspEpBusy = false;
+				if (silent || !document.body.contains(body)) return;
 				var errHtml = hEmpty(T('ep.load_failed'), 'zora-dh-empty');
 				if (paneDevs) paneDevs.innerHTML = errHtml;
 				if (paneEp) paneEp.innerHTML = errHtml;
 			});
 		};
-		loadData();
+		this._inspEpRefresh = function() { loadData(true); };
+		loadData(false);
 	},
 
 	renderDevAppInspector: function(entry) {
@@ -3363,10 +3537,19 @@ return view.extend({
 			});
 		};
 
-		loadData = function(doneCb) {
+		loadData = function(doneCb, silent) {
+			self._inspEpBusy = true;
 			zrpc.callAppEndpoints(appName, dev.ip || '', dev.mac || '').then(function(res) {
-				if (self._inspEpToken !== token || !document.body.contains(body)) return;
+				if (self._inspEpToken !== token) return;
+				self._inspEpBusy = false;
+				if (!document.body.contains(body)) return;
+				if (silent && self.drawerEl && self.drawerEl.querySelector('.zora-ep-row:hover, .zora-app-dev-card:hover')) {
+					if (typeof doneCb === 'function') doneCb();
+					return;
+				}
+				var drawerSc = self.drawerEl ? self.drawerEl.scrollTop : 0, bodySc = body.scrollTop;
 				res = res || {};
+				var prevIp = resolvedIp;
 				resolvedApp = res.app || appName;
 				if (res.ip) resolvedIp = res.ip;
 				var resolvedCls = res.app_class || appClass || '';
@@ -3375,11 +3558,12 @@ return view.extend({
 				var totUp = Number(res.total_up_bytes != null ? res.total_up_bytes : (res.up_bytes || 0)) || 0;
 				var totDn = Number(res.total_dn_bytes != null ? res.total_dn_bytes : (res.dn_bytes || 0)) || 0;
 				if (totUp + totDn <= 0 && eps.length) eps.forEach(function(ep) { totUp += Number(ep.up_bytes || 0); totDn += Number(ep.dn_bytes || 0); });
+				var daUpBps = Number(res.up_bps || 0), daDnBps = Number(res.dn_bps || 0);
+				if (daUpBps + daDnBps <= 0 && eps.length) eps.forEach(function(ep) { daUpBps += Number(ep.up_bps || 0); daDnBps += Number(ep.dn_bps || 0); });
 				var mParts = [devTitle];
 				if (resolvedIp) mParts.push(resolvedIp);
 				if (totB > 0) mParts.push(fmtBytes(totB));
-				if (totUp + totDn > 0) mParts.push('↓ ' + fmtBytes(totDn) + ' / ↑ ' + fmtBytes(totUp));
-				setTextIf(dom.byId('zora-insp-meta'), mParts.join(' · '));
+				setInspMetaWithRate(mParts, daUpBps, daDnBps, fmtDirTip(totUp, totDn, res));
 				setTextIf(dom.byId('zora-devapp-tot'), fmtBytes(totB));
 				setTextIf(dom.byId('zora-devapp-dir'), fmtBytes(dirB));
 				setTextIf(dom.byId('zora-devapp-prx'), fmtBytes(prxB));
@@ -3388,7 +3572,7 @@ return view.extend({
 				if (dirSplitEl) {
 					if (totUp + totDn > 0) {
 						setStyleIf(dirSplitEl, 'display', '');
-						setTitleIf(dirSplitEl, fmtDirTip(totUp, totDn));
+						setTitleIf(dirSplitEl, fmtDirTip(totUp, totDn, res));
 						dirSplitEl.innerHTML = fmtDirCompact(totUp, totDn);
 					} else {
 						setStyleIf(dirSplitEl, 'display', 'none');
@@ -3396,25 +3580,69 @@ return view.extend({
 						dirSplitEl.innerHTML = '';
 					}
 				}
-				renderActBar();
-				if (epBox) self.renderEndpointsSection(epBox, res, { mode: 'devapp', app: resolvedApp, onRefresh: loadData });
+				if (!silent || (resolvedIp !== prevIp && !self._inspDevAppSchedOpen)) renderActBar();
+				if (epBox) self.renderEndpointsSection(epBox, res, { mode: 'devapp', app: resolvedApp, onRefresh: function() { loadData(null, false); } });
+				if (silent) { body.scrollTop = bodySc; if (self.drawerEl) self.drawerEl.scrollTop = drawerSc; }
 				if (typeof doneCb === 'function') doneCb();
 			}).catch(function() {
-				if (self._inspEpToken !== token || !document.body.contains(body)) return;
-				if (epBox) epBox.innerHTML = hEmpty(T('ep.load_failed'), 'zora-dh-empty');
+				if (self._inspEpToken !== token) return;
+				self._inspEpBusy = false;
+				if (!silent && document.body.contains(body) && epBox) epBox.innerHTML = hEmpty(T('ep.load_failed'), 'zora-dh-empty');
 				if (typeof doneCb === 'function') doneCb();
 			});
 		};
+		this._inspEpRefresh = function() { loadData(null, true); };
 		renderActBar();
-		loadData();
+		loadData(null, false);
 	},
 
 	renderEndpointsSection: function(container, res, opts) {
 		if (!container) return;
 		var self = this; opts = opts || {};
+		var refWasOpen = !!(container.querySelector('.zora-ep-ref[open]'));
 		var mode = opts.mode || 'devapp', curApp = (res && res.app) || opts.app || '';
 		var endpoints = asArr(res && res.endpoints), sigs = asArr(res && res.sigs), learnedIps = asArr(res && res.learned_ips);
-		var listHtml = !endpoints.length ? hEmpty(T('ep.empty'), 'zora-dh-empty') : hRow('zora-ep-list', endpoints.map(function(ep) {
+		var sortMode = (self._inspEpSort === 'bytes' || self._inspEpSort === 'time') ? self._inspEpSort : 'active';
+		var rateOf = function(x) { return (Number(x && x.up_bps) || 0) + (Number(x && x.dn_bps) || 0); };
+		var sorted = endpoints.slice().sort(function(a, b) {
+			var ra = rateOf(a), rb = rateOf(b);
+			var ba = Number(a && a.bytes) || 0, bb = Number(b && b.bytes) || 0;
+			var ta = Number(a && a.last_ts) || 0, tb = Number(b && b.last_ts) || 0;
+			if (sortMode === 'bytes') {
+				if (bb !== ba) return bb - ba;
+				if (rb !== ra) return rb - ra;
+				return tb - ta;
+			}
+			if (sortMode === 'time') {
+				if (tb !== ta) return tb - ta;
+				if (rb !== ra) return rb - ra;
+				return bb - ba;
+			}
+			if (rb !== ra) return rb - ra;
+			var aa = (a && a.active) ? 1 : 0, ab = (b && b.active) ? 1 : 0;
+			if (ab !== aa) return ab - aa;
+			if (bb !== ba) return bb - ba;
+			return tb - ta;
+		});
+		var activeCnt = 0;
+		for (var ei = 0; ei < sorted.length; ei++) {
+			if ((sorted[ei] && sorted[ei].active) || rateOf(sorted[ei]) > 0) activeCnt++;
+		}
+		var en = isEn();
+		var sortSummary = sorted.length + (en ? ' targets' : ' 个目标') + (activeCnt ? (' · ' + activeCnt + (en ? ' active' : ' 活跃')) : '');
+		var sortOpts = [
+			{ k: 'active', l: Ltxt('活跃', 'Active') },
+			{ k: 'bytes', l: Ltxt('流量', 'Size') },
+			{ k: 'time', l: Ltxt('时间', 'Recent') }
+		];
+		var sortBarHtml = sorted.length ? hRow('zora-ep-sortbar', [
+			'<span class="zora-ep-sort-sum tabular">' + esc(sortSummary) + '</span>',
+			hRow('seg-control zora-mini-seg', sortOpts.map(function(o) {
+				var on = sortMode === o.k;
+				return hBtn('seg-btn' + (on ? ' is-active' : ''), esc(o.l), { role: 'tab', 'aria-selected': String(on), 'data-ep-sort': o.k });
+			}), { role: 'tablist' })
+		]) : '';
+		var listHtml = !sorted.length ? hEmpty(T('ep.empty'), 'zora-dh-empty') : hRow('zora-ep-list', sorted.map(function(ep) {
 			var host = String(ep.host || '').trim(), primary = host || String(ep.key || '').trim() || '-', rawIps = asArr(ep.ips);
 			var dispIps = host ? rawIps.filter(Boolean) : rawIps.filter(function(ip) { return ip && ip !== primary; });
 			var dB = Number(ep.direct_bytes || 0), pB = Number(ep.proxy_bytes || 0), outTip = ep.outbound ? String(ep.outbound) : '';
@@ -3434,11 +3662,22 @@ return view.extend({
 			if (hits > 0) metaItems.push(T('ep.hits', { n: hits }));
 			if (tStr) metaItems.push(tStr);
 			if (mode === 'app' && Number(ep.dev_count || 0) > 1) metaItems.push(T('apps.dev_count', { n: Number(ep.dev_count) }));
-			var epUp = Number(ep.up_bytes || 0), epDn = Number(ep.dn_bytes || 0);
-			var epDirHtml = fmtDirCompact(epUp, epDn), epDirTip = fmtDirTip(epUp, epDn), epSubParts = [];
-			if (epDirHtml) epSubParts.push('<span class="zora-app-dir"' + (epDirTip ? (' title="' + esc(epDirTip) + '"') : '') + '>' + epDirHtml + '</span>');
+			var epQ = readAppQuad(ep);
+			var epUp = Number(ep.up_bytes || 0) || (epQ ? (epQ.du + epQ.pu) : 0), epDn = Number(ep.dn_bytes || 0) || (epQ ? (epQ.dd + epQ.pd) : 0);
+			var epLiveHtml = buildLiveRatePillHtml(ep.up_bps, ep.dn_bps), epHasLive = !!epLiveHtml;
+			var epDirTip = fmtDirTip(epUp, epDn, ep), epTipAttr = epDirTip ? (' data-tip="' + esc(epDirTip) + '"') : '';
+			var epDirText = (epUp + epDn > 0) ? ('&darr;&nbsp;' + esc(fmtBytesCompact(epDn)) + ' &uarr;&nbsp;' + esc(fmtBytesCompact(epUp))) : '';
+			var epSubParts = [];
+			if (epHasLive) {
+				var totFrag = '<span class="zora-ep-tot tabular"' + epTipAttr + '>' + esc(fmtBytes(ep.bytes || 0)) + '</span>';
+				if (epDirText) totFrag += ' <span class="zora-ep-dir-muted tabular"' + epTipAttr + '>(' + epDirText + ')</span>';
+				epSubParts.push('<span class="zora-ep-tot-grp">' + totFrag + '</span>');
+			} else if (epDirText) {
+				epSubParts.push('<span class="zora-ep-dir-muted tabular"' + epTipAttr + '>' + epDirText + '</span>');
+			}
 			if (metaItems.length) epSubParts.push('<span>' + esc(metaItems.join(' · ')) + '</span>');
-			var epSubHtml = epSubParts.length ? ('<div class="zora-ep-sub mono tabular">' + epSubParts.join('<span class="zora-dir-sep">·</span>') + '</div>') : '';
+			var epSubBody = epSubParts.join('<span class="zora-dir-sep">&middot;</span>');
+			var epSubHtml = epSubBody ? ('<div class="zora-ep-sub mono tabular">' + epSubBody + '</div>') : '';
 			var copyTarget = host || rawIps[0] || primary, canDomAct = isDomainHost(host), primaryVal = (primary && primary !== '-') ? primary : '';
 			var epHost = canDomAct ? host : '', epIp = rawIps[0] || (!canDomAct ? primaryVal : ''), canClassify = !!(canDomAct || rawIps.length > 0 || primaryVal);
 			var isUnclassified = !curApp || curApp === '未识别' || curApp === 'Unclassified';
@@ -3448,11 +3687,14 @@ return view.extend({
 				canDomAct ? (hBtn('zora-ep-act-btn is-danger', esc(T('ep.block')), { 'data-ep-block': host, title: T('ep.block') + ' ' + host }) + hBtn('zora-ep-act-btn is-ok', esc(T('ep.allow')), { 'data-ep-allow': host, title: T('dom.allow_title', { domain: host }) })) : '',
 				canClassify ? hBtn('zora-ep-act-btn zora-ep-cls-btn' + (isUnclassified ? '' : ' is-reassign'), esc(clsLbl), { 'data-ep-classify': '1', 'data-ep-host': epHost, 'data-ep-ip': epIp, title: clsTip }) : ''
 			]);
+			var epTopRightHtml = hRow('zora-ep-top-r', epHasLive
+				? [epLiveHtml, modePill]
+				: [modePill, '<span class="zora-ep-bytes mono tabular"' + epTipAttr + '>' + esc(fmtBytes(ep.bytes || 0)) + '</span>']);
 			return hRow('zora-ep-row', [
 				hRow('zora-ep-top', [
-					ep.active ? '<span class="zora-ep-live-dot" title="' + esc(T('ep.live')) + '"></span>' : '',
-					'<div class="zora-ep-target-wrap" style="display:flex;align-items:center;gap:4px;min-width:0;flex:1;"><span class="zora-ep-target mono" style="flex:0 1 auto;" title="' + esc(primary) + '">' + esc(primary) + '</span>' + hBtn('zora-ep-copy-inline', SVG_COPY, { 'data-ep-copy': copyTarget, title: T('ep.copy'), 'aria-label': T('ep.copy') }) + '</div>',
-					modePill, '<span class="zora-ep-bytes mono tabular">' + fmtBytes(ep.bytes || 0) + '</span>'
+					(ep.active || epHasLive) ? '<span class="zora-ep-live-dot" title="' + esc(T('ep.live')) + '"></span>' : '',
+					'<div class="zora-ep-target-wrap"><span class="zora-ep-target mono" title="' + esc(primary) + '">' + esc(primary) + '</span>' + hBtn('zora-ep-copy-inline', SVG_COPY, { 'data-ep-copy': copyTarget, title: T('ep.copy'), 'aria-label': T('ep.copy') }) + '</div>',
+					epTopRightHtml
 				]),
 				hRow('zora-ep-bot', [hRow('zora-ep-meta-wrap', [ipsHtml, epSubHtml]), actsHtml])
 			]);
@@ -3462,9 +3704,21 @@ return view.extend({
 			return arr.length ? hRow('zora-ep-ref-grp', ['<div class="zora-ep-ref-lbl">' + esc(T(lblKey)) + '</div>', hRow('zora-ep-ref-chips', arr.map(function(s) { return hBtn('zora-ep-ref-chip mono', esc(s), { 'data-ep-copy': s, title: T('ep.copy') }); }))]) : '';
 		};
 		var refHtml = (sigs.length || learnedIps.length)
-			? ('<details class="zora-ep-ref"><summary class="zora-ep-ref-sum"><span>' + esc(T('ep.ref_title')) + '</span><span class="zora-ep-ref-cnt mono tabular">(' + esc(sigs.length + ' · ' + learnedIps.length) + ')</span><span class="zora-ep-ref-chev">' + SVG_CHEVRON_RIGHT + '</span></summary>' + hRow('zora-ep-ref-body', [mkRefGrp('ep.ref_sigs', sigs), mkRefGrp('ep.ref_ips', learnedIps)]) + '</details>') : '';
-		container.innerHTML = listHtml + refHtml;
+			? ('<details class="zora-ep-ref"' + (refWasOpen ? ' open' : '') + '><summary class="zora-ep-ref-sum"><span>' + esc(T('ep.ref_title')) + '</span><span class="zora-ep-ref-cnt mono tabular">(' + esc(sigs.length + ' · ' + learnedIps.length) + ')</span><span class="zora-ep-ref-chev">' + SVG_CHEVRON_RIGHT + '</span></summary>' + hRow('zora-ep-ref-body', [mkRefGrp('ep.ref_sigs', sigs), mkRefGrp('ep.ref_ips', learnedIps)]) + '</details>') : '';
+		container.innerHTML = sortBarHtml + listHtml + refHtml;
 
+		container.querySelectorAll('[data-ep-sort]').forEach(function(btn) {
+			btn.addEventListener('click', function(ev) {
+				if (ev) ev.stopPropagation();
+				var k = btn.getAttribute('data-ep-sort');
+				if ((k !== 'active' && k !== 'bytes' && k !== 'time') || k === self._inspEpSort) return;
+				self._inspEpSort = k;
+				try { localStorage.setItem('zora_ep_sort', k); } catch (_) {}
+				var scrollEl = self.drawerEl, prevTop = scrollEl ? scrollEl.scrollTop : 0;
+				self.renderEndpointsSection(container, res, opts);
+				if (scrollEl) scrollEl.scrollTop = prevTop;
+			});
+		});
 		container.querySelectorAll('[data-ep-classify]').forEach(function(btn) {
 			btn.addEventListener('click', function(ev) {
 				if (ev) ev.stopPropagation();
@@ -3495,6 +3749,116 @@ return view.extend({
 		};
 		bindDomBtn('[data-ep-block]', 'data-ep-block', zrpc.callDomainAdd, 'ep.toast_blocked', 'ep.toast_block_failed');
 		bindDomBtn('[data-ep-allow]', 'data-ep-allow', zrpc.callDomainAllow, 'dom.toast_allowed', 'dom.toast_allow_failed');
+	},
+
+	mountDeviceInspectorFlows: function(dev) {
+		var self = this, token = ++this._inspDevFlowsToken, ip = (dev && dev.ip) ? String(dev.ip) : '';
+		var box = dom.byId('zora-insp-liveflows');
+		if (!box || !ip) return;
+		var lastFlows = [];
+
+		var renderFlows = function(flows, isErr) {
+			if (self._inspDevFlowsToken !== token || !document.body.contains(box)) return;
+			flows = asArr(flows);
+			var en = isEn(), expanded = !!self._inspDevFlowsExpanded, activeCnt = 0;
+			for (var i = 0; i < flows.length; i++) {
+				var fi = flows[i];
+				if (((Number(fi && fi.up_bps) || 0) + (Number(fi && fi.dn_bps) || 0)) > 0) activeCnt++;
+			}
+			var sig = (en ? 'en' : 'zh') + '|' + (expanded ? '1' : '0') + '|' + (isErr ? 'E' : 'O') + '|' + flows.map(function(f) {
+				return [f.domain || '', f.dst_ip || '', f.dst_port || 0, f.network || '', f.is_direct ? 1 : 0, f.is_final ? 1 : 0, f.outbound || '', f.node || '', f.app || '', f.bytes || 0, Number(f.up_bps) || 0, Number(f.dn_bps) || 0].join('~');
+			}).join('|');
+			if (box._dfSig === sig) return;
+			box._dfSig = sig;
+
+			var badgeTxt = !flows.length ? '' : (activeCnt > 0
+				? (en ? (activeCnt + ' live · ' + flows.length + ' total') : (activeCnt + ' 实时 · 共 ' + flows.length + ' 条'))
+				: (en ? (flows.length + ' total') : ('共 ' + flows.length + ' 条')));
+			var moreBtn = flows.length > 6
+				? hBtn('zora-df-more', esc(expanded ? Ltxt('收起', 'Show less') : Ltxt('展开全部', 'Show all')), { 'data-df-toggle': '1' })
+				: '';
+			var headHtml = '<div class="zora-df-head">' +
+				'<span class="zora-dh-title">' + esc(Ltxt('活跃连接', 'Active Connections')) + '</span>' +
+				'<div class="zora-df-head-meta">' +
+					(badgeTxt ? ('<span class="zora-df-cnt tabular">' + esc(badgeTxt) + '</span>') : '') +
+					moreBtn +
+				'</div>' +
+			'</div>';
+
+			if (!flows.length) {
+				var emptyTxt = isErr ? Ltxt('连接信息加载失败', 'Failed to load connections') : Ltxt('当前无活跃连接', 'No active connections');
+				box.innerHTML = headHtml + '<div class="zora-df-empty">' + esc(emptyTxt) + '</div>';
+				return;
+			}
+
+			var vis = expanded ? flows : flows.slice(0, 6);
+			var listHtml = '<div class="zora-df-list">' + vis.map(function(f) {
+				var upBps = Number(f.up_bps) || 0, dnBps = Number(f.dn_bps) || 0, liveBps = upBps + dnBps;
+				var domName = String(f.domain || '').trim();
+				var dstAddr = (f.dst_ip || '-') + (f.dst_port ? (':' + f.dst_port) : '');
+				var target = domName || dstAddr;
+				var targetTip = (domName && f.dst_ip) ? (domName + ' (' + dstAddr + ')') : target;
+				var proto = String(f.network || 'tcp').toUpperCase();
+				var routeCls = f.is_final ? 'is-final' : (f.is_direct ? 'is-direct' : 'is-proxy');
+				var routeTxt = f.is_final ? 'Final' : (f.is_direct ? Ltxt('直连', 'Direct') : (zrpc.stripEmoji(f.outbound) || zrpc.stripEmoji(f.node) || Ltxt('代理', 'Proxy')));
+				var rawApp = String(f.app || '').trim();
+				var appTxt = (rawApp && rawApp !== '未识别' && rawApp !== 'Unclassified') ? formatAppName(rawApp) : '';
+				var subParts = [
+					'<span class="mono">' + esc(proto) + '</span>',
+					'<span class="zora-df-route ' + routeCls + '">' + esc(routeTxt) + '</span>'
+				];
+				if (appTxt) subParts.push('<span class="zora-df-app">' + esc(appTxt) + '</span>');
+				subParts.push('<span class="mono tabular">' + esc(fmtBytes(f.bytes || 0)) + '</span>');
+				var rightHtml = liveBps > 0
+					? buildLiveRatePillHtml(upBps, dnBps)
+					: ('<span class="zora-df-idle mono tabular">' + esc(fmtBytesCompact(f.bytes || 0)) + '</span>');
+				return '<div class="zora-df-row' + (liveBps > 0 ? ' is-active-rate' : '') + '">' +
+					'<div class="zora-df-main">' +
+						'<div class="zora-df-target-line">' +
+							(liveBps > 0 ? '<span class="zora-lf-live-dot" aria-hidden="true"></span>' : '') +
+							'<span class="zora-df-target mono" title="' + esc(targetTip) + '">' + esc(target) + '</span>' +
+						'</div>' +
+						'<div class="zora-df-sub tabular">' + subParts.join('<span class="zora-df-sep">·</span>') + '</div>' +
+					'</div>' +
+					'<div class="zora-df-right">' + rightHtml + '</div>' +
+				'</div>';
+			}).join('') + '</div>';
+
+			box.innerHTML = headHtml + listHtml;
+			var tBtn = box.querySelector('[data-df-toggle]');
+			if (tBtn) {
+				tBtn.addEventListener('click', function(ev) {
+					if (ev) ev.stopPropagation();
+					self._inspDevFlowsExpanded = !self._inspDevFlowsExpanded;
+					renderFlows(lastFlows, false);
+				});
+			}
+		};
+
+		var loadDevFlows = function(silent) {
+			if (self._inspDevFlowsToken !== token || !document.body.contains(box)) return;
+			if (self._inspDevFlowsBusy) return;
+			self._inspDevFlowsBusy = true;
+			if (!silent) {
+				box._dfSig = null;
+				box.innerHTML = '<div class="zora-df-head"><span class="zora-dh-title">' + esc(Ltxt('活跃连接', 'Active Connections')) + '</span></div>' + hSkel([74, 58, 82]);
+			}
+			zrpc.callLiveFlows('20', 'all', ip).then(function(res) {
+				if (self._inspDevFlowsToken !== token) return;
+				self._inspDevFlowsBusy = false;
+				if (!document.body.contains(box)) return;
+				lastFlows = asArr(res && res.flows);
+				renderFlows(lastFlows, false);
+			}).catch(function() {
+				if (self._inspDevFlowsToken !== token) return;
+				self._inspDevFlowsBusy = false;
+				if (!document.body.contains(box)) return;
+				if (!silent) renderFlows([], true);
+			});
+		};
+
+		this._inspDevFlowsRefresh = function() { loadDevFlows(true); };
+		loadDevFlows(false);
 	},
 
 	mountInspectorHistory: function(container, dev, token) {
@@ -3666,17 +4030,32 @@ return view.extend({
 
 	refreshOpenInspectorValues: function() {
 		var top = this._currentInspEntry();
-		if (!top || top.kind !== 'device') return;
-		var dev = this.findDevice(this.activeDrawerIp, this.activeDrawerMac);
-		if (!dev) return;
-		setTextIf(dom.byId('zora-insp-dn'), '↓ ' + fmtRate(dev.dn_bps));
-		setTextIf(dom.byId('zora-insp-up'), '↑ ' + fmtRate(dev.up_bps));
-		setTextIf(dom.byId('zora-insp-conns'), 'CT ' + dev.conns);
+		if (!top) return;
+		if (top.kind === 'device') {
+			var dev = this.findDevice(this.activeDrawerIp, this.activeDrawerMac);
+			if (!dev) return;
+			setTextIf(dom.byId('zora-insp-dn'), '↓ ' + fmtRate(dev.dn_bps));
+			setTextIf(dom.byId('zora-insp-up'), '↑ ' + fmtRate(dev.up_bps));
+			setTextIf(dom.byId('zora-insp-conns'), 'CT ' + dev.conns);
+			if (this._inspTab === 'overview' && typeof this._inspDevFlowsRefresh === 'function' && !this._inspDevFlowsBusy && !this.livePaused && !document.hidden && this.drawerEl && this.drawerEl.classList.contains('is-open') && !this.drawerEl.querySelector('.zora-df-row:hover')) {
+				this._inspDevFlowsRefresh();
+			}
+			return;
+		}
+		if (top.kind === 'app' || top.kind === 'devapp') {
+			if (typeof this._inspEpRefresh !== 'function' || this._inspEpBusy) return;
+			if (this.livePaused || document.hidden || !this.drawerEl || !this.drawerEl.classList.contains('is-open')) return;
+			if (this.drawerEl.querySelector('.zora-ep-row:hover, .zora-app-dev-card:hover')) return;
+			this._inspEpRefresh();
+		}
 	},
 
 	closeInspector: function(alsoCloseScrim) {
 		this.closeIconPicker();
 		this._inspHistToken = (this._inspHistToken || 0) + 1; this._inspAppsToken = (this._inspAppsToken || 0) + 1; this._inspEpToken = (this._inspEpToken || 0) + 1;
+		this._inspEpRefresh = null; this._inspEpBusy = false;
+		this._inspDevFlowsToken = (this._inspDevFlowsToken || 0) + 1;
+		this._inspDevFlowsRefresh = null; this._inspDevFlowsBusy = false; this._inspDevFlowsExpanded = false;
 		this._inspStack = []; this._inspDevAppSchedOpen = false; this.activeDrawerIp = null; this.activeDrawerMac = null; this._activeInspDev = null;
 		this.syncInspectorBackBtn();
 		if (this.drawerEl) this.drawerEl.classList.remove('is-open');
@@ -4020,6 +4399,7 @@ return view.extend({
 		var teardown = function() {
 			if (window.ZoraShell && typeof window.ZoraShell.registerCommandProvider === 'function') window.ZoraShell.registerCommandProvider('overview', null);
 			self.stopUptimeTicker(); self.disconnectCardObserver(); cancelAllTweens(self._tweens);
+			if (self.zwidgets && typeof self.zwidgets.destroy === 'function') self.zwidgets.destroy();
 			if (self.zlivechart && self.zlivechart.destroy) self.zlivechart.destroy();
 			if (self.zproxymap && self.zproxymap.destroy) self.zproxymap.destroy();
 			if (self.settingsCtrl && typeof self.settingsCtrl.destroy === 'function') self.settingsCtrl.destroy();

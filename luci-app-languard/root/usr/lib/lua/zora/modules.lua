@@ -913,9 +913,14 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 	limit = math.min(60, math.max(5, tonumber(limit) or 30))
 	filter_mode = H.FLOW_MODES[tostring(filter_mode or "all")] and tostring(filter_mode or "all") or "all"
 	filter_ip = trim(filter_ip or "")
-	local r_ip, prefix = H.get_lan_info(os.time())
+	local now = (D.now_fn and D.now_fn()) or os.time()
+	local r_ip, prefix = H.get_lan_info(now)
 	local dns_ips, dev_by_ip = H.cached_json(PATHS.DNS_IPS, empty_tbl), H.index_devices("ip")
 	local apps_loaded, apps, all_flows, seen_4t = false, nil, {}, {}
+	local rates, rates_ts = nil, 0
+	if D.flow_rates then rates, rates_ts = D.flow_rates() end
+	local rts = tonumber(rates_ts) or 0
+	local rates_fresh = (type(rates) == "table" and rts > 0 and (now - rts) <= 5 and (rts - now) <= 5)
 	local function ensure_apps()
 		if not apps_loaded then apps_loaded, apps = true, H.get_apps() end
 		return apps
@@ -925,11 +930,12 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 		if dom == "" and dip and dip ~= "" and D.ip_alias then dom = D.ip_alias(ensure_apps(), dip) or "" end
 		return dom
 	end
-	local function push_flow(sip, sp, dip, dp, net, dom, ob, node, up, dn, is_dir, is_fin)
+	local function push_flow(sip, sp, dip, dp, net, dom, ob, node, up, dn, is_dir, is_fin, up_bps, dn_bps)
 		local dv = dev_by_ip[sip]
 		all_flows[#all_flows + 1] = {
 			src_ip = sip, src_port = sp, dst_ip = dip, dst_port = dp, network = net, domain = dom,
 			outbound = ob, node = node, up = up, dn = dn, bytes = up + dn,
+			up_bps = tonumber(up_bps) or 0, dn_bps = tonumber(dn_bps) or 0,
 			is_direct = is_dir, is_final = is_fin, kind = is_dir and "direct" or "proxy",
 			app = classify_high(ensure_apps(), net, dp, dip, dom),
 			dev_name = (dv and (dv.host or dv.vendor)) or "",
@@ -938,19 +944,51 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 
 	if caps.proxy_active then
 		local pm = get_proxy()
+		local honk_seen, hs_dt, hs_loaded = nil, nil, false
 		for _, c in ipairs(pm.fetch_connections(pm.detect(false))) do
 			local sip = c.src_ip or ""
 			if sip ~= "" and sip ~= r_ip and sip:sub(1, #prefix) == prefix then
-				local net, sp, dip, dp = c.network or "tcp", c.src_port or 0, c.dst_ip or "", c.dst_port or 0
-				seen_4t[net .. "|" .. sip .. ":" .. tostring(sp) .. ">" .. dip .. ":" .. tostring(dp)] = true
+				local net = string.lower(tostring((c.network and c.network ~= "" and c.network) or "tcp"))
+				local sp, dip, dp = c.src_port or 0, c.dst_ip or "", c.dst_port or 0
+				local k4 = net .. "|" .. sip .. ":" .. tostring(sp) .. ">" .. dip .. ":" .. tostring(dp)
+				seen_4t[k4] = true
+				local ubps, dbps = 0, 0
+				local cid = tostring(c.id or "")
+				if rates_fresh then
+					local r = (cid ~= "" and rates["id:" .. cid]) or rates[k4]
+					if type(r) == "table" then ubps, dbps = tonumber(r.up_bps) or 0, tonumber(r.dn_bps) or 0 end
+				else
+					if not hs_loaded then
+						hs_loaded = true
+						local hs_path = D.HONK_SEEN or "/tmp/zora-honk-seen.json"
+						local st = fs.stat(hs_path)
+						if type(st) == "table" and tonumber(st.mtime) then
+							local age = now - tonumber(st.mtime)
+							if age >= -5 and age <= 60 then
+								hs_dt = math.max(1, math.min(60, age))
+								honk_seen = load_json_map(hs_path, nil_fn)
+							end
+						end
+					end
+					if type(honk_seen) == "table" and hs_dt and cid ~= "" then
+						local old = honk_seen[cid]
+						if type(old) == "table" then
+							local du = (tonumber(c.up or 0) or 0) - (tonumber(old.u) or 0)
+							local dd = (tonumber(c.dn or 0) or 0) - (tonumber(old.d) or 0)
+							if du > 0 then ubps = math.floor(du / hs_dt) end
+							if dd > 0 then dbps = math.floor(dd / hs_dt) end
+						end
+					end
+				end
 				push_flow(sip, sp, dip, dp, net, resolve_dom(c.domain or "", dip), c.outbound or "", c.node or "",
-					c.up or 0, c.dn or 0, c.is_direct and true or false, c.is_final and true or false)
+					c.up or 0, c.dn or 0, c.is_direct and true or false, c.is_final and true or false, ubps, dbps)
 			end
 		end
 	end
 
-	local cf = io.open("/proc/net/nf_conntrack", "r")
+	local cf = io.open(D.NF_CONNTRACK or "/proc/net/nf_conntrack", "r")
 	if cf then
+		local nf_ct, nf_ct_loaded = nil, false
 		for line in cf:lines() do
 			local proto = line:match("^ipv4%s+%d+%s+(%S+)")
 			if proto == "tcp" or proto == "udp" or proto == "icmp" then
@@ -980,8 +1018,34 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 						local k4 = proto .. "|" .. lan_ip .. ":" .. tostring(lport) .. ">" .. rem_ip .. ":" .. tostring(rport)
 						if not seen_4t[k4] then
 							seen_4t[k4] = true
+							local ubps, dbps = 0, 0
+							if rates_fresh then
+								local r = rates[k4]
+								if type(r) == "table" then ubps, dbps = tonumber(r.up_bps) or 0, tonumber(r.dn_bps) or 0 end
+							else
+								if not nf_ct_loaded then
+									nf_ct_loaded = true
+									nf_ct = load_json_map(D.NF_CT or "/tmp/zora-traffic-ct.json", nil_fn)
+								end
+								if type(nf_ct) == "table" then
+									local ct_key = proto .. "|" .. os_ .. ":" .. tostring(sp1) .. ">" .. od_ .. ":" .. tostring(dp1)
+									local old = nf_ct[ct_key]
+									if type(old) == "table" then
+										local old_ts = tonumber(old[3]) or 0
+										local ct_dt = now - old_ts
+										if old_ts > 0 and ct_dt >= 1 and ct_dt <= 60 then
+											local d1 = b1 - (tonumber(old[1]) or 0)
+											local d2 = b2 - (tonumber(old[2]) or 0)
+											local du_ct = is_in and d2 or d1
+											local dd_ct = is_in and d1 or d2
+											if du_ct > 0 then ubps = math.floor(du_ct / ct_dt) end
+											if dd_ct > 0 then dbps = math.floor(dd_ct / ct_dt) end
+										end
+									end
+								end
+							end
 							push_flow(lan_ip, lport, rem_ip, rport, proto, resolve_dom("", rem_ip),
-								"direct", "", is_in and b2 or b1, is_in and b1 or b2, true, false)
+								"direct", "", is_in and b2 or b1, is_in and b1 or b2, true, false, ubps, dbps)
 						end
 					end
 				end
@@ -996,7 +1060,12 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 			or (filter_mode == "direct" and r.is_direct) or (filter_mode == "final" and r.is_final)
 		if pass and (filter_ip == "" or r.src_ip == filter_ip or r.dst_ip == filter_ip) then filtered[#filtered + 1] = r end
 	end
-	table.sort(filtered, function(a, b) return a.bytes > b.bytes end)
+	table.sort(filtered, function(a, b)
+		local ra = (a.up_bps or 0) + (a.dn_bps or 0)
+		local rb = (b.up_bps or 0) + (b.dn_bps or 0)
+		if ra ~= rb then return ra > rb end
+		return a.bytes > b.bytes
+	end)
 	return ok({
 		flows = H.take_n(filtered, limit), mode = caps.proxy_active and "4way" or "direct_only",
 		engine = caps.proxy_engine, engine_label = caps.proxy_label,
@@ -2665,6 +2734,7 @@ function M.storageclean(target, confirm)
 		local st = load_json_map(sp.appstat, empty_tbl)
 		st.apps, st.dev, st.low, st.hist = {}, {}, nil, {} -- preserve proxy ledger fields
 		st.apps_up, st.apps_dn, st.dev_up, st.dev_dn = {}, {}, {}, {}
+		st.apps_4w, st.dev_4w = {}, {}
 		local saved = save_json_map(sp.appstat, st); jsonm.unlock(lk)
 		if not saved then return err("cannot save appstats") end
 		save_json_map(sp.appips, {}); if D.invalidate_idx then pcall(D.invalidate_idx) end

@@ -210,6 +210,36 @@ local function build_ip_mac_lookup()
 	return ip_to_mac, mac_to_ip, dev_by_mac, dev_by_ip
 end
 
+local function add_4w_fields(tbl, dd, du, pd, pu)
+	if dd > 0 then tbl.dd = (tonumber(tbl.dd) or 0) + dd end
+	if du > 0 then tbl.du = (tonumber(tbl.du) or 0) + du end
+	if pd > 0 then tbl.pd = (tonumber(tbl.pd) or 0) + pd end
+	if pu > 0 then tbl.pu = (tonumber(tbl.pu) or 0) + pu end
+end
+
+local function entry_is_proxy(e)
+	local ob, mode = trim(e.outbound), trim(e.mode):lower()
+	local ob_is_proxy = (ob ~= "" and ob:lower() ~= "direct" and ob:lower() ~= "block")
+	return (mode == "proxy") or (mode ~= "direct" and ob_is_proxy), ob, ob_is_proxy
+end
+
+local function split_pair(cur_a, cur_b, target_sum, orig_sum)
+	local sum_ab = cur_a + cur_b
+	if sum_ab <= 0 or target_sum <= 0 then return 0, 0 end
+	local denom = (orig_sum and orig_sum > 0) and orig_sum or sum_ab
+	if sum_ab == denom then
+		local ma = math.min(cur_a, math.floor(cur_a * target_sum / sum_ab))
+		local mb = target_sum - ma
+		if mb > cur_b then mb = cur_b; ma = math.min(cur_a, target_sum - mb) end
+		if mb < 0 then mb = 0 end
+		return ma, mb
+	end
+	local ma = math.min(cur_a, math.floor(cur_a * target_sum / denom))
+	local mb = math.min(cur_b, math.floor(cur_b * target_sum / denom))
+	if ma + mb > target_sum then mb = math.max(0, target_sum - ma) end
+	return ma, mb
+end
+
 local function merge_dev_bucket(dst, src)
 	if type(src) ~= "table" then return end
 	if (dst.ip or "") == "" and type(src.ip) == "string" and src.ip ~= "" then dst.ip = src.ip end
@@ -217,16 +247,20 @@ local function merge_dev_bucket(dst, src)
 	for app, row in pairs(src.apps or {}) do
 		if type(row) == "table" then
 			local ru, rd = tonumber(row.u) or 0, tonumber(row.d) or 0
+			local rdd, rdu = tonumber(row.dd) or 0, tonumber(row.du) or 0
+			local rpd, rpu = tonumber(row.pd) or 0, tonumber(row.pu) or 0
 			local cur = dst.apps[app]
 			if type(cur) ~= "table" then
 				cur = { b = tonumber(row.b) or 0, m = math.min(1440, tonumber(row.m) or 0), last = tonumber(row.last) or 0 }
 				if ru > 0 then cur.u = ru end
 				if rd > 0 then cur.d = rd end
+				add_4w_fields(cur, rdd, rdu, rpd, rpu)
 				dst.apps[app] = cur
 			else
 				cur.b = (tonumber(cur.b) or 0) + (tonumber(row.b) or 0)
 				if ru > 0 then cur.u = (tonumber(cur.u) or 0) + ru end
 				if rd > 0 then cur.d = (tonumber(cur.d) or 0) + rd end
+				add_4w_fields(cur, rdd, rdu, rpd, rpu)
 				cur.m = math.min(1440, (tonumber(cur.m) or 0) + (tonumber(row.m) or 0))
 				cur.last = math.max(tonumber(cur.last) or 0, tonumber(row.last) or 0)
 			end
@@ -239,16 +273,20 @@ local function merge_dev_bucket(dst, src)
 			for app, hrow in pairs(hmap) do
 				if type(hrow) == "table" then
 					local hu, hd = tonumber(hrow.u) or 0, tonumber(hrow.d) or 0
+					local hdd, hdu = tonumber(hrow.dd) or 0, tonumber(hrow.du) or 0
+					local hpd, hpu = tonumber(hrow.pd) or 0, tonumber(hrow.pu) or 0
 					local cur = dst.hours[hh][app]
 					if type(cur) ~= "table" then
 						cur = { b = tonumber(hrow.b) or 0, m = math.min(60, tonumber(hrow.m) or 0) }
 						if hu > 0 then cur.u = hu end
 						if hd > 0 then cur.d = hd end
+						add_4w_fields(cur, hdd, hdu, hpd, hpu)
 						dst.hours[hh][app] = cur
 					else
 						cur.b = (tonumber(cur.b) or 0) + (tonumber(hrow.b) or 0)
 						if hu > 0 then cur.u = (tonumber(cur.u) or 0) + hu end
 						if hd > 0 then cur.d = (tonumber(cur.d) or 0) + hd end
+						add_4w_fields(cur, hdd, hdu, hpd, hpu)
 						cur.m = math.min(60, (tonumber(cur.m) or 0) + (tonumber(hrow.m) or 0))
 					end
 				end
@@ -392,10 +430,14 @@ local function record_dests(now, entries)
 					if h ~= "" and (type(rec.h) ~= "string" or rec.h == "") then rec.h = h end
 					if dst_ip ~= "" then rec.ips = push_mru_ip(rec.ips, dst_ip, MAX_DEST_IPS)
 					elseif type(rec.ips) ~= "table" then rec.ips = {} end
-					local ob, mode = trim(e.outbound), trim(e.mode):lower()
-					local ob_is_proxy = (ob ~= "" and ob:lower() ~= "direct" and ob:lower() ~= "block")
-					local is_proxy = (mode == "proxy") or (mode ~= "direct" and ob_is_proxy)
-					if is_proxy then rec.p = (tonumber(rec.p) or 0) + bytes else rec.d = (tonumber(rec.d) or 0) + bytes end
+					local is_proxy, ob, ob_is_proxy = entry_is_proxy(e)
+					if is_proxy then
+						rec.p = (tonumber(rec.p) or 0) + bytes
+						add_4w_fields(rec, 0, 0, db, ub)
+					else
+						rec.d = (tonumber(rec.d) or 0) + bytes
+						add_4w_fields(rec, db, ub, 0, 0)
+					end
 					if ub > 0 then rec.u = (tonumber(rec.u) or 0) + ub end
 					if db > 0 then rec.dn = (tonumber(rec.dn) or 0) + db end
 					rec.n = (tonumber(rec.n) or 0) + 1
@@ -451,11 +493,16 @@ local function record_batch_unlocked(now, entries)
 					if type(drec.apps) ~= "table" then drec.apps = {} end
 					if type(drec.hours) ~= "table" then drec.hours = {} end
 
+					local is_proxy = entry_is_proxy(e)
+					local e_dd, e_du = is_proxy and 0 or db, is_proxy and 0 or ub
+					local e_pd, e_pu = is_proxy and db or 0, is_proxy and ub or 0
+
 					local arow = drec.apps[app]
 					if type(arow) ~= "table" then arow = { b = 0, m = 0, last = 0 }; drec.apps[app] = arow end
 					arow.b = (tonumber(arow.b) or 0) + bytes
 					if ub > 0 then arow.u = (tonumber(arow.u) or 0) + ub end
 					if db > 0 then arow.d = (tonumber(arow.d) or 0) + db end
+					add_4w_fields(arow, e_dd, e_du, e_pd, e_pu)
 					if now > (tonumber(arow.last) or 0) then arow.last = now end
 
 					local hmap = drec.hours[hh]; if type(hmap) ~= "table" then hmap = {}; drec.hours[hh] = hmap end
@@ -463,6 +510,7 @@ local function record_batch_unlocked(now, entries)
 					hrow.b = (tonumber(hrow.b) or 0) + bytes
 					if ub > 0 then hrow.u = (tonumber(hrow.u) or 0) + ub end
 					if db > 0 then hrow.d = (tonumber(hrow.d) or 0) + db end
+					add_4w_fields(hrow, e_dd, e_du, e_pd, e_pu)
 
 					if not step_back then
 						local mdev = doc._min.devs[dev_key]; if type(mdev) ~= "table" then mdev = {}; doc._min.devs[dev_key] = mdev end
@@ -538,14 +586,16 @@ function M.reclassify_dest(target_app, host, ip)
 	if tapp == "" or (nhost == "" and not ip_match) then
 		return {
 			moved = 0, bytes = 0, up_bytes = 0, dn_bytes = 0,
-			by_src = {}, by_src_up = {}, by_src_dn = {},
-			by_dev = {}, by_dev_up = {}, by_dev_dn = {},
+			dd_bytes = 0, du_bytes = 0, pd_bytes = 0, pu_bytes = 0,
+			by_src = {}, by_src_up = {}, by_src_dn = {}, by_src_4w = {},
+			by_dev = {}, by_dev_up = {}, by_dev_dn = {}, by_dev_4w = {},
 		}
 	end
 
 	local j, moved_cnt, total_moved_bytes, total_moved_up, total_moved_dn = jm(), 0, 0, 0, 0
-	local moved_by_src, moved_by_src_up, moved_by_src_dn = {}, {}, {}
-	local moved_by_dev, moved_by_dev_up, moved_by_dev_dn, ddoc_day = {}, {}, {}, ""
+	local total_moved_dd, total_moved_du, total_moved_pd, total_moved_pu = 0, 0, 0, 0
+	local moved_by_src, moved_by_src_up, moved_by_src_dn, moved_by_src_4w = {}, {}, {}, {}
+	local moved_by_dev, moved_by_dev_up, moved_by_dev_dn, moved_by_dev_4w, ddoc_day = {}, {}, {}, {}, ""
 	local function host_matches(rec_h)
 		if nhost == "" or type(rec_h) ~= "string" or rec_h == "" then return false end
 		local h = trim(rec_h):lower():gsub("%.+$", "")
@@ -579,6 +629,8 @@ function M.reclassify_dest(target_app, host, ip)
 						local src_app, key, rec = mv.src_app, mv.key, mv.rec
 						local db, pb = tonumber(rec.d) or 0, tonumber(rec.p) or 0
 						local ub, dnb = tonumber(rec.u) or 0, tonumber(rec.dn) or 0
+						local rdd, rdu = tonumber(rec.dd) or 0, tonumber(rec.du) or 0
+						local rpd, rpu = tonumber(rec.pd) or 0, tonumber(rec.pu) or 0
 						local mb, cur = db + pb, dst_ep[key]
 						if type(cur) ~= "table" then
 							local nr = {
@@ -589,11 +641,13 @@ function M.reclassify_dest(target_app, host, ip)
 							}
 							if ub > 0 then nr.u = ub end
 							if dnb > 0 then nr.dn = dnb end
+							add_4w_fields(nr, rdd, rdu, rpd, rpu)
 							dst_ep[key] = nr
 						else
 							cur.d, cur.p = (tonumber(cur.d) or 0) + db, (tonumber(cur.p) or 0) + pb
 							if ub > 0 then cur.u = (tonumber(cur.u) or 0) + ub end
 							if dnb > 0 then cur.dn = (tonumber(cur.dn) or 0) + dnb end
+							add_4w_fields(cur, rdd, rdu, rpd, rpu)
 							cur.n = (tonumber(cur.n) or 0) + (tonumber(rec.n) or 0)
 							cur.t = math.max(tonumber(cur.t) or 0, tonumber(rec.t) or 0)
 							if (type(cur.h) ~= "string" or cur.h == "") and type(rec.h) == "string" and rec.h ~= "" then cur.h = rec.h end
@@ -603,6 +657,8 @@ function M.reclassify_dest(target_app, host, ip)
 						amap[src_app][key] = nil; touched_src[src_app] = true
 						moved_cnt = moved_cnt + 1; total_moved_bytes = total_moved_bytes + mb
 						total_moved_up, total_moved_dn = total_moved_up + ub, total_moved_dn + dnb
+						total_moved_dd, total_moved_du = total_moved_dd + rdd, total_moved_du + rdu
+						total_moved_pd, total_moved_pu = total_moved_pd + rpd, total_moved_pu + rpu
 						moved_by_src[src_app] = (moved_by_src[src_app] or 0) + mb
 						moved_by_dev[dev_ip] = moved_by_dev[dev_ip] or {}
 						moved_by_dev[dev_ip][src_app] = (moved_by_dev[dev_ip][src_app] or 0) + mb
@@ -615,6 +671,16 @@ function M.reclassify_dest(target_app, host, ip)
 							moved_by_src_dn[src_app] = (moved_by_src_dn[src_app] or 0) + dnb
 							moved_by_dev_dn[dev_ip] = moved_by_dev_dn[dev_ip] or {}
 							moved_by_dev_dn[dev_ip][src_app] = (moved_by_dev_dn[dev_ip][src_app] or 0) + dnb
+						end
+						if rdd > 0 or rdu > 0 or rpd > 0 or rpu > 0 then
+							local s4 = moved_by_src_4w[src_app]
+							if not s4 then moved_by_src_4w[src_app] = { rdd, rdu, rpd, rpu }
+							else s4[1], s4[2], s4[3], s4[4] = s4[1] + rdd, s4[2] + rdu, s4[3] + rpd, s4[4] + rpu end
+							local d4m = moved_by_dev_4w[dev_ip]
+							if not d4m then d4m = {}; moved_by_dev_4w[dev_ip] = d4m end
+							local d4 = d4m[src_app]
+							if not d4 then d4m[src_app] = { rdd, rdu, rpd, rpu }
+							else d4[1], d4[2], d4[3], d4[4] = d4[1] + rdd, d4[2] + rdu, d4[3] + rpd, d4[4] + rpu end
 						end
 					end
 					for src_app in pairs(touched_src) do
@@ -629,8 +695,9 @@ function M.reclassify_dest(target_app, host, ip)
 	if not ok_d then
 		return {
 			moved = 0, bytes = 0, up_bytes = 0, dn_bytes = 0,
-			by_src = {}, by_src_up = {}, by_src_dn = {},
-			by_dev = {}, by_dev_up = {}, by_dev_dn = {},
+			dd_bytes = 0, du_bytes = 0, pd_bytes = 0, pu_bytes = 0,
+			by_src = {}, by_src_up = {}, by_src_dn = {}, by_src_4w = {},
+			by_dev = {}, by_dev_up = {}, by_dev_dn = {}, by_dev_4w = {},
 			error = tostring(err_d),
 		}
 	end
@@ -679,7 +746,7 @@ function M.reclassify_dest(target_app, host, ip)
 			return best_rec
 		end
 
-		local function shift_hours(drec, src_app, actual, actual_u, actual_d)
+		local function shift_hours(drec, src_app, actual, actual_u, actual_d, actual_4w)
 			if type(drec.hours) ~= "table" or actual <= 0 then return end
 			local hlist, sum_hb = {}, 0
 			for hh, hmap in pairs(drec.hours) do
@@ -690,6 +757,10 @@ function M.reclassify_dest(target_app, host, ip)
 							hh = hh, hmap = hmap, s = hmap[src_app], hb = hb,
 							hu = tonumber(hmap[src_app].u) or 0,
 							hd = tonumber(hmap[src_app].d) or 0,
+							hdd = tonumber(hmap[src_app].dd) or 0,
+							hdu = tonumber(hmap[src_app].du) or 0,
+							hpd = tonumber(hmap[src_app].pd) or 0,
+							hpu = tonumber(hmap[src_app].pu) or 0,
 							move = 0,
 						}
 						sum_hb = sum_hb + hb
@@ -715,13 +786,18 @@ function M.reclassify_dest(target_app, host, ip)
 				end
 			end
 			local au, ad = tonumber(actual_u) or 0, tonumber(actual_d) or 0
+			local a4 = type(actual_4w) == "table" and actual_4w or nil
+			local a_dd, a_du = a4 and (tonumber(a4[1]) or 0) or 0, a4 and (tonumber(a4[2]) or 0) or 0
+			local a_pd, a_pu = a4 and (tonumber(a4[3]) or 0) or 0, a4 and (tonumber(a4[4]) or 0) or 0
 			for i = 1, #hlist do
 				local it = hlist[i]
 				if it.move > 0 then
 					local rem_b, move_m, move_u, move_d = it.hb - it.move, 0, 0, 0
+					local move_dd, move_du, move_pd, move_pu = 0, 0, 0, 0
 					if rem_b <= 0 then
 						move_m = tonumber(it.s.m) or 0
 						move_u, move_d = it.hu, it.hd
+						move_dd, move_du, move_pd, move_pu = it.hdd, it.hdu, it.hpd, it.hpu
 						it.hmap[src_app] = nil
 					else
 						if #hlist == 1 and (au > 0 or ad > 0) and au <= it.hu and ad <= it.hd and (au + ad) <= it.move then
@@ -736,16 +812,31 @@ function M.reclassify_dest(target_app, host, ip)
 								if r1 > 0 then move_u = move_u + math.min(it.hu - move_u, r1) end
 							end
 						end
+						if #hlist == 1 and (a_dd + a_du + a_pd + a_pu) > 0
+							and a_dd <= it.hdd and a_du <= it.hdu and a_pd <= it.hpd and a_pu <= it.hpu
+							and (a_dd + a_du + a_pd + a_pu) <= it.move then
+							move_dd, move_du, move_pd, move_pu = a_dd, a_du, a_pd, a_pu
+						else
+							move_dd, move_pd = split_pair(it.hdd, it.hpd, move_d, it.hd)
+							move_du, move_pu = split_pair(it.hdu, it.hpu, move_u, it.hu)
+						end
 						it.s.b = rem_b
 						local rem_u, rem_d = it.hu - move_u, it.hd - move_d
 						it.s.u = rem_u > 0 and rem_u or nil
 						it.s.d = rem_d > 0 and rem_d or nil
+						local rem_dd, rem_du = it.hdd - move_dd, it.hdu - move_du
+						local rem_pd, rem_pu = it.hpd - move_pd, it.hpu - move_pu
+						it.s.dd = rem_dd > 0 and rem_dd or nil
+						it.s.du = rem_du > 0 and rem_du or nil
+						it.s.pd = rem_pd > 0 and rem_pd or nil
+						it.s.pu = rem_pu > 0 and rem_pu or nil
 					end
 					local th = it.hmap[tapp]
 					if type(th) ~= "table" then th = { b = 0, m = 0 }; it.hmap[tapp] = th end
 					th.b = (tonumber(th.b) or 0) + it.move
 					if move_u > 0 then th.u = (tonumber(th.u) or 0) + move_u end
 					if move_d > 0 then th.d = (tonumber(th.d) or 0) + move_d end
+					add_4w_fields(th, move_dd, move_du, move_pd, move_pu)
 					if move_m > 0 then th.m = math.min(60, (tonumber(th.m) or 0) + move_m) end
 				end
 			end
@@ -770,11 +861,15 @@ function M.reclassify_dest(target_app, host, ip)
 							local actual = math.min(cur_b, mb)
 							if actual > 0 then
 								local cur_u, cur_d = tonumber(srow.u) or 0, tonumber(srow.d) or 0
+								local cur_dd, cur_du = tonumber(srow.dd) or 0, tonumber(srow.du) or 0
+								local cur_pd, cur_pu = tonumber(srow.pd) or 0, tonumber(srow.pu) or 0
 								local s_last, s_m, next_b = tonumber(srow.last) or 0, 0, cur_b - actual
 								local actual_u, actual_d = 0, 0
+								local actual_dd, actual_du, actual_pd, actual_pu = 0, 0, 0, 0
 								if next_b <= 0 then
 									s_m = tonumber(srow.m) or 0
 									actual_u, actual_d = cur_u, cur_d
+									actual_dd, actual_du, actual_pd, actual_pu = cur_dd, cur_du, cur_pd, cur_pu
 									drec.apps[src_app] = nil
 								else
 									local mu = (moved_by_dev_up[dev_ip] and moved_by_dev_up[dev_ip][src_app]) or 0
@@ -792,19 +887,36 @@ function M.reclassify_dest(target_app, host, ip)
 											if r1 > 0 then actual_u = actual_u + math.min(cur_u - actual_u, r1) end
 										end
 									end
+									local m4 = moved_by_dev_4w[dev_ip] and moved_by_dev_4w[dev_ip][src_app] or nil
+									if m4 then
+										actual_dd = math.min(cur_dd, m4[1] or 0)
+										actual_du = math.min(cur_du, m4[2] or 0)
+										actual_pd = math.min(cur_pd, m4[3] or 0)
+										actual_pu = math.min(cur_pu, m4[4] or 0)
+									else
+										actual_dd, actual_pd = split_pair(cur_dd, cur_pd, actual_d, cur_d)
+										actual_du, actual_pu = split_pair(cur_du, cur_pu, actual_u, cur_u)
+									end
 									srow.b = next_b
 									local next_u, next_d = cur_u - actual_u, cur_d - actual_d
 									srow.u = next_u > 0 and next_u or nil
 									srow.d = next_d > 0 and next_d or nil
+									local next_dd, next_du = cur_dd - actual_dd, cur_du - actual_du
+									local next_pd, next_pu = cur_pd - actual_pd, cur_pu - actual_pu
+									srow.dd = next_dd > 0 and next_dd or nil
+									srow.du = next_du > 0 and next_du or nil
+									srow.pd = next_pd > 0 and next_pd or nil
+									srow.pu = next_pu > 0 and next_pu or nil
 								end
 								local trow = drec.apps[tapp]
 								if type(trow) ~= "table" then trow = { b = 0, m = 0, last = 0 }; drec.apps[tapp] = trow end
 								trow.b = (tonumber(trow.b) or 0) + actual
 								if actual_u > 0 then trow.u = (tonumber(trow.u) or 0) + actual_u end
 								if actual_d > 0 then trow.d = (tonumber(trow.d) or 0) + actual_d end
+								add_4w_fields(trow, actual_dd, actual_du, actual_pd, actual_pu)
 								if s_m > 0 then trow.m = math.min(1440, (tonumber(trow.m) or 0) + s_m) end
 								if s_last > (tonumber(trow.last) or 0) then trow.last = s_last end
-								shift_hours(drec, src_app, actual, actual_u, actual_d)
+								shift_hours(drec, src_app, actual, actual_u, actual_d, { actual_dd, actual_du, actual_pd, actual_pu })
 								dev_dirty = true
 							end
 						end
@@ -819,8 +931,10 @@ function M.reclassify_dest(target_app, host, ip)
 	return {
 		moved = moved_cnt, bytes = total_moved_bytes,
 		up_bytes = total_moved_up, dn_bytes = total_moved_dn,
-		by_src = moved_by_src, by_src_up = moved_by_src_up, by_src_dn = moved_by_src_dn,
-		by_dev = moved_by_dev, by_dev_up = moved_by_dev_up, by_dev_dn = moved_by_dev_dn,
+		dd_bytes = total_moved_dd, du_bytes = total_moved_du,
+		pd_bytes = total_moved_pd, pu_bytes = total_moved_pu,
+		by_src = moved_by_src, by_src_up = moved_by_src_up, by_src_dn = moved_by_src_dn, by_src_4w = moved_by_src_4w,
+		by_dev = moved_by_dev, by_dev_up = moved_by_dev_up, by_dev_dn = moved_by_dev_dn, by_dev_4w = moved_by_dev_4w,
 		day = ddoc_day,
 	}
 end
@@ -833,6 +947,17 @@ end
 
 local function cmp_bytes_last(key_f)
 	return function(a, b)
+		if a.bytes ~= b.bytes then return a.bytes > b.bytes end
+		if a.last_ts ~= b.last_ts then return a.last_ts > b.last_ts end
+		return a[key_f] < b[key_f]
+	end
+end
+
+local function cmp_rate_bytes_last(key_f)
+	return function(a, b)
+		local ra = (tonumber(a.up_bps) or 0) + (tonumber(a.dn_bps) or 0)
+		local rb = (tonumber(b.up_bps) or 0) + (tonumber(b.dn_bps) or 0)
+		if ra ~= rb then return ra > rb end
 		if a.bytes ~= b.bytes then return a.bytes > b.bytes end
 		if a.last_ts ~= b.last_ts then return a.last_ts > b.last_ts end
 		return a[key_f] < b[key_f]
@@ -889,9 +1014,11 @@ function M.view(ip, mac, range, now_override)
 		if type(rec) ~= "table" then return end
 		for app, row in pairs(rec.apps or {}) do
 			if type(row) == "table" then
-				local a = agg_apps[app]; if not a then a = { b = 0, u = 0, d = 0, m = 0, last = 0 }; agg_apps[app] = a end
+				local a = agg_apps[app]; if not a then a = { b = 0, u = 0, d = 0, dd = 0, du = 0, pd = 0, pu = 0, m = 0, last = 0 }; agg_apps[app] = a end
 				a.b, a.m = a.b + (tonumber(row.b) or 0), a.m + math.min(1440, tonumber(row.m) or 0)
 				a.u, a.d = a.u + (tonumber(row.u) or 0), a.d + (tonumber(row.d) or 0)
+				a.dd, a.du = a.dd + (tonumber(row.dd) or 0), a.du + (tonumber(row.du) or 0)
+				a.pd, a.pu = a.pd + (tonumber(row.pd) or 0), a.pu + (tonumber(row.pu) or 0)
 				a.last = math.max(a.last, tonumber(row.last) or 0)
 			end
 		end
@@ -900,9 +1027,11 @@ function M.view(ip, mac, range, now_override)
 			if dst_h and type(hmap) == "table" then
 				for app, hrow in pairs(hmap) do
 					if type(hrow) == "table" then
-						local cur = dst_h[app]; if not cur then cur = { b = 0, u = 0, d = 0, m = 0 }; dst_h[app] = cur end
+						local cur = dst_h[app]; if not cur then cur = { b = 0, u = 0, d = 0, dd = 0, du = 0, pd = 0, pu = 0, m = 0 }; dst_h[app] = cur end
 						cur.b, cur.m = cur.b + (tonumber(hrow.b) or 0), cur.m + math.min(60, tonumber(hrow.m) or 0)
 						cur.u, cur.d = cur.u + (tonumber(hrow.u) or 0), cur.d + (tonumber(hrow.d) or 0)
+						cur.dd, cur.du = cur.dd + (tonumber(hrow.dd) or 0), cur.du + (tonumber(hrow.du) or 0)
+						cur.pd, cur.pu = cur.pd + (tonumber(hrow.pd) or 0), cur.pu + (tonumber(hrow.pu) or 0)
 					end
 				end
 			end
@@ -930,7 +1059,7 @@ function M.view(ip, mac, range, now_override)
 				if type(hb) == "table" then buckets[#buckets + 1] = hb end
 			elseif st.day == today then buckets[#buckets + 1] = st end
 
-			local st_dev_bytes, st_dev_up, st_dev_dn = {}, {}, {}
+			local st_dev_bytes, st_dev_up, st_dev_dn, st_dev_4w = {}, {}, {}, {}
 			for _, b in ipairs(buckets) do
 				local dm = (type(b.dev) == "table") and b.dev[resolved_ip] or nil
 				if type(dm) == "table" then
@@ -953,13 +1082,34 @@ function M.view(ip, mac, range, now_override)
 						if n > 0 then st_dev_dn[app] = (st_dev_dn[app] or 0) + n end
 					end
 				end
+				local d4 = (type(b.dev_4w) == "table") and b.dev_4w[resolved_ip] or nil
+				if type(d4) == "table" then
+					for app, tv in pairs(d4) do
+						if type(tv) == "table" then
+							local tdd, tdu = tonumber(tv[1]) or 0, tonumber(tv[2]) or 0
+							local tpd, tpu = tonumber(tv[3]) or 0, tonumber(tv[4]) or 0
+							if tdd > 0 or tdu > 0 or tpd > 0 or tpu > 0 then
+								local cur = st_dev_4w[app]
+								if not cur then st_dev_4w[app] = { tdd, tdu, tpd, tpu }
+								else cur[1], cur[2], cur[3], cur[4] = cur[1] + tdd, cur[2] + tdu, cur[3] + tpd, cur[4] + tpu end
+							end
+						end
+					end
+				end
 			end
 			for app, sb in pairs(st_dev_bytes) do
-				local a = agg_apps[app]; if not a then a = { b = 0, u = 0, d = 0, m = 0, last = 0 }; agg_apps[app] = a end
+				local a = agg_apps[app]; if not a then a = { b = 0, u = 0, d = 0, dd = 0, du = 0, pd = 0, pu = 0, m = 0, last = 0 }; agg_apps[app] = a end
 				if sb > a.b then a.b = sb end
 				local su, sd = st_dev_up[app] or 0, st_dev_dn[app] or 0
 				if su > a.u then a.u = su end
 				if sd > a.d then a.d = sd end
+				local s4 = st_dev_4w[app]
+				if s4 then
+					if s4[1] > a.dd then a.dd = s4[1] end
+					if s4[2] > a.du then a.du = s4[2] end
+					if s4[3] > a.pd then a.pd = s4[3] end
+					if s4[4] > a.pu then a.pu = s4[4] end
+				end
 			end
 		end
 	end
@@ -987,21 +1137,27 @@ function M.view(ip, mac, range, now_override)
 		end
 	end
 	for app, rr in pairs(dev_rule_by_app) do
-		if rr.blocked and not agg_apps[app] then agg_apps[app] = { b = 0, u = 0, d = 0, m = 0, last = 0 } end
+		if rr.blocked and not agg_apps[app] then agg_apps[app] = { b = 0, u = 0, d = 0, dd = 0, du = 0, pd = 0, pu = 0, m = 0, last = 0 } end
 	end
 
 	local n_days = math.max(1, #target_days)
 	local max_range_mins, max_hour_mins = 1440 * n_days, 60 * n_days
 	local apps_out, total_bytes, total_up, total_dn, total_mins = {}, 0, 0, 0, 0
+	local total_dd, total_du, total_pd, total_pu = 0, 0, 0, 0
 	for app, a in pairs(agg_apps) do
 		local rr, b = dev_rule_by_app[app], tonumber(a.b) or 0
 		local ub, db = tonumber(a.u) or 0, tonumber(a.d) or 0
+		local qdd, qdu = tonumber(a.dd) or 0, tonumber(a.du) or 0
+		local qpd, qpu = tonumber(a.pd) or 0, tonumber(a.pu) or 0
 		local m, lt = math.min(max_range_mins, tonumber(a.m) or 0), tonumber(a.last) or 0
 		total_bytes, total_up, total_dn, total_mins = total_bytes + b, total_up + ub, total_dn + db, total_mins + m
+		total_dd, total_du, total_pd, total_pu = total_dd + qdd, total_du + qdu, total_pd + qpd, total_pu + qpu
 		local is_blk = (rr and rr.blocked == true) or false
 		local r_sched = is_blk and rr.schedule or nil
 		apps_out[#apps_out + 1] = {
-			name = app, bytes = b, up_bytes = ub, dn_bytes = db, mins = m, last_ts = lt,
+			name = app, bytes = b, up_bytes = ub, dn_bytes = db,
+			dd_bytes = qdd, du_bytes = qdu, pd_bytes = qpd, pu_bytes = qpu,
+			mins = m, last_ts = lt,
 			active = (lt > 0 and (now - lt) <= ACTIVE_NOW_SEC),
 			blocked = is_blk, global_blocked = (global_block_by_app[app] == true),
 			dscp = rr and rr.dscp or nil, rule_id = rr and rr.rule_id or nil,
@@ -1018,17 +1174,26 @@ function M.view(ip, mac, range, now_override)
 	local hours_out = {}
 	for h = 0, 23 do
 		local hh, h_apps, hb, hu, hd, hm = string.format("%02d", h), {}, 0, 0, 0, 0
+		local hdd, hdu, hpd, hpu = 0, 0, 0, 0
 		for app, hrow in pairs(agg_hours[hh] or {}) do
 			local b, m = tonumber(hrow.b) or 0, math.min(max_hour_mins, tonumber(hrow.m) or 0)
 			local ub, db = tonumber(hrow.u) or 0, tonumber(hrow.d) or 0
+			local qdd, qdu = tonumber(hrow.dd) or 0, tonumber(hrow.du) or 0
+			local qpd, qpu = tonumber(hrow.pd) or 0, tonumber(hrow.pu) or 0
 			if b > 0 or m > 0 then
 				hb, hu, hd, hm = hb + b, hu + ub, hd + db, hm + m
-				h_apps[#h_apps + 1] = { name = app, bytes = b, up_bytes = ub, dn_bytes = db, mins = m }
+				hdd, hdu, hpd, hpu = hdd + qdd, hdu + qdu, hpd + qpd, hpu + qpu
+				h_apps[#h_apps + 1] = {
+					name = app, bytes = b, up_bytes = ub, dn_bytes = db,
+					dd_bytes = qdd, du_bytes = qdu, pd_bytes = qpd, pu_bytes = qpu,
+					mins = m,
+				}
 			end
 		end
 		table.sort(h_apps, cmp_bytes_mins)
 		hours_out[#hours_out + 1] = {
 			hour = hh, total_bytes = hb, total_up_bytes = hu, total_dn_bytes = hd,
+			total_dd_bytes = hdd, total_du_bytes = hdu, total_pd_bytes = hpd, total_pu_bytes = hpu,
 			total_mins = math.min(max_hour_mins, hm), apps = h_apps,
 		}
 	end
@@ -1036,6 +1201,7 @@ function M.view(ip, mac, range, now_override)
 	local res = {
 		success = true, running = true, ip = resolved_ip, mac = resolved_mac, name = resolved_name,
 		range = range, total_bytes = total_bytes, total_up_bytes = total_up, total_dn_bytes = total_dn,
+		total_dd_bytes = total_dd, total_du_bytes = total_du, total_pd_bytes = total_pd, total_pu_bytes = total_pu,
 		total_mins = total_mins, active_now = active_now, apps = apps_out, hours = hours_out,
 	}
 	if D.ok then return D.ok(res) end
@@ -1111,29 +1277,138 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 	local ddoc = jm().load(dests_path(), function() return nil end)
 	local devs_map = (type(ddoc) == "table" and ddoc.day == today and type(ddoc.devs) == "table") and ddoc.devs or {}
 	local app_lc, endpoints_out, devices_out, total_direct, total_proxy, total_up, total_dn = cname:lower(), {}, {}, 0, 0, 0, 0
+	local total_dd, total_du, total_pd, total_pu = 0, 0, 0, 0
+	local is_dev_mode = (resolved_ip ~= "" or req_mac ~= "")
+	local dest_rates, rates_ts = meta.dest_rates, tonumber(meta.dest_rates_ts) or 0
+	local dns_ips = (type(meta.dns_ips) == "table") and meta.dns_ips or {}
+	local rates_fresh = (type(dest_rates) == "table" and rates_ts > 0 and (now - rates_ts) <= 5 and (rates_ts - now) <= 5)
+	local ep_rate, dev_rate, total_up_bps, total_dn_bps = {}, {}, 0, 0
 
-	if resolved_ip ~= "" or req_mac ~= "" then
+	if rates_fresh then
+		local ep_keys, ip_to_key, other_hosts = {}, {}, {}
+		local function index_dev_app(dip, amap)
+			local epmap = find_app_bucket(amap, cname, app_lc)
+			if type(epmap) ~= "table" then return end
+			local ek, ik, ik_rank = {}, {}, {}
+			for key, rec in pairs(epmap) do
+				if type(rec) == "table" then
+					ek[key] = key
+					local ckey = norm_dest_entry(key, "")
+					if ckey and ckey ~= key and not ek[ckey] then ek[ckey] = key end
+					local rank_b = (tonumber(rec.d) or 0) + (tonumber(rec.p) or 0)
+					local rank_t = tonumber(rec.t) or 0
+					local function bind_ip(rip)
+						if type(rip) ~= "string" or rip == "" then return end
+						local prev = ik_rank[rip]
+						if not prev or rank_b > prev[1] or (rank_b == prev[1] and (rank_t > prev[2] or (rank_t == prev[2] and key < prev[3]))) then
+							ik[rip] = key
+							ik_rank[rip] = { rank_b, rank_t, key }
+						end
+					end
+					if type(rec.ips) == "table" then
+						for _, rip in ipairs(rec.ips) do bind_ip(rip) end
+					end
+					if key:match("^%d+%.%d+%.%d+%.%d+$") then bind_ip(key) end
+				end
+			end
+			if next(ek) ~= nil then
+				ep_keys[dip], ip_to_key[dip] = ek, ik
+				-- Track hostnames explicitly owned by other apps on this device so shared CDN IPs never leak across apps.
+				local oh = {}
+				for _, other_ep in pairs(amap) do
+					if other_ep ~= epmap and type(other_ep) == "table" then
+						for okey in pairs(other_ep) do
+							if type(okey) == "string" and okey ~= "" and not okey:match("^%d+%.%d+%.%d+%.%d+$") then
+								local ck = norm_dest_entry(okey, "")
+								if ck and ck ~= "" then oh[ck] = true end
+							end
+						end
+					end
+				end
+				if next(oh) ~= nil then other_hosts[dip] = oh end
+			end
+		end
+		if is_dev_mode then
+			if resolved_ip ~= "" and type(devs_map[resolved_ip]) == "table" then
+				index_dev_app(resolved_ip, devs_map[resolved_ip])
+			end
+		else
+			for dip, amap in pairs(devs_map) do
+				if type(amap) == "table" then index_dev_app(dip, amap) end
+			end
+		end
+
+		if next(ep_keys) ~= nil then
+			for _, r in ipairs(dest_rates) do
+				if type(r) == "table" then
+					local src_ip = type(r.src_ip) == "string" and r.src_ip or ""
+					local ek = (src_ip ~= "") and (not is_dev_mode or src_ip == resolved_ip) and ep_keys[src_ip] or nil
+					if ek then
+						local ubps, dbps = tonumber(r.up_bps) or 0, tonumber(r.dn_bps) or 0
+						if ubps < 0 then ubps = 0 end
+						if dbps < 0 then dbps = 0 end
+						if ubps + dbps > 0 then
+							local dst_ip = type(r.dst_ip) == "string" and r.dst_ip or ""
+							local dom = type(r.domain) == "string" and r.domain or ""
+							if dom == "" and dst_ip ~= "" then
+								local de = dns_ips[dst_ip]
+								if type(de) == "table" and type(de.h) == "string" then dom = de.h
+								elseif type(de) == "string" then dom = de end
+							end
+							local rate_key, rate_h, rate_ip = norm_dest_entry(dom, dst_ip)
+							local matched_key = rate_key and ek[rate_key] or nil
+							if not matched_key and rate_ip ~= "" then
+								local oh = other_hosts[src_ip]
+								if not (rate_h ~= "" and oh and oh[rate_h]) then
+									local ik = ip_to_key[src_ip]
+									matched_key = ik and ik[rate_ip] or nil
+								end
+							end
+							if matched_key then
+								local er = ep_rate[matched_key]
+								if not er then er = { up_bps = 0, dn_bps = 0 }; ep_rate[matched_key] = er end
+								er.up_bps, er.dn_bps = er.up_bps + ubps, er.dn_bps + dbps
+								local drr = dev_rate[src_ip]
+								if not drr then drr = { up_bps = 0, dn_bps = 0 }; dev_rate[src_ip] = drr end
+								drr.up_bps, drr.dn_bps = drr.up_bps + ubps, drr.dn_bps + dbps
+								total_up_bps, total_dn_bps = total_up_bps + ubps, total_dn_bps + dbps
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if is_dev_mode then
 		local epmap = (resolved_ip ~= "") and find_app_bucket(devs_map[resolved_ip], cname, app_lc) or nil
 		if type(epmap) == "table" then
 			for key, rec in pairs(epmap) do
 				if type(rec) == "table" then
 					local db, pb, lt = tonumber(rec.d) or 0, tonumber(rec.p) or 0, tonumber(rec.t) or 0
 					local ub, dnb = tonumber(rec.u) or 0, tonumber(rec.dn) or 0
+					local qdd, qdu = tonumber(rec.dd) or 0, tonumber(rec.du) or 0
+					local qpd, qpu = tonumber(rec.pd) or 0, tonumber(rec.pu) or 0
+					local er = ep_rate[key]
+					local eu, ed = er and er.up_bps or 0, er and er.dn_bps or 0
 					total_direct, total_proxy = total_direct + db, total_proxy + pb
 					total_up, total_dn = total_up + ub, total_dn + dnb
+					total_dd, total_du, total_pd, total_pu = total_dd + qdd, total_du + qdu, total_pd + qpd, total_pu + qpu
 					endpoints_out[#endpoints_out + 1] = {
 						key = key, host = type(rec.h) == "string" and rec.h or "",
 						ips = merge_ips_dedup(rec.ips, nil, MAX_DEST_IPS),
 						bytes = db + pb, direct_bytes = db, proxy_bytes = pb,
 						up_bytes = ub, dn_bytes = dnb,
+						dd_bytes = qdd, du_bytes = qdu, pd_bytes = qpd, pu_bytes = qpu,
+						up_bps = eu, dn_bps = ed,
 						hits = tonumber(rec.n) or 0, last_ts = lt,
-						active = (lt > 0 and (now - lt) <= DEST_ACTIVE_SEC),
+						active = ((eu + ed) > 0) or (lt > 0 and (now - lt) <= DEST_ACTIVE_SEC),
 						outbound = type(rec.g) == "string" and rec.g or "", dev_count = 1,
 					}
 				end
 			end
 		end
-		table.sort(endpoints_out, cmp_bytes_last("key"))
+		table.sort(endpoints_out, cmp_rate_bytes_last("key"))
 	else
 		local ep_agg, dev_agg = {}, {}
 		for dip, amap in pairs(devs_map) do
@@ -1141,22 +1416,37 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 			if type(epmap) == "table" then
 				local dr = dev_agg[dip]
 				if not dr then
-					dr = { ip = dip, mac = ip_to_mac[dip] or "", bytes = 0, direct_bytes = 0, proxy_bytes = 0, up_bytes = 0, dn_bytes = 0, endpoints_count = 0, last_ts = 0 }
+					dr = {
+						ip = dip, mac = ip_to_mac[dip] or "", bytes = 0, direct_bytes = 0, proxy_bytes = 0,
+						up_bytes = 0, dn_bytes = 0, dd_bytes = 0, du_bytes = 0, pd_bytes = 0, pu_bytes = 0,
+						endpoints_count = 0, last_ts = 0,
+					}
 					dev_agg[dip] = dr
 				end
 				for key, rec in pairs(epmap) do
 					if type(rec) == "table" then
 						local db, pb, lt = tonumber(rec.d) or 0, tonumber(rec.p) or 0, tonumber(rec.t) or 0
 						local ub, dnb = tonumber(rec.u) or 0, tonumber(rec.dn) or 0
+						local qdd, qdu = tonumber(rec.dd) or 0, tonumber(rec.du) or 0
+						local qpd, qpu = tonumber(rec.pd) or 0, tonumber(rec.pu) or 0
 						local h, ob = type(rec.h) == "string" and rec.h or "", type(rec.g) == "string" and rec.g or ""
 						dr.direct_bytes, dr.proxy_bytes, dr.bytes = dr.direct_bytes + db, dr.proxy_bytes + pb, dr.bytes + db + pb
 						dr.up_bytes, dr.dn_bytes = dr.up_bytes + ub, dr.dn_bytes + dnb
+						dr.dd_bytes, dr.du_bytes = dr.dd_bytes + qdd, dr.du_bytes + qdu
+						dr.pd_bytes, dr.pu_bytes = dr.pd_bytes + qpd, dr.pu_bytes + qpu
 						dr.endpoints_count, dr.last_ts = dr.endpoints_count + 1, math.max(dr.last_ts, lt)
 						local cur = ep_agg[key]
-						if not cur then cur = { key = key, host = h, ips = {}, d = 0, p = 0, u = 0, dn = 0, n = 0, t = 0, g = "", dev_count = 0 }; ep_agg[key] = cur end
+						if not cur then
+							cur = {
+								key = key, host = h, ips = {}, d = 0, p = 0, u = 0, dn = 0,
+								dd = 0, du = 0, pd = 0, pu = 0, n = 0, t = 0, g = "", dev_count = 0,
+							}
+							ep_agg[key] = cur
+						end
 						if cur.host == "" and h ~= "" then cur.host = h end
 						cur.d, cur.p, cur.n, cur.dev_count = cur.d + db, cur.p + pb, cur.n + (tonumber(rec.n) or 0), cur.dev_count + 1
 						cur.u, cur.dn = cur.u + ub, cur.dn + dnb
+						cur.dd, cur.du, cur.pd, cur.pu = cur.dd + qdd, cur.du + qdu, cur.pd + qpd, cur.pu + qpu
 						if lt >= cur.t then cur.t = lt; if ob ~= "" then cur.g = ob end
 						elseif cur.g == "" and ob ~= "" then cur.g = ob end
 						if type(rec.ips) == "table" and #cur.ips < MAX_DEST_IPS then
@@ -1175,6 +1465,8 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 					local ab = type(arow) == "table" and (tonumber(arow.b) or 0) or 0
 					if ab > 0 then
 						local au, ad = tonumber(arow.u) or 0, tonumber(arow.d) or 0
+						local add_b, adu_b = tonumber(arow.dd) or 0, tonumber(arow.du) or 0
+						local apd_b, apu_b = tonumber(arow.pd) or 0, tonumber(arow.pu) or 0
 						local dip, dmac = trim(drec.ip), norm_mac(drec.mac) or norm_mac(dkey) or ""
 						if dip == "" and dmac ~= "" then dip = mac_to_ip[dmac] or "" end
 						if dmac == "" and dip ~= "" then dmac = ip_to_mac[dip] or "" end
@@ -1182,12 +1474,21 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 						if akey ~= "" then
 							local dr, alast = dev_agg[akey], tonumber(arow.last) or 0
 							if not dr then
-								dev_agg[akey] = { ip = dip, mac = dmac, bytes = ab, direct_bytes = 0, proxy_bytes = 0, up_bytes = au, dn_bytes = ad, endpoints_count = 0, last_ts = alast }
+								dev_agg[akey] = {
+									ip = dip, mac = dmac, bytes = ab, direct_bytes = 0, proxy_bytes = 0,
+									up_bytes = au, dn_bytes = ad,
+									dd_bytes = add_b, du_bytes = adu_b, pd_bytes = apd_b, pu_bytes = apu_b,
+									endpoints_count = 0, last_ts = alast,
+								}
 							else
 								if dr.mac == "" and dmac ~= "" then dr.mac = dmac end
 								if ab > dr.bytes then dr.bytes = ab end
 								if au > dr.up_bytes then dr.up_bytes = au end
 								if ad > dr.dn_bytes then dr.dn_bytes = ad end
+								if add_b > dr.dd_bytes then dr.dd_bytes = add_b end
+								if adu_b > dr.du_bytes then dr.du_bytes = adu_b end
+								if apd_b > dr.pd_bytes then dr.pd_bytes = apd_b end
+								if apu_b > dr.pu_bytes then dr.pu_bytes = apu_b end
 								if alast > dr.last_ts then dr.last_ts = alast end
 							end
 						end
@@ -1197,29 +1498,39 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 		end
 
 		for _, cur in pairs(ep_agg) do
+			local er = ep_rate[cur.key]
+			local eu, ed = er and er.up_bps or 0, er and er.dn_bps or 0
 			total_direct, total_proxy = total_direct + cur.d, total_proxy + cur.p
 			total_up, total_dn = total_up + cur.u, total_dn + cur.dn
+			total_dd, total_du = total_dd + cur.dd, total_du + cur.du
+			total_pd, total_pu = total_pd + cur.pd, total_pu + cur.pu
 			endpoints_out[#endpoints_out + 1] = {
 				key = cur.key, host = cur.host, ips = cur.ips, bytes = cur.d + cur.p,
 				direct_bytes = cur.d, proxy_bytes = cur.p, up_bytes = cur.u, dn_bytes = cur.dn,
+				dd_bytes = cur.dd, du_bytes = cur.du, pd_bytes = cur.pd, pu_bytes = cur.pu,
+				up_bps = eu, dn_bps = ed,
 				hits = cur.n, last_ts = cur.t,
-				active = (cur.t > 0 and (now - cur.t) <= DEST_ACTIVE_SEC), outbound = cur.g, dev_count = cur.dev_count,
+				active = ((eu + ed) > 0) or (cur.t > 0 and (now - cur.t) <= DEST_ACTIVE_SEC), outbound = cur.g, dev_count = cur.dev_count,
 			}
 		end
-		table.sort(endpoints_out, cmp_bytes_last("key"))
+		table.sort(endpoints_out, cmp_rate_bytes_last("key"))
 		if #endpoints_out > MAX_GLOBAL_DESTS then endpoints_out = copy_capped(endpoints_out, MAX_GLOBAL_DESTS) end
 
 		for _, dr in pairs(dev_agg) do
 			local dmac = dr.mac ~= "" and dr.mac or (dr.ip ~= "" and ip_to_mac[dr.ip]) or ""
+			local drr = (dr.ip ~= "") and dev_rate[dr.ip] or nil
+			local du, dd = drr and drr.up_bps or 0, drr and drr.dn_bps or 0
 			devices_out[#devices_out + 1] = {
 				ip = dr.ip, mac = dmac, name = resolve_dev_name(dr.ip, dmac, names_norm, meta.names, dev_by_mac, dev_by_ip),
 				bytes = dr.bytes, direct_bytes = dr.direct_bytes, proxy_bytes = dr.proxy_bytes,
 				up_bytes = dr.up_bytes, dn_bytes = dr.dn_bytes,
+				dd_bytes = dr.dd_bytes, du_bytes = dr.du_bytes, pd_bytes = dr.pd_bytes, pu_bytes = dr.pu_bytes,
+				up_bps = du, dn_bps = dd,
 				endpoints_count = dr.endpoints_count, last_ts = dr.last_ts,
-				active = (dr.last_ts > 0 and (now - dr.last_ts) <= DEST_ACTIVE_SEC),
+				active = ((du + dd) > 0) or (dr.last_ts > 0 and (now - dr.last_ts) <= DEST_ACTIVE_SEC),
 			}
 		end
-		table.sort(devices_out, cmp_bytes_last("ip"))
+		table.sort(devices_out, cmp_rate_bytes_last("ip"))
 	end
 
 	local res = {
@@ -1229,6 +1540,8 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 		ip = resolved_ip, mac = resolved_mac,
 		total_bytes = total_direct + total_proxy, direct_bytes = total_direct, proxy_bytes = total_proxy,
 		up_bytes = total_up, dn_bytes = total_dn,
+		dd_bytes = total_dd, du_bytes = total_du, pd_bytes = total_pd, pu_bytes = total_pu,
+		up_bps = total_up_bps, dn_bps = total_dn_bps,
 		endpoints = endpoints_out, devices = devices_out,
 		sigs = copy_capped(meta.sigs, MAX_META_LIST), learned_ips = copy_capped(meta.learned_ips, MAX_META_LIST),
 	}

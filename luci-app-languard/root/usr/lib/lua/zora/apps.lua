@@ -126,6 +126,42 @@ local function migrate_count_map(tbl, rename_map)
 	return changed
 end
 
+local function migrate_4w_map(tbl, rename_map)
+	if type(tbl) ~= "table" then return false end
+	local moves, changed = {}, false
+	for old, val in pairs(tbl) do
+		local new = rename_map[old]
+		if new and new ~= old and type(val) == "table" then
+			moves[#moves + 1] = {
+				old = old, new = new,
+				dd = tonumber(val[1]) or 0, du = tonumber(val[2]) or 0,
+				pd = tonumber(val[3]) or 0, pu = tonumber(val[4]) or 0,
+			}
+			changed = true
+		end
+	end
+	for _, mv in ipairs(moves) do
+		tbl[mv.old] = nil
+		local cur = type(tbl[mv.new]) == "table" and tbl[mv.new] or { 0, 0, 0, 0 }
+		tbl[mv.new] = {
+			(tonumber(cur[1]) or 0) + mv.dd,
+			(tonumber(cur[2]) or 0) + mv.du,
+			(tonumber(cur[3]) or 0) + mv.pd,
+			(tonumber(cur[4]) or 0) + mv.pu,
+		}
+	end
+	return changed
+end
+
+local function add_4w_tuple(dst, key, t)
+	if type(t) ~= "table" then return end
+	local dd, du, pd, pu = tonumber(t[1]) or 0, tonumber(t[2]) or 0, tonumber(t[3]) or 0, tonumber(t[4]) or 0
+	if dd == 0 and du == 0 and pd == 0 and pu == 0 then return end
+	local cur = dst[key]
+	if not cur then dst[key] = { dd, du, pd, pu }
+	else cur[1], cur[2], cur[3], cur[4] = cur[1] + dd, cur[2] + du, cur[3] + pd, cur[4] + pu end
+end
+
 function M.seed_presets(d, migrate_files)
 	local presets_mod = require "zora.app_presets"
 	d.seq = tonumber(d.seq) or 0
@@ -228,10 +264,12 @@ function M.seed_presets(d, migrate_files)
 				if migrate_count_map(b.apps, rename_map) then ch = true end
 				if migrate_count_map(b.apps_up, rename_map) then ch = true end
 				if migrate_count_map(b.apps_dn, rename_map) then ch = true end
+				if migrate_4w_map(b.apps_4w, rename_map) then ch = true end
 				if migrate_count_map(b.low, rename_map) then ch = true end
 				for _, m in pairs(type(b.dev) == "table" and b.dev or {}) do if migrate_count_map(m, rename_map) then ch = true end end
 				for _, m in pairs(type(b.dev_up) == "table" and b.dev_up or {}) do if migrate_count_map(m, rename_map) then ch = true end end
 				for _, m in pairs(type(b.dev_dn) == "table" and b.dev_dn or {}) do if migrate_count_map(m, rename_map) then ch = true end end
+				for _, m in pairs(type(b.dev_4w) == "table" and b.dev_4w or {}) do if migrate_4w_map(m, rename_map) then ch = true end end
 			end
 			mig_bucket(st)
 			for _, h in pairs(st.hist or {}) do mig_bucket(h) end
@@ -330,11 +368,13 @@ function M.applist()
 	local st_apps = (type(st) == "table" and type(st.apps) == "table") and st.apps or {}
 	local st_up = (type(st) == "table" and type(st.apps_up) == "table") and st.apps_up or {}
 	local st_dn = (type(st) == "table" and type(st.apps_dn) == "table") and st.apps_dn or {}
+	local st_4w = (type(st) == "table" and type(st.apps_4w) == "table") and st.apps_4w or {}
 	local out = {}
 	if D.load_apps_summary then
 		local rows = D.load_apps_summary()
 		if type(rows) == "table" and type(rows.apps) == "table" then rows = rows.apps end
 		for _, a in ipairs(type(rows) == "table" and rows or {}) do
+			local q = type(st_4w[a.name]) == "table" and st_4w[a.name] or nil
 			out[#out + 1] = {
 				id = a.id, name = a.name, class = a.class, curated = a.curated or false,
 				custom = a.custom or false, generic = a.generic or false,
@@ -342,6 +382,10 @@ function M.applist()
 				bytes = st_apps[a.name] or 0,
 				up_bytes = tonumber(st_up[a.name]) or 0,
 				dn_bytes = tonumber(st_dn[a.name]) or 0,
+				dd_bytes = q and (tonumber(q[1]) or 0) or 0,
+				du_bytes = q and (tonumber(q[2]) or 0) or 0,
+				pd_bytes = q and (tonumber(q[3]) or 0) or 0,
+				pu_bytes = q and (tonumber(q[4]) or 0) or 0,
 			}
 		end
 	else
@@ -349,10 +393,13 @@ function M.applist()
 		for _, a in ipairs(d.apps) do
 			local mcnt = 0
 			for _, sig in ipairs(a.sigs or {}) do if sig.manual then mcnt = mcnt + 1 end end
+			local q = type(st_4w[a.name]) == "table" and st_4w[a.name] or nil
 			out[#out + 1] = { id = a.id, name = a.name, class = a.class, curated = a.curated or false,
 				custom = (not a.curated and not a.feed and not a.generic) or false, generic = a.generic or false,
 				sigs = #(a.sigs or {}), manual = mcnt, bytes = st_apps[a.name] or 0,
-				up_bytes = tonumber(st_up[a.name]) or 0, dn_bytes = tonumber(st_dn[a.name]) or 0 }
+				up_bytes = tonumber(st_up[a.name]) or 0, dn_bytes = tonumber(st_dn[a.name]) or 0,
+				dd_bytes = q and (tonumber(q[1]) or 0) or 0, du_bytes = q and (tonumber(q[2]) or 0) or 0,
+				pd_bytes = q and (tonumber(q[3]) or 0) or 0, pu_bytes = q and (tonumber(q[4]) or 0) or 0 }
 		end
 	end
 	table.sort(out, function(x, y) return (x.bytes or 0) > (y.bytes or 0) end)
@@ -372,7 +419,7 @@ function M.appstats(range)
 	else
 		if st.day == today then buckets[#buckets + 1] = st end
 	end
-	local apps, apps_up, apps_dn, dev, dev_up, dev_dn, low, prox, nodes, ph = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+	local apps, apps_up, apps_dn, apps_4w, dev, dev_up, dev_dn, dev_4w, low, prox, nodes, ph = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 	for k, v in pairs(st.proxy or {}) do prox[k] = (prox[k] or 0) + v end
 	for k, v in pairs(st.node or {}) do nodes[k] = (nodes[k] or 0) + v end
 	for host, e0 in pairs(st.ph or {}) do
@@ -391,6 +438,7 @@ function M.appstats(range)
 		for k, v in pairs(b.apps or {}) do apps[k] = (apps[k] or 0) + (tonumber(v) or 0) end
 		for k, v in pairs(type(b.apps_up) == "table" and b.apps_up or {}) do apps_up[k] = (apps_up[k] or 0) + (tonumber(v) or 0) end
 		for k, v in pairs(type(b.apps_dn) == "table" and b.apps_dn or {}) do apps_dn[k] = (apps_dn[k] or 0) + (tonumber(v) or 0) end
+		for k, v in pairs(type(b.apps_4w) == "table" and b.apps_4w or {}) do add_4w_tuple(apps_4w, k, v) end
 		for k, v in pairs(b.low or {}) do low[k] = (low[k] or 0) + (tonumber(v) or 0) end
 		for ip, m in pairs(b.dev or {}) do
 			if type(m) == "table" then
@@ -410,11 +458,22 @@ function M.appstats(range)
 				for k, v in pairs(m) do dev_dn[ip][k] = (dev_dn[ip][k] or 0) + (tonumber(v) or 0) end
 			end
 		end
+		for ip, m in pairs(type(b.dev_4w) == "table" and b.dev_4w or {}) do
+			if type(m) == "table" then
+				dev_4w[ip] = dev_4w[ip] or {}
+				for k, v in pairs(m) do add_4w_tuple(dev_4w[ip], k, v) end
+			end
+		end
 	end
 	local function by_bytes(a, b) return a.bytes > b.bytes end
 	local names = {}
 	for name, bytes in pairs(apps) do
-		names[#names + 1] = { name = name, bytes = bytes, up_bytes = apps_up[name] or 0, dn_bytes = apps_dn[name] or 0, low = low[name] or 0 }
+		local q = apps_4w[name]
+		names[#names + 1] = {
+			name = name, bytes = bytes, up_bytes = apps_up[name] or 0, dn_bytes = apps_dn[name] or 0,
+			dd_bytes = q and q[1] or 0, du_bytes = q and q[2] or 0, pd_bytes = q and q[3] or 0, pu_bytes = q and q[4] or 0,
+			low = low[name] or 0,
+		}
 	end
 	table.sort(names, by_bytes)
 
@@ -460,17 +519,34 @@ function M.appstats(range)
 		local d_host = (d and type(d.host) == "string" and d.host ~= "" and d.host) or nil
 		local d_vendor = (d and type(d.vendor) == "string" and d.vendor ~= "" and d.vendor) or nil
 		local d_name = custom or d_host or d_vendor or d_mac or nil
-		local du, dd = dev_up[ip], dev_dn[ip]
-		local row = { ip = ip, bytes = 0, up_bytes = 0, dn_bytes = 0, apps = {}, mac = d_mac, name = d_name, vendor = d_vendor }
+		local du, dd, d4 = dev_up[ip], dev_dn[ip], dev_4w[ip]
+		local row = {
+			ip = ip, bytes = 0, up_bytes = 0, dn_bytes = 0,
+			dd_bytes = 0, du_bytes = 0, pd_bytes = 0, pu_bytes = 0,
+			apps = {}, mac = d_mac, name = d_name, vendor = d_vendor,
+		}
 		for name, bytes in pairs(m) do
 			local ub = (du and du[name]) or 0
 			local db = (dd and dd[name]) or 0
+			local q = d4 and d4[name]
+			local qdd, qdu, qpd, qpu = q and q[1] or 0, q and q[2] or 0, q and q[3] or 0, q and q[4] or 0
 			row.bytes = row.bytes + bytes
 			row.up_bytes = row.up_bytes + ub
 			row.dn_bytes = row.dn_bytes + db
-			row.apps[#row.apps + 1] = { name = name, bytes = bytes, up_bytes = ub, dn_bytes = db }
+			row.dd_bytes = row.dd_bytes + qdd
+			row.du_bytes = row.du_bytes + qdu
+			row.pd_bytes = row.pd_bytes + qpd
+			row.pu_bytes = row.pu_bytes + qpu
+			row.apps[#row.apps + 1] = {
+				name = name, bytes = bytes, up_bytes = ub, dn_bytes = db,
+				dd_bytes = qdd, du_bytes = qdu, pd_bytes = qpd, pu_bytes = qpu,
+			}
 			per_app[name] = per_app[name] or {}
-			per_app[name][#per_app[name] + 1] = { ip = ip, bytes = bytes, up_bytes = ub, dn_bytes = db, name = d_name, mac = d_mac }
+			per_app[name][#per_app[name] + 1] = {
+				ip = ip, bytes = bytes, up_bytes = ub, dn_bytes = db,
+				dd_bytes = qdd, du_bytes = qdu, pd_bytes = qpd, pu_bytes = qpu,
+				name = d_name, mac = d_mac,
+			}
 		end
 		table.sort(row.apps, by_bytes); devs[#devs + 1] = row
 	end
@@ -636,11 +712,11 @@ function M.appdel(id, confirm)
 				local sch = false
 				local function clear_bucket(b)
 					if type(b) ~= "table" then return end
-					for _, k in ipairs({ "apps", "apps_up", "apps_dn", "low" }) do
+					for _, k in ipairs({ "apps", "apps_up", "apps_dn", "apps_4w", "low" }) do
 						local tbl = b[k]
 						if type(tbl) == "table" and tbl[del_name] ~= nil then tbl[del_name] = nil; sch = true end
 					end
-					for _, dk in ipairs({ "dev", "dev_up", "dev_dn" }) do
+					for _, dk in ipairs({ "dev", "dev_up", "dev_dn", "dev_4w" }) do
 						local dmap = b[dk]
 						if type(dmap) == "table" then
 							for _, dm in pairs(dmap) do

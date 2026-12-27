@@ -31,7 +31,7 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
-## [Unreleased]
+## [0.5.6] - 2026-12-27
 
 ### Fixed
 - Packaging: `oxidns-core/Makefile` now installs the shared `oxidns-postinst-init` helper from `$(CURDIR)/../root/...`. Since v0.5.3 it pointed at `$(CURDIR)/root/...`, which failed OpenWrt buildroot builds with `install: cannot stat` because `$(CURDIR)` is the `oxidns-core/` subdirectory while the helper lives in the parent package root. Add a regression check that resolves the install source and verifies the file exists.

@@ -1135,14 +1135,14 @@ return baseclass.extend({
 			var p = pts[hoverIdx];
 			return '<span class="zlc-d-badge is-scrub">' + esc(fmtHoverTime(p.ts, res, ps.isLive) + ' · ' + res) + '</span>' + sep +
 				'<span class="zlc-d-item">' + dot('var(--direct-down)') + '↓ <strong>' + fmtRate(p.totDn) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.dd) + ' / ' + proxyLbl + ' ' + fmtRate(p.pd) + ' · ' + fmtBytes(p.dnB) + ')</span></span>' + sep +
-				'<span class="zlc-d-item">' + dot('var(--proxy-up)') + '↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.du) + ' / ' + proxyLbl + ' ' + fmtRate(p.pu) + ' · ' + fmtBytes(p.upB) + ')</span></span>';
+				'<span class="zlc-d-item">' + dot('var(--dir-up)') + '↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.du) + ' / ' + proxyLbl + ' ' + fmtRate(p.pu) + ' · ' + fmtBytes(p.upB) + ')</span></span>';
 		}
 		if (!ps.isLive) {
 			var tot = ps.totals || { dd: 0, du: 0, pd: 0, pu: 0 };
 			var badgeTxt = this.zoomWindow ? ((en ? 'Zoom' : '缩放') + ' · ' + res) : (spanDisplayLabel(this.span, en) + ' · ' + res);
 			return '<span class="zlc-d-badge is-scrub">' + esc(badgeTxt) + '</span><span class="zlc-d-span">' + (en ? (pts.length + ' pts') : (pts.length + ' 桶')) + '</span>' + sep +
 				'<span class="zlc-d-item">' + dot('var(--direct-down)') + '↓ <strong>' + fmtBytes(tot.dd + tot.pd) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.dd) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pd) + ')</span></span>' + sep +
-				'<span class="zlc-d-item">' + dot('var(--proxy-up)') + '↑ <strong>' + fmtBytes(tot.du + tot.pu) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.du) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pu) + ')</span></span>' + sep +
+				'<span class="zlc-d-item">' + dot('var(--dir-up)') + '↑ <strong>' + fmtBytes(tot.du + tot.pu) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.du) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pu) + ')</span></span>' + sep +
 				'<span class="zlc-d-item">' + (en ? 'Peak ' : '峰值 ') + '<strong>' + fmtRate(ps.peakBps) + '</strong></span>';
 		}
 		if (!pts.length) return '';

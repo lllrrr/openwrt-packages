@@ -55,10 +55,24 @@ function isElInView(el) {
 	return card ? (card._zoraInView !== false) : true;
 }
 
-function setAttrIf(el, k, v) { if (!el) return; var s = String(v == null ? '' : v); if (el.getAttribute(k) !== s) el.setAttribute(k, s); }
+function setAttrIf(el, k, v) {
+	if (!el) return;
+	if (k === 'title') { setTitleIf(el, v); return; }
+	var s = String(v == null ? '' : v);
+	if (el.getAttribute(k) !== s) el.setAttribute(k, s);
+}
 function setClassIf(el, v) { if (!el) return; var s = String(v == null ? '' : v); if (el.className !== s) el.className = s; }
 function setStyleIf(el, prop, v) { if (!el) return; var s = String(v == null ? '' : v); if (el.style[prop] !== s) el.style[prop] = s; }
-function setTitleIf(el, v) { if (!el) return; var s = String(v == null ? '' : v); if (el.title !== s) el.title = s; }
+function setTitleIf(el, v) {
+	if (!el) return;
+	if (el.hasAttribute ? el.hasAttribute('title') : el.getAttribute('title') !== null) el.removeAttribute('title');
+	var s = String(v == null ? '' : v).trim();
+	if (s) {
+		if (el.getAttribute('data-zora-tip') !== s) el.setAttribute('data-zora-tip', s);
+	} else if (el.hasAttribute ? el.hasAttribute('data-zora-tip') : el.getAttribute('data-zora-tip') !== null) {
+		el.removeAttribute('data-zora-tip');
+	}
+}
 function readFastText(el) {
 	if (!el) return '';
 	return (el.childNodes.length === 1 && el.firstChild.nodeType === 3) ? el.firstChild.nodeValue : el.textContent;

@@ -221,13 +221,21 @@ end
 local function read_honk_secret()
 	local s = uci_get("honk", "config", "secret")
 	if s ~= "" then return s end
+	s = trim(read_all("/etc/zora/honk_secret.txt") or "")
+	if s ~= "" then return s end
+	local auth = read_all("/etc/honk/inc/auth.dae") or ""
+	if auth ~= "" then
+		s = auth:match("secret:%s*'([^']+)'") or auth:match('secret:%s*"([^"]+)"') or ""
+		if s ~= "" then return s end
+	end
 	local dae = read_all("/etc/honk/config.dae") or ""
 	if dae ~= "" then
 		s = dae:match("native_api%s*{[^}]*secret:%s*'([^']+)'") or dae:match('native_api%s*{[^}]*secret:%s*"([^"]+)"')
 			or dae:match("secret:%s*'([^']+)'") or dae:match('secret:%s*"([^"]+)"') or ""
 	end
-	return s ~= "" and s or trim(read_all("/etc/zora/honk_secret.txt") or "")
+	return s
 end
+M.read_honk_secret = read_honk_secret
 
 local function normalize_ctrl(ctrl)
 	ctrl = trim(ctrl or ""):gsub("^https?://", ""):gsub("/+$", "")
@@ -301,13 +309,22 @@ local function probe_engine()
 end
 
 function M.detect(force)
-	if not force and _req_cache and _req_cache.detect then return _req_cache.detect end
+	if not force and _req_cache and _req_cache.detect then
+		if _req_cache.detect.engine == "honk" and (not _req_cache.detect.secret or _req_cache.detect.secret == "") then
+			_req_cache.detect.secret = read_honk_secret()
+		end
+		return _req_cache.detect
+	end
 	local now = os.time()
 	if not force then
 		local cached = load_json_map(CACHE_FILE, function() return nil end)
 		if cached and cached.ts and type(cached.info) == "table" and cached.info.engine then
 			local age = now - (tonumber(cached.ts) or 0)
 			if age >= 0 and age < CACHE_TTL then
+				if cached.info.engine == "honk" and (not cached.info.secret or cached.info.secret == "") then
+					cached.info.secret = read_honk_secret()
+					if cached.info.secret ~= "" then save_json_map(CACHE_FILE, { ts = now, info = cached.info }) end
+				end
 				if _req_cache then _req_cache.detect = cached.info end
 				return cached.info
 			end

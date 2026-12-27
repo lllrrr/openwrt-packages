@@ -1189,7 +1189,7 @@ local function lan_prefix()
 	return p and (p .. ".") or nil
 end
 
-local function record(st, app_name, dev_ip, up_b, dn_b, conf)
+local function record(st, app_name, dev_ip, up_b, dn_b, conf, is_proxy)
 	if conf == nil and type(dn_b) == "string" then conf, dn_b = dn_b, nil end
 	local ub, db = tonumber(up_b) or 0, tonumber(dn_b) or 0
 	if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
@@ -1213,6 +1213,21 @@ local function record(st, app_name, dev_ip, up_b, dn_b, conf)
 		st.dev_dn[dev_ip] = type(st.dev_dn[dev_ip]) == "table" and st.dev_dn[dev_ip] or {}
 		st.dev_dn[dev_ip][app_name] = (st.dev_dn[dev_ip][app_name] or 0) + db
 	end
+	if is_proxy ~= nil then
+		st.apps_4w = type(st.apps_4w) == "table" and st.apps_4w or {}
+		st.dev_4w = type(st.dev_4w) == "table" and st.dev_4w or {}
+		local di, ui = is_proxy and 3 or 1, is_proxy and 4 or 2
+		local a4 = st.apps_4w[app_name]
+		if type(a4) ~= "table" then a4 = { 0, 0, 0, 0 }; st.apps_4w[app_name] = a4 end
+		a4[1], a4[2], a4[3], a4[4] = tonumber(a4[1]) or 0, tonumber(a4[2]) or 0, tonumber(a4[3]) or 0, tonumber(a4[4]) or 0
+		a4[di], a4[ui] = a4[di] + db, a4[ui] + ub
+		local dm = st.dev_4w[dev_ip]
+		if type(dm) ~= "table" then dm = {}; st.dev_4w[dev_ip] = dm end
+		local d4 = dm[app_name]
+		if type(d4) ~= "table" then d4 = { 0, 0, 0, 0 }; dm[app_name] = d4 end
+		d4[1], d4[2], d4[3], d4[4] = tonumber(d4[1]) or 0, tonumber(d4[2]) or 0, tonumber(d4[3]) or 0, tonumber(d4[4]) or 0
+		d4[di], d4[ui] = d4[di] + db, d4[ui] + ub
+	end
 end
 
 local HONK_API, HONK_SEEN, HONK_PENDING = "127.0.0.1:9527", "/tmp/zora-honk-seen.json", "/tmp/zora-honk-pending.json"
@@ -1229,14 +1244,24 @@ local clash_base = function()
 end
 
 local function honk_secret()
-	if IDX.honk_secret ~= nil then return IDX.honk_secret end
-	local s = IDX.uci_get_path("honk.config.secret")
+	if IDX.honk_secret and IDX.honk_secret ~= "" then return IDX.honk_secret end
+	local s = tostring(IDX.uci_get_path("honk.config.secret") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then
+		s = (read_all(STATE_DIR .. "/honk_secret.txt") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	end
+	if s == "" then
+		local a = read_all("/etc/honk/inc/auth.dae") or ""
+		s = a:match("secret:%s*'([^']+)'") or a:match('secret:%s*"([^"]+)"') or ""
+	end
 	if s == "" then
 		local y = read_all("/etc/honk/config.dae") or ""
-		s = y:match("native_api%s*{[^}]*secret:%s*'([^']+)'") or y:match("secret:%s*'([^']+)'") or ""
+		s = y:match("native_api%s*{[^}]*secret:%s*'([^']+)'") or y:match('native_api%s*{[^}]*secret:%s*"([^"]+)"')
+			or y:match("secret:%s*'([^']+)'") or y:match('secret:%s*"([^"]+)"') or ""
 	end
-	IDX.honk_secret = s; return s
+	if s ~= "" then IDX.honk_secret = s end
+	return s
 end
+IDX.read_honk_secret = honk_secret
 
 local function honk_get(path)
 	local s = honk_secret(); return s ~= "" and IDX.http_get_json("http://" .. HONK_API .. path, s, 3) or nil
@@ -1441,6 +1466,8 @@ local function collect_app_stats(now)
 	st.apps_dn = type(st.apps_dn) == "table" and st.apps_dn or {}
 	st.dev_up = type(st.dev_up) == "table" and st.dev_up or {}
 	st.dev_dn = type(st.dev_dn) == "table" and st.dev_dn or {}
+	st.apps_4w = type(st.apps_4w) == "table" and st.apps_4w or {}
+	st.dev_4w = type(st.dev_4w) == "table" and st.dev_4w or {}
 	local today = os.date("%Y-%m-%d", now); local day_rolled = (st.day ~= today)
 	if day_rolled then
 		st.hist = st.hist or {}
@@ -1448,6 +1475,7 @@ local function collect_app_stats(now)
 			st.hist[st.day] = {
 				apps = st.apps, dev = st.dev, low = st.low,
 				apps_up = st.apps_up, apps_dn = st.apps_dn, dev_up = st.dev_up, dev_dn = st.dev_dn,
+				apps_4w = st.apps_4w, dev_4w = st.dev_4w,
 			}
 		end
 		local app_keep, days = (jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).app_days) or 7, {}
@@ -1455,6 +1483,7 @@ local function collect_app_stats(now)
 		for i = 1, #days - app_keep do st.hist[days[i]] = nil end
 		st.day, st.apps, st.dev, st.low = today, {}, {}, nil
 		st.apps_up, st.apps_dn, st.dev_up, st.dev_dn = {}, {}, {}, {}
+		st.apps_4w, st.dev_4w = {}, {}
 	end
 
 	local counted, proxy_dirty, devapps_batch, group_now_loaded, group_now_map = 0, false, {}, false, nil
@@ -1473,7 +1502,8 @@ local function collect_app_stats(now)
 		local app, conf = classify_flow(apps, proto, dport, remote_ip, host)
 		local aname = app and app.name or "未识别"
 		if app and conf == "high" then learn_app_ip(aname, remote_ip) end
-		record(st, aname, dev_ip, ub, db, app and conf or nil)
+		local is_proxy = (mode == "proxy")
+		record(st, aname, dev_ip, ub, db, app and conf or nil, is_proxy)
 		devapps_batch[#devapps_batch + 1] = { ip = dev_ip, app = aname, bytes = delta, up = ub, dn = db, host = host or "", dst_ip = remote_ip or "", mode = mode, outbound = ob or "" }
 		counted = counted + delta
 	end
@@ -2430,9 +2460,9 @@ appm.setup({
 						local st = load_json_map(APPSTAT_FILE, function() return nil end)
 						if type(st) ~= "table" or st.day ~= ddoc_day then return end
 						local changed = false
-						local function move_map(dst_tbl, src_map, up_tbl, dn_tbl, src_up_map, src_dn_map)
+						local function move_map(dst_tbl, src_map, up_tbl, dn_tbl, src_up_map, src_dn_map, fw_tbl, src_4w_map)
 							if type(dst_tbl) ~= "table" or type(src_map) ~= "table" then return end
-							local added_tot, added_u, added_d = 0, 0, 0
+							local added_tot, added_u, added_d, added_4w = 0, 0, 0, { 0, 0, 0, 0 }
 							for src, mb in pairs(src_map) do
 								mb = tonumber(mb) or 0
 								if src ~= app_name and mb > 0 then
@@ -2460,14 +2490,64 @@ appm.setup({
 												if md > 0 and type(dn_tbl) == "table" then dn_tbl[src] = (cur_d - md > 0) and (cur_d - md) or nil; added_d = added_d + md end
 											end
 										end
+										if type(fw_tbl) == "table" and type(fw_tbl[src]) == "table" then
+											local c4 = fw_tbl[src]
+											local cv = {
+												math.max(0, tonumber(c4[1]) or 0), math.max(0, tonumber(c4[2]) or 0),
+												math.max(0, tonumber(c4[3]) or 0), math.max(0, tonumber(c4[4]) or 0),
+											}
+											local cur_4w = cv[1] + cv[2] + cv[3] + cv[4]
+											if cur_4w > 0 then
+												local e4 = type(src_4w_map) == "table" and src_4w_map[src] or nil
+												local ev = type(e4) == "table" and {
+													math.max(0, tonumber(e4[1] or e4.dd) or 0), math.max(0, tonumber(e4[2] or e4.du) or 0),
+													math.max(0, tonumber(e4[3] or e4.pd) or 0), math.max(0, tonumber(e4[4] or e4.pu) or 0),
+												} or nil
+												local m4 = { 0, 0, 0, 0 }
+												if ev and (ev[1] + ev[2] + ev[3] + ev[4]) > 0 then
+													for i = 1, 4 do m4[i] = math.min(cv[i], ev[i]) end
+												else
+													local fw_move = (actual >= cur) and cur_4w or math.min(cur_4w, math.floor(cur_4w * actual / cur + 0.5))
+													local rem, sum_m = { 0, 0, 0, 0 }, 0
+													for i = 1, 4 do
+														local exact = fw_move * cv[i] / cur_4w
+														local base = math.min(cv[i], math.floor(exact))
+														m4[i], rem[i], sum_m = base, exact - base, sum_m + base
+													end
+													local left = fw_move - sum_m
+													while left > 0 do
+														local best, best_r = nil, -1
+														for i = 1, 4 do
+															if m4[i] < cv[i] and rem[i] > best_r then best, best_r = i, rem[i] end
+														end
+														if not best then break end
+														m4[best], rem[best], left = m4[best] + 1, -1, left - 1
+													end
+												end
+												if (m4[1] + m4[2] + m4[3] + m4[4]) > 0 then
+													local rem_tot = 0
+													for i = 1, 4 do
+														local rv = cv[i] - m4[i]
+														c4[i], rem_tot = rv, rem_tot + rv
+														added_4w[i] = added_4w[i] + m4[i]
+													end
+													if rem_tot <= 0 then fw_tbl[src] = nil end
+												end
+											end
+										end
 									end
 								end
 							end
 							if added_tot > 0 then dst_tbl[app_name] = (tonumber(dst_tbl[app_name]) or 0) + added_tot end
 							if added_u > 0 and type(up_tbl) == "table" then up_tbl[app_name] = (tonumber(up_tbl[app_name]) or 0) + added_u end
 							if added_d > 0 and type(dn_tbl) == "table" then dn_tbl[app_name] = (tonumber(dn_tbl[app_name]) or 0) + added_d end
+							if type(fw_tbl) == "table" and (added_4w[1] + added_4w[2] + added_4w[3] + added_4w[4]) > 0 then
+								local d4 = fw_tbl[app_name]
+								if type(d4) ~= "table" then d4 = { 0, 0, 0, 0 }; fw_tbl[app_name] = d4 end
+								for i = 1, 4 do d4[i] = (tonumber(d4[i]) or 0) + added_4w[i] end
+							end
 						end
-						move_map(st.apps, res.by_src, st.apps_up, st.apps_dn, res.by_src_up, res.by_src_dn)
+						move_map(st.apps, res.by_src, st.apps_up, st.apps_dn, res.by_src_up, res.by_src_dn, st.apps_4w, res.by_src_4w)
 						if type(st.dev) == "table" and type(res.by_dev) == "table" then
 							for dip, smap in pairs(res.by_dev) do
 								move_map(
@@ -2475,7 +2555,9 @@ appm.setup({
 									type(st.dev_up) == "table" and st.dev_up[dip] or nil,
 									type(st.dev_dn) == "table" and st.dev_dn[dip] or nil,
 									type(res.by_dev_up) == "table" and res.by_dev_up[dip] or nil,
-									type(res.by_dev_dn) == "table" and res.by_dev_dn[dip] or nil
+									type(res.by_dev_dn) == "table" and res.by_dev_dn[dip] or nil,
+									type(st.dev_4w) == "table" and st.dev_4w[dip] or nil,
+									type(res.by_dev_4w) == "table" and res.by_dev_4w[dip] or nil
 								)
 							end
 						end
@@ -4175,6 +4257,7 @@ do
 		evlog_apply_policy = function() return IDX.evlog and IDX.evlog.apply_storage_policy and IDX.evlog.apply_storage_policy() end,
 		evlog_clear = function() return IDX.evlog and IDX.evlog.clear and IDX.evlog.clear() or err("evlog module missing") end,
 		invalidate_idx = function() IDX.invalidate_apps_cache(); IDX.invalidate_appips() end,
+		flow_rates = function() if IDX.traffic and IDX.traffic.get_flow_rates then return IDX.traffic.get_flow_rates() end; return nil, 0 end,
 		read_all = read_all, trim = trim, shq = shq, ok = ok, err = err, proxy = IDX.proxy,
 	})
 	local ok_ev, evm = pcall(require, "zora.evlog")
@@ -4250,9 +4333,14 @@ function methods.appendpoints(app_name, ip, mac)
 		end
 	end
 	local canon_app = (matched_app and matched_app.name) or cname
+	local dr, dr_ts = nil, 0
+	if IDX.traffic and IDX.traffic.get_dest_rates then dr, dr_ts = IDX.traffic.get_dest_rates() end
+	local dns_ips = (jsonm and jsonm.load_cached) and jsonm.load_cached("/tmp/zora-dns-ips.json", function() return {} end)
+		or load_json_map("/tmp/zora-dns-ips.json", function() return {} end)
 	return IDX.devapps.endpoints(canon_app, ip, mac, os.time(), {
 		names = names_map, ips_by_mac = ips_by_mac, sigs = sigs_out, learned_ips = learned_out,
 		app_class = (matched_app and matched_app.class) or "", app_display = canon_app,
+		dest_rates = dr, dest_rates_ts = dr_ts, dns_ips = dns_ips,
 	})
 end
 

@@ -481,9 +481,15 @@ function initZoraSelects() {
 			}
 			var txt = opt ? String(opt.textContent || opt.label || opt.value || '').trim() : '';
 			if (lblSpan.textContent !== txt) lblSpan.textContent = txt;
-			var aLbl = sel.getAttribute('aria-label'), ttl = sel.getAttribute('title');
-			if (aLbl) trigger.setAttribute('aria-label', aLbl);
-			if (ttl) trigger.setAttribute('title', ttl);
+			var aLbl = sel.getAttribute('aria-label');
+			var ttl = (sel.getAttribute('title') || sel.getAttribute('data-zora-tip') || '').trim();
+			if (aLbl && trigger.getAttribute('aria-label') !== aLbl) trigger.setAttribute('aria-label', aLbl);
+			if (ttl) {
+				if (trigger.getAttribute('data-zora-tip') !== ttl) trigger.setAttribute('data-zora-tip', ttl);
+				if (trigger.hasAttribute('title')) trigger.removeAttribute('title');
+			} else if (trigger.hasAttribute('data-zora-tip')) {
+				trigger.removeAttribute('data-zora-tip');
+			}
 			var isDis = !!getNative(sel, 'disabled');
 			if (trigger.disabled !== isDis) trigger.disabled = isDis;
 			if (isDis && openState && openState.sel === sel) closeOpenMenu(false);
@@ -497,7 +503,7 @@ function initZoraSelects() {
 		});
 		sel.addEventListener('change', syncTrigger);
 		if (typeof MutationObserver === 'function')
-			new MutationObserver(syncTrigger).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'label', 'selected', 'aria-label', 'title'] });
+			new MutationObserver(syncTrigger).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'label', 'selected', 'aria-label', 'title', 'data-zora-tip'] });
 		trigger.addEventListener('click', function(ev) { ev.preventDefault(); ev.stopPropagation(); openMenuFor(sel, trigger, isPill, syncTrigger); });
 		trigger.addEventListener('keydown', function(ev) {
 			if (!ev.defaultPrevented && !(openState && openState.sel === sel) && /^(ArrowDown|ArrowUp|Enter| )$/.test(ev.key)) {
@@ -1158,41 +1164,61 @@ return baseclass.extend({
 		var self = this, tipEl = byId('zora-tooltip');
 		if (!tipEl) return;
 		this._tipGlobalBound = true;
-		var isFine = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
 		var lastPointerDown = 0;
-		var findTipTarget = function(raw) {
-			if (!raw || raw.nodeType !== 1) return null;
-			return raw.closest ? raw.closest('[data-tip], [title], [data-zora-tip]') : null;
-		};
-		var getTipText = function(el) {
-			if (!el || el.nodeType !== 1 || el.tagName === 'IFRAME') return '';
-			var nat = el.getAttribute('title');
-			if (nat !== null) {
-				var natTrim = nat.trim();
-				if (natTrim) {
-					el.setAttribute('data-zora-tip', natTrim);
-					if (!el.getAttribute('aria-label') && !(el.textContent || '').trim()) {
-						el.setAttribute('aria-label', natTrim);
-					}
-				} else {
-					el.removeAttribute('data-zora-tip');
+		var TIP_SEL = '[data-tip], [title], [data-zora-tip]';
+		var scrubTitleAttr, findTipTarget, getTipText, stopAlive, hideTip, showFor;
+
+		scrubTitleAttr = function(el) {
+			if (!el || el.nodeType !== 1) return;
+			var tag = (el.tagName || '').toUpperCase();
+			if (tag === 'IFRAME' || tag === 'TITLE' || el.id === 'zora-tooltip') return;
+			if (!el.hasAttribute || !el.hasAttribute('title')) return;
+			var nat = (el.getAttribute('title') || '').trim();
+			el.removeAttribute('title');
+			if (nat) {
+				if (el.getAttribute('data-zora-tip') !== nat) el.setAttribute('data-zora-tip', nat);
+				if (!el.getAttribute('aria-label') && !(el.textContent || '').trim()) {
+					el.setAttribute('aria-label', nat);
 				}
-				el.removeAttribute('title');
+			} else if (el.hasAttribute('data-zora-tip')) {
+				el.removeAttribute('data-zora-tip');
 			}
+			if (el === self._tipTarget && tipEl && tipEl.classList.contains('is-visible')) {
+				if (getTipText(el)) showFor(el);
+				else hideTip();
+			}
+		};
+		getTipText = function(el) {
+			if (!el || el.nodeType !== 1) return '';
+			var tag = (el.tagName || '').toUpperCase();
+			if (tag === 'IFRAME' || tag === 'TITLE' || el.id === 'zora-tooltip') return '';
+			if (el.hasAttribute && el.hasAttribute('title')) scrubTitleAttr(el);
 			var dt = el.getAttribute('data-tip');
 			var raw = (dt && dt.trim()) ? dt : (el.getAttribute('data-zora-tip') || '');
 			return raw.trim();
 		};
-		var stopAlive = function() { if (self._tipAliveTimer) { clearInterval(self._tipAliveTimer); self._tipAliveTimer = 0; } };
-		var hideTip = function() {
-			clearTimeout(self.tipTimer); stopAlive(); self._tipTarget = null;
+		findTipTarget = function(raw) {
+			if (raw && raw.nodeType === 3) raw = raw.parentElement;
+			if (!raw || raw.nodeType !== 1 || !raw.closest) return null;
+			var cur = raw.closest(TIP_SEL);
+			while (cur) {
+				scrubTitleAttr(cur);
+				if (getTipText(cur)) return cur;
+				cur = cur.parentElement ? cur.parentElement.closest(TIP_SEL) : null;
+			}
+			return null;
+		};
+		stopAlive = function() { if (self._tipAliveTimer) { clearInterval(self._tipAliveTimer); self._tipAliveTimer = 0; } };
+		hideTip = function() {
+			clearTimeout(self.tipTimer); stopAlive(); self._tipTarget = null; self._tipShownKey = '';
 			tipEl.classList.remove('is-visible', 'is-below');
 		};
-		var showFor = function(btn) {
+		showFor = function(btn) {
 			if (!btn || !btn.isConnected) { hideTip(); return; }
 			var text = getTipText(btn);
 			if (!text) { hideTip(); return; }
 			var sub = btn.getAttribute('data-tip-sub') || '';
+			self._tipShownKey = text + '\x00' + sub;
 			if (sub) {
 				tipEl.textContent = '';
 				var mainSpan = document.createElement('span');
@@ -1217,37 +1243,70 @@ return baseclass.extend({
 			self.tipIsWarm = true; clearTimeout(self.tipWarmTimer);
 			stopAlive();
 			self._tipAliveTimer = setInterval(function() {
-				if (!self._tipTarget || !self._tipTarget.isConnected) hideTip();
+				if (!self._tipTarget || !self._tipTarget.isConnected) { hideTip(); return; }
+				var curText = getTipText(self._tipTarget);
+				if (!curText) { hideTip(); return; }
+				var curSub = self._tipTarget.getAttribute('data-tip-sub') || '';
+				if ((curText + '\x00' + curSub) !== self._tipShownKey) showFor(self._tipTarget);
 			}, 500);
 		};
-		if (isFine) {
-			document.addEventListener('pointerover', function(ev) {
-				if (ev.pointerType && ev.pointerType !== 'mouse') return;
-				var btn = findTipTarget(ev.target);
-				if (!btn) {
-					if (self._tipTarget) { hideTip(); clearTimeout(self.tipWarmTimer); self.tipWarmTimer = setTimeout(function() { self.tipIsWarm = false; }, 320); }
-					return;
-				}
-				var txt = getTipText(btn);
-				if (!txt) {
-					if (self._tipTarget) { hideTip(); clearTimeout(self.tipWarmTimer); self.tipWarmTimer = setTimeout(function() { self.tipIsWarm = false; }, 320); }
-					return;
-				}
-				if (btn === self._tipTarget) return;
-				self._tipTarget = btn; clearTimeout(self.tipTimer); clearTimeout(self.tipWarmTimer);
-				if (self.tipIsWarm) showFor(btn);
-				else self.tipTimer = setTimeout(function() { if (self._tipTarget === btn) showFor(btn); }, 340);
-			}, true);
-			document.addEventListener('pointerout', function(ev) {
-				if (!self._tipTarget) return;
-				var rel = ev.relatedTarget;
-				if (rel && self._tipTarget.contains && self._tipTarget.contains(rel)) return;
-				var next = findTipTarget(rel);
-				if (next && next !== self._tipTarget) return;
-				hideTip(); clearTimeout(self.tipWarmTimer);
-				self.tipWarmTimer = setTimeout(function() { self.tipIsWarm = false; }, 320);
-			}, true);
+
+		var scrubTree = function(node) {
+			if (!node || node.nodeType !== 1) return;
+			if (node.hasAttribute && node.hasAttribute('title')) scrubTitleAttr(node);
+			if (node.querySelectorAll) {
+				var list = node.querySelectorAll('[title]');
+				for (var i = 0; i < list.length; i++) scrubTitleAttr(list[i]);
+			}
+		};
+		if (document.body) {
+			scrubTree(document.body);
+			if (typeof MutationObserver === 'function') {
+				self._tipObserver = new MutationObserver(function(muts) {
+					for (var i = 0; i < muts.length; i++) {
+						var m = muts[i];
+						if (m.type === 'attributes') {
+							scrubTitleAttr(m.target);
+						} else if (m.type === 'childList' && m.addedNodes) {
+							for (var j = 0; j < m.addedNodes.length; j++) scrubTree(m.addedNodes[j]);
+						}
+					}
+				});
+				self._tipObserver.observe(document.body, {
+					attributes: true,
+					attributeFilter: ['title'],
+					childList: true,
+					subtree: true
+				});
+			}
 		}
+
+		document.addEventListener('pointerover', function(ev) {
+			if (ev.pointerType === 'touch') return;
+			var btn = findTipTarget(ev.target);
+			if (!btn) {
+				if (self._tipTarget) { hideTip(); clearTimeout(self.tipWarmTimer); self.tipWarmTimer = setTimeout(function() { self.tipIsWarm = false; }, 320); }
+				return;
+			}
+			var txt = getTipText(btn);
+			if (!txt) {
+				if (self._tipTarget) { hideTip(); clearTimeout(self.tipWarmTimer); self.tipWarmTimer = setTimeout(function() { self.tipIsWarm = false; }, 320); }
+				return;
+			}
+			if (btn === self._tipTarget) return;
+			self._tipTarget = btn; clearTimeout(self.tipTimer); clearTimeout(self.tipWarmTimer);
+			if (self.tipIsWarm) showFor(btn);
+			else self.tipTimer = setTimeout(function() { if (self._tipTarget === btn) showFor(btn); }, 340);
+		}, true);
+		document.addEventListener('pointerout', function(ev) {
+			if (ev.pointerType === 'touch' || !self._tipTarget) return;
+			var rel = ev.relatedTarget;
+			if (rel && self._tipTarget.contains && self._tipTarget.contains(rel)) return;
+			var next = findTipTarget(rel);
+			if (next && next !== self._tipTarget) return;
+			hideTip(); clearTimeout(self.tipWarmTimer);
+			self.tipWarmTimer = setTimeout(function() { self.tipIsWarm = false; }, 320);
+		}, true);
 		document.addEventListener('focusin', function(ev) {
 			if ((Date.now() - lastPointerDown) < 500) return;
 			var btn = findTipTarget(ev.target);
