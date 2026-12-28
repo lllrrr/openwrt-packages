@@ -303,15 +303,20 @@ return baseclass.extend({
 			_scrubData: null, _scrubLoading: false, _scrubLastAttemptAt: 0, _scrubCleanup: null, _scrubSparkSig: '', _scrubSelSig: '',
 			mode: '4way', scaleMode: 'sym', paused: false, _cfg: { w: 6, h: 2 }, _lastTrafficRes: null, _hoverIdx: null, _plotState: null,
 			_renderedH: null, _renderedW: null, _renderedLang: null, _lastHoverDetailSig: '', _lastPauseBtnSig: '', _lastScaleBtnSig: '',
-			_emptyLoadingSig: '', _dirtyRender: false, _inViewCard: null, _onInView: null, _onResize: null, _onPollChanged: null, _tweens: {}
+			_emptyLoadingSig: '', _dirtyRender: false, _inViewCard: null, _onInView: null, _onResize: null, _onPollChanged: null, _onPaletteChanged: null, _tweens: {}
 		});
 		inst._onPollChanged = function(ev) {
 			var k = ev && ev.detail && ev.detail.key;
 			if (k && k !== 'history_poll_sec') return;
 			inst.onHistoryPollChanged();
 		};
+		inst._onPaletteChanged = function() {
+			inst._lastSeriesRenderSig = '';
+			inst.render(false);
+		};
 		if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
 			window.addEventListener('zora:poll-changed', inst._onPollChanged);
+			window.addEventListener('zora:palette-changed', inst._onPaletteChanged);
 		}
 		return inst;
 	},
@@ -348,6 +353,10 @@ return baseclass.extend({
 		if (this._onPollChanged && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
 			window.removeEventListener('zora:poll-changed', this._onPollChanged);
 			this._onPollChanged = null;
+		}
+		if (this._onPaletteChanged && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+			window.removeEventListener('zora:palette-changed', this._onPaletteChanged);
+			this._onPaletteChanged = null;
 		}
 	},
 
@@ -606,7 +615,8 @@ return baseclass.extend({
 		}));
 
 		var showCustomInit = (self.span === 'custom' && !!self._customBarOpen);
-		var customBar = E('div', { 'class': 'zora-lc-custom-bar', id: 'zora-lc-custom-bar', style: 'display:' + (showCustomInit ? 'flex' : 'none') + ';align-items:center;gap:6px;flex-wrap:wrap;' }, [
+		/* space #8: custom-range capsule is mounted inside the chart stage and overlays its top-right */
+		var customBar = E('div', { 'class': 'zora-lc-custom-bar', id: 'zora-lc-custom-bar', style: 'display:' + (showCustomInit ? 'flex' : 'none') + ';align-items:center;gap:4px;flex-wrap:nowrap;' }, [
 			E('button', { type: 'button', 'class': 'micro-pill mono tabular', id: 'zora-lc-cal-btn', click: function(ev) { self._openCustomCalPopover(ev.currentTarget); } }, self.customFrom + ' – ' + self.customTo),
 			E('button', { type: 'button', 'class': 'micro-pill is-xs is-active', id: 'zora-lc-custom-apply', click: function() { self._applyCustomRange(); } }, en ? 'Apply' : '查看')
 		]);
@@ -617,8 +627,7 @@ return baseclass.extend({
 				E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.live_chart.title'))]),
 				E('div', { 'class': 'card-head-right' }, [spanSel, modeSeg, scaleBtn, pauseBtn])
 			]),
-			customBar,
-			E('div', { 'class': 'bento-body', id: 'zora-live-chart-body' })
+			E('div', { 'class': 'bento-body', id: 'zora-live-chart-body' }, [customBar])
 		]);
 	},
 
@@ -756,7 +765,11 @@ return baseclass.extend({
 	_ensureSkeleton: function(box, cfg) {
 		var stageH = this._getStageHeight(cfg), w = Number(cfg && cfg.w) || 6, h = Number(cfg && cfg.h) || 2, lang = zi18n.getLang(), en = (lang === 'en');
 		var existingStage = byId(this.ov, 'zora-lc-stage');
-		if (existingStage && box.contains(existingStage) && this._renderedH === h && this._renderedW === w && this._renderedLang === lang) return;
+		var keepCustomBar = byId(this.ov, 'zora-lc-custom-bar');
+		if (existingStage && box.contains(existingStage) && this._renderedH === h && this._renderedW === w && this._renderedLang === lang) {
+			if (keepCustomBar && keepCustomBar.parentNode !== existingStage) existingStage.appendChild(keepCustomBar);
+			return;
+		}
 		if (this._brushCleanup) { this._brushCleanup(); this._brushCleanup = null; }
 		if (this._scrubCleanup) { this._scrubCleanup(); this._scrubCleanup = null; }
 		this._renderedH = h; this._renderedW = w; this._renderedLang = lang;
@@ -801,7 +814,7 @@ return baseclass.extend({
 						'<span id="zora-lc-y-up-max" style="white-space:nowrap;">1.0K</span>' +
 					'</div>' +
 					'<div class="zora-lc-stage-col">' +
-						'<div class="zora-lc-stage" id="zora-lc-stage" style="height:' + stageH + 'px;">' +
+						'<div class="zora-lc-stage" id="zora-lc-stage" role="img" aria-label="' + esc(en ? 'Real-time traffic chart — Click any point to inspect' : '实时流量曲线 — 点击任意时刻可透视') + '" style="height:' + stageH + 'px;">' +
 							'<svg class="zora-lc-svg" id="zora-lc-svg" viewBox="0 0 ' + SVG_W + ' ' + SVG_H + '" preserveAspectRatio="none" aria-hidden="true">' +
 								'<defs>' +
 									gradDef('zora-lc-grad-dn-outer', SVG_PAD_Y, SVG_MID_Y, 'var(--proxy-down)', '0.22', '0.02') +
@@ -829,6 +842,7 @@ return baseclass.extend({
 							'<span class="zora-lc-edge-dot is-up" id="zora-lc-edge-up" style="left:0;top:0;" aria-hidden="true"></span>' +
 							'<span class="zora-lc-hover-dot is-dn" id="zora-lc-hover-dot-dn" style="left:0;top:0;" aria-hidden="true"></span>' +
 							'<span class="zora-lc-hover-dot is-up" id="zora-lc-hover-dot-up" style="left:0;top:0;" aria-hidden="true"></span>' +
+							'<span class="zora-lc-click-hint" id="zora-lc-click-hint" aria-hidden="true">' + esc(en ? 'Click any point to inspect' : '点击任意时刻可透视') + '</span>' +
 						'</div>' +
 						'<div class="zora-lc-xaxis mono tabular" id="zora-lc-xaxis"></div>' +
 					'</div>' +
@@ -844,6 +858,8 @@ return baseclass.extend({
 					'<div class="zora-lc-scrub-tip mono tabular" id="zora-lc-scrub-tip" hidden style="display:none;"></div>' +
 				'</div>' +
 			'</div>';
+		/* space #8: re-attach the custom-range capsule after skeleton rebuilds */
+		if (keepCustomBar) { var newStage = byId(this.ov, 'zora-lc-stage'); if (newStage) newStage.appendChild(keepCustomBar); }
 
 		this._bindStageEvents();
 		this._bindScrubberEvents();
@@ -853,9 +869,27 @@ return baseclass.extend({
 		var self = this, stage = byId(this.ov, 'zora-lc-stage');
 		if (!stage) return;
 		var isBrushing = false;
+		var isCoarseEvent = function(ev) {
+			try {
+				if (ev && ev.pointerType === 'touch') return true;
+				return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+			} catch (err) { return false; }
+		};
+		var detailEl = byId(this.ov, 'zora-lc-detail');
+		if (detailEl && !detailEl._zoraTsInspectBound) {
+			detailEl._zoraTsInspectBound = true;
+			detailEl.addEventListener('click', function(ev) {
+				var btn = ev.target && ev.target.closest ? ev.target.closest('[data-lc-ts-inspect]') : null;
+				if (!btn) return;
+				ev.stopPropagation();
+				var ts = Number(btn.getAttribute('data-lc-ts-inspect'));
+				if (isFinite(ts) && ts > 0) window.dispatchEvent(new CustomEvent('zora:time-slice', { detail: { ts: ts, source: 'live' } }));
+			});
+		}
 
 		var pickIndexFromEvent = function(e) {
 			if (isBrushing) return;
+			if (e && e.target && e.target.closest && e.target.closest('.zora-lc-custom-bar')) return;
 			var ps = self._plotState; if (!ps || !ps.pts || !ps.pts.length) return;
 			var rect = stage.getBoundingClientRect(); if (!rect || rect.width <= 0) return;
 			var targetX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width * (SVG_PLOT_W / SVG_W)))) * SVG_PLOT_W;
@@ -868,11 +902,13 @@ return baseclass.extend({
 			if (self._hoverIdx !== null) { self._hoverIdx = null; self._applyHover(null); }
 		};
 		stage.addEventListener('pointermove', pickIndexFromEvent);
-		stage.addEventListener('pointerleave', function() { clearHover(true); });
+		stage.addEventListener('pointerleave', function(e) { if (isCoarseEvent(e)) return; clearHover(true); });
 		stage.addEventListener('pointercancel', function() { clearHover(false); });
 
 		stage.addEventListener('pointerdown', function(e) {
+			if (e.target && e.target.closest && e.target.closest('.zora-lc-custom-bar')) return;
 			if (e.pointerType === 'mouse' && e.button !== 0) return;
+			var coarsePointer = isCoarseEvent(e);
 			var rect = stage.getBoundingClientRect(); if (!rect || rect.width <= 0) return;
 			var plotPx = Math.max(1, rect.width * (SVG_PLOT_W / SVG_W)), startX = Math.max(0, Math.min(plotPx, e.clientX - rect.left)), curX = startX;
 			var brushEl = byId(self.ov, 'zora-lc-brush'), bounds = self._getViewBounds(), winSec = Math.max(1, bounds.end - bounds.start);
@@ -899,7 +935,16 @@ return baseclass.extend({
 				var wasBrushing = isBrushing; cleanup();
 				if (wasBrushing && Math.abs(curX - startX) >= 12) {
 					self._applyZoomWindow(bounds.start + (Math.min(startX, curX) / plotPx) * winSec, bounds.start + (Math.max(startX, curX) / plotPx) * winSec, { immediate: true });
-				} else { pickIndexFromEvent(ev); if (self._plotState) self._updateZoombar(self._plotState); }
+				} else {
+					pickIndexFromEvent(ev);
+					if (self._plotState) self._updateZoombar(self._plotState);
+					/* short desktop mouse click -> open Time Slice drawer; touch taps show readout + Inspect button instead */
+					var touchLike = coarsePointer || isCoarseEvent(ev);
+					if (!wasBrushing && Math.abs(curX - startX) < 6 && !touchLike) {
+						var clickPt = (self._plotState && self._plotState.pts && self._hoverIdx != null) ? self._plotState.pts[self._hoverIdx] : null;
+						if (clickPt && clickPt.ts != null) window.dispatchEvent(new CustomEvent('zora:time-slice', { detail: { ts: Number(clickPt.ts), source: 'live' } }));
+					}
+				}
 			};
 			var onAbort = function() { cleanup(); if (self._plotState) self._updateZoombar(self._plotState); };
 			var onKey = function(ev) { if (ev.key === 'Escape') onAbort(); };
@@ -910,6 +955,7 @@ return baseclass.extend({
 
 		/* Ctrl/Meta + Wheel zooms 2x around pointer timestamp; never hijack plain vertical scroll. */
 		stage.addEventListener('wheel', function(e) {
+			if (e.target && e.target.closest && e.target.closest('.zora-lc-custom-bar')) return;
 			if (!e.ctrlKey && !e.metaKey) return;
 			e.preventDefault();
 			var rect = stage.getBoundingClientRect(); if (!rect || rect.width <= 0) return;
@@ -918,7 +964,8 @@ return baseclass.extend({
 			self._zoomAround(bounds.start + ratio * Math.max(1, bounds.end - bounds.start), e.deltaY < 0 ? 0.5 : 2.0, ratio, { debounceMs: 140 });
 		}, { passive: false });
 
-		stage.addEventListener('dblclick', function() {
+		stage.addEventListener('dblclick', function(e) {
+			if (e.target && e.target.closest && e.target.closest('.zora-lc-custom-bar')) return;
 			if (self.zoomWindow) { if (self.span === 'custom' && !self._customBarOpen) self._resetToLive(); else self._setSpan(self.span); }
 			else if (self.span !== '3m') self._resetToLive();
 		});
@@ -1158,9 +1205,10 @@ return baseclass.extend({
 		var dot = function(c) { return '<span class="cbd-dot" style="background:' + c + '"></span>'; };
 		if (hoverIdx != null && hoverIdx >= 0 && hoverIdx < pts.length) {
 			var p = pts[hoverIdx];
+			var inspectBtn = (p.ts != null) ? ('<button type="button" class="zora-ts-inspect-btn zora-lc-ts-btn" data-lc-ts-inspect="' + esc(String(p.ts)) + '" aria-label="' + esc(en ? 'Inspect moment' : '透视此时刻') + '">' + esc(en ? 'Inspect moment →' : '透视此时刻 →') + '</button>') : '';
 			return '<span class="zlc-d-badge is-scrub">' + esc(fmtHoverTime(p.ts, res, ps.isLive) + ' · ' + res) + '</span>' + sep +
 				'<span class="zlc-d-item">' + dot('var(--direct-down)') + '↓ <strong>' + fmtRate(p.totDn) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.dd) + ' / ' + proxyLbl + ' ' + fmtRate(p.pd) + ' · ' + fmtBytes(p.dnB) + ')</span></span>' + sep +
-				'<span class="zlc-d-item">' + dot('var(--dir-up)') + '↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.du) + ' / ' + proxyLbl + ' ' + fmtRate(p.pu) + ' · ' + fmtBytes(p.upB) + ')</span></span>';
+				'<span class="zlc-d-item">' + dot('var(--dir-up)') + '↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.du) + ' / ' + proxyLbl + ' ' + fmtRate(p.pu) + ' · ' + fmtBytes(p.upB) + ')</span></span>' + inspectBtn;
 		}
 		if (!ps.isLive) {
 			var tot = ps.totals || { dd: 0, du: 0, pd: 0, pu: 0 };
@@ -1398,7 +1446,9 @@ return baseclass.extend({
 			var emptySig = zi18n.getLang();
 			if (this._emptyLoadingSig !== emptySig || !box.firstElementChild) {
 				this._emptyLoadingSig = emptySig;
+				var keepLoadingBar = byId(this.ov, 'zora-lc-custom-bar');
 				box.innerHTML = '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>';
+				if (keepLoadingBar) box.appendChild(keepLoadingBar);
 			}
 			return;
 		}

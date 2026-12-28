@@ -22,7 +22,7 @@
 		}
 	} catch (e) {}
 
-	let zora_ver = '4.0.0';
+	let zora_ver = '4.1.0';
 	try {
 		const rv = fs.readfile('/etc/zora/version');
 		if (rv && trim(rv)) zora_ver = trim(rv);
@@ -119,6 +119,25 @@
 
 <script>
 (function() {
+	/* Semantic traffic palette pre-paint guard (also applied in header.ut; kept here for login page parity). */
+	try {
+		var pr = document.documentElement;
+		var palRaw = localStorage.getItem('zora_palette') || 'default';
+		if (palRaw !== 'default' && palRaw !== 'contrast' && palRaw !== 'colorblind' && palRaw !== 'soft' && palRaw !== 'custom') palRaw = 'default';
+		var isHex = function(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); };
+		var pc = null;
+		try { pc = JSON.parse(localStorage.getItem('zora_palette_custom') || 'null'); } catch (e0) { pc = null; }
+		if (palRaw === 'custom') {
+			if (pc && isHex(pc.direct_down) && isHex(pc.proxy_down) && isHex(pc.direct_up) && isHex(pc.proxy_up)) {
+				pr.style.setProperty('--direct-down', pc.direct_down);
+				pr.style.setProperty('--proxy-down', pc.proxy_down);
+				pr.style.setProperty('--direct-up', pc.direct_up);
+				pr.style.setProperty('--proxy-up', pc.proxy_up);
+			} else palRaw = 'default';
+		}
+		pr.setAttribute('data-zora-palette', palRaw);
+		pr.setAttribute('data-zora-accent', palRaw);
+	} catch (ePal) {}
 	var u = document.getElementById('luci_username');
 	var p = document.getElementById('luci_password');
 	var eye = document.getElementById('zora-login-eye');

@@ -70,16 +70,16 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 /etc/init.d/oxidns reload
 ```
 
-The template contains the complete chain (privacy short-circuit → cache → internal → `geosite:cn` plus China domains and dynamic learning → abroad fallback → outbound-to-CN re-query → TTL clamp), uses `consensus` for CN and abroad forwarders, and enables `query_recorder`, `metrics_collector` and a dual-stack `:5335` listener. Check these items before use:
+The template contains the complete chain (privacy short-circuit → cache → internal → `geosite:cn` plus China domains, Apple direct-CN and dynamic learning → prewarm pool → abroad fallback → outbound-to-CN re-query → TTL clamp), uses named matcher and black-hole plugins, `consensus` for CN and abroad forwarders, and enables `query_recorder`, `metrics_collector`, four 8192-entry cache instances and a dual-stack `:5335` listener. Check these items before use (see the modification checklist at the top of the file):
 
 | Item | Template default | Notes |
 |---|---|---|
 | Geo directory | `/usr/share/v2ray` | `geo_download` stages files in `/var/lib/oxidns/geo-staging`; `oxidns-geo-verify` validates and swaps them in |
 | Allowlist | `/etc/oxidns/rules/allowlist.txt` | Managed from LuCI; matching domains bypass the ad layer |
 | Learned domains | `/var/lib/oxidns/learned-cn.txt` | Plugin-managed; do not edit by hand |
-| Privacy / security lists | empty `privacy_domains`, `manual_block` | Add your own domains; privacy queries skip logs and audit |
-| Internal examples | `domain:lan`, `domain:home.arpa`, `192.0.2.10` | Replace with your LAN domains and reserved address plan |
-| Upstreams and `dial_addr` | public DoH / DoT / DoQ | Adjust for your region; verify with `Core probe (full)` before switching protocols |
+| Privacy / security lists | placeholder `private-*.example.invalid`, `block-*.example.invalid` entries | Replace with your own domains or clear `exps: []`; privacy queries skip logs and audit |
+| Internal examples | `domain:lan`, `domain:home.arpa`, `192.0.2.0/24` | Replace with your LAN domains and reserved address plan |
+| Upstreams and `dial_addr` | Ali DoH / DNSPod DoH / Ali DoQ; Quad9 DoT + Google DoT; Quad9 DoT privacy chain | Adjust for your region; verify with `Core probe (full)` before switching protocols |
 | API listener | `127.0.0.1:9199` | Credentials are generated in LuCI and injected; never write plaintext in YAML |
 | Internal forwarder | `udp://127.0.0.1:53` | Change if dnsmasq listens elsewhere and let prewarming follow the listener |
 

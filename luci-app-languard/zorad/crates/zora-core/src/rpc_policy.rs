@@ -16,6 +16,7 @@ use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 use crate::rpc::{val_u64, ZoraDispatcher};
+use crate::schedule::{insert_sched_mode_fields, rule_days, rule_mode, sched_rule_active};
 use crate::state::{
     clean_geo_ip, de_opt_bool, de_opt_u64_lenient, de_string_or_default, detect_wan_dev,
     normalize_mac, now_unix_secs, pid_alive, proc_find_pid_by_cmdline, read_dhcp_leases,
@@ -170,10 +171,7 @@ impl ZoraDispatcher {
                     .filter(|s| !s.is_empty());
                 let is_template = mac.is_none();
                 let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-                let start = obj.get("start").and_then(Value::as_str).unwrap_or("");
-                let stop = obj.get("stop").and_then(Value::as_str).unwrap_or("");
-                let days = extract_u32_days(obj.get("days"), 0, 6);
-                let active = sched_active_at(start, stop, &days, enabled, now_ts);
+                let active = sched_rule_active(rule, now_ts);
                 let rk = obj.get("id").and_then(norm_sched_id_key).unwrap_or_default();
                 let bound_groups = bound_by_sid.get(&rk).cloned().unwrap_or_default();
 
@@ -187,7 +185,9 @@ impl ZoraDispatcher {
                 if let Some(name) = obj.get("name").filter(|v| !v.is_null()) {
                     item.insert("name".to_string(), name.clone());
                 }
-                item.insert("days".to_string(), json!(days));
+                if rule_mode(rule) == "weekly" {
+                    item.insert("days".to_string(), json!(rule_days(rule)));
+                }
                 if let Some(sv) = obj.get("start").filter(|v| !v.is_null()) {
                     item.insert("start".to_string(), sv.clone());
                 }
@@ -198,6 +198,7 @@ impl ZoraDispatcher {
                 item.insert("active".to_string(), Value::Bool(active));
                 item.insert("is_template".to_string(), Value::Bool(is_template));
                 item.insert("bound_groups".to_string(), json!(bound_groups));
+                insert_sched_mode_fields(&mut item, rule, now_ts);
                 out.push(Value::Object(item));
             }
         }
@@ -1280,57 +1281,6 @@ fn parse_hm_minutes(raw: &str, strict_two_digit_hour: bool) -> Option<(u32, Stri
         return None;
     }
     Some((h * 60 + m, format!("{h:02}:{m:02}")))
-}
-
-fn extract_u32_days(raw: Option<&Value>, min_day: u32, max_day: u32) -> Vec<u32> {
-    let mut out = Vec::new();
-    let range = min_day..=max_day;
-    match raw {
-        Some(Value::Array(arr)) => {
-            for item in arr {
-                if let Some(d) = val_u64_opt(Some(item))
-                    .and_then(|v| u32::try_from(v).ok())
-                    .filter(|d| range.contains(d))
-                {
-                    out.push(d);
-                }
-            }
-        }
-        Some(Value::String(s)) => {
-            for tok in s.split(|c: char| !c.is_ascii_digit()) {
-                if let Some(d) = tok.parse::<u32>().ok().filter(|d| range.contains(d)) {
-                    out.push(d);
-                }
-            }
-        }
-        _ => {}
-    }
-    out
-}
-
-/// Evaluate v3 `schedule.json` active window using local time (`0=Sun..6=Sat`),
-/// supporting overnight windows where `start > stop`.
-fn sched_active_at(start: &str, stop: &str, days: &[u32], enabled: bool, now_ts: i64) -> bool {
-    if !enabled {
-        return false;
-    }
-    let (Some((s, _)), Some((e, _))) = (
-        parse_hm_minutes(start, false),
-        parse_hm_minutes(stop, false),
-    ) else {
-        return false;
-    };
-    if s == e {
-        return false;
-    }
-    let (wday, hour, min) = local_wday_hm(now_ts);
-    let cur = hour * 60 + min;
-    if s < e {
-        days.contains(&wday) && (s..e).contains(&cur)
-    } else {
-        let prev = (wday + 6) % 7;
-        (days.contains(&wday) && cur >= s) || (days.contains(&prev) && cur < e)
-    }
 }
 
 fn qos_levels_json() -> Value {

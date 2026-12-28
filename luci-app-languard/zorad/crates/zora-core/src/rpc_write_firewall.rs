@@ -25,6 +25,10 @@ use tokio::time::{timeout, Duration};
 
 use crate::params::{param_bool, param_str};
 use crate::rpc::{DeviceRow, ZoraDispatcher};
+use crate::schedule::{
+    apply_schedule_fields, default_schedule_name, insert_sched_mode_fields, parse_schedule_params,
+    rule_days, rule_mode, sched_rule_active,
+};
 use crate::state::{
     normalize_mac, now_unix_secs, read_arp_entries, read_dhcp_leases, read_string_bounded,
     read_uci_static_hosts,
@@ -399,42 +403,6 @@ impl MacIpInventory {
     }
 }
 
-/// Strictly validate `HH:MM` (`00:00..=23:59`, exact two-digit hour and two-digit minute).
-fn parse_hhmm_strict(raw: &str) -> Option<(u32, String)> {
-    let s = raw.trim();
-    let (hh, mm) = s.split_once(':')?;
-    if hh.len() != 2 || mm.len() != 2 {
-        return None;
-    }
-    if !hh.bytes().all(|b| b.is_ascii_digit()) || !mm.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let h: u32 = hh.parse().ok()?;
-    let m: u32 = mm.parse().ok()?;
-    if h > 23 || m > 59 {
-        return None;
-    }
-    Some((h * 60 + m, format!("{h:02}:{m:02}")))
-}
-
-/// Lenient HH:MM parser for reading pre-existing `schedule.json` entries (accepts `H:MM` or `HH:MM`).
-fn parse_hhmm_lenient(raw: &str) -> Option<u32> {
-    let s = raw.trim();
-    let (hh, mm) = s.split_once(':')?;
-    if !(1..=2).contains(&hh.len()) || mm.len() != 2 {
-        return None;
-    }
-    if !hh.bytes().all(|b| b.is_ascii_digit()) || !mm.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let h: u32 = hh.parse().ok()?;
-    let m: u32 = mm.parse().ok()?;
-    if h > 23 || m > 59 {
-        return None;
-    }
-    Some(h * 60 + m)
-}
-
 fn parse_strict_port(raw: Option<&Value>) -> Option<u16> {
     match raw? {
         Value::Number(n) => {
@@ -574,40 +542,6 @@ fn norm_sched_ids(raw: Option<&Value>) -> Vec<u64> {
     set.into_iter().collect()
 }
 
-fn norm_days_value(raw: Option<&Value>) -> Vec<u32> {
-    let mut set = BTreeSet::new();
-    match raw {
-        Some(Value::Array(arr)) => {
-            for item in arr {
-                let d = match item {
-                    Value::Number(n) => n.as_u64().and_then(|v| u32::try_from(v).ok()),
-                    Value::String(s) => s.trim().parse::<u32>().ok(),
-                    _ => None,
-                };
-                if let Some(day) = d.filter(|&v| v <= 6) {
-                    set.insert(day);
-                }
-            }
-        }
-        Some(Value::String(s)) => {
-            for tok in s.split(|c: char| !c.is_ascii_digit()) {
-                if let Ok(day) = tok.parse::<u32>() {
-                    if day <= 6 {
-                        set.insert(day);
-                    }
-                }
-            }
-        }
-        Some(Value::Number(n)) => {
-            if let Some(day) = n.as_u64().and_then(|v| u32::try_from(v).ok()).filter(|&v| v <= 6) {
-                set.insert(day);
-            }
-        }
-        _ => {}
-    }
-    set.into_iter().collect()
-}
-
 fn id_key_from_value(v: Option<&Value>) -> Option<String> {
     match v? {
         Value::Number(n) => Some(
@@ -663,28 +597,6 @@ fn local_ymd_hms_wday(ts: i64) -> (i32, u32, u32, u32, u32, u32, u32) {
         out.tm_sec.clamp(0, 59) as u32,
         out.tm_wday.clamp(0, 6) as u32,
     )
-}
-
-/// Evaluate whether a schedule window is active at `now_ts` (local time), supporting cross-midnight
-/// windows (`start > stop`).
-fn sched_active_at(start: &str, stop: &str, days: &[u32], enabled: bool, now_ts: i64) -> bool {
-    if !enabled {
-        return false;
-    }
-    let (Some(s), Some(e)) = (parse_hhmm_lenient(start), parse_hhmm_lenient(stop)) else {
-        return false;
-    };
-    if s == e {
-        return false;
-    }
-    let (_, _, _, hour, min, _, wday) = local_ymd_hms_wday(now_ts);
-    let cur = hour * 60 + min;
-    if s < e {
-        days.contains(&wday) && cur >= s && cur < e
-    } else {
-        let prev = (wday + 6) % 7;
-        (days.contains(&wday) && cur >= s) || (days.contains(&prev) && cur < e)
-    }
 }
 
 fn ok_obj(mut map: Map<String, Value>) -> Value {
@@ -1018,7 +930,7 @@ impl ZoraDispatcher {
         );
     }
 
-    fn build_sched_public_rules(&self, rules: &[Value], now_ts: i64) -> Vec<Value> {
+    pub(crate) fn build_sched_public_rules(&self, rules: &[Value], now_ts: i64) -> Vec<Value> {
         let (_, groups) = self.load_seq_doc_fresh("groups.json", "groups");
         let mut bound_by_sid: HashMap<String, Vec<String>> = HashMap::new();
         for grp in &groups {
@@ -1057,10 +969,7 @@ impl ZoraDispatcher {
                 .filter(|s| !s.is_empty());
             let is_template = mac.is_none();
             let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-            let start = obj.get("start").and_then(Value::as_str).unwrap_or("");
-            let stop = obj.get("stop").and_then(Value::as_str).unwrap_or("");
-            let days = norm_days_value(obj.get("days"));
-            let active = sched_active_at(start, stop, &days, enabled, now_ts);
+            let active = sched_rule_active(rule, now_ts);
             let rk = id_key_from_value(obj.get("id")).unwrap_or_default();
             let bound_groups = bound_by_sid.get(&rk).cloned().unwrap_or_default();
 
@@ -1074,7 +983,9 @@ impl ZoraDispatcher {
             if let Some(name) = obj.get("name").filter(|v| !v.is_null()) {
                 item.insert("name".to_string(), name.clone());
             }
-            item.insert("days".to_string(), json!(days));
+            if rule_mode(rule) == "weekly" {
+                item.insert("days".to_string(), json!(rule_days(rule)));
+            }
             if let Some(sv) = obj.get("start").filter(|v| !v.is_null()) {
                 item.insert("start".to_string(), sv.clone());
             }
@@ -1085,6 +996,7 @@ impl ZoraDispatcher {
             item.insert("active".to_string(), Value::Bool(active));
             item.insert("is_template".to_string(), Value::Bool(is_template));
             item.insert("bound_groups".to_string(), json!(bound_groups));
+            insert_sched_mode_fields(&mut item, rule, now_ts);
             out.push(Value::Object(item));
         }
         out
@@ -2642,21 +2554,10 @@ impl ZoraDispatcher {
             Some(nm)
         };
 
-        let start_raw = param_str(params, "start", "");
-        let stop_raw = param_str(params, "stop", "");
-        let (Some((sm, start_norm)), Some((em, stop_norm))) =
-            (parse_hhmm_strict(&start_raw), parse_hhmm_strict(&stop_raw))
-        else {
-            return err_msg("time must be HH:MM");
+        let parsed = match parse_schedule_params(params) {
+            Ok(p) => p,
+            Err(e) => return err_msg(&e),
         };
-        if sm == em {
-            return err_msg("start and end must differ");
-        }
-
-        let days = norm_days_value(params.get("days"));
-        if days.is_empty() {
-            return err_msg("pick at least one day");
-        }
 
         let (mut seq, mut rules) = self.load_seq_doc_fresh("schedule.json", "rules");
         seq += 1;
@@ -2672,7 +2573,7 @@ impl ZoraDispatcher {
                 .or_else(|| leases.get(m).and_then(|(_, h)| non_empty_str(h)))
                 .map(str::to_string)
         } else {
-            Some(format!("{start_norm}-{stop_norm}"))
+            Some(default_schedule_name(&parsed))
         };
 
         let mut rule = Map::new();
@@ -2683,10 +2584,8 @@ impl ZoraDispatcher {
         if let Some(h) = host {
             rule.insert("name".to_string(), Value::String(h));
         }
-        rule.insert("days".to_string(), json!(days));
-        rule.insert("start".to_string(), Value::String(start_norm));
-        rule.insert("stop".to_string(), Value::String(stop_norm));
         rule.insert("enabled".to_string(), Value::Bool(true));
+        apply_schedule_fields(&mut rule, &parsed);
 
         rules.push(Value::Object(rule));
         if let Err(e) = self.save_seq_doc("schedule.json", "rules", seq, rules.clone()) {
@@ -2774,21 +2673,10 @@ impl ZoraDispatcher {
             return err_msg("no such rule");
         };
 
-        let start_raw = param_str(params, "start", "");
-        let stop_raw = param_str(params, "stop", "");
-        let (Some((sm, start_norm)), Some((em, stop_norm))) =
-            (parse_hhmm_strict(&start_raw), parse_hhmm_strict(&stop_raw))
-        else {
-            return err_msg("time must be HH:MM");
+        let parsed = match parse_schedule_params(params) {
+            Ok(p) => p,
+            Err(e) => return err_msg(&e),
         };
-        if sm == em {
-            return err_msg("start and end must differ");
-        }
-
-        let days = norm_days_value(params.get("days"));
-        if days.is_empty() {
-            return err_msg("pick at least one day");
-        }
 
         let Some(r) = rules[pos].as_object_mut() else {
             return err_msg("no such rule");
@@ -2804,12 +2692,10 @@ impl ZoraDispatcher {
         } else if is_tpl {
             r.insert(
                 "name".to_string(),
-                Value::String(format!("{start_norm}-{stop_norm}")),
+                Value::String(default_schedule_name(&parsed)),
             );
         }
-        r.insert("days".to_string(), json!(days));
-        r.insert("start".to_string(), Value::String(start_norm));
-        r.insert("stop".to_string(), Value::String(stop_norm));
+        apply_schedule_fields(r, &parsed);
         r.insert("enabled".to_string(), Value::Bool(true));
 
         let r_id = r.get("id").cloned().unwrap_or_else(|| json!(target_id));
@@ -2891,11 +2777,7 @@ impl ZoraDispatcher {
             let Some(obj) = r.as_object() else {
                 continue;
             };
-            let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-            let start = obj.get("start").and_then(Value::as_str).unwrap_or("");
-            let stop = obj.get("stop").and_then(Value::as_str).unwrap_or("");
-            let days = norm_days_value(obj.get("days"));
-            if sched_active_at(start, stop, &days, enabled, now_ts) {
+            if sched_rule_active(r, now_ts) {
                 if let Some(id_k) = id_key_from_value(obj.get("id")) {
                     active_by_id.insert(id_k);
                 }
@@ -4183,5 +4065,303 @@ mod tests {
         let nft_txt = fs::read_to_string(tmp.join("90-zora-block.nft")).unwrap();
         assert!(!nft_txt.contains("aa:bb:cc:dd:ee:52"));
         assert!(nft_txt.contains("aa:bb:cc:dd:ee:53"));
+    }
+
+    #[tokio::test]
+    async fn test_sched_legacy_monthly_once_modes_and_switch() {
+        let td = TestDir::new("sched-modes");
+        let state = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        // Legacy rule without `mode` must default to weekly.
+        fs::write(
+            state.join("schedule.json"),
+            json!({
+                "seq": 1,
+                "rules": [
+                    { "id": 1, "name": "Legacy", "days": [1], "start": "22:00", "stop": "07:00", "enabled": true }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let disp = build_fw_dispatcher(&state, &tmp, false).await;
+
+        let list = disp.rpc_schedlist();
+        assert_eq!(list["success"], true);
+        let legacy = &list["rules"][0];
+        assert_eq!(legacy["mode"], "weekly");
+        assert_eq!(legacy["days"], json!([1]));
+        assert_eq!(legacy["month_days"], json!([]));
+        assert_eq!(legacy["start_at"], "");
+        assert_eq!(legacy["end_at"], "");
+        assert_eq!(legacy["start_ts"], 0);
+        assert_eq!(legacy["end_ts"], 0);
+        assert_eq!(legacy["expired"], false);
+
+        let (_, legacy_rules) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let mon_2330 = make_local_ts(2026, 12, 28, 23, 30);
+        let legacy_pub = disp.build_sched_public_rules(&legacy_rules, mon_2330);
+        assert_eq!(legacy_pub[0]["mode"], "weekly");
+        assert_eq!(legacy_pub[0]["active"], true);
+
+        // Monthly: comma-separated month_days accepted, deduped and sorted.
+        let madd = disp
+            .rpc_schedadd(&json!({
+                "name": "Midmonth",
+                "mode": "monthly",
+                "month_days": "31,1,15,15",
+                "start": "09:00",
+                "stop": "11:00"
+            }))
+            .await;
+        assert_eq!(madd["success"], true, "monthly add failed: {madd}");
+        assert_eq!(madd["rule"]["mode"], "monthly");
+        assert_eq!(madd["rule"]["month_days"], json!([1, 15, 31]));
+        assert!(madd["rule"].get("days").is_none());
+
+        let mid_id = madd["id"].as_u64().unwrap();
+        let (_, rules) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let mid_at = |ts: i64| {
+            disp.build_sched_public_rules(&rules, ts)
+                .into_iter()
+                .find(|r| r["id"].as_u64() == Some(mid_id))
+                .unwrap()
+        };
+        // Same-day monthly window: 2026-03-15 09:00..11:00 only on the 15th.
+        assert_eq!(mid_at(make_local_ts(2026, 3, 15, 8, 59))["active"], false);
+        assert_eq!(mid_at(make_local_ts(2026, 3, 15, 10, 0))["active"], true);
+        assert_eq!(mid_at(make_local_ts(2026, 3, 15, 11, 0))["active"], false);
+        assert_eq!(mid_at(make_local_ts(2026, 3, 16, 10, 0))["active"], false);
+        assert_eq!(mid_at(make_local_ts(2026, 3, 15, 10, 0))["month_days"], json!([1, 15, 31]));
+
+        // Monthly overnight across month boundary: Jan 31 23:00 -> Feb 1 02:00.
+        let oadd = disp
+            .rpc_schedadd(&json!({
+                "name": "MonthEndOvernight",
+                "mode": "monthly",
+                "month_days": [31],
+                "start": "23:00",
+                "stop": "02:00"
+            }))
+            .await;
+        assert_eq!(oadd["success"], true, "monthly overnight add failed: {oadd}");
+        let overnight_id = oadd["id"].as_u64().unwrap();
+        let (_, rules) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let overnight_at = |ts: i64| {
+            disp.build_sched_public_rules(&rules, ts)
+                .into_iter()
+                .find(|r| r["id"].as_u64() == Some(overnight_id))
+                .unwrap()
+        };
+        assert_eq!(overnight_at(make_local_ts(2026, 1, 31, 22, 59))["active"], false);
+        assert_eq!(overnight_at(make_local_ts(2026, 1, 31, 23, 30))["active"], true);
+        assert_eq!(overnight_at(make_local_ts(2026, 2, 1, 1, 30))["active"], true);
+        assert_eq!(overnight_at(make_local_ts(2026, 2, 1, 2, 0))["active"], false);
+        assert_eq!(overnight_at(make_local_ts(2026, 2, 2, 1, 30))["active"], false);
+        // Short-month safety: no phantom 31st in February or after Feb 28 -> Mar 1.
+        assert_eq!(overnight_at(make_local_ts(2026, 2, 28, 23, 30))["active"], false);
+        assert_eq!(overnight_at(make_local_ts(2026, 3, 1, 1, 30))["active"], false);
+
+        // Short month [28] overnight DOES carry Feb 28 -> Mar 1 (yesterday = Feb 28).
+        let feb28 = disp
+            .rpc_schedadd(&json!({
+                "mode": "monthly",
+                "month_days": "28",
+                "start": "23:00",
+                "stop": "02:00"
+            }))
+            .await;
+        assert_eq!(feb28["success"], true, "feb28 add failed: {feb28}");
+        let feb28_id = feb28["id"].as_u64().unwrap();
+        let (_, rules) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let feb28_at = |ts: i64| {
+            disp.build_sched_public_rules(&rules, ts)
+                .into_iter()
+                .find(|r| r["id"].as_u64() == Some(feb28_id))
+                .unwrap()
+        };
+        assert_eq!(feb28_at(make_local_ts(2026, 2, 28, 23, 30))["active"], true);
+        assert_eq!(feb28_at(make_local_ts(2026, 3, 1, 1, 30))["active"], true);
+        assert_eq!(feb28_at(make_local_ts(2026, 3, 1, 2, 0))["active"], false);
+
+        // Invalid mode / month_days rejected with clear errors.
+        assert_eq!(
+            disp.rpc_schedadd(&json!({
+                "mode": "yearly",
+                "month_days": [1],
+                "start": "09:00",
+                "stop": "10:00"
+            }))
+            .await["success"],
+            false
+        );
+        assert_eq!(
+            disp.rpc_schedadd(&json!({
+                "mode": "monthly",
+                "month_days": "0,32",
+                "start": "09:00",
+                "stop": "10:00"
+            }))
+            .await["success"],
+            false
+        );
+        assert_eq!(
+            disp.rpc_schedadd(&json!({
+                "mode": "monthly",
+                "month_days": [],
+                "start": "09:00",
+                "stop": "10:00"
+            }))
+            .await["success"],
+            false
+        );
+
+        // One-time: active/before/expired + normalized fields + invalid range rejection.
+        let oadd = disp
+            .rpc_schedadd(&json!({
+                "name": "NewYear",
+                "mode": "once",
+                "start_at": "2026-12-31T20:00",
+                "end_at": "2027-01-01 02:00"
+            }))
+            .await;
+        assert_eq!(oadd["success"], true, "once add failed: {oadd}");
+        assert_eq!(oadd["rule"]["mode"], "once");
+        assert_eq!(oadd["rule"]["start_at"], "2026-12-31 20:00");
+        assert_eq!(oadd["rule"]["end_at"], "2027-01-01 02:00");
+        let once_id = oadd["id"].as_u64().unwrap();
+        let start_ts = make_local_ts(2026, 12, 31, 20, 0) as u64;
+        let end_ts = make_local_ts(2027, 1, 1, 2, 0) as u64;
+        assert_eq!(oadd["rule"]["start_ts"], json!(start_ts));
+        assert_eq!(oadd["rule"]["end_ts"], json!(end_ts));
+        assert_eq!(oadd["rule"]["month_days"], json!([]));
+        assert!(oadd["rule"].get("days").is_none());
+        assert!(oadd["rule"].get("start").is_none());
+        assert!(oadd["rule"].get("stop").is_none());
+
+        let (_, rules) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let once_at = |ts: i64| {
+            disp.build_sched_public_rules(&rules, ts)
+                .into_iter()
+                .find(|r| r["id"].as_u64() == Some(once_id))
+                .unwrap()
+        };
+        let before = make_local_ts(2026, 12, 31, 19, 59);
+        let inside = make_local_ts(2026, 12, 31, 20, 0);
+        let at_end = make_local_ts(2027, 1, 1, 2, 0);
+        assert_eq!(once_at(before)["active"], false);
+        assert_eq!(once_at(before)["expired"], false);
+        assert_eq!(once_at(inside)["active"], true);
+        assert_eq!(once_at(inside)["expired"], false);
+        assert_eq!(once_at(at_end)["active"], false);
+        assert_eq!(once_at(at_end)["expired"], true);
+
+        let bad_same = disp
+            .rpc_schedadd(&json!({
+                "mode": "once",
+                "start_at": "2026-12-31 20:00",
+                "end_at": "2026-12-31 20:00"
+            }))
+            .await;
+        assert_eq!(bad_same["success"], false);
+        assert!(bad_same["error"].as_str().unwrap_or("").contains("after"));
+        let bad_rev = disp
+            .rpc_schedadd(&json!({
+                "mode": "once",
+                "start_at": "2027-01-01 02:00",
+                "end_at": "2026-12-31 20:00"
+            }))
+            .await;
+        assert_eq!(bad_rev["success"], false);
+        let bad_fmt = disp
+            .rpc_schedadd(&json!({
+                "mode": "once",
+                "start_at": "2026-12-32 20:00",
+                "end_at": "2027-01-01 02:00"
+            }))
+            .await;
+        assert_eq!(bad_fmt["success"], false);
+
+        // schedset mode switching clears irrelevant persisted fields each time.
+        let wadd = disp
+            .rpc_schedadd(&json!({
+                "name": "Switch",
+                "days": [1, 2],
+                "start": "22:00",
+                "stop": "07:00"
+            }))
+            .await;
+        assert_eq!(wadd["success"], true);
+        let sid = wadd["id"].as_u64().unwrap();
+
+        let to_month = disp
+            .rpc_schedset(&json!({
+                "id": sid,
+                "mode": "monthly",
+                "month_days": "15,1",
+                "start": "23:00",
+                "stop": "02:00",
+                "name": "MonthlySwitch"
+            }))
+            .await;
+        assert_eq!(to_month["success"], true, "switch to monthly failed: {to_month}");
+        assert_eq!(to_month["rule"]["mode"], "monthly");
+        assert_eq!(to_month["rule"]["month_days"], json!([1, 15]));
+        assert!(to_month["rule"].get("days").is_none());
+        let (_, stored) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let stored_m = stored.iter().find(|r| r["id"].as_u64() == Some(sid)).unwrap();
+        assert_eq!(stored_m["mode"], "monthly");
+        assert!(stored_m.get("days").is_none());
+        assert!(stored_m.get("start_at").is_none());
+        assert!(stored_m.get("end_at").is_none());
+        assert!(stored_m.get("start_ts").is_none());
+        assert!(stored_m.get("end_ts").is_none());
+
+        let to_once = disp
+            .rpc_schedset(&json!({
+                "id": sid,
+                "mode": "once",
+                "start_at": "2026-12-31 20:00",
+                "end_at": "2027-01-01 02:00",
+                "name": "OnceSwitch"
+            }))
+            .await;
+        assert_eq!(to_once["success"], true, "switch to once failed: {to_once}");
+        assert_eq!(to_once["rule"]["mode"], "once");
+        assert_eq!(to_once["rule"]["start_at"], "2026-12-31 20:00");
+        assert_eq!(to_once["rule"]["end_at"], "2027-01-01 02:00");
+        let (_, stored) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let stored_o = stored.iter().find(|r| r["id"].as_u64() == Some(sid)).unwrap();
+        assert_eq!(stored_o["mode"], "once");
+        assert!(stored_o.get("days").is_none());
+        assert!(stored_o.get("start").is_none());
+        assert!(stored_o.get("stop").is_none());
+        assert!(stored_o.get("month_days").is_none());
+
+        let to_weekly = disp
+            .rpc_schedset(&json!({
+                "id": sid,
+                "mode": "weekly",
+                "days": [3, 4],
+                "start": "08:00",
+                "stop": "09:00",
+                "name": "WeeklySwitch"
+            }))
+            .await;
+        assert_eq!(to_weekly["success"], true, "switch to weekly failed: {to_weekly}");
+        assert_eq!(to_weekly["rule"]["mode"], "weekly");
+        assert_eq!(to_weekly["rule"]["days"], json!([3, 4]));
+        let (_, stored) = disp.load_seq_doc_fresh("schedule.json", "rules");
+        let stored_w = stored.iter().find(|r| r["id"].as_u64() == Some(sid)).unwrap();
+        assert_eq!(stored_w["mode"], "weekly");
+        assert_eq!(stored_w["days"], json!([3, 4]));
+        assert!(stored_w.get("month_days").is_none());
+        assert!(stored_w.get("start_at").is_none());
+        assert!(stored_w.get("end_at").is_none());
+        assert!(stored_w.get("start_ts").is_none());
+        assert!(stored_w.get("end_ts").is_none());
     }
 }

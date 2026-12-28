@@ -1328,26 +1328,24 @@ fi
 grep -q 'response_selection: consensus' root/usr/share/oxidns/config.full.yaml
 grep -q 'type: learn_domain' root/usr/share/oxidns/config.full.yaml
 grep -q 'type: has_wanted_ans' root/usr/share/oxidns/config.full.yaml
-grep -q 'qname \$learned_cn' root/usr/share/oxidns/config.full.yaml || {
+grep -q '\$match_learned_cn' root/usr/share/oxidns/config.full.yaml || {
 	echo "the generic config must route learned domains to the CN upstream" >&2
 	exit 1
 }
-# Three-tier cache + warm pool: four instances whose sizes sum to the legacy
-# 16384, classification before lookup, and one cache instance per request.
-# cache_warm's share is carved out of cache_abroad (audit fix P1-2: the 4th
-# instance now ships in the neutral template, not only the deploy YAML).
+# Three-tier cache + warm pool: four isolated instances at 8192 entries each,
+# classification before lookup, and one cache instance per request.
 for t in cache_cn cache_abroad cache_other cache_warm seq_cache_cn seq_cache_abroad seq_cache_other seq_cache_warm; do
 	grep -q "tag: $t" root/usr/share/oxidns/config.full.yaml || {
 		echo "config.full.yaml missing cache tier tag: $t" >&2; exit 1; }
 done
-python3 - <<'PY' || { echo "cache tier size sum must equal 16384" >&2; exit 1; }
+python3 - <<'PY' || { echo "cache tiers must be 4 x 8192 (32768 total)" >&2; exit 1; }
 import re
 s=open('root/usr/share/oxidns/config.full.yaml',encoding='utf-8').read()
 sizes={}
 for m in re.finditer(r'-\s+tag:\s+(cache_\w+)\s*\n\s+type:\s+cache\s*\n\s+args:\s*\n\s+size:\s+(\d+)', s):
     sizes[m.group(1)]=int(m.group(2))
-assert sizes.get('cache_cn')==8192 and sizes.get('cache_abroad')==4608 and sizes.get('cache_warm')==1536 and sizes.get('cache_other')==2048, sizes
-assert sum(sizes.values())==16384, sizes
+assert sizes.get('cache_cn')==8192 and sizes.get('cache_abroad')==8192 and sizes.get('cache_warm')==8192 and sizes.get('cache_other')==8192, sizes
+assert sum(sizes.values())==32768, sizes
 PY
 grep -q 'tag: seq_cache_cn' root/usr/share/oxidns/config.full.yaml || {
 	echo "classification-before-cache sequence missing" >&2; exit 1; }
@@ -1359,7 +1357,7 @@ grep -q 'tag: prewarm_pool' root/usr/share/oxidns/config.full.yaml || {
 	echo "config.full.yaml missing prewarm_pool provider" >&2; exit 1; }
 grep -q 'path: "/var/lib/oxidns/warm-keeper/promoted.txt"' root/usr/share/oxidns/config.full.yaml || {
 	echo "config.full.yaml prewarm_pool.path must match the warm keeper's promoted.txt" >&2; exit 1; }
-grep -q 'qname \$prewarm_pool' root/usr/share/oxidns/config.full.yaml || {
+grep -q '\$match_prewarm_promoted' root/usr/share/oxidns/config.full.yaml || {
 	echo "config.full.yaml must route prewarm_pool members to seq_cache_warm" >&2; exit 1; }
 grep -q 'lazy_cache_ttl: 86700' root/usr/share/oxidns/config.full.yaml || {
 	echo "cache_warm must keep the ~24h lazy bound" >&2; exit 1; }
@@ -1557,8 +1555,8 @@ done
 priv="$(grep -l 'function scalar(line, key' root/usr/libexec/oxidns-prewarm \
 	root/usr/libexec/oxidns-warm-keeper "$RPCD_SRC" 2>/dev/null || true)"
 [ -z "$priv" ] || { echo "private YAML parser copies remain: $priv" >&2; exit 1; }
-if grep -qE 'missav|jable|my-home|corp\.example|2026-12-04' root/usr/share/oxidns/config.full.yaml; then
-	echo "config.full.yaml must not contain personal or revision-only content" >&2
+if grep -qE 'missav|jable|my-home|corp\.example|修订记录|2026-1[12]-|v12 ·|相对 .* 版' root/usr/share/oxidns/config.full.yaml; then
+	echo "config.full.yaml must not contain personal or revision-history content" >&2
 	exit 1
 fi
 # The self-maintained geo source is the one vendor-specific URL the generic

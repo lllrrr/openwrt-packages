@@ -51,7 +51,7 @@ const FEATURE_KEYS: [&str; 8] = [
     "wg",
 ];
 
-const PREF_KEYS: [&str; 13] = [
+const PREF_KEYS: [&str; 16] = [
     "bento",
     "poll_sec",
     "slow_poll_sec",
@@ -65,6 +65,9 @@ const PREF_KEYS: [&str; 13] = [
     "lang",
     "wallpaper",
     "wallpaper_url",
+    "palette",
+    "palette_custom",
+    "iface_colors",
 ];
 
 const ALLOWED_SVG_TAGS: [&str; 8] = [
@@ -191,6 +194,19 @@ fn parse_allowed_u64(v: &Value, allowed: &[u64]) -> Option<u64> {
         let u = f as u64;
         allowed.contains(&u).then_some(u)
     })
+}
+
+fn is_hex_rgb(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 7 && b[0] == b'#' && b[1..].iter().all(|c| c.is_ascii_hexdigit())
+}
+
+fn is_safe_iface_color_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'@' | b'/')
+        })
 }
 
 fn parse_payload_object(
@@ -777,31 +793,31 @@ impl ZoraDispatcher {
                     clean.insert(k, json!(n.floor() as u64));
                 }
                 "slow_poll_sec" => {
-                    let Some(n) = parse_allowed_u64(&v, &[10, 15, 30]) else {
+                    let Some(n) = parse_allowed_u64(&v, &[5, 15, 30]) else {
                         return err_resp("invalid slow_poll_sec");
                     };
                     clean.insert(k, json!(n));
                 }
                 "dns_poll_sec" => {
-                    let Some(n) = parse_allowed_u64(&v, &[0, 3, 5, 10]) else {
+                    let Some(n) = parse_allowed_u64(&v, &[0, 1, 3, 10]) else {
                         return err_resp("invalid dns_poll_sec");
                     };
                     clean.insert(k, json!(n));
                 }
                 "history_poll_sec" => {
-                    let Some(n) = parse_allowed_u64(&v, &[15, 30, 60]) else {
+                    let Some(n) = parse_allowed_u64(&v, &[5, 15, 30]) else {
                         return err_resp("invalid history_poll_sec");
                     };
                     clean.insert(k, json!(n));
                 }
                 "site_probe_sec" => {
-                    let Some(n) = parse_allowed_u64(&v, &[0, 30, 60, 120]) else {
+                    let Some(n) = parse_allowed_u64(&v, &[0, 15, 30, 60]) else {
                         return err_resp("invalid site_probe_sec");
                     };
                     clean.insert(k, json!(n));
                 }
                 "evlog_poll_sec" => {
-                    let Some(n) = parse_allowed_u64(&v, &[3, 5, 10]) else {
+                    let Some(n) = parse_allowed_u64(&v, &[1, 3, 10]) else {
                         return err_resp("invalid evlog_poll_sec");
                     };
                     clean.insert(k, json!(n));
@@ -816,6 +832,54 @@ impl ZoraDispatcher {
                         return err_resp("invalid bento");
                     }
                     clean.insert(k, v);
+                }
+                "palette" => {
+                    let Some(s) = v.as_str() else {
+                        return err_resp("invalid palette");
+                    };
+                    if !matches!(s, "default" | "contrast" | "colorblind" | "soft" | "custom") {
+                        return err_resp("invalid palette");
+                    }
+                    clean.insert(k, Value::String(s.to_string()));
+                }
+                "palette_custom" => {
+                    if v.is_null() {
+                        clean.insert(k, Value::Null);
+                    } else {
+                        let Some(obj) = v.as_object() else {
+                            return err_resp("invalid palette_custom");
+                        };
+                        const KEYS: [&str; 4] = [
+                            "direct_down",
+                            "proxy_down",
+                            "direct_up",
+                            "proxy_up",
+                        ];
+                        if obj.len() != KEYS.len()
+                            || !KEYS.iter().all(|key| {
+                                obj.get(*key)
+                                    .and_then(Value::as_str)
+                                    .is_some_and(is_hex_rgb)
+                            })
+                        {
+                            return err_resp("invalid palette_custom");
+                        }
+                        clean.insert(k, Value::Object(obj.clone()));
+                    }
+                }
+                "iface_colors" => {
+                    let Some(obj) = v.as_object() else {
+                        return err_resp("invalid iface_colors");
+                    };
+                    if obj.len() > 32
+                        || !obj.iter().all(|(name, color)| {
+                            is_safe_iface_color_key(name)
+                                && color.as_str().is_some_and(is_hex_rgb)
+                        })
+                    {
+                        return err_resp("invalid iface_colors");
+                    }
+                    clean.insert(k, Value::Object(obj.clone()));
                 }
                 "lang" => {
                     let Some(s) = v.as_str() else {
@@ -2600,7 +2664,7 @@ mod tests {
         let td = TestDir::new("prefs-slow-poll");
         let disp = build_dispatcher(&td, false).await;
 
-        for valid in [10u64, 15, 30] {
+        for valid in [5u64, 15, 30] {
             let res = disp.rpc_prefsset(&json!({"payload": {"slow_poll_sec": valid}}));
             assert_eq!(res["success"], true);
             assert_eq!(res["prefs"]["slow_poll_sec"], valid);
@@ -2608,7 +2672,7 @@ mod tests {
             assert_eq!(got["prefs"]["slow_poll_sec"], valid);
         }
 
-        for bad in [json!(5), json!(20), json!("abc"), json!(10.5)] {
+        for bad in [json!(0), json!(10), json!(20), json!("abc"), json!(10.5)] {
             let res = disp.rpc_prefsset(&json!({"payload": {"slow_poll_sec": bad}}));
             assert_eq!(res["success"], false);
             assert_eq!(res["error"], "invalid slow_poll_sec");
@@ -2623,23 +2687,23 @@ mod tests {
         let cases: [(&str, &[u64], Vec<Value>); 4] = [
             (
                 "dns_poll_sec",
-                &[0, 3, 5, 10],
-                vec![json!(1), json!(2), json!(15), json!(-3), json!(3.5), json!("abc")],
+                &[0, 1, 3, 10],
+                vec![json!(2), json!(5), json!(15), json!(-3), json!(3.5), json!("abc")],
             ),
             (
                 "history_poll_sec",
-                &[15, 30, 60],
-                vec![json!(0), json!(10), json!(45), json!(120), json!(15.5), json!("abc")],
+                &[5, 15, 30],
+                vec![json!(0), json!(10), json!(60), json!(120), json!(15.5), json!("abc")],
             ),
             (
                 "site_probe_sec",
-                &[0, 30, 60, 120],
-                vec![json!(10), json!(45), json!(180), json!(-30), json!(30.5), json!("abc")],
+                &[0, 15, 30, 60],
+                vec![json!(10), json!(45), json!(120), json!(180), json!(30.5), json!("abc")],
             ),
             (
                 "evlog_poll_sec",
-                &[3, 5, 10],
-                vec![json!(0), json!(1), json!(15), json!(-5), json!(5.5), json!("abc")],
+                &[1, 3, 10],
+                vec![json!(0), json!(5), json!(15), json!(-5), json!(5.5), json!("abc")],
             ),
         ];
 
@@ -2666,18 +2730,93 @@ mod tests {
 
         let batch = disp.rpc_prefsset(&json!({
             "payload": {
-                "dns_poll_sec": 0,
-                "history_poll_sec": 30,
-                "site_probe_sec": 60,
-                "evlog_poll_sec": 3
+                "dns_poll_sec": 1,
+                "history_poll_sec": 5,
+                "site_probe_sec": 15,
+                "evlog_poll_sec": 1
             }
         }));
         assert_eq!(batch["success"], true);
         let got = disp.rpc_prefsget();
-        assert_eq!(got["prefs"]["dns_poll_sec"], 0);
-        assert_eq!(got["prefs"]["history_poll_sec"], 30);
-        assert_eq!(got["prefs"]["site_probe_sec"], 60);
-        assert_eq!(got["prefs"]["evlog_poll_sec"], 3);
+        assert_eq!(got["prefs"]["dns_poll_sec"], 1);
+        assert_eq!(got["prefs"]["history_poll_sec"], 5);
+        assert_eq!(got["prefs"]["site_probe_sec"], 15);
+        assert_eq!(got["prefs"]["evlog_poll_sec"], 1);
+    }
+
+    #[tokio::test]
+    async fn test_prefsset_palette_custom_and_iface_colors_validation() {
+        let td = TestDir::new("prefs-palette");
+        let disp = build_dispatcher(&td, false).await;
+
+        for valid in ["default", "contrast", "colorblind", "soft", "custom"] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"palette": valid}}));
+            assert_eq!(res["success"], true, "palette {valid} should pass");
+            assert_eq!(res["prefs"]["palette"], valid);
+        }
+        for bad in [json!("rainbow"), json!(""), json!("DEFAULT"), json!(1), Value::Null] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"palette": bad}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid palette");
+        }
+
+        let custom = json!({
+            "direct_down": "#112233",
+            "proxy_down": "#445566",
+            "direct_up": "#AABBCC",
+            "proxy_up": "#ddeeff"
+        });
+        let ok_custom = disp.rpc_prefsset(&json!({"payload": {"palette_custom": custom.clone()}}));
+        assert_eq!(ok_custom["success"], true);
+        assert_eq!(ok_custom["prefs"]["palette_custom"], custom);
+        for bad_custom in [
+            json!({"direct_down": "#112233", "proxy_down": "#445566", "direct_up": "#AABBCC"}),
+            json!({"direct_down": "112233", "proxy_down": "#445566", "direct_up": "#AABBCC", "proxy_up": "#ddeeff"}),
+            json!({"direct_down": "#11223G", "proxy_down": "#445566", "direct_up": "#AABBCC", "proxy_up": "#ddeeff"}),
+            json!({"direct_down": "#112233", "proxy_down": "#445566", "direct_up": "#AABBCC", "proxy_up": "#ddeeff", "extra": "#000000"}),
+            json!(["#112233", "#445566", "#AABBCC", "#ddeeff"]),
+            json!("not-an-object")
+        ] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"palette_custom": bad_custom}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid palette_custom");
+        }
+        let cleared = disp.rpc_prefsset(&json!({"payload": {"palette_custom": null}}));
+        assert_eq!(cleared["success"], true);
+        assert!(cleared["prefs"]["palette_custom"].is_null());
+
+        let iface = json!({
+            "pppoe-wan": "#112233",
+            "wan2": "#445566",
+            "br-lan": "#AABBCC",
+            "br-lan.10": "#ddeeff",
+            "wg0": "#00AA11"
+        });
+        let ok_iface = disp.rpc_prefsset(&json!({"payload": {"iface_colors": iface.clone()}}));
+        assert_eq!(ok_iface["success"], true);
+        assert_eq!(ok_iface["prefs"]["iface_colors"], iface);
+        let got = disp.rpc_prefsget();
+        assert_eq!(got["prefs"]["iface_colors"], iface);
+
+        let mut too_many = Map::new();
+        for i in 0..33 {
+            too_many.insert(format!("iface{i}"), json!("#112233"));
+        }
+        for bad_iface in [
+            json!({"pppoe-wan": "red"}),
+            json!({"pppoe-wan": "#12345"}),
+            json!({"": "#112233"}),
+            json!({"bad iface": "#112233"}),
+            json!(["pppoe-wan"]),
+            Value::Object(too_many)
+        ] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"iface_colors": bad_iface}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid iface_colors");
+        }
+        let empty = disp.rpc_prefsset(&json!({"payload": {"iface_colors": {}}}));
+        assert_eq!(empty["success"], true);
+        assert_eq!(empty["prefs"]["iface_colors"], json!({}));
     }
 
     #[tokio::test]

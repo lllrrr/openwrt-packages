@@ -7,7 +7,7 @@
 //! - Never blocks any IP/CIDR listed in `trusted_proxies.json`.
 //! - Always honors persistent `domains.json.allow` exemptions when rendering dnsmasq files.
 //! - Enforces SSRF protection (`validate_external_url`) and upload path-traversal guards
-//!   (`resolve_safe_child_path`) with a 32 MiB download cap, 20,000 item cap, and anti-shrink guard.
+//!   (`resolve_safe_child_path`) with a 32 MiB download cap, 20,000 IP / 250,000 domain item cap, and anti-shrink guard.
 //! - Writes all dnsmasq-readable files atomically with LF line endings and mode `0644`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -31,6 +31,7 @@ use crate::write_util::{
 
 const MAX_FEED_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_FEED_ITEMS: usize = 20_000;
+const MAX_DOMAIN_FEED_ITEMS: usize = 250_000;
 const MAX_FEED_ALLOW_ITEMS: usize = 2_000;
 const MAX_APP_LEARNED_IPS: usize = 512;
 const PRESET_VER: u64 = 6;
@@ -4070,6 +4071,12 @@ impl ZoraDispatcher {
             fdoc.insert("feeds".to_string(), Value::Array(feeds.clone()));
             let _ = write_json_atomic(&feeds_path, &Value::Object(fdoc.clone()), 0o644);
             self.invalidate_path(&feeds_path);
+            append_evlog(
+                &self.cfg.tmp_dir,
+                "error",
+                "feeds",
+                &format!("feedrefresh failed kind={fd_kind} id={fid_str}: {msg}"),
+            );
             err_resp(msg)
         };
 
@@ -4321,7 +4328,7 @@ impl ZoraDispatcher {
                     AdblockLine::Block(dom) => {
                         if !wanted_doms.contains(&dom) && !overflow_seen.contains(&dom) {
                             raw_total += 1;
-                            if wanted_doms.len() < MAX_FEED_ITEMS {
+                            if wanted_doms.len() < MAX_DOMAIN_FEED_ITEMS {
                                 wanted_doms.insert(dom);
                             } else {
                                 overflow_seen.insert(dom);
@@ -4481,7 +4488,7 @@ impl ZoraDispatcher {
             for dom in &wanted_doms {
                 match names.get(dom) {
                     None => {
-                        if dom_cnt >= MAX_FEED_ITEMS {
+                        if dom_cnt >= MAX_DOMAIN_FEED_ITEMS {
                             break;
                         }
                         names.insert(dom.clone(), Value::String(fid_str.clone()));
@@ -4602,7 +4609,14 @@ impl ZoraDispatcher {
         out.insert("domains".to_string(), Value::from(dch));
         out.insert("skipped".to_string(), Value::from(skipped));
         out.insert("truncated".to_string(), Value::Bool(truncated));
-        out.insert("cap".to_string(), Value::from(MAX_FEED_ITEMS));
+        out.insert(
+            "cap".to_string(),
+            Value::from(if is_dom_kind {
+                MAX_DOMAIN_FEED_ITEMS
+            } else {
+                MAX_FEED_ITEMS
+            }),
+        );
         ok_resp(out)
     }
 
@@ -5101,6 +5115,43 @@ plain.ad.org
         let shrunk = disp.rpc_feedrefresh(&json!({"id": fid})).await;
         assert_eq!(shrunk["success"], false);
         assert!(shrunk["error"].as_str().unwrap_or("").contains("shrank"));
+    }
+
+    #[tokio::test]
+    async fn test_feedrefresh_domain_accepts_more_than_20k_entries() {
+        let env = TestEnv::new("dom_large");
+        let disp = env.dispatcher(false).await;
+
+        let uploads = env.state.join("uploads");
+        fs::create_dir_all(&uploads).unwrap();
+        let mut body = String::with_capacity(20_500 * 32);
+        for i in 0..20_500u32 {
+            body.push_str(&format!("||d{i}.large-domain-feed.test^\n"));
+        }
+        fs::write(uploads.join("large-domains.txt"), body).unwrap();
+
+        let added = disp.rpc_feedadd(&json!({
+            "name": "Large Domain Feed",
+            "url": "upload://large-domains.txt",
+            "kind": "domain"
+        }));
+        assert_eq!(added["success"], true, "feedadd failed: {added}");
+        let fid = added["id"].as_u64().unwrap();
+
+        let res = disp.rpc_feedrefresh(&json!({"id": fid})).await;
+        assert_eq!(res["success"], true, "large domain refresh failed: {res}");
+        assert_eq!(res["domains"].as_u64().unwrap(), 20_500);
+        assert_eq!(res["truncated"], false);
+        assert_eq!(res["cap"].as_u64().unwrap(), MAX_DOMAIN_FEED_ITEMS as u64);
+
+        let ddoc = read_json_object_fresh(&env.state.join("domains.json"));
+        let names = ddoc
+            .get("names")
+            .and_then(|v| v.as_object())
+            .expect("domains.json names object");
+        assert_eq!(names.len(), 20_500);
+        assert!(names.contains_key("d0.large-domain-feed.test"));
+        assert!(names.contains_key("d20499.large-domain-feed.test"));
     }
 
     #[tokio::test]

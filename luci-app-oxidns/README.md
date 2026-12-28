@@ -70,16 +70,16 @@ cp /usr/share/oxidns/config.full.yaml /etc/oxidns/config.yaml
 /etc/init.d/oxidns reload
 ```
 
-模板包含完整分流链（隐私短路 → 缓存 → 内网 → `geosite:cn` 与国内域名、动态学习 → 国外兜底 → 出口转内销 → TTL 收敛），国内/国外上游使用 `consensus` 裁决，`query_recorder`、`metrics_collector` 与双栈 `:5335` 监听。使用前按实际网络核对：
+模板包含完整分流链（隐私短路 → 缓存 → 内网 → `geosite:cn` 与国内域名、Apple 直连、动态学习 → 预热专区 → 国外兜底 → 出口转内销 → TTL 收敛），matcher 与拦截执行器均为命名插件，国内/国外上游使用 `consensus` 裁决，`query_recorder`、`metrics_collector`、四个各 8192 条的缓存实例与双栈 `:5335` 监听。使用前按实际网络核对（文件开头有完整修改清单）：
 
 | 项目 | 模板默认值 | 说明 |
 |---|---|---|
 | Geo 加载目录 | `/usr/share/v2ray` | 由 `geo_download` 下载到 `/var/lib/oxidns/geo-staging`，经 `oxidns-geo-verify` 校验后原子替换 |
 | 放行清单 | `/etc/oxidns/rules/allowlist.txt` | 由 LuCI 管理，匹配域名在广告层之前放行 |
 | 学习缓存 | `/var/lib/oxidns/learned-cn.txt` | 插件管理文件，不要手工编辑 |
-| 隐私 / 安全名单 | `privacy_domains`、`manual_block` 为空 | 按需填写；隐私域名不写日志与审计 |
-| 内网示例 | `domain:lan`、`domain:home.arpa`、`192.0.2.10` | 换成自己的内网域名与保留地址 |
-| 上游与 `dial_addr` | 公共 DoH / DoT / DoQ | 按地区修改；切换协议前先用 `内核完整探测` 验证 |
+| 隐私 / 安全名单 | `private-*.example.invalid`、`block-*.example.invalid` 占位条目 | 换成自己的域名或清空 `exps: []`；隐私域名不写日志与审计 |
+| 内网示例 | `domain:lan`、`domain:home.arpa`、`192.0.2.0/24` | 换成自己的内网域名与保留地址 |
+| 上游与 `dial_addr` | 阿里 DoH / DNSPod DoH / 阿里 DoQ；Quad9 DoT + Google DoT；Quad9 DoT 隐私链 | 按地区修改；切换协议前先用 `内核完整探测` 验证 |
 | API 监听 | `127.0.0.1:9199` | 凭据由 LuCI 生成并注入，不要在 YAML 写明文 |
 | 内网上游 | `udp://127.0.0.1:53` | 若 dnsmasq 在别的地址则修改，并开启预热目标跟随 |
 

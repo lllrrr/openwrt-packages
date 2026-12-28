@@ -1,13 +1,40 @@
-# OxiDNS general-purpose full configuration
-#
-# Copy this file to /etc/oxidns/config.yaml, then adjust the paths, domain
-# lists and upstreams for your network. See README.md / README.en.md for the
-# bundled template overview.
+# ==============================================================================
+# OxiDNS 通用配置模板 —— 部署前需要修改的项
+# 以下为占位值，部署前请按本机网络逐项修改：
+#   1. api.http.listen = "127.0.0.1:9199"：管理 API 建议保持回环；确需 LAN 访问时
+#      改为 <路由器LAN IP>:9999 并限制来源防火墙。凭据由 /etc/oxidns/api-auth.env
+#      注入（OXIDNS_API_USER / OXIDNS_API_PASS），不要把明文凭据写进本文件。
+#   2. privacy_domains（3 条 private-*.example.invalid）：换成不希望写日志/SQLite 的
+#      隐私域名，或清空 exps: []。
+#   3. manual_block（12 条 block-*.example.invalid）：换成需要安全拦截的域名，
+#      或清空 exps: []。
+#   4. local_domains（org-a.example.invalid 系列）：换成本机内网域名。
+#   5. adguard_local（home-a.example.invalid 系列）：换成自己的 AdGuard 本地规则。
+#   6. arbitrary_main（host-a.lan / gateway.lan / sample.lan 与 192.0.2.0/24）：
+#      换成实际内网主机名与 IP；192.0.2.0/24 是 RFC 5737 文档地址，不可直接生产使用。
+#   7. forward_internal = "udp://127.0.0.1:53"：若 dnsmasq 在其他地址按实际修改。
+#   8. forward_cn / forward_abroad / forward_privacy：按本机线路实测选择上游与 dial_addr。
+#   9. udp_in / tcp_in 监听端口 ":5335"：与 DNS 劫持目标端口及客户端 DNS 保持一致。
+#  10. log / recorder_main 保留期、四缓存 size 按设备内存与磁盘调整。
+# 其余分流顺序、语义化 matcher、预热专区、Apple 直连与 Geo 校验链均为功能配置，
+# 可按需要保留或调整。
+# ==============================================================================
+
+# ==============================================================================
+# OxiDNS 正向功能配置说明
+# 一条查询 = 一行 INFO，日志标题即分流结果；隐私查询不写日志/SQLite，仅记 privacy 指标。
+# 主链：隐私 → 缓存 → 内网 → geosite:cn → learned_cn 动态学习 → 国外兜底 → TTL。
+# 裁决：国内/国外上游使用 consensus 响应裁决，并用 has_wanted_ans 观测应答完整性。
+# 监听：双栈 :5335 UDP/TCP（IPv4 + IPv6）；管理 API 仅回环 127.0.0.1:9199。
+# 规则：域名分类来自 geosite.dat 的 cn / category-ads-all / apple-cn 标签；核心
+#       geo_download 插件每日 03:00 拉取最新 release 并校验后 reload，失败保留旧文件。
+# 部署：先 oxidns check -c /etc/oxidns/config.yaml -d /var/lib/oxidns，再启动。
 # ==============================================================================
 
 runtime:
   worker_threads: 4
 
+# 运行日志：INFO 级别保留每条查询；写入 tmpfs，按天轮转 2 份。
 log:
   level: info
   file: "/tmp/oxidns.log"
@@ -15,8 +42,10 @@ log:
     type: daily
     max_files: 2
 
-# Keep the management API on loopback. Credentials are injected by
-# /etc/init.d/oxidns from /etc/oxidns/api-auth.env (generated in LuCI).
+# 管理 API：Basic Auth。密码经 ${OXIDNS_API_USER}/${OXIDNS_API_PASS} 注入，
+# 凭据文件 /etc/oxidns/api-auth.env（root 0600）由 LuCI Credentials 页维护。
+# 安全基线：仅绑定回环 127.0.0.1:9199，凭据不出本机；LuCI rpcd 与
+# oxidns-warm-keeper 均从 api.http.listen 自动检测地址与端口，无需硬编码。
 api:
   http:
     listen: "127.0.0.1:9199"
@@ -28,6 +57,7 @@ api:
       root: "/usr/share/oxidns/webui"
       index: "index.html"
 
+# 出站：默认直连；国外流量由本机透明代理接管；proxy profile 仅作备用、当前完全未启用。
 network:
   outbound:
     default: direct
@@ -35,31 +65,22 @@ network:
       direct:
         resolver: system
         proxy: none
-      # Optional proxy profile; uncomment and edit if DNS must leave via SOCKS5:
-      # proxy:
-      #   resolver:
-      #     nameservers:
-      #       - addr: "223.5.5.5:53"
-      #     ip_version: 4
-      #     timeout: 3s
-      #     proxy: none
-      #   proxy:
-      #     socks5: "127.0.0.1:7890"
+      proxy:
+        resolver:
+          nameservers:
+            - addr: "223.5.5.5:53"
+          ip_version: 4
+          timeout: 3s
+          proxy: none
+        proxy:
+          socks5: "127.0.0.1:7890"
 
+# 插件：数据源 → 观测 → 本地应答 → 缓存 → 上游 → 策略编排 → 入口。
 plugins:
-  # Geo data is refreshed by the core itself, not by a LuCI button. The
-  # releases/latest pointer is redirected by GitHub to the newest published
-  # release, so no firmware-pinned tag and no SHA-256 pin are involved. The
-  # download executor writes the temp file first and replaces the target only
-  # after a successful fetch, keeping the previous file on any failure.
-  # startup_if_missing is deliberately false: a router may boot before its
-  # uplink is ready, and a startup download failure would abort the core.
-  # The firmware's v2ray-geoip / v2ray-geosite packages provide the first
-  # copy; the cron job below handles daily refresh.
-  # v0.3.1 (P2-2): downloads land in a staging directory together with the
-  # upstream-published .sha256sum files. oxidns-geo-verify checks each pair
-  # and only then installs it into /usr/share/v2ray, so a corrupt or truncated
-  # release can never replace the copy the loaded providers are using.
+  # Geo 数据定时更新：两份 .dat 与同 release 的两份 .sha256sum 先下载到
+  # /var/lib/oxidns/geo-staging，经 geo_verify 校验通过后原子替换正式文件；
+  # 下载或校验失败均保留旧文件。startup_if_missing=false 避免开机网络未就绪时中止核心，
+  # 首份数据由固件自带的 v2ray-geoip / v2ray-geosite 提供。
   - tag: geo_download
     type: download
     args:
@@ -79,8 +100,7 @@ plugins:
           dir: "/var/lib/oxidns/geo-staging"
           filename: "geosite.dat.sha256sum"
 
-  # Integrity gate: verifies staged Geo data against the upstream SHA-256
-  # sums before atomic installation. On mismatch it keeps the live file.
+  # 完整性闸门：校验暂存区 .dat 与上游 .sha256sum，匹配才原子安装。
   - tag: geo_verify
     type: script
     args:
@@ -89,26 +109,30 @@ plugins:
       error_mode: fail
       max_output_bytes: 8192
 
-  # Data-source snapshots. Each group reloads independently.
+  # 数据源快照：Geo 数据更新后重载 geoip/geosite，不联网。
+  # 拆为三组：任一组的文件损坏只影响该组，不会阻塞其他数据源重载。
   - tag: reload_geosite
     type: reload_provider
     args:
       - "$geosite_cn"
       - "$geosite_ads"
       - "$privacy_geosite"
+      - "$geosite_apple_cn"
 
   - tag: reload_geoip
     type: reload_provider
     args:
       - "$geoip_cn"
 
+  # 重载动态集合的内存快照：学习结果与管理 API 的写入即时生效，定时重载兜底同步。
   - tag: reload_files
     type: reload_provider
     args:
       - "$learned_cn"
+      # prewarm_pool 由 warm-keeper 自创建并写入即时生效，此处 12h 快照兜底同步。
+      - "$prewarm_pool"
 
-  # Live Geo data files are installed only by oxidns-geo-verify after the
-  # download executor above has staged them and their SHA-256 sums match.
+  # Geo 数据源：geosite.dat / geoip.dat 由「资产 → Geo 数据」与每日自动更新维护，OxiDNS 只读。
   - tag: geosite_cn
     type: geosite
     args:
@@ -127,18 +151,52 @@ plugins:
       file: "/usr/share/v2ray/geosite.dat"
       selectors: ["category-porn"]
 
-  # The CN set is the geosite CN tag plus the domains this resolver learned
-  # at runtime. The rule subscriptions that used to be merged in here are
-  # gone: the geo data carries the same domains (and more), and a missing
-  # file makes OxiDNS abort instead of falling back.
+  # Apple 国内可直连域名（apple-cn），使用国内上游解析以获得就近 CDN 节点。
+  # 覆盖 App Store 浏览/下载/图片 CDN：
+  #   apps.apple.com / itunes.apple.com / store.apple.com
+  #   amp-api-updates.apps.apple.com / amp-api.media.apple.com
+  #   a1~a5.mzstatic.com / is1~is5(-ssl).mzstatic.com / apps.mzstatic.com / s.mzstatic.com
+  #   iosapps.itunes.g.aaplimg.com / osxapps.itunes.g.aaplimg.com / swcdn.apple.com
+  # 亦包含 www.apple.com / support.apple.com / weather / Siri 等国内可直连域名；
+  # 隐私链与广告/安全拦截优先级更高，不受本集合影响。
+  - tag: geosite_apple_cn
+    type: geosite
+    args:
+      file: "/usr/share/v2ray/geosite.dat"
+      selectors: ["apple-cn"]
+
+  # Apple ID / App Store 关键服务直走国内上游：覆盖 apps.apple.com、itunes.apple.com
+  # 子域（搜索/详情/榜单、购买/订阅）与 appleid / idmsa / gsa 三个鉴权域。
+  # 这些域名由国外上游解析时可能得到不可达 CDN 且应答 IP 非 geoip:cn，不会触发出口转内销。
+  # 纯内存 domain_set 规则，不引用落地文件，随 config.yaml 保留配置升级后直接生效；
+  # 不涉及 iCloud / Apple Pay / Siri 等其他 Apple 业务。
+  - tag: apple_direct_cn
+    type: domain_set
+    args:
+      exps:
+        - "domain:apps.apple.com"
+        - "domain:itunes.apple.com"
+        - "full:appleid.apple.com"
+        - "full:idmsa.apple.com"
+        - "full:gsa.apple.com"
+
+  # 国内合并视图：geosite:cn ∪ learned_cn ∪ apple-cn ∪ apple_direct_cn。
+  # 分类阶段命中即归入 cache_cn（日志「国内缓存」），缓存未命中时按上游分流优先级
+  # 依次走 geosite_cn / apple-cn / apple_direct_cn / learned_cn。
+  # 文件型 provider 只引用随 Geo 数据更新维护的 geosite.dat，避免缺失文件导致核心中止。
   - tag: cn_all
     type: domain_set
     args:
       sets:
         - "geosite_cn"
         - "learned_cn"
+        - "geosite_apple_cn"
+        - "apple_direct_cn"
 
-  # Plugin-managed file. View/clear via the management API, never edit by hand.
+  # 动态学习集合：由 learn_cn 写入，只记录「出口转内销成功」的请求域名。
+  # 文件由插件管理，禁止手工编辑；清理用 POST /api/plugins/learned_cn/rules/clear。
+  # 目录 /var/lib/oxidns 需存在且对运行用户可写（与工作目录一致）。
+  # cn_all 与 seq_resolve 直接引用本集合，动态写入无需 reload 即生效。
   - tag: learned_cn
     type: dynamic_domain_set
     args:
@@ -147,47 +205,62 @@ plugins:
       batch_size: 256
       flush_interval_ms: 200
 
+  # 预热专区名单分两份，均在 seq_resolve 中跳转 seq_cache_warm，埋点与缓存归属一致：
+  #   prewarm_fixed —— 用户维护的固定稳定国外域名（/etc/oxidns/prewarm.txt，
+  #                    init.d seed_prewarm_file() 保证核心启动前存在）；
+  #   prewarm_pool  —— oxidns-warm-keeper 运行时晋级/淘汰的动态域名，由
+  #                    dynamic_domain_set 自创建并维护 promoted.txt，无需预先建文件。
+  - tag: prewarm_fixed
+    type: domain_set
+    args:
+      files: ["/etc/oxidns/prewarm.txt"]
+
+  - tag: prewarm_pool
+    type: dynamic_domain_set
+    args:
+      path: "/var/lib/oxidns/warm-keeper/promoted.txt"
+      queue_size: 1024
+      batch_size: 256
+      flush_interval_ms: 200
+
+  # 广告拦截由 geosite_ads（category-ads-all，已合并各广告规则标签）与
+  # adguard_local 共同承担；放行统一走 allowlist.txt（位于广告层之前）。
+
+  # AdGuard 本地规则：@@ 只在自身 adguard_rule provider 内生效，不能放行
+  # geosite_ads 命中的域名；需要放行时写进 allowlist.txt。
   - tag: adguard_local
     type: adguard_rule
     args:
       rules:
-        - "||ads.example.invalid^"
-        - "||tracker.example.invalid^$dnstype=A|AAAA"
-        # @@ rules only work inside their own provider; use allowlist.txt
-        # to unblock domains matched by geosite_ads.
+        - "||ads.home-a.example.invalid^"
+        - "||tracker.home-a.example.invalid^$dnstype=A|AAAA"
+        # 需要放行域名时统一写进 allowlist.txt（位于广告层之前）。
 
+  # 内网域名：转发到 dnsmasq，缓存命中单独归类。
   - tag: local_domains
     type: domain_set
     args:
       exps:
         - "domain:lan"
         - "domain:home.arpa"
+        - "domain:org-a.example.invalid"
+        - "full:app-a.org-a.example.invalid"
 
-  # Add domains that must never be logged or audited.
+  # 隐私域名：最高优先级，跳过观测与日志，直连 Quad9 DoT。
   - tag: privacy_domains
     type: domain_set
     args:
-      exps: []
+      exps:
+        - "domain:private-a.example.invalid"
+        - "domain:private-b.example.invalid"
+        - "domain:private-c.example.invalid"
 
+  # 手工白名单：动态读取 allowlist.txt，只放行广告拦截层。
+  # dynamic_domain_set 由插件自行创建，无需预先放文件；/etc/oxidns/rules 由 init.d 建好。
   - tag: allowlist
     type: dynamic_domain_set
     args:
       path: "/etc/oxidns/rules/allowlist.txt"
-      queue_size: 1024
-      batch_size: 256
-      flush_interval_ms: 200
-
-  # Warm pool membership, managed by oxidns-warm-keeper through the
-  # /api/plugins/prewarm_pool/rules API (same channel the LuCI plugins page
-  # uses for dynamic sets). Never edit the backing file by hand. Domains in
-  # this set are the ones the warmers keep re-resolving on schedule, so
-  # seq_resolve routes them to the dedicated cache_warm instance instead of
-  # cache_abroad: keeper queries land next to the entries they refresh, and
-  # the daily rebuild can flush the pool without touching user traffic.
-  - tag: prewarm_pool
-    type: dynamic_domain_set
-    args:
-      path: "/var/lib/oxidns/warm-keeper/promoted.txt"
       queue_size: 1024
       batch_size: 256
       flush_interval_ms: 200
@@ -198,38 +271,151 @@ plugins:
       file: "/usr/share/v2ray/geoip.dat"
       selectors: ["cn"]
 
-  # Independent from ad blocking; the allowlist cannot bypass this layer.
+  # 安全黑名单：独立于广告层，白名单不可绕过，日志标记「安全拦截」。
   - tag: manual_block
     type: domain_set
     args:
-      exps: []
+      exps:
+        - "full:block-01.example.invalid"
+        - "full:block-02.example.invalid"
+        - "full:block-03.example.invalid"
+        - "domain:block-04.example.invalid"
+        - "domain:block-05.example.invalid"
+        - "domain:block-06.example.invalid"
+        - "domain:block-07.example.invalid"
+        - "domain:block-08.example.invalid"
+        - "domain:block-09.example.invalid"
+        - "domain:block-10.example.invalid"
+        - "domain:block-11.example.invalid"
+        - "domain:block-12.example.invalid"
 
-  - tag: has_wanted_answer
+
+  # ── 语义化 matcher（17 个）───────────────────────────────────────────────
+  # 命名规范：统一 match_ 前缀 + 业务语义；注释统一为 [匹配类型 → provider] 作用边界。
+  # 分组顺序：上下文应答状态 → 隐私/内网 → 拦截/放行 → 国内分类 → 预热/转内销。
+  # 全部独立插件，tag 稳定、语义可读；取反统一写在引用处（!$match_*），官方支持 !$tag。
+  #
+  # WebUI「Matcher 命中率」统计口径提示（避免把统计现象误判为规则失效）：
+  #   · match_response_present 在多条 sequence 中复用，同一查询会被多次检查，
+  #     其命中率反映「上下文中已有应答」的检查占比，不等于缓存命中率。
+  #   · match_privacy_domains / match_privacy_geosite 在 recorder_main 之前即
+  #     goto seq_forward_privacy，隐私查询不进入本统计，命中数为 0 属正常。
+  #   · match_ads_allowlist 只作用于广告拦截层，不能放行安全黑名单。
+  # ── 1. 上下文应答状态 ────────────────────────────────────────────────────
+  - tag: match_response_present       # [has_resp] 上下文已有应答（缓存命中/本地应答/上游返回）
+    type: has_resp
+
+  - tag: match_wanted_answer_present  # [has_wanted_ans] 应答含请求 qtype 的目标记录（排除 CNAME-only/SERVFAIL/NODATA）
     type: has_wanted_ans
 
+  # ── 2. 隐私与内网分流 ────────────────────────────────────────────────────
+  - tag: match_privacy_domains        # [qname → privacy_domains] 隐私自定义域名，直连 Quad9 DoT
+    type: qname
+    args: ["$privacy_domains"]
+
+  - tag: match_privacy_geosite        # [qname → privacy_geosite] 隐私 geosite:category-porn
+    type: qname
+    args: ["$privacy_geosite"]
+
+  - tag: match_local_domains          # [qname → local_domains] 内网域名，转发 dnsmasq
+    type: qname
+    args: ["$local_domains"]
+
+  # ── 3. 拦截与放行（优先级：安全黑名单 > 广告放行 > 广告拦截）─────────────
+  - tag: match_security_blocklist     # [qname → manual_block] 安全黑名单，白名单不可绕过，日志「安全拦截」
+    type: qname
+    args: ["$manual_block"]
+
+  - tag: match_ads_allowlist          # [qname → allowlist] 广告放行白名单，仅作用于广告拦截层
+    type: qname
+    args: ["$allowlist"]
+
+  - tag: match_adguard_local_rules    # [question → adguard_local] AdGuard 本地规则（question 语义，不可用 qname）
+    type: question
+    args: ["$adguard_local"]
+
+  - tag: match_geosite_ads_all        # [qname → geosite_ads] geosite:category-ads-all 广告分类
+    type: qname
+    args: ["$geosite_ads"]
+
+  # ── 4. 国内分类总集与缓存未命中后的上游分流 ──────────────────────────────
+  - tag: match_cn_domains             # [qname → cn_all] 国内域名总集 = geosite:cn ∪ learned_cn ∪ apple-cn ∪ apple_direct_cn
+    type: qname
+    args: ["$cn_all"]
+
+  - tag: match_geosite_cn             # [qname → geosite_cn] geosite:cn 子集，决定国内上游分流
+    type: qname
+    args: ["$geosite_cn"]
+
+  - tag: match_geosite_apple_cn       # [qname → geosite_apple_cn] geosite:apple-cn，App Store 国内 CDN 域名
+    type: qname
+    args: ["$geosite_apple_cn"]
+
+  - tag: match_apple_direct_cn        # [qname → apple_direct_cn] Apple 美区账号/购买关键服务直连国内名单
+    type: qname
+    args: ["$apple_direct_cn"]
+
+  - tag: match_learned_cn             # [qname → learned_cn] 出口转内销成功后动态学习的精确域名
+    type: qname
+    args: ["$learned_cn"]
+
+  # ── 5. 预热专区与出口转内销判定 ──────────────────────────────────────────
+  - tag: match_prewarm_static         # [qname → prewarm_fixed] 预热固定名单（/etc/oxidns/prewarm.txt）
+    type: qname
+    args: ["$prewarm_fixed"]
+
+  - tag: match_prewarm_promoted       # [qname → prewarm_pool] 预热动态晋级名单（warm-keeper/promoted.txt）
+    type: qname
+    args: ["$prewarm_pool"]
+
+  - tag: match_resp_ip_geoip_cn       # [resp_ip → geoip_cn] 应答 IP 属 geoip:cn，触发出口转内销
+    type: resp_ip
+    args: ["$geoip_cn"]
+
+  # ── 命名拦截执行器 ────────────────────────────────────────────────────────
+  # mode: "null" 必须加引号，避免 YAML 将裸 null 解析为空值；
+  # 拦截响应：A 返回 0.0.0.0 / AAAA 返回 :: / 其它 qtype 返回 NODATA；
+  # short_circuit: true 生成拦截响应后立即停止后续 executor 链。
+  - tag: block_ads_null
+    type: black_hole
+    args:
+      mode: "null"
+      short_circuit: true
+
+  - tag: block_security_null
+    type: black_hole
+    args:
+      mode: "null"
+      short_circuit: true
+
+  # 观测：SQLite 审计 + 指标采集；审计落 /etc 保留 7 天（retention_days），隐私查询不写入。
   - tag: recorder_main
     type: query_recorder
     args:
       path: "/etc/oxidns/query-recorder.sqlite"
-      queue_size: 2048
-      batch_size: 128
+      queue_size: 8192
+      batch_size: 256
       flush_interval_ms: 500
-      memory_tail: 128
-      retention_days: 2
+      memory_tail: 1024
+      retention_days: 7
       cleanup_interval_hours: 6
-      reader_concurrency: 1
+      reader_concurrency: 2
 
   - tag: metrics_main
     type: metrics_collector
     args:
       name: "main"
 
+  # 隐私链专用：只导出计数与延时，不写 qname、不写 SQLite。
   - tag: metrics_privacy
     type: metrics_collector
     args:
       name: "privacy"
 
-  # Learns only successful CN re-queries, exact FQDN only.
+  # 动态学习执行器：放在出口转内销分支的开头，包住该分支剩余链路。
+  # phase: after = 先完成国内重查，只有 NOERROR 且有 answer 才学习；
+  # rule_kind: full = 只学精确 FQDN，不推广到同主域其他子域（最保守）。
+  # 需要扩大收益时再改 domain（子域）或 registrable_domain（eTLD+1），见使用要点。
   - tag: learn_cn
     type: learn_domain
     args:
@@ -244,67 +430,75 @@ plugins:
       error_mode: continue
       timeout: 1s
 
+  # 日志出口：一条查询对应一个标签；出口转内销会额外多一行。
   - tag: log_local
     type: query_summary
     args:
-      msg: "local answer"
+      msg: "本地应答"
 
   - tag: log_internal
     type: query_summary
     args:
-      msg: "internal"
+      msg: "内网组"
 
   - tag: log_security
     type: query_summary
     args:
-      msg: "security block"
+      msg: "安全拦截"
 
   - tag: log_abroad_req
     type: query_summary
     args:
-      msg: "abroad request"
+      msg: "国外请求"
 
   - tag: log_outbound2cn
     type: query_summary
     args:
-      msg: "outbound to CN"
+      msg: "出口转内销"
 
   - tag: log_cn_geo_req
     type: query_summary
     args:
-      msg: "CN request (geosite)"
+      msg: "国内请求·geosite命中"
 
-  # Domains remembered by learn_domain after an outbound->CN retry succeeded.
   - tag: log_cn_learned_req
     type: query_summary
     args:
-      msg: "CN request (dynamic learned)"
+      msg: "国内请求·动态学习命中"
+
+  # Apple 直连名单的独立埋点，计入国内请求统计，与分流占比及地区明细分母一致。
+  - tag: log_cn_apple_req
+    type: query_summary
+    args:
+      msg: "国内请求·Apple直连名单"
 
   - tag: log_cache_cn
     type: query_summary
     args:
-      msg: "CN cache"
+      msg: "国内缓存"
 
   - tag: log_cache_abroad
     type: query_summary
     args:
-      msg: "abroad cache"
+      msg: "国外缓存"
 
   - tag: log_cache_internal
     type: query_summary
     args:
-      msg: "internal cache"
+      msg: "内网缓存"
 
   - tag: log_blocked
     type: query_summary
     args:
-      msg: "blocked"
+      msg: "拦截"
 
+  # 有响应但答案类型不匹配（CNAME-only / SERVFAIL / NODATA），仅用于观测，不改变应答。
   - tag: log_no_wanted
     type: query_summary
     args:
-      msg: "answer missing wanted type"
+      msg: "应答缺目标记录"
 
+  # 本地应答：/etc/hosts、自定义记录、反向解析，命中后不再访问上游。
   - tag: hosts_system
     type: hosts
     args:
@@ -318,10 +512,12 @@ plugins:
     args:
       rules:
         - "$TTL 600"
-        - "example.test.        IN MX 10 mail.example.test."
-        - "mail.example.test.   IN A 192.0.2.10"
-        - "_sip._tcp.example.test. 300 IN SRV 10 60 5060 sip.example.test."
-        - "example.test.        IN TXT \"v=spf1 mx -all\""
+        - "host-a.lan.        IN A 192.0.2.2"
+        - "gateway.lan.       IN A 192.0.2.1"
+        - "sample.lan.        IN MX 10 mail.sample.lan."
+        - "mail.sample.lan.   IN A 192.0.2.25"
+        - "_sip._tcp.sample.lan. 300 IN SRV 10 60 5060 sip.sample.lan."
+        - "sample.lan.        IN TXT \"v=spf1 mx -all\""
       short_circuit: false
 
   - tag: reverse_lookup_main
@@ -331,23 +527,16 @@ plugins:
       ttl: 7200
       handle_ptr: true
 
-  # Prewarm interval must stay below lazy_cache_ttl (900s here): each pass
-  # then lands in the stale window and triggers a background refresh. A longer
-  # interval (e.g. the old 3000s) lets entries expire before the next pass and
-  # leaves a cold gap. The LuCI prewarm default is 300s to match this block.
-  # lazy_cache_ttl = 900 = 3 x 300s: tolerates 2 consecutive failed warm passes
-  # while bounding stale-answer age to 15 minutes.
-  # Three-tier cache instances plus the warm pool (total size kept at 16384,
-  # same as the former single cache_main). Each instance is isolated by tag;
-  # a query reaches only one instance, chosen by the classification stage in
-  # seq_resolve. cache_warm's share is carved out of cache_abroad (6144 ->
-  # 4608 + 1536): prewarmed foreign domains route there via the prewarm_pool
-  # domain set. Its lazy_cache_ttl is 86700 (~24h) instead of 900: pool
-  # entries are refreshed deterministically by the warmers (interval 300s
-  # short-TTL domains, preflush at 80% lifetime for long-TTL ones), so the
-  # long lazy only bounds worst-case staleness; the daily --rebuild flush
-  # resets the pool wholesale. Keeping the pool in its own instance is what
-  # lets that flush happen without wiping user-facing cache entries.
+  # 缓存：新鲜期 = 上游 TTL（≤3600s），条目寿命 = max(TTL, 900s)。
+  # 陈旧窗口 = max(TTL,900) - TTL；陈旧应答 TTL = min(900, 原 TTL)（RFC 8767）。
+  # 预热周期 300s = 900/3：每轮落在陈旧窗口内触发后台刷新，可容忍连续 2 轮失败，
+  # 陈旧应答年龄上限 15 分钟。命中按归属细分日志，缓存不写闪存。
+  # 四个缓存实例各 8192 条（合计 32768），按分类各查一个实例：
+  #   cache_cn     国内域名（含 apple-cn / apple_direct_cn 与动态学习域名）
+  #   cache_abroad 国外兜底域名
+  #   cache_warm   预热名单域名，lazy_cache_ttl=86700（24h + 300s）形成长 stale 窗口，
+  #                每日 04:00 由系统 cron 执行全量重建保活
+  #   cache_other  内网域名
   - tag: cache_cn
     type: cache
     args:
@@ -364,7 +553,7 @@ plugins:
   - tag: cache_abroad
     type: cache
     args:
-      size: 4608
+      size: 8192
       short_circuit: false
       cache_negative: true
       max_negative_ttl: 600
@@ -374,10 +563,12 @@ plugins:
       lazy_cache_ttl: 900
       ecs_in_key: false
 
+  # 预热专区缓存：长 lazy（86700）制造长 stale 窗口（TTL 上限 3600 ≪ 86700）；
+  # 其余参数与 cache_abroad 一致，命中/未命中埋点复用国外标签，统计归入「国外组」。
   - tag: cache_warm
     type: cache
     args:
-      size: 1536
+      size: 8192
       short_circuit: false
       cache_negative: true
       max_negative_ttl: 600
@@ -390,7 +581,7 @@ plugins:
   - tag: cache_other
     type: cache
     args:
-      size: 2048
+      size: 8192
       short_circuit: false
       cache_negative: true
       max_negative_ttl: 600
@@ -400,6 +591,7 @@ plugins:
       lazy_cache_ttl: 900
       ecs_in_key: false
 
+  # EDNS：转发前剥离未注册选项与 ECS，与 forward 同处一个 sequence。
   - tag: edns_strip
     type: edns_filter
     args:
@@ -407,8 +599,10 @@ plugins:
       denylist: [8]
       restore_request: true
 
-  # Consensus requires a complete positive answer or matching negative votes,
-  # so one NXDOMAIN / CNAME-only reply cannot win over healthy upstreams.
+  # 国内上游：阿里 DoH + DNSPod DoH + 阿里 DoQ，三并发、consensus 裁决。
+  # dial_addr 钉定上游 IP，避免明文 UDP bootstrap；TLS SNI 与证书校验仍使用域名。
+  # consensus：完整正响应一票胜出；NXDOMAIN/NODATA 需两票同类才提前返回，
+  # 避免单个上游的负响应或 CNAME-only 应答胜出；concurrent 3 满足负向共识门槛。
   - tag: forward_cn
     type: forward
     args:
@@ -428,21 +622,29 @@ plugins:
           dial_addr: "223.5.5.5"
           timeout: 3s
 
+  # 国外上游：Quad9 DoT + Google DoT，域名 SNI + dial_addr 钉 IP，3s 超时。
+  # 两家独立运营商构成真正的共识冗余，避免同后端策略高度相关导致的伪冗余。
+  # consensus 下正响应一票胜出，concurrent 2 满足负向共识门槛。
+  # Quad9 的 9.9.9.9 带恶意域名过滤与 DNSSEC 校验；如需上游完全不过滤，
+  # 将 dial_addr 换成 9.9.9.10 或 149.112.112.10，SNI 仍为 dns.quad9.net。
+  # 隐私链使用 quad9_dot_1 / quad9_dot_2 标签，与本组 tag 不冲突。
   - tag: forward_abroad
     type: forward
     args:
       concurrent: 2
       response_selection: consensus
       upstreams:
-        - tag: "cloudflare_doh"
-          addr: "https://cloudflare-dns.com/dns-query"
-          dial_addr: "1.1.1.1"
+        - tag: "quad9_dot_abroad"
+          addr: "tls://dns.quad9.net:853"
+          dial_addr: "9.9.9.9"
           timeout: 3s
         - tag: "google_dot"
           addr: "tls://dns.google:853"
           dial_addr: "8.8.8.8"
           timeout: 3s
 
+  # 隐私上游：Quad9 DoT，域名 SNI + dial_addr 钉 IP，双 anycast IP 冗余。
+  # 出站默认直连；如需经本机代理出站，在 network.outbound 中启用 proxy profile。
   - tag: forward_privacy
     type: forward
     args:
@@ -458,11 +660,20 @@ plugins:
           dial_addr: "149.112.112.112"
           timeout: 3s
 
-  # Optional: after Diagnostics -> Core probe (full) reports serial=reachable
-  # and pipeline=supported, add enable_http3 / h3:// or enable_pipeline /
-  # tls+pipeline:// to the relevant upstreams. DoQ/DoH3 ignore SOCKS5, and
-  # dial_addr takes precedence over bootstrap and outbound resolvers.
+  # ── 可选：启用 DoH3 / pipeline ──────────────────────────────────────────
+  # 启用前提：先在 LuCI 日志页「内核完整探测」确认目标上游
+  #   serial verdict = reachable 且 pipeline verdict = supported。
+  # 确认后可选任一做法（二选一，不要同时用）：
+  #   (a) 在 alidns_doh 下加 enable_http3: true（保留 https:// 地址）
+  #   (b) 把 addr 改为 h3://dns.alidns.com/dns-query 形式，强制 HTTP/3
+  # 确认 pipeline supported 后，可给 google_dot 加 enable_pipeline: true
+  # 或把 addr 改为 tls+pipeline://dns.google:853。
+  # 注意：SOCKS5 只对 TCP/DoT/DoH2 生效，DoQ/DoH3 会忽略；dial_addr 优先级
+  # 高于 bootstrap 与 outbound resolver，换协议后要重新验证钉 IP 是否可达。
+  # ──────────────────────────────────────────────────────────────────────
 
+  # 内网上游：转发到 dnsmasq，需配置 local=/lan/ 等避免查询环。
+  # timeout 1s：dnsmasq 不可用或出现查询环时快速失败。
   - tag: forward_internal
     type: forward
     args:
@@ -470,12 +681,20 @@ plugins:
         - addr: "udp://127.0.0.1:53"
           timeout: 1s
 
+  # 响应处理：上游 TTL 收敛到 10~3600 秒，抑制极短 TTL 放大回源。
   - tag: ttl_clamp
     type: ttl
     args:
       min: 10
       max: 3600
 
+  # 每日 04:00 的 cache_warm flush + 全量重建由 init.d 通过
+  # /etc/crontabs/root 调度（UCI rebuild_cron=1）调用 oxidns-warm-keeper --rebuild，
+  # 本文件不重复配置，避免双触发。
+
+  # 定时：每 12 小时重载一次 provider 内存快照；每日 03:00 由核心下载并校验
+  # 最新 Geo 数据后依次 reload，下载或校验失败保留旧文件。
+  # 三组快照分开重载，避免单个数据源损坏阻塞全部重载。
   - tag: maintenance_cron
     type: cron
     args:
@@ -487,10 +706,6 @@ plugins:
             - "$reload_geosite"
             - "$reload_geoip"
             - "$reload_files"
-        # Daily geo refresh at 03:00 local time. Cron runs executors in order:
-        # download to staging -> verify SHA-256 -> install -> reload providers.
-        # A failed download or digest check leaves the previous verified files
-        # in place; the reloads simply re-read those unchanged files.
         - name: geo_data_update
           schedule: "0 3 * * *"
           executors:
@@ -498,6 +713,7 @@ plugins:
             - "$geo_verify"
             - "$reload_geosite"
             - "$reload_geoip"
+        # 04:00 的 cache_warm 全量重建由系统 cron 统一调度。
 
   - tag: seq_log_local
     type: sequence
@@ -523,37 +739,42 @@ plugins:
       - exec: "$log_cache_internal"
       - exec: accept
 
+  # 应答完整性观测：jump 进来只打日志，不 accept，调用方继续原流程。
   - tag: seq_log_no_wanted
     type: sequence
     args:
       - exec: "$log_no_wanted"
 
+  # 策略终点：广告拦截与安全拦截分别记录后返回空应答；命名 black_hole 执行器的
+  # short_circuit=true 直接停止后续 executor 链。
   - tag: seq_blocked
     type: sequence
     args:
       - exec: "$log_blocked"
-      - exec: "black_hole null short_circuit=true"
+      - exec: "$block_ads_null"
 
   - tag: seq_security_blocked
     type: sequence
     args:
       - exec: "$log_security"
-      - exec: "black_hole null short_circuit=true"
+      - exec: "$block_security_null"
 
+  # 分支序列：内网、隐私、国内两类命中、国外兜底与出口转内销。
   - tag: seq_forward_internal
     type: sequence
     args:
       - exec: "$log_internal"
       - exec: "$edns_strip"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$forward_internal"
 
+  # 隐私链：只记轻量指标，TTL 完全按 Quad9 返回，不回主链 TTL/观测层。
   - tag: seq_forward_privacy
     type: sequence
     args:
       - exec: "$metrics_privacy"
       - exec: "$edns_strip"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$forward_privacy"
       - exec: "accept"
 
@@ -562,25 +783,37 @@ plugins:
     args:
       - exec: "$log_cn_geo_req"
       - exec: "$edns_strip"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$forward_cn"
       - matches:
-          - "has_resp"
-          - "!has_wanted_ans"
+          - "$match_response_present"
+          - "!$match_wanted_answer_present"
         exec: "jump seq_log_no_wanted"
 
-  # A learned domain goes straight to the CN upstream instead of waiting for
-  # an outbound lookup and a second chance to learn it.
+  # 动态学习命中的域名直接走国内上游，无需先查国外再触发出口转内销。
   - tag: seq_forward_cn_learned
     type: sequence
     args:
       - exec: "$log_cn_learned_req"
       - exec: "$edns_strip"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$forward_cn"
       - matches:
-          - "has_resp"
-          - "!has_wanted_ans"
+          - "$match_response_present"
+          - "!$match_wanted_answer_present"
+        exec: "jump seq_log_no_wanted"
+
+  # Apple 直连名单走国内上游，使用独立埋点 log_cn_apple_req 计入国内请求。
+  - tag: seq_forward_cn_apple
+    type: sequence
+    args:
+      - exec: "$log_cn_apple_req"
+      - exec: "$edns_strip"
+      - matches: "!$match_response_present"
+        exec: "$forward_cn"
+      - matches:
+          - "$match_response_present"
+          - "!$match_wanted_answer_present"
         exec: "jump seq_log_no_wanted"
 
   - tag: seq_forward_abroad
@@ -588,18 +821,20 @@ plugins:
     args:
       - exec: "$log_abroad_req"
       - exec: "$edns_strip"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$forward_abroad"
       - matches:
-          - "has_resp"
-          - "!has_wanted_ans"
+          - "$match_response_present"
+          - "!$match_wanted_answer_present"
         exec: "jump seq_log_no_wanted"
       - matches:
-          - "has_resp"
-          - "resp_ip $geoip_cn"
+          - "$match_response_present"
+          - "$match_resp_ip_geoip_cn"
         exec: "jump seq_abroad_to_cn"
 
-  # CN re-query failure falls back to abroad, then SERVFAIL.
+  # 出口转内销：国外应答 IP 属 geoip:cn 时丢弃应答并用国内上游重查；
+  # $learn_cn 包住本分支后续步骤，phase: after 仅在国内重查成功且有答案时写入 learned_cn。
+  # 国内重查失败会回查国外，仍失败则返回 SERVFAIL。
   - tag: seq_abroad_to_cn
     type: sequence
     args:
@@ -607,35 +842,38 @@ plugins:
       - exec: "$log_outbound2cn"
       - exec: "drop_resp"
       - exec: "$edns_strip"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$forward_cn"
-      - matches: "!has_resp"
+      # 国内重查失败：再查一次国外，避免丢掉原本可用的响应
+      - matches: "!$match_response_present"
         exec: "$forward_abroad"
-      - matches: "!has_resp"
+      # 仍然失败：明确 SERVFAIL，便于指标与日志观测
+      - matches: "!$match_response_present"
         exec: "reject SERVFAIL"
-      - matches: "has_resp"
+      - matches: "$match_response_present"
         exec: "$ttl_clamp"
       - exec: "accept"
 
-  # Classify before consulting any cache. Each class routes to exactly one cache
-  # instance; a cache miss continues to that class's forward chain. Privacy
-  # and block are handled earlier in seq_main and never reach a cache.
+  # 解析主链：隐私短路 → 缓存分类 → 内网 → geosite → Apple → 动态学习 → 国外兜底 → TTL。
+  # 分类在查缓存之前完成，每个请求只查一个缓存实例。
+  # Apple 域名经 cn_all（含 geosite_apple_cn / apple_direct_cn）归入 seq_cache_cn -> cache_cn；
+  # 缓存未命中时按 geosite_cn / apple-cn / apple_direct_cn / learned_cn 优先级走国内上游。
   - tag: seq_resolve
     type: sequence
     args:
-      - matches: "qname $privacy_domains"
+      - matches: "$match_privacy_domains"
         exec: goto seq_forward_privacy
-      - matches: "qname $privacy_geosite"
+      - matches: "$match_privacy_geosite"
         exec: goto seq_forward_privacy
-      - matches: "qname $local_domains"
+      - matches: "$match_local_domains"
         exec: goto seq_cache_other
-      - matches: "qname $cn_all"
+      - matches: "$match_cn_domains"
         exec: goto seq_cache_cn
-      # Warm pool membership wins over the default abroad branch but NOT over
-      # CN classification: the keeper only promotes foreign domains, but a
-      # stale pool entry that has since been learned as CN must still be
-      # answered (and refreshed) through the CN chain.
-      - matches: "qname $prewarm_pool"
+      # 预热名单排在 cn_all 之后、国外兜底之前；名单仅放国外域名，
+      # 国内域名已由 cn_all 先截走。固定名单与动态名单共用 cache_warm。
+      - matches: "$match_prewarm_static"
+        exec: goto seq_cache_warm
+      - matches: "$match_prewarm_promoted"
         exec: goto seq_cache_warm
       - exec: goto seq_cache_abroad
 
@@ -643,88 +881,98 @@ plugins:
     type: sequence
     args:
       - exec: "$cache_cn"
-      - matches: "has_resp"
+      - matches: "$match_response_present"
         exec: goto seq_log_cache_cn
       - matches:
-          - "!has_resp"
-          - "qname $geosite_cn"
+          - "!$match_response_present"
+          - "$match_geosite_cn"
         exec: jump seq_forward_cn_geo
+      # Apple 国内 CDN 域名走 geosite 国内上游分流（日志「国内请求·geosite命中」）。
       - matches:
-          - "!has_resp"
-          - "qname $learned_cn"
+          - "!$match_response_present"
+          - "$match_geosite_apple_cn"
+        exec: jump seq_forward_cn_geo
+      # apple-cn 未收录的 Apple 关键域名直走国内上游；排在 geosite_apple_cn 之后，
+      # 使已归属 apple-cn 的域名仍按 geosite 埋点，不重复计数。
+      - matches:
+          - "!$match_response_present"
+          - "$match_apple_direct_cn"
+        exec: jump seq_forward_cn_apple
+      - matches:
+          - "!$match_response_present"
+          - "$match_learned_cn"
         exec: jump seq_forward_cn_learned
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: jump seq_forward_abroad
 
   - tag: seq_cache_abroad
     type: sequence
     args:
       - exec: "$cache_abroad"
-      - matches: "has_resp"
+      - matches: "$match_response_present"
         exec: goto seq_log_cache_abroad
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: jump seq_forward_abroad
 
-  # Pool hits are foreign-class answers, so they log through the abroad cache
-  # hit sequence: the CN/abroad/other split totals stay honest, and the LuCI
-  # metrics page keeps folding cache_warm into the abroad tier as before.
+  # 预热专区序列：查询 cache_warm；命中打「国外缓存」埋点（seq_log_cache_abroad），
+  # 未命中走同一国外上游链（含出口转内销），缓存与统计归属国外组。
   - tag: seq_cache_warm
     type: sequence
     args:
       - exec: "$cache_warm"
-      - matches: "has_resp"
+      - matches: "$match_response_present"
         exec: goto seq_log_cache_abroad
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: jump seq_forward_abroad
 
   - tag: seq_cache_other
     type: sequence
     args:
       - exec: "$cache_other"
-      - matches: "has_resp"
+      - matches: "$match_response_present"
         exec: goto seq_log_cache_internal
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: jump seq_forward_internal
 
+  # 总入口：隐私 → 观测 → 本地应答 → 安全拦截 → 白名单 → 广告拦截 → 解析主链。
   - tag: seq_main
     type: sequence
     args:
-      - matches: "qname $privacy_domains"
+      - matches: "$match_privacy_domains"
         exec: goto seq_forward_privacy
-      - matches: "qname $privacy_geosite"
+      - matches: "$match_privacy_geosite"
         exec: goto seq_forward_privacy
       - exec: "$recorder_main"
       - exec: "$metrics_main"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$hosts_system"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$arbitrary_main"
-      - matches: "!has_resp"
+      - matches: "!$match_response_present"
         exec: "$reverse_lookup_main"
-      - matches: "has_resp"
+      - matches: "$match_response_present"
         exec: goto seq_log_local
       - matches:
-          - "!has_resp"
-          - "qname $manual_block"
+          - "!$match_response_present"
+          - "$match_security_blocklist"
         exec: goto seq_security_blocked
-      - matches: "qname $allowlist"
+      - matches: "$match_ads_allowlist"
         exec: jump seq_resolve
       - matches:
-          - "!has_resp"
-          - "question $adguard_local"
+          - "!$match_response_present"
+          - "$match_adguard_local_rules"
         exec: goto seq_blocked
-      # The ad/tracker domains come from the geo data's category-ads-all tag,
-      # which already merges the upstream ad lists plus the netforge-* tags.
-      # A separate AdGuard rule file would only duplicate it, and a missing
-      # file aborts the whole resolver.
       - matches:
-          - "!has_resp"
-          - "qname $geosite_ads"
+          - "!$match_response_present"
+          - "$match_geosite_ads_all"
         exec: goto seq_blocked
-      - matches: "!has_resp"
+      # 广告分类由 geosite_ads（category-ads-all）统一承担。
+      - matches: "!$match_response_present"
         exec: jump seq_resolve
       - exec: accept
 
+  # 监听入口：双栈 UDP/TCP :5335，统一进入 seq_main。
+  # ":5335" 绑定 [::]:5335 并关闭 IPV6_V6ONLY，IPv4/IPv6 共用。
   - tag: udp_in
     type: udp_server
     args:
@@ -737,3 +985,48 @@ plugins:
       entry: "seq_main"
       listen: ":5335"
       idle_timeout: 10
+
+# ==============================================================================
+# 使用要点
+#   · 隐私查询不写日志/SQLite，只导出 privacy 指标；rcode=<none> 表示上游全失败。
+#   · 出口转内销在国内重查失败时会回查国外，仍失败返回 SERVFAIL。
+#   · 广告与国内域名均来自 geosite.dat 的 category-ads-all / cn / apple-cn 标签；
+#     核心 geo_download 每日 03:00 校验更新，maintenance_cron 的 12h 任务刷新内存快照。
+#   · allowlist.txt 放行广告误杀；安全黑名单始终生效；AdGuard @@ 不跨 provider。
+#   · 预热周期 300s 小于 cache 的 lazy_cache_ttl（900s），L=3×P：每轮落在 stale
+#     窗口内触发后台刷新，容忍连续 2 轮失败，陈旧应答上限 15 分钟。
+#   · 国内/国外上游采用 consensus 裁决：单个 NXDOMAIN 不能压掉其它上游的正响应；
+#     应答缺目标记录（CNAME-only / SERVFAIL / NODATA）会记录「应答缺目标记录」日志。
+#   · 日志「国内请求·动态学习命中」表示域名曾出口转内销成功、已被 learned_cn 记住。
+#   · App Store 走国内：geosite_apple_cn（apple-cn）在 seq_resolve 中经
+#     seq_forward_cn_geo 走国内上游，缓存命中由 cn_all 归入「国内缓存」。
+#     验证：dig @<gateway-ip> apps.apple.com -p 5333 的 ANSWER 应为国内 CDN IP，
+#     日志页该域名显示「国内请求·geosite命中」。
+#   · Apple 关键服务（amp-api / buy.itunes / appleid / idmsa / gsa）由 apple_direct_cn
+#     直走国内上游，独立埋点「国内请求·Apple直连名单」计入国内请求统计。
+#     验证：dig @<gateway-ip> amp-api.apps.apple.com -p 5333 与
+#     dig @<gateway-ip> appleid.apple.com -p 5333 归入「国内缓存 / 国内请求」。
+#   · DoH3 / pipeline 的启用步骤见 forward_abroad 上方；须先经内核探测确认
+#     pipeline verdict=supported。
+#   · learned_cn 由插件管理，不要手工编辑；查看/清理走管理 API：
+#     GET  /api/plugins/learned_cn/rules?limit=500&cursor=0
+#     POST /api/plugins/learned_cn/rules/clear
+#   · 扩大动态学习覆盖范围：把 learn_cn 的 rule_kind 从 full 改为 domain
+#     （该域名及子域）或 registrable_domain（eTLD+1，覆盖面最大、误伤风险也最大）。
+#   · 所有 matcher 与 black_hole 均为命名插件，WebUI 的 Matcher 筛选与 steps
+#     路径统一使用 match_* 命名；配置生效前先运行 oxidns check 校验。
+# ==============================================================================
+# 文件布局与保留配置升级（sysupgrade -k / 固件升级勾选保留配置）
+#   · 保留区 /etc/oxidns（Makefile 写入 /etc/sysupgrade.conf 与
+#     /lib/upgrade/keep.d/luci-app-oxidns）：config.yaml、prewarm.txt、
+#     rules/allowlist.txt、api-auth.env、query-recorder.sqlite、core/ 持久副本。
+#     prewarm.txt 若缺失由 init.d seed_prewarm_file 从包模板补种；
+#     rules/ 目录由 init.d 建好，allowlist.txt 由 dynamic_domain_set 自创建。
+#   · 可再生区 /var/lib/oxidns：learned-cn.txt、warm-keeper/promoted.txt、
+#     geo-staging、prewarm.lock 均为运行态，由插件自创建，升级后自动重建；
+#     动态学习记录与预热晋级名单在升级后归零，可重新积累，预热池在 04:00 重建。
+#   · Geo 数据 /usr/share/v2ray/{geosite,geoip}.dat：随包安装，并由
+#     geo_download → geo_verify 每日 03:00 带 SHA-256 校验刷新。
+#   · apple_direct_cn 为纯内存 domain_set（args.exps），无落地文件，
+#     随 config.yaml 保留后直接生效。
+# ==============================================================================

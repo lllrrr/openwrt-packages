@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader};
 use std::net::Ipv6Addr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -47,6 +47,7 @@ use crate::state::{
     JsonFileCache, MaybeObj, MemoryCredibility, ProcEntry, SummaryCache, TelemetryTruncation,
     HARD_MEMORY_LIMIT_KB, SOFT_MEMORY_LIMIT_KB,
 };
+use crate::write_util::read_json_object_fresh;
 use crate::wal::{
     WalConfig, WalDnsSample, WalIpSample, WalStatus, WalStore, WAL_COMPACT_BYTES,
 };
@@ -124,8 +125,12 @@ pub struct ZoraDispatcher {
     pub(crate) dns_log: Mutex<PersistentRingLog<DnsLogEntry>>,
     pub(crate) flow_log: Mutex<PersistentRingLog<FlowLogEntry>>,
     pub(crate) active_flows_meta: Mutex<HashMap<String, ActiveFlowMeta>>,
+    pub snapshot_ring: Mutex<VecDeque<crate::timeslice::TickSnapshot>>,
     pub(crate) blocked_domains_cache: Mutex<BlockedDomainsCache>,
     pub(crate) dnshits_mem: Mutex<DnsHitsMem>,
+    pub(crate) honk_pending_mem: Mutex<HashMap<String, HonkPendingFlow>>,
+    pub(crate) last_watermark_evict_ts: AtomicU64,
+    pub(crate) honk_pending_legacy_cleaned: AtomicBool,
 }
 
 impl ZoraDispatcher {
@@ -189,8 +194,12 @@ impl ZoraDispatcher {
             dns_log,
             flow_log,
             active_flows_meta: Mutex::new(HashMap::new()),
+            snapshot_ring: Mutex::new(VecDeque::with_capacity(crate::timeslice::SNAPSHOT_RING_CAP)),
             blocked_domains_cache: Mutex::new(BlockedDomainsCache::default()),
             dnshits_mem: Mutex::new(DnsHitsMem::default()),
+            honk_pending_mem: Mutex::new(HashMap::new()),
+            last_watermark_evict_ts: AtomicU64::new(0),
+            honk_pending_legacy_cleaned: AtomicBool::new(false),
         }
     }
 
@@ -228,36 +237,81 @@ impl ZoraDispatcher {
     }
 
     /// Evaluate daemon memory watermarks. When VmRSS exceeds the 24 MiB soft watermark,
-    /// flushes dirty WAL deltas and evicts non-essential read caches without ever dropping
-    /// live eBPF telemetry or WAL state.
+    /// flushes dirty WAL deltas and evicts non-essential read caches with cooldown protection
+    /// (preserving the hot compact `blocked_domains_cache` until the 48 MiB hard watermark
+    /// to prevent evict->reload->evict thrashing) without ever dropping live eBPF telemetry
+    /// or WAL state.
     pub fn enforce_memory_watermark(&self) -> MemoryCredibility {
         let (rss_kb, _) = read_proc_self_memory_kb();
-        if rss_kb > SOFT_MEMORY_LIMIT_KB {
-            let flushed = self.flush_wal_sync("memory_soft_watermark");
-            self.cache.clear();
-            self.snapshots.clear();
-            self.honk.clear_pool();
-            if let Ok(mut g) = self.stun_cache.lock() {
-                *g = None;
-            }
-            if let Ok(mut g) = self.update_cache.lock() {
-                *g = None;
-            }
-            if let Ok(mut g) = self.blocked_domains_cache.lock() {
-                g.stat_key = None;
-                g.snapshot = Arc::new(BlockedDomainsSnapshot::default());
-            }
-            warn!(
-                rss_kb,
-                soft_limit_kb = SOFT_MEMORY_LIMIT_KB,
-                hard_limit_kb = HARD_MEMORY_LIMIT_KB,
-                flushed,
-                "soft memory watermark exceeded; flushed WAL and cleared read caches"
-            );
-        }
+        let _ = self.enforce_memory_watermark_for_rss(rss_kb, now_unix_secs());
         let stats = self.ebpf.stats();
         let wal_st = self.wal_status_with_stats(&stats);
         self.build_memory_credibility(&stats, &wal_st)
+    }
+
+    /// Core watermark enforcement logic parameterized by `(rss_kb, now_sec)` for deterministic
+    /// testing. Returns `true` when eviction ran, `false` when below soft limit or in cooldown.
+    pub(crate) fn enforce_memory_watermark_for_rss(&self, rss_kb: u64, now_sec: u64) -> bool {
+        const SOFT_WATERMARK_COOLDOWN_SECS: u64 = 120;
+        const HARD_WATERMARK_COOLDOWN_SECS: u64 = 15;
+
+        if rss_kb <= SOFT_MEMORY_LIMIT_KB {
+            return false;
+        }
+        let hard = rss_kb > HARD_MEMORY_LIMIT_KB;
+        let cooldown = if hard {
+            HARD_WATERMARK_COOLDOWN_SECS
+        } else {
+            SOFT_WATERMARK_COOLDOWN_SECS
+        };
+        let prev_ts = self.last_watermark_evict_ts.load(Ordering::Acquire);
+        if prev_ts > 0 && now_sec.saturating_sub(prev_ts) < cooldown {
+            debug!(
+                rss_kb,
+                hard,
+                cooldown_secs = cooldown,
+                "memory watermark eviction skipped within cooldown"
+            );
+            return false;
+        }
+        self.last_watermark_evict_ts
+            .store(now_sec.max(1), Ordering::Release);
+
+        let flushed = self.flush_wal_sync(if hard {
+            "memory_hard_watermark"
+        } else {
+            "memory_soft_watermark"
+        });
+        self.cache.clear();
+        self.snapshots.clear();
+        self.honk.clear_pool();
+        {
+            let mut g = self.stun_cache.lock().unwrap_or_else(|e| e.into_inner());
+            *g = None;
+        }
+        {
+            let mut g = self.update_cache.lock().unwrap_or_else(|e| e.into_inner());
+            *g = None;
+        }
+        // Only evict the hot compact blocked-domains cache under hard memory pressure (>48 MiB);
+        // evicting it at the soft watermark causes immediate 2s reload thrashing on `honkpoll`.
+        if hard {
+            let mut g = self
+                .blocked_domains_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            g.stat_key = None;
+            g.snapshot = Arc::new(BlockedDomainsSnapshot::default());
+        }
+        warn!(
+            rss_kb,
+            soft_limit_kb = SOFT_MEMORY_LIMIT_KB,
+            hard_limit_kb = HARD_MEMORY_LIMIT_KB,
+            hard,
+            flushed,
+            "memory watermark exceeded; flushed WAL and cleared read caches"
+        );
+        true
     }
 
     fn collect_wal_samples_from(
@@ -375,7 +429,7 @@ impl ZoraDispatcher {
         feat.get(key).and_then(|v| v.as_bool()).unwrap_or(true)
     }
 
-    /// Core dispatch switch for all 66 strictly read-only RPCs (18 M1 + 48 M2).
+    /// Core dispatch switch for all 67 strictly read-only RPCs (18 M1 + 49 M2).
     pub async fn dispatch_read_only(&self, method: &str, params: Value) -> Result<Value, String> {
         debug!(method, "dispatching read-only M1/M2 RPC");
         match method {
@@ -407,6 +461,7 @@ impl ZoraDispatcher {
             "proxyledger" => Ok(self.rpc_proxyledger(&params).await),
             "flows" => Ok(self.rpc_flows().await),
             "flowlog" => Ok(self.rpc_flowlog(&params)),
+            "snapshotslice" => Ok(self.rpc_snapshotslice(&params)),
             // M2 AppID (5) — rpc_appid.rs
             "applist" => Ok(self.rpc_applist()),
             "appstats" => Ok(self.rpc_appstats(&params)),
@@ -477,7 +532,25 @@ impl ZoraDispatcher {
         crate::ringlog::query_flow_log(&guard, &q, &client, &mode, &app, offset, limit)
     }
 
-    /// Full M3 dispatch switch covering all 164 RPCs (66 read-only + 88 write + 10 internal).
+    /// Read-only time-slice query: exact in-RAM 2s snapshot when within ±4s, otherwise
+    /// bounded flow/DNS history window (clearly marked as historical approximation).
+    pub(crate) fn rpc_snapshotslice(&self, params: &Value) -> Value {
+        let now = now_unix_secs();
+        let ts = param_i64(params, "ts")
+            .filter(|&v| v > 0)
+            .map(|v| v as u64)
+            .unwrap_or(now);
+        let window_sec = (param_usize(params, "window_sec", 30).clamp(1, 3600)) as u64;
+        let ring = self
+            .snapshot_ring
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let flow_log = self.flow_log.lock().unwrap_or_else(|e| e.into_inner());
+        let dns_log = self.dns_log.lock().unwrap_or_else(|e| e.into_inner());
+        crate::timeslice::query_snapshot_slice(&ring, &flow_log, &dns_log, ts, window_sec)
+    }
+
+    /// Full M3 dispatch switch covering all 165 RPCs (67 read-only + 88 write + 10 internal).
     pub async fn dispatch_rpc(&self, method: &str, params: Value) -> Result<Value, String> {
         if crate::is_read_only_rpc(method) {
             return self.dispatch_read_only(method, params).await;
@@ -2745,7 +2818,7 @@ impl ZoraDispatcher {
             .and_then(|v| v.as_array())
             .map(|a| {
                 a.iter()
-                    .filter(|r| sched_is_active_now(r, now as i64))
+                    .filter(|r| crate::schedule::sched_rule_active(r, now as i64))
                     .count()
             })
             .unwrap_or(0);
@@ -4668,10 +4741,18 @@ impl ZoraDispatcher {
     pub(crate) fn build_groups_curfew(&self) -> Value {
         let g = self.cache.load_object_or_empty(&self.state_path("groups.json"));
         let p = self.cache.load_object_or_empty(&self.state_path("ports.json"));
+        let s = read_json_object_fresh(&self.state_path("schedule.json"));
+        let rules = s
+            .get("rules")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let schedules = self.build_sched_public_rules(&rules, now_unix_secs() as i64);
         json!({
             "groups": g.get("groups").cloned().unwrap_or_else(|| json!([])),
             "ports": p.get("rules").cloned().unwrap_or_else(|| json!([])),
             "presets": [],
+            "schedules": schedules,
         })
     }
 
@@ -5130,8 +5211,165 @@ pub(crate) struct ActiveFlowMeta {
     pub outbound: String,
     pub node: String,
     pub mode: String,
+    pub is_final: bool,
     pub up: u64,
     pub dn: u64,
+}
+
+/// Compact, zero-false-positive exact/suffix domain set stored as a single sorted,
+/// deduplicated UTF-8 byte buffer (`data`) plus a `u32` offset array (`offsets`).
+///
+/// For ~110k domains (~2.2 MiB of ASCII text), this consumes ~2.64 MiB across 2 flat
+/// heap allocations instead of ~7–11 MiB across 110k+ fragmented `HashSet<String>` slots.
+#[derive(Debug, Default)]
+pub(crate) struct CompactDomainSet {
+    data: Box<[u8]>,
+    offsets: Box<[u32]>,
+}
+
+impl CompactDomainSet {
+    /// Build a compact sorted, deduplicated set from a flat raw byte buffer and `(start, end)`
+    /// byte ranges of already-normalized (trimmed, trailing-dot stripped, ASCII-lowercased)
+    /// non-empty domains.
+    pub(crate) fn from_raw_parts(raw_data: &[u8], mut ranges: Vec<(u32, u32)>) -> Self {
+        if ranges.is_empty() {
+            return Self::default();
+        }
+        ranges.sort_unstable_by(|&(a0, a1), &(b0, b1)| {
+            raw_data[a0 as usize..a1 as usize].cmp(&raw_data[b0 as usize..b1 as usize])
+        });
+        ranges.dedup_by(|a, b| {
+            raw_data[a.0 as usize..a.1 as usize] == raw_data[b.0 as usize..b.1 as usize]
+        });
+
+        let total_bytes: usize = ranges.iter().map(|&(s, e)| (e - s) as usize).sum();
+        let mut data = Vec::with_capacity(total_bytes);
+        let mut offsets = Vec::with_capacity(ranges.len() + 1);
+        offsets.push(0u32);
+        for (s, e) in ranges {
+            let slice = &raw_data[s as usize..e as usize];
+            if data.len().saturating_add(slice.len()) > u32::MAX as usize {
+                break;
+            }
+            data.extend_from_slice(slice);
+            offsets.push(data.len() as u32);
+        }
+        if offsets.len() <= 1 {
+            return Self::default();
+        }
+        Self {
+            data: data.into_boxed_slice(),
+            offsets: offsets.into_boxed_slice(),
+        }
+    }
+
+    /// Build from an iterator of domain strings (normalizing whitespace, trailing dots, and ASCII case).
+    #[cfg(test)]
+    pub(crate) fn from_iter_normalized<I, S>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut raw_data = Vec::new();
+        let mut ranges = Vec::new();
+        for item in iter {
+            let trimmed = item.as_ref().trim().trim_end_matches('.');
+            if trimmed.is_empty() {
+                continue;
+            }
+            let start = raw_data.len();
+            if start.saturating_add(trimmed.len()) > u32::MAX as usize {
+                break;
+            }
+            raw_data.extend(trimmed.bytes().map(|b| b.to_ascii_lowercase()));
+            ranges.push((start as u32, raw_data.len() as u32));
+        }
+        Self::from_raw_parts(&raw_data, ranges)
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    fn slice_bytes(&self, idx: usize) -> &[u8] {
+        let start = self.offsets[idx] as usize;
+        let end = self.offsets[idx + 1] as usize;
+        &self.data[start..end]
+    }
+
+    /// Exact domain membership check (ASCII case-insensitive, zero heap allocations).
+    pub(crate) fn contains(&self, domain: &str) -> bool {
+        let n = self.len();
+        if n == 0 {
+            return false;
+        }
+        let q = domain.as_bytes();
+        if q.is_empty() {
+            return false;
+        }
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let stored = self.slice_bytes(mid);
+            match cmp_lower_stored_vs_query(stored, q) {
+                std::cmp::Ordering::Equal => return true,
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+            }
+        }
+        false
+    }
+
+    /// Match `domain` or any parent suffix against the set, returning the most specific
+    /// matched suffix slice from `domain` (after trimming whitespace and trailing dots).
+    pub(crate) fn match_suffix<'a>(&self, domain: &'a str) -> Option<&'a str> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut cur = domain.trim().trim_end_matches('.');
+        while !cur.is_empty() {
+            if self.contains(cur) {
+                return Some(cur);
+            }
+            match cur.find('.') {
+                Some(dot) => cur = &cur[dot + 1..],
+                None => break,
+            }
+        }
+        None
+    }
+
+    /// Materialize into a `HashSet<String>` (used by legacy test helpers).
+    #[allow(dead_code)]
+    pub(crate) fn to_hash_set(&self) -> HashSet<String> {
+        let n = self.len();
+        let mut out = HashSet::with_capacity(n);
+        for i in 0..n {
+            if let Ok(s) = std::str::from_utf8(self.slice_bytes(i)) {
+                out.insert(s.to_string());
+            }
+        }
+        out
+    }
+}
+
+#[inline]
+fn cmp_lower_stored_vs_query(stored_lc: &[u8], query: &[u8]) -> std::cmp::Ordering {
+    for (&a, &b) in stored_lc.iter().zip(query.iter()) {
+        let ord = a.cmp(&b.to_ascii_lowercase());
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    stored_lc.len().cmp(&query.len())
 }
 
 /// Stat-keyed cached snapshot of enabled/allowlisted domains from `domains.json`.
@@ -5139,14 +5377,23 @@ pub(crate) struct ActiveFlowMeta {
 pub(crate) struct BlockedDomainsSnapshot {
     pub enabled: bool,
     pub paused_until: u64,
-    pub blocked: HashSet<String>,
-    pub allow: HashSet<String>,
+    pub blocked: CompactDomainSet,
+    pub allow: CompactDomainSet,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct BlockedDomainsCache {
     pub stat_key: Option<(i64, i64, u64, u64)>,
     pub snapshot: Arc<BlockedDomainsSnapshot>,
+}
+
+/// Bounded in-memory Honk flow delta entry replacing the legacy unconsumed
+/// `/tmp/zora-honk-pending.json` 2s read-clone-write cycle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HonkPendingFlow {
+    pub up: u64,
+    pub dn: u64,
+    pub last_seen: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -5865,61 +6112,6 @@ fn ipv4_network_cidr(ip: &str, plen: u32) -> String {
     }
 }
 
-fn parse_hhmm_minutes(s: &str) -> Option<u32> {
-    let (h_s, m_s) = s.trim().split_once(':')?;
-    let h: u32 = h_s.parse().ok()?;
-    let m: u32 = m_s.parse().ok()?;
-    if h < 24 && m < 60 {
-        Some(h * 60 + m)
-    } else {
-        None
-    }
-}
-
-/// Evaluate v3 `schedule.json` active window using local time (`0=Sun..6=Sat`),
-/// supporting overnight windows where `start > stop`.
-#[allow(deprecated)]
-fn sched_is_active_now(rule: &Value, now_ts: i64) -> bool {
-    if !rule.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
-        return false;
-    }
-    let start = rule.get("start").and_then(Value::as_str).unwrap_or("");
-    let stop = rule.get("stop").and_then(Value::as_str).unwrap_or("");
-    let (Some(s), Some(e)) = (parse_hhmm_minutes(start), parse_hhmm_minutes(stop)) else {
-        return false;
-    };
-    if s == e {
-        return false;
-    }
-    let mut days = Vec::new();
-    if let Some(arr) = rule.get("days").and_then(Value::as_array) {
-        for v in arr {
-            if let Some(d) = v
-                .as_u64()
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-                .and_then(|d| u32::try_from(d).ok())
-            {
-                if d <= 6 {
-                    days.push(d);
-                }
-            }
-        }
-    }
-    let t = now_ts as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::localtime_r(&t, &mut tm);
-    }
-    let wday = tm.tm_wday.clamp(0, 6) as u32;
-    let cur = (tm.tm_hour.clamp(0, 23) as u32) * 60 + (tm.tm_min.clamp(0, 59) as u32);
-    if s < e {
-        days.contains(&wday) && (s..e).contains(&cur)
-    } else {
-        let prev = (wday + 6) % 7;
-        (days.contains(&wday) && cur >= s) || (days.contains(&prev) && cur < e)
-    }
-}
-
 fn parse_ip_o_4_addrs(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in raw.lines() {
@@ -6438,7 +6630,7 @@ mod tests {
         }
 
         assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-        assert_eq!(M2_READ_ONLY_RPCS.len(), 48);
+        assert_eq!(M2_READ_ONLY_RPCS.len(), 49);
         for &ro in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
             assert!(
                 is_allowed_external(ro),
@@ -6464,7 +6656,7 @@ mod tests {
                 "M3 write RPC '{w}' must be classified as write"
             );
         }
-        assert_eq!(ubus_method_specs().len(), 164);
+        assert_eq!(ubus_method_specs().len(), 165);
     }
 
     #[test]
@@ -7196,9 +7388,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
-        // 1. Exact counts and uniqueness: 18 M1 + 48 M2 = 66 unique read-only RPCs.
+        // 1. Exact counts and uniqueness: 18 M1 + 49 M2 = 67 unique read-only RPCs.
         assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-        assert_eq!(M2_READ_ONLY_RPCS.len(), 48);
+        assert_eq!(M2_READ_ONLY_RPCS.len(), 49);
         let mut unique_ro: HashSet<&str> = HashSet::new();
         for &m in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
             assert!(
@@ -7209,13 +7401,13 @@ mod tests {
             assert!(is_allowed_external(m));
             assert!(!is_write_method(m));
         }
-        assert_eq!(unique_ro.len(), 66);
+        assert_eq!(unique_ro.len(), 67);
 
-        // 2. ubus_method_specs() covers all 164 RPCs; rpc_schema_json() exposes 154 external RPCs.
+        // 2. ubus_method_specs() covers all 165 RPCs; rpc_schema_json() exposes 155 external RPCs.
         let specs = ubus_method_specs();
-        assert_eq!(specs.len(), 164);
+        assert_eq!(specs.len(), 165);
         let spec_names: HashSet<&str> = specs.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(spec_names.len(), 164);
+        assert_eq!(spec_names.len(), 165);
         for &m in &unique_ro {
             assert!(spec_names.contains(m), "ubus_method_specs missing '{m}'");
         }
@@ -7225,11 +7417,11 @@ mod tests {
         assert_eq!(schema["engine"], "zorad-v4");
         assert_eq!(schema["milestone"], "M3");
         assert_eq!(schema["read_only"], false);
-        assert_eq!(schema["read_only_count"], 66);
+        assert_eq!(schema["read_only_count"], 67);
         assert_eq!(schema["write_count"], 88);
         assert_eq!(schema["internal_count"], 10);
         let methods = schema["methods"].as_object().unwrap();
-        assert_eq!(methods.len(), 154);
+        assert_eq!(methods.len(), 155);
         for &m in &unique_ro {
             let meta = methods
                 .get(m)
@@ -7270,7 +7462,7 @@ mod tests {
             assert!(spec_names.contains(w));
         }
 
-        // 5. Offline smoke-dispatch of all 46 M2 RPCs with zero writes to state_dir.
+        // 5. Offline smoke-dispatch of all 49 M2 RPCs with zero writes to state_dir.
         let state_td = TestDir::new("m2-smoke-state");
         let tmp_td = TestDir::new("m2-smoke-tmp");
         let sd = state_td.path();

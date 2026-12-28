@@ -69,7 +69,8 @@
 					"geoipstatus",
 					"ebpfstats",
 					"dnslog",
-					"flowlog"
+					"flowlog",
+					"snapshotslice"
 				]
 			}
 		},

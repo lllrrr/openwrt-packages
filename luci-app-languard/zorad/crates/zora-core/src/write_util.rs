@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -238,6 +238,58 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), St
             .map_err(|e| format!("chmod temp '{}' failed: {e}", tmp_path.display()))?;
         f.write_all(bytes)
             .map_err(|e| format!("write temp '{}' failed: {e}", tmp_path.display()))?;
+        f.sync_all()
+            .map_err(|e| format!("fsync temp '{}' failed: {e}", tmp_path.display()))?;
+        fs::rename(&tmp_path, path)
+            .map_err(|e| format!("rename '{}' -> '{}' failed: {e}", tmp_path.display(), path.display()))?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+/// Atomically stream bytes through an 8 KiB `BufWriter` into a unique temp file with explicit
+/// POSIX permissions, `flush` + `sync_all`, and atomic rename (avoiding large intermediate
+/// `Vec<u8>` allocations on hot periodic flushes).
+pub fn write_stream_atomic<F>(path: &Path, mode: u32, writer_fn: F) -> Result<(), String>
+where
+    F: FnOnce(&mut BufWriter<File>) -> Result<(), String>,
+{
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("failed to create dir '{}': {e}", parent.display()))?;
+
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("zora");
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+
+    let write_res = (|| -> Result<(), String> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(mode);
+        let f = opts
+            .open(&tmp_path)
+            .map_err(|e| format!("create temp '{}' failed: {e}", tmp_path.display()))?;
+        #[cfg(unix)]
+        f.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("chmod temp '{}' failed: {e}", tmp_path.display()))?;
+        let mut bw = BufWriter::with_capacity(8 * 1024, f);
+        writer_fn(&mut bw)?;
+        bw.flush()
+            .map_err(|e| format!("flush temp '{}' failed: {e}", tmp_path.display()))?;
+        let f = bw
+            .into_inner()
+            .map_err(|e| format!("flush temp '{}' failed: {}", tmp_path.display(), e.error()))?;
         f.sync_all()
             .map_err(|e| format!("fsync temp '{}' failed: {e}", tmp_path.display()))?;
         fs::rename(&tmp_path, path)

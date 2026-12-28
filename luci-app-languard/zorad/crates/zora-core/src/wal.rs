@@ -36,6 +36,11 @@ pub const WAL_COMPACT_BYTES: u64 = 256 * 1024;
 pub const MAX_FRAME_PAYLOAD: usize = 1024 * 1024;
 /// Fixed binary header size in bytes.
 pub const FRAME_HEADER_LEN: usize = 24;
+/// Maximum number of DNS entries retained in `last_flushed_dns` and compacted `snapshot.bin`,
+/// aligned with `zora-ebpf`'s `DEFAULT_DNS_CACHE_MAX`.
+pub const WAL_DNS_CACHE_MAX: usize = 4096;
+/// Replay batch allowance before trimming `dns_map` back to `WAL_DNS_CACHE_MAX`.
+const WAL_REPLAY_DNS_EVICT_BATCH: usize = 256;
 
 /// Frame kind: incremental per-IP byte/packet counter delta.
 pub const FRAME_KIND_IP_DELTA: u8 = 1;
@@ -156,6 +161,28 @@ impl From<&WalDnsSample> for DnsWalRecord {
 pub struct CheckpointRecord {
     pub ip_totals: Vec<IpDeltaRecord>,
     pub dns_entries: Vec<DnsWalRecord>,
+}
+
+#[derive(Serialize)]
+struct CheckpointRef<'a> {
+    ip_totals: &'a [IpDeltaRecord],
+    dns_entries: &'a [DnsWalRecord],
+}
+
+fn encode_checkpoint_payload(
+    ip_totals: &[IpDeltaRecord],
+    dns_entries: &[DnsWalRecord],
+) -> io::Result<Vec<u8>> {
+    serde_json::to_vec(&CheckpointRef {
+        ip_totals,
+        dns_entries,
+    })
+    .map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("encode Checkpoint: {e}"),
+        )
+    })
 }
 
 /// Parsed 24-byte WAL frame header.
@@ -422,6 +449,7 @@ impl WalStore {
                 warn!(path = %snap_path.display(), error = %err, "ignoring unreadable or corrupt WAL snapshot");
                 last_error = Some(format!("snapshot replay warning: {err}"));
             }
+            evict_oldest_dns_entries(&mut dns_map, WAL_DNS_CACHE_MAX);
 
             let wal_path = cfg.dir.join(DELTA_WAL_FILE);
             match replay_delta_wal(
@@ -439,6 +467,15 @@ impl WalStore {
                     last_error = Some(format!("delta.wal replay failed: {err}"));
                 }
             }
+        }
+
+        let evicted_replay_dns = evict_oldest_dns_entries(&mut dns_map, WAL_DNS_CACHE_MAX);
+        if evicted_replay_dns > 0 {
+            debug!(
+                evicted = evicted_replay_dns,
+                cap = WAL_DNS_CACHE_MAX,
+                "trimmed replayed WAL DNS cache to cap"
+            );
         }
 
         let mut dns_entries: Vec<DnsWalRecord> = dns_map.values().cloned().collect();
@@ -557,6 +594,7 @@ impl WalStore {
         for rec in dirty_dns {
             inner.last_flushed_dns.insert(rec.ip.clone(), rec);
         }
+        evict_oldest_dns_entries(&mut inner.last_flushed_dns, WAL_DNS_CACHE_MAX);
 
         inner.wal_bytes = new_wal_bytes;
         inner.last_flush_ts = now;
@@ -649,6 +687,25 @@ fn merge_dns_record(map: &mut HashMap<String, DnsWalRecord>, rec: DnsWalRecord) 
             map.insert(rec.ip.clone(), rec);
         }
     }
+}
+
+/// Evict the oldest DNS records (by `ts`, tie-broken by IP) until `map.len() <= max_entries`.
+fn evict_oldest_dns_entries(map: &mut HashMap<String, DnsWalRecord>, max_entries: usize) -> usize {
+    if map.len() <= max_entries {
+        return 0;
+    }
+    if max_entries == 0 {
+        let n = map.len();
+        map.clear();
+        return n;
+    }
+    let excess = map.len() - max_entries;
+    let mut by_age: Vec<(u64, String)> = map.iter().map(|(k, v)| (v.ts, k.clone())).collect();
+    by_age.select_nth_unstable_by(excess, |a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, key) in by_age.into_iter().take(excess) {
+        map.remove(&key);
+    }
+    excess
 }
 
 fn collect_dirty_ips(
@@ -792,7 +849,11 @@ fn replay_snapshot(
     for rec in ckpt.dns_entries {
         merge_dns_record(dns_map, rec);
         *recovered_records = recovered_records.saturating_add(1);
+        if dns_map.len() > WAL_DNS_CACHE_MAX.saturating_add(WAL_REPLAY_DNS_EVICT_BATCH) {
+            evict_oldest_dns_entries(dns_map, WAL_DNS_CACHE_MAX);
+        }
     }
+    evict_oldest_dns_entries(dns_map, WAL_DNS_CACHE_MAX);
 
     Ok(())
 }
@@ -890,6 +951,9 @@ fn replay_delta_wal(
                     Ok(rec) => {
                         merge_dns_record(dns_map, rec);
                         *recovered_records = recovered_records.saturating_add(1);
+                        if dns_map.len() > WAL_DNS_CACHE_MAX.saturating_add(WAL_REPLAY_DNS_EVICT_BATCH) {
+                            evict_oldest_dns_entries(dns_map, WAL_DNS_CACHE_MAX);
+                        }
                     }
                     Err(err) => {
                         torn_reason =
@@ -910,7 +974,11 @@ fn replay_delta_wal(
                         for rec in ckpt.dns_entries {
                             merge_dns_record(dns_map, rec);
                             *recovered_records = recovered_records.saturating_add(1);
+                            if dns_map.len() > WAL_DNS_CACHE_MAX.saturating_add(WAL_REPLAY_DNS_EVICT_BATCH) {
+                                evict_oldest_dns_entries(dns_map, WAL_DNS_CACHE_MAX);
+                            }
                         }
+                        evict_oldest_dns_entries(dns_map, WAL_DNS_CACHE_MAX);
                     }
                     Err(err) => {
                         torn_reason =
@@ -927,6 +995,8 @@ fn replay_delta_wal(
 
         offset = offset.saturating_add(frame_total);
     }
+
+    evict_oldest_dns_entries(dns_map, WAL_DNS_CACHE_MAX);
 
     let mut truncated_tail_bytes = 0;
     if let Some(reason) = torn_reason {
@@ -953,19 +1023,67 @@ fn compact_locked(inner: &mut WalInner, now: u64) -> io::Result<()> {
     let mut ip_totals: Vec<IpDeltaRecord> = inner.accumulated_ip_totals.values().cloned().collect();
     ip_totals.sort_by(|a, b| a.ip.cmp(&b.ip));
 
+    evict_oldest_dns_entries(&mut inner.last_flushed_dns, WAL_DNS_CACHE_MAX);
     let mut dns_entries: Vec<DnsWalRecord> = inner.last_flushed_dns.values().cloned().collect();
     dns_entries.sort_by(|a, b| a.ip.cmp(&b.ip));
 
-    let ckpt = CheckpointRecord {
-        ip_totals,
-        dns_entries,
-    };
-    let payload = serde_json::to_vec(&ckpt).map_err(|e| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("encode Checkpoint: {e}"),
-        )
-    })?;
+    // Ensure the checkpoint frame payload fits MAX_FRAME_PAYLOAD. Preserve IP totals unless
+    // they alone exceed the limit; otherwise trim the oldest DNS entries first.
+    let mut payload = encode_checkpoint_payload(&ip_totals, &dns_entries)?;
+    if payload.len() > MAX_FRAME_PAYLOAD {
+        let ip_only = encode_checkpoint_payload(&ip_totals, &[])?;
+        if ip_only.len() > MAX_FRAME_PAYLOAD {
+            let mut lo = 0usize;
+            let mut hi = ip_totals.len();
+            let mut best = 0usize;
+            while lo <= hi {
+                let mid = lo + (hi - lo) / 2;
+                let candidate = encode_checkpoint_payload(&ip_totals[..mid], &[])?;
+                if candidate.len() <= MAX_FRAME_PAYLOAD {
+                    best = mid;
+                    lo = mid + 1;
+                } else if mid == 0 {
+                    break;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            ip_totals.truncate(best);
+            let kept_ip_totals: HashMap<String, IpDeltaRecord> = ip_totals
+                .iter()
+                .cloned()
+                .map(|rec| (rec.ip.clone(), rec))
+                .collect();
+            inner.accumulated_ip_totals = kept_ip_totals;
+        }
+
+        // Newest-first so the oldest DNS records are trimmed first.
+        dns_entries.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.ip.cmp(&a.ip)));
+        let mut lo = 0usize;
+        let mut hi = dns_entries.len();
+        let mut best = 0usize;
+        while lo <= hi {
+            let mid = lo + (hi - lo) / 2;
+            let candidate = encode_checkpoint_payload(&ip_totals, &dns_entries[..mid])?;
+            if candidate.len() <= MAX_FRAME_PAYLOAD {
+                best = mid;
+                lo = mid + 1;
+            } else if mid == 0 {
+                break;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        dns_entries.truncate(best);
+        dns_entries.sort_by(|a, b| a.ip.cmp(&b.ip));
+        let kept_dns: HashMap<String, DnsWalRecord> = dns_entries
+            .iter()
+            .cloned()
+            .map(|rec| (rec.ip.clone(), rec))
+            .collect();
+        inner.last_flushed_dns = kept_dns;
+        payload = encode_checkpoint_payload(&ip_totals, &dns_entries)?;
+    }
     let frame = encode_frame(FRAME_KIND_CHECKPOINT, now, &payload)?;
 
     let snap_tmp = inner.cfg.dir.join(SNAPSHOT_TMP_FILE);
@@ -1346,5 +1464,49 @@ mod tests {
         assert_eq!(replay.dns_entries.len(), 2);
         assert_eq!(replay.dns_entries[0].ip, "1.0.0.1");
         assert_eq!(replay.dns_entries[1].ip, "9.9.9.9");
+    }
+
+    #[test]
+    fn dns_cache_enforces_4096_cap_evicting_oldest_ts_and_bounds_compact_snapshot() {
+        let tmp = TempWalDir::new("dns-cap-4096");
+        let cfg = WalConfig {
+            dir: tmp.path(),
+            flush_secs: 120,
+            compact_bytes: 256,
+        };
+
+        let total = WAL_DNS_CACHE_MAX + 104; // 4200 unique IPs
+        let samples: Vec<WalDnsSample> = (1..=total)
+            .map(|i| {
+                let a = (i / 256) % 256;
+                let b = i % 256;
+                sample_dns(
+                    &format!("10.20.{a}.{b}"),
+                    &format!("host-{i}.example.net"),
+                    10_000 + i as u64,
+                )
+            })
+            .collect();
+
+        {
+            let (store, _) = WalStore::open(cfg.clone());
+            let written = store.flush_if_dirty(&[], &samples, "dns-cap-test").expect("flush");
+            assert_eq!(written, total);
+            let st = store.status();
+            assert!(st.total_compactions >= 1, "expected compaction into snapshot.bin");
+            let inner = store.inner.lock().unwrap();
+            assert_eq!(inner.last_flushed_dns.len(), WAL_DNS_CACHE_MAX);
+            assert!(!inner.last_flushed_dns.contains_key("10.20.0.1"));
+            assert!(!inner.last_flushed_dns.contains_key("10.20.0.104"));
+            assert!(inner.last_flushed_dns.contains_key("10.20.0.105"));
+        }
+
+        // Reopen from compacted snapshot.bin and verify strict 4096 cap & oldest-ts eviction.
+        let (_store2, replay) = WalStore::open(cfg);
+        assert_eq!(replay.dns_entries.len(), WAL_DNS_CACHE_MAX);
+        let min_ts = replay.dns_entries.iter().map(|r| r.ts).min().unwrap();
+        let max_ts = replay.dns_entries.iter().map(|r| r.ts).max().unwrap();
+        assert_eq!(min_ts, 10_105);
+        assert_eq!(max_ts, 10_000 + total as u64);
     }
 }

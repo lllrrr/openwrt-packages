@@ -1014,6 +1014,7 @@ struct IpCidrRule {
 #[derive(Debug, Clone, Default)]
 pub struct AppsMatcherSummary {
     app_names: Vec<String>,
+    app_classes: Vec<String>,
     manual_suffix: HashMap<String, u16>,
     auto_suffix: HashMap<String, (u16, u8)>,
     manual_brand: HashMap<String, u16>,
@@ -1170,6 +1171,17 @@ impl AppsMatcherSummary {
             .map(String::as_str)
             .unwrap_or("")
     }
+
+    /// Application class (e.g. "video", "social") for a matched app name; empty if unknown.
+    pub fn app_class(&self, name: &str) -> &str {
+        if name.is_empty() {
+            return "";
+        }
+        if let Some(idx) = self.app_names.iter().position(|n| n == name) {
+            return self.app_classes.get(idx).map(String::as_str).unwrap_or("");
+        }
+        ""
+    }
 }
 
 fn lookup_domain_suffix<T: Copy>(table: &HashMap<String, T>, dom: &str) -> Option<T> {
@@ -1280,6 +1292,8 @@ struct AppSigMatcherSlim {
 struct AppEntryMatcherSlim {
     #[serde(default, deserialize_with = "de_string_or_default")]
     name: String,
+    #[serde(default, deserialize_with = "de_string_or_default")]
+    class: String,
     #[serde(default, deserialize_with = "de_bool_or_false")]
     curated: bool,
     #[serde(default, deserialize_with = "de_bool_or_false")]
@@ -1307,6 +1321,7 @@ impl<'de> Visitor<'de> for AppsMatcherSeqVisitor {
             if name.is_empty() || app.sigs.is_empty() {
                 continue;
             }
+            let app_class = app.class.trim().to_string();
             let has_feed = app
                 .feed
                 .and_then(FeedId::into_non_empty_string)
@@ -1335,6 +1350,7 @@ impl<'de> Visitor<'de> for AppsMatcherSeqVisitor {
                             break;
                         };
                         matcher.app_names.push(name.to_string());
+                        matcher.app_classes.push(app_class.clone());
                         app_idx_opt = Some(i);
                         i
                     }

@@ -8,14 +8,14 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::write_util::write_bytes_atomic;
+use crate::write_util::write_stream_atomic;
 
 /// Default retention capacity matching `StoragePolicy` (`dns_log_max_rows` / `flow_log_max_rows`).
 pub const DEFAULT_RING_MAX_ROWS: usize = 2000;
@@ -138,14 +138,19 @@ impl<T: Serialize + DeserializeOwned> PersistentRingLog<T> {
         }
     }
 
-    fn serialize_jsonl(&self) -> Result<Vec<u8>, String> {
-        let mut buf = Vec::with_capacity(self.entries.len().saturating_mul(160));
+    fn write_jsonl_to<W: Write>(&self, writer: &mut W) -> Result<(), String> {
         for entry in &self.entries {
-            serde_json::to_writer(&mut buf, entry)
+            serde_json::to_writer(&mut *writer, entry)
                 .map_err(|e| format!("ringlog jsonl serialize failed: {e}"))?;
-            buf.push(b'\n');
+            writer
+                .write_all(b"\n")
+                .map_err(|e| format!("ringlog jsonl write failed: {e}"))?;
         }
-        Ok(buf)
+        Ok(())
+    }
+
+    fn write_jsonl_atomic(&self, path: &Path) -> Result<(), String> {
+        write_stream_atomic(path, 0o644, |bw| self.write_jsonl_to(bw))
     }
 
     /// Atomically flush JSONL (`0o644`) to `tmp_path` when dirty and either `force` is set or
@@ -163,10 +168,7 @@ impl<T: Serialize + DeserializeOwned> PersistentRingLog<T> {
         if !force && now.saturating_sub(self.last_tmp_flush) < min_interval_sec {
             return false;
         }
-        match self
-            .serialize_jsonl()
-            .and_then(|bytes| write_bytes_atomic(&self.tmp_path, &bytes, 0o644))
-        {
+        match self.write_jsonl_atomic(&self.tmp_path) {
             Ok(()) => {
                 self.dirty_tmp = false;
                 self.last_tmp_flush = now;
@@ -198,18 +200,7 @@ impl<T: Serialize + DeserializeOwned> PersistentRingLog<T> {
         if !force && now.saturating_sub(self.last_flash_flush) < interval_sec {
             return false;
         }
-        let bytes = match self.serialize_jsonl() {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::warn!(
-                    path = %self.flash_path.display(),
-                    error = %e,
-                    "ringlog: flash checkpoint serialize failed"
-                );
-                return false;
-            }
-        };
-        if let Err(e) = write_bytes_atomic(&self.flash_path, &bytes, 0o644) {
+        if let Err(e) = self.write_jsonl_atomic(&self.flash_path) {
             tracing::warn!(
                 path = %self.flash_path.display(),
                 error = %e,
@@ -221,7 +212,7 @@ impl<T: Serialize + DeserializeOwned> PersistentRingLog<T> {
         self.last_flash_flush = now;
 
         if self.dirty_tmp {
-            match write_bytes_atomic(&self.tmp_path, &bytes, 0o644) {
+            match self.write_jsonl_atomic(&self.tmp_path) {
                 Ok(()) => {
                     self.dirty_tmp = false;
                     self.last_tmp_flush = now;
@@ -912,6 +903,77 @@ mod tests {
         let p3 = query_flow_log(&log, "103.10.124", "", "direct", "all", 0, 50);
         assert_eq!(p3["matched"], 1);
         assert_eq!(p3["entries"][0]["app"], "PlayStation");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_streaming_jsonl_atomic_write_matches_expected_format_and_cleans_up_temp() {
+        let dir = temp_dir("stream-atomic");
+        let tmp = dir.join("tmp-dns.jsonl");
+        let flash = dir.join("flash-dns.jsonl");
+
+        let mut log: PersistentRingLog<DnsLogEntry> =
+            PersistentRingLog::open(tmp.clone(), flash.clone(), 500);
+        let items = [
+            make_dns(
+                1001,
+                "192.168.1.10",
+                "MacBook",
+                "example.com",
+                "A",
+                "allowed",
+                &["93.184.216.34"],
+            ),
+            make_dns(
+                1002,
+                "192.168.1.11",
+                "iPhone",
+                "ads.example.com",
+                "AAAA",
+                "blocked",
+                &[],
+            ),
+        ];
+        log.extend(items.clone());
+
+        assert!(log.flush_tmp_if_due(2000, 10, false, false));
+        let raw = fs::read_to_string(&tmp).unwrap();
+        let mut expected = String::new();
+        for item in &items {
+            expected.push_str(&serde_json::to_string(item).unwrap());
+            expected.push('\n');
+        }
+        assert_eq!(raw, expected);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&tmp).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o644);
+        }
+
+        // Verify no stray temp files remain after atomic rename.
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["tmp-dns.jsonl".to_string()]);
+
+        // Verify error path removes temp file and leaves existing target intact.
+        let res = write_stream_atomic(&tmp, 0o644, |bw| {
+            bw.write_all(b"partial-corrupt").unwrap();
+            Err("injected failure".to_string())
+        });
+        assert!(res.is_err());
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), expected);
+        let entries_after_err: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries_after_err, vec!["tmp-dns.jsonl".to_string()]);
 
         let _ = fs::remove_dir_all(&dir);
     }

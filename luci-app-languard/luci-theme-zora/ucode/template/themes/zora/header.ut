@@ -41,10 +41,10 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
-	let css_v = '4.0.0';
+	let css_v = '4.1.0';
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
-		if (cst_css && cst_css.mtime) css_v = '4.0.0-' + cst_css.mtime;
+		if (cst_css && cst_css.mtime) css_v = '4.1.0-' + cst_css.mtime;
 	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
@@ -63,7 +63,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="{{ srv_lang }}" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
+<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="{{ srv_lang }}" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}" data-zora-palette="default" data-zora-accent="default"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
@@ -109,6 +109,25 @@
 						r.style.setProperty('--zora-custom-wallpaper-url', "url('" + savedWpUrl + "')");
 					}
 
+					/* Semantic traffic palette: apply stored preset/custom vars before first paint. */
+					var palRaw = localStorage.getItem('zora_palette') || 'default';
+					if (palRaw !== 'default' && palRaw !== 'contrast' && palRaw !== 'colorblind' && palRaw !== 'soft' && palRaw !== 'custom') palRaw = 'default';
+					var isPalHex = function(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); };
+					var palCustom = null;
+					try { palCustom = JSON.parse(localStorage.getItem('zora_palette_custom') || 'null'); } catch (e2) { palCustom = null; }
+					if (palRaw === 'custom') {
+						if (palCustom && isPalHex(palCustom.direct_down) && isPalHex(palCustom.proxy_down) && isPalHex(palCustom.direct_up) && isPalHex(palCustom.proxy_up)) {
+							r.style.setProperty('--direct-down', palCustom.direct_down);
+							r.style.setProperty('--proxy-down', palCustom.proxy_down);
+							r.style.setProperty('--direct-up', palCustom.direct_up);
+							r.style.setProperty('--proxy-up', palCustom.proxy_up);
+						} else {
+							palRaw = 'default';
+						}
+					}
+					r.setAttribute('data-zora-palette', palRaw);
+					r.setAttribute('data-zora-accent', palRaw);
+
 					var pref = localStorage.getItem('zora_theme_pref') || localStorage.getItem('zora_mode') || 'auto';
 					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
 					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
@@ -140,7 +159,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=4.0.0"></script>
+		<script src="{{ resource }}/cbi.js?v=4.1.0"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">

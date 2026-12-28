@@ -37,8 +37,10 @@ use crate::params::{param_i64, param_str};
 use crate::ringlog::{DnsLogEntry, FlowLogEntry};
 use crate::rpc::{
     build_ip_to_mac, flow_4tuple_key, is_non_proxy_ob, resolve_alias_mac, val_u64, ActiveFlowMeta,
-    BlockedDomainsSnapshot, FlowRate2s, PendingDnsHit, TrafficHistHoursSlim, ZoraDispatcher,
+    BlockedDomainsSnapshot, CompactDomainSet, FlowRate2s, HonkPendingFlow, PendingDnsHit,
+    TrafficHistHoursSlim, ZoraDispatcher,
 };
+use crate::timeslice::{SliceApp, SliceClient, SliceClientApp, SliceFlow, TickSnapshot, TOP_CLIENT_APPS};
 use crate::state::{
     clean_geo_ip, detect_wan_dev, format_local_day, format_local_hour, is_private_or_special_ip,
     local_tm, normalize_mac, now_unix_secs, proc_find_pid_by_name, read_arp_entries,
@@ -55,6 +57,7 @@ const TRAFFIC_RING_MAX: usize = 180;
 const HONK_SEEN_MAX: usize = 2048;
 const HONK_RETAIN_SEC: u64 = 180;
 const HONK_PENDING_MAX: usize = 2048;
+const HONK_PENDING_TTL_SEC: u64 = 120;
 const CT_SEEN_MAX: usize = 8192;
 const CT_RETAIN_SEC: u64 = 180;
 const MAX_FIRST_SIGHT_FLOW_BYTES: u64 = 50 * 1024 * 1024;
@@ -85,7 +88,7 @@ const LOGREAD_RESPAWN_BACKOFF_SECS: u64 = 3;
 const ACTIVE_FLOWS_META_MAX: usize = 4096;
 const FLOW_REAP_IDLE_SEC: u64 = 4;
 const RINGLOG_TMP_FLUSH_SEC: u64 = 10;
-const MAX_BLOCKED_DOMAINS_CACHE: usize = 200_000;
+const MAX_BLOCKED_DOMAINS_CACHE: usize = 300_000;
 const MAX_ALLOW_DOMAINS_CACHE: usize = 16_384;
 const MAX_DOMAINS_JSON_STREAM_BYTES: u64 = 32 * 1024 * 1024;
 const DNSHITS_PENDING_MAX: usize = 1024;
@@ -334,12 +337,90 @@ pub(crate) fn parse_dnsmasq_query_line(line: &str) -> Option<ParsedDnsmasqQuery>
     })
 }
 
+struct NormalizedDomainKeySeed<'a> {
+    raw_data: &'a mut Vec<u8>,
+    ranges: &'a mut Vec<(u32, u32)>,
+    seen: &'a mut HashMap<u64, u32>,
+    max_items: usize,
+}
+
+fn hash_normalized_domain(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= u64::from(b.to_ascii_lowercase());
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn stored_lc_eq_query(stored_lc: &[u8], query: &[u8]) -> bool {
+    if stored_lc.len() != query.len() {
+        return false;
+    }
+    stored_lc
+        .iter()
+        .zip(query.iter())
+        .all(|(&a, &b)| a == b.to_ascii_lowercase())
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for NormalizedDomainKeySeed<'a> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+        de.deserialize_str(self)
+    }
+}
+
+impl<'de, 'a> Visitor<'de> for NormalizedDomainKeySeed<'a> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a domain key string")
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        let trimmed = v.trim().trim_end_matches('.');
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let query = trimmed.as_bytes();
+        let hash = hash_normalized_domain(query);
+        if let Some(&idx) = self.seen.get(&hash) {
+            if let Some(&(s, e)) = self.ranges.get(idx as usize) {
+                if stored_lc_eq_query(&self.raw_data[s as usize..e as usize], query) {
+                    return Ok(());
+                }
+            }
+            // Hash collision: fall back to an exact scan so unique domains are never dropped.
+            if self.ranges.iter().any(|&(s, e)| {
+                stored_lc_eq_query(&self.raw_data[s as usize..e as usize], query)
+            }) {
+                return Ok(());
+            }
+        }
+        // Cap applies to unique normalized domains; duplicates above never consume slots.
+        if self.ranges.len() >= self.max_items {
+            return Ok(());
+        }
+        let start = self.raw_data.len();
+        if start.saturating_add(trimmed.len()) > u32::MAX as usize {
+            return Ok(());
+        }
+        self.raw_data
+            .extend(trimmed.bytes().map(|b| b.to_ascii_lowercase()));
+        let idx = self.ranges.len() as u32;
+        self.ranges.push((start as u32, self.raw_data.len() as u32));
+        self.seen.entry(hash).or_insert(idx);
+        Ok(())
+    }
+}
+
 struct DomainKeysSetSeed {
     max_items: usize,
 }
 
 impl<'de> DeserializeSeed<'de> for DomainKeysSetSeed {
-    type Value = HashSet<String>;
+    type Value = CompactDomainSet;
 
     fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
         de.deserialize_any(self)
@@ -347,57 +428,62 @@ impl<'de> DeserializeSeed<'de> for DomainKeysSetSeed {
 }
 
 impl<'de> Visitor<'de> for DomainKeysSetSeed {
-    type Value = HashSet<String>;
+    type Value = CompactDomainSet;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a domains.json domain map")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut out = HashSet::new();
-        while let Some(key) = map.next_key::<String>()? {
+        let mut raw_data = Vec::new();
+        let mut ranges = Vec::new();
+        let mut seen: HashMap<u64, u32> = HashMap::new();
+        while map
+            .next_key_seed(NormalizedDomainKeySeed {
+                raw_data: &mut raw_data,
+                ranges: &mut ranges,
+                seen: &mut seen,
+                max_items: self.max_items,
+            })?
+            .is_some()
+        {
             let _ = map.next_value::<IgnoredAny>()?;
-            if out.len() < self.max_items {
-                let dom = key.trim().trim_end_matches('.').to_ascii_lowercase();
-                if !dom.is_empty() {
-                    out.insert(dom);
-                }
-            }
         }
-        Ok(out)
+        drop(seen);
+        Ok(CompactDomainSet::from_raw_parts(&raw_data, ranges))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 
     fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 
     fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 
     fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 
     fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 
     fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 
     fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 
     fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(HashSet::new())
+        Ok(CompactDomainSet::default())
     }
 }
 
@@ -538,8 +624,8 @@ impl<'de> Visitor<'de> for BlockedDomainsRootSeed {
         let mut snap = BlockedDomainsSnapshot {
             enabled: true,
             paused_until: 0,
-            blocked: HashSet::new(),
-            allow: HashSet::new(),
+            blocked: CompactDomainSet::default(),
+            allow: CompactDomainSet::default(),
         };
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
@@ -603,18 +689,8 @@ fn stream_blocked_domains(path: &Path) -> Option<BlockedDomainsSnapshot> {
     BlockedDomainsRootSeed.deserialize(&mut de).ok()
 }
 
-fn match_domain_suffix<'a>(set: &HashSet<String>, domain_lc: &'a str) -> Option<&'a str> {
-    let mut cur = domain_lc.trim_end_matches('.');
-    while !cur.is_empty() {
-        if set.contains(cur) {
-            return Some(cur);
-        }
-        match cur.find('.') {
-            Some(dot) => cur = &cur[dot + 1..],
-            None => break,
-        }
-    }
-    None
+fn match_domain_suffix<'a>(set: &CompactDomainSet, domain_lc: &'a str) -> Option<&'a str> {
+    set.match_suffix(domain_lc)
 }
 
 fn match_blocked_domain<'a>(
@@ -634,6 +710,56 @@ fn match_blocked_domain<'a>(
         return None;
     }
     match_domain_suffix(&snap.blocked, dom)
+}
+
+/// Update the bounded, TTL-expiring in-memory Honk pending flow table.
+///
+/// Evicts entries older than `ttl_sec`, accumulates deltas for active flow IDs, and when full
+/// evicts the oldest entry (lowest `last_seen`, tie-broken by flow ID) so fresh flows are never
+/// silently dropped.
+fn update_honk_pending_mem(
+    map: &mut HashMap<String, HonkPendingFlow>,
+    updates: &[(String, u64, u64)],
+    now: u64,
+    ttl_sec: u64,
+    max_entries: usize,
+) -> usize {
+    map.retain(|_, v| now.saturating_sub(v.last_seen) <= ttl_sec);
+    if max_entries == 0 {
+        map.clear();
+        return 0;
+    }
+    for (id, du, dd) in updates {
+        if id.is_empty() || (*du == 0 && *dd == 0) {
+            continue;
+        }
+        if let Some(entry) = map.get_mut(id) {
+            entry.up = entry.up.saturating_add(*du);
+            entry.dn = entry.dn.saturating_add(*dd);
+            entry.last_seen = now;
+            continue;
+        }
+        if map.len() >= max_entries {
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by(|(ka, va), (kb, vb)| {
+                    va.last_seen.cmp(&vb.last_seen).then_with(|| ka.cmp(kb))
+                })
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
+        }
+        map.insert(
+            id.clone(),
+            HonkPendingFlow {
+                up: *du,
+                dn: *dd,
+                last_seen: now,
+            },
+        );
+    }
+    map.len()
 }
 
 fn trim_json_count_map(map: &mut Map<String, Value>, cap: usize) {
@@ -1305,7 +1431,7 @@ impl ZoraDispatcher {
         if !snap.enabled || (snap.paused_until > 0 && now < snap.paused_until) {
             return HashSet::new();
         }
-        snap.blocked.clone()
+        snap.blocked.to_hash_set()
     }
 
     fn record_dnshit_blocked(&self, now: u64, domain: &str, client_ip: &str, rule: &str) {
@@ -1536,13 +1662,22 @@ impl ZoraDispatcher {
         let app_matcher = self.summaries.apps_matcher(&self.state_path("apps.json"));
         let mut added_honk_bytes = 0u64;
 
-        // 1a. Honk connection incremental byte accounting -> zora-honk-seen.json + zora-honk-pending.json
+        // 1a. Honk connection incremental byte accounting -> zora-honk-seen.json +
+        // bounded TTL in-memory `honk_pending_mem` (no v4 consumer reads zora-honk-pending.json).
         let seen_path = self.tmp_path("zora-honk-seen.json");
-        let pend_path = self.tmp_path("zora-honk-pending.json");
+        if !self.cfg.read_only && !self.honk_pending_legacy_cleaned.load(Ordering::Acquire) {
+            match fs::remove_file(self.tmp_path("zora-honk-pending.json")) {
+                Ok(()) => self.honk_pending_legacy_cleaned.store(true, Ordering::Release),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.honk_pending_legacy_cleaned.store(true, Ordering::Release)
+                }
+                Err(_) => {}
+            }
+        }
         let prev_seen: HashMap<String, SeenFlowBytes> =
             read_json_typed(&seen_path).unwrap_or_default();
         let honk_cold = cold_start || prev_seen.is_empty();
-        let mut pend_map = read_json_object_fresh(&pend_path);
+        let mut pending_updates: Vec<(String, u64, u64)> = Vec::new();
         let mut cur_seen: HashMap<String, SeenFlowBytes> =
             HashMap::with_capacity(conns_live.len().min(HONK_SEEN_MAX));
         let mut final_conns: Vec<(&HonkConnection, u64)> = Vec::new();
@@ -1622,6 +1757,7 @@ impl ZoraDispatcher {
                         outbound,
                         node: c.node.clone(),
                         mode: mode.to_string(),
+                        is_final: c.is_final,
                         up: c.up,
                         dn: c.dn,
                     },
@@ -1650,48 +1786,26 @@ impl ZoraDispatcher {
                 }
             }
 
-            if pend_map.len() < HONK_PENDING_MAX || pend_map.contains_key(&c.id) {
-                let mut entry = pend_map
-                    .get(&c.id)
-                    .and_then(|v| v.as_object())
-                    .cloned()
-                    .unwrap_or_default();
-                let new_up = val_u64(entry.get("up")).saturating_add(du);
-                let new_dn = val_u64(entry.get("dn")).saturating_add(dd);
-                entry.insert("ip".to_string(), json!(src_ip));
-                entry.insert("up".to_string(), json!(new_up));
-                entry.insert("dn".to_string(), json!(new_dn));
-                entry.insert("network".to_string(), json!(c.network));
-                if !c.domain.is_empty() {
-                    entry.insert("domain".to_string(), json!(c.domain));
-                }
-                if !c.outbound.is_empty() {
-                    entry.insert("outbound".to_string(), json!(c.outbound));
-                }
-                if !c.dst_ip.is_empty() {
-                    entry.insert(
-                        "dst".to_string(),
-                        json!(format!("{}:{}", c.dst_ip, c.dst_port)),
-                    );
-                }
-                entry.insert(
-                    "src".to_string(),
-                    json!(format!("{}:{}", c.src_ip, c.src_port)),
-                );
-                if !c.node.is_empty() {
-                    entry.insert("chain".to_string(), json!([c.node]));
-                }
-                pend_map.insert(c.id.clone(), Value::Object(entry));
-            }
+            pending_updates.push((c.id.clone(), du, dd));
         }
         // Retain recently seen flows so short-gap polls don't double-count.
         retain_recent_seen_flows(&mut cur_seen, prev_seen, now, HONK_RETAIN_SEC, HONK_SEEN_MAX);
         if !cur_seen.is_empty() {
             let _ = write_json_atomic(&seen_path, &json!(cur_seen), 0o644);
         }
-        if !conns_live.is_empty() || !pend_map.is_empty() {
-            let _ = write_json_atomic(&pend_path, &Value::Object(pend_map.clone()), 0o644);
-        }
+        let pending_flows_count = {
+            let mut pend_mem = self
+                .honk_pending_mem
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            update_honk_pending_mem(
+                &mut pend_mem,
+                &pending_updates,
+                now,
+                HONK_PENDING_TTL_SEC,
+                HONK_PENDING_MAX,
+            )
+        };
 
         // 1a-bis. Final fallback observer (`final_seen.json`, 30s flash-wear throttle + hourly rollover)
         let final_deltas = if !final_conns.is_empty() {
@@ -1786,6 +1900,7 @@ impl ZoraDispatcher {
                         outbound: "direct".to_string(),
                         node: String::new(),
                         mode: "direct".to_string(),
+                        is_final: false,
                         up: up_ct,
                         dn: dn_ct,
                     },
@@ -2063,6 +2178,144 @@ impl ZoraDispatcher {
             fl.flush_tmp_if_due(now, RINGLOG_TMP_FLUSH_SEC, false, self.cfg.read_only);
         }
 
+        // 1g-bis. Record compact in-RAM 2s time-slice frame (zero flash/syscalls/HTTP).
+        if !self.cfg.read_only {
+            let (flows, app_bps, client_flow_stats, mut client_apps) = {
+                let rates = self
+                    .flow_rates_2s
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let active = self
+                    .active_flows_meta
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let mut flows: Vec<SliceFlow> = Vec::with_capacity(active.len().min(128));
+                let mut app_bps: HashMap<String, u64> = HashMap::new();
+                let mut client_flow_stats: HashMap<String, (u64, u64, u64)> = HashMap::new();
+                let mut client_apps: HashMap<String, HashMap<String, SliceClientApp>> =
+                    HashMap::new();
+                for (k4, meta) in active.iter() {
+                    let (dn_bps, up_bps) = rates
+                        .get(k4)
+                        .map(|r| (r.dn_bps, r.up_bps))
+                        .unwrap_or((0, 0));
+                    let flow_bps = dn_bps.saturating_add(up_bps);
+                    let flow_bytes = meta.up.saturating_add(meta.dn);
+                    let is_direct = meta.mode.eq_ignore_ascii_case("direct");
+                    let target = if !meta.domain.trim().is_empty() {
+                        meta.domain.clone()
+                    } else {
+                        meta.dst_ip.clone()
+                    };
+                    let route = if !meta.outbound.trim().is_empty() {
+                        meta.outbound.clone()
+                    } else if !meta.node.trim().is_empty() {
+                        meta.node.clone()
+                    } else {
+                        meta.mode.clone()
+                    };
+                    if !meta.app.trim().is_empty() {
+                        let acc = app_bps.entry(meta.app.clone()).or_insert(0);
+                        *acc = acc
+                            .saturating_add(dn_bps)
+                            .saturating_add(up_bps);
+                    }
+                    let stats = client_flow_stats
+                        .entry(meta.client_ip.clone())
+                        .or_insert((0, 0, 0));
+                    stats.0 = stats.0.saturating_add(dn_bps);
+                    stats.1 = stats.1.saturating_add(up_bps);
+                    stats.2 = stats.2.saturating_add(flow_bytes);
+                    let app_name = meta.app.trim().to_string();
+                    let app_entry = client_apps
+                        .entry(meta.client_ip.clone())
+                        .or_default()
+                        .entry(app_name.clone())
+                        .or_insert_with(|| SliceClientApp {
+                            app: app_name.clone(),
+                            class: app_matcher.app_class(&app_name).to_string(),
+                            ..SliceClientApp::default()
+                        });
+                    app_entry.dn_bps = app_entry.dn_bps.saturating_add(dn_bps);
+                    app_entry.up_bps = app_entry.up_bps.saturating_add(up_bps);
+                    app_entry.total_bps = app_entry.total_bps.saturating_add(flow_bps);
+                    app_entry.bytes = app_entry.bytes.saturating_add(flow_bytes);
+                    if is_direct {
+                        app_entry.is_direct = true;
+                        app_entry.direct_bps = app_entry.direct_bps.saturating_add(flow_bps);
+                    } else {
+                        app_entry.is_proxy = true;
+                        app_entry.proxy_bps = app_entry.proxy_bps.saturating_add(flow_bps);
+                    }
+                    app_entry.flows = app_entry.flows.saturating_add(1);
+                    flows.push(SliceFlow {
+                        src_ip: meta.client_ip.clone(),
+                        target,
+                        app: meta.app.clone(),
+                        route,
+                        is_direct,
+                        is_final: meta.is_final,
+                        dn_bps,
+                        up_bps,
+                        bytes: flow_bytes,
+                    });
+                }
+                (flows, app_bps, client_flow_stats, client_apps)
+            };
+            let apps: Vec<SliceApp> = app_bps
+                .into_iter()
+                .map(|(app, total_bps)| SliceApp {
+                    class: app_matcher.app_class(&app).to_string(),
+                    app,
+                    total_bps,
+                })
+                .collect();
+            let mut clients: Vec<SliceClient> = Vec::with_capacity(delta_by_ip.len().min(64));
+            for (ip, d) in &delta_by_ip {
+                let direct_bps = d[0] / dt;
+                let direct_bps = direct_bps.saturating_add(d[1] / dt);
+                let proxy_bps = d[2] / dt;
+                let proxy_bps = proxy_bps.saturating_add(d[3] / dt);
+                let (dn_bps, up_bps, bytes) =
+                    client_flow_stats.get(ip).copied().unwrap_or((0, 0, 0));
+                let mut client_app_list: Vec<SliceClientApp> = client_apps
+                    .remove(ip)
+                    .map(|m| m.into_values().collect())
+                    .unwrap_or_default();
+                client_app_list.sort_by(|a, b| {
+                    b.total_bps
+                        .cmp(&a.total_bps)
+                        .then_with(|| b.bytes.cmp(&a.bytes))
+                        .then_with(|| a.app.cmp(&b.app))
+                });
+                client_app_list.truncate(TOP_CLIENT_APPS);
+                clients.push(SliceClient {
+                    ip: ip.clone(),
+                    name: ip_names.get(ip).cloned().unwrap_or_default(),
+                    total_bps: direct_bps.saturating_add(proxy_bps),
+                    direct_bps,
+                    proxy_bps,
+                    dn_bps,
+                    up_bps,
+                    bytes,
+                    apps: client_app_list,
+                });
+            }
+            let snapshot = TickSnapshot {
+                ts: now,
+                dn_bps: tot_dd.saturating_add(tot_pd),
+                up_bps: tot_du.saturating_add(tot_pu),
+                clients,
+                apps,
+                flows,
+            };
+            let mut ring = self
+                .snapshot_ring
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            crate::timeslice::record_tick_snapshot(&mut ring, snapshot);
+        }
+
         // 1h. Drain passive eBPF DNS query-response events into dns_log ring
         let dns_evs = self.ebpf.drain_dns_query_events();
         if !dns_evs.is_empty() {
@@ -2114,7 +2367,7 @@ impl ZoraDispatcher {
             "success": true,
             "running": true,
             "bytes": added_honk_bytes,
-            "flows": pend_map.len(),
+            "flows": pending_flows_count,
             "engine": engine,
             "ebpf_dns": dns_count,
         })
@@ -6055,5 +6308,211 @@ exec sleep 60
             0,
             "superseded MAC demotion must emit 0 offline events"
         );
+    }
+
+    #[test]
+    fn test_compact_domain_set_exact_suffix_case_and_boundaries() {
+        let empty = CompactDomainSet::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert!(!empty.contains("alpha.test"));
+        assert_eq!(empty.match_suffix("a.alpha.test"), None);
+
+        let set = CompactDomainSet::from_iter_normalized([
+            "  Ads.Alpha.TEST. ",
+            "ads.alpha.test",
+            "tracker.beta.test",
+            "sub.tracker.beta.test.",
+            "",
+            "...",
+        ]);
+        // Duplicates and empty/dot-only entries are collapsed.
+        assert_eq!(set.len(), 3);
+        assert!(set.contains("ads.alpha.test"));
+        assert!(set.contains("ADS.ALPHA.TEST"));
+        assert!(!set.contains("alpha.test"));
+        assert!(!set.contains("nottracker.beta.test"));
+        assert!(!set.contains(""));
+
+        // Exact and parent suffix matching return the most specific matched suffix.
+        assert_eq!(set.match_suffix("ads.alpha.test."), Some("ads.alpha.test"));
+        assert_eq!(
+            set.match_suffix("deep.pixel.ads.alpha.test"),
+            Some("ads.alpha.test")
+        );
+        assert_eq!(
+            set.match_suffix("a.sub.tracker.beta.test"),
+            Some("sub.tracker.beta.test")
+        );
+        assert_eq!(
+            set.match_suffix("other.tracker.beta.test"),
+            Some("tracker.beta.test")
+        );
+        assert_eq!(set.match_suffix("nottracker.beta.test"), None);
+        assert_eq!(set.match_suffix("tracker.beta.test.invalid"), None);
+
+        // Duplicate/case/trailing-dot keys must not consume max_items and drop later unique domains.
+        let mut de = serde_json::Deserializer::from_str(
+            r#"{"dup.test":1,"DUP.TEST.":2,"dup.test":3,"b.test":4,"c.test":5,"d.test":6}"#,
+        );
+        let capped = serde::de::DeserializeSeed::deserialize(
+            DomainKeysSetSeed { max_items: 3 },
+            &mut de,
+        )
+        .expect("stream capped domain map");
+        assert_eq!(capped.len(), 3);
+        assert!(capped.contains("dup.test"));
+        assert!(capped.contains("b.test"));
+        assert!(capped.contains("c.test"));
+        assert!(!capped.contains("d.test"));
+
+        // Streaming parse from domains.json preserves allowlist, pause, and suffix semantics.
+        let dir = TestDir::new("compact-domains-stream");
+        let dom_path = dir.state().join("domains.json");
+        write_json_atomic(
+            &dom_path,
+            &json!({
+                "enabled": true,
+                "paused_until": 1000,
+                "names": {
+                    "ADS.BETA.TEST.": { "src": "feed" },
+                    "ads.beta.test": { "src": "dup" },
+                    "ad.gamma.test": 1,
+                    "": 1
+                },
+                "allow": {
+                    "ok.ad.gamma.test.": true
+                }
+            }),
+            0o644,
+        )
+        .unwrap();
+
+        let snap = stream_blocked_domains(&dom_path).expect("stream domains.json");
+        assert!(snap.enabled);
+        assert_eq!(snap.paused_until, 1000);
+        assert_eq!(snap.blocked.len(), 2);
+        assert_eq!(snap.allow.len(), 1);
+        // Paused at now=999 -> not blocked.
+        assert_eq!(match_blocked_domain(&snap, 999, "g.ads.beta.test"), None);
+        // Active at now=1000 -> suffix match works, allowlist overrides.
+        assert_eq!(
+            match_blocked_domain(&snap, 1000, "g.ads.beta.test."),
+            Some("ads.beta.test")
+        );
+        assert_eq!(
+            match_blocked_domain(&snap, 1000, "sub.ok.ad.gamma.test"),
+            None
+        );
+        assert_eq!(
+            match_blocked_domain(&snap, 1000, "bad.ad.gamma.test"),
+            Some("ad.gamma.test")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_enforce_memory_watermark_cooldown_and_tiered_blocked_cache() {
+        let dir = TestDir::new("watermark-cooldown");
+        write_json_atomic(
+            &dir.state().join("domains.json"),
+            &json!({
+                "enabled": true,
+                "names": { "ads.alpha.test": 1 }
+            }),
+            0o644,
+        )
+        .unwrap();
+
+        let disp = build_test_dispatcher(&dir, false).await;
+        let snap = disp.load_blocked_domains_snapshot();
+        assert_eq!(snap.blocked.len(), 1);
+
+        // Below soft limit -> no eviction.
+        assert!(!disp.enforce_memory_watermark_for_rss(SOFT_MEMORY_LIMIT_KB, 1000));
+
+        // Soft watermark exceeded -> runs once, preserves hot compact blocked_domains_cache.
+        assert!(disp.enforce_memory_watermark_for_rss(SOFT_MEMORY_LIMIT_KB + 1024, 1000));
+        {
+            let guard = disp.blocked_domains_cache.lock().unwrap();
+            assert!(guard.stat_key.is_some());
+            assert_eq!(guard.snapshot.blocked.len(), 1);
+        }
+
+        // Repeated soft watermark within 120s cooldown -> skipped (prevents 2s thrash loop).
+        assert!(!disp.enforce_memory_watermark_for_rss(SOFT_MEMORY_LIMIT_KB + 2048, 1002));
+        assert!(!disp.enforce_memory_watermark_for_rss(SOFT_MEMORY_LIMIT_KB + 2048, 1119));
+        // After 120s cooldown -> allowed again, still preserves blocked_domains_cache.
+        assert!(disp.enforce_memory_watermark_for_rss(SOFT_MEMORY_LIMIT_KB + 2048, 1120));
+        {
+            let guard = disp.blocked_domains_cache.lock().unwrap();
+            assert!(guard.stat_key.is_some());
+        }
+
+        // Hard watermark (>48 MiB) after 15s hard cooldown -> evicts blocked_domains_cache too.
+        assert!(!disp.enforce_memory_watermark_for_rss(HARD_MEMORY_LIMIT_KB + 1024, 1130));
+        assert!(disp.enforce_memory_watermark_for_rss(HARD_MEMORY_LIMIT_KB + 1024, 1135));
+        {
+            let guard = disp.blocked_domains_cache.lock().unwrap();
+            assert!(guard.stat_key.is_none());
+            assert!(guard.snapshot.blocked.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_honk_pending_mem_bounded_ttl_eviction_and_no_disk_file() {
+        let mut map: HashMap<String, HonkPendingFlow> = HashMap::new();
+
+        // Accumulate 2 flows at t=100, then update one at t=110.
+        let n1 = update_honk_pending_mem(
+            &mut map,
+            &[
+                ("f1".to_string(), 100, 200),
+                ("f2".to_string(), 50, 60),
+            ],
+            100,
+            60,
+            2,
+        );
+        assert_eq!(n1, 2);
+        let n2 = update_honk_pending_mem(
+            &mut map,
+            &[("f1".to_string(), 10, 20)],
+            110,
+            60,
+            2,
+        );
+        assert_eq!(n2, 2);
+        assert_eq!(map["f1"].up, 110);
+        assert_eq!(map["f1"].dn, 220);
+
+        // Capacity full (max=2): inserting f3 evicts oldest last_seen (f2@100), not f3.
+        let n3 = update_honk_pending_mem(
+            &mut map,
+            &[("f3".to_string(), 1, 2)],
+            115,
+            60,
+            2,
+        );
+        assert_eq!(n3, 2);
+        assert!(!map.contains_key("f2"));
+        assert!(map.contains_key("f1"));
+        assert!(map.contains_key("f3"));
+
+        // Advance past TTL (110 + 60 < 175) -> f1 expires, f3 (115 + 60 == 175) survives.
+        let n4 = update_honk_pending_mem(&mut map, &[], 175, 60, 2);
+        assert_eq!(n4, 1);
+        assert!(!map.contains_key("f1"));
+        assert!(map.contains_key("f3"));
+
+        // Verify rpc_honkpoll removes any stale legacy zora-honk-pending.json and never recreates it.
+        let dir = TestDir::new("honkpoll-no-pending-file");
+        let legacy_pend = dir.tmp().join("zora-honk-pending.json");
+        write_json_atomic(&legacy_pend, &json!({"stale": {"up": 1}}), 0o644).unwrap();
+        assert!(legacy_pend.exists());
+
+        let disp = build_test_dispatcher(&dir, false).await;
+        let res = disp.rpc_honkpoll().await;
+        assert_eq!(res["success"], json!(true));
+        assert!(!legacy_pend.exists(), "stale zora-honk-pending.json must be removed");
     }
 }

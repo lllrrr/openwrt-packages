@@ -64,7 +64,8 @@
 					"featuresget",
 					"customiconsget",
 					"iconsearch",
-					"geoipstatus"
+					"geoipstatus",
+					"snapshotslice"
 				],
 				"system": [
 					"board",
