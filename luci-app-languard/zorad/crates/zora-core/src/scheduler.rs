@@ -1107,17 +1107,12 @@ fn trim_lines_to_limits(lines: Vec<String>, max_lines: usize, max_bytes: usize) 
     kept
 }
 
-fn inspect_uci_dhcp_dnsmasq(
-    dhcp_path: &Path,
-    hosts_path: &str,
-    servers_path: &str,
-) -> (bool, bool, String) {
+fn inspect_uci_dhcp_dnsmasq(dhcp_path: &Path, servers_path: &str) -> (bool, String) {
     let Some(raw) = read_string_bounded(dhcp_path, 128 * 1024) else {
-        return (false, false, String::new());
+        return (false, String::new());
     };
     let mut in_dnsmasq = false;
     let mut dnsmasq_idx = 0usize;
-    let mut addnhosts_ok = false;
     let mut serversfile_val = String::new();
 
     for raw_line in raw.lines() {
@@ -1151,9 +1146,7 @@ fn inspect_uci_dhcp_dnsmasq(
             };
             let key = k_raw.trim_matches(['\'', '"']);
             let val = v_raw.trim_matches(['\'', '"']);
-            if key == "addnhosts" && val.contains(hosts_path) {
-                addnhosts_ok = true;
-            } else if key == "serversfile" {
+            if key == "serversfile" {
                 serversfile_val = val.to_string();
             }
         }
@@ -1165,7 +1158,7 @@ fn inspect_uci_dhcp_dnsmasq(
     } else {
         String::new()
     };
-    (addnhosts_ok, serversfile_ok, conflict)
+    (serversfile_ok, conflict)
 }
 
 fn sighup_dnsmasq() -> bool {
@@ -1173,7 +1166,7 @@ fn sighup_dnsmasq() -> bool {
     let Some(pid) = proc_find_pid_by_name(&procs, "dnsmasq") else {
         return false;
     };
-    // SIGHUP reloads --servers-file and addnhosts in dnsmasq 2.93 without restarting DNS.
+    // SIGHUP reloads --servers-file in dnsmasq 2.93 without restarting DNS.
     unsafe { libc::kill(pid as libc::pid_t, libc::SIGHUP) == 0 }
 }
 
@@ -4354,20 +4347,18 @@ impl ZoraDispatcher {
         let _ = self.reconcile_dnsmasq_domains().await;
 
         let hosts_path = self.state_path("domainblock.hosts");
+        let _ = fs::remove_file(&hosts_path);
         let servers_path = self.state_path("domainblock.servers");
-        for p in [&hosts_path, &servers_path] {
-            if !p.exists() {
-                let _ = write_text_atomic(p, "", 0o644);
-            } else {
-                // Enforce 0o644 so non-root dnsmasq can always read the files.
-                let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o644));
-            }
+        if !servers_path.exists() {
+            let _ = write_text_atomic(&servers_path, "", 0o644);
+        } else {
+            // Enforce 0o644 so non-root dnsmasq can always read the servers-file.
+            let _ = fs::set_permissions(&servers_path, fs::Permissions::from_mode(0o644));
         }
 
-        let hosts_s = hosts_path.to_string_lossy().to_string();
         let servers_s = servers_path.to_string_lossy().to_string();
-        let (addnhosts_ok, serversfile_ok, conflict) =
-            inspect_uci_dhcp_dnsmasq(&self.cfg.dhcp_uci_path, &hosts_s, &servers_s);
+        let (serversfile_ok, conflict) =
+            inspect_uci_dhcp_dnsmasq(&self.cfg.dhcp_uci_path, &servers_s);
 
         // Only signal host dnsmasq when operating against the real system /etc/config.
         // NEVER run `/etc/init.d/dnsmasq restart` here — SIGHUP reloads cleanly without LAN outage.
@@ -4382,10 +4373,8 @@ impl ZoraDispatcher {
             "running": true,
             "restarted": false,
             "reloaded": reloaded,
-            "addnhosts_configured": addnhosts_ok,
             "serversfile_configured": serversfile_ok,
             "serversfile_conflict": conflict,
-            "hosts_file": hosts_s,
             "servers_file": servers_s,
         })
     }
@@ -4958,32 +4947,25 @@ mod tests {
     #[tokio::test]
     async fn test_rpc_ensure_dnsmasq_permissions_and_conflict_detection() {
         let dir = TestDir::new("dnsmasq");
-        let hosts_s = dir.state().join("domainblock.hosts");
-        let dhcp_uci = format!(
-            "config dnsmasq\n\tlist addnhosts '{}'\n\toption serversfile '/etc/other.servers'\n",
-            hosts_s.display()
-        );
-        write_text_atomic(&dir.uci().join("dhcp"), &dhcp_uci, 0o644).unwrap();
+        // Seed a stale legacy domainblock.hosts to verify cleanup.
+        let stale_hosts = dir.state().join("domainblock.hosts");
+        write_text_atomic(&stale_hosts, "0.0.0.0 stale.example\n", 0o644).unwrap();
+        let dhcp_uci = "config dnsmasq\n\toption serversfile '/etc/other.servers'\n";
+        write_text_atomic(&dir.uci().join("dhcp"), dhcp_uci, 0o644).unwrap();
 
         let disp = build_test_dispatcher(&dir, false).await;
         let r = disp.rpc_ensure_dnsmasq().await;
         assert_eq!(r["success"], json!(true));
         assert_eq!(r["restarted"], json!(false));
-        assert_eq!(r["addnhosts_configured"], json!(true));
         assert_eq!(r["serversfile_configured"], json!(false));
         assert_eq!(r["serversfile_conflict"], json!("/etc/other.servers"));
+        assert!(!stale_hosts.exists(), "stale domainblock.hosts must be removed");
 
-        let hosts_mode = fs::metadata(dir.state().join("domainblock.hosts"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
         let servers_mode = fs::metadata(dir.state().join("domainblock.servers"))
             .unwrap()
             .permissions()
             .mode()
             & 0o777;
-        assert_eq!(hosts_mode, 0o644);
         assert_eq!(servers_mode, 0o644);
     }
 

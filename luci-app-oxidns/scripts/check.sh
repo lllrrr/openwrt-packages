@@ -3354,17 +3354,34 @@ grep -q 'MCH_AUTH' "$RPCD_SRC" || {
 }
 # A-19: sysupgrade persistence works even without a pre-existing conf, and an
 # upgrade that changes the init script restarts the service once.
-grep -q '/lib/upgrade/keep.d/luci-app-oxidns' root/usr/libexec/oxidns-postinst-init || {
+# A-20 (apk): oxidns-core is the sole buildroot owner of the shared helper.
+# luci.mk copies root/* into luci-app-oxidns, so keeping the helper in root/
+# would make both packages declare the same file and fail apk's file-conflict
+# check during make package/install. Both postinsts call the helper; only
+# oxidns-core installs it.
+PI_HELPER='oxidns-core/root/usr/libexec/oxidns-postinst-init'
+[ -f "$PI_HELPER" ] || {
+	echo "shared postinst helper must live under oxidns-core/root/: $PI_HELPER" >&2
+	exit 1
+}
+[ ! -e root/usr/libexec/oxidns-postinst-init ] || {
+	echo "root/usr/libexec/oxidns-postinst-init must not exist: luci.mk would ship it in luci-app-oxidns and collide with oxidns-core under apk" >&2
+	exit 1
+}
+grep -q '/lib/upgrade/keep.d/luci-app-oxidns' "$PI_HELPER" || {
 	echo "shared postinst helper must register sysupgrade keep.d entries" >&2
 	exit 1
 }
-if [ "$(grep -cF '/usr/libexec/oxidns-postinst-init' Makefile oxidns-core/Makefile | awk -F: '{s+=$2} END {print s}')" -lt 3 ]; then
-	echo "both packages must share oxidns-postinst-init (install + two calls)" >&2
+if [ "$(grep -hcF '[ -x /usr/libexec/oxidns-postinst-init ] && /usr/libexec/oxidns-postinst-init' Makefile oxidns-core/Makefile | awk '{s+=$1} END {print s}')" -ne 2 ]; then
+	echo "both postinst scripts must call oxidns-postinst-init" >&2
 	exit 1
 fi
-# oxidns-core/Makefile runs with CURDIR=oxidns-core, while the shared helper
-# lives in the parent package root/. Resolve the install source relative to
-# oxidns-core so buildroot cannot fail with "install: cannot stat".
+if [ "$(grep -cF '$(1)/usr/libexec/oxidns-postinst-init' Makefile oxidns-core/Makefile | awk -F: '{s+=$2} END {print s}')" -ne 1 ]; then
+	echo "only oxidns-core may install oxidns-postinst-init" >&2
+	exit 1
+fi
+# oxidns-core/Makefile runs with CURDIR=oxidns-core; resolve the install source
+# relative to it so buildroot cannot fail with "install: cannot stat".
 PI_INSTALL_LINE="$(grep -F '$(INSTALL_BIN)' oxidns-core/Makefile | grep -F '$(1)/usr/libexec/oxidns-postinst-init' | head -1)"
 PI_INSTALL_SRC="$(printf '%s' "$PI_INSTALL_LINE" | sed -n 's/^.*\$(INSTALL_BIN)[[:space:]]*\([^[:space:]]*\)[[:space:]].*/\1/p')"
 PI_INSTALL_PATH="$(printf '%s' "$PI_INSTALL_SRC" | sed 's|\$(CURDIR)|oxidns-core|')"
@@ -3372,10 +3389,14 @@ PI_INSTALL_PATH="$(printf '%s' "$PI_INSTALL_SRC" | sed 's|\$(CURDIR)|oxidns-core
 	echo "oxidns-core/Makefile postinst-init install source does not exist: $PI_INSTALL_SRC" >&2
 	exit 1
 }
+grep -qF "$PI_HELPER" scripts/build-luci-package.sh || {
+	echo "standalone quick package must copy the shared postinst helper from oxidns-core/root/" >&2
+	exit 1
+}
 for STEP in '/usr/lib/lua/luci/i18n/oxidns.ru.lmo' \
 	'/etc/uci-defaults/luci-i18n-oxidns-ru' \
 	'uci -q delete luci.languages.ru'; do
-	grep -qF "$STEP" root/usr/libexec/oxidns-postinst-init || {
+	grep -qF "$STEP" "$PI_HELPER" || {
 		echo "postinst must retire legacy Russian language pack: $STEP" >&2
 		exit 1
 	}

@@ -1839,7 +1839,7 @@ impl ZoraDispatcher {
             "allow": allow_list,
             "allow_count": allow_list.len(),
             "max_domains": max_domains,
-            "file": self.state_path("domainblock.hosts").to_string_lossy(),
+            "file": self.state_path("domainblock.servers").to_string_lossy(),
             "servers_file": self.state_path("domainblock.servers").to_string_lossy(),
         })
     }

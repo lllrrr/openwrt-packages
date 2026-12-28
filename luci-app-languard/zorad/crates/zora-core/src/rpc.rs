@@ -3403,9 +3403,7 @@ impl ZoraDispatcher {
                 let conf_raw = read_string_bounded(Path::new("/etc/dnsmasq.conf"), 256 * 1024)
                     .unwrap_or_default();
                 let reg = dhcp_raw.contains("domainblock.servers")
-                    || dhcp_raw.contains("domainblock.hosts")
-                    || conf_raw.contains("domainblock.servers")
-                    || conf_raw.contains("domainblock.hosts");
+                    || conf_raw.contains("domainblock.servers");
                 let okd = dns_running && reg;
                 add(
                     "dnsmasq",

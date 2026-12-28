@@ -31,9 +31,18 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [Unreleased]
+
+### Changed
+- Configuration template: replace `config.full.yaml` with a sanitized, positive-only template. Personal LAN addresses, hostnames, privacy/security domain lists and deployment traces are replaced with RFC 2606/5737 placeholders; comments describe only configuration behaviour and usage, with a pre-deployment modification checklist at the top. The template uses named `match_*` matchers and `block_*_null` executors, Apple direct-CN domains, a dedicated prewarm cache tier, four 8192-entry caches, Quad9 DoT + Google DoT abroad consensus, DNSPod DoH in the CN group and 7-day recorder retention. Update `scripts/check.sh` and both READMEs accordingly.
+
+### Fixed
+- Packaging: `oxidns-core` is now the sole buildroot owner of `/usr/libexec/oxidns-postinst-init` (source moved to `oxidns-core/root/usr/libexec/`), resolving apk's duplicate-file-ownership failure on OpenWrt 25.12; the standalone quick package still copies the helper into its payload and regression guards cover single ownership.
+
 ## [0.5.6] - 2026-12-27
 
 ### Fixed
+- Packaging (r2): `oxidns-core` is now the sole buildroot owner of `/usr/libexec/oxidns-postinst-init`. Previously both `luci-app-oxidns` (via `luci.mk` copying `root/*`) and `oxidns-core` installed the same file, so OpenWrt 25.12's apk failed `make package/install` with `trying to overwrite usr/libexec/oxidns-postinst-init owned by oxidns-core-1.7.1-r1`. Move the shared helper source to `oxidns-core/root/usr/libexec/oxidns-postinst-init`, keep the standalone quick package copying it into its payload, and add regression guards for single ownership.
 - Packaging: `oxidns-core/Makefile` now installs the shared `oxidns-postinst-init` helper from `$(CURDIR)/../root/...`. Since v0.5.3 it pointed at `$(CURDIR)/root/...`, which failed OpenWrt buildroot builds with `install: cannot stat` because `$(CURDIR)` is the `oxidns-core/` subdirectory while the helper lives in the parent package root. Add a regression check that resolves the install source and verifies the file exists.
 
 ## [0.5.5] - 2026-12-27

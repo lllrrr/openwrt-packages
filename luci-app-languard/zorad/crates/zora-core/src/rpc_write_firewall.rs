@@ -34,7 +34,8 @@ use crate::state::{
     read_uci_static_hosts,
 };
 use crate::write_util::{
-    append_evlog, is_trusted_proxy_target, load_trusted_proxy_cidrs, read_json_object_fresh,
+    append_evlog, coalesce_v4_ranges, coalesce_v6_ranges, is_trusted_proxy_target,
+    load_trusted_proxy_cidrs, parse_v4_cidr_range, parse_v6_cidr_range, read_json_object_fresh,
     run_cmd_bounded, write_json_atomic, write_text_atomic, ParsedCidr,
 };
 
@@ -1006,7 +1007,9 @@ impl ZoraDispatcher {
     // Declarative Standalone `table inet zora_block` Renderer & Reconciler
     // =========================================================================
 
-    fn render_zora_block_nft(&self) -> (Option<String>, usize, usize, usize, usize) {
+    fn render_zora_block_nft(
+        &self,
+    ) -> (Option<String>, usize, usize, usize, usize, usize, usize) {
         let blocked = read_json_object_fresh(&self.state_path("blocked.json"));
         let blocked_ips = read_json_object_fresh(&self.state_path("blocked_ips.json"));
         let (_, port_rules) = self.load_seq_doc_fresh("ports.json", "rules");
@@ -1070,8 +1073,10 @@ impl ZoraDispatcher {
         }
 
         // Collect & validate IPv4/IPv6 entries — defense-in-depth skips any trusted proxy!
-        let mut v4_set: BTreeSet<String> = BTreeSet::new();
-        let mut v6_set: BTreeSet<String> = BTreeSet::new();
+        // Coalesce overlapping/adjacent intervals ONLY in the derived nftables ruleset so
+        // `blocked_ips.json` preserves raw per-feed provenance.
+        let mut v4_ranges: Vec<(u32, u32)> = Vec::new();
+        let mut v6_ranges: Vec<(u128, u128)> = Vec::new();
         for raw_ip in blocked_ips.keys() {
             let Some((norm, is_v6)) = normalize_ip_or_cidr_family(raw_ip) else {
                 continue;
@@ -1080,11 +1085,17 @@ impl ZoraDispatcher {
                 continue;
             }
             if is_v6 {
-                v6_set.insert(norm);
-            } else {
-                v4_set.insert(norm);
+                if let Some(r) = parse_v6_cidr_range(&norm) {
+                    v6_ranges.push(r);
+                }
+            } else if let Some(r) = parse_v4_cidr_range(&norm) {
+                v4_ranges.push(r);
             }
         }
+        let raw_ip4_count = v4_ranges.len();
+        let raw_ip6_count = v6_ranges.len();
+        let v4_set = coalesce_v4_ranges(v4_ranges);
+        let v6_set = coalesce_v6_ranges(v6_ranges);
 
         let mac_count = mac_entries.len();
         let port_count = active_ports.len();
@@ -1092,7 +1103,7 @@ impl ZoraDispatcher {
         let ip6_count = v6_set.len();
 
         if mac_count == 0 && port_count == 0 && ip4_count == 0 && ip6_count == 0 {
-            return (None, 0, 0, 0, 0);
+            return (None, 0, 0, 0, 0, 0, 0);
         }
 
         // Sanitize LAN devices for `oifname != ...` curfew/schedule LAN management preservation
@@ -1284,7 +1295,9 @@ impl ZoraDispatcher {
         (
             Some(lines.join("\n")),
             mac_count,
+            raw_ip4_count,
             ip4_count,
+            raw_ip6_count,
             ip6_count,
             port_count,
         )
@@ -1294,7 +1307,7 @@ impl ZoraDispatcher {
     /// persist `self.cfg.rule_file` (`0o644`, LF), and atomically apply via `nft -f -`
     /// WITHOUT EVER invoking `fw4 reload` or touching `table inet fw4`.
     pub(crate) async fn reconcile_zora_block(&self) -> Result<Value, String> {
-        let (maybe_nft, mac_count, ip4_count, ip6_count, port_count) =
+        let (maybe_nft, mac_count, raw_ip4_count, ip4_count, raw_ip6_count, ip6_count, port_count) =
             self.render_zora_block_nft();
         let rule_file_str = self.cfg.rule_file.to_string_lossy().into_owned();
 
@@ -1326,7 +1339,9 @@ impl ZoraDispatcher {
                     "active": false,
                     "applied": applied,
                     "mac_count": 0,
+                    "raw_ip4_count": 0,
                     "ip4_count": 0,
+                    "raw_ip6_count": 0,
                     "ip6_count": 0,
                     "port_count": 0,
                     "rule_file": rule_file_str,
@@ -1372,11 +1387,23 @@ impl ZoraDispatcher {
                     write_text_atomic(&self.cfg.rule_file, &ruleset, 0o644)?;
                 }
                 self.snapshots.clear();
+                if raw_ip4_count != ip4_count || raw_ip6_count != ip6_count {
+                    append_evlog(
+                        &self.cfg.tmp_dir,
+                        "info",
+                        "firewall",
+                        &format!(
+                            "zora_block coalesced: v4={ip4_count}(raw={raw_ip4_count}) v6={ip6_count}(raw={raw_ip6_count})"
+                        ),
+                    );
+                }
                 Ok(json!({
                     "active": true,
                     "applied": applied,
                     "mac_count": mac_count,
+                    "raw_ip4_count": raw_ip4_count,
                     "ip4_count": ip4_count,
+                    "raw_ip6_count": raw_ip6_count,
                     "ip6_count": ip6_count,
                     "port_count": port_count,
                     "rule_file": rule_file_str,
@@ -4363,5 +4390,46 @@ mod tests {
         assert!(stored_w.get("end_at").is_none());
         assert!(stored_w.get("start_ts").is_none());
         assert!(stored_w.get("end_ts").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_reconcile_zora_block_coalesces_cidrs_preserving_raw_state() {
+        let td = TestDir::new("nft-coalesce");
+        let state = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        let disp = build_fw_dispatcher(&state, &tmp, false).await;
+
+        fs::write(
+            state.join("blocked_ips.json"),
+            json!({
+                "198.51.100.4": { "since": 1700000000, "source": "feed", "feed": "1" },
+                "198.51.100.0/24": { "since": 1700000000, "source": "feed", "feed": "2" },
+                "203.0.113.0/25": { "since": 1700000000, "source": "feed", "feed": "1" },
+                "203.0.113.128/25": { "since": 1700000000, "source": "feed", "feed": "2" },
+                "2001:db8::1": { "since": 1700000000, "source": "feed", "feed": "1" },
+                "2001:db8::/64": { "since": 1700000000, "source": "feed", "feed": "2" },
+                "2001:db8:0:1::/64": { "since": 1700000000, "source": "feed", "feed": "2" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let rec = disp.reconcile_zora_block().await.unwrap();
+        assert_eq!(rec["active"], true);
+        assert_eq!(rec["raw_ip4_count"], 4);
+        assert_eq!(rec["ip4_count"], 2);
+        assert_eq!(rec["raw_ip6_count"], 3);
+        assert_eq!(rec["ip6_count"], 1);
+
+        let nft_txt = fs::read_to_string(tmp.join("90-zora-block.nft")).unwrap();
+        assert!(nft_txt.contains("elements = { 198.51.100.0/24, 203.0.113.0/24 }"));
+        assert!(nft_txt.contains("elements = { 2001:db8::/63 }"));
+
+        // blocked_ips.json MUST keep raw per-feed provenance untouched!
+        let stored = read_json_object_fresh(&state.join("blocked_ips.json"));
+        assert_eq!(stored.len(), 7);
+        assert!(stored.contains_key("198.51.100.4"));
+        assert!(stored.contains_key("203.0.113.128/25"));
+        assert!(stored.contains_key("2001:db8::1"));
     }
 }

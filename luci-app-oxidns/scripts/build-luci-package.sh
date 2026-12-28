@@ -463,6 +463,16 @@ if [ -d root ]; then
 	cp -R root/. "$DATA_DIR/"
 fi
 
+# The standalone quick package does not ship oxidns-core as an apk, so copy
+# the shared postinst helper from its sole buildroot owner here. Otherwise the
+# Makefile's postinst call would be a no-op and sysupgrade persistence plus
+# symlink self-heal would be lost on quick-package installs.
+if [ -f oxidns-core/root/usr/libexec/oxidns-postinst-init ]; then
+	mkdir -p "$DATA_DIR/usr/libexec"
+	cp -p oxidns-core/root/usr/libexec/oxidns-postinst-init \
+		"$DATA_DIR/usr/libexec/oxidns-postinst-init"
+fi
+
 if [ -n "$CORE_ARCHIVE" ]; then
 	mkdir -p "$DATA_DIR/usr/share/oxidns"
 	cp "$CORE_ARCHIVE" "$DATA_DIR/usr/share/oxidns/core-bundle.tar.gz"

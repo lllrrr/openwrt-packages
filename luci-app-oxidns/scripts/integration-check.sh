@@ -507,6 +507,7 @@ tar_has_member "$DIST_DIR/${PKG_BASE}.apk" etc/config
 tar_has_member "$DIST_DIR/${PKG_BASE}.apk" usr/share/luci/menu.d
 tar_has_member "$DIST_DIR/${PKG_BASE}.apk" www/luci-static/resources/view/oxidns
 tar_has_member "$DIST_DIR/${PKG_BASE}.apk" usr/libexec/rpcd/luci.oxidns
+tar_has_member "$DIST_DIR/${PKG_BASE}.apk" usr/libexec/oxidns-postinst-init
 tar_has_member "$DIST_DIR/${PKG_BASE}.apk" etc/init.d/oxidns
 tar_has_member "$DIST_DIR/${PKG_BASE}.apk" .post-install
 tar_has_member "$DIST_DIR/${PKG_BASE}.apk" .post-upgrade

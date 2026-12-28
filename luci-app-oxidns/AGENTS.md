@@ -26,6 +26,7 @@ Two supported build paths must keep working:
 ## Boundaries
 
 - `root/usr/share/oxidns/targets.json` is an interface contract for mapping device architectures to OxiDNS release targets; `scripts/check.sh` cross-checks it against `oxidns-core/Makefile`.
+- `/usr/libexec/oxidns-postinst-init` is owned by `oxidns-core` in the buildroot (source: `oxidns-core/root/usr/libexec/oxidns-postinst-init`). Never put it back under `root/`: `luci.mk` copies `root/*` into `luci-app-oxidns`, and apk (OpenWrt 25.12+) rejects two packages declaring the same path. Both postinst scripts call the helper; `scripts/build-luci-package.sh` copies it explicitly into the standalone quick package.
 - Frontend pages must call system operations through the rpcd backend. Do not perform shell/system actions directly in LuCI JavaScript.
 - The configuration page is an Ace YAML editor with a textarea fallback. It may edit any part of the OxiDNS config, but must validate through the rpcd backend before saving.
 - DNS hijack changes must only touch firewall sections tagged `oxidns-dns-hijack` and must set `family=any` so IPv6 :53 is covered.

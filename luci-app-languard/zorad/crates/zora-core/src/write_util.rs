@@ -1130,6 +1130,166 @@ pub async fn http_post_json(
     Ok((status, resp_body))
 }
 
+// ---------- IP / CIDR Interval Coalescing ----------
+
+/// Parse an IPv4 address or CIDR (`1..=32`) into an inclusive `(start, end)` `u32` range.
+/// Rejects invalid syntax and `/0` so a malformed rule never becomes a catch-all block.
+pub fn parse_v4_cidr_range(raw: &str) -> Option<(u32, u32)> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 43 || s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return None;
+    }
+    let (ip, prefix) = match s.split_once('/') {
+        Some((a, p)) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let plen: u8 = p.parse().ok()?;
+            if plen == 0 || plen > 32 {
+                return None;
+            }
+            (a.parse::<Ipv4Addr>().ok()?, plen)
+        }
+        None => (s.parse::<Ipv4Addr>().ok()?, 32),
+    };
+    let mask = v4_prefix_mask(prefix);
+    let start = u32::from(ip) & mask;
+    let end = start | !mask;
+    Some((start, end))
+}
+
+/// Parse an IPv6 address or CIDR (`1..=128`) into an inclusive `(start, end)` `u128` range.
+/// Rejects invalid syntax and `/0` so a malformed rule never becomes a catch-all block.
+pub fn parse_v6_cidr_range(raw: &str) -> Option<(u128, u128)> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 43 || s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return None;
+    }
+    let (ip, prefix) = match s.split_once('/') {
+        Some((a, p)) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let plen: u8 = p.parse().ok()?;
+            if plen == 0 || plen > 128 {
+                return None;
+            }
+            (a.parse::<Ipv6Addr>().ok()?, plen)
+        }
+        None => (s.parse::<Ipv6Addr>().ok()?, 128),
+    };
+    let mask = v6_prefix_mask(prefix);
+    let start = u128::from(ip) & mask;
+    let end = start | !mask;
+    Some((start, end))
+}
+
+/// Sort, merge overlapping/adjacent IPv4 ranges, and decompose into minimal exact CIDRs.
+/// Single-host entries omit `/32` to match nftables formatting conventions in this repo.
+pub fn coalesce_v4_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<String> {
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    ranges.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+    for (s, e) in ranges {
+        if s > e {
+            continue;
+        }
+        if let Some(last) = merged.last_mut() {
+            if s <= last.1.saturating_add(1) {
+                if e > last.1 {
+                    last.1 = e;
+                }
+                continue;
+            }
+        }
+        merged.push((s, e));
+    }
+
+    let mut out: Vec<String> = Vec::with_capacity(merged.len());
+    for (mut cur, end) in merged {
+        while cur <= end {
+            let tz = cur.trailing_zeros();
+            let rem = end - cur;
+            let max_size_bits = if rem == u32::MAX {
+                32
+            } else {
+                31 - (rem + 1).leading_zeros()
+            };
+            let bits = tz.min(max_size_bits);
+            let prefix = (32 - bits) as u8;
+            let ip = Ipv4Addr::from(cur);
+            if prefix == 32 {
+                out.push(ip.to_string());
+            } else {
+                out.push(format!("{ip}/{prefix}"));
+            }
+            if bits == 32 {
+                break;
+            }
+            match cur.checked_add(1u32 << bits) {
+                Some(next) => cur = next,
+                None => break,
+            }
+        }
+    }
+    out
+}
+
+/// Sort, merge overlapping/adjacent IPv6 ranges, and decompose into minimal exact CIDRs.
+/// Single-host entries omit `/128` to match nftables formatting conventions in this repo.
+pub fn coalesce_v6_ranges(mut ranges: Vec<(u128, u128)>) -> Vec<String> {
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    ranges.sort_unstable();
+    let mut merged: Vec<(u128, u128)> = Vec::with_capacity(ranges.len());
+    for (s, e) in ranges {
+        if s > e {
+            continue;
+        }
+        if let Some(last) = merged.last_mut() {
+            if s <= last.1.saturating_add(1) {
+                if e > last.1 {
+                    last.1 = e;
+                }
+                continue;
+            }
+        }
+        merged.push((s, e));
+    }
+
+    let mut out: Vec<String> = Vec::with_capacity(merged.len());
+    for (mut cur, end) in merged {
+        while cur <= end {
+            let tz = cur.trailing_zeros();
+            let rem = end - cur;
+            let max_size_bits = if rem == u128::MAX {
+                128
+            } else {
+                127 - (rem + 1).leading_zeros()
+            };
+            let bits = tz.min(max_size_bits);
+            let prefix = (128 - bits) as u8;
+            let ip = Ipv6Addr::from(cur);
+            if prefix == 128 {
+                out.push(ip.to_string());
+            } else {
+                out.push(format!("{ip}/{prefix}"));
+            }
+            if bits == 128 {
+                break;
+            }
+            match cur.checked_add(1u128 << bits) {
+                Some(next) => cur = next,
+                None => break,
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1339,6 +1499,71 @@ mod tests {
         assert_eq!(
             resolve_redirect_url("https://example.com/a", "//cdn.example.com/x").unwrap(),
             "https://cdn.example.com/x"
+        );
+    }
+
+    #[test]
+    fn test_coalesce_v4_and_v6_cidrs() {
+        // Exact dup + containment + overlapping + adjacent merge + non-adjacent separation
+        let v4_inputs = [
+            "198.51.100.4",
+            "198.51.100.4",
+            "198.51.100.0/24",
+            "198.51.100.128/25",
+            "203.0.113.0/25",
+            "203.0.113.128/25",
+            "203.0.113.200",
+            "192.0.2.1",
+            "192.0.2.3",
+            "192.0.2.10/32",
+            "192.0.2.11",
+            "0.0.0.0/0",
+            "255.255.255.254",
+            "255.255.255.255",
+            "invalid",
+        ];
+        let v4_ranges: Vec<(u32, u32)> = v4_inputs
+            .iter()
+            .filter_map(|s| parse_v4_cidr_range(s))
+            .collect();
+        let eff_v4 = coalesce_v4_ranges(v4_ranges);
+        assert_eq!(
+            eff_v4,
+            vec![
+                "192.0.2.1",
+                "192.0.2.3",
+                "192.0.2.10/31",
+                "198.51.100.0/24",
+                "203.0.113.0/24",
+                "255.255.255.254/31",
+            ]
+        );
+
+        // Full IPv4 range formed by two adjacent /1s does not overflow
+        let full_v4 = coalesce_v4_ranges(vec![
+            parse_v4_cidr_range("0.0.0.0/1").unwrap(),
+            parse_v4_cidr_range("128.0.0.0/1").unwrap(),
+        ]);
+        assert_eq!(full_v4, vec!["0.0.0.0/0"]);
+
+        // IPv6 containment + adjacent merge + non-adjacent separation
+        let v6_inputs = [
+            "2001:db8::1",
+            "2001:db8::1/128",
+            "2001:db8::/64",
+            "2001:db8:0:1::/64",
+            "2001:db8:0:3::/64",
+            "::/0",
+            "bad::ip::1",
+        ];
+        let v6_ranges: Vec<(u128, u128)> = v6_inputs
+            .iter()
+            .filter_map(|s| parse_v6_cidr_range(s))
+            .collect();
+        let eff_v6 = coalesce_v6_ranges(v6_ranges);
+        assert_eq!(
+            eff_v6,
+            vec!["2001:db8::/63", "2001:db8:0:3::/64"]
         );
     }
 }
