@@ -458,27 +458,25 @@ function emptyLines(st) {
 	var notice;
 
 	if (!st)
-		return [ _('The router no longer reports this interface, so there is nothing to plot. Status → Hysteria 2 Links shows what is reported now.') ];
+		return [ _('Interface removed') ];
 
 	switch (hy.ifaceState(st)) {
 	case 'waiting':
 	case 'held':
 		notice = hy.gateNotice(st);
-		return [ notice.head + '.' ].concat(notice.lines, [
-			_('There is nothing to plot until it dials. Status → Hysteria 2 Links shows what connectivityd measured.')
-		]);
+		return [ notice.head ].concat(notice.lines);
 
 	case 'down':
-		return [ _('This interface is down and the dial gate is not the cause, so there is nothing to plot. Status → Hysteria 2 Links and the interface status page have the reason.') ];
+		return [ _('PPP session not established') ];
 
 	case 'unknown':
-		return [ _('The router reported this interface without a state that this page knows, so nothing is plotted.') ];
+		return [ _('State unknown') ];
 	}
 
 	if (hy.tally(st).up == 0)
-		return [ _('The interface is up but no server link is connected, so no server is carrying anything to plot. Status → Hysteria 2 Links says why each one is missing.') ];
+		return [ _('No connected links') ];
 
-	return [ _('No per-server measurements have been published yet. A link starts publishing a few seconds after it connects, and the graph appears at the next refresh.') ];
+	return [ _('No measurements yet') ];
 }
 
 /* One interface. The tab strip carries the interface name alone, because it is
@@ -578,9 +576,7 @@ function page(content) {
 		E('style', {}, [
 			'.hy-num{font-variant-numeric:tabular-nums;white-space:nowrap}'
 		]),
-		E('h2', {}, [ _('Hysteria 2') ]),
-		E('div', { 'class': 'cbi-map-descr' },
-			[ _('Throughput of each Hysteria 2 interface, split by the server carrying it. The top edge of a graph is the interface total and each band is one server\'s share of it, so a bundle that is running on one server looks different from one that is running on all of them. Asks the router again every 3 seconds.') ])
+		E('h2', {}, [ _('Hysteria 2') ])
 	].concat(content));
 }
 
@@ -668,7 +664,7 @@ return view.extend({
 		var template = null, text, panes = [], last = null, running = null, tick,
 		    fault = E('div'), notice = E('div'), hint = E('div'),
 		    holder = E('div', { 'class': 'cbi-section' }, [
-		    	E('p', {}, [ E('em', { 'class': 'spinning' }, [ _('Loading the link status…') ]) ])
+		    	E('p', {}, [ E('em', { 'class': 'spinning' }, [ _('Loading…') ]) ])
 		    ]);
 
 		try {
@@ -723,9 +719,7 @@ return view.extend({
 
 			if (!panes.length) {
 				if (!names.length) {
-					dom.content(holder, [ E('p', {}, [
-						_('No Hysteria 2 interface is set up, waiting to dial or held by the dial gate. Bring one up from Network → Interfaces; its tab appears here by itself.')
-					]) ]);
+					dom.content(holder, [ E('p', {}, [ _('No Hysteria 2 interface') ]) ]);
 					return;
 				}
 

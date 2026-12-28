@@ -108,9 +108,9 @@ test('followsText names any uplink, a named uplink and a record that does not sa
 
 	assert.equal(hy.followsText({ held: false, follows: 'any' }), 'any uplink');
 	assert.equal(hy.followsText({ held: true, follows: 'uplink', uplink: 'wan' }), 'uplink wan');
-	assert.match(hy.followsText({ held: true }), /not known/);
-	assert.match(hy.followsText({ held: true, follows: 'uplink' }), /not known/);
-	assert.match(hy.followsText(null), /not known/);
+	assert.match(hy.followsText({ held: true }), /unknown/);
+	assert.match(hy.followsText({ held: true, follows: 'uplink' }), /unknown/);
+	assert.match(hy.followsText(null), /unknown/);
 });
 
 test('gateNotice keeps a wait and a hold apart', function() {
@@ -124,37 +124,32 @@ test('gateNotice keeps a wait and a hold apart', function() {
 		gate: { held: true, follows: 'uplink', uplink: 'wan', 'for': 125 }
 	});
 
-	assert.match(waiting.head, /^Waiting to dial/);
-	assert.match(waiting.head, /any uplink/);
-	assert.ok(waiting.lines.some(function(l) { return /Captive portal/.test(l); }));
-	assert.ok(waiting.lines.some(function(l) { return l == 'Waiting for 0s.'; }));
+	assert.match(waiting.head, /^Waiting — any uplink/);
+	assert.ok(waiting.lines.some(function(l) { return /Portal/.test(l) && /0s/.test(l); }));
 
-	assert.match(held.head, /^Held down by the dial gate/);
-	assert.match(held.head, /uplink wan/);
-	assert.ok(held.lines.some(function(l) { return l == 'Held for 2m 5s.'; }));
-	assert.ok(!held.lines.some(function(l) { return /verdict/.test(l); }));
+	assert.match(held.head, /^Held — uplink wan/);
+	assert.ok(held.lines.some(function(l) { return l == 'Held for 2m 5s'; }));
 });
 
-test('gateNotice says not known for a missing verdict, time and uplink', function() {
+test('gateNotice handles missing verdict, time and uplink', function() {
 	const hy = fresh().hy;
 	const waiting = hy.gateNotice({ interface: 'hy', up: false, state: 'waiting', gate: { held: false } });
 	const held = hy.gateNotice({ interface: 'hy', up: false, state: 'held', gate: { held: true } });
 	const bare = hy.gateNotice({ interface: 'hy', up: false, state: 'waiting' });
 
-	assert.match(waiting.head, /an uplink that is not known/);
-	assert.ok(waiting.lines.indexOf('Last verdict read: not known.') > -1);
-	assert.ok(waiting.lines.indexOf('Waiting for a time that is not known.') > -1);
-	assert.ok(held.lines.indexOf('Held for a time that is not known.') > -1);
-	assert.ok(bare.lines.indexOf('Last verdict read: not known.') > -1);
+	assert.match(waiting.head, /unknown uplink/);
+	assert.ok(waiting.lines.indexOf('Unknown') > -1);
+	assert.deepEqual(held.lines, []);
+	assert.ok(bare.lines.indexOf('Unknown') > -1);
 });
 
-test('ipv6Notice covers ok, off, each cause of a small MTU and the state that is not known', function() {
+test('ipv6Notice covers ok, off, each cause of a small MTU and unknown', function() {
 	const hy = fresh().hy;
 
 	assert.equal(hy.ipv6Notice({ ipv6: 'ok' }).cls, 'ok');
 	assert.equal(hy.ipv6Notice({ ipv6: 'off' }).cls, 'idle');
 	assert.equal(hy.ipv6Notice({}).cls, 'unknown');
-	assert.match(hy.ipv6Notice({}).text, /not known/);
+	assert.match(hy.ipv6Notice({}).text, /Unknown/);
 	assert.equal(hy.ipv6Notice({ ipv6: 'other' }).cls, 'unknown');
 
 	const slot = hy.ipv6Notice({
@@ -168,72 +163,55 @@ test('ipv6Notice covers ok, off, each cause of a small MTU and the state that is
 	assert.match(slot.text, /1286/);
 
 	const slotBare = hy.ipv6Notice({ ipv6: 'mtu_too_small', ipv6_cause: 'slot' });
-	assert.match(slotBare.text, /not known/);
 	assert.doesNotMatch(slotBare.text, /undefined|NaN/);
 
 	const configured = hy.ipv6Notice({
 		ipv6: 'mtu_too_small', ipv6_cause: 'configured', ipv6_need: 1280, link_mru: 1000
 	});
-	assert.match(configured.text, /configured link MRU 1000/);
+	assert.match(configured.text, /1000/);
 	assert.match(configured.text, /1280/);
 
 	const peer = hy.ipv6Notice({ ipv6: 'mtu_too_small', ipv6_cause: 'peer', device_mtu: 1100 });
-	assert.match(peer.text, /far end/);
+	assert.match(peer.text, /peer/);
 	assert.match(peer.text, /1100/);
 
-	assert.match(hy.ipv6Notice({ ipv6: 'mtu_too_small' }).text, /cause that is not known/);
+	assert.match(hy.ipv6Notice({ ipv6: 'mtu_too_small' }).text, /MTU too small/);
 });
 
-test('pinNotice shows the route pin and tells a missing pin from a link that is not connected', function() {
+test('pinNotice shows the route pin and distinguishes off, missing and unknown', function() {
 	const hy = fresh().hy;
 	const via = hy.pinNotice({ slot: 1, state: 'carrying', pin: { dst: '192.0.2.7', via: '198.51.100.1', dev: 'eth0' } });
 	const onlink = hy.pinNotice({ slot: 1, state: 'carrying', pin: { dst: '2001:db8::7', dev: 'eth0' } });
-	const missing = hy.pinNotice({ slot: 1, state: 'connected' });
-	const idle = hy.pinNotice({ slot: 1, state: 'retrying' });
-
-	assert.equal(via.pinned, true);
-	assert.equal(via.text, '192.0.2.7 via 198.51.100.1 on eth0');
-	assert.equal(onlink.text, '2001:db8::7 directly on eth0');
-	assert.equal(missing.pinned, false);
-	assert.equal(idle.pinned, false);
-	assert.notEqual(missing.text, idle.text);
-});
-
-test('pinNotice tells pinning that is off, a pin that is missing and a setting that is not known apart', function() {
-	const hy = fresh().hy;
 	const link = { slot: 1, state: 'connected' };
 	const off = hy.pinNotice(link, { interface: 'hy', route_pin: false });
 	const on = hy.pinNotice(link, { interface: 'hy', route_pin: true });
 	const unknown = hy.pinNotice(link, { interface: 'hy' });
 
+	assert.equal(via.pinned, true);
+	assert.equal(via.text, '192.0.2.7 via 198.51.100.1 on eth0');
+	assert.equal(onlink.text, '2001:db8::7 on eth0');
 	assert.equal(off.pinned, false);
 	assert.equal(off.missing, false);
-	assert.match(off.text, /off/);
-	assert.match(off.help, /not a fault/);
-
+	assert.equal(off.text, 'Off');
 	assert.equal(on.pinned, false);
 	assert.equal(on.missing, true);
-	assert.match(on.text, /missing/);
-	assert.match(on.help, /did not install one/);
-	assert.match(on.help, /log of the client names the cause/);
-
+	assert.equal(on.text, 'Missing');
 	assert.equal(unknown.pinned, false);
 	assert.equal(unknown.missing, false);
-	assert.match(unknown.help, /did not report the pin setting/);
-
-	assert.equal(new Set([ off.text, on.text, unknown.text ]).size, 3);
-	assert.equal(new Set([ off.help, on.help, unknown.help ]).size, 3);
+	assert.equal(unknown.text, '-');
 
 	assert.equal(hy.pinNotice({ slot: 1, state: 'retrying' }, { interface: 'hy', route_pin: true }).missing, false);
 	assert.equal(hy.pinNotice({ slot: 1, state: 'carrying', pin: { dst: '192.0.2.7', dev: 'eth0' } },
 		{ interface: 'hy', route_pin: false }).pinned, true);
 });
 
-test('connectivity texts keep an unknown value apart from a published state', function() {
+test('connectivity texts use concise labels', function() {
 	const hy = fresh().hy;
 
-	assert.equal(hy.connStateText('full'), 'Internet confirmed');
-	assert.equal(hy.connStateText('unknown'), 'No measurement');
+	assert.equal(hy.connStateText('full'), 'Full');
+	assert.equal(hy.connStateText('unknown'), 'Unknown');
+	assert.equal(hy.connStateText('portal'), 'Portal');
+	assert.equal(hy.connStateText('chinamainland'), 'China only');
 	assert.equal(hy.connStateText(null), hy.NOT_KNOWN);
 	assert.equal(hy.connStateText(undefined), hy.NOT_KNOWN);
 	assert.equal(hy.connStateText(''), hy.NOT_KNOWN);
@@ -245,11 +223,9 @@ test('connectivity texts keep an unknown value apart from a published state', fu
 	assert.equal(hy.connSeverity('portal'), 'busy');
 	assert.equal(hy.connSeverity(null), 'idle');
 
-	assert.match(hy.connReasonText('portal_redirect'), /redirected/);
+	assert.equal(hy.connReasonText('portal_redirect'), 'Portal redirect');
 	assert.match(hy.connReasonText('some_new_token'), /some_new_token/);
 	assert.match(hy.connReasonText(null), /not known/);
-
-	assert.equal(typeof hy.connAdvice('portal'), 'string');
 	assert.equal(hy.connAdvice('full'), null);
 });
 
@@ -281,8 +257,7 @@ test('recheckText covers each answer of the daemon', function() {
 	assert.match(hy.recheckText({ uplink: 'wan', ok: false, reason: 'no_route' }), /no default route/);
 	assert.match(hy.recheckText({ uplink: 'wan', ok: false, reason: 'not_started' }), /no usable probe is configured$/);
 	assert.doesNotMatch(hy.recheckText({ uplink: 'wan', ok: false, reason: 'not_started' }), /for this uplink/);
-	assert.match(hy.connReasonText('no_probe'), /no usable probe or no uplink is configured/);
-	assert.doesNotMatch(hy.connReasonText('no_probe'), /for this uplink/);
+	assert.equal(hy.connReasonText('no_probe'), 'No probe');
 	assert.match(hy.recheckText({ uplink: 'wan', ok: false, reason: 'other' }), /"other"/);
 	assert.match(hy.recheckText({ uplink: 'wan', ok: false }), /no reason/);
 });
@@ -805,9 +780,9 @@ test('staleText names the time of the last good answer, or says that there was n
 	const hy = fresh().hy;
 	const at = Date.UTC(2026, 0, 1, 12, 0, 0);
 
-	assert.match(hy.staleText({ kind: 'timeout', text: 'No answer.' }, at), /last good answer/);
+	assert.match(hy.staleText({ kind: 'timeout', text: 'No answer.' }, at), /last good:/);
 	assert.ok(hy.staleText({ kind: 'timeout', text: 'No answer.' }, at).indexOf(hy.clock(at)) > -1);
-	assert.match(hy.staleText({ kind: 'timeout', text: 'No answer.' }, null), /No answer has been received yet/);
+	assert.equal(hy.staleText({ kind: 'timeout', text: 'No answer.' }, null), 'No answer.');
 });
 
 test('problems names the servers that do not carry', function() {
@@ -840,7 +815,7 @@ test('problems gives no count and no slot number that the router did not report'
 	assert.equal(counted.length, 1);
 	assert.match(counted[0], /the other 2 servers stay idle/);
 
-	assert.deepEqual(nameless, [ 'server not known is not connected', 'server 2 is not connected' ]);
+	assert.deepEqual(nameless, [ 'server - is not connected', 'server 2 is not connected' ]);
 });
 
 test('problems takes the IPv6 sentence from the status document alone', function() {
@@ -857,6 +832,6 @@ test('problems takes the IPv6 sentence from the status document alone', function
 
 	assert.equal(small.length, 1);
 	assert.equal(small[0], hy.ipv6Notice({ ipv6: 'mtu_too_small', ipv6_cause: 'configured', link_mru: 1000, ipv6_need: 1280 }).text);
-	assert.match(small[0], /^IPv6: off for this bring-up/);
+	assert.match(small[0], /^IPv6: MTU too small/);
 	assert.deepEqual(fine, []);
 });

@@ -52,16 +52,13 @@ test('every member of the shared module that a page uses exists', function() {
 	});
 });
 
-test('the ACL grants reading in a read entry and the re-check in a write entry of its own', function() {
+test('the ACL grants read-only hysteria status and connectivity list', function() {
 	const acl = JSON.parse(harness.read('root/usr/share/rpcd/acl.d/luci-proto-hysteria.json'));
 	const status = acl['luci-proto-hysteria-status'];
-	const recheck = acl['luci-proto-hysteria-recheck'];
 
 	assert.deepEqual(status.read.ubus.hysteria, [ 'status', 'interfaces' ]);
-	assert.deepEqual(status.read.ubus.connectivity, [ 'list', 'status' ]);
+	assert.deepEqual(status.read.ubus.connectivity, [ 'list' ]);
 	assert.equal(status.write, undefined);
-	assert.deepEqual(recheck.write.ubus.connectivity, [ 'recheck' ]);
-	assert.equal(recheck.read, undefined);
 });
 
 test('the menu does not make the pages depend on the re-check grant', function() {

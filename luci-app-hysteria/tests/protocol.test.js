@@ -89,14 +89,13 @@ test('the dial gate selector lists any uplink, off, the measured uplinks and the
 	assert.equal(value, undefined);
 	assert.deepEqual(o.keylist, [ '', '0', 'wan', 'wwan', 'lan' ]);
 	assert.deepEqual(o.vallist, [
-		'any uplink',
-		'off: dial without waiting',
-		'wan (uplink that connectivityd measures)',
-		'wwan (uplink that connectivityd measures)',
-		'lan (interface that connectivityd does not measure now)'
+		'Any uplink',
+		'Off',
+		'wan (uplink)',
+		'wwan (uplink)',
+		'lan (interface)'
 	]);
-	assert.match(o.description, /^This interface dials only after/);
-	assert.doesNotMatch(o.description, /<strong>/);
+	assert.equal(o.description, '');
 	assert.equal(f.s.calls.length, 1);
 	assert.equal(f.s.calls[0].object, 'connectivity');
 	assert.equal(f.s.calls[0].method, 'list');
@@ -104,17 +103,17 @@ test('the dial gate selector lists any uplink, off, the measured uplinks and the
 
 test('the dial gate selector keeps the value the interface has now and says what it means', async function() {
 	const cases = [
-		{ value: '1', label: 'any uplink (written as "1")' },
-		{ value: 'yes', label: 'any uplink (written as "yes")' },
-		{ value: 'on', label: 'any uplink (written as "on")' },
-		{ value: 'true', label: 'any uplink (written as "true")' },
-		{ value: 'auto', label: 'any uplink (written as "auto")' },
-		{ value: 'no', label: 'off: dial without waiting (written as "no")' },
-		{ value: 'off', label: 'off: dial without waiting (written as "off")' },
-		{ value: 'false', label: 'off: dial without waiting (written as "false")' },
-		{ value: 'disabled', label: 'off: dial without waiting (written as "disabled")' },
-		{ value: 'ghost', label: 'ghost (set now; no uplink or interface of this name is known)' },
-		{ value: 'bad name', label: 'bad name (set now; not a name an uplink can have, so the gate is off)' }
+		{ value: '1', label: 'Any uplink ("1")' },
+		{ value: 'yes', label: 'Any uplink ("yes")' },
+		{ value: 'on', label: 'Any uplink ("on")' },
+		{ value: 'true', label: 'Any uplink ("true")' },
+		{ value: 'auto', label: 'Any uplink ("auto")' },
+		{ value: 'no', label: 'Off ("no")' },
+		{ value: 'off', label: 'Off ("off")' },
+		{ value: 'false', label: 'Off ("false")' },
+		{ value: 'disabled', label: 'Off ("disabled")' },
+		{ value: 'ghost', label: 'ghost (unknown)' },
+		{ value: 'bad name', label: 'bad name (invalid)' }
 	];
 	let i, f, o;
 
@@ -138,12 +137,12 @@ test('the dial gate selector keeps the value the interface has now and says what
 
 test('the dial gate selector says why the uplinks are not known and still lists the interfaces', async function() {
 	const cases = [
-		{ answer: function() { return 4; }, says: /connectivityd does not answer on this router now/ },
-		{ answer: function() { return 6; }, says: /This login may not read the uplinks of connectivityd/ },
-		{ answer: function() { return 7; }, says: /connectivityd did not answer in time/ },
-		{ answer: function() { return 9; }, says: /The uplinks of connectivityd could not be read/ },
-		{ answer: function() { return { schema: 2 }; }, says: /The uplinks of connectivityd could not be read/ },
-		{ answer: function() { throw new Error('XHR request aborted by browser'); }, says: /The uplinks of connectivityd could not be read/ }
+		{ answer: function() { return 4; }, says: /connectivityd unavailable/ },
+		{ answer: function() { return 6; }, says: /connectivityd access denied/ },
+		{ answer: function() { return 7; }, says: /connectivityd timed out/ },
+		{ answer: function() { return 9; }, says: /connectivityd error/ },
+		{ answer: function() { return { schema: 2 }; }, says: /connectivityd error/ },
+		{ answer: function() { throw new Error('XHR request aborted by browser'); }, says: /connectivityd error/ }
 	];
 	let i, f, o;
 
@@ -154,9 +153,7 @@ test('the dial gate selector says why the uplinks are not known and still lists 
 		assert.equal(await harness.formValue(o, 'hy'), 'wan', 'case ' + i);
 		assert.deepEqual(o.keylist, [ '', '0', 'lan', 'wan', 'wwan' ], 'case ' + i);
 		assert.deepEqual(o.vallist.slice(2), [ 'lan (interface)', 'wan (interface)', 'wwan (interface)' ], 'case ' + i);
-		assert.match(o.description, /^This interface dials only after/, 'case ' + i);
 		assert.match(o.description, cases[i].says, 'case ' + i);
-		assert.match(o.description, /so the list holds the interfaces of the network configuration only/, 'case ' + i);
 	}
 });
 

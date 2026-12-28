@@ -86,12 +86,12 @@ test('emptyLines has a different text for each state of an interface', function(
 	const quiet = a.emptyLines({ interface: 'hy', up: true, state: 'up', links: [ { slot: 1, state: 'carrying' } ] });
 	const first = [ gone, waiting, held, down, unknown, idle, quiet ].map(function(lines) { return lines[0]; });
 
-	assert.match(gone[0], /no longer reports/);
-	assert.match(waiting[0], /^Waiting to dial/);
-	assert.match(held[0], /^Held down by the dial gate/);
-	assert.match(down[0], /is down/);
-	assert.match(unknown[0], /without a state/);
-	assert.match(idle[0], /no server link is connected/);
-	assert.match(quiet[0], /No per-server measurements/);
+	assert.match(gone[0], /Interface removed/);
+	assert.match(waiting[0], /^Waiting —/);
+	assert.match(held[0], /^Held —/);
+	assert.match(down[0], /PPP session not established/);
+	assert.match(unknown[0], /State unknown/);
+	assert.match(idle[0], /No connected links/);
+	assert.match(quiet[0], /No measurements yet/);
 	assert.equal(new Set(first).size, first.length);
 });

@@ -577,24 +577,13 @@ function pin_off_value(section_id) {
 	return (PIN_OFF.indexOf(v) > -1) ? '1' : v;
 }
 
-var GATE_HELP = _('This interface dials only after the WAN it is carried over has been confirmed to reach the internet. The <code>connectivityd</code> package confirms it; until it reports that WAN working — not behind a captive portal, not merely reachable — this interface waits. <em>any uplink</em> is the default and follows all WANs together, which is what a router with a single WAN wants. On a router with more than one WAN, select the WAN that carries this tunnel, or the tunnel can wait because of the other WAN. <em>off</em> dials without waiting; the interface also dials without waiting when <code>connectivityd</code> is removed, disabled, not running or not able to measure. An interface that is waiting reads a change in about 15 seconds; an interface that is up reads it the next time it connects. Status → Hysteria 2 Links shows what a waiting interface waits for.');
-
 var GATE_NOTES = {
-	absent: _('<strong>connectivityd does not answer on this router now</strong>, so the list holds the interfaces of the network configuration only.'),
-	denied: _('<strong>This login may not read the uplinks of connectivityd</strong>, so the list holds the interfaces of the network configuration only.'),
-	timeout: _('<strong>connectivityd did not answer in time</strong>, so the list holds the interfaces of the network configuration only.'),
-	failed: _('<strong>The uplinks of connectivityd could not be read</strong>, so the list holds the interfaces of the network configuration only.')
+	absent: _('connectivityd unavailable'),
+	denied: _('connectivityd access denied'),
+	timeout: _('connectivityd timed out'),
+	failed: _('connectivityd error')
 };
 
-/**
- * Fills the choices of the dial gate selector: any uplink, off, the uplinks
- * that connectivityd measures, the other interfaces of the network
- * configuration, and the value the interface has now when it is none of these.
- *
- * @param {Object} o The form option; its keylist, vallist and description are replaced.
- * @param {string} section_id Name of the interface section.
- * @param {ConnNamesReply} reply The uplink names of connectivityd, or why they are not known.
- */
 function gate_choices(o, section_id, reply) {
 	var current = uci.get('network', section_id, 'connectivity_gate'),
 	    measured = reply.ok ? reply.names.filter(function(n) { return GATE_NAME.test(n); }).sort() : [],
@@ -611,35 +600,33 @@ function gate_choices(o, section_id, reply) {
 	o.keylist = [];
 	o.vallist = [];
 
-	o.value('', _('any uplink'));
-	o.value('0', _('off: dial without waiting'));
+	o.value('', _('Any uplink'));
+	o.value('0', _('Off'));
 
 	measured.forEach(function(n) {
 		if (n != section_id)
-			o.value(n, _('%s (uplink that connectivityd measures)').format(n));
+			o.value(n, _('%s (uplink)').format(n));
 	});
 
 	configured.sort().forEach(function(n) {
-		o.value(n, reply.ok
-			? _('%s (interface that connectivityd does not measure now)').format(n)
-			: _('%s (interface)').format(n));
+		o.value(n, _('%s (interface)').format(n));
 	});
 
 	if (typeof current == 'string' && current != '' && o.keylist.indexOf(current) < 0) {
 		if (GATE_ANY.indexOf(current) > -1)
-			o.value(current, _('any uplink (written as "%s")').format(current));
+			o.value(current, _('Any uplink ("%s")').format(current));
 		else if (GATE_OFF.indexOf(current) > -1)
-			o.value(current, _('off: dial without waiting (written as "%s")').format(current));
+			o.value(current, _('Off ("%s")').format(current));
 		else if (GATE_NAME.test(current))
-			o.value(current, _('%s (set now; no uplink or interface of this name is known)').format(current));
+			o.value(current, _('%s (unknown)').format(current));
 		else
-			o.value(current, _('%s (set now; not a name an uplink can have, so the gate is off)').format(current));
+			o.value(current, _('%s (invalid)').format(current));
 	}
 
 	if (reply.ok)
-		o.description = GATE_HELP;
+		o.description = '';
 	else
-		o.description = GATE_HELP + ' ' + (GATE_NOTES.hasOwnProperty(reply.fault.kind) ? GATE_NOTES[reply.fault.kind] : GATE_NOTES.failed);
+		o.description = GATE_NOTES.hasOwnProperty(reply.fault.kind) ? GATE_NOTES[reply.fault.kind] : GATE_NOTES.failed;
 }
 
 return network.registerProtocol('hysteria', {
@@ -801,59 +788,42 @@ return network.registerProtocol('hysteria', {
 	renderFormOptions: function(s) {
 		var o;
 
-		/* --- the Hysteria 2 connection --- */
-
-		o = s.taboption('general', form.Value, 'server', _('Server address'),
-			_('Hysteria 2 server, as <code>host:port</code>. The port defaults to 443 when it is left off. This is the access concentrator the PPP session is carried to. It may not repeat one of the additional servers below; their description says why, and how to configure a deliberate repeat.'));
+		o = s.taboption('general', form.Value, 'server', _('Server address'));
 		o.rmempty = false;
 		o.placeholder = 'example.com:443';
 		o.validate = validate_unique_servers;
 		o.onchange = revalidate_servers('extra_server');
 
-		/* One interface, several access concentrators, bundled by Multilink PPP at
-		 * the LNS. Each entry is one more PPP link carrying the same account.
-		 *
-		 * There is no ordering significance. The server above is simply the one
-		 * configured first: the handler pools every address and each link claims
-		 * whichever is free, so losing any one of them costs that link's share and
-		 * nothing more. */
-		o = s.taboption('general', form.DynamicList, 'extra_server', _('Additional servers (Multilink PPP)'),
-			_('Further Hysteria 2 servers, one PPP link each, bundled with the server above into a single connection. All links carry the same account and must reach the same LNS, and the LNS has to support Multilink PPP over L2TP. Leave empty for an ordinary single-server link. No address here may repeat another, or the server above: <code>example.com</code>, <code>example.com:443</code> and <code>EXAMPLE.COM</code> all name the same one. A repeat is refused rather than removed, so nothing you typed disappears. Two links to one concentrator is a legitimate bundle and the protocol dials this list exactly as configured — set that up from the command line with <code>uci add_list network.&lt;interface&gt;.extra_server=example.com:443</code>, and this page will leave it in place.'));
+		o = s.taboption('general', form.DynamicList, 'extra_server', _('Additional servers (Multilink PPP)'));
 		o.placeholder = 'example2.com:443';
 		o.validate = validate_unique_servers;
 		o.onchange = revalidate_servers('server');
 
-		o = s.taboption('general', form.Flag, 'dns_discovery', _('Use DNS service discovery'),
-			_('Resolve all <code>A</code> and <code>AAAA</code> records of configured server domain names at connect and reconnect time, bundling every healthy discovered server up to 16 links.'));
+		o = s.taboption('general', form.Flag, 'dns_discovery', _('Use DNS service discovery'));
 		o.default = o.disabled;
 
-		o = s.taboption('general', form.Value, 'dns_server', _('Service discovery DNS server override'),
-			_('Optional DNS server used <strong>only</strong> to resolve Hysteria server domain names during service discovery above; system and tunnel DNS are untouched. Accepts an IP address with optional port (<code>8.8.8.8</code>, <code>127.0.0.1:5335</code>, <code>[2606:4700:4700::1111]:53</code>), <code>udp://IP[:port]</code>, <code>tcp://IP[:port]</code>, <code>tls://host[:port]</code>, or <code>https://host[:port][/path]</code>. Leave empty to use the router\'s system resolver.'));
+		o = s.taboption('general', form.Value, 'dns_server', _('Service discovery DNS server'));
 		o.placeholder = '8.8.8.8 or https://1.1.1.1/dns-query';
 		o.depends('dns_discovery', '1');
 		o.validate = validate_dns_server;
 
-		o = s.taboption('general', form.Flag, 'port_hop_enabled', _('Enable port hopping'),
-			_('Hop across a UDP port range uniformly on every configured and DNS-discovered server, replacing any individual port specified on a server address.'));
+		o = s.taboption('general', form.Flag, 'port_hop_enabled', _('Enable port hopping'));
 		o.default = o.disabled;
 		o.onchange = revalidate_servers([ 'server', 'extra_server', 'port_hop_range' ]);
 
-		o = s.taboption('general', form.Value, 'port_hop_range', _('Port hop range'),
-			_('UDP port range or comma-separated ports/ranges applied equally to all servers (for example, <code>20000-50000</code> or <code>443,20000-30000</code>). Replaces every server\'s port.'));
+		o = s.taboption('general', form.Value, 'port_hop_range', _('Port hop range'));
 		o.placeholder = '20000-50000';
 		o.rmempty = false;
 		o.depends('port_hop_enabled', '1');
 		o.validate = validate_port_hop_range;
 		o.onchange = revalidate_servers([ 'server', 'extra_server' ]);
 
-		o = s.taboption('general', form.Value, 'hop_interval', _('Port hop interval'),
-			_('How often each link hops to a new UDP port: a single duration of at least <code>5s</code> (for example, <code>30s</code>) or a randomized range (for example, <code>10s-30s</code>). Leave empty for <code>30s</code>.'));
+		o = s.taboption('general', form.Value, 'hop_interval', _('Port hop interval'));
 		o.placeholder = '10s-30s';
 		o.depends('port_hop_enabled', '1');
 		o.validate = validate_hop_interval;
 
-		o = s.taboption('general', form.ListValue, 'transport', _('Transport'),
-			_('Underlying wire transport for Hysteria 2 QUIC datagrams. <em>Dual (UDP + Fake-TCP)</em> dials every server over both native UDP and raw-socket Fake-TCP into one Multilink PPP bundle so line-wide UDP cuts and per-address TCP blocks do not interrupt the tunnel.'));
+		o = s.taboption('general', form.ListValue, 'transport', _('Transport'));
 		o.value('udp', _('UDP only'));
 		o.value('dual', _('Dual (UDP + Fake-TCP)'));
 		o.value('faketcp', _('Fake-TCP only'));
@@ -869,21 +839,18 @@ return network.registerProtocol('hysteria', {
 			return v;
 		};
 
-		o = s.taboption('general', form.Value, 'faketcp_port', _('Fake-TCP port override'),
-			_('Optional single TCP port for Fake-TCP links (for example, <code>443</code>). Leave empty to follow each server\'s port or the configured port-hopping range.'));
+		o = s.taboption('general', form.Value, 'faketcp_port', _('Fake-TCP port override'));
 		o.placeholder = '443';
 		o.datatype = 'port';
 		o.depends('transport', 'dual');
 		o.depends('transport', 'faketcp');
 
-		o = s.taboption('general', form.Value, 'faketcp_sni', _('Fake-TCP TLS SNI'),
-			_('Optional domain name presented in a synthetic TLS 1.3 handshake before Fake-TCP data begins (for example, <code>www.bing.com</code>). Leave empty for plain raw Fake-TCP.'));
+		o = s.taboption('general', form.Value, 'faketcp_sni', _('Fake-TCP TLS SNI'));
 		o.placeholder = 'www.bing.com';
 		o.depends('transport', 'dual');
 		o.depends('transport', 'faketcp');
 
-		o = s.taboption('advanced', form.Value, 'faketcp_secret', _('Fake-TCP secret'),
-			_('Optional base64 pre-shared key authenticating the Fake-TCP Fake-SNI handshake. <strong>Normally leave this empty</strong>: it is derived automatically from the camouflage secret or Hysteria 2 authentication credential, matching the server.'));
+		o = s.taboption('advanced', form.Value, 'faketcp_secret', _('Fake-TCP secret'));
 		o.password = true;
 		o.depends('transport', 'dual');
 		o.depends('transport', 'faketcp');
@@ -891,95 +858,49 @@ return network.registerProtocol('hysteria', {
 			if (value == null || value === '')
 				return true;
 			if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value))
-				return _('Not base64. Leave this field empty to derive the key automatically.');
+				return _('Invalid base64');
 			return true;
 		};
 
-		/* Shared by every link, and that is not merely a simplification. The
-		 * concentrator chooses an LNS by hashing this identity, which is what makes
-		 * two independent concentrators pick the same one; two identities can hash
-		 * apart, and links that land on different LNS cannot be bundled by either. */
-		o = s.taboption('general', form.Value, 'auth', _('Hysteria authentication'),
-			_('Password or token expected by the Hysteria 2 server. This is not your broadband account. With additional servers it must be the same on all of them: the server picks an LNS from this identity, and links that reach different LNS cannot be bundled.'));
+		o = s.taboption('general', form.Value, 'auth', _('Hysteria authentication'));
 		o.password = true;
 
-		/* --- the PPP account, which a different machine checks --- */
-
-		/* These are verified by the LNS at the far end of the tunnel, not by the
-		 * Hysteria server, and they are a different secret from the one above.
-		 * Without them the link comes up and is then dropped by the LNS. */
-		s.taboption('general', form.Value, 'username', _('PAP/CHAP username'),
-			_('Broadband account name, as issued by the network operator.'));
+		s.taboption('general', form.Value, 'username', _('PAP/CHAP username'));
 
 		o = s.taboption('general', form.Value, 'password', _('PAP/CHAP password'));
 		o.password = true;
 
-		/* --- TLS, only the two settings a bring-up usually needs --- */
+		o = s.taboption('general', form.Value, 'sni', _('TLS SNI'));
 
-		o = s.taboption('general', form.Value, 'sni', _('TLS SNI'),
-			_('Server name to present during the TLS handshake. Defaults to the server host.'));
-
-		o = s.taboption('general', form.Flag, 'insecure', _('Skip certificate verification'),
-			_('Disables TLS verification entirely. Useful while bringing a link up; prefer a proper certificate afterwards.'));
+		o = s.taboption('general', form.Flag, 'insecure', _('Skip certificate verification'));
 		o.default = o.disabled;
 
-		/* Pinning is what lets a self-signed certificate be trusted, and with
-		 * camouflage below it is what removes the need for an ACME certificate on
-		 * the concentrator at all. Prefer it over "Skip certificate verification":
-		 * camouflage proves the CLIENT to the server, never the server to the
-		 * client, so without a pin there is nothing authenticating the far end. */
-		o = s.taboption('general', form.Value, 'pin_sha256', _('Certificate fingerprint'),
-			_('SHA-256 fingerprint of the server certificate, as <code>xx:xx:...</code>. Lets a self-signed certificate be trusted without a public CA, which is what makes ACME unnecessary on the concentrator. Leave empty to use normal CA verification.'));
+		o = s.taboption('general', form.Value, 'pin_sha256', _('Certificate fingerprint'));
+		o.placeholder = 'xx:xx:...';
 
-		o = s.taboption('general', form.Value, 'bandwidth_down', _('Download bandwidth per link'),
-			_('Optional per-link download rate for Hysteria 2 Brutal pacing (for example, <code>10 mbps</code> or <code>25 mbps</code>); across a Multilink PPP bundle, aggregate capacity scales with the number of carrying links. Leave empty (or enter <code>0</code> or <code>bbr</code>) to use BBR congestion control.'));
+		o = s.taboption('general', form.Value, 'bandwidth_down', _('Download bandwidth per link'));
 		o.placeholder = 'bbr';
 		o.validate = validate_bandwidth;
 
-		o = s.taboption('general', form.Value, 'bandwidth_up', _('Upload bandwidth per link'),
-			_('Optional per-link upload rate for Hysteria 2 Brutal pacing (for example, <code>5 mbps</code>). Leave empty (or enter <code>0</code> or <code>bbr</code>) to use BBR congestion control.'));
+		o = s.taboption('general', form.Value, 'bandwidth_up', _('Upload bandwidth per link'));
 		o.placeholder = 'bbr';
 		o.validate = validate_bandwidth;
 
-		/* --- advanced: camouflage --- */
-
-		/* Camouflage is a filter in front of QUIC, not a TLS setting. The client
-		 * carries an HMAC of a shared secret inside the QUIC connection ID, and a
-		 * packet that does not carry a valid one is relayed to a real server
-		 * instead -- so a prober never reaches the TLS handshake and never sees a
-		 * certificate to attribute. That, not the certificate itself, is why a
-		 * self-signed one becomes viable.
-		 *
-		 * Every link of a bundle uses the same secret, like every other Hysteria
-		 * setting here: the links differ only in which concentrator they cross. */
-		o = s.taboption('advanced', form.Flag, 'camouflage_enabled', _('Enable camouflage'),
-			_('Identify this client to the concentrator before the QUIC handshake begins, so that traffic which cannot do so is relayed to a decoy server and the concentrator never answers a probe. Both settings below are optional overrides: on their own defaults this needs nothing but the credential and server address already configured, and it works unchanged across a multilink bundle.'));
+		o = s.taboption('advanced', form.Flag, 'camouflage_enabled', _('Enable camouflage'));
 		o.default = o.disabled;
 
-		o = s.taboption('advanced', form.Value, 'camouflage_secret', _('Camouflage secret'),
-			_('Shared secret that identifies real clients before the QUIC handshake begins. Traffic without it is relayed to a decoy server, so the concentrator does not answer probes at all. <strong>Normally leave this empty</strong>: the secret is then computed from the Hysteria2 credential above, exactly as the server computes it, and there is one credential to keep in step instead of two. Do not paste the credential here — this field is a separate base64 key, and filling it in overrides the computation. Only do that if the server carries the same key under its own <code>camouflage.secrets</code>.'));
+		o = s.taboption('advanced', form.Value, 'camouflage_secret', _('Camouflage secret'));
 		o.password = true;
 		o.depends({ camouflage_enabled: '1' });
-
-		/* The credential belongs in "Hysteria authentication", and pasting it here
-		 * instead is the natural misreading of "derived from the credential". It
-		 * fails late and invisibly -- the server relays the link away exactly like
-		 * a probe -- so catch the shape of the value at the point of entry. */
 		o.validate = function (section_id, value) {
 			if (value == null || value === '')
 				return true;
 			if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value))
-				return _('Not base64. To use your Hysteria2 credential, leave this field empty — it is derived automatically. Do not paste the credential here.');
+				return _('Invalid base64');
 			return true;
 		};
 
-		/* A token is minted against one concentrator's address, and a bundle
-		 * crosses several. The client resolves the address from the server its own
-		 * link dials, which is the only setting that differs between links -- so
-		 * this override is single-server only, and the proto handler refuses it
-		 * alongside additional servers rather than let all but one link fail. */
-		o = s.taboption('advanced', form.Value, 'camouflage_server_ip', _('Camouflage server IP'),
-			_('The concentrator\'s own public address, as an IP rather than a name. <strong>Normally leave this empty</strong>: it is taken from the server address this link dials, which is what lets one configuration cover a bundle whose links each cross a different concentrator. Fill it in only for a single-server link whose address resolves to something the concentrator does not know itself as — split-horizon DNS, or a load balancer in front. It cannot be used together with additional servers or DNS service discovery.'));
+		o = s.taboption('advanced', form.Value, 'camouflage_server_ip', _('Camouflage server IP'));
 		o.datatype = 'ipaddr';
 		o.depends({ camouflage_enabled: '1' });
 		o.validate = function(section_id, value) {
@@ -990,11 +911,8 @@ return network.registerProtocol('hysteria', {
 			return true;
 		};
 
-		/* --- advanced: the PPP link itself --- */
-
 		if (L.hasSystemFeature('ipv6')) {
-			o = s.taboption('advanced', form.ListValue, 'ppp_ipv6', _('Obtain IPv6 address'),
-				_('Enable IPv6 negotiation on the PPP link. Required if the operator provisions IPv6.'));
+			o = s.taboption('advanced', form.ListValue, 'ppp_ipv6', _('Obtain IPv6 address'));
 			o.ucioption = 'ipv6';
 			o.value('auto', _('Automatic'));
 			o.value('0', _('Disabled'));
@@ -1002,20 +920,10 @@ return network.registerProtocol('hysteria', {
 			o.default = 'auto';
 		}
 
-		/* luci-mod-network renders this control itself, but only for protocols on
-		 * a hardcoded list in has_peerdns() -- ours is not on it, and neither is
-		 * l2tp, so this is an upstream wart rather than something we did wrong.
-		 * The option works regardless: netifd fills the interface blob from
-		 * interface_attr_list before the protocol's own parameters, so peerdns
-		 * reaches ppp.sh whatever the protocol is. Without a control here there is
-		 * no way to stop the operator's DNS servers being used, and the "Use
-		 * custom DNS servers" field is silently overridden. */
-		o = s.taboption('advanced', form.Flag, 'peerdns', _('Use DNS servers advertised by peer'),
-			_('If unchecked, the DNS servers advertised by the operator are ignored.'));
+		o = s.taboption('advanced', form.Flag, 'peerdns', _('Use DNS servers advertised by peer'));
 		o.default = o.enabled;
 
-		o = s.taboption('advanced', form.Value, '_keepalive_failure', _('LCP echo failure threshold'),
-			_('Presume the link dead after this many unanswered LCP echoes, use 0 to ignore failures. This is the only thing that notices a link which is up but no longer passing traffic.'));
+		o = s.taboption('advanced', form.Value, '_keepalive_failure', _('LCP echo failure threshold'));
 		o.placeholder = '5';
 		o.datatype    = 'uinteger';
 		o.write       = write_keepalive;
@@ -1028,8 +936,7 @@ return network.registerProtocol('hysteria', {
 			}
 		};
 
-		o = s.taboption('advanced', form.Value, '_keepalive_interval', _('LCP echo interval'),
-			_('Send LCP echo requests at this interval in seconds, only effective together with the failure threshold.'));
+		o = s.taboption('advanced', form.Value, '_keepalive_interval', _('LCP echo interval'));
 		o.placeholder = '1';
 		o.datatype    = 'and(uinteger,min(1))';
 		o.write       = write_keepalive;
@@ -1042,12 +949,11 @@ return network.registerProtocol('hysteria', {
 			}
 		};
 
-		o = s.taboption('advanced', form.Value, 'mtu', _('Override MTU'),
-			_('Leave empty for 1390, the largest packet a QUIC datagram can carry once the margin left by path discovery, the framing QUIC reserves on every packet, and the PPP header are accounted for. Raise it only if you know the path allows it. This is the ceiling for one link: with additional servers the interface itself reports 6 bytes less, which is what the multilink header costs.'));
+		o = s.taboption('advanced', form.Value, 'mtu', _('Override MTU'));
 		o.placeholder = '1390';
 		o.datatype = 'range(576,1500)';
 
-		o = s.taboption('advanced', form.ListValue, 'connectivity_gate', _('Wait for a working uplink on'), GATE_HELP);
+		o = s.taboption('advanced', form.ListValue, 'connectivity_gate', _('Connectivity dial gate'));
 		o.load = function(section_id) {
 			var self = this;
 
@@ -1057,46 +963,33 @@ return network.registerProtocol('hysteria', {
 			});
 		};
 
-		o = s.taboption('advanced', form.Flag, 'nohostroute', _('Do not pin server routes'),
-			_('When this box is empty, which is the default, each link installs a host route to the server address it dialled, through the next hop the native WAN would have used, so that the router\'s own packets to the server are never handed to the tunnel carrying them. Tick this box only if something else on the router manages those routes — with no pin, the link drops as soon as the tunnel\'s own default route beats the WAN\'s, and what an operator sees is a link that flaps for no stated reason. A change applies the next time the interface connects: use Restart on the interface to apply it now. Status → Hysteria 2 Links shows the pin of each link.'));
+		o = s.taboption('advanced', form.Flag, 'nohostroute', _('Do not pin server routes'));
 		o.default = o.disabled;
 		o.cfgvalue = pin_off_value;
 
-		/* --- advanced: multilink, only meaningful once a second server exists --- */
-
-		o = s.taboption('advanced', form.ListValue, 'multilink', _('Multilink PPP'),
-			_('Whether the additional servers above are bundled into one connection. <em>Automatic</em> bundles whenever more than one server is configured. <em>Disabled</em> keeps them in the configuration without using them, which is how one concentrator is tested at a time.'));
+		o = s.taboption('advanced', form.ListValue, 'multilink', _('Multilink PPP'));
 		o.value('auto', _('Automatic'));
 		o.value('1', _('Always'));
 		o.value('0', _('Disabled'));
 		o.default = 'auto';
 
-		o = s.taboption('advanced', form.Value, 'max_links', _('Maximum links'),
-			_('Maximum number of concurrent links in this bundle (1–16). Leave empty (or enter <code>auto</code>) to size automatically from the router\'s RAM so Dual transport does not exhaust memory on smaller routers.'));
+		o = s.taboption('advanced', form.Value, 'max_links', _('Maximum links'));
 		o.placeholder = 'auto';
 		o.depends('multilink', 'auto');
 		o.depends('multilink', '1');
 		o.validate = validate_max_links;
 
-		/* Both of these have defaults derived from the interface name and the PPP
-		 * account, which is what an operator wants unless the LNS has an opinion.
-		 * They are here because when the LNS does have one, there is no other way
-		 * to satisfy it, and the failure it produces -- two single-link bundles
-		 * instead of one bundle of two -- looks exactly like success. */
-		o = s.taboption('advanced', form.Value, 'endpoint', _('Endpoint discriminator'),
-			_('Identifies this router to the LNS, which uses it together with the PPP username to decide which links belong to one bundle. Every link sends the same value. Leave empty to derive one from the interface and account; set it as <code>local:</code> followed by hex digits if the operator requires a particular value.'));
+		o = s.taboption('advanced', form.Value, 'endpoint', _('Endpoint discriminator'));
 		o.placeholder = 'local:0011223344556677';
 		o.depends('multilink', 'auto');
 		o.depends('multilink', '1');
 
-		o = s.taboption('advanced', form.Value, 'bundle', _('Local bundle name'),
-			_('Keeps this interface\'s links separate from any other multilink connection on the same router. It is never sent to the LNS. Leave empty to derive one from the interface name.'));
+		o = s.taboption('advanced', form.Value, 'bundle', _('Local bundle name'));
 		o.placeholder = 'hysteria-wan';
 		o.depends('multilink', 'auto');
 		o.depends('multilink', '1');
 
-		o = s.taboption('advanced', form.Value, 'config_file', _('Custom configuration file'),
-			_('Use this YAML file verbatim instead of generating one, for anything this page does not cover. It must set <code>ppp.mode: nospawn</code>, otherwise the client spawns its own pppd and the interface will not come up. When set, every setting above except the PPP account is ignored, and it cannot be combined with additional servers or DNS service discovery: the file names one server, and the other links have nowhere to take their address from.'));
+		o = s.taboption('advanced', form.Value, 'config_file', _('Custom configuration file'));
 		o.datatype = 'file';
 		o.validate = function(section_id, value) {
 			var tr;

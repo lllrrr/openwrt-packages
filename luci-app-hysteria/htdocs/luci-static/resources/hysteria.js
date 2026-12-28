@@ -228,12 +228,8 @@ var REASONS = {
 	 * for a captive portal: a portal is one of the several ways an uplink is not
 	 * confirmed working, and the interface waits on it exactly as it waits on the
 	 * others. */
-	CONNECTIVITY_WAIT: _('Waiting: nothing has confirmed yet that the uplink this link is built on can reach the internet. It will dial as soon as that is confirmed. Status → Hysteria 2 Links shows what it waits for. To dial without this check, set "Wait for a working uplink on" to "off" in the Advanced Settings of this interface.'),
-
-	/* Not a failure of the link: the interface carries IPv4. netifd shows this
-	 * code only while the interface comes up. While the interface is up, the
-	 * IPv6 state is in the status document (ipv6, ipv6_cause, ipv6_need). */
-	IPV6_MTU_TOO_SMALL: _('IPv6 is off on this interface: the MTU is below the 1280 that IPv6 needs. IPv4 works. Status → Hysteria 2 Links shows which figure is too small.'),
+	CONNECTIVITY_WAIT: _('Waiting for uplink connectivity'),
+	IPV6_MTU_TOO_SMALL: _('IPv6 disabled: MTU below 1280'),
 
 	LINK_DOWN: _('The connection to the Hysteria 2 server was lost'),
 	LINK_DEGRADED: _('The download path of this server failed its health check or collapsed relative to the bundle; the server is temporarily quarantined'),
@@ -296,21 +292,13 @@ var STATES = {
 	carrying: _('In bundle'),
 	connected: _('Connected'),
 	dialling: _('Connecting'),
-	refused: _('Refused by bundle'),
+	refused: _('Refused'),
 	retrying: _('Retrying'),
 	blocked: _('Stopped'),
 	idle: _('Idle')
 };
 
-/* "connected" alone, where there is a bundle for the link to be in.
- *
- * The collector emits one state for two situations that a reader has no way to
- * tell apart from the word: a single-server interface, where a working transport
- * is the entire story, and a member of a formed bundle whose join was never
- * confirmed, where it is half of it. Kept out of STATES above rather than folded
- * into it, because the single-server case must keep reading as the plain success
- * it is. */
-var CONNECTED_IN_BUNDLE = _('Connected, join unconfirmed');
+var CONNECTED_IN_BUNDLE = _('Unconfirmed');
 
 /* Which of the three colours a state gets. Kept apart from the label because the
  * status page and the compact line want the same judgement in different forms. */
@@ -430,7 +418,7 @@ function index(list) {
  * before that. */
 var CALL_LIMIT_MS = 10000;
 
-var NOT_KNOWN = _('not known');
+var NOT_KNOWN = '-';
 
 var ABSENT_HYSTERIA = _('The router has no "hysteria" status service. The hysteria2-ppp package is older than this page, or rpcd was not restarted after it was installed.');
 
@@ -654,19 +642,18 @@ function followsText(gate) {
 	if (L.isObject(gate) && gate.follows == 'uplink' && typeof gate.uplink == 'string' && gate.uplink != '')
 		return _('uplink %s').format(gate.uplink);
 
-	return _('an uplink that is not known');
+	return _('unknown uplink');
 }
 
-/* The states connectivityd publishes for an uplink and for the rollup (schema 2). */
 var CONN_STATES = {
-	unknown: _('No measurement'),
-	none: _('No route to probe'),
-	portal: _('Captive portal'),
-	poisoned: _('DNS poisoned'),
-	limited: _('Link works, internet does not'),
-	chinamainland: _('China mainland only'),
-	filtered: _('Filtered (DNS poisoned)'),
-	full: _('Internet confirmed')
+	unknown: _('Unknown'),
+	none: _('None'),
+	portal: _('Portal'),
+	poisoned: _('Poisoned'),
+	limited: _('Limited'),
+	chinamainland: _('China only'),
+	filtered: _('Filtered'),
+	full: _('Full')
 };
 
 var CONN_SEVERITY = {
@@ -680,57 +667,50 @@ var CONN_SEVERITY = {
 	full: 'ok'
 };
 
-var CONN_ADVICE = {
-	none: _('Bring the uplink up or give it a default route.'),
-	portal: _('Log in to the portal of this network from a device behind the router.'),
-	poisoned: _('Plaintext DNS on this uplink is returning forged answers.'),
-	limited: _('The network beyond the uplink does not reach the internet; check it or wait.'),
-	filtered: _('Global web endpoints are reachable while plaintext DNS is poisoned; the dial gate allows dialling.'),
-	chinamainland: _('Domestic sites in mainland China are reachable, while international probes failed; the dial gate allows dialling.')
-};
+var CONN_ADVICE = {};
 
 var CONN_REASONS = {
-	ok: _('a probe fetched what it asked for'),
-	startup: _('the daemon started and the first check has not finished'),
-	interface_up: _('the interface came up and the check has not finished'),
-	device_changed: _('the device changed and the check has not finished'),
-	route_changed: _('the route changed and the check has not finished'),
-	curl_missing: _('the daemon cannot measure: curl is not installed'),
-	bind_failed: _('the daemon cannot measure: it could not bind to the uplink'),
-	no_probe: _('the daemon cannot measure: no usable probe or no uplink is configured'),
-	no_status: _('the daemon cannot measure: a probe gave no status'),
-	probe_unsupported: _('the daemon cannot measure: the probe is not supported'),
-	probe_broken: _('the daemon cannot measure: the probe could not be run'),
-	probe_url_malformed: _('the daemon cannot measure: the probe address is malformed'),
-	probe_write_failed: _('the daemon cannot measure: it could not write the probe files'),
-	probe_read_failed: _('the daemon cannot measure: it could not read the probe result'),
-	probe_no_memory: _('the daemon cannot measure: not enough memory'),
-	probe_stalled: _('the daemon cannot measure: the check did not finish in time'),
-	interface_down: _('the interface is down'),
-	no_device: _('the interface has no device'),
-	no_default_route: _('the uplink has no default route'),
-	no_uplink: _('no uplink is known'),
-	portal_redirect: _('the probe was redirected'),
-	portal_auth: _('the network asked for authentication'),
-	portal_body: _('the probe got a page that is not the expected one'),
-	portal_address: _('the probe was answered from a portal address'),
-	portal_oversized: _('the probe got a reply that is too large'),
-	portal_redirect_loop: _('the probe was redirected in a loop'),
-	dns_poisoned_race: _('conflicting DNS replies arrived for the same query (on-path DNS injection)'),
-	dns_poisoned_bogon: _('DNS resolved a public hostname to a private or bogon address'),
-	dns_poisoned_hijack: _('NXDOMAIN canary resolved to an address (DNS hijacking)'),
-	dns_poisoned_mismatch: _('DNS answer fell outside the expected IP ranges'),
-	dns_timeout: _('DNS probe timed out'),
-	dns_failed: _('DNS probe returned an error'),
-	dns: _('the name of the probe server did not resolve'),
-	connect: _('the connection to the probe server failed'),
-	timeout: _('the probe timed out'),
-	tls: _('a TLS failure'),
-	reset: _('the connection was reset'),
-	empty_reply: _('the probe server sent an empty reply'),
-	http_error: _('the probe server answered with an HTTP error'),
-	ping_failed: _('no ICMP echo reply'),
-	probe_failed: _('the probe failed on the wire')
+	ok: _('OK'),
+	startup: _('Startup'),
+	interface_up: _('Interface up'),
+	device_changed: _('Device changed'),
+	route_changed: _('Route changed'),
+	curl_missing: _('curl missing'),
+	bind_failed: _('Bind failed'),
+	no_probe: _('No probe'),
+	no_status: _('No status'),
+	probe_unsupported: _('Unsupported probe'),
+	probe_broken: _('Probe error'),
+	probe_url_malformed: _('Malformed URL'),
+	probe_write_failed: _('Write error'),
+	probe_read_failed: _('Read error'),
+	probe_no_memory: _('Out of memory'),
+	probe_stalled: _('Timed out'),
+	interface_down: _('Interface down'),
+	no_device: _('No device'),
+	no_default_route: _('No default route'),
+	no_uplink: _('No uplink'),
+	portal_redirect: _('Portal redirect'),
+	portal_auth: _('Portal auth'),
+	portal_body: _('Portal body'),
+	portal_address: _('Portal IP'),
+	portal_oversized: _('Response too large'),
+	portal_redirect_loop: _('Redirect loop'),
+	dns_poisoned_race: _('DNS race injection'),
+	dns_poisoned_bogon: _('DNS bogon'),
+	dns_poisoned_hijack: _('DNS hijack'),
+	dns_poisoned_mismatch: _('DNS IP mismatch'),
+	dns_timeout: _('DNS timeout'),
+	dns_failed: _('DNS error'),
+	dns: _('DNS failed'),
+	connect: _('Connect failed'),
+	timeout: _('Timeout'),
+	tls: _('TLS error'),
+	reset: _('Reset'),
+	empty_reply: _('Empty reply'),
+	http_error: _('HTTP error'),
+	ping_failed: _('Ping failed'),
+	probe_failed: _('Probe failed')
 };
 
 var RECHECK_REASONS = {
@@ -810,84 +790,53 @@ function gateNotice(st) {
 	var gate = L.isObject(st.gate) ? st.gate : null,
 	    what = followsText(gate),
 	    time = (gate && isFigure(gate['for'])) ? duration(gate['for']) : null,
-	    lines = [];
+	    verdict;
 
 	if (ifaceState(st) == 'held') {
-		lines.push(_('The dial gate took this interface down on purpose, and bringing it up by hand does nothing while the hold is in place.'));
-		lines.push(time ? _('Held for %s.').format(time) : _('Held for a time that is not known.'));
-		lines.push(_('The gate lets it dial when the uplink is confirmed working. To dial without this check, set "Wait for a working uplink on" to "off" under Network → Interfaces → this interface → Advanced Settings.'));
-
 		return {
 			cls: 'warning',
-			head: _('Held down by the dial gate — %s is not confirmed working').format(what),
-			lines: lines
+			head: _('Held — %s').format(what),
+			lines: time ? [ _('Held for %s').format(time) ] : []
 		};
 	}
 
-	lines.push(_('This interface has not dialled yet, on purpose.'));
-	lines.push((gate && typeof gate.verdict == 'string' && gate.verdict != '')
-		? _('Last verdict read: %s.').format(CONN_STATES.hasOwnProperty(gate.verdict) ? CONN_STATES[gate.verdict] : '"%s"'.format(gate.verdict))
-		: _('Last verdict read: not known.'));
-	lines.push(time ? _('Waiting for %s.').format(time) : _('Waiting for a time that is not known.'));
-	lines.push(_('It dials when the uplink is confirmed working. To dial without this check, set "Wait for a working uplink on" to "off" under Network → Interfaces → this interface → Advanced Settings; the waiting interface reads the setting again in about 15 seconds. Stopping the interface also ends the wait.'));
+	verdict = (gate && typeof gate.verdict == 'string' && gate.verdict != '')
+		? (CONN_STATES.hasOwnProperty(gate.verdict) ? CONN_STATES[gate.verdict] : '"%s"'.format(gate.verdict))
+		: _('Unknown');
 
 	return {
 		cls: 'warning',
-		head: _('Waiting to dial — %s is not confirmed working').format(what),
-		lines: lines
+		head: _('Waiting — %s').format(what),
+		lines: [ time ? _('%s · %s').format(verdict, time) : verdict ]
 	};
 }
 
-/**
- * The IPv6 state of an interface, as one sentence.
- *
- * @param {HyInterface} st
- * @returns {{cls: string, text: string}} cls is "ok", "bad", "idle" or "unknown".
- */
 function ipv6Notice(st) {
 	var server;
 
 	if (st.ipv6 == 'ok')
-		return { cls: 'ok', text: _('IPv6: the MTU is large enough.') };
+		return { cls: 'ok', text: _('IPv6: OK') };
 
 	if (st.ipv6 == 'off')
-		return { cls: 'idle', text: _('IPv6: turned off in the configuration of this interface.') };
+		return { cls: 'idle', text: _('IPv6: Off') };
 
 	if (st.ipv6 != 'mtu_too_small')
-		return { cls: 'unknown', text: _('IPv6: state not known.') };
+		return { cls: 'unknown', text: _('IPv6: Unknown') };
 
 	if (st.ipv6_cause == 'slot') {
-		server = (typeof st.mtu_server == 'string' && st.mtu_server != '') ? st.mtu_server : _('a server that is not known');
-
-		return { cls: 'bad', text: _('IPv6: off for this bring-up. The link MRU %s, stored by slot %s (%s), is below the %s that IPv6 needs.').format(figure(st.link_mru), figure(st.mtu_slot), server, figure(st.ipv6_need)) };
+		server = (typeof st.mtu_server == 'string' && st.mtu_server != '') ? st.mtu_server : NOT_KNOWN;
+		return { cls: 'bad', text: _('IPv6: MTU too small (MRU %s < %s, slot %s %s)').format(figure(st.link_mru), figure(st.ipv6_need), figure(st.mtu_slot), server) };
 	}
 
 	if (st.ipv6_cause == 'configured')
-		return { cls: 'bad', text: _('IPv6: off for this bring-up. The configured link MRU %s is below the %s that IPv6 needs.').format(figure(st.link_mru), figure(st.ipv6_need)) };
+		return { cls: 'bad', text: _('IPv6: MTU too small (MRU %s < %s)').format(figure(st.link_mru), figure(st.ipv6_need)) };
 
 	if (st.ipv6_cause == 'peer')
-		return { cls: 'bad', text: _('IPv6: cannot run. The far end lowered the interface MTU to %s and IPv6 needs 1280.').format(figure(st.device_mtu)) };
+		return { cls: 'bad', text: _('IPv6: MTU too small (peer MTU %s < 1280)').format(figure(st.device_mtu)) };
 
-	return { cls: 'bad', text: _('IPv6: the MTU is too small, for a cause that is not known.') };
+	return { cls: 'bad', text: _('IPv6: MTU too small') };
 }
 
-/**
- * @typedef {Object} HyPinNotice
- * @property {boolean} pinned True when a pin of the link is on record.
- * @property {boolean} missing True for a connected link that has no pin on record while the pin setting of the interface is on.
- * @property {string} text Short text for a table cell.
- * @property {string} help Sentences that explain the short text.
- */
-
-/**
- * The route pin of one link, as text. A connected link with no pin on record
- * has one of three texts, by the pin setting of its interface: off by
- * configuration, on (the pin is missing, which is a fault), and not known.
- *
- * @param {HyLink} l
- * @param {?HyInterface} st The document of the interface of the link, null when there is none.
- * @returns {HyPinNotice}
- */
 function pinNotice(l, st) {
 	var pin = L.isObject(l.pin) ? l.pin : null,
 	    up = (l.state == 'carrying' || l.state == 'connected'),
@@ -895,49 +844,29 @@ function pinNotice(l, st) {
 	    dst, dev;
 
 	if (pin) {
-		dst = (typeof pin.dst == 'string' && pin.dst != '') ? pin.dst : _('an address that is not known');
-		dev = (typeof pin.dev == 'string' && pin.dev != '') ? pin.dev : _('a device that is not known');
+		dst = (typeof pin.dst == 'string' && pin.dst != '') ? pin.dst : NOT_KNOWN;
+		dev = (typeof pin.dev == 'string' && pin.dev != '') ? pin.dev : NOT_KNOWN;
 
 		return {
 			pinned: true,
 			missing: false,
 			text: (typeof pin.via == 'string' && pin.via != '')
 				? _('%s via %s on %s').format(dst, pin.via, dev)
-				: _('%s directly on %s').format(dst, dev),
-			help: _('The host route that keeps the packets of this link out of the tunnel it carries.')
+				: _('%s on %s').format(dst, dev),
+			help: ''
 		};
 	}
 
 	if (!up)
-		return {
-			pinned: false,
-			missing: false,
-			text: _('no pin while not connected'),
-			help: _('A link that is not connected has no host route to its server.')
-		};
+		return { pinned: false, missing: false, text: NOT_KNOWN, help: '' };
 
 	if (setting === false)
-		return {
-			pinned: false,
-			missing: false,
-			text: _('pinning is off'),
-			help: _('Route pinning is turned off in the configuration of this interface ("Do not pin server routes"), so this link has no host route to its server. This is the configured state and not a fault.')
-		};
+		return { pinned: false, missing: false, text: _('Off'), help: '' };
 
 	if (setting === true)
-		return {
-			pinned: false,
-			missing: true,
-			text: _('pin missing'),
-			help: _('Route pinning is on for this interface, and this connected link has no host route to its server on record. The client did not install one: the router has no route to the server outside the tunnel, the kernel refused the route, or the server already has a host route that this package did not install. The log of the client names the cause. Without a host route the link can drop when the default route of the tunnel is preferred to the route of the WAN.')
-		};
+		return { pinned: false, missing: true, text: _('Missing'), help: '' };
 
-	return {
-		pinned: false,
-		missing: false,
-		text: _('no pin on record'),
-		help: _('This link is connected and no host route to its server is on record. The router did not report the pin setting of this interface, so it is not known if pinning is off or if the pin is missing.')
-	};
+	return { pinned: false, missing: false, text: NOT_KNOWN, help: '' };
 }
 
 /**
@@ -949,8 +878,8 @@ function pinNotice(l, st) {
  */
 function staleText(f, lastGood) {
 	return isFigure(lastGood)
-		? _('%s The figures below are the last good answer, received at %s, and can be out of date. The page tries again by itself.').format(f.text, clock(lastGood))
-		: _('%s No answer has been received yet. The page tries again by itself.').format(f.text);
+		? _('%s (last good: %s)').format(f.text, clock(lastGood))
+		: f.text;
 }
 
 /**
