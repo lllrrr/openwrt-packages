@@ -1,0 +1,43 @@
+#!/bin/sh
+
+if ! uci -q get linkeasefull.@linkeasefull[0] >/dev/null; then
+	uci -q add linkeasefull linkeasefull >/dev/null
+fi
+
+set_default() {
+	key="$1"
+	value="$2"
+	current="$(uci -q get "linkeasefull.@linkeasefull[0].$key" 2>/dev/null || true)"
+	[ -n "$current" ] && return 0
+	uci -q set "linkeasefull.@linkeasefull[0].$key=$value"
+}
+
+set_default enabled 1
+uci -q commit linkeasefull
+
+# An already running standard LinkEase instance keeps port 8897 after Full is
+# installed. Stop it before restarting the Full entry supervisor.
+if [ "$(uci -q get linkeasefull.@linkeasefull[0].enabled 2>/dev/null)" = 1 ] &&
+   [ -x /etc/init.d/linkease ]; then
+	/etc/init.d/linkease stop || exit $?
+fi
+
+uci -q batch <<-EOF >/dev/null
+	delete ucitrack.@linkeasefull[-1]
+	add ucitrack linkeasefull
+	set ucitrack.@linkeasefull[-1].init=linkeasefull
+	commit ucitrack
+EOF
+
+# rc.common disable matches S??name, so it cannot remove our old three-digit
+# priority. S100 sorts before S10boot and can launch the runtime before network.
+if [ "$(readlink /etc/rc.d/S100linkeasefull 2>/dev/null)" = "../init.d/linkeasefull" ]; then
+	rm -f /etc/rc.d/S100linkeasefull
+fi
+/etc/init.d/linkeasefull disable
+/etc/init.d/linkease-app-entry enable
+rm -f /var/run/linkease-app-entry/force-gateway
+# This also runs from S10boot. S99linkease-app-entry owns boot startup;
+# live package installation starts the service through default_postinst.
+
+exit 0
