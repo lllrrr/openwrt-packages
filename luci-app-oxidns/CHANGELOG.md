@@ -31,7 +31,7 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
-## [Unreleased]
+## [0.5.7] - 2026-12-28
 
 ### Changed
 - Configuration template: replace `config.full.yaml` with a sanitized, positive-only template. Personal LAN addresses, hostnames, privacy/security domain lists and deployment traces are replaced with RFC 2606/5737 placeholders; comments describe only configuration behaviour and usage, with a pre-deployment modification checklist at the top. The template uses named `match_*` matchers and `block_*_null` executors, Apple direct-CN domains, a dedicated prewarm cache tier, four 8192-entry caches, Quad9 DoT + Google DoT abroad consensus, DNSPod DoH in the CN group and 7-day recorder retention. Update `scripts/check.sh` and both READMEs accordingly.
