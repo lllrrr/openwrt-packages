@@ -709,10 +709,14 @@ do_probe() {
 		sleep 1
 	fi
 	P_HOST=$target; P_TLS=0; P_CODE=000
-	if probe_candidate full "$target" 2; then
+	# Cap manual single-domain probe so worst-case stays well under LuCI's ~20s XHR timeout.
+	local old_timeout=$PROBE_TIMEOUT
+	case "$PROBE_TIMEOUT" in ''|*[!0-9]*) PROBE_TIMEOUT=8 ;; *) [ "$PROBE_TIMEOUT" -gt 8 ] && PROBE_TIMEOUT=8 ;; esac
+	if probe_candidate full "$target" 1; then
 		ok_bool=true
 		grade=$(grade_of)
 	fi
+	PROBE_TIMEOUT=$old_timeout
 	if [ "$NEED_RESTORE" = "1" ]; then
 		restore_source
 	fi

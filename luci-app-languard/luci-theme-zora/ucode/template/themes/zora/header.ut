@@ -41,10 +41,10 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
-	let css_v = '4.1.2';
+	let css_v = '4.1.3';
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
-		if (cst_css && cst_css.mtime) css_v = '4.1.2-' + cst_css.mtime;
+		if (cst_css && cst_css.mtime) css_v = '4.1.3-' + cst_css.mtime;
 	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
@@ -159,7 +159,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=4.1.2"></script>
+		<script src="{{ resource }}/cbi.js?v=4.1.3"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">
@@ -172,7 +172,7 @@
 						<span class="zora-host-pill">{{ entityencode(striptags(boardinfo.hostname ?? '?'), true) }}</span>
 					</a>
 
-					<nav class="zora-nav-pills" id="zora-top-nav" aria-label="Primary Navigation">
+					<nav class="zora-nav-pills" id="zora-top-nav" aria-label="主导航">
 						{% if (has_zora_core): %}
 						<a class="tactile-pill {{ is_zora ? 'is-active' : '' }}" href="{{ dispatcher.build_url('admin/zora') }}" data-zora-nav="dashboard">总览</a>
 						{% endif %}
@@ -183,14 +183,14 @@
 					<div id="indicators" class="zora-indicators"></div>
 
 					{% if (has_zora_core): %}
-					<button type="button" class="zora-update-pill" id="zora-btn-update" title="Update Available" aria-label="Update Available"></button>
+					<button type="button" class="zora-update-pill" id="zora-btn-update" title="发现新版本" aria-label="发现新版本"></button>
 					{% endif %}
 
-					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="Ctrl/Cmd+K" aria-label="Search">
+					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="Ctrl/Cmd+K" aria-label="搜索">
 						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
 					</button>
 
-					<button type="button" class="tactile-pill zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English / 自动)" aria-label="Switch Language">Auto</button>
+					<button type="button" class="tactile-pill zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English / 自动)" aria-label="切换语言">自动</button>
 
 					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (自动 / 浅色 / 深色)" aria-label="切换主题外观">
 						<span class="zora-theme-ico" id="zora-theme-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></span>
@@ -198,7 +198,7 @@
 					</button>
 				</div>
 			</header>
-			<script>(function(){try{var r=document.documentElement,p=r.getAttribute('data-zora-pref')||'auto',lp=r.getAttribute('data-zora-lang-pref')||'auto',en=r.getAttribute('data-zora-lang')==='en',i=document.getElementById('zora-theme-ico'),l=document.getElementById('zora-theme-lbl'),lb=document.getElementById('zora-btn-lang-toggle');if(lb)lb.textContent=lp==='zh'?'中':(lp==='en'?'EN':'Auto');if(i&&l){var s={light:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',dark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',auto:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'};i.innerHTML=s[p]||s.auto;l.textContent=p==='light'?(en?'Light':'浅色'):(p==='dark'?(en?'Dark':'深色'):(en?'Auto':'自动'));}if(en){var dn=document.querySelector('[data-zora-nav="dashboard"]');if(dn)dn.textContent='Overview';}}catch(e){}})();</script>
+			<script>(function(){try{var r=document.documentElement,p=r.getAttribute('data-zora-pref')||'auto',lp=r.getAttribute('data-zora-lang-pref')||'auto',en=r.getAttribute('data-zora-lang')==='en',i=document.getElementById('zora-theme-ico'),l=document.getElementById('zora-theme-lbl'),lb=document.getElementById('zora-btn-lang-toggle');if(lb){lb.textContent=lp==='zh'?'中':(lp==='en'?'EN':(en?'Auto':'自动'));lb.title=en?'Switch language (中文 / English / 自动)':'切换语言 (中文 / English / 自动)';lb.setAttribute('aria-label',en?'Switch Language':'切换语言');}var ub=document.getElementById('zora-btn-update');if(ub){var ut=en?'Update Available':'发现新版本';ub.title=ut;ub.setAttribute('aria-label',ut);}var cb=document.getElementById('zora-btn-cmd');if(cb)cb.setAttribute('aria-label',en?'Search':'搜索');var nav=document.getElementById('zora-top-nav');if(nav)nav.setAttribute('aria-label',en?'Primary Navigation':'主导航');var mb=document.getElementById('zora-btn-mode-toggle');if(mb){var mt=en?'Cycle theme (Auto / Light / Dark)':'切换主题外观 (自动 / 浅色 / 深色)';mb.title=mt;mb.setAttribute('aria-label',mt);}if(i&&l){var s={light:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',dark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',auto:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'};i.innerHTML=s[p]||s.auto;l.textContent=p==='light'?(en?'Light':'浅色'):(p==='dark'?(en?'Dark':'深色'):(en?'Auto':'自动'));}if(en){var dn=document.querySelector('[data-zora-nav="dashboard"]');if(dn)dn.textContent='Overview';}}catch(e){}})();</script>
 
 			<div id="maincontent" class="zora-maincontent container">
 				{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}

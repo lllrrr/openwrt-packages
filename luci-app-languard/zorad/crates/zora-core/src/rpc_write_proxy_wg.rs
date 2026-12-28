@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::process::Command;
-use tokio::time::{timeout, Duration};
+use tokio::time::{sleep, timeout, Duration, Instant};
 use zora_geoip::{inspect_xdb, IpFamily};
 
 use crate::params::{param_csv, param_json_obj, param_str};
@@ -626,32 +626,70 @@ impl ZoraDispatcher {
                 if !valid_safe_target(&target) {
                     return err_running("invalid target");
                 }
+                let lower = target.to_ascii_lowercase();
                 let fpath = self.state_path("final_seen.json");
                 let mut fw = read_json_object_fresh(&fpath);
                 ensure_object_field(&mut fw, "seen");
                 ensure_object_field(&mut fw, "pending");
                 fw.entry("hour".to_string()).or_insert_with(|| json!(0));
                 if let Some(seen) = fw.get_mut("seen").and_then(Value::as_object_mut) {
-                    seen.insert(target.clone(), json!(now_unix_secs()));
+                    seen.remove(&target);
+                    seen.remove(&lower);
                 }
                 if let Some(pend) = fw.get_mut("pending").and_then(Value::as_object_mut) {
                     pend.remove(&target);
+                    pend.remove(&lower);
                 }
                 if let Err(e) = write_json_atomic(&fpath, &Value::Object(fw), 0o644) {
                     return err_running(format!("cannot save final_seen: {e}"));
                 }
                 self.invalidate_path(&fpath);
+
+                // Also remove from priority queue (no-op if file missing).
+                let dequeued = match self.remove_autodirect_priority_entry(&lower) {
+                    Ok(v) => v,
+                    Err(e) => return err_running(e),
+                };
+
+                // Persist domain ignores in autodirect.json exclude so nightly runs never re-probe/promote them.
+                let mut excluded_added = false;
+                if valid_domain_token(&lower) {
+                    let cfg_path = self.state_path("autodirect.json");
+                    let mut raw_cfg = read_json_object_fresh(&cfg_path);
+                    let mut excludes: Vec<String> = raw_cfg
+                        .get("exclude")
+                        .and_then(Value::as_array)
+                        .map(|a| normalize_autodirect_exclude(a))
+                        .unwrap_or_default();
+                    if !excludes.iter().any(|d| d == &lower) {
+                        excludes.push(lower.clone());
+                        excludes.sort();
+                        raw_cfg.insert(
+                            "exclude".to_string(),
+                            Value::Array(excludes.into_iter().map(Value::String).collect()),
+                        );
+                        if let Err(e) = write_json_atomic(&cfg_path, &Value::Object(raw_cfg), 0o644)
+                        {
+                            return err_running(format!("cannot save autodirect config: {e}"));
+                        }
+                        self.invalidate_path(&cfg_path);
+                        excluded_added = true;
+                    }
+                }
+
                 append_evlog(
                     &self.cfg.tmp_dir,
                     "info",
                     "autodirectact",
-                    &format!("ignore target={target}"),
+                    &format!("ignore target={target} dequeued={dequeued} excluded={excluded_added}"),
                 );
                 json!({
                     "success": true,
                     "running": true,
                     "action": "ignore",
                     "target": target,
+                    "dequeued": dequeued,
+                    "excluded": excluded_added,
                 })
             }
 
@@ -737,7 +775,7 @@ impl ZoraDispatcher {
                 })
             }
 
-            "probe_one" | "add_member" => {
+            "probe_one" => {
                 let target = param_str(params, "target", "").trim().to_ascii_lowercase();
                 if !valid_domain_token(&target) || target.parse::<IpAddr>().is_ok() {
                     return err_running("invalid domain target");
@@ -748,11 +786,7 @@ impl ZoraDispatcher {
                 if is_autodirect_running() {
                     return err_running("AutoDirect 正在运行中，请稍候");
                 }
-                let (subcmd, timeout_secs) = if action == "probe_one" {
-                    ("probe", 30)
-                } else {
-                    ("add", 20)
-                };
+                let (subcmd, timeout_secs) = ("probe", 30);
                 let (code, stdout, stderr) =
                     match run_cmd_bounded(AUTODIRECT_BIN, &[subcmd, &target], timeout_secs).await {
                         Ok(res) => res,
@@ -788,45 +822,91 @@ impl ZoraDispatcher {
                         .unwrap_or_else(|| format!("zora-autodirect {subcmd} failed (rc={code})"));
                     return err_running(msg);
                 }
-                if action == "probe_one" {
-                    let ok = parsed.get("ok").and_then(Value::as_bool).unwrap_or(false);
-                    let grade = parsed.get("grade").and_then(Value::as_str).unwrap_or("");
-                    append_evlog(
-                        &self.cfg.tmp_dir,
-                        "info",
-                        "autodirectact",
-                        &format!("probe_one target={target} ok={ok} grade={grade}"),
-                    );
-                    json!({
-                        "success": true,
-                        "running": true,
-                        "probe": parsed,
-                    })
-                } else {
-                    let rule = parsed
-                        .get("rule")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let already = parsed
-                        .get("already_member")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    self.invalidate_path(&self.state_path("autodirect_state.json"));
-                    append_evlog(
-                        &self.cfg.tmp_dir,
-                        "info",
-                        "autodirectact",
-                        &format!("add_member target={target} rule={rule} already_member={already}"),
-                    );
-                    json!({
-                        "success": true,
-                        "running": true,
-                        "target": parsed.get("target").cloned().unwrap_or_else(|| json!(target)),
-                        "rule": rule,
-                        "already_member": already,
-                    })
+                let ok = parsed.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                let grade = parsed.get("grade").and_then(Value::as_str).unwrap_or("");
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "info",
+                    "autodirectact",
+                    &format!("probe_one target={target} ok={ok} grade={grade}"),
+                );
+                json!({
+                    "success": true,
+                    "running": true,
+                    "probe": parsed,
+                })
+            }
+            "add_member" => {
+                let target = param_str(params, "target", "").trim().to_ascii_lowercase();
+                if !valid_domain_token(&target) || target.parse::<IpAddr>().is_ok() {
+                    return err_running("invalid domain target");
                 }
+                self.add_autodirect_member(&target).await
+            }
+
+            "route_to" => {
+                let target = param_str(params, "target", "").trim().to_ascii_lowercase();
+                if !valid_domain_token(&target) || target.parse::<IpAddr>().is_ok() {
+                    return err_running("invalid domain target");
+                }
+                let group = param_str(params, "group", "").trim().to_string();
+                if !valid_honk_group(&group) {
+                    return err_running("invalid group");
+                }
+                let raw_cfg = read_json_object_fresh(&cpath);
+                let ad_cfg = normalize_autodirect_cfg(&raw_cfg);
+                let target_group = ad_cfg
+                    .get("target_group")
+                    .and_then(Value::as_str)
+                    .unwrap_or("AutoDirect");
+                if group == target_group {
+                    let mut res = self.add_autodirect_member(&target).await;
+                    if res.get("success").and_then(Value::as_bool) == Some(true) {
+                        res["action"] = json!("route_to");
+                        res["group"] = json!(target_group);
+                        // Clear any prior manual route override so state stays consistent.
+                        let mpath = self.state_path("manual_routes.json");
+                        if mpath.exists() {
+                            let mut mr = read_json_object_fresh(&mpath);
+                            if mr.remove(&target).is_some() {
+                                let _ = write_json_atomic(&mpath, &Value::Object(mr), 0o644);
+                                self.invalidate_path(&mpath);
+                            }
+                        }
+                    }
+                    return res;
+                }
+
+                let rule = format!("domain(full: {target}) -> {group}");
+                if let Err(e) = self.apply_honk_manual_route(&target, &group).await {
+                    return err_running(e);
+                }
+
+                // Persist manual route map so autodirectview filters it out.
+                let mpath = self.state_path("manual_routes.json");
+                let mut mr = read_json_object_fresh(&mpath);
+                mr.insert(target.clone(), Value::String(group.clone()));
+                if let Err(e) = write_json_atomic(&mpath, &Value::Object(mr), 0o644) {
+                    return err_running(format!("cannot save manual_routes: {e}"));
+                }
+                self.invalidate_path(&mpath);
+
+                let dequeued = self.cleanup_autodirect_candidate(&target);
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "info",
+                    "autodirectact",
+                    &format!("route_to target={target} group={group} rule={rule} dequeued={dequeued}"),
+                );
+                json!({
+                    "success": true,
+                    "running": true,
+                    "action": "route_to",
+                    "target": target,
+                    "group": group,
+                    "rule": rule,
+                    "dequeued": dequeued,
+                })
             }
 
             "run" | "dry_run" => {
@@ -2363,6 +2443,254 @@ async fn select_via_clash(
     }
 }
 
+struct LoopbackHttpResp {
+    status: u16,
+    etag: Option<String>,
+    body: String,
+}
+
+async fn http_req_loopback(
+    addr: &str,
+    method: &str,
+    path: &str,
+    secret: &str,
+    extra_headers: &[(&str, &str)],
+    body: Option<&Value>,
+    req_timeout: Duration,
+) -> Result<LoopbackHttpResp, String> {
+    const MAX_RESP_BYTES: usize = 2 * 1024 * 1024 + 16 * 1024;
+    if !is_loopback_host_port(addr) {
+        return Err(format!("refused non-loopback proxy api address: {addr}"));
+    }
+    let payload = match body {
+        Some(v) => Some(serde_json::to_string(v).map_err(|e| format!("json encode failed: {e}"))?),
+        None => None,
+    };
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nAccept: application/json\r\nConnection: close\r\n");
+    if !secret.is_empty() {
+        req.push_str("Authorization: Bearer ");
+        req.push_str(secret);
+        req.push_str("\r\n");
+    }
+    for (k, v) in extra_headers {
+        req.push_str(k);
+        req.push_str(": ");
+        req.push_str(v);
+        req.push_str("\r\n");
+    }
+    if let Some(ref p) = payload {
+        req.push_str("Content-Type: application/json\r\nContent-Length: ");
+        req.push_str(&p.len().to_string());
+        req.push_str("\r\n");
+    }
+    req.push_str("\r\n");
+    if let Some(ref p) = payload {
+        req.push_str(p);
+    }
+
+    let fut = async {
+        let mut stream = TcpStream::connect(addr)
+            .await
+            .map_err(|e| format!("connect {addr} failed: {e}"))?;
+        let _ = stream.set_nodelay(true);
+        stream
+            .write_all(req.as_bytes())
+            .await
+            .map_err(|e| format!("write request failed: {e}"))?;
+        stream
+            .flush()
+            .await
+            .map_err(|e| format!("flush request failed: {e}"))?;
+
+        let mut raw = Vec::with_capacity(4096);
+        let mut buf = [0u8; 8192];
+        let mut hdr_end: Option<usize> = None;
+        let mut content_length: Option<usize> = None;
+        let mut is_chunked = false;
+        let mut status = 0u16;
+        let mut etag: Option<String> = None;
+
+        loop {
+            let n = stream
+                .read(&mut buf)
+                .await
+                .map_err(|e| format!("read response failed: {e}"))?;
+            if n > 0 {
+                let remaining = MAX_RESP_BYTES.saturating_sub(raw.len());
+                if remaining == 0 {
+                    return Err("proxy api response too large".to_string());
+                }
+                raw.extend_from_slice(&buf[..n.min(remaining)]);
+            }
+            if hdr_end.is_none() {
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    hdr_end = Some(pos);
+                    let hdr_str = String::from_utf8_lossy(&raw[..pos]);
+                    let mut lines = hdr_str.split("\r\n");
+                    if let Some(sl) = lines.next() {
+                        status = sl
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|s| s.parse::<u16>().ok())
+                            .unwrap_or(0);
+                    }
+                    for line in lines {
+                        if let Some((hk, hv)) = line.split_once(':') {
+                            let hkt = hk.trim();
+                            let hvt = hv.trim();
+                            if hkt.eq_ignore_ascii_case("content-length") {
+                                content_length = hvt.parse::<usize>().ok();
+                            } else if hkt.eq_ignore_ascii_case("transfer-encoding") {
+                                is_chunked |= hvt
+                                    .split(',')
+                                    .any(|t| t.trim().eq_ignore_ascii_case("chunked"));
+                            } else if hkt.eq_ignore_ascii_case("etag") && !hvt.is_empty() {
+                                etag = Some(hvt.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(he) = hdr_end {
+                let body_bytes = &raw[he + 4..];
+                if is_chunked
+                    && (body_bytes == b"0\r\n\r\n" || body_bytes.ends_with(b"\r\n0\r\n\r\n"))
+                {
+                    break;
+                }
+                if let Some(cl) = content_length {
+                    if body_bytes.len() >= cl {
+                        break;
+                    }
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+
+        let Some(he) = hdr_end else {
+            return Err("malformed proxy api response".to_string());
+        };
+        let raw_body = &raw[he + 4..];
+        let decoded = if is_chunked {
+            crate::honk::decode_chunked(raw_body)
+                .map_err(|e| format!("chunked decode failed: {e}"))?
+        } else if let Some(cl) = content_length {
+            if raw_body.len() < cl {
+                return Err("truncated proxy api response".to_string());
+            }
+            raw_body[..cl].to_vec()
+        } else {
+            raw_body.to_vec()
+        };
+        Ok(LoopbackHttpResp {
+            status,
+            etag,
+            body: String::from_utf8_lossy(&decoded).trim().to_string(),
+        })
+    };
+
+    timeout(req_timeout, fut)
+        .await
+        .map_err(|_| "proxy api request timed out".to_string())?
+}
+
+fn is_honk_full_domain_rule_for(line: &str, domain: &str) -> bool {
+    let t = line.trim();
+    let Some(rest) = t.strip_prefix("domain(") else {
+        return false;
+    };
+    let Some((inner, after)) = rest.split_once(')') else {
+        return false;
+    };
+    if !after.trim_start().starts_with("->") {
+        return false;
+    }
+    let Some(d) = inner.trim().strip_prefix("full:") else {
+        return false;
+    };
+    d.trim().eq_ignore_ascii_case(domain)
+}
+
+fn upsert_manual_route_block(src: &str, domain: &str, group: &str) -> Result<String, String> {
+    let dom = domain.trim().to_ascii_lowercase();
+    if !valid_domain_token(&dom) || dom.parse::<IpAddr>().is_ok() {
+        return Err("invalid domain target".to_string());
+    }
+    let grp = group.trim();
+    if !valid_honk_group(grp) {
+        return Err("invalid group".to_string());
+    }
+    const START_MARK: &str = "# [zora-manual-routes]";
+    const END_MARK: &str = "# [/zora-manual-routes]";
+    let rule = format!("domain(full: {dom}) -> {grp}");
+
+    let has_trailing_nl = src.ends_with('\n');
+    let lines: Vec<&str> = src.lines().collect();
+    let start_idx = lines.iter().position(|l| l.trim() == START_MARK);
+    let end_idx = lines.iter().position(|l| l.trim() == END_MARK);
+
+    let out_lines: Vec<String> = match (start_idx, end_idx) {
+        (Some(si), Some(ei)) if si < ei => {
+            let indent = &lines[si][..lines[si].len() - lines[si].trim_start().len()];
+            let mut buf = Vec::with_capacity(lines.len() + 1);
+            for l in &lines[..=si] {
+                buf.push((*l).to_string());
+            }
+            for l in &lines[si + 1..ei] {
+                if !is_honk_full_domain_rule_for(l, &dom) {
+                    buf.push((*l).to_string());
+                }
+            }
+            buf.push(format!("{indent}{rule}"));
+            for l in &lines[ei..] {
+                buf.push((*l).to_string());
+            }
+            buf
+        }
+        (Some(_), _) | (_, Some(_)) => {
+            return Err("malformed # [zora-manual-routes] markers in honk config".to_string());
+        }
+        (None, None) => {
+            let anchor_idx = lines
+                .iter()
+                .position(|l| l.trim() == "# [autodirect]")
+                .or_else(|| {
+                    lines.iter().position(|l| {
+                        let t = l.trim();
+                        t.starts_with("dport(80, 443)")
+                            && t.contains("->")
+                            && t.contains("Final")
+                    })
+                })
+                .ok_or_else(|| {
+                    "cannot find # [autodirect] or dport(80, 443) -> Final anchor in honk config"
+                        .to_string()
+                })?;
+            let indent = &lines[anchor_idx]
+                [..lines[anchor_idx].len() - lines[anchor_idx].trim_start().len()];
+            let mut buf = Vec::with_capacity(lines.len() + 3);
+            for l in &lines[..anchor_idx] {
+                buf.push((*l).to_string());
+            }
+            buf.push(format!("{indent}{START_MARK}"));
+            buf.push(format!("{indent}{rule}"));
+            buf.push(format!("{indent}{END_MARK}"));
+            for l in &lines[anchor_idx..] {
+                buf.push((*l).to_string());
+            }
+            buf
+        }
+    };
+
+    let mut out = out_lines.join("\n");
+    if has_trailing_nl {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 // ---------- Proxy ledger prune helpers ----------
 
 fn is_zero_counter(v: &Value) -> bool {
@@ -2471,6 +2799,341 @@ fn normalize_autodirect_exclude(arr: &[Value]) -> Vec<String> {
         }
     }
     out
+}
+
+impl ZoraDispatcher {
+    fn cleanup_autodirect_candidate(&self, target: &str) -> bool {
+        let dequeued = self
+            .remove_autodirect_priority_entry(target)
+            .unwrap_or(false);
+        let fpath = self.state_path("final_seen.json");
+        if fpath.exists() {
+            let mut fw = read_json_object_fresh(&fpath);
+            let mut changed = false;
+            if let Some(pend) = fw.get_mut("pending").and_then(Value::as_object_mut) {
+                changed |= pend.remove(target).is_some();
+            }
+            if let Some(seen) = fw.get_mut("seen").and_then(Value::as_object_mut) {
+                changed |= seen.remove(target).is_some();
+            }
+            if changed {
+                let _ = write_json_atomic(&fpath, &Value::Object(fw), 0o644);
+                self.invalidate_path(&fpath);
+            }
+        }
+        dequeued
+    }
+
+    async fn add_autodirect_member(&self, target: &str) -> Value {
+        if !Path::new(AUTODIRECT_BIN).exists() {
+            return err_running("未安装 /usr/sbin/zora-autodirect");
+        }
+        if is_autodirect_running() {
+            return err_running("AutoDirect 正在运行中，请稍候");
+        }
+        let (code, stdout, stderr) = match run_cmd_bounded(AUTODIRECT_BIN, &["add", target], 20).await
+        {
+            Ok(res) => res,
+            Err(e) => return err_running(e),
+        };
+        let line = stdout
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
+        let parsed: Value = match serde_json::from_str::<Value>(line) {
+            Ok(v) if v.is_object() => v,
+            _ => {
+                let detail = stderr.trim();
+                let msg = if !detail.is_empty() {
+                    format!(
+                        "zora-autodirect add failed (rc={code}): {}",
+                        detail.chars().take(200).collect::<String>()
+                    )
+                } else {
+                    format!("zora-autodirect add returned invalid json (rc={code})")
+                };
+                return err_running(msg);
+            }
+        };
+        if parsed.get("success").and_then(Value::as_bool) != Some(true) {
+            let msg = parsed
+                .get("error")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("zora-autodirect add failed (rc={code})"));
+            return err_running(msg);
+        }
+        let rule = parsed
+            .get("rule")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let already = parsed
+            .get("already_member")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.invalidate_path(&self.state_path("autodirect_state.json"));
+        let dequeued = self.cleanup_autodirect_candidate(target);
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "autodirectact",
+            &format!(
+                "add_member target={target} rule={rule} already_member={already} dequeued={dequeued}"
+            ),
+        );
+        json!({
+            "success": true,
+            "running": true,
+            "target": parsed.get("target").cloned().unwrap_or_else(|| json!(target)),
+            "rule": rule,
+            "already_member": already,
+            "dequeued": dequeued,
+        })
+    }
+
+    async fn apply_honk_manual_route(&self, domain: &str, group: &str) -> Result<(), String> {
+        let info = self.honk.detect_engine().await;
+        let api_addr = if !info.api_addr.is_empty() {
+            info.api_addr
+        } else {
+            "127.0.0.1:9527".to_string()
+        };
+        let secret = {
+            let s = self.honk.read_secret();
+            if !s.is_empty() { s } else { info.secret }
+        };
+
+        // 1. Find main config source id.
+        let cfg_resp = http_req_loopback(
+            &api_addr,
+            "GET",
+            "/api/v1/config",
+            &secret,
+            &[],
+            None,
+            Duration::from_secs(5),
+        )
+        .await?;
+        if !(200..300).contains(&cfg_resp.status) {
+            return Err(format!(
+                "GET /api/v1/config failed: {}",
+                parse_api_error(&cfg_resp.body, cfg_resp.status)
+            ));
+        }
+        let cfg_doc: Value = serde_json::from_str(&cfg_resp.body)
+            .map_err(|e| format!("invalid /api/v1/config json: {e}"))?;
+        let sources = cfg_doc
+            .get("sources")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| "honk config has no sources".to_string())?;
+        let src_obj = sources
+            .iter()
+            .find(|s| s.get("kind").and_then(Value::as_str) == Some("main"))
+            .unwrap_or(&sources[0]);
+        let src_id = src_obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "honk config source missing id".to_string())?
+            .to_string();
+
+        // 2. Fetch source content + ETag.
+        let src_path = format!("/api/v1/config/sources/{}", url_encode(&src_id));
+        let src_resp = http_req_loopback(
+            &api_addr,
+            "GET",
+            &src_path,
+            &secret,
+            &[],
+            None,
+            Duration::from_secs(5),
+        )
+        .await?;
+        if !(200..300).contains(&src_resp.status) {
+            return Err(format!(
+                "GET {src_path} failed: {}",
+                parse_api_error(&src_resp.body, src_resp.status)
+            ));
+        }
+        let src_doc: Value = serde_json::from_str(&src_resp.body)
+            .map_err(|e| format!("invalid source json: {e}"))?;
+        let content = src_doc
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "honk config source missing content".to_string())?;
+        let etag = src_resp
+            .etag
+            .or_else(|| {
+                src_doc
+                    .get("etag")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "honk config source missing ETag".to_string())?;
+
+        // 3. Upsert domain(full: <domain>) -> <group> inside # [zora-manual-routes].
+        let new_content = upsert_manual_route_block(content, domain, group)?;
+
+        // 4. Validate before writing.
+        let val_body = json!({
+            "mode": "full",
+            "sources": [{"id": src_id, "content": new_content}],
+        });
+        let val_resp = http_req_loopback(
+            &api_addr,
+            "POST",
+            "/api/v1/config/validate",
+            &secret,
+            &[],
+            Some(&val_body),
+            Duration::from_secs(10),
+        )
+        .await?;
+        if !(200..300).contains(&val_resp.status) {
+            return Err(format!(
+                "honk config validate failed: {}",
+                parse_api_error(&val_resp.body, val_resp.status)
+            ));
+        }
+        let val_doc: Value = serde_json::from_str(&val_resp.body)
+            .map_err(|e| format!("invalid validate json: {e}"))?;
+        if val_doc.get("valid").and_then(Value::as_bool) != Some(true) {
+            let reason = parse_api_error(&val_resp.body, val_resp.status);
+            return Err(format!("honk config validation rejected: {reason}"));
+        }
+
+        // 5. Commit source with If-Match and wait for operation completion.
+        let put_body = json!({ "content": new_content });
+        let put_resp = http_req_loopback(
+            &api_addr,
+            "PUT",
+            &src_path,
+            &secret,
+            &[("If-Match", &etag)],
+            Some(&put_body),
+            Duration::from_secs(10),
+        )
+        .await?;
+        if !(200..300).contains(&put_resp.status) {
+            return Err(format!(
+                "PUT {src_path} failed: {}",
+                parse_api_error(&put_resp.body, put_resp.status)
+            ));
+        }
+
+        let op_id = if !put_resp.body.is_empty() {
+            serde_json::from_str::<Value>(&put_resp.body)
+                .ok()
+                .and_then(|doc| {
+                    ["operation_id", "op", "id", "operation"]
+                        .iter()
+                        .find_map(|k| match doc.get(*k) {
+                            Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+                            Some(Value::Object(o)) => o
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string),
+                            _ => None,
+                        })
+                })
+        } else {
+            None
+        };
+
+        if let Some(op) = op_id {
+            let op_path = format!("/api/v1/operations/{}", url_encode(&op));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let op_resp = http_req_loopback(
+                    &api_addr,
+                    "GET",
+                    &op_path,
+                    &secret,
+                    &[],
+                    None,
+                    Duration::from_secs(5),
+                )
+                .await?;
+                if !(200..300).contains(&op_resp.status) {
+                    return Err(format!(
+                        "GET {op_path} failed: {}",
+                        parse_api_error(&op_resp.body, op_resp.status)
+                    ));
+                }
+                let op_doc: Value = serde_json::from_str(&op_resp.body)
+                    .map_err(|e| format!("invalid operation json: {e}"))?;
+                let finished = match op_doc.get("finished_at") {
+                    Some(Value::Null) | None => false,
+                    Some(Value::String(s)) => !s.is_empty(),
+                    Some(_) => true,
+                };
+                if finished {
+                    let has_err = match op_doc.get("error") {
+                        Some(Value::Null) | None => false,
+                        Some(Value::String(s)) => !s.is_empty(),
+                        Some(_) => true,
+                    };
+                    if has_err {
+                        let msg = op_doc
+                            .get("error")
+                            .map(|v| {
+                                v.as_str()
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| v.to_string())
+                            })
+                            .unwrap_or_default();
+                        return Err(format!("honk apply failed: {msg}"));
+                    }
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err("honk apply operation timed out".to_string());
+                }
+                sleep(Duration::from_millis(250)).await;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_autodirect_priority_entry(&self, target: &str) -> Result<bool, String> {
+        let pri_path = self.state_path("autodirect-priority.txt");
+        if !pri_path.exists() {
+            return Ok(false);
+        }
+        let existing = read_string_bounded(&pri_path, 512 * 1024).unwrap_or_default();
+        let mut lines: Vec<String> = Vec::new();
+        let mut removed = false;
+        for raw_line in existing.lines() {
+            let clean = raw_line.trim_end_matches('\r');
+            let trimmed = clean.trim();
+            if !trimmed.is_empty()
+                && !trimmed.starts_with('#')
+                && trimmed.eq_ignore_ascii_case(target)
+            {
+                removed = true;
+            } else {
+                lines.push(clean.to_string());
+            }
+        }
+        if !removed {
+            return Ok(false);
+        }
+        let mut body = lines.join("\n");
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        write_text_atomic(&pri_path, &body, 0o644)
+            .map_err(|e| format!("cannot write priority file: {e}"))?;
+        self.invalidate_path(&pri_path);
+        Ok(true)
+    }
 }
 
 pub(crate) fn normalize_autodirect_cfg(raw: &Map<String, Value>) -> Value {
@@ -3652,13 +4315,35 @@ mod tests {
         let st_after = read_json_object_fresh(&sd.path().join("autodirect_state.json"));
         assert!(st_after["members"].get("cdn.example.com").is_none());
 
-        // Ignore adds to final_seen.json
+        // Ignore removes from final_seen + priority queue and adds domain to exclude
+        fs::write(
+            sd.path().join("autodirect-priority.txt"),
+            "skip.example.org\nkeep.example.net\n",
+        )
+        .unwrap();
+        fs::write(
+            sd.path().join("final_seen.json"),
+            r#"{"hour":1,"seen":{"skip.example.org":1},"pending":{"skip.example.org":2}}"#,
+        )
+        .unwrap();
         let ig = disp
             .rpc_autodirectact(&json!({"action": "ignore", "target": "skip.example.org"}))
             .await;
         assert_eq!(ig["success"], true);
+        assert_eq!(ig["dequeued"], true);
+        assert_eq!(ig["excluded"], true);
         let fw = read_json_object_fresh(&sd.path().join("final_seen.json"));
-        assert!(fw["seen"].get("skip.example.org").is_some());
+        assert!(fw["seen"].get("skip.example.org").is_none());
+        assert!(fw["pending"].get("skip.example.org").is_none());
+        let pri_ig = fs::read_to_string(sd.path().join("autodirect-priority.txt")).unwrap();
+        assert!(!pri_ig.contains("skip.example.org"));
+        assert!(pri_ig.contains("keep.example.net"));
+        let ad_cfg_ig = read_json_object_fresh(&sd.path().join("autodirect.json"));
+        assert!(ad_cfg_ig["exclude"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("skip.example.org")));
 
         // set_config clamps and persists
         let sc = disp
@@ -3714,10 +4399,10 @@ mod tests {
         let td = TestDir::new("ad-probe-tmp");
         let disp = make_dispatcher(sd.path(), td.path(), false).await;
 
-        for action in ["probe_one", "add_member"] {
+        for action in ["probe_one", "add_member", "route_to"] {
             for bad in ["", "localhost", "foo..bar.com", "a.com;id", "1.2.3.4", "https://a.com", "-a.com"] {
                 let res = disp
-                    .rpc_autodirectact(&json!({"action": action, "target": bad}))
+                    .rpc_autodirectact(&json!({"action": action, "target": bad, "group": "Dev"}))
                     .await;
                 assert_eq!(res["success"], false, "action={action} bad={bad:?} should fail");
                 assert_eq!(res["running"], true, "action={action} bad={bad:?} should set running");
@@ -3727,6 +4412,44 @@ mod tests {
                 );
             }
         }
+        for bad_grp in ["", "Dev Group", "Dev\n#bad"] {
+            let res = disp
+                .rpc_autodirectact(&json!({"action": "route_to", "target": "ok.example.com", "group": bad_grp}))
+                .await;
+            assert_eq!(res["success"], false, "group={bad_grp:?} should fail");
+            assert_eq!(res["error"], "invalid group");
+        }
+    }
+
+    #[test]
+    fn test_upsert_manual_route_block() {
+        // Creates markers right above # [autodirect]
+        let base = "routing {\n    # [autodirect]\n    domain(suffix: cn.example) -> AutoDirect\n    dport(80, 443) -> Final\n}\n";
+        let r1 = upsert_manual_route_block(base, "App.Example.com", "Dev").unwrap();
+        let expected_r1 = "routing {\n    # [zora-manual-routes]\n    domain(full: app.example.com) -> Dev\n    # [/zora-manual-routes]\n    # [autodirect]\n    domain(suffix: cn.example) -> AutoDirect\n    dport(80, 443) -> Final\n}\n";
+        assert_eq!(r1, expected_r1);
+
+        // Appends second rule and preserves first
+        let r2 = upsert_manual_route_block(&r1, "video.example.org", "Video").unwrap();
+        assert!(r2.contains("    domain(full: app.example.com) -> Dev\n"));
+        assert!(r2.contains("    domain(full: video.example.org) -> Video\n"));
+
+        // Replaces existing rule for same domain without duplicating
+        let r3 = upsert_manual_route_block(&r2, "APP.EXAMPLE.COM", "direct").unwrap();
+        assert_eq!(r3.matches("app.example.com").count(), 1);
+        assert!(r3.contains("    domain(full: app.example.com) -> direct\n"));
+        assert!(r3.contains("    domain(full: video.example.org) -> Video\n"));
+
+        // Falls back to dport(80, 443) -> Final when # [autodirect] is absent
+        let no_ad = "routing {\n    dport(80, 443) -> Final\n}\n";
+        let r4 = upsert_manual_route_block(no_ad, "ai.example.net", "AI").unwrap();
+        assert!(r4.contains("    # [zora-manual-routes]\n    domain(full: ai.example.net) -> AI\n    # [/zora-manual-routes]\n    dport(80, 443) -> Final\n"));
+
+        // Errors if neither marker nor anchor exists
+        assert!(upsert_manual_route_block("routing {\n    fallback: proxy\n}\n", "a.b", "Dev").is_err());
+
+        // Errors on malformed markers
+        assert!(upsert_manual_route_block("# [zora-manual-routes]\n# [autodirect]\n", "a.b", "Dev").is_err());
     }
 
     #[tokio::test]

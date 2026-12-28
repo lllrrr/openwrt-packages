@@ -104,10 +104,6 @@ msgid "Device enabled"
 msgstr "设备已启用"
 
 msgctxt "pulse"
-msgid "Device temperature"
-msgstr "设备温度"
-
-msgctxt "pulse"
 msgid "Device totals"
 msgstr "设备累计"
 

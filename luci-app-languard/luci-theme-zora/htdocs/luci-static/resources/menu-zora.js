@@ -126,7 +126,7 @@ var _zoraSyncAllSegs = function() {}, _zoraEnhanceSelects = function() {}, _zora
 function initAutoHideScrollbars() {
 	if (window.__zoraScrollInit) return _zoraSyncScrollFades;
 	window.__zoraScrollInit = true;
-	var SEL = '.bento-body, .zora-ut-scroll, .zora-dh-axis, .ztd-dev-list, .zora-scroll-table, .zora-evlog-list, .zora-gd-dev-list, .zora-ad-pri-wrap, .zora-menu-grid, .cmd-results, .zora-cls-combo-list, .zora-upd-notes, .zora-cselect-list, .zora-check-grid, .zora-sig-list';
+	var SEL = '.bento-body, .zora-ut-scroll, .zora-dh-axis, .ztd-dev-list, .zora-scroll-table, .zora-evlog-list, .zora-gd-dev-list, .zora-menu-grid, .cmd-results, .zora-cls-combo-list, .zora-upd-notes, .zora-cselect-list, .zora-check-grid, .zora-sig-list';
 	var timers = new WeakMap(), heldEls = new Set(), lastUserScrollAt = 0, pointerDown = false, fadeRafId = 0, fadeResizeTimer = 0;
 	var SCROLL_KEYS = { ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, PageUp: 1, PageDown: 1, Home: 1, End: 1, ' ': 1, Spacebar: 1 };
 
@@ -681,7 +681,7 @@ function buildOverlayMarkup(ver, hasCore) {
 	var coreControls = hasCore
 		? (grp('zora-studio-lbl-poll', T('studio.poll_interval'), segBtns('data-zora-set-poll', [['1', '1s'], ['2', '2s'], ['5', '5s']])) +
 			grp('zora-studio-lbl-slow-poll', T('studio.slow_poll_interval'), segBtns('data-zora-set-slow-poll', [['5', '5s'], ['15', '15s'], ['30', '30s']])) +
-			'<div class="switch-row"><div class="switch-info"><span class="switch-title" id="zora-studio-lbl-bento-title">' + escHtml(Ltxt('Bento 布局', 'Bento Layout')) + '</span><span class="switch-desc" id="zora-studio-lbl-bento-desc">' + escHtml(Ltxt('重置所有卡片列宽、行高与显隐状态', 'Reset card widths, heights, and visibility')) + '</span></div>' +
+			'<div class="switch-row"><div class="switch-info"><span class="switch-title" id="zora-studio-lbl-bento-title">' + escHtml(Ltxt('首页布局', 'Home Layout')) + '</span><span class="switch-desc" id="zora-studio-lbl-bento-desc">' + escHtml(Ltxt('重置所有卡片列宽、行高与显隐状态', 'Reset card widths, heights, and visibility')) + '</span></div>' +
 			'<button type="button" class="btn-tactile" id="zora-studio-reset-bento">' + escHtml(T('studio.reset_layout')) + '</button></div>')
 		: '';
 	return '<div class="zora-tooltip" id="zora-tooltip" role="tooltip"></div><div class="glass-scrim" id="zora-scrim"></div>' +
@@ -701,7 +701,7 @@ function buildOverlayMarkup(ver, hasCore) {
 		'<div class="glass-modal glass-overlay-panel" id="zora-studio-modal" role="dialog" aria-modal="true" aria-label="Zora Appearance and Theme Fallback"><div class="sheet-grabber" aria-hidden="true"></div>' +
 		'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;"><div>' +
 		'<div id="zora-studio-title" class="zora-overlay-title">' + escHtml(T('studio.appearance_title')) + '</div>' +
-		'<div id="zora-studio-sub" class="zora-overlay-sub">Zora v' + escHtml(ver) + ' · Light / Dark / Auto</div></div>' +
+		'<div id="zora-studio-sub" class="zora-overlay-sub">Zora v' + escHtml(ver) + ' · ' + escHtml(Ltxt('浅色 / 深色 / 自动', 'Light / Dark / Auto')) + '</div></div>' +
 		'<button type="button" class="btn-ghost is-sm" id="zora-studio-close">' + escHtml(T('common.close')) + '</button></div><div style="display:flex;flex-direction:column;gap:14px;">' +
 		grp('zora-studio-lbl-theme', T('studio.theme_mode'), segBtns('data-zora-set-pref', [['light', T('nav.theme_light')], ['dark', T('nav.theme_dark')], ['auto', T('nav.theme_auto')]])) +
 		grp('zora-studio-lbl-wallpaper', T('wallpaper.label'), segBtns('data-zora-set-wallpaper', [['solid', T('wallpaper.solid')], ['bing', T('wallpaper.bing')], ['custom', T('wallpaper.custom')]])) +
@@ -863,7 +863,7 @@ return baseclass.extend({
 	__init__: function() {
 		this.routes = []; this.categories = []; this.logoutNode = null; this.menuCatFilter = 'all';
 		this.cmdFiltered = []; this.cmdSel = 0; this._cmdProviders = {}; this.tipTimer = 0; this.tipWarmTimer = 0; this.tipIsWarm = false; this._tipTarget = null; this._tipGlobalBound = false;
-		this.openCatEl = null; this._cmdHideTimer = 0; this.zoraVersion = '4.1.2'; this.updateInfo = null;
+		this.openCatEl = null; this._cmdHideTimer = 0; this.zoraVersion = '4.1.3'; this.updateInfo = null;
 		this._updPollTimer = 0; this._updApplying = false; this._updLastStatus = null; this._updTargetVer = '';
 		this._updChecking = false; this._autoUpdScheduled = false; this._langSwitching = false;
 
@@ -1128,7 +1128,7 @@ return baseclass.extend({
 		var self = this, hasCore = hasZoraCore(), zoraUrl = L.url('admin/zora'), statusUrl = L.url('admin/status/overview'), homeUrl = hasCore ? zoraUrl : statusUrl;
 		var ico = function(d) { return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>'; };
 		var dock = E('aside', { 'class': 'zora-bottom-dock', 'aria-label': 'Zora Floating Dock' });
-		var mark = E('a', { 'class': 'zora-mark', 'href': homeUrl, 'data-tip': 'Zora v' + (this.zoraVersion || '4.1.2') + ' · OpenWrt', 'data-dock-route': 'mark',
+		var mark = E('a', { 'class': 'zora-mark', 'href': homeUrl, 'data-tip': 'Zora v' + (this.zoraVersion || '4.1.3') + ' · OpenWrt', 'data-dock-route': 'mark',
 			'click': function(ev) { if (hasCore && self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } } });
 		mark.innerHTML = '<svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x="4" y="8" width="4.5" height="14" rx="2.25" fill="var(--accent)"/><rect x="10.5" y="4" width="4.5" height="20" rx="2.25" fill="var(--accent)"/><rect x="17" y="10" width="4.5" height="12" rx="2.25" fill="var(--accent)"/><circle cx="24" cy="7.5" r="2.2" fill="var(--accent)"/></svg>';
 		dock.appendChild(mark); dock.appendChild(E('span', { 'class': 'dock-divider', 'aria-hidden': 'true' }));
@@ -1333,7 +1333,7 @@ return baseclass.extend({
 		var root = byId('zora-overlays-root');
 		if (!root) return;
 		var self = this, hasCore = hasZoraCore();
-		root.innerHTML = buildOverlayMarkup(this.zoraVersion || '4.1.2', hasCore);
+		root.innerHTML = buildOverlayMarkup(this.zoraVersion || '4.1.3', hasCore);
 		['zora-scrim', 'zora-studio-close', 'zora-cmd-close', 'zora-menu-close'].forEach(function(id) {
 			var el = byId(id); if (el) el.addEventListener('click', function() { self.closeOverlays(); });
 		});
@@ -1383,7 +1383,7 @@ return baseclass.extend({
 			try { localStorage.removeItem('zora_bento_v4'); } catch (e) {}
 			if (self.isZoraRoute()) window.dispatchEvent(new CustomEvent('zora:reset-bento'));
 			else if (hasZoraCore()) { try { zrpc.callPrefsSet(JSON.stringify({ bento: [] })).catch(function() {}); } catch (e) {} }
-			self.showToast(Ltxt('已恢复默认 Bento 布局', 'Bento layout reset to default'), 'ok');
+			self.showToast(Ltxt('已恢复默认布局', 'Layout reset to default'), 'ok');
 		});
 		root.querySelectorAll('[data-escape-theme]').forEach(function(b) { b.addEventListener('click', function() { self.switchLuciTheme(b.getAttribute('data-escape-theme'), b); }); });
 		var cmdInput = byId('zora-cmd-input');
@@ -1580,7 +1580,7 @@ return baseclass.extend({
 		if (!btn) return;
 		var pref = (zi18n && typeof zi18n.getLangPref === 'function') ? zi18n.getLangPref() : (isEn() ? 'en' : 'zh');
 		var resolved = (zi18n && typeof zi18n.getLang === 'function') ? zi18n.getLang() : (isEn() ? 'en' : 'zh');
-		var label = (pref === 'zh') ? '中' : (pref === 'en' ? 'EN' : 'Auto');
+		var label = (pref === 'zh') ? '中' : (pref === 'en' ? 'EN' : Ltxt('自动', 'Auto'));
 		var next = (pref === 'zh') ? 'en' : (pref === 'en' ? 'auto' : 'zh');
 		var curDesc = (pref === 'zh') ? Ltxt('中文', 'Chinese')
 			: (pref === 'en' ? 'English'
@@ -1602,7 +1602,7 @@ return baseclass.extend({
 				var fv = byId('zora-footer-ver'), studioSub = byId('zora-studio-sub'), mark = document.querySelector('#zora-dock-root [data-dock-route="mark"]');
 				if (fv) fv.textContent = 'Zora v' + this.zoraVersion;
 				if (mark) mark.setAttribute('data-tip', 'Zora v' + this.zoraVersion + ' · OpenWrt');
-				if (studioSub) studioSub.textContent = 'Zora v' + this.zoraVersion + ' · Light / Dark / Auto';
+				if (studioSub) studioSub.textContent = 'Zora v' + this.zoraVersion + ' · ' + Ltxt('浅色 / 深色 / 自动', 'Light / Dark / Auto');
 			}
 		}
 		var btn = byId('zora-btn-update'), info = this.updateInfo;
@@ -1615,7 +1615,7 @@ return baseclass.extend({
 	},
 
 	syncShellLocale: function() {
-		var ver = this.zoraVersion || '4.1.2', btnCmd = byId('zora-btn-cmd'), btnMode = byId('zora-btn-mode-toggle');
+		var ver = this.zoraVersion || '4.1.3', btnCmd = byId('zora-btn-cmd'), btnMode = byId('zora-btn-mode-toggle');
 		if (btnCmd) { btnCmd.title = T('nav.cmd_title'); btnCmd.setAttribute('aria-label', T('nav.search')); }
 		if (btnMode) { btnMode.title = T('nav.theme_cycle'); btnMode.setAttribute('aria-label', T('nav.theme_cycle')); }
 		this.syncThemeButton(); this.syncLangButton(); this.syncUpdateBadge(this.updateInfo); this.renderTopNav(); this.syncActiveNav();
@@ -1636,9 +1636,9 @@ return baseclass.extend({
 		this.renderMenuDrawerBody();
 
 		[['zora-menu-drawer-title', T('cmd.menu_title')], ['zora-menu-drawer-sub', T('cmd.menu_sub')], ['zora-menu-close', T('common.close')],
-		 ['zora-studio-title', T('studio.appearance_title')], ['zora-studio-sub', 'Zora v' + ver + ' · Light / Dark / Auto'], ['zora-studio-close', T('common.close')],
+		 ['zora-studio-title', T('studio.appearance_title')], ['zora-studio-sub', 'Zora v' + ver + ' · ' + Ltxt('浅色 / 深色 / 自动', 'Light / Dark / Auto')], ['zora-studio-close', T('common.close')],
 		 ['zora-studio-lbl-theme', T('studio.theme_mode')], ['zora-studio-lbl-wallpaper', T('wallpaper.label')], ['zora-studio-lbl-poll', T('studio.poll_interval')], ['zora-studio-lbl-slow-poll', T('studio.slow_poll_interval')],
-		 ['zora-studio-lbl-bento-title', Ltxt('Bento 布局', 'Bento Layout')], ['zora-studio-lbl-bento-desc', Ltxt('重置所有卡片列宽、行高与显隐状态', 'Reset card widths, heights, and visibility')],
+		 ['zora-studio-lbl-bento-title', Ltxt('首页布局', 'Home Layout')], ['zora-studio-lbl-bento-desc', Ltxt('重置所有卡片列宽、行高与显隐状态', 'Reset card widths, heights, and visibility')],
 		 ['zora-studio-reset-bento', T('studio.reset_layout')], ['zora-studio-lbl-fallback-title', Ltxt('主题回退', 'Theme Fallback')],
 		 ['zora-studio-lbl-fallback-desc', Ltxt('通过 UCI 切回官方默认主题，不触碰 fw4 / dnsmasq', 'Switch back to official theme via UCI without touching fw4 or dnsmasq')],
 		 ['zora-studio-bootstrap-btn', Ltxt('切换回官方默认 Bootstrap', 'Switch to Bootstrap')]
@@ -1764,7 +1764,7 @@ return baseclass.extend({
 			if (res && typeof res === 'object') self.syncUpdateBadge(res);
 			self.renderUpdateModal();
 		}).catch(function(err) {
-			self._updChecking = false; var ver = self.zoraVersion || '4.1.2';
+			self._updChecking = false; var ver = self.zoraVersion || '4.1.3';
 			self.updateInfo = self.updateInfo || { current: ver, latest: ver, has_update: false, status: 'offline', error: (err && err.message) || Ltxt('检查更新失败', 'Update check failed') };
 			self.renderUpdateModal();
 		});
@@ -1782,7 +1782,7 @@ return baseclass.extend({
 	renderUpdateModal: function() {
 		var modal = byId('zora-update-modal');
 		if (!modal) return;
-		var self = this, info = this.updateInfo || {}, curVer = info.current || this.zoraVersion || '4.1.2';
+		var self = this, info = this.updateInfo || {}, curVer = info.current || this.zoraVersion || '4.1.3';
 		var hasUpd = !!(info.has_update && info.latest), latestVer = info.latest || curVer;
 		var st = this._updLastStatus, stState = (st && st.state) || '', bodyHtml = '';
 
@@ -1834,7 +1834,7 @@ return baseclass.extend({
 		var self = this, ver = String(targetVer || (this.updateInfo && this.updateInfo.latest) || '').replace(/^[vV]/, '');
 		if (!ver) return;
 		this.stopUpdatePoll(); this._updApplying = true; this._updTargetVer = ver;
-		this._updLastStatus = { state: 'starting', progress: 5, target: ver, current: this.zoraVersion || '4.1.2', message: Ltxt('正在启动更新...', 'Starting update') };
+		this._updLastStatus = { state: 'starting', progress: 5, target: ver, current: this.zoraVersion || '4.1.3', message: Ltxt('正在启动更新...', 'Starting update') };
 		this.renderUpdateModal();
 
 		zrpc.callUpdateApply(ver).then(function() {
@@ -1920,7 +1920,7 @@ return baseclass.extend({
 			{ id: 'act:studio', icon: 'view', group: actGroup, title: Ltxt('打开 Zora 外观设置与主题回退 (Bootstrap)', 'Open Appearance & Theme Fallback'), kbd: 'Theme', search: 'studio theme fallback bootstrap 外观 回退 主题', run: function() { self.openStudio(); } }
 		];
 		if (hasCore) {
-			items.push({ id: 'act:update', icon: 'action', group: actGroup, title: T('update.check') + ' (v' + (this.zoraVersion || '4.1.2') + ')', kbd: 'Update', search: 'update upgrade version hot update check 更新 升级 版本', run: function() { self.openUpdateModal(self.updateInfo); } });
+			items.push({ id: 'act:update', icon: 'action', group: actGroup, title: T('update.check') + ' (v' + (this.zoraVersion || '4.1.3') + ')', kbd: 'Update', search: 'update upgrade version hot update check 更新 升级 版本', run: function() { self.openUpdateModal(self.updateInfo); } });
 			getZoraTabs().forEach(function(tab) {
 				items.push({ id: 'tab:' + tab.id, icon: 'view', group: viewGroup, title: 'Zora · ' + tab.label, kbd: tab.kbd, search: tab.search,
 					run: function() { if (self.isZoraRoute()) self.navigateZoraSubView(tab.id); else window.location.href = L.url('admin/zora') + (tab.id === 'dashboard' ? '' : '#' + tab.id); } });
@@ -1985,7 +1985,7 @@ return baseclass.extend({
 				'click': function() { if (item.id) self._recordRecentCommand(item.id); self.closeOverlays(); item.run(); }
 			}, [
 				E('span', { 'class': 'cmd-item-main' }, [icoEl, E('span', { 'class': 'cmd-item-title' }, item.title)]),
-				E('span', { 'class': 'kbd-chip' }, item.kbd || '')
+				E('span', { 'class': 'kbd-chip cmd-item-kbd' }, item.kbd || '')
 			]);
 			box.appendChild(row);
 		});

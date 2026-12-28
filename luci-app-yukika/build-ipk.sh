@@ -7,7 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_NAME="luci-app-yukika"
-PKG_VERSION="1.9.10-1"
+PKG_VERSION="1.2.0"
 PKG_ARCH="all"
 OUT_DIR="${1:-$SCRIPT_DIR/dist}"
 OUT_IPK="$OUT_DIR/${PKG_NAME}_${PKG_VERSION}_${PKG_ARCH}.ipk"
@@ -61,6 +61,10 @@ cat > "$CTRL_DIR/postinst" <<'EOF'
 #!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
 [ -x /etc/uci-defaults/99-yukika ] && /etc/uci-defaults/99-yukika && rm -f /etc/uci-defaults/99-yukika
+if [ "$(uci -q get yukika.main.enabled 2>/dev/null)" = "1" ]; then
+	/etc/init.d/yukika enable >/dev/null 2>&1 || true
+	/etc/init.d/yukika restart >/dev/null 2>&1 || true
+fi
 exit 0
 EOF
 

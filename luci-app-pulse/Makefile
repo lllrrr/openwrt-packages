@@ -6,13 +6,13 @@ LUCI_PKGARCH:=all
 # SDK csstidy drops @supports rules used by the theme.
 LUCI_MINIFY_CSS:=0
 PKG_LICENSE:=MIT
-PULSE_RELEASE:=1.0.4
+PULSE_RELEASE:=1.0.5
 PULSE_VERSION?=$(PULSE_RELEASE)
 PKG_VERSION:=$(PULSE_VERSION)
 ifeq ($(strip $(PKG_VERSION)),)
   $(error Pulse version must not be empty)
 endif
-PKG_RELEASE:=2
+PKG_RELEASE:=1
 
 define Build/Prepare/luci-app-pulse
 	$(SHELL) $(CURDIR)/generate-version.sh --write "$(PKG_VERSION)" $(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/pulse/index.js

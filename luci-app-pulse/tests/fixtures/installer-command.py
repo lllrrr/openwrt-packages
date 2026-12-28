@@ -15,23 +15,32 @@ if command == 'id':
     print(os.environ.get('MOCK_UID', '0'))
 elif command == 'uclient-fetch':
     url = args[-1]
-    name = 'release.json' if url.endswith('/releases/latest') else url.rsplit('/', 1)[-1]
+    fixtures = Path(os.environ['FIXTURES'])
+    releases = 'https://api.github.com/repos/w9315273/luci-app-pulse/releases'
+    if url == releases + '/latest':
+        name = 'release.json'
+    else:
+        match = re.fullmatch(re.escape(releases) + r'/assets/([1-9][0-9]*)', url)
+        if not match or '--header=Accept: application/octet-stream' not in args:
+            raise SystemExit(f'非预期的 GitHub 资产请求: {args}')
+        assets = json.loads((fixtures / 'release.json').read_text())['assets']
+        name = next(a['name'] for a in assets if str(a['id']) == match[1])
     if name == os.environ.get('FAIL_DOWNLOAD'):
         sys.exit(1)
-    shutil.copyfile(Path(os.environ['FIXTURES']) / name, args[args.index('-O') + 1])
+    shutil.copyfile(fixtures / name, args[args.index('-O') + 1])
 elif command == 'jsonfilter':
     assets = json.loads(Path(args[args.index('-i') + 1]).read_text())['assets']
     expression = args[args.index('-e') + 1]
-    if expression == '@.assets[*].browser_download_url':
+    if expression == '@.assets[*].name':
         for asset in assets:
-            print(asset['browser_download_url'])
+            print(asset['name'])
     else:
-        match = re.fullmatch(r'@\.assets\[@\.name="([^"]+)"\]\.digest', expression)
+        match = re.fullmatch(r'@\.assets\[@\.name="([^"]+)"\]\.(id|digest)', expression)
         if not match:
             raise SystemExit(f'非预期的 jsonfilter 表达式: {expression}')
         for asset in assets:
-            if asset['name'] == match[1] and asset.get('digest') is not None:
-                print(asset['digest'])
+            if asset['name'] == match[1] and asset.get(match[2]) is not None:
+                print(asset[match[2]])
 elif command == 'apk':
     if args[:2] != ['add', '--allow-untrusted']:
         raise SystemExit(f'非预期的 apk 操作: {args}')

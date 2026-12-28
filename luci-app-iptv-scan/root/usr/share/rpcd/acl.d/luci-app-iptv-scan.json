@@ -16,7 +16,7 @@
         "write": {
             "uci": [ "iptv_scan" ],
             "ubus": {
-                "luci.iptvscan": [ "start_scan" ]
+                "luci.iptvscan": [ "start_scan", "stop_scan"  ]
             },
             "file": {
                 "/www/iptv.m3u": [ "write" ],

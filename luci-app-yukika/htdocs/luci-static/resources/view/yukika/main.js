@@ -560,7 +560,7 @@ return view.extend({
 
 		const headerBox = E('div', { 'class': 'cbi-section yukika-header' }, [
 			E('div', { 'class': 'yukika-header-left' }, [
-				E('h2', { 'class': 'yukika-title' }, 'Yukika v1.9.10'),
+				E('h2', { 'class': 'yukika-title' }, 'Yukika v1.2.0'),
 				E('div', { 'class': 'yukika-subtitle' },
 					T('单进程 Sing-Box 1.12 TUN + 内核级 GeoIP 零拷贝直连（支持自定义域名分流、真连接测速与局域网 1070 代理端口）',
 					  'Single-process Sing-Box 1.12 TUN + kernel-level GeoIP direct bypass (per-domain shunt routing, real-delay probe & LAN 1070 proxy)'))
@@ -1146,10 +1146,10 @@ return view.extend({
 				'click': ui.createHandlerFn(self, runAllProbes)
 			}, T('一键全部检测', 'Test All Sites'));
 
-			const warnBanner = statusData.passwall_running
+			const warnBanner = statusData.proxy_conflict
 				? E('div', { 'class': 'alert-message warning', 'style': 'margin-bottom:12px;font-size:14px;' },
-					T('检测到 PassWall 正在运行！请先关闭 PassWall 主开关，再开启 Yukika 以避免 DNS 与路由冲突。',
-					  'PassWall is currently running! Please stop PassWall before starting Yukika to avoid DNS/routing conflicts.'))
+					T('检测到其他透明代理服务正在运行！请先关闭冲突服务，再开启 Yukika 以避免 DNS 与路由冲突。',
+					  'Another transparent proxy service is currently running! Please stop it before starting Yukika to avoid DNS/routing conflicts.'))
 				: E('span');
 
 			const badgeItems = [
@@ -1879,8 +1879,8 @@ return view.extend({
 		});
 
 		o = sRules.taboption('custom', form.TextValue, 'custom_direct_domains', T('自定义强制直连域名', 'Custom Direct Domains'),
-			T('每行一个域名后缀（已预置在线游戏、Steam/Epic/Battle.net 战网、Apple/Microsoft/Windows Update、常用本地 DoH/DoT 等，可直接增删修改）。',
-			  'One domain suffix per line (pre-populated with online gaming, Steam/Epic/Battle.net, Apple/Microsoft/Windows Update & local DoH/DoT).'));
+			T('每行一个域名后缀（已预置在线游戏、Steam/Epic/Battle.net 战网、Bilibili 直播、PayPal、Apple/Microsoft/Windows Update、常用本地 DoH/DoT 等，可直接增删修改）。',
+			  'One domain suffix per line (pre-populated with online gaming, Steam/Epic/Battle.net, Bilibili Live, PayPal, Apple/Microsoft/Windows Update & local DoH/DoT).'));
 		o.rows = 10;
 		o.placeholder = 'cn\nqq.com\nbilibili.com';
 

@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
 # SPDX-License-Identifier: MIT
-# Yukika minimal low-memory Sing-Box (TUN) procd init script (v1.4.0)
+# Yukika minimal low-memory Sing-Box (TUN) procd init script
 
 START=99
 STOP=10
@@ -31,11 +31,18 @@ log_msg() {
 	logger -t yukika -p "daemon.${1:-info}" "$2"
 }
 
-check_passwall_conflict() {
-	if pgrep -f '/tmp/etc/passwall/bin/' >/dev/null 2>&1; then
-		log_msg err "Conflict detected: PassWall is currently running. Stop PassWall before starting Yukika."
-		return 1
-	fi
+check_proxy_conflict() {
+	local p cmd
+	for p in $(pgrep -x sing-box 2>/dev/null); do
+		cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null || true)
+		case "$cmd" in
+			*"/var/etc/yukika/config.json"*|*"/tmp/yukika_ping_"*) continue ;;
+			*" run "*)
+				log_msg err "Conflict detected: another transparent proxy service is currently running. Stop it before starting Yukika."
+				return 1
+				;;
+		esac
+	done
 	return 0
 }
 
@@ -219,7 +226,7 @@ start_service() {
 		return 0
 	fi
 
-	if ! check_passwall_conflict; then
+	if ! check_proxy_conflict; then
 		return 1
 	fi
 

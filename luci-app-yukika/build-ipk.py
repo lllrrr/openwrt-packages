@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 PKG_NAME = "luci-app-yukika"
-PKG_VERSION = "1.9.10-1"
+PKG_VERSION = "1.2.0"
 PKG_ARCH = "all"
 
 EXEC_PATHS = {
@@ -110,6 +110,10 @@ def build_ipk(project_dir: Path, out_ipk: Path):
         "#!/bin/sh\n"
         "[ -n \"${IPKG_INSTROOT}\" ] && exit 0\n"
         "[ -x /etc/uci-defaults/99-yukika ] && /etc/uci-defaults/99-yukika && rm -f /etc/uci-defaults/99-yukika\n"
+        "if [ \"$(uci -q get yukika.main.enabled 2>/dev/null)\" = \"1\" ]; then\n"
+        "\t/etc/init.d/yukika enable >/dev/null 2>&1 || true\n"
+        "\t/etc/init.d/yukika restart >/dev/null 2>&1 || true\n"
+        "fi\n"
         "exit 0\n"
     ).encode("utf-8")
 

@@ -655,10 +655,10 @@ if (length(cn_sets) > 0) {
 	});
 }
 
-// Overseas UDP policy:
-// - 'direct' (matches Windows v2rayN system-proxy behavior): reject overseas QUIC UDP/443 so browsers
-//   use TCP/443 over proxy immediately, and send all other non-DNS UDP (Discord Voice, STUN) direct via WAN.
-// - 'proxy': tunnel all overseas UDP through the active proxy node.
+// Non-direct UDP policy:
+// - 'direct': reject proxied-target QUIC UDP/443 so browsers fall back to TCP/443 over proxy
+//   immediately, and send all other non-DNS UDP (voice, STUN) direct via WAN.
+// - 'proxy': tunnel all non-direct UDP through the active proxy node.
 if (udp_mode == 'direct') {
 	push(route_rules, {
 		network: 'udp',

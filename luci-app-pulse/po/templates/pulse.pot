@@ -102,10 +102,6 @@ msgid "Device enabled"
 msgstr ""
 
 msgctxt "pulse"
-msgid "Device temperature"
-msgstr ""
-
-msgctxt "pulse"
 msgid "Device totals"
 msgstr ""
 

@@ -8,17 +8,17 @@
 //! - Keep every tmpfs/flash file and in-memory buffer strictly bounded.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -83,6 +83,18 @@ const PROBE_SYNTHETIC_IP: &str = "192.0.2.254";
 const DEFAULT_WAN_PROBE_IP: &str = "223.5.5.5";
 const FALLBACK_WAN_PROBE_IP: &str = "119.29.29.29";
 const AUTODIRECT_BIN_PATH: &str = "/usr/sbin/zora-autodirect";
+const APPSTATS_TMP_FLUSH_SEC: u64 = 15;
+const APPSTATS_PH_CAP: usize = 2000;
+const APPSTATS_PH_KEEP: usize = 1500;
+const APPSTATS_PDAY_H_CAP: usize = 400;
+const APPSTATS_PDAY_H_KEEP: usize = 300;
+const DEVAPPS_MIN_ACTIVE_BYTES: u64 = 6144;
+const DESTS_MAX_PER_APP: usize = 24;
+const DESTS_KEEP_TOP: usize = 20;
+const DESTS_RECENT_SEC: u64 = 300;
+const DESTS_MAX_IPS: usize = 6;
+const DESTS_MAX_DEVS: usize = 60;
+const UNKNOWN_APP_NAME: &str = "未识别";
 const WALLPAPER_REFRESH_SECS: u64 = 21_600;
 const LOGREAD_RESPAWN_BACKOFF_SECS: u64 = 3;
 const ACTIVE_FLOWS_META_MAX: usize = 4096;
@@ -1322,6 +1334,1145 @@ struct PresenceEval {
     entry: Map<String, Value>,
 }
 
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+fn file_stat_key(path: &Path) -> Option<(u64, u64, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.mtime().max(0) as u64, meta.len(), meta.ino()))
+}
+
+#[allow(deprecated)]
+fn format_local_hh_and_min(ts: i64) -> (String, String) {
+    let t = ts as libc::time_t;
+    let mut out: libc::tm = unsafe { std::mem::zeroed() };
+    let ptr = unsafe { libc::localtime_r(&t, &mut out) };
+    if ptr.is_null() {
+        return ("00".to_string(), "1970-01-01 00:00".to_string());
+    }
+    let y = out.tm_year + 1900;
+    let m = (out.tm_mon + 1) as u32;
+    let d = out.tm_mday as u32;
+    let h = out.tm_hour as u32;
+    let mm = out.tm_min as u32;
+    (format!("{h:02}"), format!("{y:04}-{m:02}-{d:02} {h:02}:{mm:02}"))
+}
+
+fn parse_u64_map(val: Option<&Value>) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = val.and_then(Value::as_object) else {
+        return out;
+    };
+    for (k, v) in obj {
+        let n = val_u64(Some(v));
+        if n > 0 {
+            out.insert(k.clone(), n);
+        }
+    }
+    out
+}
+
+fn parse_4w_array(val: &Value) -> Option<[u64; 4]> {
+    let arr = val.as_array()?;
+    Some([
+        val_u64(arr.first()),
+        val_u64(arr.get(1)),
+        val_u64(arr.get(2)),
+        val_u64(arr.get(3)),
+    ])
+}
+
+fn parse_4w_map(val: Option<&Value>) -> BTreeMap<String, [u64; 4]> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = val.and_then(Value::as_object) else {
+        return out;
+    };
+    for (k, v) in obj {
+        if let Some(q) = parse_4w_array(v) {
+            if q.iter().any(|&x| x > 0) {
+                out.insert(k.clone(), q);
+            }
+        }
+    }
+    out
+}
+
+fn parse_nested_u64_map(val: Option<&Value>) -> BTreeMap<String, BTreeMap<String, u64>> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = val.and_then(Value::as_object) else {
+        return out;
+    };
+    for (k, v) in obj {
+        let inner = parse_u64_map(Some(v));
+        if !inner.is_empty() {
+            out.insert(k.clone(), inner);
+        }
+    }
+    out
+}
+
+fn parse_nested_4w_map(val: Option<&Value>) -> BTreeMap<String, BTreeMap<String, [u64; 4]>> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = val.and_then(Value::as_object) else {
+        return out;
+    };
+    for (k, v) in obj {
+        let inner = parse_4w_map(Some(v));
+        if !inner.is_empty() {
+            out.insert(k.clone(), inner);
+        }
+    }
+    out
+}
+
+fn prune_btreemap_oldest<T>(map: &mut BTreeMap<String, T>, keep: usize) -> bool {
+    let keep = keep.max(1);
+    if map.len() <= keep {
+        return false;
+    }
+    let drop_n = map.len() - keep;
+    let keys: Vec<String> = map.keys().take(drop_n).cloned().collect();
+    for k in keys {
+        map.remove(&k);
+    }
+    true
+}
+
+#[derive(Clone, Debug)]
+struct FlowDeltaEvent {
+    dev_ip: String,
+    dst_ip: String,
+    domain: String,
+    app: String,
+    up: u64,
+    dn: u64,
+    is_proxy: bool,
+    outbound: String,
+    node: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct HostLedgerEntry {
+    b: u64,
+    n: BTreeMap<String, u64>,
+    g: BTreeMap<String, u64>,
+}
+
+impl HostLedgerEntry {
+    fn from_value(v: &Value) -> Option<Self> {
+        let obj = v.as_object()?;
+        let b = val_u64(obj.get("b"));
+        let mut n = BTreeMap::new();
+        match obj.get("n") {
+            Some(Value::String(s)) if !s.trim().is_empty() && b > 0 => {
+                n.insert(s.trim().to_string(), b);
+            }
+            other => n = parse_u64_map(other),
+        }
+        let mut g = BTreeMap::new();
+        match obj.get("g") {
+            Some(Value::String(s)) if !s.trim().is_empty() && b > 0 => {
+                g.insert(s.trim().to_string(), b);
+            }
+            other => g = parse_u64_map(other),
+        }
+        Some(Self { b, n, g })
+    }
+
+    fn add(&mut self, delta: u64, leaf: Option<&str>, ob: &str) {
+        self.b = self.b.saturating_add(delta);
+        if let Some(l) = leaf {
+            let slot = self.n.entry(l.to_string()).or_insert(0);
+            *slot = slot.saturating_add(delta);
+        }
+        let slot = self.g.entry(ob.to_string()).or_insert(0);
+        *slot = slot.saturating_add(delta);
+    }
+}
+
+fn parse_host_ledger_map(val: Option<&Value>) -> BTreeMap<String, HostLedgerEntry> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = val.and_then(Value::as_object) else {
+        return out;
+    };
+    for (k, v) in obj {
+        if let Some(e) = HostLedgerEntry::from_value(v) {
+            out.insert(k.clone(), e);
+        }
+    }
+    out
+}
+
+fn trim_host_ledger(
+    map: &mut BTreeMap<String, HostLedgerEntry>,
+    cap: usize,
+    keep_n: usize,
+) -> bool {
+    if map.len() <= cap {
+        return false;
+    }
+    let mut ranked: Vec<(u64, String)> = map.iter().map(|(k, v)| (v.b, k.clone())).collect();
+    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let keep: HashSet<String> = ranked.into_iter().take(keep_n).map(|(_, k)| k).collect();
+    map.retain(|k, _| keep.contains(k));
+    true
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct ProxyDayEntry {
+    g: BTreeMap<String, u64>,
+    n: BTreeMap<String, u64>,
+    h: BTreeMap<String, HostLedgerEntry>,
+}
+
+impl ProxyDayEntry {
+    fn from_value(v: &Value) -> Self {
+        let Some(obj) = v.as_object() else {
+            return Self::default();
+        };
+        Self {
+            g: parse_u64_map(obj.get("g")),
+            n: parse_u64_map(obj.get("n")),
+            h: parse_host_ledger_map(obj.get("h")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct AppStatsHistBucket {
+    apps: BTreeMap<String, u64>,
+    dev: BTreeMap<String, BTreeMap<String, u64>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    low: BTreeMap<String, u64>,
+    apps_up: BTreeMap<String, u64>,
+    apps_dn: BTreeMap<String, u64>,
+    dev_up: BTreeMap<String, BTreeMap<String, u64>>,
+    dev_dn: BTreeMap<String, BTreeMap<String, u64>>,
+    apps_4w: BTreeMap<String, [u64; 4]>,
+    dev_4w: BTreeMap<String, BTreeMap<String, [u64; 4]>>,
+}
+
+impl AppStatsHistBucket {
+    fn from_value(v: &Value) -> Self {
+        let Some(obj) = v.as_object() else {
+            return Self::default();
+        };
+        Self {
+            apps: parse_u64_map(obj.get("apps")),
+            dev: parse_nested_u64_map(obj.get("dev")),
+            low: parse_u64_map(obj.get("low")),
+            apps_up: parse_u64_map(obj.get("apps_up")),
+            apps_dn: parse_u64_map(obj.get("apps_dn")),
+            dev_up: parse_nested_u64_map(obj.get("dev_up")),
+            dev_dn: parse_nested_u64_map(obj.get("dev_dn")),
+            apps_4w: parse_4w_map(obj.get("apps_4w")),
+            dev_4w: parse_nested_4w_map(obj.get("dev_4w")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct AppStatsDocMem {
+    day: String,
+    apps: BTreeMap<String, u64>,
+    apps_up: BTreeMap<String, u64>,
+    apps_dn: BTreeMap<String, u64>,
+    apps_4w: BTreeMap<String, [u64; 4]>,
+    dev: BTreeMap<String, BTreeMap<String, u64>>,
+    dev_up: BTreeMap<String, BTreeMap<String, u64>>,
+    dev_dn: BTreeMap<String, BTreeMap<String, u64>>,
+    dev_4w: BTreeMap<String, BTreeMap<String, [u64; 4]>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    low: BTreeMap<String, u64>,
+    proxy: BTreeMap<String, u64>,
+    node: BTreeMap<String, u64>,
+    ph: BTreeMap<String, HostLedgerEntry>,
+    pdays: BTreeMap<String, ProxyDayEntry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    hist: BTreeMap<String, AppStatsHistBucket>,
+}
+
+impl AppStatsDocMem {
+    fn from_map(obj: &Map<String, Value>) -> Self {
+        let mut pdays = BTreeMap::new();
+        if let Some(pm) = obj.get("pdays").and_then(Value::as_object) {
+            for (d, v) in pm {
+                pdays.insert(d.clone(), ProxyDayEntry::from_value(v));
+            }
+        }
+        let mut hist = BTreeMap::new();
+        if let Some(hm) = obj.get("hist").and_then(Value::as_object) {
+            for (d, v) in hm {
+                if v.is_object() {
+                    hist.insert(d.clone(), AppStatsHistBucket::from_value(v));
+                }
+            }
+        }
+        let day = obj
+            .get("day")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        Self {
+            day,
+            apps: parse_u64_map(obj.get("apps")),
+            apps_up: parse_u64_map(obj.get("apps_up")),
+            apps_dn: parse_u64_map(obj.get("apps_dn")),
+            apps_4w: parse_4w_map(obj.get("apps_4w")),
+            dev: parse_nested_u64_map(obj.get("dev")),
+            dev_up: parse_nested_u64_map(obj.get("dev_up")),
+            dev_dn: parse_nested_u64_map(obj.get("dev_dn")),
+            dev_4w: parse_nested_4w_map(obj.get("dev_4w")),
+            low: parse_u64_map(obj.get("low")),
+            proxy: parse_u64_map(obj.get("proxy")),
+            node: parse_u64_map(obj.get("node")),
+            ph: parse_host_ledger_map(obj.get("ph")),
+            pdays,
+            hist,
+        }
+    }
+
+    fn roll_day(&mut self, today: &str, app_days: usize) -> bool {
+        if self.day == today {
+            return false;
+        }
+        if !self.day.is_empty() {
+            let old_day = std::mem::take(&mut self.day);
+            let bucket = AppStatsHistBucket {
+                apps: std::mem::take(&mut self.apps),
+                dev: std::mem::take(&mut self.dev),
+                low: std::mem::take(&mut self.low),
+                apps_up: std::mem::take(&mut self.apps_up),
+                apps_dn: std::mem::take(&mut self.apps_dn),
+                dev_up: std::mem::take(&mut self.dev_up),
+                dev_dn: std::mem::take(&mut self.dev_dn),
+                apps_4w: std::mem::take(&mut self.apps_4w),
+                dev_4w: std::mem::take(&mut self.dev_4w),
+            };
+            self.hist.insert(old_day, bucket);
+        } else {
+            self.apps.clear();
+            self.dev.clear();
+            self.low.clear();
+            self.apps_up.clear();
+            self.apps_dn.clear();
+            self.dev_up.clear();
+            self.dev_dn.clear();
+            self.apps_4w.clear();
+            self.dev_4w.clear();
+        }
+        prune_btreemap_oldest(&mut self.hist, app_days);
+        self.day = today.to_string();
+        true
+    }
+
+    fn record_flow(&mut self, today: &str, ev: &FlowDeltaEvent) {
+        let delta = ev.up.saturating_add(ev.dn);
+        if delta == 0 || ev.dev_ip.is_empty() {
+            return;
+        }
+        let aname = if ev.app.is_empty() {
+            UNKNOWN_APP_NAME
+        } else {
+            ev.app.as_str()
+        };
+        *self.apps.entry(aname.to_string()).or_insert(0) += delta;
+        let dm = self.dev.entry(ev.dev_ip.clone()).or_default();
+        *dm.entry(aname.to_string()).or_insert(0) += delta;
+        if ev.up > 0 {
+            *self.apps_up.entry(aname.to_string()).or_insert(0) += ev.up;
+            let du = self.dev_up.entry(ev.dev_ip.clone()).or_default();
+            *du.entry(aname.to_string()).or_insert(0) += ev.up;
+        }
+        if ev.dn > 0 {
+            *self.apps_dn.entry(aname.to_string()).or_insert(0) += ev.dn;
+            let dd = self.dev_dn.entry(ev.dev_ip.clone()).or_default();
+            *dd.entry(aname.to_string()).or_insert(0) += ev.dn;
+        }
+        // Tuple order matches Lua zora.core & rpc_appid.rs: [dd, du, pd, pu].
+        let (di, ui) = if ev.is_proxy {
+            (2usize, 3usize)
+        } else {
+            (0usize, 1usize)
+        };
+        let a4 = self.apps_4w.entry(aname.to_string()).or_insert([0; 4]);
+        a4[di] = a4[di].saturating_add(ev.dn);
+        a4[ui] = a4[ui].saturating_add(ev.up);
+        let d4 = self
+            .dev_4w
+            .entry(ev.dev_ip.clone())
+            .or_default()
+            .entry(aname.to_string())
+            .or_insert([0; 4]);
+        d4[di] = d4[di].saturating_add(ev.dn);
+        d4[ui] = d4[ui].saturating_add(ev.up);
+
+        if ev.is_proxy {
+            let ob = ev.outbound.trim();
+            if !ob.is_empty() && !is_non_proxy_ob(ob) {
+                *self.proxy.entry(ob.to_string()).or_insert(0) += delta;
+                let leaf_raw = ev.node.trim();
+                let leaf = (!leaf_raw.is_empty() && !is_non_proxy_ob(leaf_raw)).then_some(leaf_raw);
+                if let Some(l) = leaf {
+                    *self.node.entry(l.to_string()).or_insert(0) += delta;
+                }
+                let host = ev.domain.trim();
+                if !host.is_empty() {
+                    self.ph
+                        .entry(host.to_string())
+                        .or_default()
+                        .add(delta, leaf, ob);
+                }
+                let pd = self.pdays.entry(today.to_string()).or_default();
+                *pd.g.entry(ob.to_string()).or_insert(0) += delta;
+                if let Some(l) = leaf {
+                    *pd.n.entry(l.to_string()).or_insert(0) += delta;
+                }
+                if !host.is_empty() {
+                    pd.h.entry(host.to_string())
+                        .or_default()
+                        .add(delta, leaf, ob);
+                }
+            }
+        }
+    }
+
+    fn prune_ledgers(&mut self, today: &str, ledger_days: usize) -> bool {
+        let mut changed = trim_host_ledger(&mut self.ph, APPSTATS_PH_CAP, APPSTATS_PH_KEEP);
+        if let Some(pd) = self.pdays.get_mut(today) {
+            changed |= trim_host_ledger(&mut pd.h, APPSTATS_PDAY_H_CAP, APPSTATS_PDAY_H_KEEP);
+        }
+        changed |= prune_btreemap_oldest(&mut self.pdays, ledger_days);
+        changed
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct DevAppRowMem {
+    b: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    u: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    d: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    dd: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    du: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pd: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pu: u64,
+    m: u64,
+    last: u64,
+}
+
+impl DevAppRowMem {
+    fn from_value(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        Some(Self {
+            b: val_u64(o.get("b")),
+            u: val_u64(o.get("u")),
+            d: val_u64(o.get("d")),
+            dd: val_u64(o.get("dd")),
+            du: val_u64(o.get("du")),
+            pd: val_u64(o.get("pd")),
+            pu: val_u64(o.get("pu")),
+            m: val_u64(o.get("m")).min(1440),
+            last: val_u64(o.get("last")),
+        })
+    }
+
+    fn merge_from(&mut self, src: Self) {
+        self.b = self.b.saturating_add(src.b);
+        self.u = self.u.saturating_add(src.u);
+        self.d = self.d.saturating_add(src.d);
+        self.dd = self.dd.saturating_add(src.dd);
+        self.du = self.du.saturating_add(src.du);
+        self.pd = self.pd.saturating_add(src.pd);
+        self.pu = self.pu.saturating_add(src.pu);
+        self.m = self.m.saturating_add(src.m).min(1440);
+        self.last = self.last.max(src.last);
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct DevHourRowMem {
+    b: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    u: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    d: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    dd: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    du: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pd: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pu: u64,
+    m: u64,
+}
+
+impl DevHourRowMem {
+    fn from_value(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        Some(Self {
+            b: val_u64(o.get("b")),
+            u: val_u64(o.get("u")),
+            d: val_u64(o.get("d")),
+            dd: val_u64(o.get("dd")),
+            du: val_u64(o.get("du")),
+            pd: val_u64(o.get("pd")),
+            pu: val_u64(o.get("pu")),
+            m: val_u64(o.get("m")).min(60),
+        })
+    }
+
+    fn merge_from(&mut self, src: Self) {
+        self.b = self.b.saturating_add(src.b);
+        self.u = self.u.saturating_add(src.u);
+        self.d = self.d.saturating_add(src.d);
+        self.dd = self.dd.saturating_add(src.dd);
+        self.du = self.du.saturating_add(src.du);
+        self.pd = self.pd.saturating_add(src.pd);
+        self.pu = self.pu.saturating_add(src.pu);
+        self.m = self.m.saturating_add(src.m).min(60);
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct DevDayRecMem {
+    ip: String,
+    mac: String,
+    apps: BTreeMap<String, DevAppRowMem>,
+    hours: BTreeMap<String, BTreeMap<String, DevHourRowMem>>,
+}
+
+impl DevDayRecMem {
+    fn from_value(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let mut apps = BTreeMap::new();
+        if let Some(am) = o.get("apps").and_then(Value::as_object) {
+            for (k, rv) in am {
+                if let Some(row) = DevAppRowMem::from_value(rv) {
+                    apps.insert(k.clone(), row);
+                }
+            }
+        }
+        let mut hours = BTreeMap::new();
+        if let Some(hms) = o.get("hours").and_then(Value::as_object) {
+            for (hh, hv) in hms {
+                if let Some(hm) = hv.as_object() {
+                    let mut inner = BTreeMap::new();
+                    for (app, rv) in hm {
+                        if let Some(row) = DevHourRowMem::from_value(rv) {
+                            inner.insert(app.clone(), row);
+                        }
+                    }
+                    if !inner.is_empty() {
+                        hours.insert(hh.clone(), inner);
+                    }
+                }
+            }
+        }
+        Some(Self {
+            ip: o.get("ip").and_then(Value::as_str).unwrap_or("").to_string(),
+            mac: o
+                .get("mac")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            apps,
+            hours,
+        })
+    }
+
+    fn merge_from(&mut self, src: Self) {
+        if self.ip.is_empty() && !src.ip.is_empty() {
+            self.ip = src.ip;
+        }
+        for (app, row) in src.apps {
+            self.apps
+                .entry(app)
+                .and_modify(|cur| cur.merge_from(row.clone()))
+                .or_insert(row);
+        }
+        for (hh, hmap) in src.hours {
+            let dst_h = self.hours.entry(hh).or_default();
+            for (app, hrow) in hmap {
+                dst_h
+                    .entry(app)
+                    .and_modify(|cur| cur.merge_from(hrow.clone()))
+                    .or_insert(hrow);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct DevMinAppMem {
+    b: u64,
+    counted: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct DevAppsMinMem {
+    key: String,
+    k: u64,
+    devs: BTreeMap<String, BTreeMap<String, DevMinAppMem>>,
+}
+
+impl DevAppsMinMem {
+    fn from_value(v: Option<&Value>) -> Self {
+        let Some(o) = v.and_then(Value::as_object) else {
+            return Self::default();
+        };
+        let mut devs = BTreeMap::new();
+        if let Some(dm) = o.get("devs").and_then(Value::as_object) {
+            for (dk, dv) in dm {
+                if let Some(am) = dv.as_object() {
+                    let mut inner = BTreeMap::new();
+                    for (ak, av) in am {
+                        if let Some(ao) = av.as_object() {
+                            inner.insert(
+                                ak.clone(),
+                                DevMinAppMem {
+                                    b: val_u64(ao.get("b")),
+                                    counted: ao
+                                        .get("counted")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false),
+                                },
+                            );
+                        }
+                    }
+                    if !inner.is_empty() {
+                        devs.insert(dk.clone(), inner);
+                    }
+                }
+            }
+        }
+        Self {
+            key: o
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            k: val_u64(o.get("k")),
+            devs,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct DevAppsDocMem {
+    last_ckpt: u64,
+    days: BTreeMap<String, BTreeMap<String, DevDayRecMem>>,
+    _min: DevAppsMinMem,
+}
+
+impl DevAppsDocMem {
+    fn from_map(obj: &Map<String, Value>) -> Self {
+        let mut days = BTreeMap::new();
+        if let Some(dm) = obj.get("days").and_then(Value::as_object) {
+            for (dk, dv) in dm {
+                if let Some(devs) = dv.as_object() {
+                    let mut day_map = BTreeMap::new();
+                    for (k, rv) in devs {
+                        if let Some(rec) = DevDayRecMem::from_value(rv) {
+                            day_map.insert(k.clone(), rec);
+                        }
+                    }
+                    days.insert(dk.clone(), day_map);
+                }
+            }
+        }
+        Self {
+            last_ckpt: val_u64(obj.get("last_ckpt")),
+            days,
+            _min: DevAppsMinMem::from_value(obj.get("_min")),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_batch(
+        &mut self,
+        now: u64,
+        today: &str,
+        hh: &str,
+        min_key: &str,
+        events: &[FlowDeltaEvent],
+        ip_to_mac: &HashMap<String, String>,
+        app_days: usize,
+    ) -> bool {
+        if events.is_empty() {
+            return false;
+        }
+        let cur_min = now / 60;
+        let prev_min = self._min.k;
+        let step_back = (prev_min > 0 && cur_min < prev_min)
+            || (prev_min == 0 && !self._min.key.is_empty() && min_key < self._min.key.as_str());
+        if !step_back {
+            if self._min.key != min_key || (prev_min > 0 && cur_min > prev_min) {
+                self._min = DevAppsMinMem {
+                    key: min_key.to_string(),
+                    k: cur_min,
+                    devs: BTreeMap::new(),
+                };
+            } else {
+                self._min.key = min_key.to_string();
+                self._min.k = cur_min;
+            }
+        }
+
+        let day_map = self.days.entry(today.to_string()).or_default();
+        let mut recorded = false;
+        for ev in events {
+            let bytes = ev.up.saturating_add(ev.dn);
+            if bytes == 0 || ev.dev_ip.is_empty() {
+                continue;
+            }
+            let aname = if ev.app.is_empty() {
+                UNKNOWN_APP_NAME
+            } else {
+                ev.app.as_str()
+            };
+            let mac = ip_to_mac.get(&ev.dev_ip).and_then(|m| normalize_mac(m));
+            let dev_key = mac.clone().unwrap_or_else(|| ev.dev_ip.clone());
+
+            let merged_old = if mac.is_some() && dev_key != ev.dev_ip {
+                day_map.remove(&ev.dev_ip)
+            } else {
+                None
+            };
+            let drec = day_map.entry(dev_key.clone()).or_insert_with(|| DevDayRecMem {
+                ip: ev.dev_ip.clone(),
+                mac: mac.clone().unwrap_or_default(),
+                apps: BTreeMap::new(),
+                hours: BTreeMap::new(),
+            });
+            if let Some(old) = merged_old {
+                drec.merge_from(old);
+            }
+            drec.ip = ev.dev_ip.clone();
+            if let Some(ref m) = mac {
+                drec.mac = m.clone();
+            }
+
+            let (e_dd, e_du, e_pd, e_pu) = if ev.is_proxy {
+                (0, 0, ev.dn, ev.up)
+            } else {
+                (ev.dn, ev.up, 0, 0)
+            };
+
+            let arow = drec.apps.entry(aname.to_string()).or_default();
+            arow.b = arow.b.saturating_add(bytes);
+            arow.u = arow.u.saturating_add(ev.up);
+            arow.d = arow.d.saturating_add(ev.dn);
+            arow.dd = arow.dd.saturating_add(e_dd);
+            arow.du = arow.du.saturating_add(e_du);
+            arow.pd = arow.pd.saturating_add(e_pd);
+            arow.pu = arow.pu.saturating_add(e_pu);
+            arow.last = arow.last.max(now);
+
+            let hrow = drec
+                .hours
+                .entry(hh.to_string())
+                .or_default()
+                .entry(aname.to_string())
+                .or_default();
+            hrow.b = hrow.b.saturating_add(bytes);
+            hrow.u = hrow.u.saturating_add(ev.up);
+            hrow.d = hrow.d.saturating_add(ev.dn);
+            hrow.dd = hrow.dd.saturating_add(e_dd);
+            hrow.du = hrow.du.saturating_add(e_du);
+            hrow.pd = hrow.pd.saturating_add(e_pd);
+            hrow.pu = hrow.pu.saturating_add(e_pu);
+
+            if !step_back {
+                let mapp = self
+                    ._min
+                    .devs
+                    .entry(dev_key)
+                    .or_default()
+                    .entry(aname.to_string())
+                    .or_default();
+                mapp.b = mapp.b.saturating_add(bytes);
+                if mapp.b >= DEVAPPS_MIN_ACTIVE_BYTES && !mapp.counted {
+                    mapp.counted = true;
+                    arow.m = arow.m.saturating_add(1).min(1440);
+                    hrow.m = hrow.m.saturating_add(1).min(60);
+                }
+            }
+            recorded = true;
+        }
+        if recorded {
+            prune_btreemap_oldest(&mut self.days, app_days);
+        }
+        recorded
+    }
+}
+
+fn norm_dest_entry(raw_host: &str, raw_ip: &str) -> Option<(String, String, String)> {
+    let mut h = raw_host.trim().to_ascii_lowercase();
+    while h.ends_with('.') {
+        h.pop();
+    }
+    let mut ip = raw_ip.trim().to_string();
+    if !h.is_empty() && h.parse::<Ipv4Addr>().is_ok() {
+        if ip.is_empty() {
+            ip = h.clone();
+        }
+        h.clear();
+    }
+    if !h.is_empty() && h == ip {
+        h.clear();
+    }
+    let key = if !h.is_empty() {
+        h.clone()
+    } else {
+        ip.clone()
+    };
+    if key.is_empty() {
+        return None;
+    }
+    Some((key, h, ip))
+}
+
+fn push_mru_ip(ips: &mut Vec<String>, ip: &str, limit: usize) {
+    if ip.is_empty() {
+        return;
+    }
+    ips.retain(|x| x != ip);
+    ips.insert(0, ip.to_string());
+    if ips.len() > limit {
+        ips.truncate(limit);
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct DestRecMem {
+    h: String,
+    ips: Vec<String>,
+    d: u64,
+    p: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    u: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    dn: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    dd: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    du: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pd: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pu: u64,
+    n: u64,
+    t: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    g: String,
+}
+
+impl DestRecMem {
+    fn from_value(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let ips = o
+            .get("ips")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .take(DESTS_MAX_IPS)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Self {
+            h: o.get("h").and_then(Value::as_str).unwrap_or("").to_string(),
+            ips,
+            d: val_u64(o.get("d")),
+            p: val_u64(o.get("p")),
+            u: val_u64(o.get("u")),
+            dn: val_u64(o.get("dn")),
+            dd: val_u64(o.get("dd")),
+            du: val_u64(o.get("du")),
+            pd: val_u64(o.get("pd")),
+            pu: val_u64(o.get("pu")),
+            n: val_u64(o.get("n")),
+            t: val_u64(o.get("t")),
+            g: o.get("g").and_then(Value::as_str).unwrap_or("").to_string(),
+        })
+    }
+}
+
+fn prune_app_dests(epmap: &mut BTreeMap<String, DestRecMem>, now: u64) {
+    if epmap.len() <= DESTS_MAX_PER_APP {
+        return;
+    }
+    let mut items: Vec<(String, u64, u64)> = epmap
+        .iter()
+        .map(|(k, r)| (k.clone(), r.d.saturating_add(r.p), r.t))
+        .collect();
+    items.sort_unstable_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let mut keep: HashSet<String> = HashSet::with_capacity(DESTS_MAX_PER_APP);
+    for item in items.iter().take(DESTS_KEEP_TOP) {
+        keep.insert(item.0.clone());
+    }
+    let mut recent: Vec<(String, u64, u64)> = items
+        .into_iter()
+        .skip(DESTS_KEEP_TOP)
+        .filter(|it| now.saturating_sub(it.2) <= DESTS_RECENT_SEC)
+        .collect();
+    recent.sort_unstable_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    for it in recent {
+        if keep.len() >= DESTS_MAX_PER_APP {
+            break;
+        }
+        keep.insert(it.0);
+    }
+    epmap.retain(|k, _| keep.contains(k));
+}
+
+type DestDevsMap = BTreeMap<String, BTreeMap<String, BTreeMap<String, DestRecMem>>>;
+
+fn prune_dest_devs(devs: &mut DestDevsMap) {
+    if devs.len() <= DESTS_MAX_DEVS {
+        return;
+    }
+    let mut ranked: Vec<(u64, String)> = devs
+        .iter()
+        .map(|(ip, amap)| {
+            let max_t = amap
+                .values()
+                .flat_map(|ep| ep.values())
+                .map(|r| r.t)
+                .max()
+                .unwrap_or(0);
+            (max_t, ip.clone())
+        })
+        .collect();
+    ranked.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let drop_n = devs.len() - DESTS_MAX_DEVS;
+    for (_, ip) in ranked.into_iter().take(drop_n) {
+        devs.remove(&ip);
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct AppDestsDocMem {
+    v: u32,
+    day: String,
+    updated: u64,
+    devs: DestDevsMap,
+}
+
+impl AppDestsDocMem {
+    fn from_map(obj: &Map<String, Value>) -> Self {
+        let mut devs = BTreeMap::new();
+        if let Some(dm) = obj.get("devs").and_then(Value::as_object) {
+            for (ip, amv) in dm {
+                if let Some(am) = amv.as_object() {
+                    let mut app_map = BTreeMap::new();
+                    for (app, epv) in am {
+                        if let Some(epm) = epv.as_object() {
+                            let mut dests = BTreeMap::new();
+                            for (dk, drv) in epm {
+                                if let Some(rec) = DestRecMem::from_value(drv) {
+                                    dests.insert(dk.clone(), rec);
+                                }
+                            }
+                            if !dests.is_empty() {
+                                app_map.insert(app.clone(), dests);
+                            }
+                        }
+                    }
+                    if !app_map.is_empty() {
+                        devs.insert(ip.clone(), app_map);
+                    }
+                }
+            }
+        }
+        Self {
+            v: 1,
+            day: obj
+                .get("day")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            updated: val_u64(obj.get("updated")),
+            devs,
+        }
+    }
+
+    fn record_batch(&mut self, now: u64, today: &str, events: &[FlowDeltaEvent]) -> (bool, bool) {
+        if events.is_empty() {
+            return (false, false);
+        }
+        let day_rolled = self.day != today;
+        if day_rolled {
+            self.v = 1;
+            self.day = today.to_string();
+            self.devs.clear();
+        }
+        let mut touched: HashSet<(String, String)> = HashSet::new();
+        let mut recorded = false;
+        for ev in events {
+            let bytes = ev.up.saturating_add(ev.dn);
+            if bytes == 0 || ev.dev_ip.is_empty() {
+                continue;
+            }
+            let Some((key, h, dst_ip)) = norm_dest_entry(&ev.domain, &ev.dst_ip) else {
+                continue;
+            };
+            let aname = if ev.app.is_empty() {
+                UNKNOWN_APP_NAME
+            } else {
+                ev.app.as_str()
+            };
+            let rec = self
+                .devs
+                .entry(ev.dev_ip.clone())
+                .or_default()
+                .entry(aname.to_string())
+                .or_default()
+                .entry(key)
+                .or_insert_with(|| DestRecMem {
+                    h: h.clone(),
+                    ..DestRecMem::default()
+                });
+            if !h.is_empty() && rec.h.is_empty() {
+                rec.h = h;
+            }
+            push_mru_ip(&mut rec.ips, &dst_ip, DESTS_MAX_IPS);
+            if ev.is_proxy {
+                rec.p = rec.p.saturating_add(bytes);
+                rec.pd = rec.pd.saturating_add(ev.dn);
+                rec.pu = rec.pu.saturating_add(ev.up);
+                let ob = ev.outbound.trim();
+                if !ob.is_empty() && !is_non_proxy_ob(ob) {
+                    rec.g = ob.to_string();
+                }
+            } else {
+                rec.d = rec.d.saturating_add(bytes);
+                rec.dd = rec.dd.saturating_add(ev.dn);
+                rec.du = rec.du.saturating_add(ev.up);
+            }
+            rec.u = rec.u.saturating_add(ev.up);
+            rec.dn = rec.dn.saturating_add(ev.dn);
+            rec.n = rec.n.saturating_add(1);
+            rec.t = rec.t.max(now);
+            touched.insert((ev.dev_ip.clone(), aname.to_string()));
+            recorded = true;
+        }
+        if recorded {
+            for (ip, app) in touched {
+                if let Some(epmap) = self.devs.get_mut(&ip).and_then(|m| m.get_mut(&app)) {
+                    prune_app_dests(epmap, now);
+                }
+            }
+            prune_dest_devs(&mut self.devs);
+            self.v = 1;
+            self.day = today.to_string();
+            self.updated = now;
+        }
+        (recorded, day_rolled && recorded)
+    }
+}
+
+#[derive(Default)]
+struct AppStatsPersistState {
+    appstats: AppStatsDocMem,
+    appstats_key: Option<(u64, u64, u64)>,
+    appstats_loaded: bool,
+    appstats_dirty: bool,
+
+    devapps: DevAppsDocMem,
+    devapps_key: Option<(u64, u64, u64)>,
+    devapps_loaded: bool,
+    devapps_dirty: bool,
+    devapps_ckpt_dirty: bool,
+    devapps_tmp_save_ts: u64,
+
+    dests: AppDestsDocMem,
+    dests_key: Option<(u64, u64, u64)>,
+    dests_loaded: bool,
+    dests_dirty: bool,
+    dests_tmp_save_ts: u64,
+}
+
+impl AppStatsPersistState {
+    fn sync_appstats_from_disk(&mut self, path: &Path) {
+        let cur = file_stat_key(path);
+        if self.appstats_loaded && cur == self.appstats_key {
+            return;
+        }
+        self.appstats = if cur.is_some() {
+            AppStatsDocMem::from_map(&read_json_object_fresh(path))
+        } else {
+            AppStatsDocMem::default()
+        };
+        self.appstats_key = cur;
+        self.appstats_loaded = true;
+        self.appstats_dirty = false;
+    }
+
+    fn sync_devapps_from_disk(&mut self, tmp_path: &Path, ckpt_path: &Path) {
+        let tmp_k = file_stat_key(tmp_path);
+        let cur_k = tmp_k.or_else(|| file_stat_key(ckpt_path));
+        if self.devapps_loaded && cur_k == self.devapps_key {
+            return;
+        }
+        let src = if tmp_k.is_some() {
+            tmp_path
+        } else {
+            ckpt_path
+        };
+        self.devapps = if cur_k.is_some() {
+            DevAppsDocMem::from_map(&read_json_object_fresh(src))
+        } else {
+            DevAppsDocMem::default()
+        };
+        self.devapps_key = cur_k;
+        self.devapps_loaded = true;
+        self.devapps_dirty = false;
+        self.devapps_ckpt_dirty = false;
+        self.devapps_tmp_save_ts = 0;
+    }
+
+    fn sync_dests_from_disk(&mut self, tmp_path: &Path) {
+        let cur = file_stat_key(tmp_path);
+        if self.dests_loaded && cur == self.dests_key {
+            return;
+        }
+        self.dests = if cur.is_some() {
+            AppDestsDocMem::from_map(&read_json_object_fresh(tmp_path))
+        } else {
+            AppDestsDocMem::default()
+        };
+        self.dests_key = cur;
+        self.dests_loaded = true;
+        self.dests_dirty = false;
+        self.dests_tmp_save_ts = 0;
+    }
+}
+
+fn appstats_registry() -> &'static Mutex<HashMap<(PathBuf, PathBuf), AppStatsPersistState>> {
+    static REG: OnceLock<Mutex<HashMap<(PathBuf, PathBuf), AppStatsPersistState>>> =
+        OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 impl ZoraDispatcher {
     // =========================================================================
     // 0. Lightweight client-name & blocked-domain helpers for DNS / Flow logs
@@ -1651,6 +2802,7 @@ impl ZoraDispatcher {
             HashMap::with_capacity(conns_live.len());
         let mut flow_sightings: Vec<(String, ActiveFlowMeta)> =
             Vec::with_capacity(conns_live.len());
+        let mut app_flow_deltas: Vec<FlowDeltaEvent> = Vec::new();
         let ip_names = self.build_ip_name_map();
         let app_matcher = self.summaries.apps_matcher(&self.state_path("apps.json"));
         let mut added_honk_bytes = 0u64;
@@ -1735,6 +2887,19 @@ impl ZoraDispatcher {
                 };
                 let app = app_matcher.match_flow(&domain, &dst_ip).to_string();
                 let client_name = ip_names.get(&src_ip).cloned().unwrap_or_default();
+                if !honk_cold && (du > 0 || dd > 0) {
+                    app_flow_deltas.push(FlowDeltaEvent {
+                        dev_ip: src_ip.clone(),
+                        dst_ip: dst_ip.clone(),
+                        domain: domain.clone(),
+                        app: app.clone(),
+                        up: du,
+                        dn: dd,
+                        is_proxy: !is_direct,
+                        outbound: c.outbound.clone(),
+                        node: c.node.clone(),
+                    });
+                }
                 flow_sightings.push((
                     k4.clone(),
                     ActiveFlowMeta {
@@ -1857,7 +3022,7 @@ impl ZoraDispatcher {
             }
 
             *conns_by_ip.entry(client_ip.clone()).or_insert(0) += 1;
-            {
+            let (ct_domain, ct_app) = {
                 let (up_ct, dn_ct) = if dir_in {
                     (e.rep_bytes, e.orig_bytes)
                 } else {
@@ -1885,11 +3050,11 @@ impl ZoraDispatcher {
                         last_seen: now,
                         client_ip: client_ip.clone(),
                         client_name,
-                        domain,
+                        domain: domain.clone(),
                         dst_ip: rem_ip.clone(),
                         dst_port: rem_port,
                         proto,
-                        app,
+                        app: app.clone(),
                         outbound: "direct".to_string(),
                         node: String::new(),
                         mode: "direct".to_string(),
@@ -1898,7 +3063,8 @@ impl ZoraDispatcher {
                         dn: dn_ct,
                     },
                 ));
-            }
+                (domain, app)
+            };
             if !ct_cold {
                 let old = prev_ct.get(&key);
                 if old.is_none() && !recorded {
@@ -1911,6 +3077,17 @@ impl ZoraDispatcher {
                 fr.0 = fr.0.saturating_add(du_ct);
                 fr.1 = fr.1.saturating_add(dd_ct);
                 if d1 > 0 || d2 > 0 {
+                    app_flow_deltas.push(FlowDeltaEvent {
+                        dev_ip: client_ip.clone(),
+                        dst_ip: rem_ip.clone(),
+                        domain: ct_domain,
+                        app: ct_app,
+                        up: du_ct,
+                        dn: dd_ct,
+                        is_proxy: false,
+                        outbound: "direct".to_string(),
+                        node: String::new(),
+                    });
                     let slot = delta_by_ip.entry(client_ip).or_insert([0; 4]);
                     slot[0] = slot[0].saturating_add(du_ct);
                     slot[1] = slot[1].saturating_add(dd_ct);
@@ -2078,6 +3255,12 @@ impl ZoraDispatcher {
                 d_wrx,
                 d_wtx,
             );
+        }
+
+        // 1e-bis. Accumulate appstats / devapps / app-dests in memory (tmpfs flush <=15s;
+        // flash appstats.json flush on day rollover, ~55s tick, or shutdown).
+        if !app_flow_deltas.is_empty() {
+            self.record_app_flow_deltas(now, &app_flow_deltas);
         }
 
         // 1f. Sync eBPF DNS cache snapshot to tmpfs (strictly bounded at 512 entries)
@@ -3823,6 +5006,210 @@ impl ZoraDispatcher {
         }
         if force {
             self.update_final_watch(now, &[], true);
+        }
+        self.flush_appstats_and_devapps(now, force);
+    }
+
+    fn record_app_flow_deltas(&self, now: u64, events: &[FlowDeltaEvent]) {
+        if self.cfg.read_only || events.is_empty() {
+            return;
+        }
+        let feat = self.load_features();
+        if !self.feature_enabled(&feat, "appid") {
+            return;
+        }
+        let pol = read_storage_policy(&self.cfg.state_dir);
+        let app_days = (pol.app_days as usize).max(1);
+        let ledger_days = (pol.ledger_days as usize).max(1);
+        let today = format_local_day(now as i64);
+        let (hh, min_key) = format_local_hh_and_min(now as i64);
+        let known = self
+            .cache
+            .load_object_or_empty(&self.state_path("known_devices.json"));
+        let presence = self.load_presence_lite();
+        let mut ip_to_mac = build_ip_to_mac(&known, presence.as_ref());
+        for lease in read_dhcp_leases(&self.cfg.leases_path) {
+            if !lease.ip.is_empty() {
+                if let Some(nm) = normalize_mac(&lease.mac) {
+                    ip_to_mac.entry(lease.ip).or_insert(nm);
+                }
+            }
+        }
+        if let Some(kmap) = known.as_object() {
+            for (mac, entry) in kmap {
+                if let (Some(nm), Some(lip)) = (
+                    normalize_mac(mac),
+                    entry.get("last_ip").and_then(Value::as_str),
+                ) {
+                    if !lip.is_empty() {
+                        ip_to_mac.entry(lip.to_string()).or_insert(nm);
+                    }
+                }
+            }
+        }
+
+        let appstats_path = self.state_path("appstats.json");
+        let devapps_tmp = self.tmp_path("zora-devapps.json");
+        let devapps_ckpt = self.state_path("devapps.json");
+        let dests_tmp = self.tmp_path("zora-app-dests.json");
+        let reg_key = (self.cfg.state_dir.clone(), self.cfg.tmp_dir.clone());
+        let mut invalidate_appstats = false;
+
+        {
+            let mut reg = appstats_registry()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let st = reg.entry(reg_key).or_default();
+
+            st.sync_appstats_from_disk(&appstats_path);
+            let had_prev_day = !st.appstats.day.is_empty();
+            let app_rolled = st.appstats.roll_day(&today, app_days);
+            for ev in events {
+                st.appstats.record_flow(&today, ev);
+            }
+            st.appstats_dirty = true;
+            if app_rolled && had_prev_day {
+                st.appstats.prune_ledgers(&today, ledger_days);
+                if let Ok(val) = serde_json::to_value(&st.appstats) {
+                    if write_json_atomic(&appstats_path, &val, 0o644).is_ok() {
+                        st.appstats_key = file_stat_key(&appstats_path);
+                        st.appstats_dirty = false;
+                        invalidate_appstats = true;
+                    }
+                }
+            }
+
+            st.sync_devapps_from_disk(&devapps_tmp, &devapps_ckpt);
+            if st
+                .devapps
+                .record_batch(now, &today, &hh, &min_key, events, &ip_to_mac, app_days)
+            {
+                st.devapps_dirty = true;
+                st.devapps_ckpt_dirty = true;
+            }
+            let dev_due = st.devapps_dirty
+                && (st.devapps_tmp_save_ts == 0
+                    || now.saturating_sub(st.devapps_tmp_save_ts) >= APPSTATS_TMP_FLUSH_SEC
+                    || now < st.devapps_tmp_save_ts);
+            if dev_due {
+                if let Ok(val) = serde_json::to_value(&st.devapps) {
+                    if write_json_atomic(&devapps_tmp, &val, 0o644).is_ok() {
+                        st.devapps_key = file_stat_key(&devapps_tmp);
+                        st.devapps_tmp_save_ts = now;
+                        st.devapps_dirty = false;
+                    }
+                }
+            }
+
+            st.sync_dests_from_disk(&dests_tmp);
+            let (dest_rec, dest_rolled) = st.dests.record_batch(now, &today, events);
+            if dest_rec {
+                st.dests_dirty = true;
+            }
+            let dest_due = st.dests_dirty
+                && (dest_rolled
+                    || st.dests_tmp_save_ts == 0
+                    || now.saturating_sub(st.dests_tmp_save_ts) >= APPSTATS_TMP_FLUSH_SEC
+                    || now < st.dests_tmp_save_ts);
+            if dest_due {
+                if let Ok(val) = serde_json::to_value(&st.dests) {
+                    if write_json_atomic(&dests_tmp, &val, 0o644).is_ok() {
+                        st.dests_key = file_stat_key(&dests_tmp);
+                        st.dests_tmp_save_ts = now;
+                        st.dests_dirty = false;
+                    }
+                }
+            }
+        }
+
+        if invalidate_appstats {
+            self.invalidate_path(&appstats_path);
+        }
+    }
+
+    pub(crate) fn flush_appstats_and_devapps(&self, now: u64, force_ckpt: bool) {
+        if self.cfg.read_only {
+            return;
+        }
+        let pol = read_storage_policy(&self.cfg.state_dir);
+        let app_days = (pol.app_days as usize).max(1);
+        let ledger_days = (pol.ledger_days as usize).max(1);
+        let today = format_local_day(now as i64);
+
+        let appstats_path = self.state_path("appstats.json");
+        let devapps_tmp = self.tmp_path("zora-devapps.json");
+        let devapps_ckpt = self.state_path("devapps.json");
+        let dests_tmp = self.tmp_path("zora-app-dests.json");
+        let reg_key = (self.cfg.state_dir.clone(), self.cfg.tmp_dir.clone());
+        let mut invalidate_appstats = false;
+        let mut invalidate_devapps = false;
+
+        {
+            let mut reg = appstats_registry()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let st = reg.entry(reg_key).or_default();
+
+            let has_appstats_on_disk = file_stat_key(&appstats_path).is_some();
+            if st.appstats_loaded || has_appstats_on_disk {
+                st.sync_appstats_from_disk(&appstats_path);
+                if (has_appstats_on_disk || !st.appstats.day.is_empty())
+                    && st.appstats.roll_day(&today, app_days)
+                {
+                    st.appstats_dirty = true;
+                }
+                if st.appstats_dirty {
+                    st.appstats.prune_ledgers(&today, ledger_days);
+                    if let Ok(val) = serde_json::to_value(&st.appstats) {
+                        if write_json_atomic(&appstats_path, &val, 0o644).is_ok() {
+                            st.appstats_key = file_stat_key(&appstats_path);
+                            st.appstats_dirty = false;
+                            invalidate_appstats = true;
+                        }
+                    }
+                }
+            }
+
+            if st.devapps_loaded {
+                if st.devapps_dirty {
+                    if let Ok(val) = serde_json::to_value(&st.devapps) {
+                        if write_json_atomic(&devapps_tmp, &val, 0o644).is_ok() {
+                            st.devapps_key = file_stat_key(&devapps_tmp);
+                            st.devapps_tmp_save_ts = now;
+                            st.devapps_dirty = false;
+                        }
+                    }
+                }
+                let do_ckpt = st.devapps_ckpt_dirty
+                    && (force_ckpt
+                        || now.saturating_sub(st.devapps.last_ckpt) >= FLASH_CHECKPOINT_SEC);
+                if do_ckpt {
+                    st.devapps.last_ckpt = now;
+                    if let Ok(val) = serde_json::to_value(&st.devapps) {
+                        if write_json_atomic(&devapps_ckpt, &val, 0o644).is_ok() {
+                            st.devapps_ckpt_dirty = false;
+                            invalidate_devapps = true;
+                        }
+                    }
+                }
+            }
+
+            if st.dests_loaded && st.dests_dirty {
+                if let Ok(val) = serde_json::to_value(&st.dests) {
+                    if write_json_atomic(&dests_tmp, &val, 0o644).is_ok() {
+                        st.dests_key = file_stat_key(&dests_tmp);
+                        st.dests_tmp_save_ts = now;
+                        st.dests_dirty = false;
+                    }
+                }
+            }
+        }
+
+        if invalidate_appstats {
+            self.invalidate_path(&appstats_path);
+        }
+        if invalidate_devapps {
+            self.invalidate_path(&devapps_ckpt);
         }
     }
 
@@ -6584,5 +7971,330 @@ exec sleep 60
         assert_eq!(val_u64(updated_dom.get("paused_until")), 0);
         let updated_meta = read_json_object_fresh(&meta_path);
         assert_eq!(val_u64(updated_meta.get("paused_until")), 0);
+    }
+
+    #[tokio::test]
+    async fn test_appstats_devapps_dests_accumulate_direct_and_proxy_deltas() {
+        let dir = TestDir::new("appstats-accum");
+        write_text_atomic(
+            &dir.tmp().join("dhcp.leases"),
+            "1700000000 aa:bb:cc:dd:ee:42 192.168.1.42 phone 01:aa:bb:cc:dd:ee:42\n",
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(
+            &dir.state().join("known_devices.json"),
+            &json!({
+                "aa:bb:cc:dd:ee:42": { "last_ip": "192.168.1.42", "vendor": "Apple" }
+            }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(
+            &dir.state().join("apps.json"),
+            &json!({
+                "apps": [
+                    {
+                        "name": "VideoApp",
+                        "class": "video",
+                        "sigs": [
+                            { "proto": "tcp", "dport": "443", "host": "video.example.com", "manual": true }
+                        ]
+                    },
+                    {
+                        "name": "DirectApp",
+                        "class": "game",
+                        "sigs": [
+                            { "proto": "tcp", "dport": "443", "ip": "1.2.3.4", "manual": true }
+                        ]
+                    }
+                ]
+            }),
+            0o644,
+        )
+        .unwrap();
+        write_text_atomic(
+            &dir.tmp().join("nf_conntrack"),
+            "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.42 dst=1.2.3.4 sport=52001 dport=443 packets=10 bytes=500 src=1.2.3.4 dst=192.168.1.42 sport=443 dport=52001 packets=10 bytes=1000 [ASSURED]\n",
+            0o644,
+        )
+        .unwrap();
+
+        let mk_honk = |id: &str, sport: u16, dst: &str, domain: &str, up: u64, dn: u64, ob: &str, node: &str, is_direct: bool| {
+            HonkConnection {
+                id: id.to_string(),
+                src_ip: "192.168.1.42".to_string(),
+                src_port: sport,
+                dst_ip: dst.to_string(),
+                dst_port: 443,
+                network: "tcp".to_string(),
+                domain: domain.to_string(),
+                outbound: ob.to_string(),
+                node: node.to_string(),
+                is_direct,
+                is_final: false,
+                up,
+                dn,
+            }
+        };
+
+        let disp = build_test_dispatcher(&dir, false).await;
+        let t0 = now_unix_secs();
+        let today = format_local_day((t0 + 2) as i64);
+        let (hh, _) = format_local_hh_and_min((t0 + 2) as i64);
+
+        // Cold poll sets baselines without counting cumulative bytes.
+        disp.honkpoll_with_conns(
+            t0,
+            "honk",
+            &[
+                mk_honk("h1", 51001, "93.184.216.34", "video.example.com", 100, 200, "Proxy", "HK-01", false),
+                mk_honk("h2", 51002, "8.8.4.4", "autodirect.example.com", 50, 150, "AutoDirect", "AutoDirect", false),
+                mk_honk("h3", 51003, "9.9.9.9", "unknown.example.com", 10, 20, "Proxy", "JP-01", false),
+            ],
+        );
+
+        // Warm poll with deltas:
+        // - h1 VideoApp (proxy):       +1000 up, +5000 dn (6000)
+        // - h2 AutoDirect (non-proxy): +400 up,  +600 dn  (1000) -> excluded from proxy/node/ph/pdays!
+        // - h3 unknown (proxy):        +300 up,  +900 dn  (1200) -> "未识别"
+        // - ct DirectApp (direct):     +2000 up, +7000 dn (9000) -> >= 6144 => active min = 1
+        write_text_atomic(
+            &dir.tmp().join("nf_conntrack"),
+            "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.42 dst=1.2.3.4 sport=52001 dport=443 packets=20 bytes=2500 src=1.2.3.4 dst=192.168.1.42 sport=443 dport=52001 packets=20 bytes=8000 [ASSURED]\n",
+            0o644,
+        )
+        .unwrap();
+        disp.honkpoll_with_conns(
+            t0 + 2,
+            "honk",
+            &[
+                mk_honk("h1", 51001, "93.184.216.34", "video.example.com", 1100, 5200, "Proxy", "HK-01", false),
+                mk_honk("h2", 51002, "8.8.4.4", "autodirect.example.com", 450, 750, "AutoDirect", "AutoDirect", false),
+                mk_honk("h3", 51003, "9.9.9.9", "unknown.example.com", 310, 920, "Proxy", "JP-01", false),
+            ],
+        );
+
+        // Flash appstats.json MUST NOT be written during a normal same-day 2s honkpoll.
+        let appstats_path = dir.state().join("appstats.json");
+        assert!(!appstats_path.exists());
+        let devapps_tmp = dir.tmp().join("zora-devapps.json");
+        let dests_tmp = dir.tmp().join("zora-app-dests.json");
+        assert!(devapps_tmp.exists());
+        assert!(dests_tmp.exists());
+        assert_eq!(fs::metadata(&devapps_tmp).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(fs::metadata(&dests_tmp).unwrap().permissions().mode() & 0o777, 0o644);
+
+        // Simulate 55s tick flush (appstats.json written to flash with 0o644) + shutdown devapps ckpt.
+        disp.sched_flush_checkpoints(false);
+        assert!(appstats_path.exists());
+        assert_eq!(fs::metadata(&appstats_path).unwrap().permissions().mode() & 0o777, 0o644);
+
+        let st = read_json_object_fresh(&appstats_path);
+        assert_eq!(st["day"], json!(today));
+        assert_eq!(st["apps"]["VideoApp"], json!(6000));
+        assert_eq!(st["apps"]["DirectApp"], json!(9000));
+        // AutoDirect (1000) + h3 (1200) = 2200 unmatched
+        assert_eq!(st["apps"]["未识别"], json!(2200));
+        assert_eq!(st["apps_up"]["VideoApp"], json!(1000));
+        assert_eq!(st["apps_dn"]["VideoApp"], json!(5000));
+        assert_eq!(st["apps_4w"]["VideoApp"], json!([0, 0, 5000, 1000]));
+        assert_eq!(st["apps_4w"]["DirectApp"], json!([7000, 2000, 0, 0]));
+        assert_eq!(st["apps_4w"]["未识别"], json!([600, 400, 900, 300]));
+        assert_eq!(st["dev"]["192.168.1.42"]["VideoApp"], json!(6000));
+        assert_eq!(st["dev_4w"]["192.168.1.42"]["DirectApp"], json!([7000, 2000, 0, 0]));
+        // Proxy ledger MUST include Proxy/HK-01/JP-01 and exclude AutoDirect.
+        assert_eq!(st["proxy"]["Proxy"], json!(7200));
+        assert!(st["proxy"].get("AutoDirect").is_none());
+        assert_eq!(st["node"]["HK-01"], json!(6000));
+        assert_eq!(st["node"]["JP-01"], json!(1200));
+        assert_eq!(st["ph"]["video.example.com"]["b"], json!(6000));
+        assert_eq!(st["ph"]["video.example.com"]["n"]["HK-01"], json!(6000));
+        assert_eq!(st["ph"]["video.example.com"]["g"]["Proxy"], json!(6000));
+        assert!(st["ph"].get("autodirect.example.com").is_none());
+        assert_eq!(st["pdays"][&today]["g"]["Proxy"], json!(7200));
+        assert_eq!(st["pdays"][&today]["n"]["HK-01"], json!(6000));
+        assert_eq!(st["pdays"][&today]["h"]["video.example.com"]["b"], json!(6000));
+
+        // Verify zora-devapps.json schema (MAC-keyed, hour bucket, active minutes, 4-way).
+        let da = read_json_object_fresh(&devapps_tmp);
+        let drec = &da["days"][&today]["aa:bb:cc:dd:ee:42"];
+        assert_eq!(drec["ip"], json!("192.168.1.42"));
+        assert_eq!(drec["mac"], json!("aa:bb:cc:dd:ee:42"));
+        assert_eq!(drec["apps"]["DirectApp"]["b"], json!(9000));
+        assert_eq!(drec["apps"]["DirectApp"]["dd"], json!(7000));
+        assert_eq!(drec["apps"]["DirectApp"]["du"], json!(2000));
+        assert_eq!(drec["apps"]["DirectApp"]["m"], json!(1));
+        assert_eq!(drec["apps"]["VideoApp"]["pd"], json!(5000));
+        assert_eq!(drec["apps"]["VideoApp"]["pu"], json!(1000));
+        assert_eq!(drec["hours"][&hh]["DirectApp"]["b"], json!(9000));
+
+        // Verify zora-app-dests.json schema.
+        let dd = read_json_object_fresh(&dests_tmp);
+        assert_eq!(dd["v"], json!(1));
+        assert_eq!(dd["day"], json!(today));
+        let vep = &dd["devs"]["192.168.1.42"]["VideoApp"]["video.example.com"];
+        assert_eq!(vep["h"], json!("video.example.com"));
+        assert_eq!(vep["ips"], json!(["93.184.216.34"]));
+        assert_eq!(vep["p"], json!(6000));
+        assert_eq!(vep["pd"], json!(5000));
+        assert_eq!(vep["pu"], json!(1000));
+        assert_eq!(vep["g"], json!("Proxy"));
+        assert_eq!(vep["n"], json!(1));
+        let dep = &dd["devs"]["192.168.1.42"]["DirectApp"]["1.2.3.4"];
+        assert_eq!(dep["h"], json!(""));
+        assert_eq!(dep["ips"], json!(["1.2.3.4"]));
+        assert_eq!(dep["d"], json!(9000));
+        assert!(dep.get("g").is_none());
+
+        // Forced checkpoint writes /etc/zora/devapps.json.
+        disp.sched_flush_checkpoints(true);
+        assert!(dir.state().join("devapps.json").exists());
+
+        // End-to-end compatibility with read-only AppID RPCs.
+        let app_res = disp.rpc_appstats(&json!({ "range": "today" }));
+        assert_eq!(app_res["success"], json!(true));
+        let ep_res = disp.rpc_appendpoints(&json!({ "app": "VideoApp" }));
+        assert_eq!(ep_res["success"], json!(true));
+        let da_res = disp.rpc_devapps(&json!({ "ip": "192.168.1.42", "range": "today" }));
+        assert_eq!(da_res["success"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn test_appstats_day_rollover_archives_old_day_and_prunes_hist() {
+        let dir = TestDir::new("appstats-rollover");
+        let now = now_unix_secs();
+        let today = format_local_day(now as i64);
+        let d_minus_1 = format_local_day(now as i64 - 86_400);
+        let d_minus_2 = format_local_day(now as i64 - 2 * 86_400);
+        let d_minus_3 = format_local_day(now as i64 - 3 * 86_400);
+        let d_minus_4 = format_local_day(now as i64 - 4 * 86_400);
+
+        write_json_atomic(
+            &dir.state().join("storage_policy.json"),
+            &json!({ "app_days": 3, "ledger_days": 7 }),
+            0o644,
+        )
+        .unwrap();
+        let appstats_path = dir.state().join("appstats.json");
+        let mut pdays_seed = Map::new();
+        for offset in 1..=8i64 {
+            let dk = format_local_day(now as i64 - offset * 86_400);
+            let g_val = if offset == 1 { 12345 } else { offset as u64 };
+            pdays_seed.insert(dk, json!({ "g": { "Proxy": g_val }, "n": [], "h": [] }));
+        }
+        let d_minus_8 = format_local_day(now as i64 - 8 * 86_400);
+        write_json_atomic(
+            &appstats_path,
+            &json!({
+                "day": d_minus_1,
+                "apps": { "YouTube": 12345 },
+                "apps_up": { "YouTube": 2345 },
+                "apps_dn": { "YouTube": 10000 },
+                "apps_4w": { "YouTube": [0, 0, 10000, 2345] },
+                "dev": { "192.168.1.50": { "YouTube": 12345 } },
+                "dev_up": { "192.168.1.50": { "YouTube": 2345 } },
+                "dev_dn": { "192.168.1.50": { "YouTube": 10000 } },
+                "dev_4w": { "192.168.1.50": { "YouTube": [0, 0, 10000, 2345] } },
+                "low": { "GuessApp": 50 },
+                "proxy": { "Proxy": 12345 },
+                "node": [],
+                "ph": { "legacy.example": { "b": 100, "n": "HK-01", "g": "Proxy" } },
+                "pdays": Value::Object(pdays_seed),
+                "hist": {
+                    d_minus_4.clone(): { "apps": { "Old": 1 } },
+                    d_minus_3.clone(): { "apps": { "Mid": 2 } },
+                    d_minus_2.clone(): { "apps": { "Prev": 3 } }
+                }
+            }),
+            0o644,
+        )
+        .unwrap();
+
+        let disp = build_test_dispatcher(&dir, false).await;
+        disp.flush_appstats_and_devapps(now, false);
+
+        let st = read_json_object_fresh(&appstats_path);
+        assert_eq!(st["day"], json!(today));
+        assert_eq!(st["apps"], json!({}));
+        assert_eq!(st["dev"], json!({}));
+        assert_eq!(st["apps_4w"], json!({}));
+        assert_eq!(st["dev_4w"], json!({}));
+        assert!(st.get("low").is_none());
+
+        // Old day MUST be archived into hist[d_minus_1], and oldest day (d_minus_4) pruned.
+        let hist = st["hist"].as_object().unwrap();
+        assert_eq!(hist.len(), 3);
+        assert!(!hist.contains_key(&d_minus_4));
+        assert!(hist.contains_key(&d_minus_3));
+        assert!(hist.contains_key(&d_minus_2));
+        let archived = &hist[&d_minus_1];
+        assert_eq!(archived["apps"]["YouTube"], json!(12345));
+        assert_eq!(archived["apps_up"]["YouTube"], json!(2345));
+        assert_eq!(archived["apps_dn"]["YouTube"], json!(10000));
+        assert_eq!(archived["apps_4w"]["YouTube"], json!([0, 0, 10000, 2345]));
+        assert_eq!(archived["dev"]["192.168.1.50"]["YouTube"], json!(12345));
+        assert_eq!(archived["low"]["GuessApp"], json!(50));
+
+        // Legacy string host ledger normalized + pdays pruned to ledger_days=7.
+        assert_eq!(st["ph"]["legacy.example"]["n"]["HK-01"], json!(100));
+        assert_eq!(st["ph"]["legacy.example"]["g"]["Proxy"], json!(100));
+        let pdays = st["pdays"].as_object().unwrap();
+        assert_eq!(pdays.len(), 7);
+        assert!(!pdays.contains_key(&d_minus_8));
+        assert!(pdays.contains_key(&d_minus_3));
+        assert!(pdays.contains_key(&d_minus_1));
+    }
+
+    #[tokio::test]
+    async fn test_appstats_ledger_caps_and_readonly_shadow_passive() {
+        let dir = TestDir::new("appstats-caps");
+        let now = now_unix_secs();
+        let today = format_local_day(now as i64);
+
+        let mut doc = AppStatsDocMem {
+            day: today.clone(),
+            ..AppStatsDocMem::default()
+        };
+        for i in 0..2050usize {
+            let host = format!("h{i:04}.example.com");
+            let b = (i as u64) + 1;
+            doc.ph.entry(host.clone()).or_default().add(b, Some("HK-01"), "Proxy");
+            if i < 450 {
+                doc.pdays
+                    .entry(today.clone())
+                    .or_default()
+                    .h
+                    .entry(host)
+                    .or_default()
+                    .add(b, Some("HK-01"), "Proxy");
+            }
+        }
+        assert!(doc.prune_ledgers(&today, 35));
+        assert_eq!(doc.ph.len(), APPSTATS_PH_KEEP);
+        assert!(doc.ph.contains_key("h2049.example.com"));
+        assert!(!doc.ph.contains_key("h0000.example.com"));
+        assert_eq!(doc.pdays[&today].h.len(), APPSTATS_PDAY_H_KEEP);
+
+        // Read-only shadow mode MUST never write appstats / devapps / dests.
+        let ro_disp = build_test_dispatcher(&dir, true).await;
+        ro_disp.record_app_flow_deltas(
+            now,
+            &[FlowDeltaEvent {
+                dev_ip: "192.168.1.42".to_string(),
+                dst_ip: "1.1.1.1".to_string(),
+                domain: "ro.example.com".to_string(),
+                app: "TestApp".to_string(),
+                up: 100,
+                dn: 200,
+                is_proxy: true,
+                outbound: "Proxy".to_string(),
+                node: "HK-01".to_string(),
+            }],
+        );
+        ro_disp.flush_appstats_and_devapps(now, true);
+        assert!(!dir.state().join("appstats.json").exists());
+        assert!(!dir.tmp().join("zora-devapps.json").exists());
+        assert!(!dir.tmp().join("zora-app-dests.json").exists());
     }
 }

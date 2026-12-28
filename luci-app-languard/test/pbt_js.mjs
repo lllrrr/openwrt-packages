@@ -1787,11 +1787,12 @@ check('P6.9b Space-saving UI: Curfew/QoS/Flows overflow menu', () => {
 	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
-	// #11 Curfew: edit icon in title row, redundant label removed
+	// #11 Curfew: compact edit icon, quiet status text, no colored pill stack
 	assert.ok(widgetsSrc.includes('/* space #11:'), '#11 marker missing');
-	assert.ok(widgetsSrc.includes('zora-gc-edit-btn') && widgetsSrc.includes('SVG_PENCIL'), 'Curfew title-row edit icon missing');
+	assert.ok(widgetsSrc.includes('zora-gc-edit-btn') && widgetsSrc.includes('SVG_PENCIL'), 'Curfew edit icon missing');
 	assert.ok(!widgetsSrc.includes('zora-gc-curfew-lbl'), 'Curfew redundant Control label must be removed');
-	assert.ok(widgetsSrc.includes('scopePill + statusBadge'), 'Curfew scope/status pills must share one line');
+	assert.ok(!widgetsSrc.includes('scopePill + statusBadge') && !widgetsSrc.includes('zora-gc-scope'), 'Curfew colored scope/status pill stack must be removed');
+	assert.ok(widgetsSrc.includes('zora-gc-block-dot') && widgetsSrc.includes('zora-gc-sub'), 'Curfew quiet blocked dot + muted subline missing');
 	assert.ok(/\.zora-gc-edit-btn/.test(css), 'Curfew edit icon CSS missing');
 	// #12 QoS: DSCP strip removed, direct rules & app blocks collapsible
 	assert.ok(overviewSrc.includes('/* space #12:'), '#12 marker missing');
@@ -1916,6 +1917,7 @@ check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions'
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	assert.ok(i18nSrc.includes("'card.autodirect.title': ['自动直连', 'Auto-Direct']"), 'card title must be 自动直连 / Auto-Direct');
 	assert.ok(i18nSrc.includes("'card.autodirect.badge': ['自动直连', 'Auto-Direct']"), 'card badge must be 自动直连 / Auto-Direct');
 	assert.ok(i18nSrc.includes('自动检测掉入兜底代理的域名，可直连的切到直连'), 'card desc explanation missing');
@@ -1923,7 +1925,7 @@ check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions'
 	for (const label of ['新发现', '待测速', '已直连', '上次检查', '直连测试', '加入直连', '保持代理', '模拟检测结果', '待测速名单', '上次无新发现域名，规则未变动', '暂无待检测的兜底域名']) {
 		assert.ok(widgetsSrc.includes(label), `AutoDirect copy missing: ${label}`);
 	}
-	for (const tip of ['最近掉入兜底代理、尚未处理的域名', '下次巡检优先检测直连可达性', '已同步到 Honk 直连分组的域名', '立即临时直连测试该域名，不修改当前规则', '确认该域名应走代理，不再提示', '仅预览检测结果，不修改规则']) {
+	for (const tip of ['最近掉入兜底代理、尚未处理的域名', '下次巡检优先检测直连可达性', '已同步到 Honk 直连分组的域名', '立即临时直连测试该域名，不修改当前规则', '保持代理，自动移出队列并加入排除名单', '仅预览检测结果，不修改规则']) {
 		assert.ok(widgetsSrc.includes(tip), `AutoDirect tooltip missing: ${tip}`);
 	}
 	assert.ok(widgetsSrc.includes('Preview Result') && widgetsSrc.includes('Direct Test') && widgetsSrc.includes('Add Direct') && widgetsSrc.includes('Keep Proxy') && widgetsSrc.includes('Testing…') && widgetsSrc.includes('runs in a row'), 'AutoDirect English labels missing');
@@ -1935,13 +1937,17 @@ check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions'
 	assert.ok(widgetsSrc.includes("'（连续 ' + consec + ' 次）'") && widgetsSrc.includes('runs in a row'), 'AutoDirect failure streak copy must use 次/runs');
 	assert.ok(settingsSrc.includes("L('（连续 ' + consec + ' 次）', ' (' + consec + ' runs in a row)')"), 'Settings failure streak copy must use 次/runs');
 	// Probe state machine: per-domain state, explicit Direct Test -> Add Direct / Keep Proxy.
-	assert.ok(widgetsSrc.includes('self._adProbeState') && widgetsSrc.includes("state: 'probing'") && widgetsSrc.includes("var ok = !!(res && res.ok === true);"), 'AutoDirect probe state machine missing');
+	assert.ok(widgetsSrc.includes('self._adProbeState') && widgetsSrc.includes("state: 'probing'") && widgetsSrc.includes('res.probe && typeof res.probe === \'object\'') && widgetsSrc.includes("var ok = !!(p && p.ok === true);"), 'AutoDirect probe state machine must unwrap res.probe');
+	assert.ok(widgetsSrc.includes('TLS 已通 · ') && widgetsSrc.includes('data-ad-route-menu="1"') && widgetsSrc.includes("_openAdRouteMenu") && widgetsSrc.includes("callAutoDirectAct('route_to'"), 'AutoDirect fail state must distinguish TLS OK without HTTP and provide policy group routing menu');
 	for (const field of ['tls_s:', 'code:', 'host:', 'grade:', 'rule:', 'error:']) {
 		assert.ok(widgetsSrc.includes(field), `AutoDirect probe state field missing: ${field}`);
 	}
 	assert.ok(widgetsSrc.includes("callAutoDirectAct('probe_one'") && widgetsSrc.includes("callAutoDirectAct('add_member'"), 'AutoDirect probe/add RPC actions missing');
 	assert.ok(widgetsSrc.includes('zora-ad-probe-res') && widgetsSrc.includes('data-ad-act="probe_one"') && widgetsSrc.includes('data-ad-act="add_member"') && widgetsSrc.includes('data-ad-act="ignore"'), 'AutoDirect probe/add/ignore row actions missing');
-	assert.ok(widgetsSrc.includes('delete self._adProbeState[tgt]') && widgetsSrc.includes('zora-ad-pri-wrap'), 'AutoDirect probe cleanup or collapsible priority box missing');
+	assert.ok(widgetsSrc.includes('delete self._adProbeState[tgt]') && widgetsSrc.includes('zora-ad-pri-wrap'), 'AutoDirect probe cleanup or priority section missing');
+	assert.ok(widgetsSrc.includes('renderAdRow') && widgetsSrc.includes('zora-ad-sec-head') && !widgetsSrc.includes('zora-ad-pri-list') && !widgetsSrc.includes('<details class="zora-ad-pri-box') && !widgetsSrc.includes('zora-ad-chip'), 'AutoDirect priority queue must reuse peer .zora-ad-list with no nested scroll or X-chips');
+	assert.ok(!/\.zora-ad-pri-wrap\s*\{[^}]*overflow-y:\s*auto/.test(css) && !/\.zora-ad-pri-wrap\s*\{[^}]*max-height:/.test(css), 'cascade.css must not give .zora-ad-pri-wrap nested scroll or max-height');
+	assert.ok(widgetsSrc.includes('priorities.slice(0, 70).map(function(p) { return p + \'~\' + probeSigFor(p); })'), 'adSig must hash priority row probe state');
 	assert.ok(settingsSrc.includes("L('自动直连', 'Auto-Direct')") && settingsSrc.includes('自动检测掉入兜底代理的域名，可直连的切到直连'), 'Settings AutoDirect title/desc must match plain wording');
 	assert.ok(settingsSrc.includes("L('模拟检测', 'Preview')") && settingsSrc.includes('仅预览检测结果，不修改规则'), 'Settings preview button/tooltip missing');
 	assert.ok(settingsSrc.includes("L('上次检查', 'Checked')") && settingsSrc.includes('已直连 '), 'Settings checked/direct summary missing');
@@ -1952,7 +1958,7 @@ check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions'
 	for (const id of ['id="zora-ad-set-en"', 'id="zora-ad-set-dry"', 'id="zora-ad-set-run"', 'id="zora-ad-set-save"']) {
 		assert.ok(settingsSrc.includes(id), `AutoDirect settings id changed/missing: ${id}`);
 	}
-	assert.ok(widgetsSrc.includes('data-ad-act="unprioritize"'), 'legacy priority remove action must stay for backwards compat');
+	assert.ok(widgetsSrc.includes("act === 'unprioritize'"), 'legacy priority remove handler toast kept for backwards compat');
 	for (const act of ["callAutoDirectAct('set_enabled'", "callAutoDirectAct('set_config'", "callAutoDirectAct('dry_run'", "callAutoDirectAct('run'"]) {
 		assert.ok(settingsSrc.includes(act), `AutoDirect RPC action changed/missing: ${act}`);
 	}
@@ -1985,7 +1991,7 @@ check('P6.14 Curfew UI polish: fixed-height schedule button, locked popover edge
 	assert.ok(!widgetsSrc.includes('schedTagsHtml'), 'dynamic schedule tags markup must be removed');
 	assert.ok(!css.includes('.zora-gc-sched-tags') && !css.includes('.zora-gc-sched-tag '), 'unused schedule-tags CSS must be removed');
 	assert.ok(/var schedCount = gs\.boundProfiles\.length;/.test(widgetsSrc), 'schedule trigger count must use boundProfiles.length');
-	assert.ok(widgetsSrc.includes("esc(schedCount ? L('定时 (' + schedCount + ') ▾', 'Schedule (' + schedCount + ') ▾') : L('定时 ▾', 'Schedule ▾'))"), 'schedule count must stay inside the trigger label');
+	assert.ok(widgetsSrc.includes("esc(L('断网 ▾', 'Block ▾'))"), 'schedule trigger label must be compact Block ▾');
 	assert.ok(widgetsSrc.includes("L('已绑定定时策略: ', 'Bound schedules: ')") && widgetsSrc.includes('r.active ? L(') && widgetsSrc.includes("'（生效中）'") && widgetsSrc.includes("'（未生效）'"), 'button tooltip must list full bound schedule names with active state');
 	assert.ok(widgetsSrc.includes("esc(boundScheduleTip)"), 'bound schedule tooltip must be escaped into the trigger title');
 	assert.ok(widgetsSrc.includes('var optName = stripEmoji(r.name) || metaTxt;') && widgetsSrc.includes("var optTip = optName + ' · ' + stateTxt"), 'popover items must expose full name + active state in title');
@@ -2001,18 +2007,18 @@ check('P6.14 Curfew UI polish: fixed-height schedule button, locked popover edge
 	assert.ok(widgetsSrc.includes('requestAnimationFrame(function()') && widgetsSrc.includes('cancelAnimationFrame(rafId)'), 'scroll/resize repositioning must coalesce with rAF and cancel on cleanup');
 	assert.ok(/window\.removeEventListener\('scroll', onScroll, true\);\s*window\.removeEventListener\('resize', onResize\);/.test(widgetsSrc), '_schedMenuCleanup must remove scroll and resize listeners');
 	assert.ok(widgetsSrc.includes('var schedulePosition = function()') && widgetsSrc.includes('schedulePosition();'), 'scroll/resize handlers must schedule repositioning');
-	// 3) Distinct permanently-danger vs safe-release action buttons, with theme-aware states.
-	assert.ok(widgetsSrc.includes('class="micro-pill is-xs zora-gc-perm-btn"'), 'Forever button must use zora-gc-perm-btn');
-	assert.ok(widgetsSrc.includes('class="micro-pill is-xs zora-gc-rel-btn"'), 'Release button must use zora-gc-rel-btn');
-	assert.ok(!widgetsSrc.includes("permBtn = '<button type=\"button\" class=\"micro-pill is-xs is-danger-txt\""), 'Forever button must not share old is-danger-txt pill');
-	assert.ok(!widgetsSrc.includes("relBtn = function(lbl, tip) { return '<button type=\"button\" class=\"micro-pill is-xs is-danger-txt\""), 'Release button must not share old is-danger-txt pill');
-	assert.ok(/\.zora-gc-acts \.micro-pill\.zora-gc-perm-btn:not\(\.is-live\):not\(\.is-active\)\s*\{[^}]*color:\s*var\(--danger\)[^}]*background:\s*var\(--danger-soft\)[^}]*font-weight:\s*var\(--fw-semibold\)/.test(css), 'perm button CSS must use danger text/soft background/semibold');
-	assert.ok(/\.zora-gc-acts \.micro-pill\.zora-gc-rel-btn:not\(\.is-live\):not\(\.is-active\)\s*\{[^}]*color:\s*var\(--ok\)[^}]*background:\s*var\(--ok-soft\)[^}]*font-weight:\s*var\(--fw-semibold\)/.test(css), 'release button CSS must use ok text/soft background/semibold');
-	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-gc-acts \.micro-pill\.zora-gc-perm-btn:not\(\.is-live\):not\(\.is-active\)/.test(css), 'perm button needs dark-theme token override');
-	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-gc-acts \.micro-pill\.zora-gc-rel-btn:not\(\.is-live\):not\(\.is-active\)/.test(css), 'release button needs dark-theme token override');
-	assert.ok(/\.zora-gc-acts \.micro-pill\.zora-gc-perm-btn:not\(\.is-live\):not\(\.is-active\):hover\s*\{[^}]*var\(--danger\)/.test(css), 'perm button hover state missing');
-	assert.ok(/\.zora-gc-acts \.micro-pill\.zora-gc-rel-btn:not\(\.is-live\):not\(\.is-active\):hover\s*\{[^}]*var\(--ok\)/.test(css), 'release button hover state missing');
-	assert.ok(/\.zora-gc-acts \.micro-pill\.zora-gc-perm-btn:focus-visible,\s*\.zora-gc-acts \.micro-pill\.zora-gc-rel-btn:focus-visible\s*\{[^}]*outline:/.test(css), 'perm/release focus-visible states missing');
+	// 3) Permanent block lives inside popover; release is standard btn-ghost row button with semantic tints.
+	assert.ok(widgetsSrc.includes('zora-gc-sched-perm zora-gc-perm-btn is-danger-txt') && widgetsSrc.includes('data-gc-mins="0"') && widgetsSrc.includes('data-gc-perm-forever="1"'), 'Forever item must live inside schedule popover with danger tint');
+	assert.ok(widgetsSrc.includes('class="btn-ghost is-xs zora-gc-rel-btn is-ok-txt"'), 'Release button must use standard btn-ghost row button with ok tint');
+	assert.ok(!widgetsSrc.includes('class="btn-ghost is-xs zora-gc-perm-btn is-danger-txt"'), 'Standalone row-level Forever button must be removed');
+	assert.ok(!widgetsSrc.includes('class="micro-pill is-xs zora-gc-perm-btn"') && !widgetsSrc.includes('class="micro-pill is-xs zora-gc-rel-btn"'), 'Curfew perm/release must not use flashy custom micro-pill styling');
+	assert.ok(/\.zora-gc-sched-perm\s*\{[^}]*color:\s*var\(--danger\)/.test(css), 'perm item CSS must use danger text tint');
+	assert.ok(/\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn\.is-ok-txt\s*\{[^}]*color:\s*var\(--ok\)/.test(css), 'release button CSS must use ok text tint');
+	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-gc-sched-perm\s*\{[^}]*color:\s*#FCA5A5/.test(css), 'perm item needs dark-theme token override');
+	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn\.is-ok-txt/.test(css), 'release button needs dark-theme token override');
+	assert.ok(/\.zora-gc-sched-perm:hover:not\(\[disabled\]\)\s*\{[^}]*var\(--danger-soft\)/.test(css), 'perm item hover state missing');
+	assert.ok(/\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn\.is-ok-txt:hover:not\(\[disabled\]\)\s*\{[^}]*var\(--ok-soft\)/.test(css), 'release button hover state missing');
+	assert.ok(/\.zora-gc-sched-perm:focus-visible/.test(css) && /\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn:focus-visible/.test(css), 'perm/release focus-visible states missing');
 });
 
 check('P6.15 Three-mode Block Schedules: weekly/monthly/once backend UI, formatting, expired state', () => {
@@ -2158,7 +2164,7 @@ check('P6.18 Overview row-level icon buttons: shared .zora-act-ico, flows/domain
 	assert.ok(widgetsSrc.includes("box.querySelector('[data-ad-dry-open]')") && widgetsSrc.includes("box.querySelector('[data-ad-dry-close]')") && widgetsSrc.includes("box.querySelector('[data-ad-dry-refresh]')"), 'AutoDirect dry-run callbacks must remain');
 	// Preserve Curfew text buttons and AutoDirect row text actions (not part of icon conversion).
 	assert.ok(widgetsSrc.includes('zora-gc-perm-btn') && widgetsSrc.includes('zora-gc-rel-btn') && widgetsSrc.includes('zora-gc-sched-btn'), 'Curfew row text buttons must remain');
-	assert.ok(widgetsSrc.includes("(en ? 'Direct Test' : '直连测试')") && widgetsSrc.includes("(en ? 'Add Direct' : '加入直连')") && widgetsSrc.includes("(en ? 'Unqueue' : '移出测速')") && widgetsSrc.includes("(en ? 'Keep Proxy' : '保持代理')"), 'AutoDirect row text buttons must remain');
+	assert.ok(widgetsSrc.includes("(en ? 'Direct Test' : '直连测试')") && widgetsSrc.includes("(en ? 'Add Direct' : '加入直连')") && widgetsSrc.includes("(en ? 'Keep Proxy' : '保持代理')"), 'AutoDirect row text buttons must remain');
 });
 
 check('P6.20 Topology drawer back button: overview parent tracking, fallback inference, highlight clear, light/dark styles', () => {
@@ -2769,7 +2775,7 @@ check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge
 	assert.ok(overviewSrc.includes("'id': 'zora-wan-mode', 'class': 'badge-pill is-accent'") && overviewSrc.includes("wanModeEl.className = 'badge-pill' + (honkOn ? ' is-accent' : '')") && !/zora-wan-mode[^\n]*zora-card-status/.test(overviewSrc), 'Clients #zora-wan-mode must use .badge-pill.is-accent/neutral, not .zora-card-status');
 	assert.ok(/\.badge-pill,\s*\.status-pill\s*\{[^}]*height:\s*20px[^}]*min-height:\s*20px[^}]*border-radius:\s*999px[^}]*font-size:\s*var\(--fs-xs\)[^}]*line-height:\s*18px[^}]*box-shadow:\s*none/.test(css), 'unified .badge-pill must be 20px height, 999px radius, fs-xs, flat no heavy shadow');
 	assert.ok(/\.badge-pill\.is-accent,\s*\.status-pill\.is-accent\s*\{[^}]*background:\s*var\(--accent-soft\)[^}]*box-shadow:\s*none/.test(css), 'badge-pill semantic variants must use flat soft tint');
-	for (const id of ['zora-pm-engine-badge', 'zora-tr-gran', 'zora-lf-mode', 'zora-ad-mode', 'zora-orb-upd-pill']) {
+	for (const id of ['zora-pm-engine-badge', 'zora-lf-mode', 'zora-ad-mode', 'zora-orb-upd-pill']) {
 		assert.ok((overviewSrc + widgetsSrc + proxySrc).includes(id), `mode/engine badge missing: ${id}`);
 	}
 	// Secondary meta tier: muted plain text + CSS-class AutoDirect help icon.
@@ -2785,6 +2791,7 @@ check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge
 
 check('P6.24 AutoDirect excluded domains searchable table: no textarea, search, normalize/dedup, remove, dirty, array payload', () => {
 	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// Textarea replaced by structured searchable table/list.
 	assert.ok(!settingsSrc.includes('zora-ad-set-excl') && !/<textarea[^>]*zora-ad-set-excl/.test(settingsSrc), 'Auto-Direct exclude textarea must be removed');
@@ -2816,7 +2823,22 @@ check('P6.24 AutoDirect excluded domains searchable table: no textarea, search, 
 	}
 	assert.ok(/\.zora-ad-excl-list\s*\{[^}]*max-height:\s*260px[^}]*overflow-y:\s*auto/.test(css), 'exclude list must scroll within 260px');
 	assert.ok(/\.zora-ad-probe-res\.is-ok\s*\{[^}]*color:\s*var\(--ok\)[^}]*background:\s*var\(--ok-soft\)/.test(css) && /\.zora-ad-probe-res\.is-fail\s*\{[^}]*color:\s*var\(--danger\)[^}]*background:\s*var\(--danger-soft\)/.test(css), 'probe result pills must use semantic tokens');
+	assert.ok(widgetsSrc.includes('!hasActiveProbe') && widgetsSrc.includes('self._adDryOpen || (self._adDryPending && !self._adDryDismissed)'), 'probe_one must not auto-expand dry-run preview box or spin dry-run button');
+	assert.ok(widgetsSrc.includes('<div class="zora-ad-sub"><span class="zora-muted-note tabular zora-ad-meta">') && /\.zora-ad-sub\s*\{[^}]*height:\s*18px[^}]*flex-wrap:\s*nowrap/.test(css) && /\.zora-ad-probe-res\s*\{[^}]*display:\s*inline-block[^}]*height:\s*18px[^}]*text-overflow:\s*ellipsis/.test(css), 'probe result pill must stay inline on row 2 without growing row height');
 	assert.ok(/@media \(max-width:\s*560px\)\s*\{[\s\S]{0,220}\.zora-ad-excl-search\s*\{[^}]*flex-basis:\s*100%/.test(css), 'exclude table needs <=560px responsive rule');
+});
+
+check('P6.25 Apps custom date calendar + AutoDirect manual policy group route_to', () => {
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	assert.ok(rpcSrc.includes("callAppStats: ['appstats', 'range,start,end']"), 'callAppStats must accept start/end');
+	assert.ok(rpcSrc.includes("callAutoDirectAct: ['autodirectact', 'action,target,group', 1]"), 'callAutoDirectAct must accept group');
+	assert.ok(overviewSrc.includes('id\': \'zora-apps-cal-btn') && overviewSrc.includes('_openAppsCalPopover') && overviewSrc.includes('zui.mountRangeCalendar') && overviewSrc.includes('avail_days'), 'Apps card must mount custom date calendar with avail_days');
+	assert.ok(overviewSrc.includes("zrpc.callAppStats('custom', res.startDate, res.endDate)"), 'Apps calendar Apply must query custom start/end');
+	assert.ok(widgetsSrc.includes("callAutoDirectAct('route_to', domName, grp)") && widgetsSrc.includes('zora-ad-route-pop') && widgetsSrc.includes("Array.isArray(d.groups)"), 'AutoDirect row must open dynamic policy group routing menu');
+	assert.ok(css.includes('.zora-ad-route-pop') && /zora-ad-route-item\s*\{[^}]*flex-shrink:\s*0[^}]*min-height:\s*32px/.test(css) && css.includes('.zora-apps-cal-btn'), 'CSS styles for route menu (non-shrinking 32px items) and apps calendar missing');
 });
 
 // ============================================================================

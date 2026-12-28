@@ -1,8 +1,8 @@
 #!/usr/bin/ucode
 'use strict';
 
-// On-demand v2rayN-style Real-Connection Latency tester for luci-app-yukika (zero resident RAM)
-// Spawns one temporary sing-box bound to WAN with GOMEMLIMIT=16MiB, tests https://www.google.com/generate_204
+// On-demand Real-Connection Latency tester for luci-app-yukika (zero resident RAM)
+// Spawns one temporary sing-box bound to WAN with GOMEMLIMIT=48MiB, tests http://www.gstatic.com/generate_204
 // through each requested node in parallel, caches results in /tmp/yukika_node_delays.json, and exits immediately.
 
 import * as uci from 'uci';
@@ -302,7 +302,7 @@ let sh_lines = [
 	'trap cleanup EXIT INT TERM',
 	'GOMEMLIMIT=48MiB GOGC=50 /usr/bin/sing-box run -c "' + cfg_path + '" >/dev/null 2>&1 &',
 	'SB_PID=$!',
-	'usleep 450000 2>/dev/null || sleep 1',
+	'sleep 1',
 	'CURL_PIDS=""'
 ];
 
@@ -319,7 +319,6 @@ for (let j in jobs) {
 push(sh_lines,
 	'for p in $CURL_PIDS; do wait "$p" 2>/dev/null || true; done',
 	'kill "$SB_PID" 2>/dev/null || true',
-	'usleep 150000 2>/dev/null || true',
 	'kill -9 "$SB_PID" 2>/dev/null || true',
 	'wait "$SB_PID" 2>/dev/null || true',
 	'SB_PID=""'

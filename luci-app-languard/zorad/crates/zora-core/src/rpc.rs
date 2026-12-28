@@ -3226,10 +3226,24 @@ impl ZoraDispatcher {
             add("appstats", true, "等待首次采样".to_string(), "", None);
         } else {
             let age = ok_at.map(|t| now.saturating_sub(t));
-            let fresh = age.map(|a| a <= 300).unwrap_or(false);
-            let detail = match age {
-                Some(a) => format!("last successful tick {} min ago", a / 60),
-                None => "never recorded a successful tick".to_string(),
+            let tick_fresh = age.map(|a| a <= 300).unwrap_or(false);
+            let appstat_path = self.state_path("appstats.json");
+            let appstat_age = std::fs::metadata(&appstat_path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| now.saturating_sub(d.as_secs()));
+            let appstat_fresh = appstat_age.map(|a| a <= 600).unwrap_or(true);
+            let fresh = tick_fresh && appstat_fresh;
+            let detail = match (age, appstat_age) {
+                (Some(a), Some(sa)) if !appstat_fresh => {
+                    format!("tick {} min ago, appstats.json stale ({} min ago)", a / 60, sa / 60)
+                }
+                (Some(a), Some(sa)) => {
+                    format!("last tick {} min ago, appstats.json {} min ago", a / 60, sa / 60)
+                }
+                (Some(a), None) => format!("last successful tick {} min ago", a / 60),
+                (None, _) => "never recorded a successful tick".to_string(),
             };
             let restart_hint = if primary_sched {
                 "/etc/init.d/zorad restart"

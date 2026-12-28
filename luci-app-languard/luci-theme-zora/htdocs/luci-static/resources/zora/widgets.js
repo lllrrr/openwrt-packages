@@ -2368,6 +2368,132 @@ return baseclass.extend({
 		.finally(function() { if (btn) btn.disabled = false; });
 	},
 
+	_openAdRouteMenu: function(anchor, domName, isFailState) {
+		var self = this, en = zi18n.isEn();
+		var old = document.getElementById('zora-ad-route-pop');
+		var same = old && old._adDom === domName && old._adAnchor === anchor;
+		if (old) {
+			if (typeof old._zoraClosePop === 'function') old._zoraClosePop();
+			else if (old.parentNode) old.parentNode.removeChild(old);
+		}
+		if (same) return;
+		var d = this.data.autodirect || {};
+		var targetGrp = (d.config && d.config.target_group) ? String(d.config.target_group) : 'AutoDirect';
+		var rawGroups = Array.isArray(d.groups) ? d.groups : [];
+		var skipSet = { 'final': 1, 'match': 1, 'block': 1, 'reject': 1 };
+		var seenGrp = {}, ordered = [];
+		var pushGrp = function(g) {
+			var s = String(g || '').trim();
+			if (!s || skipSet[s.toLowerCase()] || seenGrp[s]) return;
+			seenGrp[s] = 1; ordered.push(s);
+		};
+		pushGrp(targetGrp);
+		pushGrp('direct');
+		rawGroups.forEach(pushGrp);
+
+		var overlays = document.getElementById('zora-overlays-root') || document.body;
+		var pop = document.createElement('div');
+		pop.id = 'zora-ad-route-pop';
+		pop.className = 'glass-popover glass-overlay-panel zora-ad-route-pop';
+		pop.setAttribute('role', 'menu');
+		pop._adDom = domName; pop._adAnchor = anchor;
+
+		var head = document.createElement('div');
+		head.className = 'zora-ad-route-head mono';
+		head.textContent = domName;
+		pop.appendChild(head);
+
+		var closed = false;
+		var closePop = function() {
+			if (closed) return;
+			closed = true;
+			pop.removeAttribute('id');
+			document.removeEventListener('click', onOut, true);
+			document.removeEventListener('keydown', onEsc, true);
+			window.removeEventListener('zora:overlays-close', closePop);
+			pop.classList.remove('is-open');
+			setTimeout(function() { if (pop.parentNode) pop.parentNode.removeChild(pop); }, 160);
+		};
+		pop._zoraClosePop = closePop;
+		var onOut = function(ev) { if (!pop.contains(ev.target) && (!anchor || !anchor.contains(ev.target))) closePop(); };
+		var onEsc = function(ev) { if (ev.key === 'Escape') { ev.stopPropagation(); closePop(); } };
+
+		var runRoute = function(grp) {
+			closePop();
+			var doSend = function() {
+				zrpc.callAutoDirectAct('route_to', domName, grp).then(function(res) {
+					if (res && res.success === false) throw new Error(res.error || (en ? 'Route failed' : '归组失败'));
+					toast(en ? ('Routed to ' + grp + ': ' + domName) : ('已归至 ' + grp + ': ' + domName), 'ok');
+					if (self._adProbeState) delete self._adProbeState[domName];
+					return safeCall(zrpc.callAutoDirectView());
+				}).then(function(res) {
+					if (res && res.success !== false) self.data.autodirect = res;
+					self.updateAutoDirect();
+				}).catch(function(err) {
+					toast((en ? 'Route failed: ' : '归组失败: ') + ((err && err.message) || ''), 'danger');
+				});
+			};
+			if (isFailState && grp === targetGrp) {
+				confirmDestructive({
+					title: en ? 'Force Add Direct?' : '确认强制加入直连？',
+					message: en ? ('Direct probe did not pass for "' + domName + '". Add it to ' + targetGrp + ' anyway?') : ('「' + domName + '」直连探测未通过，仍要加入 ' + targetGrp + ' 吗？'),
+					confirmText: en ? 'Add Direct' : '加入直连'
+				}).then(function(ok) { if (ok) doSend(); });
+			} else {
+				doSend();
+			}
+		};
+
+		ordered.forEach(function(grp) {
+			var b = document.createElement('button');
+			b.type = 'button';
+			b.className = 'zora-ad-route-item';
+			b.setAttribute('role', 'menuitem');
+			b.setAttribute('data-ad-route-grp', grp);
+			var lbl = grp === 'direct' ? (en ? 'direct (Bypass)' : 'direct（直连）') : (grp === targetGrp ? (targetGrp + (en ? ' (Direct)' : '（自动直连）')) : grp);
+			b.textContent = lbl;
+			b.addEventListener('click', function() { runRoute(grp); });
+			pop.appendChild(b);
+		});
+
+		var div = document.createElement('div');
+		div.className = 'zora-ad-route-sep';
+		pop.appendChild(div);
+
+		var exclBtn = document.createElement('button');
+		exclBtn.type = 'button';
+		exclBtn.className = 'zora-ad-route-item is-muted';
+		exclBtn.setAttribute('role', 'menuitem');
+		exclBtn.textContent = en ? 'Keep Proxy (Exclude)' : '保持代理（加入排除）';
+		exclBtn.addEventListener('click', function() {
+			closePop();
+			zrpc.callAutoDirectAct('ignore', domName).then(function(res) {
+				if (res && res.success === false) throw new Error(res.error || (en ? 'Action failed' : '操作失败'));
+				toast(en ? ('Kept as proxy: ' + domName) : ('已设为保持代理: ' + domName), 'ok');
+				if (self._adProbeState) delete self._adProbeState[domName];
+				return safeCall(zrpc.callAutoDirectView());
+			}).then(function(res) {
+				if (res && res.success !== false) self.data.autodirect = res;
+				self.updateAutoDirect();
+			}).catch(function(err) {
+				toast((en ? 'Action failed: ' : '操作失败: ') + ((err && err.message) || ''), 'danger');
+			});
+		});
+		pop.appendChild(exclBtn);
+
+		overlays.appendChild(pop);
+		if (anchor) {
+			var r = anchor.getBoundingClientRect(), pw = pop.offsetWidth || 190, ph = pop.offsetHeight || 220;
+			var left = Math.min(window.innerWidth - pw - 10, Math.max(10, r.right - pw));
+			var top = (r.bottom + ph + 10 <= window.innerHeight) ? (r.bottom + 6) : Math.max(10, r.top - ph - 6);
+			pop.style.left = Math.round(left) + 'px'; pop.style.top = Math.round(top) + 'px';
+		}
+		void pop.offsetWidth; pop.classList.add('is-open');
+		document.addEventListener('click', onOut, true);
+		document.addEventListener('keydown', onEsc, true);
+		window.addEventListener('zora:overlays-close', closePop);
+	},
+
 	handleAutoDirectDryRun: function(btn) {
 		var self = this, en = zi18n.isEn();
 		if (Array.isArray(this._adDryTimers)) this._adDryTimers.forEach(clearTimeout);
@@ -2441,7 +2567,13 @@ return baseclass.extend({
 			if (adTogLbl && adTogLbl.textContent !== nextTogTxt) adTogLbl.textContent = nextTogTxt;
 			toggleBtn.title = d.writable ? (en ? ('Daily Auto-Direct check at ' + hrStr + ' (' + (adOn ? 'Enabled' : 'Disabled') + ')') : ('每日 ' + hrStr + ' 自动直连检查 (' + (adOn ? '已开启' : '已关闭') + ')')) : roTitle;
 		}
-		var dryRun = d.dry_run || {}, dryBusy = !!dryRun.running || !!this._adDryPending;
+		var hasActiveProbe = false;
+		if (this._adProbeState) {
+			for (var pk in this._adProbeState) {
+				if (Object.prototype.hasOwnProperty.call(this._adProbeState, pk) && this._adProbeState[pk] && this._adProbeState[pk].state === 'probing') { hasActiveProbe = true; break; }
+			}
+		}
+		var dryRun = d.dry_run || {}, dryBusy = !!this._adDryPending || (!!dryRun.running && !hasActiveProbe);
 		if (dryBtn) {
 			dryBtn.hidden = !d.available; dryBtn.classList.add('zora-icon-pill'); dryBtn.classList.toggle('is-spinning', dryBusy);
 			dryBtn.disabled = !(d.available && d.writable) || dryBusy; dryBtn.setAttribute('aria-busy', dryBusy ? 'true' : 'false');
@@ -2462,17 +2594,18 @@ return baseclass.extend({
 		var dryLog = Array.isArray(dryRun.log) ? dryRun.log : [], dryTs = Number(dryRun.ts || 0), writable = !!d.writable;
 		if (!dryBusy) this._adDryDismissed = false;
 
+		var probeSigFor = function(dom) {
+			var p = (self._adProbeState && self._adProbeState[dom || '']) || null;
+			return p ? [p.state || '', p.tls_s != null ? p.tls_s : '', p.code != null ? p.code : '', p.grade || '', p.rule || '', p.host || '', p.error || ''].join('~') : '';
+		};
 		var adSig = [
 			lang, d.enabled ? 1 : 0, d.run_hour != null ? d.run_hour : '', writable ? 1 : 0, lastRun.updated || 0, Number(lastRun.members_count || 0),
 			lastRun.status || '', consec, errMsg,
 			dryRun.running ? 1 : 0, dryTs, dryLog.length, dryLog.length ? dryLog[dryLog.length - 1] : '',
 			this._adDryOpen ? 1 : 0, this._adDryPending ? 1 : 0, this._adDryDismissed ? 1 : 0,
 			candidates.length + ':' + candidates.slice(0, 30).map(function(c) { return (c.domain || '') + '~' + (c.bytes || 0) + '~' + (c.hits || 1) + '~' + (c.in_priority ? 1 : 0); }).join(','),
-			candidates.slice(0, 30).map(function(c) {
-				var p = (self._adProbeState && self._adProbeState[c.domain || '']) || null;
-				return p ? [p.state || '', p.tls_s != null ? p.tls_s : '', p.code != null ? p.code : '', p.grade || '', p.rule || '', p.host || '', p.error || ''].join('~') : '';
-			}).join(','),
-			priorities.length + ':' + priorities.slice(0, 70).join(',')
+			candidates.slice(0, 30).map(function(c) { return probeSigFor(c.domain || ''); }).join(','),
+			priorities.length + ':' + priorities.slice(0, 70).map(function(p) { return p + '~' + probeSigFor(p); }).join(',')
 		].join('|');
 
 		var patched = safeHtmlPatch(box, '_adSig', adSig, function() {
@@ -2484,7 +2617,7 @@ return baseclass.extend({
 				kv('zora-ad-stat', en ? 'Checked' : '上次检查', '<strong style="white-space:nowrap;font-size:12px;overflow:hidden;text-overflow:ellipsis;" title="' + esc(lastRunStr) + '">' + esc(lastRunStr) + '</strong>') + '</div>';
 
 			var dryHtml = '', dryRuleTip = L('仅预览检测结果，不修改规则', 'Preview results only; no rule changes');
-			if (self._adDryOpen || (dryBusy && !self._adDryDismissed)) {
+			if (self._adDryOpen || (self._adDryPending && !self._adDryDismissed)) {
 				var dryTitle = dryBusy ? (en ? 'Preview Result · Running…' : '模拟检测结果 · 检测中…') : ((en ? 'Preview Result' : '模拟检测结果') + (dryTs ? (' · ' + fmtTime(dryTs)) : ''));
 				dryHtml = '<div class="zora-ad-dry-box"><div class="zora-ad-dry-head"><span class="tabular" title="' + esc(dryRuleTip) + '">' + esc(dryTitle) + '</span><span class="zora-ad-dry-acts">' +
 					'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-dry-refresh="1" title="' + esc(en ? 'Refresh preview result' : '刷新模拟检测结果') + '" aria-label="' + esc(en ? 'Refresh preview result' : '刷新模拟检测结果') + '">' + ACT_ICO_REFRESH + '</button>' +
@@ -2495,54 +2628,83 @@ return baseclass.extend({
 				dryHtml = '<div class="zora-ad-dry-box is-collapsed"><div class="zora-ad-dry-head"><span class="tabular" title="' + esc(dryRuleTip) + '">' + esc(dryCol) + '</span><span class="zora-ad-dry-acts"><button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-dry-open="1" title="' + esc(en ? 'Show preview result' : '展开模拟检测结果') + '" aria-label="' + esc(en ? 'Show preview result' : '展开模拟检测结果') + '">' + ACT_ICO_CHEV_DOWN + '</button></span></div></div>';
 			}
 
-			var candHtml = candidates.length
-				? '<div class="zora-ad-list">' + candidates.slice(0, 30).map(function(c) {
-					var domName = c.domain || '';
-					var pri = !!c.in_priority;
-					var probe = (self._adProbeState && self._adProbeState[domName]) || null;
-					var probeState = probe && probe.state ? probe.state : '';
-					var keepTip = en ? 'Confirm this domain should stay proxied and stop suggesting it' : '确认该域名应走代理，不再提示';
-					var probeTip = en ? 'Test direct reachability now without changing active rules' : '立即临时直连测试该域名，不修改当前规则';
-					var retestTip = en ? 'Retest direct reachability' : '重新直连测试';
-					var metaBits = fmtBytes(c.bytes || 0) + ' · ' + Number(c.hits || 1) + (en ? ' hits' : ' 次') + (pri ? (en ? ' · Queued' : ' · 待测速') : '');
-					var probeHtml = '', actsHtml = '';
-					if (probeState === 'probing') {
-						actsHtml = '<button type="button" class="micro-pill is-xs" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" disabled>' + esc(en ? 'Testing…' : '测试中…') + '</button>';
-					} else if (probeState === 'ok') {
-						var okBits = [en ? 'Direct OK' : '可直连'];
-						if (probe.tls_s != null && probe.tls_s !== '' && isFinite(Number(probe.tls_s))) okBits.push((Math.round(Number(probe.tls_s) * 100) / 100) + 's');
-						if (probe.code != null && probe.code !== '') okBits.push(String(probe.code));
-						var okTitle = okBits.join(' · ') + (probe.host ? (' · ' + probe.host) : '') + (probe.grade ? (' · ' + probe.grade) : '') + (probe.rule ? (' · ' + probe.rule) : '');
-						probeHtml = '<span class="zora-ad-probe-res is-ok" title="' + esc(okTitle) + '">' + esc(okBits.join(' · ')) + '</span>';
-						actsHtml = '<button type="button" class="micro-pill is-xs is-active" data-ad-act="add_member" data-ad-target="' + esc(domName) + '" title="' + esc(en ? 'Add this domain to the direct group' : '将该域名加入直连分组') + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Add Direct' : '加入直连') + '</button>' +
-							'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
-					} else if (probeState === 'fail' || probeState === 'error') {
-						var failReason = '';
-						if (probeState === 'error') failReason = probe.error || (en ? 'Probe failed' : '测试失败');
-						else if (probe.error) failReason = String(probe.error);
-						else if (probe.code != null && probe.code !== '') failReason = 'code=' + String(probe.code);
-						else if (probe.grade) failReason = String(probe.grade);
-						else failReason = en ? 'Timeout' : '超时';
-						var failText = (en ? 'Not direct' : '不可直连') + ' · ' + failReason;
-						probeHtml = '<span class="zora-ad-probe-res is-fail" title="' + esc(failText) + '">' + esc(failText) + '</span>';
-						actsHtml = '<button type="button" class="btn-ghost is-xs" data-ad-act="ignore" data-ad-target="' + esc(domName) + '" title="' + esc(keepTip) + '">' + esc(en ? 'Keep Proxy' : '保持代理') + '</button>' +
-							'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
+			var renderAdRow = function(domName, metaBits, isPri) {
+				var probe = (self._adProbeState && self._adProbeState[domName]) || null;
+				var probeState = probe && probe.state ? probe.state : '';
+				var keepTip = en ? 'Keep proxied, remove from queue, and add to exclude list' : '保持代理，自动移出队列并加入排除名单';
+				var probeTip = en ? 'Test direct reachability now without changing active rules' : '立即临时直连测试该域名，不修改当前规则';
+				var retestTip = en ? 'Retest direct reachability' : '重新直连测试';
+				var probeHtml = '', actsHtml = '';
+				var routeTip = en ? 'Choose a policy group or keep proxied' : '手动选择策略组或保持代理';
+				if (probeState === 'probing') {
+					actsHtml = '<button type="button" class="micro-pill is-xs" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" disabled>' + esc(en ? 'Testing…' : '测试中…') + '</button>';
+				} else if (probeState === 'ok') {
+					var okBits = [en ? 'Direct OK' : '可直连'];
+					if (probe.tls_s != null && probe.tls_s !== '' && isFinite(Number(probe.tls_s))) okBits.push((Math.round(Number(probe.tls_s) * 100) / 100) + 's');
+					if (probe.code != null && probe.code !== '') okBits.push(String(probe.code));
+					var okTitle = okBits.join(' · ') + (probe.host ? (' · ' + probe.host) : '') + (probe.grade ? (' · ' + probe.grade) : '') + (probe.rule ? (' · ' + probe.rule) : '');
+					probeHtml = '<span class="zora-ad-probe-res is-ok" title="' + esc(okTitle) + '">' + esc(okBits.join(' · ')) + '</span>';
+					actsHtml = '<span class="zora-ad-split">' +
+						'<button type="button" class="micro-pill is-xs is-active" data-ad-act="add_member" data-ad-target="' + esc(domName) + '" title="' + esc(en ? 'Add this domain to the direct group' : '将该域名加入直连分组') + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Add Direct' : '加入直连') + '</button>' +
+						'<button type="button" class="micro-pill is-xs is-active zora-ad-split-chev" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="0" title="' + esc(routeTip) + '" aria-label="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_CHEV_DOWN + '</button>' +
+						'</span>' +
+						'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
+				} else if (probeState === 'fail' || probeState === 'error') {
+					var pTls = (probe.tls_s != null && probe.tls_s !== '' && isFinite(Number(probe.tls_s))) ? Number(probe.tls_s) : 0;
+					var pCode = (probe.code != null && probe.code !== '') ? String(probe.code) : '';
+					var failText = '';
+					if (probeState === 'error') {
+						failText = (en ? 'Not direct' : '不可直连') + ' · ' + (probe.error || (en ? 'Probe failed' : '测试失败'));
+					} else if (probe.error) {
+						failText = (en ? 'Not direct' : '不可直连') + ' · ' + String(probe.error);
+					} else if (pTls > 0 && (!pCode || pCode === '000')) {
+						var tlsLbl = (Math.round(pTls * 10) / 10) + 's';
+						failText = en ? ('TLS OK · ' + tlsLbl + ' · No HTTP') : ('TLS 已通 · ' + tlsLbl + ' · 无 HTTP');
+					} else if (pCode && pCode !== '000') {
+						failText = (en ? 'Not direct' : '不可直连') + ' · code=' + pCode;
+					} else if (probe.grade && probe.grade !== 'fail') {
+						failText = (en ? 'Not direct' : '不可直连') + ' · ' + String(probe.grade);
 					} else {
-						actsHtml = '<button type="button" class="micro-pill is-xs' + (pri ? ' is-active' : '') + '" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(writable ? probeTip : roTitle) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Direct Test' : '直连测试') + '</button>' +
-							'<button type="button" class="btn-ghost is-xs" data-ad-act="ignore" data-ad-target="' + esc(domName) + '" title="' + esc(keepTip) + '">' + esc(en ? 'Keep Proxy' : '保持代理') + '</button>';
+						failText = (en ? 'Not direct' : '不可直连') + ' · ' + (en ? 'Timeout' : '超时');
 					}
-					return '<div class="zora-ad-row"><div class="zora-ad-main"><span class="mono zora-ad-dom" title="' + esc(domName) + '">' + esc(domName) + '</span>' +
-						'<span class="zora-muted-note tabular">' + metaBits + '</span>' + probeHtml + '</div>' +
-						'<div class="zora-ad-actions">' + actsHtml + '</div></div>';
-				}).join('') + '</div>'
-				: emptyBox(en ? 'No fallback domains waiting for a direct test' : '暂无待检测的兜底域名');
+					var failTitle = failText + (probe.host ? (' · ' + probe.host) : '') + (pTls > 0 ? (' · tls=' + (Math.round(pTls * 100) / 100) + 's') : '') + (pCode ? (' · code=' + pCode) : '');
+					probeHtml = '<span class="zora-ad-probe-res is-fail" title="' + esc(failTitle) + '">' + esc(failText) + '</span>';
+					actsHtml = '<span class="zora-ad-split">' +
+						'<button type="button" class="btn-ghost is-xs" data-ad-act="ignore" data-ad-target="' + esc(domName) + '" title="' + esc(keepTip) + '">' + esc(en ? 'Keep Proxy' : '保持代理') + '</button>' +
+						'<button type="button" class="btn-ghost is-xs zora-ad-split-chev" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="1" title="' + esc(routeTip) + '" aria-label="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_CHEV_DOWN + '</button>' +
+						'</span>' +
+						'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
+				} else {
+					actsHtml = '<button type="button" class="micro-pill is-xs' + (isPri ? ' is-active' : '') + '" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(writable ? probeTip : roTitle) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Direct Test' : '直连测试') + '</button>' +
+						'<button type="button" class="btn-ghost is-xs" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="0" title="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Group ▾' : '归组 ▾') + '</button>';
+				}
+				return '<div class="zora-ad-row"><div class="zora-ad-main"><span class="mono zora-ad-dom" title="' + esc(domName) + '">' + esc(domName) + '</span>' +
+					'<div class="zora-ad-sub"><span class="zora-muted-note tabular zora-ad-meta">' + esc(metaBits) + '</span>' + probeHtml + '</div></div>' +
+					'<div class="zora-ad-actions">' + actsHtml + '</div></div>';
+			};
 
+			var candHead = '<div class="zora-ad-sec-head"><span class="zora-ad-pri-sum">' + esc(en ? ('Found (' + candidates.length + ')') : ('新发现 (' + candidates.length + ')')) + '</span></div>';
+			var candHtml = '<div class="zora-ad-sec">' + candHead + (candidates.length
+				? '<div class="zora-ad-list">' + candidates.slice(0, 30).map(function(c) {
+					var pri = !!c.in_priority;
+					var metaBits = fmtBytes(c.bytes || 0) + ' · ' + Number(c.hits || 1) + (en ? ' hits' : ' 次') + (pri ? (en ? ' · Queued' : ' · 待测速') : '');
+					return renderAdRow(c.domain || '', metaBits, pri);
+				}).join('') + '</div>'
+				: emptyBox(en ? 'No fallback domains waiting for a direct test' : '暂无待检测的兜底域名')) + '</div>';
+
+			var priTip = en
+				? 'Tested first when seen in fallback, not already direct/excluded, out of cooldown, and idle — not guaranteed to run tonight'
+				: '仅对已进入兜底记录、未在直连/排除名单、不在冷却期且无活跃连接的域名优先插队测速，并非今晚必测';
 			var priHtml = priorities.length
-				? '<details class="zora-ad-pri-box zora-ad-pri-wrap"><summary class="zora-ad-pri-sum">' + esc(en ? ('Test Queue (' + priorities.length + ')') : ('待测速名单 (' + priorities.length + ')')) + '</summary><div class="zora-chip-list">' +
+				? '<div class="zora-ad-pri-box zora-ad-pri-wrap">' +
+					'<div class="zora-ad-sec-head" title="' + esc(priTip) + '">' +
+						'<span class="zora-ad-pri-sum">' + esc(en ? ('Test Queue (' + priorities.length + ')') : ('待测速名单 (' + priorities.length + ')')) + '</span>' +
+						'<span class="zora-muted-note">' + esc(en ? 'Queue priority' : '优先插队 · 非必测') + '</span>' +
+					'</div>' +
+					'<div class="zora-ad-list">' +
 					priorities.slice(0, 70).map(function(p) {
-						var rmLbl = (en ? 'Unqueue' : '移出测速');
-						return '<span class="zora-chip zora-ad-chip mono">' + esc(p) + (writable ? '<button type="button" class="zora-chip-x" data-ad-act="unprioritize" data-ad-target="' + esc(p) + '" title="' + rmLbl + '" aria-label="' + rmLbl + '">' + SVG_CLEAR + '</button>' : '') + '</span>';
-					}).join('') + '</div></details>' : '';
+						return renderAdRow(p, en ? 'Priority queue' : '优先插队', true);
+					}).join('') + '</div></div>' : '';
 
 			var statusBanner = '';
 			if (failing) {
@@ -2553,7 +2715,7 @@ return baseclass.extend({
 			}
 			var roBanner = !writable ? '<div class="zora-ad-readonly-note">' + esc(roTitle) + '</div>' : '';
 			return statusBanner + roBanner + summaryHtml + dryHtml + candHtml + priHtml;
-		}, ['.zora-ad-dry-pre', '.zora-ad-pri-wrap']);
+		}, ['.zora-ad-dry-pre']);
 		if (!patched) return;
 
 		var bOpen = box.querySelector('[data-ad-dry-open]'), bClose = box.querySelector('[data-ad-dry-close]'), bRef = box.querySelector('[data-ad-dry-refresh]');
@@ -2564,6 +2726,15 @@ return baseclass.extend({
 			safeCall(zrpc.callAutoDirectView()).then(function(res) {
 				if (res && res.success !== false) { self.data.autodirect = res; if (!(res.dry_run && res.dry_run.running)) self._adDryPending = false; self.updateAutoDirect(); }
 			}).finally(function() { bRef.disabled = false; });
+		});
+		box.querySelectorAll('[data-ad-route-menu]').forEach(function(btn) {
+			btn.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				if (btn.disabled) return;
+				var tgt = btn.getAttribute('data-ad-target');
+				var isFail = btn.getAttribute('data-ad-route-fail') === '1';
+				if (tgt) self._openAdRouteMenu(btn, tgt, isFail);
+			});
 		});
 		box.querySelectorAll('[data-ad-act]').forEach(function(btn) {
 			btn.addEventListener('click', function() {
@@ -2576,15 +2747,17 @@ return baseclass.extend({
 					self.updateAutoDirect();
 					zrpc.callAutoDirectAct('probe_one', tgt).then(function(res) {
 						if (res && res.success === false) throw new Error(res.error || (en ? 'Probe failed' : '测试失败'));
-						var ok = !!(res && res.ok === true);
+						// zorad wraps probe payload under res.probe; fall back to res for direct shapes.
+						var p = (res && res.probe && typeof res.probe === 'object') ? res.probe : res;
+						var ok = !!(p && p.ok === true);
 						self._adProbeState[tgt] = {
 							state: ok ? 'ok' : 'fail',
-							tls_s: res ? res.tls_s : null,
-							code: res ? res.code : '',
-							host: res ? res.host : '',
-							grade: res ? res.grade : '',
-							rule: res ? res.rule : '',
-							error: res ? (res.error || '') : ''
+							tls_s: p ? p.tls_s : null,
+							code: p ? p.code : '',
+							host: p ? p.host : '',
+							grade: p ? p.grade : '',
+							rule: p ? p.rule : '',
+							error: p ? (p.error || '') : ''
 						};
 						self.updateAutoDirect();
 					}).catch(function(err) {
@@ -2594,24 +2767,37 @@ return baseclass.extend({
 					});
 					return;
 				}
-				btn.disabled = true;
-				var adReq = act === 'add_member' ? zrpc.callAutoDirectAct('add_member', tgt) : zrpc.callAutoDirectAct(act, tgt);
-				adReq.then(function(res) {
-					if (res && res.success === false) throw new Error(res.error || (en ? 'Action failed' : '操作失败'));
-					if (act === 'add_member') {
-						toast(en ? ('Added direct: ' + tgt) : ('已加入直连: ' + tgt), 'ok');
-						if (self._adProbeState) delete self._adProbeState[tgt];
-					} else if (act === 'ignore') {
-						toast(en ? ('Kept as proxy: ' + tgt) : ('已设为保持代理: ' + tgt), 'ok');
-						if (self._adProbeState) delete self._adProbeState[tgt];
-					} else {
-						toast(act === 'unprioritize' ? (en ? ('Removed from test queue: ' + tgt) : ('已移出测速: ' + tgt)) : (en ? ('Updated: ' + tgt) : ('已更新: ' + tgt)), 'ok');
-					}
-					return safeCall(zrpc.callAutoDirectView());
-				}).then(function(res) {
-					if (res && res.success !== false) self.data.autodirect = res;
-					self.updateAutoDirect();
-				}).catch(function(err) { btn.disabled = false; toast((en ? 'Action failed: ' : '操作失败: ') + ((err && err.message) || ''), 'danger'); self.updateAutoDirect(); });
+				var runAct = function() {
+					btn.disabled = true;
+					var adReq = act === 'add_member' ? zrpc.callAutoDirectAct('add_member', tgt) : zrpc.callAutoDirectAct(act, tgt);
+					adReq.then(function(res) {
+						if (res && res.success === false) throw new Error(res.error || (en ? 'Action failed' : '操作失败'));
+						if (act === 'add_member') {
+							toast(en ? ('Added direct: ' + tgt) : ('已加入直连: ' + tgt), 'ok');
+							if (self._adProbeState) delete self._adProbeState[tgt];
+						} else if (act === 'ignore') {
+							toast(en ? ('Kept as proxy: ' + tgt) : ('已设为保持代理: ' + tgt), 'ok');
+							if (self._adProbeState) delete self._adProbeState[tgt];
+						} else {
+							toast(act === 'unprioritize' ? (en ? ('Removed from test queue: ' + tgt) : ('已移出测速: ' + tgt)) : (en ? ('Updated: ' + tgt) : ('已更新: ' + tgt)), 'ok');
+						}
+						return safeCall(zrpc.callAutoDirectView());
+					}).then(function(res) {
+						if (res && res.success !== false) self.data.autodirect = res;
+						self.updateAutoDirect();
+					}).catch(function(err) { btn.disabled = false; toast((en ? 'Action failed: ' : '操作失败: ') + ((err && err.message) || ''), 'danger'); self.updateAutoDirect(); });
+				};
+				if (act === 'add_member' && btn.getAttribute('data-ad-force') === '1') {
+					confirmDestructive({
+						title: en ? 'Force Add Direct?' : '确认强制加入直连？',
+						message: en
+							? ('Direct probe did not pass for "' + tgt + '". Add it to AutoDirect anyway?')
+							: ('「' + tgt + '」直连探测未通过，仍要手动加入直连分组吗？'),
+						confirmText: en ? 'Add Direct' : '加入直连'
+					}).then(function(ok) { if (ok) runAct(); });
+					return;
+				}
+				runAct();
 			});
 		});
 	},
@@ -3159,7 +3345,7 @@ return baseclass.extend({
 					return '<span class="zora-dr-bar' + (c > 0 ? ' is-hit' : '') + '" title="' + esc(fmtBucketTime(b.ts) + ' · ' + c + (en ? ' hits' : ' 次拦截')) + '" style="height:' + (c > 0 ? Math.max(12, Math.round((c / maxBar) * 100)) : 5) + '%;"></span>';
 				}).join('') + '</div>' + axisHtml + '</div>') : '';
 				var metaHtml = '<div class="zora-dr-meta tabular"><span class="zora-dr-meta-left">' +
-					(self2.dnsFrozen ? '<span class="zora-status-dot" style="background:var(--warn);"></span>' : '<span class="zora-status-dot is-pulse" style="background:var(--ok);"></span>') +
+					(self2.dnsFrozen ? '<span class="zora-status-dot" style="background:var(--warn);"></span>' : '<span class="zora-status-dot" style="background:var(--ok);"></span>') +
 					'<span>' + esc(en ? (Number(d.hit_count || hits.length) + ' hits · ' + (self2.dnsFrozen ? 'paused' : 'live 3s') + ' · saved ' + retDays + 'd') : ('命中 ' + Number(d.hit_count || hits.length) + ' 次 · ' + (self2.dnsFrozen ? '已暂停' : '实时 3s') + ' · 持久化 ' + retDays + ' 天')) + '</span></span>' +
 					/* space #5: suffix explanation moved to a compact tooltip icon */
 					'<span class="zora-dr-meta-hint" title="' + esc(en ? '* suffix rule: wildcard match for subdomains' : '* 泛子域规则：匹配该域名的子域名') + '" aria-label="' + esc(en ? 'suffix rule explanation' : '泛子域规则说明') + '">*</span></div>';
@@ -3222,6 +3408,31 @@ return baseclass.extend({
 			self.data.groups_curfew = { groups: (res[0] && res[0].groups) || [], ports: (res[1] && res[1].rules) || [], presets: (res[2] && res[2].presets) || [], schedules: schedRules };
 			self.updateGroupsCurfew();
 		});
+	},
+
+	runGroupCurfew: function(btn, gid, minsStr) {
+		var self = this, en = zi18n.isEn();
+		var groups = (this.data.groups_curfew && Array.isArray(this.data.groups_curfew.groups)) ? this.data.groups_curfew.groups : [];
+		var grp = groups.find(function(x) { return String(x.id) === String(gid); }) || {};
+		var grpName = stripEmoji(grp.name) || grp.name || L('当前分组', 'this group');
+		var devCnt = Array.isArray(grp.macs) ? grp.macs.length : 0;
+		var runCurfew = function() {
+			if (btn) btn.disabled = true;
+			zrpc.callCurfew(gid, minsStr).then(function(res) {
+				toast(en ? ('Group permanently blocked (' + ((res && res.blocked) || 0) + ' devices)') : ('已对分组永久断网 (' + ((res && res.blocked) || 0) + ' 台)'), 'warn');
+				return self.ov.fetchAllDashboardData(true);
+			}).then(function() { self.ov.updateAllWidgets(true); if (btn) btn.disabled = false; })
+			.catch(function(err) { if (btn) btn.disabled = false; toast((en ? 'Block failed: ' : '断网执行失败: ') + ((err && err.message) || ''), 'danger'); });
+		};
+		if (String(minsStr) === '0') {
+			confirmDestructive({
+				title: L('确认永久断网', 'Confirm Permanent Block'),
+				message: L('确认永久断开「' + grpName + '」组内 ' + devCnt + ' 台设备的外网吗？需要手动解除才会恢复。', 'Permanently disconnect WAN internet for ' + devCnt + ' device(s) in "' + grpName + '"? You must release manually to restore.'),
+				confirmText: L('永久断网', 'Block Forever')
+			}).then(function(ok) { if (ok) runCurfew(); });
+		} else {
+			runCurfew();
+		}
 	},
 
 	updateGroupsCurfew: function() {
@@ -3295,7 +3506,7 @@ return baseclass.extend({
 
 		var patched = safeHtmlPatch(box, '_gcSig', gcSig, function() {
 			return '<div class="zora-gc-list">' + groupStates.map(function(gs) {
-				var g = gs.g, total = gs.total, blockedCnt = gs.blockedCnt, maxRemMin = gs.maxRemMin, gidAttr = esc(String(g.id)), statusBadge;
+				var g = gs.g, total = gs.total, blockedCnt = gs.blockedCnt, maxRemMin = gs.maxRemMin, gidAttr = esc(String(g.id));
 				var gPol = (g.policy && typeof g.policy === 'object') ? g.policy : { scope: 'wan_only', action: 'reject' };
 				var gScope = gPol.scope || 'wan_only';
 				var scopeLbl = gScope === 'full_isolate' ? (en ? 'Isolate' : '完全隔离') : (gScope === 'infra_only' ? (en ? 'Infra Only' : '仅留心跳') : (en ? 'WAN Only' : '仅断外网'));
@@ -3304,29 +3515,26 @@ return baseclass.extend({
 					: (gScope === 'infra_only'
 						? (en ? 'Infra Only: allow DHCP/NDP (+ selected DNS/ports), block WAN & router UI' : '仅留心跳：放行 DHCP/NDP 与勾选端口，阻断外网与路由管理页')
 						: (en ? 'WAN Only: block WAN & proxy TPROXY bypass, keep LAN & router services' : '仅断外网：拦截外网与代理 TPROXY 绕过，保留局域网与路由服务'));
-				var scopeCls = gScope === 'full_isolate' ? 'is-isolate' : (gScope === 'infra_only' ? 'is-infra' : 'is-wan');
-				var scopePill = '<span class="zora-gc-scope ' + scopeCls + '" data-tip="' + esc(scopeTip + ' · ' + ((gPol.action === 'drop') ? 'Drop' : 'Reject')) + '">' + esc(scopeLbl) + '</span>';
+				var blockStateTxt = '';
 				if (gs.allBlocked) {
-					if (maxRemMin > 0) statusBadge = pill('is-danger tabular', gs.permCount > 0 ? (en ? ('Blocked (' + blockedCnt + '/' + total + ') · ' + maxRemMin + 'm') : ('已断网 (' + blockedCnt + '/' + total + ') · 剩余 ' + maxRemMin + ' 分钟')) : (en ? ('Scheduled · ' + maxRemMin + 'm left') : ('定时断网中 · 剩余 ' + maxRemMin + ' 分钟')));
-					else if (gs.activeSchedIds.length > 0 && gs.permCount === 0) statusBadge = pill('is-danger', en ? 'Scheduled' : '定时断网中');
-					else statusBadge = pill('is-danger', en ? 'Blocked' : '已断网');
+					if (maxRemMin > 0) blockStateTxt = en ? ('Blocked · ' + maxRemMin + 'm left') : ('已断网 · 剩余 ' + maxRemMin + ' 分钟');
+					else if (gs.permCount > 0 || gs.timedCount === 0) blockStateTxt = en ? 'Blocked (permanent)' : '已断网（永久）';
+					else blockStateTxt = en ? 'Blocked' : '已断网';
 				} else if (gs.partialBlocked) {
-					statusBadge = pill('is-warn tabular', en ? ('Partial (' + blockedCnt + '/' + total + ')' + (maxRemMin > 0 ? (' · ' + maxRemMin + 'm') : '')) : ('部分断网 (' + blockedCnt + '/' + total + ')' + (maxRemMin > 0 ? (' · ' + maxRemMin + '分') : '')));
+					blockStateTxt = en ? ('Blocked ' + blockedCnt + '/' + total + (maxRemMin > 0 ? ' · ' + maxRemMin + 'm left' : '')) : ('部分已断网 ' + blockedCnt + '/' + total + (maxRemMin > 0 ? ' · 剩余 ' + maxRemMin + ' 分钟' : ''));
 				} else if (gs.activeSchedIds.length > 0) {
-					statusBadge = pill('is-warn', en ? 'Scheduled' : '定时断网中');
-				} else {
-					statusBadge = pill('is-ok', en ? 'Active' : '正常');
+					blockStateTxt = en ? 'Scheduled block active' : '定时断网中';
 				}
-
-				var permBtn = '<button type="button" class="micro-pill is-xs zora-gc-perm-btn" data-gc-curfew="' + gidAttr + '" data-gc-mins="0"' +
-					(!total ? (' disabled title="' + (en ? 'No devices in group' : '分组内暂无终端') + '"') : (' title="' + (en ? 'Permanently block WAN internet for all devices in this group (manual release required)' : '永久断开该组所有终端外网，不会到期自动恢复（需手动解除）') + '"')) + '>' + (en ? 'Forever' : '永久') + '</button>';
-				var relBtn = function(lbl, tip) { return '<button type="button" class="micro-pill is-xs zora-gc-rel-btn" data-gc-release="' + gidAttr + '" title="' + esc(tip) + '">' + lbl + '</button>'; };
-				var actionBtns = gs.allBlocked
+				var hasCurfew = gs.blockedCnt > 0 || gs.activeSchedIds.length > 0;
+				var scopeCls = gScope === 'full_isolate' ? 'is-isolate' : (gScope === 'infra_only' ? 'is-infra' : 'is-wan');
+				var scopeHtml = '<span class="zora-gc-pol ' + scopeCls + '">' + esc(scopeLbl) + '</span>';
+				var subPrefix = esc(total + (en ? ' dev' : ' 台')) + ' · ' + scopeHtml;
+				var relBtn = function(lbl, tip) { return '<button type="button" class="btn-ghost is-xs zora-gc-rel-btn is-ok-txt" data-gc-release="' + gidAttr + '" title="' + esc(tip) + '" aria-label="' + esc(lbl) + '">' + esc(lbl) + '</button>'; };
+				var releaseBtn = gs.blockedCnt > 0 ? (gs.allBlocked
 					? relBtn(en ? 'Release' : '解除', en ? ('Unblock all ' + blockedCnt + ' device(s) in this group (shared members in other groups will also be unblocked)') : ('解除本组全部 ' + blockedCnt + ' 台设备的断网状态（若含跨分组共享设备，也会一并恢复）'))
-					: (permBtn + (gs.partialBlocked ? relBtn(en ? ('Release (' + blockedCnt + ')') : ('解除 (' + blockedCnt + ')'), en ? ('Unblock ' + blockedCnt + ' blocked device(s) in this group (shared members in other groups will also be unblocked)') : ('解除本组内已断网的 ' + blockedCnt + ' 台设备（若该设备同时属于其他分组，也会一并恢复上网）')) : ''));
-				/* space #11: scope+status share one line; edit button moves to title row */
+					: relBtn(en ? ('Release (' + blockedCnt + ')') : ('解除 (' + blockedCnt + ')'), en ? ('Unblock ' + blockedCnt + ' blocked device(s) in this group (shared members in other groups will also be unblocked)') : ('解除本组内已断网的 ' + blockedCnt + ' 台设备（若该设备同时属于其他分组，也会一并恢复上网）'))) : '';
 				var editLbl = en ? 'Edit group' : '编辑分组';
-				var editBtn = '<button type="button" class="micro-pill zora-icon-pill zora-gc-edit-btn" data-gc-edit="' + gidAttr + '" title="' + esc(editLbl) + '" aria-label="' + esc(editLbl) + '">' + SVG_PENCIL + '</button>';
+				var editBtn = '<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico zora-gc-edit-btn" data-gc-edit="' + gidAttr + '" title="' + esc(editLbl) + '" aria-label="' + esc(editLbl) + '">' + SVG_PENCIL + '</button>';
 				var schedCount = gs.boundProfiles.length;
 				var boundScheduleTip = schedCount ? (L('已绑定定时策略: ', 'Bound schedules: ') + gs.boundProfiles.map(function(r) {
 					var nm = stripEmoji(r.name) || formatSchedSummary(r, en);
@@ -3334,41 +3542,23 @@ return baseclass.extend({
 					var st = r.expired === true ? L('（已结束）', ' (expired)') : (r.active ? L('（生效中）', ' (active)') : L('（未生效）', ' (inactive)'));
 					return nm + (nm === sm ? '' : ' · ' + sm) + st;
 				}).join(en ? '; ' : '；')) : L('为本分组多选绑定定时断网策略', 'Bind reusable block schedule profiles to this group');
+				var schedBtn = '<button type="button" class="micro-pill is-xs zora-gc-sched-btn" data-gc-sched-gid="' + gidAttr + '" aria-haspopup="dialog" aria-expanded="false" title="' + esc(boundScheduleTip) + '">' + esc(L('断网 ▾', 'Block ▾')) + '</button>';
+				var controls = releaseBtn || schedBtn;
+				var subTitle = schedCount > 0 ? boundScheduleTip : (scopeTip + ' · ' + ((gPol.action === 'drop') ? 'Drop' : 'Reject'));
+				var schedNote = schedCount > 0 ? '<span class="zora-gc-sched-note"> · ' + esc(schedCount + L(' 条定时', ' sched')) + '</span>' : '';
 
-				return '<div class="zora-gc-card"><div class="zora-gc-top"><div class="zora-gc-title-wrap"><span class="zora-gc-name">' + esc(stripEmoji(g.name) || g.name || (en ? 'Unnamed Group' : '未命名分组')) + '</span><span class="zora-gc-count tabular" data-tip="' + esc(total + (en ? ' devices in this group' : ' 台分组设备')) + '">' + total + (en ? ' dev' : ' 台') + '</span>' + scopePill + statusBadge + '</div>' + editBtn + '</div>' +
-					'<div class="zora-gc-acts">' +
-					actionBtns + '<button type="button" class="micro-pill is-xs zora-gc-sched-btn' + (schedCount ? ' has-sched' : '') + '" data-gc-sched-gid="' + gidAttr + '" aria-haspopup="dialog" aria-expanded="false" title="' + esc(boundScheduleTip) + '">' +
-					esc(schedCount ? L('定时 (' + schedCount + ') ▾', 'Schedule (' + schedCount + ') ▾') : L('定时 ▾', 'Schedule ▾')) + '</button></div></div>';
+				/* space #11: compact info + right-aligned controls on one balanced row; edit icon stays compact */
+				return '<div class="zora-gc-card"><div class="zora-gc-info"><div class="zora-gc-title-wrap">' +
+					(hasCurfew ? '<span class="zora-gc-block-dot" aria-hidden="true"></span>' : '') +
+					'<span class="zora-gc-name">' + esc(stripEmoji(g.name) || g.name || (en ? 'Unnamed Group' : '未命名分组')) + '</span></div>' +
+					'<div class="zora-gc-sub" title="' + esc(subTitle) + '">' + subPrefix +
+					(blockStateTxt ? '<span class="zora-gc-block-state"> · ' + esc(blockStateTxt) + '</span>' : '') + schedNote + '</div></div>' +
+					'<div class="zora-gc-controls">' + controls + editBtn + '</div></div>';
 			}).join('') + '</div>';
 		});
 		if (!patched) return;
 
 		var findGrp = function(gid) { return groups.find(function(x) { return String(x.id) === String(gid); }); };
-		box.querySelectorAll('[data-gc-curfew]').forEach(function(btn) {
-			btn.addEventListener('click', function() {
-				var gid = btn.getAttribute('data-gc-curfew'), minsStr = btn.getAttribute('data-gc-mins') || '0';
-				var grp = findGrp(gid) || {};
-				var grpName = stripEmoji(grp.name) || grp.name || L('当前分组', 'this group');
-				var devCnt = Array.isArray(grp.macs) ? grp.macs.length : 0;
-				var runCurfew = function() {
-					btn.disabled = true;
-					zrpc.callCurfew(gid, minsStr).then(function(res) {
-						toast(en ? ('Group permanently blocked (' + ((res && res.blocked) || 0) + ' devices)') : ('已对分组永久断网 (' + ((res && res.blocked) || 0) + ' 台)'), 'warn');
-						return self.ov.fetchAllDashboardData(true);
-					}).then(function() { self.ov.updateAllWidgets(true); btn.disabled = false; })
-					.catch(function(err) { btn.disabled = false; toast((en ? 'Block failed: ' : '断网执行失败: ') + ((err && err.message) || ''), 'danger'); });
-				};
-				if (String(minsStr) === '0') {
-					confirmDestructive({
-						title: L('确认永久断网', 'Confirm Permanent Block'),
-						message: L('确认永久断开「' + grpName + '」组内 ' + devCnt + ' 台设备的外网吗？需要手动解除才会恢复。', 'Permanently disconnect WAN internet for ' + devCnt + ' device(s) in "' + grpName + '"? You must release manually to restore.'),
-						confirmText: L('永久断网', 'Block Forever')
-					}).then(function(ok) { if (ok) runCurfew(); });
-				} else {
-					runCurfew();
-				}
-			});
-		});
 		box.querySelectorAll('[data-gc-release]').forEach(function(btn) {
 			btn.addEventListener('click', function() {
 				var grp = findGrp(btn.getAttribute('data-gc-release')); if (!grp) return;
@@ -3439,10 +3629,10 @@ return baseclass.extend({
 		var renderMenu = function(isLoading) {
 			var savedScroll = menu.scrollTop || 0, profiles = Array.isArray(self._schedProfiles) ? self._schedProfiles : [];
 			var curIds = Array.isArray(groupObj.schedules) ? groupObj.schedules.map(Number).filter(function(n) { return isFinite(n) && n > 0; }) : [];
-			if (isLoading) { menu.innerHTML = '<div class="zora-gc-sched-empty">' + esc(L('正在加载定时策略…', 'Loading schedules...')) + '</div>'; return; }
-			if (!profiles.length) { menu.innerHTML = '<div class="zora-gc-sched-empty">' + esc(L('暂无定时策略，请在「设置 → 防护 → 定时断网策略」中创建', 'No block schedules yet. Create one in Settings → Guard → Block Schedules')) + '</div>'; return; }
-
-			menu.innerHTML = profiles.map(function(r) {
+			var profilesHtml = '';
+			if (isLoading) profilesHtml = '<div class="zora-gc-sched-empty">' + esc(L('正在加载定时策略…', 'Loading schedules...')) + '</div>';
+			else if (!profiles.length) profilesHtml = '<div class="zora-gc-sched-empty">' + esc(L('暂无定时策略，请在「设置 → 防护 → 定时断网策略」中创建', 'No block schedules yet. Create one in Settings → Guard → Block Schedules')) + '</div>';
+			else profilesHtml = profiles.map(function(r) {
 				var rid = Number(r.id), checked = curIds.indexOf(rid) !== -1;
 				var metaTxt = formatSchedSummary(r, en);
 				var optName = stripEmoji(r.name) || metaTxt;
@@ -3454,7 +3644,33 @@ return baseclass.extend({
 				return '<label class="zora-gc-sched-opt' + (checked ? ' is-checked' : '') + '" title="' + esc(optTip) + '"><input type="checkbox" value="' + esc(String(rid)) + '"' + (checked ? ' checked' : '') + '>' +
 					'<span class="zora-gc-sched-opt-main"><span class="zora-gc-sched-opt-name">' + esc(optName) + '</span><span class="zora-gc-sched-opt-meta mono">' + esc(metaTxt) + '</span></span>' + statusHtml + '</label>';
 			}).join('');
+			var hasDevs = Array.isArray(groupObj.macs) && groupObj.macs.length > 0;
+			var permTitle = hasDevs
+				? L('永久断开该组所有终端外网，不会到期自动恢复（需手动解除）', 'Permanently block WAN internet for all devices in this group (manual release required)')
+				: L('分组内暂无终端', 'No devices in group');
+			var customHtml = '<button type="button" class="zora-gc-sched-opt zora-gc-sched-custom" data-gc-custom-sched="1" title="' + esc(L('前往 设置 → 防护 → 定时断网策略 创建自定义策略', 'Create a custom schedule in Settings → Guard → Block Schedules')) + '">' +
+				'<span class="zora-gc-sched-opt-main"><span class="zora-gc-sched-opt-name">' + esc(L('+ 自定义策略…', '+ Custom Schedule…')) + '</span></span>' +
+				'</button>';
+			var permHtml = '<div class="zora-gc-sched-divider" aria-hidden="true"></div>' +
+				'<button type="button" class="zora-gc-sched-opt zora-gc-sched-perm zora-gc-perm-btn is-danger-txt" data-gc-curfew="' + esc(gidStr) + '" data-gc-mins="0" data-gc-perm-forever="1" title="' + esc(permTitle) + '"' + (!hasDevs ? ' disabled' : '') + '>' +
+					'<span class="zora-gc-sched-opt-main"><span class="zora-gc-sched-opt-name">' + esc(L('永久断网', 'Block Forever')) + '</span><span class="zora-gc-sched-opt-meta mono">' + esc(L('需手动解除', 'Manual release required')) + '</span></span>' +
+				'</button>';
+			menu.innerHTML = profilesHtml + customHtml + permHtml;
 			if (savedScroll > 0) menu.scrollTop = savedScroll;
+
+			var customBtn = menu.querySelector('[data-gc-custom-sched="1"]');
+			if (customBtn) customBtn.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				self.closeGroupSchedMenu();
+				if (self.ov && typeof self.ov.switchSurface === 'function') self.ov.switchSurface('settings', false, 'guard');
+			});
+			var permBtn = menu.querySelector('[data-gc-perm-forever]');
+			if (permBtn) permBtn.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				var gid = permBtn.getAttribute('data-gc-curfew') || gidStr, mins = permBtn.getAttribute('data-gc-mins') || '0';
+				self.closeGroupSchedMenu();
+				self.runGroupCurfew(permBtn, gid, mins);
+			});
 
 			menu.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
 				cb.addEventListener('change', function() {

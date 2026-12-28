@@ -5,7 +5,7 @@
 //! `app_ips.json`, `zora-devapps.json`, `zora-app-dests.json`) is stream-parsed
 //! via typed structs / `DeserializeSeed` visitors with zero full-file DOMs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::BufReader;
@@ -1005,6 +1005,23 @@ struct NormalizedSchedule {
     days: Vec<u8>,
 }
 
+fn valid_ymd(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    if !b.iter().enumerate().all(|(i, &c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return None;
+    }
+    let m: u8 = s[5..7].parse().ok()?;
+    let d: u8 = s[8..10].parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some(s.to_string())
+}
+
 fn parse_hm(raw: &str) -> Option<(u32, String)> {
     let s = raw.trim();
     let (hh, mm) = s.split_once(':')?;
@@ -1377,10 +1394,32 @@ impl ZoraDispatcher {
     /// M2 Read-Only RPC: `appstats`
     pub(crate) fn rpc_appstats(&self, params: &Value) -> Value {
         let range_raw = param_str(params, "range", "today");
-        let range = match range_raw.as_str() {
-            "yesterday" => "yesterday",
-            "week" => "week",
-            _ => "today",
+        let start_raw = param_str(params, "start", "");
+        let end_raw = param_str(params, "end", "");
+        let start_t = start_raw.trim();
+        let end_t = end_raw.trim();
+        let start_ok = valid_ymd(start_t);
+        let end_ok = valid_ymd(end_t);
+        let has_bad_bound = (!start_t.is_empty() && start_ok.is_none())
+            || (!end_t.is_empty() && end_ok.is_none());
+        let custom_range: Option<(String, String)> = if has_bad_bound {
+            None
+        } else {
+            match (start_ok, end_ok) {
+                (Some(a), Some(b)) => Some(if a <= b { (a, b) } else { (b, a) }),
+                (Some(a), None) => Some((a.clone(), a)),
+                (None, Some(b)) => Some((b.clone(), b)),
+                (None, None) => None,
+            }
+        };
+        let range = if custom_range.is_some() {
+            "custom"
+        } else {
+            match range_raw.as_str() {
+                "yesterday" => "yesterday",
+                "week" | "7d" => "week",
+                _ => "today",
+            }
         };
         let now = now_unix_secs() as i64;
         let today = format_local_day(now);
@@ -1388,6 +1427,22 @@ impl ZoraDispatcher {
 
         let st: AppStatsDoc =
             read_json_typed(&self.state_path("appstats.json")).unwrap_or_default();
+
+        let mut avail_set: BTreeSet<String> = BTreeSet::new();
+        if let Some(ref hist) = st.hist {
+            for dk in hist.keys() {
+                if let Some(valid) = valid_ymd(dk) {
+                    avail_set.insert(valid);
+                }
+            }
+        }
+        if let Some(valid) = valid_ymd(&st.day) {
+            avail_set.insert(valid);
+        }
+        if let Some(valid) = valid_ymd(&today) {
+            avail_set.insert(valid);
+        }
+        let avail_days: Vec<String> = avail_set.into_iter().collect();
 
         let mut apps: HashMap<String, u64> = HashMap::new();
         let mut apps_up: HashMap<String, u64> = HashMap::new();
@@ -1509,6 +1564,50 @@ impl ZoraDispatcher {
         };
 
         match range {
+            "custom" => {
+                if let Some((ref cs, ref ce)) = custom_range {
+                    let folded_current =
+                        !st.day.is_empty() && st.day.as_str() >= cs.as_str() && st.day.as_str() <= ce.as_str();
+                    if folded_current {
+                        fold_current(
+                            &mut apps,
+                            &mut apps_up,
+                            &mut apps_dn,
+                            &mut apps_4w,
+                            &mut low,
+                            &mut dev,
+                            &mut dev_up,
+                            &mut dev_dn,
+                            &mut dev_4w,
+                        );
+                    }
+                    if let Some(ref hist) = st.hist {
+                        for (dk, hb) in hist {
+                            if dk.as_str() < cs.as_str()
+                                || dk.as_str() > ce.as_str()
+                                || dk == &today
+                                || (folded_current && dk == &st.day)
+                            {
+                                continue;
+                            }
+                            if let Some(ref b) = hb.0 {
+                                fold_hist_bucket(
+                                    b,
+                                    &mut apps,
+                                    &mut apps_up,
+                                    &mut apps_dn,
+                                    &mut apps_4w,
+                                    &mut low,
+                                    &mut dev,
+                                    &mut dev_up,
+                                    &mut dev_dn,
+                                    &mut dev_4w,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             "week" => {
                 if !st.day.is_empty() {
                     fold_current(
@@ -1800,11 +1899,12 @@ impl ZoraDispatcher {
         host_rows.truncate(MAX_HOSTS_CAP);
         let hosts_out: Vec<Value> = host_rows.into_iter().map(|(_, _, v)| v).collect();
 
-        json!({
+        let mut out = json!({
             "success": true,
             "running": true,
             "day": today,
             "range": range,
+            "avail_days": avail_days,
             "apps": apps_out,
             "dev": dev_out,
             "per_app": Value::Object(per_app_obj),
@@ -1814,7 +1914,14 @@ impl ZoraDispatcher {
             "hosts": hosts_out,
             "hosts_total": hosts_total,
             "hosts_truncated": hosts_truncated,
-        })
+        });
+        if range == "custom" {
+            if let Some((ref cs, ref ce)) = custom_range {
+                out["start"] = json!(cs);
+                out["end"] = json!(ce);
+            }
+        }
+        out
     }
 
     /// M2 Read-Only RPC: `appendpoints`
@@ -3102,6 +3209,94 @@ mod tests {
 
         let r_week = disp.rpc_appstats(&json!({"range": "week"}));
         assert_eq!(r_week["apps"][0]["bytes"], 10000);
+
+        let r_7d = disp.rpc_appstats(&json!({"range": "7d"}));
+        assert_eq!(r_7d["range"], "week");
+        assert_eq!(r_7d["apps"][0]["bytes"], 10000);
+
+        // avail_days sorted ascending, unique, includes hist + st.day + today
+        let avail: Vec<&str> = r_today["avail_days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(avail, vec![yday.as_str(), today.as_str()]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn test_rpc_appstats_custom_range_and_validation() {
+        let (root, state, tmp) = temp_dirs("appstats-custom");
+        let now = now_unix_secs() as i64;
+        let today = format_local_day(now);
+        let d1 = format_local_day(now - 3 * 86_400);
+        let d2 = format_local_day(now - 2 * 86_400);
+        let d3 = format_local_day(now - 86_400);
+
+        let appstats = format!(
+            r#"{{
+                "day": "{today}",
+                "apps": {{"YouTube": 100}},
+                "hist": {{
+                    "{today}": {{"apps": {{"YouTube": 999}}}},
+                    "{d3}": {{"apps": {{"YouTube": 300}}}},
+                    "{d2}": {{"apps": {{"YouTube": 200}}}},
+                    "{d1}": {{"apps": {{"YouTube": 1000}}}},
+                    "bad-key": {{"apps": {{"YouTube": 5000}}}}
+                }}
+            }}"#
+        );
+        fs::write(state.join("appstats.json"), appstats).unwrap();
+        let disp = make_dispatcher(&state, &tmp).await;
+
+        // Single-day custom range (only start supplied)
+        let r_single = disp.rpc_appstats(&json!({"range": "custom", "start": d2}));
+        assert_eq!(r_single["range"], "custom");
+        assert_eq!(r_single["start"], d2);
+        assert_eq!(r_single["end"], d2);
+        assert_eq!(r_single["apps"][0]["bytes"], 200);
+
+        // Single-day custom range (only end supplied, without range="custom")
+        let r_end_only = disp.rpc_appstats(&json!({"end": d3}));
+        assert_eq!(r_end_only["range"], "custom");
+        assert_eq!(r_end_only["start"], d3);
+        assert_eq!(r_end_only["end"], d3);
+        assert_eq!(r_end_only["apps"][0]["bytes"], 300);
+
+        // Reversed multi-day range swaps start/end and avoids double-counting today
+        let r_swap = disp.rpc_appstats(&json!({"range": "custom", "start": today, "end": d2}));
+        assert_eq!(r_swap["range"], "custom");
+        assert_eq!(r_swap["start"], d2);
+        assert_eq!(r_swap["end"], today);
+        // d2 (200) + d3 (300) + st.day/today (100), NOT hist[today] (999)
+        assert_eq!(r_swap["apps"][0]["bytes"], 600);
+
+        // Invalid dates fall back cleanly to today
+        for bad in [
+            json!({"range": "custom", "start": "2026-13-01", "end": "2026-12-01"}),
+            json!({"range": "custom", "start": "2026-01-32"}),
+            json!({"range": "custom", "start": "2026/01/01"}),
+            json!({"range": "custom", "start": "2026-00-10"}),
+            json!({"range": "custom", "start": "2026-01-00"}),
+            json!({"range": "custom"}),
+        ] {
+            let r = disp.rpc_appstats(&bad);
+            assert_eq!(r["range"], "today", "bad={bad} should fall back to today");
+            assert!(r.get("start").is_none());
+            assert!(r.get("end").is_none());
+            assert_eq!(r["apps"][0]["bytes"], 100);
+        }
+
+        // avail_days sorted ascending and omits invalid hist keys
+        let avail: Vec<&str> = r_swap["avail_days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(avail, vec![d1.as_str(), d2.as_str(), d3.as_str(), today.as_str()]);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -73,12 +73,24 @@ function networkBadges(names,zones){
   }));
  });
 }
-var trafficRPC=rpc.declare({object:'pulse',method:'history',params:['device'],expect:{'':{}},reject:true});
-// Restore preferences once; active tabs keep independent interface selections.
+var trafficRPC=rpc.declare({object:'pulse',method:'history',params:['device','traffic_window_ms','compact_vitals']});
+var legacyHistory=false;
+function loadHistory(device) {
+ // 旧版采样服务拒绝未知参数 (UBUS_STATUS_INVALID_ARGUMENT), 本页后续轮询沿用旧请求.
+ var request = legacyHistory ? trafficRPC(device) : trafficRPC(device, TRAFFIC_WINDOW_MS, true).then(function(result) {
+  if (result !== 2) return result;
+  legacyHistory = true;
+  return trafficRPC(device);
+ });
+ return request.then(function(result) {
+  return result && typeof result === 'object' ? result : null;
+ });
+}
+// 只在初始化时读取偏好, 各个标签页独立保持接口选择.
 function loadTraffic(data,choice){
  var names=visibleDeviceNames(data[0]);
  var device=names.includes(choice)?choice:defaultDevice(names,data[1]);
- return Promise.all([L.resolveDefault(trafficRPC(device),null),loadDocker(),loadZones()]).then(function(results){return data.slice(0,10).concat(results);});
+ return Promise.all([L.resolveDefault(loadHistory(device),null),loadDocker(),loadZones()]).then(function(results){return data.slice(0,10).concat(results);});
 }
 // Generated from Makefile; generate-version.sh refreshes this on build/deploy.
 var VERSION='1.0.2'; // @pulse-version
@@ -461,8 +473,8 @@ return view.extend({
  updateDocker(d[11]);
  latest=d;syncSelection(d[0],d[1]);var devices=d[0],ifs=d[1],info=d[2],dev=devices[selected],now=Date.now();
  var traffic=d[10],flowNow=traffic&&traffic.now||now;
- flow=traffic&&traffic.device===selected&&Array.isArray(traffic.samples)?traffic.samples.filter(function(s){return s.t>=flowNow-TRAFFIC_WINDOW_MS;}):[];
  var rawFlow=traffic&&traffic.device===selected&&Array.isArray(traffic.samples)?traffic.samples:[];
+ flow=rawFlow.filter(function(s){return s.t>=flowNow-TRAFFIC_WINDOW_MS;});
  var live=rawFlow.length&&flowNow-rawFlow[rawFlow.length-1].t<=10000?rawFlow[rawFlow.length-1]:{};
  history=traffic&&Array.isArray(traffic.vitals)?traffic.vitals.filter(function(s){return s.t>=flowNow-WINDOW_MS;}):[];
  var sample=history.length&&flowNow-history[history.length-1].t<=10000?history[history.length-1]:{};

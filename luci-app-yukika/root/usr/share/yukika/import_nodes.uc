@@ -289,6 +289,7 @@ function fetch_sub_content(url, insecure) {
 	let argv = [
 		'/usr/bin/curl', '-4', '-fsSL',
 		'--proto', '=http,https',
+		// Standard URI-subscription compatibility UA (required by adaptive subscription endpoints)
 		'-A', 'v2rayN/6.45',
 		'--connect-timeout', '8',
 		'--max-time', '25',
@@ -435,7 +436,7 @@ if (action == 'import_sub') {
 		}
 
 		if (length(parsed_nodes) == 0) {
-			push(logs, sub_name + ': 未解析到任何 vless/hy2/trojan 节点（若为 EdgeTunnel 请确认地址返回的是通用/Base64订阅而非仅 Clash YAML）');
+			push(logs, sub_name + ': 未解析到任何 vless/hy2/trojan 节点（请确认订阅地址返回的是通用节点链接或 Base64 文本格式）');
 			continue;
 		}
 
@@ -582,6 +583,7 @@ if (action == 'delete_nodes') {
 		if (length(ref) > 0 && del_map[ref]) {
 			cursor.set('yukika', sr['.name'], 'node', '_proxy');
 			cursor.delete('yukika', sr['.name'], 'node_remarks');
+			cursor.delete('yukika', sr['.name'], 'node_endpoint');
 			shunt_reset++;
 		}
 	});

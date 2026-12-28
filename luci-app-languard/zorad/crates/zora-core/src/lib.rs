@@ -326,7 +326,7 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         ),
         // M2 AppID (5)
         MethodSpec::new("applist", vec![]),
-        MethodSpec::new("appstats", vec![s("range")]),
+        MethodSpec::new("appstats", vec![s("range"), s("start"), s("end")]),
         MethodSpec::new("appendpoints", vec![s("app"), s("ip"), s("mac")]),
         MethodSpec::new("devapps", vec![s("ip"), s("mac"), s("range")]),
         MethodSpec::new("siglist", vec![s("name")]),
@@ -449,7 +449,7 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         MethodSpec::new("proxyselect", vec![s("group"), s("node")]),
         MethodSpec::new("proxybudgetset", vec![s("payload")]),
         MethodSpec::new("proxyledgerprune", vec![s("mode")]),
-        MethodSpec::new("autodirectact", vec![s("action"), s("target")]),
+        MethodSpec::new("autodirectact", vec![s("action"), s("target"), s("group")]),
         MethodSpec::new("wgadd", vec![s("name")]),
         MethodSpec::new("wgdel", vec![s("pubkey")]),
         MethodSpec::new("wgpeerips", vec![s("pubkey"), s("allowed_ips")]),

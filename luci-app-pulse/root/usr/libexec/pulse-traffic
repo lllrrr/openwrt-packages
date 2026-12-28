@@ -7,35 +7,58 @@ import { init, timer, run } from 'uloop';
 const PERIOD = 1000;
 const VITAL_PERIOD = 2000;
 const WINDOW = 300000;
+const TRAFFIC_LIMIT = WINDOW / PERIOD + 1;
+const VITAL_LIMIT = WINDOW / VITAL_PERIOD + 1;
 let histories = {}, previous = {}, last_clock = null;
 function monotime() { return +split(readfile('/proc/uptime') || '0', ' ')[0] * 1000; }
 let vitals = [], cpu_previous = null, sensor = null, sensor_scan = null;
+function pruneHistory(samples, mono, limit) {
+ // 采样按单调时间追加, 只需从头部移除过期或超出容量的部分.
+ let size = length(samples), expired = max(0, size - limit);
+ while (expired < size && mono - samples[expired].mono > WINDOW) expired++;
+ if (expired) splice(samples, 0, expired);
+}
 function numberfile(path) {
  let value = readfile(path);
  return value != null && match(trim(value), /^-?[0-9]+$/) ? +trim(value) : null;
 }
-function temperature(mono) {
- if (sensor_scan == null || mono - sensor_scan >= 30000) {
-  let candidates = [];
-  for (let path in (glob('/sys/class/thermal/thermal_zone*/temp') || [])) {
-   push(candidates, { id:path, label:trim(readfile(replace(path, /temp$/, 'type')) || '') });
-  }
-  for (let path in (glob('/sys/class/hwmon/hwmon*/temp*_input') || [])) {
-   let name = trim(readfile(replace(path, /temp[0-9]+_input$/, 'name')) || '');
-   let label = trim(readfile(replace(path, /_input$/, '_label')) || '');
-   push(candidates, { id:path, label:name+' '+label });
-  }
-  sensor = null;
-  for (let candidate in candidates) {
-   let value = numberfile(candidate.id);
-   if (value == null || value < -40000 || value > 150000) continue;
-   candidate.rank = match(candidate.label, /cpu|package|coretemp|k10temp|k8temp|tctl|tdie/i) ? 0 : match(candidate.label, /soc|tsens/i) ? 1 : 2;
-   if (!sensor || candidate.rank < sensor.rank || (candidate.rank == sensor.rank && candidate.id < sensor.id)) sensor = candidate;
-  }
-  sensor_scan = mono;
+function temperatureRank(name) {
+ // 只接受明确的处理器或 SoC 来源, 避免把网卡和磁盘的温度当成系统温度.
+ if (match(name, /^(coretemp|k10temp|k8temp|x86_pkg_temp|tctl|tdie|package id [0-9]+)$/i)) return 0;
+ if (match(name, /^cpu[0-9]*([_-](big|little))?([ _-]?(thermal|temp|temperature|package|die))?$/i)) return 0;
+ if (match(name, /^soc[0-9]*([ _-]?(thermal|temp|temperature))?$/i)) return 1;
+ return null;
+}
+function readSensor(path) {
+ let rank;
+ if (match(path, /\/temp$/)) {
+  rank = temperatureRank(trim(readfile(replace(path, /temp$/, 'type')) || ''));
+ } else {
+  let name = trim(readfile(replace(path, /temp[0-9]+_input$/, 'name')) || '');
+  rank = temperatureRank(name) ?? temperatureRank(trim(readfile(replace(path, /_input$/, '_label')) || ''));
  }
- let value = sensor ? numberfile(sensor.id) : null;
- return value != null && value >= -40000 && value <= 150000 ? value / 1000.0 : null;
+ if (rank == null) return null;
+ let value = numberfile(path);
+ if (value == null || value < -40000 || value > 150000) return null;
+ return { id:path, rank, value:value / 1000.0 };
+}
+function temperature(mono) {
+ if (sensor_scan != null && mono - sensor_scan < 30000) {
+  if (!sensor) return null;
+  // 设备重新注册后可能复用 hwmon 编号, 缓存的路径也要核对来源.
+  sensor = readSensor(sensor.id);
+  if (sensor) return sensor.value;
+ }
+ let paths = [ ...(glob('/sys/class/thermal/thermal_zone*/temp') || []),
+               ...(glob('/sys/class/hwmon/hwmon*/temp*_input') || []) ];
+ sensor = null;
+ for (let path in paths) {
+  let candidate = readSensor(path);
+  if (!candidate) continue;
+  if (!sensor || candidate.rank < sensor.rank || (candidate.rank == sensor.rank && candidate.id < sensor.id)) sensor = candidate;
+ }
+ sensor_scan = mono;
+ return sensor ? sensor.value : null;
 }
 function collectVitals(mono, stamp) {
  let sample = { t:stamp, mono, cpu:null, mem:null, connections:numberfile('/proc/sys/net/netfilter/nf_conntrack_count'),
@@ -72,24 +95,21 @@ function collectVitals(mono, stamp) {
  if (length(vitals) && vitals[-1].temperatureSource != sample.temperatureSource)
   for (let old in vitals) old.temperature = null;
  push(vitals, sample);
- vitals = filter(vitals, s => mono-s.mono<=WINDOW);
- while (length(vitals)>151) shift(vitals);
 }
 function collect() {
  let mono = monotime(), stamp = time() * 1000;
  let raw = readfile('/proc/net/dev');
 
- // A wall-clock correction must not mix timestamps from two time bases.
+ // 系统时钟大幅校正后, 新旧时间轴上的样本不能混用.
  let clock_delta = (stamp - mono) - (last_clock ?? (stamp - mono));
  if (clock_delta > 10000 || clock_delta < -10000) {
   histories = {}; previous = {}; vitals = []; cpu_previous = null;
  }
  last_clock = stamp - mono;
  if (!length(vitals) || mono-vitals[-1].mono>=VITAL_PERIOD) collectVitals(mono, stamp);
- vitals = filter(vitals, s => mono-s.mono<=WINDOW);
- if (raw == null) return;
+ pruneHistory(vitals, mono, VITAL_LIMIT);
  let current = {};
- for (let line in split(raw, '\n')) {
+ for (let line in split(raw || '', '\n')) {
   let parts = split(line, ':');
   if (length(parts) != 2) continue;
   let name = trim(parts[0]), fields = split(trim(parts[1]), /\s+/);
@@ -102,28 +122,47 @@ function collect() {
    if (rx >= old.rx) sample.down = (rx - old.rx) / dt;
   }
   current[name] = { rx, tx, mono };
-  let history = histories[name] || [];
-  push(history, sample);
-  histories[name] = filter(history, s => mono - s.mono <= WINDOW);
-  while (length(histories[name]) > 301) shift(histories[name]);
+  if (!histories[name]) histories[name] = [];
+  push(histories[name], sample);
  }
- previous = current;
+ // 读取失败时保留上次计数器, 但已消失的接口仍要按时释放历史记录.
+ if (raw != null) previous = current;
  for (let name in keys(histories)) {
-  histories[name] = filter(histories[name], s => mono - s.mono <= WINDOW);
+  pruneHistory(histories[name], mono, TRAFFIC_LIMIT);
   if (!length(histories[name])) delete histories[name];
  }
+}
+function history(args) {
+ let now = time() * 1000, window = args.traffic_window_ms;
+ let since = window > 0 ? now - min(window, WINDOW) : null;
+ let samples = [];
+ for (let s in (histories[args.device] || [])) {
+  if (since != null && s.t < since) continue;
+  push(samples, { t:s.t, up:s.up, down:s.down, interval:s.interval });
+ }
+ // 小卡片的曲线只用四项读数, 明细仅用于当前值. 默认仍向旧客户端返回完整历史.
+ let latest = vitals[-1], metrics = [];
+ for (let s in vitals) {
+  let point = { t:s.t, cpu:s.cpu, mem:s.mem, connections:s.connections, temperature:s.temperature };
+  if (!args.compact_vitals || s === latest) {
+   point.cpuParts = s.cpuParts;
+   point.connectionMax = s.connectionMax;
+   point.temperatureSource = s.temperatureSource;
+   point.memoryTotal = s.memoryTotal;
+   point.memoryParts = s.memoryParts;
+  }
+  push(metrics, point);
+ }
+ return { device:args.device, now, interval:PERIOD, vitals:metrics, samples };
 }
 init();
 let bus = connect();
 if (!bus) die('Cannot connect to ubus\n');
 let object = bus.publish('pulse', {
  history: {
-  args: { device: '', ubus_rpc_session: '' },
+  args: { device: '', traffic_window_ms: 0, compact_vitals: false, ubus_rpc_session: '' },
   call: function(request) {
-   let name = request.args.device;
-   request.reply({ device: name, now: time() * 1000, interval: PERIOD,
-    vitals: map(vitals, s => ({ t:s.t, cpu:s.cpu, cpuParts:s.cpuParts, mem:s.mem, connections:s.connections, connectionMax:s.connectionMax, temperature:s.temperature, temperatureSource:s.temperatureSource, memoryTotal:s.memoryTotal, memoryParts:s.memoryParts })),
-    samples: map(histories[name] || [], s => ({ t:s.t, up:s.up, down:s.down, interval:s.interval })) });
+   request.reply(history(request.args));
   }
  }
 });

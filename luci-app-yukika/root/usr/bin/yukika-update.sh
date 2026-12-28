@@ -266,7 +266,7 @@ log "All rules updated successfully."
 if [ "$NO_RELOAD" -eq 0 ]; then
 	if pgrep -f '/usr/bin/sing-box run -c /var/etc/yukika/config.json' >/dev/null 2>&1; then
 		log "Reloading Yukika service to apply updated rules..."
-		/etc/init.d/yukika restart >/dev/null 2>&1 || true
+		YUKIKA_KEEP_DNSMASQ=1 /etc/init.d/yukika restart >/dev/null 2>&1 || true
 	fi
 fi
 
