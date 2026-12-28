@@ -777,7 +777,7 @@ end)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
 with_tmpdir(function(dir)
-	check("zora.version returns 4.1.0", verm == "4.1.0")
+	check("zora.version returns 4.1.1", verm == "4.1.1")
 	check("compare_semver equal without/with v",
 		sysm.compare_semver("3.1.0", "3.1.0") == 0 and sysm.compare_semver("v3.1.0", "3.1.0") == 0 and sysm.compare_semver("3.1.0", "v3.1.0") == 0)
 	check("compare_semver less/greater across minor/patch/multi-digit",
@@ -787,14 +787,14 @@ with_tmpdir(function(dir)
 	local ver_f, st_f, chk_f = dir .. "/version", dir .. "/update-status.json", dir .. "/update-check.json"
 	local base_sdeps = { read_all = read_all, load_json_map = jsonm.load, save_json_map = jsonm.save }
 	sysm.setup({ version_file = ver_f, update_status_file = st_f, update_check_cache = chk_f, deps = base_sdeps })
-	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "4.1.0")
+	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "4.1.1")
 	write_all(ver_f, "  3.2.1 \n")
 	check("current_version reads and trims version file", sysm.current_version() == "3.2.1")
 	write_all(ver_f, "   \n")
-	check("current_version falls back to 4.1.0 when version file is blank", sysm.current_version() == "4.1.0")
+	check("current_version falls back to 4.1.1 when version file is blank", sysm.current_version() == "4.1.1")
 	local ust = sysm.updatestatus()
 	check("updatestatus returns idle + current when status file absent",
-		ust and ust.success == true and ust.state == "idle" and ust.current == "4.1.0")
+		ust and ust.success == true and ust.state == "idle" and ust.current == "4.1.1")
 	check("updateapply rejects shell injection version tags",
 		sysm.updateapply("3.2.0; rm -rf /").success == false and sysm.updateapply("$(id)").success == false)
 
@@ -815,7 +815,7 @@ with_tmpdir(function(dir)
 	local u1, u2, u3, u4
 	with_exec(function() return 0 end, function()
 		m_red = "302 https://github.com/rheatin/zora/releases/tag/v9.9.9\n"; u1 = sysm.updatecheck(true)
-		m_red = "302 https://github.com/rheatin/zora/releases/tag/v4.1.0\n"; u2 = sysm.updatecheck(true)
+		m_red = "302 https://github.com/rheatin/zora/releases/tag/v4.1.1\n"; u2 = sysm.updatecheck(true)
 		m_red = "302 https://github.com/rheatin/zora/releases\n"; u3 = sysm.updatecheck(true)
 		m_red = "000 \n"; u4 = sysm.updatecheck(true)
 	end)
@@ -824,7 +824,7 @@ with_tmpdir(function(dir)
 		and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v9.9.9"
 		and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz"
 		and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz.sha256")
-	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "4.1.0")
+	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "4.1.1")
 	check("updatecheck 403 redirect to /releases reports no_release", u3 and u3.status == "no_release" and u3.has_update == false)
 	check("updatecheck 403 with unreachable redirect reports offline HTTP 403", u4 and u4.status == "offline" and u4.error == "HTTP 403")
 
@@ -1165,8 +1165,8 @@ with_tmpdir(function(dir)
 		check("IDX.is_learnable_app_ip accepts routable public IPv4 addresses", ok_pub)
 		local ok_rej = IDX_t.is_learnable_app_ip(nil) == false
 		for _, ip in ipairs({ "", "2001:db8::1", "1.2.3.256", "0.0.0.0", "127.0.0.1", "10.0.0.1", "192.168.1.50",
-			"172.16.0.1", "172.31.255.254", "169.254.1.1", "100.64.1.0", "100.127.255.1", "198.18.0.1", "198.19.255.1",
-			"224.1.0.1", "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "223.5.5.5",
+			"172.16.0.1", "172.31.255.254", "169.254.1.1", "100.64.1.1", "100.127.255.1", "198.18.0.1", "198.19.255.1",
+			"224.1.1.1", "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "223.5.5.5",
 			"223.6.6.6", "119.29.29.29", "114.114.114.114", "180.76.76.76" }) do
 			if IDX_t.is_learnable_app_ip(ip) ~= false then ok_rej = false end
 		end
@@ -5555,7 +5555,7 @@ do
 	local mock_ip_out = table.concat({
 		"2: br-lan    inet 192.168.1.1/24 brd 192.168.1.255 scope global br-lan",
 		"5: wg0    inet 10.66.0.1/24 scope global wg0",
-		"6: tailscale0    inet 100.64.1.0/32 scope global tailscale0",
+		"6: tailscale0    inet 100.64.1.1/32 scope global tailscale0",
 		"7: zt0abc123    inet 10.147.20.1/24 brd 10.147.20.255 scope global zt0abc123",
 	}, "\n") .. "\n"
 	tunnelsm.setup({
@@ -5584,7 +5584,7 @@ do
 	local m_wg_self = tunnelsm.match_ingress("10.66.0.1", now_t)
 	local m_wg_anon = tunnelsm.match_ingress("10.66.0.99", now_t)
 	local m_ts = tunnelsm.match_ingress("100.64.0.9", now_t)
-	local m_ts_self = tunnelsm.match_ingress("100.64.1.0", now_t)
+	local m_ts_self = tunnelsm.match_ingress("100.64.1.1", now_t)
 	local m_zt = tunnelsm.match_ingress("10.147.20.5", now_t)
 	local m_lan = tunnelsm.match_ingress("192.168.1.50", now_t)
 	local m_pub = tunnelsm.match_ingress("8.8.8.8", now_t)
@@ -5596,7 +5596,7 @@ do
 		and m_wg_self == nil
 		and m_wg_anon and m_wg_anon.ingress == "wg" and m_wg_anon.tag == "WG" and m_wg_anon.name == "" and m_wg_anon.self_ip == "10.66.0.1"
 		and m_wg_anon.is_local_endpoint == false
-		and m_ts and m_ts.ingress == "tailscale" and m_ts.tag == "TS" and m_ts.self_ip == "100.64.1.0" and m_ts.is_local_endpoint == false
+		and m_ts and m_ts.ingress == "tailscale" and m_ts.tag == "TS" and m_ts.self_ip == "100.64.1.1" and m_ts.is_local_endpoint == false
 		and m_ts_self == nil
 		and m_zt and m_zt.ingress == "zerotier" and m_zt.tag == "ZT" and m_zt.self_ip == "10.147.20.1" and m_zt.is_local_endpoint == false
 		and m_lan == nil and m_pub == nil)

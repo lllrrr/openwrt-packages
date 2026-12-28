@@ -199,6 +199,7 @@ var SVG_SPINNER = mkSvg(13, 'fill="none" stroke="currentColor" stroke-width="2.2
 var SVG_INACTIVE = mkSvg(26, 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"', '<circle cx="12" cy="12" r="9"/><line x1="8.5" y1="8.5" x2="15.5" y2="15.5"/>');
 var SVG_PLUS = mkSvg(12, 'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"', '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>');
 var SVG_PENCIL = mkSvg(12, S_STROKE, '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>');
+var SVG_TS_INSPECT = mkSvg(13, S_STROKE, '<circle cx="12" cy="12" r="7"/><path d="M12 8v8M8 12h8"/><path d="m17.6 17.6 2.9 2.9"/>');
 var SVG_SEARCH = mkSvg(13, 'fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"', '<circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/>');
 var SVG_CLEAR = mkSvg(11, 'fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"', '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>');
 var WP_ZB_ATTRS = 'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"';
@@ -1933,7 +1934,10 @@ return baseclass.extend({
 				: (pt.loss_cnt > 0 ? ((en ? 'Loss ×' : '丢包 ×') + pt.loss_cnt) : ((en ? 'Loss ' : '丢包 ') + fmtMsNum(pt.loss) + '%'));
 			parts.push('<span class="badge-pill is-xs is-danger tabular">' + esc(lossTxt) + '</span>');
 		}
-		if (pt.ts != null) parts.push('<button type="button" class="zora-ts-inspect-btn zora-wp-ts-btn" data-wp-ts-inspect="' + esc(String(pt.ts)) + '" aria-label="' + esc(en ? 'Inspect moment' : '透视此时刻') + '">' + esc(en ? 'Inspect moment →' : '透视此时刻 →') + '</button>');
+		if (pt.ts != null) {
+			var inspectLabel = en ? 'Inspect moment' : '透视此时刻';
+			parts.push('<button type="button" class="zora-ts-inspect-btn zora-wp-ts-btn" data-wp-ts-inspect="' + esc(String(pt.ts)) + '" title="' + esc(inspectLabel) + '" aria-label="' + esc(inspectLabel) + '">' + SVG_TS_INSPECT + '</button>');
+		}
 		return '<div class="zora-wp-legend">' + parts.join('') + '</div>';
 	},
 

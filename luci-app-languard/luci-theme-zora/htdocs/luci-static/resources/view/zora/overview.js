@@ -1366,7 +1366,7 @@ return view.extend({
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v4.1.0'),
+							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v4.1.1'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							orbUpdPill,
 							E('span', { 'class': 'zora-card-status', 'id': 'zora-orb-status-pill', 'style': 'color:var(--ok);' }, [E('span', { 'class': 'zora-status-dot' }), E('span', {}, T('common.healthy'))]),
@@ -2013,7 +2013,7 @@ return view.extend({
 		if (orb) { setAttrIf(orb, 'data-gw-state', gwState); setAttrIf(orb, 'data-orb-state', gwState); }
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(this.byId('zora-orb-title'), (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
-		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.1.0'));
+		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.1.1'));
 		if (updPill) {
 			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
 				if (updPill.hidden) updPill.hidden = false;

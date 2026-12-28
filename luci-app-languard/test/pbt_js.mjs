@@ -2238,14 +2238,18 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(liveSrc.includes('if (wasBrushing && Math.abs(curX - startX) >= 12)') && liveSrc.includes('if (!wasBrushing && Math.abs(curX - startX) < 6 && !touchLike)'), 'live_chart must separate drag-brush zoom from short desktop click and suppress touch taps');
 	assert.ok(/var clickPt = \(self\._plotState && self\._plotState\.pts && self\._hoverIdx != null\)/.test(liveSrc), 'live_chart must dispatch nearest sample timestamp');
 	assert.ok(liveSrc.includes("ev.pointerType === 'touch'") && liveSrc.includes("window.matchMedia('(pointer: coarse)').matches"), 'live_chart coarse/touch detection missing');
-	assert.ok(liveSrc.includes('data-lc-ts-inspect=') && liveSrc.includes('zora-ts-inspect-btn') && liveSrc.includes("'Inspect moment →'") && liveSrc.includes("'透视此时刻 →'"), 'Real-Time tooltip readout needs Inspect moment button');
+	assert.ok(liveSrc.includes('data-lc-ts-inspect=') && liveSrc.includes('zora-ts-inspect-btn') && liveSrc.includes('SVG_TS_INSPECT') && liveSrc.includes("title=\"' + esc(inspectLabel) + '\" aria-label=\"' + esc(inspectLabel) + '\""), 'Real-Time tooltip readout needs compact icon Inspect moment button with title + aria-label');
+	assert.ok(!liveSrc.includes("'Inspect moment →'") && !liveSrc.includes("'透视此时刻 →'"), 'Real-Time inspect button must use icon instead of long text label');
+	assert.ok(liveSrc.includes('var SVG_TS_INSPECT = mkSvg(13,') && liveSrc.includes('stroke="currentColor" stroke-width="2"') && liveSrc.includes('aria-hidden="true"'), 'Real-Time inspect icon must be 13px currentColor stroke-width 2 aria-hidden SVG');
 	assert.ok(liveSrc.includes('zora-lc-click-hint') && liveSrc.includes('Click any point to inspect') && liveSrc.includes('点击任意时刻可透视'), 'Real-Time desktop discoverability hint missing');
 	// Latency chart: touch tap shows readout + inspect button; desktop short click dispatches; scrubber jumps window.
 	assert.ok((widgetsSrc.match(/new CustomEvent\('zora:time-slice'/g) || []).length >= 2, 'widgets must dispatch from Latency chart + Inspect moment button');
 	assert.ok((widgetsSrc.match(/source: 'latency'/g) || []).length >= 2, 'widgets dispatch must mark source latency');
 	assert.ok(widgetsSrc.includes("ev.pointerType === 'touch'") && widgetsSrc.includes("window.matchMedia('(pointer: coarse)').matches"), 'Latency coarse/touch detection missing');
 	assert.ok(widgetsSrc.includes('var touchLike = coarsePointer || isCoarseTouchEvent(e);') && widgetsSrc.includes('if (!wasBrushing && !touchLike && self._wpChartPts'), 'Latency chart must suppress touch tap dispatch while keeping desktop click');
-	assert.ok(widgetsSrc.includes('data-wp-ts-inspect=') && widgetsSrc.includes('zora-ts-inspect-btn') && widgetsSrc.includes("'Inspect moment →'") && widgetsSrc.includes("'透视此时刻 →'"), 'Latency readout needs Inspect moment button');
+	assert.ok(widgetsSrc.includes('data-wp-ts-inspect=') && widgetsSrc.includes('zora-ts-inspect-btn') && widgetsSrc.includes('SVG_TS_INSPECT') && widgetsSrc.includes("title=\"' + esc(inspectLabel) + '\" aria-label=\"' + esc(inspectLabel) + '\""), 'Latency readout needs compact icon Inspect moment button with title + aria-label');
+	assert.ok(!widgetsSrc.includes("'Inspect moment →'") && !widgetsSrc.includes("'透视此时刻 →'"), 'Latency inspect button must use icon instead of long text label');
+	assert.ok(widgetsSrc.includes('var SVG_TS_INSPECT = mkSvg(13, S_STROKE,') && widgetsSrc.includes('stroke="currentColor" stroke-width="2"') && widgetsSrc.includes('aria-hidden="true"'), 'Latency inspect icon must be 13px currentColor stroke-width 2 aria-hidden SVG');
 	assert.ok(widgetsSrc.includes('zora-wp-click-hint') && widgetsSrc.includes('Click any point to inspect') && widgetsSrc.includes('点击任意时刻可透视'), 'Latency desktop discoverability hint missing');
 	assert.ok(widgetsSrc.includes('var calcClickSlice = function(ratio)') && widgetsSrc.includes('var target = wasDrag ? calcBrush(startX, curX) : calcClickSlice(Math.max(0, Math.min(1, curX / rect.width)));'), 'Latency scrubber short click must restore calcClickSlice window jump');
 	assert.ok(!widgetsSrc.includes('/* short click on scrubber -> inspect Time Slice drawer instead of zooming */'), 'Latency scrubber must not open Time Slice drawer');
@@ -2287,8 +2291,15 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(/\.zora-ts-section\s*\{[^}]*background:\s*var\(--surface-pure\)/.test(css), 'Time Slice section tokens missing');
 	assert.ok(/\.zora-ts-badge\.is-snapshot\s*\{[^}]*var\(--ok\)/.test(css) && /\.zora-ts-badge\.is-history\s*\{[^}]*var\(--warn\)/.test(css), 'snapshot/history badge tokens missing');
 	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-ts-section\s*\{/.test(css), 'Time Slice dark-theme styling missing');
-	assert.ok(/\.zora-ts-inspect-btn\s*\{[^}]*height:\s*32px[^}]*min-height:\s*32px[^}]*background:\s*var\(--accent-soft\)[^}]*color:\s*var\(--accent\)/.test(css), 'Inspect moment button must be >=32px tall with accent tint');
+	assert.ok(/\.zora-ts-inspect-btn\s*\{[^}]*width:\s*22px[^}]*height:\s*22px[^}]*min-width:\s*22px[^}]*min-height:\s*22px[^}]*padding:\s*0[^}]*border-radius:\s*999px[^}]*border:\s*1px solid color-mix\(in srgb, var\(--accent\) 45%[^}]*background:\s*rgba\(var\(--accent-rgb\),\s*0\.20\)[^}]*color:\s*var\(--accent-bright/.test(css), 'desktop Inspect icon button must be 22x22 circle with soft-accent fill + accent border/color');
+	assert.ok(/\.zora-ts-inspect-btn svg\s*\{[^}]*width:\s*13px[^}]*height:\s*13px/.test(css), 'Inspect icon SVG must be 13px');
+	assert.ok(/@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.zora-ts-inspect-btn\s*\{[^}]*width:\s*32px[^}]*height:\s*32px[^}]*min-width:\s*32px[^}]*min-height:\s*32px/.test(css), 'touch Inspect icon button must be 32x32 target');
+	assert.ok(/\.zora-ts-inspect-btn:hover\s*\{[^}]*box-shadow:/.test(css), 'Inspect icon button needs smooth hover glow');
 	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-ts-inspect-btn\s*\{/.test(css), 'Inspect moment button needs dark theme tint');
+	// Fixed single-line Real-Time detail bar: zero hover height shift, pinned badge/button, ellipsis text.
+	assert.ok(/\.zora-lc-detail\s*\{[^}]*height:\s*28px/.test(css) && /\.zora-lc-detail\s*\{[^}]*min-height:\s*28px/.test(css) && /\.zora-lc-detail\s*\{[^}]*max-height:\s*28px/.test(css) && /\.zora-lc-detail\s*\{[^}]*flex-wrap:\s*nowrap/.test(css) && /\.zora-lc-detail\s*\{[^}]*overflow:\s*hidden/.test(css) && /\.zora-lc-detail\s*\{[^}]*white-space:\s*nowrap/.test(css), 'Real-Time detail bar must be fixed 28px single-line height with nowrap/hidden overflow');
+	assert.ok(liveSrc.includes('zlc-d-text') && /\.zlc-d-text\s*\{[^}]*min-width:\s*0[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/.test(css), 'hover readout text span needs min-width 0 + ellipsis overflow');
+	assert.ok(/\.zora-lc-detail \.zlc-d-badge,\s*\.zora-lc-detail \.zora-ts-inspect-btn,\s*\.zora-lc-detail \.ztd-sep\s*\{[^}]*flex-shrink:\s*0/.test(css), 'badge + Inspect button must stay pinned/unclipped in detail bar');
 	assert.ok(/\.zora-lc-click-hint,\s*\.zora-wp-click-hint\s*\{/.test(css), 'desktop click-to-inspect corner hint CSS missing');
 	assert.ok(/\.zora-ts-view-seg\s*\{/.test(css) && /\.zora-ts-dev-card\s*\{/.test(css) && /\.zora-ts-app-card\s*\{/.test(css), 'hierarchical Time-Slice card CSS missing');
 	assert.ok(/\.zora-ts-app\s*\{/.test(css) && /\.zora-ts-app-flows\s*\{/.test(css) && /\.zora-ts-subflow\s*\{/.test(css), 'nested app/flow CSS missing');
@@ -2533,7 +2544,6 @@ check('P6.19 Semantic traffic palettes + multi-WAN/LAN/VLAN colors: CSS light/da
 		'zpalette.PRESETS.map',
 		'zpalette.presetSwatches',
 		"L('自定义 4 通道', 'Custom 4 Channels')",
-		'type="color"',
 		'data-pal-custom=',
 		'id="zora-pal-reset"',
 		"L('恢复默认', 'Reset')",
@@ -2552,11 +2562,70 @@ check('P6.19 Semantic traffic palettes + multi-WAN/LAN/VLAN colors: CSS light/da
 	assert.ok(settingsSrc.includes('wait until Overview/Gateway consumers render iface colors'), 'flag must document why iface UI is hidden');
 	assert.ok(settingsSrc.includes("if (!ENABLE_IFACE_COLOR_UI) { sec.hidden = true; list.innerHTML = ''; return; }"), 'paintIfaceColors must bail out when flag disabled');
 	assert.ok(settingsSrc.includes('if (!ENABLE_IFACE_COLOR_UI) {\n\t\t\t\tpaintIfaceColors(null);'), 'syshealth fetch must be gated by flag');
-	assert.ok(settingsSrc.includes("inp.addEventListener('change', onIface);") && !settingsSrc.includes("inp.addEventListener('input', onIface)"), 'iface colors must persist on change only');
-	assert.ok(settingsSrc.includes("inp.addEventListener('input', function() { onPaletteInput(false); });") && settingsSrc.includes("inp.addEventListener('change', function() { onPaletteInput(true); });"), 'custom 4-channel inputs must preview on input and persist on change');
-	assert.ok(/if \(persist\) \{[\s\S]*?zrpc\.setPaletteCustom\([^\n]*\)[\s\S]*?zrpc\.setPalette\('custom'[\s\S]*?\} else if \(typeof zrpc\.applyPalette === 'function'\)/.test(settingsSrc), 'input preview must only call applyPalette; change must persist');
+	assert.ok(!settingsSrc.includes('type="color"') && !settingsSrc.includes('zora-pal-color-inp') && !settingsSrc.includes('zora-pal-iface-color'), 'native <input type="color"> must be removed from settings UI');
+	assert.ok(settingsSrc.includes('class="zora-pal-custom-field') && settingsSrc.includes('data-pal-custom=') && settingsSrc.includes('data-pal-swatch=') && settingsSrc.includes('data-pal-value='), 'custom channel pills must be single buttons with data hooks');
+	assert.ok(settingsSrc.includes('<span class="zora-pal-swatch-ring" aria-hidden="true"></span>') && settingsSrc.includes('zora-pal-hex-lbl mono" data-pal-hex='), 'channel pills must contain span swatch ring + read-only hex label');
+	assert.ok(!settingsSrc.includes('zora-pal-hex-inp') && !settingsSrc.includes('syncHexToColor') && !settingsSrc.includes("querySelectorAll('[data-pal-hex]')"), 'duplicate panel hex input/listeners must be removed');
+	assert.ok(settingsSrc.includes("querySelectorAll('[data-pal-custom]')") && settingsSrc.includes('openColorPicker(btn, cur,') && settingsSrc.includes('data-cp-hex'), 'clicking pill must open .zora-cp-pop with the single editable hex input');
+	assert.ok(settingsSrc.includes('class="zora-pal-swatch-ring zora-pal-iface-swatch-ring" data-iface-color=') && settingsSrc.includes('data-iface-value='), 'iface color swatches must be circular buttons with data hooks');
+	assert.ok(settingsSrc.includes('var openColorPicker = function') && settingsSrc.includes('var closeColorPicker = function') && settingsSrc.includes("pop.className = 'zora-cp-pop'"), 'custom Zora color picker open/close helpers missing');
+	assert.ok(settingsSrc.includes('zora-cp-sv') && settingsSrc.includes('zora-cp-hue') && settingsSrc.includes('zora-cp-preview') && settingsSrc.includes('zora-cp-hex') && settingsSrc.includes('zora-cp-done') && settingsSrc.includes('zora-cp-presets') && settingsSrc.includes('zora-cp-preset'), 'custom picker SV/hue/preview/hex/done/preset markup missing');
+	assert.ok(settingsSrc.includes('data-cp-sv') && settingsSrc.includes('data-cp-hue') && settingsSrc.includes('data-cp-thumb') && settingsSrc.includes('data-cp-hue-thumb') && settingsSrc.includes('data-cp-hex') && settingsSrc.includes('data-cp-done') && settingsSrc.includes('data-cp-preset'), 'custom picker control hooks missing');
+	assert.ok(settingsSrc.includes('setPointerCapture') && settingsSrc.includes('pointermove') && settingsSrc.includes('pointerup') && settingsSrc.includes('pointercancel'), 'picker drag pointer events/capture missing');
+	assert.ok(settingsSrc.includes("document.addEventListener('keydown', onKey, true)") && settingsSrc.includes("ev.key === 'Escape'") && settingsSrc.includes("window.addEventListener('scroll', onScroll, true)") && settingsSrc.includes("window.addEventListener('resize', onScroll)") && settingsSrc.includes("window.addEventListener('zora:overlays-close', close)") && settingsSrc.includes('self._colorPicker'), 'picker cleanup listeners missing');
+	assert.ok(settingsSrc.includes('onPreview: function(hex)') && settingsSrc.includes('onCommit: function(hex)') && settingsSrc.includes('onPaletteInput(false)') && settingsSrc.includes('onPaletteInput(true)'), 'picker preview/commit callbacks missing');
+	assert.ok(/if \(persist\) \{[\s\S]*?zrpc\.setPaletteCustom\([^\n]*\)[\s\S]*?zrpc\.setPalette\('custom'[\s\S]*?\} else if \(typeof zrpc\.applyPalette === 'function'\)/.test(settingsSrc), 'preview must only call applyPalette; commit must persist via setPaletteCustom/setPalette');
+	// Appearance layout: left stack Appearance, right stack Traffic Colors + Layout.
+	assert.ok(/'<div class="zora-settings-stack">' \+\s*secCard\(L\('外观与语言', 'Appearance'\)/.test(settingsSrc), 'Appearance card must be in left settings stack');
+	assert.ok(/'<div class="zora-settings-stack">' \+\s*secCard\(L\('流量语义配色', 'Traffic Colors'\)[\s\S]*?secCard\(L\('布局与回退', 'Layout'\)/.test(settingsSrc), 'Traffic Colors + Layout must share right settings stack');
 	assert.ok(settingsSrc.includes("L('多 WAN / 多 LAN / VLAN 区分色', 'Multi-WAN / Multi-LAN / VLAN Colors')"), 'conditional iface section label missing');
-	assert.ok(/\.zora-pal-card\.is-active\s*\{/.test(css) && /\.zora-pal-color-inp\s*\{/.test(css) && /\.zora-pal-iface-sec\[hidden\]\s*\{[^}]*display:\s*none/.test(css), 'palette card CSS missing active ring/custom inputs/iface hidden rule');
+	assert.ok(/\.zora-pal-card\.is-active\s*\{/.test(css) && /\.zora-pal-swatch-ring\s*\{/.test(css) && /\.zora-pal-iface-sec\[hidden\]\s*\{[^}]*display:\s*none/.test(css), 'palette card CSS missing active ring/swatch button/iface hidden rule');
+	// Swatch chip + hex input + live preview bar + quick-pick dots polish.
+	assert.ok(settingsSrc.includes('zora-pal-live-bar') && settingsSrc.includes('data-pal-live=') && settingsSrc.includes('zora-pal-live-seg') && settingsSrc.includes('syncPaletteVisuals'), 'live 4-segment preview bar markup/sync missing');
+	assert.ok(settingsSrc.includes('zora-pal-swatch-ring') && settingsSrc.includes('data-pal-swatch=') && settingsSrc.includes('data-pal-hex=') && settingsSrc.includes('zora-pal-hex-lbl') && settingsSrc.includes('maxlength="7"'), 'circular swatch ring + read-only hex label + single popover hex input markup missing');
+	assert.ok(/syncPaletteVisuals[\s\S]*?hexLbl\.textContent\s*=\s*up/.test(settingsSrc), 'syncPaletteVisuals must update read-only [data-pal-hex] textContent');
+	assert.ok(!settingsSrc.includes('paletteQuickHtml') && !settingsSrc.includes('zora-pal-quick-row') && !settingsSrc.includes('data-pal-quick='), 'redundant panel quick-color strip must be removed');
+	assert.ok(settingsSrc.includes('zora-cp-presets') && settingsSrc.includes('zora-cp-preset') && settingsSrc.includes('data-cp-preset=') && settingsSrc.includes('palQuickColors.slice(0, 8)') && (settingsSrc.match(/\{ hex: '#[0-9A-Fa-f]{6}', zh:/g) || []).length >= 10, 'quick preset dots must live only inside the .zora-cp-pop glass popover');
+	assert.ok(settingsSrc.includes('setActivePalField') && settingsSrc.includes('activePalField') && settingsSrc.includes('aria-invalid') && settingsSrc.includes('hexInp.addEventListener(\'blur\''), 'active channel / hex validation / blur revert behavior missing');
+	assert.ok(!settingsSrc.includes('syncHexToColor') && settingsSrc.includes("hexInp.addEventListener('input'") && settingsSrc.includes("hexInp.addEventListener('change'") && settingsSrc.includes("hexInp.addEventListener('blur'"), 'only picker hex input listeners should remain');
+	assert.ok(settingsSrc.includes('zora-pal-iface-swatch-ring') && settingsSrc.includes('class="zora-pal-swatch-ring zora-pal-iface-swatch-ring"'), 'iface color picker must reuse circular swatch ring');
+	assert.ok(/\.zora-pal-live-bar\s*\{[^}]*display:\s*flex[^}]*height:\s*10px/.test(css) && /\.zora-pal-live-seg\s*\{[^}]*flex:\s*1 1 0/.test(css), 'live preview bar CSS missing');
+	assert.ok(/\.zora-pal-swatch-ring\s*\{[^}]*width:\s*24px[^}]*height:\s*24px[^}]*border-radius:\s*50%/.test(css), '24x24 circular swatch ring CSS missing');
+	assert.ok(!/\.zora-pal-color-inp/.test(css) && !/\.zora-pal-iface-color/.test(css), 'native color input CSS must be removed');
+	assert.ok(/\.zora-pal-swatch-ring\s*\{[^}]*border:\s*0/.test(css) && /\.zora-pal-swatch-ring\s*\{[^}]*appearance:\s*none/.test(css), 'swatch ring must be a clean native-button reset');
+	assert.ok(/\.zora-pal-custom-field\s*\{[^}]*padding:\s*7px 10px/.test(css) && /\.zora-pal-custom-field\s*\{[^}]*min-height:\s*0/.test(css) && /\.zora-pal-custom-field\s*\{[^}]*align-items:\s*center/.test(css), 'channel card must be compact single-row (7px 10px, min-height 0, centered)');
+	assert.ok(/\.zora-pal-custom-meta\s*\{[^}]*flex-direction:\s*row/.test(css), 'channel label + read-only hex must sit on one compact row');
+	assert.ok(/\.zora-pal-custom-field\s*\{[^}]*width:\s*100%/.test(css) && /\.zora-pal-custom-field\s*\{[^}]*appearance:\s*none/.test(css), 'channel pill must be a clean native-button reset');
+	assert.ok(!/\.zora-pal-hex-inp/.test(css) && /\.zora-pal-hex-lbl\s*\{[^}]*font-family:\s*var\(--font-mono\)/.test(css) && /\.zora-pal-hex-lbl\s*\{[^}]*font-size:\s*12px/.test(css) && /\.zora-pal-hex-lbl\s*\{[^}]*white-space:\s*nowrap/.test(css), 'read-only hex label mono CSS missing / old hex input CSS must be removed');
+	assert.ok(/\.zora-cp-hex\s*\{[^}]*font-family:\s*var\(--font-mono\)/.test(css) && /\.zora-cp-hex\[aria-invalid="true"\]\s*\{[^}]*var\(--danger\)/.test(css), 'picker editable hex input mono / invalid flag CSS missing');
+	assert.ok(!/\.zora-pal-quick-(wrap|hint|row|dot)/.test(css), 'redundant panel quick-pick CSS must be removed');
+	assert.ok(/\.zora-pal-custom-field\.is-active\s*\{[^}]*var\(--accent-soft\)/.test(css) && /@media \(max-width: 760px\)[\s\S]*?\.zora-pal-custom-grid\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(css), 'active channel ring + <=760px 2x2 grid CSS missing');
+	// Custom Zora Glass color picker CSS + no native popup.
+	assert.ok(/\.zora-cp-pop\s*\{[^}]*position:\s*fixed[^}]*z-index:\s*9600[^}]*border-radius:\s*16px/.test(css), 'picker popover must be fixed z-index 9600 rounded 16px');
+	assert.ok(/\.zora-cp-pop\s*\{[^}]*background:\s*var\(--glass-bg[^}]*backdrop-filter:/.test(css), 'picker popover needs glass surface + blur');
+	assert.ok(/\.zora-cp-sv\s*\{[^}]*border-radius:\s*10px[^}]*linear-gradient\(to top, #000[^}]*linear-gradient\(to right, #fff/.test(css), 'picker SV square gradients/radius missing');
+	assert.ok(/\.zora-cp-hue\s*\{[^}]*height:\s*12px[^}]*border-radius:\s*999px[^}]*linear-gradient\(90deg/.test(css), 'picker hue slider styling missing');
+	assert.ok(/\.zora-cp-sv-thumb\s*\{[^}]*border-radius:\s*50%/.test(css) && /\.zora-cp-hue-thumb\s*\{[^}]*border-radius:\s*50%/.test(css) && /\.zora-cp-sv\s*\{[^}]*touch-action:\s*none/.test(css) && /\.zora-cp-hue\s*\{[^}]*touch-action:\s*none/.test(css), 'picker thumbs/touch-action styling missing');
+	assert.ok(/\.zora-cp-presets\s*\{/.test(css) && /\.zora-cp-preset\s*\{[^}]*border-radius:\s*50%/.test(css), 'picker preset dots CSS missing');
+	// Pure HSV <-> RGB <-> HEX math roundtrip + edge cases.
+	const smod = createLuciSandbox().load('zora.settings', ['hexToRgb', 'rgbToHex', 'rgbToHsv', 'hsvToRgb', 'hsvToHex', 'hexToHsv']);
+	const cm = smod.locals;
+	assert.equal(typeof cm.hexToHsv, 'function', 'color math helpers must be exposed');
+	assert.equal(JSON.stringify(cm.hexToRgb('#606AFB')), JSON.stringify({ r: 96, g: 106, b: 251 }));
+	assert.equal(cm.rgbToHex(96, 106, 251), '#606AFB');
+	assert.equal(cm.hsvToHex(0, 1, 1), '#FF0000');
+	assert.equal(cm.hsvToHex(360, 1, 1), '#FF0000');
+	assert.equal(cm.hsvToHex(120, 1, 1), '#00FF00');
+	assert.equal(cm.hsvToHex(240, 1, 1), '#0000FF');
+	assert.equal(cm.hsvToHex(NaN, NaN, NaN), '#000000');
+	assert.equal(cm.hsvToHex(-50, 5, -2), '#000000');
+	for (const h of ['#606AFB', '#2563D8', '#89E8F0', '#000000', '#FFFFFF', '#FF0000', '#00FF00', '#0000FF']) {
+		const hsv = cm.hexToHsv(h);
+		assert.equal(cm.hsvToHex(hsv.h, hsv.s, hsv.v), h, `HSV roundtrip failed for ${h}`);
+	}
+	const hsv606 = cm.hexToHsv('#606AFB');
+	assert.ok(hsv606.h > 230 && hsv606.h < 250 && hsv606.s > 0.5 && hsv606.v > 0.9, 'hexToHsv #606AFB out of expected range');
+	assert.equal(cm.hexToHsv('bad').v, 0, 'invalid hex must safely return zero HSV');
 
 	// 6) Rust PREF_KEYS + strict validators + tests.
 	assert.ok(rpcRust.includes('"palette",') && rpcRust.includes('"palette_custom",') && rpcRust.includes('"iface_colors",'), 'PREF_KEYS must export palette keys');

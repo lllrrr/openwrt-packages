@@ -1758,6 +1758,10 @@ end)()
 		honkpoll = true, logevent = true, ouienrich = true, probe = true, qosrefresh = true,
 		tick = true, wanpulsesample = true,
 	}
+	-- v4 zorad-only RPCs listed in rpcd ACL for LuCI; not implemented in legacy Lua zora.core.
+	local V4_ZORAD_ONLY = {
+		dnslog = true, ebpfstats = true, flowlog = true, snapshotslice = true,
+	}
 	local list_only, h_only, acl_missing_from_core, unacl_ui = {}, {}, {}, {}
 	for m in pairs(list_set) do
 		if not h_set[m] then list_only[#list_only + 1] = m end
@@ -1767,7 +1771,9 @@ end)()
 		if not list_set[m] then h_only[#h_only + 1] = m end
 	end
 	for m in pairs(acl_set) do
-		if not list_set[m] or not h_set[m] then acl_missing_from_core[#acl_missing_from_core + 1] = m end
+		if (not list_set[m] or not h_set[m]) and not V4_ZORAD_ONLY[m] then
+			acl_missing_from_core[#acl_missing_from_core + 1] = m
+		end
 	end
 	pbt.check("P3.6d INV-R1: zora.core list == HANDLERS and matches acl.d/zora-core.json",
 		#list_only == 0 and #h_only == 0 and #acl_missing_from_core == 0 and #unacl_ui == 0 and next(list_set) ~= nil,

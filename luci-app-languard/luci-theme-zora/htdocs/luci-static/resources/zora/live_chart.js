@@ -59,6 +59,7 @@ var SVG_CHEVRON_LEFT = mkSvg(11, ZB_ATTRS, '<polyline points="15 18 9 12 15 6"/>
 var SVG_CHEVRON_RIGHT = mkSvg(11, ZB_ATTRS, '<polyline points="9 18 15 12 9 6"/>');
 var SVG_MINUS = mkSvg(11, ZB_ATTRS, '<line x1="5" y1="12" x2="19" y2="12"/>');
 var SVG_PLUS = mkSvg(11, ZB_ATTRS, '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>');
+var SVG_TS_INSPECT = mkSvg(13, 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"', '<circle cx="12" cy="12" r="7"/><path d="M12 8v8M8 12h8"/><path d="m17.6 17.6 2.9 2.9"/>');
 
 function byId(ov, id) { return (ov && typeof ov.byId === 'function') ? ov.byId(id) : document.getElementById(id); }
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -1205,10 +1206,11 @@ return baseclass.extend({
 		var dot = function(c) { return '<span class="cbd-dot" style="background:' + c + '"></span>'; };
 		if (hoverIdx != null && hoverIdx >= 0 && hoverIdx < pts.length) {
 			var p = pts[hoverIdx];
-			var inspectBtn = (p.ts != null) ? ('<button type="button" class="zora-ts-inspect-btn zora-lc-ts-btn" data-lc-ts-inspect="' + esc(String(p.ts)) + '" aria-label="' + esc(en ? 'Inspect moment' : '透视此时刻') + '">' + esc(en ? 'Inspect moment →' : '透视此时刻 →') + '</button>') : '';
+			var inspectLabel = en ? 'Inspect moment' : '透视此时刻';
+			var inspectBtn = (p.ts != null) ? ('<button type="button" class="zora-ts-inspect-btn zora-lc-ts-btn" data-lc-ts-inspect="' + esc(String(p.ts)) + '" title="' + esc(inspectLabel) + '" aria-label="' + esc(inspectLabel) + '">' + SVG_TS_INSPECT + '</button>') : '';
 			return '<span class="zlc-d-badge is-scrub">' + esc(fmtHoverTime(p.ts, res, ps.isLive) + ' · ' + res) + '</span>' + sep +
-				'<span class="zlc-d-item">' + dot('var(--direct-down)') + '↓ <strong>' + fmtRate(p.totDn) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.dd) + ' / ' + proxyLbl + ' ' + fmtRate(p.pd) + ' · ' + fmtBytes(p.dnB) + ')</span></span>' + sep +
-				'<span class="zlc-d-item">' + dot('var(--dir-up)') + '↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.du) + ' / ' + proxyLbl + ' ' + fmtRate(p.pu) + ' · ' + fmtBytes(p.upB) + ')</span></span>' + inspectBtn;
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span><span class="zlc-d-text">↓ <strong>' + fmtRate(p.totDn) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.dd) + ' / ' + proxyLbl + ' ' + fmtRate(p.pd) + ' · ' + fmtBytes(p.dnB) + ')</span></span></span>' + sep +
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--dir-up)"></span><span class="zlc-d-text">↑ <strong>' + fmtRate(p.totUp) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtRate(p.du) + ' / ' + proxyLbl + ' ' + fmtRate(p.pu) + ' · ' + fmtBytes(p.upB) + ')</span></span></span>' + inspectBtn;
 		}
 		if (!ps.isLive) {
 			var tot = ps.totals || { dd: 0, du: 0, pd: 0, pu: 0 };
